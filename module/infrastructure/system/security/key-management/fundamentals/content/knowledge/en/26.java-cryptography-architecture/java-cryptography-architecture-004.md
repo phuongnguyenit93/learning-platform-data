@@ -1,62 +1,62 @@
 # MessageDigest
 
-MessageDigest là API trong Java Cryptography Architecture (JCA) dùng để tính giá trị băm mật mã (cryptographic hash) từ dữ liệu. Giá trị băm có độ dài cố định theo thuật toán, đại diện cho nội dung đầu vào và thường được dùng để kiểm tra tính toàn vẹn, tạo dấu vân tay dữ liệu hoặc làm thành phần của các giao thức mật mã.
+MessageDigest is the API in the Java Cryptography Architecture (JCA) used to compute cryptographic hash values from data. A hash value has a fixed length determined by the algorithm, represents the input content, and is typically used for integrity checks, creating data fingerprints, or serving as a building block in cryptographic protocols.
 
-Trong module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, MessageDigest giúp hiểu cách ứng dụng Java xử lý dữ liệu mật mã và phân biệt hàm băm với mã hóa, MAC và chữ ký số. Hash không phải khóa bí mật và không thể giải mã ngược để lấy dữ liệu ban đầu. Tuy vậy, chọn sai thuật toán hoặc dùng hash sai mục đích có thể làm mất bảo đảm an toàn mà hệ thống cần.
+In the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, MessageDigest helps explain how Java applications handle cryptographic data and distinguishes hash functions from encryption, MACs, and digital signatures. A hash is not a secret key and cannot be decrypted back to the original data. However, choosing the wrong algorithm or using hashes for the wrong purpose can undermine the security guarantees a system requires.
 
-## 1. Hàm băm mật mã là gì?
+## 1. What is a Cryptographic Hash Function?
 
-Hàm băm mật mã nhận một đầu vào có độ dài tùy ý và tạo ra một đầu ra có độ dài cố định, gọi là digest hoặc hash value. Ví dụ, SHA-256 luôn tạo ra 256 bit (32 byte), dù đầu vào là một từ ngắn hay một tệp có kích thước nhiều gigabyte.
+A cryptographic hash function takes an input of arbitrary length and produces a fixed-length output called a digest or hash value. For example, SHA-256 always produces 256 bits (32 bytes), whether the input is a short word or a multi-gigabyte file.
 
-Một hàm băm mật mã tốt thường có các đặc tính:
+A good cryptographic hash function typically exhibits these properties:
 
-- **Tính xác định:** cùng một chuỗi byte đầu vào luôn tạo cùng một digest.
-- **Một chiều:** từ digest rất khó tìm lại đầu vào ban đầu.
-- **Kháng va chạm (collision resistance):** rất khó tìm hai đầu vào khác nhau có cùng digest.
-- **Kháng tiền ảnh thứ hai (second-preimage resistance):** khi đã biết một đầu vào, rất khó tìm đầu vào khác có cùng digest.
-- **Kháng tiền ảnh (preimage resistance):** với một digest cho trước, rất khó tìm đầu vào tạo ra digest đó.
-- **Hiệu ứng avalanche:** thay đổi nhỏ ở đầu vào làm digest thay đổi lớn và khó dự đoán.
+- **Determinism:** the same byte sequence input always produces the same digest.
+- **One-wayness:** from a digest, it is computationally infeasible to recover the original input.
+- **Collision resistance:** it is computationally infeasible to find two different inputs that produce the same digest.
+- **Second-preimage resistance:** given one input, it is computationally infeasible to find a different input with the same digest.
+- **Preimage resistance:** given a digest, it is computationally infeasible to find an input that produces that digest.
+- **Avalanche effect:** a small change in input causes a large, unpredictable change in the digest.
 
-Digest không phải bản mã. Không có khóa giải mã để khôi phục dữ liệu từ hash. Cũng không nên coi digest là bằng chứng xác thực nguồn gửi nếu không có khóa bí mật hoặc chữ ký số bảo vệ nó.
+A digest is not ciphertext. There is no decryption key to recover data from a hash. Nor should a digest be treated as proof of sender authenticity unless a secret key or digital signature protects it.
 
-Hash cũng không che giấu dữ liệu có ít khả năng lựa chọn. Nếu đầu vào là một giá trị dễ đoán như mã PIN hoặc một từ phổ biến, kẻ tấn công có thể thử các ứng viên, tính hash rồi so sánh. Đây là một lý do không dùng MessageDigest trực tiếp để lưu mật khẩu.
+Hashing also does not hide low-entropy data with few possible choices. If the input is a predictable value such as a PIN or a common word, an attacker can test candidates, compute their hashes, and compare. This is one reason not to use MessageDigest directly to store passwords.
 
-## 2. Collision, preimage và giới hạn bảo mật
+## 2. Collision, Preimage, and Security Bounds
 
-Ba thuộc tính kháng tiền ảnh và va chạm giải quyết các bài toán khác nhau:
+The three preimage and collision properties address different problems:
 
-| Thuộc tính | Bài toán của kẻ tấn công | Ý nghĩa |
+| Property | Attacker's Problem | Meaning |
 |---|---|---|
-| Preimage resistance | Cho digest H, tìm dữ liệu x sao cho hash(x) = H | Ngăn suy ngược dữ liệu từ digest |
-| Second-preimage resistance | Cho dữ liệu x, tìm y khác x sao cho hash(y) = hash(x) | Ngăn thay dữ liệu đã biết bằng dữ liệu khác có cùng hash |
-| Collision resistance | Tự tìm hai dữ liệu x và y khác nhau sao cho hash(x) = hash(y) | Ngăn tạo trước hai nội dung khác nhau nhưng cùng digest |
+| Preimage resistance | Given digest H, find data x such that hash(x) = H | Prevents reversing data from a digest |
+| Second-preimage resistance | Given data x, find y != x such that hash(y) = hash(x) | Prevents replacing known data with different data having the same hash |
+| Collision resistance | Independently find two distinct inputs x and y such that hash(x) = hash(y) | Prevents pre-creating two different contents with the same digest |
 
-Với hàm băm lý tưởng có đầu ra n bit, tìm va chạm bằng tìm kiếm ngẫu nhiên có độ phức tạp xấp xỉ 2^(n/2) do nghịch lý sinh nhật. Tìm tiền ảnh có độ phức tạp xấp xỉ 2^n. Đây là mô hình lý tưởng; điểm yếu cấu trúc của thuật toán có thể làm chi phí thực tế thấp hơn nhiều.
+For an ideal hash function with an n-bit output, finding a collision via random search has complexity roughly 2^(n/2) due to the birthday paradox. Finding a preimage has complexity roughly 2^n. This is an ideal model; structural weaknesses in an algorithm can make the practical cost much lower.
 
-Ví dụ, SHA-256 có đầu ra 256 bit nên mức bảo đảm lý tưởng trước va chạm vào khoảng 128 bit. MD5 và SHA-1 đã có tấn công va chạm thực tế, vì vậy không nên dùng chúng cho chữ ký số, chứng thực hoặc mục đích bảo mật mới. Một hệ thống cũ có thể cần đọc digest SHA-1 để tương thích, nhưng cần lập kế hoạch thay thế.
+For example, SHA-256 has a 256-bit output, so its ideal collision resistance is around 128 bits. MD5 and SHA-1 have practical collision attacks, so they should not be used for digital signatures, certificates, or new security purposes. A legacy system might still need to read SHA-1 digests for compatibility, but a replacement plan is required.
 
-## 3. Các thuật toán thường gặp
+## 3. Common Algorithms
 
-| Thuật toán | Độ dài digest | Đánh giá và cách dùng |
+| Algorithm | Digest Length | Evaluation and Usage |
 |---|---:|---|
-| MD5 | 128 bit | Đã bị phá vỡ về khả năng kháng va chạm; chỉ dùng cho tương thích hoặc phát hiện lỗi ngẫu nhiên trong bối cảnh không đối kháng |
-| SHA-1 | 160 bit | Không còn phù hợp cho mục đích cần kháng va chạm |
-| SHA-256 | 256 bit | Lựa chọn phổ biến cho kiểm tra toàn vẹn và thành phần của các cơ chế mật mã hiện đại |
-| SHA-384 | 384 bit | Thành viên SHA-2, thường được chọn khi hệ thống cần mức bảo đảm cao hơn hoặc tương thích bộ thuật toán tương ứng |
-| SHA-512 | 512 bit | Thành viên SHA-2, đầu ra dài hơn; hiệu năng phụ thuộc nền tảng và provider |
-| SHA3-256 | 256 bit | Thành viên SHA-3, cấu trúc sponge khác SHA-2; dùng khi chính sách hoặc hệ thống chọn SHA-3 |
+| MD5 | 128 bits | Broken for collision resistance; use only for compatibility or detecting accidental corruption in non-adversarial contexts |
+| SHA-1 | 160 bits | No longer suitable where collision resistance is required |
+| SHA-256 | 256 bits | Common choice for integrity checks and as a component of modern cryptographic mechanisms |
+| SHA-384 | 384 bits | Member of SHA-2, often chosen when higher security margin or matching cipher suite compatibility is needed |
+| SHA-512 | 512 bits | Member of SHA-2, longer output; performance depends on platform and provider |
+| SHA3-256 | 256 bits | Member of SHA-3, sponge construction distinct from SHA-2; used when policy or system selects SHA-3 |
 
-Trong ứng dụng mới, SHA-256 là lựa chọn mặc định hợp lý cho nhiều trường hợp băm dữ liệu. SHA-384, SHA-512 hoặc SHA3-256 có thể phù hợp theo yêu cầu tương thích, chính sách và hiệu năng. Không nên tự chọn thuật toán chỉ vì digest dài hơn; cần xác định mô hình đe dọa và hỗ trợ của nền tảng.
+In new applications, SHA-256 is a reasonable default for many data hashing scenarios. SHA-384, SHA-512, or SHA3-256 may be appropriate depending on compatibility requirements, policy, and performance. Do not choose an algorithm solely for a longer digest; evaluate the threat model and platform support.
 
-Tên thuật toán mà JCA hỗ trợ phụ thuộc JDK và provider được cài đặt. SHA-3 được chuẩn hóa trong các bản Java hiện đại, nhưng ứng dụng vẫn nên kiểm tra thuật toán có sẵn trong môi trường chạy thay vì giả định mọi provider đều giống nhau.
+The algorithm names supported by JCA depend on the JDK and installed providers. SHA-3 is standardized in modern Java versions, but applications should still check algorithm availability in the runtime environment rather than assuming all providers are identical.
 
-## 4. MessageDigest trong Java Cryptography Architecture
+## 4. MessageDigest in the Java Cryptography Architecture
 
-JCA cung cấp một lớp API thống nhất cho các dịch vụ mật mã. Ứng dụng gọi API theo tên dịch vụ và thuật toán; provider cung cấp phần triển khai thực tế. Với hàm băm, lớp trung tâm là java.security.MessageDigest.
+JCA provides a unified API layer for cryptographic services. Applications call the API by service name and algorithm; providers supply the concrete implementation. For hashing, the central class is java.security.MessageDigest.
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng Java] --> B[MessageDigest API]
+    A[Java Application] --> B[MessageDigest API]
     B --> C[Provider selection]
     C --> D[Provider A: SHA-256]
     C --> E[Provider B: SHA3-256]
@@ -64,19 +64,19 @@ flowchart TD
     E --> F
 ~~~
 
-Ứng dụng tạo đối tượng bằng getInstance, ví dụ:
+Applications create an instance with getInstance, for example:
 
 ~~~java
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
 ~~~
 
-JCA tìm provider có hỗ trợ thuật toán yêu cầu. Nếu không có thuật toán tương ứng, phương thức ném NoSuchAlgorithmException. Có thể kiểm tra provider được chọn bằng getProvider và tên thuật toán bằng getAlgorithm. Trong môi trường có yêu cầu tuân thủ hoặc chứng nhận mật mã, cần cấu hình provider theo chính sách của tổ chức và kiểm thử đúng cấu hình production.
+JCA locates a provider supporting the requested algorithm. If no matching algorithm is available, the method throws NoSuchAlgorithmException. You can inspect the selected provider with getProvider and the algorithm name with getAlgorithm. In environments with compliance or cryptographic certification requirements, configure providers per organizational policy and test against the exact production configuration.
 
-Không nên tự triển khai SHA-256 hoặc thuật toán hash bằng code ứng dụng. Hãy dùng triển khai đã được nền tảng hoặc provider tin cậy cung cấp.
+Do not implement SHA-256 or other hash algorithms in application code. Use implementations supplied by the platform or a trusted provider.
 
-## 5. Tính digest cho dữ liệu nhỏ
+## 5. Computing a Digest for Small Data
 
-Với dữ liệu đã nằm trong bộ nhớ, có thể chuyển chuỗi thành byte theo một charset xác định rồi gọi digest:
+For data already in memory, convert strings to bytes using an explicit charset and then call digest:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -97,21 +97,21 @@ public class HashText {
 }
 ~~~
 
-Ví dụ HashText dùng HexFormat, API có từ Java 17. Với JDK cũ hơn, có thể dùng thư viện hoặc hàm chuyển byte sang hexadecimal phù hợp.
+The HashText example uses HexFormat, an API introduced in Java 17. On older JDKs, use an appropriate library or helper function to convert bytes to hexadecimal.
 
-Không nên dùng charset mặc định của máy để chuyển chuỗi thành byte. Cùng một chuỗi ký tự có thể được mã hóa thành byte khác nhau nếu charset khác nhau; UTF-8 là lựa chọn phổ biến và cần được quy định thống nhất giữa các hệ thống.
+Do not rely on the machine's default charset to convert strings to bytes. The same character string can encode to different bytes if charsets differ; UTF-8 is the common choice and must be standardized consistently across systems.
 
-SHA-256 của chuỗi byte ASCII/UTF-8 "abc" là:
+The SHA-256 hash of the ASCII/UTF-8 byte sequence "abc" is:
 
 ~~~text
 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 ~~~
 
-Đây là test vector hữu ích để kiểm tra việc gọi API và biểu diễn digest. Khi so sánh kết quả giữa các hệ thống, cần bảo đảm dữ liệu đầu vào giống hệt ở mức byte, bao gồm encoding, chuẩn hóa Unicode, dấu xuống dòng và khoảng trắng.
+This is a useful test vector to verify API calls and digest representation. When comparing results across systems, ensure inputs are byte-for-byte identical, including encoding, Unicode normalization, line endings, and whitespace.
 
-## 6. Xử lý dữ liệu theo từng phần
+## 6. Processing Data Incrementally
 
-MessageDigest hỗ trợ update để nhận dữ liệu theo nhiều phần. Cách này phù hợp với tệp lớn hoặc dữ liệu truyền qua mạng vì ứng dụng không cần nạp toàn bộ dữ liệu vào bộ nhớ.
+MessageDigest supports update to accept data in chunks. This approach fits large files or network streams because the application does not need to load all data into memory.
 
 ~~~java
 import java.io.InputStream;
@@ -139,33 +139,33 @@ public class HashFile {
 }
 ~~~
 
-Luồng dữ liệu được xử lý tuần tự: mỗi lần đọc, chỉ phần byte thực sự nhận được được đưa vào update. Khi hết dữ liệu, digest() trả về digest cuối cùng. Kích thước buffer ảnh hưởng đến hiệu năng I/O và bộ nhớ, nhưng không làm thay đổi kết quả hash.
+The stream is processed sequentially: on each read, only the actual bytes received are passed to update. At the end of the stream, digest() returns the final digest. Buffer size affects I/O and memory performance, but does not change the hash result.
 
-Một lựa chọn khác là DigestInputStream, lớp bọc InputStream và tự cập nhật MessageDigest khi dữ liệu được đọc. Dù dùng cách nào, phải đọc hết luồng nếu muốn hash toàn bộ nội dung. Nếu dừng giữa chừng, digest chỉ đại diện cho phần đã đọc.
+Another option is DigestInputStream, which wraps an InputStream and automatically updates a MessageDigest as data is read. Either way, you must read the entire stream to hash the full content. Stopping early produces a digest of only the portion read.
 
-## 7. Vòng đời của một đối tượng MessageDigest
+## 7. Lifecycle of a MessageDigest Object
 
-Các phương thức chính:
+Key methods:
 
-| Phương thức | Chức năng |
+| Method | Function |
 |---|---|
-| getInstance(algorithm) | Tạo đối tượng cho thuật toán được yêu cầu |
-| update(byte) / update(byte[]) | Bổ sung byte vào dữ liệu đang được băm |
-| update(buffer, offset, length) | Bổ sung một vùng của mảng byte |
-| digest() | Kết thúc thao tác và trả về digest |
-| digest(input) | Băm dữ liệu được truyền vào và trả digest |
-| reset() | Đưa đối tượng về trạng thái ban đầu |
-| getDigestLength() | Trả độ dài digest theo byte, nếu provider cung cấp |
-| getAlgorithm() | Trả tên thuật toán |
-| getProvider() | Trả provider đang cung cấp triển khai |
+| getInstance(algorithm) | Creates an instance for the requested algorithm |
+| update(byte) / update(byte[]) | Feeds bytes into the data being hashed |
+| update(buffer, offset, length) | Feeds a slice of a byte array |
+| digest() | Finalizes the operation and returns the digest |
+| digest(input) | Hashes the supplied data and returns the digest |
+| reset() | Resets the object to its initial state |
+| getDigestLength() | Returns the digest length in bytes, if supplied by the provider |
+| getAlgorithm() | Returns the algorithm name |
+| getProvider() | Returns the provider supplying the implementation |
 
-Sau khi gọi digest(), đối tượng MessageDigest được reset về trạng thái ban đầu theo hợp đồng API. Có thể dùng lại đối tượng cho một thông điệp khác, nhưng phải bảo đảm không trộn dữ liệu giữa các thông điệp.
+After calling digest(), the MessageDigest object is reset to its initial state per the API contract. The object can be reused for another message, provided data from different messages is never mixed.
 
-MessageDigest không được thiết kế để nhiều luồng cùng gọi update/digest trên một instance mà không đồng bộ. Cách đơn giản và an toàn là tạo instance riêng cho từng thao tác hoặc từng luồng. Không chia sẻ một đối tượng đang giữ trạng thái băm giữa các request đồng thời.
+MessageDigest is not designed for multiple threads calling update/digest concurrently on the same instance without synchronization. The simple and safe approach is to create a separate instance per operation or per thread. Do not share an active hashing instance across concurrent requests.
 
-## 8. So sánh digest một cách an toàn
+## 8. Comparing Digests Safely
 
-Để kiểm tra tệp có đúng digest mong đợi hay không, tính digest từ dữ liệu nhận được rồi so sánh với digest được lấy từ nguồn tin cậy. Đoạn mã sau là phần minh họa; ứng dụng cần cung cấp các hàm đọc digest tham chiếu và tính digest cho tệp.
+To check whether a file matches an expected digest, compute the digest from the received data and compare it against a digest obtained from a trusted source. The snippet below is illustrative; the application must supply functions to load the reference digest and compute the file's digest.
 
 ~~~java
 import java.security.MessageDigest;
@@ -182,23 +182,23 @@ if (!matches) {
 }
 ~~~
 
-MessageDigest.isEqual được cung cấp để so sánh hai mảng digest theo cách phù hợp cho dữ liệu mật mã. Tránh dùng toán tử == với byte[] vì toán tử này so sánh tham chiếu đối tượng, không so sánh nội dung. Cũng không nên tự viết vòng lặp dừng ngay tại byte khác đầu tiên khi so sánh giá trị bí mật.
+MessageDigest.isEqual is provided to compare two digest arrays in a manner suitable for cryptographic data. Avoid using the == operator on byte[] because it compares object references rather than contents. Also avoid writing custom loops that return immediately at the first differing byte when comparing secret-derived values.
 
-Quan trọng hơn, digest mong đợi phải đến từ nguồn đáng tin cậy. Nếu kẻ tấn công có thể thay cả tệp lẫn file chứa digest, họ có thể tính lại hash và khiến phép so sánh vẫn thành công. Hash không tự xác thực người tạo ra dữ liệu.
+More importantly, the expected digest must come from a trusted source. If an attacker can replace both the file and the digest file, they can recompute the hash and make the comparison succeed. A hash does not inherently authenticate the data's creator.
 
-## 9. Hash, HMAC và chữ ký số khác nhau thế nào?
+## 9. How Do Hash, HMAC, and Digital Signatures Differ?
 
-Các cơ chế này đều có thể dùng hàm băm, nhưng cung cấp bảo đảm khác nhau:
+These mechanisms may all involve hash functions, but they provide different guarantees:
 
-| Cơ chế | Có khóa bí mật? | Bảo đảm chính | API Java |
+| Mechanism | Uses Secret Key? | Primary Guarantee | Java API |
 |---|---:|---|---|
-| MessageDigest | Không | Tạo digest để nhận diện nội dung và hỗ trợ kiểm tra thay đổi | MessageDigest |
-| HMAC | Có khóa bí mật dùng chung | Toàn vẹn và xác thực thông điệp giữa các bên cùng biết khóa | javax.crypto.Mac |
-| Chữ ký số | Có private key ký và public key xác minh | Toàn vẹn, xác thực nguồn ký và khả năng kiểm chứng công khai | java.security.Signature |
+| MessageDigest | No | Produces a digest to identify content and support tamper checks when the digest is independently protected | MessageDigest |
+| HMAC | Yes, shared secret key | Integrity and message authentication among parties sharing the key | javax.crypto.Mac |
+| Digital signature | Yes, private signing key and public verification key | Integrity, signer authentication, and public verifiability | java.security.Signature |
 
-Nếu cần xác thực thông điệp giữa hai dịch vụ cùng chia sẻ bí mật, dùng HMAC-SHA-256 thay vì chỉ gửi hash. Nếu cần bên thứ ba kiểm chứng nguồn ký mà không biết private key, dùng chữ ký số với khóa riêng và chứng thư phù hợp. Không dùng MessageDigest như thể nó là MAC hoặc chữ ký.
+If you need to authenticate messages between two services sharing a secret, use HMAC-SHA-256 instead of sending only a hash. If third parties need to verify the signer without knowing a private key, use digital signatures with appropriate private keys and certificates. Do not treat MessageDigest as if it were a MAC or signature.
 
-Ví dụ HMAC dùng API Mac (đoạn mã giả định secretKey và messageBytes đã được tạo hoặc nạp từ nguồn phù hợp):
+Example of HMAC using the Mac API (the snippet assumes secretKey and messageBytes were created or loaded from an appropriate source):
 
 ~~~java
 Mac mac = Mac.getInstance("HmacSHA256");
@@ -206,42 +206,42 @@ mac.init(secretKey);
 byte[] tag = mac.doFinal(messageBytes);
 ~~~
 
-Khóa HMAC cần được tạo, lưu trữ, phân phối và xoay vòng theo chính sách quản lý khóa. Không nhúng khóa bí mật trực tiếp trong mã nguồn.
+HMAC keys must be generated, stored, distributed, and rotated according to key management policy. Never embed secret keys directly in source code.
 
-## 10. MessageDigest không phù hợp để băm mật khẩu
+## 10. MessageDigest Is Unsuitable for Password Hashing
 
-Không lưu mật khẩu bằng cách gọi SHA-256 một lần rồi lưu digest. Hàm băm mật mã tổng quát được thiết kế để tính nhanh; điều đó có lợi cho kiểm tra toàn vẹn nhưng lại có hại khi bảo vệ mật khẩu trước tấn công đoán ngoại tuyến.
+Do not store passwords by calling SHA-256 once and saving the digest. General-purpose cryptographic hash functions are designed to execute fast; this benefits integrity checks but is harmful when protecting passwords against offline guessing attacks.
 
-Để lưu mật khẩu, dùng password hashing/KDF chuyên dụng có salt riêng cho từng mật khẩu và chi phí tính toán có thể điều chỉnh, chẳng hạn Argon2id, scrypt, bcrypt hoặc PBKDF2 với tham số phù hợp chính sách. Trong Java, PBKDF2 có thể được truy cập qua SecretKeyFactory với thuật toán PBKDF2WithHmacSHA256. Các thư viện và nền tảng có thể cung cấp thêm Argon2id hoặc scrypt.
+To store passwords, use a dedicated password hashing/KDF function with a unique per-password salt and tunable computational cost, such as Argon2id, scrypt, bcrypt, or PBKDF2 with policy-compliant parameters. In Java, PBKDF2 can be accessed via SecretKeyFactory with the PBKDF2WithHmacSHA256 algorithm. Libraries and platforms may additionally provide Argon2id or scrypt.
 
-Salt không phải mật khẩu hay khóa bí mật; nó là giá trị ngẫu nhiên riêng cho mỗi bản ghi để ngăn việc dùng bảng tra cứu dựng sẵn (rainbow table) và làm lộ các mật khẩu trùng nhau qua cùng một digest. Cần lưu salt và tham số KDF cùng verifier để có thể xác minh mật khẩu khi đăng nhập. Pepper, nếu được dùng, là bí mật bổ sung và phải được bảo vệ riêng.
+A salt is not a password or secret key; it is a unique random value per record to prevent precomputed lookup tables (rainbow tables) and to stop identical passwords from producing identical digests. Store the salt and KDF parameters alongside the verifier so the password can be verified at login. A pepper, if used, is an additional secret that must be protected separately.
 
-Không nên tự tạo password KDF bằng cách lặp SHA-256 nhiều lần. Hãy dùng thuật toán chuyên dụng và thư viện được duy trì.
+Do not invent a custom password KDF by looping SHA-256 repeatedly. Use dedicated algorithms and maintained libraries.
 
-## 11. Những lỗi thường gặp khi dùng MessageDigest
+## 11. Common Mistakes When Using MessageDigest
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dùng MD5 hoặc SHA-1 cho chữ ký hoặc xác thực | Không còn bảo đảm kháng va chạm cần thiết | Chuyển sang SHA-256 trở lên theo chính sách |
-| Hash chuỗi bằng charset mặc định | Kết quả khác nhau giữa môi trường | Chỉ định UTF-8 hoặc encoding đã thỏa thuận |
-| Hash không hết tệp | Digest chỉ đại diện cho một phần dữ liệu | Đọc đến EOF và kiểm tra lỗi I/O |
-| So sánh byte[] bằng == | So sánh tham chiếu, không so sánh nội dung | Dùng MessageDigest.isEqual |
-| Dùng hash không khóa để xác thực nguồn | Kẻ tấn công có thể thay dữ liệu và digest | Dùng HMAC hoặc chữ ký số |
-| Dùng SHA-256 trực tiếp cho mật khẩu | Tấn công đoán mật khẩu có thể chạy rất nhanh | Dùng password hashing/KDF có salt và chi phí phù hợp |
-| Chia sẻ một instance giữa nhiều luồng | Trạng thái update có thể bị trộn | Dùng instance riêng cho từng thao tác/luồng |
-| Chỉ dựa vào tên thuật toán mà không kiểm tra provider | Có thể chạy với provider hoặc cấu hình ngoài dự kiến | Kiểm tra provider và chính sách runtime |
+| Using MD5 or SHA-1 for signatures or authentication | No longer provides required collision resistance | Migrate to SHA-256 or stronger per policy |
+| Hashing strings using the default charset | Results differ across environments | Specify UTF-8 or an agreed encoding |
+| Hashing only part of a file | Digest represents only partial data | Read until EOF and check I/O errors |
+| Comparing byte[] with == | Compares references rather than contents | Use MessageDigest.isEqual |
+| Using an unkeyed hash for source authentication | Attacker can alter both data and digest | Use HMAC or digital signatures |
+| Using SHA-256 directly for passwords | Offline password guessing can run very fast | Use a password hashing/KDF scheme with salt and appropriate cost |
+| Sharing a single instance across threads | Update state can be interleaved | Use a separate instance per operation/thread |
+| Relying solely on algorithm name without checking provider | May run with an unexpected provider or configuration | Inspect provider and runtime policies |
 
-## 12. Checklist sử dụng trong ứng dụng
+## 12. Application Usage Checklist
 
-- [ ] Chọn thuật toán còn an toàn, thường là SHA-256 hoặc mạnh hơn theo chính sách.
-- [ ] Dùng MessageDigest từ JCA thay vì tự triển khai thuật toán hash.
-- [ ] Chuyển dữ liệu sang byte với charset được quy định rõ, thường là UTF-8.
-- [ ] Với dữ liệu lớn, dùng update theo từng khối và đọc hết luồng.
-- [ ] Không chia sẻ một instance MessageDigest giữa các thao tác đồng thời.
-- [ ] So sánh digest bằng MessageDigest.isEqual khi cần so sánh giá trị mật mã.
-- [ ] Lấy digest tham chiếu từ nguồn tin cậy; dùng HMAC hoặc chữ ký số nếu cần xác thực nguồn.
-- [ ] Không dùng MessageDigest tổng quát để lưu mật khẩu.
-- [ ] Kiểm tra thuật toán và provider trong môi trường triển khai thực tế.
-- [ ] Ghi nhận thuật toán, encoding và quy tắc chuẩn hóa dữ liệu để các hệ thống tạo cùng digest.
+- [ ] Choose a still-secure algorithm, typically SHA-256 or stronger per policy.
+- [ ] Use MessageDigest from JCA instead of implementing hash algorithms manually.
+- [ ] Convert data to bytes using a clearly specified charset, typically UTF-8.
+- [ ] For large data, use chunked update calls and read the entire stream.
+- [ ] Do not share a MessageDigest instance across concurrent operations.
+- [ ] Compare digests using MessageDigest.isEqual when cryptographic comparison is needed.
+- [ ] Obtain reference digests from a trusted source; use HMAC or digital signatures if source authentication is needed.
+- [ ] Do not use general-purpose MessageDigest for storing passwords.
+- [ ] Verify algorithms and providers in the actual deployment environment.
+- [ ] Document the algorithm, encoding, and data normalization rules so systems produce matching digests.
 
-MessageDigest là công cụ nền tảng để tạo hash trong Java, nhưng digest chỉ có ý nghĩa khi thuật toán, biểu diễn dữ liệu và nguồn tham chiếu được xác định đúng. Khi thiết kế bảo vệ dữ liệu, cần chọn đúng cơ chế: MessageDigest cho digest, HMAC cho xác thực bằng khóa dùng chung, chữ ký số cho xác thực công khai và KDF chuyên dụng cho mật khẩu.
+MessageDigest is a foundational tool for generating hashes in Java, but a digest is only meaningful when the algorithm, data representation, and reference source are properly defined. When designing data protection, choose the right mechanism: MessageDigest for digests, HMAC for shared-key authentication, digital signatures for public verification, and dedicated KDFs for passwords.

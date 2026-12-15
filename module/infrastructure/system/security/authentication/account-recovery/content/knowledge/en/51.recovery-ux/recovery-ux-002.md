@@ -1,91 +1,91 @@
-# Progressive disclosure trong trải nghiệm khôi phục tài khoản
+# Progressive disclosure in the account recovery experience
 
-## 1. Progressive disclosure giải quyết vấn đề gì?
+## 1. What problem does progressive disclosure solve?
 
-Người dùng đang mất quyền truy cập tài khoản thường không biết ngay mình cần thực hiện quy trình nào. Họ có thể quên mật khẩu, mất thiết bị MFA, không còn passkey dùng được hoặc không truy cập được kênh nhận mã. Nếu màn hình đầu tiên trình bày mọi phương thức, mọi tình huống lỗi và toàn bộ chính sách an toàn, người dùng phải tự đọc rồi phân loại một lượng thông tin lớn trước khi bắt đầu.
+Users who have lost access to their account often do not immediately know which procedure they need to follow. They may have forgotten their password, lost their MFA device, no longer have a usable passkey, or lost access to the channel that receives codes. If the first screen presents every method, every error scenario, and the entire security policy, users have to read and sort through a large amount of information before they can begin.
 
-**Progressive disclosure** là cách trình bày thông tin và hành động theo từng lớp: hiển thị những gì cần để quyết định ở thời điểm hiện tại, rồi mở thêm chi tiết khi người dùng cần hoặc khi ngữ cảnh đã thay đổi.
+**Progressive disclosure** is a way of presenting information and actions in layers: displaying what is needed to make a decision at the current moment, then revealing more detail when the user needs it or when the context has changed.
 
-Trong khôi phục tài khoản, nguyên tắc này giúp trả lời tuần tự ba câu hỏi:
+In account recovery, this principle helps answer three questions sequentially:
 
-- Tôi đang ở bước nào và cần làm gì ngay bây giờ?
-- Nếu không thể thực hiện cách này, tôi đi tiếp bằng đường nào?
-- Hành động sắp xác nhận sẽ thay đổi điều gì đối với tài khoản?
+- What step am I on and what do I need to do right now?
+- If I cannot complete this way, which path do I take next?
+- What will the action I am about to confirm change on the account?
 
-Ví dụ, ở bước nhập định danh, người dùng cần biết thông tin phải nhập và cách tiếp tục. Họ chưa cần đọc toàn bộ hướng dẫn thay MFA, thu hồi session hay đăng ký passkey mới. Những nội dung đó trở nên cần thiết ở các nhánh và thời điểm tương ứng.
+For example, at the identifier entry step, the user needs to know what information to enter and how to proceed. They do not yet need to read the entire guide on replacing MFA, revoking sessions, or registering a new passkey. That content becomes necessary in the corresponding branches and moments.
 
-Mục tiêu không phải làm mọi màn hình ngắn nhất có thể. Mục tiêu là giảm việc đọc và lựa chọn không cần thiết mà vẫn giúp người dùng nhìn thấy thông tin ảnh hưởng đến quyết định của mình.
+The goal is not to make every screen as short as possible. The goal is to reduce unnecessary reading and choices while still letting users see the information that affects their decisions.
 
-## 2. Hai cách áp dụng và một ranh giới quan trọng
+## 2. Two ways to apply it and one critical boundary
 
-Có hai cách thường gặp:
+There are two common ways to apply it:
 
-| Cách áp dụng | Cách hoạt động | Ví dụ trong khôi phục |
+| Application method | How it works | Example in recovery |
 | --- | --- | --- |
-| Mở thêm thông tin trên cùng màn hình | Người dùng chủ động mở phần giải thích tùy nhu cầu | “Vì sao tôi cần bước xác minh này?” |
-| Tiết lộ theo tiến trình | Màn hình tiếp theo xuất hiện sau một thao tác hoặc kết quả được xác nhận | Hiển thị tác vụ khôi phục được phép sau khi server đánh giá bằng chứng |
+| Expand additional information on the same screen | The user actively opens an explanation as needed | “Why do I need this verification step?” |
+| Reveal progressively across steps | The next screen appears after an action or confirmed outcome | Display permitted recovery tasks after the server evaluates evidence |
 
-Hai cách có thể cùng tồn tại. Một bước nhập mã vẫn có phần trợ giúp mở rộng, còn bước đặt mật khẩu mới chỉ xuất hiện khi giao dịch được phép thực hiện tác vụ đó.
+Both approaches can coexist. A code-entry step can still have an expandable help section, while a new-password step only appears when the transaction is authorized to perform that task.
 
-Tuy nhiên, **thu gọn nội dung và giới hạn quyền truy cập là hai cơ chế khác nhau**. Một phần bị ẩn bằng CSS, thuộc tính `hidden` hoặc trạng thái component vẫn có thể nằm trong HTML, dữ liệu mạng hoặc bộ nhớ phía client.
+However, **collapsing content and restricting access are two different mechanisms**. A section hidden by CSS, the `hidden` attribute, or component state may still exist in the HTML, network payload, or client-side memory.
 
-Vì vậy, không gửi số điện thoại đầy đủ, danh sách yếu tố xác thực hay tác vụ chưa được phép rồi trông chờ giao diện giấu chúng. Server chỉ trả dữ liệu phù hợp với quyền xem của ngữ cảnh hiện tại và kiểm tra lại quyền khi nhận hành động tiếp theo.
+Therefore, do not send full phone numbers, lists of authenticators, or unauthorized tasks while relying on the UI to hide them. The server must only return data matching the view permissions of the current context and re-check authorization when receiving the next action.
 
-## 3. Phân biệt thông tin thiết yếu và thông tin bổ sung
+## 3. Distinguishing essential information from supplemental information
 
-Trước khi đưa nội dung vào vùng thu gọn, cần xác định người dùng có phải đọc nó để hoàn thành bước một cách có hiểu biết hay không.
+Before placing content inside a collapsible area, determine whether the user must read it to complete the step in an informed way.
 
-| Nội dung | Cách trình bày phù hợp |
+| Content | Appropriate presentation |
 | --- | --- |
-| Tiêu đề bước và yêu cầu nhập hiện tại | Hiển thị trực tiếp |
-| Lỗi đang ngăn tiếp tục | Hiển thị trực tiếp, gắn với trường hoặc bước liên quan |
-| Hệ quả của thao tác thay yếu tố xác thực | Hiển thị trước khi xác nhận tác vụ đó |
-| Thông tin về thời gian chờ đang chặn gửi lại | Hiển thị tại hành động gửi lại |
-| Đường đi khi mất quyền truy cập phương thức hiện tại | Có dấu hiệu hoặc hành động rõ ràng trên màn hình |
-| Giải thích thuật ngữ hoặc ví dụ phụ | Có thể cho mở thêm |
-| Hướng dẫn xử lý sự cố chỉ một số người gặp | Có thể cho mở thêm nếu không che đường thoát chính |
-| Chi tiết triển khai kỹ thuật của hệ thống | Không đưa vào luồng người dùng nếu không giúp họ quyết định |
+| Step heading and current input requirement | Display directly |
+| Error blocking continuation | Display directly, tied to the relevant field or step |
+| Consequences of replacing an authenticator | Display before confirming that task |
+| Information about cooldown blocking resend | Display at the resend action |
+| Path when access to the current method is lost | Clear cue or action on the screen |
+| Explanation of terms or minor examples | Can be expandable |
+| Troubleshooting instructions encountered by only some users | Can be expandable if it does not obscure the main exit path |
+| Technical implementation details of the system | Do not include in the user flow if it does not help them decide |
 
-Không giấu thông báo “Thay MFA sẽ làm phương thức cũ không còn dùng được” dưới một liên kết mơ hồ nếu đó là hệ quả thực tế của thao tác sắp xác nhận. Cũng không để người không còn điện thoại phải mở nhiều lớp trợ giúp mới tìm được phương án khác.
+Do not hide a notice like “Replacing MFA will make the old method unusable” under a vague link if that is the actual consequence of the action about to be confirmed. Likewise, do not force someone who no longer has their phone to open multiple layers of help just to find an alternative.
 
-[GOV.UK Design System về thành phần Details](https://design-system.service.gov.uk/components/details/) khuyến nghị dùng phần mở rộng cho thông tin chỉ một số người cần, đồng thời giữ thông tin đa số người dùng cần ở trạng thái dễ thấy.
+[GOV.UK Design System on the Details component](https://design-system.service.gov.uk/components/details/) recommends using expandable sections for information only some users need, while keeping information most users need readily visible.
 
-## 4. Xây dựng luồng theo trạng thái người dùng cần hiểu
+## 4. Structuring the flow by the state the user needs to understand
 
-Một luồng minh họa có thể tổ chức như sau. Phương thức và bằng chứng cụ thể phải theo chính sách khôi phục của sản phẩm; bảng không mặc định rằng mọi hệ thống đều hỗ trợ mọi lựa chọn.
+An illustrative flow can be organized as follows. Specific methods and evidence must follow the product's recovery policy; the table does not assume every system supports every option.
 
-| Trạng thái | Nội dung chính | Nội dung có thể mở thêm | Điều chưa được phép suy ra |
+| State | Primary content | Expandable content | What must not be inferred |
 | --- | --- | --- | --- |
-| Bắt đầu | Nhập thông tin định danh và gửi yêu cầu | Giải thích thông tin được chấp nhận | Tài khoản chắc chắn tồn tại |
-| Yêu cầu đã được tiếp nhận | Hướng dẫn kiểm tra kênh khôi phục theo phản hồi công khai | Cách tìm thư hoặc khắc phục chưa nhận được thông báo | Người yêu cầu đã kiểm soát tài khoản |
-| Có ngữ cảnh xác minh phù hợp | Hiển thị hành động hoặc phương thức server cho phép | Giải thích từng phương thức | Mọi yếu tố xác thực đều có thể bị thay |
-| Đang thực hiện thử thách | Nhập mã hoặc cung cấp bằng chứng cần thiết | Giải thích định dạng, trợ giúp theo phương thức | Qua một bước là đã đủ mọi điều kiện |
-| Được phép khôi phục một tác vụ | Thực hiện đúng tác vụ được cấp, kèm hệ quả liên quan | Hướng dẫn phụ khi cần | Quyền khôi phục tương đương session đầy đủ |
-| Hoàn tất | Kết quả thực tế và hành động tiếp theo | Hướng dẫn xem lại an toàn tài khoản | Mọi sự cố bảo mật đã được giải quyết |
+| Start | Enter identifier information and submit request | Explain accepted information | Account definitely exists |
+| Request accepted | Guidance to check recovery channel per public response | How to find mail or troubleshoot missing notification | Requester already controls the account |
+| Suitable verification context present | Show actions or methods permitted by the server | Explain each method | Any authentication factor can be replaced |
+| Performing challenge | Enter code or provide required evidence | Format explanation, method-specific help | Passing one step satisfies all conditions |
+| Authorized to recover one task | Perform only the granted task, with related consequences | Supplemental guidance when needed | Recovery authorization equals a full session |
+| Completed | Actual result and next action | Guidance to review account security | All security incidents have been resolved |
 
-Ở mỗi màn hình, có thể áp dụng một cấu trúc nhất quán:
+On each screen, a consistent structure can be applied:
 
-1. Tiêu đề mô tả việc cần làm.
-2. Một đoạn hướng dẫn ngắn, gắn với trạng thái hiện tại.
-3. Trường nhập hoặc lựa chọn cần thiết.
-4. Hành động chính và đường đi thay thế dễ nhận biết.
-5. Phần giải thích bổ sung nếu có nhu cầu thực sự.
+1. Heading describing what needs to be done.
+2. A short instruction paragraph tied to the current state.
+3. Required input field or choice.
+4. Primary action and easily recognizable alternative path.
+5. Supplemental explanation if there is a genuine need.
 
-Nếu các nhánh có độ dài khác nhau, không nhất thiết ghi “Bước 2/3”. Một tổng số bước không đúng sau khi người dùng đổi phương thức dễ tạo cảm giác bị kéo dài quy trình. Có thể dùng nhãn giai đoạn như “Xác minh” và “Khôi phục” cùng mô tả tiến độ trung thực.
+If branches vary in length, it is not necessary to write “Step 2/3”. An inaccurate total step count after a user switches methods easily creates the impression that the process is dragging out. Stage labels such as “Verification” and “Recovery” with honest progress descriptions can be used instead.
 
-## 5. Tiết lộ đúng lúc cũng phải đúng quyền xem
+## 5. Timely disclosure must also match view permissions
 
-Ở bước công khai, một thông báo như sau có thể phù hợp:
+At a public step, a notice like the following may be appropriate:
 
-> Nếu thông tin khớp với một tài khoản đủ điều kiện, hướng dẫn khôi phục sẽ được gửi qua kênh đã đăng ký.
+> If the information matches an eligible account, recovery instructions will be sent via the registered channel.
 
-Thông điệp này không nên đi kèm một trường dữ liệu cho biết `accountExists`, một danh sách MFA đã đăng ký hoặc địa chỉ đã che chỉ xuất hiện khi tài khoản tồn tại. Khác biệt ở lớp dữ liệu vẫn có thể làm lộ điều mà câu chữ đang cố giữ kín.
+This message should not be accompanied by a data field indicating `accountExists`, a list of registered MFA methods, or a masked address that only appears when the account exists. Differences at the data layer can still leak what the wording is trying to keep private.
 
-Đối với yêu cầu đặt lại mật khẩu, [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) khuyến nghị phản hồi nhất quán cho tài khoản tồn tại và không tồn tại, đồng thời tránh khác biệt thời gian giúp dò tài khoản. Câu chữ chung chỉ là một phần của hành vi đó.
+For password reset requests, the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) recommends consistent responses for existing and non-existent accounts, as well as avoiding timing differences that enable account enumeration. Generic wording is only one part of that behavior.
 
-Sau khi có bằng chứng phù hợp, server có thể cho phép một ngữ cảnh hạn chế xem thêm thông tin. Mức được tiết lộ phụ thuộc bằng chứng và mục đích; không mặc định rằng một định danh đã nhập hoặc một lần mở trang đủ để xem danh sách liên hệ.
+After appropriate evidence is provided, the server may allow a restricted context to view more information. The level disclosed depends on the evidence and purpose; do not assume that an entered identifier or opening a page is enough to view a list of contacts.
 
-Ví dụ hợp đồng phản hồi công khai dưới đây chỉ minh họa cấu trúc trình bày:
+The illustrative public response contract below only demonstrates presentation structure:
 
 ```json
 {
@@ -99,58 +99,58 @@ Ví dụ hợp đồng phản hồi công khai dưới đây chỉ minh họa c�
 }
 ```
 
-Các hành động này biểu thị điều giao diện có thể đề nghị. Chúng không phải bằng chứng cấp quyền và không thay thế việc server kiểm tra ngữ cảnh khi người dùng kích hoạt. “Mở các lựa chọn khôi phục” ở bước công khai có thể dẫn đến hướng dẫn chung, không nhất thiết trả về cấu hình riêng của tài khoản.
+These actions indicate what the UI can offer. They are not authorization grants and do not replace the server checking context when the user triggers them. “Open recovery options” at a public step can lead to general guidance rather than necessarily returning the account's private configuration.
 
-## 6. Ví dụ: trợ giúp có thể mở thêm nhưng đường thoát luôn rõ
+## 6. Example: expandable help while exit paths remain clear
 
-Giả sử người dùng đang ở màn hình kiểm tra kênh khôi phục. Hướng dẫn xử lý thư chưa đến là thông tin bổ sung; đường sửa định danh và đường không còn truy cập được kênh hiện tại cần dễ thấy.
+Suppose the user is on the screen to check their recovery channel. Troubleshooting instructions for an unarrived message are supplemental information; the path to edit the identifier and the path for losing access to the current channel need to be easy to see.
 
 ```html
 <main aria-labelledby="recovery-title">
-  <h1 id="recovery-title">Kiểm tra kênh khôi phục</h1>
+  <h1 id="recovery-title">Check your recovery channel</h1>
 
   <p>
-    Nếu thông tin khớp với một tài khoản đủ điều kiện,
-    hướng dẫn sẽ được gửi qua kênh đã đăng ký.
+    If the information matches an eligible account,
+    instructions will be sent via your registered channel.
   </p>
 
   <p>
-    Làm theo hướng dẫn của dịch vụ và không chia sẻ mã khôi phục
-    với người khác.
+    Follow the service's instructions and do not share recovery codes
+    with anyone else.
   </p>
 
   <p>
-    <a href="/account-recovery/start">Sửa thông tin đã nhập</a>
+    <a href="/account-recovery/start">Edit entered information</a>
   </p>
   <p>
     <a href="/account-recovery/options">
-      Tôi không còn truy cập được kênh khôi phục
+      I no longer have access to my recovery channel
     </a>
   </p>
 
   <details>
-    <summary>Tôi chưa nhận được hướng dẫn</summary>
+    <summary>I have not received instructions</summary>
     <p>
-      Nếu bạn đang kiểm tra email, hãy xem cả thư mục thư rác
-      và kiểm tra lại thông tin đã nhập.
+      If you are checking email, also check your spam folder
+      and verify the information you entered.
     </p>
     <p>
-      Nếu dịch vụ đang yêu cầu chờ trước khi gửi lại,
-      hãy làm theo thời gian được hiển thị tại hành động gửi lại.
+      If the service requires waiting before resending,
+      follow the time displayed at the resend action.
     </p>
   </details>
 </main>
 ```
 
-Các đường dẫn trên minh họa vai trò điều hướng. Việc sửa định danh hoặc đổi phương thức trong một ứng dụng thực tế cần xử lý trạng thái giao dịch tương ứng ở server.
+The paths above illustrate navigation roles. Editing an identifier or switching methods in a real application needs to handle the corresponding transaction state on the server.
 
-`details` và `summary` cung cấp một cấu trúc HTML có sẵn để mở, đóng phần nội dung bổ sung. Không cần thêm một `button` khác bên trong `summary` chỉ để thực hiện cùng thao tác.
+`details` and `summary` provide a built-in HTML structure to open and close supplemental content. There is no need to add another `button` inside `summary` just to perform the same toggle.
 
-Phần mở rộng không được chứa lỗi bắt buộc phải sửa nhưng lại đóng kín sau khi gửi biểu mẫu thất bại. Khi một nội dung trở thành thiết yếu ở trạng thái mới, cần đưa nó vào nơi dễ thấy hoặc mở vùng chứa phù hợp rồi dẫn người dùng đến vấn đề.
+An expandable section must not contain a required error that must be fixed while remaining closed after a failed form submission. When content becomes essential in a new state, bring it to a visible area or open the containing region and guide the user to the issue.
 
-## 7. Khi dùng disclosure tùy chỉnh
+## 7. When using a custom disclosure
 
-Nếu hệ thống thiết kế cần một disclosure tùy chỉnh, điều khiển phải có ngữ nghĩa và trạng thái rõ ràng. Với một nút HTML, có thể biểu thị trạng thái qua `aria-expanded` và liên kết tới vùng được điều khiển bằng `aria-controls`.
+If the design system requires a custom disclosure, the control must have clear semantics and state. With an HTML button, state can be expressed via `aria-expanded` and linked to the controlled region using `aria-controls`.
 
 ```html
 <button
@@ -159,13 +159,13 @@ Nếu hệ thống thiết kế cần một disclosure tùy chỉnh, điều khi
   aria-expanded="false"
   aria-controls="recovery-help-panel"
 >
-  Vì sao cần thêm bước xác minh?
+  Why is an additional verification step needed?
 </button>
 
 <div id="recovery-help-panel" hidden>
   <p>
-    Dịch vụ cần thêm bằng chứng trước khi cho phép thay đổi
-    phương thức truy cập tài khoản.
+    The service needs additional evidence before allowing changes
+    to account access methods.
   </p>
 </div>
 ```
@@ -189,102 +189,102 @@ helpToggle.addEventListener('click', () => {
 });
 ```
 
-Theo [WAI-ARIA APG — Disclosure Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/), điều khiển mở/đóng có vai trò button, hỗ trợ kích hoạt bằng `Enter` và `Space`, đồng thời phản ánh trạng thái qua `aria-expanded`. Dùng `button` native giúp có sẵn hành vi bàn phím cơ bản đó.
+According to [WAI-ARIA APG — Disclosure Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/), the expand/collapse control has a button role, supports activation with `Enter` and `Space`, and reflects state via `aria-expanded`. Using a native `button` provides that basic keyboard behavior out of the box.
 
-Khi chỉ mở phần giải thích, thường có thể giữ focus trên nút để người dùng tự tiếp tục đọc hoặc nhấn `Tab`. Nếu chuyển hẳn sang bước mới, cần xử lý focus theo ngữ cảnh điều hướng. Không tự kéo focus khỏi ô nhập chỉ vì một phần trợ giúp vừa được cập nhật.
+When only opening an explanation, focus can usually stay on the button so the user can continue reading or press `Tab`. If transitioning completely to a new step, manage focus according to the navigation context. Do not pull focus away from an input box just because a help section was updated.
 
-Nếu một vùng sắp đóng đang chứa phần tử có focus, cần đưa focus về vị trí phù hợp trước khi ẩn nó. Không chỉ thay biểu tượng mũi tên mà quên đồng bộ trạng thái hiển thị và trạng thái truy cập.
+If a region about to close contains the focused element, move focus to an appropriate location before hiding it. Do not merely swap an arrow icon while forgetting to synchronize visibility state and accessibility state.
 
-## 8. Điều phối nhánh mà không tạo đường bỏ qua xác minh
+## 8. Routing branches without creating verification bypasses
 
-Một hành động như “Thử cách khác” rất quan trọng với người mất thiết bị. Tuy nhiên, hành động này chỉ mở một nhánh được chính sách cho phép; nó không tự giảm yêu cầu chứng minh quyền khôi phục.
+An action like “Try another way” is very important for someone who lost a device. However, this action only opens a branch permitted by policy; it does not automatically lower the requirement to prove recovery eligibility.
 
-Ví dụ, một người không còn dùng được passkey có thể được hướng dẫn thử một thiết bị đã đăng ký khác hoặc một phương án khôi phục được hỗ trợ. Không nên khẳng định rằng mất một thiết bị luôn đồng nghĩa mất mọi passkey, cũng không tự coi một phương án thay thế là đủ cho mọi tài khoản.
+For example, someone who can no longer use a passkey may be guided to try another registered device or a supported recovery option. It should not be assumed that losing one device always means losing all passkeys, nor should an alternative automatically be treated as sufficient for every account.
 
-Ở phía server, có thể hình dung việc mở lớp thông tin tiếp theo như sau:
+On the server side, revealing the next layer of information can be envisioned as follows:
 
 ```text
-Nhận hành động của người dùng
+Receive user action
     ↓
-Tải ngữ cảnh khôi phục và trạng thái hiện tại
+Load recovery context and current state
     ↓
-Kiểm tra hành động có hợp lệ tại trạng thái này không
+Check whether the action is valid in this state
     ↓
-Đánh giá bằng chứng và điều kiện chính sách
+Evaluate evidence and policy conditions
     ↓
-Thực hiện chuyển trạng thái nếu được phép
+Perform state transition if permitted
     ↓
-Trả đúng dữ liệu và hành động người dùng được xem tiếp
+Return the exact data and actions the user is allowed to see next
 ```
 
-Không dùng một cờ client như `showResetForm=true` hoặc `currentStep=4` để cho phép đổi mật khẩu. Người yêu cầu có thể thay cờ, gọi trực tiếp endpoint hoặc gửi lại yêu cầu cũ.
+Do not use a client flag such as `showResetForm=true` or `currentStep=4` to authorize password changes. A requester can alter the flag, call the endpoint directly, or replay an old request.
 
-Khi chuyển phương thức, phải quyết định rõ thử thách trước còn hiệu lực hay bị thay thế, hạn mức được tính thế nào và bằng chứng nào được giữ lại. Đây là quyết định trạng thái của server; đóng một panel không tự hủy token, còn mở panel khác không tự tạo bằng chứng mới.
+When switching methods, it must be clearly decided whether the previous challenge remains valid or is replaced, how rate limits are counted, and which evidence is retained. These are server state decisions; closing a panel does not automatically revoke a token, and opening another panel does not automatically generate new evidence.
 
-Quyền đặt lại mật khẩu, thay MFA, thu hồi session và thêm passkey cũng cần phạm vi rõ ràng. Giao diện không nên đưa tất cả tác vụ vào một nhóm mang tên “Khôi phục hoàn tất” nếu giao dịch chỉ được phép thực hiện một tác vụ.
+Permissions to reset a password, replace MFA, revoke sessions, and add a passkey also need clear scopes. The UI should not group all tasks under a label named “Recovery complete” if the transaction is only authorized to perform one task.
 
-## 9. Lỗi, chờ xử lý và hết hạn cũng cần được tiết lộ đúng lúc
+## 9. Errors, waiting, and expiration also need timely disclosure
 
-Progressive disclosure hữu ích nhất khi nội dung mở thêm phù hợp với vấn đề đang xảy ra, thay vì đưa mọi lỗi dự đoán được lên màn hình từ đầu.
+Progressive disclosure is most useful when the revealed content matches the problem currently occurring, rather than putting every foreseeable error on the screen from the start.
 
-| Tình huống | Cần hiển thị ngay | Chi tiết có thể mở thêm |
+| Situation | Must display immediately | Expandable detail |
 | --- | --- | --- |
-| Thiếu dữ liệu bắt buộc | Trường cần sửa và cách sửa ngắn gọn | Ví dụ định dạng nếu cần |
-| Chưa nhận được thông báo | Hành động chính và trạng thái chờ phù hợp | Hướng dẫn tìm thư hoặc kiểm tra thiết bị |
-| Yêu cầu đang được xử lý | Xác nhận hệ thống đang xử lý, tránh gửi lặp | Giải thích thêm nếu có độ trễ đáng kể |
-| Mã không dùng được | Thông báo an toàn và đường thử lại hoặc bắt đầu lại | Giải thích cách dùng đúng loại mã |
-| Giao dịch hết hạn | Nêu rõ không thể tiếp tục bằng giao dịch cũ | Cách bắt đầu một giao dịch mới |
-| Cần xem xét thêm | Trạng thái tiếp nhận và hành động người dùng còn có thể làm | Giải thích quy trình ở mức phù hợp |
+| Missing required data | Field to fix and concise correction guidance | Format example if needed |
+| Notification not yet received | Primary action and appropriate waiting state | Instructions to search mail or check device |
+| Request is being processed | Confirm the system is processing, avoid duplicate submissions | Further explanation if there is significant delay |
+| Code unusable | Safe message and path to retry or start over | Explanation of how to use the right type of code |
+| Transaction expired | Clearly state cannot continue with the old transaction | How to start a new transaction |
+| Needs further review | Acceptance status and actions the user can still take | Process explanation at an appropriate level |
 
-Không hứa “sắp xong” nếu nhánh hỗ trợ còn cần xem xét thủ công và chưa có thời gian xác định. Nếu có khoảng chờ do chính sách an toàn, cần giải thích hành động tiếp theo mà người dùng có thể thực hiện; không trình bày khoảng chờ như một sự cố kỹ thuật nếu đó không phải sự thật.
+Do not promise “almost done” if the support branch still requires manual review and has no definite timeframe. If there is a waiting period due to security policy, explain the next action the user can take; do not present a policy wait as a technical outage if that is not true.
 
-Thông tin thời gian hết hạn và thời gian được gửi lại phải dựa trên trạng thái server. Mở lại trang hoặc đóng rồi mở trợ giúp không được làm mới thời hạn thực của thử thách.
+Expiration times and resend availability times must be based on server state. Reopening the page or closing and reopening help must not refresh the true deadline of the challenge.
 
-Khi lỗi liên quan đến bí mật hoặc trạng thái tài khoản, nội dung chi tiết vẫn phải tuân thủ quyền tiết lộ. Không để phần “Xem chi tiết lỗi” làm lộ tài khoản có tồn tại, yếu tố nào đang được đăng ký hoặc cơ chế đánh giá rủi ro nội bộ.
+When an error involves secrets or account status, detailed content must still obey disclosure permissions. Do not let a “View error details” section reveal whether the account exists, which factors are registered, or internal risk evaluation mechanisms.
 
-## 10. Quay lại, tải lại và tiếp tục trên thiết bị khác
+## 10. Going back, reloading, and continuing on another device
 
-Người dùng khôi phục thường phải chuyển từ trình duyệt sang ứng dụng email hoặc sang thiết bị khác. Trải nghiệm cần phân biệt trạng thái trình bày với trạng thái giao dịch:
+Users performing recovery often have to switch from the browser to an email app or to another device. The experience needs to distinguish presentation state from transaction state:
 
-- Việc một phần trợ giúp đang mở hay đóng là trạng thái trình bày.
-- Việc thử thách đã được xác minh, đã hết hạn hoặc đã dùng là trạng thái nghiệp vụ.
-- Việc có được phép đặt lại mật khẩu hay thay MFA là quyết định cấp quyền trong giao dịch.
+- Whether a help section is expanded or collapsed is presentation state.
+- Whether a challenge has been verified, expired, or used is business/transaction state.
+- Whether resetting the password or replacing MFA is permitted is an authorization decision within the transaction.
 
-Khi tải lại, server phải xác định lại màn hình phù hợp từ trạng thái thực. Không phục hồi quyền chỉ bằng bước cuối cùng được lưu trong `localStorage`. Nếu có lưu sở thích trình bày, tránh lưu token, mã dự phòng hoặc bằng chứng nhạy cảm cùng với chúng.
+On reload, the server must re-determine the appropriate screen from the actual state. Do not restore authorization simply from the last step saved in `localStorage`. If presentation preferences are saved, avoid storing tokens, backup codes, or sensitive evidence alongside them.
 
-Khi nhấn quay lại, người dùng có thể sửa thông tin hoặc đổi phương thức, nhưng hành động đó không tự đảo ngược một token đã dùng hoặc khôi phục lại quyền đã hết hạn. Nếu thay đổi định danh làm ngữ cảnh cũ không còn phù hợp, giao diện cần giải thích bước phải làm lại.
+When pressing back, the user can edit information or switch methods, but that action does not automatically reverse a used token or restore expired authorization. If changing the identifier makes the old context invalid, the UI needs to explain which step must be redone.
 
-Với giao dịch hoàn tất trên tab khác, tab hiện tại cần xử lý phản hồi mới từ server và dẫn tới trạng thái đúng. Không để một biểu mẫu cũ tiếp tục khẳng định người dùng còn được phép sử dụng thử thách đó.
+For a transaction completed in another tab, the current tab needs to handle the updated response from the server and navigate to the right state. Do not let a stale form keep asserting that the user is still allowed to use that challenge.
 
-Một luồng tốt cũng không buộc người dùng đọc lại mọi hướng dẫn đã hiểu chỉ vì họ mở phần trợ giúp. Giữ việc khám phá thông tin bổ sung độc lập với việc bắt đầu lại giao dịch, trừ khi chính người dùng chọn hành động làm thay đổi giao dịch.
+A good flow also does not force users to re-read every instruction they already understood just because they opened a help section. Keep exploring supplemental information independent from restarting the transaction, unless the user explicitly selects an action that changes the transaction.
 
-## 11. Những cách áp dụng phản tác dụng
+## 11. Counterproductive ways of applying it
 
-| Thiết kế | Vì sao gây khó khăn | Hướng thay đổi |
+| Design | Why it causes difficulty | Better direction |
 | --- | --- | --- |
-| Hiển thị tất cả phương thức và chính sách trên trang đầu | Người dùng phải tự phân loại quá nhiều thông tin | Tổ chức theo quyết định và trạng thái hiện tại |
-| Mọi đoạn văn đều nằm trong accordion | Người dùng phải mở nhiều nơi để hiểu bước cơ bản | Giữ nội dung thiết yếu ở ngoài vùng thu gọn |
-| Liên kết chỉ ghi “Xem thêm” | Khó biết nội dung có giải quyết vấn đề của mình không | Dùng nhãn mô tả như “Tôi chưa nhận được mã” |
-| Giấu đường mất thiết bị trong nhiều lớp trợ giúp | Người dùng bị mắc kẹt ở phương thức không thể dùng | Hiển thị đường thay thế dễ tìm |
-| Tự gửi OTP khi mở phương thức | Hành động tìm hiểu tạo tác dụng ngoài mong đợi | Tách mở thông tin và xác nhận gửi |
-| Chỉ ẩn biểu mẫu chưa được phép bằng CSS | Giao diện bị dùng như cơ chế cấp quyền | Kiểm tra dữ liệu và hành động ở server |
-| Luôn đưa focus về đầu trang khi mở trợ giúp | Người dùng mất vị trí đang đọc hoặc nhập | Xử lý focus theo loại thay đổi |
-| Giấu hệ quả thay MFA trong phần chú thích | Người dùng không hiểu tác động trước khi xác nhận | Hiển thị hệ quả tại điểm quyết định |
+| Showing all methods and policies on the first page | Users must sort through too much information themselves | Organize by current decision and state |
+| Placing every paragraph inside an accordion | Users must open multiple places to understand basic steps | Keep essential content outside collapsible areas |
+| Links labeled only “Learn more” | Hard to tell if the content solves their specific problem | Use descriptive labels like “I have not received a code” |
+| Hiding the lost-device path inside multiple layers of help | Users get stuck on a method they cannot use | Show alternative paths prominently |
+| Auto-sending OTP when opening a method | Exploration triggers unintended side effects | Separate viewing info from confirming send |
+| Only hiding unauthorized forms with CSS | UI is treated as an authorization mechanism | Check data and actions on the server |
+| Always moving focus to top of page when opening help | Users lose their reading or typing position | Manage focus according to the type of change |
+| Hiding MFA replacement consequences in footnotes | Users do not understand the impact before confirming | Display consequences at the decision point |
 
-Một số lựa chọn có thể cần nhiều lời giải thích hơn, nhất là khi liên quan đến thiết bị bị mất hoặc nghi ngờ tài khoản bị chiếm đoạt. Không áp dụng quy tắc cứng như “mỗi màn hình chỉ được có một câu” nếu điều đó làm thiếu thông tin quyết định.
+Some choices may need more explanation, especially when a lost device or suspected account takeover is involved. Do not apply a rigid rule such as “each screen may only have one sentence” if doing so omits decision-critical information.
 
-## 12. Tình huống vận dụng
+## 12. Applied scenario
 
-Một người dùng quên mật khẩu và không còn điện thoại chứa ứng dụng MFA. Họ vẫn truy cập được một kênh liên hệ đã đăng ký và có mã dự phòng được lưu từ trước. Dịch vụ phải quyết định tổ hợp bằng chứng nào đáp ứng chính sách; giao diện chỉ trình bày các nhánh được phép.
+A user forgot their password and no longer has the phone containing their MFA app. They still have access to a registered contact channel and have a previously saved backup code. The service must decide which combination of evidence satisfies policy; the UI only presents the permitted branches.
 
-Một cách tổ chức phù hợp là:
+A suitable way to organize this is:
 
-1. Màn hình đầu yêu cầu thông tin định danh cần thiết, có đường trợ giúp rõ ràng.
-2. Phản hồi công khai hướng dẫn bước tiếp theo mà không xác nhận cấu hình tài khoản.
-3. Sau khi có ngữ cảnh xác minh phù hợp, giao diện hiển thị những tác vụ và phương thức được server cho phép.
-4. Khi người dùng cho biết mất điện thoại, nhánh tiếp theo giải thích bằng chứng thay thế cần cung cấp theo chính sách.
-5. Phần giải thích dài về mã dự phòng có thể mở thêm; yêu cầu nhập mã và lỗi cần sửa vẫn luôn dễ thấy.
-6. Trước một thay đổi như thay MFA, hệ quả thực tế được hiển thị trực tiếp để người dùng xác nhận có hiểu biết.
-7. Kết quả cuối nói rõ tác vụ nào đã hoàn thành và hành động tiếp theo, như đăng nhập lại hoặc xem lại thiết bị theo chính sách.
+1. The first screen asks for the required identifier information, with a clear help path.
+2. The public response guides the next step without confirming account configuration.
+3. Once a suitable verification context exists, the UI shows the tasks and methods permitted by the server.
+4. When the user indicates they lost their phone, the next branch explains the alternative evidence required by policy.
+5. Long explanations about backup codes can be expandable; code input requirements and errors to fix always remain easily visible.
+6. Before a change such as replacing MFA, the actual consequences are displayed directly so the user gives informed confirmation.
+7. The final outcome clearly states which tasks completed and the next action, such as signing in again or reviewing devices per policy.
 
-Thiết kế progressive disclosure cho khôi phục tài khoản cần thống nhất ba điều: **thông tin người dùng cần ngay lúc này, thông tin ngữ cảnh hiện tại được phép xem và hành động server thực sự cho phép thực hiện**. Khi ba điều đó khớp nhau, giao diện có thể dễ hiểu hơn mà vẫn bảo toàn các ranh giới xác minh và quyền khôi phục.
+Designing progressive disclosure for account recovery needs to align three things: **what information the user needs right now, what information the current context is allowed to view, and what actions the server actually permits**. When those three align, the UI can be easier to understand while preserving verification boundaries and recovery authorization.

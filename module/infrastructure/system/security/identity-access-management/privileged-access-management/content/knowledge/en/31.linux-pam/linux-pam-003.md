@@ -1,138 +1,138 @@
-# Root login restriction — Hạn chế đăng nhập trực tiếp bằng root
+# Root login restriction
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Hạn chế đăng nhập bằng root là kiểm soát đường đi vào quyền quản trị cao nhất của máy Linux. Trong quản trị truy cập đặc quyền (Privileged Access Management — PAM), mục tiêu là xác định được người hoặc hệ thống yêu cầu quyền, chỉ cấp quyền cần thiết trong thời gian phù hợp, và giữ được bằng chứng sử dụng quyền đó.
+Restricting root login means controlling the entry paths to the highest administrative privilege on a Linux machine. In Privileged Access Management (PAM), the goal is to identify the person or system requesting privilege, grant only the necessary privilege for an appropriate duration, and retain evidence of how that privilege was used.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chặn root qua SSH, khóa mật khẩu root, hạn chế đăng nhập console và kiểm soát chuyển sang root.
-- Thiết kế luồng quản trị bằng tài khoản định danh, quyền nâng có kiểm soát và cơ chế khẩn cấp.
-- Áp dụng chính sách SSH theo từng giai đoạn, kiểm tra cấu hình hiệu lực và thử kết nối mới.
-- Nhận diện các phụ thuộc như backup, automation, bastion và cloud console trước khi thay đổi.
-- Thu thập bằng chứng cho kiểm toán và xử lý sai lệch cấu hình.
+- Distinguish blocking root over SSH, locking the root password, restricting console login, and controlling transitions to root.
+- Design an administrative workflow using named personal accounts, controlled privilege elevation, and emergency mechanisms.
+- Apply SSH policies in stages, verify effective configuration, and test with new connections.
+- Identify dependencies such as backups, automation, bastions, and cloud consoles before making changes.
+- Collect audit evidence and remediate configuration drift.
 
-Các ví dụ hướng đến máy Linux chạy OpenSSH và, ở phần quản lý dịch vụ, systemd. Tên dịch vụ, đường dẫn chương trình, tích hợp định danh và PAM stack có thể khác giữa các bản phân phối. Những lệnh thay đổi cấu hình trong bài là thao tác thực hành cho máy lab hoặc kế hoạch thay đổi đã được tổ chức cho phép; không phải một script chạy hàng loạt.
+The examples target Linux hosts running OpenSSH and, for service management, systemd. Service names, binary paths, identity integrations, and PAM stacks may vary across distributions. Configuration-changing commands in this lesson are lab exercises or steps for an organizationally approved change plan; they are not a script to run blindly in bulk.
 
-Ở đây cần phân biệt hai nghĩa của chữ PAM:
+Here we must distinguish two meanings of PAM:
 
-- **Privileged Access Management** là chương trình quản trị quyền đặc biệt của toàn bộ module.
-- **Linux-PAM** là cơ chế Pluggable Authentication Modules mà các chương trình như login, su hoặc sshd có thể tích hợp.
+- **Privileged Access Management** is the privileged access governance program covering the entire module.
+- **Linux-PAM** is the Pluggable Authentication Modules framework that programs such as login, su, or sshd can integrate with.
 
-Linux-PAM có thể thực thi một phần chính sách, nhưng không tự cung cấp đầy đủ phê duyệt JIT, quản lý vault, ghi phiên và kiểm toán cho tổ chức.
+Linux-PAM can enforce part of a policy, but it does not by itself provide full JIT approval, vaulting, session recording, and organizational auditing.
 
-## 2. Root là một danh tính và cũng là một mức quyền
+## 2. Root is both an identity and a privilege level
 
-Tài khoản root thường có UID 0 trong không gian định danh của hệ điều hành. Khi đánh giá rủi ro, không chỉ tìm chuỗi tên người dùng root: một tài khoản có tên khác nhưng mang UID 0 cũng cần được giải trình. Trên hệ thống có container hoặc user namespace, UID bên trong một môi trường không nhất thiết tương đương với quyền root trên host; cần ghi rõ phạm vi kiểm tra.
+The root account typically has UID 0 in the operating system's identity namespace. When assessing risk, do not search only for the username string root: an account with a different name carrying UID 0 must also be accounted for. On systems with containers or user namespaces, UID 0 inside an environment does not necessarily equal root privilege on the host; clearly document the inspection scope.
 
-Kiểm soát root login tập trung vào việc một chủ thể bắt đầu phiên hoặc yêu cầu thực thi bằng danh tính root. Nó không có nghĩa là mọi tiến trình UID 0 đều phải biến mất. Một số thành phần hệ thống vẫn cần quyền cao để khởi động hoặc thực hiện chức năng được thiết kế.
+Root login control focuses on a subject initiating a session or requesting execution under the root identity. It does not mean every UID 0 process must disappear. Some system components still require elevated privileges to start or perform their designed functions.
 
-Ví dụ, có ba tình huống khác nhau:
+For example, consider three distinct scenarios:
 
-1. Minh dùng khóa SSH chung để đăng nhập thẳng thành root.
-2. Minh đăng nhập bằng tài khoản cá nhân, sau đó được phép chạy một tác vụ quản trị qua sudo.
-3. Một dịch vụ hệ thống chạy dưới UID 0 khi máy khởi động.
+1. Minh uses a shared SSH key to log in directly as root.
+2. Minh logs in with a personal account, then is permitted to run an administrative task via sudo.
+3. A system service runs under UID 0 at boot time.
 
-Chặn tình huống thứ nhất không tự động loại bỏ tình huống thứ hai hoặc thứ ba. Việc đánh giá quyền của dịch vụ và phạm vi sudo vẫn phải thực hiện riêng.
+Blocking the first scenario does not automatically eliminate the second or third. Service privilege assessment and sudo scope review must still be performed separately.
 
-### Vì sao hạn chế đăng nhập trực tiếp?
+### Why restrict direct login?
 
-Khi nhiều người dùng cùng root và cùng một credential, máy đích khó trả lời người nào thực hiện thay đổi. Một bản ghi “root đã đăng nhập” chỉ xác nhận tài khoản đích. Muốn quy trách nhiệm, cần liên kết danh tính nguồn, phiên truy cập, phê duyệt và hành động.
+When multiple people use root with a shared credential, the target host cannot easily tell who made a change. A log entry stating "root logged in" only confirms the target account. Accountability requires linking source identity, access session, approval, and action.
 
-Hạn chế root login tạo một điểm kiểm soát trước khi có quyền cao. Tài khoản cá nhân có thể chịu chính sách vòng đời, xác thực mạnh và thu hồi riêng; bước nâng quyền có thể gắn với tác vụ, máy chủ, thời hạn và lý do. Lợi ích này chỉ đạt được khi không thay root chung bằng một tài khoản admin chung có quyền không giới hạn.
+Restricting root login creates a checkpoint before elevated privileges are obtained. Personal accounts can be governed by lifecycle policies, strong authentication, and individual revocation; the elevation step can be tied to task, host, duration, and justification. This benefit is only achieved if shared root is not simply replaced by a shared admin account with unlimited privileges.
 
-## 3. Lập bản đồ mọi đường vào quyền root
+## 3. Mapping all entry paths to root privilege
 
-Một cấu hình SSH chỉ kiểm soát các kết nối đi qua đúng SSH daemon đó. Hệ thống còn có thể có serial console, console của hypervisor, cơ chế cứu hộ, công cụ quản lý tập trung hoặc một SSH daemon khác.
+An SSH configuration controls only connections passing through that specific SSH daemon. A system may also have a serial console, hypervisor console, rescue mechanism, centralized management agent, or another SSH daemon.
 
-| Đường truy cập | Điểm kiểm soát cần xem | Điều cần chứng minh |
+| Access path | Control point to inspect | What must be proven |
 |---|---|---|
-| SSH trực tiếp bằng root | Cấu hình hiệu lực của từng sshd | Kết nối mới tới đúng listener bị từ chối theo chính sách |
-| SSH bằng người dùng rồi sudo | Danh tính nguồn và chính sách sudo | Chỉ người được cấp quyền mới thực hiện tác vụ cho phép |
-| Chuyển tài khoản bằng su | PAM stack của su và chính sách tổ chức | Việc chuyển tài khoản không trở thành đường dùng mật khẩu root chung |
-| Console vật lý hoặc serial | Chương trình login, PAM stack, quyền truy cập console | Đường này có xác thực và chủ sở hữu rõ ràng |
-| Cloud hoặc hypervisor console | IAM ở lớp quản lý, quyền mở console và quy trình cứu hộ | Có thể quy trách nhiệm cả thao tác ngoài SSH |
-| Backup, deploy, orchestration | Danh tính máy, credential, quyền lệnh | Có phương án thay thế trước khi chặn root |
-| Rescue hoặc boot từ môi trường khác | Bảo vệ nền tảng, ổ đĩa và quy trình khẩn cấp | Rủi ro ngoài hệ điều hành đang chạy được kiểm soát |
+| Direct SSH as root | Effective configuration of each sshd | New connections to that listener are denied per policy |
+| SSH as user then sudo | Source identity and sudo policy | Only authorized users perform permitted tasks |
+| Account switching via su | su's PAM stack and organizational policy | Account switching does not become a path for a shared root password |
+| Physical or serial console | login program, PAM stack, console access rights | This path has clear authentication and ownership |
+| Cloud or hypervisor console | Management-plane IAM, console opening rights, and rescue procedures | Operations outside SSH remain accountable |
+| Backup, deploy, orchestration | Machine identity, credentials, command privileges | Alternative exists before blocking root |
+| Rescue or booting from external media | Platform, disk, and emergency procedure protections | Risks outside the running OS are controlled |
 
-Một luồng quản trị mong muốn có thể được mô tả như sau:
+A desired administrative flow can be illustrated as follows:
 
 ~~~mermaid
 flowchart LR
-    A[Người dùng định danh] --> B[Xác thực qua điểm truy cập quản trị]
-    B --> C[Tài khoản cá nhân trên Linux]
-    C --> D{Có quyền cho tác vụ và thời hạn này?}
-    D -->|Có| E[Thực thi quyền cần thiết]
-    D -->|Không| F[Từ chối và ghi nhận]
-    E --> G[Đối soát phê duyệt và bằng chứng phiên]
+    A[Named user] --> B[Authenticate via management access point]
+    B --> C[Personal account on Linux]
+    C --> D{Authorized for this task and duration?}
+    D -->|Yes| E[Execute required privilege]
+    D -->|No| F[Deny and record]
+    E --> G[Reconcile approval and session evidence]
 ~~~
 
-Bastion hoặc cổng PAM không tự bảo đảm rằng host đích chỉ nhận truy cập qua nó. Nếu còn một đường mạng trực tiếp và credential khác, người dùng vẫn có thể bỏ qua điểm kiểm soát. Cần kiểm tra cả đường mạng lẫn cơ chế xác thực tại host.
+A bastion or PAM gateway does not automatically guarantee the target host accepts access only through it. If a direct network path and another credential remain, users can bypass the checkpoint. Both network paths and host-level authentication mechanisms must be verified.
 
-## 4. Xây dựng chính sách trước khi chỉnh cấu hình
+## 4. Establishing policy before changing configuration
 
-Một chính sách thực dụng nên trả lời được các câu hỏi sau:
+A practical policy should answer the following questions:
 
-- Người vận hành thông thường có được đăng nhập trực tiếp bằng root qua SSH không?
-- Sau khi đăng nhập bằng tài khoản cá nhân, họ được làm gì và trong bao lâu?
-- Automation nào đang yêu cầu root và ai chịu trách nhiệm chuyển đổi?
-- Khi hệ thống định danh hoặc cổng PAM gặp sự cố, ai có thể dùng đường khẩn cấp?
-- Bằng chứng nào được lưu, lưu ở đâu và ai được xem?
-- Ngoại lệ có ngày hết hạn và kế hoạch đóng hay chưa?
+- Are regular operators permitted to log in directly as root over SSH?
+- After logging in with a personal account, what are they allowed to do and for how long?
+- Which automation currently requires root, and who owns its migration?
+- When the identity system or PAM gateway fails, who can use the emergency path?
+- What evidence is stored, where is it kept, and who can view it?
+- Do exceptions have expiration dates and closure plans?
 
-Ví dụ chính sách cho một nhóm máy ứng dụng:
+Example policy for an application host group:
 
-> Phiên quản trị thường lệ bắt đầu bằng tài khoản cá nhân. SSH trực tiếp bằng root bị chặn. Quyền đặc biệt được cấp theo tác vụ và thời hạn. Truy cập cứu hộ đi qua console được bảo vệ bằng IAM riêng, có phê duyệt, ghi nhận và rà soát sau sử dụng.
+> Routine administrative sessions start with a personal account. Direct SSH as root is blocked. Elevated privileges are granted per task and duration. Rescue access goes through a console protected by separate IAM, with approval, logging, and post-use review.
 
-Đây là thiết kế mẫu, không phải yêu cầu rằng mọi hệ thống đều dùng cùng một công cụ. Với máy độc lập, quy trình có thể đơn giản hơn; với hạ tầng nhạy cảm, cần liên kết phê duyệt, JIT, vault và giám sát phiên.
+This is a sample design, not a requirement that every system use the same tooling. For standalone hosts, workflows may be simpler; for sensitive infrastructure, approvals, JIT, vaulting, and session monitoring must be integrated.
 
-Không dùng câu “root đã bị khóa” làm mô tả chính sách. Hãy ghi rõ “SSH trực tiếp bằng root bị từ chối trên listener nào”, “mật khẩu root có trạng thái gì” và “đường cứu hộ nào còn được phép”.
+Do not use the phrase "root is locked" as a policy description. State explicitly "direct SSH as root is denied on which listeners," "what state the root password is in," and "which rescue paths remain permitted."
 
-## 5. Kiểm soát SSH: PermitRootLogin
+## 5. SSH control: PermitRootLogin
 
-Cấu hình cốt lõi cho chính sách chặn root qua OpenSSH là:
+The core configuration directive for blocking root via OpenSSH is:
 
 ~~~text
 PermitRootLogin no
 ~~~
 
-Ý nghĩa cần nhớ:
+Values to remember:
 
-| Giá trị | Hành vi liên quan đến root |
+| Value | Behavior regarding root |
 |---|---|
-| yes | Cho phép root đăng nhập nếu vượt qua các kiểm tra khác |
-| prohibit-password | Chặn password và keyboard-interactive cho root; vẫn có thể cho phép khóa công khai |
-| forced-commands-only | Chỉ cho phép xác thực khóa công khai với lệnh cưỡng bức được quy định |
-| no | Không cho root đăng nhập qua SSH |
+| yes | Permits root login if other checks pass |
+| prohibit-password | Blocks password and keyboard-interactive for root; may still allow public keys |
+| forced-commands-only | Permits only public-key authentication with a configured forced command |
+| no | Disallows root login over SSH |
 
-Các giá trị và phạm vi này được mô tả trong [tài liệu PermitRootLogin của OpenSSH](https://man.openbsd.org/sshd_config.5#PermitRootLogin).
+These values and scopes are described in [OpenSSH's PermitRootLogin documentation](https://man.openbsd.org/sshd_config.5#PermitRootLogin).
 
-Vì vậy, prohibit-password không đáp ứng một yêu cầu “cấm SSH trực tiếp bằng root”. Một khóa riêng cũ, một cơ chế phân phối khóa hoặc chứng thư SSH còn được tin cậy có thể tiếp tục là đường xác thực nếu chính sách máy cho phép.
+Therefore, prohibit-password does not satisfy a requirement to "forbid direct SSH as root." An old private key, a key distribution mechanism, or a still-trusted SSH certificate can remain a valid authentication path if host policy allows it.
 
-Không suy rằng đổi PasswordAuthentication thành no là đủ cho root restriction. Đây là một lựa chọn phương thức xác thực, có thể ảnh hưởng tất cả người dùng trong phạm vi cấu hình. Chính sách đăng nhập root nên được thể hiện trực tiếp bằng PermitRootLogin và được kiểm tra theo ngữ cảnh.
+Do not assume changing PasswordAuthentication to no suffices for root restriction. That is an authentication method setting that may affect all users within the configuration scope. Root login policy should be expressed directly via PermitRootLogin and verified in context.
 
-### Cấu hình trên đĩa và cấu hình hiệu lực
+### On-disk configuration vs. effective configuration
 
-Trước khi sửa, cần xác định daemon đang dùng file nào, có Include nào và có khối Match nào áp dụng. Không chỉ tìm thấy một dòng rồi kết luận.
+Before editing, determine which file the daemon uses, which Includes exist, and which Match blocks apply. Do not find one line and stop investigating.
 
-OpenSSH thường dùng giá trị gặp đầu tiên cho một tùy chọn; các khối Match áp dụng theo ngữ cảnh có thể thay đổi kết quả so với phần toàn cục. Vì vậy, không dựa vào quy tắc “thêm dòng cuối để ghi đè”. Xem [quy tắc cấu hình](https://man.openbsd.org/sshd_config.5#DESCRIPTION) và [Match](https://man.openbsd.org/sshd_config.5#Match).
+OpenSSH generally uses the first value encountered for an option; Match blocks applied conditionally can alter outcomes compared to the global section. Therefore, do not rely on a "append at the end to override" rule. See [configuration rules](https://man.openbsd.org/sshd_config.5#DESCRIPTION) and [Match](https://man.openbsd.org/sshd_config.5#Match).
 
-Một số lỗi triển khai thường gặp:
+Common deployment mistakes:
 
-- Sửa file mặc định trong khi dịch vụ được chạy với một file cấu hình khác.
-- Thêm một file drop-in nhưng file đó không được Include.
-- Đặt cấu hình vào vị trí đang thuộc một khối Match ngoài dự kiến.
-- Kiểm tra kết quả toàn cục nhưng bỏ sót ngoại lệ theo địa chỉ nguồn.
-- Chỉ kiểm tra cổng 22 trong khi còn listener quản trị khác.
-- Đổi file thủ công rồi bị công cụ cấu hình hoặc quá trình tạo máy ghi lại.
+- Editing the default file while the service runs with a different configuration file.
+- Adding a drop-in file that is not covered by an Include directive.
+- Placing a directive inside an unexpected Match block.
+- Checking the global result while missing source-address exceptions.
+- Checking only port 22 while another administrative listener exists.
+- Editing a file manually only to have it overwritten by configuration management or machine reprovisioning.
 
-Cần sửa ở nguồn quản lý cấu hình của hệ thống và kiểm tra trạng thái thực tế sau khi triển khai.
+Changes must be made in the system's configuration management source and verified in live state after deployment.
 
-## 6. Kiểm tra trước thay đổi
+## 6. Pre-change checks
 
-### 6.1. Xác minh đường quản trị thay thế
+### 6.1. Verify the alternative administrative path
 
-Tạo hoặc cấp tài khoản định danh qua cơ chế quản lý được tổ chức sử dụng. Sau đó thử từ một kết nối mới, không chỉ từ phiên root đang mở:
+Create or provision a named account via the organization's identity management mechanism. Then test from a new connection, not merely from an already open root session:
 
 ~~~bash
 ssh alice@linux-lab.example
@@ -140,19 +140,19 @@ id
 sudo -l
 ~~~
 
-Lệnh sudo -l giúp xem quyền được cấp cho tài khoản. Nếu chính sách lab cho phép thực thi id với quyền root, có thể kiểm tra:
+`sudo -l` shows the privileges granted to the account. If lab policy permits running id as root, you can test:
 
 ~~~bash
 sudo /usr/bin/id -u
 ~~~
 
-Kết quả 0 xác nhận lệnh đó chạy với effective UID 0. Nó không chứng minh tài khoản chỉ có quyền tối thiểu hoặc mọi thao tác nâng quyền đều được ghi đầy đủ. Đừng thêm quyền ALL chỉ để làm cho bài kiểm thử thành công; hãy chọn một tác vụ kiểm tra vốn được chính sách cho phép.
+Output 0 confirms the command ran with effective UID 0. It does not prove the account has least privilege or that every elevation action is fully logged. Do not grant ALL just to make a test pass; pick a test action already allowed by policy.
 
-Với quyền JIT, cần kiểm tra cả trường hợp trước khi được cấp, trong thời gian được cấp và sau khi thu hồi. Với MFA hoặc xác thực qua bastion, thử đúng luồng mà người vận hành thực sự sử dụng.
+For JIT access, test before granting, during the active window, and after revocation. For MFA or bastion-mediated authentication, test the exact workflow operators actually use.
 
-### 6.2. Kiểm kê danh tính và trạng thái mật khẩu
+### 6.2. Inventory identities and password status
 
-Các lệnh chỉ đọc sau hữu ích trên một máy lab Linux:
+The following read-only commands are useful on a Linux lab host:
 
 ~~~bash
 getent passwd root
@@ -162,113 +162,113 @@ getent passwd | awk -F: '$3 == 0 { print $1 ":" $3 ":" $6 ":" $7 }'
 sudo passwd -S root
 ~~~
 
-Câu lệnh awk chỉ in tên, UID, home và shell của những bản ghi UID 0 mà getent trả về. Với hệ thống định danh không hỗ trợ liệt kê đầy đủ, kết quả này chỉ là một phần kiểm kê; cần đối soát nguồn quản lý danh tính.
+The awk command prints only the name, UID, home, and shell of UID 0 entries returned by getent. With identity systems that do not support full enumeration, this output is only a partial inventory; reconcile against the identity management source.
 
-Không xuất toàn bộ /etc/shadow vào ticket hoặc log thu thập bằng chứng. Mục tiêu là biết trạng thái kiểm soát, không phát tán hash mật khẩu.
+Do not export the full `/etc/shadow` into tickets or evidence logs. The goal is to know control status, not leak password hashes.
 
-### 6.3. Kiểm kê phụ thuộc vận hành
+### 6.3. Inventory operational dependencies
 
-Lập danh sách các job có dạng root@host, công cụ quản lý cấu hình, tác vụ sao lưu và kênh hỗ trợ. Mỗi phụ thuộc cần có chủ sở hữu, phương án thay thế và lần chạy kiểm thử.
+List jobs using `root@host`, configuration management tools, backup tasks, and support channels. Each dependency needs an owner, an alternative plan, and a verification test run.
 
-Một job backup đang thành công không phải lý do đủ để giữ root SSH vô thời hạn. Ngược lại, chặn ngay mà chưa biết nó phục hồi dữ liệu thế nào có thể tạo sự cố. Cần chuyển sang danh tính máy và phạm vi quyền phù hợp, kiểm tra cả backup lẫn restore rồi mới đóng đường cũ.
+A currently succeeding backup job is not sufficient reason to keep root SSH indefinitely. Conversely, blocking it abruptly without knowing how it restores data can cause an outage. Migrate to a machine identity and appropriate privilege scope, test both backup and restore, and only then close the old path.
 
-### 6.4. Chuẩn bị phương án khôi phục
+### 6.4. Prepare a recovery plan
 
-Giữ một phiên quản trị hợp lệ trong lúc thay đổi, đồng thời xác minh đường console hoặc cứu hộ độc lập. Một tab terminal đang mở không thay thế được phương án khôi phục: nó có thể mất khi mạng đứt, phiên hết hạn hoặc quyền sudo hết hiệu lực.
+Keep a valid administrative session open during changes while also verifying an independent console or rescue path. One open terminal tab does not replace a recovery plan: it can be lost if the network drops, the session expires, or sudo rights expire.
 
-Trước khi chặn SSH root, cần biết ai có quyền truy cập đường khẩn cấp, có lấy được credential cần thiết không và bằng chứng nào sẽ được ghi khi sử dụng.
+Before blocking root SSH, know who can access the emergency path, whether required credentials can be retrieved, and what evidence will be logged when used.
 
-## 7. Quy trình thay đổi SSH có kiểm soát
+## 7. Controlled SSH change procedure
 
-### Bước 1: Chọn máy thử và ghi nhận trạng thái ban đầu
+### Step 1: Select a test machine and record baseline state
 
-Bắt đầu bằng máy lab hoặc một máy canary đại diện. Ghi lại định danh máy, listener, file cấu hình thực tế, nguồn cấu hình, người thực hiện và mã thay đổi.
+Start with a lab host or a representative canary host. Record host identity, listeners, actual config files, config source, operator, and change ticket ID.
 
-Với hệ thống systemd, có thể xem thuộc tính dịch vụ để hỗ trợ xác định cách khởi chạy:
+On systemd systems, inspect service properties to help confirm how it launches:
 
 ~~~bash
 systemctl show -p FragmentPath -p ExecStart sshd.service
 ~~~
 
-Nếu bản phân phối dùng tên ssh.service, dùng tên đó thay thế. Tên unit hoặc đường dẫn minh họa không phải bằng chứng rằng mọi Linux đều giống nhau.
+If your distribution uses `ssh.service`, substitute that name. Illustrative unit names or paths do not prove every Linux system is identical.
 
-Sao lưu các file cấu hình thực sự sẽ sửa theo quy trình của tổ chức, bao gồm drop-in liên quan. Giới hạn quyền truy cập bản sao. Không gom private key của máy chủ vào bộ bằng chứng thay đổi nếu không có nhu cầu quản lý khóa tương ứng.
+Back up the actual config files being modified per organizational procedure, including relevant drop-ins. Restrict access to backup copies. Do not bundle server private keys into change evidence unless required by key management procedures.
 
-### Bước 2: Chỉnh đúng nguồn cấu hình
+### Step 2: Edit the proper configuration source
 
-Ở phần toàn cục phù hợp của cấu hình được daemon sử dụng, đặt:
+In the appropriate global section of the configuration used by the daemon, set:
 
 ~~~text
 PermitRootLogin no
 ~~~
 
-Nếu hệ thống được quản lý bằng configuration management hoặc image template, triển khai thay đổi ở nguồn đó. Việc sửa tay chỉ có thể là giải pháp tạm thời có theo dõi; nếu không sửa nguồn, các lần tái tạo hoặc đồng bộ tiếp theo có thể mở lại truy cập root.
+If the system is managed by configuration management or image templates, implement the change at that source. Manual edits can only be tracked temporary measures; without updating the source, subsequent rebuilds or syncs may reopen root access.
 
-Không ghép thêm thay đổi MFA, mật khẩu, cổng SSH và PAM stack vào cùng một thử nghiệm chỉ để “hardening toàn bộ”. Thay đổi có phạm vi rõ giúp xác định chính xác nguyên nhân khi kiểm thử thất bại.
+Do not bundle MFA, password, SSH port, and PAM stack changes into the same experiment just to "harden everything." Scoped changes help pinpoint root causes if tests fail.
 
-### Bước 3: Kiểm tra cú pháp
+### Step 3: Validate syntax
 
-Ví dụ với đường dẫn thường gặp:
+Example using common paths:
 
 ~~~bash
 sudo /usr/sbin/sshd -t -f /etc/ssh/sshd_config
 ~~~
 
-Không có thông báo và mã thoát 0 là kết quả thành công thông thường. Nếu có lỗi, dừng việc áp dụng và sửa cấu hình. Đừng reload rồi mới tìm lỗi.
+No output and exit code 0 indicate typical success. If errors appear, halt rollout and fix the configuration. Do not reload and look for errors afterward.
 
-### Bước 4: Kiểm tra cấu hình hiệu lực theo kết nối
+### Step 4: Check effective configuration per connection context
 
 ~~~bash
 sudo /usr/sbin/sshd -T -f /etc/ssh/sshd_config \
   -C user=root,host=bastion.example,addr=192.0.2.10,laddr=192.0.2.20,lport=22
 ~~~
 
-Ở đây:
+Here:
 
-- addr là địa chỉ nguồn mà máy đích nhìn thấy.
-- host là tên nguồn đã phân giải dùng cho ngữ cảnh kiểm tra, không phải tên máy đích.
-- laddr và lport là địa chỉ và cổng cục bộ của listener.
-- Các địa chỉ 192.0.2.x và tên example chỉ dùng minh họa; cần thay bằng ngữ cảnh triển khai.
+- `addr` is the source address seen by the target host.
+- `host` is the resolved source name used for the test context, not the target hostname.
+- `laddr` and `lport` are the local address and port of the listener.
+- `192.0.2.x` addresses and `example` names are illustrative only; replace with deployment context.
 
-Tìm giá trị permitrootlogin trong kết quả; kỳ vọng là no cho mọi ngữ cảnh cần chặn. Lặp lại cho những nguồn, listener hoặc điều kiện Match liên quan. Khi kết nối qua bastion, máy đích có thể nhìn thấy IP của bastion thay vì IP laptop.
+Look for `permitrootlogin` in the output; expect `no` for every context that should be blocked. Repeat for relevant sources, listeners, or Match conditions. When connecting through a bastion, the target host may see the bastion's IP rather than the laptop's IP.
 
-Tùy chọn -t kiểm tra cấu hình và khóa máy chủ; -T xuất cấu hình hiệu lực, còn -C cung cấp ngữ cảnh để xét Match. Đây là kiểm tra bằng cấu hình trên đĩa, chưa chứng minh daemon đang chạy đã nạp thay đổi. Xem [hướng dẫn dòng lệnh sshd](https://github.com/openssh/openssh-portable/blob/master/sshd.8).
+Option `-t` checks configuration and host keys; `-T` prints effective configuration, while `-C` provides context for evaluating Match blocks. These check on-disk configuration, not whether the running daemon has already loaded the changes. See [the sshd command manual](https://github.com/openssh/openssh-portable/blob/master/sshd.8).
 
-### Bước 5: Nạp lại dịch vụ phù hợp
+### Step 5: Reload the service appropriately
 
-Sau khi các kiểm tra trên đạt, dùng cơ chế reload được unit của hệ thống hỗ trợ. Ví dụ, chọn đúng một trong hai tên dịch vụ thường gặp:
+Once checks pass, use the reload mechanism supported by the system's unit. For example, pick the right one of the two common service names:
 
 ~~~bash
 sudo systemctl reload sshd.service
 ~~~
 
-hoặc:
+or:
 
 ~~~bash
 sudo systemctl reload ssh.service
 ~~~
 
-Kiểm tra kết quả và trạng thái dịch vụ. Nếu unit không hỗ trợ reload, thực hiện phương án đã kiểm thử cho bản phân phối đó trong kế hoạch thay đổi, thay vì tùy tiện thay reload bằng restart trên máy đang truy cập từ xa.
+Verify the result and service status. If the unit does not support reload, execute the tested method for that distribution as planned in the change, rather than arbitrarily substituting restart with reload on a remotely accessed machine.
 
-Giữ phiên cũ cho tới khi kết nối quản trị mới đã thành công. Phiên cũ còn hoạt động không phải dấu hiệu thất bại của chính sách: hạn chế đăng nhập mới không tự thu hồi mọi phiên đã tồn tại.
+Keep the old session until a new administrative connection succeeds. An existing session remaining active is not a sign of policy failure: restricting new logins does not automatically terminate all existing sessions.
 
-## 8. Kiểm thử hành vi bằng kết nối mới
+## 8. Behavioral testing with new connections
 
-Cần cả kiểm thử dương tính và âm tính. Chỉ thấy root bị từ chối chưa đủ nếu cùng lúc mọi người dùng hợp lệ cũng bị chặn.
+Both positive and negative tests are needed. Seeing root denied is insufficient if valid users are also locked out at the same time.
 
-### 8.1. Kiểm thử tài khoản cá nhân
+### 8.1. Testing personal accounts
 
-Từ máy kiểm thử, tạo kết nối mới, tránh dùng lại kết nối SSH multiplexing đã có:
+From the test client, open a fresh connection, avoiding reuse of existing SSH multiplexed connections:
 
 ~~~bash
 ssh -o ControlMaster=no -o ControlPath=none alice@linux-lab.example
 ~~~
 
-Xác minh danh tính, tác vụ quản trị được phép và log. Nếu hệ thống có bước phê duyệt, đi qua bước đó như vận hành thật. Không dùng một tài khoản thử có quyền đặc biệt hơn mọi tài khoản sản xuất rồi coi đó là kiểm tra đại diện.
+Verify identity, permitted administrative tasks, and logs. If the system includes an approval step, go through it just as in real operations. Do not use a test account with broader privileges than production accounts and treat it as representative.
 
-### 8.2. Kiểm thử root qua SSH
+### 8.2. Testing root over SSH
 
-Trên lab có khóa root thử nghiệm đã được biết là hợp lệ trước thay đổi, có thể dùng:
+In a lab with a test root key known to work prior to the change, you can run:
 
 ~~~bash
 ssh -o ControlMaster=no -o ControlPath=none \
@@ -277,201 +277,200 @@ ssh -o ControlMaster=no -o ControlPath=none \
   root@linux-lab.example true
 ~~~
 
-Kỳ vọng sau thay đổi là không thực thi được true bằng root. Chỉ dùng khóa lab được cấp cho bài kiểm thử; không tạo đường root mới trên production để tiện kiểm tra.
+The expectation after the change is that `true` cannot be executed as root. Use only the test key provisioned for the lab; never create a new root path in production for testing convenience.
 
-Một lần thất bại với khóa sai không chứng minh root restriction hoạt động. Phải kết hợp cấu hình hiệu lực, kết quả nạp lại, kết nối đúng listener và log máy đích. Cũng cần phân biệt lỗi mạng, host key, cơ chế xác thực và lỗi chính sách tài khoản. Thông báo Permission denied ở client có thể không đủ để xác định nguyên nhân.
+A single failure with the wrong key does not prove root restriction works. Combine effective configuration, reload status, reaching the right listener, and target host logs. Also distinguish network errors, host key issues, authentication mechanisms, and account policy errors. A `Permission denied` message on the client may not suffice to determine the root cause.
 
-Khi cần kiểm tra phương thức password hoặc keyboard-interactive, thực hiện số lần thử được kiểm soát theo kế hoạch, tránh gây khóa tài khoản hoặc kích hoạt phản ứng tự động ngoài dự kiến. Không ghi mật khẩu vào dòng lệnh, ticket hay bản chụp màn hình.
+When testing password or keyboard-interactive methods, perform a controlled number of attempts per plan to avoid locking accounts or triggering unexpected automated responses. Never record passwords in command lines, tickets, or screenshots.
 
-### 8.3. Ma trận chấp nhận
+### 8.3. Acceptance matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Tài khoản cá nhân hợp lệ vào đúng kênh quản trị | Đăng nhập thành công |
-| Người dùng được cấp đúng quyền thực hiện tác vụ | Thành công và có bằng chứng liên kết |
-| Người dùng không có quyền thực hiện tác vụ đó | Bị từ chối |
-| Root mở kết nối SSH mới tới listener trong phạm vi | Bị từ chối |
-| Job đã chuyển đổi khỏi root trực tiếp | Chạy đúng chức năng và đúng danh tính mới |
-| Đường khẩn cấp được kiểm tra theo quy trình | Dùng được khi được cấp phép và có log |
-| Cấu hình được đồng bộ hoặc máy được tái tạo | Chính sách tiếp tục có hiệu lực |
+| Valid personal account enters approved admin channel | Login succeeds |
+| Authorized user performs granted task | Succeeds with linked evidence |
+| User lacks permission for that task | Denied |
+| Root opens a new SSH connection to in-scope listener | Denied |
+| Job migrated off direct root | Functions properly under new identity |
+| Emergency path tested per procedure | Usable when authorized and logged |
+| Configuration synced or host rebuilt | Policy remains in effect |
 
-Không đóng thay đổi chỉ bằng một ảnh chụp dòng PermitRootLogin no. Ma trận trên kiểm tra cả tác dụng bảo mật và khả năng vận hành.
+Do not close a change solely with a screenshot of the `PermitRootLogin no` line. The matrix above tests both security effect and operational continuity.
 
-## 9. Khóa mật khẩu root có phạm vi khác
+## 9. Locking the root password has a different scope
 
-Lệnh sau khóa mật khẩu của root:
+The following command locks root's password:
 
 ~~~bash
 sudo passwd -l root
 ~~~
 
-Theo [tài liệu passwd của shadow-utils](https://www.man7.org/linux/man-pages/man1/passwd.1.html), khóa mật khẩu không đồng nghĩa vô hiệu hóa toàn bộ tài khoản; một token khác như khóa SSH vẫn có thể là đường đăng nhập. Hành vi thực tế còn phụ thuộc dịch vụ và chính sách account của hệ thống.
+According to [shadow-utils passwd documentation](https://www.man7.org/linux/man-pages/man1/passwd.1.html), locking a password does not disable the entire account; another token such as an SSH key can still serve as a login path. Actual behavior also depends on the service and system account policies.
 
-Vì vậy, trạng thái mật khẩu L không thay thế PermitRootLogin no và kiểm thử kết nối. Nó cũng không phải một cơ chế tổng quát để ngăn mọi lệnh được sudo cấp chạy dưới root.
+Therefore, password status `L` does not replace `PermitRootLogin no` and connection testing. Nor is it a general mechanism to block sudo-granted commands from running as root.
 
-Trước khi khóa mật khẩu root, cần kiểm tra tác động tới console, quy trình cứu hộ và công cụ vận hành đang dùng mật khẩu đó. Một máy đã có root password bị khóa theo thiết kế có thể không cần thao tác thêm.
+Before locking the root password, assess impacts on console access, rescue procedures, and operational tools relying on that password. A host whose root password is already locked by design may require no further action.
 
-Tránh các cách làm sau:
+Avoid these practices:
 
-- Dùng passwd -d để “vô hiệu hóa root”: thao tác này xóa mật khẩu, khác với khóa mật khẩu.
-- Cho root hết hạn tài khoản trên toàn hệ thống mà chưa hiểu ảnh hưởng đến kiểm tra account của từng dịch vụ.
-- Đổi shell root sang nologin rồi coi như đã giải quyết mọi đường có UID 0.
-- Xóa hoặc đổi UID của root nhằm đạt một tiêu chí kiểm tra.
+- Using `passwd -d` to "disable root": this deletes the password, which differs from locking it.
+- Expiring the root account system-wide without understanding impacts on per-service account checks.
+- Changing root's shell to `nologin` and assuming all UID 0 paths are resolved.
+- Deleting or changing root's UID merely to pass an audit check.
 
-Root là thành phần nền tảng của nhiều quy trình hệ thống. Chặn một loại đăng nhập nên được thực thi tại đúng loại truy cập, có kiểm tra ảnh hưởng và phương án phục hồi.
+Root is foundational to many system workflows. Blocking one login vector should be enforced on that specific access vector, with impact testing and a recovery plan.
 
-## 10. Console, su và Linux-PAM
+## 10. Console, su, and Linux-PAM
 
-### Console là một bề mặt riêng
+### Console is a separate surface
 
-Chính sách SSH không áp dụng trực tiếp cho đăng nhập qua console. Một máy có root SSH bị chặn vẫn có thể cho phép root tại console nếu chương trình login và PAM stack tương ứng cho phép.
+SSH policy does not apply directly to console logins. A machine with root SSH blocked can still allow root at the console if the login program and corresponding PAM stack allow it.
 
-Linux-PAM có module pam_securetty dùng để giới hạn root theo thiết bị terminal. Cơ chế chỉ có ý nghĩa nếu ứng dụng gọi module và truyền thông tin terminal phù hợp; một file /etc/securetty không tự tạo chính sách toàn máy. Xem [tài liệu pam_securetty](https://www.man7.org/linux/man-pages/man8/pam_securetty.8.html).
+Linux-PAM includes `pam_securetty` to restrict root by terminal device. This mechanism only matters if the application calls the module and passes appropriate terminal information; an `/etc/securetty` file does not create a host-wide policy on its own. See [pam_securetty documentation](https://www.man7.org/linux/man-pages/man8/pam_securetty.8.html).
 
-Không làm rỗng /etc/securetty rồi tuyên bố mọi root login đã bị chặn. Cần đánh giá PAM stack thực tế, khả năng áp dụng của module và những console mà hệ thống cho phép. Cloud console có thể bổ sung cơ chế tiếp cận khác ở lớp nền tảng; phải kiểm tra end-to-end.
+Do not empty `/etc/securetty` and declare all root logins blocked. Evaluate the actual PAM stack, module applicability, and consoles permitted by the system. Cloud consoles may introduce other access vectors at the platform layer; test end-to-end.
 
-### su và sudo không chịu cùng một chính sách với SSH
+### su and sudo do not share the same policy as SSH
 
-Sau khi vào máy bằng tài khoản cá nhân, người dùng có thể yêu cầu chuyển danh tính hoặc nâng quyền. PermitRootLogin no không phải một quy tắc cấm su hoặc sudo.
+After entering the host with a personal account, a user may request identity switching or privilege elevation. `PermitRootLogin no` is not a rule forbidding `su` or `sudo`.
 
-Trong một thiết kế có trách nhiệm giải trình:
+In an accountable design:
 
-- Ưu tiên quyền theo tác vụ được cấp cho danh tính cá nhân.
-- Hạn chế việc phân phối mật khẩu root chung cho người vận hành.
-- Quản lý các chính sách su và sudo ở nguồn cấu hình được kiểm soát.
-- Rà soát các quyền có thể mở shell hoặc sửa cơ chế cấp quyền.
+- Favor task-based privileges granted to personal identities.
+- Restrict distributing a shared root password to operators.
+- Manage `su` and `sudo` policies in controlled configuration sources.
+- Audit privileges capable of opening shells or modifying authorization mechanisms.
 
-Nếu mọi người có sudo không giới hạn và thường xuyên mở root shell dài hạn, hệ thống vẫn cần kiểm soát vòng đời và giám sát phù hợp. Chặn root SSH cải thiện điểm vào, nhưng không tự đạt least privilege.
+If everyone has unrestricted `sudo` and routinely opens long-lived root shells, the system still requires proper lifecycle controls and monitoring. Blocking root SSH improves the entry point, but does not achieve least privilege by itself.
 
-Không chỉnh một PAM stack chung để từ chối mọi yêu cầu có đích root mà chưa phân tích từng ứng dụng sử dụng stack đó. Một thay đổi tưởng chỉ áp dụng cho login có thể làm hỏng nâng quyền hoặc quy trình phục hồi. Không tắt UsePAM chỉ để tránh một lỗi đăng nhập: làm vậy có thể thay đổi các kiểm tra account, session hoặc MFA đang được thiết kế.
+Do not modify a shared PAM stack to deny all requests targeting root without analyzing every application using that stack. A change intended only for login could break privilege elevation or recovery workflows. Never disable `UsePAM` just to bypass a login error: doing so can alter designed account, session, or MFA checks.
 
-## 11. Automation và ngoại lệ có giới hạn
+## 11. Automation and bounded exceptions
 
-Một trường hợp phổ biến là công cụ backup đăng nhập root bằng khóa SSH. Trước khi chặn, nhóm vận hành phải xác định chức năng thật sự cần quyền gì: đọc file hạn chế, tạo snapshot, hay phục hồi vào thư mục hệ thống.
+A common case is a backup tool logging in as root via SSH key. Before blocking it, operations must determine what functions genuinely require privilege: reading restricted files, creating snapshots, or restoring into system directories.
 
-Phương án chuyển đổi có thể là tài khoản dịch vụ riêng, credential được quản lý trong vault hoặc chứng thư ngắn hạn, kết hợp quyền cho tác vụ cụ thể. Quyền phải đủ cho cả kiểm thử khôi phục, không chỉ đủ để job hằng ngày báo xanh.
+Migration options include a dedicated service account, vault-managed credentials, or short-lived certificates, paired with task-specific privileges. Privileges must cover restore testing too, not just making daily backup jobs report green.
 
-Nếu một hệ thống cũ chưa thể chuyển đổi ngay, ngoại lệ cần có:
+If a legacy system cannot migrate immediately, an exception needs:
 
-| Trường quản lý | Ví dụ nội dung phải xác định |
+| Governance field | Example required content |
 |---|---|
-| Lý do | Phụ thuộc kỹ thuật nào chưa thay thế được |
-| Chủ sở hữu | Nhóm chịu trách nhiệm chức năng và rủi ro |
-| Phạm vi | Những máy, nguồn kết nối và danh tính nào |
-| Kiểm soát bù | Giới hạn mạng, lệnh, credential và giám sát |
-| Thời hạn | Ngày hết hạn và mốc kiểm tra lại |
-| Đóng ngoại lệ | Kế hoạch, tiêu chí và người nghiệm thu |
+| Justification | Which technical dependency cannot yet be replaced |
+| Owner | Team accountable for functionality and risk |
+| Scope | Which hosts, source addresses, and identities |
+| Compensating controls | Network, command, credential, and monitoring limits |
+| Expiration | Expiry date and re-review milestone |
+| Closure plan | Plan, criteria, and sign-off approver |
 
-forced-commands-only là một chế độ hạn chế đặc thù, không tương đương cấm root SSH. Lệnh cưỡng bức vẫn chạy với quyền của tài khoản đích; việc đánh giá wrapper, đầu vào và các kênh kết nối khác là một thiết kế cần kiểm thử riêng. Không dùng tên một chế độ như bằng chứng rằng giải pháp đã tối thiểu hóa mọi quyền.
+`forced-commands-only` is a specific restricted mode, not equivalent to forbidding root SSH. The forced command still runs with the target account's privileges; evaluating the wrapper, inputs, and other connection channels is a design requiring separate testing. Never cite a mode name as proof that the solution minimizes all privileges.
 
-Với break-glass, nên ưu tiên một đường được chuẩn bị trước, độc lập với thành phần có thể hỏng. Không giữ một khóa root không rõ chủ sở hữu làm “dự phòng”. Credential khẩn cấp phải có quy trình lấy, cảnh báo sử dụng, thu hồi hoặc luân chuyển sau dùng và rà soát sự kiện.
+For break-glass, favor a pre-prepared path independent of components that might fail. Never keep an unowned root key as a "backup." Emergency credentials must have retrieval workflows, usage alerts, post-use revocation or rotation, and event reviews.
 
-## 12. Giám sát, bằng chứng và phát hiện sai lệch
+## 12. Monitoring, evidence, and drift detection
 
-Mỗi thay đổi cần để lại đủ thông tin để người khác tái kiểm tra mà không cần nhận credential bí mật.
+Every change should leave enough information for someone else to re-verify without receiving secret credentials.
 
-Một hồ sơ bằng chứng hữu ích gồm:
+A useful evidence record includes:
 
-- Danh sách máy, listener và phiên bản cấu hình trong phạm vi.
-- Kết quả kiểm tra cú pháp và cấu hình hiệu lực theo những ngữ cảnh quan trọng.
-- Kết quả nạp cấu hình, thời điểm thực hiện và người thực hiện.
-- Kết quả kiểm thử tài khoản hợp lệ, root bị chặn và tác vụ nâng quyền.
-- Tình trạng phụ thuộc automation và đường khẩn cấp.
-- Ngoại lệ còn hiệu lực, chủ sở hữu và ngày kết thúc.
+- List of in-scope hosts, listeners, and configuration versions.
+- Syntax check and effective configuration outputs across critical contexts.
+- Service reload results, timestamp, and operator.
+- Test results for valid accounts, blocked root, and elevation tasks.
+- Status of automation dependencies and emergency paths.
+- Active exceptions, owners, and end dates.
 
-Tùy hệ thống, sự kiện xác thực có thể nằm trong journal, /var/log/auth.log hoặc /var/log/secure. Ví dụ khi dịch vụ được ghi log vào journal dưới unit sshd:
+Depending on the system, authentication events may live in the journal, `/var/log/auth.log`, or `/var/log/secure`. For example, when the service logs to the journal under the `sshd` unit:
 
 ~~~bash
 sudo journalctl -u sshd.service --since "15 minutes ago" --no-pager
 ~~~
 
-Dùng đúng unit và thời gian thực tế; không coi lệnh không có kết quả là chứng minh không có sự kiện. Một số bản phân phối hoặc cấu hình gửi log tới nơi khác.
+Use the actual unit name and timeframe; do not treat empty output as proof that no events occurred. Some distributions or configurations route logs elsewhere.
 
-Khi điều tra, ghép thời gian, máy đích, địa chỉ nguồn, tài khoản đích, danh tính nguồn ở cổng PAM và mã phiên hoặc mã yêu cầu. Log sudo cho thấy có yêu cầu thực thi quyền; shell history không phải nhật ký kiểm toán đáng tin cậy và cũng không thay thế ghi phiên.
+During investigations, correlate timestamp, target host, source address, target account, source identity at the PAM gateway, and session or request IDs. Sudo logs show privilege execution requests; shell history is not a reliable audit trail and does not replace session recording.
 
-Các tín hiệu nên xem xét theo môi trường:
+Signals to monitor across the environment:
 
-1. Có xác thực SSH root thành công tại máy vốn phải chặn.
-2. Cấu hình hiệu lực chuyển khỏi giá trị chính sách.
-3. Xuất hiện tài khoản UID 0 chưa được phê duyệt.
-4. Có thay đổi nguồn tin cậy của credential quản trị ngoài kế hoạch.
-5. Credential break-glass được sử dụng nhưng không có sự kiện quản lý tương ứng.
+1. Successful root SSH authentication on a host where it should be blocked.
+2. Effective configuration drifting away from policy values.
+3. Appearance of unapproved UID 0 accounts.
+4. Unplanned changes to administrative credential trust sources.
+5. Break-glass credential usage without a corresponding management event.
 
-Nhiều lần root SSH thất bại từ một nguồn lạ cần được phân tích cùng các dữ kiện khác. Không kết luận đã bị chiếm máy chỉ từ tên root trong một dòng log thất bại; cũng không bỏ qua một lần thành công chỉ vì phần lớn lần thử bị chặn.
+Repeated failed root SSH attempts from an unknown source should be analyzed alongside other indicators. Never conclude a host is compromised solely from seeing "root" in a failed log line; equally, never ignore one success simply because most attempts were blocked.
 
-Máy đã bị chiếm quyền root có thể bị sửa cấu hình hoặc log cục bộ. Chuyển log ra hệ thống tập trung và bảo vệ quyền quản trị cấu hình giúp giữ thêm bằng chứng, nhưng không biến root restriction thành cơ chế chống mọi hành vi sau xâm nhập.
+A host compromised with root privileges can have its local configurations or logs tampered with. Forwarding logs centrally and protecting configuration management privileges helps preserve evidence, though it does not turn root restriction into a defense against all post-compromise actions.
 
-## 13. Chẩn đoán và khôi phục
+## 13. Diagnostics and recovery
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Investigation direction |
 |---|---|
-| File có PermitRootLogin no nhưng root vẫn vào được | Đúng máy, listener, daemon, file cấu hình, Match và trạng thái reload chưa |
-| Root “vẫn dùng được” trong terminal cũ | Đó là phiên cũ hay một kết nối SSH mới; có đang chuyển quyền bằng sudo không |
-| Tài khoản cá nhân cũng không vào được | Log xác thực, trạng thái danh tính, key, MFA, PAM và thay đổi ngoài phạm vi |
-| Cấu hình đúng rồi tự quay lại | Công cụ đồng bộ, image, cloud initialization hoặc script khởi tạo |
-| Backup thất bại sau thay đổi | Job có còn dùng root trực tiếp; danh tính và quyền thay thế đã được kiểm thử chưa |
-| Khóa mật khẩu rồi khóa SSH vẫn hoạt động | Phân biệt password token với cơ chế đăng nhập và kiểm tra account thực tế |
-| Console không dùng được trong sự cố | Kiểm tra IAM lớp nền tảng, credential cứu hộ và PAM/login của đường console |
+| File has `PermitRootLogin no` yet root still gets in | Verify right host, listener, daemon, config file, Match blocks, and reload status |
+| Root "still works" in an old terminal | Is it an old session or a new SSH connection; is sudo elevating to it |
+| Personal accounts also cannot log in | Check auth logs, identity status, keys, MFA, PAM, and out-of-scope changes |
+| Config was right then reverted | Sync tooling, images, cloud initialization, or startup scripts |
+| Backups fail after the change | Is the job still using direct root; were replacement identity and privileges tested |
+| Locked password yet SSH keys still work | Distinguish password token from login mechanisms and check actual account |
+| Console unusable during an incident | Check platform-layer IAM, rescue credentials, and console PAM/login stack |
 
-Nếu cần rollback, dùng phiên hoặc đường cứu hộ đã chuẩn bị để phục hồi đúng các file cấu hình của thay đổi. Kiểm tra cú pháp trước khi nạp lại và kiểm thử kết nối sau đó. Nếu dùng configuration management, hoàn tác ở nguồn quản lý để trạng thái không bị đẩy ngược trở lại.
+If rollback is needed, use the prepared session or rescue path to restore the exact config files from the change. Validate syntax before reloading and test connections afterward. If using configuration management, revert at the management source so state is not pushed back.
 
-Không lấy PermitRootLogin yes làm phản xạ khôi phục cho mọi lỗi. Ví dụ, tài khoản cá nhân thiếu khóa không có nghĩa là yêu cầu mở root SSH toàn mạng. Cần xác định lỗi và thực hiện phương án khôi phục đã chuẩn bị. Nếu buộc phải kích hoạt ngoại lệ khẩn cấp, ghi phạm vi, thời hạn và kiểm tra việc đóng ngoại lệ sau xử lý.
+Never make `PermitRootLogin yes` the reflex rollback for every failure. For example, a personal account missing an SSH key does not mean opening root SSH network-wide. Identify the error and execute the prepared recovery plan. If an emergency exception must be activated, record scope, duration, and verify closure afterward.
 
-Giữ bằng chứng thay đổi lỗi và rollback để tìm nguyên nhân. Chỉ xóa dấu vết lỗi khỏi ticket sẽ làm lần triển khai tiếp theo khó an toàn hơn.
+Retain evidence of failed changes and rollbacks for root-cause analysis. Scrubbing error trails from tickets makes the next rollout harder to execute safely.
 
-## 14. Tình huống vận hành: thay thế root SSH trong nhóm máy ứng dụng
+## 14. Operational scenario: replacing root SSH in an application fleet
 
-Một nhóm có 20 máy Linux. Nhân sự dùng khóa SSH chung của root. Job backup đêm cũng dùng khóa đó. Nhóm muốn bật PermitRootLogin no ngay trên toàn bộ máy.
+A team has 20 Linux hosts. Staff use a shared root SSH key. A nightly backup job also uses that key. The team wants to enable `PermitRootLogin no` across all hosts immediately.
 
-Vấn đề không chỉ nằm ở cấu hình SSH. Credential chung đang phục vụ cả người và máy; nếu đổi chính sách đồng loạt, job có thể hỏng và người vận hành có thể mất đường sửa.
+The issue is not merely SSH config. The shared credential serves both humans and machines; changing policy everywhere at once may break jobs and leave operators without a fix path.
 
-Một kế hoạch hợp lý:
+A sound plan:
 
-1. Tách danh tính con người và job backup; xác định rõ chủ sở hữu của từng đường truy cập.
-2. Cấp tài khoản cá nhân, xác thực theo chính sách và quyền cho tác vụ vận hành cần thiết.
-3. Tạo phương án backup dùng danh tính máy riêng, kiểm thử backup và restore trên máy đại diện.
-4. Xác minh console được bảo vệ và người trực ca có thể dùng quy trình khẩn cấp.
-5. Chặn root SSH trên một canary, thử ma trận chấp nhận và theo dõi job phụ thuộc.
-6. Mở rộng theo từng nhóm máy, ghi nhận kết quả từng máy.
-7. Thu hồi credential chung không còn cần thiết theo quy trình quản lý khóa.
-8. Cập nhật cấu hình gốc, giám sát drift và đóng mọi ngoại lệ tạm.
+1. Separate human identities from the backup job; define clear ownership for each access path.
+2. Provision personal accounts, policy-compliant authentication, and privileges for required operational tasks.
+3. Build a backup design using a dedicated machine identity, testing both backup and restore on a representative host.
+4. Verify protected consoles and confirm on-call staff can use emergency workflows.
+5. Block root SSH on a canary host, run the acceptance matrix, and monitor dependent jobs.
+6. Roll out by host group, recording results per host.
+7. Revoke unnecessary shared credentials per key management procedures.
+8. Update baseline configuration, monitor drift, and close all temporary exceptions.
 
-Thành công của kế hoạch được đo bằng đường truy cập thực tế, chức năng vận hành và bằng chứng danh tính. Một tỷ lệ “20/20 file đã sửa” chưa mô tả đầy đủ kết quả.
+Plan success is measured by actual access paths, operational function, and identity evidence. A metric like "20/20 files edited" does not fully describe the outcome.
 
-## 15. Bài thực hành và tiêu chí tự đánh giá
+## 15. Practical exercise and self-assessment criteria
 
-Dùng một VM có OpenSSH, một tài khoản quản trị cá nhân và quyền truy cập console. Không dùng môi trường duy nhất mà bạn không có cách khôi phục.
+Use a VM with OpenSSH, a personal administrative account, and console access. Do not use a single environment with no recovery path.
 
-### Nhiệm vụ
+### Tasks
 
-1. Ghi lại các đường có thể dẫn tới root trên VM, bao gồm SSH, sudo, su và console.
-2. Đọc trạng thái mật khẩu root mà không thu thập hash; liệt kê các bản ghi UID 0 nhìn thấy được.
-3. Xác minh tài khoản cá nhân đăng nhập và thực hiện đúng tác vụ được phép.
-4. Xác định file cấu hình và ngữ cảnh Match liên quan; ghi lại trạng thái ban đầu.
-5. Đặt chính sách chặn root SSH, kiểm tra cú pháp và cấu hình hiệu lực.
-6. Nạp thay đổi bằng cơ chế của VM, sau đó thử bằng các kết nối mới.
-7. Ghi kết quả dương tính, âm tính, log tương ứng và các giới hạn của kiểm thử.
-8. Thực hành rollback theo kế hoạch rồi áp dụng lại chính sách nếu đó là mục tiêu cuối của lab.
+1. Document all paths that can lead to root on the VM, including SSH, sudo, su, and console.
+2. Read root password status without collecting hashes; list visible UID 0 entries.
+3. Verify the personal account logs in and performs exact permitted tasks.
+4. Identify the config file and relevant Match contexts; record baseline state.
+5. Configure the root SSH restriction policy, check syntax, and check effective configuration.
+6. Reload using the VM's service mechanism, then test using new connections.
+7. Record positive results, negative results, corresponding logs, and test limitations.
+8. Practice rolling back per plan, then reapply the policy if that is the lab's final target.
 
-### Câu hỏi kiểm tra hiểu biết
+### Comprehension check questions
 
-**Root password bị khóa nhưng chính sách SSH là prohibit-password. Có đủ bằng chứng rằng root SSH bị cấm chưa?**
+**Root password is locked, but SSH policy is `prohibit-password`. Is that sufficient evidence that root SSH is forbidden?**
 
-Chưa. Phải xem những phương thức khác còn được phép, cấu hình account và hành vi thực tế. Hai kiểm soát này không diễn đạt cùng một yêu cầu với PermitRootLogin no.
+No. You must inspect which other methods remain allowed, account configuration, and actual behavior. These two controls do not express the same requirement as `PermitRootLogin no`.
 
-**Root không mở được phiên SSH mới nhưng sudo id -u trả về 0. Có mâu thuẫn không?**
+**Root cannot open a new SSH session, yet `sudo id -u` returns 0. Is there a contradiction?**
 
-Không. Một kiểm soát chặn đăng nhập trực tiếp, còn phép thử kia thể hiện một lệnh được cấp quyền thực thi dưới root. Cần đánh giá phạm vi sudo riêng.
+No. One control blocks direct login, while the other test demonstrates a command authorized to execute as root. Sudo scope must be evaluated separately.
 
-**Vì sao một lần root đăng nhập thất bại chưa đủ cho nghiệm thu?**
+**Why is a single failed root login insufficient for acceptance?**
 
-Có thể đã dùng sai key, sai listener hoặc không đến được máy đích. Cần kiểm tra ngữ cảnh, trạng thái áp dụng và log; đồng thời xác minh người dùng hợp lệ vẫn làm việc được.
+The wrong key, wrong listener, or an unreachable host may have been used. Verify context, active config state, and logs, while also verifying valid users can still work.
 
-**Tại sao vẫn cần break-glass khi đã có tài khoản cá nhân và MFA?**
+**Why is break-glass still needed when personal accounts and MFA are already in place?**
 
-Hệ thống định danh, MFA hoặc đường mạng quản trị có thể gặp sự cố. Đường khẩn cấp được chuẩn bị giúp phục hồi mà vẫn giữ chủ sở hữu, giới hạn sử dụng và bằng chứng.
+Identity systems, MFA, or management network paths can fail. A prepared emergency path enables recovery while preserving ownership, usage bounds, and evidence.
 
-### Điều kiện hoàn thành bài thực hành
+### Lab completion criteria
 
-Bạn có thể giải thích chính xác đường nào bị chặn, đường nào còn được phép và lý do. Cấu hình hiệu lực đáp ứng chính sách trên các listener trong phạm vi; kiểm thử mới cho thấy root trực tiếp bị từ chối, tài khoản hợp lệ hoạt động và quyền nâng tuân theo yêu cầu. Các phụ thuộc có chủ sở hữu, đường khôi phục đã được kiểm tra và bằng chứng không chứa credential bí mật.
-
+You can explain precisely which paths are blocked, which remain allowed, and why. Effective configuration satisfies policy on in-scope listeners; fresh tests show direct root is denied, valid accounts operate, and privilege elevation complies with requirements. Dependencies have owners, recovery paths are tested, and evidence contains no secret credentials.

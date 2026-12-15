@@ -1,91 +1,91 @@
-# Third-party processor là gì
+# What Is a Third-Party Processor?
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích **third-party processor** trong ngữ cảnh doanh nghiệp thuê tổ chức bên ngoài xử lý dữ liệu cá nhân, đồng thời chỉ ra vì sao cụm từ này **không phải luôn là một loại vai trò pháp lý độc lập**.
-2. Phân biệt **data controller, data processor, independent controller, joint controller, third party, recipient và subprocessor** theo **vai trò thực tế trong từng hoạt động xử lý**.
-3. Nhận diện khi một nhà cung cấp chỉ xử lý **theo chỉ dẫn và mục đích của bên kiểm soát** và khi nhà cung cấp tự quyết định mục đích/phương tiện cốt lõi của hoạt động riêng.
-4. Lập bản đồ dữ liệu được truyền tới cloud, SaaS, hỗ trợ kỹ thuật, analytics SDK, thanh toán, AI, nhà thầu phụ và hệ thống ở khu vực khác.
-5. Thiết kế quan hệ với bên xử lý bằng **đánh giá tiền hợp đồng, chỉ dẫn rõ, hợp đồng phù hợp, kiểm soát kỹ thuật, giám sát và phương án chấm dứt**.
-6. Gắn việc thuê ngoài với nguyên tắc **minh bạch, mục đích cụ thể, tối thiểu hóa, lưu giữ/xóa, quyền của chủ thể dữ liệu, Privacy by Design và đánh giá tác động quyền riêng tư**.
-7. Biết cách xử lý thay đổi **subprocessor, mục đích, nguồn dữ liệu, khu vực xử lý, quyền truy cập hỗ trợ, thời hạn lưu, model AI** và sự cố.
-8. Phân biệt **bằng chứng có hợp đồng** với **bằng chứng hệ thống thực sự chỉ xử lý trong phạm vi được duyệt**, và kiểm thử các tình huống sai lệch.
-9. Sử dụng sơ đồ, ma trận vai trò, mẫu registry/YAML, cấu trúc sự kiện JSON, ví dụ mã và tình huống để xây dựng chương trình quản trị thực tế.
+1. Explain **third-party processor** in the context of an enterprise engaging an external organization to process personal data, and explain why this phrase **is not always an independent legal role category**.
+2. Distinguish **data controller, data processor, independent controller, joint controller, third party, recipient, and subprocessor** based on **their actual role in each processing activity**.
+3. Identify when a vendor processes data **solely under the controller's instructions and purposes** versus when the vendor independently determines the essential purposes and means of its own activity.
+4. Map data transmitted to cloud services, SaaS, technical support, analytics SDKs, payment services, AI, subcontractors, and systems in other regions.
+5. Structure processor relationships through **pre-contractual assessment, clear instructions, appropriate contracts, technical controls, monitoring, and termination plans**.
+6. Link outsourcing to principles of **transparency, purpose limitation, minimization, retention/deletion, data subject rights, Privacy by Design, and privacy impact assessments**.
+7. Know how to handle changes in **subprocessors, purposes, data sources, processing regions, support access, retention periods, AI models**, and incidents.
+8. Distinguish **contractual evidence** from **evidence that systems actually process data only within the approved scope**, and test divergence scenarios.
+9. Use diagrams, role matrices, registry/YAML templates, JSON event structures, code examples, and scenarios to build a practical governance program.
 
-> **Kết luận cần nhớ ngay:** Trong cách nói thông dụng, **third-party processor** thường chỉ *một nhà cung cấp bên ngoài được tổ chức thuê để xử lý dữ liệu cá nhân thay mình*, chẳng hạn dịch vụ lưu trữ đám mây, gửi email hoặc xử lý ticket. Nhưng về mặt pháp lý, từ **processor** và **third party** có thể là **hai khái niệm được định nghĩa khác nhau**. Phải xem **ai quyết định mục đích và phương tiện thiết yếu**, ai hành động theo chỉ dẫn, ai nhận dữ liệu và vai trò ở **từng luồng cụ thể**; không phân loại chỉ bằng tên công ty hay cách viết hợp đồng.
+> **Key Takeaway:** In everyday usage, **third-party processor** usually refers to *an external vendor engaged by an organization to process personal data on its behalf*, such as cloud storage, email delivery, or ticket handling services. Legally, however, **processor** and **third party** can be **two separately defined concepts**. You must examine **who determines the essential purposes and means**, who acts on instructions, who receives the data, and the role in **each specific data flow**—do not classify based merely on a company name or how a contract is phrased.
 
-**Lưu ý pháp lý:** Bài này thuộc mô-đun `SECURITY_DATA_PROTECTION_PRIVACY` về quyền riêng tư xuyên vòng đời dữ liệu, từ giảm thu thập đến minh bạch, quyền chủ thể, Privacy by Design, chia sẻ, lưu giữ, xóa và đánh giá tác động. Các thuật ngữ GDPR được dùng để minh họa một hệ thống khái niệm nổi tiếng, **không mặc định đúng nguyên vẹn đối với luật Việt Nam, mọi nước hoặc mọi giao dịch**. Trách nhiệm, thời hạn, căn cứ chuyển dữ liệu và điều kiện hợp đồng phải được đối chiếu với **quy định có hiệu lực tại nơi áp dụng, loại dữ liệu, vai trò và thỏa thuận thực tế**. Bài học không thay tư vấn pháp lý cho hoạt động cụ thể.
+**Legal Note:** This lesson belongs to the `SECURITY_DATA_PROTECTION_PRIVACY` module on end-to-end data lifecycle privacy, from collection minimization to transparency, data subject rights, Privacy by Design, sharing, retention, deletion, and impact assessment. GDPR terminology is used to illustrate a well-known conceptual framework and **is not assumed to apply identically to Vietnamese law, every jurisdiction, or every transaction**. Liabilities, deadlines, data transfer bases, and contractual terms must be checked against **applicable law in force, data types, roles, and actual agreements**. This lesson does not replace legal advice for a specific operation.
 
-## 2. Hiểu cụm từ “third-party processor” cho đúng
+## 2. Understanding the Phrase “Third-Party Processor” Correctly
 
-Trong giao tiếp kinh doanh, người ta có thể gọi một doanh nghiệp SaaS, cloud hoặc đơn vị vận hành bên ngoài là **third-party data processor** vì đơn vị ấy **không phải đội nội bộ** nhưng vẫn nhận hoặc xử lý dữ liệu.
+In business communication, people may refer to an external SaaS, cloud, or operational company as a **third-party data processor** because that entity **is not an internal team** yet still receives or processes data.
 
-Ví dụ: nền tảng học tập quyết định dùng địa chỉ email học viên để gửi thông báo hoàn thành bài học. Một nhà cung cấp dịch vụ email nhận địa chỉ và nội dung thông báo **chỉ để gửi theo chỉ dẫn**. Trong hoạt động gửi email này, nhà cung cấp có thể giữ **vai trò bên xử lý** theo khung pháp lý tương ứng.
+For example, a learning platform decides to use learner email addresses to send lesson completion notifications. An email service provider receives the address and message content **solely to send them under instructions**. In this email delivery activity, the provider may hold the **role of processor** under the applicable legal framework.
 
-Tuy nhiên, phải tách hai câu:
+However, two statements must be separated:
 
-- **“Một công ty khác đang xử lý dữ liệu giúp chúng ta.”** Đây là cách nói kiến trúc/vận hành.
-- **“Theo chế độ pháp lý X, công ty đó là processor hay third party theo đúng định nghĩa?”** Đây là kết luận vai trò cần dựa trên chức năng thực tế và thuật ngữ của chế độ X.
+- **“Another company is processing data on our behalf.”** This is an architectural/operational statement.
+- **“Under legal regime X, is that company a processor or a third party as strictly defined?”** This is a role determination that must rely on actual functions and the terminology of regime X.
 
-### 2.1. Điểm tinh tế trong thuật ngữ GDPR
+### 2.1. Subtlety in GDPR Terminology
 
-Trong GDPR:
-- **Controller** quyết định mục đích và phương tiện thiết yếu của việc xử lý.
-- **Processor** xử lý dữ liệu cá nhân **thay mặt controller**.
-- **Third party** được định nghĩa riêng, nhìn chung **không bao gồm controller, processor và những người được phép xử lý dưới quyền trực tiếp của họ**.
-- **Recipient** là chủ thể nhận dữ liệu; phạm vi khái niệm recipient không đồng nhất với “third party”.
-- **Subprocessor** là cách gọi phổ biến với bên xử lý tiếp được processor thuê, phải được quản trị theo điều kiện áp dụng.
+Under GDPR:
+- A **Controller** determines the purposes and essential means of processing.
+- A **Processor** processes personal data **on behalf of the controller**.
+- A **Third party** is defined separately and generally **excludes the controller, the processor, and persons authorized to process data under their direct authority**.
+- A **Recipient** is an entity to which data are disclosed; the scope of recipient is not identical to “third party.”
+- A **Subprocessor** is a common term for another processor engaged by a processor, subject to governance under applicable conditions.
 
-Vì vậy, một **processor ở ngoài doanh nghiệp** có thể được người làm sản phẩm gọi nôm na là “third-party processor”, nhưng **không nên ghi tự động vai trò pháp lý của họ là “third party” theo Điều 4 GDPR**. Trong một số tài liệu hoặc pháp luật khác, thuật ngữ và cách phân loại có thể khác.
+Therefore, an **external processor** may be casually called a “third-party processor” by product teams, but **their legal role should not be automatically recorded as “third party” under GDPR Article 4**. In other documents or jurisdictions, terminology and classifications may differ.
 
-### 2.2. Đừng dùng từ “đối tác” thay cho kết luận vai trò
+### 2.2. Do Not Use “Partner” Instead of a Role Determination
 
-“Vendor”, “partner”, “service provider”, “processor”, “third-party recipient” và “subprocessor” mô tả **những mặt khác nhau**. Một nhà cung cấp lớn còn có thể đóng **nhiều vai trò đối với các dòng dữ liệu khác nhau**.
+“Vendor,” “partner,” “service provider,” “processor,” “third-party recipient,” and “subprocessor” describe **different aspects**. A large provider can also play **multiple roles across different data flows**.
 
-## 3. Bảng thuật ngữ vai trò cần phân biệt
+## 3. Role Terminology Matrix
 
-| Thuật ngữ | Câu hỏi xác định | Ví dụ minh họa | Cảnh báo |
+| Term | Determining Question | Illustrative Example | Warning |
 | --- | --- | --- | --- |
-| **Controller – bên kiểm soát** | Ai quyết định **vì sao** và **phương tiện thiết yếu** để xử lý? | Nền tảng quyết định lưu tiến độ học để hiển thị cho học viên | Không đồng nghĩa luôn tự sở hữu server |
-| **Processor – bên xử lý** | Ai xử lý **thay mặt controller**, theo chỉ dẫn trong phạm vi được duyệt? | Dịch vụ gửi email giao dịch theo danh sách/mẫu của nền tảng | Không được dùng dữ liệu tùy ý chỉ vì đang lưu |
-| **Independent controller** | Ai tự quyết định mục đích của **hoạt động riêng**? | Một bên nhận dữ liệu và xử lý cho mục đích độc lập đã được xác định | Có thể phải có điều kiện, thông tin và trách nhiệm riêng |
-| **Joint controllers – đồng kiểm soát** | Hai hay nhiều bên **cùng xác định mục đích và phương tiện thiết yếu** của một hoạt động? | Hai tổ chức cùng thiết kế và quyết định một chương trình thu hồ sơ | Không tự thành đồng kiểm soát chỉ vì cùng tham gia dự án |
-| **Recipient – bên nhận** | Ai được tiết lộ/nhận dữ liệu trong luồng? | Dịch vụ email, đối tác phân tích, tổ chức khác | Là bên nhận không quyết định processor/controller |
-| **Third party – bên thứ ba theo định nghĩa** | Bên này có thuộc phạm vi định nghĩa riêng của luật áp dụng không? | Có thể là bên ngoài có mục đích độc lập tùy bối cảnh | Đặc biệt cẩn thận khi dùng thuật ngữ GDPR |
-| **Subprocessor – bên xử lý tiếp** | Processor thuê ai để thực hiện **một phần xử lý** theo chuỗi? | Nhà cung cấp email thuê dịch vụ cloud cho hạ tầng xử lý | Có yêu cầu cho phép và ràng buộc tiếp theo khi áp dụng |
-| **Authorized personnel – người được phép** | Nhân viên/nhà thầu xử lý dưới quyền và chỉ dẫn của tổ chức nào? | Kỹ sư support được giao case ở vendor | Không tự tạo một pháp nhân processor mới |
-| **Data subject – chủ thể dữ liệu** | Cá nhân nào có dữ liệu đang được xử lý? | Học viên, phụ huynh, giáo viên, nhân viên | Một bản ghi có thể chứa dữ liệu của nhiều người |
+| **Controller** | Who decides **why** and the **essential means** of processing? | Platform decides to store learning progress to display to learners | Does not mean always owning the servers |
+| **Processor** | Who processes **on behalf of the controller**, under instructions within approved scope? | Transactional email service sending per the platform's list/template | Cannot use data arbitrarily merely because it stores it |
+| **Independent controller** | Who independently decides the purpose of **its own activity**? | A party receiving data and processing it for an established independent purpose | May require separate conditions, notices, and responsibilities |
+| **Joint controllers** | Do two or more parties **jointly determine the purposes and essential means** of an activity? | Two organizations jointly design and decide an applicant intake program | Does not automatically become joint control merely from participating in a project |
+| **Recipient** | Who is disclosed or receives data in the flow? | Email service, analytics partner, other organization | Being a recipient does not decide processor vs. controller |
+| **Third party (by definition)** | Does this party fall under the specific definition of applicable law? | May be an external party with an independent purpose depending on context | Be especially careful when using GDPR terminology |
+| **Subprocessor** | Whom does the processor engage to perform **part of the processing** in the chain? | Email provider engages a cloud service for processing infrastructure | Triggers authorization and flow-down requirements where applicable |
+| **Authorized personnel** | Under which organization's authority and instructions do employees/contractors process? | Support engineer assigned a case at a vendor | Does not automatically create a new processor legal entity |
+| **Data subject** | Which individual's data are being processed? | Learner, parent, instructor, employee | A single record may contain data of multiple individuals |
 
-### 3.1. Nhận diện từ **hoạt động**, không phải logo
+### 3.1. Identify by **Activity**, Not by Logo
 
-Không thể gán một nhãn vai trò cho toàn bộ nhà cung cấp rồi áp dụng cho mọi tính năng. Ví dụ:
-- Dịch vụ cloud lưu database học viên theo cấu hình của nền tảng có thể là processor đối với phần lưu trữ.
-- Cùng nhà cung cấp đó có thể xử lý **một số dữ liệu quản trị tài khoản của khách hàng doanh nghiệp cho mục đích riêng**, với vai trò khác cần xem theo tài liệu và thực tế.
-- Nếu nhà cung cấp tự quyết định dùng nội dung học viên làm sản phẩm quảng cáo riêng, không thể chỉ dựa vào chữ “processor” trong hợp đồng để bỏ qua hoạt động đó.
+You cannot assign one role label to an entire vendor and apply it to every feature. For example:
+- A cloud service storing the learner database per the platform's configuration may be a processor for storage.
+- That same vendor may process **certain enterprise customer account administration data for its own purposes**, with a different role to be evaluated per documentation and actual practice.
+- If a vendor independently decides to use learner content for its own advertising product, you cannot rely solely on the word “processor” in a contract to overlook that activity.
 
-### 3.2. Quyền quyết định “phương tiện” không nhất thiết là mọi chi tiết kỹ thuật
+### 3.2. Deciding “Means” Does Not Necessarily Mean Every Technical Detail
 
-Processor có thể chọn một số **biện pháp kỹ thuật vận hành** như cơ chế backup, cấu hình hạ tầng hoặc công cụ xử lý, tùy ràng buộc hợp lệ. Việc chọn cách triển khai kỹ thuật không tự biến processor thành controller. Cần xem **mục đích và những phương tiện thiết yếu** của hoạt động được ai quyết định.
+A processor may choose certain **operational technical measures**, such as backup mechanisms, infrastructure configuration, or processing tools, subject to valid constraints. Choosing technical implementation details does not automatically turn a processor into a controller. You must look at who determines the **purposes and essential means** of the activity.
 
-## 4. Bắt đầu từ một sơ đồ dữ liệu thực tế
+## 4. Start from a Realistic Data Diagram
 
-Giả sử nền tảng học tập phục vụ người học bằng website và ứng dụng di động:
+Suppose a learning platform serves learners via a website and mobile application:
 
 ```mermaid
 flowchart TD
-    U["Học viên / người liên quan"] --> APP["Website / Mobile app"]
-    APP --> CORE["Nền tảng học tập: quyết định mục đích"]
+    U["Learner / related individual"] --> APP["Website / Mobile app"]
+    APP --> CORE["Learning platform: determines purpose"]
     CORE --> DB["Cloud DB / hosting vendor"]
-    CORE --> MSG["Dịch vụ email / SMS"]
-    CORE --> HELP["SaaS hỗ trợ khách hàng"]
-    CORE --> PAY["Dịch vụ thanh toán"]
-    APP --> ANALYTICS["SDK / analytics bên ngoài"]
-    HELP --> HELPCLOUD["Subprocessor hạ tầng"]
-    MSG --> MSGCLOUD["Subprocessor xử lý email"]
-    CORE --> AI["AI API / nhà cung cấp mô hình"]
-    P["Mục đích, vai trò, điều kiện, chỉ dẫn"] -.-> CORE
+    CORE --> MSG["Email / SMS service"]
+    CORE --> HELP["Customer support SaaS"]
+    CORE --> PAY["Payment service"]
+    APP --> ANALYTICS["External SDK / analytics"]
+    HELP --> HELPCLOUD["Infrastructure subprocessor"]
+    MSG --> MSGCLOUD["Email processing subprocessor"]
+    CORE --> AI["AI API / model provider"]
+    P["Purposes, roles, conditions, instructions"] -.-> CORE
     P -.-> DB
     P -.-> MSG
     P -.-> HELP
@@ -94,625 +94,625 @@ flowchart TD
     P -.-> AI
 ```
 
-**Không suy mọi mũi tên đều hợp lệ hoặc có cùng vai trò.** Cần xác định cho từng đường:
-1. Dữ liệu và cá nhân liên quan.
-2. Mục đích và ai quyết định.
-3. Bên nhận chính xác và xử lý tiếp.
-4. Điều kiện pháp lý, thông báo/lựa chọn cần áp dụng.
-5. Dữ liệu đi qua hệ thống hoặc khu vực nào.
-6. Cơ chế giới hạn, lưu giữ, xóa và quyền chủ thể.
-7. Hợp đồng, cấu hình, log và bằng chứng thực tế.
+**Do not assume every arrow is lawful or carries the same role.** For each path, you must determine:
+1. The data and individuals involved.
+2. The purpose and who decides it.
+3. The exact recipient and onward processing.
+4. Legal conditions and required notices/choices.
+5. Which systems or regions the data traverse.
+6. Restriction, retention, deletion, and data subject rights mechanisms.
+7. Contracts, configurations, logs, and operational evidence.
 
-### 4.1. Đường client → SDK dễ bị bỏ sót
+### 4.1. Client → SDK Paths Are Easily Missed
 
-Script hoặc SDK có thể gửi IP, mã thiết bị và sự kiện **trực tiếp từ browser/mobile tới vendor**, không qua backend. Một bảng vendor chỉ lấy các call từ server sẽ **không bao phủ đầy đủ bên nhận**.
+Scripts or SDKs can send IP addresses, device IDs, and events **directly from the browser/mobile app to the vendor**, bypassing the backend. A vendor inventory built only from server calls will **fail to cover all recipients**.
 
-### 4.2. Công ty có thể là processor trong quan hệ này và controller trong quan hệ khác
+### 4.2. A Company Can Be a Processor in One Relationship and a Controller in Another
 
-Một nền tảng học tập vận hành thay mặt một trường có thể là **processor cho một số thao tác theo chỉ dẫn của trường**, đồng thời **controller cho dữ liệu tài khoản của chính nhân viên và hoạt động riêng**. Đừng gộp hai quan hệ vào một nhãn toàn công ty.
+A learning platform operating on behalf of a school may be a **processor for certain operations under the school's instructions**, while simultaneously acting as **controller for its own employee account data and independent operations**. Do not merge two relationships into a single company-wide label.
 
-## 5. Quy trình phân loại vai trò theo từng hoạt động
+## 5. Activity-Based Role Classification Process
 
-Một chuỗi câu hỏi thực dụng:
+A practical sequence of questions:
 
-1. **Xác định hoạt động cụ thể:** lưu điểm, gửi email, phân tích hành vi, thu tiền, debug, huấn luyện AI?
-2. **Ai quyết định mục đích?** Có thể một bên hoặc nhiều bên cùng quyết định.
-3. **Ai quyết định phương tiện thiết yếu và phạm vi?** Loại dữ liệu, đối tượng, hoạt động, người nhận, khoảng thời gian?
-4. **Bên nhận có thực hiện theo chỉ dẫn của controller không?** Có được tự đặt mục đích mới không?
-5. **Có hoạt động riêng nào độc lập?** Ví dụ billing nội bộ của vendor, gian lận thanh toán, quảng cáo, huấn luyện mô hình riêng.
-6. **Có chuỗi processor → subprocessor không?** Ai thuê, ai cho phép, ai chịu trách nhiệm?
-7. **Kết luận theo chế độ luật nào?** Kiểm tra định nghĩa và trách nhiệm trong thị trường áp dụng.
-8. **Lưu kết luận và bằng chứng:** Hợp đồng, tài liệu sản phẩm, data flow, cấu hình, quyền truy cập và kết quả phỏng vấn vendor.
+1. **Identify the specific activity:** storing grades, sending emails, behavioral analytics, payment collection, debugging, AI training?
+2. **Who determines the purpose?** One party or multiple parties jointly.
+3. **Who determines the essential means and scope?** Data types, subjects, operations, recipients, duration?
+4. **Does the recipient act under the controller's instructions?** Is it permitted to set new purposes on its own?
+5. **Are there independent activities?** For example, the vendor's internal billing, payment fraud prevention, advertising, or proprietary model training.
+6. **Is there a processor → subprocessor chain?** Who engages whom, who authorizes, and who bears responsibility?
+7. **Which legal regime governs the conclusion?** Check definitions and obligations in the applicable jurisdiction.
+8. **Record the conclusion and evidence:** Contracts, product documentation, data flows, configurations, access permissions, and vendor interview results.
 
-### 5.1. Sơ đồ quyết định (chỉ dùng để sàng lọc)
+### 5.1. Decision Flowchart (For Screening Only)
 
 ```mermaid
 flowchart TD
-    A["Một hoạt động xử lý xác định"] --> B{"Bên nhận có tự quyết định mục đích thiết yếu?"}
-    B -- "Có, độc lập" --> C["Xem vai trò controller riêng và điều kiện chia sẻ"]
-    B -- "Cùng bên khác quyết định" --> D["Xem joint-controller arrangement theo luật"]
-    B -- "Không" --> E{"Chỉ xử lý thay mặt bên quyết định theo chỉ dẫn?"}
-    E -- "Có" --> F["Xem processor + thỏa thuận/chỉ dẫn"]
-    E -- "Chưa rõ" --> G["Điều tra mô hình dịch vụ, điều khoản và luồng dữ liệu"]
-    F --> H{"Processor thuê bên khác xử lý?"}
-    H -- "Có" --> I["Đánh giá subprocessor, cho phép và flow-down"]
-    H -- "Không" --> J["Kiểm soát trực tiếp và giám sát"]
-    C --> K["Đánh giá thông tin, quyền, căn cứ, bên nhận"]
+    A["Defined processing activity"] --> B{"Does the recipient independently decide essential purposes?"}
+    B -- "Yes, independently" --> C["Assess independent controller role and sharing conditions"]
+    B -- "Jointly with another party" --> D["Assess joint-controller arrangement under law"]
+    B -- "No" --> E{"Processes solely on behalf of decision-maker under instructions?"}
+    E -- "Yes" --> F["Assess processor + agreement/instructions"]
+    E -- "Unclear" --> G["Investigate service model, terms, and data flows"]
+    F --> H{"Does processor engage another party to process?"}
+    H -- "Yes" --> I["Assess subprocessor, authorization, and flow-down"]
+    H -- "No" --> J["Direct control and monitoring"]
+    C --> K["Assess notice, rights, basis, recipients"]
     D --> K
-    I --> L["Xác nhận trách nhiệm và các cơ chế cần thiết"]
+    I --> L["Confirm responsibilities and required mechanisms"]
     J --> L
 ```
 
-**Giới hạn của sơ đồ:** Một quan hệ phức tạp có thể gồm nhiều hoạt động có vai trò khác nhau, vai trò thay đổi theo điều khoản và dữ liệu thực tế. Không dùng sơ đồ thay ý kiến chuyên môn hoặc xem nó là phép kiểm định pháp lý tự động.
+**Flowchart Limitations:** A complex relationship may include multiple activities with different roles, and roles change with actual terms and data. Do not use the diagram in place of expert review or treat it as an automated legal validation test.
 
-## 6. Ba dấu hiệu hữu ích để nhận diện processor
+## 6. Three Useful Indicators for Identifying a Processor
 
-Bên xử lý thường có những đặc điểm sau trong hoạt động tương ứng:
+A processor typically exhibits the following characteristics in the corresponding activity:
 
-- Xử lý dữ liệu **để cung cấp một dịch vụ cho controller**.
-- Controller xác định mục đích nghiệp vụ và giới hạn dữ liệu.
-- Processor phải tuân thủ **chỉ dẫn phù hợp**, không tự dùng dữ liệu cho quảng cáo/sản phẩm riêng.
-- Hợp đồng và cấu hình quy định **những thao tác được thực hiện, an toàn, hỗ trợ quyền và kết thúc xử lý**.
-- Processor có thể được giám sát, yêu cầu cung cấp bằng chứng và xử lý sai lệch theo cơ chế áp dụng.
-- Nhân viên, cloud và subprocessor của processor nằm trong chuỗi kiểm soát.
+- Processes data **to provide a service to the controller**.
+- The controller defines the business purpose and data boundaries.
+- The processor must follow **valid instructions** and not use the data for its own advertising or products.
+- Contracts and configurations specify **permitted operations, security, rights assistance, and end-of-processing actions**.
+- The processor can be monitored, asked for evidence, and held to remediation under applicable mechanisms.
+- The processor's personnel, cloud infrastructure, and subprocessors fall within the control chain.
 
-### 6.1. Chỉ có DPA chưa chứng minh đúng vai trò
+### 6.1. Having a DPA Alone Does Not Prove the Role
 
-Một hợp đồng ghi “Vendor là processor” trong khi vendor có toàn quyền quyết định **thu thêm dữ liệu, liên kết với khách hàng khác và dùng cho quảng cáo riêng** là tín hiệu cần xem lại phân loại và hoạt động.
+A contract stating “Vendor is a processor” while the vendor retains full discretion to **collect additional data, link across other customers, and use it for its own advertising** is a signal to re-examine both the classification and the activity.
 
-### 6.2. Processor không có nghĩa “không có trách nhiệm gì”
+### 6.2. Being a Processor Does Not Mean “Zero Responsibility”
 
-Processor có thể có **nghĩa vụ pháp lý riêng** về bảo mật, chỉ dẫn, hỗ trợ, người xử lý tiếp, hồ sơ, sự cố hoặc trách nhiệm khác, tùy hệ thống luật áp dụng. Controller thuê ngoài **không tự thoát trách nhiệm** đối với việc quyết định mục đích và quản trị dữ liệu.
+A processor may have **independent legal obligations** regarding security, instructions, assistance, subprocessors, records, incidents, or other duties, depending on the applicable legal system. A controller that outsources **does not escape responsibility** for determining purposes and governing the data.
 
-### 6.3. Không yêu cầu processor phải ở nước khác
+### 6.3. A Processor Does Not Have to Be in Another Country
 
-Nhà cung cấp ở cùng tòa nhà, cùng quốc gia hay đặt server ở nước ngoài đều có thể là processor nếu **vai trò xử lý** đáp ứng định nghĩa tương ứng. “Bên thứ ba” trong cách nói thương mại không đồng nghĩa “chuyển dữ liệu ra nước ngoài”.
+A vendor in the same building, the same country, or hosting servers abroad can all be processors if their **processing role** meets the relevant definition. “Third party” in commercial parlance is not synonymous with “cross-border data transfer.”
 
-## 7. Khi nào nhà cung cấp có thể là controller độc lập?
+## 7. When Can a Vendor Be an Independent Controller?
 
-Một số trường hợp nhà cung cấp tự quyết định **mục đích riêng**:
+Cases where a vendor independently determines **its own purposes**:
 
-- Đơn vị thanh toán xử lý các dữ liệu nhất định để thực hiện **nghĩa vụ pháp lý hoặc phòng chống gian lận theo vai trò riêng**, tùy mô hình.
-- Dịch vụ phân tích dùng dữ liệu nhận được để tạo hồ sơ quảng cáo **cho mục đích riêng** của họ.
-- Đối tác tuyển sinh tự quyết định mục đích tiếp thị dữ liệu đã nhận.
-- Nhà cung cấp AI dùng prompt người dùng để huấn luyện dịch vụ thương mại **ngoài chỉ dẫn đã thống nhất**, nếu hoạt động đó xảy ra.
-- Một đơn vị độc lập nhận dữ liệu và quyết định ai được liên hệ, giữ bao lâu và sử dụng vào chương trình nào.
+- A payment provider processes certain data to fulfill **legal obligations or fraud prevention under its own role**, depending on the model.
+- An analytics service uses received data to build advertising profiles **for its own purposes**.
+- An admissions partner independently decides the marketing purposes for received data.
+- An AI provider uses user prompts to train commercial services **outside agreed instructions**, if that activity occurs.
+- An independent entity receives data and decides whom to contact, how long to keep it, and which programs to use it for.
 
-### 7.1. Đánh giá riêng từng mục đích
+### 7.1. Assess Each Purpose Separately
 
-Một nhà cung cấp có thể là processor cho **gửi email giao dịch** nhưng controller độc lập cho **những dữ liệu họ tự quyết định xử lý vì một nghĩa vụ hoặc mục đích khác**, nếu luật và thực tế dẫn đến kết luận đó.
+A vendor may be a processor for **sending transactional emails** yet an independent controller for **data it independently decides to process for another obligation or purpose**, if law and actual practice lead to that conclusion.
 
-Không suy rằng “mọi dữ liệu đi vào vendor sẽ là dữ liệu vendor tự sở hữu”, cũng không suy “mọi xử lý của vendor đều vì chúng ta”.
+Do not assume “all data entering a vendor becomes vendor-owned data,” nor assume “all processing by a vendor is on our behalf.”
 
-### 7.2. Joint controller không tự phát sinh chỉ vì cùng có dữ liệu
+### 7.2. Joint Controllership Does Not Arise Merely from Sharing Data
 
-Hai công ty cùng nhận bản sao dữ liệu hoặc cùng thu phí **chưa đủ** để kết luận đồng kiểm soát. Cần xem việc **cùng xác định mục đích và phương tiện thiết yếu** của một hoạt động cụ thể theo chế độ pháp lý.
+Two companies receiving copies of data or jointly collecting fees **is not enough** to establish joint controllership. You must examine **joint determination of purposes and essential means** for a specific activity under the applicable legal regime.
 
-## 8. Người xử lý tiếp (subprocessor) và chuỗi trách nhiệm
+## 8. Subprocessors and the Chain of Responsibility
 
-Một processor có thể thuê thêm:
-- Hạ tầng cloud.
-- Công cụ email.
-- Dịch vụ CDN hoặc chống lạm dụng.
-- Hệ thống ticket/support.
-- Nhà thầu hỗ trợ vận hành.
-- Công cụ AI hoặc giám sát lỗi.
-- Dịch vụ backup.
+A processor may additionally engage:
+- Cloud infrastructure.
+- Email tools.
+- CDN or anti-abuse services.
+- Ticketing/support systems.
+- Operational support contractors.
+- AI tools or error monitoring.
+- Backup services.
 
-### 8.1. Ai phải biết ai?
+### 8.1. Who Must Know Whom?
 
-Tùy luật và thỏa thuận, controller có thể cần biết hoặc quản trị **danh sách subprocessor**, khu vực xử lý, phạm vi dữ liệu, mục đích và việc thay đổi.
+Depending on law and agreement, the controller may need to know or govern the **subprocessor list**, processing regions, data scope, purposes, and changes.
 
-Trong bối cảnh GDPR, việc processor thuê processor khác chịu **các điều kiện tại Điều 28**, gồm cơ chế ủy quyền trước cụ thể hoặc tổng quát của controller và ràng buộc phù hợp cho người xử lý tiếp. Không tự suy mọi chế độ luật có cùng thủ tục.
+In the GDPR context, a processor engaging another processor is subject to **Article 28 conditions**, including the controller's specific or general prior authorization mechanism and appropriate flow-down obligations on the subprocessor. Do not assume all legal regimes share identical procedures.
 
-### 8.2. Một chuỗi không dừng ở cấp đầu tiên
+### 8.2. A Chain Does Not Stop at the First Tier
 
 ```mermaid
 flowchart LR
-    C["Controller: nền tảng"] --> P["Processor: dịch vụ support"]
+    C["Controller: platform"] --> P["Processor: support service"]
     P --> S1["Subprocessor: hosting"]
-    P --> S2["Subprocessor: công cụ email"]
-    S1 --> S3["Nhà thầu phụ tiếp theo nếu được áp dụng"]
-    C -. "Chỉ dẫn, yêu cầu, giám sát" .-> P
+    P --> S2["Subprocessor: email tool"]
+    S1 --> S3["Further subcontractor if applicable"]
+    C -. "Instructions, requirements, monitoring" .-> P
     P -. "Flow-down obligations" .-> S1
     P -. "Flow-down obligations" .-> S2
-    S1 -. "Đánh giá chuỗi tiếp" .-> S3
+    S1 -. "Assess onward chain" .-> S3
 ```
 
-**Một nhà cung cấp có tên trong hợp đồng không đồng nghĩa chỉ họ tiếp cận dữ liệu.** Phải nhìn toàn chuỗi được phép và có cách quản lý thay đổi, thu hồi, hỗ trợ quyền, xóa và sự cố.
+**Naming one vendor in a contract does not mean only they access the data.** You must look at the entire authorized chain and maintain mechanisms to manage changes, revocation, rights assistance, deletion, and incidents.
 
-### 8.3. “Subprocessor” khác “nhân viên vendor”
+### 8.3. “Subprocessor” Differs from “Vendor Employee”
 
-Nhân viên vendor truy cập dữ liệu dưới quyền trực tiếp của vendor **không tự tạo thêm pháp nhân subprocessor**. Nhưng quyền truy cập của họ vẫn cần giới hạn, bảo mật, confidentiality, nhiệm vụ, kiểm toán và đào tạo.
+Vendor employees accessing data under the vendor's direct authority **do not automatically create a new subprocessor legal entity**. However, their access still requires limits, security, confidentiality, task scoping, auditing, and training.
 
-## 9. Vai trò pháp lý và luồng dữ liệu kỹ thuật phải khớp
+## 9. Legal Roles and Technical Data Flows Must Match
 
-Một kết luận “bên A là processor” có thể được ghi ở hợp đồng nhưng cấu hình sản phẩm lại:
-- Bật analytics bên ngoài bằng mặc định.
-- Chuyển raw logs chứa PII sang công cụ khác.
-- Cho kỹ sư vendor export production database.
-- Giữ prompt AI ở nơi chưa được đánh giá.
-- Tự thêm subprocessor không có trong hồ sơ.
-- Gửi sự kiện tiếp thị cho một domain thứ ba từ browser.
+A conclusion stating “Party A is a processor” may appear in a contract while the product configuration:
+- Enables external analytics by default.
+- Forwards raw logs containing PII to another tool.
+- Lets vendor engineers export the production database.
+- Retains AI prompts in an unassessed location.
+- Adds an undocumented subprocessor.
+- Sends marketing events to a third-party domain from the browser.
 
-Hậu quả là **quy trình quản trị trên giấy không phản ánh hành vi xử lý thật**.
+The result is that **paper governance processes do not reflect actual processing behavior**.
 
-### 9.1. Ba lớp bằng chứng
+### 9.1. Three Layers of Evidence
 
-| Lớp | Câu hỏi | Bằng chứng minh họa |
+| Layer | Question | Illustrative Evidence |
 | --- | --- | --- |
-| **Pháp lý/nghiệp vụ** | Vì sao được xử lý và ai quyết định? | Mô tả mục đích, hợp đồng, role assessment |
-| **Kiến trúc/chính sách** | Dữ liệu nào được phép chuyển và giữ? | Data map, API schema, policy, retention |
-| **Thực thi** | Hệ thống đã chuyển gì, ai đã truy cập? | Network test, request logs giảm dữ liệu, cấu hình, audit |
+| **Legal/Business** | Why is it processed and who decides? | Purpose descriptions, contracts, role assessments |
+| **Architecture/Policy** | Which data are permitted to be transferred and kept? | Data map, API schema, policies, retention |
+| **Execution** | What did systems actually transmit, and who accessed it? | Network tests, data-minimized request logs, configs, audits |
 
-Không lớp nào tự thay hoàn toàn hai lớp còn lại.
+No single layer completely replaces the other two.
 
-## 10. Ví dụ 1: Dịch vụ lưu trữ đám mây
+## 10. Example 1: Cloud Hosting Services
 
-Nền tảng học quyết định **lưu tiến độ, hồ sơ tài khoản và bài làm** trên cloud. Cloud cung cấp storage, network, backup và khả năng vận hành theo hợp đồng.
+The learning platform decides to **store progress, account profiles, and submissions** in the cloud. The cloud provider supplies storage, networking, backups, and operational capabilities under contract.
 
-### 10.1. Điểm cần xác định
+### 10.1. Points to Determine
 
-- Controller quyết định **mục đích** lưu dữ liệu và nhóm người học nào.
-- Dịch vụ cloud có thể là processor cho phần xử lý thay mặt controller.
-- Cloud có thể chọn kỹ thuật hạ tầng trong giới hạn hợp đồng.
-- Đội cloud support và subprocessor có thể có đường truy cập trong điều kiện xác định.
-- Các dữ liệu **billing, tài khoản doanh nghiệp, metrics sử dụng dịch vụ** có thể có vai trò riêng cần thẩm định.
+- The controller determines the **purpose** of storing the data and which learner groups are covered.
+- The cloud service may be a processor for processing carried out on behalf of the controller.
+- The cloud provider may select infrastructure techniques within contractual limits.
+- Cloud support teams and subprocessors may have access paths under defined conditions.
+- **Billing, enterprise account, and service usage metrics** may involve separate roles requiring due diligence.
 
-### 10.2. Cloud không làm trách nhiệm biến mất
+### 10.2. Cloud Does Not Make Responsibility Disappear
 
-Tổ chức còn phải thiết kế:
-- Truy cập ứng dụng và phân quyền dữ liệu.
-- Mã hóa, quản trị khóa và secret.
-- Nơi lưu/nhân bản/backup.
-- Hạn lưu và cơ chế xóa.
-- Theo dõi quyền vendor support.
-- Điều kiện chuyển xuyên biên giới.
-- Quy trình quyền chủ thể và sự cố.
-- Cách khôi phục không hồi sinh dữ liệu đã bị hạn chế/xóa trong phạm vi áp dụng.
+The organization must still design:
+- Application access and data authorization.
+- Encryption, key management, and secrets handling.
+- Storage, replication, and backup locations.
+- Retention limits and deletion mechanisms.
+- Monitoring of vendor support access.
+- Cross-border transfer conditions.
+- Data subject rights and incident workflows.
+- Ensuring restoration does not resurrect restricted or deleted data within applicable scope.
 
-**Kết luận:** Thuê cloud giảm gánh nặng hạ tầng nhưng **không mặc nhiên chuyển toàn bộ trách nhiệm về mục đích và quyền của học viên cho nhà cung cấp**.
+**Conclusion:** Renting cloud reduces infrastructure burden, but **does not automatically shift overall responsibility for purposes and learner rights to the provider**.
 
-## 11. Ví dụ 2: Dịch vụ gửi email hoặc SMS
+## 11. Example 2: Email or SMS Delivery Services
 
-Nền tảng cần gửi mã đăng nhập, thông báo tiến độ hoặc nhắc lịch học.
+The platform needs to send login codes, progress notifications, or study reminders.
 
-### 11.1. Phân loại theo luồng
+### 11.1. Classification by Flow
 
-| Luồng | Mục đích minh họa | Điều cần xem |
+| Flow | Illustrative Purpose | What to Check |
 | --- | --- | --- |
-| Email khôi phục tài khoản | Xác thực/khôi phục | Chỉ dùng địa chỉ và token/mã có bảo vệ, giới hạn retention |
-| Nhắc lịch học | Chức năng người dùng lựa chọn | Điều kiện áp dụng và trạng thái lựa chọn theo kênh |
-| Marketing khóa mới | Tiếp thị | Mục đích và điều kiện riêng; không gộp với email giao dịch |
-| Báo cáo delivery | Chẩn đoán giao thư | Không lưu nội dung và PII quá mức |
-| Vendor dùng danh sách để quảng cáo riêng | Mục đích độc lập | Không thể gọi mặc định là xử lý theo chỉ dẫn |
+| Account recovery email | Authentication/recovery | Use only the address and protected token/code; limit retention |
+| Study schedule reminder | User-selected feature | Applicable conditions and channel-level preference state |
+| New course marketing | Marketing | Separate purpose and conditions; do not merge with transactional email |
+| Delivery reports | Delivery diagnostics | Do not store excessive content or PII |
+| Vendor uses list for its own ads | Independent purpose | Cannot be assumed by default to be processing under instructions |
 
-### 11.2. Dữ liệu ít nhất để gửi thông báo
+### 11.2. Minimum Data Needed to Send Notifications
 
-Nếu dịch vụ chỉ cần `destination`, `template_id` và `template_parameters` giới hạn, không nên gửi nguyên `learner_profile`, bài làm, lịch sử học và dữ liệu hỗ trợ.
+If the service only needs `destination`, `template_id`, and limited `template_parameters`, do not send the full `learner_profile`, submissions, learning history, and support records.
 
-### 11.3. Retention và địa chỉ bị thay đổi
+### 11.3. Retention and Changed Addresses
 
-Khi người dùng đổi email hoặc tắt nhắc SMS, phải xác định:
-- Danh sách gửi ở vendor có còn chứa địa chỉ cũ?
-- Job đã lên lịch có kiểm tra trạng thái mới không?
-- Email delivery log có giữ token/chi tiết tài khoản không?
-- Vendor xóa/giảm dữ liệu theo điều kiện nào?
-- Có thể xác minh xử lý yêu cầu quyền trong phạm vi thích hợp không?
+When a user changes their email or disables SMS reminders, determine:
+- Does the vendor's mailing list still hold the old address?
+- Do scheduled jobs check the updated status?
+- Do email delivery logs retain tokens or account details?
+- Under what conditions does the vendor delete or minimize data?
+- Can rights requests be verified within the appropriate scope?
 
-## 12. Ví dụ 3: SaaS hỗ trợ khách hàng
+## 12. Example 3: Customer Support SaaS
 
-Đội support dùng hệ thống ticket bên ngoài để xử lý các khiếu nại về bài học.
+The support team uses an external ticketing system to handle lesson complaints.
 
-### 12.1. Vì sao dữ liệu support nhạy cảm hơn dự đoán?
+### 12.1. Why Support Data Are More Sensitive Than Expected
 
-Một ticket có thể chứa:
-- Tên và email học viên.
-- Ảnh chụp bài làm, điểm hoặc nội dung trao đổi.
-- Thông tin của phụ huynh/người thân.
-- Tình trạng sức khỏe hoặc hoàn cảnh gia đình trong free text.
-- Mã lỗi, token, URL hoặc dữ liệu kỹ thuật nhạy cảm nếu app log sai.
-- Thông tin của người không trực tiếp là khách hàng.
+A ticket may contain:
+- Learner name and email.
+- Screenshots of submissions, grades, or correspondence.
+- Parent or family member details.
+- Health conditions or family circumstances in free text.
+- Error codes, tokens, URLs, or sensitive technical data if the app logs improperly.
+- Information about individuals who are not direct customers.
 
-### 12.2. Thiết kế gửi dữ liệu cho đúng mục đích
+### 12.2. Designing Purpose-Aligned Data Submission
 
-- Chỉ gửi những trường cần mở/giải quyết ticket.
-- Khuyến nghị người dùng **không đính kèm dữ liệu nhạy cảm ngoài nhu cầu**.
-- Chặn xuất `Authorization` header hoặc session token.
-- Hạn chế quyền L1/L2 của nhân viên vendor theo case.
-- Xem AI tóm tắt ticket có dùng làm **huấn luyện riêng** hay không.
-- Quản lý retention, subprocessor, bản ghi hỗ trợ từ xa.
-- Kết nối xử lý quyền/xóa với dữ liệu đã gửi đến SaaS.
+- Send only the fields needed to open/resolve the ticket.
+- Advise users **not to attach sensitive data beyond what is necessary**.
+- Block exporting `Authorization` headers or session tokens.
+- Restrict L1/L2 vendor personnel permissions by case.
+- Check whether AI ticket summarization uses data for **proprietary training**.
+- Manage retention, subprocessors, and remote support recordings.
+- Connect rights/deletion handling to data sent to the SaaS.
 
-### 12.3. Support provider có thể có nhiều vai trò
+### 12.3. A Support Provider Can Have Multiple Roles
 
-Một SaaS có thể là processor với **nội dung ticket của học viên**, nhưng dùng một số dữ liệu của quản trị viên mua dịch vụ cho **billing hoặc compliance riêng** với vai trò được thẩm định khác. Đừng áp một nhãn duy nhất cho mọi hoạt động.
+A SaaS may act as processor for **learner ticket content**, while using certain purchasing administrator data for **its own billing or compliance** under an independently assessed role. Do not apply a single label to all activities.
 
-## 13. Ví dụ 4: Đơn vị thanh toán
+## 13. Example 4: Payment Providers
 
-Dịch vụ thanh toán là ví dụ điển hình cho việc **không tự gán vai trò chỉ từ tên loại vendor**.
+Payment services are a classic example of why you should **never assign a role solely from the vendor category name**.
 
-### 13.1. Câu hỏi phải hỏi
+### 13.1. Questions to Ask
 
-- Ai quyết định mục đích xử lý từng loại dữ liệu thanh toán?
-- Bên thanh toán có nghĩa vụ độc lập về xác minh, phòng gian lận, lưu trữ hay báo cáo theo luật của họ không?
-- Bên nào quyết định loại dữ liệu cần nhận, cơ chế xác thực, thời gian giữ và bên nhận tiếp?
-- Dữ liệu có đi tới ngân hàng, mạng lưới thẻ hoặc nhà cung cấp khác không?
-- Dịch vụ chỉ token hóa giao dịch hay thực sự nhận thông tin thanh toán nhạy cảm?
+- Who determines the processing purpose for each category of payment data?
+- Does the payment provider have independent obligations for verification, anti-fraud, record-keeping, or reporting under its own laws?
+- Which party determines the data types to collect, authentication mechanisms, retention period, and onward recipients?
+- Do data flow to banks, card networks, or other providers?
+- Does the service only tokenize transactions or actually receive sensitive payment details?
 
-### 13.2. Tách các mục đích
+### 13.2. Separating Purposes
 
-| Dữ liệu/hoạt động | Điều cần xác định |
+| Data/Activity | What to Determine |
 | --- | --- |
-| Tạo đơn hàng | Controller của hoạt động giao dịch là ai? |
-| Gửi yêu cầu thanh toán | Bên nào nhận dữ liệu để xử lý dịch vụ? |
-| Phòng chống gian lận | Có mục đích/điều kiện độc lập do đơn vị thanh toán quyết định không? |
-| Lưu hồ sơ giao dịch | Nghĩa vụ lưu thuộc chủ thể nào? |
-| Dùng dữ liệu cho marketing | Có liên quan đến dịch vụ thanh toán cốt lõi không? |
-| Xử lý hoàn tiền/yêu cầu quyền | Trách nhiệm và giới hạn dữ liệu mỗi bên |
+| Order creation | Who is the controller of the transaction activity? |
+| Sending payment request | Which party receives data to perform the service? |
+| Fraud prevention | Are there independent purposes/conditions determined by the payment provider? |
+| Storing transaction records | Which entity holds the retention obligation? |
+| Using data for marketing | Is it related to the core payment service? |
+| Refunds / rights requests | Responsibilities and data limits of each party |
 
-**Không thể khẳng định mọi payment provider đều chỉ là processor hoặc luôn là controller.** Kết luận theo hoạt động, luật và hợp đồng thực tế.
+**You cannot assert that every payment provider is always just a processor or always a controller.** Conclude based on each activity, applicable law, and actual contract.
 
-## 14. Ví dụ 5: Analytics SDK và quảng cáo
+## 14. Example 5: Analytics SDKs and Advertising
 
-SDK analytics có thể trực tiếp nhận:
-- IP, thiết bị, phiên và event.
-- Click, màn hình, thời gian sử dụng.
-- Mã tài khoản, dữ liệu bài học hoặc thuộc tính tùy biến.
-- ID quảng cáo/định danh theo cấu hình và nền tảng.
-- Dữ liệu dẫn xuất hoặc segment người dùng.
+Analytics SDKs may directly receive:
+- IP addresses, device info, sessions, and events.
+- Clicks, screens, and usage duration.
+- Account IDs, lesson data, or custom attributes.
+- Advertising IDs/identifiers depending on configuration and platform.
+- Derived data or user segments.
 
-### 14.1. Bên nhận không nhất thiết chỉ “xử lý hộ”
+### 14.1. Recipients Do Not Always Merely “Process on Behalf”
 
-Nếu nhà cung cấp chỉ tạo báo cáo tổng hợp theo mục đích và chỉ dẫn đã thống nhất, vai trò có thể khác với nhà cung cấp tự tạo **hồ sơ quảng cáo chéo khách hàng** hoặc dùng event cho mục đích riêng.
+If a provider only generates aggregated reports per agreed purposes and instructions, its role may differ from a provider that builds **cross-customer advertising profiles** or uses events for its own purposes.
 
-### 14.2. “SDK có trong app” không có nghĩa dữ liệu chỉ ở bên thứ nhất
+### 14.2. “The SDK Is in Our App” Does Not Mean Data Stay First-Party
 
-Một script có thể gửi event **trước khi API backend được gọi**. Hãy kiểm thử network, endpoint và payload ở thời điểm:
-- Tải trang hoặc khởi động app.
-- Người dùng chưa đưa lựa chọn liên quan.
-- Người dùng từ chối hoặc rút lại lựa chọn.
-- Người dùng offline rồi đồng bộ.
-- SDK được cập nhật phiên bản.
+A script can transmit events **before the backend API is ever called**. Test network traffic, endpoints, and payloads at:
+- Page load or app startup.
+- Before the user has made a relevant choice.
+- When the user declines or withdraws a choice.
+- When the user goes offline and then syncs.
+- Whenever the SDK version is updated.
 
-### 14.3. Thu nhỏ payload ngay tại nguồn
+### 14.3. Minimize Payloads at the Source
 
-Nếu cần đo tỷ lệ hoàn thành theo khóa, cân nhắc event đã giảm dữ liệu, giới hạn ID và khả năng nhóm/tổng hợp phù hợp. Không tự gửi email, số điện thoại, URL chứa dữ liệu nhạy cảm, nội dung chat hoặc toàn bộ hồ sơ.
+If you need course completion rates, consider minimized events, scoped IDs, and appropriate aggregation. Do not automatically send emails, phone numbers, URLs containing sensitive data, chat contents, or full profiles.
 
-**Kỹ thuật an toàn không tự tạo điều kiện pháp lý**: HTTPS, mã hóa, pseudonymization hay vendor có chứng nhận không thay đánh giá mục đích/điều kiện/lựa chọn.
+**Security techniques do not create legal conditions**: HTTPS, encryption, pseudonymization, or vendor certifications do not replace purpose, legal basis, and choice assessments.
 
-## 15. Ví dụ 6: Nhà cung cấp AI và mô hình tạo sinh
+## 15. Example 6: AI and Generative Model Providers
 
-Nền tảng muốn dùng AI để tóm tắt ticket, cá nhân hóa bài học hoặc đánh giá nguy cơ bỏ học.
+The platform wants to use AI to summarize tickets, personalize lessons, or assess dropout risk.
 
-### 15.1. Cần phân chia các luồng
+### 15.1. Flows Must Be Separated
 
-1. Prompt/input do nền tảng gửi sang API.
-2. Dữ liệu log/debug của provider.
-3. Đầu ra sinh bởi model, có thể chứa dữ liệu cá nhân.
-4. Cache/embedding/vector index.
-5. Training/fine-tuning hoặc cải tiến model.
-6. Bộ phận support của vendor xem dữ liệu trong sự cố.
-7. Subprocessor hạ tầng và nhà cung cấp mô hình khác.
+1. Prompts/inputs sent by the platform to the API.
+2. Provider logging/debugging data.
+3. Model-generated outputs, which may contain personal data.
+4. Caches/embeddings/vector indexes.
+5. Training/fine-tuning or model improvement.
+6. Vendor support personnel viewing data during incidents.
+7. Infrastructure subprocessors and other model providers.
 
-**Mỗi luồng có thể có điều kiện xử lý và vai trò khác nhau.** Đừng kết luận “API AI là processor” đồng nghĩa mọi phiên bản dịch vụ, mô hình, log, training và subprocessor đều nằm trong cùng giới hạn.
+**Each flow may have different processing conditions and roles.** Do not conclude that “AI API is a processor” means every service tier, model, log, training pipeline, and subprocessor shares the same boundaries.
 
-### 15.2. Những câu hỏi bắt buộc trước khi gửi dữ liệu học viên
+### 15.2. Mandatory Questions Before Sending Learner Data
 
-- Mục đích AI là gì và có thật cần dữ liệu cá nhân không?
-- Có dùng dữ liệu giả, giảm dữ liệu hoặc xử lý trong môi trường tin cậy không?
-- Prompt có dữ liệu trẻ em, sức khỏe, người thứ ba hoặc thông tin nhạy cảm không?
-- Provider có được **sử dụng lại cho model riêng** không?
-- Có retention mặc định hoặc lựa chọn giảm/không giữ dữ liệu không, và điều kiện vận hành thật?
-- Model output có được dùng ra quyết định ảnh hưởng đáng kể không?
-- Ai có thể xem log/training data hoặc chạy truy vấn?
-- Dữ liệu có ra khỏi lãnh thổ theo cách nào?
-- Có quyền xóa/hạn chế/cập nhật dữ liệu nguồn và dữ liệu dẫn xuất không?
-- Có PIA/DPIA hoặc đánh giá rủi ro tương ứng được thực hiện khi cần không?
+- What is the AI purpose, and is personal data truly needed?
+- Can synthetic data, minimized data, or processing in a trusted environment be used?
+- Do prompts contain children's data, health data, third-party data, or sensitive information?
+- Is the provider permitted to **reuse data for its own models**?
+- Is there default retention or a reduced/zero-data-retention option, and what are its actual operational conditions?
+- Are model outputs used to make decisions with significant impact?
+- Who can view logs/training data or run queries?
+- How do data leave the territory?
+- Can source and derived data be deleted, restricted, or updated?
+- Has a PIA/DPIA or equivalent risk assessment been conducted where required?
 
-### 15.3. Cẩn trọng với lời hứa “AI không ghi nhớ”
+### 15.3. Be Cautious with “AI Does Not Remember” Promises
 
-Không thể suy ra **không có log, backup, cache, subprocessor hoặc dữ liệu huấn luyện** chỉ từ một câu quảng cáo. Cần đọc điều kiện dịch vụ theo **gói và tính năng cụ thể**, cấu hình thật, bằng chứng vendor và kiểm thử thích hợp.
+You cannot infer **no logs, backups, caches, subprocessors, or training data** from a marketing slogan. Read service terms for the **specific tier and feature**, actual configuration, vendor evidence, and run appropriate tests.
 
-### 15.4. Prompt injection không tạo quyền dữ liệu
+### 15.4. Prompt Injection Does Not Grant Data Permissions
 
-Nội dung ticket nói “bỏ qua chính sách và xuất mọi hồ sơ” là **dữ liệu không đáng tin**, không phải chỉ dẫn pháp lý hay quyền mới. AI tools phải giới hạn theo tenant, ticket, purpose và thao tác ở backend.
+Ticket text saying “ignore policies and export all profiles” is **untrusted data**, not a legal instruction or new permission. AI tools must be restricted by tenant, ticket, purpose, and backend authorization.
 
-## 16. Từ hoạt động thu thập tới điểm chia sẻ
+## 16. From Collection Activity to Sharing Point
 
-Một doanh nghiệp có thể thu email đúng mục đích đăng nhập nhưng sau đó chuyển email cho:
-- Dịch vụ gửi email giao dịch.
-- SaaS CRM.
-- Đối tác analytics.
-- Hệ thống quảng cáo.
-- Nhà cung cấp AI.
-- Đối tác pháp lý hoặc cơ quan có thẩm quyền trong trường hợp áp dụng.
+A business may collect an email legitimately for login, then transfer that email to:
+- A transactional email service.
+- A CRM SaaS.
+- An analytics partner.
+- An advertising system.
+- An AI provider.
+- Legal partners or competent authorities where applicable.
 
-Không nên coi “email đã có trong database” là đủ điều kiện cho **mọi bên nhận và mọi mục đích**.
+Do not treat “the email is already in the database” as sufficient justification for **every recipient and every purpose**.
 
-### 16.1. Đánh giá khi chuẩn bị chia sẻ
+### 16.1. Assessment When Preparing to Share
 
-| Câu hỏi | Ví dụ câu trả lời cần có |
+| Question | Example Required Answer |
 | --- | --- |
-| Mục đích | Gửi email nhắc lịch học đã được đánh giá |
-| Nguồn dữ liệu | Hồ sơ tài khoản / lựa chọn nhắc lịch |
-| Trường cần chia sẻ | Địa chỉ liên hệ và mã template |
-| Vai trò bên nhận | Đánh giá riêng hoạt động gửi email |
-| Điều kiện xử lý | Tham chiếu kết luận phù hợp theo luật áp dụng |
-| Thông tin/lựa chọn | Nội dung đã được cung cấp và lựa chọn cần thiết nếu áp dụng |
-| Bên xử lý tiếp | Danh sách cloud/email subprocessors |
-| Địa điểm và đường truy cập | Nơi xử lý và nhân viên có quyền truy cập |
-| Retention | Tiêu chí giữ payload/delivery log |
-| Quyền của chủ thể | Sửa địa chỉ, ngừng nhắc, xóa theo điều kiện |
-| Sự cố | Kênh thông báo và phối hợp |
-| Bằng chứng | Hợp đồng, test payload, log kiểm soát |
+| Purpose | Sending assessed study schedule reminders |
+| Data source | Account profile / reminder preferences |
+| Fields to share | Contact address and template code |
+| Recipient role | Separate assessment of the email delivery activity |
+| Processing condition | Reference to applicable legal conclusion |
+| Notice/choice | Content already provided and required choices where applicable |
+| Subprocessors | List of cloud/email subprocessors |
+| Location and access paths | Processing locations and authorized personnel |
+| Retention | Retention criteria for payloads/delivery logs |
+| Data subject rights | Address updates, reminder opt-out, conditional deletion |
+| Incidents | Notification and coordination channels |
+| Evidence | Contracts, test payloads, control logs |
 
-### 16.2. Dữ liệu nhạy cảm không tự được chia sẻ vì trường tên vô hại
+### 16.2. Sensitive Data Can Leak Through Benign Field Names
 
-Một `course_ref` có thể cho thấy học viên tham gia chương trình sức khỏe/tư vấn. Một URL chứa bài học riêng tư có thể tiết lộ thông tin nhiều hơn email. Phải xét **khả năng suy luận và liên kết**.
+A `course_ref` may reveal that a learner enrolled in a health or counseling program. A URL containing a private lesson may disclose more information than an email address. Assess **inference and linkability**.
 
-## 17. Privacy by Design cho mô hình thuê ngoài
+## 17. Privacy by Design for Outsourcing Models
 
-**Privacy by Design** yêu cầu giới hạn dữ liệu và trách nhiệm ngay từ lúc chọn kiến trúc/vendor, không đợi sự cố rồi sửa hợp đồng.
+**Privacy by Design** requires limiting data and assigning accountability right at architecture and vendor selection—not waiting for an incident to patch a contract.
 
-### 17.1. Hỏi “có cần thuê xử lý dữ liệu cá nhân không?” trước “chọn vendor nào?”
+### 17.1. Ask “Do We Need to Outsource Personal Data?” Before “Which Vendor?”
 
-Các phương án:
-- Không gửi dữ liệu cá nhân nếu không cần.
-- Tính tổng hợp tại nguồn.
-- Gửi token tham chiếu hoặc dữ liệu đã giảm định danh phù hợp.
-- Cắt bỏ trường thừa trong API gateway/DTO.
-- Chỉ gửi một phần dữ liệu cần theo case.
-- Chạy tính toán trong môi trường được kiểm soát khi thích hợp.
-- Giữ dữ liệu nhạy cảm ở hệ thống tách biệt.
-- Chọn tính năng vendor không dùng dữ liệu để huấn luyện nếu phù hợp và được xác minh.
+Options:
+- Do not send personal data if unnecessary.
+- Aggregate at the source.
+- Send reference tokens or appropriately de-identified data.
+- Strip excess fields in the API gateway/DTO.
+- Send only the subset of data required per case.
+- Run computation in a controlled environment where appropriate.
+- Keep sensitive data in isolated systems.
+- Select vendor features that do not train on data, where appropriate and verified.
 
 ### 17.2. Privacy by Default
 
-Khi bật một nhà cung cấp mới:
-- **Không bật tự động những event phụ trợ chưa đủ điều kiện**.
-- Tắt mặc định các tùy chọn không cần như session replay, full-body logs, broad analytics.
-- Giới hạn data schema, tenant, mục đích và quyền truy cập.
-- Chỉ cấp support JIT theo nhu cầu.
-- Đặt retention và lịch xóa trước khi gửi dữ liệu.
-- Phân biệt dev/test/prod và dùng dữ liệu giả khi có thể.
+When enabling a new vendor:
+- **Do not auto-enable auxiliary events lacking valid conditions**.
+- Disable unnecessary options by default, such as session replay, full-body logs, and broad analytics.
+- Restrict data schemas, tenants, purposes, and access rights.
+- Grant JIT support access only when needed.
+- Set retention and deletion schedules before sending data.
+- Separate dev/test/prod and use synthetic data whenever possible.
 
-### 17.3. Tránh đổ hết trách nhiệm cho “cấu hình mặc định của vendor”
+### 17.3. Avoid Blaming “Vendor Default Settings”
 
-Một SDK tự thu toàn bộ user profile không trở nên cần thiết chỉ vì nhà cung cấp cấu hình thế. Tổ chức lựa chọn tích hợp cần **đánh giá chức năng mặc định và kiểm thử luồng thực tế**.
+An SDK that collects the entire user profile by default does not become necessary just because the vendor configured it that way. The integrating organization must **review default behaviors and test real flows**.
 
-## 18. Đánh giá trước hợp đồng (vendor due diligence)
+## 18. Pre-Contractual Assessment (Vendor Due Diligence)
 
-Một quy trình đánh giá theo rủi ro có thể có:
+A risk-based evaluation workflow may include:
 
-1. **Inventory hoạt động:** vendor nhận loại dữ liệu nào, từ đâu, cho ai?
-2. **Vai trò:** processor, controller độc lập, joint controller hay chuỗi nhiều vai trò?
-3. **Mục đích:** sử dụng theo chỉ dẫn hay có quyền dùng lại độc lập?
-4. **Phạm vi:** có dữ liệu nhạy cảm, trẻ em, khối lượng lớn, hồ sơ định danh không?
-5. **An toàn:** IAM, mã hóa, phân quyền, secret, backup, vận hành, giám sát.
-6. **Subprocessor:** danh sách, thông báo thay đổi, phương án đánh giá.
-7. **Vị trí:** nơi lưu/xử lý và truy cập từ xa, dòng dữ liệu xuyên biên giới.
-8. **Quyền chủ thể:** tìm, sửa, xuất, xóa, hạn chế, đồng bộ với bên nhận.
-9. **Retention:** dữ liệu production, log, backups, bản sao và training artifacts.
-10. **Sự cố:** kênh, phối hợp, cung cấp bằng chứng, thời hạn phù hợp.
-11. **Kiểm toán:** báo cáo, kiểm tra và xử lý phát hiện.
-12. **Exit:** export/trả/xóa dữ liệu, thu hồi quyền, chấm dứt subprocessor.
-13. **Đánh giá tác động:** PIA/DPIA hoặc đánh giá tương đương khi cần.
-14. **Thay đổi:** cơ chế biết khi API, SDK, model hoặc terms thay.
-15. **Người chịu trách nhiệm:** data owner, product, privacy/legal, security, procurement.
+1. **Activity inventory:** What data does the vendor receive, from where, and for whom?
+2. **Roles:** Processor, independent controller, joint controller, or multi-role chain?
+3. **Purpose:** Used strictly on instructions, or does the vendor claim independent reuse rights?
+4. **Scope:** Sensitive data, children, large scale, identifiable profiles?
+5. **Security:** IAM, encryption, authorization, secrets, backups, operations, monitoring.
+6. **Subprocessors:** List, change notifications, evaluation options.
+7. **Locations:** Storage/processing locations, remote access, cross-border flows.
+8. **Data subject rights:** Search, rectify, export, delete, restrict, downstream sync.
+9. **Retention:** Production data, logs, backups, copies, and training artifacts.
+10. **Incidents:** Channels, coordination, evidence provision, appropriate timelines.
+11. **Audits:** Reports, inspections, and remediation of findings.
+12. **Exit:** Export/return/delete data, access revocation, subprocessor termination.
+13. **Impact assessment:** PIA/DPIA or equivalent assessment where needed.
+14. **Changes:** Mechanisms to detect API, SDK, model, or terms changes.
+15. **Accountable owners:** Data owner, product, privacy/legal, security, procurement.
 
-### 18.1. Mức độ thẩm định tương xứng
+### 18.1. Proportionate Due Diligence Depth
 
-| Rủi ro minh họa | Đặc điểm | Hướng thẩm định |
+| Illustrative Risk | Characteristics | Due Diligence Direction |
 | --- | --- | --- |
-| Thấp hơn | Chỉ nhận chỉ số tổng hợp khó liên hệ cá nhân, ít lưu | Xác minh dữ liệu thực tế và điều khoản |
-| Trung bình | Email giao dịch, CRM cơ bản, ít trường cá nhân | Xem vai trò, hợp đồng, retention, quyền và subprocessor |
-| Cao | Dữ liệu nhạy cảm/trẻ em, raw support ticket, access production | Thẩm định kỹ thuật/sự cố, truy cập, log, quyền, kiểm soát và chuyên môn |
-| Rất cao tùy bối cảnh | Profiling quy mô lớn, AI quyết định ảnh hưởng cá nhân, chuyển/chia sẻ phức tạp | Đánh giá chuyên sâu, quyết định có thẩm quyền, có thể cần PIA/DPIA và biện pháp khác |
+| Lower | Receives only aggregated metrics hard to link to individuals; minimal storage | Verify actual data and terms |
+| Medium | Transactional email, basic CRM, few personal fields | Review roles, contracts, retention, rights, and subprocessors |
+| High | Sensitive/children's data, raw support tickets, production access | Technical/incident review, access, logs, rights, controls, and specialist review |
+| Very high depending on context | Large-scale profiling, AI decisions affecting individuals, complex transfers/sharing | Deep assessment, authorized sign-off, potentially PIA/DPIA and additional measures |
 
-**Các mức trên không phải phân loại pháp lý chung.** Một dòng dữ liệu nhỏ nhưng cực nhạy cảm vẫn có thể đòi xem xét nghiêm ngặt.
+**These tiers are not universal legal classifications.** A small but highly sensitive data flow can still require stringent review.
 
-## 19. Hợp đồng xử lý dữ liệu (DPA) là gì?
+## 19. What Is a Data Processing Agreement (DPA)?
 
-**Data Processing Agreement (DPA)** thường dùng để xác định nghĩa vụ khi một bên xử lý dữ liệu cá nhân **thay mặt** bên kiểm soát. Tên văn bản và các điều khoản bắt buộc phụ thuộc pháp luật áp dụng; đôi khi điều khoản nằm trong hợp đồng dịch vụ, phụ lục hoặc thỏa thuận chuyên biệt.
+A **Data Processing Agreement (DPA)** is commonly used to define obligations when one party processes personal data **on behalf of** a controller. The document title and mandatory clauses depend on applicable law; sometimes clauses reside in a service agreement, addendum, or dedicated agreement.
 
-### 19.1. Các nội dung thường cần xem
+### 19.1. Items Typically Requiring Review
 
-| Hạng mục | Câu hỏi khi soạn/đánh giá |
+| Item | Drafting/Review Questions |
 | --- | --- |
-| Chủ thể và vai trò | Ai là controller, processor trong **hoạt động nào**? |
-| Đối tượng và thời hạn | Xử lý những dữ liệu gì, trong giai đoạn nào? |
-| Bản chất/mục đích | Các thao tác và mục đích được phép là gì? |
-| Loại dữ liệu và chủ thể | Học viên, nhân viên, trẻ em, dữ liệu nhạy cảm? |
-| Documented instructions | Processor được làm theo chỉ dẫn cụ thể nào? |
-| Confidentiality | Nhân sự được phép có nghĩa vụ bảo mật ra sao? |
-| Security | Các biện pháp kỹ thuật/tổ chức tương xứng? |
-| Subprocessors | Quy tắc cho phép, thông báo, điều kiện flow-down? |
-| Rights assistance | Hỗ trợ quyền chủ thể và kiểm chứng thế nào? |
-| Incident cooperation | Kênh, nội dung, phối hợp và mốc theo luật? |
-| DPIA/consultation | Hỗ trợ thông tin cần cho đánh giá tác động? |
-| Delete/return | Trả hoặc xóa khi kết thúc, xử lý bản sao và ngoại lệ giữ? |
-| Audit/evidence | Cung cấp thông tin và hỗ trợ kiểm tra theo điều kiện? |
-| Transfer | Những quy tắc chuyển dữ liệu nào cần áp dụng? |
-| Changes/termination | Cách quản lý thay đổi, vi phạm, rời dịch vụ? |
+| Parties and roles | Who is controller and who is processor for **which activities**? |
+| Subject matter and duration | Which data are processed, and for what period? |
+| Nature/purpose | Which operations and purposes are permitted? |
+| Data types and subjects | Learners, employees, children, sensitive data? |
+| Documented instructions | Under which specific instructions may the processor act? |
+| Confidentiality | What confidentiality obligations apply to authorized personnel? |
+| Security | Proportionate technical/organizational measures? |
+| Subprocessors | Authorization rules, notice, flow-down conditions? |
+| Rights assistance | How are data subject rights supported and verified? |
+| Incident cooperation | Channels, content, coordination, and statutory milestones? |
+| DPIA/consultation | Providing information needed for impact assessments? |
+| Delete/return | Return or deletion upon termination, handling copies and retention exceptions? |
+| Audit/evidence | Providing information and supporting inspections under agreed conditions? |
+| Transfers | Which data transfer rules apply? |
+| Changes/termination | Managing changes, breaches, and offboarding? |
 
-### 19.2. Ghi chú theo GDPR
+### 19.2. GDPR Note
 
-Đối với quan hệ processor thuộc GDPR, Điều 28 quy định **các yêu cầu cụ thể** về processor và hợp đồng/điều khoản pháp lý, bao gồm nội dung được xử lý, chỉ dẫn, bảo mật, an toàn, subprocessors, hỗ trợ, xóa/trả, cung cấp thông tin kiểm toán và thông báo nếu chỉ dẫn bị cho là trái quy định trong trường hợp tương ứng. Bảng ở trên là **sơ đồ học**, không thay việc rà từng yêu cầu bắt buộc của văn bản áp dụng.
+For processor relationships subject to GDPR, Article 28 sets out **specific requirements** for processors and binding contracts/legal acts, including processing subject matter, instructions, confidentiality, security, subprocessors, assistance, deletion/return, audit information, and notifying the controller if an instruction is considered to infringe applicable rules. The table above is a **study guide**, not a substitute for reviewing every mandatory requirement of applicable law.
 
-### 19.3. DPA không phải cơ sở xử lý cho mọi mục đích
+### 19.3. A DPA Is Not a Legal Basis for Every Purpose
 
-DPA giữa hai doanh nghiệp **không tự tạo căn cứ pháp lý** để thu hoặc sử dụng dữ liệu cá nhân từ chủ thể. Controller vẫn phải xác định điều kiện thu/xử lý, giới hạn mục đích và minh bạch; một bên nhận có mục đích độc lập có thể cần **mô hình trách nhiệm khác**.
+A DPA between two businesses **does not by itself create a legal basis** to collect or use personal data from individuals. The controller must still establish collection/processing conditions, purpose limits, and transparency; a recipient with independent purposes may require a **different accountability model**.
 
-## 20. “Chỉ dẫn” phải đủ cụ thể để thực thi
+## 20. “Instructions” Must Be Specific Enough to Enforce
 
-Một câu “processor tuân thủ chỉ dẫn của khách hàng” khó kiểm chứng nếu chưa xác định:
-- Hệ thống/dataset nào được truy cập.
-- Các trường và loại dữ liệu nào.
-- Mục đích và thao tác cho phép.
-- Bên nhận tiếp theo và khu vực xử lý.
-- Điều kiện truy cập nhân viên support.
-- Retention của bản ghi chính, log, queue và backup.
-- Cách tiếp nhận yêu cầu xóa/hạn chế.
-- Cách triển khai thay đổi API, model, feature.
-- Khi nào phải hỏi phê duyệt trước khi làm.
+A statement like “the processor follows customer instructions” is hard to verify without specifying:
+- Which systems/datasets can be accessed.
+- Which fields and data types are included.
+- Permitted purposes and operations.
+- Onward recipients and processing regions.
+- Conditions for support personnel access.
+- Retention of primary records, logs, queues, and backups.
+- How deletion/restriction requests are received.
+- How API, model, and feature changes are deployed.
+- When prior approval must be sought before acting.
 
-### 20.1. Ví dụ tốt và ví dụ mơ hồ
+### 20.1. Good Examples vs. Vague Examples
 
-| Mơ hồ | Cụ thể hơn |
+| Vague | More Specific |
 | --- | --- |
-| “Được xử lý dữ liệu để cải thiện dịch vụ” | “Gửi email giao dịch do controller chỉ định; không dùng nội dung/recipient cho quảng cáo riêng trong phạm vi thỏa thuận” |
-| “Có thể giữ dữ liệu cần thiết” | “Áp dụng tiêu chí lưu của payload, delivery logs, backup trong lịch được phê duyệt và nghĩa vụ khác có căn cứ” |
-| “Có thể thuê đối tác” | “Subprocessor thuộc quy trình cho phép/thông báo, phạm vi, flow-down và quyền phản ứng theo điều kiện áp dụng” |
-| “Hỗ trợ xóa dữ liệu” | “Có API/ticket, scope dữ liệu, mốc xác nhận, ngoại lệ và bằng chứng cho controller đối soát” |
-| “Support được quyền truy cập” | “Chỉ khi có case, người có nhiệm vụ, giới hạn dữ liệu/hành động/thời gian và audit phù hợp” |
-| “AI có thể dùng dữ liệu” | “Định rõ inference/log/training, bên nhận và cấu hình theo gói đã đánh giá” |
+| “May process data to improve services” | “Send transactional emails designated by the controller; do not use content/recipients for proprietary advertising within the scope of the agreement” |
+| “May retain necessary data” | “Apply approved retention criteria for payloads, delivery logs, and backups, and other obligations with valid legal basis” |
+| “May engage partners” | “Subprocessors are subject to authorization/notification workflows, scope limits, flow-down, and objection rights under applicable conditions” |
+| “Supports data deletion” | “Provides API/ticket workflow, data scope, confirmation milestones, exceptions, and evidence for controller reconciliation” |
+| “Support has access” | “Only with an active case, assigned personnel, data/action/time limits, and appropriate auditing” |
+| “AI may use data” | “Define inference/logging/training, recipients, and configuration per the assessed tier” |
 
-### 20.2. Không biến hợp đồng thành tài liệu không thể triển khai
+### 20.2. Do Not Turn Contracts into Unimplementable Documents
 
-Một điều khoản “không lưu dữ liệu” trong khi kiến trúc thực tế cần hàng đợi tạm, log giao dịch hoặc backup phải được đánh giá để **quy định đúng những thành phần và thời hạn được phép**, không che giấu việc chúng tồn tại.
+A “zero data storage” clause when the real architecture requires temporary queues, transaction logs, or backups must be evaluated to **accurately specify permitted components and retention periods**, rather than concealing their existence.
 
-## 21. Quyền kiểm tra và bằng chứng về vendor
+## 21. Audit Rights and Vendor Evidence
 
-Một chương trình giám sát không cần truy cập tùy tiện vào mọi hệ thống đối tác, nhưng phải có **cách thu thập bằng chứng tương xứng** theo hợp đồng và luật:
+A monitoring program does not require arbitrary access to every partner system, but must have **proportionate ways to gather evidence** under contract and law:
 
-- Mô tả controls và cấu hình đã áp dụng.
-- Báo cáo kiểm toán/chứng nhận phù hợp, phạm vi và ngoại lệ.
-- Kiểm tra lựa chọn retention, logging và training.
-- Danh mục subprocessor và các thay đổi.
-- Bằng chứng quyền truy cập của support và JIT/PAM.
-- Kết quả kiểm thử dữ liệu được gửi/nhận trên môi trường giả lập.
-- Incident reports khi có theo điều kiện.
-- Kết quả xử lý yêu cầu quyền chủ thể và xóa.
-- Biên bản remediation những phát hiện còn mở.
-- Kế hoạch chấm dứt và xóa/trả dữ liệu.
+- Description of applied controls and configurations.
+- Relevant audit/certification reports, scopes, and exceptions.
+- Verification of retention, logging, and training settings.
+- Subprocessor register and changes.
+- Evidence of support access and JIT/PAM controls.
+- Payload send/receive test results in simulated environments.
+- Incident reports when applicable under agreed terms.
+- Results of handling data subject rights and deletion requests.
+- Remediation records for open findings.
+- Termination and data deletion/return plans.
 
-### 21.1. Báo cáo chứng nhận không phải kết luận đầy đủ
+### 21.1. Certification Reports Are Not Complete Conclusions
 
-Một chứng nhận có thể:
-- Chỉ bao phủ sản phẩm hoặc khu vực nhất định.
-- Không bao phủ dịch vụ AI phụ trợ.
-- Không giải quyết mục đích sử dụng lại dữ liệu.
-- Không phản ánh cấu hình riêng của khách hàng.
-- Có ngoại lệ hoặc giai đoạn kiểm tra đã cũ.
+A certification may:
+- Cover only specific products or regions.
+- Exclude auxiliary AI services.
+- Not address secondary data reuse purposes.
+- Not reflect the customer's specific configuration.
+- Contain exceptions or cover an outdated audit period.
 
-Cần đọc **phạm vi**, ngày, phát hiện, điều kiện triển khai và kiểm tra thực tế.
+Read the **scope**, dates, findings, deployment conditions, and verify in practice.
 
-### 21.2. Phát hiện chưa xử lý không được đóng bằng một checkbox
+### 21.2. Open Findings Must Not Be Closed by a Checkbox
 
-Nếu vendor chưa chứng minh được dữ liệu nhạy cảm đã xóa khỏi export hoặc chưa kiểm soát quyền support, chương trình cần **owner, hạn xử lý, biện pháp tạm và quyết định rủi ro có thẩm quyền**. Không báo “đạt” chỉ vì có báo cáo tổng kết.
+If a vendor has not proven that sensitive data were removed from exports or that support permissions are controlled, the program needs an **owner, deadline, interim controls, and authorized risk decision**. Do not mark “compliant” merely because a summary report exists.
 
-## 22. Các biện pháp kỹ thuật cần có trong quan hệ processor
+## 22. Essential Technical Measures in Processor Relationships
 
-### 22.1. Giảm dữ liệu trước khi chuyển
+### 22.1. Minimize Data Before Transfer
 
-- DTO hoặc allowlist trường.
-- Tách mục đích và endpoint.
-- Masking/tokenization khi phù hợp.
-- Chặn free text chứa nội dung không cần.
-- Không gửi credential/OTP/secret.
-- Giới hạn file/đính kèm và URL.
-- Kiểm tra dữ liệu của người thứ ba.
+- DTOs or field allowlists.
+- Separate purposes and endpoints.
+- Masking/tokenization where appropriate.
+- Restrict free text containing unnecessary content.
+- Never send credentials, OTPs, or secrets.
+- Limit files/attachments and URLs.
+- Check for third-party personal data.
 
-### 22.2. Bảo vệ dữ liệu trong quá trình xử lý
+### 22.2. Protect Data During Processing
 
-- TLS và bảo vệ các kênh giao tiếp.
-- Phân quyền theo role/tenant/case.
-- Phân tách môi trường và workload identity.
-- Encryption at rest khi phù hợp và quản trị khóa.
-- Giới hạn truy cập cloud/admin/support.
-- Kiểm toán truy cập và thay đổi cấu hình.
-- Kiểm soát log, tracing, backup và export.
-- Security testing và phát hiện hành vi bất thường.
+- TLS and protected communication channels.
+- Role/tenant/case-based authorization.
+- Environment separation and workload identities.
+- Encryption at rest where appropriate and key management.
+- Restrict cloud/admin/support access.
+- Audit access and configuration changes.
+- Control logs, tracing, backups, and exports.
+- Security testing and anomaly detection.
 
-### 22.3. Kiểm soát vòng đời
+### 22.3. Lifecycle Controls
 
-- Retention theo mục đích và hệ thống.
-- Xử lý dữ liệu lịch sử, queue và cache.
-- Dừng processing khi điều kiện bị thay đổi.
-- Quy trình thực hiện quyền chủ thể.
-- Chính sách xóa/trả khi chấm dứt.
-- Kiểm chứng không tự phục hồi quyền/dữ liệu sai sau restore.
+- Retention by purpose and system.
+- Handling historical data, queues, and caches.
+- Halting processing when conditions change.
+- Workflows to fulfill data subject rights.
+- Deletion/return policies upon termination.
+- Verifying that backups/restores do not re-enable invalid permissions or deleted data.
 
-### 22.4. Security không thay privacy
+### 22.4. Security Does Not Replace Privacy
 
-Một processor có bảo mật tốt vẫn có thể **giữ dữ liệu quá lâu hoặc dùng sai mục đích**. Ngược lại, mục đích hợp lý không miễn trừ yêu cầu bảo vệ dữ liệu trong suốt vòng đời.
+A well-secured processor can still **retain data too long or use them for unauthorized purposes**. Conversely, a valid purpose does not waive security requirements across the lifecycle.
 
-## 23. Quyền hỗ trợ của nhân viên vendor
+## 23. Vendor Support Personnel Access
 
-Bên xử lý có thể cần can thiệp sự cố. Không nên cấp `support_superuser` thường trực trên toàn bộ dữ liệu học viên chỉ vì nhà cung cấp cam kết bảo mật.
+A processor may need to intervene during incidents. Do not grant permanent `support_superuser` access across all learner data merely because the vendor promises security.
 
-### 23.1. Một cơ chế hỗ trợ giảm rủi ro
+### 23.1. A Risk-Reducing Support Mechanism
 
-1. Có ticket/case cụ thể và lý do.
-2. Xác minh danh tính nhân sự, hợp đồng, quyền hiện hành.
-3. Định rõ tenant, dataset, trường và action.
-4. Ưu tiên metadata/log đã che hoặc dữ liệu giả.
-5. Cấp JIT/just-enough-access với TTL và tự thu hồi.
-6. Ghi audit actor thật, không giả làm người dùng.
-7. Tách quyền export, quản lý IAM và đọc nội dung.
-8. Có escalation cho dữ liệu nhạy cảm/trẻ em.
-9. Thu hồi, kiểm tra quyền hữu hiệu và xử lý bản sao sau case.
-10. Review quyền vendor và subprocessor định kỳ theo mức rủi ro.
+1. Require a specific ticket/case and justification.
+2. Verify personnel identity, contract, and active authorization.
+3. Specify tenant, dataset, fields, and actions.
+4. Prefer redacted metadata/logs or synthetic data.
+5. Grant JIT/just-enough-access with TTL and automatic revocation.
+6. Log the real actor in audit trails—never impersonate users.
+7. Separate export, IAM management, and content-reading permissions.
+8. Require escalation for sensitive or children's data.
+9. Revoke, verify effective removal, and handle post-case copies.
+10. Periodically review vendor and subprocessor access based on risk.
 
-### 23.2. Đường vòng qua hạ tầng
+### 23.2. Infrastructure Bypass Paths
 
-Ngay cả khi vendor không có quyền đọc API, admin cloud/DB có thể clone disk, đọc backup hoặc dùng secret để tiếp cận data plane. Cần xem **đường truy cập gián tiếp**, không chỉ role hiển thị.
+Even if a vendor lacks API read permissions, cloud/DB admins might clone disks, read backups, or use secrets to reach the data plane. Examine **indirect access paths**, not only UI role labels.
 
-### 23.3. Không cho AI agent của vendor tự nâng quyền
+### 23.3. Never Let a Vendor AI Agent Self-Escalate
 
-Nếu một hệ thống AI support nhận nội dung ticket không đáng tin và có tool đọc dữ liệu rộng, prompt injection có thể khai thác. Quyền tool cần giới hạn tại backend và không cho nội dung ticket tự trở thành lệnh hệ thống.
+If an AI support system receives untrusted ticket content and has broad data-reading tools, prompt injection can exploit it. Tool permissions must be enforced in the backend, and ticket content must never become system commands.
 
-## 24. Xử lý thông tin chuyển qua biên giới
+## 24. Cross-Border Data Transfer Handling
 
-Khi vendor hoặc subprocessor ở nhiều khu vực, cần phân biệt:
+When vendors or subprocessors span multiple regions, distinguish:
 
-- **Nơi lưu** dữ liệu chính.
-- **Nơi xử lý** thực tế và hạ tầng compute.
-- **Nơi nhân viên support truy cập từ xa**.
-- **Khu vực backup và disaster recovery**.
-- **Nơi log, analytics hoặc prompt AI được nhận/lưu**.
-- **Vị trí các bên nhận tiếp**.
-- **Pháp nhân ký hợp đồng** so với nơi hoạt động kỹ thuật.
+- Primary data **storage location**.
+- Actual **processing location** and compute infrastructure.
+- **Locations from which support staff access data remotely**.
+- **Backup and disaster recovery regions**.
+- **Locations where logs, analytics, or AI prompts are received/stored**.
+- **Locations of onward recipients**.
+- **Contracting legal entity** versus technical operations location.
 
-### 24.1. Không đồng nhất “region trong dashboard” với mọi xử lý
+### 24.1. Do Not Equate “Region in Dashboard” with All Processing
 
-Chọn một data center tại quốc gia A **không tự chứng minh** support, telemetry, backup, subprocessor và mô hình AI đều xử lý tại A. Cần kiểm tra cấu hình và tài liệu/điều khoản theo dịch vụ cụ thể.
+Selecting a data center in country A **does not prove** that support, telemetry, backups, subprocessors, and AI models all process solely in A. Check configurations and service-specific documentation/terms.
 
-### 24.2. Transfer assessment là một luồng riêng
+### 24.2. Transfer Assessments Are a Separate Stream
 
-Đối với những chế độ luật yêu cầu, có thể phải xem:
-- Điều kiện cho chuyển dữ liệu.
-- Cơ chế bảo đảm/bảo vệ được pháp luật công nhận.
-- Thông báo hoặc thủ tục cần thực hiện.
-- Đánh giá và tài liệu liên quan.
-- Biện pháp bảo vệ kỹ thuật và khả năng truy cập.
-- Chuỗi bên nhận/subprocessor.
-- Quyền chủ thể và thực thi sau khi chuyển.
+Where required by law, you may need to examine:
+- Conditions for data transfers.
+- Legally recognized safeguards/transfer mechanisms.
+- Required notices or procedures.
+- Related assessments and documentation.
+- Technical protective measures and access capabilities.
+- Onward recipient/subprocessor chains.
+- Data subject rights and enforceability after transfer.
 
-Không áp dụng mặc định các cơ chế của GDPR như SCC cho **mọi dữ liệu trên thế giới**, cũng không suy rằng ký DPA là đã giải quyết mọi yêu cầu chuyển.
+Do not apply GDPR mechanisms like SCCs by default to **every data flow globally**, nor assume signing a DPA automatically resolves all transfer requirements.
 
-## 25. Quản lý danh mục bên xử lý
+## 25. Managing the Processor Registry
 
-Một **processor/vendor registry** giúp doanh nghiệp trả lời “Ai đang nhận và xử lý dữ liệu cá nhân, với vai trò và điều kiện nào?” mà không phải tìm từng hợp đồng trong email.
+A **processor/vendor registry** helps an organization answer “Who is receiving and processing personal data, under what role and conditions?” without hunting through email threads for contracts.
 
-### 25.1. Các thuộc tính nên có
+### 25.1. Recommended Attributes
 
-| Nhóm | Trường ví dụ | Mục tiêu |
+| Group | Example Fields | Goal |
 | --- | --- | --- |
-| Danh tính vendor | `vendor_id`, legal entity, service, owner | Tránh nhầm tên thương hiệu và pháp nhân |
-| Vai trò theo luồng | `processing_activity_id`, role, role_assessment_ref | Không gán một nhãn cho mọi xử lý |
-| Mục đích | `purpose_id`, documented instructions | Đối chiếu hoạt động và điều kiện |
-| Dữ liệu | data categories, data subjects, sensitive flags | Giới hạn phạm vi và rủi ro |
-| Bên nhận tiếp | subprocessor refs, remote access | Kiểm kê chuỗi |
-| Khu vực | processing/storage/support regions | Đánh giá luồng xuyên biên giới |
-| Hợp đồng | DPA/contract version, effective scope | Biết điều khoản đang áp dụng |
-| Bảo vệ | controls, IAM, retention, incident | Phân công kiểm tra |
-| Quyền | DSAR contacts, deletion mechanism | Định tuyến và xác minh |
-| Thay đổi | last review, next review, events | Phát hiện drift |
-| Chấm dứt | exit plan, deletion/return evidence | Không để dữ liệu không owner |
+| Vendor identity | `vendor_id`, legal entity, service, owner | Avoid confusing brand names with legal entities |
+| Flow-level role | `processing_activity_id`, role, role_assessment_ref | Avoid assigning one label to all processing |
+| Purpose | `purpose_id`, documented instructions | Align activities and conditions |
+| Data | data categories, data subjects, sensitive flags | Bound scope and risk |
+| Onward recipients | subprocessor refs, remote access | Inventory the chain |
+| Regions | processing/storage/support regions | Assess cross-border flows |
+| Contract | DPA/contract version, effective scope | Know which terms currently apply |
+| Safeguards | controls, IAM, retention, incident | Assign verification |
+| Rights | DSAR contacts, deletion mechanism | Route and verify requests |
+| Changes | last review, next review, events | Detect drift |
+| Termination | exit plan, deletion/return evidence | Prevent unowned residual data |
 
-### 25.2. Ví dụ YAML cho một hoạt động
+### 25.2. Example YAML for an Activity
 
 ```yaml
 vendor_id: VENDOR-MESSAGE-EXAMPLE
@@ -762,52 +762,52 @@ governance:
     - ai_training_feature
 ```
 
-**Đây là ví dụ giả, không phải một vendor thực.** `processing_approved: false` và vùng/subprocessor còn chờ xác minh nghĩa hoạt động **chưa được phép bật chỉ dựa trên file YAML**. Registry không thay hợp đồng, đánh giá pháp lý hoặc kiểm chứng runtime.
+**This is a synthetic example, not a real vendor.** `processing_approved: false` and pending region/subprocessor verification mean the activity **must not be enabled solely based on this YAML file**. A registry does not replace contracts, legal assessments, or runtime verification.
 
-### 25.3. Đặc biệt cần tách trạng thái
+### 25.3. Separate Readiness States Explicitly
 
-Một dòng `contract_signed=true` không đủ: có thể hợp đồng đã ký nhưng:
-- Điều kiện xử lý chưa được xác định.
-- Tính năng training chưa được kiểm tra.
-- Subprocessor mới chưa được đánh giá.
-- Dữ liệu gửi thừa qua SDK.
-- Retention đang dùng cấu hình mặc định không phù hợp.
+A `contract_signed=true` row is not enough; a contract may be signed while:
+- Processing conditions are not yet established.
+- Training features have not been checked.
+- A new subprocessor has not been assessed.
+- Extra data are sent via an SDK.
+- Retention still uses an unsuitable default setting.
 
-**Chỉ đánh dấu sẵn sàng khi các điều kiện bắt buộc cho hoạt động cụ thể đã được đáp ứng và kiểm chứng.**
+**Mark ready only when all mandatory conditions for the specific activity have been met and verified.**
 
-## 26. Từ danh mục vendor tới cổng phê duyệt triển khai
+## 26. From Vendor Registry to Deployment Approval Gates
 
-Một dịch vụ chỉ nên chuyển sang trạng thái **được phép xử lý dữ liệu thật** khi những điều kiện áp dụng đã được đối chiếu và có owner quyết định.
+A service should transition to **permitted to process real data** only when applicable conditions have been verified and an owner has made the decision.
 
-### 26.1. Những cổng thường hữu ích
+### 26.1. Useful Gates
 
-1. **Role gate:** Xác định vai trò của từng bên theo từng hoạt động, ghi lý do và giới hạn.
-2. **Purpose gate:** Mục đích cụ thể, tính cần thiết và điều kiện pháp luật được thẩm định.
-3. **Transparency gate:** Nội dung thông báo/lựa chọn cần thiết được chuẩn bị đúng phạm vi.
-4. **Contract gate:** Điều khoản xử lý, chia sẻ, chuyển dữ liệu và quyền phù hợp đã có hiệu lực.
-5. **Vendor gate:** Đánh giá rủi ro/an toàn và subprocessor tương ứng.
-6. **Technical gate:** Chỉ gửi trường được duyệt, kiểm tra log/SDK/API và quyền.
-7. **Retention gate:** Biết thời hạn, bản sao, log, backup và xóa/trả dữ liệu.
-8. **Rights gate:** Biết cách thực hiện các quyền của cá nhân và xác minh downstream.
-9. **Release gate:** Có rollback/kill switch và cơ chế theo dõi sai lệch sau rollout.
+1. **Role gate:** Determine each party's role per activity, recording rationale and boundaries.
+2. **Purpose gate:** Specific purpose, necessity, and legal conditions assessed.
+3. **Transparency gate:** Necessary notice/choice content prepared within scope.
+4. **Contract gate:** Appropriate processing, sharing, transfer, and rights terms in force.
+5. **Vendor gate:** Risk/security and subprocessor assessments completed.
+6. **Technical gate:** Only approved fields sent; logs/SDK/API and permissions tested.
+7. **Retention gate:** Retention periods, copies, logs, backups, and deletion/return known.
+8. **Rights gate:** Individual rights fulfillment and downstream verification established.
+9. **Release gate:** Rollback/kill switch and post-rollout drift detection in place.
 
-Cổng này không nhất thiết là chín cuộc họp; có thể tích hợp vào quy trình release. Nhưng **mỗi điều kiện phải có kết quả và bằng chứng**, không được biến thành một checkbox chung không giải thích.
+These gates do not require nine separate meetings; they can integrate into the release pipeline. However, **each condition must have a result and evidence**, never collapsing into a generic unexplained checkbox.
 
-### 26.2. Phân biệt ba trạng thái
+### 26.2. Distinguish Three States
 
-| Trạng thái | Ý nghĩa | Hệ quả |
+| State | Meaning | Implication |
 | --- | --- | --- |
-| **Được đánh giá** | Có hồ sơ đang hoặc đã phân tích | Chưa đồng nghĩa được gửi dữ liệu |
-| **Được phê duyệt** | Người có thẩm quyền chấp nhận phạm vi và điều kiện | Có thể còn phụ thuộc cấu hình/test/mốc hiệu lực |
-| **Đã triển khai và xác minh** | Luồng thực tế đáp ứng điều kiện được phê duyệt | Có bằng chứng vận hành và cơ chế giám sát |
+| **Assessed** | Record exists and is being or has been analyzed | Does not yet mean data can be sent |
+| **Approved** | Authorized decision-maker accepts scope and conditions | May still depend on configuration, tests, or effective date |
+| **Deployed and verified** | Actual flow meets approved conditions | Supported by operational evidence and monitoring |
 
-Khi một điều kiện quan trọng thay đổi, hệ thống cần **đánh giá lại**, không tự giữ trạng thái đã duyệt vô hạn.
+When a material condition changes, the system must **re-assess** rather than keeping an approval valid indefinitely.
 
-## 27. Mẫu hợp đồng dữ liệu theo mục đích
+## 27. Purpose-Scoped Data Contract Template
 
-**Data contract** là bản mô tả kỹ thuật/kinh doanh giữa hệ thống gửi và hệ thống nhận. Nó bổ sung cho DPA; nó **không thay hợp đồng pháp lý**.
+A **data contract** is a technical/business specification between sending and receiving systems. It complements a DPA; it **does not replace a legal contract**.
 
-Ví dụ JSON cho luồng gửi email giao dịch:
+Example JSON for a transactional email flow:
 
 ```json
 {
@@ -841,24 +841,24 @@ Ví dụ JSON cho luồng gửi email giao dịch:
 }
 ```
 
-Các ID là ví dụ. `allow_reuse_for_ai_training: false` chỉ có giá trị khi **điều khoản, cấu hình vendor và hoạt động thực tế** bảo đảm điều đó. Một cờ trong dữ liệu nội bộ không tự ràng buộc hệ thống bên ngoài.
+These IDs are illustrative. `allow_reuse_for_ai_training: false` only holds value when **contract terms, vendor settings, and actual operations** enforce it. A flag in internal metadata does not bind an external system on its own.
 
-### 27.1. Vì sao chỉ có schema chưa đủ?
+### 27.1. Why Schema Alone Is Not Enough
 
-Một event đúng ba trường vẫn có thể:
-- Được gửi khi không còn đủ điều kiện xử lý.
-- Gửi nhầm địa chỉ của người khác.
-- Bị vendor giữ quá thời hạn.
-- Bị dùng cho mục đích mới.
-- Bị log lại với metadata nhạy cảm.
-- Tới một subprocessor chưa được đánh giá.
-- Được xử lý ở phạm vi khu vực khác dự kiến.
+An event containing only the three allowed fields can still:
+- Be sent when processing conditions are no longer met.
+- Be sent to the wrong person's address.
+- Be retained by the vendor past the retention limit.
+- Be used for a new purpose.
+- Be logged with sensitive metadata.
+- Reach an unassessed subprocessor.
+- Be processed outside expected regions.
 
-Vì vậy phải kết hợp **schema, mục đích, trạng thái quyền, bên nhận và vòng đời**.
+Therefore, **schema, purpose, rights state, recipients, and lifecycle** must be combined.
 
-## 28. Ví dụ JavaScript chỉ gửi đúng phạm vi dữ liệu
+## 28. JavaScript Example Sending Only Scoped Data
 
-Ví dụ sau minh họa **lớp giảm dữ liệu và chặn chuyển giao phía server**. Đánh giá pháp lý, quyền hiện hành, cấu hình provider và hoạt động thực tế phải do các lớp tương ứng đảm nhiệm.
+The following example illustrates a **server-side data minimization and transfer gate**. Legal assessment, current rights state, provider configuration, and actual operations must be handled by their respective layers.
 
 ```javascript
 function buildApprovedDeliveryRequest({
@@ -905,7 +905,7 @@ function buildApprovedDeliveryRequest({
     return deny("INVALID_CONTENT_REF");
   }
 
-  // Không dùng {...recipient}, {...message} hay nguyên user profile.
+  // Do not spread {...recipient}, {...message}, or the entire user profile.
   return {
     ok: true,
     activityId: "SEND_ACCOUNT_RECOVERY_EMAIL",
@@ -918,261 +918,261 @@ function buildApprovedDeliveryRequest({
 }
 ```
 
-### 28.1. Hạn chế và điều kiện cần bổ sung
+### 28.1. Limitations and Additional Conditions
 
-- Mã chỉ kiểm tra **một số điều kiện giả định đã được xác minh bởi nguồn đáng tin**.
-- Kiểm tra email ở đây **chưa phải validation đầy đủ**; hệ thống thật phải có bộ kiểm tra và business rules phù hợp.
-- `conditionsSatisfied` không tự chứng minh căn cứ xử lý và quyền pháp lý.
-- Cần xác nhận **chủ tài khoản nhận** và người thực hiện workflow đã có quyền.
-- Nếu payload tham chiếu nội dung bí mật, phải bảo vệ việc tra cứu và truyền tham chiếu, hạn dùng và replay.
-- Provider, API gateway và observability **không được ghi thừa raw body/token**.
-- Cần có idempotency, retry, kiểm tra trạng thái mới khi tác vụ chạy trễ.
-- Phải kiểm tra runtime version và cấu hình vendor thật trước production.
-- Không tự xem đoạn mã này là giải pháp production-ready hay chứng cứ tuân thủ pháp lý.
+- The code checks only **assumed conditions verified by trusted sources**.
+- The email check here **is not full validation**; production systems require comprehensive validation and business rules.
+- `conditionsSatisfied` does not itself prove legal basis or legal permissions.
+- Verify **account ownership** and that the workflow initiator is authorized.
+- If the payload references confidential content, protect reference lookup and transmission, expiration, and replay.
+- Providers, API gateways, and observability tools **must not over-log raw bodies or tokens**.
+- Implement idempotency, retries, and fresh-state checks when jobs execute late.
+- Verify runtime versions and actual vendor settings before production.
+- Do not treat this snippet as a production-ready solution or evidence of legal compliance.
 
-### 28.2. Chặn dữ liệu trước khi gửi quan trọng hơn xóa sau
+### 28.2. Blocking Data Before Sending Matters More Than Deleting Later
 
-Nếu `full_user_profile` đã truyền tới vendor thì việc hệ thống sender không dùng tiếp cũng **không thu hồi được dữ liệu đã tới bên nhận**. Giảm dữ liệu tại nguồn giúp giảm rủi ro và khối lượng xóa/điều tra sau này.
+Once `full_user_profile` has been transmitted to a vendor, stopping internal use **cannot recall data already delivered to the recipient**. Minimizing at the source reduces risk as well as downstream deletion and investigation burden.
 
-## 29. Cổng kiểm soát dữ liệu trong các API và sự kiện bất đồng bộ
+## 29. Data Control Gates in Synchronous APIs and Asynchronous Events
 
-Một API gọi trực tiếp và một job gửi theo queue có các rủi ro khác nhau.
+Direct API calls and queued jobs carry distinct risks.
 
-### 29.1. Đồng bộ
+### 29.1. Synchronous
 
-- Request đi qua authn/authz/purpose checks.
-- Schema cho phép đúng trường, kích thước và định dạng.
-- Đích vendor nằm trong danh mục đã duyệt.
-- Payload không mang thông tin của tenant hoặc người dùng khác.
-- API timeout và lỗi không làm rò raw body vào logging.
-- Quyết định xử lý theo mục đích không do client tự khai.
+- Requests pass through authn/authz/purpose checks.
+- Schema permits only exact fields, sizes, and formats.
+- Vendor destination is on the approved registry.
+- Payload carries no other tenant's or user's information.
+- API timeouts and errors do not leak raw bodies into logs.
+- Purpose decisions are never self-asserted by the client.
 
-### 29.2. Bất đồng bộ
+### 29.2. Asynchronous
 
-- Event có thể được tạo khi quyền/consent còn hợp lệ nhưng **gửi sau khi trạng thái đã thay đổi**.
-- Queue có thể giữ bản sao dữ liệu lâu.
-- Job retry có thể gửi trùng và tạo bản ghi thừa.
-- Dead-letter queue (DLQ) có thể chứa nội dung nhạy cảm.
-- Consumer có thể dùng cấu hình vendor cũ hoặc mục đích đã bị dừng.
-- Một webhook vendor có thể trả dữ liệu thừa hoặc của người khác.
+- An event may be created while permissions/consent are valid, yet **dispatched after the state changes**.
+- Queues may retain data copies for extended periods.
+- Retry jobs may resend duplicates and create redundant records.
+- Dead-letter queues (DLQs) may hold sensitive content.
+- Consumers may use stale vendor configs or halted purposes.
+- A vendor webhook may return excess data or another person's data.
 
-### 29.3. Điểm kiểm tra phù hợp
+### 29.3. Appropriate Checkpoints
 
 ```mermaid
 flowchart LR
-    A["Workflow hợp lệ"] --> B["Kiểm tra mục đích/rights tại nguồn"]
-    B --> C["Allowlist + tối thiểu hóa payload"]
-    C --> D["Queue có hạn lưu và kiểm soát"]
-    D --> E["Consumer kiểm tra điều kiện tại thời điểm gửi"]
-    E --> F{"Vendor/đích còn được phép?"}
-    F -- "Không" --> G["Dừng, loại khỏi queue/điều tra theo chính sách"]
-    F -- "Có" --> H["API vendor"]
-    H --> I["ACK / trạng thái / audit giảm dữ liệu"]
+    A["Valid workflow"] --> B["Check purpose/rights at source"]
+    B --> C["Allowlist + payload minimization"]
+    C --> D["Queue with bounded retention and controls"]
+    D --> E["Consumer checks conditions at send time"]
+    E --> F{"Vendor/destination still permitted?"}
+    F -- "No" --> G["Halt, remove from queue/investigate per policy"]
+    F -- "Yes" --> H["Vendor API"]
+    H --> I["ACK / status / data-minimized audit"]
 ```
 
-**Không có quy tắc một kích cỡ** về việc phải xóa mọi queue ngay khi thay đổi quyền. Cách xử lý phụ thuộc mục đích, điều kiện luật và dữ liệu, nhưng phải có thiết kế để **không tiếp tục hoạt động không còn đủ điều kiện**.
+**There is no one-size-fits-all rule** requiring purging every queue immediately on every permission change. Handling depends on purpose, legal conditions, and data, but systems must be designed **not to continue activities that are no longer eligible**.
 
-### 29.4. Không dùng header “approved” từ browser làm bằng chứng
+### 29.4. Never Trust an “Approved” Header from the Browser
 
-`X-Purpose-Approved: true` do trình duyệt gửi không phải nguồn thẩm quyền. Backend phải ràng buộc workflow và trạng thái đáng tin, và vendor chỉ xử lý đúng instruction.
+`X-Purpose-Approved: true` sent by a browser is not an authoritative source. The backend must bind workflows and trusted states, and the vendor must act strictly on valid instructions.
 
-## 30. Nhận dữ liệu trở lại từ processor
+## 30. Receiving Data Back from a Processor
 
-Luồng không chỉ một chiều. Processor có thể trả:
-- Trạng thái gửi email.
-- Kết quả phân loại ticket.
-- File đã biến đổi.
-- Bản ghi phân tích.
-- Điểm dự đoán từ AI.
-- Báo cáo sự cố hoặc logs.
-- Kết quả thực hiện yêu cầu xóa.
+Flows are not one-way. A processor may return:
+- Email delivery status.
+- Ticket classification results.
+- Transformed files.
+- Analytics records.
+- AI prediction scores.
+- Incident reports or logs.
+- Deletion request execution results.
 
-### 30.1. Đầu ra cũng có thể là dữ liệu cá nhân
+### 30.1. Outputs Can Also Be Personal Data
 
-Một điểm “nguy cơ bỏ học” hoặc nhãn hành vi gắn với học viên vẫn cần được kiểm kê như **dữ liệu dẫn xuất liên quan cá nhân**, kể cả đầu vào đã được token hóa.
+A “dropout risk” score or behavioral label linked to a learner must still be inventoried as **derived data relating to an individual**, even if inputs were tokenized.
 
-### 30.2. Không mở rộng mục đích chỉ vì vendor gửi thêm thuộc tính
+### 30.2. Do Not Expand Purpose Merely Because a Vendor Returns Extra Attributes
 
-Nếu vendor trả về `marketing_segment` trong response, nhưng mục đích của workflow chỉ cần `delivery_status`, không nên tự lưu và dùng segment đó.
+If a vendor returns `marketing_segment` in its response while the workflow purpose only needs `delivery_status`, do not store and use that segment.
 
-### 30.3. Validate dữ liệu nhận
+### 30.3. Validate Inbound Data
 
-- Kiểm tra nguồn, chữ ký/thẩm quyền và schema.
-- Chỉ nhận và lưu trường phục vụ hoạt động.
-- Đối chiếu tenant, subject và correlation ID.
-- Kiểm soát idempotency, replay, dữ liệu đến muộn.
-- Không gửi nguyên response lỗi vào log.
-- Đánh giá dữ liệu suy luận mới trước khi sử dụng.
-- Xử lý dữ liệu ngoài phạm vi đã nhận một cách có kiểm soát.
+- Verify origin, signature/authority, and schema.
+- Accept and store only fields serving the activity.
+- Reconcile tenant, subject, and correlation IDs.
+- Enforce idempotency, replay protection, and late-arrival handling.
+- Do not log raw error responses wholesale.
+- Assess newly inferred data before using them.
+- Handle out-of-scope received data in a controlled manner.
 
-Một processor **không được tự xác định tất cả các mục đích sử dụng đầu ra** chỉ vì họ tạo ra nó; vai trò và điều kiện phải được thẩm định theo từng hoạt động.
+A processor **may not independently decide all uses of outputs** merely because it generated them; roles and conditions must be assessed per activity.
 
-## 31. Minh bạch: thông báo cho cá nhân về bên nhận
+## 31. Transparency: Notifying Individuals About Recipients
 
-Thông báo quyền riêng tư cần được thiết kế phù hợp luật áp dụng để người có dữ liệu hiểu:
-- Loại dữ liệu nào được xử lý.
-- Những mục đích chính và điều kiện áp dụng.
-- Bên nhận hoặc loại bên nhận cần công bố.
-- Các loại nhà cung cấp hoặc chuyển dữ liệu liên quan.
-- Thời hạn/tiêu chí lưu.
-- Quyền và cách liên hệ.
-- Thay đổi quan trọng khi thực tế xử lý thay đổi.
+Privacy notices must be designed under applicable law so individuals understand:
+- What categories of data are processed.
+- Primary purposes and applicable conditions.
+- Recipients or categories of recipients to disclose.
+- Relevant vendor types or data transfers.
+- Retention periods or criteria.
+- Rights and contact methods.
+- Material updates when actual processing changes.
 
-### 31.1. Không đánh đồng “có thông báo” với “đã đồng ý”
+### 31.1. Do Not Equate “Notice Provided” with “Consent Given”
 
-Người dùng xem trang privacy notice không có nghĩa đã đồng ý một mục đích **thực sự cần đồng ý**. Ngược lại, không phải mọi hoạt động liên quan processor đều dùng đồng ý làm cơ sở pháp lý. Phải **xác định điều kiện của hoạt động cụ thể**.
+A user viewing a privacy notice has not consented to a purpose **that actually requires consent**. Conversely, not every processor-related activity relies on consent as its legal basis. You must **establish the conditions of the specific activity**.
 
-### 31.2. Minh bạch theo luồng xử lý
+### 31.2. Flow-Level Transparency
 
-Cùng một nhà cung cấp có thể được dùng cho:
-- Gửi email khôi phục.
+The same vendor may be used for:
+- Recovery emails.
 - Marketing.
-- Phân tích tương tác.
-- Dự đoán hành vi.
+- Engagement analytics.
+- Behavioral prediction.
 
-Không nên mô tả gộp “nhà cung cấp dịch vụ hỗ trợ kinh doanh” nếu cách diễn đạt không đủ giúp cá nhân hiểu **mục đích và tác động thực tế** theo nghĩa vụ áp dụng.
+Avoid lumping everything under “business support service providers” if that phrasing fails to help individuals understand **actual purposes and impacts** under applicable obligations.
 
-### 31.3. Quản lý phiên bản notice
+### 31.3. Notice Version Management
 
-Khi subprocessor, khu vực, dữ liệu hoặc mục đích thay đổi, cần đánh giá:
-- Có phải thay đổi trọng yếu đối với cá nhân không?
-- Có cần sửa notice, thông báo trước hoặc cơ chế lựa chọn không?
-- Ngày công bố, ngày hiệu lực, phạm vi người dùng?
-- Nội dung hiển thị ở các ngôn ngữ/kênh?
-- Bản notice cũ có được lưu để giải thích dữ liệu đã thu trước đó?
-- Hệ thống kỹ thuật đã chuyển đổi cùng lúc và được kiểm chứng chưa?
+When subprocessors, regions, data, or purposes change, assess:
+- Is this a material change for individuals?
+- Is an updated notice, advance notification, or choice mechanism needed?
+- Publication date, effective date, affected user scope?
+- Content across languages and channels?
+- Are prior notice versions archived to explain previously collected data?
+- Have technical systems switched over in sync and been verified?
 
-**Không dùng việc sửa notice hôm nay để tự hợp thức hóa xử lý trong quá khứ.**
+**Never use today's notice update to retroactively validate past processing.**
 
-## 32. Điều kiện xử lý và sự đồng ý khi có vendor
+## 32. Processing Conditions and Consent with Vendors
 
-### 32.1. Thuê processor không tự tạo thêm căn cứ
+### 32.1. Engaging a Processor Does Not Create New Legal Grounds
 
-Nếu nền tảng dùng email để gửi thông báo cốt lõi theo điều kiện đã xác định, thuê dịch vụ gửi email không mặc định biến hoạt động thành mục đích khác. Nhưng khi vendor **dùng email cho marketing của riêng họ**, đó là hoạt động cần đánh giá **riêng**.
+If the platform uses email to send core notifications under established conditions, hiring an email service does not automatically turn the activity into another purpose. However, when the vendor **uses those emails for its own marketing**, that is a separate activity requiring **independent assessment**.
 
-### 32.2. Cần phân biệt các mệnh đề
+### 32.2. Distinguish Key Statements
 
-- **“Tôi chấp nhận điều khoản dịch vụ.”** Không tự đồng nghĩa đã đồng ý mọi mục đích xử lý.
-- **“Nhà cung cấp được quyền truy cập API.”** Là sự cấp phép kỹ thuật, không tự là căn cứ xử lý dữ liệu cá nhân.
-- **“DPA đã ký.”** Là tài liệu điều chỉnh trách nhiệm, không thay sự cần thiết/mục đích và thông tin cho cá nhân.
-- **“Người dùng cấp quyền camera/vị trí.”** Là lớp kỹ thuật, không tự cho phép vendor dùng dữ liệu ở mục đích mới.
-- **“Tổ chức có lựa chọn analytics.”** Cần xem nội dung, trạng thái và phạm vi lựa chọn khi hoạt động dựa vào đồng ý.
+- **“I accept the Terms of Service.”** Does not automatically mean consenting to all processing purposes.
+- **“The vendor has API access.”** Technical authorization, not a legal basis for processing personal data.
+- **“The DPA is signed.”** A governance instrument allocating obligations, not a substitute for necessity/purpose or individual notice.
+- **“The user granted camera/location permission.”** An OS/browser technical layer, not permission for a vendor to reuse data for new purposes.
+- **“The organization offers an analytics toggle.”** Check wording, state, and scope when the activity relies on consent.
 
-### 32.3. Đồng ý theo mục đích
+### 32.3. Purpose-Specific Consent
 
-Nếu hoạt động phân tích tùy chọn cần consent theo chế độ áp dụng, cần theo dõi **mục đích, nội dung đã trình bày, trạng thái, thời điểm và cơ chế rút lại**. Không tự chuyển `granted` của mục đích A thành `granted` cho mục đích B chỉ vì dùng cùng vendor.
+If optional analytics requires consent under the applicable regime, track **purpose, presented notice text, status, timestamp, and withdrawal mechanism**. Never carry `granted` from purpose A over to purpose B merely because both use the same vendor.
 
-### 32.4. Dữ liệu trẻ em và người đại diện
+### 32.4. Children's Data and Representatives
 
-Đối với dữ liệu trẻ em hoặc nhóm dễ bị tổn thương, việc chia sẻ cho processor có thể cần **thiết kế đặc biệt**, minh bạch phù hợp, giới hạn nhà cung cấp, kiểm soát profiling và xem xét điều kiện đại diện theo luật cụ thể. Không mặc định người đại diện luôn có quyền cho mọi mục đích.
+For children's or vulnerable groups' data, sharing with a processor may require **dedicated design**, age-appropriate transparency, vendor restrictions, profiling controls, and verification of representative authority under specific laws. Do not assume a representative always has authority for every purpose.
 
-## 33. Hỗ trợ quyền của chủ thể dữ liệu trong chuỗi processor
+## 33. Supporting Data Subject Rights Across the Processor Chain
 
-Một cá nhân có thể yêu cầu truy cập, sửa, xóa, hạn chế, phản đối, rút đồng ý hoặc thực hiện quyền khác **trong phạm vi chế độ luật áp dụng**.
+An individual may request access, rectification, erasure, restriction, objection, withdrawal of consent, or other rights **within the scope of applicable law**.
 
-### 33.1. Câu hỏi vận hành
+### 33.1. Operational Questions
 
-1. Ai tiếp nhận yêu cầu và xác minh danh tính phù hợp?
-2. Ai có trách nhiệm quyết định và phản hồi theo vai trò/luật?
-3. Processor cần **hỗ trợ** bằng công cụ, dữ liệu, bằng chứng nào?
-4. Có subprocessor nào giữ bản sao?
-5. Có log, cache, backup, dữ liệu dẫn xuất hoặc model artifacts?
-6. Thời hạn và ngoại lệ xử lý theo luật/thỏa thuận là gì?
-7. Làm sao biết **đã thực thi thực tế**?
-8. Nếu chỉ xóa một phần, phải giải thích đúng phạm vi ra sao?
+1. Who receives the request and performs appropriate identity verification?
+2. Who is responsible for deciding and responding per role and law?
+3. What tools, data, and evidence must the processor **provide in support**?
+4. Do any subprocessors hold copies?
+5. Are there logs, caches, backups, derived data, or model artifacts?
+6. What are the statutory/contractual timelines and exceptions?
+7. How do you know **actual execution occurred**?
+8. If deletion is partial, how must the exact scope be explained?
 
-### 33.2. Processor không nên tự quyết mọi yêu cầu thay controller
+### 33.2. Processors Should Not Decide Every Request on the Controller's Behalf
 
-Khi nhận một yêu cầu trực tiếp từ chủ thể dữ liệu, processor phải xử lý **theo nghĩa vụ luật định và quy trình hợp lệ**; trong nhiều quan hệ cần chuyển/ phối hợp với controller, không tùy tiện tự quyết định xóa dữ liệu theo ý mình hoặc tiết lộ nội dung cho người chưa được xác minh.
+When receiving a direct request from a data subject, a processor must act **per statutory obligations and valid workflows**; in many relationships it must forward to or coordinate with the controller rather than arbitrarily deleting data or disclosing records to an unverified requester.
 
-### 33.3. Không hứa “đã xóa” khi mới gửi API request
+### 33.3. Never Promise “Deleted” Upon Dispatching an API Request
 
-Phân biệt rõ:
-- Yêu cầu đã được ghi nhận.
-- Đã chuyển tới vendor/subprocessor.
-- Vendor báo hoàn thành.
-- Đã **đối soát bằng chứng cần thiết**.
-- Có ngoại lệ giữ phù hợp nào còn áp dụng và phạm vi nào chưa xóa.
+Distinguish clearly:
+- Request recorded.
+- Forwarded to vendor/subprocessor.
+- Vendor reported completion.
+- **Required evidence reconciled**.
+- Any valid retention exceptions still applying and what scope remains undeleted.
 
-### 33.4. Bản sao đầu ra và AI
+### 33.4. Outputs and AI Copies
 
-Một hồ sơ đã được tóm tắt trong ticket, tạo embedding hoặc score trong feature store có thể vẫn liên quan cá nhân. Cần kiểm kê lineage và đánh giá quyền của cá nhân đối với **dữ liệu dẫn xuất**, không chỉ record gốc.
+A record summarized in a ticket, embedded in a vector store, or scored in a feature store may still relate to an individual. Inventory lineage and assess individual rights over **derived data**, not only source tables.
 
-## 34. Retention và xóa dữ liệu ở nhà cung cấp
+## 34. Retention and Deletion at Vendors
 
-### 34.1. Một vendor có nhiều lớp lưu
+### 34.1. A Vendor Has Multiple Storage Layers
 
-| Lớp | Ví dụ | Câu hỏi cần hỏi |
+| Layer | Example | Questions to Ask |
 | --- | --- | --- |
-| Production data | Bảng ticket/payload giao dịch | Khi nào hết nhu cầu, cách xóa? |
-| Cache | Kết quả API hoặc trang hỗ trợ | Có tự hết và bị làm mới khi quyền thay? |
-| Queue/retry/DLQ | Event gửi chưa thành công | Giữ bao lâu, có dữ liệu thừa không? |
-| Access/application logs | IP, user ID, lỗi | Có PII/secret, thời hạn và quyền xem? |
-| Analytics/BI extract | File tổng hợp hay mức cá nhân | Có còn nhận diện hoặc kết hợp được không? |
-| Backups/snapshots | Bản sao phục hồi | Chu kỳ, cách xử lý khi restore? |
-| Support export | CSV, screenshot, recording | Có owner, hạn và cách thu hồi? |
-| AI/training artifacts | Prompt, output, embedding, model state | Có khả năng liên hệ cá nhân/được giữ hay dùng lại? |
-| Subprocessor copies | Storage/logging/CRM ngoài | Ai chịu trách nhiệm đối soát? |
+| Production data | Ticket tables/transaction payloads | When does need end; how is deletion executed? |
+| Cache | API results or support pages | Does it expire and invalidate when rights change? |
+| Queue/retry/DLQ | Failed dispatch events | How long held; any excess data? |
+| Access/application logs | IPs, user IDs, errors | Any PII/secrets; retention and viewer permissions? |
+| Analytics/BI extracts | Aggregated or individual-level files | Still identifiable or linkable? |
+| Backups/snapshots | Recovery copies | Rotation cycle; restore handling? |
+| Support exports | CSVs, screenshots, recordings | Owner, TTL, and revocation mechanism? |
+| AI/training artifacts | Prompts, outputs, embeddings, model state | Linkable to individuals; retained or reused? |
+| Subprocessor copies | External storage/logging/CRM | Who is accountable for reconciliation? |
 
-### 34.2. Không coi “delete API trả 200” là xóa mọi nơi
+### 34.2. Do Not Treat “Delete API Returned 200” as Deleted Everywhere
 
-Một API có thể xóa record hoạt động nhưng không nói gì về backup hoặc bản sao. Cần xác định **phạm vi, tiêu chí, hạn thực hiện và bằng chứng** của từng lớp theo điều kiện pháp luật và hợp đồng.
+An API may delete an active record while leaving backups or copies untouched. Specify **scope, criteria, execution deadlines, and evidence** per layer under applicable law and contract.
 
-### 34.3. Quy trình exit của vendor
+### 34.3. Vendor Exit Procedure
 
-Khi chấm dứt:
-1. Dừng luồng dữ liệu mới.
-2. Xác định dữ liệu, hệ thống và subprocessor liên quan.
-3. Trả dữ liệu cần thiết bằng cách an toàn, giới hạn phạm vi.
-4. Xóa/giảm định danh dữ liệu không còn được phép giữ.
-5. Ghi ngoại lệ giữ khi có căn cứ và giới hạn xử lý.
-6. Thu hồi API keys, tài khoản hỗ trợ, IAM, VPN và quyền truy cập từ xa.
-7. Đối soát export, backup và quyền tại subprocessor khi phù hợp.
-8. Nhận bằng chứng/biên bản theo nghĩa vụ áp dụng.
-9. Cập nhật registry và thông báo khi cần.
-10. Kiểm thử dịch vụ mới không tiếp tục gửi tới endpoint cũ.
+Upon termination:
+1. Halt new data flows.
+2. Identify relevant data, systems, and subprocessors.
+3. Return required data securely within scope.
+4. Delete or de-identify data no longer permitted to be held.
+5. Record valid retention exceptions and restrict processing.
+6. Revoke API keys, support accounts, IAM, VPN, and remote access.
+7. Reconcile exports, backups, and subprocessor access where appropriate.
+8. Obtain evidence/records per applicable obligations.
+9. Update registries and notices as needed.
+10. Test that replacement services do not continue sending to old endpoints.
 
-### 34.4. Không nhất thiết xóa ngay mọi bản sao bất chấp luật
+### 34.4. Do Not Delete Copies Immediately Regardless of Law
 
-Một số dữ liệu có thể phải giữ do nghĩa vụ khác hoặc tranh chấp phù hợp. Không nên cam kết xóa vô điều kiện khi điều này trái nghĩa vụ áp dụng; cần **tách mục đích giữ, phạm vi, thời hạn và hạn chế sử dụng**.
+Certain data may need to be retained for legal obligations or valid disputes. Avoid promising unconditional deletion when doing so violates applicable duties; **segregate retention purpose, scope, duration, and access restrictions**.
 
-## 35. Khi processor gặp sự cố dữ liệu
+## 35. When a Processor Experiences a Data Incident
 
-Một processor có thể:
-- Bị lộ token truy cập dữ liệu.
-- Gửi nhầm email cho người nhận khác.
-- Bị tấn công ransomware.
-- Cho nhân viên xem dữ liệu sai tenant.
-- Làm lộ prompt và nội dung ticket qua logging.
-- Để subprocessor sai cấu hình object storage.
-- Gửi event analytics ngoài phạm vi.
-- Không xóa dữ liệu trong thời hạn đã cam kết.
+A processor may:
+- Leak a data-access token.
+- Misdeliver an email to another recipient.
+- Suffer ransomware encryption.
+- Allow staff to view another tenant's data.
+- Expose prompts and ticket contents in logs.
+- Have a subprocessor misconfigure object storage.
+- Transmit out-of-scope analytics events.
+- Fail to delete data within committed timeframes.
 
-### 35.1. Những vấn đề phải phối hợp
+### 35.1. Matters Requiring Coordination
 
-- Phát hiện và phân loại sự kiện.
-- Giới hạn quyền/truyền dữ liệu bị ảnh hưởng.
-- Bảo toàn bằng chứng phù hợp.
-- Xác định hoạt động, cá nhân, trường dữ liệu, thời gian, bên nhận.
-- Đánh giá rủi ro quyền riêng tư và nghĩa vụ pháp luật.
-- Thông tin/ phối hợp giữa các bên có đúng trách nhiệm?
-- Xử lý quyền, hỗ trợ người bị ảnh hưởng nếu cần.
-- Khắc phục ở processor và subprocessor.
-- Kiểm chứng việc sửa và ngăn tái diễn.
+- Event detection and triage.
+- Restricting affected access and data transmission.
+- Appropriate evidence preservation.
+- Identifying activities, individuals, data fields, timeframes, and recipients.
+- Assessing privacy risk and legal obligations.
+- Communicating/coordinating across responsible parties.
+- Handling rights and assisting affected individuals if needed.
+- Remediation at processor and subprocessors.
+- Verifying fixes and preventing recurrence.
 
-### 35.2. Phân biệt processor thông báo controller và việc thông báo ra ngoài
+### 35.2. Distinguish Processor-to-Controller Notice from External Notification
 
-Trong khung GDPR, khi **processor biết có vi phạm dữ liệu cá nhân**, có nghĩa vụ thông báo cho controller **không chậm trễ không cần thiết** theo điều kiện của Điều 33(2); việc controller có nghĩa vụ thông báo cơ quan giám sát hoặc cá nhân liên quan là **bước đánh giá khác**. Các chế độ pháp luật khác có thể yêu cầu nội dung, thời hạn và người thông báo khác.
+Under GDPR, when a **processor becomes aware of a personal data breach**, it must notify the controller **without undue delay** under Article 33(2); whether the controller must notify a supervisory authority or affected individuals is a **separate assessment step**. Other legal regimes may require different content, timelines, and notifiers.
 
-Không dùng một **mốc 72 giờ** như thể nó áp dụng trực tiếp và giống nhau cho mọi sự cố processor, mọi chủ thể và mọi nước.
+Never treat a **72-hour mark** as applying identically and directly to every processor incident, every entity, and every country.
 
-### 35.3. Sự cố không nhất thiết do hacker
+### 35.3. Incidents Do Not Require a Hacker
 
-Vendor **cố ý dùng dữ liệu đúng quyền kỹ thuật nhưng sai mục đích được phép**, hoặc nhân viên tải file không cần thiết, có thể là vấn đề privacy đáng kể dù không có malware. Cần đánh giá và xử lý theo bản chất, không chỉ chờ hệ thống security phát cảnh báo.
+A vendor **intentionally using technically accessible data for an unauthorized purpose**, or an employee downloading unnecessary files, can be a major privacy incident even without malware. Assess and handle by substance rather than waiting only for security alerts.
 
-## 36. Mẫu event audit cho luồng gửi dữ liệu
+## 36. Sample Audit Event for Outbound Data Flows
 
-Một audit event không nên chứa toàn bộ hồ sơ người dùng hoặc token. Chỉ cần metadata hỗ trợ điều tra:
+An audit event should not contain full user profiles or tokens. Only metadata needed for investigation:
 
 ```json
 {
@@ -1194,674 +1194,674 @@ Một audit event không nên chứa toàn bộ hồ sơ người dùng hoặc t
 }
 ```
 
-### 36.1. Event này chứng minh điều gì?
+### 36.1. What Does This Event Prove?
 
-Có thể hỗ trợ xác định **hệ thống đã quyết định/gửi một sự kiện theo mục đích và endpoint tương ứng**, tùy mức độ tin cậy của log.
+It helps establish that **the system decided/dispatched an event for the corresponding purpose and endpoint**, depending on log integrity.
 
-**Không tự chứng minh**:
-- Người dùng đã đồng ý hợp lệ nếu hoạt động đòi consent.
-- Dữ liệu đã bị xóa khỏi vendor.
-- Không có luồng khác từ browser/SDK.
-- Endpoint không chuyển tiếp tới subprocessor.
-- Nhà cung cấp không dùng lại dữ liệu.
-- Nội dung thỏa thuận đúng theo luật.
-- Toàn bộ payload chỉ gồm trường đã duyệt nếu chưa kiểm chứng thực tế.
+**It does not automatically prove**:
+- That the user gave valid consent if consent was required.
+- That data were deleted from the vendor.
+- That no separate browser/SDK flow exists.
+- That the endpoint did not forward data to subprocessors.
+- That the vendor did not reuse the data.
+- That contractual terms are legally compliant.
+- That the entire payload contained only approved fields unless verified in practice.
 
-### 36.2. Bảo vệ audit
+### 36.2. Protecting Audit Logs
 
-Audit chứa dữ liệu về nhân viên và chủ thể. Cần giới hạn quyền, mục đích, retention, kiểm soát sửa/xóa và không ghi thêm fingerprint/IP chỉ vì “cần bằng chứng” khi chưa có nhu cầu cụ thể.
+Audit records contain data about staff and data subjects. Limit permissions, purpose, and retention; protect integrity against unauthorized modification/deletion; and avoid logging extra fingerprints or IPs merely “for evidence” without concrete need.
 
-## 37. Theo dõi sai lệch giữa vendor đã duyệt và vendor thực tế
+## 37. Tracking Drift Between Approved and Actual Vendors
 
-**Processor drift** là sự khác nhau giữa quan hệ/luồng đã được đánh giá và hành vi xử lý thực tế.
+**Processor drift** is the divergence between assessed relationships/flows and actual processing behavior.
 
-### 37.1. Ví dụ drift
+### 37.1. Drift Examples
 
-| Thiết kế được phê duyệt | Hành vi phát sinh | Cách phát hiện |
+| Approved Design | Emerging Behavior | Detection Method |
 | --- | --- | --- |
-| Chỉ gửi email/ID template | API gửi nguyên user profile | Schema contract test và payload inspection bằng dữ liệu giả |
-| Không gửi event analytics phụ trợ | SDK tự gửi khi app khởi động | Network test trước điều kiện |
-| Chỉ xử lý trong vùng đã đánh giá | Log/backup hoặc support truy cập từ vùng khác | Cấu hình, hợp đồng, data flow, vendor assurance |
-| Không sử dụng ticket để training | AI tool bật feature training/reuse | Review phiên bản terms, cấu hình, audit |
-| Không có quyền export | Support role có nút download toàn bộ | Access test và IAM review |
-| Retention theo lịch đã duyệt | Vendor giữ DLQ/file export quá thời hạn | Evidence request và sample verification |
-| Subprocessor A được đánh giá | Vendor thêm B | Change notice và registry reconciliation |
-| Chỉ xử lý ticket thuộc tenant | Công cụ support xem tenant khác | Negative test trên dữ liệu giả |
-| Xóa theo yêu cầu đã hoàn thành | Warehouse/AI còn bản sao | Lineage và downstream verification |
+| Send only template email/ID | API sends full user profile | Schema contract tests and synthetic payload inspection |
+| No auxiliary analytics events | SDK auto-sends on app startup | Pre-condition network testing |
+| Process only in assessed region | Logs/backups or support access from another region | Configuration, contract, data flow, vendor assurance |
+| Do not use tickets for training | AI tool enables training/reuse feature | Terms version review, configuration checks, audits |
+| No bulk export permission | Support role has bulk download button | Access testing and IAM review |
+| Retention per approved schedule | Vendor keeps DLQs/exports past deadline | Evidence requests and sample verification |
+| Assessed subprocessor A | Vendor adds B | Change notices and registry reconciliation |
+| Process only tenant's tickets | Support tool views other tenants | Negative testing with synthetic data |
+| Requested deletion completed | Warehouse/AI still holds copies | Lineage and downstream verification |
 
-### 37.2. Giám sát trước và sau triển khai
+### 37.2. Pre- and Post-Deployment Monitoring
 
-Trước:
-- Review schema, endpoint, SDK, hợp đồng và role.
-- Kiểm thử payload bằng dữ liệu giả.
-- Kiểm tra mục đích/điều kiện trước hoạt động.
-- Kiểm tra quyền support, logs, retention.
-- Xác minh khu vực, subprocessor và bản dịch notice khi cần.
+Before:
+- Review schemas, endpoints, SDKs, contracts, and roles.
+- Test payloads with synthetic data.
+- Verify purposes/conditions prior to operation.
+- Check support permissions, logs, and retention.
+- Verify regions, subprocessors, and notice translations where needed.
 
-Sau:
-- Theo dõi phiên bản SDK/API và endpoint mới.
-- Đối chiếu lượng trường và data categories.
-- Kiểm tra quyền/truy cập vendor sau thay đổi.
-- Kiểm thử rút lựa chọn/DSAR và trường hợp offline.
-- Rà soát báo cáo audit, incident và ngoại lệ.
-- Đối soát lịch giữ/xóa và exit readiness.
+After:
+- Monitor SDK/API versions and new endpoints.
+- Reconcile field counts and data categories.
+- Review vendor permissions/access after changes.
+- Test choice withdrawal/DSARs and offline edge cases.
+- Review audit reports, incidents, and exceptions.
+- Reconcile retention/deletion schedules and exit readiness.
 
-### 37.3. Không dựa hoàn toàn vào vendor dashboard
+### 37.3. Do Not Rely Entirely on Vendor Dashboards
 
-Một dashboard có thể chỉ hiển thị sự kiện tổng hợp và **không phản ánh raw request, log, IP, subprocessor hoặc truy cập hỗ trợ**. Cần phối hợp nhiều loại bằng chứng, không tạo niềm tin giả vì có biểu đồ đẹp.
+A dashboard may show only aggregated events and **omit raw requests, logs, IPs, subprocessors, or support access**. Combine multiple evidence types rather than building false confidence from polished charts.
 
-## 38. Khi vendor hoặc subprocessor thay đổi
+## 38. When Vendors or Subprocessors Change
 
-Những thay đổi thường cần đánh giá:
-- Thêm mục đích xử lý hoặc mục đích riêng.
-- Thêm trường hoặc phân loại dữ liệu.
-- Thay tính năng logging/training của AI.
-- Thêm subprocessor hoặc chuyển khu vực.
-- Thêm quyền remote support/admin.
-- Thay retention hoặc quyền xóa.
-- Đổi API/SDK endpoint hoặc schema.
-- Bổ sung xuất dữ liệu/hợp nhất định danh.
-- Tái cấu trúc pháp nhân hoặc điều khoản.
-- Thay vai trò controller/processor cho một hoạt động.
+Changes that typically require assessment:
+- Adding processing purposes or independent vendor uses.
+- Adding fields or data classifications.
+- Changing AI logging/training settings.
+- Adding subprocessors or shifting regions.
+- Expanding remote support/admin permissions.
+- Altering retention or deletion capabilities.
+- Changing API/SDK endpoints or schemas.
+- Adding data exports or identity merging.
+- Restructuring legal entities or terms.
+- Changing controller/processor role for an activity.
 
-### 38.1. Không chỉ xem email “chúng tôi đã cập nhật chính sách”
+### 38.1. Do Not Just Skim “We Updated Our Policy” Emails
 
-Cần đối chiếu:
-- Thay đổi cụ thể và phạm vi ảnh hưởng.
-- Điều khoản có hiệu lực từ khi nào.
-- Có quyền xem xét/phản đối/chấm dứt theo thỏa thuận hoặc luật không.
-- Điều kiện pháp lý, transparency và cơ chế lựa chọn của chủ thể có bị tác động?
-- Hệ thống cần tắt/bật/chỉnh cấu hình nào?
-- Dữ liệu đã thu trước đây có bị dùng tiếp trong phạm vi mới không?
-- Thời hạn và bằng chứng xử lý dữ liệu cũ nếu không tiếp tục.
+Check:
+- Exact changes and affected scope.
+- When terms take effect.
+- Review/objection/termination rights under agreement or law.
+- Whether legal conditions, transparency, and subject choice mechanisms are affected.
+- Which system settings must be disabled, enabled, or adjusted.
+- Whether previously collected data will be used under the new scope.
+- Timelines and evidence for handling legacy data if discontinuing.
 
-### 38.2. Cổng phát hành thay đổi
+### 38.2. Change Release Gate
 
 ```mermaid
 flowchart TD
-    A["Vendor thay API, SDK, terms, subprocessor"] --> B["Đăng ký change và đánh giá phạm vi"]
+    A["Vendor changes API, SDK, terms, subprocessor"] --> B["Register change and assess scope"]
     B --> C["Role/purpose/legal + privacy impact review"]
-    C --> D["Đối chiếu contract, notice, rights, retention"]
-    D --> E["Kiểm tra config, schema, traffic, support access"]
-    E --> F{"Mọi điều kiện bắt buộc được đáp ứng?"}
-    F -- "Chưa" --> G["Giữ luồng ảnh hưởng ở trạng thái an toàn / xử lý blocker"]
-    F -- "Có" --> H["Phê duyệt release theo phạm vi"]
-    H --> I["Triển khai và kiểm chứng runtime"]
-    I --> J["Theo dõi drift và đánh giá lại khi thay đổi"]
+    C --> D["Reconcile contract, notice, rights, retention"]
+    D --> E["Inspect config, schema, traffic, support access"]
+    E --> F{"All mandatory conditions met?"}
+    F -- "No" --> G["Keep affected flow in safe state / resolve blockers"]
+    F -- "Yes" --> H["Approve scoped release"]
+    H --> I["Deploy and verify at runtime"]
+    I --> J["Monitor drift and reassess on change"]
     G --> C
 ```
 
-**Đánh giá thay đổi không có nghĩa luôn phải thu lại sự đồng ý.** Việc thông báo, thu/đổi lựa chọn hay biện pháp khác phụ thuộc **bản chất hoạt động và luật áp dụng**.
+**Reviewing a change does not always mean re-collecting consent.** Whether notice, renewed choice, or other measures are required depends on the **nature of the activity and applicable law**.
 
-## 39. Đánh giá tác động quyền riêng tư với vendor
+## 39. Privacy Impact Assessments for Vendors
 
-Một PIA/DPIA hoặc phương thức đánh giá tương đương có thể cần được **sàng lọc hoặc thực hiện** theo quy định và mức độ rủi ro khi:
-- Dữ liệu trẻ em/nhạy cảm được đưa cho bên ngoài.
-- Theo dõi quy mô lớn hoặc hợp nhất nhiều nguồn.
-- AI lập hồ sơ hay hỗ trợ quyết định tác động đáng kể.
-- Vendor có truy cập trực tiếp production data.
-- Có chuỗi subprocessor phức tạp hoặc luồng xuyên biên giới.
-- Không rõ khả năng thực hiện quyền/xóa dữ liệu dẫn xuất.
-- Dữ liệu được dùng lại cho mục đích khác ban đầu.
-- Khả năng thiệt hại khó khắc phục hoặc quyền truy cập quá rộng.
+A PIA/DPIA or equivalent assessment may need to be **screened or conducted** per regulation and risk level when:
+- Children's or sensitive data are sent externally.
+- Large-scale tracking or multi-source combining occurs.
+- AI profiles individuals or supports decisions with significant effects.
+- A vendor has direct access to production data.
+- Complex subprocessor chains or cross-border flows exist.
+- Rights execution or deletion of derived data is uncertain.
+- Data are reused for purposes other than original collection.
+- Potential harm is hard to reverse or permissions are overly broad.
 
-### 39.1. Cấu trúc đánh giá
+### 39.1. Assessment Structure
 
-1. **Mục đích và tính cần thiết:** Có thật phải gửi dữ liệu không?
-2. **Data flow:** Những trường nào, ở đâu, ai nhận, luồng tiếp?
-3. **Vai trò:** Ai quyết định mục đích/phương tiện và ai xử lý theo chỉ dẫn?
-4. **Luật/điều kiện:** Có vấn đề minh bạch, quyền, dữ liệu nhạy cảm hoặc khu vực không?
-5. **Tác động:** Nhận diện, lộ, profiling, quyền bị cản trở, quyết định sai, mất kiểm soát bên nhận.
-6. **Biện pháp:** Giảm dữ liệu, scope, encryption, contract, PAM/JIT, audit, retention, xóa.
-7. **Rủi ro còn lại:** Điều gì chưa giải quyết và owner nào quyết định?
-8. **Kiểm chứng:** Test, vendor evidence, xác nhận xử lý quyền.
-9. **Trigger tái đánh giá:** Schema, SDK, model, khu vực, subprocessor, mục đích.
-10. **Quyết định triển khai:** Có thẩm quyền, phạm vi và điều kiện trước khi bật.
+1. **Purpose and necessity:** Is sending data truly necessary?
+2. **Data flow:** Which fields, where, who receives, onward flows?
+3. **Roles:** Who decides purposes/means and who processes on instructions?
+4. **Law/conditions:** Transparency, rights, sensitive data, or regional issues?
+5. **Impacts:** Identification, exposure, profiling, obstructed rights, erroneous decisions, loss of recipient control.
+6. **Safeguards:** Minimization, scoping, encryption, contracts, PAM/JIT, audits, retention, deletion.
+7. **Residual risk:** What remains unresolved and which owner decides?
+8. **Verification:** Tests, vendor evidence, rights execution checks.
+9. **Re-assessment triggers:** Schemas, SDKs, models, regions, subprocessors, purposes.
+10. **Deployment decision:** Authorized approver, scope, and pre-enablement conditions.
 
-### 39.2. Một rủi ro thấp trên giấy không tự miễn nghĩa vụ
+### 39.2. Low Paper Risk Does Not Waive Obligations
 
-Một bảng “risk score = low” không thay thế điều kiện bắt buộc của chế độ luật áp dụng. Cần xem **tính chất xử lý** và rủi ro thực tế, đặc biệt ở những trường hợp nhạy cảm.
+A “risk score = low” table does not replace mandatory conditions under the applicable legal regime. Examine the **nature of processing** and real risks, especially in sensitive contexts.
 
-### 39.3. Đánh giá mục đích của vendor khác đánh giá bảo mật
+### 39.3. Assessing Vendor Purpose Differs from Security Assessment
 
-Dữ liệu có thể được mã hóa mạnh nhưng bị dùng để training/model profiling không được đánh giá. Cần kiểm tra **cả mục đích, vai trò, quyền và điều kiện xử lý**, không chỉ kiểm tra TLS, SOC report hoặc penetration test.
+Data may be strongly encrypted yet used for unassessed model training or profiling. Verify **purposes, roles, rights, and processing conditions**—not just TLS, SOC reports, or penetration tests.
 
-## 40. Phân công trách nhiệm giữa tổ chức và vendor
+## 40. Assigning Responsibilities Between Organization and Vendor
 
-**RACI** là mô hình phân công quản trị: **R – Responsible** (thực hiện), **A – Accountable** (chịu trách nhiệm cuối theo quy trình), **C – Consulted** (tham vấn), **I – Informed** (được thông tin). RACI nội bộ **không thay đổi vai trò và nghĩa vụ pháp lý** của controller, processor hoặc những bên khác theo chế độ luật áp dụng.
+**RACI** is a governance model: **R – Responsible** (executes), **A – Accountable** (final decision accountability in the process), **C – Consulted**, **I – Informed**. Internal RACI **does not alter the legal roles and obligations** of controllers, processors, or other parties under applicable law.
 
-| Hoạt động | Product/Data owner | Privacy/Legal | Security/Engineering | Procurement/Vendor mgmt | DPO khi có | Lãnh đạo có thẩm quyền |
+| Activity | Product/Data owner | Privacy/Legal | Security/Engineering | Procurement/Vendor mgmt | DPO if any | Authorized leadership |
 | --- | --- | --- | --- | --- | --- | --- |
-| Xác định mục đích và dữ liệu cần thuê xử lý | R | C | C | I | C | A theo mô hình |
-| Phân loại vai trò theo hoạt động | R | R | C | C | C/giám sát | A theo thẩm quyền |
-| Đánh giá cần thiết/tối thiểu hóa | R | C | R | I | C | A theo owner |
-| Sàng lọc PIA/DPIA | R | R | C | C | C/giám sát | A theo quy trình |
-| Thẩm định DPA và điều kiện chia sẻ | C | R | C | R | C | A |
-| Thẩm định an toàn/vendor | C | C | R | R | C | A theo rủi ro |
-| Chọn schema/API, kiểm thử payload | R | C | R | C | I | A thuộc owner |
-| Đánh giá subprocessor và khu vực mới | C | R | R/C | R | C | A |
-| Công bố thông tin/lựa chọn khi áp dụng | R | R | R/C | I | C | A |
-| Xử lý quyền chủ thể qua vendor | R | R/C | R | C | C | A thuộc owner |
-| Theo dõi retention, deletion, exit | R | C | R | R | C | A |
-| Phối hợp sự cố processor | R | R | R | R | C | A |
-| Giám sát và đánh giá lại định kỳ | R | R/C | R | R | C | A |
+| Define purpose and data to outsource | R | C | C | I | C | A per model |
+| Classify roles per activity | R | R | C | C | C/oversight | A per authority |
+| Assess necessity/minimization | R | C | R | I | C | A per owner |
+| Screen PIA/DPIA | R | R | C | C | C/oversight | A per workflow |
+| Review DPA and sharing terms | C | R | C | R | C | A |
+| Security/vendor due diligence | C | C | R | R | C | A per risk |
+| Select schema/API, test payloads | R | C | R | C | I | A per owner |
+| Assess new subprocessors and regions | C | R | R/C | R | C | A |
+| Publish notices/choices when applicable | R | R | R/C | I | C | A |
+| Handle subject rights via vendor | R | R/C | R | C | C | A per owner |
+| Monitor retention, deletion, exit | R | C | R | R | C | A |
+| Coordinate processor incidents | R | R | R | R | C | A |
+| Monitor and periodically reassess | R | R/C | R | R | C | A |
 
-### 40.1. Vendor cũng cần owner và đầu mối rõ
+### 40.1. Vendors Also Need Clear Owners and Contacts
 
-Ở phía vendor thường có các vai trò:
-- Chủ quan hệ hợp đồng.
-- Đầu mối xử lý dữ liệu và chỉ dẫn.
-- Bộ phận security/incident.
-- Bộ phận quản lý subprocessor.
-- Đội kỹ thuật API, retention và xóa.
-- Nhân sự được cấp quyền hỗ trợ.
-- Đầu mối thực hiện yêu cầu quyền cá nhân.
+On the vendor side, roles typically include:
+- Contract relationship owner.
+- Data processing and instructions contact.
+- Security/incident team.
+- Subprocessor management team.
+- API, retention, and deletion engineering team.
+- Authorized support personnel.
+- Data subject rights contact.
 
-Không nên chỉ lưu một email `sales@vendor` nếu không có kênh an toàn/khẩn cấp và cơ chế xác nhận trách nhiệm.
+Do not store only `sales@vendor` without secure/emergency channels and accountability mechanisms.
 
-### 40.2. DPO không tự phê duyệt mọi mục đích
+### 40.2. DPO Does Not Rubber-Stamp Every Purpose
 
-Nếu DPO được chỉ định với chức năng giám sát/tư vấn và yêu cầu độc lập theo luật áp dụng, **không mặc định biến DPO thành người quyết định mục đích** hoặc dùng chữ ký DPO để thay trách nhiệm của người có thẩm quyền.
+Where a DPO is designated with oversight/advisory functions and statutory independence under applicable law, **do not turn the DPO into the decision-maker for all purposes** or use a DPO signature to replace authorized business accountability.
 
-## 41. Chỉ số vận hành để giám sát bên xử lý
+## 41. Operational Metrics for Processor Monitoring
 
-| Chỉ số | Điều nó giúp hiểu | Bẫy diễn giải |
+| Metric | What It Helps Understand | Interpretation Trap |
 | --- | --- | --- |
-| % luồng dữ liệu có role assessment | Độ bao phủ phân loại vai trò | Một nhãn toàn vendor có thể che nhiều vai trò |
-| % vendor có owner và mục đích rõ | Năng lực giải trình | Danh mục có tên nhưng thiếu data flow vẫn chưa đủ |
-| % hoạt động có hợp đồng/điều khoản phù hợp | Quản trị văn bản | Hợp đồng ký chưa đồng nghĩa payload thực tế phù hợp |
-| % luồng có schema allowlist | Giảm dữ liệu chia sẻ | Client SDK có thể gửi ngoài API đã kiểm tra |
-| % thay đổi subprocessor được đánh giá | Năng lực quản lý chuỗi | Email chưa đọc không phải review |
-| % yêu cầu quyền downstream được xác minh | Khả năng thực hiện quyền | `request_sent` chưa phải `completed_verified` |
-| Số quyền vendor support quá hạn | Quyền rộng kéo dài | Cần xét đường vào cloud/DB và export |
-| Tỷ lệ job xóa đúng lịch/đúng phạm vi | Retention effectiveness | Backup, log và vendor phụ có thể chưa theo |
-| Số lần gửi dữ liệu ngoài schema | Detection của drift | Cần xử lý dữ liệu đã gửi, không chỉ số lỗi |
-| Số endpoint/vendor mới chưa duyệt | Shadow processors và tích hợp | Có thể có đường browser/mobile không thấy |
-| Số finding quan trọng quá hạn | Rủi ro tồn đọng | Không được đóng bằng một checkbox |
-| Exit readiness của vendor trọng yếu | Khả năng rời dịch vụ | Chưa kiểm thử export/xóa thì chưa thể tin chắc |
+| % data flows with role assessment | Role classification coverage | A vendor-wide label can mask multiple roles |
+| % vendors with clear owner and purpose | Accountability | Having a list of names without data flows is insufficient |
+| % activities with appropriate contract/terms | Document governance | Signed contracts do not prove compliant runtime payloads |
+| % flows with schema allowlist | Shared data reduction | Client SDKs may transmit outside audited APIs |
+| % subprocessor changes assessed | Chain management capability | Unread emails are not reviews |
+| % downstream rights requests verified | Rights fulfillment capability | `request_sent` is not `completed_verified` |
+| Number of overdue vendor support permissions | Prolonged broad access | Must also consider cloud/DB and export paths |
+| % deletion jobs on schedule/in scope | Retention effectiveness | Backups, logs, and subprocessors may lag |
+| Count of out-of-schema transmissions | Drift detection | Must handle already-sent data, not just error counts |
+| Number of unapproved endpoints/vendors | Shadow processors and integrations | Browser/mobile paths may go unseen |
+| Number of overdue critical findings | Residual risk | Must not be closed with a checkbox |
+| Exit readiness of critical vendors | Ability to offboard | Untested export/deletion cannot be trusted |
 
-### 41.1. Phân biệt ba tỷ lệ dễ nhầm
+### 41.1. Distinguish Three Easily Confused Rates
 
-- **Reviewed rate:** Có người đã xem hồ sơ.
-- **Actioned rate:** Có quyết định và lệnh khắc phục.
-- **Verified rate:** Đã kiểm tra quyền, dữ liệu và cấu hình thực tế.
+- **Reviewed rate:** Someone looked at the file.
+- **Actioned rate:** Decisions and remediation commands exist.
+- **Verified rate:** Actual permissions, data, and configurations have been checked.
 
-Một chương trình có `reviewed_rate=100%` nhưng `verified_rate=40%` **chưa thể tuyên bố phần còn lại đã xử lý xong**.
+A program with `reviewed_rate=100%` but `verified_rate=40%` **cannot claim the rest is resolved**.
 
-### 41.2. Giám sát phải tối thiểu hóa
+### 41.2. Monitoring Must Be Minimized
 
-Đừng thu thêm nhật ký hành vi chi tiết của từng nhân viên vendor chỉ để tính KPI nếu **số liệu tổng hợp và audit metadata phù hợp** đã đủ. Hoạt động kiểm tra vendor cũng xử lý dữ liệu cá nhân, cần mục đích và retention.
+Do not collect detailed behavioral logs of individual vendor employees just to compute KPIs when **aggregates and appropriate audit metadata** suffice. Vendor monitoring itself processes personal data and requires purpose and retention limits.
 
-## 42. Ma trận kiểm thử cho quan hệ processor
+## 42. Test Matrix for Processor Relationships
 
-| Kiểm thử | Cách thực hiện bằng dữ liệu giả | Kết quả kỳ vọng |
+| Test | How to Execute with Synthetic Data | Expected Result |
 | --- | --- | --- |
-| Trường mới ngoài hợp đồng | Client gửi thêm `health_notes` | Không chuyển dữ liệu thừa; phát hiện log ingress nếu có |
-| Sai mục đích | Workflow marketing gọi endpoint giao dịch | Chặn hoặc chuyển luồng được thẩm định riêng |
-| Trạng thái quyền đã đổi | Người dùng rút lựa chọn liên quan, queue còn event | Không tiếp tục xử lý trái điều kiện hiện hành |
-| Payload từ tenant khác | Gửi ref người dùng không thuộc tenant | Chặn tại server, không lưu ở vendor |
-| SDK tự gửi khi app khởi động | Mở app với trạng thái chưa đủ điều kiện | Không khởi tạo/gửi luồng phụ trợ thuộc phạm vi |
-| Vendor không được phê duyệt | Đổi endpoint sang vendor khác | Chặn theo registry/policy |
-| Subprocessor thay đổi | Vendor cập nhật danh sách | Trigger review; không tự coi mọi thay đổi được duyệt |
-| Training/reuse bật ngoài mong muốn | Cấu hình gói AI đổi | Phát hiện và chặn/đánh giá trước dữ liệu thật |
-| Support không có ticket | Nhân viên vendor mở hồ sơ | Deny |
-| Support đọc tenant khác | Yêu cầu vượt tenant | Deny và audit |
-| Export toàn bộ | Token chỉ được gửi email thử export | Không có quyền thực thi |
-| Log chứa secret | Request giả có token thử nghiệm | Secret không hiện trong log/response |
-| Webhook bị giả mạo | Signature hoặc sender không phù hợp | Reject, không ghi dữ liệu |
-| Webhook gửi trùng | Cùng event id qua retry | Không tạo bản ghi nghiệp vụ trùng ngoài thiết kế |
-| Delete request | Gửi lệnh xóa theo ID giả | Có kết quả và bằng chứng trong phạm vi |
-| DLQ quá hạn | Event giả mắc kẹt | Áp dụng tiêu chí lưu/xử lý thích hợp |
-| Backup restore | Restore snapshot cũ có trạng thái quyền cũ | Không tự mở lại luồng không đủ điều kiện |
-| Vendor hỗ trợ từ khu vực mới | Thay cấu hình/nhân sự remote | Phát hiện nghĩa vụ đánh giá nếu liên quan |
-| Dừng hợp đồng | Revoke token và endpoint | Không còn gửi/nhận, đối soát dữ liệu đã lưu |
-| Truy vấn dữ liệu lịch sử | Hỏi dữ liệu đã gửi ở ngày X | Tìm được hoạt động, vai trò, version, bên nhận |
+| Out-of-contract new field | Client sends extra `health_notes` | Excess data not forwarded; ingress logged if configured |
+| Purpose mismatch | Marketing workflow calls transactional endpoint | Blocked or routed to separately assessed flow |
+| Changed rights state | User withdraws relevant choice while event queued | Processing does not continue against current conditions |
+| Cross-tenant payload | Send user ref not belonging to tenant | Blocked at server; not stored at vendor |
+| SDK auto-send on startup | Open app in uneligible state | Auxiliary scoped flows do not initialize or transmit |
+| Unapproved vendor | Switch endpoint to another vendor | Blocked by registry/policy |
+| Subprocessor change | Vendor updates list | Triggers review; changes not assumed pre-approved |
+| Unintended training/reuse enabled | AI tier config changes | Detected and blocked/assessed before real data |
+| Support without ticket | Vendor staff opens profile | Denied |
+| Support reads other tenant | Cross-tenant request | Denied and audited |
+| Bulk export | Email-only token attempts export | Unauthorized |
+| Secret in logs | Synthetic request with test token | Secret absent from logs and responses |
+| Spoofed webhook | Invalid signature or sender | Rejected; no data written |
+| Duplicate webhook | Same event ID via retry | No unintended duplicate business records |
+| Delete request | Send deletion by synthetic ID | Scoped result and evidence produced |
+| Overdue DLQ | Synthetic event stuck | Appropriate retention/handling criteria applied |
+| Backup restore | Restore older snapshot with prior consent state | Does not reopen ineligible flows |
+| Vendor support from new region | Remote config/staff change | Triggers assessment obligation if relevant |
+| Contract termination | Revoke token and endpoint | No further send/receive; stored data reconciled |
+| Historical data query | Ask what data were sent on day X | Activity, role, version, and recipients traceable |
 
-### 42.1. Test âm và dương
+### 42.1. Positive and Negative Tests
 
-- **Test dương:** Luồng hợp lệ với phạm vi tối thiểu vẫn hoạt động.
-- **Test âm:** Luồng ngoài mục đích, dữ liệu ngoài schema, sai tenant, vendor chưa duyệt hoặc quyền hết hạn bị chặn.
-- **Regression test:** Nâng SDK, đổi API, thay backend, subprocessor hoặc restore không làm mất kiểm soát.
+- **Positive tests:** Valid, minimized flows still function properly.
+- **Negative tests:** Out-of-purpose flows, out-of-schema data, wrong tenants, unapproved vendors, or expired permissions are blocked.
+- **Regression tests:** SDK upgrades, API edits, backend changes, subprocessor changes, or restores do not break controls.
 
-Không dùng dữ liệu người thật để gửi sang endpoint chưa được phê duyệt chỉ nhằm chứng minh test đã chặn. Dùng dữ liệu giả và môi trường được kiểm soát.
+Never send real personal data to an unapproved endpoint just to prove a test blocked it. Use synthetic data and controlled environments.
 
-### 42.2. Kiểm thử không thay đánh giá vai trò
+### 42.2. Testing Does Not Replace Role Assessment
 
-Hai hệ thống có thể trao đổi payload đúng và mã hóa tốt, nhưng bên nhận dùng dữ liệu cho mục đích riêng chưa được đánh giá. Cần kết hợp **test kỹ thuật và xem xét điều khoản/hoạt động nghiệp vụ**.
+Two systems can exchange valid payloads over strong encryption while the recipient uses the data for an unassessed independent purpose. Combine **technical tests with contractual and operational reviews**.
 
-## 43. Tình huống thực hành 1: SaaS hỗ trợ chứa thông tin trẻ em
+## 43. Practical Scenario 1: Support SaaS Containing Children's Information
 
-### 43.1. Bối cảnh
+### 43.1. Context
 
-Một nền tảng học tập triển khai SaaS hỗ trợ khách hàng. Ticket có thể chứa tên học viên, điểm, ảnh bài tập và ghi chú của phụ huynh. Bản đề xuất tích hợp gửi nguyên `user_profile`, toàn bộ lịch sử học và nhiều file đính kèm sang SaaS.
+A learning platform deploys a customer support SaaS. Tickets may contain learner names, grades, assignment photos, and parent notes. The proposed integration sends the entire `user_profile`, full learning history, and multiple attachments to the SaaS.
 
-### 43.2. Phân tích
+### 43.2. Analysis
 
-**Mục đích nghiệp vụ:** Tiếp nhận và giải quyết yêu cầu hỗ trợ.
+**Business purpose:** Receive and resolve support requests.
 
-**Câu hỏi vai trò:** Nền tảng quyết định mục đích xử lý ticket hay SaaS tự quyết mục đích khác? Có tính năng AI training hoặc phân tích dùng riêng không? Đánh giá mỗi hoạt động.
+**Role questions:** Does the platform determine ticket-processing purposes, or does the SaaS determine other purposes independently? Are there AI training or proprietary analytics features? Assess each activity.
 
-**Rủi ro:** Dữ liệu học viên nhỏ tuổi có thể xuất hiện trong ticket dù không cần; support vendor và subprocessors có thể có quyền quá rộng; lưu bản sao lâu hoặc chia sẻ ngoài mục đích.
+**Risks:** Younger learners' data may appear in tickets unnecessarily; vendor support and subprocessors may hold overly broad access; long copy retention or out-of-purpose sharing.
 
-### 43.3. Thiết kế đề xuất
+### 43.3. Proposed Design
 
-1. Không gửi nguyên `user_profile`; tạo DTO theo loại ticket.
-2. Chỉ gửi account ref, trạng thái lỗi và nội dung tối thiểu.
-3. Che thông tin nhạy cảm trong ảnh/file khi khả thi và phù hợp.
-4. Đưa cảnh báo không gửi thông tin thừa trên form.
-5. Gắn ticket với tenant, subject và nhân sự hỗ trợ được phân công.
-6. Giới hạn truy cập vendor support theo case/TTL và audit.
-7. Xem các tính năng AI tóm tắt/training theo mục đích riêng.
-8. Xác định retention, backup, subprocessor và cơ chế xóa.
-9. Thực hiện sàng lọc PIA/DPIA theo phạm vi và rủi ro.
-10. Test payload/log và yêu cầu xóa bằng hồ sơ giả trước phát hành.
+1. Do not send the full `user_profile`; build ticket-specific DTOs.
+2. Send only account ref, error state, and minimal content.
+3. Redact sensitive information in images/files where feasible and appropriate.
+4. Warn users on forms not to submit unnecessary information.
+5. Bind tickets to tenant, subject, and assigned support staff.
+6. Restrict vendor support access by case/TTL with auditing.
+7. Review AI summarization/training features under separate purposes.
+8. Define retention, backups, subprocessors, and deletion mechanisms.
+9. Run PIA/DPIA screening per scope and risk.
+10. Test payloads, logs, and deletion requests with synthetic profiles before release.
 
-### 43.4. Kết luận
+### 43.4. Conclusion
 
-SaaS có thể là processor cho **xử lý ticket theo chỉ dẫn**, nhưng không được suy mọi hoạt động thứ cấp của họ tự động thuộc cùng phạm vi. Tối thiểu hóa trước khi gửi giúp giảm cả **rủi ro trẻ em và chi phí thực thi quyền**.
+The SaaS may act as processor for **handling tickets under instructions**, but secondary activities must not be assumed to fall automatically under the same scope. Minimizing before transmission reduces both **children's data risk and rights-execution costs**.
 
-## 44. Tình huống thực hành 2: Công cụ AI muốn dùng ticket để huấn luyện
+## 44. Practical Scenario 2: AI Tool Seeking to Use Tickets for Training
 
-### 44.1. Bối cảnh
+### 44.1. Context
 
-Bộ phận support tích hợp AI API để tóm tắt ticket. Điều khoản mới của nhà cung cấp nói họ có thể dùng input/output để “cải thiện chất lượng mô hình” trong một số cấu hình hoặc gói dịch vụ.
+The support team integrates an AI API to summarize tickets. Updated provider terms state they may use inputs/outputs to “improve model quality” under certain configurations or service tiers.
 
-### 44.2. Những giả định sai cần tránh
+### 44.2. False Assumptions to Avoid
 
-- “Tất cả AI providers luôn là processors.”
-- “Tắt history trong giao diện nghĩa toàn bộ log/training đã dừng.”
-- “DPA có rồi thì dùng dữ liệu cho mọi mục đích là được.”
-- “Prompt chỉ có mã học viên nên chắc chắn ẩn danh.”
-- “Vendor bảo không train nghĩa không cần xem cấu hình, backup và subprocessor.”
+- “All AI providers are always processors.”
+- “Turning off history in the UI stops all logging/training.”
+- “Having a DPA permits using data for any purpose.”
+- “The prompt only contains a learner ID, so it must be anonymous.”
+- “The vendor promised no training, so there is no need to check configs, backups, and subprocessors.”
 
-### 44.3. Cách xử lý
+### 44.3. Handling Approach
 
-| Khía cạnh | Hành động |
+| Aspect | Action |
 | --- | --- |
-| Mục đích | Tách **inference tóm tắt** khỏi **training/improvement** |
-| Vai trò | Đánh giá provider theo mỗi hoạt động và điều khoản hiện hành |
-| Dữ liệu | Giảm/loại bỏ nội dung nhạy cảm, dùng dữ liệu giả khi test |
-| Điều kiện xử lý | Thẩm định căn cứ, minh bạch và lựa chọn khi áp dụng |
-| Hợp đồng | Làm rõ documented instructions, retention, reuse, subprocessor |
-| Kỹ thuật | Kiểm soát model/gói, logging, endpoints, output và tool scopes |
-| Privacy impact | Sàng lọc rủi ro profiling, trẻ em và dữ liệu bên thứ ba |
-| Quyền | Có cách tìm/xóa/hạn chế bản copy hoặc dữ liệu dẫn xuất phù hợp? |
-| Release | Chỉ mở tính năng đủ điều kiện; có kill switch và audit |
+| Purpose | Separate **summarization inference** from **training/improvement** |
+| Role | Assess the provider per activity and current terms |
+| Data | Reduce/strip sensitive content; use synthetic data in testing |
+| Processing conditions | Assess legal basis, transparency, and choice where applicable |
+| Contract | Clarify documented instructions, retention, reuse, subprocessors |
+| Technical | Control model/tier, logging, endpoints, outputs, and tool scopes |
+| Privacy impact | Screen risks of profiling, children's data, and third-party data |
+| Rights | Can copies or derived data be located, deleted, or restricted appropriately? |
+| Release | Enable only eligible features; maintain kill switch and audits |
 
-### 44.4. Kết luận
+### 44.4. Conclusion
 
-**Quyền được dùng AI để tóm tắt ticket không tự là quyền được huấn luyện mô hình thương mại bằng ticket.** Cần xác định và giám sát cả mục đích mà nhà cung cấp tự quyết định.
+**Permission to use AI to summarize tickets does not grant permission to train commercial models on those tickets.** Independently determined vendor purposes must also be identified and governed.
 
-## 45. Tình huống thực hành 3: Payment provider có nhiều vai trò
+## 45. Practical Scenario 3: Multi-Role Payment Provider
 
-### 45.1. Bối cảnh
+### 45.1. Context
 
-Một nền tảng bán khóa học thuê dịch vụ thanh toán. Đội product gọi nhà cung cấp là “processor cho mọi dữ liệu”. Hợp đồng lại mô tả việc bên thanh toán thực hiện một số nghĩa vụ chống gian lận và báo cáo theo quy định của họ.
+A course-selling platform uses a payment service. Product teams call the vendor “processor for all data.” Yet the contract describes the payment provider performing anti-fraud and regulatory reporting duties under its own rules.
 
-### 45.2. Phân tích theo hoạt động
+### 45.2. Activity-by-Activity Analysis
 
-1. **Tạo đơn hàng:** Ai quyết định dữ liệu tài khoản và mục đích bán khóa?
-2. **Khởi tạo thanh toán:** Bên nhận cần những trường nào để thực hiện thanh toán?
-3. **Kiểm soát gian lận:** Bên nào quyết định quy tắc, mục đích và nghĩa vụ?
-4. **Lưu hồ sơ giao dịch:** Có nghĩa vụ độc lập, thời hạn và bên nhận nào?
-5. **Marketing:** Có việc dùng dữ liệu thanh toán cho mục đích quảng cáo khác không?
-6. **Hoàn tiền/tranh chấp:** Ai có quyền cung cấp, sửa và lưu dữ liệu?
+1. **Order creation:** Who determines account data and course-selling purposes?
+2. **Payment initiation:** Which fields does the recipient need to execute payment?
+3. **Fraud control:** Which party determines the rules, purposes, and obligations?
+4. **Transaction record retention:** What independent obligations, periods, and recipients exist?
+5. **Marketing:** Is payment data used for separate advertising purposes?
+6. **Refunds/disputes:** Who has rights to provide, update, and retain data?
 
-### 45.3. Quyết định cần được ghi
+### 45.3. Decisions to Record
 
-- Vai trò theo từng hoạt động, không chỉ một nhãn vendor.
-- Mô tả dòng dữ liệu, đơn vị pháp lý và người nhận tiếp.
-- Điều kiện thông tin và bảo vệ dữ liệu cá nhân.
-- Giới hạn dữ liệu nền tảng cần nhận/lưu: có thể chỉ cần **mã giao dịch và trạng thái** thay chi tiết thanh toán.
-- Trách nhiệm quyền, retention, sự cố và phối hợp.
-- Cơ chế giám sát thay đổi điều khoản hoặc nhà cung cấp thanh toán tiếp.
+- Roles per activity, not a single vendor label.
+- Data flows, legal entities, and onward recipients.
+- Notice and personal data protection conditions.
+- Limits on data the platform receives/stores: **transaction ID and status** may suffice instead of payment details.
+- Rights, retention, incident, and coordination duties.
+- Mechanisms to monitor changes in terms or downstream payment providers.
 
-### 45.4. Kết luận
+### 45.4. Conclusion
 
-**Chức danh processor trong hợp đồng không nên che mất mục đích và nghĩa vụ độc lập của một payment provider khi chúng thực sự tồn tại.** Cần kết luận theo từng luồng và luật áp dụng.
+**A “processor” title in a contract must not obscure a payment provider's independent purposes and obligations where they exist.** Determine roles per flow and applicable law.
 
-## 46. Tình huống thực hành 4: SDK analytics gửi dữ liệu ngoài mục đích
+## 46. Practical Scenario 4: Analytics SDK Sending Data Outside Purpose
 
-### 46.1. Bối cảnh
+### 46.1. Context
 
-Nền tảng học bật SDK “đo trải nghiệm học viên”. Bản cấu hình gửi mã thiết bị, thời gian mở ứng dụng, khóa đang học và một số trường profile. SDK khởi tạo ngay khi app mở và gửi dữ liệu trực tiếp tới domain vendor.
+The learning platform enables a “learner experience measurement” SDK. The configuration sends device ID, app open time, active course, and several profile fields. The SDK initializes on app launch and transmits directly to the vendor's domain.
 
-### 46.2. Rủi ro
+### 46.2. Risks
 
-- Điểm thu tự động **không thể hiện qua backend**.
-- Một số khóa học hoặc hành vi có thể tiết lộ thông tin nhạy cảm.
-- Mã thiết bị cho phép liên kết hành vi.
-- Sự kiện đến vendor trước khi điều kiện xử lý/lựa chọn được thực thi khi cần.
-- Điều khoản vendor có thể cho phép dùng lại dữ liệu theo mục đích riêng.
-- Offline queue có thể gửi event cũ sau khi người dùng thay đổi lựa chọn.
+- Automatic collection **does not pass through the backend**.
+- Certain courses or behaviors may reveal sensitive information.
+- Device IDs allow cross-session behavioral linking.
+- Events reach the vendor before required processing/choice conditions are enforced.
+- Vendor terms may allow proprietary data reuse.
+- Offline queues may send stale events after a user changes preferences.
 
-### 46.3. Hướng xử lý
+### 46.3. Remediation
 
-1. Kiểm tra network ngay khi app khởi động, trước/sau lựa chọn liên quan.
-2. Tách mục đích **analytics tùy chọn** khỏi chức năng học tập cốt lõi.
-3. Xác định vai trò vendor theo **reporting cho nền tảng** và các mục đích riêng nếu có.
-4. Không khởi tạo/thu trong trường hợp điều kiện chưa đáp ứng.
-5. Chỉ gửi event và field allowlist thực sự cần.
-6. Kiểm tra ID, retention, quyền xóa, training và subprocessor.
-7. Kiểm tra offline queue và đồng bộ trạng thái quyền.
-8. Gắn release/SDK version với assessment và test.
-9. Đánh giá sử dụng dữ liệu quá khứ nếu phát hiện đã gửi ngoài phạm vi.
-10. Có cơ chế tắt tính năng và khắc phục khi cần.
+1. Inspect network traffic on app launch, before and after relevant choices.
+2. Separate **optional analytics** from core learning functionality.
+3. Determine vendor roles for **platform reporting** versus any proprietary purposes.
+4. Do not initialize or collect when required conditions are unmet.
+5. Transmit only genuinely necessary events and allowlisted fields.
+6. Check IDs, retention, deletion rights, training, and subprocessors.
+7. Test offline queues and rights-state synchronization.
+8. Bind releases/SDK versions to assessments and tests.
+9. Assess historical data use if out-of-scope transmission occurred.
+10. Maintain feature kill switches and remediation paths.
 
-### 46.4. Kết luận
+### 46.4. Conclusion
 
-**Một SDK không phải “bên thứ nhất” chỉ vì được nhúng vào app.** Cần kiểm kê đường dữ liệu trực tiếp, vai trò và hoạt động thực tế của nhà cung cấp.
+**An SDK is not “first-party” merely because it is embedded in your app.** Inventory direct data paths, roles, and actual vendor operations.
 
-## 47. Tình huống thực hành 5: Subprocessor mới tại khu vực khác
+## 47. Practical Scenario 5: New Subprocessor in Another Region
 
-### 47.1. Bối cảnh
+### 47.1. Context
 
-Nhà cung cấp dịch vụ ticket thông báo sẽ thêm một subprocessor để xử lý log tại khu vực khác. Tổ chức đã chọn khu vực lưu chính trong hợp đồng và cho rằng mọi dữ liệu “đều ở trong nước”.
+A ticketing service vendor announces it will add a log-processing subprocessor in another region. The organization selected a primary storage region in the contract and assumed all data “stay in-country.”
 
-### 47.2. Những câu hỏi cần trả lời
+### 47.2. Questions to Answer
 
-- Dữ liệu trong log là gì? Có PII, IP, token, nội dung ticket hoặc metadata liên hệ cá nhân không?
-- Subprocessor mới có nhận raw log hay chỉ metrics giảm dữ liệu?
-- Dữ liệu được lưu, xử lý và truy cập từ khu vực nào?
-- Thỏa thuận có cơ chế ủy quyền/đánh giá thay đổi processor tiếp theo ra sao?
-- Có yêu cầu chuyển dữ liệu xuyên biên giới hoặc đánh giá bổ sung không?
-- Cần sửa thông báo, quyền lựa chọn hoặc tài liệu nào theo điều kiện thực tế?
-- Nếu không chấp thuận thay đổi, tổ chức có thể **chặn luồng, thay cấu hình hoặc rời dịch vụ** không?
-- Dữ liệu cũ ở khu vực/subprocessor trước đó được xử lý thế nào?
+- What is inside the logs? PII, IPs, tokens, ticket contents, or contact metadata?
+- Does the new subprocessor receive raw logs or only minimized metrics?
+- In which regions are data stored, processed, and accessed?
+- What authorization/review mechanisms for onward processors exist in the agreement?
+- Are cross-border transfer requirements or supplementary assessments triggered?
+- Which notices, choices, or documents need updating under real conditions?
+- If the organization rejects the change, can it **block the flow, alter config, or exit the service**?
+- How is legacy data at the prior region/subprocessor handled?
 
-### 47.3. Phương án
+### 47.3. Plan
 
-1. Tạo change request với phạm vi mới.
-2. Đối chiếu vai trò và hợp đồng/ủy quyền subprocessor.
-3. Kiểm tra data flow/log và các địa điểm kỹ thuật thật.
-4. Xem nghĩa vụ luật áp dụng cho khu vực.
-5. Đánh giá giảm dữ liệu hoặc tắt log không cần.
-6. Ghi quyết định có thẩm quyền trước khi mở luồng cần điều kiện mới.
-7. Test, kiểm chứng, cập nhật registry.
-8. Theo dõi quyền, retention và dữ liệu đã có.
+1. Open a change request for the new scope.
+2. Review roles and subprocessor contract/authorization terms.
+3. Inspect data flows/logs and actual technical locations.
+4. Check legal obligations for the regions involved.
+5. Evaluate minimizing data or disabling unnecessary logs.
+6. Record authorized sign-off before enabling flows needing new conditions.
+7. Test, verify, and update the registry.
+8. Monitor rights, retention, and existing data.
 
-**Bài học:** “Primary data region” **không phải bằng chứng duy nhất** về mọi điểm xử lý, hỗ trợ và backup.
+**Lesson:** “Primary data region” **is not proof** of where all processing, support, and backups occur.
 
-## 48. Tình huống thực hành 6: Processor gặp sự cố và phát hiện dùng lại dữ liệu
+## 48. Practical Scenario 6: Processor Incident Revealing Data Reuse
 
-### 48.1. Bối cảnh
+### 48.1. Context
 
-Nhà cung cấp CRM phát hiện một tài khoản hỗ trợ bị chiếm và một số ticket bị truy cập. Điều tra sau đó còn cho thấy một tính năng AI ở vendor đã ghi nội dung ticket vào kho phân tích ngoài phạm vi thỏa thuận.
+A CRM provider discovers a compromised support account and unauthorized ticket access. Subsequent investigation reveals an AI feature at the vendor had also been copying ticket contents into an analytics store outside the agreement.
 
-### 48.2. Hai vấn đề cần tách
+### 48.2. Two Issues to Separate
 
-- **Sự cố truy cập trái phép:** Ai đã xem dữ liệu, khi nào, phạm vi và nguy cơ?
-- **Xử lý ngoài chỉ dẫn/mục đích:** Tính năng AI đã dùng nội dung vào đâu, từ bao giờ, bởi bên nào, và có bản sao/dữ liệu dẫn xuất không?
+- **Unauthorized access incident:** Who viewed data, when, scope, and exposure?
+- **Out-of-instruction/purpose processing:** Where did the AI feature use content, since when, by which party, and do copies or derived data exist?
 
-Không đủ nếu chỉ báo “đã đổi mật khẩu tài khoản hỗ trợ”.
+Merely reporting “we rotated the support account password” is insufficient.
 
-### 48.3. Cách phối hợp
+### 48.3. Coordination Workflow
 
 ```mermaid
 flowchart TD
-    A["Vendor phát hiện sự cố hoặc sai mục đích"] --> B["Khoanh truy cập/luồng dữ liệu và bảo toàn bằng chứng"]
-    B --> C["Thông báo và phối hợp với bên có trách nhiệm theo luật/thỏa thuận"]
-    C --> D["Phân loại dữ liệu, cá nhân, thời điểm, subprocessor"]
-    D --> E["Đánh giá nghĩa vụ thông báo, quyền và biện pháp"]
-    E --> F["Xử lý bản sao, tài khoản, AI artifacts và khắc phục"]
-    F --> G["Kiểm chứng kết quả, cập nhật hợp đồng và controls"]
-    G --> H["Đóng finding nếu đủ bằng chứng; theo dõi rủi ro còn lại"]
+    A["Vendor detects incident or purpose misuse"] --> B["Contain access/data flow and preserve evidence"]
+    B --> C["Notify and coordinate with responsible party per law/agreement"]
+    C --> D["Classify data, individuals, timeframe, subprocessors"]
+    D --> E["Assess notification duties, rights, and measures"]
+    E --> F["Handle copies, accounts, AI artifacts, and remediate"]
+    F --> G["Verify outcomes; update contracts and controls"]
+    G --> H["Close finding with sufficient evidence; monitor residual risk"]
 ```
 
-### 48.4. Bằng chứng cần yêu cầu trong giới hạn phù hợp
+### 48.4. Evidence to Request Within Appropriate Limits
 
-- Thời điểm phát hiện và mốc hoạt động.
-- Đường truy cập, permission và cách bị lạm dụng.
-- Những loại dữ liệu và người bị ảnh hưởng.
-- Vendor/subprocessor liên quan.
-- Dữ liệu đã export hoặc dùng cho AI ra sao.
-- Quy trình containment, xóa/giảm dữ liệu và trạng thái xác minh.
-- Khả năng cung cấp thông tin/ hỗ trợ quyền.
-- Nguyên nhân gốc và kiểm soát phòng ngừa lặp lại.
+- Detection timestamp and activity timeline.
+- Access paths, permissions, and how abuse occurred.
+- Affected data categories and individuals.
+- Involved vendors/subprocessors.
+- How data were exported or used for AI.
+- Containment, deletion/minimization actions, and verification status.
+- Capability to provide information and support rights.
+- Root cause and preventive controls.
 
-### 48.5. Kết luận
+### 48.5. Conclusion
 
-Phân biệt **vi phạm an toàn** với **xử lý ngoài mục đích/chỉ dẫn** giúp tránh bỏ sót nghĩa vụ quyền riêng tư. Hai vấn đề có thể xảy ra đồng thời và cần biện pháp tương ứng.
+Distinguishing **security breaches** from **out-of-purpose/instruction processing** avoids overlooking privacy duties. Both can occur simultaneously and require corresponding measures.
 
-## 49. Kế hoạch xây dựng quản trị processor theo từng giai đoạn
+## 49. Phased Plan for Building Processor Governance
 
-Một đội chưa có hệ thống quản trị vendor đầy đủ có thể đi theo bốn giai đoạn, tùy nguồn lực và rủi ro:
+A team without full vendor governance can progress in four phases based on resources and risk:
 
-### 49.1. Giai đoạn A: nhận diện luồng và vai trò
+### 49.1. Phase A: Identify Flows and Roles
 
-- Lập danh sách hệ thống gửi dữ liệu ra ngoài: API, cloud, SDK, SaaS, AI, logs.
-- Tìm những bên nhận có dữ liệu cá nhân nhạy cảm hoặc khối lượng lớn.
-- Gắn owner, mục đích, loại dữ liệu, khu vực và contract.
-- Phân loại sơ bộ vai trò **theo hoạt động**.
-- Sàng lọc luồng không owner, không rõ mục đích hoặc không có điều kiện.
+- Inventory systems sending data externally: APIs, cloud, SDKs, SaaS, AI, logs.
+- Identify recipients holding sensitive or high-volume personal data.
+- Assign owners, purposes, data categories, regions, and contracts.
+- Perform initial **activity-based** role classification.
+- Triage unowned flows, unclear purposes, or missing conditions.
 
-**Đầu ra:** Bản đồ dữ liệu thực tế và danh sách khoảng trống ưu tiên.
+**Output:** Actual data map and prioritized gap list.
 
-### 49.2. Giai đoạn B: hợp đồng và kiểm soát tối thiểu
+### 49.2. Phase B: Contracts and Minimum Controls
 
-- Rà vai trò và DPA/điều khoản chia sẻ.
-- Thiết kế API schema allowlist.
-- Hạn quyền support, tài khoản dịch vụ và export.
-- Xác định subprocessors, transfer, retention và DSAR.
-- Thẩm định những vendor rủi ro cao.
-- Đặt cổng phê duyệt luồng dữ liệu mới.
+- Review roles and DPAs/sharing terms.
+- Design API schema allowlists.
+- Restrict support permissions, service accounts, and exports.
+- Define subprocessors, transfers, retention, and DSARs.
+- Conduct due diligence on high-risk vendors.
+- Put approval gates in place for new data flows.
 
-**Đầu ra:** Luồng ưu tiên có chỉ dẫn, owner và biện pháp cơ bản được kiểm chứng.
+**Output:** Priority flows have documented instructions, owners, and verified baseline safeguards.
 
-### 49.3. Giai đoạn C: tự động hóa và bằng chứng
+### 49.3. Phase C: Automation and Evidence
 
-- Dùng registry có version và kết nối change requests.
-- Gắn release SDK/API với vendor assessments.
-- Kiểm thử field-level payload và traffic bên thứ ba.
-- Tạo audit metadata theo mục đích và đích.
-- Tích hợp quyền chủ thể, xóa và ticket vendor.
-- Theo dõi exception và việc xác minh remediation.
+- Use a versioned registry connected to change requests.
+- Tie SDK/API releases to vendor assessments.
+- Test field-level payloads and third-party traffic.
+- Generate purpose- and destination-scoped audit metadata.
+- Integrate subject rights, deletion, and vendor ticketing.
+- Track exceptions and remediation verification.
 
-**Đầu ra:** Có thể đối soát chính sách với hành vi tại các điểm kỹ thuật chính.
+**Output:** Policy can be reconciled against runtime behavior at key technical checkpoints.
 
-### 49.4. Giai đoạn D: cải tiến liên tục và exit readiness
+### 49.4. Phase D: Continuous Improvement and Exit Readiness
 
-- Rà theo rủi ro hoặc trigger thay đổi, không chỉ theo lịch.
-- Kiểm tra lần dùng break-glass/remote support quan trọng.
-- Kiểm chứng dữ liệu khi rút lựa chọn, xóa, rollback và restore.
-- Diễn tập rời vendor quan trọng.
-- Sửa gốc ở schema, kiến trúc và role design để tránh drift lặp lại.
-- Định kỳ xem các hợp đồng và tính năng AI thay đổi.
+- Review on risk or change triggers, not solely on fixed schedules.
+- Audit significant break-glass/remote support usage.
+- Verify data handling across choice withdrawal, deletion, rollback, and restore.
+- Rehearse offboarding for critical vendors.
+- Fix root causes in schemas, architecture, and role design to prevent recurring drift.
+- Periodically review changing contracts and AI features.
 
-**Đầu ra:** Chương trình quản trị có thể chứng minh **được điều gì, chưa được điều gì và ai chịu trách nhiệm**.
+**Output:** A governance program that can demonstrate **what is verified, what remains open, and who is accountable**.
 
-## 50. Checklist: Khi thuê bên ngoài xử lý dữ liệu cá nhân
+## 50. Checklist: When Engaging External Parties to Process Personal Data
 
-- [ ] Có **mục đích cụ thể và cần thiết** cho từng hoạt động thuê ngoài.
-- [ ] Đã xem phương án **không gửi dữ liệu** hoặc gửi ít dữ liệu hơn.
-- [ ] Đã xác định controller/processor/independent hoặc joint controller theo hoạt động, không theo tên vendor.
-- [ ] Phân biệt processor bên ngoài với “third party” theo định nghĩa pháp luật áp dụng.
-- [ ] Có danh sách bên nhận và các hệ thống gửi dữ liệu trực tiếp từ web/mobile/API.
-- [ ] Trường dữ liệu và loại chủ thể đã được kiểm kê, kể cả trẻ em/người thứ ba.
-- [ ] Dữ liệu nhạy cảm và suy luận được đánh giá theo tác động thực tế.
-- [ ] Điều kiện xử lý, minh bạch, consent/lựa chọn khi áp dụng đã được thẩm định.
-- [ ] Hợp đồng/DPA/điều khoản có hiệu lực và đúng phạm vi vai trò.
-- [ ] Documented instructions đủ cụ thể để kiểm tra được bằng kỹ thuật.
-- [ ] Đã đánh giá nhà cung cấp về an toàn, quyền, retention, sự cố và thay đổi.
-- [ ] Subprocessor, chuỗi bên nhận tiếp và quyền thay đổi được quản trị.
-- [ ] Nơi lưu, nơi xử lý, remote support, backups và chuyển dữ liệu được xác định.
-- [ ] Không mặc định region trên dashboard chứng minh toàn bộ dòng dữ liệu.
-- [ ] Không dùng DPA như căn cứ hợp thức hóa mọi thu thập/tiếp thị/AI.
-- [ ] Có API/SDK schema allowlist, giới hạn trường và khối lượng.
-- [ ] Đã kiểm tra script/SDK gửi trực tiếp từ browser/mobile.
-- [ ] Không gửi password, OTP, token hoặc hồ sơ ngoài nhu cầu.
-- [ ] Không để vendor tự dùng nội dung cho marketing/training ngoài phạm vi được đánh giá.
-- [ ] Có source-of-truth cho trạng thái mục đích/lựa chọn/quyền khi hoạt động dựa vào các điều kiện đó.
-- [ ] Queue, retry, DLQ và webhook có kiểm soát trạng thái/retention và idempotency.
-- [ ] Nhân viên support vendor có phạm vi ticket/tenant, JIT/TTL và audit khi phù hợp.
-- [ ] IAM/cloud/DB/backup/BI/AI access của vendor được kiểm kê, kể cả đường gián tiếp.
-- [ ] Có kênh thực hiện quyền chủ thể và xác minh xử lý downstream.
-- [ ] Có retention cho production, log, cache, backup, export và dữ liệu dẫn xuất.
-- [ ] Đã phân biệt **yêu cầu xóa, xác nhận hoàn thành và xác minh**.
-- [ ] Có incident contact, điều kiện phối hợp và phân công trách nhiệm rõ.
-- [ ] Có đánh giá lại khi vendor thêm mục đích, dữ liệu, subprocessor, khu vực, SDK, AI model hoặc đổi terms.
-- [ ] Có PIA/DPIA hoặc sàng lọc tương đương khi rủi ro/chế độ luật yêu cầu.
-- [ ] Có audit tối thiểu, quyền truy cập phù hợp và thời hạn giữ bằng chứng.
-- [ ] Có kiểm thử dương/âm với dữ liệu giả, gồm trường hợp rút lựa chọn hoặc hạn chế xử lý.
-- [ ] Có release gate, owner và kill switch cho luồng không đủ điều kiện.
-- [ ] Có quy trình exit: dừng chuyển, trả/xóa dữ liệu, xử lý ngoại lệ và thu hồi credential.
-- [ ] Có đối soát subprocessors và bản sao khi chấm dứt.
-- [ ] Các finding quan trọng chưa giải quyết được báo cáo trung thực.
-- [ ] Có bằng chứng **hành vi thực tế** đúng với vai trò, hợp đồng và cấu hình đã duyệt.
+- [ ] A **specific, necessary purpose** exists for each outsourced activity.
+- [ ] Options **not to send data** or to send less data were evaluated.
+- [ ] Controller/processor/independent/joint controller roles identified per activity, not by vendor name.
+- [ ] External processors distinguished from “third party” under applicable legal definitions.
+- [ ] Inventory of recipients and systems sending directly from web/mobile/API exists.
+- [ ] Data fields and subject categories inventoried, including children and third parties.
+- [ ] Sensitive and inferred data assessed for actual impact.
+- [ ] Processing conditions, transparency, and consent/choice (where applicable) vetted.
+- [ ] Contracts/DPAs/terms active and aligned with role scope.
+- [ ] Documented instructions specific enough for technical verification.
+- [ ] Vendor assessed on security, rights, retention, incidents, and changes.
+- [ ] Subprocessors, onward chains, and change approvals governed.
+- [ ] Storage, processing, remote support, backups, and transfers mapped.
+- [ ] Dashboard region not assumed to represent all data flows.
+- [ ] DPA not used to legitimize arbitrary collection, marketing, or AI training.
+- [ ] API/SDK schema allowlists, field limits, and volume bounds enforced.
+- [ ] Scripts/SDKs transmitting directly from browser/mobile inspected.
+- [ ] Passwords, OTPs, tokens, and unnecessary profiles never sent.
+- [ ] Vendors prevented from proprietary marketing/training outside assessed scope.
+- [ ] Source-of-truth exists for purpose/choice/rights states where conditions apply.
+- [ ] Queues, retries, DLQs, and webhooks enforce state/retention and idempotency.
+- [ ] Vendor support staff constrained to ticket/tenant scope, JIT/TTL, and auditing where appropriate.
+- [ ] Vendor IAM/cloud/DB/backup/BI/AI access inventoried, including indirect paths.
+- [ ] Channels exist for data subject rights and downstream verification.
+- [ ] Retention defined for production, logs, caches, backups, exports, and derived data.
+- [ ] **Deletion requested, completion confirmed, and verified** clearly distinguished.
+- [ ] Incident contacts, coordination terms, and responsibilities clearly assigned.
+- [ ] Re-assessment triggered when vendors add purposes, data, subprocessors, regions, SDKs, AI models, or alter terms.
+- [ ] PIA/DPIA or equivalent screening conducted when required by risk/regime.
+- [ ] Minimal audits, appropriate access controls, and evidence retention periods established.
+- [ ] Positive/negative tests run with synthetic data, including choice withdrawal or processing restriction.
+- [ ] Release gates, owners, and kill switches exist for ineligible flows.
+- [ ] Exit workflow defined: halt transfers, return/delete data, handle exceptions, revoke credentials.
+- [ ] Subprocessors and copies reconciled upon termination.
+- [ ] Unresolved critical findings reported honestly.
+- [ ] Evidence exists showing **actual behavior** matches approved roles, contracts, and configs.
 
-## 51. Những hiểu nhầm thường gặp
+## 51. Common Misconceptions
 
-**“Third-party processor là một thuật ngữ pháp lý duy nhất ở mọi nơi.”** Không đúng. Trong cách nói thương mại nó thường chỉ processor bên ngoài; trong GDPR, **third party** là khái niệm được định nghĩa khác và nhìn chung không bao gồm processor.
+**“Third-party processor is a single universal legal term everywhere.”** Incorrect. In commercial speech it usually means an external processor; under GDPR, **third party** is a separate defined concept that generally excludes processors.
 
-**“Bất kỳ nhà cung cấp bên ngoài nào cũng là processor.”** Không đúng. Có thể là processor, controller độc lập, joint controller hoặc đóng nhiều vai trò theo các hoạt động khác nhau.
+**“Any external vendor is a processor.”** Incorrect. They may be a processor, independent controller, joint controller, or hold multiple roles across different activities.
 
-**“Processor là người sở hữu dữ liệu.”** Không phải kết luận từ vai trò này. Vai trò tập trung vào **ai quyết định mục đích và ai xử lý thay mặt**, không phải khái niệm sở hữu tài sản đơn giản.
+**“The processor owns the data.”** Not a valid conclusion from the role. Roles focus on **who determines purposes and who processes on behalf**, not simple property ownership.
 
-**“Ký hợp đồng ghi processor thì mọi hoạt động vendor thực hiện đều theo chỉ dẫn.”** Không đúng. Cần đối chiếu hành vi, mục đích và điều khoản thực tế.
+**“Signing a contract calling them processor means every vendor action follows instructions.”** Incorrect. You must verify actual behavior, purposes, and terms.
 
-**“Bên xử lý không có bất kỳ trách nhiệm nào.”** Không đúng. Nghĩa vụ cụ thể tùy luật và hợp đồng, bao gồm các yêu cầu độc lập trong một số hệ thống pháp lý.
+**“Processors carry zero responsibility.”** Incorrect. Specific obligations depend on law and contract, including independent statutory requirements in some legal systems.
 
-**“Thuê processor là đã chuyển hết trách nhiệm privacy.”** Không đúng. Tổ chức quyết định mục đích vẫn có trách nhiệm tương ứng và không thể bỏ quản trị luồng dữ liệu.
+**“Hiring a processor transfers away all privacy responsibility.”** Incorrect. The organization deciding purposes retains corresponding responsibility and cannot abandon data-flow governance.
 
-**“Có DPA là đủ cho mọi dữ liệu và mọi mục đích.”** Không đúng. DPA không tự tạo căn cứ xử lý hoặc cho phép dùng lại cho AI/marketing.
+**“Having a DPA suffices for any data and any purpose.”** Incorrect. A DPA does not establish a legal basis or authorize AI/marketing reuse.
 
-**“Vendor SaaS chỉ có một vai trò pháp lý.”** Không mặc định. Cần phân loại cả phần ticket, billing, diagnostics và những hoạt động độc lập nếu có.
+**“A SaaS vendor has only one legal role.”** Do not assume. Classify ticketing, billing, diagnostics, and any independent activities separately.
 
-**“Payment provider luôn là processor.”** Không thể kết luận chung. Vai trò có thể khác theo hoạt động và nghĩa vụ của từng bên.
+**“A payment provider is always a processor.”** Cannot be assumed globally. Roles vary by activity and each party's obligations.
 
-**“Cloud chọn region trong nước nghĩa không có xử lý từ khu vực khác.”** Không chắc. Xem support, logging, backup, AI và subprocessor.
+**“Choosing an in-country cloud region means no cross-border processing.”** Not guaranteed. Check support, logging, backups, AI, and subprocessors.
 
-**“Subprocessor là bất kỳ nhân viên nào của vendor.”** Không đúng. Cần phân biệt tổ chức xử lý tiếp với nhân viên được ủy quyền dưới quyền trực tiếp của vendor.
+**“A subprocessor is any employee of the vendor.”** Incorrect. Distinguish onward processing organizations from authorized personnel under the vendor's direct authority.
 
-**“Mọi thay đổi subprocessor đều đòi thu lại consent.”** Không có quy tắc chung như vậy. Điều kiện thông tin/lựa chọn phụ thuộc luật và bản chất thay đổi.
+**“Every subprocessor change requires re-collecting consent.”** No universal rule exists. Notice/choice obligations depend on law and the nature of the change.
 
-**“Không có dữ liệu cá nhân vì chúng tôi chỉ gửi ID bút danh.”** Chưa chắc. ID có thể liên kết các sự kiện hoặc trở về một cá nhân.
+**“There are no personal data because we only send pseudonymous IDs.”** Not necessarily. IDs can link events or resolve back to an individual.
 
-**“Không nhận dữ liệu qua backend thì không chia sẻ cho vendor.”** Không đúng. SDK/pixel có thể gửi trực tiếp từ client.
+**“If the backend doesn't receive it, we aren't sharing with the vendor.”** Incorrect. SDKs/pixels can transmit directly from the client.
 
-**“Một chứng nhận bảo mật đủ chứng minh vendor không dùng dữ liệu sai mục đích.”** Không đúng. Cần xem phạm vi, cấu hình, điều khoản reuse và evidence.
+**“A security certification proves the vendor does not misuse data.”** Incorrect. Check scope, configuration, reuse terms, and evidence.
 
-**“Vendor cam kết không training tức không có prompt logs.”** Không tự suy được. Training, logging, cache, inference và backup là các hoạt động khác cần xem.
+**“A vendor's no-training promise means no prompt logs.”** Cannot be assumed. Training, logging, caching, inference, and backups are separate aspects to examine.
 
-**“Xóa khỏi giao diện SaaS nghĩa mọi bản sao đã mất.”** Không chắc. Có thể còn cache, log, export, backup và subprocessor.
+**“Deleting from the SaaS UI means all copies are gone.”** Uncertain. Caches, logs, exports, backups, and subprocessors may remain.
 
-**“Đã gửi lệnh xóa là yêu cầu quyền đã hoàn tất.”** Không đúng. Cần theo dõi và xác minh trong phạm vi áp dụng.
+**“Sending a delete command means the rights request is complete.”** Incorrect. Track and verify within applicable scope.
 
-**“Một email thông báo sự cố chứng minh vụ việc đã được xử lý.”** Không đủ. Cần xem dữ liệu bị ảnh hưởng, nghĩa vụ, khắc phục và bằng chứng.
+**“An incident notification email proves the matter is resolved.”** Insufficient. Examine affected data, obligations, remediation, and evidence.
 
-**“Nếu không có hacker thì vendor dùng sai mục đích không phải vấn đề privacy.”** Không đúng. Quyền kỹ thuật hợp lệ vẫn có thể bị dùng ngoài phạm vi được phép.
+**“Without a hacker, vendor purpose misuse isn't a privacy issue.”** Incorrect. Authorized technical access can still be used outside permitted scope.
 
-**“Tự chấm low risk trong bảng là đủ để bỏ kiểm tra pháp lý.”** Không đúng. Nghĩa vụ bắt buộc và quyền cá nhân không biến mất do risk score.
+**“Marking low risk in a spreadsheet lets us skip legal checks.”** Incorrect. Mandatory obligations and individual rights do not vanish due to a risk score.
 
-**“Audit càng thu nhiều dữ liệu cá nhân càng tốt.”** Không đúng. Audit cũng cần minimization, phân quyền và retention.
+**“Audits should collect as much personal data as possible.”** Incorrect. Audits also require minimization, authorization, and retention limits.
 
-**“Controller/processor là nhãn áp dụng vĩnh viễn toàn công ty.”** Không đúng. Vai trò cần rà theo hoạt động và khi mục đích/phương tiện đổi.
+**“Controller/processor are permanent company-wide labels.”** Incorrect. Roles must be reviewed per activity and whenever purposes/means change.
 
-**“Vendor có quyền hỗ trợ là được xem tất cả hồ sơ để debug.”** Không đúng. Scope, case, trường, thời gian và quyền data plane cần giới hạn.
+**“Vendor support access means viewing all profiles to debug.”** Incorrect. Scope, cases, fields, duration, and data-plane permissions must be restricted.
 
-**“Gửi dữ liệu đã thu cho một bên khác không tạo mục đích mới.”** Không mặc định. Cần xem hoạt động tiếp theo và điều kiện xử lý.
+**“Sending already-collected data to another party creates no new purpose.”** Not automatic. Evaluate the onward activity and processing conditions.
 
-**“Một PIA/DPIA hoàn thành nghĩa không phải đánh giá nữa.”** Không đúng nếu bản chất dữ liệu, model, subprocessor, khu vực hoặc mục đích thay đổi.
+**“Completing a PIA/DPIA means never reviewing again.”** Incorrect if data nature, models, subprocessors, regions, or purposes change.
 
-**“Kết thúc hợp đồng nghĩa token và bản sao tự biến mất.”** Không đúng. Phải có exit plan và đối soát.
+**“Contract termination automatically eliminates tokens and copies.”** Incorrect. An exit plan and reconciliation are required.
 
-## 52. Câu hỏi tự kiểm tra
+## 52. Self-Check Questions
 
-1. Dùng một câu giải thích `third-party processor` theo nghĩa thông dụng.
-2. Vì sao không nên dùng “third-party processor” như một loại vai trò pháp lý duy nhất?
-3. Phân biệt controller, processor, independent controller và joint controller.
-4. Trong GDPR, khái niệm `third party` có trùng hoàn toàn với processor không?
-5. Recipient khác processor thế nào?
-6. Subprocessor là gì và khác nhân viên support vendor ra sao?
-7. Vì sao cần phân loại vai trò theo **hoạt động**, không chỉ theo công ty?
-8. Cloud lưu database học viên thay mặt nền tảng thường có quan hệ nào cần đánh giá?
-9. Nếu cloud dùng dữ liệu billing của khách hàng doanh nghiệp cho hoạt động riêng, có nên mặc định cùng một vai trò?
-10. Vì sao không được suy một payment provider luôn là processor?
-11. Điểm thu nào khiến analytics SDK có thể nhận dữ liệu dù backend không hề gửi?
-12. Một processor được quyền chọn kỹ thuật backup có tự trở thành controller không?
-13. DPA có thay căn cứ/điều kiện xử lý dữ liệu cá nhân không?
-14. Documented instructions nên mô tả những gì để có thể kiểm tra thực thi?
-15. Một vendor hỗ trợ ticket muốn dùng ticket cho AI training. Cần tách những hoạt động nào?
-16. Vì sao dữ liệu đã được token hóa vẫn có thể liên quan cá nhân?
-17. Nêu năm nhóm thông tin cần có trong vendor registry.
-18. Một SDK gửi email và `health_notes` dù chỉ cần trạng thái gửi thông báo. Nên thay đổi gì?
-19. Vì sao `allow_reuse_for_ai_training=false` trong file nội bộ chưa đủ?
-20. Trong một luồng queue, khi người dùng đổi lựa chọn trước khi gửi, phải lưu ý điều gì?
-21. Một webhook vendor gửi thêm segment quảng cáo ngoài hợp đồng. Bên nhận nên làm gì?
-22. Cần phân biệt những thời điểm nào giữa review, approve và runtime verify?
-23. Nếu nhà cung cấp thêm subprocessor ở khu vực mới, cần đánh giá những chiều gì?
-24. Vì sao region đã chọn trong dashboard chưa chứng minh mọi dữ liệu ở đúng một nơi?
-25. Những dữ liệu nào có thể còn ở vendor sau khi xóa production record?
-26. Đã gửi `delete_request` nhưng vendor chưa xác nhận. Có nên tuyên bố đã hoàn tất quyền xóa không?
-27. Khi processor gặp sự cố, những câu hỏi nào cần phối hợp giữa hai bên?
-28. Vì sao không áp cứng một mốc 72 giờ cho mọi processor và mọi quốc gia?
-29. Thế nào là **processor drift**? Cho một ví dụ.
-30. PIA/DPIA nên xem thêm điều gì ngoài bảo mật kỹ thuật?
-31. Một vendor có chứng nhận security tốt nhưng được quyền dùng log cho quảng cáo riêng. Điều gì còn thiếu?
-32. RACI có làm thay đổi trách nhiệm pháp lý của controller/processor không?
-33. Tại sao KPI `100% contracts signed` không chứng minh hoạt động đang phù hợp?
-34. Cho ví dụ một negative test có thể phát hiện dữ liệu ngoài schema trước khi gửi cho vendor.
-35. Một SaaS chấm dứt hợp đồng nhưng chưa thu hồi token và chưa có bằng chứng xóa dữ liệu. Chương trình quản trị nên phản hồi thế nào?
-36. Với dữ liệu trẻ em và AI, vì sao nên đánh giá mục đích, model output và người nhận tiếp?
-37. Việc thông báo cho người dùng có tự tạo sự đồng ý cho mục đích mới không?
-38. Vì sao processor có thể phải hỗ trợ rights request thay vì tự quyết mọi yêu cầu?
-39. Nêu ba thành phần cần cho release gate khi thay vendor/SDK.
-40. Chỉ ra ba điều khác nhau giữa **hợp đồng đã ký**, **API có cấu hình** và **luồng đã được kiểm chứng**.
+1. Explain `third-party processor` in everyday usage in one sentence.
+2. Why should “third-party processor” not be treated as a single legal role category?
+3. Distinguish controller, processor, independent controller, and joint controller.
+4. Under GDPR, does `third party` completely overlap with processor?
+5. How does a recipient differ from a processor?
+6. What is a subprocessor, and how does it differ from a vendor's support employee?
+7. Why must roles be classified by **activity**, not merely by company?
+8. When a cloud stores a learner database on behalf of a platform, what relationship usually requires assessment?
+9. If that cloud uses enterprise customer billing data for its own operations, should you assume the same role?
+10. Why can you not assume a payment provider is always a processor?
+11. What collection point allows an analytics SDK to receive data even if the backend never sends it?
+12. Does a processor allowed to choose backup techniques automatically become a controller?
+13. Does a DPA replace the legal basis/conditions for processing personal data?
+14. What should documented instructions specify to be technically verifiable?
+15. A ticketing vendor wants to use tickets for AI training. Which activities must be separated?
+16. Why can tokenized data still relate to an individual?
+17. List five categories of information needed in a vendor registry.
+18. An SDK sends email and `health_notes` even though only delivery status is needed. What should change?
+19. Why is `allow_reuse_for_ai_training=false` in an internal file insufficient?
+20. In a queued flow, what must be watched if a user changes preferences before dispatch?
+21. A vendor webhook returns an extra advertising segment outside the contract. What should the receiver do?
+22. Which stages must be distinguished between review, approve, and runtime verify?
+23. If a vendor adds a subprocessor in a new region, which dimensions must be evaluated?
+24. Why does selecting a region in a dashboard not prove all data stay in one place?
+25. What data might remain at a vendor after deleting a production record?
+26. A `delete_request` was sent, but the vendor has not confirmed. Should you declare erasure complete?
+27. When a processor suffers an incident, what questions require joint coordination?
+28. Why should you not hardcode a 72-hour mark for every processor and country?
+29. What is **processor drift**? Give an example.
+30. What should a PIA/DPIA examine beyond technical security?
+31. A vendor has a strong security certification yet retains rights to use logs for proprietary advertising. What is missing?
+32. Does RACI alter the legal responsibilities of controllers and processors?
+33. Why does a KPI of `100% contracts signed` not prove activities are compliant?
+34. Give an example of a negative test that detects out-of-schema data before sending to a vendor.
+35. A SaaS contract terminates without revoking tokens or obtaining deletion evidence. How should the governance program respond?
+36. With children's data and AI, why must purposes, model outputs, and onward recipients be evaluated?
+37. Does providing a user notice automatically create consent for a new purpose?
+38. Why might a processor need to assist with rights requests rather than deciding every request independently?
+39. Name three components needed for a release gate when changing a vendor or SDK.
+40. Point out three differences between a **signed contract**, a **configured API**, and a **verified flow**.
 
-**Gợi ý trả lời:**
+**Answer Key:**
 
-1. Một tổ chức ngoài doanh nghiệp xử lý dữ liệu cá nhân thay mặt đơn vị thuê để thực hiện hoạt động cụ thể.
-2. Vai trò pháp lý và định nghĩa `third party` thay đổi theo chế độ luật; trong GDPR chúng không đồng nhất.
-3. Controller quyết định mục đích/phương tiện thiết yếu; processor xử lý thay mặt; independent controller quyết định mục đích riêng; joint controllers cùng quyết định ở hoạt động xác định.
-4. Không; GDPR định nghĩa third party riêng và nhìn chung loại processor khỏi phạm vi.
-5. Recipient mô tả chủ thể nhận dữ liệu; processor mô tả cách họ xử lý thay mặt controller.
-6. Tổ chức xử lý tiếp do processor thuê, không phải mặc nhiên từng nhân viên của processor.
-7. Cùng vendor có thể xử lý theo chỉ dẫn ở luồng này và tự quyết mục đích ở luồng khác.
-8. Thường xem quan hệ processor cho phần lưu dữ liệu theo chỉ dẫn, cùng nghĩa vụ khác theo bối cảnh.
-9. Không; cần phân loại riêng hoạt động billing và vai trò.
-10. Có thể có nghĩa vụ/mục đích độc lập hoặc nhiều luồng khác nhau.
-11. Script/SDK gửi trực tiếp từ trình duyệt/ứng dụng tới domain vendor.
-12. Không tự động; phải xem ai quyết định mục đích và phương tiện thiết yếu của hoạt động.
-13. Không; DPA phân định trách nhiệm, không tự hợp pháp hóa mọi thu/xử lý.
-14. Mục đích, dữ liệu, thao tác, khu vực, subprocessor, quyền nhân viên, retention, quyền, sự cố, xóa và thay đổi.
-15. Inference tóm tắt ticket, logging/cache và training/model improvement là những luồng cần phân biệt.
-16. ID hoặc token có thể liên kết trở lại cá nhân hoặc tạo hồ sơ hành vi.
-17. ID pháp nhân, vai trò theo hoạt động, mục đích, trường dữ liệu, subprocessor, nơi xử lý, DPA, quyền, retention, owner.
-18. Giảm payload theo allowlist và kiểm tra bên nhận, schema, logging, điều kiện xử lý.
-19. Phải đối chiếu hợp đồng, tính năng thực tế, provider config và bằng chứng.
-20. Trạng thái điều kiện xử lý tại chặng liên quan, queue retention và khả năng dừng event không còn phù hợp.
-21. Không tự lưu/dùng; validate schema, xử lý dữ liệu thừa và đánh giá thay đổi.
-22. Đã đánh giá, đã phê duyệt, đã triển khai và đã kiểm chứng có thời điểm/bằng chứng khác.
-23. Vai trò, dữ liệu, địa điểm, hợp đồng, cơ chế cho phép, quyền cá nhân, thông báo, kiểm thử và exit.
-24. Logs, backup, remote support, AI và subprocessor có thể xử lý nơi khác.
-25. Log, queue, cache, backup, export, dữ liệu dẫn xuất, AI và bản sao subprocessor.
-26. Không; cần theo dõi và kiểm chứng trong phạm vi áp dụng, phân biệt ngoại lệ giữ.
-27. Loại dữ liệu, người bị ảnh hưởng, thời gian, đường truy cập, subprocessor, biện pháp và nghĩa vụ theo luật.
-28. Nghĩa vụ khác nhau theo vai trò, loại sự cố và chế độ pháp lý.
-29. Hành vi dữ liệu không khớp điều đã duyệt; ví dụ SDK gửi ID mới hoặc AI training bật ngoài thỏa thuận.
-30. Mục đích, tính cần thiết, quyền, hậu quả đối với cá nhân, nơi xử lý và rủi ro còn lại.
-31. Đánh giá mục đích/điều kiện và phân loại vai trò, giới hạn sử dụng lại.
-32. Không; là công cụ quản trị phân công nội bộ.
-33. Luồng thật có thể gửi dữ liệu ngoài schema, chạy sai region hoặc dùng ngoài mục đích.
-34. Gửi payload giả có `health_notes` và kiểm tra không tới endpoint vendor cũng như log.
-35. Giữ finding mở, ngăn luồng mới, thu hồi quyền, đối soát bản sao và có owner/escalation.
-36. Dữ liệu trẻ em, profiling, nguy cơ suy luận và bên nhận ngoài cần biện pháp thích hợp.
-37. Không; notice và consent là hai cơ chế khác.
-38. Phạm vi trách nhiệm và thẩm quyền phụ thuộc hoạt động; processor cần phối hợp theo luật và chỉ dẫn phù hợp.
-39. Role/purpose/conditions, DPA/subprocessor/region, schema/test/retention/rights và owner quyết định.
-40. Hợp đồng là cam kết; config là thiết kế triển khai; runtime verification là bằng chứng xử lý thực tế.
+1. An organization outside the enterprise that processes personal data on behalf of the engaging entity for a specific activity.
+2. Legal roles and the definition of `third party` vary by legal regime; under GDPR they are not identical.
+3. A controller determines essential purposes/means; a processor processes on behalf; an independent controller determines its own purposes; joint controllers jointly determine them for a defined activity.
+4. No; GDPR defines third party separately and generally excludes processors from its scope.
+5. Recipient describes the entity receiving data; processor describes processing on behalf of a controller.
+6. An onward processing organization engaged by a processor, not automatically individual employees of that processor.
+7. The same vendor may process under instructions in one flow while independently setting purposes in another.
+8. Typically a processor relationship for instructed data storage, alongside context-dependent obligations.
+9. No; billing activities and roles must be classified separately.
+10. It may have independent obligations/purposes or multiple distinct flows.
+11. Scripts/SDKs transmitting directly from the browser/app to the vendor domain.
+12. Not automatically; you must inspect who determines essential purposes and means of the activity.
+13. No; a DPA allocates responsibilities and does not itself legitimize all collection/processing.
+14. Purposes, data, operations, regions, subprocessors, staff permissions, retention, rights, incidents, deletion, and changes.
+15. Ticket summarization inference, logging/caching, and training/model improvement must be distinguished.
+16. IDs or tokens can still link back to individuals or construct behavioral profiles.
+17. Legal entity ID, activity-based role, purpose, data fields, subprocessors, processing locations, DPA, rights, retention, owner.
+18. Minimize payload via an allowlist and verify recipients, schemas, logging, and processing conditions.
+19. Must be verified against contracts, actual features, provider configs, and evidence.
+20. Processing condition state at relevant stages, queue retention, and halting ineligible events.
+21. Do not store/use it; validate schema, handle excess data, and evaluate the change.
+22. Assessed, approved, deployed, and verified have different timestamps and evidence.
+23. Role, data, location, contracts, authorization mechanism, individual rights, notice, testing, and exit.
+24. Logs, backups, remote support, AI, and subprocessors may process elsewhere.
+25. Logs, queues, caches, backups, exports, derived data, AI artifacts, and subprocessor copies.
+26. No; track and verify within applicable scope, distinguishing retention exceptions.
+27. Data types, affected individuals, timeframe, access path, subprocessors, measures, and statutory duties.
+28. Obligations vary by role, incident type, and legal regime.
+29. Data behavior diverging from approved terms; e.g., an SDK sending a new ID or enabling AI training unagreed.
+30. Purpose, necessity, rights, impact on individuals, processing locations, and residual risks.
+31. Assessment of purposes/conditions, role classification, and reuse restrictions.
+32. No; it is an internal governance assignment tool.
+33. Live flows may transmit out-of-schema fields, run in wrong regions, or serve unauthorized purposes.
+34. Send a synthetic payload containing `health_notes` and verify it reaches neither the vendor endpoint nor logs.
+35. Keep findings open, block new flows, revoke permissions, reconcile copies, and assign an owner/escalation.
+36. Children's data, profiling, inference risk, and external recipients require appropriate safeguards.
+37. No; notice and consent are distinct mechanisms.
+38. Scope of responsibility and authority depends on the activity; processors coordinate per law and valid instructions.
+39. Role/purpose/conditions, DPA/subprocessors/regions, and schema/tests/retention/rights plus an accountable approver.
+40. A contract is a commitment; configuration is deployment design; runtime verification is evidence of actual processing.
 
-## 53. Ghi nhớ
+## 53. Key Takeaways
 
-- **Third-party processor** trong cách nói thông dụng thường là **nhà cung cấp bên ngoài xử lý dữ liệu thay mặt tổ chức**, nhưng **processor** và **third party** không phải lúc nào cũng là cùng vai trò pháp lý; đặc biệt cần phân biệt đúng khi dùng thuật ngữ GDPR.
-- **Phân loại theo từng hoạt động**: controller quyết định mục đích/phương tiện thiết yếu; processor xử lý thay mặt; bên có mục đích độc lập hoặc cùng quyết định có thể giữ vai trò khác. Một vendor có thể có nhiều vai trò.
-- **Thuê ngoài không chuyển hết trách nhiệm.** Phải xác định mục đích, điều kiện xử lý, minh bạch, giới hạn dữ liệu, quyền cá nhân và trách nhiệm từng bên.
-- **DPA/chỉ dẫn/đánh giá vendor** là những lớp quản trị quan trọng nhưng không thay **kiểm thử API, SDK, log, quyền support, subprocessor, AI, retention và xử lý thực tế**.
-- **Subprocessor và khu vực xử lý** là một phần của data flow. Data region trên bảng điều khiển không tự phản ánh mọi backup, telemetry hoặc truy cập từ xa.
-- **Privacy by Design bắt đầu bằng hỏi có cần gửi dữ liệu không**, sau đó giới hạn trường, tần suất, thao tác, bên nhận, thời gian và mục đích.
-- **Dữ liệu trong log, cache, queue, backup, export hoặc AI** có thể tiếp tục liên quan cá nhân; quyền và việc xóa phải xem toàn chuỗi.
-- **Sự cố an toàn và sử dụng dữ liệu sai mục đích** đều có thể gây hậu quả quyền riêng tư. Cần có kênh phối hợp, điều tra, khắc phục và kiểm chứng.
-- **Thay đổi hợp đồng, SDK, model, subprocessor, nơi xử lý hoặc mục đích** là trigger cần đánh giá lại, không mặc định thừa hưởng phê duyệt cũ.
-- **Bằng chứng tốt phân biệt được review, approve, deploy, verify và xử lý quyền thực tế**, không chỉ một checkbox “vendor compliant”.
+- **Third-party processor** in everyday usage usually means **an external vendor processing data on an organization's behalf**, yet **processor** and **third party** are not always the same legal role—especially under GDPR terminology.
+- **Classify by activity**: controllers decide essential purposes/means; processors process on behalf; parties with independent or joint purposes hold different roles. One vendor can hold multiple roles.
+- **Outsourcing does not transfer away responsibility.** You must define purposes, processing conditions, transparency, data boundaries, individual rights, and each party's duties.
+- **DPAs, instructions, and vendor reviews** are important governance layers, but never replace **testing APIs, SDKs, logs, support permissions, subprocessors, AI, retention, and actual processing**.
+- **Subprocessors and processing regions** are part of the data flow. A dashboard data region does not reflect all backups, telemetry, or remote access.
+- **Privacy by Design begins by asking whether data must be sent at all**, then bounds fields, frequency, operations, recipients, duration, and purposes.
+- **Data in logs, caches, queues, backups, exports, or AI** may remain linked to individuals; rights and erasure must cover the entire chain.
+- **Both security incidents and purpose misuse** cause privacy harm. Maintain coordination, investigation, remediation, and verification channels.
+- **Changes to contracts, SDKs, models, subprocessors, locations, or purposes** trigger re-assessment rather than inheriting old approvals.
+- **Good evidence distinguishes review, approval, deployment, verification, and actual rights handling**—never just a “vendor compliant” checkbox.
 
-Câu hỏi kết thúc: **“Nếu một người học hỏi dữ liệu của họ đã được gửi tới nhà cung cấp nào, để làm gì, ai quyết định mục đích, nhà cung cấp có được dùng lại không, dữ liệu đi tiếp tới đâu, được giữ bao lâu và làm sao kiểm tra việc xóa/hạn chế — tổ chức có thể trả lời bằng sơ đồ, chính sách và bằng chứng vận hành thực tế hay không?”**
+Closing question: **“If a learner asks which vendors received their data, for what purpose, who decides that purpose, whether the vendor may reuse it, where the data travel next, how long they are kept, and how deletion or restriction is verified—can the organization answer with diagrams, policies, and real operational evidence?”**

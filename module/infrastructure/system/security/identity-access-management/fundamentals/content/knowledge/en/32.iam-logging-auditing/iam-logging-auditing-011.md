@@ -1,122 +1,122 @@
 # Account disable
 
-## 1. Vì sao cần audit việc vô hiệu hóa tài khoản?
+## 1. Why audit account disabling?
 
-**Account disable** là thay đổi trạng thái để một tài khoản không còn được sử dụng theo chính sách của hệ thống quản lý tài khoản đó. Thao tác này có thể xuất phát từ xử lý sự cố, thay đổi nhân sự, kết thúc hợp đồng hoặc một quyết định quản trị đã được phê duyệt.
+**Account disable** is a state change ensuring an account can no longer be used under the policy of the system managing that account. This operation may stem from incident response, personnel changes, contract termination, or an approved administrative decision.
 
-Trong Logging và audit IAM, cần trả lời được nhiều hơn câu hỏi “tài khoản có đang DISABLED không”:
+In IAM Logging and Auditing, it is necessary to answer more than "is the account currently DISABLED":
 
-- Ai yêu cầu và ai thực hiện vô hiệu hóa?
-- Tài khoản nào, thuộc miền danh tính hoặc ứng dụng nào, bị tác động?
-- Quyết định có căn cứ và thẩm quyền gì?
-- Trạng thái đã được ghi nhận thành công hay mới chỉ gửi yêu cầu?
-- Các phiên, token, credential và ứng dụng phụ thuộc được xử lý tới đâu?
-- Có đường truy cập nào tiếp tục chấp nhận tài khoản sau thời hạn thu hồi yêu cầu không?
-- Tài khoản có được kích hoạt lại không, bởi ai và dựa trên quyết định nào?
+- Who requested and who executed the disabling?
+- Which account, belonging to which identity domain or application, was affected?
+- What basis and authority backed the decision?
+- Was the state successfully persisted or only requested?
+- How far along is the handling of sessions, tokens, credentials, and dependent applications?
+- Does any access path continue accepting the account past the required revocation deadline?
+- Was the account re-enabled, by whom, and based on which decision?
 
-Một dòng “user disabled” không đủ để trả lời các câu hỏi này. Audit cần mô tả đúng đối tượng, phạm vi, kết quả và giới hạn của bằng chứng.
+A line saying "user disabled" is insufficient to answer these questions. Audits must accurately describe the target, scope, outcome, and limits of evidence.
 
-## 2. Phân biệt disable với các thay đổi liên quan
+## 2. Distinguishing disable from related changes
 
-| Thay đổi | Phạm vi và ý nghĩa |
+| Change | Scope and meaning |
 |---|---|
-| Disable account tại nguồn danh tính | Đổi trạng thái của tài khoản trong nguồn đó; tác động phụ thuộc nơi nào thực thi trạng thái |
-| Khóa tạm do đăng nhập thất bại | Hạn chế theo cơ chế chống lạm dụng; không nhất thiết là quyết định quản trị vô hiệu hóa |
-| Suspend membership | Ngừng sử dụng quan hệ của subject với một tenant |
-| Gỡ role | Thu hồi một đường cấp quyền cụ thể |
-| Thu hồi session hoặc token | Làm mất hiệu lực một phiên hoặc credential theo khả năng của cơ chế tương ứng |
-| Delete account | Xử lý xóa tài khoản theo vòng đời dữ liệu; khác với giữ tài khoản ở trạng thái không hoạt động |
-| Re-enable account | Một quyết định chuyển tài khoản trở lại trạng thái được phép theo chính sách |
+| Disable account at identity source | Changes the account's status in that source; impact depends on where status is enforced |
+| Temporary lock from failed logins | Restriction via anti-abuse mechanism; not necessarily an administrative disable decision |
+| Suspend membership | Stops using the subject's relationship with a tenant |
+| Remove role | Revokes a specific permission grant path |
+| Revoke session or token | Invalidates a session or credential per capabilities of the corresponding mechanism |
+| Delete account | Handles account deletion per data lifecycle; differs from keeping the account inactive |
+| Re-enable account | A decision transitioning the account back to an allowed state per policy |
 
-Ví dụ, Lan thuộc tenant An và tenant Bình. Suspend membership của Lan trong tenant An không mặc nhiên cho phép khóa tài khoản toàn cục của Lan. Ngược lại, nếu tài khoản bị xác định đã bị chiếm đoạt, một quyết định disable tại miền danh tính chung có thể cần tác động rộng hơn việc gỡ một membership.
+For example, Lan belongs to tenant An and tenant Binh. Suspending Lan's membership in tenant An does not implicitly permit locking Lan's global account. Conversely, if an account is confirmed compromised, a disable decision at the shared identity domain may require broader impact than removing a single membership.
 
-Một tài khoản ở nhà cung cấp danh tính bên ngoài cũng khác với tài khoản hoặc phiên cục bộ của ứng dụng. Vô hiệu hóa ở nguồn ngoài không tự chứng minh mọi phiên ứng dụng đã ngừng hoạt động.
+An account at an external identity provider also differs from local application accounts or sessions. Disabling at an external source does not by itself prove all application sessions have stopped operating.
 
-Audit phải ghi rõ disable xảy ra ở đâu. Không dùng một event cục bộ để khẳng định trạng thái toàn bộ các hệ thống không nằm trong phạm vi quan sát.
+Audits must clearly record where the disable occurred. Do not use a local event to assert the state of all systems outside the observation scope.
 
-## 3. Định danh tài khoản và các bên thực hiện
+## 3. Identifying the account and executing parties
 
-Một sự kiện account disable cần phân biệt actor với target.
+An account disable event must distinguish actor from target.
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 |---|---|---|
-| Actor | Ai thực hiện quyết định hoặc thao tác hiện tại? | Quản trị viên `u-009` |
-| Caller workload | Phần mềm trực tiếp gửi yêu cầu | `svc-identity-operations` |
-| Target account | Tài khoản bị vô hiệu hóa | `account-174` |
-| Subject liên quan | Danh tính nội bộ mà tài khoản ánh xạ tới | `u-174` |
-| Identity domain | Miền định danh của tài khoản | `workforce-main` |
-| Requester | Ai khởi tạo yêu cầu nghiệp vụ? | Một bên được phép yêu cầu |
-| Approver | Ai phê duyệt khi workflow yêu cầu? | Chủ thể có thẩm quyền |
-| Source | Nguồn phát sinh thay đổi | Admin, provisioning, incident response |
+| Actor | Who executed the current decision or operation? | Administrator `u-009` |
+| Caller workload | Software directly sending the request | `svc-identity-operations` |
+| Target account | Account being disabled | `account-174` |
+| Related subject | Internal identity to which the account maps | `u-174` |
+| Identity domain | Identifier domain of the account | `workforce-main` |
+| Requester | Who initiated the business request? | An authorized requester |
+| Approver | Who approved when the workflow requires it? | Authorized subject |
+| Source | Source generating the change | Admin, provisioning, incident response |
 
-Account ID nên ổn định và được diễn giải trong phạm vi nguồn tương ứng. Không dùng email hoặc username hiển thị làm khóa duy nhất để nối lịch sử vì chúng có thể thay đổi hoặc được tái sử dụng.
+Account IDs should be stable and interpreted within the corresponding source scope. Do not use email or display username as the sole key for joining history because they can change or be reused.
 
-Nếu hệ thống liên kết nhiều tài khoản ngoài với cùng một subject, cần xác định chính xác tài khoản nào bị disable và quyết định có áp dụng ở mức subject hay không. Không suy ra phạm vi chỉ từ tên người dùng.
+If the system links multiple external accounts to the same subject, identify precisely which account was disabled and whether the decision applies at the subject level. Do not infer scope solely from a username.
 
-Actor và caller phải lấy từ ngữ cảnh đã được xác thực. Target do request đề xuất vẫn phải được máy chủ phân giải và kiểm tra quyền tác động; không ghi một `actor_id` tự khai như sự thật đáng tin cậy.
+Actor and caller must come from verified authentication context. A target proposed by the request must still be resolved by the server and checked for modification authority; do not record a self-declared `actor_id` as trustworthy fact.
 
-Nếu thay đổi được thực hiện bởi automation, ghi workload thực thi cùng reference tới yêu cầu hoặc quyết định nguồn. Không biến người phê duyệt thành caller cuối cùng nếu họ không trực tiếp thực hiện request đó.
+If the change is performed by automation, record the executing workload along with references to the source request or decision. Do not turn the approver into the final caller if they did not directly send that request.
 
-## 4. Tách ý định, thay đổi trạng thái và hiệu lực truy cập
+## 4. Separating intent, state change, and access effectiveness
 
-Một quy trình có thể gồm:
+A workflow may include:
 
 ```text
-Yêu cầu disable
+Disable request
         |
         v
-Xác minh thẩm quyền và điều kiện
+Verify authority and conditions
         |
         v
-Commit trạng thái tài khoản DISABLED
+Commit DISABLED account state
         |
         v
-Thu hồi phiên/credential và truyền trạng thái
+Revoke sessions/credentials and propagate state
         |
         v
-Đối soát các điểm thực thi liên quan
+Reconcile relevant enforcement points
 ```
 
-Đây là những mốc khác nhau.
+These are distinct milestones.
 
-| Sự kiện minh họa | Bằng chứng nó cung cấp |
+| Illustrative event | Evidence it provides |
 |---|---|
-| account.disable_requested | Có yêu cầu; chưa chứng minh tài khoản đã bị khóa |
-| account.disable_denied | Yêu cầu bị từ chối theo quy tắc hoặc phê duyệt |
-| account.disabled | Nguồn quản lý tài khoản đã commit trạng thái bị vô hiệu hóa |
-| session.revocation_requested | Đã yêu cầu thu hồi phiên, chưa chứng minh hoàn tất |
-| session.revoked | Phiên được mô tả đã bị thu hồi theo cơ chế tương ứng |
-| account.disable_propagation_completed | Tập đích đã định nghĩa đạt điều kiện truyền trạng thái |
-| account.disable_apply_failed | Một lần áp dụng thất bại với kết quả xác định |
-| account.reenabled | Tài khoản được kích hoạt lại bằng một thay đổi mới |
+| account.disable_requested | Request exists; does not prove the account was locked |
+| account.disable_denied | Request denied per rules or approval |
+| account.disabled | Account management store committed the disabled state |
+| session.revocation_requested | Session revocation requested; does not prove completion |
+| session.revoked | Described session revoked per corresponding mechanism |
+| account.disable_propagation_completed | Defined target set met state propagation criteria |
+| account.disable_apply_failed | An application attempt failed with deterministic outcome |
+| account.reenabled | Account re-enabled via a new change |
 
-Tên và số lượng sự kiện tùy thiết kế. Mỗi loại cần có hợp đồng rõ về nguồn, phạm vi và điều kiện thành công.
+Event names and counts depend on design. Each type needs a clear contract regarding source, scope, and success conditions.
 
-Không ghi “all access revoked” chỉ vì cột trạng thái trong một bảng đã đổi. Cũng không ghi “disable failed” chỉ vì request timeout trong khi giao dịch tại nguồn có thể đã commit. Khi chưa rõ kết quả, cần trạng thái chưa xác định và bước đối soát theo operation ID.
+Do not log "all access revoked" merely because a status column in one table changed. Nor log "disable failed" merely because a request timed out when the transaction at the source may have committed. When outcome is unclear, use an undetermined state and a reconciliation step by operation ID.
 
-Một event thành công về trạng thái tài khoản không phải bằng chứng rằng mọi dữ liệu hoặc tài nguyên của tài khoản đã bị xóa. Disable và xử lý dữ liệu là hai phần vòng đời cần được phân biệt.
+A success event regarding account status is not proof that all account data or resources were deleted. Disabling and data disposal are two lifecycle parts that must be distinguished.
 
-## 5. Nội dung của một audit event
+## 5. Contents of an audit event
 
-Các nhóm trường thường cần:
+Commonly needed field groups:
 
-| Nhóm | Trường minh họa | Mục đích |
+| Group | Illustrative fields | Purpose |
 |---|---|---|
-| Định danh sự kiện | event_id, event_type, schema_version | Phân biệt và diễn giải event |
-| Nguồn | producer, environment, identity_domain | Xác định hệ thống và miền tác động |
-| Thời gian | occurred_at, recorded_at | Phân biệt lúc thay đổi với lúc ghi nhận |
-| Chủ thể | actor, caller, target_account_id, target_subject_id | Biết ai làm gì với tài khoản nào |
-| Thay đổi | before, after, account_version | Mô tả trạng thái đã áp dụng |
-| Căn cứ | reason_code, approval_id, case_reference | Nối với quyết định nghiệp vụ |
-| Kết quả | outcome, failure_code | Phân biệt thành công, từ chối và lỗi |
-| Tương quan | operation_id, request_id, causation_event_id | Nối các bước của cùng quy trình |
-| Công việc tiếp theo | revocation_workflow_id hoặc reference tương ứng | Theo dõi phần thu hồi chưa hoàn tất |
+| Event identification | event_id, event_type, schema_version | Distinguish and interpret event |
+| Source | producer, environment, identity_domain | Identify system and affected domain |
+| Timestamps | occurred_at, recorded_at | Distinguish change time from recording time |
+| Subjects | actor, caller, target_account_id, target_subject_id | Know who did what to which account |
+| Change | before, after, account_version | Describe applied state |
+| Basis | reason_code, approval_id, case_reference | Link to business decision |
+| Outcome | outcome, failure_code | Distinguish success, denial, and error |
+| Correlation | operation_id, request_id, causation_event_id | Connect steps of the same process |
+| Follow-up work | revocation_workflow_id or corresponding reference | Track incomplete revocation work |
 
-Không nhất thiết đưa toàn bộ dữ liệu điều tra hoặc hồ sơ nhân sự vào event. Reason code và reference được bảo vệ thường đủ để tìm tới nguồn có thẩm quyền khi cần.
+It is unnecessary to put all investigative data or HR files into the event. Protected reason codes and references usually suffice to look up authoritative sources when needed.
 
-### Ví dụ
+### Example
 
-JSON sau là schema minh họa cho một thay đổi trạng thái tại nguồn tài khoản nội bộ.
+The JSON below is an illustrative schema for a state change at an internal account store.
 
 ```json
 {
@@ -155,228 +155,228 @@ JSON sau là schema minh họa cho một thay đổi trạng thái tại nguồn
 }
 ```
 
-Các ID và thời điểm là dữ liệu ví dụ. Event xác nhận phiên bản 19 của tài khoản tại nguồn được chỉ ra đã có trạng thái DISABLED. Reference `revoke-508` cho phép tìm phần việc thu hồi liên quan; nó không khẳng định workflow đó đã xong.
+IDs and timestamps are example data. The event confirms version 19 of the account at the indicated store now has state `DISABLED`. Reference `revoke-508` allows finding the related revocation work; it does not assert that workflow is finished.
 
-Nếu một request yêu cầu disable tài khoản đang DISABLED, hệ thống có thể ghi kết quả không có thay đổi theo hợp đồng idempotency. Không tạo một chuyển trạng thái ACTIVE sang DISABLED giả để làm log trông đồng nhất.
+If a request asks to disable an already `DISABLED` account, the system can record a no-change outcome per the idempotency contract. Do not fabricate an `ACTIVE` to `DISABLED` transition just to make logs look uniform.
 
-## 6. Bằng chứng trạng thái phải khớp giao dịch thật
+## 6. State evidence must match the actual transaction
 
-### 6.1. ALLOW không đồng nghĩa đã disable
+### 6.1. ALLOW does not mean disabled
 
-Một request được phép vô hiệu hóa tài khoản có thể thất bại khi ghi dữ liệu. Cần phân biệt:
+A request authorized to disable an account may fail when writing data. Distinguish:
 
 ```text
-quyết định phân quyền: ALLOW
-thao tác đổi trạng thái: FAILED hoặc chưa xác định
+authorization decision: ALLOW
+state change operation: FAILED or undetermined
 ```
 
-Log thành công chỉ được phát theo điều kiện thành công đã định nghĩa. Payload do client yêu cầu không phải trạng thái cuối cùng.
+Success logs must only be emitted under defined success conditions. The client-requested payload is not the final state.
 
-### 6.2. Ghi cùng giao dịch bằng outbox
+### 6.2. Writing in the same transaction via outbox
 
-Nếu trạng thái tài khoản nằm trong cơ sở dữ liệu có giao dịch, có thể ghi trạng thái và event outbox trong cùng giao dịch:
+If account state resides in a transactional database, state and outbox event can be written in the same transaction:
 
 ```text
 begin transaction
 
-    kiểm tra thẩm quyền và trạng thái hiện tại
-    cập nhật tài khoản sang DISABLED
-    tăng phiên bản trạng thái phù hợp
-    ghi event account.disabled vào outbox
+    verify authority and current state
+    update account to DISABLED
+    increment appropriate state version
+    write account.disabled event to outbox
 
 commit
 
-publisher chuyển event sang pipeline audit
-workflow tiếp tục thu hồi theo kế hoạch
+publisher forwards event to audit pipeline
+workflow continues scheduled revocation
 ```
 
-Khi giao dịch rollback, không được có event thành công khẳng định thay đổi đã được commit.
+When the transaction rolls back, there must be no success event asserting the change committed.
 
-Outbox giúp liên kết bằng chứng với thay đổi trong cùng ranh giới giao dịch. Nó không làm việc thu hồi tại mọi hệ thống bên ngoài trở thành một giao dịch duy nhất, cũng không tự ngăn event bị phát lặp.
+The outbox links evidence to the change within the same transaction boundary. It does not turn revocations across all external systems into a single transaction, nor does it automatically prevent duplicate event emission.
 
-### 6.3. Khi log hoặc thành phần phụ thuộc lỗi
+### 6.3. When logging or dependent components fail
 
-Thiết kế cần xác định bằng chứng nào phải được lưu bền vững trước khi xác nhận thao tác.
+Design must specify which evidence must be durably stored before confirming the operation.
 
-Collector tạm ngừng có thể được xử lý bằng outbox bền vững và cơ chế tiếp tục phát. Nếu chỉ ghi vào bộ nhớ rồi tiến trình chết, thông báo “đã ghi log” chưa phải bảo đảm lưu được bằng chứng.
+Temporary collector outages can be handled via a durable outbox and resumption mechanism. If writing only to memory and the process crashes, a "logged" message is not a guarantee evidence was saved.
 
-Với disable khẩn cấp, cần tránh để một nơi nhận log lỗi làm mất khả năng ngăn truy cập nguy hiểm ngoài ý muốn. Phương án dự phòng phải được thiết kế trước, có bằng chứng bền vững thích hợp và có đối soát; không bỏ audit âm thầm hoặc để exception tùy ý quyết định việc khóa tài khoản.
+For emergency disables, avoid letting a failing log sink cause inability to block dangerous unintended access. Fallback plans must be designed upfront, with appropriate durable evidence and reconciliation; do not silently skip auditing or let arbitrary exceptions decide account lockouts.
 
-## 7. Phiên, token và credential sau khi disable
+## 7. Sessions, tokens, and credentials after disabling
 
-Vô hiệu hóa tài khoản thường cần được nối với các phần việc khác:
+Disabling an account usually needs to connect with other tasks:
 
-| Thành phần | Điều cần làm rõ | Bằng chứng nên có |
+| Component | What needs clarification | Evidence to have |
 |---|---|---|
-| Đăng nhập mới | Nguồn nào sẽ từ chối xác thực tài khoản? | Thay đổi trạng thái tại nguồn và kết quả kiểm tra phù hợp |
-| Phiên ứng dụng | Phiên nào thuộc phạm vi phải thu hồi? | Session ID nội bộ và kết quả thu hồi |
-| Access token | API phát hiện trạng thái disable bằng cơ chế nào? | Phiên bản hoặc cơ chế thu hồi, log quyết định liên quan |
-| Refresh token | Có ngăn phát hành token mới không? | Kết quả thu hồi hoặc từ chối theo chính sách |
-| API key cá nhân | Key nào phụ thuộc tài khoản? | Định danh key, phạm vi và kết quả xử lý |
-| Kết nối dài | Khi nào stream hoặc subscription ngừng? | Kết quả đóng hoặc đánh giá lại theo thiết kế |
-| Job theo ủy quyền người dùng | Quyền chạy còn hiệu lực không? | Trạng thái grant và xử lý tác vụ |
-| Workload tổ chức | Có thực sự thuộc vòng đời tài khoản không? | Quyết định riêng theo chủ sở hữu và grant |
+| New logins | Which source will reject authenticating the account? | State change at source and corresponding check outcomes |
+| Application sessions | Which sessions fall in scope for revocation? | Internal session ID and revocation outcomes |
+| Access tokens | By what mechanism do APIs detect disabled state? | Version or revocation mechanism, related decision logs |
+| Refresh tokens | Does it block issuing new tokens? | Revocation or denial outcomes per policy |
+| Personal API keys | Which keys depend on the account? | Key identifiers, scope, and handling outcomes |
+| Long-lived connections | When do streams or subscriptions stop? | Closure or re-evaluation outcomes per design |
+| User-delegated jobs | Do execution rights remain valid? | Grant status and task handling |
+| Organizational workloads | Do they truly belong to the account lifecycle? | Separate decisions per owner and grants |
 
-Một access token tự chứa có thể vẫn kiểm tra được chữ ký và thời hạn sau khi tài khoản đã bị disable. Để ngăn nó được dùng theo yêu cầu thu hồi, API cần cơ chế phù hợp như kiểm tra trạng thái, phiên bản hoặc danh sách thu hồi theo thiết kế. Chỉ vô hiệu hóa refresh token không chứng minh token đang có đã hết tác dụng.
+A self-contained access token may still pass signature and expiration checks after the account is disabled. To prevent its use per revocation requirements, APIs need suitable mechanisms such as status checks, versions, or revocation lists per design. Invalidating refresh tokens alone does not prove existing tokens stopped working.
 
-Audit cần mô tả độ trễ chấp nhận được và kết quả quan sát. Nếu hệ thống chấp nhận một khoảng truyền trạng thái, không thể đồng thời tuyên bố mọi điểm truy cập đã chặn tức thời.
+Audits must describe acceptable latency and observed results. If the system accepts a state propagation window, it cannot simultaneously claim every access point blocked instantly.
 
-Không tự xóa hoặc thu hồi mọi workload mà user từng tạo. Một service account thuộc tổ chức có thể có vòng đời riêng. Cần xác định chủ sở hữu vận hành, grant và nhu cầu chuyển giao; người tạo ban đầu không nhất thiết là căn cứ duy nhất để quyết định.
+Do not automatically delete or revoke every workload a user ever created. An organization's service account may have its own lifecycle. Identify operational owners, grants, and handover needs; the original creator is not necessarily the sole basis for decision.
 
-Credential dùng chung với nhiều chủ thể cũng cần được xử lý theo tác động thực tế. Không dùng một event disable user làm căn cứ để tuyên bố một secret chung đã được thu hồi an toàn mà chưa xét các bên phụ thuộc.
+Credentials shared among multiple subjects must also be handled according to actual impact. Do not use a user disable event as grounds to declare a shared secret safely revoked without evaluating dependent parties.
 
-## 8. Truyền trạng thái qua nhiều hệ thống
+## 8. Propagating state across multiple systems
 
-Một tổ chức có thể có nguồn danh tính, ứng dụng nội bộ, ứng dụng bên ngoài và các connector provisioning. Mỗi thành phần có trạng thái và độ trễ riêng.
+An organization may have an identity store, internal apps, external apps, and provisioning connectors. Each component has its own state and latency.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-nguồn đã commit DISABLED
+source committed DISABLED
         |
         v
-connector nhận thay đổi
+connector receives change
         |
         v
-ứng dụng đích xác nhận tiếp nhận
+target application acknowledges receipt
         |
         v
-ứng dụng đích áp dụng trạng thái
+target application applies state
         |
         v
-đối soát điều kiện truy cập tại đích
+reconcile access conditions at target
 ```
 
-HTTP thành công có thể chỉ có nghĩa yêu cầu được tiếp nhận vào hàng đợi. Một event hoàn tất truyền trạng thái phải tham chiếu tập đích và tiêu chí cụ thể mà nó xác nhận.
+HTTP success may only mean the request was accepted into a queue. A propagation-completed event must reference the specific target set and criteria it confirms.
 
-Mỗi đích có thể được theo dõi bằng:
+Each target can be tracked using:
 
 - Target system ID.
 - Operation ID.
-- Phiên bản hoặc mốc nguồn đã xử lý.
-- Trạng thái PENDING, SUCCEEDED, FAILED hoặc chưa xác định theo schema.
-- Số lần thử.
-- Thời điểm áp dụng hoặc thời điểm đối soát.
-- Mã lỗi không chứa secret.
+- Source version or milestone processed.
+- Status `PENDING`, `SUCCEEDED`, `FAILED`, or undetermined per schema.
+- Attempt count.
+- Application time or reconciliation time.
+- Secret-free error codes.
 
-Không sử dụng absence of logs như bằng chứng chắc chắn ứng dụng đích không còn cho truy cập. Nguồn log có thể chưa được bật, đang chậm hoặc không bao phủ một đường truy cập.
+Do not use the absence of logs as definitive proof the target application no longer allows access. The log source might not be enabled, might be lagging, or might not cover an access path.
 
-### Chống cập nhật cũ làm đảo trạng thái
+### Preventing stale updates from flipping state
 
-Sau event disable, một bản đồng bộ cũ có thể gửi trạng thái ACTIVE. Connector cần quy tắc về phiên bản, nguồn có thẩm quyền và thay đổi được phép, thay vì áp dụng bản đến sau cùng một cách mù quáng.
+After a disable event, an old sync payload might send an `ACTIVE` state. Connectors need rules on versions, authoritative sources, and allowed transitions, rather than blindly applying whichever payload arrives last.
 
-Audit cần ghi được cập nhật bị bỏ qua vì cũ hoặc bị từ chối theo chính sách. Một event re-enable hợp lệ phải phản ánh một quyết định mới, không chỉ là kết quả replay dữ liệu cũ.
+Audits must capture updates ignored as stale or rejected by policy. A valid re-enable event must reflect a new decision, not merely the result of replaying old data.
 
-## 9. Retry, cạnh tranh và kích hoạt lại
+## 9. Retries, concurrency, and re-enabling
 
 ### 9.1. Idempotency
 
-Hai lần gửi cùng một yêu cầu disable không nên tạo hai chuyển trạng thái giả hoặc hai workflow không kiểm soát.
+Two submissions of the same disable request should not create two fake state transitions or two uncontrolled workflows.
 
-Có thể dùng operation ID để đối soát một yêu cầu, event ID để nhận biết event logic và account version để nhận biết thay đổi trạng thái. Không dùng chúng thay thế nhau khi ý nghĩa khác nhau.
+Operation IDs can reconcile a request, event IDs identify logical events, and account versions identify state changes. Do not use them interchangeably when meanings differ.
 
-Một publisher phát lại cùng event không nên làm hệ thống cảnh báo hiểu là tài khoản bị disable nhiều lần độc lập. Nếu giữ thông tin vận chuyển, cần phân biệt lần phát với thay đổi nghiệp vụ.
+A publisher re-emitting the same event should not cause alerting systems to think the account was disabled multiple independent times. If retaining transport details, separate emission attempts from business changes.
 
-### 9.2. Disable và re-enable đồng thời
+### 9.2. Concurrent disable and re-enable
 
-Hai actor có thể gửi thay đổi ngược nhau gần cùng thời điểm. Cần có cơ chế nhất quán như kiểm tra phiên bản, giao dịch hoặc quy trình quyết định phù hợp.
+Two actors may submit opposing changes nearly simultaneously. Consistent mechanisms such as version checks, transactions, or appropriate decision workflows are needed.
 
-Audit nên ghi trạng thái trước và sau thực sự được commit. Nếu một request thất bại do version conflict, không ghi nó thành một thay đổi thành công.
+Audits should record the actual committed before and after states. If a request fails due to a version conflict, do not record it as a successful change.
 
-Timestamp trên nhiều máy không tự tạo thứ tự tuyệt đối. Khi tái dựng vòng đời, cần xem account version, nguồn và quan hệ nhân quả, đồng thời ghi nhận sai lệch thời gian khi có.
+Timestamps across multiple machines do not establish total order by themselves. When reconstructing lifecycles, examine account versions, sources, and causal relationships, and note clock skew when present.
 
-### 9.3. Re-enable là một quyết định riêng
+### 9.3. Re-enabling is a separate decision
 
-Kích hoạt lại tài khoản cần căn cứ và thẩm quyền mới. Không xóa event disable hoặc sửa event cũ thành ACTIVE.
+Re-enabling an account requires new basis and authority. Do not delete the disable event or edit the old event to `ACTIVE`.
 
-Re-enable account cũng không mặc nhiên khôi phục mọi role, credential, phiên và ủy quyền đã bị thu hồi. Cần workflow riêng cho những thành phần cần phục hồi và audit kết quả của chúng.
+Re-enabling an account also does not implicitly restore all revoked roles, credentials, sessions, and delegations. Separate workflows are needed for components requiring restoration, along with audits of their outcomes.
 
-Nếu username hoặc email được gán cho một người mới, lịch sử không được nhập nhằng với tài khoản cũ. Định danh ổn định và quy tắc vòng đời giúp tránh kết luận người mới từng thực hiện các hành động của tài khoản trước.
+If a username or email is reassigned to a new person, history must not be conflated with the old account. Stable identifiers and lifecycle rules avoid concluding the new person performed actions of the prior account.
 
-## 10. Dùng audit để kiểm tra hiệu lực và điều tra
+## 10. Using audits to verify effectiveness and investigate
 
-Một câu hỏi thường gặp: “Tài khoản bị disable lúc 09:10, vì sao còn có request thành công lúc 09:12?”
+A common question: "The account was disabled at 09:10, why was there still a successful request at 09:12?"
 
-Cần kiểm tra:
+Check:
 
-1. Event 09:10 xác nhận trạng thái ở nguồn nào?
-2. Request 09:12 dùng loại credential, session và đường truy cập nào?
-3. Quyết định truy cập sử dụng account version hoặc snapshot nào?
-4. Trạng thái disable đã được truyền tới điểm thực thi chưa?
-5. Độ trễ đó có nằm trong giới hạn đã định nghĩa không?
-6. Request đã bắt đầu hoặc được chấp nhận trước mốc nào?
-7. Log đang dùng thời điểm xảy ra hay thời điểm thu nhận?
+1. Which source's state did the 09:10 event confirm?
+2. Which credential type, session, and access path did the 09:12 request use?
+3. Which account version or snapshot did the access decision use?
+4. Had the disabled state propagated to the enforcement point yet?
+5. Was that latency within defined limits?
+6. Before which milestone was the request started or accepted?
+7. Are logs using occurrence time or ingestion time?
 
-Một request đã vào giai đoạn thực hiện trước mốc chặn có thể cần cách xử lý khác với request mới sau mốc chặn. Chính sách đối với công việc đang chạy phải được xác định trước; không kết luận chỉ từ việc hai timestamp nằm gần nhau.
+A request that entered execution before the block milestone may require different handling than a new request after the block milestone. Policies for in-flight work must be defined upfront; do not conclude solely from two timestamps being close.
 
-Log quyết định có thể ghi lý do `ACCOUNT_DISABLED`, subject, account ID, tenant nếu có, phiên bản trạng thái và mã tương quan. Không cần ghi token nguyên vẹn để nối sự kiện.
+Decision logs can record reason `ACCOUNT_DISABLED`, subject, account ID, tenant if any, state version, and correlation ID. Full tokens are not needed to link events.
 
-Một request bị từ chối chứng minh đường đó đã từ chối request đó. Nó không chứng minh mọi API, kết nối dài và job đều đã áp dụng cùng kết quả.
+A denied request proves that path denied that request. It does not prove all APIs, long-lived connections, and jobs applied the same result.
 
-Khi tái dựng lịch sử, cần giữ các khoảng thời gian DISABLED và ACTIVE riêng, thay vì chỉ đọc trạng thái hiện tại. Tài khoản đang ACTIVE hôm nay không phủ nhận việc nó đã bị vô hiệu hóa trong một giai đoạn trước.
+When reconstructing history, preserve separate `DISABLED` and `ACTIVE` intervals instead of reading only current state. An account being `ACTIVE` today does not negate that it was disabled during an earlier period.
 
-## 11. Phát hiện bất thường và bảo vệ bằng chứng
+## 11. Detecting anomalies and protecting evidence
 
-Những tín hiệu có thể cần điều tra:
+Signals that may need investigation:
 
-| Dấu hiệu | Câu hỏi cần làm rõ |
+| Signal | Question to clarify |
 |---|---|
-| Tài khoản đặc quyền được re-enable nhanh sau disable | Ai phê duyệt và mục đích có hợp lệ không? |
-| Nhiều tài khoản bị disable ngoài kế hoạch | Thay đổi tập thể hợp lệ, lỗi automation hay hành vi bất thường? |
-| Actor tự vô hiệu hóa hoặc thay đổi tài khoản nhạy cảm | Actor có thẩm quyền và workflow tương ứng không? |
-| Đích vẫn chấp nhận credential sau hạn thu hồi | Có khoảng trống truyền trạng thái hoặc enforcement không? |
-| Yêu cầu disable bị từ chối lặp lại | Lỗi cấu hình quyền hay cố gắng tác động ngoài phạm vi? |
-| Tài khoản tự ACTIVE sau đồng bộ | Có dữ liệu cũ hoặc nguồn cấp quyền xung đột không? |
-| Event trạng thái thiếu bằng chứng kết quả | Pipeline bị lỗi hay có đường thay đổi ngoài luồng? |
-| Thay đổi IAM đồng thời với việc tắt log | Có nguy cơ mất bằng chứng cần xử lý không? |
+| Privileged account quickly re-enabled after disable | Who approved it and was the purpose legitimate? |
+| Many accounts disabled unexpectedly | Legitimate bulk change, automation bug, or anomalous behavior? |
+| Actor disables self or alters sensitive account | Did the actor have corresponding authority and workflow? |
+| Target still accepts credentials past revocation deadline | Is there a propagation or enforcement gap? |
+| Disable requests repeatedly denied | Permission misconfiguration or attempts to act out of scope? |
+| Account becomes `ACTIVE` by itself after sync | Stale data or conflicting permission provisioning sources? |
+| State event missing outcome evidence | Pipeline failure or out-of-band modification path? |
+| IAM changes concurrent with disabling logs | Risk of evidence loss needing response? |
 
-Dấu hiệu không tự chứng minh có tấn công. Cần context về lịch vận hành, thay đổi được phê duyệt và chất lượng dữ liệu nguồn.
+Signals do not prove an attack by themselves. Context on operational schedules, approved changes, and source data quality is required.
 
-Kho audit cần giới hạn quyền ghi, đọc, xuất và xóa. Người quản trị tài khoản không nên mặc nhiên có khả năng sửa bằng chứng về chính thao tác của mình.
+Audit stores must restrict write, read, export, and delete permissions. Account administrators should not implicitly be able to edit evidence of their own operations.
 
-Có thể dùng lưu trữ hạn chế sửa và cơ chế phát hiện thay đổi, nhưng điều đó không tự làm nội dung do producer phát ra trở thành đúng. Vẫn cần xác thực nguồn, bảo vệ pipeline và đối soát.
+Overwrite-restricted storage and tamper-detection mechanisms can be used, yet those do not automatically make producer-emitted contents truthful. Source authentication, pipeline protection, and reconciliation remain necessary.
 
-### Dữ liệu cần hạn chế
+### Data to restrict
 
-Không ghi:
+Do not log:
 
-- Mật khẩu hoặc câu trả lời khôi phục.
-- Access token, refresh token hoặc cookie.
-- Secret của API key hoặc workload.
-- Toàn bộ nội dung hồ sơ nhân sự hoặc điều tra nếu không cần cho mục đích audit.
-- Payload không kiểm soát có thể chứa credential.
+- Passwords or recovery answers.
+- Access tokens, refresh tokens, or cookies.
+- API key or workload secrets.
+- Full HR or investigative file contents if unnecessary for audit purposes.
+- Uncontrolled payloads that may contain credentials.
 
-Dùng reason code và reference để nối tới thông tin chi tiết được phân quyền riêng. Các trường tự do cần được giới hạn kích thước và hiển thị an toàn để tránh làm sai cấu trúc log.
+Use reason codes and references to link to separately access-controlled details. Free-text fields must be size-bounded and rendered safely to avoid breaking log structure.
 
-Sự kiện đăng nhập bị từ chối vì account disabled cũng cần bảo vệ thông tin khi phản hồi ra ngoài. Log nội bộ phục vụ điều tra có thể chi tiết hơn thông báo cho caller; không cần tiết lộ trạng thái tài khoản cho mọi bên chỉ để có audit.
+Login events denied due to account disabled must also protect information in external responses. Internal logs for investigation can be more detailed than messages to callers; do not disclose account status to everyone merely for auditing.
 
-## 12. Ví dụ xuyên suốt và các kiểm tra cần có
+## 12. End-to-end example and required tests
 
-Giả sử tài khoản Lan cần bị disable theo một quyết định đã được phê duyệt:
+Suppose Lan's account must be disabled per an approved decision:
 
-1. Hệ thống xác minh actor có quyền tác động tới tài khoản đúng miền.
-2. Nguồn tài khoản commit trạng thái DISABLED cùng event bền vững.
-3. Workflow thu hồi xác định phiên, credential và đích ứng dụng thuộc phạm vi.
-4. Mỗi bước ghi kết quả rõ ràng và retry có kiểm soát khi cần.
-5. Các điểm thực thi từ chối request theo cơ chế trạng thái và giới hạn thu hồi đã thiết kế.
-6. Hệ thống đối soát phần đã xong, phần lỗi và phần chưa xác định.
-7. Nếu sau đó re-enable, một quyết định và sự kiện mới được tạo; quyền cũ không được tự phục hồi ngoài workflow.
+1. The system verifies the actor has authority to affect the account in the right domain.
+2. The account store commits `DISABLED` state alongside a durable event.
+3. The revocation workflow identifies in-scope sessions, credentials, and target applications.
+4. Each step records clear outcomes and controlled retries when needed.
+5. Enforcement points deny requests per designed state mechanisms and revocation limits.
+6. The system reconciles completed, errored, and undetermined portions.
+7. If re-enabled later, a new decision and event are created; old permissions are not auto-restored outside workflows.
 
-Những tình huống cần kiểm chứng:
+Scenarios to verify:
 
-| Tình huống | Bằng chứng mong đợi |
+| Scenario | Expected evidence |
 |---|---|
-| Actor không có thẩm quyền | Yêu cầu bị từ chối; không có event disable thành công |
-| Giao dịch cập nhật rollback | Không ghi DISABLED thành công cho thay đổi không được commit |
-| Request timeout nhưng commit đã xảy ra | Đối soát được theo operation ID |
-| Collector tạm ngừng sau commit outbox | Event còn bền vững và được chuyển tiếp khi phục hồi |
-| Cùng yêu cầu bị gửi lại | Không tạo chuyển trạng thái hoặc workflow trùng ngoài thiết kế |
-| Một đích provisioning không áp dụng | Trạng thái partial hoặc lỗi được thể hiện, không tuyên bố tất cả hoàn tất |
-| Token còn hạn được gọi sau disable | Kết quả phản ánh cơ chế thu hồi và độ trễ đã định nghĩa |
-| Một connection dài còn hoạt động | Có xử lý theo chính sách đánh giá lại hoặc đóng kết nối |
-| Bản đồng bộ ACTIVE cũ tới muộn | Không ghi đè trạng thái mới trái quy tắc nguồn và phiên bản |
-| Re-enable hợp lệ | Event mới ghi actor, căn cứ và trạng thái trước/sau |
-| Email của tài khoản cũ được tái sử dụng | Lịch sử vẫn phân biệt đúng định danh |
-| Có khoảng trống log hoặc đích chưa đối soát | Báo giới hạn bằng chứng thay vì khẳng định không còn truy cập |
+| Unauthorized actor | Request denied; no disable success event |
+| Update transaction rolls back | No `DISABLED` success logged for uncommitted change |
+| Request times out while commit occurred | Reconcilable by operation ID |
+| Collector temporarily down after outbox commit | Event remains durable and forwards upon recovery |
+| Same request resent | Does not create duplicate state transitions or out-of-design workflows |
+| One provisioning target fails to apply | Partial or error status reflected; does not claim all complete |
+| Unexpired token called after disable | Outcome reflects defined revocation mechanism and latency |
+| Long-lived connection remains active | Handled per re-evaluation or connection-closure policy |
+| Old `ACTIVE` sync payload arrives late | Does not overwrite new state against source and version rules |
+| Valid re-enable | New event records actor, basis, and before/after states |
+| Old account's email reused | History still distinguishes identifiers accurately |
+| Log gap or unreconciled target exists | Reports evidence limits rather than asserting no access remains |
 
-Audit account disable đáng tin cậy tách được quyết định vô hiệu hóa, thay đổi trạng thái và hiệu lực thực thi trên các đường truy cập. Khi các sự kiện này được nối bằng định danh ổn định, phiên bản, operation ID và kết quả đối soát, hệ thống có thể giải thích rõ ai đã khóa tài khoản nào, ở đâu, khi nào và khả năng truy cập đã bị thu hồi tới mức nào.
+Reliable account disable auditing separates the disable decision, state change, and enforcement effectiveness across access paths. When these events are connected via stable identifiers, versions, operation IDs, and reconciliation outcomes, the system can clearly explain who locked which account, where, when, and to what extent access capability was revoked.

@@ -1,24 +1,24 @@
-# Shared account — Tài khoản dùng chung trong vòng đời IAM
+# Shared accounts in the IAM lifecycle
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong quản lý danh tính và quyền truy cập (Identity and Access Management — IAM), tài khoản không chỉ là tên đăng nhập và mật khẩu. Nó còn đại diện cho một chủ thể, tập quyền, các phương thức xác thực, phiên đang hoạt động và lịch sử hành động. Khi nhiều người sử dụng cùng một tài khoản, những thành phần này dễ bị gộp lại và làm mất mối liên hệ giữa hành động với người thực hiện.
+In Identity and Access Management (IAM), an account is more than a username and password. It also represents a principal, a set of permissions, authentication factors, active sessions, and an action history. When multiple people use the same account, these elements blur together and break the link between an action and the person who performed it.
 
-Bài học thuộc chương **Account lifecycle**, tập trung vào cách quản lý tài khoản dùng chung từ lúc đề xuất, cấp quyền sử dụng, vận hành, thay đổi thành viên đến thu hồi và ngừng sử dụng. Sau bài học, người học có thể:
+This lesson belongs to the **Account lifecycle** chapter, focusing on managing shared accounts from proposal, access granting, operations, and membership changes through revocation and retirement. After this lesson, learners will be able to:
 
-- Nhận diện tài khoản dùng chung và phân biệt với tài nguyên dùng chung, vai trò và danh tính workload.
-- Giải thích các rủi ro về xác thực, ít quyền nhất, kiểm toán và thu hồi quyền.
-- Chọn phương án thay thế hoặc thiết kế kiểm soát bù trừ cho hệ thống chưa hỗ trợ tài khoản cá nhân.
-- Xây dựng quy trình joiner, mover, leaver và kiểm tra hiệu lực thu hồi trên các đường truy cập.
-- Đánh giá mức độ quy trách nhiệm của log thay vì chỉ kiểm tra xem hệ thống có ghi log hay không.
+- Identify shared accounts and distinguish them from shared resources, roles, and workload identities.
+- Explain risks to authentication, least privilege, auditing, and permission revocation.
+- Choose alternatives or design compensating controls for systems not yet supporting individual accounts.
+- Build joiner, mover, and leaver workflows and test revocation effectiveness across access paths.
+- Evaluate log accountability rather than merely checking whether the system writes logs.
 
-Các cấu hình, thời hạn và bản ghi trong bài là ví dụ thiết kế cho một tổ chức giả định, không phải chính sách bắt buộc của mọi hệ thống.
+Configurations, deadlines, and records in this lesson are design examples for a hypothetical organization, not mandatory policies for every system.
 
-## 2. Shared account là gì?
+## 2. What is a shared account?
 
-**Shared account**, hay tài khoản dùng chung, là một tài khoản mà nhiều người có thể dùng để truy cập hệ thống dưới cùng một danh tính tại hệ thống đích.
+A **shared account** is an account that multiple people can use to access a system under the same identity on the target system.
 
-Ví dụ, ba nhân viên vận hành cùng đăng nhập vào ứng dụng cũ bằng tài khoản `legacy-operator`. Dù ba người sử dụng ba máy khác nhau, ứng dụng có thể chỉ ghi:
+For example, three operations staff sign into a legacy application using the `legacy-operator` account. Even though they use three different machines, the application may only log:
 
 ```text
 time=2026-11-26T02:15:00Z
@@ -28,349 +28,349 @@ resource=order-481
 result=success
 ```
 
-Bản ghi cho biết tài khoản nào thực hiện hành động, nhưng chưa xác định người nào đã điều khiển tài khoản ở thời điểm đó. Địa chỉ IP hoặc tên máy có thể hỗ trợ điều tra; chúng không tự thay thế danh tính cá nhân, nhất là khi có NAT, VPN hoặc máy trạm dùng chung.
+The record shows which account acted, but does not identify which person controlled the account at that moment. IP addresses or hostnames may aid investigation; they do not substitute for individual identity, especially behind NAT, VPNs, or shared workstations.
 
-Tài khoản dùng chung có thể tồn tại trong nhiều hình thức:
+Shared accounts can exist in many forms:
 
-| Hình thức | Ví dụ | Vấn đề cần nhận diện |
+| Form | Example | Issue to recognize |
 | --- | --- | --- |
-| Tài khoản nghiệp vụ dùng chung | `sales-team` đăng nhập cổng nhà cung cấp | Các nhân viên xuất hiện dưới cùng một danh tính |
-| Tài khoản quản trị dùng chung | Nhiều quản trị viên dùng một tài khoản admin cục bộ | Quyền lớn và khó quy trách nhiệm khi có thay đổi |
-| Tài khoản mặc định được dùng tập thể | Nhiều người sử dụng tài khoản quản trị có sẵn của thiết bị | Credential dễ lan truyền; có thể có đường truy cập ngoài quản lý tập trung |
-| Tài khoản khẩn cấp có nhiều người được phép kích hoạt | Tài khoản phục hồi ứng dụng khi hệ thống đăng nhập chính gặp sự cố | Cần quản lý người kích hoạt, phương tiện xác thực và hậu kiểm |
-| Tài khoản của người đã nghỉ được cả nhóm tiếp tục dùng | Nhân viên mới đăng nhập tài khoản cũ để tiếp tục công việc | Sai liên kết giữa danh tính, chủ sở hữu và người sử dụng thực tế |
+| Shared business account | `sales-team` logging into a vendor portal | Employees appear under a single identity |
+| Shared admin account | Multiple admins using one local admin account | Broad privileges and weak accountability on changes |
+| Collectively used default account | Many people using an appliance's built-in admin account | Credentials spread easily; may expose unmanaged access paths |
+| Multi-activator emergency account | App recovery account used when primary login fails | Needs tracking of activator, authenticators, and post-review |
+| Departed user's account reused by team | New hires sign into the old account to continue work | Broken link among identity, owner, and actual user |
 
-Tên gọi không quyết định bản chất. Tài khoản tên `nguyen.van.a` vẫn trở thành tài khoản dùng chung nếu người khác được phép dùng nó. Ngược lại, một nhóm tên `operations` không phải tài khoản dùng chung nếu từng thành viên vẫn đăng nhập bằng danh tính riêng.
+Naming does not determine nature. An account named `nguyen.van.a` becomes a shared account if others are allowed to use it. Conversely, a group named `operations` is not a shared account if each member still signs in with an individual identity.
 
-## 3. Phân biệt các khái niệm dễ nhầm
+## 3. Distinguishing easily confused concepts
 
-### 3.1. Tài nguyên dùng chung và tài khoản dùng chung
+### 3.1. Shared resources vs. shared accounts
 
-Nhiều người cùng làm việc trên một tài nguyên không đòi hỏi họ phải dùng cùng thông tin đăng nhập.
+Multiple people collaborating on a resource do not need to share login credentials.
 
-Ví dụ, hộp thư `support@example.com` có thể được phân quyền cho Lan và Minh. Lan đăng nhập bằng tài khoản của Lan, Minh đăng nhập bằng tài khoản của Minh; cả hai được phép làm việc với hộp thư hỗ trợ.
+For example, the mailbox `support@example.com` can grant delegated permissions to Lan and Minh. Lan logs in with Lan's account, Minh logs in with Minh's account; both can work with the support mailbox.
 
-Trong Microsoft 365, tài khoản gắn với shared mailbox không được thiết kế để đăng nhập trực tiếp; tài liệu của Microsoft yêu cầu chặn đăng nhập tài khoản đó. Đây là ví dụ về chia sẻ tài nguyên thông qua phân quyền thay vì phát mật khẩu của tài khoản hộp thư. [Nguồn: Microsoft Learn — About shared mailboxes](https://learn.microsoft.com/en-us/microsoft-365/admin/email/about-shared-mailboxes?view=o365-worldwide).
+In Microsoft 365, the account tied to a shared mailbox is not designed for direct sign-in; Microsoft documentation instructs blocking sign-in on that account. This illustrates sharing resources via authorization rather than distributing the mailbox account's password. [Source: Microsoft Learn — About shared mailboxes](https://learn.microsoft.com/en-us/microsoft-365/admin/email/about-shared-mailboxes?view=o365-worldwide).
 
-### 3.2. Shared account và RBAC
+### 3.2. Shared accounts vs. RBAC
 
-**RBAC**, phân quyền theo vai trò, cho phép nhiều người nhận cùng một vai trò nhưng vẫn giữ danh tính riêng:
-
-```text
-lan  -> vai trò InvoiceReviewer
-minh -> vai trò InvoiceReviewer
-```
-
-Tại hệ thống đích, log vẫn có thể ghi `lan` và `minh`. Trong mô hình dùng chung:
+**RBAC** (role-based access control) lets multiple people receive the same role while retaining separate identities:
 
 ```text
-lan  -> tài khoản invoice-admin
-minh -> tài khoản invoice-admin
+lan  -> role InvoiceReviewer
+minh -> role InvoiceReviewer
 ```
 
-Nếu ứng dụng chỉ nhìn thấy `invoice-admin`, việc gắn nhóm ở bên ngoài không tự tạo ra khả năng phân biệt hai người bên trong ứng dụng.
-
-### 3.3. Shared account và danh tính workload
-
-Workload identity là danh tính dành cho tiến trình, dịch vụ hoặc tác vụ tự động. Ví dụ, dịch vụ xuất báo cáo dùng danh tính riêng để đọc dữ liệu.
-
-Việc một nền tảng triển khai cùng một dịch vụ trên nhiều instance không tự biến danh tính dịch vụ thành tài khoản dùng chung cho con người. Tuy nhiên, nếu nhân viên lấy credential của dịch vụ để đăng nhập quản trị hoặc chạy thao tác thủ công, ranh giới giữa người và workload đã bị phá vỡ.
-
-Nên tách:
-
-- Danh tính cá nhân cho thao tác của con người.
-- Danh tính workload được giới hạn theo dịch vụ, môi trường và mục đích.
-- Cơ chế khẩn cấp được kiểm soát riêng cho nhu cầu phục hồi.
-
-Không dùng một tài khoản vừa cho job định kỳ, vừa cho cả nhóm đăng nhập tương tác. Cách dùng này làm việc xoay credential và thu hồi quyền cá nhân dễ gây gián đoạn job.
-
-### 3.4. Shared account và thiết bị dùng chung
-
-Một máy tính ở quầy giao dịch có thể được nhiều người sử dụng nhưng vẫn yêu cầu từng người đăng nhập hoặc xác thực lại cho giao dịch. Đây là thiết bị dùng chung với danh tính cá nhân.
-
-Nếu máy luôn mở bằng một tài khoản chung và mọi thao tác nghiệp vụ đều mang danh tính đó, tổ chức phải giải quyết vấn đề quy trách nhiệm ở lớp ứng dụng hoặc thiết kế lại luồng làm việc. Chỉ có sổ bàn giao ca không đủ để chứng minh ai đã thực hiện từng hành động.
-
-## 4. Vì sao tài khoản dùng chung gây khó cho IAM?
-
-### 4.1. Mất khả năng gắn hành động với cá nhân
-
-Trong IAM, **xác thực** trả lời ai đang truy cập, còn **phân quyền** quyết định chủ thể đó được làm gì. Với shared account, câu trả lời ở hệ thống đích có thể chỉ là tên tài khoản chung.
-
-Khi xảy ra sự cố, tổ chức cần lần theo chuỗi:
+On the target system, logs can still record `lan` and `minh`. In a shared model:
 
 ```text
-Người thực hiện
-  -> lần xác thực cá nhân
-  -> yêu cầu và phê duyệt truy cập
-  -> phiên sử dụng tài khoản đích
-  -> hành động trên tài nguyên
+lan  -> account invoice-admin
+minh -> account invoice-admin
 ```
 
-Nếu thiếu liên kết giữa phiên cá nhân và phiên đích, log ứng dụng chỉ chứng minh rằng tài khoản chung đã hoạt động. Nó không đủ để kết luận một thành viên cụ thể đã gây ra sự cố.
+If the application sees only `invoice-admin`, assigning external groups does not automatically create the ability to tell the two people apart inside the application.
 
-### 4.2. Quyền thường bị cộng dồn
+### 3.3. Shared accounts vs. workload identities
 
-Giả sử Lan chỉ cần xem đơn hàng, Minh cần sửa địa chỉ giao hàng, còn Huy cần hủy đơn. Khi cả ba dùng chung một tài khoản, người quản trị dễ cấp cho tài khoản đó hợp của tất cả quyền:
+A workload identity is an identity for processes, services, or automated jobs. For instance, an invoice-export service uses its own identity to read data.
+
+A platform deploying the same service across multiple instances does not turn the service identity into a human shared account. However, if staff grab the service's credentials to log in administratively or run manual steps, the boundary between human and workload is broken.
+
+Separate:
+
+- Individual identities for human actions.
+- Workload identities scoped by service, environment, and purpose.
+- Separately controlled emergency mechanisms for recovery needs.
+
+Do not use one account for both scheduled jobs and interactive team logins. That usage causes credential rotation and individual privilege revocation to disrupt jobs.
+
+### 3.4. Shared accounts vs. shared devices
+
+A service-counter computer may be used by several people while still requiring each person to sign in or re-authenticate for transactions. That is a shared device with individual identities.
+
+If the machine stays open under one shared account and every business action carries that identity, the organization must solve accountability at the application layer or redesign the workflow. A paper shift-handoff logbook alone is insufficient to prove who performed each action.
+
+## 4. Why do shared accounts challenge IAM?
+
+### 4.1. Losing attribution of actions to individuals
+
+In IAM, **authentication** answers who is accessing, while **authorization** decides what that principal may do. With a shared account, the target system's answer may be only the shared account name.
+
+During an incident, the organization needs to trace the chain:
+
+```text
+Actor
+  -> personal authentication event
+  -> access request and approval
+  -> session using target account
+  -> action on resource
+```
+
+Without a link between personal sessions and target sessions, app logs only prove the shared account operated. They cannot conclude a specific member caused the incident.
+
+### 4.2. Privileges tend to accumulate
+
+Suppose Lan only needs to view orders, Minh needs to update delivery addresses, and Huy needs to cancel orders. When all three share one account, admins tend to grant that account the union of all rights:
 
 ```text
 view_order + update_address + cancel_order
 ```
 
-Kết quả là Lan cũng có thể hủy đơn. Việc một cổng trung gian chỉ cho Lan mở ứng dụng không có nghĩa ứng dụng sẽ giới hạn Lan ở quyền xem. Muốn phân quyền chi tiết qua trung gian, lớp đó phải thực sự kiểm soát được hành động và chặn được đường đi vòng.
+As a result, Lan can also cancel orders. An intermediate portal only letting Lan open the app does not mean the app restricts Lan to view rights. Achieving granular authorization through an intermediary requires that layer to genuinely control actions and block bypass paths.
 
-### 4.3. Thu hồi quyền không còn là xóa một tài khoản cá nhân
+### 4.3. Revoking permissions is no longer deleting one user account
 
-Nếu Minh đã biết mật khẩu tài khoản chung, xóa Minh khỏi nhóm nhân sự không làm Minh quên mật khẩu. Minh còn có thể giữ cookie phiên, token, khóa API hoặc phương thức khôi phục.
+If Minh already knew the shared account's password, removing Minh from the HR group does not make Minh forget it. Minh might also retain session cookies, tokens, API keys, or recovery methods.
 
-Vì vậy, offboarding cần xử lý cả quyền truy cập mới và những phương tiện đã được cấp trước đó.
+Therefore, offboarding must address both new access and previously issued access artifacts.
 
-### 4.4. MFA dễ bị biến thành yếu tố dùng chung
+### 4.4. MFA easily becomes a shared factor
 
-MFA là xác thực đa yếu tố. Nếu cả nhóm dùng một mật khẩu và cùng sao chép một TOTP seed, việc nhập mã OTP không giúp xác định ai trong nhóm đang đăng nhập.
+MFA is multi-factor authentication. If an entire team uses one password and shares copies of one TOTP seed, entering an OTP code does not distinguish who in the team is signing in.
 
-Các cách làm như đăng mã OTP lên nhóm chat hoặc yêu cầu một người bấm chấp thuận cho cả ca trực làm giảm khả năng kiểm soát và quy trách nhiệm. Một thiết bị MFA đặt tại văn phòng cũng cần quản lý người nhận, thời gian sử dụng và khôi phục; bản thân vị trí thiết bị không chứng minh danh tính người thực hiện.
+Practices like posting OTP codes in a group chat or asking one person to tap approve for an entire shift weaken control and accountability. An MFA device kept in an office still needs tracking of custody, usage time, and recovery; device location alone does not prove who acted.
 
-### 4.5. Tăng phạm vi ảnh hưởng và phụ thuộc cá nhân
+### 4.5. Larger blast radius and individual dependencies
 
-Một người có thể biết mật khẩu, một người khác giữ điện thoại MFA, còn email khôi phục thuộc nhân viên đã nghỉ. Tổ chức vừa chịu rủi ro truy cập trái phép, vừa có nguy cơ mất quyền truy cập hợp lệ.
+One person may know the password, another holds the MFA phone, and the recovery email belongs to a departed employee. The organization faces both unauthorized access risk and the risk of losing legitimate access.
 
-Cần phân biệt ba trách nhiệm:
+Separate three responsibilities:
 
-| Trách nhiệm | Ý nghĩa |
+| Responsibility | Meaning |
 | --- | --- |
-| Chủ sở hữu nghiệp vụ | Xác nhận lý do tồn tại, tập quyền và danh sách người cần dùng |
-| Đơn vị quản trị kỹ thuật | Quản lý credential, tích hợp, phiên và cơ chế khôi phục |
-| Người được phép sử dụng | Cá nhân được cấp quyền theo phạm vi và thời hạn cụ thể |
+| Business owner | Confirms reason for existence, permission set, and list of allowed users |
+| Technical custodian | Manages credentials, integrations, sessions, and recovery mechanisms |
+| Authorized user | Individual granted usage within a defined scope and timeframe |
 
-Người biết mật khẩu không mặc nhiên là người có quyền phê duyệt thêm thành viên.
+Knowing the password does not automatically confer authority to approve adding members.
 
-## 5. Chọn giải pháp theo thứ tự ưu tiên
+## 5. Choosing solutions in order of priority
 
-Trước khi xây cơ chế chia sẻ credential, hãy xác định nhu cầu thực tế: chia sẻ công việc, tài nguyên hay buộc phải sử dụng một danh tính đích duy nhất?
+Before building credential-sharing mechanisms, identify the actual need: sharing work, sharing resources, or truly being forced into a single target identity?
 
-| Nhu cầu | Phương án nên xem xét trước | Điểm cần kiểm tra |
+| Need | Option to consider first | What to verify |
 | --- | --- | --- |
-| Nhiều người làm cùng nghiệp vụ | Tài khoản cá nhân và RBAC/ABAC | Ứng dụng ghi được người thực hiện và giới hạn đúng quyền |
-| Cùng sử dụng hộp thư hoặc lịch | Phân quyền ủy quyền cho tài nguyên | Người dùng đăng nhập bằng danh tính riêng |
-| Ứng dụng hỗ trợ liên kết danh tính | SSO bằng danh tính cá nhân | Ánh xạ mỗi người sang đúng tài khoản hoặc chủ thể tại ứng dụng |
-| Quản trị máy chủ, thiết bị | Danh tính quản trị riêng; cơ chế nâng quyền có ghi nhận người gốc | Phân biệt người đăng nhập ban đầu với tài khoản hiệu lực |
-| Tác vụ tự động | Workload identity hoặc service account chuyên biệt | Không chia sẻ credential cho người dùng tương tác |
-| Ứng dụng cũ chỉ hỗ trợ một tài khoản | Vault, PAM hoặc broker cùng kiểm soát bù trừ | Hạn chế lộ secret, quản lý phiên và chặn đường đi vòng |
-| Khôi phục khi có sự cố danh tính | Thiết kế truy cập khẩn cấp có giám sát | Khả dụng khi thành phần chính hỏng và có quy trình hậu kiểm |
+| Multiple people doing the same business task | Individual accounts and RBAC/ABAC | App logs the actor and enforces exact permissions |
+| Sharing a mailbox or calendar | Delegated resource permissions | Users sign in with individual identities |
+| App supporting identity federation | SSO with personal identities | Mapping each person to the right app account or principal |
+| Server or device administration | Individual admin identities; elevation mechanisms recording original user | Distinguish initial login user from effective account |
+| Automated tasks | Dedicated workload identity or service account | Do not share credentials with interactive users |
+| Legacy app supporting only one account | Vault, PAM, or broker with compensating controls | Limit secret exposure, manage sessions, block bypass paths |
+| Recovery during identity outages | Monitored emergency access design | Available when primary components fail, with post-review |
 
-**SSO không tự bảo đảm danh tính cá nhân ở hệ thống đích.** SSO có thể ánh xạ mỗi người sang tài khoản riêng, hoặc có thể đưa nhiều người vào cùng một tài khoản cũ. Phải kiểm tra luồng tích hợp cụ thể.
+**SSO does not automatically guarantee individual identities on the target system.** SSO can map each person to a separate account, or route multiple people into one legacy account. Inspect the specific integration flow.
 
-Tương tự, ABAC — phân quyền dựa trên thuộc tính — có thể hạn chế ai được mở phiên theo thiết bị, thời gian hoặc mức rủi ro ở cổng truy cập. Nó không tự làm ứng dụng cũ hiểu các thuộc tính đó nếu ứng dụng chỉ nhận một tài khoản chung.
+Similarly, ABAC—attribute-based access control—can restrict who opens sessions by device, time, or risk level at an access gateway. It does not make a legacy app understand those attributes if the app only receives one shared account.
 
-## 6. Khi nào có thể chấp nhận ngoại lệ dùng chung?
+## 6. When can a shared-account exception be accepted?
 
-Một ứng dụng cũ không hỗ trợ danh tính riêng, hoặc một thiết bị cần tài khoản phục hồi có sẵn, có thể tạo ra nhu cầu ngoại lệ. Ngoại lệ cần được đánh giá theo mức rủi ro và khả năng kiểm soát, thay vì được coi là cách cấp quyền mặc định.
+A legacy app lacking individual identity support, or an appliance requiring a built-in recovery account, can create an exception need. Exceptions must be assessed by risk and controllability rather than treated as default provisioning.
 
-Hồ sơ ngoại lệ nên trả lời được:
+An exception record should answer:
 
-1. Tài khoản dùng cho hệ thống và mục đích nào?
-2. Vì sao chưa thể chuyển sang danh tính cá nhân hoặc ủy quyền?
-3. Ai là chủ sở hữu và ai được sử dụng?
-4. Tài khoản có quyền gì, trên dữ liệu và môi trường nào?
-5. Người sử dụng được xác thực và phê duyệt như thế nào?
-6. Credential, MFA và phương tiện khôi phục được bảo vệ ở đâu?
-7. Làm sao gắn phiên đích với cá nhân và phát hiện truy cập ngoài luồng?
-8. Làm sao thu hồi quyền, xử lý credential đã lộ và kết thúc phiên?
-9. Khi nào rà soát lại, ai chấp nhận rủi ro còn lại và kế hoạch thay thế là gì?
+1. For which system and purpose is the account used?
+2. Why is migrating to individual identities or delegation not yet feasible?
+3. Who is the owner and who may use it?
+4. Which permissions does the account hold, on which data and environments?
+5. How are users authenticated and approved?
+6. Where are credentials, MFA, and recovery methods protected?
+7. How are target sessions tied to individuals and out-of-band logins detected?
+8. How are rights revoked, exposed credentials rotated, and sessions terminated?
+9. When is it re-reviewed, who accepts residual risk, and what is the replacement plan?
 
-Nếu tài khoản có thể thực hiện giao dịch nhạy cảm nhưng không thể xác định cá nhân thực hiện hoặc kiểm soát đường truy cập, cần giới hạn chức năng, bổ sung bước phê duyệt tại hệ thống phù hợp hoặc dừng cách dùng đó. Việc lưu mật khẩu trong vault không tự giải quyết rủi ro nghiệp vụ này.
+If the account can perform sensitive transactions without identifying the acting individual or controlling access paths, restrict functionality, add approval gates in an appropriate system, or discontinue that usage. Storing the password in a vault does not by itself resolve this business risk.
 
-## 7. Mô hình kiểm soát khi chưa thể bỏ shared account
+## 7. Control model when a shared account cannot yet be eliminated
 
-**Vault** lưu và kiểm soát truy cập bí mật. **PAM** là quản lý truy cập đặc quyền; tùy sản phẩm, nó có thể bổ sung phê duyệt, cấp quyền có thời hạn, môi giới phiên và ghi nhận hoạt động. **Broker** là thành phần trung gian thực hiện hoặc điều phối truy cập đến hệ thống đích.
+A **vault** stores and controls access to secrets. **PAM** is privileged access management; depending on the product, it may add approvals, time-bound grants, session brokering, and activity recording. A **broker** is an intermediary executing or mediating access to the target system.
 
-Một thiết kế tham khảo:
+A reference design:
 
 ```mermaid
 flowchart LR
-    U["Người dùng với danh tính cá nhân"] --> I["IdP và MFA cá nhân"]
-    I --> P["Chính sách, phê duyệt, thời hạn"]
-    P --> B["PAM hoặc broker phiên"]
-    V["Vault giữ credential đích"] --> B
-    B --> T["Ứng dụng cũ với tài khoản chung"]
-    I --> L["Log tập trung"]
+    U["User with personal identity"] --> I["Personal IdP and MFA"]
+    I --> P["Policy, approval, duration"]
+    P --> B["PAM or session broker"]
+    V["Vault holding target credential"] --> B
+    B --> T["Legacy app with shared account"]
+    I --> L["Centralized logs"]
     P --> L
     B --> L
     T --> L
 ```
 
-Thiết kế này có các điểm kiểm soát riêng:
+This design has specific control points:
 
-- **Danh tính đầu vào:** mỗi người đăng nhập bằng tài khoản riêng, không đăng nhập vault bằng một tài khoản dùng chung khác.
-- **Quyết định cấp quyền:** kiểm tra vai trò, thuộc tính, mục đích, phê duyệt và thời hạn cho từng yêu cầu.
-- **Credential đích:** ưu tiên không đưa secret cho người sử dụng; broker sử dụng secret để mở phiên nếu tích hợp cho phép.
-- **Phiên đích:** gắn mã phiên với người yêu cầu và áp dụng giới hạn kỹ thuật có thể thực thi.
-- **Đường truy cập:** hạn chế đăng nhập trực tiếp ngoài broker bằng các biện pháp mà ứng dụng, mạng hoặc thiết bị hỗ trợ.
-- **Kiểm toán:** liên kết sự kiện từ IdP, phê duyệt, broker và ứng dụng; cảnh báo khi xuất hiện đăng nhập không có phiên tương ứng.
+- **Entry identity:** everyone logs into the vault with a personal account, never another shared account.
+- **Grant decision:** check roles, attributes, purpose, approval, and duration for each request.
+- **Target credential:** prefer not revealing secrets to users; the broker uses the secret to open sessions when integration permits.
+- **Target session:** bind a session ID to the requester and enforce feasible technical limits.
+- **Access paths:** restrict direct logins bypassing the broker using controls supported by the app, network, or devices.
+- **Auditing:** correlate events from IdP, approvals, broker, and app; alert when logins occur without matching broker sessions.
 
-Ví dụ sản phẩm: Microsoft Entra hỗ trợ password-based SSO cho các ứng dụng tương thích, trong đó người dùng đăng nhập bằng tài khoản tổ chức và hệ thống trung gian điền credential chung. Đây là môi giới đăng nhập bằng mật khẩu, không đồng nghĩa ứng dụng đã triển khai liên kết danh tính OIDC. [Nguồn: Microsoft Learn — Share accounts with Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/identity/users/users-sharing-accounts).
+Product example: Microsoft Entra supports password-based SSO for compatible apps, where users sign in with organizational accounts and the intermediary fills shared credentials. This is password-based login brokering, not equivalent to the app implementing OIDC identity federation. [Source: Microsoft Learn — Share accounts with Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/identity/users/users-sharing-accounts).
 
-### 7.1. Không hiển thị mật khẩu có ý nghĩa gì?
+### 7.1. What does hiding the password mean?
 
-Không hiển thị mật khẩu giúp giảm việc sao chép và phát tán secret. Tuy nhiên, điều đó không chứng minh người dùng không thể thu được cookie, token hoặc dữ liệu nhạy cảm từ phiên trên thiết bị họ kiểm soát.
+Not displaying the password reduces copying and secret sprawl. However, it does not prove a user cannot extract cookies, tokens, or sensitive data from sessions on devices they control.
 
-Cần xác định mô hình đe dọa và khả năng của giải pháp. Một broker tạo phiên trên môi trường được quản lý có mức kiểm soát khác với một tiện ích tự điền mật khẩu trên trình duyệt cá nhân.
+Define the threat model and solution capabilities. A broker creating sessions inside a managed environment provides different controls than a browser extension auto-filling passwords on personal browsers.
 
-### 7.2. Giới hạn thời gian phải gắn với cơ chế kết thúc phiên
+### 7.2. Time limits must attach to session termination mechanisms
 
-Quyền mở phiên có thể hết hạn sau 30 phút, nhưng phiên ứng dụng có thể còn sống nhiều giờ. Để thực thi truy cập có thời hạn, cần có cơ chế kết thúc phiên đích hoặc hạn chế phiên ở môi trường trung gian.
+Session-opening permission may expire after 30 minutes, yet an app session may live for hours. Enforcing time-bound access requires terminating target sessions or constraining sessions inside an intermediary environment.
 
-Nếu ứng dụng không hỗ trợ thu hồi phiên, tổ chức phải ghi nhận giới hạn này và thiết kế biện pháp bù trừ phù hợp. Không được coi việc hết hạn yêu cầu trong vault là bằng chứng phiên đích đã chấm dứt.
+If the app does not support session revocation, document this limit and design compensating controls. Never treat vault request expiration as proof the target session ended.
 
-### 7.3. Truy cập đồng thời cần giữ được liên kết cá nhân
+### 7.3. Concurrent access must preserve personal attribution
 
-Nếu nhiều người cùng sử dụng tài khoản đích mà log không phân biệt được các phiên, khả năng quy trách nhiệm sẽ yếu đi.
+If multiple people use the target account simultaneously and logs cannot distinguish sessions, attribution weakens.
 
-Có thể áp dụng checkout độc quyền theo từng khoảng thời gian khi phù hợp, nhưng checkout độc quyền chỉ có giá trị nếu không còn phiên cũ và không có đường đăng nhập ngoài luồng. Với truy cập đồng thời, cần mã phiên hoặc bằng chứng tương đương đủ để liên kết từng hoạt động với người sử dụng; chỉ ghi giờ nhận mật khẩu là chưa đủ.
+Exclusive checkout per time slot can be applied when suitable, yet exclusive checkout is only meaningful if no stale sessions remain and no out-of-band logins exist. For concurrent access, require session IDs or equivalent proof tying each action to a user; logging only password retrieval timestamps is insufficient.
 
-## 8. Quản lý tài khoản và quyền sử dụng theo hai vòng đời
+## 8. Managing the account and user rights across two lifecycles
 
-Tài khoản dùng chung có hai đối tượng cần quản lý:
+A shared account has two objects to manage:
 
-1. **Tài khoản đích:** lý do tồn tại, tập quyền, credential, phương thức khôi phục, trạng thái và kế hoạch ngừng sử dụng.
-2. **Quyền của từng người:** ai được sử dụng, phạm vi, thời hạn, phê duyệt và trạng thái các phiên liên quan.
+1. **Target account:** reason for existence, permission set, credentials, recovery methods, state, and retirement plan.
+2. **Per-person usage rights:** who may use it, scope, duration, approvals, and related session states.
 
-Lan nghỉ việc không nhất thiết dẫn đến xóa tài khoản đích nếu cả nhóm vẫn cần nó. Ngược lại, tài khoản đích bị ngừng sử dụng thì mọi quyền và phiên liên quan đều phải được xử lý.
+Lan leaving does not necessarily mean deleting the target account if the team still needs it. Conversely, when the target account retires, all related rights and sessions must be handled.
 
-### 8.1. Đề xuất và tạo tài khoản
+### 8.1. Proposing and creating the account
 
-Trước khi tạo hoặc đưa tài khoản hiện có vào quản lý:
+Before creating or onboarding an existing account under governance:
 
-- Kiểm tra khả năng dùng danh tính cá nhân, phân quyền ủy quyền hoặc workload identity.
-- Chỉ định chủ sở hữu nghiệp vụ và đơn vị vận hành kỹ thuật.
-- Ghi rõ lý do ngoại lệ, tập quyền cần thiết, môi trường và ngày rà soát.
-- Tách tài khoản theo mục đích và mức rủi ro; tránh một tài khoản cho cả thử nghiệm và sản xuất.
-- Thiết lập quản lý secret, MFA, khôi phục và log trước khi cấp quyền sử dụng.
-- Loại bỏ hoặc thay credential mặc định có thể thay đổi; kiểm tra các phương thức truy cập được cấu hình sẵn.
-- Xác định phụ thuộc trước khi xoay credential hoặc vô hiệu hóa tài khoản đang được sử dụng.
+- Check feasibility of personal identities, delegated authorization, or workload identities.
+- Designate a business owner and technical custodian.
+- Document exception justification, required permissions, environment, and review date.
+- Separate accounts by purpose and risk level; avoid one account for both testing and production.
+- Set up secret management, MFA, recovery, and logging before granting usage rights.
+- Remove or rotate changeable default credentials; check preconfigured access methods.
+- Identify dependencies before rotating credentials or disabling an active account.
 
-Mỗi tài khoản cần có chủ sở hữu chịu trách nhiệm; không dùng tên nhóm mơ hồ như “IT” nếu không xác định được đầu mối phê duyệt và rà soát.
+Every account needs an accountable owner; avoid vague group names like "IT" unless approval and review contacts are clearly identified.
 
-### 8.2. Joiner — thêm người sử dụng
+### 8.2. Joiner — adding users
 
-Người mới gia nhập cần một quyết định cấp quyền riêng:
+A new joiner requires a separate access-grant decision:
 
-1. Xác thực danh tính và trạng thái làm việc của người đó.
-2. Chủ sở hữu phê duyệt mục đích, phạm vi và thời hạn.
-3. Cấp quyền qua nhóm hoặc chính sách được quản lý, ưu tiên quyền có hạn.
-4. Yêu cầu MFA cá nhân và điều kiện thiết bị nếu phù hợp.
-5. Kiểm tra đường truy cập và lưu bằng chứng cấp quyền.
+1. Verify the person's identity and employment status.
+2. Owner approves purpose, scope, and duration.
+3. Grant rights via managed groups or policies, preferring time-bound grants.
+4. Require personal MFA and device conditions if appropriate.
+5. Verify access paths and store grant evidence.
 
-Không gửi mật khẩu qua email hoặc chat như thủ tục onboarding mặc định. Nếu giải pháp bắt buộc tiết lộ secret, phải quản lý việc tiết lộ và có khả năng thay secret khi cần thu hồi. Không cần mặc nhiên xoay mật khẩu chỉ vì thêm một thành viên nếu mô hình không tiết lộ secret và chính sách không yêu cầu; quyết định phụ thuộc rủi ro và cách tích hợp.
+Do not send passwords via email or chat as a default onboarding step. If a solution must disclose secrets, govern disclosure and ensure secrets can be rotated upon revocation. You need not automatically rotate passwords every time a member joins if the model never discloses secrets and policy does not require it; the decision depends on risk and integration style.
 
-### 8.3. Mover — thay đổi vị trí hoặc trách nhiệm
+### 8.3. Mover — role or responsibility changes
 
-Khi một người chuyển nhóm, cần đánh giá lại nhu cầu sử dụng thay vì giữ nguyên mọi quyền cũ.
+When someone switches teams, re-evaluate usage need instead of keeping all old rights.
 
-Ví dụ, Minh chuyển từ vận hành sang phân tích dữ liệu. Minh không còn cần quyền mở phiên `legacy-operator`. Quy trình phải thu hồi nhóm được cấp trước đó, xử lý phiên đang mở và kiểm tra các quyền tạm thời hoặc phê duyệt đã được cấp.
+For example, Minh moves from operations to data analytics. Minh no longer needs permission to open `legacy-operator` sessions. The workflow must revoke previously granted groups, handle open sessions, and inspect temporary rights or approvals.
 
-Nếu Minh trước đây biết secret, cần xử lý secret đó theo cùng nguyên tắc với một người bị loại khỏi tập người được phép dùng. Chuyển phòng ban vẫn có thể là sự kiện thu hồi quyền đối với tài khoản này.
+If Minh previously knew the secret, handle that secret under the same principle as someone removed from the authorized user set. Department transfer can still be a privilege-revocation event for this account.
 
-### 8.4. Leaver — chấm dứt quyền sử dụng
+### 8.4. Leaver — terminating usage rights
 
-Thu hồi phải đi qua tất cả đường có khả năng cung cấp quyền:
+Revocation must traverse every path capable of providing access:
 
-| Lớp cần xử lý | Hành động điển hình | Bằng chứng cần có |
+| Layer to handle | Typical action | Required evidence |
 | --- | --- | --- |
-| Danh tính cá nhân | Vô hiệu hóa hoặc hạn chế tài khoản theo sự kiện nhân sự | Sự kiện thay đổi trạng thái tại nguồn danh tính |
-| Quyền qua nhóm/chính sách | Xóa tư cách thành viên và quyền tạm thời | Quyết định truy cập mới bị từ chối |
-| Yêu cầu truy cập | Hủy yêu cầu chờ, phê duyệt chưa dùng và lịch mở phiên | Không còn yêu cầu có thể kích hoạt sau khi thu hồi |
-| Vault/PAM/broker | Thu hồi quyền đọc secret, checkout và mở phiên | Không lấy được secret hoặc mở phiên mới |
-| Phiên đang hoạt động | Kết thúc phiên trung gian và phiên đích khi hỗ trợ | Bằng chứng phiên không còn thực hiện được hành động |
-| Secret có thể đã biết | Thay mật khẩu hoặc credential liên quan | Credential cũ không còn được chấp nhận |
-| Token và khóa | Thu hồi token/khóa đã cấp hoặc do người đó tạo | Token/khóa cũ bị từ chối theo cơ chế hệ thống |
-| Khôi phục và MFA | Gỡ thiết bị, kênh khôi phục và mã dự phòng không còn hợp lệ | Người cũ không thể đặt lại mật khẩu hoặc tái đăng ký |
-| Quyền ngoài luồng | Xử lý tài khoản phụ, ủy quyền và đường truy cập trực tiếp | Không có đường truy cập tương đương còn sót |
+| Personal identity | Disable or restrict account on HR event | Status change event at identity source |
+| Group/policy rights | Remove memberships and temporary rights | New access requests denied |
+| Access requests | Cancel pending requests, unused approvals, scheduled sessions | No requests remain triggerable post-revocation |
+| Vault/PAM/broker | Revoke secret read, checkout, and session open rights | Cannot retrieve secrets or open new sessions |
+| Active sessions | Terminate broker and target sessions where supported | Evidence sessions can no longer act |
+| Potentially known secrets | Rotate passwords or related credentials | Old credentials no longer accepted |
+| Tokens and keys | Revoke issued or user-created tokens/keys | Old tokens/keys rejected per system mechanism |
+| Recovery and MFA | Remove invalid devices, recovery channels, backup codes | Departed person cannot reset passwords or re-enroll |
+| Out-of-band rights | Handle sub-accounts, delegations, direct access paths | No equivalent leftover access paths remain |
 
-Không phải mọi hệ thống đều hỗ trợ thu hồi từng phiên hoặc từng token. Khi không hỗ trợ, phải xác định thời gian tồn tại còn lại, khả năng chặn tại ứng dụng/mạng và tác động đến người dùng hợp lệ. Không đánh dấu thu hồi hoàn tất khi chưa hiểu khoảng trống này.
+Not every system supports per-session or per-token revocation. Where unsupported, determine remaining lifetime, app/network blocking options, and impact on legitimate users. Never mark revocation complete without understanding this gap.
 
-### 8.5. Rà soát định kỳ
+### 8.5. Periodic review
 
-Chủ sở hữu cần xác nhận:
+Owners must confirm:
 
-- Tài khoản còn cần thiết và chưa có phương án thay thế tốt hơn.
-- Mỗi người được cấp quyền vẫn cần quyền đó.
-- Tập quyền và môi trường sử dụng còn phù hợp.
-- Secret, MFA và khôi phục vẫn được kiểm soát.
-- Đường đi qua broker và khả năng quy trách nhiệm còn hiệu lực.
-- Ngoại lệ chưa hết hạn hoặc đã được quyết định lại đúng thẩm quyền.
+- The account remains necessary and no better alternative exists yet.
+- Each granted user still needs that access.
+- Permission set and environments remain appropriate.
+- Secrets, MFA, and recovery remain controlled.
+- Brokered access paths and attribution remain effective.
+- Exceptions have not expired or were properly re-authorized.
 
-“Không có ai phàn nàn” và “tài khoản vẫn có đăng nhập” không chứng minh danh sách người dùng là đúng.
+"Nobody complained" and "the account still gets logins" do not prove the user list is accurate.
 
-### 8.6. Ngừng sử dụng
+### 8.6. Retirement
 
-Khi hệ thống được thay thế hoặc không còn nhu cầu:
+When a system is replaced or need ends:
 
-1. Kiểm kê phụ thuộc và hoàn tất chuyển giao công việc, dữ liệu, tích hợp.
-2. Thu hồi toàn bộ quyền sử dụng và ngăn cấp quyền mới.
-3. Kết thúc phiên, vô hiệu hóa credential và xử lý token/khóa liên quan.
-4. Vô hiệu hóa rồi xóa tài khoản theo chính sách của tổ chức và khả năng hệ thống.
-5. Lưu bằng chứng phê duyệt, thời điểm ngừng và log theo thời hạn được quy định.
+1. Inventory dependencies and finish handing off work, data, and integrations.
+2. Revoke all usage rights and block new grants.
+3. End sessions, disable credentials, and handle related tokens/keys.
+4. Disable then delete the account per organizational policy and system capability.
+5. Retain approval evidence, retirement timestamp, and logs per defined retention.
 
-Lưu hồ sơ tài khoản để kiểm toán không có nghĩa giữ credential còn sử dụng được.
+Retaining account records for audit does not mean keeping credentials usable.
 
-## 9. MFA, khôi phục và truy cập khẩn cấp
+## 9. MFA, recovery, and emergency access
 
-### 9.1. Ưu tiên MFA gắn với từng người
+### 9.1. Prefer MFA bound to individuals
 
-Mỗi người nên xác thực riêng trước khi được phép sử dụng tài khoản chung. Quyết định mở phiên cần gắn với lần xác thực cá nhân và mức đảm bảo phù hợp.
+Each person should authenticate individually before using a shared account. Session-opening decisions must tie to personal authentication and appropriate assurance.
 
-Nếu hệ thống đích có MFA riêng, vẫn phải thiết kế cách đáp ứng và quản lý yếu tố đó. MFA ở IdP không tự thay thế MFA ở hệ thống đích, cũng không được mặc nhiên trở thành lý do tắt MFA đích.
+If the target system has its own MFA, still design how to satisfy and govern that factor. IdP MFA does not automatically replace target MFA, nor should it blindly justify turning off target MFA.
 
-Tránh lấy việc sao chép TOTP seed cho nhiều người làm giải pháp quản trị lâu dài. Seed bị sao chép có thể tiếp tục tạo mã cho đến khi yếu tố đó được thay; gỡ một người khỏi nhóm chat không thu hồi được bản sao.
+Avoid copying one TOTP seed across many people as a long-term governance pattern. Copied seeds keep generating codes until rotated; removing someone from a chat channel does not revoke their copy.
 
-### 9.2. Khôi phục là một đường truy cập
+### 9.2. Recovery is an access path
 
-Email đặt lại mật khẩu, số điện thoại, mã dự phòng và quyền đăng ký lại MFA có thể cho phép chiếm lại tài khoản ngay cả khi mật khẩu chính đã đổi.
+Password reset emails, phone numbers, backup codes, and MFA re-enrollment rights can enable re-taking the account even after the primary password rotates.
 
-Cần xác định ai kiểm soát từng kênh khôi phục, cách phê duyệt thay đổi và log tương ứng. Các bí mật khôi phục phải được bảo vệ như credential có giá trị cao, không đính kèm trong ticket hoặc tài liệu mở cho cả nhóm.
+Define who controls each recovery channel, how changes are approved, and corresponding logs. Recovery secrets must be protected like high-value credentials, never pasted into tickets or team-wide docs.
 
-### 9.3. Tài khoản khẩn cấp có vòng đời riêng
+### 9.3. Emergency accounts have their own lifecycle
 
-Truy cập khẩn cấp cần phục vụ khả năng phục hồi mà vẫn có trách nhiệm rõ ràng. Khi nền tảng cho phép, nên sử dụng các danh tính khẩn cấp riêng biệt để cải thiện quy trách nhiệm.
+Emergency access must support resilience while keeping accountability clear. Where platforms allow, use distinct personal emergency identities to improve attribution.
 
-Nếu buộc phải có tài khoản khẩn cấp dùng chung, cần xác định người được kích hoạt, người giữ phương tiện xác thực, cơ chế giám sát và cách kiểm tra sau sử dụng. Việc kiểm tra khả dụng phải được lập kế hoạch để không tạo ra hoạt động quản trị không kiểm soát.
+If a shared emergency account is unavoidable, define who may activate it, who holds authenticators, monitoring mechanisms, and post-use checks. Availability tests must be planned so they do not create uncontrolled admin activity.
 
-Không thiết kế cơ chế khẩn cấp phụ thuộc hoàn toàn vào đúng thành phần mà nó cần thay thế khi có sự cố. Sau mỗi lần sử dụng, rà soát hành động, kết thúc phiên và xử lý các secret hoặc yếu tố đã bị tiết lộ theo chính sách.
+Do not design emergency mechanisms depending completely on the exact component they must replace during an outage. After each use, review actions, end sessions, and handle exposed secrets or factors per policy.
 
-## 10. Xoay credential và thu hồi phiên là hai việc khác nhau
+## 10. Credential rotation and session revocation are distinct
 
-**Xoay credential** là thay bí mật hoặc phương tiện xác thực. **Thu hồi phiên** là làm mất khả năng tiếp tục sử dụng trạng thái đã được cấp sau xác thực.
+**Credential rotation** is replacing a secret or authentication factor. **Session revocation** is invalidating continued use of already-granted post-authentication state.
 
-Đổi mật khẩu có thể ngăn đăng nhập mới bằng mật khẩu cũ nhưng không nhất thiết vô hiệu hóa:
+Changing a password can prevent new logins with the old password, yet does not necessarily invalidate:
 
-- Cookie phiên hiện có.
-- Access token hoặc refresh token.
-- Khóa API hoặc khóa SSH riêng.
-- Phiên ở ứng dụng tích hợp khác.
-- Credential mới mà người sử dụng đã tạo trước khi bị thu hồi.
+- Existing session cookies.
+- Access tokens or refresh tokens.
+- Separate API keys or SSH keys.
+- Sessions in other integrated applications.
+- New credentials created by the user before revocation.
 
-Tác động chính xác phụ thuộc hệ thống. Cần kiểm chứng cơ chế thực tế, không suy từ thông báo “đổi mật khẩu thành công”.
+Exact effects depend on the system. Verify actual behavior rather than inferring from a "password changed successfully" notice.
 
-Một quy trình xoay credential vận hành được nên bao gồm:
+An operational credential rotation workflow should include:
 
-1. Xác định tài khoản đích, các consumer và các đường xác thực khác.
-2. Ngăn việc cấp thêm quyền hoặc mở thêm phiên nếu tình huống yêu cầu.
-3. Thay credential bằng cơ chế được hệ thống hỗ trợ.
-4. Cập nhật vault và consumer hợp lệ qua kênh an toàn.
-5. Xác nhận truy cập hợp lệ hoạt động và credential cũ bị từ chối.
-6. Thu hồi các phiên, token và phương tiện khác theo phạm vi sự kiện.
-7. Ghi nhận kết quả, thất bại và biện pháp khắc phục.
+1. Identify target account, consumers, and other auth paths.
+2. Block issuing new rights or opening new sessions if the situation warrants.
+3. Rotate credentials via a system-supported mechanism.
+4. Update the vault and legitimate consumers over secure channels.
+5. Confirm legitimate access works and old credentials are rejected.
+6. Revoke sessions, tokens, and other artifacts per event scope.
+7. Record results, failures, and remediation steps.
 
-Nếu hệ thống và vault không còn đồng bộ sau khi đổi mật khẩu, phải xử lý trạng thái đó trước khi mở lại truy cập. Không khôi phục một secret đã bị lộ chỉ để làm cho kiểm tra đăng nhập thành công.
+If the system and vault fall out of sync after a password change, resolve that state before reopening access. Never restore a compromised secret simply to make login tests pass.
 
-Trong sự cố nghi bị chiếm tài khoản, có thể cần khóa hoặc cô lập ngay theo quy trình ứng cứu, đồng thời bảo toàn bằng chứng. Nhịp xử lý của một sự cố không nhất thiết giống thay đổi bảo trì thông thường.
+In suspected account compromises, immediate locking or isolation per incident response may be needed alongside evidence preservation. Incident cadence need not mirror routine maintenance changes.
 
-## 11. Ví dụ hồ sơ quản lý và chuỗi log
+## 11. Example governance records and log chains
 
-Các ví dụ sau minh họa dữ liệu cần quản lý; đây không phải schema hay cấu hình của một sản phẩm cụ thể.
+The examples below illustrate data to manage; they are not schemas or configs for a specific product.
 
-### 11.1. Hồ sơ tài khoản
+### 11.1. Account record
 
 ```json
 {
@@ -392,11 +392,11 @@ Các ví dụ sau minh họa dữ liệu cần quản lý; đây không phải s
 }
 ```
 
-`credentialRef` là tham chiếu giả định tới vault, không phải secret. Hồ sơ cần được bổ sung tập quyền thực tế, khả năng thu hồi từng loại token và những giới hạn của tích hợp.
+`credentialRef` is a hypothetical reference to a vault, not a secret. Records must also include actual permissions, per-token revocation capabilities, and integration limits.
 
-Thời hạn 30 phút trong hồ sơ chỉ có ý nghĩa khi có cơ chế thực thi. Nếu broker không thể kết thúc phiên đích như mô tả, phải sửa thiết kế hoặc ghi nhận giới hạn; không giữ một nhãn “đã cưỡng chế” chỉ để hoàn thiện biểu mẫu.
+The 30-minute limit in the record only matters when enforced. If the broker cannot terminate target sessions as described, fix the design or document the limit; never keep an "enforced" label merely to fill out a form.
 
-### 11.2. Bản ghi liên kết người dùng và phiên
+### 11.2. User-to-session correlation record
 
 ```json
 {
@@ -415,91 +415,91 @@ Thời hạn 30 phút trong hồ sơ chỉ có ý nghĩa khi có cơ chế thự
 }
 ```
 
-`targetSessionRef` phải là mã tương quan không có khả năng dùng để xác thực. Không đưa cookie phiên, bearer token, mật khẩu, TOTP seed hoặc mã khôi phục vào log.
+`targetSessionRef` must be a non-authenticating correlation ID. Never put session cookies, bearer tokens, passwords, TOTP seeds, or recovery codes into logs.
 
-### 11.3. Đánh giá sức mạnh của bằng chứng
+### 11.3. Evaluating evidence strength
 
-Một chuỗi sự kiện có thể có dạng:
+An event sequence might look like:
 
 ```text
-02:00:00Z  employee-lan vượt qua MFA cá nhân
-02:00:05Z  req-481 được phê duyệt cho mục đích sửa địa chỉ
-02:00:08Z  broker-session-173 mở phiên target-correlation-628
-02:15:00Z  ứng dụng ghi sửa order-481 trong target-correlation-628
-02:25:00Z  phiên kết thúc; ứng dụng xác nhận phiên không còn hiệu lực
+02:00:00Z  employee-lan passes personal MFA
+02:00:05Z  req-481 approved for address correction
+02:00:08Z  broker-session-173 opens session target-correlation-628
+02:15:00Z  app logs edit on order-481 within target-correlation-628
+02:25:00Z  session ends; app confirms session is no longer valid
 ```
 
-Chuỗi này hỗ trợ liên kết hành động với Lan nếu các mã phiên được ánh xạ đáng tin cậy và đường truy cập đã được kiểm soát. Nếu ứng dụng không ghi mã phiên và nhiều người cùng hoạt động, chỉ trùng thời gian là chưa đủ để kết luận.
+This chain supports attributing the action to Lan if session IDs map reliably and access paths are controlled. If the app logs no session ID and multiple people operate concurrently, timestamp overlap alone is insufficient to conclude attribution.
 
-Log cần được bảo vệ khỏi sửa/xóa trái phép, đồng bộ thời gian và giới hạn người đọc. Việc ghi hình hoặc ghi chi tiết phiên còn cần giới hạn dữ liệu thu thập, quyền truy cập và thời hạn lưu phù hợp; không ghi bí mật xác thực để đổi lấy khả năng quan sát.
+Logs must be protected against unauthorized alteration/deletion, time-synchronized, and access-restricted. Screen or session recording also requires minimizing captured data, restricting access, and setting suitable retention; never record authentication secrets for observability.
 
-## 12. Tình huống: một người rời nhóm vận hành
+## 12. Scenario: someone leaves the operations team
 
-Nhóm vận hành có Lan, Minh và Huy. Ứng dụng giao nhận cũ chỉ hỗ trợ một tài khoản `legacy-operator`. Ban đầu, cả nhóm biết mật khẩu, OTP gửi vào điện thoại của Minh và log ứng dụng chỉ ghi tên tài khoản chung.
+An operations team has Lan, Minh, and Huy. A legacy delivery app supports only one account `legacy-operator`. Initially, everyone knew the password, OTPs went to Minh's phone, and app logs recorded only the shared account name.
 
-Minh chuyển bộ phận. Nếu chỉ xóa Minh khỏi nhóm trên IdP:
+Minh transfers departments. Simply removing Minh from the IdP group leaves gaps:
 
-- Minh có thể đăng nhập trực tiếp bằng mật khẩu đã biết.
-- Điện thoại của Minh vẫn có thể nhận OTP hoặc thực hiện khôi phục.
-- Cookie phiên cũ có thể tiếp tục hoạt động.
-- Các khóa do Minh tạo trong ứng dụng có thể vẫn còn hiệu lực.
+- Minh can log in directly using the known password.
+- Minh's phone can still receive OTPs or trigger recovery.
+- Old session cookies may remain active.
+- Keys Minh created inside the app may still be valid.
 
-Một cách xử lý phù hợp với tình huống này:
+An appropriate handling plan for this scenario:
 
-| Việc cần làm | Mục đích |
+| Action needed | Purpose |
 | --- | --- |
-| Thu hồi quyền của Minh trên IdP, vault và broker | Chặn cấp quyền mới qua luồng được quản lý |
-| Hủy yêu cầu chờ và kết thúc các phiên liên quan | Ngăn việc dùng lại phê duyệt hoặc tiếp tục phiên cũ |
-| Thay mật khẩu chung vì Minh đã biết mật khẩu | Làm mất hiệu lực secret đã tiết lộ |
-| Thay yếu tố MFA và kênh khôi phục do Minh kiểm soát | Ngăn xác thực hoặc chiếm lại tài khoản qua đường khác |
-| Kiểm kê và thu hồi token/khóa liên quan | Xử lý credential độc lập với mật khẩu |
-| Cấu hình đường truy cập qua broker nếu khả thi | Giảm khả năng tiếp tục phát tán secret và đăng nhập ngoài luồng |
-| Kiểm tra lại với Lan và Huy | Xác nhận người còn quyền vẫn làm việc được |
-| Lưu bằng chứng thu hồi và giới hạn còn lại | Cho phép đánh giá kết quả theo khả năng thực tế |
+| Revoke Minh's rights on IdP, vault, and broker | Block new grants via managed flows |
+| Cancel pending requests and end related sessions | Prevent reusing approvals or continuing old sessions |
+| Rotate the shared password since Minh knew it | Invalidate the disclosed secret |
+| Replace MFA factors and recovery channels Minh controlled | Prevent authenticating or reclaiming the account via other paths |
+| Inventory and revoke related tokens/keys | Handle credentials independent of passwords |
+| Enforce brokered access if feasible | Reduce further secret sprawl and out-of-band logins |
+| Re-verify with Lan and Huy | Confirm authorized users can still work |
+| Store revocation evidence and remaining limits | Enable realistic outcome assessment |
 
-Nếu hệ thống không thể phân biệt phiên của Minh với hai người còn lại, có thể phải kết thúc toàn bộ phiên của tài khoản chung rồi cho người hợp lệ mở lại phiên. Cần điều phối tác động vận hành; không giả định luôn thu hồi riêng được một người.
+If the system cannot separate Minh's sessions from the other two, all shared-account sessions may need termination before authorized users reopen sessions. Coordinate operational impact; never assume per-user selective revocation is always possible.
 
-Sau thay đổi, Lan và Huy dùng danh tính cá nhân để mở phiên qua broker. Ứng dụng vẫn chỉ có tài khoản chung, nên đây là kiểm soát bù trừ. Kế hoạch chuyển sang tài khoản cá nhân tại ứng dụng vẫn cần được theo dõi.
+After the change, Lan and Huy use personal identities to open brokered sessions. The app still has only one shared account, so this remains a compensating control. A plan to migrate to individual app accounts still requires tracking.
 
-## 13. Kiểm tra kết quả quản lý bằng hành vi thực tế
+## 13. Verifying governance via actual behavior
 
-Hoàn tất một ticket không đủ để chứng minh tài khoản đã được quản lý đúng. Khi triển khai hoặc diễn tập quy trình, nên xác nhận các kết quả có thể quan sát được:
+Closing a ticket does not prove an account is properly governed. When deploying or rehearsing workflows, confirm observable outcomes:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Người chưa được cấp quyền yêu cầu mở phiên | Bị từ chối và có sự kiện kiểm toán |
-| Người hợp lệ nhưng chưa đáp ứng MFA hoặc điều kiện thiết bị | Không được mở phiên theo chính sách đã thiết kế |
-| Người bị thu hồi thử mở phiên mới | Bị từ chối trên mọi đường còn được cung cấp |
-| Phiên có quyền sử dụng đã hết hạn | Không tiếp tục thao tác vượt thời hạn đã cam kết |
-| Sử dụng mật khẩu cũ sau sự kiện bắt buộc xoay | Bị hệ thống đích từ chối |
-| Dùng token cũ sau khi đã xử lý thu hồi | Bị từ chối theo cơ chế và thời gian hiệu lực đã xác định |
-| Có truy cập trực tiếp ngoài broker | Bị chặn, hoặc được phát hiện và xử lý theo giới hạn đã chấp nhận |
-| Cần truy vết một thay đổi nhạy cảm | Liên kết được người, yêu cầu, phiên và hành động với mức chắc chắn đã công bố |
+| Unauthorized person requests a session | Denied with an audit event |
+| Authorized user fails MFA or device conditions | Session denied per designed policy |
+| Revoked person tries opening a new session | Denied across every remaining provisioned path |
+| Session whose access grant expired | Cannot keep acting past committed limit |
+| Using old password after mandatory rotation | Rejected by target system |
+| Using old token after revocation handling | Rejected per defined mechanism and validity window |
+| Direct login outside the broker | Blocked, or detected and handled within accepted limits |
+| Tracing a sensitive change | Links person, request, session, and action with declared confidence |
 
-Việc kiểm tra credential cũ phải được thực hiện trong phạm vi được phép, qua quy trình an toàn, tránh gây khóa tài khoản hoặc gián đoạn ngoài dự kiến. Nếu chưa thể kiểm tra một kết quả, cần lưu rõ trạng thái và cách xác nhận thay thế.
+Testing old credentials must happen within authorized scope via safe procedures, avoiding lockouts or unintended outages. When an outcome cannot be tested directly, record status and alternative verification clearly.
 
-Các số đo hữu ích gồm số tài khoản dùng chung có chủ sở hữu, số ngoại lệ quá hạn, tỷ lệ phiên liên kết được với cá nhân, số đăng nhập ngoài luồng và thời gian từ sự kiện thu hồi đến lúc mọi đường truy cập liên quan mất hiệu lực.
+Useful measurements include shared accounts with owners, overdue exceptions, share of sessions attributable to individuals, out-of-band logins, and time from revocation event to invalidation across related paths.
 
-Không dùng số lượng tài khoản giảm như thước đo duy nhất. Gộp nhiều tài khoản ít quyền vào một tài khoản dùng chung quyền lớn có thể làm số lượng giảm trong khi rủi ro tăng.
+Never use reduced account counts as a sole metric. Merging multiple low-privilege accounts into one high-privilege shared account lowers counts while increasing risk.
 
-## 14. Những cách làm sai thường gặp
+## 14. Common poor practices
 
-| Cách làm | Vì sao chưa giải quyết được vấn đề | Hướng xử lý |
+| Practice | Why it fails to solve the problem | Remediation |
 | --- | --- | --- |
-| Để mật khẩu trong tài liệu nội bộ | Khó kiểm soát bản sao và người đã đọc | Quản lý secret có kiểm soát truy cập; ưu tiên môi giới phiên |
-| Bật MFA nhưng cả nhóm dùng cùng seed | Không nhận diện được từng người; bản sao khó thu hồi | MFA cá nhân ở đầu vào và quản lý yếu tố đích riêng |
-| Xóa người khỏi nhóm rồi coi như hoàn tất | Secret, phiên và token đã cấp có thể còn hoạt động | Thu hồi trên toàn bộ đường truy cập liên quan |
-| Đổi mật khẩu rồi coi mọi phiên đã kết thúc | Trạng thái phiên có thể độc lập với mật khẩu | Xác minh và thực hiện thu hồi phiên/token |
-| Dùng tài khoản một người làm tài khoản chung | Sai chủ sở hữu; phụ thuộc cá nhân và khó offboarding | Chuyển sang danh tính cá nhân hoặc ngoại lệ được quản lý |
-| Cho cả người và batch job dùng một tài khoản | Khó xoay secret mà không ảnh hưởng workload | Tách danh tính và tập quyền |
-| Cho rằng vault giải quyết mọi vấn đề kiểm toán | Vault có thể chỉ ghi ai lấy secret | Bổ sung liên kết phiên/hành động và chặn đường đi vòng |
-| Chỉ dựa vào IP để quy trách nhiệm | Nhiều người có thể dùng chung nguồn mạng | Sử dụng danh tính cá nhân và tương quan phiên đáng tin cậy |
-| Giữ ngoại lệ vĩnh viễn vì hệ thống vẫn chạy | Không có động lực khắc phục giới hạn | Đặt chủ sở hữu, mốc rà soát và phương án thay thế |
+| Storing passwords in internal docs | Hard to control copies and readers | Access-controlled secret management; prefer session brokering |
+| Enabling MFA yet sharing one seed | Cannot identify individuals; copies hard to revoke | Personal MFA at entry and separate target-factor management |
+| Removing user from group and marking done | Known secrets, sessions, and issued tokens may still work | Revoke across all related access paths |
+| Changing password and assuming all sessions ended | Session state may be independent of password | Verify and execute session/token revocation |
+| Using one person's account as a shared account | Wrong owner; personal dependency and hard offboarding | Switch to personal identities or managed exceptions |
+| Having humans and batch jobs share an account | Hard to rotate secrets without breaking workloads | Separate identities and permission sets |
+| Assuming a vault solves all auditing | Vault may only log who checked out a secret | Add session/action correlation and block bypass paths |
+| Relying solely on IP for attribution | Multiple people can share network sources | Use personal identities and reliable session correlation |
+| Keeping exceptions forever because the system runs | No incentive to fix limitations | Assign owners, review milestones, and replacement plans |
 
-## 15. Nguyên tắc cần ghi nhớ
+## 15. Principles to remember
 
-Shared account là một quyết định về mô hình danh tính và trách nhiệm, không chỉ là cách lưu một mật khẩu cho cả nhóm.
+A shared account is a decision about identity models and accountability, not merely how to store a password for a team.
 
-Ưu tiên để mỗi người sử dụng danh tính riêng và được cấp quyền lên cùng tài nguyên. Khi hệ thống buộc phải dùng một tài khoản đích chung, hãy quản lý riêng vòng đời tài khoản và vòng đời quyền của từng người; bảo vệ credential, MFA và khôi phục; kiểm soát phiên; và lưu bằng chứng đủ để hiểu ai đã làm gì.
+Prefer giving each person an individual identity granted permissions on shared resources. When a system forces a shared target account, manage the account lifecycle and per-person access lifecycle separately; protect credentials, MFA, and recovery; control sessions; and keep evidence sufficient to understand who did what.
 
-Mọi tuyên bố như “đã thu hồi”, “đã hết hạn” hoặc “có thể truy vết” phải tương ứng với khả năng thực thi của hệ thống. Giới hạn chưa khắc phục được cần có người chịu trách nhiệm, thời hạn rà soát và hướng thay thế.
+Claims like "revoked," "expired," or "traceable" must align with actual system enforcement capabilities. Unresolved limitations need an owner, review deadline, and migration path.

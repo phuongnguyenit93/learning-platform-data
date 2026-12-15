@@ -1,144 +1,144 @@
-# East-west isolation: cô lập lưu lượng nội bộ để hạn chế di chuyển ngang
+# East-West Isolation: Isolating Internal Traffic to Limit Lateral Movement
 
-**East-west isolation** là việc kiểm soát những kết nối giữa các máy, workload, ứng dụng hoặc vùng mạng **bên trong** hạ tầng, kể cả những đối tượng được đặt trong cùng một mạng hoặc cùng một môi trường đám mây. Mục tiêu không phải làm mọi thành phần ngừng giao tiếp, mà là chỉ cho phép **các luồng cần thiết cho nghiệp vụ** và ngăn một thiết bị hoặc dịch vụ đã bị xâm nhập dễ dàng tiếp cận các tài sản khác.
+**East-west isolation** is the practice of controlling connections between machines, workloads, applications, or network zones **inside** the infrastructure—including components placed within the same network or cloud environment. The goal is not to stop components from communicating altogether, but to allow only **business-necessary flows** and prevent a compromised device or service from easily reaching other assets.
 
-Trong chương **Segmentation** của học phần **SECURITY_NETWORK_SECURITY**, east-west isolation là một lớp phòng vệ trọng yếu, bổ sung cho firewall biên, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, Wi-Fi và kiến trúc cloud. Bài học tập trung vào nguyên tắc phân đoạn, mô hình luồng truy cập, vị trí thực thi policy, triển khai trên LAN/cloud/Kubernetes, giám sát và kiểm chứng.
+Within the **Segmentation** chapter of the **SECURITY_NETWORK_SECURITY** module, east-west isolation is a critical defense layer complementing perimeter firewalls, VPNs, IDS/IPS, connection authentication, DNS protection, Wi-Fi, and cloud architecture. This lesson focuses on segmentation principles, access flow modeling, policy enforcement placement, LAN/cloud/Kubernetes implementation, monitoring, and verification.
 
-Sau bài này, người học có thể phân biệt lưu lượng east-west với north-south; giải thích vì sao firewall biên không đủ để ngăn lateral movement; thiết kế policy cho phép theo nguồn–đích–giao thức–cổng hoặc danh tính workload; và kiểm thử cả kết nối hợp lệ lẫn kết nối bị từ chối.
+After this lesson, learners will be able to distinguish east-west from north-south traffic; explain why perimeter firewalls cannot stop lateral movement alone; design allow policies by source–destination–protocol–port or workload identity; and test both legitimate and denied connections.
 
-## 1. East-west traffic là gì?
+## 1. What Is East-West Traffic?
 
-Trong tài liệu mạng, hai hướng lưu lượng thường được mô tả như sau:
+In networking documentation, two traffic directions are commonly described:
 
-| Thuật ngữ | Ý nghĩa chính | Ví dụ |
+| Term | Primary Meaning | Examples |
 |---|---|---|
-| **North-south traffic** | Lưu lượng đi giữa hệ thống nội bộ và mạng/người dùng bên ngoài ranh giới đang xét | Internet → website public; nhân viên từ xa → VPN gateway |
-| **East-west traffic** | Lưu lượng giữa các hệ thống hoặc vùng cùng thuộc phạm vi nội bộ đang xét | App → database; pod → pod; VM → VM; máy nhân viên → file server |
-| **East-west isolation** | Hạn chế các kết nối nội bộ dựa trên chính sách cụ thể | Chỉ App được gọi TCP/5432 tới DB; mạng khách không được truy cập máy quản trị |
+| **North-south traffic** | Traffic moving between internal systems and external networks/users outside the boundary under consideration | Internet → public website; remote employee → VPN gateway |
+| **East-west traffic** | Traffic between systems or zones within the same internal scope under consideration | App → database; pod → pod; VM → VM; employee machine → file server |
+| **East-west isolation** | Restricting internal connections based on explicit policies | Only App may call TCP/5432 to DB; guest network cannot reach admin hosts |
 
-Đây là cách **mô tả theo ranh giới kiến trúc**, không phải thuộc tính tuyệt đối của một gói tin. Một kết nối đi từ cloud VPC này sang cloud VPC khác qua private peering có thể được coi là east-west ở phạm vi doanh nghiệp, nhưng lại là lưu lượng vượt ranh giới giữa hai VPC. Tương tự, lưu lượng từ VPN tới database là kết nối nội bộ sau khi đã vào VPN nhưng vẫn cần kiểm soát ở ranh giới danh tính và phân đoạn.
+These are **descriptions relative to an architectural boundary**, not absolute properties of a packet. A connection from one cloud VPC to another over private peering may be seen as east-west at the enterprise scale, yet it crosses a boundary between two VPCs. Similarly, traffic from VPN to database is internal after entering the VPN, yet still requires identity and segmentation boundary controls.
 
 ~~~mermaid
 flowchart LR
-    U[Internet / remote user] -->|North-south| E[Firewall / VPN biên]
+    U[Internet / remote user] -->|North-south| E[Perimeter Firewall / VPN]
     E --> FE[Frontend]
     FE -->|East-west| APP[Application]
     APP -->|East-west| DB[(Database)]
     APP -->|East-west| CACHE[(Cache)]
-    STAFF[Máy nhân viên] -->|East-west| FILE[File server]
+    STAFF[Employee Machine] -->|East-west| FILE[File Server]
 ~~~
 
-**Điểm quan trọng:** có firewall ở đường Internet vào frontend không chứng minh rằng frontend, application, database và các máy nội bộ đã được cô lập với nhau.
+**Crucial point:** having a firewall between the Internet and the frontend does not prove that frontend, application, database, and internal hosts are isolated from one another.
 
-## 2. Vì sao cần cô lập east-west?
+## 2. Why Is East-West Isolation Necessary?
 
-### 2.1. Bài toán lateral movement
+### 2.1. The Lateral Movement Problem
 
-**Lateral movement (di chuyển ngang)** là quá trình một đối thủ tận dụng quyền, cấu hình hoặc kết nối có sẵn từ một điểm đã kiểm soát để tiếp cận thêm máy, dịch vụ, tài khoản hoặc tài sản. Một kịch bản đơn giản:
+**Lateral movement** is the process by which an adversary leverages existing permissions, configurations, or connections from a compromised foothold to reach additional hosts, services, accounts, or assets. A simple scenario:
 
-1. Một máy trạm của nhân viên bị chiếm quyền ở mức tài khoản thông thường.
-2. Máy đó vẫn được kết nối LAN hoặc VPN và có thể gửi yêu cầu đến các dịch vụ nội bộ.
-3. Nếu mạng cho phép **mọi máy nói chuyện với mọi máy**, đối thủ có nhiều đích để khảo sát và thử lạm dụng thông tin đăng nhập, dịch vụ chia sẻ, công cụ quản trị hoặc ứng dụng nội bộ.
-4. Nếu mạng áp **deny-by-default** cho những luồng không cần thiết, số lượng đích trực tiếp được tiếp cận giảm. Đối thủ phải vượt thêm một ranh giới hoặc tìm đường hợp lệ khác.
+1. An employee workstation is compromised at a standard user privilege level.
+2. That machine remains connected to the LAN or VPN and can send requests to internal services.
+3. If the network lets **every machine talk to every machine**, the adversary has many targets to probe and attempt abusing credentials, shared services, admin tools, or internal apps.
+4. If the network enforces **deny-by-default** for unnecessary flows, the set of directly reachable targets shrinks. The adversary must cross another boundary or find a legitimate path to abuse.
 
 ~~~text
-Không có phân đoạn nội bộ phù hợp:
+Without proper internal segmentation:
 
-Host đã bị chiếm ----> Web server
+Compromised Host ----> Web server
                   \--> Database
                    \-> Backup server
-                    -> Hệ thống quản trị
+                    -> Management system
 
-Có cô lập theo vai trò:
+With role-based isolation:
 
-Host đã bị chiếm ----> Intranet HTTPS (được phép)
+Compromised Host ----> Intranet HTTPS (permitted)
                     X-> Database TCP/5432
                     X-> Backup SMB
-                    X-> SSH vào Management
+                    X-> SSH into Management
 ~~~
 
-Dấu **X** trong sơ đồ biểu thị luồng bị từ chối bởi kiểm soát phù hợp. Nó **không** có nghĩa endpoint đã an toàn tuyệt đối: đối thủ có thể tiếp tục lạm dụng một ứng dụng được phép truy cập nếu có quyền hay lỗ hổng tương ứng.
+The **X** marks in the diagram indicate flows blocked by appropriate controls. It does **not** mean the endpoint is completely safe: an adversary can still abuse an allowed application if corresponding privileges or vulnerabilities exist.
 
-### 2.2. Giảm blast radius
+### 2.2. Reducing Blast Radius
 
-**Blast radius** là phạm vi tác động khi một thành phần bị hỏng hoặc bị xâm nhập. Phân đoạn tốt giúp giảm số hệ thống mà một workload bị chiếm có thể trực tiếp tiếp cận, nhờ đó thu hẹp khả năng lan truyền sự cố hoặc mã độc và hỗ trợ khoanh vùng điều tra.
+**Blast radius** is the scope of impact when a component fails or is compromised. Good segmentation limits how many systems a compromised workload can directly reach, shrinking incident or malware spread and aiding containment during investigations.
 
-Ví dụ: một container xử lý ảnh chỉ cần gọi API metadata nội bộ có thể bị hạn chế mọi kết nối đến cơ sở dữ liệu thanh toán. Nếu container bị chiếm, kẻ tấn công sẽ không có đường mạng trực tiếp đến DB qua policy đã được kiểm chứng. Tuy nhiên, nếu API metadata được phép làm trung gian truy cập DB bằng quyền quá rộng, rủi ro vẫn tồn tại ở tầng ứng dụng.
+For example, an image-processing container that only needs an internal metadata API can be blocked from all connections to the billing database. If the container is compromised, an attacker has no direct network path to the DB under verified policy. However, if the metadata API acts as an over-privileged proxy into the DB, risk persists at the application layer.
 
-### 2.3. Những mục tiêu cần phân biệt
+### 2.3. Objectives to Distinguish
 
-East-west isolation có thể phục vụ nhiều mục tiêu:
+East-west isolation can serve several objectives:
 
-- **Confidentiality:** giảm khả năng một đối thủ từ vùng ít tin cậy kết nối đến nơi lưu dữ liệu nhạy cảm.
-- **Integrity:** giới hạn những nguồn có thể gửi lệnh hoặc yêu cầu thay đổi dữ liệu đến dịch vụ nội bộ.
-- **Availability:** hạn chế một số dạng lan truyền, truy cập ngoài mong đợi và quá tải giữa vùng, dù vẫn cần kiểm soát DoS, dự phòng và capacity planning.
-- **Compliance và audit:** chứng minh rằng luồng giao tiếp giữa các vùng được định nghĩa, giám sát và phê duyệt.
-- **Khả năng vận hành:** xác định rõ dependency thật giữa ứng dụng, từ đó có cơ sở quản lý thay đổi và xử lý sự cố.
+- **Confidentiality:** reduces the chance of an adversary in a less-trusted zone connecting to sensitive data stores.
+- **Integrity:** restricts which sources can send commands or state-changing requests to internal services.
+- **Availability:** limits certain propagation patterns, unexpected access, and inter-zone overload—though DoS controls, redundancy, and capacity planning remain necessary.
+- **Compliance and auditing:** demonstrates that inter-zone communication flows are defined, monitored, and approved.
+- **Operability:** clarifies true application dependencies, providing a foundation for change management and incident response.
 
-Mỗi mục tiêu cần có tiêu chí kiểm chứng. Một sơ đồ VLAN đẹp mắt không phải bằng chứng rằng mọi luồng ngoài danh sách đã bị chặn.
+Each objective needs verification criteria. A neat VLAN diagram is not proof that every unlisted flow is blocked.
 
-## 3. Các ranh giới tin cậy trong mạng nội bộ
+## 3. Trust Boundaries Inside the Internal Network
 
-**Trust boundary (ranh giới tin cậy)** là nơi thay đổi giả định về quyền truy cập, danh tính hoặc mức độ nhạy cảm của tài sản. Một mạng nội bộ có thể có các vùng:
+A **trust boundary** is where assumptions about access rights, identity, or asset sensitivity change. An internal network may include these zones:
 
-| Vùng | Thành phần tiêu biểu | Nguyên tắc truy cập |
+| Zone | Typical Components | Access Principle |
 |---|---|---|
-| Guest / BYOD | Khách, thiết bị cá nhân chưa quản lý | Chỉ các dịch vụ được cấp, thường không đến LAN nhạy cảm |
-| Staff | Máy trạm nhân viên | Truy cập frontend, dịch vụ theo vai trò; tránh kết nối trực tiếp DB |
-| Web / frontend | Reverse proxy và máy phục vụ web | Giao tiếp đến application backend qua cổng được phê duyệt |
-| Application | Service xử lý nghiệp vụ | Chỉ được gọi các backend, queue, cache, DB cần thiết |
-| Data | Database, kho secrets, storage nhạy cảm | Nhận kết nối từ workload định danh và được cấp quyền |
-| Management | Jump host, switch/controller, monitoring | Chỉ role/quy trình quản trị được phép |
-| Backup / recovery | Backup server, repository | Quyền truy cập hạn chế, kiểm soát xóa/sửa và tài khoản độc lập |
-| Control plane cloud | API quản trị IAM/network/cluster | Phân quyền mạnh; theo dõi thay đổi chính sách |
+| Guest / BYOD | Visitors, unmanaged personal devices | Only granted services; normally barred from sensitive LANs |
+| Staff | Employee workstations | Access frontend and services by role; avoid direct DB connections |
+| Web / frontend | Reverse proxies and web servers | Communicate with application backends over approved ports |
+| Application | Business-processing services | Call only required backends, queues, caches, and DBs |
+| Data | Databases, secret vaults, sensitive storage | Accept connections from identified, authorized workloads |
+| Management | Jump hosts, switches/controllers, monitoring | Only authorized administrative roles/workflows |
+| Backup / recovery | Backup servers, repositories | Restricted access, delete/modify controls, independent accounts |
+| Cloud control plane | IAM/network/cluster management APIs | Strong authorization; track policy modifications |
 
-Không nên coi một vùng là “đáng tin” chỉ vì có tên **internal** hoặc **production**. Một workload ở production vẫn có thể bị chiếm và dùng quyền được cấp để gửi yêu cầu không mong muốn.
+Never assume a zone is "trusted" merely because it is named **internal** or **production**. A production workload can still be compromised and use its granted paths to issue unwanted requests.
 
-### 3.1. Vị trí trong mạng và danh tính là hai yếu tố khác nhau
+### 3.1. Network Location and Identity Are Two Different Factors
 
-Rule theo địa chỉ IP/CIDR trả lời **gói đến từ địa chỉ nào tại điểm thực thi**. Nó không luôn xác định được người dùng hoặc dịch vụ thực sự:
+IP/CIDR rules answer **which address the packet arrived from at the enforcement point**. They do not always identify the true user or service:
 
-- Một máy có thể đổi IP qua DHCP.
-- Nhiều máy có thể chia sẻ một IP nguồn khi đi qua NAT hoặc proxy.
-- Workload trong môi trường cloud có thể được tạo/hủy và đổi IP.
-- Kẻ kiểm soát một host có thể sử dụng những kết nối mà chính host đó được phép thực hiện.
+- A machine can change IPs via DHCP.
+- Multiple machines can share one source IP behind NAT or a proxy.
+- Cloud workloads can be created/destroyed and change IPs.
+- Someone controlling a host can use whatever connections that host is allowed to make.
 
-Do đó, cùng với mạng phân đoạn, hệ thống nhạy cảm thường dùng **802.1X/NAC, workload identity, mTLS, IAM, xác thực ứng dụng và quyền dữ liệu tối thiểu**. Cô lập mạng giúp thu hẹp reachability; danh tính và ủy quyền tiếp tục quyết định ai được làm gì sau khi kết nối đến dịch vụ.
+Therefore, alongside network segmentation, sensitive systems often employ **802.1X/NAC, workload identity, mTLS, IAM, application authentication, and least-privilege data access**. Network isolation narrows reachability; identity and authorization decide who may do what once connected to a service.
 
-## 4. Các mức độ phân đoạn và cách thực thi
+## 4. Segmentation Levels and Enforcement Mechanisms
 
-Có nhiều cơ chế để cô lập east-west, mỗi cơ chế có phạm vi áp dụng khác nhau.
+Multiple mechanisms can isolate east-west traffic, each with a different scope.
 
-| Cơ chế | Điểm thực thi điển hình | Phạm vi kiểm soát | Giới hạn |
+| Mechanism | Typical Enforcement Point | Control Scope | Limitations |
 |---|---|---|---|
-| **VLAN / phân đoạn L2** | Switch, AP, bridge | Chia broadcast domain và nhóm thiết bị | VLAN một mình không phải rule phân quyền giữa các VLAN; không chặn host cùng VLAN nói chuyện |
-| **Subnet / routing L3** | Router, switch L3 | Tách miền IP và xác định điểm định tuyến | Nếu định tuyến liên subnet không có ACL/firewall, vẫn có thể giao tiếp |
-| **Firewall liên vùng / ACL** | Firewall, router, switch, gateway | Match source/destination/protocol/port, zone, state | Chỉ áp với traffic thực sự đi qua điểm thực thi |
-| **Host-based firewall** | OS của server/endpoint | Chặn/cho luồng tại chính host, kể cả host cùng VLAN | Policy phân tán khó quản trị nếu không tự động hóa |
-| **Distributed firewall / microsegmentation** | Hypervisor, agent hoặc datapath workload | Cô lập chi tiết giữa VM/container/workload, đôi khi cùng subnet | Phụ thuộc chính sách nhãn/identity và năng lực nền tảng |
-| **Cloud security group / network firewall** | NIC/VM, VPC/VNet, subnet gateway | Giới hạn ingress/egress theo chính sách cloud | State, thứ tự và tính năng tùy nhà cung cấp |
-| **Kubernetes NetworkPolicy** | CNI/datapath hỗ trợ | Kiểm soát pod ingress/egress theo selector, CIDR và port | Không mọi cluster/CNI hỗ trợ giống nhau; cần xét DNS, node và traffic đặc thù |
-| **Service mesh / mTLS authorization** | Proxy/sidecar/ambient datapath | Xác thực workload, kiểm soát kết nối theo danh tính/dịch vụ | Chỉ bảo vệ traffic đi qua enforcement phù hợp; không thay thế mọi kiểm soát L3/L4 |
+| **VLAN / L2 segmentation** | Switch, AP, bridge | Splits broadcast domains and device groups | VLAN alone is not an inter-VLAN permission rule; does not stop same-VLAN hosts from talking |
+| **Subnet / L3 routing** | Router, L3 switch | Separates IP domains and defines routing points | If inter-subnet routing lacks ACLs/firewalls, hosts still communicate |
+| **Inter-zone firewall / ACL** | Firewall, router, switch, gateway | Matches source/dest/protocol/port, zone, state | Applies only to traffic actually traversing the enforcement point |
+| **Host-based firewall** | Server/endpoint OS | Blocks/allows flows on the host itself, even same-VLAN hosts | Distributed policies are hard to govern without automation |
+| **Distributed firewall / microsegmentation** | Hypervisor, agent, or workload datapath | Granular isolation among VMs/containers/workloads, sometimes in same subnet | Relies on label/identity policies and platform capabilities |
+| **Cloud security group / network firewall** | NIC/VM, VPC/VNet, subnet gateway | Restricts ingress/egress via cloud policies | Statefulness, rule ordering, and features vary by provider |
+| **Kubernetes NetworkPolicy** | Supported CNI/datapath | Controls pod ingress/egress by selectors, CIDRs, and ports | Not all clusters/CNIs behave identically; account for DNS, nodes, and special traffic |
+| **Service mesh / mTLS authorization** | Proxy/sidecar/ambient datapath | Authenticates workloads, controls connections by service identity | Protects only traffic traversing enforcement; does not replace all L3/L4 controls |
 
-**Microsegmentation** thường chỉ việc đưa ranh giới kiểm soát đến gần từng workload, ứng dụng hoặc nhóm ứng dụng nhỏ, thay vì cho phép toàn bộ các máy trong một subnet truy cập lẫn nhau. Microsegmentation có thể triển khai bằng distributed firewall, host firewall, CNI policy hoặc công nghệ khác; không có một sản phẩm duy nhất bắt buộc.
+**Microsegmentation** usually refers to bringing control boundaries close to individual workloads, applications, or small application groups, instead of allowing every host in a subnet to reach every other. It can be implemented with distributed firewalls, host firewalls, CNI policies, or other technologies; no single product is mandatory.
 
-### 4.1. VLAN tách broadcast domain nhưng không đủ
+### 4.1. VLANs Separate Broadcast Domains but Are Not Enough
 
-Giả sử VLAN 10 là nhân viên và VLAN 30 là database. Một router định tuyến giữa hai VLAN:
+Suppose VLAN 10 is employees and VLAN 30 is databases, with a router routing between them:
 
 ~~~text
-Staff VLAN 10 ---- Switch L2 ---- L3 gateway ---- DB VLAN 30
-                                        |
-                                 ACL / Firewall?
+Staff VLAN 10 ---- L2 Switch ---- L3 Gateway ---- DB VLAN 30
+                                      |
+                               ACL / Firewall?
 ~~~
 
-Nếu gateway định tuyến tự do, chỉ đổi tên VLAN và subnet **không chặn** các kết nối từ Staff đến DB. Phải có rule tại điểm định tuyến hoặc host/workload. Ngược lại, hai máy trong **cùng VLAN 10** có thể truyền frame trực tiếp qua switch, nên một firewall đặt giữa VLAN 10 và VLAN 30 không thể tự kiểm soát luồng Staff ↔ Staff.
+If the gateway routes freely, merely giving VLANs and subnets distinct names **does not block** Staff-to-DB connections. Rules are needed at the routing point or host/workload. Conversely, two hosts in **the same VLAN 10** exchange frames directly across the switch, so a firewall sitting between VLAN 10 and VLAN 30 cannot control Staff ↔ Staff flows.
 
-Đây là nguyên nhân thường gặp của nhận định sai **“đã tách VLAN nghĩa là mọi traffic nội bộ đã bị cô lập”**.
+This is a common cause of the misconception **"splitting VLANs means all internal traffic is isolated."**
 
-### 4.2. Phân đoạn bằng host và distributed firewall
+### 4.2. Segmentation via Host and Distributed Firewalls
 
-Đưa điểm thực thi tới host hoặc hypervisor có thể giải quyết vấn đề cùng subnet:
+Moving enforcement to the host or hypervisor solves the same-subnet problem:
 
 ~~~text
               VLAN 20 / subnet 10.20.20.0/24
@@ -146,25 +146,25 @@ Nếu gateway định tuyến tự do, chỉ đổi tên VLAN và subnet **khôn
        |                                  |
     Host FW A                         Host FW B
        |                                  |
-  Cho TCP/443 từ                    Chặn SSH từ App-A
-  frontend hợp lệ                    nếu không có nhu cầu
+  Allow TCP/443 from                 Block SSH from App-A
+  valid frontend                     if unneeded
 ~~~
 
-Một hệ thống quản trị tập trung có thể phân phối policy dựa trên **nhãn** như role=app, environment=prod, owner=team-a. Tuy nhiên nhãn và quyền được thay nhãn phải đáng tin: nếu đối thủ có thể tự gán nhãn **role=database-admin** cho workload của mình, chính sách phân đoạn có nguy cơ bị vượt qua qua control plane.
+A central management plane can distribute policies by **labels** such as `role=app`, `environment=prod`, `owner=team-a`. However, labels and label-modification rights must be trustworthy: if an adversary can self-assign `role=database-admin` to their workload, segmentation can be bypassed via the control plane.
 
-## 5. Xác định luồng east-west theo nguồn, đích và nhu cầu nghiệp vụ
+## 5. Defining East-West Flows by Source, Destination, and Business Need
 
-Bước đầu tiên là xác định **ai cần kết nối đến ai, bằng giao thức và cổng nào**. Với TCP/UDP, có thể mô tả bằng các trường:
+First determine **who needs to connect to whom, using which protocol and port**. For TCP/UDP, describe each flow with:
 
 ~~~text
 Source zone / source workload / source IP
 Destination zone / destination workload / destination IP
 L4 protocol, destination port
-Direction, connection state, identity nếu có
+Direction, connection state, identity if available
 Action, log, owner, justification
 ~~~
 
-Ví dụ, ứng dụng thanh toán cần gọi PostgreSQL:
+For example, a billing app calling PostgreSQL:
 
 ~~~text
 Source:      payment-api (App zone)
@@ -172,57 +172,57 @@ Destination: payment-db (Data zone)
 Protocol:    TCP
 Dest. port:  5432
 Action:      ALLOW
-Reason:      Truy xuất giao dịch
+Reason:      Transaction queries
 ~~~
 
-Như vậy khác với một rule **ALLOW App zone → Data zone ANY PORT**. Rule sau dễ tạo đường truy cập không cần thiết tới các dịch vụ quản trị hoặc DB khác.
+Contrast this with **ALLOW App zone → Data zone ANY PORT**, which easily exposes admin services or unrelated DBs.
 
-### 5.1. Ma trận kết nối minh họa
+### 5.1. Illustrative Connectivity Matrix
 
-| ID | Nguồn | Đích | Giao thức/cổng đích | Kỳ vọng | Chủ sở hữu/lý do |
+| ID | Source | Destination | Protocol / Dest Port | Expected | Owner / Rationale |
 |---|---|---|---|---|---|
-| EW-01 | Frontend | Application API | TCP/8443 | Allow | Web gọi API |
-| EW-02 | Application API | Database | TCP/5432 | Allow | Giao dịch nghiệp vụ |
-| EW-03 | Application API | Cache | TCP/6379 | Allow | Đọc/ghi cache |
-| EW-04 | Workload hợp lệ | Internal DNS resolver | UDP/53, TCP/53 | Allow | Phân giải tên |
-| EW-05 | Monitoring | Agent/metrics endpoint | TCP/9100 (nếu dùng) | Allow | Thu thập telemetry |
-| EW-06 | Backup service | Backup endpoint/DB theo thiết kế | Cổng, chiều và quyền cụ thể | Allow có điều kiện | Sao lưu |
-| EW-07 | Staff | Database trực tiếp | TCP/5432 | Deny | Staff chỉ qua ứng dụng |
-| EW-08 | Guest | App/Data/Management | All không được cấp | Deny | Tách vùng không tin cậy |
-| EW-09 | App zone | Management | TCP/22, 3389 | Deny mặc định | Không cho đường quản trị ngang |
-| EW-10 | Workload bất kỳ ngoài danh sách | Tài sản nhạy cảm | Luồng mới chưa cấp | Deny mặc định | Quyền tối thiểu |
+| EW-01 | Frontend | Application API | TCP/8443 | Allow | Web calls API |
+| EW-02 | Application API | Database | TCP/5432 | Allow | Business transactions |
+| EW-03 | Application API | Cache | TCP/6379 | Allow | Read/write cache |
+| EW-04 | Valid workload | Internal DNS resolver | UDP/53, TCP/53 | Allow | Name resolution |
+| EW-05 | Monitoring | Agent/metrics endpoint | TCP/9100 (if used) | Allow | Telemetry collection |
+| EW-06 | Backup service | Backup endpoint/DB per design | Specific port, direction, and auth | Conditional allow | Backups |
+| EW-07 | Staff | Direct database | TCP/5432 | Deny | Staff accesses only via app |
+| EW-08 | Guest | App/Data/Management | All unapproved | Deny | Isolate untrusted zone |
+| EW-09 | App zone | Management | TCP/22, 3389 | Default deny | No lateral admin paths |
+| EW-10 | Unlisted workloads | Sensitive assets | Unapproved new flows | Default deny | Least privilege |
 
-Các port là ví dụ; phải thay bằng giao thức thực tế, kể cả mTLS, gRPC, database proxy hoặc cổng riêng của từng hệ thống. Dịch vụ quản lý có thể cần kết nối hai chiều hoặc một đường agent outbound; nên quan sát hoạt động thực trước khi chốt rule.
+Ports are illustrative; substitute actual protocols including mTLS, gRPC, database proxies, or custom service ports. Management services may require bidirectional connections or outbound agent paths; observe real behavior before locking rules.
 
-### 5.2. Default deny theo vùng nhạy cảm
+### 5.2. Default Deny Around Sensitive Zones
 
-**Default deny** có nghĩa một luồng mới không nằm trong danh sách được cho phép sẽ bị chặn tại điểm kiểm soát tương ứng. Với mạng nội bộ, cách thường dùng là:
+**Default deny** means new flows not on the allowlist are blocked at the corresponding control point. Inside an internal network, the standard sequence is:
 
-1. Xác định tập workload và traffic quan trọng cần bảo vệ.
-2. Thiết lập baseline các luồng hợp lệ.
-3. Cho phép chính xác những luồng bắt buộc.
-4. Từ chối những luồng mới không được cấp.
-5. Ghi log/telemetry đủ để phát hiện cả lỗi nghiệp vụ và hành vi đáng ngờ.
+1. Identify critical workloads and traffic to protect.
+2. Baseline legitimate flows.
+3. Explicitly permit required flows.
+4. Deny unapproved new flows.
+5. Collect enough logs/telemetry to catch both business breakages and suspicious activity.
 
-Default deny không có nghĩa chặn bừa mọi gói phản hồi: firewall stateful thường cho phép traffic phản hồi thuộc kết nối đã được cấp. Với ACL stateless, phải mô tả luồng chiều về rõ ràng.
+Default deny does not mean blindly dropping return packets: stateful firewalls typically permit return traffic belonging to approved sessions. With stateless ACLs, specify return flows explicitly.
 
-### 5.3. Không chỉ dùng destination port
+### 5.3. Do Not Rely Only on Destination Port
 
-Cho phép TCP/443 từ mọi workload tới mọi đích không tạo cô lập có ý nghĩa: hầu hết dịch vụ nội bộ và API quản trị có thể dùng 443. Với tài sản quan trọng, nên giới hạn **cả nguồn, đích, giao thức/cổng và danh tính** khi nền tảng hỗ trợ.
+Allowing TCP/443 from every workload to every destination provides weak isolation: most internal services and admin APIs can listen on 443. For critical assets, constrain **source, destination, protocol/port, and identity** wherever the platform supports it.
 
-Cũng không mặc định TCP/443 là HTTPS an toàn: ứng dụng có thể chạy giao thức khác trên port đó, TLS có thể kết thúc ở proxy, và quyền ứng dụng vẫn cần được kiểm tra.
+Also never assume TCP/443 always means safe HTTPS: apps can run non-HTTPS protocols on that port, TLS may terminate at a proxy, and application authorization still needs verification.
 
-## 6. Thiết kế một kiến trúc east-west isolation
+## 6. Designing an East-West Isolation Architecture
 
-Giả sử doanh nghiệp có:
+Suppose an enterprise has:
 
 ~~~mermaid
 flowchart TD
     Internet[Internet] --> EDGE[Firewall / Reverse Proxy]
     EDGE --> FE[Frontend VLAN 10]
-    FE --> FW[Firewall liên vùng]
+    FE --> FW[Inter-zone Firewall]
     FW --> API[Application VLAN 20]
-    API --> HFW[Host/Distributed policy]
+    API --> HFW[Host/Distributed Policy]
     HFW --> DB[(Database VLAN 30)]
     HFW --> CACHE[(Cache VLAN 40)]
     STAFF[Staff VLAN 50] --> FW
@@ -232,135 +232,135 @@ flowchart TD
     VPN[Admin VPN] --> FW
 ~~~
 
-Đây là sơ đồ logic. Hệ thống thực có thể dùng cùng VLAN cho nhiều workload, overlay SDN, cloud VPC hoặc Kubernetes; điều kiện quan trọng là **lưu lượng thực đi qua đúng điểm thực thi chính sách**.
+This is a logical diagram. Real systems may place multiple workloads in one VLAN, SDN overlay, cloud VPC, or Kubernetes cluster; the essential condition is that **actual traffic passes through the right policy enforcement point**.
 
-### 6.1. Chọn trust boundary
+### 6.1. Choosing Trust Boundaries
 
-Đặt ranh giới tối thiểu giữa:
+Place boundaries at minimum between:
 
-- Guest/IoT và Staff.
-- Staff và App/Data.
-- Frontend public và backend nhạy cảm.
-- Application với DB, cache, queue và secret store.
-- Workload thông thường và Management/Control plane.
-- Production với staging/dev/test.
-- Backup với các máy nghiệp vụ và mạng người dùng.
-- Đơn vị, khách hàng hoặc tenant khác nhau khi yêu cầu cách ly cao.
+- Guest/IoT and Staff.
+- Staff and App/Data.
+- Public frontend and sensitive backends.
+- Application and DB, cache, queue, and secret stores.
+- Normal workloads and Management/Control plane.
+- Production and staging/dev/test.
+- Backups and business servers/user networks.
+- Separate business units, customers, or tenants when high isolation is needed.
 
-Tách quá thô để nhiều dịch vụ khác độ nhạy trong cùng một zone có thể làm thiếu ranh giới. Tách quá nhỏ khi chưa hiểu dependency sẽ gây gián đoạn, rule khó quản trị và nguy cơ mở ngoại lệ quá rộng sau sự cố. Phạm vi policy nên dựa vào **tài sản và luồng nghiệp vụ**.
+Coarse zoning that mixes varying sensitivities in one zone leaves gaps. Over-splitting before understanding dependencies causes outages, unmanageable rules, and broad post-incident exceptions. Scope policies around **assets and business flows**.
 
-### 6.2. Đặt policy trên đường dữ liệu thực tế
+### 6.2. Placing Policy on the Actual Data Path
 
-Ví dụ hai VM cùng subnet có thể chuyển qua switch/virtual switch mà không đi qua firewall gateway. Muốn chặn VM-A → VM-B cần một trong các điểm kiểm soát có thể thấy luồng đó, như host firewall, distributed firewall hoặc thay đổi kiến trúc định tuyến.
+For instance, two VMs in the same subnet exchange traffic across a switch/virtual switch without crossing a firewall gateway. Blocking VM-A → VM-B requires a control point in that path, such as a host firewall, distributed firewall, or routing architecture change.
 
-Trong cloud, một số traffic giữa workload cùng subnet/VPC có thể được lọc bởi security group hoặc distributed policy tại NIC; network ACL ở subnet lại có ranh giới và đặc tính khác. **Không giả định tất cả lưu lượng cloud đều đi qua một firewall trung tâm**, kể cả khi sơ đồ có vẽ nó.
+In the cloud, traffic between workloads in the same subnet/VPC may be filtered by security groups or NIC-level distributed policies, while subnet network ACLs have different boundaries and properties. **Never assume all cloud traffic passes through a central firewall**, even if a diagram draws one.
 
-### 6.3. Thiết kế đường quản trị riêng
+### 6.3. Designing Separate Administrative Paths
 
-Máy ứng dụng thông thường không nên có quyền trực tiếp SSH/RDP đến hàng loạt máy khác. Có thể giới hạn quyền quản trị vào **jump host/bastion, VPN quản trị, PAM và nhóm được xác thực**.
+Regular application servers should not hold direct SSH/RDP access to fleets of other servers. Restrict administration via **jump hosts/bastions, admin VPNs, PAM, and authenticated groups**.
 
-Cần cân nhắc các công cụ quản lý cấu hình, backup, giám sát và sửa lỗi thường có quyền rộng. Những luồng đó phải có owner, logging, xác thực mạnh và chính sách truy cập cụ thể; không vì chúng mang nhãn “management” mà cấp quyền đến mọi tài sản.
+Evaluate configuration management, backup, monitoring, and troubleshooting tools, which often hold wide privileges. Those flows need owners, logging, strong authentication, and explicit access policies—never grant blanket access to all assets simply because a tool is labeled "management."
 
-## 7. Stateful, stateless và chiều kết nối
+## 7. Stateful, Stateless, and Connection Direction
 
-**Stateful firewall** theo dõi kết nối đã được cho phép; phản hồi phù hợp với phiên có thể được chấp nhận mà không cần mở cổng động cho toàn bộ mạng. **Stateless ACL** đánh giá từng gói độc lập, có thể cần rule chiều về với source/destination đảo chiều.
+A **stateful firewall** tracks allowed connections; matching return packets for an active session are accepted without opening dynamic ports network-wide. A **stateless ACL** inspects each packet independently and may require reverse rules with swapped sources/destinations.
 
-Một luồng TCP đến DB:
+A TCP flow to a DB:
 
 ~~~text
-Ứng dụng                          Database
+Application                       Database
 10.20.20.21:52011  ------->  10.20.30.15:5432   TCP SYN
 10.20.20.21:52011  <-------  10.20.30.15:5432   TCP SYN-ACK
 10.20.20.21:52011  ------->  10.20.30.15:5432   TCP ACK / data
 ~~~
 
-Rule cho kết nối mới nên nhắm **destination port 5432**, không nhầm với source port động 52011. Nếu có thiết bị stateless trên đường phản hồi, phải kiểm tra policy cho **DB:5432 → App:ephemeral port**. NAT và proxy có thể thay IP hoặc port ở điểm quan sát.
+Rules for new connections should target **destination port 5432**, not the dynamic source port 52011. If stateless devices sit on the return path, check policies for **DB:5432 → App:ephemeral port**. NAT and proxies can alter IPs or ports at observation points.
 
-UDP không có bắt tay như TCP; một số firewall tạo trạng thái theo cặp địa chỉ/cổng và timeout. Với DNS, phải xét cả UDP/53 và TCP/53 nếu luồng yêu cầu. ICMP/ICMPv6 không dùng cổng TCP/UDP và có một số loại thông báo thiết yếu cho hoạt động mạng; chặn tất cả có thể làm hỏng Path MTU Discovery hoặc Neighbor Discovery.
+UDP lacks a handshake like TCP; some firewalls track pseudo-state by address/port pairs and timeouts. For DNS, evaluate both UDP/53 and TCP/53 where required. ICMP/ICMPv6 have no TCP/UDP ports and include message types vital to networking; blocking all of them can break Path MTU Discovery or Neighbor Discovery.
 
-**Không đủ để nói “đã allow một chiều” rồi mặc định ứng dụng sẽ hoạt động.** Đường đi, chiều về, state tracking, routing bất đối xứng và host firewall đều có thể ảnh hưởng.
+**Saying "one direction is allowed" does not guarantee the application works.** Paths, return flows, state tracking, asymmetric routing, and host firewalls all affect connectivity.
 
-## 8. Cô lập east-west với switch, VLAN và firewall nội bộ
+## 8. East-West Isolation with Switches, VLANs, and Internal Firewalls
 
-### 8.1. Tách mạng người dùng và mạng máy chủ
+### 8.1. Separating User Networks from Server Networks
 
-Một thiết kế LAN có thể dùng VLAN theo chức năng:
+A LAN design can assign VLANs by function:
 
-| VLAN | Vai trò | Quy tắc đề xuất |
+| VLAN | Role | Recommended Rules |
 |---|---|---|
-| 10 | Frontend | Chỉ nhận luồng public/Staff được cấp, chỉ gọi API đã định |
-| 20 | Application | Gọi DB/cache/DNS/queue theo danh sách cần thiết |
-| 30 | Database | Chỉ nhận luồng từ App/backup/monitoring được phê duyệt |
-| 50 | Staff | Truy cập frontend và dịch vụ nội bộ qua cổng cụ thể |
-| 60 | Guest | Internet và các dịch vụ khách được phép; không vào Management/Data |
-| 99 | Management | Giới hạn theo bastion, NAC và tài khoản quản trị |
+| 10 | Frontend | Accept only authorized public/Staff flows; call only designated APIs |
+| 20 | Application | Call DB/cache/DNS/queue per required allowlist |
+| 30 | Database | Accept only approved App/backup/monitoring flows |
+| 50 | Staff | Access frontend and internal services over specific ports |
+| 60 | Guest | Internet and permitted guest services; barred from Management/Data |
+| 99 | Management | Restricted to bastion, NAC, and admin accounts |
 
-Những VLAN này chỉ là ví dụ số. Phải cấu hình VLAN access/trunk, định tuyến và policy ở điểm giao tiếp giữa các VLAN. **Tách VLAN làm giảm broadcast domain; ACL/firewall mới thể hiện điều kiện kết nối liên VLAN**, nếu không có cơ chế khác hạn chế.
+These VLAN numbers are examples. Configure access/trunk VLANs, routing, and policies where VLANs interconnect. **Splitting VLANs shrinks broadcast domains; ACLs/firewalls enforce inter-VLAN connectivity conditions**, unless another mechanism restricts them.
 
-### 8.2. Trong cùng một VLAN
+### 8.2. Within the Same VLAN
 
-Một tập máy Windows cùng subnet có thể giao tiếp trực tiếp qua switching. Nếu mục tiêu là chặn máy người dùng truy cập SMB của máy người dùng khác, cần xét **host firewall, client isolation, private VLAN/protected port, phân nhóm endpoint hoặc distributed firewall**, tùy thiết bị và ứng dụng.
+Windows hosts sharing a subnet can communicate directly via switching. To block one user machine from reaching another's SMB shares, consider **host firewalls, client isolation, private VLANs/protected ports, endpoint grouping, or distributed firewalls**, depending on gear and apps.
 
-Nên phân biệt các kỹ thuật:
+Distinguish the techniques:
 
-- **Port isolation/private VLAN:** hạn chế tương tác L2 giữa các cổng/endpoint theo cơ chế thiết bị.
-- **Host firewall:** giới hạn ingress/egress ngay trên máy, có thể match IP, port, profile, chương trình hoặc danh tính tùy nền tảng.
-- **Microsegmentation agent/SDN:** áp policy cho nhóm workload, kể cả khi chúng cùng subnet.
-- **Routing qua firewall:** chuyển một số luồng qua điểm thực thi policy có kiểm soát, với điều kiện topology thật sự bảo đảm mọi đường bắt buộc đi qua.
+- **Port isolation / private VLANs:** restrict L2 interaction between ports/endpoints via switch features.
+- **Host firewall:** filters ingress/egress directly on the host by IP, port, profile, process, or identity depending on OS.
+- **Microsegmentation agent / SDN:** applies policies to workload groups even inside the same subnet.
+- **Routing via firewall:** forces selected flows through a controlled policy point, provided topology guarantees no bypass paths.
 
-Không có cơ chế nào mặc định thay thế xác thực ứng dụng hoặc giải quyết mọi loại tấn công ở L2 như ARP/ND manipulation; cần bảo vệ L2, NAC và giám sát riêng khi phù hợp.
+No single mechanism automatically replaces application authentication or resolves all L2 attacks like ARP/ND spoofing; apply L2 protections, NAC, and monitoring where appropriate.
 
-## 9. East-west isolation trong cloud
+## 9. East-West Isolation in the Cloud
 
-Cloud có thể cung cấp security group, firewall quản lý, network ACL, route table, private endpoint, workload identity và network telemetry. Những công cụ này khác nhau theo nhà cung cấp; cần xác minh ngữ nghĩa thực tế thay vì áp một mô hình duy nhất.
+Clouds offer security groups, managed firewalls, network ACLs, route tables, private endpoints, workload identities, and network telemetry. Tools vary by provider; verify actual semantics instead of applying one universal assumption.
 
-### 9.1. Security group và network ACL
+### 9.1. Security Groups and Network ACLs
 
-| Thuộc tính | Security group của nhiều nền tảng | Network ACL hoặc policy tại subnet |
+| Attribute | Security Groups (Many Platforms) | Network ACLs or Subnet Policies |
 |---|---|---|
-| Điểm áp | Thường gắn với NIC/VM/workload | Gắn với subnet hoặc điểm mạng tương ứng |
-| Cách chọn nguồn/đích | CIDR, SG/object reference hoặc cơ chế tương đương | Thường IP/CIDR, protocol và port |
-| Trạng thái phiên | Nhiều SG (ví dụ AWS SG) là **stateful** | Một số cloud NACL (ví dụ AWS NACL) là **stateless** |
-| Allow/Deny | Có sản phẩm chủ yếu là rule allow | Có thể hỗ trợ allow/deny và thứ tự |
-| Chiều về | Tùy state tracking của nền tảng | Có thể cần rule riêng cho ephemeral port |
+| Attachment point | Typically NIC/VM/workload | Attached to subnet or network boundary |
+| Source/dest matching | CIDR, SG/object references, or equivalent | Usually IP/CIDR, protocol, and port |
+| Session state | Many SGs (e.g., AWS SGs) are **stateful** | Some cloud NACLs (e.g., AWS NACLs) are **stateless** |
+| Allow/Deny | Some products use allow-only rules | Can support ordered allow/deny rules |
+| Return direction | Handled by platform state tracking | May require explicit rules for ephemeral ports |
 
-**Ví dụ AWS:** security group cho DB thường có thể cho phép TCP/5432 từ **security group của app** thay vì toàn bộ VPC CIDR. Tuy nhiên quyền thực tế phụ thuộc các SG gắn với tài nguyên, quan hệ tham chiếu, route, NACL, policy tổ chức và cấu hình DB. NACL stateless có thể cần cho phép traffic phản hồi thích hợp theo chiều và dải port động.
+**AWS example:** a DB security group can permit TCP/5432 from the **app security group** rather than the entire VPC CIDR. Effective access still depends on attached SGs, group references, routes, NACLs, org policies, and DB configuration. Stateless NACLs may need explicit rules for return traffic directions and ephemeral port ranges.
 
-**Ví dụ Azure/GCP:** network security group, firewall rule và policy trong các nền tảng đó có cách gắn tài nguyên, độ ưu tiên, implied rules và state tracking khác nhau. Không chép nguyên cú pháp hoặc suy luận thứ tự từ AWS sang sản phẩm khác.
+**Azure/GCP examples:** network security groups, firewall rules, and policies in those clouds have different attachment models, priorities, implied rules, and state tracking. Do not copy syntax or rule-order assumptions from AWS to another provider.
 
-### 9.2. East-west giữa VPC/VNet, vùng và tài khoản cloud
+### 9.2. East-West Across VPCs/VNets, Regions, and Cloud Accounts
 
-Các kết nối private peering, transit hub, VPN site-to-site hoặc private link có thể tạo đường giữa các vùng mạng trước đó tách biệt. Một route hợp lệ **không tự động cho phép traffic**, nhưng cũng không bảo đảm đã có firewall giữa các workload.
+Private peering, transit hubs, site-to-site VPNs, or private links can connect previously isolated network domains. A valid route **does not permit traffic by itself**, nor does it prove a firewall exists between workloads.
 
-Cần kiểm tra **cả data plane và control plane**:
+Inspect **both the data plane and the control plane**:
 
-- Data plane: route, network ACL, SG, firewall, host policy, DNS, load balancer.
-- Control plane: ai có thể sửa SG, route table, IAM role, private endpoint, cluster policy hoặc log cấu hình?
-- Identity plane: workload có credential/token nào để truy cập dịch vụ?
-- Telemetry: flow logs, audit logs, thay đổi policy, sự kiện truy cập có đủ để điều tra không?
+- Data plane: routes, network ACLs, SGs, firewalls, host policies, DNS, load balancers.
+- Control plane: who can modify SGs, route tables, IAM roles, private endpoints, cluster policies, or logging configs?
+- Identity plane: what credentials/tokens does a workload hold to access services?
+- Telemetry: are flow logs, audit logs, policy changes, and access events sufficient for investigation?
 
-Nếu một tài khoản IAM bị lộ có quyền tự mở SG của DB, cô lập ban đầu có thể bị vô hiệu bằng thay đổi cấu hình. Do đó cần IAM tối thiểu, phân tách nhiệm vụ, approval, audit và guardrail độc lập với người quản trị workload.
+If a compromised IAM principal has rights to open the DB security group, initial isolation can be undone via configuration change. Enforce least-privilege IAM, separation of duties, approvals, audits, and guardrails independent of workload admins.
 
-### 9.3. Serverless và dịch vụ được quản lý
+### 9.3. Serverless and Managed Services
 
-Một hệ thống có thể sử dụng serverless functions, managed database hoặc API dịch vụ cloud không đặt cùng subnet như VM thông thường. Hãy xem dịch vụ hỗ trợ những tùy chọn **private endpoint, mạng gắn VPC/VNet, service perimeter, IAM và policy theo danh tính** nào.
+Systems may use serverless functions, managed databases, or cloud APIs outside normal VM subnets. Check what **private endpoints, VPC/VNet integration, service perimeters, IAM, and identity-based policies** each service supports.
 
-Không đồng nhất việc có tên “private” với không thể truy cập từ nguồn khác; phải xác minh public exposure, endpoint policy, DNS, route và quyền dịch vụ.
+Do not equate "private" with unreachable from other sources; verify public exposure, endpoint policies, DNS, routes, and service permissions.
 
-## 10. Cô lập pod và dịch vụ trong Kubernetes
+## 10. Isolating Pods and Services in Kubernetes
 
-Kubernetes có mô hình mạng pod-to-pod; **namespace tự nó không phải firewall**. Trong nhiều cluster, pod ở namespace khác nhau vẫn có thể trao đổi mạng nếu không có policy chặn. Kubernetes **NetworkPolicy** là một API khai báo rule ingress/egress, được thực thi bởi **CNI/datapath có hỗ trợ**. Nếu CNI không thực thi, có đối tượng NetworkPolicy vẫn chưa chứng minh cô lập hoạt động.
+Kubernetes uses a pod-to-pod networking model; **namespaces are not firewalls by themselves**. In many clusters, pods in different namespaces communicate freely unless blocked by policy. Kubernetes **NetworkPolicy** is an API declaring ingress/egress rules, enforced by a **supporting CNI/datapath**. If the CNI does not enforce it, existing NetworkPolicy objects do not prove isolation is active.
 
-### 10.1. Ví dụ: DB chỉ nhận từ API được chỉ định
+### 10.1. Example: DB Accepts Traffic Only from a Designated API
 
-Giả sử:
+Assume:
 
-- Namespace **data** có label **zone=data** và các pod DB mang label **app=postgres**.
-- Namespace **apps** có label **zone=apps** và các pod API mang label **app=payment-api**.
-- DB lắng nghe TCP/5432.
-- Chỉ API được kết nối DB theo đường pod ingress; các nguồn khác mặc định bị từ chối bởi policy trong phạm vi này.
+- Namespace **data** has label **zone=data** and DB pods carry **app=postgres**.
+- Namespace **apps** has label **zone=apps** and API pods carry **app=payment-api**.
+- DB listens on TCP/5432.
+- Only the API may reach DB via pod ingress; other sources are denied by default within this policy scope.
 
-Hai NetworkPolicy minh họa được áp ở namespace **data**:
+Two illustrative NetworkPolicies applied in namespace **data**:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -397,309 +397,309 @@ spec:
           port: 5432
 ~~~
 
-**Cách đọc:**
+**How to read this:**
 
-1. Policy đầu tiên chọn **mọi pod trong namespace data** và cô lập chiều ingress của chúng; không có danh sách ingress allow nên luồng ingress đến các pod đó phải được một policy phù hợp khác cho phép.
-2. Policy thứ hai chọn pod có label **app=postgres** trong namespace data và cho phép ingress TCP/5432 từ những pod **đồng thời** nằm trong namespace mang label **zone=apps** và mang label **app=payment-api**.
-3. Hai selector namespace và pod **nằm trong cùng một phần tử danh sách from**, vì vậy kết hợp bằng AND. Nếu viết thành **hai phần tử from riêng**, policy sẽ cho phép một hợp rộng hơn theo OR; đây là lỗi dễ mắc.
-4. Các NetworkPolicy có hiệu lực được **cộng gộp quyền allow** theo từng chiều, không tuân theo nguyên tắc first-match như ACL truyền thống. Một policy khác cho phép nguồn rộng hơn vẫn có thể mở thêm đường vào DB.
-5. Ví dụ chỉ định nghĩa **ingress tại DB**. Nếu API bị cô lập egress, cần có policy **egress tại namespace nguồn** cho phép đi tới DB và các dependency cần thiết.
-6. Policy không đồng nghĩa đã xác thực DB; vẫn phải kiểm tra PostgreSQL auth, quyền user, TLS và secrets.
+1. The first policy selects **all pods in namespace `data`** and isolates their ingress; without an allow ingress list, incoming flows to those pods must be granted by another matching policy.
+2. The second policy selects pods labeled **app=postgres** in namespace `data` and allows TCP/5432 ingress from pods that **simultaneously** reside in a namespace labeled **zone=apps** and carry pod label **app=payment-api**.
+3. The namespace and pod selectors **reside in the same `from` list item**, combining via AND. Writing **two separate `from` items** creates a broader OR match—a common mistake.
+4. Effective NetworkPolicies **aggregate allow permissions** per direction rather than using first-match ordering like traditional ACLs. Another broader policy can still open additional paths to DB.
+5. This example defines only **DB ingress**. If the API has egress isolation, a matching **egress policy in the source namespace** is needed for DB and required dependencies.
+6. Policy does not authenticate the DB; verify PostgreSQL auth, user roles, TLS, and secrets.
 
-Để kịch bản hoạt động như mô tả, phải gắn label đúng cho namespace và pod bằng quy trình quản trị cluster; bảo vệ quyền sửa label/policy, kiểm tra CNI và luồng traffic thực tế. Những thành phần dùng **hostNetwork**, NodePort, CNI đặc thù, service mesh hoặc đường qua node có thể có hành vi khác nhau tùy nền tảng; cần test trong cluster tương ứng.
+For this scenario to work as described, namespace and pod labels must be governed via cluster administration; protect label/policy edit rights, verify CNI behavior, and test real traffic. Workloads using **hostNetwork**, NodePort, specialized CNIs, service meshes, or node-level paths behave differently by platform; test inside the target cluster.
 
-### 10.2. Default deny egress và dependency bị quên
+### 10.2. Default Deny Egress and Forgotten Dependencies
 
-Nếu thêm **default deny egress** tại namespace apps, API có thể bị mất khả năng:
+Adding **default deny egress** to namespace `apps` can break the API's ability to:
 
-- Gửi DNS đến CoreDNS hoặc NodeLocal DNSCache.
-- Kết nối DB, cache, message broker và API cần thiết.
-- Gọi services ngoài cluster theo chính sách.
-- Gửi telemetry tới collector.
-- Truy cập dịch vụ cấp chứng chỉ hoặc identity nếu kiến trúc yêu cầu.
+- Send DNS queries to CoreDNS or NodeLocal DNSCache.
+- Reach DBs, caches, message brokers, and required APIs.
+- Call external services permitted by policy.
+- Ship telemetry to collectors.
+- Reach certificate-issuance or identity services if required.
 
-**Không nên mở egress toàn bộ để sửa nhanh** nếu mục tiêu là cô lập. Trước tiên xác định DNS path, CIDR và loại endpoint, rồi thêm rule hẹp cho những luồng cần thiết. Khi dùng Service IP, kube-proxy hoặc eBPF datapath, thời điểm DNAT và cách NetworkPolicy áp lên gói có thể khác nhau; nên kiểm tra thực tế sau khi deploy.
+**Never open all egress as a quick fix** when isolation is the goal. First identify the DNS path, CIDRs, and endpoint types, then add narrow rules for needed flows. With Service IPs, kube-proxy, or eBPF datapaths, DNAT timing and NetworkPolicy evaluation points vary; verify behavior after deployment.
 
-### 10.3. Kiểm tra policy hiện có
+### 10.3. Inspecting Existing Policies
 
-Trong môi trường Kubernetes được phép quản trị, các lệnh sau **chỉ đọc** trạng thái:
+In an authorized Kubernetes environment, these commands are **read-only**:
 
 ~~~bash
-# Xem các network policy trong cluster
+# List network policies across the cluster
 kubectl get networkpolicy -A
 
-# Xem nội dung policy thuộc namespace data
+# Inspect policy details in namespace data
 kubectl describe networkpolicy -n data
 
-# Kiểm tra nhãn namespace và pod để phát hiện selector sai
+# Check namespace and pod labels to catch selector mismatches
 kubectl get namespaces --show-labels
 kubectl get pods -n data --show-labels
 kubectl get pods -n apps --show-labels
 ~~~
 
-Sự tồn tại của policy trong API server chưa đủ. Cần thử luồng **được phép và bị cấm** từ pod/nguồn có quyền được tạo trong lab, rồi đối chiếu flow logs hoặc telemetry của CNI, log ứng dụng và route.
+Seeing a policy in the API server is insufficient. Test both **permitted and prohibited** flows from authorized lab pods/sources, then compare CNI flow logs/telemetry, app logs, and routes.
 
-## 11. Kết hợp identity, mTLS và Zero Trust
+## 11. Combining Identity, mTLS, and Zero Trust
 
-Cách ly theo mạng giới hạn **reachability**. **mTLS (mutual TLS)** bổ sung xác thực hai chiều và bảo vệ kênh trong phạm vi kết nối TLS. Một hệ thống Zero Trust thường không tin tưởng chỉ vì lưu lượng đến từ địa chỉ nội bộ; mỗi yêu cầu cần được xác minh theo danh tính, quyền và bối cảnh phù hợp.
+Network isolation restricts **reachability**. **mTLS (mutual TLS)** adds mutual authentication and channel protection within the TLS session. A Zero Trust system does not trust traffic merely because it originates from an internal IP; each request is verified by identity, permissions, and context.
 
-Các lớp có thể vận hành cùng nhau:
+Layers can operate together:
 
 ~~~text
 1) Network segmentation / host firewall:
-   App chỉ kết nối được DB TCP/5432.
+   App can connect only to DB TCP/5432.
 
 2) Workload authentication:
-   DB/proxy xác minh danh tính App bằng chứng chỉ/token thích hợp.
+   DB/proxy verifies App's identity via certificate/token.
 
 3) Application/database authorization:
-   Danh tính App chỉ được đọc/ghi bảng và thao tác cần thiết.
+   App's identity can read/write only required tables and operations.
 
 4) Audit + monitoring:
-   Theo dõi truy cập, quyền, thay đổi chính sách và hành vi bất thường.
+   Track access, privileges, policy changes, and anomalous behavior.
 ~~~
 
-**Chú ý ranh giới:** mTLS không tự ngăn app đã được xác thực lạm dụng quyền nghiệp vụ, và không tự chặn gói làm nghẽn mạng trước khi phiên được xác thực. Ngược lại, chỉ chặn IP/port không xác thực được lời gọi ứng dụng. Nếu dùng service mesh, phải chắc rằng traffic mục tiêu **không bypass** được điểm thực thi mTLS/authorization qua đường khác.
+**Watch the boundaries:** mTLS does not prevent an authenticated app from abusing business permissions, nor does it block network floods before session auth. Conversely, IP/port filtering does not authenticate application calls. If using a service mesh, ensure target traffic **cannot bypass** mTLS/authorization enforcement via alternate paths.
 
-Với VPN, việc người dùng vượt qua bước xác thực tunnel chỉ có nghĩa họ được tạo kết nối VPN theo chính sách. Hệ thống còn cần giới hạn đến đúng subnet, app, port và vai trò; không coi “đã vào VPN” là quyền truy cập mọi workload.
+With VPNs, passing tunnel authentication only authorizes establishing the VPN session per policy. Access must still be scoped to exact subnets, apps, ports, and roles; never equate "connected to VPN" with access to every workload.
 
-## 12. Những dịch vụ nền phải tính đến khi cô lập
+## 12. Baseline Services to Account for During Isolation
 
-Một chiến lược default deny có thể vô tình phá vỡ hệ thống nếu bỏ qua dependency. Những luồng cần đánh giá theo kiến trúc thực:
+A default-deny strategy can inadvertently break systems if dependencies are missed. Evaluate these flows per architecture:
 
-| Dịch vụ/phụ thuộc | Mục đích | Điểm cần xét trong policy |
+| Service / Dependency | Purpose | Policy Considerations |
 |---|---|---|
-| DNS | Phân giải tên cho ứng dụng | Resolver phù hợp, UDP/TCP 53 hoặc DoH/DoT nếu được dùng |
-| DHCP | Cấp thông tin mạng cho endpoint | Luồng broadcast/relay và vị trí DHCP server |
-| NTP / đồng bộ thời gian | Đồng bộ thời gian phục vụ log, TLS, xác thực | Đích đồng bộ được quản trị, thường UDP/123 |
-| Directory / identity | Kerberos, LDAP/LDAPS, AD, OIDC endpoints | Các cổng thực tế, DNS, chứng chỉ, dependency chéo |
-| PKI / certificate lifecycle | Cấp, gia hạn, kiểm tra trạng thái chứng chỉ | Certificate manager, CA, OCSP/CRL theo hệ thống |
-| Monitoring / logging | Thu thập metrics, log, traces, alerts | Hướng agent → collector hoặc collector → agent; port và auth |
-| Backup / recovery | Sao lưu và khôi phục | Nguồn, đích, thời điểm, quyền xóa/sửa và isolation của backup |
-| Orchestration / control plane | Kubernetes API, cloud API, config management | API endpoint và danh tính được phép, quyền sửa policy |
-| Image / package registry | Pull image, cập nhật phần mềm | Endpoint registry, proxy, lịch deploy và chính sách egress |
-| Health check / load balancer | Kiểm tra backend sẵn sàng | Nguồn health checker và port/URI được phép |
+| DNS | Name resolution for apps | Exact resolvers, UDP/TCP 53 or DoH/DoT if used |
+| DHCP | Network configuration for endpoints | Broadcast/relay flows and DHCP server location |
+| NTP / time sync | Time accuracy for logs, TLS, auth | Managed time targets, usually UDP/123 |
+| Directory / identity | Kerberos, LDAP/LDAPS, AD, OIDC endpoints | Actual ports, DNS, certificates, cross-dependencies |
+| PKI / cert lifecycle | Issuance, renewal, certificate status checks | Cert manager, CA, OCSP/CRL per system |
+| Monitoring / logging | Metrics, logs, traces, alerts | Agent → collector or collector → agent direction; ports and auth |
+| Backup / recovery | Backups and restores | Source, destination, schedule, delete/modify limits, backup isolation |
+| Orchestration / control plane | Kubernetes API, cloud API, config management | Allowed API endpoints and identities, policy-editing rights |
+| Image / package registry | Pull images, software updates | Registry endpoints, proxy, deploy schedules, egress policy |
+| Health check / load balancer | Backend readiness checks | Health checker sources and permitted ports/URIs |
 
-Không nhất thiết tất cả dịch vụ trên đều tồn tại trong một mạng. Cách đúng là thu thập dependency đang được sử dụng và mô tả từng luồng, thay vì sao chép một danh sách port cố định vào mọi môi trường.
+Not every network uses all these services. Gather actual dependencies and document each flow rather than copying a static port list across environments.
 
-Một lưu ý đặc biệt là **DNS**: cô lập DB hoặc App nhưng chặn nhầm resolver có thể gây lỗi ứng dụng khó nhận biết. Ngược lại, cho phép DNS đến mọi đích ngoài Internet có thể phá mục tiêu quản lý phân giải tên; cần xem các resolver được phép và đường DoH/DoT theo chính sách tổ chức.
+Pay special attention to **DNS**: isolating a DB or App while accidentally blocking its resolver causes opaque failures. Conversely, allowing DNS to arbitrary Internet targets undermines name-resolution governance; scope permitted resolvers and DoH/DoT paths per org policy.
 
-## 13. Quan sát east-west traffic trước khi chặn
+## 13. Observing East-West Traffic Before Blocking
 
-Không thể viết policy tối thiểu nếu chưa biết hệ thống đang giao tiếp như thế nào. Các nguồn dữ liệu có thể bao gồm:
+You cannot write least-privilege policies without knowing how systems communicate. Data sources include:
 
-- **Firewall allow/deny logs:** cho biết quyết định ở điểm policy được thực thi.
-- **Flow telemetry (NetFlow/IPFIX, VPC/VNet flow logs, CNI flow logs):** mô tả các cặp nguồn–đích, port, chiều và khối lượng; độ chi tiết tùy sản phẩm.
-- **Host network telemetry:** kết nối, listener, process, interface, socket và các sự kiện của agent.
-- **DNS logs:** có thể liên hệ hostname với đích được gọi, nhưng kết quả cache, NAT, shared resolver và DNS mã hóa làm giới hạn quan sát.
-- **Service mesh traces/logs:** thấy workload identity và RPC trong các luồng được mesh kiểm soát.
-- **IDS/IPS hoặc NDR:** phát hiện mẫu hành vi mạng bất thường, lateral movement, scan hoặc dữ liệu có dấu hiệu lạ, trong phạm vi sensor thực sự quan sát được.
-- **Cloud audit/Kubernetes audit:** thay đổi policy, nhãn, IAM, service, route và cấu hình control plane.
+- **Firewall allow/deny logs:** show decisions at enforcement points.
+- **Flow telemetry (NetFlow/IPFIX, VPC/VNet flow logs, CNI flow logs):** capture source–destination pairs, ports, direction, and volume; granularity varies by product.
+- **Host network telemetry:** connections, listeners, processes, interfaces, sockets, and agent events.
+- **DNS logs:** correlate hostnames with contacted destinations, though caching, NAT, shared resolvers, and encrypted DNS limit visibility.
+- **Service mesh traces/logs:** expose workload identities and RPCs on mesh-controlled flows.
+- **IDS/IPS or NDR:** detect anomalous network patterns, lateral movement, scans, or suspicious transfers within sensor visibility.
+- **Cloud/Kubernetes audit logs:** policy changes, labels, IAM, services, routes, and control-plane configs.
 
-### 13.1. Lập dependency map
+### 13.1. Building a Dependency Map
 
-Một cách làm có kiểm soát:
+A controlled approach:
 
-1. Liệt kê ứng dụng, owner, vùng và độ nhạy dữ liệu.
-2. Thu luồng trong khoảng thời gian đại diện, bao gồm chạy batch, backup, bảo trì và failover.
-3. Nhóm các luồng theo service identity hoặc workload role, không chỉ IP động.
-4. Xác nhận **luồng nào là nghiệp vụ được phê duyệt**, luồng nào do cấu hình dư thừa, thử lại bất thường hoặc hoạt động lạ.
-5. Định nghĩa policy đề xuất và chạy ở chế độ **audit/observe** nếu nền tảng hỗ trợ.
-6. Kiểm thử và chuyển sang enforcement theo phạm vi nhỏ, đồng thời theo dõi log bị từ chối.
+1. List applications, owners, zones, and data sensitivity.
+2. Capture flows across a representative window covering batch jobs, backups, maintenance, and failover.
+3. Group flows by service identity or workload role rather than ephemeral IPs.
+4. Confirm **which flows are approved business dependencies** vs. stale configs, error retries, or anomalous activity.
+5. Draft proposed policies and run in **audit/observe** mode if supported.
+6. Test and enforce in small scopes while monitoring denied logs.
 
-**Không tự coi “đã thấy traffic” là bằng chứng traffic đó phải được cho phép.** Log có thể ghi các lần quét, malware hoặc truy cập không mong muốn. Phải được owner nghiệp vụ xác nhận.
+**Do not treat "observed traffic" as proof that traffic should be permitted.** Logs may capture scanning, malware, or unwanted access. Business owners must validate each flow.
 
-### 13.2. Log không luôn chứa bản rõ
+### 13.2. Logs Are Not Always Plaintext
 
-TLS, VPN, MACsec và một số overlay bảo vệ dữ liệu trong phiên/chặng. Sensor đặt sai vị trí có thể chỉ thấy đường hầm, các IP gateway hoặc metadata, không thấy dịch vụ bên trong. Vì vậy nên kết hợp log tại **điểm thực thi policy hoặc endpoint**, nơi thông tin identity và workload có ý nghĩa, với telemetry mạng tại các ranh giới.
+TLS, VPNs, MACsec, and overlays protect session/link data. Misplaced sensors may see only tunnels, gateway IPs, or metadata rather than inner services. Combine logs at **policy enforcement points or endpoints**—where identity and workload context are meaningful—with boundary network telemetry.
 
-## 14. Kiểm chứng cô lập bằng những ca kiểm thử có chủ đích
+## 14. Verifying Isolation with Targeted Test Cases
 
-Một policy được coi là đúng khi **luồng cần thiết hoạt động** và **luồng không được phép thực sự bị từ chối** từ các vị trí phù hợp.
+A policy is verified when **necessary flows work** and **unauthorized flows are genuinely denied** from the appropriate origins.
 
-### 14.1. Ma trận kiểm thử minh họa
+### 14.1. Illustrative Verification Matrix
 
-Giả sử dùng các vùng trong mục 6:
+Assuming the zones from Section 6:
 
-| Test | Source | Destination | Traffic | Kỳ vọng |
+| Test | Source | Destination | Traffic | Expected |
 |---|---|---|---|---|
 | T1 | Frontend | Application API | TCP/8443 | Allow |
 | T2 | Application API | DB | TCP/5432 | Allow |
 | T3 | Application API | Cache | TCP/6379 | Allow |
 | T4 | Staff | DB | TCP/5432 | Deny |
 | T5 | Guest | Management | TCP/22 | Deny |
-| T6 | Một App không được cấp quyền | DB | TCP/5432 | Deny |
-| T7 | App hợp lệ | DNS resolver | UDP/53 và TCP/53 | Allow khi thuộc dependency |
-| T8 | App | Một workload khác cùng subnet nhưng không có quan hệ nghiệp vụ | Cổng ngoài allowlist | Deny |
-| T9 | VPN user thường | DB trực tiếp | TCP/5432 | Deny |
-| T10 | Management được cấp phép | Endpoint quản trị theo role | Protocol/port đã duyệt | Allow |
+| T6 | Unauthorized App | DB | TCP/5432 | Deny |
+| T7 | Valid App | DNS resolver | UDP/53 and TCP/53 | Allow when a dependency |
+| T8 | App | Unrelated same-subnet workload | Ports outside allowlist | Deny |
+| T9 | Standard VPN user | Direct DB | TCP/5432 | Deny |
+| T10 | Authorized Management | Role-scoped admin endpoint | Approved protocol/port | Allow |
 
-**Test T8 rất quan trọng:** nếu firewall chỉ nằm giữa các subnet, nó có thể không thấy traffic cùng subnet. Kết quả T8 giúp xác minh liệu host/distributed policy có bảo vệ ranh giới ở mức workload hay không.
+**Test T8 is crucial:** an inter-subnet firewall may not see same-subnet traffic. T8 verifies whether host/distributed policies enforce workload-level boundaries.
 
-### 14.2. Ba loại kết quả cần tách biệt
+### 14.2. Three Outcomes to Separate
 
-| Dấu hiệu | Có thể suy ra | Chưa thể suy ra |
+| Observation | What Can Be Inferred | What Cannot Be Inferred Yet |
 |---|---|---|
-| TCP connect thành công | Có đường và có thành phần nhận kết nối TCP ở thời điểm thử | Người gọi có quyền vào ứng dụng, DB, hoặc dữ liệu |
-| TCP timeout / không phản hồi | Đường truyền hoặc đích không hoàn tất phép thử | Chắc chắn bị firewall chặn; có thể do mất gói, listener, route |
-| Log firewall ghi DENY đúng flow | Điểm thực thi có quyết định chặn với flow đó | Không còn đường thay thế nào khác nếu chưa kiểm tra topology |
+| TCP connect succeeds | A path and TCP listener existed at test time | Whether caller has app, DB, or data authorization |
+| TCP timeout / no response | Path or destination did not complete the handshake | Definite firewall block; could be packet loss, dead listener, or routing |
+| Firewall log records DENY for flow | Enforcement point blocked that specific flow | That no alternative paths exist without checking topology |
 
-Cần đối chiếu log **rule ID, source/destination thực tế, port, giao thức, thời gian và direction**. Với NAT, overlay hoặc service mesh, IP nhìn thấy tại điểm kiểm soát có thể khác địa chỉ ứng dụng dùng.
+Correlate logs by **rule ID, actual source/destination, port, protocol, timestamp, and direction**. With NAT, overlays, or service meshes, IPs seen at control points may differ from app-level addresses.
 
-### 14.3. Lệnh quan sát trong môi trường được quản trị
+### 14.3. Observation Commands in Managed Environments
 
-Các lệnh sau dùng để **đọc trạng thái**, trừ phép thử kết nối được ghi chú riêng. Chỉ dùng trên máy và hệ thống được cấp quyền.
+The commands below **read state**, except the explicitly noted connection probe. Use only on authorized machines and systems.
 
-Trên Linux:
+On Linux:
 
 ~~~bash
-# Các TCP/UDP listener trên host
+# Listening TCP/UDP sockets on host
 ss -lntup
 
-# Đường đi dự kiến đến một IP trong lab private
+# Expected path to a private lab IP
 ip route get 10.20.30.15
 
-# Xem policy cục bộ nếu hệ thống dùng nftables
+# View local policy if host uses nftables
 sudo nft list ruleset
 
-# Thống kê giao diện để chẩn đoán lỗi nền
+# Interface stats for diagnosing underlying errors
 ip -s link
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
-# Xem route và trạng thái card mạng
+# View routes and NIC state
 Get-NetRoute
 Get-NetAdapter
 
-# Xem một phần các quy tắc Windows Firewall
+# View a subset of Windows Firewall rules
 Get-NetFirewallRule |
   Select-Object -First 20 DisplayName, Direction, Action, Enabled
 
-# Phép thử kết nối chủ động: chỉ dùng với đích thuộc lab được cho phép
+# Active connectivity test: use only against authorized lab targets
 Test-NetConnection -ComputerName 10.20.30.15 -Port 5432
 ~~~
 
-Nếu dùng Wireshark hoặc tcpdump, chỉ bắt lưu lượng tại giao diện/điểm mirror được cấp quyền. Một switch bình thường không gửi mọi traffic unicast giữa các cổng khác cho máy quan sát.
+When using Wireshark or tcpdump, capture only on authorized interfaces/mirror ports. A normal switch does not forward unicast traffic between unrelated ports to an observer machine.
 
-**Xem counter và log tại điểm thực thi** thường quan trọng hơn việc lặp lại nhiều lần phép thử kết nối. Một probe chưa hoàn tất không đủ để quy lỗi cho phân đoạn nếu không có dữ liệu về route, listener, ACL và packet loss.
+**Checking counters and logs at the enforcement point** is usually more informative than repeating connection probes. An incomplete probe cannot be blamed on segmentation without data on routing, listeners, ACLs, and packet loss.
 
-## 15. Lộ trình triển khai mà vẫn bảo đảm hoạt động hệ thống
+## 15. Rollout Roadmap That Preserves System Availability
 
-Cô lập nội bộ thường ảnh hưởng nhiều phụ thuộc nên cần triển khai có trình tự.
+Internal isolation touches many dependencies and requires sequenced deployment.
 
-### Giai đoạn 1 — Khám phá và xác định trách nhiệm
+### Phase 1 — Discovery and Ownership Assignment
 
-Lập inventory tài sản, owner, data classification, môi trường, subnet, cluster và dependency. Xác định ứng dụng nào là public, nào chỉ nội bộ, và những tài sản nào có mức nhạy cảm cao (DB, secrets, backup, quản trị).
+Build an inventory of assets, owners, data classifications, environments, subnets, clusters, and dependencies. Identify which apps are public, which are internal-only, and which hold high sensitivity (DBs, secrets, backups, management).
 
-### Giai đoạn 2 — Xây policy theo nguyên tắc quyền tối thiểu
+### Phase 2 — Build Least-Privilege Policies
 
-Xây ma trận allow theo nguồn, đích, protocol, port, identity và direction; bổ sung dependency nền. Ghi rõ trạng thái phiên, rule priority, vị trí thực thi và xử lý IPv6. Phân loại rule bắt buộc và rule ngoại lệ có thời hạn.
+Construct an allow matrix by source, destination, protocol, port, identity, and direction; include baseline dependencies. Specify session state, rule priority, enforcement locations, and IPv6 handling. Separate permanent required rules from time-bound exceptions.
 
-### Giai đoạn 3 — Quan sát/audit
+### Phase 3 — Observe / Audit
 
-Nếu nền tảng có chế độ detect-only hoặc rule logging phù hợp, quan sát trước khi chặn. Theo dõi backup, batch, failover, update, health check và luồng quản trị không diễn ra thường xuyên.
+If the platform supports detect-only modes or rule logging, observe before blocking. Watch infrequent flows like backups, batch runs, failovers, updates, health checks, and management tasks.
 
-### Giai đoạn 4 — Enforce theo phạm vi nhỏ
+### Phase 4 — Enforce in Small Scopes
 
-Ưu tiên tài sản nhạy cảm, chẳng hạn DB và management plane, hoặc nhóm workload dễ xác định dependency. Áp rule hẹp với chủ sở hữu, thời gian theo dõi, rollback và kế hoạch ứng phó. Tránh thay policy toàn bộ mạng trong một đợt khi chưa có coverage kiểm chứng.
+Prioritize sensitive assets—such as DBs and the management plane—or workload groups with clear dependencies. Apply narrow rules with owners, monitoring windows, rollbacks, and incident plans. Avoid flipping network-wide policies at once without test coverage.
 
-### Giai đoạn 5 — Kiểm chứng tích cực và tiêu cực
+### Phase 5 — Positive and Negative Verification
 
-Kiểm thử cả luồng allow lẫn deny từ **đúng nguồn quan sát**; đối chiếu log mạng và sức khỏe ứng dụng. Các ca failover, DNS, backup và đường IPv6/overlay cần được bao phủ theo kiến trúc.
+Test both allowed and denied flows from **authentic source vantage points**; compare network logs with application health. Cover failovers, DNS, backups, and IPv6/overlay paths per architecture.
 
-### Giai đoạn 6 — Duy trì theo thay đổi
+### Phase 6 — Maintain Through Change
 
-Tự động so sánh policy mong muốn với cấu hình thực (drift), phát hiện rule không còn dùng, rule quá rộng, thay đổi security group/CNI/host firewall và luồng phát sinh sau triển khai mới. Hủy quyền ngoại lệ hết hạn; xem xét lại các quan hệ dịch vụ khi ứng dụng đổi topology.
+Continuously compare desired policies against running state (drift), catching unused rules, overly broad rules, security group/CNI/host firewall edits, and newly deployed flows. Expire temporary exceptions and revisit service relationships when application topologies evolve.
 
-## 16. Các sai lầm thường gặp
+## 16. Common Pitfalls
 
-1. **Tin rằng firewall Internet đủ để cô lập nội bộ.** Lưu lượng App → DB hoặc host → host có thể không đi qua firewall biên.
-2. **Cho rằng VLAN một mình chặn truy cập.** VLAN chia miền L2; nếu router cho định tuyến liên VLAN tự do, các vùng vẫn liên lạc.
-3. **Bỏ qua hai workload cùng subnet.** Gateway firewall có thể không thấy traffic đi trực tiếp qua switch hoặc virtual switch.
-4. **Cấp quyền theo subnet quá rộng.** Cho cả App subnet vào DB có thể cấp đường cho các workload không cần DB; identity-based rules có thể chính xác hơn.
-5. **Chặn mọi egress rồi quên DNS, NTP, identity, telemetry và backup.** Dịch vụ có thể lỗi gián tiếp dù cổng nghiệp vụ chính được mở.
-6. **Quên kết nối phản hồi trên đường stateless.** TCP có thể thất bại vì ACL chiều về thiếu ephemeral port, hoặc đường bất đối xứng.
-7. **Tưởng NetworkPolicy là deny rule ưu tiên cao.** Trong Kubernetes, các allow policy được cộng gộp; có policy khác cho phép rộng vẫn làm luồng được phép.
-8. **Không kiểm tra CNI và selector.** Một đối tượng NetworkPolicy tồn tại không chứng minh enforcement đã có; label nhầm làm lệch nguồn/đích.
-9. **Nhầm mTLS với phân đoạn L3/L4.** mTLS xác thực/bảo vệ phiên nhưng không tự giảm mọi đường tới listener hoặc khả năng DoS.
-10. **Không kiểm soát control plane.** IAM, tài khoản quản trị hoặc quyền sửa label/policy bị lộ có thể mở đường mạng vốn bị chặn.
-11. **Quên IPv6, VPN, peering và đường cloud private.** Cùng một tài sản có thể còn đường tiếp cận qua ranh giới khác.
-12. **Coi traffic quan sát được đều là traffic hợp lệ.** Cần owner xác nhận nghiệp vụ và phát hiện hành vi bất thường trước khi allow.
-13. **Đánh giá thành công chỉ qua test từ một nguồn.** Cần các test negative từ Guest, Staff, App không có quyền và đường thay thế.
-14. **Tắt logging vì sợ nhiễu rồi mất khả năng điều tra.** Thay vào đó thiết kế telemetry, sampling, retention và alert có mục tiêu.
-15. **Bỏ quên quyền của ứng dụng sau khi kết nối được.** Một app bị chiếm vẫn có thể khai thác những quyền tới DB đã được cho phép; cần least privilege ở tầng dữ liệu.
+1. **Believing an Internet firewall isolates internal systems.** App → DB or host → host flows may never traverse the perimeter firewall.
+2. **Assuming VLANs block access by themselves.** VLANs split L2 domains; free inter-VLAN routing still connects zones.
+3. **Ignoring two workloads in the same subnet.** A gateway firewall may not see direct traffic crossing a switch or virtual switch.
+4. **Granting subnet-wide permissions.** Allowing the entire App subnet into the DB exposes the DB to workloads that do not need it; identity-based rules can be far tighter.
+5. **Blocking all egress and forgetting DNS, NTP, identity, telemetry, and backups.** Services fail indirectly even when core business ports are open.
+6. **Forgetting return traffic on stateless paths.** TCP fails if return ACLs omit ephemeral ports or routes are asymmetric.
+7. **Mistaking NetworkPolicy for priority deny rules.** In Kubernetes, allow policies add together; another permissive policy keeps the flow open.
+8. **Skipping CNI and selector checks.** A NetworkPolicy object existing does not prove enforcement; wrong labels misdirect sources/destinations.
+9. **Confusing mTLS with L3/L4 segmentation.** mTLS authenticates/protects sessions but does not shrink listener exposure or prevent DoS.
+10. **Neglecting the control plane.** Compromised IAM, admin accounts, or label/policy edit rights can reopen blocked network paths.
+11. **Forgetting IPv6, VPNs, peering, and private cloud links.** An asset may remain reachable across another boundary.
+12. **Treating all observed traffic as legitimate.** Require owner business validation and screen for anomalies before allowing.
+13. **Testing from only one source.** Run negative tests from Guest, Staff, unauthorized Apps, and alternate paths.
+14. **Disabling logging due to noise and losing investigative visibility.** Instead design targeted telemetry, sampling, retention, and alerts.
+15. **Ignoring application permissions once connected.** A compromised app can abuse permitted DB connections; enforce least privilege at the data tier.
 
-## 17. Bài tập tình huống và đáp án gợi ý
+## 17. Case Studies and Suggested Answers
 
-### Tình huống A — Hai VM cùng VLAN
+### Scenario A — Two VMs in the Same VLAN
 
-Hai máy VM-A và VM-B nằm trong **10.20.20.0/24**. Chính sách liên VLAN đã chặn toàn bộ App → Management, nhưng VM-A vẫn kết nối được tới dịch vụ TCP trên VM-B.
+VM-A and VM-B both reside in **10.20.20.0/24**. Inter-VLAN policy blocks all App → Management traffic, yet VM-A can still connect to a TCP service on VM-B.
 
-**Câu hỏi:** có phải firewall liên VLAN bị lỗi?
+**Question:** Is the inter-VLAN firewall broken?
 
-**Gợi ý:** chưa chắc. VM-A và VM-B có thể trao đổi trực tiếp trong cùng subnet qua virtual switch, không đi qua firewall liên VLAN. Muốn giới hạn ở mức VM cần host firewall/distributed firewall hoặc kiến trúc đưa traffic qua điểm kiểm soát phù hợp.
+**Hint:** Not necessarily. VM-A and VM-B can talk directly within the same subnet over the virtual switch without crossing the inter-VLAN firewall. Restricting VM-to-VM flows requires host/distributed firewalls or routing traffic through a proper enforcement point.
 
-### Tình huống B — API gọi DB được, Staff gọi DB bị chặn
+### Scenario B — API Reaches DB, Staff Blocked from DB
 
-Một policy chỉ cho **payment-api → payment-db TCP/5432**. Kiểm chứng từ API thành công; từ laptop Staff kết nối TCP/5432 bị từ chối.
+A policy allows only **payment-api → payment-db TCP/5432**. Verification from the API succeeds; from a Staff laptop, TCP/5432 is denied.
 
-**Câu hỏi:** đã chứng minh an toàn hoàn toàn cho dữ liệu chưa?
+**Question:** Does this prove the data is completely secure?
 
-**Gợi ý:** chưa. Đây là bằng chứng có ích về ranh giới mạng tại các nguồn đã thử. Còn cần kiểm tra nguồn khác, đường IPv6, host/cluster policy, tài khoản DB, quyền data, bảo vệ secret, TLS và khả năng API bị chiếm rồi lạm dụng kết nối hợp lệ.
+**Hint:** No. It is useful evidence for the network boundary from the tested sources. Still inspect other sources, IPv6 paths, host/cluster policies, DB accounts, data permissions, secret protection, TLS, and the risk of API compromise abusing the permitted connection.
 
-### Tình huống C — Kubernetes có policy nhưng pod lạ vẫn vào DB
+### Scenario C — Kubernetes Has Policies Yet a Rogue Pod Reaches DB
 
-DB có NetworkPolicy như mục 10; một pod khác trong namespace khác vẫn kết nối TCP/5432 thành công.
+The DB has NetworkPolicies like Section 10; a pod in another namespace still succeeds on TCP/5432.
 
-**Câu hỏi:** điều gì phải kiểm tra trước?
+**Question:** What must be checked first?
 
-**Gợi ý:** xác nhận CNI thực thi NetworkPolicy, labels namespace/pod, các policy allow khác đang áp dụng, network namespace/hostNetwork, cách Service DNAT và datapath xử lý. NetworkPolicy có cơ chế gộp allow, nên policy hiện có có thể mở thêm quyền.
+**Hint:** Confirm the CNI enforces NetworkPolicy, namespace/pod labels, any other active allow policies, network namespaces/`hostNetwork`, Service DNAT behavior, and datapath handling. Because NetworkPolicy allows are additive, another policy may be opening access.
 
-### Tình huống D — Default deny egress làm ứng dụng không khởi động
+### Scenario D — Default Deny Egress Prevents App Startup
 
-Một ứng dụng sau khi chặn egress chỉ còn cho kết nối TCP/5432 tới DB, nhưng không phân giải được hostname của DB.
+After locking egress down to only TCP/5432 to the DB, an app fails to resolve the DB hostname.
 
-**Câu hỏi:** có nhất thiết mở toàn bộ egress không?
+**Question:** Must all egress be opened?
 
-**Gợi ý:** không. Tìm luồng DNS thực tế (CoreDNS, NodeLocal DNSCache, resolver nội bộ, port và IP), thêm allow phù hợp, rồi kiểm chứng những dependency khác như CA, registry hoặc telemetry. Mục tiêu là khôi phục dependency chính xác mà không mở rộng quyền quá mức.
+**Hint:** No. Identify the real DNS path (CoreDNS, NodeLocal DNSCache, internal resolver, port, and IP), add a narrow allow, and check other dependencies like CAs, registries, or telemetry. Restore exact dependencies without over-widening privileges.
 
-### Tình huống E — VPN cấp đường vào mạng quản trị
+### Scenario E — VPN Grants Access to the Management Network
 
-Một người dùng VPN thông thường có IP thuộc VPN pool và có route tới Management subnet. Firewall management hiện cho **toàn bộ VPN pool** SSH vào jump host.
+A normal VPN user gets an IP from the VPN pool with a route to the Management subnet. The management firewall currently allows the **entire VPN pool** to SSH into the jump host.
 
-**Câu hỏi:** còn vấn đề thiết kế nào?
+**Question:** What design issue exists?
 
-**Gợi ý:** có route và IP nguồn thuộc VPN chưa chứng minh người dùng có role quản trị. Nên kiểm tra quyền theo nhóm/danh tính, MFA, trạng thái thiết bị, ACL theo vai trò, host authentication và audit phiên; chỉ những tài khoản được cấp mới tới jump host.
+**Hint:** Having a VPN IP and route does not prove administrative role authorization. Enforce group/identity permissions, MFA, device posture, role-based ACLs, host authentication, and session auditing; permit only authorized accounts to reach the jump host.
 
-### Tình huống F — Security group bị thay đổi
+### Scenario F — Security Group Modified
 
-DB chỉ cho App security group truy cập. Một principal cloud có quyền sửa security group đã thêm một rule rộng **0.0.0.0/0 TCP/5432**.
+The DB allows only the App security group. A cloud principal with SG-editing rights adds a broad **0.0.0.0/0 TCP/5432** rule.
 
-**Câu hỏi:** đây là thất bại của lớp nào và cần làm gì?
+**Question:** Which layer failed and what is needed?
 
-**Gợi ý:** một vấn đề control plane làm thay đổi chính sách data plane. Xác minh route, public exposure và policy thực tế, thu hồi quyền sửa thừa, áp guardrail/chính sách tổ chức, kiểm tra audit log và khôi phục SG đúng thiết kế. Mở rule không tự chứng minh DB đã truy cập được từ Internet nếu thiếu public route/endpoint, nhưng là biến đổi rủi ro cần xử lý.
+**Hint:** A control-plane failure altered data-plane policy. Verify routes, public exposure, and effective policies; revoke excessive edit rights; apply guardrails/org policies; audit logs; and restore the intended SG. Opening the rule does not automatically expose the DB to the Internet if public routes/endpoints are absent, yet it is a high-risk drift requiring remediation.
 
-## 18. Checklist review east-west isolation
+## 18. East-West Isolation Review Checklist
 
-- [ ] Đã định nghĩa phạm vi east-west và north-south theo kiến trúc cụ thể.
-- [ ] Đã xác định tài sản nhạy cảm, owner, data flow và ranh giới tin cậy.
-- [ ] Đã lập ma trận allow theo nguồn, đích, protocol/port, direction và nhu cầu nghiệp vụ.
-- [ ] Đã kiểm tra nguồn bị chiếm hoặc role ít quyền **không** có đường trực tiếp tới DB/Management/Backup ngoài nhu cầu.
-- [ ] Đã xác định tất cả điểm thực thi firewall/ACL/host/distributed policy, bao gồm traffic cùng VLAN/subnet.
-- [ ] Đã cân nhắc cả IPv4 và IPv6, VPN, NAT, peering, proxy, overlay và đường cloud riêng.
-- [ ] Đã hiểu stateful/stateless và luồng phản hồi.
-- [ ] Đã bảo vệ quyền sửa policy, labels, routes, identity và cloud security groups.
-- [ ] Đã tính dependency DNS, time, directory/identity, PKI, telemetry, backup, orchestration.
-- [ ] Đã kiểm tra hiệu lực của CNI/NetworkPolicy nếu dùng Kubernetes; hiểu quy tắc selector và allow cộng gộp.
-- [ ] Đã triển khai xác thực dịch vụ/mTLS hoặc quyền ứng dụng khi độ nhạy yêu cầu.
-- [ ] Đã có kết quả kiểm tra **allow** và **deny** từ các nguồn phù hợp.
-- [ ] Đã đối chiếu thử nghiệm với log/counter/flow telemetry tại điểm thực thi.
-- [ ] Đã có quy trình rollout, giám sát, rollback, xử lý ngoại lệ và review theo thay đổi.
+- [ ] East-west and north-south scopes are defined for the specific architecture.
+- [ ] Sensitive assets, owners, data flows, and trust boundaries are identified.
+- [ ] Allow matrix exists by source, destination, protocol/port, direction, and business need.
+- [ ] Verified that compromised sources or low-privilege roles have **no** unnecessary direct paths to DB/Management/Backups.
+- [ ] All firewall/ACL/host/distributed enforcement points are identified, including same-VLAN/subnet traffic.
+- [ ] Both IPv4 and IPv6, VPNs, NAT, peering, proxies, overlays, and private cloud links are covered.
+- [ ] Stateful/stateless behavior and return flows are understood.
+- [ ] Permissions to modify policies, labels, routes, identities, and cloud security groups are protected.
+- [ ] Dependencies (DNS, time, directory/identity, PKI, telemetry, backups, orchestration) are accounted for.
+- [ ] CNI/NetworkPolicy enforcement verified for Kubernetes; selectors and additive allow semantics understood.
+- [ ] Service authentication/mTLS or app authorization deployed where sensitivity demands.
+- [ ] **Allow** and **deny** tests executed from appropriate sources.
+- [ ] Test results correlated against logs/counters/flow telemetry at enforcement points.
+- [ ] Rollout, monitoring, rollback, exception governance, and change-driven review processes exist.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**East-west isolation** biến nguyên tắc **“chỉ cho phép luồng thật sự cần thiết”** thành các ranh giới thực thi giữa những thành phần nội bộ. Phân đoạn bằng VLAN/subnet định hình mạng; firewall, ACL, host/distributed policy và cloud/Kubernetes controls quyết định traffic nào được đi qua; identity, mTLS và quyền ứng dụng hạn chế việc lạm dụng một kết nối đã được cấp.
+**East-west isolation** turns the principle **"permit only strictly necessary flows"** into enforceable boundaries among internal components. VLANs/subnets shape the network; firewalls, ACLs, host/distributed policies, and cloud/Kubernetes controls decide which traffic passes; identity, mTLS, and application permissions restrict abuse of granted connections.
 
-Cách thiết kế bền vững bắt đầu từ **inventory và dependency map**, sau đó xác định trust boundary, viết rule hẹp, giám sát lưu lượng thực, thử nghiệm từ nhiều điểm nhìn và duy trì kiểm soát khi hạ tầng thay đổi. Khi mạng đã giới hạn được các đường đi ngang không cần thiết, một thiết bị hoặc workload bị xâm nhập sẽ khó mở rộng tác động tới toàn bộ hệ thống hơn, đồng thời đội vận hành có bằng chứng rõ ràng để đánh giá và cải thiện kiến trúc an toàn.
+A durable design starts from **an inventory and dependency map**, then defines trust boundaries, crafts narrow rules, monitors real traffic, tests from multiple vantage points, and maintains controls as infrastructure evolves. Once unnecessary lateral paths are constrained, a compromised device or workload struggles to expand its impact across the system, while operations gains clear evidence to evaluate and strengthen security architecture.

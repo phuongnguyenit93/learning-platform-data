@@ -1,99 +1,99 @@
-# Token database access — Kiểm soát truy cập cơ sở dữ liệu token khôi phục
+# Token database access — Controlling access to the recovery token database
 
-## 1. Cơ sở dữ liệu token là một ranh giới cấp quyền
+## 1. The token database is an authorization boundary
 
-Một bảng token khôi phục không chỉ là nơi lưu vài chuỗi ngẫu nhiên. Nó thường quyết định bí mật nào còn được dùng, thuộc tài khoản nào và có thể đổi lấy hành động gì. Quyền truy cập bảng đó vì thế liên quan trực tiếp đến quyền đặt lại mật khẩu hoặc tiếp tục một tuyến khôi phục.
+A recovery token table is not merely a place to store a few random strings. It typically determines which secrets remain usable, which account they belong to, and what action they can be exchanged for. Access to that table therefore relates directly to the authority to reset a password or continue a recovery path.
 
-**Token database access** là việc kiểm soát chủ thể nào được đọc, thêm, thay đổi hoặc xóa dữ liệu token; trong phạm vi nào; qua giao diện nào; và với điều kiện nghiệp vụ gì.
+**Token database access** is controlling which principals may read, insert, modify, or delete token data; within what scope; through which interface; and under what business conditions.
 
-Cần trả lời đồng thời hai nhóm câu hỏi:
+Two groups of questions must be answered simultaneously:
 
-- Ai có thể lấy được dữ liệu đủ để đoán, sao chép hoặc sử dụng token?
-- Ai có thể thay đổi trạng thái để một token sai, hết hạn, đã dùng hoặc sai mục đích trở thành được chấp nhận?
+- Who can obtain enough data to guess, copy, or use a token?
+- Who can alter state so that an invalid, expired, already used, or wrong-purpose token becomes accepted?
 
-Chỉ băm token trước khi lưu chưa giải quyết nhóm câu hỏi thứ hai. Một thiết kế có giá trị kiểm chứng tốt nhưng cấp quyền cập nhật tùy ý vẫn có thể để lộ đường chiếm đoạt tài khoản.
+Merely hashing tokens before storage does not solve the second group of questions. A design with strong verification values that grants arbitrary update privileges can still expose an account-takeover path.
 
-OWASP khuyến nghị tài khoản cơ sở dữ liệu của ứng dụng chỉ có quyền tối thiểu cần thiết và không dùng tài khoản quản trị cho hoạt động thông thường. Nguyên tắc đó được áp dụng ở đây cho dữ liệu khôi phục. [OWASP — Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html)
+OWASP recommends that application database accounts hold only the minimum required privileges and that administrative accounts not be used for routine operations. That principle applies here to recovery data. [OWASP — Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html)
 
-Các vai trò, cấu trúc và mã giả trong bài là thiết kế minh họa. Chúng cần được điều chỉnh theo ranh giới dịch vụ và khả năng của hệ quản trị đang sử dụng.
+The roles, structures, and pseudocode in this article are illustrative designs. They must be adapted to service boundaries and the capabilities of the database engine in use.
 
-## 2. Phân loại dữ liệu trước khi phân quyền
+## 2. Classify data before assigning permissions
 
-Một bản ghi token có thể chứa những nhóm dữ liệu khác nhau:
+A token record can hold different categories of data:
 
-| Nhóm | Ví dụ | Rủi ro khi bị truy cập sai |
+| Category | Examples | Risk on unauthorized access |
 | --- | --- | --- |
-| Bí mật gốc | Token trong email hoặc mã khôi phục | Có thể trở thành bằng chứng trực tiếp nếu các điều kiện khác đạt |
-| Giá trị kiểm chứng | Digest hoặc MAC của bí mật | Có thể hỗ trợ dò offline; không được chấp nhận trực tiếp như token |
-| Định danh và phạm vi | Tenant, account, flow, purpose | Có thể bị dùng để đổi đích hoặc mở rộng quyền |
-| Trạng thái sử dụng | ACTIVE, CONSUMED, REVOKED, REPLACED | Có thể bị sửa để cho phép dùng lại |
-| Thời gian | Thời điểm cấp, hết hạn, tiêu thụ | Có thể bị sửa để kéo dài quyền |
-| Phiên bản | Phiên bản bản ghi, generation, security epoch | Có thể liên quan đến kiểm soát đồng thời hoặc thu hồi |
-| Dữ liệu vận hành | ID tác vụ gửi, mã lý do, correlation ID | Có thể làm lộ hành vi tài khoản hoặc hỗ trợ điều tra |
-| Dữ liệu chuyển phát có thể giải mã | Envelope chứa token để thử gửi lại | Người có dữ liệu và quyền giải mã có thể lấy bí mật gốc |
+| Original secret | Token in email or recovery code | Can serve as direct proof if other conditions are met |
+| Verification value | Digest or MAC of the secret | Can assist offline guessing; must not be accepted directly as a token |
+| Identifiers and scope | Tenant, account, flow, purpose | Can be altered to change target or expand privileges |
+| Usage state | ACTIVE, CONSUMED, REVOKED, REPLACED | Can be modified to permit reuse |
+| Timestamps | Issued, expires, consumed times | Can be modified to extend authority |
+| Versions | Record version, generation, security epoch | May relate to concurrency control or revocation |
+| Operational data | Delivery job ID, reason code, correlation ID | Can leak account activity or aid investigation |
+| Decryptable delivery data | Envelope holding token for retry sending | Anyone with the data and decryption rights can recover the original secret |
 
-Không cần cho mọi thành phần nhìn thấy tất cả các nhóm này. Nhân viên hỗ trợ cần biết một liên kết đã hết hạn thường không cần đọc verifier, email đầy đủ hoặc dữ liệu chuyển phát.
+Not every component needs to see all of these categories. Support staff who need to know that a link has expired typically do not need to read verifiers, full email addresses, or delivery data.
 
-Tên cột cũng có thể gây nhầm lẫn. Nếu cột `token_hash` được API chấp nhận nguyên văn làm token, nó đã hoạt động như một bearer secret khác. Quyền đọc cột đó khi ấy có hậu quả khác hẳn một verifier chỉ dùng nội bộ.
+Column names can also mislead. If a `token_hash` column is accepted verbatim by an API as a token, it already acts as another bearer secret. Read permission on that column then carries very different consequences from an internal-only verifier.
 
-## 3. Đọc và ghi gây ra những kiểu rủi ro khác nhau
+## 3. Reads and writes create different types of risk
 
-### Đọc dữ liệu
+### Reading data
 
-Nếu token gốc có entropy cao và máy chủ chỉ lưu verifier một chiều phù hợp, việc đọc được một bản ghi không nhất thiết cho phép suy ra token ngay. Tuy nhiên, điều đó không làm quyền SELECT trở thành vô hại.
+If the original token has high entropy and the server stores only an appropriate one-way verifier, reading a record does not necessarily allow immediately deriving the token. However, that does not make `SELECT` access harmless.
 
-Bản sao có thể chứa mã ngắn dễ dò, metadata nhạy cảm, thông tin tài khoản hoặc dữ liệu đã mã hóa mà một thành phần khác có khả năng giải mã. Một truy vấn xuất toàn bộ bảng còn làm tăng phạm vi sự cố từ một token lên toàn hệ thống.
+A copy may contain easily guessable short codes, sensitive metadata, account information, or encrypted data that another component can decrypt. A query exporting the entire table also escalates an incident from a single token to the entire system.
 
-### Ghi dữ liệu
+### Writing data
 
-Quyền ghi có thể cho phép:
+Write privileges can allow:
 
-- Gắn token vào tài khoản hoặc mục đích khác.
-- Đổi thời hạn hết hạn.
-- Đưa bản ghi đã dùng về trạng thái hiện hành.
-- Thay con trỏ token hiện tại của một luồng.
-- Xóa thông tin thu hồi hoặc dấu vết tiêu thụ.
-- Tạo bản ghi mới có giá trị kiểm chứng do người ghi chọn.
+- Reassigning a token to a different account or purpose.
+- Changing expiration timestamps.
+- Moving a consumed record back to active state.
+- Swapping a flow's current-token pointer.
+- Deleting revocation details or consumption records.
+- Inserting a new record with a verification value chosen by the writer.
 
-Ví dụ, với thiết kế chỉ dùng digest không khóa, bên có quyền ghi tùy ý có thể chọn bí mật S rồi chèn digest của S vào một bản ghi nhắm tới nạn nhân. Nếu ứng dụng tin toàn bộ bản ghi đó, người ghi có thể đã tự tạo một bằng chứng được ứng dụng chấp nhận.
+For example, in a design using only an unkeyed digest, an actor with arbitrary write access can pick a secret S and insert S's digest into a record targeting a victim. If the application trusts that entire record, the writer has effectively forged proof accepted by the application.
 
-MAC có khóa bảo vệ một số trường hợp khi khóa nằm ngoài phạm vi dữ liệu bị lộ. Nhưng nó không tự bảo vệ mọi metadata hoặc trạng thái. Những trường không được ràng buộc mật mã vẫn có thể bị sửa; một trạng thái hợp lệ cũ cũng có thể bị phát lại trong một thiết kế không chống rollback.
+A keyed MAC protects some cases when the key lies outside the exposed data scope. Yet it does not automatically protect all metadata or state. Fields not cryptographically bound can still be altered; an old valid state can also be replayed in a design lacking rollback protection.
 
-Vì vậy, không nên kết luận “đã dùng HMAC nên tài khoản ghi cơ sở dữ liệu có thể được cấp rộng”. Cần bảo vệ cả tính bí mật lẫn tính toàn vẹn của quyết định cấp quyền.
+Therefore, never conclude “we use HMAC, so database write accounts can be granted broadly.” Both confidentiality and the integrity of authorization decisions must be protected.
 
-## 4. Phân quyền theo thao tác nghiệp vụ
+## 4. Assign permissions by domain operation
 
-Một ma trận quyền minh họa:
+An illustrative privilege matrix:
 
-| Chủ thể | Quyền nghiệp vụ cần có | Dữ liệu không nên được truy cập tùy ý |
+| Principal | Required domain privileges | Data that must not be accessed arbitrarily |
 | --- | --- | --- |
-| Thành phần phát hành | Tạo token theo luồng được phép, ghi verifier và metadata đã ràng buộc | Token của các tài khoản khác; sửa lịch sử tiêu thụ |
-| Thành phần xác minh và tiêu thụ | Đọc đúng bản ghi cần kiểm chứng, chốt tiêu thụ và tạo quyền hạn chế | Quét toàn bộ bảng; đổi account hoặc purpose |
-| Worker chuyển phát | Đọc tác vụ gửi và envelope cần thiết trong thời gian cho phép | Verifier toàn bảng; trạng thái cấp quyền của luồng khác |
-| Tác vụ dọn dữ liệu | Xóa dữ liệu đã đủ điều kiện theo chính sách lưu giữ | Cấp token mới; đưa trạng thái về ACTIVE |
-| Công cụ hỗ trợ | Đọc metadata đã giảm nhạy cảm; yêu cầu thao tác được cho phép | Token gốc, verifier, quyền sửa trực tiếp mọi cột |
-| Thành phần audit | Ghi hoặc đọc sự kiện theo phạm vi được cấp | Sửa ngược lịch sử nghiệp vụ |
-| Vai trò migration | Thay đổi schema và quyền theo quy trình triển khai | Không được dùng làm danh tính runtime thường xuyên |
+| Issuance component | Create tokens for permitted flows, write bound verifiers and metadata | Tokens of other accounts; modifying consumption history |
+| Verification and consumption component | Read the exact record to verify, finalize consumption, and create restricted authority | Scanning the whole table; changing account or purpose |
+| Delivery worker | Read delivery jobs and required envelopes during permitted window | Table-wide verifiers; authorization state of other flows |
+| Cleanup job | Delete data eligible under retention policy | Issuing new tokens; setting state back to ACTIVE |
+| Support tool | Read sensitivity-reduced metadata; request permitted actions | Original tokens, verifiers, direct write access to arbitrary columns |
+| Audit component | Write or read events within granted scope | Retroactively altering business history |
+| Migration role | Change schemas and permissions per deployment process | Must not be used as a routine runtime identity |
 
-Đây là phân chia **khả năng nghiệp vụ**, không phải yêu cầu mỗi hàng luôn phải trở thành một microservice riêng.
+This is a separation of **domain capabilities**, not a requirement that every row always becomes a separate microservice.
 
-Nếu mọi vai trò dùng chung một thông tin đăng nhập cơ sở dữ liệu có toàn quyền, sự phân chia trong tên lớp Java không tạo ra cách ly quyền. Nếu một tiến trình giữ đủ mọi credential, việc chiếm quyền tiến trình đó cũng có thể vượt qua phần lớn sự tách biệt.
+If every role shares a single database credential with full privileges, separation in Java class names creates no privilege isolation. If a single process holds every credential, compromising that process can bypass most of the separation as well.
 
-Tách vai trò chỉ có ý nghĩa khi được thực thi bằng danh tính kết nối, quyền đối tượng, giao diện dịch vụ hoặc ranh giới vận hành phù hợp. Không chỉ đặt tên `TokenReadRepository` rồi kết nối bằng tài khoản chủ sở hữu database.
+Role separation only matters when enforced via connection identities, object permissions, service interfaces, or appropriate operational boundaries. Do not just name a class `TokenReadRepository` and connect with the database owner account.
 
-## 5. Chọn giao diện dữ liệu hẹp
+## 5. Choose narrow data interfaces
 
-Có ba cách thường được phối hợp:
+Three approaches are commonly combined:
 
-### Quyền bảng và cột
+### Table and column privileges
 
-Chỉ cấp những thao tác, bảng và cột cần thiết. Một thành phần cần đánh dấu tiêu thụ không mặc nhiên cần được sửa `account_id`, `purpose`, `verifier` hoặc `expires_at`.
+Grant only required operations, tables, and columns. A component that needs to mark consumption does not inherently need to modify `account_id`, `purpose`, `verifier`, or `expires_at`.
 
-Tuy nhiên, quyền cập nhật một cột trạng thái vẫn có thể quá rộng nếu caller được đổi bất kỳ hàng nào từ `CONSUMED` về `ACTIVE`. Quyền cột cần đi cùng điều kiện hàng và chuyển trạng thái.
+However, update permission on a status column can still be too broad if a caller can flip any row from `CONSUMED` back to `ACTIVE`. Column privileges must be paired with row predicates and state transitions.
 
-### View dành cho đọc
+### Read views
 
-Một view hỗ trợ có thể chỉ trả:
+A support view might return only:
 
 ~~~text
 flow_id
@@ -105,11 +105,11 @@ expires_at
 delivery_status_group
 ~~~
 
-Nếu caller vẫn có SELECT trực tiếp trên bảng gốc, view không còn là ranh giới che các cột nhạy cảm. Quyền trên các bảng liên kết cũng cần được xem xét để không suy ra dữ liệu đã cố ý ẩn.
+If the caller still has direct `SELECT` on the base table, the view is no longer a boundary hiding sensitive columns. Permissions on joined tables must also be reviewed so intentionally hidden data cannot be inferred.
 
-### Hàm hoặc API nghiệp vụ có giới hạn
+### Bounded functions or domain APIs
 
-Thay vì cho caller cập nhật tùy ý, có thể cung cấp thao tác như:
+Instead of letting callers update arbitrarily, expose operations such as:
 
 ~~~text
 issueTokenForAllowedFlow(...)
@@ -118,15 +118,15 @@ revokeRecoveryFlow(...)
 deleteEligibleExpiredRecords(...)
 ~~~
 
-Giao diện phải thực thi phạm vi và chuyển trạng thái, không chỉ bọc một câu UPDATE tùy ý.
+The interface must enforce scope and state transitions, not merely wrap an arbitrary `UPDATE` statement.
 
-Một hàm nhận `token_id` và `verified=true` không tự tạo ranh giới chống ứng dụng bị chiếm quyền nếu caller có thể tự khai kết quả kiểm chứng. Cần hiểu thành phần nào được tin để xác minh bí mật và dựa trên bằng chứng gì.
+A function taking `token_id` and `verified=true` creates no boundary against a compromised application if the caller can self-declare the verification outcome. You must understand which component is trusted to verify the secret and based on what evidence.
 
-Nếu chuyển việc kiểm chứng vào cơ sở dữ liệu, bí mật truyền vào có thể xuất hiện trong log truy vấn hoặc tham số. Khi đó, bảo vệ giao diện, quyền gọi và hệ thống ghi log là một phần của thiết kế; stored procedure không tự làm bí mật biến mất.
+If verification is moved into the database, passed-in secrets may appear in query logs or parameters. In that case, protecting the interface, execution privileges, and logging system is part of the design; stored procedures do not make secrets vanish automatically.
 
-## 6. Truy vấn phải giữ đúng tenant, luồng và mục đích
+## 6. Queries must enforce tenant, flow, and purpose
 
-Một truy vấn tra cứu cần có phạm vi rõ ràng. Ví dụ SQL có tham số:
+A lookup query needs an explicit scope. Parameterized SQL example:
 
 ~~~sql
 SELECT
@@ -144,70 +144,70 @@ WHERE tenant_id = :trusted_tenant_id
   AND selector = :submitted_selector;
 ~~~
 
-Đây chỉ là truy vấn minh họa, chưa phải toàn bộ quyết định chấp nhận token.
+This is an illustrative query only, not the entire token acceptance decision.
 
-`:submitted_selector` là dữ liệu đầu vào. Nó chỉ giúp tìm bản ghi; tìm thấy selector không chứng minh người gửi biết phần bí mật.
+`:submitted_selector` is input data. It only locates the record; finding a selector does not prove the sender knows the secret portion.
 
-`:trusted_tenant_id` phải đến từ ngữ cảnh được máy chủ xác định hợp lệ. Không dùng một tenant ID do client tùy ý khai, hoặc một Host header chưa được đối chiếu, làm ranh giới truy cập.
+`:trusted_tenant_id` must come from a server-validated context. Do not use a client-supplied tenant ID, or an unverified `Host` header, as an access boundary.
 
-Sau khi tìm được bản ghi, máy chủ vẫn phải kiểm tra:
+After locating the record, the server must still check:
 
-- Bí mật gửi lên khớp với verifier.
-- Tài khoản và luồng đích phù hợp với trạng thái đã lưu.
-- Mục đích của token cho phép hành động đang yêu cầu.
-- Token còn hiện hành, chưa hết hạn, chưa dùng và chưa thu hồi.
-- Các điều kiện bổ sung như ràng buộc ngữ cảnh và chính sách rủi ro còn đạt.
+- The submitted secret matches the verifier.
+- The target account and flow match stored state.
+- The token's purpose permits the requested action.
+- The token is current, unexpired, unused, and unrevoked.
+- Additional conditions such as context bindings and risk policies remain satisfied.
 
-Truy vấn có tham số giúp tách dữ liệu khỏi cấu trúc SQL. Nó không chứng minh người gọi có quyền truy cập bản ghi. Một câu SQL được parameterize hoàn hảo vẫn có thể trả nhầm tenant nếu điều kiện phạm vi bị thiếu.
+Parameterized queries separate data from SQL structure. They do not prove the caller has permission to access the record. A perfectly parameterized SQL query can still return the wrong tenant if the scope predicate is missing.
 
-Không dùng `SELECT *` theo thói quen khi chỉ cần một tập trường nhỏ. Điều đó giúp tránh làm lộ thêm dữ liệu khi schema được mở rộng và giảm việc đối tượng token nhạy cảm bị truyền qua nhiều tầng không cần thiết.
+Do not use `SELECT *` out of habit when only a small set of fields is needed. That avoids exposing extra data when the schema evolves and reduces passing sensitive token objects through unnecessary layers.
 
-## 7. RLS là một lớp bảo vệ, không phải lời bảo đảm tuyệt đối
+## 7. RLS is a defense layer, not an absolute guarantee
 
-Một số hệ quản trị hỗ trợ row-level security, cho phép giới hạn những hàng mà một vai trò có thể đọc hoặc sửa.
+Some database engines support row-level security, restricting which rows a role can read or modify.
 
-Ví dụ, tài liệu PostgreSQL 18 nêu rằng superuser và vai trò có `BYPASSRLS` bỏ qua RLS; chủ sở hữu bảng thông thường cũng bỏ qua trừ khi áp dụng cơ chế FORCE tương ứng. [PostgreSQL 18 — Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html)
+For instance, PostgreSQL 18 documentation notes that superusers and roles with `BYPASSRLS` bypass RLS; normal table owners also bypass it unless the corresponding `FORCE` setting is applied. [PostgreSQL 18 — Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html)
 
-Hệ quả với dữ liệu token:
+Implications for token data:
 
-- Không đánh giá hiệu quả RLS chỉ bằng việc nhìn thấy một policy đã tồn tại.
-- Cần biết danh tính kết nối thực tế có phải owner, superuser hoặc thành viên của vai trò có thể nâng quyền hay không.
-- Không để vai trò runtime tự thay policy hoặc tùy ý chọn một vai trò mạnh hơn.
-- Những thao tác đặc quyền phải được xem xét ngoài phạm vi truy vấn thông thường.
+- Do not judge RLS effectiveness merely by seeing that a policy exists.
+- Know whether the actual connection identity is an owner, superuser, or member of a role that can escalate privileges.
+- Do not let a runtime role modify policies itself or switch to a stronger role arbitrarily.
+- Privileged operations must be reviewed outside normal query paths.
 
-Nếu policy lấy tenant từ một giá trị phiên mà cùng caller có thể tùy ý sửa, policy đó có thể chỉ giúp tránh một số lỗi lập trình, chứ chưa cách ly được một ứng dụng có quyền chạy SQL tùy ý.
+If a policy reads the tenant from a session variable that the same caller can arbitrarily overwrite, the policy may catch some programming bugs but cannot isolate an application capable of running arbitrary SQL.
 
-Với connection pool, ngữ cảnh tenant hoặc vai trò không được rò từ yêu cầu trước sang yêu cầu sau. Việc đặt và dọn ngữ cảnh phải có ranh giới giao dịch hoặc cơ chế quản lý phù hợp, bao gồm cả nhánh lỗi.
+With connection pools, tenant context or role state must not leak from a prior request to the next. Setting and clearing context must have transaction boundaries or appropriate management, including on error paths.
 
-RLS cũng không tự thực hiện tính dùng một lần, kiểm chứng bí mật hoặc quyết định rằng token đặt lại mật khẩu được phép bỏ MFA. Những điều đó vẫn thuộc logic khôi phục.
+RLS also does not enforce single-use semantics, secret verification, or decide whether a password-reset token may bypass MFA. Those remain part of recovery logic.
 
-## 8. Cẩn trọng với hàm chạy bằng quyền chủ sở hữu
+## 8. Be cautious with owner-privileged functions
 
-Trong PostgreSQL, `SECURITY DEFINER` làm hàm chạy với quyền của chủ sở hữu hàm. Nếu dùng cách này để giới hạn quyền bảng của runtime, chính hàm trở thành một cổng đặc quyền cần được thiết kế chặt.
+In PostgreSQL, `SECURITY DEFINER` runs a function with the privileges of the function's owner. If used to restrict runtime table permissions, the function itself becomes a privileged gateway that must be tightly designed.
 
-Tài liệu PostgreSQL yêu cầu chú ý đến `search_path`, tránh schema mà bên không tin cậy có thể ghi, và lưu ý hàm mới mặc định có quyền EXECUTE cho `PUBLIC`. [PostgreSQL 18 — CREATE FUNCTION: Writing SECURITY DEFINER Functions Safely](https://www.postgresql.org/docs/18/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY)
+PostgreSQL documentation requires attention to `search_path`, avoiding schemas writable by untrusted parties, and notes that new functions default to granting `EXECUTE` to `PUBLIC`. [PostgreSQL 18 — CREATE FUNCTION: Writing SECURITY DEFINER Functions Safely](https://www.postgresql.org/docs/18/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY)
 
-Một thiết kế cho token cần xét ít nhất:
+A token design must examine at least:
 
-- Ai sở hữu hàm và chủ sở hữu có những quyền nào?
-- Vai trò nào được gọi đúng chữ ký hàm?
-- Hàm có tự kiểm tra tenant, luồng, trạng thái và hành động không?
-- Có SQL động ghép từ dữ liệu không tin cậy không?
-- Tên đối tượng có được giải quyết trong phạm vi schema đáng tin không?
-- Caller có thể thay định nghĩa hàm hoặc tạo đối tượng gây nhầm tên không?
-- Kết quả trả về có vô tình làm lộ verifier hoặc dữ liệu các tài khoản khác không?
+- Who owns the function and what privileges does the owner hold?
+- Which roles are granted execute access to the exact function signature?
+- Does the function itself validate tenant, flow, state, and action?
+- Is dynamic SQL constructed from untrusted data?
+- Are object names resolved within trusted schemas?
+- Can a caller alter the function definition or create objects causing name shadowing?
+- Can the return value inadvertently leak verifiers or other accounts' data?
 
-Không dùng một hàm có quyền cao để trả về toàn bộ hàng token rồi gọi đó là “truy cập qua giao diện hẹp”. Giới hạn phải nằm trong chính hành vi và dữ liệu trả về.
+Do not use a high-privilege function to return an entire token row and call it “access through a narrow interface.” Restrictions must live in the behavior and returned data itself.
 
-Nếu chỉ cần một thao tác cụ thể, cũng không cần để chủ sở hữu hàm có quyền quản trị toàn instance. Phạm vi đặc quyền của hàm nên vừa đủ cho nhiệm vụ.
+If only one specific operation is needed, the function owner does not need instance-wide administrative privileges either. The function's privilege scope should be just enough for the task.
 
-## 9. Tiêu thụ token cần nhất quán với việc cấp quyền
+## 9. Token consumption must be consistent with granting authority
 
-Một lần đọc thấy `state=ACTIVE` không bảo đảm token vẫn còn hiệu lực lúc tạo quyền khôi phục.
+A read showing `state=ACTIVE` does not guarantee the token remains valid when creating recovery authority.
 
-Hai node có thể cùng đọc một token chưa dùng. Nếu mỗi node chỉ ghi “đã dùng” sau khi tạo quyền, cả hai có thể đã cấp quyền trước khi phát hiện cạnh tranh.
+Two nodes can read the same unused token simultaneously. If each node marks it “consumed” only after creating authority, both may have granted authority before detecting the race.
 
-Một trình tự minh họa:
+An illustrative sequence:
 
 ~~~text
 redeemToken(serverScope, submittedToken, requestedAction):
@@ -236,131 +236,131 @@ redeemToken(serverScope, submittedToken, requestedAction):
     return grantThroughApprovedMechanism()
 ~~~
 
-Mọi thao tác thay thế, thu hồi và tiêu thụ có thể cạnh tranh với nhau phải tuân theo ranh giới đồng bộ tương ứng. Khóa flow riêng lẻ là chưa đủ nếu chính sách cần bảo đảm duy nhất trên toàn tài khoản và mục đích.
+All replacement, revocation, and consumption operations that can race against one another must obey corresponding synchronization boundaries. Locking the flow alone is insufficient if policy requires uniqueness across an account and purpose.
 
-Có thể dùng khóa, cập nhật có điều kiện, kiểm tra phiên bản hoặc cơ chế giao dịch phù hợp với kho dữ liệu. Tính đúng đắn không đến từ tên kỹ thuật, mà từ việc một trạng thái hợp lệ chỉ tạo được kết quả đã cho phép.
+Locks, conditional updates, version checks, or transactional mechanisms suited to the data store can be used. Correctness comes not from the technique's name, but from ensuring a single valid state produces only the permitted outcome.
 
-Nếu cập nhật có điều kiện ảnh hưởng 0 hàng, không tiếp tục tạo grant. Không dùng một lần đọc cache sau đó để “xác nhận lại” rằng token có vẻ vẫn ACTIVE.
+If a conditional update affects 0 rows, do not proceed to create a grant. Do not follow up with a cache read to “reconfirm” that the token still looks `ACTIVE`.
 
-Nếu hành động thay đổi mật khẩu được thực hiện trực tiếp khi tiêu thụ token, thay đổi được bảo vệ và việc tiêu thụ cần có ranh giới nhất quán phù hợp. Nếu token chỉ đổi lấy G là một quyền hạn chế, bước dùng G cũng cần kiểm soát riêng.
+If a password change executes directly when consuming the token, the protected change and consumption need an appropriate consistency boundary. If the token is only exchanged for a restricted grant G, using G also requires separate control.
 
-Timeout sau commit là một trạng thái kết quả chưa rõ đối với client. Không tự suy ra giao dịch đã rollback rồi cấp thêm quyền. Cần idempotency hoặc cách tiếp tục giao dịch gắn với đúng ngữ cảnh và thao tác.
+A timeout after commit is an indeterminate outcome for the client. Do not assume the transaction rolled back and issue another grant. Idempotency or continuation tied to the exact context and operation is needed.
 
-## 10. Không dùng replica hoặc cache cũ làm nguồn quyết định cuối
+## 10. Do not use stale replicas or caches as the final decision source
 
-Bản sao đọc có thể chưa nhận trạng thái token vừa được tiêu thụ hoặc thu hồi. Cache có thể vẫn giữ `ACTIVE` sau khi bản ghi chuẩn đã chuyển sang `REVOKED`.
+Read replicas may not yet reflect a newly consumed or revoked token. Caches may still hold `ACTIVE` after the authoritative record transitioned to `REVOKED`.
 
-Vì vậy, trong mô hình của bài:
+Therefore, in this article's model:
 
-- Dữ liệu tổng hợp phục vụ hỗ trợ có thể dùng bản sao theo chính sách phù hợp.
-- Điểm chấp nhận cuối cùng phải dựa trên trạng thái có thẩm quyền và một thao tác nhất quán.
-- Một kết quả đọc cũ không được thay thế kết quả cập nhật có điều kiện đã thất bại.
-- Thông điệp vô hiệu hóa cache giúp giảm dữ liệu lỗi thời, nhưng không tự bảo đảm dùng một lần.
+- Aggregate data for support may use replicas under an appropriate policy.
+- Final acceptance must rely on authoritative state and a consistent operation.
+- A stale read result must not override a failed conditional update.
+- Cache invalidation messages reduce stale data, but do not guarantee single-use semantics on their own.
 
-Trong triển khai nhiều vùng, cần xác định nơi nào có quyền chốt tiêu thụ. Cho hai vùng cùng tự cấp quyền từ bản sao cục bộ rồi hợp nhất sau có thể đã cấp hai quyền trước khi giải quyết xung đột.
+In multi-region deployments, specify where consumption authority is finalized. Letting two regions independently grant authority from local copies and merge later may have already granted twice before conflict resolution.
 
-Nếu hệ thống không thể kiểm tra trạng thái có thẩm quyền, chưa có cơ sở cho phép token. Không chuyển sang đường cho qua chỉ vì cơ sở dữ liệu chính đang lỗi.
+If the system cannot check authoritative state, there is no basis to allow the token. Do not switch to a bypass path just because the primary database is failing.
 
-Tính sẵn sàng cần được giải quyết bằng kiến trúc phục hồi và trải nghiệm tiếp tục phù hợp, không bằng cách bỏ điều kiện an ninh lúc kho dữ liệu không khả dụng.
+Availability must be addressed through recovery architecture and proper continuation UX, not by dropping security checks when the data store is unavailable.
 
-## 11. Credential và kết nối là một phần của quyền truy cập
+## 11. Credentials and connections are part of access control
 
-Quyền trên bảng chỉ có ý nghĩa nếu thông tin đăng nhập được bảo vệ.
+Table privileges only matter if login credentials are protected.
 
-Một thiết kế vận hành cần xác định:
+An operational design must specify:
 
-- Mỗi ứng dụng hoặc vai trò dùng danh tính nào.
-- Credential được cấp, lưu, xoay và thu hồi ra sao.
-- Kết nối nào được phép đến database.
-- Client kiểm chứng máy chủ như thế nào.
-- Connection pool giữ credential và session đặc quyền trong bao lâu.
+- Which identity each application or role uses.
+- How credentials are issued, stored, rotated, and revoked.
+- Which connections are allowed to reach the database.
+- How the client verifies the server.
+- How long connection pools retain credentials and privileged sessions.
 
-Không dùng credential migration hoặc tài khoản quản trị trong cấu hình runtime chỉ để tránh lỗi thiếu quyền. Lỗi quyền cần được giải quyết bằng việc xác định thao tác còn thiếu, không bằng cấp toàn quyền cho mọi thành phần.
+Do not use migration credentials or admin accounts in runtime configuration just to avoid permission errors. Permission errors should be resolved by identifying the missing operation, not by granting full privileges to every component.
 
-Các môi trường phát triển, thử nghiệm và production cần được cách ly phù hợp. Không sao chép credential production vào máy cá nhân để xử lý một yêu cầu hỗ trợ.
+Development, staging, and production environments must be properly isolated. Never copy production credentials onto a personal machine to handle a support request.
 
-Với kết nối qua mạng, mã hóa đường truyền phải đi cùng xác minh máy chủ. Bật TLS nhưng chấp nhận mọi chứng chỉ có thể vẫn nối tới một đích không được tin cậy. OWASP đề cập cả TLS và kiểm chứng chứng chỉ cho kết nối database trong [Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html).
+For network connections, transport encryption must go hand-in-hand with server verification. Enabling TLS while accepting any certificate can still connect to an untrusted endpoint. OWASP covers both TLS and certificate verification for database connections in the [Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html).
 
-Khi thu hồi danh tính hoặc thay đổi quyền, cần hiểu tác động đến các kết nối đã có trong pool. Một thay đổi credential không phải lúc nào cũng đồng nghĩa mọi kết nối cũ đã ngừng hoạt động. Quy trình phải xét cơ chế thực tế của hệ quản trị và hạ tầng kết nối.
+When revoking an identity or changing privileges, understand the impact on existing pooled connections. A credential change does not always mean all existing connections immediately stop working. Procedures must account for the actual behavior of the database engine and connection infrastructure.
 
-## 12. Log, bản sao lưu và công cụ hỗ trợ cũng là đường truy cập
+## 12. Logs, backups, and support tools are also access paths
 
-Dữ liệu token có thể đi xa hơn bảng chính:
-
-~~~text
-Bảng token
-    ├── Log truy vấn và tham số
-    ├── Trace của ứng dụng hoặc APM
-    ├── Read replica
-    ├── CDC hoặc luồng sự kiện
-    ├── Backup và transaction log
-    ├── Công cụ BI hoặc xuất CSV
-    └── Giao diện hỗ trợ khách hàng
-~~~
-
-Mỗi đường này cần một quyết định quyền và thời gian lưu. Không nên tự đưa verifier hoặc envelope có thể giải mã vào hệ thống phân tích chỉ vì bộ đồng bộ mặc định sao chép mọi cột.
-
-Một câu truy vấn có tham số không bảo đảm tham số bị ẩn khỏi mọi log. Chính sách ghi SQL, driver, công cụ giám sát và đường báo lỗi có thể ghi lại dữ liệu nhạy cảm.
-
-Audit nên tập trung vào thông tin đủ để giải thích quyết định:
-
-| Nên cân nhắc ghi | Tránh ghi nguyên văn |
-| --- | --- |
-| Actor hoặc service identity | Token gốc |
-| Flow ID, token ID không bí mật | Verifier |
-| Loại thao tác và mục đích | Khóa MAC hoặc credential database |
-| Phiên bản và kết quả chuyển trạng thái | Cookie hoặc grant bearer |
-| Correlation ID và thời gian | URL đầy đủ chứa token |
-| Mã lý do nội bộ có kiểm soát | Dữ liệu xác minh danh tính không cần thiết |
-
-Nhân viên hỗ trợ nên thực hiện hành động qua giao diện có giới hạn và lưu dấu vết. Không nên có nút hoặc câu SQL “đưa token về ACTIVE” để giải quyết mọi khiếu nại.
-
-Mã hóa ổ đĩa hoặc backup bảo vệ một số tình huống lấy cắp bản lưu. Nó không che dữ liệu khỏi một tài khoản được phép SELECT qua máy chủ đang hoạt động. Tương tự, ai có quyền giải mã backup có thể có khả năng đọc dữ liệu mà vai trò runtime không được đọc.
-
-## 13. Dọn dữ liệu và khôi phục backup không được làm token sống lại
-
-Tác vụ dọn nên có điều kiện rõ: phạm vi thời gian, trạng thái được xóa, nhu cầu lưu dấu vết và giới hạn lượng dữ liệu mỗi lượt. Nó không cần quyền cấp token hoặc thay đổi tài khoản đích.
-
-Xóa hết bảng để “thu hồi mọi token” có thể làm mất bằng chứng điều tra hoặc ảnh hưởng luồng đang xử lý. Nếu cần thu hồi diện rộng, nên có thao tác và ranh giới nhất quán được thiết kế cho mục tiêu đó.
-
-Ngược lại, phục hồi một backup cũ có thể đưa dữ liệu quay về thời điểm trước khi token được tiêu thụ:
+Token data can travel far beyond the primary table:
 
 ~~~text
-10:00 — Backup ghi token T đang ACTIVE
-10:05 — T được tiêu thụ hợp lệ
-10:20 — Phục hồi database về bản 10:00
+Token table
+    ├── Query and parameter logs
+    ├── Application or APM traces
+    ├── Read replicas
+    ├── CDC or event streams
+    ├── Backups and transaction logs
+    ├── BI tools or CSV exports
+    └── Customer support UIs
 ~~~
 
-Nếu hệ thống chỉ tin bản ghi vừa phục hồi, T có thể bị xem là chưa dùng. Băm hoặc MAC còn hợp lệ không tự phát hiện việc phát lại một trạng thái từng hợp lệ.
+Each of these paths requires an access and retention decision. Verifiers or decryptable envelopes should not end up in analytics systems merely because a default sync tool replicates every column.
 
-Quy trình phục hồi cần có quyết định an ninh riêng, chẳng hạn:
+A parameterized query does not guarantee parameters are hidden from all logs. SQL logging policies, drivers, monitoring agents, and error paths can record sensitive data.
 
-- Làm mất hiệu lực toàn bộ token khôi phục trước mốc phục hồi.
-- Dùng một phiên bản an ninh hoặc mốc thu hồi được quản lý sao cho không cùng bị quay lùi.
-- Yêu cầu khởi tạo lại những luồng bị ảnh hưởng.
-- Đối chiếu trạng thái với nguồn có thẩm quyền khác nếu kiến trúc hỗ trợ.
+Auditing should focus on information sufficient to explain decisions:
 
-Không chỉ tăng một giá trị epoch nằm trong cùng backup rồi mặc định nó luôn chống rollback. Phải xác định rõ nguồn chuẩn nào không bị quay lùi theo cùng sự cố và mọi đường xác minh có kiểm tra nó hay không.
-
-Việc phục hồi dữ liệu kỹ thuật và phục hồi quyền sử dụng token là hai quyết định liên quan nhưng khác nhau. Có thể cần giữ bản ghi cũ để điều tra trong khi vẫn từ chối toàn bộ quyền khôi phục cũ.
-
-## 14. Những kết quả cần phân biệt trong vận hành
-
-| Tình huống | Ý nghĩa và cách xử lý |
+| Consider logging | Avoid logging verbatim |
 | --- | --- |
-| Công cụ hỗ trợ đọc trạng thái hết hạn | Có thể cho phép qua dữ liệu đã giảm nhạy cảm; không cần verifier |
-| Runtime yêu cầu quyền owner để chạy một truy vấn | Cần xem lại thiết kế quyền; không mặc nhiên cấp owner |
-| Truy vấn đúng cú pháp nhưng thiếu tenant | Vẫn có nguy cơ sai phạm vi truy cập |
-| Role có RLS nhưng đồng thời có BYPASSRLS | Policy không tạo giới hạn như kỳ vọng cho role đó |
-| Hàm đặc quyền nhận ID tùy ý rồi cập nhật bất kỳ token nào | Giao diện chưa thực thi quyền nghiệp vụ |
-| Bản sao đọc báo ACTIVE nhưng cập nhật chuẩn thất bại | Không cấp quyền từ dữ liệu cũ |
-| Hai node cùng nộp một token | Chỉ thao tác chốt hợp lệ được tạo kết quả theo chính sách |
-| Log giữ raw token trong tham số | Log đã trở thành kho bí mật cần xử lý |
-| Token lưu dạng digest có entropy cao bị đọc | Không đồng nghĩa lập tức suy ra token; vẫn là sự cố truy cập cần đánh giá |
-| Bên khác ghi lại trạng thái ACTIVE | Có thể phá vòng đời dùng một lần dù verifier không đổi |
-| Restore backup chứa token chưa dùng | Cần quyết định vô hiệu hóa hoặc đối chiếu để tránh hồi sinh quyền |
-| Database không truy cập được | Không bỏ qua xác minh để tiếp tục khôi phục |
+| Actor or service identity | Original token |
+| Non-secret flow ID, token ID | Verifier |
+| Operation type and purpose | MAC keys or database credentials |
+| Version and state-transition outcome | Bearer cookies or grants |
+| Correlation ID and timestamp | Full URLs containing tokens |
+| Controlled internal reason code | Unnecessary identity-verification data |
 
-Trong khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực, quyền truy cập dữ liệu phải giữ đúng mức quyền của từng tuyến. Một token chứng minh bước nhận email không tự trở thành quyền thay mọi cấu hình bảo mật chỉ vì các bản ghi cùng nằm trong một database.
+Support staff should act through constrained interfaces that keep an audit trail. There should not be a button or SQL statement to “reset token to ACTIVE” to resolve every complaint.
 
-Thiết kế truy cập tốt làm rõ danh tính kết nối, dữ liệu tối thiểu, phạm vi hàng, chuyển trạng thái được phép và nguồn quyết định cuối. Các giới hạn đó cần đi theo dữ liệu qua giao dịch, bản sao, log và quy trình phục hồi, vì ở mỗi nơi chúng đều có thể ảnh hưởng đến quyền khôi phục tài khoản.
+Disk or backup encryption protects against certain storage-theft scenarios. It does not hide data from an account allowed to `SELECT` through the running server. Likewise, anyone authorized to decrypt backups may be able to read data that runtime roles cannot read.
+
+## 13. Data cleanup and backup restores must not resurrect tokens
+
+Cleanup jobs should have clear criteria: time window, deletable states, audit retention needs, and per-run volume limits. They do not need privileges to issue tokens or alter target accounts.
+
+Truncating the table to “revoke all tokens” can destroy forensic evidence or disrupt in-flight flows. If broad revocation is needed, an operation and consistency boundary designed for that goal should exist.
+
+Conversely, restoring an old backup can roll data back to before a token was consumed:
+
+~~~text
+10:00 — Backup records token T as ACTIVE
+10:05 — T is legitimately consumed
+10:20 — Database is restored to the 10:00 backup
+~~~
+
+If the system blindly trusts the restored record, T could be treated as unused. Valid hashes or MACs do not detect replay of a previously valid state on their own.
+
+The recovery procedure needs its own security decisions, such as:
+
+- Invalidating all recovery tokens prior to the restore point.
+- Using a security version or revocation watermark managed so it is not rolled back alongside the data.
+- Requiring affected flows to restart.
+- Reconciling state against another authoritative source if the architecture supports it.
+
+Do not simply increment an epoch value stored inside the same backup and assume it always resists rollback. Clearly identify which authoritative source does not roll back in the same incident and whether every verification path checks it.
+
+Technical data recovery and restoring token usage authority are two related but distinct decisions. You may need to retain old records for investigation while rejecting all old recovery authority.
+
+## 14. Outcomes to distinguish in operations
+
+| Situation | Meaning and how to handle |
+| --- | --- |
+| Support tool reads expiration status | May be allowed via sensitivity-reduced data; no verifier needed |
+| Runtime requires owner privileges to run a query | Review permission design; do not grant owner by default |
+| Syntactically valid query missing tenant filter | Still carries risk of wrong access scope |
+| Role has RLS yet also holds BYPASSRLS | Policy does not enforce expected restriction for that role |
+| Privileged function accepts arbitrary ID and updates any token | Interface fails to enforce domain authorization |
+| Read replica reports ACTIVE while authoritative update fails | Do not grant authority from stale data |
+| Two nodes submit the same token simultaneously | Only the valid finalizing operation produces the policy outcome |
+| Logs retain raw token in parameters | Logs have become a secret store requiring remediation |
+| High-entropy digest token records are read | Does not mean immediate token derivation; still an access incident requiring assessment |
+| Another party writes ACTIVE state back | Can break single-use lifecycle even if the verifier is unchanged |
+| Restoring backup containing unused tokens | Requires invalidation or reconciliation decision to avoid resurrecting authority |
+| Database unreachable | Do not skip verification to continue recovery |
+
+In password, MFA, passkey, or authentication device recovery, data access controls must preserve the privilege level of each path. A token proving an email-receipt step does not automatically become authority to alter every security configuration just because the records sit in the same database.
+
+Good access design specifies connection identities, minimal data, row scope, permitted state transitions, and the final decision source. Those boundaries must follow the data across transactions, replicas, logs, and restore procedures, because at every stage they can affect account recovery authority.

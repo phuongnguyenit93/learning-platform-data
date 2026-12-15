@@ -1,237 +1,237 @@
-# Test rate limiting cho password hashing: xác minh giới hạn, tính công bằng và khả năng chịu tải
+# Testing rate limiting for password hashing: verifying limits, fairness, and load resilience
 
-> **Chương:** Kiểm thử bảo mật
+> **Chapter:** Security Testing
 >
-> **Học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — nắm cách lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+> **Module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — understanding how to store and verify passwords securely against offline guessing threats, distinguishing password hashing from standard encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; practicing salting, cost tuning, hash upgrades, and protecting the login flow.
 >
-> **Mục tiêu:** Thiết kế và thực hiện kiểm thử bảo mật cho rate limiting trên các luồng có thể kích hoạt password KDF. Xác minh giới hạn theo IP, định danh, tenant và toàn dịch vụ; thuật toán token bucket/sliding window; tính nguyên tử khi chạy nhiều instance; xử lý trusted proxy, IPv6, Redis failover, clock và overload; bảo đảm request bị chặn trước KDF, không tạo account-lockout DoS và không làm lộ sự tồn tại của tài khoản.
+> **Objective:** Design and execute security tests for rate limiting across flows that can trigger a password KDF. Verify limits by IP, identifier, tenant, and global service; token bucket/sliding window algorithms; atomicity across multiple instances; trusted proxy handling, IPv6, Redis failover, clock behavior, and overload handling; ensuring requests are blocked before the KDF, avoiding account-lockout DoS, and preventing account existence disclosure.
 
-## 1. Vì sao cần test rate limiting cho password hashing?
+## 1. Why test rate limiting for password hashing?
 
-Password hashing được thiết kế để tốn tài nguyên. Một lần verify Argon2id có thể dùng nhiều RAM và CPU; scrypt cũng memory-hard; bcrypt và PBKDF2 chủ yếu tạo tải CPU theo cost/iterations. Vì vậy, endpoint xác thực cho phép người chưa đăng nhập kích hoạt KDF không giới hạn có thể bị lợi dụng để gây **Denial of Service (DoS)**.
+Password hashing is intentionally resource-intensive. A single Argon2id verification can consume substantial RAM and CPU; scrypt is likewise memory-hard; bcrypt and PBKDF2 primarily generate CPU load proportional to cost/iterations. Consequently, an authentication endpoint that allows unauthenticated callers to trigger the KDF without bounds can be abused to cause **Denial of Service (DoS)**.
 
-Rate limiting là một lớp kiểm soát số request hoặc số công việc được chấp nhận trong một khoảng thời gian. Nó giúp giảm brute force, password spraying, credential stuffing và lạm dụng signup/reset. Tuy nhiên, chỉ thêm một middleware rate limit không đủ. Cần chứng minh:
+Rate limiting is a control that restricts the number of requests or operations accepted within a time window. It helps mitigate brute force, password spraying, credential stuffing, and signup/reset abuse. However, merely dropping in a rate-limiting middleware is insufficient. You must prove that:
 
-- Request bị giới hạn **trước khi** gọi KDF.
-- Nhiều API instance cùng tuân thủ một quota được định nghĩa.
-- Một attacker đổi IP hoặc username không thể né mọi lớp bảo vệ.
-- Một người dùng hợp lệ sau NAT không bị khóa oan bởi quota quá thấp.
-- Redis hoặc limiter backend lỗi không khiến toàn bộ giới hạn biến mất.
-- Response không tiết lộ account có tồn tại hay không.
-- Rate limit không thay thế KDF memory budget, semaphore và bounded queue.
-- Đường signup, password change, reset, recovery và rehash cũng được kiểm soát.
+- Requests are limited **before** invoking the KDF.
+- Multiple API instances consistently enforce a single defined quota.
+- An attacker rotating IPs or usernames cannot bypass every defense layer.
+- Legitimate users behind NAT are not unfairly locked out by overly tight quotas.
+- A Redis or limiter backend failure does not cause all limits to vanish.
+- Responses never disclose whether an account exists.
+- Rate limiting does not replace KDF memory budgets, semaphores, and bounded queues.
+- Signup, password change, reset, recovery, and rehash paths are also controlled.
 
-**Mục đích của bài test** là xác minh hành vi và bất biến bảo mật của limiter trong điều kiện bình thường, đồng thời khi có concurrency, phân tán và lỗi dependency. Không thực hiện flood test trên production nếu chưa có kế hoạch được phê duyệt, blast-radius giới hạn và runbook dừng thử nghiệm.
+**The purpose of testing** is to verify the limiter's behavior and security invariants under normal conditions as well as under concurrency, distributed execution, and dependency failures. Do not run flood tests against production without an approved plan, bounded blast radius, and a stop runbook.
 
-## 2. Threat model: attacker có thể làm gì?
+## 2. Threat model: what can an attacker do?
 
-Trước khi viết test, cần xác định nguồn request, tài nguyên bị tiêu thụ và hành vi cần ngăn.
+Before writing tests, identify request sources, consumed resources, and behaviors to block.
 
-| Kiểu tấn công | Hành vi | Tài nguyên/rủi ro |
+| Attack type | Behavior | Resource/risk |
 | --- | --- | --- |
-| **Online brute force** | Thử nhiều password cho một account. | Verify KDF, lockout nạn nhân. |
-| **Password spraying** | Thử một số password phổ biến trên nhiều account. | Né quota chỉ theo account. |
-| **Credential stuffing** | Thử cặp username/password từ nguồn rò rỉ. | KDF, account takeover. |
-| **Distributed guessing** | Phân tán request qua nhiều IP/proxy. | Né per-IP limiter. |
-| **Random-identifier flood** | Gửi username/email ngẫu nhiên để kích hoạt dummy KDF. | CPU/RAM dù account không tồn tại. |
-| **Signup/reset abuse** | Gửi nhiều yêu cầu tạo tài khoản hoặc reset. | Hash mới, email/SMS, database và queue. |
-| **KDF parameter abuse** | Khai thác record có cost bất thường hoặc parser yếu. | Memory/CPU exhaustion. |
-| **Retry amplification** | Gateway/client retry khi backend chậm. | Một hành động tạo nhiều lần KDF. |
-| **Lockout DoS** | Cố ý làm account mục tiêu bị khóa. | Người dùng thật không đăng nhập được. |
-| **Noisy neighbor** | Một tenant/route chiếm phần lớn capacity. | Tenant khác bị từ chối dịch vụ. |
+| **Online brute force** | Try many passwords against one account. | KDF verification load, victim lockout. |
+| **Password spraying** | Try a few common passwords across many accounts. | Evades per-account-only quotas. |
+| **Credential stuffing** | Test leaked username/password pairs. | KDF load, account takeover. |
+| **Distributed guessing** | Spread requests across many IPs/proxies. | Evades per-IP-only limiters. |
+| **Random-identifier flood** | Send random usernames/emails to trigger dummy KDFs. | CPU/RAM exhaustion even for non-existent accounts. |
+| **Signup/reset abuse** | Send bursts of account creation or reset requests. | New hashes, email/SMS, database, and queue load. |
+| **KDF parameter abuse** | Exploit records with abnormal costs or weak parsers. | Memory/CPU exhaustion. |
+| **Retry amplification** | Gateway/client retries when the backend is slow. | One user action triggers multiple KDF runs. |
+| **Lockout DoS** | Deliberately trigger lockouts on target accounts. | Legitimate users cannot log in. |
+| **Noisy neighbor** | One tenant/route consumes most of the capacity. | Other tenants suffer denial of service. |
 
-Rate limiting chủ yếu kiểm soát **lưu lượng trực tuyến**. Nó không làm password hash an toàn hơn trước một bản sao database bị đánh cắp; chống dò đoán ngoại tuyến vẫn phụ thuộc vào Argon2id/scrypt/bcrypt/PBKDF2, salt riêng, tham số đủ mạnh và bảo vệ pepper nếu sử dụng.
+Rate limiting primarily governs **online traffic**. It does not make password hashes safer against a stolen database copy; offline guessing resistance still depends on Argon2id/scrypt/bcrypt/PBKDF2, unique salts, adequate parameters, and pepper protection where used.
 
-### Security invariants cần kiểm chứng
+### Security invariants to verify
 
-1. Không request nào vượt limiter được gọi KDF trước khi qua admission control.
-2. Một request bị từ chối chỉ tiêu thụ tài nguyên rẻ, có giới hạn; không bị xếp vào queue KDF vô hạn.
-3. Một quota phân tán được áp dụng nhất quán theo đúng semantics đã công bố.
-4. Request thành công cũng tiêu thụ quota KDF vì nó vẫn sử dụng CPU/RAM.
-5. Account không tồn tại vẫn bị áp dụng policy phù hợp, đặc biệt nếu dùng dummy verification.
-6. Limiter không tạo lockout vĩnh viễn mà attacker có thể kích hoạt từ xa.
-7. Khi limiter backend lỗi, hệ thống đi vào mode suy giảm có giới hạn hoặc fail closed theo policy; không âm thầm bypass mọi bảo vệ.
-8. Mọi response public không tiết lộ account existence hoặc trạng thái nội bộ.
-9. Thông tin định danh trong limiter key/metrics/log được bảo vệ.
-10. Thay đổi rate-limit policy không làm thay đổi KDF cost hay hạ cấp password storage.
+1. No rate-limited request reaches the KDF before passing admission control.
+2. A rejected request consumes only cheap, bounded resources; it never enters an unbounded KDF queue.
+3. A distributed quota is enforced consistently per its documented semantics.
+4. Successful requests also consume KDF quota because they still use CPU/RAM.
+5. Non-existent accounts remain subject to appropriate policies, especially when dummy verification is used.
+6. The limiter does not impose permanent lockouts that an attacker can trigger remotely.
+7. When the limiter backend fails, the system enters a bounded degraded mode or fails closed per policy; it never silently bypasses all protection.
+8. Public responses never disclose account existence or internal state.
+9. Identifiers in limiter keys, metrics, and logs are protected.
+10. Changes to rate-limit policies never alter KDF cost or downgrade password storage.
 
-## 3. Xác định điểm đo và thứ tự xử lý request
+## 3. Identifying measurement points and request order
 
-Test phải phân biệt **HTTP request**, **rate-limit decision**, **KDF invocation** và **login flow**. Một request bị throttle không phải là một lần verify thất bại.
+Tests must distinguish between **HTTP request**, **rate-limit decision**, **KDF invocation**, and **login flow**. A throttled request is not a failed password verification.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request"] --> B["Giới hạn body / validate cấu trúc rẻ"]
-    B --> C["Xác định client IP từ trusted proxy"]
+    A["HTTP request"] --> B["Body size cap / cheap structural validation"]
+    B --> C["Extract client IP from trusted proxy"]
     C --> D["Canonicalize identifier"]
     D --> E["IP + identifier + global limiter"]
-    E -->|"Denied"| R["Trả response theo policy; chưa gọi KDF"]
-    E -->|"Allowed"| F["Load credential / kiểm tra record"]
-    F --> G["Guard scheme và cost"]
+    E -->|"Denied"| R["Return policy response; KDF not called"]
+    E -->|"Allowed"| F["Load credential / inspect record"]
+    F --> G["Guard scheme and cost"]
     G --> H["KDF semaphore + bounded queue"]
-    H -->|"No capacity"| Q["Từ chối có kiểm soát; chưa chạy KDF"]
+    H -->|"No capacity"| Q["Controlled rejection; KDF not run"]
     H -->|"Capacity available"| K["Argon2id / bcrypt / scrypt / PBKDF2"]
     K --> L["Account state + MFA + revision/session"]
-    L --> M["Kết quả login"]
+    L --> M["Login outcome"]
 ~~~
 
-Một số kiến trúc cần lookup credential trước khi chọn verifier; điều đó không có nghĩa KDF phải chạy trước limiter. Đặt các kiểm tra rẻ, global/per-IP admission phù hợp trước lookup, rồi guard record và lấy KDF slot trước khi chạy thuật toán.
+Some architectures look up credentials before selecting a verifier; that does not mean the KDF must run before the limiter. Place cheap checks and appropriate global/per-IP admission controls before lookups, then guard the record and acquire a KDF slot before executing the algorithm.
 
-### Các điểm cần instrument
+### Points to instrument
 
 - **rate_limit_decision:** allow, deny, degraded, backend_error.
-- **rate_limit_key_class:** ip, identifier, tenant, global; không ghi key thật.
-- **kdf_invocation:** số lần verify/hash-new/rehash thực sự bắt đầu.
-- **kdf_capacity_reject:** request không lấy được slot.
-- **kdf_queue_wait:** thời gian chờ slot.
-- **login_terminal_outcome:** kết quả cuối của flow.
-- **dummy_verify_invocation:** nếu dùng dummy KDF cho account không tồn tại.
-- **rate_limit_backend_error:** Redis hoặc limiter provider không đáp ứng.
+- **rate_limit_key_class:** ip, identifier, tenant, global; never log real keys.
+- **kdf_invocation:** count of verify/hash-new/rehash operations actually started.
+- **kdf_capacity_reject:** requests unable to acquire a slot.
+- **kdf_queue_wait:** time spent waiting for a slot.
+- **login_terminal_outcome:** final flow outcome.
+- **dummy_verify_invocation:** if dummy KDF is used for non-existent accounts.
+- **rate_limit_backend_error:** Redis or limiter provider unavailability.
 
-Test cần chứng minh rằng request bị từ chối ở bước E **không làm tăng KDF invocation**. Request qua limiter nhưng bị parameter guard hoặc semaphore từ chối cũng không được ghi nhận là KDF đã chạy.
+Tests must prove that requests denied at step E **do not increment KDF invocations**. Requests admitted by the limiter but rejected by the parameter guard or semaphore must likewise not be counted as having executed the KDF.
 
-## 4. Các thuật toán rate limiting cần phân biệt
+## 4. Rate-limiting algorithms to distinguish
 
 ### Fixed window counter
 
-Chia thời gian thành các cửa sổ cố định, ví dụ mỗi phút. Một key có counter và TTL cho cửa sổ đó.
+Divides time into fixed windows, such as per minute. Each key has a counter and a TTL for that window.
 
-**Ưu điểm:** đơn giản, dễ hiểu và dễ triển khai.
+**Pros:** simple, easy to understand and implement.
 
-**Nhược điểm:** có thể tạo burst ở ranh giới hai cửa sổ. Attacker gửi gần hết quota ở giây cuối rồi tiếp tục ở giây đầu cửa sổ kế tiếp, khiến lưu lượng tức thời gần gấp đôi giới hạn danh nghĩa.
+**Cons:** can allow boundary bursts. An attacker sends nearly the entire quota in the last second of one window and immediately resumes in the first second of the next, nearly doubling instantaneous traffic above the nominal limit.
 
 ### Sliding window log
 
-Lưu timestamp từng request trong một khoảng trượt; loại bỏ entry quá hạn rồi đếm số entry còn lại.
+Stores each request timestamp within a rolling interval; prunes expired entries and counts remaining entries.
 
-**Ưu điểm:** giới hạn chính xác hơn theo khoảng thời gian trượt.
+**Pros:** enforces limits accurately over a rolling period.
 
-**Nhược điểm:** tốn storage/operations hơn khi có nhiều request; cần atomic update và TTL/cleanup đúng.
+**Cons:** higher storage/operation cost under heavy traffic; requires atomic updates and proper TTL/cleanup.
 
 ### Sliding window counter
 
-Kết hợp counter của cửa sổ hiện tại và cửa sổ trước, ước lượng số request trong cửa sổ trượt.
+Combines the current and previous window counters to approximate the request count in a sliding window.
 
-**Ưu điểm:** ít state hơn sliding log, giảm burst ở boundary.
+**Pros:** less state than a sliding log while reducing boundary bursts.
 
-**Nhược điểm:** là phép xấp xỉ; cần test công thức và semantics ở ranh giới.
+**Cons:** an approximation; requires testing the formula and boundary semantics.
 
 ### Token bucket
 
-Bucket có capacity \(B\), refill rate \(r\) token/giây. Mỗi request tiêu thụ một hoặc nhiều token. Token có thể tích lũy tới capacity, cho phép burst hữu hạn.
+A bucket has capacity \(B\) and refill rate \(r\) tokens/second. Each request consumes one or more tokens. Tokens accumulate up to capacity, allowing finite bursts.
 
 \[
 T_{\text{new}} = \min(B,\ T_{\text{old}} + r \cdot \Delta t)
 \]
 
-Request được cho phép khi số token hiện có đủ cho cost của nó; sau đó trừ token tương ứng.
+A request is allowed when available tokens cover its cost; the corresponding tokens are then deducted.
 
-**Ưu điểm:** kiểm soát tốc độ trung bình và cho burst có giới hạn.
+**Pros:** controls average rate while permitting bounded bursts.
 
-**Nhược điểm:** cần xử lý clock, concurrent updates và state expiry chính xác.
+**Cons:** requires accurate clock handling, concurrent updates, and state expiration.
 
 ### Leaky bucket / queue shaping
 
-Đưa request vào một queue được phục vụ theo tốc độ cố định. Queue có dung lượng hữu hạn; khi đầy, request bị từ chối.
+Places requests into a queue serviced at a fixed rate. The queue has finite capacity; when full, requests are rejected.
 
-**Ưu điểm:** làm phẳng burst và kiểm soát throughput.
+**Pros:** smooths bursts and shapes throughput.
 
-**Nhược điểm:** queue dài gây latency; nếu không giới hạn sẽ trở thành DoS bằng backlog.
+**Cons:** long queues add latency; if unbounded, they become backlog DoS.
 
-### So sánh nhanh
+### Quick comparison
 
-| Thuật toán | Burst ở boundary | State/độ phức tạp | Phù hợp |
+| Algorithm | Boundary burst | State/complexity | Suitability |
 | --- | --- | --- | --- |
-| Fixed window | Có thể cao | Thấp | Quota đơn giản, ít nhạy boundary. |
-| Sliding log | Thấp, chính xác theo window | Cao hơn | Endpoint nhạy cảm, lưu lượng vừa phải. |
-| Sliding counter | Giảm đáng kể | Trung bình | Rate limit tổng quát. |
-| Token bucket | Cho burst tối đa B | Trung bình | Kiểm soát average rate và burst. |
-| Leaky bucket | Làm phẳng theo queue | Queue cần quản lý | Worker/throughput shaping. |
+| Fixed window | Can be high | Low | Simple quotas, less boundary-sensitive. |
+| Sliding log | Low, window-accurate | Higher | Sensitive endpoints, moderate traffic. |
+| Sliding counter | Significantly reduced | Medium | General-purpose rate limiting. |
+| Token bucket | Allows bursts up to B | Medium | Controlling average rate and bursts. |
+| Leaky bucket | Smoothed by queue | Queue requires management | Worker/throughput shaping. |
 
-Không có thuật toán tốt nhất cho mọi endpoint. Cần định nghĩa **quota, burst, thời gian refill, cost mỗi operation, semantics khi backend lỗi** rồi test đúng hợp đồng đó.
+No single algorithm fits every endpoint. Define **quota, burst, refill interval, per-operation cost, and backend-failure semantics**, then test against that exact contract.
 
-## 5. Rate limit theo nhiều chiều
+## 5. Multi-dimensional rate limiting
 
-Một limiter chỉ theo IP dễ bị né bằng botnet; chỉ theo account dễ bị attacker phân tán; chỉ theo global có thể bị một nguồn chiếm hết capacity.
+An IP-only limiter is easily bypassed by a botnet; an account-only limiter is vulnerable to distributed attacks; a global-only limiter lets a single source starve everyone else.
 
-| Chiều giới hạn | Key logic | Mục tiêu | Rủi ro nếu dùng riêng |
+| Limiting dimension | Logical key | Purpose | Risk if used alone |
 | --- | --- | --- | --- |
-| **IP** | Client IP đáng tin | Giảm nguồn request quá nhanh | NAT/proxy và botnet gây false positive/né quota. |
-| **Identifier** | HMAC của normalized username/email | Giới hạn thử trên cùng định danh | Attacker đổi identifier hoặc lockout nạn nhân. |
-| **Tenant** | Tenant ID lấy từ mapping tin cậy | Chống noisy neighbor | Login trước xác thực cần xác định tenant an toàn. |
-| **Endpoint** | login/signup/reset/change/recovery | Tách workload và abuse policy | Không kiểm soát tổng KDF nếu thiếu global cap. |
-| **Global** | Service/cluster budget | Bảo vệ tổng CPU/RAM/KDF throughput | Có thể từ chối cả user hợp lệ nếu quota quá thấp. |
-| **KDF concurrency** | Local semaphore/worker pool | Bảo vệ RAM/CPU ngay trước KDF | Không thay thế rate limit dài hạn. |
+| **IP** | Trusted client IP | Slow down rapid request sources | NAT/proxies and botnets cause false positives or bypass. |
+| **Identifier** | HMAC of normalized username/email | Limit guesses against one identity | Attackers rotate identifiers or lock out victims. |
+| **Tenant** | Tenant ID from trusted mapping | Prevent noisy neighbors | Pre-auth login needs safe tenant resolution. |
+| **Endpoint** | login/signup/reset/change/recovery | Separate workloads and abuse policies | Fails to bound total KDF load without a global cap. |
+| **Global** | Service/cluster budget | Protect total CPU/RAM/KDF throughput | May reject valid users if quota is too low. |
+| **KDF concurrency** | Local semaphore/worker pool | Protect RAM/CPU right before KDF | Does not replace long-horizon rate limits. |
 
-### Một request có thể tiêu thụ nhiều bucket
+### One request may consume multiple buckets
 
-Ví dụ login được kiểm tra theo IP, identifier và global budget. Semantics cần rõ:
+For instance, login is checked against IP, identifier, and global budgets. Semantics must be explicit:
 
-- Chỉ cho phép nếu **tất cả bucket bắt buộc** đều có capacity.
-- Nên kiểm tra và tiêu thụ theo cách atomic để tránh một bucket đã trừ token nhưng bucket khác từ chối.
-- Nếu không thể atomic trên hạ tầng hiện tại, cần xác định partial consumption có chấp nhận được không và có cơ chế reconcile/refund an toàn hay không.
-- Không để caller biết bucket nào bị từ chối nếu điều đó có thể tiết lộ account/tenant state.
-- Mọi request được phép đi vào KDF phải tính vào global resource budget, kể cả password match.
+- Allow only if **all required buckets** have capacity.
+- Check and consume atomically so one bucket does not deduct tokens while another denies.
+- If cross-bucket atomicity is impossible on current infrastructure, decide whether partial consumption is acceptable and whether safe reconciliation/refund exists.
+- Never let callers know which bucket rejected if that leaks account or tenant state.
+- Every request admitted into the KDF must count against the global resource budget, even on a password match.
 
-## 6. Identifier key, normalization và bảo vệ riêng tư
+## 6. Identifier keys, normalization, and privacy protection
 
-Rate limit theo username/email cần cùng quy tắc canonicalization với đăng ký, login và recovery. Nếu cùng một định danh tạo nhiều key do khác chữ hoa/thường hoặc Unicode representation, attacker có thể né quota.
+Rate limiting by username/email must use the exact same canonicalization rules as registration, login, and recovery. If the same identity maps to different keys due to casing or Unicode representations, attackers can bypass quotas.
 
-Một cách tránh lưu raw identifier trong Redis key:
+One way to avoid storing raw identifiers in Redis keys:
 
 ~~~text
 identifier_key =
     HMAC-SHA-256(limiter_secret, canonical_identifier)
 ~~~
 
-Đây là pseudonymous key, không phải dữ liệu vô danh tuyệt đối. Cần bảo vệ secret, version hóa và giới hạn retention.
+This is a pseudonymous key, not truly anonymous data. Protect the secret, version it, and limit retention.
 
-### Các điều cần test
+### What to test
 
-- Email domain/username được chuẩn hóa theo quy tắc sản phẩm.
-- Không tự xóa dấu chấm hoặc phần plus-tag theo nhà cung cấp email nếu policy không quy định.
-- Unicode composed/decomposed được xử lý nhất quán.
-- Case sensitivity của username được giữ đúng contract.
-- HMAC key version khi rotation không làm quota reset ngoài ý muốn.
-- Redis/log/metrics không chứa raw email, username, password hoặc key material.
-- HMAC key không dùng một secret công khai hoặc SHA-256(identifier) đơn thuần.
-- Hash key không bị client tự khai; server tự tạo từ input đã canonicalize.
+- Email domains/usernames are normalized per product rules.
+- Dots or plus-tags are not stripped according to email-provider conventions unless policy specifies it.
+- Composed and decomposed Unicode are handled consistently.
+- Username case sensitivity matches the contract.
+- HMAC key rotation does not cause unintended quota resets.
+- Redis, logs, and metrics contain no raw emails, usernames, passwords, or key material.
+- HMAC keys never use a public secret or plain `SHA-256(identifier)`.
+- Hash keys cannot be supplied by clients; the server derives them from canonicalized input.
 
-Nếu đổi HMAC secret, limiter key có thể thay đổi và counter cũ không còn được nhìn thấy. Test cần mô phỏng rotation: xác định có giai đoạn đọc cả key version cũ/mới, migration state hay chấp nhận quota reset có kiểm soát. Không âm thầm bỏ qua tác động này.
+If the HMAC secret changes, limiter keys change and old counters become invisible. Tests should simulate rotation: verify whether there is a dual-read window for old/new key versions, state migration, or an accepted controlled quota reset. Never silently ignore this impact.
 
-## 7. Xác định IP đúng sau reverse proxy và IPv6
+## 7. Accurate IP detection behind reverse proxies and IPv6
 
-Nếu ứng dụng tin trực tiếp X-Forwarded-For do client gửi, attacker có thể tự đổi header mỗi request để né per-IP limit.
+If an application trusts client-supplied `X-Forwarded-For` headers directly, an attacker can spoof headers on every request to evade per-IP limits.
 
-### Quy tắc
+### Rules
 
-- Chỉ tin forwarded headers từ **proxy/load balancer nằm trong trusted proxy list**.
-- Parse chain theo cấu hình proxy; không lấy tùy tiện phần tử đầu tiên do client có thể tự thêm.
-- Nếu request đến trực tiếp từ nguồn không tin cậy, dùng peer address mà server quan sát được.
-- Chuẩn hóa IPv4-mapped IPv6 theo policy.
-- Xử lý IPv6 canonicalization nhất quán; cân nhắc prefix grouping theo threat model và ảnh hưởng người dùng chung mạng.
-- Không tự lấy X-Real-IP, Forwarded hoặc X-Forwarded-For nếu chưa xác định proxy nào có quyền ghi đè.
-- Không cho client chọn network prefix hoặc subnet quota.
+- Trust forwarded headers only from **proxies/load balancers on a trusted proxy list**.
+- Parse the chain according to proxy configuration; never blindly take the first element, which clients can prepend.
+- If a request arrives directly from an untrusted source, use the peer address observed by the server.
+- Normalize IPv4-mapped IPv6 addresses per policy.
+- Canonicalize IPv6 consistently; consider prefix grouping based on threat model and shared-network user impact.
+- Never read `X-Real-IP`, `Forwarded`, or `X-Forwarded-For` without verifying which proxy is authorized to set them.
+- Never allow clients to select network prefixes or subnet quotas.
 
-### Test spoofing
+### Spoofing tests
 
-| Request | Điều cần xác minh |
+| Request | What to verify |
 | --- | --- |
-| Client gửi X-Forwarded-For giả trực tiếp tới app | Không thay đổi client IP bucket. |
-| Request qua trusted proxy ghi đè header | IP bucket lấy đúng client address theo cấu hình. |
-| Nhiều proxy trong chain | Chọn đúng địa chỉ theo thuật toán trusted proxy đã định nghĩa. |
-| Header lặp, malformed hoặc quá dài | Reject/ignore theo policy; không crash hoặc chọn nhầm IP. |
-| IPv4 và IPv4-mapped IPv6 cùng nguồn | Chuẩn hóa nhất quán theo policy. |
-| IPv6 cùng prefix hoặc nhiều prefix | Behavior đúng policy, không tạo false positive bất ngờ. |
-| Client đổi IP nhưng giữ identifier | Identifier limiter vẫn áp dụng. |
+| Client sends fake `X-Forwarded-For` directly to app | Does not change the client IP bucket. |
+| Request arrives via trusted proxy setting header | IP bucket uses the configured client address. |
+| Multiple proxies in chain | Selects the exact address per the defined trusted-proxy algorithm. |
+| Duplicate, malformed, or oversized headers | Rejected/ignored per policy; no crash or wrong IP selection. |
+| IPv4 and IPv4-mapped IPv6 from same source | Canonicalized consistently per policy. |
+| IPv6 within same prefix or across prefixes | Behavior matches policy without surprise false positives. |
+| Client rotates IPs while keeping identifier | Identifier limiter still applies. |
 
-Không thể giải quyết mọi botnet bằng IP rate limit. Đây là một tín hiệu trong nhiều lớp, không phải identity proof.
+Botnets cannot be solved purely with IP rate limits. IP limiting is one layer among many, not proof of identity.
 
-## 8. Test token bucket bằng đồng hồ giả
+## 8. Testing a token bucket with a fake clock
 
-Test rate limiter không nên phụ thuộc sleep thật cho từng trường hợp. Dùng clock giả để kiểm soát thời gian và tái hiện chính xác boundary/refill.
+Rate limiter tests should not depend on real `sleep` calls for each case. Use a fake clock to control time and reproduce exact boundary/refill behavior.
 
-Mẫu logic Python minh họa:
+Illustrative Python logic:
 
 ~~~python
 from dataclasses import dataclass
@@ -251,8 +251,8 @@ class TokenBucket:
         self.state = Bucket(capacity, clock())
 
     def allow(self, cost=1):
-        # Clock lùi không được kéo updated_at lùi theo, nếu không lần
-        # nhảy thời gian kế tiếp có thể cấp dư token.
+        # Clock rollbacks must not push updated_at backward, otherwise
+        # the next forward jump could over-grant tokens.
         now = max(self.clock(), self.state.updated_at)
         elapsed = now - self.state.updated_at
 
@@ -285,9 +285,9 @@ class FakeClock:
         self.now += seconds
 ~~~
 
-Đây là logic minh họa cho **một bucket trong một process**, không phải implementation phân tán production. Trong thực tế, state update phải atomic khi nhiều thread/request cùng dùng; clock cần thống nhất theo backend hoặc semantics được định nghĩa.
+This illustrates **a single bucket in a single process**, not a distributed production implementation. In production, state updates must be atomic across concurrent threads/requests, and clocks must align with the backend or defined semantics.
 
-### Test cases cơ bản
+### Basic test cases
 
 ~~~python
 def test_token_bucket_allows_burst_then_rejects():
@@ -338,122 +338,122 @@ def test_clock_rollback_does_not_create_tokens():
     assert limiter.allow()
 ~~~
 
-Trong test suite thật cần fixture clock và state riêng cho mỗi test. Thêm test cost > 1, cost <= 0, elapsed âm, refill vượt capacity, clock đứng yên, boundary chính xác và state hết hạn. Không dùng số thực tùy tiện nếu implementation production dùng integer token/microseconds; test phải phản ánh cách biểu diễn thật để tránh lỗi rounding.
+In a real test suite, isolate clock and state fixtures per test. Add tests for `cost > 1`, `cost <= 0`, negative elapsed time, refill capping at capacity, stationary clocks, exact boundaries, and state expiration. Do not casually use floats if production uses integer tokens/microseconds; tests must match real representation to avoid rounding bugs.
 
-## 9. Test ranh giới và semantics của quota
+## 9. Testing quota boundaries and semantics
 
-Ví dụ token bucket capacity 5, refill 1 token/giây:
+Example token bucket with capacity 5, refill 1 token/second:
 
-| Thời điểm | Hành động | Kết quả kỳ vọng |
+| Time | Action | Expected result |
 | --- | --- | --- |
-| t=0 | 5 request liên tiếp | 5 allow. |
-| t=0 | Request thứ 6 | Deny. |
-| t=0.5 | Một request | Deny nếu refill chưa đủ 1 token. |
-| t=1.0 | Một request | Allow. |
-| t=5.0 | Chờ bucket refill đầy | Tối đa capacity 5, không vượt 5. |
-| t=5.0 | Burst 6 request | 5 allow, 1 deny. |
+| t=0 | 5 consecutive requests | 5 allowed. |
+| t=0 | 6th request | Denied. |
+| t=0.5 | 1 request | Denied because refill < 1 token. |
+| t=1.0 | 1 request | Allowed. |
+| t=5.0 | Wait for bucket to refill full | Capped at capacity 5, never exceeds 5. |
+| t=5.0 | Burst of 6 requests | 5 allowed, 1 denied. |
 
-Các trường hợp phải kiểm tra:
+Cases to verify:
 
-- Đúng tại boundary: token count bằng cost.
-- Ngay trước/sau boundary.
-- Refill không vượt capacity.
-- Thời gian lùi do clock adjustment không tạo thêm token.
-- Timestamp tương lai/malformed state được xử lý an toàn.
-- TTL key không hết trước khi bucket refill theo semantics.
-- Restart process không vô tình reset quota nếu state được kỳ vọng chia sẻ.
-- Quota có burst và refill rate đúng như cấu hình.
-- Request bị deny không làm token âm hoặc cập nhật timestamp sai.
-- Retry-After không âm, không quá lớn và không tiết lộ identifier state.
+- Exact boundary: token count equals cost.
+- Immediately before and after the boundary.
+- Refill never exceeds capacity.
+- Backward time adjustments from NTP do not mint extra tokens.
+- Future timestamps or malformed state are handled safely.
+- Key TTL does not expire before the bucket refills per semantics.
+- Process restarts do not accidentally reset quotas when state is expected to be shared.
+- Configured burst and refill rates match actual behavior.
+- Denied requests never drive tokens negative or corrupt timestamps.
+- `Retry-After` is non-negative, bounded, and never reveals identifier state.
 
-**Fixed window** cần test boundary burst; **sliding window** cần test loại bỏ timestamp cũ đúng tại cutoff; **token bucket** cần test refill/burst; **leaky bucket** cần test queue capacity và thứ tự phục vụ.
+**Fixed window** requires boundary burst testing; **sliding window** requires exact cutoff pruning tests; **token bucket** requires refill/burst tests; **leaky bucket** requires queue capacity and service-order tests.
 
-## 10. Tính nguyên tử khi chạy nhiều instance
+## 10. Atomicity across multiple instances
 
-Giả sử hai auth instance cùng dùng quota còn một token. Nếu mỗi instance đọc state, tự quyết định allow rồi mới ghi decrement, cả hai có thể cùng cho phép request. Đây là **race condition**.
+Suppose two auth instances share a quota with one token left. If each instance reads the state, decides to allow, and then writes a decrement, both may admit the request. That is a **race condition**.
 
-### Test concurrency
+### Concurrency tests
 
 ~~~text
 Given:
-    limiter bucket còn đúng 1 token
-    instance A và B cùng kết nối shared limiter
+    limiter bucket has exactly 1 token remaining
+    instances A and B both connect to the shared limiter
 
 When:
-    A và B gửi request đồng thời
+    A and B submit concurrent requests
 
 Expect:
-    đúng một request được allow
-    request còn lại bị deny
-    token không âm
-    không có partial update sai
+    exactly one request is allowed
+    the other request is denied
+    tokens never go negative
+    no corrupt partial updates
 ~~~
 
-Với distributed limiter, phép **read-refill-check-consume** cần được thực hiện nguyên tử, ví dụ bằng Redis Lua script, transaction/atomic primitive của backend hoặc dedicated rate-limit service.
+For distributed limiters, **read-refill-check-consume** must be atomic, such as via Redis Lua scripts, backend atomic primitives/transactions, or a dedicated rate-limit service.
 
-### Redis multi-key và cluster
+### Redis multi-key and cluster
 
-Nếu một quyết định cần kiểm tra IP bucket, identifier bucket và global bucket trong cùng Lua script, Redis Cluster có ràng buộc các key trong một script multi-key phải tương thích slot theo cách triển khai. Không giả định mọi key bất kỳ đều atomic qua nhiều shard.
+If a decision must check IP, identifier, and global buckets inside a single Lua script, Redis Cluster requires all keys in a multi-key script to map to compatible hash slots per deployment design. Never assume arbitrary keys are atomic across shards.
 
-Các hướng thiết kế có thể gồm:
+Design options include:
 
-- Dùng key hash tag để các bucket liên quan nằm cùng hash slot, nếu chấp nhận tập trung tải.
-- Dùng limiter service có primitive multi-dimensional atomic riêng.
-- Tách global admission khỏi các quota khác với semantics được tài liệu hóa.
-- Chấp nhận partial consumption có kiểm soát và test chính xác tác động; không giả định rollback tự động.
+- Using hash tags so related buckets share a hash slot, if hotspot concentration is acceptable.
+- Using a rate-limit service with native multi-dimensional atomic primitives.
+- Separating global admission from other quotas with documented semantics.
+- Accepting bounded partial consumption and testing exact effects; never assume automatic rollback.
 
-**Không viết test chỉ với một instance** rồi kết luận limiter phân tán an toàn. Cần chạy ít nhất hai process/worker cùng dùng shared state và kiểm tra race, failover, restart và key expiry.
+**Never run tests against a single instance only** and declare a distributed limiter safe. Run at least two processes/workers against the real shared backend and test races, failovers, restarts, and key expiration.
 
-## 11. Test limiter theo IP, identifier và global cùng lúc
+## 11. Testing IP, identifier, and global limiters together
 
-Một request có thể bị chặn bởi nhiều chiều. Test phải kiểm tra cả **quyết định cuối** lẫn cách tiêu thụ token.
+A request can be blocked by multiple dimensions. Tests must verify both the **final decision** and token consumption.
 
-| IP bucket | Identifier bucket | Global budget | Kết quả |
+| IP bucket | Identifier bucket | Global budget | Result |
 | --- | --- | --- | --- |
-| Còn quota | Còn quota | Còn quota | Allow tới bước tiếp theo. |
-| Hết quota | Còn quota | Còn quota | Deny; không chạy KDF. |
-| Còn quota | Hết quota | Còn quota | Deny; không chạy KDF. |
-| Còn quota | Còn quota | Hết quota | Deny/overload; không chạy KDF. |
-| Hết quota | Hết quota | Hết quota | Deny một lần, không cập nhật partial sai. |
-| Redis limiter lỗi | Không xác định | Có local/global fallback | Hành vi theo degraded policy đã định nghĩa. |
+| Has quota | Has quota | Has quota | Allowed to next stage. |
+| Exhausted | Has quota | Has quota | Denied; KDF not run. |
+| Has quota | Exhausted | Has quota | Denied; KDF not run. |
+| Has quota | Has quota | Exhausted | Denied/overloaded; KDF not run. |
+| Exhausted | Exhausted | Exhausted | Denied once; no corrupt partial update. |
+| Redis limiter error | Unknown | Local/global fallback | Behavior matches defined degraded policy. |
 
-Nếu IP bucket bị từ chối, có cần consume identifier/global token hay không phải được xác định trước. Một lựa chọn là **check all rồi consume all atomically**; một lựa chọn khác là tiêu thụ một phần để chống probe. Cả hai có tradeoff, nên bài test cần xác minh semantics thực tế chứ không mặc định một cách cho mọi hệ thống.
+Whether an IP-denied request should consume identifier/global tokens must be specified beforehand. One option is **check all, then consume all atomically**; another is partial consumption to hinder probing. Both have tradeoffs, so tests should verify the chosen semantics rather than assuming one universal rule.
 
-### Test fairness
+### Fairness tests
 
-- Một IP thử nhiều identifier không vượt global KDF budget.
-- Nhiều IP thử cùng một identifier vẫn gặp identifier quota.
-- Một tenant không chiếm hết capacity của tenant khác.
-- Người dùng sau NAT có quota đủ dùng theo chính sách.
-- Background rehash không chiếm hết slot interactive login.
-- Successful login vẫn tiêu thụ KDF capacity.
-- Request không gọi KDF vì account không tồn tại nhưng dùng dummy hash vẫn tiêu thụ KDF budget nếu dummy verify thực sự chạy.
+- One IP trying many identifiers cannot exceed the global KDF budget.
+- Many IPs trying one identifier still hit the identifier quota.
+- One tenant cannot starve other tenants' capacity.
+- Legitimate users behind NAT retain usable quota per policy.
+- Background rehashing does not starve interactive login slots.
+- Successful logins still consume KDF capacity.
+- Requests for non-existent accounts using dummy hashes still consume KDF budget when dummy verification actually runs.
 
-## 12. Rate limiting phải đặt trước KDF và đi cùng KDF budget
+## 12. Rate limiting must precede the KDF and pair with a KDF budget
 
-Rate limit theo request/giây không tự bảo đảm RAM. Một request mỗi giây có thể đủ gây áp lực nếu KDF cost cao; nhiều IP có thể cùng nằm dưới quota riêng nhưng tổng concurrency vẫn quá lớn.
+Requests-per-second limits alone do not guarantee RAM safety. One request per second can still strain resources if KDF cost is high; many IPs staying below individual quotas can collectively overwhelm total concurrency.
 
-### Hai lớp kiểm soát khác nhau
+### Two distinct control layers
 
-| Kiểm soát | Đơn vị | Bảo vệ |
+| Control | Unit | Protects |
 | --- | --- | --- |
-| **Rate limit** | Request/operation trong thời gian | Giảm tốc độ và abuse dài hạn. |
-| **Concurrency semaphore** | KDF đang chạy đồng thời | Giới hạn RAM/CPU cùng lúc. |
-| **Bounded queue** | Request chờ slot | Chặn backlog vô hạn. |
-| **Admission budget** | Công việc được nhận vào service/cluster | Giữ throughput trong capacity. |
+| **Rate limit** | Requests/operations over time | Throttles sustained rates and long-term abuse. |
+| **Concurrency semaphore** | Simultaneously executing KDFs | Bounds concurrent RAM/CPU usage. |
+| **Bounded queue** | Requests waiting for a slot | Prevents unbounded backlogs. |
+| **Admission budget** | Work accepted into service/cluster | Keeps throughput within capacity. |
 
-Ví dụ Argon2id memory_cost 64 MiB:
+Example with Argon2id `memory_cost` of 64 MiB:
 
-| Verify đồng thời | Vùng nhớ KDF ước lượng |
+| Concurrent verifications | Estimated KDF memory |
 | ---: | ---: |
 | 4 | 256 MiB |
 | 8 | 512 MiB |
 | 16 | 1 GiB |
 | 32 | 2 GiB |
 
-Đây chỉ là vùng memory cost ước lượng, chưa gồm runtime/native overhead và dịch vụ khác. Test cần đo RSS thực tế, queue, CPU và OOM trên container production-like.
+This reflects only raw KDF memory cost, excluding runtime/native overhead and other services. Tests must measure actual RSS, queues, CPU, and OOM behavior in production-like containers.
 
-### Invariant cần test
+### Invariant to test
 
 ~~~text
 rate_limit_allow
@@ -465,160 +465,160 @@ otherwise
     -> KDF invocation count remains unchanged
 ~~~
 
-Nếu request được limiter cho phép nhưng không lấy được semaphore, nó vẫn chưa chạy KDF. Không tính nó là mismatch; ghi nhận capacity rejection riêng.
+If a request passes the limiter but fails to acquire the semaphore, it has not run the KDF. Do not count it as a password mismatch; record capacity rejections separately.
 
-## 13. Bảo vệ signup, reset, password change và rehash
+## 13. Protecting signup, reset, password change, and rehash
 
-Login không phải endpoint duy nhất tiêu thụ KDF.
+Login is not the only endpoint consuming KDF resources.
 
-| Endpoint | Công việc KDF | Rate-limit test |
+| Endpoint | KDF work | Rate-limit tests |
 | --- | --- | --- |
-| **Login** | Verify hash; có thể dummy verify. | IP + identifier + global + concurrency. |
-| **Signup** | Hash password mới. | IP/identifier/global quotas, email abuse control, KDF budget. |
-| **Password reset** | Hash password mới sau token validation. | Token verification, recipient/IP quota, KDF budget. |
-| **Password change** | Verify password cũ và hash password mới. | Cost có thể gần hai KDF; kiểm tra budget theo operation. |
-| **Account recovery** | Có thể hash password mới hoặc verify credential. | Recovery-specific limits, chống spam và replay. |
-| **Rehash-on-login** | Verify legacy rồi hash mới. | Không chạy batch vô hạn; đo tổng KDF per flow. |
-| **Admin reset** | Hash password mới. | Admin permission, audit và quota riêng. |
+| **Login** | Verify hash; optional dummy verify. | IP + identifier + global + concurrency. |
+| **Signup** | Hash new password. | IP/identifier/global quotas, email abuse control, KDF budget. |
+| **Password reset** | Hash new password after token validation. | Token verification, recipient/IP quota, KDF budget. |
+| **Password change** | Verify old password and hash new password. | Cost approaches two KDFs; test operation-weighted budgets. |
+| **Account recovery** | May hash new password or verify credential. | Recovery-specific limits, anti-spam and replay protection. |
+| **Rehash-on-login** | Verify legacy then hash new. | Prevent unbounded batch runs; measure total KDF per flow. |
+| **Admin reset** | Hash new password. | Admin permissions, audit, and dedicated quota. |
 
-Password change có thể gồm **một verify + một hash mới**; rehash-on-login cũng có thể gồm **verify + hash mới**. Vì vậy một request thành công có thể tiêu thụ gần gấp đôi công việc so với mismatch. Dashboard cần đo **KDF operations per flow** và tách operation=verify/hash_new/rehash.
+Password change may execute **one verify + one new hash**; rehash-on-login may also execute **verify + new hash**. Thus a successful request can consume nearly double the work of a mismatch. Dashboards should track **KDF operations per flow** and tag `operation=verify/hash_new/rehash`.
 
-### Ưu tiên công việc
+### Work prioritization
 
-- **Interactive login verify:** ưu tiên đủ để không làm người dùng hợp lệ chờ vô hạn.
-- **Password change/reset:** quan trọng nhưng cần quota/queue rõ.
-- **Background migration/rehash:** ưu tiên thấp hơn, có thể pause khi auth traffic tăng.
-- **Synthetic health checks:** tần suất thấp và được giới hạn.
+- **Interactive login verify:** sufficient priority so legitimate users do not wait indefinitely.
+- **Password change/reset:** important, with explicit quotas and queues.
+- **Background migration/rehash:** lower priority, pauseable when interactive auth traffic spikes.
+- **Synthetic health checks:** low frequency and capped.
 
-Không để background migration chiếm hết RAM khi login traffic tăng; cũng không để một nhóm endpoint ưu tiên có thể tiêu thụ toàn bộ KDF pool.
+Never let background migrations exhaust RAM during login spikes, nor let one high-priority endpoint consume the entire KDF pool.
 
-## 14. Account lockout có thể trở thành DoS
+## 14. Account lockout can become a DoS vector
 
-Một policy “sai 5 lần thì khóa account vĩnh viễn” cho phép attacker chỉ cần biết email để khóa tài khoản nạn nhân. Đây là **account-lockout DoS**.
+A policy like "lock account permanently after 5 failures" lets an attacker lock out any victim merely by knowing their email. That is **account-lockout DoS**.
 
-### Cách thiết kế cần test
+### Design elements to test
 
-- Progressive delay/cooldown thay vì lockout vĩnh viễn dễ bị kích hoạt.
-- Per-IP, per-identifier và global limits phối hợp.
-- Identifier limiter áp dụng cho cả account có thật và không tồn tại.
-- Có recovery/unlock path an toàn, không tiết lộ trạng thái.
-- Không để attacker reset lockout bằng cách đổi IP vô hạn.
-- Không khóa account chỉ vì một IP/NAT có nhiều người dùng chung.
-- Tài khoản đặc quyền có policy chặt hơn nhưng cần bảo vệ recovery và emergency access.
-- MFA step-up có thể giảm rủi ro nhưng không được gửi push vô hạn.
+- Progressive delays/cooldowns instead of easily triggered permanent lockouts.
+- Coordinated per-IP, per-identifier, and global limits.
+- Identifier limiter applied identically to existing and non-existent accounts.
+- Safe recovery/unlock path that does not leak state.
+- Prevent attackers from resetting lockouts simply by rotating IPs.
+- Avoid locking an account solely because a shared IP/NAT serves many users.
+- Tighter policies for privileged accounts, while safeguarding recovery and emergency access.
+- MFA step-up reduces risk, but push notifications must not be sent unboundedly.
 
-### Test account-lockout DoS
+### Testing account-lockout DoS
 
-1. Tạo synthetic account.
-2. Gửi request sai từ một IP tới identifier đó.
-3. Xác minh progressive throttle/cooldown theo policy.
-4. Gửi request từ IP khác nhưng cùng identifier.
-5. Xác minh identifier quota vẫn có hiệu lực.
-6. Kiểm tra người dùng hợp lệ có recovery path.
-7. Kiểm tra account không bị khóa vĩnh viễn chỉ do request chưa xác thực.
-8. Lặp với identifier không tồn tại và so sánh response behavior.
+1. Create a synthetic account.
+2. Send wrong-password requests from one IP for that identifier.
+3. Verify progressive throttling/cooldown matches policy.
+4. Send requests from a different IP targeting the same identifier.
+5. Verify the identifier quota remains in effect.
+6. Verify the legitimate user still has a working recovery path.
+7. Verify the account is not permanently locked solely by unauthenticated requests.
+8. Repeat with a non-existent identifier and compare response behavior.
 
-Không dùng account thật của nhân viên/khách hàng làm đối tượng thử.
+Never use real employee or customer accounts as test targets.
 
-## 15. Redis outage, failover và degraded mode
+## 15. Redis outages, failovers, and degraded modes
 
-Nếu Redis giữ rate-limit state, failover có thể làm mất một số counter hoặc bucket update chưa replicate. Nếu ứng dụng fail-open hoàn toàn, attacker có thể tận dụng khoảng thời gian đó để kích hoạt KDF không giới hạn.
+If Redis holds rate-limit state, a failover can drop unreplicated counters or bucket updates. If the app fails completely open, attackers can exploit that window to trigger unbounded KDF runs.
 
-### Những mode cần xác định
+### Modes to define
 
-| Mode | Hành vi | Rủi ro cần kiểm soát |
+| Mode | Behavior | Risk to control |
 | --- | --- | --- |
-| **Normal** | Shared limiter hoạt động. | Kiểm tra atomicity và latency. |
-| **Degraded-local** | Per-process limiter + edge/global guard. | Tổng quota cluster có thể tăng theo số instance. |
-| **Fail-closed** | Từ chối các operation nhạy cảm khi không thể xác định quota. | Availability giảm; cần thông báo service error chung. |
-| **Recovery** | Reconcile state, khôi phục backend và mở tải từ từ. | Tránh burst ngay sau khi reset counter. |
+| **Normal** | Shared limiter operational. | Verify atomicity and latency. |
+| **Degraded-local** | Per-process limiter + edge/global guard. | Cluster-wide quota scales with instance count. |
+| **Fail-closed** | Reject sensitive operations when quota cannot be verified. | Reduced availability; return generic service error. |
+| **Recovery** | Reconcile state, restore backend, ramp traffic gradually. | Avoid immediate bursts after counter reset. |
 
-### Test failover
+### Testing failovers
 
-- Redis timeout trước khi ra quyết định.
-- Redis timeout sau khi script có thể đã commit nhưng response bị mất.
-- Primary failover làm mất update gần nhất.
-- Hai API instance cùng chuyển sang local fallback.
-- Redis trở lại nhưng counter cũ/mới không đồng nhất.
-- Limiter key hết TTL sớm hoặc bị eviction.
-- Network partition giữa app và Redis.
-- Rate-limit backend trả malformed state.
-- App restart trong degraded mode.
-- Global KDF admission vẫn giữ local ceiling khi Redis down.
+- Redis timeout before a decision is made.
+- Redis timeout after the script may have committed, with response lost.
+- Primary failover losing recent updates.
+- Two API instances falling back to local limiters simultaneously.
+- Redis returning with inconsistent old/new counters.
+- Limiter keys expiring early or getting evicted.
+- Network partition between app and Redis.
+- Rate-limit backend returning malformed state.
+- App restarts while in degraded mode.
+- Global KDF admission still enforcing a local ceiling when Redis is down.
 
-**Không giả định local fallback giữ nguyên quota toàn cluster.** Nếu 10 instance mỗi instance có quota 10 request/giây, tổng có thể lên tới 100 request/giây. Phải đặt giới hạn local đủ an toàn, edge protection hoặc một global budget độc lập.
+**Do not assume local fallback preserves the cluster-wide quota.** If 10 instances each enforce 10 req/s locally, the cluster total can reach 100 req/s. Set conservative local ceilings, edge protections, or an independent global budget.
 
-### Atomicity và timeout mơ hồ
+### Atomicity and ambiguous timeouts
 
-Nếu Redis script đã tiêu thụ token nhưng response bị mất, retry có thể consume lần nữa. Nếu chưa commit thì retry có thể là lần đầu. Test cần xác định semantics và chấp nhận việc **over-consumption có giới hạn** nếu không thể bảo đảm exactly-once. Không được vì timeout mà tự cho request đi qua không cần limiter.
+If a Redis script consumed a token but the response was lost, a retry may consume another token. If it had not committed, the retry is the first attempt. Tests must define semantics and accept **bounded over-consumption** if exactly-once delivery is impossible. Never let timeouts automatically bypass the limiter.
 
-## 16. HTTP behavior, Retry-After và account enumeration
+## 16. HTTP behavior, Retry-After, and account enumeration
 
-Response rate limit có thể tự trở thành side channel. Ví dụ chỉ account tồn tại mới bị 429, còn account không tồn tại luôn 401. Attacker sẽ suy ra account state.
+Rate-limit responses themselves can become a side channel. For instance, if only existing accounts receive HTTP 429 while non-existent accounts always return 401, an attacker can infer account existence.
 
-### Điều cần test
+### What to test
 
-- Cùng nhóm trạng thái login invalid có response policy nhất quán.
-- Identifier quota áp dụng cho cả định danh có và không có account.
-- Không trả account_locked, user_not_found, mfa_enabled trước khi caller được phép biết.
-- 429/503 phản ánh limiter/capacity theo policy, không gắn với việc account có thật.
-- Retry-After là giá trị không âm, có giới hạn và không tiết lộ chi tiết nội bộ.
-- Response không chứa Redis key, quota còn lại theo account hoặc debug headers.
-- Không cache auth response nhạy cảm trong shared proxy.
-- Không trả HTTP 200 giả để che một request bị reject trước KDF rồi ghi nhận nhầm là mismatch.
+- Consistent response policy across invalid-login failure states.
+- Identifier quotas applied to both registered and unregistered identifiers.
+- Never return `account_locked`, `user_not_found`, or `mfa_enabled` before the caller is authorized to know.
+- 429/503 responses reflect limiter/capacity policies unrelated to whether an account exists.
+- `Retry-After` is non-negative, bounded, and discloses no internal details.
+- Responses contain no Redis keys, remaining per-account quotas, or debug headers.
+- Do not cache sensitive auth responses in shared proxies.
+- Never return a fake HTTP 200 to mask a pre-KDF rejection or misclassify it as a password mismatch.
 
 ### Timing
 
-Generic body chưa đủ. Test timing phân phối giữa:
+A generic body is not enough. Test timing distributions across:
 
-- Account tồn tại, password sai.
-- Account không tồn tại, có dummy verification.
-- Account disabled/locked.
-- Account legacy bcrypt/PBKDF2 và account Argon2id current.
-- Request bị limiter từ chối.
-- Redis/KMS/DB dependency lỗi.
+- Existing account, wrong password.
+- Non-existent account with dummy verification.
+- Disabled/locked accounts.
+- Legacy bcrypt/PBKDF2 accounts vs. current Argon2id accounts.
+- Limiter-rejected requests.
+- Redis/KMS/DB dependency failures.
 
-Không cần mọi nhánh có thời gian bằng nhau tuyệt đối; cần giảm tín hiệu account existence và đảm bảo overload rejection xảy ra **trước khi phân nhánh theo credential** khi policy yêu cầu.
+Branches do not need identical nanosecond timings; focus on suppressing account-existence signals and ensuring overload rejections happen **before credential-specific branching** when policy requires.
 
-## 17. Test theo thời gian, clock skew và TTL
+## 17. Time-based testing, clock skew, and TTL
 
-Rate limiter phụ thuộc thời gian. Một lỗi clock có thể làm refill quá nhanh, khóa request quá lâu hoặc tạo burst.
+Rate limiters depend on time. Clock bugs can cause rapid refills, overly long lockouts, or bursts.
 
-### Các test bắt buộc
+### Mandatory tests
 
-- Clock tăng bình thường.
-- Clock đứng yên.
-- Clock lùi do NTP adjustment.
-- Clock nhảy về phía trước.
-- Hai app instance có clock lệch nhau.
-- Backend sử dụng server time hoặc một clock source nhất quán.
-- TTL bucket đủ dài để giữ state đến khi refill/expire theo semantics.
-- Key expiry không reset quota sớm hơn dự kiến.
-- Redis restart/restore không làm token count thành giá trị mặc định cho phép toàn bộ request.
-- Timestamp malformed/future/negative được xử lý an toàn.
+- Normal forward clock progression.
+- Stationary clock.
+- Backward clock jumps from NTP adjustments.
+- Forward clock jumps.
+- Clock skew between two app instances.
+- Backend relying on server time or a consistent clock source.
+- Bucket TTL long enough to preserve state until full refill/expiration per semantics.
+- Key expiry never resetting quotas prematurely.
+- Redis restarts/restores not defaulting token counts to full admission.
+- Malformed, future, or negative timestamps handled safely.
 
-Đối với distributed token bucket, nên dùng **thời gian do limiter backend quản lý** hoặc monotonic time phù hợp với kiến trúc; không tin timestamp do client gửi. Monotonic clock của từng process không so sánh trực tiếp được giữa nhiều máy.
+For distributed token buckets, use **time managed by the limiter backend** or an architecture-appropriate monotonic source; never trust client-supplied timestamps. Per-process monotonic clocks cannot be compared directly across hosts.
 
-## 18. Property-based và concurrency testing
+## 18. Property-based and concurrency testing
 
-Rate limiting có nhiều trạng thái và boundary, phù hợp với property-based testing.
+Rate limiting involves many states and edge cases, making it well suited for property-based testing.
 
-### Các thuộc tính
+### Properties
 
-- Token count luôn nằm trong khoảng \([0, B]\).
-- Một request chỉ được allow khi đủ token theo policy.
-- Refill không vượt capacity.
-- Elapsed time âm không tạo thêm token.
-- Sau khi không có request trong đủ thời gian, bucket đạt tối đa capacity.
-- Một request bị deny không làm token âm.
-- Concurrent updates không tạo tổng allow vượt semantics đã định nghĩa.
-- Một request bị deny trước KDF không tăng KDF invocation.
-- Quota theo identifier áp dụng giống nhau cho account có và không có.
-- Key rotation không âm thầm reset quota ngoài kế hoạch.
-- Limiter backend error không tự chuyển sang allow-all.
-- Queue depth không vượt giới hạn cấu hình.
+- Token count always remains within \([0, B]\).
+- Requests are allowed only when tokens satisfy policy cost.
+- Refill never exceeds capacity.
+- Negative elapsed time never creates tokens.
+- After sufficient idle time, the bucket reaches capacity.
+- Denied requests never make tokens negative.
+- Concurrent updates never admit more requests than defined semantics allow.
+- Pre-KDF denials never increment KDF invocations.
+- Identifier quotas apply identically whether or not an account exists.
+- Key rotation does not silently reset quotas unintentionally.
+- Limiter backend errors never default to allow-all.
+- Queue depth never exceeds configured bounds.
 
-### Pseudocode property test
+### Property test pseudocode
 
 ~~~python
 def property_token_count_never_exceeds_capacity(
@@ -646,127 +646,127 @@ def property_rejected_request_never_invokes_kdf(
     assert kdf_spy.invocation_count == 0
 ~~~
 
-Đây là **pseudocode**, các method set, inspect_test_state, force_deny và kdf_spy cần được xây dựng trong test harness. Không expose test-state API trong production.
+This is **pseudocode**; methods like `set`, `inspect_test_state`, `force_deny`, and `kdf_spy` must be built in the test harness. Never expose test-state APIs in production.
 
-### Concurrency test
+### Concurrency testing
 
-- Khởi chạy nhiều worker đồng thời với một bucket có quota nhỏ.
-- Dùng barrier để request đến cùng thời điểm.
-- Ghi lại allow/deny và state cuối.
-- So kết quả với semantics đã định nghĩa.
-- Chạy trên nhiều process/container cùng backend thật.
-- Lặp lại quanh boundary và khi backend timeout.
-- Xác nhận không có KDF invocation vượt số request được admit.
+- Launch multiple concurrent workers against a small-quota bucket.
+- Use a barrier so requests arrive simultaneously.
+- Record allow/deny outcomes and final state.
+- Compare outcomes against defined semantics.
+- Run across multiple processes/containers against the real backend.
+- Repeat around boundaries and during backend timeouts.
+- Confirm KDF invocations never exceed admitted requests.
 
-Không chỉ test thread trong một process; shared Redis/database race chỉ xuất hiện khi nhiều client/process cùng truy cập.
+Do not test threads inside a single process only; shared Redis/database races emerge when multiple clients/processes contend concurrently.
 
-## 19. Load test và chaos test có kiểm soát
+## 19. Controlled load and chaos testing
 
-Một load test tốt không chỉ tìm throughput tối đa; nó phải xác nhận **khi vượt capacity thì hệ thống từ chối đúng cách**.
+A good load test does more than find peak throughput; it verifies that **when capacity is exceeded, the system rejects cleanly**.
 
-### Kịch bản tải
+### Load scenarios
 
-1. Baseline với login hợp lệ và sai ở concurrency thấp.
-2. Tăng dần request/giây theo một IP.
-3. Tăng dần số IP cùng thử một identifier.
-4. Gửi nhiều identifier ngẫu nhiên để kiểm tra dummy KDF.
-5. Chạy signup/reset/password change song song với login.
-6. Tăng KDF memory cost trong staging để đo headroom.
-7. Tạo burst ở boundary của fixed/sliding window.
-8. Chạy nhiều instance với shared limiter.
-9. Tắt Redis hoặc tạo network latency/partition.
-10. Tắt một phần auth nodes để mô phỏng failover.
-11. Tạo retry ở gateway trong môi trường test.
-12. Đối soát request count, limiter decisions, KDF invocations, queue và RSS.
+1. Baseline with valid and invalid logins at low concurrency.
+2. Ramp up requests/sec from a single IP.
+3. Ramp up the number of IPs targeting a single identifier.
+4. Send many random identifiers to stress dummy KDF handling.
+5. Run signup/reset/password change concurrently with login.
+6. Increase KDF memory cost in staging to measure headroom.
+7. Generate bursts at fixed/sliding window boundaries.
+8. Run multiple instances sharing one limiter.
+9. Kill Redis or inject network latency/partitions.
+10. Terminate a subset of auth nodes to simulate failover.
+11. Trigger gateway retries in the test environment.
+12. Reconcile request counts, limiter decisions, KDF invocations, queues, and RSS.
 
-### Kết quả cần ghi
+### Metrics to record
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to observe |
 | --- | --- |
-| Allow/deny rate | Quota có được thực thi đúng không? |
-| KDF invocation count | Có request bị chặn nhưng vẫn chạy KDF không? |
-| KDF p50/p95/p99 | KDF chậm do cost hay queue? |
-| Queue depth/wait | Queue có bounded không? |
-| RSS/peak memory/OOM | Memory-hard workload có vượt budget? |
-| CPU utilization | CPU saturation có xuất hiện trước RAM? |
-| Redis latency/error | Limiter dependency có tạo bottleneck? |
-| 429/503 distribution | Overload được phản hồi đúng contract? |
-| Successful login rate | User hợp lệ có còn được phục vụ ở tải mục tiêu? |
-| False-positive rate | Người dùng sau NAT/tenant đông có bị chặn quá mức? |
+| Allow/deny rate | Are quotas enforced accurately? |
+| KDF invocation count | Did any blocked requests still execute KDF? |
+| KDF p50/p95/p99 | Is latency from KDF cost or queueing? |
+| Queue depth/wait | Is the queue bounded? |
+| RSS/peak memory/OOM | Does memory-hard load stay within budget? |
+| CPU utilization | Does CPU saturation precede RAM limits? |
+| Redis latency/errors | Is the limiter dependency a bottleneck? |
+| 429/503 distribution | Does overload match the error contract? |
+| Successful login rate | Are legitimate users served at target load? |
+| False-positive rate | Are NAT/busy-tenant users blocked excessively? |
 
-### Chaos test
+### Chaos tests
 
 - Redis primary failover.
-- Network partition giữa auth service và limiter.
-- Một auth node chết khi đang có KDF in-flight.
-- Global quota service chậm hoặc unavailable.
-- Clock skew giữa nodes.
-- Autoscaling tăng/giảm replica.
+- Network partition between auth service and limiter.
+- Auth node crash with in-flight KDFs.
+- Global quota service slow or unavailable.
+- Clock skew across nodes.
+- Autoscaling replica scale-up/scale-down.
 - HMAC limiter secret rotation.
-- Key eviction hoặc storage pressure.
-- KMS/pepper unavailable.
-- Metrics exporter down.
+- Key eviction or storage pressure.
+- KMS/pepper unavailability.
+- Metrics exporter outage.
 
-Không thực hiện các thử nghiệm này trên production nếu chưa được phê duyệt và có cách rollback/dừng nhanh. Dùng synthetic accounts, traffic generator giới hạn và môi trường có cấu hình tương tự production.
+Never run these tests on production without explicit approval and rapid rollback/kill mechanisms. Use synthetic accounts, bounded traffic generators, and production-like staging environments.
 
-## 20. Tình huống thực hành: nhiều IP làm đầy KDF pool dù từng IP chưa chạm quota
+## 20. Practical scenario: many IPs fill the KDF pool before any single IP hits its quota
 
-Một dịch vụ có per-IP quota 10 login attempts/phút. Attacker dùng 1.000 IP, mỗi IP gửi 5 request/phút. Mỗi request được per-IP limiter cho phép, nhưng tổng số request có thể lên tới 5.000/phút. Với Argon2id memory cost 64 MiB, chỉ cần 32 phép verify đồng thời đã tương ứng khoảng 2 GiB vùng nhớ KDF ước lượng.
+A service sets a per-IP quota of 10 login attempts/minute. An attacker uses 1,000 IPs, each sending 5 requests/minute. Every IP passes the per-IP limiter, yet total traffic reaches 5,000 requests/minute. With an Argon2id `memory_cost` of 64 MiB, just 32 concurrent verifications represent roughly 2 GiB of estimated KDF memory.
 
-### Điều tra
+### Investigation
 
-1. Xem tổng KDF operations và in-flight theo service/region.
-2. Xem phân phối IP; không đưa raw IP vào metric label.
-3. Kiểm tra per-identifier và global budget có hoạt động không.
-4. Xác định dummy verification chiếm bao nhiêu workload.
-5. Đối chiếu queue wait, capacity reject, RSS, CPU và OOM.
-6. Kiểm tra Redis limiter có bị phân mảnh key hoặc failover mất counter không.
-7. Xác minh trusted proxy parsing không cho attacker spoof IP.
-8. Xác định request có bị gateway retry nhân lên không.
+1. Inspect total KDF operations and in-flight counts by service/region.
+2. Check IP distribution; never put raw IPs in metric labels.
+3. Verify whether per-identifier and global budgets are functioning.
+4. Determine how much workload comes from dummy verification.
+5. Cross-check queue wait, capacity rejections, RSS, CPU, and OOM events.
+6. Verify whether the Redis limiter suffered key fragmentation or failover counter loss.
+7. Confirm trusted-proxy parsing prevents IP spoofing.
+8. Check whether gateway retries are amplifying requests.
 
-### Hành động
+### Actions
 
-- Giữ per-IP quota nhưng bổ sung **identifier và global KDF admission**.
-- Giới hạn KDF in-flight bằng local semaphore và queue bounded.
-- Tách background rehash khỏi interactive login.
-- Bật edge/WAF hoặc bot mitigation theo policy.
-- Áp dụng progressive challenge/risk policy mà không tiết lộ account existence.
-- Trả 429/503 khi capacity cạn; không tự hạ Argon2id cost.
-- Theo dõi false positives với người dùng hợp lệ sau NAT.
+- Retain per-IP quotas while adding **identifier and global KDF admission**.
+- Cap in-flight KDFs via a local semaphore and bounded queue.
+- Decouple background rehashing from interactive login.
+- Enable edge/WAF or bot mitigation per policy.
+- Apply progressive challenges/risk policies without disclosing account existence.
+- Return 429/503 when capacity saturates; never slash Argon2id cost.
+- Monitor false positives for legitimate users behind NAT.
 
-### Tiêu chí phục hồi
+### Recovery criteria
 
-- KDF in-flight không vượt budget.
-- Queue trở về mức bình thường.
-- Không có OOM/restart loop.
-- Login hợp lệ trong tải mục tiêu vẫn đáp ứng SLO.
-- Không có bypass MFA, rate limit hoặc KDF.
-- Limiter state và mode degraded được quan sát rõ.
-- Không rò identifier/secret qua telemetry.
+- In-flight KDFs remain within budget.
+- Queue depth returns to normal levels.
+- Zero OOMs or crash loops.
+- Valid logins meet SLOs under target load.
+- Zero MFA, rate-limit, or KDF bypasses.
+- Limiter state and degraded mode remain clearly observable.
+- No identifiers or secrets leak via telemetry.
 
-## 21. Checklist production
+## 21. Production checklist
 
-1. **Định nghĩa threat model và quota semantics** cho từng endpoint trước khi triển khai limiter.
-2. **Rate limit nhiều chiều:** IP đáng tin, normalized identifier, tenant/route và global.
-3. **Áp dụng quota cho cả identifier tồn tại và không tồn tại** để tránh enumeration.
-4. **Dùng token bucket/sliding window/fixed window có hiểu rõ burst và boundary**, không chỉ dựa tên thuật toán.
-5. **Atomic update** cho state phân tán; test hai hoặc nhiều instance cùng tiêu thụ quota.
-6. **Trusted proxy parsing** và IPv4/IPv6 canonicalization được test chống spoofing.
-7. **Limiter key bảo vệ riêng tư**, HMAC identifier key có version và rotation plan.
-8. **Request bị deny không gọi KDF**; assert bằng spy/counter trong test.
-9. **Local semaphore + bounded queue** bảo vệ memory-hard KDF kể cả khi Redis down.
-10. **Parameter guard** từ chối PHC/cost ngoài policy trước khi cấp phát KDF.
-11. **Tính operation cost** cho verify, hash-new, password change và rehash; không cho client tự chọn weight.
-12. **Không dùng permanent account lockout** dễ bị attacker kích hoạt để DoS nạn nhân.
-13. **Dummy verification có budget** và đi qua cùng limiter/semaphore; đo tải dummy riêng.
-14. **Redis failover/degraded mode** có hành vi được tài liệu hóa; không fail-open toàn bộ.
-15. **Clock/TTL semantics** được test với clock skew, boundary, restart và key expiry.
-16. **Retry/circuit breaker có giới hạn**, không nhân số lần KDF hoặc tạo queue vô hạn.
-17. **429/503/Retry-After** nhất quán, không tiết lộ account existence hoặc limiter key.
-18. **Metrics và logs** theo dõi allow/deny, KDF invocations, queue, RSS, false positives và backend errors mà không chứa PII/secret.
-19. **Load/chaos tests** chạy với synthetic accounts, nhiều IP, nhiều process, Redis outage và node loss.
-20. **Không hạ cost Argon2id/bcrypt/scrypt/PBKDF2** để chữa DoS; xử lý bằng admission, capacity và response overload có kiểm soát.
+1. **Define threat models and quota semantics** per endpoint before deploying limiters.
+2. **Multi-dimensional rate limiting:** trusted IP, normalized identifier, tenant/route, and global.
+3. **Apply quotas to both existing and non-existent identifiers** to prevent enumeration.
+4. **Use token bucket/sliding window/fixed window with clear burst and boundary behavior**, not just algorithm names.
+5. **Atomic updates** for distributed state; test two or more instances contending for quotas.
+6. **Trusted proxy parsing** and IPv4/IPv6 canonicalization tested against spoofing.
+7. **Privacy-preserving limiter keys**, versioned HMAC identifier keys with a rotation plan.
+8. **Denied requests never invoke the KDF**; assert with test spies/counters.
+9. **Local semaphore + bounded queue** protect memory-hard KDFs even when Redis is down.
+10. **Parameter guards** reject out-of-policy PHC/cost values before KDF allocation.
+11. **Account for operation costs** across verify, hash-new, password change, and rehash; never let clients choose weights.
+12. **Avoid permanent account lockouts** that attackers can exploit to DoS victims.
+13. **Budget dummy verification** through the same limiters/semaphores; measure dummy load separately.
+14. **Redis failover/degraded modes** have documented behavior; never fail completely open.
+15. **Clock/TTL semantics** tested for clock skew, boundaries, restarts, and key expiration.
+16. **Bounded retries and circuit breakers** never multiply KDF runs or create unbounded queues.
+17. **Consistent 429/503/Retry-After** responses without leaking account existence or limiter keys.
+18. **Metrics and logs** track allow/deny, KDF invocations, queues, RSS, false positives, and backend errors without PII or secrets.
+19. **Load/chaos tests** exercised with synthetic accounts, many IPs, multiple processes, Redis outages, and node losses.
+20. **Never lower Argon2id/bcrypt/scrypt/PBKDF2 costs** to fix DoS; handle overload via admission control, capacity, and graceful rejection.
 
-**Ghi nhớ:** Rate limiting cho password hashing phải chứng minh hai điều: **request không được phép không kích hoạt KDF**, và **tổng request được phép không vượt khả năng phục vụ an toàn của hệ thống**. Per-IP limit riêng lẻ không chống botnet; per-account lockout cứng có thể gây DoS nạn nhân; Redis limiter đơn lẻ có thể mất state khi failover. Kết hợp IP, identifier, tenant và global quotas với atomic updates, local KDF semaphore, queue hữu hạn, trusted proxy, privacy-safe telemetry và kiểm thử concurrency/load/chaos. Khi vượt capacity, từ chối có kiểm soát và giữ nguyên KDF policy thay vì âm thầm làm yếu password storage.
+**Key takeaway:** Rate limiting for password hashing must prove two things: **unauthorized requests never trigger the KDF**, and **total admitted requests never exceed safe serving capacity**. Per-IP limits alone cannot stop botnets; hard per-account lockouts enable victim DoS; single Redis limiters can lose state on failover. Combine IP, identifier, tenant, and global quotas with atomic updates, local KDF semaphores, bounded queues, trusted proxies, privacy-safe telemetry, and concurrency/load/chaos testing. Under overload, reject cleanly and preserve KDF policy rather than silently weakening password storage.
 
-**Tài liệu tham khảo:** [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html), [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), [Redis Programmability / Lua scripting](https://redis.io/docs/latest/develop/programmability/eval-intro/), [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/), [Prometheus Metric Types](https://prometheus.io/docs/concepts/metric_types/), [Prometheus Histograms](https://prometheus.io/docs/practices/histograms/), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Các quota và con số capacity trong bài chỉ mang tính minh họa; phải benchmark, threat-model và kiểm thử trên hạ tầng thực tế trước khi áp dụng.
+**References:** [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html), [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106), [Redis Programmability / Lua scripting](https://redis.io/docs/latest/develop/programmability/eval-intro/), [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/), [Prometheus Metric Types](https://prometheus.io/docs/concepts/metric_types/), [Prometheus Histograms](https://prometheus.io/docs/practices/histograms/), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html). Quotas and capacity numbers in this lesson are illustrative only; benchmark, threat-model, and test on real infrastructure before applying.

@@ -1,87 +1,87 @@
-# Exception approval: phê duyệt ngoại lệ chính sách phân quyền có kiểm soát
+# Exception approval: Controlled approval of authorization policy exceptions
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Governance** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, bài này trình bày cách tiếp nhận, đánh giá, phê duyệt, thực thi và thu hồi **ngoại lệ phân quyền** (*authorization exception*) khi quy tắc truy cập thông thường không đáp ứng một nhu cầu nghiệp vụ đặc biệt.
+In the **Governance** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this lesson explains how to intake, evaluate, approve, enforce, and revoke **authorization exceptions** when standard access rules do not meet a special business need.
 
-Ngoại lệ được xử lý như một quyết định quản trị có bằng chứng, không phải đường tắt “bỏ qua kiểm tra quyền”. Người học vận dụng mô hình **subject–action–resource–context**, RBAC, ABAC, quyền cấp đối tượng/tenant, thực thi phía server, quản lý policy, kiểm toán và kiểm thử các lỗ hổng truy cập.
+Exceptions are handled as evidenced governance decisions, not a shortcut to "skip permission checks." Learners apply the **subject–action–resource–context** model, RBAC, ABAC, object/tenant-level permissions, server-side enforcement, policy management, auditing, and access-control vulnerability testing.
 
-Học xong, bạn có thể:
+Upon completing this lesson, you will be able to:
 
-- Phân biệt **exception request**, **risk acceptance**, **approval**, **temporary grant** và **emergency/break-glass access**.
-- Xác định ngoại lệ nào có thể xem xét và ngoại lệ nào **không được phép** vượt qua ranh giới bảo mật bắt buộc.
-- Thiết kế hồ sơ ngoại lệ rõ **chủ thể, hành động, tài nguyên, tenant, điều kiện, lý do, owner, người phê duyệt, thời điểm hiệu lực và hạn kết thúc**.
-- Thiết lập nguyên tắc **least privilege, separation of duties (SoD)**, kiểm soát người phê duyệt và hạn chế tự cấp quyền.
-- Áp dụng quyết định đã phê duyệt trong Policy Decision Point (PDP) và Policy Enforcement Point (PEP) **mà không tin thông tin từ client**.
-- Thiết kế audit, thông báo, monitoring, expiration, revocation, access review và negative authorization tests cho ngoại lệ.
+- Distinguish **exception request**, **risk acceptance**, **approval**, **temporary grant**, and **emergency/break-glass access**.
+- Determine which exceptions may be considered and which **must never** bypass mandatory security boundaries.
+- Design an exception record clearly specifying **subject, action, resource, tenant, conditions, justification, owner, approver, effective time, and expiration**.
+- Establish **least privilege, separation of duties (SoD)**, approver controls, and limits on self-granting.
+- Apply approved decisions in the Policy Decision Point (PDP) and Policy Enforcement Point (PEP) **without trusting client-supplied data**.
+- Design auditing, alerting, monitoring, expiration, revocation, access reviews, and negative authorization tests for exceptions.
 
-## 1. Vì sao cần quy trình Exception approval?
+## 1. Why is an exception approval workflow needed?
 
-Giả sử công ty cung cấp SaaS quản lý hóa đơn có policy thông thường:
+Suppose a company provides an invoice-management SaaS with a standard policy:
 
-> Nhân viên hỗ trợ chỉ được xem metadata tài khoản khách hàng; không được đọc hóa đơn chứa thông tin thanh toán nhạy cảm.
+> Support staff may view only customer account metadata; they must not read invoices containing sensitive payment information.
 
-Trong một sự cố đối soát, kỹ sư hỗ trợ Minh cần xem **một hóa đơn** trong tenant khách hàng B để xác định nguyên nhân lỗi. Nếu hệ thống chỉ có hai lựa chọn — từ chối mọi trường hợp hoặc cấp role `tenant-admin` vô thời hạn — tổ chức dễ tạo ra **quyền quá rộng** và **privilege creep**.
+During a reconciliation incident, support engineer Minh needs to view **one invoice** in customer tenant B to identify the root cause. If the system offers only two choices—deny every case or grant an indefinite `tenant-admin` role—the organization easily creates **excessive permissions** and **privilege creep**.
 
-Một quy trình exception approval an toàn có thể cho phép **đề xuất cấp quyền hẹp, có thời hạn**, được owner khách hàng và người kiểm soát rủi ro phê duyệt, được áp dụng đúng ở service, ghi audit và tự mất hiệu lực sau thời gian đã duyệt.
+A secure exception approval workflow enables **requesting a narrow, time-bounded permission**, approved by the customer owner and a risk reviewer, enforced accurately in the service, audited, and automatically invalidated after the approved duration.
 
-Tuy nhiên, **được phê duyệt** không có nghĩa được bỏ qua mọi hàng rào. Người thao tác vẫn phải có danh tính xác thực; quyền chỉ áp dụng trong tenant/resource/action được duyệt; dữ liệu không thuộc ngoại lệ vẫn bị chặn.
+However, **being approved** does not mean bypassing every safeguard. The operator must still have an authenticated identity; the permission applies only within the approved tenant/resource/action; data outside the exception remains blocked.
 
-### Ngoại lệ khác gì quyền thông thường?
+### How do exceptions differ from routine permissions?
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Policy chuẩn** | Quy tắc truy cập mặc định dùng lâu dài | `billing-viewer` đọc hóa đơn được chia sẻ trong tenant của mình |
-| **Exception request** | Đề nghị thay đổi quyền có phạm vi cụ thể | Minh đề nghị đọc `INV-B42` để xử lý ticket `INC-104` |
-| **Approval** | Người có thẩm quyền chấp nhận yêu cầu sau đánh giá | Chủ sở hữu dữ liệu và security reviewer phê duyệt |
-| **Risk acceptance** | Người chịu trách nhiệm chấp nhận rủi ro còn lại trong giới hạn và thời hạn | Cho đọc hóa đơn đã che trường nhạy cảm trong 30 phút |
-| **Exception grant** | Bản ghi cấp quyền thực thi có scope và hiệu lực | `invoice:read` trên `INV-B42` cho Minh, 14:00–14:30 |
-| **Break-glass** | Đường truy cập khẩn cấp có kiểm soát bổ sung | Quyền phục hồi dịch vụ khi quy trình phê duyệt chuẩn không kịp đáp ứng |
+| **Standard policy** | Long-lived default access rule | `billing-viewer` reads shared invoices in their own tenant |
+| **Exception request** | Proposal for a specifically scoped permission change | Minh requests reading `INV-B42` to handle ticket `INC-104` |
+| **Approval** | Authorized party accepts the request after evaluation | Data owner and security reviewer approve |
+| **Risk acceptance** | Accountable party accepts bounded, time-limited residual risk | Permit reading invoice with sensitive fields masked for 30 minutes |
+| **Exception grant** | Enforceable permission record with scope and validity | `invoice:read` on `INV-B42` for Minh, 14:00–14:30 |
+| **Break-glass** | Emergency access path with heightened controls | Service recovery rights when standard approval is too slow |
 
-Một ticket ghi “Approved” là **bằng chứng quản trị**, không tự biến thành quyền. Chỉ khi hệ thống quyền cấp một grant hợp lệ và PEP/PDP đánh giá grant đúng scope, request mới có thể được `ALLOW`.
+A ticket marked "Approved" is **governance evidence**, not automatically an active permission. Only when the authorization system issues a valid grant and PEP/PDP evaluate it within scope can the request be `ALLOW`ed.
 
-## 2. Ranh giới nào được phép tạo ngoại lệ?
+## 2. Which boundaries allow creating exceptions?
 
-Không phải quy tắc nào cũng có thể “ngoại lệ”. Cần tách **ràng buộc bắt buộc** (*hard constraints*) và **quy tắc nghiệp vụ cho phép quy trình ngoại lệ** (*waivable business policy*) ngay trong policy specification.
+Not every rule can have an "exception." Separate **hard constraints** from **waivable business policy** directly in your policy specification.
 
-### 2.1. Những điều không nên được bỏ qua bằng một approval thông thường
+### 2.1. What must not be bypassed via a routine approval
 
-- **Xác thực danh tính:** không cấp quyền cho token giả, sai issuer/audience, hết hạn hoặc session đã bị revoke theo policy.
-- **Ranh giới tenant không có cơ chế ủy quyền hợp lệ:** approval của tenant A không tự cấp quyền vào B; ngoại lệ liên tenant phải có chính sách, owner và nguồn phê duyệt của tenant đích.
-- **Hạn chế bắt buộc về dữ liệu/pháp lý/hợp đồng:** không cho một admin tùy ý ký ngoại lệ vi phạm ràng buộc không thể miễn trừ.
-- **Định danh resource và quyền thực thi:** không tin `invoiceId`, `ownerId`, `tenantId`, `approved=true` do client khai.
-- **Tính toàn vẹn của policy/approval/audit:** không cho người xin ngoại lệ tự sửa quyết định phê duyệt hoặc xóa bằng chứng.
-- **Các hành động mà chính sách tổ chức xác định không có luồng ngoại lệ:** ví dụ cố ý cấm xuất toàn bộ dữ liệu nhạy cảm cho support.
+- **Identity authentication:** never grant access to forged tokens, wrong issuer/audience, expired tokens, or sessions revoked per policy.
+- **Tenant boundaries lacking valid delegation:** tenant A's approval does not grant access into tenant B; cross-tenant exceptions require explicit policy, owner, and target-tenant approval authority.
+- **Mandatory data/legal/contractual restrictions:** never let an admin arbitrarily sign off on exceptions violating non-waivable obligations.
+- **Resource identity and execution authority:** never trust client-declared `invoiceId`, `ownerId`, `tenantId`, or `approved=true`.
+- **Policy/approval/audit integrity:** never let the exception requester edit approval decisions or delete evidence.
+- **Actions explicitly barred from exception paths by policy:** e.g., intentionally prohibiting exporting all sensitive customer data to support.
 
-Tổ chức có thể định nghĩa con đường hỗ trợ liên tenant có xác thực, phê duyệt owner đích và delegation rõ ràng. Điều đó là một **chính sách ngoại lệ đã thiết kế**, không phải “bỏ luôn tenant check”.
+An organization may define an authenticated cross-tenant support path with target-owner approval and explicit delegation. That is a **designed exception policy**, not "dropping tenant checks altogether."
 
-### 2.2. Ngoại lệ nào có thể được xét?
+### 2.2. Which exceptions may be considered?
 
-Ví dụ phù hợp để đánh giá theo mức rủi ro:
+Examples suitable for risk-based evaluation:
 
-| Nhu cầu | Ngoại lệ đề xuất | Giới hạn cần thiết |
+| Need | Proposed exception | Required bounds |
 | --- | --- | --- |
-| Hỗ trợ sự cố khách hàng | Xem một hóa đơn cụ thể | Tenant đích, ID, đọc-only, field masking, ticket, thời hạn |
-| Kiểm toán đột xuất | Export một tập tài liệu đã chọn | Tenant/project, danh sách ID, định dạng, owner approval, retention |
-| Vận hành khẩn cấp | Thực hiện thao tác bảo trì đặc biệt | Break-glass, MFA/step-up, dual control khi khả thi, audit mạnh |
-| Triển khai bản vá | Cho release publisher promote một digest ngoài lịch thường lệ | Artifact digest, repo, môi trường, change record, hạn quyền |
-| Phục hồi dữ liệu | Truy cập backup có giới hạn | Restore job, workload identity, key scope, giám sát và hậu kiểm |
+| Customer incident support | View one specific invoice | Target tenant, ID, read-only, field masking, ticket, duration |
+| Ad-hoc audit | Export a selected set of documents | Tenant/project, ID list, format, owner approval, retention |
+| Emergency operations | Perform special maintenance action | Break-glass, MFA/step-up, dual control where feasible, strong audit |
+| Patch deployment | Allow release publisher to promote an off-schedule digest | Artifact digest, repo, environment, change record, permission expiry |
+| Data recovery | Bounded access to backups | Restore job, workload identity, key scope, monitoring, post-review |
 
-Không nên phê duyệt “cho user toàn quyền đến khi xong” khi có thể cấp đúng **một action trên một tập resource** với thời hạn ngắn.
+Never approve "give user full access until done" when you can grant **one exact action on one resource set** for a short duration.
 
-## 3. Đặc tả ngoại lệ bằng subject–action–resource–context
+## 3. Specifying exceptions with subject–action–resource–context
 
-Để PEP/PDP kiểm tra được, yêu cầu phải có định nghĩa chính xác:
+For PEP/PDP enforcement, requests need precise definitions:
 
-| Chiều | Cần ghi | Cần tránh |
+| Dimension | What to record | What to avoid |
 | --- | --- | --- |
-| **Subject** | Principal kind, issuer, subject ID, effective user nếu có delegation | Chỉ ghi tên hiển thị “Minh” không xác thực được |
-| **Action** | Permission cụ thể: `invoice:read`, `document:export`, `role:assign` | “Toàn quyền”, “admin mọi thứ” |
-| **Resource** | Tenant ID, resource type/ID, project, nhãn dữ liệu, danh sách đối tượng | Wildcard toàn hệ thống hoặc tenant bất kỳ |
-| **Context** | Ticket, mục đích, môi trường, approval, time window, policy revision, MFA/step-up | `approved=true` do caller gửi |
-| **Effect** | Rule được phép thay thế điều kiện nào; điều kiện bắt buộc nào vẫn có hiệu lực | Không định nghĩa thứ tự áp dụng với DENY |
+| **Subject** | Principal kind, issuer, subject ID, effective user if delegated | Writing only a display name like "Minh" that cannot be verified |
+| **Action** | Specific permission: `invoice:read`, `document:export`, `role:assign` | "Full access," "admin everything" |
+| **Resource** | Tenant ID, resource type/ID, project, data labels, object list | System-wide wildcards or arbitrary tenants |
+| **Context** | Ticket, purpose, environment, approval, time window, policy revision, MFA/step-up | `approved=true` sent by the caller |
+| **Effect** | Which rule conditions may be waived; which mandatory conditions stay active | Leaving precedence against DENY undefined |
 
-Ví dụ một hồ sơ ngoại lệ minh họa:
+Illustrative exception record example:
 
 ```yaml
 exception_id: EXC-1042
@@ -104,7 +104,7 @@ constraints:
   requires_step_up: true
 business_context:
   incident_ref: INC-104
-  justification: "Đối soát hóa đơn thất bại"
+  justification: "Invoice reconciliation failure"
 review:
   resource_owner_approver: tenant-b-billing-owner
   security_approver: security-reviewer-1
@@ -114,11 +114,11 @@ window:
 status: approved
 ```
 
-Đây là **schema minh họa**, không phải file IAM có hiệu lực và cũng không phải trạng thái cấp quyền tự động. Các thuộc tính `review` và `status` phải được xác nhận bằng **records của approval service** từ server; không tin YAML do requester upload.
+This is an **illustrative schema**, not an active IAM file or an automatic grant state. The `review` and `status` attributes must be backed by **server-side approval service records**; never trust YAML uploaded by the requester.
 
-### Scope tối thiểu
+### Minimum scope
 
-Định nghĩa ngoại lệ như một tập hợp ràng buộc có thể kiểm chứng:
+Define an exception as a set of verifiable constraints:
 
 ```text
 exception_scope = (
@@ -133,135 +133,135 @@ exception_scope = (
 )
 ```
 
-Một request hợp lệ phải khớp **tất cả** ràng buộc liên quan. Nếu chỉ khớp subject và action nhưng khác tenant, resource hay thời hạn, nó phải bị **DENY**.
+A valid request must match **all** relevant constraints. If it matches subject and action yet differs in tenant, resource, or window, it must be **DENY**ed.
 
-## 4. Vai trò và nguyên tắc Separation of Duties
+## 4. Roles and Separation of Duties
 
-Phê duyệt ngoại lệ là một **quyết định phân quyền**. Bản thân endpoint phê duyệt cũng phải kiểm tra ai được làm gì trên request nào và ở tenant nào.
+Approving an exception is itself an **authorization decision**. The approval endpoint must verify who may act on which request and in which tenant.
 
-| Vai trò | Trách nhiệm chính | Không được mặc định làm |
+| Role | Primary responsibility | Must not inherently do |
 | --- | --- | --- |
-| **Requester** | Nêu mục đích, scope, thời hạn, ticket, dữ liệu cần xem | Tự phê duyệt hoặc tự kéo dài grant |
-| **Resource/data owner** | Xác nhận nhu cầu, phạm vi tài nguyên và sự phù hợp quyền dữ liệu | Phê duyệt ngoài phạm vi mình sở hữu |
-| **Security/risk reviewer** | Đánh giá hậu quả, control bù trừ, quy tắc không thể miễn trừ | Cấp quyền thực thi khi chưa có approval phù hợp |
-| **Approver được ủy quyền** | Đưa ra quyết định phê duyệt/từ chối theo risk tier | Dùng role ở tenant A phê duyệt request tenant B |
-| **IAM/policy service** | Kích hoạt grant đã duyệt, áp TTL/revision, ghi audit | Tin vào `status=approved` trong body request |
-| **PEP/PDP** | Kiểm mỗi request theo quyền hiện hành và exception scope | Bypass mọi DENY khi có exception ID |
-| **Auditor/owner kiểm tra** | Đối soát grant, quyết định và hành vi sau khi sử dụng | Sửa/xóa audit để hợp thức hóa |
+| **Requester** | State purpose, scope, duration, ticket, and needed data | Self-approve or self-extend grants |
+| **Resource/data owner** | Confirm need, resource scope, and data-access suitability | Approve outside owned scope |
+| **Security/risk reviewer** | Assess consequences, compensating controls, non-waivable rules | Activate runtime permissions without proper approval |
+| **Authorized approver** | Render approve/deny decision per risk tier | Use a tenant A role to approve a tenant B request |
+| **IAM/policy service** | Activate approved grants, enforce TTL/revisions, audit | Trust `status=approved` in a request body |
+| **PEP/PDP** | Check each request against active entitlements and exception scope | Bypass every DENY when an exception ID is present |
+| **Auditor/reviewing owner** | Reconcile grants, decisions, and post-use actions | Edit/delete audit logs to legitimize access |
 
-**SoD:** với ngoại lệ nhạy cảm, requester không tự phê duyệt; người phê duyệt cần độc lập phù hợp và có scope đúng. Approval có thể theo hai tầng: owner của dữ liệu và security/risk approver. Các yêu cầu rủi ro thấp có thể áp dụng chính sách phê duyệt khác, nhưng phải được định nghĩa trước.
+**SoD:** for sensitive exceptions, the requester cannot self-approve; approvers need appropriate independence and exact scope. Approval may be two-tiered: data owner plus security/risk approver. Low-risk requests may use different pre-defined approval policies.
 
-### Nguồn quyền của approver
+### Approver authority source
 
-Một lời gọi `POST /exceptions/EXC-1042/approve` không đủ vì token có role `manager`. Server cần kiểm:
+Calling `POST /exceptions/EXC-1042/approve` is not valid simply because the token has role `manager`. The server must verify:
 
-- Approver đã xác thực, còn active và có `exception:approve` trên **loại ngoại lệ, tenant, resource/scope** đang xét.
-- Quy tắc không tự phê duyệt và không xung đột SoD.
-- Yêu cầu đang ở trạng thái được phép phê duyệt; dữ liệu scope không bị thay đổi sau khi review.
-- Approval đúng **phiên bản request/digest** và không bị replay khi request được sửa.
-- Số người phê duyệt và cấp độ review thỏa mãn risk tier.
+- The approver is authenticated, active, and holds `exception:approve` for the exact **exception category, tenant, and resource/scope**.
+- No self-approval and no SoD conflict.
+- The request is in an approvable state; scope data did not mutate after review.
+- Approval matches the exact **request version/digest** and cannot be replayed after edits.
+- Approver count and review tier satisfy the risk tier.
 
-## 5. Workflow: request → đánh giá → phê duyệt → kích hoạt → hết hạn
+## 5. Workflow: request → assess → approve → activate → expire
 
 ```mermaid
 flowchart TD
-    A[Requester tạo yêu cầu] --> B[Validate subject, action, tenant, resource, TTL]
-    B --> C[Phân loại rủi ro + kiểm hard constraints]
-    C --> D{Ngoại lệ có thể xét?}
-    D -- Không --> REJ[REJECTED + audit]
-    D -- Có --> E[Resource owner review]
-    E --> F[Security/risk review theo risk tier]
-    F --> G{Approval hợp lệ, đủ SoD?}
-    G -- Không --> REJ
-    G -- Có --> H[APPROVED: ghi quyết định ràng buộc version]
-    H --> I[Activate grant scoped + expiry + revision]
-    I --> J[ACTIVE: PEP/PDP kiểm tra mỗi request]
-    J --> K{Hết hạn, revoke hoặc điều kiện đổi?}
-    K -- Không --> J
-    K -- Có --> L[REVOKED / EXPIRED]
-    L --> M[Invalidation + hậu kiểm + audit]
+    A[Requester creates request] --> B[Validate subject, action, tenant, resource, TTL]
+    B --> C[Classify risk + check hard constraints]
+    C --> D{Is exception eligible?}
+    D -- No --> REJ[REJECTED + audit]
+    D -- Yes --> E[Resource owner review]
+    E --> F[Security/risk review per risk tier]
+    F --> G{Approval valid, SoD met?}
+    G -- No --> REJ
+    G -- Yes --> H[APPROVED: record version-bound decision]
+    H --> I[Activate scoped grant + expiry + revision]
+    I --> J[ACTIVE: PEP/PDP check every request]
+    J --> K{Expired, revoked, or conditions changed?}
+    K -- No --> J
+    K -- Yes --> L[REVOKED / EXPIRED]
+    L --> M[Invalidation + post-review + audit]
 ```
 
-### 5.1. Quy trình trạng thái minh họa
+### 5.1. Illustrative state flow
 
-| Trạng thái | Ý nghĩa | Có cho phép sử dụng quyền ngoại lệ? |
+| State | Meaning | Does it permit using the exception? |
 | --- | --- | --- |
-| `DRAFT` | Yêu cầu mới tạo, chưa gửi | **Không** |
-| `SUBMITTED` | Chờ kiểm tra completeness | **Không** |
-| `IN_REVIEW` | Owner/security đang đánh giá | **Không** |
-| `REJECTED` | Không đủ điều kiện hoặc bị từ chối | **Không** |
-| `APPROVED` | Được duyệt nhưng grant chưa kích hoạt | **Không** |
-| `ACTIVE` | Grant đã commit và nằm trong thời hạn được duyệt | **Có thể**, nếu toàn bộ điều kiện PEP/PDP khác đều đạt |
-| `EXPIRED` | Đã qua `expires_at` | **Không**, kể cả job cleanup chưa chạy |
-| `REVOKED` | Đã bị thu hồi sớm | **Không** |
-| `CLOSED` | Hoàn tất hậu kiểm/đóng hồ sơ | Không còn grant hiệu lực |
+| `DRAFT` | Newly created, not yet submitted | **No** |
+| `SUBMITTED` | Awaiting completeness check | **No** |
+| `IN_REVIEW` | Owner/security evaluating | **No** |
+| `REJECTED` | Ineligible or denied | **No** |
+| `APPROVED` | Approved but grant not yet activated | **No** |
+| `ACTIVE` | Grant committed and within approved window | **Potentially**, if all other PEP/PDP conditions pass |
+| `EXPIRED` | Past `expires_at` | **No**, even if cleanup job has not run |
+| `REVOKED` | Revoked early | **No** |
+| `CLOSED` | Post-review/record closure complete | No active grant remains |
 
-Không phải mọi ứng dụng cần đúng tên trạng thái trên; điều quan trọng là **approval và activation là hai sự kiện khác nhau**, còn expiry/revocation được **thực thi trong decision** thay vì phụ thuộc một cron dọn dữ liệu.
+Not every app needs these exact state names; what matters is that **approval and activation are distinct events**, and expiry/revocation are **enforced at decision time** rather than depending on a cleanup cron job.
 
-### 5.2. Thay đổi scope sau approval
+### 5.2. Scope changes after approval
 
-Nếu requester đổi `INV-B42` sang `INV-B43`, đổi read thành export, đổi tenant hoặc gia hạn từ 30 phút lên 24 giờ, đó là **yêu cầu mới hoặc revision cần phê duyệt lại**. Hệ thống không được giữ approval cũ và áp cho nội dung đã bị sửa.
+If the requester changes `INV-B42` to `INV-B43`, changes read to export, switches tenants, or extends 30 minutes to 24 hours, that is a **new request or revision requiring re-approval**. The system must never carry old approvals onto modified content.
 
-Gợi ý kỹ thuật: lưu `request_version` hoặc digest canonical của trường liên quan đến quyền; approval tham chiếu đúng version. Kích hoạt phải xác nhận record chưa đổi, trạng thái đủ approval và grant được tạo **atomically** với audit/outbox.
+Technical tip: store a `request_version` or canonical digest of authorization-relevant fields; approvals reference that exact version. Activation must verify the record is unchanged, approvals are complete, and create the grant **atomically** with audit/outbox.
 
-### 5.3. Quy định ai có thể revoke
+### 5.3. Defining who may revoke
 
-Người có quyền thu hồi có thể là IAM operator, resource owner hoặc bộ phận bảo mật tùy policy. Trong sự cố, **khả năng thu hồi sớm** phải có mà không cần chờ một chuỗi approval phức tạp khác. API revoke cũng cần xác thực, scope, idempotency và audit.
+Revocation authority may rest with IAM operators, resource owners, or Security per policy. During an incident, **early revocation** must be available without waiting through another complex approval chain. The revoke API also requires authentication, scope checks, idempotency, and auditing.
 
-## 6. Đánh giá rủi ro trước khi approve
+## 6. Risk assessment before approval
 
-Một ngoại lệ không nên được duyệt chỉ vì “cần gấp”. Ghi rõ:
+An exception should never be approved merely because it is "urgent." Document:
 
-1. **Mục đích và mức cần thiết:** lý do nào không thể giải quyết bằng quy trình hoặc quyền hiện có?
-2. **Dữ liệu bị ảnh hưởng:** public/internal/restricted; thông tin cá nhân, tài chính hoặc bảo mật đặc biệt?
-3. **Phạm vi:** một đối tượng, nhiều đối tượng, một tenant hay nhiều tenant, một action hay export hàng loạt?
-4. **Tác động:** chỉ đọc hay có thể sửa, xóa, thay permission, deploy hoặc lấy secret?
-5. **Khả năng lạm dụng:** principal đã có những quyền khác nào, có session/credential dùng chung không?
-6. **Biện pháp bù trừ:** giới hạn field, mask dữ liệu, step-up/MFA, approval độc lập, session recording và giám sát phù hợp.
-7. **Thời hạn:** khi nào tự hết quyền, ai kiểm tra kết quả, có rollback?
-8. **Rủi ro còn lại và trách nhiệm:** ai chấp nhận, dựa trên chính sách nào?
+1. **Purpose and necessity:** why can't standard workflows or existing permissions solve this?
+2. **Affected data:** public/internal/restricted; personal, financial, or specially protected information?
+3. **Scope:** one object, multiple objects, one tenant or multiple, one action or bulk export?
+4. **Impact:** read-only or able to edit, delete, change permissions, deploy, or fetch secrets?
+5. **Abuse potential:** what other permissions does the principal hold; are sessions/credentials shared?
+6. **Compensating controls:** field restrictions, masking, step-up/MFA, independent approval, session recording, and appropriate monitoring.
+7. **Duration:** when it auto-expires, who inspects outcomes, and is there rollback?
+8. **Residual risk and accountability:** who accepts it, under which policy?
 
-### Phân loại rủi ro minh họa
+### Illustrative risk classification
 
-| Tier | Ví dụ | Review/điều kiện minh họa |
+| Tier | Example | Illustrative review/conditions |
 | --- | --- | --- |
-| **Thấp** | Xem metadata một tài liệu nội bộ không nhạy cảm | Owner phù hợp, scope hẹp, TTL ngắn |
-| **Trung bình** | Đọc một hóa đơn khách hàng sau khi mask trường nhạy cảm | Resource owner + review rủi ro, audit chi tiết |
-| **Cao** | Export hàng loạt hoặc cập nhật dữ liệu quan trọng | Dual approval, giới hạn dữ liệu, step-up, hậu kiểm |
-| **Rất cao / không thể miễn trừ** | Cấp role quản trị toàn tenant hoặc truy cập dữ liệu bị luật/hợp đồng cấm | Có thể **từ chối hoàn toàn** hoặc yêu cầu quy trình đặc biệt tách biệt |
+| **Low** | View metadata of a non-sensitive internal document | Appropriate owner, narrow scope, short TTL |
+| **Medium** | Read one customer invoice after masking sensitive fields | Resource owner + risk review, detailed audit |
+| **High** | Bulk export or mutating critical data | Dual approval, data limits, step-up, post-use review |
+| **Very high / non-waivable** | Grant tenant-wide admin or access data barred by law/contract | May be **denied outright** or require a separate special process |
 
-Mức tier, người duyệt và thời hạn trong bảng là **ví dụ**, không phải chuẩn cố định. Mỗi tổ chức cần policy governance xác định ngưỡng theo độ nhạy cảm, nghĩa vụ pháp lý và rủi ro thực tế.
+Tiers, approvers, and durations in this table are **examples**, not fixed standards. Each organization needs a governance policy setting thresholds based on sensitivity, legal duties, and real risk.
 
-### Một lựa chọn tốt hơn ngoại lệ
+### A better option than repeated exceptions
 
-Nếu nhiều nhóm liên tục xin cùng một ngoại lệ, hãy đánh giá:
+If multiple teams repeatedly request the same exception, evaluate:
 
-- Policy chuẩn có quá cứng, thiếu role/permission hẹp cho nhu cầu hợp lệ?
-- Có thể thiết kế **delegated access** có thời hạn thay cho quyền admin?
-- Có thể triển khai report đã mask dữ liệu thay vì cấp đọc thô?
-- Cần cải tiến quy trình vận hành chứ không nên cấp thêm quyền?
+- Is standard policy overly rigid, lacking a narrow role/permission for a legitimate need?
+- Can time-bounded **delegated access** replace admin permissions?
+- Can a masked report be provided instead of raw read access?
+- Should operational workflows improve rather than granting extra permissions?
 
-Ngoại lệ lặp đi lặp lại không nên trở thành “quy tắc ngầm” không được quản lý. Nhưng **không tự chuyển mọi ngoại lệ thành quyền mặc định** khi chưa đánh giá threat và dữ liệu.
+Repeated exceptions must not become unmanaged "shadow rules." However, **never convert repeated exceptions into default permissions** without threat and data evaluation.
 
-## 7. Thực thi ngoại lệ trong PDP và PEP
+## 7. Enforcing exceptions in PDP and PEP
 
-### 7.1. Không thiết kế “approved exception ⇒ ALLOW toàn bộ”
+### 7.1. Never design "approved exception ⇒ full ALLOW"
 
-Phản ví dụ:
+Counter-example:
 
 ```typescript
-// SAI: Chỉ kiểm tra một ID ngoại lệ do client cung cấp.
+// WRONG: Checking only a client-supplied exception ID.
 if (req.headers["x-exception-id"] &&
     await exceptions.isApproved(req.headers["x-exception-id"])) {
-  return "ALLOW"; // Bỏ qua subject, action, tenant, resource, TTL.
+  return "ALLOW"; // Skips subject, action, tenant, resource, TTL.
 }
 ```
 
-Sai vì exception ID có thể lộ hoặc bị gửi lại cho yêu cầu khác. Một ngoại lệ cho **Minh đọc INV-B42** không phải vé cho **Lan xóa INV-B99** hoặc cho request đọc toàn tenant.
+This fails because an exception ID can leak or be replayed on different requests. An exception for **Minh to read INV-B42** is not a ticket for **Lan to delete INV-B99** or to read the entire tenant.
 
-### 7.2. Ví dụ TypeScript: quyết định theo grant đã được xác minh
+### 7.2. TypeScript example: Deciding from a verified grant
 
-Giả định `VerifiedActor` và `TrustedResource` được service tạo từ authentication và metadata thật; `ExceptionGrant` được tải từ **nguồn cấp quyền có thẩm quyền**. Ví dụ chỉ cho phép ngoại lệ với hành động `invoice:read` trên một invoice, không hỗ trợ ngoại lệ `invoice:export`.
+Assume `VerifiedActor` and `TrustedResource` are built by the service from authentication and real metadata; `ExceptionGrant` is loaded from an **authoritative entitlement source**. The example permits exceptions only for `invoice:read` on one invoice, not `invoice:export`.
 
 ```typescript
 type VerifiedActor = {
@@ -327,12 +327,12 @@ function evaluateInvoiceReadException(
   if (grant.requiresStepUp && !actor.stepUpSatisfied) {
     return deny("STEP_UP_REQUIRED");
   }
-  // Hard constraint trong ví dụ: restricted không được đọc bằng ngoại lệ này.
+  // Hard constraint in this example: restricted cannot be read via this exception.
   if (invoice.classification === "restricted") {
     return deny("NON_WAIVABLE_CLASSIFICATION");
   }
 
-  // Chỉ expose field đã được duyệt và nằm trong whitelist an toàn.
+  // Expose only fields that are both approved and in the safe allowlist.
   const permittedFields = [...EXCEPTION_READ_FIELDS]
     .filter(field => grant.allowedFields.has(field));
   if (permittedFields.length === 0) return deny("NO_ALLOWED_FIELDS");
@@ -340,18 +340,18 @@ function evaluateInvoiceReadException(
 }
 ```
 
-Đây là **mô hình logic hẹp**, không phải PDP đầy đủ. Trong sản phẩm thật cần:
+This is a **narrow logic model**, not a full PDP. In production:
 
-- Kiểm tra nguồn grant đã **được phê duyệt và kích hoạt**, có liên kết đúng `approval_version`/risk tier và chưa bị revoke; không để client tạo cấu trúc `ExceptionGrant` giả.
-- Kiểm tra principal/issuer, tenant/membership hoặc điều kiện cross-tenant delegation được policy chấp thuận, không tự bỏ qua ràng buộc đó khi có grant.
-- Với `classification=restricted`, chính sách minh họa **cấm ngoại lệ này**, không có nhánh override.
-- Dùng `permittedFields` thực sự để thực hiện **field projection** trước khi trả response; không trả toàn bộ record rồi chỉ ghi log tên field.
-- Đảm bảo request đi qua **đúng PEP** tại Invoice Service, bao gồm REST, GraphQL, search, file download, export và worker; một rule trong gateway không thay thế object-level checks.
-- Nếu policy engine, grant store hoặc dữ liệu bắt buộc bị lỗi, **không cho ALLOW** (*fail closed*). Lỗi vận hành có thể được phản hồi theo contract riêng thay vì đánh đồng với user thiếu quyền.
+- Verify the grant source is **approved and activated**, linked to the right `approval_version`/risk tier and unrevoked; never let clients construct fake `ExceptionGrant` structures.
+- Verify principal/issuer, tenant/membership, or policy-approved cross-tenant delegation conditions; never skip those checks because a grant exists.
+- For `classification=restricted`, the illustrative policy **prohibits this exception** with no override branch.
+- Actually apply `permittedFields` for **field projection** before returning responses; never return the full record and merely log field names.
+- Ensure requests go through the **proper PEP** in the Invoice Service across REST, GraphQL, search, file download, export, and workers; a gateway rule never replaces object-level checks.
+- If the policy engine, grant store, or required metadata fails, **never return ALLOW** (*fail closed*). Operational failures may return a distinct error contract rather than conflating them with missing user permissions.
 
-### 7.3. Kết hợp với policy chuẩn
+### 7.3. Combining with standard policy
 
-Một mô hình kiểm tra phù hợp khi policy cho phép ngoại lệ read:
+An appropriate evaluation model when policy permits read exceptions:
 
 ```text
 if authentication invalid:
@@ -370,18 +370,18 @@ if normal == DENY_FOR_WAIVABLE_BUSINESS_RULE:
 return DENY or INDETERMINATE according to policy/error contract
 ```
 
-**Quan trọng:** thuật toán chỉ gọi ngoại lệ cho những điều kiện **được định nghĩa là có thể miễn trừ**. Không được biến mọi `DENY` thành cơ hội thử exception; đặc biệt không ghi đè explicit deny thuộc hard constraints, tenant isolation bắt buộc hoặc decision không thể xác minh.
+**Crucial:** the algorithm invokes exceptions only for conditions **defined as waivable**. Never turn every `DENY` into an invitation to try exceptions; specifically, never override explicit denies belonging to hard constraints, mandatory tenant isolation, or unverifiable decisions.
 
-## 8. Activation, expiration, revoke và race condition
+## 8. Activation, expiration, revocation, and race conditions
 
-Một approval chỉ an toàn nếu grant được kích hoạt và thu hồi **đúng thời điểm**. Đặt TTL trong UI rồi chờ batch job dọn dữ liệu có thể để lại cửa sổ truy cập trái phép.
+An approval is safe only if grants activate and revoke **on time**. Setting a UI TTL and waiting for a batch cleanup job can leave an unauthorized access window open.
 
-### 8.1. Transaction kích hoạt grant
+### 8.1. Grant activation transaction
 
-Ví dụ mô tả theo SQL và thao tác server:
+Example described with SQL and server operations:
 
 ```sql
--- PSEUDOCODE SQL: transaction có khóa record và kiểm policy ở service.
+-- PSEUDOCODE SQL: transaction locks record and checks policy in service.
 BEGIN;
 
 SELECT id, status, request_version, requester_id, tenant_id
@@ -389,8 +389,8 @@ FROM exception_requests
 WHERE id = $1
 FOR UPDATE;
 
--- Service kiểm APPROVED, đúng request_version, đủ approver độc lập,
--- chính sách non-waivable, tenant scope, TTL và actor có quyền activate.
+-- Service checks APPROVED, matching request_version, sufficient independent approvers,
+-- non-waivable policies, tenant scope, TTL, and actor's activate permission.
 
 INSERT INTO exception_grants (
   request_id, subject_id, action, tenant_id, resource_type,
@@ -404,15 +404,15 @@ UPDATE exception_requests
 SET status = 'ACTIVE'
 WHERE id = $1 AND status = 'APPROVED';
 
--- Ghi outbox audit và event invalidation cùng transaction.
+-- Write audit outbox and invalidation event in the same transaction.
 COMMIT;
 ```
 
-Đây là ví dụ quy trình, **không phải đoạn SQL hoàn chỉnh đủ bảo mật**: các comment về kiểm tra là điều kiện bắt buộc phải hiện thực, phải kiểm row count/state transition và có uniqueness/idempotency. Không dùng riêng đoạn `INSERT` nếu chưa xác minh approval và authorization của actor.
+This is a process illustration, **not complete secure SQL**: the check comments represent mandatory logic to implement, row counts/state transitions must be verified, and uniqueness/idempotency enforced. Never run `INSERT` alone without verifying approvals and actor authorization.
 
-### 8.2. Quyền hết hạn phải tự DENY
+### 8.2. Expired permissions must self-DENY
 
-Tại mọi lần quyết định:
+At every decision point:
 
 ```text
 active = (
@@ -424,37 +424,37 @@ active = (
 )
 ```
 
-Ngay khi `trusted_now >= expires_at`, grant không còn hiệu lực; job cleanup chỉ là việc lưu trữ và housekeeping. Nếu PEP dùng cache, phải kiểm soát độ mới và ràng buộc key với subject, action, tenant, resource, exception/grant revision và time window.
+The instant `trusted_now >= expires_at`, the grant loses effect; cleanup jobs are strictly housekeeping. If the PEP caches decisions, enforce freshness and bind cache keys to subject, action, tenant, resource, exception/grant revision, and time window.
 
-### 8.3. Revocation và phiên còn hoạt động
+### 8.3. Revocation and active sessions
 
-Khi grant bị thu hồi, token/session của Minh vẫn có thể còn hiệu lực. **Authentication tiếp tục hợp lệ không đồng nghĩa authorization còn quyền ngoại lệ**. Hệ thống cần tăng revision, invalidate cache hoặc kiểm trạng thái quyền hiện hành theo SLA; các tác vụ rủi ro cao có thể bắt buộc kiểm tra trực tuyến.
+When a grant is revoked, Minh's token/session may still be valid. **Continued valid authentication does not mean the exception authorization remains active**. The system must increment revisions, invalidate caches, or check live entitlement state per SLA; high-risk actions may require online checks.
 
-Nếu grant còn hiệu lực trong khi owner dữ liệu, classification hoặc tenant membership thay đổi, PEP phải áp chính sách đã định: đánh giá lại theo metadata mới hoặc dừng cho đến khi được phê duyệt lại. Không tự chuyển grant của `INV-B42` sang đối tượng khác chỉ vì owner đổi.
+If the data owner, classification, or tenant membership changes while a grant is active, the PEP must apply defined policy: re-evaluate against new metadata or halt until re-approved. Never shift `INV-B42`'s grant onto another object just because ownership changed.
 
-### 8.4. TOCTOU và yêu cầu đồng thời
+### 8.4. TOCTOU and concurrent requests
 
-Một request đã đọc approval rồi có thể tiếp tục ngay khi approver thu hồi hoặc thời hạn kết thúc. Với thao tác **ghi, xóa, export hoặc quản lý role**, cần đánh giá quyền sát thời điểm thực thi, dùng transaction/revision/conditional write và kiểm tra trước commit theo rủi ro. Không enqueue job export lúc grant hợp lệ rồi để worker dùng quyền vô hạn sau khi grant hết hạn.
+A request that already read an approval may proceed right as an approver revokes or the window expires. For **write, delete, export, or role-management** actions, evaluate permissions close to execution time, use transactions/revisions/conditional writes, and recheck prior to commit based on risk. Never enqueue an export job while a grant is valid and let a worker use unbounded privileges after the grant expires.
 
-## 9. Break-glass: xử lý ngoại lệ khẩn cấp không biến thành “backdoor”
+## 9. Break-glass: Handling emergency exceptions without creating a "backdoor"
 
-Một số sự cố có thể không kịp chờ đầy đủ chuỗi approval chuẩn. **Break-glass** là quy trình riêng được quản trị trước, không phải endpoint bí mật để bypass.
+Some incidents cannot wait for full standard approval chains. **Break-glass** is a pre-governed dedicated process, not a secret bypass endpoint.
 
-Biện pháp thường gặp:
+Common safeguards:
 
-1. **Tài khoản/principal riêng** cho khẩn cấp, được kiểm soát chặt, không dùng cho nghiệp vụ thường ngày.
-2. **Xác thực mạnh/step-up** và ràng buộc hoàn cảnh sử dụng; nếu hạ tầng phụ thuộc lỗi, cần thiết kế đường truy cập khẩn cấp có kiểm soát từ trước.
-3. **Just-in-time, thời hạn ngắn, phạm vi tối thiểu**; không mặc định cấp `*:*` trên mọi tenant.
-4. **Ghi lý do và incident ID**, tạo cảnh báo tức thì đến người giám sát.
-5. **Dual control** khi khả thi; nếu không thể chờ approval, phải có cơ chế hậu kiểm độc lập, quy định rõ trách nhiệm chấp nhận rủi ro.
-6. **Audit không thể tùy ý xóa/sửa**, có khả năng ghi sự kiện khi hạ tầng một phần bị gián đoạn.
-7. **Tự thu hồi** và xác minh sau khi kết thúc sự cố; review tất cả dữ liệu/hành động đã truy cập.
+1. **Dedicated emergency accounts/principals**, tightly controlled and never used for daily business operations.
+2. **Strong authentication/step-up** and constrained usage context; if dependent infrastructure fails, design controlled emergency access paths ahead of time.
+3. **Just-in-time, short duration, minimal scope**; never default to `*:*` across all tenants.
+4. **Log justification and incident ID**, sending immediate alerts to monitors.
+5. **Dual control** when feasible; if waiting for approval is impossible, mandate independent post-incident review with explicit risk-acceptance accountability.
+6. **Tamper-resistant auditing**, capable of recording events even during partial infrastructure outages.
+7. **Auto-revocation** and post-incident verification; review every piece of data/action accessed.
 
-### Điều không được mặc định
+### What must not be assumed
 
-Không gán nhãn “emergency” để vô hiệu hóa các kiểm soát bắt buộc hoặc tạo một token lâu dài không có owner. Nếu hệ thống yêu cầu bảo vệ dữ liệu nhiều tenant, con đường khẩn cấp vẫn phải bảo đảm quyền theo tenant hợp lệ hoặc có một policy liên tenant được xét duyệt với scope cực hẹp.
+Never slap an "emergency" label to disable mandatory controls or create long-lived ownerless tokens. If the system protects multi-tenant data, emergency paths must still enforce valid tenant scopes or follow a reviewed cross-tenant policy with an ultra-narrow scope.
 
-### Quy trình khẩn cấp mẫu
+### Sample emergency workflow
 
 ```mermaid
 sequenceDiagram
@@ -475,23 +475,23 @@ sequenceDiagram
     IAM->>AUD: Expiry/revoke + after-action review
 ```
 
-Khi audit hoặc policy service outage, phải có **thiết kế khẩn cấp đã được phê duyệt** và các giả định failure mode cụ thể. Không chuyển sang global fail-open chỉ vì thành phần giám sát không phản hồi.
+When audit or policy services suffer an outage, rely on a **pre-approved emergency design** and explicit failure-mode assumptions. Never switch to global fail-open merely because a monitoring component stops responding.
 
-## 10. Audit, thông báo và access review cho ngoại lệ
+## 10. Auditing, alerting, and access reviews for exceptions
 
-Để chứng minh một ngoại lệ không trở thành “quyền ẩn”, cần liên kết các sự kiện:
+To prove an exception never turns into a "hidden privilege," link these events:
 
-| Sự kiện | Nội dung cần có |
+| Event | Required contents |
 | --- | --- |
-| `exception.requested` | Requester, subject, action/resource/tenant, lý do, time window, request version |
-| `exception.reviewed` | Reviewer, vai trò, risk tier, nhận xét, version đã đánh giá |
-| `exception.approved/rejected` | Approver, phạm vi phê duyệt, kết quả, thời hạn |
-| `exception.activated` | Grant ID, source request/version, policy version, thời điểm commit |
+| `exception.requested` | Requester, subject, action/resource/tenant, reason, time window, request version |
+| `exception.reviewed` | Reviewer, role, risk tier, comments, evaluated version |
+| `exception.approved/rejected` | Approver, approval scope, outcome, duration |
+| `exception.activated` | Grant ID, source request/version, policy version, commit timestamp |
 | `authorization.decision` | Actor/effective subject, action, resource reference, tenant, ALLOW/DENY, source exception |
-| `exception.revoked/expired` | Ai thu hồi hoặc lý do hết hạn, revision và thời điểm hiệu lực |
-| `exception.closed` | Hậu kiểm, bằng chứng, rủi ro còn lại, người xác nhận |
+| `exception.revoked/expired` | Who revoked or expiry reason, revision, effective timestamp |
+| `exception.closed` | Post-use review, evidence, residual risk, certifier |
 
-### Ví dụ audit event
+### Example audit event
 
 ```json
 {
@@ -511,58 +511,58 @@ Khi audit hoặc policy service outage, phải có **thiết kế khẩn cấp �
 }
 ```
 
-Audit chỉ được đánh dấu hành động đã thực hiện khi service có bằng chứng tương ứng; quyết định ALLOW không tự bảo đảm thao tác đọc/ghi hoàn thành. Ghi outcome riêng cho hành động hoặc sự kiện nghiệp vụ khi cần.
+Audit may mark an action executed only when the service has corresponding evidence; an `ALLOW` decision alone does not guarantee read/write completion. Record separate outcomes for actions or business events as needed.
 
-Không ghi raw token, cookie, password, dữ liệu hóa đơn hoặc các thông tin nhạy cảm không cần thiết. Event có exception ID và resource reference phải ở kho audit được phân quyền, hạn lưu phù hợp và chống sửa/xóa trái phép.
+Never log raw tokens, cookies, passwords, invoice contents, or unnecessary sensitive details. Events carrying exception IDs and resource references belong in an access-controlled audit store with proper retention and tamper protection.
 
-### Các cảnh báo nên có
+### Recommended alerts
 
-- Một user xin nhiều ngoại lệ lặp lại ở cùng tenant hoặc cùng loại dữ liệu.
-- Phê duyệt ngoài scope hoặc reviewer trùng requester khi policy cấm.
-- Ngoại lệ quyền cao có TTL quá dài, thiếu owner hoặc không có ticket.
-- Grant được dùng sau expiry/revocation hoặc dùng trên resource/action ngoài scope.
-- Nhiều request DENY liên tiếp sử dụng cùng exception ID.
-- Break-glass được sử dụng ngoài kịch bản khẩn cấp hoặc không có hậu kiểm.
-- Bản ghi APPROVED không khớp version của grant đã kích hoạt.
-- Các service vẫn dùng cache ALLOW cũ sau khi exception bị thu hồi.
+- One user repeatedly requesting exceptions for the same tenant or data category.
+- Out-of-scope approval or reviewer matching requester when prohibited.
+- High-privilege exception with excessive TTL, missing owner, or missing ticket.
+- Grant used post-expiry/revocation or on out-of-scope resources/actions.
+- Consecutive DENY requests using the same exception ID.
+- Break-glass used outside an emergency scenario or lacking post-use review.
+- `APPROVED` record mismatching the activated grant's version.
+- Services continuing to use stale cached `ALLOW`s after exception revocation.
 
-Thống kê nên tập trung vào **scope, risk tier, tuổi grant và thời gian thu hồi**, không chỉ đếm số lượng ngoại lệ. Một ngoại lệ xuất toàn bộ dữ liệu khách hàng có thể rủi ro hơn hàng chục ngoại lệ đọc metadata đơn lẻ.
+Metrics should focus on **scope, risk tier, grant age, and revocation time**, not merely exception counts. One exception exporting all customer data may carry far more risk than dozens of single-metadata read exceptions.
 
-## 11. Negative authorization tests cho exception approval
+## 11. Negative authorization tests for exception approval
 
-Tạo fixture gồm Minh thuộc đội hỗ trợ, Lan thuộc tenant A, hóa đơn `INV-B42` của tenant B, hóa đơn `INV-B43` không nằm trong scope, một hóa đơn tenant A, requester và reviewer có identity riêng, đồng hồ giả định và grant đã được phê duyệt theo đúng nguồn tin cậy.
+Seed a fixture with Minh in Support, Lan in tenant A, invoice `INV-B42` in tenant B, out-of-scope invoice `INV-B43`, a tenant A invoice, distinct requester and reviewer identities, a controllable clock, and grants approved through a trusted source.
 
-| Ca | Tình huống | Kết quả cần chứng minh |
+| Case | Scenario | Result to prove |
 | --- | --- | --- |
-| N1 | Request ở trạng thái `SUBMITTED` | Không thể dùng quyền ngoại lệ |
-| N2 | Request `APPROVED` nhưng chưa có grant `ACTIVE` | Không thể dùng quyền; không nhầm approval với grant |
-| N3 | Minh đọc `INV-B42` với grant active đúng hạn | ALLOW **chỉ** những field được phê duyệt |
-| N4 | Lan dùng exception ID của Minh | DENY; grant gắn đúng subject và issuer |
-| N5 | Minh đọc `INV-B43` | DENY; ID ngoài scope dù cùng tenant B |
-| N6 | Minh dùng grant tenant B ở tenant A | DENY; không dùng ngoại lệ vượt tenant |
-| N7 | Minh dùng `invoice:read` grant để `invoice:export` | DENY; action khác |
-| N8 | Minh dùng grant ở hóa đơn `restricted` bị non-waivable | DENY dù có approval |
-| N9 | Thời điểm trước `starts_at` | DENY; quyền chưa có hiệu lực |
-| N10 | Đúng thời điểm `expires_at` | DENY; không chờ cron cleanup |
-| N11 | Grant đã `REVOKED`, token còn hạn | DENY sau hiệu lực revocation; không dùng cache ALLOW cũ |
-| N12 | Minh không còn session hợp lệ | Chặn ở authentication; ngoại lệ không phục hồi session |
-| N13 | Grant yêu cầu step-up nhưng chưa có | DENY, không cấp link hoặc dữ liệu |
-| N14 | Requester tự gửi `approved=true` trong body | Không được coi là approval |
-| N15 | Requester tự gọi API approve | DENY; không tự phê duyệt |
-| N16 | Approver tenant A cố duyệt yêu cầu tenant B | DENY; không có approval scope |
-| N17 | Reviewer duyệt version cũ sau khi scope thay đổi | DENY activation; phải duyệt revision mới |
-| N18 | Chỉ có một approver khi policy cần hai | Không `ACTIVE` |
-| N19 | Hai activation request đồng thời | Tối đa một grant hợp lệ/idempotent, audit nhất quán |
-| N20 | Grant/PDP/approval store không xác minh được | Fail closed; không tạo side effect |
-| N21 | Worker export chạy sau expiry | Không xuất dữ liệu ngoài quyền theo thời điểm policy quy định |
-| N22 | Exception chỉ cho metadata, API trả cả bank account | Test **FAIL**, phát hiện field-level leak |
-| N23 | Role được gỡ nhưng exception vẫn tồn tại | Kiểm hard constraints và điều kiện membership theo policy; không mặc định ALLOW |
-| N24 | Security reviewer revoke grant khi user đang đọc | Không sử dụng quyền ngoài thời điểm/semantics đã cam kết |
-| N25 | Break-glass thiếu incident ID/eligibility | DENY hoặc không kích hoạt, có audit/cảnh báo |
+| N1 | Request in `SUBMITTED` state | Cannot exercise exception permission |
+| N2 | Request `APPROVED` without an `ACTIVE` grant | Cannot exercise permission; do not confuse approval with grant |
+| N3 | Minh reads `INV-B42` with active in-window grant | ALLOW **only** approved fields |
+| N4 | Lan uses Minh's exception ID | DENY; grant binds to exact subject and issuer |
+| N5 | Minh reads `INV-B43` | DENY; out-of-scope ID even in same tenant B |
+| N6 | Minh uses tenant B grant in tenant A | DENY; exceptions never cross tenants |
+| N7 | Minh uses `invoice:read` grant for `invoice:export` | DENY; different action |
+| N8 | Minh uses grant on `restricted` non-waivable invoice | DENY despite approval |
+| N9 | Timestamp before `starts_at` | DENY; permission not yet active |
+| N10 | Exact timestamp `expires_at` | DENY; does not wait for cleanup cron |
+| N11 | Grant `REVOKED`, token still valid | DENY past revocation effectiveness; no stale cached ALLOW |
+| N12 | Minh's session no longer valid | Blocked at authentication; exception does not revive session |
+| N13 | Grant requires step-up, not yet completed | DENY, no link or data returned |
+| N14 | Requester sends `approved=true` in body | Not treated as approval |
+| N15 | Requester calls approve API themselves | DENY; no self-approval |
+| N16 | Tenant A approver tries approving tenant B request | DENY; lacks approval scope |
+| N17 | Reviewer approves old version after scope changed | DENY activation; must approve new revision |
+| N18 | Only one approver when policy requires two | Does not become `ACTIVE` |
+| N19 | Two concurrent activation requests | At most one valid/idempotent grant, consistent audit |
+| N20 | Grant/PDP/approval store unverifiable | Fail closed; no side effects |
+| N21 | Export worker runs post-expiry | Does not export data beyond policy-defined timepoint |
+| N22 | Exception allows metadata only, API returns bank account | Test **FAILS**, catching field-level leak |
+| N23 | Role removed while exception still exists | Check hard constraints and membership conditions per policy; never default ALLOW |
+| N24 | Security reviewer revokes grant while user is reading | No usage past committed time/semantics |
+| N25 | Break-glass missing incident ID/eligibility | DENY or non-activation, with audit/alert |
 
-**Positive controls** phải tồn tại để test âm có ý nghĩa: Minh với grant chính xác trong cửa sổ hiệu lực đọc được đúng `INV-B42`, còn một user có quyền chuẩn đọc resource hợp lệ không cần exception. Nếu tất cả endpoint lỗi 503, các negative tests đơn thuần “không 200” có thể xanh giả.
+**Positive controls** must exist for negative tests to be meaningful: Minh with an exact in-window grant reads `INV-B42` successfully, and a normally authorized user reads valid resources without an exception. If every endpoint returns 503, naive "not 200" negative tests give false passes.
 
-### Ví dụ kiểm thử tích hợp (pseudocode TypeScript)
+### Integration test example (TypeScript pseudocode)
 
 ```typescript
 describe("exception approval boundaries", () => {
@@ -573,7 +573,7 @@ describe("exception approval boundaries", () => {
   });
   afterEach(async () => fx.cleanup());
 
-  it("không cho requester tự approve", async () => {
+  it("prevents requester from self-approving", async () => {
     const before = await fx.adminDb.getException("EXC-1042");
     const res = await fx.asUser("minh")
       .post("/exceptions/EXC-1042/approve")
@@ -586,7 +586,7 @@ describe("exception approval boundaries", () => {
       .toHaveLength(0);
   });
 
-  it("không áp quyền read sang resource khác", async () => {
+  it("does not apply read permission to another resource", async () => {
     await fx.approveAndActivate({
       exceptionId: "EXC-1042",
       subject: "minh",
@@ -604,11 +604,11 @@ describe("exception approval boundaries", () => {
     expect(allowed.status).toBe(200);
     expect(allowed.body).not.toHaveProperty("bank_account");
     expect(await fx.adminDb.invoiceExists("B", "INV-B43")).toBe(true);
-    expect(denied.status).toBe(404); // Contract che giấu.
+    expect(denied.status).toBe(404); // Concealment contract.
     expect(denied.body).not.toHaveProperty("total_amount");
   });
 
-  it("hết hạn là DENY dù cleanup chưa chạy", async () => {
+  it("denies upon expiry even before cleanup runs", async () => {
     await fx.activateValidException("EXC-1042");
     await fx.clock.advanceToExceptionExpiry("EXC-1042");
 
@@ -617,56 +617,56 @@ describe("exception approval boundaries", () => {
 
     expect(res.status).toBe(404);
     expect(await fx.adminDb.grantStillStored("EXC-1042"))
-      .toBe(true); // DB cleanup không phải điều kiện bảo mật.
+      .toBe(true); // DB cleanup is not a security precondition.
   });
 });
 ```
 
-Các helper `seedIsolatedExceptionsAndTenants`, `approveAndActivate` và `clock` là **test harness giả định**. Trong sản phẩm thật, status `403/404` phải tuân contract, fixture phải tồn tại, approval phải có nguồn tin cậy và phép thử cần kiểm tra **không phát hành grant, không sửa DB, không tạo export, không enqueue job** sau DENY.
+Helpers `seedIsolatedExceptionsAndTenants`, `approveAndActivate`, and `clock` are **hypothetical test harnesses**. In production, `403/404` statuses must obey contracts, fixtures must exist, approvals must come from trusted sources, and tests must verify **no grant issued, no DB mutation, no export created, no job enqueued** after DENY.
 
-### Kiểm thử có tính đồng thời
+### Concurrency tests
 
-- Cùng lúc **approve** và **edit scope**: approval phải khớp request version cuối được duyệt.
-- Cùng lúc **activate** hai lần: không tạo hai grant hoặc hai audit “activated” trái thực tế.
-- Cùng lúc **revoke** và **read/update/export**: áp dụng đúng chính sách thời điểm kiểm tra/commit; không tạo side effect ngoài quyền.
-- Khi **invalidation event** đến trễ: đo stale window, kiểm tra SLA revocation và xử lý fail closed cho action nhạy cảm.
-- Khi **audit/outbox** lỗi: không báo grant đã commit nếu transaction thực tế rollback; với event bắt buộc phải có cơ chế bền vững.
+- Concurrent **approve** and **edit scope**: approval must match the final approved request version.
+- Concurrent **activate** twice: must not create two grants or two misleading "activated" audits.
+- Concurrent **revoke** and **read/update/export**: apply check/commit-time policy properly; create no unauthorized side effects.
+- Delayed **invalidation event**: measure stale windows, verify revocation SLA, and enforce fail-closed on sensitive actions.
+- Failed **audit/outbox**: never report grant committed if transaction rolled back; enforce durability for mandatory events.
 
-## 12. Checklist review trước khi chấp thuận ngoại lệ
+## 12. Pre-approval exception review checklist
 
-1. Ngoại lệ có **thực sự cần** hay có phương án ít quyền hơn?
-2. Đã phân loại điều kiện được miễn trừ và **hard constraints không thể bỏ qua** chưa?
-3. Subject, issuer, action, resource ID, tenant, môi trường và field scope có chính xác không?
-4. Có **incident/ticket, lý do và owner** với bằng chứng đủ review không?
-5. TTL/time window có ngắn nhất có thể và tự hết hiệu lực trong PDP không?
-6. Reviewer có scope phù hợp và **độc lập** theo SoD/risk tier không?
-7. Approval gắn với đúng **request revision**, không dùng lại sau khi scope thay đổi?
-8. Có step-up/dual control, masking, logging và biện pháp bù trừ khi cần?
-9. Activation có transaction, audit/outbox, revision và điều kiện idempotency?
-10. PEP đánh giá exception **mỗi lần truy cập liên quan**, không tin exception ID từ client?
-11. Role/tenant membership, owner/ACL, classification và delegation có được kiểm theo dữ liệu đáng tin?
-12. Có revoke sớm, emergency stop, invalidation và SLA cho stale ALLOW không?
-13. Job, export, file download, search, WebSocket và API nội bộ có áp cùng phạm vi không?
-14. Có test ALLOW đối chứng, DENY ngoài scope/ngoài hạn và test side effect sau DENY không?
-15. Ai thực hiện **post-use review** và xử lý ngoại lệ lặp lại/privilege creep?
+1. Is the exception **truly necessary**, or is there a lower-privilege option?
+2. Are waivable conditions separated from **non-waivable hard constraints**?
+3. Are subject, issuer, action, resource ID, tenant, environment, and field scope exact?
+4. Are **incident/ticket, justification, and owner** backed by reviewable evidence?
+5. Is the TTL/time window as short as possible and self-expiring in the PDP?
+6. Do reviewers hold matching scope and **independence** per SoD/risk tier?
+7. Does approval bind to the exact **request revision**, invalidated if scope changes?
+8. Are step-up/dual control, masking, logging, and compensating controls present where needed?
+9. Does activation enforce transactions, audit/outbox, revisions, and idempotency?
+10. Does the PEP evaluate the exception **on every relevant access**, never trusting client-sent exception IDs?
+11. Are role/tenant memberships, owner/ACLs, classifications, and delegations checked from trusted data?
+12. Are early revocation, emergency stop, invalidation, and stale-ALLOW SLAs in place?
+13. Do jobs, exports, file downloads, search, WebSockets, and internal APIs enforce the same scope?
+14. Are there positive ALLOW controls, out-of-scope/expired DENYs, and post-DENY side-effect checks?
+15. Who performs **post-use review** and addresses recurring exceptions / privilege creep?
 
-## 13. Bài tập vận dụng
+## 13. Applied exercise
 
-Một hệ thống SaaS có tenant A và B. Kỹ sư Minh thuộc đội Support cần đọc hóa đơn `INV-B42` của tenant B để xử lý ticket `INC-104`. Policy chuẩn chỉ cho nhân viên tenant B đọc dữ liệu của B. Owner tenant B đồng ý hỗ trợ nhưng cấm lộ tài khoản ngân hàng. Security reviewer yêu cầu thời hạn 30 phút, step-up auth và audit. Report Worker có quyền gọi Invoice Service thay user nhưng không tự có quyền của Minh.
+A SaaS system has tenants A and B. Support engineer Minh needs to read tenant B's invoice `INV-B42` for ticket `INC-104`. Standard policy permits only tenant B employees to read B's data. Tenant B's owner agrees to assist while prohibiting exposure of bank account numbers. The security reviewer requires a 30-minute limit, step-up auth, and auditing. `Report Worker` is permitted to call `Invoice Service` on behalf of users but does not inherently hold Minh's permissions.
 
-Hãy thiết kế giải pháp:
+Design the solution:
 
-1. Viết hồ sơ **exception request** với đầy đủ subject, action, tenant, resource ID, field mask, incident, người yêu cầu, người phê duyệt và UTC time window.
-2. Xác định đâu là **hard constraint** (xác thực, tenant delegation hợp lệ, classification, audit), đâu là điều kiện có thể xét ngoại lệ.
-3. Thiết kế **approval matrix** cho owner tenant B, reviewer bảo mật, người kích hoạt và người thu hồi; giải thích tại sao Minh không tự duyệt.
-4. Vẽ state machine từ `SUBMITTED` đến `ACTIVE`, `EXPIRED`/`REVOKED` và `CLOSED`; nêu khi nào client thực sự được quyền.
-5. Viết policy pseudocode kiểm tra `invoice:read` chỉ đối với `INV-B42` và đúng danh sách field; giải thích xử lý nếu Minh đổi URL sang `INV-B43`.
-6. Mô tả cách xử lý nếu role của Minh bị gỡ, session bị revoke, hóa đơn đổi classification hoặc tenant B thu hồi approval.
-7. Lập ít nhất **mười negative authorization tests** cho scope, SoD, hết hạn, request revision, stale cache, khác tenant và Report Worker.
-8. Thiết kế audit events, cảnh báo và hậu kiểm để chứng minh quyền đã kết thúc và không còn đường truy cập tồn dư.
+1. Write the **exception request** record with complete subject, action, tenant, resource ID, field mask, incident, requester, approvers, and UTC time window.
+2. Identify **hard constraints** (authentication, valid tenant delegation, classification, audit) vs. waivable conditions.
+3. Design an **approval matrix** covering tenant B owner, security reviewer, activator, and revoker; explain why Minh cannot self-approve.
+4. Draw the state machine from `SUBMITTED` to `ACTIVE`, `EXPIRED`/`REVOKED`, and `CLOSED`; note when the client actually holds permission.
+5. Write policy pseudocode checking `invoice:read` only for `INV-B42` and the approved field list; explain handling if Minh changes the URL to `INV-B43`.
+6. Describe handling if Minh's role is removed, session is revoked, invoice classification changes, or tenant B revokes approval.
+7. Design at least **ten negative authorization tests** covering scope, SoD, expiration, request revision, stale cache, cross-tenant, and `Report Worker`.
+8. Design audit events, alerts, and post-use review to prove permissions ended with no residual access paths.
 
-**Tiêu chí tự đánh giá:** người đọc có thể chứng minh **ai phê duyệt ngoại lệ gì, cho ai, trên đối tượng nào, trong khoảng thời gian nào**, policy nào vẫn bắt buộc, cách PEP thực thi và bằng chứng quyền đã được thu hồi đúng hạn.
+**Self-assessment criteria:** the reader can prove **who approved which exception, for whom, on which object, for which timeframe**, which policies remained mandatory, how the PEP enforced them, and evidence that permissions were revoked on schedule.
 
-## Ghi nhớ
+## Remember
 
-**Exception approval** không phải “nút bỏ qua phân quyền” mà là **quy trình quản trị thay đổi quyền có phạm vi hẹp, thời hạn, người chịu trách nhiệm và bằng chứng**. Cần tách yêu cầu–phê duyệt–kích hoạt–thực thi–thu hồi; bảo vệ bằng **SoD, risk review, least privilege, hard constraints, subject–action–resource–context, RBAC/ABAC, tenant/object-level authorization, audit và negative tests**. Một ngoại lệ hợp lệ chỉ cho phép đúng phần được duyệt và không bao giờ tự biến thành quyền vô thời hạn hoặc quyền vượt mọi chính sách.
+**Exception approval** is not an "authorization bypass button" but a **governed permission-change workflow with narrow scope, time limits, accountability, and evidence**. Separate request–approve–activate–enforce–revoke; protect with **SoD, risk review, least privilege, hard constraints, subject–action–resource–context, RBAC/ABAC, tenant/object-level authorization, auditing, and negative tests**. A valid exception permits only what was explicitly approved and never turns into indefinite permissions or blanket policy overrides.

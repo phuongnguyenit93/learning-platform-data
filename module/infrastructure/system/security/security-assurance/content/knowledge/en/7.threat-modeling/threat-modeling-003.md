@@ -1,357 +1,357 @@
-# Data Flow Diagram (DFD) trong Threat Modeling và Security Assurance
+# Data Flow Diagrams (DFD) in Threat Modeling and Security Assurance
 
-## 1. DFD giúp trả lời câu hỏi bảo mật nào?
+## 1. Which Security Questions Does a DFD Help Answer?
 
-**Data Flow Diagram (DFD, sơ đồ luồng dữ liệu)** mô tả **dữ liệu đến từ đâu, đi qua những quá trình xử lý nào, được lưu ở đâu, đi ra đâu** và các thành phần bên ngoài tương tác với hệ thống như thế nào. Trong **threat modeling (mô hình hóa mối đe dọa)**, DFD tạo bản đồ để nhóm cùng nhận diện điểm vào, tài sản, ranh giới tin cậy và các tình huống có thể làm thất bại mục tiêu bảo mật.
+A **Data Flow Diagram (DFD)** describes **where data comes from, what processes handle it, where it is stored, where it goes**, and how external components interact with the system. In **threat modeling**, a DFD creates a shared map for the team to identify entry points, assets, trust boundaries, and scenarios that could defeat security objectives.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu cuối cùng không chỉ là vẽ được sơ đồ. DFD phải giúp **đưa ra một lập luận có bằng chứng**: những luồng và ranh giới nào tiềm ẩn rủi ro, yêu cầu bảo mật và security controls nào cần áp dụng, phép kiểm thử/audit nào xác minh hiệu lực control, finding nào chưa xử lý và khi nào phải đánh giá lại.
+In the **SECURITY_SECURITY_ASSURANCE** module, the ultimate goal is not merely drawing a diagram. The DFD must help **build an evidence-backed argument**: which flows and boundaries carry risk, which security requirements and security controls are needed, which tests/audits verify control effectiveness, which findings remain open, and when re-evaluation is required.
 
-Ví dụ nền tảng học tập Java/Spring Boot:
+Java/Spring Boot learning platform example:
 
-- Học viên tải bài đã nộp qua API: dữ liệu bài nộp đi qua gateway, dịch vụ ứng dụng và kho lưu trữ nào?
-- Token của học viên được phát hành ở đâu, kiểm tra ở đâu và quyền theo **từng bài nộp** được quyết định ở đâu?
-- Khi backend trả về **signed URL** cho tệp, client có thể truy cập thẳng dịch vụ lưu trữ hay không? Lúc đó có đường dữ liệu mới vượt khỏi backend?
-- Khi có một đường `/api/submissions/export` mới, những rủi ro, test và bằng chứng nào cần cập nhật?
+- A student downloads a submitted assignment via API: which gateway, application service, and storage repository does the submission data pass through?
+- Where are student tokens issued, where are they validated, and where is **per-submission** permission decided?
+- When the backend returns a **signed URL** for a file, can the client access the storage service directly? Does a new data path bypass the backend at that point?
+- When a new `/api/submissions/export` route is added, which risks, tests, and evidence must be updated?
 
-**Kết quả học tập:** Sau bài này, người học có thể (1) lập DFD mức context và decomposition cho một chức năng; (2) phân biệt external entity, process, data store, data flow và trust boundary; (3) ghi nhãn dữ liệu nhạy cảm, định danh và quyền; (4) sử dụng DFD để nhận diện threat scenarios; (5) nối DFD với risk assessment, requirements, controls, test cases, evidence và quy trình security assurance liên tục.
+**Learning outcomes:** After this lesson, learners can (1) create context and decomposition DFDs for a feature; (2) distinguish external entities, processes, data stores, data flows, and trust boundaries; (3) label sensitive data, identities, and permissions; (4) use DFDs to identify threat scenarios; (5) connect DFDs to risk assessment, requirements, controls, test cases, evidence, and continuous security assurance processes.
 
-> **Nguyên tắc:** DFD là mô hình về **dòng chảy và xử lý dữ liệu**, không phải bằng chứng rằng luồng đã được bảo vệ. Mỗi tuyên bố “đã mã hóa”, “đã phân quyền”, “đã giới hạn quyền” vẫn cần được xác minh bằng cấu hình, mã nguồn, kiểm thử hoặc bằng chứng vận hành trong phạm vi tương ứng.
+> **Principle:** A DFD is a model of **data movement and processing**, not evidence that a flow is protected. Every claim such as "encrypted," "authorized," or "least-privileged" still needs verification through configuration, source code, testing, or operational evidence within the corresponding scope.
 
-## 2. Năm thành phần cốt lõi của DFD bảo mật
+## 2. Five Core Elements of a Security DFD
 
-Ký pháp có thể khác nhau giữa các trường phái DFD và công cụ. Khi dùng trong threat modeling, cần công bố **legend (chú giải)** và sử dụng nhất quán.
+Notation may vary across DFD methodologies and tools. When using DFDs in threat modeling, publish a **legend** and apply it consistently.
 
-| Thành phần | Biểu diễn và vai trò | Ví dụ ở nền tảng học tập | Điều cần hỏi về bảo mật |
+| Element | Representation and Role | Learning Platform Example | Security Question to Ask |
 | --- | --- | --- | --- |
-| **External entity / external interactor** | Chủ thể hoặc hệ thống **nằm ngoài phạm vi quy trình** đang mô hình hóa, tạo hoặc nhận dữ liệu. | Học viên, giáo viên, IdP, nhà cung cấp thanh toán. | Ai được tin cậy? Danh tính/quyền được chứng thực ở đâu? |
-| **Process** | Hoạt động biến đổi, kiểm tra, định tuyến hoặc xử lý dữ liệu. | API gateway, `submission-service`, trình xử lý webhook. | Process có làm authentication, authorization, validation, audit không? |
-| **Data store** | Nơi dữ liệu được giữ ở trạng thái lưu trữ, lâu dài hoặc tạm thời cần quan tâm. | Bảng metadata, object storage, queue lưu thông điệp. | Ai đọc/ghi? Dữ liệu được mã hóa, sao lưu, giữ/xóa ra sao? |
-| **Data flow** | Luồng **có hướng**, mang loại dữ liệu từ nguồn đến đích. | Request `GET /api/submissions/{id}/file`, token, metadata, signed URL. | Nội dung nhạy cảm gì, cần bảo vệ khi truyền, ai kiểm soát? |
-| **Trust boundary** | Đường phân tách hai miền có **giả định tin cậy, quyền kiểm soát hoặc chính sách khác nhau**. | Internet ↔ hệ thống, app ↔ provider, người dùng ↔ admin, tenant A ↔ tenant B. | Luồng nào vượt ranh giới, phải kiểm tra lại danh tính/quyền/nguồn gốc ở đâu? |
+| **External entity / external interactor** | An actor or system **outside the scope of the process** being modeled that produces or consumes data. | Student, instructor, IdP, payment provider. | Who is trusted? Where are identity/permissions authenticated? |
+| **Process** | An activity that transforms, checks, routes, or processes data. | API gateway, `submission-service`, webhook handler. | Does the process perform authentication, authorization, validation, and auditing? |
+| **Data store** | A place where data is held at rest, persistently or temporarily when relevant. | Metadata table, object storage, message queue. | Who reads/writes? How is data encrypted, backed up, retained, and deleted? |
+| **Data flow** | A **directed** flow carrying data types from source to destination. | Request `GET /api/submissions/{id}/file`, token, metadata, signed URL. | What sensitive content is carried, what transit protection is needed, who controls it? |
+| **Trust boundary** | A line separating two domains with **different trust assumptions, control authority, or policies**. | Internet ↔ system, app ↔ provider, user ↔ admin, tenant A ↔ tenant B. | Which flows cross the boundary, and where must identity/permissions/origin be re-verified? |
 
-### Chú giải minh họa cho Mermaid
+### Illustrative Legend for Mermaid
 
-Trong bài này, sử dụng quy ước đặt nhãn:
+This lesson uses the following labeling convention:
 
-- `E1`, `E2`: external entity (hình chữ nhật); chữ “E” **không** có nghĩa tác nhân chắc chắn độc hại.
-- `P1`, `P2`: process (hình chữ nhật bo/góc theo renderer; quan trọng là nhãn P).
-- `D1`, `D2`: data store (hình trụ; khi một storage provider nằm ngoài scope có thể biểu diễn là **external service** rồi phân rã trong một sơ đồ khác).
-- `F1`, `F2`: data flow (mũi tên có hướng với mô tả dữ liệu).
-- `TB1`, `TB2`: trust boundary (khung nhóm hoặc nét phân tách ghi rõ lý do).
+- `E1`, `E2`: external entity (rectangle); the letter "E" does **not** mean the actor is necessarily malicious.
+- `P1`, `P2`: process (rounded/rectangular box depending on renderer; the P label is what matters).
+- `D1`, `D2`: data store (cylinder; when a storage provider is out of scope it may be represented as an **external service** and decomposed in another diagram).
+- `F1`, `F2`: data flow (directed arrow with data description).
+- `TB1`, `TB2`: trust boundary (grouping box or dashed separator clearly stating the rationale).
 
-**Process không đồng nghĩa máy chủ:** một máy chủ có thể chạy nhiều process logic; một process có thể trải trên nhiều service. **Data store không đồng nghĩa database SQL:** message queue lưu dữ liệu chờ xử lý, object storage, cache hoặc kho secrets cũng có thể là nơi lưu dữ liệu có ý nghĩa đối với threat model.
+**Process is not synonymous with server:** one server can run multiple logical processes; one logical process can span multiple services. **Data store is not synonymous with SQL database:** a message queue holding pending data, object storage, cache, or a secrets store can also be a data store relevant to the threat model.
 
-### Những gì DFD không tự mô tả
+### What a DFD Does Not Describe on Its Own
 
-DFD truyền thống tập trung vào **dữ liệu và biến đổi dữ liệu**, nên không thể tự thay thế:
+Traditional DFDs focus on **data and data transformations**, so they cannot by themselves replace:
 
-- **Sequence diagram:** diễn biến theo thời gian, thứ tự các lời gọi, callback, timeout và retry.
-- **Network/deployment diagram:** subnet, firewall, zone, IP, load balancer, region và cấu hình triển khai.
-- **State machine:** vòng đời một bài thi/đơn hàng, trạng thái hợp lệ, điều kiện chuyển trạng thái.
-- **Identity/authorization model:** bảng role, policy ABAC/RBAC, quyền theo từng bản ghi và cách quyết định quyền.
-- **Asset inventory/data classification:** chủ sở hữu dữ liệu, mục đích sử dụng, retention, yêu cầu bảo vệ.
+- **Sequence diagrams:** timing progression, call order, callbacks, timeouts, and retries.
+- **Network/deployment diagrams:** subnets, firewalls, zones, IPs, load balancers, regions, and deployment configs.
+- **State machines:** lifecycle of an exam/order, valid states, transition conditions.
+- **Identity/authorization models:** role tables, ABAC/RBAC policies, record-level permissions, and how access decisions are made.
+- **Asset inventory/data classification:** data owners, intended use, retention, protection requirements.
 
-Các sơ đồ và tài liệu này **bổ trợ DFD** khi cần đào sâu rủi ro. Một hình có mọi chi tiết thường khó đọc hơn nhiều sơ đồ có liên kết và phạm vi rõ ràng.
+These diagrams and documents **complement the DFD** when drilling into risks. One diagram containing every detail is usually harder to read than multiple linked diagrams with clear scopes.
 
-## 3. Xác định phạm vi: DFD Level 0, Level 1 và Level 2
+## 3. Defining Scope: Level 0, Level 1, and Level 2 DFDs
 
-Trước khi đặt hình, hỏi: **Chúng ta đang đánh giá toàn bộ hệ thống hay một tính năng cụ thể?** DFD cần có mức phân rã phù hợp.
+Before drawing boxes, ask: **Are we assessing the entire system or a specific feature?** A DFD needs the right level of decomposition.
 
-| Mức | Nội dung | Ví dụ | Dùng khi nào? |
+| Level | Content | Example | When to Use |
 | --- | --- | --- | --- |
-| **Context diagram / Level 0** | Xem hệ thống là **một process tổng thể**, cho thấy những external entities và luồng ra/vào quan trọng. | Nền tảng học tập trao đổi với học viên, giáo viên, IdP, dịch vụ lưu tệp. | Xác định system boundary, bên liên quan, dữ liệu vào/ra. |
-| **Level 1** | Phân rã process tổng thể thành những process, data stores và luồng nội bộ có ý nghĩa. | Gateway → submission service → metadata DB → object storage. | Tìm điểm trust crossing, xác thực/phân quyền, dữ liệu tại chỗ lưu. |
-| **Level 2 hoặc sâu hơn** | Phân rã một process cụ thể thành các bước logic cần phân tích riêng. | Kiểm token → nạp metadata → kiểm ownership → tạo signed URL → ghi audit. | Phân tích điểm yếu authorization, validation, replay, đường đi ngoại lệ. |
+| **Context diagram / Level 0** | Treats the system as **one overarching process**, showing external entities and key inbound/outbound flows. | Learning platform interacting with students, instructors, IdP, file storage service. | Defining the system boundary, stakeholders, and inbound/outbound data. |
+| **Level 1** | Decomposes the overarching process into meaningful internal processes, data stores, and flows. | Gateway → submission service → metadata DB → object storage. | Finding trust crossings, authentication/authorization points, data at rest. |
+| **Level 2 or deeper** | Decomposes a specific process into logical steps requiring separate analysis. | Validate token → load metadata → check ownership → issue signed URL → write audit. | Analyzing weaknesses in authorization, validation, replay, and exception paths. |
 
-**Không bắt buộc mọi chức năng phải vẽ đến Level 2.** Chỉ phân rã khi cần trả lời câu hỏi rủi ro hoặc giải thích control. Nếu một đường cấp signed URL, một luồng admin hoặc một job batch có độ rủi ro khác biệt, nên có nhánh hoặc sơ đồ riêng.
+**Not every feature has to be drawn down to Level 2.** Decompose only when needed to answer risk questions or explain controls. If a signed-URL issuance path, an admin flow, or a batch job has distinct risk characteristics, give it a dedicated branch or diagram.
 
-### Quy tắc cân bằng giữa các mức (balancing)
+### Level Balancing Rules
 
-Đầu vào/đầu ra của process được phân rã ở Level 0 nên **khớp về ý nghĩa** với tổng luồng vào/ra của các process con ở Level 1. Nếu Level 1 xuất hiện một luồng outbound nhạy cảm tới nhà cung cấp mà Level 0 không hề cho biết, cần **cập nhật Level 0** hoặc giải thích việc gom luồng. Ngược lại, một luồng quan trọng ở Level 0 phải truy vết được tới nơi xử lý ở mức sâu hơn.
+Inputs and outputs of a decomposed process at Level 0 should **semantically match** the combined inputs and outputs of its child processes at Level 1. If Level 1 introduces a sensitive outbound flow to a provider that does not appear in Level 0 at all, **update Level 0** or explain how flows are aggregated. Conversely, an important flow at Level 0 must be traceable to where it is handled at deeper levels.
 
-Một lỗi thường gặp là vẽ Level 0 chỉ có “client → server”, rồi Level 1 xuất hiện email provider, CI/CD credentials, object storage và đường webhook mà không giải thích. Khi đó mô hình tổng thể đang che khuất **bề mặt tấn công hoặc trách nhiệm bên thứ ba**.
+A common mistake is drawing Level 0 with only "client → server," then having Level 1 reveal an email provider, CI/CD credentials, object storage, and webhook paths without explanation. When that happens, the high-level model obscures **attack surface or third-party responsibilities**.
 
-## 4. Chuẩn bị đầu vào trước khi vẽ
+## 4. Preparing Inputs Before Drawing
 
-DFD security nên bắt đầu từ tài liệu và hiểu biết thực tế thay vì phỏng đoán từ tên các lớp Java.
+Security DFDs should start from documentation and actual knowledge rather than guessing from Java class names.
 
-| Đầu vào | Lấy thông tin gì? | Ai có thể cung cấp? |
+| Input | What Information to Extract | Who Can Provide It |
 | --- | --- | --- |
-| **Yêu cầu nghiệp vụ** | Chức năng, ai được thao tác, dữ liệu nào nhạy cảm, hậu quả khi sai. | Product owner, người phụ trách học vụ. |
-| **API specification và route inventory** | Endpoint, request/response, actor, webhook, batch/export. | Backend/API owner. |
-| **Architecture/deployment diagram** | Các service, provider, vùng triển khai, network và ranh giới quyền. | Architect, platform/SRE. |
-| **Data inventory và schema** | Loại dữ liệu, mục đích sử dụng, owner, nơi lưu, thời hạn giữ. | Data owner, DBA, privacy. |
-| **IAM và security configuration** | Nguồn danh tính, token, role/scope, service account, secret store. | IAM/Security/Platform. |
-| **Code và IaC hiện hành** | Luồng xử lý thực, storage policy, integration, feature flags. | Engineering, DevOps. |
-| **Test và runtime telemetry** | Những luồng đã được chứng minh, hành vi lỗi, log/audit hoặc điểm mù. | QA, security assessor, SOC. |
-| **Third-party contracts/assessments** | Nhà cung cấp xử lý gì, shared responsibility, control và giới hạn evidence. | Third-party owner, GRC, Legal. |
+| **Business requirements** | Features, authorized actors, sensitive data, impact of failures. | Product owner, academic operations lead. |
+| **API specification and route inventory** | Endpoints, requests/responses, actors, webhooks, batch/export routes. | Backend/API owner. |
+| **Architecture/deployment diagrams** | Services, providers, deployment regions, networks, and permission boundaries. | Architect, platform/SRE. |
+| **Data inventory and schema** | Data types, usage purpose, owner, storage locations, retention period. | Data owner, DBA, privacy. |
+| **IAM and security configuration** | Identity sources, tokens, roles/scopes, service accounts, secret stores. | IAM/Security/Platform. |
+| **Current code and IaC** | Actual processing flows, storage policies, integrations, feature flags. | Engineering, DevOps. |
+| **Tests and runtime telemetry** | Proven flows, error behavior, logs/audits, or blind spots. | QA, security assessor, SOC. |
+| **Third-party contracts/assessments** | What providers process, shared responsibility, controls, and evidence limits. | Third-party owner, GRC, Legal. |
 
-Đầu ra giai đoạn chuẩn bị nên là **phạm vi và phiên bản hệ thống được mô hình hóa**, tài sản, loại dữ liệu, danh sách luồng quan trọng và **những giả định chưa được xác minh**. Không cần gán điểm rủi ro cho mọi đường mũi tên ngay từ đầu.
+The output of the preparation phase should be the **modeled system scope and version**, assets, data types, list of critical flows, and **unverified assumptions**. There is no need to score risk on every arrow upfront.
 
-### Mẫu scope statement
+### Sample Scope Statement
 
-> **SCOPE-DFD-SUB-01:** Phân tích luồng **học viên và giáo viên tải tệp bài nộp** trên `submission-service` Spring Boot, API gateway, metadata database và dịch vụ object storage ở production dự kiến release X. Bao gồm bước xác thực, authorization theo đối tượng, tạo signed URL, truy cập tệp trực tiếp và audit. Không phân tích quá trình chấm tự động, billing hoặc tính năng email thông báo. Các endpoint preview/export sẽ được liệt kê để xác định có cùng control hay cần sơ đồ riêng.
+> **SCOPE-DFD-SUB-01:** Analyze the flow of **students and instructors downloading submission files** across the Spring Boot `submission-service`, API gateway, metadata database, and object storage service in production for planned release X. Covers authentication, object-level authorization, signed URL generation, direct file access, and auditing. Excludes automated grading, billing, and email notification features. Preview/export endpoints will be inventoried to determine whether they share controls or need separate diagrams.
 
-Scope cụ thể cho phép người khác đánh giá rằng sơ đồ **có đủ cho tuyên bố bảo mật được đưa ra hay không**.
+A concrete scope lets others evaluate whether the diagram is **sufficient for the security claims being made**.
 
-## 5. Cách dựng DFD theo từng bước
+## 5. Step-by-Step Guide to Building a DFD
 
-### Bước 1 – Đặt system boundary và external entities
+### Step 1 – Place the System Boundary and External Entities
 
-Vẽ các actor/cơ chế bên ngoài trước: học viên, giáo viên, admin, IdP, cloud object storage provider, webhook sender. Cần phân biệt **external đối với phạm vi sơ đồ** và **không đáng tin**: IdP có thể là nhà cung cấp đáng tin theo hợp đồng, nhưng dữ liệu đi từ IdP qua một ranh giới mạng và vẫn cần được xác minh theo giao thức.
+Draw external actors/mechanisms first: students, instructors, admins, IdP, cloud object storage provider, webhook senders. Distinguish **external to the diagram's scope** from **untrusted**: an IdP may be a contractually trusted provider, yet data from the IdP crosses a network boundary and still requires protocol verification.
 
-### Bước 2 – Đưa vào process làm biến đổi hoặc quyết định dữ liệu
+### Step 2 – Add Processes That Transform or Decide on Data
 
-Đặt gateway, service xử lý bài nộp, trình tạo signed URL, trình xử lý sự kiện, job batch. Một process nên có động từ hoặc nhiệm vụ rõ: “Kiểm quyền đọc tệp” có ý nghĩa bảo mật hơn nhãn chung “Backend”.
+Add the gateway, submission processing service, signed-URL generator, event handler, and batch jobs. A process should have a clear verb or duty: "Verify file read permission" carries more security meaning than a generic label like "Backend."
 
-### Bước 3 – Thêm data stores và mối quan hệ đọc/ghi
+### Step 3 – Add Data Stores and Read/Write Relationships
 
-Xác định metadata database, object storage, queue, cache, audit log. Nếu app lưu khóa trong secret manager, thể hiện luồng nhận khóa khi nó liên quan đến claim; tránh đưa **giá trị khóa thực** vào sơ đồ. Phân biệt **đọc metadata** và **đọc tệp**: nhiều lỗi BOLA xảy ra do dữ liệu metadata được bảo vệ nhưng URL tải tệp bị cấp sai.
+Identify the metadata database, object storage, queues, caches, and audit logs. If the app retrieves keys from a secrets manager, include the key-retrieval flow when relevant to the claim; avoid putting **actual key values** in the diagram. Distinguish **reading metadata** from **reading files**: many BOLA flaws happen because metadata is protected while file download URLs are improperly issued.
 
-### Bước 4 – Vẽ luồng có hướng và tên dữ liệu
+### Step 4 – Draw Directed Flows and Data Names
 
-Đặt các mũi tên cho request và response riêng nếu cả hai đều quan trọng. Viết nhãn “JWT bearer + submissionId” có ích hơn “Request”; “signed read URL (TTL, object scope)” có ích hơn “Response”. Đường đi của **token, identifier, nội dung tệp, event, secret, dữ liệu cá nhân** cần thể hiện chính xác.
+Use separate arrows for requests and responses when both matter. Labeling "JWT bearer + submissionId" is more useful than "Request"; "signed read URL (TTL, object scope)" is more useful than "Response." The paths of **tokens, identifiers, file contents, events, secrets, and personal data** must be shown accurately.
 
-### Bước 5 – Thêm trust boundaries và điểm kiểm soát
+### Step 5 – Add Trust Boundaries and Control Points
 
-Đánh dấu Internet → API, app → storage provider, tenant A → tenant B, process bình thường → admin function, runtime → CI/CD nếu có quyền triển khai. Ghi control định áp dụng ngay **tại nơi luồng vượt ranh giới**: token validation, object authorization, signature verification, TLS/mTLS theo ngữ cảnh, network policy, secret scope, audit.
+Mark Internet → API, app → storage provider, tenant A → tenant B, regular process → admin function, and runtime → CI/CD if deployment privileges are involved. Document intended controls right **where flows cross boundaries**: token validation, object authorization, signature verification, contextual TLS/mTLS, network policy, secret scoping, and auditing.
 
-### Bước 6 – Walkthrough để kiểm chứng sơ đồ
+### Step 6 – Walk Through the Diagram to Validate It
 
-Đi theo một use case thực: **Học viên A đăng nhập → gọi API xem bài → backend kiểm quyền → nhận URL → client tải tệp từ storage**. Hỏi cả **happy path, error path, retry, batch, cache, quyền bị thu hồi và sự cố provider**. Nếu người tham gia không thống nhất đường dữ liệu, tạo **open question** có owner thay vì tùy tiện chọn một giả định.
+Trace a real use case: **Student A logs in → calls API to view submission → backend checks permissions → receives URL → client downloads file from storage**. Ask about **happy paths, error paths, retries, batches, caches, revoked permissions, and provider outages**. If participants disagree on a data path, create an **open question** with an owner rather than picking an assumption arbitrarily.
 
-### Bước 7 – Gắn ID và quản lý phiên bản
+### Step 7 – Assign IDs and Manage Versions
 
-Mỗi luồng/process/ranh giới quan trọng nên có ID ổn định; lưu diagram version, phạm vi build/release, người rà soát, thời điểm và reference tới risk register. Nhờ vậy finding hoặc test có thể ghi “bảo vệ luồng `F8` qua `TB3`” thay vì “API chỗ bên phải”.
+Each important flow, process, and boundary should have a stable ID; store the diagram version, build/release scope, reviewers, timestamp, and reference to the risk register. This allows findings or tests to state "protects flow `F8` across `TB3`" instead of "the API on the right."
 
-## 6. Ví dụ DFD context (Level 0): tải bài nộp
+## 6. Context DFD Example (Level 0): Downloading a Submission
 
-Giả sử một hệ thống học tập dùng Java/Spring Boot, xác thực qua IdP, metadata trong hệ thống và tệp ở nhà cung cấp lưu trữ. Mô hình context coi toàn bộ nền tảng như một process `P0`.
+Suppose a learning system uses Java/Spring Boot, authenticates via an IdP, keeps metadata in-house, and stores files at a storage provider. The context model treats the entire platform as one process `P0`.
 
 ```mermaid
 flowchart LR
-    S["E1: Học viên"] -->|"C1: Yêu cầu xem/tải bài"| P["P0: Nền tảng học tập"]
-    T["E2: Giáo viên"] -->|"C2: Yêu cầu xem bài trong lớp"| P
-    S -->|"C3: Thông tin đăng nhập"| IDP["E3: Identity provider"]
-    T -->|"C4: Thông tin đăng nhập"| IDP
-    IDP -->|"C5: Token/claims theo giao thức"| S
-    IDP -->|"C6: Token/claims theo giao thức"| T
-    P -->|"C7: Tương tác API với provider nếu kiến trúc dùng"| ST["E4: Object storage provider"]
-    ST -->|"C8: Kết quả từ API provider nếu có"| P
-    P -->|"C9: Kết quả và đường tải có kiểm soát"| S
-    P -->|"C10: Kết quả và đường tải có kiểm soát"| T
-    S -->|"C11: Sử dụng signed URL đọc tệp"| ST
-    ST -->|"C12: Tệp hoặc lỗi"| S
-    T -->|"C13: Sử dụng signed URL đọc tệp"| ST
-    ST -->|"C14: Tệp hoặc lỗi"| T
+    S["E1: Student"] -->|"C1: Request to view/download submission"| P["P0: Learning Platform"]
+    T["E2: Instructor"] -->|"C2: Request to view class submissions"| P
+    S -->|"C3: Login credentials"| IDP["E3: Identity Provider"]
+    T -->|"C4: Login credentials"| IDP
+    IDP -->|"C5: Protocol tokens/claims"| S
+    IDP -->|"C6: Protocol tokens/claims"| T
+    P -->|"C7: API interaction with provider if architecture uses it"| ST["E4: Object Storage Provider"]
+    ST -->|"C8: Response from provider API if applicable"| P
+    P -->|"C9: Results and controlled download link"| S
+    P -->|"C10: Results and controlled download link"| T
+    S -->|"C11: Use signed URL to read file"| ST
+    ST -->|"C12: File or error"| S
+    T -->|"C13: Use signed URL to read file"| ST
+    ST -->|"C14: File or error"| T
 ```
 
-**Điều cần chú ý ở Level 0:** Các luồng `C11–C14` thể hiện việc học viên hoặc giáo viên có thể tải **trực tiếp** từ storage sau khi được cấp URL. Đây là một đường truyền dữ liệu riêng, không còn đi qua backend. Nếu sơ đồ bỏ luồng này, đội review có thể đánh giá sai điểm bắt buộc kiểm soát quyền hoặc nơi dữ liệu được lưu trong access logs. Các mã `C1–C14` dành riêng cho **context diagram**; các mã `F1–F12` ở Level 1 sẽ định danh luồng chi tiết, tránh tái sử dụng ID cho luồng có nghĩa khác.
+**What to note at Level 0:** Flows `C11–C14` show that students or instructors can download **directly** from storage once issued a URL. This is a separate data transmission path that no longer passes through the backend. If the diagram omits this flow, the review team may misjudge where permissions are enforced or where URLs appear in access logs. Codes `C1–C14` are dedicated to the **context diagram**; codes `F1–F12` at Level 1 identify detailed flows, avoiding reusing IDs for flows with different meanings.
 
-**Giả định của ví dụ:** URL được backend tạo theo cơ chế cấp quyền tạm thời của nhà cung cấp, có phạm vi chỉ đọc và thời gian sống. Một số kiến trúc **ký URL ngay trong backend** bằng thông tin xác thực đã được cấp, nên **không phát sinh lời gọi API đến storage chỉ để ký URL**; khi đó loại luồng `C7–C8` dành cho cấp URL và mô hình hóa nguồn/quyền truy cập signing credentials. Những kiến trúc khác dùng API của provider để xin quyền truy cập tạm thời; sơ đồ này chọn trường hợp đó cho Level 1. Server cũng có thể proxy tệp thay vì trả signed URL. DFD cuối cùng phải phản ánh **đúng phương thức tích hợp thực tế**.
+**Example assumptions:** The URL is generated by the backend using the provider's temporary delegation mechanism, scoped to read-only with a time-to-live. Some architectures **sign URLs locally inside the backend** using pre-provisioned credentials, thus **generating no API call to storage just to sign a URL**; in that case, remove the URL-issuance flows `C7–C8` and model the source/access rights of signing credentials instead. Other architectures call a provider API to request temporary access; this diagram illustrates that case for Level 1. The server could also proxy files instead of returning signed URLs. The final DFD must reflect the **actual integration method**.
 
-**Câu hỏi cần xác minh:** Luồng đăng nhập thực tế thuộc OAuth/OIDC/SAML theo mô hình nào? Token được cấp cho client, backend hay cả hai? Ai nhận và kiểm tra `audience`, `issuer`, `expiry`, signature và các claim? Sơ đồ context đơn giản chưa đủ để kết luận những chi tiết này.
+**Questions to verify:** Which OAuth/OIDC/SAML model does the login flow actually follow? Are tokens issued to the client, backend, or both? Who receives and validates `audience`, `issuer`, `expiry`, signature, and claims? A simple context diagram is not enough to conclude these details.
 
-## 7. DFD Level 1: process, store và trust boundaries
+## 7. Level 1 DFD: Processes, Stores, and Trust Boundaries
 
-Phân rã `P0` thành các chức năng có ý nghĩa bảo mật. Phân vùng trust boundaries dưới đây là **giả định kiến trúc để luyện tập**, phải đối chiếu triển khai thật.
+Decompose `P0` into security-meaningful functions. The trust boundary partitioning below is an **architectural assumption for practice**, which must be reconciled against the real implementation.
 
 ```mermaid
 flowchart LR
-    U["E1: Học viên/giáo viên"]
-    IDP["E3: IdP bên ngoài"]
-    subgraph TB1["TB1: Khu vực API và dịch vụ của nền tảng"]
-        GW["P1: API gateway / token validation"]
-        SUB["P2: Submission service / authorization"]
-        DB[("D1: Submission metadata DB")]
-        AUD[("D2: Audit event store")]
+    U["E1: Student/Instructor"]
+    IDP["E3: External IdP"]
+    subgraph TB1["TB1: Platform API and Service Zone"]
+        GW["P1: API Gateway / Token Validation"]
+        SUB["P2: Submission Service / Authorization"]
+        DB[("D1: Submission Metadata DB")]
+        AUD[("D2: Audit Event Store")]
     end
-    subgraph TB2["TB2: Dịch vụ lưu trữ bên ngoài"]
-        ST["E4: Object storage service"]
+    subgraph TB2["TB2: External Storage Service"]
+        ST["E4: Object Storage Service"]
     end
     U -->|"F1: HTTPS token + submissionId"| GW
-    GW -->|"F2: Principal + yêu cầu đã kiểm tra token"| SUB
-    IDP -->|"F3: Keys/metadata phục vụ xác minh"| GW
-    SUB -->|"F4: Đọc metadata, owner, classId"| DB
-    DB -->|"F5: Metadata và policy context"| SUB
-    SUB -->|"F6: Gọi API provider để cấp URL, theo giả định ví dụ"| ST
-    ST -->|"F7: Kết quả cấp URL từ provider"| SUB
+    GW -->|"F2: Principal + token-verified request"| SUB
+    IDP -->|"F3: Keys/metadata for verification"| GW
+    SUB -->|"F4: Read metadata, owner, classId"| DB
+    DB -->|"F5: Metadata and policy context"| SUB
+    SUB -->|"F6: Call provider API to issue URL, per example assumption"| ST
+    ST -->|"F7: URL issuance result from provider"| SUB
     SUB -->|"F8: Audit decision"| AUD
-    SUB -->|"F9: URL tạm thời hoặc lỗi"| GW
-    GW -->|"F10: Phản hồi"| U
-    U -->|"F11: Signed URL truy cập tệp"| ST
-    ST -->|"F12: Nội dung tệp hoặc lỗi"| U
+    SUB -->|"F9: Temporary URL or error"| GW
+    GW -->|"F10: Response"| U
+    U -->|"F11: Signed URL to access file"| ST
+    ST -->|"F12: File content or error"| U
 ```
 
-**Đọc sơ đồ từ trái sang phải:**
+**Reading the diagram from left to right:**
 
-1. `F1` đi qua **TB1**: hệ thống phải xác thực request; gateway có thể kiểm token. Điều đó **chưa xác nhận** quyền truy cập tài nguyên cụ thể.
-2. `F2–F5`: `submission-service` phải dùng danh tính đã kiểm tra, metadata và policy để quyết định **quyền theo bài nộp**. Cần kiểm tra khác biệt giữa học viên, giáo viên được phân công và role quản trị được ủy quyền.
-3. `F6–F7` đi qua **TB2** theo **giả định provider cung cấp API cấp URL**: tạo quyền đọc tạm theo đúng object/scope/TTL. Nếu URL được ký cục bộ, hai flow cấp URL này không có; khi đó phải mô hình hóa quá trình ký, nơi lấy credentials và quyền của identity dùng để ký. Người dùng có thể sử dụng URL **sau khi** backend đã trả kết quả; đây là tính chất ủy quyền mang theo URL, cần đánh giá nguy cơ rò rỉ và thu hồi.
-4. `F8`: ghi sự kiện để xác minh và truy cứu ai được/từ chối quyền; không log toàn bộ URL còn hiệu lực hay nội dung tệp.
-5. `F11–F12`: đường client đến storage cần được mô hình hóa riêng và kiểm tra quyền theo tính chất URL, bucket policy, response headers và phương án giảm rò rỉ.
+1. `F1` crosses **TB1**: the system must authenticate the request; the gateway may validate the token. That **does not yet confirm** access rights to a specific resource.
+2. `F2–F5`: `submission-service` must use the verified identity, metadata, and policy to decide **per-submission authorization**. Differences between students, assigned instructors, and delegated admin roles must be checked.
+3. `F6–F7` cross **TB2** under the **assumption that the provider offers a URL-issuance API**: creating temporary read rights for the exact object/scope/TTL. If URLs are signed locally, these two URL-issuance flows do not exist; in that case, model the signing step, where credentials are obtained, and permissions of the signing identity. Users can use the URL **after** the backend has returned the result; this is bearer-style delegation via URL, so leakage and revocation risks must be evaluated.
+4. `F8`: records events to verify and trace who was granted/denied access; do not log full active URLs or file contents.
+5. `F11–F12`: the client-to-storage path must be modeled separately and checked for URL properties, bucket policies, response headers, and leakage mitigation.
 
-**Cảnh báo mô hình:** Khung `TB1` chỉ nhóm các process do tổ chức kiểm soát. Nó không có nghĩa mọi service trong khung đều được tin tuyệt đối; quyền giữa gateway, service, database và account có thể khác nhau. Đối với hệ thống đa tenant hoặc microservices, cần bổ sung **ranh giới quyền service-to-service**, không chỉ vẽ một khung “trusted internal”.
+**Modeling warning:** Box `TB1` only groups processes controlled by the organization. It does not mean every service inside the box is unconditionally trusted; privileges across the gateway, service, database, and accounts may differ. For multi-tenant or microservice systems, add **service-to-service privilege boundaries** rather than drawing a single "trusted internal" box.
 
-### Bảng chú giải cho các luồng chính
+### Legend Table for Primary Flows
 
-| Flow ID | Từ → đến | Dữ liệu | Thuộc tính cần bảo vệ | Điểm kiểm soát dự kiến |
+| Flow ID | From → To | Data | Properties to Protect | Expected Control Points |
 | --- | --- | --- | --- | --- |
-| `F1` | User → Gateway | Token, resource ID, headers | Bí mật token, tính xác thực request | HTTPS, token validation, rate limit phù hợp. |
-| `F2` | Gateway → Service | Principal identity, request | Toàn vẹn principal và quyền | Chống giả mạo internal headers; service không tin arbitrary client headers. |
-| `F3` | IdP → Gateway | Metadata/JWKS trong mô hình phù hợp | Tính xác thực khóa/nguồn | Discovery/caching an toàn, TLS, issuer/key rotation handling. |
-| `F4–F5` | Service ↔ DB | Submission ID, owner/class mapping | Bí mật, toàn vẹn metadata | Least privilege, parameterized query, data access controls. |
-| `F6–F7` | Service ↔ Storage | Object key, yêu cầu cấp URL, kết quả | Phạm vi và thời hạn quyền đọc | Service credentials giới hạn, exact object, TTL, signing protocol. |
-| `F8` | Service → Audit | Actor/object/decision/time | Toàn vẹn và riêng tư audit | Log access control, redaction, retention, monitoring. |
-| `F9–F10` | Service → User | Signed URL hoặc error | Bí mật URL mang quyền, thông tin lỗi | Không cache/log URL bừa bãi, header phù hợp, error handling. |
-| `F11–F12` | User ↔ Storage | URL và tệp bài nộp | Bí mật tệp, thời hạn truy cập | TLS, storage policy, URL scope/expiry, access telemetry. |
+| `F1` | User → Gateway | Token, resource ID, headers | Token confidentiality, request authenticity | HTTPS, token validation, appropriate rate limiting. |
+| `F2` | Gateway → Service | Principal identity, request | Principal and permission integrity | Anti-spoofing of internal headers; service distrusts arbitrary client headers. |
+| `F3` | IdP → Gateway | Metadata/JWKS in appropriate model | Key/source authenticity | Secure discovery/caching, TLS, issuer/key rotation handling. |
+| `F4–F5` | Service ↔ DB | Submission ID, owner/class mapping | Metadata confidentiality, integrity | Least privilege, parameterized queries, data access controls. |
+| `F6–F7` | Service ↔ Storage | Object key, URL issuance request, result | Read scope and duration | Scoped service credentials, exact object, TTL, signing protocol. |
+| `F8` | Service → Audit | Actor/object/decision/time | Audit integrity and privacy | Log access control, redaction, retention, monitoring. |
+| `F9–F10` | Service → User | Signed URL or error | Confidentiality of bearer URL, error details | Avoid indiscriminate URL caching/logging, proper headers, error handling. |
+| `F11–F12` | User ↔ Storage | URL and submission file | File confidentiality, access duration | TLS, storage policy, URL scope/expiry, access telemetry. |
 
-Các nhãn “điểm kiểm soát **dự kiến**” không xác nhận control đã triển khai đúng. Để dùng trong assurance report, thay giả định bằng kiểm chứng **đúng service, build, vùng storage và tài khoản chạy thực**.
+Labels for "**expected** control points" do not confirm controls are properly implemented. To use in an assurance report, replace assumptions with verification of the **actual service, build, storage region, and runtime accounts**.
 
-## 8. DFD Level 2: đi sâu vào quyết định cấp signed URL
+## 8. Level 2 DFD: Drilling into the Signed URL Issuance Decision
 
-Nếu mục tiêu bảo mật là “người dùng chỉ xem bài nộp được phép”, process `P2` cần được phân rã thêm để lộ ra **thứ tự và các điều kiện cấp quyền**.
+If the security objective is "users may only view authorized submissions," process `P2` needs further decomposition to expose the **order and conditions of authorization**.
 
 ```mermaid
 flowchart TD
-    IN["Yêu cầu + principal đã xác thực"] --> P21["P2.1: Kiểm tra input, định danh tài nguyên"]
-    P21 --> P22["P2.2: Nạp owner, class, trạng thái bài"]
-    P22 -->|"Truy vấn theo submissionId"| D1[("D1: Submission DB")]
+    IN["Request + authenticated principal"] --> P21["P2.1: Validate input, resource identifier"]
+    P21 --> P22["P2.2: Load owner, class, submission state"]
+    P22 -->|"Query by submissionId"| D1[("D1: Submission DB")]
     D1 -->|"Metadata"| P22
-    P22 --> P23{"P2.3: Có quyền với bài này?"}
-    P23 -- "Không" --> DENY["Từ chối; không cấp quyền tải"]
-    P23 -- "Có" --> P24["P2.4: Yêu cầu URL chỉ đọc đúng object + TTL"]
-    P24 --> OUT["Trả URL tạm thời"]
-    DENY --> AUD["P2.5: Ghi audit decision"]
+    P22 --> P23{"P2.3: Authorized for this submission?"}
+    P23 -- "No" --> DENY["Deny; do not issue download access"]
+    P23 -- "Yes" --> P24["P2.4: Request read-only URL for exact object + TTL"]
+    P24 --> OUT["Return temporary URL"]
+    DENY --> AUD["P2.5: Record audit decision"]
     OUT --> AUD
     AUD --> D2[("D2: Audit event store")]
 ```
 
-Level 2 giúp đặt câu hỏi mà Level 1 có thể che mất:
+Level 2 helps raise questions that Level 1 can obscure:
 
-- **Nguồn principal:** `authenticatedPrincipalId` đến từ xác thực phía server hay query parameter mà client tự gửi?
-- **Kiểm quyền:** Có kiểm tra **quan hệ owner/giáo viên–lớp/tenant**, trạng thái bài và chính sách đặc thù hay chỉ role chung?
-- **Thứ tự:** Signed URL có thể được tạo **trước khi** quyền được xác minh không? Khi request bị từ chối có side effect tạo URL hay lưu cache không?
-- **Đường bỏ qua:** Preview, export, batch, download qua CDN hoặc role quản trị có gọi cùng policy không?
-- **Thời gian:** Khi quyền bị thu hồi, URL đã cấp còn dùng được đến khi hết hạn không? Nếu nhu cầu nghiệp vụ đòi thu hồi ngay, signed URL có phù hợp không?
-- **Quan sát:** Audit chứa actor, object, kết quả, thời điểm và correlation ID, nhưng có tránh token/URL còn hiệu lực không?
+- **Principal source:** does `authenticatedPrincipalId` come from server-side authentication or a client-supplied query parameter?
+- **Authorization check:** does it verify **owner/instructor–class/tenant relationships**, submission state, and special policies, or just a broad role?
+- **Ordering:** could a signed URL be generated **before** permissions are verified? When a request is denied, are there side effects like creating a URL or caching?
+- **Bypass paths:** do preview, export, batch, CDN download, or admin roles invoke the same policy?
+- **Timing:** when permissions are revoked, does an already-issued URL remain usable until expiry? If business needs require immediate revocation, is a signed URL suitable?
+- **Observability:** does the audit contain actor, object, decision, timestamp, and correlation ID while omitting active tokens/URLs?
 
-Trong ví dụ trên, mã nội bộ của process cấp URL phải được rà soát cùng với **provider API, IAM policy, storage bucket policy và cách client sử dụng URL**. DFD là điểm khởi đầu để xác định **đúng nơi phải kiểm thử**.
+In the example above, internal code of the URL-issuing process must be reviewed alongside **provider APIs, IAM policies, storage bucket policies, and how clients use the URL**. The DFD is the starting point to locate **exact places to test**.
 
-## 9. Trust boundary: điều gì xảy ra khi dữ liệu đi qua?
+## 9. Trust Boundaries: What Happens When Data Crosses?
 
-**Trust boundary** là vị trí các giả định về danh tính, quyền, kiểm soát vận hành, chính sách hoặc mức tin cậy **thay đổi**. Một số đường ranh giới là vật lý/network; một số là logic như tenant hoặc privilege escalation. Không phải mọi đường qua boundary đều nguy hiểm, nhưng nó yêu cầu kiểm tra **điều kiện tiếp nhận dữ liệu**.
+A **trust boundary** is where assumptions regarding identity, permissions, operational control, policy, or trust level **change**. Some boundaries are physical/network; others are logical, such as tenant or privilege escalation boundaries. Not every boundary crossing is dangerous, but it requires checking **conditions for accepting data**.
 
-| Ranh giới | Dữ liệu đi qua | Giả định cần kiểm tra | Ví dụ security control |
+| Boundary | Data Crossing | Assumption to Check | Example Security Control |
 | --- | --- | --- | --- |
-| **TB-INET: Internet → API** | HTTP request, token, file upload | Caller có thể kiểm soát input, token có hợp lệ không? | AuthN, input validation, rate limiting, TLS, abuse detection. |
-| **TB-IDENTITY: IdP → app** | Keys/metadata, token claims, identity assertions | Nguồn phát hành, audience, lifetime, key rotation có chính xác? | Chuẩn giao thức, signature/issuer/audience validation, provisioning review. |
-| **TB-APP-DATA: service → DB** | Query, owner mapping, dữ liệu nhạy cảm | Service account có đúng quyền, dữ liệu có phù hợp tenant không? | Least privilege, query constraints, encryption, audit. |
-| **TB-CLOUD: app → object storage provider** | Object keys, signed URLs, metadata, file | Ai sở hữu secret/key, storage ACL, vùng dữ liệu và audit? | IAM scoped to object, private bucket, signed URL controls, provider assessment. |
-| **TB-USER-STORAGE: client → storage** | URL có quyền đọc, nội dung tệp | Backend không đứng giữa để kiểm tra lại quyền cho mỗi lần dùng URL. | TTL ngắn, scope tối thiểu, HTTPS, lưu URL an toàn, revoke strategy. |
-| **TB-TENANT: lớp/tenant A ↔ B** | Resource ID, class/tenant claim | Người dùng hợp lệ ở A có thể xem dữ liệu B không? | Object-level authorization, tenant isolation tests. |
-| **TB-ADMIN: regular ↔ privileged workflow** | Cập nhật cấu hình/quyền, bulk export | Những thao tác nào yêu cầu đặc quyền bổ sung? | MFA phù hợp, step-up approval, privileged audit. |
-| **TB-CI: pipeline → production** | Artifact, deploy token, config, secrets | Ai có thể thay mã đang chạy, thay policy hoặc ký release? | Branch protection, workload identity, artifact integrity, release gate. |
+| **TB-INET: Internet → API** | HTTP requests, tokens, file uploads | Can the caller control inputs; is the token valid? | AuthN, input validation, rate limiting, TLS, abuse detection. |
+| **TB-IDENTITY: IdP → app** | Keys/metadata, token claims, identity assertions | Are issuer, audience, lifetime, and key rotation accurate? | Protocol standards, signature/issuer/audience validation, provisioning review. |
+| **TB-APP-DATA: service → DB** | Queries, owner mappings, sensitive data | Does the service account have proper privileges; is data tenant-appropriate? | Least privilege, query constraints, encryption, auditing. |
+| **TB-CLOUD: app → object storage provider** | Object keys, signed URLs, metadata, files | Who owns secrets/keys, storage ACLs, data region, and audit? | IAM scoped to object, private bucket, signed URL controls, provider assessment. |
+| **TB-USER-STORAGE: client → storage** | Read-authorized URL, file content | Backend is not in the middle to re-check permissions on every URL use. | Short TTL, minimal scope, HTTPS, secure URL handling, revoke strategy. |
+| **TB-TENANT: class/tenant A ↔ B** | Resource ID, class/tenant claim | Can a valid user in A view data in B? | Object-level authorization, tenant isolation tests. |
+| **TB-ADMIN: regular ↔ privileged workflow** | Config/permission updates, bulk exports | Which operations require elevated privileges? | Appropriate MFA, step-up approval, privileged auditing. |
+| **TB-CI: pipeline → production** | Artifacts, deploy tokens, configs, secrets | Who can alter running code, change policies, or sign releases? | Branch protection, workload identity, artifact integrity, release gates. |
 
-### Hai ranh giới thường bị bỏ sót
+### Two Frequently Overlooked Boundaries
 
-**Ranh giới ngang giữa đối tượng cùng role:** Hai học viên có cùng role `STUDENT` nhưng không có cùng quyền với một bài nộp. Mô hình chỉ ghi “auth user → service” dễ khiến đội ngộ nhận RBAC đã đủ. Cần thể hiện **ngữ cảnh tài nguyên** hoặc ghi rủi ro BOLA riêng.
+**Horizontal boundary between objects with the same role:** Two students share the `STUDENT` role yet do not share permissions on a submission. A model stating only "auth user → service" easily misleads teams into thinking RBAC is enough. **Resource context** must be shown or BOLA risk recorded separately.
 
-**Ranh giới của URL/token mang quyền:** Khi server phát hành signed URL, quyền được ủy nhiệm sang một artifact mà **bất kỳ người đang giữ URL** có thể sử dụng trong thời hạn hợp lệ, trừ khi hệ thống áp dụng ràng buộc bổ sung. Đây là rủi ro khác với việc backend xác thực API mỗi lần gọi. Vẽ client → storage giúp lộ sự khác biệt này.
+**Boundary of bearer URLs/tokens:** When the server issues a signed URL, permission is delegated to an artifact that **anyone holding the URL** can use during its validity window unless the system enforces additional constraints. This differs from the backend authenticating API calls each time. Drawing client → storage reveals this difference.
 
-## 10. Ghi nhãn dữ liệu và bảo mật cho từng flow
+## 10. Labeling Data and Security Attributes for Each Flow
 
-Một DFD chỉ ghi “JSON”, “Data”, “API” quá thiếu thông tin để đánh giá. Hãy bổ sung metadata cho các flow quan trọng, bằng bảng ngoài sơ đồ nếu nhãn dài.
+A DFD labeled only "JSON," "Data," or "API" lacks sufficient detail for evaluation. Add metadata for critical flows, using an external table if labels are long.
 
-| Thuộc tính | Ví dụ `F11: client → storage` | Vì sao quan trọng? |
+| Attribute | Example `F11: client → storage` | Why It Matters |
 | --- | --- | --- |
-| **Flow ID** | `F11` | Liên kết threat, requirement, test, finding. |
-| **Source / target** | User browser → cloud object storage | Xác định hai đầu và trách nhiệm. |
-| **Data classification** | Tệp bài thi có thể chứa dữ liệu cá nhân | Ưu tiên bảo vệ bí mật và quyền riêng tư. |
-| **Identity / authorization** | Signed read URL do backend cấp sau khi xác minh đối tượng | Đánh giá cơ chế quyền khi backend không còn ở luồng. |
-| **Transport / protocol** | HTTPS đến provider | Xác minh bảo vệ khi truyền, chứng chỉ, redirect. |
-| **Scope / privilege** | Chỉ đọc một object | Tránh quyền rộng hoặc path traversal. |
-| **Lifetime / retention** | URL hiệu lực ngắn; tệp giữ theo quy định | Đánh giá revoke, log, thời hạn lưu dữ liệu. |
-| **Controls / owner** | Signed URL settings, bucket IAM; platform/storage owner | Giao người triển khai, người xác minh. |
-| **Evidence** | Integration test, config snapshot, provider artifact | Chứng minh control đã áp dụng trong phạm vi. |
-| **Open questions** | URL còn dùng được sau revoke giáo viên? | Ghi phần không chắc chắn để điều tra. |
+| **Flow ID** | `F11` | Links threats, requirements, tests, and findings. |
+| **Source / target** | User browser → cloud object storage | Identifies both ends and responsibilities. |
+| **Data classification** | Exam files may contain personal data | Prioritizes confidentiality and privacy protection. |
+| **Identity / authorization** | Signed read URL issued by backend after object verification | Evaluates permission mechanism when backend is no longer inline. |
+| **Transport / protocol** | HTTPS to provider | Verifies transit protection, certificates, redirects. |
+| **Scope / privilege** | Read-only single object | Prevents overly broad permissions or path traversal. |
+| **Lifetime / retention** | Short-lived URL; files retained per policy | Evaluates revocation, logging, data retention period. |
+| **Controls / owner** | Signed URL settings, bucket IAM; platform/storage owner | Assigns implementer and verifier. |
+| **Evidence** | Integration tests, config snapshot, provider artifact | Proves controls were applied within scope. |
+| **Open questions** | Can URL still be used after instructor is revoked? | Captures uncertainties for investigation. |
 
-**Không ghi** token còn hiệu lực, giá trị secret, dữ liệu cá nhân thật hoặc URL có quyền truy cập vào DFD/ticket công khai. Dùng dữ liệu giả và tham chiếu tới bằng chứng được quản lý quyền phù hợp.
+**Do not record** active tokens, secret values, real personal data, or live access URLs in public DFDs/tickets. Use dummy data and references to properly access-controlled evidence.
 
-### Data classification cần gắn với mục tiêu
+### Data Classification Must Align with Objectives
 
-Ngoài Confidentiality/Integrity/Availability, có thể xét **authenticity**, **accountability**, **privacy**, **data residency** và **khả năng khôi phục** tùy bối cảnh. Ví dụ:
+Beyond Confidentiality/Integrity/Availability, consider **authenticity**, **accountability**, **privacy**, **data residency**, and **resilience** depending on context. For example:
 
-- `F1` cần tính xác thực caller và bảo vệ token; dữ liệu `submissionId` có thể không bí mật nhưng không được coi nó là bằng chứng về quyền.
-- `F5` chứa mapping chủ sở hữu/lớp nên tính **toàn vẹn** rất quan trọng: sửa sai mapping có thể làm hỏng authorization.
-- `F8` cần tính **toàn vẹn và truy vết**, nhưng nếu log chứa signed URL thì chính audit trở thành nguồn rò rỉ.
-- `F12` mang tệp bài thi; cần bảo mật nội dung, trong khi availability ở thời hạn nộp bài cũng có thể là yêu cầu trọng yếu.
+- `F1` requires caller authenticity and token protection; `submissionId` may not be secret, yet it must not be treated as proof of authorization.
+- `F5` carries owner/class mappings, so **integrity** is critical: tampering with mappings can break authorization.
+- `F8` requires **integrity and traceability**, yet if logs contain signed URLs, the audit itself becomes a leakage source.
+- `F12` carries exam files; content confidentiality is needed, while availability around submission deadlines can also be a critical requirement.
 
-## 11. Dùng DFD để nhận diện threat scenarios
+## 11. Using DFDs to Identify Threat Scenarios
 
-DFD **không tự động sinh ra danh sách mọi mối đe dọa**. Nó giúp đặt câu hỏi có hệ thống lên từng process, data store, external entity, flow và trust boundary.
+A DFD **does not automatically generate a list of all threats**. It helps ask systematic questions across every process, data store, external entity, flow, and trust boundary.
 
-### STRIDE như một phương pháp gợi ý
+### STRIDE as a Prompting Method
 
-| Nhóm STRIDE | Câu hỏi trên DFD | Ví dụ thực tế |
+| STRIDE Category | Question on the DFD | Practical Example |
 | --- | --- | --- |
-| **S – Spoofing** (giả mạo) | Có thể giả danh user, service, provider hoặc nguồn thông điệp? | Gateway tin header `X-User-Id` do client đưa vào. |
-| **T – Tampering** (sửa đổi) | Dữ liệu/request/policy có thể bị sửa trái phép ở đâu? | Sửa owner mapping hoặc upload đè object bài đã khóa. |
-| **R – Repudiation** (chối bỏ) | Có thiếu khả năng chứng minh ai làm gì, lúc nào? | API export không tạo audit event gắn principal. |
-| **I – Information Disclosure** (lộ thông tin) | Luồng hoặc store nào có thể trả dữ liệu ngoài quyền? | Signed URL cấp cho bài của học viên khác. |
-| **D – Denial of Service** (từ chối dịch vụ) | Process/store/provider nào dễ bị cạn tài nguyên hay gián đoạn? | Upload kích thước lớn làm cạn storage quota lúc thi. |
-| **E – Elevation of Privilege** (leo thang quyền) | Dữ liệu/role/đường quản trị nào cho phép vượt quyền hợp lệ? | Student gọi admin export do thiếu kiểm tra quyền. |
+| **S – Spoofing** | Can a user, service, provider, or message source be impersonated? | Gateway trusts client-supplied `X-User-Id` header. |
+| **T – Tampering** | Where can data/requests/policies be modified without authorization? | Modifying owner mapping or overwriting a locked submission object. |
+| **R – Repudiation** | Is there a lack of ability to prove who did what and when? | Export API creates no audit event linked to a principal. |
+| **I – Information Disclosure** | Which flow or store can return unauthorized data? | Signed URL issued for another student's submission. |
+| **D – Denial of Service** | Which process/store/provider is prone to resource exhaustion or disruption? | Large uploads exhausting storage quota during exams. |
+| **E – Elevation of Privilege** | Which data/role/admin path allows exceeding legitimate privileges? | Student invoking admin export due to missing authorization check. |
 
-Không gán máy móc **mọi** nhóm STRIDE cho mọi hình trong DFD. Chọn câu hỏi phù hợp với hành vi và loại thành phần. Có thể kết hợp **abuse cases**, **PASTA**, **LINDDUN** (phân tích rủi ro quyền riêng tư) hoặc phương pháp khác khi mục tiêu yêu cầu; phải nêu rõ phương pháp, phạm vi, giả định và coverage.
+Do not mechanically force **every** STRIDE category onto every shape in the DFD. Choose questions fitting the behavior and element type. You may combine **abuse cases**, **PASTA**, **LINDDUN** (privacy risk analysis), or other methods when objectives call for it; clearly state method, scope, assumptions, and coverage.
 
-### Ma trận threat scenario theo luồng
+### Flow-Based Threat Scenario Matrix
 
-| Threat ID | Thành phần/ranh giới | Kịch bản có thể xảy ra | Mục tiêu bị ảnh hưởng | Cần xác minh điều gì? |
+| Threat ID | Component/Boundary | Possible Scenario | Affected Objective | What Needs Verification? |
 | --- | --- | --- | --- | --- |
-| `THR-01` | `F1–F2`, `TB-INET` | Backend tin principal/header do client tự gửi. | Authenticity, authorization. | Gateway và service lấy danh tính từ nguồn xác thực đáng tin thế nào? |
-| `THR-02` | `P2`, `D1`, `TB-TENANT` | Student B được cấp URL bài của student A (BOLA). | Confidentiality, privacy. | Object-level authorization trên mọi đường tải? |
-| `THR-03` | `F6–F7` | Service có quyền cấp URL cho mọi object không hạn chế. | Least privilege, confidentiality. | IAM scope, TTL và object key validation. |
-| `THR-04` | `F9–F12`, `TB-USER-STORAGE` | URL bị lộ qua log, referer, lịch sử hoặc chia sẻ ngoài ý muốn. | Confidentiality. | TTL, response headers, log redaction, revoke policy. |
-| `THR-05` | `D1` | Owner/class mapping sai hoặc bị sửa trái phép. | Integrity, authorization. | DB writes, admin privileges, constraint, audit. |
-| `THR-06` | `F8`, `D2` | Audit thiếu/không tin cậy, hoặc audit lộ URL/token. | Accountability, confidentiality. | Event coverage, retention, access controls, redaction. |
-| `THR-07` | `E4` | Storage gián đoạn vào hạn nộp thi hoặc dữ liệu không khôi phục đúng RPO. | Availability, integrity. | Provider commitments, backup/restore exercise. |
-| `THR-08` | `TB-CI` | Deploy token hoặc pipeline bị lạm dụng, thay đổi policy production. | Integrity, availability. | Least privilege, protected branch, artifact integrity, change audit. |
-| `THR-09` | Job batch/export ngoài scope hiện tại | Đường export bypass kiểm tra quyền theo bản ghi. | Confidentiality, privacy. | Inventory các route và kiểm thử batch-specific. |
+| `THR-01` | `F1–F2`, `TB-INET` | Backend trusts client-supplied principal/header. | Authenticity, authorization. | How do gateway and service derive identity from trusted authentication sources? |
+| `THR-02` | `P2`, `D1`, `TB-TENANT` | Student B is issued a URL for student A's submission (BOLA). | Confidentiality, privacy. | Object-level authorization across all download paths? |
+| `THR-03` | `F6–F7` | Service has permission to issue URLs for all objects unrestricted. | Least privilege, confidentiality. | IAM scope, TTL, and object key validation. |
+| `THR-04` | `F9–F12`, `TB-USER-STORAGE` | URL leaks via logs, referer, history, or unintended sharing. | Confidentiality. | TTL, response headers, log redaction, revoke policy. |
+| `THR-05` | `D1` | Owner/class mapping is incorrect or modified without authorization. | Integrity, authorization. | DB writes, admin privileges, constraints, auditing. |
+| `THR-06` | `F8`, `D2` | Audit missing/untrustworthy, or audit leaks URL/token. | Accountability, confidentiality. | Event coverage, retention, access controls, redaction. |
+| `THR-07` | `E4` | Storage outage at exam submission deadline or data cannot recover within RPO. | Availability, integrity. | Provider commitments, backup/restore exercises. |
+| `THR-08` | `TB-CI` | Deploy token or pipeline abused, altering production policy. | Integrity, availability. | Least privilege, protected branches, artifact integrity, change audit. |
+| `THR-09` | Batch/export job outside current scope | Export path bypasses record-level permission checks. | Confidentiality, privacy. | Route inventory and batch-specific testing. |
 
-**Threat scenario ≠ finding:** một kịch bản có thể là giả định hợp lý cần kiểm chứng; chỉ khi bằng chứng cho thấy điều kiện vi phạm yêu cầu, mới ghi nhận finding có căn cứ. **Threat ≠ risk rating:** chưa thể gắn “Critical” chỉ từ tên STRIDE, mà phải xem likelihood, impact và control hiện có theo phương pháp risk assessment.
+**Threat scenario ≠ finding:** a scenario can be a reasonable hypothesis to verify; only when evidence shows conditions violate a requirement is an evidence-backed finding logged. **Threat ≠ risk rating:** one cannot assign "Critical" solely from a STRIDE category name; likelihood, impact, and existing controls must be assessed per risk assessment methodology.
 
-## 12. Từ DFD đến yêu cầu, controls và evidence
+## 12. From DFD to Requirements, Controls, and Evidence
 
-DFD có giá trị khi giúp nối từ **risk scenario** sang **hành vi bảo mật cần chứng minh**.
+A DFD delivers value when it helps connect **risk scenarios** to **provable security behaviors**.
 
-| Liên kết | Ví dụ | Mục đích |
+| Link | Example | Purpose |
 | --- | --- | --- |
-| **Flow/Boundary** | `F6` qua `TB-CLOUD`; `F11` qua `TB-USER-STORAGE` | Định vị đường truyền/điểm chuyển niềm tin. |
-| **Risk** | `RISK-SUB-01`: cấp URL cho người không có quyền | Diễn đạt tình huống và hậu quả cụ thể. |
-| **Objective** | `OBJ-SUB-01`: chỉ người được phép xem bài nộp | Xác định kết quả cần bảo vệ. |
-| **Requirement** | `REQ-SUB-AUTHZ-01`: mọi yêu cầu cấp URL phải kiểm tra quyền theo object và principal | Điều kiện kiểm chứng được. |
-| **Control** | `CTRL-SUB-AUTHZ-01`: kiểm tra object ownership/teacher assignment trước khi cấp quyền | Biện pháp phòng ngừa. |
-| **Assessment** | `TC-SUB-02`: student B yêu cầu tệp của A; `TC-SUB-07`: export/preview | Kiểm tra happy/negative paths và bypass. |
-| **Evidence** | `EVD-SUB-BUILD-123`: test report và code/config review | Chứng cứ có scope, build, thời điểm, phương pháp. |
-| **Finding/decision** | `FIND-SUB-05` hoặc `DEC-SUB-RELEASE` | Theo dõi sai lệch và quyết định rủi ro còn lại. |
+| **Flow/Boundary** | `F6` across `TB-CLOUD`; `F11` across `TB-USER-STORAGE` | Locates transmission paths and trust transition points. |
+| **Risk** | `RISK-SUB-01`: issuing URLs to unauthorized persons | Articulates specific situation and consequence. |
+| **Objective** | `OBJ-SUB-01`: only permitted persons view submissions | Defines the outcome to protect. |
+| **Requirement** | `REQ-SUB-AUTHZ-01`: every URL-issuance request must check object and principal permissions | Verifiable condition. |
+| **Control** | `CTRL-SUB-AUTHZ-01`: check object ownership/teacher assignment before granting access | Preventive measure. |
+| **Assessment** | `TC-SUB-02`: student B requests A's file; `TC-SUB-07`: export/preview | Tests happy/negative paths and bypasses. |
+| **Evidence** | `EVD-SUB-BUILD-123`: test report and code/config review | Evidence with scope, build, timestamp, method. |
+| **Finding/decision** | `FIND-SUB-05` or `DEC-SUB-RELEASE` | Tracks discrepancies and residual risk decisions. |
 
-### Mẫu acceptance criteria cho luồng cấp URL
+### Sample Acceptance Criteria for the URL-Issuance Flow
 
-1. Nếu principal không có quyền với submission, API từ chối và **không tạo URL hợp lệ**.
-2. Nếu principal có quyền, URL chỉ đọc được **đúng object**, có TTL và quyền theo policy được phê duyệt.
-3. Không thể dùng endpoint preview/export/batch hoặc đường storage public để bỏ qua kiểm tra quyền.
-4. Các thay đổi phân công giáo viên hoặc tenant có hiệu lực theo yêu cầu; hành vi URL **đã phát hành** được quy định rõ.
-5. Audit phản ánh người dùng, đối tượng, hành động, thời điểm, quyết định, nhưng không lưu token hoặc URL còn hiệu lực vào log không được bảo vệ.
-6. Control và bằng chứng phải tương thích bản build, cấu hình, policy storage và môi trường mà claim đề cập.
+1. If the principal is not authorized for the submission, the API denies and **does not generate a valid URL**.
+2. If the principal is authorized, the URL reads only the **exact object**, with TTL and permissions per approved policy.
+3. Preview/export/batch endpoints or public storage paths cannot be used to bypass authorization checks.
+4. Changes to instructor or tenant assignments take effect as required; behavior of **already-issued** URLs is explicitly specified.
+5. Audits reflect user, object, action, timestamp, and decision, without storing active tokens or URLs in unprotected logs.
+6. Controls and evidence must match the build, configuration, storage policy, and environment referenced by the claim.
 
-Những tiêu chí này có thể đưa vào **security requirements và test cases**. DFD chỉ ra **đúng các điểm cần xác minh**; assessment mới xác nhận control đạt hoặc không đạt.
+These criteria can go into **security requirements and test cases**. The DFD pinpoints **the exact places to verify**; assessment confirms whether controls pass or fail.
 
-## 13. Ví dụ Spring Boot: sửa luồng cấp URL sau threat modeling
+## 13. Spring Boot Example: Fixing the URL-Issuance Flow After Threat Modeling
 
-Một endpoint cấp URL ban đầu có thể hoạt động như sau:
+An initial URL-issuance endpoint might work as follows:
 
 ```java
-// Ví dụ minh họa điều kiện thiếu object-level authorization.
+// Illustrative example of missing object-level authorization.
 public String getReadUrl(UUID submissionId) {
     Submission submission = submissionRepository.findById(submissionId)
         .orElseThrow(() -> new NotFoundException("Submission not found"));
@@ -360,12 +360,12 @@ public String getReadUrl(UUID submissionId) {
 }
 ```
 
-Nhìn vào DFD Level 2, có thể đặt câu hỏi: **Khi cấp URL tại process `P2.4`, ai đã xác minh quyền tại `P2.3`?** Nếu không có kiểm tra nào ở tầng khác, đoạn mã trên có thể dẫn tới `THR-02`.
+Looking at the Level 2 DFD, one can ask: **When issuing the URL at process `P2.4`, who verified permissions at `P2.3`?** If no check exists at another layer, the snippet above can lead to `THR-02`.
 
-Minh họa cải thiện phần kiểm soát:
+Illustration of improved controls:
 
 ```java
-// Pseudocode Java: principalId phải lấy từ security context đáng tin.
+// Java pseudocode: principalId must come from a trusted security context.
 public String getAuthorizedReadUrl(
         UUID submissionId, UUID authenticatedPrincipalId) {
     Submission submission = submissionRepository.findById(submissionId)
@@ -388,52 +388,52 @@ public String getAuthorizedReadUrl(
 }
 ```
 
-Đây là **pseudocode để giải thích control**, không phải một bản vá production hoàn chỉnh. `teacherAssignmentService`, `objectStore`, `auditService` chỉ là các interface giả định. Với hệ thống thật cần xử lý bổ sung:
+This is **pseudocode to explain the control**, not a complete production patch. `teacherAssignmentService`, `objectStore`, and `auditService` are hypothetical interfaces. In a real system, additional concerns must be handled:
 
-- **Role và tenant:** chỉ coi người dùng là giáo viên khi role đã được xác minh; kiểm tra đúng lớp, tenant, trạng thái bài, chính sách delegation. Hàm `canViewSubmission` phải phản ánh các điều kiện đó.
-- **Nguồn danh tính:** không lấy `authenticatedPrincipalId` từ request body, path hoặc header tùy ý; principal phải được thiết lập bởi cơ chế xác thực phía server.
-- **Object key/URL scope:** không dùng object key do client tùy ý cung cấp; hạn chế thao tác chỉ đọc, một object, TTL phù hợp và storage IAM tối thiểu.
-- **Độ trễ thu hồi quyền:** URL đã phát hành có thể tiếp tục truy cập trước khi hết hạn. Nếu cần revoke ngay, thiết kế phải có cơ chế phù hợp (proxy được kiểm tra lại, invalidation khả dụng hoặc yêu cầu khác).
-- **Tính nguyên tử và lỗi:** audit có thể thất bại trong khi URL đã cấp, hoặc ngược lại. Cần thiết kế đường lỗi và nghĩa vụ audit theo yêu cầu, có thể dùng cơ chế sự kiện đáng tin thay vì giả định một lần gọi đồng bộ đã đủ.
-- **Preview/export/admin:** kiểm tra cùng chính sách ở tất cả các đường đọc tệp. Một bản sửa cho một method không chứng minh các đường khác đã đúng.
-- **Độ mới của bằng chứng:** test trên staging không mặc nhiên xác nhận bucket policy hoặc credential ở production.
+- **Role and tenant:** treat a user as an instructor only when the role is verified; check matching class, tenant, submission state, and delegation policy. `canViewSubmission` must reflect these conditions.
+- **Identity source:** do not obtain `authenticatedPrincipalId` from arbitrary request bodies, paths, or headers; the principal must be set by server-side authentication.
+- **Object key/URL scope:** do not use client-supplied arbitrary object keys; restrict to read-only operations, a single object, appropriate TTL, and least-privilege storage IAM.
+- **Revocation latency:** already-issued URLs may remain accessible until expiry. If immediate revocation is needed, the design must provide an appropriate mechanism (re-checked proxy, available invalidation, or different requirements).
+- **Atomicity and failures:** auditing might fail after a URL is issued, or vice versa. Failure paths and audit obligations must be designed per requirements, possibly using reliable eventing rather than assuming a single synchronous call suffices.
+- **Preview/export/admin:** apply the same policy across all file-reading paths. Fixing one method does not prove other paths are correct.
+- **Evidence freshness:** staging tests do not automatically confirm production bucket policies or credentials.
 
-### Bộ test liên kết với các flow
+### Flow-Linked Test Suite
 
-| Test ID | Phạm vi DFD | Điều kiện | Kết quả cần chứng minh |
+| Test ID | DFD Scope | Condition | Result to Prove |
 | --- | --- | --- | --- |
-| `TC-SUB-01` | `F1–F10` | Student A tải bài của mình. | Được cấp quyền theo policy; nhận URL đúng object. |
-| `TC-SUB-02` | `P2.3–P2.4`, `TB-TENANT` | Student B dùng ID bài của A. | Bị từ chối; **không cấp** signed URL; không rò dữ liệu A. |
-| `TC-SUB-03` | `F1–F2` | Không có token/invalid token. | Request bị từ chối, principal không bị giả mạo. |
-| `TC-SUB-04` | `P2.3` | Giáo viên lớp A xem bài lớp B. | Không được cấp quyền nếu không có delegation hợp lệ. |
-| `TC-SUB-05` | `P2.3–P2.4` | Thu hồi phân công giáo viên và yêu cầu URL mới. | Từ chối theo hiệu lực policy; tài liệu hóa giới hạn URL cũ. |
-| `TC-SUB-06` | `F6–F7`, `TB-CLOUD` | Kiểm tra IAM/scope/TTL của URL. | URL chỉ đọc object cho phép, tự hết hạn theo yêu cầu. |
-| `TC-SUB-07` | Luồng preview, export, batch | Thử role và object ID trái quyền trên mọi đường. | Không có bypass hoặc IDOR ở các route liên quan. |
-| `TC-SUB-08` | `F8` | Request hợp lệ và bị từ chối. | Audit có actor/object/decision, không log URL/token nhạy cảm. |
-| `TC-SUB-09` | `F11–F12` | Truy cập trực tiếp storage ngoài cơ chế cấp URL. | Bucket/private policy ngăn đọc trái quyền. |
-| `TC-SUB-10` | Provider và vận hành | Gián đoạn storage vào thời điểm yêu cầu. | Ứng dụng xử lý lỗi có kiểm soát, recovery theo mục tiêu RTO/RPO. |
+| `TC-SUB-01` | `F1–F10` | Student A downloads their own submission. | Permitted per policy; receives URL for exact object. |
+| `TC-SUB-02` | `P2.3–P2.4`, `TB-TENANT` | Student B uses A's submission ID. | Denied; **no** signed URL issued; no leakage of A's data. |
+| `TC-SUB-03` | `F1–F2` | Missing/invalid token. | Request denied, principal cannot be spoofed. |
+| `TC-SUB-04` | `P2.3` | Instructor of class A views class B submission. | Denied unless valid delegation exists. |
+| `TC-SUB-05` | `P2.3–P2.4` | Revoke instructor assignment and request new URL. | Denied per policy timing; limitations of old URLs documented. |
+| `TC-SUB-06` | `F6–F7`, `TB-CLOUD` | Inspect URL IAM/scope/TTL. | URL reads only the permitted object, expires as required. |
+| `TC-SUB-07` | Preview, export, batch flows | Attempt unauthorized roles and object IDs across all paths. | No bypass or IDOR on related routes. |
+| `TC-SUB-08` | `F8` | Valid and denied requests. | Audit includes actor/object/decision, no sensitive URLs/tokens logged. |
+| `TC-SUB-09` | `F11–F12` | Direct storage access outside URL issuance. | Bucket/private policy blocks unauthorized reads. |
+| `TC-SUB-10` | Provider and operations | Storage outage at request time. | Application handles errors gracefully, recovery meets RTO/RPO targets. |
 
-Test report cần có **build ID, môi trường, cấu hình liên quan, ID người/role và dữ liệu test giả, phương pháp, kết quả, timestamp, phạm vi**. Nếu phát hiện `TC-SUB-02` không đạt, cần ghi finding và retest sau sửa; không thể kết luận “đã an toàn” vì những ca khác PASS.
+Test reports must include **build ID, environment, relevant configuration, dummy test user/role IDs and data, method, results, timestamp, and scope**. If `TC-SUB-02` fails, log a finding and retest after fixing; one cannot conclude "secure" because other cases passed.
 
-## 14. Gói artifact cho một DFD dùng được trong assurance
+## 14. Artifact Package for an Assurance-Ready DFD
 
-Một hình duy nhất thường chưa đủ làm bằng chứng. Có thể tổ chức một **DFD assurance package** gồm:
+A single diagram is rarely enough as evidence. You can organize a **DFD assurance package** consisting of:
 
-| Artifact | Nội dung | Dùng cho việc gì? |
+| Artifact | Content | Used For |
 | --- | --- | --- |
-| **Context DFD** | System boundary và external entities. | Phát hiện kênh nhập/xuất dữ liệu, provider, trách nhiệm. |
-| **Level 1/Level 2 DFD** | Process, store, dữ liệu, trust crossings và các đường ngoại lệ. | Tìm chính xác nơi áp dụng control/test. |
-| **Element/flow register** | ID, source/target, loại dữ liệu, phân loại, owner, scope. | Truy vết và đánh giá tác động thay đổi. |
-| **Threat register** | Scenario, nguyên nhân, tác động, giả định, flow/boundary liên quan. | Risk identification và prioritization. |
-| **Risk assessment** | Likelihood, impact, control hiện có, uncertainty, risk owner. | Quyết định ưu tiên và xử lý. |
-| **Requirement/control matrix** | Claim, control, trách nhiệm triển khai, acceptance criteria. | Thiết kế và giao việc kiểm chứng. |
-| **Assessment evidence** | Test/report, code/config review, thời điểm, build, môi trường. | Kết luận về hiệu lực control. |
-| **Finding/remediation/decision** | Sai lệch, risk treatment, retest, phê duyệt, residual risk. | Theo dõi và audit. |
-| **Version/change log** | Thay đổi DFD, người review, lý do, trigger đánh giá lại. | Continuous assurance trong SDLC. |
+| **Context DFD** | System boundary and external entities. | Identifying data ingress/egress channels, providers, responsibilities. |
+| **Level 1/Level 2 DFDs** | Processes, stores, data, trust crossings, and exception paths. | Locating exact places to apply controls/tests. |
+| **Element/flow register** | ID, source/target, data type, classification, owner, scope. | Traceability and change impact assessment. |
+| **Threat register** | Scenarios, causes, impacts, assumptions, related flows/boundaries. | Risk identification and prioritization. |
+| **Risk assessment** | Likelihood, impact, existing controls, uncertainty, risk owner. | Prioritization and treatment decisions. |
+| **Requirement/control matrix** | Claims, controls, implementation owners, acceptance criteria. | Designing and assigning verification work. |
+| **Assessment evidence** | Tests/reports, code/config reviews, timestamp, build, environment. | Concluding on control effectiveness. |
+| **Finding/remediation/decision** | Discrepancies, risk treatment, retest, approvals, residual risk. | Tracking and auditing. |
+| **Version/change log** | DFD changes, reviewers, rationale, re-evaluation triggers. | Continuous assurance in the SDLC. |
 
-### Ví dụ metadata YAML cho DFD
+### Example YAML Metadata for a DFD
 
-Đây là cấu trúc **minh họa nội dung**, không phải YAML metadata của bài học hay một chuẩn bắt buộc:
+This is an **illustrative content structure**, not lesson YAML metadata or a mandatory standard:
 
 ```yaml
 diagramId: DFD-SUB-DOWNLOAD-01
@@ -495,167 +495,167 @@ assessmentReferences:
 evidenceReferences:
   - EVD-SUB-BUILD-123
 openQuestions:
-  - "Có đường preview/export cấp URL riêng không?"
-  - "Quyền đã thu hồi ảnh hưởng URL đã cấp thế nào?"
+  - "Is there a separate preview/export path issuing URLs?"
+  - "How do revoked permissions affect already-issued URLs?"
 reassessmentTriggers:
-  - "Thêm route cấp quyền đọc hoặc batch export"
-  - "Thay đổi IdP, IAM, storage policy hoặc URL signing"
-  - "Phát hiện lỗ hổng phân quyền hoặc thay đổi loại dữ liệu"
+  - "Adding read-access routes or batch exports"
+  - "Changing IdP, IAM, storage policy, or URL signing"
+  - "Discovering authorization flaws or changing data types"
 ```
 
-Metadata này hỗ trợ traceability, nhưng bản ghi `controlIds` chỉ cho thấy **control được gán cho flow**; không chứng minh control hoạt động. Chỉ một assessment có bằng chứng mới cho phép đưa ra kết luận assurance trong phạm vi đã nêu.
+This metadata supports traceability, yet having `controlIds` in a record only shows that a **control is assigned to a flow**; it does not prove the control works. Only an evidence-backed assessment allows an assurance conclusion within the stated scope.
 
-## 15. Workshop threat modeling với DFD
+## 15. Threat Modeling Workshop with a DFD
 
-Một buổi threat modeling hiệu quả nên có đại diện **product/asset owner, architect, backend, platform/IAM, security assessor** và các bên xử lý dữ liệu/third party khi liên quan.
+An effective threat modeling session should include representatives from **product/asset owner, architect, backend, platform/IAM, security assessor**, and data-processing/third-party stakeholders when relevant.
 
-### Agenda minh họa 60–90 phút
+### Illustrative 60–90 Minute Agenda
 
-| Giai đoạn | Hoạt động | Kết quả |
+| Phase | Activity | Outcome |
 | --- | --- | --- |
-| 1. **Scope** | Nêu mục tiêu bảo mật, tài sản, phiên bản, use cases và phần loại trừ. | Scope statement và claim dự kiến. |
-| 2. **Walk the flow** | Đi qua login, download, signed URL và trường hợp khác quyền. | DFD context + Level 1 và các luồng thiếu. |
-| 3. **Mark boundaries** | Xác định nơi đổi principal, privilege, tenant, service/provider. | Trust boundaries với lý do. |
-| 4. **Elicit threats** | STRIDE, abuse cases và câu hỏi tại mỗi boundary/flow trọng yếu. | Threat scenarios gắn ID. |
-| 5. **Review controls** | Phân biệt control đã có, dự kiến, chưa xác minh. | Control mapping và gaps. |
-| 6. **Assign follow-up** | Risk owner, đánh giá rủi ro, test/evidence cần có, hạn hoàn thành. | Risk/assurance backlog có người chịu trách nhiệm. |
+| 1. **Scope** | State security objectives, assets, version, use cases, and exclusions. | Scope statement and expected claims. |
+| 2. **Walk the flow** | Trace login, download, signed URL, and cross-permission cases. | Context + Level 1 DFD and missing flows. |
+| 3. **Mark boundaries** | Identify where principal, privilege, tenant, or service/provider changes. | Trust boundaries with rationale. |
+| 4. **Elicit threats** | STRIDE, abuse cases, and questions at each critical boundary/flow. | Threat scenarios with IDs. |
+| 5. **Review controls** | Distinguish existing, planned, and unverified controls. | Control mapping and gaps. |
+| 6. **Assign follow-up** | Risk owner, risk assessment, required tests/evidence, due dates. | Risk/assurance backlog with assigned owners. |
 
-Không cố biến workshop thành pentest ngay tại chỗ. Nếu người tham gia tranh cãi “API có dùng gateway auth hay không?”, ghi **quyết định kiểm chứng**: ai mở code/IaC, cần artifact gì và mốc cập nhật. Kết quả phải thể hiện **unknowns** thay vì giả định chắc chắn.
+Do not try to turn the workshop into an immediate pentest. If participants debate "Does the API use gateway auth or not?", record a **verification action**: who will inspect code/IaC, what artifact is needed, and the update milestone. Outputs must reflect **unknowns** rather than false certainty.
 
-### Câu hỏi người điều phối có thể dùng
+### Questions a Facilitator Can Use
 
-- **Ai** là nguồn gửi dữ liệu, và có thể kiểm soát trường nào của request?
-- **Dữ liệu nào** là bí mật, cần toàn vẹn hoặc cần sẵn sàng theo thời hạn?
-- **Ở đâu** danh tính được xác thực, quyền theo tài nguyên được kiểm tra và quyết định cấp đặc quyền được ghi lại?
-- **Luồng nào** đi trực tiếp tới bên thứ ba hoặc bỏ qua backend?
-- **Điều gì** sẽ xảy ra nếu request bị gửi lặp, đến sai thứ tự, timeout, replay hoặc không có quyền?
-- **Ai** có thể thay config, secret, owner mapping hoặc code đang chạy?
-- **Nếu control thất bại**, bằng chứng nào giúp phát hiện và xác minh hậu quả?
-- **Khi phát hành**, những giả định và bằng chứng nào có thể mất hiệu lực?
+- **Who** is the data source, and which fields of the request can they control?
+- **Which data** is confidential, requires integrity, or must be available by a deadline?
+- **Where** is identity authenticated, resource-level authorization checked, and privilege escalation logged?
+- **Which flows** go directly to third parties or bypass the backend?
+- **What** happens if requests are repeated, arrive out of order, time out, replay, or lack authorization?
+- **Who** can alter configs, secrets, owner mappings, or running code?
+- **If a control fails**, what evidence helps detect and verify the consequences?
+- **Upon release**, which assumptions and evidence could become invalid?
 
-## 16. DFD trong quy trình phát triển và vận hành liên tục
+## 16. DFDs in Continuous Development and Operations
 
-Một DFD bị bỏ quên sau thiết kế sớm sẽ nhanh chóng sai thực tế. **Continuous security assurance** cần một cơ chế đánh giá tác động thay đổi.
+A DFD abandoned after early design quickly diverges from reality. **Continuous security assurance** requires a change-impact assessment mechanism.
 
-| Thời điểm | Động tác với DFD | Bằng chứng/đầu ra |
+| Timing | DFD Action | Evidence/Output |
 | --- | --- | --- |
-| Thiết kế tính năng | Vẽ scope, actor, data classification, trust boundary và luồng. | DFD bản đầu, threat backlog, security requirements. |
-| Review kiến trúc | Xác minh giả định về IdP, storage, service accounts và boundary. | Architecture review, open questions, owner. |
-| Pull request | Kiểm tra có endpoint, data flow, permission hoặc store mới không. | Change impact record, DFD diff nếu cần. |
-| CI/security testing | Chạy test liên kết những flow/controls bị ảnh hưởng; lưu artifact. | Test report, scan/review finding gắn build. |
-| Release gate | DFD có mô tả đúng release, rủi ro chính và evidence có đủ? | Phê duyệt theo phạm vi, remediation/retest, residual risk. |
-| Production | Phát hiện drift, provider change, IAM/permission change, incident. | Operational evidence, reassessment record. |
-| Audit định kỳ | So DFD với route inventory/config hiện tại, rà soát luồng ngầm. | DFD review và phần cập nhật control/evidence. |
+| Feature design | Draw scope, actors, data classification, trust boundaries, and flows. | Initial DFD, threat backlog, security requirements. |
+| Architecture review | Verify assumptions regarding IdP, storage, service accounts, and boundaries. | Architecture review, open questions, owners. |
+| Pull request | Check for new endpoints, data flows, permissions, or stores. | Change impact record, DFD diff if needed. |
+| CI/security testing | Run tests linked to affected flows/controls; store artifacts. | Test reports, scan/review findings tied to build. |
+| Release gate | Does the DFD accurately describe the release, key risks, and sufficient evidence? | Scoped approval, remediation/retest, residual risk. |
+| Production | Detect drift, provider changes, IAM/permission changes, incidents. | Operational evidence, reassessment records. |
+| Periodic audit | Reconcile DFD against current route inventory/config, check hidden flows. | DFD review and updated controls/evidence. |
 
-### Trigger cần cập nhật DFD và đánh giá lại threat
+### Triggers to Update the DFD and Re-assess Threats
 
-- Thêm API `/export`, webhook, batch job, preview, signed URL, CDN hoặc đường tải trực tiếp.
-- Đổi role, tenant, liên kết giáo viên–lớp, IdP, token claims, authentication/authorization architecture.
-- Chuyển dữ liệu sang provider/region khác, đổi object storage policy, secret manager, service account hoặc network segmentation.
-- Thu thập thêm dữ liệu cá nhân, tăng thời hạn giữ, đưa dữ liệu sang mục đích xử lý mới.
-- Có incident, finding BOLA/IDOR, config drift hoặc thông tin lỗ hổng mới áp dụng được.
-- Thêm admin tool, hỗ trợ khách hàng truy cập dữ liệu, analytics pipeline hoặc đường dữ liệu không đồng bộ.
-- Thay đổi hệ thống build/deploy có quyền thao tác secrets hoặc production.
+- Adding `/export` APIs, webhooks, batch jobs, previews, signed URLs, CDNs, or direct download paths.
+- Changing roles, tenants, instructor–class associations, IdP, token claims, or authentication/authorization architecture.
+- Moving data to a different provider/region, changing object storage policies, secret managers, service accounts, or network segmentation.
+- Collecting additional personal data, increasing retention periods, or using data for new processing purposes.
+- Incidents, BOLA/IDOR findings, config drift, or newly applicable vulnerability advisories.
+- Adding admin tools, customer support data access, analytics pipelines, or asynchronous data paths.
+- Changes to build/deploy systems with privileges to manipulate secrets or production.
 
-**Không phải thay đổi nào cũng cần vẽ lại toàn bộ hệ thống.** Cần xác định flow/boundary nào bị ảnh hưởng, cập nhật mức sơ đồ có liên quan, các risk scenarios, controls, acceptance criteria và evidence. Đồng thời kiểm tra **level balancing** để Context DFD không bị lỗi thời.
+**Not every change requires redrawing the entire system.** Identify which flows/boundaries are affected, update relevant diagram levels, risk scenarios, controls, acceptance criteria, and evidence. Also check **level balancing** so the Context DFD does not become stale.
 
-## 17. Những lỗi phổ biến khi dùng DFD cho security
+## 17. Common Mistakes When Using DFDs for Security
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ vẽ “Frontend → Backend → Database” | Bỏ qua IdP, secrets, provider, direct download, admin/batch. | Walkthrough use cases và liệt kê luồng ra/vào thực tế. |
-| Không vẽ **trust boundaries** | Không biết nơi phải kiểm tra danh tính/quyền hoặc bảo vệ truyền dữ liệu. | Đánh dấu ranh giới mạng, tenant, đặc quyền, provider, IAM. |
-| Xem mọi thứ “nội bộ” là đáng tin | Dễ bỏ qua lateral movement, header spoofing, compromised service account. | Xác minh mọi chuyển giao quyền/identity, kể cả service-to-service. |
-| Gắn nhãn flow chỉ là “Data” | Không phân biệt token, PII, signed URL, metadata quan trọng. | Ghi loại dữ liệu, hướng, quyền, nguồn và mục tiêu. |
-| Không thể hiện đường client → storage | Bỏ sót dữ liệu vượt backend và thời hạn quyền theo URL. | Vẽ direct access, expiry, provider policy và kịch bản URL bị lộ. |
-| Chỉ vẽ happy path | Bỏ qua error, retry, batch, admin, logout, revoked permission. | Xem xét exception/abuse cases và các đường thay thế trọng yếu. |
-| Nhầm API authentication với object authorization | Tài khoản hợp lệ có thể xem dữ liệu tài khoản khác. | Thể hiện principal và object policy; viết negative test. |
-| Đánh dấu “AES/TLS/IAM” rồi kết luận an toàn | Control chưa được kiểm chứng triển khai/vận hành. | Gắn assessment, build/config evidence và giới hạn. |
-| Vẽ mọi thứ trong một hình cực lớn | Người review không theo dõi được luồng/điểm rủi ro. | Dùng context, Level 1, Level 2 theo mục tiêu. |
-| DFD không có owner/version | Bằng chứng cũ bị dùng cho release mới. | Đặt ID, scope, commit/release reference, review date và triggers. |
-| DFD coi mọi threat là finding | Thổi phồng hoặc ghi kết luận chưa có bằng chứng. | Ghi scenario cần xác minh; chỉ chốt finding khi đối chiếu tiêu chí và evidence. |
-| DFD biến thành tài liệu chứa secrets | Tạo thêm bề mặt rò rỉ. | Dùng placeholder, tham chiếu artifact có phân quyền. |
+| Drawing only "Frontend → Backend → Database" | Omits IdP, secrets, providers, direct downloads, admin/batch. | Walk through use cases and list actual inbound/outbound flows. |
+| Omitting **trust boundaries** | Unclear where identity/permissions must be checked or transit protected. | Mark network, tenant, privilege, provider, and IAM boundaries. |
+| Treating everything "internal" as trusted | Easily overlooks lateral movement, header spoofing, compromised service accounts. | Verify every handoff of authority/identity, including service-to-service. |
+| Labeling flows simply as "Data" | Fails to distinguish tokens, PII, signed URLs, critical metadata. | Specify data type, direction, permissions, source, and target. |
+| Omitting the client → storage path | Misses data bypassing the backend and URL permission duration. | Draw direct access, expiry, provider policy, and URL leakage scenarios. |
+| Drawing only the happy path | Ignores errors, retries, batches, admin, logout, revoked permissions. | Review exception/abuse cases and critical alternative paths. |
+| Confusing API authentication with object authorization | Valid accounts can view other accounts' data. | Show principal and object policies; write negative tests. |
+| Marking "AES/TLS/IAM" and concluding secure | Control implementation/operation has not been verified. | Attach assessments, build/config evidence, and limitations. |
+| Putting everything in one giant diagram | Reviewers cannot follow flows or risk points. | Use Context, Level 1, and Level 2 per objective. |
+| DFD lacks owner/version | Old evidence gets reused for new releases. | Add ID, scope, commit/release reference, review date, and triggers. |
+| Treating every DFD threat as a finding | Inflates issues or logs unsubstantiated conclusions. | Record scenarios to verify; finalize findings only against criteria and evidence. |
+| Turning the DFD into a document containing secrets | Creates an additional leakage surface. | Use placeholders, reference access-controlled artifacts. |
 
-## 18. Thực hành: từ sơ đồ đến threat và test
+## 18. Practice: From Diagram to Threats and Tests
 
-### Tình huống A – Endpoint export bị bỏ sót
+### Scenario A – Overlooked Export Endpoint
 
-Sau workshop, backend bổ sung `POST /api/submissions/export`, cho giáo viên xuất toàn bộ bài trong một lớp. DFD Level 1 hiện chỉ mô tả luồng tải từng bài.
+After the workshop, the backend adds `POST /api/submissions/export`, allowing instructors to export all submissions in a class. The Level 1 DFD currently describes only single-submission download flows.
 
-**Hỏi:** Cần cập nhật gì?
+**Question:** What needs to be updated?
 
-**Đáp án định hướng:** Thêm đường export vào process và luồng trả về dữ liệu/batch artifact hoặc object storage. Vẽ trust boundary, kiểm tra quyền theo lớp và tenant, phạm vi dữ liệu xuất, quyền đọc sau export, retention, nơi lưu tạm, logging. Tạo risk scenario cho bulk extraction, test giáo viên lớp A xuất lớp B, cập nhật evidence cho release.
+**Guided answer:** Add the export path to processes and flows returning data/batch artifacts or object storage. Draw trust boundaries, check class and tenant authorization, exported data scope, post-export read permissions, retention, temporary storage location, and logging. Create a risk scenario for bulk extraction, test a class A instructor exporting class B, and update release evidence.
 
-### Tình huống B – JWT hợp lệ nhưng sai tài nguyên
+### Scenario B – Valid JWT but Wrong Resource
 
-Học viên B có token hợp lệ, gọi `GET /api/submissions/{id}/file` với ID của A. Gateway xác minh signature thành công và service trả signed URL.
+Student B has a valid token and calls `GET /api/submissions/{id}/file` with A's ID. The gateway successfully verifies the signature and the service returns a signed URL.
 
-**Hỏi:** Điều gì sai trong threat model?
+**Question:** What is wrong in the threat model?
 
-**Đáp án định hướng:** Token hợp lệ mới chứng minh một phần **authentication**, không chứng minh **authorization theo bài nộp**. Tại process kiểm quyền cần có kiểm tra principal–object–policy; mở finding nếu evidence xác nhận thiếu control, thêm negative test và xác minh không cấp URL trái quyền.
+**Guided answer:** A valid token proves only part of **authentication**, not **per-submission authorization**. At the authorization process, there must be a principal–object–policy check; open a finding if evidence confirms a missing control, add negative tests, and verify no unauthorized URL is issued.
 
-### Tình huống C – Storage private nhưng signed URL lộ trong log
+### Scenario C – Private Storage but Signed URL Leaks in Logs
 
-Ứng dụng dùng bucket private. Một request thành công được ghi nguyên signed URL vào log tập trung, nhiều đội có quyền xem.
+The app uses a private bucket. A successful request logs the full signed URL to a centralized log accessible by multiple teams.
 
-**Hỏi:** Mối đe dọa có còn không?
+**Question:** Does the threat still exist?
 
-**Đáp án định hướng:** Có. URL mang quyền đọc trong thời hạn có thể bị sử dụng bởi người không được ủy quyền. DFD cần mô tả `F9–F12` cùng log sink (data store) hoặc luồng log tách riêng; đánh giá quyền đọc log, redaction, TTL, cơ chế revoke và dấu vết truy cập.
+**Guided answer:** Yes. A read-authorized URL within its validity window can be used by unauthorized persons. The DFD needs to depict `F9–F12` along with the log sink (data store) or a separate log flow; evaluate log read permissions, redaction, TTL, revocation mechanisms, and access trails.
 
-### Tình huống D – Provider đổi region
+### Scenario D – Provider Changes Region
 
-Nhà cung cấp storage chuyển vùng lưu dữ liệu học viên. Code Spring Boot không thay đổi.
+The storage provider moves the storage region for student data. Spring Boot code does not change.
 
-**Hỏi:** Có cần xem lại DFD không?
+**Question:** Does the DFD need to be revisited?
 
-**Đáp án định hướng:** Có thể có. Dù topology ứng dụng gần như cũ, **data flow boundary và giả định về nơi xử lý dữ liệu** đã thay đổi. Cập nhật metadata về region, bên xử lý, nghĩa vụ bảo vệ dữ liệu, hợp đồng và evidence phù hợp; đánh giá lại rủi ro nếu thay đổi là trọng yếu.
+**Guided answer:** Potentially yes. Although application topology is nearly unchanged, the **data flow boundary and assumptions about where data is processed** have changed. Update metadata on region, processors, data protection obligations, contracts, and appropriate evidence; re-evaluate risk if the change is material.
 
-### Tình huống E – Bộ test xanh nhưng thiếu URL direct access
+### Scenario E – Green Test Suite Missing Direct Access URL
 
-Test API `TC-SUB-02` trả `403` cho học viên B; tuy nhiên object storage có một public access path khác. Assessor tuyên bố objective đã đạt.
+API test `TC-SUB-02` returns `403` for student B; however, object storage has another public access path. The assessor declares the objective met.
 
-**Hỏi:** Vì sao kết luận chưa đủ?
+**Question:** Why is the conclusion insufficient?
 
-**Đáp án định hướng:** API test chỉ bao phủ một đường; DFD cho biết còn luồng tới data store/provider. Phải kiểm tra policy storage, public access, URL scope và những đường truy cập trực tiếp. Có thể một control pass trong scope nhưng security objective toàn diện chưa được chứng minh.
+**Guided answer:** The API test covers only one path; the DFD shows an additional flow to the data store/provider. Storage policy, public access, URL scope, and direct access paths must be inspected. One control may pass in scope while the overall security objective remains unproven.
 
-### Tình huống F – Một control đổi sau release
+### Scenario F – Control Relocated After Release
 
-Nhóm platform chuyển việc xác minh token từ gateway sang service để đơn giản deployment, nhưng DFD và test không cập nhật.
+The platform team moves token verification from the gateway to the service to simplify deployment, without updating the DFD or tests.
 
-**Hỏi:** Cần xem lại gì?
+**Question:** What needs to be reviewed?
 
-**Đáp án định hướng:** Cập nhật process chịu trách nhiệm, các flow/trust boundary mới, nguồn principal, issuer/audience validation, hành vi khi thiếu/invalid token, log, cấu hình và negative tests. Bằng chứng build cũ không tự chứng minh release mới có cùng hiệu lực.
+**Guided answer:** Update the responsible process, new flows/trust boundaries, principal source, issuer/audience validation, behavior on missing/invalid tokens, logs, configuration, and negative tests. Evidence from the old build does not automatically prove the new release has the same effectiveness.
 
-## 19. Checklist DFD phục vụ security assurance
+## 19. DFD Checklist for Security Assurance
 
-Trước khi đưa DFD vào gói đánh giá bảo mật, hãy kiểm tra:
+Before including a DFD in a security assessment package, verify:
 
-1. **Scope:** Hệ thống, chức năng, phiên bản, môi trường, thời gian và phần loại trừ có rõ?
-2. **Actors:** Đã có đủ người dùng, admin, service account, IdP, external/provider và fourth party trọng yếu?
-3. **Process:** Các bước xác thực, kiểm quyền, xử lý dữ liệu, ký/cấp quyền tạm, audit có được thể hiện khi cần?
-4. **Stores:** Metadata, object storage, queue, cache, logs và secrets store quan trọng có được mô hình hóa đúng?
-5. **Flows:** Mũi tên có hướng và tên **dữ liệu cụ thể**; request/response, direct access, async/batch đã được xét?
-6. **Boundaries:** Có nêu rõ nơi thay đổi quyền, tenant, nguồn danh tính, ownership và provider?
-7. **Classification:** Dữ liệu nhạy cảm, token, key reference, object ID, retention được ghi ở mức phù hợp?
-8. **Threats:** Các tình huống lạm dụng/bỏ qua control có gắn ID và đúng flow/process/boundary?
-9. **Risk assessment:** Likelihood/impact, existing controls, uncertainty và risk owner có được xác định theo phương pháp?
-10. **Requirements:** Mỗi threat trọng yếu có yêu cầu bảo mật, control dự kiến và acceptance criteria kiểm chứng được?
-11. **Evidence:** Test, review, audit/config snapshot gắn đúng build/environment, không nhầm “có control” với “control hiệu lực”?
-12. **Findings:** Lỗi phát hiện có owner, remediation, retest và quyết định rủi ro còn lại?
-13. **Level balancing:** Context và các mức phân rã nhất quán về luồng vào/ra và các external interfaces?
-14. **Ownership:** DFD có owner, người review, version, giả định và hạn xem lại?
-15. **Change trigger:** Có cơ chế cập nhật khi thêm API, thay IAM, storage provider, data category, incident hoặc release?
+1. **Scope:** Are the system, feature, version, environment, timeframe, and exclusions clear?
+2. **Actors:** Are users, admins, service accounts, IdP, external/providers, and critical fourth parties included?
+3. **Processes:** Are authentication, authorization, data processing, signing/temporary delegation, and auditing shown where needed?
+4. **Stores:** Are metadata, object storage, queues, caches, logs, and critical secret stores modeled accurately?
+5. **Flows:** Do arrows have directions and **specific data names**; are request/response, direct access, and async/batch considered?
+6. **Boundaries:** Are shifts in privilege, tenant, identity source, ownership, and provider clearly marked?
+7. **Classification:** Are sensitive data, tokens, key references, object IDs, and retention noted at an appropriate level?
+8. **Threats:** Do abuse/bypass scenarios have IDs and link to the right flows/processes/boundaries?
+9. **Risk assessment:** Are likelihood/impact, existing controls, uncertainty, and risk owners determined per methodology?
+10. **Requirements:** Does each significant threat have a security requirement, expected control, and verifiable acceptance criteria?
+11. **Evidence:** Are tests, reviews, and audit/config snapshots tied to the right build/environment without confusing "control exists" with "control effective"?
+12. **Findings:** Do discovered issues have owners, remediation, retests, and residual risk decisions?
+13. **Level balancing:** Are context and decomposed levels consistent on inbound/outbound flows and external interfaces?
+14. **Ownership:** Does the DFD have an owner, reviewers, version, assumptions, and review cadence?
+15. **Change triggers:** Is there a mechanism to update upon adding APIs, changing IAM, storage providers, data categories, incidents, or releases?
 
-**Kết luận học tập:** DFD giúp nhóm nhìn thấy **dữ liệu nào đi qua ranh giới nào** để đặt đúng câu hỏi bảo mật. Trong security assurance, giá trị của sơ đồ thể hiện ở khả năng **truy vết từ luồng dữ liệu đến rủi ro, yêu cầu, control, phép đánh giá, bằng chứng và quyết định khắc phục**. Sơ đồ cần được kiểm chứng theo triển khai thật và cập nhật khi hệ thống đổi thay.
+**Learning conclusion:** DFDs help teams see **which data crosses which boundaries** so they can ask the right security questions. In security assurance, the diagram's value lies in **traceability from data flows to risks, requirements, controls, assessments, evidence, and remediation decisions**. Diagrams must be verified against real implementations and updated as the system evolves.
 
-### Tài liệu tham khảo định hướng
+### Reference Guidance
 
-- **OWASP Threat Modeling Cheat Sheet:** hướng dẫn xác định system model, threat identification và controls; dùng làm tham chiếu cho workshop threat modeling.
-- **OWASP Application Security Verification Standard (ASVS):** tập yêu cầu xác minh bảo mật ứng dụng, giúp chuyển risk scenarios thành acceptance criteria.
-- **OWASP Web Security Testing Guide:** phương pháp kiểm thử các vấn đề quyền, session, configuration và những đường dữ liệu liên quan.
-- **Microsoft STRIDE threat modeling:** cách phân loại câu hỏi về giả mạo, sửa đổi, chối bỏ, lộ thông tin, từ chối dịch vụ và leo thang quyền.
-- **NIST SP 800-30:** hướng dẫn đánh giá rủi ro, nhận diện mối đe dọa, lỗ hổng, khả năng xảy ra, tác động và bất định.
-- **NIST SP 800-53 và SP 800-53A:** các security/privacy controls và phương pháp đánh giá hiệu lực.
-- **NIST SP 800-154 (bản dự thảo):** tài liệu tham khảo về mô hình hóa mối đe dọa theo cách tiếp cận tập trung dữ liệu; lưu ý trạng thái dự thảo khi viện dẫn.
+- **OWASP Threat Modeling Cheat Sheet:** guidance on defining system models, threat identification, and controls; useful as a reference for threat modeling workshops.
+- **OWASP Application Security Verification Standard (ASVS):** set of application security verification requirements, helping translate risk scenarios into acceptance criteria.
+- **OWASP Web Security Testing Guide:** testing methods for authorization, sessions, configuration, and related data paths.
+- **Microsoft STRIDE threat modeling:** categorization of questions covering spoofing, tampering, repudiation, information disclosure, denial of service, and elevation of privilege.
+- **NIST SP 800-30:** guidance on risk assessment, identifying threats, vulnerabilities, likelihood, impact, and uncertainty.
+- **NIST SP 800-53 and SP 800-53A:** security/privacy controls and effectiveness assessment methods.
+- **NIST SP 800-154 (draft):** reference on data-centric threat modeling; note its draft status when citing.
 
-Khi dùng các tài liệu này cho đánh giá chính thức, cần kiểm tra **phiên bản, phạm vi và yêu cầu áp dụng**. Các ID, kiến trúc và ví dụ trong bài là mô hình học tập; không có giá trị xác nhận mức bảo mật của một production system cụ thể khi chưa có bằng chứng thực tế.
+When using these documents for formal assessments, check **versions, scope, and applicable requirements**. The IDs, architectures, and examples in this lesson are learning models; they do not validate the security posture of any specific production system without actual evidence.

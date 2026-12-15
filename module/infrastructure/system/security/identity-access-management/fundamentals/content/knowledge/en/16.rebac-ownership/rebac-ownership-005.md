@@ -1,53 +1,53 @@
-# Team membership
+# Team Membership
 
-## 1. Team membership trong mô hình ReBAC
+## 1. Team Membership in the ReBAC Model
 
-Team membership biểu diễn quan hệ một danh tính thuộc về một nhóm cộng tác cụ thể. Trong IAM, quan hệ này thường tham gia vào việc cấp quyền trên repository, tài liệu, dự án hoặc không gian làm việc.
+Team membership represents the relationship where an identity belongs to a specific collaboration group. In IAM, this relationship commonly participates in granting permissions on repositories, documents, projects, or workspaces.
 
-Ví dụ, Lan là thành viên của team Backend. Một tài liệu thiết kế được chia sẻ quyền chỉnh sửa cho các thành viên của team Backend. Hệ thống có thể suy ra Lan được chỉnh sửa tài liệu mà không cần ghi thêm một quyền chỉnh sửa riêng cho Lan trên từng tài liệu.
+For example, Lan is a member of the Backend team. A design document is shared with edit permissions to members of the Backend team. The system can derive that Lan can edit the document without recording a separate edit permission for Lan on each document.
 
 ~~~text
-Lan là member của team Backend
-Team Backend được cấp editor trên tài liệu Thiết kế API
-=> Lan có quyền editor trên tài liệu Thiết kế API
+Lan is a member of team Backend
+Team Backend is granted editor on the API Design document
+=> Lan has editor permission on the API Design document
 ~~~
 
-Phép suy ra chỉ hợp lệ khi mô hình phân quyền định nghĩa rõ đường quan hệ đó. Việc một team tồn tại trong hệ thống nhân sự, một người xuất hiện trong cuộc trò chuyện hoặc tên phòng ban trùng với tên team không tự tạo quyền truy cập.
+The derivation is valid only when the authorization model explicitly defines that relationship path. A team existing in an HR system, a person appearing in a chat channel, or a department name matching a team name does not create access permissions automatically.
 
-ReBAC (Relationship-Based Access Control) sử dụng quan hệ giữa các thực thể để xác định quyền. Team membership là một quan hệ đầu vào; quyền trên tài nguyên là kết quả của mô hình cùng dữ liệu quan hệ hiện tại.
+ReBAC (Relationship-Based Access Control) uses relationships between entities to determine permissions. Team membership is an input relationship; permissions on a resource are the output of the model combined with current relationship data.
 
-Sau bài học, người học cần xác định được ai là thành viên trực tiếp hoặc gián tiếp, lần theo đường cấp quyền qua team, và giải thích điều gì thay đổi khi một người được thêm vào hoặc bị loại khỏi team.
+After this lesson, learners should be able to determine who is a direct or indirect member, trace permission-granting paths through teams, and explain what changes when someone is added to or removed from a team.
 
-## 2. Tách các khái niệm dễ bị nhầm
+## 2. Separating Commonly Confused Concepts
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| Identity | Chủ thể này là ai? | user:lan |
-| Team membership | Chủ thể thuộc team nào? | Lan là member của Backend |
-| Team role | Chủ thể có trách nhiệm gì trong team? | Minh là manager của Backend |
-| Resource permission | Chủ thể được làm gì với một đối tượng? | Backend có editor trên tài liệu API |
-| Resource ownership | Ai có các quyền của owner theo mô hình? | An là owner của tài liệu API |
-| Organization membership | Chủ thể thuộc tổ chức nào? | Lan là member của tenant A |
+| Identity | Who is this subject? | user:lan |
+| Team membership | Which team does the subject belong to? | Lan is a member of Backend |
+| Team role | What responsibility does the subject have in the team? | Minh is manager of Backend |
+| Resource permission | What can the subject do with an object? | Backend has editor on the API document |
+| Resource ownership | Who holds the owner permissions under the model? | An is owner of the API document |
+| Organization membership | Which organization does the subject belong to? | Lan is a member of tenant A |
 
-Một người có thể thuộc nhiều team và mang vai trò khác nhau trên từng team. “Manager của Backend” không có nghĩa “manager của mọi team”. Tương tự, là thành viên tổ chức không mặc nhiên được đọc mọi tài liệu thuộc tổ chức.
+One person can belong to multiple teams and hold different roles in each team. “Manager of Backend” does not mean “manager of all teams”. Similarly, being an organization member does not implicitly grant read access to every document in the organization.
 
-Membership cũng khác quyền sở hữu. Một team có thể sở hữu tài nguyên theo thiết kế của ứng dụng, nhưng quyền của thành viên trên tài nguyên đó vẫn cần được định nghĩa. Không nên suy ra rằng mọi member đều được chuyển ownership, xóa team hoặc thêm người khác.
+Membership also differs from ownership. A team can own a resource under an application's design, yet member permissions on that resource still must be defined. Never assume every member can transfer ownership, delete the team, or add others.
 
-### 2.1. Team không chỉ là một role toàn cục
+### 2.1. A Team Is Not Just a Global Role
 
-Một role toàn cục như platform-admin thường áp dụng ở phạm vi nền tảng. Team là một đối tượng có danh tính riêng, chẳng hạn Backend thuộc tenant A và Backend thuộc tenant B là hai team khác nhau.
+A global role such as platform-admin typically applies platform-wide. A team is an object with its own identity—for instance, Backend in tenant A and Backend in tenant B are two distinct teams.
 
-Có thể kết hợp RBAC và ReBAC: vai trò manager được gắn với một team cụ thể, còn quyền quản lý thành viên được suy ra từ vai trò đó. Điều cần tránh là kiểm tra một cờ “isManager” chung rồi cho phép người gọi sửa membership của team bất kỳ.
+RBAC and ReBAC can be combined: the manager role is attached to a specific team, and member-management permission is derived from that role. What must be avoided is checking a generic “isManager” flag and then letting the caller edit membership of any team.
 
-### 2.2. Phạm vi nghiệp vụ của team
+### 2.2. Business Scope of a Team
 
-Team có thể đại diện nhóm dự án, nhóm vận hành, nhóm trực ca hoặc đơn vị tổ chức. Cần chọn ý nghĩa trước khi quyết định ai được cấp membership.
+A team can represent a project group, operations group, on-call rotation, or organizational unit. Decide the intended meaning before deciding who may grant membership.
 
-Nếu membership mang theo quyền đọc dữ liệu tài chính, thao tác “thêm vào team” đồng thời là một thao tác cấp quyền tài chính. Giao diện quản trị nhóm trông đơn giản không làm giảm tác động bảo mật của thao tác này.
+If membership carries permission to read financial data, the “add to team” operation is simultaneously a financial-access-granting operation. A simple-looking group admin UI does not reduce the security impact of this action.
 
-## 3. Biểu diễn membership bằng relationship tuple
+## 3. Representing Membership with Relationship Tuples
 
-Một cách biểu diễn quan hệ phổ biến là bộ ba chủ thể, quan hệ và đối tượng. Trong các ví dụ của bài, dạng dễ đọc được viết như sau:
+A common way to represent relationships is a triple of subject, relation, and object. In this lesson's examples, the human-readable form is written as:
 
 ~~~text
 object#relation@subject
@@ -55,9 +55,9 @@ object#relation@subject
 team:tenant-a-backend#direct_member@user:lan
 ~~~
 
-Đọc từ phải sang trái: user Lan có quan hệ direct_member với team Backend của tenant A.
+Reading from right to left: user Lan has the direct_member relation with tenant A's Backend team.
 
-Khi biểu diễn dưới dạng JSON, tên field có thể là user, relation và object:
+When represented in JSON, field names may be user, relation, and object:
 
 ~~~json
 {
@@ -67,41 +67,41 @@ Khi biểu diễn dưới dạng JSON, tên field có thể là user, relation v
 }
 ~~~
 
-Các ID trong bài chỉ phục vụ minh họa. Trong hệ thống thực, cần dùng ID ổn định, duy nhất trong phạm vi đã chọn. Đổi tên hiển thị từ Backend thành Platform không nên vô tình tạo một team mới hoặc làm mất các quan hệ hiện có.
+IDs in this lesson are illustrative only. In real systems, use stable IDs unique within the chosen scope. Renaming the display name from Backend to Platform must not accidentally create a new team or break existing relationships.
 
-### 3.1. Team object và tập thành viên của team
+### 3.1. Team Object and the Team's Member Set
 
-Hai giá trị sau có ý nghĩa khác nhau:
+The following two values carry different meanings:
 
 ~~~text
 team:tenant-a-backend
 team:tenant-a-backend#member
 ~~~
 
-Giá trị thứ nhất định danh đối tượng team. Giá trị thứ hai biểu diễn tập những chủ thể có quan hệ member với team đó, thường được gọi là userset.
+The first value identifies the team object. The second represents the set of subjects having the member relation with that team, often called a userset.
 
-Khi chia sẻ tài liệu cho con người trong team, mô hình thường sử dụng tập thành viên. Chỉ ghi một team object làm chủ thể không tự bảo đảm rằng engine sẽ đi tiếp tới từng member; điều đó phụ thuộc kiểu quan hệ và quy tắc đã định nghĩa.
+When sharing a document with people in a team, the model typically uses the member set. Writing only a team object as the subject does not guarantee the engine will traverse to individual members; that depends on relation types and defined rules.
 
-OpenFGA mô tả cách gán một quan hệ trên tài nguyên cho tập thành viên của một team, rồi kiểm tra quyền của một người cụ thể qua chuỗi quan hệ ấy. [Hướng dẫn OpenFGA về User Groups](https://openfga.dev/docs/modeling/user-groups).
+OpenFGA describes assigning a relation on a resource to a team's member set and then checking an individual's permission through that relationship chain. [OpenFGA User Groups Guide](https://openfga.dev/docs/modeling/user-groups).
 
-### 3.2. Membership đã ghi và membership có hiệu lực
+### 3.2. Recorded Membership vs. Effective Membership
 
-Một quan hệ được lưu trực tiếp là dữ kiện. Một quan hệ có hiệu lực có thể được suy ra từ dữ kiện khác theo mô hình.
+A directly stored relationship is a fact. An effective relationship can be derived from other facts according to the model.
 
-Ví dụ, nếu mô hình quy định manager cũng là member, Minh có thể thuộc tập member dù không có tuple direct_member dành riêng cho Minh. Vì vậy, đọc danh sách các tuple direct_member không nhất thiết trả về toàn bộ thành viên có hiệu lực.
+For example, if the model states that managers are also members, Minh can belong to the member set without a dedicated direct_member tuple for Minh. Therefore, reading the list of direct_member tuples does not necessarily return all effective members.
 
-Cần phân biệt ít nhất hai câu hỏi:
+At least two questions must be distinguished:
 
 ~~~text
-Ai được gán trực tiếp vào team?
-Ai hiện được tính là member theo toàn bộ mô hình?
+Who is directly assigned to the team?
+Who is currently counted as a member under the full model?
 ~~~
 
-Sự phân biệt này ảnh hưởng đến màn hình quản trị, báo cáo quyền và thao tác thu hồi.
+This distinction affects admin screens, permission reports, and revocation operations.
 
-## 4. Mô hình minh họa: team cộng tác trên tài liệu
+## 4. Illustrative Model: Team Collaboration on Documents
 
-Xét hệ thống SaaS có nhiều tenant. Ví dụ dưới đây dùng cú pháp mô hình OpenFGA và các quan hệ do bài học tự đặt. Nó minh họa logic quyền; các ràng buộc tenant, trạng thái tài khoản và quản trị tuple sẽ được phân tích riêng.
+Consider a multi-tenant SaaS system. The example below uses OpenFGA modeling syntax and relations coined for this lesson. It illustrates permission logic; tenant constraints, account status, and tuple governance will be analyzed separately.
 
 ~~~text
 model
@@ -124,20 +124,20 @@ type document
     define can_share: owner
 ~~~
 
-Mô hình này chủ động chọn những quy tắc sau:
+This model intentionally chooses the following rules:
 
-- Người được gán direct_member là thành viên của team.
-- Manager cũng được tính là member.
-- Chỉ manager có can_manage_members trong phạm vi team.
-- Document có thể cấp editor hoặc viewer cho người dùng hoặc tập member của team.
-- Owner của document có editor, từ đó có viewer và có can_share.
-- Editor không tự có can_share hoặc can_manage_members.
+- Anyone assigned direct_member is a team member.
+- Manager is also counted as member.
+- Only manager has can_manage_members within the team scope.
+- Document can grant editor or viewer to a user or a team's member set.
+- Document owner has editor, hence viewer, and has can_share.
+- Editor does not automatically have can_share or can_manage_members.
 
-Đây là lựa chọn nghiệp vụ của ví dụ. Nếu manager chỉ quản trị danh sách thành viên và không được đọc tài liệu chia sẻ cho team, phải bỏ phần manager khỏi định nghĩa member hoặc dùng một quan hệ riêng phù hợp.
+These are business choices of the example. If a manager only administers the member roster and must not read documents shared with the team, remove manager from the member definition or use a separate appropriate relation.
 
-Trong OpenFGA, authorization model quy định kiểu và quan hệ có thể tồn tại; các relationship tuple cung cấp dữ liệu cụ thể để đánh giá. Cú pháp DSL là cách trình bày mô hình, còn API sử dụng dạng mô hình được hỗ trợ tương ứng. [Khái niệm cơ bản của OpenFGA](https://openfga.dev/docs/concepts).
+In OpenFGA, the authorization model defines what types and relations can exist; relationship tuples supply concrete data for evaluation. DSL syntax is a model presentation format, while APIs use the supported model representation. [OpenFGA Core Concepts](https://openfga.dev/docs/concepts).
 
-### 4.1. Dữ liệu ban đầu
+### 4.1. Initial Data
 
 ~~~json
 [
@@ -169,38 +169,38 @@ Trong OpenFGA, authorization model quy định kiểu và quan hệ có thể t�
 ]
 ~~~
 
-Chưa có quan hệ chia sẻ nào cho Frontend trên tài liệu này. Cũng chưa có quyền viewer riêng cho Lan ngoài đường đi qua Backend.
+No sharing relationship exists yet for Frontend on this document. Nor is there a separate viewer grant for Lan outside the path through Backend.
 
 ~~~mermaid
 flowchart LR
     L["user:lan"] -->|"direct_member"| B["team Backend"]
-    M["user:minh"] -->|"manager, suy ra member"| B
-    B -->|"member được cấp editor"| D["Tài liệu Thiết kế API"]
+    M["user:minh"] -->|"manager, derives member"| B
+    B -->|"member granted editor"| D["API Design Document"]
     A["user:an"] -->|"owner"| D
     H["user:ha"] -->|"direct_member"| F["team Frontend"]
 ~~~
 
-Sơ đồ mô tả đường cấp quyền về mặt nghiệp vụ, không quy định cấu trúc chỉ mục hoặc thuật toán lưu trữ nội bộ của engine.
+The diagram depicts permission-granting paths in business terms, without prescribing the engine's internal index structure or storage algorithms.
 
-### 4.2. Các kết quả mong đợi
+### 4.2. Expected Results
 
-| Chủ thể | Câu hỏi | Kết quả theo dữ liệu ban đầu |
+| Subject | Question | Result from Initial Data |
 | --- | --- | --- |
-| Lan | Là member của Backend? | Có, từ direct_member |
-| Lan | Được chỉnh sửa tài liệu API? | Có, qua Backend#member |
-| Lan | Được chia sẻ lại tài liệu API? | Không, chưa có owner |
-| Lan | Được quản lý member của Backend? | Không, chưa có manager |
-| Minh | Được chỉnh sửa tài liệu API? | Có, manager được tính là member |
-| Minh | Được quản lý member của Backend? | Có |
-| Hà | Được xem tài liệu API? | Không có đường cấp quyền |
-| An | Được xem và chia sẻ tài liệu API? | Có, từ owner |
-| An | Được quản lý member của Backend? | Không có quan hệ manager |
+| Lan | Is a member of Backend? | Yes, from direct_member |
+| Lan | Can edit the API document? | Yes, via Backend#member |
+| Lan | Can re-share the API document? | No, does not have owner |
+| Lan | Can manage Backend members? | No, does not have manager |
+| Minh | Can edit the API document? | Yes, manager counts as member |
+| Minh | Can manage Backend members? | Yes |
+| Hà | Can view the API document? | No permission-granting path |
+| An | Can view and share the API document? | Yes, from owner |
+| An | Can manage Backend members? | Has no manager relation |
 
-Kết quả “không có đường cấp quyền” giả định đây là toàn bộ dữ liệu liên quan và engine đã đánh giá thành công. Lỗi kết nối hoặc vượt giới hạn đánh giá không nên bị ghi nhận như một kết quả kiểm tra âm bình thường.
+The “no permission-granting path” result assumes this is all relevant data and the engine evaluated successfully. Connection errors or evaluation limit exhaustion should not be logged as ordinary negative check results.
 
-### 4.3. Kiểm tra membership và kiểm tra tài nguyên
+### 4.3. Membership Check vs. Resource Check
 
-Để hỏi Lan có thuộc Backend, truy vấn khái niệm là:
+To ask whether Lan belongs to Backend, the conceptual query is:
 
 ~~~json
 {
@@ -210,7 +210,7 @@ Kết quả “không có đường cấp quyền” giả định đây là to�
 }
 ~~~
 
-Để bảo vệ việc đọc tài liệu, cần hỏi đúng quan hệ trên tài liệu:
+To protect reading the document, query the right relation on the document:
 
 ~~~json
 {
@@ -220,119 +220,119 @@ Kết quả “không có đường cấp quyền” giả định đây là to�
 }
 ~~~
 
-Biết Lan là member của Backend chưa đủ để cho Lan đọc tài liệu bất kỳ. Phải có quan hệ từ team tới đúng tài nguyên và đúng loại quyền.
+Knowing Lan is a member of Backend is not enough to let Lan read any document. There must be a relationship from the team to the right resource and the right permission type.
 
-Ngược lại, không bắt buộc Lan phải thuộc Backend mới đọc được mọi tài liệu. Lan có thể là owner hoặc được cấp quyền trực tiếp theo mô hình. Kiểm tra tài nguyên cho phép engine xét đầy đủ những đường cấp quyền hợp lệ.
+Conversely, Lan does not have to belong to Backend to read every document. Lan might be the owner or granted permission directly under the model. Checking on the resource lets the engine evaluate all valid permission-granting paths.
 
-## 5. Vì sao cấp quyền qua team hữu ích?
+## 5. Why Granting Permissions Through Teams Is Useful
 
-Giả sử 80 người cần chỉnh sửa 300 tài liệu của một dự án. Ghi một quyền riêng cho từng người trên từng tài liệu có thể tạo đến 24.000 quan hệ chia sẻ nếu tất cả đều có quyền trên tất cả tài liệu.
+Suppose 80 people need to edit 300 documents in a project. Recording a separate permission for each person on each document can create up to 24,000 sharing relationships if everyone has access to every document.
 
-Trong mô hình team đơn giản, có thể dùng 80 quan hệ membership và 300 quan hệ chia sẻ cho tập thành viên. Đây là phép so sánh số dữ kiện của ví dụ; chi phí kiểm tra thực tế còn tùy mô hình, chỉ mục, cache và engine.
+In a simple team model, 80 membership relationships and 300 sharing relationships to the member set can be used. This is a comparison of fact counts for the example; actual check cost depends on the model, indexes, caches, and engine.
 
-Lợi ích quản trị đáng chú ý là khi thêm một người vào team, người đó nhận những quyền mà mô hình cho member của team. Khi gỡ một đường membership, hệ thống không cần sửa từng tài liệu để loại bỏ đúng đường cấp quyền ấy.
+A notable administrative benefit is that adding one person to the team gives them the permissions the model grants to team members. When removing a membership edge, the system does not need to edit every document to strip that specific permission path.
 
-Tuy nhiên, tính tiện lợi này cũng tạo phạm vi ảnh hưởng lớn. Nếu Backend đang được chia sẻ nhiều tài liệu nhạy cảm, thêm nhầm một người vào Backend có thể mở quyền trên toàn bộ tập tài nguyên đó.
+However, this convenience also creates a large blast radius. If Backend is shared on many sensitive documents, mistakenly adding one person to Backend can open access across that entire set of resources.
 
-Nguyên tắc ít quyền nhất áp dụng cho cả việc thiết kế team: không nên gom mọi người vào một team rất rộng rồi chia sẻ tài nguyên nhạy cảm cho team đó chỉ để giảm số tuple.
+The principle of least privilege applies to team design as well: do not dump everyone into one very broad team and share sensitive resources with that team just to reduce tuple counts.
 
-## 6. Thêm, mời và kích hoạt thành viên
+## 6. Adding, Inviting, and Activating Members
 
-### 6.1. Lời mời chưa phải membership có hiệu lực
+### 6.1. An Invitation Is Not Yet an Active Membership
 
-Một luồng mời thường có các trạng thái:
+An invitation flow typically has states:
 
 ~~~text
 INVITED -> ACTIVE -> REMOVED
         -> EXPIRED
 ~~~
 
-Đây là mô hình trạng thái nghiệp vụ tham khảo, không phải trạng thái được engine ReBAC tự tạo sẵn.
+This is a reference business state model, not states automatically created by a ReBAC engine.
 
-Nếu chỉ membership ACTIVE mới được cấp quyền, tuple direct_member nên được tạo khi lời mời đã được chấp nhận và những kiểm tra cần thiết đã hoàn tất. Không tạo tuple có hiệu lực ngay khi gửi email nếu người nhận chưa được xác minh hoặc chưa đáp ứng điều kiện tham gia.
+If only ACTIVE memberships grant permissions, the direct_member tuple should be created once the invitation is accepted and required checks complete. Do not create an active tuple immediately upon sending an email if the recipient has not yet been verified or met joining conditions.
 
-Email có thể dùng để gửi lời mời, nhưng danh tính được cấp membership cần gắn với tài khoản ổn định sau khi kiểm chứng. Không dựa vào tên hiển thị hoặc một địa chỉ chưa xác minh do client tự nhập để chọn chủ thể được cấp quyền.
+Email can be used to deliver invitations, but the identity granted membership must bind to a stable account after verification. Do not rely on a display name or an unverified client-entered address to choose the subject granted permissions.
 
-Lời mời cũng cần được ràng buộc với team, tenant, người nhận và thời hạn phù hợp. Người đang có quyền nhận lời mời không vì thế có quyền thay team đích trong request chấp nhận.
+Invitations must also be bound to the appropriate team, tenant, recipient, and expiration. Someone entitled to accept an invitation does not thereby get to swap the target team in the acceptance request.
 
-### 6.2. Ai có quyền thêm người?
+### 6.2. Who Has Permission to Add People?
 
-Trước khi thêm Lan vào Backend, backend cần kiểm tra người thực hiện có quyền quản lý membership của Backend hay không.
+Before adding Lan to Backend, the backend must verify whether the actor has permission to manage Backend's membership.
 
-Trong mô hình minh họa, kiểm tra can_manage_members cho actor trên team là một bước. Ngoài ra, cần xác minh tài khoản đích hợp lệ, thuộc phạm vi tổ chức được phép và không vi phạm quy định về khách bên ngoài.
+In the illustrative model, checking can_manage_members for the actor on the team is one step. Additionally, verify that the target account is valid, belongs to an allowed organization scope, and does not violate external guest policies.
 
-Một manager của Backend không tự được phép:
+A manager of Backend is not automatically permitted to:
 
-- Thêm người vào Frontend.
-- Cấp vai trò manager cho người khác nếu ứng dụng chỉ cho quản lý member thông thường.
-- Mời tài khoản thuộc tenant khác khi chưa có quy trình khách.
-- Sửa trực tiếp owner hoặc editor của tài liệu không do mình quản lý.
+- Add people to Frontend.
+- Grant the manager role to others if the application only allows managing regular members.
+- Invite accounts from another tenant without a guest workflow.
+- Directly edit owners or editors of documents they do not manage.
 
-Quan hệ can_manage_members trong mô hình là một quyền khái quát. Ứng dụng cần định nghĩa rõ nó bao gồm hành động nào. Có thể tách can_add_member, can_remove_member và can_assign_manager khi mức nhạy cảm khác nhau.
+The can_manage_members relation in the model is a broad permission. The application must define exactly which actions it covers. It can be split into can_add_member, can_remove_member, and can_assign_manager when sensitivity levels differ.
 
-### 6.3. Không mở API ghi tuple tùy ý cho người dùng
+### 6.3. Do Not Expose Arbitrary Tuple-Write APIs to Users
 
-Engine chấp nhận một tuple đúng kiểu không có nghĩa người gọi được phép tạo tuple ấy về mặt nghiệp vụ.
+Just because the engine accepts a well-typed tuple does not mean the caller is business-authorized to create that tuple.
 
-Nếu client có thể gửi mọi object, relation và user tới một API ghi quan hệ có đặc quyền, một người có thể tự ghi mình thành manager hoặc owner. Backend cần ánh xạ từng thao tác được hỗ trợ sang những thay đổi quan hệ cụ thể, sau khi kiểm tra quyền.
+If a client can send arbitrary object, relation, and user fields to a privileged relationship-write API, someone can write themselves as manager or owner. The backend must map each supported operation to specific relationship changes after authorization checks.
 
-Ví dụ, endpoint thêm member chỉ được tạo direct_member trên team đích đã kiểm chứng. Nó không nhận relation tự do từ client rồi ghi nguyên vẹn bằng credential dịch vụ.
+For example, the add-member endpoint may create only direct_member on a verified target team. It must not accept a free-form relation from the client and write it verbatim using service credentials.
 
-## 7. Thu hồi membership và những quyền còn lại
+## 7. Revoking Membership and Remaining Permissions
 
-### 7.1. Xóa một cạnh cấp quyền
+### 7.1. Deleting One Permission-Granting Edge
 
-Với dữ liệu ban đầu, xóa tuple:
+With the initial data, deleting the tuple:
 
 ~~~text
 team:tenant-a-backend#direct_member@user:lan
 ~~~
 
-sẽ loại bỏ đường Lan -> Backend#member -> editor của tài liệu API. Nếu không có đường nào khác và dữ liệu mới đã có hiệu lực tại lần kiểm tra, Lan không còn quyền qua đường đó.
+removes the path Lan -> Backend#member -> editor of the API document. If no other path exists and the new data has taken effect at check time, Lan no longer has permission through that path.
 
-Điều này không đồng nghĩa “Lan bị cấm trên mọi tài nguyên”. Mô hình trên cấp quyền theo các đường có thể tồn tại song song.
+This does not mean “Lan is banned on every resource”. The model above grants permissions via paths that can exist in parallel.
 
-### 7.2. Các đường thay thế
+### 7.2. Alternative Paths
 
-Giả sử sau đó An chia sẻ viewer trực tiếp cho Lan:
+Suppose An later shares direct viewer with Lan:
 
 ~~~text
 document:tenant-a-api-design#viewer@user:lan
 ~~~
 
-Khi Lan bị gỡ khỏi Backend, Lan vẫn có viewer trực tiếp nhưng mất editor nếu không còn đường editor khác. Việc này phù hợp với mô hình; nó không chứng minh thao tác xóa membership thất bại.
+When Lan is removed from Backend, Lan still has direct viewer while losing editor if no other editor path exists. This matches the model; it does not prove the membership deletion failed.
 
-Tương tự, Lan có thể vẫn là member của team khác đang được chia sẻ tài liệu, là manager của Backend hoặc là owner của tài liệu.
+Similarly, Lan may still be a member of another team shared on the document, manager of Backend, or owner of the document.
 
-Một màn hình quản trị nên diễn đạt chính xác thao tác: “Gỡ khỏi team Backend” chỉ thay quan hệ đó. Nếu yêu cầu là thu hồi mọi quyền trên tài liệu, phải tìm các nguồn cấp quyền liên quan và xử lý theo quyền quản trị được cấp.
+An admin screen should accurately describe the operation: “Remove from team Backend” changes only that relationship. If the requirement is to revoke all permissions on a document, locate the relevant permission sources and handle them under granted administrative permissions.
 
-### 7.3. Quyền manager cũng có thể duy trì membership
+### 7.3. Manager Role Can Also Sustain Membership
 
-Trong mô hình, member = direct_member hoặc manager. Do đó, xóa direct_member của Minh không loại Minh khỏi member nếu Minh còn manager.
+In the model, member = direct_member or manager. Consequently, deleting Minh's direct_member does not remove Minh from member if Minh still has manager.
 
-Cần xác định yêu cầu là:
+Determine whether the requirement is:
 
 ~~~text
-Gỡ assignment direct_member
-hay
-Loại bỏ mọi vai trò làm chủ thể được tính là member của team?
+Remove direct_member assignment
+or
+Remove every role causing the subject to count as a team member?
 ~~~
 
-Hai thao tác khác nhau và có thể cần quyền khác nhau. Không tự xóa vai trò manager chỉ vì giao diện gửi yêu cầu xóa direct_member.
+These are two different operations and may require different permissions. Do not automatically delete the manager role just because the UI sent a request to remove direct_member.
 
-### 7.4. Khóa tài khoản và gỡ team là hai cơ chế
+### 7.4. Locking an Account vs. Removing from a Team
 
-Khóa một tài khoản có thể cần chặn mọi request, kể cả những quyền trực tiếp còn tồn tại trong graph. Một lớp kiểm tra trạng thái danh tính hoặc một điều kiện tương đương trong mô hình phải được thực thi theo thiết kế.
+Locking an account may need to block every request, including direct permissions remaining in the graph. An identity-status check layer or equivalent condition in the model must be enforced by design.
 
-Ngược lại, gỡ khỏi một team không nên vô tình khóa tài khoản hoặc xóa những quyền hợp lệ ở team khác.
+Conversely, removing someone from a team should not accidentally lock their account or delete valid permissions in other teams.
 
-Trong xử lý nhân viên rời tổ chức, cần phối hợp phiên đăng nhập, token, membership, direct grant và quyền sở hữu. Chỉ xóa một tuple team không đại diện cho toàn bộ quy trình offboarding.
+When handling employee offboarding, coordinate login sessions, tokens, memberships, direct grants, and ownership. Deleting a single team tuple does not represent the entire offboarding process.
 
-## 8. Team lồng nhau và chiều suy ra membership
+## 8. Nested Teams and Membership Derivation Direction
 
-### 8.1. Định nghĩa tường minh việc lồng team
+### 8.1. Explicitly Defining Team Nesting
 
-Giả sử mọi member của Backend cũng được tính là member của Engineering. Có thể mở rộng phần direct_member trong mô hình như sau:
+Suppose every member of Backend also counts as a member of Engineering. We can extend direct_member in the model as follows:
 
 ~~~text
 type team
@@ -343,118 +343,118 @@ type team
     define can_manage_members: manager
 ~~~
 
-Sau đó ghi:
+Then write:
 
 ~~~text
 team:tenant-a-engineering#direct_member@team:tenant-a-backend#member
 ~~~
 
-Điều này đưa tập member của Backend vào tập member của Engineering. Nếu Lan thuộc Backend, Lan có thể được suy ra là member của Engineering.
+This brings Backend's member set into Engineering's member set. If Lan belongs to Backend, Lan can be derived as a member of Engineering.
 
 ~~~text
 Lan -> member Backend -> member Engineering
 ~~~
 
-Chiều ngược lại không tự đúng. Một người chỉ là member của Engineering không vì thế là member của Backend.
+The reverse direction does not hold automatically. Someone who is only a member of Engineering is not thereby a member of Backend.
 
-Sau khi mở rộng kiểu, một direct_member assignment có thể trỏ tới người dùng hoặc một userset. Vì vậy, “được gán trực tiếp” lúc này mô tả một cạnh dữ liệu được ghi, không khẳng định mọi người có hiệu lực đều được gán trực tiếp bằng user ID.
+After extending the type, a direct_member assignment can point to a user or a userset. Therefore, “directly assigned” now describes a recorded data edge, not an assertion that every effective person is directly assigned by user ID.
 
-### 8.2. Cấu trúc tổ chức không tự tạo quyền quản trị
+### 8.2. Organizational Structure Does Not Auto-Create Administrative Permissions
 
-Backend nằm trong Engineering về cơ cấu công ty chưa đủ để suy ra mọi quan hệ quyền.
+Backend sitting under Engineering on an org chart is not enough to derive all permission relationships.
 
-Trong mô hình trên, member được lan truyền qua tuple userset, nhưng manager và can_manage_members không kế thừa theo cấu trúc đó. Manager của Engineering chưa chắc được quản trị membership của Backend.
+In the model above, member propagates via userset tuples, whereas manager and can_manage_members do not inherit along that structure. An Engineering manager is not automatically allowed to administer Backend's memberships.
 
-Ngược lại, manager của Backend có thể tác động gián tiếp tới những tài nguyên chia sẻ cho Engineering bằng cách thêm người vào Backend. Vì vậy, việc lồng một team vào team khác cũng là một thay đổi quyền có phạm vi ảnh hưởng cần xem xét.
+Conversely, a Backend manager can indirectly affect resources shared with Engineering by adding people to Backend. Therefore, nesting one team inside another is also a permission change whose blast radius must be reviewed.
 
-### 8.3. Nhiều đường và chu trình
+### 8.3. Multiple Paths and Cycles
 
-Nếu Lan thuộc cả Backend và Security, và cả hai đều là thành phần của Engineering, xóa membership Backend có thể vẫn để lại đường qua Security.
+If Lan belongs to both Backend and Security, and both are part of Engineering, removing Backend membership can still leave a path through Security.
 
-Không được dừng phân tích ở đường đầu tiên đã bị xóa rồi kết luận tất cả quyền đã mất.
+Never stop analysis at the first path removed and conclude all permissions are gone.
 
-Ứng dụng có thể chọn cấm chu trình team lồng nhau và giới hạn độ sâu hợp lệ. Khi thêm cạnh mới, cần kiểm tra nó có tạo một vòng hay không. Với thay đổi đồng thời, hai kiểm tra độc lập có thể cùng vượt qua rồi tạo vòng; cơ chế ghi phải xử lý cả khả năng đó.
+The application may choose to forbid nested-team cycles and bound valid depth. When adding a new edge, check whether it forms a loop. Under concurrent updates, two independent checks can both pass and still create a cycle; the write mechanism must handle that possibility as well.
 
-Giới hạn độ sâu hoặc thời gian đánh giá của engine không thay thế chính sách quản trị cấu trúc team. Nếu truy vấn gặp lỗi hoặc vượt giới hạn, backend cần xử lý theo hợp đồng lỗi, không tự chuyển thành cho phép.
+Engine depth or evaluation time limits do not replace team-structure governance policies. If a query errors or hits a limit, the backend must handle it per the error contract rather than turning it into an allow.
 
-## 9. Tenant boundary và nguồn dữ liệu tin cậy
+## 9. Tenant Boundaries and Trusted Data Sources
 
-Mô hình OpenFGA minh họa ở trên chưa có ràng buộc tenant. Tiền tố tenant-a trong ID giúp con người đọc dữ liệu; tự nó không ngăn một tuple chia sẻ từ tài liệu tenant A tới team tenant B.
+The illustrative OpenFGA model above does not yet enforce tenant constraints. The tenant-a prefix in IDs helps humans read data; by itself it does not stop a sharing tuple from a tenant A document to a tenant B team.
 
-Thiết kế cần bảo vệ ít nhất ba nhóm thay đổi:
+The design must protect at least three groups of changes:
 
-1. Thêm danh tính vào team đúng phạm vi tenant.
-2. Lồng team vào team khác theo quy tắc cùng tenant hoặc hợp tác liên tenant đã được phê duyệt.
-3. Chia sẻ tài nguyên cho user hoặc team có quyền nhận chia sẻ đó.
+1. Adding an identity to a team in the right tenant scope.
+2. Nesting a team into another team per same-tenant rules or approved cross-tenant collaboration.
+3. Sharing resources with users or teams authorized to receive that share.
 
-Nếu chỉ kiểm tra cùng tenant khi thêm member nhưng cho phép chia sẻ tài liệu tùy ý, tài nguyên vẫn có thể bị lộ qua một team bên ngoài.
+Checking same-tenant only when adding members while allowing arbitrary document sharing still allows resources to leak through an external team.
 
-Backend phải lấy tenant của tài nguyên và team từ dữ liệu được quản trị, không coi header tenant hoặc prefix do client gửi là bằng chứng. Khi cần cơ chế khách bên ngoài, phải xác định rõ tenant chủ tài nguyên, danh tính khách, thời hạn và phạm vi được cấp.
+The backend must obtain resource and team tenants from governed data, never treating client-sent tenant headers or prefixes as proof. When an external guest mechanism is needed, clearly specify the resource-owning tenant, guest identity, duration, and granted scope.
 
-Có thể đưa thêm quan hệ organization vào graph và kết hợp điều kiện để giới hạn quyền, hoặc giữ một số ràng buộc ở lớp nghiệp vụ. Dù chọn cách nào, cần kiểm tra tại mọi đường ghi liên quan và tại điểm thực thi quyền phù hợp.
+Organization relationships can be added to the graph and combined with conditions to restrict permissions, or some constraints kept in the business layer. Either way, enforce checks on every relevant write path and at appropriate permission enforcement points.
 
-Trạng thái tài khoản, tenant hiện hành của phiên và yêu cầu MFA có thể là các điều kiện bổ sung ngoài membership. Một đường ReBAC hợp lệ không tự chứng minh rằng phiên hiện tại đáp ứng mọi yêu cầu để xuất dữ liệu hoặc thực hiện thao tác đặc quyền.
+Account status, the session's active tenant, and MFA requirements may be additional conditions beyond membership. A valid ReBAC path does not prove the current session satisfies every requirement to export data or perform a privileged operation.
 
-## 10. Chọn nguồn chuẩn cho membership
+## 10. Choosing the Authoritative Source for Membership
 
-### 10.1. Dữ liệu nghiệp vụ và graph phân quyền
+### 10.1. Business Data and Authorization Graph
 
-Membership có thể được quản trị trực tiếp trong ứng dụng hoặc đồng bộ từ hệ thống danh tính bên ngoài. Cần xác định nguồn nào có thẩm quyền cho từng loại assignment.
+Membership can be administered directly in the application or synchronized from an external identity system. Decide which source is authoritative for each assignment type.
 
-Một kiến trúc tham khảo có:
-
-~~~text
-Nguồn chuẩn membership
-    -> sự kiện thay đổi có thứ tự
-    -> bộ đồng bộ quan hệ
-    -> graph phục vụ kiểm tra quyền
-~~~
-
-Graph có thể là nơi lưu dữ kiện chuẩn hoặc là một bản chiếu phục vụ truy vấn. Không nên vừa cho người quản trị sửa trực tiếp trong graph, vừa có một tác vụ đồng bộ ghi đè từ hệ thống khác mà không có quy tắc giải quyết xung đột.
-
-Thông tin như người mời, lý do thêm, ngày phê duyệt và nguồn đồng bộ thường cần nằm trong hồ sơ nghiệp vụ hoặc audit. Tuple cơ bản chỉ biểu diễn quan hệ; đừng giả định nó tự chứa toàn bộ lịch sử quản trị.
-
-### 10.2. Nhiều nguồn cùng cấp một membership
-
-Lan có thể được thêm vào Backend theo hai nguồn:
+A reference architecture has:
 
 ~~~text
-Nguồn 1: nhóm đồng bộ từ hệ thống danh tính
-Nguồn 2: assignment thủ công đã được duyệt
+Authoritative membership source
+    -> ordered change events
+    -> relationship synchronizer
+    -> graph serving permission checks
 ~~~
 
-Nếu cả hai đều biểu diễn cùng một tuple direct_member, graph có thể chỉ lưu một quan hệ. Khi nguồn 1 báo gỡ, không nên xóa tuple nếu nguồn 2 vẫn còn hiệu lực theo chính sách.
+The graph can be either the authoritative store of facts or a projection serving queries. Do not let administrators edit directly in the graph while a sync job simultaneously overwrites from another system without conflict resolution rules.
 
-Cần quản lý provenance của từng grant ở nguồn chuẩn, rồi tính membership tổng hợp:
+Information such as inviter, addition reason, approval date, and sync source usually needs to live in business records or audit logs. Basic tuples represent only relationships; do not assume they automatically contain full administrative history.
+
+### 10.2. Multiple Sources Granting the Same Membership
+
+Lan might be added to Backend by two sources:
+
+~~~text
+Source 1: group synced from identity system
+Source 2: approved manual assignment
+~~~
+
+If both produce the same direct_member tuple, the graph may store only one relationship. When source 1 signals removal, do not delete the tuple if source 2 remains valid under policy.
+
+Track provenance of each grant at the authoritative source, then compute effective membership:
 
 ~~~text
 effective_direct_membership(user, team)
-    = tồn tại ít nhất một grant hợp lệ cho user và team
+    = at least one valid grant exists for user and team
 ~~~
 
-Đó là quy tắc hợp của ví dụ. Nếu hệ thống cần chặn một nguồn cấp hoặc có trạng thái cấm, phải mô hình hóa riêng thay vì giả định việc xóa một grant sẽ phủ định mọi grant còn lại.
+That is the union rule of the example. If the system needs to block a granting source or support a banned state, model it explicitly instead of assuming deleting one grant negates all remaining grants.
 
-Chỉ dùng một bộ đếm mà không giữ định danh grant dễ gây sai khi xử lý sự kiện lặp, thiếu hoặc đến sai thứ tự. Một tập grant có ID ổn định cùng cơ chế đối chiếu thường dễ truy vết hơn.
+Using only a reference counter without keeping grant identifiers easily goes wrong under duplicate, missing, or out-of-order events. A grant set with stable IDs and reconciliation is usually easier to trace.
 
-### 10.3. Định danh ổn định và xóa team
+### 10.3. Stable Identifiers and Deleting Teams
 
-Không dùng email hoặc tên team làm ID có thể bị tái sử dụng mà thiếu quy tắc. Nếu team Backend bị xóa rồi một team mới cùng tên được tạo, team mới không nên thừa hưởng mọi chia sẻ cũ chỉ vì dùng lại ID.
+Do not use email or team names as reusable IDs without rules. If team Backend is deleted and a new team with the same name is created, the new team must not inherit all old shares merely by reusing the ID.
 
-Khi xóa team, cần xác định cách xử lý:
+When deleting a team, define how to handle:
 
-- Membership và các vai trò quản trị của team.
-- Quan hệ lồng team vào hoặc từ team khác.
-- Những tài nguyên đã chia sẻ cho userset của team.
-- Ownership của tài nguyên nếu sản phẩm cho team làm owner.
-- Audit và nghĩa vụ lưu lịch sử.
+- Team memberships and administrative roles.
+- Nesting relationships into or from other teams.
+- Resources shared with the team's userset.
+- Resource ownership if the product allows teams as owners.
+- Audits and history retention obligations.
 
-Đổi tên hiển thị thường không thay ID. Xóa và tạo lại là vòng đời khác, cần xử lý những tham chiếu cũ phù hợp.
+Changing a display name typically does not change the ID. Deleting and recreating is a different lifecycle and requires handling stale references appropriately.
 
-## 11. Thiết kế thao tác thay đổi membership
+## 11. Designing Membership Modification Operations
 
-### 11.1. Luồng thêm thành viên
+### 11.1. Add-Member Flow
 
-Mã giả sau minh họa một ứng dụng có nguồn chuẩn nghiệp vụ và graph được đồng bộ qua outbox. Đây là thiết kế tham khảo, không phải API hoặc bảo đảm transaction của OpenFGA.
+The following pseudocode illustrates an application with a business authoritative source and a graph synchronized via outbox. This is a reference design, not an OpenFGA API or transaction guarantee.
 
 ~~~text
 addMember(actorSession, teamId, targetUserId, requestId):
@@ -484,116 +484,116 @@ addMember(actorSession, teamId, targetUserId, requestId):
     return synchronization status
 ~~~
 
-Trong thiết kế này, kiểm tra quyền diễn ra trước transaction nghiệp vụ. Nếu quyền của actor có thể bị thay đổi đồng thời, cần bổ sung cơ chế phù hợp như xác minh phiên bản quyền, kiểm tra lại ở điểm cam kết hoặc một quy trình ghi có mức nhất quán được thiết kế rõ.
+In this design, the permission check occurs before the business transaction. If the actor's permissions can change concurrently, add appropriate safeguards such as permission version verification, re-checking at the commit point, or a write workflow with explicitly designed consistency.
 
-Không có một transaction cục bộ nào tự bảo đảm tính nguyên tử trên cả cơ sở dữ liệu ứng dụng, nguồn danh tính và engine graph độc lập.
+No single local transaction automatically guarantees atomicity across the application database, identity source, and independent graph engine.
 
-Nếu API trả về trước khi graph cập nhật, response cần phân biệt “thay đổi đã được ghi nhận” với “quyền đã có hiệu lực tại mọi điểm kiểm tra”. Giao diện nên phản ánh trạng thái thực tế của luồng đồng bộ.
+If the API returns before the graph updates, the response must distinguish “change recorded” from “permission effective at all check points”. The UI should reflect the actual state of the sync flow.
 
-### 11.2. Idempotency và sự kiện đến sai thứ tự
+### 11.2. Idempotency and Out-of-Order Events
 
-Client có thể gửi lại request khi mất phản hồi. Cùng một requestId và cùng nội dung nên được xử lý nhất quán, tránh tạo thêm grant hoặc audit nghiệp vụ trùng không cần thiết.
+Clients may retry requests when responses are lost. The same requestId with the same input should be handled consistently to avoid creating duplicate grants or unnecessary duplicate business audits.
 
-Sự kiện thay đổi cũng có thể được chuyển nhiều lần:
-
-~~~text
-version 41: ADD Lan vào Backend
-version 42: REMOVE grant của Lan khỏi Backend
-~~~
-
-Nếu sự kiện 41 đến sau 42 và bộ đồng bộ không kiểm tra thứ tự, membership cũ có thể xuất hiện trở lại.
-
-Có thể dùng version theo phạm vi tổng hợp phù hợp, kiểm tra trạng thái mới nhất tại nguồn chuẩn, hoặc cơ chế xử lý tuần tự. Không chỉ dựa vào thời gian trên máy gửi để giải quyết mọi xung đột.
-
-Tác vụ reconciliation định kỳ có thể so sánh nguồn chuẩn với graph để phát hiện dữ kiện thiếu hoặc thừa. Nó cần tuân thủ chính sách nhiều nguồn grant, tránh xóa assignment hợp lệ chỉ vì một nguồn không liệt kê assignment đó.
-
-### 11.3. Tránh làm team mất người quản trị cuối cùng
-
-Nếu sản phẩm yêu cầu mỗi team phải còn ít nhất một manager, việc gỡ manager cuối cần được kiểm soát.
-
-Hai manager cùng rời team là một tình huống đồng thời quan trọng. Mỗi request có thể nhìn thấy “còn một manager khác”, nhưng cả hai cùng được ghi thì team không còn manager.
-
-Điều kiện này cần được bảo vệ ở nơi ghi trạng thái chuẩn bằng transaction, khóa hoặc kiểm tra phiên bản phù hợp. Một lần đếm ở giao diện không bảo đảm bất biến.
-
-Team đang được khóa, lưu trữ hoặc chuyển ownership cũng có thể cần những quy tắc riêng. Không suy ra quyền quản trị team chỉ từ việc một người đang sở hữu một tài liệu của team.
-
-## 12. Độ mới dữ liệu và thời gian thu hồi quyền
-
-### 12.1. Xóa membership chưa chắc lập tức đổi mọi kết quả
-
-Giả sử Lan bị gỡ khỏi Backend lúc T0. Backend ứng dụng, graph và các cache có thể quan sát thay đổi ở những thời điểm khác nhau.
+Change events can also be delivered multiple times:
 
 ~~~text
-T0: Nguồn chuẩn ghi nhận gỡ membership
-T1: Sự kiện đến bộ đồng bộ
-T2: Graph ghi nhận tuple bị xóa
-T3: Điểm kiểm tra đọc trạng thái mới hoặc cache cũ hết hiệu lực
+version 41: ADD Lan to Backend
+version 42: REMOVE Lan's grant from Backend
 ~~~
 
-Cần xác định cam kết thu hồi quyền từ thời điểm nào và ở phạm vi nào. “Đã xóa trong database” chưa mô tả đầy đủ cửa sổ còn quyền khi request vẫn dùng cache hoặc graph chưa cập nhật.
+If event 41 arrives after 42 and the synchronizer does not check order, the old membership can reappear.
 
-OpenFGA có lựa chọn nhất quán khi truy vấn. Theo tài liệu, MINIMIZE_LATENCY có thể sử dụng cache, còn HIGHER_CONSISTENCY bỏ qua cache để đọc database. [Tài liệu OpenFGA về Query Consistency](https://openfga.dev/docs/interacting/consistency).
+Use versions scoped to an appropriate aggregate, query the latest state at the authoritative source, or serialize processing. Do not rely solely on sender wall-clock timestamps to resolve all conflicts.
 
-Chọn cách đọc mới hơn trong engine không làm xuất hiện một sự kiện còn chưa được đồng bộ tới engine, và không tự xóa cache nằm ở gateway hoặc ứng dụng. Cần xét toàn bộ đường dữ liệu.
+Periodic reconciliation jobs can compare the authoritative source against the graph to detect missing or extra facts. They must respect multi-source grant policies, avoiding deleting valid assignments just because one source does not list them.
 
-### 12.2. Những cache cần xem xét
+### 11.3. Preventing a Team from Losing Its Last Administrator
 
-Một cache chỉ dùng userId và documentId có thể thiếu action, tenant, phiên bản mô hình hoặc những ngữ cảnh ảnh hưởng quyết định. Với quyền đi qua team, cache còn phụ thuộc membership và quan hệ chia sẻ của team.
+If the product requires every team to retain at least one manager, removing the last manager must be controlled.
 
-Không nên nghĩ chỉ có thay đổi tài liệu mới làm quyền đọc tài liệu thay đổi. Team có thể được thêm người, lồng vào team khác hoặc mất một membership mà tài liệu không hề được sửa.
+Two managers leaving the team simultaneously is an important concurrency scenario. Each request may see “one other manager remains”, yet if both commit, the team has no managers left.
 
-Những cơ chế thường cần phối hợp gồm TTL phù hợp, sự kiện vô hiệu hóa, phiên bản quyền hoặc đánh giá lại tại thao tác nhạy cảm. Cơ chế cụ thể phụ thuộc kiến trúc và cam kết độ trễ thu hồi của hệ thống.
+This condition must be protected where authoritative state is written using transactions, locking, or appropriate version checks. A count in the UI does not guarantee the invariant.
 
-Token chứa danh sách team cũng có thể giữ thông tin cũ đến khi hết hạn hoặc bị thu hồi. Nếu backend dùng claim đó làm membership, cần định nghĩa độ mới và xử lý việc rời team; chữ ký token không chứng minh membership chưa thay đổi sau lúc phát hành.
+Teams that are locked, archived, or undergoing ownership transfer may also need dedicated rules. Do not derive team-management permission merely from someone owning one of the team's documents.
 
-### 12.3. Phiên đang chạy và tác vụ dài
+## 12. Data Freshness and Permission Revocation Time
 
-Một người đã bắt đầu tác vụ export trước khi bị gỡ team có thể tiếp tục chạy trong nhiều phút. Cần quy định tác vụ sử dụng quyền tại thời điểm bắt đầu hay phải đánh giá lại ở các mốc quan trọng.
+### 12.1. Deleting Membership May Not Instantly Change Every Result
 
-Tương tự, kết nối WebSocket hoặc subscription không nhất thiết chạy lại kiểm tra quyền mỗi khi có membership thay đổi. Sản phẩm cần có cách kết thúc hoặc điều chỉnh việc phân phối dữ liệu theo cam kết của mình.
-
-Versioning và dấu vết trạng thái giúp điều tra, nhưng không thay thế điểm kiểm tra thực thi. Quyết định cũ không phải một giấy phép vô thời hạn.
-
-## 13. Danh sách thành viên và dữ liệu được nhìn thấy
-
-### 13.1. Liệt kê assignment khác liệt kê member có hiệu lực
-
-Với mô hình manager cũng là member, hoặc có team lồng nhau, một bảng chỉ liệt kê direct_member sẽ không thể hiện toàn bộ membership có hiệu lực.
-
-Giao diện có thể hiển thị:
+Suppose Lan is removed from Backend at T0. The application backend, graph, and caches may observe the change at different times.
 
 ~~~text
-Lan  -> trực tiếp trong Backend
-Minh -> qua vai trò manager của Backend
-Hà   -> qua team Frontend được lồng trong Engineering
+T0: Authoritative source records membership removal
+T1: Event reaches the synchronizer
+T2: Graph records tuple deletion
+T3: Check point reads new state or old cache expires
 ~~~
 
-Điều này giúp người quản trị hiểu nguồn quyền. Khi gỡ một hàng, giao diện cần chỉ rõ assignment nào sẽ được gỡ và liệu còn nguồn quyền khác.
+Define the permission revocation commitment from which point and in what scope. “Deleted in database” does not fully describe the remaining permission window when requests still use caches or an un-updated graph.
 
-Không nên cung cấp nút “gỡ hoàn toàn” nếu backend chỉ xóa một cạnh mà không đánh giá các đường còn lại.
+OpenFGA offers consistency options on queries. According to its documentation, MINIMIZE_LATENCY may use caches, whereas HIGHER_CONSISTENCY bypasses caches to read the database. [OpenFGA Query Consistency Documentation](https://openfga.dev/docs/interacting/consistency).
 
-### 13.2. Xem danh sách member cũng là một quyền
+Choosing a fresher read mode in the engine will not materialize an event not yet synced to the engine, nor clear caches residing at the gateway or application. Evaluate the entire data path.
 
-Danh sách thành viên có thể tiết lộ cấu trúc tổ chức, khách hàng hoặc nhóm vận hành đặc quyền. Cần xác định ai được xem danh sách, ai được xem nguồn quyền và ai được xem thông tin liên hệ.
+### 12.2. Caches to Consider
 
-Có thể cần quan hệ can_view_members riêng thay vì mặc định mọi người đăng nhập đều được liệt kê team bất kỳ. Phân trang, tìm kiếm và endpoint đếm số lượng cũng cần tuân thủ phạm vi được phép.
+A cache keyed only by userId and documentId may miss action, tenant, model version, or contexts affecting the decision. For permissions routed through a team, the cache also depends on team memberships and team sharing relationships.
 
-### 13.3. Membership check không thay thế lọc tài nguyên
+Do not assume only document edits change document read access. A team can gain a member, be nested into another team, or lose a membership without the document ever being edited.
 
-Khi trả về danh sách tài liệu, không nên lấy toàn bộ tài liệu của tenant chỉ vì người dùng thuộc một team trong tenant đó.
+Mechanisms that typically must work together include appropriate TTLs, invalidation events, permission versions, or re-evaluation on sensitive actions. Specific mechanisms depend on the architecture and the system's revocation latency commitment.
 
-Danh sách phải phản ánh quyền trên từng đối tượng hoặc sử dụng truy vấn quyền phù hợp với mô hình. Cũng cần bảo vệ endpoint mở tài liệu trực tiếp; một danh sách đã lọc không ngăn người dùng đoán ID rồi gọi endpoint khác.
+Tokens containing team lists can also hold stale information until expiration or revocation. If the backend uses that claim as membership, define freshness and handle team departure; a token signature does not prove membership has not changed since issuance.
 
-Dữ liệu tìm kiếm, bộ đếm và tệp đính kèm cần cùng nguyên tắc phạm vi quyền. Quyền đọc tài liệu không tự biến thành quyền quản lý membership của team được chia sẻ tài liệu.
+### 12.3. Active Sessions and Long-Running Tasks
 
-## 14. Audit và giải thích nguồn quyền
+Someone who started an export job before being removed from a team may continue running for minutes. Define whether the task uses permissions from start time or must re-evaluate at key checkpoints.
 
-Hai loại sự kiện có giá trị khác nhau:
+Similarly, WebSocket connections or subscriptions do not necessarily re-run permission checks whenever membership changes. The product needs a way to terminate or adjust data delivery per its commitments.
 
-1. Sự kiện quản trị: ai thêm hoặc gỡ membership, thay vai trò, lồng team hay chia sẻ tài nguyên.
-2. Sự kiện thực thi: danh tính nào yêu cầu hành động nào, trên tài nguyên nào, kết quả ra sao.
+Versioning and state trails help investigation, but do not replace enforcement checkpoints. An old decision is not an indefinite license.
 
-Một bản ghi quản trị minh họa:
+## 13. Member Lists and Visible Data
+
+### 13.1. Listing Assignments Differs from Listing Effective Members
+
+In a model where managers are also members, or with nested teams, a table listing only direct_member will not show all effective memberships.
+
+The UI might display:
+
+~~~text
+Lan  -> directly in Backend
+Minh -> via Backend manager role
+Hà   -> via Frontend team nested inside Engineering
+~~~
+
+This helps administrators understand permission sources. When removing a row, the UI must make clear which assignment will be removed and whether other permission sources remain.
+
+Do not provide a “completely remove” button if the backend deletes only one edge without evaluating remaining paths.
+
+### 13.2. Viewing the Member List Is Also a Permission
+
+Member lists can reveal organizational structure, customers, or privileged operational groups. Define who can view the list, who can view permission sources, and who can view contact details.
+
+A separate can_view_members relation may be needed rather than letting any logged-in user list arbitrary teams. Pagination, search, and count endpoints must also obey the allowed scope.
+
+### 13.3. Membership Checks Do Not Replace Resource Filtering
+
+When returning a document list, do not fetch every document in the tenant merely because the user belongs to a team in that tenant.
+
+Lists must reflect per-object permissions or use permission queries matching the model. Also protect endpoints that open documents directly; a filtered list does not stop users from guessing IDs and calling another endpoint.
+
+Search data, counters, and attachments require the same permission-scoping principle. Document read permission does not automatically turn into permission to manage membership of a team shared on that document.
+
+## 14. Auditing and Explaining Permission Sources
+
+Two event types hold distinct value:
+
+1. Administrative events: who added or removed membership, changed roles, nested teams, or shared resources.
+2. Enforcement events: which identity requested which action, on which resource, with what outcome.
+
+An illustrative administrative record:
 
 ~~~json
 {
@@ -611,83 +611,83 @@ Một bản ghi quản trị minh họa:
 }
 ~~~
 
-Đây là schema minh họa của ứng dụng. Kết quả SOURCE_COMMITTED ghi nhận nguồn chuẩn đã commit; nó chưa tuyên bố graph đã phục vụ quyền mới.
+This is an illustrative application schema. Outcome SOURCE_COMMITTED records that the authoritative source committed; it does not claim the graph is already serving the new permission.
 
-Đối với một quyết định truy cập, thông tin hữu ích có thể gồm ID model, ID quyết định, quan hệ cần kiểm tra, phiên bản hoặc mức nhất quán quan sát được, cùng kết quả thực thi.
+For an access decision, useful information can include model ID, decision ID, checked relation, observed version or consistency level, and enforcement outcome.
 
-Nếu hệ thống giải thích quyền bằng một đường graph, đường đó là bằng chứng cho một cách có quyền, chưa chắc là danh sách đầy đủ mọi đường. Điều này đặc biệt quan trọng khi lập kế hoạch thu hồi.
+If the system explains permissions using a graph path, that path is proof of one way to have access, not necessarily an exhaustive list of all paths. This is especially important when planning revocation.
 
-Không lưu access token, mật khẩu hoặc dữ liệu tài liệu đầy đủ vào log membership. Quyền đọc log và thời hạn lưu cần phù hợp với thông tin danh tính được ghi.
+Do not store access tokens, passwords, or full document data in membership logs. Log read permissions and retention periods should fit the identity information recorded.
 
-## 15. Thiết kế kiểm thử cho team membership
+## 15. Designing Tests for Team Membership
 
-Kiểm thử cần dùng mô hình cùng một tập tuple xác định, rồi nêu kết quả mong đợi theo yêu cầu nghiệp vụ. Không coi một kết quả Allow do engine trả về là đúng chỉ vì dữ liệu hợp lệ về kiểu.
+Tests must use a model together with a defined set of tuples and state expected outcomes per business requirements. Do not treat an Allow returned by the engine as correct merely because the data is well-typed.
 
-OpenFGA hỗ trợ kiểm thử model bằng tệp store có model, tuple và các assertion cho truy vấn. [Tài liệu OpenFGA về Testing Models](https://openfga.dev/docs/modeling/testing).
+OpenFGA supports testing models via store files containing the model, tuples, and query assertions. [OpenFGA Testing Models Documentation](https://openfga.dev/docs/modeling/testing).
 
-Ma trận sau áp dụng cho mô hình minh họa và những yêu cầu bổ sung trong bài:
+The following matrix applies to the illustrative model and additional requirements in this lesson:
 
-| Tình huống | Kết quả hoặc thuộc tính cần xác nhận |
+| Scenario | Result or Property to Confirm |
 | --- | --- |
-| Lan là direct_member của Backend, Backend có editor | Lan được editor và viewer trên tài liệu |
-| Lan chỉ là member, không có manager | Lan không được can_manage_members |
-| Minh có manager nhưng không có direct_member | Minh vẫn được member theo union đã chọn |
-| Hà chỉ thuộc Frontend, chưa được chia sẻ tài liệu | Hà không được viewer trên tài liệu API |
-| An là owner của tài liệu, không là manager Backend | An được can_share tài liệu, không được quản lý team |
-| Gỡ đường membership duy nhất của Lan | Quyền qua Backend mất khi trạng thái mới có hiệu lực |
-| Lan còn viewer trực tiếp sau khi rời team | Lan vẫn xem được nhưng không tự còn editor |
-| Gỡ direct_member trong khi manager còn tồn tại | Member vẫn có hiệu lực theo manager |
-| Backend nằm trong Engineering | Member Backend được suy ra vào Engineering, chiều ngược không tự đúng |
-| Lan có hai đường qua hai team con | Xóa một đường không xóa đường còn lại |
-| Tạo quan hệ giữa team hoặc tài nguyên khác tenant | Bị chặn nếu không có cơ chế liên tenant được duyệt |
-| Client đổi relation từ direct_member thành manager | API không tạo vai trò ngoài thao tác được cho phép |
-| Lời mời chưa chấp nhận hoặc đã hết hạn | Không tạo quyền membership ACTIVE |
-| Sự kiện ADD cũ đến sau REMOVE mới | Không phục hồi membership lỗi thời |
-| Gỡ hai manager cuối đồng thời | Giữ đúng quy định không để team mất manager |
-| Engine timeout hoặc lỗi đánh giá | Không thực hiện thao tác khi chưa có kết quả cho phép hợp lệ |
+| Lan is direct_member of Backend, Backend has editor | Lan gets editor and viewer on document |
+| Lan is only member, not manager | Lan does not get can_manage_members |
+| Minh has manager without direct_member | Minh still gets member under chosen union |
+| Hà belongs only to Frontend, not shared on document | Hà does not get viewer on API document |
+| An is document owner, not Backend manager | An gets can_share on document, cannot manage team |
+| Remove Lan's sole membership path | Permission via Backend disappears once new state takes effect |
+| Lan retains direct viewer after leaving team | Lan can still view but no longer has editor |
+| Remove direct_member while manager remains | Member remains effective via manager |
+| Backend is inside Engineering | Backend members derive into Engineering; reverse is not automatic |
+| Lan has two paths via two sub-teams | Removing one path does not remove the other |
+| Create relationship across teams or resources of different tenants | Blocked unless approved cross-tenant mechanism exists |
+| Client swaps relation from direct_member to manager | API does not create roles outside allowed operation |
+| Unaccepted or expired invitation | Does not create ACTIVE membership permission |
+| Old ADD event arrives after newer REMOVE | Does not restore obsolete membership |
+| Remove last two managers concurrently | Enforces rule preventing team from losing all managers |
+| Engine timeout or evaluation error | Does not execute operation without a valid allow result |
 
-Ngoài các ca này, cần kiểm tra trường hợp user, team và tài liệu không tồn tại; team bị xóa; ID được tái sử dụng; tài khoản bị vô hiệu hóa; và một nguồn grant bị gỡ trong khi nguồn khác còn hợp lệ.
+Beyond these cases, test nonexistent users, teams, and documents; deleted teams; reused IDs; deactivated accounts; and one grant source removed while another remains valid.
 
-Kiểm thử model tập trung vào phép suy ra. Kiểm thử tích hợp cần xác nhận endpoint thực sự kiểm tra actor, kiểm tra tenant, chặn việc ghi tuple tùy ý và xử lý trạng thái đồng bộ đúng hợp đồng.
+Model tests focus on derivation. Integration tests must confirm endpoints actually check the actor, check tenant, block arbitrary tuple writes, and handle sync status per contract.
 
-## 16. Các lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Chỉ kiểm tra người dùng thuộc một team bất kỳ | Cấp quyền ngoài phạm vi tài nguyên | Kiểm tra đúng quan hệ trên đúng đối tượng |
-| Coi member là owner hoặc manager | Mở quyền quản trị vượt yêu cầu | Tách các quan hệ và quyền suy ra |
-| Cấp cho team object nhưng mong tự mở rộng tới member | Dữ liệu không có ngữ nghĩa mong muốn | Dùng userset và quy tắc mô hình tương ứng |
-| Coi prefix tenant trong ID là rào bảo vệ | Có thể ghi quan hệ liên tenant sai | Kiểm tra dữ liệu tenant ở các đường ghi và thực thi |
-| Gỡ một membership rồi báo đã thu hồi mọi quyền | Bỏ sót grant hoặc đường quan hệ khác | Phân tích các nguồn quyền còn hiệu lực |
-| Đồng bộ từ nhiều nguồn nhưng không giữ provenance | Một nguồn gỡ làm mất hoặc làm sống lại quyền sai | Quản lý grant và thứ tự cập nhật ở nguồn chuẩn |
-| Dùng cache quá cũ sau thao tác gỡ | Quyền tồn tại lâu hơn cam kết | Thiết kế freshness và vô hiệu hóa xuyên các lớp |
-| Cho client tự ghi relation tùy ý | Người dùng tự cấp manager hoặc owner | Ánh xạ thao tác qua API quản trị có kiểm tra |
-| Tự lan truyền mọi vai trò theo cây tổ chức | Quyền quản trị bị mở rộng ngoài ý định | Chỉ kế thừa những quan hệ được định nghĩa rõ |
+| Checking only that the user belongs to any team | Grants permissions outside resource scope | Check exact relation on exact object |
+| Treating member as owner or manager | Opens administrative permissions beyond requirements | Separate relations and derived permissions |
+| Granting to team object expecting expansion to members | Data lacks intended semantics | Use usersets and corresponding model rules |
+| Treating tenant prefix in ID as a security barrier | Cross-tenant relationships can still be written | Check tenant data on write and enforcement paths |
+| Removing one membership and reporting all access revoked | Misses other grants or relationship paths | Analyze remaining effective permission sources |
+| Syncing from multiple sources without provenance | One source removing can drop or revive permissions wrongly | Manage grants and update order at authoritative source |
+| Using stale caches after removal | Permissions persist longer than promised | Design freshness and invalidation across layers |
+| Letting clients write arbitrary relations | Users grant themselves manager or owner | Map operations through checked administrative APIs |
+| Propagating all roles up or down org tree | Administrative permissions expand unintentionally | Inherit only explicitly defined relations |
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-### Bài 1: Gỡ khỏi team nhưng vẫn đọc được
+### Exercise 1: Removed from Team but Still Able to Read
 
-Lan đã bị gỡ direct_member khỏi Backend. Lan không còn editor nhưng vẫn đọc được tài liệu API.
+Lan has been removed from direct_member of Backend. Lan no longer has editor, yet can still read the API document.
 
-Hãy tìm những đường có thể giải thích kết quả: viewer trực tiếp, membership ở team khác được chia sẻ, manager còn tồn tại, ownership hoặc trạng thái cache chưa mới. Phân biệt đường quyền hợp lệ còn lại với lỗi đồng bộ thu hồi.
+Identify possible paths explaining this outcome: direct viewer, membership in another shared team, remaining manager, ownership, or stale cache state. Distinguish remaining valid permission paths from a revocation-sync bug.
 
-### Bài 2: Team lồng nhau
+### Exercise 2: Nested Teams
 
-Backend và Security đều nằm trong Engineering. Lan thuộc Backend và Security. Engineering được cấp viewer trên tài liệu kiến trúc.
+Both Backend and Security are inside Engineering. Lan belongs to both Backend and Security. Engineering is granted viewer on the architecture document.
 
-Nếu chỉ gỡ Lan khỏi Backend, quyền viewer qua Security vẫn tồn tại. Hãy xác định cần thay đổi những quan hệ nào nếu yêu cầu thực sự là Lan không còn được đọc tài liệu đó, đồng thời xem xét các quyền quản trị cần thiết để thực hiện.
+If Lan is removed only from Backend, viewer permission via Security still exists. Determine which relationships must change if the true requirement is that Lan can no longer read that document, and review the administrative permissions needed to execute it.
 
-### Bài 3: Người quản lý team và quyền sở hữu tài nguyên
+### Exercise 3: Team Manager vs. Resource Ownership
 
-Minh là manager của Backend. An là owner tài liệu API. Theo mô hình bài học, Minh có thể thêm member vào Backend, nhưng không có can_share trên tài liệu. An có can_share, nhưng không có can_manage_members trên Backend.
+Minh is manager of Backend. An is owner of the API document. Under the lesson model, Minh can add members to Backend, but lacks can_share on the document. An has can_share, but lacks can_manage_members on Backend.
 
-Giải thích vì sao việc Minh có thể gián tiếp cấp quyền tài liệu bằng cách thêm người vào team vẫn cần được An hoặc chính sách chia sẻ chấp nhận khi tài liệu được chia sẻ cho team.
+Explain why Minh's ability to indirectly grant document access by adding people to the team must still be accepted by An or the sharing policy when a document is shared with a team.
 
-### Bài 4: Chuyển một team sang tenant khác
+### Exercise 4: Moving a Team to Another Tenant
 
-Một yêu cầu vận hành muốn đổi tenant của Backend nhưng giữ nguyên mọi membership và chia sẻ tài liệu.
+An operational request wants to change Backend's tenant while keeping all memberships and document shares intact.
 
-Hãy phân tích ràng buộc của danh tính thành viên, quan hệ team lồng nhau, các tài nguyên đang chia sẻ và ownership. Không xem đây chỉ là sửa một cột tenant_id; việc chuyển phạm vi có thể làm thay đổi tập người được quyền truy cập dữ liệu.
+Analyze constraints on member identities, nested team relationships, shared resources, and ownership. Do not treat this as merely editing a `tenant_id` column; shifting scope can alter the set of people authorized to access data.
 
-Khi thiết kế team membership, điều cần giữ rõ là quan hệ được ghi, quyền được suy ra và những điều kiện bổ sung khi thực thi. Mỗi thao tác thêm, gỡ hoặc lồng team đều cần được hiểu theo các đường quyền mà nó tạo ra hoặc loại bỏ.
+When designing team membership, what must stay clear is the recorded relationship, derived permissions, and additional enforcement conditions. Every add, remove, or team-nesting operation must be understood in terms of the permission paths it creates or removes.

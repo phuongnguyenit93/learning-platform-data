@@ -1,28 +1,28 @@
-# Đầu ra của một flow xác thực
+# Outputs of an Authentication Flow
 
-## 1. Vì sao cần xác định đầu ra của xác thực?
+## 1. Why Define the Outputs of Authentication?
 
-Trong một hệ thống bảo mật, *xác thực* (authentication) là quá trình kiểm chứng một chủ thể có thực sự kiểm soát những yếu tố nhận dạng mà họ khai báo hay không. Chủ thể có thể là người dùng, thiết bị hoặc dịch vụ. Đầu vào có thể là mật khẩu, mã OTP, passkey, chứng chỉ, hoặc bằng chứng do một nhà cung cấp danh tính (Identity Provider - IdP) gửi đến. Tuy nhiên, ứng dụng **không nên coi bản thân credential là kết quả đăng nhập**.
+In a security system, *authentication* is the process of verifying whether a subject genuinely controls the identifying factors they claim. A subject can be a user, device, or service. Inputs can be a password, OTP code, passkey, certificate, or evidence delivered by an Identity Provider (IdP). However, an application **should not treat the credential itself as the login result**.
 
-Ví dụ, sau khi người dùng nhập đúng mật khẩu, hệ thống vẫn có thể yêu cầu MFA. Sau khi xác minh đủ yếu tố, hệ thống có thể tạo phiên (session) cho trình duyệt, phát hành token cho API, hoặc gửi một assertion tới ứng dụng liên kết. Mỗi phương án tạo ra đầu ra khác nhau, nhưng đều phải trả lời được ba câu hỏi:
+For example, after a user enters the right password, the system may still require MFA. After verifying sufficient factors, the system may create a session for the browser, issue tokens for an API, or send an assertion to a federated application. Each approach produces a different output, yet all must answer three questions:
 
-1. **Ai** đã được xác thực? Chủ thể phải được biểu diễn bằng một định danh ổn định trong phạm vi đáng tin cậy.
-2. **Đã xác thực như thế nào, khi nào, với mức tin cậy nào?** Kết quả cần đủ ngữ cảnh để áp dụng chính sách MFA, tái xác thực và kiểm soát rủi ro.
-3. **Bên nhận sẽ dựa vào kết quả này ra sao?** Kết quả cần được truyền hoặc duy trì bằng phiên, token hay assertion có thể xác minh được.
+1. **Who** was authenticated? The subject must be represented by a stable identifier within a trusted scope.
+2. **How, when, and at what level of assurance was authentication performed?** The result needs enough context to apply MFA, re-authentication, and risk control policies.
+3. **How will the relying party use this result?** The result must be conveyed or maintained via a verifiable session, token, or assertion.
 
-Trong phạm vi các nguyên lý xác thực danh tính, đây là cầu nối giữa credential, mật khẩu, MFA, passkey, chứng chỉ và các cơ chế token, phiên, liên kết danh tính, khôi phục tài khoản. Thiết kế rõ đầu ra giúp tránh những lỗi phổ biến như coi email là bằng chứng định danh, dùng access token sai đối tượng nhận, hoặc cấp phiên khi người dùng mới vượt qua một bước của flow.
+Within authentication fundamentals, this bridges credentials, passwords, MFA, passkeys, and certificates with tokens, sessions, identity linking, and account recovery. Explicitly designing outputs avoids common bugs like treating email as identity proof, using an access token for the wrong audience, or issuing a session when a user has only passed one step of a flow.
 
-## 2. Mô hình hóa kết quả: thành công, tiếp tục, từ chối
+## 2. Modeling Outcomes: Success, Continuation, Rejection
 
-Không phải mọi yêu cầu xác thực đều kết thúc ngay bằng "đăng nhập thành công" hoặc "sai mật khẩu". Một flow thường có ba nhóm kết quả chính:
+Not every authentication request ends immediately in "login succeeded" or "wrong password." A flow typically has three primary outcome categories:
 
-| Trạng thái | Ý nghĩa | Dữ liệu có thể trả về | Điều không được làm |
+| State | Meaning | Data That May Be Returned | What Must Not Be Done |
 | --- | --- | --- | --- |
-| **Authenticated** | Đã thỏa tất cả yêu cầu xác thực áp dụng tại thời điểm đó | Định danh chủ thể, ngữ cảnh xác thực, tham chiếu phiên hoặc token/assertion phù hợp | Không mặc nhiên cấp mọi quyền truy cập |
-| **Continue / Challenge** | Đã qua một số kiểm tra nhưng cần bước tiếp, như TOTP, passkey hay step-up | `flowId`, loại thử thách, thời hạn, thông tin hiển thị tối thiểu | Không phát hành phiên đăng nhập đầy đủ khi còn thiếu yếu tố bắt buộc |
-| **Rejected / Expired / Throttled** | Bằng chứng không hợp lệ, flow hết hạn, hoặc bị giới hạn do rủi ro | Mã lỗi an toàn để xử lý UX, `retryAfter` nếu thích hợp, mã tương quan sự kiện | Không tiết lộ tài khoản có tồn tại, mật khẩu nào đúng, hay chi tiết phát hiện gian lận |
+| **Authenticated** | Satisfied all authentication requirements applicable at that moment | Subject identifier, authentication context, session reference or appropriate token/assertion | Do not automatically grant all access permissions |
+| **Continue / Challenge** | Passed some checks but requires a next step, such as TOTP, passkey, or step-up | `flowId`, challenge type, expiration, minimal display info | Do not issue a full login session while mandatory factors are still missing |
+| **Rejected / Expired / Throttled** | Invalid evidence, expired flow, or rate-limited due to risk | Safe error code for UX handling, `retryAfter` if appropriate, event correlation ID | Do not reveal whether the account exists, which password was right, or fraud-detection details |
 
-Một hợp đồng nội bộ có thể được biểu diễn như sau (đây là **mô hình khái niệm**, không phải API tiêu chuẩn):
+An internal contract can be represented as follows (this is a **conceptual model**, not a standard API):
 
 ```ts
 type AuthenticationOutcome =
@@ -31,7 +31,7 @@ type AuthenticationOutcome =
       principal: { issuer: string; subject: string; tenantId?: string };
       authContext: {
         authenticatedAt: string;
-        methods: string[];       // Ví dụ: ["pwd", "otp"]
+        methods: string[];       // Example: ["pwd", "otp"]
         assuranceContext?: string;
       };
       continuation: { kind: "session" | "token" | "assertion"; ref: string };
@@ -49,72 +49,72 @@ type AuthenticationOutcome =
     };
 ```
 
-`continuation.ref` biểu diễn một tham chiếu nội bộ trong ví dụ; với ứng dụng thực tế, session cookie hoặc token thường được chuyển qua header/cookie/redirect thích hợp, thay vì đính kèm tùy tiện trong JSON. `flowId` là mã tham chiếu tới trạng thái flow được máy chủ kiểm soát, **không phải bằng chứng đã xác thực**. Mật khẩu, OTP, private key và mã khôi phục không được xuất hiện trong kết quả.
+`continuation.ref` represents an internal reference in the example; in real applications, session cookies or tokens are typically conveyed via appropriate headers/cookies/redirects rather than embedded arbitrarily in JSON. `flowId` is a reference ID to server-controlled flow state, **not proof of authentication**. Passwords, OTPs, private keys, and recovery codes must never appear in the output.
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu và bằng chứng] --> B[Kiểm tra ràng buộc và rủi ro]
-    B --> C{Đã đủ yêu cầu xác thực?}
-    C -- Chưa, có thể tiếp tục --> D[Challenge: MFA / passkey / step-up]
-    D --> E[Kiểm chứng bước tiếp theo]
+    A[Receive request and evidence] --> B[Check bindings and risk]
+    B --> C{Authentication requirements met?}
+    C -- Not yet, can continue --> D[Challenge: MFA / passkey / step-up]
+    D --> E[Verify next step]
     E --> B
-    C -- Không hợp lệ / hết hạn --> F[Rejected hoặc Throttled]
-    C -- Đã đủ --> G[Tạo Authentication Context]
-    G --> H[Phát hành phiên, token hoặc assertion]
+    C -- Invalid / expired --> F[Rejected or Throttled]
+    C -- Sufficient --> G[Build Authentication Context]
+    G --> H[Issue session, token, or assertion]
     H --> I[Authenticated]
 ```
 
-Điểm kiểm soát quan trọng nằm **trước bước phát hành**: tất cả yếu tố bắt buộc phải được kiểm chứng, thử thách phải còn hạn và gắn với đúng flow, đúng chủ thể, đúng bên yêu cầu. Một flow đã xác thực ở mức thấp có thể vẫn cần *step-up authentication* khi thực hiện thao tác nhạy cảm.
+The critical control point lies **before issuance**: all required factors must be verified, and the challenge must be unexpired and bound to the right flow, right subject, and right requester. A flow authenticated at a low level may still need *step-up authentication* when performing a sensitive operation.
 
-## 3. Thành phần của một kết quả xác thực thành công
+## 3. Components of a Successful Authentication Result
 
-### 3.1. Principal: chủ thể đã được xác thực
+### 3.1. Principal: The Authenticated Subject
 
-*Principal* là đại diện mà hệ thống tin rằng đã được xác thực. Các trường thường cần là:
+*Principal* is the representation the system trusts as authenticated. Commonly needed fields are:
 
-- **`subject` (`sub`)**: định danh ổn định trong phạm vi bên phát hành; không nên dùng tên hiển thị hoặc email làm khóa duy nhất.
-- **`issuer` (`iss`)**: bên chịu trách nhiệm xác thực hoặc phát hành assertion/token. Cặp `(issuer, subject)` thường cần thiết khi liên kết nhiều IdP.
-- **Ngữ cảnh tenant hoặc realm**: cần có nếu hệ thống đa khách hàng hoặc nhiều vùng danh tính; phải xác minh thuộc đúng ngữ cảnh dự kiến.
-- **Loại chủ thể**: người dùng, service account, workload hoặc thiết bị, tùy hệ thống.
+- **`subject` (`sub`)**: a stable identifier within the issuer's scope; display names or emails should not be used as unique keys.
+- **`issuer` (`iss`)**: the party responsible for authenticating or issuing the assertion/token. The `(issuer, subject)` pair is typically required when linking multiple IdPs.
+- **Tenant or realm context**: needed in multi-tenant or multi-realm systems; must verify membership in the expected context.
+- **Subject type**: user, service account, workload, or device, depending on the system.
 
-`user@example.test` có thể đổi email hoặc xuất hiện ở hai IdP khác nhau. Bởi vậy, chỉ dựa vào địa chỉ email để tự động gộp hai tài khoản có thể dẫn tới chiếm đoạt danh tính. Việc *account linking* cần một quy trình xác minh và đồng ý phù hợp, không tự coi hai email trùng nhau là cùng chủ thể.
+`user@example.test` can change emails or appear across two different IdPs. Therefore, automatically merging two accounts based solely on email address can lead to identity hijacking. *Account linking* requires a proper verification and consent workflow, never assuming two matching emails represent the same subject.
 
-### 3.2. Authentication context: bằng chứng đạt mức nào?
+### 3.2. Authentication Context: What Assurance Level Did the Evidence Reach?
 
-Đầu ra của flow nên giữ được thông tin phục vụ các quyết định bảo mật tiếp theo, chẳng hạn:
+The flow output should retain information to support subsequent security decisions, such as:
 
-| Thuộc tính | Câu hỏi nó trả lời | Ví dụ |
+| Attribute | Question It Answers | Example |
 | --- | --- | --- |
-| `authenticatedAt` / `auth_time` | Người dùng đã xác thực gần đây hay từ lâu? | `2026-11-22T04:00:00Z` |
-| Authentication methods / `amr` | Các phương thức nào đã thực sự được dùng? | `pwd`, `otp`, `hwk` tùy IdP và chuẩn áp dụng |
-| Assurance context / `acr` | Chính sách hoặc lớp đảm bảo nào đã được đáp ứng? | Giá trị do IdP và bên sử dụng thống nhất |
-| Phiên / thiết bị / ngữ cảnh rủi ro | Có cần kiểm tra bổ sung trước thao tác nhạy cảm? | Phiên mới, thiết bị khác, thay đổi đáng kể |
-| `issuer`, `audience`, thời hạn | Bên nào được phép tin vào bằng chứng này, trong bao lâu? | Client hoặc API được chỉ định |
+| `authenticatedAt` / `auth_time` | Did the user authenticate recently or long ago? | `2026-11-22T04:00:00Z` |
+| Authentication methods / `amr` | Which methods were actually used? | `pwd`, `otp`, `hwk` depending on IdP and applicable standard |
+| Assurance context / `acr` | Which policy or assurance class was met? | Value agreed upon by the IdP and relying party |
+| Session / device / risk context | Are additional checks needed before a sensitive operation? | New session, different device, significant change |
+| `issuer`, `audience`, expiration | Who is permitted to trust this evidence, and for how long? | Designated client or API |
 
-Trong OpenID Connect (OIDC), `amr` và `acr` là các claim có ý nghĩa khác nhau: `amr` nói về **phương thức đã thực hiện**, còn `acr` nói về **lớp/ngữ cảnh đảm bảo**. Không tự suy diễn rằng một giá trị `amr` bất kỳ luôn tương đương một mức đảm bảo cố định. MFA bằng SMS hoặc OTP cũng không có khả năng chống phishing ngang với xác thực có ràng buộc origin như WebAuthn/passkey.
+In OpenID Connect (OIDC), `amr` and `acr` are claims with distinct meanings: `amr` describes **methods used**, while `acr` describes the **assurance class/context**. Do not assume an arbitrary `amr` value always equates to a fixed assurance level. MFA via SMS or OTP also does not provide the same phishing resistance as origin-bound authentication like WebAuthn/passkeys.
 
-Một chi tiết thường bị bỏ qua: **xác thực gần đây** và **xác thực mạnh** là hai chiều khác nhau. Phiên vừa tạo bằng một yếu tố yếu có thể chưa đủ để đổi tài khoản ngân hàng; một phiên đã dùng MFA mạnh nhưng từ rất lâu có thể cần xác thực lại.
+An often-overlooked detail: **recent authentication** and **strong authentication** are two orthogonal dimensions. A newly created session using one weak factor may be insufficient to change a bank account; a session that used strong MFA long ago may require re-authentication.
 
-### 3.3. Phương tiện tiếp tục dùng kết quả
+### 3.3. Continuation Mechanisms for Reusing the Result
 
-Sau khi xác thực, ứng dụng cần cách để các yêu cầu kế tiếp nhận biết trạng thái đã xác thực. Cách đó có thể là một session ID ngẫu nhiên, token được ký hoặc một assertion gửi đến bên tin cậy. Phương tiện này có phạm vi và thời hạn riêng; nó **không phải mật khẩu**, cũng không phải bảo chứng rằng mọi yêu cầu sau này đều có quyền thực hiện.
+After authentication, an application needs a way for subsequent requests to recognize the authenticated state. That mechanism may be a random session ID, a signed token, or an assertion sent to a trusted party. This mechanism has its own scope and lifetime; it is **not a password**, nor a guarantee that every subsequent request has permission to execute.
 
-## 4. Các dạng đầu ra thường gặp
+## 4. Common Output Formats
 
-| Phương tiện / artefact | Bên nhận chính | Mục đích và điều kiện sử dụng |
+| Mechanism / Artifact | Primary Recipient | Purpose and Usage Conditions |
 | --- | --- | --- |
-| **Session ID + cookie** | Backend quản lý phiên cho trình duyệt | Cookie chứa mã phiên khó đoán; server tra cứu trạng thái, vòng đời và ngữ cảnh xác thực |
-| **Access token** | Resource server / API | Cho API đánh giá quyền truy cập trong phạm vi `aud`, `scope`, thời hạn và chính sách; có thể không mô tả người dùng cuối |
-| **ID token (OIDC)** | OIDC client / relying party | Truyền xác nhận danh tính và thông tin sự kiện xác thực cho đúng client (`aud`); không dùng thay access token cho API |
-| **Refresh token** | Client được cấp quyền và token endpoint | Xin access token mới theo chính sách; không phải bằng chứng thích hợp để gửi trực tiếp cho resource server |
-| **SAML assertion** | Service Provider được chỉ định | Chuyển tuyên bố danh tính và điều kiện sử dụng trong SSO; phải xác minh chữ ký, issuer, recipient/audience và thời hạn |
-| **Danh tính từ mTLS/chứng chỉ** | Bên xác thực kết nối, gateway hoặc backend | Xác minh chứng chỉ, quyền kiểm soát private key và ánh xạ danh tính vào principal đáng tin cậy |
+| **Session ID + cookie** | Session-managing backend for browsers | Cookie holds an unpredictable session ID; server looks up state, lifecycle, and authentication context |
+| **Access token** | Resource server / API | Lets the API evaluate access within `aud`, `scope`, expiration, and policy; may not describe an end user |
+| **ID token (OIDC)** | OIDC client / relying party | Conveys identity confirmation and authentication event details to the right client (`aud`); do not use in place of an access token for APIs |
+| **Refresh token** | Authorized client and token endpoint | Obtains new access tokens per policy; not appropriate evidence to send directly to a resource server |
+| **SAML assertion** | Designated Service Provider | Transfers identity claims and usage conditions in SSO; must verify signature, issuer, recipient/audience, and expiration |
+| **Identity from mTLS / certificate** | Connection verifier, gateway, or backend | Verifies certificate, private-key possession, and maps identity to a trusted principal |
 
-**Phân biệt bằng chứng đầu vào và đầu ra:** WebAuthn/passkey tạo một *assertion xác thực* có chữ ký để relying party kiểm tra challenge và origin. Assertion ấy là **bằng chứng trong quá trình xác thực**; sau khi kiểm chứng, ứng dụng thường vẫn tạo session hoặc token của mình. Tương tự, OTP và mật khẩu là dữ liệu kiểm chứng, không nên sao chép vào token hay session.
+**Distinguishing input evidence from outputs:** WebAuthn/passkeys produce a signed *authentication assertion* for the relying party to verify challenge and origin. That assertion is **evidence during authentication**; after verifying it, the application still typically creates its own session or token. Similarly, OTPs and passwords are verification inputs and should not be copied into tokens or sessions.
 
-### 4.1. Ví dụ: phiên đăng nhập qua cookie
+### 4.1. Example: Login Session via Cookie
 
-Giả sử người dùng hoàn tất mật khẩu và TOTP trên ứng dụng web. Máy chủ tạo session ID mới bằng bộ sinh số ngẫu nhiên mật mã, lưu ánh xạ session → principal + authentication context, rồi trả về:
+Suppose a user completes password and TOTP on a web app. The server generates a new session ID using a cryptographic random generator, stores the mapping session → principal + authentication context, and returns:
 
 ```http
 HTTP/1.1 302 Found
@@ -123,26 +123,26 @@ Location: /app
 Cache-Control: no-store
 ```
 
-Các thuộc tính mang ý nghĩa cụ thể:
+These attributes have specific meanings:
 
-- `Secure`: chỉ gửi cookie qua kết nối HTTPS.
-- `HttpOnly`: JavaScript phía trang không đọc trực tiếp được cookie, giúp hạn chế một số hậu quả của XSS.
-- `SameSite`: hỗ trợ giảm một số nguy cơ CSRF; chọn `Lax` hoặc `Strict` theo luồng thực tế, và áp dụng thêm bảo vệ CSRF khi cần.
-- Tiền tố `__Host-`: trình duyệt hỗ trợ tiền tố sẽ yêu cầu `Secure`, `Path=/`, không có `Domain`; giúp hạn chế phạm vi cookie.
+- `Secure`: only send the cookie over HTTPS connections.
+- `HttpOnly`: page JavaScript cannot directly read the cookie, helping limit certain consequences of XSS.
+- `SameSite`: helps reduce certain CSRF risks; choose `Lax` or `Strict` per actual flow, and apply additional CSRF protections when needed.
+- `__Host-` prefix: supporting browsers require `Secure`, `Path=/`, and no `Domain`; helps restrict cookie scope.
 
-Server phải **đổi session ID khi đăng nhập hoặc nâng quyền xác thực** để chống session fixation; giới hạn thời gian nhàn rỗi và thời gian tối đa, hỗ trợ thu hồi khi đăng xuất hoặc phát hiện bất thường. Cookie chỉ mang tham chiếu bí mật; dữ liệu chứng minh MFA đã hoàn tất được xác thực và lưu ở nơi server kiểm soát. `SameSite` và `HttpOnly` không thay thế việc phòng XSS/CSRF hoặc kiểm tra quyền ở backend.
+The server must **rotate the session ID upon login or authentication step-up** to prevent session fixation; enforce idle and absolute timeouts, and support revocation on logout or anomaly detection. The cookie carries only a secret reference; data proving MFA completion is verified and stored where the server controls it. `SameSite` and `HttpOnly` do not replace XSS/CSRF defenses or backend authorization checks.
 
-### 4.2. Ví dụ: OIDC và các loại token
+### 4.2. Example: OIDC and Token Types
 
-Trong OIDC Authorization Code Flow với PKCE:
+In the OIDC Authorization Code Flow with PKCE:
 
-1. Ứng dụng chuyển người dùng tới Authorization Server/IdP với các tham số ràng buộc giao dịch cần thiết như `state`, `nonce` (khi dùng OIDC phù hợp) và `code_challenge`.
-2. IdP xác thực người dùng bằng mật khẩu, MFA hoặc passkey tùy chính sách.
-3. IdP chuyển **authorization code** ngắn hạn về redirect URI đã đăng ký. Code này **chưa phải** access token hay bằng chứng đăng nhập cuối cùng mà ứng dụng nên tin ngay.
-4. Client đổi code tại token endpoint, chứng minh PKCE bằng `code_verifier`, rồi nhận `id_token`, `access_token` và có thể có `refresh_token` tùy grant/chính sách.
-5. Client xác minh ID token theo quy tắc OIDC (chữ ký, `iss`, `aud`, `exp`, `nonce` khi áp dụng, v.v.); API xác minh access token theo hợp đồng giữa Authorization Server và Resource Server.
+1. The application redirects the user to the Authorization Server/IdP with required transaction-binding parameters such as `state`, `nonce` (when using OIDC appropriately), and `code_challenge`.
+2. The IdP authenticates the user using a password, MFA, or passkey per policy.
+3. The IdP returns a short-lived **authorization code** to the registered redirect URI. This code is **not yet** an access token or final login proof the application should trust immediately.
+4. The client exchanges the code at the token endpoint, proving PKCE with `code_verifier`, and receives `id_token`, `access_token`, and potentially `refresh_token` depending on grant/policy.
+5. The client validates the ID token per OIDC rules (signature, `iss`, `aud`, `exp`, `nonce` where applicable, etc.); the API validates the access token per the contract between Authorization Server and Resource Server.
 
-Payload minh họa của một **ID token đã được giải mã** (chưa thể tin cậy nếu chưa xác minh token):
+Illustrative payload of a **decoded ID token** (untrusted until the token is verified):
 
 ```json
 {
@@ -158,115 +158,115 @@ Payload minh họa của một **ID token đã được giải mã** (chưa th�
 }
 ```
 
-Đây là **dữ liệu ví dụ**, không phải token có chữ ký hay giá trị `acr` được chuẩn hóa toàn cầu. Không tin một chuỗi JSON, JWT đã decode hoặc header `alg` do bên gửi tự khai nếu chưa kiểm chứng chữ ký, thuật toán được cho phép, khóa đúng issuer và tất cả ràng buộc ngữ cảnh. **JWT chỉ là một định dạng**: access token có thể là JWT hoặc token opaque; việc API có chấp nhận nó hay không còn phụ thuộc cách xác minh và chính sách của API.
+This is **sample data**, not a signed token or globally standardized `acr` value. Never trust a JSON string, decoded JWT, or sender-asserted `alg` header without verifying the signature, allowed algorithms, trusted issuer key, and all contextual bindings. **JWT is only a format**: an access token can be a JWT or an opaque token; whether an API accepts it depends on verification and the API's policy.
 
-Lưu ý hai ranh giới tin cậy: **ID token dành cho client** để xác nhận sự kiện đăng nhập, còn **access token dành cho API** có audience được chỉ định. Client không nên suy ra danh tính người dùng chỉ từ một access token bất kỳ; API không nên chấp nhận ID token để thay access token. `scope` và các quyền được cấp giúp bên nhận **ủy quyền truy cập**, không thay thế xác thực.
+Note two trust boundaries: **ID tokens are for the client** to confirm the login event, whereas **access tokens are for the API** with a designated audience. Clients should not infer user identity solely from an arbitrary access token; APIs should not accept ID tokens in place of access tokens. `scope` and granted permissions help the recipient **authorize access**, not replace authentication.
 
-### 4.3. Ví dụ: dịch vụ xác thực với chứng chỉ
+### 4.3. Example: Service Authentication with Certificates
 
-Trong kết nối service-to-service dùng mTLS, endpoint có thể kiểm chứng chuỗi chứng chỉ, hiệu lực, mục đích sử dụng, tên định danh được cho phép và bằng chứng bên kia giữ private key trong TLS handshake. Kết quả có thể được ánh xạ thành `service:payments-worker` trong ngữ cảnh tin cậy của gateway. Sau đó backend có thể phát hành một token ngắn hạn ràng buộc với danh tính dịch vụ hoặc dùng danh tính đã được xác minh trực tiếp trong kết nối.
+In a service-to-service connection using mTLS, the endpoint can verify the certificate chain, validity, key usage/purpose, allowed identifier names, and proof that the peer holds the private key during the TLS handshake. The result can be mapped to `service:payments-worker` in the gateway's trust context. The backend may then issue a short-lived token bound to the service identity or use the verified identity directly within the connection.
 
-Điều quan trọng là **chứng chỉ hợp lệ chưa đồng nghĩa với được phép gọi mọi API**. Ánh xạ danh tính và chính sách quyền phải được kiểm tra riêng. Nếu có proxy/gateway chuyển tiếp danh tính, backend cần một cơ chế bảo đảm header danh tính không thể bị client bên ngoài tự giả mạo.
+Crucially, **a valid certificate does not mean permission to call every API**. Identity mapping and permission policies must be checked separately. If a proxy/gateway forwards identity, the backend needs a mechanism guaranteeing identity headers cannot be forged directly by external clients.
 
-## 5. Một flow hoàn chỉnh tạo ra những gì?
+## 5. What Does a Complete Flow Produce?
 
-Xét ứng dụng quản lý tài khoản có chính sách: mật khẩu + TOTP để đăng nhập, và yêu cầu xác thực gần đây để thay đổi email khôi phục.
+Consider an account management app with a policy: password + TOTP to log in, and recent authentication required to change the recovery email.
 
-| Mốc trong flow | Điều đã được xác minh | Kết quả đúng | Vì sao? |
+| Milestone in Flow | What Has Been Verified | Correct Result | Why? |
 | --- | --- | --- | --- |
-| Nhập email | Chưa có bằng chứng kiểm soát tài khoản | Tiếp tục flow; giao diện trung tính | Email là định danh khai báo, chưa phải xác thực |
-| Mật khẩu đúng | Một yếu tố đã đạt | `challenge` yêu cầu TOTP | Chính sách cần đủ MFA trước khi đăng nhập |
-| TOTP đúng và còn hạn | Đủ hai yếu tố theo chính sách | `authenticated` + session mới + `auth_time`/methods | Có thể bắt đầu phiên đã xác thực |
-| Gọi API đọc hồ sơ | Session/token hợp lệ tại API | Principal và quyết định ủy quyền tương ứng | API phải kiểm tra cả xác thực và quyền |
-| Yêu cầu đổi email khôi phục sau nhiều giờ | Có phiên, nhưng xác thực có thể quá cũ | `challenge` tái xác thực / step-up | Bảo vệ thao tác nhạy cảm bằng tính *freshness* |
-| Cung cấp sai OTP nhiều lần | Chưa hoàn thành thử thách bổ sung | `rejected` hoặc `throttled`, có audit event | Ngăn đoán mã và lạm dụng flow |
+| Entering email | No proof of account control yet | Continue flow; neutral UI | Email is a claimed identifier, not authentication |
+| Correct password | One factor satisfied | `challenge` requiring TOTP | Policy requires full MFA before login |
+| Valid, unexpired TOTP | Both factors satisfied per policy | `authenticated` + new session + `auth_time`/methods | Authenticated session may begin |
+| Calling profile read API | Valid session/token at API | Corresponding principal and authorization decision | API must check both authentication and permission |
+| Requesting recovery email change hours later | Session exists, but authentication may be stale | `challenge` for re-authentication / step-up | Protects sensitive operations via *freshness* |
+| Submitting wrong OTP repeatedly | Additional challenge incomplete | `rejected` or `throttled`, with audit event | Prevents code guessing and flow abuse |
 
-Điều này giúp phân biệt rõ **kết quả xác thực tại thời điểm đăng nhập** với **điều kiện cần để cho phép từng thao tác**. Một chủ thể đã đăng nhập vẫn có thể không có quyền quản trị hoặc chưa thỏa yêu cầu xác thực lại.
+This clearly separates **authentication result at login time** from **conditions needed to authorize individual operations**. An already logged-in subject may still lack administrative permissions or fail to meet a re-authentication requirement.
 
-### Khi dùng passkey thì thay đổi điều gì?
+### What Changes When Using a Passkey?
 
-Với WebAuthn/passkey, server tạo challenge ngẫu nhiên và gắn nó với flow, relying party và thời hạn. Authenticator ký dữ liệu liên quan bằng private key không rời thiết bị/giải pháp quản lý khóa. Server kiểm tra challenge, `origin`, RP ID và chữ ký theo khóa công khai đã đăng ký, cùng các cờ/chính sách WebAuthn liên quan. Sau đó server mới phát hành session/token.
+With WebAuthn/passkeys, the server generates a random challenge bound to the flow, relying party, and expiration. The authenticator signs relevant data with a private key that does not leave the device/key manager. The server verifies the challenge, `origin`, RP ID, and signature against the registered public key, along with relevant WebAuthn flags/policies. Only then does the server issue a session/token.
 
-Passkey ràng buộc với origin và có khả năng chống phishing tốt hơn mã OTP dễ bị chuyển tiếp tới trang giả. Nhưng **passkey cũng không tự động quyết định quyền truy cập**, và hệ thống vẫn cần quản lý phiên, thiết bị bị mất, đăng ký phương thức mới và khôi phục tài khoản an toàn.
+Passkeys bind to the origin and offer stronger phishing resistance than OTP codes that can be relayed to fake sites. Yet **passkeys do not automatically decide access permissions**, and the system still must manage sessions, lost devices, enrolling new methods, and secure account recovery.
 
-### Khi dùng liên kết danh tính hoặc khôi phục tài khoản?
+### What About Identity Linking or Account Recovery?
 
-Khi một người dùng đăng nhập bằng IdP khác, kết quả xác thực từ IdP phải được ánh xạ sang tài khoản nội bộ qua **liên kết đã được xác minh**. Chỉ trùng email là chưa đủ để tự gắn tài khoản. Cần xác minh issuer, subject, điều kiện liên kết và sự kiểm soát phù hợp đối với tài khoản hiện có.
+When a user logs in via another IdP, the IdP's authentication result must map to the internal account through a **verified link**. Matching email alone is insufficient to attach accounts automatically. Verify the issuer, subject, linking conditions, and appropriate control over the existing account.
 
-Khi khôi phục tài khoản, email reset hoặc recovery code chỉ mở **flow phục hồi giới hạn**. Không nên coi việc truy cập đường dẫn reset là tương đương một phiên đầy đủ có mọi quyền. Sau khôi phục hay thay đổi yếu tố xác thực, hệ thống nên đánh giá việc thu hồi/luân chuyển phiên và token hiện tại, thông báo bảo mật và yêu cầu đăng nhập lại theo mức rủi ro. Mã phục hồi phải là bí mật sử dụng một lần hoặc theo chính sách được xác minh, có giới hạn thử và thời hạn phù hợp.
+During account recovery, a reset email or recovery code only opens a **bounded recovery flow**. Accessing a reset link should not be treated as equivalent to a full session with every privilege. After recovery or changing authentication factors, the system should evaluate revoking/rotating existing sessions and tokens, sending security notifications, and requiring re-login based on risk. Recovery codes must be single-use or policy-verified secrets with attempt limits and appropriate expiration.
 
-## 6. Xác thực và ủy quyền: hai kết quả khác nhau
+## 6. Authentication and Authorization: Two Different Outcomes
 
-**Authentication** khẳng định một principal đã vượt qua quy trình xác thực được chấp nhận. **Authorization** quyết định principal đó có được phép thực hiện hành động trên tài nguyên cụ thể hay không. Đầu ra của xác thực là đầu vào quan trọng cho ủy quyền, nhưng không thể thay thế kết quả ủy quyền.
+**Authentication** confirms that a principal passed an accepted authentication process. **Authorization** decides whether that principal is allowed to perform an action on a specific resource. Authentication output is a key input to authorization, but cannot replace the authorization outcome.
 
 ```mermaid
 flowchart LR
     A[Credential / Assertion] --> B[Authentication]
     B --> C[Principal + Auth Context]
     C --> D[Authorization]
-    E[Tài nguyên + hành động + chính sách] --> D
-    D --> F{Cho phép?}
-    F -->|Có| G[Thực hiện yêu cầu]
-    F -->|Không| H[Từ chối]
+    E[Resource + action + policy] --> D
+    D --> F{Allowed?}
+    F -->|Yes| G[Execute request]
+    F -->|No| H[Deny]
 ```
 
-Ví dụ, `sub=usr_7f31c` với phiên hợp lệ có thể xem dữ liệu của chính họ, nhưng không vì thế được phép xóa người dùng khác. Với HTTP API, phản hồi `401 Unauthorized` thường dùng khi thiếu/xác thực không hợp lệ (tên mã hơi dễ gây hiểu lầm), còn `403 Forbidden` thường dùng khi đã nhận biết chủ thể nhưng không được phép. Một số hệ thống có chính sách cố ý che giấu tài nguyên, nên mã phản hồi cụ thể vẫn phụ thuộc yêu cầu an toàn và API contract.
+For example, `sub=usr_7f31c` with a valid session may view their own data, yet must not be allowed to delete other users. For HTTP APIs, `401 Unauthorized` is commonly used when authentication is missing/invalid (the status name is slightly misleading), while `403 Forbidden` is commonly used when the subject is recognized but not permitted. Some systems intentionally hide resource existence, so exact status codes still depend on security requirements and the API contract.
 
-Hệ thống cũng cần tránh xem claim `role=admin` trong một token bất kỳ là sự thật nếu chưa xác minh issuer, chữ ký, audience, thời hạn và tính phù hợp của claim với chính sách tại resource server. Dữ liệu quyền có thể thay đổi trong khi token chưa hết hạn; vì vậy cần thiết kế thời hạn, cơ chế thu hồi và kiểm tra quyền phù hợp.
+Systems must also avoid treating a `role=admin` claim inside an arbitrary token as fact without verifying issuer, signature, audience, expiration, and whether the claim aligns with policy at the resource server. Permission data can change while a token has not yet expired; hence expiration, revocation mechanisms, and appropriate permission checks must be designed.
 
-## 7. Ranh giới tin cậy và các lỗi cần phòng tránh
+## 7. Trust Boundaries and Pitfalls to Avoid
 
-Đầu ra xác thực có giá trị bởi **bên nhận có cơ sở để tin kết quả đó**. Khi đi qua trình duyệt, IdP, reverse proxy hoặc API, mỗi điểm giao tiếp tạo ra ranh giới tin cậy mới.
+Authentication output has value because **the recipient has grounds to trust that result**. Crossing browsers, IdPs, reverse proxies, or APIs introduces a new trust boundary at every interface.
 
-| Ranh giới | Điều cần xác minh trước khi tin | Rủi ro nếu bỏ qua |
+| Boundary | What to Verify Before Trusting | Risk If Omitted |
 | --- | --- | --- |
-| Trình duyệt → Authentication Server | Credential/challenge, CSRF, rate limit, trạng thái flow, `origin` khi dùng WebAuthn | Phishing, replay, brute force, login CSRF |
-| IdP → OIDC client | `state`, PKCE, ID token `iss`/`aud`/`exp`/`nonce` theo ngữ cảnh, redirect URI | Code/token injection, nhầm issuer, replay |
-| Client → Resource Server | Audience, chữ ký/introspection, thời hạn, scope, binding khi có, chính sách quyền | Dùng nhầm token, truy cập trái phép |
-| Gateway → Backend | Nguồn của header danh tính, chứng thực kênh và chính sách proxy | Giả mạo principal bằng header |
-| Session store → Ứng dụng | Session đang hiệu lực, session rotation, thiết bị/step-up theo chính sách | Session fixation, hijacking, dùng phiên sau thu hồi |
+| Browser → Authentication Server | Credential/challenge, CSRF, rate limit, flow state, `origin` for WebAuthn | Phishing, replay, brute force, login CSRF |
+| IdP → OIDC client | `state`, PKCE, ID token `iss`/`aud`/`exp`/`nonce` per context, redirect URI | Code/token injection, issuer confusion, replay |
+| Client → Resource Server | Audience, signature/introspection, expiration, scope, binding if present, permission policy | Token misuse, unauthorized access |
+| Gateway → Backend | Source of identity headers, channel authentication, and proxy policy | Principal spoofing via headers |
+| Session store → Application | Active session validity, session rotation, device/step-up per policy | Session fixation, hijacking, post-revocation use |
 
-Những nguyên tắc then chốt:
+Key principles:
 
-1. **Chống replay:** challenge/nonce phải ngẫu nhiên, có hạn và gắn với giao dịch; authorization code, OTP, recovery code hoặc assertion cần được xử lý đúng quy tắc sử dụng một lần khi giao thức yêu cầu. Token bearer bị đánh cắp có thể bị tái sử dụng cho tới khi hết hạn hoặc bị thu hồi; khi phù hợp, dùng token ràng buộc người giữ khóa (như DPoP hoặc mTLS) để giảm rủi ro.
-2. **Chống phishing:** ưu tiên phương thức ràng buộc origin như passkey/WebAuthn khi có thể; không xem SMS OTP hoặc TOTP là chống phishing chỉ vì chúng thêm yếu tố xác thực.
-3. **Bảo vệ bí mật:** không đưa mật khẩu, OTP, private key, recovery code, session ID hoặc token vào log, URL, thông báo lỗi hay công cụ phân tích; có thể log mã tham chiếu sự kiện và metadata tối thiểu.
-4. **Giới hạn lạm dụng đăng nhập:** rate limiting theo nhiều tín hiệu, giới hạn thử MFA/reset, giám sát credential stuffing; tránh khóa tài khoản vĩnh viễn chỉ do đối thủ gửi nhiều lần đăng nhập sai.
-5. **Kiểm soát vòng đời:** giới hạn TTL, xoay session sau khi thay đổi mức xác thực, thu hồi khi cần, tái xác thực trước thao tác nhạy cảm, và đồng bộ trạng thái đăng xuất theo đặc điểm kiến trúc.
-6. **Không tiết lộ tài khoản:** phản hồi đăng nhập và khôi phục nên hạn chế khả năng suy ra email/tài khoản có tồn tại. Thông tin chi tiết phục vụ điều tra nằm trong kênh audit an toàn.
+1. **Replay protection:** challenges/nonces must be random, time-bounded, and transaction-bound; authorization codes, OTPs, recovery codes, or assertions must follow single-use rules when required by the protocol. Stolen bearer tokens can be replayed until expiration or revocation; when appropriate, use sender-constrained tokens (such as DPoP or mTLS) to reduce risk.
+2. **Phishing resistance:** prefer origin-bound methods such as passkeys/WebAuthn when possible; do not treat SMS OTP or TOTP as phishing-resistant simply because they add an extra factor.
+3. **Secret protection:** never place passwords, OTPs, private keys, recovery codes, session IDs, or tokens in logs, URLs, error messages, or analytics tools; log event reference IDs and minimal metadata instead.
+4. **Login abuse limiting:** multi-signal rate limiting, MFA/reset attempt limits, credential stuffing monitoring; avoid permanently locking out accounts merely because an adversary sends repeated wrong logins.
+5. **Lifecycle control:** bound TTLs, rotate sessions after authentication level changes, revoke when needed, re-authenticate before sensitive actions, and synchronize logout state per architectural characteristics.
+6. **No account enumeration:** login and recovery responses should limit inferring whether an email/account exists. Detailed investigative data belongs in secure audit channels.
 
-`Authenticated` là kết luận có **giới hạn thời gian và phạm vi**. Một session hoặc token hợp lệ về mặt cấu trúc có thể vẫn phải bị từ chối do đã thu hồi, sai audience, thiếu quyền, nguy cơ thiết bị hoặc chính sách step-up.
+`Authenticated` is a conclusion **bounded in time and scope**. A structurally valid session or token may still have to be rejected due to revocation, wrong audience, missing permissions, device risk, or step-up policies.
 
-## 8. Đầu ra quan sát được và đầu ra vận hành
+## 8. Observable Outputs and Operational Outputs
 
-Nhà phát triển cần phân biệt hai lớp:
+Developers must separate two layers:
 
-- **Đầu ra cho bên sử dụng:** trạng thái thành công/tiếp tục/thất bại; cookie, token hoặc assertion và thông tin UI tối thiểu cần thiết.
-- **Hiệu ứng nội bộ:** ghi nhận session, cập nhật thời điểm xác thực, counter chống lạm dụng, audit event, chính sách thông báo hoặc thu hồi token. Những dữ liệu này không nhất thiết được trả về cho browser hay client.
+- **Outputs for the consumer:** success/continue/failure status; cookies, tokens, or assertions and minimal required UI info.
+- **Internal side effects:** recording the session, updating authentication timestamp, anti-abuse counters, audit events, notification policies, or token revocation. This data does not necessarily return to the browser or client.
 
-Một sự kiện audit an toàn có thể ghi: `eventType=authentication.succeeded`, principal ID nội bộ, phương thức đã hoàn thành, thời gian, mức đảm bảo, IP đã xử lý theo chính sách lưu trữ, và correlation ID. Không cần lưu mật khẩu, chữ ký WebAuthn, OTP hoặc toàn bộ token. Audit giúp phát hiện lạm dụng và điều tra sự cố, nhưng **audit event không phải bằng chứng xác thực dùng thay session**.
+A secure audit event might record: `eventType=authentication.succeeded`, internal principal ID, completed methods, timestamp, assurance level, IP processed per retention policy, and correlation ID. There is no need to store passwords, WebAuthn signatures, OTPs, or full tokens. Auditing helps detect abuse and investigate incidents, but **an audit event is not authentication evidence that replaces a session**.
 
-Nếu flow thất bại, có thể trả thông báo người dùng kiểu “Không thể đăng nhập bằng thông tin đã cung cấp” cùng mã tương quan, trong khi hệ thống nội bộ phân biệt nguyên nhân để vận hành. Client không nên tự suy đoán trạng thái xác thực từ dòng chữ thông báo; nó phải dựa vào hợp đồng API và kết quả server có thẩm quyền.
+If a flow fails, you can return a user message like "Unable to sign in with the provided credentials" alongside a correlation ID, while the internal system distinguishes causes for operations. Clients should not infer authentication state from message text; they must rely on the API contract and authoritative server results.
 
-## 9. Tiêu chí kiểm tra một thiết kế đầu ra xác thực
+## 9. Criteria for Reviewing an Authentication Output Design
 
-Khi review một flow mới, hãy kiểm tra từ **định danh** đến **cách sử dụng kết quả**:
+When reviewing a new flow, check from **identification** through **result consumption**:
 
-| Câu hỏi kiểm tra | Dấu hiệu thiết kế đúng |
+| Review Question | Sign of Sound Design |
 | --- | --- |
-| Chủ thể là ai và do bên nào xác thực? | Principal có định danh ổn định, issuer/tenant rõ ràng; không dựa riêng vào email |
-| Đã đủ yếu tố bắt buộc chưa? | Trạng thái `challenge` không cấp phiên đầy đủ; xác thực hoàn tất mới phát hành kết quả |
-| Bằng chứng có bị dùng lại hay thay thế được không? | Challenge/code/nonce gắn với flow, có hạn, được tiêu thụ/kiểm chứng theo giao thức |
-| Bên nhận có đúng là đối tượng của token/assertion? | Kiểm tra issuer, audience, thời hạn, chữ ký và các ràng buộc theo giao thức |
-| Có phân biệt đăng nhập và quyền truy cập? | API kiểm tra authorization với tài nguyên/hành động thực tế |
-| MFA có thể bị vượt qua bằng đường phụ? | Luồng reset, linking, enrollment và recovery có chính sách đủ mạnh |
-| Nếu session/token bị lộ thì sao? | TTL phù hợp, bảo vệ lưu trữ, thu hồi/rotation, phát hiện lạm dụng và step-up |
-| Thông tin nào bị ghi log hay trả về trình duyệt? | Không có bí mật nhạy cảm; lỗi an toàn; audit đủ để điều tra |
+| Who is the subject and who authenticated them? | Principal has a stable identifier, clear issuer/tenant; not based solely on email |
+| Were all required factors completed? | `challenge` state does not grant a full session; result is issued only once authentication finishes |
+| Can evidence be reused or substituted? | Challenge/code/nonce is flow-bound, time-limited, and consumed/verified per protocol |
+| Is the recipient the intended target of the token/assertion? | Checks issuer, audience, expiration, signature, and protocol bindings |
+| Are login and access permissions separated? | API checks authorization against actual resources and actions |
+| Can MFA be bypassed via a side path? | Reset, linking, enrollment, and recovery flows enforce sufficiently strong policies |
+| What if a session/token is leaked? | Appropriate TTL, storage protection, revocation/rotation, abuse detection, and step-up |
+| What gets logged or returned to the browser? | No sensitive secrets; safe errors; audit sufficient for investigation |
 
-Các tình huống cần kiểm thử đặc biệt gồm: mật khẩu đúng nhưng TOTP sai; gửi lại cùng WebAuthn challenge đã tiêu thụ; đổi `aud` hoặc `iss` của token; code OIDC hết hạn hoặc sai PKCE; session trước đăng nhập bị dùng lại sau đăng nhập; liên kết hai tài khoản chỉ vì email trùng; và yêu cầu thao tác nhạy cảm từ phiên xác thực quá cũ. Mỗi thử nghiệm phải có **kết quả mong đợi** rõ ràng ở cả trạng thái xác thực và quyền truy cập.
+Scenarios requiring dedicated testing include: right password but wrong TOTP; replaying a consumed WebAuthn challenge; changing token `aud` or `iss`; expired OIDC code or wrong PKCE; reusing a pre-login session ID after login; linking two accounts solely on matching email; and requesting sensitive operations from an overly stale session. Every test must have a clear **expected outcome** for both authentication state and access permissions.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-Một flow xác thực chỉ hoàn tất khi hệ thống có đủ bằng chứng, kết luận được **principal** và **authentication context** đáng tin cậy, rồi cung cấp một cơ chế tiếp tục phù hợp như session, token hoặc assertion. Nếu chưa đủ điều kiện, đầu ra đúng là **challenge** hoặc **rejection**, không phải một phiên “đăng nhập tạm” có quyền đầy đủ.
+An authentication flow only completes when the system has sufficient evidence, determines a trustworthy **principal** and **authentication context**, and provides an appropriate continuation mechanism such as a session, token, or assertion. If conditions are not yet met, the right output is a **challenge** or **rejection**, never a "temporary login" session with full privileges.
 
-Khi triển khai, luôn hỏi: *ai xác thực, bằng phương thức nào, lúc nào, cho ai tin, còn hiệu lực bao lâu và bên nhận sẽ kiểm tra gì?* Trả lời đầy đủ các câu hỏi đó giúp thiết kế flow an toàn trước phishing, replay, lạm dụng đăng nhập, lỗi liên kết danh tính và đường vòng khôi phục tài khoản.
+When implementing, always ask: *who authenticated, by what method, when, for whom to trust, valid for how long, and what will the recipient check?* Thoroughly answering these questions enables designing flows resilient against phishing, replay, login abuse, identity linking flaws, and account recovery bypasses.

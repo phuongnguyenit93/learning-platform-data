@@ -1,27 +1,27 @@
-# Đảm bảo tính sẵn sàng của Key Endpoint (JWKS)
+# Ensuring Key Endpoint (JWKS) Availability
 
-## 1. Vai trò của Key Endpoint trong hệ thống token
+## 1. Role of the Key Endpoint in a Token System
 
-Trong OAuth 2.0/OIDC, Authorization Server có thể phát hành access token dạng JWT được ký bằng private key. Resource Server cần public key tương ứng để xác minh chữ ký trước khi tin các claims như `iss`, `aud`, `exp` và `scope`. Public key thường được công bố qua **JSON Web Key Set (JWKS)** tại một endpoint HTTPS, được tham chiếu bởi metadata của Authorization Server hoặc OpenID Provider qua thuộc tính `jwks_uri`.
+In OAuth 2.0/OIDC, an Authorization Server can issue JWT access tokens signed with a private key. Resource Servers need the corresponding public key to verify the signature before trusting claims such as `iss`, `aud`, `exp`, and `scope`. Public keys are commonly published via a **JSON Web Key Set (JWKS)** at an HTTPS endpoint referenced by the Authorization Server or OpenID Provider metadata through the `jwks_uri` attribute.
 
-**Key Endpoint Availability** là khả năng các hệ thống tiêu thụ khóa có thể truy cập và nhận được bộ public key đáng tin cậy, đúng phiên bản, trong thời gian đáp ứng yêu cầu vận hành. Nếu endpoint không khả dụng, Resource Server có thể không tải được key mới, không xác minh được token mới sau rotation hoặc mất khả năng khởi động khi cache chưa được tạo. Nếu endpoint trả dữ liệu sai hoặc stale, token hợp lệ có thể bị từ chối hoặc key đã thu hồi vẫn được tin cậy.
+**Key Endpoint Availability** is the ability of key-consuming systems to reach and retrieve a trusted, correctly versioned set of public keys within operational latency targets. If the endpoint is unavailable, Resource Servers may fail to fetch new keys, fail to verify new tokens after rotation, or fail to start up when caches are cold. If the endpoint returns malformed or stale data, valid tokens may be rejected or revoked keys may continue to be trusted.
 
-Key Endpoint thường phục vụ public key, không phải nơi cấp token và cũng không phải endpoint introspection. Cần phân biệt:
+The Key Endpoint serves public keys—it is neither a token-issuing endpoint nor an introspection endpoint. Distinguish them carefully:
 
-| Endpoint | Mục đích | Ảnh hưởng khi không khả dụng |
+| Endpoint | Purpose | Impact When Unavailable |
 | --- | --- | --- |
-| Authorization Server metadata / OIDC discovery | Công bố issuer, endpoint và `jwks_uri` | Consumer mới hoặc consumer cần refresh metadata có thể không tìm được endpoint khóa. |
-| JWKS (`jwks_uri`) | Cung cấp public keys để xác minh chữ ký | Token có `kid` chưa được cache có thể không xác minh được; rotation có thể bị gián đoạn. |
-| Token endpoint | Xác thực client/grant và phát hành token | Client không lấy được token mới. |
-| Introspection endpoint | Trả trạng thái và thuộc tính của opaque token hoặc token cần kiểm tra trực tuyến | Resource Server không thể xác minh trạng thái theo cách introspection. |
+| Authorization Server metadata / OIDC discovery | Publishes issuer, endpoints, and `jwks_uri` | New consumers or consumers refreshing metadata may be unable to locate the key endpoint. |
+| JWKS (`jwks_uri`) | Provides public keys for signature verification | Tokens carrying uncached `kid` values may fail verification; rotation can be disrupted. |
+| Token endpoint | Authenticates clients/grants and issues tokens | Clients cannot obtain new tokens. |
+| Introspection endpoint | Returns state and attributes of opaque or online-checked tokens | Resource Servers cannot verify token state via introspection. |
 
-Bài học tập trung vào vận hành endpoint công bố public key trong vòng đời token bảo mật: thiết kế HA, cache, HTTP semantics, rollout khi xoay khóa, xử lý lỗi, giám sát và kiểm thử. Các nguyên tắc cũng áp dụng cho endpoint khóa tương đương do hệ thống tự triển khai, miễn là nguồn tin cậy và định dạng được xác định rõ.
+This lesson focuses on operating the public-key publishing endpoint in the security token lifecycle: HA design, caching, HTTP semantics, rollout during key rotation, failure handling, monitoring, and testing. The same principles apply to equivalent custom key endpoints, provided trust sources and formats are explicitly defined.
 
-## 2. Hợp đồng cơ bản của JWKS endpoint
+## 2. Basic Contract of a JWKS Endpoint
 
-JWKS là một JSON object có thuộc tính `keys`, chứa một mảng JWK. Mỗi JWK mô tả một khóa; với xác minh chữ ký, endpoint thường chỉ công bố public parameters.
+A JWKS is a JSON object with a `keys` property containing an array of JWKs. Each JWK describes a key; for signature verification, the endpoint typically publishes only public parameters.
 
-Ví dụ response rút gọn:
+Condensed response example:
 
 ```http
 HTTP/1.1 200 OK
@@ -43,86 +43,86 @@ ETag: "jwks-version-42"
 }
 ```
 
-Đây là ví dụ minh họa. Header và cache directive thực tế cần được chọn theo chính sách triển khai; `application/jwk-set+json` là media type được đăng ký cho JWK Set. Không đưa private key material như RSA `d`, `p`, `q` hoặc các thành phần bí mật tương đương vào JWKS public.
+This is an illustrative example. Actual headers and cache directives must follow deployment policy; `application/jwk-set+json` is the registered media type for JWK Sets. Never include private key material such as RSA `d`, `p`, `q`, or equivalent secret components in a public JWKS.
 
-Consumer phải lấy JWKS từ `jwks_uri` được cấu hình hoặc metadata gắn với issuer đã tin cậy. Không được tin URL `jku`/`x5u` tùy ý trong JWT header để tải key. Sau khi lấy được key, verifier vẫn phải kiểm tra chữ ký, thuật toán allowlist, issuer, audience, thời gian hiệu lực và profile token.
+Consumers must fetch JWKS from a configured `jwks_uri` or metadata bound to a trusted issuer. Never trust arbitrary `jku`/`x5u` URLs inside a JWT header to download keys. Even after retrieving a key, the verifier must check the signature, algorithm allowlist, issuer, audience, validity window, and token profile.
 
-### Các thuộc tính cần thống nhất
+### Properties to Align On
 
-- **Issuer identity:** một JWKS URI phải gắn với issuer đã xác định. Không dùng chung một key set cho các issuer khác nhau nếu policy không cho phép rõ ràng.
-- **Key identifier:** mỗi khóa ký có `kid` để consumer chọn key phù hợp. `kid` không phải bí mật và không tự chứng minh nguồn gốc.
-- **Key usage/algorithm:** `use`, `key_ops`, `alg` và `kty` cần tương thích với cách dùng thực tế. Consumer không được bỏ qua allowlist thuật toán.
-- **TLS và HTTP:** endpoint dùng HTTPS với chứng thư hợp lệ, response có content type phù hợp, cache header và status code rõ ràng.
-- **Versioning:** thay đổi key set phải có cách nhận biết, ví dụ ETag hoặc Last-Modified, để consumer có thể revalidate.
-- **Backward compatibility:** trong planned rotation, key set thường công bố cả key cũ và key mới trong giai đoạn overlap.
+- **Issuer identity:** a JWKS URI must bind to a defined issuer. Do not share one key set across distinct issuers unless policy explicitly allows it.
+- **Key identifier:** each signing key carries a `kid` so consumers select the matching key. `kid` is not secret and does not prove origin by itself.
+- **Key usage/algorithm:** `use`, `key_ops`, `alg`, and `kty` must match actual usage. Consumers must never bypass algorithm allowlists.
+- **TLS and HTTP:** the endpoint uses HTTPS with a valid certificate, and responses provide proper content type, cache headers, and status codes.
+- **Versioning:** key set changes must be detectable, e.g., via `ETag` or `Last-Modified`, so consumers can revalidate.
+- **Backward compatibility:** during planned rotation, the key set normally publishes both old and new keys throughout the overlap period.
 
-## 3. SLI và SLO cho Key Endpoint
+## 3. SLIs and SLOs for the Key Endpoint
 
-Không nên đánh giá availability chỉ bằng việc một health check nhận HTTP 200. Một endpoint có thể trả 200 nhưng JSON không hợp lệ, thiếu key đang được dùng để ký, trả dữ liệu stale hoặc có latency quá cao.
+Do not evaluate availability solely by whether a health check gets HTTP 200. An endpoint can return 200 while serving invalid JSON, omitting an actively signing key, returning stale data, or exhibiting excessive latency.
 
-Các chỉ số dịch vụ hữu ích:
+Useful service indicators:
 
-| SLI | Cách đo | Ý nghĩa |
+| SLI | How Measured | Meaning |
 | --- | --- | --- |
-| Request availability | Tỷ lệ request JWKS hợp lệ nhận response thành công và parse được | Khả năng phục vụ key set cho consumer. |
-| Latency | p50/p95/p99 thời gian GET/conditional GET | Tốc độ tải hoặc revalidate key set. |
-| Freshness / propagation | Thời gian từ lúc publish key mới tới khi các vùng/consumer nhìn thấy key | Khả năng hỗ trợ key rotation đúng hạn. |
-| Content validity | Tỷ lệ response có JSON/JWKS hợp lệ, key metadata đúng | Tính đúng đắn của dữ liệu, không chỉ uptime HTTP. |
-| Consumer verification success | Tỷ lệ token hợp lệ được verifier xác minh thành công | Tác động thực tế tới API, bao gồm cache và key selection. |
-| Unknown `kid` rate | Số lần verifier gặp key ID chưa biết | Có thể chỉ ra rotation chưa hội tụ, cấu hình sai hoặc token giả. |
+| Request availability | Fraction of valid JWKS requests returning a successful, parseable response | Ability to serve the key set to consumers. |
+| Latency | p50/p95/p99 duration of GET/conditional GET | Speed of fetching or revalidating the key set. |
+| Freshness / propagation | Time from publishing a new key until regions/consumers observe it | Readiness to support timely key rotations. |
+| Content validity | Fraction of responses with valid JSON/JWKS and accurate key metadata | Data correctness, not just HTTP uptime. |
+| Consumer verification success | Fraction of valid tokens successfully verified by verifiers | Real API impact, including caching and key selection. |
+| Unknown `kid` rate | Rate at which verifiers encounter an unrecognized key ID | Can indicate incomplete rotation convergence, misconfiguration, or forged tokens. |
 
-Ví dụ mục tiêu vận hành (cần hiệu chỉnh theo hệ thống):
+Example operational targets (tune to your system):
 
-- Request availability của JWKS endpoint đạt 99,9% theo tháng.
-- p95 latency dưới 300 ms ở các vùng phục vụ chính.
-- Key mới được phân phối tới các verifier được quản lý trong tối đa 5 phút trước khi signer bắt đầu sử dụng key đó.
-- Sau khi publish, mọi consumer quan trọng xác minh được token ký bằng key mới trước cutover.
+- JWKS endpoint request availability at 99.9% monthly.
+- p95 latency under 300 ms across primary serving regions.
+- New keys propagated to managed verifiers within at most 5 minutes before the signer switches to them.
+- Post-publish, all critical consumers verify test tokens signed by the new key prior to cutover.
 
-Các giá trị này là ví dụ để xây dựng SLO, không phải yêu cầu bắt buộc từ OAuth/OIDC hay RFC. Với consumer bên thứ ba, không thể bảo đảm propagation nếu không có thỏa thuận hoặc telemetry từ phía họ; cần định nghĩa phạm vi đo và cách xác nhận riêng.
+These figures are illustrative SLO examples, not mandatory requirements from OAuth/OIDC or RFCs. For third-party consumers, propagation cannot be guaranteed without agreements or telemetry from their side; define measurement boundaries and confirmation mechanisms separately.
 
-## 4. Kiến trúc tăng tính sẵn sàng
+## 4. High-Availability Architecture
 
-JWKS là dữ liệu public và thường có tần suất đọc cao hơn tần suất cập nhật. Có thể phục vụ từ nhiều instance, region hoặc CDN, miễn là dữ liệu nhất quán và đường phân phối giữ đúng TLS/issuer.
+JWKS is public data and typically experiences far higher read volume than write frequency. It can be served across multiple instances, regions, or CDNs, provided data remains consistent and delivery paths preserve TLS/issuer integrity.
 
 ```mermaid
 flowchart TD
-    KMS[KMS / HSM và key registry] --> P[JWKS publisher]
+    KMS[KMS / HSM and key registry] --> P[JWKS publisher]
     P --> O[Origin JWKS service]
     O --> R1[Region A replicas]
     O --> R2[Region B replicas]
-    R1 --> CDN[CDN / edge cache nếu phù hợp]
+    R1 --> CDN[CDN / edge cache if appropriate]
     R2 --> CDN
     CDN --> C1[Resource Server group A]
     CDN --> C2[API Gateway / Resource Server group B]
-    O --> M[Monitoring và audit]
+    O --> M[Monitoring and audit]
     R1 --> M
     R2 --> M
 ```
 
-Một số nguyên tắc thiết kế:
+Design principles:
 
-1. **Không để một instance là điểm lỗi duy nhất:** chạy nhiều replica stateless hoặc có khả năng phục vụ key set từ nguồn dữ liệu có HA.
-2. **Tách signer khỏi public key delivery:** Resource Server chỉ cần public key; lỗi KMS/HSM dùng để ký không nhất thiết phải làm endpoint JWKS ngừng phục vụ public key đã publish.
-3. **Phân phối dữ liệu có kiểm soát:** dùng registry hoặc pipeline publish có version, validation và audit; tránh mỗi instance tự sinh JWKS khác nhau.
-4. **Giữ issuer/JWKS URI ổn định:** thay đổi hostname, DNS, certificate hoặc path có thể ảnh hưởng nhiều consumer; cần migration plan nếu bắt buộc thay đổi.
-5. **Dùng CDN/proxy khi phù hợp:** có thể giảm tải và tăng phân phối đa vùng, nhưng cần purge/invalidation hoặc TTL phù hợp khi rotation hay emergency revocation.
-6. **Có capacity và rate limit hợp lý:** chống request burst, scraping hoặc `kid`-triggered refresh storm; không chặn nhầm traffic hợp lệ từ các verifier.
-7. **Có fallback dữ liệu tin cậy:** consumer có thể dùng key đã cache trong giới hạn freshness policy khi endpoint tạm lỗi; không dùng key chưa xác minh hoặc nguồn thay thế không được quản trị.
+1. **Eliminate single-instance SPOFs:** run multiple stateless replicas or serve the key set from an HA data source.
+2. **Decouple signer from public key delivery:** Resource Servers only need public keys; KMS/HSM signing outages must not automatically take down already-published JWKS public keys.
+3. **Controlled data distribution:** use a versioned, validated, and audited registry or publishing pipeline; avoid each instance independently generating divergent JWKS output.
+4. **Keep issuer/JWKS URIs stable:** changing hostnames, DNS, certificates, or paths impacts many consumers; require a migration plan if changes are unavoidable.
+5. **Use CDNs/proxies appropriately:** reduces load and improves multi-region reach, but requires purge/invalidation or appropriate TTLs during rotations or emergency revocations.
+6. **Provision capacity and rate limits:** defend against bursts, scraping, or `kid`-triggered refresh storms without dropping legitimate verifier traffic.
+7. **Maintain trusted fallback data:** consumers may use cached keys within freshness policy limits during transient endpoint errors; never use unverified keys or unmanaged alternate sources.
 
-Không nên phụ thuộc duy nhất vào CDN nếu không có cách xác nhận cache đã nhận version mới. Cũng không nên cache response vô thời hạn chỉ để tăng availability; stale key set có thể làm rotation và revocation mất hiệu lực.
+Do not rely solely on a CDN without a way to confirm caches hold the new version. Likewise, never cache responses indefinitely just to boost availability; stale key sets break rotations and revocations.
 
-## 5. HTTP caching, ETag và freshness
+## 5. HTTP Caching, ETag, and Freshness
 
-Vì JWKS thay đổi tương đối ít, HTTP caching giúp giảm tải và làm consumer ít phụ thuộc vào origin. Tuy nhiên, cache policy phải cân bằng giữa availability, tốc độ phân phối key mới và tốc độ thu hồi key cũ.
+Because JWKS changes infrequently, HTTP caching lowers origin load and reduces consumer runtime coupling to the origin. However, cache policies must balance availability, new-key rollout speed, and old-key revocation speed.
 
-Ví dụ response có cache TTL 300 giây:
+Example response with a 300-second cache TTL:
 
 ```http
 Cache-Control: public, max-age=300, must-revalidate
 ETag: "jwks-version-42"
 ```
 
-Sau khi TTL hết hạn, consumer có thể gửi conditional request:
+After TTL expiration, a consumer can issue a conditional request:
 
 ```http
 GET /.well-known/jwks.json HTTP/1.1
@@ -130,49 +130,49 @@ Host: auth.example.test
 If-None-Match: "jwks-version-42"
 ```
 
-Nếu nội dung không đổi, server có thể trả `304 Not Modified`; consumer tiếp tục dùng representation đã cache và cập nhật freshness theo HTTP semantics. Nếu key set thay đổi, server trả `200 OK` với nội dung và ETag mới.
+If content has not changed, the server can return `304 Not Modified`; the consumer continues using the cached representation and refreshes freshness per HTTP semantics. If the key set changed, the server returns `200 OK` with updated content and a new ETag.
 
-Lưu ý vận hành:
+Operational notes:
 
-- Chọn `max-age` dựa trên SLO rotation/revocation và năng lực origin; TTL quá dài làm key mới đến chậm, TTL quá ngắn tăng tải và phụ thuộc mạng.
-- ETag phải thay đổi khi representation JWKS thay đổi. Không tái sử dụng ETag cũ cho key set mới.
-- Kiểm tra cache ở CDN, reverse proxy, service mesh và thư viện verifier; mỗi tầng có thể có TTL riêng.
-- Với emergency key revocation, TTL bình thường có thể quá dài. Cần cơ chế purge/invalidation, refresh chủ động hoặc cập nhật verifier theo incident plan.
-- Không cấu hình `stale-if-error` hoặc stale serving một cách vô hạn. Giới hạn tuổi dữ liệu cũ và xác định hành vi khi vượt ngưỡng.
-- Không giả định mọi thư viện JWT tôn trọng mọi header HTTP giống nhau; xác minh bằng integration test với phiên bản thư viện thực tế.
+- Choose `max-age` based on rotation/revocation SLOs and origin capacity; overly long TTLs delay new keys, while overly short TTLs raise load and network sensitivity.
+- ETags must change whenever the JWKS representation changes. Never reuse an old ETag for a new key set.
+- Inspect caching across CDN, reverse proxy, service mesh, and verifier libraries; each layer may enforce separate TTLs.
+- For emergency key revocation, normal TTLs may be too long. Provide purge/invalidation, proactive refresh, or verifier updates per the incident plan.
+- Never configure unbounded `stale-if-error` or infinite stale serving. Cap maximum stale data age and define failure behavior beyond that limit.
+- Do not assume every JWT library honors all HTTP caching headers identically; verify via integration tests with your actual library versions.
 
-## 6. Hành vi Resource Server khi Key Endpoint lỗi
+## 6. Resource Server Behavior When the Key Endpoint Fails
 
-Resource Server nên có cache public key đã xác minh để tiếp tục xử lý token đã biết khi JWKS endpoint tạm thời gián đoạn. Nhưng khi gặp `kid` mới, verifier cần tải key set mới theo cách có giới hạn.
+Resource Servers should cache verified public keys to continue handling known tokens during transient JWKS outages. When encountering a new `kid`, however, the verifier must fetch the updated key set in a bounded manner.
 
-| Tình huống | Hành vi đề xuất |
+| Situation | Recommended Behavior |
 | --- | --- |
-| JWKS endpoint hoạt động, key đã có trong cache | Xác minh bằng public key đã cache, trong giới hạn freshness policy. |
-| Endpoint tạm lỗi, token dùng key đã cache còn trong giới hạn | Có thể tiếp tục xác minh bằng cached key theo chính sách availability/risk đã phê duyệt. |
-| Token có `kid` mới chưa biết, endpoint hoạt động | Refresh JWKS có giới hạn, tìm key, xác minh lại; nếu không có key thì từ chối token. |
-| Token có `kid` mới, endpoint timeout/5xx | Không thể xác minh chữ ký; trả lỗi phù hợp và thử lại theo retry/backoff có giới hạn. Không tin token chưa xác minh. |
-| JWKS trả JSON sai hoặc key metadata không hợp lệ | Không cập nhật cache bằng dữ liệu lỗi; giữ last-known-good trong giới hạn policy và báo động. |
-| JWKS trả key set hợp lệ nhưng thiếu key đang active ngoài kế hoạch | Phát hiện bất thường, không tự chọn key khác; kiểm tra rollout/publisher. |
-| `kid` ngẫu nhiên liên tục gây refresh | Coalesce refresh, rate limit theo issuer và áp dụng cooldown; từ chối token không xác minh được. |
-| Cache vượt tuổi tối đa cho phép | Không tiếp tục tin key cũ vô thời hạn; chuyển sang trạng thái lỗi theo policy, nhất là khi có incident thu hồi. |
+| JWKS endpoint healthy, key already cached | Verify with cached public key within freshness policy limits. |
+| Endpoint transiently failing, token uses cached key within bounds | Continue verifying with cached key per approved availability/risk policy. |
+| Token has unknown new `kid`, endpoint healthy | Perform bounded JWKS refresh, locate key, retry verification; reject if absent. |
+| Token has unknown new `kid`, endpoint times out/5xx | Cannot verify signature; return appropriate error and retry with bounded backoff. Never trust unverified tokens. |
+| JWKS returns malformed JSON or invalid key metadata | Do not overwrite cache with bad data; keep last-known-good within policy bounds and alert. |
+| JWKS returns valid key set unexpectedly missing active key | Flag anomaly, do not pick another key arbitrarily; inspect rollout/publisher. |
+| Repeated random `kid` values triggering refreshes | Coalesce refreshes, rate-limit per issuer, and apply cooldown; reject unverified tokens. |
+| Cache exceeds maximum allowed age | Stop trusting stale keys indefinitely; transition to error per policy, especially during revocation incidents. |
 
-Đây là điểm cân bằng giữa **fail closed** và khả năng chịu lỗi. Fail closed có nghĩa không chấp nhận token khi không xác minh được chữ ký. Dùng cached public key đã tin cậy trong một cửa sổ có giới hạn vẫn là xác minh chữ ký; chấp nhận một JWT chưa xác minh vì JWKS endpoint down là fail open và không an toàn.
+This balances **fail closed** with fault tolerance. Fail closed means never accepting a token whose signature cannot be verified. Using a trusted cached public key within a bounded window still verifies the signature; accepting an unverified JWT because the JWKS endpoint is down is failing open and unsafe.
 
-## 7. Unknown `kid` và chống refresh storm
+## 7. Unknown `kid` and Preventing Refresh Storms
 
-Khi verifier nhận JWT có `kid` chưa có trong cache, nó có thể refresh JWKS một lần để nhận key mới. Tuy nhiên, kẻ tấn công có thể tạo nhiều JWT giả với `kid` ngẫu nhiên để buộc Resource Server gọi JWKS liên tục.
+When a verifier receives a JWT with an uncached `kid`, it may refresh JWKS once to fetch a newly rotated key. However, attackers can craft bogus JWTs with random `kid` values to force Resource Servers to hammer the JWKS endpoint continuously.
 
-Biện pháp bảo vệ:
+Protections:
 
-- Coalesce các yêu cầu refresh đồng thời theo issuer: nhiều request unknown `kid` cùng lúc chỉ kích hoạt một lần fetch.
-- Giới hạn tần suất refresh và đặt cooldown khi lần tải trước vừa thất bại hoặc không tìm thấy key.
-- Đặt timeout, retry có backoff và giới hạn số lần thử; không retry liên tục trên từng API request.
-- Cache kết quả “unknown key” trong một khoảng ngắn có kiểm soát để giảm fetch lặp, nhưng vẫn cho phép key mới được nhận sau TTL/cơ chế refresh.
-- Giới hạn số lượng key và kích thước response JWKS; từ chối JSON quá lớn hoặc có cấu trúc bất thường.
-- Không dùng `kid` do client gửi trực tiếp làm nhãn metric không giới hạn; chuẩn hóa thành `known`/`unknown` hoặc nhóm lỗi.
-- Không bỏ qua xác minh chữ ký hoặc chọn key đầu tiên trong JWKS khi không tìm thấy `kid`.
+- Coalesce concurrent refresh requests per issuer: multiple simultaneous unknown-`kid` requests trigger only a single fetch.
+- Rate-limit refresh frequency and enforce a cooldown when a prior fetch recently failed or did not contain the key.
+- Configure timeouts, bounded backoff retries, and attempt caps; never retry repeatedly per API request.
+- Cache negative "unknown key" outcomes for a short, controlled period to dampen repeated fetches while still allowing newly published keys to appear after TTL/refresh.
+- Cap maximum key count and JWKS response payload size; reject oversized or structurally anomalous JSON.
+- Never use raw client-supplied `kid` values as unbounded metric labels; normalize to `known`/`unknown` or error categories.
+- Never skip signature verification or fall back to the first key in JWKS when `kid` is missing.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```java
 VerificationKey resolveKey(String issuer, String kid) {
@@ -183,7 +183,7 @@ VerificationKey resolveKey(String issuer, String kid) {
         return cached;
     }
 
-    // Refresh có coalescing, timeout, rate limit và cooldown theo issuer.
+    // Refresh with coalescing, timeout, rate limiting, and per-issuer cooldown.
     JwksResult result = jwksRefresher.refreshOncePerIssuer(issuer);
     if (!result.isValid()) {
         throw new KeyResolutionUnavailableException();
@@ -197,19 +197,19 @@ VerificationKey resolveKey(String issuer, String kid) {
 }
 ```
 
-Đây là mã giả; implementation phải kiểm tra thêm `kty`, `use`, `key_ops`, `alg`, kích thước khóa và chính sách issuer. Không trả public key chỉ vì `kid` khớp nếu key metadata không tương thích với thuật toán được phép.
+This is pseudocode; real implementations must also validate `kty`, `use`, `key_ops`, `alg`, key size, and issuer policy. Never return a public key solely because `kid` matches if key metadata is incompatible with allowed algorithms.
 
-## 8. Phối hợp availability với key rotation
+## 8. Coordinating Availability with Key Rotation
 
-Key Endpoint có thể đang hoạt động bình thường nhưng rotation vẫn thất bại nếu consumer chưa nhận key mới trước khi Authorization Server bắt đầu ký bằng key đó. Planned rotation cần thực hiện theo thứ tự:
+A Key Endpoint can be 100% healthy while rotation still breaks if consumers have not received the new key before the Authorization Server begins signing with it. Planned rotation must follow this sequence:
 
-1. Tạo key pair mới trong KMS/HSM và kiểm tra metadata.
-2. Publish public key mới trong JWKS, đồng thời giữ public key cũ.
-3. Chờ TTL/cache propagation hoặc chủ động refresh các consumer quan trọng.
-4. Xác minh token thử ký bằng key mới tại các Resource Server đại diện.
-5. Chuyển signer sang key mới.
-6. Giữ key cũ đến khi token cuối cùng ký bằng key cũ hết hạn cộng clock skew và điều kiện cache/consumer.
-7. Gỡ key cũ và xác nhận mọi verifier đã cập nhật.
+1. Generate the new key pair in KMS/HSM and verify metadata.
+2. Publish the new public key in JWKS while keeping the old public key.
+3. Wait for TTL/cache propagation or proactively refresh critical consumers.
+4. Verify a test token signed by the new key at representative Resource Servers.
+5. Switch the signer to the new key.
+6. Retain the old key until the final token signed by it expires plus clock skew and cache/consumer margins.
+7. Remove the old key and confirm all verifiers have updated.
 
 ```mermaid
 sequenceDiagram
@@ -217,89 +217,89 @@ sequenceDiagram
     participant AS as Authorization Server
     participant JWKS as JWKS Endpoint/CDN
     participant RS as Resource Server
-    K->>AS: Tạo/cấp quyền ký key K2
+    K->>AS: Create/authorize signing key K2
     AS->>JWKS: Publish K1 + K2
-    JWKS-->>RS: K2 xuất hiện sau refresh/cache expiry
-    RS-->>AS: Xác nhận verifier nhận K2 (qua telemetry/canary)
-    AS->>AS: Chuyển signer sang K2
-    AS-->>RS: Token mới có kid=K2
-    RS->>JWKS: Dùng K2 đã cache hoặc refresh khi cần
-    Note over AS,RS: Giữ K1 để xác minh token cũ còn hạn
-    AS->>JWKS: Gỡ K1 sau thời hạn overlap
+    JWKS-->>RS: K2 appears after refresh/cache expiry
+    RS-->>AS: Confirm verifiers hold K2 (via telemetry/canary)
+    AS->>AS: Switch signer to K2
+    AS-->>RS: New tokens carry kid=K2
+    RS->>JWKS: Use cached K2 or refresh as needed
+    Note over AS,RS: Retain K1 to verify unexpired old tokens
+    AS->>JWKS: Remove K1 after overlap period
 ```
 
-Không dùng một con số TTL mặc định cho mọi hệ thống. Thời gian overlap phải bao gồm TTL token lớn nhất được ký bằng key cũ, clock skew, độ trễ rollout, CDN/cache và consumer bên thứ ba. Emergency revocation có thể yêu cầu gỡ key cũ và buộc refresh ngay, chấp nhận token cũ bị từ chối.
+Do not apply a single default TTL across every system. Overlap duration must cover the maximum token TTL signed by the old key, clock skew, rollout delay, CDN/caches, and third-party consumers. Emergency revocation may require removing the old key and forcing immediate refreshes, accepting rejection of old tokens.
 
-## 9. Kiểm tra sức khỏe và chẩn đoán endpoint
+## 9. Health Checks and Endpoint Diagnostics
 
-Health check nên kiểm tra cả tầng phục vụ lẫn tính hợp lệ của nội dung. Không nên chỉ kiểm tra process còn sống.
+Health checks should inspect both serving availability and payload validity—not merely process liveness.
 
-| Kiểm tra | Câu hỏi cần trả lời |
+| Check | Question to Answer |
 | --- | --- |
-| Liveness | JWKS service có đang chạy và xử lý request không? |
-| Readiness | Instance có key set hợp lệ, đồng bộ và sẵn sàng phục vụ không? |
-| HTTPS/TLS | Certificate còn hạn, chain hợp lệ, hostname đúng và cấu hình TLS đạt yêu cầu không? |
-| HTTP response | Status, content type, cache header, ETag và kích thước response có hợp lệ không? |
-| JSON/JWK validation | `keys` là mảng hợp lệ; từng JWK có `kty`, `kid`, usage/algorithm phù hợp không? |
-| Key inventory | Key đang active để ký có public counterpart được công bố không? |
-| Multi-region | Các region/CDN trả cùng version key set theo thời hạn không? |
-| Consumer check | Resource Server có thể xác minh token canary với key mới và cũ theo kế hoạch không? |
+| Liveness | Is the JWKS service running and handling requests? |
+| Readiness | Does the instance have a valid, synchronized key set ready to serve? |
+| HTTPS/TLS | Is the certificate unexpired, chain complete, hostname valid, and TLS configuration compliant? |
+| HTTP response | Are status, content type, cache headers, ETag, and response size valid? |
+| JSON/JWK validation | Is `keys` a valid array; does each JWK have appropriate `kty`, `kid`, usage/algorithm? |
+| Key inventory | Does every actively signing key have its public counterpart published? |
+| Multi-region | Do regions/CDNs serve the same key set version within expected latency? |
+| Consumer check | Can Resource Servers verify canary tokens with both new and old keys as planned? |
 
-Health endpoint nội bộ có thể báo trạng thái tổng hợp và version/ETag của key set; không cần công bố private metadata hoặc key operation nhạy cảm. Nếu endpoint public có thể được gọi từ Internet, giới hạn thông tin health chi tiết để tránh lộ topology.
+Internal health endpoints may report aggregate status and key set version/ETag; avoid exposing private metadata or sensitive key operations. If an endpoint is internet-reachable, limit detailed health output to avoid leaking topology.
 
-Khi điều tra sự cố, kiểm tra theo thứ tự: DNS và TLS; network/CDN/proxy; origin health; status code và response body; ETag/cache headers; thời điểm publish key; `kid` của token; cache tại verifier; và telemetry signature validation. So sánh cùng một issuer từ nhiều vùng để phân biệt lỗi origin với lỗi propagation.
+When diagnosing failures, check in order: DNS and TLS; network/CDN/proxy; origin health; status code and response body; ETag/cache headers; key publish timestamp; token `kid`; verifier cache; and signature validation telemetry. Compare the same issuer across regions to separate origin faults from propagation delays.
 
-## 10. Metrics, logs và alerts
+## 10. Metrics, Logs, and Alerts
 
-Các metric sau là tên minh họa, cần chuẩn hóa theo hệ thống quan sát hiện có:
+Metric names below are illustrative; align with your observability stack:
 
-| Metric | Loại | Mục đích |
+| Metric | Type | Purpose |
 | --- | --- | --- |
-| `jwks_http_requests_total` | Counter | Tổng request tới JWKS endpoint theo status class và region. |
-| `jwks_http_request_duration_seconds` | Histogram | Độ trễ phục vụ JWKS. |
-| `jwks_response_validation_failures_total` | Counter | Response JSON/JWK không hợp lệ hoặc key inventory sai. |
-| `jwks_cache_age_seconds` | Gauge | Tuổi của key set đang được phục vụ/cache. |
-| `jwks_keyset_version` | Gauge/info metric | Phiên bản hoặc generation đã publish, nếu mô hình metrics hỗ trợ. |
-| `jwks_refresh_total` | Counter | Lượt refresh từ consumer hoặc edge, phân loại outcome/trigger. |
-| `jwt_unknown_kid_total` | Counter | Token có `kid` không tìm thấy, phân loại known/unknown và issuer class. |
-| `jwt_signature_validation_failures_total` | Counter | Lỗi xác minh chữ ký ở Resource Server. |
+| `jwks_http_requests_total` | Counter | Total JWKS requests by status class and region. |
+| `jwks_http_request_duration_seconds` | Histogram | JWKS serving latency. |
+| `jwks_response_validation_failures_total` | Counter | Invalid JSON/JWK responses or broken key inventory. |
+| `jwks_cache_age_seconds` | Gauge | Age of currently served/cached key set. |
+| `jwks_keyset_version` | Gauge/info metric | Published version or generation, if supported by metrics backend. |
+| `jwks_refresh_total` | Counter | Consumer or edge refreshes, labeled by outcome/trigger. |
+| `jwt_unknown_kid_total` | Counter | Tokens with missing `kid`, labeled by known/unknown and issuer class. |
+| `jwt_signature_validation_failures_total` | Counter | Signature validation failures at Resource Servers. |
 
-Label nên là danh mục nhỏ như `region`, `status_class`, `issuer_class`, `outcome`, `trigger` và `verifier_class`. Không dùng raw token, raw `kid` tùy ý, subject, tenant ID, IP, request ID hoặc URL do request gửi làm label. Log có thể ghi correlation ID và key alias đã chuẩn hóa; tuyệt đối không log private key hay JWT thô.
+Labels should use small bounded categories such as `region`, `status_class`, `issuer_class`, `outcome`, `trigger`, and `verifier_class`. Never use raw tokens, arbitrary raw `kid` values, subjects, tenant IDs, IPs, request IDs, or caller-supplied URLs as labels. Logs may include correlation IDs and normalized key aliases; never log private keys or raw JWTs.
 
-Alert nên tập trung vào:
+Alerts should focus on:
 
-- JWKS endpoint có tỷ lệ 5xx/timeout vượt ngưỡng.
-- p95 latency tăng hoặc readiness fail ở một region.
-- Key set version giữa các region không hội tụ sau thời gian cho phép.
-- `jwks_response_validation_failures_total` tăng.
-- Unknown `kid` hoặc signature validation failure tăng sau rotation.
-- Cache age vượt max-stale policy.
-- KMS/HSM không cung cấp key mới hoặc signer dùng key không nằm trong inventory được phép.
+- JWKS endpoint 5xx/timeout rates exceeding thresholds.
+- Elevated p95 latency or readiness failures in a region.
+- Key set versions failing to converge across regions within allowed limits.
+- Rising `jwks_response_validation_failures_total`.
+- Elevated unknown `kid` or signature validation failures post-rotation.
+- Cache age exceeding max-stale policy.
+- KMS/HSM failing to supply new keys or signer using a key absent from the approved inventory.
 
-Khi một cảnh báo kích hoạt, dashboard cần chỉ rõ issuer class, region, keyset version, thời điểm rotation và nhóm verifier chịu ảnh hưởng. Tránh đưa `kid` không giới hạn hoặc token vào alert payload.
+When an alert fires, dashboards should highlight issuer class, region, keyset version, rotation timestamp, and affected verifier groups. Avoid placing unbounded `kid` values or tokens in alert payloads.
 
-## 11. Kiểm thử availability và failure handling
+## 11. Testing Availability and Failure Handling
 
-Integration test phải xác minh hành vi của JWKS origin, cache/CDN và Resource Server trong các điều kiện thành công lẫn lỗi.
+Integration tests must verify JWKS origin, cache/CDN, and Resource Server behavior under both healthy and failure conditions.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| GET JWKS bình thường | HTTP 200, TLS hợp lệ, JSON/JWK parse được và chứa public key đang active. |
-| Conditional GET với ETag không đổi | HTTP 304 hoặc hành vi revalidation phù hợp; consumer tiếp tục dùng cache hợp lệ. |
-| Key set thay đổi | ETag/version đổi; consumer nhận key mới trong SLO propagation. |
-| Origin trả 500/timeout, verifier có key cache hợp lệ | Token dùng key đã cache có thể được xác minh theo freshness policy. |
-| Origin lỗi, token có `kid` mới chưa cache | Không xác minh được thì từ chối; có retry/backoff giới hạn và telemetry. |
-| JWKS trả JSON sai hoặc thiếu `keys` | Không ghi đè last-known-good cache bằng response lỗi; báo lỗi. |
-| JWK chứa private parameter trong public endpoint | Validation/security test thất bại; không publish dữ liệu bí mật. |
-| Unknown `kid` lặp nhiều lần | Refresh được coalesce/rate limit; không tạo request storm. |
-| Planned rotation K1 → K2 | K2 được phân phối trước cutover; K1 còn xác minh token cũ trong overlap. |
-| Emergency removal K1 | Consumer được invalidate/refresh theo incident plan; token K1 bị từ chối sau khi thu hồi hội tụ. |
-| Một region mất kết nối origin | Region khác tiếp tục phục vụ; cache/HA hoạt động theo thiết kế và có alert. |
-| TLS certificate hết hạn/sai hostname | Consumer từ chối kết nối; không bỏ xác minh TLS để khắc phục tạm thời. |
+| Normal GET JWKS | HTTP 200, valid TLS, parseable JSON/JWK containing active public keys. |
+| Conditional GET with unchanged ETag | HTTP 304 or proper revalidation behavior; consumer continues using valid cache. |
+| Key set updated | ETag/version changes; consumers receive new key within propagation SLO. |
+| Origin returns 500/timeout, verifier holds valid cached key | Tokens signed by cached key verify within freshness policy. |
+| Origin failing, token carries uncached new `kid` | Rejected since unverifiable; bounded retry/backoff and telemetry emitted. |
+| JWKS returns malformed JSON or lacks `keys` | Last-known-good cache not overwritten with bad response; error flagged. |
+| JWK contains private parameter on public endpoint | Validation/security test fails; secret data never published. |
+| Repeated unknown `kid` | Refreshes coalesced/rate-limited; no request storm. |
+| Planned rotation K1 → K2 | K2 distributed before cutover; K1 keeps verifying old tokens during overlap. |
+| Emergency removal of K1 | Consumers invalidated/refreshed per incident plan; K1 tokens rejected once revocation converges. |
+| One region loses origin connectivity | Other regions continue serving; cache/HA behaves as designed and alert fires. |
+| Expired TLS certificate / hostname mismatch | Consumer rejects connection; TLS verification never disabled as workaround. |
 
-### Kiểm thử hợp đồng response
+### Response Contract Testing
 
-Ví dụ test theo phong cách pseudocode:
+Pseudocode-style test example:
 
 ```java
 @Test
@@ -320,9 +320,9 @@ void jwksEndpointPublishesOnlyValidPublicSigningKeys() {
 }
 ```
 
-Đây là mã giả; helper `isPublicOnly()` phải kiểm tra theo loại JWK cụ thể. Một RSA JWK public có `n` và `e`, không có private `d`; EC public key có `x`, `y` và curve, không có private scalar `d`. Một số trường có thể được lược bỏ tùy key type/profile, vì vậy test phải kiểm tra theo schema chứ không ép mọi JWK có cùng trường.
+This is pseudocode; the `isPublicOnly()` helper must validate per JWK type. A public RSA JWK has `n` and `e` without private `d`; an EC public key has `x`, `y`, and curve without private scalar `d`. Some fields may be omitted depending on key type/profile, so schema-aware assertions are better than forcing identical fields on all JWKs.
 
-### Kiểm thử consumer khi endpoint tạm lỗi
+### Consumer Testing During Transient Endpoint Outages
 
 ```java
 @Test
@@ -346,44 +346,44 @@ void verifierRejectsUnknownKeyWhenJwksCannotBeFetched() {
 }
 ```
 
-Hai test trên cần chạy với verifier và cache policy thật của ứng dụng. Test đầu chỉ PASS khi key đã được lấy từ issuer tin cậy, chữ ký token đúng, cache chưa vượt max-stale và policy cho phép dùng cached key khi outage. Test thứ hai chứng minh hệ thống không bỏ qua xác minh khi chưa có public key.
+Both tests should execute against the application's real verifier and cache policy. The first passes only when the key came from a trusted issuer, the token signature is valid, the cache has not exceeded max-stale, and policy permits cached keys during outages. The second proves the system never skips verification when a public key is unavailable.
 
-## 12. Runbook xử lý sự cố Key Endpoint
+## 12. Key Endpoint Incident Runbook
 
-Khi Resource Server báo không xác minh được JWT, thực hiện theo trình tự:
+When Resource Servers report JWT verification failures, proceed in order:
 
-1. Xác định issuer, region, endpoint `jwks_uri`, thời điểm bắt đầu lỗi và phạm vi API bị ảnh hưởng.
-2. Kiểm tra DNS, TLS certificate, kết nối mạng, CDN/proxy và HTTP status của origin.
-3. Lấy response JWKS từ nguồn tin cậy, kiểm tra JSON, ETag, key count, `kid` và public-only parameters.
-4. Đối chiếu `kid` trong token với key set đã publish và cache tại verifier; không gửi JWT thô vào công cụ công cộng.
-5. Kiểm tra lần rotation gần nhất: key mới đã publish trước khi signer chuyển chưa; key cũ có bị gỡ sớm không; ETag/TTL có cập nhật không.
-6. Nếu endpoint lỗi tạm thời, khôi phục origin/region hoặc route dự phòng; dùng cached key chỉ trong max-stale policy đã phê duyệt.
-7. Nếu key set sai hoặc key bị compromise, kích hoạt incident rotation/revocation; buộc refresh/invalidate cache theo phạm vi.
-8. Xác minh lại bằng token canary, theo dõi unknown `kid`, signature failure và consumer convergence trước khi kết thúc incident.
+1. Identify issuer, region, `jwks_uri` endpoint, failure onset time, and affected API scope.
+2. Check DNS, TLS certificate, network connectivity, CDN/proxy, and origin HTTP status.
+3. Fetch the JWKS response from a trusted source; verify JSON, ETag, key count, `kid`, and public-only parameters.
+4. Compare the token's `kid` against published key sets and verifier caches; never paste raw JWTs into public tools.
+5. Check the latest rotation: was the new key published before the signer switched; was the old key removed early; did ETag/TTL update?
+6. If the endpoint outage is transient, restore origin/region or fallback routes; use cached keys only within approved max-stale policies.
+7. If the key set is wrong or a key is compromised, trigger incident rotation/revocation; force cache refresh/invalidation within scope.
+8. Re-verify with canary tokens, monitor unknown `kid`, signature failures, and consumer convergence before closing the incident.
 
-Không giải quyết sự cố bằng cách tắt xác minh chữ ký, chấp nhận `alg=none`, bỏ kiểm tra issuer/audience hoặc tải key từ URL không tin cậy. Những thao tác này biến lỗi availability thành lỗ hổng xác thực.
+Never resolve an outage by disabling signature verification, accepting `alg=none`, skipping issuer/audience checks, or loading keys from untrusted URLs. Those actions turn an availability outage into an authentication vulnerability.
 
-## 13. Checklist vận hành
+## 13. Operational Checklist
 
-- [ ] `jwks_uri` được lấy từ metadata/cấu hình issuer tin cậy và dùng HTTPS.
-- [ ] JWKS chỉ chứa public key; key metadata tương thích với thuật toán allowlist.
-- [ ] Có HA cho origin và phân phối đa vùng; signer/KMS được tách khỏi việc phục vụ public key đã publish.
-- [ ] HTTP cache TTL, ETag, CDN và max-stale policy được định nghĩa, kiểm thử.
-- [ ] Key mới được publish và phân phối trước khi signer dùng; key cũ được giữ theo overlap policy.
-- [ ] Unknown `kid` kích hoạt refresh có giới hạn, coalescing và rate limit.
-- [ ] Khi endpoint lỗi, verifier chỉ dùng key đã tin cậy trong cửa sổ cho phép; token chưa xác minh luôn bị từ chối.
-- [ ] Có SLI/SLO cho availability, latency, content validity và key propagation.
-- [ ] Metrics/logs không chứa token, private key, subject hoặc label cardinality cao.
-- [ ] Có test outage, invalid JWKS, TLS failure, regional failure, planned rotation và emergency revocation.
-- [ ] Runbook xác định owner, escalation, rollback và điều kiện đóng incident.
+- [ ] `jwks_uri` comes from trusted issuer metadata/configuration and uses HTTPS.
+- [ ] JWKS contains only public keys; key metadata matches the algorithm allowlist.
+- [ ] Origin has HA and multi-region delivery; signer/KMS is decoupled from serving already-published public keys.
+- [ ] HTTP cache TTL, ETag, CDN, and max-stale policies are defined and tested.
+- [ ] New keys are published and distributed before signer use; old keys are retained per overlap policy.
+- [ ] Unknown `kid` triggers bounded, coalesced, rate-limited refreshes.
+- [ ] During endpoint outages, verifiers use only previously trusted keys within allowed windows; unverified tokens are always rejected.
+- [ ] SLIs/SLOs exist for availability, latency, content validity, and key propagation.
+- [ ] Metrics/logs exclude tokens, private keys, subjects, and high-cardinality labels.
+- [ ] Tests cover outages, invalid JWKS, TLS failures, regional failures, planned rotation, and emergency revocation.
+- [ ] Runbooks define owners, escalation, rollback, and incident closure criteria.
 
-**Điểm cốt lõi:** Key Endpoint phải cung cấp public key đúng, mới và đáng tin cậy cho các verifier trong giới hạn thời gian vận hành đã cam kết. HA và cache giúp chịu lỗi, nhưng cache phải có giới hạn freshness; rotation cần publish key mới trước cutover; và khi không thể xác minh chữ ký, Resource Server phải từ chối token.
+**Key takeaway:** A Key Endpoint must deliver accurate, fresh, and trustworthy public keys to verifiers within committed operational bounds. HA and caching provide resilience, but caches require freshness limits; rotation requires publishing new keys ahead of cutover; and whenever signatures cannot be verified, Resource Servers must reject tokens.
 
-## Tài liệu tham khảo
+## References
 
-- IETF, **RFC 7517 — JSON Web Key (JWK)**: cấu trúc JWK và JWKS. <https://www.rfc-editor.org/rfc/rfc7517>
-- IETF, **RFC 7515 — JSON Web Signature (JWS)**: JOSE header, chữ ký và tham số `kid`. <https://www.rfc-editor.org/rfc/rfc7515>
-- IETF, **RFC 8414 — OAuth 2.0 Authorization Server Metadata**: metadata và endpoint `jwks_uri`. <https://www.rfc-editor.org/rfc/rfc8414>
-- IETF, **RFC 8725 — JSON Web Token Best Current Practices**: thực hành xác minh JWT an toàn. <https://www.rfc-editor.org/rfc/rfc8725>
-- IETF, **RFC 9110 — HTTP Semantics**: status code, validators và conditional requests. <https://www.rfc-editor.org/rfc/rfc9110>
-- IETF, **RFC 9111 — HTTP Caching**: cache semantics và freshness. <https://www.rfc-editor.org/rfc/rfc9111>
+- IETF, **RFC 7517 — JSON Web Key (JWK)**: JWK and JWKS structure. <https://www.rfc-editor.org/rfc/rfc7517>
+- IETF, **RFC 7515 — JSON Web Signature (JWS)**: JOSE header, signatures, and `kid` parameter. <https://www.rfc-editor.org/rfc/rfc7515>
+- IETF, **RFC 8414 — OAuth 2.0 Authorization Server Metadata**: metadata and `jwks_uri` endpoint. <https://www.rfc-editor.org/rfc/rfc8414>
+- IETF, **RFC 8725 — JSON Web Token Best Current Practices**: secure JWT verification practices. <https://www.rfc-editor.org/rfc/rfc8725>
+- IETF, **RFC 9110 — HTTP Semantics**: status codes, validators, and conditional requests. <https://www.rfc-editor.org/rfc/rfc9110>
+- IETF, **RFC 9111 — HTTP Caching**: cache semantics and freshness. <https://www.rfc-editor.org/rfc/rfc9111>

@@ -1,285 +1,285 @@
-# Client OIDC và client SAML
+# OIDC Clients and SAML Clients
 
-Để một ứng dụng sử dụng Keycloak làm nơi đăng nhập tập trung, cần đăng ký ứng dụng đó dưới dạng client trong một realm. Loại client xác định giao thức mà ứng dụng và Keycloak dùng để trao đổi yêu cầu đăng nhập, kết quả xác thực và thông tin người dùng.
+For an application to use Keycloak as a centralized login provider, that application must be registered as a client in a realm. The client type determines the protocol that the application and Keycloak use to exchange login requests, authentication results, and user information.
 
-Hai lựa chọn phổ biến là OpenID Connect, thường viết tắt OIDC, và SAML 2.0. Cả hai có thể phục vụ đăng nhập một lần, nhưng khác nhau về vai trò giao thức, định dạng thông điệp, endpoint, cách quản lý khóa và cách ứng dụng tiếp tục truy cập tài nguyên sau khi đăng nhập.
+Two common options are OpenID Connect, often abbreviated as OIDC, and SAML 2.0. Both can support single sign-on, but they differ in protocol roles, message formats, endpoints, key management, and how the application continues accessing resources after login.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định client OIDC hoặc client SAML cần đại diện cho thành phần nào.
-- Giải thích quan hệ giữa Keycloak và ứng dụng trong từng giao thức.
-- Phân biệt client ID, redirect URI, SAML Entity ID và ACS URL.
-- Chuẩn bị cấu hình đăng ký tối thiểu, có kiểm soát về luồng, khóa và dữ liệu truyền đi.
-- Chọn giao thức theo khả năng ứng dụng và nhu cầu tích hợp.
-- Kiểm tra những điều kiện tin cậy quan trọng trước khi coi đăng nhập là thành công.
+- Determine which component an OIDC client or SAML client should represent.
+- Explain the relationship between Keycloak and the application in each protocol.
+- Distinguish between client ID, redirect URI, SAML Entity ID, and ACS URL.
+- Prepare a minimal, controlled registration configuration regarding flows, keys, and transmitted data.
+- Choose a protocol based on application capabilities and integration needs.
+- Verify critical trust conditions before considering a login successful.
 
-Bài học sử dụng ứng dụng web và API làm ví dụ, không phụ thuộc ngôn ngữ hay framework. Tên mục trong Admin Console có thể khác giữa phiên bản; nội dung tập trung vào ý nghĩa cấu hình và kết quả cần xác minh.
+This lesson uses web applications and APIs as examples, independent of language or framework. Item names in the Admin Console may vary between versions; the content focuses on configuration meaning and the results that need to be verified.
 
-## 2. Client trong Keycloak đại diện cho điều gì?
+## 2. What Does a Client in Keycloak Represent?
 
-Một realm có thể phục vụ nhiều ứng dụng:
+A realm can serve multiple applications:
 
 ```text
 Realm: company
   |
-  +-- Client OIDC: employee-portal
-  +-- Client OIDC: warehouse-web
-  +-- Client SAML: legacy-expense
-  +-- Client cho mô hình quyền/API: orders-api, nếu kiến trúc cần
+  +-- OIDC Client: employee-portal
+  +-- OIDC Client: warehouse-web
+  +-- SAML Client: legacy-expense
+  +-- Client for permission/API model: orders-api, if needed by the architecture
 ```
 
-Client là bản đăng ký của một thành phần tham gia tích hợp với Keycloak. Bản đăng ký xác định cách thành phần đó được nhận diện, giao thức được dùng, những endpoint tin cậy, luồng được phép và dữ liệu có thể nhận.
+A client is the registration of a component participating in an integration with Keycloak. The registration defines how that component is identified, which protocol is used, which endpoints are trusted, which flows are allowed, and what data can be received.
 
-Không nên dùng một client chung cho tất cả ứng dụng chỉ vì chúng ở cùng realm. Khi các ứng dụng có callback, chủ sở hữu, mức tin cậy hoặc cơ chế quản lý credential khác nhau, dùng client riêng giúp giảm phạm vi ảnh hưởng và quản trị rõ ràng hơn.
+You should not use a single shared client for all applications just because they are in the same realm. When applications have different callbacks, owners, trust levels, or credential management mechanisms, using separate clients helps reduce the blast radius and clarifies governance.
 
-Cũng không có quy tắc bắt buộc cứ mỗi API kiểm tra JWT là phải có một client thực hiện đăng nhập tương tác. Trong một số kiến trúc, client được tạo cho API để quản lý client role hoặc audience; API vẫn đóng vai trò resource server và không cần tự mở trang đăng nhập. Cần phân biệt vai trò của thành phần với đối tượng cấu hình được tạo trong Keycloak.
+There is also no mandatory rule that every API verifying a JWT must have a client performing interactive login. In some architectures, a client is created for an API to manage client roles or audiences; the API still acts as a resource server and does not need to open a login page itself. You must distinguish the component's role from the configuration object created in Keycloak.
 
-## 3. Vai trò của các bên trong OIDC và SAML
+## 3. Roles of Parties in OIDC and SAML
 
-### Với OIDC
+### With OIDC
 
-Keycloak đóng vai trò OpenID Provider và cung cấp các chức năng authorization server liên quan. Ứng dụng muốn đăng nhập người dùng đóng vai trò OIDC client, còn gọi là Relying Party.
+Keycloak acts as the OpenID Provider and provides the related authorization server functions. The application wishing to log users in acts as the OIDC client, also known as the Relying Party.
 
 ```text
-Người dùng và trình duyệt
-  -> Ứng dụng OIDC / Relying Party
+User and browser
+  -> OIDC Application / Relying Party
   -> Keycloak / OpenID Provider
 ```
 
-OIDC xây trên OAuth 2.0 để cung cấp lớp danh tính. OAuth 2.0 tập trung vào ủy quyền truy cập tài nguyên; OIDC bổ sung cơ chế để client nhận và xác minh kết quả xác thực người dùng.
+OIDC builds on OAuth 2.0 to provide an identity layer. OAuth 2.0 focuses on resource access authorization; OIDC adds mechanisms for the client to receive and verify user authentication results.
 
-### Với SAML
+### With SAML
 
-Keycloak thường đóng vai trò Identity Provider, viết tắt IdP. Ứng dụng sử dụng đăng nhập SAML đóng vai trò Service Provider, viết tắt SP.
+Keycloak typically acts as the Identity Provider, abbreviated as IdP. The application using SAML login acts as the Service Provider, abbreviated as SP.
 
 ```text
-Người dùng và trình duyệt
-  -> Ứng dụng SAML / Service Provider
+User and browser
+  -> SAML Application / Service Provider
   -> Keycloak / Identity Provider
 ```
 
-Client SAML đăng ký trong Keycloak đại diện cho SP mà Keycloak sẽ tin cậy và gửi kết quả xác thực đến.
+A SAML client registered in Keycloak represents the SP that Keycloak will trust and send authentication results to.
 
-Keycloak cũng có thể liên kết tới một IdP bên ngoài bằng cơ chế identity brokering. Đó là cấu hình một phía tích hợp khác: khi cấu hình ứng dụng làm client SAML, không đồng nghĩa bạn đang cấu hình một SAML IdP bên ngoài cho realm.
+Keycloak can also federate with an external IdP using identity brokering. That is a configuration on the other side of the integration: configuring an application as a SAML client does not mean you are configuring an external SAML IdP for the realm.
 
-## 4. So sánh tổng quan
+## 4. High-Level Comparison
 
-| Tiêu chí | Client OIDC | Client SAML |
+| Criterion | OIDC Client | SAML Client |
 |---|---|---|
-| Vai trò ứng dụng đăng nhập | Relying Party / OIDC client | Service Provider |
-| Vai trò Keycloak | OpenID Provider | Identity Provider |
-| Dữ liệu xác thực chính | ID token và các thông tin giao thức liên quan | SAML assertion trong response |
-| Định dạng thường gặp | JSON, JWT và tham số HTTP | XML |
-| Luồng minh họa | Authorization Code với PKCE theo loại ứng dụng | SP-initiated SSO bằng AuthnRequest và SAML Response |
-| Định danh ứng dụng | Client ID | SP Entity ID, thường được dùng làm client ID SAML trong Keycloak |
-| Điểm nhận kết quả ở ứng dụng | Redirect URI / callback | Assertion Consumer Service URL, viết tắt ACS |
-| Cấu hình khám phá | OIDC discovery document | SAML metadata |
-| Quản lý khóa | Khóa ký của OP, JWKS; credential client nếu có | Certificate và khóa ký của IdP/SP theo cấu hình |
-| Truy cập API | Access token theo kiến trúc OAuth/OIDC | Assertion SSO không tự là access token API thông thường |
-| Làm mới token | Có thể có refresh token nếu luồng và chính sách cho phép | Không có cơ chế refresh token tương đương ngay trong SAML SSO |
-| Đăng xuất | Cơ chế OIDC/logout được Keycloak và client hỗ trợ | SAML Single Logout khi hai bên hỗ trợ và cấu hình phù hợp |
+| Role of login application | Relying Party / OIDC client | Service Provider |
+| Role of Keycloak | OpenID Provider | Identity Provider |
+| Primary authentication data | ID token and related protocol information | SAML assertion in the response |
+| Common formats | JSON, JWT, and HTTP parameters | XML |
+| Illustrative flow | Authorization Code with PKCE depending on application type | SP-initiated SSO via AuthnRequest and SAML Response |
+| Application identifier | Client ID | SP Entity ID, often used as the SAML client ID in Keycloak |
+| Result receiving endpoint at application | Redirect URI / callback | Assertion Consumer Service URL, abbreviated as ACS |
+| Discovery configuration | OIDC discovery document | SAML metadata |
+| Key management | OP signing keys, JWKS; client credentials if applicable | IdP/SP certificates and signing keys per configuration |
+| API access | Access token per OAuth/OIDC architecture | An SSO assertion is not inherently a typical API access token |
+| Token refresh | May have a refresh token if the flow and policy permit | No direct equivalent refresh token mechanism within SAML SSO |
+| Logout | OIDC/logout mechanisms supported by Keycloak and the client | SAML Single Logout when both parties support and configure it appropriately |
 
-OIDC không chỉ dành cho ứng dụng mới, và SAML không chỉ dành cho ứng dụng cũ. Khả năng giao thức của sản phẩm, yêu cầu hợp đồng và năng lực vận hành mới là căn cứ lựa chọn.
+OIDC is not only for new applications, and SAML is not only for legacy applications. Product protocol capabilities, contractual requirements, and operational readiness are the basis for selection.
 
-## 5. Client OIDC: những cấu hình cốt lõi
+## 5. OIDC Clients: Core Configurations
 
 ### 5.1. Client ID
 
-Client ID nhận diện ứng dụng trong realm. Ví dụ:
+The Client ID identifies the application within the realm. For example:
 
 ```text
 employee-portal
 ```
 
-Client ID thường được truyền trong yêu cầu giao thức, vì vậy không phải bí mật. Không coi việc biết client ID là đủ để giả mạo một confidential client; cơ chế xác thực client là lớp cấu hình riêng.
+The Client ID is typically transmitted in protocol requests, so it is not a secret. Do not assume that knowing the client ID is enough to impersonate a confidential client; client authentication is a separate configuration layer.
 
-Nếu ứng dụng có các môi trường phát triển, kiểm thử và sản xuất, nên có bản đăng ký và credential theo ranh giới môi trường đã thiết kế. Không dùng cùng một secret cho mọi môi trường chỉ để giảm số cấu hình.
+If an application has development, testing, and production environments, there should be separate registrations and credentials following the designed environment boundaries. Do not reuse the same secret across all environments just to reduce configuration count.
 
 ### 5.2. Redirect URI
 
-Redirect URI là nơi Keycloak được phép đưa trình duyệt trở lại sau bước giao thức tương ứng. Ví dụ:
+The Redirect URI is where Keycloak is allowed to send the browser back after the corresponding protocol step. For example:
 
 ```text
 https://portal.example.internal/oidc/callback
 ```
 
-Ứng dụng gửi redirect URI trong yêu cầu; Keycloak phải kiểm tra nó với danh sách được đăng ký. Đăng ký URI quá rộng có thể tạo cơ hội đưa kết quả đăng nhập đến endpoint không mong muốn.
+The application sends the redirect URI in the request; Keycloak must validate it against the registered list. Registering overly broad URIs can create opportunities to direct login results to unintended endpoints.
 
-Ưu tiên callback cụ thể. Nếu có nhu cầu dùng mẫu hoặc nhiều callback, giới hạn chúng theo khả năng triển khai và xác minh từng trường hợp. Không sao chép một wildcard rộng từ môi trường phát triển sang sản xuất.
+Prefer specific callbacks. If patterns or multiple callbacks are needed, restrict them according to deployment capabilities and verify each case. Do not copy a broad wildcard from development to production.
 
-Redirect URI, URL gốc của ứng dụng và URL sau đăng xuất có mục đích khác nhau. Điền URL trang chủ không bảo đảm callback hoặc logout đã được cấu hình đúng.
+The Redirect URI, the application's base URL, and the post-logout URL serve different purposes. Entering the home page URL does not guarantee that callbacks or logout are configured properly.
 
-### 5.3. Khả năng giữ bí mật và xác thực client
+### 5.3. Secret-Keeping Capability and Client Authentication
 
-Ứng dụng có thể giữ credential an toàn ở máy chủ thì có thể sử dụng cơ chế xác thực client phù hợp. Một ứng dụng chạy hoàn toàn trong trình duyệt hoặc ứng dụng được phân phối tới thiết bị người dùng không nên được xem là có khả năng giữ một secret dùng chung một cách bí mật.
+Applications that can securely hold credentials on a server can use an appropriate client authentication mechanism. An application running entirely in a browser or distributed to user devices should not be considered capable of keeping a shared secret confidential.
 
-| Kiểu ứng dụng | Hướng thiết kế điển hình |
+| Application Type | Typical Design Direction |
 |---|---|
-| Web có backend giữ credential | Authorization Code, xác thực client phù hợp và PKCE theo chính sách |
-| Ứng dụng trình duyệt không có nơi giữ secret | Public client, Authorization Code với PKCE và cấu hình trình duyệt phù hợp |
-| Ứng dụng native | Public client, Authorization Code với PKCE và callback theo nền tảng |
-| Dịch vụ nền không có người dùng tương tác | Client credentials nếu phù hợp, service account và quyền được cấp riêng |
+| Web with backend holding credentials | Authorization Code, appropriate client authentication, and PKCE per policy |
+| Browser application with no place to hold a secret | Public client, Authorization Code with PKCE, and appropriate browser configuration |
+| Native application | Public client, Authorization Code with PKCE, and platform-appropriate callback |
+| Background service with no interactive user | Client credentials if appropriate, service account, and separately granted permissions |
 
-Một secret nhúng trong JavaScript, ứng dụng desktop hoặc gói cài đặt không trở thành an toàn vì được làm rối mã. PKCE giúp bảo vệ quá trình đổi authorization code theo luồng; nó không biến public client thành nơi giữ secret.
+A secret embedded in JavaScript, a desktop app, or an installer package does not become secure because it is obfuscated. PKCE helps protect the authorization code exchange in the flow; it does not turn a public client into a secret keeper.
 
-### 5.4. Chỉ bật khả năng cần thiết
+### 5.4. Enable Only Required Capabilities
 
-Một client web dùng Authorization Code không nhất thiết cần các grant hoặc khả năng không liên quan. Service account cũng không cần được bật chỉ vì ứng dụng có một backend.
+A web client using Authorization Code does not necessarily need unrelated grants or capabilities. A service account also does not need to be enabled just because an application has a backend.
 
-Đăng ký client nên xác định rõ:
+Client registration should clearly define:
 
-- Có đăng nhập tương tác không.
-- Có sử dụng service account không.
-- Có những grant hoặc khả năng bổ sung nào được cho phép.
-- Cơ chế PKCE và xác thực client nào được yêu cầu.
-- Các giới hạn hoặc chính sách client liên quan.
+- Whether interactive login is used.
+- Whether a service account is used.
+- Which additional grants or capabilities are permitted.
+- Which PKCE and client authentication mechanisms are required.
+- Related limits or client policies.
 
-Không bật mọi khả năng để tránh phải quyết định. Mỗi đường phát hành token thêm vào đều là một đường cần kiểm tra và vận hành.
+Do not enable every capability just to avoid making decisions. Every added token issuance path is a path that must be tested and operated.
 
-### 5.5. Web origins và CORS
+### 5.5. Web Origins and CORS
 
-Với tích hợp có yêu cầu từ trình duyệt, cấu hình origin được phép theo nhu cầu thực tế. Origin thường gồm scheme, host và port, không phải callback path.
+For integrations with browser-based requests, configure allowed origins based on actual needs. An origin typically consists of scheme, host, and port, not the callback path.
 
-Ví dụ:
+For example:
 
 ```text
 Origin:       https://portal.example.internal
 Redirect URI: https://portal.example.internal/oidc/callback
 ```
 
-CORS không xác thực người dùng và không thay thế kiểm tra redirect URI. Một API vẫn phải xác minh token và quyền ngay cả khi yêu cầu đến từ origin được phép.
+CORS does not authenticate users and does not replace redirect URI validation. An API must still verify the token and permissions even when the request comes from an allowed origin.
 
-## 6. Luồng OIDC minh họa
+## 6. Illustrative OIDC Flow
 
-Với Authorization Code và PKCE:
+With Authorization Code and PKCE:
 
 ```text
-1. Người dùng mở employee-portal.
-2. Ứng dụng tạo dữ liệu liên kết yêu cầu, state và PKCE.
-3. Trình duyệt được đưa tới authorization endpoint của Keycloak.
-4. Keycloak xác thực người dùng theo chính sách của realm.
-5. Keycloak đưa trình duyệt về callback đã được đăng ký, kèm code.
-6. Client đổi code tại token endpoint, kèm dữ liệu PKCE và xác thực client nếu có.
-7. Client xác minh kết quả theo giao thức và tạo trạng thái phiên ứng dụng.
-8. Khi gọi API, dùng access token phù hợp với API đó.
+1. The user opens employee-portal.
+2. The application creates request binding data, state, and PKCE.
+3. The browser is directed to Keycloak's authorization endpoint.
+4. Keycloak authenticates the user according to the realm policy.
+5. Keycloak redirects the browser back to the registered callback, along with a code.
+6. The client exchanges the code at the token endpoint, with PKCE data and client authentication if applicable.
+7. The client verifies the result per protocol and creates the application session state.
+8. When calling an API, use an access token appropriate for that API.
 ```
 
-Ứng dụng cần bảo vệ việc liên kết yêu cầu với phản hồi. `state`, PKCE và `nonce` khi được sử dụng có các mục đích cụ thể, cần được tạo, lưu và kiểm tra đúng theo luồng cùng thư viện giao thức.
+The application must protect the binding between request and response. `state`, PKCE, and `nonce`, when used, have specific purposes and must be generated, stored, and validated properly according to the flow with the protocol library.
 
-Không coi việc callback có tham số `code` là người dùng đã được xác thực. Client còn phải hoàn tất trao đổi và xác minh kết quả.
+Do not treat the presence of a `code` parameter in the callback as proof that the user is authenticated. The client must still complete the exchange and verify the result.
 
-### Ba loại token không đồng nghĩa
+### Three Token Types Are Not Interchangeable
 
-| Loại token | Mục đích chính trong kiến trúc thông thường |
+| Token Type | Primary Purpose in Typical Architecture |
 |---|---|
-| ID token | Cung cấp kết quả xác thực cho client OIDC theo hợp đồng giao thức |
-| Access token | Cho phép truy cập resource server/API trong phạm vi được cấp |
-| Refresh token | Xin token mới theo phiên và chính sách, nếu được cấp |
+| ID token | Provides the authentication result to the OIDC client per the protocol contract |
+| Access token | Grants access to a resource server/API within the granted scope |
+| Refresh token | Requests new tokens per session and policy, if issued |
 
-ID token có `aud` hướng tới client nhận kết quả xác thực. Access token cần audience và phạm vi phù hợp với API. Không dùng ID token để gọi API chỉ vì nó cũng là JWT có chữ ký.
+An ID token has an `aud` targeted at the client receiving the authentication result. An access token needs an audience and scope appropriate for the API. Do not use an ID token to call an API just because it is also a signed JWT.
 
-## 7. Client SAML: những cấu hình cốt lõi
+## 7. SAML Clients: Core Configurations
 
-### 7.1. SP Entity ID và client ID
+### 7.1. SP Entity ID and Client ID
 
-SP Entity ID là định danh của Service Provider trong trao đổi SAML. Trong Keycloak, client ID của client SAML thường cần khớp Entity ID mà SP sử dụng.
+The SP Entity ID is the identifier of the Service Provider in SAML exchanges. In Keycloak, the client ID of a SAML client typically needs to match the Entity ID used by the SP.
 
-Ví dụ:
+For example:
 
 ```text
 https://expense.example.internal/saml/metadata
 ```
 
-Entity ID có thể có hình thức URL nhưng chức năng chính là định danh; không nên tự suy rằng mọi Entity ID đều là endpoint để nhận đăng nhập.
+An Entity ID may take the form of a URL, but its primary function is an identifier; you should not assume that every Entity ID is an endpoint for receiving logins.
 
-Entity ID của SP cũng khác Entity ID của Keycloak IdP. Hai bên cần biết đúng định danh của nhau qua cấu hình hoặc metadata.
+The SP's Entity ID is also distinct from Keycloak's IdP Entity ID. Both sides need to know each other's exact identifier via configuration or metadata.
 
 ### 7.2. ACS URL
 
-ACS là endpoint mà SP dùng để nhận và xử lý SAML Response. Ví dụ:
+The ACS is the endpoint the SP uses to receive and process the SAML Response. For example:
 
 ```text
 https://expense.example.internal/saml/acs
 ```
 
-ACS không phải trang chủ hoặc trang đăng nhập tùy ý. Nếu nhập nhầm endpoint, trình duyệt có thể đến đúng tên miền nhưng ứng dụng không xử lý được kết quả xác thực.
+The ACS is not an arbitrary home page or login page. If the wrong endpoint is entered, the browser may reach the right domain, yet the application cannot process the authentication result.
 
-Phải giới hạn endpoint nhận assertion phù hợp với SP được đăng ký. Không cho phép một yêu cầu đưa response tới địa chỉ bất kỳ chỉ vì yêu cầu đó chứa một Entity ID đã biết.
+The assertion-receiving endpoint must be restricted to match the registered SP. Do not allow a request to send the response to an arbitrary address simply because that request contains a known Entity ID.
 
 ### 7.3. Binding
 
-SAML có nhiều binding xác định cách chuyển thông điệp qua HTTP. Trong một cấu hình SSO trình duyệt, có thể gặp HTTP-Redirect cho yêu cầu và HTTP-POST cho phản hồi, tùy khả năng hai bên.
+SAML has multiple bindings that define how messages are transported over HTTP. In a browser SSO configuration, you may encounter HTTP-Redirect for requests and HTTP-POST for responses, depending on both parties' capabilities.
 
-Cấu hình phải thống nhất giữa IdP và SP. HTTP-POST không đồng nghĩa thông điệp tự được mã hóa; bảo vệ đường truyền vẫn cần HTTPS, và mã hóa assertion là một cấu hình khác.
+The configuration must be agreed upon between the IdP and SP. HTTP-POST does not mean the message is automatically encrypted; transport protection still requires HTTPS, and assertion encryption is a separate configuration.
 
-### 7.4. NameID và thuộc tính
+### 7.4. NameID and Attributes
 
-NameID là cách biểu diễn định danh chủ thể trong assertion theo format đã thỏa thuận. SP có thể yêu cầu một format cụ thể hoặc sử dụng một thuộc tính riêng làm khóa liên kết người dùng.
+NameID is the representation of the subject identifier in the assertion according to an agreed format. The SP may require a specific format or use a dedicated attribute as the user linkage key.
 
-Cần quyết định:
+You must decide:
 
-- Định danh nào ổn định trong phạm vi tích hợp.
-- Nếu đổi email hoặc username thì liên kết tài khoản có bị ảnh hưởng không.
-- Có cần định danh riêng theo SP không.
-- Những thuộc tính nào thực sự cần truyền.
+- Which identifier is stable within the scope of the integration.
+- Whether changing an email or username affects account linkage.
+- Whether an SP-specific identifier is needed.
+- Which attributes actually need to be transmitted.
 
-Không dùng email làm khóa bất biến mà không phân tích khả năng đổi hoặc tái sử dụng địa chỉ. Cũng không đổi NameID tùy tiện sau khi SP đã tạo quan hệ dữ liệu với người dùng.
+Do not use email as an immutable key without analyzing the possibility of address changes or reuse. Also, do not arbitrarily change NameID after the SP has already established data relationships with users.
 
-### 7.5. Chữ ký và mã hóa
+### 7.5. Signing and Encryption
 
-Hai bên cần thống nhất:
+Both sides need to agree on:
 
-- SP có ký AuthnRequest hay không và IdP có yêu cầu chữ ký đó không.
-- Response, assertion hoặc cả hai được ký theo chính sách nào.
-- SP tin certificate nào của IdP để kiểm tra chữ ký.
-- Có mã hóa assertion không và SP có khóa giải mã phù hợp không.
+- Whether the SP signs the AuthnRequest and whether the IdP requires that signature.
+- Which policy governs signing the response, the assertion, or both.
+- Which IdP certificate the SP trusts to verify signatures.
+- Whether the assertion is encrypted and whether the SP has the corresponding decryption key.
 
-Chữ ký giúp xác minh nguồn và tính toàn vẹn trong phạm vi cơ chế tin cậy đã thiết lập. Mã hóa bảo vệ nội dung cho bên nhận. Hai cơ chế có mục đích khác nhau và không thay thế kiểm tra audience, destination, thời gian hay liên kết yêu cầu.
+Signatures help verify origin and integrity within the established trust mechanism. Encryption protects the content for the recipient. The two mechanisms serve different purposes and do not replace checks for audience, destination, time conditions, or request binding.
 
-Certificate công khai phục vụ xác minh không phải private key. Không đưa private key của IdP hoặc SP vào tài liệu dùng chung, repository hoặc phiếu hỗ trợ.
+A public certificate used for verification is not a private key. Do not put IdP or SP private keys into shared documentation, repositories, or support tickets.
 
-## 8. Luồng SAML minh họa
+## 8. Illustrative SAML Flow
 
-Với SP-initiated SSO:
+With SP-initiated SSO:
 
 ```text
-1. Người dùng truy cập legacy-expense.
-2. SP tạo AuthnRequest và lưu thông tin liên kết yêu cầu.
-3. Trình duyệt chuyển yêu cầu tới Keycloak IdP bằng binding đã cấu hình.
-4. Keycloak xác thực người dùng theo chính sách của realm.
-5. Keycloak tạo SAML Response chứa assertion và bảo vệ theo cấu hình.
-6. Trình duyệt chuyển response tới ACS của SP.
-7. SP kiểm tra toàn bộ điều kiện tin cậy và ràng buộc giao thức.
-8. SP tạo phiên ứng dụng cho người dùng đã được liên kết.
+1. The user accesses legacy-expense.
+2. The SP creates an AuthnRequest and stores request binding information.
+3. The browser forwards the request to Keycloak IdP using the configured binding.
+4. Keycloak authenticates the user according to the realm policy.
+5. Keycloak creates a SAML Response containing the assertion and protects it per configuration.
+6. The browser forwards the response to the SP's ACS.
+7. The SP verifies all trust conditions and protocol constraints.
+8. The SP creates an application session for the linked user.
 ```
 
-SP không nên coi một XML có trường tên người dùng là bằng chứng đăng nhập. Nó cần thư viện SAML tin cậy và cấu hình xác minh đầy đủ.
+The SP should not treat an XML document containing a username field as proof of login. It requires a trusted SAML library and complete verification configuration.
 
-Những điều kiện kiểm tra thường gồm:
+Typical checks include:
 
-- Issuer đúng IdP được tin cậy.
-- Chữ ký hợp lệ với khóa được tin cậy và chính sách ký đã thỏa thuận.
-- Audience phù hợp với SP.
-- Destination, Recipient và endpoint nhận phù hợp.
-- Các điều kiện thời gian và độ lệch đồng hồ được giới hạn hợp lý.
-- Liên kết với yêu cầu, chẳng hạn `InResponseTo`, trong luồng cần liên kết.
-- Cơ chế chống phát lại và xử lý subject confirmation phù hợp.
+- The Issuer matches the trusted IdP.
+- The signature is valid against the trusted key and agreed signing policy.
+- The Audience matches the SP.
+- The Destination, Recipient, and receiving endpoint match.
+- Time conditions and clock skew are reasonably bounded.
+- Request binding, such as `InResponseTo`, in flows requiring binding.
+- Replay protection and appropriate subject confirmation handling.
 
-Đừng tự viết bộ phân tích XML và kiểm tra chữ ký riêng chỉ để “đọc assertion”. Việc xác minh phải gắn chữ ký với đúng dữ liệu được sử dụng, tránh chấp nhận một phần XML không được bảo vệ như kỳ vọng.
+Do not write your own custom XML parser and signature checker just to "read the assertion." Verification must bind the signature to the exact data being consumed, avoiding accepting an XML portion that is not protected as expected.
 
-### IdP-initiated SSO là một trường hợp riêng
+### IdP-initiated SSO Is a Special Case
 
-Một số ứng dụng hỗ trợ khởi đầu đăng nhập từ phía IdP mà không có AuthnRequest tương ứng trước đó. Luồng này có điều kiện và giới hạn khác về liên kết yêu cầu.
+Some applications support initiating login from the IdP side without a preceding AuthnRequest. This flow has different conditions and limitations regarding request binding.
 
-Chỉ bật khi SP và chính sách tích hợp cho phép, rồi kiểm tra riêng. Không vô hiệu hóa kiểm tra liên kết của luồng SP-initiated chỉ để làm một cấu hình IdP-initiated hoạt động.
+Enable it only when the SP and integration policy allow, and test it separately. Do not disable request-binding checks for the SP-initiated flow just to make an IdP-initiated configuration work.
 
-## 9. Discovery và metadata
+## 9. Discovery and Metadata
 
-Cả hai giao thức đều có cơ chế công bố cấu hình để giảm lỗi sao chép endpoint và khóa.
+Both protocols have configuration publication mechanisms to reduce errors when copying endpoints and keys.
 
-Ví dụ với Keycloak có URL gốc `https://sso.example.internal` và realm `company`:
+For example, with Keycloak having base URL `https://sso.example.internal` and realm `company`:
 
 ```text
 OIDC discovery:
@@ -289,192 +289,192 @@ SAML IdP metadata:
 https://sso.example.internal/realms/company/protocol/saml/descriptor
 ```
 
-URL gốc phải phản ánh hostname và context path thực tế của triển khai. Nếu Keycloak nằm sau reverse proxy, cần cấu hình URL công khai nhất quán; không để ứng dụng nhận issuer hoặc endpoint nội bộ không thể truy cập.
+The base URL must reflect the actual hostname and context path of the deployment. If Keycloak sits behind a reverse proxy, a consistent public URL must be configured; do not let applications receive unreachable internal issuers or endpoints.
 
-### Với OIDC discovery
+### With OIDC Discovery
 
-Discovery cung cấp thông tin như issuer, authorization endpoint, token endpoint và địa chỉ JWKS theo khả năng máy chủ.
+Discovery provides information such as issuer, authorization endpoint, token endpoint, and JWKS URI depending on server capabilities.
 
-Client nên sử dụng nguồn cấu hình tin cậy, kiểm tra issuer và xử lý luân chuyển khóa theo cơ chế thư viện hỗ trợ. Không tải một discovery URL do người dùng tùy ý nhập rồi mặc định tin mọi issuer được trả về.
+Clients should use a trusted configuration source, verify the issuer, and handle key rotation via library-supported mechanisms. Do not load a user-supplied discovery URL and blindly trust every returned issuer.
 
-### Với SAML metadata
+### With SAML Metadata
 
-Metadata có thể mô tả Entity ID, endpoint, binding và certificate. Có metadata IdP để SP biết Keycloak, và metadata SP để IdP biết ứng dụng.
+Metadata can describe Entity IDs, endpoints, bindings, and certificates. There is IdP metadata for the SP to learn about Keycloak, and SP metadata for the IdP to learn about the application.
 
-Import metadata là một bước tiện lợi, không phải bảo đảm mọi cấu hình đều phù hợp. Sau import vẫn cần kiểm tra ACS, Entity ID, chính sách ký, NameID, logout và thuộc tính được truyền.
+Importing metadata is a convenience step, not a guarantee that every setting is appropriate. After importing, you must still verify ACS, Entity ID, signing policy, NameID, logout, and transmitted attributes.
 
-Metadata công khai có thể chứa certificate và endpoint, nhưng nguồn cung cấp phải được xác minh. Một metadata bị thay thế có thể làm ứng dụng tin nhầm khóa hoặc gửi thông điệp tới sai nơi.
+Public metadata can contain certificates and endpoints, but its source must be verified. Tampered metadata can cause an application to trust the wrong key or send messages to the wrong destination.
 
-## 10. Thuộc tính, role và quyền ứng dụng
+## 10. Attributes, Roles, and Application Permissions
 
-Cả client OIDC và SAML đều có thể nhận dữ liệu người dùng và role thông qua mapper phù hợp.
+Both OIDC and SAML clients can receive user data and roles through appropriate mappers.
 
-| Nhu cầu | OIDC | SAML |
+| Need | OIDC | SAML |
 |---|---|---|
-| Dữ liệu hồ sơ | Claim trong token hoặc đầu ra tương ứng | Attribute trong assertion |
-| Định danh người dùng | Issuer và subject theo cấu hình | IdP cùng NameID hoặc thuộc tính định danh đã thỏa thuận |
-| Role | Claim role theo mapper | Attribute role theo mapper |
-| Phạm vi quyền | Client scope, role scope và mapper liên quan | Mapper và cấu hình tích hợp tương ứng |
-| Thực thi nghiệp vụ | API hoặc ứng dụng kiểm tra | SP hoặc ứng dụng kiểm tra |
+| Profile data | Claim in token or corresponding output | Attribute in assertion |
+| User identifier | Issuer and subject per configuration | IdP plus NameID or agreed identifier attribute |
+| Roles | Role claim via mapper | Role attribute via mapper |
+| Permission scope | Client scope, role scope, and related mappers | Corresponding mappers and integration configuration |
+| Business enforcement | Verified by API or application | Verified by SP or application |
 
-Không mặc định ứng dụng sẽ hiểu role chỉ vì Keycloak đã phát nó. Hợp đồng cần ghi rõ tên claim hoặc attribute, định dạng một hay nhiều giá trị, namespace và ý nghĩa quyền.
+Do not assume an application understands a role simply because Keycloak issued it. The contract must specify claim or attribute names, single- vs. multi-value format, namespaces, and permission semantics.
 
-Ví dụ, `reader` của ứng dụng đơn hàng không tự có cùng ý nghĩa với `reader` của ứng dụng tài chính. Nếu gom mọi role vào một thuộc tính không phân biệt client, ứng dụng có thể diễn giải sai phạm vi.
+For example, `reader` in the orders application does not automatically have the same meaning as `reader` in the finance application. Dumping all roles into a single client-agnostic attribute can cause applications to misinterpret scope.
 
-Với hệ thống đa tenant, một role hành động vẫn cần đi cùng kiểm tra membership và tenant của tài nguyên. Chọn OIDC hay SAML không tự cung cấp phân tách dữ liệu giữa các tenant.
+For multi-tenant systems, an action role still needs to be accompanied by membership and resource tenant checks. Choosing OIDC or SAML does not inherently provide data isolation between tenants.
 
-## 11. Đăng nhập một lần không đồng nghĩa phiên ứng dụng giống nhau
+## 11. Single Sign-On Does Not Mean Identical Application Sessions
 
-Keycloak có phiên của mình, còn mỗi ứng dụng có thể có phiên riêng. Khi người dùng đã có phiên SSO hợp lệ ở Keycloak, ứng dụng thứ hai có thể hoàn tất xác thực mà không yêu cầu nhập lại credential, theo chính sách và điều kiện phiên.
+Keycloak has its own session, and each application may have its own separate session. When a user already has a valid SSO session at Keycloak, a second application can complete authentication without prompting for credentials again, subject to session policies and conditions.
 
 ```text
-Phiên Keycloak
-  +-- phiên employee-portal
-  +-- phiên legacy-expense
-  +-- token hoặc phiên của ứng dụng khác
+Keycloak session
+  +-- employee-portal session
+  +-- legacy-expense session
+  +-- token or session of another application
 ```
 
-Đăng xuất một ứng dụng không chắc đã kết thúc phiên Keycloak hoặc mọi ứng dụng khác. Ngược lại, kết thúc phiên Keycloak không bảo đảm mọi ứng dụng tự quản phiên đã nhận và xử lý thông báo đúng.
+Logging out of one application does not necessarily terminate the Keycloak session or every other application. Conversely, terminating the Keycloak session does not guarantee that every application managing its own session has received and properly processed the notification.
 
-### Với OIDC
+### With OIDC
 
-Cần kiểm tra các khả năng logout được sử dụng, endpoint, redirect sau logout và cơ chế thông báo đến client nếu có. Access token đã phát hành có cách hết hiệu lực hoặc thu hồi riêng theo kiến trúc.
+You must check which logout capabilities are used, endpoints, post-logout redirects, and client notification mechanisms if any. Issued access tokens have their own expiration or revocation mechanisms depending on the architecture.
 
-### Với SAML
+### With SAML
 
-Single Logout cần sự hỗ trợ và cấu hình tương ứng ở IdP và SP, bao gồm endpoint, binding, chữ ký và thông tin phiên liên quan. Không bật một tùy chọn rồi mặc định mọi SP đều hỗ trợ đầy đủ.
+Single Logout requires corresponding support and configuration at both the IdP and SP, including endpoints, bindings, signatures, and related session information. Do not enable an option and assume every SP supports it fully.
 
-Cần thử nghiệm cả trường hợp người dùng có nhiều ứng dụng mở đồng thời và trường hợp một ứng dụng không nhận được thông báo đăng xuất.
+Test both the case where a user has multiple applications open simultaneously and the case where an application fails to receive the logout notification.
 
-## 12. Chọn OIDC hay SAML?
+## 12. Choose OIDC or SAML?
 
-| Tình huống | Hướng xem xét |
+| Situation | Direction to Consider |
 |---|---|
-| Ứng dụng hỗ trợ OIDC tốt, cần tích hợp với API và mô hình OAuth | OIDC thường là lựa chọn phù hợp |
-| Sản phẩm doanh nghiệp chỉ cung cấp SAML SSO | Dùng SAML theo hợp đồng của SP |
-| Ứng dụng native hoặc trình duyệt với luồng hiện đại được hỗ trợ | Đánh giá OIDC với PKCE và mô hình client phù hợp |
-| Đối tác có bộ metadata và yêu cầu SAML cụ thể | Đánh giá SAML cùng yêu cầu về khóa, NameID và logout |
-| Dịch vụ nền cần gọi API không có người dùng | Đánh giá OAuth client credentials và service account, không xem SAML browser SSO là thay thế trực tiếp |
-| Hai giao thức đều được hỗ trợ | So sánh thư viện, khả năng xác minh, vận hành khóa, logout và hợp đồng dữ liệu |
+| Application supports OIDC well and needs API and OAuth model integration | OIDC is usually the appropriate choice |
+| Enterprise product only provides SAML SSO | Use SAML per the SP's contract |
+| Native or browser application with supported modern flows | Evaluate OIDC with PKCE and an appropriate client model |
+| Partner has a specific metadata set and SAML requirements | Evaluate SAML along with key, NameID, and logout requirements |
+| Background service needs to call an API without a user | Evaluate OAuth client credentials and service account; do not treat SAML browser SSO as a direct replacement |
+| Both protocols are supported | Compare libraries, verification capabilities, key operations, logout, and data contracts |
 
-Không chọn chỉ vì “JWT dễ đọc hơn XML” hoặc “SAML có certificate nên an toàn hơn”. An toàn phụ thuộc luồng được chọn, điều kiện xác minh, giới hạn endpoint, quản lý khóa và cách ứng dụng thực thi quyền.
+Do not choose simply because "JWT is easier to read than XML" or "SAML has certificates so it's more secure." Security depends on the chosen flow, verification conditions, endpoint restrictions, key management, and how the application enforces permissions.
 
-Cũng không cần buộc mọi ứng dụng trong realm dùng cùng một giao thức. Keycloak có thể cung cấp một trải nghiệm xác thực trung tâm trong khi từng ứng dụng dùng giao thức phù hợp với nó.
+Nor is it necessary to force every application in a realm to use the same protocol. Keycloak can provide a centralized authentication experience while each application uses the protocol suited to it.
 
-## 13. Quy trình đăng ký client có thể kiểm tra được
+## 13. An Auditable Client Registration Process
 
-### Bước 1: thu thập hợp đồng ứng dụng
+### Step 1: Gather the Application Contract
 
-Trước khi tạo client, cần biết:
+Before creating a client, you need to know:
 
 ```text
-Tên ứng dụng và chủ sở hữu
-Môi trường triển khai
-Giao thức hỗ trợ
-Vai trò ứng dụng: RP, SP, resource server hay dịch vụ nền
-URL công khai và endpoint nhận kết quả
-Khả năng giữ credential hoặc private key
-Định danh người dùng cần dùng
-Role và thuộc tính thực sự cần nhận
-Yêu cầu phiên và đăng xuất
+Application name and owner
+Deployment environment
+Supported protocols
+Application role: RP, SP, resource server, or background service
+Public URL and result-receiving endpoint
+Capability to hold credentials or private keys
+User identifier to use
+Roles and attributes actually needed
+Session and logout requirements
 ```
 
-Không lấy một cấu hình client khác rồi đổi tên nếu chưa kiểm tra các trường phụ thuộc môi trường và mức tin cậy.
+Do not take another client configuration and just rename it without checking environment-dependent fields and trust levels.
 
-### Bước 2: chọn đúng giao thức và định danh
+### Step 2: Choose the Right Protocol and Identifier
 
-Với OIDC, thống nhất client ID và các luồng được phép. Với SAML, đối chiếu client ID với SP Entity ID và metadata của SP.
+For OIDC, agree on the client ID and permitted flows. For SAML, cross-check the client ID against the SP Entity ID and SP metadata.
 
-Nếu thay đổi giao thức của một tích hợp đang hoạt động, hãy xem đó là một kế hoạch chuyển đổi hợp đồng. Không coi OIDC và SAML là hai cách đóng gói có thể thay thế mà không ảnh hưởng ứng dụng.
+If changing the protocol of a live integration, treat it as a contract migration plan. Do not view OIDC and SAML as two packaging formats that can be swapped without impacting the application.
 
-### Bước 3: giới hạn endpoint
+### Step 3: Restrict Endpoints
 
-Đăng ký callback, ACS, logout và origin đúng mục đích. Tách endpoint phát triển khỏi sản xuất theo ranh giới môi trường đã thiết kế.
+Register callbacks, ACS, logout, and origins for their exact purposes. Separate development endpoints from production according to designed environment boundaries.
 
-HTTPS và hostname công khai phải nhất quán với ứng dụng cùng cấu hình Keycloak sau proxy.
+HTTPS and public hostnames must be consistent with the application and Keycloak configuration behind any proxy.
 
-### Bước 4: cấu hình trust và credential
+### Step 4: Configure Trust and Credentials
 
-Với OIDC, thiết lập xác thực client nếu cần, PKCE và cơ chế tin cậy khóa ký của Keycloak. Với SAML, thiết lập certificate, ký, mã hóa nếu dùng, cùng các điều kiện tin cậy ở SP.
+For OIDC, configure client authentication if needed, PKCE, and trust in Keycloak's signing keys. For SAML, configure certificates, signing, encryption if used, and trust conditions at the SP.
 
-Lập kế hoạch luân chuyển credential và khóa trước khi chúng trở thành phụ thuộc vận hành không ai sở hữu.
+Plan credential and key rotation before they become unowned operational dependencies.
 
-### Bước 5: giới hạn dữ liệu
+### Step 5: Limit Data
 
-Chọn mapper, scope và role cần thiết. Không truyền toàn bộ hồ sơ, group hoặc danh mục quyền chỉ vì ứng dụng có thể bỏ qua phần không dùng.
+Select only necessary mappers, scopes, and roles. Do not transmit the entire profile, all groups, or the full permission catalog just because the application can ignore unused parts.
 
-### Bước 6: kiểm tra cả thành công lẫn thất bại
+### Step 6: Test Both Success and Failure
 
-Kiểm tra đăng nhập hợp lệ, người thiếu quyền, endpoint sai, token/assertion sai đối tượng, hết hạn và logout. Bằng chứng cần xác nhận ứng dụng đã kiểm tra đúng giao thức, không chỉ rằng trình duyệt được chuyển hướng thành công.
+Test valid login, unauthorized users, wrong endpoints, wrong-audience tokens/assertions, expiration, and logout. Evidence must confirm that the application properly validated the protocol, not just that the browser redirected successfully.
 
-## 14. Quản lý khóa và thay đổi cấu hình
+## 14. Key Management and Configuration Changes
 
 ### OIDC
 
-Client cần xử lý khóa ký của Keycloak theo JWKS và cơ chế thư viện phù hợp. Khi khóa luân chuyển, cần tránh tình trạng client chỉ biết một khóa đã sao chép thủ công và từ chối mọi token mới.
+Clients must handle Keycloak's signing keys via JWKS and appropriate library mechanisms. During key rotation, avoid situations where the client only knows a manually copied key and rejects all new tokens.
 
-Nếu client dùng secret hoặc khóa riêng để xác thực, phải có chủ sở hữu và quy trình luân chuyển tương ứng. Credential của client khác với khóa Keycloak dùng để ký ID token hoặc access token.
+If a client uses a secret or private key to authenticate, it must have an owner and a corresponding rotation process. Client credentials are different from the keys Keycloak uses to sign ID tokens or access tokens.
 
 ### SAML
 
-SP và IdP cần thống nhất cách cập nhật certificate và khoảng chuyển tiếp khi đổi khóa. Một SP chỉ tin certificate cũ có thể ngừng đăng nhập ngay khi IdP đổi sang khóa ký mới.
+The SP and IdP must agree on how to update certificates and the transition period when changing keys. An SP that only trusts the old certificate can stop logging users in as soon as the IdP switches to a new signing key.
 
-Không sửa bằng cách tắt xác minh chữ ký. Hãy cập nhật nguồn trust theo kế hoạch và kiểm tra metadata, certificate cùng thông điệp thực tế.
+Do not fix this by disabling signature verification. Update trust sources according to plan and verify metadata, certificates, and live messages.
 
-### Thay đổi định danh và endpoint
+### Changing Identifiers and Endpoints
 
-Đổi client ID, Entity ID, issuer, callback hoặc ACS có thể làm hỏng liên kết và xác minh. Những trường này cần được quản lý như hợp đồng tích hợp, có đánh giá phụ thuộc và phương án chuyển đổi.
+Changing the client ID, Entity ID, issuer, callback, or ACS can break linkage and verification. These fields must be managed as integration contracts, with dependency assessments and transition plans.
 
-Đổi email hay username của người dùng cũng phải được thử nếu ứng dụng dùng một trong các trường đó để nối tài khoản.
+Changing a user's email or username must also be tested if the application uses either field to match accounts.
 
-## 15. Lỗi thường gặp khi tích hợp
+## 15. Common Integration Errors
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 |---|---|
-| OIDC bị từ chối redirect | URI thực tế không khớp đăng ký, scheme/host/path hoặc proxy sai |
-| OIDC đổi code thất bại | Client ID, xác thực client, PKCE, redirect URI hoặc code không hợp lệ |
-| API từ chối token sau đăng nhập OIDC | Dùng nhầm ID token, sai audience, thiếu role hoặc token không còn hợp lệ |
-| SAML báo không tìm thấy client/SP | Entity ID không khớp client ID hoặc yêu cầu đến sai realm |
-| SAML response đến trang không xử lý được | ACS hoặc binding không khớp khả năng SP |
-| SAML báo lỗi chữ ký | Sai certificate, chính sách ký không khớp, khóa đã đổi hoặc thông điệp không hợp lệ |
-| SAML báo lỗi audience/recipient | Entity ID, ACS hoặc điều kiện nhận không khớp |
-| Đăng nhập được nhưng tạo tài khoản trùng | Quy tắc định danh hoặc liên kết tài khoản không ổn định |
-| Một ứng dụng logout, ứng dụng khác vẫn còn phiên | Tích hợp logout và phiên ứng dụng chưa được xử lý đầy đủ |
-| Môi trường thử nghiệm chạy, sản xuất lỗi | URL công khai, proxy, credential, metadata hoặc endpoint không được tách đúng |
+| OIDC redirect rejected | Actual URI does not match registration, wrong scheme/host/path, or proxy misconfiguration |
+| OIDC code exchange fails | Invalid client ID, client authentication, PKCE, redirect URI, or code |
+| API rejects token after OIDC login | Wrongly using ID token, wrong audience, missing role, or token no longer valid |
+| SAML reports client/SP not found | Entity ID does not match client ID or request arrived at wrong realm |
+| SAML response reaches an unhandled page | ACS or binding does not match SP capabilities |
+| SAML reports signature error | Wrong certificate, mismatched signing policy, rotated key, or invalid message |
+| SAML reports audience/recipient error | Mismatched Entity ID, ACS, or receiving conditions |
+| Login succeeds but creates duplicate accounts | Unstable identifier rules or account linkage |
+| One app logs out, another keeps its session | Logout integration and application sessions not fully handled |
+| Test environment works, production fails | Public URL, proxy, credentials, metadata, or endpoints not properly separated |
 
-Không tắt kiểm tra thời gian, audience, chữ ký hoặc liên kết yêu cầu chỉ để vượt qua lỗi cấu hình. Hãy xác định trường không khớp và sửa hợp đồng của hai bên.
+Do not disable time, audience, signature, or request-binding checks just to bypass configuration errors. Identify the mismatched field and fix the contract on both sides.
 
-## 16. Bài thực hành đối chiếu hai client
+## 16. Two-Client Comparison Lab
 
-Trong realm thử nghiệm, chuẩn bị một ứng dụng mẫu OIDC và một SP SAML có khả năng xác minh chuẩn.
+In a test realm, prepare a sample OIDC application and a SAML SP capable of standard verification.
 
-| Bước | OIDC | SAML |
+| Step | OIDC | SAML |
 |---|---|---|
-| 1 | Tạo client và đăng ký callback cụ thể | Tạo client theo SP Entity ID và ACS |
-| 2 | Cấu hình luồng, PKCE và xác thực client phù hợp | Cấu hình binding và chính sách chữ ký |
-| 3 | Dùng discovery để xác định endpoint, khóa | Trao đổi metadata đúng chiều IdP/SP |
-| 4 | Thỏa thuận subject và claim tối thiểu | Thỏa thuận NameID và attribute tối thiểu |
-| 5 | Đăng nhập và xác minh ID token theo giao thức | Đăng nhập và xác minh response/assertion |
-| 6 | Gọi API bằng access token phù hợp nếu có | Tạo phiên SP; không dùng assertion như API token tùy ý |
-| 7 | Thử callback hoặc audience sai | Thử ACS, audience hoặc điều kiện thời gian sai |
-| 8 | Thử logout và phiên đồng thời | Thử SLO và phiên đồng thời |
-| 9 | Thực hành luân chuyển khóa/credential có kế hoạch | Thực hành cập nhật certificate có kế hoạch |
+| 1 | Create client and register specific callback | Create client matching SP Entity ID and ACS |
+| 2 | Configure flow, PKCE, and appropriate client authentication | Configure binding and signing policy |
+| 3 | Use discovery to determine endpoints and keys | Exchange metadata in the right IdP/SP direction |
+| 4 | Agree on minimal subject and claims | Agree on minimal NameID and attributes |
+| 5 | Log in and verify ID token per protocol | Log in and verify response/assertion |
+| 6 | Call API with appropriate access token if applicable | Create SP session; do not use assertion as an arbitrary API token |
+| 7 | Test wrong callback or audience | Test wrong ACS, audience, or time conditions |
+| 8 | Test logout and concurrent sessions | Test SLO and concurrent sessions |
+| 9 | Practice planned key/credential rotation | Practice planned certificate update |
 
-Dùng tài khoản và dữ liệu thử nghiệm. Không gửi token thật, assertion chứa dữ liệu cá nhân hoặc private key tới công cụ phân tích công khai.
+Use test accounts and test data. Do not send real tokens, assertions containing personal data, or private keys to public analysis tools.
 
-Sau mỗi bước, ghi nhận bằng chứng ở cả Keycloak và ứng dụng. Sự kiện xác thực thành công tại Keycloak chưa đủ chứng minh SP/RP đã xác minh đúng hoặc áp dụng đúng quyền nghiệp vụ.
+After each step, record evidence on both Keycloak and the application side. A successful authentication event at Keycloak alone is not sufficient proof that the SP/RP verified it properly or applied the right business permissions.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. Trong tích hợp ứng dụng SAML với Keycloak, bên nào là SP và bên nào là IdP?
-2. Client ID OIDC có phải bí mật không? Credential client dùng để giải quyết vấn đề gì khác?
-3. Redirect URI và ACS URL có vai trò tương tự ở mức nào, và vì sao không thể thay thế tùy ý?
-4. Vì sao ứng dụng trình duyệt không nên giữ một client secret dùng chung?
-5. Access token và ID token khác nhau về đối tượng sử dụng như thế nào?
-6. SAML Entity ID khác endpoint nhận assertion ở điểm nào?
-7. Metadata giúp giảm lỗi gì, và vì sao import metadata chưa đủ để hoàn tất kiểm tra?
-8. Những điều kiện nào SP cần kiểm tra ngoài việc response chứa tên người dùng?
-9. Vì sao đăng xuất tại Keycloak không tự chứng minh mọi phiên ứng dụng đã kết thúc?
-10. Khi cả OIDC và SAML đều được hỗ trợ, các yếu tố vận hành nào nên ảnh hưởng đến lựa chọn?
+1. In a SAML application integration with Keycloak, which party is the SP and which is the IdP?
+2. Is an OIDC Client ID a secret? What different problem do client credentials solve?
+3. To what extent do Redirect URI and ACS URL serve similar roles, and why are they not arbitrarily interchangeable?
+4. Why should a browser application not hold a shared client secret?
+5. How do an access token and an ID token differ in their intended consumers?
+6. How does a SAML Entity ID differ from an assertion-receiving endpoint?
+7. What errors does metadata help reduce, and why is importing metadata insufficient to complete verification?
+8. What conditions should an SP check besides the response containing a username?
+9. Why does logging out at Keycloak not automatically prove that all application sessions have ended?
+10. When both OIDC and SAML are supported, what operational factors should influence the choice?
 
-Client OIDC và client SAML đều là các hợp đồng tin cậy giữa ứng dụng với Keycloak. Chọn giao thức theo khả năng tích hợp, khai báo đúng định danh và endpoint, giới hạn dữ liệu được phát hành, rồi kiểm tra đầy đủ ở ứng dụng nhận kết quả. Đăng ký đúng client là nền tảng để đăng nhập một lần hoạt động ổn định và để các lớp phân quyền phía sau có đầu vào đáng tin cậy.
+Both OIDC clients and SAML clients are trust contracts between applications and Keycloak. Choose the protocol based on integration capabilities, declare exact identifiers and endpoints, limit the issued data, and perform complete verification in the receiving application. Proper client registration is the foundation for reliable single sign-on and ensures downstream authorization layers receive trustworthy inputs.

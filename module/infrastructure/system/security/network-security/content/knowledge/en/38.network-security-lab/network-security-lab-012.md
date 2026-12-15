@@ -1,320 +1,320 @@
-# Viết playbook cô lập nguồn tấn công
+# Writing a Playbook to Isolate an Attack Source
 
-**Chương:** Dự án thực hành bảo mật mạng  
-**Bài thực hành:** Viết playbook cô lập nguồn tấn công  
-**Phạm vi:** Phát hiện, xác minh, khoanh vùng và cô lập nguồn gây hại trong mạng doanh nghiệp, kết hợp firewall, phân đoạn mạng, VPN, IDS/IPS, DNS, hệ thống danh tính, EDR và hạ tầng cloud.
+**Chapter:** Network Security Lab Project  
+**Lab Exercise:** Writing a playbook to isolate an attack source  
+**Scope:** Detecting, verifying, scoping, and isolating malicious sources in an enterprise network, combining firewalls, network segmentation, VPNs, IDS/IPS, DNS, identity systems, EDR, and cloud infrastructure.
 
-## 1. Kết quả cần đạt và sản phẩm bàn giao
+## 1. Objectives and Deliverables
 
-Trong vận hành bảo mật mạng, khi IDS/IPS hoặc SIEM báo một nguồn đang quét, khai thác hoặc liên lạc bất thường, đội ứng cứu phải quyết định **cô lập cái gì, tại đâu, trong bao lâu, bằng chứng nào đủ và làm sao khôi phục an toàn**. Nếu phản ứng chỉ bằng cách thêm ngay một rule chặn IP, đội vận hành có thể ngắt nhầm khách hàng, proxy, thiết bị dùng chung hoặc đường quản trị quan trọng mà vẫn để phiên nguy hiểm tiếp tục hoạt động qua đường khác.
+In network security operations, when an IDS/IPS or SIEM flags a source scanning, exploiting, or communicating anomalously, responders must decide **what to isolate, where, for how long, what evidence suffices, and how to recover safely**. If the response is simply slamming in an IP block rule, operations may accidentally disconnect customers, proxies, shared infrastructure, or critical management paths while leaving dangerous sessions open via alternate routes.
 
-Mục tiêu của bài này là viết một **playbook có thể thực hiện, kiểm toán và kiểm thử** cho tình huống cô lập nguồn tấn công. Đây là công việc phòng vệ, chỉ mô phỏng với tài sản lab được cho phép; không yêu cầu khai thác lỗ hổng hoặc tạo lưu lượng tấn công thật.
+The goal of this exercise is to write an **executable, auditable, and testable playbook** for isolating an attack source. This is purely defensive work simulated on authorized lab assets; it does not require exploiting vulnerabilities or generating real attack traffic.
 
-Hoàn thành bài thực hành, người học cần có:
+Upon completing the lab, learners should produce:
 
-1. Sơ đồ xác định nguồn, nạn nhân, ranh giới tin cậy và điểm thực thi cô lập.
-2. Bộ điều kiện kích hoạt, phân loại mức độ tin cậy và các ngưỡng cần người phê duyệt.
-3. Playbook từng bước từ nhận cảnh báo, xác minh, lựa chọn biện pháp, áp dụng, kiểm tra hiệu quả, đến rollback.
-4. Một đặc tả rule tạm thời có owner, phạm vi, thời điểm hết hạn, lý do và bằng chứng liên quan.
-5. Nhật ký thực hành lab thể hiện trạng thái **trước khi chặn**, **sau khi chặn** và **sau khi khôi phục**.
-6. Bộ tiêu chí chấp nhận, các trường hợp lỗi và báo cáo rút kinh nghiệm.
+1. A diagram identifying source, victim, trust boundaries, and containment enforcement points.
+2. Trigger conditions, confidence classifications, and human-approval thresholds.
+3. A step-by-step playbook from alert receipt, verification, control selection, and application to effectiveness validation and rollback.
+4. A temporary rule specification with owner, scope, expiration time, justification, and linked evidence.
+5. Lab execution logs showing state **before blocking**, **after blocking**, and **after recovery**.
+6. Acceptance criteria, failure cases, and a lessons-learned report.
 
-Trong module `SECURITY_NETWORK_SECURITY`, bài tập tích hợp các lớp bảo vệ từ phân đoạn, firewall, VPN, IDS/IPS, xác thực kết nối tới DNS, mạng không dây và cloud; đồng thời rèn khả năng phân tích lưu lượng, mô hình hóa mối đe dọa, giám sát xâm nhập và xây kiến trúc phòng vệ có thể vận hành thực tế.
+In the `SECURITY_NETWORK_SECURITY` module, this exercise integrates defense layers across segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, wireless networks, and cloud, while building practical traffic analysis, threat modeling, intrusion monitoring, and defensible network architecture skills.
 
-## 2. Hiểu đúng “nguồn tấn công”
+## 2. Understanding “Attack Source” Accurately
 
-Từ “nguồn” có thể chỉ nhiều thực thể, không nhất thiết là một địa chỉ IP:
+The word “source” can refer to many entities, not necessarily an IP address:
 
-| Loại nguồn | Ví dụ | Rủi ro khi nhận diện sai |
+| Source Type | Example | Risk of Misidentification |
 |---|---|---|
-| IP công cộng quan sát trên firewall/WAF | `198.51.100.25` | Có thể là NAT/CGNAT, reverse proxy, CDN hoặc VPN gateway phục vụ nhiều người |
-| Thiết bị nội bộ | `WS-07` ở VLAN người dùng | DHCP hoặc NAT khiến IP có thể đổi, chặn cả subnet gây ảnh hưởng rộng |
-| Tài khoản/danh tính | `lab.suspect` hoặc service account | Một tài khoản có thể đăng nhập trên nhiều máy; chặn IP không cắt được token |
-| Workload/container | Pod, VM, instance hoặc cloud principal | IP/container được tái tạo hoặc dịch chuyển khi autoscaling |
-| Tên miền/đích giao tiếp | Domain máy chủ điều khiển, endpoint ngoài | Domain có thể dùng CDN/chia sẻ hạ tầng, thay IP; DNS blocking không ngắt phiên sẵn có |
-| Phiên/tunnel | VPN session, SSH tunnel, RDP session | Chặn phiên cụ thể có thể chính xác hơn chặn toàn mạng |
+| Public IP seen on firewall/WAF | `198.51.100.25` | May be NAT/CGNAT, reverse proxy, CDN, or VPN gateway serving many users |
+| Internal device | `WS-07` on user VLAN | DHCP or NAT can reassign IPs; blocking the whole subnet causes wide outage |
+| Account / identity | `lab.suspect` or service account | One account can log in across many hosts; IP blocking leaves tokens valid |
+| Workload / container | Pod, VM, instance, or cloud principal | IPs/containers recreate or shift during autoscaling |
+| Domain / external destination | C2 server domain, external endpoint | Domains may sit on shared CDNs or rotate IPs; DNS blocking misses existing connections |
+| Session / tunnel | VPN session, SSH tunnel, RDP session | Terminating a specific session is often safer than blocking a network |
 
-Các địa chỉ thuộc `198.51.100.0/24`, `192.0.2.0/24` và `203.0.113.0/24` trong bài là dải ví dụ dành cho tài liệu; không biểu thị nguồn tấn công có thật.
+Addresses in `198.51.100.0/24`, `192.0.2.0/24`, and `203.0.113.0/24` in this lesson are documentation examples; they do not represent real attack sources.
 
-**Quan trọng:** ở đây “cô lập nguồn tấn công” có hai tình huống khác nhau:
+**Important:** “isolating an attack source” covers two distinct situations:
 
-- **Nguồn bên ngoài** đang gửi request hoặc lưu lượng nguy hiểm tới dịch vụ được bảo vệ. Hành động thường là chặn/rate-limit tại WAF, edge firewall, DDoS service hoặc gateway thích hợp, ở phạm vi dịch vụ có liên quan.
-- **Nguồn bên trong** là máy, tài khoản hay workload nghi đã bị xâm nhập và đang tạo lưu lượng bất thường. Hành động có thể là EDR host isolation, chuyển sang VLAN/quarantine, cô lập security group, vô hiệu hóa phiên/danh tính hoặc giới hạn egress; phải giữ đường điều tra cần thiết theo chính sách.
+- **External source** sending malicious requests or traffic toward a protected service. Action is usually blocking or rate-limiting at the WAF, edge firewall, DDoS service, or appropriate gateway, scoped to the relevant service.
+- **Internal source**—a host, account, or workload suspected compromised and generating anomalous traffic. Action may include EDR host isolation, moving to a quarantine VLAN, isolating a security group, revoking sessions/identities, or restricting egress, while keeping authorized forensic/investigative access per policy.
 
-Chọn sai tình huống có thể gây mất khả năng giám sát hoặc không xử lý được nguyên nhân. Ví dụ chặn IP NAT công cộng khi máy bên trong đã bị nhiễm mã độc có thể khiến toàn bộ nhóm người dùng mất Internet nhưng máy bị nhiễm vẫn giao tiếp qua proxy khác.
+Picking the wrong scenario can destroy visibility or fail to stop the root cause. For example, blocking a public NAT IP when an internal host has malware may cut off Internet for an entire user group while the infected host communicates via another proxy.
 
-## 3. Phân biệt detection, triage, containment và recovery
+## 3. Distinguishing Detection, Triage, Containment, and Recovery
 
-| Giai đoạn | Câu hỏi cần trả lời | Đầu ra |
+| Stage | Question to Answer | Output |
 |---|---|---|
-| Detection | Điều gì bất thường đã được ghi nhận? | Alert và dữ liệu gốc |
-| Triage | Có khả năng gây hại thật không? Nguồn/nạn nhân là ai? | Mức tin cậy, mức độ nghiêm trọng, phạm vi |
-| Containment | Cần giới hạn đường tương tác nào để giảm tác động? | Biện pháp cô lập có phạm vi, chủ sở hữu, TTL |
-| Investigation | Lỗ hổng, danh tính, tiến trình hay phiên nào liên quan? | Timeline, IOC, phạm vi ảnh hưởng |
-| Eradication | Nguyên nhân gốc và quyền/tác nhân độc hại đã được loại bỏ? | Xử lý điểm xâm nhập, thu hồi credential nếu cần |
-| Recovery | Có thể mở lại truy cập an toàn chưa? | Kiểm tra sạch, rollback/unblock và theo dõi |
-| Lessons learned | Cần cải thiện phát hiện, policy hoặc quy trình gì? | Kết quả diễn tập và nhiệm vụ cải tiến |
+| Detection | What anomaly was recorded? | Alert and raw data |
+| Triage | Is there real potential harm? Who are source and victim? | Confidence, severity, scope |
+| Containment | Which interaction paths must be constrained to limit impact? | Scoped isolation measure with owner and TTL |
+| Investigation | Which vulnerability, identity, process, or session is involved? | Timeline, IOCs, impact scope |
+| Eradication | Have root cause and malicious access/artifacts been removed? | Entry point fixed, credentials revoked if needed |
+| Recovery | Can normal access safely reopen? | Cleanliness checks, rollback/unblock, and monitoring |
+| Lessons learned | What needs improving in detection, policy, or process? | Drill results and action items |
 
-**Containment không đồng nghĩa đã xử lý tận gốc.** Rule chặn tạm có thể ngăn đường giao tiếp đang thấy nhưng không khử persistence, sửa lỗ hổng hoặc thu hồi phiên đã bị chiếm.
+**Containment does not equal eradication.** A temporary block rule may halt an observed communication channel without removing persistence, patching the vulnerability, or revoking hijacked sessions.
 
-## 4. Mô hình kiến trúc phòng vệ cho bài lab
+## 4. Defensive Architecture Model for the Lab
 
-Lab mô phỏng ba vùng: Internet/nguồn ngoài, DMZ chứa dịch vụ và vùng người dùng nội bộ. Firewall ở ranh giới và EDR trên host là hai điểm cưỡng chế riêng.
+The lab simulates three zones: Internet/external sources, service DMZ, and internal user zone. The perimeter firewall and host EDR serve as two distinct enforcement points.
 
 ~~~mermaid
 flowchart LR
-    EXT["EXT-01<br/>Nguồn bên ngoài giả lập"]
-    EDGE["WAF / Edge Firewall<br/>Điểm chặn inbound"]
+    EXT["EXT-01<br/>Simulated external source"]
+    EDGE["WAF / Edge Firewall<br/>Inbound block point"]
     WEB["WEB-01<br/>DMZ / HTTPS"]
-    USER["WS-01<br/>VLAN người dùng"]
-    INT["Internal Firewall<br/>Điểm chặn east-west"]
-    APP["APP-01<br/>Vùng ứng dụng"]
+    USER["WS-01<br/>User VLAN"]
+    INT["Internal Firewall<br/>East-west block point"]
+    APP["APP-01<br/>Application zone"]
     EDR["EDR / Host Isolation"]
     LOG["SIEM + Firewall/Flow logs"]
 
-    EXT -->|"HTTPS lab"| EDGE --> WEB
-    USER -->|"HTTPS được duyệt"| INT --> APP
-    EDR -.->|"Cô lập WS-01 nếu xác minh bị xâm nhập"| USER
+    EXT -->|"Lab HTTPS"| EDGE --> WEB
+    USER -->|"Approved HTTPS"| INT --> APP
+    EDR -.->|"Isolate WS-01 if compromise confirmed"| USER
     EDGE -. telemetry .-> LOG
     INT -. telemetry .-> LOG
     EDR -. telemetry .-> LOG
 ~~~
 
-### Danh mục tài sản minh họa
+### Illustrative Asset Inventory
 
-| Tài sản | Vị trí | Địa chỉ ví dụ trong lab | Vai trò |
+| Asset | Location | Example Lab Address | Role |
 |---|---|---|---|
-| EXT-01 | Mạng mô phỏng bên ngoài | `10.77.10.11` | Sinh một số request HTTP vô hại phục vụ kiểm thử |
-| EDGE-01 | Gateway giữa các vùng | `10.77.20.1` | Firewall/WAF thực thi rule tạm |
-| WEB-01 | DMZ | `10.77.20.20` | Dịch vụ HTTP/HTTPS kiểm thử |
-| WS-01 | User VLAN | `10.77.30.11` | Thiết bị nội bộ có thể được đưa vào cách ly giả lập |
-| APP-01 | Application VLAN | `10.77.40.20` | Dịch vụ nội bộ của lab |
-| ADMIN-01 | Management VLAN | `10.77.50.10` | Máy quản trị/giám sát được phê duyệt |
-| SOC-01 | Monitoring zone | `10.77.60.10` | Hệ thống nhận log và lưu hồ sơ diễn tập |
+| EXT-01 | Simulated external network | `10.77.10.11` | Generates harmless HTTP requests for testing |
+| EDGE-01 | Inter-zone gateway | `10.77.20.1` | Firewall/WAF enforcing temporary rules |
+| WEB-01 | DMZ | `10.77.20.20` | HTTP/HTTPS test service |
+| WS-01 | User VLAN | `10.77.30.11` | Internal device usable for simulated isolation |
+| APP-01 | Application VLAN | `10.77.40.20` | Internal lab service |
+| ADMIN-01 | Management VLAN | `10.77.50.10` | Approved administration/monitoring host |
+| SOC-01 | Monitoring zone | `10.77.60.10` | Log collector and exercise records store |
 
-Địa chỉ `10.77.0.0/16` ở đây là **ví dụ cho môi trường riêng biệt**, cần đổi theo mạng lab thực tế và bảo đảm không xung đột. Không thực hiện bài diễn tập trên địa chỉ, subnet hoặc thiết bị ngoài phạm vi cho phép.
+`10.77.0.0/16` here is an **example for an isolated environment**; replace it to match your real lab network and avoid conflicts. Never run drill actions on addresses, subnets, or devices outside authorized scope.
 
-### Luồng chức năng phải bảo vệ
+### Functional Flows That Must Be Preserved
 
-- Máy kiểm thử được phép gọi `WEB-01` theo giao thức được phê duyệt.
-- Người dùng hợp lệ từ vùng liên quan vẫn truy cập được tài nguyên cần thiết sau khi nguồn nghi vấn bị chặn.
-- `ADMIN-01` và `SOC-01` vẫn có đường quản trị/telemetry cần thiết.
-- Sau rollback, luồng của nguồn lab phải phục hồi theo chính sách gốc.
+- Authorized test hosts can call `WEB-01` over the approved protocol.
+- Legitimate users in relevant zones still reach necessary resources after the suspect source is blocked.
+- `ADMIN-01` and `SOC-01` keep required management and telemetry paths.
+- After rollback, lab source flows recover per original baseline policy.
 
-**Tiêu chí thiết kế:** cô lập đúng mối quan hệ `nguồn → đích → dịch vụ`, thay vì tạo rule chặn rộng khiến cả mạng mất liên lạc.
+**Design criterion:** isolate the exact `source → destination → service` relationship rather than adding broad block rules that sever network connectivity globally.
 
-## 5. Khi nào playbook được kích hoạt?
+## 5. When Does the Playbook Trigger?
 
-Nên định nghĩa các tín hiệu đầu vào với độ tin cậy và mức tác động dự kiến.
+Input signals should be defined alongside confidence levels and expected impact.
 
-| Nguồn cảnh báo | Dấu hiệu | Cần xác minh |
+| Alert Source | Indicator | Must Verify |
 |---|---|---|
-| IDS/IPS/NDR | Phát hiện mẫu quét/khai thác hoặc lưu lượng bất thường | Signature có false positive? IP sau NAT? Có gói bị chặn sẵn? |
-| WAF | Nhiều request vi phạm quy tắc đến một ứng dụng | Có CDN/proxy đứng trước? Đúng client IP từ proxy tin cậy? |
-| Firewall/flow logs | Kết nối bất thường từ một host đến nhiều đích/cổng | Có job/backup, monitoring, inventory scan được duyệt? |
-| EDR | Tiến trình nguy hiểm, tạo kết nối nghi vấn, phát hiện mã độc | Thiết bị/identity được xác nhận đúng và agent còn kết nối? |
-| SIEM correlation | Nhiều hành vi khớp thành chuỗi trong thời gian ngắn | Có trùng sự kiện, lệch thời gian hoặc lỗi mapping nguồn? |
-| Identity/VPN logs | Đăng nhập lạ, nhiều phiên hoặc thiết bị không phù hợp | MFA, session ID, loại tài khoản, shared egress IP |
-| DNS logs | Truy vấn đích đáng ngờ hoặc giải mã domain bất thường | Resolver có ghi đầy đủ? Domain thuộc dịch vụ hợp lệ? |
+| IDS/IPS/NDR | Scan/exploit pattern or anomalous traffic detected | Signature false positive? Post-NAT IP? Packets already blocked? |
+| WAF | Multiple policy-violating requests to an app | CDN/proxy in front? True client IP from trusted proxy? |
+| Firewall/flow logs | Unusual connections from one host to many targets/ports | Approved backup, monitoring, or inventory scan job? |
+| EDR | Dangerous process, suspicious connection, malware detected | Device/identity verified and agent still connected? |
+| SIEM correlation | Multiple behaviors chained in a short window | Duplicate events, clock skew, or wrong source mapping? |
+| Identity/VPN logs | Odd login, multiple sessions, or non-compliant device | MFA, session ID, account type, shared egress IP |
+| DNS logs | Queries to suspicious targets or anomalous domain encoding | Resolver logs complete? Domain belongs to legitimate service? |
 
-Không thiết kế playbook tự động cô lập chỉ dựa vào **một cảnh báo mức thấp** hoặc một IP xuất hiện trong threat feed. Cần thêm bối cảnh về tài sản, khả năng ảnh hưởng và loại nguồn.
+Never build an automated isolation playbook triggered purely by **one low-confidence alert** or a single IP appearing on a threat feed. Require asset context, impact potential, and source classification.
 
-### Ma trận quyết định minh họa
+### Illustrative Decision Matrix
 
-| Mức | Bằng chứng | Quyết định mặc định |
+| Level | Evidence | Default Decision |
 |---|---|---|
-| `LOW` | Một tín hiệu thiếu ngữ cảnh, chưa xác nhận nguồn | Theo dõi và thu thập thêm |
-| `MEDIUM` | Nhiều tín hiệu phù hợp, chưa xác nhận tác động | Triage, đề xuất rule tạm có người duyệt |
-| `HIGH` | Có IOC rõ, nhiều nguồn độc lập, tài sản xác thực được | Cô lập theo playbook đã phê duyệt, giới hạn blast radius |
-| `CRITICAL` | Đang có ảnh hưởng nghiêm trọng hoặc dấu hiệu lan rộng | Kích hoạt incident commander, containment khẩn cấp theo quyền đã phân công |
+| `LOW` | Single signal lacking context, source unconfirmed | Monitor and gather additional data |
+| `MEDIUM` | Multiple matching signals, impact unconfirmed | Triage, propose temporary rule for human approval |
+| `HIGH` | Clear IOCs, multiple independent sources, verified asset | Isolate per approved playbook, bound blast radius |
+| `CRITICAL` | Severe active impact or signs of lateral spread | Engage incident commander, emergency containment per delegated authority |
 
-Các mức này là **ví dụ chính sách tổ chức**, không phải ngưỡng chuẩn chung. Phản ứng khẩn cấp phải nằm trong quyền hạn đã cấp và có audit; khi thiếu thẩm quyền hoặc có nguy cơ ngắt hệ thống trọng yếu, phải nâng cấp quyết định lên người chịu trách nhiệm.
+These levels are **illustrative organizational policy**, not universal thresholds. Emergency actions must stay within granted authority and leave audit trails; when authority is lacking or critical systems risk outage, escalate to the accountable decision-maker.
 
-## 6. Preflight: xác minh nguồn và điều kiện được phép chặn
+## 6. Preflight: Verify Source and Authorization to Block
 
-Trước hành động thay đổi chính sách, người điều phối lập hồ sơ:
+Before modifying policies, the coordinator opens a record:
 
-| Trường | Yêu cầu |
+| Field | Requirement |
 |---|---|
-| Incident ID | Mã vụ việc, nguồn alert, ngày giờ UTC, người phụ trách |
-| Source identity | IP, host, workload, user và session ID nếu có |
-| Target | Đích, giao thức/cổng, ứng dụng và mức độ quan trọng |
-| Evidence | Alert ID, bản ghi gốc, thời điểm, sự kiện từ ít nhất các nguồn phù hợp |
-| Network context | NAT, VPN, proxy/CDN, IPv4/IPv6, route, segment và firewall path |
-| Confidence | LOW/MEDIUM/HIGH/CRITICAL và lý do |
-| Proposed scope | Rule/host/session nào sẽ bị hạn chế; cụ thể từ đâu tới đâu |
-| Owner & approval | Người có thẩm quyền, stakeholder bị ảnh hưởng, liên hệ khi dừng |
-| Temporary duration | Thời gian hiệu lực, phương pháp theo dõi và thời điểm rà soát |
-| Rollback | Cấu hình ban đầu, cách đảo thay đổi, người kiểm chứng |
+| Incident ID | Case ID, alert source, UTC date/time, owner |
+| Source identity | IP, host, workload, user, and session ID if available |
+| Target | Destination, protocol/port, application, and criticality |
+| Evidence | Alert ID, raw records, timestamps, events from appropriate sources |
+| Network context | NAT, VPN, proxy/CDN, IPv4/IPv6, routes, segment, firewall path |
+| Confidence | LOW/MEDIUM/HIGH/CRITICAL and justification |
+| Proposed scope | Exact rule/host/session to constrain; exact source-to-target bounds |
+| Owner & approval | Authorized approver, impacted stakeholders, stop contact |
+| Temporary duration | Active TTL, monitoring method, and review time |
+| Rollback | Original config, reversal steps, verifier |
 
-### 6.1. Quy kết nguồn sau NAT, proxy và CDN
+### 6.1. Attributing Sources Behind NAT, Proxies, and CDNs
 
-Nguồn mà server nhìn thấy có thể là IP của load balancer, proxy, VPN concentrator hoặc NAT gateway. Header `X-Forwarded-For` có thể bị client tự đặt nếu ứng dụng/proxy không thiết lập chuỗi tin cậy chặt chẽ; **không dùng một giá trị header không đáng tin để chặn toàn IP**. Dùng access log của proxy **được tin cậy**, thông tin phiên, NAT translation và bảng mapping địa chỉ theo **đúng thời điểm** để xác định client gốc.
+The source seen by a server may be a load balancer, proxy, VPN concentrator, or NAT gateway IP. `X-Forwarded-For` can be spoofed by clients if proxies/apps lack a strict trust chain; **never block an entire IP based on an untrusted header value**. Use **trusted proxy** access logs, session records, NAT translations, and time-aligned address mappings to identify the true client.
 
-Nếu hàng nghìn người dùng đi qua cùng một IP CGNAT hoặc CDN, nên ưu tiên WAF rule theo request/signature, account/session hoặc rate limit cho đường dẫn cụ thể. Chặn IP chia sẻ tại edge có nguy cơ ảnh hưởng rất lớn.
+If thousands of users share a CGNAT or CDN IP, prefer WAF rules by request/signature, account/session, or path-specific rate limits. Blocking shared IPs at the edge risks massive collateral outage.
 
-### 6.2. Kiểm tra đường ảnh hưởng
+### 6.2. Blast-Radius Impact Checks
 
-Phải xác định nguồn có phải là:
+Verify whether the suspect source is:
 
-- DNS resolver, NTP server, IdP, KMS, proxy, NAT gateway, SIEM collector hoặc EDR management server?
-- Jump host, domain controller, thiết bị VPN, đường DR/backup hay máy quản trị khẩn cấp?
-- IP động có thể đã đổi chủ sau khi alert được sinh?
-- Đường CDN, load balancer hoặc API đối tác mà nhiều dịch vụ cùng sử dụng?
+- A DNS resolver, NTP server, IdP, KMS, proxy, NAT gateway, SIEM collector, or EDR management server?
+- A jump host, domain controller, VPN appliance, DR/backup link, or emergency admin host?
+- A dynamic IP that may have been reassigned since the alert fired?
+- A CDN, load balancer, or partner API shared by many services?
 
-Nếu có, dừng kế hoạch chặn IP rộng và chọn biện pháp hẹp hơn hoặc chuyển cấp quyết định. Nếu máy bị nghi là hệ thống trọng yếu, lựa chọn containment có thể phải phối hợp với chủ hệ thống và phương án vận hành suy giảm.
+If yes, halt broad IP blocking and pick a narrower control or escalate. If the suspect host is critical infrastructure, containment may require coordinating degraded-mode operations with the system owner.
 
-## 7. Chọn biện pháp cô lập phù hợp
+## 7. Selecting the Right Isolation Measure
 
-| Công cụ/lớp | Tác dụng chính | Khi nên chọn | Lưu ý quan trọng |
+| Tool / Layer | Primary Effect | When to Choose | Critical Caveats |
 |---|---|---|---|
-| WAF | Chặn/rate-limit request theo nguồn, path, rule hoặc phiên | HTTP(S) vào ứng dụng; cần giữ khách hàng chung NAT | Tin cậy địa chỉ client sau proxy, xử lý false positive |
-| Edge firewall/ACL | Chặn luồng theo IP/CIDR, cổng, hướng, zone | Nguồn ngoài đã xác minh, phạm vi mạng rõ | Có thể không chặn phiên đang tồn tại; chú ý IPv6 và NAT |
-| Internal firewall/segmentation | Chặn east-west giữa vùng | Host nội bộ đang truy cập trái phép sang vùng khác | Không cắt nhầm luồng quản trị/DR/telemetry |
-| EDR host isolation | Hạn chế kết nối của endpoint | Thiết bị bị nghi xâm nhập, cần cách ly tại host | Cơ chế ngoại lệ cho EDR/management tùy vendor |
-| NAC/quarantine VLAN | Chuyển thiết bị sang mạng cách ly | Thiết bị LAN/Wi-Fi đã xác thực qua NAC | VLAN mới có thể thay IP; kiểm tra DHCP/DNS/agent |
-| VPN/session revocation | Ngắt phiên truy cập từ xa | Tài khoản/phiên VPN đáng ngờ | Có thể cần thu hồi token hoặc xác thực lại |
-| IAM/account control | Khóa/giới hạn quyền danh tính hoặc thu hồi phiên | Lộ tài khoản hoặc token, IP không phải ranh giới đúng | Quyết định tác động ở cấp tài khoản, có xác nhận owner |
-| DNS filtering | Chặn truy vấn domain có hại qua resolver được quản lý | Kênh liên lạc theo tên miền | Không cắt kết nối IP đã mở hoặc DoH ngoài kiểm soát |
-| Cloud SG/NSG/network firewall | Giới hạn luồng ở VPC/VNet/instance | Workload cloud hoặc segment được xác minh | Kiểm tra ENI/NIC, route, tag, shared SG, region |
-| Kubernetes policy/egress gateway | Giới hạn lưu lượng pod/workload | Pod đã xác định, CNI có hỗ trợ thực thi | IP pod thay đổi; chọn theo label/namespace và xem policy khác |
+| WAF | Block/rate-limit requests by source, path, rule, or session | HTTP(S) to apps; must spare customers sharing NAT | Trust client IP behind proxies; handle false positives |
+| Edge firewall/ACL | Block flows by IP/CIDR, port, direction, zone | Verified external source, clear network scope | May not kill established sessions; check IPv6 and NAT |
+| Internal firewall/segmentation | Block east–west across zones | Internal host attempting unauthorized cross-zone access | Avoid cutting admin/DR/telemetry flows |
+| EDR host isolation | Restrict endpoint network connections | Compromised endpoint needing host-level quarantine | Vendor-specific exceptions for EDR/management paths |
+| NAC/quarantine VLAN | Move device onto isolated network | LAN/Wi-Fi device authenticated via NAC | New VLAN may change IP; verify DHCP/DNS/agent reachability |
+| VPN/session revocation | Terminate remote access session | Suspicious VPN account/session | May also require token revocation or re-authentication |
+| IAM/account control | Lock/restrict identity or revoke sessions | Compromised account or token where IP is wrong boundary | Account-wide impact; confirm with owner |
+| DNS filtering | Block malicious domain queries on managed resolvers | Domain-based C2/communication | Does not cut open IP connections or unmanaged DoH |
+| Cloud SG/NSG/network firewall | Constrain VPC/VNet/instance flows | Verified cloud workload or segment | Inspect ENI/NIC, routes, tags, shared SGs, regions |
+| Kubernetes policy/egress gateway | Restrict pod/workload traffic | Identified Pod with CNI policy enforcement | Pod IPs churn; select by label/namespace and check other policies |
 
-Với nhiều lớp bảo vệ, tránh tạo các lệnh chặn chồng chéo không được theo dõi. Có thể tạm áp WAF rule tức thời và dùng firewall/EDR để containment tiếp theo, nhưng hồ sơ phải ghi rõ **mỗi biện pháp** và điều kiện tháo gỡ.
+Across multiple layers, avoid stacking untracked overlapping blocks. You may apply an immediate WAF rule while preparing firewall/EDR containment, provided the record tracks **each measure** and its removal conditions.
 
-### Đường đi quyết định
+### Decision Flow
 
 ~~~mermaid
 flowchart TD
-    Alert["Alert + log gốc"]
-    Valid{"Có đủ bằng chứng?<br/>Đã nhận diện đúng nguồn?"}
-    Triage["Bổ sung log, NAT/VPN mapping,<br/>owner và tình huống hợp lệ"]
-    Type{"Nguồn nằm ở đâu?"}
-    External["Nguồn ngoài:<br/>WAF / Edge firewall / Rate limit"]
-    Internal["Nguồn nội bộ:<br/>EDR / NAC / segmentation"]
-    Identity["Nguồn là danh tính/phiên:<br/>IAM / VPN revoke"]
-    Gate{"Đã kiểm tra tác động,<br/>quyền và rollback?"}
-    Hold["Giữ nguyên + chuyển cấp / xử lý rủi ro"]
-    Apply["Áp rule tạm, lưu change ID và TTL"]
-    Verify["Xác minh nguồn bị hạn chế,<br/>luồng hợp lệ còn hoạt động"]
-    Monitor["Giám sát, điều tra, quyết định<br/>gia hạn hay gỡ bỏ"]
+    Alert["Alert + raw logs"]
+    Valid{"Sufficient evidence?<br/>Source accurately attributed?"}
+    Triage["Gather logs, NAT/VPN mapping,<br/>owner, and benign explanations"]
+    Type{"Where does source reside?"}
+    External["External source:<br/>WAF / Edge firewall / Rate limit"]
+    Internal["Internal source:<br/>EDR / NAC / segmentation"]
+    Identity["Identity/session source:<br/>IAM / VPN revoke"]
+    Gate{"Impact, authority,<br/>and rollback checked?"}
+    Hold["Hold + escalate / handle risk"]
+    Apply["Apply temporary rule, record change ID & TTL"]
+    Verify["Verify source constrained,<br/>valid flows remain healthy"]
+    Monitor["Monitor, investigate, decide<br/>extension or removal"]
 
     Alert --> Valid
-    Valid -- "Chưa" --> Triage --> Valid
-    Valid -- "Rồi" --> Type
-    Type -- "Ngoài" --> External --> Gate
-    Type -- "Nội bộ" --> Internal --> Gate
-    Type -- "Phiên/tài khoản" --> Identity --> Gate
-    Gate -- "Chưa" --> Hold
-    Gate -- "Đã" --> Apply --> Verify --> Monitor
+    Valid -- "No" --> Triage --> Valid
+    Valid -- "Yes" --> Type
+    Type -- "External" --> External --> Gate
+    Type -- "Internal" --> Internal --> Gate
+    Type -- "Session/account" --> Identity --> Gate
+    Gate -- "No" --> Hold
+    Gate -- "Yes" --> Apply --> Verify --> Monitor
 ~~~
 
-## 8. Playbook vận hành chuẩn
+## 8. Standard Operating Playbook
 
-Playbook nên là một thủ tục rõ **vai trò thực hiện, đầu vào, đầu ra, điều kiện dừng** của từng bước.
+A playbook should define **executing role, inputs, outputs, and stop conditions** for every step.
 
-### Bước 0 — Khởi tạo vụ việc
+### Step 0 — Incident Initialization
 
-**Người chịu trách nhiệm:** SOC analyst/on-call.
+**Owner:** SOC analyst / on-call.
 
-**Thực hiện:**
+**Actions:**
 
-1. Tạo incident ID, ghi UTC hiện tại, liên kết alert gốc.
-2. Lưu nguyên bản log/sự kiện kèm thời gian thu nhận; xử lý thông tin nhạy cảm theo quyền truy cập.
-3. Kiểm tra đã có vụ việc/rule tương ứng hay chưa để tránh tạo nhiều rule trùng.
-4. Phân loại mức ảnh hưởng (dịch vụ người dùng, dữ liệu, quyền quản trị, phạm vi vùng mạng).
+1. Create incident ID, record current UTC time, link original alert.
+2. Preserve raw logs/events with collection timestamps; protect sensitive data per access controls.
+3. Check whether a related incident/rule already exists to avoid duplicate blocks.
+4. Classify impact tier (user services, data, admin rights, network zone scope).
 
-**Đầu ra:** vụ việc có owner, danh sách nguồn/đích và bằng chứng cơ bản.
+**Output:** incident record with owner, source/target list, and baseline evidence.
 
-### Bước 1 — Xác minh và phân loại nguồn
+### Step 1 — Verify and Classify Source
 
-**Người chịu trách nhiệm:** SOC phối hợp Network/Endpoint/Identity team.
+**Owner:** SOC with Network/Endpoint/Identity teams.
 
-Xác nhận alert bằng cách:
+Confirm the alert by:
 
-- Đối chiếu ít nhất các loại log phù hợp: IDS alert + firewall flow, WAF request + app log, hoặc EDR event + host network telemetry.
-- Kiểm tra thời gian, đồng bộ đồng hồ, địa chỉ IP trước/sau NAT, proxy chain và phiên.
-- Đọc bối cảnh bảo trì, quét lỗ hổng có ủy quyền, công việc giám sát và hoạt động dự phòng.
-- Xác định nguồn là **IP công cộng**, **host nội bộ**, **workload** hay **danh tính/phiên**.
-- Kiểm tra mức tin cậy và độ nghiêm trọng; khi false positive hoặc không đủ dữ liệu, ghi `INSUFFICIENT_EVIDENCE` và chuyển sang triage.
+- Correlating appropriate log pairs: IDS alert + firewall flow, WAF request + app log, or EDR event + host network telemetry.
+- Checking timestamps, clock sync, pre/post-NAT IPs, proxy chains, and sessions.
+- Reviewing maintenance schedules, authorized vulnerability scans, monitoring jobs, and failover drills.
+- Classifying the source as **public IP**, **internal host**, **workload**, or **identity/session**.
+- Assessing confidence and severity; if false positive or insufficient data, mark `INSUFFICIENT_EVIDENCE` and return to triage.
 
-**Điều kiện dừng:** dữ liệu mâu thuẫn, nguồn thuộc hạ tầng chung quan trọng hoặc không xác định được chính sách đang thực thi.
+**Stop condition:** conflicting evidence, source belongs to critical shared infrastructure, or active enforced policy cannot be determined.
 
-### Bước 2 — Chọn scope hẹp nhất có tác dụng
+### Step 2 — Choose Narrowest Effective Scope
 
-**Người chịu trách nhiệm:** Network Security/Incident Commander theo phân quyền.
+**Owner:** Network Security / Incident Commander per delegation.
 
-Đối với nguồn ngoài, ưu tiên chặn đúng **IP/identity/request pattern → ứng dụng/đích/cổng** cần bảo vệ. Nếu hoạt động xấu chỉ xảy ra trên một API, WAF rule theo endpoint/behavior có thể tác động ít hơn chặn toàn địa chỉ IP.
+For external sources, prefer blocking exact **IP/identity/request pattern → protected app/target/port**. If abuse targets one API route, a WAF rule by endpoint/behavior disrupts less than blocking an entire IP.
 
-Đối với nguồn nội bộ, cần xác định có thể cô lập endpoint tại EDR, chuyển NAC quarantine hay chặn traffic qua inter-zone firewall. Phải giữ kết nối điều tra/management có ủy quyền nếu giải pháp hỗ trợ. Với tài khoản bị chiếm, thu hồi phiên và credential liên quan có thể quan trọng hơn chặn host.
+For internal sources, decide between EDR endpoint isolation, NAC quarantine, or inter-zone firewall blocks. Preserve authorized investigative/management connectivity if supported. For compromised accounts, revoking sessions and tokens often matters more than blocking a single host.
 
-**Đầu ra:** đề xuất biện pháp có đích, hướng, action, owner, TTL, đường rollback và lưu ý về các kết nối đã thiết lập.
+**Output:** proposed control specifying target, direction, action, owner, TTL, rollback path, and notes on established connections.
 
-### Bước 3 — Phê duyệt và kiểm tra trước khi thay đổi
+### Step 3 — Approval and Pre-Change Checks
 
-**Người chịu trách nhiệm:** người có thẩm quyền theo incident severity, chủ dịch vụ khi cần.
+**Owner:** designated approver per incident severity, plus service owner as needed.
 
-- Rà lại rule và điểm thực thi; đảm bảo không chặn admin, logging, DNS, NTP, authentication, backup và dịch vụ thiết yếu.
-- Chụp/export cấu hình đang chạy, ghi policy revision, firewall node/region, ID/UUID của rule.
-- Xác nhận người trực theo dõi, kênh trao đổi và điều kiện dừng.
-- Kiểm tra phương án rollback có thể thực thi bằng tài khoản/quyền đang có.
-- Ghi rõ rule tạm có thời hạn; không thêm ngoại lệ không có chủ sở hữu.
+- Review rule and enforcement point; ensure no disruption to admin, logging, DNS, NTP, auth, backup, and critical services.
+- Snapshot/export running config, recording policy revision, firewall node/region, and rule ID/UUID.
+- Confirm monitoring engineer, comms channel, and stop conditions.
+- Confirm rollback can be executed using current account/privileges.
+- Set explicit rule expiration; never add ownerless exceptions.
 
-Với cơ chế containment khẩn cấp đã được quy định và ủy quyền, playbook có thể cho phép hành động nhanh hơn, nhưng phải bảo đảm dấu vết audit và đánh giá tác động sau hành động.
+Under pre-approved emergency containment authorities, the playbook may allow faster action while still requiring audit trails and post-action impact review.
 
-### Bước 4 — Áp biện pháp và lưu bằng chứng thay đổi
+### Step 4 — Apply Control and Capture Change Evidence
 
-**Người chịu trách nhiệm:** Network/EDR/IAM operator.
+**Owner:** Network/EDR/IAM operator.
 
-1. Ghi `change_id` và `incident_id` vào ticket/metadata, xác định điểm thực thi.
-2. Thêm hoặc kích hoạt biện pháp được duyệt, với scope và TTL đã chốt.
-3. Xác minh rule đã được **commit/push/apply** thành công trên đúng thiết bị, context hoặc vùng.
-4. Kiểm tra policy order, NAT, hai stack IPv4/IPv6 và các tuyến HA nếu chúng có liên quan.
-5. Ghi rule ID/UUID thực tế và thời điểm hiệu lực; không coi “API trả HTTP 200” là bằng chứng gói tin đã bị chặn.
-6. Nếu kết nối nguy hiểm đã tồn tại, đánh giá **session table/conntrack** và khả năng cắt session theo quy trình nền tảng; thêm rule mới chưa chắc ảnh hưởng phiên cũ.
+1. Record `change_id` and `incident_id` in the ticket/metadata and confirm enforcement point.
+2. Add or activate the approved control with agreed scope and TTL.
+3. Verify the rule **committed/pushed/applied** on the right device, context, or region.
+4. Check policy order, NAT, both IPv4/IPv6 stacks, and HA paths if applicable.
+5. Record the live rule ID/UUID and effective timestamp; never treat “API returned HTTP 200” as proof packets are blocked.
+6. If dangerous connections already exist, evaluate **session tables/conntrack** and clear active sessions per platform procedure; adding a new rule does not always cut existing sessions.
 
-### Bước 5 — Xác minh hiệu quả và kiểm tra tác động phụ
+### Step 5 — Verify Effectiveness and Check Collateral Impact
 
-**Người chịu trách nhiệm:** SOC, Network và Application owner.
+**Owner:** SOC, Network, and Application owners.
 
-Đánh giá **hai mặt**:
+Validate **both sides**:
 
-- **Negative test:** nguồn lab được chỉ định không còn thực hiện được hành động cần chặn; có log deny/rate-limit/host isolation tương ứng.
-- **Positive test:** máy dùng hợp lệ, đường quản trị, DNS, dịch vụ ứng dụng và monitoring vẫn hoạt động; độ trễ và tỷ lệ lỗi không vượt ngưỡng.
+- **Negative test:** the designated lab source can no longer perform the blocked action; matching deny/rate-limit/isolation logs appear.
+- **Positive test:** legitimate clients, management paths, DNS, app services, and monitoring stay healthy; latency and error rates stay within thresholds.
 
-Nếu một kết nối thất bại nhưng thiếu log áp dụng rule, không mặc định nguyên nhân là firewall: có thể DNS sai, backend hỏng hoặc route mất. Đối chiếu đường dữ liệu và nhật ký policy.
+If a probe fails yet policy logs show no hit, never assume the firewall blocked it: DNS, broken backends, or missing routes may be responsible. Cross-check data path and policy logs.
 
-### Bước 6 — Giám sát, điều tra và giữ containment
+### Step 6 — Monitor, Investigate, and Maintain Containment
 
-**Người chịu trách nhiệm:** Incident Commander, SOC và chủ dịch vụ.
+**Owner:** Incident Commander, SOC, and service owners.
 
-Theo dõi:
+Watch for:
 
-- Nguồn cũ có tiếp tục tạo lưu lượng ở đường khác (IPv6, VPN, egress phụ, region khác) không?
-- Có sự gia tăng request từ nguồn mới hoặc tài khoản liên quan không?
-- Có dấu hiệu mất dịch vụ, khách hàng hợp lệ bị chặn hoặc agent EDR mất kết nối không?
-- Có bằng chứng rằng nguyên nhân gốc đã được xử lý, hay cần giữ containment có kiểm soát?
+- Does the source keep sending traffic via other paths (IPv6, VPN, secondary egress, another region)?
+- Do requests spike from new sources or related accounts?
+- Are legitimate customers failing or EDR agents losing connectivity?
+- Is root cause resolved, or must containment stay under review?
 
-Nếu cần gia hạn rule, phải có owner, lý do, thời hạn mới và rà soát tác động; tránh để rule khẩn cấp trở thành cấu hình vĩnh viễn không được review.
+Extending a rule requires an owner, reason, new expiry, and impact review; prevent emergency blocks from becoming unreviewed permanent rules.
 
-### Bước 7 — Phục hồi/rollback và đóng vụ việc
+### Step 7 — Recovery / Rollback and Closure
 
-Chỉ gỡ containment khi đã có quyết định hợp lệ: nguồn không còn là mối đe dọa hoặc đã được xử lý, hệ thống sạch theo mức xác minh cần thiết, tài khoản/token được thu hồi hoặc thay đổi nếu bị xâm phạm, và có kế hoạch theo dõi sau mở lại.
+Remove containment only upon valid authorization: source is no longer a threat or has been remediated, system verified clean to required assurance, compromised accounts/tokens revoked or rotated, and post-reopen monitoring planned.
 
-Gỡ **đúng rule/biện pháp do vụ việc tạo**, dựa trên ID/UUID và policy revision; không xóa một rule đang phục vụ vụ việc khác. Kiểm tra:
+Remove **only the incident's own rule/control** by exact ID/UUID and policy revision; never delete rules belonging to other incidents. Verify:
 
-1. Chính sách được khôi phục đúng thứ tự/ngữ nghĩa và đã apply hoàn toàn.
-2. Luồng hợp lệ trở lại theo kỳ vọng, không mở thêm đường nào ngoài baseline.
-3. Log/audit của thao tác rollback tồn tại và được liên kết với incident.
-4. Quan sát ổn định qua cửa sổ theo dõi rồi đóng ticket, cập nhật postmortem.
+1. Policy order/semantics restored and fully applied.
+2. Valid flows resume as expected without opening non-baseline paths.
+3. Rollback audit logs exist and link to the incident.
+4. Stability confirmed across an observation window before closing the ticket and writing the postmortem.
 
-## 9. Đặc tả playbook dưới dạng YAML (mẫu để triển khai)
+## 9. Playbook Specification in YAML (Implementation Template)
 
-Tệp sau là **đặc tả logic phục vụ thiết kế/đào tạo**, không phải cú pháp mặc định của một sản phẩm SOAR, SIEM, firewall hay EDR. Mọi thao tác thật phải dùng API chính thức, xác thực đúng quyền, có kiểm soát lỗi và phê duyệt như quy trình:
+The file below is a **logical design/training specification**, not vendor-ready syntax for a specific SOAR, SIEM, firewall, or EDR. Production automation must use official APIs, proper least-privilege auth, error handling, and workflow approvals:
 
 ~~~yaml
 playbook:
   id: IR-NET-ISOLATE-001
-  name: Co lap nguon tan cong da xac minh
+  name: Isolate verified attack source
   owner: soc-network-security
   version: 1.0
   scope:
@@ -369,87 +369,87 @@ playbook:
     record_change_and_observations: true
 ~~~
 
-Các khóa như `scope_approval`, `auto_remove` và `verified_expiry` là yêu cầu thiết kế **cần được hiện thực hóa**. Nếu nền tảng không hỗ trợ TTL tự động, đội on-call cần lịch kiểm tra và nhiệm vụ thu hồi có người chịu trách nhiệm.
+Keys like `scope_approval`, `auto_remove`, and `verified_expiry` are design requirements **that must be implemented**. If the platform lacks automatic TTL removal, on-call teams need scheduled checks and owned revocation tasks.
 
-### Các bất biến vận hành
+### Operational Invariants
 
-- **Idempotency:** cùng một `incident_id` và một nguồn/đích không sinh vô hạn rule trùng; việc chạy lại phải tìm rule hiện hữu và quyết định gia hạn/sửa có ghi nhận.
-- **Least privilege:** tài khoản tự động hóa chỉ có quyền thay đổi policy trong scope và truy cập log cần thiết.
-- **Concurrency control:** tránh hai quy trình cùng sửa rule/policy khiến nhau ghi đè hoặc làm sai thứ tự.
-- **Audit:** mọi quyết định, rule ID, người duyệt, thời điểm apply, kiểm thử và rollback được ghi nhận.
-- **Expiry:** quy trình có giới hạn thời gian và cơ chế xem xét khi hết hạn.
-- **Fail-safe:** nếu không xác định đúng nguồn hoặc không có đường rollback, dừng tự động hóa và chuyển cấp; không mặc định chặn subnet lớn hơn.
+- **Idempotency:** the same `incident_id` and source/target never generates endless duplicate rules; re-runs locate the existing rule and decide audited extensions/edits.
+- **Least privilege:** automation accounts hold only scoped policy-edit and needed log-read rights.
+- **Concurrency control:** prevent two workflows from editing rules/policies simultaneously and overwriting or reordering each other.
+- **Audit:** every decision, rule ID, approver, apply timestamp, test, and rollback is logged.
+- **Expiry:** workflows include time limits and expiration review.
+- **Fail-safe:** if source attribution or rollback is missing, halt automation and escalate; never fall back to blocking a larger subnet.
 
-## 10. Sơ đồ trạng thái cho một vụ cô lập
+## 10. State Diagram for an Isolation Case
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Alerted
-    Alerted --> Triaged: Thu log va xac minh
+    Alerted --> Triaged: Collect logs and verify
     Triaged --> Rejected: False positive / wrong target
-    Triaged --> AwaitApproval: Co bang chung, can phe duyet
-    AwaitApproval --> Contained: Ap policy tam
-    AwaitApproval --> Triaged: Thieu thong tin
-    Contained --> Verified: Negative + positive tests dat
-    Contained --> Rollback: Loi pham vi / tac dong phu
-    Verified --> Investigating: Theo doi va xu ly nguyen nhan
-    Investigating --> Recovered: Du dieu kien go bo
-    Investigating --> Verified: Gia han containment co duyet
-    Rollback --> Investigating: Khoi phuc va dieu tra tiep
+    Triaged --> AwaitApproval: Evidence ready, needs approval
+    AwaitApproval --> Contained: Apply temporary policy
+    AwaitApproval --> Triaged: Missing details
+    Contained --> Verified: Negative + positive tests pass
+    Contained --> Rollback: Scope error / collateral impact
+    Verified --> Investigating: Monitor and remediate root cause
+    Investigating --> Recovered: Criteria met for removal
+    Investigating --> Verified: Approved containment extension
+    Rollback --> Investigating: Restore and keep investigating
     Recovered --> [*]
     Rejected --> [*]
 ~~~
 
-Không tự chuyển từ `Contained` sang `Recovered` chỉ vì alert im lặng: sự im lặng có thể do nguồn đổi IP, log bị mất hoặc rule chặn chưa có hiệu lực tại tất cả đường mạng.
+Never transition automatically from `Contained` to `Recovered` simply because alerts went quiet: silence may mean the source rotated IPs, logs broke, or the block missed alternate paths.
 
-## 11. Thực hành lab: nguồn ngoài truy cập WEB-01
+## 11. Lab Practice: External Source Accessing WEB-01
 
-### 11.1. Mục tiêu và giả định
+### 11.1. Objective and Assumptions
 
-**Giả định** EDGE-01 là firewall ở giữa EXT-01 và WEB-01, WEB-01 đang phục vụ HTTPS trong lab. Một nguồn hợp lệ khác, chẳng hạn `10.77.10.12`, cũng cần truy cập WEB-01. Đội lab đã xác nhận quyền thao tác cấu hình trên EDGE-01, có snapshot baseline và đường quản trị dự phòng.
+**Assume** EDGE-01 sits between EXT-01 and WEB-01, and WEB-01 serves lab HTTPS. Another valid source, say `10.77.10.12`, also needs access to WEB-01. The lab team confirmed configuration rights on EDGE-01, holds a baseline snapshot, and has a backup management path.
 
-**Kịch bản:** hệ thống sinh một cảnh báo **giả định** từ IDS cho nguồn `10.77.10.11` truy cập WEB-01. Người học phải xác minh log và chặn có thời hạn **chỉ** luồng `10.77.10.11 → 10.77.20.20 TCP/443`, giữ `10.77.10.12` tiếp tục truy cập.
+**Scenario:** the system emits a **hypothetical** IDS alert for `10.77.10.11` accessing WEB-01. Learners verify logs and apply a time-bound block **strictly** on `10.77.10.11 → 10.77.20.20 TCP/443`, keeping `10.77.10.12` working.
 
-### 11.2. Trình tự thao tác
+### 11.2. Execution Sequence
 
-| Bước | Hành động | Bằng chứng lưu |
+| Step | Action | Evidence Saved |
 |---|---|---|
-| 1 | Xác nhận các máy trong scope và đồng bộ giờ | Asset inventory, UTC/NTP check |
-| 2 | Gửi một request kiểm thử hợp lệ từ cả hai nguồn tới WEB-01 | Trạng thái HTTP/TLS, thời gian |
-| 3 | Xem IDS và firewall flow log giả lập, kiểm tra source NAT | Alert ID, IP mapping, flow 5-tuple |
-| 4 | Tạo ticket `LAB-IR-012` và rule đề xuất | Ticket, owner, thời hạn 30 phút |
-| 5 | Áp rule tạm tại EDGE-01 theo công cụ lab đã duyệt | Rule UUID, policy revision, commit result |
-| 6 | Thử lại hai nguồn, đồng thời xem log deny/allow | Kết quả negative và positive |
-| 7 | Kiểm tra không ảnh hưởng ADMIN-01 và SOC-01 | Monitoring status, kiểm tra đường quản trị |
-| 8 | Gỡ đúng rule tạm, kiểm tra phục hồi | Rollback log, chính sách sau thay đổi |
+| 1 | Confirm hosts in scope and clock sync | Asset inventory, UTC/NTP check |
+| 2 | Send one valid test request from both sources to WEB-01 | HTTP/TLS status, timestamps |
+| 3 | Read simulated IDS and firewall flow logs; check source NAT | Alert ID, IP mapping, 5-tuple flow |
+| 4 | Open ticket `LAB-IR-012` and proposed rule | Ticket, owner, 30-minute TTL |
+| 5 | Apply temporary rule on EDGE-01 via approved lab tooling | Rule UUID, policy revision, commit output |
+| 6 | Re-test both sources while checking deny/allow logs | Negative and positive outcomes |
+| 7 | Confirm ADMIN-01 and SOC-01 unaffected | Monitoring status, admin path check |
+| 8 | Remove exact temporary rule and verify recovery | Rollback log, post-change policy |
 
-### 11.3. Lệnh quan sát không thay đổi cấu hình
+### 11.3. Read-Only Observation Commands
 
-Trên Linux lab, có thể dùng lệnh xem route và trạng thái socket:
+On a Linux lab host, inspect routes and socket states:
 
 ~~~bash
-# Chạy trong máy lab được cấp quyền.
+# Run on an authorized lab machine.
 ip route get 10.77.20.20
 ss -nt
 
-# Chỉ ghi nhận tối đa 20 packet đúng host/port trong scope.
+# Capture at most 20 matching packets for host/port in scope.
 sudo tcpdump -ni any -c 20 'host 10.77.20.20 and tcp port 443'
 ~~~
 
-Trên Windows lab:
+On a Windows lab host:
 
 ~~~powershell
-# Kết quả chỉ nói về khả năng kết nối TCP, chưa xác nhận policy được áp đúng.
+# Output reflects TCP reachability only, not policy enforcement proof.
 Test-NetConnection -ComputerName 10.77.20.20 -Port 443
 Get-Date -Format o
 ~~~
 
-Các lệnh trên dùng để **quan sát**. Chỉ chạy `tcpdump` trên host/network thuộc scope được phê duyệt và hạn chế capture dữ liệu nhạy cảm. Để chứng minh rule đang chặn, cần kết hợp thêm **log policy tại EDGE-01** và kết quả kiểm thử từ nguồn hợp lệ. Timeout đơn lẻ có thể do dịch vụ không chạy, route hoặc DNS, nên không đủ làm chứng cứ.
+These commands are for **observation**. Run `tcpdump` only on authorized hosts/networks and avoid capturing sensitive data. Proving the rule blocked traffic still requires **EDGE-01 policy logs** plus a healthy positive control test. Timeout alone can come from a down service, routing, or DNS, so it is insufficient evidence.
 
-### 11.4. Biểu mẫu rule tạm theo ý định
+### 11.4. Policy-Intent Form for Temporary Rule
 
 ~~~yaml
-# Ví dụ policy intent; không phải cấu hình firewall của nhà sản xuất.
+# Policy intent example; not vendor firewall syntax.
 rule:
   id: LAB-IR-012-BLOCK-01
   enabled: true
@@ -466,9 +466,9 @@ rule:
   rollback: remove_this_rule_by_exact_id
 ~~~
 
-Thời điểm trên chỉ minh họa format ISO 8601, không có nghĩa rule cần triển khai ở thời điểm đó. Một số nền tảng không có `expires_at_utc` nguyên thủy; phải vận hành TTL bằng chức năng được hỗ trợ hoặc nhiệm vụ thu hồi có kiểm toán.
+The timestamp merely illustrates ISO 8601 formatting, not when the rule must be deployed. Platforms without native `expires_at_utc` require implementing TTL via supported tooling or audited scheduled revocation tasks.
 
-### 11.5. Dữ liệu log giả định để phân tích
+### 11.5. Synthetic Log Dataset for Analysis
 
 ~~~json
 [
@@ -505,31 +505,31 @@ Thời điểm trên chỉ minh họa format ISO 8601, không có nghĩa rule c�
 ]
 ~~~
 
-Đây là **dữ liệu được chuẩn hóa và giả lập**, không phải cấu trúc log gốc của firewall cụ thể. Bộ log này minh họa rằng rule dường như đã hoạt động và nguồn hợp lệ không bị chặn. Muốn xác nhận hoàn toàn phải đối chiếu phiên đang tồn tại, cấu hình đã cài và chức năng dịch vụ.
+This is **normalized synthetic data**, not native logs of a specific firewall vendor. It illustrates the block rule appearing active while the valid source stays allowed. Complete confirmation still requires checking active sessions, committed config, and service health.
 
-## 12. Tình huống mở rộng: host nội bộ nghi bị xâm nhập
+## 12. Extension Scenario: Internal Host Suspected Compromised
 
-**Bối cảnh:** EDR phát hiện một tiến trình bất thường trên `WS-01` và NDR ghi nhận host này kết nối tới nhiều dịch vụ quản trị ở vùng ứng dụng. Việc chặn một IP ngoài Internet có thể không ngăn được truy cập east-west nội bộ.
+**Context:** EDR detects an anomalous process on `WS-01` and NDR sees it connecting to multiple administrative services in the application zone. Blocking an Internet IP will not stop internal east–west access.
 
-### Playbook điều chỉnh
+### Adjusted Playbook
 
-1. Xác định máy bằng host ID/EDR agent ID và bằng chứng phiên, không chỉ địa chỉ DHCP.
-2. Đối chiếu hoạt động quản trị hợp lệ, lịch kiểm thử bảo mật và thay đổi hạ tầng.
-3. Xác minh năng lực EDR isolation và đường kết nối quản lý mà EDR cần duy trì.
-4. Nếu có quyền và bằng chứng đủ, dùng EDR host isolation hoặc NAC quarantine đã kiểm thử.
-5. Ở điểm segmentation, chặn tạm đúng những luồng không được phép đến vùng ứng dụng, đồng thời giữ đường thu thập chứng cứ có phê duyệt.
-6. Rà danh tính/phiên liên quan; cân nhắc thu hồi phiên và credential theo chính sách ứng cứu.
-7. Sau containment, xác định phạm vi ảnh hưởng và xử lý nguyên nhân trước khi mở lại.
+1. Identify the machine via host ID/EDR agent ID and session evidence, not solely DHCP IP.
+2. Cross-check legitimate admin tasks, approved security tests, and infrastructure changes.
+3. Verify EDR isolation capability and management connectivity the EDR agent needs to keep.
+4. With sufficient authority and evidence, trigger tested EDR host isolation or NAC quarantine.
+5. At segmentation points, temporarily block unauthorized flows toward application zones while preserving approved evidence collection paths.
+6. Audit associated identities/sessions; consider revoking sessions and credentials per IR policy.
+7. After containment, determine blast radius and eradicate root cause before un-isolating.
 
-**Ví dụ sai lầm:** khóa toàn bộ subnet `10.77.30.0/24` chỉ vì WS-01 đáng ngờ làm các máy khác mất truy cập, nhưng endpoint bị xâm nhập có thể vẫn đi qua mạng Wi-Fi khác hoặc VPN. Biện pháp theo **host identity + vị trí mạng + quyền danh tính** thường chính xác hơn nếu nền tảng hỗ trợ.
+**Mistake example:** locking down all of `10.77.30.0/24` just because WS-01 looks suspicious breaks other users, yet the compromised endpoint may still reach another Wi-Fi network or VPN. Controls anchored to **host identity + network location + identity rights** are far more accurate when supported.
 
-### Bảo đảm đường cứu hộ
+### Preserving Recovery Channels
 
-Với máy chủ trọng yếu hoặc endpoint từ xa, cần biết rõ thao tác cách ly có cắt luôn đường quản trị hay không. Nếu cách ly làm mất EDR cloud connectivity, phải có quy trình truy cập trực tiếp hoặc đường management/out-of-band phù hợp; nếu không, không thực hiện cách ly mù.
+On critical servers or remote endpoints, verify whether isolation severs management access too. If host isolation cuts EDR cloud connectivity, ensure direct console or an out-of-band management path exists; never isolate blindly without recovery access.
 
-## 13. SOAR: tự động hóa có điều kiện, chống lặp và chống chặn nhầm
+## 13. SOAR: Conditional Automation Preventing Loops and Collateral Blocks
 
-Tự động hóa có ích khi phát hiện lặp lại, nhưng càng nhanh càng phải có **guardrail dựa trên chứng cứ và tác động**. Pseudocode sau diễn đạt logic, không chạy trực tiếp:
+Automation helps for repetitive detections, yet faster action demands tighter **evidence- and impact-based guardrails**. The pseudocode below expresses logic and is not directly runnable:
 
 ~~~text
 on verified_security_event(event):
@@ -569,55 +569,55 @@ on verified_security_event(event):
     schedule_review_before_expiry()
 ~~~
 
-### Phân tầng quyền và hành động
+### Privilege and Action Tiers
 
-| Độ tin cậy / tác động | Hành động tự động phù hợp | Quyền kiểm soát |
+| Confidence / Impact | Appropriate Automated Action | Control Gate |
 |---|---|---|
-| Thấp | Làm giàu IOC, chuẩn hóa log, gán ticket | Read-only |
-| Trung bình | Đề xuất rule hẹp và dự báo tác động | Người duyệt áp dụng |
-| Cao, nguồn lab/scope nhỏ | Áp containment có thời hạn nếu đã ủy quyền | Audit, expiry, kiểm thử, tự rollback khi sai |
-| Cao nhưng nguồn dùng chung/hạ tầng trọng yếu | Không tự chặn rộng | Incident Commander phê duyệt và kế hoạch dự phòng |
+| Low | Enrich IOCs, normalize logs, assign ticket | Read-only |
+| Medium | Propose narrow rule and impact forecast | Human approver applies |
+| High, lab/small scope | Apply time-bound containment if delegated | Audit, expiry, verification, auto-rollback on failure |
+| High yet shared gateway / critical infra | Never auto-block broadly | Incident Commander approval and fallback plan |
 
-Hệ thống SOAR phải phân biệt **lỗi API**, **thay đổi policy đang chờ commit** và **thay đổi đã có hiệu lực**. Khi thao tác thất bại, không chạy vòng lặp cấp quyền ngày càng rộng hoặc tự chặn cả subnet như phương án dự phòng.
+SOAR workflows must distinguish **API errors**, **pending policy commits**, and **active enforced changes**. On failure, never escalate privileges or auto-block an entire subnet as a fallback.
 
-## 14. Kiểm chứng với nhiều lớp dữ liệu
+## 14. Verifying Across Multiple Data Layers
 
-| Lớp quan sát | Câu hỏi | Bằng chứng cần thu |
+| Observation Layer | Question | Evidence to Collect |
 |---|---|---|
-| Edge firewall | Rule đang hoạt động đúng hướng, source/destination và protocol? | Policy ID/UUID, commit log, deny counter |
-| WAF | Request thực sự bị block/rate-limit ở ứng dụng? | WAF action, request ID, route/path, trusted client IP |
-| Internal segmentation | Nguồn nội bộ còn kết nối tới đích bị bảo vệ không? | Inter-zone flow, ACL, NAT/route |
-| EDR/NAC | Endpoint đã vào trạng thái isolation/quarantine đúng chưa? | Agent/device ID, trạng thái theo thời gian |
-| VPN/Identity | Phiên đáng ngờ đã bị revoke theo scope chưa? | Session/revocation events, sign-in logs |
-| DNS | Truy vấn đích bị chặn trên resolver phù hợp không? | DNS response/action, resolver và client |
-| Application | Người dùng hợp lệ vẫn thực hiện được giao dịch chứ? | SLI, synthetic probe, access log |
-| SIEM | Có thể tái dựng mốc thời gian và quyết định containment không? | Timeline, log references, analyst comments |
+| Edge firewall | Is rule active in exact direction, source/destination, and protocol? | Policy ID/UUID, commit log, deny counter |
+| WAF | Are requests actually blocked/rate-limited at the app layer? | WAF action, request ID, route/path, trusted client IP |
+| Internal segmentation | Can internal source still reach protected targets? | Inter-zone flows, ACLs, NAT/routes |
+| EDR/NAC | Did endpoint enter isolation/quarantine properly? | Agent/device ID, timestamped state |
+| VPN/Identity | Were suspicious sessions revoked per scope? | Session/revocation events, sign-in logs |
+| DNS | Are target domain queries blocked on managed resolvers? | DNS response/action, resolver, and client |
+| Application | Can valid users still complete transactions? | SLIs, synthetic probes, access logs |
+| SIEM | Can timeline and containment decisions be reconstructed? | Timeline, log references, analyst notes |
 
-### Đặc biệt chú ý các phiên đang hoạt động
+### Special Attention to Active Sessions
 
-Nhiều firewall stateful cho phép **established connections** tiếp tục đi qua nhờ session table. Thêm rule deny chỉ ảnh hưởng phiên mới ở một số sản phẩm/cấu hình; cần kiểm tra behavior của nền tảng. Nếu phải cắt session hiện hữu, thực hiện đúng phương pháp có kiểm soát và xác nhận phạm vi session bị tác động. Không xóa toàn bộ state table khi mục tiêu chỉ là một phiên.
+Many stateful firewalls let **established connections** continue via the session table. Adding a deny rule affects only new sessions on some products/configs; verify exact platform behavior. If existing sessions must be terminated, use controlled session-clearing procedures scoped strictly to the target session—never flush the entire state table when only one session is suspect.
 
-### Đặc biệt chú ý failover và multi-region
+### Special Attention to Failover and Multi-Region
 
-Khi firewall chạy active/standby hoặc active/active, rule có thể cần được triển khai lên nhiều node; ở cloud, cùng workload có thể có NIC, subnet hoặc region dự phòng. Kiểm tra chính sách và logging sau HA failover, route bất đối xứng và IPv6. Nếu rule chỉ hoạt động trên đường chính, nguồn có thể tiếp tục qua đường phụ.
+In active/standby or active/active firewalls, rules may need deployment across multiple nodes; in cloud, workloads may span backup NICs, subnets, or regions. Verify policy and logging across HA failover, asymmetric routes, and IPv6. If a rule exists only on the primary path, the source can continue over backup paths.
 
-## 15. Điều kiện rollback và cách tránh tạo sự cố mới
+## 15. Rollback Conditions and Avoiding Self-Inflicted Outages
 
-Rollback phải được thiết kế **trước khi áp rule**:
+Rollback must be designed **before applying a rule**:
 
-| Tình huống cần dừng/gỡ | Tác động | Phản ứng đúng |
+| Trigger to Stop / Remove | Impact | Right Response |
 |---|---|---|
-| Phát hiện nguồn là proxy/NAT dùng chung | Chặn nhầm nhiều người | Gỡ rule rộng, chuyển sang chặn theo dịch vụ/session/behavior |
-| Mất kết nối quản trị hoặc EDR telemetry | Không thể kiểm soát/điều tra tiếp | Dùng đường quản trị dự phòng được duyệt, khôi phục chính sách |
-| Dịch vụ hợp lệ thất bại sau thay đổi | Mất availability | Rollback đúng ID, kiểm tra lưu lượng và ứng dụng |
-| Rule áp sai thứ tự/zone/region | Chặn sai hoặc không có hiệu lực | Khôi phục policy revision, rà path và deploy lại có duyệt |
-| IP nguồn bị tái cấp phát hoặc thay đổi | Rule chặn nhầm tài sản mới | Đối chiếu lại host/identity mapping, sửa scope/thu hồi rule |
-| Điều tra cho thấy false positive | Duy trì chặn không cần thiết | Gỡ rule, phân tích detector và cập nhật điều kiện triage |
-| Sự cố đã xử lý và owner duyệt mở lại | Cần phục hồi truy cập hợp lệ | Gỡ đúng biện pháp của incident, kiểm tra sau mở lại |
+| Source turns out to be shared proxy/NAT | Blocks many innocent users | Remove broad rule; switch to service/session/behavior control |
+| Lost management or EDR telemetry | Cannot control or investigate further | Use approved backup admin path; restore previous policy |
+| Legitimate service fails post-change | Availability outage | Roll back exact rule ID; check traffic and app health |
+| Rule applied in wrong order/zone/region | Wrong blocks or ineffective rule | Restore policy revision, trace path, redeploy with approval |
+| Source IP reassigned or changed | Rule blocks wrong new asset | Re-check host/identity mapping, update scope/revoke rule |
+| Investigation proves false positive | Unnecessary ongoing block | Remove rule, tune detector, update triage conditions |
+| Incident resolved and owner approves reopen | Must restore normal access | Remove only the incident's control; verify post-reopen |
 
-**Rollback chính xác** yêu cầu biết rule ID/UUID, policy revision, thứ tự, context, owner và vị trí trong hệ thống quản lý. Không chỉ xóa một rule có tên gần giống, không xóa danh sách chặn của nhiều vụ việc.
+**Precise rollback** requires knowing rule ID/UUID, policy revision, order, context, owner, and management system location. Never delete a rule merely with a similar name, and never clear blocklists shared across other incidents.
 
-## 16. Mẫu báo cáo sự cố và bằng chứng
+## 16. Incident and Evidence Report Template
 
 ~~~text
 Incident ID: LAB-IR-012
@@ -657,75 +657,75 @@ Monitoring and outcome:
   Follow-up owner/date: [person and deadline]
 ~~~
 
-Đính kèm **tham chiếu** tới log gốc, phiên bản policy, kết quả kiểm thử và timeline. Không sao chép thông tin xác thực, token hoặc dữ liệu riêng tư không cần thiết vào báo cáo.
+Attach **references** to raw logs, policy versions, test outcomes, and timeline. Never copy credentials, tokens, or unnecessary private data into reports.
 
-## 17. KPI và tiêu chí nghiệm thu bài lab
+## 17. KPIs and Lab Acceptance Criteria
 
-### 17.1. Các số đo hữu ích
+### 17.1. Useful Metrics
 
-| Chỉ số | Định nghĩa | Giới hạn |
+| Metric | Definition | Limitations |
 |---|---|---|
-| Time to validate | Từ alert tới khi nguồn được xác minh đủ | Cần timestamp đồng bộ, không tính theo thời gian ticket bị tạo muộn |
-| Time to contain | Từ khi sự cố được xác nhận tới khi biện pháp thực sự có hiệu lực | Không lấy mốc “gửi lệnh” làm hoàn tất |
-| Containment effectiveness | Các luồng đã xác định cần chặn thực sự bị hạn chế | Cần kiểm tra nguồn/đích/dịch vụ và đường dự phòng |
-| Collateral impact | Số dịch vụ/nguồn hợp lệ bị ảnh hưởng và độ dài gián đoạn | Không dùng số false positive bằng 0 nếu không có đo lường |
-| Rollback time | Từ quyết định gỡ đến khi policy và dịch vụ phục hồi | Có thể bị ảnh hưởng bởi policy push hoặc failover |
-| Evidence completeness | Tỷ lệ trường bắt buộc có bằng chứng đáng tin | Phân biệt UNKNOWN với không có sự kiện |
-| Rule hygiene | Rule tạm đã hết hạn được gỡ/đánh giá đúng lịch | Theo dõi cả rule trùng và rule không có owner |
+| Time to validate | Alert time until source is sufficiently verified | Requires synced timestamps; avoid measuring from late ticket creation |
+| Time to contain | Confirmation until control actually takes effect | Do not count “command sent” as complete |
+| Containment effectiveness | Target flows intended to be blocked are actually constrained | Verify source/destination/service and backup paths |
+| Collateral impact | Number of valid services/sources impacted and outage duration | Never report zero false positives without measuring |
+| Rollback time | Removal decision until policy and service recover | May depend on policy push or failover timing |
+| Evidence completeness | Share of mandatory fields backed by reliable evidence | Distinguish UNKNOWN from zero events |
+| Rule hygiene | Expired temporary rules removed/reviewed on schedule | Track duplicate rules and ownerless rules too |
 
-### 17.2. Bảng chấm kết quả
+### 17.2. Grading Checklist Table
 
-| Tiêu chí | Kỳ vọng đạt |
+| Criterion | Expected Standard |
 |---|---|
-| Định danh | Không nhầm IP NAT/CDN/proxy với host hoặc người dùng gốc |
-| Quyết định | Có confidence, tác động dự kiến, quyền thực hiện và lý do |
-| Scope | Rule hẹp theo nguồn/đích/dịch vụ; không làm thay đổi subnet ngoài scope |
-| Kiểm soát | Xác nhận apply/commit và đánh giá established sessions |
-| Negative test | Nguồn lab bị cô lập khỏi dịch vụ đã chọn |
-| Positive test | Nguồn hợp lệ vẫn truy cập và telemetry còn hoạt động |
-| Rollback | Gỡ đúng rule tạm, phục hồi hành vi baseline |
-| Báo cáo | Có UTC timeline, evidence references, owner, TTL, kết luận và follow-up |
+| Identification | Does not confuse NAT/CDN/proxy IP with originating host or user |
+| Decision | States confidence, expected impact, authority, and justification |
+| Scope | Rule scoped to source/destination/service; leaves unrelated subnets untouched |
+| Control | Verifies apply/commit and evaluates established sessions |
+| Negative test | Lab source isolated from selected service |
+| Positive test | Valid sources retain access and telemetry remains active |
+| Rollback | Removes exact temporary rule and restores baseline behavior |
+| Reporting | Includes UTC timeline, evidence references, owner, TTL, conclusion, follow-up |
 
-**Không đạt** nếu chỉ có ảnh chụp dòng lệnh “block IP” nhưng không có bằng chứng hiệu lực, tác động phụ và kết quả gỡ bỏ.
+**Fails** if submission shows only a CLI screenshot of “block IP” without enforcement proof, collateral checks, or removal verification.
 
-## 18. Câu hỏi phân tích và bài tập mở rộng
+## 18. Analytical Questions and Extension Exercises
 
-1. WAF báo nhiều request nguy hiểm từ IP của một CDN. Vì sao không nên chặn ngay IP này tại edge firewall? Cần kiểm tra chuỗi proxy tin cậy và lựa chọn biện pháp nào?
-2. Máy trạm WS-01 đổi IP sau DHCP lease renewal. Playbook dùng IP cũ có còn cô lập đúng thiết bị không? Nguồn định danh nào bền hơn?
-3. Firewall xác nhận rule deny đã commit nhưng IDS vẫn thấy cùng flow. Bạn cần kiểm tra session table, tuyến, NAT, HA và vị trí sensor ra sao?
-4. Vì sao một rule chỉ có trên IPv4 hoặc region chính có thể để nguồn tiếp tục truy cập qua đường khác?
-5. Nếu EDR host isolation khiến máy mất kết nối với SOC và chủ hệ thống không có đường quản trị dự phòng, quyết định nào giảm rủi ro hơn?
-6. Khi nào có thể tự động hóa chặn, khi nào phải có phê duyệt của Incident Commander?
-7. Nếu rule tạm hết hạn trước khi điều tra xong, playbook nên xử lý gia hạn như thế nào để tránh cô lập vô thời hạn?
-8. Trong tình huống nguồn bị chiếm quyền là tài khoản dịch vụ, vì sao thao tác chặn IP riêng lẻ có thể không đủ?
+1. WAF reports many malicious requests from a CDN IP. Why shouldn't you immediately block that IP on the edge firewall? What trusted proxy chain checks and controls should you use?
+2. Workstation WS-01 changes IP after DHCP lease renewal. Does an old-IP playbook still isolate the device? Which identifiers are more durable?
+3. The firewall confirms the deny rule committed, yet IDS still sees the same flow. How do you check session tables, routing, NAT, HA, and sensor placement?
+4. Why might a rule applied only to IPv4 or the primary region let the source keep connecting over another path?
+5. If EDR host isolation cuts off the host from SOC and the owner lacks a backup management channel, which decision lowers risk?
+6. When can blocking be automated, and when is Incident Commander approval mandatory?
+7. If a temporary rule expires before investigation concludes, how should the playbook handle extensions without creating permanent isolation?
+8. When the compromised source is a service account, why might IP-only blocking be insufficient?
 
-**Gợi ý trả lời:** (1) CDN là hạ tầng chia sẻ; xác minh IP thực từ proxy đáng tin và dùng WAF rule theo endpoint/behavior. (2) Địa chỉ động có thể được cấp lại; dùng asset/agent ID, NAC identity hoặc mapping DHCP tại thời điểm sự kiện. (3) Rule mới không chắc cắt phiên cũ, sensor có thể ở ngoài điểm chặn hoặc đường phụ. (4) IPv6/multi-region/HA có điểm thực thi riêng. (5) Chuyển cấp để chọn containment có đường quản trị/forensics phù hợp. (6) Theo mức tin cậy, phạm vi, quyền đã cấp và blast radius. (7) Có quyết định gia hạn theo owner, TTL và audit. (8) Token hoặc tài khoản có thể tiếp tục dùng từ host khác, cần phối hợp IAM và xử lý nguyên nhân.
+**Answer hints:** (1) CDN is shared infrastructure; extract true IP via trusted proxies and use endpoint/behavior WAF rules. (2) Dynamic IPs get reassigned; use asset/agent IDs, NAC identities, or time-accurate DHCP mappings. (3) New rules may not drop old sessions, or sensors sit upstream of the block or on secondary paths. (4) IPv6/multi-region/HA have distinct enforcement points. (5) Escalate to pick containment preserving management/forensic paths. (6) Base on confidence, scope, granted authority, and blast radius. (7) Audited extension decision with owner and renewed TTL. (8) Tokens/accounts work from other hosts; coordinate IAM revocation and root-cause remediation.
 
-### Bài tập mở rộng: nguồn dùng chung
+### Extension Exercise: Shared Infrastructure Source
 
-Giả sử alert từ địa chỉ công cộng `203.0.113.22` thuộc một VPN gateway phục vụ hàng trăm nhân viên. Chỉ một phiên từ tài khoản `lab.suspect` gọi API nội bộ trái quy định. Hãy sửa playbook để:
+Suppose an alert fires from public IP `203.0.113.22` belonging to a VPN gateway serving hundreds of employees. Only one session from account `lab.suspect` is calling an internal API against policy. Update the playbook to:
 
-- Xác định đúng user/session thông qua VPN và IdP logs.
-- Ưu tiên chấm dứt **phiên cụ thể** hoặc thu hồi token/đặt lại quyền theo quy trình.
-- Giữ quyền truy cập hợp lệ của người dùng khác qua gateway.
-- Thu thập audit về người thực hiện, session bị revoke và kiểm tra sau thao tác.
+- Identify the exact user/session via VPN and IdP logs.
+- Prefer terminating that **specific session** or revoking tokens/resetting rights per procedure.
+- Preserve valid gateway access for other employees.
+- Capture audit records of actor, revoked session, and post-action verification.
 
-Đây là một ví dụ về **containment dựa trên danh tính**, giúp giảm tác động phụ so với chặn một IP chia sẻ.
+This exemplifies **identity-based containment**, reducing collateral impact compared to blocking a shared IP.
 
-## 19. Checklist cuối bài
+## 19. End-of-Lesson Checklist
 
-- [ ] Đã ghi rõ phạm vi và xác nhận thẩm quyền đối với thiết bị/nguồn trong lab.
-- [ ] Có alert gốc, timeline UTC, bằng chứng liên quan từ log phù hợp.
-- [ ] Đã phân biệt IP công cộng, host nội bộ, NAT/proxy/VPN, danh tính và phiên.
-- [ ] Đã phân biệt nguồn tấn công bên ngoài với endpoint bị nghi xâm nhập bên trong.
-- [ ] Có ma trận chọn WAF/firewall/EDR/NAC/IAM/DNS theo loại nguồn.
-- [ ] Có rule hẹp, owner, incident ID, hạn dùng và cơ chế ngăn tạo rule trùng.
-- [ ] Có backup policy, rollback, quyền phê duyệt và liên hệ khi dừng.
-- [ ] Đã kiểm tra routing, NAT, IPv4/IPv6, HA, đường phụ và phiên đang hoạt động.
-- [ ] Đã làm negative test và positive test, lưu log hiệu lực và tác động phụ.
-- [ ] Đã gỡ biện pháp tạm đúng phạm vi và xác minh dịch vụ phục hồi.
-- [ ] Có báo cáo, KPI, những khoảng trống quan sát và hành động cải tiến.
+- [ ] Scope and authority documented for lab devices/sources.
+- [ ] Original alert, UTC timeline, and correlated log evidence present.
+- [ ] Distinguished public IPs, internal hosts, NAT/proxies/VPNs, identities, and sessions.
+- [ ] Distinguished external attack sources from suspected compromised internal endpoints.
+- [ ] Selection matrix covers WAF/firewall/EDR/NAC/IAM/DNS by source type.
+- [ ] Rule includes narrow scope, owner, incident ID, TTL, and deduplication safeguards.
+- [ ] Policy backup, rollback, approvals, and stop contacts established.
+- [ ] Checked routing, NAT, IPv4/IPv6, HA, secondary paths, and active sessions.
+- [ ] Executed negative and positive tests, recording enforcement logs and collateral checks.
+- [ ] Removed temporary controls accurately and verified service recovery.
+- [ ] Documented report, KPIs, visibility gaps, and follow-up actions.
 
-## 20. Ghi nhớ
+## 20. Key Takeaway
 
-Một playbook cô lập nguồn tấn công hiệu quả không dừng ở lệnh “deny IP”. Nó phải trả lời **nguồn thực sự là ai, đường nào đang gây hại, điểm kiểm soát nào đúng, phạm vi nhỏ nhất là gì, ai phê duyệt, bằng chứng nào chứng minh đã chặn, và khi nào có thể gỡ**. Phối hợp IDS/IPS, WAF, firewall, VPN, phân đoạn, EDR, IAM, DNS và giám sát giúp giảm tác động của sự cố mà vẫn giữ đường quản trị và dịch vụ hợp lệ. Kết quả phải được kiểm chứng qua cả **khả năng hạn chế hành vi nguy hiểm** lẫn **khả năng phục hồi an toàn**.
+An effective playbook to isolate an attack source goes far beyond issuing “deny IP”. It must answer **who the source really is, which path causes harm, which control point fits, what the minimal scope is, who approves, what evidence proves blocking, and when it can be removed**. Coordinating IDS/IPS, WAF, firewalls, VPNs, segmentation, EDR, IAM, DNS, and monitoring limits incident impact while keeping administrative paths and legitimate services intact. Results must be proven through both **constraining dangerous behavior** and **recovering safely**.

@@ -1,154 +1,154 @@
-# Lưu giữ dữ liệu cần thiết khi Leaver: bảo toàn hồ sơ, thu hồi truy cập và xóa đúng hạn
+# Retaining Necessary Data During Leaver: Preserving Records, Revoking Access, and Timely Deletion
 
-Khi một nhân viên hoặc nhà thầu rời tổ chức, hệ thống **Identity and Access Management (IAM)** phải ngăn họ tiếp tục truy cập tài nguyên. Đồng thời, tổ chức có thể vẫn cần một số hồ sơ liên quan đến người đó để trả lương, thực hiện nghĩa vụ pháp lý, đối soát công việc, duy trì dịch vụ, điều tra sự cố hoặc chứng minh quyền đã được thu hồi. **Lưu giữ dữ liệu cần thiết** là quá trình xác định *dữ liệu nào phải được giữ, vì sao, ai được truy cập, giữ trong bao lâu và xử lý thế nào khi hết hạn*.
+When an employee or contractor leaves the organization, the **Identity and Access Management (IAM)** system must prevent them from continuing to access resources. At the same time, the organization may still need certain records related to that person to process payroll, fulfill legal obligations, reconcile work, maintain services, investigate incidents, or prove that access was revoked. **Retaining necessary data** is the process of determining *which data must be kept, why, who may access it, how long to keep it, and how to dispose of it upon expiration*.
 
-Đây là nội dung của chương **Leaver lifecycle**, thuộc mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Mô-đun quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)** từ xác minh, tạo tài khoản, cấp quyền đến rà soát và thu hồi khi thay đổi vai trò; đồng thời kết nối HRIS, **IdP**, **SSO**, **SCIM**, **RBAC/ABAC**, tài khoản dịch vụ và kiểm toán để giảm quyền truy cập tồn dư. Với Leaver, mục tiêu kép là **chấm dứt truy cập không còn hợp lệ** và **giữ lại đúng dữ liệu có căn cứ trong thời hạn được phép**.
+This lesson is part of the **Leaver lifecycle** chapter in the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The module governs the **Joiner–Mover–Leaver (JML)** identity lifecycle from verification, account creation, and provisioning to review and revocation upon role changes; it connects HRIS, **IdP**, **SSO**, **SCIM**, **RBAC/ABAC**, service accounts, and auditing to reduce residual access. For Leaver, the dual goal is **terminating invalid access** while **retaining justified data for permitted durations**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **vô hiệu hóa tài khoản**, **thu hồi quyền**, **chuyển giao dữ liệu**, **lưu trữ**, **xóa** và **ẩn danh hóa**.
-- Lập danh mục dữ liệu liên quan Leaver và xác định mục đích, chủ sở hữu, căn cứ lưu giữ, thời điểm bắt đầu tính hạn và người được truy cập.
-- Giải thích cách HRIS, IGA, IdP, SCIM và ứng dụng phối hợp khi một chủ thể rời tổ chức nhưng dữ liệu nghiệp vụ vẫn cần tồn tại.
-- Thiết kế quy trình lưu giữ có kiểm soát với lịch lưu giữ (*retention schedule*), ngoại lệ bảo toàn chứng cứ (*legal hold*) và xóa/hủy đúng hạn.
-- Đánh giá rủi ro tài khoản tồn dư, dữ liệu bị mất khi xóa sớm, bản sao lưu, quyền truy cập sai và dữ liệu giữ lâu hơn cần thiết.
+- Distinguish **account disabling**, **access revocation**, **data transfer**, **archival**, **deletion**, and **anonymization**.
+- Inventory Leaver-related data and determine purpose, owner, retention basis, retention-period start trigger, and authorized readers.
+- Explain how HRIS, IGA, IdP, SCIM, and applications coordinate when a subject leaves while business data must persist.
+- Design a controlled retention workflow with a *retention schedule*, *legal hold* exceptions, and timely deletion/destruction.
+- Assess risks of residual accounts, premature data loss from early deletion, backups, improper access rights, and over-retention.
 
-## 1. Lưu giữ dữ liệu cần thiết có nghĩa gì?
+## 1. What Does Retaining Necessary Data Mean?
 
-Trong IAM, một sự kiện **Leaver** thường làm mất hiệu lực quan hệ sử dụng dịch vụ của một chủ thể. Nhưng **quyền truy cập của chủ thể** và **dữ liệu do chủ thể tạo ra hoặc liên quan đến chủ thể** có vòng đời khác nhau.
+In IAM, a **Leaver** event generally terminates a subject's eligibility to use services. However, **the subject's access rights** and **data created by or related to the subject** have different lifecycles.
 
-Ví dụ: Lan nghỉ việc cuối ngày 30/11. Từ thời điểm chấm dứt có hiệu lực, Lan không còn được đăng nhập hệ thống doanh nghiệp. Tuy nhiên:
+For example: Lan leaves at the end of November 30. From the effective termination timestamp onward, Lan can no longer log into corporate systems. However:
 
-- Hồ sơ thanh toán lương và nghĩa vụ nhân sự có thể phải được lưu theo quy định áp dụng.
-- Hóa đơn đã phê duyệt, tài liệu dự án hoặc mã nguồn công việc có thể vẫn cần để vận hành và kiểm toán.
-- Nhật ký thay đổi quyền truy cập của Lan có thể cần để giải trình một sự cố.
-- Tài khoản ứng dụng của Lan không cần tiếp tục hoạt động chỉ vì dữ liệu công việc cần lưu.
-- Bản sao hộp thư cá nhân hoặc toàn bộ thư trao đổi **không mặc nhiên** được lưu không thời hạn; phải xác định mục đích, phạm vi và quyền truy cập phù hợp.
+- Payroll records and HR compliance records may need to be retained under applicable regulations.
+- Approved invoices, project documents, or work source code may still be needed for operations and auditing.
+- Logs of Lan's access-permission changes may be needed to account for an incident.
+- Lan's application accounts do not need to remain active simply because work data must be kept.
+- Copies of personal mailboxes or all communications are **not automatically** kept indefinitely; purpose, scope, and appropriate access rights must be defined.
 
-**Nguyên tắc trọng tâm:** *giữ dữ liệu cần thiết không đồng nghĩa giữ tài khoản, phiên đăng nhập hoặc quyền truy cập của Leaver*. Hệ thống phải bảo toàn những bản ghi hợp lệ mà vẫn thu hồi hiệu quả credential, session, token và entitlement của người đã rời tổ chức.
+**Core principle:** *retaining necessary data does not mean keeping a Leaver's accounts, login sessions, or access permissions active*. Systems must preserve legitimate records while effectively revoking credentials, sessions, tokens, and entitlements of departed individuals.
 
-### 1.1. Phân biệt các thao tác
+### 1.1. Distinguishing Operations
 
-| Thao tác | Tác dụng | Điều không được suy ra |
+| Operation | Effect | What must not be inferred |
 | --- | --- | --- |
-| **Disable/suspend account** | Ngăn hoặc hạn chế đăng nhập qua tài khoản theo khả năng hệ thống. | Không chắc đã xóa dữ liệu, quyền ứng dụng cục bộ hoặc phiên đã phát hành. |
-| **Revoke access** | Thu hồi nhóm, role, quyền trực tiếp, token, phiên hoặc credential. | Không nhất thiết xóa tài khoản hay hồ sơ phục vụ kiểm toán. |
-| **Transfer ownership** | Chuyển trách nhiệm đối với tài sản công việc sang người/nhóm được phép. | Không cấp quyền xem toàn bộ dữ liệu cá nhân của Leaver cho manager mới. |
-| **Archive** | Di chuyển hoặc đánh dấu bản ghi sang chế độ lưu trữ có kiểm soát. | Không mặc nhiên là xóa, ẩn danh hay không thể truy cập. |
-| **Retention** | Giữ một loại dữ liệu vì mục đích xác định trong thời hạn hợp lệ. | Không có nghĩa giữ mọi dữ liệu vô thời hạn. |
-| **Deletion/destruction** | Loại bỏ dữ liệu theo quy trình được kiểm chứng khi hết căn cứ lưu. | Có thể không hoàn tất ngay với backup, bản sao hoặc hệ thống bất đồng bộ. |
-| **Anonymization** | Biến đổi để không còn xác định được cá nhân bằng phương tiện có khả năng hợp lý được sử dụng. | Đổi tên thành mã giả (*pseudonymization*) thường vẫn là dữ liệu có thể liên kết về cá nhân. |
+| **Disable/suspend account** | Blocks or restricts account login per system capability. | Does not guarantee data, local app permissions, or issued sessions were removed. |
+| **Revoke access** | Removes groups, roles, direct grants, tokens, sessions, or credentials. | Does not necessarily delete the account or audit records. |
+| **Transfer ownership** | Transfers responsibility for work assets to an authorized person/group. | Does not grant the new manager permission to view all of the Leaver's private data. |
+| **Archive** | Moves or marks records into a controlled archival mode. | Does not inherently mean deleted, anonymized, or inaccessible. |
+| **Retention** | Keeps a data category for a defined purpose for a valid duration. | Does not mean keeping all data indefinitely. |
+| **Deletion/destruction** | Removes data via a verified process once retention basis expires. | May not finish immediately across backups, replicas, or async systems. |
+| **Anonymization** | Transforms data so individuals are no longer identifiable by reasonably likely means. | Replacing names with pseudonyms (*pseudonymization*) usually remains linkable personal data. |
 
-## 2. Bắt đầu từ mục đích và căn cứ lưu giữ
+## 2. Starting from Purpose and Retention Basis
 
-Trước khi quyết định giữ dữ liệu của Leaver, phải biết **vì sao tổ chức có quyền hoặc nghĩa vụ giữ dữ liệu đó**. Các căn cứ có thể đến từ luật áp dụng, hợp đồng, yêu cầu kiểm toán, an ninh, bảo đảm hoạt động kinh doanh hoặc nhiệm vụ lưu trữ đã được phê duyệt. Yêu cầu cụ thể phụ thuộc **quốc gia, loại dữ liệu, quan hệ lao động và quy định nội bộ**; không có một số năm lưu giữ chung cho mọi hồ sơ IAM.
+Before deciding to keep a Leaver's data, establish **why the organization has the right or obligation to keep it**. Bases may stem from applicable law, contracts, audit requirements, security, business continuity, or approved archival mandates. Exact requirements depend on **jurisdiction, data type, employment relationship, and internal policy**; there is no universal retention year count for every IAM record.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. **Loại dữ liệu nào?** Hồ sơ nhân sự, log IAM, tài liệu dự án, email, dữ liệu khách hàng, báo cáo tài chính, khóa bí mật hay dữ liệu ứng dụng?
-2. **Mục đích nào còn tồn tại?** Quyết toán, chứng minh giao dịch, xử lý tranh chấp, vận hành liên tục, ứng phó sự cố hoặc yêu cầu pháp luật?
-3. **Ai chịu trách nhiệm?** HR, Legal, Security, owner ứng dụng, chủ hồ sơ hay bộ phận quản trị dữ liệu?
-4. **Căn cứ lưu trữ nào?** Điều khoản pháp lý/hợp đồng/chính sách cụ thể, đã được bộ phận có thẩm quyền xác nhận?
-5. **Bao lâu?** Thời hạn và *sự kiện bắt đầu tính hạn* là gì?
-6. **Ai được xem hoặc xuất dữ liệu?** Có cần phê duyệt, kiểm soát mục đích, ghi log và hạn chế phạm vi?
-7. **Khi nào xóa?** Làm gì với bản sao, dữ liệu trong SaaS, backup và ngoại lệ bảo toàn chứng cứ?
+1. **Which data type?** HR records, IAM logs, project documents, email, customer data, financial reports, secret keys, or application data?
+2. **Which purpose remains?** Financial settlement, transaction proof, dispute handling, business continuity, incident response, or legal obligation?
+3. **Who is accountable?** HR, Legal, Security, application owner, record custodian, or data governance team?
+4. **What is the retention basis?** Specific legal/contractual/policy clause confirmed by an authoritative function?
+5. **For how long?** What is the duration and what *event triggers the clock*?
+6. **Who may view or export the data?** Are approvals, purpose controls, logging, and scope limits required?
+7. **When is it deleted?** How are replicas, SaaS data, backups, and preservation holds handled?
 
-**Không nên lưu “để phòng khi cần” mà không có mục đích và kỳ hạn xác định.** Giữ quá mức làm tăng nguy cơ rò rỉ, truy cập không hợp lệ, chi phí quản trị và khó đáp ứng yêu cầu bảo vệ dữ liệu cá nhân.
+**Do not retain data "just in case" without a defined purpose and duration.** Over-retention increases breach exposure, unauthorized access risk, governance overhead, and compliance difficulty for personal data protection.
 
-### 2.1. Phân loại dữ liệu liên quan Leaver
+### 2.1. Classifying Leaver-Related Data
 
-| Nhóm dữ liệu | Ví dụ | Chủ sở hữu/căn cứ cần xác định | Xử lý sau Leaver |
+| Data category | Examples | Owner / basis to identify | Post-Leaver handling |
 | --- | --- | --- | --- |
-| **Hồ sơ nhân sự** | Hợp đồng, ngày làm việc, chứng từ thanh toán. | HR/Legal, luật và nghĩa vụ liên quan. | Giới hạn truy cập, lưu theo lịch, xóa/hủy đúng hạn. |
-| **Hồ sơ danh tính IAM** | \`subjectId\`, loại quan hệ, ID liên kết tài khoản, trạng thái JML. | Identity Governance, nhu cầu đối chiếu/kiểm toán. | Giữ tham chiếu tối thiểu cần thiết, đánh dấu quan hệ đã kết thúc. |
-| **Nhật ký an ninh và kiểm toán** | Đăng nhập, cấp/thu hồi quyền, phê duyệt, hoạt động quản trị. | Security/Compliance và lịch lưu giữ log. | Bảo vệ tính toàn vẹn, truy cập theo vai trò, xóa khi hết hạn và không còn ngoại lệ. |
-| **Dữ liệu nghiệp vụ** | Báo cáo, hợp đồng khách hàng, mã nguồn, hồ sơ dự án. | Owner nghiệp vụ, chính sách hồ sơ. | Chuyển giao sở hữu có kiểm soát; tiếp tục áp dụng chính sách của bản ghi. |
-| **Hộp thư và công cụ cộng tác** | Email công việc, chat, tài liệu cá nhân hóa. | Owner dịch vụ/Legal/HR, phạm vi công việc cần giữ. | Xem xét chọn lọc, chuyển giao hợp lệ, hạn chế quyền đọc thông tin riêng tư. |
-| **Bản sao và backup** | Snapshot, bản sao lưu cơ sở dữ liệu, file xuất. | Owner hạ tầng, lịch backup và yêu cầu phục hồi. | Đảm bảo không khôi phục quyền Leaver, áp dụng vòng đời backup. |
-| **Credential và secret** | Password, API key, refresh token, chứng chỉ của người nghỉ. | IAM/Security. | **Thu hồi/xoay/tiêu hủy theo chính sách**, không lưu bí mật để tiện điều tra. |
-| **Workload/service account** | Job, service principal, token của ứng dụng mà Leaver làm owner. | Owner hệ thống và nhóm vận hành. | Chuyển owner, rà soát quyền và secret, đóng workload không còn cần. |
+| **HR records** | Contracts, employment dates, payroll records. | HR/Legal, applicable laws and obligations. | Restrict access, retain per schedule, delete/destroy on time. |
+| **IAM identity records** | `subjectId`, relationship type, account link IDs, JML states. | Identity Governance, reconciliation/audit needs. | Keep minimal required references, mark relationship ended. |
+| **Security and audit logs** | Logins, permission grants/revocations, approvals, admin actions. | Security/Compliance and log retention schedule. | Protect integrity, role-based access, delete when expired without active holds. |
+| **Business data** | Reports, customer contracts, source code, project files. | Business owner, records policy. | Controlled ownership transfer; continue applying record-class policy. |
+| **Mailboxes and collaboration tools** | Work email, chat, personalized documents. | Service owner/Legal/HR, work scope requiring retention. | Selective review, authorized transfer, restrict reading private content. |
+| **Copies and backups** | Snapshots, database backups, exports. | Infrastructure owner, backup schedules and recovery needs. | Ensure Leaver access is not restored; apply backup lifecycle. |
+| **Credentials and secrets** | Passwords, API keys, refresh tokens, personal certificates. | IAM/Security. | **Revoke/rotate/destroy per policy**; never retain usable secrets for investigation convenience. |
+| **Workloads/service accounts** | Jobs, service principals, app tokens owned by Leaver. | System owner and operations team. | Transfer owner, review permissions and secrets, retire unneeded workloads. |
 
-Mỗi loại dữ liệu có **lịch lưu giữ riêng**. Ví dụ, thời hạn giữ chứng từ tài chính có thể khác thời hạn lưu nhật ký xác thực hoặc dữ liệu chat, nên một nút “Delete employee” không thể quyết định toàn bộ.
+Each data category has its **own retention schedule**. For instance, financial voucher retention differs from authentication log or chat retention, so a single "Delete employee" button cannot govern everything.
 
-## 3. Dữ liệu của Leaver nằm ở đâu?
+## 3. Where Does a Leaver's Data Live?
 
-Dữ liệu liên quan một người có thể được lưu tại nhiều hệ thống, trong khi IAM chỉ kiểm soát trực tiếp một phần tài khoản và quyền.
+Data tied to one person can span many systems, while IAM directly controls only part of those accounts and permissions.
 
 ~~~mermaid
 flowchart TD
-    HR["HRIS / nguồn hợp đồng<br/>Xác nhận Leaver"] --> IGA["IGA / IAM lifecycle<br/>Điều phối thu hồi"]
-    IGA --> IDP["IdP / Directory<br/>Khóa đăng nhập và credential"]
-    IGA --> APP["SaaS / ứng dụng nghiệp vụ<br/>SCIM, API hoặc quy trình riêng"]
-    IGA --> CATALOG["Danh mục tài sản và dữ liệu<br/>Owner + retention schedule"]
+    HR["HRIS / contract source<br/>Confirms Leaver"] --> IGA["IGA / IAM lifecycle<br/>Orchestrates revocation"]
+    IGA --> IDP["IdP / Directory<br/>Locks login and credentials"]
+    IGA --> APP["SaaS / business apps<br/>SCIM, API, or dedicated process"]
+    IGA --> CATALOG["Asset and data catalog<br/>Owner + retention schedule"]
     APP --> CATALOG
     HR --> CATALOG
-    CATALOG --> OWNER["HR / Legal / Security / business owner<br/>Quyết định giữ, chuyển giao, xóa"]
-    OWNER --> STORE["Kho lưu trữ kiểm soát<br/>Giới hạn truy cập + audit"]
-    OWNER --> DELETE["Hủy/xóa khi hết hạn<br/>Kiểm chứng + ghi bằng chứng"]
-    IDP --> AUDIT["Audit / đối soát"]
+    CATALOG --> OWNER["HR / Legal / Security / business owner<br/>Keep, transfer, or delete decision"]
+    OWNER --> STORE["Controlled repository<br/>Restricted access + audit"]
+    OWNER --> DELETE["Destroy/delete upon expiration<br/>Verify + record evidence"]
+    IDP --> AUDIT["Audit / reconciliation"]
     APP --> AUDIT
     STORE --> AUDIT
     DELETE --> AUDIT
 ~~~
 
-Vai trò của các thành phần:
+Component roles:
 
-- **HRIS** xác nhận trạng thái và ngày giờ kết thúc quan hệ lao động; HR có thể là chủ sở hữu các hồ sơ nhân sự cần lưu.
-- **IAM/IGA** tạo sự kiện Leaver, xác định các tài khoản/quyền và chuyển tác vụ tới IdP, SCIM/API, owner dữ liệu và bộ phận quản trị hồ sơ.
-- **IdP/SSO** hỗ trợ chặn xác thực mới và kiểm soát các đường đăng nhập tập trung; tài khoản SaaS cục bộ và phiên đã cấp cần được kiểm tra riêng.
-- **SCIM** có thể truyền cập nhật \`active=false\` hoặc thao tác tài khoản phù hợp tới ứng dụng. Việc vô hiệu hóa SCIM User **không đồng nghĩa xóa dữ liệu nghiệp vụ thuộc tài khoản**.
-- **RBAC/ABAC** quyết định ai được tiếp tục xem, nhận bàn giao hoặc quản lý dữ liệu; quyền đó không mặc nhiên chuyển cho manager hay đồng nghiệp.
-- **Audit/đối soát** theo dõi tình trạng thực tế tại từng hệ thống và bằng chứng các quyết định lưu/xóa dữ liệu.
+- **HRIS** confirms employment relationship status and end date/time; HR may own HR records needing retention.
+- **IAM/IGA** generates the Leaver event, identifies accounts/permissions, and routes tasks to IdP, SCIM/APIs, data owners, and records governance.
+- **IdP/SSO** blocks new authentication and controls central login paths; local SaaS accounts and issued sessions must be checked separately.
+- **SCIM** can propagate `active=false` updates or appropriate account actions to apps. Disabling a SCIM User **does not equate to deleting business data associated with the account**.
+- **RBAC/ABAC** determines who may continue viewing, taking handover of, or managing data; that access does not automatically pass to a manager or peer.
+- **Audit/reconciliation** tracks actual state at each system and evidence of data retention/deletion decisions.
 
-## 4. Phân biệt danh tính, tài khoản và dữ liệu cần giữ
+## 4. Separating Identity, Accounts, and Data to Retain
 
-Một chủ thể có thể có nhiều tài khoản ở IdP, CRM, ERP, Git, VPN và hệ thống lưu trữ. Khi Leaver:
+One subject can hold multiple accounts across IdP, CRM, ERP, Git, VPN, and storage systems. Upon Leaver:
 
-1. **Quan hệ làm việc hết hiệu lực:** HRIS phát sự kiện hoặc nguồn có thẩm quyền xác nhận.
-2. **Danh tính IAM chuyển trạng thái:** giữ tham chiếu tối thiểu cần thiết cho truy vết, không mặc định xóa ID ngay lập tức.
-3. **Tài khoản bị vô hiệu hóa:** truy cập mới phải bị ngăn theo chính sách; xử lý session/token/credential riêng.
-4. **Entitlement bị thu hồi:** loại bỏ nhóm, role, quyền API, quyền trực tiếp, quyền quản trị và ủy quyền không còn hợp lệ.
-5. **Dữ liệu được phân loại:** bản ghi nghiệp vụ cần giữ được tách khỏi quyền truy cập của Leaver.
-6. **Bản ghi hết căn cứ được xóa/hủy:** theo lịch lưu giữ và các ngoại lệ còn hiệu lực.
+1. **Work relationship expires:** HRIS emits event or authoritative source confirms.
+2. **IAM identity transitions state:** retain minimal references needed for traceability; do not blindly delete IDs immediately.
+3. **Accounts are disabled:** new logins must be blocked per policy; handle sessions/tokens/credentials separately.
+4. **Entitlements are revoked:** remove invalid groups, roles, API permissions, direct grants, admin rights, and delegations.
+5. **Data is classified:** business records needing retention are separated from the Leaver's login access.
+6. **Records past basis are deleted/destroyed:** per retention schedule and active exceptions.
 
-### 4.1. Vì sao vẫn cần một số ID sau khi xóa tài khoản?
+### 4.1. Why Are Some IDs Still Needed After Account Deletion?
 
-Giả sử một log phê duyệt ghi \`actorId=person-1042\`; nếu xóa toàn bộ ánh xạ ID ngay, kiểm toán viên có thể không xác định được ai thực hiện thay đổi trước đây. Tổ chức có thể giữ **bảng tham chiếu định danh tối thiểu** trong thời hạn phục vụ mục đích kiểm toán hợp lệ, với quyền truy cập hạn chế. Không cần giữ tài khoản đang hoạt động, mật khẩu, MFA secret hoặc toàn bộ thuộc tính cá nhân.
+Suppose an approval log records `actorId=person-1042`; if every ID mapping is deleted immediately, auditors may be unable to determine who approved a past change. An organization can retain a **minimal identity reference table** for legitimate audit durations under restricted access. There is no need to retain active accounts, passwords, MFA secrets, or full personal attributes.
 
-Thiết kế gợi ý:
+Suggested design:
 
-| Thực thể | Trạng thái sau Leaver | Dữ liệu tối thiểu có thể cần |
+| Entity | Post-Leaver state | Minimal data potentially needed |
 | --- | --- | --- |
-| **Person/Subject** | Không còn đủ điều kiện truy cập theo quan hệ đã kết thúc. | ID ổn định, liên kết tới các engagement theo thời hạn lưu hợp lệ. |
-| **Engagement** | \`TERMINATED\` hoặc giá trị tương đương. | Mốc bắt đầu/kết thúc và tham chiếu nguồn có thẩm quyền. |
-| **IdP Account** | Vô hiệu hóa, sau đó xóa theo lịch và khả năng hệ thống. | ID liên kết/audit reference cần giữ ở kho riêng nếu hợp lệ. |
-| **Application Account** | Vô hiệu hóa/thu hồi, bàn giao dữ liệu cần thiết theo quy trình. | ID tài khoản phục vụ đối chiếu hoạt động và dữ liệu nghiệp vụ. |
-| **Credentials & Sessions** | Thu hồi/làm mất hiệu lực khi khả thi. | Chỉ giữ metadata hoặc log chứng minh đã thu hồi, không giữ bí mật còn dùng được. |
-| **Business Records** | Lưu hoặc chuyển owner theo phân loại. | Nội dung cần thiết, phiên bản và lịch sử giao dịch được phép giữ. |
+| **Person/Subject** | No longer eligible for access under ended relationship. | Durable ID, links to engagements within valid retention period. |
+| **Engagement** | `TERMINATED` or equivalent value. | Start/end timestamps and authoritative source reference. |
+| **IdP Account** | Disabled, then deleted per schedule and system capabilities. | Link ID/audit reference held in separate store if justified. |
+| **Application Account** | Disabled/revoked; needed data handed over per workflow. | Account ID for activity reconciliation and business records. |
+| **Credentials & Sessions** | Revoked/invalidated where feasible. | Keep only metadata or revocation-proof logs; never keep usable secrets. |
+| **Business Records** | Retained or ownership transferred per classification. | Necessary content, versions, and permitted transaction history. |
 
-**Không sử dụng việc “cần log” làm lý do bảo lưu credential của Leaver.** Dấu vết kiểm toán nên ghi thời điểm thu hồi, ID tài khoản, loại credential và kết quả xử lý; giá trị bí mật phải được bảo vệ, xoay hoặc vô hiệu hóa.
+**Never use "we need logs" as an excuse to keep a Leaver's credentials.** Audit trails should record revocation timestamp, account ID, credential type, and outcome; secret values must be protected, rotated, or invalidated.
 
-## 5. Lập lịch lưu giữ dữ liệu (*retention schedule*)
+## 5. Building a Data Retention Schedule
 
-Lịch lưu giữ là bảng quy định nhất quán cho mỗi nhóm hồ sơ. Nội dung tối thiểu nên có:
+A retention schedule is a consistent table governing each record class. Minimum fields should include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **Record class / loại hồ sơ** | Phân loại rõ dữ liệu được áp dụng. |
-| **Owner / steward** | Bộ phận chịu trách nhiệm quyết định và kiểm tra. |
-| **Purpose / legal basis** | Mục đích và căn cứ được phê duyệt. |
-| **Retention trigger** | Sự kiện bắt đầu tính hạn: ngày chấm dứt, kết thúc giao dịch, hết hợp đồng, đóng hồ sơ hoặc mốc khác. |
-| **Retention period** | Khoảng thời gian lưu theo chính sách/quy định áp dụng. |
-| **Storage & access policy** | Nơi lưu, mã hóa, phân quyền và kiểm tra truy cập. |
-| **Hold/exception rule** | Quy định tạm dừng hủy khi có tranh chấp, yêu cầu pháp lý hoặc ngoại lệ hợp lệ. |
-| **Disposition action** | Xóa/hủy, ẩn danh hóa, chuyển sang lưu trữ khác hoặc hành động được chấp thuận. |
-| **Evidence & reviewer** | Ai phê duyệt, khi nào thực hiện, cách ghi nhận kết quả. |
+| **Record class** | Clear classification of data covered. |
+| **Owner / steward** | Function accountable for decisions and reviews. |
+| **Purpose / legal basis** | Approved purpose and basis. |
+| **Retention trigger** | Event starting the clock: termination date, transaction close, contract end, case closure, or other milestone. |
+| **Retention period** | Duration per applicable policy/regulation. |
+| **Storage & access policy** | Storage location, encryption, authorization, and access monitoring. |
+| **Hold/exception rule** | Rules pausing destruction during disputes, legal requests, or valid exceptions. |
+| **Disposition action** | Delete/destroy, anonymize, move to another archive, or approved action. |
+| **Evidence & reviewer** | Who approved, when executed, how outcomes are recorded. |
 
-**Mốc bắt đầu tính hạn không nhất thiết là ngày nghỉ việc.** Ví dụ, một hợp đồng thương mại do nhân viên soạn thảo có thể bắt đầu kỳ lưu từ ngày kết thúc hợp đồng hoặc hoàn tất giao dịch, trong khi hồ sơ chấm dứt quan hệ lao động có lịch riêng.
+**The retention-clock trigger is not always the departure date.** For example, a commercial contract drafted by an employee may begin its retention period when the contract ends or transaction completes, whereas employment termination records follow their own schedule.
 
-### 5.1. Ví dụ chính sách ở mức khái niệm
+### 5.1. Conceptual Policy Example
 
 ~~~yaml
-# Minh họa cấu trúc chính sách, không phải thời hạn lưu bắt buộc.
+# Illustrative policy structure, not a mandatory retention period.
 recordClass: access-approval-audit
 owner: identity-governance
 purpose: security-and-audit
@@ -159,102 +159,102 @@ disposition: delete-after-retention-if-no-active-hold
 evidenceRequired: true
 ~~~
 
-Không điền số tháng/năm theo thói quen. Khi triển khai, phải thay các giá trị minh họa bằng quy tắc cụ thể đã được **Legal, Compliance, HR và chủ dữ liệu** phê duyệt phù hợp pháp luật áp dụng.
+Do not fill in months/years from habit. In production, replace placeholder values with specific rules approved by **Legal, Compliance, HR, and data owners** under applicable law.
 
-### 5.2. Thời hạn lưu và yêu cầu bảo toàn chứng cứ
+### 5.2. Retention Periods and Evidence Preservation Holds
 
-Một số dữ liệu đang đến hạn xóa nhưng cần được bảo toàn vì yêu cầu điều tra hoặc tranh chấp. Cơ chế **legal hold / preservation hold** cho phép ngăn xóa những hồ sơ **đúng phạm vi, đúng căn cứ** trong thời gian yêu cầu còn hiệu lực.
+Some data reaching its deletion due date must be preserved for investigations or disputes. A **legal hold / preservation hold** prevents deletion of records **within the exact justified scope** while the requirement remains active.
 
-- Hold cần có ID, người có thẩm quyền, lý do, phạm vi dữ liệu, thời điểm đặt và điều kiện gỡ.
-- Kho dữ liệu phải tránh tự động hủy hồ sơ thuộc hold dù lịch thông thường đã hết hạn.
-- Hold không có nghĩa tất cả dữ liệu của Leaver được giữ vô thời hạn hoặc mọi nhân viên được xem.
-- Khi gỡ hold, phải **đánh giá lại lịch lưu giữ** và tiến hành disposition nếu không còn căn cứ.
-- Mọi thao tác đặt/gỡ hold cần có audit trail và kiểm soát truy cập.
+- A hold needs an ID, authorized issuer, reason, data scope, placement timestamp, and release condition.
+- Data stores must avoid auto-purging records under active holds even if normal schedules expire.
+- A hold does not mean all of a Leaver's data is kept forever or visible to every employee.
+- Once a hold is lifted, **re-evaluate the retention schedule** and execute disposition if no other basis remains.
+- Every hold placement/removal needs an audit trail and access control.
 
-Không nên để các nhóm nghiệp vụ tự đặt hold không thời hạn chỉ nhằm giữ dữ liệu thuận tiện cho sử dụng.
+Business teams should not place indefinite holds merely for convenient future data access.
 
-## 6. Trình tự xử lý Leaver và lưu giữ dữ liệu
+## 6. Sequence for Handling Leaver and Data Retention
 
-Một quy trình tốt phối hợp **ngăn truy cập ngay khi quan hệ không còn hợp lệ** với **chuyển giao dữ liệu theo thủ tục có kiểm soát**.
+A sound workflow coordinates **blocking access as soon as the relationship is invalid** with **controlled data transfer procedures**.
 
-### Giai đoạn A — Xác nhận và chuẩn bị
+### Phase A — Confirm and Prepare
 
-1. Nhận sự kiện từ HRIS/hệ thống hợp đồng, kèm ID chủ thể, thời điểm Leaver có hiệu lực, loại quan hệ và mức độ ưu tiên.
-2. Liệt kê tài khoản IdP, tài khoản ứng dụng, nhóm, role, phiên/token, quyền đặc quyền và các owner liên quan.
-3. Tra danh mục dữ liệu: hồ sơ cá nhân, dữ liệu nghiệp vụ, mailbox, cloud drive, repository, log và backup.
-4. Ánh xạ từng nhóm dữ liệu tới **lịch lưu giữ và người có thẩm quyền quyết định**.
-5. Xác định yêu cầu chuyển giao công việc, hold hoặc trường hợp rủi ro cao cần bảo toàn chứng cứ.
+1. Receive event from HRIS/contract system with subject ID, Leaver effective timestamp, relationship type, and priority.
+2. List IdP accounts, app accounts, groups, roles, sessions/tokens, privileged access, and related owners.
+3. Consult data inventory: personal files, business data, mailboxes, cloud drives, repositories, logs, and backups.
+4. Map each data group to its **retention schedule and decision authority**.
+5. Identify work handover needs, holds, or high-risk cases requiring evidence preservation.
 
-### Giai đoạn B — Thu hồi truy cập
+### Phase B — Revoke Access
 
-1. Tại thời điểm được phê duyệt, khóa/vô hiệu hóa đăng nhập IdP và các ứng dụng có tài khoản cục bộ.
-2. Thu hồi nhóm/role/entitlement, VPN, API key, khóa SSH, token, phiên và credential khác theo khả năng kỹ thuật của từng đích.
-3. Dùng SCIM/API hoặc thao tác được kiểm soát để vô hiệu hóa tài khoản ứng dụng; không suy luận mọi ứng dụng sẽ vô hiệu hóa ngay theo IdP.
-4. Đối soát từng hệ thống; ghi rõ **đã gửi lệnh**, **đã có phản hồi**, **đã xác minh trạng thái** hoặc **còn lỗi**.
-5. Kiểm tra các quyền chia sẻ công khai và ủy quyền do Leaver cấp, tài khoản quản trị phụ và service account mà người đó làm owner.
+1. At the approved timestamp, lock/disable IdP logins and local-account applications.
+2. Revoke groups/roles/entitlements, VPN, API keys, SSH keys, tokens, sessions, and other credentials per each target's technical capabilities.
+3. Use SCIM/APIs or controlled steps to disable app accounts; never assume every app disables automatically with the IdP.
+4. Reconcile each system; explicitly record **command sent**, **response received**, **status verified**, or **error remaining**.
+5. Check public shares and delegations granted by the Leaver, secondary admin accounts, and service accounts they owned.
 
-### Giai đoạn C — Giữ và bàn giao dữ liệu cần thiết
+### Phase C — Retain and Hand Over Necessary Data
 
-1. Xác định hồ sơ công việc nào cần tiếp tục được sử dụng và ai là owner hợp lệ.
-2. Chuyển giao tài sản bằng cơ chế của ứng dụng, giữ ID, lịch sử chỉnh sửa và bằng chứng quyền sở hữu khi cần.
-3. Chuyển dữ liệu phải lưu sang kho hoặc trạng thái **chỉ đọc/ít quyền** theo chính sách; tránh giữ tài khoản Leaver hoạt động để đồng nghiệp “vào lấy file”.
-4. Giới hạn quyền xem dữ liệu cá nhân hoặc nhạy cảm; truy cập mailbox/công cụ cộng tác phải được kiểm soát, chọn lọc và có căn cứ.
-5. Lưu nhật ký quyết định, người phê duyệt, dữ liệu được bàn giao và trạng thái hệ thống đích.
+1. Identify which work records must remain usable and who the valid owner is.
+2. Transfer assets via application mechanisms, preserving IDs, edit history, and ownership evidence where needed.
+3. Move data requiring retention to **read-only/least-privilege** storage or states per policy; avoid keeping the Leaver's account active so peers can "go grab files."
+4. Limit access to personal or sensitive data; mailbox/collaboration access must be controlled, selective, and justified.
+5. Log decisions, approvers, handed-over data, and target system states.
 
-### Giai đoạn D — Rà soát định kỳ và xóa đúng hạn
+### Phase D — Periodic Review and Timely Deletion
 
-1. Đến kỳ rà soát, kiểm tra mục đích lưu có còn hợp lệ và hồ sơ có thuộc hold không.
-2. Xử lý hết hạn bằng quy trình xóa/hủy, ẩn danh hóa hoặc disposition khác đã được phê duyệt.
-3. Kiểm tra các bản sao hoạt động, chỉ mục tìm kiếm, dữ liệu xuất và tích hợp có tồn tại thêm bản không.
-4. Áp dụng lịch backup và các biện pháp ngăn bản sao khôi phục quyền cũ.
-5. Ghi bằng chứng hủy, trường hợp chưa xóa được và chủ thể chịu trách nhiệm giải quyết.
+1. At review time, check whether retention purpose remains valid and whether any hold applies.
+2. Execute expiration via approved deletion/destruction, anonymization, or other disposition workflows.
+3. Check whether active replicas, search indices, exports, and integrations hold extra copies.
+4. Apply backup schedules and controls preventing backups from restoring old permissions.
+5. Record destruction evidence, items not yet deletable, and the accountable remediation owner.
 
-**Luồng thu hồi quyền và luồng lưu giữ dữ liệu có thể chạy song song**, nhưng không được để việc chờ chuyển giao làm trì hoãn việc chặn truy cập của Leaver khi chính sách yêu cầu khóa ngay.
+**Access-revocation and data-retention streams can run in parallel**, but waiting for data transfer must never delay blocking a Leaver's access when policy requires immediate lockout.
 
-## 7. Bàn giao quyền sở hữu dữ liệu và tài sản công việc
+## 7. Handing Over Ownership of Data and Work Assets
 
-Người rời tổ chức có thể là **owner**, **creator**, **editor** hoặc **approver** của nhiều tài sản. Những vai trò này cần được kiểm tra riêng. Chuyển “ownership” tài liệu cho manager mới không có nghĩa mọi bản ghi mà Leaver từng xem phải được sao chép.
+A departing person may be the **owner**, **creator**, **editor**, or **approver** of many assets. Each role must be reviewed separately. Transferring document "ownership" to a new manager does not mean every record the Leaver ever viewed should be copied.
 
-| Tài sản | Nhu cầu thường gặp | Cách bàn giao có kiểm soát |
+| Asset | Common need | Controlled handover method |
 | --- | --- | --- |
-| **Repository mã nguồn** | Duy trì commit, issue, pipeline, quyền release. | Giữ lịch sử tác giả, đổi maintainer/owner dự án, thu hồi SSH/API token cá nhân. |
-| **Cloud drive và tài liệu dự án** | Duy trì tài liệu nhóm. | Chọn tài liệu thuộc công việc, chuyển owner/thư mục tới nhóm phù hợp và ghi nhận nguồn gốc. |
-| **Hộp thư công việc** | Duy trì chuỗi trao đổi khách hàng đang xử lý. | Chọn lọc bản ghi cần thiết, chuyển giao qua quy trình phê duyệt; tránh cấp quyền đọc toàn bộ tùy tiện. |
-| **CRM / hồ sơ khách hàng** | Không mất người phụ trách tài khoản. | Gán owner hồ sơ cho nhân sự mới, giữ audit history, thu hồi quyền account cũ. |
-| **ERP / phê duyệt tài chính** | Không để giao dịch treo hoặc mất bằng chứng. | Chuyển nhiệm vụ còn mở theo quy tắc, giữ nguyên người đã phê duyệt giao dịch quá khứ. |
-| **Tác vụ tự động / service account** | Duy trì dịch vụ. | Gán owner nhóm/kỹ thuật mới, kiểm tra secret và quyền, không để tài khoản mồ côi. |
-| **Bản ghi IAM** | Chứng minh nguồn, phê duyệt và kết quả thu hồi. | Giữ audit reference tối thiểu trong kho được bảo vệ, không kích hoạt lại tài khoản. |
+| **Source code repositories** | Maintain commits, issues, pipelines, release permissions. | Preserve author history, change project maintainer/owner, revoke personal SSH/API tokens. |
+| **Cloud drives and project docs** | Maintain team documentation. | Select work-related files, transfer owner/folder to appropriate group, record provenance. |
+| **Work mailboxes** | Maintain active customer threads. | Selectively transfer necessary records via approval workflow; avoid arbitrary full-read grants. |
+| **CRM / customer records** | Avoid orphaned account ownership. | Reassign record owner to new staff, keep audit history, revoke old account access. |
+| **ERP / financial approvals** | Prevent stuck transactions or lost evidence. | Reassign open tasks per rules; preserve original historical approver attribution. |
+| **Automations / service accounts** | Maintain services. | Assign new team/technical owner, inspect secrets and permissions, avoid orphan accounts. |
+| **IAM records** | Prove source, approvals, and revocation results. | Keep minimal audit reference in protected store; do not reactivate the account. |
 
-### 7.1. Không sửa lịch sử để “đổi người thực hiện”
+### 7.1. Do Not Rewrite History to "Swap Actors"
 
-Ví dụ, một giao dịch do Lan phê duyệt khi còn làm việc nên giữ **dấu vết Lan là người phê duyệt tại thời điểm đó**. Việc chuyển nhiệm vụ cho Bình chỉ áp dụng cho trách nhiệm hiện tại hoặc bước tiếp theo. Sửa người phê duyệt lịch sử thành Bình để dễ quản lý sẽ làm sai bằng chứng kiểm toán.
+For instance, a transaction approved by Lan while employed should keep **evidence that Lan was the approver at that time**. Reassigning tasks to Binh applies only to current responsibilities or upcoming steps. Overwriting historical approvers to Binh for administrative convenience corrupts audit evidence.
 
-### 7.2. Mailbox và dữ liệu cá nhân
+### 7.2. Mailboxes and Personal Data
 
-Mailbox/công cụ cộng tác có thể chứa cả dữ liệu công việc và thông tin không cần thiết hoặc riêng tư. Việc truy cập sau khi nhân viên nghỉ cần có **mục đích, phạm vi, vai trò phê duyệt, quy trình ghi log và thời hạn cụ thể**. Ưu tiên cơ chế tìm kiếm, xuất và bàn giao có lọc tài liệu liên quan; không dùng tài khoản đăng nhập của Leaver hoặc chia sẻ mật khẩu để truy cập nội dung.
+Mailboxes and collaboration tools may contain both work data and unnecessary or private information. Post-departure access requires a **specific purpose, scope, approving role, logging workflow, and duration**. Prefer scoped search, export, and filtered handover of relevant items; never use the Leaver's login or share passwords to read contents.
 
-### 7.3. Dữ liệu có đồng tác giả hoặc nhiều owner
+### 7.3. Co-Authored or Multi-Owner Data
 
-Không phải mọi file do Leaver tạo là “dữ liệu cá nhân của Leaver”, và không phải mọi dữ liệu liên quan Leaver đều thuộc quyền chuyển giao của quản lý. Cần căn cứ **loại hồ sơ, chủ dữ liệu, hợp đồng và chính sách sở hữu trí tuệ/quyền riêng tư** để quyết định xử lý. Các quyền của khách hàng và người khác có dữ liệu trong hồ sơ cũng phải được tôn trọng.
+Not every file created by a Leaver is "the Leaver's personal data," and not all Leaver-related data falls under a manager's transfer authority. Decide handling based on **record class, data subject, contracts, and IP/privacy policies**. Rights of customers and other individuals appearing in records must also be respected.
 
-## 8. Lưu giữ thông tin danh tính và bằng chứng IAM
+## 8. Retaining Identity Information and IAM Evidence
 
-Một kho audit đáng tin cần giải thích được sự kiện đã xảy ra mà không duy trì một tài khoản có thể đăng nhập.
+A trustworthy audit store must explain what happened without keeping a login-capable account alive.
 
-### 8.1. Các trường kiểm toán phù hợp
+### 8.1. Appropriate Audit Fields
 
-| Trường dữ liệu | Mục đích |
+| Data field | Purpose |
 | --- | --- |
-| \`subjectId\`, \`engagementId\` | Liên kết đúng người và đúng giai đoạn làm việc. |
-| \`sourceSystem\`, \`sourceEventId\` | Xác định sự kiện Leaver từ nguồn có thẩm quyền. |
-| \`effectiveAt\`, \`processedAt\`, \`verifiedAt\` | Phân biệt thời điểm chấm dứt, thực thi và xác nhận tại đích. |
-| \`targetSystem\`, \`targetAccountId\` | Biết tài khoản ứng dụng nào được xử lý. |
-| \`action\`, \`result\`, \`reasonCode\` | Lệnh khóa/thu hồi/giữ/xóa và kết quả. |
-| \`requestId\`, \`traceId\` | Truy chuỗi tác vụ qua nhiều hệ thống. |
-| \`retentionClass\`, \`retentionTrigger\` | Liên kết hồ sơ với lịch lưu giữ thích hợp. |
-| \`approverId\`, \`evidenceRef\` | Truy vết người có thẩm quyền và bằng chứng. |
+| `subjectId`, `engagementId` | Links exact person and employment period. |
+| `sourceSystem`, `sourceEventId` | Identifies Leaver event from authoritative source. |
+| `effectiveAt`, `processedAt`, `verifiedAt` | Separates termination, execution, and target confirmation times. |
+| `targetSystem`, `targetAccountId` | Shows which application account was processed. |
+| `action`, `result`, `reasonCode` | Lock/revoke/retain/delete command and outcome. |
+| `requestId`, `traceId` | Traces task chains across multiple systems. |
+| `retentionClass`, `retentionTrigger` | Associates records with the right retention schedule. |
+| `approverId`, `evidenceRef` | Traces authoritative actor and evidence. |
 
-Ví dụ một bản ghi **xác minh thu hồi tài khoản**; đây là schema nội bộ minh họa:
+Example **account revocation verification** record; this is an illustrative internal schema:
 
 ~~~json
 {
@@ -275,136 +275,136 @@ Ví dụ một bản ghi **xác minh thu hồi tài khoản**; đây là schema 
 }
 ~~~
 
-Không ghi **mật khẩu, session cookie, access token, refresh token, mã MFA hoặc private key** vào log. Khi kiểm toán một lần thu hồi token, lưu ID dẫn xuất hoặc tham chiếu không thể dùng lại và trạng thái thu hồi theo chính sách, không lưu chính token.
+Never record **passwords, session cookies, access tokens, refresh tokens, MFA codes, or private keys** in logs. When auditing token revocation, record a derived ID or non-reusable reference and policy-compliant revocation status, never the token itself.
 
-### 8.2. Nhật ký IdP, SSO và ứng dụng cần kết hợp
+### 8.2. Combining IdP, SSO, and Application Logs
 
-IdP có thể cung cấp bằng chứng tài khoản bị khóa, nhưng **SSO không kiểm soát mọi tài khoản cục bộ hoặc phiên của ứng dụng**. Khi thu hồi qua SCIM, \`active=false\` chỉ thể hiện một thay đổi liên quan tài khoản được gửi/áp dụng tại service provider; phải xem khả năng hệ thống đích để biết phiên/token và dữ liệu nghiệp vụ còn gì.
+The IdP can prove an account was locked, yet **SSO does not control every local account or app session**. During SCIM revocation, `active=false` indicates only an account-status change sent/applied at the service provider; examine target system behavior to see what happens to sessions, tokens, and business data.
 
-Vì vậy, audit cần ghép:
+Therefore, audits should stitch together:
 
-1. Sự kiện Leaver có hiệu lực từ nguồn có thẩm quyền.
-2. Yêu cầu khóa tài khoản, thu hồi nhóm/quyền, credential và session.
-3. Phản hồi SCIM/API và lỗi từ các ứng dụng.
-4. Trạng thái thực tế được đọc lại hoặc đối soát tại đích.
-5. Quyết định phân loại dữ liệu, bàn giao, archive, hold và disposition.
+1. Effective Leaver event from the authoritative source.
+2. Account lock, group/permission, credential, and session revocation requests.
+3. SCIM/API responses and errors from applications.
+4. Actual state read back or reconciled at targets.
+5. Data classification, handover, archive, hold, and disposition decisions.
 
-**Một ticket “Offboarding completed” không đủ bằng chứng** nếu các ứng dụng quan trọng vẫn có tài khoản hoạt động hoặc dữ liệu cần bàn giao chưa được xử lý.
+**An "Offboarding completed" ticket is insufficient evidence** if critical apps still have active accounts or handover data remains unhandled.
 
-## 9. Bản sao lưu và khôi phục dữ liệu sau Leaver
+## 9. Backups and Data Restoration After Leaver
 
-Backup thường có lịch và cơ chế hủy khác dữ liệu đang hoạt động. Việc một hồ sơ hết hạn lưu trong ứng dụng chính không nhất thiết khiến mọi bản backup bị xóa ngay lập tức. Tuy vậy, cần có **chính sách vòng đời backup cụ thể** và biện pháp bảo vệ dữ liệu còn trong backup.
+Backups typically have separate schedules and purge mechanics from active data. Deleting an expired record in the primary app does not necessarily erase every backup copy immediately. Still, a **concrete backup lifecycle policy** and safeguards for backup-resident data are required.
 
-### 9.1. Những yêu cầu tối thiểu
+### 9.1. Minimum Requirements
 
-- Định nghĩa thời gian giữ snapshot/backup theo mục đích phục hồi, yêu cầu pháp lý và khả năng kỹ thuật; tránh giữ vô hạn không có căn cứ.
-- Mã hóa, kiểm soát quyền đọc và theo dõi truy xuất backup, đặc biệt bản sao chứa hồ sơ nhân sự hoặc credential lịch sử.
-- Phân biệt **xóa logic ở hệ thống chính** với việc bản sao còn ở kho backup.
-- Giữ **danh sách sự kiện thu hồi/xóa** có thể phát lại khi phục hồi: tài khoản Leaver không được tự động hoạt động trở lại từ snapshot cũ.
-- Khi một bản sao được phục hồi vào môi trường thử nghiệm hoặc điều tra, áp dụng cách ly truy cập, giới hạn dữ liệu và xóa theo quy trình sau khi hoàn tất.
+- Define snapshot/backup retention durations around recovery goals, legal obligations, and technical capabilities; avoid unbounded retention without basis.
+- Encrypt, restrict read access, and monitor backup access—especially backups holding HR records or historical credentials.
+- Distinguish **logical deletion in primary systems** from copies remaining in backup vaults.
+- Maintain a **replayable list of revocation/deletion events** for restores: Leaver accounts must never automatically become active again from an old snapshot.
+- When restoring a copy to test or forensic environments, enforce access isolation, data minimization, and post-task erasure.
 
-### 9.2. Kịch bản phục hồi đáng chú ý
+### 9.2. Notable Restoration Scenario
 
-Ngày 30/11, tài khoản Lan đã bị vô hiệu hóa. Ngày 05/12, một ứng dụng gặp sự cố và được khôi phục từ backup chụp ngày 25/11, khi tài khoản Lan vẫn đang hoạt động.
+On November 30, Lan's account is disabled. On December 5, an application fails and is restored from a November 25 backup, when Lan's account was still active.
 
-Nếu hệ thống cho phép đăng nhập ngay sau khi phục hồi mà không **đối soát lại trạng thái danh tính/quyền hiện hành**, Lan có thể lấy lại quyền trái phép. Quy trình phục hồi cần:
+If the system allows logins right after restoration without **re-reconciling current identity/access state**, Lan could regain unauthorized access. Recovery procedures must:
 
-1. Cách ly hoặc hạn chế truy cập sau restore cho tới khi các kiểm soát thiết yếu được xác nhận.
-2. Đồng bộ lại trạng thái Leaver, các quyền/nhóm đã thu hồi và thay đổi credential từ nguồn có thẩm quyền.
-3. Xác minh token, phiên và tài khoản cục bộ không được khôi phục thành khả dụng.
-4. Kiểm tra dữ liệu đã có quyết định xóa/hạn chế xử lý; xử lý lại theo chính sách và giới hạn kỹ thuật.
-5. Ghi bằng chứng xác minh trước khi đưa ứng dụng trở lại phục vụ.
+1. Isolate or restrict access post-restore until essential controls are confirmed.
+2. Re-sync Leaver status, revoked permissions/groups, and credential changes from authoritative sources.
+3. Verify tokens, sessions, and local accounts were not restored to usable states.
+4. Check data flagged for deletion/restriction; reapply handling within policy and technical limits.
+5. Record verification evidence before returning the application to service.
 
-Backup phục vụ **khả năng phục hồi**, không phải cách bỏ qua quyết định xóa dữ liệu hoặc mở lại quyền của người đã rời tổ chức.
+Backups serve **resilience**, not a loophole to bypass data deletion decisions or reopen departed users' access.
 
-## 10. Xóa, hủy hoặc ẩn danh hóa khi hết hạn
+## 10. Deleting, Destroying, or Anonymizing Upon Expiration
 
-Khi đến thời điểm xử lý cuối (*disposition*), hệ thống phải kiểm tra xem có còn căn cứ giữ dữ liệu hoặc hold hợp lệ hay không.
+When reaching final *disposition*, systems must check whether any retention basis or valid hold still applies.
 
-| Phương thức | Dùng khi | Điều cần xác minh |
+| Method | When to use | What to verify |
 | --- | --- | --- |
-| **Xóa tại nguồn** | Hồ sơ hết thời hạn lưu và không còn căn cứ xử lý. | Trạng thái bản ghi/đối tượng không còn, log hành động, bản sao phụ thuộc được xử lý theo quy trình. |
-| **Hủy an toàn** | Vật mang tin hoặc dữ liệu đặc biệt cần tiêu hủy. | Phương pháp phù hợp độ nhạy, bằng chứng người chịu trách nhiệm. |
-| **Ẩn danh hóa** | Vẫn cần số liệu phân tích nhưng không cần nhận diện cá nhân. | Khả năng tái nhận diện đã được đánh giá; thuộc tính liên kết và dữ liệu phụ không phá vỡ mục tiêu. |
-| **Giả danh hóa** | Cần hạn chế lộ danh tính nhưng vẫn cần liên kết có kiểm soát. | Khóa ánh xạ được bảo vệ; dữ liệu vẫn phải chịu quản trị phù hợp. |
-| **Chuyển sang kho lưu trữ khác** | Còn mục đích và căn cứ lưu dài hạn với mức truy cập thấp hơn. | Chính sách kho mới, người được đọc, thời hạn và khả năng truy xuất. |
+| **Source deletion** | Record reached retention end with no remaining processing basis. | Object/record no longer exists, action logged, dependent copies processed per workflow. |
+| **Secure destruction** | Physical media or specialized sensitive data requiring destruction. | Method matches sensitivity; accountable actor evidence recorded. |
+| **Anonymization** | Analytical metrics still needed without personal identification. | Re-identification risk assessed; linking attributes and auxiliary data do not defeat anonymity. |
+| **Pseudonymization** | Need to restrict identity exposure while retaining controlled linkage. | Mapping key protected; data still governed appropriately. |
+| **Transfer to another archive** | Long-term retention basis remains at lower access tier. | New repository policies, authorized readers, duration, and retrievability. |
 
-Không coi **đổi tên file**, **ẩn khỏi giao diện**, **xóa link chia sẻ** hoặc **disable account** là xóa dữ liệu. Ngược lại, không xóa hồ sơ kiểm toán cần thiết chỉ để “dọn sạch” tài khoản nhanh.
+Never equate **renaming files**, **hiding from UI**, **removing share links**, or **disabling accounts** with data deletion. Conversely, never delete required audit records just to quickly "wipe clean" an account.
 
-### 10.1. Các trường hợp không thể xóa ngay
+### 10.1. Cases Where Immediate Deletion Is Impossible
 
-Với một số nền tảng SaaS hoặc backup bất biến, xóa từng bản ghi có thể không khả thi tức thời. Tổ chức cần ghi rõ:
+In some SaaS platforms or immutable backups, deleting individual records immediately may be technically infeasible. Document clearly:
 
-- Bản sao nào còn tồn tại và thời gian xử lý dự kiến theo khả năng hệ thống.
-- Biện pháp hạn chế truy cập, mã hóa và ngăn dùng dữ liệu ngoài mục đích được phép trong giai đoạn chờ.
-- Cách xác minh dữ liệu được loại bỏ ở kỳ hết hạn kế tiếp hoặc khi backup tự hết vòng đời.
-- Người chịu trách nhiệm, yêu cầu quản trị/tuân thủ còn mở và bằng chứng hoàn tất.
+- Which copies remain and expected resolution timeline per system capabilities.
+- Access-restriction, encryption, and misuse-prevention controls during the waiting period.
+- How removal will be verified at next expiration or natural backup rollover.
+- Accountable owner, open governance/compliance requirements, and completion evidence.
 
-Không tuyên bố **“đã xóa khỏi mọi nơi”** nếu mới xóa ở ứng dụng chính mà chưa xác minh được các bản sao thuộc phạm vi.
+Never claim **"deleted everywhere"** if deletion happened only in the primary app without verifying in-scope copies.
 
-## 11. Trường hợp tài khoản dịch vụ và quyền truy cập đặc biệt
+## 11. Service Accounts and Privileged Access Cases
 
-Một nhân viên nghỉ việc có thể đứng tên owner của **service account**, service principal, CI/CD pipeline, bot hoặc ứng dụng sản xuất. Những đối tượng này là **danh tính phi con người** và có thể vẫn cần tồn tại sau Leaver để dịch vụ vận hành.
+A departing employee may be named owner of a **service account**, service principal, CI/CD pipeline, bot, or production app. These are **non-human identities** and often must persist post-Leaver to keep services running.
 
-Quy trình cần:
+The workflow should:
 
-1. Kiểm kê các workload/service account do Leaver tạo hoặc quản lý; xác định chủ sở hữu nghiệp vụ và kỹ thuật hiện tại.
-2. Chuyển owner sang người/nhóm hợp lệ theo phê duyệt; phân tách **người chịu trách nhiệm** với **danh tính kỹ thuật thực thi**.
-3. Kiểm tra quyền của service account theo **least privilege** và thời hạn cần thiết.
-4. Xoay hoặc thu hồi secret/certificate/token nếu Leaver từng biết hoặc có thể truy cập chúng, theo đánh giá rủi ro và chính sách.
-5. Nếu dịch vụ không còn cần, thực hiện kế hoạch dừng và thu hồi quyền/credential, giữ dữ liệu nghiệp vụ cần thiết theo lịch.
-6. Ghi log việc chuyển owner, thay đổi quyền, xoay bí mật và kết quả kiểm tra hoạt động.
+1. Inventory workloads/service accounts created or managed by the Leaver; identify current business and technical owners.
+2. Transfer ownership to a valid person/group per approval; separate the **accountable human** from the **executing technical identity**.
+3. Review service account permissions against **least privilege** and required duration.
+4. Rotate or revoke secrets/certificates/tokens if the Leaver knew or could access them, based on risk assessment and policy.
+5. If a service is no longer needed, execute a decommissioning plan revoking permissions/credentials while retaining needed business data per schedule.
+6. Log ownership transfers, permission changes, secret rotations, and operational test results.
 
-Với **PAM/break-glass**, cần thu hồi quyền mượn tài khoản đặc quyền, phiên quản trị, khóa SSH, chứng chỉ và quyền khẩn cấp mà Leaver có thể sử dụng. Không giữ credential sử dụng được chỉ vì muốn bảo toàn khả năng kiểm toán các phiên cũ; lưu **metadata và bản ghi phiên được phép** theo chính sách riêng.
+For **PAM/break-glass**, revoke privileged account checkout rights, admin sessions, SSH keys, certificates, and emergency access usable by the Leaver. Never keep usable credentials just to preserve auditability of old sessions; retain **permitted metadata and session recordings** under dedicated policy.
 
-## 12. Rủi ro bảo mật và quyền riêng tư trong quá trình lưu giữ
+## 12. Security and Privacy Risks During Retention
 
-| Rủi ro | Ví dụ | Kiểm soát khuyến nghị |
+| Risk | Example | Recommended control |
 | --- | --- | --- |
-| **Giữ tài khoản để lấy dữ liệu** | Manager dùng mật khẩu của nhân viên đã nghỉ để đọc file. | Khóa tài khoản đúng hạn, chuyển dữ liệu qua cơ chế owner/export có phê duyệt. |
-| **Giữ dữ liệu quá hạn** | Lưu toàn bộ hộp thư vô thời hạn vì “có thể cần”. | Retention schedule theo mục đích, rà soát định kỳ và disposition tự động có kiểm soát. |
-| **Xóa quá sớm** | Xóa hồ sơ giao dịch chưa hết nghĩa vụ chứng minh. | Tra lịch lưu giữ, kiểm tra hold, phê duyệt disposition theo loại hồ sơ. |
-| **Lộ dữ liệu cá nhân** | Chuyển toàn bộ mailbox cho quản lý mới. | Xác định phạm vi dữ liệu công việc, phê duyệt truy xuất có chọn lọc, ghi log. |
-| **Tài khoản mồ côi tại SaaS** | IdP khóa nhưng app còn local account. | Inventory, SCIM/API và xác minh tài khoản thực tế tại đích. |
-| **Phiên/token còn hiệu lực** | API key của người nghỉ vẫn đọc dữ liệu sau ngày Leaver. | Thu hồi/xoay credential, kiểm tra phiên và đường truy cập ngoài SSO. |
-| **Restore quyền từ backup** | Snapshot cũ mở lại tài khoản đã bị khóa. | Đồng bộ lại trạng thái JML, kiểm tra quyền trước khi phục vụ. |
-| **Hold không được gỡ** | Dữ liệu bị giữ vô hạn sau khi vụ việc đã kết thúc. | Chủ hold, kỳ rà soát, cơ chế gỡ và tính lại hạn xóa. |
-| **Sai owner dữ liệu** | Tài liệu dự án chuyển cho người không có thẩm quyền. | Bàn giao dựa trên phân loại, phạm vi cần biết và phê duyệt. |
-| **Mất dấu kiểm toán** | Xóa user ID khiến log không còn đối chiếu được. | Giữ liên kết tối thiểu, bảo vệ ánh xạ và lịch sử theo thời hạn hợp lệ. |
+| **Keeping accounts to retrieve data** | Manager uses departed employee's password to read files. | Lock account on time; transfer data via approved owner/export flows. |
+| **Over-retaining data** | Keeping entire mailboxes forever "just in case." | Purpose-driven retention schedule, periodic reviews, controlled auto-disposition. |
+| **Premature deletion** | Deleting transaction records before proof obligations expire. | Check retention schedule, verify holds, approve disposition by record class. |
+| **Personal data exposure** | Handing entire mailbox to new manager. | Scope work data, approve selective access, log retrievals. |
+| **Orphan SaaS accounts** | IdP locked yet app retains local account. | Inventory, SCIM/API, and actual target account verification. |
+| **Still-valid sessions/tokens** | Departed person's API key keeps reading data post-Leaver. | Revoke/rotate credentials, inspect sessions and non-SSO access paths. |
+| **Restoring permissions from backups** | Old snapshot reopens locked accounts. | Re-sync JML state, verify permissions before serving traffic. |
+| **Unreleased holds** | Data retained forever after case closure. | Hold owner, review cadence, release workflow, and recalculated expiry. |
+| **Wrong data owner** | Project files transferred to unauthorized person. | Hand over based on classification, need-to-know scope, and approval. |
+| **Broken audit trails** | Deleting user ID makes logs uncorrelatable. | Keep minimal link, protect mapping and history for valid periods. |
 
-**Hai sai lầm đối nghịch đều gây hại:** giữ quá nhiều dữ liệu và quyền làm tăng nguy cơ lạm dụng; xóa không có phân loại làm mất hồ sơ mà tổ chức vẫn có trách nhiệm bảo quản. Giải pháp là kiểm soát theo **loại hồ sơ, mục đích và thời hạn**, đồng thời tách rõ quyền truy cập khỏi vòng đời bản ghi.
+**Both opposite errors cause harm:** keeping too much data and access increases abuse risk; indiscriminate deletion destroys records the organization remains obligated to preserve. The solution is governing by **record class, purpose, and duration**, while cleanly separating access rights from record lifecycles.
 
-## 13. Ví dụ triển khai: nhân viên nghỉ nhưng dự án vẫn đang hoạt động
+## 13. Implementation Example: Employee Leaves While Project Continues
 
-**Bối cảnh:** Minh là nhân viên kỹ thuật, kết thúc quan hệ lao động lúc **17:00 ngày 30/11** (giờ Việt Nam). Minh từng quản lý repository, chia sẻ tài liệu dự án, phê duyệt một số thay đổi hạ tầng và làm owner của service account chạy báo cáo. Tổ chức cần tiếp tục vận hành dự án và giữ bằng chứng thay đổi hệ thống theo lịch đã phê duyệt.
+**Context:** Minh is a technical employee whose employment ends at **17:00 on November 30** (Vietnam time). Minh managed repositories, shared project documents, approved infrastructure changes, and owned a reporting service account. The organization must keep the project operating and preserve system-change evidence per approved schedules.
 
-| Hạng mục | Hành động sau Leaver | Bằng chứng cần có |
+| Item | Post-Leaver action | Required evidence |
 | --- | --- | --- |
-| **IdP/SSO và VPN** | Vô hiệu hóa đăng nhập đúng hạn; thu hồi phiên/token theo khả năng. | Thời điểm, tài khoản và kết quả xác minh. |
-| **Git/repository** | Thu hồi tài khoản, SSH key và PAT cá nhân; chuyển maintainer; giữ commit history. | Log thu hồi credential, người nhận quyền, lịch sử commit còn nguyên. |
-| **Cloud drive** | Phân loại tài liệu dự án, chuyển owner cho nhóm dự án, hạn chế nội dung không cần thiết. | Danh sách hồ sơ được bàn giao và phê duyệt. |
-| **ERP/phê duyệt** | Chuyển yêu cầu đang chờ theo policy; giữ tên người phê duyệt giao dịch quá khứ. | Workflow trước/sau và audit trail. |
-| **Service account báo cáo** | Gán owner mới, rà soát scope và xoay secret phù hợp. | Ticket, owner mới, kiểm tra job tiếp tục chạy. |
-| **Hồ sơ nhân sự** | HR lưu các bản ghi thuộc phạm vi bắt buộc theo lịch. | Loại hồ sơ, căn cứ, người được đọc và thời hạn. |
-| **Log IAM/Security** | Giữ chứng cứ cấp/thu hồi quyền trong thời hạn được phê duyệt. | Trace ID, đối soát từng app, lịch retention. |
-| **Backup** | Áp dụng lịch lưu backup; ngăn quyền Minh phục hồi khi restore. | Quy trình khôi phục và kết quả kiểm tra. |
+| **IdP/SSO and VPN** | Disable login on time; revoke sessions/tokens where possible. | Timestamp, account, and verification outcome. |
+| **Git/repositories** | Revoke account, SSH keys, and personal PATs; change maintainer; preserve commit history. | Credential revocation log, successor owner, intact commit history. |
+| **Cloud drive** | Classify project files, transfer ownership to project team, restrict unnecessary content. | Handover file list and approval. |
+| **ERP/approvals** | Reassign pending requests per policy; keep historical approver names. | Before/after workflows and audit trail. |
+| **Reporting service account** | Assign new owner, review scope, and rotate appropriate secrets. | Ticket, new owner, check that job continues running. |
+| **HR records** | HR retains mandatory scoped records per schedule. | Record class, basis, authorized readers, duration. |
+| **IAM/Security logs** | Retain grant/revocation evidence for approved period. | Trace ID, per-app reconciliation, retention schedule. |
+| **Backups** | Apply backup schedule; prevent Minh's access from restoring. | Restore procedure and test results. |
 
-### 13.1. Thử một tình huống lỗi
+### 13.1. Testing a Failure Scenario
 
-Ngày 02/12, bộ phận dự án phát hiện tài liệu của Minh không thể mở vì owner đã bị xóa khỏi SaaS. Một người đề xuất **kích hoạt lại tài khoản Minh** để tải file. Đây là giải pháp có nguy cơ tái tạo đường truy cập không còn hợp lệ.
+On December 2, the project team finds Minh's documents cannot be opened because the owner was deleted from SaaS. Someone suggests **reactivating Minh's account** to download the files. That solution risks recreating an invalid access path.
 
-Cách xử lý phù hợp:
+Proper handling:
 
-1. Xác định loại tài liệu và chủ dữ liệu; xác minh có mục đích tiếp tục sử dụng hợp lệ.
-2. Kiểm tra chức năng admin/transfer ownership/export của SaaS; cho phép người được ủy quyền trích xuất hoặc đổi owner theo quy trình.
-3. Nếu app yêu cầu tài khoản ở trạng thái nhất định để bàn giao, xử lý trong môi trường/quyền quản trị kiểm soát đặc biệt và chỉ khi được phê duyệt theo chính sách; không trả lại credential cho Leaver.
-4. Ghi log thao tác, chuyển quyền cho nhóm dự án và tiếp tục để đường truy cập của Minh bị vô hiệu hóa.
-5. Đối soát các ứng dụng tương tự để tránh lặp lại lỗi thiếu bước bàn giao.
+1. Identify document type and data owner; verify valid ongoing business need.
+2. Check SaaS admin/transfer-ownership/export features; let authorized personnel extract or reassign ownership via workflow.
+3. If the app requires an account in a specific state to transfer, process within tightly controlled admin tools/permissions only when approved under policy; never return credentials to the Leaver.
+4. Log actions, transfer rights to the project team, and keep Minh's access paths disabled.
+5. Audit similar apps to prevent repeating missing-handover gaps.
 
-### 13.2. Ví dụ chuỗi trạng thái nghiệp vụ
+### 13.2. Illustrative Business State Chain
 
 ~~~text
-HRIS: TERMINATED (30/11 17:00 +07:00)
+HRIS: TERMINATED (11/30 17:00 +07:00)
     -> IGA: LEAVER_CASE_OPENED
     -> IdP: account disabled (verified)
     -> App A: SCIM disable (verified)
@@ -417,39 +417,39 @@ HRIS: TERMINATED (30/11 17:00 +07:00)
     -> Deletion/retention outcome: verified and recorded
 ~~~
 
-Quy trình **thu hồi quyền** có thể hoàn tất sớm hơn quy trình **lưu giữ/xóa dữ liệu**. Cần quản lý hai luồng trạng thái riêng để tránh “Leaver chưa hoàn thành” bị hiểu là người đã nghỉ vẫn được phép đăng nhập.
+The **access-revocation** workflow may finish earlier than the **data retention/deletion** workflow. Manage both status tracks separately so "Leaver incomplete" is never misread as the departed person still being allowed to log in.
 
-## 14. Kiểm toán và đo lường việc lưu giữ dữ liệu cần thiết
+## 14. Auditing and Measuring Necessary Data Retention
 
-Để chứng minh quy trình hoạt động đúng, tổ chức cần biết **dữ liệu nào được giữ**, **ai có thẩm quyền**, **hạn xử lý**, **ai đã truy cập** và **đã xóa/hủy khi hết căn cứ hay chưa**.
+To prove the workflow functions properly, an organization must know **which data is kept**, **who holds authority**, **disposition deadlines**, **who accessed it**, and **whether expired data was deleted/destroyed**.
 
-| Chỉ số | Cách đo gợi ý | Mục đích |
+| Metric | Suggested measurement | Purpose |
 | --- | --- | --- |
-| **Tỷ lệ Leaver được kiểm kê dữ liệu đầy đủ** | Số Leaver có danh mục tài sản, ứng dụng, hồ sơ và owner trong phạm vi ÷ tổng Leaver phải kiểm tra. | Giảm bỏ sót dữ liệu/quyền. |
-| **Tỷ lệ bản ghi có retention class hợp lệ** | Bản ghi cần quản lý có class, owner và trigger hợp lệ ÷ tổng bản ghi trong phạm vi. | Phát hiện dữ liệu giữ không có căn cứ. |
-| **Tỷ lệ chuyển giao hoàn tất đúng hạn** | Tài sản công việc đã chuyển đúng owner và xác minh ÷ tổng tài sản cần bàn giao. | Giữ liên tục hoạt động. |
-| **Tỷ lệ tài khoản Leaver đã vô hiệu hóa ở đích** | Tài khoản đã xác minh disabled/revoked ÷ tổng tài khoản phải thu hồi. | Kiểm soát quyền truy cập tồn dư. |
-| **Số hồ sơ quá hạn lưu** | Bản ghi đã tới hạn disposition mà không có hold/căn cứ khác, vẫn chưa xử lý. | Tránh giữ dữ liệu không cần thiết. |
-| **Tỷ lệ hold được rà soát đúng kỳ** | Hold được đánh giá bởi owner có thẩm quyền ÷ tổng hold tới hạn rà soát. | Ngăn hold vô thời hạn. |
-| **Tỷ lệ disposition có bằng chứng** | Các tác vụ xóa/ẩn danh/hủy có kết quả được xác minh ÷ tổng tác vụ đến hạn. | Nâng khả năng giải trình. |
-| **Số trường hợp restore làm sai trạng thái Leaver** | Tài khoản hoặc quyền Leaver hoạt động lại sau restore. | Đánh giá an toàn khôi phục. |
-| **Tỷ lệ yêu cầu truy cập dữ liệu lưu được phê duyệt** | Lượt đọc/xuất dữ liệu lưu có căn cứ, phê duyệt và audit log phù hợp ÷ tổng lượt yêu cầu thuộc phạm vi. | Bảo vệ dữ liệu nhạy cảm. |
+| **Leaver data inventory completeness rate** | Leavers with inventoried assets, apps, records, and owners ÷ total Leavers in scope. | Reduce missed data/permissions. |
+| **Valid retention-class record rate** | Managed records with valid class, owner, and trigger ÷ total records in scope. | Detect unjustified retained data. |
+| **On-time handover completion rate** | Work assets transferred to right owner and verified ÷ total assets needing handover. | Maintain business continuity. |
+| **Target-disabled Leaver account rate** | Accounts verified disabled/revoked ÷ total accounts requiring revocation. | Control residual access. |
+| **Overdue-retention record count** | Records past disposition deadline without hold/other basis still unprocessed. | Prevent unnecessary retention. |
+| **Timely hold review rate** | Holds reviewed by authoritative owner ÷ total holds due for review. | Prevent indefinite holds. |
+| **Evidenced disposition rate** | Deletion/anonymization/destruction tasks with verified outcomes ÷ total due tasks. | Strengthen accountability. |
+| **Restore-induced Leaver drift count** | Leaver accounts or permissions reactivated after backup restore. | Evaluate restoration safety. |
+| **Approved retained-data access rate** | Justified, approved, and audit-logged reads/exports ÷ total scoped requests. | Protect sensitive data. |
 
-Mỗi chỉ số cần có phạm vi, chủ sở hữu và ngưỡng theo mức rủi ro. **Không thể kết luận hệ thống đã xóa mọi dữ liệu** chỉ từ việc một job trả về \`SUCCESS\`; cần kiểm chứng kết quả, hiểu giới hạn backup và ghi nhận các ngoại lệ.
+Each metric needs scope, owner, and risk-based thresholds. **Never conclude all data was deleted** simply because a job returned `SUCCESS`; verify outcomes, understand backup limits, and document exceptions.
 
-## 15. Checklist thực hành khi xử lý Leaver
+## 15. Practical Checklist for Leaver Processing
 
-1. **Nguồn có thẩm quyền:** đã xác nhận đúng chủ thể, loại quan hệ và thời điểm Leaver có hiệu lực chưa?
-2. **Truy cập:** đã vô hiệu hóa IdP và các tài khoản ứng dụng, thu hồi quyền, credential, phiên, token và tài khoản đặc quyền theo phạm vi chưa?
-3. **Phân loại:** đã kiểm kê hồ sơ HR, nghiệp vụ, mailbox, log, service account, bản sao và backup liên quan chưa?
-4. **Căn cứ:** mỗi nhóm hồ sơ cần giữ đã có mục đích, chủ sở hữu và retention schedule được phê duyệt chưa?
-5. **Bàn giao:** tài liệu và trách nhiệm vận hành được chuyển cho owner hợp lệ, có bảo toàn lịch sử, không mở lại quyền Leaver chưa?
-6. **Quyền riêng tư:** có giới hạn quyền đọc mailbox/dữ liệu cá nhân và ghi vết các lần truy xuất không?
-7. **Audit:** có liên kết được sự kiện HRIS, lệnh SCIM/API, xác minh thu hồi quyền, quyết định giữ/xóa và tác vụ ngoại lệ không?
-8. **Hold:** có cơ chế đặt, giám sát, gỡ yêu cầu bảo toàn chứng cứ với phạm vi và người chịu trách nhiệm rõ ràng không?
-9. **Backup/restore:** có biện pháp ngăn tài khoản và quyền cũ được khôi phục từ snapshot không?
-10. **Disposition:** dữ liệu hết thời hạn đã được xóa/hủy/ẩn danh theo quy trình, có đối soát bản sao và bằng chứng kết quả chưa?
-11. **Service account:** có chuyển owner, rà soát secret và đóng workload không còn cần thiết không?
-12. **Kiểm soát ngoại lệ:** tài khoản chưa thu hồi, dữ liệu chưa phân loại và tác vụ xóa thất bại có owner, hạn xử lý và cảnh báo không?
+1. **Authoritative source:** Are exact subject, relationship type, and Leaver effective timestamp confirmed?
+2. **Access:** Are IdP and app accounts disabled, and scoped permissions, credentials, sessions, tokens, and privileges revoked?
+3. **Classification:** Are HR records, business files, mailboxes, logs, service accounts, copies, and backups inventoried?
+4. **Basis:** Does every record group requiring retention have an approved purpose, owner, and retention schedule?
+5. **Handover:** Are documents and operational responsibilities transferred to valid owners, preserving history without reopening Leaver access?
+6. **Privacy:** Is access to mailboxes/personal data restricted and retrieval logged?
+7. **Audit:** Are HRIS events, SCIM/API commands, revocation verifications, retain/delete decisions, and exception tasks linked?
+8. **Holds:** Is there a mechanism to place, monitor, and lift preservation holds with clear scope and owners?
+9. **Backup/restore:** Are controls in place to prevent old accounts and permissions from being restored from snapshots?
+10. **Disposition:** Is expired data deleted/destroyed/anonymized per workflow, with copies reconciled and outcome evidence stored?
+11. **Service accounts:** Are owners transferred, secrets reviewed, and unneeded workloads closed?
+12. **Exception governance:** Do unrevoked accounts, unclassified data, and failed deletions have owners, deadlines, and alerts?
 
-**Ghi nhớ:** Trong **Leaver lifecycle**, dữ liệu cần thiết có thể tiếp tục tồn tại vì nghĩa vụ hoặc mục đích hợp lệ, còn **quyền truy cập của người đã rời tổ chức phải chấm dứt theo chính sách**. Lưu giữ đúng nghĩa là phân loại hồ sơ, xác định căn cứ và thời hạn, bàn giao tài sản công việc hợp lệ, bảo vệ dữ liệu còn lưu, đối soát quyền đã thu hồi và xóa/hủy khi hết căn cứ. Cách tiếp cận này vừa duy trì khả năng vận hành và kiểm toán, vừa hạn chế dữ liệu dư thừa và truy cập tồn dư.
+**Key Takeaway:** In the **Leaver lifecycle**, necessary data may continue to exist for valid obligations or purposes, while **the departing person's access rights must end per policy**. Proper retention means classifying records, defining bases and durations, handing over valid work assets, protecting retained data, reconciling revoked access, and deleting/destroying when no basis remains. This approach sustains operations and auditability while curbing surplus data and residual access.

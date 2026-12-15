@@ -1,148 +1,148 @@
-# Đánh giá token còn được API chấp nhận sau thu hồi
+# Evaluating Whether Tokens Remain Accepted by APIs After Revocation
 
-## 1. Vấn đề cần chứng minh
+## 1. The Problem That Must Be Proven
 
-Một quản trị viên đã logout user, thu hồi token hoặc vô hiệu hóa client trong Keycloak, nhưng request tới API vẫn trả kết quả thành công. Đây có thể là giới hạn đã biết của kiến trúc, cache chưa cập nhật, thao tác thu hồi chưa đúng phạm vi hoặc lỗi thực thi tại API. Chỉ nhìn trạng thái trong Admin Console không đủ để phân biệt.
+An administrator has logged out a user, revoked a token, or disabled a client in Keycloak, yet requests to an API still succeed. This may be a known architectural limitation, an unrefreshed cache, an incorrectly scoped revocation operation, or an enforcement bug at the API. Looking only at the status in the Admin Console is not enough to distinguish these causes.
 
-Mục tiêu của bài học là đánh giá bằng chứng: token nào đã được xử lý, API nào còn chấp nhận, trong khoảng thời gian nào và vì sao. Nội dung áp dụng cho Keycloak cùng các API ở bất kỳ ngôn ngữ/framework nào; trọng tâm là giao thức, trạng thái và đường xác minh thực tế.
+The objective of this lesson is to evaluate evidence: which tokens were handled, which APIs still accept them, over what time window, and why. The content applies to Keycloak together with APIs in any language/framework; the focus is on protocols, state, and actual verification paths.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt logout, token revocation, session revocation, disable user/client và thay credentials.
-- Xác định API kiểm tra JWT cục bộ, gọi introspection hay dùng một cơ chế trạng thái khác.
-- Thiết kế thí nghiệm thu hồi có baseline, token đối chứng và mốc thời gian rõ ràng.
-- Đọc đúng kết quả introspection, HTTP status và log quyết định truy cập.
-- Đo cửa sổ API còn chấp nhận token và đề xuất biện pháp thu hẹp theo rủi ro.
+- Distinguish logout, token revocation, session revocation, disabling a user/client, and rotating credentials.
+- Identify whether an API verifies JWTs locally, calls introspection, or uses another state mechanism.
+- Design a revocation experiment with a baseline, control tokens, and clear timestamps.
+- Correctly interpret introspection results, HTTP statuses, and access-decision logs.
+- Measure the window during which APIs still accept tokens and propose narrowing measures based on risk.
 
-Ví dụ dùng realm `workforce`, client ứng dụng `portal` và resource server `orders-api`. Đây là cấu hình minh họa. Các hành vi cụ thể cần được kiểm chứng ở đúng phiên bản Keycloak, thư viện xác minh, gateway và topology đang triển khai.
+Examples use the `workforce` realm, application client `portal`, and resource server `orders-api`. This is an illustrative configuration. Specific behaviors must be verified on the exact Keycloak version, verification library, gateway, and deployed topology.
 
-## 2. “Thu hồi” có thể là nhiều thao tác khác nhau
+## 2. “Revocation” Can Mean Different Operations
 
-| Thao tác | Mục tiêu trực tiếp | Điều không nên mặc định |
+| Operation | Direct Target | What Should Not Be Assumed |
 | --- | --- | --- |
-| Xóa cookie/phiên ở ứng dụng | Kết thúc đăng nhập cục bộ | Token đã phát hành tại Keycloak đều mất hiệu lực ở mọi API |
-| Logout phiên SSO | Kết thúc phiên đăng nhập liên quan | Mọi JWT access token đã phát hành bị API cục bộ từ chối ngay |
-| Gọi token revocation endpoint | Thu hồi token/grant theo khả năng và chính sách server | HTTP thành công chứng minh mọi resource server đã cập nhật |
-| Thu hồi phiên của user | Ngăn tiếp tục dùng phiên theo trạng thái mới | Mọi API đều tra cứu trạng thái phiên ở mỗi request |
-| Disable user | Chặn khả năng theo trạng thái user | Token cũ tự thay đổi nội dung hoặc chữ ký |
-| Disable client | Ngăn/giới hạn hoạt động client theo cấu hình | Mọi token cũ của client tự biến mất khỏi các API |
-| Đổi client secret hoặc khóa client | Ngăn xác thực client bằng credentials cũ | Access token đã cấp tự mất hiệu lực |
-| Gỡ role | Thay đổi quyền nguồn của user | Claim role trong JWT cũ được sửa lại |
-| Cập nhật not-before policy | Đặt mốc thu hồi theo phạm vi hỗ trợ | Thư viện JWT bất kỳ tự biết mốc mới |
+| Delete application cookies/sessions | End local login | All tokens issued at Keycloak are invalidated across all APIs |
+| Logout SSO session | End the related login session | All issued JWT access tokens are immediately rejected by local APIs |
+| Call token revocation endpoint | Revoke tokens/grants per server capabilities and policy | HTTP success proves every resource server has updated |
+| Revoke user sessions | Prevent continued session use under new state | Every API looks up session state on every request |
+| Disable user | Block capability based on user state | Old tokens automatically change their contents or signature |
+| Disable client | Prevent/limit client activity per configuration | All old tokens for that client vanish from APIs |
+| Rotate client secret or client key | Prevent client authentication with old credentials | Already-issued access tokens automatically lose validity |
+| Remove role | Change user's source permissions | Role claims inside old JWTs are rewritten |
+| Update not-before policy | Set a revocation cutoff within supported scopes | Any arbitrary JWT library automatically knows the new cutoff |
 
-Trong Keycloak, tài liệu phân biệt việc sign out sessions với xử lý access token còn lưu hành; cơ chế đẩy revocation policy cũng phụ thuộc client tích hợp có hỗ trợ. [Session revocation và giới hạn tại client](https://www.keycloak.org/docs/latest/server_admin/index.html#_sessions)
+In Keycloak, documentation distinguishes signing out sessions from handling circulating access tokens; pushing revocation policies also depends on whether integrated clients support it. [Session revocation and client-side limits](https://www.keycloak.org/docs/latest/server_admin/index.html#_sessions)
 
-Trước khi điều tra, viết chính xác thao tác đã thực hiện, đối tượng đích, realm, thời điểm và kết quả. Câu “đã revoke user” không cho biết đang nói về phiên, consent, offline access hay một token cụ thể.
+Before investigating, write down the exact operation executed, target object, realm, timestamp, and outcome. Saying “revoked the user” does not specify whether you mean sessions, consent, offline access, or a particular token.
 
-## 3. Vì sao token đã thu hồi vẫn có thể qua API?
+## 3. Why Can a Revoked Token Still Pass an API?
 
-### 3.1. JWT cục bộ không tự hỏi trạng thái hiện tại
+### 3.1. Local JWTs Do Not Automatically Query Current State
 
-Một API có thể xác minh JWT theo các bước:
+An API may verify a JWT in these steps:
 
 ```text
-Chữ ký hợp lệ theo khóa tin cậy
-    + issuer đúng
-    + audience đúng
-    + thời hạn và các ràng buộc token hợp lệ
-    + scope/role và quyền nghiệp vụ đủ
-        -> chấp nhận request
+Valid signature under a trusted key
+    + correct issuer
+    + correct audience
+    + valid lifetime and token constraints
+    + sufficient scope/role and business permissions
+        -> accept request
 ```
 
-Nếu đường xử lý không hỏi Keycloak hoặc một kho trạng thái thu hồi, API chỉ biết thông tin trong token và cấu hình cục bộ. Một thao tác thay đổi trạng thái ở Keycloak không làm thay đổi chuỗi JWT đã phát hành.
+If the processing path does not query Keycloak or a revocation state store, the API only knows what is inside the token and its local configuration. A state-changing operation in Keycloak does not alter an already-issued JWT string.
 
-Các claim `exp`, `nbf`, `iat` có ngữ nghĩa khác nhau. `exp` là thời điểm hết hạn; `nbf` là thời điểm chưa được dùng trước đó; `iat` mô tả thời điểm phát hành. Chúng không tự mang một danh sách thu hồi cập nhật theo thời gian. [Các registered claims của JWT, RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html)
+The `exp`, `nbf`, and `iat` claims have distinct semantics. `exp` is expiration time; `nbf` is the not-before time; `iat` describes issuance time. They do not inherently carry a revocation list updated over time. [Registered JWT claims, RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html)
 
-Không nhầm claim `nbf` bên trong token với một not-before/revocation policy mới được đặt ở Keycloak. Token cũ không tự được viết lại để chứa mốc chính sách vừa thay đổi.
+Do not confuse the `nbf` claim inside a token with a new not-before/revocation policy set in Keycloak. Old tokens are not automatically rewritten to contain a newly modified policy cutoff.
 
-### 3.2. Introspection cung cấp trạng thái nhưng có độ trễ
+### 3.2. Introspection Provides State but Introduces Latency
 
-Một đường kiểm tra khác:
+Another verification path:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as API/Gateway
-    participant S as Cache kiểm tra token
+    participant S as Token Verification Cache
     participant K as Keycloak
     C->>A: Bearer access token
-    A->>S: Có kết quả còn được dùng theo policy?
-    alt Cache miss hoặc cần kiểm tra mới
-        A->>K: Introspection có xác thực client
-        K-->>A: active và metadata được phép trả
-        A->>S: Lưu kết quả theo TTL/policy
-    else Có kết quả cache hợp lệ
-        S-->>A: Kết quả đã lưu
+    A->>S: Is a policy-usable cached result available?
+    alt Cache miss or fresh check needed
+        A->>K: Client-authenticated introspection
+        K-->>A: active and permitted metadata
+        A->>S: Store result per TTL/policy
+    else Valid cached result present
+        S-->>A: Stored result
     end
-    A->>A: Kiểm tra audience/scope và quyền nghiệp vụ
-    A-->>C: Chấp nhận hoặc từ chối
+    A->>A: Check audience/scope and business permissions
+    A-->>C: Accept or reject
 ```
 
-Nếu cache còn lưu `active=true`, API có thể chưa nhìn thấy trạng thái mới. RFC 7662 nêu rõ đánh đổi giữa độ mới và tải truy vấn; kết quả có `exp` không được cache quá thời điểm hết hạn đó. [Token introspection và caching](https://www.rfc-editor.org/rfc/rfc7662.html)
+If the cache still stores `active=true`, the API may not yet observe the new state. RFC 7662 explicitly notes the trade-off between freshness and query load; a result with `exp` must not be cached past that expiration time. [Token introspection and caching](https://www.rfc-editor.org/rfc/rfc7662.html)
 
-Cần hỏi API thực sự có gọi introspection hay chỉ có khả năng gọi trong cấu hình. Một số hệ thống chỉ introspect khi thiếu claim hoặc theo một đường request riêng; không suy toàn bộ API đang được kiểm tra online.
+Ask whether the API actually calls introspection or merely supports calling it in configuration. Some systems only introspect when claims are missing or along a separate request path; do not infer the entire API is checked online.
 
-### 3.3. Phiên ứng dụng có thể thay thế token ở chặng sau
+### 3.3. Application Sessions Can Replace Tokens Downstream
 
-Gateway có thể nhận token một lần rồi tạo phiên cục bộ hoặc truyền danh tính qua header nội bộ. Backend lúc đó có thể không nhìn lại token gốc. Token bị chặn ở một chặng chưa chứng minh phiên được tạo từ nó đã bị kết thúc.
+A gateway may accept a token once and then establish a local session or pass identity via internal headers. The backend may then never inspect the original token again. A token being blocked at one hop does not prove a session derived from it has been terminated.
 
-Vì vậy, phải theo dấu từ request ngoài tới quyết định cuối cùng: bên nào xác minh, bên nào cache, bên nào tạo session và bên nào thực thi quyền.
+Therefore, trace from the external request to the final decision: who verifies, who caches, who creates sessions, and who enforces permissions.
 
-## 4. Ba câu hỏi độc lập
+## 4. Three Independent Questions
 
-Một đánh giá đầy đủ cần trả lời:
+A thorough evaluation must answer:
 
-1. **Trạng thái tại Keycloak:** token/phiên/grant đích đã được xử lý theo thao tác thu hồi chưa?
-2. **Khả năng phát hành tiếp:** client còn đổi refresh/offline token hoặc xác thực lại để nhận token mới được không?
-3. **Khả năng truy cập bằng token cũ:** API cụ thể còn chấp nhận cùng token đã phát hành trước đó không?
+1. **State at Keycloak:** was the target token/session/grant processed by the revocation action?
+2. **Continued issuance capability:** can the client still exchange a refresh/offline token or re-authenticate to obtain new tokens?
+3. **Access capability using the old token:** does a specific API still accept the exact previously issued token?
 
-Kết quả có thể là:
+The outcome might be:
 
 ```text
-Phiên đã kết thúc
-Refresh không còn thành công
-Access token cũ vẫn được API kiểm tra JWT cục bộ chấp nhận tới exp
+Session ended
+Refresh no longer succeeds
+Old access token is still accepted until exp by API performing local JWT validation
 ```
 
-Ba dòng trên không tự mâu thuẫn. Vấn đề là hành vi đó có đáp ứng cam kết thu hồi của hệ thống hay không.
+These three lines are not self-contradictory. The question is whether that behavior satisfies the system's revocation commitments.
 
-Ngược lại, một API từ chối token cũ nhưng client vẫn lấy token mới bằng credentials bị lộ chưa đạt mục tiêu ngăn chủ thể tiếp tục truy cập. Ứng phó cần xử lý cả nguồn phát hành và nơi sử dụng.
+Conversely, an API rejecting old tokens while the client can still acquire new tokens using exposed credentials fails to achieve the goal of stopping continued access by the subject. Response must address both the issuance source and consumption points.
 
-## 5. Chuẩn bị thí nghiệm đúng phạm vi
+## 5. Preparing a Properly Scoped Experiment
 
-### 5.1. Chốt yêu cầu thu hồi
+### 5.1. Lock Down the Revocation Requirement
 
-| Yêu cầu mẫu | Ý nghĩa cần kiểm chứng |
+| Sample Requirement | What Must Be Proven |
 | --- | --- |
-| Token cũ được dùng tới khi hết hạn | API từ chối sau hạn và clock leeway đã cho phép |
-| Chặn trong một khoảng thời gian mục tiêu | Đo toàn bộ đường phân phối/cache và các replica |
-| Chặn ngay đối với thao tác nhạy cảm | Cần cơ chế kiểm tra phù hợp tại điểm hành động, không chỉ TTL |
-| Chỉ chặn một token | Token hoặc phiên khác ngoài phạm vi vẫn đúng theo hợp đồng |
-| Chặn mọi truy cập của user | Xét nhiều client, phiên, offline access và khả năng phát hành mới |
-| Chặn client bị lộ secret | Xét credentials, service account và token đã phát hành |
+| Old tokens usable until expiration | API rejects after expiration and allowed clock leeway |
+| Blocked within a target timeframe | Measure the entire distribution/cache path and replicas |
+| Blocked immediately for sensitive operations | Requires an appropriate check at the point of action, not just TTL |
+| Block only one token | Other tokens or sessions outside scope still follow contract |
+| Block all access for a user | Account for multiple clients, sessions, offline access, and new issuance |
+| Block a client with exposed secret | Account for credentials, service account, and issued tokens |
 
-Không dùng con số mặc định của Keycloak làm yêu cầu nghiệp vụ. Mục tiêu phải phản ánh độ nhạy của API và cơ chế thực thi đã chọn.
+Do not treat Keycloak's default numbers as business requirements. Targets must reflect API sensitivity and the chosen enforcement mechanism.
 
-### 5.2. Tạo bộ đối chứng
+### 5.2. Create a Control Set
 
-Trong môi trường thử nghiệm hoặc phạm vi sự cố đã được cho phép, chuẩn bị:
+In a test environment or authorized incident scope, prepare:
 
-| Tham chiếu | Mục đích |
+| Reference | Purpose |
 | --- | --- |
-| `AT-old` | Access token hợp lệ sẽ bị tác động bởi thao tác đang thử |
-| `RT-old` | Refresh token cùng nhánh nếu cần kiểm tra khả năng tiếp tục phát hành |
-| `AT-control` | Token của một chủ thể/phiên ngoài phạm vi thu hồi đã định |
-| `AT-new` | Token mới sau thao tác nếu chính sách cho phép cấp lại |
-| Request không có token | Kiểm tra route thực sự được bảo vệ |
-| Request bằng token không phù hợp | Kiểm tra API không vô tình chấp nhận mọi request |
+| `AT-old` | Valid access token that will be affected by the tested operation |
+| `RT-old` | Companion refresh token if testing continued issuance capability |
+| `AT-control` | Token of a subject/session outside the defined revocation scope |
+| `AT-new` | New token after the operation if policy allows re-issuance |
+| Request without token | Verify the route is genuinely protected |
+| Request with invalid token | Verify the API does not accidentally accept every request |
 
-Không lưu chuỗi token vào bảng báo cáo. Giữ token ở nơi thử nghiệm được bảo vệ; dùng tham chiếu nội bộ để liên kết kết quả.
+Do not store raw token strings in report tables. Keep tokens in a protected test store; use internal references to link results.
 
-Mỗi lần thử một thao tác thu hồi cần điều kiện ban đầu riêng. Không logout, disable user, xóa consent và đổi secret cùng lúc rồi kết luận thao tác nào đã làm API từ chối.
+Each revocation test requires its own clean initial condition. Do not log out, disable the user, delete consent, and rotate the secret simultaneously and then conclude which operation caused the API to reject.
 
-### 5.3. Chọn request chỉ đọc nhưng có bảo vệ thật
+### 5.3. Choose a Read-Only Yet Genuinely Protected Request
 
-Ví dụ một endpoint thử nghiệm trả ngữ cảnh danh tính tối thiểu:
+Example test endpoint returning minimal identity context:
 
 ```http
 GET /test/whoami HTTP/1.1
@@ -151,36 +151,36 @@ Authorization: Bearer <AT_OLD>
 Cache-Control: no-cache
 ```
 
-Đây là request minh họa, không phải endpoint mặc định của Keycloak. Endpoint thử nghiệm phải nằm trong cơ chế bảo vệ tương ứng với API cần đánh giá, không tự trả thành công cho mọi request.
+This is an illustrative request, not a default Keycloak endpoint. The test endpoint must sit under the corresponding protection mechanism of the API being evaluated, not return success unconditionally for every request.
 
-Kiểm tra response có thực sự đến từ backend và danh tính có đúng không. Header `Cache-Control` của request không thay thế cấu hình cache an toàn ở proxy/server; không để response cache tạo ra kết quả giả rằng token vẫn được API chấp nhận.
+Verify that the response genuinely comes from the backend and reflects the expected identity. A request `Cache-Control` header does not substitute for safe cache configuration on proxies/servers; do not let cached responses create false results indicating the token is still accepted by the API.
 
-Không dùng thao tác ghi dữ liệu hoặc giao dịch tài chính chỉ để kiểm tra một token còn sống hay không nếu có cách đọc được bảo vệ tương đương.
+Do not use data-writing operations or financial transactions merely to check whether a token is still alive when an equivalently protected read operation is available.
 
-## 6. Xác nhận baseline trước thu hồi
+## 6. Confirming the Baseline Before Revocation
 
-Trước thời điểm thu hồi, chứng minh:
+Before the revocation timestamp, prove:
 
-- `AT-old` gọi được đúng endpoint và đúng danh tính.
-- Request không có token hoặc token không hợp lệ bị từ chối tại lớp mong đợi.
-- `AT-control` có kết quả phù hợp baseline.
-- Thời hạn token còn đủ để quan sát tác động thu hồi trước `exp` nếu đó là mục tiêu.
-- Nếu dùng introspection để đối chiếu, cùng token và cùng introspection client trả trạng thái hợp lệ trước thao tác.
-- Đường request, instance và chế độ xác minh đã được nhận diện.
+- `AT-old` successfully calls the exact endpoint with the expected identity.
+- Requests without a token or with an invalid token are rejected at the expected layer.
+- `AT-control` produces baseline-consistent results.
+- Token lifetime has enough margin to observe revocation effects before `exp` if that is the objective.
+- If using introspection for cross-checking, the same token and same introspection client return valid status before the operation.
+- Request path, instance, and verification mode have been identified.
 
-Nếu token vốn không gọi API được trước thu hồi, việc nó bị từ chối sau thu hồi không chứng minh cơ chế hoạt động.
+If a token could not call the API even before revocation, its rejection afterward proves nothing about the mechanism.
 
-Nếu introspection vốn trả `active=false` trước thu hồi, không dùng nó làm bằng chứng rằng thao tác sau đó đã làm token inactive. Cần xử lý client authorization, audience hoặc endpoint sai trước.
+If introspection already returned `active=false` prior to revocation, do not use it as evidence that the subsequent operation deactivated the token. Resolve client authorization, audience, or wrong endpoint issues first.
 
-Đồng bộ thời gian và ghi timestamp có timezone. `iat` và `exp` của JWT thường là NumericDate; không nhầm giây với mili giây khi tính khoảng thời gian còn lại.
+Synchronize clocks and record timestamps with timezones. JWT `iat` and `exp` are typically NumericDate (seconds); do not confuse seconds with milliseconds when calculating remaining lifetime.
 
-## 7. Thực hiện thu hồi và ghi mốc thời gian
+## 7. Executing Revocation and Recording Timestamps
 
-### 7.1. Đọc đúng kết quả revocation endpoint
+### 7.1. Reading the Revocation Endpoint Result Accurately
 
-Keycloak cung cấp token revocation endpoint theo realm và hỗ trợ access/refresh token theo tài liệu. [Các endpoint revoke và introspect của Keycloak](https://www.keycloak.org/securing-apps/oidc-layers)
+Keycloak provides a per-realm token revocation endpoint supporting access/refresh tokens per documentation. [Keycloak revoke and introspect endpoints](https://www.keycloak.org/securing-apps/oidc-layers)
 
-Khung request minh họa cho client có phương thức xác thực phù hợp:
+Illustrative request skeleton for a client using an appropriate authentication method:
 
 ```http
 POST /realms/workforce/protocol/openid-connect/revoke HTTP/1.1
@@ -191,37 +191,37 @@ Content-Type: application/x-www-form-urlencoded
 token=<TOKEN_FORM_ENCODED>&token_type_hint=refresh_token
 ```
 
-Các placeholder phải được thư viện thay và encode đúng. Client phải được xác thực/nhận diện theo mô hình đã đăng ký và token phải thuộc phạm vi nó được phép thu hồi. Không gửi token trong query string hoặc log toàn bộ body.
+Placeholders must be substituted and encoded properly by a library. The client must be authenticated/identified according to its registered model and the token must fall within the scope it is allowed to revoke. Do not send tokens in query strings or log full bodies.
 
-Theo RFC 7009, HTTP `200` được dùng cả khi token được thu hồi thành công lẫn khi token được gửi vốn không hợp lệ. Vì vậy, `200` không tự chứng minh đã chọn đúng token, đúng realm và đúng đối tượng cần xử lý. Cần baseline và phép kiểm tra sau thao tác. [Revocation response, RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html)
+Per RFC 7009, HTTP `200` is returned both when a token is successfully revoked and when the submitted token was already invalid. Therefore, `200` alone does not prove you selected the right token, realm, and target object. Baseline and post-action checks are required. [Revocation response, RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html)
 
-Với lỗi hoặc timeout, không ghi “đã thu hồi” chỉ vì đã gửi request. Phân biệt request chưa tới server, phản hồi lỗi và trường hợp không biết kết quả sau khi gửi.
+On errors or timeouts, do not record “revoked” merely because a request was sent. Distinguish requests that never reached the server, error responses, and unknown outcomes after transmission.
 
-### 7.2. Timeline quan sát
+### 7.2. Observation Timeline
 
 ```text
-T_base: chứng minh AT-old đang được API chấp nhận
-T_req: gửi thao tác thu hồi
-T_ack: nhận phản hồi xác nhận thao tác
-T_last_accept: lần cuối quan sát API chấp nhận AT-old
-T_first_reject: lần đầu quan sát API từ chối AT-old
-T_exp: thời điểm exp của token
-T_verify: xác minh kết quả trên phạm vi replica/route đã chọn
+T_base: prove AT-old is currently accepted by the API
+T_req: send revocation operation
+T_ack: receive confirmation response for operation
+T_last_accept: last time API was observed accepting AT-old
+T_first_reject: first time API was observed rejecting AT-old
+T_exp: token exp timestamp
+T_verify: verify results across chosen replicas/routes
 ```
 
-Đừng lấy `T_req` hoặc `T_ack` làm bằng chứng API đã dừng chấp nhận. Đó là mốc của control plane; `T_first_reject` là mốc quan sát trên data plane.
+Do not treat `T_req` or `T_ack` as proof the API stopped accepting the token. Those are control-plane milestones; `T_first_reject` is the observation milestone on the data plane.
 
-Một lần lấy mẫu chỉ cho biết hành vi tại thời điểm đó. Nếu lần cuối chấp nhận ở 10:00:20 và lần đầu từ chối ở 10:00:25, thời điểm chuyển trạng thái nằm trong khoảng quan sát đó, chưa biết chính xác từng mili giây.
+A single sample only reveals behavior at that instant. If last acceptance occurred at 10:00:20 and first rejection at 10:00:25, the state transition lies within that observation interval, not known to exact millisecond precision.
 
-### 7.3. Gửi lại cùng token, không để SDK tự thay
+### 7.3. Resend the Exact Same Token Without Letting SDKs Auto-Replace It
 
-Nhiều HTTP client hoặc thư viện ứng dụng tự refresh khi token cũ hết hạn hoặc bị từ chối. Nếu request sau thu hồi tự dùng token mới, kết quả thành công không chứng minh `AT-old` còn hợp lệ.
+Many HTTP clients or application libraries automatically refresh when an old token expires or is rejected. If post-revocation requests silently use a new token, success does not prove `AT-old` remains valid.
 
-Trong thí nghiệm, cố định tham chiếu token đang thử và theo dõi metadata phù hợp. Không in token vào log để so sánh. Đảm bảo không có cookie ứng dụng hoặc cơ chế xác thực dự phòng khiến request được chấp nhận mà không dựa vào Bearer token đang đánh giá.
+In experiments, pin the tested token reference and track appropriate metadata. Do not print tokens into logs to compare them. Ensure no application cookie or fallback authentication mechanism lets requests succeed independently of the Bearer token under evaluation.
 
-## 8. Dùng introspection làm phép đối chiếu
+## 8. Using Introspection as a Cross-Check
 
-### 8.1. Cấu trúc yêu cầu
+### 8.1. Request Structure
 
 ```http
 POST /realms/workforce/protocol/openid-connect/token/introspect HTTP/1.1
@@ -232,7 +232,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<AT_OLD_FORM_ENCODED>&token_type_hint=access_token
 ```
 
-Phản hồi tối giản có thể là:
+Minimal response may be:
 
 ```json
 {
@@ -240,211 +240,211 @@ Phản hồi tối giản có thể là:
 }
 ```
 
-Hoặc một phản hồi active với metadata được phép cung cấp. HTTP `200` ở introspection có nghĩa request được xử lý theo giao thức; phải đọc boolean `active`. Không coi `active` là chuỗi và không dùng phép kiểm tra truthy khiến chuỗi `"false"` bị hiểu thành true.
+Or an active response with permitted metadata. HTTP `200` on introspection means the request was processed per protocol; you must read the boolean `active`. Do not treat `active` as a string and do not use truthiness checks that evaluate the string `"false"` as true.
 
-### 8.2. Client introspection và audience
+### 8.2. Introspection Client and Audience
 
-Endpoint introspection của Keycloak dành cho confidential client theo tài liệu. Chính sách phiên bản còn có thể kiểm tra audience hoặc giới hạn client nào được xem trạng thái token. Refresh/offline token có quan hệ với client phát hành riêng; không suy một service account quản trị bất kỳ được introspect mọi token. [Introspection và audience validation](https://www.keycloak.org/docs/latest/server_admin/index.html#_audience)
+Keycloak's introspection endpoint is intended for confidential clients per documentation. Version policies may also check audience or restrict which clients can view token state. Refresh/offline tokens relate to the issuing client specifically; do not assume an arbitrary administrative service account can introspect every token. [Introspection and audience validation](https://www.keycloak.org/docs/latest/server_admin/index.html#_audience)
 
-Cần xác minh cùng cấu hình đã trả `active=true` cho `AT-old` trước thao tác. Một `active=false` do client không được phép hoặc token không thuộc phạm vi nhìn thấy không chứng minh token đã bị thu hồi toàn cục.
+Verify the exact same configuration returned `active=true` for `AT-old` before the operation. An `active=false` caused by an unauthorized client or a token outside visible scope does not prove global revocation.
 
-Không tắt audience validation chỉ để có một kết quả thuận tiện cho thí nghiệm. Chọn đúng client được phép kiểm tra resource và đối chiếu chính sách phiên bản.
+Do not disable audience validation merely to get a convenient test result. Pick a client properly authorized to inspect the resource and check version policy.
 
-### 8.3. `active=true` không tự cho phép mọi hành động
+### 8.3. `active=true` Does Not Automatically Permit Every Action
 
-Ngay cả token active, API vẫn cần kiểm tra audience, scope, tenant và quyền đối với đối tượng cụ thể. Introspection không biến một token dành cho API A thành credentials hợp lệ ở API B.
+Even for an active token, the API must still validate audience, scope, tenant, and permissions on the specific object. Introspection does not turn a token meant for API A into valid credentials at API B.
 
-Ngược lại, một request trả `403` vì thiếu quyền nghiệp vụ có thể đã chấp nhận danh tính token ở bước xác thực. Không dùng một `403` bất kỳ để kết luận token bị thu hồi.
+Conversely, a request returning `403` due to missing business permissions may have already accepted the token's identity during authentication. Do not use an arbitrary `403` to conclude a token was revoked.
 
-## 9. Diễn giải các tổ hợp kết quả
+## 9. Interpreting Result Combinations
 
-Giả sử đã có baseline hợp lệ và đã loại trừ nhầm introspection client:
+Assuming a valid baseline exists and an incorrect introspection client has been ruled out:
 
-| Trạng thái đối chiếu | API với cùng token cũ | Hướng diễn giải |
+| Cross-Check State | API with Same Old Token | Interpretation Path |
 | --- | --- | --- |
-| Introspection inactive | API vẫn cho truy cập | API có thể xác minh cục bộ, giữ cache active, dùng phiên cục bộ hoặc có lỗi thực thi |
-| Introspection inactive | API từ chối vì token không hợp lệ | Phù hợp với đường kiểm tra trạng thái mới; cần đo độ trễ/phạm vi |
-| Introspection active | API vẫn cho truy cập | Có thể chưa thu hồi đúng phạm vi hoặc thao tác không làm token inactive theo thiết kế |
-| Introspection active | API từ chối | Có thể do audience/scope, quyền dữ liệu, chính sách riêng hoặc lỗi khác |
-| Refresh bị từ chối | API vẫn cho truy cập | Có thể đã ngăn phát hành tiếp nhưng access token cũ vẫn còn hiệu lực cục bộ |
-| API lúc cho lúc chặn | Cùng token, cùng route logic | Kiểm tra khác biệt replica, cache, route hoặc cơ chế xác thực |
+| Introspection inactive | API still grants access | API may validate locally, retain an active cache, use local sessions, or have an enforcement bug |
+| Introspection inactive | API rejects due to invalid token | Consistent with fresh state-checking path; measure latency/scope |
+| Introspection active | API still grants access | Scope may not have been revoked properly or operation does not deactivate token by design |
+| Introspection active | API rejects | May be audience/scope, data permissions, separate policy, or another error |
+| Refresh rejected | API still grants access | Continued issuance may be blocked while old access token remains locally valid |
+| API intermittently allows/blocks | Same token, same logical route | Check replica, cache, route, or auth-mechanism divergence |
 
-Bảng là hướng điều tra, không phải kết luận chỉ từ một cặp response. Cần log quyết định, timestamp, node và chế độ xác minh để xác nhận.
+This table guides investigation rather than serving as a conclusion from a single pair of responses. Decision logs, timestamps, node identifiers, and verification modes are needed to confirm.
 
-Bearer token không hợp lệ thường được xử lý bằng `401` và challenge phù hợp; thiếu scope thường liên quan `403`. Mã lỗi và cách ứng dụng biểu diễn vẫn cần được đối chiếu với hợp đồng của nó. [Bearer token error handling, RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html)
+Invalid Bearer tokens are typically handled with `401` and an appropriate challenge; insufficient scope typically relates to `403`. Error codes and application representations must still be verified against its contract. [Bearer token error handling, RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html)
 
-## 10. Đo cửa sổ còn chấp nhận token
+## 10. Measuring the Remaining Token Acceptance Window
 
-### 10.1. Với xác minh JWT hoàn toàn cục bộ
+### 10.1. With Purely Local JWT Verification
 
-Nếu API kiểm tra thời hạn đúng ở mỗi request và không có trạng thái thu hồi, cửa sổ chấp nhận còn lại chủ yếu phụ thuộc:
-
-```text
-thời gian còn lại tới exp
-+ leeway được cấu hình
-+ sai lệch đồng hồ thực tế trong giới hạn quan sát
-```
-
-Đây là cách ước lượng cho đường xác minh token đó, không phải bảo đảm cho toàn bộ ứng dụng. Nếu token đã tạo một phiên cục bộ sống lâu hơn mà không kiểm tra lại, hành vi của phiên có thể vượt khỏi khoảng này.
-
-Thay Access Token Lifespan trong Keycloak chỉ ảnh hưởng token cấp theo cấu hình mới; token đã phát hành vẫn có `exp` cũ. Không báo cửa sổ đã giảm chỉ vì vừa sửa TTL.
-
-### 10.2. Với introspection hoặc kho trạng thái
-
-Các yếu tố cần đo gồm:
-
-- Thời gian trạng thái mới có hiệu lực tại nguồn xác minh.
-- TTL cache active ở gateway, API hoặc thư viện.
-- Thời gian phân phối invalidation/event nếu có.
-- Sai lệch giữa replica hoặc vùng triển khai.
-- Request đang xử lý tại thời điểm trạng thái thay đổi.
-
-Không cộng máy móc mọi TTL để tạo một “thời gian chắc chắn”. Có đường chạy song song, có cache lồng nhau và có nhánh không sử dụng một cache nào đó. Đo timeline ở từng chặng và lấy phạm vi quan sát thực tế.
-
-### 10.3. Phạm vi replica và độ chắc chắn
-
-Một request bị chặn không chứng minh mọi replica đã cập nhật. Theo dõi instance ID bằng log nội bộ hoặc cơ chế quan sát được kiểm soát, rồi lấy mẫu trên đường cân bằng tải thực tế.
-
-Có thể ghi:
+If an API validates lifetime properly on every request and holds no revocation state, the remaining acceptance window primarily depends on:
 
 ```text
-Replica A: từ chối trước mốc quan sát X
-Replica B: còn chấp nhận tại mốc Y, từ chối tại mốc Z
-Chưa kiểm chứng replica C do không có mẫu tương ứng
+time remaining until exp
++ configured leeway
++ actual clock skew within observed bounds
 ```
 
-Không thay thế giới hạn cần bảo đảm bằng một giá trị trung bình hoặc p95. Nếu yêu cầu mọi request phải bị chặn sau một mốc, một replica còn stale vẫn là khoảng trống dù hầu hết request đã bị từ chối.
+This estimates the window for that token-verification path, not a guarantee for the whole application. If the token created a longer-lived local session without re-checking, session behavior may exceed this interval.
 
-### 10.4. Request đã được nhận trước thu hồi
+Changing Access Token Lifespan in Keycloak only affects tokens issued under the new configuration; already-issued tokens retain their old `exp`. Do not report that the window shrank simply because you just edited the TTL.
 
-Một request được xác thực trước khi thu hồi có thể hoàn tất sau thời điểm thu hồi. Cần phân biệt với request mới bắt đầu sau đó.
+### 10.2. With Introspection or a State Store
 
-Nếu thao tác nhạy cảm cần bị chặn cả ở thời điểm cam kết thay đổi dữ liệu, kiến trúc có thể cần kiểm tra lại tại điểm nghiệp vụ phù hợp. Cơ chế xác thực ở đầu request không tự bảo đảm mọi tác vụ dài sẽ bị hủy khi trạng thái đổi giữa chừng.
+Factors to measure include:
 
-## 11. Những nguyên nhân làm đánh giá sai
+- Time for new state to take effect at the verification source.
+- Active cache TTL at the gateway, API, or library.
+- Invalidation/event propagation time, if any.
+- Skew across replicas or deployment regions.
+- In-flight requests already being processed when state changed.
 
-| Sai sót | Vì sao dẫn tới kết luận sai? |
+Do not mechanically sum all TTLs to claim a “guaranteed time.” Parallel paths, nested caches, and branches that bypass a cache can exist. Measure timelines at each hop and take the observed range.
+
+### 10.3. Replica Coverage and Certainty
+
+One blocked request does not prove every replica has updated. Track instance IDs via internal logs or controlled observability mechanisms, and sample across the actual load-balancing path.
+
+You can record:
+
+```text
+Replica A: rejected prior to observation milestone X
+Replica B: still accepted at milestone Y, rejected at milestone Z
+Replica C unverified due to missing corresponding sample
+```
+
+Do not replace a required guarantee bound with an average or p95 value. If policy requires every request to be blocked after a deadline, a single stale replica remains a gap even if most requests are rejected.
+
+### 10.4. Requests Received Prior to Revocation
+
+A request authenticated before revocation may finish after revocation. Distinguish these from new requests initiated afterward.
+
+If a sensitive operation must be blocked even at the moment of committing data changes, the architecture may need a re-check at the appropriate business boundary. Authentication at request entry does not automatically cancel long-running tasks when state changes mid-flight.
+
+## 11. Causes of Misassessment
+
+| Mistake | Why It Leads to False Conclusions |
 | --- | --- |
-| SDK tự refresh token | Request thành công có thể dùng token mới |
-| Gửi cả cookie và Bearer token | Server có thể dùng phiên cookie thay token đang thử |
-| Response do cache trả | Backend không thực sự quyết định lại quyền truy cập |
-| Endpoint vốn công khai | Token sai vẫn nhận thành công |
-| Chỉ thử route không đủ scope | `403` có thể là thiếu quyền, chưa phải thu hồi |
-| Introspection client sai quyền/audience | `active=false` không phản ánh tác động của thao tác đang thử |
-| Token tự hết hạn trong lúc thử | Từ chối có thể do `exp`, không do thu hồi |
-| Nhầm giây và mili giây | Sai ước lượng thời hạn |
-| Thay nhiều chính sách cùng lúc | Không biết biện pháp nào tạo kết quả |
-| Chỉ thử một node | Bỏ sót cache/config lệch |
-| Xóa cache trước khi đo baseline | Không quan sát được hành vi bình thường cần đánh giá |
-| Dùng ID token để gọi API | Đang thử sai loại token |
+| SDK auto-refreshes token | Successful request may have used a new token |
+| Sending both cookie and Bearer token | Server may use the cookie session instead of the tested token |
+| Response served by cache | Backend never re-evaluated access permissions |
+| Endpoint is actually public | Invalid token still receives success |
+| Testing only a route lacking scope | `403` may be missing permissions, not revocation |
+| Wrong introspection client permissions/audience | `active=false` does not reflect the tested operation's effect |
+| Token expired naturally during test | Rejection may be due to `exp`, not revocation |
+| Confusing seconds and milliseconds | Wrong lifetime estimate |
+| Changing multiple policies at once | Cannot tell which measure produced the result |
+| Testing only one node | Misses divergent caches/configs |
+| Clearing cache before measuring baseline | Fails to observe normal behavior requiring assessment |
+| Calling API with an ID token | Testing the wrong token type |
 
-Không sửa `exp` trong payload để tạo “token thử hết hạn” rồi bỏ kiểm tra chữ ký. Hãy cấp token thử với thời hạn phù hợp hoặc chờ tới mốc trong một bài test có kiểm soát. Việc bỏ kiểm tra chữ ký làm thay đổi hoàn toàn đối tượng đang đánh giá.
+Do not alter `exp` inside a payload to create an “expired test token” and then skip signature validation. Issue test tokens with appropriate lifetimes or wait until the milestone in a controlled test. Disabling signature checks fundamentally alters the object under evaluation.
 
-## 12. Biện pháp giảm cửa sổ rủi ro
+## 12. Measures to Narrow the Risk Window
 
-### 12.1. Access token ngắn hạn
+### 12.1. Short-Lived Access Tokens
 
-Ưu điểm là giới hạn thời gian một token tự chứa còn có thể được chấp nhận mà không cần kiểm tra trạng thái mỗi request. Đổi lại, tăng tần suất làm mới và phụ thuộc khả năng giữ an toàn refresh token.
+The advantage is limiting how long a self-contained token can be accepted without per-request state checks. The trade-off is higher refresh frequency and reliance on keeping refresh tokens secure.
 
-Biện pháp này không thay thế thu hồi credentials hoặc phiên khi attacker còn khả năng lấy token mới. Cần kiểm tra cả nguồn phát hành và API.
+This measure does not replace revoking credentials or sessions when an attacker can still acquire new tokens. Both the issuance source and APIs must be checked.
 
-### 12.2. Introspection với cache có giới hạn
+### 12.2. Introspection with Bounded Caching
 
-Phù hợp khi API cần trạng thái hiện hành hơn. Xác định TTL active, hành vi cache miss, timeout và lỗi nguồn. Với thao tác nhạy cảm, không coi việc introspection lỗi là bằng chứng token active.
+Suitable when APIs need fresher state. Define active TTL, cache-miss behavior, timeouts, and source-failure handling. For sensitive operations, do not treat introspection failure as proof a token is active.
 
-Quyết định khi nguồn trạng thái không khả dụng phải được thiết kế theo rủi ro và khả năng vận hành. Một fallback chấp nhận JWT vô điều kiện có thể làm mất chính cam kết thu hồi nhanh mà hệ thống đang dựa vào.
+Decisions when the state source is unavailable must be designed around risk and operability. An unconditional JWT-acceptance fallback can defeat the rapid-revocation guarantee the system relies upon.
 
-### 12.3. Danh sách chặn hoặc mốc thu hồi ở resource server
+### 12.3. Denylists or Revocation Cutoffs at Resource Servers
 
-Một hệ thống có thể bổ sung kho chặn token/phiên hoặc mốc thu hồi theo user/client. Khi thiết kế, cần xét:
+A system may add a token/session blocklist or per-user/client revocation cutoff. When designing it, consider:
 
-- Định danh token hoặc phiên phải lấy từ dữ liệu đã được xác minh.
-- Khóa lookup cần phân biệt issuer và ngữ cảnh; không giả định một giá trị `jti` hay `sid` đủ duy nhất toàn hệ thống.
-- Mục chặn phải được lưu đủ tới khi mọi token liên quan không còn được chấp nhận theo thời hạn/leeway.
-- Thời điểm phát hành có độ phân giải và race condition cần kiểm thử nếu dùng cutoff.
-- Mọi replica phải nhận/truy vấn trạng thái phù hợp.
-- Cache của chính kho chặn cũng tạo ra một cửa sổ cần đo.
+- Token or session identifiers must come from verified data.
+- Lookup keys must distinguish issuer and context; do not assume a `jti` or `sid` value is globally unique.
+- Block entries must be retained until all associated tokens can no longer be accepted under lifetime/leeway.
+- Issuance-timestamp resolution and race conditions require testing if using a cutoff.
+- Every replica must receive/query the state consistently.
+- Caching of the blocklist itself introduces a window that must be measured.
 
-Đây là cơ chế bổ sung do kiến trúc thiết kế, không phải một toggle Keycloak tự được mọi API hiểu. Dùng thư viện và giao thức được duy trì, không tự thay thế bộ xác minh JWT bằng một phép tìm kiếm danh sách đơn giản.
+This is an architecturally designed supplementary mechanism, not a Keycloak toggle automatically understood by every API. Use maintained libraries and protocols rather than replacing a JWT verifier with a naive list lookup.
 
-### 12.4. Kết thúc phiên ứng dụng
+### 12.4. Terminating Application Sessions
 
-Nếu ứng dụng đã tạo phiên từ token, cần back-channel logout hoặc cơ chế vô hiệu hóa phiên phù hợp mô hình. Kiểm tra kho phiên thực sự thay đổi và các replica chặn request mới, không chỉ kiểm tra HTTP thông báo logout được nhận.
+If an application creates sessions from tokens, back-channel logout or a model-appropriate session-invalidation mechanism is needed. Verify the session store actually changes and replicas block new requests, not merely that an HTTP logout notification was received.
 
-### 12.5. Cô lập tạm thời trong sự cố
+### 12.5. Temporary Isolation During an Incident
 
-Khi token quản trị hoặc quyền nhạy cảm còn có thể được dùng và chưa kiểm chứng được thu hồi, hạn chế đường mạng/gateway hoặc vô hiệu hóa chức năng trong phạm vi ảnh hưởng có thể là biện pháp containment phù hợp.
+When administrative tokens or sensitive privileges may still be usable and revocation is unverified, restricting network/gateway paths or disabling functionality within affected scope can be an appropriate containment measure.
 
-Cần ghi tác động và điều kiện gỡ bỏ. Không xem việc chặn tạm ở ingress là bằng chứng cơ chế token revocation phía sau đã được sửa; sau cô lập vẫn phải kiểm chứng nguyên nhân.
+Document impact and removal criteria. Do not treat temporary ingress blocking as proof that underlying token revocation is fixed; root causes must still be verified after isolation.
 
-## 13. Các trường hợp cần kiểm thử riêng
+## 13. Cases Requiring Separate Testing
 
-### Service account
+### Service Accounts
 
-Service account thường lấy token bằng client credentials hoặc cơ chế tương ứng. Logout một người dùng không xử lý credentials của service account. Đổi secret ngăn dùng secret cũ để xin token mới theo chính sách, nhưng API cục bộ vẫn cần cách xử lý token đã cấp.
+Service accounts typically obtain tokens via client credentials or equivalent mechanisms. Logging out a human user does not affect a service account's credentials. Rotating secrets blocks using the old secret to request new tokens per policy, yet local APIs still need handling for already-issued tokens.
 
-### Offline access
+### Offline Access
 
-Offline token có vòng đời và phạm vi khác phiên SSO online. Thu hồi phiên online không được dùng làm bằng chứng tất cả offline access đã mất. Kiểm tra đúng client và thao tác offline/consent của phiên bản đang chạy.
+Offline tokens have a different lifecycle and scope from online SSO sessions. Online session revocation must not be cited as proof all offline access is gone. Verify the exact client and offline/consent operations of the running version.
 
-### Token exchange
+### Token Exchange
 
-Nếu token đã được đổi thành token khác cho một API đích, cần xác định quan hệ thu hồi thực tế. Không suy thu hồi token đầu nguồn tự động làm mọi token hạ nguồn inactive. Đưa các token/issuer/audience liên quan vào ma trận thử.
+If a token was exchanged for another token targeting a downstream API, determine the actual revocation relationship. Do not infer revoking the upstream token automatically deactivates all downstream tokens. Include relevant tokens/issuers/audiences in the test matrix.
 
-### Nhiều issuer hoặc tenant
+### Multiple Issuers or Tenants
 
-Một cơ chế chặn theo user ID nhưng không có issuer/tenant context có thể chặn nhầm hoặc bỏ sót. Baseline và đối chứng phải bao gồm một token khác realm/tenant để kiểm tra ranh giới.
+A blocking mechanism keyed by user ID without issuer/tenant context may over-block or miss targets. Baselines and controls must include a token from another realm/tenant to verify boundaries.
 
-### Kết nối dài và tác vụ nền
+### Long-Lived Connections and Background Jobs
 
-WebSocket, stream hoặc job đã được chấp nhận có thể không chạy lại middleware token cho mỗi thông điệp/hành động. Viết tiêu chí về thời điểm kiểm tra lại và hủy tác vụ; không dùng kết quả một request HTTP ngắn để đại diện mọi loại kết nối.
+WebSockets, streams, or already-accepted jobs might not re-run token middleware for every message/action. Define criteria for re-verification timing and task cancellation; do not use a single short HTTP request to represent all connection types.
 
-## 14. Báo cáo kết quả có thể kiểm chứng
+## 14. Verifiable Results Reporting
 
-Một bản ghi thử nghiệm nên gồm:
+A test record should include:
 
 ```text
 Test/Incident ID:
-Phiên bản Keycloak và API/gateway:
-Issuer, client và resource:
-Cơ chế xác minh thực tế:
-Cache và chính sách khi nguồn trạng thái lỗi:
+Keycloak and API/gateway versions:
+Issuer, client, and resource:
+Actual verification mechanism:
+Cache and failure policy when state source errors:
 
-Token reference: AT-old (không chứa chuỗi token)
-Baseline trước thao tác:
-Thao tác thu hồi chính xác và phạm vi:
+Token reference: AT-old (contains no token string)
+Pre-operation baseline:
+Exact revocation operation and scope:
 T_req / T_ack:
 T_last_accept / T_first_reject:
-exp và leeway được cấu hình:
-Replica/route đã lấy mẫu:
-Introspection và refresh đối chiếu:
-Token đối chứng:
+Configured exp and leeway:
+Sampled replicas/routes:
+Introspection and refresh cross-check:
+Control token:
 
-Kết luận so với yêu cầu:
-Giới hạn bằng chứng:
-Biện pháp containment còn giữ:
-Hành động sửa và kiểm thử lại:
+Conclusion against requirements:
+Evidence limitations:
+Retained containment measures:
+Remediation actions and re-testing:
 ```
 
-Ví dụ kết luận rõ ràng:
+Example clear conclusion:
 
-> Refresh của phiên thử bị từ chối sau logout. API dùng JWT cục bộ vẫn chấp nhận access token cũ tới gần thời điểm exp và từ chối ở mẫu sau đó. Chưa có cơ chế thu hồi trạng thái tại API, nên thiết kế hiện tại không đáp ứng yêu cầu chặn trong khoảng mục tiêu ngắn hơn thời hạn token.
+> Test session refresh was rejected after logout. The locally validating JWT API continued accepting the old access token until near exp and rejected it in the subsequent sample. No stateful revocation mechanism exists at the API, so the current design does not meet the requirement to block within a target window shorter than token lifetime.
 
-Không ghi “revoke thất bại” chỉ vì token cũ còn dùng được mà chưa phân biệt thao tác và nơi thực thi. Cũng không ghi “đã an toàn” chỉ vì Keycloak trả `200` hoặc một replica từ chối.
+Do not record “revoke failed” merely because an old token still works without distinguishing the operation and enforcement point. Likewise, do not record “now safe” just because Keycloak returned `200` or one replica rejected it.
 
-## 15. Bài thực hành
+## 15. Lab Exercise
 
-Trong môi trường thử nghiệm, dựng hai đường API có thể quan sát: một đường xác minh JWT cục bộ và một đường dùng introspection với cache được cấu hình rõ ràng. Nếu không có cả hai, ghi chính xác đường thực tế và giới hạn của bài thử.
+In a test environment, stand up two observable API paths: one performing local JWT validation and one using introspection with explicitly configured caching. If both are unavailable, document the exact actual path and test limitations.
 
-Thực hiện:
+Steps:
 
-1. Cấp token thử và chứng minh baseline của endpoint được bảo vệ.
-2. Ghi metadata cần thiết và tham chiếu token mà không log credentials.
-3. Chọn một thao tác, chẳng hạn logout phiên hoặc revocation, với phạm vi đã xác định.
-4. Giữ nguyên `AT-old`, lấy mẫu request sau thao tác và xác nhận client không tự refresh.
-5. Đối chiếu introspection, khả năng refresh và token đối chứng.
-6. Đo khoảng chuyển từ chấp nhận sang từ chối trên các replica quan sát được.
-7. Thay một yếu tố như TTL cache trong môi trường thử rồi lặp lại bằng bộ token/giao dịch mới.
-8. Viết kết luận so với yêu cầu nghiệp vụ và nêu phần chưa kiểm chứng.
+1. Issue test tokens and prove the protected endpoint baseline.
+2. Record necessary metadata and token references without logging credentials.
+3. Choose one operation, such as session logout or revocation, with a defined scope.
+4. Keep `AT-old` unchanged, sample requests after the operation, and confirm the client does not auto-refresh.
+5. Cross-check introspection, refresh capability, and the control token.
+6. Measure the transition interval from acceptance to rejection across observable replicas.
+7. Vary one factor such as cache TTL in the test environment and repeat with a fresh set of tokens/transactions.
+8. Write the conclusion against business requirements and state unverified portions.
 
-Bài thực hành đạt yêu cầu khi người học giải thích được tại sao API chấp nhận hoặc từ chối token cũ, sự khác nhau giữa trạng thái Keycloak và quyết định API, cùng cửa sổ rủi ro đã đo. Đây là bằng chứng cần có trước khi dựa vào “thu hồi token” như một biện pháp containment trong sự cố thực tế.
+The lab is complete when learners can explain why the API accepts or rejects old tokens, the difference between Keycloak state and API decisions, and the measured risk window. This is the evidence required before relying on “token revocation” as a containment measure in a real incident.

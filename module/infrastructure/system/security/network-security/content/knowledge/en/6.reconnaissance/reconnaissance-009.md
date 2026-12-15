@@ -1,193 +1,193 @@
-# Cloud asset discovery: phát hiện và kiểm kê tài sản đám mây trong reconnaissance
+# Cloud asset discovery: discovering and inventorying cloud assets in reconnaissance
 
-## 1. Cloud asset discovery là gì và vì sao quan trọng?
+## 1. What is cloud asset discovery and why is it important?
 
-**Cloud asset discovery** là quá trình xác định, nhận diện, liên kết và cập nhật các tài sản của một tổ chức được triển khai trên hạ tầng đám mây. Tài sản có thể là tài khoản cloud, mạng ảo, máy ảo, load balancer, API, cơ sở dữ liệu, bucket lưu trữ, tên miền, địa chỉ IP, tài nguyên Kubernetes, chức năng serverless, danh tính máy và các mối quan hệ giữa chúng.
+**Cloud asset discovery** is the process of identifying, recognizing, correlating, and updating an organization's assets deployed on cloud infrastructure. Assets can include cloud accounts, virtual networks, virtual machines, load balancers, APIs, databases, storage buckets, domains, IP addresses, Kubernetes resources, serverless functions, machine identities, and the relationships among them.
 
-Trong **reconnaissance** (trinh sát/thu thập thông tin), một tác nhân tìm hiểu hệ thống trước khi quyết định bước tiếp theo. Đối với đội bảo mật, đây là hoạt động **nhìn lại hạ tầng từ góc độ người quan sát và từ dữ liệu quản trị được cấp quyền**, nhằm biết thực tế tổ chức đang sở hữu hoặc vận hành những gì và bề mặt nào có thể tiếp cận được.
+In **reconnaissance** (information gathering/discovery), an actor learns about a system before deciding next steps. For security teams, it is the activity of **examining infrastructure both from an external observer's viewpoint and from authorized administrative data**, to know what the organization actually owns or operates and what surface is reachable.
 
-Một tài sản không xuất hiện trong danh mục thường cũng không được đánh giá bản vá, cấu hình mạng, quyền truy cập, nhật ký hay trách nhiệm quản lý. Do môi trường cloud cho phép tạo và hủy tài nguyên nhanh chóng, một bảng kiểm kê thủ công có thể lạc hậu ngay trong ngày.
+An asset missing from inventory is usually also excluded from patch reviews, network configuration checks, access controls, logging, or ownership accountability. Because cloud environments allow rapid creation and deletion of resources, a manual inventory spreadsheet can go stale within the same day.
 
-**Ví dụ:** ứng dụng chính của công ty chạy sau CDN và WAF, nhưng một môi trường thử nghiệm cũ có load balancer công khai trỏ thẳng tới máy chủ ứng dụng. Nếu nhóm vận hành chỉ xem hệ thống production chính, endpoint thử nghiệm có thể bị bỏ qua khi đánh giá truy cập từ Internet, kiểm soát firewall và giám sát.
+**Example:** a company's primary app runs behind a CDN and WAF, yet an old test environment has a public load balancer pointing straight to an application server. If operations inspects only the main production system, that test endpoint may be overlooked when reviewing Internet access, firewall controls, and monitoring.
 
-Kết quả của cloud asset discovery cần trả lời được:
+Cloud asset discovery outputs must answer:
 
-1. **Có những tài sản nào?** Loại tài nguyên, định danh chuẩn, nơi triển khai và thời điểm được nhìn thấy.
-2. **Thuộc về ai?** Tổ chức, tài khoản/subscription/project, owner kỹ thuật, đơn vị sử dụng, môi trường `prod`/`dev`.
-3. **Liên kết với nhau ra sao?** DNS → CDN/load balancer → mạng ảo → dịch vụ → dữ liệu, bao gồm các quan hệ liên vùng và liên tài khoản.
-4. **Ai có thể truy cập?** Internet, mạng đối tác, VPN, mạng nội bộ, danh tính cloud, service account hoặc workload identity.
-5. **Có rủi ro và khoảng trống giám sát nào?** Dịch vụ phơi lộ ngoài dự kiến, cấu hình thiếu kiểm soát, tài nguyên không có owner, nguồn log chưa bật.
-6. **Danh mục còn đúng không?** Tài sản mới, tài sản thay đổi, tài sản đã xóa, quyền truy cập thay đổi và các bất thường theo thời gian.
+1. **What assets exist?** Resource type, canonical identifier, deployment location, and observation timestamp.
+2. **Who owns them?** Organization, account/subscription/project, technical owner, business unit, and `prod`/`dev` environment.
+3. **How are they connected?** DNS → CDN/load balancer → virtual network → service → data, including cross-region and cross-account relationships.
+4. **Who can access them?** Internet, partner networks, VPN, internal networks, cloud identities, service accounts, or workload identities.
+5. **What risks and monitoring gaps exist?** Unexpectedly exposed services, missing controls, unowned resources, disabled log sources.
+6. **Is the inventory still accurate?** New assets, modified assets, deleted assets, access changes, and drift over time.
 
-Với module bảo mật mạng, cloud asset discovery là nền tảng để **phân đoạn mạng, thiết lập firewall/security group, quản lý VPN, bảo vệ DNS, triển khai IDS/IPS, phân tích lưu lượng và mô hình hóa mối đe dọa**. Không thể bảo vệ đầy đủ một thành phần nếu chưa biết nó tồn tại hoặc chưa hiểu đường kết nối của nó.
+For the network security module, cloud asset discovery is the foundation for **network segmentation, configuring firewalls/security groups, managing VPNs, securing DNS, deploying IDS/IPS, traffic analysis, and threat modeling**. You cannot adequately protect a component if you do not know it exists or understand its connectivity paths.
 
-## 2. Xác định phạm vi và nguyên tắc được phép trước khi thu thập
+## 2. Defining scope and authorization rules before collecting
 
-Cloud discovery có thể được thực hiện từ hai góc nhìn bổ trợ:
+Cloud discovery can be approached from two complementary perspectives:
 
-- **Bên trong (authenticated inventory):** truy vấn API quản trị cloud bằng quyền chỉ đọc được cấp phù hợp, cho phép thấy tài sản riêng tư, cấu hình, mối quan hệ và nhiều metadata không công khai.
-- **Bên ngoài (external attack surface discovery):** quan sát các dấu vết mà Internet có thể nhìn thấy như DNS, chứng chỉ công khai, IP, dịch vụ web công khai hoặc tín hiệu từ bên thứ ba. Góc nhìn này cho biết thứ gì *có vẻ* công khai nhưng không chứng minh ngay quyền sở hữu hoặc cấu hình thực tế.
+- **Internal (authenticated inventory):** querying cloud management APIs with appropriately scoped read-only permissions, revealing private assets, configurations, relationships, and non-public metadata.
+- **External (external attack surface discovery):** observing traces visible to the Internet such as DNS, public certificates, IPs, public web services, or third-party signals. This view shows what *appears* public without immediately proving ownership or actual configuration.
 
-Trong công việc phòng thủ, phải xác định **phạm vi được chủ sở hữu cho phép** trước khi kiểm tra. Phạm vi nên ghi rõ tổ chức, tài khoản cloud, subscription, project, tên miền, dải IP, môi trường, hình thức thu thập được phép và người phê duyệt. Quyền xem một tên miền trên Internet **không đồng nghĩa** quyền dò quét hoặc thử khai thác toàn bộ máy chủ liên quan.
+In defensive work, **owner-authorized scope** must be defined before checking. Scope should specify organizations, cloud accounts, subscriptions, projects, domains, IP ranges, environments, permitted collection methods, and approvers. Being able to view a domain on the Internet **does not equate** to permission to scan or attempt to exploit all associated servers.
 
-| Thành phần phạm vi | Cần ghi rõ | Vì sao |
+| Scope component | Must specify | Why |
 |---|---|---|
-| Ranh giới tổ chức | Cloud organization/tenant, đơn vị kinh doanh, đối tác vận hành | Tránh bỏ sót hệ thống hợp pháp hoặc thu thập ngoài quyền hạn |
-| Tài khoản quản trị | AWS account, Azure subscription, Google Cloud project | Là đơn vị kiểm kê/ủy quyền quan trọng |
-| Vùng địa lý | Regions, zones, tài nguyên global | Tài sản có thể nằm ngoài region mặc định |
-| Không gian mạng | VPC/VNet, subnet, CIDR, IP public, DNS zone | Hiểu đường truy cập và phân đoạn |
-| Hình thức kiểm tra | API read-only, DNS/CT thụ động, xác minh endpoint nhẹ được phép | Hạn chế tác động và tuân thủ giấy phép kiểm tra |
-| Đầu ra | Danh mục, đồ thị phụ thuộc, báo cáo rủi ro, owner | Biết ai phải xử lý kết quả |
+| Organizational boundary | Cloud organization/tenant, business units, operating partners | Avoid missing legitimate systems or collecting beyond authority |
+| Administrative accounts | AWS accounts, Azure subscriptions, Google Cloud projects | Primary unit of inventory and authorization |
+| Geographic locations | Regions, zones, global resources | Assets may reside outside default regions |
+| Network space | VPC/VNet, subnets, CIDRs, public IPs, DNS zones | Understand access paths and segmentation |
+| Inspection method | Read-only APIs, passive DNS/CT, authorized light endpoint verification | Minimize impact and comply with testing approvals |
+| Outputs | Inventory, dependency graph, risk report, owners | Know who is accountable for acting on findings |
 
-**Nguyên tắc vận hành:** dùng danh tính đọc tối thiểu, ghi nhận thời điểm truy vấn, tuân thủ quota API, không nhúng access key/token vào tài liệu hoặc nhật ký, và tránh kích hoạt thay đổi cấu hình trong bước phát hiện. Các bài kiểm tra chủ động cần có giới hạn tốc độ, cửa sổ vận hành và đầu mối liên hệ khi phát hiện tác động.
+**Operational principles:** use least-privilege read identities, record query timestamps, respect API quotas, never embed access keys/tokens in documentation or logs, and avoid triggering config changes during discovery. Active verification checks require rate limits, maintenance windows, and contacts if impact occurs.
 
-## 3. Cloud asset bao gồm những loại tài sản nào?
+## 3. What types of assets are included in cloud assets?
 
-Kiểm kê chỉ máy ảo là chưa đủ. Nhiều đường truy cập của ứng dụng hiện đại không đi qua VM do đội vận hành trực tiếp quản lý.
+Inventorying only virtual machines is insufficient. Many access paths in modern applications never pass through VMs directly managed by operations.
 
-| Nhóm tài sản | Ví dụ AWS | Ví dụ Azure | Ví dụ Google Cloud | Ý nghĩa với an ninh mạng |
+| Asset category | AWS examples | Azure examples | Google Cloud examples | Network security significance |
 |---|---|---|---|---|
-| Phạm vi quản trị | Organization, account | Tenant, management group, subscription | Organization, folder, project | Ranh giới quản lý, chính sách, cấp quyền |
-| Compute | EC2, ECS/EKS, Lambda | Virtual Machines, AKS, Functions | Compute Engine, GKE, Cloud Run, Cloud Functions | Nơi xử lý yêu cầu hoặc chạy workload |
-| Mạng & định tuyến | VPC, subnet, route table, Internet/NAT gateway | VNet, subnet, route table, public IP | VPC, subnet, route, Cloud NAT | Luồng kết nối và đường ra/vào |
-| Biên & phân phối | ELB/ALB/NLB, CloudFront, API Gateway | Load Balancer, Front Door, Application Gateway, API Management | Cloud Load Balancing, Cloud CDN, API Gateway | Điểm xuất hiện công khai và kết thúc TLS |
-| Điều khiển truy cập mạng | Security Group, NACL | NSG, Azure Firewall | VPC firewall rules, Cloud Armor | Quy tắc mạng được áp dụng thực tế |
-| Dữ liệu & lưu trữ | S3, RDS, DynamoDB | Blob Storage, Azure SQL, Cosmos DB | Cloud Storage, Cloud SQL, Firestore | Dữ liệu nhạy cảm, endpoint và chính sách chia sẻ |
-| Danh tính & bí mật | IAM role, IAM policy, KMS, Secrets Manager | Microsoft Entra ID, managed identity, Key Vault | Cloud IAM, service account, Secret Manager | Quyền sử dụng và truy cập tài nguyên |
-| DNS & chứng chỉ | Route 53, ACM | Azure DNS, Key Vault certificates | Cloud DNS, Certificate Manager | Tên dịch vụ, định tuyến và xác thực TLS |
-| Quan sát & an ninh | CloudTrail, Config, VPC Flow Logs | Activity Log, Azure Policy, Network Watcher | Cloud Audit Logs, VPC Flow Logs, Security Command Center | Khả năng phát hiện thay đổi và điều tra |
+| Governance scope | Organization, account | Tenant, management group, subscription | Organization, folder, project | Management boundaries, policies, permissions |
+| Compute | EC2, ECS/EKS, Lambda | Virtual Machines, AKS, Functions | Compute Engine, GKE, Cloud Run, Cloud Functions | Where requests are processed or workloads run |
+| Networking & routing | VPC, subnet, route table, Internet/NAT gateway | VNet, subnet, route table, public IP | VPC, subnet, route, Cloud NAT | Connectivity flows and ingress/egress paths |
+| Edge & delivery | ELB/ALB/NLB, CloudFront, API Gateway | Load Balancer, Front Door, Application Gateway, API Management | Cloud Load Balancing, Cloud CDN, API Gateway | Public exposure points and TLS termination |
+| Network access control | Security Group, NACL | NSG, Azure Firewall | VPC firewall rules, Cloud Armor | Network rules actually enforced |
+| Data & storage | S3, RDS, DynamoDB | Blob Storage, Azure SQL, Cosmos DB | Cloud Storage, Cloud SQL, Firestore | Sensitive data, endpoints, and sharing policies |
+| Identity & secrets | IAM role, IAM policy, KMS, Secrets Manager | Microsoft Entra ID, managed identity, Key Vault | Cloud IAM, service account, Secret Manager | Permissions to use and access resources |
+| DNS & certificates | Route 53, ACM | Azure DNS, Key Vault certificates | Cloud DNS, Certificate Manager | Service names, routing, and TLS authentication |
+| Observability & security | CloudTrail, Config, VPC Flow Logs | Activity Log, Azure Policy, Network Watcher | Cloud Audit Logs, VPC Flow Logs, Security Command Center | Change detection and investigative visibility |
 
-Một số tài sản **không có địa chỉ IP public** vẫn quan trọng: service account có quyền rộng, database private chứa dữ liệu khách hàng, queue nhận lệnh từ API công khai, role có thể được workload dùng để truy cập storage. Đây là lý do cần **quan hệ giữa tài sản**, bên cạnh danh sách endpoint Internet.
+Assets **without public IP addresses** still matter: overly permissive service accounts, private databases holding customer data, queues receiving commands from public APIs, or roles workloads can use to read storage. That is why **relationships between assets** are needed alongside Internet endpoint lists.
 
-Ngoài tài nguyên thuộc tài khoản cloud, cần xét **SaaS, dịch vụ bên thứ ba, CDN quản lý bên ngoài và các endpoint đối tác** khi chúng nằm trong phạm vi tổ chức. Không nên tự quy mọi IP của nhà cung cấp CDN hoặc một bucket có tên giống công ty thành tài sản do công ty sở hữu.
+Beyond resources inside cloud accounts, include **SaaS, third-party services, externally managed CDNs, and partner endpoints** when in scope. Never automatically attribute every IP of a CDN provider or a bucket bearing a company-like name to the company itself.
 
-## 4. Những nguồn thông tin dùng để phát hiện tài sản
+## 4. Information sources for asset discovery
 
-### 4.1. Nguồn quản trị có xác thực
+### 4.1. Authenticated management sources
 
-**Cloud control plane** là nguồn chính để biết các tài nguyên đã được khai báo hoặc quản lý bởi nhà cung cấp. Từ tài khoản/tenant được cấp quyền, quá trình kiểm kê có thể lấy danh sách resource ID, vùng, tag, mạng, endpoint và quan hệ cấu hình.
+The **cloud control plane** is the primary source for resources declared or managed by the provider. From authorized accounts/tenants, inventory processes retrieve resource IDs, regions, tags, networks, endpoints, and configuration relationships.
 
-Các dịch vụ kiểm kê hỗ trợ:
+Supporting inventory services:
 
-- **AWS:** AWS Organizations cho cấu trúc account; AWS Resource Explorer hỗ trợ tìm tài nguyên được lập chỉ mục theo phạm vi cấu hình; AWS Config ghi nhận cấu hình và lịch sử thay đổi **đối với những loại tài nguyên được cấu hình ghi nhận**; AWS CloudTrail cho dấu vết hoạt động API.
-- **Azure:** Azure Resource Graph truy vấn tài nguyên trong các subscription mà danh tính có quyền; Azure Policy giúp phát hiện cấu hình không tuân thủ; Azure Activity Log ghi nhận sự kiện quản trị; Defender for Cloud bổ sung một số góc nhìn bảo mật.
-- **Google Cloud:** Cloud Resource Manager cho cấu trúc organization/folder/project; Cloud Asset Inventory hỗ trợ tìm kiếm tài sản và theo dõi thay đổi trong phạm vi hỗ trợ; Cloud Audit Logs ghi nhận hoạt động tùy loại log và cấu hình; Security Command Center cung cấp các phát hiện bảo mật khi được bật.
+- **AWS:** AWS Organizations for account structure; AWS Resource Explorer for finding indexed resources per configured scope; AWS Config for recording configuration and change history **for configured resource types**; AWS CloudTrail for API activity trails.
+- **Azure:** Azure Resource Graph for querying resources across accessible subscriptions; Azure Policy for spotting non-compliant configs; Azure Activity Log for management events; Defender for Cloud for additional security views.
+- **Google Cloud:** Cloud Resource Manager for organization/folder/project hierarchy; Cloud Asset Inventory for searching assets and tracking changes within supported scope; Cloud Audit Logs for activity logging depending on log type and config; Security Command Center for security findings when enabled.
 
-**Không một công cụ đơn lẻ nào đảm bảo kiểm kê hoàn toàn đầy đủ.** Chúng có phạm vi dịch vụ/tài nguyên được hỗ trợ, quyền truy cập, vùng và độ trễ lập chỉ mục khác nhau. Thiếu tài nguyên trong kết quả có thể do bộ lọc, không đủ quyền, tài nguyên mới, loại tài nguyên chưa hỗ trợ, dữ liệu lịch sử không tồn tại hoặc tài sản nằm trong một account khác.
+**No single tool guarantees a 100% complete inventory.** Each differs in supported service/resource types, access permissions, regions, and indexing lag. Missing resources may stem from filters, insufficient permissions, brand-new resources, unsupported types, absent history, or assets sitting in another account.
 
-### 4.2. Nguồn bên ngoài có thể quan sát
+### 4.2. Externally observable sources
 
-| Nguồn | Thông tin gợi ý | Giới hạn |
+| Source | Indicative information | Limitations |
 |---|---|---|
-| DNS records (A, AAAA, CNAME, MX, NS, TXT) | Tên dịch vụ, đích DNS, đơn vị cung cấp mail và vùng DNS | Record có thể cũ, trỏ tới dịch vụ không thuộc tổ chức hoặc chưa còn hoạt động |
-| Certificate Transparency (CT) | Tên miền xuất hiện trong chứng chỉ TLS công khai | Chứng chỉ được cấp không chứng minh endpoint còn chạy; wildcard không liệt kê mọi host |
-| Public IP, ASN, thông tin phân bổ mạng | Nhà mạng/nhà cung cấp đứng tên dải IP | IP cloud thay đổi/được dùng chung; sở hữu IP của provider không chứng minh sở hữu workload |
-| Header/đặc tính dịch vụ công khai | Dấu hiệu CDN, reverse proxy, loại gateway, cấu hình TLS nhìn thấy | Có thể bị che, thay đổi, hoặc không đại diện cho origin |
-| Tài liệu, kho mã, IaC, CMDB được cấp quyền | Endpoint dự kiến, tài nguyên từng triển khai, owner | Tài liệu/IaC không chứng minh tài nguyên thực đang tồn tại |
-| Billing và asset inventory của nhà cung cấp | Tài nguyên có chi phí, thay đổi theo account, loại dịch vụ | Không phát hiện mọi tài nguyên miễn phí, ngừng sử dụng hoặc do bên khác thanh toán |
+| DNS records (A, AAAA, CNAME, MX, NS, TXT) | Service names, DNS targets, mail providers, and DNS zones | Records may be stale, point to external services, or no longer be live |
+| Certificate Transparency (CT) | Domains appearing in public TLS certificates | Issued cert does not prove endpoint is running; wildcards do not list all hosts |
+| Public IPs, ASNs, network allocation data | Carrier/provider registered for the IP range | Cloud IPs change/are shared; provider IP ownership does not prove workload ownership |
+| Public service headers/traits | CDN, reverse proxy, gateway type, visible TLS settings | May be hidden, altered, or unrepresentative of the origin |
+| Authorized docs, repos, IaC, CMDB | Expected endpoints, previously deployed resources, owners | Docs/IaC do not prove live resource existence |
+| Provider billing and asset inventory | Cost-bearing resources, changes by account, service types | Misses free-tier, retired, or externally billed resources |
 
-**Đối chiếu nguồn** là bước bắt buộc. Ví dụ CNAME `api.example.com` trỏ tới một hostname CDN cho thấy tuyến truy cập công khai, nhưng chưa thể kết luận toàn bộ IP của CDN là IP do tổ chức quản lý. Số liệu từ control plane, cấu hình DNS, owner và log truy cập giúp xác nhận.
+**Cross-checking sources** is mandatory. For instance, CNAME `api.example.com` pointing to a CDN hostname indicates the public access path, yet you cannot conclude all CDN IPs belong to your organization. Control-plane data, DNS configs, owners, and access logs confirm ownership.
 
-### 4.3. Quan sát thụ động và xác minh chủ động
+### 4.3. Passive observation and active verification
 
-Trong thực hành, **phát hiện thụ động** là thu thập từ API/nguồn dữ liệu sẵn có hoặc hồ sơ công khai mà không trực tiếp gửi lượng truy vấn kiểm tra tới mọi endpoint. **Xác minh chủ động** là gửi yêu cầu hoặc kiểm tra trực tiếp lên đích thuộc phạm vi được phép để xác định hành vi hiện tại.
+In practice, **passive discovery** collects from existing APIs/datasets or public records without probing every endpoint directly. **Active verification** sends requests or direct checks to authorized in-scope targets to confirm current behavior.
 
-Các bước xác minh nhẹ có thể là tra cứu DNS do tổ chức quản lý hoặc yêu cầu HTTP `HEAD` tới một hostname đã xác nhận. Ngay cả `HEAD` cũng có thể kích hoạt xử lý ở phía server; cần giới hạn số lần, không thử endpoint lạ và không coi việc có phản hồi `200` là bằng chứng dịch vụ an toàn.
+Light verification steps include querying organization-managed DNS or sending an HTTP `HEAD` request to a confirmed hostname. Even `HEAD` can trigger server-side processing; limit request counts, avoid unknown endpoints, and never treat a `200` reply as proof a service is secure.
 
-Tránh đánh giá phơi lộ chỉ qua một lần kiểm tra tại một vị trí mạng: firewall theo vùng, split-horizon DNS, CDN, VPN và chính sách danh tính có thể khiến kết quả khác nhau giữa các điểm quan sát.
+Avoid assessing exposure via a single check from one network vantage point: regional firewalls, split-horizon DNS, CDNs, VPNs, and identity policies can yield different answers across observation points.
 
-## 5. Quy trình phát hiện tài sản theo từng bước
+## 5. Step-by-step asset discovery workflow
 
-### Bước 1 — Xác định gốc tổ chức và đơn vị quản trị
+### Step 1 — Identify organizational root and governance units
 
-Bắt đầu từ **organization/tenant** hoặc danh sách account/subscription/project đã được phê duyệt. Với mỗi đơn vị, ghi owner, môi trường, business service, trạng thái hoạt động và phạm vi regions được sử dụng.
+Start from the **organization/tenant** or approved list of accounts/subscriptions/projects. For each unit, record owner, environment, business service, operational status, and active regions.
 
-Đây thường là nơi phát hiện **shadow cloud**: account thử nghiệm dùng tên riêng, subscription được tạo ngoài quy trình, project không có owner hay môi trường đã tách khỏi organization chính. Nếu danh sách đầu vào không bao gồm những account đó, việc quét một vài VPC của production không thể tìm thấy chúng.
+This is often where **shadow cloud** surfaces: test accounts under personal names, subscriptions created outside formal channels, unowned projects, or environments detached from the main organization. If the input list omits those accounts, scanning a few production VPCs will never find them.
 
-### Bước 2 — Thu thập tài nguyên từ control plane
+### Step 2 — Collect resources from the control plane
 
-Với từng account/subscription/project và từng phạm vi region/global, truy vấn danh sách tài nguyên và metadata phù hợp. Phân loại tối thiểu:
+For each account/subscription/project and each regional/global scope, query resource lists and metadata. Minimum categories:
 
-- Compute, container, serverless, storage, database, queue và các dịch vụ phụ thuộc.
-- VPC/VNet, subnet, route, public IP, NAT, peering, VPN, private endpoint và kết nối hybrid.
-- Load balancer, API gateway, ingress, CDN, DNS và chứng chỉ.
-- Security group/NSG/firewall policy, IAM role/principal, service account và quan hệ truy cập.
-- Logging, monitoring, backup, mã hóa và các cấu hình bảo vệ liên quan.
+- Compute, containers, serverless, storage, databases, queues, and dependent services.
+- VPC/VNet, subnets, routes, public IPs, NAT, peering, VPN, private endpoints, and hybrid links.
+- Load balancers, API gateways, ingress, CDNs, DNS, and certificates.
+- Security groups/NSGs/firewall policies, IAM roles/principals, service accounts, and access relationships.
+- Logging, monitoring, backups, encryption, and related security configurations.
 
-Thu thập cả **tài nguyên global** lẫn **regional**; không mặc định region CLI hiện tại là toàn bộ hạ tầng. Phân trang theo API, xử lý giới hạn tốc độ và lưu thông tin lỗi/thiếu quyền để không nhầm kết quả rỗng thành “không có tài sản”.
+Collect both **global** and **regional** resources; never assume the current CLI region covers all infrastructure. Paginate APIs properly, handle rate limits, and log errors/permission denials so empty results are never mistaken for "zero assets."
 
-### Bước 3 — Liên kết DNS, endpoint và địa chỉ công khai
+### Step 3 — Link DNS, endpoints, and public addresses
 
-Xây ánh xạ từ **tên miền/hostname → record DNS → CDN/load balancer/public IP → dịch vụ phía sau**. Kết hợp chứng chỉ, cấu hình gateway và service discovery nội bộ. Khi qua CDN hoặc reverse proxy, ghi rõ đâu là **điểm kết thúc công khai** và đâu là **origin**.
+Build mappings from **domain/hostname → DNS record → CDN/load balancer/public IP → backend service**. Combine certificates, gateway configs, and internal service discovery. When traversing a CDN or reverse proxy, clearly distinguish the **public termination point** from the **origin**.
 
-Không suy ra origin chỉ bằng cách dò ngẫu nhiên địa chỉ IP của provider. Trong quy trình phòng thủ, hãy dùng thông tin đã được cấp phép từ cấu hình CDN/load balancer, IaC hoặc API cloud.
+Do not infer origins by randomly probing provider IP addresses. In defensive workflows, use authorized info from CDN/load balancer configs, IaC, or cloud APIs.
 
-### Bước 4 — Xác minh quyền truy cập và mức phơi lộ
+### Step 4 — Verify access permissions and exposure level
 
-Phân loại tài sản theo **khả năng đến được từ các nguồn cụ thể**, thay vì chỉ theo nhãn “public/private”:
+Classify assets by **reachability from specific sources**, rather than just "public/private" labels:
 
-- Công khai trên Internet và *có chủ đích*: website, cổng API phục vụ khách hàng.
-- Công khai nhưng *chưa được phê duyệt*: console quản trị, môi trường thử nghiệm, endpoint nội bộ bị cấu hình sai.
-- Chỉ truy cập từ VPN, mạng đối tác hoặc subnet được phép.
-- Không có ingress trực tiếp nhưng có thể bị gọi gián tiếp qua API hoặc worker.
-- Tài nguyên dữ liệu có policy/chính sách chia sẻ khiến danh tính ngoài phạm vi dự kiến truy cập được.
+- Publicly reachable on the Internet and *intentional*: customer websites, API portals.
+- Publicly reachable yet *unapproved*: admin consoles, test environments, misconfigured internal endpoints.
+- Reachable only via VPN, partner networks, or authorized subnets.
+- No direct ingress, yet indirectly callable via an API or worker.
+- Data resources with sharing policies allowing unexpected identities access.
 
-Đánh giá cả **đường truy cập**: security group cho phép inbound không đảm bảo có tuyến mạng từ Internet; ngược lại hệ thống không có public IP vẫn có thể bị truy cập qua load balancer hoặc proxy công khai. Với bucket/storage, quyết định truy cập cần xét policy, ACL, cơ chế chia sẻ, block-public-access và các kiểm soát tổ chức, tùy nhà cung cấp.
+Evaluate the **entire access path**: an inbound-permissive security group does not guarantee an Internet route exists; conversely, a system without a public IP can still be reached through a public load balancer or proxy. For buckets/storage, access evaluation must consider policies, ACLs, sharing settings, block-public-access, and organizational controls depending on the provider.
 
-### Bước 5 — Chuẩn hóa định danh, gán owner và đối soát
+### Step 5 — Normalize identifiers, assign owners, and reconcile
 
-Lưu bản ghi theo **định danh chuẩn của nhà cung cấp**, không chỉ tên hiển thị dễ trùng:
+Store records by **provider canonical identifier**, not just collision-prone display names:
 
-- AWS: account ID, region, loại tài nguyên, ARN hoặc ID dịch vụ.
-- Azure: tenant/subscription và resource ID đầy đủ.
-- Google Cloud: organization/folder/project, resource name và loại tài sản.
+- AWS: account ID, region, resource type, ARN, or service ID.
+- Azure: tenant/subscription and full resource ID.
+- Google Cloud: organization/folder/project, resource name, and asset type.
 
-Gắn **owner**, môi trường, dữ liệu nhạy cảm, mức quan trọng kinh doanh và nguồn phát hiện. Nếu tag thiếu, dùng bảng đối chiếu account/project, IaC hoặc hệ thống quản lý dịch vụ để tìm người chịu trách nhiệm; **không tự gán owner theo suy đoán**.
+Attach **owner**, environment, data sensitivity, business criticality, and discovery source. If tags are missing, consult account/project mappings, IaC, or service catalogs to locate accountable owners; **never assign owners by guesswork**.
 
-### Bước 6 — Phân tích rủi ro và xử lý sai lệch
+### Step 6 — Analyze risk and remediate discrepancies
 
-Ưu tiên tài sản có kết hợp **phơi lộ ngoài dự kiến + độ nhạy dữ liệu + khả năng tác động + thiếu kiểm soát hoặc owner**. Gửi kết quả cho nhóm phụ trách để xác nhận trước khi yêu cầu thay đổi hệ thống.
+Prioritize assets combining **unintended exposure + data sensitivity + impact potential + missing controls or owner**. Send findings to owning teams for confirmation before requesting system changes.
 
-Một hostname còn trong DNS nhưng tài nguyên đích đã bị xóa là tín hiệu **dangling DNS record**. Tình trạng này có thể tạo nguy cơ chiếm quyền tên miền phụ nếu loại dịch vụ đích cho phép bên khác đăng ký lại định danh tương ứng; cần kiểm chứng theo nhà cung cấp, không mặc định mọi CNAME không phản hồi đều có thể bị chiếm dụng.
+A hostname remaining in DNS after its target resource was deleted signals a **dangling DNS record**. This condition can create subdomain takeover risk if the target service type allows another party to re-register that identifier; verify behavior per provider rather than assuming every unresponsive CNAME is hijackable.
 
-### Bước 7 — Theo dõi thay đổi và duy trì độ mới
+### Step 7 — Monitor changes and keep inventory fresh
 
-Chạy kiểm kê theo lịch và kết hợp sự kiện tạo/sửa/xóa tài nguyên từ control plane hoặc nhật ký quản trị. Bản ghi cần có `first_seen`, `last_seen`, nguồn quan sát và trạng thái. Đánh dấu tài sản “không còn thấy” để kiểm tra chứ không lập tức xóa lịch sử: thiếu quyền hoặc lỗi API cũng có thể làm tài sản biến mất khỏi kết quả.
+Run scheduled inventories combined with resource create/modify/delete events from the control plane or admin audit logs. Records need `first_seen`, `last_seen`, observation source, and status. Flag "no longer seen" assets for verification instead of deleting history immediately: missing permissions or API errors can also cause assets to vanish from outputs.
 
-Quy trình tổng quát:
+Overall workflow:
 
 ```mermaid
 flowchart TD
-    A[Phạm vi tổ chức được phê duyệt] --> B[Account / subscription / project]
-    B --> C[Cloud API và asset inventory]
-    A --> D[DNS / CT / thông tin công khai]
-    C --> E[Chuẩn hóa resource ID và quan hệ]
+    A[Approved organizational scope] --> B[Account / subscription / project]
+    B --> C[Cloud APIs and asset inventory]
+    A --> D[DNS / CT / public info]
+    C --> E[Normalize resource IDs and relationships]
     D --> E
-    E --> F[Đối soát owner và mức truy cập]
-    F --> G[Đánh giá phơi lộ / rủi ro]
-    G --> H[Ticket xử lý và xác minh]
-    H --> I[Kiểm kê định kỳ + theo dõi drift]
+    E --> F[Cross-check owners and access levels]
+    F --> G[Assess exposure / risk]
+    G --> H[Remediation tickets and verification]
+    H --> I[Periodic inventory + drift tracking]
     I --> E
 ```
 
-## 6. Ví dụ kiểm kê AWS trong phạm vi được cấp quyền
+## 6. AWS inventory examples within authorized scope
 
-Ở AWS, một hệ thống có thể trải trên nhiều **account**, nhiều **region** và một số dịch vụ **global**. Cách tiếp cận là liệt kê account được phép từ tổ chức hoặc danh sách đã duyệt; kiểm tra khả năng assume role đọc; sau đó thu thập tài nguyên theo dịch vụ/region và đối soát với AWS Config hoặc Resource Explorer khi đã cấu hình.
+On AWS, a system may span multiple **accounts**, multiple **regions**, and several **global** services. The approach is listing authorized accounts from the organization or approved list, verifying read-only role assumption, collecting resources per service/region, and reconciling with AWS Config or Resource Explorer when enabled.
 
-Ví dụ các lệnh **đọc metadata** với AWS CLI, thực hiện bằng profile được cấp quyền và trong region thuộc phạm vi:
+Example **metadata-read** commands using AWS CLI, executed with an authorized profile and in-scope region:
 
 ```bash
-# Xác định danh tính AWS đang dùng trước khi thu thập
+# Confirm active AWS identity before collecting
 aws sts get-caller-identity --profile inventory-read
 
-# Liệt kê một số thông tin máy EC2 trong region được duyệt
+# List selected EC2 instance fields in an approved region
 aws ec2 describe-instances \
   --profile inventory-read \
   --region ap-southeast-1 \
   --query 'Reservations[].Instances[].{Id:InstanceId,Vpc:VpcId,PrivateIp:PrivateIpAddress,PublicIp:PublicIpAddress,State:State.Name}' \
   --output table
 
-# Liệt kê các load balancer và phạm vi mạng liên quan
+# List load balancers and network scope
 aws elbv2 describe-load-balancers \
   --profile inventory-read \
   --region ap-southeast-1 \
@@ -195,75 +195,75 @@ aws elbv2 describe-load-balancers \
   --output table
 ```
 
-Các lệnh này **không tạo/sửa tài nguyên** nhưng cần quyền đọc phù hợp; ví dụ profile `inventory-read` và region `ap-southeast-1` chỉ là giá trị minh họa, không phải cấu hình đã kiểm chứng của bất kỳ hệ thống nào. AWS CLI có cơ chế phân trang ở nhiều thao tác nhưng mỗi API và công cụ tổng hợp có quy tắc riêng; cần kiểm tra việc lấy đủ kết quả khi xây hệ thống kiểm kê.
+These commands **neither create nor modify resources**, yet require appropriate read permissions; `inventory-read` and `ap-southeast-1` are illustrative placeholders, not verified configurations of any real system. AWS CLI supports pagination in many operations, though individual APIs and aggregators have their own rules; ensure full retrieval when building inventory pipelines.
 
-Đối với một load balancer có `Scheme=internet-facing`, cần kiểm tra thêm listener, target group, route, security group và điểm kết thúc TLS. **`internet-facing` là tín hiệu công khai ở mức thiết kế**, nhưng không thay thế kiểm tra khả năng truy cập thực tế hoặc chính sách bảo vệ ở trước nó.
+For a load balancer with `Scheme=internet-facing`, further check listeners, target groups, routes, security groups, and TLS termination. **`internet-facing` is a design-level public signal**, not a substitute for verifying actual reachability or upstream protections.
 
-Với S3, kết quả liệt kê bucket chỉ cho thấy bucket tồn tại trong phạm vi credential. Việc đánh giá có truy cập public hay không còn phải xét bucket policy, ACL, access point, account-level/bucket-level Block Public Access và những kiểm soát liên quan. Không kết luận “bucket private” chỉ vì không có IP public; object storage được truy cập qua endpoint và cơ chế định danh riêng.
+For S3, listing buckets shows only that buckets exist within credential scope. Evaluating public access requires checking bucket policies, ACLs, access points, account/bucket Block Public Access, and related controls. Never conclude a "bucket is private" merely because it lacks a public IP; object storage is accessed via endpoints and dedicated identity mechanisms.
 
-### Những nguồn AWS nên đối chiếu
+### AWS sources to cross-check
 
-| Nguồn | Phần bổ sung cho danh mục |
+| Source | Contribution to the inventory |
 |---|---|
-| AWS Organizations | Danh sách account và cấu trúc tổ chức trong phạm vi được phép |
-| AWS Config (nếu được bật) | Snapshot/lịch sử cấu hình của các loại resource được ghi nhận |
-| AWS Resource Explorer | Tìm kiếm tài nguyên được chỉ mục theo phạm vi/region và cấu hình |
-| AWS CloudTrail | Lịch sử sự kiện API để lần theo thay đổi tạo/sửa/xóa trong phạm vi log |
-| VPC Flow Logs | Quan sát metadata luồng lưu lượng ở những network interface/subnet/VPC đã bật log |
-| IAM / Access Analyzer | Thông tin về policy và một số dạng quyền truy cập ngoài phạm vi tin cậy, tùy cấu hình |
+| AWS Organizations | Account list and organizational structure within authorized scope |
+| AWS Config (if enabled) | Configuration snapshots/history for recorded resource types |
+| AWS Resource Explorer | Search indexed resources across configured scope/regions |
+| AWS CloudTrail | API event history to trace create/modify/delete actions within log retention |
+| VPC Flow Logs | Traffic flow metadata on logged network interfaces/subnets/VPCs |
+| IAM / Access Analyzer | Policy info and certain external-access findings, depending on configuration |
 
-**Lưu ý:** “CloudTrail có sự kiện tạo tài nguyên” là dấu hiệu về thay đổi, **không chứng minh tài nguyên hiện còn tồn tại**. Ngược lại, tài nguyên có thể tồn tại từ trước khoảng lưu trữ log. Kết hợp snapshot hiện tại với log thay đổi mới tạo thành góc nhìn đáng tin cậy hơn.
+**Note:** "CloudTrail has a resource-creation event" shows a change occurred, **not that the resource still exists today**. Conversely, resources may predate log retention. Combine current snapshots with change logs for a more reliable view.
 
-## 7. Ví dụ kiểm kê Azure trong phạm vi được cấp quyền
+## 7. Azure inventory examples within authorized scope
 
-Trên Azure, cần hiểu cấu trúc **tenant → management group → subscription → resource group → resource**. Azure Resource Graph giúp truy vấn tài nguyên trên các subscription mà tài khoản có quyền truy cập, nhưng không tự suy ra mọi subscription thuộc tổ chức nếu quyền chưa bao phủ.
+On Azure, understand the hierarchy **tenant → management group → subscription → resource group → resource**. Azure Resource Graph queries resources across subscriptions accessible to the identity, yet will not infer all subscriptions in the organization if permissions are incomplete.
 
-Ví dụ truy vấn đọc metadata bằng Azure CLI:
+Example metadata-read queries using Azure CLI:
 
 ```bash
-# Xác định subscription đang sử dụng
+# Confirm active subscription
 az account show --query '{subscription:id,tenant:tenantId,name:name}' --output json
 
-# Ví dụ Resource Graph: liệt kê resource và phạm vi quản trị
+# Resource Graph example: list resources and governance scope
 az graph query \
   -q "Resources | project id, name, type, location, resourceGroup, subscriptionId | limit 50" \
   --output table
 ```
 
-Lệnh `az graph` cần extension/hỗ trợ Azure Resource Graph và quyền phù hợp. `limit 50` **chỉ lấy mẫu**; quy trình kiểm kê đầy đủ phải xử lý phân trang/giới hạn kết quả và chọn subscription chính xác. Không lấy kết quả 50 bản ghi làm bằng chứng rằng toàn tổ chức chỉ có 50 tài nguyên.
+`az graph` requires the Azure Resource Graph extension/support and appropriate permissions. `limit 50` **samples only**; full inventory workflows must handle pagination/result limits and select the right subscriptions. Never treat 50 returned rows as proof the entire organization has only 50 resources.
 
-Khi đánh giá đường truy cập ngoài Internet, cần liên kết **public IP, load balancer, Application Gateway/Front Door, NSG, Azure Firewall, Private Endpoint, VNet peering, route table** và endpoint ứng dụng. Một resource tên “private” không đảm bảo mọi đường truy cập đã bị chặn; xác định cả cấu hình và lưu lượng tại đúng vị trí.
+When evaluating external Internet access, link **public IPs, load balancers, Application Gateway/Front Door, NSGs, Azure Firewall, Private Endpoints, VNet peering, route tables**, and application endpoints. A resource named "private" does not guarantee every access path is blocked; verify both configuration and traffic at the right points.
 
-**Azure Policy** có thể bổ sung thông tin cấu hình không phù hợp tiêu chuẩn; **Defender for Cloud** cung cấp một số phát hiện bảo mật; **Activity Log** dùng để đối chiếu thay đổi trong phạm vi log. Kết quả từ các nguồn này phụ thuộc quyền, cấu hình và các tính năng đã được triển khai.
+**Azure Policy** adds non-compliance configuration data; **Defender for Cloud** provides security findings; **Activity Log** cross-checks changes within log retention. Output from these sources depends on permissions, configuration, and enabled features.
 
-## 8. Ví dụ kiểm kê Google Cloud trong phạm vi được cấp quyền
+## 8. Google Cloud inventory examples within authorized scope
 
-Google Cloud tổ chức tài nguyên theo **organization → folder → project** và nhiều dịch vụ quản lý resource riêng. **Cloud Asset Inventory** cho phép tra cứu tài sản trong scope phù hợp với quyền của danh tính.
+Google Cloud organizes resources by **organization → folder → project** with service-specific resources. **Cloud Asset Inventory** lets authorized identities query assets within their permitted scope.
 
-Ví dụ với Google Cloud CLI:
+Example with Google Cloud CLI:
 
 ```bash
-# Xác định project mặc định; không thay thế việc duyệt toàn bộ project
+# Check default project; does not replace iterating all projects
 gcloud config get-value project
 
-# Tìm metadata tài sản trong một project đã được phê duyệt
+# Search asset metadata in an approved project
 gcloud asset search-all-resources \
   --scope=projects/PROJECT_ID \
   --limit=50 \
   --format='table(name,assetType,location)'
 ```
 
-`PROJECT_ID` là chỗ điền project thật trong phạm vi được phép. Cần quyền Cloud Asset Inventory phù hợp. `--limit=50` là giới hạn minh họa; muốn kiểm kê đầy đủ phải bỏ hoặc xử lý giới hạn một cách có kiểm soát. Những loại tài nguyên và metadata được trả về phụ thuộc vào API, scope, quyền và khả năng hỗ trợ của dịch vụ.
+`PROJECT_ID` is a placeholder for an in-scope project. Appropriate Cloud Asset Inventory permissions are required. `--limit=50` is an illustrative cap; full inventory must remove or paginate limits cleanly. Returned resource types and metadata depend on APIs, scope, permissions, and service support.
 
-Đánh giá phơi lộ cần xét **Cloud Load Balancing, Cloud Armor, VPC firewall rules, external IP, Cloud Run/Cloud Functions ingress, API Gateway, Cloud Storage IAM** và các đường truyền giữa project. Với Cloud Storage, các quyền `allUsers`/`allAuthenticatedUsers` là tín hiệu cần xem xét trong phạm vi cơ chế IAM, nhưng phải đối chiếu với các chính sách ngăn public access và cấu hình thực tế trước khi kết luận.
+Exposure review must examine **Cloud Load Balancing, Cloud Armor, VPC firewall rules, external IPs, Cloud Run/Cloud Functions ingress, API Gateway, Cloud Storage IAM**, and cross-project links. For Cloud Storage, `allUsers`/`allAuthenticatedUsers` grants are signals requiring review under IAM rules, cross-checked against public-access prevention policies and actual configuration before drawing conclusions.
 
-**Cloud Audit Logs, VPC Flow Logs và Security Command Center** có thể bổ trợ cho danh mục tài sản, miễn là loại log/dịch vụ liên quan đã được bật và retention đáp ứng nhu cầu. Một số tài sản trong container hoặc tài nguyên do ứng dụng tạo ra không xuất hiện như một resource cloud độc lập theo cách người dùng kỳ vọng; cần bổ sung từ nền tảng orchestration tương ứng.
+**Cloud Audit Logs, VPC Flow Logs, and Security Command Center** supplement inventories provided relevant logs/services are enabled with adequate retention. Some container-level or application-created assets do not surface as standalone cloud resources as users expect; supplement from the orchestration platform.
 
-## 9. Chuẩn hóa dữ liệu trong một danh mục đa đám mây
+## 9. Normalizing data in a multi-cloud inventory
 
-Ba nhà cung cấp sử dụng cách đặt tên và định danh khác nhau. Một danh mục dùng chung cần giữ **native resource ID** để truy vết, đồng thời có trường chuẩn để tìm kiếm và đánh giá rủi ro.
+The three providers use different naming and identifier conventions. A shared inventory must preserve the **native resource ID** for traceability while exposing normalized fields for search and risk evaluation.
 
-Mẫu bản ghi JSON minh họa:
+Illustrative JSON record template:
 
 ```json
 {
@@ -293,44 +293,44 @@ Mẫu bản ghi JSON minh họa:
 }
 ```
 
-Các giá trị đều **giả định**; `first_seen` và `last_seen` là thời gian hệ thống kiểm kê quan sát, không nhất thiết là thời gian tài nguyên thực sự được tạo hoặc xóa. Trường `exposure` ban đầu có thể là `needs-verification` để tránh kết luận vội từ tên DNS hoặc sơ đồ.
+All values are **hypothetical**; `first_seen` and `last_seen` reflect inventory observation times, not necessarily resource creation or deletion times. `exposure` can start as `needs-verification` to prevent hasty conclusions from DNS names or diagrams.
 
-### Những quy tắc chuẩn hóa quan trọng
+### Key normalization rules
 
-1. **Khóa chính:** phối hợp provider + account/subscription/project + native resource ID; bổ sung region nếu ID của dịch vụ không đủ định danh toàn cục.
-2. **Tách trạng thái khỏi nhận định:** `is_publicly_addressed`, `is_internet_reachable` và `is_approved_public` là ba câu hỏi khác nhau. Một endpoint có địa chỉ public chưa chắc đến được; một endpoint đến được từ Internet vẫn có thể được chủ động phê duyệt.
-3. **Ghi nguồn chứng cứ:** mỗi nhận định phơi lộ nên kèm phương pháp và thời gian phát hiện, ví dụ kiểm tra policy, đối chiếu cấu hình mạng, quan sát HTTP được phép.
-4. **Duy trì quan hệ:** `resolves_to`, `routes_to`, `attached_to`, `assumes_role`, `reads_from`, `managed_by` giúp lập sơ đồ phụ thuộc.
-5. **Dedupe có ngữ cảnh:** một hostname có thể đổi IP; một IP cloud có thể được dùng lại; nhiều record cùng trỏ tới CDN. Không đồng nhất “cùng IP” với “cùng tài sản” hoặc “cùng owner”.
-6. **Lưu độ tin cậy:** ví dụ `confirmed` với control plane + owner xác nhận; `probable` với bằng chứng DNS/CT; `unknown` khi chưa liên kết được tài khoản quản lý.
-7. **Lưu thay đổi:** không ghi đè mất lịch sử quan trọng của tag, quy tắc mạng, owner hoặc tình trạng public/private.
+1. **Primary key:** combine provider + account/subscription/project + native resource ID; include region if service IDs are not globally unique.
+2. **Separate state from judgment:** `is_publicly_addressed`, `is_internet_reachable`, and `is_approved_public` are three distinct questions. An endpoint with a public address may be unreachable; an Internet-reachable endpoint may be intentionally approved.
+3. **Record evidence provenance:** every exposure claim should cite method and timestamp, e.g., policy inspection, network config check, authorized HTTP check.
+4. **Maintain relationships:** `resolves_to`, `routes_to`, `attached_to`, `assumes_role`, `reads_from`, `managed_by` enable dependency graphing.
+5. **Context-aware deduplication:** a hostname can change IPs; a cloud IP can be reused; many records can point to a CDN. Never equate "same IP" with "same asset" or "same owner."
+6. **Track confidence:** e.g., `confirmed` with control plane + owner confirmation; `probable` with DNS/CT evidence; `unknown` when unlinked to a managed account.
+7. **Preserve history:** never overwrite important history of tags, network rules, owners, or public/private state.
 
-Danh mục tài sản hiệu quả là một **đồ thị có thời gian**, không chỉ bảng tĩnh. Nó cho phép truy vấn: “Những public endpoint nào kết nối tới cơ sở dữ liệu chứa thông tin khách hàng?” hoặc “Những tài nguyên nào mới xuất hiện nhưng chưa có owner và chưa được đưa vào logging?”
+An effective asset inventory is a **time-aware graph**, not merely a flat table. It answers queries like: "Which public endpoints connect to databases storing customer info?" or "Which newly appeared resources lack an owner and logging?"
 
-## 10. Xác minh bề mặt tấn công bên ngoài
+## 10. Verifying the external attack surface
 
-**External Attack Surface Management (EASM)** là quá trình liên tục nhìn hệ thống từ phía Internet và đối chiếu với trách nhiệm sở hữu. Cloud asset discovery cung cấp dữ liệu đầu vào rất quan trọng cho EASM.
+**External Attack Surface Management (EASM)** continuously views the system from the Internet and reconciles it with ownership accountability. Cloud asset discovery provides essential inputs for EASM.
 
-### 10.1. DNS và chứng chỉ công khai
+### 10.1. Public DNS and certificates
 
-Giả sử tổ chức được phép quản lý `example.com`. Từ hệ thống DNS chính thức, đội phòng thủ có thể lập danh sách:
+Suppose the organization manages `example.com`. From official DNS systems, defenders can list:
 
 ```text
 www.example.com   → CDN / website
 api.example.com   → API gateway
 vpn.example.com   → VPN gateway
-dev.example.com   → endpoint thử nghiệm (cần kiểm chứng)
+dev.example.com   → test endpoint (needs verification)
 ```
 
-Sơ đồ này chỉ là ví dụ, không phải kết quả tra cứu thực tế. Có thể bổ sung các tên miền từ chứng chỉ được ghi vào Certificate Transparency, sau đó đối chiếu từng tên với DNS và bản ghi cấu hình ở control plane. Một tên miền đã xuất hiện trong CT không chứng minh nó đang hoạt động hay thuộc tài khoản cloud hiện tại.
+This mapping is an example, not real lookup output. Additional domains from certificates logged in Certificate Transparency can be added, then cross-checked against DNS and control-plane configs. A domain appearing in CT does not prove it is active or belongs to a current cloud account.
 
-**Dangling DNS** đáng chú ý khi record vẫn trỏ tới dịch vụ đã giải phóng. Phải xác định nhà cung cấp dịch vụ đích, trạng thái sở hữu và cơ chế gán tên để đánh giá nguy cơ **subdomain takeover**. Việc kiểm chứng trong bài toán phòng thủ nên dừng ở xác nhận cấu hình/ownership và báo cáo; không tự đăng ký hoặc chiếm dụng tài nguyên của người khác.
+**Dangling DNS** warrants attention when records still point to released services. Identify the target provider, ownership state, and name-binding rules to evaluate **subdomain takeover** risk. Defensive verification should stop at confirming config/ownership and reporting; never register or claim external resources yourself.
 
-### 10.2. Public endpoint và ranh giới TLS
+### 10.2. Public endpoints and TLS boundaries
 
-Với HTTPS, đội phòng thủ cần xác định **điểm kết thúc TLS**, chứng chỉ, chính sách xác thực, lớp WAF/CDN và đường kết nối tới origin. Nếu origin bị truy cập trực tiếp ngoài CDN, một số chính sách an ninh đặt tại CDN có thể không áp dụng cho đường đi đó.
+For HTTPS, defenders must identify the **TLS termination point**, certificates, authentication policies, WAF/CDN layers, and path to the origin. If the origin is directly reachable bypassing the CDN, security policies enforced at the CDN may not apply along that direct path.
 
-Sơ đồ ví dụ:
+Example diagram:
 
 ```mermaid
 flowchart LR
@@ -339,36 +339,36 @@ flowchart LR
     C --> L[Public load balancer]
     L --> A[Application]
     A --> B[(Private database)]
-    X[Unexpected direct path] -. "cần xác minh" .-> L
+    X[Unexpected direct path] -. "needs verification" .-> L
 ```
 
-Không thể kết luận “origin bị bypass” chỉ từ việc load balancer có hostname public; phải kiểm tra chính sách cho phép nguồn, phương thức xác thực và tuyến truy cập đã phê duyệt.
+You cannot conclude "origin bypassed" merely because a load balancer has a public hostname; verify source-allow policies, authentication methods, and approved access routes.
 
-### 10.3. Tránh nhầm dấu hiệu với chứng cứ
+### 10.3. Avoid confusing clues with proof
 
-| Dấu hiệu | Kết luận có thể xem xét | Điều chưa được chứng minh |
+| Clue | Reasonable candidate conclusion | What remains unproven |
 |---|---|---|
-| Hostname xuất hiện trong CT | Tên từng được đưa vào một chứng chỉ công khai | Host đang chạy hoặc là máy chủ của tổ chức |
-| IP thuộc dải public cloud | IP do provider phân bổ/quản lý | Tổ chức sở hữu workload tại IP này |
-| CNAME trỏ tới CDN | Tên có đường định tuyến qua CDN | Toàn bộ hệ thống origin được bảo vệ |
-| Bucket/object storage có URL | Có endpoint truy cập của dịch vụ lưu trữ | Dữ liệu cho phép người không xác thực đọc |
-| Cloud resource có nhãn `public` | Có khả năng được thiết kế để nhận truy cập ngoài | Không có firewall hay authentication |
-| Không thấy endpoint qua một vantage point | Không truy cập được từ vị trí kiểm tra | Dịch vụ đã biến mất hoặc không tồn tại đường truy cập khác |
+| Hostname appears in CT | Name was placed in a public certificate | Host is running or belongs to the organization |
+| IP sits in public cloud range | IP allocated/managed by the provider | Organization owns the workload at that IP |
+| CNAME points to a CDN | Name routes through the CDN | Entire origin stack is protected |
+| Bucket/object storage has a URL | Storage service access endpoint exists | Unauthenticated users can read data |
+| Cloud resource tagged `public` | Likely intended for external access | No firewall or authentication exists |
+| Endpoint unreachable from one vantage point | Unreachable from that test location | Service vanished or no other path exists |
 
-## 11. Kết hợp asset discovery với network threat modeling
+## 11. Combining asset discovery with network threat modeling
 
-Một danh mục có giá trị bảo mật khi nó trả lời được **mối đe dọa ảnh hưởng tới tài sản và đường dữ liệu nào**. Trong STRIDE, việc phát hiện tài sản cung cấp bối cảnh cho nhiều nhóm rủi ro:
+An inventory holds security value when it clarifies **which threats affect which assets and data paths**. Under STRIDE, discovery supplies context across risk categories:
 
-| Nhóm rủi ro | Câu hỏi được đặt từ danh mục |
+| Risk category | Questions raised by the inventory |
 |---|---|
-| **Spoofing** | Danh tính dịch vụ/API nào xác thực lẫn nhau? Certificate và workload identity thuộc về ai? |
-| **Tampering** | Đường cấu hình, storage hoặc pipeline nào có thể bị sửa trái phép? |
-| **Repudiation** | Tài sản nào chưa có audit log để biết ai đã đổi chính sách? |
-| **Information Disclosure** | Bucket, database, endpoint, backup hoặc secret nào có thể bị truy cập ngoài dự kiến? |
-| **Denial of Service** | Endpoint công khai nào phụ thuộc vào một gateway/region hoặc backend có giới hạn năng lực? |
-| **Elevation of Privilege** | Role/service account nào có phạm vi quyền quá rộng hoặc đường trust liên tài khoản chưa rõ? |
+| **Spoofing** | Which services/APIs authenticate each other? Who owns certificates and workload identities? |
+| **Tampering** | Which config paths, storage, or pipelines could be altered without authorization? |
+| **Repudiation** | Which assets lack audit logs showing who modified policies? |
+| **Information Disclosure** | Which buckets, databases, endpoints, backups, or secrets risk unintended access? |
+| **Denial of Service** | Which public endpoints depend on a single gateway/region or capacity-limited backend? |
+| **Elevation of Privilege** | Which roles/service accounts hold overly broad permissions or unclear cross-account trust? |
 
-Ví dụ giả định về một ứng dụng thanh toán:
+Hypothetical example of a payment application:
 
 ```text
 app.example.com (public DNS)
@@ -382,164 +382,164 @@ private payment service (workload identity)
 private DB + object storage (data sensitivity: high)
 ```
 
-Khả năng khám phá được **public DNS** mới là điểm khởi đầu. Mô hình hóa cần làm rõ gateway xác thực thế nào, payment service có thể gọi DB qua đâu, role cloud nào được dùng, security group/firewall bảo vệ chặng nào và nhật ký có ghi được truy cập bất thường không.
+Discovering **public DNS** is only the starting point. Threat modeling must clarify how the gateway authenticates, how the payment service reaches the DB, which cloud roles are used, which security groups/firewalls guard each hop, and whether logs capture anomalous access.
 
-### Ranh giới tin cậy cần đánh dấu
+### Trust boundaries to mark
 
-- **Internet → edge:** đầu vào công khai, DNS, CDN/WAF, kiểm soát bot/DDoS.
-- **Edge → ứng dụng:** origin có thể truy cập trực tiếp không; TLS có được duy trì, xác thực upstream thế nào?
-- **Ứng dụng → dữ liệu:** subnet, firewall, private endpoint, service identity, quyền tối thiểu và giám sát.
-- **Account/project → account/project khác:** peering, IAM trust, shared services, VPN hoặc private connectivity.
-- **Cloud → on-premises/SaaS:** routing qua VPN/leased line, DNS hybrid, quyền truy cập và phụ thuộc bên thứ ba.
+- **Internet → edge:** public ingress, DNS, CDN/WAF, bot/DDoS controls.
+- **Edge → application:** is the origin directly reachable; is TLS maintained and upstream authenticated?
+- **Application → data:** subnets, firewalls, private endpoints, service identities, least privilege, and monitoring.
+- **Account/project → another account/project:** peering, IAM trust, shared services, VPN, or private connectivity.
+- **Cloud → on-premises/SaaS:** routing via VPN/leased lines, hybrid DNS, access rights, and third-party dependencies.
 
-Nếu chỉ dùng một **danh sách IP**, các đường đi qua IAM, private endpoint, gateway hoặc dịch vụ do cloud quản lý có thể không hiện rõ. Phải kết hợp luồng mạng với **luồng danh tính và quyền**.
+Relying solely on an **IP list** obscures paths traversing IAM, private endpoints, gateways, or cloud-managed services. Network flows must be combined with **identity and permission flows**.
 
-## 12. Đánh giá và ưu tiên phát hiện
+## 12. Evaluating and prioritizing findings
 
-Một tài sản “công khai” **không mặc nhiên là lỗ hổng**: trang web, API khách hàng và dịch vụ DNS có thẩm quyền cần có mặt trên Internet để hoạt động. Rủi ro tăng khi khả năng truy cập không phù hợp mục đích, dữ liệu nhạy cảm, quyền rộng, thiếu bảo vệ hoặc không có người chịu trách nhiệm.
+A "public" asset is **not inherently a vulnerability**: websites, customer APIs, and authoritative DNS must be on the Internet to function. Risk rises when reachability mismatches intent, data is sensitive, privileges are broad, protections are missing, or accountability is absent.
 
-| Phát hiện ví dụ | Nguy cơ cần kiểm chứng | Cách xử lý phù hợp |
+| Example finding | Risk to verify | Appropriate handling |
 |---|---|---|
-| Endpoint admin staging có DNS công khai | Người ngoài có thể tiếp cận chức năng quản trị | Xác minh owner, nhu cầu public, yêu cầu VPN/SSO/allowlist và log |
-| S3/Blob/Cloud Storage có chia sẻ công khai ngoài dự kiến | Lộ dữ liệu nếu policy thực sự cho đọc | Đánh giá policy hiệu lực và phạm vi dữ liệu, sau đó chỉnh quyền qua quy trình |
-| API origin cho phép truy cập ngoài CDN/WAF | Có đường đi vòng kiểm soát biên | Kiểm tra security policy và thiết kế lại ingress |
-| Account/project không có owner | Thiếu trách nhiệm patching, giám sát và chi phí | Đối soát billing, tag, IaC, đơn vị quản trị |
-| DNS record trỏ tới tài nguyên không còn sở hữu | Có khả năng dangling record/takeover tùy provider | Xác nhận tình trạng resource và xóa/sửa DNS theo change management |
-| Không có log ở một network quan trọng | Khó phát hiện và điều tra truy cập bất thường | Xác minh nhu cầu, quyền riêng tư, bật loại logging thích hợp |
-| Role/service account có trust rộng | Có thể làm lan rộng tác động nếu một workload bị xâm nhập | Đánh giá least privilege, điều kiện trust, thời hạn và người sử dụng |
+| Staging admin endpoint has public DNS | Outsiders could reach admin functionality | Verify owner, public need, VPN/SSO/allowlist, and logging |
+| S3/Blob/Cloud Storage unexpectedly shared publicly | Data exposure if effective policy permits reads | Evaluate effective policy and data scope, then fix via workflow |
+| API origin allows access bypassing CDN/WAF | Path bypasses edge protections | Inspect security policies and redesign ingress |
+| Unowned account/project | Lacks accountability for patching, monitoring, cost | Reconcile billing, tags, IaC, and management units |
+| DNS record points to unowned resource | Potential dangling record/takeover depending on provider | Confirm resource state and clean DNS via change management |
+| Missing logs on a critical network | Hard to detect and investigate abnormal access | Verify need, privacy, and enable appropriate logging |
+| Role/service account has broad trust | Blast radius widens if a workload is compromised | Review least privilege, trust conditions, lifetimes, and users |
 
-Có thể dùng một bảng ưu tiên dựa trên **Exposure (E)**, **Business Impact (I)**, **Control Gap (G)** với thang nội bộ 1–3. Ví dụ `priority = E × I × G` chỉ là **điểm sàng lọc**; không phải xác suất tấn công hay chuẩn bắt buộc. Kết quả phải được chuyên gia xem xét trước khi quyết định chặn dịch vụ hoặc điều chỉnh quyền.
+A scoring table using **Exposure (E)**, **Business Impact (I)**, and **Control Gap (G)** on an internal 1–3 scale—such as `priority = E × I × G`—serves solely as a **triage score**, not an attack probability or mandatory standard. Specialists must review outputs before blocking services or modifying permissions.
 
-Đối với phát hiện mức cao, nên có các trường **bằng chứng, phạm vi ảnh hưởng, owner, biện pháp giảm thiểu, hạn xử lý, xác minh lại và rủi ro còn lại**. Không chuyển cả danh sách IP/tên miền chưa kiểm chứng thành ticket “vulnerability” hàng loạt.
+High-priority findings should include **evidence, impact scope, owner, mitigation, due date, re-verification, and residual risk**. Never convert an unverified list of IPs/domains into bulk "vulnerability" tickets.
 
-## 13. Tự động hóa kiểm kê và phát hiện drift
+## 13. Automating inventory and drift detection
 
-Môi trường cloud thay đổi liên tục: CI/CD tạo workload mới, autoscaling bổ sung instance, container có vòng đời ngắn, IP được gán lại, policy được sửa, tên miền mới xuất hiện.
+Cloud environments evolve continuously: CI/CD deploys new workloads, autoscaling adds instances, ephemeral containers come and go, IPs rotate, policies change, and new domains appear.
 
-Thiết kế một pipeline kiểm kê có thể gồm:
+An inventory pipeline design may include:
 
-1. **Discovery theo lịch:** lấy ảnh chụp tài sản theo account/subscription/project; đảm bảo phân trang và quan sát lỗi.
-2. **Theo dõi sự kiện thay đổi:** dùng audit event hoặc event bus để ghi nhận tạo/sửa/xóa tài nguyên, đồng thời giữ snapshot định kỳ nhằm khắc phục event bị mất.
-3. **Chuẩn hóa:** hợp nhất native ID, gắn scope, owner, environment và tag.
-4. **Enrichment:** nối DNS, chứng chỉ, IP, security policy, load balancer, luồng mạng và phân loại dữ liệu.
-5. **Đối chiếu:** so sánh với nguồn sự thật đã phê duyệt như IaC, CMDB và yêu cầu khai báo dịch vụ.
-6. **Cảnh báo drift:** tài sản public mới, thay đổi ingress, tài nguyên có owner rỗng, log bị tắt, sự thay đổi trust IAM đáng chú ý.
-7. **Xác minh và đóng vòng:** đội phụ trách xác nhận, cập nhật cấu hình hoặc ghi nhận ngoại lệ có thời hạn.
+1. **Scheduled discovery:** capture asset snapshots per account/subscription/project; ensure pagination and error visibility.
+2. **Change event tracking:** use audit events or event buses to capture create/modify/delete actions while keeping periodic snapshots to recover missed events.
+3. **Normalization:** unify native IDs and attach scope, owner, environment, and tags.
+4. **Enrichment:** join DNS, certificates, IPs, security policies, load balancers, network flows, and data classification.
+5. **Reconciliation:** compare against approved sources of truth like IaC, CMDB, and service registries.
+6. **Drift alerting:** new public assets, ingress changes, ownerless resources, disabled logging, notable IAM trust shifts.
+7. **Verification and loop closure:** responsible teams confirm, update configs, or record time-bound exceptions.
 
 Pseudocode:
 
 ```text
 for each approved_cloud_scope:
     current = list_resources_read_only(scope, all_relevant_regions)
-    assert_collection_quality(current)  # kiểm tra lỗi/quyền/phân trang
+    assert_collection_quality(current)  # check errors/permissions/pagination
     normalized = normalize_ids_and_metadata(current)
     enrich_with_dns_network_iam_and_owner(normalized)
     compare_to_previous_snapshot(normalized)
     publish_reviewable_changes_and_risk_findings()
 ```
 
-**Chất lượng dữ liệu là kiểm soát bảo mật.** Nếu API lỗi `AccessDenied` hoặc không thể hoàn tất phân trang, pipeline phải đánh dấu `inventory_incomplete` và cảnh báo người vận hành, thay vì ngầm coi tài sản trước đó đã bị xóa.
+**Data quality is a security control.** If an API returns `AccessDenied` or fails pagination, the pipeline must mark `inventory_incomplete` and alert operators rather than silently treating prior assets as deleted.
 
-Khi cảnh báo tài sản mới, phân biệt **tài sản tạm thời được tạo có chủ đích** (CI/CD, autoscaling) với **tài sản không được phê duyệt**. Có thể gắn trách nhiệm theo account/project, namespace, IaC module hoặc workload identity để giảm báo động sai khi VM/container thay đổi liên tục.
+When alerting on new assets, distinguish **intentionally ephemeral assets** (CI/CD, autoscaling) from **unapproved assets**. Attribute accountability by account/project, namespace, IaC module, or workload identity to cut false alarms when VMs/containers churn.
 
-### KPI phản ánh mức độ đầy đủ
+### KPIs reflecting completeness
 
-| KPI | Ý nghĩa | Cách diễn giải |
+| KPI | Meaning | Interpretation |
 |---|---|---|
-| Coverage account/project | Tỷ lệ đơn vị quản trị đã được kiểm kê | Mẫu số phải lấy từ nguồn tổ chức đáng tin cậy |
-| Coverage region/service | Mức bao phủ vùng và loại resource trong scope | Không coi API “trả 200” là đã bao phủ mọi dịch vụ |
-| Owner coverage | Tỷ lệ tài sản có owner được xác minh | Tag tự do chưa chắc đúng; cần xác minh với quy trình ownership |
-| Discovery lag | Thời gian từ khi tài sản xuất hiện tới khi được nhận diện | Tài sản thời gian sống ngắn cần cơ chế sự kiện bổ trợ |
-| Public-exposure review time | Thời gian xác minh endpoint công khai mới | Nên phân theo mức quan trọng |
-| Drift remediation time | Thời gian xử lý sai lệch được xác nhận | Đo cùng mức ảnh hưởng và ngoại lệ hợp lệ |
-| False-positive rate | Tỷ lệ phát hiện không thật hoặc đã được phê duyệt | Giúp tránh làm quá tải nhóm vận hành |
+| Account/project coverage | Percentage of governance units inventoried | Denominator must come from a trusted organizational source |
+| Region/service coverage | Coverage of in-scope regions and resource types | Do not treat "API returned 200" as covering all services |
+| Owner coverage | Percentage of assets with verified owners | Free-form tags may be wrong; verify against ownership workflows |
+| Discovery lag | Time from asset appearance to identification | Short-lived assets need event-driven supplementation |
+| Public-exposure review time | Time to verify new public endpoints | Stratify by criticality |
+| Drift remediation time | Time to resolve confirmed deviations | Measure alongside impact and valid exceptions |
+| False-positive rate | Rate of inaccurate or already-approved findings | Helps prevent operator alert fatigue |
 
-## 14. Những khó khăn thường gặp
+## 14. Common challenges
 
-### 14.1. Tài sản không có owner hoặc nằm ở môi trường shadow IT
+### 14.1. Unowned assets or shadow IT environments
 
-Một account không nằm trong tổ chức trung tâm có thể không xuất hiện qua Organizations/Resource Graph/Cloud Asset Inventory của tenant hiện tại. Cần đối chiếu nguồn vận hành hợp pháp: billing, danh sách hợp đồng cloud, đăng ký tài khoản doanh nghiệp, DNS zone và hệ thống quản lý danh tính. Không tự cho rằng một host có tên giống thương hiệu chắc chắn do doanh nghiệp sở hữu.
+An account outside the central organization may not show up in Organizations/Resource Graph/Cloud Asset Inventory for the current tenant. Reconcile legitimate operational sources: billing, cloud contract lists, corporate account registrations, DNS zones, and identity systems. Never assume a host bearing a brand-like name is necessarily owned by the business.
 
-### 14.2. Ephemeral workload và Kubernetes
+### 14.2. Ephemeral workloads and Kubernetes
 
-Instance serverless, job, pod và IP có thể tồn tại trong thời gian rất ngắn. Snapshot hàng ngày có thể bỏ lỡ chúng. Với Kubernetes, nên bổ sung kiểm kê **cluster → namespace → service/ingress → workload → identity → policy** từ nền tảng orchestration được cấp quyền; không chỉ nhìn các VM/node ở control plane cloud.
+Serverless instances, jobs, pods, and IPs may exist only briefly. Daily snapshots miss them. For Kubernetes, supplement with **cluster → namespace → service/ingress → workload → identity → policy** inventory from the authorized orchestration platform, rather than looking solely at VMs/nodes in the cloud control plane.
 
-### 14.3. Mạng riêng, hybrid và nhiều lớp proxy
+### 14.3. Private, hybrid networks, and multi-layer proxies
 
-IP private không có nghĩa một dịch vụ chỉ truy cập được từ một nhóm nhỏ. VPN, Direct Connect/ExpressRoute/Cloud Interconnect, peering, private endpoint, transit gateway, service mesh và các proxy có thể tạo đường truy cập qua nhiều trust boundary. Cần dựng **đồ thị định tuyến và quyền**, không dựa vào tên subnet “private”.
+Private IPs do not mean a service is reachable only by a small group. VPNs, Direct Connect/ExpressRoute/Cloud Interconnect, peering, private endpoints, transit gateways, service meshes, and proxies create paths across multiple trust boundaries. Build a **routing and permission graph** instead of trusting a subnet named "private."
 
-### 14.4. Quyền hạn và quota của API kiểm kê
+### 14.4. Permissions and quotas of inventory APIs
 
-Quyền chỉ đọc vẫn có thể rất rộng: metadata có tên host nội bộ, tag chứa dữ liệu kinh doanh hoặc một số chuỗi nhạy cảm do con người đặt sai. Phải lưu trữ danh mục theo phân quyền và không thu thập secrets để phục vụ inventory. Nếu API bị giới hạn tốc độ, cần backoff, phân trang, cache và phân lịch thu thập thay vì tăng tần suất truy vấn không kiểm soát.
+Even read-only permissions can be sensitive: metadata holds internal hostnames, tags hold business context, or humans misplace sensitive strings. Store inventories under access control and avoid collecting secrets for inventory purposes. If APIs rate-limit, use backoff, pagination, caching, and scheduled spreads instead of hammering endpoints.
 
-### 14.5. Public exposure có tính ngữ cảnh
+### 14.5. Public exposure is contextual
 
-Một bucket public chứa ảnh marketing được phê duyệt có rủi ro khác một bucket chứa dữ liệu riêng tư. Một API có xác thực mạnh vẫn có thể bị DoS; một website công khai có thể cần WAF nhưng không cần giới hạn địa chỉ IP. Quyết định quản lý phải dựa trên **mục tiêu sử dụng, độ nhạy dữ liệu và kiểm soát bù trừ**.
+A public bucket holding approved marketing images carries different risk than one holding private data. A strongly authenticated API can still face DoS; a public website may need a WAF without IP restrictions. Governance decisions must rest on **intended purpose, data sensitivity, and compensating controls**.
 
-## 15. Tình huống thực hành: tìm tài sản cloud bị bỏ sót
+## 15. Practice scenario: finding overlooked cloud assets
 
-**Bối cảnh giả định:** nhóm bảo mật được giao rà soát một ứng dụng khách hàng chạy ở nhiều cloud. CMDB liệt kê website và API production, nhưng trong Certificate Transparency có hostname `old-api.example.com` chưa được ghi nhận. DNS vẫn trả về CNAME đến một dịch vụ được quản lý trên cloud.
+**Hypothetical context:** the security team is reviewing a multi-cloud customer app. The CMDB lists the production website and API, yet Certificate Transparency contains `old-api.example.com` missing from records. DNS still returns a CNAME to a cloud-managed service.
 
-**Cách tiếp cận phòng thủ:**
+**Defensive approach:**
 
-1. Xác nhận `example.com` nằm trong phạm vi tổ chức và việc tra cứu DNS/metadata được phê duyệt.
-2. Từ control plane các account/subscription/project có quyền, tìm cấu hình DNS, gateway, load balancer và dịch vụ liên quan; đối chiếu native resource ID và billing.
-3. Dựa trên bằng chứng, phân biệt ba khả năng: dịch vụ còn hoạt động và được phê duyệt, cấu hình cũ chưa xóa, hoặc CNAME đang trỏ tới tài nguyên không còn được sở hữu.
-4. Nếu tìm thấy chủ sở hữu, hỏi mục đích vận hành, dữ liệu được xử lý và chính sách ingress. Nếu chưa tìm thấy, phân loại **ownership unknown** và yêu cầu nhóm quản trị xác minh, thay vì thử đăng ký tài nguyên đích.
-5. Đánh giá liệu đường đi có bỏ qua CDN/WAF hoặc cấu hình xác thực thông thường; dùng kiểm tra cấu hình đã được cấp quyền và các phép xác minh nhẹ thuộc phạm vi cho phép.
-6. Ghi phát hiện với bằng chứng, owner/nhóm xử lý, rủi ro, quyết định và lần tái xác minh sau thay đổi.
+1. Confirm `example.com` is in organizational scope and DNS/metadata lookups are approved.
+2. From authorized control-plane accounts/subscriptions/projects, search DNS configs, gateways, load balancers, and related services; correlate native resource IDs and billing.
+3. Based on evidence, distinguish three possibilities: an active approved service, uncleaned legacy config, or a CNAME pointing to an unowned resource.
+4. If an owner is found, ask about operational purpose, processed data, and ingress policy. If unfound, classify as **ownership unknown** and ask admins to verify rather than trying to claim the target resource.
+5. Assess whether the path bypasses CDN/WAF or standard authentication; use authorized config reviews and light in-scope verification checks.
+6. Record the finding with evidence, owner/assignee, risk, decision, and post-change re-verification date.
 
-Mẫu bảng đầu ra:
+Output table template:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative value |
 |---|---|
 | Asset | `old-api.example.com` |
 | Discovery source | DNS + CT |
-| Ownership | Chưa xác nhận |
-| Cloud linkage | CNAME tới hostname dịch vụ cloud, chưa đối soát resource ID |
-| Exposure | Có tên public; mức truy cập thực tế chờ xác minh |
-| Risk hypothesis | Dangling DNS hoặc môi trường cũ chưa được quản lý |
-| Next action | Đội DNS/cloud xác nhận service và owner trước khi thay đổi |
+| Ownership | Unconfirmed |
+| Cloud linkage | CNAME to cloud service hostname, resource ID not yet reconciled |
+| Exposure | Public name exists; actual reachability pending verification |
+| Risk hypothesis | Dangling DNS or unmanaged legacy environment |
+| Next action | DNS/cloud teams verify service and owner before changing |
 | Status | Needs verification |
 
-**Kết quả mong muốn** là chuyển một dấu vết mơ hồ thành một bản ghi có thể kiểm chứng, có người chịu trách nhiệm và có hướng xử lý. Không cần chiếm dụng endpoint hoặc thử khai thác để chứng minh rằng kiểm kê đang có khoảng trống.
+**Desired outcome** is turning an ambiguous trace into a verifiable record with an accountable owner and remediation plan. There is no need to seize an endpoint or attempt exploitation to prove an inventory gap.
 
-## 16. Những nhầm lẫn cần tránh
+## 16. Misconceptions to avoid
 
-1. **“Cloud inventory chỉ là liệt kê VM và IP.”** Workload serverless, DNS, storage, IAM, policy và các quan hệ phụ thuộc có thể quan trọng hơn một VM đơn lẻ.
-2. **“Tài sản có IP public tức là đã bị lộ dữ liệu.”** IP public là một điều kiện mạng; cần xét đường truy cập, xác thực, phân quyền và dữ liệu thực.
-3. **“Tôi dùng Resource Graph/Asset Inventory một lần là đã thấy toàn bộ cloud.”** Kết quả chịu ảnh hưởng bởi scope, permission, region, loại resource và thời điểm.
-4. **“CT có tên miền nghĩa là hostname đó còn hoạt động.”** CT ghi nhận việc cấp/chứa tên trong chứng chỉ, không phải trạng thái dịch vụ hiện tại.
-5. **“Không thấy qua Internet thì an toàn.”** Dịch vụ private vẫn có thể gặp rủi ro từ IAM, kết nối hybrid, mạng nội bộ và chuỗi phụ thuộc.
-6. **“Trùng IP là trùng chủ sở hữu.”** Cloud/CDN có tài nguyên dùng chung và IP có thể được tái sử dụng.
-7. **“Danh mục hiện tại đủ cho năm sau.”** Cloud thay đổi liên tục; cần ghi lịch sử, tự động hóa và kiểm chứng mức bao phủ.
-8. **“Bật log giúp tìm thấy mọi tài sản.”** Log chỉ quan sát các hoạt động được ghi nhận trong phạm vi và thời gian lưu giữ; cần kết hợp snapshot cấu hình.
+1. **"Cloud inventory is just listing VMs and IPs."** Serverless workloads, DNS, storage, IAM, policies, and dependencies can matter more than a single VM.
+2. **"An asset with a public IP means data is leaked."** A public IP is a network condition; examine access paths, auth, authorization, and actual data.
+3. **"Running Resource Graph/Asset Inventory once shows the entire cloud."** Outputs depend on scope, permissions, regions, resource types, and timing.
+4. **"A domain in CT means that hostname is still active."** CT logs certificate issuance/inclusion, not live service state.
+5. **"Not visible from the Internet means safe."** Private services still face risks from IAM, hybrid links, internal networks, and dependency chains.
+6. **"Matching IP means matching owner."** Cloud/CDNs share infrastructure and reuse IPs.
+7. **"Today's inventory will hold next year."** Clouds change constantly; record history, automate, and verify coverage.
+8. **"Enabling logs finds every asset."** Logs observe only recorded activity within scope and retention; pair with configuration snapshots.
 
-## 17. Câu hỏi tự kiểm tra và bài tập ứng dụng
+## 17. Self-check questions and applied exercise
 
-**Câu 1.** Vì sao hostname trong Certificate Transparency hoặc một địa chỉ IP thuộc dải cloud chưa đủ để kết luận công ty sở hữu tài sản đó?
+**Q1.** Why are a hostname in Certificate Transparency or an IP in a cloud range insufficient to conclude the company owns that asset?
 
-**Câu 2.** Hãy giải thích sự khác biệt giữa `public IP`, `internet reachable` và `approved public service`, kèm một ví dụ cho từng trường hợp.
+**Q2.** Explain the difference between `public IP`, `internet reachable`, and `approved public service`, with one example for each.
 
-**Câu 3.** Một pipeline inventory trả về danh sách rỗng sau khi quyền API bị thu hồi. Vì sao không nên đánh dấu mọi tài sản là “đã xóa”? Nêu hai kiểm tra chất lượng dữ liệu cần bổ sung.
+**Q3.** An inventory pipeline returns an empty list after API permissions are revoked. Why should it not mark every asset "deleted"? Name two data-quality checks to add.
 
-**Câu 4.** Trong mô hình `Internet → CDN → load balancer → API → DB`, cần kiểm tra những đường đi và lớp bảo vệ nào trước khi kết luận origin được bảo vệ khỏi truy cập trực tiếp?
+**Q4.** In an `Internet → CDN → load balancer → API → DB` model, which paths and defensive layers must be inspected before concluding the origin is protected from direct access?
 
-**Câu 5.** Nêu tối thiểu năm trường cần có trong bản ghi danh mục để phục vụ threat modeling, phân công xử lý và theo dõi drift.
+**Q5.** List at least five fields needed in an inventory record to support threat modeling, remediation assignment, and drift tracking.
 
-**Bài tập thiết kế:** giả định tổ chức sở hữu hai AWS account, một Azure subscription và một Google Cloud project. Hãy lập kế hoạch **được phép, chỉ đọc** để:
+**Design exercise:** assume an organization owns two AWS accounts, one Azure subscription, and one Google Cloud project. Create an **authorized, read-only** plan to:
 
-- Xác định các đơn vị quản trị và regions cần kiểm kê.
-- Thu thập tối thiểu một nhóm compute, một nhóm mạng/ingress, một nhóm dữ liệu và một nhóm IAM mỗi cloud.
-- Đối soát DNS với các public endpoint nhưng không tự suy đoán quyền sở hữu từ IP chung của provider.
-- Gắn native resource ID, owner, môi trường, `first_seen`/`last_seen` và nguồn bằng chứng.
-- Ưu tiên ba phát hiện tiềm năng và viết tiêu chí xác minh/khắc phục cho mỗi phát hiện.
-- Đề xuất cách phát hiện resource public mới hoặc thay đổi ingress qua sự kiện cấu hình và snapshot định kỳ.
+- Identify governance units and regions to inventory.
+- Collect at least one compute group, one network/ingress group, one data group, and one IAM group per cloud.
+- Reconcile DNS with public endpoints without guessing ownership from shared provider IPs.
+- Attach native resource IDs, owners, environments, `first_seen`/`last_seen`, and evidence sources.
+- Prioritize three potential findings and write verification/remediation criteria for each.
+- Propose how to detect new public resources or ingress changes via config events and periodic snapshots.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Cloud asset discovery** là năng lực liên tục trả lời **tổ chức đang có tài sản nào, nằm ở đâu, kết nối với gì, ai quản lý và ai có thể truy cập**. Trong reconnaissance phục vụ phòng thủ, cần kết hợp **control plane được cấp quyền** với **dấu vết bên ngoài** (DNS, chứng chỉ, endpoint) rồi **chuẩn hóa, đối soát và xác minh** trước khi đánh giá rủi ro.
+**Cloud asset discovery** is the continuous capability to answer **what assets the organization has, where they live, what they connect to, who manages them, and who can reach them**. In defensive reconnaissance, combine the **authorized control plane** with **external traces** (DNS, certificates, endpoints), then **normalize, reconcile, and verify** before assessing risk.
 
-Danh mục đáng tin cậy giúp phát hiện tài sản bị bỏ sót, hiểu ranh giới mạng và danh tính, nhận diện phơi lộ ngoài dự kiến, bảo vệ DNS/CDN/origin, triển khai firewall, quan sát IDS/IPS và xây dựng **network threat model** gắn với tài sản thật. Giá trị lớn nhất của kiểm kê nằm ở quá trình **theo dõi thay đổi, gán owner và khép vòng xử lý**, chứ không chỉ ở số lượng địa chỉ IP thu được.
+A reliable inventory uncovers overlooked assets, clarifies network and identity boundaries, spots unintended exposure, protects DNS/CDN/origins, informs firewall rules, guides IDS/IPS visibility, and anchors **network threat models** to real assets. The greatest value of inventorying lies in **tracking changes, assigning owners, and closing the remediation loop**, not merely counting IP addresses.
 
-**Tài liệu nên đọc tiếp:** AWS Well-Architected Framework – Security Pillar; AWS Resource Explorer và AWS Config documentation; Microsoft Azure Resource Graph documentation; Google Cloud Asset Inventory documentation; NIST SP 800-53 CM-8 (*System Component Inventory*); CIS Benchmarks cho AWS, Azure và Google Cloud; OWASP Attack Surface Analysis.
+**Recommended further reading:** AWS Well-Architected Framework – Security Pillar; AWS Resource Explorer and AWS Config documentation; Microsoft Azure Resource Graph documentation; Google Cloud Asset Inventory documentation; NIST SP 800-53 CM-8 (*System Component Inventory*); CIS Benchmarks for AWS, Azure, and Google Cloud; OWASP Attack Surface Analysis.

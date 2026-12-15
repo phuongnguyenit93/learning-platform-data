@@ -1,180 +1,180 @@
-# Quản lý tham số password KDF: chuẩn hóa, thay đổi và vận hành an toàn
+# Password KDF Parameter Management: Standardization, Change, and Safe Operations
 
-## 1. Vì sao phải quản lý vòng đời tham số?
+## 1. Why Manage the Parameter Lifecycle?
 
-Password KDF được thiết kế để làm cho mỗi lần xác minh mật khẩu tiêu tốn tài nguyên có chủ đích. Tham số quyết định mức độ tốn CPU, RAM và thời gian của quá trình đó. Khi tham số quá thấp, verifier bị đánh cắp sẽ dễ bị dò đoán ngoại tuyến hơn. Khi tham số quá cao, login có thể chậm, worker cạn RAM hoặc endpoint trở thành mục tiêu từ chối dịch vụ.
+Password KDFs are designed to make each password verification intentionally resource-intensive. Parameters determine the CPU, RAM, and time cost of that process. When parameters are too low, stolen verifiers are easier to guess offline. When parameters are too high, logins can become slow, workers can run out of RAM, or the endpoint can become a denial-of-service target.
 
-Tham số vì vậy cần được quản lý trong suốt vòng đời: xác định profile, đánh giá bảo mật và năng lực, phê duyệt, triển khai, theo dõi, nâng cấp, duy trì tương thích và ngừng hỗ trợ profile cũ. Việc tăng một con số trong cấu hình mà không xem xét các bước này có thể làm gián đoạn đăng nhập hoặc tạo ra verifier không thể xác minh.
+Parameters must therefore be managed throughout their lifecycle: defining profiles, assessing security and capacity, approving, deploying, monitoring, upgrading, maintaining compatibility, and retiring old profiles. Incrementing a number in configuration without considering these steps can disrupt logins or produce unverifiable verifiers.
 
-Bài **“Quản lý tham số”** thuộc chương **Vận hành vòng đời** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module tập trung vào cách lưu và xác minh mật khẩu an toàn trước nguy cơ **dò đoán ngoại tuyến**, đồng thời phân biệt password hashing với mã hóa thông thường. Nội dung này tập trung vào quản trị profile KDF trong hệ thống đang vận hành.
+The lesson **"Parameter Management"** belongs to the **Lifecycle Operations** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module focuses on how to store and verify passwords securely against **offline guessing** threats, while distinguishing password hashing from general-purpose encryption. This content focuses on governing KDF profiles in a live operating system.
 
-> **Nguyên tắc:** Mỗi verifier phải tự mô tả đủ thuật toán và tham số để có thể xác minh; mỗi tham số được chấp nhận phải nằm trong policy đã duyệt; profile dùng để tạo verifier mới phải có phiên bản rõ ràng và có thể triển khai an toàn.
+> **Principle:** Every verifier must self-describe enough algorithm and parameter details to be verifiable; every accepted parameter must fall within an approved policy; the profile used to create new verifiers must be explicitly versioned and safely deployable.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt thuật toán, tham số, profile và phiên bản policy.
-2. Xác định tham số có ý nghĩa khác nhau giữa Argon2id, bcrypt, scrypt và PBKDF2.
-3. Thiết kế profile có security floor, performance budget và giới hạn parser.
-4. Quản lý profile bất biến, versioning và compatibility.
-5. Lập quy trình đánh giá, phê duyệt và triển khai thay đổi.
-6. Nâng cấp verifier bằng rehash-on-login và xử lý race condition.
-7. Duy trì legacy verification có thời hạn và retire profile cũ an toàn.
-8. Thiết kế rollback không tạo verifier mới yếu hơn.
-9. Theo dõi config drift, capacity, latency và tiến độ migration.
-10. Thu thập bằng chứng vận hành và xử lý incident liên quan đến tham số.
+1. Distinguish algorithms, parameters, profiles, and policy versions.
+2. Identify parameters with different semantics across Argon2id, bcrypt, scrypt, and PBKDF2.
+3. Design profiles with security floors, performance budgets, and parser bounds.
+4. Manage immutable profiles, versioning, and compatibility.
+5. Establish processes for evaluating, approving, and rolling out changes.
+6. Upgrade verifiers via rehash-on-login and handle race conditions.
+7. Maintain time-bounded legacy verification and safely retire old profiles.
+8. Design rollbacks that do not create weaker new verifiers.
+9. Monitor config drift, capacity, latency, and migration progress.
+10. Collect operational evidence and handle parameter-related incidents.
 
-## 2. Thuật ngữ: thuật toán, tham số và profile
+## 2. Terminology: Algorithm, Parameter, and Profile
 
-Các khái niệm dưới đây cần có định nghĩa thống nhất giữa security, development, SRE và audit.
+The concepts below need consistent definitions across security, development, SRE, and audit teams.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| KDF | Thuật toán dẫn xuất khóa/mật khẩu | Argon2id, bcrypt, scrypt, PBKDF2 |
-| Parameter | Giá trị điều khiển hành vi/chi phí của KDF | memory, iterations, cost, parallelism |
-| Verifier format | Cách lưu thuật toán, tham số, salt và kết quả | PHC string hoặc modular crypt format |
-| Profile | Tập cấu hình đã được duyệt để tạo verifier | password-standard-v5 |
-| Profile version | Phiên bản bất biến của profile | standard-v5.1 |
-| Security floor | Mức thấp nhất được phép chấp nhận khi xác minh | Legacy profile có thời hạn |
-| Current profile | Profile dùng để tạo verifier mới tại thời điểm hiện tại | standard-v5.1 |
-| Legacy profile | Profile cũ còn được phép verify trong giai đoạn chuyển đổi | bcrypt-legacy-v2 |
-| Parameter bounds | Min/max hợp lệ để parser không nhận cost tùy ý | memory/time range |
-| Crypto agility | Khả năng thay đổi KDF/profile mà không mất khả năng xác minh credential cũ | verify legacy, rehash sau MATCH |
+| KDF | Key/password derivation function | Argon2id, bcrypt, scrypt, PBKDF2 |
+| Parameter | Value controlling KDF behavior/cost | memory, iterations, cost, parallelism |
+| Verifier format | How algorithm, parameters, salt, and result are stored | PHC string or modular crypt format |
+| Profile | Approved configuration set for creating verifiers | password-standard-v5 |
+| Profile version | Immutable version of a profile | standard-v5.1 |
+| Security floor | Minimum level permitted for acceptance during verification | Time-bounded legacy profile |
+| Current profile | Profile used to create new verifiers at the present time | standard-v5.1 |
+| Legacy profile | Old profile still permitted for verification during transition | bcrypt-legacy-v2 |
+| Parameter bounds | Valid min/max so the parser does not accept arbitrary cost | memory/time range |
+| Crypto agility | Ability to change KDF/profile without losing ability to verify old credentials | verify legacy, rehash after MATCH |
 
-Không đồng nhất profile với thuật toán. Hai verifier đều dùng Argon2id vẫn có thể khác version, memory cost, time cost, parallelism, output length hoặc salt. Ngược lại, một hệ thống có thể đồng thời xác minh nhiều KDF trong giai đoạn migration nhưng chỉ tạo verifier mới theo một profile hiện hành.
+Do not conflate a profile with an algorithm. Two verifiers both using Argon2id can still differ in version, memory cost, time cost, parallelism, output length, or salt. Conversely, a system may simultaneously verify multiple KDFs during migration while creating new verifiers only under one current profile.
 
-### 2.1. Phân biệt tham số tạo mới và tham số xác minh
+### 2.1. Distinguishing creation parameters from verification parameters
 
-- **Write policy:** xác định profile duy nhất hoặc tập profile được phép tạo verifier mới.
-- **Verify policy:** xác định các profile/format legacy được phép đọc trong thời gian chuyển đổi.
-- **Parser policy:** giới hạn cấu trúc, độ dài và giá trị tham số trước khi thực thi KDF.
-- **Migration policy:** xác định khi nào verifier được nâng cấp và khi nào legacy profile bị ngừng.
+- **Write policy:** defines the single profile or set of profiles allowed to create new verifiers.
+- **Verify policy:** defines the legacy profiles/formats allowed to be read during the transition window.
+- **Parser policy:** bounds structure, length, and parameter values before executing the KDF.
+- **Migration policy:** defines when verifiers are upgraded and when legacy profiles are retired.
 
-Một hệ thống có thể tạm thời có nhiều verify profile nhưng không nên để client tự chọn profile khi đăng ký hoặc reset mật khẩu.
+A system may temporarily have multiple verify profiles, but clients must never be allowed to choose the profile during registration or password reset.
 
-## 3. Vòng đời quản lý tham số
+## 3. Parameter Management Lifecycle
 
-Quản lý tham số là một quy trình có đầu vào, phê duyệt, phát hành và tiêu chí kết thúc.
+Parameter management is a process with inputs, approvals, releases, and exit criteria.
 
 ```mermaid
 flowchart TD
-    A["Xác định policy và threat model"] --> B["Chọn KDF/profile ứng viên"]
-    B --> C["Benchmark và capacity assessment"]
-    C --> D["Security review và approval"]
-    D --> E["Đóng băng profile version"]
+    A["Define policy and threat model"] --> B["Select candidate KDF/profile"]
+    B --> C["Benchmark and capacity assessment"]
+    C --> D["Security review and approval"]
+    D --> E["Freeze profile version"]
     E --> F["Canary / staged rollout"]
-    F --> G["Theo dõi latency, lỗi và tải"]
-    G --> H{"Đạt tiêu chí?"}
-    H -- "Có" --> I["Đặt làm current profile"]
-    H -- "Không" --> J["Dừng rollout / rollback ứng dụng"]
-    I --> K["Rehash legacy sau login thành công"]
-    K --> L["Theo dõi cohort và ngoại lệ"]
+    F --> G["Monitor latency, errors, and load"]
+    G --> H{"Criteria met?"}
+    H -- "Yes" --> I["Set as current profile"]
+    H -- "No" --> J["Halt rollout / rollback application"]
+    I --> K["Rehash legacy after successful login"]
+    K --> L["Track cohorts and exceptions"]
     L --> M["Retire legacy profile"]
-    M --> N["Review định kỳ / tạo version tiếp theo"]
+    M --> N["Periodic review / create next version"]
     N --> A
 ```
 
-Mỗi lần thay đổi cần một record có owner và reviewer. Không thay profile đang được dùng âm thầm tại runtime vì sẽ khó xác định verifier nào được tạo bởi cấu hình nào.
+Each change requires a record with an owner and reviewer. Never silently modify an active profile at runtime, as it will be difficult to determine which configuration created which verifier.
 
-## 4. Những ràng buộc phải cân bằng
+## 4. Constraints That Must Be Balanced
 
-Một profile password KDF phải thỏa đồng thời các nhóm mục tiêu:
+A password KDF profile must simultaneously satisfy the following groups of goals:
 
-| Nhóm | Câu hỏi |
+| Area | Question |
 | --- | --- |
-| Chống dò đoán ngoại tuyến | Chi phí mỗi candidate có đủ cao theo policy hiện hành không? |
-| Capacity | Bao nhiêu phép verify đồng thời có thể chạy mà không cạn RAM/CPU? |
-| Login SLO | p95/p99 verify latency có nằm trong ngân sách không? |
-| Availability | KDF queue, timeout và backpressure có kiểm soát không? |
-| Compatibility | Verifier cũ có thể tiếp tục xác minh trong thời gian chuyển đổi không? |
-| Abuse resistance | Parser và request admission có chặn cost độc hại không? |
-| Maintainability | Profile có thể kiểm kê, test và thay đổi có kiểm soát không? |
-| Recovery | Có thể rollback ứng dụng mà vẫn verify được verifier đã tạo không? |
+| Offline guessing resistance | Is the cost per candidate high enough under current policy? |
+| Capacity | How many concurrent verifications can run without exhausting RAM/CPU? |
+| Login SLO | Are p95/p99 verify latencies within budget? |
+| Availability | Are KDF queues, timeouts, and backpressure under control? |
+| Compatibility | Can old verifiers continue to be verified during the transition period? |
+| Abuse resistance | Do parser and request admission block malicious costs? |
+| Maintainability | Can profiles be inventoried, tested, and changed in a controlled manner? |
+| Recovery | Can the application be rolled back while still verifying newly created verifiers? |
 
-Không tối ưu riêng latency trung bình. Một profile phải được đánh giá cả p95/p99, concurrency, peak memory, queueing, error rate và tác động lên các dịch vụ dùng chung tài nguyên.
+Do not optimize solely for average latency. A profile must be evaluated across p95/p99, concurrency, peak memory, queueing, error rate, and impact on services sharing resources.
 
-## 5. Tham số theo từng thuật toán
+## 5. Parameters by Algorithm
 
-Các tham số có ý nghĩa và đơn vị khác nhau. Không so sánh trực tiếp số cost giữa các KDF.
+Parameters have different meanings and units. Do not directly compare cost numbers across KDFs.
 
 ### 5.1. Argon2id
 
-Các trường thường gặp:
+Common fields:
 
-- **Variant:** chọn Argon2id theo policy password storage.
-- **Version:** phiên bản thuật toán được thư viện hỗ trợ và ghi trong verifier.
-- **Memory cost (m):** lượng bộ nhớ được sử dụng, thường biểu diễn theo KiB trong format phổ biến.
-- **Time cost (t):** số pass/iteration qua vùng nhớ.
-- **Parallelism (p):** số lane/parallelism được cấu hình.
-- **Output length:** độ dài kết quả dẫn xuất.
-- **Salt:** giá trị ngẫu nhiên riêng cho mỗi verifier.
+- **Variant:** select Argon2id per password storage policy.
+- **Version:** algorithm version supported by the library and recorded in the verifier.
+- **Memory cost (m):** amount of memory used, usually expressed in KiB in common formats.
+- **Time cost (t):** number of passes/iterations over the memory region.
+- **Parallelism (p):** number of configured lanes/parallelism.
+- **Output length:** length of the derived output.
+- **Salt:** unique random value per verifier.
 
-Tăng memory hoặc time thường làm tăng chi phí verify; parallelism ảnh hưởng cách dùng CPU và tài nguyên đồng thời. Tác động thực tế phụ thuộc thư viện, phần cứng và concurrency. Không suy ra latency chỉ từ một tham số.
+Increasing memory or time typically increases verification cost; parallelism affects CPU usage and concurrent resource consumption. Actual impact depends on the library, hardware, and concurrency. Never infer latency from a single parameter alone.
 
-Verifier cần giữ version và các tham số cần thiết để thư viện có thể xác minh lại. Parser phải kiểm tra profile và bounds trước khi cấp phát bộ nhớ.
+The verifier must preserve the version and required parameters so the library can re-verify later. The parser must validate the profile and bounds before allocating memory.
 
 ### 5.2. bcrypt
 
-Các trường thường gặp:
+Common fields:
 
-- **Cost:** số mũ điều khiển số vòng tính toán; chi phí tăng theo cấp số nhân khi cost tăng.
-- **Prefix/version:** xác định biến thể format/implementation.
-- **Salt:** được mã hóa trong modular crypt string.
-- **Output:** kết quả theo format bcrypt.
+- **Cost:** exponent controlling the number of computation rounds; cost grows exponentially as cost increases.
+- **Prefix/version:** identifies the format/implementation variant.
+- **Salt:** encoded within the modular crypt string.
+- **Output:** result in bcrypt format.
 
-bcrypt có giới hạn đầu vào truyền thống khoảng 72 byte. Một số thư viện reject đầu vào dài, số khác có thể truncate hoặc có semantics riêng. Khi quản lý profile, phải ghi rõ hành vi của implementation đang dùng. Không thay đổi normalization, encoding hay truncation khi migration nếu chưa có compatibility plan.
+bcrypt has a traditional input limit of roughly 72 bytes. Some libraries reject long inputs, while others may truncate or have distinct semantics. When managing profiles, explicitly document the behavior of the implementation in use. Do not change normalization, encoding, or truncation during migration without a compatibility plan.
 
 ### 5.3. scrypt
 
-Các trường thường gặp:
+Common fields:
 
-- **N:** cost parameter điều khiển kích thước công việc; thường yêu cầu là lũy thừa của hai lớn hơn một theo đặc tả/implementation.
+- **N:** cost parameter controlling work size; usually required to be a power of two greater than one per specification/implementation.
 - **r:** block size parameter.
 - **p:** parallelization parameter.
-- **maxmem:** giới hạn bộ nhớ mà implementation được phép sử dụng.
-- **Output length** và salt.
+- **maxmem:** memory limit the implementation is allowed to use.
+- **Output length** and salt.
 
-Ước lượng bộ nhớ cơ bản thường tỷ lệ với `128 × N × r` byte, chưa tính overhead, buffer bổ sung và chi phí của implementation. Dùng ước lượng này để sàng lọc profile ứng viên, sau đó đo trên runtime thực tế. Parser cần kiểm tra overflow, giới hạn maxmem và combination N/r/p trước khi chạy KDF.
+The baseline memory estimate is typically proportional to `128 × N × r` bytes, excluding overhead, additional buffers, and implementation costs. Use this estimate to screen candidate profiles, then measure on the actual runtime. The parser must check for overflow, maxmem limits, and N/r/p combinations before running the KDF.
 
 ### 5.4. PBKDF2
 
-Các trường thường gặp:
+Common fields:
 
-- **PRF:** hàm giả ngẫu nhiên, thường là HMAC với hash được policy cho phép.
-- **Iterations:** số vòng lặp.
-- **Salt:** salt ngẫu nhiên riêng.
-- **Derived key length:** độ dài kết quả dẫn xuất.
+- **PRF:** pseudorandom function, usually HMAC with a policy-approved hash.
+- **Iterations:** iteration count.
+- **Salt:** unique random salt.
+- **Derived key length:** length of the derived output.
 
-Iteration count ảnh hưởng tuyến tính đến lượng công việc theo cách triển khai phổ biến. Cần ghi rõ PRF và output length; chỉ ghi “PBKDF2” là chưa đủ để tái xác minh.
+Iteration count affects workload linearly in standard implementations. You must specify the PRF and output length; recording only "PBKDF2" is insufficient to re-verify.
 
-### 5.5. Bảng kiểm tham số
+### 5.5. Parameter Checklist Table
 
-| KDF | Tham số cần ghi | Rủi ro cấu hình thường gặp |
+| KDF | Parameters to record | Common configuration risks |
 | --- | --- | --- |
-| Argon2id | version, m, t, p, output length, salt | RAM cao ngoài dự kiến, p không phù hợp, parser cấp phát trước khi kiểm tra |
-| bcrypt | prefix/version, cost, input semantics | Cost thấp, cost tăng gây latency lớn, truncate password ngoài ý muốn |
-| scrypt | N, r, p, maxmem, output length, salt | Memory explosion, integer overflow, maxmem không khớp |
-| PBKDF2 | PRF, iterations, output length, salt | Iterations thấp, PRF không được duyệt, format thiếu metadata |
+| Argon2id | version, m, t, p, output length, salt | Unexpectedly high RAM, unsuitable p, parser allocating before validation |
+| bcrypt | prefix/version, cost, input semantics | Low cost, cost bump causing high latency, unintended password truncation |
+| scrypt | N, r, p, maxmem, output length, salt | Memory explosion, integer overflow, mismatched maxmem |
+| PBKDF2 | PRF, iterations, output length, salt | Low iterations, unapproved PRF, format missing metadata |
 
-Các giá trị cụ thể phải lấy từ security standard và benchmark được duyệt cho hệ thống. Bài này không đặt một con số áp dụng chung cho mọi môi trường.
+Specific values must be taken from approved security standards and benchmarks for the system. This lesson does not prescribe a single universal number for all environments.
 
-## 6. Salt, pepper và dữ liệu không thuộc profile cost
+## 6. Salt, Pepper, and Data Outside the Cost Profile
 
-Salt và pepper có vai trò khác nhau:
+Salt and pepper serve different roles:
 
-- Salt là giá trị ngẫu nhiên, công khai, độc lập cho từng verifier; thường được lưu cùng verifier.
-- Pepper là secret bổ sung tùy kiến trúc; phải được quản lý riêng khỏi database verifier.
+- Salt is a random, public, independent value per verifier; it is typically stored alongside the verifier.
+- Pepper is an optional additional secret depending on the architecture; it must be managed separately from the verifier database.
 
-Salt không thay thế work factor. Pepper không thay thế salt hoặc KDF. Không đặt salt hoặc pepper thành tham số client có thể điều khiển.
+Salt does not replace the work factor. Pepper does not replace salt or the KDF. Never make salt or pepper a client-controllable parameter.
 
-Nếu pepper có version, verifier metadata hoặc credential record chỉ nên lưu **key reference/version**, không lưu key material. Rotation cần policy riêng: verify với key version được phép, rehash sau MATCH khi có thể, và thu hồi key cũ theo điều kiện migration. Nếu key cũ mất hoặc bị compromise, quyết định reset/rotation phải theo incident plan.
+If pepper is versioned, verifier metadata or credential records should store only a **key reference/version**, not key material. Rotation requires a separate policy: verify with allowed key versions, rehash after MATCH when possible, and revoke old keys according to migration conditions. If an old key is lost or compromised, reset/rotation decisions must follow the incident plan.
 
-## 7. Thiết kế profile chuẩn
+## 7. Designing a Standard Profile
 
-Profile phải là cấu hình có tên, version, owner, trạng thái và phạm vi áp dụng. Tránh cấu hình rải rác trong source, environment variable không kiểm kê hoặc giá trị mặc định khác nhau giữa các service.
+A profile must be a named configuration with version, owner, status, and applicability scope. Avoid configurations scattered in source code, uninventoried environment variables, or differing defaults across services.
 
-### 7.1. Cấu trúc profile tham khảo
+### 7.1. Reference profile structure
 
 ```yaml
 profile:
@@ -213,74 +213,74 @@ profile:
     legacy_retirement_target: "<approved-date>"
 ```
 
-Đây là schema minh họa với placeholder. Trước khi triển khai, thay placeholder bằng giá trị đã đo, duyệt và lưu trong profile registry. Không copy ví dụ này thành production config mà bỏ qua benchmark và review.
+This is an illustrative schema with placeholders. Before deployment, replace placeholders with measured, approved values stored in the profile registry. Do not copy this example into production configuration while skipping benchmarking and review.
 
-### 7.2. Trường bắt buộc trong registry
+### 7.2. Mandatory fields in the registry
 
-- Profile ID và version bất biến;
-- KDF, variant/version và parameters;
-- Library/package version được pin;
+- Immutable profile ID and version;
+- KDF, variant/version, and parameters;
+- Pinned library/package version;
 - Salt/input encoding semantics;
-- Bounds cho parser;
-- Capacity assumptions và timeout;
+- Bounds for the parser;
+- Capacity assumptions and timeout;
 - Current/legacy status;
-- Owner, approver và ngày hiệu lực;
-- Evidence link tới benchmark, tests và change record;
-- Ngày review tiếp theo và retirement condition.
+- Owner, approver, and effective date;
+- Evidence links to benchmarks, tests, and change records;
+- Next review date and retirement conditions.
 
-### 7.3. Không sửa version đã phát hành
+### 7.3. Do not mutate released versions
 
-Nếu profile v5.1 đã được deploy, không thay tham số bên trong v5.1. Tạo v5.2 với change record mới. Nhờ vậy, có thể biết verifier được tạo ở giai đoạn nào, so sánh cohort và tái dựng quyết định.
+If profile v5.1 has been deployed, do not modify parameters inside v5.1. Create v5.2 with a new change record. This allows tracing which phase created a verifier, comparing cohorts, and reconstructing decisions.
 
-## 8. Security floor, target và legacy allowance
+## 8. Security Floor, Target, and Legacy Allowance
 
-Một policy có thể định nghĩa ba mức:
+A policy may define three tiers:
 
-1. **Target profile:** cấu hình khuyến nghị để tạo verifier mới.
-2. **Minimum accepted profile:** mức thấp nhất có thể chấp nhận tạm thời khi verify legacy, với risk approval.
-3. **Rejected profile:** format/algorithm/cost không còn được phép xác minh.
+1. **Target profile:** recommended configuration for creating new verifiers.
+2. **Minimum accepted profile:** lowest level temporarily accepted when verifying legacy records, with risk approval.
+3. **Rejected profile:** format/algorithm/cost no longer permitted for verification.
 
-Không nên biến minimum accepted thành default cho verifier mới. Legacy allowance phải có owner, cohort, compensating control và expiry/review date.
+Do not turn the minimum accepted tier into the default for new verifiers. Legacy allowances must have an owner, cohort, compensating controls, and an expiry/review date.
 
-### 8.1. Trạng thái profile
+### 8.1. Profile states
 
-| Trạng thái | Có tạo verifier mới? | Có verify? | Điều kiện |
+| State | Creates new verifiers? | Verifies? | Conditions |
 | --- | --- | --- | --- |
-| Draft | Không | Không | Đang thiết kế/đánh giá |
-| Candidate | Chỉ test | Chỉ test | Benchmark và review chưa hoàn tất |
-| Approved/current | Có | Có | Được duyệt và deploy |
-| Legacy/verify-only | Không | Có giới hạn | Có migration plan và expiry |
-| Deprecated | Không | Chỉ theo exception | Cần retire theo deadline |
-| Rejected/blocked | Không | Không | Risk không được chấp nhận |
+| Draft | No | No | Under design/evaluation |
+| Candidate | Test only | Test only | Benchmarks and review incomplete |
+| Approved/current | Yes | Yes | Approved and deployed |
+| Legacy/verify-only | No | Limited | Has migration plan and expiry |
+| Deprecated | No | By exception only | Must retire by deadline |
+| Rejected/blocked | No | No | Unacceptable risk |
 
-Trạng thái phải được thực thi ở cả code path tạo verifier và code path xác minh.
+State must be enforced on both the verifier creation code path and the verification code path.
 
-## 9. Bounded parsing và bảo vệ trước tham số độc hại
+## 9. Bounded Parsing and Protection Against Malicious Parameters
 
-Verifier thường chứa parameters. Nếu record bị sửa hoặc format đến từ nguồn không tin cậy, parser có thể nhận cost cực lớn và làm auth service cạn tài nguyên.
+Verifiers typically contain parameters. If a record is tampered with or a format originates from an untrusted source, the parser could receive an enormous cost and exhaust the auth service's resources.
 
-### 9.1. Thứ tự xử lý an toàn
+### 9.1. Safe processing order
 
-1. Giới hạn độ dài chuỗi verifier trước khi parse;
-2. Parse cấu trúc bằng thư viện/format parser được hỗ trợ;
-3. Allowlist algorithm, variant và version;
-4. Kiểm tra parameter range và combination;
-5. Kiểm tra giới hạn memory/CPU có thể tính toán an toàn;
-6. Chọn pepper/key version từ allowlist nếu áp dụng;
-7. Chỉ sau đó mới cấp phát tài nguyên và chạy KDF;
-8. Phân loại parse error riêng với password mismatch.
+1. Limit verifier string length before parsing;
+2. Parse structure using a supported library/format parser;
+3. Allowlist algorithm, variant, and version;
+4. Check parameter ranges and combinations;
+5. Verify memory/CPU bounds can be computed safely;
+6. Select pepper/key version from an allowlist if applicable;
+7. Only then allocate resources and run the KDF;
+8. Classify parse errors separately from password mismatches.
 
-### 9.2. Không tin parameters chỉ vì chúng nằm trong database
+### 9.2. Do not trust parameters just because they are in the database
 
-Database có thể bị sửa bởi lỗi ứng dụng, migration sai, insider hoặc attacker. Parser phải coi verifier là input cần validate. Không chạy KDF trước rồi mới phát hiện cost vượt giới hạn.
+The database can be altered by application bugs, bad migrations, insiders, or attackers. The parser must treat the verifier as input requiring validation. Never run the KDF first and only afterward discover that the cost exceeded bounds.
 
-### 9.3. Kiểm tra overflow và combination
+### 9.3. Overflow and combination checks
 
-Đối với scrypt, tính toán memory có thể overflow nếu nhân các tham số không được kiểm tra. Với Argon2id, cần xác thực memory/time/parallelism và giới hạn allocation của implementation. Với bcrypt, cần giới hạn cost tối đa trước khi verify. Với PBKDF2, cần giới hạn iterations và output length.
+For scrypt, memory calculations can overflow if parameters are multiplied without checks. For Argon2id, validate memory/time/parallelism and implementation allocation limits. For bcrypt, cap maximum cost before verification. For PBKDF2, cap iterations and output length.
 
-Bounds phải được lấy từ approved profile và capacity analysis. Một parser không nên tự động hạ cost của verifier vượt giới hạn để “cố đăng nhập”; cần reject an toàn, ghi event và đưa vào remediation/legacy review.
+Bounds must come from approved profiles and capacity analysis. A parser should not automatically lower the cost of an out-of-bounds verifier just to "try logging in"; it must fail closed, log an event, and route it to remediation/legacy review.
 
-### 9.4. Ví dụ validator dạng pseudocode
+### 9.4. Validator pseudocode example
 
 ```python
 def validate_verifier(parsed, policy):
@@ -303,166 +303,166 @@ def validate_verifier(parsed, policy):
     return profile
 ```
 
-Pseudocode chỉ mô tả thứ tự kiểm tra. Trong implementation, dùng parser và API của thư viện được duyệt; không tự viết parser cryptographic format nếu không có lý do và review chuyên môn.
+The pseudocode only illustrates validation order. In implementation, use the approved library's parser and API; do not write custom cryptographic format parsers without clear justification and specialist review.
 
-## 10. Quy trình chọn hoặc nâng tham số
+## 10. Process for Selecting or Upgrading Parameters
 
-Thay đổi profile nên bắt đầu từ mục tiêu bảo mật và dữ liệu vận hành.
+Profile changes should start from security goals and operational data.
 
-### 10.1. Xác định lý do
+### 10.1. Identify the driver
 
-Ví dụ:
+Examples:
 
-- Policy yêu cầu tăng security floor;
-- Library/algorithm có advisory hoặc bị deprecate;
-- Hardware thay đổi làm profile hiện tại quá nhẹ;
-- Login latency hoặc KDF memory gây ảnh hưởng SLO;
-- Legacy verifier cần được retire;
-- Pepper/key rotation đòi hỏi version mới;
-- Parser bounds cần sửa sau security review.
+- Policy requires raising the security floor;
+- Library/algorithm has an advisory or deprecation;
+- Hardware changes make the current profile too light;
+- Login latency or KDF memory affects SLOs;
+- Legacy verifiers need to be retired;
+- Pepper/key rotation requires a new version;
+- Parser bounds need fixing after a security review.
 
-### 10.2. Thu thập baseline
+### 10.2. Collect baseline
 
-Ghi nhận profile hiện tại, phân phối verifier, traffic, verify p50/p95/p99, CPU/RAM, concurrency, queue, timeout và error rate. Chụp snapshot có timestamp để so sánh trước/sau.
+Record the current profile, verifier distribution, traffic, verify p50/p95/p99, CPU/RAM, concurrency, queue, timeouts, and error rates. Take a timestamped snapshot for before/after comparison.
 
-### 10.3. Đánh giá ứng viên
+### 10.3. Evaluate candidates
 
-Chạy benchmark trên phần cứng, runtime và concurrency gần production. So sánh profile đã được security cho phép; không giảm security floor chỉ để đạt latency đẹp. Đo hash, verify, full login, memory peak và overload behavior.
+Run benchmarks on hardware, runtime, and concurrency close to production. Compare profiles permitted by security; never lower the security floor just to achieve appealing latency. Measure hashing, verification, full login, peak memory, and overload behavior.
 
-### 10.4. Xác định tiêu chí chấp nhận
+### 10.4. Define acceptance criteria
 
-Tiêu chí nên có:
+Criteria should include:
 
-- KDF/parameters đúng policy;
-- Parser bounds được kiểm tra;
-- Login SLO còn đạt dưới tải mục tiêu;
-- Memory budget đủ cho concurrency;
-- Error/timeout không tăng quá ngưỡng;
-- Legacy verifier vẫn verify được;
-- Rehash không ghi đè password reset mới;
-- Rollback app đã được kiểm thử;
-- Monitoring và alert có sẵn.
+- KDF/parameters comply with policy;
+- Parser bounds are tested;
+- Login SLOs are still met under target load;
+- Memory budget suffices for concurrency;
+- Errors/timeouts do not increase beyond threshold;
+- Legacy verifiers remain verifiable;
+- Rehash does not overwrite recent password resets;
+- Application rollback has been tested;
+- Monitoring and alerts are in place.
 
-### 10.5. Ghi quyết định
+### 10.5. Record the decision
 
-Lưu benchmark report, threat assessment, capacity model, approval, profile version, rollout plan và test evidence. Nếu ứng viên bị từ chối, ghi lý do để tránh lặp lại đánh giá.
+Store benchmark reports, threat assessment, capacity model, approval, profile version, rollout plan, and test evidence. If a candidate is rejected, record the reason to avoid repeating the evaluation.
 
-## 11. Change request và phê duyệt
+## 11. Change Request and Approval
 
-Một thay đổi KDF có thể ảnh hưởng tất cả người dùng. Change request cần mô tả đủ để security reviewer và service owner đánh giá.
+A KDF change can affect all users. The change request must provide enough detail for security reviewers and service owners to evaluate.
 
-### 11.1. Nội dung change request
+### 11.1. Change request contents
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Change ID | Mã ticket/change |
-| Current profile | ID/version đang deploy |
-| Proposed profile | ID/version mới |
-| Reason | Threat, policy, library hoặc capacity |
+| Change ID | Ticket/change identifier |
+| Current profile | Currently deployed ID/version |
+| Proposed profile | New ID/version |
+| Reason | Threat, policy, library, or capacity |
 | Scope | Service, region, tenant, account cohort |
 | Security impact | Offline guessing resistance, compatibility, downgrade |
 | Performance impact | p95/p99, CPU, RAM, queue, throughput |
 | Data impact | Verifier format, pepper version, database migration |
-| Rollout | Canary, percentage, gate và duration |
-| Rollback | Phiên bản app, verify compatibility và stop condition |
+| Rollout | Canary, percentage, gates, and duration |
+| Rollback | App version, verify compatibility, and stop conditions |
 | Test evidence | Unit, integration, load, migration, fault injection |
 | Approvers | Security, service owner, SRE/change authority |
-| Expiry/review | Ngày review hoặc kết thúc legacy allowance |
+| Expiry/review | Review date or end of legacy allowance |
 
 ### 11.2. Separation of duties
 
-Người đề xuất không nên tự phê duyệt thay đổi rủi ro cao. Tùy quy mô, security architecture duyệt security floor, service owner duyệt behavior, SRE duyệt capacity và change authority duyệt thời điểm triển khai.
+The proposer should not self-approve high-risk changes. Depending on scale, security architecture approves the security floor, the service owner approves behavior, SRE approves capacity, and the change authority approves deployment timing.
 
 ### 11.3. Emergency change
 
-Nếu phải thay đổi khẩn cấp do lỗ hổng hoặc compromise, ghi lý do, phạm vi, approver theo emergency process và post-implementation review. Emergency không phải lý do bỏ kiểm thử tương thích hoặc bỏ ghi nhận profile version.
+If an emergency change is required due to a vulnerability or compromise, document the reason, scope, approvers per the emergency process, and post-implementation review. An emergency is not a reason to skip compatibility testing or skip recording the profile version.
 
-## 12. Triển khai profile mới theo giai đoạn
+## 12. Phased Rollout of a New Profile
 
-Không chuyển toàn bộ traffic ngay nếu chưa hiểu tác động. Một rollout điển hình:
+Do not shift all traffic at once without understanding the impact. A typical rollout:
 
-1. **Offline validation:** test profile, parser bounds, compatibility và capacity.
-2. **Pre-production:** chạy synthetic accounts, load/fault tests.
-3. **Canary:** deploy một nhóm instance hoặc cohort giới hạn.
-4. **Observe:** theo dõi latency, memory, errors, queue và login success.
-5. **Expand:** tăng phạm vi theo gate đã duyệt.
-6. **Make current:** chỉ định profile mới cho enrollment/reset/rehash.
-7. **Migrate:** rehash legacy khi password MATCH.
-8. **Retire:** dừng verify profile cũ khi đạt điều kiện.
+1. **Offline validation:** test profile, parser bounds, compatibility, and capacity.
+2. **Pre-production:** run synthetic accounts and load/fault tests.
+3. **Canary:** deploy to a limited group of instances or cohort.
+4. **Observe:** monitor latency, memory, errors, queue, and login success.
+5. **Expand:** increase scope according to approved gates.
+6. **Make current:** designate the new profile for enrollment/reset/rehash.
+7. **Migrate:** rehash legacy records upon password MATCH.
+8. **Retire:** stop verifying old profiles once criteria are met.
 
-### 12.1. Không để instance tạo verifier khác profile ngoài ý muốn
+### 12.1. Prevent instances from creating verifiers under unintended profiles
 
-Trong rolling deployment, instance cũ và mới có thể cùng nhận request. Cần đảm bảo:
+During a rolling deployment, old and new instances may serve requests concurrently. Ensure:
 
-- Mỗi instance có profile version được ghi rõ;
-- Chỉ instance đã được phép mới tạo verifier bằng profile mới;
-- Mọi instance đều verify được các profile đang tồn tại;
-- Rollout gate kiểm tra image/config version;
-- Không để environment variable khác nhau tạo profile không kiểm kê.
+- Each instance has an explicitly recorded profile version;
+- Only authorized instances create verifiers with the new profile;
+- All instances can verify all existing profiles;
+- Rollout gates verify image/config versions;
+- Differing environment variables cannot create uninventoried profiles.
 
-### 12.2. Feature flag và kill switch
+### 12.2. Feature flags and kill switches
 
-Feature flag có thể điều khiển rollout theo cohort, nhưng không nên cho phép operator tùy ý nhập cost. Flag chỉ trỏ tới profile ID đã duyệt. Kill switch dừng việc tạo verifier mới theo profile candidate; nó không tự ý hạ security floor.
+Feature flags can control rollout by cohort, but should not let operators enter arbitrary costs. Flags must only point to an approved profile ID. A kill switch stops creating new verifiers under the candidate profile; it does not arbitrarily lower the security floor.
 
-## 13. Runtime configuration và config drift
+## 13. Runtime Configuration and Config Drift
 
-Profile trong repository chưa chắc là profile đang chạy. Cần đối chiếu desired state với deployed state.
+The profile in the repository is not guaranteed to be the profile running in production. Compare desired state against deployed state.
 
-### 13.1. Nguồn cấu hình authoritative
+### 13.1. Authoritative configuration source
 
-Xác định rõ nguồn quyết định:
+Clearly define the authoritative source:
 
 - Profile registry/versioned config;
-- Build artifact hoặc signed deployment manifest;
+- Build artifact or signed deployment manifest;
 - Runtime environment/secret reference;
-- Feature flag đã duyệt;
+- Approved feature flag;
 - Database verifier metadata.
 
-Không để nhiều nguồn có thể override lẫn nhau mà không có precedence rõ.
+Do not allow multiple sources to override each other without clear precedence.
 
-### 13.2. Drift cần phát hiện
+### 13.2. Drift to detect
 
-- Service chạy profile version cũ;
-- Một region dùng tham số khác;
-- Một pod lấy default khác do thiếu environment variable;
-- Image chứa thư viện KDF không đúng version;
-- Parser bounds không đồng bộ với approved profiles;
-- Feature flag bật ngoài rollout plan;
-- Profile bị chỉnh sửa tại runtime;
-- Verify-only profile vô tình được dùng để tạo verifier mới.
+- Service running an old profile version;
+- One region using different parameters;
+- One pod picking up a different default due to a missing environment variable;
+- Image containing an incorrect KDF library version;
+- Parser bounds out of sync with approved profiles;
+- Feature flag enabled outside the rollout plan;
+- Profile modified at runtime;
+- Verify-only profile accidentally used to create new verifiers.
 
 ### 13.3. Drift detection
 
-Định kỳ so sánh profile ID/version, library version và deployment digest của từng instance với registry. Alert khi:
+Periodically compare each instance's profile ID/version, library version, and deployment digest against the registry. Alert when:
 
-- Có profile không tồn tại trong registry;
-- Instance chạy profile bị revoke;
-- Write profile khác current approved;
-- Parameter hash/config digest không khớp;
-- Instance không báo được profile version.
+- A profile does not exist in the registry;
+- An instance runs a revoked profile;
+- Write profile differs from current approved;
+- Parameter hash/config digest mismatches;
+- An instance fails to report its profile version.
 
-Không đưa secret hoặc verifier đầy đủ vào drift report. Có thể ghi profile ID, config digest và instance identity.
+Do not include secrets or full verifiers in drift reports. Record profile ID, config digest, and instance identity.
 
-## 14. Verify flow và lựa chọn profile
+## 14. Verify Flow and Profile Selection
 
-Trong lúc xác minh, ứng dụng đọc verifier đã lưu và xác định profile tương ứng. Client không được gửi algorithm/cost để điều khiển server.
+During verification, the application reads the stored verifier and identifies the corresponding profile. Clients must not send algorithms/costs to control the server.
 
-### 14.1. Luồng xác minh
+### 14.1. Verification flow
 
-1. Nhận password qua kênh được bảo vệ;
-2. Tìm credential record hoặc chạy dummy path theo anti-enumeration design;
-3. Parse verifier có giới hạn;
-4. Xác định algorithm/version/parameters từ verifier;
-5. Kiểm tra profile nằm trong verify allowlist;
-6. Lấy pepper version theo policy nếu áp dụng;
-7. Chạy verify;
-8. Nếu MISMATCH, từ chối và không rehash;
-9. Nếu MATCH và profile cần nâng cấp, tạo verifier mới theo current profile;
-10. Cập nhật có điều kiện để không ghi đè thay đổi credential đồng thời.
+1. Receive password over a protected channel;
+2. Look up the credential record or execute a dummy path per anti-enumeration design;
+3. Parse the verifier with bounds checking;
+4. Identify algorithm/version/parameters from the verifier;
+5. Check that the profile is in the verify allowlist;
+6. Retrieve pepper version per policy if applicable;
+7. Execute verification;
+8. If MISMATCH, reject and do not rehash;
+9. If MATCH and the profile needs upgrading, generate a new verifier using the current profile;
+10. Perform conditional update to avoid overwriting concurrent credential changes.
 
-### 14.2. Phân loại kết quả
+### 14.2. Outcome classification
 
-Tách các trường hợp:
+Separate the cases:
 
 - MATCH;
 - MISMATCH;
@@ -472,13 +472,13 @@ Tách các trường hợp:
 - PEPPER_UNAVAILABLE;
 - KDF_RUNTIME_ERROR.
 
-Không chuyển lỗi parse, KMS hoặc runtime thành MISMATCH. Public response có thể trung tính, nhưng internal telemetry phải phân biệt để xử lý đúng.
+Do not convert parse, KMS, or runtime errors into MISMATCH. Public responses may stay neutral, but internal telemetry must distinguish them for proper handling.
 
-## 15. Rehash-on-login và state transition
+## 15. Rehash-on-Login and State Transitions
 
-Khi policy mới có cost cao hơn hoặc algorithm mới, hệ thống không cần biết plaintext password của tất cả account. Sau khi user cung cấp password và verifier cũ trả MATCH, ứng dụng có thể tạo verifier mới bằng current profile.
+When a new policy has higher cost or a new algorithm, the system does not need the plaintext passwords of all accounts. After the user provides their password and the old verifier returns MATCH, the application can generate a new verifier under the current profile.
 
-### 15.1. State transition
+### 15.1. State transitions
 
 ```mermaid
 stateDiagram-v2
@@ -499,22 +499,22 @@ stateDiagram-v2
     Error --> [*]
 ```
 
-Đây là state model rút gọn. Việc ghi session/token và việc cập nhật verifier cần tuân theo transaction/consistency model của ứng dụng.
+This is a simplified state model. Session/token issuance and verifier updates must adhere to the application's transaction/consistency model.
 
-### 15.2. Điều kiện rehash
+### 15.2. Rehash conditions
 
-Rehash chỉ xảy ra khi:
+Rehashing only occurs when:
 
-- Password verification đã MATCH;
-- Verifier được parse và chấp nhận;
-- Current profile đã approved;
-- Pepper/key dependency sẵn sàng;
-- Account credential chưa bị thay đổi trong lúc verify;
-- Capacity budget cho rehash được bảo đảm.
+- Password verification returned MATCH;
+- Verifier was parsed and accepted;
+- Current profile is approved;
+- Pepper/key dependency is available;
+- Account credential was not changed during verification;
+- Capacity budget for rehash is assured.
 
-Không rehash sau mismatch. Không chạy rehash với password candidate khi verifier malformed hoặc KMS unavailable.
+Do not rehash after a mismatch. Do not run rehash on a password candidate when the verifier is malformed or KMS is unavailable.
 
-### 15.3. Ví dụ pseudocode
+### 15.3. Pseudocode example
 
 ```python
 def authenticate(account, candidate, policy):
@@ -555,98 +555,98 @@ def authenticate(account, candidate, policy):
     return issue_session(account, credential_version=latest.version)
 ```
 
-Pseudocode giả định các dependency error được phân loại riêng và candidate không bị log. Production cần xử lý trường hợp CAS conflict bằng cách reload credential state và áp dụng policy xác thực tương ứng.
+The pseudocode assumes dependency errors are classified separately and the candidate is never logged. Production code must handle CAS conflicts by reloading credential state and applying the appropriate authentication policy.
 
-Session được cấp sau verify nên gắn với credential version/session epoch hiện hành hoặc cơ chế tương đương. Nếu password reset xảy ra ngay sau bước re-verify, session validation phải nhận biết version đã thay đổi và áp dụng chính sách revoke; điều này khép kín race giữa xác minh và cấp session.
+Sessions issued after verification should be bound to the current credential version/session epoch or equivalent mechanism. If a password reset occurs right after re-verification, session validation must detect the version change and apply revocation policy; this closes the race between verification and session issuance.
 
-## 16. Xử lý race condition khi đổi credential
+## 16. Handling Race Conditions During Credential Changes
 
-Một tình huống phổ biến:
+A common scenario:
 
-1. Login đọc verifier version 10;
-2. User reset password, ghi verifier version 11;
-3. Login cũ hoàn tất verify và tạo verifier mới từ password cũ;
-4. Nếu ghi vô điều kiện, verifier reset mới có thể bị ghi đè.
+1. Login reads verifier version 10;
+2. User resets password, writing verifier version 11;
+3. The older login finishes verification and creates a new verifier from the old password;
+4. If written unconditionally, the newly reset verifier could be overwritten.
 
-Giải pháp:
+Solution:
 
-- Dùng credential version/updated_at hoặc row version;
-- Cập nhật bằng compare-and-swap;
-- Ghi verifier mới chỉ nếu version vẫn là version đã verify;
-- Khi conflict, reload state và không ghi đè;
-- Gắn session với credential version/session epoch để reset đồng thời có thể vô hiệu hóa session cũ.
+- Use credential version/updated_at or row version;
+- Update using compare-and-swap;
+- Write the new verifier only if the version is still the verified version;
+- On conflict, reload state and do not overwrite;
+- Bind sessions to credential version/session epoch so concurrent resets can invalidate old sessions.
 
-Không dùng timestamp độ phân giải thấp làm CAS token nếu có thể xảy ra hai cập nhật trong cùng tick. Một integer version tăng đơn điệu hoặc database row version thường rõ ràng hơn.
+Do not use low-resolution timestamps as a CAS token if two updates can occur in the same tick. A monotonically increasing integer version or database row version is usually clearer.
 
-## 17. Quản lý verifier legacy và retirement
+## 17. Managing Legacy Verifiers and Retirement
 
-Legacy profile cần được coi là một phần của inventory có owner, không phải trạng thái tồn tại vô thời hạn.
+Legacy profiles must be treated as part of an owned inventory, not an indefinite state.
 
-### 17.1. Phân nhóm cohort
+### 17.1. Cohort segmentation
 
 - Current profile;
-- Legacy nhưng còn trong security floor;
-- Legacy cần exception;
+- Legacy but still within security floor;
+- Legacy requiring an exception;
 - Unsupported/rejected;
 - Malformed/corrupt;
 - Unknown/unclassified.
 
-Không tính unknown hoặc missing verifier như đã migrate. Báo cáo cần có denominator rõ và snapshot time.
+Do not count unknown or missing verifiers as migrated. Reports require a clear denominator and snapshot time.
 
 ### 17.2. Retirement criteria
 
-Trước khi retire profile cũ, kiểm tra:
+Before retiring an old profile, verify:
 
-- Không còn verifier hợp lệ trong cohort, hoặc đã có reset plan được duyệt;
-- Migration metrics đã reconcile với credential inventory;
-- Account dormant đã có quyết định xử lý;
-- App version mới không còn tạo profile cũ;
-- Restore/backup policy không đưa verifier cũ trở lại mà không có plan;
-- Support/runbook biết cách xử lý record còn sót;
-- Security owner chấp thuận retirement.
+- No valid verifiers remain in the cohort, or an approved reset plan exists;
+- Migration metrics have been reconciled with the credential inventory;
+- A decision has been made for dormant accounts;
+- New app versions no longer create the old profile;
+- Restore/backup policies will not reintroduce old verifiers without a plan;
+- Support/runbooks know how to handle remaining records;
+- Security owner approves retirement.
 
 ### 17.3. Dormant accounts
 
-Account không đăng nhập sẽ không tự rehash. Các lựa chọn gồm giữ verify legacy trong thời hạn có kiểm soát, yêu cầu reset khi account quay lại, hoặc retire account theo policy. Không giả định mọi account dormant đều có thể reset ngay; cần xét service account, legal hold, recovery channel và tác động kinh doanh.
+Accounts that do not log in will not automatically rehash. Options include maintaining legacy verification for a controlled period, requiring a reset when the account returns, or retiring the account per policy. Do not assume all dormant accounts can be reset immediately; consider service accounts, legal holds, recovery channels, and business impact.
 
 ### 17.4. Legacy deadline
 
-Đặt ngày review/retirement và trigger khi có advisory, policy update hoặc incident. Nếu deadline bị trễ, tạo exception mới có risk owner và compensating controls; không âm thầm gia hạn.
+Set a review/retirement date and triggers for advisories, policy updates, or incidents. If a deadline is missed, create a new exception with a risk owner and compensating controls; never silently extend it.
 
-## 18. Rollback mà không tạo downgrade
+## 18. Rollback Without Creating Downgrades
 
-Rollback ứng dụng và rollback security profile là hai việc khác nhau.
+Application rollback and security profile rollback are two different things.
 
-Nếu phiên bản app mới có lỗi, có thể rollback binary nhưng binary cũ phải đọc được verifier đã tạo bởi profile mới. Vì vậy, trước rollout cần kiểm tra compatibility theo cả hai chiều cần thiết.
+If a new app version has a bug, you can roll back the binary, but the old binary must still be able to read verifiers created by the new profile. Therefore, before rollout, test compatibility in both required directions.
 
-### 18.1. Nguyên tắc
+### 18.1. Principles
 
-- Dừng tạo verifier bằng candidate profile nếu rollout có vấn đề;
-- Giữ verify support cho profile mới đã được ghi vào database;
-- Không đổi verifier mới thành verifier yếu hơn;
-- Không giảm security floor chỉ để khôi phục latency;
-- Rollback app chỉ tới version có thể parse/verify current và legacy formats;
-- Nếu không có compatibility, ưu tiên forward fix hoặc giữ service ở chế độ kiểm soát thay vì downgrade âm thầm.
+- Stop creating verifiers with the candidate profile if rollout has issues;
+- Keep verification support for new profiles already written to the database;
+- Do not replace new verifiers with weaker verifiers;
+- Do not lower the security floor just to restore latency;
+- Roll back apps only to versions capable of parsing/verifying current and legacy formats;
+- If compatibility is lacking, prefer a forward fix or keep the service in a controlled mode rather than silently downgrading.
 
 ### 18.2. Rollback checklist
 
-- Binary cũ có hỗ trợ verifier format mới không?
-- Có thư viện tương thích và version pin phù hợp không?
-- Có profile registry và key version cần thiết không?
-- Candidate write đã dừng chưa?
-- Rehash in-flight được xử lý thế nào?
-- Có thể tiếp tục login mà không ghi verifier yếu hơn không?
-- Metrics/alert có xác nhận hệ thống phục hồi không?
+- Does the old binary support the new verifier format?
+- Are compatible libraries and version pins available?
+- Are the required profile registry and key versions present?
+- Have candidate writes stopped?
+- How are in-flight rehashes handled?
+- Can logins continue without writing weaker verifiers?
+- Do metrics/alerts confirm system recovery?
 
-Nếu app cũ không thể verify profile mới, cần thiết kế rollout theo hướng reader-first: phát hành phiên bản có khả năng đọc cả format cũ và mới trước, rồi mới cho phép writer tạo format mới.
+If the old app cannot verify the new profile, design the rollout as reader-first: release a version capable of reading both old and new formats first, then enable writers to create the new format.
 
-## 19. Capacity và concurrency
+## 19. Capacity and Concurrency
 
-KDF cost được nhân với số lần verify đồng thời. Với memory-hard KDF, RAM thường là giới hạn quan trọng; tăng concurrency có thể làm peak memory vượt capacity dù từng request chạy riêng lẻ vẫn ổn.
+KDF cost multiplies by the number of concurrent verifications. With memory-hard KDFs, RAM is often the critical bottleneck; increasing concurrency can push peak memory past capacity even when individual requests perform fine.
 
 ### 19.1. Capacity model
 
-Ước lượng ban đầu:
+Initial estimate:
 
 ```text
 peak_kdf_memory
@@ -655,398 +655,398 @@ peak_kdf_memory
      + queue_and_runtime_overhead
 ```
 
-Đây là mô hình sơ bộ. Dùng memory đo được của implementation trong điều kiện concurrency thực tế, không chỉ dựa vào tham số KDF. Chừa headroom cho database client, TLS, application heap, OS và traffic burst.
+This is a preliminary model. Use measured implementation memory under realistic concurrency conditions rather than relying solely on KDF parameters. Leave headroom for database clients, TLS, application heap, OS, and traffic bursts.
 
 ### 19.2. Controls
 
-- Giới hạn số KDF chạy đồng thời;
-- Giới hạn queue depth và thời gian chờ;
-- Rate limit/admission control trước KDF;
-- Tách KDF worker pool khỏi request thread chung;
-- Backpressure khi capacity cạn;
-- Theo dõi RSS/peak memory/OOM;
-- Kiểm thử burst, sustained load và recovery;
-- Capacity planning theo peak traffic và rollout rehash.
+- Limit the number of concurrent KDF executions;
+- Bound queue depth and wait time;
+- Rate limit/apply admission control before the KDF;
+- Isolate the KDF worker pool from general request threads;
+- Apply backpressure when capacity is exhausted;
+- Monitor RSS/peak memory/OOM;
+- Test bursts, sustained load, and recovery;
+- Plan capacity for peak traffic and rehash rollouts.
 
-### 19.3. Không tự hạ cost khi quá tải
+### 19.3. Do not automatically lower cost under overload
 
-Giảm cost khi attacker đang gây tải có thể tạo downgrade và làm yếu verifier mới. Khi quá tải, ưu tiên admission control, rate limit, queue bound, capacity scaling và incident response. Thay đổi KDF cost chỉ qua quy trình security approval và profile version mới.
+Lowering cost while an attacker generates load can create a downgrade and weaken new verifiers. Under overload, prioritize admission control, rate limits, queue bounds, capacity scaling, and incident response. KDF cost changes must only happen through security approval and a new profile version.
 
-## 20. Telemetry cho vòng đời tham số
+## 20. Telemetry for the Parameter Lifecycle
 
-Telemetry cần cho biết profile nào đang được tạo, profile nào đang được xác minh và migration tiến triển ra sao.
+Telemetry must show which profiles are being created, which are being verified, and how migration is progressing.
 
-### 20.1. Metric gợi ý
+### 20.1. Suggested metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| password_verifier_created_total | Verifier mới theo profile |
-| password_verify_total | Verify result theo profile/outcome |
-| password_rehash_attempt_total | Rehash đã bắt đầu |
-| password_rehash_commit_total | Rehash được ghi thành công |
-| password_rehash_conflict_total | CAS conflict |
-| password_rehash_failure_total | Rehash lỗi/deferred |
-| password_profile_distribution | Số verifier theo profile/cohort qua inventory snapshot |
+| password_verifier_created_total | New verifiers by profile |
+| password_verify_total | Verify results by profile/outcome |
+| password_rehash_attempt_total | Rehashes initiated |
+| password_rehash_commit_total | Rehashes successfully committed |
+| password_rehash_conflict_total | CAS conflicts |
+| password_rehash_failure_total | Rehash errors/deferred |
+| password_profile_distribution | Verifier counts by profile/cohort via inventory snapshot |
 | password_kdf_duration_seconds | Verify/rehash latency |
-| password_kdf_in_flight | Số KDF đang chạy |
-| password_kdf_queue_depth | Queue hiện tại |
-| password_verifier_parse_error_total | Lỗi parse/bounds/unsupported |
-| password_profile_drift_total | Instance lệch desired profile |
+| password_kdf_in_flight | Currently executing KDFs |
+| password_kdf_queue_depth | Current queue depth |
+| password_verifier_parse_error_total | Parse/bounds/unsupported errors |
+| password_profile_drift_total | Instances deviating from desired profile |
 
-### 20.2. Label an toàn
+### 20.2. Safe labels
 
-Có thể dùng label hữu hạn như service, environment, region, algorithm_family, profile_id đã được giới hạn, operation và outcome. Không dùng username, email, raw account ID, raw IP, password, verifier hoặc request ID làm metric label.
+Use bounded labels such as service, environment, region, algorithm_family, bounded profile_id, operation, and outcome. Never use username, email, raw account ID, raw IP, password, verifier, or request ID as metric labels.
 
-Principal-level investigation nên dùng event store/SIEM với pseudonymous reference và access control. Không đưa identifier duy nhất vào Prometheus label.
+Principal-level investigations should use an event store/SIEM with pseudonymous references and access controls. Do not put unique identifiers into Prometheus labels.
 
-### 20.3. Dashboard
+### 20.3. Dashboards
 
-Dashboard nên hiển thị:
+Dashboards should display:
 
-- Current profile theo service/region;
-- Số verifier theo current/legacy/unknown cohort;
-- Rehash attempts, commits, conflicts và failures;
+- Current profile by service/region;
+- Verifier counts by current/legacy/unknown cohort;
+- Rehash attempts, commits, conflicts, and failures;
 - Login verify latency p50/p95/p99;
-- KDF concurrency, queue, CPU/RAM và OOM;
+- KDF concurrency, queue, CPU/RAM, and OOMs;
 - Parser/out-of-bounds errors;
-- Config drift và deployment version;
-- Legacy backlog theo snapshot và deadline.
+- Config drift and deployment versions;
+- Legacy backlog by snapshot and deadline.
 
-### 20.4. Không suy diễn migration progress từ số login
+### 20.4. Do not infer migration progress from login counts
 
-Tỷ lệ rehash-on-login trên traffic không phải tỷ lệ toàn bộ verifier đã migrate. Cần denominator từ inventory snapshot, phân biệt active/dormant, missing, corrupt và excluded records. Ghi thời điểm snapshot và replica completeness.
+The rehash-on-login rate over traffic is not the percentage of all verifiers migrated. You need a denominator from an inventory snapshot, distinguishing active/dormant, missing, corrupt, and excluded records. Record snapshot timestamp and replica completeness.
 
-## 21. Alert và điều kiện dừng rollout
+## 21. Alerts and Rollout Stop Conditions
 
-Alert nên gắn với hành động và owner.
+Alerts should map to actions and owners.
 
-| Alert | Tín hiệu | Hành động |
+| Alert | Signal | Action |
 | --- | --- | --- |
-| KDF latency regression | p95/p99 vượt SLO sau deploy | Dừng mở rộng rollout, kiểm tra profile và capacity |
-| KDF memory pressure | RSS/queue/OOM tăng | Admission control, capacity incident |
-| Unexpected profile creation | Verifier mới có profile không phải current | Chặn writer, kiểm tra config drift |
-| Parser out-of-bounds | Verifier có cost ngoài policy | Fail closed, điều tra record/source |
-| Rehash conflict spike | CAS conflict tăng | Kiểm tra reset/change concurrency |
-| Legacy backlog stalled | Cohort không giảm theo kế hoạch | Phân tích dormant/failure cohort và deadline |
-| KMS/pepper error | Key provider không sẵn sàng | Dependency incident, không fallback |
-| Unsupported verifier | App không nhận dạng format | Dừng migration writer và xử lý compatibility |
-| Config drift | Instance khác approved profile | Cô lập instance hoặc reconcile deployment |
+| KDF latency regression | p95/p99 exceeds SLO after deploy | Stop expanding rollout, check profile and capacity |
+| KDF memory pressure | RSS/queue/OOM increasing | Admission control, capacity incident |
+| Unexpected profile creation | New verifiers have non-current profile | Block writer, investigate config drift |
+| Parser out-of-bounds | Verifiers have out-of-policy cost | Fail closed, investigate record/source |
+| Rehash conflict spike | CAS conflicts increasing | Check reset/change concurrency |
+| Legacy backlog stalled | Cohort not shrinking as planned | Analyze dormant/failure cohorts and deadline |
+| KMS/pepper error | Key provider unavailable | Dependency incident, do not fall back |
+| Unsupported verifier | App does not recognize format | Stop migration writer and fix compatibility |
+| Config drift | Instance differs from approved profile | Isolate instance or reconcile deployment |
 
-Stop condition cần được xác định trước rollout, ví dụ SLO breach kéo dài, OOM, unexpected verifier profile hoặc lỗi xác minh tăng rõ. Không đợi đến khi toàn bộ cohort bị ảnh hưởng mới dừng.
+Stop conditions must be defined before rollout, such as sustained SLO breaches, OOMs, unexpected verifier profiles, or rising verification errors. Do not wait until the entire cohort is affected before halting.
 
-## 22. Evidence cho quyết định và thay đổi tham số
+## 22. Evidence for Parameter Decisions and Changes
 
-Mỗi profile version cần evidence đủ để giải thích vì sao chọn, ai duyệt và đang chạy ở đâu.
+Each profile version requires enough evidence to explain why it was chosen, who approved it, and where it is running.
 
-### 22.1. Evidence register cho profile
+### 22.1. Evidence register for profiles
 
-| Evidence | Nội dung |
+| Evidence | Content |
 | --- | --- |
-| Threat assessment | Mục tiêu chống offline guessing và risk |
+| Threat assessment | Offline guessing resistance target and risks |
 | Approved profile | KDF, parameters, bounds, library/version |
 | Benchmark report | Latency, throughput, memory, concurrency, hardware |
-| Capacity assessment | Peak traffic, worker limit, headroom |
+| Capacity assessment | Peak traffic, worker limits, headroom |
 | Security approval | Owner, reviewer, rationale, date |
 | Compatibility tests | Legacy/current verifier tests |
 | Rollout record | Canary scope, gates, timeline |
-| Runtime inventory | Profile ID/config digest theo deployment |
-| Migration report | Cohort, denominator, commits/conflicts/backlog |
-| Retirement record | Legacy criteria, exceptions và approval |
-| Incident/rollback record | Trigger, action, outcome nếu có |
+| Runtime inventory | Profile ID/config digest by deployment |
+| Migration report | Cohorts, denominator, commits/conflicts/backlog |
+| Retirement record | Legacy criteria, exceptions, and approval |
+| Incident/rollback record | Trigger, action, outcome if applicable |
 
 ### 22.2. Evidence freshness
 
-Gắn timestamp, commit/build ID, image digest, profile version, environment và owner. Benchmark từ phần cứng cũ không tự động chứng minh profile phù hợp với hạ tầng hiện tại. Runtime snapshot không chứng minh config giữ nguyên sau thời điểm chụp.
+Attach timestamp, commit/build ID, image digest, profile version, environment, and owner. Benchmarks from old hardware do not automatically prove a profile fits current infrastructure. A runtime snapshot does not prove configuration stayed unchanged after the snapshot time.
 
-### 22.3. Không lưu secret trong evidence
+### 22.3. Do not store secrets in evidence
 
-Không đưa password, verifier production, salt inventory đầy đủ, pepper/key material hoặc token vào report. Dùng synthetic verifier, redacted config, digest và metadata cần thiết.
+Do not put passwords, production verifiers, full salt inventories, peppers/key material, or tokens into reports. Use synthetic verifiers, redacted configs, digests, and necessary metadata.
 
-## 23. Automated tests cho parameter lifecycle
+## 23. Automated Tests for the Parameter Lifecycle
 
 ### 23.1. Profile schema validation
 
-Kiểm tra:
+Verify:
 
-- Profile ID/version duy nhất;
-- Algorithm/variant nằm trong allowlist;
-- Parameter set đầy đủ;
-- Values nằm trong approved bounds;
-- Library version được pin;
-- Current profile có đúng một lựa chọn theo scope;
-- Legacy profile có expiry/owner;
-- No secret material trong config.
+- Unique profile ID/version;
+- Algorithm/variant in allowlist;
+- Complete parameter set;
+- Values within approved bounds;
+- Library version pinned;
+- Exactly one current profile selected per scope;
+- Legacy profiles have expiry/owner;
+- No secret material in config.
 
 ### 23.2. Verifier parser tests
 
-- Verifier hợp lệ cho từng profile được chấp nhận;
-- Unknown algorithm bị reject;
-- Unsupported version bị reject;
-- Verifier quá dài bị reject trước KDF;
-- Cost quá thấp/cao hoặc combination không hợp lệ bị reject;
-- Integer overflow và memory bound được test;
-- Parse error không bị map thành password mismatch.
+- Valid verifiers for each profile are accepted;
+- Unknown algorithms are rejected;
+- Unsupported versions are rejected;
+- Oversized verifiers are rejected before the KDF;
+- Costs that are too low/high or invalid combinations are rejected;
+- Integer overflow and memory bounds are tested;
+- Parse errors are not mapped to password mismatch.
 
 ### 23.3. Migration tests
 
-- Password MATCH tạo verifier theo current profile;
-- Password MISMATCH không rehash;
-- Rehash failure không ghi verifier một phần;
-- CAS conflict không ghi đè reset/password change;
-- Legacy profile chỉ verify, không tạo mới;
-- Pepper version đúng được dùng;
-- KMS outage fail closed;
-- Current verifier không bị downgrade.
+- Password MATCH generates a verifier under the current profile;
+- Password MISMATCH does not rehash;
+- Rehash failures do not write partial verifiers;
+- CAS conflicts do not overwrite concurrent password resets/changes;
+- Legacy profiles only verify and do not create new records;
+- Correct pepper version is used;
+- KMS outage fails closed;
+- Current verifiers are not downgraded.
 
 ### 23.4. Deployment tests
 
-- Mọi instance báo cùng profile version;
-- Image digest và library version khớp approved release;
-- Rollback binary vẫn đọc format mới;
-- Feature flag chỉ trỏ profile ID được duyệt;
-- Config drift alert hoạt động;
-- Canary gate có thể dừng rollout.
+- All instances report the same profile version;
+- Image digest and library version match the approved release;
+- Rollback binary still reads the new format;
+- Feature flags only point to approved profile IDs;
+- Config drift alerts trigger properly;
+- Canary gates can halt rollout.
 
-## 24. Runbook thay đổi tham số
+## 24. Parameter Change Runbook
 
-### Trước triển khai
+### Pre-deployment
 
-1. Xác nhận Change ID, owner và approvers;
-2. Xem threat assessment và profile version;
-3. Kiểm tra benchmark/capacity report;
-4. Kiểm tra parser bounds và library pin;
-5. Xác nhận legacy/current compatibility;
-6. Chạy unit, integration, load và fault tests;
-7. Xác nhận dashboards, alerts, stop conditions;
-8. Xác nhận rollback/forward-fix plan.
+1. Confirm Change ID, owner, and approvers;
+2. Review threat assessment and profile version;
+3. Check benchmark/capacity reports;
+4. Verify parser bounds and library pins;
+5. Confirm legacy/current compatibility;
+6. Run unit, integration, load, and fault tests;
+7. Confirm dashboards, alerts, and stop conditions;
+8. Confirm rollback/forward-fix plan.
 
-### Trong triển khai
+### During deployment
 
-1. Deploy reader-compatible build trước;
-2. Bật candidate writer cho canary theo profile ID;
-3. Theo dõi login success, latency, memory, queue và parser errors;
-4. Kiểm tra verifier mới thực sự mang profile version dự kiến;
-5. Chỉ mở rộng khi gates đạt;
-6. Dừng rollout nếu stop condition xảy ra.
+1. Deploy reader-compatible build first;
+2. Enable candidate writer for canary by profile ID;
+3. Monitor login success, latency, memory, queue, and parser errors;
+4. Verify new verifiers actually carry the expected profile version;
+5. Expand only when gates pass;
+6. Halt rollout if a stop condition triggers.
 
-### Sau triển khai
+### Post-deployment
 
-1. Đối chiếu runtime inventory với registry;
-2. Xác nhận current profile được dùng cho enrollment/reset;
-3. Theo dõi rehash commit/conflict/failure;
-4. Reconcile migration metrics với database cohort snapshot;
-5. Cập nhật evidence register và change record;
-6. Review legacy backlog theo deadline;
-7. Lên lịch retirement và review tiếp theo.
+1. Reconcile runtime inventory against registry;
+2. Confirm current profile is used for enrollment/reset;
+3. Monitor rehash commits/conflicts/failures;
+4. Reconcile migration metrics with database cohort snapshots;
+5. Update evidence register and change record;
+6. Review legacy backlog against deadlines;
+7. Schedule retirement and next review.
 
-## 25. Incident liên quan đến tham số
+## 25. Parameter-Related Incidents
 
-### 25.1. Cost bị cấu hình quá thấp
+### 25.1. Cost configured too low
 
-Hành động:
+Actions:
 
-- Xác định cohort verifier được tạo trong khoảng thời gian bị ảnh hưởng;
-- Dừng tạo verifier bằng profile sai;
-- Đánh giá khả năng offline guessing và exposure;
-- Phát hành profile mới theo change/emergency process;
-- Rehash-on-login sau MATCH;
-- Xem xét reset theo threat assessment;
-- Giữ evidence và theo dõi migration.
+- Identify the cohort of verifiers created during the affected window;
+- Stop creating verifiers with the wrong profile;
+- Assess offline guessing exposure;
+- Release a new profile via the change/emergency process;
+- Rehash-on-login after MATCH;
+- Consider resets based on threat assessment;
+- Retain evidence and track migration.
 
-### 25.2. Cost quá cao gây outage
+### 25.2. Cost too high causing outage
 
-Hành động:
+Actions:
 
-- Dừng mở rộng rollout;
-- Giới hạn concurrency/queue và traffic theo policy;
-- Khôi phục binary/config đã được duyệt nếu compatibility cho phép;
-- Giữ verify support cho verifier mới đã tạo;
-- Tạo profile version điều chỉnh sau security/capacity review;
-- Không âm thầm ghi verifier yếu hơn.
+- Stop expanding rollout;
+- Limit concurrency/queue and traffic per policy;
+- Restore approved binary/config if compatibility permits;
+- Retain verification support for newly created verifiers;
+- Create an adjusted profile version after security/capacity review;
+- Do not silently write weaker verifiers.
 
 ### 25.3. Malicious verifier parameters
 
-Hành động:
+Actions:
 
-- Fail closed cho record vượt bounds;
-- Giới hạn request trước KDF;
-- Xác định record/source và blast radius;
-- Kiểm tra database integrity và migration;
-- Không thử chạy KDF cost bất thường để “xác minh cho chắc”;
-- Tạo finding, test regression và cập nhật alert.
+- Fail closed on out-of-bounds records;
+- Rate-limit requests before the KDF;
+- Identify record/source and blast radius;
+- Check database integrity and migrations;
+- Do not try running anomalous KDF costs to "verify just to be sure";
+- Create a finding, regression test, and update alerts.
 
-### 25.4. Pepper version bị mất hoặc compromise
+### 25.4. Lost or compromised pepper version
 
-Đánh giá key access log, verifier cohort và khả năng dùng key cũ. Nếu key bị compromise, phối hợp incident response để rotate/re-hash hoặc reset credential theo risk. Nếu key mất, verifier phụ thuộc key đó có thể không xác minh được; cần recovery hoặc reset plan. Không fallback bỏ pepper.
+Assess key access logs, verifier cohort, and ability to use old keys. If a key is compromised, coordinate with incident response to rotate/re-hash or reset credentials based on risk. If a key is lost, verifiers depending on that key may be unverifiable; a recovery or reset plan is required. Do not fall back to omitting pepper.
 
-## 26. Những anti-pattern cần tránh
+## 26. Anti-Patterns to Avoid
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-pattern | Risk | Fix |
 | --- | --- | --- |
-| Sửa tham số trực tiếp tại runtime | Không tái dựng được verifier profile | Versioned profile và change approval |
-| Một cost áp cho mọi KDF | So sánh sai thuật toán | Policy riêng theo KDF |
-| Dùng benchmark demo làm security floor | Cấu hình thiếu cơ sở | Security standard + benchmark production-like |
-| Client tự gửi cost | Attacker điều khiển tài nguyên | Server-side approved profile |
-| Tin parameters từ DB | KDF DoS | Bounded parser và allowlist |
-| Tự giảm cost khi overload | Downgrade security | Admission control/capacity |
-| Rehash trước MATCH | Ghi verifier từ password sai | Rehash-on-login sau verify thành công |
-| Ghi đè verifier không CAS | Reset password bị ghi đè | Credential version/CAS |
-| Retire legacy ngay sau deploy | Account cũ mất khả năng login | Reader-first, cohort và retirement gate |
-| Rollback app không kiểm tra format mới | Login outage | Compatibility test trước rollout |
-| Không theo dõi profile theo instance | Config drift | Runtime inventory và alert |
-| Legacy allowance không expiry | Nợ kỹ thuật vô hạn | Owner, deadline và exception review |
-| Dùng raw user ID làm metric label | Cardinality/privacy risk | Aggregate metrics và restricted event store |
-| Log verifier để debug | Tạo nguồn offline guessing | Synthetic fixtures và redaction |
+| Editing parameters directly at runtime | Cannot reconstruct verifier profile | Versioned profiles and change approval |
+| Single cost applied across all KDFs | Invalid algorithm comparison | Per-KDF policies |
+| Using demo benchmarks as security floor | Unsubstantiated configuration | Security standard + production-like benchmarks |
+| Client sending cost | Attacker controls resources | Server-side approved profiles |
+| Trusting parameters from DB | KDF DoS | Bounded parser and allowlists |
+| Automatically lowering cost on overload | Security downgrade | Admission control/capacity |
+| Rehashing before MATCH | Writing verifier from wrong password | Rehash-on-login after successful verification |
+| Overwriting verifier without CAS | Password reset overwritten | Credential version/CAS |
+| Retiring legacy immediately after deploy | Old accounts lose login ability | Reader-first, cohorts, and retirement gates |
+| App rollback without checking new format | Login outage | Pre-rollout compatibility testing |
+| Not tracking profiles per instance | Config drift | Runtime inventory and alerts |
+| Legacy allowance with no expiry | Indefinite technical debt | Owner, deadline, and exception reviews |
+| Using raw user ID as metric label | Cardinality/privacy risk | Aggregate metrics and restricted event store |
+| Logging verifiers for debugging | Creates offline guessing source | Synthetic fixtures and redaction |
 
-## 27. Tình huống vận hành mẫu
+## 27. Sample Operational Scenarios
 
-| Tình huống | Quan sát | Quyết định |
+| Scenario | Observation | Decision |
 | --- | --- | --- |
-| Tăng Argon2id memory | p95 và RSS tăng, SLO vẫn đạt | Canary tiếp, giữ headroom và theo dõi concurrency |
-| Bcrypt legacy còn nhiều | Cohort giảm chậm do dormant users | Giữ verify-only có expiry; đánh giá reset/retire |
-| scrypt record yêu cầu maxmem quá lớn | Parser phát out-of-bounds | Reject trước KDF, điều tra record |
-| PBKDF2 PRF không nằm allowlist | Unsupported verifier tăng | Không fallback; kiểm kê nguồn tạo record |
-| Hai region tạo profile khác nhau | Config drift alert | Dừng writer sai profile và reconcile |
-| Reset race với rehash | CAS conflict tăng | Reload credential state, không ghi đè |
-| KMS outage | Pepper retrieval error tăng | Fail closed và xử lý dependency |
-| App rollback không đọc profile mới | Compatibility test fail | Dùng reader-compatible release hoặc forward fix |
-| Migration backlog đứng yên | Login legacy cohort thấp | Phân tích dormant/service accounts và deadline |
-| Cost thấp bị phát hiện | Security review finding | Dừng writer, scope cohort và nâng cấp theo plan |
+| Raising Argon2id memory | p95 and RSS rise, SLO still met | Continue canary, preserve headroom, monitor concurrency |
+| Many bcrypt legacy records remain | Cohort shrinks slowly due to dormant users | Keep verify-only with expiry; evaluate reset/retire |
+| scrypt record requests excessive maxmem | Parser detects out-of-bounds | Reject before KDF, investigate record |
+| PBKDF2 PRF not in allowlist | Unsupported verifiers increase | Do not fall back; inventory record creation source |
+| Two regions create different profiles | Config drift alert | Stop wrong-profile writer and reconcile |
+| Reset races with rehash | CAS conflicts increase | Reload credential state, do not overwrite |
+| KMS outage | Pepper retrieval errors rise | Fail closed and handle dependency |
+| App rollback cannot read new profile | Compatibility test fails | Use reader-compatible release or forward fix |
+| Migration backlog stalls | Low logins in legacy cohort | Analyze dormant/service accounts and deadline |
+| Low cost discovered | Security review finding | Stop writer, scope cohort, and upgrade per plan |
 
-## 28. Bài tập tình huống kèm lời giải
+## 28. Case Exercises with Solutions
 
-### Bài 1 — Tăng cost trong production
+### Exercise 1 — Raising cost in production
 
-**Đề:** Một engineer sửa cost trong environment variable để tăng bảo mật ngay lập tức. Cần bổ sung gì?
+**Prompt:** An engineer edits the cost in an environment variable to immediately increase security. What is missing?
 
-**Lời giải:** Đưa thay đổi vào profile version mới, đánh giá capacity/compatibility, phê duyệt, test parser/rollout/rollback và ghi runtime profile ID. Không thay giá trị âm thầm.
+**Solution:** Put the change into a new profile version, evaluate capacity/compatibility, obtain approval, test parser/rollout/rollback, and record the runtime profile ID. Never silently change values.
 
-### Bài 2 — So sánh cost giữa bcrypt và Argon2id
+### Exercise 2 — Comparing cost between bcrypt and Argon2id
 
-**Đề:** bcrypt cost 12 lớn hơn Argon2id time cost 3 nên có an toàn hơn?
+**Prompt:** Is bcrypt cost 12 greater than Argon2id time cost 3 and therefore more secure?
 
-**Lời giải:** Không thể so trực tiếp. Tham số có semantics khác nhau. Đánh giá từng KDF theo security policy, benchmark và threat model.
+**Solution:** They cannot be directly compared. Parameters have different semantics. Evaluate each KDF against security policy, benchmarks, and threat model.
 
-### Bài 3 — Verifier có memory cost bất thường
+### Exercise 3 — Verifier with anomalous memory cost
 
-**Đề:** Một record Argon2id khai báo memory cost vượt mức cho phép. Có nên chạy verify rồi mới báo?
+**Prompt:** An Argon2id record declares a memory cost above the allowed limit. Should we run verification first and report afterward?
 
-**Lời giải:** Không. Reject trước cấp phát KDF, phân loại parameter-out-of-bounds và điều tra nguồn record.
+**Solution:** No. Reject before KDF allocation, classify as parameter-out-of-bounds, and investigate the record's source.
 
-### Bài 4 — Rehash ghi đè reset
+### Exercise 4 — Rehash overwriting reset
 
-**Đề:** Login bắt đầu trước password reset, sau đó ghi verifier từ password cũ. Cách ngăn?
+**Prompt:** A login starts before a password reset, then writes a verifier from the old password. How to prevent this?
 
-**Lời giải:** Dùng credential version/CAS. Chỉ cập nhật nếu version chưa thay đổi; conflict thì reload, không ghi đè.
+**Solution:** Use credential version/CAS. Update only if the version has not changed; on conflict, reload and do not overwrite.
 
-### Bài 5 — Rollback không đọc được verifier mới
+### Exercise 5 — Rollback unable to read new verifiers
 
-**Đề:** Binary cũ không hỗ trợ format mới. Rollback ngay có an toàn?
+**Prompt:** The old binary does not support the new format. Is an immediate rollback safe?
 
-**Lời giải:** Không. Cần reader-compatible build trước khi bật writer mới; nếu đã phát hành, dừng writer và forward-fix hoặc dùng binary có khả năng đọc cả hai format.
+**Solution:** No. A reader-compatible build is needed before enabling the new writer; if already released, stop the writer and forward-fix or use a binary capable of reading both formats.
 
-### Bài 6 — Legacy account không đăng nhập
+### Exercise 6 — Legacy accounts not logging in
 
-**Đề:** Account dormant giữ bcrypt legacy. Có thể tính là migrated?
+**Prompt:** Dormant accounts still hold legacy bcrypt hashes. Can they be counted as migrated?
 
-**Lời giải:** Không. Phải tách dormant cohort, ghi denominator, expiry và quyết định reset/retire theo policy.
+**Solution:** No. Separate the dormant cohort, record the denominator, expiry, and reset/retire decisions per policy.
 
-### Bài 7 — Overload sau tăng memory
+### Exercise 7 — Overload after raising memory
 
-**Đề:** KDF queue tăng mạnh sau nâng memory cost. Có nên tự hạ memory?
+**Prompt:** The KDF queue spikes after raising memory cost. Should memory be lowered unilaterally?
 
-**Lời giải:** Không. Giới hạn concurrency, queue và admission; đánh giá capacity, sau đó đề xuất profile mới qua security review nếu cần.
+**Solution:** No. Bound concurrency, queues, and admission; assess capacity, then propose a new profile via security review if necessary.
 
-### Bài 8 — Profile drift
+### Exercise 8 — Profile drift
 
-**Đề:** Một pod tạo verifier với profile ID không tồn tại trong registry. Xử lý?
+**Prompt:** A pod creates verifiers with a profile ID that does not exist in the registry. How to handle?
 
-**Lời giải:** Chặn writer hoặc cô lập pod theo runbook, xác định config/image digest, kiểm tra cohort verifier đã tạo và reconcile registry.
+**Solution:** Block the writer or isolate the pod per runbook, identify config/image digest, audit the created verifier cohort, and reconcile the registry.
 
-### Bài 9 — Pepper key rotation
+### Exercise 9 — Pepper key rotation
 
-**Đề:** Key version cũ sắp bị thu hồi nhưng còn verifier phụ thuộc. Bước tiếp theo?
+**Prompt:** An old key version is about to be revoked, but verifiers still depend on it. Next steps?
 
-**Lời giải:** Kiểm kê cohort, xác định rehash-on-login hoặc reset plan, theo dõi migration và chỉ thu hồi khi đủ điều kiện được duyệt.
+**Solution:** Inventory the cohort, define a rehash-on-login or reset plan, track migration, and revoke only when approved criteria are met.
 
-### Bài 10 — Migration metric báo 100%
+### Exercise 10 — Migration metric shows 100%
 
-**Đề:** Dashboard báo 100% rehash nhưng database snapshot còn nhiều record unknown. Tin dashboard?
+**Prompt:** A dashboard shows 100% rehashed, yet the database snapshot still has many unknown records. Trust the dashboard?
 
-**Lời giải:** Không. Reconcile denominator, replica completeness, unknown/missing/corrupt states và snapshot time; sửa metric semantics.
+**Solution:** No. Reconcile the denominator, replica completeness, unknown/missing/corrupt states, and snapshot timestamp; fix metric semantics.
 
-### Bài 11 — Library upgrade đổi input semantics
+### Exercise 11 — Library upgrade changes input semantics
 
-**Đề:** Thư viện mới thay đổi xử lý password dài hơn giới hạn bcrypt. Cần làm gì?
+**Prompt:** A new library changes how passwords longer than bcrypt's limit are handled. What should be done?
 
-**Lời giải:** Kiểm tra release notes, test vectors và verifier compatibility; không thay đổi truncation/normalization âm thầm. Xây migration hoặc reset plan rõ.
+**Solution:** Check release notes, test vectors, and verifier compatibility; never silently alter truncation/normalization. Build an explicit migration or reset plan.
 
-### Bài 12 — Parser error bị tính là password sai
+### Exercise 12 — Parser errors counted as wrong passwords
 
-**Đề:** Dashboard mismatch tăng sau khi migration tạo format mới. Nguyên nhân có thể?
+**Prompt:** Dashboard mismatch counts rise after a migration starts creating a new format. Possible cause?
 
-**Lời giải:** Có thể parser không hiểu format. Tách invalid verifier/unsupported profile khỏi mismatch, kiểm tra reader compatibility và deployment.
+**Solution:** The parser might not recognize the format. Separate invalid verifier/unsupported profile from mismatch, and check reader compatibility and deployment.
 
-### Bài 13 — Feature flag nhập cost tùy ý
+### Exercise 13 — Feature flag accepting arbitrary costs
 
-**Đề:** Operator có thể nhập số memory/time trực tiếp trên dashboard. Rủi ro?
+**Prompt:** Operators can enter memory/time numbers directly on a dashboard. What is the risk?
 
-**Lời giải:** Thay bằng lựa chọn profile ID đã duyệt. Mọi profile mới cần review, versioning và bounds.
+**Solution:** Replace with selecting an approved profile ID. Any new profile requires review, versioning, and bounds.
 
-### Bài 14 — Verifier yếu được tạo trong một khoảng thời gian
+### Exercise 14 — Weak verifiers created during a time window
 
-**Đề:** Phát hiện một release tạo verifier cost thấp. Cần xác định những gì?
+**Prompt:** A release is discovered to have created low-cost verifiers. What must be determined?
 
-**Lời giải:** Scope theo build/time/profile, dừng writer, inventory cohort, đánh giá risk, rehash sau MATCH và reset theo threat assessment. Giữ evidence và post-incident review.
+**Solution:** Scope by build/time/profile, stop the writer, inventory the cohort, assess risk, rehash after MATCH, and reset per threat assessment. Retain evidence and run a post-incident review.
 
-### Bài 15 — Không có rollback plan
+### Exercise 15 — Missing rollback plan
 
-**Đề:** Change request chỉ ghi deploy steps, không ghi rollback. Có thể phê duyệt?
+**Prompt:** A change request lists only deployment steps and no rollback. Can it be approved?
 
-**Lời giải:** Chưa đủ. Bổ sung reader compatibility, stop condition, binary/config rollback, verifier format behavior và forward-fix option.
+**Solution:** Insufficient. Add reader compatibility, stop conditions, binary/config rollback, verifier format behavior, and forward-fix options.
 
-## 29. Checklist quản lý tham số
+## 29. Parameter Management Checklist
 
-- [ ] Có owner và policy cho password KDF parameters.
-- [ ] Có current profile ID/version bất biến.
-- [ ] Có security floor và danh sách legacy verify-only được duyệt.
-- [ ] Mỗi KDF có parameter schema và semantics riêng.
-- [ ] Library/runtime version được pin và inventory.
-- [ ] Salt được tạo ngẫu nhiên độc lập; pepper được quản lý riêng nếu áp dụng.
-- [ ] Parser giới hạn verifier length, algorithm, version, cost và parameter combination.
-- [ ] Có overflow/memory bound tests.
-- [ ] Có benchmark/capacity evidence cho profile ứng viên.
-- [ ] Có p95/p99, concurrency, peak RAM, queue và overload analysis.
-- [ ] Change request ghi security, compatibility, performance, rollout và rollback.
-- [ ] Có security/service/SRE approvals theo risk.
-- [ ] Reader-compatible build được triển khai trước writer mới.
-- [ ] Canary và stop conditions được xác định.
-- [ ] Verifier mới chỉ được tạo theo current approved profile.
-- [ ] Legacy chỉ được verify theo allowlist và có expiry.
-- [ ] Rehash chỉ sau password MATCH.
-- [ ] Rehash write dùng CAS/credential version.
-- [ ] Không ghi đè password reset/change đồng thời.
-- [ ] Rollback không tạo verifier yếu hơn hoặc mất khả năng đọc format mới.
-- [ ] Runtime config drift được phát hiện.
-- [ ] Metrics không dùng raw account ID/IP/request ID làm label.
-- [ ] Migration dashboard có denominator, snapshot time và unknown cohort.
-- [ ] Dormant accounts và exception có quyết định/owner/deadline.
-- [ ] Có runbook cho bad cost, overload, parser attack và pepper incident.
-- [ ] Evidence register giữ profile, benchmark, approval, deployment, migration và retirement records.
-- [ ] Profile được review định kỳ và khi threat/library/hardware thay đổi.
+- [ ] Owner and policy exist for password KDF parameters.
+- [ ] Immutable current profile ID/version exists.
+- [ ] Security floor and approved legacy verify-only list exist.
+- [ ] Each KDF has its own parameter schema and semantics.
+- [ ] Library/runtime versions are pinned and inventoried.
+- [ ] Salts are independently randomly generated; pepper is managed separately if applicable.
+- [ ] Parser bounds verifier length, algorithm, version, cost, and parameter combinations.
+- [ ] Overflow/memory bound tests exist.
+- [ ] Benchmark/capacity evidence exists for candidate profiles.
+- [ ] p95/p99, concurrency, peak RAM, queue, and overload analysis exist.
+- [ ] Change requests document security, compatibility, performance, rollout, and rollback.
+- [ ] Security/service/SRE approvals align with risk.
+- [ ] Reader-compatible build is deployed before the new writer.
+- [ ] Canary and stop conditions are defined.
+- [ ] New verifiers are only created under the current approved profile.
+- [ ] Legacy records are only verified per allowlist with an expiry.
+- [ ] Rehash only happens after password MATCH.
+- [ ] Rehash writes use CAS/credential version.
+- [ ] Concurrent password resets/changes are not overwritten.
+- [ ] Rollback does not create weaker verifiers or lose ability to read new formats.
+- [ ] Runtime config drift is detected.
+- [ ] Metrics do not use raw account ID/IP/request ID as labels.
+- [ ] Migration dashboards include denominator, snapshot time, and unknown cohorts.
+- [ ] Dormant accounts and exceptions have decisions/owners/deadlines.
+- [ ] Runbooks exist for bad cost, overload, parser attacks, and pepper incidents.
+- [ ] Evidence register keeps profile, benchmark, approval, deployment, migration, and retirement records.
+- [ ] Profiles are reviewed periodically and when threats/libraries/hardware change.
 
-## 30. Tiêu chí hoàn thành
+## 30. Completion Criteria
 
-Bạn có thể giải thích từng tham số của KDF đang dùng, xác định profile hiện hành và legacy, chứng minh parser chỉ chấp nhận cấu hình đã duyệt, và triển khai thay đổi qua quy trình có approval, test, canary và rollback. Bạn cũng có thể nâng cấp verifier sau khi password xác minh thành công, tránh ghi đè password reset đồng thời, theo dõi migration bằng denominator rõ ràng và retire profile cũ theo tiêu chí có thời hạn. Mọi quyết định đều có owner, version và evidence để có thể tái kiểm tra.
+You can explain each parameter of the KDF in use, identify current and legacy profiles, demonstrate that the parser only accepts approved configurations, and deploy changes through a process with approvals, tests, canary, and rollback. You can also upgrade verifiers after successful password verification, prevent overwriting concurrent password resets, track migration with clear denominators, and retire old profiles against time-bounded criteria. Every decision has an owner, version, and evidence for re-verification.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): thuật toán Argon2 và tham số.
-- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): tham số và yêu cầu scrypt.
-- [RFC 8018 — PKCS #5](https://www.rfc-editor.org/rfc/rfc8018): PBKDF2 và password-based cryptography.
-- [PHC string format reference](https://github.com/P-H-C/phc-string-format): format tự mô tả password hash (tham khảo implementation và ecosystem).
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): lựa chọn KDF, salt, pepper, work factor và migration.
-- [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html): hướng dẫn verifier và quản lý authenticator.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): quản lý key/secret và rotation.
-- [Prometheus Documentation](https://prometheus.io/docs/introduction/overview/): metric và monitoring cho vận hành profile.
-- [OpenTelemetry Documentation](https://opentelemetry.io/docs/): metrics, logs và traces.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): Argon2 algorithm and parameters.
+- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): scrypt parameters and requirements.
+- [RFC 8018 — PKCS #5](https://www.rfc-editor.org/rfc/rfc8018): PBKDF2 and password-based cryptography.
+- [PHC string format reference](https://github.com/P-H-C/phc-string-format): self-describing password hash format (implementation and ecosystem reference).
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): KDF selection, salt, pepper, work factors, and migration.
+- [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html): verifier guidelines and authenticator management.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): key/secret management and rotation.
+- [Prometheus Documentation](https://prometheus.io/docs/introduction/overview/): metrics and monitoring for profile operations.
+- [OpenTelemetry Documentation](https://opentelemetry.io/docs/): metrics, logs, and traces.

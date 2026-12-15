@@ -1,30 +1,30 @@
-# Nonce expiration
+# Nonce Expiration
 
-Trong xác thực HTTP request bằng HMAC, **nonce** (*number used once*) là giá trị gắn với một request nhằm giúp server phát hiện việc **phát lại (replay)** một request đã được ký trước đó. Khác với chữ ký HMAC, nonce không tự xác minh tính toàn vẹn; nó cần được **đưa vào canonical request được ký** và được server theo dõi bằng một kho lưu trạng thái có tính nguyên tử.
+In HMAC-based HTTP request authentication, a **nonce** (*number used once*) is a value attached to a request to help the server detect **replay** of a previously signed request. Unlike the HMAC signature itself, a nonce does not verify integrity on its own; it must be **included in the signed canonical request** and tracked by the server using an atomic state store.
 
-**Nonce expiration** là chính sách xác định **server phải nhớ một nonce đã được dùng trong bao lâu**. Thời hạn lưu không nên được chọn tùy tiện hoặc đồng nhất máy móc với TTL của cache. Một nonce bị xóa quá sớm có thể cho phép một **signed request vẫn nằm trong cửa sổ timestamp hợp lệ** được chấp nhận lần nữa. Lưu quá lâu lại tăng chi phí bộ nhớ, có thể gây quá tải replay store và làm khó vận hành.
+**Nonce expiration** is the policy defining **how long the server must remember that a nonce has been used**. Retention duration must not be chosen arbitrarily or mechanically equated with a cache TTL. Deleting a nonce too early can allow a **signed request still inside its valid timestamp window** to be accepted a second time. Retaining it too long increases memory cost, risks overloading the replay store, and complicates operations.
 
-Bài học thuộc chương **Nonce**, mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Mô-đun thiết kế xác thực HTTP request bằng HMAC với shared secret và canonical request chứa method, URI, header và/hoặc body theo hợp đồng ký; đồng thời cần quản lý key rotation, kiểm thử proxy/gateway và phân biệt authentication với authorization.
+This lesson belongs to the **Nonce** chapter of module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. The module designs HTTP request authentication using HMAC with a shared secret and a canonical request containing method, URI, headers, and/or body per signing contract; it also covers key rotation management, proxy/gateway testing, and separating authentication from authorization.
 
-> **Nguyên tắc cốt lõi:** Một nonce đã dùng phải tiếp tục được ghi nhớ **trong suốt khoảng thời gian mà bất kỳ bản phát lại của signed request tương ứng còn có thể vượt qua kiểm tra freshness**. Việc key trong Redis tự hết hạn chỉ an toàn khi lúc đó request cũng đã **hết khả năng được chấp nhận theo timestamp/key policy**, kể cả sai lệch đồng hồ và giới hạn triển khai.
+> **Core principle:** A used nonce must remain remembered **throughout the entire period during which any replay of the corresponding signed request could still pass freshness checks**. Letting a key expire in Redis is safe only when the request has also **exhausted any possibility of acceptance under timestamp/key policies**, accounting for clock skew and deployment constraints.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **nonce uniqueness**, **nonce lifetime**, **request timestamp freshness**, **cache TTL** và **idempotency**.
-2. Giải thích vì sao xác minh HMAC thành công không tự ngăn replay.
-3. Suy ra cửa sổ chấp nhận của một signed timestamp và tính giới hạn lưu nonce tương ứng.
-4. Phát hiện lỗi **TTL bằng max-age nhưng bỏ qua allowed future skew**.
-5. Thiết kế replay key namespace theo audience và credential/key ID để tránh va chạm hoặc bypass giữa dịch vụ.
-6. Sử dụng thao tác **atomic insert-if-absent kèm expiration** trong một kho trạng thái dùng chung.
-7. Viết Java 17 để kiểm tra timestamp, nonce format, chính sách expiration và các trường hợp biên.
-8. Xử lý clock drift, multiple nodes, Redis eviction, store outage, retries và key rotation.
-9. Xây dựng unit tests, concurrency tests và end-to-end tests qua gateway, đồng thời tách authentication khỏi authorization.
+1. Distinguish **nonce uniqueness**, **nonce lifetime**, **request timestamp freshness**, **cache TTL**, and **idempotency**.
+2. Explain why successful HMAC verification does not prevent replay on its own.
+3. Derive the acceptance window of a signed timestamp and compute the corresponding nonce retention bound.
+4. Catch the bug of **setting TTL equal to max-age while ignoring allowed future skew**.
+5. Design replay key namespaces by audience and credential/key ID to prevent collisions or cross-service bypasses.
+6. Use **atomic insert-if-absent with expiration** in a shared state store.
+7. Write Java 17 code to validate timestamps, nonce format, expiration policies, and edge cases.
+8. Handle clock drift, multiple nodes, Redis eviction, store outages, retries, and key rotation.
+9. Build unit tests, concurrency tests, and end-to-end tests through a gateway while keeping authentication separate from authorization.
 
-## 2. Vị trí của nonce trong HTTP request đã ký
+## 2. Where Nonces Sit in a Signed HTTP Request
 
-Một HTTP request minh họa:
+An illustrative HTTP request:
 
 ~~~http
 POST /v1/orders?currency=VND HTTP/1.1
@@ -38,7 +38,7 @@ X-Signature: <hmac-sha256-base64url-tag>
 {"orderId":"order-42","amount":125000}
 ~~~
 
-Một canonical request minh họa được tạo từ method, canonical path/query, signed headers, audience và body digest:
+An illustrative canonical request built from method, canonical path/query, signed headers, audience, and body digest:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -53,40 +53,40 @@ x-nonce:6bfb21974a08417199273b09ca49a3ec
 body-sha256:<sha256-of-raw-body-hex>
 ~~~
 
-Các dòng được nối bằng LF, encode UTF-8 và HMAC ký **đúng byte canonical request** theo contract. `X-Signature` chứa tag đầu ra, không nằm trong chính canonical bytes tạo ra tag đó.
+Lines are joined with LF, UTF-8 encoded, and HMAC signs the **exact canonical request bytes** per contract. `X-Signature` holds the output tag and does not appear inside the canonical bytes that produce that tag.
 
-**Vì timestamp và nonce đều được ký**, attacker không thể đơn giản thay `X-Nonce` hoặc `X-Timestamp` của một request đã capture mà vẫn giữ nguyên HMAC tag hợp lệ.
+**Because both timestamp and nonce are signed**, an attacker cannot simply swap `X-Nonce` or `X-Timestamp` on a captured request and keep the same HMAC tag valid.
 
-Tuy nhiên, nếu attacker gửi lại **toàn bộ** request cũ không thay đổi byte nào, HMAC vẫn khớp. Để phát hiện, server cần một replay store ghi nhận rằng **nonce này đã từng được chấp nhận**.
+However, if the attacker resends the **entire** old request without changing a single byte, the HMAC still matches. To detect this, the server needs a replay store recording that **this nonce has already been accepted**.
 
-### 2.1. Nonce không phải secret
+### 2.1. A nonce is not a secret
 
-Trong hợp đồng ví dụ:
+Under the example contract:
 
-- Client sinh **16 byte ngẫu nhiên** từ nguồn CSPRNG.
-- Client encode thành **32 ký tự hex chữ thường**.
-- Server kiểm tra đúng định dạng.
-- Nonce nằm trong signed metadata, có thể nhìn thấy trên HTTP request.
-- Nonce phải **khó trùng trong phạm vi credential và khoảng hiệu lực**, không nhất thiết phải bí mật.
-- Giá trị nonce chỉ trở thành dấu hiệu “đã dùng” khi server **ghi thành công** vào replay store theo chính sách.
+- The client generates **16 random bytes** from a CSPRNG.
+- The client encodes them into **32 lowercase hex characters**.
+- The server checks the exact format.
+- The nonce sits in signed metadata, visible on the HTTP request.
+- The nonce must be **unlikely to collide within the credential scope and validity window**, not necessarily secret.
+- A nonce becomes marked as "used" only when the server **successfully writes** it to the replay store per policy.
 
-Việc chuỗi nonce trông ngẫu nhiên không chứng minh nó chưa từng được dùng. Server phải theo dõi việc sử dụng.
+Having a nonce string look random does not prove it has never been used before. The server must track usage.
 
-### 2.2. Nonce và timestamp bổ trợ nhau
+### 2.2. Nonces and timestamps complement each other
 
-| Cơ chế | Chặn được gì? | Không tự giải quyết gì? |
+| Mechanism | What It Blocks | What It Cannot Solve Alone |
 | --- | --- | --- |
-| HMAC của canonical request | Sửa method/URI/header/body đã ký mà không biết secret | Replay nguyên request |
-| Signed timestamp | Request quá cũ hoặc vượt tương lai cho phép | Replay trong cửa sổ thời gian |
-| Signed nonce + replay store | Request lặp lại cùng nonce trong phạm vi lưu trữ | Request mới dùng nonce mới nhưng lặp nghiệp vụ |
-| Idempotency store | Thực hiện cùng event/operation nhiều lần theo business key | Không thay việc xác thực HMAC |
-| Authorization | Principal có quyền thao tác resource hay không | Không tự bảo vệ tag hoặc replay |
+| HMAC of canonical request | Tampering with signed method/URI/headers/body without the secret | Verbatim replay of the request |
+| Signed timestamp | Requests that are too old or too far in the future | Replay inside the time window |
+| Signed nonce + replay store | Repeated requests carrying the same nonce inside the retention scope | New requests with fresh nonces repeating a business action |
+| Idempotency store | Executing the same event/operation multiple times by business key | Does not replace HMAC authentication |
+| Authorization | Whether the principal is allowed to act on the resource | Does not protect tags or replay on its own |
 
-**Nonce expiration** là điểm kết nối giữa timestamp freshness và replay store TTL.
+**Nonce expiration** is the bridge between timestamp freshness and replay store TTL.
 
-## 3. Nonce expiration là gì?
+## 3. What Is Nonce Expiration?
 
-Khi một signed request đã vượt HMAC verification, freshness checks và được chấp nhận, server ghi replay key:
+Once a signed request passes HMAC verification and freshness checks and is accepted, the server writes a replay key:
 
 ~~~text
 namespace: audience + keyId
@@ -94,233 +94,233 @@ nonce:     6bfb21974a08417199273b09ca49a3ec
 
 replayKey: hmac-nonce:v1:orders-api:partner-a-k3:<nonce>
 value:     seen
-expiry:    do server quyết định
+expiry:    decided by server
 ~~~
 
-Nếu một request khác dùng cùng replay key **trước khi record hết hạn**, server từ chối nó là replay.
+If another request uses the same replay key **before the record expires**, the server rejects it as a replay.
 
-Nếu replay record đã hết hạn và bị loại bỏ, kho trạng thái có thể coi nonce là “chưa thấy”. Khi đó hệ thống **chỉ còn chặn request cũ nếu freshness/key policy đã bảo đảm request không thể chấp nhận nữa**.
+Once the replay record expires and is purged, the state store may treat the nonce as "unseen". At that point, the system **stops old requests only if freshness/key policies already guarantee the request can no longer be accepted**.
 
-Vì vậy có hai điều kiện thời gian riêng:
+There are thus two separate time conditions:
 
-1. **Request validity window:** Cho đến khi nào timestamp/credential còn làm request có thể hợp lệ?
-2. **Nonce retention window:** Đến khi nào server giữ replay record ngăn sử dụng lại cùng nonce?
+1. **Request validity window:** Until when can the timestamp/credential still make the request valid?
+2. **Nonce retention window:** Until when does the server keep the replay record blocking reuse of the same nonce?
 
-Chính sách an toàn cần làm cho retention window **bao phủ đủ request validity window sau lần dùng đầu**, thay vì kết thúc trước nó.
+A safe policy ensures the retention window **covers the entire request validity window after first use**, rather than ending before it.
 
-### 3.1. Phân biệt ba khái niệm expiration
+### 3.1. Distinguishing three expiration concepts
 
-| Thuật ngữ | Thời điểm kết thúc | Tác dụng |
+| Term | When It Ends | Effect |
 | --- | --- | --- |
-| **Timestamp freshness** | Khi timestamp rơi ngoài cửa sổ tuổi request | Ngăn chấp nhận signed request quá cũ/tương lai |
-| **Nonce retention / TTL** | Khi kho replay store được phép quên một nonce đã ghi | Ngăn dùng lại cùng nonce trong khoảng còn hiệu lực |
-| **Credential expiration** | Khi key record hết hiệu lực hoặc bị thu hồi | Không cho credential tiếp tục xác thực request |
+| **Timestamp freshness** | When the timestamp falls outside the request age window | Prevents accepting signed requests that are too old/future |
+| **Nonce retention / TTL** | When the replay store is allowed to forget a recorded nonce | Prevents reusing the same nonce while still valid |
+| **Credential expiration** | When a key record expires or is revoked | Stops a credential from authenticating further requests |
 
-Không phải cứ Redis key đã hết TTL thì request tự động hết hạn. Ngược lại, nếu timestamp đã hết hạn, request cần bị từ chối **dù replay key đã bị xóa**.
+A Redis key's TTL expiring does not mean the request automatically became invalid earlier; conversely, if a timestamp has expired, the request must be rejected **even after the replay key has been deleted**.
 
-## 4. Mô hình thời gian: max-age và future skew
+## 4. Time Model: Max-Age and Future Skew
 
-Định nghĩa:
+Definitions:
 
-- `t_s`: signed timestamp của request, tính bằng Unix seconds.
-- `t_now`: đồng hồ server tại thời điểm kiểm tra, cũng là Unix seconds.
-- `A`: tuổi request tối đa được chấp nhận (**max past age**), ví dụ 300 giây.
-- `F`: mức lệch tương lai tối đa cho phép (**max future skew**), ví dụ 30 giây.
-- `M`: biên an toàn cho clock skew giữa nodes, độ trễ xử lý và sai số TTL/triển khai.
+- `t_s`: the request's signed timestamp, in Unix seconds.
+- `t_now`: the server clock at verification time, also in Unix seconds.
+- `A`: maximum accepted request age (**max past age**), e.g., 300 seconds.
+- `F`: maximum allowed future drift (**max future skew**), e.g., 30 seconds.
+- `M`: safety margin for inter-node clock skew, processing latency, and TTL/implementation tolerances.
 
-Một chính sách freshness phổ biến:
+A common freshness policy:
 
 \[
 t_{\mathrm{now}}-A \le t_s \le t_{\mathrm{now}}+F
 \]
 
-Tương đương, với **một signed timestamp đã cố định**:
+Equivalently, for **a fixed signed timestamp**:
 
 \[
 t_s-F \le t_{\mathrm{now}} \le t_s+A
 \]
 
-Nghĩa là request có thể được chấp nhận từ thời điểm server nhìn thấy nó **không quá xa trong tương lai** cho tới thời điểm server nhìn thấy timestamp **không quá cũ**.
+That means a request can be accepted from the moment the server sees it **not too far in the future** until the moment the server sees the timestamp as **not too old**.
 
-**Điểm quan trọng:** Khoảng thời gian mà một signed timestamp có thể nằm trong cửa sổ freshness dài tối đa khoảng:
+**Key point:** The span during which a signed timestamp can remain inside the freshness window lasts at most roughly:
 
 \[
 A+F
 \]
 
-khi xét từ mép sớm nhất của cửa sổ đến mép muộn nhất. Vì vậy, giữ nonce đúng `A` giây tính từ lần chấp nhận đầu **có thể chưa đủ**.
+measured from the earliest edge of the window to the latest edge. Consequently, keeping a nonce for exactly `A` seconds from first acceptance **may not be enough**.
 
-### 4.1. Ví dụ cụ thể: TTL 300 giây là chưa đủ
+### 4.1. Concrete example: a 300-second TTL is not enough
 
-Giả sử:
+Suppose:
 
 ~~~text
-maxPastAge       A = 300 giây
-maxFutureSkew    F = 30 giây
+maxPastAge       A = 300 seconds
+maxFutureSkew    F = 30 seconds
 serverNow        t0 = 1_800_000_000
 signedTimestamp ts = 1_800_000_030
 ~~~
 
-Ở thời điểm `t0`, timestamp của request nằm **30 giây trong tương lai**, đúng bằng ngưỡng được chấp nhận.
+At time `t0`, the request's timestamp is **30 seconds in the future**, right at the acceptance limit.
 
-Request sẽ tiếp tục vượt kiểm tra freshness cho đến:
+The request will continue passing freshness checks until:
 
 ~~~text
 lastFreshServerTime = ts + A
                     = 1_800_000_330
 ~~~
 
-Nếu lần đầu nonce được ghi lúc `t0` với TTL chỉ **300 giây**:
+If the nonce is first recorded at `t0` with a TTL of only **300 seconds**:
 
 ~~~text
 nonce record expires at 1_800_000_300
 request freshness ends at 1_800_000_330
 ~~~
 
-Xuất hiện khoảng **30 giây** trong đó:
+A **30-second gap** opens during which:
 
-- Replay record đã hết hạn.
-- Signed request vẫn nằm trong cửa sổ timestamp chấp nhận.
-- HMAC trên request gốc vẫn đúng.
-- Nếu chỉ kiểm tra “nonce hiện có trong Redis hay không”, một bản replay có thể lọt qua.
+- The replay record has already expired.
+- The signed request still lies inside the accepted timestamp window.
+- The original request's HMAC still matches.
+- Checking only "is the nonce currently in Redis?" lets a replay slip through.
 
-Đây là một lỗi **nonce expiration quá sớm**.
+This is a **premature nonce expiration** bug.
 
-### 4.2. TTL đủ dài trong ví dụ
+### 4.2. Sufficiently long TTL in the example
 
-Một chính sách đơn giản:
+A simple policy:
 
 ~~~text
-maxPastAge           = 300 giây
-maxFutureSkew        = 30 giây
-safetyMargin         = 30 giây
-nonceRetentionTtl    = 360 giây
+maxPastAge           = 300 seconds
+maxFutureSkew        = 30 seconds
+safetyMargin         = 30 seconds
+nonceRetentionTtl    = 360 seconds
 ~~~
 
-Nếu nonce được ghi tại `t0`, key còn được lưu tới khoảng `t0 + 360`, sau thời điểm signed timestamp hết khả năng vượt freshness trong ví dụ (`t0 + 330`).
+If the nonce is recorded at `t0`, the key remains stored until roughly `t0 + 360`, past the point where the signed timestamp can pass freshness in this example (`t0 + 330`).
 
-**360 giây chỉ là giá trị minh họa**, không phải con số an toàn cho mọi API. Phải xác định clock drift, dữ liệu time source, key TTL thực tế và biên vận hành của hệ thống trước khi chọn retention.
+**360 seconds is only an illustrative value**, not a universal safe number for every API. Always measure clock drift, time sources, actual key TTL behavior, and your system's operational bounds before selecting retention.
 
-### 4.3. Công thức bảo thủ để chọn TTL cố định
+### 4.3. Conservative formula for choosing a fixed TTL
 
-Với request được chấp nhận khi `t_s ≤ t_now + F`, và còn fresh tới `t_s + A`:
+When a request is accepted at `t_s ≤ t_now + F` and stays fresh until `t_s + A`:
 
 \[
 \text{nonceTtl} \ge A + F + M
 \]
 
-Đây là cách chọn **TTL cố định bảo thủ** từ thời điểm nonce được ghi, khi `M` đủ bao phủ clock skew giữa các node/store và các sai lệch triển khai liên quan.
+This gives a **conservative fixed TTL** measured from the time the nonce is written, provided `M` covers clock skew across nodes/stores and related implementation variances.
 
-Có thể dùng phương án chính xác hơn: tính **deadline lưu nonce** từ signed timestamp:
+A tighter alternative computes the **nonce retention deadline** from the signed timestamp:
 
 \[
 \text{retainUntil} \ge t_s+A+M
 \]
 
-và chuyển deadline thành TTL dương tại lúc ghi. Nhưng phải xử lý overflow, ranh giới inclusive, chênh lệch clock và độ trễ từ lúc xác minh tới lúc store ghi. Với API thông thường, TTL cố định có biên an toàn có thể đơn giản và dễ kiểm toán hơn.
+and converts that deadline into a positive TTL at write time. However, you must handle overflow, inclusive bounds, clock differences, and latency between verification and store write. For ordinary APIs, a fixed TTL with a safety margin can be simpler and easier to audit.
 
-### 4.4. Không lấy TTL từ một header do client tự khai
+### 4.4. Never take TTL from a client-supplied header
 
-Đừng làm:
+Do not do this:
 
 ~~~text
 X-Nonce-TTL: 5
 server.SET(replayKey, seen, EX 5)
 ~~~
 
-Attacker có thể tự yêu cầu xóa nonce sớm hơn thời gian signed request còn hợp lệ. Dù trường TTL này được ký, client sở hữu secret cũng có thể cố tình ký một giá trị quá ngắn; **server phải áp dụng min retention theo policy của mình**.
+An attacker could demand deleting the nonce earlier than the signed request remains valid. Even if that TTL field were signed, a client holding the secret could deliberately sign an overly short value; **the server must enforce its own minimum retention policy**.
 
-Nếu contract hỗ trợ signed `expiresAt`, server vẫn cần kiểm tra tính hợp lệ, maximum lifetime, algorithm/key policy và ranh giới clock trước khi dùng giá trị đó để điều chỉnh retention.
+If a contract supports a signed `expiresAt`, the server must still validate syntax, maximum lifetime, algorithm/key policy, and clock bounds before using it to adjust retention.
 
-## 5. Inclusive boundaries và giây cuối cùng
+## 5. Inclusive Boundaries and the Final Second
 
-Phép kiểm tra:
+Checks like:
 
 ~~~text
 ts >= now - A
 ts <= now + F
 ~~~
 
-thường dùng dấu **bằng**, tức request ở đúng biên vẫn còn hợp lệ. Khi `now = ts + A`, request còn vượt qua freshness; chỉ khi đồng hồ vượt biên mới bị từ chối.
+typically use **equality**, meaning requests right on the boundary remain valid. When `now = ts + A`, the request still passes freshness; only once the clock crosses the boundary is it rejected.
 
-Vì vậy không nên thiết kế “nonce hết hạn chính xác tại `ts + A` rồi chắc chắn an toàn” nếu chính sách còn cho phép request ở đúng thời điểm đó, hoặc đồng hồ/expiry có độ phân giải khác nhau.
+Therefore, never design assuming "nonce expires at exact `ts + A` and is guaranteed safe" if policy permits requests at that exact timestamp or clocks/expiries have differing resolutions.
 
-Cần thêm biên an toàn để tránh off-by-one, clock drift và sự khác biệt giữa Unix seconds integer với thời gian có phần lẻ. Không phụ thuộc vào việc store xóa key đúng nanosecond; nhiều hệ thống dùng TTL với độ phân giải giây/millisecond và xử lý expiration theo clock của store.
+Add a safety margin to avoid off-by-one bugs, clock drift, and differences between integer Unix seconds and fractional time. Never rely on the store deleting keys down to the exact nanosecond; many systems apply second/millisecond TTL resolution and run expiration against the store's own clock.
 
-### 5.1. So sánh window bằng phép toán an toàn overflow
+### 5.1. Overflow-safe window comparisons
 
-Tính trực tiếp `now - A` hoặc `now + F` trên số `long` không có giới hạn có thể overflow trong trường hợp input bất thường.
+Directly computing `now - A` or `now + F` on unbounded `long` values can overflow on abnormal inputs.
 
-Một helper rõ ràng cần:
+A clean helper should:
 
-- Từ chối timestamp âm nếu contract chỉ cho Unix epoch seconds không âm.
-- Parse timestamp canonical decimal, không nhận `+`, dấu cách hay số milliseconds nhầm seconds.
-- Kiểm tra phép cộng/trừ với số lớn.
-- Tính theo `Instant`/`Clock` hoặc số nguyên có giới hạn, không dùng thời gian local timezone.
+- Reject negative timestamps if the contract allows only non-negative Unix epoch seconds.
+- Parse timestamps as canonical decimals, rejecting `+`, whitespace, or millisecond values mistaken for seconds.
+- Guard addition/subtraction against large numbers.
+- Compute using `Instant`/`Clock` or bounded integers, never local timezone wall-clock time.
 
-## 6. Một hợp đồng NonceExpirationV1 có thể triển khai
+## 6. An Implementable `NonceExpirationV1` Contract
 
-Ví dụ cho service `orders-api`:
+Example for service `orders-api`:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 | --- | --- |
-| HMAC | HMAC-SHA256 full 32-byte tag, Base64URL no padding |
+| HMAC | HMAC-SHA256 full 32-byte tag, unpadded Base64URL |
 | Signed metadata | `X-Key-Id`, `X-Timestamp`, `X-Nonce` |
-| Nonce format | 16 byte random → 32 ký tự lowercase hex |
-| Timestamp | Unix epoch **seconds** dạng decimal canonical |
-| Max past age | **300 giây** |
-| Max future skew | **30 giây** |
-| Retention safety margin | **30 giây** (ví dụ, phải kiểm định theo môi trường thật) |
-| Replay key TTL | **360 giây**, cố định từ lúc ghi lần đầu |
+| Nonce format | 16 random bytes → 32 lowercase hex characters |
+| Timestamp | Unix epoch **seconds** in canonical decimal form |
+| Max past age | **300 seconds** |
+| Max future skew | **30 seconds** |
+| Retention safety margin | **30 seconds** (example; must be validated in real environments) |
+| Replay key TTL | **360 seconds**, fixed from first write |
 | Replay namespace | protocol version + audience + key ID + nonce |
-| Store semantics | Atomic insert-if-absent kèm TTL |
-| Khi nonce đã tồn tại | Reject replay |
-| Khi replay store không sẵn sàng | **Fail closed** đối với API nhạy cảm |
-| Key policy | Đúng key ID, algorithm, audience và trạng thái còn hiệu lực |
-| Authorization | Principal/action/resource/tenant được kiểm tra độc lập |
+| Store semantics | Atomic insert-if-absent with TTL |
+| When nonce already exists | Reject replay |
+| When replay store is unavailable | **Fail closed** for sensitive APIs |
+| Key policy | Exact key ID, algorithm, audience, and active status |
+| Authorization | Principal/action/resource/tenant checked independently |
 
-**Giới hạn của V1:** Các giá trị A/F/M minh họa, không phải tiêu chuẩn toàn cầu. Nếu các node có clock drift lớn hơn biên M, TTL 360 giây không còn chắc chắn bao phủ toàn bộ acceptance window. Phải có đồng bộ đồng hồ, vận hành có cảnh báo hoặc tăng margin hợp lý.
+**Limitations of V1:** These A/F/M values are illustrative, not universal standards. If nodes experience clock drift exceeding margin M, a 360-second TTL no longer guarantees covering the full acceptance window. Enforce clock synchronization, operational alerting, or an appropriately larger margin.
 
-### 6.1. Namespace cần đủ thông tin
+### 6.1. Namespaces need sufficient context
 
-Một replay key có thể có dạng:
+A replay key may look like:
 
 ~~~text
 hmac-nonce:v1:orders-api:partner-a-k3:6bfb21974a08417199273b09ca49a3ec
 ~~~
 
-Tối thiểu nên đưa vào namespace:
+At minimum, include in the namespace:
 
-- **Protocol version** để tránh chia chung namespace sai format.
-- **Audience/service** để chống nhầm nonce giữa các service.
-- **Credential/key ID** hoặc principal namespace được contract chỉ định.
-- **Nonce** đã validate.
+- **Protocol version** to prevent sharing namespaces across incompatible formats.
+- **Audience/service** to prevent cross-service nonce confusion.
+- **Credential/key ID** or principal namespace specified by contract.
+- Validated **nonce**.
 
-Không ghép chuỗi tự do chứa delimiter chưa kiểm soát. Nếu key ID/audience có ký tự bất kỳ, hãy encode length-prefix hoặc hash một cấu trúc đã được encode xác định. Không bao giờ tin một replay namespace tự khai từ client.
+Never join untrusted strings using unchecked delimiters. If key ID/audience can contain arbitrary characters, use length-prefix encoding or hash a deterministically encoded structure. Never trust a client-asserted replay namespace.
 
-### 6.2. Key ID hay principal ID trong namespace?
+### 6.2. Key ID or principal ID in the namespace?
 
-Có hai lựa chọn:
+There are two choices:
 
-- **Theo key ID:** Nonce chỉ cần unique dưới một credential cụ thể, phù hợp khi mỗi key ID có secret riêng và key ID được HMAC ký.
-- **Theo principal ID:** Muốn cấm sử dụng cùng nonce trên nhiều credentials của một principal trong thời kỳ rotation.
+- **Per key ID:** Nonces only need uniqueness under a specific credential, fitting when each key ID has its own secret and the key ID is HMAC-signed.
+- **Per principal ID:** Blocks reusing the same nonce across multiple credentials of one principal during key rotation.
 
-Không có một lựa chọn đúng cho mọi hệ thống. Nhưng **phải xác định rõ scope** và sử dụng nhất quán ở client, server và test. Với V1, ta chọn **audience + key ID + nonce** vì mỗi key ID chọn chính xác một secret/key record; nếu muốn nonces unique xuyên các keys của một principal, phải thiết kế policy đó riêng.
+No single choice fits every system. You **must specify the scope explicitly** and apply it consistently across clients, servers, and tests. For V1, we choose **audience + key ID + nonce** because each key ID selects an exact secret/key record; if nonces must be unique across a principal's keys, design that policy explicitly.
 
-### 6.3. Không reset TTL khi phát hiện replay
+### 6.3. Never reset TTL when detecting a replay
 
-Nếu nonce đã tồn tại, request trùng phải bị từ chối và **không kéo dài TTL một cách tùy tiện**:
+If a nonce already exists, duplicate requests must be rejected and **must not arbitrarily extend the TTL**:
 
 ~~~text
 first use  -> insert nonce with TTL
-replay     -> exists -> reject, TTL giữ nguyên
+replay     -> exists -> reject, keep original TTL unchanged
 ~~~
 
-Nếu mỗi replay gia hạn TTL, attacker có thể giữ key sống lâu bằng cách gửi lặp, tăng áp lực bộ nhớ và biến retention thành một chính sách khác với thiết kế ban đầu.
+If every replay renewed the TTL, an attacker could keep keys alive by spamming repeats, increasing memory pressure and turning retention into a different policy than designed.
 
-## 7. Java 17: tạo nonce đúng định dạng
+## 7. Java 17: Generating Format-Valid Nonces
 
-Client cần tạo nonce mới cho mỗi signed request:
+Clients must generate a fresh nonce for each signed request:
 
 ~~~java
 import java.security.SecureRandom;
@@ -333,21 +333,21 @@ public final class NonceGeneratorV1 {
         byte[] bytes = new byte[16];
         random.nextBytes(bytes);
 
-        // 16 byte -> 32 ký tự hex ASCII chữ thường.
+        // 16 bytes -> 32 lowercase ASCII hex characters.
         return HexFormat.of().formatHex(bytes);
     }
 }
 ~~~
 
-Điểm chính:
+Key points:
 
-- `SecureRandom` là nguồn CSPRNG trong Java; không dùng `Math.random()` cho nonce bảo mật.
-- Nonce không bắt buộc bí mật, nhưng phải đủ khó đoán/trùng trong namespace.
-- Client không nên dùng nonce cố định từ ví dụ trong production.
-- Nonce phải được đưa vào **canonical request đã ký** trước khi tính HMAC.
-- Retry HTTP có thể cần **nonce mới và HMAC mới**, tùy idempotency policy.
+- `SecureRandom` is Java's CSPRNG; never use `Math.random()` for security nonces.
+- Nonces do not have to be secret, yet must be hard to guess/collide within the namespace.
+- Clients must not use fixed sample nonces in production.
+- Nonces must enter the **signed canonical request** before computing HMAC.
+- HTTP retries may need a **new nonce and new HMAC**, depending on idempotency policy.
 
-### 7.1. Đừng dùng timestamp thay nonce
+### 7.1. Do not use timestamps as nonces
 
 ~~~text
 Bad nonce: 1800000000
@@ -355,11 +355,11 @@ Bad nonce: requestCounterPerJvmWithoutSharedCoordination
 Bad nonce: constant "abc"
 ~~~
 
-Timestamp một mình không bảo đảm uniqueness khi nhiều requests cùng giây. Counter local có thể lặp sau restart hoặc khi nhiều instances chạy song song. Nếu chọn counter có phân vùng/định danh instance, phải phân tích tính unique bền vững và key lifecycle; CSPRNG 128-bit là lựa chọn đơn giản để bắt đầu.
+A timestamp alone cannot guarantee uniqueness across multiple requests within the same second. Local counters can repeat after restarts or across parallel instances. Choosing a partitioned/instance-tagged counter requires analyzing durable uniqueness and key lifecycle; a 128-bit CSPRNG is the simpler starting choice.
 
-## 8. Java 17: kiểm tra cửa sổ freshness an toàn
+## 8. Java 17: Checking the Freshness Window Safely
 
-Ví dụ Java 17, phép tính theo Unix seconds:
+Java 17 example computing in Unix seconds:
 
 ~~~java
 import java.time.Clock;
@@ -408,28 +408,28 @@ public final class SignedTimestampV1 {
 }
 ~~~
 
-**Vì sao dùng `Clock`?**
+**Why use `Clock`?**
 
-- Cho phép unit tests với `Clock.fixed(...)`, không cần ngủ thật để chờ expiration.
-- Mọi server có thể dùng UTC và epoch seconds, không phụ thuộc timezone hiển thị.
-- Dễ mô phỏng timestamp quá cũ, vừa đúng biên và tương lai vượt skew.
-- Production có thể cấp `Clock.systemUTC()` và giám sát sai lệch đồng hồ.
+- Enables unit tests with `Clock.fixed(...)`, without sleeping in real time to test expiration.
+- Every server operates in UTC and epoch seconds, independent of display timezones.
+- Makes simulating expired, exact-boundary, and future-skewed timestamps straightforward.
+- Production supplies `Clock.systemUTC()` and monitors clock drift.
 
-Trong production, kiểm tra timestamp lexical format và HMAC phải dùng **một representation thống nhất**. Không parse `001800000000` thành số rồi ký lại thành `1800000000` mà không có contract rõ; cách làm đó dễ tạo signer/verifier mismatch.
+In production, timestamp lexical validation and HMAC must share **one canonical representation**. Never parse `001800000000` into a number and re-serialize it as `1800000000` without an explicit contract; doing so easily creates signer/verifier mismatches.
 
-### 8.1. Thời gian local không phải Unix epoch seconds
+### 8.1. Local time is not Unix epoch seconds
 
-Không dùng `LocalDateTime.now()` rồi tính tay timezone để xác minh timestamp từ client. Unix epoch seconds là mốc UTC tuyệt đối; timezone chỉ ảnh hưởng cách trình bày, không phải phép kiểm tra tuổi request.
+Never call `LocalDateTime.now()` and manually adjust timezones to validate client timestamps. Unix epoch seconds are an absolute UTC timeline; timezones affect presentation only, not request age checks.
 
-### 8.2. Clock skew giữa các nodes
+### 8.2. Clock skew across nodes
 
-Nếu một node có đồng hồ nhanh hơn node khác, request mà node này coi hết hạn có thể vẫn được node khác coi fresh. Đặt `M` và giám sát đồng bộ clock (NTP/clock discipline) phù hợp với kiến trúc. Với hệ thống nhiều vùng, cần đánh giá sai lệch lớn nhất, failover và thời gian store ghi/đọc.
+If one node's clock runs ahead of another's, a request considered expired on the fast node may still look fresh on the other. Set `M` and monitor clock synchronization (NTP/clock discipline) appropriately for your architecture. In multi-region systems, account for worst-case drift, failover, and store read/write latencies.
 
-Không dùng `System.nanoTime()` để so với Unix timestamp của HTTP header; nó là đồng hồ **tương đối**, không phải epoch timestamp. Nó có thể dùng để đo interval trong một process, nhưng không để xác minh expiry xuyên nodes.
+Never use `System.nanoTime()` to compare against an HTTP header's Unix timestamp; it is a **relative** monotonic timer, not an epoch timestamp. It measures intervals inside a single process, not expiry across nodes.
 
-## 9. Java 17: chính sách TTL và atomic claim
+## 9. Java 17: TTL Policy and Atomic Claims
 
-Tách **policy thời gian** khỏi **store implementation** giúp kiểm thử rõ ràng:
+Separating **time policy** from **store implementation** keeps tests clean:
 
 ~~~java
 import java.time.Duration;
@@ -489,23 +489,23 @@ public final class NonceExpiryPolicyV1 {
 }
 ~~~
 
-Ở đây `ReplayStoreUnavailableException` là loại lỗi minh họa của ứng dụng; bạn có thể định nghĩa riêng hoặc để adapter ném một runtime exception phù hợp. **Không** biến exception thành `true` rồi coi request đã được chấp nhận.
+Here `ReplayStoreUnavailableException` is an illustrative application exception; you may define your own or let the adapter throw an appropriate runtime exception. **Never** catch an exception and return `true` pretending the request was accepted.
 
-### 9.1. Điều kiện tiên quyết quan trọng
+### 9.1. Crucial preconditions
 
-`claimVerifiedNonce` **không tự tính HMAC** và **không tự kiểm tra timestamp**. Chỉ gọi nó **sau khi**:
+`claimVerifiedNonce` **does not compute HMAC** and **does not check timestamps**. Invoke it **only after**:
 
-1. HTTP parser chấp nhận request không nhập nhằng.
-2. Key record đúng trạng thái/audience đã được chọn.
-3. Verifier tái tạo canonical bytes từ request thực nhận.
-4. Expected HMAC so với presented signature đã **khớp**.
-5. Timestamp đã ký còn nằm trong freshness window.
+1. The HTTP parser accepted the request unambiguously.
+2. A key record with valid status/audience was selected.
+3. The verifier reconstructed canonical bytes from the actual received request.
+4. Expected HMAC matched the presented signature.
+5. The signed timestamp falls inside the freshness window.
 
-Nếu gọi claim trước HMAC, attacker có thể gửi request giả mạo với một nonce dự đoán/quan sát được để **chiếm nonce entry**, ngăn request hợp lệ sử dụng nonce đó.
+Calling claim before HMAC lets an attacker send a forged request with a predicted or observed nonce to **pre-claim the nonce entry**, blocking the legitimate request from using it.
 
-### 9.2. Tại sao không reset TTL trên duplicate?
+### 9.2. Why not reset TTL on duplicates?
 
-Store method phải có tính chất:
+The store method must behave as:
 
 ~~~text
 if key does not exist:
@@ -514,34 +514,34 @@ else:
     leave existing value and TTL unchanged -> inserted=false
 ~~~
 
-Không dùng kiểu “GET key rồi SET key” vì hai requests đồng thời có thể cùng thấy key chưa tồn tại. Không gọi `EXPIRE` riêng sau khi `SETNX` nếu hai thao tác có thể bị ngắt ở giữa; có thể tạo key không có TTL, gây lưu vô hạn.
+Never use "GET key then SET key" because two concurrent requests can both see the key absent. Never call `EXPIRE` separately after `SETNX` if a failure between them could leave an immortal key without TTL.
 
-## 10. Redis: atomic insert-if-absent với TTL
+## 10. Redis: Atomic Insert-if-Absent with TTL
 
-Với Redis, pattern phù hợp cho trường hợp này:
+With Redis, the fitting pattern is:
 
 ~~~redis
 SET hmac-nonce:v1:orders-api:partner-a-k3:6bfb21974a08417199273b09ca49a3ec seen NX EX 360
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `SET`: tạo replay entry.
-- `NX`: chỉ tạo khi key chưa tồn tại.
-- `EX 360`: tạo cùng TTL **360 giây**.
-- Redis trả `OK` nếu chèn thành công, không trả `OK` khi key đã có (client library có thể biểu diễn thành null/false).
-- Lệnh duy nhất bảo đảm **atomic claim** trên một Redis primary/instance thích hợp.
+- `SET`: creates the replay entry.
+- `NX`: creates only if the key does not exist.
+- `EX 360`: sets a **360-second** TTL atomically.
+- Redis replies `OK` on successful insert, and does not return `OK` when the key already exists (client libraries may represent this as null/false).
+- A single command guarantees **atomic claim** on a single suitable Redis primary/instance.
 
-Lưu ý: Trong vận hành nhiều primary/region, **không tự suy rằng ghi bất đồng bộ qua replica hoặc multi-master eventually consistent sẽ có cùng tính linearizable**. Phải chứng minh mọi verifier cùng dùng một replay authority có tính nguyên tử theo phạm vi chấp nhận hoặc chọn một lưu trữ/cơ chế phối hợp khác phù hợp.
+Note: In multi-primary/multi-region operations, **do not assume asynchronous writes across replicas or eventually consistent multi-master stores are linearizable**. Prove that all verifiers share an atomic replay authority across the acceptance scope, or select a store/coordination mechanism suited to your guarantees.
 
-### 10.1. Pseudocode adapter
+### 10.1. Adapter pseudocode
 
 ~~~java
-// PSEUDOCODE: API cụ thể khác nhau theo Lettuce/Jedis/Spring Data.
+// PSEUDOCODE: exact API varies across Lettuce/Jedis/Spring Data.
 boolean putIfAbsentWithTtl(
         String key, String value, Duration ttl) {
 
-    // Một thao tác Redis: SET key value NX EX ttlSeconds.
+    // Single Redis operation: SET key value NX EX ttlSeconds.
     Object reply = redis.executeSetNxEx(
             key, value, ttl.getSeconds());
 
@@ -553,56 +553,56 @@ boolean putIfAbsentWithTtl(
 }
 ~~~
 
-Trong production, nếu request tới Redis timeout sau khi server **có thể đã ghi key**, kết quả là **không chắc chắn**. Không nên retry thao tác nghiệp vụ như thể nonce chưa được dùng; với API nhạy cảm, từ chối/fail closed và yêu cầu caller dùng cơ chế retry/idempotency an toàn.
+In production, if a Redis call times out after the server **may have already written the key**, the outcome is **uncertain**. Never retry the business operation as if the nonce were unused; for sensitive APIs, reject/fail closed and require the caller to use safe retry/idempotency mechanisms.
 
-### 10.2. Eviction khác expiration
+### 10.2. Eviction differs from expiration
 
-**Expiration** là xóa key theo TTL đã định nghĩa. **Eviction** là store xóa key **trước TTL** vì memory pressure hoặc chính sách bộ nhớ, có thể mở lại cửa sổ replay.
+**Expiration** removes a key when its configured TTL elapses. **Eviction** occurs when the store deletes keys **before TTL** due to memory pressure or eviction policies, reopening the replay window.
 
-Vì vậy:
+Therefore:
 
-- Dùng capacity planning, quota, memory metrics và eviction alerts.
-- Với kho replay trọng yếu, cân nhắc chính sách memory/eviction **không làm biến mất nonce đang hiệu lực** (ví dụ cấu hình phù hợp với fail-closed).
-- Khi store hết bộ nhớ và không thể ghi nonce, request không được tự đi tiếp.
-- Giám sát evicted keys, insert errors, latency và replication consistency.
+- Enforce capacity planning, quotas, memory metrics, and eviction alerts.
+- For critical replay stores, pick memory/eviction settings that **never drop active nonces** (e.g., configuration aligned with fail-closed behavior).
+- When the store runs out of memory and cannot write nonces, requests must not proceed automatically.
+- Monitor evicted keys, insert errors, latency, and replication consistency.
 
-Không cho rằng Redis đã cấu hình EXPIRE thì replay defense chắc chắn hoạt động khi chịu áp lực bộ nhớ.
+Never assume that merely setting `EXPIRE` in Redis guarantees replay defense under memory pressure.
 
-### 10.3. Ước lượng dung lượng
+### 10.3. Capacity estimation
 
-Số nonce cần lưu xấp xỉ:
+Approximate number of stored nonces:
 
 \[
 \text{activeNonceEntries} \approx \text{acceptedRequestRatePerSecond}\times \text{retentionSeconds}
 \]
 
-Ví dụ API có nhiều nghìn yêu cầu ký mỗi giây và retention vài phút có thể tạo rất nhiều keys đồng thời. Cần dự trù key overhead, sharding, metrics, load testing và chống lạm dụng, thay vì hạ TTL xuống mức không đủ an toàn chỉ để tiết kiệm RAM.
+For instance, an API handling thousands of signed requests per second with multi-minute retention holds a large number of concurrent keys. Budget for key overhead, sharding, metrics, load tests, and abuse protection rather than lowering TTL below safe levels just to save RAM.
 
-## 11. Fixed TTL hay deadline theo signed timestamp?
+## 11. Fixed TTL or Deadline from Signed Timestamp?
 
-Hai thiết kế có thể đúng nếu đáp ứng policy.
+Both designs can be sound when meeting policy.
 
-### 11.1. Fixed TTL đủ bảo thủ
+### 11.1. Conservative fixed TTL
 
 ~~~text
 ttl = maxPastAge + maxFutureSkew + safetyMargin
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Dễ code và kiểm tra.
-- Không cần gửi expiry riêng.
-- Từ thời điểm nonce được ghi, lưu đủ lâu ngay cả khi request có timestamp ở tương lai cho phép.
-- Redis `SET NX EX` đơn giản.
+- Simple to implement and test.
+- No per-request expiry math needed.
+- From write time, retained long enough even for requests with future-skewed timestamps.
+- Simple Redis `SET NX EX`.
 
-Nhược điểm:
+Disadvantages:
 
-- Một request có timestamp gần hết hạn vẫn giữ nonce đủ TTL cố định, tốn bộ nhớ lâu hơn cần thiết.
-- Cần xác định safety margin thật phù hợp với clock/drift và cấu hình cluster.
+- Requests whose timestamps are nearly expired still keep nonces for the full fixed TTL, consuming more memory than strictly needed.
+- Requires tuning the safety margin carefully for clocks/drift and cluster setup.
 
-### 11.2. Deadline theo timestamp
+### 11.2. Deadline from timestamp
 
-Một lựa chọn khác tính:
+An alternative computes:
 
 ~~~text
 freshnessEnd     = signedTimestamp + maxPastAge
@@ -610,24 +610,24 @@ retentionEnd     = freshnessEnd + safetyMargin
 remainingTtl     = retentionEnd - serverNow
 ~~~
 
-Nếu tính theo đơn vị giây, phải chú ý inclusive bound, overflow, clock skew và delay từ `serverNow` tới lúc Redis tạo key. Thêm margin để tránh key hết trước khi **mọi verifier** coi request stale.
+When computing in seconds, handle inclusive bounds, overflow, clock skew, and the delay between `serverNow` and Redis key creation. Add margin so keys do not vanish before **every verifier** considers the request stale.
 
-**Nguy cơ:** Nếu client gửi signed timestamp quá xa tương lai và verifier quên kiểm tra `F` trước khi tính TTL, nó có thể tạo replay record với TTL cực lớn, gây tiêu hao bộ nhớ. Vì vậy phải xác minh HMAC và freshness trước khi đặt deadline.
+**Risk:** If a client sends a timestamp far in the future and the verifier forgets to enforce `F` before computing TTL, it could create a replay record with a massive TTL, exhausting memory. Always verify HMAC and freshness before setting deadlines.
 
-### 11.3. Khi nào được rút ngắn TTL theo key expiration?
+### 11.3. When can TTL be shortened by key expiration?
 
-Nếu key record có `acceptUntil` đáng tin và hệ thống đảm bảo **tất cả verifier sẽ từ chối credential đó** sau thời điểm ấy, có thể phân tích một retention deadline ngắn hơn:
+If a key record carries a trusted `acceptUntil` and the system guarantees **all verifiers reject that credential** after that timestamp, you can analyze a shorter retention deadline:
 
 ~~~text
 retainUntil = min(timestampFreshnessEnd, credentialAcceptUntil)
               + operationalSafetyMargin
 ~~~
 
-Nhưng chỉ làm vậy khi toàn bộ key-status propagation, cache invalidation và clock skew đã được kiểm chứng. Đơn giản hơn là giữ TTL theo freshness window và để key expiration là lớp từ chối bổ sung.
+Only do this when key-status propagation, cache invalidation, and clock skew are fully verified. Simpler and safer is sizing TTL from the freshness window and keeping key expiration as an independent rejection layer.
 
-## 12. Race condition: hai request đến đồng thời
+## 12. Race Condition: Two Concurrent Requests
 
-Luồng dễ sai:
+Error-prone flow:
 
 ~~~text
 Node A: GET nonceKey -> missing
@@ -638,71 +638,71 @@ Node A: accept
 Node B: accept
 ~~~
 
-Hai instance đều chấp nhận **cùng signed request** dù nonce được lưu.
+Both instances accept the **exact same signed request** even though the nonce is stored.
 
-Luồng đúng:
+Correct flow:
 
 ~~~text
 Node A: SET nonceKey seen NX EX 360 -> OK     -> continue
 Node B: SET nonceKey seen NX EX 360 -> exists -> reject replay
 ~~~
 
-Chỉ một request có thể thắng **atomic claim** trong cùng replay authority. Đây là thuộc tính correctness độc lập với việc TTL dài bao nhiêu.
+Only one request can win the **atomic claim** inside the same replay authority. This correctness property holds independently of TTL duration.
 
-### 12.1. Không chỉ dùng local in-memory cache
+### 12.1. Never rely solely on a per-node in-memory cache
 
 ~~~java
-// Không đủ khi có nhiều application instances.
+// Insufficient when running multiple application instances.
 ConcurrentHashMap<String, Long> seenNonces;
 ~~~
 
-Một local map chỉ biết requests đi qua **một JVM**. Load balancer có thể đưa cùng signed request tới node khác với map khác. Khi chạy nhiều nodes, cần shared store có semantics nguyên tử hoặc một routing/coordination scheme được chứng minh tương đương.
+A local map only sees requests hitting **one JVM**. A load balancer can route a replayed request to another node with a different map. Across multiple nodes, you need a shared store with atomic semantics or an equivalently proven routing/coordination scheme.
 
 ### 12.2. Multi-region replication
 
-Nếu hai regions có hai replay stores chỉ đồng bộ **eventually consistent**, cùng nonce có thể được chấp nhận ở cả hai trước khi replication hội tụ.
+If two regions run replay stores synchronized only **eventually**, the same nonce can be accepted in both regions before replication converges.
 
-Tùy threat model, giải pháp gồm:
+Depending on your threat model, solutions include:
 
-- Một replay authority nhất quán cho scope credential/audience.
-- Sticky routing có cơ chế chống bypass/failover được kiểm soát.
-- Transactional database với unique constraint và consistency tương ứng.
-- Cơ chế consensus/coordination nếu cần chống replay mạnh xuyên vùng.
+- One consistent replay authority for the credential/audience scope.
+- Sticky routing with verified bypass/failover controls.
+- Transactional databases with unique constraints and matching consistency.
+- Consensus/coordination mechanisms if strong cross-region anti-replay is required.
 
-Không gắn nhãn “distributed Redis” là đủ nếu semantics chỉ eventual replication.
+Never assume "distributed Redis" suffices if replication semantics are eventual.
 
-## 13. Crash, timeout và trạng thái không chắc chắn
+## 13. Crashes, Timeouts, and Uncertain State
 
-Một request có thể gặp sự cố sau khi nonce đã được claim nhưng trước khi business transaction hoàn tất.
+A request can fail after claiming the nonce yet before the business transaction completes.
 
 ~~~text
 HMAC OK
 timestamp OK
 nonce claimed
 application crashes
-business action chưa hoàn thành
+business action incomplete
 ~~~
 
-Trong trường hợp này, **không nên xóa nonce để cho phép replay nguyên request** như một cách retry tùy tiện: một đường xử lý khác có thể đã thực hiện một phần hoặc toàn bộ thao tác.
+In this situation, **never delete the nonce to let the exact request replay** as an ad-hoc retry mechanism: another execution path might have partially or wholly completed the action.
 
-Thay vào đó:
+Instead:
 
-- Client tạo một **signed request mới** với nonce mới nếu được contract cho phép retry.
-- Business layer dùng **idempotency key/event ID** và transactional/idempotency store để tránh tác động trùng.
-- Response có thể báo trạng thái xử lý chưa xác định, và hệ thống cung cấp API tra cứu operation status.
-- Không gắn nonce TTL với thời gian hoàn thành business transaction; đó là hai thời hạn khác nhau.
+- Have the client create a **new signed request** with a fresh nonce if the contract allows retries.
+- Have the business layer use an **idempotency key/event ID** and a transactional/idempotency store to prevent duplicate effects.
+- Return a status indicating uncertain outcome and expose an operation-status lookup API.
+- Never tie nonce TTL to business transaction completion time; they are two different lifetimes.
 
-### 13.1. Tránh rút TTL vì request thất bại authorization
+### 13.1. Avoid shortening or refunding TTL on authorization failure
 
-Giả sử request có MAC hợp lệ, nonce mới, nhưng principal không có quyền với resource. Có nên “trả lại” nonce để thử lại?
+Suppose a request has a valid MAC and fresh nonce, yet the principal lacks permission on the resource. Should you "refund" the nonce to retry?
 
-Không nên tự động trả lại. Nếu replay gate nằm **trước authorization**, nonce đã claim thì coi là đã dùng; nếu authorization nằm trước gate, cần đảm bảo không thực thi thao tác hoặc tạo race/timing oracle không mong muốn. Thiết kế nên có một **admission order** nhất quán và không xóa nonce theo exception ngẫu nhiên.
+Do not automatically refund it. If the replay gate sits **before authorization**, a claimed nonce counts as used; if authorization sits before the gate, ensure no side effects or unwanted race/timing oracles arise. Maintain a consistent **admission order** and never delete nonces upon arbitrary exceptions.
 
-Với API nhạy cảm, policy đơn giản là **nonce đã claim thì không được tái sử dụng**, bất kể business thành công hay lỗi.
+For sensitive APIs, the clean rule is **a claimed nonce cannot be reused**, regardless of business success or failure.
 
-## 14. Replay và idempotency không giống nhau
+## 14. Replay and Idempotency Are Not the Same
 
-Một client có thể tạo hai requests:
+A client can create two requests:
 
 ~~~text
 Request 1:
@@ -718,48 +718,48 @@ Request 2:
   signature      = HMAC(K, canonical(T2,N2,body))
 ~~~
 
-Cả hai đều có nonce mới, timestamp hợp lệ và HMAC đúng. **Replay gate không xem request 2 là cùng nonce**. Nhưng business layer cần nhận ra cả hai cùng một order operation để không tính phí/tạo đơn hai lần.
+Both have fresh nonces, valid timestamps, and valid HMACs. **The replay gate does not view request 2 as the same nonce.** However, the business layer must recognize both belong to the same order operation so it does not charge or create the order twice.
 
-| Vấn đề | Giải pháp | Thời hạn lưu |
+| Problem | Solution | Retention Window |
 | --- | --- | --- |
-| Replay nguyên signed request | Nonce store theo signed credential/time window | Theo freshness + skew/margin |
-| Retry same business operation bằng signed request mới | Idempotency store theo operation/event key đã ký | Theo yêu cầu nghiệp vụ, có thể dài hơn nhiều |
-| Thực thi lại do message delivery | Durable event deduplication/transaction | Theo semantics queue/workflow |
-| Credential bị thu hồi | Key registry/revocation policy | Theo key lifecycle |
+| Replaying exact signed request | Nonce store scoped by signed credential/time window | Freshness + skew/margin |
+| Retrying same business operation with new signed request | Idempotency store keyed by signed operation/event key | Per business requirements, often much longer |
+| Redelivery in messaging | Durable event deduplication/transactions | Per queue/workflow semantics |
+| Revoked credential | Key registry/revocation policy | Per key lifecycle |
 
-Không tự lấy `X-Request-Id` hoặc tracing header **không được ký** làm idempotency key đáng tin; attacker có thể thay nó mà HMAC trên các field khác vẫn đúng.
+Never take an **unsigned** `X-Request-Id` or tracing header as a trusted idempotency key; an attacker could alter it while the HMAC over other fields remains valid.
 
-## 15. Key rotation và nonce expiration
+## 15. Key Rotation and Nonce Expiration
 
-Một client chuyển từ k2 sang k3:
+A client rotates from k2 to k3:
 
 ~~~text
 partner-a-k2 -> secret v2, RETIRING
 partner-a-k3 -> secret v3, ACTIVE
 ~~~
 
-Có vài trường hợp:
+Several cases arise:
 
-- **K2 vẫn được chấp nhận:** Nonce dùng dưới k2 vẫn phải được lưu đủ lâu cho tới khi signed requests dùng k2 không còn fresh hoặc key không còn được phép.
-- **K2 đã revoked:** Request ký bằng k2 phải bị từ chối độc lập với việc nonce entry còn/hết hạn.
-- **K3 vừa ACTIVE:** Có thể dùng namespace nonce theo key ID k3. Không cho key ID tự khai chọn secret khác mà không kiểm tra HMAC.
-- **Re-key cùng key ID:** Không nên thay secret dưới cùng một ID rồi thử các bí mật cũ/mới tùy tiện; làm mơ hồ audit/revocation và replay scope.
+- **K2 still accepted:** Nonces used under k2 must remain stored long enough until signed requests under k2 are no longer fresh or the key is no longer permitted.
+- **K2 revoked:** Requests signed with k2 must be rejected regardless of whether nonce entries remain or expired.
+- **K3 newly ACTIVE:** Uses nonce namespace for key ID k3. Never let an asserted key ID pick a different secret without verifying HMAC.
+- **Re-keying under the same key ID:** Never swap the secret under an existing ID and try old/new secrets casually; that blurs auditing/revocation and replay scope.
 
-### 15.1. Có nên xóa toàn bộ nonce entries của key cũ?
+### 15.1. Should all nonce entries of an old key be deleted?
 
-Không nên xóa sớm chỉ vì client “đã được thông báo chuyển key”. Trong khoảng overlap, request ký bằng k2 vẫn có thể được chấp nhận. Nếu xóa các nonce của k2 trước khi k2 thực sự bị từ chối tại **mọi node**, replay window có thể mở lại.
+Do not delete early simply because the client "was notified of the key switch". During overlap, requests signed with k2 may still be accepted. Purging k2's nonces before k2 is genuinely rejected on **every node** reopens the replay window.
 
-Chỉ thay đổi retention nếu key policy và propagation bảo đảm không có verifier nào chấp nhận request k2 sau thời điểm đó; cần tính clock margin và cache invalidation.
+Shorten retention only when key policy and propagation guarantee no verifier accepts k2 requests afterward, accounting for clock margins and cache invalidation.
 
-### 15.2. Audience binding và cross-service replay
+### 15.2. Audience binding and cross-service replay
 
-Nếu cùng credential/secret được dùng ở nhiều service, request có thể bị phát lại tại service khác nếu canonical request không ràng buộc audience/authority phù hợp. Nonce namespace có audience giúp tách trạng thái, nhưng **không thay việc ký và kiểm tra audience**.
+If the same credential/secret is shared across multiple services, requests can be replayed at another service unless the canonical request binds audience/authority properly. Including audience in the nonce namespace separates state, yet **does not replace signing and verifying audience**.
 
-Tốt hơn là dùng credentials với scope hẹp, secret tách theo service hoặc signed audience được đối chiếu key record/routing.
+Prefer narrowly scoped credentials, distinct secrets per service, or signed audiences matched against key records/routing.
 
-## 16. Proxy/gateway và nonce TTL
+## 16. Proxy/Gateway and Nonce TTL
 
-Luồng thường gặp:
+Common flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -769,141 +769,141 @@ sequenceDiagram
     participant R as Shared Replay Store
     participant A as Application
 
-    C->>G: Signed request với timestamp và nonce
-    G->>V: Forward request theo signing contract
-    V->>V: Canonicalize, tra key, verify HMAC
-    V->>V: Kiểm tra freshness
+    C->>G: Signed request with timestamp and nonce
+    G->>V: Forward request per signing contract
+    V->>V: Canonicalize, lookup key, verify HMAC
+    V->>V: Check freshness
     V->>R: Atomic claim nonce + TTL
-    R-->>V: Inserted hoặc Already exists
-    V->>A: Chỉ cho qua khi nonce mới và đủ quyền
+    R-->>V: Inserted or Already exists
+    V->>A: Proceed only if nonce is fresh and authorized
 ~~~
 
-### 16.1. Verifier ở gateway
+### 16.1. Verifier at the gateway
 
-Khi gateway xác minh chữ ký từ Internet:
+When the gateway verifies Internet-facing signatures:
 
-- Gateway đọc raw request và signed headers ở ranh giới đã định nghĩa.
-- Nonce claim diễn ra ở một replay authority đáng tin.
-- Backend nhận authenticated principal/context qua kênh nội bộ bảo vệ, không tin `X-Authenticated-User` do client tự khai.
-- Gateway phải đảm bảo mapping route/action tới backend đúng với canonical request đã ký.
-- Nếu backend có thêm verifier, phải định nghĩa **có claim lại nonce không**; hai tầng cùng claim một namespace có thể khiến request hợp lệ bị từ chối ở tầng sau.
+- The gateway reads raw requests and signed headers at the defined boundary.
+- Nonce claiming runs against a single trusted replay authority.
+- The backend receives the authenticated principal/context over a protected internal channel, never trusting client-supplied `X-Authenticated-User`.
+- The gateway must ensure route/action mapping to the backend matches the signed canonical request.
+- If the backend runs a second verifier, specify **whether nonces are re-claimed**; having two tiers claim the same namespace can cause legitimate requests to be rejected at the second tier.
 
-### 16.2. Verifier ở backend
+### 16.2. Verifier at the backend
 
-Nếu backend xác minh:
+If the backend verifies:
 
-- Gateway phải giữ nguyên timestamp/nonce/signed components hoặc dùng mapping chính thức theo contract.
-- Không tin `X-Original-URI`, `X-Forwarded-Host` hay metadata thời gian do caller tự khai như dữ liệu proxy đáng tin.
-- Tất cả backend replicas cần dùng cùng replay authority/consistency guarantee.
-- Test HTTP/1.1↔HTTP/2, proxy retries, gateway timeouts và TLS termination.
+- The gateway must preserve timestamp/nonce/signed components intact or apply an official contract mapping.
+- Never trust caller-asserted `X-Original-URI`, `X-Forwarded-Host`, or time metadata as authoritative proxy data.
+- All backend replicas must share the same replay authority/consistency guarantees.
+- Test HTTP/1.1↔HTTP/2, proxy retries, gateway timeouts, and TLS termination.
 
-### 16.3. Gateway retry nội bộ có thể bị coi là replay
+### 16.3. Internal gateway retries may look like replays
 
-Một gateway gửi request tới backend, không nhận response do timeout rồi **retry nguyên signed request**. Với nonce đã claim, lần retry có thể bị từ chối.
+A gateway sends a request to the backend, times out waiting for a response, and **retries the exact signed request**. Because the nonce was already claimed, the retry can be rejected.
 
-Điều này là hành vi bảo vệ hợp lệ, không nhất thiết là bug HMAC. Hệ thống cần thiết kế:
+That is valid protective behavior, not necessarily an HMAC bug. Systems must design:
 
-- Retry policy rõ: không tự retry thao tác không idempotent nếu trạng thái không chắc chắn.
-- Idempotency key đã ký và server-side idempotency store.
-- Mô hình response/operation status khi backend xử lý xong nhưng gateway không nhận ACK.
-- Không tắt nonce replay gate chỉ để làm retry “đi qua”.
+- Clear retry policies: never auto-retry non-idempotent operations when outcome is uncertain.
+- Signed idempotency keys and a server-side idempotency store.
+- Response/operation-status models when the backend completes work yet the gateway missed the ACK.
+- Never disable the nonce replay gate just to let retries "get through".
 
-## 17. Thời điểm kiểm tra và fail-closed policy
+## 17. Verification Timing and Fail-Closed Policy
 
-Một pipeline an toàn:
+A safe pipeline:
 
 ~~~mermaid
 flowchart TD
     A[HTTP request] --> B[Validate framing, request size, signed headers]
-    B --> C[Lookup key ID và policy]
-    C --> D[Canonicalize method, URI, header, raw body]
-    D --> E[HMAC expected tag và constant-time comparison]
-    E --> F{HMAC hợp lệ?}
-    F -- Không --> X[Từ chối]
-    F -- Có --> G{Signed timestamp còn fresh?}
-    G -- Không --> X
-    G -- Có --> H[Atomic nonce claim + TTL]
-    H --> I{Claim thành công?}
-    I -- Không/trùng/lỗi --> X
-    I -- Có --> J[Principal từ key record]
-    J --> K{Có quyền action/resource?}
-    K -- Không --> Y[Từ chối authorization]
-    K -- Có --> L[Business handler + idempotency]
+    B --> C[Lookup key ID and policy]
+    C --> D[Canonicalize method, URI, headers, raw body]
+    D --> E[Compute HMAC expected tag and constant-time comparison]
+    E --> F{HMAC valid?}
+    F -- No --> X[Reject]
+    F -- Yes --> G{Signed timestamp still fresh?}
+    G -- No --> X
+    G -- Yes --> H[Atomic nonce claim + TTL]
+    H --> I{Claim succeeded?}
+    I -- No/duplicate/error --> X
+    I -- Yes --> J[Principal from key record]
+    J --> K{Authorized for action/resource?}
+    K -- No --> Y[Deny authorization]
+    K -- Yes --> L[Business handler + idempotency]
 ~~~
 
-Có thể kiểm tra freshness **trước HMAC** để loại sớm timestamp ngoài cửa sổ, miễn là đó chưa phải hành động tin giá trị do client khai. Nhưng **không** đánh dấu nonce trong store trước khi HMAC đúng.
+Freshness may be checked **before HMAC** to reject out-of-window timestamps cheaply, provided it does not imply trusting client-supplied data. Never **record** nonces in the store before HMAC matches.
 
-### 17.1. Store timeout: đừng tự cho request qua
+### 17.1. Store timeout: do not let requests pass
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
 try {
     return replayStore.claim(nonce);
 } catch (Exception unavailable) {
-    return true; // CỰC KỲ NGUY HIỂM cho API nhạy cảm.
+    return true; // EXTREMELY DANGEROUS for sensitive APIs.
 }
 ~~~
 
-Nếu replay store gặp lỗi, attacker có thể replay request trong thời gian đó. Với thanh toán, thao tác nhạy cảm hoặc yêu cầu “at most once” nghiêm ngặt, nên **fail closed**: từ chối hoặc báo tạm thời không thể xác minh anti-replay, không chạy business action.
+When the replay store errors, an attacker can replay requests freely throughout the outage. For payments, sensitive actions, or strict at-most-once requirements, **fail closed**: reject or report temporary inability to verify anti-replay, and never run business logic.
 
-Không log full signed payload và secret trong quá trình xử lý lỗi store; chú ý retention/security của logs.
+Never log full signed payloads and secrets while handling store errors; mind log retention and security.
 
-### 17.2. Store có thể đã ghi dù client nhận timeout
+### 17.2. The store may have written even if the client timed out
 
-Nếu lệnh claim gửi tới Redis và response bị mất, không thể biết chắc nonce đã được ghi hay chưa. Khi kết quả không xác định:
+If a claim command goes to Redis and the response is lost, you cannot know whether the nonce was recorded. When the outcome is indeterminate:
 
-- Không giả định “claim failed nên nonce vẫn mới”.
-- Không giả định business đã thực thi.
-- Phản hồi theo policy có thể thử lại bằng request mới/operation ID.
-- Idempotency business store mới là nơi xác minh tác động đã xảy ra.
+- Do not assume "claim failed so nonce is still fresh".
+- Do not assume business logic ran.
+- Respond per policy so callers can retry with a new request/operation ID.
+- The business idempotency store is the source of truth for whether effects occurred.
 
-## 18. Ma trận kiểm thử nonce expiration
+## 18. Nonce Expiration Test Matrix
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected Result |
 | --- | --- | --- |
-| Signature | HMAC sai nhưng nonce chưa thấy | Reject; không claim nonce |
-| Signature | Sửa nonce mà giữ tag cũ | HMAC không khớp |
-| Signature | Sửa timestamp mà giữ tag cũ | HMAC không khớp |
-| Freshness | Timestamp đúng `now - A` | Chấp nhận ở biên nếu policy inclusive |
-| Freshness | Timestamp nhỏ hơn `now - A` một giây | Reject expired |
-| Freshness | Timestamp đúng `now + F` | Chấp nhận ở biên nếu policy inclusive |
-| Freshness | Timestamp lớn hơn `now + F` một giây | Reject future |
-| Freshness | Dùng milliseconds thay seconds | Reject ngoài window/format |
-| Freshness | Timestamp có dấu `+` hoặc leading zeros | Reject canonical format |
-| Nonce input | 32 ký tự hex chữ thường | Hợp lệ về format |
-| Nonce input | Nonce quá ngắn/dài, uppercase hoặc `g` | Reject |
-| Nonce input | Cùng nonce với timestamp khác, signature mới | Reject trong cùng replay namespace |
-| Nonce store | Nonce đầu tiên | Atomic insert thành công |
-| Nonce store | Nonce thứ hai | Already exists, reject |
-| Nonce store | 2 request đồng thời cùng nonce | Tối đa một request qua claim |
-| TTL | `A=300,F=30,ttl=300` | Negative test: TTL quá ngắn, có replay gap |
-| TTL | `A=300,F=30,ttl=360` | Nonce được giữ qua toàn bộ window theo margin đã giả định |
-| TTL | Future timestamp tại biên `now+F` | Không quên nonce trước `ts+A` |
-| TTL | Timestamp gần hết hạn ở lần dùng đầu | Fixed TTL có thể giữ dư nhưng vẫn an toàn |
-| TTL | Key hết TTL đúng tại biên inclusive | Test phải xử lý off-by-one/margin |
-| TTL | Redis eviction sớm | Phát hiện và không cho silent bypass |
-| TTL | Replay không làm reset TTL | Entry giữ expiry ban đầu |
-| Clock | Nodes lệch đồng hồ trong giới hạn | Retention bao phủ mọi node |
-| Clock | Clock drift vượt margin | Alarm/limit; không tuyên bố window vẫn an toàn |
-| Store | GET rồi SET tách rời | Negative test phát hiện race |
-| Store | SET NX EX atomic | Một winner |
-| Store | SETNX sau đó EXPIRE, crash giữa bước | Negative test phát hiện key thiếu TTL |
+| Signature | Invalid HMAC with unseen nonce | Reject; do not claim nonce |
+| Signature | Modify nonce while keeping old tag | HMAC mismatch |
+| Signature | Modify timestamp while keeping old tag | HMAC mismatch |
+| Freshness | Timestamp equals `now - A` | Accepted on boundary if policy is inclusive |
+| Freshness | Timestamp 1 second below `now - A` | Reject expired |
+| Freshness | Timestamp equals `now + F` | Accepted on boundary if policy is inclusive |
+| Freshness | Timestamp 1 second above `now + F` | Reject future |
+| Freshness | Milliseconds instead of seconds | Reject out of window/format |
+| Freshness | Timestamp with `+` sign or leading zeros | Reject canonical format |
+| Nonce input | 32 lowercase hex chars | Format valid |
+| Nonce input | Too short/long, uppercase, or `g` | Reject |
+| Nonce input | Same nonce with different timestamp, new signature | Reject within same replay namespace |
+| Nonce store | First nonce | Atomic insert succeeds |
+| Nonce store | Second nonce | Already exists, reject |
+| Nonce store | 2 concurrent requests with same nonce | At most one passes claim |
+| TTL | `A=300,F=30,ttl=300` | Negative test: TTL too short, replay gap exists |
+| TTL | `A=300,F=30,ttl=360` | Nonce retained across full window under assumed margin |
+| TTL | Future timestamp at `now+F` boundary | Nonce not forgotten before `ts+A` |
+| TTL | Timestamp near expiry on first use | Fixed TTL holds longer, still safe |
+| TTL | Key TTL expires right at inclusive boundary | Test must prevent off-by-one/margin gaps |
+| TTL | Premature Redis eviction | Detected, never silently bypassed |
+| TTL | Replay does not reset TTL | Entry preserves initial expiry |
+| Clock | Nodes drift within allowed bound | Retention covers all nodes |
+| Clock | Clock drift exceeds margin | Alert/limit; do not claim window remains safe |
+| Store | Separate `GET` then `SET` | Negative test exposes race |
+| Store | Atomic `SET NX EX` | Single winner |
+| Store | `SETNX` then `EXPIRE`, crash between | Negative test exposes key without TTL |
 | Store | Timeout/unknown result | Fail closed |
-| Store | Store unavailable | Không thực thi tác động nhạy cảm |
-| Distributed | Node A/B dùng cache độc lập | Negative test phát hiện replay cross-node |
-| Distributed | Eventually consistent regional stores | Negative test phát hiện dual accept |
-| Rotation | Key k2 ACTIVE/RETIRING | Nonce k2 còn hiệu lực theo window |
-| Rotation | Key k2 revoked | Reject ngay cả khi nonce entry đã hết |
-| Rotation | K3 secret mới | K3 dùng đúng key record, namespace |
-| Gateway | Retry nguyên signed request | Replay reject nếu nonce đã claim |
-| Gateway | Proxy rewrite signed URI/body | HMAC reject hoặc verify tại biên đúng |
-| Authorization | MAC/nonce đúng, tenant không có quyền | Authorization reject |
-| Idempotency | Request mới nonce khác, cùng business event | Business deduplication ngăn tác động lặp |
+| Store | Store unavailable | Sensitive effects never execute |
+| Distributed | Node A/B use independent caches | Negative test detects cross-node replay |
+| Distributed | Eventually consistent regional stores | Negative test detects dual accept |
+| Rotation | Key k2 ACTIVE/RETIRING | Nonce under k2 remains active across window |
+| Rotation | Key k2 revoked | Reject even after nonce entry expired |
+| Rotation | K3 new secret | K3 uses matching key record and namespace |
+| Gateway | Retry identical signed request | Replay rejected if nonce already claimed |
+| Gateway | Proxy rewrites signed URI/body | HMAC rejected or verified at right boundary |
+| Authorization | Valid MAC/nonce, unauthorized tenant | Authorization rejected |
+| Idempotency | New request, different nonce, same business event | Business deduplication stops duplicate effects |
 
-### 18.1. Golden tests với clock cố định
+### 18.1. Golden tests with a fixed clock
 
-Giả sử test:
+Suppose test parameters:
 
 ~~~text
 T0 = 1_800_000_000
@@ -916,22 +916,22 @@ TTL = 360
 Cases:
 
 ~~~text
-ts = T0 - 300  -> fresh, đúng biên quá khứ
+ts = T0 - 300  -> fresh, exact past boundary
 ts = T0 - 301  -> stale
-ts = T0 + 30   -> fresh, đúng biên tương lai
+ts = T0 + 30   -> fresh, exact future boundary
 ts = T0 + 31   -> too far future
 ~~~
 
-Với `ts = T0 + 30`, request còn fresh tới `T0 + 330`; nonce claim lúc `T0` phải còn tồn tại qua khoảng đó.
+With `ts = T0 + 30`, the request stays fresh until `T0 + 330`; a nonce claimed at `T0` must persist beyond that span.
 
-### 18.2. Unit test Java 17 cho timestamp
+### 18.2. Java 17 unit test for timestamps
 
 ~~~java
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 
-// Đây là test logic minh họa; có thể dùng JUnit assertTrue/assertFalse.
+// Illustrative test logic; JUnit assertTrue/assertFalse may be used.
 long t0 = 1_800_000_000L;
 Clock fixed = Clock.fixed(
         Instant.ofEpochSecond(t0), ZoneOffset.UTC);
@@ -942,66 +942,66 @@ assert SignedTimestampV1.isFresh(t0 + 30, fixed);
 assert !SignedTimestampV1.isFresh(t0 + 31, fixed);
 ~~~
 
-Nếu chạy Java với assertion, cần bật `-ea`; trong JUnit dùng assertion API của framework để test chạy độc lập với cờ JVM.
+Running Java with `assert` requires `-ea`; in JUnit, use the framework's assertion APIs so tests run regardless of JVM flags.
 
-### 18.3. Concurrency test không dùng sleep làm bằng chứng
+### 18.3. Concurrency tests without relying on sleep
 
-Một concurrency test nên:
+A concurrency test should:
 
-1. Chuẩn bị cùng replay key.
-2. Cho nhiều workers bắt đầu gần đồng thời bằng barrier.
-3. Mỗi worker gọi **cùng atomic store implementation**.
-4. Đếm số worker được trả `inserted=true`.
-5. Khẳng định số đó **bằng 1**.
-6. Lặp trên môi trường có nhiều application nodes nếu sản phẩm dùng phân tán.
+1. Prepare the same replay key.
+2. Start multiple workers simultaneously using a barrier.
+3. Have every worker call **the same atomic store implementation**.
+4. Count how many workers receive `inserted=true`.
+5. Assert that count **equals 1**.
+6. Repeat across multiple application nodes if the product runs distributed.
 
-Không dùng `Thread.sleep` để “tạo chắc race”; sleep chỉ là điều phối không xác định và có thể bỏ sót interleaving cần test.
+Never use `Thread.sleep` to "force a race"; sleeping is non-deterministic scheduling and easily misses the interleavings you need to test.
 
-## 19. Lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-### 19.1. Nonce TTL bằng maxPastAge mà quên futureSkew
+### 19.1. Nonce TTL equal to maxPastAge while forgetting futureSkew
 
-Nếu request được chấp nhận khi timestamp nằm `F` giây tương lai, thời gian còn fresh tính từ lần dùng đầu có thể dài `A+F`. TTL `A` tạo replay gap. Dùng retention policy đủ bao phủ freshness window và margin.
+If requests are accepted with timestamps `F` seconds in the future, freshness from first use can last `A+F`. Setting TTL to `A` creates a replay gap. Retain long enough to cover the full freshness window and margin.
 
-### 19.2. Chỉ kiểm nonce, bỏ kiểm timestamp
+### 19.2. Checking nonces only, skipping timestamp checks
 
-Khi replay entry đã hết hạn, nonce sẽ bị coi mới và request cũ có thể được chấp nhận bất kể tuổi. **Luôn** kiểm signed timestamp trên mọi request.
+Once a replay entry expires, the nonce looks new and old requests would be accepted regardless of age. **Always** check the signed timestamp on every request.
 
-### 19.3. Ghi nonce trước khi xác minh HMAC
+### 19.3. Recording nonces before verifying HMAC
 
-Attacker có thể gửi request giả để lấp store hoặc chiếm nonce của người khác. Chỉ claim nonce sau HMAC hợp lệ, theo pipeline có kiểm soát.
+Attackers can flood forged requests to fill the store or steal others' nonces. Claim nonces only after a valid HMAC, following a controlled pipeline.
 
-### 19.4. GET rồi SET thay atomic NX
+### 19.4. `GET` then `SET` instead of atomic `NX`
 
-Hai nodes có thể cùng nhận một nonce. Cần insert-if-absent nguyên tử với TTL được thiết lập trong cùng thao tác.
+Two nodes can accept the same nonce concurrently. Use atomic insert-if-absent with TTL set in the same operation.
 
-### 19.5. Cache in-memory riêng mỗi node
+### 19.5. Per-node local in-memory caches
 
-Replay trượt giữa hai instances. Dùng một replay authority nhất quán theo credential scope.
+Replays slip across instances. Use a single consistent replay authority per credential scope.
 
-### 19.6. Không quan tâm Redis eviction
+### 19.6. Ignoring Redis eviction
 
-Entry biến mất trước TTL do memory pressure khiến cửa sổ replay có thể mở lại. Theo dõi cấu hình eviction, capacity và fail-closed policy.
+Entries evicted before TTL under memory pressure reopen the replay window. Monitor eviction settings, capacity, and fail-closed behavior.
 
-### 19.7. TTL reset trên mỗi replay
+### 19.7. Resetting TTL on every replay
 
-Attacker có thể gia hạn entry tùy ý, phá capacity assumptions. Duplicate request nên bị reject **không đổi expiry**.
+Attackers can keep entries alive indefinitely, breaking capacity assumptions. Duplicate requests must be rejected **without changing expiry**.
 
-### 19.8. Xóa nonce sau khi nghiệp vụ lỗi
+### 19.8. Deleting nonces after business errors
 
-Nếu business action đã xảy ra một phần hoặc response mất, xóa nonce có thể cho phép replay. Không coi nonce là lock nghiệp vụ có thể release tùy trạng thái.
+If a business action partially ran or the response was lost, deleting the nonce enables replays. Never treat a nonce like a releasable business lock.
 
-### 19.9. Coi nonce là idempotency key
+### 19.9. Treating nonces as idempotency keys
 
-Nonce mới cho cùng order vẫn có thể hợp lệ. Idempotency business cần khóa/TTL và store riêng.
+A fresh nonce for the same order can still be valid. Business idempotency requires its own key/TTL and store.
 
-### 19.10. Coi HMAC đúng là đủ quyền
+### 19.10. Assuming valid HMAC implies authorization
 
-Client có secret thật có thể ký request tới tenant khác. Authorization phải kiểm tra principal/action/resource/tenant dù nonce mới và chữ ký đúng.
+A client with a valid secret can sign requests targeting another tenant. Authorization must check principal/action/resource/tenant even with a fresh nonce and valid signature.
 
-## 20. Tình huống thực tế: webhook thanh toán replay ở giây cuối
+## 20. Real-World Scenario: Payment Webhook Replayed at the Final Second
 
-Một nhà cung cấp gửi webhook đã ký đến payment API. Hệ thống cho phép:
+A provider sends a signed webhook to a payment API configured with:
 
 ~~~text
 maxPastAge = 300 seconds
@@ -1009,91 +1009,91 @@ futureSkew = 30 seconds
 replayStoreTtl = 300 seconds
 ~~~
 
-Client có đồng hồ nhanh hơn server 30 giây. Request ký `ts = T0+30` được chấp nhận lần đầu tại `T0`, nonce được lưu 300 giây.
+The client's clock is 30 seconds ahead of the server. A request signed with `ts = T0+30` is first accepted at `T0`, and the nonce is stored for 300 seconds.
 
-Attacker capture và gửi lại nguyên request tại `T0+310`.
+An attacker captures and replays the exact request at `T0+310`.
 
-- HMAC tag vẫn khớp vì không đổi request.
-- Timestamp vẫn fresh: `T0+310 ≤ T0+30+300`.
-- Nonce entry đã hết TTL tại `T0+300`.
-- Replay store trả “nonce chưa tồn tại”.
-- Webhook có nguy cơ được xử lý lần hai.
+- The HMAC tag still matches because nothing changed.
+- The timestamp is still fresh: `T0+310 ≤ T0+30+300`.
+- The nonce entry expired at `T0+300`.
+- The replay store answers "nonce does not exist".
+- The webhook risks being processed a second time.
 
-**Nguyên nhân gốc:** Nonce expiration không bao phủ toàn bộ timestamp freshness window, không phải HMAC sai.
+**Root cause:** Nonce expiration did not cover the entire timestamp freshness window—not a broken HMAC.
 
-**Khắc phục:**
+**Fixes:**
 
-1. Áp dụng TTL đủ dài, chẳng hạn `A+F+M` sau khi chứng minh margin phù hợp.
-2. Luôn kiểm signed timestamp ở mỗi request, không chỉ nonce.
-3. Dùng atomic insert-if-absent với TTL trong một lệnh.
-4. Đảm bảo nonce store không evict sớm và tất cả nodes dùng chung.
-5. Kiểm thử tại `T0+300`, `T0+310`, `T0+330`, `T0+331`.
-6. Có idempotency store riêng để webhook event đã xử lý không tạo tác động trùng, kể cả khi caller có thể gửi request mới ký bằng nonce khác.
+1. Apply a sufficient TTL, such as `A+F+M`, after validating the right margin.
+2. Always check the signed timestamp on every request, not only the nonce.
+3. Use atomic insert-if-absent with TTL in one command.
+4. Ensure the nonce store never evicts early and all nodes share it.
+5. Test at `T0+300`, `T0+310`, `T0+330`, `T0+331`.
+6. Maintain a dedicated idempotency store so processed webhook events never produce duplicate effects even if callers send newly signed requests with fresh nonces.
 
-Điểm kiểm tra quan trọng: tại `T0+330`, request còn fresh nếu policy dùng biên inclusive; tại `T0+331` phải bị từ chối vì quá cũ. Replay entry cần bao phủ tới cuối khoảng chấp nhận và có buffer an toàn.
+Key check: at `T0+330`, the request is still fresh under inclusive boundaries; at `T0+331`, it must be rejected as too old. The replay entry must cover through the end of acceptance plus a safety buffer.
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-1. **Tính replay gap:** Với `A=120` giây, `F=20` giây, nonce TTL chỉ 120 giây, hãy tính khoảng thời gian một request có timestamp tương lai tại biên có thể còn fresh sau khi key bị xóa.
-2. **Thiết kế retention:** Đưa ra công thức TTL cho môi trường nhiều nodes, nói rõ giả định clock skew và safety margin.
-3. **Unit tests:** Viết JUnit tests cho `SignedTimestampV1.parse` và `isFresh` với boundary, leading zeros, timestamps âm và overflow.
-4. **Atomic claim:** Tạo fake store có `putIfAbsentWithTtl` nguyên tử, kiểm tra claim một lần thành công, lần sau thất bại.
-5. **Redis integration:** Gọi `SET key value NX EX ttl` từ một Java Redis client và xác minh duplicate không reset TTL; chạy concurrency test thực.
-6. **Failure modes:** Mô phỏng Redis outage, timeout với kết quả không xác định, memory eviction và cross-region replication lag. Đề xuất fail-closed behavior.
-7. **Gateway retry:** Một gateway retry nguyên signed request do mất response; giải thích vì sao replay gate reject và idempotency/operation status giải quyết nghiệp vụ như thế nào.
-8. **Rotation:** Trong overlap k2/k3, thiết kế namespace nonce theo key ID và kiểm tra request ký bằng key revoked không thể được chấp nhận sau khi nonce entry hết hạn.
-9. **Authorization:** Client tenant A gửi HMAC đúng, nonce mới, timestamp hợp lệ cho order tenant B; chỉ ra bước bắt buộc từ chối quyền.
+1. **Calculate replay gap:** With `A=120` seconds, `F=20` seconds, and a nonce TTL of only 120 seconds, compute how long a request at the future boundary stays fresh after the key expires.
+2. **Design retention:** Propose a TTL formula for a multi-node environment, explicitly stating clock skew assumptions and safety margin.
+3. **Unit tests:** Write JUnit tests for `SignedTimestampV1.parse` and `isFresh` covering boundaries, leading zeros, negative timestamps, and overflow.
+4. **Atomic claim:** Build a fake store with atomic `putIfAbsentWithTtl`, proving first claim succeeds and subsequent claims fail.
+5. **Redis integration:** Call `SET key value NX EX ttl` from a Java Redis client, verify duplicates do not reset TTL, and run a real concurrency test.
+6. **Failure modes:** Simulate Redis outages, timeouts with indeterminate outcomes, memory eviction, and cross-region replication lag. Propose fail-closed handling.
+7. **Gateway retries:** A gateway retries an exact signed request after losing the response; explain why the replay gate rejects it and how idempotency/operation status resolves business state.
+8. **Rotation:** During k2/k3 overlap, design a key-ID-scoped nonce namespace and verify requests signed with a revoked key cannot be accepted after nonce entries expire.
+9. **Authorization:** Tenant A's client sends a valid HMAC, fresh nonce, and valid timestamp targeting tenant B's order; pinpoint the mandatory permission-denial step.
 
-## 22. Checklist triển khai Nonce expiration
+## 22. Nonce Expiration Implementation Checklist
 
-- [ ] Signed timestamp và nonce là thành phần của canonical request được HMAC bảo vệ.
-- [ ] Key ID, algorithm, audience và secret được tra từ key registry đáng tin, không do client tự quyết.
-- [ ] Nonce có format rõ và nguồn tạo đủ ngẫu nhiên/unique.
-- [ ] Freshness window nêu rõ max past age và allowed future skew.
-- [ ] Các biên timestamp inclusive/exclusive được định nghĩa và test.
-- [ ] TTL nonce bao phủ **max past age + future skew + margin** hoặc deadline tương đương đã kiểm chứng.
-- [ ] Clock drift, multiple nodes và store clock được tính vào margin thực tế.
-- [ ] Không cho client tự hạ TTL bằng header bất kỳ.
-- [ ] Luôn kiểm freshness, kể cả khi nonce entry không còn trong store.
-- [ ] Nonce được claim **sau khi HMAC hợp lệ** và freshness đã qua.
-- [ ] Claim có tính nguyên tử cùng expiration: `SET ... NX EX ...` hoặc tương đương.
-- [ ] Duplicate nonce bị từ chối, không gia hạn TTL tùy tiện.
-- [ ] Replay namespace có audience, credential/key ID và nonce, không nhập nhằng delimiter.
-- [ ] Mọi verifier trong scope dùng một replay authority có consistency phù hợp.
-- [ ] Không dùng local-only cache khi có nhiều nodes trừ khi có routing/coordination được chứng minh.
-- [ ] Redis eviction/outage/timeouts không mở bypass; có metrics, capacity plan và fail-closed policy.
-- [ ] Key rotation/revocation không xóa replay records quá sớm trong overlap.
-- [ ] Gateway retry, proxy rewrite và HTTP signing boundary có policy rõ ràng.
-- [ ] Idempotency key/event ID được bảo vệ và lưu riêng theo yêu cầu nghiệp vụ.
-- [ ] Authorization theo principal/action/resource/tenant diễn ra độc lập với MAC/replay.
-- [ ] Có unit boundary tests, atomic concurrency tests, storage integration tests và end-to-end gateway tests.
+- [ ] Signed timestamp and nonce are part of the HMAC-protected canonical request.
+- [ ] Key ID, algorithm, audience, and secret are looked up from a trusted key registry, never decided by the client.
+- [ ] Nonce has an explicit format and sufficiently random/unique generation source.
+- [ ] Freshness window explicitly specifies max past age and allowed future skew.
+- [ ] Inclusive/exclusive timestamp boundaries are defined and tested.
+- [ ] Nonce TTL covers **max past age + future skew + margin** or an equivalent verified deadline.
+- [ ] Clock drift, multiple nodes, and store clock are accounted for in the real margin.
+- [ ] Clients cannot shorten TTL via any header.
+- [ ] Freshness is always checked, even when the nonce entry is no longer in the store.
+- [ ] Nonce is claimed **after valid HMAC** and freshness pass.
+- [ ] Claim is atomic alongside expiration: `SET ... NX EX ...` or equivalent.
+- [ ] Duplicate nonces are rejected without arbitrarily extending TTL.
+- [ ] Replay namespace includes audience, credential/key ID, and nonce without delimiter ambiguity.
+- [ ] All verifiers in scope share one replay authority with appropriate consistency.
+- [ ] No local-only caches across multiple nodes unless proven routing/coordination guarantees apply.
+- [ ] Redis eviction/outages/timeouts never open bypasses; metrics, capacity plans, and fail-closed policies exist.
+- [ ] Key rotation/revocation never purges replay records prematurely during overlap.
+- [ ] Gateway retries, proxy rewrites, and HTTP signing boundaries have explicit policies.
+- [ ] Idempotency keys/event IDs are protected and stored separately per business requirements.
+- [ ] Authorization by principal/action/resource/tenant runs independently of MAC/replay.
+- [ ] Unit boundary tests, atomic concurrency tests, storage integration tests, and end-to-end gateway tests exist.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. **Nonce expiration là gì?** Thời điểm server được phép quên rằng một nonce đã dùng, không phải timestamp expiration của request.
-2. **HMAC hợp lệ có ngăn replay nguyên request không?** Không; cùng message và secret cho cùng tag.
-3. **Vì sao nonce cần nằm trong dữ liệu ký?** Để attacker không thay nonce mà vẫn giữ tag cũ.
-4. **Tại sao TTL bằng maxPastAge có thể thiếu?** Vì future skew cho phép timestamp trong tương lai; freshness còn kéo dài tối đa `A+F` từ lần nhận sớm nhất.
-5. **Với `A=300,F=30` và timestamp tại future bound, khi nào request hết fresh?** Tại thời điểm server vượt `t_s+300`, nếu policy inclusive.
-6. **Nonce TTL có phải giá trị do client quyết định không?** Không; server phải áp min retention theo contract/trust policy.
-7. **Vì sao phải kiểm timestamp ngay cả khi replay key đã hết hạn?** Vì store không đủ thông tin để quyết định request còn fresh hay không.
-8. **Tại sao phải dùng atomic put-if-absent?** Để hai verifier không cùng chấp nhận một nonce chưa từng thấy.
-9. **Redis `SET NX EX` giúp gì?** Kết hợp insert-only-if-absent và TTL trong một thao tác nguyên tử.
-10. **Có thể dùng cache local trên mỗi JVM trong hệ thống nhiều nodes không?** Không đủ nếu replay có thể đến node khác.
-11. **Vì sao eviction nguy hiểm?** Nó có thể xóa nonce trước TTL và mở lại replay gap.
-12. **Có nên reset TTL mỗi lần replay không?** Không; duplicate phải reject và giữ nguyên expiration.
-13. **Nếu replay store timeout, có nên bỏ qua check không?** Với API nhạy cảm, không; fail closed.
-14. **Nonce có thay idempotency key không?** Không; nonce bảo vệ request replay, idempotency bảo vệ tác động nghiệp vụ trùng.
-15. **Key đã revoked nhưng nonce hết TTL có được chấp nhận không?** Không; key policy phải từ chối độc lập.
-16. **HMAC đúng, nonce mới, timestamp fresh có cho quyền truy cập tenant khác không?** Không; authorization riêng vẫn bắt buộc.
+1. **What is nonce expiration?** The point at which the server is permitted to forget a nonce was used—not the request's timestamp expiration.
+2. **Does a valid HMAC prevent verbatim request replay?** No; identical message and secret yield the identical tag.
+3. **Why must nonces be inside signed data?** So attackers cannot swap nonces while keeping the old tag valid.
+4. **Why can a TTL equal to maxPastAge be too short?** Because future skew allows timestamps in the future; freshness can extend up to `A+F` from earliest receipt.
+5. **With `A=300,F=30` and a timestamp at the future bound, when does the request stop being fresh?** Once the server clock passes `t_s+300`, under an inclusive policy.
+6. **Is nonce TTL chosen by the client?** No; the server must enforce minimum retention per contract/trust policy.
+7. **Why check timestamps even after the replay key expires?** Because the store lacks information to decide whether the request is still fresh.
+8. **Why use atomic put-if-absent?** To prevent two verifiers from both accepting a previously unseen nonce.
+9. **What does Redis `SET NX EX` accomplish?** Combines insert-only-if-absent and TTL in one atomic operation.
+10. **Are per-JVM local caches sufficient in multi-node systems?** Not if replays can reach another node.
+11. **Why is eviction dangerous?** It can delete nonces before TTL expires and reopen the replay gap.
+12. **Should TTL be reset on each replay?** No; duplicates must be rejected while preserving original expiration.
+13. **If the replay store times out, should checks be skipped?** For sensitive APIs, no; fail closed.
+14. **Does a nonce replace an idempotency key?** No; nonces protect against request replay while idempotency protects against duplicate business effects.
+15. **Can a revoked key be accepted after its nonces expire?** No; key policy must reject independently.
+16. **Do valid HMAC, fresh nonce, and fresh timestamp grant access to another tenant?** No; separate authorization remains mandatory.
 
-## 24. Tài liệu tham khảo và hướng đọc tiếp
+## 24. References and Further Reading
 
-- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication.** Cơ chế HMAC dựa trên shared secret.
-- **RFC 4231 — Identifiers and Test Vectors for HMAC-SHA-224/256/384/512.** Known-answer tests để kiểm tra tính HMAC.
-- **RFC 9110 — HTTP Semantics.** Nền tảng method, header fields và request semantics liên quan signed fields.
-- **RFC 3986 — URI Generic Syntax.** Những khác biệt giữa raw/canonical path/query có thể ảnh hưởng HMAC.
-- **Redis SET command documentation.** Tùy chọn `NX` và `EX`/`PX` để ghi nonce cùng TTL nguyên tử.
-- **Java SE 17 — `SecureRandom`, `Clock`, `Instant`, `Mac`, `MessageDigest.isEqual`.** API tạo nonce, xử lý thời gian và xác minh HMAC.
+- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication.** Shared-secret HMAC mechanics.
+- **RFC 4231 — Identifiers and Test Vectors for HMAC-SHA-224/256/384/512.** Known-answer tests for validating HMAC computation.
+- **RFC 9110 — HTTP Semantics.** Foundations of methods, header fields, and request semantics for signed fields.
+- **RFC 3986 — URI Generic Syntax.** Raw vs. canonical path/query nuances affecting HMAC.
+- **Redis SET command documentation.** `NX` and `EX`/`PX` options for atomically writing nonces with TTL.
+- **Java SE 17 — `SecureRandom`, `Clock`, `Instant`, `Mac`, `MessageDigest.isEqual`.** APIs for nonce generation, time handling, and HMAC verification.
 
-**Kết luận:** **Nonce expiration an toàn phải được suy từ toàn bộ cửa sổ mà signed request còn có thể được chấp nhận**, chứ không từ một TTL cache tùy ý. Với freshness policy cho phép tuổi quá khứ `A` và lệch tương lai `F`, TTL cố định bảo thủ thường cần ít nhất `A+F` cộng biên vận hành phù hợp; nếu không, nonce có thể biến mất trong khi request vẫn fresh. Kết hợp TTL đúng với **HMAC bảo vệ timestamp/nonce, atomic shared replay store, clock discipline, key rotation, gateway signing boundary, idempotency và authorization** mới tạo thành cơ chế chống replay đáng tin.
+**Conclusion:** **Safe nonce expiration must be derived from the entire window during which a signed request can still be accepted**, not from an arbitrary cache TTL. For a freshness policy permitting past age `A` and future skew `F`, a conservative fixed TTL generally needs at least `A+F` plus an appropriate operational margin; otherwise, nonces can vanish while requests stay fresh. Combining proper TTLs with **HMAC protecting timestamps/nonces, an atomic shared replay store, clock discipline, key rotation, gateway signing boundaries, idempotency, and authorization** builds a reliable anti-replay defense.

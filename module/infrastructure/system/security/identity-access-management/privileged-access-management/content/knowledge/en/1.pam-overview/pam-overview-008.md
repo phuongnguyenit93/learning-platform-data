@@ -1,355 +1,355 @@
-# Just-enough access
+# Just-Enough Access
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Khái niệm PAM**, just-enough access là cách thiết kế quyền truy cập sao cho mỗi chủ thể có đủ khả năng hoàn thành nhiệm vụ được giao, trong phạm vi cần thiết và với điều kiện sử dụng rõ ràng. Bài học thuộc module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_PRIVILEGED_ACCESS_MANAGEMENT`, áp dụng cho tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm.
+In the **PAM Concepts** chapter, just-enough access is the practice of designing access permissions so every principal has sufficient capability to complete an assigned task, within the necessary scope and under explicit usage conditions. This lesson belongs to module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_PRIVILEGED_ACCESS_MANAGEMENT`, applying to administrative accounts, service accounts, and sensitive infrastructure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển một yêu cầu công việc thành tập hành động và tài nguyên cần được phép truy cập.
-- Phân biệt just-enough access với least privilege, just-in-time và Just Enough Administration.
-- Nhận ra quyền vượt nhu cầu trong vai trò, dữ liệu, credential và đường truy cập gián tiếp.
-- Thiết kế một luồng cấp quyền đủ dùng cho con người hoặc workload.
-- Xác định bằng chứng cần lưu để kiểm toán quyền đã cấp và hỗ trợ ứng phó sự cố.
+- Translate a work request into the set of actions and resources requiring access.
+- Distinguish just-enough access from least privilege, just-in-time, and Just Enough Administration.
+- Spot permissions exceeding need across roles, data, credentials, and indirect access paths.
+- Design a just-enough access flow for humans or workloads.
+- Identify evidence to retain for auditing granted permissions and supporting incident response.
 
-## 1. Just-enough access là gì?
+## 1. What Is Just-Enough Access?
 
-**Just-enough access** nghĩa là cấp đủ quyền truy cập cho một nhiệm vụ hợp lệ, đồng thời giới hạn những khả năng không cần thiết cho nhiệm vụ đó. Điểm xuất phát là công việc cần hoàn thành, thay vì tên vai trò có sẵn như `Administrator`, `Owner` hoặc `Superuser`.
+**Just-enough access** means granting sufficient access rights for a legitimate task while restricting capabilities unnecessary for that task. The starting point is the work to be completed rather than pre-existing role names like `Administrator`, `Owner`, or `Superuser`.
 
-Ví dụ, một kỹ sư cần xem trạng thái và khởi động lại dịch vụ đặt hàng. Nhu cầu đó không tự tạo ra lý do để kỹ sư có thể sửa chính sách mạng, tạo tài khoản quản trị, đọc dữ liệu khách hàng hoặc xóa bản sao lưu. Một quyền có thể thuận tiện cho vận hành nhưng vẫn vượt nhu cầu của công việc.
+For instance, an engineer needs to view status and restart an ordering service. That need creates no reason for the engineer to edit network policies, create admin accounts, read customer data, or delete backups. A permission may be operationally convenient yet still exceed job requirements.
 
-Để mô tả quyền đủ dùng, cần trả lời ít nhất sáu câu hỏi:
+To describe just-enough access, answer at least six questions:
 
-| Chiều kiểm soát | Câu hỏi cần trả lời | Ví dụ minh họa |
+| Control Dimension | Question to Answer | Illustrative Example |
 |---|---|---|
-| Chủ thể | Ai hoặc workload nào cần truy cập? | Kỹ sư trực ca hoặc pipeline triển khai cụ thể |
-| Hành động | Cần làm gì? | Xem trạng thái và khởi động lại dịch vụ A |
-| Tài nguyên | Được làm trên đối tượng nào? | Hai máy thuộc nhóm vận hành dịch vụ A |
-| Dữ liệu | Được xem hoặc thay đổi phần dữ liệu nào? | Nhật ký đã che trường nhạy cảm của dịch vụ A |
-| Điều kiện | Trong hoàn cảnh nào quyền được dùng? | Có yêu cầu hợp lệ, xác thực theo chính sách và nguồn truy cập được chấp nhận |
-| Thời hạn | Khi nào quyền bắt đầu và kết thúc? | Cửa sổ xử lý sự cố đã được duyệt |
+| Principal | Which human or workload needs access? | On-call engineer or specific deployment pipeline |
+| Action | What needs to be done? | View status and restart service A |
+| Resource | On which targets? | Two hosts belonging to service A's operations group |
+| Data | Which slice of data may be viewed or changed? | Logs of service A with sensitive fields masked |
+| Conditions | Under what circumstances may permissions be used? | Valid request, policy-compliant auth, and accepted access source |
+| Duration | When does access start and end? | Approved incident handling window |
 
-Chiều thời hạn thường được thực hiện bằng JIT. Nó bổ sung cho việc giới hạn phạm vi, nhưng một quyền tồn tại ngắn vẫn có thể quá rộng. Trong bài học này, trọng tâm là xác định **đủ quyền để làm việc gì**, rồi đặt quyền đó vào vòng đời truy cập có kiểm soát của PAM.
+The duration dimension is typically implemented using JIT. It complements scope restriction, though short-lived permissions can still be overly broad. In this lesson, the focus is defining **just enough permission to do what**, then placing those permissions inside PAM's controlled access lifecycle.
 
-Không có một vai trò nhỏ nhất phù hợp cho mọi người hoặc mọi hệ thống. Tập quyền đủ dùng phụ thuộc công việc, kiến trúc, công nghệ đích và cách các quyền kết hợp với nhau.
+No single minimal role fits every person or every system. The sufficient permission set depends on the task, architecture, target technology, and how permissions combine.
 
-## 2. Quan hệ với least privilege, JIT và JEA
+## 2. Relationship to Least Privilege, JIT, and JEA
 
-| Khái niệm | Nội dung chính | Ví dụ | Giới hạn nếu đứng riêng |
+| Concept | Core Idea | Example | Limit If Standing Alone |
 |---|---|---|---|
-| Least privilege | Nguyên tắc chỉ cấp quyền cần thiết | Bỏ quyền xóa dữ liệu khỏi vai trò chỉ cần đọc | Cần cách chuyển nguyên tắc thành chính sách và cơ chế thực thi cụ thể |
-| Just-enough access | Cách thiết kế quyền truy cập đủ cho nhiệm vụ | Vai trò chỉ được vận hành dịch vụ A và đọc phần log phục vụ nhiệm vụ | Vẫn cần quản lý thời hạn, danh tính, credential và bằng chứng |
-| Just-in-time — JIT | Cấp hoặc kích hoạt quyền vào thời điểm cần, trong thời hạn phù hợp | Kích hoạt vai trò xử lý sự cố trong 30 phút | Vai trò được kích hoạt vẫn có thể quá rộng |
-| Just Enough Administration — JEA | Giới hạn khả năng quản trị vào những thao tác cần thiết | Một giao diện quản trị chỉ công bố các thao tác đã chọn | Cần bảo vệ cả cấu hình, tham số và các khả năng gián tiếp |
+| Least privilege | Principle of granting only necessary permissions | Removing delete rights from a read-only role | Needs ways to translate principle into concrete policies and enforcement |
+| Just-enough access | Designing access permissions sufficient for the task | Role only operates service A and reads task-relevant log portions | Still requires managing duration, identity, credentials, and evidence |
+| Just-in-time — JIT | Granting or activating permissions when needed, for an appropriate duration | Activating incident response role for 30 minutes | Activated role can still be overly broad |
+| Just Enough Administration — JEA | Limiting administrative capability to necessary operations | An admin interface exposing only selected operations | Must also protect configurations, parameters, and indirect capabilities |
 
-Trong thực tế, cách dùng thuật ngữ có thể khác nhau giữa các giải pháp. **JEA** còn là tên một công nghệ quản trị cụ thể trong PowerShell. Không nên mặc định rằng mọi mô hình just-enough access đều là triển khai PowerShell JEA, hoặc một tên tính năng đã chứng minh quyền thực tế đủ hẹp.
+In practice, terminology varies across solutions. **JEA** is also the name of a specific administration technology in PowerShell. Do not assume every just-enough access model is a PowerShell JEA deployment, nor that a feature name guarantees effective permissions are narrow enough.
 
-Ví dụ đối chiếu:
+Comparative example:
 
-- Cấp toàn quyền quản trị trong 15 phút: có giới hạn thời gian, nhưng chưa chứng minh phạm vi quyền phù hợp.
-- Cấp quyền khởi động lại đúng dịch vụ A vô thời hạn: đã thu hẹp hành động, nhưng vẫn còn quyền thường trực cần được xem xét.
-- Cấp quyền khởi động lại dịch vụ A trong cửa sổ đã duyệt, có xác thực và bằng chứng: phối hợp được phạm vi quyền với thời gian sử dụng.
+- Granting full admin rights for 15 minutes: time-bounded, but does not prove permission scope is appropriate.
+- Granting permission to restart only service A indefinitely: actions are narrowed, yet standing rights remain needing review.
+- Granting permission to restart service A within an approved window, with authentication and evidence: aligns permission scope with usage duration.
 
-Các khoảng thời gian trên chỉ minh họa. Chính sách thực tế cần dựa trên nhiệm vụ và mức rủi ro.
+The durations above are illustrative. Actual policies must depend on task and risk level.
 
-## 3. Vì sao vai trò có tên hợp lý vẫn có thể vượt nhu cầu?
+## 3. Why Can a Sensibly Named Role Still Exceed Need?
 
-Một vai trò có thể chứa quyền thừa do được tạo cho nhiều nhóm công việc, kế thừa từ một vai trò cha hoặc được mở rộng dần sau các sự cố. Tên vai trò mô tả ý định, còn **quyền hiệu lực** mới cho biết khả năng thực tế của chủ thể.
+A role can accumulate excess permissions because it was built for multiple job groups, inherited from a parent role, or gradually expanded after incidents. A role name describes intent, while **effective permissions** reveal the principal's actual capabilities.
 
-Một người dùng có thể nhận quyền từ nhiều nguồn:
+A user can acquire permissions from multiple sources:
 
-- Vai trò được gán trực tiếp.
-- Thành viên nhóm và nhóm lồng nhau, nếu nền tảng hỗ trợ.
-- Chính sách trên tài nguyên.
-- Credential hoặc danh tính khác mà người đó được phép sử dụng.
-- Khả năng chuyển vai trò, ủy quyền hoặc mạo danh theo cơ chế của hệ thống.
-- Khả năng sửa cấu hình, script hoặc chính sách dẫn đến thao tác đặc quyền ở bước sau.
+- Directly assigned roles.
+- Group memberships and nested groups, if supported by the platform.
+- Resource-level policies.
+- Other credentials or identities the person is permitted to use.
+- Role-switching, delegation, or impersonation capabilities per system mechanisms.
+- Ability to modify configurations, scripts, or policies leading to privileged operations later.
 
-Không có một công thức cộng quyền chung cho tất cả công nghệ. Có nền tảng áp dụng điều kiện, ranh giới quyền hoặc quy tắc từ chối theo cách riêng. Việc đánh giá cần theo cơ chế phân quyền của hệ thống đích và được kiểm chứng bằng hoạt động thực tế phù hợp.
+There is no universal permission addition formula across all technologies. Platforms apply conditions, permission boundaries, or deny rules in their own ways. Assessment must follow the target system's authorization model and be verified through suitable practical checks.
 
-### Ví dụ về quyền kết hợp
+### Example of Combined Permissions
 
-Một tài khoản không được quyền triển khai trực tiếp vào sản xuất nhưng có thể sửa pipeline sẽ chạy dưới danh tính triển khai sản xuất. Nếu không có kiểm soát bổ sung, khả năng sửa pipeline có thể tạo đường tác động tới sản xuất.
+An account lacks direct deployment rights to production yet can edit a pipeline running under a production deployment identity. Without extra controls, pipeline editability can create an impact path to production.
 
-Tương tự, quyền khởi động lại dịch vụ không còn hẹp như dự kiến nếu người sử dụng đồng thời sửa được tệp thực thi của dịch vụ đó. Do vậy, cần đánh giá cả **quyền trực tiếp** và **những khả năng mà tổ hợp quyền tạo ra**.
+Similarly, permission to restart a service is no longer as narrow as intended if the operator can also modify that service's executable. Therefore, evaluate both **direct permissions** and **capabilities created by permission combinations**.
 
-## 4. Bắt đầu bằng mô tả nhiệm vụ có thể kiểm chứng
+## 4. Start with a Verifiable Task Description
 
-Yêu cầu như “cần quyền admin để hỗ trợ” quá rộng để thiết kế just-enough access. Một yêu cầu hữu ích cần nêu mục tiêu, đối tượng, thao tác, đầu ra mong đợi và những bước cần thực hiện.
+A request like "need admin access to support" is too broad to design just-enough access. A useful request should state objective, target, operations, expected output, and required steps.
 
-Ví dụ:
+Example:
 
 ```text
-Nhiệm vụ: khôi phục hoạt động dịch vụ order-api bị treo.
-Người thực hiện: kỹ sư trực ca thuộc nhóm vận hành dịch vụ.
-Tài nguyên: order-api trên hai máy sản xuất đã xác định.
-Hành động cần thiết:
-  - Xem trạng thái dịch vụ.
-  - Xem log chẩn đoán đã giới hạn phạm vi.
-  - Khởi động lại dịch vụ.
-Kết quả: dịch vụ hoạt động trở lại và kiểm tra sức khỏe thành công.
-Thời hạn truy cập: cửa sổ xử lý sự cố đã được duyệt.
-Bằng chứng: mã sự cố, quyết định cấp quyền, sự kiện thao tác và thu hồi.
+Task: recover stalled order-api service.
+Executor: on-call engineer from service operations team.
+Resources: order-api on two designated production hosts.
+Required actions:
+  - View service status.
+  - View scope-restricted diagnostic logs.
+  - Restart service.
+Outcome: service operates again and health checks pass.
+Access duration: approved incident handling window.
+Evidence: incident ID, grant decision, operation events, and revocation.
 ```
 
-Sau đó tách yêu cầu thành các quyền cụ thể:
+Then decompose the request into concrete permissions:
 
-| Bước công việc | Quyền cần xem xét | Điều không tự động được cấp |
+| Task Step | Permission to Consider | What Is Not Automatically Granted |
 |---|---|---|
-| Xác định tình trạng | Đọc trạng thái của đúng dịch vụ | Đọc mọi cấu hình hoặc secret trên máy |
-| Chẩn đoán | Đọc log trong phạm vi cần thiết | Xuất toàn bộ dữ liệu khách hàng |
-| Khôi phục dịch vụ | Khởi động lại đối tượng đã xác định | Dừng các dịch vụ khác hoặc khởi động lại toàn máy |
-| Xác nhận kết quả | Đọc chỉ số sức khỏe liên quan | Thay đổi cơ chế giám sát hoặc xóa cảnh báo |
+| Determine condition | Read status of the exact service | Reading all configs or secrets on the host |
+| Diagnose | Read logs within needed scope | Exporting all customer data |
+| Recover service | Restart designated target | Stopping other services or rebooting the entire host |
+| Verify outcome | Read relevant health metrics | Altering monitoring mechanisms or deleting alerts |
 
-Không phải mọi thao tác trong mô tả nghiệp vụ đều tương ứng với một quyền riêng trên công nghệ đích. Nếu nền tảng chỉ cung cấp quyền quá rộng, cần xem xét giao diện trung gian, tự động hóa tác vụ hoặc kiểm soát bù, thay vì gọi quyền đó là tối thiểu chỉ vì chưa tìm được cách khác.
+Not every operation in a business description maps cleanly to an individual permission on target technology. If the platform only offers overly broad permissions, evaluate an intermediary interface, task automation, or compensating controls rather than calling that permission minimal simply because no alternative was found.
 
-## 5. Thiết kế một chính sách quyền đủ dùng
+## 5. Designing a Just-Enough Permission Policy
 
-Một chính sách cần diễn đạt được điều kiện cho phép và được thực thi tại các điểm phù hợp. Ví dụ dưới đây chỉ mô tả logic, không phải cú pháp của một sản phẩm PAM:
+A policy must express allowance criteria and be enforced at appropriate points. The example below describes logic only, not syntax of a PAM product:
 
 ```text
-CHÍNH SÁCH MINH HỌA
+ILLUSTRATIVE POLICY
 
-Chủ thể:
-  kỹ sư đủ điều kiện thuộc nhóm vận hành order-api
+Principal:
+  eligible engineers in the order-api operations group
 
-Tài nguyên:
-  các mã định danh máy chủ đã được duyệt cho order-api
+Resources:
+  approved host identifiers for order-api
 
-Thao tác:
+Operations:
   service.status(order-api)
   service.restart(order-api)
-  logs.read(order-api, phạm_vi_được_duyệt, dữ_liệu_đã_che)
+  logs.read(order-api, approved_scope, masked_data)
 
-Điều kiện:
-  xác thực đáp ứng yêu cầu của tổ chức
-  có yêu cầu truy cập hợp lệ gắn với công việc
-  nguồn kết nối đáp ứng chính sách
-  quyết định phê duyệt phù hợp mức rủi ro
-  đang trong cửa sổ truy cập được cấp
+Conditions:
+  authentication meets organizational requirements
+  valid access request tied to work item
+  connection source meets policy
+  approval decision matches risk level
+  within granted access window
 
-Mặc định:
-  không cho phép các thao tác và tài nguyên ngoài phạm vi này
+Default:
+  deny operations and resources outside this scope
 
-Kết thúc:
-  thu hồi quyền, xử lý phiên/token còn hiệu lực và lưu bằng chứng
+Termination:
+  revoke permissions, handle active sessions/tokens, and store evidence
 ```
 
-Có ba điểm cần làm rõ khi chuyển mô hình này thành cấu hình thực:
+Three points require clarification when converting this model into real configuration:
 
-**Một là, chọn tài nguyên bằng định danh đáng tin cậy.** Một bộ lọc dựa trên tên hoặc nhãn có thể mở rộng phạm vi nếu chủ thể được phép tự sửa chính tên hoặc nhãn đó. Quyền thay đổi điều kiện lựa chọn tài nguyên cũng cần được quản lý.
+**First, select resources via trustworthy identifiers.** Name- or tag-based filters can widen scope if the principal can alter those names or tags themselves. Permissions to modify resource selection criteria must also be governed.
 
-**Hai là, giới hạn tham số và dữ liệu đầu vào.** Cho phép chạy một thao tác quản trị với tham số tùy ý có thể tạo nhiều khả năng hơn dự kiến. Cần kiểm soát cách tham số được kiểm tra, cách lệnh hoặc API được gọi và những đối tượng mà thao tác có thể tham chiếu.
+**Second, constrain parameters and input data.** Allowing an administrative operation with arbitrary parameters can unlock far more capability than intended. Control how parameters are validated, how commands or APIs are invoked, and which targets operations can reference.
 
-**Ba là, bảo vệ chính sách khỏi tự sửa đổi.** Chủ thể sử dụng quyền không nên tự thay đổi vai trò, giao diện quản trị hoặc danh sách tài nguyên được cho phép để mở rộng quyền của mình.
+**Third, protect policies from self-modification.** Principals using permissions should not be able to edit their own roles, admin interfaces, or permitted resource lists to expand their rights.
 
-## 6. Chọn cơ chế thực thi theo khả năng của hệ thống
+## 6. Choosing Enforcement Mechanisms by System Capability
 
-Just-enough access có thể được thực hiện bằng nhiều cơ chế phối hợp.
+Just-enough access can be realized through multiple coordinated mechanisms.
 
-### 6.1. Vai trò chuyên biệt trên hệ thống đích
+### 6.1. Purpose-Built Roles on Target Systems
 
-Nếu hệ thống hỗ trợ quyền đủ chi tiết, có thể tạo vai trò theo nhiệm vụ và gán cho danh tính cá nhân hoặc workload. Đây là cách đưa giới hạn gần tài nguyên, nơi các hành động thực sự diễn ra.
+If the system supports sufficiently granular permissions, create task-based roles and assign them to personal or workload identities. This places boundaries close to resources where actions actually execute.
 
-RBAC phù hợp để gom các quyền ổn định theo nhiệm vụ. Các điều kiện theo thuộc tính hoặc ngữ cảnh có thể bổ sung phạm vi tài nguyên, môi trường hoặc điều kiện sử dụng khi nền tảng hỗ trợ. Không nên giả định chỉ cần tạo một vai trò mới là quyền cũ, quyền nhóm hoặc đường ủy quyền khác đã biến mất.
+RBAC fits grouping stable task-based permissions. Attribute- or context-based conditions can add resource, environment, or usage condition scoping when supported by the platform. Do not assume merely creating a new role removes old rights, group permissions, or other delegation paths.
 
-### 6.2. Giao diện quản trị có giới hạn
+### 6.2. Constrained Administrative Interfaces
 
-Một cổng hoặc API quản trị có thể chỉ cung cấp thao tác định trước như xem trạng thái hoặc khởi động lại một dịch vụ. Danh tính thực thi phía sau có thể cần quyền mạnh hơn người yêu cầu.
+An admin portal or API may expose only predefined actions such as viewing status or restarting a service. The underlying executing identity may need stronger rights than the requester.
 
-Khi đó, cần bảo vệ giao diện trung gian như một thành phần đặc quyền: kiểm tra danh tính và tham số, giới hạn tài nguyên, ngăn sửa tác vụ và lưu liên kết giữa người yêu cầu với hoạt động tại đích. Nếu người dùng vẫn truy cập trực tiếp bằng danh tính thực thi rộng quyền, giới hạn tại giao diện có thể bị bỏ qua.
+In that case, protect the intermediary interface as a privileged component: validate identity and parameters, restrict resources, prevent job tampering, and preserve links between the requester and target activity. If users can still access directly using the broad executing identity, interface limits can be bypassed.
 
-### 6.3. Tự động hóa một tác vụ đã được kiểm soát
+### 6.3. Automating a Controlled Task
 
-Với công việc lặp lại, một workflow định sẵn có thể giảm nhu cầu cấp shell quản trị cho con người. Ví dụ, người vận hành yêu cầu khởi động lại dịch vụ qua một tác vụ có kiểm tra điều kiện và báo kết quả.
+For repetitive work, a predefined workflow can reduce the need to grant humans administrative shells. For instance, an operator requests a service restart via a job that checks conditions and reports results.
 
-Danh tính chạy workflow vẫn phải có quyền phù hợp. Người yêu cầu không nên tự sửa mã tác vụ hoặc cấu hình thực thi để biến một workflow hẹp thành công cụ quản trị tùy ý.
+The workflow runner identity still needs appropriate permissions. Requesters must not be able to edit job code or execution configs to turn a narrow workflow into an arbitrary admin tool.
 
-### 6.4. Vault và môi giới phiên
+### 6.4. Vaults and Session Brokers
 
-Vault hỗ trợ bảo vệ credential, còn môi giới phiên có thể giúp kết nối đến tài nguyên mà người dùng không cần biết secret. Các thành phần này hỗ trợ just-enough access, nhưng việc giấu mật khẩu không tự thu hẹp quyền của phiên.
+Vaults help protect credentials, while session brokers can connect users to resources without revealing secrets. These components support just-enough access, though hiding a password does not automatically narrow session permissions.
 
-Nếu tài khoản đích là quản trị toàn phần, cần đánh giá cơ chế nào thực sự giới hạn hành động trong phiên. Khả năng ghi hình hoặc ghi lệnh cung cấp bằng chứng; khả năng đó không đồng nghĩa với việc mọi hành động ngoài phạm vi đều bị chặn.
+If the target account holds full admin rights, assess which mechanism actually restricts in-session actions. Video or command recording provides evidence; that capability does not mean out-of-scope actions are blocked.
 
-## 7. Kiểm soát dữ liệu cũng là kiểm soát đặc quyền
+## 7. Data Control Is Also Privilege Control
 
-Quyền chỉ đọc có thể mang tác động rất lớn nếu cho phép truy cập secret, khóa giải mã, bản sao lưu hoặc dữ liệu khách hàng. Vì vậy, thiết kế quyền đủ dùng phải xét cả nội dung được đọc và khả năng xuất dữ liệu.
+Read-only permissions can carry major impact if they expose secrets, decryption keys, backups, or customer data. Therefore, just-enough access design must examine both readable content and data export capabilities.
 
-Ví dụ, hỗ trợ điều tra lỗi ứng dụng có thể cần mã lỗi và mã giao dịch, nhưng chưa chắc cần toàn bộ thông tin cá nhân trong bản ghi. Một giao diện chẩn đoán có thể cung cấp dữ liệu đã che trường nhạy cảm, giới hạn khoảng thời gian và giới hạn dịch vụ.
+For example, supporting app troubleshooting may need error codes and transaction IDs without requiring full personal details in records. A diagnostic interface can serve masked sensitive fields, bounded time ranges, and specific services.
 
-Cần kiểm tra các hành động có vẻ phụ trợ:
+Inspect seemingly auxiliary actions:
 
-- Có thể tải toàn bộ tập log thay vì xem phần cần thiết không?
-- Có thể đọc bản sao lưu để lấy dữ liệu ngoài phạm vi được duyệt không?
-- Có thể gọi chức năng xuất dữ liệu hoặc xem phiên bản cũ của secret không?
-- Có thể đọc cấu hình chứa credential để truy cập một hệ thống khác không?
+- Can users download entire log sets instead of viewing the required slice?
+- Can they read backups to extract data outside approved scope?
+- Can they invoke data export features or view older secret versions?
+- Can they read configs containing credentials to access another system?
 
-Khi log hoặc bản ghi phiên chứa dữ liệu nhạy cảm, chính quyền xem bằng chứng cũng phải được giới hạn. Người có thể kiểm toán một phiên không mặc nhiên cần biết mọi secret xuất hiện trong phiên đó.
+When logs or session recordings contain sensitive data, evidence viewing permissions themselves must be limited. Someone authorized to audit a session does not inherently need to see every secret appearing inside that session.
 
-## 8. Áp dụng cho tài khoản dịch vụ và workload
+## 8. Applying to Service Accounts and Workloads
 
-Một dịch vụ chạy liên tục hoặc pipeline tự động không có cùng cách tương tác với hệ thống phê duyệt như con người. Just-enough access vẫn áp dụng, nhưng chính sách được gắn vào danh tính máy, nhiệm vụ tự động và điều kiện thực thi.
+A continuously running service or automated pipeline does not interact with approval systems the same way humans do. Just-enough access still applies, with policies attached to machine identities, automated tasks, and execution conditions.
 
-### Ví dụ: pipeline triển khai vào staging
+### Example: Pipeline Deploying to Staging
 
-Giả sử một pipeline chỉ cần triển khai `order-api` vào staging:
+Suppose a pipeline only needs to deploy `order-api` to staging:
 
-| Thành phần | Thiết kế quyền đủ dùng |
+| Component | Just-Enough Access Design |
 |---|---|
-| Danh tính | Danh tính workload riêng cho luồng triển khai đã xác định |
-| Hành động | Cập nhật đúng ứng dụng và đọc trạng thái triển khai cần thiết |
-| Tài nguyên | Môi trường staging của order-api |
-| Ranh giới | Không có quyền cấp vai trò, sửa cơ chế tin cậy hoặc triển khai sản xuất |
-| Credential | Ưu tiên cơ chế cấp credential ngắn hạn phù hợp nếu nền tảng hỗ trợ |
-| Bằng chứng | Mã lần chạy, danh tính workload, phiên bản artifact, tài nguyên đích và kết quả |
+| Identity | Dedicated workload identity for the defined deployment flow |
+| Actions | Update the exact app and read necessary deployment status |
+| Resources | Staging environment of order-api |
+| Boundaries | No rights to grant roles, edit trust mechanisms, or deploy to production |
+| Credentials | Prefer appropriate short-lived credential issuance if platform supports it |
+| Evidence | Run ID, workload identity, artifact version, target resource, and outcome |
 
-Nếu nền tảng cho phép, credential cần được giới hạn cho bên nhận dự kiến và phạm vi sử dụng phù hợp. Token ngắn hạn chỉ giảm thời gian bị lợi dụng; token có thể triển khai toàn bộ môi trường vẫn rộng hơn nhu cầu của pipeline này.
+Where platforms permit, credentials must be scoped to intended recipients and appropriate usage boundaries. Short-lived tokens only reduce abuse windows; a token able to deploy across an entire environment remains broader than this pipeline needs.
 
-Cần đánh giá cả người hoặc workload có quyền sửa pipeline. Một ranh giới triển khai có thể mất tác dụng nếu cùng chủ thể được tự thay đổi cấu hình tin cậy, danh tính thực thi hoặc bước cấp credential.
+Also evaluate who or what workload can edit the pipeline. A deployment boundary can lose effectiveness if the same principal can modify trust configs, executing identity, or credential issuance steps.
 
-### Tài khoản dịch vụ dùng credential tĩnh
+### Service Accounts Using Static Credentials
 
-Với hệ thống cũ cần mật khẩu hoặc khóa dài hạn, nên có tài khoản riêng theo mục đích và chủ sở hữu rõ ràng. Vault, luân chuyển credential và kiểm tra phụ thuộc hỗ trợ kiểm soát vòng đời, còn giới hạn quyền trên đích quyết định tài khoản đó thực sự làm được gì.
+For legacy systems needing long-lived passwords or keys, maintain dedicated purpose-specific accounts with clear owners. Vaulting, credential rotation, and dependency checks help manage lifecycles, while target-side permission limits decide what the account can genuinely do.
 
-Khi luân chuyển, cần xác định những nơi đang sử dụng credential, cập nhật chúng theo khả năng công nghệ và kiểm tra tác vụ vẫn hoạt động. Credential cũ phải được vô hiệu hóa theo thiết kế. Luân chuyển thành công không chứng minh phạm vi quyền đã đúng; đây là hai yêu cầu cần được kiểm chứng riêng.
+During rotation, identify consumers using the credential, update them per technology capabilities, and verify tasks keep working. Old credentials must be invalidated as designed. Successful rotation does not prove permission scope is right; these are two separate requirements needing independent verification.
 
-## 9. Vòng đời của một quyền đủ dùng trong PAM
+## 9. Lifecycle of a Just-Enough Permission in PAM
 
 ```mermaid
 flowchart TD
-    A[Kiểm kê danh tính, quyền và chủ sở hữu] --> B[Mô tả nhiệm vụ cụ thể]
-    B --> C[Xác định hành động, tài nguyên và dữ liệu cần thiết]
-    C --> D[Thiết kế vai trò và điều kiện truy cập]
-    D --> E[Kiểm chứng quyền hiệu lực và đường truy cập khác]
-    E --> F[Cấp hoặc kích hoạt quyền theo yêu cầu hợp lệ]
-    F --> G[Thực hiện tác vụ và thu thập bằng chứng]
-    G --> H[Thu hồi quyền và xử lý phiên/token]
-    H --> I[Rà soát kết quả và quyền không còn cần]
+    A[Inventory identities, permissions, and owners] --> B[Describe concrete task]
+    B --> C[Identify needed actions, resources, and data]
+    C --> D[Design roles and access conditions]
+    D --> E[Verify effective permissions and alternate paths]
+    E --> F[Grant or activate permissions on valid request]
+    F --> G[Execute task and collect evidence]
+    G --> H[Revoke permissions and handle sessions/tokens]
+    H --> I[Review outcomes and obsolete permissions]
     I --> B
 ```
 
-Bản kiểm kê nên ghi nhận danh tính, chủ sở hữu, tài nguyên, quyền hiện có, nhiệm vụ liên quan, credential và đường truy cập. Nếu thiếu chủ sở hữu, rất khó xác nhận một quyền còn cần thiết hay chỉ được giữ lại theo thói quen.
+Inventories should record identity, owner, resource, existing permissions, related tasks, credentials, and access paths. Without owners, confirming whether a permission remains necessary or persists out of habit becomes very difficult.
 
-Khi con người đổi vai trò, workload ngừng hoạt động hoặc kiến trúc thay đổi, quyền phải được xem xét lại. Quyền đủ dùng tại thời điểm triển khai có thể thành quyền thừa sau khi chức năng được chuyển sang hệ thống khác.
+When people change roles, workloads retire, or architecture evolves, permissions must be re-evaluated. Permissions sufficient at rollout time may turn into excess permissions after functions migrate to another system.
 
-## 10. Kiểm chứng quyền thực tế bằng hai phía
+## 10. Two-Sided Verification of Actual Permissions
 
-Đánh giá cần xem cả **công việc hợp lệ có thực hiện được không** và **hành động ngoài phạm vi có bị từ chối không**. Chỉ chứng minh đăng nhập thành công hoặc một thao tác đã chạy chưa đủ.
+Evaluation must inspect both **whether valid work succeeds** and **whether out-of-scope actions are denied**. Proving login succeeded or one operation ran is insufficient.
 
-Ma trận minh họa cho vai trò vận hành `order-api`:
+Illustrative matrix for the `order-api` operational role:
 
-| Trường hợp | Kết quả mong đợi | Bằng chứng cần có |
+| Test Case | Expected Outcome | Required Evidence |
 |---|---|---|
-| Xem trạng thái order-api trên máy đã duyệt | Được phép | Danh tính, đích, thao tác và kết quả |
-| Khởi động lại order-api trong cửa sổ truy cập | Được phép | Quyết định cấp quyền và sự kiện tại đích |
-| Khởi động lại dịch vụ khác | Bị từ chối | Kết quả từ chối tại điểm thực thi |
-| Đọc log chứa dữ liệu ngoài phạm vi | Bị từ chối hoặc chỉ trả dữ liệu đã giới hạn theo thiết kế | Chính sách truy cập và kết quả quan sát |
-| Sửa vai trò hoặc cấu hình giao diện quản trị | Bị từ chối | Sự kiện kiểm tra quyền phù hợp |
-| Truy cập cùng máy bằng một credential khác ngoài luồng | Bị chặn nếu chính sách yêu cầu chỉ dùng luồng được kiểm soát | Kiểm tra đường kết nối và quyền của danh tính đích |
-| Tiếp tục thao tác sau khi kết thúc quyền tạm thời | Không còn khả năng thao tác đặc quyền theo yêu cầu thiết kế | Trạng thái quyền, phiên và token liên quan |
+| View order-api status on approved host | Allowed | Identity, target, operation, and result |
+| Restart order-api within access window | Allowed | Grant decision and target event |
+| Restart another service | Denied | Denial outcome at enforcement point |
+| Read logs containing out-of-scope data | Denied or returns only design-limited data | Access policy and observed output |
+| Edit roles or admin interface configs | Denied | Appropriate authorization check event |
+| Access same host using another credential out-of-band | Blocked if policy mandates controlled flow only | Connection path check and target identity rights |
+| Continue operating after temporary grant ends | No remaining privileged capability per design requirements | Permission status, related sessions and tokens |
 
-Các trường hợp cần được thực hiện trong môi trường và phạm vi được phép, ưu tiên kiểm tra không gây tác động hoặc đối tượng thử nghiệm phù hợp. Không thực hiện thao tác phá hủy trên sản xuất chỉ để xác nhận rằng thao tác có bị chặn hay không.
+Test cases should run in authorized environments and scopes, preferring non-destructive checks or suitable test targets. Never run destructive actions in production just to verify they get blocked.
 
-Kết quả kiểm chứng cần phân biệt rõ một hành động bị chặn tại giao diện với một hành động bị từ chối trên tài nguyên đích. Nếu giao diện không có nút xóa nhưng API đích vẫn cho phép xóa bằng cùng credential, quyền thực tế chưa được giới hạn như mong muốn.
+Verification results must distinguish an action blocked in a UI from an action denied on the target resource. If a UI hides a delete button yet the target API still accepts deletion using the same credential, effective permissions are not limited as intended.
 
-### Kiểm tra thời điểm kết thúc
+### Verifying Termination Time
 
-Xóa vai trò, đóng cửa sổ phê duyệt và chấm dứt truy cập có thể là những sự kiện khác nhau. Token đã phát hành hoặc kết nối đang mở có thể tiếp tục hiệu lực tùy cơ chế của hệ thống.
+Removing a role, closing an approval window, and terminating access can be distinct events. Issued tokens or open connections may remain valid depending on system mechanisms.
 
-Cần xác định cách thu hồi, thời hạn token, khả năng ngắt phiên và tình trạng kết nối tại đích. Khi một phần không thể thu hồi ngay, thiết kế phải ghi nhận giới hạn đó cùng biện pháp giảm rủi ro, thay vì coi sự kiện xóa vai trò là bằng chứng toàn bộ truy cập đã dừng.
+Define revocation methods, token lifetimes, session termination capabilities, and connection status at targets. When part of access cannot revoke instantaneously, document that limit alongside risk-mitigating controls rather than treating role deletion events as proof all access stopped.
 
-## 11. Bằng chứng kiểm toán và ứng phó sự cố
+## 11. Audit Evidence and Incident Response
 
-Bằng chứng cần giúp giải thích quyền được cấp có tương ứng với nhiệm vụ hay không. Một chuỗi ghi nhận hữu ích gồm:
+Evidence must help explain whether granted permissions matched the task. A useful recording chain includes:
 
 ```text
-Mã công việc hoặc yêu cầu
-    -> danh tính người hoặc workload
-    -> quyết định cho phép và phiên bản chính sách
-    -> hành động, tài nguyên, điều kiện và thời hạn được cấp
-    -> mã phiên hoặc mã lần chạy
-    -> hoạt động thực tế và kết quả tại đích
-    -> thu hồi quyền, kết thúc phiên/token theo thiết kế
-    -> luân chuyển hoặc vô hiệu hóa credential khi có áp dụng
+Work item or request ID
+    -> human or workload identity
+    -> authorization decision and policy version
+    -> granted actions, resources, conditions, and duration
+    -> session ID or run ID
+    -> actual activity and outcome at target
+    -> permission revocation and session/token termination per design
+    -> credential rotation or invalidation when applicable
 ```
 
-Không đưa giá trị secret vào bằng chứng. Có thể sử dụng mã tham chiếu credential, mã phiên bản an toàn và sự kiện luân chuyển. Cần kiểm soát người được xem, sửa hoặc xuất dữ liệu kiểm toán, đồng thời giữ thời gian giữa các nguồn đủ nhất quán để liên kết diễn biến.
+Exclude secret values from evidence. Use credential reference IDs, safe version IDs, and rotation events. Control who can view, modify, or export audit data, and keep clocks consistent enough across sources to correlate timelines.
 
-Nếu phát hiện hoạt động vượt nhu cầu, quy trình ứng phó cần xem xét cả quyền đang có và những thay đổi đã xảy ra. Một chủ thể từng có thể sửa pipeline, tạo khóa hoặc gán vai trò có thể đã tạo thêm đường truy cập trước khi bị thu hồi quyền ban đầu.
+If out-of-need activity is detected, incident response must inspect both current rights and changes already made. A principal able to edit pipelines, create keys, or assign roles may have created additional access paths before initial permissions were revoked.
 
-Thông tin về nhiệm vụ và tập quyền dự kiến hỗ trợ khoanh vùng: thao tác nào phù hợp công việc, thao tác nào bất thường, tài nguyên nào có thể đã bị tác động và credential nào cần xử lý. Chỉ có bản ghi “đã đăng nhập” thường không đủ để trả lời các câu hỏi đó.
+Information on intended tasks and expected permissions aids containment: which actions match the job, which are anomalous, which resources might be affected, and which credentials need handling. A standalone "logged in" record rarely suffices to answer those questions.
 
-## 12. Ngoại lệ, công việc mới và truy cập khẩn cấp
+## 12. Exceptions, New Tasks, and Emergency Access
 
-Một tập quyền quá hẹp hoặc thiết kế sai có thể khiến công việc hợp lệ thất bại. Cách xử lý là tìm hành động thực sự còn thiếu, đánh giá mức rủi ro và cập nhật phạm vi phù hợp. Không nên tự động giải quyết mọi lỗi bằng cách thêm quyền quản trị toàn phần vào vai trò dùng chung.
+An overly narrow or misdesigned permission set can cause legitimate work to fail. Handle this by finding the truly missing action, assessing risk, and updating the appropriate scope. Do not automatically fix every failure by adding full admin rights into a shared role.
 
-Khi cần ngoại lệ, nên xác định:
+When exceptions are needed, specify:
 
-- Công việc cụ thể và lý do chính sách hiện tại chưa đáp ứng.
-- Phạm vi quyền bổ sung, tài nguyên và dữ liệu có thể bị tác động.
-- Người có thẩm quyền chấp thuận và thời hạn ngoại lệ.
-- Cách theo dõi hoạt động và điều kiện thu hồi.
-- Người chịu trách nhiệm rà soát để quyết định sửa thiết kế hay kết thúc ngoại lệ.
+- The specific task and why current policies do not cover it.
+- Additional permission scope, affected resources, and data.
+- Authorized approver and exception expiration.
+- Activity monitoring method and revocation conditions.
+- Accountable reviewer deciding whether to adjust the design or end the exception.
 
-Truy cập break-glass có thể cần quyền rộng hơn để phục hồi một thành phần đang hỏng. Quy trình vẫn phải xác định người được dùng, điều kiện kích hoạt, bảo quản credential, cảnh báo, bằng chứng và xử lý sau sự kiện. Ngoại lệ khẩn cấp không nên âm thầm trở thành quyền mặc định cho vận hành hằng ngày.
+Break-glass access may need broader permissions to recover a failing component. Workflows must still define eligible users, activation conditions, credential storage, alerts, evidence, and post-incident handling. Emergency exceptions should not quietly become default daily operations rights.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Errors
 
-| Lỗi | Vì sao làm suy yếu quyền đủ dùng? | Hướng xử lý |
+| Error | Why It Weakens Just-Enough Access | Remediation |
 |---|---|---|
-| Cấp vai trò quản trị ngắn hạn rồi coi là đã tối thiểu | Giới hạn thời gian chưa thu hẹp hành động và tài nguyên | Tách nhiệm vụ và xây vai trò phù hợp |
-| Chỉ ẩn nút trên giao diện | Quyền trên API hoặc hệ thống đích có thể vẫn tồn tại | Thực thi kiểm soát ở các điểm truy cập thực tế |
-| Cho phép một công cụ với đầu vào tùy ý | Công cụ có thể thực hiện nhiều khả năng ngoài ý định | Giới hạn chức năng, tham số và đối tượng được sử dụng |
-| Chỉ xem quyền gán trực tiếp | Bỏ sót nhóm, vai trò khác, credential và đường ủy quyền | Đánh giá quyền hiệu lực và tổ hợp quyền |
-| Giới hạn thao tác nhưng cho sửa cấu hình thực thi | Chủ thể có thể thay đổi tác dụng của thao tác được phép | Bảo vệ script, cấu hình và danh tính thực thi |
-| Dùng chung tài khoản cho nhiều workload | Khó thu hẹp quyền theo từng nhiệm vụ và khó truy nguyên | Tách danh tính theo ranh giới vận hành phù hợp |
-| Lưu tất cả credential trong vault nhưng cấp quyền đọc quá rộng | Một danh tính có thể lấy secret của nhiều hệ thống | Giới hạn chính quyền truy cập vault và phạm vi credential |
-| Coi mọi quyền đọc là ít rủi ro | Có thể đọc secret, dữ liệu nhạy cảm hoặc bản sao lưu | Phân loại dữ liệu và kiểm soát cả khả năng xuất |
-| Rà soát dựa hoàn toàn vào tên vai trò | Tên không phản ánh quyền và đường đi gián tiếp | Kiểm tra cấu hình, quyền hiệu lực và kết quả thực tế |
-| Giữ ngoại lệ vô thời hạn | Quyền vượt nhu cầu trở thành quyền thường trực | Gắn chủ sở hữu, thời hạn và lịch xem xét |
+| Granting short-lived admin role and calling it minimal | Time limits do not narrow actions and resources | Separate tasks and build fit-for-purpose roles |
+| Only hiding UI buttons | API or target system permissions may persist | Enforce controls at actual access points |
+| Allowing a tool with arbitrary inputs | Tool can execute unintended capabilities | Constrain functions, parameters, and target objects |
+| Inspecting only directly assigned rights | Misses groups, other roles, credentials, and delegation paths | Evaluate effective permissions and combinations |
+| Limiting actions while permitting execution config edits | Principal can alter the effect of permitted actions | Protect scripts, configs, and executing identities |
+| Sharing accounts across multiple workloads | Hard to scope per task and hard to attribute | Separate identities along suitable operational boundaries |
+| Vaulting all credentials with overly broad read rights | One identity can fetch secrets of many systems | Limit vault access policies and credential scopes |
+| Treating all read rights as low risk | Can read secrets, sensitive data, or backups | Classify data and control export capabilities |
+| Reviewing solely by role names | Names do not reflect effective rights or indirect paths | Inspect configs, effective rights, and actual outcomes |
+| Keeping exceptions indefinitely | Out-of-need rights become standing privileges | Assign owners, expiration, and review schedules |
 
-## 14. Đo hiệu quả mà không chỉ đếm vai trò
+## 14. Measuring Effectiveness Without Just Counting Roles
 
-Mục tiêu là giảm khả năng truy cập vượt nhu cầu trong khi vẫn hoàn thành được công việc hợp lệ. Tạo nhiều vai trò nhỏ không tự chứng minh mục tiêu đó đã đạt.
+The goal is reducing unnecessary access capability while still completing valid work. Creating many tiny roles does not prove that objective was met.
 
-| Chỉ số gợi ý | Điều cần hiểu kèm |
+| Suggested Metric | What to Read Alongside |
 |---|---|
-| Tỷ lệ nhiệm vụ có ánh xạ rõ sang quyền và tài nguyên | Chất lượng ánh xạ quan trọng hơn số biểu mẫu hoàn thành |
-| Tỷ lệ danh tính đặc quyền có chủ sở hữu và mục đích được xác nhận | Phải xét cả tài khoản dịch vụ, không chỉ tài khoản người dùng |
-| Số quyền rộng hoặc thường trực đã được thu hẹp | Cần chứng minh quyền cũ và đường truy cập khác đã được xử lý |
-| Tỷ lệ trường hợp ngoài phạm vi bị từ chối như dự kiến | Cần kiểm tra tại điểm thực thi phù hợp, không chỉ trên giao diện |
-| Tỷ lệ công việc hợp lệ hoàn thành bằng vai trò đã thiết kế | Tỷ lệ thất bại cao có thể cho thấy quyền thiếu hoặc quy trình không phù hợp |
-| Số ngoại lệ quá hạn hoặc không có chủ sở hữu | Cần theo dõi lý do và tác động của từng ngoại lệ |
-| Tỷ lệ yêu cầu có bằng chứng cấp, sử dụng và thu hồi liên kết được | Phải đánh giá chất lượng log, thời gian và các khoảng trống quan sát |
+| Percentage of tasks cleanly mapped to permissions and resources | Mapping quality matters more than count of completed forms |
+| Percentage of privileged identities with confirmed owners and purpose | Must include service accounts, not only human accounts |
+| Count of broad or standing privileges narrowed | Must prove old rights and alternate access paths were addressed |
+| Percentage of out-of-scope cases denied as expected | Must test at appropriate enforcement points, not only in UI |
+| Percentage of valid tasks completed using designed roles | High failure rates may indicate missing rights or poorly fit processes |
+| Count of overdue or unowned exceptions | Must track justification and impact of each exception |
+| Percentage of requests with correlated grant, usage, and revocation evidence | Must evaluate log quality, timestamps, and visibility gaps |
 
-Không nên thu hẹp quyền chỉ dựa trên việc một hành động chưa xuất hiện trong log gần đây. Một thao tác phục hồi hiếm khi sử dụng vẫn có thể cần thiết. Dữ liệu sử dụng hỗ trợ rà soát, còn quyết định phải gắn với nhiệm vụ, chủ sở hữu và yêu cầu vận hành đã xác nhận.
+Do not narrow permissions solely because an action has not appeared in recent logs. A rarely used recovery operation may still be necessary. Usage data aids review, while decisions must tie to tasks, owners, and confirmed operational requirements.
 
-## 15. Bài tập tình huống
+## 15. Case Study Exercise
 
-### Đề bài
+### Problem Statement
 
-Nhóm hỗ trợ cần chẩn đoán lỗi `invoice-api`. Hiện tại, mỗi kỹ sư được kích hoạt vai trò quản trị toàn bộ máy chủ trong 20 phút. Họ chỉ cần xem log liên quan và khởi động lại dịch vụ. Một pipeline cũng triển khai ứng dụng bằng tài khoản quản trị này. Credential nằm trong vault, nhưng kỹ sư được phép lấy trực tiếp và kết nối đến máy chủ ngoài cổng truy cập.
+A support team needs to diagnose `invoice-api` errors. Currently, each engineer activates a full-server admin role for 20 minutes. They only need to view relevant logs and restart the service. A pipeline also deploys the app using this same admin account. Credentials reside in a vault, yet engineers are allowed to retrieve them directly and connect to the server bypassing the access gateway.
 
-Hãy xác định:
+Identify:
 
-1. Những điểm nào đã hỗ trợ kiểm soát PAM và những điểm nào còn vượt nhu cầu?
-2. Quyền dành cho kỹ sư hỗ trợ nên bao gồm hành động và dữ liệu nào?
-3. Vì sao cần tách danh tính pipeline khỏi luồng hỗ trợ của con người?
-4. Cần kiểm chứng những đường truy cập và quyền kết hợp nào?
-5. Bằng chứng nào giúp xác nhận quyền được dùng đúng và đã kết thúc?
+1. Which elements already support PAM controls, and which still exceed need?
+2. Which actions and data should support engineers' permissions include?
+3. Why should the pipeline identity be separated from the human support flow?
+4. Which access paths and combined permissions need verification?
+5. What evidence confirms permissions were used properly and have terminated?
 
-### Gợi ý phân tích
+### Analysis Hints
 
-Cửa sổ 20 phút giúp giới hạn thời gian, còn vault giúp quản lý credential. Tuy nhiên, vai trò quản trị toàn máy vẫn rộng hơn nhiệm vụ chẩn đoán và khởi động lại một dịch vụ. Quyền lấy credential trực tiếp cùng đường kết nối ngoài cổng có thể làm mất các giới hạn hoặc bằng chứng mà cổng đang cung cấp.
+The 20-minute window limits duration, and the vault manages credentials. However, a full-machine admin role remains broader than diagnosing and restarting one service. Direct credential retrieval rights combined with bypass connection paths can nullify limits or evidence provided by the gateway.
 
-Vai trò hỗ trợ có thể được thiết kế để đọc trạng thái, đọc phần log cần thiết đã xử lý dữ liệu nhạy cảm và khởi động lại đúng dịch vụ. Cần kiểm tra liệu người hỗ trợ có đồng thời sửa được tệp thực thi, cấu hình dịch vụ, vai trò hoặc tác vụ trung gian hay không.
+The support role can be designed to read status, read necessary logs with sensitive data handled, and restart only that service. Check whether support engineers can concurrently edit executables, service configs, roles, or intermediate jobs.
 
-Pipeline có mục đích và vòng đời khác: cần triển khai phiên bản ứng dụng, không cần kế thừa toàn bộ khả năng quản trị của người hỗ trợ. Danh tính riêng giúp giới hạn môi trường, tài nguyên, credential và liên kết hoạt động tới từng lần chạy. Đồng thời phải kiểm soát quyền sửa pipeline và danh tính thực thi của nó.
+The pipeline has a distinct purpose and lifecycle: it needs to deploy app versions, not inherit full support admin rights. A separate identity helps constrain environment, resources, credentials, and link activity per run. Simultaneously control permissions to edit the pipeline and its executing identity.
 
-Việc kiểm chứng cần bao gồm thao tác hợp lệ, thao tác ngoài phạm vi, đường kết nối trực tiếp, quyền từ các nhóm hoặc vai trò khác và trạng thái phiên/token sau khi hết thời hạn. Bằng chứng phải nối được yêu cầu, danh tính, chính sách, thao tác tại đích và kết quả thu hồi; khi có sử dụng credential tĩnh, cần thêm xử lý credential theo chính sách.
+Verification must cover valid actions, out-of-scope actions, direct connection paths, rights from other groups/roles, and session/token states post-expiration. Evidence must connect request, identity, policy, target actions, and revocation results; when static credentials are used, add policy-based credential handling.
 
-## 16. Kiến thức cần ghi nhớ
+## 16. Key Takeaways
 
-Just-enough access chuyển nguyên tắc đặc quyền tối thiểu thành một thiết kế truy cập theo nhiệm vụ: **đúng chủ thể, đúng hành động, đúng tài nguyên và đúng phạm vi dữ liệu**. JIT bổ sung chiều thời gian; vault, luân chuyển credential, kiểm soát phiên và bằng chứng hỗ trợ việc quản lý quyền trong toàn bộ vòng đời PAM.
+Just-enough access turns least privilege into task-driven access design: **right principal, right action, right resource, and right data scope**. JIT adds the time dimension; vaulting, credential rotation, session control, and evidence support permission governance across the entire PAM lifecycle.
 
-Để đánh giá một quyền có đủ dùng hay không, cần quan sát khả năng thực tế của chủ thể, bao gồm quyền kế thừa, credential có thể sử dụng và các đường tác động gián tiếp. Một thiết kế tốt vừa cho phép công việc hợp lệ hoàn thành, vừa có thể chứng minh những hành động ngoài phạm vi bị ngăn chặn và quyền đã kết thúc theo yêu cầu.
+To judge whether a permission is just enough, observe the principal's effective capabilities, including inherited rights, usable credentials, and indirect impact paths. A sound design both enables valid work to finish and proves out-of-scope actions are blocked and access ended as required.

@@ -1,88 +1,88 @@
 # False positive handling
 
-## 1. Mục tiêu: giảm nhiễu mà không làm mất khả năng phát hiện
+## 1. Goal: reducing noise without losing detection capability
 
-False positive handling là quy trình xác minh, phân loại và xử lý những cảnh báo không phản ánh đúng mục tiêu an ninh mà quy tắc muốn phát hiện. Công việc này bao gồm triage, sửa dữ liệu hoặc logic, điều chỉnh ngữ cảnh, quản lý ngoại lệ và đo ảnh hưởng sau thay đổi.
+False positive handling is the process of verifying, classifying, and addressing alerts that do not accurately reflect the security objective a rule aims to detect. This work covers triage, fixing data or logic, tuning context, managing exceptions, and measuring post-change impact.
 
-Trong chương **Monitoring và detection**, mục tiêu không nên chỉ là “ít alert hơn”. Số cảnh báo giảm có thể do rule tốt hơn, nhưng cũng có thể do nguồn log mất, suppression quá rộng hoặc hành vi nguy hiểm bị bỏ qua.
+In the **Monitoring and Detection** chapter, the goal should never be merely "fewer alerts." Falling alert counts may reflect better rules, but may also reflect lost log sources, overly broad suppressions, or dangerous behaviors getting missed.
 
-Thiết kế yêu cầu bảo mật cần trả lời:
+Security requirement design must answer:
 
-- Điều kiện kỹ thuật khớp có thực sự tương ứng với mục tiêu an ninh không?
-- Ai có thẩm quyền kết luận, dựa trên bằng chứng nào và với mức chắc chắn nào?
-- Vấn đề nằm ở dữ liệu, rule, routing, thông báo lặp hay ngữ cảnh hợp lệ?
-- Cần sửa logic, gom thông báo hay tạo ngoại lệ; phạm vi ảnh hưởng là gì?
-- Làm sao biết thay đổi không làm mất các trường hợp bắt buộc phải phát hiện?
-- Ngoại lệ hết hạn, rollback, restore và feedback được quản lý ra sao?
+- Do the matched technical conditions truly correspond to the security objective?
+- Who has authority to conclude, on what evidence, and with what certainty?
+- Does the issue lie in data, rules, routing, duplicate notifications, or legitimate context?
+- Should logic be fixed, notifications grouped, or an exception created; what is the blast radius?
+- How do we verify changes do not drop mandatory-to-detect cases?
+- How are exception expiry, rollbacks, restores, and feedback governed?
 
-Bài học dùng nền tảng học trực tuyến nhiều tenant làm ví dụ. Hệ thống có cảnh báo nhiều lần xác thực thất bại, thay đổi ngữ cảnh phiên và xuất dữ liệu bất thường. Các số liệu, nhãn và thời hạn dưới đây là lựa chọn minh họa, không phải mức bắt buộc cho mọi tổ chức.
+This lesson uses a multi-tenant online learning platform as an example. The system alerts on multiple failed authentications, session context shifts, and anomalous data exports. Figures, labels, and deadlines below are illustrative choices, not mandatory standards for every organization.
 
-## 2. Phân biệt cảnh báo sai với những tình huống trông giống nhau
+## 2. Distinguishing false alerts from similar-looking situations
 
-### 2.1. Khớp rule và kết luận an ninh là hai câu hỏi khác nhau
+### 2.1. Rule matching and security conclusions are two questions
 
-Một rule phát hiện “đăng nhập từ mạng mới” có thể khớp chính xác khi người dùng chuyển mạng. Nếu mục tiêu chỉ là thông báo thay đổi ngữ cảnh, đó chưa chắc là false positive. Nếu hệ thống lại khẳng định “tài khoản đã bị chiếm” từ cùng bằng chứng, vấn đề có thể nằm ở cách diễn giải và mức phản ứng.
+A rule detecting "login from new network" may match accurately when a user switches networks. If the goal is simply notifying on context shifts, that is not necessarily a false positive. If the system instead asserts "account compromised" from the same evidence, the issue may lie in interpretation and response level.
 
-Cần viết rõ mục tiêu của rule: ghi nhận sự kiện, nhận diện hành vi cần xem xét, hay phát hiện một kiểu sự cố cụ thể. Không đánh giá đúng sai chỉ theo việc người vận hành có muốn nhận thông báo đó hay không.
+Write down the rule's explicit goal: recording an event, identifying behavior needing review, or detecting a specific incident type. Never judge accuracy solely by whether operators wanted that notification.
 
-NIST SP 800-94 thảo luận trade-off khi tăng hoặc giảm độ nhạy và việc thay đổi môi trường có thể làm phát sinh cảnh báo. Điều này hỗ trợ yêu cầu phải đánh giá cả khả năng phát hiện lẫn nhiễu, thay vì tối ưu một phía. [NIST SP 800-94: Guide to IDPS](https://nvlpubs.nist.gov/nistpubs/legacy/sp/nistspecialpublication800-94.pdf)
+NIST SP 800-94 discusses trade-offs when raising or lowering sensitivity and how environmental shifts generate alerts. That supports requiring evaluations of both detection capability and noise rather than optimizing one side alone. [NIST SP 800-94: Guide to IDPS](https://nvlpubs.nist.gov/nistpubs/legacy/sp/nistspecialpublication800-94.pdf)
 
-### 2.2. Một taxonomy xử lý có thể kiểm chứng
+### 2.2. A verifiable handling taxonomy
 
-| Nhãn xử lý ví dụ | Ý nghĩa | Không được tự suy ra |
+| Example handling label | Meaning | What must not be inferred |
 |---|---|---|
-| `confirmed_security_event` | Có bằng chứng đáp ứng mục tiêu an ninh đã định | Không mặc định mọi tài khoản hay tài nguyên liên quan đều bị xâm phạm |
-| `benign_activity` | Hoạt động được xác minh là hợp lệ trong phạm vi cụ thể | Không tự miễn mọi hoạt động tương lai của chủ thể |
-| `rule_logic_error` | Truy vấn hoặc điều kiện khớp sai mục tiêu | Không nên chỉ tắt thông báo rồi giữ lỗi |
-| `data_quality_issue` | Event trùng, sai thời gian, thiếu thuộc tính hoặc nguồn sai | Không phải bằng chứng mọi hoạt động gốc đều an toàn |
-| `duplicate_notification` | Nhiều thông báo cho cùng một episode | Không phải nhiều false positive độc lập của detector |
-| `authorized_test` | Hoạt động thử được xác minh có phạm vi và hạn | Không miễn hành vi vượt phạm vi thử hoặc xóa bằng chứng |
-| `insufficient_evidence` | Chưa đủ căn cứ kết luận | Không phải false positive đã được xác nhận |
-| `expected_but_risky` | Hành vi có chủ đích nhưng vẫn vi phạm hoặc tạo rủi ro | Không trở thành hợp lệ chỉ vì chủ hệ thống nói đã biết |
+| `confirmed_security_event` | Evidence meets defined security objective | Do not assume all related accounts or resources are compromised |
+| `benign_activity` | Activity verified legitimate within specific scope | Does not automatically exempt all future activity of the subject |
+| `rule_logic_error` | Query or condition matched contrary to objective | Should not merely mute notifications while leaving the bug |
+| `data_quality_issue` | Duplicate events, bad timestamps, missing attributes, or faulty sources | Not proof that underlying activity was safe |
+| `duplicate_notification` | Multiple notifications for the same episode | Not multiple independent detector false positives |
+| `authorized_test` | Verified test activity with defined scope and expiration | Does not exempt out-of-scope testing or erase evidence |
+| `insufficient_evidence` | Insufficient basis to conclude | Not a confirmed false positive |
+| `expected_but_risky` | Intentional behavior that still violates policy or creates risk | Does not become valid simply because a system owner knew about it |
 
-Tên nhãn là ví dụ. Điều quan trọng là tách được chất lượng dữ liệu, tính đúng của rule, đánh giá an ninh và trạng thái workflow.
+Label names are examples. What matters is separating data quality, rule correctness, security judgment, and workflow state.
 
-### 2.3. Đóng case không đồng nghĩa thay đổi rule
+### 2.3. Closing a case does not equal changing a rule
 
-Một case có thể đóng sau khi được xác minh không phải sự cố, nhưng rule vẫn đúng cho những tình huống khác. Một rule có thể cần sửa dù case hiện tại chưa đủ bằng chứng để kết luận.
+A case may close once verified non-malicious while the rule remains valid for other cases. Conversely, a rule may need fixing even when the current case lacks enough evidence to conclude.
 
-Tương tự, silencing một notification không biến sự kiện thành false positive, và kết luận benign không tự hủy một quyết định thu hồi credential có căn cứ độc lập. Các trạng thái phải liên kết nhưng không ghi đè ý nghĩa của nhau.
+Similarly, silencing a notification does not turn an event into a false positive, and concluding benign does not overturn an independently substantiated credential revocation. States must link without overwriting each other's meaning.
 
-## 3. Mô hình đe dọa của chính quá trình giảm nhiễu
+## 3. Threat model of the noise-reduction process itself
 
-| Mã rủi ro | Kịch bản | Hướng yêu cầu |
+| Risk ID | Scenario | Requirement direction |
 |---|---|---|
-| R-FP-01 | Analyst thiếu bằng chứng gắn nhãn false positive để giải phóng queue | Taxonomy, mức chắc chắn, lý do và điều kiện kết luận rõ |
-| R-FP-02 | Alert lặp bị dùng làm số liệu để chứng minh rule sai | Tách đơn vị event, episode, case và notification |
-| R-FP-03 | Ngoại lệ theo IP hoặc user-agent quá rộng bị dùng để né phát hiện | Điều kiện tin cậy, phạm vi hẹp, hạn và kiểm thử ca sát biên |
-| R-FP-04 | Tăng ngưỡng giúp giảm nhiễu nhưng bỏ các ca rủi ro quan trọng | Kiểm thử hồi quy và chấp nhận rủi ro theo phạm vi |
-| R-FP-05 | Người chỉ có quyền xử lý case tắt rule toàn hệ thống | Phân quyền thay đổi, audit và phân tách trách nhiệm |
-| R-FP-06 | Suppression hết hạn nhưng không được gỡ ở mọi instance | Thực thi thời hạn, theo dõi phiên bản và kiểm tra hiệu lực |
-| R-FP-07 | Inhibition che cảnh báo an ninh vì một sự cố hạ tầng không liên quan | Quan hệ phụ thuộc đáng tin, khóa phạm vi và nhóm không được che |
-| R-FP-08 | Dữ liệu mất làm số alert giảm, bị xem là cải thiện | Chất lượng nguồn và độ bao phủ đi cùng metric nhiễu |
-| R-FP-09 | Feedback hoặc baseline bị đầu độc bởi hoạt động đã bị chiếm dụng | Nguồn nhãn có thẩm quyền, xem xét thay đổi và dữ liệu kiểm chứng độc lập |
-| R-FP-10 | Case, export hoặc ticket chứa credential và dữ liệu tenant khác | Bằng chứng tối thiểu, quyền truy cập và vòng đời riêng |
-| R-FP-11 | Restore hoặc rollback làm sống lại ngoại lệ cũ | Đối soát thời gian, phiên bản và trạng thái hiện hành |
+| R-FP-01 | Analysts mark insufficient-evidence cases as false positive to clear queues | Explicit taxonomy, certainty levels, rationale, and closure criteria |
+| R-FP-02 | Repeat alerts counted as metrics proving rules are faulty | Separate event, episode, case, and notification units |
+| R-FP-03 | Overly broad IP or user-agent exceptions exploited to evade detection | Trusted conditions, narrow scopes, expirations, and boundary tests |
+| R-FP-04 | Raising thresholds cuts noise while missing critical risk cases | Regression tests and scoped risk acceptance |
+| R-FP-05 | Case handlers disable rules system-wide | Role-based change permissions, audits, and separation of duties |
+| R-FP-06 | Expired suppressions fail to lift across all instances | Enforce expiration, track versions, and verify active effect |
+| R-FP-07 | Inhibition hides security alerts due to unrelated infra outages | Trusted dependency links, scope keys, and protected groups |
+| R-FP-08 | Lost data drops alert counts and gets mistaken for improvement | Pair source quality and coverage metrics with noise metrics |
+| R-FP-09 | Feedback or baselines poisoned by compromised activity | Authoritative label sources, change reviews, and independent verification data |
+| R-FP-10 | Cases, exports, or tickets leak credentials and cross-tenant data | Minimum evidence, access permissions, and separate lifecycles |
+| R-FP-11 | Restores or rollbacks revive stale exceptions | Reconcile timestamps, versions, and current active state |
 
-Giảm nhiễu là thay đổi đối với một cơ chế phát hiện. Nó cần mô hình rủi ro như các thay đổi bảo mật khác, không chỉ một thao tác tiện ích trên dashboard.
+Noise reduction modifies a detection control. It needs a threat model like any other security change, not just a convenience toggle on a dashboard.
 
-## 4. Quy trình triage dựa trên bằng chứng
+## 4. Evidence-based triage workflow
 
-### 4.1. Xác minh trước khi chọn biện pháp
+### 4.1. Verify before choosing a remedy
 
-Một quy trình có thể gồm:
+A workflow might include:
 
-1. Xác định rule, phiên bản, mục tiêu, phạm vi và thời điểm đánh giá.
-2. Kiểm tra sức khỏe nguồn, chất lượng event, dedup và semantics cửa sổ.
-3. Tái dựng bằng chứng khớp, phân biệt dữ liệu nguồn với thuộc tính suy ra.
-4. Đối chiếu quyền, công việc, lịch thay đổi hoặc hoạt động thử từ nguồn được xác minh.
-5. Đánh giá tác động, mức chắc chắn và những bằng chứng còn thiếu.
-6. Chọn nhãn có lý do, owner và hành động tiếp theo.
-7. Tách quyết định cho case hiện tại khỏi đề nghị tuning hoặc ngoại lệ tương lai.
+1. Identify rule, version, objective, scope, and evaluation timestamp.
+2. Check source health, event quality, deduplication, and window semantics.
+3. Reconstruct matching evidence, separating source facts from derived attributes.
+4. Reconcile permissions, jobs, change schedules, or authorized test activities from verified sources.
+5. Assess impact, certainty, and missing evidence.
+6. Select a justified label, owner, and next action.
+7. Separate decisions for the current case from proposals for future tuning or exceptions.
 
-Không tin một header `maintenance=true`, tên tài khoản “scanner” hoặc lời khẳng định từ chính phiên đang bị nghi ngờ như căn cứ duy nhất để bỏ cảnh báo.
+Never trust a `maintenance=true` header, an account named "scanner," or assurances from the suspected session itself as sole grounds to dismiss alerts.
 
-### 4.2. Hồ sơ kết luận tối thiểu
+### 4.2. Minimum conclusion record
 
 ```json
 {
@@ -101,74 +101,74 @@ Không tin một header `maintenance=true`, tên tài khoản “scanner” ho�
 }
 ```
 
-Đây là fixture tổng hợp. Một kết luận có thể còn unknowns; không bắt người xử lý chọn chắc chắn an toàn chỉ vì workflow không có trạng thái chưa đủ bằng chứng.
+This is a synthetic fixture. A conclusion may retain unknowns; never force handlers to select certainly safe just because workflows lack an insufficient-evidence state.
 
-`evidence_ref` không cấp quyền đọc mọi log. Người đánh giá phải có quyền tương ứng, và hồ sơ chỉ giữ thông tin cần cho quyết định. Không sao chép body, token hoặc toàn bộ lịch sử cá nhân vào case cho tiện.
+`evidence_ref` grants no access to read all logs. Reviewers must hold matching permissions, and records store only information needed for decisions. Never copy bodies, tokens, or full personal histories into cases for convenience.
 
-### 4.3. Ví dụ một alert brute force tại mạng trường học
+### 4.3. Example of a brute-force alert from a school network
 
-Cảnh báo ghi nhận 20 lần xác thực thất bại trong 5 phút. Trước khi whitelist IP của trường, cần kiểm tra:
+An alert records 20 failed authentications in 5 minutes. Before whitelisting the school IP, inspect:
 
-- Có 20 lần thử khác nhau hay 10 lần bị hai nguồn ghi lặp?
-- Event có đúng loại thất bại credential hay lẫn token hết hạn và lỗi hạ tầng?
-- Rule muốn nhận diện nhiều lần thử trên một đích hay lưu lượng toàn NAT?
-- Có nhiều người hợp lệ bắt đầu buổi học hoặc một công việc thử được duyệt không?
-- Có tín hiệu khác hoặc hoạt động thành công cần đánh giá tiếp không?
+- Were there 20 distinct attempts or 10 logged twice by two sources?
+- Were events genuine credential rejections or mixed with expired tokens and infra errors?
+- Does the rule aim to catch many attempts on one target or all NAT traffic?
+- Were many legitimate students starting class or was an approved test running?
+- Are there other signals or successful logins needing follow-up?
 
-Nếu nguyên nhân là event trùng, sửa dedup là biện pháp đúng lớp. Whitelist mạng sẽ vừa che lỗi pipeline vừa bỏ tín hiệu nguy hiểm thật từ cùng mạng.
+If duplicate events caused it, fixing dedup targets the right layer. Whitelisting the network both hides pipeline bugs and blinds real threats from that same network.
 
-### 4.4. Lưu lịch sử thay đổi kết luận
+### 4.4. Preserving label-change history
 
-Nhãn có thể được sửa khi có bằng chứng mới. Cần giữ ai thay đổi, lý do, bằng chứng và thời điểm, không ghi đè lịch sử như thể kết luận mới đã tồn tại từ đầu.
+Labels can change when new evidence arrives. Record who changed them, rationale, evidence, and timestamps—never overwrite history as if the new verdict existed all along.
 
-Người dùng nói “đây là tôi” có thể là thông tin hỗ trợ, nhưng cần đánh giá cách xác minh và phạm vi. Không tự dùng feedback của một tài khoản đang bị nghi chiếm làm nhãn benign để huấn luyện hoặc bỏ kiểm soát.
+A user saying "that was me" can assist investigation, yet requires checking verification methods and scope. Never treat feedback from a suspected compromised account as a benign training label or reason to drop controls.
 
-## 5. Chọn đúng lớp cần điều chỉnh
+## 5. Choosing the right layer to adjust
 
-### 5.1. Phân biệt các biện pháp giảm nhiễu
+### 5.1. Distinguishing noise-reduction measures
 
-| Biện pháp | Thay đổi gì? | Rủi ro hoặc kiểm tra cần thiết |
+| Measure | What changes? | Risks or checks required |
 |---|---|---|
-| Sửa chất lượng dữ liệu | Chuẩn hóa, loại trùng, sửa thời gian hoặc phân loại | Không làm mất event thật hoặc thay đổi ngữ nghĩa nguồn |
-| Sửa điều kiện phát hiện | Đối tượng, ngưỡng, cửa sổ, tương quan và tiền điều kiện | Có thể tạo false negative; cần hồi quy theo mục tiêu |
-| Thêm ngữ cảnh | Đánh giá vai trò, công việc hoặc quan hệ hợp lệ | Context phải đáng tin và không mở rộng vô hạn |
-| Grouping hoặc dedup | Gộp nhiều thông báo hay bản sao | Không gộp các sự cố khác nhau hoặc mất bằng chứng |
-| Silence thông báo | Tạm ngừng gửi notification trong phạm vi | Detection và bằng chứng cần tiếp tục theo hợp đồng |
-| Inhibition | Giảm notification phụ thuộc khi alert nguồn đủ điều kiện | Phải có quan hệ, phạm vi và đường thoát khi điều kiện hết |
-| Điều chỉnh phản ứng | Giữ alert nhưng giảm hoặc đổi hành động tự động | Không bỏ kiểm soát xác thực, quyền hoặc thu hồi bắt buộc |
-| Loại trừ khỏi rule | Không đánh giá hoặc không khớp một tập hoạt động | Tác động bao phủ lớn hơn, cần lý do và kiểm chứng chặt |
+| Fix data quality | Normalization, dedup, timestamps, or classification | Must not drop real events or alter source semantics |
+| Fix detection conditions | Targets, thresholds, windows, correlation, and preconditions | May create false negatives; requires goal-aligned regression |
+| Add context | Evaluate roles, jobs, or valid relationships | Context must be trusted and not expand unbounded |
+| Grouping or dedup | Merge repeat notifications or duplicates | Must not merge distinct incidents or lose evidence |
+| Notification silence | Pause sending notifications within scope | Detection and evidence must continue per contract |
+| Inhibition | Suppress dependent notifications when root alert qualifies | Needs verified dependency, scope, and exit when root clears |
+| Adjust response | Keep alerts while reducing or changing auto-actions | Never drop mandatory auth, authorization, or revocation controls |
+| Rule exclusion | Skip evaluating or matching an activity set | Larger coverage impact; requires rationale and strict verification |
 
-Tài liệu Alertmanager phân biệt grouping, inhibition và silences ở lớp quản lý notification. Đây là ví dụ hữu ích để yêu cầu tách hành vi phát hiện khỏi hành vi gửi, không dùng một cờ “ignore” cho mọi tầng. [Prometheus: Alertmanager concepts](https://prometheus.io/docs/alerting/latest/alertmanager/)
+Alertmanager documentation separates grouping, inhibition, and silences at the notification layer. That provides a useful example for separating detection behavior from delivery behavior rather than using one `ignore` flag across all layers. [Prometheus: Alertmanager concepts](https://prometheus.io/docs/alerting/latest/alertmanager/)
 
-### 5.2. Tài liệu về false positive không tự là filter thực thi
+### 5.2. Documented false positives are not executable filters
 
-Một rule có thể ghi các ngữ cảnh hợp lệ để hỗ trợ analyst. Điều đó không có nghĩa engine đã tự loại trừ các ngữ cảnh đó.
+A rule may document legitimate contexts to guide analysts. That does not mean the engine automatically filters out those contexts.
 
-Sigma phân biệt metadata `falsepositives` với điều kiện hoặc filter thực sự ảnh hưởng detection. Khi dùng định dạng hoặc công cụ tương tự, yêu cầu phải chỉ rõ phần nào là tài liệu và phần nào làm thay đổi kết quả thực thi. [Sigma: False Positives vs Filters](https://sigmahq.io/docs/basics/rules.html#false-positives)
+Sigma distinguishes `falsepositives` metadata from actual conditions or filters affecting detection. When using similar formats or tools, specifications must distinguish documentation from logic altering execution results. [Sigma: False Positives vs Filters](https://sigmahq.io/docs/basics/rules.html#false-positives)
 
-Không nghiệm thu bằng cách nhìn thấy một mô tả trong rule. Phải chạy fixture và quan sát hành vi của engine hoặc pipeline đang dùng.
+Never accept a rule merely by reading a note inside it. Run fixtures and observe the actual engine or pipeline behavior.
 
-### 5.3. Inhibition cần quan hệ phụ thuộc thật
+### 5.3. Inhibition needs real dependency relationships
 
-Một cảnh báo mất kết nối cơ sở dữ liệu có thể giúp giảm thông báo lỗi dịch vụ phát sinh từ cùng sự cố, nếu cùng failure domain và quan hệ đã được xác minh.
+A database-outage alert can help quiet downstream service-error notifications from the same outage, provided failure domains and links are verified.
 
-Nó không tự cho phép che cảnh báo xuất dữ liệu bất thường, thay đổi quyền hoặc credential bị thu hồi. Hai alert cùng cluster chưa chứng minh một alert là hệ quả của alert kia.
+It does not permit suppressing anomalous data export, privilege change, or credential revocation alerts. Two alerts in the same cluster do not prove one caused the other.
 
-Nếu thiếu thuộc tính dùng để khớp phạm vi, không mặc định chúng bằng nhau rồi inhibit trên toàn hệ thống. Cần quy tắc cho trường thiếu, nguồn không tin cậy và điều kiện alert nguồn hết hiệu lực.
+If scope-matching attributes are missing, never assume equality and inhibit system-wide. Require rules for missing fields, untrusted sources, and when the root alert resolves.
 
-### 5.4. Không sửa triệu chứng bằng cách bỏ hàng loạt tín hiệu
+### 5.4. Do not treat symptoms by dropping signals wholesale
 
-Tăng ngưỡng, loại cả một mạng hoặc hạ mọi mức nghiêm trọng có thể giảm số notification rất nhanh. Nhưng nếu mục tiêu phát hiện không đổi, những thay đổi đó phải được đánh giá bằng ca rủi ro bắt buộc và phạm vi mới mất bao phủ.
+Raising thresholds, excluding entire networks, or downgrading all severities cuts notification counts quickly. Yet if detection goals stay unchanged, those changes must be evaluated against mandatory risk cases and newly lost coverage.
 
-Một hoạt động được mong đợi vẫn có thể vi phạm chính sách, như xuất dữ liệu ngoài quyền theo lịch cố định. Không tự thêm nó vào baseline hợp lệ chỉ vì đã xảy ra nhiều lần.
+Expected activity can still violate policy, such as scheduled out-of-scope exports. Never fold it into legitimate baselines merely because it recurs frequently.
 
-## 6. Quản lý ngoại lệ và suppression như một chính sách bảo mật
+## 6. Managing exceptions and suppression as security policy
 
-### 6.1. Một ngoại lệ phải trả lời được ai, cái gì, ở đâu và đến khi nào
+### 6.1. Exceptions must answer who, what, where, and until when
 
-Thông tin tối thiểu nên gồm mục tiêu, lý do, rule hoặc nhóm phản ứng bị tác động, tenant, nguồn hoặc workload được xác minh, hành động, tài nguyên, thời gian, owner và phiên bản phê duyệt theo quy trình của tổ chức.
+Minimum details should include target, rationale, affected rules or reaction groups, tenant, verified source or workload, actions, resources, timeframe, owner, and approval version per organizational process.
 
-Ví dụ một ngoại lệ chỉ giảm notification cho một tác vụ thử đã được xác minh:
+Example exception suppressing only notifications for a verified test task:
 
 ```yaml
 exception_ref: exception-test-011
@@ -187,109 +187,109 @@ reason_code: AUTHORIZED_AUTHENTICATION_TEST
 protected_control_profile: core-auth-controls-v3
 ```
 
-Đây là mô hình yêu cầu, không phải cấu hình của sản phẩm cụ thể. Workload, job và resource scope phải được ràng buộc bằng ngữ cảnh đáng tin cậy. Một client tự đặt cùng nhãn hoặc cùng tên công cụ không được thừa hưởng ngoại lệ.
+This is a requirement model, not a specific product config. Workloads, jobs, and resource scopes must bind via trusted context. Clients setting matching labels or tool names must not inherit the exception.
 
-Trong ví dụ, event và kết quả detection vẫn được giữ theo profile; chỉ notification khớp phạm vi bị giảm. Xác thực, phân quyền, thu hồi credential và các rule không thuộc ngoại lệ không bị tắt.
+In this example, events and detection results still persist per profile; only matching notifications are throttled. Authentication, authorization, credential revocation, and excluded rules remain active.
 
-### 6.2. Phạm vi phải hẹp hơn danh tính chung
+### 6.2. Scope must be narrower than broad identities
 
-Không miễn mọi hoạt động của một admin chỉ vì một công việc của họ thường tạo alert. Không miễn toàn bộ mạng công ty chỉ vì một job xuất dữ liệu được duyệt. Chủ thể hợp lệ hoặc workload đáng tin vẫn có thể bị chiếm hoặc làm việc ngoài phạm vi.
+Never exempt all actions of an administrator just because one of their tasks often triggers alerts. Never exempt the entire corporate network just because one approved export job runs. Legitimate principals or trusted workloads can still be compromised or act out of scope.
 
-Một ngoại lệ tốt giới hạn theo điều kiện thực tế có thể xác minh. Cần thử các ca gần giống: cùng workload nhưng sai tenant, cùng tenant nhưng khác tài nguyên, cùng job nhưng quá thời gian, cùng IP nhưng không có bằng chứng danh tính nguồn.
+Good exceptions constrain by verifiable runtime conditions. Test near-miss cases: same workload in wrong tenant, same tenant on different resources, same job past expiration, same IP lacking source identity proof.
 
-Nếu điều kiện quá rộng hoặc không thể xác minh, hệ thống cần từ chối kích hoạt ngoại lệ hoặc chuyển sang phương án ít ảnh hưởng hơn theo quy trình. Không tự mở match-all để tránh lỗi cấu hình.
+If conditions are overly broad or unverifiable, the system must reject activating the exception or fall back to a lower-impact option per workflow. Never open match-all rules to avoid configuration errors.
 
-### 6.3. Thời hạn và phiên bản phải có hiệu lực thực tế
+### 6.3. Expirations and versions must take real effect
 
-Trong ví dụ, ngoại lệ có hiệu lực khi `starts_at <= now < expires_at`, với `now` từ nguồn thời gian được hệ thống chấp nhận. Mốc hết hạn phải được thực thi dù không ai mở lại giao diện.
+In this example, the exception applies while `starts_at <= now < expires_at`, with `now` from a system-accepted time source. Expiration must take effect even if nobody reopens the UI.
 
-Cần theo dõi các instance đã áp dụng phiên bản nào. Cache, queue hoặc một replica chậm không được giữ ngoại lệ vô hạn. Thay scope hay gia hạn là thay đổi chính sách, không chỉ sửa một ghi chú.
+Track which instances applied which versions. Caches, queues, or lagging replicas must not sustain exceptions indefinitely. Changing scope or extending time is a policy change, not merely editing a note.
 
-Khi ngoại lệ hết hạn, xử lý các alert đang hoạt động theo policy: có thể đánh giá lại, gửi tóm tắt hoặc notification quan trọng còn hiệu lực. Không phát lại mọi bản sao event tạo một đợt alert storm mới.
+Upon expiration, handle active alerts per policy: re-evaluate, send summaries, or dispatch still-valid critical notifications. Never replay every duplicate event and spark a fresh alert storm.
 
-### 6.4. Hành vi khi không xác định được ngoại lệ
+### 6.4. Behavior when exceptions cannot be determined
 
-Nếu schema sai, nguồn điều kiện không đáng tin hoặc chính sách hết hiệu lực, không tự áp một ngoại lệ rộng hơn. Detection phải giữ trạng thái chất lượng và thực thi theo profile hợp lệ còn được chấp nhận.
+If schemas fail, condition sources are untrusted, or policies expired, never default to a broader exception. Detection must retain quality statuses and run under remaining accepted valid profiles.
 
-Điều này không có nghĩa tự động tăng phản ứng gây hại với mọi alert chưa được mute. Biện pháp khóa, challenge hoặc thu hồi vẫn cần điều kiện riêng của response profile. Lỗi suppression không tự cấp quyền thực hiện phản ứng mạnh hơn.
+This does not mean escalating harmful automated reactions on unmuted alerts. Locking, challenges, or revocations still follow response profile conditions. Suppression failures never grant authority for harsher reactions.
 
-Nếu có cache chính sách dự phòng, cần tuổi tối đa, phiên bản, phạm vi và điều kiện dùng. Không giữ silence cũ chỉ vì dịch vụ quản lý ngoại lệ đang mất kết nối.
+If a fallback policy cache exists, enforce max age, version, scope, and usage rules. Never retain stale silences simply because the exception management service lost connectivity.
 
-### 6.5. Audit và quyền quản trị
+### 6.5. Auditing and administrative authority
 
-Tạo, gia hạn, thu hẹp, hủy hoặc áp dụng ngoại lệ cần được ghi nhận. Với thay đổi có ảnh hưởng lớn, quy trình có thể yêu cầu vai trò xem xét độc lập phù hợp mức rủi ro.
+Creating, extending, narrowing, canceling, or applying exceptions must be recorded. High-impact edits may require independent review roles matching risk levels.
 
-Quyền đóng case không mặc nhiên cấp quyền tắt rule, sửa nguồn dữ liệu hoặc thay chính sách toàn tenant. Metadata như lý do, owner và thời hạn phải được kiểm tra ở phía server, không chỉ các ô bắt buộc trên UI.
+Permission to close cases does not imply permission to disable rules, alter data sources, or change tenant-wide policies. Metadata like rationale, owner, and expiration must be validated server-side, not solely as required UI fields.
 
-Trạng thái suppression cũng là dữ liệu cần bảo vệ. Người dùng tenant A không được xem hoặc sửa ngoại lệ của tenant B để suy ra hoạt động nội bộ hoặc làm mất phát hiện.
+Suppression state itself needs protection. Tenant A users must not view or edit tenant B exceptions to infer internal operations or blind detections.
 
-## 7. Vòng cải tiến rule có kiểm chứng
+## 7. Verifiable rule-improvement loop
 
-### 7.1. Từ case tới thay đổi cụ thể
+### 7.1. From cases to concrete changes
 
 ```mermaid
 flowchart LR
-    A[Alert và bằng chứng] --> T[Triage và kiểm tra chất lượng dữ liệu]
-    T --> L[Nhãn, độ chắc chắn và nguyên nhân]
-    L --> C[Đề xuất thay đổi đúng lớp]
-    C --> R[Replay và hồi quy trên tập có nhãn]
-    R --> S[Shadow hoặc triển khai phạm vi nhỏ]
-    S --> M[Đo nhiễu, bao phủ, độ trễ và tác động]
-    M --> D[Chấp nhận, điều chỉnh hoặc rollback]
-    D --> P[Phiên bản rule và ngoại lệ được quản lý]
+    A[Alerts and evidence] --> T[Triage and data quality check]
+    T --> L[Label, certainty, and root cause]
+    L --> C[Propose right-layer change]
+    C --> R[Replay and regression on labeled set]
+    R --> S[Shadow or small-scope rollout]
+    S --> M[Measure noise, coverage, latency, and impact]
+    M --> D[Accept, adjust, or rollback]
+    D --> P[Governed rule and exception versions]
     P --> A
 ```
 
-Cần giữ liên kết từ thay đổi tới các case nguyên nhân, mục tiêu mong muốn, nguy cơ mất bao phủ và ca kiểm thử. Không chỉ viết “tuning để giảm noise” trong một ghi chú không thể nghiệm thu.
+Maintain links from changes back to triggering cases, desired goals, coverage-loss risks, and test cases. Never just write "tuned to cut noise" in an unverifiable note.
 
-### 7.2. Tập đánh giá cần cả benign và trường hợp bắt buộc phát hiện
+### 7.2. Evaluation sets need both benign and mandatory-detection cases
 
-Mỗi đề nghị nên có ca hợp lệ từng gây nhiễu, ca rủi ro đã biết, ca sát biên và biến thể ngoài phạm vi ngoại lệ. Thay đổi chỉ được coi là đạt khi đáp ứng các tiêu chí giữ độ bao phủ bắt buộc cùng mục tiêu giảm nhiễu đã xác định.
+Each proposal should include previously noisy legitimate cases, known risk cases, boundary cases, and out-of-exception variants. Changes pass only when meeting both mandatory-coverage retention and defined noise-reduction targets.
 
-Không dùng toàn bộ dữ liệu vừa tuning làm bằng chứng độc lập duy nhất. Cần tập holdout hoặc các ca không được dùng trực tiếp khi chọn điều kiện, đồng thời ghi hạn chế của dữ liệu.
+Never use the exact tuning dataset as the sole independent proof. Require holdout sets or cases unused during condition selection, while noting data limitations.
 
-Với baseline hoặc mô hình học, nhãn feedback cần nguồn và quyền. Hoạt động tồn tại lâu không tự là benign, và một chủ thể không nên tự đưa hành vi của mình vào allowlist bằng feedback chưa được kiểm chứng.
+For baselines or learned models, feedback labels need trusted sources and authorization. Long-running activity is not automatically benign, and subjects must not put their own behavior onto allowlists via unverified feedback.
 
-### 7.3. Shadow và phạm vi triển khai
+### 7.3. Shadow runs and scoped rollout
 
-Chạy shadow có thể so sánh rule cũ với rule mới trên cùng luồng mà chưa thay notification hoặc phản ứng. Cần biết bản nào đang điều khiển hành động thực tế, tránh cả hai cùng gây tác động hoặc cả hai đều bị tắt.
+Shadow runs compare old vs. new rules on the same stream before changing notifications or reactions. Know clearly which version drives live actions to avoid double-triggering or disabling both.
 
-Triển khai từng phạm vi có thể giúp nhìn tác động theo tenant, dịch vụ hoặc loại endpoint. Kết quả ở môi trường thử không tự đại diện production; cần theo dõi nguồn, tải và ngữ cảnh thay đổi.
+Scoped rollouts show impacts by tenant, service, or endpoint type. Staging results do not automatically represent production; monitor sources, load, and changing contexts.
 
-Khi rollback, giữ lịch sử kết luận cùng bằng chứng và xác định cách xử lý episode đang tồn tại. Không xóa nhãn bất lợi hoặc reset mọi counter để tạo vẻ cải thiện.
+On rollback, preserve conclusion histories alongside evidence and define how existing active episodes behave. Never wipe adverse labels or reset counters just to look improved.
 
-### 7.4. Điều kiện không được mất
+### 7.4. Non-negotiable invariants
 
-Một ngoại lệ giảm alert cho thử đăng nhập không được cho phép credential sai được xác thực. Một tuning session anomaly không được làm access token đã bị thu hồi trở lại hợp lệ. Một case benign không được mở quyền xuất dữ liệu ngoài tenant.
+An exception reducing login-attempt alerts must never allow invalid credentials to authenticate. Tuning session anomalies must never re-validate revoked access tokens. A benign case must never open cross-tenant data exports.
 
-Các ranh giới xác thực, authorization và hiệu lực credential là kiểm soát cốt lõi. False positive handling điều chỉnh cách phát hiện hoặc phản ứng theo phạm vi đã định, không phải giấy phép bỏ các ranh giới đó.
+Authentication boundaries, authorization, and credential validity are core controls. False positive handling adjusts detection or responses within defined scopes—never granting license to drop those boundaries.
 
-## 8. Bộ yêu cầu có tiêu chí chấp nhận
+## 8. Requirement set with acceptance criteria
 
-| ID | Phát biểu yêu cầu mẫu | Tiêu chí chấp nhận và bằng chứng |
+| ID | Sample requirement statement | Acceptance criteria and evidence |
 |---|---|---|
-| REQ-FP-01 | Mỗi rule phải có mục tiêu an ninh, đơn vị đánh giá và semantics đủ để phân loại đúng sai. | Reviewer phân biệt được khớp điều kiện với sự cố; case thử có kết luận giải thích được. |
-| REQ-FP-02 | Kết luận case phải có nhãn, mức chắc chắn, lý do, bằng chứng, người và thời điểm; thiếu bằng chứng không tự thành benign. | Thử đóng case thiếu evidence, sửa nhãn và tái mở; lịch sử cùng unknowns được giữ đúng. |
-| REQ-FP-03 | Event trùng, notification lặp và false positive của rule phải được tách trong workflow cùng metric. | Replay và alert storm không bị đếm như nhiều kết luận sai độc lập. |
-| REQ-FP-04 | Đề nghị tuning phải nêu lớp thay đổi, mục tiêu giảm nhiễu, phần mất bao phủ và ca hồi quy. | Chạy ca benign, ca rủi ro bắt buộc và sát biên; không nghiệm thu chỉ bằng số alert giảm. |
-| REQ-FP-05 | Ngoại lệ phải có chế độ tác động, scope, điều kiện tin cậy, owner, thời gian và phiên bản. | Request thiếu điều kiện, matcher quá rộng hoặc nhãn client giả không kích hoạt ngoại lệ ngoài quyền. |
-| REQ-FP-06 | Silence notification không được tự dừng event, detection hoặc xóa bằng chứng ngoài hợp đồng. | Sự kiện trong thời gian mute vẫn được đánh giá, truy vết và đo lượng ảnh hưởng. |
-| REQ-FP-07 | Inhibition phải dùng quan hệ phụ thuộc và phạm vi đã xác minh, với quy tắc cho trường thiếu và nhóm được bảo vệ. | Alert khác tenant, khác failure domain hoặc không liên quan không bị che; kiểm tra khi alert nguồn hết. |
-| REQ-FP-08 | Ngoại lệ hết hạn hoặc bị thu hồi phải ngừng tác động trong ngưỡng đã định tại mọi điểm thực thi liên quan. | Kiểm tra mốc biên, cache, replica chậm, queue và đồng hồ; không gia hạn ngầm. |
-| REQ-FP-09 | Quyền phân loại case, sửa rule, quản lý ngoại lệ và thay nguồn phải tách theo trách nhiệm; thay đổi được audit. | Vai trò analyst thường không tạo được ngoại lệ toàn hệ thống hoặc sửa tenant ngoài quyền. |
-| REQ-FP-10 | Metric giảm nhiễu phải đi cùng độ bao phủ, chất lượng dữ liệu, đơn vị đếm và tỷ lệ nhãn đã đánh giá. | Dashboard không coi nguồn dừng hoặc nhiều case chưa triage là cải thiện chính xác. |
-| REQ-FP-11 | Nhãn feedback, baseline và mô hình phải có nguồn tin cậy, phiên bản và kiểm chứng trước khi ảnh hưởng phát hiện. | Feedback tự khai hoặc hành vi bị đầu độc không tự trở thành điều kiện miễn rộng. |
-| REQ-FP-12 | Restore hoặc rollback phải đối soát thời gian, phiên bản và trạng thái ngoại lệ hiện hành trước mở thực thi. | Ngoại lệ hết hạn không sống lại; episode và notification không bị nhân ngoài policy. |
-| REQ-FP-13 | Case, evidence, export và audit phải có quyền, dữ liệu tối thiểu, retention cùng quy tắc sửa sai có truy vết. | Thử truy cập chéo tenant, payload bí mật và thay nhãn; không lộ dữ liệu hoặc ghi đè lịch sử. |
-| REQ-FP-14 | Lỗi công cụ hoặc dữ liệu phải có trạng thái chưa xác định, phản ứng suy giảm và giám sát riêng. | Chặn nguồn, lỗi rule hoặc exception service; không báo an toàn mặc định hay tự mở quyền. |
+| REQ-FP-01 | Every rule must define security objective, evaluation unit, and semantics sufficient to classify accuracy. | Reviewers distinguish condition matches from incidents; test cases yield explainable conclusions. |
+| REQ-FP-02 | Case conclusions require label, certainty, rationale, evidence, reviewer, and timestamp; missing evidence never defaults benign. | Try closing evidence-deficient cases, editing labels, and reopening; history and unknowns persist properly. |
+| REQ-FP-03 | Duplicate events, repeat notifications, and rule false positives must stay separate in workflows and metrics. | Replays and alert storms are not counted as multiple independent false conclusions. |
+| REQ-FP-04 | Tuning proposals must state adjustment layer, noise target, lost coverage, and regression tests. | Run benign, mandatory risk, and boundary cases; never accept based solely on lower alert counts. |
+| REQ-FP-05 | Exceptions require impact mode, scope, trusted conditions, owner, timeframe, and version. | Missing conditions, overly broad matchers, or spoofed client labels do not trigger unauthorized exceptions. |
+| REQ-FP-06 | Notification silences must not stop events, detection, or delete evidence outside contracts. | Events during mute windows still evaluate, trace, and measure affected volume. |
+| REQ-FP-07 | Inhibition must use verified dependency links and scopes, with rules for missing fields and protected groups. | Cross-tenant, cross-domain, or unrelated alerts are not hidden; verify clearance when root alerts resolve. |
+| REQ-FP-08 | Expired or revoked exceptions must stop taking effect within defined bounds across all enforcement points. | Test boundaries, caches, slow replicas, queues, and clocks; no silent extensions. |
+| REQ-FP-09 | Case triage, rule editing, exception management, and source edits require separated duties and auditing. | Regular analysts cannot create global exceptions or edit out-of-scope tenants. |
+| REQ-FP-10 | Noise-reduction metrics must pair with coverage, data quality, counting units, and evaluated-label ratios. | Dashboards do not treat stalled sources or un-triaged backlogs as accuracy gains. |
+| REQ-FP-11 | Feedback labels, baselines, and models need trusted sources, versions, and verification before affecting detection. | Self-asserted feedback or poisoned behavior cannot create broad exemptions. |
+| REQ-FP-12 | Restores or rollbacks must reconcile timestamps, versions, and current exception states before execution resumes. | Expired exceptions stay dead; episodes and notifications do not multiply outside policy. |
+| REQ-FP-13 | Cases, evidence, exports, and audits need permissions, minimal data, retention, and traceable corrections. | Test cross-tenant access, secret payloads, and label edits; no leaks or overwritten history. |
+| REQ-FP-14 | Tool or data failures require undetermined states, degraded responses, and separate monitoring. | Block sources, fail rules, or fail exception services; never default safe or open permissions. |
 
-## 9. Đo hiệu quả mà không nhầm công thức
+## 9. Measuring effectiveness without confusing formulas
 
-### 9.1. Chốt đơn vị và tập dữ liệu
+### 9.1. Lock down units and datasets
 
-Đơn vị có thể là cửa sổ đánh giá, episode hoặc case độc lập. Phải dùng cùng đơn vị khi so sánh, xử lý bản sao trước khi tính và ghi rõ nhãn có nghĩa gì đối với mục tiêu của rule.
+Units can be evaluation windows, episodes, or independent cases. Keep units consistent across comparisons, deduplicate first, and document what labels mean relative to the rule's goal.
 
-Với một tập có nhãn đầy đủ theo đơn vị đã chọn:
+For a fully labeled set under the chosen unit:
 
 ```text
 Precision = TP / (TP + FP)
@@ -297,17 +297,17 @@ Recall    = TP / (TP + FN)
 FPR       = FP / (FP + TN)
 ```
 
-TP là đơn vị mục tiêu cần phát hiện và được phát hiện; FP là đơn vị không thuộc mục tiêu nhưng vẫn được phát hiện; FN là đơn vị cần phát hiện bị bỏ sót; TN là đơn vị không thuộc mục tiêu và không bị phát hiện.
+TP are target units needing detection that were detected; FP are non-target units that were alerted; FN are target units missed; TN are non-target units not alerted.
 
-`FP / tổng alert đã phân loại` là tỷ lệ alert sai trong tập đã phân loại, không tự bằng false positive rate ở công thức trên. FPR cần cả tập âm tính, với cách xác định TN có ý nghĩa.
+`FP / total classified alerts` is the false-alert proportion in classified alerts, not equivalent to the false positive rate above. FPR requires the negative set with meaningful TN identification.
 
-Nếu mẫu số bằng không hoặc nhãn chưa đủ, báo không xác định cùng số lượng liên quan, không thay bằng 0% để dashboard trông tốt hơn.
+If denominators equal zero or labels are incomplete, report undefined alongside relevant counts—never substitute 0% to make dashboards look better.
 
-### 9.2. Ví dụ cho thấy precision tăng vẫn có thể mất bao phủ
+### 9.2. Example showing rising precision can still lose coverage
 
-Giả sử bộ thử có 200 cửa sổ đã gán nhãn: 20 cần phát hiện và 180 không thuộc mục tiêu. Các số sau chỉ dùng minh họa:
+Suppose a test set has 200 labeled windows: 20 requiring detection and 180 non-target. Numbers below are illustrative only:
 
-| Kết quả | Rule A | Rule B sau tuning |
+| Outcome | Rule A | Rule B after tuning |
 |---|---:|---:|
 | TP | 20 | 18 |
 | FP | 80 | 12 |
@@ -315,164 +315,164 @@ Giả sử bộ thử có 200 cửa sổ đã gán nhãn: 20 cần phát hiện 
 | TN | 100 | 168 |
 | Precision | 20% | 60% |
 | Recall | 100% | 90% |
-| FPR trên bộ thử | Khoảng 44,4% | Khoảng 6,7% |
+| FPR on test set | Approx. 44.4% | Approx. 6.7% |
 
-Rule B ít nhiễu hơn nhưng bỏ hai trường hợp mục tiêu. Nếu hai trường hợp đó thuộc tập bắt buộc, thay đổi không đạt dù precision tăng mạnh. Nếu có phần rủi ro được tổ chức chấp nhận, phải ghi phạm vi, căn cứ và kiểm soát bù tương ứng.
+Rule B has less noise yet misses two target cases. If those two belong to mandatory scenarios, the change fails despite triple precision. If the organization accepts residual risk, record scope, rationale, and compensating controls.
 
-Bộ thử này không tự cho biết tỷ lệ sự cố ngoài production. Khi tần suất nền, nguồn hoặc hành vi thay đổi, các chỉ số có thể thay đổi; cần xem counts, tính đại diện và cách tạo nhãn.
+This test set does not tell you live production incident rates. As base rates, sources, or behaviors shift, metrics shift; inspect counts, representativeness, and labeling methods.
 
-### 9.3. Metric vận hành bổ sung
+### 9.3. Additional operational metrics
 
-Cần theo dõi số episode, số notification trên episode, thời gian triage theo mức rủi ro, tỷ lệ case đã có kết luận, số chưa đủ bằng chứng và số nhãn bị sửa khi có thông tin mới.
+Track episodes, notifications per episode, triage time by risk level, concluded case ratio, insufficient-evidence counts, and labels revised upon new info.
 
-Theo dõi ngoại lệ đang hoạt động, khối lượng match bị tác động, ngoại lệ sắp hết hạn, thời gian áp dụng thu hồi và nguồn chưa khỏe. Metric dùng nhãn hữu hạn; không đưa user ID, email hoặc payload evidence vào label.
+Monitor active exceptions, impacted match counts, expiring exceptions, revocation propagation time, and unhealthy sources. Metrics use bounded labels; never put user IDs, emails, or evidence payloads in labels.
 
-Một báo cáo chỉ tính trên case đã được analyst chọn xử lý có thể bị lệch mẫu. Cần hiển thị cả backlog và coverage, tránh dùng một nhóm được chọn lọc để khẳng định độ chính xác của toàn detector.
+Reports calculated only on analyst-selected cases suffer sample bias. Show both backlogs and coverage rather than using a cherry-picked subset to claim detector precision.
 
-### 9.4. Ngưỡng nghiệm thu cần gắn với rủi ro
+### 9.4. Acceptance thresholds must tie to risk
 
-Ví dụ dự án có thể yêu cầu mọi ca critical bắt buộc trong bộ hồi quy tiếp tục được phát hiện, giảm notification lặp theo episode và không làm tăng độ trễ ngoài ngân sách đã ghi.
+For example, a project may require all mandatory critical regression cases to keep firing, reduce duplicate notifications per episode, and add no latency beyond documented budgets.
 
-Có thể đặt mục tiêu ngừng áp dụng ngoại lệ trong tối đa 30 giây từ mốc thu hồi có thẩm quyền, hoặc kiểm tra triage trong một khoảng thời gian theo queue thực sự được bố trí trực. Đây là ngưỡng minh họa, không phải cam kết mặc định của sản phẩm.
+Targets might specify exception revocation taking effect within 30 seconds of authoritative revocation, or triage SLAs matching staffed on-call queues. These are illustrative thresholds, not default product SLAs.
 
-Không chọn một precision tối thiểu duy nhất cho mọi rule. Tác động bỏ sót, chất lượng nhãn, nguồn dữ liệu và năng lực xử lý quyết định tiêu chí phù hợp; các giả định đó phải được ghi cùng kết luận.
+Never choose one minimum precision across all rules. Miss impact, label quality, data sources, and handling capacity dictate appropriate criteria; document those assumptions with conclusions.
 
-## 10. Kiểm thử giảm nhiễu bằng ca đối chứng
+## 10. Testing noise reduction with control cases
 
-### 10.1. Tập fixture phải chứng minh cả phần được giảm và phần còn giữ
+### 10.1. Fixtures must prove both what was cut and what remains
 
-Bộ thử cần có benign match đã được xác minh, trường hợp mục tiêu bắt buộc, case chưa đủ bằng chứng, event trùng, context giả và các tình huống gần phạm vi ngoại lệ.
+Test sets need verified benign matches, mandatory target cases, insufficient-evidence cases, duplicates, spoofed context, and near-exception edge cases.
 
-Không chỉ tạo một event đã biết là được mute rồi xác nhận không có email. Cần kiểm tra event gốc còn tồn tại, detection vẫn thực hiện theo hợp đồng, phản ứng cốt lõi không bị tắt và hoạt động ngoài scope vẫn được xử lý.
+Never simply trigger one known muted event and verify no email arrives. Verify raw events persist, detection still runs per contract, core controls remain active, and out-of-scope activity still gets processed.
 
-Dùng dữ liệu tổng hợp hoặc tập được phép với kiểm soát phù hợp. Không phát lại credential thật, thông tin cá nhân dư thừa hoặc thao tác có tác động thật chỉ để thử suppression.
+Use synthetic data or authorized sets under controls. Never replay real credentials, excess personal data, or live impactful actions just to test suppression.
 
-### 10.2. Ma trận ca thử
+### 10.2. Test case matrix
 
-| Ca thử | Thiết lập hoặc thao tác | Kết quả mong đợi |
+| Test case | Setup or action | Expected outcome |
 |---|---|---|
-| TC-FP-01 | Case thiếu evidence hoặc có mâu thuẫn chưa giải quyết | Không tự được gắn benign; lưu mức chưa xác định và bước tiếp theo |
-| TC-FP-02 | Có bằng chứng mới khiến kết luận cũ thay đổi | Giữ lịch sử, lý do, người sửa và liên kết bằng chứng, không ghi đè âm thầm |
-| TC-FP-03 | Nhiều notification cùng episode so với hai episode độc lập | Gom đúng bản sao nhưng không nhập hai sự kiện riêng thành một kết luận |
-| TC-FP-04 | Tuning sửa event trùng tại nguồn | Đếm đúng lần thật, không cần miễn toàn mạng hoặc bỏ các lần thử khác |
-| TC-FP-05 | Chạy tập benign cùng tập rủi ro trên rule mới | Đạt mục tiêu giảm nhiễu và giữ các ca bắt buộc theo tiêu chí |
-| TC-FP-06 | Precision tăng nhưng mất một ca critical bắt buộc | Thay đổi không được coi là đạt chỉ từ chỉ số precision |
-| TC-FP-07 | Silence chỉ ở notification | Event, match, evidence và metric ảnh hưởng vẫn có theo profile |
-| TC-FP-08 | Cùng workload nhưng sai tenant, job hoặc tài nguyên | Không thừa hưởng ngoại lệ ngoài scope |
-| TC-FP-09 | Điều kiện matcher thiếu trường, rỗng hoặc lấy từ client giả | Không biến thành match-all hoặc bằng chứng tin cậy |
-| TC-FP-10 | Event tại starts_at, ngay trước và đúng expires_at | Thực thi đúng khoảng hiệu lực đã chốt; không cần thao tác UI để hết hạn |
-| TC-FP-11 | Exception service lỗi hoặc cache quá điều kiện chấp nhận | Không áp ngoại lệ vô hạn; chất lượng và hành vi suy giảm rõ |
-| TC-FP-12 | Alert hạ tầng nguồn đang hoạt động cùng alert không liên quan | Chỉ notification có quan hệ và phạm vi phù hợp bị inhibit |
-| TC-FP-13 | Alert nguồn hết, bị xác định không tin cậy hoặc thiếu khóa phạm vi | Inhibition ngừng hoặc bị từ chối theo policy, không che rộng |
-| TC-FP-14 | Analyst thường thử sửa rule toàn cục hoặc ngoại lệ tenant khác | Bị từ chối ở API; có audit phù hợp |
-| TC-FP-15 | Feedback do nguồn chưa xác minh hoặc chủ thể đang nghi vấn cung cấp | Không tự trở thành nhãn huấn luyện hoặc allowlist có hiệu lực |
-| TC-FP-16 | Ngắt nguồn log khiến số alert giảm | Dashboard báo mất bao phủ, không trình bày như giảm false positive thành công |
-| TC-FP-17 | Mute có điều kiện nhưng xuất hiện nhóm rule được bảo vệ | Kiểm soát và đường escalation theo profile vẫn có hiệu lực |
-| TC-FP-18 | Ngoại lệ hết hạn trên nhiều instance, có replica chậm | Đo hiệu lực theo ngưỡng; phần chưa đạt được hiển thị, không lấy trung bình che lỗi |
-| TC-FP-19 | Restore snapshot có ngoại lệ hết hạn hoặc đã bị hủy | Không sống lại scope cũ; đối soát phiên bản và thời gian trước thực thi |
-| TC-FP-20 | Rollback rule trong khi có episode đang hoạt động | Hành vi episode, notification và bằng chứng theo kế hoạch, không nhân hoặc mất âm thầm |
-| TC-FP-21 | Case hoặc export chứa token, body và dữ liệu tenant khác | Chỉ trường được phép; truy cập, redaction và vòng đời đúng profile |
-| TC-FP-22 | Kết thúc maintenance nhưng nguồn sự kiện vẫn mất | Không tự kết luận không còn rủi ro hoặc đóng mọi alert do im lặng |
+| TC-FP-01 | Case missing evidence or holding unresolved conflicts | Not defaulted benign; saves undetermined status and next steps |
+| TC-FP-02 | New evidence reverses old conclusion | Preserves history, rationale, editor, and evidence links without silent overwrites |
+| TC-FP-03 | Multiple notifications in one episode vs. two independent episodes | Groups duplicates properly without merging two separate events into one verdict |
+| TC-FP-04 | Tuning fixes duplicate events at source | Counts real attempts accurately without exempting whole networks or dropping distinct tries |
+| TC-FP-05 | Run benign set alongside risk set on revised rule | Meets noise-reduction goals while preserving mandatory cases per criteria |
+| TC-FP-06 | Precision rises while missing one mandatory critical case | Change fails acceptance despite higher precision metric |
+| TC-FP-07 | Notification-only silence | Events, matches, evidence, and impact metrics remain per profile |
+| TC-FP-08 | Same workload yet wrong tenant, job, or resource | Does not inherit out-of-scope exceptions |
+| TC-FP-09 | Matcher missing fields, empty, or populated from spoofed client data | Does not collapse to match-all or trusted evidence |
+| TC-FP-10 | Events at `starts_at`, right before, and exact `expires_at` | Enforces locked validity window without needing UI interaction to expire |
+| TC-FP-11 | Exception service fails or cache exceeds valid age | Does not extend exceptions indefinitely; quality and behavior degrade explicitly |
+| TC-FP-12 | Root infra alert active alongside unrelated alert | Only dependency-linked and scope-matched notifications are inhibited |
+| TC-FP-13 | Root alert clears, marked untrusted, or lacks scope keys | Inhibition ends or rejects per policy without broad masking |
+| TC-FP-14 | Standard analyst attempts global rule edit or cross-tenant exception | Denied at API with appropriate audit |
+| TC-FP-15 | Feedback submitted by unverified source or suspected principal | Does not become active training label or allowlist |
+| TC-FP-16 | Cutting log source drops alert counts | Dashboard flags lost coverage rather than presenting false-positive improvement |
+| TC-FP-17 | Conditional mute active when protected rule group fires | Core controls and escalations remain effective per profile |
+| TC-FP-18 | Exception expires across multiple instances with slow replica | Enforced within threshold; non-compliant nodes surfaced rather than hidden in averages |
+| TC-FP-19 | Restore snapshot containing expired or canceled exception | Old scopes stay dead; reconciles versions and time before execution |
+| TC-FP-20 | Rule rollback while episodes are open | Episode, notification, and evidence behavior follows plan without cloning or silent loss |
+| TC-FP-21 | Case or export containing tokens, bodies, and cross-tenant data | Only permitted fields appear; access, redaction, and lifecycle match profile |
+| TC-FP-22 | Maintenance ends while event source remains lost | Does not conclude zero risk or close all alerts from silence |
 
-### 10.3. Tiêu chí Given–When–Then
+### 10.3. Given–When–Then criteria
 
 ```gherkin
-Scenario: Ngoại lệ notification không lan sang hoạt động ngoài phạm vi thử
-  Given ngoại lệ chỉ mute AUTH-FAILURE-BURST-01 cho một job đã xác minh
-    And ngoại lệ giới hạn tenant-test-a và test-account-pool-01
-    And thời điểm hiện tại nằm trong khoảng hiệu lực
-  When cùng workload tạo hoạt động khớp rule nhưng ngoài resource_scope
-  Then ngoại lệ không mute notification của hoạt động ngoài scope
-    And event cùng bằng chứng vẫn được giữ theo profile
-    And các kiểm soát xác thực và quyền vẫn áp dụng
-    And kết quả đánh giá ngoại lệ có thể truy vết
+Scenario: Notification exception does not bleed into out-of-scope activity
+  Given an exception mutes only AUTH-FAILURE-BURST-01 for a verified job
+    And the exception is scoped to tenant-test-a and test-account-pool-01
+    And current time falls within the active window
+  When the same workload generates rule-matching activity outside resource_scope
+  Then the exception does not mute notifications for the out-of-scope activity
+    And events and evidence remain stored per profile
+    And authentication and authorization controls still apply
+    And exception evaluation outcomes remain traceable
 ```
 
-Cần có ca cho header hoặc nhãn giả mang cùng tên job. Hệ thống phải kiểm chứng nguồn context, không chỉ so sánh chuỗi trong event do client tùy ý tạo.
+Include test cases with spoofed headers or labels bearing the same job name. The system must verify context origin rather than merely matching arbitrary client-supplied strings.
 
-### 10.4. Kiểm chứng semantics thật của công cụ
+### 10.4. Verifying real tool semantics
 
-Một số nền tảng đặt grouping, suppression, routing và detector ở các thành phần khác nhau. Phải thử đúng phiên bản, cấu hình hiệu lực và đường dữ liệu đang dùng, không suy ra hành vi từ tên một nút trên UI.
+Some platforms split grouping, suppression, routing, and detection across components. Test exact running versions, active configurations, and live data paths rather than inferring behavior from UI button labels.
 
-Với triển khai nhiều instance, kiểm tra lan truyền cấu hình, xung đột cập nhật, TTL và điều kiện phân vùng mạng. Ghi rõ mức nhất quán cùng hành vi cho notification có thể bị lặp; không hứa exactly-once nếu kênh không hỗ trợ.
+In multi-instance deployments, test config propagation, update conflicts, TTLs, and network partitions. State consistency levels and duplicate-notification behavior; never promise exactly-once if channels lack support.
 
-Kết quả kiểm thử cần có phạm vi nguồn, rule, exception, actor, tenant, thời gian và những tác động quan sát được. Một phép thử không có notification chưa chứng minh detector vẫn hoạt động nếu chưa quan sát match cùng sức khỏe dữ liệu.
+Test outputs must record sources, rules, exceptions, actors, tenants, timestamps, and observed effects. A test producing zero notifications does not prove the detector works unless you also inspect matches and data health.
 
-## 11. Vận hành kết luận và chính sách theo vòng đời
+## 11. Operating conclusions and lifecycle policies
 
-### 11.1. Giao diện và API phải biểu diễn đúng tầng
+### 11.1. UIs and APIs must represent layers accurately
 
-Người xử lý cần nhìn thấy rule đang bật hay tắt, alert có khớp không, notification bị giảm vì điều kiện nào và phản ứng nào còn hoạt động. Không dùng một nhãn “ignored” mơ hồ cho mọi trạng thái.
+Handlers must see whether rules are enabled or disabled, whether alerts matched, which condition throttled notifications, and which reactions stay active. Never use one vague "ignored" label for every state.
 
-Khi tạo suppression, giao diện có thể hỗ trợ xem trước số lượng và phạm vi match, nhưng server vẫn phải kiểm tra policy, quyền và thời hạn. Preview dựa trên dữ liệu quá khứ không bảo đảm phạm vi tương lai giữ nguyên; cần theo dõi sau khi mở.
+When creating suppressions, UIs may preview match counts and scope, yet servers must still validate policy, permissions, and expiration. Previews based on historical data do not guarantee future scope stays identical; monitor after enabling.
 
-Không cho UI âm thầm thêm wildcard khi trường scope bị thiếu. Nếu không đủ điều kiện, báo rõ và không kích hoạt một ngoại lệ rộng hơn đề nghị.
+Never let UIs silently add wildcards when scope fields are omitted. If conditions fail validation, reject clearly rather than activating an overbroad exception.
 
-### 11.2. Theo dõi tác động của ngoại lệ
+### 11.2. Monitoring exception impact
 
-Cần biết có bao nhiêu match hoặc notification bị tác động, rule nào liên quan, nguồn có khỏe không và phần nào được xem xét lại. Các thống kê nên dùng nhóm hữu hạn; bằng chứng chi tiết nằm ở kho có quyền.
+Track how many matches or notifications were affected, which rules were involved, whether sources are healthy, and which items underwent review. Statistics should use bounded categories; detailed evidence stays in authorized stores.
 
-Một ngoại lệ không còn được dùng có thể cần kết thúc thay vì tiếp tục gia hạn tự động. Một ngoại lệ có khối lượng hoặc phạm vi tăng bất thường cần được đánh giá lại, không tự coi mọi match mới là đã được chấp nhận trước.
+Unused exceptions may need termination rather than automatic renewal. Exceptions seeing sudden spikes in volume or scope need re-evaluation rather than assuming all new matches were pre-approved.
 
-Rà soát định kỳ và khi có thay đổi là hai việc bổ sung cho nhau. Đổi workload, owner, tenant, loại tài nguyên hoặc rule có thể làm lý do cũ không còn đúng ngay cả khi thời hạn chưa tới.
+Periodic reviews and change-triggered reviews complement each other. Changing workloads, owners, tenants, resource types, or rules can invalidate prior rationale even before expiration arrives.
 
-### 11.3. Phân loại, audit và quyền riêng tư
+### 11.3. Classification, auditing, and privacy
 
-Case có thể chứa dữ liệu về hành vi cá nhân, hệ thống, địa chỉ mạng và kế hoạch vận hành. Phải xác định quyền theo mục đích, tenant và mức trách nhiệm; không mặc định mọi người xem dashboard đều được mở toàn bộ evidence.
+Cases can contain personal behavior, system internals, network addresses, and operational plans. Define access by purpose, tenant, and responsibility; never let everyone viewing dashboards open all evidence by default.
 
-Nhãn giả danh không tự làm hồ sơ vô danh. Không lưu credential, request body hoặc thông tin cá nhân dư thừa chỉ để giải thích false positive. Report hoặc ticket dùng tham chiếu và phần tối thiểu cần thiết.
+Pseudonymous labels do not make records anonymous. Never store credentials, request bodies, or excess personal data just to explain false positives. Reports or tickets use references and minimum required data.
 
-Audit cần ghi các thay đổi kết luận, rule, ngoại lệ, phê duyệt theo quy trình và kết quả áp dụng. Giữ lịch sử sửa sai với retention được xác định, không dùng yêu cầu truy vết để giữ mọi payload vô hạn.
+Audits must record verdict changes, rule edits, exceptions, workflow approvals, and enforcement results. Retain correction histories per defined retention rather than citing traceability to hold all raw payloads forever.
 
-### 11.4. Sự cố tuning làm mất phát hiện
+### 11.4. Incidents where tuning loses detection
 
-Nếu phát hiện filter quá rộng hoặc suppression che một hoạt động đáng xử lý, cần xác định khoảng ảnh hưởng, rule, nguồn, tenant, phiên bản và các match bị tác động còn có thể tái dựng.
+If a filter proves overly broad or a suppression masks actionable activity, determine the affected timeframe, rules, sources, tenants, versions, and recoverable impacted matches.
 
-Rollback hoặc thu hồi ngoại lệ phải có đường thực thi kiểm chứng được. Sau đó đánh giá lại dữ liệu còn được phép giữ, xử lý case cần mở và ghi rõ phần không thể tái dựng vì dữ liệu đã hết hạn hoặc chưa từng thu.
+Rollbacks or exception revocations need verifiable execution paths. Then re-evaluate retained permitted data, handle cases needing reopening, and explicitly note unrecoverable gaps where data expired or went uncollected.
 
-Không chỉ bật lại notification rồi kết luận đã khắc phục hoàn toàn. Khoảng mất bao phủ có thể còn rủi ro và cần điều tra riêng. Đồng thời tránh phát lại ồ ạt mọi notification cũ mà không có kế hoạch ưu tiên.
+Never just re-enable notifications and declare recovery complete. Coverage gaps may hold ongoing risk requiring separate investigation. Also avoid blasting every stale notification without a prioritization plan.
 
-### 11.5. Học từ feedback có kiểm soát
+### 11.5. Learning from controlled feedback
 
-Feedback hữu ích khi có chất lượng, nguồn và liên hệ với mục tiêu. Có thể dùng các case đã xác minh để tạo fixture hồi quy, bổ sung bối cảnh hoặc sửa rule; không tự đưa mọi lần đóng case thành một mẫu âm tính đúng.
+Feedback helps when backed by quality, provenance, and alignment with objectives. Verified cases can build regression fixtures, enrich context, or refine rules; never turn every closed case into a true negative automatically.
 
-Cần xem xét dữ liệu bị lệch theo analyst, tenant hoặc loại case được ưu tiên. Mô hình hoặc baseline không nên tự học rằng hoạt động nguy hiểm là bình thường chỉ vì nó lặp lại lâu và chưa có người điều tra.
+Watch for sample skew across analysts, tenants, or prioritized case queues. Models or baselines must not learn that dangerous behavior is normal simply because it persisted uninvestigated.
 
-Khi một kết luận thay đổi, dữ liệu đánh giá hoặc huấn luyện liên quan cần có quy trình cập nhật theo phiên bản. Không tiếp tục dùng nhãn cũ như ground truth mà không thể truy vết.
+When conclusions change, update linked evaluation or training datasets under version control. Never continue using stale labels as untraceable ground truth.
 
-## 12. Truy vết yêu cầu từ rủi ro tới bằng chứng
+## 12. Requirement traceability from risk to evidence
 
-| Rủi ro | Yêu cầu liên quan | Quyết định kiến trúc | Bằng chứng chính | Chủ sở hữu ví dụ |
+| Risk | Related requirements | Architectural decisions | Key evidence | Example owners |
 |---|---|---|---|---|
-| R-FP-01 | REQ-FP-01, REQ-FP-02 | Mục tiêu rule, taxonomy và kết luận có bằng chứng | TC-FP-01, TC-FP-02 | Nhóm detection, chủ sở hữu rủi ro |
-| R-FP-02 | REQ-FP-03 | Tách event, episode, case và notification | TC-FP-03, TC-FP-04 | Nhóm pipeline, vận hành |
-| R-FP-03 | REQ-FP-05, REQ-FP-06 | Scope hẹp, context tin cậy và chế độ tác động riêng | TC-FP-07 đến TC-FP-09 | Nhóm nền tảng, an toàn thông tin |
-| R-FP-04 | REQ-FP-04, REQ-FP-10 | Tập hồi quy, holdout và metric nhiều chiều | TC-FP-05, TC-FP-06 | Nhóm detection, nghiệp vụ |
-| R-FP-05 | REQ-FP-09 | Phân quyền thay đổi và audit | TC-FP-14 | Nhóm danh tính, vận hành |
-| R-FP-06 | REQ-FP-08 | Thời hạn, phiên bản, cache và xác nhận thực thi | TC-FP-10, TC-FP-11, TC-FP-18 | Nhóm nền tảng |
-| R-FP-07 | REQ-FP-07 | Quan hệ phụ thuộc, khóa phạm vi và nhóm được bảo vệ | TC-FP-12, TC-FP-13, TC-FP-17 | Nhóm detection, vận hành |
-| R-FP-08 | REQ-FP-10, REQ-FP-14 | Chất lượng dữ liệu gắn cùng báo cáo nhiễu | TC-FP-16, TC-FP-22 | Nhóm logging, monitoring |
-| R-FP-09 | REQ-FP-11 | Feedback có thẩm quyền, phiên bản và tập độc lập | TC-FP-15 | Nhóm detection, phân tích |
-| R-FP-10 | REQ-FP-13 | Evidence tối thiểu, phân quyền và lịch sử nhãn | TC-FP-02, TC-FP-21 | Chủ sở hữu dữ liệu, quyền riêng tư |
-| R-FP-11 | REQ-FP-12 | Đối soát trạng thái hiện hành trước restore hoặc rollback | TC-FP-19, TC-FP-20 | Nhóm nền tảng, vận hành |
+| R-FP-01 | REQ-FP-01, REQ-FP-02 | Rule goals, taxonomy, and evidence-backed conclusions | TC-FP-01, TC-FP-02 | Detection team, risk owners |
+| R-FP-02 | REQ-FP-03 | Separate events, episodes, cases, and notifications | TC-FP-03, TC-FP-04 | Pipeline, operations teams |
+| R-FP-03 | REQ-FP-05, REQ-FP-06 | Narrow scope, trusted context, and distinct impact modes | TC-FP-07 to TC-FP-09 | Platform, InfoSec teams |
+| R-FP-04 | REQ-FP-04, REQ-FP-10 | Regression sets, holdouts, and multi-dimensional metrics | TC-FP-05, TC-FP-06 | Detection, business teams |
+| R-FP-05 | REQ-FP-09 | Role-based change control and audits | TC-FP-14 | Identity, operations teams |
+| R-FP-06 | REQ-FP-08 | Expirations, versions, caches, and enforcement confirmation | TC-FP-10, TC-FP-11, TC-FP-18 | Platform team |
+| R-FP-07 | REQ-FP-07 | Dependency links, scope keys, and protected groups | TC-FP-12, TC-FP-13, TC-FP-17 | Detection, operations teams |
+| R-FP-08 | REQ-FP-10, REQ-FP-14 | Data quality paired with noise reports | TC-FP-16, TC-FP-22 | Logging, monitoring teams |
+| R-FP-09 | REQ-FP-11 | Authoritative feedback, versions, and independent sets | TC-FP-15 | Detection, analytics teams |
+| R-FP-10 | REQ-FP-13 | Minimal evidence, access control, and label histories | TC-FP-02, TC-FP-21 | Data owners, privacy |
+| R-FP-11 | REQ-FP-12 | Reconcile current state prior to restore or rollback | TC-FP-19, TC-FP-20 | Platform, operations teams |
 
-Thay nguồn, schema, rule, hành vi sản phẩm, owner hoặc mô hình tenant đều có thể làm một ngoại lệ cũ không còn hợp lệ. Truy vết giúp xác định yêu cầu và ca thử cần đánh giá lại, thay vì tiếp tục gia hạn theo thói quen.
+Changes to sources, schemas, rules, product behavior, owners, or tenant models can invalidate old exceptions. Traceability identifies which requirements and tests need re-evaluation instead of renewing habits blindly.
 
-Bằng chứng đạt phải nói rõ phần nhiễu đã giảm, phần bao phủ được giữ, tác động được chấp nhận và giới hạn chưa kiểm chứng. Một dashboard ít alert không tự thay thế kết luận đó.
+Acceptance evidence must clearly state reduced noise, preserved coverage, accepted impacts, and unverified limits. A quieter dashboard never replaces that evidence.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một nhóm vận hành đánh dấu mọi cảnh báo của job quản trị hằng đêm là false positive. Không ai kiểm tra job có xuất đúng dữ liệu được phép hay không. Analyst có thể tạo silence toàn tenant không có hạn. Alert lặp được tính thành nhiều false positive, case chưa đọc cũng bị đưa vào nhóm benign. Sau khi tăng ngưỡng, số alert giảm mạnh nhưng nguồn log của một dịch vụ đồng thời đã mất. Restore snapshot lại bật một whitelist từng bị hủy.
+An operations team marks all alerts from a nightly admin job as false positives. Nobody verifies whether the job exports only permitted data. Analysts can create permanent tenant-wide silences. Duplicate alerts get counted as multiple false positives, and unread cases get dumped into the benign bucket. After raising thresholds, alert counts plummet while one service's log source simultaneously goes silent. Restoring a snapshot reactivates a previously canceled whitelist.
 
-Hãy lập đặc tả cải tiến:
+Create an improvement specification:
 
-1. Viết mục tiêu của rule và taxonomy tách benign, lỗi dữ liệu, lỗi rule, duplicate cùng trường hợp chưa đủ bằng chứng.
-2. Thiết kế hồ sơ triage, điều kiện kết luận, lịch sử sửa nhãn và quyền của từng vai trò.
-3. Chọn biện pháp đúng lớp cho từng nguyên nhân; phân biệt sửa rule, grouping, silence, inhibition và loại trừ.
-4. Thiết kế ngoại lệ theo job, tenant, tài nguyên và thời gian bằng context đáng tin, với ca ngoài scope.
-5. Viết ít nhất sáu yêu cầu có mã, hành vi khi lỗi, owner và tiêu chí nghiệm thu.
-6. Lập tập đánh giá có benign match, ca rủi ro bắt buộc, holdout và ví dụ precision tăng nhưng recall giảm.
-7. Thiết kế kiểm thử hết hạn, replica chậm, mất nguồn, feedback giả và restore.
-8. Nêu cách đo giảm nhiễu, mất bao phủ, tác động người dùng và xử lý khi một thay đổi tuning tạo khoảng trống phát hiện.
+1. Write rule objectives and a taxonomy separating benign, data errors, rule bugs, duplicates, and insufficient-evidence cases.
+2. Design triage records, closure criteria, label-edit histories, and role permissions.
+3. Choose right-layer remedies per root cause; separate rule fixes, grouping, silences, inhibition, and exclusions.
+4. Design exceptions by job, tenant, resource, and time using trusted context with out-of-scope test cases.
+5. Write at least six numbered requirements with IDs, failure behaviors, owners, and acceptance criteria.
+6. Construct evaluation sets with benign matches, mandatory risk cases, holdouts, and an example where precision rises yet recall falls.
+7. Design tests for expiration, slow replicas, lost sources, spoofed feedback, and restores.
+8. State how to measure noise reduction, coverage loss, user impact, and handling when tuning creates detection gaps.
 
-Một quy trình tốt phải giải thích được vì sao alert không phản ánh đúng mục tiêu, sửa đúng nguyên nhân và chứng minh phần bảo vệ cần thiết vẫn còn. Khi các giới hạn, quyền, bằng chứng và metric được nối với nhau, false positive handling trở thành yêu cầu monitoring và detection có thể triển khai, kiểm thử và duy trì trong vòng đời hệ thống.
+A strong workflow explains why alerts missed the intended objective, fixes exact root causes, and proves essential protections remain intact. Connecting bounds, permissions, evidence, and metrics turns false positive handling into an implementable, testable, and maintainable monitoring and detection requirement.

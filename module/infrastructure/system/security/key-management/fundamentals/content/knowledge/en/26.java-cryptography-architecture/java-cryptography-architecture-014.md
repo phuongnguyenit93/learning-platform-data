@@ -1,93 +1,93 @@
 # KeyAgreement
 
-KeyAgreement là API trong Java Cryptography Architecture (JCA) dùng để hai hoặc nhiều bên phối hợp tính ra một bí mật chung qua kênh truyền không an toàn mà không gửi trực tiếp bí mật đó qua mạng. Cơ chế thường gặp là Diffie-Hellman (DH) và Elliptic Curve Diffie-Hellman (ECDH). Hai bên dùng private key của mình và public key của đối phương để tính cùng một shared secret.
+KeyAgreement is the API in the Java Cryptography Architecture (JCA) used by two or more parties to collaboratively compute a shared secret over an insecure channel without transmitting that secret directly across the network. Common mechanisms are Diffie-Hellman (DH) and Elliptic Curve Diffie-Hellman (ECDH). Both parties combine their own private key with the peer's public key to compute the same shared secret.
 
-Trong module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, KeyAgreement minh họa cách tạo vật liệu khóa dùng chung và vì sao phải quản lý khóa tạm thời, xác thực danh tính, dẫn xuất khóa và bảo vệ kết quả. Shared secret là đầu vào cho Key Derivation Function (KDF); ứng dụng thường dẫn xuất khóa mã hóa hoặc khóa xác thực từ đó theo giao thức đã thiết kế.
+In the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, KeyAgreement illustrates how shared keying material is established and why ephemeral keys, identity authentication, key derivation, and output protection must be managed. The shared secret serves as input to a Key Derivation Function (KDF); applications typically derive encryption or authentication keys from it according to the designed protocol.
 
-## 1. Key agreement giải quyết vấn đề gì?
+## 1. What Problem Does Key Agreement Solve?
 
-Giả sử hai dịch vụ Alice và Bob cần một khóa đối xứng để mã hóa dữ liệu trao đổi. Nếu Alice tạo khóa rồi gửi trực tiếp cho Bob, kẻ nghe lén trên mạng có thể lấy được khóa. Nếu dùng KeyAgreement, mỗi bên tạo một key pair. Họ trao đổi public key, sau đó mỗi bên kết hợp private key của mình với public key của đối phương để tính ra cùng một shared secret.
+Suppose two services, Alice and Bob, need a symmetric key to encrypt exchanged data. If Alice generates a key and sends it directly to Bob, a network eavesdropper can intercept it. Using KeyAgreement, each side generates a key pair. They exchange public keys, and each combines its private key with the peer's public key to derive the same shared secret.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Alice
-    participant N as Kênh mạng
+    participant N as Network channel
     participant B as Bob
-    A->>A: Tạo key pair (private A, public A)
-    B->>B: Tạo key pair (private B, public B)
-    A->>N: Gửi public A
-    N->>B: Chuyển public A
-    B->>N: Gửi public B
-    N->>A: Chuyển public B
+    A->>A: Generate key pair (private A, public A)
+    B->>B: Generate key pair (private B, public B)
+    A->>N: Send public A
+    N->>B: Deliver public A
+    B->>N: Send public B
+    N->>A: Deliver public B
     A->>A: ECDH(private A, public B)
     B->>B: ECDH(private B, public A)
-    Note over A,B: Hai bên tính được cùng shared secret
+    Note over A,B: Both sides compute the same shared secret
 ~~~
 
-Kẻ nghe lén chỉ nhìn thấy các public key và thông điệp trao đổi. Với thuật toán và tham số an toàn, họ không thể tính shared secret nếu không biết một private key tương ứng. Đây là cơ sở của nhiều giao thức thiết lập khóa như TLS.
+An eavesdropper sees only the public keys and handshake messages. With secure algorithms and parameters, they cannot compute the shared secret without knowing one of the corresponding private keys. This underpins many key-establishment protocols such as TLS.
 
-Key agreement tạo ra bí mật chung; nó không tự mã hóa dữ liệu ứng dụng, không tự xác minh danh tính peer và không tự quyết định thời hạn sử dụng khóa. Các bước đó thuộc giao thức và chính sách quản lý khóa ở lớp cao hơn.
+Key agreement produces a shared secret; it does not encrypt application data, authenticate peer identity, or govern key expiration. Those steps belong to higher-layer protocols and key management policies.
 
-## 2. Diffie-Hellman và ECDH
+## 2. Diffie-Hellman and ECDH
 
 ### Diffie-Hellman (DH)
 
-DH cổ điển dựa trên bài toán logarit rời rạc trong một nhóm hữu hạn. Hai bên sử dụng cùng tham số nhóm công khai, gồm modulus và generator, rồi mỗi bên chọn một số bí mật riêng. Họ trao đổi giá trị công khai được tính từ số bí mật và tham số nhóm. Mỗi bên dùng bí mật của mình cùng giá trị công khai nhận được để tính ra cùng một shared secret.
+Classical DH relies on the discrete logarithm problem in a finite group. Both parties share public group parameters—a modulus and a generator—and each chooses a private secret. They exchange public values derived from their private secrets and group parameters. Each combines its own secret with the received public value to arrive at the same shared secret.
 
-DH cần tham số nhóm đủ mạnh và được xác thực/kiểm tra phù hợp. Dùng nhóm yếu, tham số không hợp lệ hoặc tái sử dụng private key dài hạn trong thiết kế không phù hợp có thể làm giảm mức bảo vệ.
+DH requires strong, validated group parameters. Using weak groups, invalid parameters, or reusing long-term private keys in unsuitable designs can degrade protection.
 
 ### Elliptic Curve Diffie-Hellman (ECDH)
 
-ECDH thực hiện ý tưởng tương tự trên nhóm điểm của đường cong elliptic. Mỗi bên có một private scalar và public key là điểm tương ứng trên đường cong. Hai bên kết hợp private scalar của mình với public point của peer để tính ra cùng một điểm bí mật; phần biểu diễn bí mật được dùng làm đầu vào cho KDF.
+ECDH applies the same concept over elliptic curve point groups. Each party holds a private scalar and a public key representing a point on the curve. Combining one's private scalar with the peer's public point yields the same shared point; its secret representation serves as input to a KDF.
 
-ECDH thường đạt mức bảo vệ tương đương với DH cổ điển bằng kích thước khóa nhỏ hơn, nhưng cần chọn curve được chuẩn hóa và được nền tảng hỗ trợ. Ví dụ phổ biến là secp256r1 (P-256). Không nên tự định nghĩa curve hoặc tự triển khai phép toán elliptic curve.
+ECDH typically achieves security equivalent to classical DH with smaller key sizes, provided standardized, platform-supported curves are chosen. A common example is secp256r1 (P-256). Never define custom curves or implement elliptic curve arithmetic manually.
 
-### Các lựa chọn hiện đại
+### Modern Options
 
-X25519 là cơ chế trao đổi khóa dựa trên đường cong Montgomery, thường được sử dụng trong các giao thức hiện đại. Trong JCA, XDH là tên dịch vụ KeyAgreement có thể dùng với NamedParameterSpec.X25519 hoặc NamedParameterSpec.X448 từ Java 11 trở lên, nếu provider hỗ trợ. Tên thuật toán và khả năng hỗ trợ cần được kiểm tra theo phiên bản Java và provider thực tế.
+X25519 is a key exchange mechanism based on Montgomery curves, widely used in modern protocols. In JCA, XDH is the KeyAgreement service name usable with NamedParameterSpec.X25519 or NamedParameterSpec.X448 starting in Java 11, when supported by the provider. Algorithm names and support must be verified against the actual Java version and provider.
 
-| Cơ chế | Nền tảng toán học | Tên dịch vụ JCA thường gặp | Lưu ý |
+| Mechanism | Mathematical Basis | Common JCA Service Name | Notes |
 |---|---|---|---|
-| DH | Logarit rời rạc trong nhóm hữu hạn | DiffieHellman | Cần tham số nhóm mạnh và tương thích ở cả hai bên |
-| ECDH | Nhóm điểm elliptic curve | ECDH | Chọn curve chuẩn và kiểm tra public key |
-| X25519/X448 | Elliptic curve Diffie-Hellman theo RFC 7748 | XDH | Cần JDK/provider hỗ trợ và cấu hình đúng named parameter |
+| DH | Discrete logarithm in a finite group | DiffieHellman | Requires strong, matching group parameters on both sides |
+| ECDH | Elliptic curve point group | ECDH | Choose standard curves and validate public keys |
+| X25519/X448 | Elliptic curve Diffie-Hellman per RFC 7748 | XDH | Requires JDK/provider support and proper named parameters |
 
-Lựa chọn cuối cùng nên theo giao thức, tiêu chuẩn mật mã và yêu cầu tương thích. Không được tự thay thuật toán hoặc tham số giữa hai đầu kết nối nếu giao thức không cho phép.
+The final choice should follow the protocol, cryptographic standards, and interoperability requirements. Never alter algorithms or parameters mid-connection unless permitted by the protocol.
 
-## 3. Các bước của KeyAgreement trong JCA
+## 3. KeyAgreement Steps in JCA
 
-Lớp javax.crypto.KeyAgreement cung cấp quy trình thiết lập bí mật chung. Với trao đổi hai bên, các bước cơ bản là:
+The javax.crypto.KeyAgreement class provides the shared secret establishment workflow. For a two-party exchange, basic steps are:
 
-1. Tạo hoặc nạp key pair phù hợp với thuật toán và tham số đã thỏa thuận.
-2. Tạo đối tượng KeyAgreement bằng getInstance.
-3. Khởi tạo đối tượng bằng private key của bên hiện tại qua init.
-4. Đưa public key của peer vào doPhase với tham số lastPhase bằng true cho pha cuối trong trao đổi hai bên.
-5. Gọi generateSecret để lấy shared secret.
-6. Đưa shared secret qua KDF để tạo khóa sử dụng cho mục đích cụ thể.
+1. Generate or load key pairs matching the agreed algorithm and parameters.
+2. Create a KeyAgreement object using getInstance.
+3. Initialize the object with the local party's private key via init.
+4. Pass the peer's public key into doPhase with lastPhase set to true for the final phase of a two-party exchange.
+5. Call generateSecret to obtain the shared secret.
+6. Pass the shared secret through a KDF to derive purpose-specific keys.
 
 ~~~mermaid
 flowchart TD
-    A[KeyPairGenerator hoặc kho khóa] --> B[Key pair của bên hiện tại]
-    C[Public key đã xác minh của peer] --> E[KeyAgreement.doPhase]
-    B --> D[KeyAgreement.init với private key]
+    A[KeyPairGenerator or key store] --> B[Local party key pair]
+    C[Verified peer public key] --> E[KeyAgreement.doPhase]
+    B --> D[KeyAgreement.init with private key]
     D --> E
     E --> F[KeyAgreement.generateSecret]
     F --> G[Shared secret]
-    G --> H[KDF với salt và context]
-    H --> I[Khóa ứng dụng: AES/HMAC]
+    G --> H[KDF with salt and context]
+    H --> I[Application keys: AES/HMAC]
 ~~~
 
-Các lỗi thường gặp được thể hiện qua exception:
+Common errors surface through exceptions:
 
-- NoSuchAlgorithmException: provider không hỗ trợ tên thuật toán yêu cầu.
-- InvalidKeyException: private key hoặc public key không hợp lệ, không tương thích hoặc không được provider chấp nhận.
-- IllegalStateException: gọi sai thứ tự trạng thái, chẳng hạn generateSecret trước khi hoàn tất pha cần thiết.
+- NoSuchAlgorithmException: the provider does not support the requested algorithm name.
+- InvalidKeyException: private or public key is invalid, incompatible, or rejected by the provider.
+- IllegalStateException: state methods called out of order, such as generateSecret before completing the required phase.
 
-Không nên bỏ qua exception rồi tiếp tục dùng một khóa rỗng hoặc khóa mặc định. Nếu không thiết lập được shared secret, phiên trao đổi phải thất bại an toàn.
+Never ignore exceptions and proceed with an empty or default key. If establishing a shared secret fails, the session must fail securely.
 
-## 4. Ví dụ ECDH với Java
+## 4. ECDH Example in Java
 
-Ví dụ sau tạo hai key pair EC dùng cùng curve secp256r1. Alice và Bob tính shared secret độc lập, rồi so sánh kết quả để minh họa rằng hai bên thu được cùng giá trị. Trong ứng dụng thật, public key của peer phải được xác thực bằng giao thức phù hợp trước khi dùng.
+The example below generates two EC key pairs using the same secp256r1 curve. Alice and Bob compute the shared secret independently and compare outputs to demonstrate both obtain the same value. In real applications, the peer's public key must be authenticated by an appropriate protocol before use.
 
 ~~~java
 import java.security.KeyPair;
@@ -123,24 +123,24 @@ public class EcdhExample {
 }
 ~~~
 
-Ví dụ chỉ minh họa phép toán. Nó không phải giao thức trao đổi khóa hoàn chỉnh vì public key được lấy trực tiếp từ đối tượng của bên kia trong cùng tiến trình, không được truyền và xác thực qua mạng. Không in shared secret ra log, console hoặc telemetry.
+This example only illustrates the mathematical operation. It is not a complete key-exchange protocol because public keys are accessed directly from local objects in the same process rather than transmitted and authenticated over a network. Never print shared secrets to logs, console, or telemetry.
 
-Trong triển khai thực tế, mỗi bên cần tạo key pair với nguồn ngẫu nhiên an toàn. Với ECDH, hai key pair phải sử dụng cùng curve và provider phải hỗ trợ các key tương ứng. Public key nhận từ mạng cần được xác minh định dạng, tham số và nguồn gốc theo giao thức.
+In real deployments, each party must generate key pairs with a secure random source. With ECDH, both key pairs must use the same curve and providers must support the keys. Public keys received from the network must be validated for format, parameters, and provenance per protocol.
 
-## 5. Vì sao không dùng trực tiếp shared secret làm khóa AES?
+## 5. Why Not Use the Shared Secret Directly as an AES Key?
 
-generateSecret() trả về byte của bí mật chung theo cách biểu diễn do thuật toán/provider quy định. Không nên mặc định lấy trực tiếp mảng byte này làm khóa AES, HMAC hoặc nhiều mục đích khác. Cần dùng KDF để biến shared secret thành khóa có độ dài, phân tách mục đích và ngữ cảnh rõ ràng.
+generateSecret() returns the shared secret bytes in a representation defined by the algorithm/provider. Never take this byte array directly as an AES key, HMAC key, or multi-purpose key by default. Use a KDF to turn the shared secret into keys with explicit length, purpose isolation, and context.
 
-KDF thường nhận:
+A KDF typically accepts:
 
-- **Input keying material (IKM):** shared secret từ KeyAgreement.
-- **Salt:** giá trị bổ sung cho quá trình dẫn xuất; tùy KDF, salt có thể công khai và được trao đổi trong giao thức.
-- **Info/context:** nhãn mô tả mục đích, giao thức, phiên, danh tính hoặc hướng truyền dữ liệu.
-- **Output length:** số byte khóa cần dẫn xuất.
+- **Input keying material (IKM):** the shared secret from KeyAgreement.
+- **Salt:** an additional derivation input; depending on the KDF, salt can be public and exchanged in the protocol.
+- **Info/context:** labels describing purpose, protocol, session, identities, or traffic direction.
+- **Output length:** number of key bytes to derive.
 
-HKDF (HMAC-based Extract-and-Expand Key Derivation Function, RFC 5869) là một lựa chọn phổ biến khi giao thức yêu cầu KDF dựa trên HMAC. Trong Java, API KDF cụ thể phụ thuộc JDK/provider hoặc thư viện mật mã được chọn; không giả định mọi phiên bản JDK đều có sẵn HKDF chuẩn. Hãy dùng thư viện/provider được duy trì và tuân thủ chính xác đặc tả giao thức.
+HKDF (HMAC-based Extract-and-Expand Key Derivation Function, RFC 5869) is a common choice when protocols specify an HMAC-based KDF. In Java, specific KDF APIs depend on the JDK/provider or chosen cryptographic library; do not assume every JDK version ships standard HKDF built in. Use maintained libraries/providers and follow protocol specifications precisely.
 
-Ví dụ về ý tưởng dẫn xuất:
+Conceptual derivation illustration:
 
 ~~~text
 sharedSecret = KeyAgreement(privateKey, peerPublicKey)
@@ -149,112 +149,112 @@ clientToServerKey = HKDF-Expand(prk, "protocol-v1 client-to-server", 32)
 serverToClientKey = HKDF-Expand(prk, "protocol-v1 server-to-client", 32)
 ~~~
 
-Hai nhãn context khác nhau tạo hai khóa độc lập về mặt mục đích, dù chúng bắt nguồn từ cùng một shared secret. Cách phân tách này giúp tránh dùng một khóa cho cả hai chiều hoặc nhiều chức năng khác nhau. Salt và context phải được tạo/định nghĩa theo giao thức để cả hai bên dẫn xuất đúng cùng kết quả.
+Two distinct context labels yield two purpose-independent keys, even though both originate from the same shared secret. This separation avoids reusing one key across both directions or multiple functions. Salt and context must be created/defined by the protocol so both sides derive identical outputs.
 
-Không tự thiết kế KDF bằng cách nối chuỗi tùy tiện hoặc chỉ băm shared secret một lần. Cần dùng KDF chuẩn và tham số được giao thức quy định.
+Never invent a custom KDF by arbitrarily concatenating strings or hashing the shared secret once. Use standardized KDFs and protocol-specified parameters.
 
-## 6. Key agreement không tự xác thực peer
+## 6. Key Agreement Does Not Authenticate the Peer
 
-Public key của DH/ECDH có thể được gửi công khai. Nếu không có cơ chế xác thực, kẻ tấn công đứng giữa có thể thay public key của Alice bằng public key của mình khi gửi cho Bob và làm điều tương tự theo chiều ngược lại. Khi đó, kẻ tấn công thiết lập một shared secret với Alice và một shared secret khác với Bob, rồi chuyển tiếp dữ liệu giữa hai bên.
+DH/ECDH public keys can be transmitted openly. Without authentication, an active attacker in the middle can replace Alice's public key with their own when forwarding to Bob, and vice versa. The attacker then establishes one shared secret with Alice and another with Bob, relaying traffic between them.
 
-Đây là tấn công man-in-the-middle (MITM). Cả Alice và Bob đều có thể tính ra một shared secret hợp lệ về mặt toán học nhưng không chia sẻ cùng một bí mật với đúng peer mà họ nghĩ đang giao tiếp.
+This is a man-in-the-middle (MITM) attack. Both Alice and Bob compute mathematically valid shared secrets, yet neither shares a secret with the intended peer.
 
-Các cách xác thực thường dùng:
+Common authentication mechanisms:
 
-- **Chữ ký số và chứng chỉ:** ký thông tin trao đổi khóa tạm thời, xác minh chữ ký bằng public key đã được tin cậy và kiểm tra danh tính trong chứng chỉ.
-- **Pre-shared key (PSK):** dùng bí mật đã chia sẻ từ trước để xác thực handshake theo giao thức.
-- **Authenticated key exchange:** dùng giao thức đã được thiết kế để kết hợp trao đổi khóa và xác thực, chẳng hạn TLS 1.3.
-- **Out-of-band verification:** xác minh fingerprint hoặc mã xác thực qua một kênh độc lập trong những hệ thống có mô hình phù hợp.
+- **Digital signatures and certificates:** sign ephemeral key-exchange data, verify the signature using a trusted public key, and validate identity in the certificate.
+- **Pre-shared key (PSK):** use a previously shared secret to authenticate the handshake per protocol.
+- **Authenticated key exchange:** use protocols designed to combine key exchange and authentication, such as TLS 1.3.
+- **Out-of-band verification:** verify fingerprints or verification codes over an independent channel in suitable system models.
 
-Không nên chỉ kiểm tra chữ ký của một public key bất kỳ. Chữ ký phải bao phủ đúng thông tin trao đổi, danh tính, tham số và ngữ cảnh phiên theo giao thức; nếu không, thông điệp có thể bị phát lại hoặc ghép nhầm phiên.
+Do not verify a signature over an arbitrary standalone public key. Signatures must cover the key-exchange parameters, identities, algorithms, and session context per protocol; otherwise messages can be replayed or spliced across sessions.
 
-## 7. Ephemeral key và forward secrecy
+## 7. Ephemeral Keys and Forward Secrecy
 
-Ephemeral key là key pair tạm thời được tạo cho một phiên hoặc một khoảng thời gian ngắn. Trong ECDHE, mỗi bên tạo cặp khóa EC tạm thời, trao đổi public key và tính shared secret. Sau khi handshake hoàn tất, private key tạm thời được loại bỏ theo khả năng của triển khai.
+An ephemeral key is a temporary key pair generated for a single session or short period. In ECDHE, each side generates an ephemeral EC key pair, exchanges public keys, and computes the shared secret. Once the handshake completes, ephemeral private keys are discarded as supported by the implementation.
 
-Nếu mỗi phiên dùng khóa tạm thời độc lập và private key tạm thời được hủy sau khi hoàn tất, việc lộ private key dài hạn dùng để xác thực trong tương lai không nhất thiết làm lộ các shared secret phiên đã ghi lại trước đó. Đây là cơ sở của forward secrecy (bí mật chuyển tiếp).
+If every session uses an independent ephemeral key and ephemeral private keys are destroyed afterward, a future compromise of long-term authentication private keys does not necessarily compromise previously recorded session secrets. This is the basis of forward secrecy.
 
-Forward secrecy phụ thuộc vào thiết kế giao thức và vòng đời khóa:
+Forward secrecy depends on protocol design and key lifecycle:
 
-- Private key tạm thời phải được tạo mới theo chính sách phiên, không tái sử dụng kéo dài.
-- Private key tạm thời cần được loại bỏ sau khi không còn cần thiết.
-- Khóa dài hạn dùng để ký/xác thực không được thay thế vai trò của ephemeral key trong trao đổi khóa.
-- Phiên phải được xác thực đúng cách để chống MITM.
+- Ephemeral private keys must be freshly generated per session policy, not reused long-term.
+- Ephemeral private keys must be discarded when no longer needed.
+- Long-term signing/authentication keys must not substitute for ephemeral keys in key exchange.
+- Sessions must be properly authenticated to prevent MITM.
 
-Chỉ gọi KeyAgreement không tự tạo ra forward secrecy. Nếu ứng dụng tái sử dụng private key tĩnh trong mọi phiên hoặc lưu lại private key tạm thời quá lâu, lợi ích này có thể mất.
+Simply calling KeyAgreement does not automatically provide forward secrecy. If an application reuses a static private key across all sessions or persists ephemeral private keys too long, that benefit is lost.
 
-## 8. Quản lý và xác thực public key nhận được
+## 8. Managing and Validating Received Public Keys
 
-Public key không cần giữ bí mật, nhưng cần bảo đảm tính xác thực và hợp lệ. Một public key nhận từ mạng có thể bị thay thế, sai tham số hoặc không thuộc danh tính mong muốn.
+Public keys do not need confidentiality, but they require authenticity and validity checks. A public key received over the network may be substituted, carry invalid parameters, or belong to the wrong identity.
 
-Tùy thuật toán và giao thức, cần kiểm tra:
+Depending on algorithm and protocol, verify:
 
-- Public key có đúng loại và thuật toán được thỏa thuận không.
-- Tham số curve hoặc nhóm DH có nằm trong danh sách được phép không.
-- Key có hợp lệ theo quy tắc của thuật toán/provider không.
-- Chứng chỉ hoặc chữ ký gắn public key với đúng danh tính không.
-- Thông tin trao đổi có được ràng buộc với phiên, vai trò và thuật toán đã đàm phán không.
+- The public key matches the agreed key type and algorithm.
+- Curve parameters or DH groups are on the allowed list.
+- The key is valid according to algorithm/provider rules.
+- Certificates or signatures bind the public key to the expected identity.
+- Exchange parameters are bound to the session, roles, and negotiated algorithms.
 
-Với ECDH, không tự giải mã hoặc tái tạo public point bằng phép toán tùy tiện. Dùng KeyFactory, KeySpec và provider chuẩn để đọc/kiểm tra key encoding. Một số thuật toán như X25519 có quy tắc xử lý đầu ra đặc biệt, ví dụ cần loại bỏ shared secret toàn số 0 theo RFC 7748; hãy dùng provider và giao thức tuân thủ đặc tả, đồng thời kiểm tra lỗi thay vì tự bỏ qua.
+With ECDH, never decode or reconstruct public points using ad-hoc math. Use KeyFactory, KeySpec, and standard providers to parse and validate key encodings. Certain algorithms like X25519 mandate special output checks, such as rejecting an all-zero shared secret per RFC 7748; use specification-compliant providers and protocols and check errors instead of ignoring them.
 
-## 9. Tích hợp KeyAgreement với TLS và ứng dụng
+## 9. Integrating KeyAgreement with TLS and Applications
 
-Trong TLS 1.3, các bộ mật mã thông dụng sử dụng ephemeral Diffie-Hellman (ECDHE) hoặc PSK kết hợp DH để thiết lập bí mật phiên. TLS handshake còn xác thực server/client theo chế độ cấu hình, ràng buộc các thông điệp vào transcript và dẫn xuất nhiều traffic key riêng cho từng hướng truyền.
+In TLS 1.3, common cipher suites use ephemeral Diffie-Hellman (ECDHE) or PSK combined with DH to establish session secrets. The TLS handshake also authenticates server/client per configuration, binds messages into a transcript, and derives separate directional traffic keys.
 
-Ứng dụng Java thường không cần tự viết handshake TLS bằng KeyAgreement. Hãy dùng JSSE (Java Secure Socket Extension), SSLContext và thư viện TLS được duy trì. KeyAgreement phù hợp khi xây dựng giao thức mật mã chuyên biệt có đặc tả và đánh giá bảo mật đầy đủ; nếu không, việc tự xây dựng handshake dễ bỏ sót xác thực, chống phát lại, key confirmation và phân tách khóa.
+Java applications rarely need to implement a TLS handshake manually using KeyAgreement. Use JSSE (Java Secure Socket Extension), SSLContext, and maintained TLS libraries. KeyAgreement is appropriate when building specialized cryptographic protocols backed by formal specifications and security review; otherwise, custom handshakes easily miss authentication, replay defense, key confirmation, and key separation.
 
-Trong một thiết kế ứng dụng, luồng tổng quát có thể là:
+In an application design, an overall flow may be:
 
-1. Xác thực danh tính peer qua chứng chỉ, PSK hoặc cơ chế đã chọn.
-2. Thỏa thuận thuật toán và tham số key agreement theo allowlist.
-3. Tạo khóa tạm thời và trao đổi public key đã được xác thực.
-4. Tính shared secret bằng KeyAgreement.
-5. Dẫn xuất các khóa độc lập bằng KDF theo context phiên.
-6. Dùng khóa đã dẫn xuất với AEAD như AES-GCM hoặc ChaCha20-Poly1305 theo giao thức.
-7. Quản lý nonce, sequence number, key confirmation, rekey và kết thúc phiên.
-8. Loại bỏ private key tạm thời và shared secret khi không còn cần thiết.
+1. Authenticate peer identity via certificates, PSK, or chosen mechanism.
+2. Negotiate key agreement algorithm and parameters against an allowlist.
+3. Generate ephemeral keys and exchange authenticated public keys.
+4. Compute the shared secret using KeyAgreement.
+5. Derive independent keys using a KDF with session context.
+6. Use derived keys with AEAD such as AES-GCM or ChaCha20-Poly1305 per protocol.
+7. Manage nonces, sequence numbers, key confirmation, rekeying, and session teardown.
+8. Discard ephemeral private keys and shared secrets when no longer needed.
 
-## 10. Liên hệ với KMS/HSM và vòng đời khóa
+## 10. Connection to KMS/HSM and Key Lifecycle
 
-KeyAgreement tạo ra vật liệu bí mật nên cần được đưa vào quy trình quản lý khóa:
+KeyAgreement produces secret material and must be integrated into key management workflows:
 
-- **Tạo khóa:** dùng KeyPairGenerator và SecureRandom của JCA/provider tin cậy; chọn thuật toán, curve hoặc nhóm theo chính sách.
-- **Cấp phát và trao đổi:** chỉ công bố public key qua giao thức; xác thực public key peer trước khi đưa vào phép tính.
-- **Sử dụng:** giới hạn shared secret trong phạm vi phiên; dẫn xuất khóa riêng cho từng mục đích và hướng truyền.
-- **Lưu trữ:** tránh lưu private key ephemeral và shared secret lâu dài. Nếu dùng private key dài hạn để xác thực, lưu trong kho được bảo vệ hoặc HSM/KMS theo yêu cầu.
-- **Xoay vòng:** tạo key pair mới theo phiên hoặc cryptoperiod; cập nhật khóa xác thực dài hạn theo chính sách.
-- **Thu hồi:** khi khóa xác thực hoặc chứng chỉ bị lộ, thu hồi credential, thay key pair và xác minh lại peer.
-- **Hủy:** loại bỏ dữ liệu bí mật trong bộ nhớ theo khả năng của runtime; không ghi shared secret vào log, dump hoặc telemetry.
+- **Key creation:** use JCA's KeyPairGenerator and SecureRandom/trusted providers; select algorithms, curves, or groups per policy.
+- **Provisioning and exchange:** publish only public keys over the protocol; verify peer public keys before computing secrets.
+- **Usage:** scope shared secrets to the session; derive separate keys for each purpose and direction.
+- **Storage:** avoid storing ephemeral private keys and shared secrets long-term. Store long-term authentication private keys in protected key stores or HSM/KMS as required.
+- **Rotation:** generate fresh key pairs per session or cryptoperiod; rotate long-term authentication keys per policy.
+- **Revocation:** if authentication keys or certificates are compromised, revoke credentials, replace key pairs, and re-verify peers.
+- **Destruction:** clear in-memory secrets within runtime capabilities; never write shared secrets to logs, dumps, or telemetry.
 
-Một số HSM/KMS hỗ trợ thao tác DH/ECDH hoặc provider PKCS#11 có thể cung cấp KeyAgreement. Khả năng cụ thể phụ thuộc thiết bị, firmware, provider và chính sách. Việc private key không thể xuất khỏi HSM không đồng nghĩa shared secret hoặc khóa dẫn xuất sẽ tự động không rời HSM; cần xác định rõ nơi thực hiện KDF và nơi sử dụng khóa.
+Some HSMs/KMS systems support DH/ECDH operations or PKCS#11 providers may expose KeyAgreement. Exact capabilities depend on hardware, firmware, provider, and policy. Keeping a private key non-exportable inside an HSM does not mean the shared secret or derived keys automatically stay inside the HSM; explicitly determine where the KDF executes and where derived keys are used.
 
-Không phải mọi private key đều nên đặt trong HSM. Ephemeral key cho từng phiên có thể được tạo và sử dụng trong bộ nhớ của tiến trình theo mô hình TLS; khóa dài hạn có giá trị cao thường cần bảo vệ tập trung hơn. Quyết định phụ thuộc rủi ro, hiệu năng và yêu cầu vận hành.
+Not every private key belongs in an HSM. Per-session ephemeral keys can be generated and used in process memory following the TLS model; high-value long-term keys typically require centralized protection. The decision depends on risk, performance, and operational requirements.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dùng KeyAgreement mà không xác thực public key peer | Có thể bị MITM | Dùng TLS hoặc giao thức authenticated key exchange đã được chuẩn hóa |
-| Dùng curve/nhóm yếu hoặc không được phê duyệt | Shared secret có thể bị suy ra hoặc public key không an toàn | Chọn tham số được tiêu chuẩn và chính sách cho phép |
-| Dùng shared secret trực tiếp làm AES key | Thiếu bước dẫn xuất và phân tách mục đích | Dùng KDF chuẩn như HKDF theo giao thức |
-| Dùng cùng một khóa cho cả hai hướng truyền | Tăng nguy cơ nhầm lẫn vai trò và tái sử dụng khóa | Dẫn xuất khóa riêng với context khác nhau |
-| Tái sử dụng ephemeral private key quá lâu | Giảm forward secrecy và tăng phạm vi ảnh hưởng khi lộ khóa | Tạo khóa mới theo phiên và hủy sau khi dùng |
-| Chấp nhận public key sai định dạng hoặc tham số | Lỗi xử lý hoặc rủi ro tấn công vào phép toán | Kiểm tra key bằng provider và quy tắc giao thức |
-| Log shared secret hoặc private key | Làm lộ bí mật phiên hoặc credential | Loại bỏ bí mật khỏi log, trace, dump và telemetry |
-| Chia sẻ một KeyAgreement instance giữa các luồng | Trạng thái phiên có thể bị trộn | Tạo instance riêng cho mỗi phép thỏa thuận |
+| Using KeyAgreement without authenticating peer public keys | Vulnerable to MITM | Use TLS or a standardized authenticated key exchange protocol |
+| Using weak or unapproved curves/groups | Shared secret may be deduced or public keys insecure | Select curves/groups permitted by standards and policy |
+| Using the shared secret directly as an AES key | Missing derivation and purpose separation | Use a standard KDF such as HKDF per protocol |
+| Using one key for both traffic directions | Increases role confusion and key reuse risks | Derive separate keys with distinct contexts |
+| Reusing ephemeral private keys too long | Reduces forward secrecy and expands compromise impact | Generate fresh keys per session and discard after use |
+| Accepting malformed or invalid-parameter public keys | Processing errors or mathematical attacks | Validate keys using the provider and protocol rules |
+| Logging shared secrets or private keys | Leaks session secrets or credentials | Scrub secrets from logs, traces, dumps, and telemetry |
+| Sharing a KeyAgreement instance across threads | Session state can interleave | Create a dedicated instance per agreement operation |
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] Chọn DH, ECDH hoặc XDH theo giao thức và chính sách mật mã được phê duyệt.
-- [ ] Dùng KeyPairGenerator, KeyAgreement và SecureRandom từ JCA/provider tin cậy.
-- [ ] Bảo đảm hai bên dùng thuật toán và tham số tương thích.
-- [ ] Xác thực public key peer bằng chứng chỉ, chữ ký, PSK hoặc giao thức chuẩn.
-- [ ] Kiểm tra public key và tham số trước khi gọi doPhase.
-- [ ] Dùng KDF chuẩn để dẫn xuất khóa; không dùng trực tiếp shared secret làm khóa ứng dụng.
-- [ ] Phân tách khóa theo mục đích, phiên và hướng truyền bằng context phù hợp.
-- [ ] Tạo và hủy ephemeral key theo chính sách để đạt forward secrecy khi giao thức hỗ trợ.
-- [ ] Không ghi private key hoặc shared secret vào log, file tạm hay telemetry.
-- [ ] Kiểm thử xử lý lỗi, public key không hợp lệ, MITM, replay và xoay vòng khóa.
-- [ ] Xác minh khả năng hỗ trợ thực tế của KMS/HSM/provider nếu dùng key agreement trong phần cứng.
+- [ ] Select DH, ECDH, or XDH according to protocol and approved cryptographic policy.
+- [ ] Use KeyPairGenerator, KeyAgreement, and SecureRandom from JCA/trusted providers.
+- [ ] Ensure both parties use compatible algorithms and parameters.
+- [ ] Authenticate peer public keys via certificates, signatures, PSK, or standard protocols.
+- [ ] Validate public keys and parameters before calling doPhase.
+- [ ] Use a standard KDF to derive keys; never use raw shared secrets directly as application keys.
+- [ ] Isolate keys by purpose, session, and traffic direction using appropriate context.
+- [ ] Create and destroy ephemeral keys per policy to achieve forward secrecy when supported by the protocol.
+- [ ] Never write private keys or shared secrets to logs, temp files, or telemetry.
+- [ ] Test error handling, invalid public keys, MITM, replay, and key rotation.
+- [ ] Verify actual KMS/HSM/provider support if executing key agreement in hardware.
 
-KeyAgreement giúp các bên tạo cùng một bí mật mà không truyền bí mật đó qua mạng. Để dùng an toàn, cần xác thực public key peer, chọn tham số mạnh, dẫn xuất khóa bằng KDF, phân tách mục đích và quản lý private key tạm thời theo vòng đời của phiên.
+KeyAgreement enables parties to establish a shared secret without transmitting it over the network. To use it safely, authenticate peer public keys, choose strong parameters, derive keys with a KDF, separate purposes, and manage ephemeral private keys across the session lifecycle.

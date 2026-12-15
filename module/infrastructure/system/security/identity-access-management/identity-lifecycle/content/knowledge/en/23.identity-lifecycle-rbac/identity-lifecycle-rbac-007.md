@@ -1,50 +1,50 @@
-# Dynamic role trong RBAC và vòng đời danh tính IAM
+# Dynamic Roles in RBAC and the IAM Identity Lifecycle
 
-**Dynamic role** (vai trò động) là cách tổ chức **tính toán, gán hoặc kích hoạt vai trò dựa trên điều kiện thay đổi theo thời gian**, thay vì coi mọi liên kết người dùng–vai trò là cố định và được quản trị thủ công. Trong thực tế, tên gọi này có thể chỉ các cơ chế khác nhau: **dynamic role assignment** dựa trên thuộc tính, **role activation** trong một phiên RBAC, hoặc cách tổ chức hạn chế sử dụng vai trò theo **Dynamic Separation of Duties (DSD)**.
+**Dynamic roles** represent an organizational approach to **computing, assigning, or activating roles based on conditions that change over time**, rather than treating every user–role link as fixed and manually administered. In practice, this label can refer to different mechanisms: attribute-driven **dynamic role assignment**, **role activation** within an RBAC session, or restricting role usage under **Dynamic Separation of Duties (DSD)**.
 
-Trong **Identity and Access Management (IAM)**, vai trò động hữu ích khi một người **Joiner** được cấp quyền theo vị trí, **Mover** đổi bộ phận hoặc dự án, và **Leaver** phải mất quyền ngay khi quan hệ kết thúc. Tuy nhiên, tính “động” không thay thế phê duyệt, **least privilege**, phân quyền theo đối tượng hay kiểm toán. Cần kết hợp **IdP/SSO, SCIM, RBAC/ABAC, account reconciliation, quản trị service account** và thực thi quyền tại tài nguyên để hạn chế quyền truy cập tồn dư.
+In **Identity and Access Management (IAM)**, dynamic roles help when a **Joiner** receives role-appropriate access, a **Mover** switches departments or projects, and a **Leaver** must lose access promptly when their engagement ends. However, being "dynamic" does not replace approvals, **least privilege**, object-level authorization, or auditing. Combine **IdP/SSO, SCIM, RBAC/ABAC, account reconciliation, service account governance**, and resource-level enforcement to minimize residual access.
 
-## 1. Dynamic role có nghĩa gì?
+## 1. What Does Dynamic Role Mean?
 
-Trong RBAC cơ bản, một vai trò tập hợp permission, và quản trị viên hoặc quy trình IAM gán role đó cho người dùng. Với dynamic role, **điều kiện xác định vai trò hoặc thời điểm sử dụng quyền có thể được đánh giá lại** khi thông tin chủ thể, môi trường hoặc nhiệm vụ thay đổi.
+In basic RBAC, a role groups permissions, and an admin or IAM workflow assigns that role to users. With dynamic roles, **the conditions determining the role or when permissions may be used can be re-evaluated** whenever subject data, environment, or duties change.
 
-| Biến thể | Cơ chế | Ví dụ | Điều cần lưu ý |
+| Variant | Mechanism | Example | Things to Note |
 | --- | --- | --- | --- |
-| **Dynamic assignment** | Tự động tính vai trò từ thuộc tính/điều kiện | Nhân viên thuộc Support và đang active được gán `support-reader` | Cần nguồn thuộc tính tin cậy và thu hồi khi điều kiện sai |
-| **Session role activation** | Người dùng chỉ kích hoạt một phần vai trò đã được gán trong phiên | Quản trị viên chuyển sang role hỗ trợ khi cần | Không mặc nhiên cấp role chưa được phê duyệt |
-| **Just-in-Time (JIT) role** | Quyền đặc biệt được gán/kích hoạt trong khoảng thời gian phê duyệt | Quyền `production-operator` trong 30 phút | Phải có expiry, audit, thu hồi và xử lý phiên |
-| **Dynamic SoD (DSD)** | Hạn chế vai trò có thể kích hoạt đồng thời | Không được kích hoạt vai trò tạo và duyệt thanh toán trong cùng ngữ cảnh | Khác với việc tự động cấp role theo thuộc tính |
-| **Contextual authorization** | Chính sách đánh giá thuộc tính tại thời điểm truy cập | Role `report-reader` chỉ được xem dự án đang phụ trách | Thường là RBAC kết hợp ABAC, không nhất thiết thay role assignment |
+| **Dynamic assignment** | Automatically computes roles from attributes/conditions | Active Support staff are assigned `support-reader` | Requires trusted attribute sources and revocation when conditions become false |
+| **Session role activation** | User activates only a subset of assigned roles per session | Admin switches into a support role when needed | Never implicitly grants unapproved roles |
+| **Just-in-Time (JIT) role** | Elevated access assigned/activated for an approved window | `production-operator` for 30 minutes | Must include expiry, audit, revocation, and session handling |
+| **Dynamic SoD (DSD)** | Restricts roles activatable simultaneously | Cannot activate payment-create and approve roles in the same context | Distinct from automatic attribute-based role provisioning |
+| **Contextual authorization** | Policy evaluates attributes at access time | `report-reader` views only assigned projects | Typically RBAC combined with ABAC; does not necessarily alter role assignment |
 
-**Dynamic role không phải một đối tượng chuẩn thống nhất trong mọi sản phẩm RBAC.** Cần ghi rõ tổ chức đang nói đến **quy tắc gán**, **điều kiện kích hoạt** hay **điều kiện cho phép thao tác**. Nếu không, nhóm IAM có thể tưởng rằng gỡ role động sẽ lập tức làm mọi access token và phiên ứng dụng mất hiệu lực.
+**A dynamic role is not one uniform standard object across all RBAC products.** Specify whether your organization means **assignment rules**, **activation conditions**, or **operation-authorization conditions**. Otherwise, the IAM team may assume removing a dynamic role instantly invalidates every access token and app session.
 
-## 2. Role động khác role tĩnh
+## 2. Dynamic Roles vs. Static Roles
 
-| Tiêu chí | Role tĩnh | Role động |
+| Criterion | Static Role | Dynamic Role |
 | --- | --- | --- |
-| Cách gán | Thủ công hoặc theo quy trình cấp quyền riêng | Tính từ quy tắc, sự kiện hoặc điều kiện được cấu hình |
-| Thời điểm cập nhật | Khi có yêu cầu thay đổi/phê duyệt | Khi nguồn thuộc tính hoặc điều kiện thay đổi |
-| Ưu điểm | Dễ giải thích đối với quyền cá biệt | Giảm xử lý thủ công cho quyền thường xuyên biến động |
-| Rủi ro | Quyền cũ dễ bị bỏ quên | Sai dữ liệu/quy tắc có thể cấp hoặc thu hồi quyền hàng loạt |
-| Bằng chứng | Ticket gán/gỡ và trạng thái đích | Rule version, nguồn dữ liệu, kết quả evaluation, readback |
-| Phù hợp | Quyền đặc biệt, ngoại lệ cần xét riêng | Birthright access, nhóm dự án hoặc quyền có điều kiện rõ ràng |
+| Assignment method | Manual or via individual access-request flows | Computed from configured rules, events, or conditions |
+| Update timing | When a change/approval request arrives | When source attributes or conditions change |
+| Advantage | Easy to explain for bespoke exceptions | Reduces manual effort for frequently changing access |
+| Risk | Old permissions easily forgotten | Bad data/rules can grant or revoke access en masse |
+| Evidence | Grant/remove tickets and target state | Rule version, data sources, evaluation output, readback |
+| Best fit | Special privileges, individually reviewed exceptions | Birthright access, project groups, clearly bounded conditional rights |
 
-**Không có yêu cầu mọi role phải động.** Một quyền nhạy cảm như `payment-approver` có thể cần phê duyệt riêng ngay cả khi người dùng có chức danh phù hợp; áp dụng quy tắc tự động không kiểm soát có thể tạo rủi ro cấp sai.
+**Not every role needs to be dynamic.** Sensitive privileges such as `payment-approver` may require individual approval even when a user holds a matching job title; unchecked automation risks over-provisioning.
 
-## 3. Thành phần xây dựng quy tắc dynamic role
+## 3. Building Blocks of a Dynamic Role Rule
 
-Một quy tắc thường sử dụng:
+A rule typically relies on:
 
-- **Identity ổn định:** mã nhân viên, đối tác hoặc workload; tránh dùng tên hiển thị/email làm khóa duy nhất.
-- **Thuộc tính chủ thể:** tình trạng quan hệ, department, job family, loại hợp đồng, vị trí.
-- **Nguồn có thẩm quyền:** HRIS, hệ thống hợp đồng, quản lý dự án hoặc inventory workload.
-- **Điều kiện nghiệp vụ:** ngày hiệu lực, dự án được bảo trợ, role owner, phê duyệt.
-- **Permission/role catalog:** ánh xạ từ kết quả quy tắc sang entitlement ở ứng dụng.
-- **Thời hạn:** điều kiện hết hạn hoặc sự kiện khiến vai trò bị thu hồi.
-- **Điểm thực thi:** SCIM/connector, IdP group, ứng dụng hoặc PDP/PEP tại API.
-- **Audit:** rule version, nguồn thuộc tính, thay đổi kết quả và người phê duyệt chính sách.
+- **Stable identity:** employee, partner, or workload ID; avoid using display name/email as the sole key.
+- **Subject attributes:** engagement state, department, job family, contract type, position.
+- **Authoritative sources:** HRIS, contract systems, project management, or workload inventories.
+- **Business conditions:** effective date, sponsored project, role owner, approvals.
+- **Permission/role catalog:** mapping rule outcomes to application entitlements.
+- **Validity bounds:** expiration conditions or events triggering revocation.
+- **Enforcement points:** SCIM/connectors, IdP groups, applications, or API PDP/PEP.
+- **Audit:** rule version, attribute provenance, outcome changes, and policy approvers.
 
-Ví dụ quy tắc gán role:
+Example assignment rule:
 
 ```text
 ASSIGN "support-reader" IF
@@ -55,38 +55,38 @@ ASSIGN "support-reader" IF
 ELSE REMOVE "support-reader"
 ```
 
-Đây là **giả mã**. Triển khai thực tế cần xử lý trường hợp `employment_end_at` chưa xác định, giờ hiệu lực, timezone, dữ liệu thiếu và xung đột nguồn. Không được đơn giản hóa thành “thiếu dữ liệu thì vẫn cấp quyền”.
+This is **pseudocode**. Real implementations must handle undefined `employment_end_at`, effective timestamps, timezones, missing data, and conflicting sources. Never simplify missing data into "still grant access."
 
-**Dynamic assignment là trạng thái mong muốn**, không đồng nghĩa hệ thống đích đã cập nhật. Sau khi tính `ASSIGN` hoặc `REMOVE`, IAM vẫn cần provisioning và readback, đặc biệt với quyền nhạy cảm.
+**Dynamic assignment represents desired state**, not immediate target-system reality. After computing `ASSIGN` or `REMOVE`, IAM still needs provisioning and readback, especially for sensitive privileges.
 
-## 4. Luồng từ dữ liệu nguồn đến quyền hiệu lực
+## 4. Flow from Source Data to Effective Access
 
 ```mermaid
 flowchart TD
-    A[HRIS / hợp đồng / nguồn dự án] --> B[Event JML hoặc đồng bộ thuộc tính]
-    B --> C[Identity correlation và kiểm tra dữ liệu]
-    C --> D[Rule engine tính role mong muốn]
-    D --> E{Quy tắc và phê duyệt hợp lệ?}
-    E -->|Không| F[Không cấp mới / điều tra]
-    E -->|Có| G[So sánh desired với observed entitlements]
-    G --> H[Provision / deprovision qua SCIM, connector]
-    H --> I[Ứng dụng / IdP group / account đích]
-    I --> J[Readback và kiểm thử quyền hiệu lực]
-    J --> K[Audit và reconciliation]
+    A[HRIS / contracts / project sources] --> B[JML event or attribute sync]
+    B --> C[Identity correlation and data validation]
+    C --> D[Rule engine computes desired roles]
+    D --> E{Rules and approvals valid?}
+    E -->|No| F[Do not grant / investigate]
+    E -->|Yes| G[Compare desired vs observed entitlements]
+    G --> H[Provision / deprovision via SCIM, connectors]
+    H --> I[Target app / IdP group / account]
+    I --> J[Readback and effective-access testing]
+    J --> K[Audit and reconciliation]
     K --> D
 ```
 
-Quá trình không chỉ tạo role khi điều kiện chuyển thành đúng. **Khi điều kiện chuyển thành sai, hệ thống phải gỡ quyền**. Đây là điểm khác biệt thiết yếu giữa tự động hóa cấp quyền ban đầu và quản lý vai trò động an toàn.
+The flow does not only grant roles when conditions turn true. **When conditions turn false, the system must revoke access.** That is the essential difference between initial provisioning automation and safe dynamic role management.
 
-Ví dụ nhân viên rời nhóm Support, quy tắc `support-reader` không còn đúng. Nếu hệ thống chỉ thực hiện `add` khi khớp mà không có bước `remove`, role động biến thành **cơ chế tích lũy quyền**.
+For example, when an employee leaves Support, the `support-reader` rule no longer evaluates true. If a system executes only `add` on match without a `remove` branch, dynamic roles degenerate into an **access accumulation mechanism**.
 
-## 5. Dynamic role assignment và ABAC
+## 5. Dynamic Role Assignment and ABAC
 
-**RBAC** dùng role để nhóm quyền; **ABAC** đánh giá thuộc tính của subject, tài nguyên, hành động và ngữ cảnh. Hai mô hình có thể phối hợp nhưng không hoàn toàn giống nhau.
+**RBAC** uses roles to group permissions; **ABAC** evaluates attributes of subjects, resources, actions, and context. The two can work together without being identical.
 
-**Dynamic RBAC:** IAM tính xem người dùng có nên được gán role `project-reader` theo danh sách dự án đang tham gia. Kết quả có thể được materialize thành group/role ở ứng dụng.
+**Dynamic RBAC:** IAM computes whether a user should be assigned `project-reader` based on active project participation. The result may be materialized as an app group/role.
 
-**RBAC kết hợp ABAC:** người dùng giữ role `project-reader`, còn API xác minh `resource.project_id` có thuộc tập dự án được phép ở **thời điểm yêu cầu** hay không.
+**RBAC combined with ABAC:** the user holds `project-reader`, while the API verifies whether `resource.project_id` belongs to permitted projects at **request time**.
 
 ```text
 PERMIT read_project_file IF
@@ -97,154 +97,154 @@ PERMIT read_project_file IF
 ELSE DENY
 ```
 
-Cách thứ hai có thể phù hợp khi tập dự án thay đổi nhiều lần mỗi ngày, vì không cần tạo riêng một role cho từng dự án. Nhưng nó yêu cầu **nguồn thuộc tính đủ mới và PEP kiểm tra chính sách ở backend**. Không chỉ ẩn nút trên giao diện hoặc tin các trường `project_id` do client tự khai.
+The second pattern fits when project memberships change multiple times daily, avoiding per-project role proliferation. However, it requires **fresh attribute sources and backend PEP policy enforcement**. Never rely on hiding UI buttons or trusting client-supplied `project_id` fields.
 
-## 6. Dynamic role và Role-Based Access Control chuẩn
+## 6. Dynamic Roles and Standard Role-Based Access Control
 
-Trong các mô hình RBAC, người dùng có thể được **gán nhiều role**, nhưng trong một **session** chỉ kích hoạt một tập con vai trò được phép. Cơ chế này khác với việc thay đổi assignment trong directory.
+In formal RBAC models, a user may be **assigned multiple roles** while activating only a permitted subset within a **session**. This differs from changing directory assignments.
 
-Ví dụ một nhân viên vừa là `developer` vừa được phép làm `release-operator`. Phiên làm việc thường ngày chỉ kích hoạt `developer`. Khi phát hành phần mềm, người đó trải qua bước xác thực/duyệt phù hợp để dùng `release-operator` trong giới hạn cụ thể.
+For instance, an employee is both `developer` and eligible for `release-operator`. Routine sessions activate only `developer`. During software releases, they complete appropriate authentication/approvals to use `release-operator` within specific boundaries.
 
-**Không được dùng session activation để vượt qua ranh giới assignment.** Nếu người dùng chưa được gán hoặc chưa đủ điều kiện role, yêu cầu kích hoạt phải bị từ chối.
+**Session activation must never bypass assignment boundaries.** If a user has not been assigned or is ineligible for a role, activation requests must fail.
 
-Vai trò kích hoạt trong phiên có thể được biểu diễn qua session server-side, quyền tạm thời hoặc token có scope/claim giới hạn. Mỗi cách có chính sách hết hạn và thu hồi riêng; không suy rằng thao tác “deactivate” trong giao diện sẽ tự thu hồi mọi JWT đã phát hành.
+Session-activated roles may be represented via server-side sessions, temporary grants, or scoped/claimed tokens. Each carries distinct expiry and revocation rules; never assume clicking "deactivate" in a UI automatically revokes already-issued JWTs.
 
 ## 7. Dynamic Separation of Duties (DSD)
 
-**Dynamic SoD** là ràng buộc nhằm ngăn sử dụng đồng thời các vai trò xung đột trong một ngữ cảnh. Nó không chỉ đơn giản là “role được cấp theo điều kiện”.
+**Dynamic SoD** restricts simultaneously exercising conflicting roles within a context. It means more than merely "a role granted conditionally."
 
-Ví dụ một nhân viên có quyền chuẩn bị chứng từ và, theo tổ chức, cũng có vai trò phê duyệt ở một số quy trình. Chính sách DSD có thể cấm kích hoạt cả hai trong cùng phiên. Tuy nhiên, ngăn kích hoạt đồng thời **chưa chắc đủ** để chống tự duyệt một giao dịch qua nhiều phiên khác nhau.
+For example, an employee has voucher-preparation duties and, organizationally, also holds approval roles for certain workflows. DSD policy may forbid activating both in the same session. Still, blocking simultaneous activation **may not prevent** self-approving a single transaction across two separate sessions.
 
-| Loại SoD | Hạn chế | Ví dụ |
+| SoD Type | Restriction | Example |
 | --- | --- | --- |
-| **Static SoD (SSD)** | Không được cùng lúc *được gán* các vai trò xung đột | Không đồng thời là `payment-creator` và `payment-approver` |
-| **Dynamic SoD (DSD)** | Không được đồng thời *kích hoạt* các vai trò xung đột theo quy tắc | Trong phiên duyệt không được kích hoạt role tạo |
-| **Transaction-level SoD** | Không được phê duyệt tài nguyên do chính mình tạo | So sánh `created_by` và `approver_id` tại API |
+| **Static SoD (SSD)** | Cannot simultaneously *be assigned* conflicting roles | Cannot hold `payment-creator` and `payment-approver` together |
+| **Dynamic SoD (DSD)** | Cannot simultaneously *activate* conflicting roles per rules | Approval session cannot activate creator role |
+| **Transaction-level SoD** | Cannot approve resources created by oneself | API compares `created_by` and `approver_id` |
 
-Với hệ thống tài chính, nên đánh giá cả **xung đột role** và **xung đột theo giao dịch**. Dynamic SoD không thay thế log, phê duyệt và kiểm soát owner.
+For financial systems, evaluate both **role conflicts** and **transaction-level conflicts**. Dynamic SoD does not replace logging, approvals, or owner controls.
 
-## 8. Joiner: tự động gán quyền cơ bản
+## 8. Joiner: Automating Baseline Access
 
-Trong Joiner, tổ chức có thể dùng dynamic role để cấp **birthright access** theo vị trí và quan hệ hợp lệ.
+During Joiner, organizations can use dynamic roles to grant **birthright access** matching valid positions and engagements.
 
-Ví dụ:
-1. HR xác nhận người mới, identity ID ổn định và ngày bắt đầu.
-2. IAM/IGA xác minh nguồn thuộc tính, tính role phù hợp.
-3. Role cơ bản như `employee-portal-reader` được tính tự động.
-4. Quyền đặc quyền vẫn phải qua phê duyệt của role owner/data owner.
-5. Account và nhóm được tạo qua AD/IdP/SCIM/connector.
-6. Hệ thống chỉ kích hoạt quyền vào đúng thời điểm hiệu lực.
-7. IAM đọc lại entitlement đích và kiểm thử quyền được phép/bị từ chối.
+Example:
+1. HR confirms the new hire, stable identity ID, and start date.
+2. IAM/IGA verifies attribute sources and computes eligible roles.
+3. Baseline roles such as `employee-portal-reader` are computed automatically.
+4. Privileged permissions still require role-owner/data-owner approval.
+5. Accounts and groups are created via AD/IdP/SCIM/connectors.
+6. The system activates permissions only at the exact effective time.
+7. IAM reads back target entitlements and tests allow/deny behavior.
 
-Nếu account đã được provision để chuẩn bị onboarding, **không đồng nghĩa tài khoản được đăng nhập hoặc có quyền trước ngày làm việc**. Các điều kiện thời gian cần được đánh giá tại điểm có khả năng thực thi.
+If an account is pre-provisioned for onboarding readiness, **that does not mean it may log in or access data before the start date**. Time conditions must be evaluated at enforcement-capable points.
 
-## 9. Mover: tự động thu hồi role cũ
+## 9. Mover: Automatically Revoking Old Roles
 
-**Mover** là tình huống role động phát huy giá trị khi người dùng chuyển department, project hoặc loại trách nhiệm. IAM phải tính lại toàn bộ tập role mong muốn, không chỉ cộng thêm nhóm mới.
+**Mover** is where dynamic roles shine when users switch departments, projects, or duties. IAM must recompute the entire desired role set rather than merely adding new groups.
 
-| Sự kiện Mover | Role mong muốn | Điều cần kiểm tra |
+| Mover Event | Desired Roles | What to Verify |
 | --- | --- | --- |
-| Support sang Finance | Mất `support-reader`; nhận role Finance được duyệt | Quyền Support không còn ở CRM |
-| Dự án A sang B | Mất scope A, chỉ có scope B | ACL/ABAC không cho đọc dữ liệu A |
-| Nhân viên thường thành quản trị | Có thể cần JIT `admin` sau phê duyệt | Không tự động có admin vĩnh viễn |
-| Hết vai trò approver | Thu hồi `invoice-approver` | Không còn khả năng approve bằng session cũ |
+| Support to Finance | Loses `support-reader`; receives approved Finance roles | Support rights are gone in CRM |
+| Project A to B | Loses scope A, holds only scope B | ACL/ABAC blocks reading A's data |
+| Regular staff to admin | May need JIT `admin` after approval | Does not receive standing admin automatically |
+| Leaving approver duties | Revoke `invoice-approver` | Cannot approve using old sessions |
 
-Ví dụ Hà chuyển từ Finance sang Analytics. `department` trong HRIS đổi; IAM tính rằng `invoice-approver` không còn hợp lệ. **Gỡ nhóm tại IdP chưa chắc gỡ role ERP gán trực tiếp**. Quy trình phải so desired/observed, cập nhật tại ERP và kiểm tra thao tác phê duyệt bị từ chối.
+For example, Ha moves from Finance to Analytics. `department` changes in HRIS; IAM computes `invoice-approver` is no longer valid. **Removing an IdP group may not strip a directly assigned ERP role.** Workflows must diff desired/observed, update the ERP, and verify approval actions fail.
 
-Nếu cần quyền bàn giao, nên cấp **ngoại lệ tạm thời có owner, lý do và ngày hết hạn**, thay vì làm sai quy tắc động bằng việc giữ role cũ không giới hạn.
+If handover access is needed, issue a **time-bound exception with an owner, justification, and expiration date**, rather than bending dynamic rules to keep old roles indefinitely.
 
-## 10. Leaver: trạng thái không còn hợp lệ phải có hiệu lực
+## 10. Leaver: Invalid Status Must Take Effect
 
-Khi quan hệ lao động hoặc hợp đồng kết thúc, điều kiện `lifecycle_status == active` trở thành sai. Rule engine nên tính lại role mong muốn và tạo hành động thu hồi.
+When employment or a contract ends, `lifecycle_status == active` becomes false. The rule engine should recompute desired roles and emit revocation actions.
 
-Nhưng phải phân biệt:
+Distinguish:
 
-- **Role assignment tại IAM/IGA:** kết quả logic của quy tắc.
-- **Group/role ở IdP hoặc directory:** trạng thái có thể được đồng bộ theo thời gian.
-- **Entitlement tại ứng dụng:** có thể tồn tại dưới dạng quyền cục bộ.
-- **Session/SSO:** có vòng đời riêng, không tự hết hạn ngay khi role bị gỡ.
-- **Access token/refresh token:** có chính sách thu hồi, cache và hạn hiệu lực riêng.
-- **API key/service credential:** có thể cho truy cập độc lập với phiên SSO.
+- **Role assignment in IAM/IGA:** logical output of rules.
+- **Groups/roles in IdP or directory:** state synced over time.
+- **Entitlements in applications:** may exist as local grants.
+- **SSO sessions:** independent lifecycles that do not auto-expire immediately on role removal.
+- **Access/refresh tokens:** separate revocation, cache, and expiration policies.
+- **API keys/service credentials:** can grant access independently of SSO sessions.
 
-**Dynamic role không tự động làm JWT tự chứa bị vô hiệu ngay** nếu API vẫn chấp nhận token đến thời hạn. Leaver cần disable/deprovision account, thu hồi phiên/token theo khả năng và thiết kế API kiểm tra quyền hiện hành khi cần; kết quả phải được kiểm chứng ở tài nguyên đích.
+**Dynamic roles do not instantly invalidate self-contained JWTs** if APIs accept tokens until expiry. Leaver requires disabling/deprovisioning accounts, revoking sessions/tokens where supported, and designing APIs to verify current status when needed; verify outcomes on target resources.
 
-## 11. Dữ liệu cũ, sự kiện trễ và race condition
+## 11. Stale Data, Late Events, and Race Conditions
 
-Tự động hóa vai trò phụ thuộc mạnh vào chất lượng dữ liệu và tính đúng thứ tự sự kiện. Các vấn đề thường gặp:
+Role automation depends heavily on data quality and event ordering. Common issues:
 
-| Sự cố | Hậu quả | Kiểm soát |
+| Incident | Consequence | Control |
 | --- | --- | --- |
-| HR gửi sự kiện Mover trễ | Role cũ còn hiệu lực | SLA, cảnh báo, reconciliation |
-| Đồng bộ department sai | Cấp nhầm role | Data quality, owner, kiểm tra nguồn |
-| Hai workflow cập nhật đồng thời | Quyền mới bị ghi đè | Version/ETag, concurrency control |
-| Event được gửi lặp | Role/group bị thêm trùng hoặc lỗi | Xử lý idempotent và readback |
-| Event cũ đến sau event mới | Quay lại role đã hết hiệu lực | Version hoặc thời điểm hiệu lực đáng tin |
-| Group lồng nhau phức tạp | Quyền hiệu lực khó dự đoán | Tính effective permissions |
-| Cache claim/token cũ | Quyền tại API chậm bị thu hồi | TTL, revoke, kiểm tra trạng thái hiện hành |
-| Sai timezone hoặc lịch hiệu lực | Cấp trước ngày hoặc thu hồi muộn | Thống nhất thời gian và ngữ nghĩa effective-at |
+| HR sends Mover event late | Old roles linger active | SLAs, alerts, reconciliation |
+| Wrong department synced | Wrong roles granted | Data quality, owners, source validation |
+| Concurrent updates from two workflows | New permissions overwritten | Versioning/ETags, concurrency control |
+| Duplicate event delivered | Duplicate role/group adds or errors | Idempotent processing and readback |
+| Stale event arrives after newer event | Reverts to expired roles | Trusted versions or effective timestamps |
+| Complex nested groups | Effective permissions hard to predict | Compute effective permissions |
+| Stale claim/token caches | API revocation lags | TTLs, revocation, current-status checks |
+| Wrong timezone or effective schedule | Early provisioning or late revocation | Standardized timestamps and effective-at semantics |
 
-Không tự coi timestamp nhận event là thời điểm có hiệu lực. Event JML có thể được gửi trước để chuẩn bị account; quyền thực tế chỉ được phép hoạt động khi **effective time** theo chính sách đã đến.
+Never equate event-receipt timestamp with effective time. JML events may arrive early for account preparation; actual permissions activate only once policy **effective time** arrives.
 
-## 12. Quyền sở hữu nguồn thuộc tính
+## 12. Ownership of Attribute Sources
 
-Một quy tắc động chỉ đáng tin nếu biết **ai sở hữu dữ liệu dùng để tính role**.
+A dynamic rule is trustworthy only if you know **who owns the data driving role calculations**.
 
-| Thuộc tính | Nguồn có thể có thẩm quyền | Rủi ro nếu dùng sai |
+| Attribute | Possible Authoritative Source | Risk If Misused |
 | --- | --- | --- |
-| Trạng thái nhân sự | HRIS hoặc hồ sơ quan hệ | Leaver vẫn còn role |
-| Hợp đồng đối tác | Contract/sponsor system | Partner tiếp tục truy cập khi hợp đồng hết hạn |
-| Bộ phận, vị trí | HRIS và quy trình Mover | Role không còn phù hợp |
-| Dự án đang tham gia | Project management với owner xác nhận | Quyền dự án khác không được thu hồi |
-| Mức nhạy cảm tài nguyên | Data catalog/data owner | ABAC cho truy cập quá phạm vi |
-| Owner workload | Service registry/CMDB | Account dịch vụ không ai chịu trách nhiệm |
+| Workforce status | HRIS or engagement registry | Leaver keeps roles |
+| Partner contract | Contract/sponsor system | Partner retains access after contract ends |
+| Department, position | HRIS and Mover workflows | Roles no longer fit duties |
+| Active projects | Project management with owner confirmation | Other project access not revoked |
+| Resource sensitivity | Data catalog/data owner | ABAC permits out-of-scope access |
+| Workload owner | Service registry/CMDB | Service accounts lack accountability |
 
-**Không để người dùng tự chỉnh thuộc tính nguồn quyết định role nhạy cảm**, chẳng hạn thay `department` trong hồ sơ cá nhân rồi tự nhận quyền kế toán. Thuộc tính cần bảo vệ tính toàn vẹn, nguồn gốc, phạm vi và lịch sử thay đổi.
+**Never let users edit attributes that drive sensitive role rules**, such as changing `department` in a profile to gain accounting rights. Protect attribute integrity, provenance, scope, and change history.
 
-## 13. Role động trong IdP, SSO và SCIM
+## 13. Dynamic Roles in IdP, SSO, and SCIM
 
-Một số IdP có khả năng tính **dynamic group membership** dựa trên thuộc tính. Ứng dụng có thể dùng membership đó để gán role qua SSO claim, hoặc nhận group qua **SCIM provisioning**.
+Some IdPs compute **dynamic group memberships** from attributes. Apps can consume those memberships via SSO claims for roles, or receive groups via **SCIM provisioning**.
 
-Các giới hạn quan trọng:
+Important limitations:
 
-- **IdP** xác thực, áp dụng MFA, phát claim/token và có thể tính nhóm động.
-- **SSO/OIDC/SAML** mang thông tin xác thực/claim theo quan hệ trust, không tự bảo đảm mọi entitlement đích đã cập nhật.
-- **SCIM** có thể tạo, sửa account hoặc group; không phải phương thức thu hồi mọi session/refresh token.
-- **RBAC/ABAC tại ứng dụng** quyết định hành động cụ thể với tài nguyên, có thể cần kiểm tra theo thời điểm.
-- **IAM/IGA** quản lý điều kiện đủ quyền, phê duyệt, ngoại lệ, hậu kiểm và JML.
+- **IdP** authenticates, enforces MFA, emits claims/tokens, and may compute dynamic groups.
+- **SSO/OIDC/SAML** delivers auth/claim assertions under trust relationships; it does not guarantee target entitlements updated.
+- **SCIM** creates/updates accounts or groups; it is not a mechanism to revoke all sessions/refresh tokens.
+- **Application RBAC/ABAC** decides specific resource operations and may need live state checks.
+- **IAM/IGA** manages eligibility, approvals, exceptions, post-checks, and JML.
 
-Ví dụ IdP loại Lan khỏi nhóm `support-reader`, nhưng CRM vẫn giữ role tương ứng được gán trực tiếp hoặc phiên cũ chứa claim đã cache. **Không thể kết luận đã thu hồi quyền** nếu chưa kiểm tra tại CRM.
+For example, the IdP removes Lan from `support-reader`, yet CRM keeps a directly assigned role or a live session with cached claims. **Revocation cannot be declared complete** without checking CRM directly.
 
-## 14. JIT role và quyền đặc quyền
+## 14. JIT Roles and Privileged Access
 
-Dynamic role có thể kết hợp **Just-in-Time Privileged Access**, nhưng cần phân biệt:
+Dynamic roles can integrate with **Just-in-Time Privileged Access**, but distinguish:
 
-- **Eligibility:** người dùng có quyền *yêu cầu* role khi có công việc hợp lệ.
-- **Approval:** owner hoặc chính sách xác nhận yêu cầu cụ thể.
-- **Activation:** hệ thống cho phép dùng role trong phạm vi và thời hạn xác định.
-- **Deactivation/expiry:** quyền không còn có hiệu lực sau khi công việc kết thúc.
-- **Audit:** ghi lý do, tài nguyên, người duyệt, thời gian, phiên và thao tác.
+- **Eligibility:** user is eligible to *request* the role for valid work.
+- **Approval:** owner or policy confirms the specific request.
+- **Activation:** system enables role usage within defined scope and duration.
+- **Deactivation/expiry:** access ceases once work finishes.
+- **Audit:** logs reason, resources, approver, duration, session, and actions.
 
-Ví dụ một kỹ sư được phép yêu cầu role `production-operator` trong 30 phút để xử lý sự cố. Role đó không nên luôn active. Khi thời hạn kết thúc, cần bảo đảm các API và session liên quan **không tiếp tục chấp nhận quyền** chỉ do cache hoặc token còn sống.
+For instance, an engineer may request `production-operator` for 30 minutes to handle an incident. That role should not stand active permanently. Upon expiry, ensure relevant APIs and sessions **stop honoring the privilege** despite live caches or tokens.
 
-**Step-up MFA** có thể là điều kiện kích hoạt, nhưng không tự sinh quyền quản trị. Người dùng vẫn cần đủ điều kiện và phê duyệt theo chính sách.
+**Step-up MFA** can gate activation, yet does not create admin authority by itself. Users still need eligibility and approval per policy.
 
-## 15. Partner và service account
+## 15. Partners and Service Accounts
 
-### Partner identity
+### Partner Identity
 
-Role động của partner nên gắn với **partner ID, sponsor, trạng thái hợp đồng, dự án và hạn truy cập**. Một người đăng nhập thành công bằng IdP đối tác chưa đủ căn cứ nhận quyền trong ứng dụng của doanh nghiệp cung cấp.
+Dynamic partner roles should bind to **partner ID, sponsor, contract state, project, and access expiration**. Logging in via a partner IdP is insufficient grounds for internal application access.
 
-Khi partner thay đổi nhân sự hoặc hợp đồng hết hạn, tổ chức sở hữu ứng dụng phải chủ động thu hồi quyền, ngay cả khi thông báo từ IdP đối tác chậm. Quy tắc động chỉ đáng tin nếu có nguồn hợp đồng và owner được quản lý.
+When partner staff change or contracts end, the resource-owning organization must proactively revoke access even if partner IdP updates lag. Dynamic rules are only trustworthy with managed contract sources and owners.
 
-### Service/workload identity
+### Service/Workload Identity
 
-Workload không có department HR như nhân viên. Đối với service account, điều kiện role động có thể dựa vào **service ID, môi trường, namespace, workload owner và trạng thái triển khai**. Không dùng token cá nhân của kỹ sư như credential lâu dài cho job.
+Workloads lack HR departments. For service accounts, dynamic role conditions can rely on **service ID, environment, namespace, workload owner, and deployment state**. Never use an engineer's personal token as a long-lived job credential.
 
-Khi kỹ sư rời công ty, phải thu hồi quyền quản trị của người ấy và chuyển owner workload; không tự xóa service account đang chạy mà chưa xác minh phụ thuộc. Credential lifecycle, scope và trust policy cần quản trị riêng, không thể chỉ dựa vào role assignment động của human identity.
+When an engineer leaves, revoke their personal admin rights and transfer workload ownership; do not delete running service accounts without verifying dependencies. Credential lifecycles, scopes, and trust policies require independent governance beyond human dynamic role rules.
 
-## 16. Reconciliation: trạng thái mong muốn và trạng thái thực tế
+## 16. Reconciliation: Desired State vs. Actual State
 
-Tính role động chỉ là một nửa quy trình. Bên còn lại là **account reconciliation**:
+Computing dynamic roles is only half the workflow. The other half is **account reconciliation**:
 
 ```text
 desired_roles = evaluate_rules(authoritative_identity, effective_time)
@@ -254,67 +254,67 @@ missing_roles = desired_roles - observed_roles
 excess_roles = observed_roles - desired_roles
 ```
 
-Đây là mô hình logic. Trong thực tế phải xử lý **role kế thừa, nhóm lồng nhau, quyền trực tiếp, ngoại lệ đã phê duyệt, SoD và thuộc tính ABAC**. Không tự xóa quyền kỹ thuật chưa biết owner hoặc quyền ngoại lệ đang hợp lệ mà không đánh giá; nhưng mọi sai lệch phải được giải thích, quản lý rủi ro và có thời hạn xử lý.
+This is a logical model. Practice requires handling **inherited roles, nested groups, direct grants, approved exceptions, SoD, and ABAC attributes**. Do not blindly wipe technical rights with unknown owners or valid approved exceptions without review; yet every discrepancy must be explained, risk-managed, and resolved on schedule.
 
-Một quy trình đóng vòng gồm:
+A closed-loop flow includes:
 
-1. Nhận sự kiện Joiner/Mover/Leaver hoặc chạy đánh giá định kỳ.
-2. Tính desired state từ nguồn có thẩm quyền và rule version.
-3. Đọc observed state từ IdP/AD và ứng dụng đích.
-4. Phân loại quyền thiếu, quyền dư và ngoại lệ.
-5. Thực hiện cấp/gỡ qua SCIM, connector hoặc API quản trị.
-6. Đọc lại và kiểm chứng **positive/negative authorization**.
-7. Ghi audit và cảnh báo nếu quyền nhạy cảm vẫn tồn dư.
+1. Receive Joiner/Mover/Leaver events or run periodic evaluations.
+2. Compute desired state from authoritative sources and rule versions.
+3. Read observed state from IdP/AD and target applications.
+4. Classify missing rights, excess rights, and exceptions.
+5. Provision/deprovision via SCIM, connectors, or admin APIs.
+6. Read back and test **positive/negative authorization**.
+7. Log audits and alert if sensitive access remains residual.
 
-## 17. Kiểm thử quy tắc dynamic role
+## 17. Testing Dynamic Role Rules
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Joiner chưa đến ngày hiệu lực | Chưa có quyền sử dụng tài nguyên |
-| Joiner active và thuộc nhóm hợp lệ | Nhận role cơ bản theo policy |
-| Mover chuyển từ Finance sang Analytics | Role Finance mất, Analytics được cấp đúng |
-| Role đặc quyền thiếu approval | Không được kích hoạt |
-| JIT role hết thời gian | API/ứng dụng từ chối thao tác đặc quyền |
-| Leaver account disabled | Không còn đăng nhập mới hoặc sử dụng quyền cũ |
-| Event cũ đến muộn | Không ghi đè desired state mới hơn |
-| Quy tắc gặp dữ liệu thiếu | Không tự cấp quyền nhạy cảm |
-| Nhóm lồng nhau/cấp trực tiếp | Reconciliation nhận ra effective entitlements |
-| Partner hết hợp đồng | Mất quyền B2B dù IdP vẫn xác thực người dùng |
-| Workload đổi owner | Không cấp lại quyền cá nhân của owner cũ |
+| Joiner before effective date | No resource access yet |
+| Active Joiner in eligible group | Receives baseline role per policy |
+| Mover transfers Finance → Analytics | Finance role removed, Analytics granted accurately |
+| Privileged role lacking approval | Not activated |
+| JIT role expires | API/application rejects privileged actions |
+| Leaver account disabled | No new logins or continued use of old rights |
+| Stale event arrives late | Does not overwrite newer desired state |
+| Rule encounters missing data | Does not auto-grant sensitive access |
+| Nested groups/direct grants present | Reconciliation detects effective entitlements |
+| Partner contract expires | Loses B2B access even if partner IdP still authenticates user |
+| Workload changes owner | Does not re-grant departed owner's personal access |
 
-Cần kiểm thử cả trường hợp thay đổi **một** thuộc tính và thay đổi **đồng thời nhiều thuộc tính**, sự cố connector và kết quả retry. Một quy tắc chỉ được đánh giá thành công khi quyền thực tế ở ứng dụng đúng với trạng thái mong muốn.
+Test both **single-attribute** changes and **simultaneous multi-attribute** changes, connector failures, and retry outcomes. A rule succeeds only when actual target app permissions match desired state.
 
-## 18. Audit và chỉ số vận hành
+## 18. Auditing and Operational Metrics
 
-Các sự kiện nên được ghi nhận gồm thay đổi thuộc tính nguồn, phiên bản quy tắc, kết quả tính role, phê duyệt/ngoại lệ, lệnh provision/deprovision, phản hồi của đích, readback và trạng thái phiên/token khi thu hồi.
+Auditable events include source-attribute changes, rule versions, role-calculation results, approvals/exceptions, provision/deprovision commands, target responses, readbacks, and session/token states upon revocation.
 
-Chỉ số hữu ích:
+Useful metrics:
 
-- **Dynamic assignment accuracy:** tỷ lệ role tính đúng theo chính sách đã được kiểm chứng.
-- **Mover excess entitlement count:** số quyền vai trò cũ tồn dư sau chuyển vị trí.
-- **Leaver revocation delay:** thời gian từ sự kiện hết quan hệ đến khi quyền thực tế mất hiệu lực.
-- **Rule evaluation failure rate:** số trường hợp không tính được vì dữ liệu hoặc lỗi hệ thống.
-- **Exception expiry compliance:** tỷ lệ ngoại lệ tự hết hạn đúng lúc.
-- **JIT privilege duration:** thời gian quyền đặc biệt được kích hoạt và sử dụng.
-- **Orphan role assignments:** role không còn identity hoặc owner hợp lệ.
-- **Reconciliation coverage:** tỷ lệ hệ thống đích được đối soát quyền thực tế.
+- **Dynamic assignment accuracy:** share of roles computed accurately per verified policy.
+- **Mover excess entitlement count:** residual old-role permissions after transfers.
+- **Leaver revocation delay:** elapsed time from engagement end until actual access ceases.
+- **Rule evaluation failure rate:** cases uncomputable due to data or system errors.
+- **Exception expiry compliance:** share of exceptions expiring automatically on schedule.
+- **JIT privilege duration:** time elevated privileges remain active and used.
+- **Orphan role assignments:** roles lacking valid identities or owners.
+- **Reconciliation coverage:** proportion of target systems reconciled for actual access.
 
-Không ghi mật khẩu, access token, refresh token, cookie phiên, khóa riêng hoặc dữ liệu nhạy cảm không cần thiết vào audit log. Quy tắc động thay đổi trên diện rộng nên log cần giúp trả lời **ai sửa rule, thay đổi ảnh hưởng tới những ai và quyền nào đã được cấp/thu hồi**.
+Never log passwords, access tokens, refresh tokens, session cookies, private keys, or unnecessary sensitive data. Because dynamic rules alter access broadly, logs must clarify **who edited a rule, whom the change affected, and which permissions were granted/revoked**.
 
-## 19. Tình huống tự kiểm tra
+## 19. Self-Check Scenarios
 
-**Tình huống A:** Role `support-reader` được gán tự động khi department là Support. Nhân viên chuyển Finance, connector chỉ thêm role mới mà không xóa role cũ. Đây có phải dynamic role an toàn không? **Không.** Phải xử lý chiều thu hồi khi điều kiện sai.
+**Scenario A:** `support-reader` is assigned dynamically when department is Support. An employee moves to Finance; the connector only adds the new role without deleting the old one. Is this a safe dynamic role? **No.** You must handle revocation when conditions become false.
 
-**Tình huống B:** Một user được gán role `release-operator` nhưng phiên làm việc thường chưa kích hoạt role này. Có phải role đã bị thu hồi không? **Không.** Assignment và session activation là hai trạng thái khác nhau.
+**Scenario B:** A user is assigned `release-operator`, yet routine sessions do not activate it. Has the role been revoked? **No.** Assignment and session activation are two distinct states.
 
-**Tình huống C:** DSD ngăn cùng lúc bật role `payment-creator` và `payment-approver`. Có bảo đảm không thể tự duyệt qua hai phiên không? **Không.** Cần kiểm tra SoD ở cấp giao dịch hoặc thiết kế ràng buộc bổ sung.
+**Scenario C:** DSD prevents activating `payment-creator` and `payment-approver` simultaneously. Does this guarantee someone cannot self-approve across two sessions? **No.** Transaction-level SoD or additional constraints are needed.
 
-**Tình huống D:** IdP đã gỡ nhóm động khi Leaver, nhưng CRM vẫn nhận cookie cũ. Có thể coi thu hồi hoàn tất không? **Không.** Cần kiểm chứng quyền ở CRM và xử lý phiên/token.
+**Scenario D:** IdP removed a dynamic group on Leaver, yet CRM still accepts old cookies. Is revocation complete? **No.** Verify CRM access and terminate sessions/tokens.
 
-**Tình huống E:** Dynamic rule dựa trên trường `department` mà nhân viên có thể tự chỉnh. Rủi ro là gì? **Privilege escalation** do thuộc tính không có thẩm quyền.
+**Scenario E:** A dynamic rule relies on a `department` field users can edit themselves. What is the risk? **Privilege escalation** via unauthoritative attributes.
 
-**Tình huống F:** Kỹ sư nghỉ việc, workload do họ tạo vẫn cần chạy. Có nên tự động xóa service account? **Không.** Chuyển owner, thu hồi quyền cá nhân và kiểm tra credential/phụ thuộc.
+**Scenario F:** An engineer leaves while a workload they created must keep running. Should the service account be deleted automatically? **No.** Transfer ownership, revoke personal access, and inspect credentials/dependencies.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Dynamic role** giúp IAM tính toán hoặc kích hoạt vai trò theo dữ liệu và ngữ cảnh thay đổi, nhưng cần phân biệt **dynamic assignment**, **session activation**, **JIT privilege** và **Dynamic SoD**. Thiết kế an toàn phải có **nguồn thuộc tính tin cậy, quy tắc rõ ràng, owner/phê duyệt, thời hạn, xử lý chiều thu hồi, versioning và reconciliation**. Trong **Joiner–Mover–Leaver**, phối hợp **IdP/SSO, SCIM, RBAC/ABAC, quản trị service identity và audit** giúp role động thực sự cấp đúng quyền, thu hồi quyền cũ và ngăn truy cập tồn dư.
+**Dynamic roles** enable IAM to compute or activate roles as data and context change, yet you must distinguish **dynamic assignment**, **session activation**, **JIT privilege**, and **Dynamic SoD**. Safe designs require **trusted attribute sources, clear rules, owners/approvals, expirations, revocation-side handling, versioning, and reconciliation**. Within **Joiner–Mover–Leaver**, coordinating **IdP/SSO, SCIM, RBAC/ABAC, service identity governance, and auditing** ensures dynamic roles grant accurate access, strip old access, and stop residual access.

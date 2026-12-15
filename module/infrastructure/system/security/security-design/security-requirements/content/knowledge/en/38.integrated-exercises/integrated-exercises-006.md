@@ -1,459 +1,459 @@
-# Thực hành tổng hợp: mapping ASVS vào backlog
+# Integrated Practice: Mapping ASVS to the Backlog
 
-## 1. Mục tiêu và sản phẩm cần bàn giao
+## 1. Objectives and Deliverables
 
-**Mapping ASVS vào backlog** là thiết lập liên kết có thể kiểm tra giữa yêu cầu trong một phiên bản ASVS được chọn với các yêu cầu ứng dụng, công việc phát triển và bằng chứng xác minh. Mục tiêu là giúp nhóm biết phải xây dựng, kiểm tra và duy trì điều gì, thay vì chỉ thêm một nhãn bảo mật vào ticket.
+**Mapping ASVS to the backlog** establishes verifiable links between requirements in a chosen ASVS version and application requirements, engineering work items, and verification evidence. The goal is to help the team know what to build, test, and maintain, rather than merely slapping a security label onto tickets.
 
-Một dòng ASVS không nhất thiết tương ứng đúng một user story. Nó có thể cần tài liệu chính sách, thay đổi ở nhiều thành phần và nhiều phép xác minh. Một công việc dùng chung cũng có thể đóng góp cho nhiều yêu cầu nguồn, nhưng không tự chứng minh đầy đủ tất cả các yêu cầu đó.
+One ASVS line does not necessarily correspond to one user story. It may require policy documentation, changes across multiple components, and multiple verification activities. A shared work item may also contribute to multiple source requirements without fully proving all of them on its own.
 
-Bản nộp của bài thực hành gồm:
+The practice submission includes:
 
-1. Phiên bản ASVS, mục tiêu mức xác minh và phạm vi ứng dụng.
-2. Danh mục yêu cầu nguồn với quyết định áp dụng và căn cứ.
-3. Yêu cầu nội bộ đã cụ thể hóa theo tài sản, kiến trúc và mô hình đe dọa.
-4. Backlog gồm công việc ra quyết định, thực thi và xác minh, có phụ thuộc rõ.
-5. Tiêu chí chấp nhận, định nghĩa sẵn sàng và điều kiện hoàn tất.
-6. Ma trận truy vết từ nguồn tới phạm vi thực thi và bằng chứng.
-7. Cách báo cáo khoảng trống, ngoại lệ và cập nhật khi nguồn thay đổi.
+1. ASVS version, target verification level, and application scope.
+2. Catalog of source requirements with applicability decisions and rationale.
+3. Internal requirements concretized by assets, architecture, and threat model.
+4. Backlog containing decision, implementation, and verification work with clear dependencies.
+5. Acceptance criteria, definition of ready, and definition of done.
+6. Traceability matrix from source to enforcement scope and evidence.
+7. Reporting of gaps, exceptions, and updates when sources change.
 
-Người học nên tự lập bản đầu trước khi xem các mẫu. Những công việc và tham số của sản phẩm trong bài là thiết kế minh họa, không phải toàn bộ yêu cầu để đạt một mức ASVS.
+Learners should draft an initial version before reviewing the samples. Product work items and parameters in the exercise are illustrative designs, not the complete set of requirements to achieve an ASVS level.
 
-## 2. Chốt phiên bản, mức và ý nghĩa của việc mapping
+## 2. Lock Version, Level, and Meaning of Mapping
 
-### 2.1. Cố định nguồn để liên kết không đổi nghĩa
+### 2.1. Pin the Source So Links Keep Their Meaning
 
-ASVS là tiêu chuẩn yêu cầu xác minh bảo mật ứng dụng. Bài này cố định **ASVS 5.0.0**. Dùng dạng tham chiếu có phiên bản, chẳng hạn `v5.0.0-8.2.2`, vì định danh hoặc nội dung có thể thay đổi giữa các bản. Nguồn phát hành và quy tắc tham chiếu được công bố trên [trang dự án ASVS của OWASP](https://asvs.owasp.org/).
+ASVS is an application security verification standard. This exercise pins **ASVS 5.0.0**. Use versioned references such as `v5.0.0-8.2.2`, because IDs or text may change across releases. Release sources and referencing rules are published on the [OWASP ASVS project page](https://asvs.owasp.org/).
 
-Không dùng một liên kết tới nhánh phát triển như thể nó là ảnh chụp của bản đã chốt. Hồ sơ mapping cần chỉ ra bản phát hành, ngôn ngữ, vị trí nguồn và thời điểm tiếp nhận. Bản dịch hoặc diễn giải nội bộ phải giữ liên hệ với nội dung nguồn để kiểm tra khi có khác biệt.
+Do not link to a development branch as if it were a snapshot of the pinned release. The mapping record must state release version, language, source location, and adoption time. Internal translations or paraphrases must retain links to the source text to check for discrepancies.
 
-### 2.2. Mức xác minh không phải nhãn ưu tiên ticket
+### 2.2. Verification Levels Are Not Ticket Priority Labels
 
-Trong ASVS 5.0.0, các mức L1, L2 và L3 biểu thị tập yêu cầu ở mức tương ứng; mục tiêu L2 bao gồm yêu cầu L1 và L2 áp dụng, kể cả điều kiện chặt hơn được nêu trong từng mục. Tổ chức chọn mục tiêu theo bối cảnh; không coi L1 là P1, L2 là P2. [Phần giới thiệu ASVS 5.0.0](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x03-What-is-the-ASVS.md).
+In ASVS 5.0.0, levels L1, L2, and L3 represent sets of requirements at corresponding levels; an L2 target includes applicable L1 and L2 requirements, including stricter conditions stated in each item. Organizations choose targets by context; do not treat L1 as P1 or L2 as P2. [ASVS 5.0.0 Introduction](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x03-What-is-the-ASVS.md).
 
-Bài tập giả định nhóm đặt mục tiêu L2 cho ứng dụng, có thể bổ sung một số yêu cầu ngoài tập đó theo rủi ro. Các bảng mẫu chỉ minh họa một phần việc. Muốn kết luận về mục tiêu L2 phải đánh giá toàn bộ tập áp dụng của phạm vi đã chốt, không chỉ những dòng được đưa vào bài học.
+The exercise assumes the team targets L2 for the application, potentially supplementing items outside that set based on risk. Sample tables illustrate only a subset of work. Concluding on an L2 target requires assessing the entire applicable set of the finalized scope, not only the lines included in this lesson.
 
-### 2.3. Phân biệt tài liệu, triển khai và hoạt động bên ngoài
+### 2.3. Distinguish Documentation, Implementation, and External Operations
 
-ASVS 5.0.0 phân biệt việc ghi nhận quyết định bảo mật với việc thực thi quyết định đó; hoạt động xác minh có thể cần tài liệu hoặc kiến trúc, không chỉ kiểm thử hộp đen. Tiêu chuẩn tập trung vào kết quả bảo mật của ứng dụng; ví dụ, sao lưu do tiến trình bên ngoài thực hiện không tự thuộc phạm vi ASVS. [Phạm vi và quyết định được tài liệu hóa](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x03-What-is-the-ASVS.md).
+ASVS 5.0.0 distinguishes documenting security decisions from enforcing them; verification activities may require documentation or architecture reviews, not black-box testing alone. The standard focuses on application security outcomes; for example, backups run by external processes are not automatically in ASVS scope. [Documented Scope and Decisions](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x03-What-is-the-ASVS.md).
 
-Vì vậy, backlog vẫn có thể chứa việc phục hồi, quy trình ứng cứu hoặc nghĩa vụ hợp đồng cần thiết cho hệ thống. Ghi nguồn riêng cho chúng; không tự tạo một ASVS ID để mọi việc đều có vẻ được tiêu chuẩn bao phủ.
+Therefore, the backlog may still contain recovery work, incident-response procedures, or contractual obligations needed by the system. Record dedicated sources for them; do not invent an ASVS ID just to make everything look covered by the standard.
 
-## 3. Đề bài: nền tảng học tập nhiều tổ chức
+## 3. Problem Statement: Multi-Organization Learning Platform
 
-### 3.1. Kiến trúc và dữ liệu
+### 3.1. Architecture and Data
 
-Nền tảng có trình duyệt, API, worker, hàng đợi, kho nghiệp vụ, kho báo cáo và kênh audit. Một người có thể thuộc nhiều tổ chức với vai trò khác nhau. Quyền ở A không tự có hiệu lực ở B.
+The platform includes browser, API, worker, queue, business store, report store, and audit channel. One person may belong to multiple organizations with different roles. Permissions in A do not automatically apply in B.
 
-Người có quyền yêu cầu xuất báo cáo học viên. API tạo tác vụ, worker đọc dữ liệu và tạo tệp; cổng tải cấp nội dung sau khi kiểm tra điều kiện tương ứng. Mỗi báo cáo thuộc một tổ chức. Trong bài, chỉ người khởi tạo còn đủ quyền xuất đối với phạm vi báo cáo được xem trạng thái và tải.
+Authorized users request learner report exports. The API creates jobs, the worker reads data and creates files, and the download gateway serves content after checking corresponding conditions. Each report belongs to one organization. In this exercise, only the initiator still holding sufficient export permissions for the report scope may view status and download.
 
-API tiến độ chỉ được trả tập trường đã được nghiệp vụ quyết định. Các trường ghi chú nội bộ, metadata hỗ trợ và dữ liệu xác thực không nằm trong tập được cấp qua chức năng đó. Quyền sửa từng trường cũng phải được quyết định, không suy từ quyền đọc.
+The progress API may return only the business-decided field set. Internal notes, support metadata, and authentication data are outside the set returned by that function. Edit rights per field must also be decided rather than inferred from read rights.
 
-### 3.2. Những quyết định sản phẩm dùng cho bài tập
+### 3.2. Product Decisions Used for the Exercise
 
-| Nội dung | Giả định minh họa |
+| Item | Illustrative assumption |
 | --- | --- |
-| Loại phiên | Mã tham chiếu opaque do máy chủ quản lý; dịch vụ danh tính dùng chung là phụ thuộc phải xác định phạm vi |
-| Idle timeout của nhân sự | 15 phút, chỉ hoạt động hợp lệ được định nghĩa mới cập nhật mốc |
-| Absolute timeout của nhân sự | 4 giờ từ mốc xác thực gốc được chấp nhận |
-| Biên hết hạn | Phiên không hợp lệ từ đúng deadline |
-| Nguồn quyền | Quan hệ tổ chức, sở hữu và phân công do hệ thống quản lý |
-| Kiểm tra phía máy chủ | API, worker và cổng cấp dữ liệu không dựa vào việc ẩn nút để bảo vệ |
-| Thu hồi quyền báo cáo | Yêu cầu nội bộ chọn giới hạn 60 giây cho yêu cầu tải mới sau khi nguồn có thẩm quyền ghi nhận thu hồi |
-| Audit | Có định danh chủ thể, tài nguyên, tổ chức, hành động, kết quả và thông tin tương quan theo chính sách riêng |
+| Session type | Server-managed opaque reference token; shared identity service is a dependency whose scope must be defined |
+| Staff idle timeout | 15 minutes; only defined valid activities update the timestamp |
+| Staff absolute timeout | 4 hours from the accepted root authentication timestamp |
+| Expiration boundary | Session invalid starting right at the deadline |
+| Permission source | System-managed organization, ownership, and assignment relationships |
+| Server-side checks | API, worker, and data-serving points do not rely on hiding buttons for protection |
+| Report permission revocation | Internal requirement selects a 60-second limit for new download requests after the authoritative source records revocation |
+| Audit | Includes principal, resource, organization, action, outcome, and correlation info per dedicated policy |
 
-Các con số này không được gán là thời hạn do ASVS quy định. Quyết định phiên phải được đánh giá và biện minh theo đầy đủ nội dung mục nguồn, không chỉ điền một bảng thời gian.
+These numbers must not be attributed as deadlines mandated by ASVS. Session decisions must be evaluated and justified against the full source-item text, not just by filling out a timing table.
 
-Quy tắc thu hồi quyền báo cáo cũng không thay thế yêu cầu về kết thúc phiên. Khóa một quyền xuất, vô hiệu phiên và vô hiệu tài khoản là những sự kiện khác nhau, có phạm vi và yêu cầu tương ứng riêng.
+Report-permission revocation rules also do not replace session-termination requirements. Revoking an export permission, invalidating a session, and disabling an account are distinct events with their own scopes and requirements.
 
-### 3.3. Rủi ro để xác định công việc cần thiết
+### 3.3. Risks Used to Identify Required Work
 
-- R-01: người dùng đọc chức năng hoặc báo cáo ngoài quyền.
-- R-02: người của A tác động dữ liệu thuộc B.
-- R-03: phản hồi hoặc cập nhật làm lộ, sửa trường ngoài quyền.
-- R-04: phiên bị lấy tiếp tục hoạt động quá thời hạn.
-- R-05: chỉ xóa cookie nhưng máy chủ vẫn nhận thông tin phiên cũ.
-- R-06: worker dùng đặc quyền kỹ thuật thay cho quyền của người khởi tạo.
-- R-07: quyền thay đổi nhưng dữ liệu cũ, cache hoặc đường tải vẫn tiếp tục cấp nội dung.
-- R-08: không truy vết hoặc không phục hồi được an toàn sau sự cố.
+- R-01: user reads unauthorized functions or reports.
+- R-02: user in A affects data belonging to B.
+- R-03: responses or updates expose or alter unauthorized fields.
+- R-04: stolen session stays active past limits.
+- R-05: cookie deleted only, while server still accepts old session credentials.
+- R-06: worker uses technical privileges instead of initiator permissions.
+- R-07: permissions change, yet stale data, caches, or download paths keep serving content.
+- R-08: unable to trace or safely recover after an incident.
 
-ASVS là một nguồn yêu cầu. Mô hình đe dọa, dữ liệu, nghiệp vụ và vận hành có thể tạo thêm công việc ngay cả khi bảng ASVS chưa có một dòng phù hợp trực tiếp.
+ASVS is one requirement source. Threat models, data, business, and operations may generate additional work even where the ASVS table has no direct matching row.
 
-## 4. Quy trình từ nguồn tới backlog và bằng chứng
+## 4. Process from Source to Backlog and Evidence
 
 ```mermaid
 flowchart TD
-    A["Chốt phiên bản, mức và phạm vi"] --> B["Lập danh mục yêu cầu nguồn"]
-    B --> C["Quyết định áp dụng và trách nhiệm"]
-    C --> D["Cụ thể hóa yêu cầu ứng dụng"]
-    D --> E["Tách quyết định, triển khai và xác minh"]
-    E --> F["Ưu tiên, phụ thuộc và điều kiện phát hành"]
-    F --> G["Thực hiện và thu bằng chứng"]
-    G --> H["Đánh giá từng yêu cầu nguồn trong phạm vi"]
-    H --> I["Báo cáo khoảng trống và rủi ro còn lại"]
+    A["Lock version, level, and scope"] --> B["Catalog source requirements"]
+    B --> C["Decide applicability and ownership"]
+    C --> D["Concretize application requirements"]
+    D --> E["Separate decision, implementation, and verification"]
+    E --> F["Prioritize, map dependencies, and set release gates"]
+    F --> G["Execute and collect evidence"]
+    G --> H["Evaluate each in-scope source requirement"]
+    H --> I["Report gaps and residual risks"]
     I --> B
 ```
 
-Các bước có thể lặp lại khi phát hiện câu hỏi thiết kế chưa được giải quyết. Không cần nhập toàn bộ văn bản vào mọi ticket. Nên có bản ghi nguồn duy nhất, rồi liên kết những công việc cần thực hiện.
+Steps may iterate when unresolved design questions surface. Avoid copying full requirement text into every ticket. Maintain one canonical source record and link the work items needed to fulfill it.
 
-Một mapping hữu ích phải trả lời được:
+A useful mapping must answer:
 
-- Một yêu cầu nguồn được áp dụng cho thành phần, hành động và dữ liệu nào?
-- Những công việc nào đóng góp phần nào vào yêu cầu đó?
-- Điều kiện nào cần đúng trước khi triển khai hoặc kiểm thử?
-- Ai chịu trách nhiệm kết luận mức đáp ứng?
-- Bằng chứng thuộc phiên bản và môi trường nào?
-- Phần chưa đáp ứng hoặc chưa xác minh đang được xử lý ra sao?
+- Which components, actions, and data does a source requirement apply to?
+- Which work items contribute which part to that requirement?
+- Which conditions must hold before implementation or testing?
+- Who is accountable for concluding satisfaction status?
+- Which version and environment does the evidence belong to?
+- How are unmet or unverified parts being tracked?
 
-## 5. Lập danh mục nguồn và quyết định áp dụng
+## 5. Cataloging Sources and Deciding Applicability
 
-### 5.1. Bản ghi nguồn tối thiểu
+### 5.1. Minimum Source Record
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Định danh có phiên bản | Giữ liên kết tới đúng yêu cầu, không chỉ tên chương |
-| Vị trí và nội dung nguồn | Có thể kiểm tra nguyên văn cùng ghi chú mức hoặc điều kiện liên quan |
-| Mức của mục nguồn | Phân biệt với ưu tiên, độ khó hoặc sprint |
-| Phạm vi áp dụng | Chức năng, thành phần, dữ liệu và môi trường cần đánh giá |
-| Quyết định áp dụng | Áp dụng, không áp dụng có căn cứ, hoặc chờ xác minh |
-| Yêu cầu nội bộ | Phần đặc tả cụ thể hóa cho sản phẩm |
-| Chủ trách nhiệm | Người hoặc vai trò điều phối việc đáp ứng và đánh giá |
-| Mapping công việc | Các công việc tài liệu, triển khai, kiểm chứng và phụ thuộc |
-| Bằng chứng, kết luận | Kết quả hiện hành và giới hạn; giữ lịch sử khi thay đổi |
+| Versioned identifier | Keeps linkage to exact requirement, not chapter name alone |
+| Source location and text | Allows checking verbatim wording plus level notes or related conditions |
+| Source item level | Distinguishes from priority, effort, or sprint |
+| Application scope | Functions, components, data, and environments to evaluate |
+| Applicability decision | Applicable, justified not applicable, or pending applicability verification |
+| Internal requirement | Product-specific concretized specification |
+| Accountable owner | Person or role coordinating fulfillment and evaluation |
+| Work mapping | Documentation, implementation, verification, and dependency items |
+| Evidence, conclusion | Current results and limits; preserve history across changes |
 
-Khi lưu nội dung tiêu chuẩn trong công cụ thực tế, giữ nguồn và các điều kiện đầy đủ theo cách sử dụng được phép. Các mô tả ngắn trong bài là diễn giải để học, không thay thế văn bản nguồn.
+When storing standard text in real tools, preserve full sources and conditions under permitted usage. Short descriptions in this exercise are learning paraphrases, not replacements for source text.
 
-### 5.2. Không áp dụng khác với chưa làm
+### 5.2. Not Applicable Differs from Not Done
 
-Nếu không có một loại giao thức hoặc chức năng trong phạm vi, một yêu cầu đặc thù có thể không áp dụng sau khi đã kiểm tra căn cứ. Nếu chức năng tồn tại nhưng thiếu công cụ, nhân lực hoặc bằng chứng, đó là phần chưa đáp ứng hoặc chưa được xác minh.
+If a protocol type or function does not exist in scope, a specific requirement may be not applicable after checking rationale. If the function exists yet lacks tooling, staffing, or evidence, it is unmet or unverified.
 
-“Chờ xác minh tính áp dụng” cần có người phụ trách và mốc giải quyết. Không loại nó khỏi báo cáo theo cách khiến phần chưa biết biến thành không có nghĩa vụ.
+"Pending applicability verification" needs an owner and resolution deadline. Do not exclude it from reports in a way that turns unknowns into zero obligation.
 
-### 5.3. Dùng thành phần chung không đồng nghĩa tự đạt
+### 5.3. Using Shared Components Does Not Mean Automatic Compliance
 
-Một dịch vụ phiên hoặc thư viện phân quyền chung có thể thực hiện một phần kiểm soát. Ứng dụng vẫn phải cấu hình, gọi đúng và bao phủ mọi điểm cấp dữ liệu. Cần ghi phần kế thừa, điều kiện cấu hình và phần trách nhiệm của nhóm sản phẩm.
+A shared session service or authorization library may implement part of a control. The application must still configure it, call it correctly, and cover all data-serving points. Record inherited parts, configuration conditions, and product-team responsibilities.
 
-Bằng chứng của nhà cung cấp không tự chứng minh cổng tải hoặc worker của ứng dụng đã dùng đúng. Một hành động bổ sung ở ứng dụng có thể cần thiết dù thành phần chung đã được kiểm chứng riêng.
+Vendor evidence does not prove the application's download gateway or worker used it properly. Extra application-level action may be needed even when the shared component was separately verified.
 
-## 6. Chọn tập ví dụ ASVS và giữ đúng ý nghĩa nguồn
+## 6. Selecting Sample ASVS Items While Preserving Source Meaning
 
-### 6.1. Ví dụ từ nhóm phân quyền
+### 6.1. Examples from the Authorization Category
 
-Các định danh và mức dưới đây được đối chiếu với [chương Authorization của ASVS 5.0.0](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x17-V8-Authorization.md). Cột ý chính là diễn giải ngắn.
+IDs and levels below cross-reference [the ASVS 5.0.0 Authorization chapter](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x17-V8-Authorization.md). The gist column is a brief paraphrase.
 
-| Tham chiếu | Mức | Ý chính |
+| Reference | Level | Gist |
 | --- | --- | --- |
-| v5.0.0-8.1.1 | L1 | Ghi quy tắc quyền chức năng và dữ liệu |
-| v5.0.0-8.1.2 | L2 | Ghi quy tắc đọc, sửa từng trường |
-| v5.0.0-8.2.1 | L1 | Thực thi quyền trên chức năng |
-| v5.0.0-8.2.2 | L1 | Thực thi quyền trên dữ liệu cụ thể |
-| v5.0.0-8.2.3 | L2 | Thực thi quyền trên trường |
-| v5.0.0-8.3.1 | L1 | Đặt thực thi tại lớp dịch vụ đáng tin cậy |
-| v5.0.0-8.4.1 | L2 | Bảo vệ ranh giới quyền giữa các tổ chức |
+| v5.0.0-8.1.1 | L1 | Document functional and data permission rules |
+| v5.0.0-8.1.2 | L2 | Document per-field read and edit rules |
+| v5.0.0-8.2.1 | L1 | Enforce permissions on functions |
+| v5.0.0-8.2.2 | L1 | Enforce permissions on specific data |
+| v5.0.0-8.2.3 | L2 | Enforce permissions on fields |
+| v5.0.0-8.3.1 | L1 | Place enforcement at a trusted service layer |
+| v5.0.0-8.4.1 | L2 | Protect permission boundaries across organizations |
 
-8.1.1 và 8.2.2 đóng góp khác nhau: có ma trận quyền đã duyệt chưa chứng minh API thực thi đúng; kiểm thử API đạt một đường chưa thay thế quy tắc cần ghi nhận.
+8.1.1 and 8.2.2 contribute differently: having an approved permission matrix does not prove API enforcement; passing an API test on one path does not replace documented rules.
 
-**Lưu ý về mapping sai tham số:** 8.3.2 ở L3 có yêu cầu áp dụng thay đổi quyền ngay và điều kiện xử lý khi không làm được; mục nguồn cũng nêu giới hạn đối với lộ thông tin. Không thay bằng “60 giây” rồi báo đạt. Giới hạn nội bộ của bài cần đánh giá riêng. [Yêu cầu 8.3.2 trong bản nguồn](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x17-V8-Authorization.md).
+**Note on mis-mapping parameters:** 8.3.2 at L3 requires immediate application of permission changes and handling when infeasible; the source item also states limits regarding information exposure. Do not substitute "60 seconds" and mark it passed. Internal limits of the exercise must be evaluated separately. [Requirement 8.3.2 in the source](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x17-V8-Authorization.md).
 
-### 6.2. Ví dụ từ nhóm quản lý phiên
+### 6.2. Examples from the Session Management Category
 
-Các mục sau lấy từ [chương Session Management của ASVS 5.0.0](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x16-V7-Session-Management.md).
+Items below are from [the ASVS 5.0.0 Session Management chapter](https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x16-V7-Session-Management.md).
 
-| Tham chiếu | Mức | Ý chính |
+| Reference | Level | Gist |
 | --- | --- | --- |
-| v5.0.0-7.1.1 | L2 | Ghi idle, absolute timeout và các biện minh liên quan |
-| v5.0.0-7.3.1 | L2 | Thực thi timeout không hoạt động theo quyết định |
-| v5.0.0-7.3.2 | L2 | Thực thi thời hạn tuyệt đối theo quyết định |
-| v5.0.0-7.4.1 | L1 | Kết thúc phiên làm thông tin phiên không còn dùng được |
+| v5.0.0-7.1.1 | L2 | Document idle, absolute timeouts, and related justifications |
+| v5.0.0-7.3.1 | L2 | Enforce inactivity timeout per decision |
+| v5.0.0-7.3.2 | L2 | Enforce absolute lifetime per decision |
+| v5.0.0-7.4.1 | L1 | Session termination renders session credentials unusable |
 
-7.1.1 còn đòi tính phù hợp với kiểm soát khác và biện minh sai khác với yêu cầu tái xác thực của NIST SP 800-63B được mục nguồn đề cập. Bảng 15 phút và 4 giờ chưa đủ để đóng mục này nếu phần đánh giá đó chưa có.
+7.1.1 also requires alignment with other controls and justification for any deviation from NIST SP 800-63B reauthentication requirements referenced by the source item. A table showing 15 minutes and 4 hours cannot close this item without that assessment.
 
-7.4.1 không được đóng chỉ bằng quan sát cookie biến mất. Cần bằng chứng về việc thông tin phiên không còn được sử dụng theo phạm vi mục nguồn; thiết kế liên kết danh tính cũng cần được đánh giá nếu có.
+7.4.1 cannot be closed merely by observing a cookie disappear. Evidence is needed that session credentials can no longer be used within the item's scope; identity-binding design must also be evaluated if present.
 
-### 6.3. Giữ mã nội bộ khác mã nguồn
+### 6.3. Keep Internal IDs Separate from Source IDs
 
-Dùng `APP-AZ-01` hoặc `APP-SES-01` cho yêu cầu sản phẩm; dùng `BL-...` cho backlog. Không sửa nội dung ASVS rồi vẫn giữ nguyên mã nguồn như thể đó là yêu cầu nguyên bản.
+Use `APP-AZ-01` or `APP-SES-01` for product requirements; use `BL-...` for backlog items. Do not alter ASVS text while keeping the original source ID as if it were the original requirement.
 
-Nếu một công việc chỉ đóng góp vào phần của một mục nguồn, quan hệ phải ghi “đóng góp cho” cùng phạm vi, không ghi “đã đáp ứng” khi chưa có kết luận đầy đủ.
+If a work item contributes only part of a source item, record the relationship as "contributes to" with scope rather than marking "satisfied" before a complete evaluation.
 
-## 7. Tách công việc để mỗi phần có thể bàn giao và xác minh
+## 7. Splitting Work So Each Piece Is Deliverable and Verifiable
 
-### 7.1. Một cấu trúc backlog khả thi
+### 7.1. One Viable Backlog Structure
 
-Nhóm có thể tổ chức một epic về bảo vệ dữ liệu học viên, rồi tạo các công việc bên dưới. Tên epic không tự là kết luận về mức ASVS. Những công việc không phải tính năng người dùng vẫn cần đầu ra cụ thể.
+The team may organize an epic for protecting learner data and create underlying work items. An epic name is not a conclusion on ASVS compliance. Non-user-facing work still requires concrete outputs.
 
-| Công việc | Loại đầu ra | Nguồn liên quan | Phụ thuộc chính |
+| Work item | Output type | Related sources | Primary dependencies |
 | --- | --- | --- | --- |
-| BL-AZ-01 | Quy tắc chức năng, dữ liệu và trường được quyết định, có phiên bản | 8.1.1, 8.1.2 của bản 5.0.0 | Phạm vi nghiệp vụ và mô hình dữ liệu |
-| BL-AZ-02 | Thực thi các quy tắc ở API đọc, danh sách và thay đổi dữ liệu | 8.2.1, 8.2.2, 8.2.3, 8.3.1, 8.4.1 | BL-AZ-01 |
-| BL-AZ-03 | Thực thi và xác minh trên worker, trạng thái, cổng tải | 8.2.2, 8.3.1, 8.4.1 | BL-AZ-01, thiết kế luồng bất đồng bộ |
-| BL-SES-01 | Quyết định phiên và đánh giá căn cứ được duyệt | 7.1.1 | Luồng danh tính, nhu cầu sử dụng, rủi ro |
-| BL-SES-02 | Thực thi idle và absolute timeout | 7.3.1, 7.3.2 | BL-SES-01, đồng hồ và trạng thái phiên |
-| BL-SES-03 | Kết thúc phiên trên các đường dùng thông tin phiên | 7.4.1 | Bản đồ phiên, client và điểm thực thi |
-| BL-VER-01 | Đánh giá phạm vi còn thiếu và tổng hợp kết luận nguồn | Các nguồn được đưa vào phạm vi | Bằng chứng tài liệu, thực thi và tích hợp |
+| BL-AZ-01 | Decided, versioned function, data, and field rules | 8.1.1, 8.1.2 of v5.0.0 | Business scope and data model |
+| BL-AZ-02 | Enforcing rules on read, list, and mutation APIs | 8.2.1, 8.2.2, 8.2.3, 8.3.1, 8.4.1 | BL-AZ-01 |
+| BL-AZ-03 | Enforcing and verifying on worker, status, and download gateway | 8.2.2, 8.3.1, 8.4.1 | BL-AZ-01, async flow design |
+| BL-SES-01 | Session decisions and evaluation of approved rationale | 7.1.1 | Identity flows, usage needs, risk |
+| BL-SES-02 | Enforcing idle and absolute timeouts | 7.3.1, 7.3.2 | BL-SES-01, clock and session state |
+| BL-SES-03 | Terminating sessions across credential-using paths | 7.4.1 | Map of sessions, clients, and enforcement points |
+| BL-VER-01 | Assessing missing scope and synthesizing source conclusions | All in-scope sources | Document, implementation, and integration evidence |
 
-Các mã ngắn trong cột nguồn chỉ để bảng dễ đọc; bản ghi công việc thực phải giữ tham chiếu đầy đủ như `v5.0.0-8.2.2`. Tất cả mapping ở đây là đóng góp cho phạm vi cụ thể, không phải khẳng định một ticket bao phủ toàn ứng dụng.
+Short codes in the source column keep the table readable; real work-item records must retain full references like `v5.0.0-8.2.2`. All mappings here contribute to specific scope, not claiming one ticket covers the entire application.
 
-Có thể tách BL-SES-02 thành idle và absolute riêng nếu cần giao độc lập. Nếu tách, vẫn giữ quan hệ với chính sách và đánh giá tổng hợp; không bỏ một cam kết chỉ vì nó chưa nằm trong sprint.
+BL-SES-02 can split into separate idle and absolute items if independent delivery is needed. If split, preserve links to policy and aggregate assessment; do not drop a commitment just because it is not in the current sprint.
 
-### 7.2. Một mục nguồn có nhiều công việc
+### 7.2. One Source Item Having Multiple Work Items
 
-Quyền theo tài nguyên cần hoạt động ở cả API và cổng tải. BL-AZ-02 đạt ở API chưa đủ nếu BL-AZ-03 bỏ cổng tải. Không cộng hai ô “Done” để thay cho đánh giá đủ đường thực thi.
+Resource-level permissions must work at both API and download gateway. BL-AZ-02 passing at the API is insufficient if BL-AZ-03 omits the download gateway. Do not sum two "Done" boxes in place of evaluating all execution paths.
 
-Tương tự, BL-SES-01 có thể hoàn tất trước BL-SES-02. Kết luận nguồn về tài liệu và kết luận về thực thi phải có bằng chứng riêng. Thứ tự phụ thuộc giúp tránh việc kỹ sư tự chọn thời hạn trong mã rồi viết lại chính sách cho khớp.
+Similarly, BL-SES-01 may finish before BL-SES-02. Documentation conclusions and enforcement conclusions require separate evidence. Dependency ordering prevents engineers from picking arbitrary timeouts in code and rewriting policy to match.
 
-### 7.3. Một công việc liên hệ nhiều nguồn
+### 7.3. One Work Item Relating to Multiple Sources
 
-Một thay đổi ở cổng tải có thể thực thi quyền tài nguyên, giữ ranh giới tổ chức và đặt kiểm tra phía máy chủ. Với từng liên kết, ghi tiêu chí nào của công việc đóng góp cho nguồn nào.
+A change at the download gateway may enforce resource permissions, maintain organization boundaries, and place checks server-side. For each link, record which criterion of the work item contributes to which source.
 
-Không dùng quan hệ chung “related” để tính độ bao phủ. Nên phân biệt “quyết định chính sách cho”, “thực thi một phần”, “xác minh tiêu chí” và “cung cấp bằng chứng”. Kết luận đạt nguồn là một bước đánh giá, không phải một loại nhãn tự sinh từ liên kết.
+Do not use generic "related" links to calculate coverage. Distinguish "decides policy for", "partially enforces", "verifies criterion", and "provides evidence". Concluding source satisfaction is an evaluation step, not a label auto-generated from links.
 
-## 8. Ví dụ chi tiết: ticket phân quyền trên báo cáo
+## 8. Detailed Example: Report Authorization Ticket
 
-### 8.1. Bản ghi BL-AZ-03
+### 8.1. Record BL-AZ-03
 
-**Vấn đề:** một người có thể biết định danh tác vụ hoặc tệp không do mình tạo; worker và cổng tải có đặc quyền kỹ thuật rộng hơn người dùng. Chỉ kiểm tra đã đăng nhập hoặc ẩn nút sẽ không đủ cho quy tắc của sản phẩm.
+**Problem:** a user may know a job or file ID not created by them; the worker and download gateway hold broader technical privileges than users. Checking login status or hiding buttons will not satisfy product rules.
 
-**Đầu ra:** các điểm thực thi áp dụng APP-AZ-01 và APP-AZ-02 theo phạm vi báo cáo. Công việc đóng góp cho `v5.0.0-8.2.2`, `v5.0.0-8.3.1`, `v5.0.0-8.4.1`; không tự kết luận toàn bộ các mục này đạt trên ứng dụng.
+**Output:** enforcement points implement APP-AZ-01 and APP-AZ-02 within report scope. Work contributes to `v5.0.0-8.2.2`, `v5.0.0-8.3.1`, and `v5.0.0-8.4.1`; does not by itself conclude full application compliance for those items.
 
-**APP-AZ-01 — Đọc trạng thái và tải:** máy chủ phải lấy người khởi tạo, tổ chức sở hữu và phạm vi dữ liệu từ quan hệ do hệ thống quản lý. Chỉ cho phép khi người gọi là người khởi tạo và đủ quyền xuất đối với phạm vi đó theo chính sách áp dụng.
+**APP-AZ-01 — Status read and download:** the server must resolve initiator, owning organization, and data scope from system-managed relationships. Allow only when the caller is the initiator and holds sufficient export permissions for that scope under applicable policy.
 
-**APP-AZ-02 — Xử lý nền:** worker phải ràng buộc thông điệp với tác vụ hợp lệ và đánh giá điều kiện thực thi tại thời điểm yêu cầu nội bộ quy định. Không dùng quyền kỹ thuật để thực hiện một phạm vi mà người khởi tạo không được phép.
+**APP-AZ-02 — Background processing:** the worker must bind the message to a valid job and evaluate execution conditions at the timing required by internal specifications. Do not use technical privileges to process a scope the initiator is not permitted to access.
 
-### 8.2. Tiêu chí chấp nhận
+### 8.2. Acceptance Criteria
 
-| Mã | Điều kiện | Kết quả mong đợi |
+| ID | Condition | Expected outcome |
 | --- | --- | --- |
-| AC-AZ-01 | Người khởi tạo còn đủ quyền, đúng tổ chức và báo cáo sẵn sàng | Xem trạng thái và tải được đúng nội dung |
-| AC-AZ-02 | Người A tham chiếu báo cáo tồn tại thật thuộc B | Không nhận nội dung hoặc metadata ngoài hợp đồng |
-| AC-AZ-03 | Người khác cùng tổ chức có quyền xuất nhưng không phải người khởi tạo | Không xem hoặc tải báo cáo theo quy tắc đã chốt |
-| AC-AZ-04 | Thay trường tổ chức, người khởi tạo hoặc phạm vi do client cung cấp | Không tạo căn cứ quyền trái với dữ liệu do hệ thống quản lý |
-| AC-AZ-05 | Thông điệp tác vụ không khớp tổ chức hoặc phạm vi đăng ký | Worker không đọc ngoài quyền, không công bố tệp hợp lệ ngoài ý muốn |
-| AC-AZ-06 | Quyền đổi trong lúc tác vụ chờ hoặc trước tải | Hành vi đúng yêu cầu về thời điểm và hiệu lực thay đổi quyền |
-| AC-AZ-07 | Nguồn bắt buộc để quyết định quyền không khả dụng | Không mặc định cho phép; không tạo đường cấp dữ liệu dự phòng trái chính sách |
-| AC-AZ-08 | Yêu cầu bị từ chối | Không tạo tác vụ hoặc tệp tải được ngoài hợp đồng; audit phù hợp vẫn có thể được ghi |
+| AC-AZ-01 | Initiator holds sufficient permissions, right org, and report is ready | View status and download accurate content |
+| AC-AZ-02 | User A references a real existing report belonging to B | Receives no out-of-contract content or metadata |
+| AC-AZ-03 | Another user in same org has export permissions but is not the initiator | Cannot view or download report per finalized rules |
+| AC-AZ-04 | Altering client-supplied organization, initiator, or scope fields | Creates no permission basis contradicting system-managed data |
+| AC-AZ-05 | Job message mismatches registered organization or scope | Worker does not read out of scope, publishes no unintended valid files |
+| AC-AZ-06 | Permissions change while job is queued or before download | Behavior matches timing and permission-change effect requirements |
+| AC-AZ-07 | Required permission-decision source is unavailable | Does not fail open; creates no out-of-policy fallback data path |
+| AC-AZ-08 | Request is denied | Creates no jobs or downloadable files outside contract; proper audit may still be recorded |
 
-AC-AZ-03 là quy tắc sản phẩm, không được ghi là câu chữ do ASVS bắt buộc cho mọi ứng dụng. Nếu nghiệp vụ cho chia sẻ báo cáo giữa người cùng tổ chức, phải sửa yêu cầu và tiêu chí bằng quyết định rõ ràng, rồi đánh giá mapping lại.
+AC-AZ-03 is a product rule and must not be documented as wording mandated by ASVS for all applications. If the business allows sharing reports among peers in an organization, update requirements and criteria with an explicit decision, then re-evaluate the mapping.
 
-### 8.3. Phạm vi và bằng chứng
+### 8.3. Scope and Evidence
 
-Bằng chứng cần chỉ ra đường API, worker, trạng thái và cấp nội dung nào đã được kiểm tra; tài nguyên, tổ chức và quyền thử; cấu hình cùng bản dựng. Rà thiết kế để xác định có đường tải trực tiếp hoặc kênh quản trị nào chưa nằm trong danh sách.
+Evidence must identify which API, worker, status, and content-delivery paths were checked; test resources, organizations, and permissions; configuration and build. Review the design to determine whether any direct download paths or admin channels exist outside the list.
 
-Một kiểm thử với định danh không tồn tại không thay ca dùng tài nguyên thật ngoài quyền. Phản hồi bị từ chối cũng chưa đủ nếu tệp vẫn được tạo và đọc qua đường khác.
+Testing with a non-existent ID does not replace testing with a real out-of-scope resource. A rejected response is also insufficient if a file is still created and readable through another path.
 
-Tách nhiệm vụ tạo ca kiểm thử nếu cần người phụ trách khác, nhưng không bỏ trách nhiệm xác minh khỏi điều kiện hoàn tất của phạm vi công việc.
+Split test-creation tasks if a different owner is needed, but do not omit verification responsibility from the work scope's definition of done.
 
-## 9. Ví dụ chi tiết: chính sách và thực thi phiên
+## 9. Detailed Example: Session Policy and Enforcement
 
-### 9.1. BL-SES-01 — Chốt quyết định
+### 9.1. BL-SES-01 — Finalize Decisions
 
-Công việc phải tạo bản quyết định có phiên bản về idle, absolute, nguồn thời gian, hoạt động được tính, tương tác với dịch vụ danh tính và căn cứ phù hợp với rủi ro. Các đánh giá được mục nguồn 7.1.1 yêu cầu phải có người chịu trách nhiệm; không chỉ ghi hai giá trị thời gian rồi đóng.
+This work item must produce a versioned decision record on idle, absolute, time sources, counted activities, identity-service interactions, and risk-aligned rationale. Assessments required by source item 7.1.1 must have accountable owners; do not just record two timeouts and close.
 
-Bản quyết định của bài tập chọn 15 phút không hoạt động và 4 giờ tuyệt đối cho nhân sự. Polling nền, heartbeat, yêu cầu bị từ chối và việc cấp lại cookie không được dùng để đặt lại mọi mốc.
+The exercise decision chooses 15 minutes of inactivity and 4 hours absolute for staff. Background polling, heartbeats, rejected requests, and cookie reissuance must not reset all timestamps.
 
-Bằng chứng cho phần quyết định gồm nội dung đã chốt, căn cứ, phạm vi và việc rà soát. Nó không phải bằng chứng rằng ứng dụng đã thực thi.
+Evidence for the decision part includes finalized content, rationale, scope, and review. It is not evidence that the application enforces it.
 
-### 9.2. BL-SES-02 — Thực thi hai deadline
+### 9.2. BL-SES-02 — Enforce Both Deadlines
 
-Một yêu cầu nội bộ có thể viết:
+An internal requirement can be written:
 
 ```text
 APP-SES-01
 
-idleDeadline = lastMeaningfulActivityAt + 15 phút
-absoluteDeadline = rootAuthenticatedAt + 4 giờ
+idleDeadline = lastMeaningfulActivityAt + 15 minutes
+absoluteDeadline = rootAuthenticatedAt + 4 hours
 
-Phiên không được dùng cho hành động bảo vệ khi:
+A session must not be used for protected actions when:
   now >= idleDeadline
-  hoặc now >= absoluteDeadline.
+  or now >= absoluteDeadline.
 
-Chỉ hoạt động hợp lệ theo chính sách mới cập nhật mốc hoạt động.
-Việc cập nhật đó không đặt lại mốc xác thực gốc.
+Only policy-valid activities update the activity timestamp.
+That update does not reset the root authentication timestamp.
 ```
 
-Tiêu chí cần gồm trước, đúng và sau mỗi deadline; hoạt động thường xuyên không vượt absolute; polling không giữ phiên sống; thời gian client tự gửi không kéo dài mốc máy chủ. Dùng đồng hồ điều khiển được ở lớp phù hợp, rồi kiểm tra tích hợp nguồn thời gian và các điểm thực thi.
+Criteria must cover before, at, and after each deadline; frequent activity not exceeding absolute; polling not keeping sessions alive; and client-sent timestamps not extending server deadlines. Use a controllable clock at the appropriate layer, then verify integration of the time source and enforcement points.
 
-Hai kết quả nên được liên hệ tới hai cam kết thực thi riêng. Idle đạt không làm absolute đạt; chính sách tồn tại cũng không thay một kết quả thực thi.
+The two outcomes should link to two separate enforcement commitments. Passing idle does not pass absolute; an existing policy also does not replace an enforcement test result.
 
-### 9.3. BL-SES-03 — Kết thúc phiên
+### 9.3. BL-SES-03 — Session Termination
 
-Đặc tả đường kết thúc cần chỉ rõ thông tin phiên nào bị vô hiệu, phạm vi ứng dụng, các điểm còn có thể nhận nó và ý nghĩa phản hồi thành công. Với thiết kế bài tập, sau khi thao tác kết thúc đã được xác nhận thành công, phát lại thông tin phiên cũ không được cấp dữ liệu bảo vệ.
+Termination path specs must identify which session credentials are invalidated, application scope, points that might still accept them, and meaning of a success response. With the exercise design, once termination is confirmed successful, replaying old session credentials must yield no protected data.
 
-Kiểm tra bằng thông tin thử đã được giữ trước đăng xuất, không chỉ nhìn cookie biến mất. Nếu phiên tại dịch vụ danh tính còn tồn tại, cần xác minh việc tạo lại phiên ứng dụng theo đúng chính sách; không báo đăng xuất mọi hệ thống khi chỉ xử lý cục bộ.
+Test using credentials captured prior to logout, not solely by watching the cookie vanish. If the session at the identity service still exists, verify re-creating the application session per policy; do not report global logout across all systems when handling locally only.
 
-Đừng áp ngầm giới hạn 60 giây của quyền báo cáo vào 7.4.1 rồi báo đáp ứng nguồn. Nếu kiến trúc hiện tại chưa đạt ngữ nghĩa kết thúc cần thiết, ghi khoảng trống, sửa thiết kế hoặc đánh giá trong quy trình thích hợp.
+Do not implicitly apply the 60-second report-permission limit to 7.4.1 and report source compliance. If current architecture cannot meet the required termination semantics, record the gap, redesign, or evaluate through the proper process.
 
-## 10. Ưu tiên, phụ thuộc và điều kiện phát hành
+## 10. Priorities, Dependencies, and Release Conditions
 
-### 10.1. Ưu tiên theo bối cảnh, giữ nguyên nghĩa vụ nguồn
+### 10.1. Prioritize by Context While Preserving Source Obligations
 
-Mức ASVS giúp biết yêu cầu thuộc tập mục tiêu nào, nhưng thứ tự backlog còn phụ thuộc rủi ro cụ thể, đường đang lộ, số người bị ảnh hưởng, điều kiện bắt buộc và phụ thuộc triển khai.
+ASVS levels tell you which target set a requirement belongs to, while backlog order also depends on concrete risk, exposed paths, affected users, mandatory conditions, and implementation dependencies.
 
-Nếu đã xác nhận truy cập chéo tổ chức, phần chặn đường đó có thể cần làm trước các cải tiến ít cấp thiết hơn. Công việc tài liệu nền vẫn cần hoàn tất để xác minh đúng, nhưng không được trì hoãn biện pháp cấp thiết chỉ để chờ mọi bảng đã đẹp.
+If cross-organization access is confirmed, blocking that path may need to precede less urgent improvements. Foundational documentation tasks still need completion for proper verification, but urgent fixes must not be delayed just waiting for every spreadsheet to look tidy.
 
-Có thể dùng P0, P1 hoặc các nhãn quy trình của nhóm. Ghi chúng ở trường riêng với L1, L2. Không đổi mức nguồn hoặc đánh dấu không áp dụng chỉ vì một ticket được xếp sau.
+You may use P0, P1, or team workflow labels. Store them in a separate field from L1, L2. Do not change the source level or mark not applicable just because a ticket is scheduled later.
 
-### 10.2. Tách công việc khám phá khi còn thiếu quyết định
+### 10.2. Split Discovery Work When Decisions Are Missing
 
-Nếu chưa biết cổng tải có đọc trực tiếp nguồn quyền không, tạo việc xác minh kiến trúc với câu hỏi, đầu ra, người phụ trách và thời hạn. Kết thúc việc khám phá phải tạo được quyết định hoặc công việc tiếp theo, không chỉ một nhận xét “đã tìm hiểu”.
+If you do not yet know whether the download gateway reads the permission source directly, create an architecture-verification task with question, output, owner, and deadline. Discovery completion must produce a decision or follow-up work, not just a comment saying "investigated".
 
-Một công việc triển khai chưa sẵn sàng khi tiêu chí cho phép cốt lõi còn mơ hồ. Có thể tiến hành phần độc lập đã rõ, nhưng cần nêu chính xác phần đó không chứng minh điều kiện đang chờ.
+An implementation task is not ready when core allow criteria remain ambiguous. Clear independent portions may proceed, but explicitly state those parts do not prove the pending condition.
 
-### 10.3. Điều kiện phát hành không chỉ là tỷ lệ hoàn tất
+### 10.3. Release Conditions Are Not Just Completion Percentages
 
-Nếu yêu cầu bắt buộc về ranh giới tổ chức chưa đạt, một tỷ lệ ticket hoàn tất cao không tự cho phép phát hành. Cần xét phần thiếu cụ thể, phạm vi chức năng, biện pháp tạm thời và thẩm quyền quyết định.
+If a mandatory requirement on organization boundaries fails, a high ticket-completion rate does not authorize release. Examine the exact gap, functional scope, temporary mitigations, and decision authority.
 
-Ngoại lệ là bản ghi về việc một yêu cầu áp dụng chưa được đáp ứng trong phạm vi, thời gian và điều kiện xác định. Nó không đổi kết quả kiểm chứng thành đạt và không tự cho phép bỏ nghĩa vụ bên ngoài đã xác nhận.
+An exception is a record stating an applicable requirement is unmet within defined scope, duration, and conditions. It does not flip a verification result to pass and does not automatically permit waiving confirmed external obligations.
 
-Không tuyên bố “đạt ASVS L2” chỉ từ các bảng mẫu trong bài. Nếu chỉ đánh giá một tập con, mô tả tập con, phiên bản, phạm vi và giới hạn kết luận.
+Do not claim "ASVS L2 achieved" solely from the sample tables in this exercise. When evaluating only a subset, describe the subset, version, scope, and limits of the conclusion.
 
-## 11. Định nghĩa sẵn sàng và hoàn tất
+## 11. Definition of Ready and Definition of Done
 
-### 11.1. Điều kiện đưa công việc vào thực hiện
+### 11.1. Conditions to Admit Work into Execution
 
-Một định nghĩa sẵn sàng có thể yêu cầu:
+A definition of ready may require:
 
-- Có nguồn với phiên bản và phạm vi áp dụng.
-- Biết công việc đóng góp toàn bộ hay một phần nào của yêu cầu nội bộ.
-- Quy tắc nghiệp vụ, tham số và nguồn có thẩm quyền đủ rõ.
-- Có điểm thực thi, phụ thuộc và chủ trách nhiệm.
-- Tiêu chí bao gồm đường hợp lệ, từ chối và lỗi có liên quan.
-- Có cách chuẩn bị danh tính, dữ liệu và môi trường thử.
-- Phần chưa biết có người xử lý và không bị trình bày như quyết định đã chốt.
+- Source exists with version and application scope.
+- Clear whether the work contributes all or part of an internal requirement.
+- Business rules, parameters, and authoritative sources are sufficiently clear.
+- Enforcement points, dependencies, and accountable owner exist.
+- Criteria cover relevant positive, negative, and failure paths.
+- A way exists to prepare test identities, data, and environment.
+- Unknowns have owners and are not presented as finalized decisions.
 
-Những điều kiện này không phải một luồng phê duyệt mới ngoài quy trình nhóm đã có. Chúng giúp người nhận hiểu đầu ra cần tạo.
+These conditions are not a new approval bureaucracy outside existing team workflows. They help assignees understand the required outputs.
 
-### 11.2. Điều kiện hoàn tất công việc
+### 11.2. Work Completion Conditions
 
-Tùy loại đầu ra, hoàn tất cần nội dung quyết định, triển khai hoặc bằng chứng tương ứng. Với công việc thực thi, thường cần thay đổi đã có trong phiên bản cần đánh giá, tiêu chí đã được xác minh, phạm vi còn thiếu được ghi và tài liệu liên quan được cập nhật.
+Depending on output type, completion requires corresponding decision content, implementation, or evidence. For implementation work, it typically requires changes present in the build under review, verified criteria, recorded uncovered scope, and updated related docs.
 
-Không yêu cầu mọi công việc đều có kiểm thử tự động. Đánh giá chính sách có thể cần rà soát tài liệu; cấu hình nền tảng có thể cần đối chiếu và quan sát; thời gian hoặc quyền cần kiểm thử phù hợp. Chọn phương pháp theo cam kết.
+Not every item requires automated tests. Policy evaluations may need document reviews; platform configs may need inspection and observation; timing or permissions require appropriate testing. Match methods to commitments.
 
-Bằng chứng cần định danh lần đánh giá, phiên bản yêu cầu, bản dựng, cấu hình, môi trường, dữ liệu, phương pháp, kết quả và giới hạn. Không dùng một liên kết trỏ tới lần chạy mới nhất làm hồ sơ duy nhất cho quyết định trước đây.
+Evidence must identify the assessment run, requirement version, build, configuration, environment, data, method, results, and limits. Do not use a single link to the "latest" run as the sole record for past decisions.
 
-### 11.3. Hoàn tất nguồn là kết luận tổng hợp
+### 11.3. Source Completion Is an Aggregate Conclusion
 
-Có thể theo dõi các trục riêng:
+Track axes separately:
 
-| Trục | Trạng thái minh họa |
+| Axis | Illustrative statuses |
 | --- | --- |
-| Tính áp dụng | Áp dụng, không áp dụng có căn cứ, chờ xác minh |
-| Công việc | Chưa làm, đang làm, đã bàn giao, bị chặn |
-| Xác minh | Chưa đánh giá, đạt một phần, không đạt, đạt trong phạm vi, cần đánh giá lại |
-| Ngoại lệ | Không có, đang xem xét, còn hiệu lực, hết hạn |
+| Applicability | Applicable, justified not applicable, pending verification |
+| Work items | Not started, in progress, delivered, blocked |
+| Verification | Not evaluated, partially met, failed, met within scope, needs re-evaluation |
+| Exceptions | None, under review, active, expired |
 
-Một nguồn áp dụng chỉ được kết luận đã đáp ứng khi có đủ bằng chứng cho các tiêu chí và phạm vi cần thiết. Các công việc đóng góp đều “Done” chưa đủ nếu cách chia việc bỏ mất một phần yêu cầu.
+An applicable source is concluded satisfied only with sufficient evidence across required criteria and scope. All contributing work items being "Done" is insufficient if the work breakdown missed part of the requirement.
 
-## 12. Ma trận bằng chứng, chỉ số và cập nhật nguồn
+## 12. Evidence Matrix, Metrics, and Source Updates
 
-### 12.1. Một góc nhìn trạng thái minh họa
+### 12.1. Illustrative Status View
 
-Giả sử nhóm xem xét một tập con sáu mục nguồn trên bản dựng và cấu hình đã chốt:
+Suppose the team reviews a six-item source subset on a locked build and configuration:
 
-| Nguồn | Đóng góp chính | Bằng chứng giả định | Kết luận minh họa |
+| Source | Primary contribution | Assumed evidence | Illustrative conclusion |
 | --- | --- | --- | --- |
-| v5.0.0-8.1.1 | BL-AZ-01 | Quy tắc chức năng và dữ liệu được rà soát đủ phạm vi | Đạt trong phạm vi |
-| v5.0.0-8.1.2 | BL-AZ-01 | Quy tắc đọc, sửa trường và điều kiện liên quan được rà soát | Đạt trong phạm vi |
-| v5.0.0-8.2.2 | BL-AZ-02, BL-AZ-03 | API đạt; cổng tải chưa được kiểm tra đầy đủ | Đạt một phần |
-| v5.0.0-8.4.1 | BL-AZ-02, BL-AZ-03 | Có đường trạng thái trả metadata của tổ chức khác | Không đạt |
-| v5.0.0-7.1.1 | BL-SES-01 | Chính sách và căn cứ được đánh giá theo đầy đủ mục nguồn | Đạt trong phạm vi |
-| v5.0.0-7.4.1 | BL-SES-03 | Kiểm chứng kết thúc trên các điểm sử dụng trong phạm vi đạt | Đạt trong phạm vi |
+| v5.0.0-8.1.1 | BL-AZ-01 | Function and data rules reviewed across full scope | Met within scope |
+| v5.0.0-8.1.2 | BL-AZ-01 | Field read/edit rules and related conditions reviewed | Met within scope |
+| v5.0.0-8.2.2 | BL-AZ-02, BL-AZ-03 | API passed; download gateway not yet fully tested | Partially met |
+| v5.0.0-8.4.1 | BL-AZ-02, BL-AZ-03 | A status path returns metadata of another organization | Failed |
+| v5.0.0-7.1.1 | BL-SES-01 | Policy and rationale evaluated against full source item | Met within scope |
+| v5.0.0-7.4.1 | BL-SES-03 | Termination verified across in-scope consumption points passed | Met within scope |
 
-Đây là dữ liệu giả định để luyện báo cáo, không phải kết quả đã chạy trên một sản phẩm. Trong tình huống này, BL-VER-01 phải giữ phần chưa đạt và chưa được xác minh, không tô xanh tất cả vì API đã có middleware chung.
+This is hypothetical data to practice reporting, not results run on a product. In this scenario, BL-VER-01 must retain failures and unverified parts, rather than painting everything green because the API has shared middleware.
 
-### 12.2. Chỉ số phải có mẫu số và ý nghĩa rõ
+### 12.2. Metrics Need Clear Denominators and Meaning
 
-Với tập con trên, số nguồn đã được mapping tới công việc là 6/6, nhưng số đã xác minh đầy đủ trong phạm vi là 4/6. Hai con số trả lời hai câu hỏi khác nhau.
+For the subset above, sources mapped to work items are 6/6, while sources fully verified within scope are 4/6. The two numbers answer two different questions.
 
-Một phép tính tổng quát:
+A general calculation:
 
 ```text
-Độ bao phủ mapping =
-  số yêu cầu áp dụng có công việc hoặc bằng chứng hiện có phù hợp
-  / tổng số yêu cầu áp dụng trong tập đã chốt
+Mapping coverage =
+  number of applicable requirements with appropriate work items or existing evidence
+  / total applicable requirements in the locked set
 
-Tỷ lệ đã xác minh =
-  số yêu cầu áp dụng có đủ bằng chứng đạt còn hiệu lực
-  / tổng số yêu cầu áp dụng trong tập đã chốt
+Verified rate =
+  number of applicable requirements with sufficient valid passing evidence
+  / total applicable requirements in the locked set
 ```
 
-Báo cáo riêng các mục chờ xác minh tính áp dụng để chúng không biến mất khỏi tổng quan. Nếu có không áp dụng hoặc ngoại lệ, trình bày căn cứ và số lượng riêng; không tính ngoại lệ như đã đạt.
+Report items pending applicability verification separately so they do not vanish from overviews. If not-applicable items or exceptions exist, present rationale and counts separately; do not count exceptions as passed.
 
-4/6 không là phần trăm rủi ro đã loại bỏ, cũng không là mức đạt của toàn ASVS L2. Một mục không đạt về xuyên tổ chức có thể quyết định điều kiện phát hành bất kể tỷ lệ tổng.
+4/6 is neither the percentage of risk eliminated nor full ASVS L2 compliance. One failing cross-organization item can determine release readiness regardless of overall percentages.
 
-### 12.3. Khi phiên bản hoặc phạm vi thay đổi
+### 12.3. When Version or Scope Changes
 
-Quy trình chuyển đổi cần giữ nguồn cũ, nguồn mới và loại quan hệ: giữ nguyên, đổi nghĩa, tách, gộp, thêm hoặc bỏ. Đối chiếu nội dung và điều kiện, không chỉ so số định danh.
+Transition processes must preserve old source, new source, and relationship type: unchanged, meaning changed, split, merged, added, or removed. Compare text and conditions rather than matching ID numbers alone.
 
-Đánh giá tác động tới yêu cầu nội bộ, công việc, tiêu chí và bằng chứng. Một ca từng đạt có thể còn đóng góp cho phần giữ nguyên, nhưng không tự bao phủ phần mới. Giữ lịch sử để biết quyết định phát hành cũ đã dựa vào tập nguồn nào.
+Assess impact on internal requirements, work items, criteria, and evidence. A previously passing case may still contribute to unchanged parts, yet not cover new parts. Keep history so past release decisions know which source set they relied on.
 
-Thay đổi nội bộ như thêm worker, đường tải trực tiếp, loại trường dữ liệu hoặc dịch vụ danh tính cũng cần đánh giá lại mapping dù phiên bản ASVS không đổi.
+Internal changes like adding workers, direct download paths, data field types, or identity services also trigger mapping re-evaluation even when the ASVS version is unchanged.
 
-### 12.4. Công cụ chỉ hỗ trợ tính nhất quán
+### 12.4. Tools Support Consistency Only
 
-Có thể kiểm tra định danh nguồn tồn tại, không thiếu phiên bản, liên kết không hỏng, người phụ trách còn rõ và bằng chứng không trỏ nhầm bản cũ. Chọn một nơi quản lý gốc cho mỗi loại đối tượng để tránh hai bảng nhập tay lệch nhau.
+Checks can verify that source IDs exist, versions are present, links are unbroken, owners are clear, and evidence does not point to obsolete builds. Choose one system of record per object type so two manual tables do not drift apart.
 
-Sự hiện diện của liên kết không tự chứng minh ngữ nghĩa phù hợp. Công cụ không nên tự chuyển nguồn thành đạt chỉ vì mọi ticket liên quan đã đóng.
+The presence of a link does not prove semantic sufficiency. Tools must not auto-transition a source to passed merely because all linked tickets closed.
 
-## 13. Các lỗi mapping thường gặp
+## 13. Common Mapping Mistakes
 
-| Biểu hiện | Vấn đề | Cách sửa |
+| Symptom | Problem | How to fix |
 | --- | --- | --- |
-| Một ticket cho cả chương | Phạm vi quá rộng, không biết phần nào còn thiếu | Giữ yêu cầu nguồn riêng và chia công việc theo đầu ra có thể xác minh |
-| Sao chép câu nguồn làm acceptance criterion duy nhất | Chưa cụ thể hóa dữ liệu, hành động, trạng thái | Thêm yêu cầu ứng dụng và ca đúng, sai, lỗi |
-| Chỉ làm phần tài liệu | Chưa kiểm chứng thực thi | Tách công việc tài liệu với triển khai và bằng chứng |
-| Chỉ có middleware hoặc kiểm thử một endpoint | Có thể bỏ worker, danh sách, trường và tải trực tiếp | Lập danh sách điểm thực thi theo phạm vi |
-| L1 tương ứng P1, L2 tương ứng P2 | Trộn mức nguồn với thứ tự backlog | Dùng trường riêng và ưu tiên theo bối cảnh |
-| Gắn ID không có phiên bản | Định danh có thể đổi nghĩa theo nguồn | Giữ phiên bản và vị trí nguồn đã chốt |
-| Gắn một thời hạn nội bộ như thể ASVS quy định | Làm sai nguồn hoặc che khoảng trống | Giữ quyết định nội bộ riêng, kiểm tra tương thích với mục nguồn |
-| Nhà cung cấp có chứng nhận nên ứng dụng đạt | Chưa kiểm tra cấu hình và cách tích hợp | Ghi phần kế thừa và phần trách nhiệm ứng dụng |
-| Thiếu công cụ nên đánh dấu không áp dụng | Nhầm khả năng triển khai với phạm vi yêu cầu | Giữ khoảng trống hoặc công việc xác minh |
-| Có ngoại lệ thì chuyển sang pass | Đổi quyết định chịu rủi ro thành bằng chứng đáp ứng | Theo dõi ngoại lệ và kết luận xác minh riêng |
-| Test xanh thì đóng mọi nguồn liên quan | Một ca có thể chỉ bao phủ một phần | Ghi đóng góp cụ thể và đánh giá tổng hợp |
-| Gắn ASVS cho mọi việc vận hành | Có thể vượt nội dung, phạm vi nguồn | Dùng nguồn nội bộ hoặc nghĩa vụ phù hợp khi không có mapping trực tiếp |
-| Nâng phiên bản bằng thay tiền tố hàng loạt | Mất thay đổi về ngữ nghĩa và phạm vi | So nội dung, tách gộp và bằng chứng liên quan |
+| One ticket for an entire chapter | Scope too broad; unclear what remains missing | Keep source items distinct and split work into verifiable outputs |
+| Copying source sentence as sole acceptance criterion | Unconcretized data, actions, and states | Add app requirements and positive, negative, failure cases |
+| Doing documentation part only | Enforcement remains unverified | Separate doc work from implementation and evidence |
+| Middleware only or testing one endpoint | May miss workers, lists, fields, and direct downloads | List all enforcement points per scope |
+| L1 maps to P1, L2 maps to P2 | Conflates source level with backlog priority | Use distinct fields and prioritize by context |
+| Attaching IDs without versions | Identifiers can change meaning across releases | Keep locked version and source location |
+| Tagging an internal deadline as ASVS-mandated | Misattributes source or hides gaps | Keep internal decisions separate; verify compatibility with source |
+| Provider is certified so application passes | Configuration and integration remain unchecked | Record inherited portions and app responsibilities |
+| Lacking tooling so marked not applicable | Confuses implementation capability with requirement scope | Retain gap or verification work item |
+| Marking pass because an exception exists | Turns risk-acceptance decision into compliance evidence | Track exceptions and verification conclusions separately |
+| Green tests close all linked sources | One test may cover only one slice | Record specific contributions and evaluate cumulatively |
+| Tagging ASVS onto every operational task | May exceed source content and scope | Use internal sources or proper obligations when no direct mapping exists |
+| Upgrading versions by bulk prefix find-and-replace | Loses semantic and scope changes | Compare content, splits/merges, and affected evidence |
 
-## 14. Thực hành và điều kiện bàn giao
+## 14. Practice and Handover Conditions
 
-### 14.1. Các bước thực hiện
+### 14.1. Execution Steps
 
-1. Chốt ASVS 5.0.0, mục tiêu L2 và phạm vi sản phẩm của bài tập.
-2. Tạo danh mục nguồn cho các mục mẫu, giữ liên kết tới đúng bản.
-3. Quyết định áp dụng theo chức năng và ghi phần cần xác minh.
-4. Viết quy tắc sản phẩm cho chức năng, bản ghi, trường và phiên.
-5. Tách công việc quyết định, triển khai và xác minh; nối phụ thuộc.
-6. Viết tiêu chí cho API, worker, trạng thái, tải và phiên theo phạm vi.
-7. Dùng tài nguyên thật ngoài quyền, mốc thời gian điều khiển được và tình huống lỗi để thiết kế ca thử.
-8. Dựng ma trận đóng góp, bằng chứng và trạng thái nguồn.
-9. Ghi các yêu cầu riêng về audit, thu hồi quyền báo cáo và phục hồi; không tự gắn nguồn không có căn cứ.
-10. Giả lập một thay đổi như thêm đường tải trực tiếp, rồi cập nhật công việc và bằng chứng bị ảnh hưởng.
-11. Viết báo cáo giới hạn: những nguồn nào đã đánh giá, phần nào chưa đạt và điều kiện phát hành.
+1. Lock ASVS 5.0.0, L2 target, and exercise product scope.
+2. Create the source catalog for sample items, retaining links to the right release.
+3. Decide applicability by function and note items needing verification.
+4. Write product rules for functions, records, fields, and sessions.
+5. Split decision, implementation, and verification items; link dependencies.
+6. Write criteria for API, worker, status, download, and sessions per scope.
+7. Design tests using real out-of-scope resources, controllable clocks, and failure scenarios.
+8. Build the matrix of contributions, evidence, and source statuses.
+9. Record dedicated requirements for audit, report-permission revocation, and recovery without inventing ungrounded source links.
+10. Simulate a change such as adding a direct download path, then update affected work and evidence.
+11. Write a limitations report: which sources were evaluated, what fails/remains unverified, and release conditions.
 
-Bài tập không yêu cầu tạo ticket trong một dịch vụ bên ngoài hoặc sửa sản phẩm thật. Bản nộp có thể là một danh mục backlog cùng ma trận đủ chi tiết để người khác thực hiện và kiểm tra.
+The exercise does not require creating tickets in an external service or modifying a real product. Submissions can be a backlog catalog plus matrices detailed enough for others to execute and review.
 
-### 14.2. Thang tự đánh giá minh họa
+### 14.2. Illustrative Self-Evaluation Rubric
 
-| Nhóm | Điểm tối đa | Dấu hiệu đạt |
+| Group | Max points | Signs of passing |
 | --- | --- | --- |
-| Nguồn và phạm vi | 20 | Đúng phiên bản, mức, ID và căn cứ áp dụng |
-| Yêu cầu ứng dụng | 25 | Cụ thể hóa đúng mục tiêu, không làm yếu hoặc đổi nghĩa nguồn |
-| Cấu trúc backlog | 20 | Có đầu ra, phụ thuộc, trách nhiệm và cách chia phù hợp |
-| Tiêu chí, bằng chứng | 20 | Có đường hợp lệ, từ chối, biên và phạm vi xác minh |
-| Báo cáo và thay đổi | 15 | Phân biệt mapping với đạt, giữ khoảng trống và lịch sử |
+| Sources and scope | 20 | Accurate versions, levels, IDs, and applicability rationale |
+| Application requirements | 25 | Concretized to target without weakening or altering source meaning |
+| Backlog structure | 20 | Appropriate outputs, dependencies, owners, and breakdown |
+| Criteria, evidence | 20 | Covers valid, deny, boundaries, and verification scope |
+| Reporting and change | 15 | Separates mapping from satisfaction; preserves gaps and history |
 
-Điểm tổng không thay điều kiện bảo mật bắt buộc. Một bản mapping đủ ID nhưng không kiểm soát truy cập chéo tổ chức vẫn có lỗi cốt lõi cần xử lý.
+Total points do not override mandatory security conditions. A mapping with full IDs that fails to control cross-organization access still has core flaws needing resolution.
 
-### 14.3. Điểm kiểm tra trước khi bàn giao
+### 14.3. Checkpoints Before Handover
 
-- Phiên bản, nguồn, mức mục tiêu và phạm vi được xác định.
-- Các định danh được đối chiếu với nội dung đúng bản.
-- Tính áp dụng, mức thực thi, xác minh và ngoại lệ được theo dõi riêng.
-- Mỗi công việc có đầu ra, người phụ trách, phụ thuộc và tiêu chí.
-- Tài liệu quyết định không bị nhầm với bằng chứng thực thi.
-- Quan hệ nhiều nguồn–nhiều công việc có đóng góp và phạm vi rõ.
-- Các điểm API, worker, cổng tải, trường dữ liệu và phiên được xét đầy đủ theo phần việc.
-- Bằng chứng có phiên bản, môi trường và giới hạn kết luận.
-- Chỉ số không che phần chưa biết, không đạt hoặc ngoại lệ.
-- Yêu cầu nội bộ, phục hồi và hoạt động ngoài phạm vi nguồn vẫn được quản lý bằng căn cứ phù hợp.
-- Có quy trình cập nhật khi tiêu chuẩn, chức năng hoặc kiến trúc thay đổi.
+- Version, source, target level, and scope are defined.
+- Identifiers cross-checked against content of the right release.
+- Applicability, execution status, verification, and exceptions tracked separately.
+- Every work item has output, owner, dependencies, and criteria.
+- Decision documents are not confused with enforcement evidence.
+- Many-to-many source–work relationships state clear contributions and scope.
+- API, worker, download gateway, data fields, and sessions covered per work slice.
+- Evidence includes version, environment, and limits of conclusions.
+- Metrics do not obscure unknowns, failures, or exceptions.
+- Internal, recovery, and out-of-source operational requirements remain managed with appropriate basis.
+- Update processes exist when standards, functions, or architecture change.
 
-Một mapping có thể sử dụng được giúp nhóm đi từ yêu cầu nguồn tới hành vi sản phẩm, công việc thực hiện và bằng chứng đánh giá. Giá trị của backlog nằm ở khả năng hoàn thành và chứng minh đúng phần bảo vệ cần thiết, đồng thời cho thấy rõ những phần chưa đủ cơ sở để kết luận.
+A usable mapping takes a team from source requirements to product behavior, execution work, and evaluation evidence. The value of the backlog lies in completing and proving the exact protections needed while making clear where evidence is not yet sufficient to conclude.

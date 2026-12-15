@@ -1,255 +1,255 @@
-# Authentication key: Khóa dùng để xác thực
+# Authentication Key: A Key Used for Authentication
 
-> **Chương:** Phân loại key  
-> **Bài học:** Authentication key  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; liên hệ mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+> **Chapter:** Key Classification  
+> **Lesson:** Authentication Key  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — understanding the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction; connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Authentication key là gì?
+## 1. What Is an Authentication Key?
 
-**Authentication key** là khóa mật mã được sử dụng trong một cơ chế **xác thực**: tạo hoặc kiểm tra bằng chứng rằng một thông điệp xuất phát từ bên nắm khóa phù hợp, hoặc một bên đang tham gia giao thức thực sự sở hữu bí mật/khóa riêng được gắn với danh tính được kỳ vọng.
+An **authentication key** is a cryptographic key used within an **authentication** mechanism: generating or verifying proof that a message originated from a party holding the appropriate key, or that a party participating in a protocol genuinely possesses a secret or private key bound to an expected identity.
 
-Tùy giao thức, khóa xác thực có thể là:
+Depending on the protocol, an authentication key can be:
 
-- **Khóa đối xứng bí mật** dùng cho HMAC hoặc một cơ chế mã xác thực thông điệp (MAC).
-- **Khóa riêng bất đối xứng** dùng để tạo chữ ký số; khóa công khai tương ứng dùng để kiểm tra.
-- **Khóa phiên** được dẫn xuất bởi một giao thức xác thực và thiết lập kênh bảo mật, dùng để xác thực các thông điệp sau bắt tay.
-- **Khóa chuyên dụng trong KMS/HSM** phục vụ thao tác `Sign`, `Verify` hoặc `GenerateMac`/`VerifyMac`, tùy khả năng dịch vụ.
+- **A symmetric secret key** used for HMAC or a Message Authentication Code (MAC) scheme.
+- **An asymmetric private key** used to create digital signatures; the corresponding public key is used to verify them.
+- **A session key** derived by an authentication and secure-channel establishment protocol, used to authenticate post-handshake messages.
+- **A dedicated key inside a KMS/HSM** serving `Sign`, `Verify`, or `GenerateMac`/`VerifyMac` operations, depending on service capabilities.
 
-Đây là **cách phân loại theo mục đích sử dụng**; thuật ngữ “authentication key” không tự quy định một thuật toán, độ dài hay định dạng byte duy nhất. Một giao thức có thể định nghĩa chặt ý nghĩa của nó hơn.
+This is a **classification by intended usage**; the term "authentication key" does not itself mandate a single algorithm, length, or byte format. A specific protocol may define its semantics more tightly.
 
-Ví dụ: dịch vụ `payment-gateway` gửi yêu cầu có chữ ký HMAC đến `order-service`. Cả hai cùng biết một khóa HMAC bí mật. `order-service` kiểm tra MAC trước khi chấp nhận thông điệp. Nếu MAC hợp lệ, bên kiểm tra có bằng chứng rằng thông điệp do **một bên biết khóa chung** tạo ra và nội dung được MAC bảo vệ chưa bị thay đổi. Kết luận này chỉ gắn với danh tính cụ thể nếu **việc cấp phát khóa và ánh xạ khóa–danh tính** được thực hiện đúng.
+For example, the `payment-gateway` service sends an HMAC-signed request to `order-service`. Both share a secret HMAC key. `order-service` verifies the MAC before accepting the message. If the MAC is valid, the verifier has evidence that the message was produced by **a party knowing the shared key** and that the MAC-protected contents were not altered. This conclusion ties to a specific identity only if **key provisioning and key-to-identity mapping** are implemented accurately.
 
-### Mục tiêu bài học
+### Lesson Objectives
 
-Sau khi học, bạn cần có khả năng:
+After studying this lesson, you should be able to:
 
-1. Phân biệt **entity authentication**, **message authentication**, **authorization**, **confidentiality** và **integrity**.
-2. Nhận diện authentication key trong HMAC, chữ ký số, giao thức challenge–response, TLS và ký request API.
-3. Phân biệt authentication key với password, API key, bearer token, encryption key và key ID.
-4. Thiết kế cách tạo, cấp phát, sử dụng, xoay vòng, thu hồi, hủy và kiểm toán khóa xác thực.
-5. Viết và đánh giá ví dụ Java dùng HMAC-SHA-256, có kiểm tra chữ ký an toàn và cơ chế chống phát lại ở tầng giao thức.
+1. Distinguish **entity authentication**, **message authentication**, **authorization**, **confidentiality**, and **integrity**.
+2. Identify authentication keys in HMAC, digital signatures, challenge–response protocols, TLS, and API request signing.
+3. Differentiate authentication keys from passwords, API keys, bearer tokens, encryption keys, and key IDs.
+4. Design generation, provisioning, usage, rotation, revocation, destruction, and auditing for authentication keys.
+5. Write and evaluate a Java example using HMAC-SHA-256 with constant-time signature verification and protocol-level replay protection.
 
-## 2. “Xác thực” ở đây xác thực điều gì?
+## 2. What Does "Authentication" Verify Here?
 
-Từ *authentication* có hai phạm vi thường xuất hiện trong mật mã:
+The term *authentication* appears in two main scopes in cryptography:
 
-| Khái niệm | Câu hỏi được trả lời | Cơ chế điển hình |
+| Concept | Question Answered | Typical Mechanisms |
 |---|---|---|
-| **Entity authentication** (xác thực thực thể) | Bên đang giao tiếp có chứng minh được mình là danh tính mong đợi và đang tham gia phiên hiện tại không? | Challenge–response, chứng thư và bắt tay TLS có xác thực, chứng minh sở hữu khóa riêng. |
-| **Message authentication** (xác thực thông điệp) | Thông điệp có đúng do một bên nắm khóa hợp lệ tạo ra và không bị chỉnh sửa trong phạm vi đã bảo vệ không? | HMAC, GMAC, chữ ký số, AEAD authentication tag. |
-| **Authorization** (phân quyền) | Danh tính đã được xác thực có được phép thực hiện hành động này trên tài nguyên này không? | RBAC/ABAC, IAM, kiểm tra sở hữu bản ghi và policy nghiệp vụ. |
-| **Confidentiality** (bí mật) | Người không có quyền có đọc được nội dung thông điệp không? | AES-GCM, ChaCha20-Poly1305, các cơ chế mã hóa thích hợp. |
-| **Integrity** (toàn vẹn) | Dữ liệu có bị sửa mà không được phát hiện không? | MAC, chữ ký số, AEAD; hash đơn thuần chỉ phát hiện thay đổi khi giá trị hash đáng tin cậy. |
+| **Entity authentication** | Has the communicating party proven it is the expected identity and is actively participating in the current session? | Challenge–response, certificates and authenticated TLS handshakes, proof of possession of a private key. |
+| **Message authentication** | Was the message genuinely created by a party holding a valid key, and left unmodified within the protected scope? | HMAC, GMAC, digital signatures, AEAD authentication tags. |
+| **Authorization** | Is the authenticated identity permitted to perform this action on this resource? | RBAC/ABAC, IAM, record ownership checks, business policy enforcement. |
+| **Confidentiality** | Can unauthorized parties read the message contents? | AES-GCM, ChaCha20-Poly1305, appropriate encryption schemes. |
+| **Integrity** | Was data altered without detection? | MACs, digital signatures, AEAD; a plain hash only detects modification when the hash value itself is trusted. |
 
-**Điểm quan trọng:** HMAC hợp lệ chứng minh người tạo MAC biết khóa chung, nhưng không tự chứng minh rằng người dùng cuối đã được phép chuyển tiền. Một thông điệp được ký đúng vẫn có thể là yêu cầu sai nghiệp vụ, yêu cầu bị phát lại hoặc yêu cầu mà người ký không còn quyền thực hiện.
+**Key point:** A valid HMAC proves the MAC creator knew the shared key, yet it does not by itself prove the end user was authorized to transfer funds. A properly signed message can still be a business-invalid request, a replayed request, or a request the signer is no longer authorized to make.
 
-Ví dụ:
+Example:
 
 ```text
-"Request có HMAC hợp lệ"          -> bằng chứng mật mã về khóa chung và nội dung
-"Service A là bên giữ khóa đó"    -> phụ thuộc quy trình cấp phát khóa và ánh xạ ID
-"Service A được hoàn tiền đơn X" -> cần chính sách authorization riêng
-"Request này chưa từng xử lý"    -> cần nonce, timestamp/idempotency/replay guard
+"Request has valid HMAC"         -> cryptographic proof of shared key and content
+"Service A holds that key"       -> depends on key provisioning and ID mapping
+"Service A can refund Order X"   -> requires a separate authorization policy
+"Request has not been processed" -> requires nonce, timestamp/idempotency/replay guard
 ```
 
-### Authentication key có phải encryption key không?
+### Is an Authentication Key an Encryption Key?
 
-Cả hai đều là **khóa mật mã**, nhưng **mục đích khác nhau**:
+Both are **cryptographic keys**, yet their **purposes differ**:
 
-- **Encryption key:** dùng mã hóa/giải mã để bảo vệ tính bí mật; với AEAD còn kiểm tra tính toàn vẹn của dữ liệu mã hóa.
-- **Authentication/MAC key:** dùng tạo/kiểm tra MAC hoặc bằng chứng sở hữu khóa; không mặc nhiên mã hóa hay che giấu nội dung.
-- **Signing private key:** tạo chữ ký; public key kiểm tra chữ ký. Chữ ký không tự tạo tính bí mật.
-- **KEK (Key Encryption Key):** dùng bảo vệ khóa khác, ví dụ wrap DEK trong envelope encryption.
+- **Encryption key:** encrypts/decrypts to protect confidentiality; with AEAD, also checks encrypted data integrity.
+- **Authentication/MAC key:** creates/verifies MACs or proof of key possession; does not inherently encrypt or conceal contents.
+- **Signing private key:** creates signatures; public key verifies signatures. Signing does not inherently provide confidentiality.
+- **KEK (Key Encryption Key):** protects other keys, such as wrapping DEKs in envelope encryption.
 
-Không nên tái sử dụng cùng byte khóa cho AES, HMAC và các mục đích giao thức khác. Khi cần các khóa liên quan, sử dụng **KDF chuẩn có domain separation**, tức dẫn xuất khóa khác nhau bằng nhãn ngữ cảnh khác nhau.
+Never reuse the same key bytes across AES, HMAC, and other protocol purposes. When related keys are required, use a **standard KDF with domain separation**, deriving distinct keys with distinct context labels.
 
-## 3. Các dạng authentication key phổ biến
+## 3. Common Forms of Authentication Keys
 
-### 3.1. Khóa đối xứng dùng cho MAC
+### 3.1. Symmetric Keys Used for MAC
 
-Với mô hình **shared secret**, hai hay nhiều bên biết cùng một khóa bí mật `K`.
+In a **shared secret** model, two or more parties know the same secret key `K`.
 
 ```text
-Bên gửi                                 Bên nhận
+Sender                                  Recipient
   K                                        K
   |                                        |
   +--> HMAC(K, message) --> tag            |
                 |                          |
          message + tag ------------------> HMAC(K, message)
                                            |
-                                    So sánh tag
+                                    Compare tag
 ```
 
-Bên nhận tạo lại MAC của **chính chuỗi byte được bảo vệ** rồi so sánh với MAC nhận được. Nếu khớp, thông điệp đã được xác thực dưới khóa chung và thuật toán đã chọn.
+The recipient recomputes the MAC over **the exact protected byte sequence** and compares it against the received MAC. If they match, the message is authenticated under the shared key and chosen algorithm.
 
-**HMAC-SHA-256** là ví dụ thông dụng:
+**HMAC-SHA-256** is a widespread example:
 
 ```text
 tag = HMAC-SHA256(secretKey, canonicalMessage)
 verify = constantTimeEquals(tag, receivedTag)
 ```
 
-HMAC có thể bảo vệ request API, thông báo webhook, thông điệp giữa các dịch vụ, token được thiết kế có MAC và một số bước của giao thức xác thực.
+HMAC can protect API requests, webhook notifications, inter-service messages, MAC-protected tokens, and certain authentication protocol steps.
 
-Ưu điểm:
+Advantages:
 
-- Hiệu năng tốt, dễ triển khai trên nhiều nền tảng và có hỗ trợ trong Java/JCA.
-- Không cần hạ tầng chứng thư công khai cho quá trình xác minh.
-- Phù hợp với hai bên đã có kênh phân phối khóa bí mật an toàn.
+- High performance, easy to deploy across platforms, and natively supported in Java/JCA.
+- Requires no public certificate infrastructure for verification.
+- Fits two parties that already have a secure secret-key distribution channel.
 
-Giới hạn:
+Limitations:
 
-- Bên kiểm tra cũng biết khóa, nên **cũng có khả năng tạo MAC hợp lệ**. Không thể từ riêng HMAC suy ra ai trong hai bên đã tạo thông điệp.
-- Mọi nơi giữ bản rõ của khóa chung đều là điểm có thể lộ khóa.
-- Nhiều bên cùng biết một khóa khiến khả năng quy trách nhiệm và thu hồi riêng từng bên khó khăn.
-- Cần cơ chế chống phát lại và ánh xạ `keyId` với danh tính/đặc quyền.
+- The verifying party also knows the key, so **it can also forge valid MACs**. From the HMAC alone, you cannot tell which of the two parties created the message.
+- Every location holding a plaintext copy of the shared key is a potential compromise point.
+- Sharing one key among many parties complicates attribution and per-party revocation.
+- Requires replay protection and mapping `keyId` to identity/privileges.
 
-Trong hệ thống nhiều đối tác, nên dùng **khóa riêng cho mỗi đối tác/môi trường** thay vì một HMAC key chung cho mọi khách hàng.
+In multi-partner systems, use **a dedicated key per partner/environment** instead of one shared HMAC key for all customers.
 
-### 3.2. Khóa bất đối xứng dùng cho chữ ký số
+### 3.2. Asymmetric Keys Used for Digital Signatures
 
-Mô hình này gồm:
+This model consists of:
 
-- **Private signing key:** khóa riêng dùng ký, phải giữ kín và kiểm soát quyền `Sign`.
-- **Public verification key:** khóa công khai dùng `Verify`, có thể phân phối rộng nhưng cần xác thực đúng danh tính và phiên bản khóa.
+- **Private signing key:** private key used for signing; must remain secret with tightly controlled `Sign` permissions.
+- **Public verification key:** public key used for `Verify`; can be distributed broadly, provided its identity and key version are authenticated.
 
 ```mermaid
 flowchart LR
-    A["Dịch vụ A: private signing key"] --> B["Sign(message)"]
+    A["Service A: private signing key"] --> B["Sign(message)"]
     B --> C["message + signature + keyId"]
-    C --> D["Dịch vụ B: public verification key"]
+    C --> D["Service B: public verification key"]
     D --> E{"Verify(message, signature)?"}
-    E -->|Hợp lệ| F["Kiểm tra danh tính, thời hạn, quyền, replay"]
-    E -->|Không hợp lệ| G["Từ chối"]
+    E -->|Valid| F["Check identity, expiry, permissions, replay"]
+    E -->|Invalid| G["Reject"]
 ```
 
-Ví dụ thuật toán: Ed25519, ECDSA với cấu hình phù hợp hoặc RSA-PSS. Cần chọn thuật toán được hệ thống/KMS và giao thức đích hỗ trợ, đồng thời áp dụng quy tắc xác minh đúng với thuật toán đó.
+Algorithm examples: Ed25519, suitably configured ECDSA, or RSA-PSS. Select an algorithm supported by your system/KMS and target protocol, and apply verification rules matching that exact algorithm.
 
-**Ưu điểm:** bên xác minh có thể chỉ cần public key, không cần sở hữu bí mật có khả năng tạo chữ ký. Điều này thuận lợi khi nhiều hệ thống cùng cần xác minh.
+**Advantages:** verifiers only need the public key and do not hold the secret capable of generating signatures. This helps when many systems must verify.
 
-**Giới hạn:** nếu public key không được gắn với đúng danh tính, kẻ tấn công có thể thay bằng khóa của họ rồi tự ký. Do đó, cần chứng thư/chuỗi tin cậy, key pinning hoặc cơ chế phân phối public key có xác thực. Chữ ký số giúp xác minh nguồn và tính toàn vẹn; khả năng quy trách nhiệm pháp lý hoặc *non-repudiation* còn phụ thuộc quy trình quản lý khóa, người có quyền ký và bằng chứng vận hành.
+**Limitations:** if a public key is not bound to the right identity, an attacker can substitute their own key and self-sign. Consequently, certificates/trust chains, key pinning, or authenticated public-key distribution are required. Digital signatures verify origin and integrity; legal attribution or *non-repudiation* also depends on key management practices, signing authorization, and operational evidence.
 
-### 3.3. Authentication key cho challenge–response
+### 3.3. Authentication Keys for Challenge–Response
 
-Một giao thức **challenge–response** yêu cầu bên xác thực chứng minh quyền sở hữu khóa thông qua thử thách mới thay vì gửi khóa trực tiếp.
+A **challenge–response** protocol requires the authenticating party to prove possession of a key against a fresh challenge rather than sending the key directly.
 
 ```mermaid
 sequenceDiagram
     participant Client as Client
     participant Server as Server
-    Client->>Server: Xin xác thực (identity/keyId)
-    Server-->>Client: challenge ngẫu nhiên, dùng một lần
+    Client->>Server: Request authentication (identity/keyId)
+    Server-->>Client: Random, single-use challenge
     Client->>Server: response = MAC(K, challenge + context)
-    Note over Server: Tìm khóa tương ứng, kiểm tra response
-    Server-->>Client: Kết quả xác thực
+    Note over Server: Look up corresponding key, verify response
+    Server-->>Client: Authentication result
 ```
 
-Trong biến thể chữ ký số, client dùng private key để ký challenge, server kiểm tra bằng public key đã được xác thực.
+In the digital-signature variant, the client signs the challenge with its private key and the server verifies it with an authenticated public key.
 
-Điều kiện để cơ chế đúng:
+Requirements for correctness:
 
-- Challenge **khó dự đoán**, có thời hạn và không được sử dụng lại cho nhiều phiên.
-- Response phải ràng buộc đúng giao thức, bên gửi/nhận và ngữ cảnh phiên nếu thiết kế yêu cầu.
-- Server phải gắn key ID với danh tính, khóa/phiên bản đang hoạt động và quyền tương ứng.
-- Một thông điệp response hợp lệ trong phiên A không được tự động được chấp nhận ở phiên B.
+- Challenges must be **unpredictable**, time-bounded, and never reused across sessions.
+- The response must bind the right protocol, sender/recipient, and session context if required by design.
+- The server must map key IDs to identities, active keys/versions, and corresponding permissions.
+- A valid response from session A must never be accepted automatically in session B.
 
-Không chỉ gửi `HMAC(K, "login")` cố định: một response tĩnh bị bắt lại có thể được phát lại để đăng nhập lần khác.
+Never simply send a fixed `HMAC(K, "login")`: a captured static response can be replayed to log in later.
 
-### 3.4. Khóa xác thực phiên
+### 3.4. Session Authentication Keys
 
-Một giao thức bảo mật có thể thiết lập **session/traffic keys** từ một shared secret thông qua KDF. Những khóa này bảo vệ việc xác thực tính toàn vẹn của thông điệp trong phiên, thường kết hợp với mã hóa trong AEAD.
+A security protocol may establish **session/traffic keys** from a shared secret via a KDF. These keys protect message integrity authentication within the session, typically combined with encryption in AEAD.
 
-Ví dụ TLS 1.3 có cơ chế bắt tay xác thực bên tham gia và dẫn xuất các khóa traffic; các khóa được sử dụng theo mục đích và chiều truyền nhất định. Không được coi một giá trị `TLS session key` là khóa HMAC tĩnh có thể tái sử dụng tùy ý ngoài giao thức.
+For example, TLS 1.3 has a handshake that authenticates participants and derives traffic keys; keys are bound to specific purposes and traffic directions. Never treat a `TLS session key` value as a static HMAC key reusable arbitrarily outside the protocol.
 
-## 4. Khác biệt giữa authentication key, password, API key và token
+## 4. Differences Among Authentication Keys, Passwords, API Keys, and Tokens
 
-Trong tên biến hoặc sản phẩm, “authentication key” đôi khi được dùng lỏng để chỉ bất kỳ thứ gì giúp đăng nhập. Về mặt kỹ thuật, cần tách:
+In variable names or product docs, "authentication key" is sometimes used loosely for anything enabling login. Technically, separate them:
 
-| Đối tượng | Thực chất | Bên kiểm tra thường làm gì? | Rủi ro chính |
+| Object | What It Actually Is | What the Verifier Typically Does | Primary Risk |
 |---|---|---|---|
-| **HMAC authentication key** | Khóa đối xứng bí mật dùng tạo/xác minh MAC. | Tính và kiểm tra MAC của message. | Lộ khóa cho phép tạo MAC giả. |
-| **Private signing key** | Khóa riêng bất đối xứng. | Kiểm tra chữ ký bằng public key. | Lộ khóa riêng cho phép ký giả. |
-| **Password** | Bí mật thường do con người chọn, entropy có thể thấp. | Kiểm tra qua cơ chế xác thực mật khẩu thích hợp. | Phishing, dùng lại, đoán ngoại tuyến. |
-| **API key** | Thường là chuỗi bí mật dùng làm credential của ứng dụng/đối tác. | Tra cứu/đối chiếu giá trị hoặc bằng chứng tương ứng. | Bị đánh cắp có thể dùng ngay như credential. |
-| **Bearer token** | Quyền truy cập dựa trên việc **sở hữu token**. | Kiểm tra token, phạm vi, hạn và chính sách. | Ai giữ token có thể dùng trong phạm vi được cấp. |
-| **Key ID / alias** | Định danh khóa. | Tìm khóa hoặc phiên bản cần dùng. | Tráo định danh nếu ánh xạ/kiểm tra yếu; bản thân ID không phải secret. |
-| **Public verification key** | Khóa công khai dùng kiểm tra chữ ký. | Xác minh chữ ký và danh tính sở hữu khóa. | Tráo public key, ánh xạ sai bên ký. |
+| **HMAC authentication key** | Secret symmetric key for creating/verifying MACs. | Computes and verifies message MAC. | Key leak allows forging MACs. |
+| **Private signing key** | Asymmetric private key. | Verifies signature using public key. | Private key leak allows forging signatures. |
+| **Password** | Human-chosen secret, potentially low entropy. | Verifies via appropriate password authentication mechanism. | Phishing, reuse, offline guessing. |
+| **API key** | Typically a secret string acting as an application/partner credential. | Looks up/compares value or corresponding proof. | Theft allows immediate use as a credential. |
+| **Bearer token** | Access privilege based on **possessing the token**. | Checks token, scope, expiry, and policy. | Anyone holding the token can use it within its granted scope. |
+| **Key ID / alias** | Key identifier. | Finds the key or version to use. | ID substitution if mapping/checks are weak; the ID itself is not a secret. |
+| **Public verification key** | Public key used to verify signatures. | Verifies signature and signing identity. | Public key substitution, misattributing the signer. |
 
-Ví dụ hai API cùng mang header `X-API-Key` có thể khác nhau hoàn toàn:
+For instance, two APIs both carrying an `X-API-Key` header can work completely differently:
 
-- API A gửi chuỗi bí mật `X-API-Key: <credential>`; ai biết giá trị đó có thể dùng nó (tương tự bearer credential).
-- API B gửi `X-Key-Id`, timestamp, nonce và `X-Signature` là HMAC của request; bên nhận xác thực **bằng chứng sở hữu khóa** mà không cần gửi raw HMAC key qua từng request.
+- API A sends a secret string `X-API-Key: <credential>`; anyone knowing that value can use it (much like a bearer credential).
+- API B sends `X-Key-Id`, timestamp, nonce, and `X-Signature` as an HMAC over the request; the recipient verifies **proof of key possession** without transmitting the raw HMAC key on every request.
 
-Cả hai cần TLS, kiểm soát quyền, thời hạn và cơ chế thu hồi. Phương án ký request còn cần chống replay, canonicalization nhất quán và gắn đúng ngữ cảnh.
+Both need TLS, access controls, expiration, and revocation mechanisms. The request-signing approach also requires replay protection, consistent canonicalization, and proper context binding.
 
-**JWT/JWS cũng là ví dụ cần phân biệt:** một JWS có thể dùng HMAC (`HS256`) hoặc chữ ký bất đối xứng (`RS256`, `ES256`, `EdDSA` tùy hỗ trợ). Tên thuật toán trong header không được tự quyết định thuật toán tin cậy; verifier phải chốt thuật toán và key được phép theo cấu hình đáng tin cậy. Không chấp nhận chuyển từ asymmetric signing sang HMAC bằng cùng vật liệu public key vì dễ dẫn tới lỗi nhầm thuật toán.
+**JWT/JWS is another case to distinguish:** a JWS can use HMAC (`HS256`) or asymmetric signatures (`RS256`, `ES256`, `EdDSA` depending on support). The algorithm name in the header must never dictate the trusted algorithm on its own; the verifier must pin permitted algorithms and keys from trusted configuration. Never allow switching from asymmetric signing to HMAC using the same public key material, as this invites algorithm confusion vulnerabilities.
 
-## 5. Các thuộc tính bảo mật cần thiết của authentication key
+## 5. Essential Security Properties of Authentication Keys
 
-Một authentication key tốt không chỉ là chuỗi byte đủ dài.
+A good authentication key is more than just a long enough byte string.
 
-### 5.1. Bí mật và entropy
+### 5.1. Secrecy and Entropy
 
-Với khóa HMAC bí mật:
+For secret HMAC keys:
 
-- Sinh bằng **CSPRNG** hoặc API của KMS/HSM; không dùng timestamp, `Math.random()`, chuỗi dễ đoán hoặc mật khẩu làm khóa trực tiếp.
-- Chọn độ dài phù hợp chính sách và thuật toán; HMAC-SHA-256 với khóa ngẫu nhiên 256 bit là lựa chọn thường gặp.
-- Bảo vệ bản rõ trong lưu trữ, phân phối và bộ nhớ khi dùng.
-- Hạn chế số nơi giữ khóa; một đối tác hoặc workload nên có khóa và quyền độc lập khi cần cách ly.
+- Generate using a **CSPRNG** or KMS/HSM APIs; never use timestamps, `Math.random()`, predictable strings, or passwords directly as keys.
+- Choose a length suited to policy and algorithm; a random 256-bit key with HMAC-SHA-256 is a common choice.
+- Protect plaintext copies in storage, distribution, and memory during use.
+- Minimize the number of places holding the key; each partner or workload should have independent keys and permissions where isolation is required.
 
-Với khóa riêng chữ ký số: phải được tạo bằng thuật toán đúng chuẩn và lưu trong vùng bảo vệ thích hợp; khóa công khai không cần giấu nhưng **cần xác thực nguồn**.
+For digital signature private keys: generate via a standardized algorithm and store in an appropriate protected boundary; public keys need not be hidden, **but their origin must be authenticated**.
 
-### 5.2. Tách mục đích sử dụng (*key separation*)
+### 5.2. Purpose Separation (*Key Separation*)
 
-Không dùng một khóa cho nhiều vai trò chỉ vì đều có tên `secretKey`.
+Never reuse one key across multiple roles just because everything is named `secretKey`.
 
 ```text
-Không nên:
-  sharedSecret -> HMAC request API
-               -> AES dữ liệu khách hàng
-               -> ký token admin
-               -> bảo vệ backup
+Avoid:
+  sharedSecret -> API request HMAC
+               -> AES customer data
+               -> admin token signing
+               -> backup protection
 
-Nên:
-  KDF(nguyên liệu gốc, "orders/request-mac/v1") -> K_request_mac
-  KDF(nguyên liệu gốc, "orders/data-enc/v1")    -> K_data_enc
-  KDF(nguyên liệu gốc, "orders/token-mac/v1")   -> K_token_mac
+Prefer:
+  KDF(rootMaterial, "orders/request-mac/v1") -> K_request_mac
+  KDF(rootMaterial, "orders/data-enc/v1")    -> K_data_enc
+  KDF(rootMaterial, "orders/token-mac/v1")   -> K_token_mac
 ```
 
-Sơ đồ chỉ minh họa **domain separation**. Dẫn xuất thực tế phải theo KDF được chuẩn hóa như HKDF khi đầu vào phù hợp. Nếu mỗi khóa có thể sinh độc lập từ CSPRNG/KMS thì không bắt buộc tạo chung một gốc.
+This diagram illustrates **domain separation** only. Actual derivation must follow a standardized KDF such as HKDF when inputs are suitable. If each key can be generated independently via CSPRNG/KMS, sharing a single root is not mandatory.
 
-### 5.3. Gắn khóa với danh tính và quyền
+### 5.3. Binding Keys to Identities and Permissions
 
-Cần biết chính xác:
+You must know precisely:
 
-- `keyId` thuộc tổ chức, đối tác, tenant, môi trường và dịch vụ nào?
-- Khóa được dùng cho thuật toán và mục đích gì?
-- Ai có quyền tạo MAC, ai có quyền xác minh, ai có quyền rotate/revoke?
-- Có thể dùng khóa `staging` để ký request tới `production` không?
-- Public key có được xác thực đúng chủ sở hữu không?
-- Khi quyền của người dùng/đối tác bị thu hồi, những request ký trước đó còn hiệu lực trong bao lâu?
+- Which organization, partner, tenant, environment, and service does `keyId` belong to?
+- Which algorithm and purpose is the key authorized for?
+- Who is allowed to generate MACs, who is allowed to verify, and who can rotate/revoke?
+- Can a `staging` key sign requests destined for `production`?
+- Has the public key been authenticated to the exact owner?
+- When a user/partner's permissions are revoked, how long do previously signed requests remain valid?
 
-Nếu nhiều người cùng dùng một symmetric key, MAC không chứng minh được **cá nhân cụ thể** đã ký. Muốn quy trách nhiệm ở mức cá nhân cần kiến trúc định danh, khóa riêng, kiểm toán hoặc biện pháp bổ sung phù hợp.
+If multiple parties share a single symmetric key, a MAC cannot prove **which specific individual** signed. Individual accountability requires identity architecture, dedicated keys, auditing, or complementary controls.
 
-### 5.4. Giới hạn thời gian và chống phát lại
+### 5.4. Time Bounds and Replay Protection
 
-Chữ ký/MAC đúng chỉ nói về nội dung **đã được bảo vệ**, không tự nói đó là một request **mới**.
+A valid signature/MAC speaks only to **protected content**, not whether a request is **fresh**.
 
-Một request API thường nên gắn:
+An API request should typically bind:
 
-- `timestamp` theo UTC và một cửa sổ thời gian được phép.
-- `nonce` ngẫu nhiên hoặc request ID duy nhất, có bộ nhớ trạng thái nhận diện đã dùng.
-- HTTP method, đường dẫn, query, body hash, một số header cần ràng buộc.
-- Định danh người gửi và đối tượng nhận, key ID, phiên bản giao thức.
-- Giới hạn phạm vi sử dụng, ví dụ tenant, endpoint, mục đích.
+- A UTC `timestamp` and an allowed clock-skew/validity window.
+- A random `nonce` or unique request ID backed by a stateful seen-store.
+- HTTP method, path, query, body hash, and specific headers that require binding.
+- Sender identity and intended audience, key ID, and protocol version.
+- Usage scope constraints, such as tenant, endpoint, and purpose.
 
-Cần có **kho lưu nonce đã chấp nhận** dùng chung giữa các instance nếu dịch vụ xử lý phân tán. Timestamp **không thay thế** lưu nonce trong cửa sổ cho phép; một request có timestamp hợp lệ vẫn có thể bị phát lại nhiều lần. Với nghiệp vụ thanh toán, dùng thêm **idempotency key** và kiểm tra trạng thái giao dịch ở tầng nghiệp vụ.
+A **shared store of accepted nonces** is required across instances in distributed services. A timestamp **does not replace** nonce storage within the allowed window; a request with a valid timestamp can still be replayed repeatedly. For payment operations, add an **idempotency key** and business-layer transaction state checks.
 
-## 6. Thiết kế giao thức HMAC cho request API
+## 6. Designing an HMAC Protocol for API Requests
 
-Giả sử `merchant-service` gửi lệnh cập nhật đơn sang `order-service`. Hai bên chia sẻ khóa HMAC 256 bit riêng cho merchant và môi trường sản xuất.
+Suppose `merchant-service` sends order-update commands to `order-service`. Both share a dedicated 256-bit HMAC key scoped to that merchant and production environment.
 
-### 6.1. Luồng tổng thể
+### 6.1. Overall Flow
 
 ```mermaid
 sequenceDiagram
@@ -260,21 +260,21 @@ sequenceDiagram
     C->>C: canonicalize(method, path, query, body, timestamp, nonce, keyId)
     C->>C: signature = HMAC-SHA256(K, canonicalRequest)
     C->>S: HTTPS request + keyId + timestamp + nonce + signature
-    S->>K: Tra khóa đang hiệu lực của keyId và identity
-    K-->>S: Quyền xác minh/khóa tương ứng
-    S->>S: Kiểm tra timestamp, độ dài, thuật toán, canonicalization
-    S->>S: Tính MAC và so sánh an toàn
-    S->>N: Claim nonce duy nhất trong cửa sổ hiệu lực
-    N-->>S: Chưa từng dùng / Đã dùng
-    S->>S: Kiểm tra authorization nghiệp vụ
-    S-->>C: Chấp nhận hoặc từ chối
+    S->>K: Look up active key for keyId and identity
+    K-->>S: Verification permission / corresponding key
+    S->>S: Check timestamp, lengths, algorithm, canonicalization
+    S->>S: Compute MAC and compare safely
+    S->>N: Claim unique nonce within validity window
+    N-->>S: Unused / Already used
+    S->>S: Enforce business authorization
+    S-->>C: Accept or reject
 ```
 
-**Lưu ý về khóa:** Nếu `order-service` tự tính HMAC, nó cần truy cập raw HMAC key trong ranh giới ứng dụng, hoặc một API KMS/HSM hỗ trợ `GenerateMac`/`VerifyMac`. Nếu dùng dịch vụ hỗ trợ `VerifyMac`, bên xác minh có thể yêu cầu kiểm tra mà không nhận raw key. Cơ chế cụ thể phụ thuộc nhà cung cấp.
+**Note on keys:** If `order-service` computes HMAC directly, it needs access to the raw HMAC key within the application boundary, or a KMS/HSM API supporting `GenerateMac`/`VerifyMac`. Using a service supporting `VerifyMac` lets the verifier validate without receiving raw key bytes. Exact capabilities depend on the provider.
 
-### 6.2. Những trường cần ký
+### 6.2. Fields to Sign
 
-Ví dụ thông điệp chuẩn hóa có dạng logic:
+An example canonical message in logical form:
 
 ```text
 protocolVersion = "request-hmac-v1"
@@ -287,40 +287,40 @@ query           = ""
 bodyDigest      = SHA-256(exactBodyBytes)
 ```
 
-Một định dạng chuẩn hóa cần **không nhập nhằng**. Có thể dùng field có độ dài tiền tố, định dạng binary có version, hoặc định dạng văn bản với quy tắc escape/encoding được hai bên thống nhất.
+A canonical format must be **unambiguous**. You can use length-prefixed fields, a versioned binary format, or a text format with mutually agreed escaping/encoding rules.
 
-**Không ký bằng phép nối tùy tiện** như `method + path + body` vì các trường có thể nhập nhằng, bị khác nhau sau Unicode normalization, URL decoding, sắp xếp query, thêm header hoặc chuyển đổi JSON.
+**Never sign arbitrary concatenations** like `method + path + body`, because fields can collide or change after Unicode normalization, URL decoding, query reordering, header insertion, or JSON re-serialization.
 
-Đặc biệt chú ý:
+Pay particular attention to:
 
-1. Thống nhất canonicalization cho method, authority/host nếu cần, đường dẫn, query và header.
-2. Ký hash của **chính body bytes mà server xử lý**; các proxy/middleware không được âm thầm làm khác đi ý nghĩa request.
-3. Chỉ tin những trường đã được xác thực; không cho client tự khai `role=admin` rồi coi đó là quyền hợp lệ.
-4. Dùng key ID làm chỉ mục **có kiểm soát**, không cho nó dẫn tới một khóa không thuộc danh tính được xác thực.
-5. Trả lỗi chung khi xác minh thất bại, tránh tiết lộ khóa nào tồn tại hoặc tiết lộ chi tiết MAC.
+1. Standardizing canonicalization for method, authority/host if needed, path, query, and headers.
+2. Signing the hash of **the exact body bytes processed by the server**; proxies/middleware must not silently alter request semantics.
+3. Trusting only authenticated fields; never let clients self-declare `role=admin` and treat it as valid authorization.
+4. Using key ID as a **controlled lookup index**, never letting it resolve to a key outside the authenticated identity.
+5. Returning generic verification failure responses to avoid leaking which keys exist or MAC internals.
 
-### 6.3. Chống phát lại và xử lý đồng thời
+### 6.3. Replay Protection and Concurrency Handling
 
-Một cơ chế chặn replay cơ bản:
+A basic replay prevention flow:
 
 ```text
-verify HMAC + thời hạn
+verify HMAC + time window
       |
       v
-claim(keyId, nonce) tại kho trạng thái dùng chung
+claim(keyId, nonce) in shared state store
       |
-      +-- chưa tồn tại -> ghi nguyên tử với TTL -> tiếp tục authorization
+      +-- not present -> atomic write with TTL -> proceed to authorization
       |
-      +-- đã tồn tại  -> từ chối replay
+      +-- present     -> reject replay
 ```
 
-Thao tác `claim` phải **nguyên tử** giữa các instance. Nếu chỉ `GET` rồi `SET` tách rời, hai request đồng thời có thể vượt qua. TTL phải bao phủ cửa sổ timestamp cho phép cùng sai lệch đồng hồ hợp lý; chính sách xử lý yêu cầu được gửi lại do lỗi mạng cần được thiết kế với idempotency thay vì đơn giản cho qua nonce trùng.
+The `claim` operation must be **atomic** across instances. Separate `GET` then `SET` operations allow two concurrent requests to slip through. The TTL must cover the allowed timestamp window plus reasonable clock skew; retry handling after network errors should rely on idempotency rather than simply allowing duplicate nonces.
 
-Chỉ lưu nonce sau khi MAC hợp lệ giúp tránh bị một bên không biết khóa chiếm trước nonce ngẫu nhiên; tuy nhiên vẫn cần rate limit các request có MAC sai và giới hạn bộ nhớ/kho nonce.
+Storing nonces only after MAC validation prevents unauthenticated callers from pre-occupying random nonces; nevertheless, rate limit invalid-MAC requests and bound memory/storage for the nonce store.
 
-## 7. Ví dụ Java 17: tạo và kiểm tra HMAC-SHA-256
+## 7. Java 17 Example: Generating and Verifying HMAC-SHA-256
 
-Ví dụ sau dùng JCA có sẵn của Java 17. Nó minh họa tạo khóa bí mật, chuẩn hóa các trường bằng **độ dài tiền tố**, tính HMAC, so sánh MAC an toàn, kiểm tra thời gian và gọi bộ lưu nonce. Đây là thành phần minh họa; các lớp lưu khóa, HTTP, authorization và triển khai `NonceStore` phân tán phải được xây dựng riêng cho hệ thống thật.
+The following example uses built-in Java 17 JCA APIs. It demonstrates secret key generation, **length-prefixed** canonicalization, HMAC computation, constant-time MAC comparison, timestamp validation, and nonce store invocation. This is an illustrative component; key storage, HTTP layers, authorization, and a distributed `NonceStore` must be built separately for a production system.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -350,7 +350,7 @@ public final class HmacRequestAuth {
             byte[] nonce,
             byte[] tag) {}
 
-    // Production: triển khai atomic claim bằng kho chia sẻ với TTL.
+    // Production: implement atomic claim using a shared store with TTL.
     public interface NonceStore {
         boolean claimOnce(String keyId, String nonceBase64, long ttlSeconds);
     }
@@ -408,14 +408,14 @@ public final class HmacRequestAuth {
                 request.nonce());
         byte[] expectedTag = hmac(expectedKey, canonical);
 
-        // So sánh byte của MAC mà không dùng String.equals hay Arrays.equals.
+        // Compare MAC bytes without String.equals or Arrays.equals.
         if (!MessageDigest.isEqual(expectedTag, request.tag())) {
             return false;
         }
 
         String nonceBase64 =
                 Base64.getEncoder().encodeToString(request.nonce());
-        // Claim atomic, chia sẻ giữa instance, TTL bao phủ cửa sổ thời gian.
+        // Atomic claim, shared across instances, TTL covers time window.
         return nonceStore.claimOnce(
                 expectedKeyId, nonceBase64, 2 * MAX_SKEW_SECONDS + 60);
     }
@@ -434,7 +434,7 @@ public final class HmacRequestAuth {
             byte[] body,
             long timestampSeconds,
             byte[] nonce) throws IOException {
-        // DataOutputStream ghi độ dài byte + dữ liệu: không nhập nhằng.
+        // DataOutputStream writes byte length + data: unambiguous.
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(bytes);
         writeField(out, "hmac-request-v1".getBytes(StandardCharsets.UTF_8));
@@ -456,12 +456,12 @@ public final class HmacRequestAuth {
 }
 ```
 
-### Cách sử dụng và đọc đúng ví dụ
+### How to Use and Read the Example Properly
 
-Ở phía client:
+On the client side:
 
 ```java
-SecretKey key = HmacRequestAuth.newHmacKey(); // demo tạo khóa
+SecretKey key = HmacRequestAuth.newHmacKey(); // key generation demo
 HmacRequestAuth.SignedRequest request = HmacRequestAuth.sign(
         "merchant-42-v3",
         "POST",
@@ -469,42 +469,42 @@ HmacRequestAuth.SignedRequest request = HmacRequestAuth.sign(
         "{\"confirm\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8),
         key
 );
-// Trên thực tế chỉ truyền keyId, timestamp, nonce, tag và request.
-// KHÔNG gửi key cùng request.
+// In practice, send only keyId, timestamp, nonce, tag, and request.
+// NEVER send the key with the request.
 ```
 
-Ở phía server, `expectedKey` là khóa được tìm từ **kho khóa tin cậy** thông qua `keyId` đã xác thực và trạng thái khóa; `nonceStore` là thành phần hỗ trợ claim nguyên tử. Ví dụ không cung cấp `NonceStore` cụ thể để tránh gây hiểu nhầm rằng map trong bộ nhớ một JVM đủ chống replay cho hệ thống nhiều instance.
+On the server side, `expectedKey` is retrieved from a **trusted key store** via a verified `keyId` and key status; `nonceStore` supports atomic claims. The example omits a concrete `NonceStore` to avoid giving the false impression that a single-JVM in-memory map stops replays in multi-instance systems.
 
-**Các giới hạn cố ý của ví dụ:**
+**Intentional limitations of the example:**
 
-- `pathAndQuery` phải được chuẩn hóa bằng quy tắc HTTP mà hai bên đã thống nhất; đoạn mã không triển khai đầy đủ canonicalization cho URL/proxy.
-- `request.body()` là mảng byte đã được giao cho code; thành phần HTTP phải bảo đảm chính các byte này được xử lý. Cần có giới hạn kích thước request để tránh cạn tài nguyên.
-- `keyId`, thuật toán và quan hệ `merchant → quyền` phải được lấy từ cấu hình tin cậy; mã kiểm tra chỉ so `keyId` mong đợi.
-- Đồng hồ hai bên phải được đồng bộ và thời gian lệch cho phép được đánh giá theo yêu cầu vận hành.
-- `MessageDigest.isEqual` là lựa chọn phù hợp để giảm rủi ro so sánh MAC theo thời gian; không nên tự viết phép so sánh trả về ngay khi gặp byte khác.
-- `verify()` thành công **không tự thực hiện authorization** và **không giải quyết idempotency** của thao tác tài chính.
-- Khóa do `newHmacKey()` sinh trong ví dụ chỉ tồn tại trong tiến trình; triển khai thực tế dùng KMS/HSM hoặc kho khóa được bảo vệ, có rotation và phân quyền.
+- `pathAndQuery` must be canonicalized under mutually agreed HTTP rules; the snippet does not implement full URL/proxy canonicalization.
+- `request.body()` is the byte array passed into the code; the HTTP layer must guarantee those exact bytes are what gets processed. Request size limits are needed to prevent resource exhaustion.
+- `keyId`, algorithm, and the `merchant → permissions` mapping must come from trusted config; the check code only compares an expected `keyId`.
+- Clocks on both sides must be synchronized and allowed skew evaluated per operational requirements.
+- `MessageDigest.isEqual` is the appropriate choice to reduce timing-leak risk during MAC comparison; never write your own early-return byte-comparison loop.
+- A successful `verify()` **does not perform authorization** and **does not handle idempotency** for financial operations.
+- The key generated by `newHmacKey()` exists only in process memory; real deployments use KMS/HSM or protected key stores with rotation and access control.
 
-### Một số mẫu sai nên nhận ra
+### Anti-Patterns to Recognize
 
 ```java
-// Sai: SHA-256(key || message) tự chế không thay HMAC.
+// Wrong: homegrown SHA-256(key || message) does not replace HMAC.
 byte[] naive = java.security.MessageDigest.getInstance("SHA-256")
         .digest(("secret" + "message").getBytes(
                 java.nio.charset.StandardCharsets.UTF_8));
 
-// Sai: so sánh chuỗi chữ ký theo String.equals dễ lộ timing.
+// Wrong: comparing signature strings with String.equals risks timing leaks.
 boolean incorrectComparison = "receivedMac".equals("expectedMac");
 
-// Sai: chỉ MAC body mà không bảo vệ method, path, thời gian và ngữ cảnh.
-// POST /payments/refund và POST /payments/preview có thể dùng cùng body.
+// Wrong: MACing only body without protecting method, path, time, and context.
+// POST /payments/refund and POST /payments/preview could share the same body.
 ```
 
-Cần chọn **cấu trúc thông điệp được ký** trước khi chọn thư viện tạo MAC. Thư viện mật mã đúng không cứu được giao thức ký thiếu trường quan trọng.
+Design **the signed message structure** before picking a MAC library. A proper cryptographic library cannot rescue a signing protocol that omits critical fields.
 
-## 8. Ví dụ Java 17: khóa riêng để ký, khóa công khai để xác minh
+## 8. Java 17 Example: Private Key to Sign, Public Key to Verify
 
-Java 17 hỗ trợ Ed25519 qua các API JCA chuẩn. Ví dụ này tạo cặp khóa trong tiến trình **để minh họa**, ký một thông điệp và xác minh bằng public key.
+Java 17 supports Ed25519 through standard JCA APIs. This example generates an in-process key pair **for illustration**, signs a message, and verifies with the public key.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -535,296 +535,296 @@ public class Ed25519AuthenticationDemo {
 }
 ```
 
-Khác biệt so với HMAC:
+Differences compared to HMAC:
 
-- Bên ký phải kiểm soát **private key**; bên xác minh chỉ cần **public key đúng nguồn**.
-- Không dùng public key để tạo chữ ký hợp lệ.
-- Có thể phân phối public key cho nhiều dịch vụ xác minh mà không mở rộng số nơi giữ bí mật ký.
-- Khi dùng KMS/HSM thực tế, private key có thể **không cho xuất**, và dịch vụ chỉ gọi `Sign` theo chính sách.
-- Cần kiểm tra phiên bản public key, hạn hiệu lực, chính sách thu hồi và tính đúng đắn của thông điệp được ký.
+- The signer must protect the **private key**; verifiers only need the **authentic public key**.
+- The public key cannot be used to create valid signatures.
+- You can distribute the public key to many verifying services without expanding the footprint holding the signing secret.
+- With a real KMS/HSM, the private key can be **non-exportable**, and services simply call `Sign` per policy.
+- You must verify public key version, validity period, revocation status, and integrity of the signed message.
 
-Ví dụ chưa có chứng thư, PKI, `keyId`, timestamp, nonce hay kiểm soát quyền ký. Nó **không phải** giao thức xác thực API sản xuất hoàn chỉnh.
+The example lacks certificates, PKI, `keyId`, timestamp, nonce, and signing authorization. It is **not** a complete production API authentication protocol.
 
-## 9. Authentication key trong hệ thống TLS, JWT và chữ ký API
+## 9. Authentication Keys in TLS, JWT, and API Signing
 
-### 9.1. TLS và mTLS
+### 9.1. TLS and mTLS
 
-Khi một client kết nối HTTPS, server thường dùng khóa riêng gắn với chứng thư để tham gia chứng minh danh tính trong bắt tay TLS theo bộ thuật toán được hỗ trợ. Client kiểm tra chứng thư, tên máy chủ và chuỗi tin cậy.
+When a client connects over HTTPS, the server normally uses a private key bound to its certificate to prove identity during the TLS handshake under supported cipher suites. The client checks the certificate, hostname, and trust chain.
 
-Với **mutual TLS (mTLS)**, client cũng trình chứng thư và chứng minh sở hữu khóa riêng phù hợp; server xác minh danh tính phía client. Sau đó, ứng dụng vẫn cần ánh xạ chứng thư với quyền nghiệp vụ.
+With **mutual TLS (mTLS)**, the client also presents a certificate and proves possession of the corresponding private key; the server verifies the client's identity. Afterward, the application must still map the certificate to business permissions.
 
-Không dùng trực tiếp TLS private key làm khóa HMAC cho webhook hoặc JWT: mục đích và vòng đời khác nhau. Dù mTLS thành công, cần giới hạn endpoint và dữ liệu mà danh tính certificate được phép truy cập.
+Never reuse a TLS private key directly as an HMAC key for webhooks or JWTs: their purposes and lifecycles differ. Even when mTLS succeeds, restrict which endpoints and data the certificate identity may access.
 
 ### 9.2. JWT/JWS
 
-Một token tự chứa có chữ ký hoặc MAC cần có:
+A self-contained signed or MAC-protected token needs:
 
-- `iss`, `aud`, thời hạn `exp`, điều kiện `nbf` nếu cần, và các claim phù hợp.
-- Thuật toán và khóa xác minh **được cố định theo cấu hình tin cậy**.
-- Kiểm tra mọi trường ảnh hưởng quyết định authorization; không tin claim chỉ vì đã parse được JSON.
-- Cơ chế khóa theo `kid` có danh sách cho phép, phiên bản và thu hồi; không tin URL hoặc key do token tự chỉ định nếu không có chính sách kiểm soát.
+- `iss`, `aud`, expiration `exp`, `nbf` if needed, and appropriate claims.
+- Verification algorithm and key **pinned from trusted configuration**.
+- Validation of every field affecting authorization decisions; never trust claims merely because JSON parsed cleanly.
+- Key lookup by `kid` with allowlists, versioning, and revocation; never trust URLs or keys self-specified inside the token without control policies.
 
-Một JWT được ký hợp lệ có thể vẫn bị phát lại cho tới khi hết hạn. Với thao tác nhạy cảm cần cân nhắc thời hạn ngắn, xác thực phiên, ràng buộc token hoặc cơ chế thu hồi phù hợp.
+A validly signed JWT can still be replayed until expiration. For sensitive operations, consider short lifetimes, session verification, token binding, or appropriate revocation mechanisms.
 
-### 9.3. Request signing/webhook
+### 9.3. Request Signing / Webhooks
 
-Nhiều nền tảng ký payload webhook bằng HMAC. Những điểm thiết kế thường sai:
+Many platforms sign webhook payloads with HMAC. Common design flaws include:
 
-- Xác thực trên JSON đã parse/serialize lại thay vì byte gốc được định nghĩa trong giao thức.
-- Không kiểm tra timestamp hoặc replay.
-- Không ràng buộc event ID, endpoint hoặc bên gửi khi giao thức yêu cầu.
-- Dùng một secret webhook cho mọi môi trường/đối tác.
-- Cho rằng webhook hợp lệ được phép thực thi mọi thay đổi nghiệp vụ.
+- Verifying against re-serialized JSON rather than the exact raw bytes specified by the protocol.
+- Failing to check timestamps or replays.
+- Failing to bind event ID, endpoint, or sender where required by the protocol.
+- Using one webhook secret across all environments/partners.
+- Assuming a valid webhook is authorized to perform arbitrary business mutations.
 
-Nên xác minh chính xác **chuỗi byte mà nhà cung cấp quy định được ký**, kiểm tra nguồn/khóa, rồi mới đánh giá tính hợp lệ của event theo trạng thái nghiệp vụ.
+Always verify the **exact byte sequence designated by the provider as signed**, authenticate the origin/key, and only then evaluate event validity against business state.
 
-## 10. KMS/HSM hỗ trợ khóa xác thực như thế nào?
+## 10. How Do KMS/HSM Systems Support Authentication Keys?
 
-KMS/HSM có thể bảo vệ authentication keys bằng cơ chế vận hành và hạn chế quyền sử dụng.
+KMS/HSM systems can protect authentication keys through operational controls and restricted usage permissions.
 
-| Cơ chế | Vai trò với authentication key | Điểm cần kiểm tra |
+| Mechanism | Role with Authentication Keys | What to Verify |
 |---|---|---|
-| **Generate/Import key** | Tạo hoặc nhập khóa HMAC/khóa ký với thuật toán và nguồn ngẫu nhiên được kiểm soát. | Khả năng hỗ trợ thuật toán, nhập khóa, loại khóa không xuất được. |
-| **Sign/Verify** | Dùng private key được bảo vệ để ký; xác minh bằng public key hoặc API tương ứng. | Quyền `Sign` riêng; nội dung hoặc digest được ký theo API. |
-| **GenerateMac/VerifyMac** | Tính hoặc kiểm tra MAC bằng khóa trong KMS khi nền tảng hỗ trợ. | API và thuật toán được hỗ trợ; hạn chế request size/quota/latency. |
-| **Policy/IAM/grant** | Xác định danh tính nào có thể ký/tạo MAC/xác minh hoặc quản trị khóa. | Phân tách quyền sử dụng với quyền sửa policy/disable/delete. |
-| **Key rotation/version** | Đưa khóa mới vào dùng, vẫn xác minh request/token cũ trong khoảng chuyển tiếp có kiểm soát. | Lưu key ID/version; quy tắc dừng chấp nhận phiên bản cũ. |
-| **Audit/monitoring** | Ghi ai yêu cầu ký/xác minh, khóa nào và kết quả ra sao. | Không log plaintext secret hoặc dữ liệu nhạy cảm. |
+| **Generate/Import key** | Creates or imports HMAC/signing keys with controlled algorithm and randomness. | Algorithm support, import capabilities, non-exportable key types. |
+| **Sign/Verify** | Signs using protected private key; verifies with public key or matching API. | Dedicated `Sign` permission; whether API signs full message or precomputed digest. |
+| **GenerateMac/VerifyMac** | Computes or checks MACs using keys inside KMS where supported. | Supported APIs and algorithms; request size/quota/latency limits. |
+| **Policy/IAM/grant** | Defines which identities can sign/MAC/verify or administer the key. | Separation between key usage and policy-modification/disable/delete permissions. |
+| **Key rotation/version** | Activates new keys while continuing to verify older requests/tokens during controlled rollover. | Recording key ID/version; rules to stop accepting old versions. |
+| **Audit/monitoring** | Logs who requested signing/verification, which key, and outcomes. | Never logging plaintext secrets or sensitive payloads. |
 
-Không phải KMS nào cũng hỗ trợ HMAC, Ed25519 hoặc mọi API được nêu. Cần xác minh theo nhà cung cấp và loại khóa cụ thể. Một HSM cung cấp ranh giới bảo mật cho khóa nhưng không tự biết nghiệp vụ “hoàn tiền này có hợp lệ hay không”.
+Not every KMS supports HMAC, Ed25519, or every listed API. Verify per specific provider and key type. An HSM provides a cryptographic boundary for keys, yet cannot know business rules like "is this refund valid?"
 
-**Rủi ro quan trọng:** ngay cả khi raw private key không thể xuất khỏi HSM, dịch vụ bị chiếm quyền có `Sign` rộng vẫn có thể yêu cầu HSM ký thông điệp độc hại. Phải quản lý **quyền thực hiện phép toán** và điều kiện nội dung ngoài việc bảo vệ byte khóa.
+**Critical risk:** even when raw private keys cannot leave the HSM, a compromised service with broad `Sign` permission can ask the HSM to sign malicious messages. You must govern **permission to execute operations** and payload conditions in addition to protecting key bytes.
 
-### Authentication key khác KEK/DEK trong envelope encryption
+### Authentication Keys vs. KEKs/DEKs in Envelope Encryption
 
-Một thiết kế có thể dùng đồng thời:
+A single design can use both simultaneously:
 
 ```mermaid
 flowchart TD
     App["Order Service"]
-    App --> Sign["Authentication key: HMAC hoặc private signing key"]
-    Sign --> Auth["Xác thực request / thông điệp"]
+    App --> Sign["Authentication key: HMAC or private signing key"]
+    Sign --> Auth["Authenticate requests / messages"]
     App --> Dek["DEK: AES-GCM"]
-    Dek --> Data["Mã hóa dữ liệu đơn hàng"]
-    Kms["KMS / HSM"] --> Kek["KEK: bảo vệ DEK"]
+    Dek --> Data["Encrypt order data"]
+    Kms["KMS / HSM"] --> Kek["KEK: protect DEK"]
     Kek --> Dek
 ```
 
-Khóa xác thực bảo vệ nguồn gốc/tính toàn vẹn của thông điệp hoặc quyền sở hữu khóa, trong khi DEK bảo vệ dữ liệu lưu trữ và KEK bảo vệ DEK. Chúng có thể cùng tồn tại trong KMS nhưng cần chính sách, quyền và vòng đời riêng.
+Authentication keys protect message origin/integrity or prove key possession, whereas DEKs protect stored data and KEKs protect DEKs. They can coexist in KMS yet require separate policies, permissions, and lifecycles.
 
-## 11. Vòng đời của authentication key
+## 11. Lifecycle of an Authentication Key
 
-### 11.1. Tạo khóa
+### 11.1. Key Generation
 
-Xác định **mục đích** trước khi tạo:
+Define **purpose** prior to generation:
 
-- HMAC-SHA-256 để xác thực webhook.
-- Ed25519 hoặc thuật toán chữ ký được hỗ trợ để ký sự kiện.
-- Khóa chứng thư mTLS để xác thực workload.
-- Khóa phiên được dẫn xuất trong giao thức, không phải khóa HMAC tĩnh.
+- HMAC-SHA-256 for webhook authentication.
+- Ed25519 or supported signature algorithm for event signing.
+- mTLS certificate key for workload authentication.
+- Protocol-derived session key, rather than a static HMAC key.
 
-Dùng CSPRNG/KMS/HSM, chọn thông số bảo mật phù hợp, lưu metadata như owner, `keyId`, thuật toán, môi trường, ngày tạo và trạng thái. Không lấy token/chuỗi bí mật đang dùng cho việc khác để tái sử dụng làm authentication key.
+Use CSPRNG/KMS/HSM, select proper security parameters, and record metadata such as owner, `keyId`, algorithm, environment, creation date, and state. Never repurpose tokens/secret strings used elsewhere as authentication keys.
 
-### 11.2. Cấp phát và kích hoạt
+### 11.2. Provisioning and Activation
 
-Với shared HMAC key, **cả bên gửi và bên nhận** cần biết cùng bí mật hoặc bên nhận có cơ chế xác minh MAC an toàn qua KMS/HSM. Cấp phát qua kênh đã được xác thực và bảo mật; không gửi secret qua email, ticket, chat hoặc commit vào Git.
+For a shared HMAC key, **both sender and recipient** need the same secret, or the recipient needs secure MAC verification via KMS/HSM. Provision over authenticated, confidential channels; never send secrets via email, tickets, chat, or Git commits.
 
-Với asymmetric key, cấp **private key** cho hệ thống có nhiệm vụ ký; cấp **public key đã xác thực** cho bên xác minh. Chỉ public key không đủ nếu không biết nó thuộc danh tính nào.
+For asymmetric keys, provision the **private key** to the signing system and the **authenticated public key** to verifiers. A public key alone is insufficient without knowing which identity it belongs to.
 
-Nếu nền tảng dùng role/workload identity, ưu tiên credential ngắn hạn để gọi KMS. Việc cấp quyền `Sign` không nên kéo theo quyền tạo, xóa hoặc sửa chính sách của mọi khóa.
+If the platform uses roles/workload identities, prefer short-lived credentials to invoke KMS. Granting `Sign` should not imply permissions to create, delete, or alter policies on all keys.
 
-### 11.3. Sử dụng
+### 11.3. Usage
 
-Khi tạo MAC/chữ ký:
+When generating a MAC/signature:
 
-1. Xác định đúng giao thức, thuật toán và `keyId`.
-2. Chuẩn hóa chính xác byte đầu vào.
-3. Ràng buộc dữ liệu quan trọng: phương thức, đường dẫn, ngữ cảnh, timestamp, nonce, payload.
-4. Tính MAC/ký bằng khóa đang hoạt động và đúng quyền.
-5. Không ghi raw key, private key hoặc secret vào log.
+1. Identify exact protocol, algorithm, and `keyId`.
+2. Canonicalize exact input bytes.
+3. Bind critical fields: method, path, context, timestamp, nonce, payload.
+4. Compute MAC/sign with an active key and proper permissions.
+5. Never write raw keys, private keys, or secrets to logs.
 
-Khi xác minh:
+When verifying:
 
-1. Giới hạn kích thước/định dạng và kiểm tra dữ liệu đầu vào.
-2. Lấy khóa **qua ánh xạ key ID đáng tin cậy**.
-3. Kiểm tra tính hợp lệ của thuật toán/khóa và trạng thái.
-4. Kiểm tra MAC/chữ ký theo đặc tả; so sánh MAC theo cách hạn chế timing leak.
-5. Kiểm tra timestamp, nonce, audience, quyền và trạng thái nghiệp vụ.
-6. Chỉ thực hiện hành động sau khi tất cả điều kiện đều đạt.
+1. Enforce size/format bounds and validate inputs.
+2. Look up the key **via a trusted key ID mapping**.
+3. Check algorithm/key validity and state.
+4. Verify MAC/signature per specification; compare MACs in a way that mitigates timing leaks.
+5. Verify timestamp, nonce, audience, permissions, and business state.
+6. Execute the action only after every check passes.
 
-### 11.4. Xoay vòng và hết hạn
+### 11.4. Rotation and Expiration
 
-Với symmetric key, hai phía phải phối hợp thời điểm chuyển. Một kế hoạch đơn giản:
+With symmetric keys, both sides must coordinate cutover timing. A straightforward plan:
 
 ```text
-T0: K1 đang ký và xác minh
-T1: Phát hành K2; server chấp nhận K1 và K2
-T2: Client chuyển sang ký bằng K2
-T3: Sau thời gian chuyển tiếp, server dừng chấp nhận K1
-T4: Thu hồi/hủy K1 theo quy trình, xem xét bản sao và backup
+T0: K1 active for signing and verification
+T1: Issue K2; server accepts both K1 and K2
+T2: Client switches to signing with K2
+T3: After transition period, server stops accepting K1
+T4: Revoke/destroy K1 per procedure, checking replicas and backups
 ```
 
-Lưu `keyId`/phiên bản trong request được ký để verifier chọn đúng khóa. Giai đoạn chấp nhận hai khóa cần **giới hạn thời gian**, gắn với thời gian tồn tại tối đa của request/token và chính sách an ninh; không để phiên bản cũ được chấp nhận mãi mãi.
+Include `keyId`/version in signed requests so the verifier selects the right key. The dual-acceptance overlap window must be **time-bounded**, tied to max request/token lifetime and security policy; never accept legacy versions indefinitely.
 
-Với asymmetric key, signer chuyển sang private key mới, verifier cần public key mới và vẫn có thể tạm chấp nhận public key cũ trong thời gian hợp lệ. Phải xử lý cache JWKS/certificate và token/request đã phát hành.
+With asymmetric keys, the signer switches to the new private key, while verifiers need the new public key and may temporarily accept the old public key during the valid window. Handle JWKS/certificate caches and already-issued tokens/requests.
 
-### 11.5. Thu hồi, vô hiệu hóa, hủy
+### 11.5. Revocation, Disabling, and Destruction
 
-| Hành động | Mục đích | Giới hạn cần nhớ |
+| Action | Purpose | Limitations to Remember |
 |---|---|---|
-| **Revoke access** | Chặn danh tính gọi API `Sign`/`GenerateMac` hoặc lấy bí mật mới. | Không lấy lại secret đã bị sao chép hoặc token đã phát hành. |
-| **Disable key** | KMS/HSM từ chối thao tác với khóa theo trạng thái. | Verifier đang giữ public key/secret cache vẫn có thể chấp nhận chữ ký cũ nếu chính sách chưa cập nhật. |
-| **Dừng xác minh key ID** | Verifier từ chối chữ ký/MAC mới/cũ từ khóa đó theo chính sách. | Có thể làm các thông điệp đã phát hành trước đó mất hiệu lực; cần đánh giá nghiệp vụ. |
-| **Destroy key** | Xóa vật liệu bí mật theo quy trình. | Có thể làm mất khả năng tạo MAC/ký mới; tác động xác minh dữ liệu cũ phụ thuộc loại khóa và lưu giữ public key/khóa xác minh. |
+| **Revoke access** | Blocks an identity from calling `Sign`/`GenerateMac` or retrieving new secrets. | Does not recall copied secrets or already-issued tokens. |
+| **Disable key** | KMS/HSM rejects key operations per status. | Verifiers holding cached public keys/secrets may still accept older signatures if policies aren't updated. |
+| **Stop verifying key ID** | Verifier rejects new/old signatures/MACs from that key per policy. | Can invalidate previously issued legitimate messages; evaluate business impact. |
+| **Destroy key** | Erases secret material per procedure. | Removes ability to generate new MACs/signatures; impact on verifying legacy data depends on key type and retained public/verification keys. |
 
-**Khác biệt quan trọng:** hủy private signing key không nhất thiết làm mất khả năng **xác minh chữ ký cũ**, vì public key vẫn có thể được lưu phục vụ kiểm toán. Ngược lại, hủy khóa HMAC có thể làm mất khả năng xác minh MAC cũ nếu không còn khóa hoặc bản sao hợp lệ. Bảo quản chứng cứ phải thiết kế riêng, cân nhắc thời hạn lưu và nghĩa vụ bảo vệ khóa.
+**Key distinction:** destroying a private signing key does not necessarily remove the ability to **verify old signatures**, because the public key can still be archived for audit purposes. Conversely, destroying an HMAC key can remove the ability to verify legacy MACs if no valid key copy remains. Evidence preservation must be designed deliberately, balancing retention windows and key protection obligations.
 
-## 12. Phân quyền, kiểm toán và rủi ro vận hành
+## 12. Authorization, Auditing, and Operational Risks
 
-### 12.1. Phân quyền theo nhiệm vụ
+### 12.1. Role-Based Permissions
 
-| Vai trò | Quyền nên có | Quyền nên tránh |
+| Role | Recommended Permissions | Permissions to Avoid |
 |---|---|---|
-| Service tạo webhook | Tạo MAC bằng đúng khóa webhook của mình. | Sửa key policy, ký thay tenant khác. |
-| Service nhận webhook | Verify MAC đúng khóa nguồn hoặc gọi API VerifyMac. | Truy cập mọi khóa của các đối tác không liên quan. |
-| Service ký sự kiện | `Sign` với một private key được chỉ định. | Xuất private key, đổi policy, xóa khóa. |
-| Service xác minh sự kiện | Đọc public key đáng tin cậy/Verify. | Quyền `Sign` nếu không cần. |
-| Key administrator | Tạo/rotate/revoke theo quy trình. | Quyền thực hiện nghiệp vụ được xác thực bằng khóa. |
-| Security auditor | Xem metadata, sự kiện và policy. | Đọc raw secret hoặc sửa audit log. |
+| Webhook producer | Generate MACs using its own webhook key only. | Modifying key policy, signing on behalf of other tenants. |
+| Webhook consumer | Verify MAC for exact origin key or call VerifyMac API. | Accessing keys of unrelated partners. |
+| Event signer | `Sign` with a designated private key. | Exporting private key, modifying policy, deleting key. |
+| Event verifier | Read trusted public keys / Verify. | `Sign` permission unless required. |
+| Key administrator | Create/rotate/revoke per procedure. | Executing business actions authenticated by the key. |
+| Security auditor | View metadata, events, and policies. | Reading raw secrets or altering audit logs. |
 
-Ngoài IAM tại KMS/HSM, vẫn phải có authorization ở API: một chữ ký hợp lệ không thay thế kiểm tra quyền truy cập tenant, đối tượng và trạng thái giao dịch.
+Beyond IAM on KMS/HSM, API authorization remains mandatory: a valid signature never replaces checks on tenant access, object ownership, and transaction state.
 
-### 12.2. Cần ghi log những gì?
+### 12.2. What Should Be Logged?
 
-Nên ghi:
+Log:
 
-- `keyId`, loại thao tác (`Sign`, `Verify`, `GenerateMac`, `VerifyMac`).
-- Danh tính workload/người gọi, môi trường và thời gian.
-- Kết quả cho phép/từ chối, mã nguyên nhân ở mức phù hợp.
-- Correlation ID, sự kiện rotation/revocation và thay đổi policy.
-- Số lượng thao tác bất thường, thất bại liên tiếp hoặc khóa cũ vẫn được dùng sau hạn chuyển tiếp.
+- `keyId`, operation type (`Sign`, `Verify`, `GenerateMac`, `VerifyMac`).
+- Workload/caller identity, environment, and timestamp.
+- Allow/deny outcome and appropriate reason code.
+- Correlation ID, rotation/revocation events, and policy changes.
+- Anomalous volume spikes, consecutive failures, or legacy keys used past the transition deadline.
 
-Không ghi raw HMAC key, private key, shared secret, bearer token, payload nhạy cảm hoặc chữ ký kèm toàn bộ dữ liệu nhạy cảm nếu không cần. Audit log cần bảo vệ trước sửa/xóa và có thời hạn lưu theo yêu cầu vận hành.
+Never log raw HMAC keys, private keys, shared secrets, bearer tokens, sensitive payloads, or signatures paired with unredacted sensitive data unless strictly justified. Protect audit logs against modification/deletion and retain them per operational requirements.
 
-### 12.3. Bốn tình huống sự cố
+### 12.3. Four Incident Scenarios
 
-**Tình huống A — lộ HMAC key của merchant.** Kẻ tấn công có thể tạo MAC hợp lệ. Cần vô hiệu hóa khóa, cấp khóa mới, dừng chấp nhận phiên bản cũ và truy lại những request ký bất thường trong khoảng phơi lộ.
+**Scenario A — Merchant HMAC key leaked.** Attackers can generate valid MACs. Disable the key, provision a new key, stop accepting the old version, and trace anomalously signed requests within the exposure window.
 
-**Tình huống B — bị chiếm quyền service có quyền Sign trong HSM.** Không nhất thiết lộ private key, nhưng kẻ tấn công vẫn có thể yêu cầu chữ ký hợp lệ. Cần thu hồi danh tính/quyền, kiểm tra log ký và các thông điệp đã tạo; tùy mức độ sự cố, cân nhắc rotation và thông báo bên xác minh.
+**Scenario B — Service holding HSM `Sign` permission is compromised.** The private key itself may remain unextracted, yet attackers can request valid signatures. Revoke identity/permissions, audit signing logs and generated messages; depending on severity, rotate keys and notify verifiers.
 
-**Tình huống C — public key bị tráo.** Verifier có thể chấp nhận chữ ký giả nếu lấy public key từ nguồn không đáng tin. Cần bảo vệ kênh phân phối public key, ràng buộc danh tính và kiểm tra chuỗi tin cậy/pinning nếu phù hợp.
+**Scenario C — Public key substituted.** Verifiers may accept forged signatures if fetching public keys from an untrusted source. Protect public-key distribution channels, bind identities, and enforce trust chains/pinning where appropriate.
 
-**Tình huống D — request có MAC hợp lệ bị phát lại.** MAC không đổi nên vẫn hợp lệ. Cần timestamp, nonce store dùng chung, hạn hiệu lực, idempotency và xác nhận trạng thái nghiệp vụ.
+**Scenario D — Valid MAC request replayed.** Because the MAC remains unchanged, it still passes cryptographic verification. Require timestamps, a shared nonce store, validity bounds, idempotency, and business state validation.
 
-## 13. Ví dụ thiết kế: xác thực giao tiếp giữa Order Service và Payment Service
+## 13. Design Example: Authenticating Communication Between Order Service and Payment Service
 
-Một hệ thống Java có `order-service` và `payment-service`, cần đảm bảo yêu cầu xác nhận thanh toán đến đúng từ payment service và không bị thay đổi.
+A Java system contains `order-service` and `payment-service`, requiring proof that payment confirmation requests genuinely come from the payment service and are unmodified.
 
-**Giả thiết:** hai dịch vụ có danh tính workload riêng; KMS/HSM hỗ trợ bảo vệ authentication key phù hợp; các API trao đổi qua TLS.
+**Assumptions:** both services have distinct workload identities; KMS/HSM supports protecting appropriate authentication keys; APIs communicate over TLS.
 
-### Lựa chọn A — HMAC riêng theo cặp dịch vụ
+### Option A — Dedicated HMAC per Service Pair
 
-- Tạo HMAC key riêng cho `payment-prod -> orders-prod`, không dùng chung với staging hoặc dịch vụ khác.
-- Payment service dùng key để ký thông điệp chuẩn hóa.
-- Order service kiểm tra `keyId`, timestamp, nonce, MAC, sau đó kiểm tra quyền và trạng thái đơn.
-- Kế hoạch rotation phải xử lý đồng thời hai bên và các request chưa xử lý.
-- Nếu key bị lộ ở một trong hai phía, cả hai đều bị ảnh hưởng bởi vì giữ cùng secret.
+- Generate a dedicated HMAC key for `payment-prod -> orders-prod`, never shared with staging or other services.
+- Payment service uses the key to sign canonicalized messages.
+- Order service validates `keyId`, timestamp, nonce, and MAC, then checks permissions and order state.
+- Rotation planning must coordinate both services and in-flight requests.
+- Compromise on either side affects both because both share the same secret.
 
-### Lựa chọn B — chữ ký bất đối xứng
+### Option B — Asymmetric Signatures
 
-- Payment service giữ private signing key trong KMS/HSM và chỉ được phép `Sign`.
-- Order service giữ public verification key đúng nguồn và `keyId`/phiên bản tin cậy.
-- Không cần đưa private signing key cho order service.
-- Cần cơ chế phân phối public key tin cậy và xử lý rotation/caching.
-- Xác minh chữ ký vẫn phải đi kèm chống replay và authorization.
+- Payment service keeps the private signing key in KMS/HSM with `Sign` permission only.
+- Order service holds the authentic public verification key and trusted `keyId`/version.
+- Order service never needs the private signing key.
+- Requires trusted public-key distribution and rotation/caching handling.
+- Signature verification still requires replay protection and authorization.
 
-| Tiêu chí | HMAC | Chữ ký bất đối xứng |
+| Criterion | HMAC | Asymmetric Signatures |
 |---|---|---|
-| Bí mật cần chia sẻ với bên xác minh | Có, trừ khi bên nhận gọi dịch vụ VerifyMac mà không lấy raw key. | Không; public key dùng xác minh. |
-| Ai có thể tạo bằng chứng hợp lệ? | Bất kỳ bên nào có shared secret. | Bên có quyền sử dụng private key. |
-| Hiệu năng | Thường rất nhanh. | Thường tốn chi phí phép toán hơn; phụ thuộc thuật toán/hạ tầng. |
-| Phân phối cho nhiều verifier | Khó hơn vì có thêm nơi giữ secret. | Thuận lợi hơn vì public key không bí mật. |
-| Quản lý khóa | Đồng bộ key giữa các phía. | Bảo vệ private key; quản lý niềm tin và phiên bản public key. |
-| Phù hợp khi | Số bên chia sẻ bí mật ít, quan hệ tin cậy rõ ràng. | Nhiều bên cần xác minh mà không nên được cấp khả năng ký. |
+| Secret shared with verifier? | Yes, unless verifier calls a VerifyMac service without obtaining raw keys. | No; public key is used for verification. |
+| Who can produce valid proof? | Any party holding the shared secret. | Parties authorized to use the private key. |
+| Performance | Usually very fast. | Usually higher computational cost; depends on algorithm/infrastructure. |
+| Distribution to many verifiers | Harder because more locations hold the secret. | Easier because the public key is non-secret. |
+| Key management | Synchronize keys across parties. | Protect private key; manage public-key trust and versions. |
+| Best suited when | Few parties share the secret, clear trust relationship. | Many parties must verify without being granted signing capability. |
 
-Hai lựa chọn đều cần bảo vệ TLS, chuẩn hóa thông điệp đúng, giảm quyền, giám sát và quy trình thu hồi. Không có lựa chọn nào tự giải quyết kiểm tra quyền hoàn tiền hoặc chống xử lý lặp.
+Both options require TLS protection, proper message canonicalization, least privilege, monitoring, and revocation procedures. Neither option solves refund authorization or duplicate-processing protection on its own.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dùng password/`Math.random()` sinh HMAC key. | Khóa dễ đoán, có thể giả mạo MAC. | Sinh bằng CSPRNG/KMS/HSM, đúng độ dài và entropy. |
-| Dùng HMAC nhưng cho mọi tenant cùng một key. | Một tenant bị lộ ảnh hưởng nhiều tenant. | Tách key theo ranh giới quyền/rủi ro. |
-| Nghĩ `SHA256(message)` là message authentication. | Người sửa nội dung có thể tính lại hash. | Dùng HMAC/chữ ký trên thông điệp đúng định dạng. |
-| Tái sử dụng AES data key cho HMAC API. | Mở rộng phạm vi lộ khóa, vi phạm tách mục đích. | Dùng khóa riêng hoặc KDF với domain separation. |
-| Ký body nhưng bỏ method/path/tenant. | Có thể chuyển request sang hành động/ngữ cảnh khác. | Ký đầy đủ các trường quyết định ý nghĩa request. |
-| Chỉ dựa vào timestamp, không lưu nonce. | Request có thể bị phát lại trong cửa sổ hợp lệ. | Nonce store dùng chung, idempotency. |
-| Dùng string compare thường cho MAC. | Có thể tạo khác biệt thời gian tùy môi trường. | So sánh MAC bằng primitive phù hợp. |
-| Tin public key không xác thực nguồn. | Kẻ tấn công tráo key rồi ký giả. | Xác thực key với danh tính/chứng thư/nguồn tin cậy. |
-| Tin thuật toán `alg` do token tự khai. | Có thể lỗi nhầm thuật toán hoặc key. | Pin thuật toán và kiểu khóa được phép. |
-| Cho ứng dụng quyền `Sign` mọi key. | Workload bị chiếm có thể ký thay nhiều dịch vụ. | IAM ít quyền nhất, key policy cụ thể. |
-| Xóa key cũ trước khi tất cả verifier chuyển sang key mới. | Request/token hợp lệ bị từ chối ngoài dự kiến. | Rotation có thời gian chuyển, key ID và kiểm thử. |
-| Tin HSM chống được mọi lạm dụng chữ ký. | Request độc hại vẫn được ký bằng quyền hợp lệ. | Phân quyền nghiệp vụ, giám sát và phê duyệt thao tác nhạy cảm. |
-| Chỉ kiểm tra chữ ký mà bỏ authorization. | Bên đã xác thực có thể truy cập sai tenant/quyền. | Kiểm tra quyền tài nguyên và trạng thái nghiệp vụ riêng. |
+| Using passwords or `Math.random()` to generate HMAC keys. | Predictable keys allowing MAC forgery. | Generate via CSPRNG/KMS/HSM with proper length and entropy. |
+| Sharing one HMAC key across all tenants. | One tenant compromise affects many tenants. | Separate keys along permission/risk boundaries. |
+| Treating `SHA256(message)` as message authentication. | Anyone modifying content can recompute the hash. | Use HMAC/signatures over properly formatted messages. |
+| Reusing an AES data key for API HMACs. | Expands key compromise blast radius, violates purpose separation. | Use dedicated keys or a KDF with domain separation. |
+| Signing only the body while omitting method/path/tenant. | Request can be redirected to another action/context. | Sign all fields determining request semantics. |
+| Relying on timestamps alone without storing nonces. | Requests can be replayed within the validity window. | Shared nonce store and idempotency. |
+| Using ordinary string comparison for MACs. | Risks timing differences depending on environment. | Compare MACs using constant-time primitives. |
+| Trusting unauthenticated public keys. | Attacker swaps keys and signs forged messages. | Bind keys to verified identity/certificate/trusted registry. |
+| Trusting token self-declared `alg` headers. | Algorithm confusion or key-type misuse flaws. | Pin allowed algorithms and key types. |
+| Granting applications `Sign` on all keys. | Compromised workload can sign on behalf of multiple services. | Least-privilege IAM and specific key policies. |
+| Deleting old keys before all verifiers switch to new ones. | Legitimate requests/tokens unexpectedly rejected. | Roll over with transition windows, key IDs, and testing. |
+| Assuming HSM stops all signature abuse. | Malicious requests still get signed using valid permissions. | Enforce business authorization, monitoring, and approvals for sensitive actions. |
+| Checking signature only and skipping authorization. | Authenticated party accesses wrong tenant/privileges. | Perform separate resource authorization and business state checks. |
 
-## 15. Checklist khi đưa authentication key vào production
+## 15. Production Readiness Checklist for Authentication Keys
 
-**Mật mã và giao thức**
+**Cryptography and Protocol**
 
-- [ ] Đã xác định xác thực thực thể, thông điệp hay cả hai; chọn thuật toán và mô hình key phù hợp.
-- [ ] Chọn HMAC hoặc chữ ký số theo số lượng verifier và nhu cầu phân tách quyền.
-- [ ] Authentication key độc lập với DEK/KEK và các key mục đích khác.
-- [ ] Khóa bí mật được sinh bằng nguồn ngẫu nhiên an toàn, dùng đúng thuật toán/độ dài.
-- [ ] Chuẩn hóa byte được ký/MAC có version, tránh nhập nhằng và bảo vệ đầy đủ ngữ cảnh.
-- [ ] Kiểm tra MAC/chữ ký bằng thư viện chuẩn và đúng khóa/thuật toán đã tin cậy.
-- [ ] Có timestamp, nonce, cửa sổ hiệu lực và cơ chế chống replay ở nơi cần thiết.
-- [ ] Có idempotency và authorization nghiệp vụ cho thao tác thay đổi trạng thái.
+- [ ] Determined whether entity authentication, message authentication, or both are needed; chosen matching algorithm and key model.
+- [ ] Selected HMAC or digital signatures based on verifier count and privilege separation needs.
+- [ ] Authentication keys are independent from DEKs/KEKs and keys for other purposes.
+- [ ] Secret keys generated via secure RNG with valid algorithm and length.
+- [ ] Canonicalized bytes for signing/HMAC are versioned, unambiguous, and bind full context.
+- [ ] MAC/signature verification uses standard libraries and pinned trusted keys/algorithms.
+- [ ] Timestamp, nonce, validity window, and replay protection enforced where required.
+- [ ] Idempotency and business authorization implemented for state-mutating operations.
 
-**Vận hành khóa**
+**Key Operations**
 
-- [ ] Quản lý `keyId`, owner, tenant, mục đích, trạng thái và phiên bản.
-- [ ] Bảo vệ HMAC secret/private key trong KMS/HSM hoặc kho thích hợp, không log raw key.
-- [ ] Cấp quyền `Sign`/`GenerateMac`/`Verify` theo ít quyền nhất và tách môi trường.
-- [ ] Có kế hoạch phân phối và xác thực public key cho mọi verifier.
-- [ ] Rotation có khoảng chuyển tiếp được giới hạn và mốc dừng dùng key cũ.
-- [ ] Có quy trình phản ứng khi lộ key hoặc lộ danh tính workload có quyền sử dụng key.
-- [ ] Audit thay đổi chính sách, cấp quyền, bất thường trong tạo MAC/ký và kết quả xác minh.
-- [ ] Kiểm thử clock skew, replay, key hết hạn, key bị thu hồi, message sửa đổi và fail closed.
+- [ ] Managed `keyId`, owner, tenant, purpose, state, and version.
+- [ ] HMAC secrets/private keys protected in KMS/HSM or appropriate stores; raw keys never logged.
+- [ ] `Sign`/`GenerateMac`/`Verify` permissions follow least privilege and environment separation.
+- [ ] Plan in place for distributing and authenticating public keys to all verifiers.
+- [ ] Rotation includes bounded transition window and cutoff for legacy keys.
+- [ ] Incident response plan covers leaked keys or compromised workload credentials.
+- [ ] Auditing captures policy changes, permission grants, signing/MAC anomalies, and verification results.
+- [ ] Tested clock skew, replay, expired keys, revoked keys, tampered messages, and fail-closed behavior.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** HMAC hợp lệ có chứng minh chắc chắn một request được gửi bởi đúng người dùng cuối không?
+**Question 1.** Does a valid HMAC definitively prove a request was sent by the right end user?
 
-Không. HMAC chứng minh bên tạo tag biết khóa bí mật tương ứng. Danh tính người dùng cuối và quyền truy cập phải được gắn với khóa, phiên và kiểm tra nghiệp vụ ở tầng phù hợp.
+No. An HMAC proves the tag creator knew the corresponding secret key. End-user identity and access permissions must be bound via keys, sessions, and business checks at the appropriate layer.
 
-**Câu 2.** Vì sao không nên cấp raw HMAC key cho tất cả các dịch vụ xác minh?
+**Question 2.** Why shouldn't raw HMAC keys be provisioned to every verifying service?
 
-Mỗi nơi giữ shared secret cũng có khả năng tạo MAC giả nếu bị chiếm quyền. Dùng public verification key của chữ ký số hoặc API `VerifyMac` phù hợp có thể giảm số nơi nắm khả năng tạo bằng chứng xác thực.
+Every location holding the shared secret can also forge MACs if compromised. Using digital-signature public verification keys or an appropriate `VerifyMac` API reduces the number of places capable of generating authentication proof.
 
-**Câu 3.** Một request đã ký có timestamp hợp lệ, nhưng bị gửi lại 10 lần trong hai giây. Kiểm tra timestamp có đủ không?
+**Question 3.** A signed request has a valid timestamp, yet is sent 10 times within two seconds. Is checking the timestamp enough?
 
-Không. Cần nonce/idempotency hoặc cơ chế chống phát lại theo giao thức và trạng thái nghiệp vụ.
+No. You need nonces/idempotency or protocol- and business-state-aware replay protection.
 
-**Câu 4.** Trong hệ thống ký hóa đơn, HSM giữ private key nhưng dịch vụ bị lộ IAM role có quyền `Sign`. Khóa có còn an toàn không?
+**Question 4.** In an invoice-signing system, an HSM holds the private key, yet a service's IAM role with `Sign` permission is leaked. Is the key still safe?
 
-Vật liệu private key có thể vẫn chưa bị xuất ra, nhưng chức năng ký đã bị lạm dụng. Cần thu hồi quyền, kiểm tra log/đầu ra ký và cân nhắc rotate cùng các bước phản ứng khác.
+The private key bytes may not have been extracted, yet signing capability has been abused. Revoke permissions, audit signing logs/outputs, and consider rotation alongside other response steps.
 
-**Câu 5.** Khi hủy private signing key, chữ ký cũ có còn xác minh được không?
+**Question 5.** When a private signing key is destroyed, can old signatures still be verified?
 
-Có thể, nếu public key đáng tin cậy và các bằng chứng cần thiết vẫn được lưu, đồng thời chính sách nghiệp vụ cho phép. Với HMAC, nếu xóa mọi bản sao khóa dùng kiểm tra thì MAC cũ có thể không xác minh lại được.
+Potentially yes, if trusted public keys and needed evidence remain archived and business policy permits. With HMAC, deleting all copies of the verification key may render old MACs unverifiable.
 
-## 17. Ghi nhớ cốt lõi
+## 17. Core Takeaways
 
-**Authentication key** là một loại khóa được phân loại theo chức năng **xác thực thực thể hoặc nguồn gốc/tính toàn vẹn thông điệp**. Khóa HMAC là bí mật dùng chung; khóa riêng chữ ký số phải được giữ kín, còn khóa công khai cần xác thực đúng nguồn. Đây không phải tên khác của mọi API token, mật khẩu hay encryption key.
+An **authentication key** is a key classified by its function of **authenticating entities or message origin/integrity**. HMAC keys are shared secrets; digital signature private keys must be kept confidential, while public keys require origin authentication. It is not a generic synonym for all API tokens, passwords, or encryption keys.
 
-Thiết kế an toàn cần kết hợp **bằng chứng mật mã**, **ánh xạ khóa với danh tính**, **kiểm tra quyền**, **chống replay**, **quản lý vòng đời** và **kiểm toán**. KMS/HSM giúp bảo vệ và kiểm soát thao tác với khóa; authorization nghiệp vụ và quản trị request vẫn phải do hệ thống thực hiện. Một khóa có thuật toán mạnh nhưng được cấp quyền rộng, lưu lộ hoặc dùng trong giao thức thiếu ngữ cảnh vẫn có thể gây giả mạo nghiêm trọng.
+Secure design combines **cryptographic proof**, **key-to-identity mapping**, **authorization checks**, **replay protection**, **lifecycle management**, and **auditing**. KMS/HSM helps protect and govern key operations; business authorization and request governance remain the system's responsibility. Even a strong algorithm can lead to severe spoofing if over-privileged, leaked, or used in an under-specified protocol context.
 
-### Tài liệu nền nên tham khảo
+### Foundational References
 
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management*: phân loại mục đích khóa, cryptoperiod, vòng đời và chính sách bảo vệ khóa.
-- **RFC 2104**, *HMAC: Keyed-Hashing for Message Authentication*: thiết kế HMAC và phạm vi sử dụng.
-- **FIPS 198-1**, *The Keyed-Hash Message Authentication Code (HMAC)*: đặc tả HMAC.
-- **RFC 8032**, *Edwards-Curve Digital Signature Algorithm (EdDSA)*: Ed25519 và các biến thể EdDSA.
-- **RFC 7515**, *JSON Web Signature (JWS)*: mô hình ký/MAC thông điệp JSON.
-- **RFC 8446**, *The Transport Layer Security (TLS) Protocol Version 1.3*: xác thực bắt tay, thiết lập khóa và khóa traffic.
-- **OWASP Cryptographic Storage Cheat Sheet** và **Key Management Cheat Sheet**: lựa chọn thuật toán, quản lý và bảo vệ vật liệu khóa trong ứng dụng.
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management*: key purpose classification, cryptoperiods, lifecycles, and key protection policies.
+- **RFC 2104**, *HMAC: Keyed-Hashing for Message Authentication*: HMAC design and usage scope.
+- **FIPS 198-1**, *The Keyed-Hash Message Authentication Code (HMAC)*: HMAC specification.
+- **RFC 8032**, *Edwards-Curve Digital Signature Algorithm (EdDSA)*: Ed25519 and EdDSA variants.
+- **RFC 7515**, *JSON Web Signature (JWS)*: JSON message signing/MAC models.
+- **RFC 8446**, *The Transport Layer Security (TLS) Protocol Version 1.3*: handshake authentication, key establishment, and traffic keys.
+- **OWASP Cryptographic Storage Cheat Sheet** and **Key Management Cheat Sheet**: algorithm selection, management, and key material protection in applications.

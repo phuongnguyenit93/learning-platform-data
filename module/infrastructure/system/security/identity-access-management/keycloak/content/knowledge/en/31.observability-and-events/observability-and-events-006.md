@@ -1,297 +1,297 @@
-# Health check khác với kiểm tra trải nghiệm đăng nhập hoàn chỉnh
+# Health Checks Differ from End-to-End Login Journey Checks
 
-Một cụm Keycloak có thể báo healthy trong khi người dùng vẫn không đăng nhập được. Cơ sở dữ liệu còn kết nối, tiến trình vẫn xử lý yêu cầu, nhưng hostname công khai sai, IdP ngoài lỗi, theme làm hỏng form hoặc API không còn chấp nhận token. Các lớp kiểm tra này trả lời những câu hỏi khác nhau và cần được vận hành cùng nhau.
+A Keycloak cluster can report healthy while users still cannot log in. The database remains connected and the process still handles requests, yet the public hostname is wrong, an external IdP is failing, a theme breaks the form, or an API stops accepting tokens. These test layers answer different questions and must be operated together.
 
-**Health check** giúp quyết định một thành phần đã khởi động, còn hoạt động hoặc có nên nhận lưu lượng hay không. **Kiểm tra đăng nhập hoàn chỉnh** đi qua một hành trình xác thực đại diện để chứng minh người dùng hoặc client có thể nhận được kết quả và sử dụng nó đúng chính sách.
+**Health checks** help decide whether a component has started, is still alive, or should receive traffic. **End-to-end login checks** traverse a representative authentication journey to prove a user or client can obtain a result and use it per policy.
 
-Mục tiêu của bài này là thiết kế hai loại kiểm tra theo đúng vai trò, tránh dùng tín hiệu hạ tầng thay cho trải nghiệm danh tính và tránh dùng một hành trình đăng nhập nặng làm điều kiện khởi động lại tiến trình.
+This lesson aims to design both checks for their proper roles, avoiding substituting infrastructure signals for identity experience and avoiding using a heavy login journey as a condition to restart processes.
 
-## 1. Một hành trình đăng nhập đi qua nhiều lớp
+## 1. A Login Journey Traverses Many Layers
 
-Một luồng OIDC điển hình có thể gồm:
+A typical OIDC flow may include:
 
 ```text
-Trình duyệt hoặc ứng dụng
-→ DNS và TLS của hostname công khai
-→ proxy/cân bằng tải
-→ Keycloak và cấu hình client
-→ flow đăng nhập, theme, MFA
-→ cơ sở dữ liệu hoặc nguồn người dùng ngoài
-→ IdP liên kết nếu có
-→ callback của ứng dụng
-→ đổi code và xác minh token
-→ tài nguyên được bảo vệ
+Browser or application
+→ DNS and TLS of the public hostname
+→ proxy/load balancer
+→ Keycloak and client configuration
+→ login flow, theme, MFA
+→ database or external user source
+→ federated IdP if any
+→ application callback
+→ code exchange and token verification
+→ protected resource
 ```
 
-Không phải mọi bước đều xảy ra trong mọi lần đăng nhập. Một phiên SSO sẵn có có thể bỏ qua màn hình nhập thông tin xác thực. Một người dùng đã được lưu tạm có thể không đi qua cùng đường tra cứu với người dùng mới. Client máy đến máy không dùng theme hoặc trình duyệt.
+Not every step occurs on every login. An existing SSO session can skip credential prompts. A cached user may not follow the same lookup path as a new user. Machine-to-machine clients do not use themes or browsers.
 
-Một endpoint health nội bộ thường chỉ nhìn thấy một phần của chuỗi trên, tùy những kiểm tra được bật trong phiên bản và cấu hình triển khai. Nó không tự vận hành trình duyệt, hoàn thành MFA và kiểm tra quyền tại API của ứng dụng.
+An internal health endpoint usually sees only part of that chain, depending on checks enabled in the deployed version and configuration. It does not drive a browser, complete MFA, or verify authorization at an application API.
 
-## 2. Ba vai trò của probe hạ tầng
+## 2. Three Roles of Infrastructure Probes
 
-### 2.1. Startup: đã hoàn thành khởi động chưa?
+### 2.1. Startup: Has Initialization Finished?
 
-Startup probe giúp phân biệt tiến trình đang khởi động hợp lệ với tiến trình bị treo. Khởi động có thể lâu hơn bình thường do chuẩn bị tài nguyên, kết nối phụ thuộc hoặc các công việc triển khai được thiết kế.
+A startup probe distinguishes a legitimately starting process from a hung one. Startup can take longer than usual due to resource initialization, dependency connections, or planned deployment tasks.
 
-Một thời hạn quá ngắn có thể khiến nền tảng liên tục giết tiến trình trước khi nó khởi động xong. Một thời hạn quá dài lại trì hoãn phát hiện lỗi thật. Thời hạn nên dựa trên số đo của đúng quy mô và kịch bản khởi động, có dự phòng hợp lý.
+Too short a deadline can cause the platform to repeatedly kill the process before it finishes starting. Too long a deadline delays detecting genuine failures. Deadlines should be based on measurements at the right scale and startup scenario, with reasonable margin.
 
-Không kéo dài startup probe để che một chuyển đổi cơ sở dữ liệu chưa có runbook hoặc một lỗi cấu hình lặp lại.
+Do not stretch a startup probe just to mask an unrunbooked database migration or a recurring configuration error.
 
-### 2.2. Liveness: tiến trình có còn khả năng hoạt động không?
+### 2.2. Liveness: Is the Process Still Capable of Operating?
 
-Liveness probe phục vụ quyết định có cần khởi động lại một instance hay không. Tín hiệu này nên gắn với tình trạng mà việc khởi động lại instance có khả năng khắc phục.
+A liveness probe drives the decision of whether to restart an instance. This signal should be tied to states that restarting the instance has a reasonable chance of fixing.
 
-Nếu liveness phụ thuộc trực tiếp vào một LDAP ngoài đang lỗi, mọi node có thể bị khởi động lại liên tục trong khi LDAP vẫn không hoạt động. Chuỗi khởi động lại làm mất năng lực còn lại, tăng tải và khiến điều tra khó hơn.
+If liveness depends directly on a failing external LDAP, every node could enter a restart loop while LDAP remains down. Restart loops destroy remaining capacity, add load, and complicate investigation.
 
-Cần đánh giá cẩn thận những phụ thuộc nào thuộc liveness. Không mặc định mọi lỗi đăng nhập là bằng chứng tiến trình Keycloak phải bị thay thế.
+Evaluate carefully which dependencies belong in liveness. Do not treat every login error as proof that the Keycloak process must be replaced.
 
-### 2.3. Readiness: instance có nên nhận lưu lượng lúc này không?
+### 2.3. Readiness: Should the Instance Receive Traffic Right Now?
 
-Readiness probe phục vụ quyết định đưa instance vào hoặc ra khỏi tập nhận lưu lượng. Một tiến trình có thể còn sống nhưng chưa sẵn sàng phục vụ theo các điều kiện đã định.
+A readiness probe drives adding or removing an instance from the traffic-receiving pool. A process may be alive yet not ready to serve under defined conditions.
 
-Readiness cần phản ánh những điều kiện có ý nghĩa với việc chuyển lưu lượng. Nhưng nếu phụ thuộc chung của toàn cụm hỏng, loại mọi instance khỏi cân bằng tải không làm phụ thuộc đó phục hồi. Cần biết cơ chế cân bằng tải, hành vi khi không còn backend và cách thông báo sự cố.
+Readiness should reflect conditions meaningful for traffic routing. However, if a cluster-wide shared dependency fails, removing every instance from load balancing will not restore that dependency. Know your load balancer behavior, behavior when zero backends remain, and how incidents are signaled.
 
-Không dùng readiness như một cam kết rằng mọi realm, client và IdP ngoài đều đang hoạt động đúng.
+Do not use readiness as a guarantee that every realm, client, and external IdP is functioning properly.
 
-### 2.4. Bảng so sánh
+### 2.4. Comparison Table
 
-| Kiểm tra | Câu hỏi chính | Hành động thường liên quan |
+| Check | Main question | Typical associated action |
 |---|---|---|
-| Startup | Instance đã hoàn tất giai đoạn khởi động chưa? | Cho thêm thời gian hoặc xử lý khởi động thất bại |
-| Liveness | Instance còn hoạt động theo điều kiện được kiểm tra không? | Có thể thay thế/khởi động lại instance theo chính sách |
-| Readiness | Instance có nên nhận lưu lượng không? | Điều chỉnh thành viên của tập backend |
-| Synthetic đăng nhập | Một hành trình xác thực đại diện có hoàn tất không? | Cảnh báo, định vị lỗi, đánh giá tác động người dùng |
-| Quan sát lưu lượng thật | Người dùng thực đang thành công hay thất bại thế nào? | Đánh giá phạm vi, xu hướng và ưu tiên ứng phó |
+| Startup | Has the instance completed its startup phase? | Grant more time or handle startup failure |
+| Liveness | Is the instance still operating per checked conditions? | May replace/restart instance per policy |
+| Readiness | Should the instance receive traffic? | Adjust backend pool membership |
+| Synthetic login | Does a representative authentication journey complete? | Alert, localize failure, assess user impact |
+| Real-traffic observation | How are real users succeeding or failing? | Assess scope, trends, and response priority |
 
-## 3. Đọc đúng kết quả health của Keycloak
+## 3. Reading Keycloak Health Results Correctly
 
-Keycloak có khả năng cung cấp health endpoint khi được bật theo cơ chế của phiên bản đang triển khai. Các đường như `/health/live` và `/health/ready` là những ví dụ thường gặp; cổng, giao diện phục vụ, đường dẫn và các kiểm tra thành phần phải được xác nhận với đúng cấu hình thực tế.
+Keycloak can provide health endpoints when enabled via the deployed version's mechanisms. Paths such as `/health/live` and `/health/ready` are common examples; port, serving interface, path, and component checks must be confirmed against actual configuration.
 
-Không mặc định endpoint health nằm cùng cổng với giao diện người dùng hoặc được proxy công khai chuyển tiếp. Cũng không công khai giao diện quản lý chỉ để thuận tiện cho hệ thống giám sát nếu có thể truy cập qua mạng vận hành phù hợp.
+Do not assume health endpoints sit on the same port as user-facing interfaces or are forwarded by public proxies. Also do not expose the management interface publicly solely for monitoring convenience if it can be accessed via an appropriate operational network.
 
-### 3.1. Trạng thái tổng hợp chỉ bao phủ các kiểm tra đang có
+### 3.1. Aggregate Status Covers Only Present Checks
 
-Khi nhận kết quả health, cần hiểu:
+When reading a health result, understand:
 
-- Những kiểm tra nào thực sự được bật và xuất hiện.
-- Mỗi kiểm tra đo điều gì và có điều kiện phụ thuộc nào.
-- Timeout và tần suất lấy mẫu ra sao.
-- Phiên bản hoặc tính năng nào ảnh hưởng đến sự hiện diện của kiểm tra.
-- Endpoint đang đại diện cho một node, một proxy hay toàn bộ dịch vụ.
+- Which checks are actually enabled and present.
+- What each check measures and its dependency conditions.
+- Timeouts and polling intervals.
+- Which version or features affect check presence.
+- Whether the endpoint represents one node, a proxy, or the entire service.
 
-Một trạng thái tổng hợp tốt không chứng minh những kiểm tra không tồn tại. Nếu không có kiểm tra cho IdP bên ngoài, không thể diễn giải kết quả đó thành IdP ngoài đang hoạt động.
+A healthy aggregate status does not prove nonexistent checks. If there is no check for an external IdP, you cannot interpret that result as the external IdP working.
 
-### 3.2. Phân biệt kiểm tra từng node và kiểm tra đường công khai
+### 3.2. Distinguish Per-Node Checks from Public-Path Checks
 
-Kiểm tra trực tiếp node giúp nhận diện instance lỗi. Kiểm tra qua cân bằng tải giúp nhận diện đường vào dịch vụ. Hai góc nhìn bổ sung cho nhau.
+Direct node checks identify failing instances. Load-balanced checks examine the service entry path. Both perspectives complement each other.
 
-Ví dụ:
+For example:
 
 ```text
-Health từng node: đều đạt
-Health qua đường công khai: không truy cập được
+Per-node health: all pass
+Public-path health: unreachable
 
-Hướng điều tra:
-  DNS, TLS, proxy, định tuyến, firewall hoặc cân bằng tải
+Investigation direction:
+  DNS, TLS, proxy, routing, firewall, or load balancer
 ```
 
-Ngược lại, nếu kiểm tra công khai luôn rơi vào node tốt, một node lỗi trong cụm có thể bị che. Cần giữ quan sát theo từng instance và quan sát toàn dịch vụ với mục đích rõ ràng.
+Conversely, if public checks always land on healthy nodes, one failing node in the cluster may stay hidden. Maintain both per-instance and whole-service checks with clear purposes.
 
-### 3.3. HTTP thành công chưa phải đăng nhập thành công
+### 3.3. HTTP Success Is Not Login Success
 
-Trang đăng nhập trả về HTML với mã thành công chỉ chứng minh một tài nguyên được tải. Nó chưa chứng minh form gửi được, MFA hoạt động hay callback được ứng dụng chấp nhận.
+A login page returning HTML with a success code only proves an asset loaded. It does not prove the form submits, MFA works, or the application accepts callbacks.
 
-Một luồng đăng nhập hợp lệ có thể dùng nhiều redirect. Một ca từ chối an toàn có thể trả lỗi theo giao thức và vẫn là kết quả kiểm thử đạt. Vì vậy, không dùng quy tắc “mọi phản hồi phải là 200” cho hành trình xác thực.
+A valid login flow may involve multiple redirects. A secure rejection case may return a protocol error and still be a passing security test. Therefore, do not apply an “every response must be 200” rule to authentication journeys.
 
-## 4. Kiểm tra đăng nhập hoàn chỉnh cần đi đến đâu?
+## 4. How Far Should End-to-End Login Checks Go?
 
-Ranh giới kết thúc nên được chọn theo điều cần bảo đảm. Có thể chia thành các mức:
+The ending boundary should match what needs assurance. Levels can be divided as:
 
-| Mức | Điểm kết thúc | Chứng minh được |
+| Level | Endpoint | What it proves |
 |---|---|---|
-| Khả năng truy cập | Tải được hostname và tài nguyên cần thiết | DNS/TLS/định tuyến và một phần giao diện |
-| Khởi tạo giao thức | Discovery hoặc bắt đầu yêu cầu xác thực đúng | Endpoint và một phần cấu hình client |
-| Hoàn thành xác thực | Hoàn tất flow theo chính sách | Đường xác thực đại diện hoạt động |
-| Ứng dụng nhận danh tính | Callback, đổi code và xác minh token thành công | Hợp đồng giữa client và Keycloak hoạt động |
-| Sử dụng tài nguyên | Thao tác đọc thử nghiệm đúng quyền thành công | Token và quyền được ứng dụng/API thực thi |
-| Kiểm tra từ chối | Thao tác ngoài quyền bị chặn | Không mở rộng truy cập ngoài chính sách trong ca đại diện |
+| Reachability | Loads public hostname and required assets | DNS/TLS/routing and part of UI |
+| Protocol initiation | Discovery or valid auth request initiation | Endpoints and part of client config |
+| Auth completion | Completes flow per policy | Representative authentication path works |
+| App receives identity | Callback, code exchange, and token validation succeed | Contract between client and Keycloak works |
+| Resource usage | Authorized read-only test action succeeds | Tokens and permissions are enforced by app/API |
+| Denial check | Out-of-scope action is blocked | Access is not expanded beyond policy in representative case |
 
-Một synthetic quan trọng nên kết thúc ở một dấu hiệu nghiệp vụ rõ ràng, chẳng hạn ứng dụng nhận đúng người dùng tổng hợp và API cho phép một thao tác chỉ đọc đã thiết kế cho kiểm tra.
+A critical synthetic check should end on a clear business signal—for instance, the application recognizing the expected synthetic user and the API allowing a read-only test operation designed for verification.
 
-Không gọi là “đăng nhập đầu cuối” nếu bài kiểm tra chỉ tải discovery hoặc chỉ lấy được access token mà không kiểm tra phía ứng dụng sử dụng nó.
+Do not call it “end-to-end login” if the check only fetches discovery or obtains an access token without verifying the application consumes it.
 
-## 5. Thiết kế một synthetic OIDC đại diện
+## 5. Designing a Representative OIDC Synthetic Check
 
-### 5.1. Chọn client và tài khoản kiểm thử
+### 5.1. Choosing Test Client and Account
 
-Dùng client và người dùng tổng hợp được quản lý riêng, có quyền tối thiểu. Client phải đại diện cho cơ chế mà người dùng thật sử dụng, bao gồm chính sách PKCE, scope, mapper và flow liên quan.
+Use a dedicated, managed synthetic client and user with least privilege. The client must mirror mechanisms real users rely on, including PKCE policies, scopes, mappers, and relevant flows.
 
-Một client kiểm thử có thể dùng đường xác thực đơn giản hơn để chẩn đoán một phần hệ thống. Tuy nhiên, kết quả đó không được dùng thay cho một client thật có MFA, IdP ngoài hoặc flow riêng mà nó đã bỏ qua.
+A test client may use a simpler authentication path to diagnose one slice of the system. However, that result must not substitute for a real client that uses MFA, external IdPs, or custom flows it bypassed.
 
-### 5.2. Chuỗi kiểm tra mẫu
+### 5.2. Sample Verification Sequence
 
 ```text
-1. Mở một ngữ cảnh trình duyệt sạch theo mục đích bài kiểm tra.
-2. Bắt đầu đăng nhập từ ứng dụng kiểm thử.
-3. Gửi yêu cầu authorization với các biện pháp bảo vệ theo luồng.
-4. Hoàn tất thông tin xác thực và MFA nếu nằm trong ca.
-5. Nhận callback tại URI đã đăng ký.
-6. Xác nhận state và các ràng buộc của luồng.
-7. Đổi authorization code theo cơ chế của client, gồm PKCE khi áp dụng.
-8. Xác minh ID token và các điều kiện OIDC cần thiết, gồm nonce khi dùng.
-9. Gọi một tài nguyên chỉ đọc bằng access token phù hợp.
-10. Kiểm tra danh tính và quyền mong đợi; kết thúc phiên theo kế hoạch.
+1. Open a clean browser context per test intent.
+2. Start login from the test application.
+3. Send authorization request with flow protections.
+4. Complete credentials and MFA if included in the case.
+5. Receive callback at the registered URI.
+6. Validate state and flow bindings.
+7. Exchange authorization code per client method, including PKCE when applicable.
+8. Verify ID token and required OIDC checks, including nonce when used.
+9. Call a read-only resource using the appropriate access token.
+10. Verify expected identity and permissions; terminate session per plan.
 ```
 
-Bước xác minh phải sử dụng thư viện hoặc cơ chế chuẩn của phía kiểm thử, không chỉ giải mã payload rồi tin nội dung. API vẫn cần kiểm tra token theo chính sách của chính nó, bao gồm issuer, audience và chữ ký.
+Verification steps must use standard libraries or client mechanisms rather than merely decoding payloads and trusting contents. The API must still check tokens per its own policy, including issuer, audience, and signatures.
 
-### 5.3. Tách đăng nhập mới khỏi sử dụng SSO
+### 5.3. Separate Fresh Login from SSO Reuse
 
-Nếu lần kiểm tra tiếp theo dùng cookie cũ, nó có thể luôn thành công mà không đi qua mật khẩu, MFA hoặc IdP ngoài. Khi đó, một đường xác thực bị hỏng có thể bị che trong nhiều giờ.
+If a subsequent check reuses an old cookie, it may always pass without crossing password, MFA, or external IdP steps. A broken authentication path could remain masked for hours.
 
-Nên có ít nhất hai kiểu ca khi có nhu cầu:
+Have at least two case types when needed:
 
-- **Đăng nhập mới**: chủ động tạo trạng thái sạch để đi qua các bước cần xác minh.
-- **Phiên sẵn có**: kiểm tra trải nghiệm SSO, refresh hoặc tiếp tục phiên theo hợp đồng.
+- **Fresh login**: intentionally start from a clean state to exercise all verification steps.
+- **Existing session**: test SSO experience, refresh, or session continuation per contract.
 
-Không xóa cookie một cách ngẫu nhiên rồi vẫn gọi đó là kiểm tra phiên sẵn có. Tiền điều kiện của ca phải được kiểm soát và ghi rõ.
+Do not clear cookies haphazardly and still call it an existing-session check. Case preconditions must be controlled and documented.
 
-## 6. MFA, federation và SAML cần ca riêng
+## 6. MFA, Federation, and SAML Need Dedicated Cases
 
-### 6.1. Kiểm tra MFA có kiểm soát
+### 6.1. Controlled MFA Testing
 
-Nếu MFA là yêu cầu của người dùng quan trọng, phải có ca chứng minh yêu cầu đó được thực thi. Tài khoản tổng hợp dùng để kiểm tra MFA cần được bảo vệ; bí mật hoặc thiết bị liên quan không được xuất hiện trong log và báo cáo.
+If MFA is required for critical users, include a case proving that requirement is enforced. Synthetic accounts used for MFA checks must be protected; related secrets or devices must never appear in logs and reports.
 
-Không thêm đường bỏ qua MFA toàn cục để dễ chạy synthetic. Một ca dùng tài khoản miễn MFA chỉ chứng minh đường được miễn đó hoạt động.
+Do not add a global MFA bypass just to make synthetic runs easy. A case using an MFA-exempt account only proves the exempt path works.
 
-Một số phương thức xác thực cần thiết bị hoặc tương tác khó tự động hóa hoàn toàn. Có thể kết hợp synthetic thường xuyên cho phần tự động được với kiểm tra thiết bị có người thực hiện theo lịch và sau thay đổi. Báo cáo phải nói rõ phần nào chưa được kiểm tra trong mỗi lần chạy.
+Some authentication factors require hardware or interactions hard to automate fully. Combine frequent synthetic runs for automatable parts with human-executed device checks on a schedule and after changes. Reports must state clearly what remained untested in each run.
 
-Cũng nên có kiểm tra định kỳ cho trường hợp mã sai, thao tác bị hủy hoặc yếu tố không đáp ứng. Các ca từ chối cần giới hạn an toàn để không tự gây khóa fixture hoặc tạo nhiễu tấn công.
+Periodically test negative cases too, such as wrong codes, canceled actions, or unmet factors. Negative tests must be safely bounded so they do not lock fixtures or create attack noise.
 
-### 6.2. Kiểm tra federation và IdP ngoài
+### 6.2. Testing Federation and External IdPs
 
-Một người dùng đã được nhập hoặc có dữ liệu lưu tạm có thể đi qua đường khác với người dùng mới. Để phát hiện lỗi nguồn danh tính:
+An imported or cached user may take a different path than a new user. To catch identity source failures:
 
-- Chọn fixture buộc đi qua đường kết nối cần kiểm tra theo cấu hình.
-- Có ca cho người dùng đã tồn tại và ca cho tìm kiếm/đăng nhập mới khi phù hợp.
-- Kiểm tra lỗi kết nối, timeout và trạng thái nguồn ngoài theo kế hoạch diễn tập.
-- Không tự ý đồng bộ hoặc ghi vào thư mục production chỉ để làm mới fixture.
+- Choose fixtures forced through the configured connection path to test.
+- Have cases for existing users and lookup/new-login cases where appropriate.
+- Test connection failures, timeouts, and external source states per drill schedules.
+- Do not arbitrarily sync or write to production directories just to refresh fixtures.
 
-Khi Keycloak liên kết IdP ngoài, synthetic phải thực sự đi đến IdP và quay lại nếu mục tiêu là bảo đảm toàn bộ đường đó. Một phiên sẵn ở IdP có thể bỏ qua một phần kiểm tra tương tự như phiên SSO ở Keycloak.
+When Keycloak brokers to an external IdP, the synthetic run must actually visit the IdP and return if the goal is assuring the full path. An existing session at the IdP can skip checks just like an SSO session at Keycloak.
 
-### 6.3. Kiểm tra SAML tại service provider
+### 6.3. Testing SAML at the Service Provider
 
-Với SAML, điểm kết thúc phù hợp là service provider chấp nhận response/assertion theo hợp đồng và mở đúng danh tính thử nghiệm. Kiểm tra các ràng buộc cần thiết như chữ ký, entity ID, audience, điểm nhận, định danh người dùng và thời hạn theo luồng đang dùng.
+For SAML, an appropriate endpoint is the service provider accepting the response/assertion per contract and opening the expected test identity. Verify required constraints such as signatures, entity ID, audience, recipient endpoint, user identifier, and validity periods per active flow.
 
-Tải được metadata không chứng minh service provider đang giữ đúng chứng chỉ hoặc chấp nhận assertion mới. Nếu có chức năng đăng xuất liên kết được cam kết, nó cần một ca riêng.
+Fetching metadata does not prove the service provider holds the right certificate or accepts new assertions. If federated logout is a committed feature, it requires its own test case.
 
-## 7. Giới hạn quyền và tác động của synthetic
+## 7. Limiting Privileges and Impact of Synthetic Checks
 
-Synthetic dùng production là một hoạt động có thật: nó có thể tạo phiên, sự kiện, email hoặc dữ liệu ứng dụng. Cần thiết kế để hoạt động đó an toàn và dễ nhận biết.
+Synthetic tests against production are real operations: they can create sessions, events, emails, or application records. Design them to be safe and recognizable.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-- Tài khoản tổng hợp có quyền tối thiểu và không gắn với tài nguyên người dùng thật.
-- Thao tác tại ứng dụng là chỉ đọc hoặc có khả năng dọn rõ ràng.
-- Giới hạn tần suất, số lần thử lại và số phiên đồng thời.
-- Lưu thông tin xác thực trong kho phù hợp; có quy trình luân chuyển và thu hồi.
-- Che mật khẩu, OTP, token, cookie và code khỏi log, video hoặc ảnh kiểm thử.
-- Giới hạn quyền truy cập hệ thống chạy trình duyệt và artifact của nó.
-- Phân biệt lưu lượng synthetic trong phân tích mà không loại nó khỏi mọi cơ chế bảo vệ.
+- Synthetic accounts have least privilege and are isolated from real user resources.
+- Application actions are read-only or have explicit cleanup capability.
+- Rate-limit runs, retries, and concurrent sessions.
+- Store credentials in an appropriate vault; maintain rotation and revocation processes.
+- Redact passwords, OTPs, tokens, cookies, and codes from test logs, videos, or screenshots.
+- Restrict access to browser runner systems and their artifacts.
+- Distinguish synthetic traffic in analytics without exempting it from all protections.
 
-Nếu hệ thống phát hiện tự động hóa hoặc chặn một địa chỉ kiểm thử, phải đánh giá mục đích bài kiểm tra. Một ngoại lệ có thể cần thiết trong phạm vi hẹp, nhưng synthetic đã bỏ qua WAF hoặc chính sách rủi ro không còn đại diện đầy đủ cho người dùng đi qua các kiểm soát đó.
+If automation detection blocks a test source, evaluate the test's purpose. A narrow exception may be needed, but synthetic runs bypassing WAF or risk policies no longer fully represent users crossing those controls.
 
-## 8. Chọn tần suất, vị trí và timeout
+## 8. Choosing Frequency, Locations, and Timeouts
 
-### 8.1. Không dùng cùng tần suất cho mọi lớp
+### 8.1. Do Not Use the Same Frequency for Every Layer
 
-Health probe thường nhẹ và phục vụ phản ứng nhanh ở cấp instance. Hành trình đăng nhập có thể tiêu thụ tài nguyên, liên quan IdP ngoài và tạo dữ liệu nên cần tần suất khác.
+Health probes are typically lightweight for fast instance-level reactions. Login journeys consume more resources, touch external IdPs, and create records, so they need different cadences.
 
-Một thiết kế minh họa:
+An illustrative design:
 
-| Lớp | Tần suất ví dụ | Mục đích |
+| Layer | Example frequency | Purpose |
 |---|---|---|
-| Probe instance | Theo chu kỳ ngắn phù hợp nền tảng | Điều khiển vòng đời và tập nhận lưu lượng |
-| Kiểm tra đường công khai nhẹ | Mỗi phút | Phát hiện DNS/TLS/định tuyến lỗi |
-| Đăng nhập OIDC tổng hợp | Mỗi vài phút | Kiểm tra đường quan trọng đến ứng dụng |
-| Ca MFA/federation bổ sung | Theo chu kỳ phù hợp chi phí và rủi ro | Bao phủ các phụ thuộc đặc biệt |
-| Kiểm tra thiết bị hoặc trải nghiệm thủ công | Theo lịch và sau thay đổi liên quan | Bao phủ tương tác không tự động hóa đủ sát |
+| Instance probes | Short interval per platform | Lifecycle control and traffic admission |
+| Lightweight public-path check | Every minute | Detect DNS/TLS/routing failures |
+| Synthetic OIDC login | Every few minutes | Test critical path to application |
+| Extra MFA/federation cases | Cadence matching cost and risk | Cover specialized dependencies |
+| Device or manual experience checks | Scheduled and after related changes | Cover interactions not closely automatable |
 
-Các giá trị này chỉ minh họa. Tần suất thực phải dựa trên thời gian phát hiện mong muốn, tác động, hạn mức và khả năng vận hành.
+These values are illustrative only. Real frequencies must reflect desired detection time, impact, quotas, and operational capacity.
 
-### 8.2. Đo từ nơi người dùng và client sử dụng
+### 8.2. Measure from Where Users and Clients Operate
 
-Kiểm tra từ cùng mạng nội bộ với Keycloak không phát hiện hết lỗi Internet, DNS của khu vực, tuyến đối tác hoặc proxy doanh nghiệp. Với dịch vụ quan trọng, cân nhắc nhiều vị trí quan sát đại diện.
+Testing from the same internal network as Keycloak misses Internet failures, regional DNS issues, partner routes, or corporate proxies. For critical services, consider multiple representative vantage points.
 
-Phân biệt lỗi chỉ xuất hiện ở một vị trí với lỗi toàn dịch vụ. Đồng thời kiểm tra sức khỏe của hệ thống chạy synthetic; một runner mất mạng không đồng nghĩa Keycloak đã hỏng với mọi người dùng.
+Distinguish single-location failures from whole-service failures. Also monitor the health of the synthetic runner itself; a runner losing network access does not mean Keycloak is down for everyone.
 
-### 8.3. Timeout phải giúp định vị lỗi
+### 8.3. Timeouts Must Help Localize Failures
 
-Đặt giới hạn theo từng bước và cho toàn hành trình. Nếu chỉ có một timeout tổng dài, báo cáo khó phân biệt chờ IdP với chờ callback của ứng dụng.
+Set per-step limits as well as overall journey limits. A single long total timeout makes reports unable to distinguish IdP waits from application callback waits.
 
-Ghi các thời lượng như phân giải tên, kết nối TLS, tải trang, hoàn tất bước xác thực, đổi code và gọi API trong phạm vi công cụ hỗ trợ. Không đưa thời gian người thử nghiệm chủ động chờ nhiều phút vào chỉ số độ trễ tự động mà không giải thích.
+Record durations for DNS resolution, TLS handshake, page load, authentication completion, code exchange, and API calls where tools support it. Do not feed minutes of deliberate human tester idle time into automated latency metrics without explanation.
 
-## 9. Định nghĩa chỉ số thành công một cách trung thực
+## 9. Defining Success Metrics Honestly
 
-Với một loại synthetic đã định:
+For a defined synthetic check type:
 
 ```text
-Tỷ lệ thành công
-  = số lần chạy hoàn tất mọi điều kiện bắt buộc
-    / số lần chạy đủ điều kiện đánh giá
+Success rate
+  = runs completing all mandatory conditions
+    / runs eligible for evaluation
 ```
 
-Phải công khai cách xác định “đủ điều kiện đánh giá”. Một lần không chạy vì runner lỗi nên được ghi là không có dữ liệu hoặc lỗi hệ thống kiểm tra, không tự động trở thành thành công. Một ca đang tắt cũng không cung cấp bằng chứng dịch vụ hoạt động.
+Explicitly document how “eligible for evaluation” is defined. A run skipped due to runner failure should be recorded as missing data or test-system error, never automatically counted as success. A disabled check likewise provides no proof the service works.
 
-Tách kết quả ít nhất thành:
+Separate outcomes at minimum into:
 
-- Đạt toàn bộ điều kiện.
-- Không đạt, có bước lỗi xác định.
-- Không thể kết luận do công cụ, fixture hoặc thiếu dữ liệu.
+- Passed all conditions.
+- Failed at an identified step.
+- Inconclusive due to tooling, fixture, or missing data.
 
-Không gộp tùy tiện các ca khác nhau thành một tỷ lệ duy nhất. Nếu một client quan trọng luôn lỗi còn nhiều client thử nghiệm khác thành công, tỷ lệ trung bình có thể che tác động nghiêm trọng.
+Do not arbitrarily merge dissimilar checks into a single ratio. If one critical client always fails while many test clients pass, an average can hide severe impact.
 
-Synthetic cũng không tự thay thế chỉ số trải nghiệm người dùng thật. Nó lấy mẫu một số hành trình có điều kiện kiểm soát; lưu lượng thật cho thấy quy mô ảnh hưởng, nhóm thiết bị và hành vi ngoài những ca đó. Hai nguồn cần được xem cạnh nhau.
+Synthetic tests also do not replace real-user experience metrics. They sample controlled journeys; real traffic shows true impact scale, device mix, and behaviors beyond scripted cases. View both side by side.
 
-## 10. Thiết kế cảnh báo theo lớp
+## 10. Layered Alert Design
 
-Một chiến lược cảnh báo có thể kết hợp:
+An alerting strategy can combine:
 
-- Probe một node lỗi: xử lý ở cấp instance, theo chính sách nền tảng.
-- Nhiều node không sẵn sàng: cảnh báo hạ tầng và năng lực phục vụ.
-- Synthetic quan trọng lỗi liên tiếp hoặc lỗi từ nhiều vị trí: cảnh báo trải nghiệm dịch vụ.
-- Lưu lượng thật có tỷ lệ lỗi hoặc độ trễ vượt ngưỡng: đánh giá ảnh hưởng người dùng.
-- Không có kết quả synthetic đúng lịch: cảnh báo hệ thống quan sát.
+- Single-node probe failure: handled at instance level per platform policy.
+- Multiple nodes not ready: infrastructure and serving capacity alert.
+- Critical synthetic check failing consecutively or from multiple locations: service experience alert.
+- Real-traffic error rate or latency exceeding thresholds: user impact evaluation.
+- Missing scheduled synthetic results: observability system alert.
 
-Số lần lỗi liên tiếp và ngưỡng thời gian phải được chọn theo yêu cầu phát hiện và mức nhiễu chấp nhận được. Ví dụ, yêu cầu nhiều lần xác nhận giảm báo động do lỗi thoáng qua nhưng làm chậm phát hiện; không có một ngưỡng đúng cho mọi hệ thống.
+Consecutive failure counts and duration windows must reflect detection goals and acceptable noise. For instance, requiring multiple confirmations reduces transient flaps but delays detection; no single threshold fits every system.
 
-Thông báo nên có client/realm, vị trí chạy, bước thất bại, thời điểm bắt đầu, đường dẫn bằng chứng đã che dữ liệu và runbook. Không đính kèm token hoặc ảnh màn hình chứa thông tin xác thực.
+Notifications should include client/realm, runner location, failed step, start time, path to redacted evidence, and runbook. Do not attach tokens or screenshots containing credentials.
 
-### Không dùng synthetic để kích hoạt khởi động lại toàn cụm
+### Do Not Use Synthetic Checks to Trigger Cluster-Wide Restarts
 
-Một synthetic thất bại có thể do DNS, chứng chỉ, client, theme, IdP ngoài hoặc ứng dụng đích. Khởi động lại mọi node không giải quyết nhiều nguyên nhân này và có thể gây thêm gián đoạn.
+A synthetic failure may stem from DNS, certificates, clients, themes, external IdPs, or target apps. Restarting every node fixes few of these causes and adds disruption.
 
-Synthetic phù hợp để kích hoạt điều tra, dừng mở rộng một bản triển khai hoặc yêu cầu quyết định vận hành theo quy trình. Các hành động tự động mạnh hơn cần được thiết kế dựa trên nguyên nhân đủ xác định và mức hỗ trợ, thay vì liên kết trực tiếp “đăng nhập lỗi → restart”.
+Synthetic checks fit triggering investigation, halting rollouts, or prompting procedural operational decisions. Stronger automated actions require sufficiently proven causes and supported tooling, rather than a direct link “login failure → restart.”
 
-## 11. Ma trận định vị một số lỗi điển hình
+## 11. Matrix for Localizing Typical Failures
 
-| Health nội bộ | Synthetic | Dấu hiệu bổ sung | Hướng điều tra ban đầu |
+| Internal health | Synthetic | Additional symptoms | Initial investigation direction |
 |---|---|---|---|
-| Đạt | Không tải được URL | DNS/TLS lỗi | Hostname, chứng chỉ, mạng và proxy |
-| Đạt | Trang hiện nhưng form lỗi | Lỗi trình duyệt hoặc trường bị thiếu | Theme, script, form và chính sách nội dung |
-| Đạt | Người dùng nội bộ được, IdP ngoài lỗi | Timeout hoặc lỗi broker | Kết nối IdP, callback, metadata và liên kết |
-| Đạt | MFA không hoàn tất | Chỉ ca MFA lỗi | Chính sách flow, thiết bị, thời gian và fixture |
-| Đạt | Callback hoặc đổi code lỗi | Client/redirect/PKCE báo lỗi | Cấu hình client và xử lý giao thức tại ứng dụng |
-| Đạt | API từ chối token | Sai issuer/audience/khóa/quyền | Hợp đồng token, JWKS, mapper và cấu hình API |
-| Không đạt | Lỗi diện rộng | Nhiều instance cùng lỗi phụ thuộc | Cơ sở dữ liệu, tài nguyên hoặc phụ thuộc chung |
-| Đạt | Chỉ một runner lỗi | Runner không đến được nhiều dịch vụ | Hệ thống kiểm tra và tuyến mạng của runner |
-| Đạt | Synthetic đạt, người dùng thật lỗi | Chỉ một nhóm thiết bị/tenant bị ảnh hưởng | Độ bao phủ fixture, trình duyệt, realm và đường truy cập |
+| Pass | Cannot load URL | DNS/TLS errors | Hostname, certificate, network, and proxy |
+| Pass | Page renders but form fails | Browser errors or missing fields | Theme, scripts, form, and content policy |
+| Pass | Internal users pass, external IdP fails | Timeouts or broker errors | IdP connectivity, callback, metadata, and linking |
+| Pass | MFA does not complete | Only MFA case fails | Flow policy, device, time sync, and fixture |
+| Pass | Callback or code exchange fails | Client/redirect/PKCE errors | Client config and app protocol handling |
+| Pass | API rejects token | Wrong issuer/audience/key/permissions | Token contract, JWKS, mappers, and API config |
+| Fail | Widespread failures | Multiple instances hit same dependency error | Database, resources, or shared dependency |
+| Pass | Only one runner fails | Runner cannot reach multiple services | Runner system and runner network path |
+| Pass | Synthetic passes, real users fail | Only one device/tenant group affected | Fixture coverage, browsers, realms, and access path |
 
-Bảng chỉ định hướng điều tra; nó không đủ để kết luận nguyên nhân nếu thiếu bằng chứng. Giữ log kỹ thuật, user/admin events và số đo ứng dụng trong cùng khoảng thời gian để đối chiếu.
+The table guides investigation; it is insufficient to conclude root cause without evidence. Retain technical logs, user/admin events, and application metrics for the same window to cross-check.
 
-## 12. Ví dụ chính sách kiểm tra nhiều lớp
+## 12. Example Multi-Layer Testing Policy
 
-Mẫu sau là chính sách tự định nghĩa, không phải cấu hình Keycloak hay cấu hình sẵn của một nền tảng điều phối:
+The following template is organization-defined, not a Keycloak configuration or out-of-the-box orchestrator config:
 
 ```yaml
 identity_monitoring:
@@ -328,36 +328,36 @@ identity_monitoring:
     alert_on_missing-scheduled-results: true
 ```
 
-Chính sách thật cần bổ sung tần suất, timeout, ngưỡng cảnh báo, chủ sở hữu và quy trình quản lý fixture. Mọi ca phải có cách xác nhận tiền điều kiện, tránh chạy dưới một phiên ngẫu nhiên rồi kết luận đường xác thực mới đã đạt.
+A production policy must add frequencies, timeouts, alert thresholds, owners, and fixture management workflows. Every check must validate preconditions rather than running under an accidental session and declaring a fresh authentication path working.
 
-## 13. Kiểm chứng hệ thống giám sát bằng diễn tập
+## 13. Verifying Monitoring Through Drills
 
-Một hệ thống giám sát cũng cần được kiểm tra. Trong môi trường phù hợp, thử các lỗi có kiểm soát như:
+A monitoring system also needs testing. In an appropriate environment, simulate controlled failures such as:
 
-- Node chưa sẵn sàng hoặc tiến trình ngừng đáp ứng.
-- Lỗi DNS hoặc TLS trên đường kiểm tra thử nghiệm.
-- Client có redirect URI hoặc mapper sai.
-- IdP/LDAP thử nghiệm mất kết nối.
-- Theme thử nghiệm không hoàn tất được một bước.
-- API thử nghiệm từ chối audience hoặc khóa không đúng.
-- Runner dừng gửi kết quả.
+- A node unready or process unresponsive.
+- DNS or TLS error on a test path.
+- Client with wrong redirect URI or mapper.
+- Test IdP/LDAP disconnected.
+- Test theme failing to complete a step.
+- Test API rejecting wrong audience or key.
+- Runner stopping result delivery.
 
-Với mỗi lỗi, xác nhận lớp nào phát hiện, thời gian phát hiện, cảnh báo đến đâu, dữ liệu chẩn đoán có đủ và có bị tự động khởi động lại sai thành phần không.
+For each fault, confirm which layer detects it, detection latency, where alerts land, whether diagnostic data suffices, and whether the wrong component gets restarted automatically.
 
-Sau nâng cấp, di trú hostname, thay flow/MFA, đổi IdP hoặc luân chuyển khóa, chạy lại các hành trình chịu tác động. Một health check đạt sau thay đổi là tín hiệu cần thiết trong nhiều thiết kế, nhưng quyết định mở dịch vụ phải có thêm bằng chứng ở đúng lớp trải nghiệm.
+After upgrades, hostname migrations, flow/MFA changes, IdP swaps, or key rotations, rerun affected journeys. A passing health check after a change is necessary in many designs, but opening traffic requires evidence at the experience layer too.
 
-## 14. Tiêu chí của một thiết kế kiểm tra đầy đủ
+## 14. Criteria for a Complete Check Design
 
-Một thiết kế phù hợp cần đáp ứng:
+An adequate design satisfies:
 
-- Startup, liveness và readiness có vai trò cùng hành động rõ ràng.
-- Nội dung health thực tế đã được xác minh với phiên bản và cấu hình đang chạy.
-- Có kiểm tra đường công khai và từng instance theo mục đích riêng.
-- Các hành trình quan trọng đi đến ứng dụng hoặc tài nguyên được bảo vệ.
-- Đăng nhập mới, SSO, MFA, federation và SAML được bao phủ theo phạm vi sử dụng.
-- Tài khoản, bí mật, artifact và tác động của synthetic được kiểm soát.
-- Kết quả không xác định và dữ liệu mất được theo dõi riêng.
-- Cảnh báo hỗ trợ định vị lỗi và không biến mọi lỗi đăng nhập thành lệnh restart.
-- Dữ liệu tổng hợp được đối chiếu với trải nghiệm thật của người dùng.
+- Startup, liveness, and readiness have clear roles and actions.
+- Actual health check contents are verified against the running version and config.
+- Both public-path and per-instance checks exist with clear purposes.
+- Critical journeys reach the application or protected resource.
+- Fresh login, SSO, MFA, federation, and SAML are covered per usage scope.
+- Synthetic accounts, secrets, artifacts, and side effects are controlled.
+- Unknown results and missing data are tracked separately.
+- Alerts help localize failures and do not turn every login error into a restart command.
+- Synthetic data is cross-checked against real user experience.
 
-Health check cho biết một phần hệ thống đang ở trạng thái nào. Kiểm tra đăng nhập hoàn chỉnh cho biết một hành trình danh tính có thực hiện được hay không. Khi hai nguồn được thiết kế và diễn giải đúng, đội vận hành có thể phản ứng ở cấp instance mà vẫn nhìn thấy những lỗi chỉ xuất hiện ở điểm giao giữa Keycloak, người dùng và ứng dụng.
+Health checks tell you what state a part of the system is in. End-to-end login checks tell you whether an identity journey works. When both sources are designed and interpreted accurately, operations teams can react at the instance level while still seeing errors that surface only at the intersection between Keycloak, users, and applications.

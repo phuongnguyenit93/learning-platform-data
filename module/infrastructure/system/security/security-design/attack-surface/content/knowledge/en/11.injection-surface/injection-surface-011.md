@@ -1,159 +1,159 @@
-# Search query injection: kiểm kê và bảo vệ bề mặt truy vấn tìm kiếm
+# Search query injection: inventorying and protecting the search query surface
 
-**Search query injection** xảy ra khi dữ liệu do người dùng kiểm soát làm thay đổi cấu trúc hoặc ngữ nghĩa của truy vấn mà hệ thống gửi đến công cụ tìm kiếm. Truy vấn có thể được xử lý bởi SQL full-text search, Lucene, Elasticsearch, OpenSearch, Solr, MongoDB hoặc một bộ phân tích truy vấn riêng. Nếu ứng dụng ghép chuỗi đầu vào vào cú pháp truy vấn, người dùng có thể tác động đến toán tử, trường tìm kiếm, bộ lọc, phạm vi hoặc mức độ phức tạp của truy vấn ngoài ý định của ứng dụng.
+**Search query injection** occurs when user-controlled data alters the structure or semantics of queries sent to a search engine. Queries may be processed by SQL full-text search, Lucene, Elasticsearch, OpenSearch, Solr, MongoDB, or a custom query parser. If an application concatenates input strings into query syntax, users can influence operators, search fields, filters, scope, or query complexity beyond the application's intent.
 
-Khác với việc một từ khóa thông thường trả về nhiều kết quả, search query injection xảy ra ở ranh giới giữa **dữ liệu tìm kiếm** và **ngôn ngữ truy vấn**. Tác động không chỉ là truy cập trái phép. Truy vấn bị thay đổi có thể bỏ qua bộ lọc tenant, tìm kiếm trường không được phép, làm lộ tài liệu, thay đổi thứ tự hoặc phạm vi kết quả, tiêu tốn tài nguyên, gây lỗi parser hoặc làm sai lệch kết quả nghiệp vụ.
+Unlike an ordinary keyword matching many results, search query injection happens at the boundary between **search data** and the **query language**. Impact is not limited to unauthorized access. Altered queries can bypass tenant filters, search disallowed fields, expose documents, alter result ordering or scope, exhaust resources, trigger parser errors, or distort business results.
 
-Trong quản lý bề mặt tấn công, **search query injection surface** là tập hợp các điểm nhận truy vấn, chuyển đổi cú pháp, xây dựng query DSL, gọi search backend và trả kết quả. Inventory cần ghi nhận nguồn đầu vào, parser, API tìm kiếm, trường và toán tử được phép, bộ lọc quyền, giới hạn tài nguyên, dữ liệu trả về, log và owner. Phải theo dõi toàn bộ đường đi từ ô tìm kiếm hoặc API đến backend, bởi một hệ thống có thể có nhiều parser và nhiều lớp chuyển đổi.
+In attack surface management, the **search query injection surface** is the set of points accepting queries, translating syntax, building query DSLs, calling search backends, and returning results. The inventory must document input sources, parsers, search APIs, permitted fields and operators, permission filters, resource limits, returned data, logs, and owners. Trace the entire path from search boxes or APIs to the backend, as a system may contain multiple parsers and translation layers.
 
-## 1. Search query injection là gì?
+## 1. What is search query injection?
 
-Một chức năng tìm kiếm thường nhận từ khóa, bộ lọc, thứ tự sắp xếp và phân trang. Ứng dụng chuyển những giá trị này thành truy vấn cho backend. Nếu người dùng chỉ được cung cấp một từ khóa, ứng dụng nên coi nó là dữ liệu và đặt nó vào cấu trúc truy vấn đã định nghĩa. Rủi ro xuất hiện khi chuỗi đầu vào được nối vào một biểu thức tìm kiếm có cú pháp riêng và parser diễn giải các ký tự hoặc từ khóa do người dùng cung cấp thành toán tử.
+A search feature typically accepts keywords, filters, sort order, and pagination. The application translates these values into backend queries. When users are only meant to provide a keyword, the application should treat it strictly as data inside a predefined query structure. Risk arises when input strings are concatenated into an expression with its own syntax and a parser interprets user-supplied characters or keywords as operators.
 
-Ví dụ, ứng dụng muốn tìm cụm từ trong trường `title`. Thiết kế an toàn là tạo một truy vấn có cấu trúc, trong đó trường `title` được cố định bởi server và giá trị tìm kiếm được truyền như một tham số. Thiết kế rủi ro là tạo một chuỗi query language bằng cách nối tên trường, toán tử và đầu vào người dùng rồi gửi cho parser. Trong trường hợp thứ hai, đầu vào có thể thay đổi cấu trúc query.
+For instance, an application wants to search for phrases in the `title` field. The safe design builds a structured query where `title` is fixed by the server and the search term is passed as a parameter. The risky design builds a query-language string by concatenating field names, operators, and user input before sending it to a parser. In the latter case, input can alter query structure.
 
-### 1.1. Những dạng truy vấn thường gặp
+### 1.1. Common query types
 
-| Loại truy vấn | Ví dụ sử dụng | Ranh giới cần bảo vệ |
+| Query type | Example usage | Boundary to protect |
 |---|---|---|
-| Full-text search | Tìm bài viết, sản phẩm, tài liệu | Từ khóa không được trở thành cú pháp ngoài ý muốn |
-| Fielded search | Tìm theo `title`, `author`, `status` | Người dùng chỉ được chọn trường đã cho phép |
-| Boolean query | Kết hợp nhiều điều kiện AND/OR/NOT | Toán tử và độ sâu biểu thức phải được giới hạn |
-| Filter query | Lọc theo tenant, trạng thái, loại dữ liệu | Bộ lọc bảo mật phải do server kiểm soát |
-| Range query | Lọc theo ngày, giá hoặc số lượng | Kiểu, biên và miền giá trị phải được xác thực |
-| Wildcard/fuzzy/regex | Tìm gần đúng hoặc theo mẫu | Tránh truy vấn tốn tài nguyên và phạm vi quá rộng |
-| Facet/aggregation | Đếm theo nhóm, thống kê kết quả | Giới hạn trường, kích thước và dữ liệu tổng hợp |
-| Sort/highlight | Sắp xếp hoặc tô sáng kết quả | Trường và tùy chọn phải nằm trong allowlist |
+| Full-text search | Searching articles, products, documents | Keywords must not become unintended syntax |
+| Fielded search | Searching by `title`, `author`, `status` | Users may select only permitted fields |
+| Boolean query | Combining multiple `AND`/`OR`/`NOT` conditions | Operators and expression depth must be bounded |
+| Filter query | Filtering by tenant, status, data type | Security filters must be server-controlled |
+| Range query | Filtering by date, price, or quantity | Types, bounds, and domains must be validated |
+| Wildcard/fuzzy/regex | Approximate or pattern matching | Prevent resource-heavy queries and overly broad scope |
+| Facet/aggregation | Grouping counts, result statistics | Restrict fields, sizes, and aggregated data |
+| Sort/highlight | Sorting or highlighting results | Fields and options must be allowlisted |
 
-### 1.2. Search query injection khác SQL injection như thế nào?
+### 1.2. How search query injection differs from SQL injection
 
-SQL injection xảy ra khi đầu vào thay đổi cấu trúc câu lệnh SQL. Search query injection có thể xảy ra ở một parser khác, chẳng hạn cú pháp Lucene hoặc ngôn ngữ truy vấn full-text của cơ sở dữ liệu. Hai lỗi có thể xuất hiện cùng lúc nếu ứng dụng xây dựng câu SQL động để gọi hàm tìm kiếm.
+SQL injection occurs when input alters the structure of a SQL statement. Search query injection can occur in another parser, such as Lucene syntax or a database's full-text query language. Both flaws can occur simultaneously if an application builds dynamic SQL to call a search function.
 
-Parameterized SQL ngăn dữ liệu người dùng thay đổi cấu trúc câu lệnh SQL, nhưng không tự động biến chuỗi đầu vào thành văn bản thuần nếu giá trị đó tiếp tục được chuyển cho một full-text query parser. Ví dụ, tham số SQL an toàn vẫn có thể được diễn giải như cú pháp bởi hàm `to_tsquery` nếu ứng dụng cố ý truyền ngôn ngữ truy vấn. Cần bảo vệ cả ranh giới SQL lẫn ranh giới của search parser.
+Parameterized SQL prevents user data from altering SQL statement structure, yet does not automatically turn input strings into plain text if those values are subsequently passed to a full-text query parser. For example, a safely bound SQL parameter can still be interpreted as syntax by `to_tsquery` if the application intentionally supplies a query language. Protect both the SQL boundary and the search parser boundary.
 
-### 1.3. Phân biệt query injection với tìm kiếm nâng cao có chủ đích
+### 1.3. Distinguishing query injection from intentional advanced search
 
-Một sản phẩm có thể chủ động hỗ trợ cú pháp nâng cao như tìm theo trường, dấu ngoặc kép, toán tử hoặc biểu thức lọc. Đây không tự động là lỗ hổng. Rủi ro phát sinh khi ngôn ngữ được hỗ trợ không được giới hạn, không có kiểm tra quyền hoặc người dùng có thể tác động đến những trường và chức năng ngoài phạm vi được thiết kế.
+A product may deliberately support advanced syntax such as field search, phrase quotes, operators, or filter expressions. That is not automatically a vulnerability. Risk emerges when the supported language is unbounded, lacks permission checks, or allows users to target fields and features beyond the intended scope.
 
-Nếu cung cấp advanced search, cần công bố ngữ pháp, trường, toán tử, độ sâu và giới hạn rõ ràng. Parser nên tạo một biểu diễn trung gian có cấu trúc, sau đó server kiểm tra quyền và chuyển đổi sang backend query. Không nên chuyển nguyên văn chuỗi do người dùng nhập vào backend với quyền rộng.
+If providing advanced search, publish explicit grammars, fields, operators, depths, and limits. Parsers should produce a structured intermediate representation, after which the server enforces permissions and translates it into backend queries. Never forward raw user-entered strings straight to a backend with broad privileges.
 
-## 2. Vì sao cần kiểm kê bề mặt tìm kiếm?
+## 2. Why inventory the search surface?
 
-Tìm kiếm thường được dùng trên website công khai, cổng khách hàng, hệ thống nội bộ, kho tài liệu, CRM, log platform và dashboard vận hành. Một chức năng tìm kiếm có thể kết nối đến nhiều index hoặc database, mỗi nơi có schema và quyền truy cập khác nhau.
+Search is ubiquitous across public websites, customer portals, internal tools, document repositories, CRMs, log platforms, and operational dashboards. A single search feature may query multiple indexes or databases, each with distinct schemas and access rights.
 
-Kiểm kê giúp tổ chức:
+Inventorying helps organizations:
 
-- Nhận diện tất cả giao diện tìm kiếm trên web, API, ứng dụng nội bộ và tích hợp.
-- Xác định parser hoặc query language được sử dụng ở từng lớp.
-- Phân biệt từ khóa tự do với advanced query có cú pháp.
-- Giới hạn trường, toán tử, sort, aggregation và tính năng tốn tài nguyên.
-- Bảo đảm tenant, owner, classification và quyền truy cập được áp dụng phía server.
-- Phát hiện truy vấn có thể mở rộng phạm vi tìm kiếm hoặc bỏ qua bộ lọc bắt buộc.
-- Giảm nguy cơ lộ tài liệu, metadata, kết quả tổng hợp và thông tin nội bộ.
-- Theo dõi truy vấn bất thường, lỗi parser và thay đổi cấu hình backend.
+- Identify all search interfaces across web, APIs, internal tools, and integrations.
+- Determine the parser or query language used at each layer.
+- Distinguish plain keywords from syntax-bearing advanced queries.
+- Restrict fields, operators, sorting, aggregations, and expensive features.
+- Ensure tenant, owner, classification, and access permissions are enforced server-side.
+- Detect queries capable of expanding search scope or bypassing mandatory filters.
+- Reduce risks of leaking documents, metadata, aggregate counts, and internal info.
+- Monitor anomalous queries, parser errors, and backend configuration drift.
 
-Search backend có thể chứa dữ liệu được sao chép từ nhiều nguồn. Một tài liệu có thể bị xóa hoặc đổi quyền ở hệ thống gốc nhưng vẫn tồn tại trong index một khoảng thời gian. Do đó, đánh giá không chỉ xem query syntax mà còn cần xem đồng bộ quyền, freshness và cách kết quả được kiểm tra trước khi trả về.
+Search backends often hold data replicated from multiple sources. A document may be deleted or have its permissions revoked at the source system while still lingering temporarily in an index. Therefore, assessments must examine not only query syntax, but also permission synchronization, freshness, and pre-response access checks.
 
-## 3. Các điểm vào và nguồn phát hiện
+## 3. Entry points and discovery sources
 
-Không chỉ kiểm kê ô tìm kiếm trên website. Mọi API hoặc tác vụ có thể chuyển dữ liệu thành truy vấn đều nằm trong phạm vi.
+Do not inventory only website search boxes. Any API or job capable of turning data into queries is in scope.
 
-| Điểm vào | Ví dụ | Điều cần xác định |
+| Entry point | Example | What to identify |
 |---|---|---|
-| Web search box | Tìm sản phẩm, bài viết hoặc FAQ | Từ khóa, autocomplete, filter và sort |
-| Advanced search UI | Người dùng chọn trường và toán tử | Ngữ pháp được hỗ trợ và allowlist |
-| Search API | `GET /search` hoặc `POST /query` | Schema request, auth, tenant và query builder |
-| GraphQL filter | `where`, `filter`, `orderBy` | Độ sâu, trường và toán tử có thể chọn |
-| Admin console | Tìm người dùng, log hoặc cấu hình | Quyền đặc quyền và dữ liệu nhạy cảm |
-| Document portal | Tìm hợp đồng, hồ sơ hoặc tài liệu | ACL, phân loại và quyền theo tài liệu |
-| Log/observability | Tìm log, trace hoặc event | Quyền xem log và truy vấn regex/aggregation |
-| Database full-text | PostgreSQL, MySQL hoặc SQL Server | SQL parameterization và query parser riêng |
-| Search cluster | Elasticsearch, OpenSearch, Solr, Lucene | Query DSL, query string parser và index permission |
-| Background job | Tìm dữ liệu để đối soát hoặc xử lý batch | Nguồn truy vấn, service identity và giới hạn |
-| Third-party integration | CRM, SaaS hoặc search provider | Credential, scope và dữ liệu gửi ra ngoài |
+| Web search box | Searching products, articles, or FAQs | Keywords, autocomplete, filters, and sorting |
+| Advanced search UI | Users picking fields and operators | Supported grammar and allowlists |
+| Search API | `GET /search` or `POST /query` | Request schema, auth, tenant, and query builder |
+| GraphQL filters | `where`, `filter`, `orderBy` | Depth, selectable fields, and operators |
+| Admin console | Searching users, logs, or configs | Elevated privileges and sensitive data |
+| Document portal | Searching contracts, records, or files | ACLs, classifications, and document permissions |
+| Logs/observability | Searching logs, traces, or events | Log-viewing rights and regex/aggregation queries |
+| Database full-text | PostgreSQL, MySQL, or SQL Server | SQL parameterization and separate query parsers |
+| Search clusters | Elasticsearch, OpenSearch, Solr, Lucene | Query DSL, query string parsers, and index permissions |
+| Background jobs | Searching records for reconciliation or batch runs | Query source, service identity, and limits |
+| Third-party integrations | CRM, SaaS, or search providers | Credentials, scopes, and outbound data |
 
-### 3.1. Nguồn nội bộ
+### 3.1. Internal sources
 
-Thu thập từ API specification, repository, query builder, schema, search client, database function, index mapping, API gateway, service mesh, IAM và cấu hình backend. Rà soát cả nơi nhận request lẫn nơi tạo query cuối cùng. Một endpoint có thể gọi một service trung gian rồi service đó mới tạo truy vấn backend.
+Gather data from API specs, repositories, query builders, schemas, search clients, database functions, index mappings, API gateways, service meshes, IAM, and backend configs. Inspect both request receivers and final query builders. One endpoint may call an intermediary service that constructs the backend query.
 
-### 3.2. Quan sát runtime
+### 3.2. Runtime observation
 
-Access log, application log, tracing, query metrics và audit log có thể chỉ ra endpoint, backend, thời gian xử lý, lỗi parser và loại truy vấn. Dữ liệu log cần được làm sạch; không ghi nguyên văn truy vấn nếu có thể chứa thông tin cá nhân, bí mật hoặc dữ liệu nhạy cảm.
+Access logs, application logs, tracing, query metrics, and audit logs can reveal endpoints, backends, latencies, parser errors, and query patterns. Sanitize logged data; never log raw queries if they may contain personal information, secrets, or sensitive data.
 
-Không có truy vấn trong log không chứng minh tính năng không tồn tại. Chức năng có thể ít được dùng, chỉ xuất hiện trong tác vụ định kỳ hoặc được gọi từ một service khác. Đối chiếu với code, cấu hình và owner.
+Absence of queries in logs does not prove a feature does not exist. Functionality may be rarely used, triggered only in scheduled jobs, or invoked by another service. Cross-check against code, configuration, and owners.
 
-## 4. Các parser và query language cần nhận diện
+## 4. Parsers and query languages to identify
 
-Mỗi backend có quy tắc cú pháp riêng. Không dùng một hàm escape chung cho mọi loại truy vấn.
+Every backend has distinct syntactic rules. Never reuse one generic escape function across different query languages.
 
-| Công nghệ | Cơ chế tìm kiếm | Rủi ro cần xem xét |
+| Technology | Search mechanism | Risks to consider |
 |---|---|---|
-| Elasticsearch/OpenSearch | Query DSL dạng JSON và query string parser | Ghép chuỗi query, cho phép field/operator không cần thiết, wildcard hoặc regex quá rộng |
-| Apache Solr/Lucene | Lucene query syntax, eDisMax và parser khác | Ký tự đặc biệt, fielded query, local parameters và parser options |
-| PostgreSQL | Full-text search với `tsquery`/`tsvector` | Khác biệt giữa chuỗi ngôn ngữ truy vấn và văn bản tìm kiếm thông thường |
-| MySQL/SQL Server | Full-text search functions/operators | Ghép SQL động, cú pháp full-text và giới hạn parser |
-| MongoDB | Text search hoặc filter document | Xây dựng filter object từ input và quyền truy cập collection |
-| GraphQL | Filter/sort arguments được chuyển thành query backend | Field exposure, query depth, resolver authorization và chi phí truy vấn |
-| Search service riêng | Ngữ pháp hoặc DSL do ứng dụng định nghĩa | Parser tùy chỉnh, xử lý token, precedence và giới hạn biểu thức |
+| Elasticsearch/OpenSearch | JSON Query DSL and query string parser | String concatenation, exposing unnecessary fields/operators, overly broad wildcards or regexes |
+| Apache Solr/Lucene | Lucene query syntax, eDisMax, and other parsers | Special characters, fielded queries, local parameters, and parser options |
+| PostgreSQL | Full-text search via `tsquery`/`tsvector` | Distinction between query-language strings and plain search text |
+| MySQL/SQL Server | Full-text search functions/operators | Dynamic SQL concatenation, full-text syntax, and parser limits |
+| MongoDB | Text search or document filters | Building filter objects from input and collection access permissions |
+| GraphQL | Filter/sort arguments mapped to backend queries | Field exposure, query depth, resolver authorization, and query cost |
+| Custom search service | Application-defined grammar or DSL | Custom parsers, tokenization, precedence, and expression limits |
 
 ### 4.1. Lucene query syntax
 
-Lucene query parser có thể hỗ trợ các thành phần như field, cụm từ, Boolean operator, range, wildcard, fuzzy và regex tùy parser/configuration. Nếu ứng dụng muốn người dùng tìm một chuỗi văn bản đơn giản nhưng gửi trực tiếp chuỗi đó vào query-string parser, các ký tự cú pháp có thể làm thay đổi ý nghĩa tìm kiếm.
+Lucene query parsers can support fields, phrases, Boolean operators, ranges, wildcards, fuzzy matching, and regexes depending on parser/configuration. If an application intends users to search simple text yet feeds their string straight into a query-string parser, syntactic characters can alter search semantics.
 
-Biện pháp phù hợp phụ thuộc mục đích:
+Appropriate controls depend on intent:
 
-- Với tìm kiếm từ khóa thông thường, dùng API dạng term/match hoặc cấu trúc query không diễn giải chuỗi thành ngôn ngữ nâng cao.
-- Nếu buộc phải dùng query-string parser, escape theo đúng parser và phiên bản, giới hạn trường, toán tử và tính năng được phép.
-- Không cho phép người dùng tự chọn field nội bộ hoặc trường chứa dữ liệu nhạy cảm.
-- Giới hạn wildcard, fuzzy, regex, range và độ phức tạp biểu thức.
+- For ordinary keyword search, use term/match APIs or query structures that do not interpret strings as an advanced query language.
+- If a query-string parser is required, escape per the exact parser and version, and restrict permitted fields, operators, and features.
+- Never allow users to target internal fields or sensitive data fields.
+- Bound wildcards, fuzzy searches, regexes, ranges, and expression complexity.
 
-Không tự viết hàm escape bằng cách thay thế một vài ký tự theo phỏng đoán. Cần dùng thư viện hoặc API chính thức phù hợp với parser và kiểm thử các trường hợp mã hóa, Unicode và ký tự đặc biệt.
+Do not write guesswork escape functions replacing only a few characters. Use official libraries or APIs matching the parser and test encodings, Unicode, and special characters.
 
-### 4.2. Elasticsearch và OpenSearch
+### 4.2. Elasticsearch and OpenSearch
 
-Query DSL dạng JSON cho phép server xây dựng cấu trúc `match`, `term`, `bool`, `filter` hoặc các truy vấn khác. Nên dùng client library hoặc builder API để tạo đối tượng truy vấn, không nối chuỗi JSON hoặc query DSL bằng dữ liệu người dùng.
+JSON Query DSL lets the server build `match`, `term`, `bool`, `filter`, or other structured queries. Use client libraries or builder APIs to construct query objects rather than concatenating JSON or Query DSL strings with user data.
 
-Query-string parser là một tính năng khác, có thể diễn giải cú pháp trường, toán tử và ký tự đặc biệt. Nếu sản phẩm không cần advanced search, ưu tiên query DSL có cấu trúc. Nếu có advanced search, cần giới hạn field, parser options, wildcard/regex, số clause, thời gian và kết quả.
+Query-string parsers are a separate feature capable of interpreting field syntax, operators, and special characters. If the product needs no advanced search, favor structured Query DSL. If advanced search is offered, restrict fields, parser options, wildcards/regexes, clause counts, timeouts, and results.
 
 ### 4.3. SQL full-text search
 
-Parameterized SQL bảo vệ cấu trúc SQL, nhưng hàm full-text có thể nhận một ngôn ngữ truy vấn riêng. Ví dụ PostgreSQL phân biệt `to_tsquery` với các hàm chuyển văn bản thông thường như `plainto_tsquery` hoặc `websearch_to_tsquery`. Chọn hàm theo mục đích sản phẩm và không đưa chuỗi không tin cậy vào query language khi người dùng chỉ cần tìm văn bản.
+Parameterized SQL protects SQL structure, yet full-text functions may accept a separate query language. For instance, PostgreSQL distinguishes `to_tsquery` from plain-text functions like `plainto_tsquery` or `websearch_to_tsquery`. Select functions matching product intent and never feed untrusted strings into a query language when users only need plain text search.
 
-Nếu cần xây dựng câu SQL động cho tên cột, thứ tự sắp xếp hoặc tên bảng, parameter binding thường không áp dụng trực tiếp cho identifier. Dùng allowlist cố định cho identifier và parameterize giá trị. Không để người dùng truyền trực tiếp đoạn SQL hoặc fragment full-text vào query nếu chưa có parser và chính sách riêng.
+If building dynamic SQL for column names, sort orders, or table names, parameter binding typically does not apply directly to identifiers. Use fixed allowlists for identifiers and parameterize values. Never let users pass raw SQL fragments or full-text query fragments without a dedicated parser and policy.
 
-## 5. Ranh giới giữa input, parser và backend query
+## 5. Boundaries between input, parser, and backend query
 
-Để xác định rủi ro, hãy theo dõi dữ liệu qua từng bước:
+To identify risks, trace data across each step:
 
 ```mermaid
 flowchart LR
-    USER[Người dùng / client] --> INPUT[Search API hoặc UI]
-    INPUT --> VALIDATE[Validate schema và quyền]
-    VALIDATE --> PARSER[Parser hoặc query builder]
-    POLICY[Policy: tenant, ACL, field allowlist] --> BUILDER[Query builder phía server]
+    USER[User / client] --> INPUT[Search API or UI]
+    INPUT --> VALIDATE[Validate schema and permissions]
+    VALIDATE --> PARSER[Parser or query builder]
+    POLICY[Policy: tenant, ACL, field allowlist] --> BUILDER[Server-side query builder]
     PARSER --> BUILDER
     BUILDER --> BACKEND[Search engine / database]
-    BACKEND --> RESULTS[Kết quả tìm kiếm]
-    RESULTS --> FILTER[Kiểm tra quyền và data minimization]
-    FILTER --> RESPONSE[Response API]
+    BACKEND --> RESULTS[Search results]
+    RESULTS --> FILTER[Check permissions and data minimization]
+    FILTER --> RESPONSE[API response]
     BACKEND --> OBS[Metrics / audit / trace]
 ```
 
-Luồng an toàn nên tách rõ:
+A safe pipeline clearly separates:
 
-1. **Raw input:** dữ liệu người dùng gửi, chưa được tin cậy.
-2. **Validated search intent:** từ khóa, bộ lọc, sort và phân trang đã được xác thực theo schema.
-3. **Authorized query model:** biểu diễn truy vấn có cấu trúc, đã gắn bộ lọc quyền và giới hạn.
-4. **Backend query:** cấu trúc được tạo bởi server/client library, không phải chuỗi tùy ý từ người dùng.
-5. **Authorized result:** kết quả được kiểm tra quyền và trường được phép trước khi trả về.
+1. **Raw input:** user-sent data, untrusted.
+2. **Validated search intent:** keywords, filters, sorting, and pagination validated against schema.
+3. **Authorized query model:** structured query representation with attached permission filters and limits.
+4. **Backend query:** structure constructed by server/client libraries, not arbitrary user strings.
+5. **Authorized result:** results checked for permissions and allowed fields prior to returning.
 
-Không để input của người dùng ghi đè bộ lọc tenant, owner, visibility hoặc classification. Bộ lọc bảo mật phải được tạo từ danh tính đã xác thực và policy phía server, không lấy từ query parameter mà client có thể sửa.
+Never let user input overwrite tenant, owner, visibility, or classification filters. Security filters must originate from verified identity and server-side policy, not client-modifiable query parameters.
 
-## 6. Xây dựng truy vấn an toàn
+## 6. Safe query construction
 
-### 6.1. Ưu tiên query builder và API có cấu trúc
+### 6.1. Prefer query builders and structured APIs
 
-Với tìm kiếm thông thường, dùng API nhận giá trị riêng cho từ khóa và cấu trúc query. Ví dụ minh họa Elasticsearch Query DSL:
+For standard search, use APIs accepting separate values for keywords and query structure. Illustrative Elasticsearch Query DSL example:
 
 ```json
 {
@@ -186,143 +186,143 @@ Với tìm kiếm thông thường, dùng API nhận giá trị riêng cho từ 
 }
 ```
 
-Trong ứng dụng thật, `tenant_id` phải được lấy từ context danh tính đã xác thực và policy phía server, không nhận từ giá trị client tự khai báo. Tên trường, số kết quả và cấu trúc filter cần do server kiểm soát. Ví dụ JSON trên minh họa cấu trúc, không phải chuỗi cần nối thủ công.
+In a real application, `tenant_id` must come from the authenticated identity context and server-side policy rather than client-asserted values. Field names, result counts, and filter structure must be server-controlled. This JSON illustrates structure, not a template for manual string concatenation.
 
-### 6.2. Tách dữ liệu khỏi cú pháp
+### 6.2. Separate data from syntax
 
-- Dùng parameter binding cho giá trị SQL.
-- Dùng client library hoặc query builder cho Query DSL.
-- Với từ khóa tự do, chọn API phân tích văn bản thay vì parser ngôn ngữ truy vấn.
-- Với advanced search, parse thành AST hoặc biểu diễn trung gian có cấu trúc.
-- Chuyển AST sang backend query sau khi kiểm tra trường, toán tử và quyền.
-- Không cho người dùng cung cấp JSON DSL tùy ý nếu backend có quyền truy cập rộng.
+- Use parameter binding for SQL values.
+- Use client libraries or query builders for Query DSL.
+- For free-text keywords, choose plain-text analysis APIs over query-language parsers.
+- For advanced search, parse into an AST or structured intermediate representation.
+- Translate the AST into backend queries only after validating fields, operators, and permissions.
+- Never allow users to submit arbitrary JSON DSL if the backend holds broad access rights.
 
-Parameterization chỉ bảo vệ ranh giới mà nó được thiết kế cho. Một giá trị đã được parameterize trong SQL vẫn có thể bị diễn giải bởi full-text parser ở bước sau. Từng parser cần có cách xử lý riêng.
+Parameterization protects only the boundary it was designed for. A value safely parameterized in SQL can still be interpreted by a downstream full-text parser. Each parser needs its own handling.
 
-### 6.3. Allowlist trường và toán tử
+### 6.3. Allowlist fields and operators
 
-Nếu người dùng được chọn trường tìm kiếm hoặc sort, ánh xạ tên hiển thị sang identifier cố định phía server. Ví dụ `date` có thể ánh xạ đến `created_at`, còn `name` ánh xạ đến `display_name`. Không chấp nhận tên trường backend tùy ý.
+If users can pick search or sort fields, map display names to fixed server-side identifiers. For example, `date` maps to `created_at`, and `name` maps to `display_name`. Never accept arbitrary backend field names.
 
-Tương tự, giới hạn toán tử theo từng kiểu dữ liệu. Trường ngày có thể cho phép range; trường văn bản có thể cho phép match; trường nhạy cảm có thể không được tìm kiếm hoặc chỉ được tìm qua một chức năng chuyên biệt. Không cho phép wildcard hoặc regex trên mọi trường theo mặc định.
+Similarly, restrict operators per data type. Date fields may allow ranges; text fields may allow matches; sensitive fields may be non-searchable or restricted to dedicated features. Never enable wildcards or regexes across all fields by default.
 
-### 6.4. Advanced search cần ngữ pháp giới hạn
+### 6.4. Advanced search requires bounded grammars
 
-Nếu sản phẩm hỗ trợ Boolean query hoặc fielded search, xây dựng grammar nhỏ, có giới hạn:
+If the product supports Boolean queries or fielded search, build a small, bounded grammar:
 
-- Danh sách field và operator được phép.
-- Độ sâu lồng nhau và số điều kiện tối đa.
-- Số từ khóa, độ dài token và kích thước request.
-- Quy tắc quote, escape, Unicode và ký tự điều khiển.
-- Các tính năng bị cấm như truy vấn regex tùy ý hoặc wildcard đầu chuỗi nếu không cần.
-- Thông báo lỗi parser không tiết lộ nội bộ.
+- Permitted fields and operators list.
+- Maximum nesting depth and clause count.
+- Keyword count, token length, and request size limits.
+- Quote, escape, Unicode, and control-character rules.
+- Disabled features such as arbitrary regexes or leading wildcards when unneeded.
+- Parser error messages that do not leak internals.
 
-Parser nên tạo AST rồi áp dụng authorization trên từng node. Không chỉ lọc chuỗi bằng regex để loại bỏ vài từ khóa; cách đó dễ bỏ sót biến thể cú pháp hoặc tạo khác biệt giữa parser ở gateway và backend.
+Parsers should generate an AST and enforce authorization on every node. Do not simply strip a few keywords via regex; doing so easily misses syntactic variants or creates discrepancies between gateway and backend parsers.
 
-## 7. Authorization và bảo vệ dữ liệu tìm kiếm
+## 7. Authorization and protecting search data
 
-Một query hợp lệ về cú pháp vẫn có thể truy cập dữ liệu ngoài quyền. Search backend thường tập trung dữ liệu từ nhiều nguồn, nên bộ lọc quyền cần được áp dụng ở cấp tài liệu và tenant.
+A syntactically valid query can still access unauthorized data. Search backends often aggregate data from multiple sources, making document- and tenant-level permission filters essential.
 
 ### 7.1. Tenant isolation
 
-Tenant ID phải được xác định từ danh tính hoặc ngữ cảnh đã xác minh. Server thêm filter tenant vào query ở vị trí không thể bị ghi đè bởi input. Không tin `tenant_id`, `organization`, `owner` hoặc `visibility` do client gửi nếu các trường đó quyết định phạm vi truy cập.
+Tenant ID must be determined from verified identity or context. The server injects the tenant filter into the query in an un-overridable position. Never trust client-sent `tenant_id`, `organization`, `owner`, or `visibility` if those fields define access scope.
 
-Nếu dùng index riêng cho từng tenant, vẫn cần kiểm tra routing, index alias, credential và đường truy cập trực tiếp. Tách index không tự bảo đảm mọi API đều định tuyến đúng tenant.
+Even with per-tenant indexes, check routing, index aliases, credentials, and direct access paths. Index separation alone does not guarantee every API routes tenants correctly.
 
-### 7.2. Document-level và field-level authorization
+### 7.2. Document-level and field-level authorization
 
-Một người có thể được phép tìm một tài liệu nhưng không được xem mọi trường trong tài liệu đó. Cần xác định quyền theo tài liệu, nhóm, owner, classification và field. Nếu backend hỗ trợ document-level hoặc field-level security, cấu hình phải được kiểm tra cùng query service identity.
+A user may be permitted to search a document yet barred from viewing every field inside it. Define permissions by document, group, owner, classification, and field. If the backend supports document-level or field-level security, verify its config alongside the query service identity.
 
-Không dựa vào việc giao diện ẩn một trường. Response mapper cần chỉ trả những trường được phép. Highlight, snippet, aggregation, facet và count cũng có thể tiết lộ nội dung hoặc sự tồn tại của dữ liệu bị hạn chế.
+Do not rely on the UI hiding fields. Response mappers must return only permitted fields. Highlights, snippets, aggregations, facets, and counts can also disclose content or existence of restricted data.
 
-### 7.3. Kết quả và aggregation
+### 7.3. Results and aggregations
 
-Aggregation có thể làm lộ thông tin ngay cả khi không trả tài liệu gốc. Ví dụ, số lượng kết quả theo nhóm nhỏ hoặc facet có thể tiết lộ sự hiện diện của một nhóm người hoặc trạng thái nhạy cảm. Áp dụng policy cho aggregation, giới hạn kích thước bucket và cân nhắc ngưỡng tối thiểu khi dữ liệu có thể nhận dạng.
+Aggregations can leak information even without returning underlying documents. For example, small bucket counts or facets can reveal the presence of sensitive groups or statuses. Enforce policies on aggregations, bound bucket sizes, and consider minimum thresholds where data may be identifying.
 
-### 7.4. Quyền của search service identity
+### 7.4. Search service identity privileges
 
-Credential mà ứng dụng dùng để gọi search backend thường có quyền đọc nhiều index. Cần cấp quyền tối thiểu theo index, alias và thao tác; tách credential theo dịch vụ hoặc miền tin cậy khi phù hợp. Nếu backend hỗ trợ document-level security, không bỏ qua nó chỉ vì ứng dụng có filter ở tầng API.
+Credentials used by applications to call search backends often hold read access across multiple indexes. Grant least privilege per index, alias, and operation; separate credentials across services or trust zones where appropriate. If the backend supports document-level security, do not bypass it merely because the API layer adds filters.
 
-## 8. Giới hạn độ phức tạp và nguy cơ cạn kiệt tài nguyên
+## 8. Complexity limits and resource exhaustion risks
 
-Một query có thể hợp lệ nhưng quá tốn kém. Wildcard rộng, regex phức tạp, fuzzy search, nhiều clause, aggregation lớn, sort trên trường không có index phù hợp hoặc phân trang quá sâu có thể làm tăng CPU, bộ nhớ và độ trễ.
+A valid query can still be prohibitively expensive. Broad wildcards, complex regexes, fuzzy searches, numerous clauses, large aggregations, sorts on unindexed fields, or deep pagination can spike CPU, memory, and latency.
 
-Các giới hạn nên xem xét:
+Limits to consider:
 
-- Độ dài từ khóa và tổng kích thước request.
-- Số điều kiện, số clause và độ sâu AST.
-- Số field được tìm kiếm và số sort key.
-- Wildcard, fuzzy, regex và range query.
-- Số bucket aggregation, facet và kích thước response.
-- Kích thước trang, giới hạn `from/size` hoặc cơ chế pagination phù hợp.
-- Timeout, cancellation, concurrency và rate limit theo caller/tenant.
-- Quota cho export hoặc truy vấn báo cáo nặng.
+- Keyword length and total request size.
+- Condition count, clause count, and AST depth.
+- Number of searched fields and sort keys.
+- Wildcard, fuzzy, regex, and range queries.
+- Aggregation bucket counts, facets, and response size.
+- Page size, `from/size` caps, or appropriate pagination mechanisms.
+- Timeouts, cancellation, concurrency, and rate limits per caller/tenant.
+- Quotas for exports or heavy reporting queries.
 
-Không chỉ dựa vào timeout ở client. Backend, gateway và worker cần có giới hạn phù hợp để query không tiếp tục tiêu thụ tài nguyên sau khi client đã ngắt kết nối. Theo dõi query latency, rejected query, queue depth và resource utilization để điều chỉnh ngưỡng.
+Do not rely solely on client timeouts. Backends, gateways, and workers must enforce bounds so queries do not continue consuming resources after client disconnects. Track query latency, rejected queries, queue depth, and resource utilization to tune thresholds.
 
-## 9. Error handling, logging và giám sát
+## 9. Error handling, logging, and monitoring
 
-Thông báo lỗi parser nên giúp client sửa request mà không tiết lộ schema nội bộ, index name, cluster topology, query backend đầy đủ hoặc stack trace. Dùng mã lỗi ổn định và request ID để liên kết với log nội bộ.
+Parser error messages should help clients fix requests without disclosing internal schemas, index names, cluster topology, full backend queries, or stack traces. Use stable error codes and request IDs tied to internal logs.
 
-Log có thể ghi nhận:
+Logs may record:
 
-- Endpoint, service, tenant đã xác minh và caller identity phù hợp.
-- Backend/index alias và loại truy vấn ở mức cần thiết.
-- Thời gian xử lý, số kết quả, số clause hoặc loại tính năng được dùng.
-- Error category, status, timeout và request ID.
-- Quyết định authorization và policy version.
-- Dấu hiệu query bị từ chối do vượt giới hạn.
+- Endpoint, service, verified tenant, and appropriate caller identity.
+- Backend/index alias and query type at an appropriate level.
+- Processing duration, result count, clause count, or feature types used.
+- Error category, status, timeout, and request ID.
+- Authorization decisions and policy version.
+- Indicators when queries are rejected for exceeding limits.
 
-Không ghi token, secret hoặc toàn bộ query nếu query có thể chứa thông tin cá nhân, nội dung tìm kiếm nhạy cảm hoặc dữ liệu độc quyền. Nếu cần lưu query để điều tra, áp dụng masking, sampling, phân quyền và thời hạn lưu giữ.
+Never log tokens, secrets, or entire queries if queries may contain personal data, sensitive search terms, or proprietary data. If query logging is needed for investigations, apply masking, sampling, access controls, and retention limits.
 
-Các tín hiệu cần theo dõi:
+Signals to watch:
 
-- Tỷ lệ query lỗi parser hoặc bị từ chối tăng bất thường.
-- Caller liên tục thử field hoặc operator ngoài allowlist.
-- Query latency, timeout và resource usage tăng đột biến.
-- Một tenant tạo lượng truy vấn hoặc aggregation bất thường.
-- Kết quả trả về có tài liệu ngoài tenant hoặc classification.
-- Thay đổi index mapping, alias, analyzer hoặc query policy.
-- Tài khoản dịch vụ tìm kiếm truy cập index ngoài phạm vi.
+- Unusual spikes in parser errors or rejected queries.
+- Callers repeatedly probing fields or operators outside allowlists.
+- Sudden spikes in query latency, timeouts, and resource usage.
+- A tenant generating abnormal query or aggregation volumes.
+- Returned results containing out-of-tenant or out-of-classification documents.
+- Changes to index mappings, aliases, analyzers, or query policies.
+- Search service accounts accessing out-of-scope indexes.
 
-## 10. Ưu tiên phát hiện cần xử lý
+## 10. Prioritizing findings for remediation
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential impact | Initial remediation direction |
 |---|---|---|
-| Nối input trực tiếp vào query string | Người dùng có thể thay đổi cú pháp và phạm vi truy vấn | Dùng query builder hoặc parser có allowlist |
-| Cho phép gửi DSL/JSON tùy ý | Caller có thể chọn field, filter hoặc tính năng ngoài dự kiến | Chấp nhận schema tìm kiếm giới hạn và tạo query phía server |
-| Bộ lọc tenant lấy từ client | Có thể tìm dữ liệu tenant khác | Lấy tenant từ identity context và áp dụng filter bất biến |
-| SQL parameterized nhưng full-text parser nhận query language tùy ý | Có thể thay đổi semantics của tìm kiếm | Chọn API plain-text hoặc parser giới hạn riêng |
-| Cho phép field và operator tùy ý | Lộ trường nhạy cảm hoặc truy vấn quá rộng | Field/operator allowlist theo role và kiểu dữ liệu |
-| Wildcard/regex/fuzzy không giới hạn | Cạn kiệt tài nguyên hoặc làm chậm backend | Tắt hoặc giới hạn độ dài, độ sâu, timeout và quota |
-| Aggregation/facet bỏ qua ACL | Tiết lộ số lượng hoặc metadata của dữ liệu hạn chế | Áp dụng policy trước aggregation và giới hạn bucket |
-| Search service credential quá rộng | Lỗi ở một API có thể đọc nhiều index | Thu hẹp quyền index và tách credential |
-| Error response tiết lộ query/index/stack trace | Hỗ trợ dò cấu trúc nội bộ | Chuẩn hóa lỗi và giữ chi tiết trong log bảo vệ |
-| Index không cập nhật quyền kịp thời | Người dùng có thể thấy tài liệu đã bị thu hồi quyền | Đồng bộ ACL, kiểm tra quyền khi trả kết quả và theo dõi độ trễ |
+| Input concatenated directly into query strings | Users alter query syntax and scope | Use query builders or allowlist-backed parsers |
+| Allowing arbitrary DSL/JSON submission | Callers select unintended fields, filters, or features | Accept a narrow search schema and build queries server-side |
+| Tenant filter taken from client | Cross-tenant data searching | Derive tenant from identity context and apply immutable filter |
+| SQL parameterized yet full-text parser takes arbitrary query language | Alters search semantics | Choose plain-text APIs or separate bounded parsers |
+| Arbitrary fields and operators permitted | Sensitive field exposure or overly broad queries | Field/operator allowlists by role and data type |
+| Unbounded wildcards/regexes/fuzzy queries | Resource exhaustion or backend slowdown | Disable or bound length, depth, timeouts, and quotas |
+| Aggregations/facets bypass ACLs | Leaks counts or metadata of restricted data | Apply policies pre-aggregation and cap buckets |
+| Overbroad search service credentials | Flaw in one API exposes multiple indexes | Narrow index privileges and split credentials |
+| Error responses disclose query/index/stack trace | Aids internal structure probing | Normalize errors and keep details in protected logs |
+| Index ACLs lag behind source updates | Users see documents whose access was revoked | Sync ACLs, verify permissions on response, and monitor lag |
 
-Ưu tiên cao khi query có thể bỏ qua tenant/ACL, tìm trường nhạy cảm, truy cập index rộng hoặc gây tải lớn trên dịch vụ dùng chung. Một parser hỗ trợ cú pháp nâng cao không tự động là lỗ hổng nếu grammar, quyền và giới hạn được kiểm soát đúng.
+Prioritize highly when queries can bypass tenant/ACLs, search sensitive fields, reach broad indexes, or impose heavy load on shared services. A parser supporting advanced syntax is not inherently a vulnerability if grammars, permissions, and limits are properly controlled.
 
-## 11. Kiểm thử search query injection có phạm vi
+## 11. Scoped search query injection testing
 
-Kiểm thử cần được giới hạn theo ứng dụng, endpoint, tenant, index, môi trường và quyền được phê duyệt. Bắt đầu bằng rà soát query builder, parser, schema và policy; sau đó mới kiểm tra runtime bằng dữ liệu giả lập.
+Testing must be restricted to approved applications, endpoints, tenants, indexes, environments, and permissions. Start by reviewing query builders, parsers, schemas, and policies; then perform runtime checks using mock data.
 
-Các bước xác minh phù hợp gồm:
+Appropriate verification steps:
 
-1. Liệt kê mọi endpoint tìm kiếm và xác định backend/parser phía sau.
-2. Rà soát nơi nối chuỗi, tạo SQL, tạo query DSL và chuyển query giữa các service.
-3. Xác minh từ khóa tự do được truyền như dữ liệu, không trở thành cú pháp ngoài ý muốn.
-4. Kiểm tra field, sort, filter và operator chỉ nhận giá trị trong allowlist.
-5. Dùng hai tenant thử nghiệm để xác minh bộ lọc tenant không thể bị client thay đổi.
-6. Kiểm tra quyền theo tài liệu, field, highlight, facet và aggregation.
-7. Dùng truy vấn vô hại để xác minh giới hạn độ dài, số điều kiện, timeout và pagination.
-8. Xác minh lỗi parser không trả stack trace, query backend hoặc index nội bộ.
-9. Kiểm tra log và trace không lưu token hoặc nội dung nhạy cảm ngoài nhu cầu.
-10. Đối chiếu kết quả backend với quyền ở nguồn dữ liệu và độ trễ đồng bộ ACL.
+1. List all search endpoints and identify backing engines/parsers.
+2. Inspect string concatenation, SQL construction, Query DSL creation, and cross-service query forwarding.
+3. Verify free-text keywords pass strictly as data without becoming unintended syntax.
+4. Check that fields, sorts, filters, and operators accept only allowlisted values.
+5. Use two test tenants to verify client inputs cannot alter tenant filters.
+6. Verify document, field, highlight, facet, and aggregation permissions.
+7. Use harmless queries to verify length, clause count, timeout, and pagination limits.
+8. Verify parser errors never return stack traces, backend queries, or internal index names.
+9. Check logs and traces exclude unnecessary tokens or sensitive content.
+10. Reconcile backend results against source-system permissions and ACL sync lag.
 
-Với SQL full-text, kiểm tra cả parameter binding ở lớp SQL và cách hàm full-text diễn giải chuỗi. Với Lucene hoặc query-string parser, dùng test case vô hại cho ký tự đặc biệt và cú pháp không được hỗ trợ; không dùng truy vấn regex hoặc wildcard gây tải trên production. Không thử truy cập tenant khác bằng dữ liệu thật; dùng fixture và tài khoản thử nghiệm được phê duyệt.
+For SQL full-text, test both SQL-layer parameter binding and how the full-text function interprets strings. For Lucene or query-string parsers, use harmless test cases for special characters and unsupported syntax; avoid heavy regex or wildcard queries in production. Never test cross-tenant access with real data; use fixtures and approved test accounts.
 
-## 12. Ví dụ bản ghi search query surface
+## 12. Sample search query surface record
 
-Ví dụ dưới đây mô tả API tìm kiếm tài liệu trong một cổng khách hàng. Các giá trị chỉ nhằm minh họa cấu trúc inventory.
+The example below describes a document search API in a customer portal. Values serve solely to illustrate inventory structure.
 
 ```yaml
 search_query_surface:
@@ -373,57 +373,57 @@ search_query_surface:
     validation_status: owner-confirmed
 ```
 
-Khi xác minh, cần kiểm tra keyword thực sự được truyền vào `match` hoặc API plain-text phù hợp, tenant filter được thêm từ identity context và không thể bị ghi đè, ACL được áp dụng trước khi trả kết quả, đồng thời aggregation không tiết lộ dữ liệu ngoài quyền. Các giá trị `policy-defined` phải được đối chiếu với cấu hình thực tế.
+During verification, confirm keywords actually enter `match` or an appropriate plain-text API, tenant filters are injected from identity context and cannot be overwritten, ACLs apply before returning results, and aggregations do not leak unauthorized data. Reconcile `policy-defined` entries against live configuration.
 
-## 13. Vòng đời và theo dõi thay đổi
+## 13. Lifecycle and change monitoring
 
-Search surface thay đổi khi thêm trường index, analyzer, filter, parser, advanced search hoặc backend mới. Những thay đổi này có thể ảnh hưởng cả khả năng tìm kiếm lẫn quyền truy cập.
+The search surface shifts when adding indexed fields, analyzers, filters, parsers, advanced search, or new backends. Such changes can alter both search behavior and data access rights.
 
-Một vòng đời tham khảo:
+A reference lifecycle:
 
-1. **Đăng ký:** xác định endpoint, mục đích, backend, dữ liệu và owner.
-2. **Thiết kế:** định nghĩa input schema, field/operator allowlist, ACL và giới hạn tài nguyên.
-3. **Rà soát:** kiểm tra parser, query builder, tenant isolation và quyền service identity.
-4. **Phê duyệt:** đánh giá thay đổi trường nhạy cảm, index alias, advanced query và aggregation.
-5. **Triển khai:** version hóa schema, query policy và cấu hình backend.
-6. **Vận hành:** theo dõi query latency, lỗi parser, quyền và hành vi caller.
-7. **Đối soát:** so sánh ACL trong nguồn với index và kết quả tìm kiếm.
-8. **Ngừng sử dụng:** gỡ endpoint, credential, alias và quyền không còn cần thiết.
+1. **Register:** identify endpoint, purpose, backend, data, and owner.
+2. **Design:** define input schema, field/operator allowlists, ACLs, and resource limits.
+3. **Review:** inspect parsers, query builders, tenant isolation, and service identity rights.
+4. **Approve:** assess changes to sensitive fields, index aliases, advanced queries, and aggregations.
+5. **Deploy:** version schemas, query policies, and backend configurations.
+6. **Operate:** monitor query latency, parser errors, permissions, and caller behavior.
+7. **Reconcile:** compare source-system ACLs against index and search outcomes.
+8. **Retire:** remove obsolete endpoints, credentials, aliases, and permissions.
 
-Các thay đổi cần theo dõi gồm field mới được index, analyzer hoặc parser thay đổi, bật query-string/regex, mở rộng wildcard, thay đổi tenant filter, thêm aggregation, tăng page size, cấp quyền index mới hoặc đổi nguồn dữ liệu.
+Changes to monitor include newly indexed fields, analyzer or parser updates, enabling query-string/regex, expanding wildcards, modifying tenant filters, adding aggregations, increasing page sizes, granting new index rights, or changing data sources.
 
-Chỉ số có thể theo dõi:
+Metrics to track:
 
-- Tỷ lệ endpoint search có owner, backend và parser được xác nhận.
-- Tỷ lệ endpoint áp dụng tenant/document ACL phía server.
-- Số trường nhạy cảm có thể tìm kiếm hoặc xuất hiện trong facet.
-- Số query bị từ chối do field/operator ngoài allowlist.
-- Số truy vấn vượt giới hạn và thời gian xử lý p95/p99.
-- Độ trễ đồng bộ ACL từ hệ thống nguồn sang index.
-- Số credential search có quyền vượt phạm vi index cần thiết.
-- Thời gian xử lý thay đổi parser, schema hoặc query policy ngoài quy trình.
+- Percentage of search endpoints with confirmed owners, backends, and parsers.
+- Percentage of endpoints enforcing server-side tenant/document ACLs.
+- Count of sensitive fields searchable or exposed in facets.
+- Count of queries rejected for non-allowlisted fields/operators.
+- Count of queries hitting limits and p95/p99 latencies.
+- ACL sync lag from source systems to search indexes.
+- Count of search credentials holding privileges beyond needed indexes.
+- Time to address out-of-process parser, schema, or query policy changes.
 
-Chỉ số cần có phạm vi và mẫu số rõ ràng. Nếu chưa bao phủ search API nội bộ, tác vụ batch và truy vấn từ dashboard, tỷ lệ endpoint được rà soát không đại diện cho toàn bộ search surface.
+Metrics need clear scope and denominators. Without covering internal search APIs, batch jobs, and dashboard queries, the reviewed percentage does not represent the entire search surface.
 
-## 14. Checklist kiểm kê search query injection surface
+## 14. Search query injection surface inventory checklist
 
-- [ ] Đã tìm search box, advanced search, API, GraphQL filter, batch job và integration.
-- [ ] Mỗi điểm vào có backend, parser, owner và loại dữ liệu được xác định.
-- [ ] Đã phân biệt plain-text search với query language có cú pháp.
-- [ ] Dữ liệu đầu vào được tách khỏi cú pháp bằng query builder hoặc parameter binding phù hợp.
-- [ ] SQL full-text parser được bảo vệ riêng với ranh giới SQL.
-- [ ] Query DSL được tạo từ cấu trúc có kiểm soát, không nối chuỗi tùy ý.
-- [ ] Field, operator, sort, filter và aggregation nằm trong allowlist.
-- [ ] Tenant, document ACL và field-level policy được áp dụng phía server.
-- [ ] Highlight, facet và aggregation không tiết lộ dữ liệu ngoài quyền.
-- [ ] Wildcard, fuzzy, regex, query depth, page size và timeout được giới hạn.
-- [ ] Search service identity có quyền tối thiểu trên index/alias cần thiết.
-- [ ] Error response không tiết lộ query backend, index hoặc stack trace.
-- [ ] Log không lưu token hoặc raw query nhạy cảm ngoài nhu cầu.
-- [ ] ACL được đối soát giữa nguồn dữ liệu và search index.
-- [ ] Kiểm thử dùng tenant, dữ liệu giả lập và giới hạn được phê duyệt.
-- [ ] Thay đổi parser, mapping, index, quyền và query policy được rà soát định kỳ.
+- [ ] Located search boxes, advanced search, APIs, GraphQL filters, batch jobs, and integrations.
+- [ ] Every entry point identifies backend, parser, owner, and data classification.
+- [ ] Distinguished plain-text search from syntax-bearing query languages.
+- [ ] Input data is separated from syntax via appropriate query builders or parameter binding.
+- [ ] SQL full-text parsers are protected separately from the SQL boundary.
+- [ ] Query DSL is built from controlled structures without arbitrary string concatenation.
+- [ ] Fields, operators, sorts, filters, and aggregations are allowlisted.
+- [ ] Tenant, document ACLs, and field-level policies are enforced server-side.
+- [ ] Highlights, facets, and aggregations do not leak unauthorized data.
+- [ ] Wildcards, fuzzy, regexes, query depth, page sizes, and timeouts are bounded.
+- [ ] Search service identities hold least privilege on required indexes/aliases.
+- [ ] Error responses do not disclose backend queries, index names, or stack traces.
+- [ ] Logs exclude tokens and unnecessary sensitive raw queries.
+- [ ] ACLs are reconciled between data sources and search indexes.
+- [ ] Tests use approved tenants, mock data, and bounds.
+- [ ] Changes to parsers, mappings, indexes, permissions, and query policies are reviewed periodically.
 
-## Kết luận
+## Conclusion
 
-Search query injection xuất hiện khi dữ liệu tìm kiếm làm thay đổi cấu trúc hoặc ngữ nghĩa của parser ở phía sau. Kiểm kê cần bao phủ mọi điểm vào, query language, backend, trường, toán tử, bộ lọc quyền và giới hạn tài nguyên. Dùng query builder hoặc API plain-text phù hợp, giới hạn advanced search bằng grammar và allowlist, áp dụng tenant/document ACL từ server và kiểm tra cả kết quả tổng hợp giúp giảm nguy cơ truy cập dữ liệu ngoài quyền. Khi theo dõi parser, index, ACL, credential và hành vi truy vấn theo vòng đời, tổ chức có thể duy trì chức năng tìm kiếm hữu ích mà vẫn kiểm soát được dữ liệu và tài nguyên mà nó có thể tiếp cận.
+Search query injection occurs when search data alters the structure or semantics of downstream parsers. Inventories must cover all entry points, query languages, backends, fields, operators, permission filters, and resource limits. Using appropriate query builders or plain-text APIs, bounding advanced search with grammars and allowlists, enforcing server-side tenant/document ACLs, and checking aggregated outputs reduce unauthorized data access risks. By tracking parsers, indexes, ACLs, credentials, and query behavior across the lifecycle, organizations can preserve effective search functionality while keeping reachable data and resources under control.

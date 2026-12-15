@@ -1,171 +1,171 @@
-# Data lineage cho dataset
+# Data Lineage for Datasets
 
-Trong chương **Analytics và AI** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **data lineage cho dataset** là việc ghi nhận và truy vết **dataset được tạo từ đâu, đã đi qua phép biến đổi nào, sử dụng những phiên bản dữ liệu nào, được vật chất hóa hoặc sao chép đến đâu và ai chịu trách nhiệm đối với từng bước**. Lineage giúp người học thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, nhãn nhạy cảm và mục đích sử dụng đến phạm vi chia sẻ, masking, retention, xóa và bảo vệ dữ liệu trong log, bản sao, dữ liệu thử nghiệm và quy trình AI.
+Within the **Analytics and AI** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, **data lineage for datasets** records and traces **where a dataset originated, which transformations it passed through, which data versions it consumed, where it was materialized or copied, and who is accountable for each step**. Lineage helps learners design data classification and minimization policies spanning inventory, sensitivity labels, processing purposes, sharing scopes, masking, retention, deletion, and protection across logs, copies, test data, and AI workflows.
 
-Ví dụ hệ thống giao hàng có bảng đơn hàng, bảng địa chỉ, sự kiện vận chuyển và log hỗ trợ. Một pipeline đưa chúng vào data warehouse, kết hợp thành báo cáo vận hành, sau đó tạo feature set dự báo giao muộn, tập huấn luyện và một dashboard. Nếu số điện thoại bị xóa theo một yêu cầu hợp lệ ở nguồn, câu hỏi không dừng ở lệnh DELETE trên bảng đầu tiên: **dataset downstream, cache, export, feature store, training snapshot, vector index hoặc bản sao đối tác nào còn chứa hoặc suy ra được thông tin liên quan?** Lineage tạo bản đồ để đánh giá; retention/deletion workflows và bằng chứng thực thi mới xác nhận được kết quả xử lý.
+For example, a delivery system holds orders, addresses, shipping events, and support logs. A pipeline copies them into a data warehouse, joins them into operational reports, then produces a late-delivery feature set, a training dataset, and a dashboard. When a phone number is deleted at the source under a valid request, the question does not end with a `DELETE` statement on the first table: **which downstream datasets, caches, exports, feature stores, training snapshots, vector indexes, or partner copies still retain or can infer related data?** Lineage maps the impact surface; retention/deletion workflows and execution evidence confirm actual outcomes.
 
-Bài này tập trung vào lineage **cho dataset** thay vì chỉ lineage của một file ETL hoặc một cột. Nội dung phân biệt metadata được khai báo với bằng chứng vận hành, dataset-level với column/row-level, transformation với copy, lineage lịch sử với quyền truy cập hiện hành. Các tên bảng, schema, nhãn, thời điểm và chính sách trong ví dụ là giả định kỹ thuật, **không tự là quy định pháp luật, lịch retention hay cấu hình sản xuất được phê duyệt**.
+This lesson focuses on lineage **for datasets** rather than only a single ETL file or single column. It distinguishes declared metadata from runtime evidence, dataset-level from column/row-level granularity, transformations from copies, and historical lineage from active permissions. Table names, schemas, labels, timestamps, and policies here are technical assumptions, **not legal statutes, approved retention schedules, or production configurations**.
 
-> **Nguyên tắc:** Lineage đúng phải trả lời được **nguồn – biến đổi – phiên bản – nơi đến – mục đích – chủ sở hữu – độ tin cậy – nghĩa vụ dữ liệu**. Không biến catalog lineage thành một kho raw PII mới; không coi việc đã vẽ một cạnh dữ liệu là bằng chứng bản sao có quyền, đã xóa, không còn lưu ở backup hoặc an toàn để dùng cho AI.
+> **Principle:** Accurate lineage answers **source – transformation – version – destination – purpose – owner – confidence – data obligations**. Never turn a lineage catalog into a new raw PII warehouse; never treat a drawn data edge as proof that a copy is authorized, deleted, absent from backups, or cleared for AI training.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích dataset lineage, provenance, data catalog, data flow, copy inventory và dependency graph.
-2. Thiết kế mô hình **dataset node, dataset version, job/run, input/output edges, field/row lineage và transformation metadata**.
-3. Xác định điểm thu thập lineage từ **ingest, CDC, ETL/ELT, SQL, BI, feature engineering, model training, batch/streaming, export và RAG**.
-4. Phân biệt các cạnh **DERIVED_FROM, COPIED_FROM, AGGREGATED_FROM, JOINED_FROM, FILTERED_FROM, MASKED_FROM, EXPORTED_TO** và hành vi phát sinh nghĩa vụ.
-5. Theo dõi **classification, C/I/A, purpose, compartment, access, tenant, recipient, retention, deletion và legal hold** theo đúng scope.
-6. Hiểu vì sao phép join/aggregation/pseudonymization không tự biến output thành Public hoặc Anonymous.
-7. Thiết kế event/manifest lineage theo **dataset version, schema version, code/config version, watermarks, run ID và snapshot refs**.
-8. Xây dựng phương án **impact analysis, subject/deletion propagation, restore/replay gate và discovery bản sao không đăng ký**.
-9. Dùng **SQL, YAML, JSON, Java/Spring Boot, pseudocode và Mermaid** để mô tả pipeline.
-10. Đánh giá tính đúng và đủ của lineage bằng **coverage, freshness, attribution, confidence, exceptions và observed evidence**.
-11. Kiểm soát metadata nhạy cảm, cross-tenant isolation, việc lộ SQL literals và quyền truy vấn lineage.
-12. Thiết kế kiểm thử, monitoring, runbook, case study và checklist triển khai cho dataset dùng trong analytics/AI.
+1. Explain dataset lineage, provenance, data catalogs, data flow maps, copy inventories, and dependency graphs.
+2. Model **dataset nodes, dataset versions, jobs/runs, input/output edges, field/row lineage, and transformation metadata**.
+3. Identify lineage capture points across **ingestion, CDC, ETL/ELT, SQL, BI, feature engineering, model training, batch/streaming, exports, and RAG**.
+4. Distinguish **`DERIVED_FROM`, `COPIED_FROM`, `AGGREGATED_FROM`, `JOINED_FROM`, `FILTERED_FROM`, `MASKED_FROM`, `EXPORTED_TO`** edges and the obligations each introduces.
+5. Track **classification, C/I/A, purpose, compartment, access, tenant, recipient, retention, deletion, and legal holds** in proper scope.
+6. Understand why joins, aggregations, or pseudonymization do not automatically turn outputs Public or Anonymous.
+7. Design versioned lineage events/manifests tracking **dataset versions, schema versions, code/config versions, watermarks, run IDs, and snapshot refs**.
+8. Build approaches for **impact analysis, subject/deletion propagation, restore/replay gates, and discovery of unregistered copies**.
+9. Describe pipelines using **SQL, YAML, JSON, Java/Spring Boot, pseudocode, and Mermaid**.
+10. Evaluate lineage accuracy and completeness via **coverage, freshness, attribution, confidence, exceptions, and observed evidence**.
+11. Protect sensitive metadata, enforce cross-tenant isolation, stop SQL literal leakage, and govern lineage query access.
+12. Design tests, monitoring, runbooks, case studies, and implementation checklists for analytics/AI datasets.
 
-## 2. Data lineage cho dataset là gì?
+## 2. What Is Data Lineage for Datasets?
 
-Một dataset có thể là bảng quan hệ, partition, view/materialized view, tập Parquet trong object storage, CSV export, tập feature, training corpus, index documents, vector store hoặc tập events. **Dataset lineage** ghi nhận các mối quan hệ hình thành/điều chỉnh những dataset này qua thời gian.
+A dataset can be a relational table, partition, view/materialized view, Parquet collection in object storage, CSV export, feature set, training corpus, document index, vector store, or event stream. **Dataset lineage** tracks the relationships creating or altering these datasets over time.
 
-Một đơn vị lineage tối thiểu thường gồm:
+A minimal lineage unit typically includes:
 
-- **Source dataset**: dữ liệu hoặc bản sao đầu vào được đọc.
-- **Processing job/run**: phép xử lý với code/config và môi trường.
-- **Output dataset**: kết quả được tạo hoặc cập nhật.
-- **Relationship**: loại biến đổi, dependency, projection và scope.
-- **Time/version**: đầu vào/đầu ra nào tại thời điểm nào.
-- **Owner/purpose/evidence**: ai chịu trách nhiệm, vì sao dùng và biết từ đâu.
+- **Source dataset**: input data or copy read.
+- **Processing job/run**: computation with code/config and environment.
+- **Output dataset**: created or updated result.
+- **Relationship**: transformation type, dependency, projection, and scope.
+- **Time/version**: exact inputs and outputs at a given point.
+- **Owner/purpose/evidence**: accountable owner, processing basis, and provenance.
 
-### 2.1. Một đồ thị có hướng
+### 2.1. A Directed Graph
 
-Trong trường hợp phổ biến, lineage là đồ thị có hướng đi từ các input đến output. Nhưng lịch sử retry, replay, views tự tham chiếu hoặc periodic materializations có thể trông như chu trình nếu gộp mọi phiên bản thành một node. **Version-aware lineage** giúp phân biệt các vòng xử lý hợp lệ với một vòng phụ thuộc vô tình.
+Typically, lineage forms a directed graph from inputs to outputs. However, retries, replays, self-referencing views, or periodic materializations can appear cyclic if all versions collapse into a single node. **Version-aware lineage** separates legitimate iterative processing from accidental circular dependencies.
 
-### 2.2. Không chỉ vẽ mũi tên
+### 2.2. More Than Drawing Arrows
 
-Mũi tên “orders → dashboard” không cho biết dashboard chứa mọi order hay chỉ tổng số, có phone hay không, cập nhật khi nào, đã xuất cho ai, hoặc được giữ đến ngày nào. Cần ghi transformation type, version và phạm vi fields/records nếu có thể.
+An arrow `orders -> dashboard` tells nothing about whether the dashboard holds every order or just counts, includes phone numbers, refreshes hourly, went out to external parties, or expires on a set date. Capture transformation type, versions, and field/record scope whenever possible.
 
-### 2.3. Data lineage là metadata, không phải toàn dataset
+### 2.3. Data Lineage Is Metadata, Not the Whole Dataset
 
-Một lineage service thường chỉ cần object references, schema names được kiểm soát, field paths, transformation refs, run IDs, version IDs và evidence. Nó không nên copy toàn bộ hồ sơ khách để chứng minh quan hệ.
+A lineage service generally needs object references, vetted schema names, field paths, transformation refs, run IDs, version IDs, and evidence refs—never copying entire customer records just to prove relationships.
 
-## 3. Phân biệt lineage với provenance, catalog, inventory và audit
+## 3. Lineage vs. Provenance, Catalogs, Inventories, and Audits
 
-| Khái niệm | Câu hỏi | Giá trị | Không tự chứng minh |
-|---|---|---|---|
-| **Data inventory** | Những tài sản dữ liệu nào tồn tại? | Phạm vi quản trị | Dataset được tạo từ đâu |
-| **Data catalog** | Dataset có owner, schema, mô tả và nhãn gì? | Tìm kiếm/quản trị | Job thực tế đã chạy đúng |
-| **Lineage** | Dữ liệu đi từ đâu qua bước nào đến đâu? | Impact/dependency map | ACL/xóa đã thực thi |
-| **Provenance** | Bằng chứng về nguồn và quy trình tạo ra kết quả là gì? | Audit/reproducibility | Kết quả chắc chắn đúng về nghiệp vụ |
-| **Data flow map** | Dữ liệu qua hệ thống/địa điểm/người nhận nào? | Trust boundaries | Độ hạt từng version/field |
-| **Copy ledger** | Bản sao nào đã được ghi nhận/quan sát? | Retention/deletion scope | Bản ngoài quản lý đã biến mất |
-| **Audit log** | Actor/action nào thực hiện lúc nào? | Accountability | Mọi downstream dependency có mặt |
-| **Access policy** | Ai được phép đọc/chia sẻ/sửa/xóa? | Enforcement | Không còn bản ở hệ thống khác |
-| **Data quality checks** | Output có đầy đủ/chính xác/nhất quán? | Reliability | Output tuân thủ purpose |
-| **Model registry** | Model/version/artifacts nào tồn tại? | MLOps quản trị | Mọi training input đã truy vết đủ |
+| Concept | Question answered | Value | What it does NOT prove alone |
+| --- | --- | --- | --- |
+| **Data inventory** | Which data assets exist? | Governance scope | How a dataset was produced |
+| **Data catalog** | What are the owner, schema, description, and labels? | Search & governance | Whether runtime jobs behaved correctly |
+| **Lineage** | Where did data flow and transform to? | Impact & dependency map | Whether ACLs or deletions executed |
+| **Provenance** | What evidence proves source and creation process? | Auditing & reproducibility | That business calculations are valid |
+| **Data flow map** | Which systems, locations, or recipients touch data? | Trust boundaries | Per-version or field granularity |
+| **Copy ledger** | Which copies were registered/observed? | Retention & deletion scope | That unmanaged copies disappeared |
+| **Audit log** | Which actor performed what action and when? | Accountability | Every downstream dependency exists |
+| **Access policy** | Who may read, share, alter, or delete? | Enforcement | No other copies exist elsewhere |
+| **Data quality checks** | Is output complete, accurate, and consistent? | Reliability | Output complies with purpose |
+| **Model registry** | Which models, versions, and artifacts exist? | MLOps governance | All training inputs were traced |
 
-### 3.1. Khai báo khác quan sát
+### 3.1. Declared vs. Observed
 
-Một DAG khai báo job đọc orders, nhưng runtime job có thể dùng bản cached data, một bảng test hoặc phiên bản cũ. Lineage chỉ lấy từ source code là **declared lineage**; event thực thi có thể cho **observed lineage**. Cần hợp nhất có provenance và phát hiện drift.
+A DAG config declares a job reads `orders`, yet at runtime the job reads a cached table, a test dataset, or an older version. Code-derived graphs are **declared lineage**; runtime events give **observed lineage**. Reconcile both with provenance and catch drift.
 
-### 3.2. Có lineage không tự là tuân thủ
+### 3.2. Having Lineage Is Not Compliance
 
-Một graph có đầy đủ links nhưng node training_data có raw phone, không có purpose hoặc được share Public vẫn không phù hợp chính sách. Lineage hỗ trợ kiểm tra, không thay guardrails.
+A complete graph where `training_data` holds raw phone numbers, lacks a valid purpose, or opens publicly still violates policy. Lineage informs governance; it never replaces guardrails.
 
-### 3.3. Bảo toàn độ tin cậy của bằng chứng
+### 3.3. Preserve Evidence Reliability
 
-Một record “job finished” không tự chứng minh output hoàn chỉnh. Cần output manifest, schema/record counts, checkpoint/digest tùy use case và xử lý partial failures.
+A `job finished` event does not prove complete output. Require output manifests, schema/record counts, checksums/digests where helpful, and handling of partial failures.
 
-## 4. Dataset identity: tên, version và representation
+## 4. Dataset Identity: Names, Versions, and Representations
 
-Một dataset được gọi chung là orders có thể tồn tại ở nhiều hệ thống, phiên bản hoặc thời điểm. Nếu dùng tên này làm identity duy nhất, lineage dễ nhầm.
+A dataset generically called `orders` can exist across multiple systems, versions, and timestamps. Using the name alone causes lineage collisions.
 
-### 4.1. Các yếu tố định danh
+### 4.1. Identity Elements
 
-- **Namespace/location**: catalog/database/schema/bucket/project/tenant phù hợp.
-- **Logical datasetRef**: định danh bền vững của dataset trong catalog.
-- **Physical representationRef**: bảng/view/object prefix/feature group.
-- **Dataset versionRef**: snapshot ID, commit hash, table version, partition range.
-- **Schema version**: cấu trúc field và kiểu dữ liệu.
-- **Source version/watermark**: dữ liệu đầu vào đến mốc nào.
-- **Run ID**: job instance và code/config đã dùng.
+- **Namespace/location**: catalog, database, schema, bucket, project, or tenant.
+- **Logical `datasetRef`**: durable catalog identifier.
+- **Physical `representationRef`**: table, view, object prefix, or feature group.
+- **`Dataset versionRef`**: snapshot ID, commit hash, table version, or partition range.
+- **Schema version**: field structure and data types.
+- **Source version/watermark**: cutoff point of consumed inputs.
+- **Run ID**: job instance plus code and configuration used.
 - **Lifecycle state**: active, superseded, held, deleted, unknown.
-- **Classification/purpose**: ràng buộc không được tách khỏi bản.
+- **Classification/purpose**: governance bindings inseparable from the copy.
 
-### 4.2. Logical dataset khác physical copy
+### 4.2. Logical Datasets Differ From Physical Copies
 
-Một dashboard view và một table materialized có thể thuộc cùng logical product nhưng là hai nơi lưu khác nhau. Nếu chỉ lưu tên business product, có thể bỏ qua bản sao raw ở warehouse hoặc export.
+A dashboard view and a materialized table may share a logical product name while sitting in separate storage layers. Tracking only business product names misses raw warehouse copies or exports.
 
-### 4.3. Version dữ liệu khác version schema
+### 4.3. Data Versions Differ From Schema Versions
 
-Một dataset schema v3 có thể có hàng nghìn snapshot dữ liệu; ngược lại snapshot lịch sử có schema v2. Khi tái lập training job phải ghi cả hai. Không dùng timestamp của file làm chứng cứ snapshot hoàn toàn nhất quán.
+One schema `v3` can span thousands of data snapshots, whereas historical snapshots preserve schema `v2`. Reproducing training jobs requires recording both. Never rely on file timestamps alone to guarantee consistent snapshots.
 
-### 4.4. ID và đường dẫn cũng có thể nhạy cảm
+### 4.4. IDs and Paths Can Be Sensitive Too
 
-Tên object có email, phone, customer ID hoặc caseRef bí mật gây rò qua catalog. Dùng opaque refs trong lineage và mapping được phân quyền; không đưa raw identifiers vào metrics labels.
+Object keys embedding emails, phone numbers, customer IDs, or secret `caseRef` identifiers leak via catalogs. Use opaque refs inside lineage and gated mappings; keep raw identifiers out of metric labels.
 
-## 5. Mức độ hạt của lineage
+## 5. Granularity Levels of Lineage
 
-| Mức | Mô tả | Ví dụ | Giới hạn |
-|---|---|---|---|
-| System-level | Luồng giữa hệ thống | Order DB → warehouse | Không biết dataset cụ thể |
-| Dataset-level | Source/output datasets | orders → delivery_mart | Không biết field nào |
-| Partition-level | Partition/time scope | orders/2026-11 | Không biết từng record |
-| Column-level | Field source → output | order.status → delivery.status | Không chứng minh mọi row |
-| Row-level | Record set/keys phụ thuộc nhau | orderRef R → output row R | Tốn chi phí, nhạy cảm |
-| Cell/field-instance | Giá trị cụ thể chuyển đổi | Một giá trị phone được mask | Rất nhạy cảm/khó mở rộng |
-| Model/feature-level | Features/training/model artifacts | features v5 → model v8 | Không tự xác định ảnh hưởng từng người |
-| Recipient/copy-level | Dataset đi tới người nhận | CSV v2 → partner | Bản tải ngoài kiểm soát không chắc biết |
+| Level | Description | Example | Limitation |
+| --- | --- | --- | --- |
+| System-level | Flow between systems | Order DB -> warehouse | Misses specific datasets |
+| Dataset-level | Source/output datasets | `orders -> delivery_mart` | Misses field sets |
+| Partition-level | Partition/time slice | `orders/2026-11` | Misses individual records |
+| Column-level | Source field -> output field | `order.status -> delivery.status` | Does not prove row membership |
+| Row-level | Linked record sets/keys | `orderRef R -> output row R` | High cost and sensitivity |
+| Cell/field-instance | Specific value transformed | Masked single phone value | Very sensitive / hard to scale |
+| Model/feature-level | Features, training, model artifacts | `features v5 -> model v8` | Does not isolate individual influence |
+| Recipient/copy-level | Dataset sent to recipients | `CSV v2 -> partner` | Offline/unmanaged copies unobservable |
 
-### 5.1. Không nhất thiết lưu row-level đầy đủ
+### 5.1. Full Row-Level Graphs Are Not Always Warranted
 
-Một warehouse có hàng tỷ rows nếu lưu mỗi quan hệ row-by-row có thể làm lineage graph rất lớn và tạo index cá nhân. Có thể dùng **predicate, partition range, snapshotRef và proof of transformation**; chỉ drill-down theo case được phép.
+Logging row-by-row edges across billions of warehouse rows balloons graph scale and builds a central personal-activity index. Prefer **predicates, partition ranges, `snapshotRef`, and transformation proofs**, drilling down strictly per authorized case.
 
-### 5.2. Metadata đủ cho câu hỏi cụ thể
+### 5.2. Match Metadata to the Question Asked
 
-Khi cần “schema change ảnh hưởng dashboard nào?”, dataset/column lineage thường đủ. Khi cần “xóa một subject có còn ở đâu?”, có thể phải kết hợp record membership index có quyền, deletion registry và runtime checks, không suy từ dataset-level mũi tên rằng tất cả rows đều chứa subject.
+For "which dashboards break if this column changes?", dataset/column lineage usually suffices. For "where do Subject X's records still exist?", combine authorized record-membership indexes, deletion registries, and runtime checks—never deduce from a dataset-level arrow that every row contains the subject.
 
-### 5.3. Coverage phải gắn với level
+### 5.3. State the Level With Coverage Claims
 
-Một graph có 100% dataset edges không được báo “100% record-level lineage”. Báo chính xác loại coverage và giới hạn.
+A graph holding 100% dataset-level edges cannot be reported as "100% record-level lineage." State exact coverage type and limits accurately.
 
-## 6. Mô hình graph node và edge
+## 6. Graph Node and Edge Model
 
-Một graph có thể dùng **dataset versions** và **job runs** làm nodes. Các cạnh phổ biến:
+Graphs often model **dataset versions** and **job runs** as nodes. Common edge types:
 
-| Cạnh | Ý nghĩa | Điểm cần đánh giá |
-|---|---|---|
-| READS | Job đọc dataset version | Mức snapshot thực |
-| WRITES | Job ghi output version | Atomicity/partial write |
-| DERIVED_FROM | Output được tính từ input | Transform logic/code |
-| COPIED_FROM | Bản sao cùng/khác representation | Owner/recipient/retention |
-| FILTERED_FROM | Output lấy subset records | Điều kiện filter và policy |
-| PROJECTED_FROM | Output chỉ lấy một số fields | Field allowlist và unknown |
-| JOINED_FROM | Output kết hợp nhiều inputs | Risk of linkage/CIA |
-| AGGREGATED_FROM | Output dùng group/aggregate | Small-group inference |
-| MASKED_FROM | Output giảm hiển thị giá trị | Original/raw copies vẫn còn? |
-| TOKENIZED_FROM | Giá trị được thay bằng token | Key/lookup quyền, linkability |
-| TRAINED_ON | Model training dựa trên data versions | Training snapshot, scope, provider |
-| EMBEDDED_FROM | Vector/chunk bắt nguồn tài liệu | Content/metadata deletion |
-| EXPORTED_TO | Dataset/file gửi tới nơi nhận | Recipient and copy boundary |
-| SNAPSHOT_OF | Snapshot tại một điểm | Restore/tombstones |
-| REPLAYED_FROM | Rebuild từ event/history | Current obligations |
-| CORRECTED_BY | Version có correction/addendum | Không sửa lịch sử âm thầm |
+| Edge | Meaning | What to verify |
+| --- | --- | --- |
+| `READS` | Job reads dataset version | Exact snapshot actually consumed |
+| `WRITES` | Job writes output version | Atomicity / partial write handling |
+| `DERIVED_FROM` | Output computed from input | Transformation logic/code |
+| `COPIED_FROM` | Duplicate in same/other format | Owner, recipient, retention |
+| `FILTERED_FROM` | Output subsets input rows | Filter predicates and policy |
+| `PROJECTED_FROM` | Output selects subset of fields | Field allowlists and unknown fields |
+| `JOINED_FROM` | Output combines multiple inputs | Linkage and C/I/A risks |
+| `AGGREGATED_FROM` | Output groups/summarizes rows | Small-group inference |
+| `MASKED_FROM` | Output obscures displayed values | Do raw/source copies persist? |
+| `TOKENIZED_FROM` | Values swapped for tokens | Key/lookup access and linkability |
+| `TRAINED_ON` | Model trained on data versions | Snapshot, scope, and provider |
+| `EMBEDDED_FROM` | Vectors/chunks built from docs | Content and metadata deletion |
+| `EXPORTED_TO` | Dataset/file sent externally | Recipient and copy boundaries |
+| `SNAPSHOT_OF` | Point-in-time capture | Restores and tombstones |
+| `REPLAYED_FROM` | Rebuilt from event history | Active obligations applied |
+| `CORRECTED_BY` | Version amended/corrected | Preserve history without silent overwrite |
 
-### 6.1. Cạnh READS không tự đồng nghĩa output chứa mọi field
+### 6.1. `READS` Does Not Imply Output Contains Every Input Field
 
-Một job đọc phone để phát hiện vùng giao hàng nhưng output có thể chỉ chứa counts. Cần column lineage/purpose và review rủi ro khi output có thể suy ngược.
+A job reading phone numbers to validate regions may write only regional counts. Track column lineage and purpose while checking whether outputs permit reverse inference.
 
-### 6.2. Loại cạnh không phải quyền chia sẻ
+### 6.2. Edges Do Not Grant Sharing Permission
 
-EXPORTED_TO ghi việc truyền dữ liệu; không chứng minh người nhận được phép hay đã xóa bản phía họ. Policy engine cần xác minh recipient, purpose và obligations riêng.
+`EXPORTED_TO` records that data moved; it proves neither recipient clearance nor downstream deletion. Policy engines verify recipients, purposes, and obligations independently.
 
-### 6.3. Có thể có nhiều cạnh giữa cùng hai nodes
+### 6.3. Multiple Edges Between Two Nodes
 
-Một job kết hợp dữ liệu từ source theo nhiều phép biến đổi. Cạnh phải có relationRef/runRef/version, không chỉ từ A tới B một lần.
+One job may join and derive across two tables via distinct paths. Distinguish edges by `relationRef`, `runRef`, and version rather than collapsing A -> B into one edge.
 
-## 7. Kiến trúc lineage cho dataset
+## 7. Dataset Lineage Architecture
 
 ~~~mermaid
 flowchart TD
@@ -192,78 +192,78 @@ flowchart TD
     Q --> R
 ~~~
 
-### 7.1. Capture không nên sao raw payload
+### 7.1. Capture Must Not Copy Raw Payloads
 
-Lineage intake thu refs, schema/version, transformation, count/range, timestamps, policy/evidence refs. Không chuyển mọi source row sang lineage service. Một số metadata như SQL text, query literals, URL và column names có thể nhạy cảm; sanitize trước khi lưu.
+Lineage intake collects refs, schemas/versions, transformations, safe counts/ranges, timestamps, and policy/evidence refs—never full customer rows. Sanitize sensitive SQL text, query literals, URLs, and raw object keys before persisting.
 
-### 7.2. Catalog là nơi điều phối, không phải storage thay thế
+### 7.2. Catalogs Coordinate, Never Enforce Alone
 
-Một node trong graph đại diện một asset tồn tại ở storage cụ thể. Graph không tự xóa object, revoke IAM, mask field hoặc ngăn provider giữ bản sao.
+Graph nodes mirror assets living in physical stores. Graphs cannot delete objects, revoke IAM, mask columns, or stop external providers from keeping copies.
 
-### 7.3. Hệ thống thiếu event vẫn cần reconciliation
+### 7.3. Reconcile Pipelines Lacking Instrumentation
 
-Nếu một pipeline không phát run events nhưng vẫn tạo file export hoặc staging table, chỉ dựa trên events sẽ bỏ sót copy. Kết hợp provider inventory và discovery độc lập để tìm unregistered outputs.
+Ad-hoc scripts or uninstrumented jobs still create exports and staging tables. Combine storage discovery and provider inventories to detect unregistered outputs missing run events.
 
-## 8. Ví dụ xuyên suốt: từ đơn hàng tới analytics/AI
+## 8. End-to-End Example: From Orders to Analytics/AI
 
-Giả sử doanh nghiệp có Order Service, Delivery Service, CRM, Support Portal, warehouse, BI, feature store và một pipeline AI dự báo giao hàng muộn.
+Suppose an enterprise runs Order Service, Delivery Service, CRM, Support Portal, a warehouse, BI, a feature store, and a late-delivery AI pipeline.
 
-Dataset nguồn (giả lập):
+Source datasets (simulated):
 
-| Dataset | Fields ví dụ | Mục đích gốc | Rủi ro |
-|---|---|---|---|
-| orders | orderRef, customerRef, status, completedAt | Quản lý đơn | Linkability |
-| delivery_events | orderRef, route, scanAt, outcome | Theo dõi giao | Vị trí/thời gian |
-| recipient_contact | orderRef, phone, address | Phục vụ giao hàng | PII/Confidential |
-| support_notes | caseRef, orderRef, noteText | Xử lý sự cố | Unstructured/Unknown |
-| payment_events | orderRef, paymentStatus, credentialRef | Thanh toán | Sensitive/Restricted |
-| export_registry | exportRef, recipientRef, purpose | Quản trị bản sao | Linkable metadata |
+| Dataset | Example fields | Original purpose | Risk |
+| --- | --- | --- | --- |
+| `orders` | `orderRef`, `customerRef`, `status`, `completedAt` | Order management | Linkability |
+| `delivery_events` | `orderRef`, `route`, `scanAt`, `outcome` | Delivery tracking | Location/time cues |
+| `recipient_contact` | `orderRef`, `phone`, `address` | Delivery fulfillment | PII / Confidential |
+| `support_notes` | `caseRef`, `orderRef`, `noteText` | Issue resolution | Unstructured / Unknown |
+| `payment_events` | `orderRef`, `paymentStatus`, `credentialRef` | Payment processing | Sensitive / Restricted |
+| `export_registry` | `exportRef`, `recipientRef`, `purpose` | Copy governance | Linkable metadata |
 
-### 8.1. Target được duyệt
+### 8.1. Approved Targets
 
-- delivery_daily_summary: tổng số giao thành công/thất bại theo nhóm đủ lớn.
-- late_delivery_features: đặc trưng vận hành với fields được phê duyệt.
-- late_delivery_training_vN: snapshot training có version, purpose, retention.
-- support_masked_view: giao diện hiển thị phone đã mask theo quyền.
-- customer_contact_export: bản tạm có recipient, purpose và TTL rõ.
+- `delivery_daily_summary`: success/failure totals across large enough groups.
+- `late_delivery_features`: operational features restricted to approved fields.
+- `late_delivery_training_vN`: training snapshot with version, purpose, and retention.
+- `support_masked_view`: view masking phones according to caller role.
+- `customer_contact_export`: temporary extract with explicit recipient, purpose, and TTL.
 
-### 8.2. Những đường dữ liệu cần kiểm soát
+### 8.2. Paths Requiring Control
 
-Một dataset training có thể bắt nguồn từ orders, delivery events và support notes; nếu join thêm raw phone mà không có purpose thì lineage giúp phát hiện over-collection. Nếu model vẫn trả output không có phone, điều đó không làm việc training ingest phone được phép.
+A training dataset drawing from `orders`, `delivery_events`, and `support_notes` that joins raw phones without purpose violates minimization—caught via lineage. Even if model predictions emit zero phones, ingesting raw phones during training remains out of scope.
 
-### 8.3. Source delete và downstream datasets
+### 8.3. Source Deletions and Downstream Datasets
 
-Khi một record có quyết định xóa hợp lệ, cần xác định dataset versions nào có thể chứa record; nhưng graph ở mức dataset không đủ chứng minh membership từng row. Có thể cần subject-ref index có quyền, snapshot/partition mapping và deletion actions theo output type.
+When a deletion order targets a record, lineage locates dataset versions that could include it—yet dataset edges alone never prove row presence. Pair with authorized `subjectRef` indexes, snapshot/partition maps, and output-specific actions.
 
-## 9. Source ingest, CDC và lineage events
+## 9. Source Ingestion, CDC, and Lineage Events
 
-Ingestion là nơi thường mất dấu **snapshot nào đã được tiêu thụ** hoặc thay đổi dữ liệu đã đến sink chưa.
+Ingestion boundaries are where teams routinely lose track of **which snapshot ran** or whether changes landed downstream.
 
-### 9.1. Batch ingest
+### 9.1. Batch Ingestion
 
-Ghi input datasetRef/snapshot, extract window, schema version, job/run, transform version, output object list hoặc manifest và status. Tránh chỉ lưu jobStartedAt: một job chạy cùng lúc với source updates có thể nhìn dữ liệu không đồng nhất.
+Record input `datasetRef`/snapshot, extract window, schema version, job/run, transform version, output manifest/object list, and status. Never record only `jobStartedAt`—jobs reading concurrent mutations capture inconsistent slices.
 
 ### 9.2. CDC
 
-Change Data Capture có thể truyền INSERT/UPDATE/DELETE qua offsets/LSN; lineage cần ghi stream/topic, source watermark, sink applied offset, event schema version và delete/tombstone handling. CDC là phương tiện vận chuyển, **không tự là policy xóa hay catalog lineage đầy đủ**.
+Change Data Capture streams INSERT/UPDATE/DELETE via offsets/LSNs; capture stream/topic, source watermarks, applied sink offsets, event schema versions, and tombstone handling. CDC is transport, **neither a deletion policy nor full lineage**.
 
-### 9.3. Late events
+### 9.3. Late Events
 
-Một delivery event đến muộn có thể làm phiên bản mart cũ sai. Ghi correction/reprocessing run và đầu ra được supersede; không xóa mất provenance của phiên bản đã sử dụng để huấn luyện model cũ.
+Late delivery events invalidate past mart totals. Log correction/reprocessing runs and superseded outputs without erasing provenance of snapshots already used in older trained models.
 
-### 9.4. Replay
+### 9.4. Replays
 
-Nếu rebuild dataset từ sự kiện lịch sử, áp current deletion registry và classification/access obligations trước serving. Một DELETE ở source có thể bị hồi sinh nếu sink rebuild từ INSERT cũ mà bỏ tombstone.
+Rebuilding datasets from historical event logs must apply active deletion registries and classification/access policies prior to serving. Otherwise, replaying old INSERTs while skipping tombstones resurrects deleted records.
 
-### 9.5. Runtime lineage vs source declaration
+### 9.5. Runtime Lineage vs. Static Declarations
 
-Nếu DAG khai báo đọc orders_daily nhưng actual job đọc orders_backup_copy vì fallback, event runtime phải ghi input thật. Mismatch là một finding, không âm thầm chỉnh lịch sử khai báo.
+If a DAG declares `orders_daily` yet falls back at runtime to `orders_backup_copy`, events must record the actual read input. Flag mismatches as drift rather than silently overwriting history.
 
-## 10. Lineage của SQL projection, filter và join
+## 10. Lineage for SQL Projections, Filters, and Joins
 
-Một câu SQL có thể trông vô hại vì chỉ lấy một số cột, nhưng join có thể tạo suy luận mới hoặc lộ dữ liệu chéo tenant.
+A query selecting few columns can still create sensitive inferences or cross-tenant leaks through joins.
 
-### 10.1. Projection sớm
+### 10.1. Early Projection
 
 ~~~sql
 SELECT
@@ -280,389 +280,389 @@ WHERE o.tenant_ref = :verified_tenant_ref
   AND e.event_status = 'VERIFIED_FINAL';
 ~~~
 
-Ví dụ chỉ lấy fields cho workflow đã duyệt. Không SELECT *, không thêm raw phone/address hoặc supportNote nếu purpose không yêu cầu.
+Select strictly workflow-approved fields. Avoid `SELECT *` and exclude phones, addresses, or `supportNote` unless justified.
 
-### 10.2. Ghi lineage cho query
+### 10.2. Capturing Query Lineage
 
-- Input datasets: orders@sourceVersion, approved_delivery_events@sourceVersion.
-- Output: completed_delivery_projection@datasetVersion.
-- Output field lineage: completed_at ← orders.completed_at.
-- Output field lineage: final_delivery_status ← delivery_events.final_delivery_status.
-- Filter semantics: CLOSED + VERIFIED_FINAL.
-- Join keys: tenant_ref và order_ref.
-- Scope: tenant được xác minh, row window được duyệt.
-- TransformationRef: validated query version, không lưu raw SQL literal chứa PII.
+- Input datasets: `orders@sourceVersion`, `approved_delivery_events@sourceVersion`.
+- Output: `completed_delivery_projection@datasetVersion`.
+- Field lineage: `completed_at <- orders.completed_at`.
+- Field lineage: `final_delivery_status <- delivery_events.final_delivery_status`.
+- Filter semantics: `CLOSED + VERIFIED_FINAL`.
+- Join keys: `tenant_ref` and `order_ref`.
+- Scope: verified tenant, approved date window.
+- `TransformationRef`: vetted SQL template version without PII literals.
 
-### 10.3. Join trên orderRef cần xem khả năng liên kết
+### 10.3. Joins on `orderRef` Remain Linkable
 
-Một dataset chỉ có orderRef và timestamp vẫn có thể kết hợp để xác định khách ở hệ thống khác. Không xem việc bỏ tên/phone là declassification tự động.
+Datasets carrying just `orderRef` and timestamps join back to external order tables to identify customers. Dropping names/phones never justifies auto-declassification.
 
-### 10.4. Cross-tenant isolation
+### 10.4. Cross-Tenant Isolation
 
-JOIN chỉ theo order_ref nếu key không unique toàn hệ thống có thể ghép lẫn tenant. Lineage và query tests nên kiểm tra exact tenant join/predicate, nhưng chính backend authorization phải enforce access; lineage bản thân không thay quyền.
+Joining solely on `order_ref` when keys collide across tenants blends data. Verify tenant join predicates in SQL checks alongside backend authorization—lineage alone enforces zero access boundaries.
 
-### 10.5. Metadata query text có thể lộ secrets
+### 10.5. Query Text Metadata Can Leak Secrets
 
-Dynamic SQL có thể embed phone, token hoặc literal query text. Khi ghi transformation code/source SQL vào lineage, ưu tiên approved SQL template/query hash kèm version và nguồn lưu có quyền.
+Dynamic SQL strings embed phones, tokens, or literal filters. Store vetted SQL template refs/hashes with versions inside gated catalogs instead of raw query literals.
 
-## 11. Column-level lineage và transformation semantics
+## 11. Column-Level Lineage and Transformation Semantics
 
-Column lineage hữu ích khi một source field bị nâng nhãn, sửa schema hoặc được yêu cầu ngừng chia sẻ.
+Column lineage pinpoints impact whenever source fields upgrade classifications, change schemas, or face sharing bans.
 
-| Output field | Input fields | Transformation | Ghi chú |
-|---|---|---|---|
-| delivery_status | delivery_events.status | Last approved event | Provenance by watermark |
-| completion_date | orders.completedAt | Date transform | Timezone matters |
-| late_flag | expectedAt, actualAt | Comparison | Có thể suy ra thời điểm |
-| avg_delivery_minutes | per-order duration | Aggregation | Review group size |
-| masked_phone | recipient.phone | Masking | Bản gốc vẫn tồn tại ở source |
-| customer_token | customerRef | Tokenization | Linkability/key custody |
-| feature_delivery_count | delivery_events.orderRef | Count per approved window | Key can still identify group |
+| Output field | Input fields | Transformation | Notes |
+| --- | --- | --- | --- |
+| `delivery_status` | `delivery_events.status` | Latest approved event | Watermark provenance |
+| `completion_date` | `orders.completedAt` | Date truncation | Timezone semantics |
+| `late_flag` | `expectedAt`, `actualAt` | Comparison | Can infer exact timing |
+| `avg_delivery_minutes` | per-order durations | Aggregation | Review cohort sizes |
+| `masked_phone` | `recipient.phone` | Masking | Raw source still persists |
+| `customer_token` | `customerRef` | Tokenization | Key custody and linkability |
+| `feature_delivery_count` | `delivery_events.orderRef` | Windowed count | Keys still identify entities |
 
-### 11.1. Một output có thể phụ thuộc nhiều fields
+### 11.1. One Output Depends on Multiple Inputs
 
-AVG(x) phụ thuộc toàn bộ x trong group; một expression CASE có nhiều condition fields, không chỉ field được trả trong SELECT. Một join/where có thể ảnh hưởng membership của output dù không xuất hiện trong output fields.
+`AVG(x)` reflects every `x` in the group; `CASE` expressions read conditional columns absent from `SELECT`; `JOIN`/`WHERE` clauses govern row membership silently.
 
-### 11.2. Direct và indirect dependencies
+### 11.2. Direct and Indirect Dependencies
 
-- **Direct value flow**: source phone → masked_phone.
-- **Indirect/control flow**: source risk_flag trong WHERE quyết định row có xuất hiện, dù risk_flag không được output.
-- **Join influence**: presence/absence của row trong bảng phụ ảnh hưởng aggregate.
-- **Statistical influence**: training data ảnh hưởng model parameters mà không xác định đơn giản output field.
+- **Direct value flow**: source phone -> `masked_phone`.
+- **Indirect/control flow**: `risk_flag` inside `WHERE` dictates row presence despite zero `SELECT` output.
+- **Join influence**: existence of rows in joined tables alters aggregates.
+- **Statistical influence**: training corpora shape weights without explicit column edges.
 
-### 11.3. Column lineage chưa chứng minh privacy-safe
+### 11.3. Column Lineage Never Certifies Privacy
 
-Field status có thể được dùng để dự đoán thuộc tính nhạy cảm; aggregates nhỏ có thể suy ra cá nhân. Cần output risk review, không tự downgrade nhãn do transformation name.
+`status` alone can predict sensitive traits; tiny aggregates isolate people. Run output disclosure reviews instead of trusting transformation names.
 
-### 11.4. Unknown field trong schema evolution
+### 11.4. Unknown Fields Under Schema Evolution
 
-Nếu source thêm field payment_credential, một pipeline SELECT * sẽ tự copy vào output. Dùng projection allowlist và schema drift tests; lineage detector phải flag newly observed fields.
+Adding `payment_credential` upstream causes `SELECT *` consumers to swallow it silently. Enforce projection allowlists, schema drift gates, and anomaly flags on unseen fields.
 
-## 12. Row-level lineage, record membership và chi phí riêng tư
+## 12. Row-Level Lineage, Record Membership, and Privacy Costs
 
-Khi cần trả lời "dataset nào chứa record của người X?", dataset-level dependencies là bước bắt đầu nhưng không đủ.
+Answering "where does Person X appear?" requires more than dataset edges.
 
-### 12.1. Record membership index
+### 12.1. Record Membership Indexes
 
-Có thể duy trì một mapping có quyền từ opaque subjectRef/recordRef đến datasetVersion/partitionRef, projectionRef và operationRef. Không dùng phone/email raw làm index công khai.
+Maintain gated mappings from opaque `subjectRef`/`recordRef` to `datasetVersion`/`partitionRef`, `projectionRef`, and `operationRef`—never publicly indexed by plaintext phone/email.
 
-### 12.2. Không luôn ghi một cạnh cho mỗi row
+### 12.2. Avoid Naive Row-by-Row Edge Explosion
 
-Một join nhiều-nhiều có thể tạo hàng tỷ edges, làm chi phí và risk tăng. Tùy mục đích, dùng partition/time windows, data manifests, set membership Bloom filter có kiểm soát, snapshot ID, query predicate hoặc log của task đã được kiểm chứng.
+Many-to-many joins generate billions of edges, inflating cost and building surveillance maps. Prefer partition/window bounds, data manifests, controlled Bloom filters, `snapshotRef`, predicates, and audited task logs.
 
-### 12.3. Bloom filter không tự chứng minh không có record
+### 12.3. Bloom Filters Cannot Prove Absence Alone
 
-Bloom filter có false positives và thiết kế probability riêng; không dùng một approximate match để tự quyết định destructive delete, đồng thời negative có ý nghĩa tùy cách tạo/coverage. Bảo vệ hashes/filter vì vẫn có thể leak membership.
+False positives prevent destructive deletes from Bloom hits alone, and negative assurances depend on build completeness and hash guarantees. Guard filter hashes against membership probing too.
 
-### 12.4. Record scope có thể thay đổi sau join
+### 12.4. Joins Alter Record Granularity
 
-Một order có nhiều delivery events. Dòng output aggregate có thể phụ thuộc toàn bộ window, nên xóa một source event không luôn tương đương xóa một target row; có thể cần recompute aggregate/model features.
+Deleting one delivery event linked to an aggregate window often requires recomputing aggregates or features rather than deleting one target row cleanly.
 
-### 12.5. Tách lineage metadata khỏi data subject lookup
+### 12.5. Separate Lineage Catalogs From Subject Lookups
 
-Subject-level query phải xác minh requester, case, purpose và permissions, không cho mọi analyst tra lịch sử dữ liệu từng người qua graph UI.
+Subject-level queries demand requester, case, purpose, and permission checks—never let general analysts trace individual histories in graph UIs.
 
-## 13. Truyền nhãn phân loại và C/I/A qua biến đổi
+## 13. Propagating Classifications and C/I/A Across Transforms
 
-Một dataset downstream có thể chứa fields từ nhiều nguồn với mức nhạy cảm khác nhau. **Việc đặt nhãn không thể chỉ dựa trên việc field name nghe “ẩn danh”**.
+Downstream datasets blend multi-source inputs of varied sensitivity. **Never classify by how "anonymous" column names sound.**
 
 ### 13.1. Confidentiality
 
-Khi copy hoặc join raw Confidential/Restricted data, output thường cần baseline tối thiểu tương ứng trừ khi có **đánh giá transformation/declassification** được phê duyệt. Masking, tokenization, aggregation không mặc nhiên xóa khả năng liên kết.
+Copying or joining Confidential/Restricted data requires inheriting at least baseline protections unless a **signed transformation/declassification review** authorizes lowering. Masking, tokenization, and aggregation do not strip linkability automatically.
 
 ### 13.2. Integrity
 
-Một output analytics có thể ảnh hưởng quyết định nghiệp vụ; nếu source status sai, ETL join nhầm hoặc model training corpus bị poison, tác động Integrity có thể cao ngay cả khi không chứa PII.
+Flawed operational status fields, broken joins, or poisoned training sets cause severe Integrity failures even without PII.
 
 ### 13.3. Availability
 
-Một dataset phục vụ quyết định real-time có RTO/RPO khác batch research corpus. Lineage giúp tìm upstream dependencies và blast radius khi nguồn hỏng, nhưng không tự chứng minh backup/restore khả dụng.
+Real-time inference stores demand different RTO/RPO than research corpora. Lineage identifies upstream dependencies and blast radii without proving backups are restorable.
 
-### 13.4. Obligation tags
+### 13.4. Obligation Tags
 
-Nhãn kỹ thuật Confidential chưa phản ánh hết purpose, legal basis, consent restrictions, region, recipient contract, retention/hold hoặc data subject restrictions. Cần obligation metadata theo source/transform/output.
+`Confidential` alone omits purpose limits, legal bases, consents, regions, contracts, holds, and subject restrictions. Attach obligation tags across sources, transforms, and outputs.
 
-### 13.5. Label resolution không luôn là max()
+### 13.5. Label Resolution Is Not Always Naive `max()`
 
-Một phép gom dữ liệu lớn có thể giảm rủi ro, nhưng group nhỏ có thể suy ngược. Việc "lấy nhãn cao nhất của mọi input" đôi khi là default bảo thủ, chưa phải đánh giá output cuối. Declassification phải có actor/authority, evidence, policy version và tests.
+Large population aggregates may warrant lower sensitivity than raw rows, whereas tiny cells risk reversal. Naive `max()` serves as a conservative default rather than a finished output review. Declassification demands clear authority, evidence, policy versions, and tests.
 
-## 14. Purpose limitation và data minimization trong graph
+## 14. Purpose Limitation and Minimization Inside Lineage Graphs
 
-Một pipeline có thể có lineage đầy đủ nhưng vẫn xử lý quá mục đích. Gắn purpose cho **job, output và recipient**, không chỉ source.
+Full lineage still violates policy if jobs over-collect or repurpose data. Attach purposes to **jobs, outputs, and recipients**, not sources alone.
 
-### 14.1. Purpose của source không truyền tự động
+### 14.1. Source Purposes Never Auto-Inherit Downstream
 
-Một dataset contact được thu cho giao hàng không tự có quyền dùng để quảng cáo hoặc training model. Khi node feature engineering đọc contact, cần quyết định purpose riêng và phạm vi approved fields.
+Contacts collected for delivery carry zero implicit license for ad targeting or AI training. Feature jobs touching contacts require explicit separate purpose authorization.
 
-### 14.2. Field minimization
+### 14.2. Field Minimization
 
-Một job chỉ cần time-to-delivery không nên nhận raw phone trong dataframe, logs, snapshots hoặc feature group. Loại field ngay tại projection trước khi dữ liệu vào AI pipeline.
+Jobs needing delivery duration must strip raw phones prior to dataframes, snapshots, logs, and AI feature groups.
 
-### 14.3. Row minimization
+### 14.3. Row Minimization
 
-Lọc sớm theo tenant, window, trạng thái và record set được phép. Một output daily summary có thể không cần toàn bộ lịch sử hoặc mọi tenant.
+Filter upfront by tenant, window, status, and authorized scope rather than cloning entire histories for daily counts.
 
-### 14.4. Recipient/copy boundary
+### 14.4. Recipient and Copy Boundaries
 
-Một dataset được phép dùng nội bộ không tự được phép export sang vendor/partner. Cạnh EXPORTED_TO cần recipientRef, purpose, scope, retention obligations và confirmation/tracking của bản sao.
+Internal clearance grants zero export rights. `EXPORTED_TO` edges must carry `recipientRef`, purpose, scope, retention duties, and copy tracking.
 
-### 14.5. Không đổi purpose bằng cách đổi tên dataset
+### 14.5. Renaming Never Changes Purpose
 
-Tên output anonymized_marketing_features không thay tính chất data, phép biến đổi và cơ sở xử lý. Governance review phải nhìn provenance, fields và rủi ro thực tế.
+Naming a table `anonymized_marketing_features` alters neither data sensitivity nor legal basis. Governance inspects provenance, fields, and true risk.
 
-## 15. Materialization, views và copies: lineage phải thể hiện nơi lưu
+## 15. Materializations, Views, and Copies: Track Physical Storage
 
-Dataset có thể là logical view hoặc materialized file/table. Trường hợp này thay đổi khả năng retention và deletion.
+Logical views vs. materialized tables alter retention and deletion realities sharply.
 
-### 15.1. Logical view
+### 15.1. Logical Views
 
-View có thể chỉ thực thi query khi người dùng yêu cầu. Nhưng cache/query result export hoặc materialized engine có thể tạo bản sao; cần inventory thực tế.
+Views execute on read, yet query caches, exports, and BI engines materialize shadow copies requiring inventory.
 
-### 15.2. Materialized view
+### 15.2. Materialized Views
 
-Một table snapshot có bytes độc lập và lifecycle riêng. Xóa source record không tự xóa materialized view nếu không refresh/rebuild đúng cách.
+Snapshots store independent bytes with independent lifecycles; deleting upstream rows leaves materialized views untouched until refreshed or purged.
 
-### 15.3. Object storage versions
+### 15.3. Object Storage Versioning
 
-Parquet files trong data lake có thể được rewrite, nhưng noncurrent versions hoặc snapshot manifests vẫn còn. Cạnh dữ liệu cần object/manifest version, không đánh dấu Deleted chỉ vì path hiện hành đổi.
+Overwriting Parquet paths leaves noncurrent object versions and table manifests intact. Pin edges to exact object/manifest versions rather than marking Deleted when paths rotate.
 
-### 15.4. Export files
+### 15.4. Export Files
 
-CSV, XLSX, PDF, notebook output hoặc BI export tạo bản sao mới với owner/recipient, purpose, TTL. Một analyst tải local không nhất thiết có telemetry cho các lần chia sẻ tiếp; ghi giới hạn kiểm chứng.
+CSVs, spreadsheets, PDFs, notebook outputs, and BI downloads spawn independent copies lacking server telemetry if forwarded locally—document verification limits explicitly.
 
-### 15.5. Caches, indexes và logs
+### 15.5. Caches, Indexes, and Logs
 
-Search indices, OCR, embedding caches, debug logs có thể là derived copies hoặc chứa raw values khác. Lineage nên liên kết những output đã quản trị và kích hoạt discovery nếu thấy asset không có node/cạnh.
+Search indexes, OCR outputs, embedding caches, and debug logs form derived copies requiring lineage or automated orphan discovery.
 
-## 16. Thiết kế metadata lineage tối thiểu và an toàn
+## 16. Designing Minimal, Safe Lineage Metadata
 
-Một lineage event có thể chứa thông tin vận hành hữu ích mà không lộ raw data. Ghi đúng **reference**, không sao payload.
+Capture **references**, never full customer payloads.
 
-### 16.1. Nên ghi
+### 16.1. What to Record
 
-- DatasetRef/namespace/version và schemaRef.
-- JobRef/runRef, codeCommit/configVersion.
-- Input/output edgeRef, transform type.
-- Snapshot/partition range, watermark, counts khi có.
-- Classification/purpose/retention refs.
-- Actor/workloadRef và authorized tenant scope.
-- Event time và ingest time.
-- EvidenceRef/coverage/confidence.
-- Technical status và error category an toàn.
+- `datasetRef`, namespace, version, and `schemaRef`.
+- `jobRef`, `runRef`, `codeCommit`, and `configVersion`.
+- Input/output `edgeRef` and transformation type.
+- Snapshot/partition bounds, watermarks, and safe counts.
+- Classification, purpose, and retention refs.
+- Actor/`workloadRef` and verified tenant scope.
+- Event and ingestion timestamps.
+- `evidenceRef`, coverage, and confidence state.
+- Technical statuses and safe error categories.
 
-### 16.2. Không ghi mặc định
+### 16.2. Never Log by Default
 
-- Full SQL statement có raw literals/parameters.
-- Customer name/phone/email hoặc full identity docs.
-- HTTP authorization headers, API keys và credentials.
-- Full object name/path chứa PII.
-- Raw query/sample rows để “minh họa”.
-- AI prompts/retrieved documents hoặc raw model outputs.
-- Debug stack trace có user input.
-- Link tới object có bearer token còn sống.
+- Full SQL statements containing raw literals or parameters.
+- Customer names, phones, emails, or identity document text.
+- Authorization headers, API keys, or credentials.
+- Object paths embedding plaintext PII.
+- Raw sample rows "for illustration."
+- AI prompts, retrieved chunks, or raw completions.
+- Stack traces echoing user payloads.
+- Live bearer-token download links.
 
-### 16.3. Metadata cũng cần phân loại
+### 16.3. Lineage Metadata Needs Classification Too
 
-Một graph tiết lộ dòng dữ liệu sang đối tác, tên feature tài chính hoặc dataset restricted có thể là thông tin nhạy cảm dù không chứa raw customer record. Phân quyền graph queries theo asset/tenant/purpose, audit và retention.
+Graphs exposing partner destinations, financial feature pipelines, or restricted repositories carry high sensitivity without customer rows. Enforce asset/tenant/purpose ACLs, auditing, and retention on graph queries.
 
-### 16.4. Không để lineage service tự thành nơi sao dữ liệu
+### 16.4. Prevent Lineage Tools From Becoming Raw Shadow Lakes
 
-Nếu dùng tự động capture SQL query hoặc dataframe preview, cần cấu hình sanitization/deny defaults. Không tạo bucket full input rows chỉ để hỗ trợ schema inspection.
+Disable automatic raw dataframe previews and SQL literal capture by default rather than turning schema inspection into another PII bucket.
 
-## 17. Mức tin cậy, coverage và evidence của lineage
+## 17. Lineage Confidence, Coverage, and Evidence
 
-Một graph chỉ có ích nếu biết **cạnh nào được xác nhận, cạnh nào suy luận và cạnh nào chưa quan sát**.
+Graphs become trustworthy only when marking **verified vs. inferred vs. uninspected** edges cleanly.
 
-| Evidence state | Nguồn | Có thể kết luận |
-|---|---|---|
-| DECLARED | DAG/static SQL config | Dependency được khai báo |
-| PARSED | Parser phân tích query/code | Dependency có thể theo syntax |
-| RUNTIME_OBSERVED | Job/run event có input-output refs | Job được ghi nhận đã dùng inputs |
-| MANIFEST_VERIFIED | Snapshot/object/output manifest | Output/versions có bằng chứng |
-| FIELD_LINEAGE_VERIFIED | Column expressions và tests | Field mapping trong scope |
-| REPRODUCED | Re-run cùng inputs/code cho output phù hợp | Tăng tin cậy tái lập |
-| INFERRED | Heuristic/log naming/content scan | Cần review, không làm proof |
-| UNKNOWN | Missing connector/events/permissions | Không kết luận absence |
-| RECIPIENT_REPORTED | Bên nhận cung cấp thông tin | Không tự là kiểm chứng mọi copies |
+| Evidence state | Source | Supported conclusion |
+| --- | --- | --- |
+| `DECLARED` | Static DAG/SQL definitions | Dependency declared in code |
+| `PARSED` | Static SQL/code parser | Syntactically plausible dependency |
+| `RUNTIME_OBSERVED` | Job/run event with refs | Job execution logged those inputs |
+| `MANIFEST_VERIFIED` | Storage/snapshot/object manifest | Exact output versions evidenced |
+| `FIELD_LINEAGE_VERIFIED` | Column expressions + tests | Field mapping verified in scope |
+| `REPRODUCED` | Re-run yielded matching outputs | Stronger reproducibility proof |
+| `INFERRED` | Naming heuristics or content scans | Flag for review; never proof |
+| `UNKNOWN` | Missing connectors, events, or ACLs | Cannot claim absence |
+| `RECIPIENT_REPORTED` | External partner attestation | Does not independently verify all copies |
 
-### 17.1. Không thấy edge không có nghĩa không tồn tại dependency
+### 17.1. Missing Edges Never Prove Non-Existence
 
-Một pipeline chạy trong notebook hoặc service không có instrumentation có thể tạo output ngoài graph. Coverage gaps phải hiển thị và được giao owner, không được đổi thành “không có bản sao”.
+Uninstrumented notebooks or manual exports create ungraphed outputs. Expose coverage gaps with owners instead of treating empty graphs as "zero copies."
 
-### 17.2. Observation cần thời gian
+### 17.2. Observations Age Over Time
 
-Cạnh runtime có observedAt, code/config version, event ordering và run status. Một successful run năm ngoái không xác nhận dataset hiện nay dùng cùng source.
+Record `observedAt`, code/config versions, sequence order, and run status—last year's run proves nothing about current inputs.
 
-### 17.3. Partial failures
+### 17.3. Partial Failures
 
-Output object có thể đã ghi nhưng lineage event publish thất bại hoặc ngược lại. Cần outbox/reconciliation và status như PENDING/ORPHAN, không dùng event record làm proof duy nhất.
+Outputs may commit while events drop or vice versa. Use durable outboxes/reconciliation marking `PENDING`/`ORPHAN` instead of trusting single events blindly.
 
-### 17.4. Không overclaim impact
+### 17.4. Never Overclaim Static Precision
 
-Column dependency ở mức static parse có thể không tính đúng dynamic SQL/UDF/condition branches. Báo confidence và audit query process, thay vì tuyên bố full column-level lineage cho mọi source.
+Static parsers miss dynamic SQL, UDFs, and conditional branches. Report confidence and gaps honestly rather than asserting 100% column coverage globally.
 
-## 18. Data contracts, ownership và schema evolution
+## 18. Data Contracts, Ownership, and Schema Evolution
 
-**Data contract** là thỏa thuận giữa producer và consumer về schema, semantics, quality, freshness, purpose, classification và cách thông báo thay đổi. Lineage kết nối contract của nguồn với kết quả được tạo trong các job thực.
+**Data contracts** bind producers and consumers on schemas, semantics, quality, freshness, purpose, classification, and change notices. Lineage maps contracts onto live runs.
 
-### 18.1. Gắn contract với version
+### 18.1. Bind Contracts to Versions
 
-Một dataset có thể thay schema từ v2 sang v3 và đổi định nghĩa business field. Lineage cần biết job run nào đọc phiên bản nào, model/dashboard nào dùng output cũ, và các phép migration/conversion. Không xem việc cả hai đều gọi "late_flag" là đảm bảo semantics giống nhau.
+Moving `v2 -> v3` can redefine fields silently (`late_flag`). Lineage tracks which runs and models read which versions rather than relying on matching field names.
 
-### 18.2. Breaking changes
+### 18.2. Breaking Changes
 
-Ví dụ cột duration_minutes được thay bằng duration_seconds. Nếu pipeline không đổi transform, feature tăng khoảng 60 lần. Column lineage giúp tìm consumers bị ảnh hưởng, nhưng contract tests mới xác minh đơn vị và range.
+Switching `duration_minutes` to `duration_seconds` inflates features 60x unless transforms adapt. Column lineage alerts downstream consumers while contract tests check units and ranges.
 
-### 18.3. Thêm field nhạy cảm
+### 18.3. Newly Added Sensitive Fields
 
-Khi producer thêm recipient_phone, consumer SELECT * có thể vô tình lưu giá trị trong raw staging và training dataset. Contract nên yêu cầu approved projection allowlist, review nhãn và regression tests cho fields mới. Không chờ một incident để biết schema đã mở rộng.
+Adding `recipient_phone` upstream feeds `SELECT *` consumers straight into warehouses and training snapshots. Require allowlisted projections, classification reviews, and drift regressions upfront.
 
-### 18.4. Owner và notification
+### 18.4. Owners and Change Notifications
 
-Một node/cạnh quan trọng cần data owner, technical operator, steward và consumer owner. Khi schema/label/retention thay đổi, graph cho biết nơi cần đánh giá và thông báo; không chỉ thay metadata ở source.
+Critical nodes assign data owners, technical operators, stewards, and consumer owners so schema, label, or retention updates notify affected consumers automatically.
 
-### 18.5. Contract version không bằng policy version
+### 18.5. Contract Versions Differ From Policy Versions
 
-Dataset schema thay đổi là một loại sự kiện; security policy và retention/hold thay đổi là loại khác. Snapshot lineage cần lưu cả hai để giải thích tại sao một job trước đây được phép nhưng hiện nay phải re-evaluate.
+Schema mutations and security/retention policy changes follow distinct timelines; store both in snapshot lineage to explain why historical jobs passed yet require reassessment today.
 
-## 19. Thu thập lineage: static parsing, runtime events và manifests
+## 19. Capturing Lineage: Static Parsing, Runtime Events, and Manifests
 
-Không có một phương pháp duy nhất thu đủ thông tin cho ETL, SQL, notebooks, stream processors và AI.
+No single collector covers ETL, SQL, notebooks, streams, and AI.
 
-| Kỹ thuật | Thu được | Giới hạn |
-|---|---|---|
-| **Static parsing** | SQL/DAG declarations, table/column references | Dynamic SQL/UDF/runtime branches có thể thiếu |
-| **Runtime instrumentation** | Run IDs, actual inputs/outputs, statuses | Connector coverage, missing events |
-| **Storage manifests** | Exact files, versions, partitions, counts | Không giải thích đầy đủ business semantics |
-| **CDC metadata** | Offsets, snapshots, changes và watermarks | Không biết mọi downstream use |
-| **Query history** | Actual executed SQL và tables | Có thể chứa raw literals/PII |
-| **Catalog API** | Registered dataset info | Không chắc phản ánh thực |
-| **Model/feature registry** | Training/feature/version refs | Model-level effects không tự tính được |
-| **External recipient ledger** | Share/export records và attestations | Không kiểm chứng unmanaged copies |
-| **Independent discovery** | Datasets/objects ngoài registry | Có thể không biết original source/purpose |
+| Technique | What it captures | Limitations |
+| --- | --- | --- |
+| **Static parsing** | SQL/DAG definitions and column refs | Misses dynamic SQL, UDFs, runtime branches |
+| **Runtime instrumentation** | Run IDs, real inputs/outputs, statuses | Connector gaps, dropped events |
+| **Storage manifests** | Exact files, versions, partitions, counts | Lacks domain semantics |
+| **CDC metadata** | Offsets, snapshots, deltas, watermarks | Blind to downstream analytics |
+| **Query history** | Executed SQL and tables | Can contain PII literals |
+| **Catalog APIs** | Registered dataset descriptions | Often diverges from reality |
+| **Model/feature registries** | Training/feature/version refs | Misses row-level model impact |
+| **External recipient ledgers** | Export logs and partner attestations | Blind to unmanaged external copies |
+| **Independent discovery** | Unregistered datasets/objects | Often lacks original source/purpose |
 
-### 19.1. Capture thực thi phải gắn trạng thái
+### 19.1. Bind Runtime Events to Lifecycle States
 
-Một job FAILED có thể vẫn tạo partial output. Đừng gắn output lineage như dataset sẵn sàng khi pipeline mới ghi staging và chưa commit catalog. Cần STARTED, RUNNING, COMPLETED, FAILED/ABORTED, retry và reconciliation.
+`FAILED` jobs leave partial files behind. Separate `STARTED`, `RUNNING`, `COMPLETED`, `FAILED`/`ABORTED`, retries, and reconciliations before promoting outputs.
 
-### 19.2. Trace job version trong deployment
+### 19.2. Trace Deployment Versions
 
-Code commit, image digest, SQL template version, config, feature flags và environment có thể làm biến đổi thay đổi. Tránh ghi credentials hoặc raw config values vào event; dùng config version hash an toàn.
+Code commits, container digests, SQL templates, feature flags, and environment configs alter transforms—capture safe config hashes without credentials.
 
-### 19.3. Outbox và failure gap
+### 19.3. Outboxes and Orphan Gaps
 
-Nếu job ghi object thành công nhưng publish lineage event lỗi, tạo orphan output. Có thể dùng durable outbox/reconciliation để event eventually được ghi; khi thiếu, đánh dấu UNKNOWN/UNREGISTERED thay vì bỏ qua.
+Use outbox reconciliation when jobs commit bytes yet fail to emit events; surface `UNKNOWN`/`UNREGISTERED` findings cleanly.
 
-### 19.4. Đừng kết luận từ tên pipeline
+### 19.4. Never Infer Safety From Pipeline Names
 
-Job tên anonymize_orders có thể chỉ hash phone yếu hoặc để lại raw trong staging. Lineage cần sự thật về transformation và đánh giá output/controls, không tin mỗi tên.
+A job named `anonymize_orders` may hash phones weakly or dump raw staging files. Trace true transforms and verify outputs empirically.
 
-## 20. Streaming datasets, windows và late-arriving data
+## 20. Streaming Datasets, Windows, and Late-Arriving Data
 
-Với stream processing, output dataset có thể cập nhật liên tục, không có một snapshot tĩnh.
+Stream outputs evolve continuously rather than landing as single static files.
 
-### 20.1. Event time và processing time
+### 20.1. Event Time vs. Processing Time
 
-Một giao hàng xảy ra lúc 10:00 nhưng event nhận lúc 10:10. Lineage cần ghi window bounds và lateness policy; nếu không, dữ liệu analytics hôm qua không thể giải thích vì sao hôm nay đổi.
+Deliveries at 10:00 arriving at 10:10 span window boundaries. Track window definitions and lateness policies so yesterday's numbers shifting today remain explainable.
 
-### 20.2. Window lineage
+### 20.2. Window Lineage
 
-Một aggregate theo ngày có thể phụ thuộc các sự kiện trong event-time window, watermark và policy late events. Không chỉ ghi "consumes delivery_events" mà bỏ phạm vi thời gian/partition.
+Daily aggregates depend on event-time windows, watermarks, and late-event policies—record bounds rather than merely `"consumes delivery_events"`.
 
-### 20.3. Retractions/corrections
+### 20.3. Retractions and Corrections
 
-Khi event cũ bị correction hoặc deletion, streaming aggregate có thể cần retraction, recompute hoặc một result version mới. Cần lưu lineage giữa source event/version và affected output window.
+Late edits or deletions trigger retractions, recomputes, or versioned outputs; link source revisions directly to affected output windows.
 
-### 20.4. Consumer checkpoint
+### 20.4. Consumer Checkpoints
 
-Đối với Kafka/CDC pipeline, ghi topic/partition/offset range và checkpointRef theo run. Bỏ mất tombstone có thể khiến sink vẫn chứa record, trong khi catalog biểu thị current source đã xóa.
+Record Kafka/CDC topics, partitions, offset ranges, and `checkpointRef` per run. Dropped tombstones leave zombie sink rows while upstream sources show deleted.
 
-### 20.5. Chồng lấn windows
+### 20.5. Overlapping Windows
 
-Một event có thể thuộc nhiều windows, có nhiều downstream outputs. Impact traversal cần kiểm tra cả window specifications, không suy một event chỉ ảnh hưởng một aggregate row.
+Sliding windows replicate events across multiple buckets; impact traversals must inspect window specs rather than assuming 1:1 row mapping.
 
-### 20.6. Quyền theo từng processing stage
+### 20.6. Stage-Specific Permissions
 
-Một streaming job có raw PII trong memory/state store, dù output là aggregate. State store, checkpoint/backup và DLQ là bản sao cần quản lý retention, access và deletion riêng.
+Stream processors hold raw PII inside memory, state stores, checkpoint backups, and DLQs even when final topics emit counts—govern each store's ACL and TTL separately.
 
-## 21. Feature store lineage: offline, online và point-in-time correctness
+## 21. Feature Store Lineage: Offline, Online, and Point-in-Time Correctness
 
-Feature engineering tạo dữ liệu dẫn xuất cho machine learning. Một feature có thể tồn tại trong cả **offline store** (huấn luyện/phân tích) và **online store** (inference nhanh).
+Feature pipelines populate **offline stores** (training/batch) and **online stores** (low-latency serving).
 
-### 21.1. Ví dụ feature
+### 21.1. Feature Examples
 
-| Feature | Nguồn | Phép tính | Rủi ro |
-|---|---|---|---|
-| last_7d_delivery_count | delivery_events | Count per approved key/window | Linkability tới entity |
-| average_delay_minutes | delivery_events | Average duration | Small group/quality |
-| failed_delivery_ratio | verified outcomes | Ratio | Có thể ảnh hưởng quyết định |
-| service_region | approved route metadata | Coarse categorization | Small-group inference |
-| support_note_embedding | support_notes | Text embedding | Có thể chứa nội dung nhạy cảm |
-| customer_contact_token | recipient_contact | Tokenization | Key/purpose và linkability |
+| Feature | Source | Calculation | Risk |
+| --- | --- | --- | --- |
+| `last_7d_delivery_count` | `delivery_events` | Count per approved key/window | Entity linkability |
+| `average_delay_minutes` | `delivery_events` | Mean duration | Small groups / quality |
+| `failed_delivery_ratio` | verified outcomes | Ratio | Consequential impact |
+| `service_region` | approved route metadata | Coarse grouping | Small-group inference |
+| `support_note_embedding` | `support_notes` | Text embedding | Encodes sensitive content |
+| `customer_contact_token` | `recipient_contact` | Tokenization | Key custody and linkability |
 
-### 21.2. Feature definition version
+### 21.2. Version Feature Definitions
 
-Một feature có tên giống nhau nhưng thay window từ 7d sang 30d tạo semantics khác. Lưu featureRef/version, expression/source snapshots, event-time semantics, normalization và code/config version.
+Changing `7d` to `30d` transforms meaning while keeping the same name. Pin `featureRef`/version, formulas, source snapshots, event-time semantics, normalization, and config versions.
 
-### 21.3. Point-in-time joins
+### 21.3. Point-in-Time Joins
 
-Training data phải tránh dùng thông tin chỉ xuất hiện **sau** thời điểm dự đoán. Lineage cần ghi as-of-time constraints, feature availability time và source watermark để phát hiện data leakage (từ tương lai) trong validation.
+Training datasets must exclude post-prediction events to avoid **target leakage**. Record `as-of` constraints, feature availability timestamps, and source watermarks.
 
-### 21.4. Online/offline consistency
+### 21.4. Online/Offline Consistency
 
-Một model training trên offline feature v4 nhưng production serving từ online feature v5 có thể drift. Lineage gắn modelVersion ↔ featureVersion ↔ online/offline dataset refs để kiểm tra tương thích và tác động của sửa nguồn.
+Training on offline `v4` while serving online `v5` introduces silent drift. Link `modelVersion <-> featureVersion <-> online/offline dataset refs` to verify parity and correction impact.
 
-### 21.5. Deletion propagation
+### 21.5. Deletion Propagation
 
-Nếu record bị xóa hợp lệ, offline snapshots và online feature cache có thể vẫn có values; cần tìm affected keys/partitions, backfill/recompute/TTL theo policy. Không coi việc xóa feature row ở online store đủ xử lý training snapshot.
+Valid deletions require locating impacted entity keys/partitions across offline snapshots and online caches for recomputation, backfills, or TTL eviction—purging online keys never deletes historical training snapshots.
 
-### 21.6. Không giữ identity thừa vì join thuận tiện
+### 21.6. Avoid Surplus Identity Keys
 
-Entity keys có thể cần cho matching, nhưng không tự cần raw name/phone/address. Dùng controlled opaque refs, segregated key mapping và access controls theo mục đích.
+Join keys do not require raw names, phones, or addresses; enforce opaque entity refs, isolated key maps, and purpose-bound ACLs.
 
-## 22. Lineage của training, validation và test datasets
+## 22. Training, Validation, and Test Dataset Lineage
 
-Model training phụ thuộc **dữ liệu nào, phiên bản nào, cách chia tập ra sao**. Những thông tin này quan trọng cho reproducibility, privacy và tác động khi nguồn sai.
+Model reproducibility, privacy, and defect impact depend on knowing **which exact datasets, versions, and splits fed training**.
 
-### 22.1. Những metadata cần ghi
+### 22.1. Metadata to Capture
 
-- TrainingDatasetRef/version/snapshot.
-- Input sources and transformations, featureRef versions.
-- Label/target definition và prediction timestamp.
-- Split method, split version, deterministic seedRef khi phù hợp.
-- Population inclusion/exclusion criteria.
-- Class balance, counts và quality summaries ở mức an toàn.
-- Data owner, authorized purpose, recipient/provider, region.
-- Classification/obligation tags và retention/hold refs.
-- Training run/model registry refs, code/config version.
-- Sanitization, masking/tokenization và review evidence.
-- Copy artifacts: checkpoints, evaluation exports, cache, local notebooks.
+- `TrainingDatasetRef`, version, and snapshot.
+- Input sources, transforms, and `featureRef` versions.
+- Target label definitions and prediction timestamps.
+- Split strategy, split version, and deterministic `seedRef` where applicable.
+- Population inclusion/exclusion filters.
+- Safe class balances, counts, and quality metrics.
+- Owners, approved purposes, recipients/providers, regions.
+- Classification/obligation tags and retention/hold refs.
+- Training runs, model registry refs, code/config versions.
+- Sanitization/masking/tokenization methods and review evidence.
+- Secondary artifacts: checkpoints, eval exports, caches, notebooks.
 
-### 22.2. Split membership có thể nhạy cảm
+### 22.2. Split Membership Is Sensitive
 
-Một record vào train/test set có thể tiết lộ việc cá nhân tham gia tập dữ liệu. Không mở membership list rộng, không log raw subject IDs hoặc làm công khai seed map.
+Recording whether a person sat in train vs. test leaks dataset membership. Keep membership lists gated and keep raw subject IDs and seed maps out of public artifacts.
 
-### 22.3. Data leakage theo nghĩa ML
+### 22.3. ML Target Leakage
 
-Nếu target hoặc future event được dùng làm feature, offline evaluation có thể quá tốt. Lineage hỗ trợ phát hiện dependency bất hợp lý, nhưng cần point-in-time tests và data science review, không chỉ graph.
+Future labels leaking into training features distort offline accuracy; pair lineage dependency checks with point-in-time validation tests.
 
-### 22.4. Data leakage theo nghĩa bảo mật
+### 22.4. Security Data Leakage
 
-Một training dataset có thể chứa raw PII không cần cho purpose. Đây là vấn đề khác với target leakage. Áp field allowlist, output classification, controlled provider transfer và retention.
+Training corpora containing unneeded raw PII breach minimization—separate from target leakage—requiring field allowlists, classifications, egress reviews, and retention.
 
-### 22.5. Test data không tự là dữ liệu ít nhạy cảm
+### 22.5. Test Files Are Not Automatically Less Sensitive
 
-Một "test.csv" được copy từ production có thể chứa dữ liệu khách. Việc đặt tên test không declassify; lineage cần thể hiện source thực và phương pháp sanitization được phê duyệt.
+Renaming a production dump to `test.csv` never lowers classification; record true sources and vetted sanitization methods.
 
-### 22.6. Snapshot đã dùng trong model trước đây
+### 22.6. Historical Training Snapshots After Expiry
 
-Khi training job hoàn tất, input dataset có thể bị xóa sau TTL nhưng model artifact vẫn tồn tại. Cần ghi lineage đã dùng và khả năng xử lý downstream khi có yêu cầu xóa hoặc data quality issue; **không tự hứa xóa tác động khỏi model** chỉ bằng cách xóa file input.
+Training files may purge on TTL while trained weights live on. Keep lineage to scope model impact upon deletion or quality defects—**never claim file deletion wiped the model**.
 
-## 23. Model lineage: dataset không kết thúc ở bước huấn luyện
+## 23. Model Lineage: Datasets Do Not End at Training
 
-Model artifact, checkpoints, adapters, evaluation reports, inference logs và deployment packages có thể phụ thuộc training/evaluation datasets.
+Model binaries, checkpoints, LoRA adapters, evaluation decks, inference logs, and serving bundles all descend from datasets.
 
-### 23.1. Graph mở rộng
+### 23.1. Extended Graph
 
 ~~~mermaid
 flowchart LR
@@ -678,27 +678,27 @@ flowchart LR
     D --> J["Evaluation reports"]
 ~~~
 
-### 23.2. Model lineage không phải giải thích từng prediction
+### 23.2. Model Lineage Does Not Explain Single Predictions
 
-TRAINED_ON là quan hệ giữa artifacts và datasets; không chứng minh output prediction bất kỳ đến từ một row cụ thể. Attribution/counterfactual influence là bài toán khác, cần phương pháp và assumptions riêng.
+`TRAINED_ON` links datasets to artifacts without isolating individual training-row responsibility for specific predictions—causal attribution requires separate techniques and assumptions.
 
-### 23.3. Dữ liệu đã xóa và model weights
+### 23.3. Deleted Data vs. Model Weights
 
-Việc xóa training file không chứng minh model weights không còn ảnh hưởng từ dữ liệu đó. Tùy hệ thống và nghĩa vụ áp dụng, có thể cần đánh giá model unlearning, retraining, model retirement, provider deletion hoặc controls khác. Không tự gọi "completely erased" khi chỉ xóa snapshot.
+Deleting training CSVs leaves learned weight influence intact; governance evaluates unlearning, retraining, retirement, or provider deletions rather than declaring `"completely erased"`.
 
-### 23.4. Dữ liệu đầu vào prompt/inference
+### 23.4. Inference Prompts and Logs
 
-Model deployment có thể nhận runtime input từ user và log kết quả. Những inference records là một dòng dữ liệu riêng với purpose/retention và recipient; không đồng nhất với training-data lineage.
+Production inference collects runtime user prompts and outputs—a distinct data stream governed separately from training lineage.
 
-### 23.5. Evaluation dataset cũng cần quản trị
+### 23.5. Govern Evaluation Corpora Too
 
-Validation/test corpora có thể chứa nội dung thật, annotation và vendor copies. Đừng chỉ theo dõi training dataset mà bỏ qua benchmark exports và evaluation reports.
+Holdout benchmarks and vendor eval sets frequently hold real customer inputs and human annotations requiring matching lineage and cleanup.
 
-## 24. RAG lineage: tài liệu → chunk → embedding → retrieval
+## 24. RAG Lineage: Documents -> Chunks -> Embeddings -> Retrieval
 
-Retrieval-Augmented Generation thường tạo nhiều bản sao dẫn xuất từ nguồn: extracted text, chunks, vectors, index metadata, caches và prompt context.
+RAG multiplies derived assets: extracted text, chunks, vectors, index metadata, caches, and runtime prompt contexts.
 
-### 24.1. Chuỗi lineage RAG
+### 24.1. RAG Lineage Chain
 
 ~~~mermaid
 flowchart TD
@@ -714,124 +714,124 @@ flowchart TD
     J --> E
 ~~~
 
-### 24.2. Chunk ID phải gắn với source version
+### 24.2. Bind Chunk IDs to Source Versions
 
-Một PDF được cập nhật có thể tạo chunks khác; nếu index chỉ ghi file name, xóa một bản PDF không đủ biết vectors cũ nào còn. Lưu documentRef/version, chunkRangeRef, transform version và index version.
+Updated PDFs alter chunk boundaries; store `documentRef`/version, `chunkRangeRef`, transform version, and index version so deletions purge obsolete vectors accurately.
 
-### 24.3. Embeddings không mặc định Public
+### 24.3. Embeddings Are Not Public by Default
 
-Vector có thể gợi lại/lộ đặc điểm văn bản hoặc kết hợp với metadata. Không tự declassify vì không thấy text raw; áp purpose/access/retention và đánh giá output risk.
+Vectors retain semantic cues and combine with metadata; apply purpose, ACLs, retention, and output assessments rather than ignoring risk because text isn't printed verbatim.
 
-### 24.4. Quyền trước retrieval
+### 24.4. Pre-Retrieval Authorization
 
-Lineage giúp biết source doc và chunk, nhưng retrieval service phải thực thi **current user/tenant/compartment ACL** trước khi đưa content vào prompt. Không dựa vào việc model "sẽ không trả" thông tin bị cấm.
+Lineage locates source docs and chunks, while retrieval services enforce **active user/tenant/compartment ACLs** ahead of prompt assembly.
 
-### 24.5. Deletion của RAG corpus
+### 24.5. RAG Corpus Deletion
 
-Khi tài liệu được xóa/sửa theo policy, cần tìm chunk sets, vector indexes, metadata, cached retrieval results, prompt traces và exports. Có thể rebuild/reindex theo source version, kiểm chứng index không phục vụ old content; backup/third-party providers có lifecycle riêng.
+Deleting or correcting a document triggers finding chunk sets, vector indexes, metadata, retrieval caches, prompt traces, and exports, rebuilding/verifying indexes while handling backups and vendor caches separately.
 
-### 24.6. Prompt injection và lineage
+### 24.6. Prompt Injection and Provenance
 
-Một tài liệu không đáng tin có thể chứa chỉ dẫn gây thao túng. Việc ghi provenance/trust label của source giúp phân biệt dữ liệu được truy xuất với instruction authority; **lineage không làm nội dung không đáng tin trở thành lệnh hợp lệ**.
+Source trust tags separate untrusted retrieved documents from system instructions—**provenance never promotes untrusted document text into policy**.
 
-## 25. Pseudonymization, aggregation và declassification
+## 25. Pseudonymization, Aggregation, and Declassification
 
-Các transformation thường được gọi là "anonymization" nhưng cần đánh giá cụ thể.
+Transformations labeled "anonymization" require rigorous verification.
 
-### 25.1. Hash và tokenization
+### 25.1. Hashing and Tokenization
 
-Hash của phone/email có thể bị brute-force hoặc liên kết giữa datasets; tokenization có lookup key làm khả năng đảo ngược tùy quyền. Lineage nên ghi transformRef và key-policyRef, **không ghi key/secret**.
+Phone/email hashes invite dictionary guessing and cross-dataset linkage; tokens depend on lookup custody. Log `transformRef` and `keyPolicyRef` in lineage—**never log keys or secrets**.
 
 ### 25.2. Masking
 
-Mask phone trong reporting view có thể giảm hiển thị, nhưng raw source, materialized intermediate, logs hoặc debug exports vẫn còn. Ghi đúng representation và copy scope; không đặt edge MASKED_FROM rồi quên raw copies.
+Masking reporting views leaves upstream raw sources, staging caches, logs, and debug files exposed—map actual representations and copy scopes clearly.
 
 ### 25.3. Aggregation
 
-Một report counts theo ngày/vùng có thể ít nhạy cảm hơn raw data, nhưng nhóm có một record hoặc kết hợp nhiều reports có thể suy ra hành vi cá nhân. Đánh giá k-anonymity-like thresholds, suppression/noise khi thích hợp và residual risk; không chỉ đổi nhãn vì COUNT(*) đã dùng.
+Daily regional counts reduce direct identifiers yet remain vulnerable to small cohorts and multi-report differencing; pair with k-style thresholds, suppression/noise reviews, and explicit declassification sign-offs.
 
-### 25.4. Differential privacy
+### 25.4. Differential Privacy
 
-Nếu áp cơ chế differential privacy thật, cần ghi mechanism/version, privacy budget accounting, population unit, composition và review. Không tự gắn nhãn "DP" chỉ vì đã thêm random noise, và lineage metadata không chứng minh output có bảo đảm DP nếu implementation sai.
+When claiming formal DP, log exact mechanisms/versions, privacy budgets, population units, composition rules, and reviews—never call arbitrary jitter `"DP"`, and note lineage cannot redeem flawed math.
 
-### 25.5. Declassification có thẩm quyền
+### 25.5. Authorized Declassification
 
-Một quyết định hạ classification phải có actor/approval, rationale, scope, policyVersion, transformationRef và test evidence. Không tự động gán Public cho mọi output không có direct identifiers.
+Lowering labels demands explicit approvers, rationale, scopes, policy versions, transform refs, and test evidence—never auto-public simply for lacking direct IDs.
 
-## 26. Xóa dữ liệu theo lineage: impact trước, hành động sau
+## 26. Lineage-Driven Deletion: Impact Analysis Before Action
 
-Lineage có giá trị đặc biệt khi một bản ghi, cột hoặc dataset phải được xóa/không tiếp tục xử lý.
+Lineage shines when records, columns, or datasets require deletion or restriction.
 
-### 26.1. Đầu vào của yêu cầu
+### 26.1. Deletion Request Inputs
 
-- Trusted deletion/correction event hoặc verified subject request.
-- Source dataset/recordRef/fieldRef và version.
-- Reason/authority, purpose và policy scope.
-- Effective date, active holds/retention.
-- Data owner và các downstream custodians.
+- Trusted deletion/correction event or verified subject request.
+- Source `datasetRef`, `recordRef`/`fieldRef`, and version.
+- Authority, purpose, and policy scope.
+- Effective timestamp, active holds, and retention rules.
+- Accountable owners and downstream custodians.
 
-### 26.2. Tìm downstream candidates
+### 26.2. Discover Downstream Candidates
 
-Từ sourceRef/version đi theo các cạnh DERIVED_FROM, COPIED_FROM, EXPORTED_TO, TRAINED_ON hoặc EMBEDDED_FROM. Tạo candidate list gồm dataset versions, files, materializations, caches, features, indexes, model/checkpoints và recipients.
+Traverse `DERIVED_FROM`, `COPIED_FROM`, `EXPORTED_TO`, `TRAINED_ON`, and `EMBEDDED_FROM` from the source version to enumerate candidate snapshots, files, materializations, caches, features, indexes, models/checkpoints, and external recipients.
 
-### 26.3. Không suy mọi candidate đều chứa record
+### 26.3. Never Assume Every Candidate Holds the Subject
 
-Một aggregate hoặc filtered dataset có thể không có row của subject. Dataset-level lineage chỉ chứng minh **có thể phụ thuộc** nguồn; cần record membership/predicate/window/index có thẩm quyền để xác định scope thực trước hành động.
+Filtered tables or partial windows may contain zero trace of the subject; verify authorized record/partition membership before destructive action.
 
-### 26.4. Lập action theo output type
+### 26.4. Actions Tailored per Target Type
 
-| Downstream asset | Ví dụ hành động có thể cần |
-|---|---|
-| Raw warehouse row | Delete/update theo policy và current hold |
-| Materialized view | Refresh/rebuild/retire version |
-| Feature store | Delete/recompute affected keys/windows |
-| Training snapshot | Dispose/rebuild theo obligations |
-| Model artifact | Evaluate retrain/unlearning/retire |
-| Vector index | Remove affected chunks, reindex và verify |
-| BI export | Revoke/delete per copy, recipient follow-up |
-| Cache/search | Invalidate và kiểm tra actual serving |
-| Backup/immutable | Rotation, access restrictions, restore tombstones |
-| Partner/vendor | Scoped deletion request và confirmation |
+| Downstream asset | Likely action required |
+| --- | --- |
+| Raw warehouse rows | Delete/update per active policy and holds |
+| Materialized views | Refresh, rebuild, or retire version |
+| Feature stores | Delete or recompute affected keys/windows |
+| Training snapshots | Dispose or rebuild per obligations |
+| Model artifacts | Assess retraining, unlearning, or retirement |
+| Vector indexes | Purge affected chunks, reindex, and verify |
+| BI exports | Revoke/delete per copy and coordinate recipients |
+| Caches/search | Invalidate and verify live responses |
+| Immutable backups | Enforce rotation, ACLs, and restore tombstones |
+| External partners/vendors | Issue scoped deletion requests and verify ACKs |
 
-### 26.5. Deletion evidence cần actual outcomes
+### 26.5. Deletion Evidence Tracks Actual Outcomes
 
-Một graph node trạng thái DELETE_REQUESTED không có nghĩa storage provider đã xóa. Ghi per-copy/provider results, pending/held/unknown, version, evidenceRef và verification time. Không tuyên bố universal erasure khi không quan sát được bản ngoài quyền quản trị.
+A `DELETE_REQUESTED` edge proves nothing about storage deletion; record per-copy results (`pending`, `held`, `unknown`), versions, `evidenceRef`, and timestamps without claiming global erasure blindly.
 
-### 26.6. Ngăn hồi sinh dữ liệu khi replay
+### 26.6. Block Resurrection on Replay
 
-Restore/retraining/reindex từ snapshot cũ phải áp deletion registry/tombstones hiện hành trước serving. Lineage cho biết snapshot nào nguy cơ chứa old versions; recovery gate thực thi.
+Restores, replays, and reindexing against historical snapshots must enforce active deletion ledgers and tombstones prior to serving.
 
-## 27. Retention, legal hold và lifecycle của dataset derivatives
+## 27. Retention, Legal Holds, and Lifecycles of Derivatives
 
-Dataset-derived copies có thể có thời hạn khác nhau theo purpose và record family.
+Derived assets carry distinct timelines by purpose and record family.
 
-### 27.1. Không áp một TTL cho toàn bộ graph
+### 27.1. Never Apply One Blanket TTL Across the Graph
 
-Orders có thể giữ theo nghĩa vụ nghiệp vụ, raw support export có thời hạn ngắn, training dataset có retention riêng, inference logs/traces có lịch khác. Một nhãn Confidential/Restricted **không tự cho ra retention duration**.
+Orders obey business rules, raw support exports expire swiftly, training sets obey ML governance, and inference logs hold shorter windows—sensitivity labels alone never dictate exact durations.
 
-### 27.2. Retention trigger
+### 27.2. Retention Triggers
 
-Có thể tính từ transaction completion, case closure, training run end, model retirement hoặc approval event. Ghi triggerRef/time, policy version, timezone và owner. Không mặc định tạo dữ liệu lúc nào là hết hạn từ lúc đó.
+Count durations from transaction completion, case closure, training completion, model retirement, or approval events—capturing trigger refs, policy versions, timezones, and owners cleanly.
 
-### 27.3. Legal hold scoped
+### 27.3. Scoped Legal Holds
 
-Hold có thể áp riêng case/records/copies cần làm chứng cứ. Không tự khóa toàn dataset vĩnh viễn; không xóa hồ sơ đang hold hợp lệ. Khi release hold, re-evaluate expirations và copy states.
+Scope holds tightly to relevant cases/records/copies rather than freezing whole datasets indefinitely; block deletion while held and re-evaluate upon hold release.
 
-### 27.4. Đối soát source vs derivatives
+### 27.4. Source vs. Derivative Drift
 
-Một source đã expired nhưng materialized view/feature store còn giá trị cũ có thể là RETENTION_DRIFT. Một bản backup giữ có căn cứ riêng không tự được dùng làm nguồn analytics mới.
+Materialized views outliving expired sources signal `RETENTION_DRIFT`. Preserved backups never license launching fresh analytics pipelines.
 
-### 27.5. Lưu lineage metadata sau data deletion
+### 27.5. Keep Minimal Lineage Post-Deletion
 
-Có thể cần bằng chứng tối thiểu đã xử lý deletion/lineage để audit theo approved schedule. Nhưng không nên giữ raw personal identifiers, full SQL literals hay payload chỉ vì muốn giữ graph. Metadata cũng có retention và quyền.
+Audits may require retaining minimal deletion/lineage proofs under scheduled retention—stripping raw PII, SQL literals, and payloads completely while gating graph metadata itself.
 
-### 27.6. Immutable snapshots và backup
+### 27.6. Immutable Snapshots and Object Versions
 
-Object delete marker, snapshot retention và dedup references có ngữ nghĩa khác nhau. Không tuyên bố physical deletion nếu storage vẫn giữ versions/chunks theo policy. Restore phải áp current deletion/hold/ACL constraints.
+Delete markers, immutable locks, and deduplicated chunks behave differently from physical wipes; state realistic deletion semantics and enforce restore gates.
 
-## 28. Versioned lineage event JSON minh họa
+## 28. Illustrative Versioned Lineage Event JSON
 
-Dữ liệu minh họa dưới đây là **contract tự thiết kế**, lấy cảm hứng từ các hệ sinh thái phát run/dataset events, không được tuyên bố tương thích nguyên trạng với một chuẩn/vendor cụ thể. Trong production phải validate version/schema và tự map sang công cụ đang dùng.
+Custom **educational schema** inspired by run/dataset lineage specs—not a claim of drop-in compatibility with any specific vendor format; validate schemas and map adapters in production.
 
 ~~~json
 {
@@ -893,29 +893,29 @@ Dữ liệu minh họa dưới đây là **contract tự thiết kế**, lấy c
 }
 ~~~
 
-### 28.1. No raw record in event
+### 28.1. Zero Raw Records Inside Events
 
-Đây là refs/metadata; values, credentials và full customer rows không được đưa vào event. Even recordCount trên nhóm nhỏ có thể cần hạn quyền theo data sensitivity.
+Events carry opaque refs and metadata exclusively—never raw values, credentials, or customer rows; restrict small `recordCount` visibility where sensitive.
 
-### 28.2. Runtime event khác output proof
+### 28.2. Runtime Events vs. Output Proofs
 
-Job completed event là bằng chứng một bước, không chắc mọi downstream output được catalog commit hoặc readable. Manifest/integrity/schema/availability checks bổ sung, và có reconciliation khi partial commit.
+Job completion signals one step without proving storage commit or readability; verify manifests, integrity, availability, and partial-commit reconciliations.
 
-### 28.3. Event time và hệ thống nhận event
+### 28.3. Event Time vs. Receipt Time
 
-occurredAt khác receivedAt. Khi event đến muộn hoặc retry, deduplicate theo eventRef/runRef và bảo toàn thứ tự/lifecycle, không xóa mất lịch sử correction.
+Deduplicate delayed/retried events via `eventRef`/`runRef` preserving correction history accurately.
 
-## 29. YAML policy-as-code cho dataset lineage
+## 29. YAML Policy-as-Code for Dataset Lineage
 
-Cấu hình dưới đây là **đề xuất thiết kế** cho hệ thống lineage/governance, không phải cú pháp chuẩn của Spring Boot, OpenLineage, Spark hoặc một data catalog cụ thể. Production cần triển khai adapters/validators và tham chiếu retention schedule, identity và policy có thẩm quyền.
+**Illustrative design specification**, not native syntax for Spring Boot, OpenLineage, Spark, or specific catalogs; wire real adapters, validators, and authoritative registries in production.
 
 ~~~yaml
 policy_id: GOVERNED-DATASET-LINEAGE-EXAMPLE
 version: 2
 status: illustrative_not_approved
 module: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: Analytics và AI
-topic: Data lineage cho dataset
+chapter: Analytics and AI
+topic: Data lineage for datasets
 
 governance:
   accountable_data_owner_role: domain_data_owner
@@ -1045,21 +1045,21 @@ change_triggers:
   - storage_or_replication_topology_change
 ~~~
 
-### 29.1. Không coi YAML là enforcement
+### 29.1. Never Treat YAML as Enforcement
 
-Chính sách chỉ có ý nghĩa khi pipeline dùng verified identities, policy service, schema validation và checks để quyết định. Một job vẫn có thể SELECT * nếu code không enforce allowlist; lineage chỉ phát hiện, không tự chặn.
+Enforcement happens through verified identities, policy services, schema validators, and CI gates—pipelines missing allowlists still run `SELECT *` while lineage merely observes the mistake.
 
-### 29.2. Unknown là kết quả cần xử lý
+### 29.2. `Unknown` Demands Action
 
-Một connector không quan sát notebooks/partner exports là coverage gap có owner; không tự báo "full lineage" vì toàn bộ những gì đang biết đều được vẽ.
+Unobserved notebooks or partner exports denote coverage gaps with owners, never "100% lineage complete."
 
-### 29.3. Separate retention của graph metadata
+### 29.3. Separate Retention for Graph Metadata
 
-Lineage graph có thể phải giữ metadata phục vụ audit một thời gian khác với raw dataset. Điều này cần schedule/authorization riêng và tối thiểu hóa references, không được lén lưu payload thừa.
+Lineage audits often follow different schedules than raw datasets; enforce dedicated permissions and minimal references without sneaking raw payloads into metadata.
 
-## 30. SQL: mô hình dataset versions, job runs và edges
+## 30. SQL: Modeling Dataset Versions, Job Runs, and Edges
 
-DDL minh họa theo phong cách PostgreSQL. Production phải quyết định composite keys, constraints, graph scale, partitioning, indexes, tenant isolation, enum/schema migrations và audit. **Không lưu raw rows trong lineage tables.**
+PostgreSQL-style illustrative DDL; production teams design composite keys, constraints, partitioning, indexes, RLS, migrations, and audits. **Never store raw rows in lineage tables.**
 
 ~~~sql
 CREATE TABLE governed_dataset_versions (
@@ -1133,25 +1133,25 @@ CREATE TABLE governed_lineage_findings (
 );
 ~~~
 
-### 30.1. Mô hình có thể bổ sung composite tenant keys
+### 30.1. Add Composite Tenant Constraints
 
-FOREIGN KEY theo một ref đơn lẻ chưa đủ bảo đảm không có cross-tenant edge nếu ứng dụng tạo hai versionRefs thuộc tenant khác nhau. Production nên thiết kế composite keys/constraints hoặc kiểm tra tenant nhất quán trong transaction với RLS/authorization, rồi test cross-tenant attempts.
+Single-column foreign keys cannot prevent accidental cross-tenant edges; enforce composite tenant FKs or transactional checks + RLS, verified by negative cross-tenant tests.
 
-### 30.2. Cần bảng observations riêng cho output không đăng ký
+### 30.2. Separate Staging for Unregistered Discoveries
 
-Những object/BI exports tìm thấy ngoài catalog không có versionRef nên không thể tạo edge FK ngay. Dùng unregistered_dataset_discoveries staging table có tenant/location/observedAt/coverage, review rồi map.
+Orphan objects/exports found outside catalogs lack `versionRef`; stage them in `unregistered_dataset_discoveries` for owner mapping and review.
 
-### 30.3. Mỗi run có thể nhiều input/output
+### 30.3. Multi-Input/Multi-Output Runs
 
-Một job join đọc ba datasets và ghi hai targets; lineage edges nối từng input version với output version qua producing_run_ref. Có thể bổ sung read/write edges với job-node để bảo toàn nghĩa, tránh coi mọi input đều trực tiếp ảnh hưởng mọi output khi code thực tế khác.
+Jobs joining three datasets to emit two targets link via `producing_run_ref`; optionally model explicit job `READS`/`WRITES` edges so non-participating inputs aren't falsely tied to unrelated outputs.
 
-### 30.4. Index và truy vấn phải có quyền
+### 30.4. Guard Catalog Access
 
-Các bảng chứa metadata về sự tồn tại của assets, tên sources và processing purpose. Kiểm tra actor/tenant/compartment/purpose trước khi mở query/API, không giao raw DB read cho analyst mặc định.
+Catalog tables expose asset existence, sources, and purposes—enforce actor/tenant/compartment/purpose checks ahead of graph APIs rather than opening tables broadly.
 
-## 31. SQL: impact analysis theo đồ thị có hướng
+## 31. SQL: Directed-Graph Impact Analysis
 
-Ví dụ dùng **recursive CTE kiểu PostgreSQL** để tìm downstream dataset versions từ một source version, giới hạn depth và ngăn chu trình theo path. Kết quả là **candidates cần review**, không phải tự động danh sách phải xóa.
+Illustrative **PostgreSQL recursive CTE** traversing downstream dataset versions from a source version with depth bounds and cycle prevention—returning **candidates for review**, not blind deletion targets.
 
 ~~~sql
 WITH RECURSIVE downstream AS (
@@ -1192,29 +1192,29 @@ WHERE d.depth > 0
 ORDER BY v.dataset_ref, d.version_ref;
 ~~~
 
-### 31.1. Recursive traversal cần budget
+### 31.1. Bound Recursive Traversals
 
-DAG lớn có thể sinh nhiều paths đến cùng target. Đặt max depth, timeouts, row caps và materialized graph indexes phù hợp; không gửi toàn bộ raw graph/metadata cross-tenant cho caller không được phép.
+Large DAGs fan out rapidly; enforce max depth, timeouts, row caps, and indexed views while blocking unauthorized cross-tenant metadata returns.
 
-### 31.2. Chỉ đi theo những cạnh có ý nghĩa
+### 31.2. Filter Meaningful Relation Types
 
-Một số edges như TRAINED_ON, SNAPSHOT_OF và EXPORTED_TO cần action khác với DERIVED_FROM. Production cần filter relationType, event validity/version, scope và graph semantics trước khi đánh giá impact.
+`TRAINED_ON`, `SNAPSHOT_OF`, and `EXPORTED_TO` demand different workflows than `DERIVED_FROM`. Filter by `relationType`, validity, and scope during impact assessments.
 
-### 31.3. Không tự xóa mọi target được trả
+### 31.3. Never Blindly Delete Every Returned Node
 
-Dataset-level candidate có thể không chứa subject cụ thể. Cần record/partition membership checks, obligations/holds và output-specific remediation như recompute, reindex hoặc retrain review.
+Verify subject membership, active holds/obligations, and proper actions (recompute, reindex, retrain review) before acting.
 
-### 31.4. Missing edge là false negative có thể có
+### 31.4. Missing Edges Create False Negatives
 
-SQL chỉ đi qua graph đã ghi. Nếu notebook tạo unregistered CSV, nó không xuất hiện. Kết hợp storage discovery, export registry, runtime events và connector coverage.
+SQL traverses recorded edges only; combine independent storage discovery, export ledgers, runtime telemetry, and connector coverage reports.
 
-### 31.5. Cần cân nhắc graph cycle theo version
+### 31.5. Versioned Nodes Prevent False Cycles
 
-Nếu alias datasetRef trỏ tới cùng logical output nhiều run, có thể tạo chu trình khi gộp versions. Version nodes và visited path tránh infinite recursion; không có nghĩa mọi vòng logical trong processing là lỗi.
+Treating logical names as nodes collapses multi-run refreshes into loops; versioning nodes alongside `visited` paths ensures finite traversal cleanly.
 
-## 32. SQL: phân tích cột và ảnh hưởng của nhãn mới
+## 32. SQL: Column Analysis and Reclassification Impact
 
-Khi một source field được nâng nhãn Restricted, có thể tìm field edges gần nguồn rồi truy vết versions cần đánh giá.
+When a source field upgrades to Restricted, trace downstream field edges needing review:
 
 ~~~sql
 SELECT DISTINCT
@@ -1235,21 +1235,21 @@ WHERE e.tenant_scope_ref = :verified_tenant_ref
   AND f.input_field_ref = :approved_source_field_ref;
 ~~~
 
-### 32.1. Influence type quan trọng
+### 32.1. Influence Types Matter
 
-Một field có thể tham gia WHERE/JOIN mà không xuất trong SELECT. Nếu parser chỉ ghi VALUE_FLOW, sẽ bỏ indirect dependencies. Column-lineage policy cần nêu supported semantics và unknown/UDF gaps.
+Columns appearing in `WHERE`/`JOIN` shape outputs without appearing in `SELECT`. Record indirect dependencies or document parser limits explicitly.
 
-### 32.2. Muốn đi nhiều hop cần graph traversal riêng
+### 32.2. Multi-Hop Column Impact Needs Field Graphs
 
-Query chỉ phát hiện direct first-hop. Để tìm field impact nhiều hop, có thể build field-lineage graph (edge từ input field instance sang output field instance) và dùng recursive traversal có controls. Không coi direct query là full transitive coverage.
+This query inspects one hop only; build multi-hop field-instance graphs with bounded traversal when transitive column tracking is required.
 
-### 32.3. Policy engine kiểm tra nhãn
+### 32.3. Policy Engines Determine Labels
 
-Một mapping có label mismatch không tự xác định mức hợp lệ; classification taxonomy, compartments, purpose và approved declassification review quyết định cần restrict/retag/remediate.
+Label mismatches trigger taxonomy, compartment, purpose, and declassification checks rather than letting lineage guesses downgrade classifications.
 
-## 33. Java/Spring Boot: types cho run và lineage events
+## 33. Java/Spring Boot: Types for Run and Lineage Events
 
-Các đoạn Java dưới đây là **architecture examples**, không phải thư viện chính thức hay dịch vụ production có đầy đủ giao dịch, auth và multi-tenant enforcement.
+**Architectural illustrations**, not complete production libraries with transaction management, auth, and multi-tenant isolation.
 
 ~~~java
 import java.time.Instant;
@@ -1304,21 +1304,21 @@ public record ImpactReport(
 ) {}
 ~~~
 
-### 33.1. Không nhận VerifiedLineageProducer từ JSON client tùy ý
+### 33.1. Never Accept `VerifiedLineageProducer` From Arbitrary Client JSON
 
-Trusted workload identity phải được xác minh bởi infrastructure authentication, không cho API caller khai tenant và purpose rồi làm server tin.
+Resolve verified workload identities from infrastructure authentication rather than client-supplied tenants or purposes.
 
-### 33.2. Run event không chứa rows/raw SQL
+### 33.2. Keep Raw Rows and Raw SQL Out of Run Events
 
-List inputs/outputs, transformRef và evidenceRef là metadata; full SQL literal hoặc dataset samples có thể chứa PII. Nếu cần debug query, đặt ở kho kiểm soát riêng có sanitization.
+Events carry asset/transform/evidence refs; isolated query diagnostics require sanitization and strict ACLs.
 
-### 33.3. Model không tự biết những bản không có lineage
+### 33.3. Graphs Alone Do Not Know Uninstrumented Copies
 
-ImpactReport.coverageComplete cần dựa trên connector quality và discovery, không tính bằng việc đã duyệt hết entries đang có trong graph.
+Compute `ImpactReport.coverageComplete` from connector health and discovery scans—never merely from having finished reading recorded graph rows.
 
-## 34. Java/Spring Boot: service nhận lineage event có validation
+## 34. Java/Spring Boot: Validated Lineage Event Ingestion Service
 
-Ví dụ minh họa **authorized metadata capture**. Phần lưu bền vững, schema validation, outbox, reconciliation và RLS phải được implement theo dự án.
+Illustrates **authorized metadata capture**; implement persistence, schema validation, outboxes, reconciliation, and RLS per project.
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -1417,26 +1417,26 @@ interface SafeLineageAudit {
 }
 ~~~
 
-### 34.1. Giới hạn quan trọng
+### 34.1. Key Limitations
 
-- String runState và các record types cần validation/enum/version semantics trong production.
-- Không mô tả outbox/transaction isolation, race giữa object manifest và event commit.
-- Không tự derive classification hoặc retention từ event caller.
-- Không reconcile discovered unregistered copies.
-- Không hiển thị policy/ACL checks cho từng graph query.
-- Code không có raw SQL logging, nhưng dependencies có thể log inputs nếu không cấu hình; cần test.
+- `runState` and record fields require strict enum/version validation in production.
+- Omits outbox/transaction isolation and race handling between manifests and event commits.
+- Never trust caller-supplied classification or retention values.
+- Does not reconcile unregistered discovered copies.
+- Omits per-query graph ACL checks.
+- Test dependency libraries so third-party frameworks do not log raw arguments silently.
 
-### 34.2. “Verified” là hợp đồng phải được implement
+### 34.2. "Verified" Requires Real Implementation
 
-Method outputManifestsVerified cần kiểm tra actual object/version/schema/record count theo yêu cầu; chỉ có một boolean từ caller không phải evidence.
+`outputManifestsVerified` must inspect storage objects, versions, schemas, and counts—not a client-submitted boolean flag.
 
-### 34.3. Không publish partial output như ready dataset
+### 34.3. Never Publish Partial Outputs as Ready
 
-Một ETL ghi tệp Parquet trước khi transaction commit có thể tạo file tồn tại nhưng dataset chưa hoàn tất. Registry cần phân biệt staged/committed/verified và có cleanup orphan.
+ETL jobs staging Parquet files prior to commits leave unreadable/incomplete artifacts; distinguish staged, committed, and verified states with orphan cleanup.
 
-## 35. Pseudocode: impact analysis khi dữ liệu bị xóa hoặc đổi nhãn
+## 35. Pseudocode: Impact Analysis Upon Deletion or Reclassification
 
-Một request từ data owner hoặc deletion workflow có thể dùng graph để lập **kế hoạch rà soát**, không trực tiếp xóa mọi target.
+Data owners and deletion workflows query lineage to build **review plans**, never blindly purging every reachable node.
 
 ~~~text
 function assessDownstreamImpact(request):
@@ -1515,148 +1515,146 @@ function assessDownstreamImpact(request):
     return REPORT_FOR_APPROVED_ACTIONS_AND_REVIEW
 ~~~
 
-### 35.1. Revalidate trước destructive action
+### 35.1. Revalidate Before Destructive Actions
 
-Hold, retention, recipient và permissions có thể đổi sau lúc lập plan. Trước xóa/reindex/retrain, người thực thi phải kiểm tra current policy/owner/version; nếu thiếu confidence, review thay vì delete bừa.
+Holds, retention, recipients, and rights shift between planning and execution; re-verify current policies and hold states at execution time, routing uncertain targets to review.
 
-### 35.2. Một target có thể cần recompute, không chỉ delete
+### 35.2. Some Targets Need Recomputation, Not Deletion
 
-Nếu output aggregate phụ thuộc một event đã xóa, có thể cần tính lại group theo approved source set. Nếu dataset là training corpus, có thể phải rebuild snapshot và đánh giá model; nếu là partner export, cần recipient confirmation.
+Aggregates may need window recomputation; training sets may need rebuilding and model evaluation; partner exports need recipient coordination.
 
-### 35.3. Policy no automatic “erasure from model”
+### 35.3. Never Auto-Claim "Model Erased"
 
-Một graph có TRAINED_ON chỉ nêu quan hệ huấn luyện. Không đủ chứng minh một record cụ thể ảnh hưởng weights bao nhiêu hoặc đã được loại hoàn toàn; quyết định xử lý model cần chuyên môn, obligations và evidence.
+`TRAINED_ON` links artifacts to corpora without proving how weights retained or dropped single records; model actions rely on specialist review, obligations, and evidence.
 
-### 35.4. Không coi traversal coverage là 100%
+### 35.4. Traversal Coverage Is Rarely 100%
 
-Notebooks, third-party exports, log dumps, external AI provider copies có thể thiếu event. Report cần unknown scope, owner và next action, không tuyên bố universal remediation.
+Notebooks, ad-hoc exports, logs, and external AI providers leave gaps; document unknown scopes, owners, and follow-up actions rather than claiming total remediation.
 
-## 36. Reproducibility và độ đúng của dataset lineage
+## 36. Reproducibility and Lineage Correctness
 
-Lineage không chỉ phục vụ bảo mật; nó còn giúp giải thích kết quả phân tích/model.
+Lineage supports model/analytics explainability alongside security.
 
-### 36.1. Reproducible run manifest
+### 36.1. Reproducible Run Manifests
 
-Để tái lập một dataset hoặc feature snapshot, cần:
-- Exact input dataset versions và source consistency boundaries.
-- Query/transform logic version.
-- Code commit và configuration version.
-- Library/runtime/container version phù hợp.
-- Random seed khi dùng randomness và ý nghĩa của seed.
-- Timezone/currency/unit semantics.
-- Partition/window/filter definitions.
-- Output manifest/hash/schema version.
-- Nondeterminism notes: external APIs, concurrent writes, changing reference tables.
+Include:
+- Exact input dataset versions and snapshot consistency cutoffs.
+- Query/transform logic versions.
+- Code commits and config versions.
+- Library, runtime, and container versions.
+- Random seeds and their behavioral scope.
+- Timezone, currency, and unit semantics.
+- Partition, window, and filter specifications.
+- Output manifests, hashes, and schema versions.
+- Nondeterminism notes (external APIs, concurrent mutations, lookup tables).
 
-### 36.2. Byte-equal khác business-correct
+### 36.2. Byte-Equal Is Not Business-Correct
 
-Một output có checksum đúng vẫn có thể join sai tenant, làm tròn số tiền hoặc dùng timestamp không đúng. Lineage provenance giúp tìm nguyên nhân, nhưng cần data quality tests và business reconciliation.
+Matching checksums still fail business rules if tenant joins broke, currencies rounded wrongly, or timezones drifted—pair lineage with data-quality tests.
 
-### 36.3. Nondeterministic transformations
+### 36.3. Nondeterministic Transforms
 
-Một job dùng random sampling, approximate algorithms hoặc model inference có thể tạo bytes khác khi re-run cùng inputs. Reproducibility contract cần ghi tolerance/seed/model version và methodology, không tuyên bố hash mismatch luôn corruption.
+Sampling, approximate sketches, or generative calls yield varying bytes on re-runs; document expected tolerances, seeds, model versions, and methodology.
 
-### 36.4. Không lưu raw training/test rows chỉ để chứng minh tái lập
+### 36.4. Never Archive Raw Rows Solely to Prove Reproducibility
 
-Manifest, dataset snapshotRefs và approved secure storage đủ cho nhiều use cases; lineage service không tự tạo thêm full training copy.
+Manifests, `snapshotRefs`, and controlled archives cover most needs without turning lineage services into raw duplicate stores.
 
-## 37. Phát hiện orphan datasets và reconciliation
+## 37. Orphan Dataset Detection and Reconciliation
 
-Một hệ thống lineage chỉ ghi những job đã đăng ký sẽ không biết các file được tạo bằng ad hoc SQL, notebook, BI export hoặc manual copy.
+Graphs fed strictly by registered jobs miss ad-hoc SQL dumps, notebooks, BI downloads, and manual copies.
 
-### 37.1. Observed vs expected
+### 37.1. Observed vs. Expected
 
-- **Expected**: assets/copies theo approved pipeline, purpose, recipient, retention.
-- **Observed**: storage/warehouse/BI/provider inventories và runtime events trong phạm vi.
-- **Finding**: UNREGISTERED_DATASET, UNKNOWN_OWNER, EXTRA_COPY, STALE_VERSION, LABEL_DRIFT, ACCESS_DRIFT, RETENTION_DRIFT hoặc MISSING_EXPECTED.
+- **Expected**: assets/copies aligned with approved pipelines, purposes, recipients, and retention.
+- **Observed**: storage, warehouse, BI, and provider inventories plus runtime events within scope.
+- **Findings**: `UNREGISTERED_DATASET`, `UNKNOWN_OWNER`, `EXTRA_COPY`, `STALE_VERSION`, `LABEL_DRIFT`, `ACCESS_DRIFT`, `RETENTION_DRIFT`, or `MISSING_EXPECTED`.
 
-### 37.2. Reverse join
+### 37.2. Reverse Discovery Joins
 
-Tìm observed assets không có node/versionRef trong approved catalog, không chỉ đi từ graph đã biết. Ghi discovery time, source connector/coverage và metadata, review owner; không tự xóa mọi orphan vì có thể là evidence/hold.
+Scan storage inventories for assets lacking catalog nodes/versions rather than traversing strictly from registered sources. Route discoveries to owners—never auto-delete orphans blindly, as they may hold legal holds or evidence.
 
-### 37.3. Incomplete discovery không là clean bill of health
+### 37.3. Incomplete Discovery Is Never a Clean Report
 
-Nếu scanner bị 403, timeout hoặc bỏ qua version history, không kết luận “không có bản sao”. Report coverage/unknown, retry và chịu trách nhiệm khắc phục observation gaps.
+HTTP 403 errors, timeouts, or skipped object-version histories yield `UNKNOWN` coverage, never "zero shadow copies." Remediate observation blind spots.
 
-### 37.4. Drift sau policy change
+### 37.4. Post-Policy-Change Drift
 
-Một source được nâng nhãn Restricted, nhưng output dashboards còn Internal; impact graph hỗ trợ tìm vùng sai. Backend permissions phải được sửa, không chỉ cập nhật tag lineage.
+When a source upgrades to Restricted while downstream marts read Internal, impact traversals highlight gaps so backend IAM permissions—not just graph tags—get tightened.
 
-### 37.5. Khi deletion vẫn chưa thực thi
+### 37.5. Pending Deletions
 
-Một edge/data node có status DELETE_REQUESTED nhưng file còn trong object version hoặc vector index vẫn phục vụ. Reconciliation cần actual provider check, không dựa trên sự kiện yêu cầu.
+`DELETE_REQUESTED` edges alongside active object versions or live RAG chunks reflect reconciliation failures caught only by inspecting live target stores.
 
-## 38. Quyền truy vấn lineage: RBAC, ABAC và separation of duties
+## 38. Lineage Access Control: RBAC, ABAC, and Separation of Duties
 
-Một lineage graph có thể tiết lộ business-sensitive architecture, routes, provider recipients, field classifications và record membership.
+Lineage graphs map business architectures, external partners, field classifications, and record membership.
 
-### 38.1. Các loại người dùng
+### 38.1. Consumer Roles
 
-| Actor | Quyền thường phù hợp | Không tự được cấp |
-|---|---|---|
-| Data steward | Đọc catalog và lineage trong domain | Download raw datasets |
-| Data owner | Phê duyệt policy/purpose và review impact | Bypass hold/tenant rules |
-| Pipeline operator | Ghi metadata run trong scope workload | Khai báo classification Public tùy ý |
-| Security/privacy reviewer | Review nhãn/obligation/evidence cần thiết | Export metadata toàn công ty vô hạn |
-| Data analyst | Xem lineage của datasets được phép dùng | Subject membership index |
-| MLOps engineer | Model/feature lineage trong project | Truy xuất raw personal contacts |
-| Deletion operator | Thực thi approved disposal plans | Xóa final backup/held evidence trái quyền |
-| Auditor | Read-only evidence scoped | Thay graph hoặc raw content mặc định |
-| External partner | Chỉ receipt/scope trong hợp đồng | Xem toàn internal graph |
+| Actor | Appropriate access | Must not receive by default |
+| --- | --- | --- |
+| Data steward | Domain catalog and lineage | Raw dataset downloads |
+| Data owner | Approve policies/purposes, review impact | Bypass holds/tenant bounds |
+| Pipeline operator | Emit run metadata in workload scope | Arbitrarily mark outputs Public |
+| Security/privacy reviewer | Inspect labels, obligations, evidence needed | Unrestricted org-wide metadata exports |
+| Data analyst | Lineage of authorized datasets | Subject-membership indexes |
+| MLOps engineer | Project model/feature lineage | Raw personal contacts |
+| Deletion operator | Execute approved disposal plans | Delete held evidence improperly |
+| Auditor | Scoped read-only evidence | Alter graphs or read raw payloads |
+| External partner | Contract-scoped receipts only | Internal dependency graphs |
 
-### 38.2. Enforcement phải ở API và storage
+### 38.2. Enforce at APIs and Storage
 
-UI ẩn node không đủ nếu graph API có thể truy vấn toàn tenant. Enforce resource/action/purpose/tenant tại server; dùng row/column scopes hoặc graph query filters phù hợp.
+UI hiding fails if graph APIs leak cross-tenant nodes; enforce resource, action, purpose, and tenant filters server-side.
 
-### 38.3. Metadata access cũng phải được audit
+### 38.3. Audit Metadata Queries Too
 
-Tra subject-level deletion impact hoặc dataset có label cao có thể là hành vi nhạy cảm. Audit actorRef, resource scope, action và outcome, không đưa payload/SQL literals vào log.
+Probing subject-level deletion impact or Restricted assets is sensitive; log `actorRef`, scope, action, and outcome without raw payloads or SQL literals.
 
-### 38.4. Identity của workload và dữ liệu nguồn khác nhau
+### 38.4. Separate Workload Writers From Readers and Remediators
 
-Service account được quyền ghi lineage event không có nghĩa được phép đọc raw source data hoặc gọi DELETE trên target. Tách producer, graph viewer, policy reviewer và remediation executor.
+Lineage-writing service accounts should never gain raw data read or target `DELETE` privileges; isolate producers, viewers, reviewers, and execution workers.
 
-### 38.5. Cross-tenant joins và graph traversal
+### 38.5. Cross-Tenant Joins and Traversals
 
-Một lineage edge từ source tenant A sang output tenant B có thể hợp lệ trong một use case được duyệt hoặc là leak. Không mặc định cho graph query cross-tenant; yêu cầu explicit authorization và kiểm soát recipient.
+Edges crossing tenants demand explicit authorization and recipient controls rather than open graph traversal.
 
-## 39. Threat model và những rủi ro bảo mật của lineage
+## 39. Lineage Threat Model and Security Risks
 
-Một hệ thống lineage không chỉ nhận metadata trung tính. Nó có thể trở thành **bản đồ tập trung** của những nguồn dữ liệu nhạy cảm, người nhận, phiên bản và luồng xử lý của toàn tổ chức.
+Lineage concentrates architectural, vendor, classification, and flow maps in one catalog.
 
-### 39.1. Những mối đe dọa thường gặp
+### 39.1. Common Threats
 
-- **Metadata exfiltration:** người không có quyền xem graph biết asset restricted nằm ở đâu, output đi tới vendor nào hoặc model nào dùng nó.
-- **Event spoofing:** workload không được ủy quyền gửi lineage event khai rằng dataset đã được sanitize/anonymized hoặc không có input nhạy cảm.
-- **Provenance tampering:** run hoặc manifest refs bị sửa để che nguồn của dataset.
-- **Cross-tenant edge:** edge nhầm hoặc cố ý nối dataset của tenant A sang output của tenant B, tạo leak khi query.
-- **SQL literal leakage:** static/query capture lưu raw tokens, email hoặc identifiers trong transformation metadata.
-- **Graph traversal overreach:** một query impact không giới hạn đọc toàn bộ consumers/source providers.
-- **Stale classification:** edge/copy đã nâng nhãn nhưng catalog vẫn dùng label cũ.
-- **Delete spoofing:** job chỉ phát event DELETE_SUCCESS mà chưa xóa object/version thật.
-- **Missing events:** notebook, manual exports và failed publish không có provenance.
-- **Retention abuse:** dùng lý do “data governance” để giữ raw record mappings vô hạn.
-- **Indirect disclosure:** một graph hoặc count query tiết lộ sự tồn tại của một người trong training dataset.
+- **Metadata exfiltration:** unauthorized readers discover restricted sources, vendors, or training lineage.
+- **Event spoofing:** rogue workloads emit fake lineage claiming sanitization occurred.
+- **Provenance tampering:** altered run/manifest refs conceal source origins.
+- **Cross-tenant edges:** faulty or malicious edges connect Tenant A inputs to Tenant B outputs.
+- **SQL literal leakage:** captures store raw emails, tokens, or IDs inside SQL metadata.
+- **Traversal overreach:** unbounded impact queries map entire consumer/vendor networks.
+- **Stale classifications:** upstream upgrades leave downstream catalog labels outdated.
+- **Delete spoofing:** jobs emit `DELETE_SUCCESS` without purging bytes.
+- **Missing events:** notebooks, manual exports, and partial fails go ungraphed.
+- **Retention abuse:** preserving full record mappings forever under "governance" excuses.
+- **Indirect membership disclosure:** graph queries confirm whether `recordRef X` entered training.
 
-### 39.2. Defense in depth
+### 39.2. Defense in Depth
 
-Áp workload authentication, event schema validation, signed/controlled run references khi phù hợp, append-only evidence hoặc tamper detection, graph authorization, allowlisted metadata, retention schedule và independent storage discovery. Các lớp này hỗ trợ nhau; không một control đơn lẻ đủ cho mọi threat.
+Combine workload auth, strict schema validation, signed/verified run refs where applicable, tamper-evident/append-only logs, graph ACLs, allowlisted metadata, finite retention, and independent storage discovery.
 
-### 39.3. Data poisoning trong analytics/AI
+### 39.3. Data Poisoning in Analytics/AI
 
-Một dataset giả hoặc nguồn dữ liệu bị thao túng có thể được đưa vào training và ảnh hưởng model. Lineage giúp tìm input version/producer, nhưng không tự xác minh nội dung là đúng. Cần provenance integrity, schema/data quality checks và training gate.
+Lineage locates which input versions/producers fed poisoned models, yet content validation and training gates must defend data integrity independently.
 
-### 39.4. Graph query như một đường side-channel
+### 39.4. Graph Queries as Side Channels
 
-Ngay cả khi ẩn dữ liệu raw, query “mẫu huấn luyện có chứa recordRef X không” có thể tiết lộ membership. Dùng actor/case verification, controlled aggregation và output minimization cho những truy vấn nhạy cảm.
+Querying "did `recordRef X` enter training?" leaks membership even without raw values; protect sensitive lookups with actor verification, aggregation, and output minimization.
 
-## 40. Bằng chứng kỹ thuật: integrity, confidence và run lifecycle
+## 40. Technical Evidence: Integrity, Confidence, and Run Lifecycles
 
-**Graph completeness** và **evidence integrity** là hai yêu cầu khác nhau. Một DAG đầy đủ nhưng mũi tên do một caller giả mạo tạo ra vẫn không đáng tin.
+**Graph completeness** and **evidence integrity** are distinct goals; a full DAG built from spoofed calls remains untrustworthy.
 
-### 40.1. Quản lý run lifecycle
-
-Một job có thể có trạng thái:
+### 40.1. Run Lifecycle States
 
 ~~~text
 REGISTERED
@@ -1672,108 +1670,105 @@ Failure at any step -> RETRYABLE / FAILED / REVIEW_REQUIRED
 Never publish staged or unverified output as ready dataset.
 ~~~
 
-### 40.2. Snapshot consistency
+### 40.2. Snapshot Consistency
 
-Nếu input bảng A chụp lúc 09:00 còn input B chụp lúc 09:05 trong khi doanh nghiệp đang cập nhật, output có thể không nhất quán. Ghi transaction snapshot, event-time/watermark và input source versions. Không tự dùng runStartedAt làm mốc dữ liệu nhất quán.
+Reading Table A at 09:00 and Table B at 09:05 across live updates skews outputs; pin transaction snapshots, watermarks, and source versions rather than relying on `runStartedAt`.
 
-### 40.3. Hash và checksum
+### 40.3. Hashes and Checksums
 
-Digest giúp xác minh bytes của một representation/manifest nhất định. Hash của Parquet compressed và CSV cùng nội dung logic có thể khác. Digest cũng không chứng minh field mapping, purpose, ACL hoặc deletion. Cần business completeness checks riêng.
+Byte digests verify representation integrity yet vary between compressed Parquet and CSV holding identical logical rows—and never verify field mapping, purpose, ACLs, or deletion.
 
-### 40.4. Actual output vs event
+### 40.4. Actual State vs. Events
 
-Nếu lineage event tới catalog nhưng target table write bị rollback, không được coi output đã tồn tại. Ngược lại nếu object write thành công nhưng event thất bại, tạo orphan cần reconciliation. Thiết kế idempotent runRef/manifestRef và actual state checks.
+Reconcile aborted table commits and orphaned object writes via idempotent `runRef`/`manifestRef` keys and storage verification.
 
-### 40.5. Confidence không là một tỷ lệ tự động
+### 40.5. Confidence Is Not a Made-Up Percentage
 
-Một cạnh RUNTIME_OBSERVED có thể mạnh hơn DECLARED nhưng vẫn chưa kiểm chứng output content. Ghi nguồn, phạm vi, timestamp, mức bằng chứng và limitations thay vì gán confidence=100% tùy ý.
+Record sources, scopes, timestamps, evidence tiers, and gaps directly rather than slapping `confidence=100%` onto unverified edges.
 
-## 41. Monitoring và metrics đánh giá lineage
+## 41. Lineage Monitoring and Metrics
 
-Một hệ thống lineage thành công cần **độ bao phủ, độ mới, khả năng hành động và độ trung thực của kết quả**.
+Measure **coverage, freshness, actionability, and reporting honesty**.
 
-| Metric | Câu hỏi cần trả lời |
-|---|---|
-| % critical datasets có owner và version | Governance coverage |
-| % critical jobs phát runtime events | Capture coverage |
-| % actual storage outputs map vào catalog | Orphan detection |
-| % edges có validated input/output versions | Evidence quality |
-| % fields thuộc approved projection | Field minimization |
-| Số schema/label drift chưa review | Policy backlog |
-| Số high-risk cross-tenant edges | Isolation exposure |
-| Số unregistered exports/notebook outputs | Shadow copies |
-| Số training/model versions có snapshot refs | MLOps reproducibility |
-| Số RAG index entries còn sourceVersion refs | Content provenance |
-| Số deletion requests thiếu downstream mapping | Deletion coverage gap |
-| Số stale downstream datasets sau correction | Data quality/disposal lag |
-| Số assets expired nhưng chưa disposed | Retention execution |
-| Số holds quá hạn review | Over-retention |
-| Số restore/replay resurrected records | Deletion protection regression |
-| Graph query latency/max depth violations | Runtime reliability |
-| Unknown/unverified lineage count | Uncertainty |
-| Event lag/loss/duplicate rate | Capture trustworthiness |
-| Sensitive metadata leakage findings | Privacy of lineage |
+| Metric | Question answered |
+| --- | --- |
+| % critical datasets with owner and version | Governance coverage |
+| % critical jobs emitting runtime events | Capture coverage |
+| % storage outputs mapped in catalog | Orphan detection |
+| % edges with verified input/output versions | Evidence quality |
+| % fields inside approved projections | Field minimization |
+| Unreviewed schema/label drift count | Policy backlog |
+| High-risk cross-tenant edges | Isolation exposure |
+| Unregistered exports and notebook outputs | Shadow copies |
+| Training/model versions holding snapshot refs | MLOps reproducibility |
+| RAG index entries retaining `sourceVersion` refs | Content provenance |
+| Deletion requests missing downstream maps | Deletion coverage gap |
+| Stale downstream datasets post-correction | Quality / disposal lag |
+| Expired assets pending disposal | Retention execution |
+| Holds overdue for review | Over-retention |
+| Restore/replay resurrected records | Deletion protection regressions |
+| Graph query latency / max-depth blocks | Runtime reliability |
+| `Unknown`/unverified lineage count | Uncertainty |
+| Event lag, loss, and duplicate rates | Capture trustworthiness |
+| Sensitive metadata leak findings | Lineage privacy |
 | Unauthorized graph query attempts | Security monitoring |
 
-### 41.1. Không dùng số edges như KPI duy nhất
+### 41.1. Edge Counts Are Not Quality
 
-Một graph hàng triệu edges có thể trông lớn nhưng thiếu source version/tenants hoặc chưa theo dõi được exports. Chất lượng được đo theo câu hỏi nghiệp vụ và policy controls, không chỉ số mũi tên.
+Millions of edges missing versions, tenants, or exports fail real governance; track business and policy questions answered cleanly.
 
-### 41.2. Không loại Unknown khỏi mẫu số
+### 41.2. Never Drop `Unknown` From Denominators
 
-Nếu một connector không đọc được data warehouse vì 403, không báo “mọi nguồn được quan sát đều compliant” như thể là 100%. Ghi coverage denominator, connector health, scan lag, freshness và unknown.
+A warehouse connector hitting 403 must lower coverage percentages honestly rather than claiming 100% across scanned nodes; report denominators, lag, freshness, and unknowns.
 
-### 41.3. Metrics không chứa raw identifiers
+### 41.3. Keep Raw Identifiers Out of Metrics
 
-Không dùng phone, email, tokens hoặc dataset object key có PII làm metric label. Với tập nhỏ và nhạy cảm, review disclosure risk của counts.
+Exclude phones, emails, tokens, and PII object keys from metric labels, and guard small counts against disclosure.
 
-### 41.4. Theo dõi thời gian xử lý impact
+### 41.4. Track Impact Resolution Latency
 
-Khi source schema/label/deletion đổi, đo thời gian phát hiện downstream, owner review, remediation và actual verification, tách high-risk assets.
+Measure time from source schema/label/deletion triggers to downstream discovery, owner review, remediation, and actual verification.
 
-## 42. Runbook: thay đổi schema, nhãn hoặc purpose
+## 42. Runbooks: Schema, Classification, or Purpose Changes
 
-Lineage có giá trị khi một thông tin nguồn thay đổi và cần biết người tiêu thụ bị tác động.
+### 42.1. When Schemas Change
 
-### 42.1. Khi schema thay đổi
+1. Receive schema-change event from trusted source.
+2. Identify `datasetRef`/version, fields, and semantic shifts.
+3. Traverse direct and transitive downstream scopes.
+4. Inspect field/partition coverage and dynamic SQL/UDF unknowns.
+5. Flag impacted BI dashboards, features, training jobs, and RAG pipelines.
+6. Run contract tests covering types, units, nullability, and joins.
+7. Publish updated approved projections and transform versions.
+8. Migrate/rebuild targets per owner approvals.
+9. Record exact run/manifest versions and verify data quality.
+10. Notify downstream owners rather than altering history silently.
 
-1. Nhận schema-change event từ nguồn tin cậy.
-2. Xác định datasetRef/version, fields và transformation semantics.
-3. Chạy direct + transitive downstream traversal trong scope.
-4. Xem field/partition lineage coverage và dynamic SQL/UDF unknowns.
-5. Xác định BI dashboards, feature definitions, training jobs và RAG pipelines cần kiểm thử.
-6. Chạy contract tests cho type/units/nullability và join semantics.
-7. Cập nhật approved projection/transform version.
-8. Migrate/rebuild affected targets theo owner approval.
-9. Ghi exact run/manifest versions và verify data quality.
-10. Gửi thông báo cho downstream owners; không âm thầm sửa lịch sử.
+### 42.2. When Field Classifications Upgrade
 
-### 42.2. Khi field được nâng classification
+1. Pull effective labels and reasons from authoritative catalogs.
+2. Trace direct and indirect field dependencies.
+3. Inspect whether downstream copies remain raw/linkable or hold vetted declassification.
+4. Narrow access and copy exposure per risk and authority.
+5. Check shares, vendors, BI exports, vector indexes, and training snapshots.
+6. Update ACLs, tags, field profiles, and retention rules.
+7. Run negative and positive access tests—never just update graph labels and walk away.
 
-1. Lấy effective label và lý do từ catalog có thẩm quyền.
-2. Tìm nodes/edges có field trực tiếp và gián tiếp.
-3. Đánh giá output có còn raw/linkable hoặc đã declassify được phê duyệt không.
-4. Thu hẹp quyền/copy exposure theo risk và thẩm quyền.
-5. Kiểm tra shares, vendors, BI exports, vector indexes và training snapshots.
-6. Cập nhật ACL, tags, field profiles và retention obligations.
-7. Verify effective access bằng test negative/positive.
-8. Không chỉ sửa label trong graph rồi coi downstream đã an toàn.
+### 42.3. When Purpose Changes
 
-### 42.3. Khi purpose thay đổi
+Wanting delivery contacts for marketing ML requires a **fresh purpose approval**, never inheriting historical operational clearances; block or route for review upfront.
 
-Một data scientist muốn dùng delivery contact để marketing model. Lineage cho biết fields/source; nhưng **purpose change cần quyết định mới** chứ không kế thừa quyền từ job đã chạy cho mục đích khác. Thực thi deny hoặc review trước khi tạo training dataset mới.
+### 42.4. When Sources Are Corrected
 
-### 42.4. Khi nguồn được correction
+Locate stale downstream versions, recompute against corrected inputs preserving full provenance, and assess model retraining/rollback if training corpora carried bad values.
 
-Tìm output versions bị stale; recompute theo input corrected, ghi version mới và không giấu provenance. Nếu model training cũ dùng giá trị sai, đánh giá nhu cầu retrain/rollback thay vì chỉ update dashboard.
+## 43. Case Study: Data Lineage for Late-Delivery Forecasting
 
-## 43. Case study: data lineage cho dự báo giao hàng trễ
+### 43.1. Context
 
-### 43.1. Bối cảnh
+Systems span Order DB, Delivery Events, Support Portal, data lake, warehouse, BI dashboards, feature store, training/eval datasets, model registry, and a RAG support bot under approved purpose **delivery tracking and delay prediction using strictly operational attributes**.
 
-Hệ thống gồm Order DB, Delivery Events, Support Portal, data lake, warehouse, BI dashboard, feature store, training/evaluation datasets, model registry và RAG support bot. Mục đích được phê duyệt là **theo dõi giao hàng và dự báo trễ bằng các thuộc tính vận hành cần thiết**.
-
-Nguồn dữ liệu:
+Sources:
 
 ~~~text
 orders:
@@ -1805,45 +1800,36 @@ support_cases:
   note_text
 ~~~
 
-Phân loại các trường phải theo policy thực; trong ví dụ phone/address là Confidential, payment credential reference có rủi ro cao và note_text là Unknown cho tới khi review.
+Classify per policy: e.g., phone/address Confidential, `payment_credential_ref` high-risk, `note_text` Unknown until reviewed.
 
-### 43.2. Pipeline thiếu lineage và minimization
+### 43.2. Flawed Unminimized Pipeline
 
-Một notebook dùng SELECT * từ cả bốn bảng, join theo orderRef mà bỏ tenantRef, ghi Parquet cho training vào object storage. Sau đó một model training job nạp file, còn analyst export CSV và đẩy nội dung support_note vào RAG index. Graph chỉ ghi "data lake → model".
+A notebook runs `SELECT *` over all four tables, joins on `orderRef` omitting `tenantRef`, writes training Parquet to object storage, trains a model, exports CSVs, and dumps `support_notes` into RAG while recording just `"data lake -> model"`.
 
-Hậu quả có thể gặp:
-- Nhập raw contact/payment fields vượt purpose.
-- Ghép lẫn tenants vì join key sai.
-- Không biết snapshot/source versions model đã dùng.
-- Support notes chưa phân loại được đi vào embeddings.
-- Export và object versions không có owner/retention.
-- Source deletion/correction không truyền tới feature store và index.
-- Vendor/provider nhận data không có recipient review.
-- Không thể giải thích data-quality drift của model.
+Consequences:
+- Ingests raw contacts and payment refs out of purpose.
+- Mixes tenants via bad join keys.
+- Loses snapshot/version provenance behind models.
+- Embeds unclassified notes into vectors.
+- Spawns ownerless CSV exports and object versions.
+- Blocks propagation of source deletions/corrections to features and indexes.
+- Transfers data to unreviewed providers.
+- Fails to explain model drift.
 
-### 43.3. Thiết kế cải tiến
+### 43.3. Improved Design
 
-1. **Source contract:** Data owner phê duyệt fields vận hành cần thiết và loại raw phone/payment credentials khỏi pipeline AI.
+1. **Source contracts:** Data owners restrict AI inputs to operational fields, banning raw phones and payment credentials.
+2. **Ingestion:** CDC/batch jobs capture `datasetRef`/snapshots/watermarks and event versions.
+3. **Projections:** SQL selects approved columns early with verified tenant predicates and composite keys.
+4. **Warehouse:** Every materialized output records version, schema/field lineage, manifest, and effective label.
+5. **Features:** Version feature specs, event-time windows, and point-in-time joins.
+6. **Training:** Track snapshots, splits, code/configs, and model registry refs.
+7. **RAG:** Index only cleared docs carrying chunk/source/index versions and enforce pre-retrieval ACLs.
+8. **Copy inventory:** Track BI exports, eval artifacts, vendor transfers, notebook outputs, and restore test sets.
+9. **Lifecycles:** Trigger impact plans, per-copy dispositions/recomputes, and restore gates on deletions/holds.
+10. **Evidence:** Emit run manifests, coverage metrics, and metadata-only audits.
 
-2. **Ingest:** CDC/batch runs ghi source datasetRef/snapshot/watermark và event versions.
-
-3. **Projection:** SQL chọn approved fields sớm, có tenant predicate và join trên composite scope.
-
-4. **Warehouse:** mỗi materialized dataset có version, schema/field lineage, manifest và effective label.
-
-5. **Features:** định nghĩa feature version, approved event-time windows và point-in-time join.
-
-6. **Training:** lưu training/evaluation dataset snapshots, splits, code/config và model registry refs.
-
-7. **RAG:** chỉ ingest documents đã phân loại và duyệt, giữ chunk/source/index versions, enforce ACL trước retrieval.
-
-8. **Copy inventory:** ghi BI exports, model evaluation artifacts, vendor transfers, notebook outputs và restore test datasets.
-
-9. **Lifecycle:** source/deletion/hold events kích hoạt impact plan, actual copy disposition/recompute và restore gate.
-
-10. **Evidence:** per-run lineage events với output manifest, coverage và metadata-only audit.
-
-### 43.4. Một graph cải tiến
+### 43.4. Improved Graph
 
 ~~~mermaid
 flowchart LR
@@ -1862,393 +1848,390 @@ flowchart LR
     M -. "remove affected chunks" .-> K
 ~~~
 
-### 43.5. Kịch bản deletion
-
-Khi một yêu cầu xóa hợp lệ áp vào record ở orders:
-- Tìm trực tiếp version/partition của orders và các consumers.
-- Xác minh membership thực trong warehouse/feature store, không tự giả định mọi output chứa record.
-- Kiểm tra retention/holds và source record family.
-- Recompute/delete affected target rows, materialized outputs, features và index chunks khi được phép.
-- Đánh giá model artifact nếu training snapshot chứa record; không khẳng định file delete đã loại tác động khỏi model.
-- Gửi scoped requests tới external recipients nếu có.
-- Kiểm tra restore/replay tombstones để không hồi sinh.
-- Ghi actual outcomes, pending/held/unknown và evidence refs.
-
-### 43.6. Kết quả cần đo
-
-| Mục tiêu | Bằng chứng |
-|---|---|
-| Training không lấy raw phone | Projection/schema tests + runtime evidence |
-| Join không lẫn tenant | SQL contract tests |
-| Feature point-in-time đúng | Event-time test + feature version |
-| Model version có reproducible inputs | Manifest/code/config/split refs |
-| RAG tôn trọng source ACL | Retrieval authorization tests |
-| Deletion được đánh giá downstream | Impact graph + membership resolution |
-| Copies có lifecycle riêng | Export/backup/provider ledger |
-| Không bỏ lọt unknown | Coverage và orphan discovery reports |
-
-## 44. Áp dụng vào CI/CD và change management
-
-Lineage tốt không nên chỉ được lập sau incident. Nó cần tham gia vào vòng thay đổi schema, SQL, workflow và model.
-
-### 44.1. Trước merge
-
-- Kiểm tra query/feature definitions có column/field allowlist.
-- Kiểm tra source/target owner và purpose refs tồn tại.
-- Flag join thiếu tenant scope hoặc query SELECT * trên source nhạy cảm.
-- Validate schema/contract version và transformation mappings.
-- Flag new external recipients, storage regions và provider sinks.
-- Kiểm tra sự thay đổi label/obligation propagation.
-- Yêu cầu review khi hạ nhãn hoặc thêm input Restricted.
-
-### 44.2. Khi deploy
-
-- Emit event theo run/job/code version.
-- Confirm actual inputs/outputs và manifest.
-- Compare runtime observed lineage với approved dependency plan.
-- Không publish partial output như complete.
-- Monitor event gaps/orphan outputs và schema drift.
-- Chỉ publish BI/model/index khi current access/label/retention checks đạt.
-
-### 44.3. Khi rollback
-
-Rollback code không tự rollback dataset versions hoặc external exports. Ghi version graph và đánh giá outputs đã materialize, model/checkpoints, index/BI caches, deletion state và quyền hiện hành.
-
-### 44.4. Synthetic tests thay raw production samples
-
-Khi chứng minh column lineage, dùng test datasets giả và controlled manifests. Không dump raw customers ra CI logs/artifacts.
-
-## 45. Ma trận kiểm thử Data lineage cho dataset
-
-| Tình huống | Kết quả mong đợi |
-|---|---|
-| Một ETL đọc đúng sourceVersion, ghi output verified | Có runtime edge với runRef/manifest |
-| DAG khai input khác actual runtime | DECLARED/RUNTIME drift finding |
-| Input snapshot chưa được commit | Không publish edge như complete |
-| Output object ghi thành công nhưng event thất bại | Orphan discovered/reconciled |
-| Event completed nhưng object không tồn tại | Verification fail/PENDING |
-| Retry same eventRef/runRef | Idempotent, không tạo cạnh ảo |
-| Schema v2 → v3 đổi đơn vị phút thành giây | Contract/impact tests |
-| Source thêm trường Restricted mới | Projection allowlist không tự copy |
-| Dynamic SQL parser thiếu dependency | UNKNOWN coverage, runtime check |
-| UDF dùng input field trong điều kiện | Influence/coverage review |
-| JOIN thiếu tenantRef | Isolation test fail |
-| User tenant A truy vấn lineage tenant B | Deny/NotFound |
-| Field nằm trong WHERE nhưng không output | Indirect dependency được xét |
-| Column lineage parser chỉ bắt SELECT | Coverage limitation |
-| Row-level mapping cần raw phone | Privacy design review |
-| Hash phone để làm opaque ID | Linkability assessment |
-| Training split thay seed/method | Version/provenance change |
-| Training snapshot không có manifest | Reproducibility gap |
-| Feature offline v4, online v5 | Version consistency drift |
-| Feature dùng event xảy ra sau prediction time | Point-in-time leakage fail |
-| CDC delete event mất ở sink | Deletion propagation finding |
-| Late event làm daily aggregate đổi | Correction/version linkage |
-| Source row được xóa, warehouse vẫn có | Downstream delete candidate |
-| Source row không thuộc filtered target | Membership check tránh xóa nhầm |
-| Aggregate phụ thuộc row đã xóa | Recompute review |
-| Materialized view vẫn chứa old version | Stale output |
-| Object current path bị xóa, noncurrent còn | Version-specific copy review |
-| Unregistered BI CSV export | Independent discovery finding |
-| Notebook output không có lineage | Unknown/unregistered output |
-| Vector index có chunk của doc đã xóa | Remove/reindex/verify |
-| RAG retrieval trả chunk ngoài current ACL | Authorization fail |
-| AI prompt/tool output chứa raw customer data | Field minimization fail |
-| External model provider lưu copy không xác nhận | Pending/unknown recipient |
-| Xóa training file và tuyên bố model unlearned | Assertion invalid; review model |
-| Dataset có legal hold active | Không destructive delete trong scope |
-| Hold release sau retention expiry | Re-evaluate disposition |
-| Source label tăng nhưng output giữ nhãn thấp | Label drift + controls |
-| Aggregate nhóm một khách được gọi Public | Inference review fail |
-| Data steward có quyền graph, không raw data | Raw access denied |
-| Graph metadata có SQL literal chứa token | Sanitization test fail |
-| Dataset key có raw email | Metadata leakage finding |
-| Backup restore đưa deleted row vào serving | Restore gate fail |
-| Restore dùng ACL của nhân viên đã nghỉ | Reapply current IAM |
-| Query graph vượt maxDepth | Bound/timeout/controlled result |
-| Scan thiếu quyền dẫn tới zero candidates | UNKNOWN, không 100% clean |
-| Observed output không có catalog node | Reverse discovery identifies orphan |
-| Event timestamp bị lệch hoặc đến muộn | Correct ordering/version reconciliation |
-| Corrupt output manifest | Integrity verification fail |
-| Đồng nhất hash CSV và Parquet bằng bytes | Không suy logical equality |
-| Multiple graph paths tới một target | Deduplicated candidates, preserved evidence |
-| Query membership index trái purpose | Access denied và minimal audit |
-| Retention hết nhưng snapshot đang hold | Review scope; không bypass |
-| Reviewer tự đổi label Public | Chỉ policy authority được duyệt |
-| Lineage metadata quá hạn audit | Metadata lifecycle/disposal |
-
-### 45.1. Test thuận và test nghịch
+### 43.5. Deletion Scenario
+
+Upon verified order deletion:
+- Trace affected `orders` versions/partitions and downstream consumers.
+- Check actual warehouse/feature membership instead of assuming presence everywhere.
+- Check retention, holds, and source families.
+- Recompute/delete affected rows, materialized marts, features, and index chunks per policy.
+- Review models trained on impacted snapshots without claiming file deletion wiped weights.
+- Issue scoped requests to external recipients where applicable.
+- Enforce restore/replay tombstones blocking resurrection.
+- Record verified outcomes alongside `pending`/`held`/`unknown` gaps.
+
+### 43.6. Measurable Outcomes
+
+| Objective | Evidence |
+| --- | --- |
+| Training omits raw phones | Projection/schema checks + runtime evidence |
+| Zero cross-tenant joins | SQL contract tests |
+| Point-in-time feature correctness | Event-time tests + feature versions |
+| Reproducible model inputs | Manifest/code/config/split refs |
+| RAG respects source ACLs | Retrieval authorization tests |
+| Downstream deletion impact assessed | Impact graph + membership checks |
+| Copies carry distinct lifecycles | Export/backup/provider ledgers |
+| Unknowns remain visible | Coverage and orphan discovery reports |
+
+## 44. Integrating Into CI/CD and Change Management
+
+Build lineage into schema, SQL, workflow, and model changes upfront rather than reactively post-incident.
+
+### 44.1. Pre-Merge Checks
+
+- Enforce column allowlists on queries and features.
+- Verify owners and purpose refs exist.
+- Flag missing tenant join scopes or `SELECT *` on sensitive tables.
+- Validate schema/contract versions and transform mappings.
+- Flag new external recipients, regions, or providers.
+- Inspect classification/obligation propagation shifts.
+- Gate label downgrades and newly added Restricted inputs on review.
+
+### 44.2. Deployment Checks
+
+- Emit run/job/code-version lineage events.
+- Verify actual inputs, outputs, and manifests.
+- Compare runtime observed lineage against declared plans.
+- Hold partial writes from publishing as complete.
+- Monitor event gaps, orphans, and schema drift.
+- Gate BI/model/index releases on active access/label/retention checks.
+
+### 44.3. Rollbacks
+
+Code rollbacks do not automatically roll back materialized datasets or external exports—consult version graphs across tables, checkpoints, caches, deletion ledgers, and active ACLs.
+
+### 44.4. Synthetic Tests Over Production Samples
+
+Demonstrate column lineage using synthetic fixtures and controlled manifests instead of dumping raw customer rows into CI logs.
+
+## 45. Data Lineage Test Matrix for Datasets
+
+| Scenario | Expected outcome |
+| --- | --- |
+| ETL reads exact `sourceVersion`, writes verified output | Runtime edge logged with `runRef`/manifest |
+| DAG declaration diverges from runtime input | `DECLARED`/`RUNTIME` drift finding |
+| Uncommitted input snapshot | Edge withheld from published complete state |
+| Bytes written while lineage event fails | Caught and reconciled as orphan |
+| `Completed` event emitted with missing object | Verification fails / stays `PENDING` |
+| Duplicate delivery of same `eventRef`/`runRef` | Idempotent; zero phantom edges |
+| Schema `v2 -> v3` swaps minutes to seconds | Caught by contract/impact checks |
+| Source adds new Restricted field | Projection allowlist omits it automatically |
+| Dynamic SQL parser misses dependency | Surfaces `UNKNOWN` coverage + runtime checks |
+| UDF references field inside condition | Influence/coverage flagged for review |
+| Join omits `tenantRef` | Fails isolation test |
+| Tenant A user queries Tenant B lineage | `Deny`/`NotFound` |
+| Field inside `WHERE` omitted from `SELECT` | Indirect dependency tracked |
+| Parser captures `SELECT` columns only | Documents coverage limit honestly |
+| Row map tries indexing plaintext phone | Rejected by privacy design check |
+| Phone hashed to build opaque ID | Linkability risk assessed |
+| Split changes seed or strategy | New version/provenance logged |
+| Training snapshot lacks manifest | Reproducibility gap flagged |
+| Offline feature `v4` vs. online `v5` | Version consistency drift caught |
+| Feature reads future post-prediction event | Fails point-in-time leakage check |
+| CDC delete dropped before sink | Caught by deletion propagation check |
+| Late event shifts daily aggregate | Correction/version edge recorded |
+| Deleted source row lingers in warehouse | Flagged as downstream delete candidate |
+| Deleted row absent from filtered target | Membership check avoids wrong deletes |
+| Aggregate incorporates deleted row | Routed to recomputation review |
+| Materialized view preserves stale version | Flagged as stale output |
+| Current path removed, noncurrent versions remain | Versioned copy check catches it |
+| Unregistered BI CSV export | Caught by independent discovery |
+| Notebook saves ungraphed output | Marked `UNKNOWN`/unregistered output |
+| Vector index retains chunks of deleted doc | Removed/reindexed/verified |
+| RAG retrieves chunk failing active ACL | Fails authorization test |
+| AI prompt/tool leaks raw customer data | Fails field minimization |
+| Provider copy deletion unconfirmed | Marked `PENDING`/`UNKNOWN` recipient |
+| Training file deleted -> model claimed unlearned | Rejected; triggers model review |
+| Active legal hold on dataset | Destructive delete blocked in scope |
+| Hold lifts post-retention expiry | Triggers disposition re-evaluation |
+| Source upgrades label while mart stays low | Label drift caught and tightened |
+| Single-person cohort aggregate labeled Public | Fails inference review |
+| Steward reads graph without raw data | Raw data reads denied |
+| Graph metadata stores SQL literal token | Fails sanitization test |
+| Object key embeds raw email | Metadata leak finding raised |
+| Backup restore serves deleted row | Blocked by restore gate |
+| Restore reactivates departed staff ACLs | Reapplies current IAM |
+| Traversal exceeds `maxDepth` | Bounded/timed out cleanly |
+| Scanner lacks permissions -> zero findings | Reports `UNKNOWN`, not 100% clean |
+| Storage object lacks catalog node | Reverse discovery flags orphan |
+| Clock skew or delayed events | Ordered and reconciled by version |
+| Corrupt output manifest | Fails integrity check |
+| CSV and Parquet bytes yield differing digests | Handled representation-aware |
+| Multiple graph paths reach one target | Deduplicated preserving evidence |
+| Out-of-purpose query against membership index | Denied with minimal audit |
+| Expired retention collides with snapshot hold | Scoped review prevents bypass |
+| Unprivileged reviewer sets label Public | Restricted strictly to policy authority |
+| Graph metadata exceeds audit retention | Governed metadata disposal applied |
+
+### 45.1. Positive and Negative Tests
 
-Cần xác minh pipeline hợp lệ vẫn chạy, model training có reproducible dataset versions và truy vấn impact đúng. Đồng thời cross-tenant access, raw fields, missing events, false deletion claims và hold violations phải bị phát hiện.
+Prove valid pipelines run cleanly with reproducible versions and accurate impact queries—while failing cross-tenant reads, raw leaks, silent dropped events, bogus deletion claims, and hold breaches.
 
-### 45.2. Test end-to-end với data synthetic
+### 45.2. Synthetic End-to-End Suites
 
-Tạo orders/events giả, chạy projection → feature dataset → training snapshot → RAG index giả; tạo schema change, deletion và hold; truy vấn graph; xác minh actual outcomes và không rò raw test values trong metadata/logs. Không sử dụng production personal data trong ví dụ.
+Build fake orders/events through projection -> features -> training snapshot -> RAG index; inject schema shifts, deletions, and holds; query the graph and inspect real sinks keeping raw test values out of logs.
 
-### 45.3. Kiểm tra giới hạn observation
+### 45.3. Fault-Injection for Blind Spots
 
-Thử ngắt connector, bỏ event, lỗi API pagination, missed notebook export để chắc hệ thống báo Unknown/Incomplete thay vì hoàn tất giả.
+Kill connectors, drop events, truncate paginated APIs, and spawn ad-hoc notebook CSVs to verify systems accurately surface `Unknown`/`Incomplete` instead of false certainty.
 
-## 46. Sự cố: dataset nhạy cảm bị đưa vào training ngoài mục đích
+## 46. Incident Scenario: Sensitive Dataset Used Out-of-Purpose for Training
 
-Giả sử một analyst tạo training snapshot từ orders và support_notes, có raw phone trong noteText, rồi gửi snapshot sang một provider AI chưa được duyệt.
+Suppose an analyst builds a training snapshot from `orders` and `support_notes` carrying plaintext phones inside `noteText` and ships it to an unapproved AI vendor.
 
-### 46.1. Các bước ứng phó
+### 46.1. Response Workflow
 
-1. Xác minh nguồn sự cố, snapshotRef, provider/recipient và affected fields.
-2. Contain permissions/exports/job schedule trong thẩm quyền; không tự phá evidence cần giữ.
-3. Xem source classification và purpose hiện hành.
-4. Dùng lineage để tìm upstream source versions và downstream model/checkpoints, evaluations, notebook exports, cached features.
-5. Kiểm tra manifests để xác nhận nội dung và scope có bằng chứng, không tự đoán từ dataset name.
-6. Kiểm tra data recipients/subprocessors và actual transfers.
-7. Xác định retention/hold exceptions và nghĩa vụ tương ứng với từng copy.
-8. Lập scoped deletion/restriction/rotations/retraining review theo owner/Privacy/Security/Legal phù hợp.
-9. Theo dõi provider reported actions khác verified deletion.
-10. Recheck access, logs, caches, object versions, training artifact state và restore gates.
-11. Sửa source allowlists, train dataset contracts và CI checks.
-12. Ghi postmortem có minimal metadata và những giới hạn chưa xác minh.
+1. Confirm incident origin, `snapshotRef`, provider/recipient, and exposed fields.
+2. Contain permissions, exports, and schedules without destroying required evidence.
+3. Inspect source classifications and approved purposes.
+4. Traverse lineage upstream to source snapshots and downstream to checkpoints, evals, notebooks, and cached features.
+5. Verify manifests rather than guessing contents from dataset names.
+6. Inventory external recipients, subprocessors, and actual transfers.
+7. Check retention/hold exceptions and obligations per copy.
+8. Coordinate deletion, restriction, key rotation, and retraining reviews across owners, Privacy, Security, and Legal.
+9. Track provider attestations distinctly from verified deletion.
+10. Re-check access, logs, caches, object versions, training artifacts, and restore gates.
+11. Harden source allowlists, training contracts, and CI checks.
+12. Publish a minimal-metadata postmortem citing unverified bounds honestly.
 
-### 46.2. Lineage không thể kết luận exposure tuyệt đối
+### 46.2. Lineage Cannot Measure External Exposure Alone
 
-Một graph có thể có cạnh EXPORTED_TO nhưng không chứng minh partner đã mở file; ngược lại không thấy cạnh không chứng minh chưa có export ngoài luồng. Kết hợp network/provider logs, controlled inventory và statements khi phù hợp.
+`EXPORTED_TO` proves neither whether partners opened files nor rules out ungraphed exports—pair with network/provider logs and controlled inventories.
 
-### 46.3. Không dùng incident làm lý do tạo thêm bản raw
+### 46.3. Do Not Create Extra Raw Copies During Incidents
 
-Không forward full training dataset vào chat hoặc issue để “tìm hiểu”. Dùng controlled evidenceRef, summary counts và truy cập trong môi trường quản lý.
+Never paste training rows into chat threads or tickets; reference protected `evidenceRef` handles inside controlled environments.
 
-## 47. Anti-patterns cần tránh
+## 47. Anti-Patterns to Avoid
 
-| Anti-pattern | Hậu quả | Cách cải thiện |
-|---|---|---|
-| Lineage chỉ có bảng tên datasets | Không biết versions/fields | Versioned nodes + mappings |
-| Xem DAG declaration là actual execution | Bỏ fallback/runtime branches | Runtime events/reconciliation |
-| Ghi graph là chứng cứ đã xóa | Storage vẫn có bản copy | Actual provider verification |
-| Xóa source và bỏ qua downstream | Feature/cache/export còn | Impact traversal + actions |
-| Ghi tất cả row values vào lineage DB | Tạo kho PII mới | Metadata-first refs |
-| Full SQL text chứa literals | Lộ secrets/identifiers | Sanitized templates |
-| Lưu raw phone trong object key | Lộ qua catalogs/logs | Opaque IDs |
-| Không xem data owner/purpose | Hợp thức hóa sử dụng ngoài scope | Governance checks |
-| Tự gọi hashed data Anonymous | Linkability | Risk/transform review |
-| Aggregation tự hạ label Public | Small group inference | Declassification approval |
-| SELECT * từ raw warehouse | Field mới chảy vào AI | Projection allowlist |
-| Join không gắn tenant | Cross-tenant mixing | Scope-aware SQL and authorization |
-| Không ghi schema/code version | Không tái lập được | Reproducibility manifest |
-| Feature store không có snapshotRef | Offline/online drift | Feature version lineage |
-| Training split không version | Evaluation không tái lập | Split/method metadata |
-| Xóa training CSV = model unlearned | Kết luận không có bằng chứng | Model impact review |
-| Chỉ xóa PDF, quên vectors | RAG còn tài liệu | Chunk/index lineage |
-| Không áp current ACL khi RAG | Truy xuất sai quyền | Authorization before retrieval |
-| Catalog báo 100% vì scanner im | Blind spots | Coverage/health accounting |
-| Chỉ truy đồ thị từ known nodes | Bỏ orphan outputs | Reverse discovery |
-| Auto delete orphan | Xóa hồ sơ đang hold | Owner/hold review |
-| Hold toàn domain vô hạn | Over-retention | Scoped hold and review |
-| Dùng một TTL cho mọi derivative | Sai mục đích | Per-record-family schedules |
-| Không có restore tombstones | Hồi sinh dữ liệu đã xóa | Current deletion gate |
-| Query graph mở toàn công ty | Lộ architecture/partners | RBAC/ABAC/tenant scope |
-| Event publish trước output commit | Edge ảo | State/manifest verification |
-| Bỏ partial runs | Mất evidence/copies | Explicit staged/failed states |
-| Chỉ kiểm tra hash | Sai business logic vẫn lọt | Quality/semantics tests |
-| Lỗi event collector bị bỏ qua | Lineage thiếu mà không biết | Reliability/coverage metrics |
-| Không biết copy từ BI/export | Vùng mù deletion | Copy ledger integration |
-| Giữ event metadata vô hạn | Overcollection | Evidence retention |
-| Không tính chi phí row lineage | Graph phình/rủi ro | Risk-based granularity |
+| Anti-pattern | Consequence | Improvement |
+| --- | --- | --- |
+| Table-name-only lineage | Blind to versions and fields | Versioned nodes + field maps |
+| Treating DAG configs as runtime truth | Misses fallbacks/manual runs | Runtime events + reconciliation |
+| Treating graph nodes as deletion proof | Bytes remain in storage | Real target/provider verification |
+| Deleting sources while ignoring downstream | Features, caches, exports linger | Impact traversal + remediation |
+| Writing raw rows into lineage DBs | Creates shadow PII warehouse | Metadata-only refs |
+| Storing raw SQL literals | Exposes secrets and IDs | Sanitized templates |
+| Putting raw phones in object keys | Leaks via catalogs/logs | Opaque IDs |
+| Ignoring data owners and purposes | Normalizes out-of-scope use | Governance gates |
+| Calling hashed phones Anonymous | Re-linkable and guessable | Risk and transform reviews |
+| Auto-downgrading aggregates to Public | Small-group inference | Signed declassification reviews |
+| `SELECT *` from raw warehouses | New fields flow straight to AI | Allowlisted projections |
+| Tenantless joins | Cross-tenant contamination | Scoped SQL + authorization |
+| Unversioned schemas and code | Zero reproducibility | Reproducibility manifests |
+| Feature stores lacking `snapshotRef` | Silent online/offline drift | Feature version lineage |
+| Unversioned training splits | Unreproducible evaluations | Split/method metadata |
+| Treating deleted CSVs as unlearned models | Weights still retain influence | Model impact reviews |
+| Deleting PDFs while keeping vectors | Stale RAG leaks | Chunk/index lineage |
+| Skipping live ACLs in RAG | Unauthorized chunks retrieved | Pre-retrieval authorization |
+| Silent scanners reporting 100% coverage | Blind spots hidden | Coverage/health accounting |
+| Traversing only from registered sources | Unmanaged orphans missed | Reverse discovery |
+| Blindly auto-deleting orphans | Destroys legal holds | Owner/hold reviews |
+| Forever holding entire domains | Over-retention | Scoped holds and reviews |
+| One global TTL across all derivatives | Purpose mismatch | Per-family retention schedules |
+| Restoring snapshots lacking tombstones | Deleted rows resurrect | Pre-serving deletion gates |
+| Org-wide unrestricted graph browsing | Leaks architecture and partners | RBAC/ABAC/tenant scoping |
+| Emitting events ahead of commits | Phantom lineage edges | State/manifest verification |
+| Ignoring partial failures | Lost evidence and stray files | Explicit staged/failed states |
+| Hash-only quality verification | Business bugs slip past | Semantic/quality tests |
+| Ignoring dropped lineage events | Silent blind spots | Collector reliability metrics |
+| Missing BI/export inventories | Unreachable copies at deletion | Copy ledger integration |
+| Indefinite metadata hoarding | Overcollection | Evidence retention |
+| Naive global row-level graphs | Cost explosion and privacy risk | Risk-driven granularity |
 
-## 48. Bài tập tình huống
+## 48. Scenario Exercises
 
-### A — Có graph nhưng không có snapshot version
+### A — Graph Lacks Snapshot Versions
 
-Model v8 dùng feature late_delivery_features, nhưng catalog chỉ lưu tên feature.
+Model `v8` consumes `late_delivery_features`, yet the catalog records only the feature name.
 
-**Câu hỏi:** Có thể tái lập training không?
+**Question:** Can training be reproduced?
 
-**Gợi ý:** Thiếu feature definition/version, input snapshot/watermark, split, code/config và environment refs; cần reproducibility manifest.
+**Guidance:** No—feature definitions/versions, input snapshots/watermarks, split versions, code/configs, and runtime manifests are all required.
 
-### B — Data scientist gọi hash(phone) là anonymous
+### B — Data Scientist Calls `hash(phone)` Anonymous
 
-Dataset AI giữ hash số điện thoại, cùng customerRef và timestamp.
+An AI dataset retains hashed phones, `customerRef`, and timestamps.
 
-**Câu hỏi:** Có thể hạ Public tự động?
+**Question:** Can it be downgraded to Public automatically?
 
-**Gợi ý:** Không. Hash phone có thể brute-force/link, join thêm identifiers; cần risk review, authority và controls.
+**Guidance:** No. Hashed phones are brute-forceable and joinable alongside other IDs; require risk review, authority, and controls.
 
-### C — Source delete, output aggregate còn
+### C — Source Deleted While Aggregates Persist
 
-Một đơn được xử lý xóa; báo cáo count theo vùng/ngày vẫn dùng dữ liệu lịch sử.
+An order underwent verified deletion while regional daily counts still reflect history.
 
-**Câu hỏi:** Có phải xóa ngay cả báo cáo?
+**Question:** Must every historical report be erased immediately?
 
-**Gợi ý:** Cần obligations/hold, output risk, group size, retention và recompute logic. Không đồng nhất mọi derived aggregate với raw record.
+**Guidance:** Weigh obligations/holds, output sensitivity, cohort sizes, retention, and recomputation rules rather than equating every aggregate with raw records.
 
-### D — Training data có raw phone nhưng model output không chứa phone
+### D — Training Data Held Raw Phones Though Model Outputs Do Not
 
-**Câu hỏi:** Điều đó đã đáp ứng minimization?
+**Question:** Was minimization achieved?
 
-**Gợi ý:** Chưa. Dữ liệu không cần đã được ingest/training; kiểm tra purpose, projection, copies và model impact.
+**Guidance:** No. Unneeded raw PII was ingested and trained on; inspect purposes, projections, copies, and model exposure.
 
-### E — Notebook tạo CSV ngoài DAG
+### E — Notebook Exported CSVs Outside DAGs
 
-Scanner thấy bucket file lạ mà graph không có cạnh nguồn.
+Discovery finds an ungraphed bucket file with no upstream edge.
 
-**Câu hỏi:** Nên kết luận gì?
+**Question:** What does this mean?
 
-**Gợi ý:** UNREGISTERED_COPY/UNKNOWN_LINEAGE, owner review và controlled discovery; không coi không có edge là không tồn tại.
+**Guidance:** `UNREGISTERED_COPY`/`UNKNOWN_LINEAGE` requiring owner review—never interpret missing edges as absence.
 
-### F — SQL join thiếu tenant
+### F — SQL Join Missing Tenant
 
-orders và delivery_events cùng orderRef ở hai tenants khác nhau.
+`orders` and `delivery_events` collide on `orderRef` across two tenants.
 
-**Câu hỏi:** Lineage có tự chặn cross-tenant?
+**Question:** Does lineage prevent the leak automatically?
 
-**Gợi ý:** Không. Backend query authorization, tenant-aware join tests và data quality controls phải thực thi; lineage giúp phát hiện.
+**Guidance:** No. Backend authz, tenant-scoped joins, and data-quality guards enforce isolation; lineage only reveals the flaw.
 
-### G — Customer delete và model weights
+### G — Customer Deletion and Model Weights
 
-Training dataset chứa dữ liệu khách đã xử lý xóa; file snapshot được xóa.
+Snapshots containing deleted customers were purged.
 
-**Câu hỏi:** Có thể báo dữ liệu đã xóa khỏi model?
+**Question:** Can we certify the model erased all customer influence?
 
-**Gợi ý:** Không tự suy. Cần review model training scope, khả năng retraining/unlearning/retirement và evidence.
+**Guidance:** No. Review training scope, retraining/unlearning/retirement feasibility, and actual evidence.
 
-### H — RAG document mới nhưng embeddings cũ
+### H — Updated RAG Doc With Stale Embeddings
 
-PDF v3 đã thay v2 nhưng vector index vẫn tham chiếu chunks v2.
+PDF `v3` replaced `v2` while vector indexes still return `v2` chunks.
 
-**Câu hỏi:** Có thể phát hiện thế nào?
+**Question:** How do we catch this?
 
-**Gợi ý:** Chunk/sourceVersion/indexVersion lineage và stale-version reconciliation, reindex/cleanup.
+**Guidance:** Track chunk/`sourceVersion`/`indexVersion` lineage and run stale-version reindexing/reconciliation.
 
-### I — Gắn nhãn Restricted ở nguồn
+### I — Source Field Upgraded to Restricted
 
-Output mart trước đây gắn Internal.
+Downstream marts previously carried `Internal`.
 
-**Câu hỏi:** Có cần sửa nhãn ngay không?
+**Question:** Must labels flip immediately without inspection?
 
-**Gợi ý:** Thu hẹp access theo rủi ro, xác định field/row influence và transformations, kiểm tra declassification có thẩm quyền, rồi reclassify/remediate.
+**Guidance:** Narrow access proportionally first, inspect direct/indirect dependencies and vetted declassifications, then reclassify and remediate.
 
-### J — Legal hold trên một phần dataset
+### J — Legal Hold Covering Subset of Dataset
 
-Một case đang hold 10 records; job deletion muốn xóa cả Parquet partition.
+Ten records sit under hold while deletion targets the full Parquet partition.
 
-**Câu hỏi:** Quyết định phù hợp?
+**Question:** Appropriate decision?
 
-**Gợi ý:** Đánh giá scoped hold, copy/partition layout, replacement và records policy; không xóa bừa hoặc giữ vô hạn mọi dữ liệu không liên quan.
+**Guidance:** Enforce scoped holds, partition-rewrite strategies preserving held rows while purging eligible ones, avoiding both unlawful erasure and blanket retention.
 
-### K — Run event COMPLETED nhưng output object thiếu
+### K — `COMPLETED` Event With Missing Output File
 
-**Câu hỏi:** Có thể coi dataset READY?
+**Question:** Can downstream consumers treat the dataset as READY?
 
-**Gợi ý:** Không; output manifest/schema/availability verification và reconcile event vs actual state.
+**Guidance:** No; verify manifests, schemas, availability, and reconcile events against physical storage.
 
-### L — Metadata query lộ nguồn dữ liệu Restricted
+### L — Metadata Queries Leak Restricted Sources
 
-Một analyst không được phép xem Restricted dataset nhưng graph UI hiển thị source/recipient và SQL literal.
+An analyst without Restricted access views restricted source names, partners, and SQL literals in the lineage UI.
 
-**Câu hỏi:** Vấn đề?
+**Question:** What went wrong?
 
-**Gợi ý:** Graph metadata tự là asset nhạy cảm; enforce query permissions, sanitize SQL và audit.
+**Guidance:** Graph metadata is itself sensitive; enforce graph ACLs, sanitize SQL literals, and audit lookups.
 
-### M — CDC replay khôi phục record đã xóa
+### M — CDC Replay Resurrects Deleted Records
 
-Sau DR, sink dựng lại từ event INSERT cũ mà không áp tombstone.
+Post-DR, sinks replay historical INSERTs omitting tombstones.
 
-**Câu hỏi:** Thiếu control?
+**Question:** Which control is missing?
 
-**Gợi ý:** Current deletion registry/checkpoint/restore gate trước serving.
+**Guidance:** Active deletion registries, checkpoints, and pre-serving restore gates.
 
-### N — Một field nằm trong WHERE
+### N — Sensitive Field Used Inside `WHERE`
 
-Column lineage parser báo output không liên quan riskFlag vì không có riskFlag trong SELECT.
+Column parser omits `riskFlag` because `SELECT` skips it.
 
-**Câu hỏi:** Kết luận có đúng?
+**Question:** Accurate?
 
-**Gợi ý:** Không; WHERE/JOIN influence có thể quyết định record xuất hiện. Cần indirect dependencies hoặc coverage limitation.
+**Guidance:** No; `WHERE`/`JOIN` controls output row membership. Track indirect influence or disclose coverage gaps.
 
-### O — Hai file giống dữ liệu nhưng khác hash
+### O — Same Records, Different Hashes
 
-Một file JSON và một file Parquet nén biểu diễn cùng records; system cho rằng không liên quan vì digest khác.
+JSON and Parquet copies yield distinct SHA-256 digests so deduplication misses the connection.
 
-**Câu hỏi:** Thiếu gì?
+**Question:** What is missing?
 
-**Gợi ý:** Representation-aware matching, schema/manifest/lineage, không chỉ byte hash.
+**Guidance:** Representation-aware matching via schemas, manifests, and lineage instead of raw file hashes alone.
 
-### P — Scanner mất quyền, báo không có dữ liệu training cũ
+### P — Scanner Permission Lost, Reports Zero Stale Data
 
-**Câu hỏi:** Có thể xác nhận không còn copies?
+**Question:** Can we confirm old training files are gone?
 
-**Gợi ý:** Không. UNKNOWN_COVERAGE, repair access, provider/version check và report limitation.
+**Guidance:** No. Surface `UNKNOWN_COVERAGE`, restore permissions, check versions/providers, and document blind spots.
 
-## 49. Checklist triển khai Data lineage cho dataset
+## 49. Dataset Data Lineage Implementation Checklist
 
-### 49.1. Inventory và identity
+### 49.1. Inventory and Identity
 
-- [ ] Có owner, steward, purpose và classification cho dataset.
-- [ ] DatasetRef, versionRef, schemaVersion và representation phân biệt rõ.
-- [ ] Có input snapshotRef/watermark, jobRef/runRef/code/config versions.
-- [ ] Có data map cho data lake/warehouse/BI/feature store/model/RAG/exports.
-- [ ] Có bản sao, versions, replicas, caches, logs và test assets trong inventory.
-- [ ] Không dùng raw phone/email/customer data làm IDs hoặc metadata công khai.
-- [ ] Metadata lineage cũng có ACL, retention và audit.
+- [ ] Owners, stewards, purposes, and classifications assigned per dataset.
+- [ ] `datasetRef`, `versionRef`, `schemaVersion`, and physical representations distinct.
+- [ ] Input `snapshotRef`/watermarks, `jobRef`/`runRef`, code, and config versions captured.
+- [ ] Flows mapped across lakes, warehouses, BI, feature stores, models, RAG, and exports.
+- [ ] Copies, versions, replicas, caches, logs, and test datasets inventoried.
+- [ ] Raw phones, emails, and customer IDs kept out of public object keys and metadata.
+- [ ] Lineage metadata carries its own ACLs, retention, and audits.
 
-### 49.2. Capture và chất lượng
+### 49.2. Capture and Quality
 
-- [ ] Có static declarations và runtime events khi hỗ trợ.
-- [ ] Output lineage gắn với actual committed/verified manifest.
-- [ ] Job failures/partial writes có state, retry và reconciliation.
-- [ ] Dataset-level edges có relation semantics.
-- [ ] Column-level lineage ghi direct/indirect influences khi có.
-- [ ] Record/subject-level tracing chỉ dùng trong authorized workflows.
-- [ ] Có confidence/coverage/freshness và Unknown states.
-- [ ] Có reverse discovery cho orphan datasets/exports.
-- [ ] Có schema drift tests và projection allowlists.
-- [ ] Có data-quality/business completeness checks, không chỉ hash.
+- [ ] Static declarations paired with runtime events where supported.
+- [ ] Output edges tied to committed/verified storage manifests.
+- [ ] Failed jobs and partial writes tracked with retries and reconciliation.
+- [ ] Dataset edges capture explicit relationship semantics.
+- [ ] Column lineage tracks both direct and indirect influences where feasible.
+- [ ] Record/subject tracing restricted strictly to authorized workflows.
+- [ ] Confidence, coverage, freshness, and `Unknown` states surfaced explicitly.
+- [ ] Reverse discovery hunts orphan datasets and unregistered exports.
+- [ ] Schema drift guards and projection allowlists enforced.
+- [ ] Data-quality and business completeness verified beyond checksums.
 
-### 49.3. Analytics và AI
+### 49.3. Analytics and AI
 
-- [ ] Feature definitions có versions và point-in-time semantics.
-- [ ] Offline/online feature stores có consistency checks.
-- [ ] Training/validation/test snapshots, splits và model run refs được ghi.
-- [ ] Model artifacts, checkpoints, evaluations và providers có lineage.
-- [ ] RAG document/chunk/vector/index có sourceVersion mappings.
-- [ ] Retrieval kiểm tra current user/tenant/record ACL trước prompt.
-- [ ] Không tự xem embeddings/hashed IDs là anonymous.
-- [ ] Không tuyên bố file deletion đã xóa ảnh hưởng khỏi model.
-- [ ] AI prompt traces, notebooks và vendor copies có retention riêng.
-- [ ] Mọi new purpose/recipient có review trước materialization/export.
+- [ ] Feature definitions track versions and point-in-time semantics.
+- [ ] Offline/online feature stores verify version consistency.
+- [ ] Training/validation/test snapshots, splits, and run refs logged.
+- [ ] Model artifacts, checkpoints, evals, and external providers traced.
+- [ ] RAG documents, chunks, vectors, and indexes track `sourceVersion` mappings.
+- [ ] Retrieval enforces active user/tenant/record ACLs prior to prompts.
+- [ ] Embeddings and hashed IDs never assumed anonymous automatically.
+- [ ] Training-file deletion never equated with model forgetting.
+- [ ] Prompt traces, notebooks, and vendor copies maintain separate retention.
+- [ ] New purposes and recipients reviewed prior to materialization/export.
 
-### 49.4. Privacy, security và lifecycle
+### 49.4. Privacy, Security, and Lifecycle
 
-- [ ] Field và row minimization thực thi trước các bản sao mới.
-- [ ] Classification/C/I/A/obligations được tính theo nguồn và transformation.
-- [ ] Declassification có approval/evidence/risk review, không tự động.
-- [ ] Cross-tenant joins và graph API enforcement được test.
-- [ ] Retention rule/trigger theo asset/representation, không tự đoán từ nhãn.
-- [ ] Legal hold scoped, có authority/review/release.
-- [ ] Source deletion kích hoạt downstream impact/membership resolution.
-- [ ] Disposal theo per-copy actual outcomes, không chỉ graph status.
-- [ ] Backup/immutable versions có policy và restore gates.
-- [ ] Restore/replay/retraining/reindex không hồi sinh deleted records.
-- [ ] External recipient confirmation tách reported và verified.
-- [ ] Metadata logs, SQL templates và evidence không chứa raw secrets.
+- [ ] Field and row minimization enforced before creating new copies.
+- [ ] Classifications, C/I/A, and obligations propagate accurately across transforms.
+- [ ] Declassification backed by sign-offs, evidence, and risk reviews, never automated.
+- [ ] Cross-tenant joins and graph API ACLs tested.
+- [ ] Retention schedules/triggers match asset families rather than guessing from labels.
+- [ ] Legal holds scoped tightly with authority, reviews, and release handling.
+- [ ] Source deletions trigger downstream impact and membership resolution.
+- [ ] Dispositions track per-copy physical outcomes rather than graph labels alone.
+- [ ] Backups and immutable versions enforce policies and restore gates.
+- [ ] Restores, replays, retraining, and reindexing block deleted record resurrection.
+- [ ] Partner confirmations separate reported vs. verified status.
+- [ ] Metadata logs, SQL templates, and evidence omit raw secrets.
 
-### 49.5. Kiểm thử và vận hành
+### 49.5. Testing and Operations
 
-- [ ] Unit/integration/E2E tests có synthetic source và target data.
-- [ ] Test missing runtime events, partial manifests và orphan discovery.
-- [ ] Test schema changes, field label upgrades và impact traversal.
-- [ ] Test join isolation, point-in-time correctness và data-quality drift.
-- [ ] Test row membership không xóa nhầm filtered datasets.
-- [ ] Test graph query permissions/compartments và privacy side-channels.
-- [ ] Test active hold vs deletion, release và expired schedules.
-- [ ] Test RAG index cleanup, feature recompute và model impact review.
-- [ ] Test backup restore với current deletion/ACL registry.
-- [ ] Monitor coverage, freshness, unknown, policy drift và fix latency.
-- [ ] Có runbooks cho schema, label, recipient, incident và deletion.
-- [ ] Báo cáo nêu chính xác phạm vi có bằng chứng và giới hạn.
-- [ ] Không coi STEP 4 viết bài là thay cho QA chuyên môn hoặc rollout production.
+- [ ] Unit/integration/E2E suites use synthetic sources and targets.
+- [ ] Dropped events, partial manifests, and orphan discoveries tested.
+- [ ] Schema mutations, label upgrades, and impact traversals tested.
+- [ ] Join isolation, point-in-time guards, and quality drift tested.
+- [ ] Membership verification prevents deleting unrelated filtered datasets.
+- [ ] Graph query permissions, compartments, and side-channels tested.
+- [ ] Active holds vs. deletions, releases, and expired schedules tested.
+- [ ] RAG cleanup, feature recomputation, and model impact reviews tested.
+- [ ] Backup restores reconciled against active deletion/ACL ledgers.
+- [ ] Coverage, freshness, unknowns, policy drift, and resolution latency monitored.
+- [ ] Runbooks ready for schema, label, recipient, incident, and deletion events.
+- [ ] Reports state exact evidenced scopes and limits honestly.
+- [ ] Do not treat drafting this article in STEP 4 as a substitute for specialist QA or production rollout.
 
 ---
 
-**Điểm cần ghi nhớ:** **Data lineage cho dataset** là bản đồ có phiên bản về **nguồn, phép biến đổi, nơi lưu/bản sao, mục đích, người nhận và bằng chứng** của từng dataset qua analytics và AI. Lineage giúp phân tích tác động khi schema/label thay đổi, tái lập training, bảo vệ RAG/feature store và truy tìm các bản có thể liên quan khi retention hoặc deletion được kích hoạt. Nhưng **một cạnh trong graph không tự chứng minh record hiện diện, được phép sử dụng hay đã bị xóa**; cần kết hợp policy enforcement, field/record scoping, runtime manifests, storage discovery, verification, legal hold và restore gates. Thiết kế tốt **giữ metadata tối thiểu, thể hiện Unknown/Partial trung thực, không tự hạ nhãn sau transform và không tuyên bố xóa khỏi model chỉ vì đã xóa input file**.
-
-
-
+**Key takeaways:** **Data lineage for datasets** provides a versioned map of **sources, transformations, storage copies, purposes, recipients, and evidence** across analytics and AI. Lineage drives impact analysis when schemas or labels shift, ensures reproducible ML training, secures RAG/feature stores, and traces candidates for retention or deletion. Yet **a graph edge proves neither record presence, permitted processing, nor actual erasure**—pair lineage with runtime policy enforcement, field/record scoping, verified manifests, storage discovery, independent verification, legal holds, and restore gates. Strong implementations **keep metadata minimal, surface `Unknown`/`Partial` gaps honestly, never auto-downgrade labels across transforms, and never claim input-file deletion erased data from trained models**.

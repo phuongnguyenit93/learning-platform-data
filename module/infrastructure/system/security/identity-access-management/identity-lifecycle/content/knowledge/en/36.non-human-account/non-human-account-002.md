@@ -1,131 +1,131 @@
-# Robot account – quản trị tài khoản robot trong vòng đời danh tính IAM
+# Robot Account – Governing Robot Accounts in the IAM Identity Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **robot account** trong nhóm **Non-human account**, phân biệt tài khoản robot chạy **Robotic Process Automation (RPA)** với người dùng thật, service account, workload identity, API client và tài khoản đặc quyền.
-- Phân biệt **attended robot** (có người điều khiển) và **unattended robot** (chạy không cần người hiện diện), hiểu ai là chủ thể thực hiện, ai chịu trách nhiệm và quyền nào phải được kiểm tra.
-- Thiết kế đăng ký **robot identity** với owner, sponsor, purpose, process ID, environment, target systems, permissions, credential reference, thời hạn và evidence.
-- Nêu nguyên tắc sử dụng **IdP/SSO, MFA, credential vault, PAM, SCIM, RBAC/ABAC/PBAC** cho robot tương tác UI/API mà không lách xác thực hoặc vi phạm điều khoản hệ thống.
-- Thiết kế luồng tạo, phê duyệt, kích hoạt, vận hành, thay đổi, rotate, tạm khóa, thu hồi và xóa robot account có kiểm soát.
-- Liên hệ thay đổi **Joiner–Mover–Leaver** của người sở hữu/điều khiển với vòng đời độc lập của robot account và rủi ro quyền tồn dư.
-- Tổ chức **audit, session recording, job/run correlation, quyền hạn từng tác vụ, reconciliation, incident response** và kiểm thử để phát hiện tài khoản robot mồ côi hoặc bị lạm dụng.
-- Thiết kế ví dụ tích hợp Java/Spring và các nguyên tắc an toàn cho hệ tự động chạy nền.
+- Explain **robot accounts** within the **Non-human account** group, distinguishing accounts running **Robotic Process Automation (RPA)** from real human users, service accounts, workload identities, API clients, and privileged accounts.
+- Distinguish **attended robots** (human-assisted) and **unattended robots** (running without a human present), understanding who executes, who is accountable, and which permissions must be checked.
+- Design **robot identity** registration with owner, sponsor, purpose, process ID, environment, target systems, permissions, credential reference, expiration, and evidence.
+- State principles for using **IdP/SSO, MFA, credential vaults, PAM, SCIM, RBAC/ABAC/PBAC** for UI/API-interacting robots without bypassing authentication or violating system terms.
+- Design controlled workflows for creating, approving, activating, operating, modifying, rotating, suspending, revoking, and deleting robot accounts.
+- Connect **Joiner–Mover–Leaver** changes of owners/operators with the independent lifecycle of robot accounts and residual access risks.
+- Organize **auditing, session recording, job/run correlation, per-task permissions, reconciliation, incident response**, and testing to detect orphaned or abused robot accounts.
+- Design Java/Spring integration examples and safety principles for background automation systems.
 
-## 1. Robot account là gì?
+## 1. What Is a Robot Account?
 
-**Robot account** là một **danh tính hoặc tài khoản được cấp để phần mềm tự động (robot/bot) thực hiện những công việc đã xác định**, thay vì một người dùng trực tiếp thao tác qua account cá nhân.
+A **robot account** is an **identity or account provisioned for automated software (a robot/bot) to perform defined tasks**, rather than a user operating directly via a personal account.
 
-Trong doanh nghiệp, thuật ngữ thường xuất hiện ở **Robotic Process Automation (RPA)**: robot mở ứng dụng, đăng nhập, đọc dữ liệu, nhập biểu mẫu, kiểm tra hóa đơn, xuất báo cáo hoặc thực hiện tác vụ nhiều bước theo workflow. Ngoài RPA, các bot chạy tác vụ tự động có thể dùng account tương tự, nhưng **không phải mọi service principal đều là “robot account”**; thuật ngữ và loại identity cụ thể phụ thuộc nền tảng.
+In enterprises, the term commonly appears in **Robotic Process Automation (RPA)**: a robot opens an application, logs in, reads data, fills forms, checks invoices, exports reports, or executes multi-step workflows. Beyond RPA, bots running automated tasks may use similar accounts, though **not every service principal is a "robot account"**; exact terminology and identity types depend on the platform.
 
-Ví dụ:
+Examples:
 
-- Robot thu thập hóa đơn từ cổng nhà cung cấp rồi chuyển vào hệ thống kế toán.
-- Robot kiểm tra trạng thái đơn hàng từ hệ thống ERP và cập nhật CRM.
-- Robot chạy ban đêm để tổng hợp báo cáo nội bộ theo quyền được duyệt.
-- Robot hỗ trợ tác vụ onboarding: kiểm tra yêu cầu và gọi connector IAM tạo account theo workflow.
-- Robot đối chiếu tồn kho giữa hai hệ thống cũ chưa có API thống nhất.
-- Robot xử lý ticket bằng cách tương tác với ứng dụng có giao diện người dùng.
+- A robot collecting invoices from a supplier portal and entering them into the accounting system.
+- A robot checking order status in the ERP system and updating CRM.
+- A robot running overnight to aggregate internal reports under approved permissions.
+- A robot supporting onboarding tasks: validating requests and calling IAM connectors to provision accounts per workflow.
+- A robot reconciling inventory between two legacy systems lacking unified APIs.
+- A robot handling tickets by interacting with a UI-based application.
 
-**Robot account không phải “nhân viên ảo có thể được cấp mọi quyền như con người”**. Nó là non-human identity với **mục đích, chủ sở hữu, quyền, bằng chứng và vòng đời riêng**.
+**A robot account is not a "virtual employee that can be granted every human permission."** It is a non-human identity with **its own purpose, owner, permissions, evidence, and lifecycle**.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, robot account liên kết với quản lý danh tính theo **Joiner–Mover–Leaver**: con người được xác minh và có trách nhiệm với bot, trong khi quyền bot được quản lý bằng **IdP/SSO, SCIM/API, RBAC/ABAC, PAM, audit, reconciliation** và các cơ chế hạn chế quyền truy cập tồn dư.
+Within the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, robot accounts tie into **Joiner–Mover–Leaver** identity management: humans are verified and held accountable for bots, while bot permissions are governed through **IdP/SSO, SCIM/API, RBAC/ABAC, PAM, auditing, reconciliation**, and mechanisms limiting residual access.
 
-### 1.1. Bốn câu hỏi nền tảng
+### 1.1. Four Foundational Questions
 
-Một triển khai robot phải trả lời được:
+A robot deployment must answer:
 
-1. **Robot nào?** Identity ổn định của chương trình hoặc tài khoản nào được dùng để truy cập?
-2. **Ai chịu trách nhiệm?** Owner kỹ thuật, chủ sở hữu nghiệp vụ và người phê duyệt tài nguyên là ai?
-3. **Được làm gì?** Chỉ những tác vụ, tài nguyên, phạm vi dữ liệu và khung thời gian nào?
-4. **Khi nào phải dừng?** Khi quy trình bị hủy, dự án kết thúc, owner rời tổ chức hoặc credential bị lộ thì thu hồi như thế nào?
+1. **Which robot?** Which stable program identity or account is used for access?
+2. **Who is accountable?** Who are the technical owner, business owner, and resource approver?
+3. **What may it do?** Exactly which tasks, resources, data scopes, and time windows?
+4. **When must it stop?** How is it revoked when the process is canceled, the project ends, the owner leaves, or credentials leak?
 
-Chỉ biết tên account `rpa-finance-01` mà không trả lời được bốn câu hỏi này thì chưa đủ quản trị.
+Knowing only the account name `rpa-finance-01` without answering these four questions is insufficient governance.
 
-## 2. Robot account khác gì các loại danh tính khác?
+## 2. How Do Robot Accounts Differ from Other Identity Types?
 
-| Loại danh tính | Chủ thể | Kiểu sử dụng | Kiểm soát nổi bật |
+| Identity Type | Subject | Usage Pattern | Key Controls |
 | --- | --- | --- | --- |
-| **Human account** | Nhân viên/nhà thầu | Người đăng nhập và thao tác | Identity proofing, SSO/MFA, HRIS JML |
-| **RPA robot account** | Bot/process automation | UI hoặc API theo kịch bản | Owner, bot/process ID, credential vault, run audit |
-| **Traditional service account** | Dịch vụ/job/daemon | Nền, không tương tác | Scoped permissions, secret/key rotation |
-| **OAuth client / workload identity** | Workload được issuer chứng thực | API-to-API | Issuer, audience, scopes, short-lived tokens |
-| **Privileged/PAM account** | Quyền cao trên target | Quản trị theo phiên | JIT/JEA, approval, recording, revocation |
-| **Break-glass account** | Cơ chế phục hồi khẩn cấp | Chỉ sự cố được phép | Custody độc lập, cảnh báo, hậu kiểm |
-| **Shared human account** | Nhiều người dùng chung một username | Tương tác khó attribution | Nên tránh, không coi là robot được quản trị |
-| **Device identity** | Máy/thiết bị được quản lý | Xác thực thiết bị | Certificate, posture, inventory, renewal |
+| **Human account** | Employee/contractor | Human logs in and operates | Identity proofing, SSO/MFA, HRIS JML |
+| **RPA robot account** | Bot/process automation | Scripted UI or API | Owner, bot/process ID, credential vault, run audit |
+| **Traditional service account** | Service/job/daemon | Background, non-interactive | Scoped permissions, secret/key rotation |
+| **OAuth client / workload identity** | Issuer-attested workload | API-to-API | Issuer, audience, scopes, short-lived tokens |
+| **Privileged/PAM account** | High privilege on target | Session-based administration | JIT/JEA, approval, recording, revocation |
+| **Break-glass account** | Emergency recovery mechanism | Authorized incidents only | Independent custody, alerts, post-review |
+| **Shared human account** | Multiple people sharing one username | Interactive, weak attribution | Avoid; do not treat as a governed robot |
+| **Device identity** | Managed machine/device | Device authentication | Certificate, posture, inventory, renewal |
 
-Một robot RPA có thể **dùng service account để đăng nhập**, một bot gọi API có thể **dùng workload identity**, và một robot hiếm khi cần **đặc quyền** có thể phải đi qua PAM/JIT. Vì thế các loại account có thể giao nhau theo **cơ chế thực thi**, nhưng không đồng nhất về mục tiêu nghiệp vụ.
+An RPA robot may **use a service account to log in**, an API-calling bot may **use a workload identity**, and a robot rarely needing **elevated privileges** may need to go through PAM/JIT. Thus account types can overlap in **execution mechanism**, while remaining distinct in business intent.
 
-### 2.1. “Không phải người” không đồng nghĩa “không cần owner”
+### 2.1. "Non-human" Does Not Mean "Needs No Owner"
 
-Một robot không có hồ sơ HRIS riêng như nhân viên; tuy nhiên phải có **sponsor hoặc đội chịu trách nhiệm**, người duyệt quyền và người xử lý khi bot ngừng chạy.
+A robot has no personal HRIS profile like an employee; nevertheless, it must have a **sponsor or accountable team**, someone to approve permissions and someone to act when the bot stops running.
 
-### 2.2. “Bot” không đồng nghĩa mọi AI agent
+### 2.2. "Bot" Does Not Mean Every AI Agent
 
-Tác vụ RPA theo quy tắc có thể rất xác định. Một agent có khả năng lựa chọn hành động linh hoạt cần **các rào chắn đặc biệt về thẩm quyền thực thi, approval, phạm vi công cụ và giám sát**. Dù công nghệ khác nhau, identity và quyền vẫn không nên dựa vào việc nó “chạy tự động” để được cấp rộng hơn.
+Rule-based RPA tasks can be highly deterministic. An agent capable of dynamically choosing actions needs **special guardrails on execution authority, approvals, tool scope, and monitoring**. Despite differing technologies, identity and permissions should never be granted more broadly simply because something "runs automatically."
 
-## 3. Attended robot và unattended robot
+## 3. Attended Robots vs. Unattended Robots
 
-### 3.1. Attended robot
+### 3.1. Attended Robot
 
-**Attended RPA** được kích hoạt hoặc hỗ trợ bởi một nhân viên đang làm việc, ví dụ bấm nút trong desktop assistant để tự động điền trường trên hệ thống CRM.
+**Attended RPA** is triggered or assisted by an active employee—for example, clicking a button in a desktop assistant to auto-fill CRM fields.
 
-Điểm cần thiết kế:
+Design considerations:
 
-- Robot có thể thực thi **trong user session** hoặc nhận ủy quyền hợp lệ từ người dùng theo khả năng nền tảng.
-- Quyền truy cập thường bị giới hạn bởi **quyền thực tế của user** và chính sách ứng dụng.
-- Audit cần phân biệt **người khởi chạy** và **phần mềm tự động thực hiện thao tác**.
-- Không để robot có quyền cao hơn user chỉ vì “chạy hộ”.
-- Không lưu mật khẩu/refresh token của nhân viên trong script để chạy lại ngoài giờ nếu chưa có mô hình ủy quyền được phép.
-- Nếu user Leaver, bot không được tiếp tục dùng user session/cookie/credential cũ.
+- The robot may execute **within the user session** or receive valid user delegation per platform capabilities.
+- Access permissions are generally bounded by the **user's actual permissions** and application policy.
+- Audits must distinguish **who launched it** from **the software executing actions automatically**.
+- Never let the robot hold higher permissions than the user simply for "running on their behalf."
+- Never store employee passwords/refresh tokens in scripts to rerun after hours without an authorized delegation model.
+- If the user becomes a Leaver, the bot must not continue using the old user session/cookie/credential.
 
-### 3.2. Unattended robot
+### 3.2. Unattended Robot
 
-**Unattended RPA** chạy trên máy/VM/container hoặc dịch vụ điều phối, theo lịch, queue hoặc sự kiện, không cần người hiện diện trực tiếp.
+**Unattended RPA** runs on a machine/VM/container or orchestration service on a schedule, queue, or event without a human directly present.
 
-Đặc điểm:
+Characteristics:
 
-- Có **robot principal** hoặc account được quản trị riêng.
-- Có **bot orchestrator, run ID, queue item, environment** và cấu hình cấp quyền.
-- Truy cập target bằng credential/tokens được cấp theo cơ chế được hỗ trợ.
-- Cần chính sách khi MFA, SSO hoặc captcha đòi người tương tác.
-- Audit cần nối run ID với robot principal, target transaction và owner.
-- Phải quản lý tài khoản khi bot ngừng, đổi môi trường hoặc process chuyển chủ.
+- Has a **dedicated robot principal** or governed account.
+- Has a **bot orchestrator, run ID, queue item, environment**, and permission configuration.
+- Accesses targets using credentials/tokens issued via supported mechanisms.
+- Requires policy when MFA, SSO, or CAPTCHA demands human interaction.
+- Audits must link run ID to robot principal, target transaction, and owner.
+- Account must be managed when the bot stops, changes environments, or the process changes owners.
 
-### 3.3. Không tráo mô hình danh tính
+### 3.3. Never Swap Identity Models
 
-Một attended robot xử lý một giao dịch thay user **không nên tự chuyển thành unattended job** bằng cách trích xuất cookie của người đó và chạy qua đêm. Đây là dạng tái sử dụng session sai ngữ cảnh, gây rủi ro bảo mật và vi phạm policy của ứng dụng.
+An attended robot handling a transaction for a user **must not silently turn into an unattended job** by extracting that person's cookie and running overnight. That is out-of-context session reuse, creating security risk and violating application policy.
 
-### 3.4. Bảng so sánh
+### 3.4. Comparison Table
 
-| Tiêu chí | Attended | Unattended |
+| Criterion | Attended | Unattended |
 | --- | --- | --- |
-| Người khởi chạy | Thường có người | Scheduler, event, queue hoặc orchestrator |
-| Danh tính gọi target | User context hoặc delegated identity theo chính sách | Robot/service/workload principal riêng |
-| Cơ chế đăng nhập | Tận dụng phiên người dùng hợp lệ khi được cho phép | Non-interactive/bot-capable authentication |
-| Thời gian chạy | Trong một user workflow | Có thể liên tục hoặc ngoài giờ |
+| Initiator | Usually a human | Scheduler, event, queue, or orchestrator |
+| Target-calling identity | User context or delegated identity per policy | Dedicated robot/service/workload principal |
+| Sign-in mechanism | Uses valid human session when permitted | Non-interactive/bot-capable authentication |
+| Run timing | Within a human workflow | Potentially continuous or after hours |
 | Attribution | User + robot/process | Robot + run + initiator/owner |
-| Rủi ro JML | User Mover/Leaver | Owner/custodian Mover/Leaver và robot retirement |
-| Recovery | Người dùng có thể kiểm tra trực tiếp | Cần alert, retry, dead-letter và runbook |
+| JML risk | User Mover/Leaver | Owner/custodian Mover/Leaver and robot retirement |
+| Recovery | User can inspect directly | Requires alerts, retries, dead-letter, and runbooks |
 
-## 4. Tại sao không dùng account cá nhân cho robot chạy nền?
+## 4. Why Not Use Personal Accounts for Background Robots?
 
-Một cách làm tắt là tạo bot bằng account của nhân viên, lưu password trong script và đặt lịch chạy hàng đêm. Thiết kế này tạo nhiều vấn đề:
+A shortcut is building a bot with an employee's account, storing the password in a script, and scheduling it nightly. That design creates multiple problems:
 
-- **Mất accountability:** log ghi nhân viên thực hiện nhưng thực tế robot chạy.
-- **Leaver risk:** nhân viên nghỉ, account bị khóa và automation ngừng bất ngờ; hoặc secret cũ vẫn còn.
-- **MFA/SSO policy:** script có thể không hoàn thành phương thức xác thực dành cho người.
-- **SoD conflict:** bot thực hiện hành động ngoài phạm vi nhiệm vụ của nhân viên.
-- **Secret duplication:** password/cookie bị sao chép vào scheduler, log, file cấu hình.
-- **Quyền quá rộng:** account nhân viên có nhiều role không cần cho một process.
-- **Khó rotate:** đổi password cá nhân làm robot lỗi và khuyến khích vô hiệu hóa kiểm soát.
-- **Không rõ ownership:** khi người phụ trách đổi nhóm, không ai biết phải bàn giao bot.
+- **Lost accountability:** logs show the employee acting when the robot actually ran.
+- **Leaver risk:** employee leaves, account locks, and automation breaks unexpectedly—or old secrets persist.
+- **MFA/SSO policy:** scripts may fail human-targeted authentication methods.
+- **SoD conflict:** bot performs actions outside the employee's duties.
+- **Secret duplication:** passwords/cookies copied into schedulers, logs, and config files.
+- **Overbroad permissions:** employee accounts carry many roles unneeded by a single process.
+- **Hard rotation:** changing a personal password breaks the robot and incentivizes disabling controls.
+- **Unclear ownership:** when the maintainer changes teams, no one knows to hand over the bot.
 
-**Lựa chọn ưu tiên** là identity riêng cho workload hoặc robot theo cơ chế target hỗ trợ. Nếu một ứng dụng legacy chỉ hỗ trợ human-style login, tổ chức phải đánh giá, cấp account bot có phân loại riêng khi nhà cung cấp cho phép, áp kiểm soát bù và lên kế hoạch thay thế bằng tích hợp an toàn hơn.
+**The preferred choice** is a dedicated workload or robot identity via a mechanism the target supports. If a legacy application supports only human-style login, the organization must assess it, provision a separately classified bot account where vendor terms allow, apply compensating controls, and plan migration to a safer integration.
 
-## 5. Kiến trúc tham chiếu cho robot account
+## 5. Reference Architecture for Robot Accounts
 
 ~~~mermaid
 flowchart LR
@@ -147,96 +147,96 @@ flowchart LR
     GOV --> REC
 ~~~
 
-Sơ đồ là **kiến trúc logic**, không phải bắt buộc mỗi tổ chức đều có tất cả sản phẩm. Đối với target chỉ có UI, robot có thể dùng phiên trình duyệt/desktop hợp lệ; target có API nên ưu tiên cơ chế **machine-to-machine** nếu đáp ứng yêu cầu nghiệp vụ và bảo mật.
+This diagram is a **logical architecture**, not a requirement that every organization own every product listed. For UI-only targets, robots may use valid browser/desktop sessions; API-enabled targets should prefer **machine-to-machine** mechanisms when business and security requirements are met.
 
-### 5.1. Các ranh giới tin cậy
+### 5.1. Trust Boundaries
 
-1. **Owner → Governance:** người xin tạo bot có thẩm quyền không?
-2. **Governance → Orchestrator:** job nào được phép nhận identity nào?
-3. **Orchestrator → Vault/Issuer:** runtime có thực là robot được đăng ký không?
-4. **Robot → Target:** target xác thực account/token/cert đúng không?
-5. **Target PEP → Resource:** bot có đúng action, data scope, tenant và thời gian không?
-6. **Robot/Target → Audit:** có gắn robot principal và run ID để truy vết không?
-7. **IAM → Reconciliation:** desired permissions có khớp observed/effective access không?
+1. **Owner → Governance:** does the requester have authority to create the bot?
+2. **Governance → Orchestrator:** which jobs may receive which identities?
+3. **Orchestrator → Vault/Issuer:** is the runtime truly the registered robot?
+4. **Robot → Target:** does the target authenticate the account/token/cert properly?
+5. **Target PEP → Resource:** does the bot match action, data scope, tenant, and time?
+6. **Robot/Target → Audit:** are robot principal and run ID linked for traceability?
+7. **IAM → Reconciliation:** do desired permissions match observed/effective access?
 
-### 5.2. Dựa vào IP/hostname không đủ
+### 5.2. Relying on IP/Hostname Is Not Enough
 
-Một bot chạy từ VM đã được cấp quyền mạng không có nghĩa mọi process trên VM đó đều được quyền chỉnh dữ liệu ERP. **Network location là tín hiệu**, không thay thế xác thực principal và authorization của target.
+A bot running on a network-permitted VM does not mean every process on that VM is authorized to modify ERP data. **Network location is a signal**, not a substitute for principal authentication and target authorization.
 
-## 6. Các thành phần vận hành robot
+## 6. Operational Components of a Robot
 
-| Thành phần | Trách nhiệm | Điều cần bảo vệ |
+| Component | Responsibility | What Must Be Protected |
 | --- | --- | --- |
-| **Orchestrator** | Lập lịch, phân job, queue, credential reference | Ai sửa job và gán account |
-| **Runtime/runner** | Thực thi script/workflow | Host isolation, process privilege, artifact integrity |
-| **Robot account** | Principal đăng nhập target | Credential, scope, expiry |
-| **Workload identity issuer** | Chứng thực runtime, cấp token/cert | Trust policy, audience, key |
-| **Credential vault** | Quản lý secret, rotation và custody | Quyền đọc/use, audit, egress |
-| **Target application** | Kiểm đăng nhập, quyền nghiệp vụ | Roles, SoD, object/tenant policy |
-| **Approval/IGA** | Xác định purpose, owner, policy | Deny-by-default, review |
-| **Log/SIEM** | Quan sát activity, failures, anomalies | Không lưu raw secret hoặc PII thừa |
-| **Reconciliation engine** | So desired và observed rights | Độ mới, trạng thái UNKNOWN |
-| **Incident/on-call** | Xử lý lỗi và lạm dụng | Runbook, escalation, privilege cleanup |
+| **Orchestrator** | Scheduling, job dispatch, queues, credential references | Who edits jobs and assigns accounts |
+| **Runtime/runner** | Executes scripts/workflows | Host isolation, process privilege, artifact integrity |
+| **Robot account** | Principal logging into target | Credentials, scope, expiry |
+| **Workload identity issuer** | Attests runtime, issues tokens/certs | Trust policy, audience, keys |
+| **Credential vault** | Manages secrets, rotation, and custody | Read/use rights, audit, egress |
+| **Target application** | Checks login, business permissions | Roles, SoD, object/tenant policy |
+| **Approval/IGA** | Defines purpose, owner, policy | Deny-by-default, reviews |
+| **Log/SIEM** | Observes activity, failures, anomalies | Do not store raw secrets or excessive PII |
+| **Reconciliation engine** | Compares desired vs. observed rights | Freshness, UNKNOWN states |
+| **Incident/on-call** | Handles failures and abuse | Runbooks, escalation, privilege cleanup |
 
-Một bot có thể truy cập nhiều ứng dụng, nhưng **không tự có một credential chung cho tất cả target**. Nên giới hạn per application/tenant/environment, đồng thời quản lý được các liên kết để phân tích quyền tổng hợp.
+One bot may access multiple applications, yet **it must not share one global credential across all targets**. Scope per application/tenant/environment while maintaining links for aggregate permission analysis.
 
-## 7. Threat model của robot account
+## 7. Threat Model of Robot Accounts
 
-### 7.1. Những rủi ro đặc thù
+### 7.1. Specific Risks
 
-| Rủi ro | Kịch bản | Kiểm soát chủ đạo |
+| Risk | Scenario | Primary Controls |
 | --- | --- | --- |
-| **Credential theft** | Password/token được nhúng vào script | Vault, rotation, short-lived credentials |
-| **Bot impersonation** | Runtime giả danh robot đã đăng ký | Attestation, issuer trust, execution policy |
-| **Overprivileged bot** | Một bot có quyền admin vì dễ tích hợp | Least privilege, approval và review |
-| **Privilege creep** | Thêm target mới nhưng không gỡ quyền cũ | Change controls, recertification, reconciliation |
-| **Orphaned account** | Bot đã xóa nhưng account còn | Retirement workflow, inventory |
-| **Owner Leaver** | Người cũ biết secret/giữ quyền sửa bot | JML, transfer ownership, rekey khi cần |
-| **Cross-tenant leakage** | Bot dùng chung credential cho hai khách hàng | Tenant-bound identity and authorization |
-| **Automation misuse** | Thay job để chuyển dữ liệu ra ngoài | CI/CD integrity, review và egress controls |
-| **Session reuse** | Dùng cookie của nhân viên để chạy sau giờ | Dedicated identity, supported auth flow |
-| **Replay/duplicate jobs** | Retry tạo hai giao dịch hoặc cấp role hai lần | Idempotency, transaction guard |
-| **Weak observability** | Chỉ thấy bot account, không biết job | Run ID, action log, ticket correlation |
-| **Remote desktop capture** | Screenshot chứa dữ liệu nhạy cảm | Data minimization, protected evidence |
-| **Runtime compromise** | Attacker dùng quyền có sẵn của bot | Isolation, detection, time-bound grants |
+| **Credential theft** | Password/token embedded in script | Vault, rotation, short-lived credentials |
+| **Bot impersonation** | Rogue runtime masquerades as registered robot | Attestation, issuer trust, execution policy |
+| **Overprivileged bot** | Bot granted admin for integration convenience | Least privilege, approval, and review |
+| **Privilege creep** | New targets added without removing old rights | Change controls, recertification, reconciliation |
+| **Orphaned account** | Bot deleted while account remains | Retirement workflow, inventory |
+| **Owner Leaver** | Former staff knows secrets/can edit bot | JML, ownership transfer, rekey when needed |
+| **Cross-tenant leakage** | Bot reuses credentials across two customers | Tenant-bound identity and authorization |
+| **Automation misuse** | Job altered to exfiltrate data | CI/CD integrity, review, and egress controls |
+| **Session reuse** | Employee cookie used to run after hours | Dedicated identity, supported auth flow |
+| **Replay/duplicate jobs** | Retries create duplicate transactions or double roles | Idempotency, transaction guards |
+| **Weak observability** | Logs show only bot account, not job | Run ID, action logs, ticket correlation |
+| **Remote desktop capture** | Screenshots contain sensitive data | Data minimization, protected evidence |
+| **Runtime compromise** | Attacker abuses bot's existing rights | Isolation, detection, time-bound grants |
 
-### 7.2. Bot mạnh vẫn có thể bị chiếm
+### 7.2. Strong Bots Can Still Be Compromised
 
-Nếu attacker điều khiển **process đang giữ token hợp lệ**, họ có thể thực hiện các hành động mà token và policy cho phép. Short-lived token giảm thời gian lạm dụng sau khi đánh cắp nhưng **không tự ngăn hành động ngay trong runtime bị chiếm**.
+If an attacker controls **a process holding a valid token**, they can perform actions allowed by that token and policy. Short-lived tokens shrink post-theft abuse windows, yet **do not by themselves block actions inside a compromised runtime**.
 
-### 7.3. UI automation có nguy cơ nhầm trạng thái
+### 7.3. UI Automation Risks State Confusion
 
-Robot đọc UI có thể nhầm vị trí nút, nội dung màn hình hoặc trang đã thay đổi. Nếu account có quyền xóa hàng loạt, một lỗi thao tác có thể thành sự cố dữ liệu. Cần giới hạn quyền, kiểm điều kiện trước/sau, dry-run và approval cho hành động có tác động lớn.
+A UI-reading robot can misidentify button locations, screen contents, or changed pages. If the account holds bulk delete rights, a misclick can cause a data incident. Constrain permissions, validate pre/post conditions, use dry-runs, and require approvals for high-impact actions.
 
-## 8. Inventory – hồ sơ robot account tối thiểu
+## 8. Inventory – Minimum Robot Account Profile
 
-Một robot cần **định danh ổn định và hồ sơ quản trị**.
+A robot requires a **stable identifier and governance profile**.
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
-| **robotId** | `robot-invoice-import-prod` | ID của automation logic |
-| **accountId** | `rpa-invoice-prod` | Principal hoặc target account |
-| **principalType** | `ROBOT_RPA` | Phân biệt human/service |
-| **executionMode** | `UNATTENDED` | Cách vận hành |
-| **businessProcessId** | `invoice-reconciliation` | Mục đích nghiệp vụ |
-| **businessOwner** | `finance-operations` | Chịu trách nhiệm quy trình |
-| **technicalOwner** | `platform-automation` | Chịu trách nhiệm runtime |
-| **resourceOwner** | `erp-finance-team` | Duyệt quyền trên target |
-| **targetSystems** | `ERP`, `Invoice Portal` | Hệ đích |
-| **environment/tenant** | `production/tenant-a` | Giới hạn phạm vi |
-| **approvedPermissions** | `invoice.read`, `invoice.create` | Entitlement tối thiểu |
-| **credentialRef** | `vault://robots/invoice-prod` | Tham chiếu, không phải secret |
-| **issuer/clientRef** | `workload-invoice-prod` | Nguồn danh tính |
-| **approvalRefs** | `access-approval-781` | Bằng chứng cấp quyền |
-| **schedule/trigger** | `daily-batch` | Điều kiện thực thi |
-| **createdAt / reviewDueAt** | Timestamp có timezone | Vòng đời, tái chứng nhận |
-| **retirementTrigger** | `project-end` | Khi nào phải đánh giá thu hồi |
-| **lastRun / lastUsed** | Timestamp và nguồn | Phát hiện bot không dùng |
-| **riskTier / dataClass** | `HIGH`, `CONFIDENTIAL` | Kiểm soát theo rủi ro |
-| **status** | `ACTIVE` | Trạng thái hiện hành |
-| **policyVersion** | `robot-access/v3` | Quy tắc áp dụng |
+| **robotId** | `robot-invoice-import-prod` | Logical automation ID |
+| **accountId** | `rpa-invoice-prod` | Principal or target account |
+| **principalType** | `ROBOT_RPA` | Distinguishes human/service |
+| **executionMode** | `UNATTENDED` | Operating mode |
+| **businessProcessId** | `invoice-reconciliation` | Business purpose |
+| **businessOwner** | `finance-operations` | Process accountability |
+| **technicalOwner** | `platform-automation` | Runtime accountability |
+| **resourceOwner** | `erp-finance-team` | Approves target permissions |
+| **targetSystems** | `ERP`, `Invoice Portal` | Target systems |
+| **environment/tenant** | `production/tenant-a` | Scope boundaries |
+| **approvedPermissions** | `invoice.read`, `invoice.create` | Minimal entitlements |
+| **credentialRef** | `vault://robots/invoice-prod` | Reference, not the secret |
+| **issuer/clientRef** | `workload-invoice-prod` | Identity source |
+| **approvalRefs** | `access-approval-781` | Evidence of grant |
+| **schedule/trigger** | `daily-batch` | Execution conditions |
+| **createdAt / reviewDueAt** | Timezone-aware timestamps | Lifecycle, recertification |
+| **retirementTrigger** | `project-end` | When revocation must be evaluated |
+| **lastRun / lastUsed** | Timestamp and source | Detects unused bots |
+| **riskTier / dataClass** | `HIGH`, `CONFIDENTIAL` | Risk-based controls |
+| **status** | `ACTIVE` | Current state |
+| **policyVersion** | `robot-access/v3` | Applicable rules |
 
-### 8.1. JSON manifest minh họa
+### 8.1. Illustrative JSON Manifest
 
 ~~~json
 {
@@ -265,17 +265,17 @@ Một robot cần **định danh ổn định và hồ sơ quản trị**.
 }
 ~~~
 
-Đây là **dữ liệu minh họa**. Không có schema bắt buộc của mọi nền tảng. **Không lưu mật khẩu hoặc token thật** trong manifest.
+This is **illustrative data**. No single schema is mandatory across all platforms. **Never store real passwords or tokens** in manifests.
 
-### 8.2. Owner khác tài khoản đăng nhập
+### 8.2. Owner Differs from Login Account
 
-Robot account là principal kỹ thuật. **Business owner** xác nhận nhu cầu, **technical owner** quản lý thực thi, và **resource owner** phê duyệt quyền đích. Một người có thể giữ nhiều vai trò ở tổ chức nhỏ, nhưng các trường phải rõ ràng để hỗ trợ bàn giao và SoD.
+The robot account is a technical principal. The **business owner** confirms need, the **technical owner** manages execution, and the **resource owner** approves target permissions. One person may wear multiple hats in small organizations, yet fields must remain explicit to support handovers and SoD.
 
-## 9. Quy trình yêu cầu và phê duyệt robot
+## 9. Robot Request and Approval Process
 
-Một robot mới nên có **access request và risk review**, không chỉ tạo tài khoản từ script.
+A new robot should go through an **access request and risk review**, not just account creation from a script.
 
-### 9.1. Luồng phê duyệt
+### 9.1. Approval Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -304,74 +304,74 @@ sequenceDiagram
     end
 ~~~
 
-### 9.2. Những thông tin owner phải duyệt
+### 9.2. Information Owners Must Approve
 
-- Bot làm nhiệm vụ **gì và vì sao cần automation**?
-- Principal nào sẽ dùng quyền, vào hệ thống nào?
-- Quyền đọc, viết, duyệt, cấp role, export hay delete?
-- Phạm vi dữ liệu, tenant, environment, schedule và thời hạn?
-- Có ảnh hưởng dữ liệu cá nhân, tài chính hoặc hệ thống production không?
-- Hành động nào phải có **human approval** ngay tại thời điểm thực thi?
-- Có **separation of duties** giữa tạo và phê duyệt giao dịch không?
-- Ai chịu trách nhiệm nếu robot tạo sai dữ liệu hoặc chạy ngoài lịch?
-- Credential/runner có dùng chung với robot khác không?
-- Khi process không còn, ai chịu trách nhiệm deactivate/deprovision?
+- **What** task does the bot perform and **why is automation needed**?
+- Which principal will hold permissions, on which systems?
+- Read, write, approve, assign roles, export, or delete rights?
+- Data scope, tenant, environment, schedule, and duration?
+- Does it touch personal data, financial data, or production systems?
+- Which actions require **human approval** at execution time?
+- Is there **separation of duties** between creating and approving transactions?
+- Who is accountable if the robot corrupts data or runs off-schedule?
+- Are credentials/runners shared with any other robot?
+- When the process ends, who is responsible for deactivating/deprovisioning?
 
-### 9.3. Approval không tự cấp quyền
+### 9.3. Approval Does Not Auto-Provision Permissions
 
-`APPROVED` là quyết định governance; `PROVISIONED` là trạng thái connector thực hiện; `VERIFIED` là đọc lại quyền đích. Không kết luận robot đã được cấp đúng quyền vì một ticket có trạng thái Done.
+`APPROVED` is a governance decision; `PROVISIONED` is the connector execution state; `VERIFIED` is reading back target permissions. Never conclude a robot has proper access merely because a ticket reads Done.
 
-## 10. Xác thực robot qua UI, API và ứng dụng legacy
+## 10. Authenticating Robots Across UI, API, and Legacy Apps
 
-### 10.1. Ưu tiên tích hợp được hỗ trợ
+### 10.1. Prefer Supported Integrations
 
-Nếu target có API machine-to-machine và đáp ứng nghiệp vụ, thường dễ cấp quyền hẹp và giám sát hơn việc mô phỏng thao tác UI. Có thể dùng **OAuth 2.0 client credentials, workload identity federation, mTLS hoặc service principal** tùy hệ.
+If a target offers a machine-to-machine API meeting business needs, it is usually easier to scope narrowly and monitor than UI simulation. Options include **OAuth 2.0 client credentials, workload identity federation, mTLS, or service principals** depending on the system.
 
-Nếu target chỉ có UI:
+If the target is UI-only:
 
-- Xem vendor có **bot/RPA account type** và authentication flow chính thức không.
-- Tạo identity bot có owner, role và purpose riêng.
-- Bảo vệ password/secret trong vault hoặc broker được phép.
-- Không sửa ứng dụng, CAPTCHA, MFA hoặc SSO để bí mật vượt cơ chế bảo vệ.
-- Đánh giá điều khoản sử dụng, chính sách dữ liệu và mức độ hỗ trợ automation.
-- Có phương án dừng robot khi challenge/authentication thay đổi.
+- Check whether the vendor provides an official **bot/RPA account type** and authentication flow.
+- Create a bot identity with dedicated owner, roles, and purpose.
+- Protect passwords/secrets in an approved vault or broker.
+- Never alter applications, CAPTCHAs, MFA, or SSO to secretly bypass protections.
+- Review terms of service, data policies, and automation support.
+- Plan to halt the robot if challenges/authentication change.
 
-### 10.2. MFA và unattended robot
+### 10.2. MFA and Unattended Robots
 
-**MFA thiết kế cho người dùng tương tác** có thể không phù hợp với unattended job. Giải pháp không phải lưu OTP seed trong script hoặc tắt MFA cho cả tổ chức.
+**MFA designed for interactive humans** may not suit unattended jobs. The solution is neither embedding OTP seeds in scripts nor disabling MFA organization-wide.
 
-Thay vào đó:
+Instead:
 
-1. Xác định vendor hỗ trợ **non-interactive identity** hay delegated machine credential không.
-2. Thiết kế **bot-specific authentication** phù hợp với policy và mức bảo vệ tương xứng.
-3. Nếu cần human-in-the-loop, xác nhận và ghi quyết định của người thật vào workflow.
-4. Áp điều kiện IP/device/runtime, credential rotation, hạn quyền và monitoring theo risk.
-5. Nếu không có cách nào hợp lệ và an toàn, **không tự dựng cơ chế bypass**; yêu cầu thay đổi kiến trúc hoặc chọn tích hợp được hỗ trợ.
+1. Check if the vendor supports **non-interactive identities** or delegated machine credentials.
+2. Design **bot-specific authentication** aligned with policy and commensurate protection.
+3. If human-in-the-loop is required, capture and record a real human's decision in the workflow.
+4. Enforce IP/device/runtime conditions, credential rotation, least privilege, and risk-based monitoring.
+5. If no valid, secure mechanism exists, **do not build a bypass**; request an architectural change or select a supported integration.
 
-### 10.3. Cookie/session của nhân viên không phải robot credential
+### 10.3. Employee Cookies/Sessions Are Not Robot Credentials
 
-Một cookie SSO hoặc refresh token cá nhân không nên được chép sang runner để bot chạy lâu dài. Nếu một nhiệm vụ cần hành động thay user, phải có **delegation/on-behalf-of** và audit chủ thể theo khả năng nền tảng.
+Personal SSO cookies or refresh tokens should not be copied onto runners for long-term bot execution. If a task must act for a user, use **delegation/on-behalf-of** with subject auditing per platform capabilities.
 
-### 10.4. Cloud/OIDC và robot
+### 10.4. Cloud/OIDC and Robots
 
-Khi robot chạy trên Kubernetes/cloud, có thể sử dụng **managed/workload identity** để lấy token cho API thay vì cất credential tĩnh. Token phải được ràng buộc **issuer, subject, audience, scope, tenant và trust policy**; một account bot được phép gọi ERP API không tự có quyền cloud admin.
+When robots run on Kubernetes/cloud, use **managed/workload identities** to obtain API tokens rather than storing static credentials. Tokens must bind **issuer, subject, audience, scope, tenant, and trust policy**; a bot account permitted to call an ERP API does not automatically gain cloud admin rights.
 
-## 11. SSO/IdP và những giới hạn quan trọng
+## 11. SSO/IdP and Critical Limitations
 
-Một số SaaS tạo **user account** cho bot và cho đăng nhập qua IdP/SSO. Điều này có thể gây nhầm lẫn:
+Some SaaS platforms create a **user account** for bots and sign them in via IdP/SSO. This can cause confusion:
 
-- Account có hình thức “user” không chứng minh có một người thật sở hữu trực tiếp.
-- Không nên tạo hồ sơ nhân sự giả trong HRIS để “qua” chính sách.
-- Phải gắn `principalType=ROBOT` hoặc phân loại tương đương trong registry.
-- Nếu vendor buộc bot là user, cần có owner/sponsor, license và approval phù hợp.
-- Policy SSO/MFA không được âm thầm nới lỏng cho tất cả users.
-- Account bot không nên được cấp quyền truy cập self-service hoặc recovery channel dành cho người mà không có threat model.
-- Reconciliation phải đọc role thực tế tại ứng dụng, không chỉ group IdP.
-- Disable IdP không tự kết thúc mọi session/token còn hợp lệ ở SaaS.
+- A "user-shaped" account does not prove a real human owns it directly.
+- Never create fake HR records in HRIS to "pass" policies.
+- Tag `principalType=ROBOT` or equivalent classification in the registry.
+- If a vendor forces bots to be users, ensure appropriate owner/sponsor, licensing, and approvals.
+- Never silently relax SSO/MFA policies for all users.
+- Bot accounts should not receive human self-service or recovery channels without threat modeling.
+- Reconciliation must inspect actual application roles, not only IdP groups.
+- Disabling in the IdP does not automatically end all valid SaaS sessions/tokens.
 
-### 11.1. Định danh liên kết
+### 11.1. Linked Identifiers
 
-Dùng ID ổn định và kết nối mapping:
+Use stable IDs and link mappings:
 
 ~~~text
 robotId
@@ -384,31 +384,31 @@ robotId
   -> runId / audit event
 ~~~
 
-Không chỉ nối bằng email hoặc username, vì chúng có thể đổi, được tái sử dụng hoặc bị trùng giữa environment.
+Never link solely by email or username, as those can change, be reused, or collide across environments.
 
-## 12. Quản lý credential trong vault hoặc PAM
+## 12. Managing Credentials in Vaults or PAM
 
-Robot có thể cần password, SSH key, client certificate, API token hoặc delegated capability. Quy trình phải phù hợp với loại credential.
+Robots may require passwords, SSH keys, client certificates, API tokens, or delegated capabilities. Processes must fit the credential type.
 
-### 12.1. Nguyên tắc bảo vệ
+### 12.1. Protection Principles
 
-- Không hardcode password hoặc API key trong code, config repository, container image, notebook, scheduler hay log.
-- Dùng **credential reference** đến vault/issuer, không lưu raw value trong bot registry.
-- Chỉ runtime/runner được phép mới có thể **retrieve/use** credential đó.
-- Phân biệt quyền **read secret, invoke token issuance, rotate secret, administer vault**.
-- Hạn chế credential theo target, purpose, environment và tenant.
-- Ưu tiên short-lived token hoặc certificate khi ứng dụng hỗ trợ.
-- Cấu hình **rotation/renewal** với overlap hợp lý để tránh downtime.
-- Kiểm ai có thể tải/export bản sao credential ra khỏi hệ quản lý.
-- Theo dõi credential không còn dùng hoặc bot không còn owner.
+- Never hardcode passwords or API keys in code, config repos, container images, notebooks, schedulers, or logs.
+- Use **credential references** to a vault/issuer; never store raw values in the bot registry.
+- Only authorized runtimes/runners may **retrieve/use** that credential.
+- Separate permissions for **read secret, invoke token issuance, rotate secret, and administer vault**.
+- Scope credentials by target, purpose, environment, and tenant.
+- Prefer short-lived tokens or certificates where apps support them.
+- Configure **rotation/renewal** with proper overlap to prevent downtime.
+- Control who can download/export credential copies out of the management system.
+- Monitor unused credentials or ownerless bots.
 
-### 12.2. Secret rotation không đồng nghĩa revoke token
+### 12.2. Secret Rotation Does Not Equal Token Revocation
 
-Nếu đổi password/service secret, session cookie hoặc token đã phát trước đó có thể vẫn sống theo cơ chế target. Cần kiểm **access token lifetime, revocation/introspection, target session invalidation và trust-policy state**.
+If a password/service secret changes, previously issued session cookies or tokens may stay alive per target mechanics. Inspect **access token lifetime, revocation/introspection, target session invalidation, and trust-policy state**.
 
-### 12.3. Một bot dùng nhiều target
+### 12.3. One Bot Across Multiple Targets
 
-Nên tách credentials:
+Separate credentials:
 
 ~~~text
 Robot Invoice Import
@@ -416,21 +416,21 @@ Robot Invoice Import
   - erp-invoice-scoped-api-client
   - reporting-readonly-token
 
-Không nên:
+Avoid:
   - one-global-admin-password-for-all-targets
 ~~~
 
-Điều này giảm blast radius và giúp rotate/thu hồi theo từng target.
+This shrinks blast radius and enables per-target rotation/revocation.
 
-### 12.4. Khi credential lộ
+### 12.4. When Credentials Leak
 
-Phải có incident response: chặn use khi khả thi, rotate/rekey, kiểm token/session cũ, rà target audit, đối chiếu quyền phát sinh và xem khả năng lạm dụng bởi runner khác.
+Maintain incident response: block usage where feasible, rotate/rekey, inspect old tokens/sessions, review target audits, reconcile resulting grants, and check for abuse by other runners.
 
-## 13. Phân quyền robot bằng RBAC/ABAC/PBAC
+## 13. Authorizing Robots with RBAC/ABAC/PBAC
 
-**RBAC** phù hợp để gán role bot chuẩn; **ABAC** kiểm thêm owner, tenant, environment, thời gian, data classification; **PBAC** phối hợp nhiều điều kiện thành policy có thể audit.
+**RBAC** assigns standard bot roles; **ABAC** additionally checks owner, tenant, environment, time, and data classification; **PBAC** combines conditions into auditable policies.
 
-### 13.1. Mẫu quyết định minh họa
+### 13.1. Illustrative Decision Pattern
 
 ~~~text
 PERMIT invoice.create WHEN
@@ -446,46 +446,46 @@ PERMIT invoice.create WHEN
 ELSE DENY
 ~~~
 
-Mã giả này không phải cú pháp một sản phẩm policy engine. Các thuộc tính cần lấy từ **trusted token, workload registry, PIP hoặc server-side context**, không tin body/header do bot gửi.
+This pseudocode is not the syntax of any specific policy engine. Attributes must come from **trusted tokens, workload registries, PIPs, or server-side context**, never trusting bot-supplied bodies/headers.
 
-### 13.2. Role riêng theo hành động
+### 13.2. Task-Specific Roles
 
-| Robot | Quyền cần | Không nên có mặc định |
+| Robot | Needed Permissions | Should Not Have by Default |
 | --- | --- | --- |
-| Import hóa đơn | Đọc input, tạo bản nháp | Duyệt chi tiền hoặc chuyển khoản |
-| Đối soát đơn hàng | Đọc trạng thái order, ghi kết quả đối soát | Thay giá, tạo role admin |
-| Tổng hợp báo cáo | Read-only trong dataset đã duyệt | Export toàn bộ PII ngoài scope |
-| Onboarding connector | Tạo/disable account theo ticket hợp lệ | Tự duyệt và cấp superadmin cho chính mình |
-| Monitor hệ thống | Đọc metrics và alert | Sửa cấu hình production |
-| Deployment bot | Deploy trong environment được duyệt | Ghi vào production secret store toàn tổ chức |
+| Invoice import | Read inputs, create drafts | Approve disbursements or wire transfers |
+| Order reconciliation | Read order status, write match results | Change prices, create admin roles |
+| Report aggregation | Read-only within approved dataset | Export all PII out of scope |
+| Onboarding connector | Create/disable accounts per valid ticket | Self-approve and grant itself superadmin |
+| System monitoring | Read metrics and alerts | Edit production configuration |
+| Deployment bot | Deploy within approved environment | Write to org-wide production secret store |
 
-### 13.3. Least privilege phải bảo vệ cả hành động gián tiếp
+### 13.3. Least Privilege Must Guard Indirect Actions
 
-Một robot không được `payment.approve` nhưng có thể sửa dữ liệu nguồn khiến hệ thống tự approve cũng có thể gây vi phạm. Cần phân tích **chuỗi tác động nghiệp vụ** và kiểm ở business PEP, không chỉ xem tên permission.
+A robot lacking `payment.approve` that can alter source data so the system auto-approves still causes a breach. Analyze **business impact chains** and enforce checks at business PEPs, not just permission names.
 
-## 14. Segregation of Duties và human-in-the-loop
+## 14. Segregation of Duties and Human-in-the-Loop
 
-**Segregation of Duties (SoD)** đặc biệt quan trọng khi robot thay thế nhiều bước thao tác của con người.
+**Segregation of Duties (SoD)** is especially important when robots replace multi-step human workflows.
 
-### 14.1. Ví dụ hóa đơn
+### 14.1. Invoice Example
 
-Quy trình gồm:
+Workflow steps:
 
-1. Nhập hóa đơn.
-2. Kiểm thông tin và đối chiếu đơn mua.
-3. Phê duyệt thanh toán.
-4. Thực hiện thanh toán.
+1. Enter invoice.
+2. Verify details and match purchase order.
+3. Approve payment.
+4. Execute payment.
 
-Nếu một robot có cả `invoice.create` và `payment.approve`, lỗi logic hoặc bị chiếm có thể tạo hóa đơn giả rồi tự phê duyệt. Thiết kế tốt:
+If one robot holds both `invoice.create` and `payment.approve`, a logic bug or compromise can fabricate and self-approve invoices. Sound design:
 
-- Robot có thể chuẩn bị và đối chiếu dữ liệu.
-- **Người có thẩm quyền hoặc một kiểm soát độc lập** duyệt quyết định rủi ro cao.
-- Robot chỉ hoàn tất action khi có **approval artifact đúng scope**, còn hạn và không bị thu hồi.
-- API thực thi kiểm identity của **actor robot** và thẩm quyền của approval.
-- Audit ghi rõ **human approver khác robot executor**.
-- Một job không được tự ký approval thay người.
+- The robot can prepare and reconcile data.
+- An **authorized human or independent control** approves high-risk decisions.
+- The robot completes the action only with an **in-scope approval artifact**, unexpired and unrevoked.
+- Execution APIs verify both the **robot actor's** identity and the approval's authority.
+- Audits explicitly record **human approver distinct from robot executor**.
+- No job may self-sign approvals on behalf of a human.
 
-### 14.2. Approval artifact mẫu
+### 14.2. Sample Approval Artifact
 
 ~~~json
 {
@@ -500,17 +500,17 @@ Nếu một robot có cả `invoice.create` và `payment.approve`, lỗi logic h
 }
 ~~~
 
-Đây là JSON minh họa. Server phải kiểm **approval thật từ nguồn tin cậy, không chỉ tin JSON do bot tạo ra**.
+This is illustrative JSON. Servers must verify **authentic approvals from a trusted source, not just JSON generated by the bot**.
 
-### 14.3. Khi auto-approval hợp lệ
+### 14.3. When Auto-Approval Is Valid
 
-Một số giao dịch ít rủi ro có thể auto-approve theo policy đã được owner duyệt trước. Điều đó khác với việc robot **tự tạo và tự chấp thuận một ngoại lệ không giới hạn**. SoD tùy mô hình rủi ro, không phải mọi bước tự động đều bắt buộc con người bấm.
+Some low-risk transactions may auto-approve under owner-preapproved policy. That differs from a robot **fabricating and granting itself an unbounded exception**. SoD depends on risk models; not every automated step requires a human click.
 
-## 15. Cấp tài khoản robot qua IdP, SCIM và API
+## 15. Provisioning Robot Accounts via IdP, SCIM, and APIs
 
-Có thể provision robot account tại IdP, SaaS, ERP hoặc ứng dụng riêng. **SCIM** là giao thức quản lý identity ở hệ thống có hỗ trợ, thường có các tài nguyên Users/Groups; nó **không mặc định bao phủ mọi robot principal hoặc workload certificate**.
+Robot accounts may be provisioned in IdPs, SaaS apps, ERPs, or custom apps. **SCIM** is an identity management protocol for supporting systems, typically exposing Users/Groups resources; it **does not by default cover every robot principal or workload certificate**.
 
-### 15.1. Luồng tổng quát
+### 15.1. General Flow
 
 ~~~text
 Approved robot registration
@@ -522,19 +522,19 @@ Approved robot registration
   -> Activate job schedule only after checks
 ~~~
 
-### 15.2. Những giới hạn cần kiểm
+### 15.2. Limits to Verify
 
-- SaaS có cho bot-specific account hay chỉ human user?
-- SCIM connector có quyền tạo/disable bot account không?
-- Tài khoản có bị provisioning engine khác ghi đè status/owner không?
-- Account deactivated có còn refresh token/session không?
-- Nhóm được gán qua IdP có thực sự tương ứng với quyền ở ERP?
-- Một target có API nội bộ khác SCIM để quản lý service clients không?
-- Account legacy có được tạo thủ công ngoài IGA không?
+- Does the SaaS support bot-specific accounts or only human users?
+- Does the SCIM connector have permission to create/disable bot accounts?
+- Could another provisioning engine overwrite status/owner?
+- Do deactivated accounts retain refresh tokens/sessions?
+- Do IdP-assigned groups truly map to intended ERP permissions?
+- Does a target expose internal APIs beyond SCIM for managing service clients?
+- Are legacy accounts created manually outside IGA?
 
-**Không tuyên bố đã provision/revoke đầy đủ chỉ vì connector trả HTTP thành công.** Cần đọc lại và đối soát effective access.
+**Never declare full provisioning/revocation solely because a connector returned HTTP success.** Read back and reconcile effective access.
 
-## 16. State machine của robot account
+## 16. State Machine of a Robot Account
 
 ~~~mermaid
 stateDiagram-v2
@@ -560,49 +560,49 @@ stateDiagram-v2
     REJECTED --> [*]
 ~~~
 
-Đây là state machine minh họa. Nền tảng có thể có tên trạng thái khác nhưng phải phân biệt **ngừng job, disable account, revoke credential, gỡ entitlement và xác minh không còn quyền hiệu lực**.
+This is an illustrative state machine. Platforms may name states differently, yet must separate **stopping jobs, disabling accounts, revoking credentials, removing entitlements, and verifying zero effective access**.
 
-### 16.1. Những invariant quan trọng
+### 16.1. Key Invariants
 
-- Không cho `REQUESTED → ACTIVE` khi thiếu approval và verification.
-- Bot chưa có owner hoặc owner đã Leaver không được tự động gia hạn quyền production.
-- Robot account đã `SUSPENDED` không được resume chỉ vì scheduler tự retry.
-- `REVOKE_REQUESTED` không đồng nghĩa đã thu hồi ở target.
-- Process đổi scope/tenant phải **re-approve** phần mở rộng; không tái dùng approval cũ.
-- Bot đã retire không được tự tái cấp account vì một queue event cũ.
-- Item `EXCEPTION` phải có owner, mức rủi ro và thời hạn xử lý.
-- Không xóa audit sau khi principal decommission.
+- Never allow `REQUESTED → ACTIVE` without approval and verification.
+- Bots lacking an owner or with a Leaver owner must not auto-renew production rights.
+- A `SUSPENDED` robot account must not resume just because the scheduler retries.
+- `REVOKE_REQUESTED` does not mean revoked at the target.
+- Changing process scope/tenant requires **re-approving** the expansion; do not reuse old approvals.
+- Retired bots must not re-provision accounts due to stale queue events.
+- Every `EXCEPTION` item needs an owner, risk level, and remediation deadline.
+- Never delete audit logs after principal decommissioning.
 
-## 17. Lập lịch, môi trường chạy và quyền thao tác
+## 17. Scheduling, Execution Environments, and Operational Controls
 
-Một bot được phân công đúng quyền vẫn có thể gây sự cố khi **chạy ở sai môi trường hoặc sai thời điểm**.
+A properly authorized bot can still cause incidents when **running in the wrong environment or at the wrong time**.
 
-### 17.1. Những điều cần ràng buộc
+### 17.1. Constraints to Enforce
 
-- **Environment:** staging, test và production không dùng chung credential production.
-- **Tenant:** bot tenant-a không được dùng target tenant-b.
-- **Schedule:** chỉ kích hoạt theo lịch/trigger được duyệt, đặc biệt với action nhạy cảm.
-- **Orchestrator role:** ai được sửa job definition, gán robot account và replay queue?
-- **Runner identity:** runtime nào được phép lấy credential của bot?
-- **Artifact version/digest:** script nào được phép chạy.
-- **Change window:** tác vụ quản trị production có cần approval theo window?
-- **Max duration:** robot treo không được giữ privileged session vô hạn.
-- **Concurrent runs:** giới hạn để tránh double payment, duplicate account.
-- **Output path:** dữ liệu và file báo cáo chỉ được ghi nơi có thẩm quyền.
+- **Environment:** staging, test, and production must not share production credentials.
+- **Tenant:** a tenant-a bot must not access tenant-b targets.
+- **Schedule:** trigger only per approved schedule/events, especially for sensitive actions.
+- **Orchestrator roles:** who can edit job definitions, assign robot accounts, and replay queues?
+- **Runner identity:** which runtimes may retrieve the bot's credentials?
+- **Artifact version/digest:** which scripts are authorized to execute.
+- **Change windows:** do production admin tasks require window approvals?
+- **Max duration:** hung robots must not hold privileged sessions indefinitely.
+- **Concurrent runs:** cap concurrency to avoid double payments or duplicate accounts.
+- **Output paths:** data and report files written only to authorized destinations.
 
-### 17.2. Không chỉ dựa vào lịch ở scheduler
+### 17.2. Do Not Rely Only on Scheduler Schedules
 
-Nếu một actor có thể chạy job bằng API thủ công ngoài khung giờ, việc đặt lịch trên giao diện không bảo đảm policy. Với quyền rủi ro cao, **target PEP/PAM/authorization service** phải kiểm các ràng buộc phù hợp, không chỉ tin orchestrator UI.
+If an actor can launch a job manually via API outside hours, UI schedules fail to enforce policy. For high-risk rights, **target PEPs/PAM/authorization services** must enforce appropriate constraints, not just the orchestrator UI.
 
-### 17.3. Shared runners
+### 17.3. Shared Runners
 
-Nhiều bot dùng chung VM/runner có thể chia sẻ filesystem, process memory hoặc quyền đọc credential nếu isolation yếu. Cần tách secret mounts, OS users/containers, egress và runtime permissions; tránh một bot ít quyền đọc secret của bot khác.
+Multiple bots sharing a VM/runner may share filesystems, process memory, or credential access if isolation is weak. Separate secret mounts, OS users/containers, egress, and runtime permissions so a low-privilege bot cannot read another bot's secrets.
 
-## 18. Truy vết danh tính robot qua từng lần chạy
+## 18. Tracing Robot Identity Across Every Run
 
-Một robot có thể thực hiện hàng nghìn thao tác trong một lần chạy. Nếu audit chỉ ghi `rpa_user` đăng nhập lúc 01:00, rất khó xác định thao tác nào thuộc job nào.
+A robot may execute thousands of actions in one run. If audits record only `rpa_user` logging in at 01:00, tracing which operation belonged to which job becomes very hard.
 
-### 18.1. Chuỗi attribution
+### 18.1. Attribution Chain
 
 ~~~text
 Business process / approved request
@@ -613,101 +613,101 @@ Business process / approved request
   -> authenticated target account/client ID
   -> action/resource/tenant
   -> target transaction ID/result
-  -> human initiator/approver (nếu có)
+  -> human initiator/approver (if any)
   -> security/audit evidence
 ~~~
 
-### 18.2. Run ID không phải credential
+### 18.2. Run ID Is Not a Credential
 
-`runId` giúp tương quan nhưng **không chứng minh identity** vì bot có thể tự khai một chuỗi bất kỳ. Target cần tin authenticated principal, sau đó dùng runId từ kênh được bảo vệ hoặc correlation event có nguồn rõ.
+`runId` aids correlation yet **does not prove identity**, because a bot could assert any arbitrary string. Targets must trust authenticated principals, then attach `runId` from protected channels or clearly sourced correlation events.
 
-### 18.3. Trace ở UI bot
+### 18.3. Tracing in UI Bots
 
-Nếu robot tương tác GUI, có thể lưu **session events, ảnh chụp màn hình theo chính sách, target application audit và process logs**. Screenshot chứa dữ liệu khách hàng có thể nhạy cảm; cần data minimization, retention, mã hóa và quyền xem riêng.
+When robots drive GUIs, capture **session events, policy-scoped screenshots, target application audits, and process logs**. Screenshots holding customer data are sensitive; apply data minimization, retention, encryption, and restricted viewing rights.
 
-## 19. Joiner: người mới được giao trách nhiệm với robot
+## 19. Joiner: New Staff Assigned Responsibility for Robots
 
-Một **Joiner** là người mới vào tổ chức hoặc dự án. HRIS/identity proofing xác minh quan hệ làm việc của người đó; tuy nhiên bot có thể đã tồn tại từ trước.
+A **Joiner** is someone new to the organization or project. HRIS/identity proofing verifies their work relationship; however, the bot may already exist.
 
-### 19.1. Giao quyền quản trị robot cho Joiner
+### 19.1. Granting Robot Administration Rights to a Joiner
 
-1. HRIS xác nhận identityId, relationshipId, workerType, manager, sponsor và ngày hiệu lực.
-2. IdP cấp account cá nhân, phương thức xác thực và nhóm công việc theo chính sách.
-3. IGA kiểm **eligibility** để người mới được quản trị robot nào.
-4. Business/technical owner phê duyệt phạm vi: đọc log, sửa workflow, deploy, chạy job hay truy xuất credential.
-5. Phân biệt quyền **operator** (chạy/giám sát) và **administrator** (đổi identity, credential, role, approval).
-6. Áp SoD: người chỉnh robot có thể không được tự phê duyệt mọi thay đổi tài chính.
-7. Cấp role theo **JIT/time-bound** khi rủi ro cao; ghi audit.
-8. Kiểm người mới có training và runbook cần thiết.
-9. Reconciliation xác minh không cấp quyền production trước effectiveAt.
+1. HRIS confirms identityId, relationshipId, workerType, manager, sponsor, and effective date.
+2. IdP provisions personal account, auth method, and work groups per policy.
+3. IGA checks **eligibility** for which robots the joiner may manage.
+4. Business/technical owners approve scope: view logs, edit workflows, deploy, run jobs, or retrieve credentials.
+5. Separate **operator** (run/monitor) from **administrator** (change identity, credentials, roles, approvals).
+6. Apply SoD: someone editing a robot may not self-approve every financial change.
+7. Grant high-risk roles via **JIT/time-bound** access; audit.
+8. Verify the joiner completes required training and runbooks.
+9. Reconciliation verifies no production permissions are active before `effectiveAt`.
 
-### 19.2. Người mới không nhận password robot qua tin nhắn
+### 19.2. Joiners Do Not Receive Robot Passwords via Chat
 
-Việc bàn giao bot nên qua **orchestrator, vault, IAM và tài liệu quy trình**. Người mới không cần biết raw password nếu hệ thống có thể sử dụng credential injection/broker hoặc token issuance. Tránh gửi bí mật qua email/chat trong onboarding.
+Bot handovers should go through the **orchestrator, vault, IAM, and process documentation**. New hires need not know raw passwords when credential injection/brokering or token issuance is available. Never send secrets over email/chat during onboarding.
 
-### 19.3. Joiner khác tạo robot mới
+### 19.3. Human Joiner Differs from Creating a New Robot
 
-Một nhân viên mới không tự tạo `robot-admin-01` với role production chỉ vì được giao viết automation. **Đăng ký workload và cấp target entitlements** vẫn là một quy trình quản trị riêng.
+A new employee cannot unilaterally create `robot-admin-01` with production roles simply because they were hired to write automation. **Workload registration and target entitlement grants** remain a separate governance workflow.
 
-## 20. Mover: đổi chủ sở hữu hoặc phạm vi robot
+## 20. Mover: Changing Robot Owners or Scope
 
-**Mover** của người quản trị bot hoặc process owner thường là điểm xuất hiện **quyền tồn dư**.
+**Mover** events for bot admins or process owners are common entry points for **residual access**.
 
-### 20.1. Ví dụ
+### 20.1. Example
 
 ~~~text
-Trước Mover:
-  Employee A = technical owner của robot-invoice-prod
-  A có quyền sửa workflow và vault policy
-  Robot có role invoice.read + invoice.create
+Before Mover:
+  Employee A = technical owner of robot-invoice-prod
+  A can edit workflows and vault policies
+  Robot holds invoice.read + invoice.create
 
-Sau Mover:
-  A chuyển sang đội Data Science
-  Technical owner chuyển cho Employee B
-  Business process invoice vẫn hoạt động
+After Mover:
+  A transfers to Data Science team
+  Technical ownership moves to Employee B
+  Invoice business process continues running
 ~~~
 
-Những thay đổi cần làm:
+Required updates:
 
-- Thu hồi role **robot admin/orchestrator/vault** của A nếu không còn nhiệm vụ.
-- Chuyển accountable owner và escalation contact cho B/đội thích hợp.
-- Rà credential mà A từng có thể xem, download hoặc mint.
-- Xem xét rotation/rekey nếu có nguy cơ bí mật tồn dư; không đổi vô kế hoạch làm hỏng bot.
-- Cập nhật approval scope và quyền trên target nếu process cũng thay đổi.
-- Chuyển quyền sửa code/deployment/repository theo SoD.
-- Kiểm account bot vẫn có purpose và owner hợp lệ.
-- Reconcile cả **human access** và **robot effective access**.
+- Revoke A's **robot admin/orchestrator/vault** roles if no longer needed.
+- Transfer accountable owner and escalation contacts to B/appropriate team.
+- Review credentials A could previously view, download, or mint.
+- Evaluate rotation/rekeying if residual secret risk exists; avoid unplanned breaks to the bot.
+- Update approval scopes and target permissions if the process also changed.
+- Transfer code/deployment/repository edit rights per SoD.
+- Confirm the bot account still has valid purpose and ownership.
+- Reconcile both **human access** and **robot effective access**.
 
-### 20.2. Không tự tắt bot đang cần thiết
+### 20.2. Do Not Turn Off Needed Bots Automatically
 
-Người quản trị đổi vai trò **không có nghĩa bot sản xuất phải bị vô hiệu hóa**. Bot có vòng đời riêng. Tuy nhiên nếu business process không còn cần thiết sau Mover, phải chuyển robot sang trạng thái thay đổi/retire theo policy.
+An admin changing roles **does not mean production bots must be disabled**. Bots have their own lifecycles. However, if the business process is no longer needed after Mover, transition the robot to changing/retiring per policy.
 
-### 20.3. Mover của robot giữa hệ thống
+### 20.3. Robot Mover Between Systems
 
-Nếu một bot chuyển từ thao tác CRM sang tích hợp ERP, không chỉ thêm ERP quyền mới. Cần:
+If a bot migrates from CRM operations to ERP integration, do not merely add new ERP permissions:
 
-1. Xác minh business purpose và owner tại ERP.
-2. Cấp identity/role cho target ERP trong scope đúng.
-3. Bảo vệ khác biệt môi trường dev/prod, tenant và dữ liệu.
-4. Thử nghiệm hành vi, logging và SoD.
-5. Gỡ role CRM cũ khi không còn dùng.
-6. Thu hồi credential/session cũ và reconcile để không có hai đường truy cập thừa.
+1. Verify business purpose and owner in ERP.
+2. Provision identity/roles for the ERP target in the right scope.
+3. Enforce separation across dev/prod, tenants, and data.
+4. Test behavior, logging, and SoD.
+5. Remove old CRM roles once no longer used.
+6. Revoke old credentials/sessions and reconcile so two redundant access paths do not remain.
 
-## 21. Leaver: người sở hữu robot rời tổ chức
+## 21. Leaver: Robot Owner Leaves the Organization
 
-Khi owner, developer hoặc operator robot **Leaver**, hệ thống không thể chỉ disable SSO của người đó rồi kết luận offboarding đã hoàn tất.
+When a robot owner, developer, or operator becomes a **Leaver**, disabling their SSO alone does not complete offboarding.
 
-### 21.1. Rủi ro còn lại
+### 21.1. Remaining Risks
 
-- Nhân viên cũ có thể đã lưu password/API key của robot.
-- Người cũ còn là custodian của vault path.
-- Git repo hoặc orchestrator còn quyền deploy/sửa job.
-- Federation trust vẫn cho phép pipeline do người cũ kiểm soát.
-- Robot account dùng email nhân viên và có recovery method hướng về người cũ.
-- SIEM alert hoặc onboarding ticket vẫn gửi tới inbox của Leaver.
-- Robot tiếp tục chạy production nhưng không ai chịu trách nhiệm.
+- Former employee may have saved the robot's password/API key.
+- Former employee remains custodian of the vault path.
+- Git repos or orchestrator retain deploy/job-edit permissions.
+- Federation trust still allows pipelines controlled by the former employee.
+- Robot account uses the employee's email and points recovery methods to them.
+- SIEM alerts or onboarding tickets still route to the Leaver's inbox.
+- Robot continues running in production with no one accountable.
 
-### 21.2. Quy trình Leaver
+### 21.2. Leaver Workflow
 
 ~~~mermaid
 flowchart TD
@@ -726,39 +726,39 @@ flowchart TD
     RET --> REC
 ~~~
 
-### 21.3. Leaver của owner không đồng nghĩa robot là Leaver
+### 21.3. Owner Leaver Does Not Mean Robot Leaver
 
-Một service robot có thể tiếp tục chạy để hoàn thành nghĩa vụ công ty. Phải **đổi owner, thu hồi người cũ, bảo vệ credential và xác minh quyền**. Ngược lại, nếu quy trình tự động hết mục đích, cần retire bot và xử lý toàn bộ account đích.
+A service robot may continue operating to fulfill company obligations. **Transfer owner, revoke the departed person, protect credentials, and verify permissions.** Conversely, if the automated process has lost its purpose, retire the bot and clean up all target accounts.
 
-### 21.4. Người dùng từng khởi tạo attended run đã nghỉ
+### 21.4. Attended-Run Initiator Has Left
 
-Một attended automation dựa trên user session phải mất quyền khi user Leaver theo chính sách. Không để scheduler lấy cookie hoặc token cũ rồi chạy mãi dưới danh tính người đã nghỉ.
+Attended automation relying on a user session must lose access when that user becomes a Leaver per policy. Never let a scheduler reuse old cookies or tokens to run indefinitely under a departed person's identity.
 
-### 21.5. Nhiều quan hệ việc làm
+### 21.5. Multiple Work Relationships
 
-Nếu một người kết thúc hợp đồng tại pháp nhân A nhưng vẫn có vai trò hợp lệ tại B, cần thu hồi **đúng các quyền robot liên quan A** theo relationship ID, tenant và scope. Không suy luận từ email trùng.
+If a person ends a contract with legal entity A while holding a valid role in entity B, revoke **precisely the robot permissions tied to A** by relationship ID, tenant, and scope. Never infer solely from matching emails.
 
-## 22. Vòng đời robot khi quy trình thay đổi hoặc nghỉ hoạt động
+## 22. Robot Lifecycle When Processes Change or Retire
 
-Không chỉ con người có JML. Robot cũng cần mô hình **Register–Operate–Change–Retire**.
+Not only humans have JML. Robots need a **Register–Operate–Change–Retire** model.
 
-### 22.1. Các mốc
+### 22.1. Milestones
 
-| Sự kiện | Điều cần làm | Bằng chứng |
+| Event | Action Required | Evidence |
 | --- | --- | --- |
-| **Robot requested** | Xác minh purpose, owner, target, risk | Registration |
-| **Robot approved** | Resource owner phê duyệt scope và SoD | Decision artifact |
-| **Identity provisioned** | Tạo principal, vault ref và target accounts | Connector event/readback |
-| **Ready for execution** | Test credential, target authorization và audit | Verification |
-| **Job activated** | Bật schedule/queue cho artifact đã duyệt | Change/run event |
-| **Process scope changed** | Rà action, target, tenant, approval | Policy version |
-| **Owner changed** | Chuyển trách nhiệm, rà secret custody | Owner transfer |
-| **Secret rotated** | Chuyển credential, verify token/session | Rotation record |
-| **Robot suspended** | Ngừng job/cấp quyền khi incident | Suspension event |
-| **Robot retired** | Dừng orchestrator, disable/revoke accounts | Retirement request |
-| **Removal verified** | Readback actual/effective access | Reconciliation |
+| **Robot requested** | Verify purpose, owner, targets, risk | Registration |
+| **Robot approved** | Resource owner approves scope and SoD | Decision artifact |
+| **Identity provisioned** | Create principal, vault ref, and target accounts | Connector event/readback |
+| **Ready for execution** | Test credentials, target authz, and audit | Verification |
+| **Job activated** | Enable schedule/queue for approved artifact | Change/run event |
+| **Process scope changed** | Review actions, targets, tenants, approvals | Policy version |
+| **Owner changed** | Transfer accountability, review secret custody | Owner transfer |
+| **Secret rotated** | Swap credentials, verify tokens/sessions | Rotation record |
+| **Robot suspended** | Halt jobs/issuance during incident | Suspension event |
+| **Robot retired** | Stop orchestrator, disable/revoke accounts | Retirement request |
+| **Removal verified** | Read back actual/effective access | Reconciliation |
 
-### 22.2. Thứ tự retirement
+### 22.2. Retirement Sequence
 
 ~~~text
 Business confirms robot no longer needed
@@ -773,26 +773,26 @@ Business confirms robot no longer needed
   -> Close only when remaining exceptions tracked
 ~~~
 
-**Dừng robot process không chứng minh account đã bị thu hồi.** Một tài khoản bị bỏ quên trong ERP vẫn có thể đăng nhập theo credential cũ dù orchestrator không chạy.
+**Stopping the robot process does not prove accounts were revoked.** A forgotten ERP account can still log in with old credentials even if the orchestrator is stopped.
 
-### 22.3. Cẩn trọng khi xóa ngay
+### 22.3. Caution Before Immediate Deletion
 
-Một bot có thể xử lý nhiệm vụ tài chính còn dở, queue chưa drained hoặc có nghĩa vụ lưu bằng chứng. Nên phân biệt **stop execution, revoke security access, retain evidence, delete artifacts** theo chính sách; không xóa log để đạt mục tiêu dọn tài khoản.
+A bot may have unfinished financial tasks, undrained queues, or evidence-retention obligations. Separate **stop execution, revoke security access, retain evidence, and delete artifacts** per policy; never purge logs just to finish account cleanup.
 
-## 23. Privileged robot và PAM/JIT
+## 23. Privileged Robots and PAM/JIT
 
-Một số robot có quyền cấu hình production, cấp tài khoản, sửa IAM group, quản trị database hoặc triển khai ứng dụng. Chúng có thể cần **PAM, JIT/JEA và kiểm soát đặc quyền**.
+Some robots hold permissions to configure production, provision accounts, edit IAM groups, administer databases, or deploy applications. They may require **PAM, JIT/JEA, and privileged controls**.
 
-### 23.1. Quyền đặc biệt phải có lý do
+### 23.1. Elevated Rights Must Have Justification
 
-- Robot onboarding có thể được tạo account user trong scope; không nên tự cấp global admin.
-- Robot deploy có thể ghi đúng namespace; không cần quyền sửa toàn cloud organization.
-- Robot DB maintenance có thể thực hiện stored procedure cụ thể; không nhất thiết có quyền DBA thường trực.
-- Robot quản lý vault nên có quyền dùng secret nhất định; không tự đọc tất cả secret.
+- An onboarding robot may create scoped user accounts; it should not grant itself global admin.
+- A deploy robot may write to a specific namespace; it needs no org-wide cloud edit access.
+- A DB maintenance robot may run specific stored procedures; it need not hold standing DBA rights.
+- A vault-managing robot should use specific secrets; it need not read all secrets.
 
-### 23.2. Privileged activation
+### 23.2. Privileged Activation
 
-Một policy có thể yêu cầu:
+A policy might require:
 
 ~~~text
 PERMIT robot.privilegedRun WHEN
@@ -809,99 +809,99 @@ PERMIT robot.privilegedRun WHEN
 ELSE DENY
 ~~~
 
-Đây là mã giả. Điều kiện phải được **PEP/PDP kiểm ở server** bằng dữ liệu đáng tin; không tin JSON mà runner tự điền.
+This is pseudocode. Conditions must be **server-enforced by PEP/PDP** using trusted data; never trust JSON populated by the runner itself.
 
-### 23.3. Session recording không phải authorization
+### 23.3. Session Recording Is Not Authorization
 
-PAM có thể ghi terminal hoặc GUI của robot, nhưng recording không tự chặn lệnh. Với tác vụ quan trọng cần kiểm **command/transaction policy**, hạn quyền và kiểm kết quả thực. Nếu recorder không khả dụng, quy trình fail-safe hoặc ngoại lệ phải được định nghĩa trước.
+PAM can record a robot's terminal or GUI, yet recording does not block commands on its own. For critical tasks, enforce **command/transaction policies**, least privilege, and outcome verification. If the recorder is unavailable, fail-safe behavior or exceptions must be predefined.
 
-### 23.4. Không cấp quyền thường trực để tránh lỗi bot
+### 23.4. Never Grant Standing Privileges to Fix Bot Errors
 
-Khi một task thất bại vì thiếu role, cách sửa không phải luôn thêm `Administrator` cho account robot. Phải xác định chính xác action, resource, tenant, môi trường, policy và approval; chỉ mở quyền tối thiểu phù hợp.
+When a task fails for a missing role, the fix is not adding `Administrator` to the robot account. Pinpoint the exact action, resource, tenant, environment, policy, and approval; open only the minimum required permission.
 
-## 24. Giao dịch nghiệp vụ và quyền dữ liệu của robot
+## 24. Business Transactions and Data Permissions of Robots
 
-Robot thường chạm dữ liệu nhạy cảm trong nhiều bước, vì thế cần quản trị **nội dung và tác động của thao tác**, không chỉ thông tin đăng nhập.
+Robots frequently touch sensitive data across multiple steps, requiring governance of **operation content and impact**, not only login details.
 
-### 24.1. Tách action
+### 24.1. Separate Actions
 
-| Action | Ví dụ | Điều kiện |
+| Action | Example | Condition |
 | --- | --- | --- |
-| `invoice.read` | Đọc hóa đơn trong tenant | Scope dữ liệu và purpose |
-| `invoice.draft.create` | Tạo bản nháp | Kiểm dữ liệu đầu vào |
-| `invoice.submit` | Gửi hóa đơn | Có thể cần approval nghiệp vụ |
-| `payment.approve` | Duyệt chi tiền | SoD/human review hoặc policy độc lập |
-| `customer.export` | Xuất dữ liệu khách hàng | Data owner, DLP/privacy controls |
-| `user.account.create` | Provision người dùng | IAM workflow/ticket hợp lệ |
-| `role.grant` | Cấp entitlement | Kiểm người nhận, resource, expiry, SoD |
-| `data.delete` | Xóa đối tượng | High-risk guard, audit, rollback/backup |
-| `secret.read` | Truy xuất secret | Vault scope và runtime attestation |
+| `invoice.read` | Read tenant invoices | Data scope and purpose |
+| `invoice.draft.create` | Create draft | Input validation |
+| `invoice.submit` | Submit invoice | Potential business approval |
+| `payment.approve` | Approve disbursement | SoD/human review or independent policy |
+| `customer.export` | Export customer records | Data owner, DLP/privacy controls |
+| `user.account.create` | Provision users | Valid IAM workflow/ticket |
+| `role.grant` | Assign entitlements | Check recipient, resource, expiry, SoD |
+| `data.delete` | Delete objects | High-risk guard, audit, rollback/backup |
+| `secret.read` | Retrieve secret | Vault scope and runtime attestation |
 
-### 24.2. Không tin output của UI làm bằng chứng duy nhất
+### 24.2. Do Not Trust UI Output as Sole Evidence
 
-Robot có thể thấy “Thành công” trên màn hình nhưng transaction chưa commit hoặc hệ backend xử lý bất đồng bộ. Cần **target audit, transaction ID hoặc API state readback**, đặc biệt khi sửa dữ liệu tiền tệ hay cấp quyền.
+A robot may see "Success" on screen before a transaction commits or while the backend processes asynchronously. Require **target audits, transaction IDs, or API state readbacks**, especially when altering monetary data or granting roles.
 
-### 24.3. Dữ liệu cá nhân và privacy
+### 24.3. Personal Data and Privacy
 
-Trong log/screenshot, không nên lưu toàn bộ hóa đơn hoặc thông tin khách hàng nếu chỉ cần chứng minh job đã chạy. Cần **minimization, masking, phân quyền xem, encryption, retention và deletion/hold** theo policy.
+In logs/screenshots, avoid storing entire invoices or customer records when only proof of execution is needed. Enforce **minimization, masking, viewing permissions, encryption, retention, and deletion/holds** per policy.
 
-### 24.4. Luồng dữ liệu giữa các pháp nhân/tenant
+### 24.4. Cross-Entity/Cross-Tenant Data Flows
 
-Một robot có quyền đọc tenant-a không tự được ghi kết quả sang tenant-b. Mỗi hop qua ứng dụng/file/object storage cần **phạm vi và approval** tương ứng; chống cross-tenant leakage ở PEP và target ACL.
+A robot permitted to read tenant-a is not automatically permitted to write results to tenant-b. Every hop across apps/files/object storage needs its own **scope and approval**; prevent cross-tenant leakage at PEPs and target ACLs.
 
-## 25. Phiên đăng nhập, token, cookie và thời hạn hoạt động
+## 25. Login Sessions, Tokens, Cookies, and Lifetimes
 
-Unattended bot có thể chạy lâu hoặc nhiều lần. Không nên coi **“robot ACTIVE”** là cho phép một session/token không giới hạn.
+Unattended bots may run long or repeatedly. **"Robot ACTIVE"** should not mean unlimited sessions/tokens.
 
-### 25.1. Các mốc cần phân biệt
+### 25.1. Milestones to Distinguish
 
-- **Robot registered:** có inventory.
-- **Identity enabled:** principal có thể xác thực.
-- **Credential valid:** secret/cert/token hiện được issuer chấp nhận.
-- **Session active:** target đang có phiên.
-- **Job active:** orchestrator đang chạy một run cụ thể.
-- **Entitlement effective:** target PEP vẫn cho action.
-- **Owner approved:** business purpose và scope còn hiệu lực.
+- **Robot registered:** present in inventory.
+- **Identity enabled:** principal can authenticate.
+- **Credential valid:** secret/cert/token currently accepted by issuer.
+- **Session active:** target holds an open session.
+- **Job active:** orchestrator is currently executing a specific run.
+- **Entitlement effective:** target PEP still allows the action.
+- **Owner approved:** business purpose and scope remain valid.
 
-Một job đã kết thúc không có nghĩa session/cookie đã bị hủy, cũng không có nghĩa credential của bot đã được thu hồi.
+A finished job does not mean sessions/cookies were cleared, nor that bot credentials were revoked.
 
-### 25.2. Hạn token và renewal
+### 25.2. Token Lifetimes and Renewal
 
-- Token nên có **audience/scope/expiry** phù hợp.
-- Runner cache có kiểm soát, không chia sẻ token giữa tenant hoặc service.
-- Refresh/reissue dựa vào credential được cấp đúng, không dùng user cookie không chính thức.
-- Khi bot bị SUSPENDED hoặc RETIRED, chặn token issuance mới và áp chính sách với token đã phát.
-- Theo dõi **concurrent sessions** và session idle timeout theo mức rủi ro.
-- Khi owner Leaver hoặc security incident, đánh giá session/token/alternate keys còn tồn dư.
+- Tokens should carry appropriate **audience/scope/expiry**.
+- Runner caches must be controlled, never sharing tokens across tenants or services.
+- Refresh/reissue relies on properly issued credentials, never unofficial user cookies.
+- When a bot is SUSPENDED or RETIRED, block new token issuance and enforce policy on issued tokens.
+- Monitor **concurrent sessions** and session idle timeouts according to risk.
+- Upon owner Leaver or security incident, evaluate residual sessions/tokens/alternate keys.
 
-### 25.3. Không dùng anti-bot bypass làm chiến lược vận hành
+### 25.3. Never Use Anti-Bot Bypass as an Operational Strategy
 
-Nếu target yêu cầu CAPTCHA, xác minh bằng người hoặc challenge MFA mà không có phương án automation được hỗ trợ, cần **làm việc với chủ hệ thống/vendor hoặc đổi integration pattern**. Không dựa vào script vô hiệu hóa kiểm soát, tái sử dụng trái phép session hoặc cách lách policy.
+If a target requires CAPTCHAs, human verification, or MFA challenges with no supported automation flow, **work with the system owner/vendor or change the integration pattern**. Never rely on scripts disabling controls, unauthorized session reuse, or policy circumvention.
 
-## 26. Reliability và lỗi tác vụ tự động
+## 26. Reliability and Automated Task Failures
 
-Robot account được quản trị tốt vẫn có thể gây lỗi nếu workflow tự động **retry thiếu kiểm soát**.
+Even a well-governed robot account can cause errors if automated workflows **retry without control**.
 
-### 26.1. Các lỗi cần phân loại
+### 26.1. Failure Categories
 
-| Nhóm lỗi | Ví dụ | Phản ứng |
+| Failure Class | Example | Response |
 | --- | --- | --- |
-| **Authentication failure** | Token expired, password rotate | Dừng, lấy credential hợp lệ theo policy |
-| **Authorization denial** | Bot không có quyền invoice.submit | Không tự nâng quyền, mở request/review |
-| **Target unavailable** | ERP timeout hoặc 5xx | Retry giới hạn, backoff, theo dõi |
-| **Unknown transaction outcome** | Timeout sau khi gửi create invoice | Readback/idempotency thay vì gửi lại mù |
-| **Unexpected UI state** | Nút chuyển vị trí, form khác | Fail-safe, cảnh báo, không click bừa |
-| **Data validation failure** | Invoice không khớp PO | Quarantine và human review |
-| **Duplicate event** | Queue gửi lại item cũ | Dedupe by business key/version |
-| **Policy changed** | Owner revoke entitlement giữa run | Reauthorize tại action quan trọng |
-| **Credential compromise** | Secret xuất hiện trong log | Incident, containment và rotation |
-| **Runner compromised** | Runtime bị điều khiển | Cách ly, dừng job, thu hồi quyền |
+| **Authentication failure** | Token expired, password rotated | Stop, fetch valid credential per policy |
+| **Authorization denial** | Bot lacks `invoice.submit` permission | Never self-escalate; open request/review |
+| **Target unavailable** | ERP timeout or 5xx | Bounded retries, backoff, monitor |
+| **Unknown transaction outcome** | Timeout after sending create invoice | Readback/idempotency instead of blind retry |
+| **Unexpected UI state** | Button moved, form changed | Fail-safe, alert, do not click blindly |
+| **Data validation failure** | Invoice mismatches PO | Quarantine and human review |
+| **Duplicate event** | Queue redelivers old item | Dedupe by business key/version |
+| **Policy changed** | Owner revokes entitlement mid-run | Reauthorize at critical actions |
+| **Credential compromise** | Secret appears in logs | Incident, containment, and rotation |
+| **Runner compromised** | Runtime hijacked | Isolate, stop jobs, revoke permissions |
 
-### 26.2. At-least-once delivery không có nghĩa exactly-once effect
+### 26.2. At-Least-Once Delivery Is Not Exactly-Once Effect
 
-Một queue có thể gửi cùng item nhiều lần; một HTTP request có thể thành công nhưng response bị mất. Cần bảo vệ bằng **business idempotency key, target transaction state, optimistic locking và kiểm tra trước/sau**, tùy khả năng ứng dụng.
+A queue may deliver the same item repeatedly; an HTTP call may succeed while the response drops. Protect with **business idempotency keys, target transaction state, optimistic locking, and pre/post checks**, per application capabilities.
 
-### 26.3. Mã giao dịch và đối soát
+### 26.3. Transaction Keys and Reconciliation
 
 ~~~text
 jobId = invoice-batch-2026-12-01
@@ -919,21 +919,21 @@ On timeout:
   Query by idempotency/business key before retry.
 ~~~
 
-Một `runId` mới không nên làm hệ thống nhập **lại một hóa đơn đã thành công**, hoặc cấp hai entitlement cho cùng một request.
+A new `runId` must never cause the system to **re-enter an already succeeded invoice** or grant two entitlements for one request.
 
-## 27. Audit và session evidence cho Robot account
+## 27. Audit and Session Evidence for Robot Accounts
 
-### 27.1. Tách ba loại sự kiện
+### 27.1. Separate Three Event Streams
 
-| Nguồn | Sự kiện | Ý nghĩa |
+| Source | Events | Meaning |
 | --- | --- | --- |
-| **IAM/IGA** | Robot approved, role changed, owner reassigned | Bằng chứng quản trị |
-| **Orchestrator/runtime** | Job scheduled, run started, artifact version, retries | Bằng chứng chạy automation |
-| **Target system** | Login, action, resource, transaction committed | Bằng chứng thao tác thực |
+| **IAM/IGA** | Robot approved, role changed, owner reassigned | Governance evidence |
+| **Orchestrator/runtime** | Job scheduled, run started, artifact version, retries | Automation execution evidence |
+| **Target system** | Login, action, resource, transaction committed | Actual operation evidence |
 
-Cần **tương quan** cả ba, không chỉ đọc một bảng task log của orchestrator.
+**Correlate** all three rather than reading only one orchestrator task log table.
 
-### 27.2. Audit event minh họa
+### 27.2. Illustrative Audit Event
 
 ~~~json
 {
@@ -959,9 +959,9 @@ Cần **tương quan** cả ba, không chỉ đọc một bảng task log của 
 }
 ~~~
 
-Đây là **schema minh họa**. `credentialRef` chỉ là tham chiếu không chứa bí mật. Không ghi raw password, OTP, session cookie, token hoặc dữ liệu khách hàng thô.
+This is an **illustrative schema**. `credentialRef` is solely a secret-free reference. Never log raw passwords, OTPs, session cookies, tokens, or raw customer data.
 
-### 27.3. Decision không đồng nghĩa execution
+### 27.3. Decision Does Not Equal Execution
 
 ~~~text
 Authentication = SUCCESS
@@ -971,21 +971,21 @@ Target operation = FAILED
 Business transaction = NOT_COMMITTED
 ~~~
 
-Tương tự, `role.revoked` trong IGA không tự chứng minh token cũ hoặc account đích đã hết quyền.
+Similarly, `role.revoked` in IGA does not prove old tokens or target accounts have lost permissions.
 
-### 27.4. Chống chỉnh sửa bằng chứng
+### 27.4. Tamper Resistance for Evidence
 
-Có thể áp immutable/audit append-only, hash/manifest, tách quyền writer và reviewer, truy vết export, encryption và retention theo policy. **Hash không tự chứng minh bot đã thu đủ mọi thao tác**; completeness cần đối soát với target.
+Use append-only/immutable audits, hashes/manifests, separated writer and reviewer permissions, export tracking, encryption, and policy-compliant retention. **Hashes do not prove the bot captured every operation**; completeness requires reconciliation against the target.
 
-### 27.5. Người xem video bot cũng có quyền nhạy cảm
+### 27.5. Viewing Bot Videos Is Also Sensitive
 
-Session recording RPA có thể cho thấy tài khoản, dữ liệu khách hàng hoặc giao diện quản trị. Quyền replay/export phải được cấp riêng, có audit và giảm phạm vi nhạy cảm khi chia sẻ.
+RPA session recordings may expose accounts, customer data, or admin interfaces. Replay/export permissions must be granted separately, audited, and redacted when shared.
 
-## 28. Reconciliation – phát hiện Robot account và quyền tồn dư
+## 28. Reconciliation – Detecting Residual Robot Accounts and Permissions
 
-**Reconciliation** so sánh **desired state** từ robot registry/approval với **observed state** tại IdP, orchestrator, vault, SaaS/ERP, cloud IAM và cuối cùng **effective access**.
+**Reconciliation** compares **desired state** from the robot registry/approvals with **observed state** in the IdP, orchestrator, vault, SaaS/ERP, cloud IAM, and ultimately **effective access**.
 
-### 28.1. Trạng thái ba lớp
+### 28.1. Three-Layer State
 
 ~~~text
 DESIRED:
@@ -1007,47 +1007,47 @@ EFFECTIVE:
   Can a former owner retrieve credential from vault?
 ~~~
 
-### 28.2. Drift cần xử lý
+### 28.2. Drift Categories to Resolve
 
-| Phân loại | Ví dụ | Hướng xử lý |
+| Classification | Example | Remediation Direction |
 | --- | --- | --- |
-| **ORPHAN_ROBOT** | Account còn, không có owner/process | Triage và thu hồi có kiểm soát |
-| **EXTRA_ENTITLEMENT** | Bot có quyền payment.approve ngoài approval | Gỡ quyền và kiểm audit |
-| **MISSING_ENTITLEMENT** | Bot thiếu quyền đọc đã được duyệt | Xác minh policy/target trước khi cấp |
-| **STALE_CREDENTIAL** | Secret cũ vẫn dùng được sau rotation | Revoke/rekey, kiểm token |
-| **RETIRED_ACCOUNT_ACTIVE** | Bot đã retire, ERP account còn enabled | Disable/revoke và readback |
-| **WRONG_ENVIRONMENT** | Bot dev dùng credential prod | Chặn trust, tách môi trường |
-| **CROSS_TENANT_GRANT** | Bot tenant-a có role tenant-b | Thu hẹp entitlement |
-| **OWNER_LEAVER** | Owner/custodian rời tổ chức | Bàn giao, thu hồi human access |
-| **ORCHESTRATOR_BYPASS** | Runner trực tiếp gọi target ngoài job policy | Chặn đường bypass, kiểm network/identity |
-| **SESSION_RESIDUAL** | Job kết thúc nhưng target session còn | Terminate theo policy |
-| **UNKNOWN_ACCESS** | Target API không trả quyền thực | Exception, không tự ghi PASS |
-| **AUDIT_GAP** | Không nối runId với target action | Bổ sung event/correlation |
+| **ORPHAN_ROBOT** | Account exists, no owner/process | Triage and controlled revocation |
+| **EXTRA_ENTITLEMENT** | Bot holds `payment.approve` outside approvals | Remove permission and audit |
+| **MISSING_ENTITLEMENT** | Bot lacks approved read permission | Verify policy/target before granting |
+| **STALE_CREDENTIAL** | Old secret still works after rotation | Revoke/rekey, check tokens |
+| **RETIRED_ACCOUNT_ACTIVE** | Bot retired, ERP account still enabled | Disable/revoke and read back |
+| **WRONG_ENVIRONMENT** | Dev bot uses prod credential | Block trust, separate environments |
+| **CROSS_TENANT_GRANT** | Tenant-a bot holds tenant-b role | Narrow entitlements |
+| **OWNER_LEAVER** | Owner/custodian left organization | Hand over, revoke human access |
+| **ORCHESTRATOR_BYPASS** | Runner calls target directly outside job policy | Block bypass path, check network/identity |
+| **SESSION_RESIDUAL** | Job ended yet target session persists | Terminate per policy |
+| **UNKNOWN_ACCESS** | Target API fails to return real rights | Exception; never auto-mark PASS |
+| **AUDIT_GAP** | Cannot correlate `runId` with target actions | Add events/correlation |
 
-### 28.3. Khi nào bot retirement được coi VERIFIED?
+### 28.3. When Is Bot Retirement Considered VERIFIED?
 
-Khi chứng cứ đủ chứng minh:
+When evidence proves:
 
-1. Không còn schedule, queue job hoặc authorized run mới.
-2. Principal/certificate/token issuance không còn hợp lệ theo scope cần xóa.
-3. Target account đã disable hoặc xóa và các role đã thu hồi.
-4. Secrets/keys/alternate authentication methods đã xử lý.
-5. Session/token còn hiệu lực được chặn hoặc hết hạn theo strategy được kiểm chứng.
-6. Role local, API key, cloud trust, DB account và network exceptions đã được đối soát.
-7. Audit/evidence được giữ lại đúng retention.
-8. Những trạng thái UNKNOWN/residual có owner và remediation deadline.
+1. No schedules, queued jobs, or new authorized runs remain.
+2. Principal/certificate/token issuance is no longer valid for the removed scope.
+3. Target accounts are disabled or deleted and roles revoked.
+4. Secrets/keys/alternate authentication methods are handled.
+5. Valid sessions/tokens are blocked or expired per verified strategy.
+6. Local roles, API keys, cloud trusts, DB accounts, and network exceptions are reconciled.
+7. Audit/evidence is retained per retention policy.
+8. Any UNKNOWN/residual items have an owner and remediation deadline.
 
-**Không xóa record robot trong registry trước khi xác minh và lưu dấu vết**, vì mất dữ liệu để dò các tài khoản đích mồ côi.
+**Never delete the robot record from the registry before verification and evidence archival**, or you lose the data needed to track orphaned target accounts.
 
-## 29. SQL minh họa để tìm quyền robot thừa và thiếu
+## 29. Illustrative SQL to Find Extra and Missing Robot Permissions
 
-Giả định hệ quản trị có các bảng snapshot:
+Assume the governance system maintains snapshot tables:
 
-- `desired_robot_entitlement(robot_id, resource_id, entitlement_id)` chứa quyền được phê duyệt còn hiệu lực.
-- `observed_robot_entitlement(robot_id, resource_id, entitlement_id)` chứa quyền thực tế tại target.
-- Các bảng đã **đồng nhất định danh**, thời gian chụp snapshot, tenant và trạng thái trước khi so sánh.
+- `desired_robot_entitlement(robot_id, resource_id, entitlement_id)` holding currently valid approved rights.
+- `observed_robot_entitlement(robot_id, resource_id, entitlement_id)` holding actual rights at the target.
+- Tables have **harmonized identifiers**, snapshot timestamps, tenants, and states prior to comparison.
 
-### 29.1. Tìm quyền EXTRA
+### 29.1. Finding EXTRA Permissions
 
 ~~~sql
 SELECT
@@ -1062,7 +1062,7 @@ LEFT JOIN desired_robot_entitlement AS d
 WHERE d.robot_id IS NULL;
 ~~~
 
-### 29.2. Tìm quyền MISSING
+### 29.2. Finding MISSING Permissions
 
 ~~~sql
 SELECT
@@ -1077,48 +1077,48 @@ LEFT JOIN observed_robot_entitlement AS o
 WHERE o.robot_id IS NULL;
 ~~~
 
-**Đây là truy vấn minh họa**, chưa phải hệ thống reconciliation production. Cần thêm khóa **tenant, environment, effectiveAt, snapshots, role expansion, grants qua group, deny rules, owner relationship và eventual consistency**. Không kết luận quyền đã hết khi target chưa đọc được hoặc có token/session còn hiệu lực.
+**These are illustrative queries**, not a production reconciliation engine. Production requires keys for **tenant, environment, effectiveAt, snapshots, role expansion, group grants, deny rules, owner relationships, and eventual consistency**. Never conclude access is gone when targets are unreadable or active tokens/sessions persist.
 
-## 30. Incident response khi robot bị lạm dụng hoặc nhiễm mã độc
+## 30. Incident Response When a Robot Is Abused or Compromised
 
-### 30.1. Dấu hiệu
+### 30.1. Indicators
 
-- Bot đăng nhập ngoài lịch hoặc từ runner không nằm trong inventory.
-- Token/password xuất hiện trong logs, chat, source repository.
-- Runner chạy artifact khác phiên bản được phê duyệt.
-- Tăng đột biến số lần tạo/xóa dữ liệu hoặc export.
-- Bot gọi target/tenant không nằm trong purpose.
-- Một principal robot có nhiều phiên đồng thời không giải thích được.
-- Bot đã retire nhưng vẫn có API call.
-- Owner hoặc nhóm quyền bot bị thay không có change approval.
-- Screenshot/session recording thiếu hoặc bị xóa ngoài chính sách.
+- Bot logs in off-schedule or from an uninventoried runner.
+- Tokens/passwords appear in logs, chat, or source repos.
+- Runner executes an artifact differing from the approved version.
+- Sudden spike in creations/deletions or exports.
+- Bot calls out-of-purpose targets/tenants.
+- One robot principal opens unexplained concurrent sessions.
+- Retired bot continues making API calls.
+- Bot owner or permission group changed without change approval.
+- Screenshots/session recordings missing or deleted outside policy.
 
-### 30.2. Quy trình
+### 30.2. Procedure
 
-1. Xác định robotId, principalId, runId, target, dữ liệu và thời gian.
-2. Đánh giá mức độ ảnh hưởng tới nghiệp vụ; phối hợp SOC và business owner.
-3. **Suspend robot execution** tại orchestrator khi cần.
-4. **Contain credential/principal**: chặn token issuance, revoke roles/keys/certs hoặc network path phù hợp.
-5. Ngăn job retry tự kích hoạt lại quyền trái policy.
-6. Bảo vệ run logs, target audit, artifact version, session recording và custody evidence.
-7. Kiểm transaction thật, duplicate jobs, quyền đã cấp cho principal khác và exfiltration.
-8. Rotate/reissue credential sau khi runtime được làm sạch.
-9. Rebuild/redeploy artifact từ nguồn đã được xác minh, đánh giá approval và SoD.
-10. Reconcile desired/observed/effective access, hậu kiểm và chỉ resume khi được duyệt.
+1. Identify `robotId`, `principalId`, `runId`, targets, data, and timeframe.
+2. Assess business impact; coordinate SOC and business owner.
+3. **Suspend robot execution** at the orchestrator if needed.
+4. **Contain credential/principal**: block token issuance, revoke roles/keys/certs, or block network paths as appropriate.
+5. Prevent job retries from re-enabling unauthorized access.
+6. Preserve run logs, target audits, artifact versions, session recordings, and custody evidence.
+7. Inspect actual transactions, duplicate jobs, permissions granted to other principals, and exfiltration.
+8. Rotate/reissue credentials once the runtime is clean.
+9. Rebuild/redeploy artifacts from verified sources; review approvals and SoD.
+10. Reconcile desired/observed/effective access, conduct post-incident review, and resume only upon approval.
 
-### 30.3. Không nhầm suspend scheduler với revoke security
+### 30.3. Do Not Confuse Suspending the Scheduler with Security Revocation
 
-Một attacker đã lấy được credential của bot có thể truy cập target trực tiếp ngay cả khi scheduler đã dừng. **Phải kiểm credential/role ở hệ đích**, không chỉ trạng thái của job.
+An attacker holding stolen bot credentials can hit the target directly even with the scheduler stopped. **Check credentials/roles at the target system**, not just job state.
 
-### 30.4. Giữ bằng chứng và privacy
+### 30.4. Preserving Evidence and Privacy
 
-Không chia sẻ raw screenshots/logs chứa dữ liệu khách hàng qua kênh rộng. Áp quyền xem, retention, redaction có provenance và chain of custody theo quy trình.
+Never share raw screenshots/logs holding customer data over broad channels. Enforce view controls, retention, provenance-tracked redaction, and chain of custody per procedure.
 
-## 31. Mẫu Java/Spring: chính sách trước khi chạy bot
+## 31. Java/Spring Pattern: Pre-Run Policy Enforcement
 
-Một kiến trúc Java có thể cung cấp **Robot Execution API** chịu trách nhiệm kiểm identity, policy, trạng thái bot và scope trước khi kích hoạt một run. Ví dụ sau dùng các class giả định để giải thích, **không phải ứng dụng độc lập có thể build ngay**.
+A Java architecture can provide a **Robot Execution API** responsible for checking identity, policy, bot state, and scope before triggering a run. The example below uses hypothetical classes for illustration; **it is not a standalone buildable application**.
 
-### 31.1. Mô hình quyết định
+### 31.1. Decision Model
 
 ~~~text
 requestRun(authenticatedActor, robotId, target, jobDefinition):
@@ -1141,12 +1141,12 @@ requestRun(authenticatedActor, robotId, target, jobDefinition):
     return run reference
 ~~~
 
-Điều kiện policy phải lấy từ **backend có thẩm quyền**, không nhận `approved=true` từ request JSON.
+Policy conditions must come from an **authoritative backend**, never accepting `approved=true` from request JSON.
 
-### 31.2. Java service skeleton
+### 31.2. Java Service Skeleton
 
 ~~~java
-// Mẫu định hướng: các interface, class là abstraction minh họa.
+// Guiding pattern: interfaces and classes are illustrative abstractions.
 @Service
 class RobotRunService {
 
@@ -1185,12 +1185,12 @@ class RobotRunService {
 }
 ~~~
 
-Thực tế cần **authorization trước mỗi hành động quan trọng**, transaction/outbox đúng cách, authentication, CSRF theo loại client, validation, concurrency guard, idempotency và audit. Việc API request được chấp nhận không tự bảo đảm job đã chạy hoặc đã thành công ở target.
+Production requires **authorization before every critical action**, proper transactions/outbox, authentication, client-appropriate CSRF, validation, concurrency guards, idempotency, and auditing. Accepting an API request does not guarantee the job ran or succeeded at the target.
 
-### 31.3. Worker cần kiểm lại sau khi lấy job
+### 31.3. Workers Must Revalidate After Picking Up a Job
 
 ~~~java
-// PSEUDOCODE: nguyên tắc revalidation tại thời điểm thực thi.
+// PSEUDOCODE: principle of revalidation at execution time.
 void executePending(RobotRun run) {
     RobotIdentity robot = registry.getCurrent(run.robotId());
 
@@ -1222,20 +1222,20 @@ void executePending(RobotRun run) {
 }
 ~~~
 
-`CredentialHandle` không nhất thiết chứa password trong bộ nhớ app; có thể đại diện cho broker hoặc token ngắn hạn. Không log credential hoặc đưa nó vào exception. Cần kiểm việc target action có thực sự **được phép tại thời điểm gọi**.
+`CredentialHandle` need not hold passwords in app memory; it may represent a broker or short-lived token. Never log credentials or include them in exceptions. Verify the target action is genuinely **permitted at call time**.
 
-### 31.4. Trường hợp identity là user trong ứng dụng
+### 31.4. When Identity Is an Application User
 
-Nếu target bắt buộc bot user với password tương tác, backend nên yêu cầu **credential broker do tổ chức phê duyệt**, không đưa `username/password` xuống client JS hoặc lưu trong job payload. Không dựng logic bypass MFA/CAPTCHA.
+If a target forces a bot user with interactive password, the backend should request an **organization-approved credential broker**, never pushing `username/password` to JS clients or storing them in job payloads. Never build MFA/CAPTCHA bypass logic.
 
-## 32. Delegated robot: chạy thay người dùng
+## 32. Delegated Robots: Running on Behalf of a User
 
-Một robot có thể được người dùng yêu cầu **thực hiện nghiệp vụ thay họ**. Khi đó có ít nhất hai chủ thể:
+A robot may be asked by a user to **execute business operations on their behalf**. At least two subjects are involved:
 
-- **Human subject:** người có quyền trên tài nguyên.
-- **Robot actor:** workload thực hiện thao tác kỹ thuật.
+- **Human subject:** person holding permissions on the resource.
+- **Robot actor:** workload performing the technical operation.
 
-### 32.1. Kiểm đồng thời
+### 32.1. Concurrent Checks
 
 ~~~text
 PERMIT delegated_report.export WHEN
@@ -1251,143 +1251,143 @@ PERMIT delegated_report.export WHEN
 ELSE DENY
 ~~~
 
-Không chỉ kiểm quyền của bot rồi cho phép export mọi báo cáo thay người; đó có thể là **confused deputy**.
+Never check only the bot's permissions and allow exporting any report on a human's behalf; that invites a **confused deputy**.
 
-### 32.2. Claim user không được tự khai
+### 32.2. User Claims Must Not Be Self-Asserted
 
-Một header như `X-Acting-User=person-101` không thể trở thành chứng cứ ủy quyền nếu client tự gửi. Cần cơ chế **delegated token, token exchange hoặc signed trusted context** theo khả năng hệ thống và policy.
+A header like `X-Acting-User=person-101` cannot serve as authorization proof if sent by a client. Use **delegated tokens, token exchange, or signed trusted context** per system capability and policy.
 
-### 32.3. User Mover/Leaver giữa workflow
+### 32.3. User Mover/Leaver Mid-Workflow
 
-Một batch được mở lúc nhân viên còn ACTIVE có thể tiếp tục sau khi họ nghỉ. Cần xác định:
+A batch opened while an employee was ACTIVE may still be running after they leave. Determine:
 
-- Nhiệm vụ có thể tiếp tục do **business owner của robot** không?
-- Quyền còn dựa vào user riêng hay đã chuyển sang một job chính thức của tổ chức?
-- Approval có đúng action/expiry không?
-- Có cần cancel, change owner, hoặc reauthorize?
-- Có dữ liệu cá nhân/token của người cũ đang được dùng?
+- Can the task continue under the **robot's business owner**?
+- Does authority still rely on that specific user or has it moved to an official organizational job?
+- Are action/expiry approvals valid?
+- Should it be canceled, transferred to a new owner, or reauthorized?
+- Is any personal data/token of the departed user in use?
 
-**Không tự giả định mọi job phải hủy hoặc mọi job được phép tiếp tục**; phân biệt business workflow độc lập và quyền ủy quyền từ người dùng.
+**Do not assume every job must cancel or every job may proceed**; distinguish independent business workflows from user-delegated authority.
 
-## 33. Case study: robot xử lý hóa đơn nhà cung cấp
+## 33. Case Study: Supplier Invoice Processing Robot
 
-Giả sử tổ chức có ERP, cổng nhà cung cấp SaaS, IdP SSO, vault, RPA orchestrator và IAM/IGA.
+Suppose an organization operates an ERP, a SaaS supplier portal, IdP SSO, a vault, an RPA orchestrator, and IAM/IGA.
 
-### 33.1. Joiner – triển khai robot mới
+### 33.1. Joiner – Deploying a New Robot
 
-Đội Finance đăng ký `robot-invoice-import-prod` để nhập bản nháp hóa đơn:
+Finance registers `robot-invoice-import-prod` to import draft invoices:
 
-- Business owner xác định mục đích: giảm nhập liệu thủ công.
-- ERP owner duyệt `invoice.read` và `invoice.draft.create` chỉ tenant-a.
-- Security kiểm dữ liệu cá nhân, SoD và giới hạn không được payment approve.
-- Technical owner tạo bot workflow v1, lưu credentialRef trong vault.
-- IdP/ERP provision account bot được phân loại non-human.
-- Orchestrator chỉ cho runner production được phép lấy credential.
-- Test chạy trên dữ liệu thử, xác minh target audit và idempotency.
-- Reconciliation đọc lại ERP roles, không phát hiện quyền thừa.
+- Business owner defines purpose: reduce manual data entry.
+- ERP owner approves `invoice.read` and `invoice.draft.create` for `tenant-a` only.
+- Security checks personal data, SoD, and blocks payment approval.
+- Technical owner builds bot workflow v1 and stores `credentialRef` in the vault.
+- IdP/ERP provisions a bot account classified as non-human.
+- Orchestrator allows only authorized production runners to retrieve the credential.
+- Tests run on synthetic data, verifying target audits and idempotency.
+- Reconciliation reads back ERP roles, finding no excess rights.
 
-### 33.2. Tác vụ có người duyệt
+### 33.2. Task with Human Approver
 
-Robot đọc dữ liệu hóa đơn, phát hiện khớp PO, tạo bản nháp. Khi cần submit/payment approval:
+The robot reads invoice data, verifies PO matches, and creates a draft. When submit/payment approval is needed:
 
-- Robot tạo yêu cầu phê duyệt cho một người có thẩm quyền.
-- Người duyệt xác thực SSO/MFA theo policy.
-- Approval gắn đúng hóa đơn, action và expiry.
-- PEP kiểm SoD: người tạo dữ liệu không tự approve nếu policy cấm.
-- Robot có thể tiếp tục bước đã duyệt trong đúng phạm vi.
+- The robot creates an approval request for an authorized person.
+- The approver authenticates via SSO/MFA per policy.
+- The approval binds the exact invoice, action, and expiry.
+- PEP checks SoD: the data creator cannot self-approve where policy forbids.
+- The robot proceeds with the approved step strictly within scope.
 
-### 33.3. Mover – owner chuyển bộ phận
+### 33.3. Mover – Owner Transfers Departments
 
-Technical owner ban đầu chuyển sang đội mới:
+The original technical owner moves to a new team:
 
-- Gỡ quyền sửa workflow/vault/repo của người cũ.
-- Chuyển owner và alert contact.
-- Rà credential đã từng xem, rotate nếu rủi ro.
-- Không tắt bot khi Finance vẫn cần.
-- So approved scope của robot với role ERP thực tế.
+- Revoke the former person's workflow/vault/repo edit access.
+- Transfer owner and alert contacts.
+- Review previously viewed credentials; rotate if risky.
+- Keep the bot running while Finance still needs it.
+- Compare the robot's approved scope against actual ERP roles.
 
-### 33.4. Leaver – người duyệt nghỉ việc
+### 33.4. Leaver – Approver Leaves the Company
 
-Một human approver đã Leaver. Robot không được tái dùng approval cũ ngoài scope hoặc sau expiry; approval workflow định tuyến tới approver hiện hành. Token của người nghỉ không được đưa vào runner.
+A human approver becomes a Leaver. The robot must not reuse stale approvals out of scope or past expiry; approval workflows route to current approvers. Departed staff tokens must not enter runners.
 
-### 33.5. Bot retire
+### 33.5. Bot Retirement
 
-Finance chuyển sang ERP API integration mới, RPA không còn cần:
+Finance migrates to a new ERP API integration, and RPA is no longer needed:
 
-- Chặn schedule và queue mới; hoàn tất hoặc xử lý in-flight jobs.
-- Gỡ bot credentials, client registrations, ERP role và orphan session.
-- Kiểm quyền không tồn dư trong ERP và vault.
-- Lưu audit theo retention.
-- Cập nhật owner inventory và đóng process.
+- Block new schedules and queues; complete or handle in-flight jobs.
+- Remove bot credentials, client registrations, ERP roles, and orphan sessions.
+- Verify no residual access in ERP and vault.
+- Retain audits per retention policy.
+- Update owner inventory and close the process.
 
-### 33.6. Incident: double invoice
+### 33.6. Incident: Double Invoice
 
-Một lần kết nối timeout làm orchestrator retry. Nếu target đã tạo hóa đơn trước timeout, retry có thể tạo duplicate. Quy trình xử lý đúng là **query theo business idempotency key**, đối chiếu transaction và không tự tiếp tục trên trạng thái không chắc chắn.
+A connection timeout causes the orchestrator to retry. If the target created the invoice before timing out, retrying can create a duplicate. The proper response is **querying by business idempotency key**, reconciling transactions, and never blindly proceeding under uncertain state.
 
-## 34. KPI cho quản trị robot account
+## 34. KPIs for Robot Account Governance
 
-| KPI | Ý nghĩa | Sai lầm cần tránh |
+| KPI | Meaning | Mistake to Avoid |
 | --- | --- | --- |
-| **Robot identity ownership coverage** | Robot có business/technical owner hợp lệ | Đếm account không có owner |
-| **Approved entitlement coverage** | Quyền có resource approval, scope, expiry | Chỉ kiểm role đã tồn tại |
-| **Orphaned robot account count** | Account không còn process/job/owner | Giữ role mãi vì không ai phản hồi |
-| **Credential age / rotation success** | Secret/cert được quản lý đúng chính sách | Chỉ đo job rotate đã chạy |
-| **Unattended bot account reuse** | Số robot dùng chung principal quá mức | Mất attribution |
-| **Production/staging identity separation** | Tách account và trust theo environment | Copy prod credential sang test |
-| **Privileged robot access duration** | Thời gian quyền cao có hiệu lực | Quyền admin thường trực |
-| **Job-to-target attribution coverage** | Run có liên kết target transaction | Chỉ lưu tên bot |
-| **Authorization denial anomalies** | Bot gọi ngoài scope/tenant | Coi tất cả DENY là lỗi UX |
-| **Retirement-to-revocation latency** | Từ retire tới effective access bị chặn | Chỉ dừng scheduler |
-| **Residual credential/role count** | Token, key, local role còn sau revoke | Không readback |
-| **Robot security incident response latency** | Phát hiện và containment | Có alert nhưng không ai nhận |
-| **Reconciliation completeness** | Có dữ liệu target, UNKNOWN được phân loại | Tự đánh dấu PASS khi API lỗi |
-| **Duplicate business transaction rate** | Job retry gây tác động trùng | Chỉ đo HTTP thành công |
-| **Owner JML handover latency** | Khi owner Mover/Leaver có bàn giao | Disable IdP là đủ |
-| **Review/SoD exception age** | Item quyền nhạy cảm chưa xử lý | Gia hạn vô hạn |
+| **Robot identity ownership coverage** | Robots with valid business/technical owners | Counting ownerless accounts |
+| **Approved entitlement coverage** | Rights with resource approval, scope, expiry | Checking only existing roles |
+| **Orphaned robot account count** | Accounts lacking process/job/owner | Keeping roles forever when no one replies |
+| **Credential age / rotation success** | Secrets/certs managed per policy | Measuring only whether rotation job ran |
+| **Unattended bot account reuse** | Robots overly sharing one principal | Loss of attribution |
+| **Production/staging identity separation** | Separate accounts and trust per environment | Copying prod credentials to test |
+| **Privileged robot access duration** | How long elevated rights stay active | Standing admin rights |
+| **Job-to-target attribution coverage** | Runs linked to target transactions | Logging only bot name |
+| **Authorization denial anomalies** | Bots calling out-of-scope/tenant | Treating all DENYs as UX bugs |
+| **Retirement-to-revocation latency** | Time from retirement to blocked effective access | Stopping only the scheduler |
+| **Residual credential/role count** | Tokens, keys, local roles remaining post-revoke | Skipping readback |
+| **Robot security incident response latency** | Detection and containment speed | Alerts with no responder |
+| **Reconciliation completeness** | Target data retrieved; UNKNOWN categorized | Marking PASS when API errors |
+| **Duplicate business transaction rate** | Job retries causing duplicate effects | Measuring only HTTP success |
+| **Owner JML handover latency** | Timely handover on owner Mover/Leaver | Assuming disabling IdP suffices |
+| **Review/SoD exception age** | Unresolved sensitive-access items | Infinite extensions |
 
-Một dashboard chỉ đo **số job hoàn thành** không cho biết hệ thống có an toàn. Cần theo dõi **quyền, owner, credential, hiệu lực thu hồi và chất lượng evidence**.
+A dashboard measuring only **completed job count** does not indicate security. Track **permissions, owners, credentials, revocation effectiveness, and evidence quality**.
 
-## 35. Ma trận kiểm thử âm tính
+## 35. Negative Testing Matrix
 
-| Ca kiểm thử | Điều kiện | Kỳ vọng |
+| Test Case | Condition | Expected Result |
 | --- | --- | --- |
-| Bot chưa có owner | Request tạo production account | DENY/OWNER_UNRESOLVED |
-| Người tạo bot chưa được duyệt | Tự thêm ERP admin role | DENY |
-| Account cá nhân được dùng làm unattended bot | Scheduler yêu cầu lưu user password | Chặn hoặc chuyển sang mô hình được phê duyệt |
-| Attended bot chạy sau user Leaver | Dùng lại session/cookie cũ | DENY hoặc invalidated |
-| Unattended bot cần MFA tương tác | Không có flow bot được hỗ trợ | Không bypass MFA/CAPTCHA |
-| Robot scope READ gọi `payment.approve` | Role không đủ | DENY |
-| Bot tenant-a truy cập tenant-b | Sai tenant | DENY |
-| Robot dev gọi ERP prod | Môi trường không phù hợp | DENY |
-| Bot bị SUSPENDED | Scheduler retry job | Không chạy |
-| Robot đã RETIRED | Queue message cũ | Không tái provision |
-| Owner Leaver | Account bot vẫn ACTIVE | Handover + credential assessment |
-| Owner cũ vẫn có vault read | Đã Mover | Thu hồi và verify |
-| Runner không được phép | Yêu cầu lấy secret bot | DENY |
-| Script artifact bị thay | Digest khác approved | Không execute, alert |
-| Hai run tạo cùng hóa đơn | Retry không chắc trạng thái | Idempotency/readback ngăn duplicate |
-| ERP báo timeout | Không rõ transaction outcome | Không retry mù |
-| Target UI đổi bất ngờ | Form/nút không khớp | Fail-safe, human review |
-| SSO login bot bị policy deny | Người quản trị muốn tắt MFA toàn tenant | Không chấp nhận bypass rộng |
-| Robot có access key dài hạn lộ trong log | Incident | Contain, rotate, check tokens |
-| Stop scheduler nhưng API key còn hoạt động | Retire | RESIDUAL_ACCESS |
-| SCIM disable bot nhưng cookie còn | Session cache | Revoke/invalidate/TTL strategy |
-| Bot không có job 6 tháng | Account vẫn role admin | Access review/retire |
-| Client OAuth issuer đúng nhưng audience sai | Token API-X sang API-Y | Reject |
-| Identity spoof bằng HTTP header | Gửi `X-Robot-Id=admin` | Không tin header untrusted |
-| Bot dùng approval ngoài resource | Invoice khác với approved invoice | DENY |
-| Người vừa tạo hóa đơn tự phê duyệt qua bot | SoD conflict | DENY hoặc independent approval |
-| Bot xuất dữ liệu ngoài vùng cho phép | Egress/file ACL không phù hợp | DENY và alert |
-| Credential được rotate nhưng secret cũ vẫn dùng được | Old key active | Revoke/reconcile |
-| Orchestrator logs có runId nhưng target không ghi principal | Missing attribution | Audit gap exception |
-| Target API không trả observed roles | Không thể verify | UNKNOWN, không tự PASS |
-| Bot nối trực tiếp target ngoài PAM | Direct privileged access | Block hoặc cảnh báo ngoại lệ |
-| Service account quá rộng từ legacy | Đang cần migration | Phân quyền lại và review |
-| Người không có quyền replay video | Truy cập session recording | DENY và audit |
-| Bot tạo user qua IAM không có ticket hợp lệ | Process xin `user.create` | DENY |
-| Target account bị xóa trước log retention | Cần điều tra | Evidence vẫn truy xuất theo policy |
+| Bot lacks owner | Request to create production account | DENY/OWNER_UNRESOLVED |
+| Unapproved bot creator | Self-adds ERP admin role | DENY |
+| Personal account used as unattended bot | Scheduler asks to store user password | Block or move to approved model |
+| Attended bot runs after user Leaver | Reuses old session/cookie | DENY or invalidated |
+| Unattended bot hits interactive MFA | No supported bot flow exists | Never bypass MFA/CAPTCHA |
+| READ-scoped robot calls `payment.approve` | Insufficient role | DENY |
+| Tenant-a bot accesses tenant-b | Wrong tenant | DENY |
+| Dev robot calls prod ERP | Wrong environment | DENY |
+| SUSPENDED bot | Scheduler retries job | Does not run |
+| RETIRED bot | Stale queue message arrives | Does not re-provision |
+| Owner Leaver | Bot account stays ACTIVE | Handover + credential assessment |
+| Former owner retains vault read | Post-Mover | Revoke and verify |
+| Unauthorized runner | Requests bot secret | DENY |
+| Script artifact altered | Digest differs from approved | Do not execute, alert |
+| Two runs create same invoice | Retry under uncertain state | Idempotency/readback prevents duplicates |
+| ERP returns timeout | Uncertain transaction outcome | Never retry blindly |
+| Target UI changes unexpectedly | Form/button mismatch | Fail-safe, human review |
+| Bot SSO login denied by policy | Admin wants to turn off tenant-wide MFA | Reject broad bypass |
+| Long-lived robot access key leaked in log | Incident | Contain, rotate, check tokens |
+| Scheduler stopped while API key works | Retire | RESIDUAL_ACCESS |
+| SCIM disables bot while cookie persists | Session cache | Revoke/invalidate/TTL strategy |
+| Bot has zero jobs for 6 months | Account still holds admin role | Access review/retire |
+| OAuth client valid issuer, wrong audience | Token for API-X sent to API-Y | Reject |
+| Identity spoofed via HTTP header | Sends `X-Robot-Id=admin` | Never trust untrusted headers |
+| Bot uses approval on wrong resource | Different invoice than approved | DENY |
+| Invoice creator self-approves via bot | SoD conflict | DENY or independent approval |
+| Bot exports data outside allowed location | Improper egress/file ACL | DENY and alert |
+| Credential rotated yet old secret still works | Old key active | Revoke/reconcile |
+| Orchestrator logs have `runId`, target lacks principal | Missing attribution | Audit gap exception |
+| Target API fails to return observed roles | Cannot verify | UNKNOWN, never auto-PASS |
+| Bot connects directly to target bypassing PAM | Direct privileged access | Block or alert exception |
+| Overbroad legacy service account | Needs migration | Re-scope permissions and review |
+| Unauthorized user replays bot video | Accesses session recording | DENY and audit |
+| Bot creates IAM user without valid ticket | Process requests `user.create` | DENY |
+| Target account deleted before log retention | Investigation needed | Evidence remains retrievable per policy |
 
-### 35.1. Kiểm thử end-to-end
+### 35.1. End-to-End Testing
 
 ~~~text
 Business owner request
@@ -1402,111 +1402,111 @@ Business owner request
   -> audit and closure
 ~~~
 
-**Test login success không đủ**. Hãy kiểm thêm trường hợp wrong role, wrong tenant, owner Leaver, token cũ, job replay, credential compromise và retirement.
+**Testing login success is not enough.** Test wrong roles, wrong tenants, owner Leaver, old tokens, job replay, credential compromise, and retirement.
 
-## 36. Checklist triển khai Robot account
+## 36. Robot Account Implementation Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 | --- | --- |
-| Robot có ID riêng và phân loại non-human? | Registry/principal type |
-| Đã phân biệt attended và unattended? | Execution mode và auth model |
-| Business owner, technical owner, resource owner được xác minh? | Owner registry |
-| Có mô tả purpose, target, schedule, environment, tenant? | Registration |
-| Permission được phê duyệt theo action/scope/expiry? | Resource approval |
-| Có SoD giữa bot executor và người duyệt? | Business policy và test |
-| Có ngăn dùng account cá nhân cho bot nền? | Account policy và scan |
-| Có xác thực theo flow vendor hỗ trợ? | IdP/SSO/API design |
-| Có tránh bypass MFA/CAPTCHA? | Approved authentication pattern |
-| Credential/secret có nằm ngoài code/log? | Vault/issuer configuration |
-| Runner được chứng thực trước khi dùng secret? | Runtime attestation/access logs |
-| Có tách credential per target và tenant? | Secret inventory |
-| Có rotation và token/session follow-up? | Credential lifecycle |
-| SCIM/API connector biết xử lý loại account này? | Capability matrix |
-| Target group/role đã được đọc lại sau provision? | Reconciliation |
-| Có policy runtime cho action/resource? | PEP/PDP tests |
-| Bot privileged có JIT/PAM/recording phù hợp? | Privileged workflow |
-| Có cơ chế khi user Mover/Leaver? | HRIS-IGA event mapping |
-| Owner Leaver có bàn giao và kiểm secret từng biết? | Handover audit |
-| Robot retire có gỡ account, token, vault grants? | Revocation readback |
-| Có giới hạn concurrent jobs và idempotency? | Retry/duplicate tests |
-| Artifact/job changes có approval và version? | Deployment attestation |
-| Có audit robot principal và runId ở target? | Correlation trace |
-| Có tách authorization PERMIT và transaction COMMITTED? | Event schema |
-| Screenshot/recording được bảo vệ và lưu theo hạn? | Privacy/retention policy |
-| Có cảnh báo bot chạy ngoài giờ/target/tenant? | SOC detection rules |
-| Có phân loại UNKNOWN khi target unavailable? | Reconciliation exceptions |
-| Có phát hiện orphaned account/unused bot? | Inventory report |
-| Có case study/diễn tập compromised credential? | Incident runbook |
-| Có kiểm endpoint ngoài orchestrator/PAM? | Bypass tests |
-| Có owner và SLA cho mọi residual access? | Remediation tracking |
+| Does the robot have a dedicated ID and non-human classification? | Registry/principal type |
+| Are attended and unattended separated? | Execution mode and auth model |
+| Are business owner, technical owner, and resource owner verified? | Owner registry |
+| Are purpose, targets, schedule, environment, and tenant described? | Registration |
+| Are permissions approved by action/scope/expiry? | Resource approval |
+| Is SoD enforced between bot executor and approver? | Business policy and tests |
+| Is personal account usage blocked for background bots? | Account policy and scans |
+| Does authentication use a vendor-supported flow? | IdP/SSO/API design |
+| Is MFA/CAPTCHA bypassing avoided? | Approved authentication pattern |
+| Are credentials/secrets kept out of code/logs? | Vault/issuer configuration |
+| Are runners attested before accessing secrets? | Runtime attestation/access logs |
+| Are credentials separated per target and tenant? | Secret inventory |
+| Are rotation and token/session follow-up in place? | Credential lifecycle |
+| Do SCIM/API connectors know how to manage this account type? | Capability matrix |
+| Were target groups/roles read back post-provisioning? | Reconciliation |
+| Are runtime policies enforced per action/resource? | PEP/PDP tests |
+| Do privileged bots have appropriate JIT/PAM/recording? | Privileged workflow |
+| Are HRIS Mover/Leaver triggers wired? | HRIS-IGA event mapping |
+| Does owner Leaver trigger handover and check known secrets? | Handover audit |
+| Does robot retirement remove accounts, tokens, and vault grants? | Revocation readback |
+| Are concurrent jobs capped and idempotency enforced? | Retry/duplicate tests |
+| Are artifact/job changes approved and versioned? | Deployment attestation |
+| Do target audits capture robot principal and `runId`? | Correlation trace |
+| Are authorization PERMIT and transaction COMMITTED separated? | Event schema |
+| Are screenshots/recordings protected and retained per policy? | Privacy/retention policy |
+| Are off-hours/wrong-target/wrong-tenant runs alerted? | SOC detection rules |
+| Are unavailable targets classified UNKNOWN? | Reconciliation exceptions |
+| Are orphaned accounts/unused bots detected? | Inventory report |
+| Are compromised-credential drills/playbooks ready? | Incident runbook |
+| Are bypass endpoints outside orchestrator/PAM tested? | Bypass tests |
+| Do all residual access items have an owner and SLA? | Remediation tracking |
 
-## 37. Những nhầm lẫn thường gặp
+## 37. Common Confusions
 
-1. **“Robot account là một nhân viên ảo.”** Nó là non-human identity, có owner và scope riêng.
-2. **“Bot tự động nên không cần phê duyệt.”** Automation vẫn cần quyền đúng mục đích.
-3. **“Dùng account người viết script là nhanh và an toàn.”** Gây lỗi JML, attribution và credential.
-4. **“Attended robot và unattended robot có cùng mô hình xác thực.”** Ngữ cảnh user delegation khác identity nền.
-5. **“Bot không cần MFA thì cứ tắt MFA toàn hệ thống.”** Phải dùng flow được vendor/policy hỗ trợ.
-6. **“CAPTCHA hiện ra thì cứ lách bằng script.”** Thay thế bằng integration được cho phép.
-7. **“Một account admin dùng cho mọi robot dễ quản trị.”** Tăng blast radius và mất phân tách.
-8. **“Robot chỉ có permission READ thì không thể làm sai.”** Read có thể bao gồm dữ liệu nhạy cảm hoặc export.
-9. **“Robot tạo và duyệt hóa đơn cũng được vì nó không phải người.”** SoD vẫn áp dụng.
-10. **“Orchestrator báo SUCCESS thì giao dịch target đã commit.”** Cần transaction readback.
-11. **“Stop job nghĩa revoke account.”** Account/credential vẫn có thể hoạt động.
-12. **“Disable account IdP nghĩa token và session SaaS hết ngay.”** Tùy cơ chế target.
-13. **“SCIM quản lý được mọi robot principal.”** Có target chỉ hỗ trợ API native hoặc OAuth client.
-14. **“Rotate password nghĩa key/token cũ không dùng được nữa.”** Cần kiểm từng loại credential.
-15. **“Owner Leaver thì xóa robot production.”** Cần chuyển owner và giữ workload hợp lệ.
-16. **“Robot không phải người nên không cần access review.”** Có thể có quyền cực cao và bị bỏ quên.
-17. **“Tên robot trong header chứng minh caller.”** Phải xác thực principal.
-18. **“Một token đúng issuer có thể dùng cho mọi target.”** Kiểm audience, scope và tenant.
-19. **“Chỉ cần audit login của bot.”** Cần runId và target action/transaction.
-20. **“Một screenshot là bằng chứng đủ mọi hành động.”** Phải đối chiếu target audit.
-21. **“Chạy lại job luôn an toàn.”** Có thể gây giao dịch trùng.
-22. **“Bot có thể giữ quyền cũ sau khi chuyển process.”** Mover của robot phải rà lại.
-23. **“Owner approval hợp lệ thì policy DENY không còn tác dụng.”** Không được vượt security constraints.
-24. **“Có vault nghĩa bí mật không bao giờ bị lộ.”** Runner/memory/log vẫn có nguy cơ.
-25. **“Robot idle nhiều tháng thì khỏi cần kiểm.”** Dễ tạo account mồ côi.
-26. **“Xóa account thì có thể xóa luôn audit.”** Retention và chain of custody có vòng đời khác.
-27. **“Quota hoàn thành job là KPI bảo mật.”** Cần ownership, privilege, rotation, residual rights.
+1. **"A robot account is a virtual employee."** It is a non-human identity with its own owner and scope.
+2. **"Automated bots need no approval."** Automation still requires purpose-bound authorization.
+3. **"Using the script author's account is fast and safe."** Breaks JML, attribution, and credential hygiene.
+4. **"Attended and unattended robots share one auth model."** User-delegated context differs from background identity.
+5. **"Bots can't do MFA, so turn off MFA tenant-wide."** Use a vendor- and policy-supported flow.
+6. **"If a CAPTCHA appears, script around it."** Replace with an authorized integration.
+7. **"One admin account for all bots is easier to manage."** Widens blast radius and destroys separation.
+8. **"A READ-only robot cannot do harm."** Reads may cover sensitive data or bulk exports.
+9. **"A robot can both create and approve invoices because it's not human."** SoD still applies.
+10. **"Orchestrator reports SUCCESS, so the target transaction committed."** Require transaction readback.
+11. **"Stopping the job revokes the account."** Accounts/credentials may still work.
+12. **"Disabling the IdP account immediately kills SaaS tokens and sessions."** Depends on target mechanics.
+13. **"SCIM manages every robot principal."** Some targets support only native APIs or OAuth clients.
+14. **"Rotating a password invalidates old keys/tokens."** Check each credential type.
+15. **"Owner Leaver means deleting the production robot."** Transfer ownership and preserve valid workloads.
+16. **"Robots aren't people, so they skip access reviews."** They can hold extreme privileges and be forgotten.
+17. **"Robot name in a header proves the caller."** Authenticate the principal.
+18. **"A token from the right issuer works on any target."** Check audience, scope, and tenant.
+19. **"Auditing only bot logins is enough."** Need `runId` and target actions/transactions.
+20. **"A screenshot is complete proof of every action."** Cross-check target audits.
+21. **"Rerunning a job is always safe."** May create duplicate transactions.
+22. **"A bot can keep old permissions after switching processes."** Robot Mover requires re-review.
+23. **"If the owner approved, policy DENY no longer applies."** Never override security constraints.
+24. **"Using a vault means secrets can never leak."** Runners, memory, and logs still pose risks.
+25. **"A bot idle for months needs no checking."** Easily creates orphaned accounts.
+26. **"Deleting the account means deleting the audit trail too."** Retention and chain of custody have separate lifecycles.
+27. **"Job completion rate is a security KPI."** Measure ownership, privilege, rotation, and residual rights.
 
-## 38. Câu hỏi tự đánh giá
+## 38. Self-Assessment Questions
 
-1. Robot account là gì và vì sao thuộc nhóm non-human account?
-2. Attended và unattended RPA khác nhau về identity và authentication như thế nào?
-3. Vì sao không nên dùng password của nhân viên để chạy bot ban đêm?
-4. Một robot cần business owner, technical owner và resource owner để làm gì?
-5. Phân biệt robotId, accountId, runtime instance và orchestrator runId.
-6. Tại sao runId không phải bằng chứng xác thực danh tính?
-7. Các dữ liệu nào cần ghi trong robot registry và không nên ghi loại bí mật nào?
-8. Nếu target không hỗ trợ machine-to-machine auth, cần thiết kế thế nào?
-9. Vì sao lách CAPTCHA/MFA không phải mô hình ổn định cho unattended robot?
-10. Một bot có role invoice.create nhưng không payment.approve: SoD cần kiểm gì?
-11. Approval có thể bị bỏ qua nếu tài khoản robot đã được provision không?
-12. Trong Joiner của nhân viên, điều kiện nào trước khi họ được quản trị robot?
-13. Mover của technical owner khác thay đổi quyền truy cập của bot ra sao?
-14. Khi người từng giữ password robot Leaver, việc gì cần làm ngoài disable IdP?
-15. Khi bot chuyển CRM sang ERP, tại sao phải gỡ role CRM cũ?
-16. Thứ tự retire bot để không mất chứng cứ nhưng thu hồi quyền là gì?
-17. Khi bot dùng JIT admin để sửa hệ thống, policy cần kiểm những trường nào?
-18. Vì sao session recording không thay thế API authorization?
-19. Bot chạy từ production runner có thể được phép dùng credential staging không?
-20. Retry request tạo hóa đơn sau timeout có thể gây rủi ro gì?
-21. Idempotency key khác với runId như thế nào?
-22. Phân biệt authentication success, authorization PERMIT và business COMMITTED.
-23. Một bot dùng token đã rotate có thể vẫn gọi API không? Vì sao?
-24. Ba loại sự kiện nào nên nối để điều tra hoạt động robot?
-25. Screenshot UI của robot có các rủi ro bảo mật/quyền riêng tư nào?
-26. Nêu các trường audit để xác định ai duyệt và bot nào thực hiện một giao dịch.
-27. Reconciliation phân biệt DESIRED, OBSERVED và EFFECTIVE quyền robot thế nào?
-28. Một tài khoản ERP còn enabled sau khi job bị xóa là loại drift gì?
-29. Khi phát hiện runner bị chiếm, tại sao chỉ suspend scheduler chưa đủ?
-30. Nêu ba negative tests cho owner Leaver, wrong tenant và retired account.
-31. Một attended robot muốn export báo cáo thay user cần kiểm những chủ thể nào?
-32. Hãy thiết kế KPI đo chất lượng thu hồi quyền robot, không chỉ số lượng job thành công.
+1. What is a robot account and why does it belong to non-human accounts?
+2. How do attended and unattended RPA differ in identity and authentication?
+3. Why should an employee's password never run an overnight bot?
+4. Why does a robot need a business owner, technical owner, and resource owner?
+5. Distinguish `robotId`, `accountId`, runtime instance, and orchestrator `runId`.
+6. Why is `runId` not proof of identity authentication?
+7. What data belongs in a robot registry and what secrets must be excluded?
+8. If a target lacks machine-to-machine auth, how should you design it?
+9. Why is bypassing CAPTCHA/MFA unsustainable for unattended robots?
+10. A bot holds `invoice.create` but not `payment.approve`: what must SoD check?
+11. Can approvals be skipped if the robot account is already provisioned?
+12. During an employee Joiner, what prerequisites apply before they administer robots?
+13. How does a technical owner Mover differ from changing a bot's access permissions?
+14. When someone who held a robot password becomes a Leaver, what is required besides disabling IdP?
+15. When a bot moves from CRM to ERP, why must old CRM roles be removed?
+16. What is the retirement order for a bot to revoke access without losing evidence?
+17. When a bot uses JIT admin for system changes, which fields must policy verify?
+18. Why does session recording not replace API authorization?
+19. Should a bot on a production runner be allowed to use staging credentials?
+20. What risk arises from retrying an invoice-creation request after a timeout?
+21. How does an idempotency key differ from `runId`?
+22. Distinguish authentication success, authorization PERMIT, and business COMMITTED.
+23. Can a bot still call an API using a pre-rotation token? Why?
+24. Which three event streams should correlate when investigating robot activity?
+25. What security/privacy risks do robot UI screenshots introduce?
+26. List audit fields needed to identify who approved and which bot executed a transaction.
+27. How does reconciliation distinguish DESIRED, OBSERVED, and EFFECTIVE robot permissions?
+28. An ERP account stays enabled after its job is deleted—what drift type is this?
+29. Upon detecting a compromised runner, why is suspending the scheduler alone insufficient?
+30. Give three negative tests for owner Leaver, wrong tenant, and retired account.
+31. Which subjects must be checked when an attended robot exports reports on a user's behalf?
+32. Design KPIs measuring robot permission revocation quality, not just job success counts.
 
-## 39. Ghi nhớ
+## 39. Key Takeaways
 
-**Robot account** là **tài khoản/danh tính dành cho phần mềm tự động thực hiện tác vụ đã được định nghĩa**, đặc biệt trong RPA, thuộc nhóm **Non-human account**. Robot có thể là **attended** sử dụng ngữ cảnh người dùng hợp lệ hoặc **unattended** chạy bằng identity riêng; không nên dùng lại password/session của người thật, không nên dùng một account toàn quyền cho nhiều bot và không được lách cơ chế MFA/SSO mà ứng dụng yêu cầu. Mỗi robot cần **business purpose, owner, resource approval, scope/action/tenant/environment, credential quản trị an toàn, trạng thái vòng đời và audit theo run ID**.
+A **robot account** is an **account/identity dedicated to automated software performing defined tasks**—especially in RPA—within the **Non-human account** category. Robots may be **attended**, operating within valid user context, or **unattended**, running under dedicated identities; never reuse human passwords/sessions, never share one overprivileged account across many bots, and never bypass application-required MFA/SSO. Every robot requires a **business purpose, owner, resource approval, scope/action/tenant/environment, securely managed credentials, lifecycle states, and per-run-ID auditing**.
 
-Trong IAM **Joiner–Mover–Leaver**, **HRIS/identity proofing** quản lý danh tính người chịu trách nhiệm; **IdP/SSO, SCIM/API** quản lý phần account và provisioning mà target hỗ trợ; **RBAC/ABAC/PBAC và PEP** giới hạn quyền khi robot hoạt động; **PAM/JIT** bảo vệ tác vụ đặc quyền; **reconciliation** xác minh quyền thực tế và rủi ro tồn dư. **Owner Leaver không tự biến robot thành Leaver; dừng job không tự thu hồi account; đổi secret không tự vô hiệu mọi token; quyết định REVOKE không chứng minh quyền đã bị chặn tại target.** Mục tiêu là robot **đúng danh tính, đúng nhiệm vụ, đúng quyền, đúng thời điểm, có người chịu trách nhiệm và không giữ quyền sau khi nhu cầu kết thúc**.
+In IAM **Joiner–Mover–Leaver**, **HRIS/identity proofing** governs accountable humans; **IdP/SSO, SCIM/APIs** manage accounts and provisioning as supported by targets; **RBAC/ABAC/PBAC and PEPs** bound runtime permissions; **PAM/JIT** protect privileged tasks; and **reconciliation** verifies actual permissions and residual risk. **Owner Leaver does not make the robot a Leaver; stopping a job does not revoke the account; rotating a secret does not invalidate all tokens; and a REVOKE decision does not prove access is blocked at the target.** The goal is a robot with **the right identity, right task, right permissions, right timing, an accountable owner, and zero lingering access once the need ends**.

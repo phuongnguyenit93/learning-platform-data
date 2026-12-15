@@ -1,91 +1,91 @@
-# Inventory tài sản
+# Asset Inventory
 
-Inventory tài sản là danh mục có cấu trúc về những thành phần mà tổ chức sở hữu, vận hành, sử dụng hoặc chịu trách nhiệm bảo vệ. Trong quản lý attack surface, inventory cho biết môi trường có những gì, tài sản nằm ở đâu, ai chịu trách nhiệm, đang phơi lộ như thế nào, xử lý dữ liệu gì và phụ thuộc vào thành phần nào. Đây là cơ sở để xác định phạm vi bảo mật, tìm điểm vào, phân tích đường tấn công và giao đúng người xử lý phát hiện.
+An asset inventory is a structured catalog of the components that an organization owns, operates, uses, or is responsible for protecting. In attack surface management, the inventory tells you what exists in the environment, where assets are located, who is accountable for them, how they are exposed, what data they process, and what components they depend on. It is the foundation for defining security scope, finding entry points, analyzing attack paths, and assigning findings to the right people.
 
-Một danh sách chỉ có tên máy chủ và địa chỉ IP chưa phải là inventory đầy đủ. Môi trường hiện đại còn có API, tên miền, tài khoản và vai trò, workload identity, dịch vụ cloud, container, kho dữ liệu, repository, package, pipeline, SaaS và kết nối nhà cung cấp. Nhiều tài sản tồn tại trong thời gian ngắn hoặc được tạo tự động; một số tài sản không do nhóm hạ tầng trực tiếp quản lý nhưng vẫn có thể mở đường đến dữ liệu hoặc hệ thống của tổ chức.
+A list containing only server names and IP addresses is not a complete inventory. Modern environments also include APIs, domain names, accounts and roles, workload identities, cloud services, containers, data stores, repositories, packages, pipelines, SaaS, and vendor connections. Many assets are short-lived or created automatically; some assets are not directly managed by the infrastructure team yet can still open paths to the organization's data or systems.
 
-Inventory có giá trị khi dữ liệu đủ chính xác để trả lời các câu hỏi vận hành: tài sản nào đang hoạt động, ai chịu trách nhiệm, tài sản có quan trọng đến đâu, ai hoặc hệ thống nào có thể truy cập, nó kết nối với những gì và cần làm gì khi phát hiện rủi ro. Mục tiêu không phải thu thập càng nhiều trường càng tốt, mà là duy trì một bức tranh có thể kiểm chứng và dùng được để ra quyết định.
+An inventory is valuable when the data is accurate enough to answer operational questions: which assets are active, who is responsible, how critical an asset is, which users or systems can access it, what it connects to, and what needs to be done when a risk is discovered. The goal is not to collect as many fields as possible, but to maintain a verifiable picture that can be used to make decisions.
 
-## 1. Inventory tài sản phục vụ quản lý attack surface
+## 1. Asset inventory for attack surface management
 
-Inventory tài sản có bốn mục đích bảo mật chính:
+An asset inventory serves four primary security purposes:
 
-1. **Xác định phạm vi:** biết hệ thống, môi trường, account, tenant, domain, ứng dụng và nhà cung cấp nào thuộc phạm vi cần bảo vệ hoặc kiểm thử.
-2. **Hiểu khả năng tiếp cận:** biết tài sản có thể được truy cập từ Internet, mạng nội bộ, VPN, workload, danh tính hay quy trình tự động nào.
-3. **Đánh giá hậu quả:** hiểu tài sản xử lý dữ liệu gì, hỗ trợ quy trình kinh doanh nào và có quyền gì đối với thành phần khác.
-4. **Giao trách nhiệm:** xác định người chịu trách nhiệm kinh doanh, nhóm vận hành và đầu mối xử lý khi cần gia cố, điều tra hoặc ngừng tài sản.
+1. **Defining scope:** knowing which systems, environments, accounts, tenants, domains, applications, and vendors fall within the scope to protect or test.
+2. **Understanding reachability:** knowing whether an asset can be accessed from the Internet, internal networks, VPNs, workloads, identities, or automated processes.
+3. **Assessing impact:** understanding what data an asset processes, which business processes it supports, and what permissions it holds over other components.
+4. **Assigning accountability:** identifying the business owner, operations team, and point of contact when an asset needs hardening, investigation, or decommissioning.
 
-Inventory là một đầu vào của quản lý rủi ro, không phải kết luận rằng tài sản an toàn. Một máy chủ có đầy đủ thông tin vẫn có thể cấu hình sai; một API không xuất hiện trong danh mục vẫn có thể đang công khai. Cần kết hợp inventory với kiểm tra cấu hình, giám sát, rà soát quyền và kiểm thử có phạm vi.
+An inventory is an input to risk management, not a conclusion that an asset is safe. A server with complete metadata can still be misconfigured; an API missing from the catalog may still be publicly exposed. The inventory must be combined with configuration checks, monitoring, access reviews, and scoped testing.
 
-### Phân biệt tài sản, thành phần và bản ghi
+### Distinguishing assets, components, and records
 
-- **Tài sản (asset):** đối tượng có giá trị hoặc có thể tạo ra rủi ro cho tổ chức, chẳng hạn một ứng dụng, cơ sở dữ liệu, tài khoản cloud, domain hay repository.
-- **Thành phần (component):** phần cấu thành hoặc thực thi một tài sản, chẳng hạn container, pod, API route, thư viện hoặc worker.
-- **Bản ghi inventory:** thông tin mô tả tài sản tại một thời điểm, kèm nguồn dữ liệu và bằng chứng quan sát.
+- **Asset:** an object that has value or can introduce risk to the organization, such as an application, database, cloud account, domain, or repository.
+- **Component:** a part that constitutes or executes an asset, such as a container, pod, API route, library, or worker.
+- **Inventory record:** information describing an asset at a point in time, along with data sources and observation evidence.
 
-Một ứng dụng có thể gồm nhiều dịch vụ, API, workload và kho dữ liệu. Tùy mục tiêu quản lý, inventory có thể lưu ứng dụng như một tài sản cấp cao rồi liên kết đến các thành phần kỹ thuật. Tránh tạo nhiều bản ghi trùng nhau cho cùng một đối tượng chỉ vì các công cụ gọi nó bằng tên khác nhau.
+An application may consist of multiple services, APIs, workloads, and data stores. Depending on management goals, the inventory can store the application as a high-level asset and link it to technical components. Avoid creating multiple duplicate records for the same object simply because different tools call it by different names.
 
-## 2. Xác định phạm vi kiểm kê
+## 2. Defining inventory scope
 
-Trước khi thu thập dữ liệu, hãy xác định ranh giới tổ chức và kỹ thuật của inventory. Nếu phạm vi mơ hồ, nhóm có thể bỏ sót tài sản do đơn vị khác tạo ra hoặc đưa nhầm hệ thống của bên thứ ba vào danh mục.
+Before collecting data, define the organizational and technical boundaries of the inventory. If the scope is vague, the team may miss assets created by other business units or mistakenly include third-party systems in the catalog.
 
-Phạm vi thường cần làm rõ:
+The scope typically needs to clarify:
 
-- **Tổ chức:** công ty, đơn vị, nhóm sản phẩm, nhóm vận hành, công ty con hoặc đơn vị được ủy quyền.
-- **Môi trường:** production, staging, development, sandbox, disaster recovery và môi trường thử nghiệm tạm thời.
-- **Nền tảng:** cloud account, subscription, project, region, cluster, data center, mạng và nền tảng SaaS.
-- **Tên miền và ứng dụng:** domain, subdomain, website, mobile backend, API, webhook và endpoint quản trị.
-- **Danh tính:** người dùng, nhóm, tài khoản đặc quyền, service account, workload identity, ứng dụng SSO và credential liên quan.
-- **Dữ liệu:** cơ sở dữ liệu, object storage, backup, hàng đợi, kho phân tích, dữ liệu log và nơi chia sẻ dữ liệu.
-- **Phát triển và chuỗi cung ứng:** repository, package registry, dependency, build runner, artifact, pipeline và hệ thống phát hành.
-- **Bên thứ ba:** nhà cung cấp, SaaS, dịch vụ hỗ trợ, kết nối đối tác và thành phần được thuê ngoài.
+- **Organization:** company, business unit, product team, operations team, subsidiary, or authorized unit.
+- **Environment:** production, staging, development, sandbox, disaster recovery, and temporary testing environments.
+- **Platform:** cloud account, subscription, project, region, cluster, data center, network, and SaaS platforms.
+- **Domains and applications:** domains, subdomains, websites, mobile backends, APIs, webhooks, and administrative endpoints.
+- **Identities:** users, groups, privileged accounts, service accounts, workload identities, SSO applications, and related credentials.
+- **Data:** databases, object storage, backups, queues, analytics stores, log data, and data-sharing locations.
+- **Development and supply chain:** repositories, package registries, dependencies, build runners, artifacts, pipelines, and release systems.
+- **Third parties:** vendors, SaaS, support services, partner connections, and outsourced components.
 
-Hãy ghi rõ những gì nằm trong phạm vi, những gì được theo dõi như phụ thuộc bên ngoài và những gì bị loại trừ. Với tài sản bên thứ ba, vẫn cần ghi nhận mối quan hệ, dữ liệu được chia sẻ, quyền truy cập và đầu mối liên hệ, dù tổ chức không trực tiếp quản trị hạ tầng của họ.
+Explicitly state what is in scope, what is tracked as an external dependency, and what is excluded. For third-party assets, you still need to record the relationship, shared data, access permissions, and points of contact, even though the organization does not directly administer their infrastructure.
 
-## 3. Những nhóm tài sản cần có trong inventory
+## 3. Asset categories to include in the inventory
 
-| Nhóm | Ví dụ | Thông tin bảo mật cần biết |
+| Category | Examples | Security information needed |
 |---|---|---|
-| Ứng dụng và dịch vụ | Web app, mobile backend, microservice, worker | Chủ sở hữu, môi trường, chức năng, giao diện, dữ liệu và phụ thuộc |
-| API và endpoint | API gateway, REST/GraphQL, webhook, route quản trị | Host, route, phương thức, xác thực, phân quyền, caller và trạng thái công khai |
-| Cloud và hạ tầng | Account, VM, container, Kubernetes, serverless, load balancer | Vị trí, cấu hình mạng, exposure, IAM, image và trạng thái vận hành |
-| Mạng và tên miền | IP, subnet, DNS zone, domain, VPN, firewall, certificate | Vùng mạng, luồng được phép, chủ sở hữu, thời hạn và điểm kết nối |
-| Danh tính và quyền | User, group, role, service principal, workload identity | Chủ thể, quyền hiệu lực, phạm vi, credential, MFA và quan hệ tin cậy |
-| Dữ liệu và lưu trữ | Database, bucket, file share, backup, queue, data lake | Chủ dữ liệu, phân loại, vị trí, quyền truy cập, mã hóa và lưu giữ |
-| Mã nguồn và chuỗi cung ứng | Repository, dependency, package, image, artifact | Maintainer, nguồn gốc, quy trình review, phiên bản và quyền phát hành |
-| Công cụ vận hành | CI/CD, monitoring, ticketing, remote support, secrets manager | Người dùng, quyền tích hợp, secret được cấp và khả năng tác động production |
-| SaaS và nhà cung cấp | CRM, support portal, analytics, payment gateway | Dữ liệu chia sẻ, danh tính liên kết, quyền nhà cung cấp, hợp đồng và đầu mối |
-| Thiết bị và điểm cuối | Laptop quản trị, máy chủ vật lý, thiết bị mạng | Người hoặc nhóm quản lý, trạng thái bảo vệ, vị trí và quyền truy cập |
+| Applications and services | Web app, mobile backend, microservice, worker | Owner, environment, function, interfaces, data, and dependencies |
+| APIs and endpoints | API gateway, REST/GraphQL, webhook, admin route | Host, route, method, authentication, authorization, callers, and public status |
+| Cloud and infrastructure | Account, VM, container, Kubernetes, serverless, load balancer | Location, network configuration, exposure, IAM, image, and operational status |
+| Networks and domains | IP, subnet, DNS zone, domain, VPN, firewall, certificate | Network zone, allowed flows, owner, expiration, and connection points |
+| Identities and permissions | User, group, role, service principal, workload identity | Principal, effective permissions, scope, credentials, MFA, and trust relationships |
+| Data and storage | Database, bucket, file share, backup, queue, data lake | Data owner, classification, location, access permissions, encryption, and retention |
+| Source code and supply chain | Repository, dependency, package, image, artifact | Maintainer, provenance, review process, version, and release permissions |
+| Operational tools | CI/CD, monitoring, ticketing, remote support, secrets manager | Users, integration permissions, issued secrets, and ability to impact production |
+| SaaS and vendors | CRM, support portal, analytics, payment gateway | Shared data, linked identities, vendor permissions, contracts, and points of contact |
+| Devices and endpoints | Admin laptop, physical server, network device | Managing person or team, protection status, location, and access permissions |
 
-Không phải tổ chức nào cũng cần quản lý tất cả nhóm trong cùng một hệ thống. Điều quan trọng là có thể tìm thấy nguồn inventory có thẩm quyền cho từng nhóm và liên kết chúng đủ tốt để hiểu các quan hệ ảnh hưởng đến bảo mật.
+Not every organization needs to manage all categories in the same system. What matters is being able to locate the authoritative inventory source for each category and link them well enough to understand relationships that affect security.
 
-### Tài sản tĩnh và tài sản biến động nhanh
+### Static assets and rapidly changing assets
 
-Máy chủ vật lý, domain và một số hệ thống lõi có vòng đời dài. Ngược lại, container, pod, function, build runner, môi trường preview và tài nguyên autoscaling có thể xuất hiện rồi biến mất trong vài phút. Nếu chỉ kiểm kê thủ công hàng quý, nhóm sẽ không nhìn thấy các tài sản ngắn hạn.
+Physical servers, domains, and some core systems have long lifecycles. Conversely, containers, pods, functions, build runners, preview environments, and autoscaling resources may appear and disappear within minutes. If you only inventory manually once a quarter, the team will miss short-lived assets.
 
-Với tài sản biến động nhanh, nên thu thập sự kiện tạo, cập nhật và xóa từ control plane, orchestrator hoặc pipeline. Có thể lưu bản ghi cấp workload và liên kết nó với dịch vụ hoặc deployment cấp cao để tránh phải quản lý thủ công từng instance. Dù tài sản đã bị xóa, vẫn có thể cần giữ lại lịch sử tối thiểu để điều tra thay đổi hoặc truy vết sự cố theo chính sách lưu trữ.
+For rapidly changing assets, collect creation, update, and deletion events from the control plane, orchestrator, or pipeline. You can store workload-level records and link them to a higher-level service or deployment to avoid manually managing every instance. Even after an asset is deleted, you may still need to retain minimal history to investigate changes or trace incidents in accordance with retention policies.
 
-## 4. Thiết kế bản ghi inventory hữu ích
+## 4. Designing useful inventory records
 
-Mỗi tài sản nên có một định danh ổn định và những trường đủ để trả lời câu hỏi quản trị. Một mô hình thực tế có thể chia thành các nhóm sau:
+Each asset should have a stable identifier and enough fields to answer governance questions. A practical model can be divided into the following groups:
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field group | Suggested fields | Purpose |
 |---|---|---|
-| Định danh | Asset ID, tên chuẩn, loại tài sản, ID nền tảng | Phân biệt tài sản và đối chiếu giữa các nguồn |
-| Phân cấp | Ứng dụng cha, dịch vụ, sản phẩm, đơn vị | Hiểu tài sản thuộc hệ thống nào |
-| Trách nhiệm | Business owner, technical owner, nhóm vận hành, đầu mối hỗ trợ | Giao quyết định và xử lý |
-| Vị trí | Account/project, tenant, region, môi trường, mạng | Xác định phạm vi và ngữ cảnh triển khai |
-| Trạng thái | Được đề xuất, đang hoạt động, tạm dừng, ngừng sử dụng, đã xóa | Theo dõi vòng đời |
-| Exposure | Public, private, restricted, internal hoặc chưa xác định; điểm vào | Hiểu khả năng tiếp cận |
-| Danh tính và quyền | Cơ chế xác thực, role, quyền hiệu lực, trust relationship | Đánh giá khả năng lạm dụng quyền |
-| Dữ liệu | Phân loại dữ liệu, chủ dữ liệu, vị trí lưu và truyền | Đánh giá tác động nếu bị truy cập trái phép |
-| Phụ thuộc | Caller, callee, database, storage, nhà cung cấp, pipeline | Dựng bản đồ quan hệ và đường tấn công |
-| Nguồn dữ liệu | Hệ thống phát hiện, ID bản ghi nguồn, thời điểm quan sát | Đánh giá độ tin cậy và độ mới |
-| Quản trị | Ngày rà soát, ngoại lệ, thời hạn, trạng thái khắc phục | Theo dõi trách nhiệm và thay đổi |
+| Identification | Asset ID, canonical name, asset type, platform ID | Distinguish assets and reconcile across sources |
+| Hierarchy | Parent application, service, product, business unit | Understand which system the asset belongs to |
+| Accountability | Business owner, technical owner, operations team, support contact | Assign decisions and remediation |
+| Location | Account/project, tenant, region, environment, network | Determine scope and deployment context |
+| Status | Proposed, active, suspended, deprecated/retired, deleted | Track lifecycle |
+| Exposure | Public, private, restricted, internal, or unknown; entry points | Understand reachability |
+| Identity and permissions | Authentication mechanism, roles, effective permissions, trust relationships | Assess privilege abuse potential |
+| Data | Data classification, data owner, storage and transit locations | Assess impact if accessed without authorization |
+| Dependencies | Callers, callees, databases, storage, vendors, pipelines | Build relationship maps and attack paths |
+| Data source | Discovery system, source record ID, observation timestamp | Assess reliability and freshness |
+| Governance | Review date, exceptions, expiration, remediation status | Track accountability and changes |
 
-Không phải trường nào cũng áp dụng cho mọi loại tài sản. Ví dụ, `route` phù hợp với API nhưng không cần cho một tài khoản người dùng; `data_classification` quan trọng với database hoặc bucket nhưng có thể được kế thừa từ ứng dụng cha nếu tài sản không trực tiếp xử lý dữ liệu. Hãy dùng mô hình chung có các trường cốt lõi và phần mở rộng theo loại tài sản.
+Not every field applies to every asset type. For example, `route` fits an API but is unnecessary for a user account; `data_classification` matters for a database or bucket but can be inherited from the parent application if the asset does not process data directly. Use a common model with core fields and asset-type extensions.
 
-Ví dụ bản ghi cho một API production:
+Example record for a production API:
 
 ```yaml
 asset_id: api-orders-prod
@@ -120,232 +120,232 @@ review:
   next_review: 2027-02-28
 ```
 
-Đây là ví dụ minh họa. Trong hệ thống thực tế, cần chuẩn hóa tên trường, múi giờ, giá trị trạng thái, định danh nguồn và cách tham chiếu đến chủ sở hữu. Không lưu mật khẩu, private key, access token hoặc secret trong inventory; chỉ lưu tham chiếu đến hệ thống quản lý bí mật nếu cần.
+This is an illustrative example. In an actual system, standardize field names, time zones, status values, source identifiers, and how owners are referenced. Do not store passwords, private keys, access tokens, or secrets in the inventory; store only references to the secrets management system when needed.
 
-## 5. Xác định chủ sở hữu và trách nhiệm
+## 5. Identifying owners and accountability
 
-Một tài sản không có chủ sở hữu rõ ràng thường khó được rà soát, vá lỗi hoặc ngừng đúng cách. Tuy nhiên, khái niệm “owner” có thể mang nhiều nghĩa. Nên phân biệt trách nhiệm kinh doanh với trách nhiệm kỹ thuật và vận hành.
+An asset without a clear owner is often difficult to review, patch, or decommission properly. However, the term "owner" can carry several meanings. Business accountability should be distinguished from technical and operational responsibility.
 
-- **Business owner:** chịu trách nhiệm về mục đích, giá trị, mức độ quan trọng và quyết định nghiệp vụ liên quan đến tài sản.
-- **Technical owner:** hiểu kiến trúc và chịu trách nhiệm kỹ thuật về cấu hình, tích hợp, thay đổi và khắc phục.
-- **Operations owner:** theo dõi vận hành, cảnh báo, backup, khôi phục và hỗ trợ sự cố.
-- **Data owner hoặc data steward:** xác định mục đích sử dụng, phân loại, quyền truy cập và yêu cầu lưu giữ dữ liệu.
-- **Security contact:** đầu mối phối hợp khi có phát hiện bảo mật hoặc cần đánh giá rủi ro.
+- **Business owner:** accountable for the purpose, value, criticality, and business decisions related to the asset.
+- **Technical owner:** understands the architecture and is technically responsible for configuration, integration, changes, and remediation.
+- **Operations owner:** monitors operations, alerts, backups, recovery, and incident support.
+- **Data owner or data steward:** determines data usage purpose, classification, access permissions, and retention requirements.
+- **Security contact:** point of coordination when security findings arise or risk assessments are needed.
 
-Một người có thể đảm nhiệm nhiều vai trò ở nhóm nhỏ, nhưng vai trò cần được ghi rõ. Đối với tài sản dùng chung, có thể gán owner cấp dịch vụ và nhóm chịu trách nhiệm cho từng thành phần. Không nên dùng một hộp thư hoặc tên nhóm chung mà không có quy trình tiếp nhận và phân công cụ thể.
+One person can hold multiple roles in a small team, but the roles must be clearly recorded. For shared assets, you can assign a service-level owner and responsible teams for individual components. Avoid using a generic mailbox or group name without a specific intake and assignment process.
 
-### Gắn trách nhiệm với vòng đời
+### Tying accountability to the lifecycle
 
-Chủ sở hữu cần được xác định ngay khi yêu cầu tạo tài sản được phê duyệt. Khi chuyển giao nhóm, thay đổi mục đích hoặc thay thế dịch vụ, inventory phải cập nhật owner mới. Trước khi ngừng tài sản, owner xác nhận phụ thuộc đã được xử lý, dữ liệu được lưu giữ hoặc xóa đúng quy định, quyền và credential đã thu hồi.
+Owners should be identified as soon as an asset creation request is approved. When a team hands off a service, changes its purpose, or replaces it, the inventory must update the new owner. Before decommissioning an asset, the owner confirms that dependencies have been handled, data has been retained or deleted as required, and permissions and credentials have been revoked.
 
-Với tài sản không xác định được owner, ghi trạng thái `owner_unknown`, nguồn phát hiện và ngày cần xác minh. Có thể dùng nhóm nền tảng hoặc quản trị tài sản làm đầu mối tạm thời để điều phối, nhưng cần có thời hạn và quy trình chuyển giao trách nhiệm. Đừng gán owner dựa trên tên máy hoặc người tạo tài nguyên nếu chưa xác minh người đó còn chịu trách nhiệm.
+For assets whose owner cannot be identified, record the status `owner_unknown`, the discovery source, and the verification due date. The platform or asset management team may serve as a temporary coordinator, but there must be a deadline and a formal handover process. Do not assign an owner based solely on the machine name or the resource creator without verifying that person is still accountable.
 
-## 6. Thu thập dữ liệu từ nhiều nguồn
+## 6. Collecting data from multiple sources
 
-Không nên dựa vào một công cụ duy nhất. Mỗi nguồn nhìn thấy một phần môi trường và có mức độ chính xác khác nhau. Hãy chọn nguồn theo loại tài sản, mục đích và độ tin cậy.
+Do not rely on a single tool. Each source sees a different slice of the environment and has different accuracy levels. Choose sources based on asset type, purpose, and reliability.
 
-| Nguồn | Có thể phát hiện | Điểm cần lưu ý |
+| Source | What it can discover | Points to note |
 |---|---|---|
-| Cloud control plane và API inventory | VM, network, storage, database, IAM, serverless, load balancer | Có thể bỏ sót SaaS hoặc tài sản ngoài account đã kết nối |
-| Kubernetes và container registry | Cluster, namespace, workload, image, service và ingress | Tài sản ngắn hạn; cần liên kết với deployment và owner cấp dịch vụ |
-| DNS, registrar và certificate inventory | Domain, subdomain, record, certificate, hostname | Bản ghi cũ không chứng minh dịch vụ còn hoạt động; cần xác minh trạng thái |
-| API gateway, ingress, WAF và load balancer | API, route, listener, hostname và exposure | Có thể bỏ sót endpoint không đi qua gateway chuẩn |
-| IAM, SSO và directory | User, group, application, role, service principal | Cần phân biệt danh tính đang hoạt động với quyền còn hiệu lực |
-| CMDB và hệ thống quản lý cấu hình | Dịch vụ, máy chủ, owner, quan hệ và trạng thái | Có thể chậm hơn trạng thái thực tế nếu cập nhật thủ công |
-| EDR, MDM và vulnerability management | Thiết bị, host, agent, phần mềm và phát hiện | Chỉ thấy tài sản có agent hoặc nằm trong phạm vi quản lý |
-| Repository, CI/CD và SBOM | Source repo, pipeline, dependency, package, artifact | Cần liên kết mã nguồn và artifact với dịch vụ đang chạy |
-| SaaS admin console và procurement | Ứng dụng thuê ngoài, tài khoản, hợp đồng, tích hợp | Một số SaaS do đơn vị nghiệp vụ tự đăng ký, ngoài quy trình IT |
-| Log, ticket và hệ thống hỗ trợ | Tài sản xuất hiện trong hoạt động, thay đổi và sự cố | Dữ liệu có thể thiếu chuẩn hóa hoặc chứa bản ghi trùng |
+| Cloud control plane and inventory APIs | VM, network, storage, database, IAM, serverless, load balancer | May miss SaaS or assets outside connected accounts |
+| Kubernetes and container registries | Cluster, namespace, workload, image, service, and ingress | Short-lived assets; need linking to deployments and service-level owners |
+| DNS, registrar, and certificate inventories | Domain, subdomain, record, certificate, hostname | Stale records do not prove a service is still active; status must be verified |
+| API gateway, ingress, WAF, and load balancer | API, route, listener, hostname, and exposure | May miss endpoints that bypass the standard gateway |
+| IAM, SSO, and directory | User, group, application, role, service principal | Must distinguish active identities from effective permissions |
+| CMDB and configuration management systems | Services, servers, owners, relationships, and status | May lag behind actual state if updated manually |
+| EDR, MDM, and vulnerability management | Devices, hosts, agents, software, and findings | Only sees assets with agents or within managed scan scope |
+| Repositories, CI/CD, and SBOM | Source repo, pipeline, dependency, package, artifact | Must link source code and artifacts to running services |
+| SaaS admin consoles and procurement | External applications, accounts, contracts, integrations | Some SaaS apps are subscribed directly by business units outside IT processes |
+| Logs, tickets, and support systems | Assets appearing in operations, changes, and incidents | Data may lack standardization or contain duplicate records |
 
-### Đánh giá mức tin cậy của nguồn
+### Evaluating source trust
 
-Hãy xác định nguồn nào có thẩm quyền cho từng trường. Ví dụ, cloud control plane có thể là nguồn tốt cho trạng thái tài nguyên hiện tại; IAM provider là nguồn tốt cho role binding; CMDB có thể là nguồn được tổ chức dùng để quản lý business owner; hệ thống phân loại dữ liệu có thể là nguồn chuẩn cho data classification.
+Determine which source is authoritative for each field. For example, the cloud control plane may be the best source for current resource state; the IAM provider is the best source for role bindings; the CMDB may be the organization's authoritative source for business owners; the data classification system may be the standard source for data classification.
 
-Một nguồn được coi là có thẩm quyền cho trường cụ thể không có nghĩa mọi dữ liệu trong nguồn đều hoàn hảo. Ghi lại thời điểm đồng bộ, lỗi truy cập, account chưa kết nối và giới hạn thu thập. Nếu hai nguồn mâu thuẫn, không âm thầm chọn giá trị thuận tiện; đánh dấu xung đột và xác minh theo quy tắc ưu tiên đã thống nhất.
+Being authoritative for a specific field does not mean every piece of data in that source is flawless. Record sync timestamps, access errors, unconnected accounts, and collection limitations. If two sources conflict, do not silently pick a convenient value; flag the conflict and verify according to agreed precedence rules.
 
-## 7. Chuẩn hóa và hợp nhất bản ghi
+## 7. Normalizing and reconciling records
 
-Khi thu thập từ nhiều hệ thống, cùng một tài sản có thể xuất hiện dưới nhiều tên. Ví dụ, cloud gọi tài nguyên theo ID, CMDB dùng tên dịch vụ, scanner dùng hostname và nhóm vận hành dùng tên viết tắt. Nếu không hợp nhất, báo cáo sẽ đếm trùng và khó xác định owner.
+When collecting from multiple systems, the same asset may appear under different names. For example, the cloud refers to a resource by ID, the CMDB uses a service name, a scanner uses a hostname, and the operations team uses an abbreviation. Without reconciliation, reports will double-count assets and make it hard to identify the owner.
 
-Các bước chuẩn hóa thường gồm:
+Normalization steps typically include:
 
-1. Chuẩn hóa loại tài sản, môi trường, region, trạng thái và tên tổ chức theo từ điển chung.
-2. Ưu tiên ID ổn định của nền tảng hoặc định danh được tổ chức cấp; không dùng địa chỉ IP làm ID duy nhất vì IP có thể thay đổi hoặc được tái sử dụng.
-3. Lưu các định danh thay thế như cloud resource ID, hostname, domain, repository URL và CMDB ID để đối chiếu.
-4. Áp dụng quy tắc hợp nhất có thể giải thích; dùng nhiều thuộc tính khi cần, chẳng hạn account + region + resource ID.
-5. Giữ lại nguồn và thời điểm của từng giá trị để truy ngược khi phát hiện sai lệch.
-6. Đưa các trường hợp không chắc chắn vào hàng đợi xác minh thay vì tự động hợp nhất.
+1. Standardize asset types, environments, regions, statuses, and organization names according to a common dictionary.
+2. Prefer stable platform IDs or organization-assigned identifiers; do not use IP addresses as unique IDs because IPs can change or be reused.
+3. Store alternate identifiers such as cloud resource ID, hostname, domain, repository URL, and CMDB ID for cross-referencing.
+4. Apply explainable matching rules; combine multiple attributes when needed, such as account + region + resource ID.
+5. Retain the source and timestamp of each value to trace back when discrepancies are found.
+6. Route uncertain cases to a verification queue instead of auto-merging them.
 
-Không nên hợp nhất chỉ vì hai tài sản cùng tên hoặc cùng IP. Một địa chỉ IP có thể phục vụ nhiều virtual host; một tên máy có thể được tái sử dụng sau khi tài sản cũ bị xóa. Hãy dùng định danh nền tảng, phạm vi và lịch sử quan sát để giảm nhầm lẫn.
+Do not merge two assets solely because they share a name or IP. One IP address can serve multiple virtual hosts; a hostname can be reused after an old asset is deleted. Use platform identifiers, scope, and observation history to reduce misidentification.
 
-## 8. Gắn inventory với exposure, dữ liệu và quan hệ phụ thuộc
+## 8. Linking inventory with exposure, data, and dependencies
 
-Inventory phục vụ attack surface cần mô tả nhiều hơn sự tồn tại của tài sản. Ba nhóm quan hệ đặc biệt hữu ích là khả năng tiếp cận, dữ liệu và phụ thuộc.
+An inventory for attack surface management needs to describe more than an asset's existence. Three relationship groups are especially useful: reachability, data, and dependencies.
 
-### Exposure và điểm vào
+### Exposure and entry points
 
-Ghi nhận tài sản được tiếp cận từ đâu và qua cơ chế nào: Internet, mạng nội bộ, VPN, private link, workload khác, danh tính người dùng, webhook, pipeline hoặc nhà cung cấp. Nếu có nhiều điểm vào, lưu từng điểm vào riêng hoặc liên kết đến danh mục endpoint. Phân biệt cấu hình mong muốn với trạng thái thực tế được quan sát.
+Record where an asset can be reached from and through which mechanism: Internet, internal network, VPN, private link, another workload, user identity, webhook, pipeline, or vendor. If there are multiple entry points, record each one separately or link to an endpoint catalog. Distinguish intended configuration from actual observed state.
 
-Không suy ra exposure chỉ từ tên subnet hoặc nhãn `internal`. Hãy đối chiếu route, firewall/security group, load balancer, DNS, listener, policy và nguồn có thể truy cập thực tế. Trạng thái “chưa xác định” là hợp lệ khi chưa đủ bằng chứng; đừng tự mặc định là private.
+Do not infer exposure solely from a subnet name or an `internal` label. Cross-check routes, firewalls/security groups, load balancers, DNS, listeners, policies, and actual reachable sources. An "unknown" status is valid when evidence is insufficient; do not default to private automatically.
 
-### Dữ liệu và mức độ quan trọng
+### Data and criticality
 
-Ghi nhận loại dữ liệu tài sản xử lý, lưu trữ hoặc truyền đi; mức phân loại; chủ dữ liệu; vị trí; yêu cầu lưu giữ và các nhóm được phép truy cập. Một tài sản có thể không lưu dữ liệu lâu dài nhưng vẫn xử lý dữ liệu nhạy cảm trong bộ nhớ hoặc truyền qua hàng đợi.
+Record the types of data an asset processes, stores, or transmits; classification level; data owner; location; retention requirements; and authorized access groups. An asset may not persist data long-term yet still handle sensitive data in memory or pass it through a queue.
 
-Mức độ quan trọng của tài sản nên phản ánh tác động đến hoạt động, khách hàng, nghĩa vụ pháp lý và khả năng phục hồi. Có thể dùng mức critical/high/medium/low nếu định nghĩa rõ tiêu chí và người phê duyệt. Không nên chỉ dựa vào kích thước tài nguyên, chi phí cloud hoặc nhãn do nhóm kỹ thuật tự đặt.
+Asset criticality should reflect impact on operations, customers, legal obligations, and resilience. Levels such as critical/high/medium/low can be used if criteria and approvers are clearly defined. Do not rely solely on resource size, cloud cost, or labels self-assigned by engineering teams.
 
-### Phụ thuộc và quan hệ tin cậy
+### Dependencies and trust relationships
 
-Ghi lại quan hệ gọi dịch vụ, đọc/ghi dữ liệu, phát hành artifact, giả lập danh tính, chia sẻ mạng và truy cập của nhà cung cấp. Các quan hệ này giúp trả lời: nếu tài sản A bị xâm nhập, nó có thể tác động đến B bằng quyền nào?
+Record service-to-service calls, data reads/writes, artifact publishing, identity impersonation/assumption, network sharing, and vendor access. These relationships help answer: if asset A is compromised, what permissions can it use to impact B?
 
-Ví dụ, API có thể phụ thuộc vào database, queue, workload identity và dịch vụ thanh toán. Pipeline có thể truy cập repository, package registry, secret manager và môi trường deploy. Một SaaS có thể được cấp quyền OAuth đọc dữ liệu người dùng hoặc nhận webhook từ hệ thống nội bộ. Những quan hệ này nên được mô hình hóa như liên kết có loại và phạm vi quyền, thay vì chỉ ghi chú tự do.
+For example, an API may depend on a database, a queue, a workload identity, and a payment service. A pipeline may access repositories, package registries, secrets managers, and deployment environments. A SaaS app may hold OAuth permissions to read user data or receive webhooks from internal systems. These relationships should be modeled as typed links with permission scopes rather than free-text notes.
 
-## 9. Quản lý vòng đời tài sản
+## 9. Managing the asset lifecycle
 
-Inventory cần theo sát vòng đời từ khi đề xuất đến khi ngừng sử dụng. Mỗi giai đoạn nên có sự kiện hoặc người chịu trách nhiệm cập nhật.
+The inventory needs to track the lifecycle from proposal through decommissioning. Each stage should have triggering events or responsible parties to keep it updated.
 
-| Giai đoạn | Việc cần thực hiện | Kết quả inventory |
+| Stage | Actions required | Inventory outcome |
 |---|---|---|
-| Đề xuất và phê duyệt | Xác định mục đích, owner, môi trường, dữ liệu, phụ thuộc và yêu cầu bảo mật | Bản ghi dự kiến, phạm vi và owner ban đầu |
-| Tạo và triển khai | Thu thập ID nền tảng, cấu hình, exposure, danh tính và vị trí | Bản ghi đang hoạt động, liên kết đến thành phần |
-| Vận hành | Đồng bộ thay đổi, quyền, dữ liệu, owner, trạng thái và phát hiện | Bản ghi cập nhật cùng lịch sử quan sát |
-| Thay đổi hoặc chuyển giao | Rà soát tác động, cập nhật owner, môi trường, phụ thuộc và quyền | Lịch sử thay đổi và owner mới |
-| Tạm dừng | Xác minh tài sản còn được truy cập hay có dữ liệu/credential tồn tại | Trạng thái tạm dừng và ngày xem xét |
-| Ngừng sử dụng | Xác nhận phụ thuộc, backup, dữ liệu, DNS, quyền, khóa và route đã xử lý | Trạng thái ngừng hoặc đã xóa, bằng chứng hoàn tất |
+| Proposal and approval | Define purpose, owner, environment, data, dependencies, and security requirements | Planned record, scope, and initial owner |
+| Creation and deployment | Collect platform ID, configuration, exposure, identities, and location | Active record, linked to components |
+| Operations | Sync changes, permissions, data, owner, status, and findings | Updated record with observation history |
+| Change or handover | Review impact, update owner, environment, dependencies, and permissions | Change history and new owner |
+| Suspension | Verify whether the asset is still accessed or if data/credentials remain | Suspended status and review date |
+| Decommissioning | Confirm dependencies, backups, data, DNS, permissions, keys, and routes are handled | Retired or deleted status, completion evidence |
 
-Không nên chuyển tài sản sang `retired` chỉ vì không thấy lưu lượng trong một khoảng ngắn. Cần xác minh với owner, kiểm tra phụ thuộc, backup, job định kỳ, tích hợp và yêu cầu khôi phục. Ngược lại, tài sản đã bị xóa khỏi cloud nhưng bản ghi DNS, credential hoặc quyền liên kết còn tồn tại vẫn có thể tạo ra rủi ro cần xử lý.
+Do not mark an asset as `retired` merely because no traffic was seen over a short period. Verify with the owner, and check dependencies, backups, scheduled jobs, integrations, and recovery requirements. Conversely, an asset deleted from the cloud whose DNS records, credentials, or linked permissions still exist can still pose risks that must be addressed.
 
-## 10. Duy trì độ mới và chất lượng dữ liệu
+## 10. Maintaining data freshness and quality
 
-Inventory thường suy giảm chất lượng theo thời gian nếu không có quy trình cập nhật. Owner thay đổi, tài sản được tạo ngoài luồng, domain hết hạn, quyền được cấp tạm thời nhưng không thu hồi và tài nguyên bị xóa mà danh mục không được cập nhật.
+Inventories typically degrade over time without an update process. Owners change, assets are provisioned out-of-band, domains expire, temporary permissions go unrevoked, and resources are deleted without updating the catalog.
 
-Nên kết hợp ba cách cập nhật:
+Combine three update methods:
 
-- **Theo sự kiện:** nhận thông báo khi tài sản được tạo, thay đổi cấu hình, cấp quyền, đổi owner hoặc bị xóa. Cách này phù hợp với cloud, IAM, Kubernetes và CI/CD.
-- **Đồng bộ định kỳ:** quét hoặc lấy inventory từ các nguồn có thẩm quyền theo lịch để phát hiện sự kiện bị bỏ lỡ và sai lệch.
-- **Xác nhận của owner:** yêu cầu owner rà soát định kỳ mục đích, dữ liệu, phụ thuộc, exposure và tính cần thiết của tài sản.
+- **Event-driven:** receive notifications when an asset is created, reconfigured, granted permissions, reassigned an owner, or deleted. This works well for cloud, IAM, Kubernetes, and CI/CD.
+- **Scheduled synchronization:** scan or pull inventories from authoritative sources on a schedule to catch missed events and drift.
+- **Owner attestation:** require owners to periodically confirm the asset's purpose, data, dependencies, exposure, and ongoing need.
 
-Chu kỳ rà soát nên dựa trên tốc độ thay đổi và mức độ quan trọng. Tài sản Internet-facing, đặc quyền hoặc xử lý dữ liệu nhạy cảm cần được theo dõi thường xuyên hơn tài sản ít quan trọng và ít thay đổi. Một quy trình có thể dùng sự kiện gần thời gian thực cho thay đổi exposure/IAM, đồng bộ hàng ngày cho cloud inventory và xác nhận owner theo quý; tần suất cụ thể cần phù hợp với quy mô và khả năng vận hành.
+Review frequency should be based on rate of change and criticality. Internet-facing, privileged, or sensitive-data assets require more frequent tracking than low-criticality, rarely changing assets. A process might use near-real-time events for exposure/IAM changes, daily sync for cloud inventory, and quarterly owner attestation; exact frequencies should match scale and operational capacity.
 
-### Các tiêu chí chất lượng
+### Quality criteria
 
-| Tiêu chí | Câu hỏi kiểm tra | Dấu hiệu dữ liệu kém |
+| Criterion | Check question | Signs of poor data |
 |---|---|---|
-| Đầy đủ | Có những account, domain, môi trường hoặc nhóm tài sản nào chưa được thu thập? | Nguồn quan trọng chưa kết nối, nhiều tài sản không có bản ghi |
-| Chính xác | Giá trị có khớp với trạng thái thực tế và nguồn có thẩm quyền không? | Sai owner, exposure hoặc trạng thái |
-| Duy nhất | Một tài sản có bị tạo nhiều bản ghi không? | Bản ghi trùng, ID không ổn định |
-| Kịp thời | Dữ liệu được quan sát lần cuối khi nào? | Tài sản production có dữ liệu quá cũ |
-| Có trách nhiệm | Ai xác nhận và xử lý bản ghi? | Owner trống, nhóm không còn hoạt động |
-| Có thể truy vết | Giá trị đến từ nguồn và thời điểm nào? | Không biết vì sao dữ liệu được ghi hoặc thay đổi |
-| Có liên kết | Tài sản kết nối với dịch vụ, dữ liệu và danh tính nào? | Bản ghi cô lập, không thể dựng quan hệ |
+| Completeness | Which accounts, domains, environments, or asset groups have not been collected? | Critical sources disconnected, many assets lacking records |
+| Accuracy | Do values match actual state and authoritative sources? | Wrong owner, exposure, or status |
+| Uniqueness | Is a single asset represented by multiple records? | Duplicate records, unstable IDs |
+| Timeliness | When was the data last observed? | Production assets with stale data |
+| Accountability | Who verifies and acts on the record? | Blank owner, inactive team |
+| Traceability | Which source and timestamp did each value come from? | Unclear why data was written or changed |
+| Connectivity | Which services, data, and identities does the asset connect to? | Isolated records, unable to map relationships |
 
-Một bản ghi thiếu một trường tùy chọn không nhất thiết là lỗi. Chất lượng cần được đánh giá theo loại tài sản và mục đích sử dụng. Ví dụ, không có trường certificate expiry là bình thường với một repository; không có owner hoặc trạng thái cho một API production thì cần xử lý.
+A record missing an optional field is not necessarily an error. Quality should be evaluated by asset type and intended use. For example, lacking a certificate expiry field is normal for a repository; lacking an owner or status for a production API requires action.
 
-## 11. Tự động hóa discovery và đối soát
+## 11. Automating discovery and reconciliation
 
-Tự động hóa giúp giảm khoảng trống giữa trạng thái thực tế và danh mục. Có thể xây dựng luồng xử lý tổng quát như sau:
+Automation helps close the gap between actual state and the catalog. A general processing flow can be built as follows:
 
 ```mermaid
 flowchart TD
-    S[Cloud, DNS, IAM, CMDB, CI/CD, SaaS] --> C[Thu thập theo lịch và sự kiện]
-    C --> N[Chuẩn hóa định danh và trường dữ liệu]
-    N --> M[Đối chiếu và hợp nhất bản ghi]
-    M --> Q{Đủ tin cậy?}
-    Q -->|Có| I[Inventory tài sản cập nhật]
-    Q -->|Không| R[Hàng đợi xác minh]
-    I --> G[Liên kết owner, exposure, dữ liệu, phụ thuộc]
-    G --> P[Đánh giá rủi ro và giao xử lý]
-    R --> O[Owner hoặc nhóm quản trị xác nhận]
+    S[Cloud, DNS, IAM, CMDB, CI/CD, SaaS] --> C[Scheduled and event-driven collection]
+    C --> N[Normalize identifiers and data fields]
+    N --> M[Match and reconcile records]
+    M --> Q{Sufficient confidence?}
+    Q -->|Yes| I[Updated asset inventory]
+    Q -->|No| R[Verification queue]
+    I --> G[Link owner, exposure, data, dependencies]
+    G --> P[Assess risk and assign remediation]
+    R --> O[Owner or governance team confirms]
     O --> I
 ```
 
-Một pipeline discovery nên thực hiện các bước:
+A discovery pipeline should perform these steps:
 
-1. Kết nối nguồn bằng quyền chỉ đọc tối thiểu cần thiết; ghi lại phạm vi account, project, tenant và thời điểm đồng bộ.
-2. Lấy dữ liệu theo API hoặc sự kiện chính thức, xử lý phân trang, giới hạn tốc độ và lỗi truy cập.
-3. Chuẩn hóa trường, định danh, thời gian và trạng thái.
-4. Đối chiếu với bản ghi hiện có; phân biệt tài sản mới, tài sản thay đổi, tài sản mất dấu và tài sản đã xóa.
-5. Áp dụng quy tắc chất lượng; chuyển trường hợp xung đột hoặc độ tin cậy thấp sang hàng đợi xác minh.
-6. Cập nhật inventory và lưu lịch sử thay đổi có thể truy vết.
-7. Phát cảnh báo khi có thay đổi quan trọng như endpoint mới công khai, quyền đặc quyền mới hoặc tài sản quan trọng mất owner.
+1. Connect to sources using minimum required read-only permissions; record account, project, tenant scope, and sync timestamp.
+2. Fetch data via official APIs or events, handling pagination, rate limits, and access errors.
+3. Normalize fields, identifiers, timestamps, and statuses.
+4. Reconcile against existing records; distinguish new assets, modified assets, missing/unseen assets, and deleted assets.
+5. Apply quality rules; route conflicts or low-confidence cases to a verification queue.
+6. Update the inventory and preserve a traceable change history.
+7. Alert on critical changes such as newly exposed public endpoints, new privileged permissions, or critical assets losing their owner.
 
-Tự động hóa không nên âm thầm xóa bản ghi chỉ vì một lần đồng bộ thất bại hoặc API nguồn tạm thời không truy cập được. Hãy phân biệt “không tìm thấy trong lần quét này” với “đã xác nhận bị xóa”. Có thể cần nhiều lần xác nhận, sự kiện xóa có thẩm quyền hoặc xác minh owner trước khi đổi trạng thái.
+Automation should not silently delete records simply because a single sync failed or a source API was temporarily unreachable. Distinguish "not found in this scan" from "confirmed deleted." Multiple confirmations, an authoritative deletion event, or owner verification may be needed before changing status.
 
-## 12. Ưu tiên xử lý khoảng trống trong inventory
+## 12. Prioritizing inventory gaps
 
-Khi inventory phát hiện hàng nghìn tài sản, không thể xử lý mọi thiếu sót cùng lúc. Ưu tiên theo khả năng tạo rủi ro và tầm quan trọng của tài sản.
+When an inventory discovers thousands of assets, not every gap can be fixed at once. Prioritize by risk potential and asset criticality.
 
-Những trường hợp nên được xem xét sớm gồm:
+Cases that warrant early attention include:
 
-- Tài sản công khai nhưng chưa có owner hoặc chưa được phê duyệt.
-- Tài sản production xử lý dữ liệu nhạy cảm nhưng thiếu phân loại hoặc thông tin truy cập.
-- Danh tính đặc quyền, credential hoặc workload identity không có owner rõ ràng.
-- Tài sản có quyền truy cập rộng đến nhiều account, tenant, bucket hoặc hệ thống.
-- Repository, runner, package hoặc artifact có khả năng triển khai vào production nhưng chưa rõ người chịu trách nhiệm.
-- Tài sản bên thứ ba nhận dữ liệu hoặc có quyền truy cập nhưng chưa có đầu mối quản lý.
-- Tài sản không được quan sát trong thời gian dài nhưng vẫn còn DNS, route, quyền hoặc credential liên quan.
+- Publicly exposed assets without an owner or approval.
+- Production assets handling sensitive data that lack classification or access details.
+- Privileged identities, credentials, or workload identities without a clear owner.
+- Assets with broad access across multiple accounts, tenants, buckets, or systems.
+- Repositories, runners, packages, or artifacts capable of deploying to production without clear accountability.
+- Third-party assets receiving data or holding access permissions without a managing point of contact.
+- Assets not observed for a long time that still have associated DNS, routes, permissions, or credentials.
 
-Một ma trận ưu tiên đơn giản có thể kết hợp mức phơi lộ, độ nhạy dữ liệu, quyền hiệu lực, mức quan trọng và độ tin cậy của thông tin. Ví dụ, một API public có owner rõ ràng vẫn cần được kiểm tra bảo mật; một storage public chứa dữ liệu nhạy cảm và không có owner cần được xử lý khẩn cấp hơn. Đừng để điểm completeness tổng thể che khuất một tài sản đơn lẻ có hậu quả lớn.
+A simple prioritization matrix can combine exposure, data sensitivity, effective permissions, criticality, and data confidence. For example, a public API with a clear owner still needs security checks; a public storage bucket holding sensitive data with no owner requires more urgent handling. Do not let an overall completeness score obscure a single high-impact asset.
 
-## 13. Chỉ số theo dõi hiệu quả inventory
+## 13. Metrics for tracking inventory effectiveness
 
-Chỉ số nên giúp đội ngũ biết inventory có đáng tin và có hỗ trợ xử lý rủi ro hay không.
+Metrics should help teams understand whether the inventory is trustworthy and supports risk remediation.
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Tỷ lệ account/project/tenant trong phạm vi đã kết nối | Đo độ bao phủ của nguồn discovery |
-| Tỷ lệ tài sản quan trọng có owner hợp lệ | Đo mức độ rõ ràng của trách nhiệm |
-| Tỷ lệ tài sản có exposure và trạng thái được xác minh | Đo khả năng hiểu điểm tiếp cận |
-| Tỷ lệ tài sản có nguồn và thời điểm quan sát mới | Đo độ mới của dữ liệu |
-| Tỷ lệ bản ghi trùng hoặc xung đột | Đo chất lượng chuẩn hóa và hợp nhất |
-| Số tài sản chưa rõ owner hoặc mục đích | Cho biết lượng tài sản cần xác minh |
-| Thời gian từ khi phát hiện đến khi có owner | Đo tốc độ gán trách nhiệm |
-| Thời gian cập nhật inventory sau thay đổi quan trọng | Đo độ trễ đồng bộ |
-| Số tài sản ngừng sử dụng còn quyền hoặc endpoint | Phát hiện rủi ro tồn dư sau khi decommission |
+| Percentage of in-scope accounts/projects/tenants connected | Measures discovery source coverage |
+| Percentage of critical assets with a valid owner | Measures accountability clarity |
+| Percentage of assets with verified exposure and status | Measures visibility into reachability |
+| Percentage of assets with recent source and observation timestamps | Measures data freshness |
+| Rate of duplicate or conflicting records | Measures normalization and reconciliation quality |
+| Number of assets with unknown owner or purpose | Indicates backlog needing verification |
+| Time from discovery to owner assignment | Measures accountability assignment speed |
+| Time to update inventory after critical changes | Measures synchronization latency |
+| Number of retired assets with remaining permissions or endpoints | Detects residual risk after decommissioning |
 
-Mỗi chỉ số cần có mẫu số, phạm vi và định nghĩa rõ. Ví dụ, tỷ lệ owner không nên tính các bản ghi đã xác nhận bị xóa; “owner hợp lệ” cần xác định là cá nhân, nhóm hay hệ thống tiếp nhận có trách nhiệm. Theo dõi xu hướng theo thời gian hữu ích hơn một con số tại một thời điểm.
+Each metric needs a clearly defined denominator, scope, and definition. For instance, owner coverage should exclude confirmed deleted records; "valid owner" must specify whether an individual, team, or accountable intake system qualifies. Tracking trends over time is more useful than a single point-in-time number.
 
-## 14. Ví dụ thực hành: tìm tài sản cloud không có owner
+## 14. Practical example: finding an unowned cloud asset
 
-Một nhóm bảo mật nhận cảnh báo rằng có một storage bucket trong production cho phép truy cập từ một mạng rộng hơn dự kiến. Tên bucket không xuất hiện trong CMDB. Nhóm dùng inventory cloud để lấy resource ID, account, region, policy, thời điểm tạo và các danh tính có quyền. Sau đó đối chiếu với tag, IaC repository, log triển khai và danh sách dịch vụ để tìm owner.
+A security team receives an alert that a storage bucket in production allows access from a broader network than expected. The bucket name does not appear in the CMDB. The team uses the cloud inventory to retrieve the resource ID, account, region, policy, creation timestamp, and identities with access. They then cross-reference tags, IaC repositories, deployment logs, and service lists to find the owner.
 
-Kết quả cho thấy bucket được tạo bởi một pipeline cũ, phục vụ một báo cáo nội bộ đã ngừng phát triển. Bucket vẫn chứa bản sao dữ liệu và một service account cũ còn quyền đọc. Nhóm xác minh với đơn vị nghiệp vụ rằng báo cáo không còn cần thiết, kiểm tra yêu cầu lưu giữ dữ liệu, rồi phối hợp với owner dữ liệu và vận hành để xử lý.
+The investigation shows the bucket was created by an old pipeline serving a discontinued internal report. The bucket still contains a copy of the data, and an old service account still holds read access. The team confirms with the business unit that the report is no longer needed, checks data retention requirements, and coordinates with the data owner and operations to remediate.
 
-| Phát hiện | Cách inventory hỗ trợ | Kết quả cần ghi nhận |
+| Finding | How the inventory helps | Outcome to record |
 |---|---|---|
-| Bucket không có trong CMDB | Đối chiếu cloud resource ID với các nguồn khác và ghi nhận nguồn phát hiện | Bản ghi mới cùng trạng thái chưa rõ owner |
-| Tag và IaC chỉ ra pipeline cũ | Liên kết bucket với repository, pipeline và lịch sử triển khai | Phụ thuộc và nguồn tạo tài sản |
-| Dữ liệu còn tồn tại | Gắn data owner, phân loại và yêu cầu lưu giữ | Quyết định lưu trữ, di chuyển hoặc xóa |
-| Service account còn quyền đọc | Liên kết danh tính với bucket và xác minh quyền hiệu lực | Quyền cần thu hồi hoặc giới hạn |
-| Dịch vụ đã ngừng | Xác nhận với business owner và kiểm tra phụ thuộc | Trạng thái vòng đời và bằng chứng decommission |
+| Bucket missing from CMDB | Cross-reference cloud resource ID with other sources and record discovery source | New record with owner-unknown status |
+| Tags and IaC point to old pipeline | Link bucket with repository, pipeline, and deployment history | Dependencies and asset creation source |
+| Data still exists | Attach data owner, classification, and retention requirements | Decision to archive, migrate, or delete |
+| Service account still has read access | Link identity to bucket and verify effective permissions | Permissions to revoke or restrict |
+| Service discontinued | Confirm with business owner and check dependencies | Lifecycle status and decommission evidence |
 
-Sau khi xử lý, inventory cần cập nhật trạng thái bucket, service account, pipeline và các quan hệ liên quan. Cảnh báo khi tạo bucket mới hoặc cấp quyền public nên được kết nối với quy trình phê duyệt để phát hiện trường hợp tương tự sớm hơn.
+After remediation, the inventory must update the status of the bucket, service account, pipeline, and related links. Alerts on new bucket creation or public permission grants should connect to the approval workflow to catch similar cases earlier.
 
-## 15. Sai lầm thường gặp
+## 15. Common mistakes
 
-- **Chỉ kiểm kê máy chủ:** bỏ qua API, danh tính, dữ liệu, SaaS, pipeline và dependency.
-- **Xem CMDB là nguồn duy nhất:** dữ liệu thủ công có thể chậm hơn cloud hoặc hệ thống đang chạy.
-- **Dùng IP hoặc hostname làm định danh duy nhất:** địa chỉ có thể thay đổi, tái sử dụng hoặc đại diện cho nhiều dịch vụ.
-- **Không lưu nguồn và thời điểm quan sát:** không thể đánh giá dữ liệu cũ hay giải thích vì sao bản ghi thay đổi.
-- **Gán owner theo người tạo tài nguyên:** người tạo có thể đã chuyển nhóm hoặc không còn chịu trách nhiệm.
-- **Coi tài sản không hoạt động là đã ngừng:** job định kỳ, backup, DNS, credential hoặc phụ thuộc vẫn có thể tồn tại.
-- **Đồng bộ thất bại rồi xóa bản ghi:** lỗi API hoặc thiếu quyền truy cập không phải bằng chứng tài sản đã biến mất.
-- **Thu thập secret trong inventory:** làm tăng rủi ro rò rỉ; chỉ lưu tham chiếu đến secret manager khi cần.
-- **Đo completeness mà không xem rủi ro:** một số ít tài sản quan trọng bị bỏ sót có thể nghiêm trọng hơn nhiều bản ghi ít giá trị còn thiếu.
+- **Inventorying only servers:** overlooking APIs, identities, data, SaaS, pipelines, and dependencies.
+- **Treating the CMDB as the sole source:** manual data can lag behind the cloud or live running systems.
+- **Using IP or hostname as the sole identifier:** addresses can change, be reused, or represent multiple services.
+- **Not storing source and observation timestamp:** makes it impossible to judge data staleness or explain why a record changed.
+- **Assigning owner by resource creator:** the creator may have changed teams or no longer be accountable.
+- **Assuming inactive assets are retired:** scheduled jobs, backups, DNS, credentials, or dependencies may still exist.
+- **Deleting records after a failed sync:** API errors or missing access permissions are not proof that an asset has disappeared.
+- **Storing secrets in the inventory:** increases leakage risk; store only references to the secrets manager when needed.
+- **Measuring completeness without considering risk:** a few missed critical assets can be far more severe than many missing low-value records.
 
-## 16. Checklist triển khai inventory tài sản
+## 16. Asset inventory implementation checklist
 
-- [ ] Xác định tổ chức, account, project, tenant, region và môi trường nằm trong phạm vi.
-- [ ] Liệt kê nhóm tài sản cần quản lý: ứng dụng, API, cloud, mạng, danh tính, dữ liệu, CI/CD, SaaS và bên thứ ba.
-- [ ] Chọn nguồn dữ liệu phù hợp và xác định nguồn có thẩm quyền cho từng trường.
-- [ ] Chuẩn hóa asset ID, loại tài sản, trạng thái, môi trường, thời gian và tên owner.
-- [ ] Phân biệt business owner, technical owner, operations owner và data owner khi cần.
-- [ ] Ghi exposure, điểm vào, dữ liệu, mức quan trọng và quyền hiệu lực cho tài sản phù hợp.
-- [ ] Liên kết tài sản với dịch vụ, danh tính, dữ liệu, pipeline và nhà cung cấp phụ thuộc.
-- [ ] Có quy trình tạo, thay đổi, chuyển giao, tạm dừng và ngừng tài sản.
-- [ ] Đối soát dữ liệu theo sự kiện và định kỳ; không coi lỗi đồng bộ là bằng chứng xóa.
-- [ ] Có hàng đợi xác minh cho tài sản trùng, xung đột, thiếu owner hoặc không rõ mục đích.
-- [ ] Theo dõi độ bao phủ, độ mới, độ chính xác, owner và thời gian xử lý.
-- [ ] Dùng inventory để ưu tiên rà soát exposure, quyền và đường tấn công.
+- [ ] Define organizations, accounts, projects, tenants, regions, and environments in scope.
+- [ ] List asset categories to manage: applications, APIs, cloud, networks, identities, data, CI/CD, SaaS, and third parties.
+- [ ] Select appropriate data sources and designate the authoritative source for each field.
+- [ ] Standardize asset IDs, asset types, statuses, environments, timestamps, and owner names.
+- [ ] Distinguish business owner, technical owner, operations owner, and data owner when needed.
+- [ ] Record exposure, entry points, data, criticality, and effective permissions for appropriate assets.
+- [ ] Link assets to dependent services, identities, data, pipelines, and vendors.
+- [ ] Establish processes for creating, modifying, handing over, suspending, and retiring assets.
+- [ ] Reconcile data via events and schedules; do not treat sync errors as proof of deletion.
+- [ ] Maintain a verification queue for duplicate, conflicting, unowned, or unclear-purpose assets.
+- [ ] Track coverage, freshness, accuracy, ownership, and time to remediate.
+- [ ] Use the inventory to prioritize reviews of exposure, permissions, and attack paths.
 
-Inventory tài sản là nền móng vận hành cho quản lý attack surface. Khi tài sản có định danh ổn định, nguồn dữ liệu rõ ràng, owner chịu trách nhiệm, trạng thái vòng đời và quan hệ phụ thuộc được cập nhật, nhóm bảo mật có thể xác định phạm vi thực tế, phát hiện tài sản bị bỏ quên và tập trung gia cố vào những nơi có khả năng gây tác động lớn.
+Asset inventory is the operational foundation for attack surface management. When assets have stable identifiers, clear data sources, accountable owners, and up-to-date lifecycle statuses and dependency relationships, security teams can define true scope, uncover forgotten assets, and focus hardening where the potential impact is greatest.

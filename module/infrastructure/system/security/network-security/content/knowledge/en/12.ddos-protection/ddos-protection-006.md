@@ -1,420 +1,420 @@
-# DNS amplification: cơ chế phản xạ lưu lượng và thiết kế phòng vệ DDoS
+# DNS amplification: traffic reflection mechanics and DDoS defense design
 
-## 1. DNS amplification là gì?
+## 1. What is DNS amplification?
 
-**DNS amplification** là một dạng **Distributed Denial of Service (DDoS)** trong đó hệ thống DNS bị lợi dụng để tạo lượng lưu lượng **phản hồi lớn hơn yêu cầu kích hoạt**, khiến một hệ thống đích nhận quá nhiều dữ liệu và suy giảm tính sẵn sàng. Dạng thường gặp là **DNS reflection/amplification**: tác nhân xấu không cần gửi tất cả lưu lượng trực tiếp đến nạn nhân; thay vào đó, các máy chủ DNS trả phản hồi về **địa chỉ IP nguồn bị giả mạo**.
+**DNS amplification** is a form of **Distributed Denial of Service (DDoS)** in which DNS infrastructure is abused to generate **reply volumes much larger than the triggering requests**, overwhelming a target system with excess data and degrading availability. The common pattern is **DNS reflection/amplification**: threat actors do not send all traffic directly to the victim; instead, DNS servers return responses to a **spoofed source IP address**.
 
-Để hiểu đúng, cần tách hai khái niệm:
+To understand it accurately, separate two concepts:
 
-- **Reflection (phản xạ):** lưu lượng phản hồi từ một máy chủ trung gian đi tới nạn nhân thay vì người gửi yêu cầu thật. Trong trường hợp dựa trên UDP, điều này có thể xảy ra khi mạng nguồn cho phép **giả mạo địa chỉ IP nguồn** (*IP source address spoofing*).
-- **Amplification (khuếch đại):** kích thước hoặc khối lượng phản hồi lớn hơn kích thước/khối lượng yêu cầu mà bên gây hại phải gửi, tạo ra bất đối xứng tài nguyên.
+- **Reflection:** response traffic from an intermediate server is directed to the victim instead of the true requester. Over UDP, this happens when the originating network permits **IP source address spoofing**.
+- **Amplification:** the size or volume of the reply exceeds the size or volume of the request sent by the attacker, creating resource asymmetry.
 
-Hai khái niệm thường đi cùng nhau nhưng **không đồng nhất**. Một hệ thống DNS có thể bị flood trực tiếp mà không có phản xạ; một phản hồi DNS có thể bị gửi sai đích do spoofing nhưng hệ số khuếch đại không lớn. **DNS amplification DDoS** thường kết hợp phản xạ, khuếch đại và nhiều nguồn DNS nhằm gây áp lực lên băng thông hoặc hệ thống xử lý gói tin.
+These two phenomena often appear together yet are **not identical**. A DNS service can be flooded directly without reflection; conversely, DNS replies can be reflected via spoofing with minimal amplification. **DNS amplification DDoS** typically combines reflection, amplification, and numerous DNS responders to overwhelm link bandwidth or packet-processing capacity.
 
-### Mục tiêu bảo mật bị ảnh hưởng
+### Security objective impacted
 
-Trong bộ ba **CIA** (*Confidentiality, Integrity, Availability*), loại tấn công này chủ yếu đe dọa **Availability — tính sẵn sàng**. Một dịch vụ có TLS, xác thực người dùng và dữ liệu được mã hóa vẫn có thể ngừng hoạt động nếu đường kết nối mạng của nó bị bão hòa.
+Within the **CIA** triad (*Confidentiality, Integrity, Availability*), this attack primarily threatens **Availability**. A service protected by TLS, user authentication, and encrypted data still goes offline if its network link saturates.
 
-**Ví dụ:** website vẫn hoạt động trên máy chủ và CPU chưa đầy, nhưng uplink phía trước firewall đang nhận lượng lớn UDP phản hồi DNS không liên quan đến ứng dụng. Người dùng hợp lệ có thể không tải được trang vì gói tin bị mất hoặc độ trễ tăng. Tình huống này đòi hỏi kiểm soát **ở upstream/ISP hoặc nhà cung cấp chống DDoS**, chứ không chỉ thêm tài nguyên xử lý web.
+**Example:** a web server remains healthy with low CPU utilization, yet the uplink ahead of the firewall is flooded with unsolicited UDP DNS responses unrelated to the web application. Legitimate users fail to load pages due to packet loss and rising latency. Resolving this demands controls **at the upstream/ISP or DDoS mitigation provider**, not extra web server capacity.
 
-## 2. Những kiến thức DNS cần có
+## 2. Essential DNS background
 
-**Domain Name System (DNS)** ánh xạ tên miền sang bản ghi dữ liệu như địa chỉ IPv4/IPv6 và những thông tin phục vụ vận hành. DNS có nhiều vai trò khác nhau, không phải máy chủ nào cũng cho phép mọi người sử dụng như nhau.
+The **Domain Name System (DNS)** maps domain names to resource records such as IPv4/IPv6 addresses and operational metadata. DNS servers serve distinct roles and do not grant uniform access to everyone.
 
-| Thành phần | Vai trò điển hình | Ý nghĩa trong đánh giá nguy cơ |
+| Component | Typical role | Risk-assessment significance |
 |---|---|---|
-| **Stub resolver** | thành phần trên thiết bị người dùng gửi truy vấn đến resolver đã cấu hình | nguồn yêu cầu hợp lệ thường thấy ở client |
-| **Recursive resolver** | truy vấn thay client, dùng cache và trả kết quả phân giải | nếu mở recursion cho Internet không có nhu cầu, có thể bị lạm dụng |
-| **Authoritative DNS server** | trả lời dữ liệu có thẩm quyền cho các zone được phục vụ | phải trả lời truy vấn công khai cho domain public; có thể bị lợi dụng như reflector |
-| **Forwarder** | chuyển truy vấn tới upstream resolver | quyền truy vấn và năng lực upstream ảnh hưởng đến lạm dụng |
-| **DNS cache** | giữ kết quả theo TTL để giảm truy vấn lặp lại | giúp giảm tải, nhưng không ngăn mọi phản hồi bị phản xạ |
-| **DNS over UDP** | truy vấn/phản hồi theo datagram, thường dùng UDP/53 | không có bước bắt tay xác nhận nguồn tương tự TCP |
-| **DNS over TCP** | luồng DNS qua TCP, thường TCP/53 | cần hỗ trợ đúng; thiết lập kết nối giúp giảm khả năng phản xạ kiểu UDP giả nguồn |
-| **DoT/DoH** | DNS mã hóa qua TLS/HTTPS theo thiết kế giao thức | bảo vệ một số thông tin truy vấn, không tự xử lý mọi hình thức DoS |
+| **Stub resolver** | Client-side component sending queries to a configured resolver | Typical legitimate client query origin |
+| **Recursive resolver** | Resolves names on behalf of clients using caching | If open to arbitrary Internet recursion, risks abuse |
+| **Authoritative DNS server** | Provides authoritative answers for hosted zones | Must answer public queries for public domains; can be abused as a reflector |
+| **Forwarder** | Forwards queries to an upstream resolver | Query access controls and upstream capacity affect abuse risk |
+| **DNS cache** | Caches records per TTL to reduce repeated lookups | Reduces backend load, yet does not stop reflected responses |
+| **DNS over UDP** | Datagram queries/responses, typically UDP/53 | Lacks a TCP-style connection handshake verifying the source |
+| **DNS over TCP** | DNS over TCP streams, typically TCP/53 | Needs proper support; handshakes curb UDP-style spoofed reflection |
+| **DoT/DoH** | Encrypted DNS over TLS/HTTPS per specification | Protects query privacy, does not automatically prevent all DoS |
 
-DNS không chỉ có bản ghi `A` và `AAAA`:
+DNS carries far more than `A` and `AAAA` records:
 
-- `NS` xác định nameserver của zone.
-- `MX` chứa thông tin máy chủ nhận thư.
-- `TXT` mang dữ liệu dạng văn bản theo nhiều ứng dụng khác nhau.
-- `CNAME` tạo bí danh.
-- `DNSKEY`, `DS`, `RRSIG` và một số loại bản ghi khác hỗ trợ **DNSSEC**.
+- `NS` identifies authoritative nameservers for a zone.
+- `MX` specifies mail exchange servers.
+- `TXT` carries text data used across various protocols and verifications.
+- `CNAME` defines canonical name aliases.
+- `DNSKEY`, `DS`, `RRSIG`, and related records support **DNSSEC**.
 
-Kích thước thông điệp DNS thay đổi theo loại truy vấn, số lượng bản ghi trong câu trả lời, EDNS(0), chữ ký DNSSEC và cách máy chủ thực hiện phản hồi. **Không phải truy vấn DNS nào cũng tạo phản hồi lớn.**
+DNS message sizes vary by query type, record counts in the answer, EDNS(0), DNSSEC signatures, and server response behavior. **Not every DNS query produces a large response.**
 
-### 2.1. Vì sao UDP có liên quan?
+### 2.1. Why UDP is involved
 
-Truy vấn DNS truyền thống có thể sử dụng UDP vì overhead nhỏ và xử lý thuận tiện. UDP **không thiết lập phiên bằng một cơ chế bắt tay bắt buộc** trước khi chuyển datagram. Vì thế, nếu một mạng cho phép gói tin với **source IP giả mạo** thoát ra Internet, máy chủ DNS nhận gói có thể trả lời tới địa chỉ IP đã bị giả mạo.
+Traditional DNS queries favor UDP for low overhead and fast handling. UDP **does not establish a session via a mandatory handshake** prior to sending datagrams. Consequently, if a network lets packets carrying a **spoofed source IP** egress to the Internet, a DNS server receiving the packet sends its reply toward that spoofed IP.
 
-Máy chủ DNS thường không thể chỉ nhìn một datagram UDP mà biết chắc nguồn IP là người thực sự phát sinh yêu cầu. Đây là lý do lọc địa chỉ nguồn ở **mạng xuất phát** đóng vai trò then chốt. Tuy nhiên, UDP không phải “giao thức độc hại”; phần lớn hoạt động DNS hợp lệ vẫn cần được phục vụ ổn định.
+A DNS server generally cannot tell from one isolated UDP datagram whether the source IP belongs to the actual sender. This is why source-address filtering at the **originating network** is critical. Still, UDP is not an "inherently malicious protocol"; most legitimate DNS resolution relies on it smoothly.
 
-## 3. Mô hình DNS reflection/amplification
+## 3. DNS reflection/amplification model
 
-Sơ đồ **khái niệm** dưới đây mô tả mối quan hệ giữa bên phát sinh lưu lượng có nguồn bị giả mạo, hệ thống DNS trung gian và hệ thống chịu ảnh hưởng. Đây là mô hình phân tích phòng thủ, **không phải hướng dẫn tạo lưu lượng tấn công**.
+The **conceptual** diagram below shows the relationship between spoofed traffic emitters, intermediate DNS servers, and the impacted target. This is a defensive analysis model, **not instructions for generating attack traffic**.
 
 ```mermaid
 flowchart LR
-    A["Nguồn lưu lượng giả mạo IP"] -->|"Yêu cầu DNS có địa chỉ nguồn không xác thực"| R1["DNS server A"]
-    A -->|"Yêu cầu tương tự"| R2["DNS server B"]
-    A -->|"Yêu cầu tương tự"| R3["DNS server C"]
-    R1 -->|"Phản hồi DNS"| V["Mạng / dịch vụ bị ảnh hưởng"]
-    R2 -->|"Phản hồi DNS"| V
-    R3 -->|"Phản hồi DNS"| V
-    ISP["Mạng nguồn triển khai source validation"] -. "Giảm khả năng giả mạo IP" .-> A
-    PRO["ISP / DDoS scrubbing / CDN"] -. "Giảm tải ở thượng nguồn" .-> V
+    A["Spoofed-IP traffic source"] -->|"DNS query with unverified source IP"| R1["DNS server A"]
+    A -->|"Similar query"| R2["DNS server B"]
+    A -->|"Similar query"| R3["DNS server C"]
+    R1 -->|"DNS response"| V["Impacted network / service"]
+    R2 -->|"DNS response"| V
+    R3 -->|"DNS response"| V
+    ISP["Originating network running source validation"] -. "Curbs IP spoofing" .-> A
+    PRO["ISP / DDoS scrubbing / CDN"] -. "Sheds load upstream" .-> V
 ```
 
-Một cách diễn giải theo vai trò:
+Role breakdown:
 
-1. **Nguồn phát sinh:** nơi tạo gói tin có địa chỉ nguồn không phản ánh đúng nơi gửi; khâu phòng thủ quan trọng là kiểm soát **source address validation** tại mạng này.
-2. **DNS reflector:** server DNS trả phản hồi cho địa chỉ nguồn xuất hiện trong datagram đã nhận; có thể là resolver cấu hình không phù hợp hoặc authoritative server công khai.
-3. **Nạn nhân:** địa chỉ hoặc mạng nhận các phản hồi DNS không phải do ứng dụng của mình yêu cầu.
-4. **Đường truyền trung gian:** các nhà mạng, gateway và điểm giảm thiểu DDoS mà lưu lượng đi qua.
+1. **Originating source:** generates packets bearing a source IP that does not match the true sender; primary defense is **source address validation** at this network.
+2. **DNS reflector:** replies to the source IP inside the received datagram; may be a misconfigured resolver or a public authoritative server.
+3. **Victim:** the IP or network receiving unsolicited DNS responses not initiated by its own applications.
+4. **Intermediate transit:** carriers, gateways, and DDoS scrubbing tiers traversed by the traffic.
 
-Ở mô hình trên, nạn nhân có thể không vận hành dịch vụ DNS. Một website chỉ phục vụ HTTPS cũng có thể là đích của lưu lượng UDP phản xạ.
+In this model, the victim does not need to operate a DNS service. An HTTPS-only website can still be the target of reflected UDP DNS traffic.
 
-### 3.1. Khác biệt so với truy vấn DNS hợp lệ
+### 3.1. Differences from legitimate DNS queries
 
-Khi một máy khách thật gửi yêu cầu phân giải tên, nó thường có **ngữ cảnh truy vấn** ở resolver/client và mong phản hồi tương ứng. Với phản xạ:
+When a genuine client requests resolution, the client/resolver holds **query context** and expects a matching reply. In reflection:
 
-- Thiết bị hoặc mạng đích có thể **không có yêu cầu DNS tương ứng**.
-- Lưu lượng inbound chứa nhiều phản hồi DNS từ nhiều địa chỉ máy chủ khác nhau.
-- Các đặc tính lưu lượng phản hồi, thời điểm và khối lượng không khớp với mức sử dụng DNS bình thường.
-- Phản hồi có thể được gửi về cổng hoặc IP mà ứng dụng đang bị ảnh hưởng **không sử dụng cho một phiên DNS hợp lệ**.
+- The target host or network often has **no matching outbound DNS query**.
+- Inbound traffic carries high volumes of DNS responses from diverse DNS server IPs.
+- Response characteristics, timing, and volume diverge sharply from normal DNS usage.
+- Replies may hit ports or IPs that the affected application **never uses for legitimate DNS**.
 
-Không nên dùng một dấu hiệu duy nhất để kết luận. DNS resolver hợp lệ cũng có thể nhận rất nhiều phản hồi trong giờ cao điểm, mạng sử dụng NAT có thể khiến log khó ghép phiên, và có những dịch vụ nội bộ thực sự cần nhận DNS traffic. Phải đối chiếu với **request history, flow metadata, cấu hình resolver và baseline**.
+Never conclude from a single indicator. Busy legitimate resolvers also receive heavy response volumes during peaks, NAT complicates session correlation, and some internal services legitimately receive DNS traffic. Correlate **request history, flow metadata, resolver configs, and baselines**.
 
-## 4. Hệ số khuếch đại: đo thế nào cho đúng?
+## 4. Amplification factor: measuring accurately
 
-**Amplification factor (AF)** là tỷ lệ phản hồi so với yêu cầu, nhưng phải ghi rõ **đang đo byte ở lớp nào**. Một định nghĩa đơn giản khi phân tích DNS:
+**Amplification factor (AF)** is the ratio of response to request size, and must always specify **which protocol layer's bytes are counted**. A simple DNS payload definition:
 
 ```text
 AF_payload = DNS_response_payload_bytes / DNS_query_payload_bytes
 ```
 
-Nếu một yêu cầu DNS có payload 70 byte và phản hồi tương ứng có payload 1.400 byte, thì:
+If a DNS query carries a 70-byte payload and its reply carries a 1,400-byte payload:
 
 ```text
-AF_payload = 1.400 / 70 = 20
+AF_payload = 1,400 / 70 = 20
 ```
 
-Đây là **số liệu giả định phục vụ bài học**, không phải thông số cố định của DNS hay dự đoán một sự cố cụ thể.
+These are **synthetic training numbers**, not fixed constants for DNS or forecasts for any specific incident.
 
-### 4.1. Đo đúng byte trên đường truyền
+### 4.1. Counting real bytes on the wire
 
-Khi ước tính băng thông thực tế, chỉ nhìn DNS payload là chưa đủ:
+DNS payload sizes alone understate real network bandwidth:
 
-- **UDP header** và **IP header** tiêu tốn thêm byte.
-- IPv4 và IPv6 có header khác nhau; extension headers có thể tăng chi phí.
-- Tầng liên kết (Ethernet, VLAN, tunnel) cũng có overhead riêng.
-- EDNS(0) và một số tùy chọn giao thức có thể thay đổi kích thước datagram.
-- IP fragmentation có thể tạo **nhiều packet** cho một thông điệp lớn, làm tăng packet rate và nguy cơ mất mảnh.
-- Vị trí mirror/NAT hoặc công cụ đo có thể tính byte khác nhau.
+- **UDP headers** and **IP headers** add overhead.
+- IPv4 and IPv6 header sizes differ; extension headers add more bytes.
+- Link-layer framing (Ethernet, VLANs, tunnels) incurs additional overhead.
+- EDNS(0) and protocol options alter datagram sizes.
+- IP fragmentation splits large messages into **multiple packets**, raising packet rates and fragment-loss risks.
+- Mirroring/NAT placement and measurement tools can count byte boundaries differently.
 
-Vì vậy:
+Therefore:
 
-**AF theo DNS payload ≠ AF theo byte IP ≠ AF theo byte trên dây.**
+**DNS-payload AF ≠ IP-byte AF ≠ on-the-wire AF.**
 
-Để công bố một tỷ lệ, cần ghi rõ mẫu đo, cách lấy kích thước và thời gian. Trong ứng phó DDoS, ưu tiên các chỉ số **bps và pps tại đường truyền bị nghẽn**, kết hợp công suất thực tế của router/firewall và log DNS.
+Whenever stating a ratio, document the sample, byte definition, and time window. During DDoS response, prioritize **bps and pps at the congested link**, paired with actual router/firewall capacity and DNS logs.
 
-### 4.2. Ví dụ định lượng mang tính phòng thủ
+### 4.2. Defensive quantitative example
 
-Giả sử một phép đo trong phòng lab được phép ghi nhận lưu lượng **phản hồi DNS vào mạng** trung bình 1.000 gói/giây, mỗi packet IP dài 1.400 byte:
+Suppose an authorized lab measurement records inbound **DNS response traffic** averaging 1,000 packets/sec, each IP packet 1,400 bytes long:
 
 ```text
-Lưu lượng IP xấp xỉ
-  = 1.000 packet/s × 1.400 byte/packet × 8 bit/byte
-  = 11.200.000 bit/s
-  ≈ 11,2 Mbit/s
+Approximate IP throughput
+  = 1,000 packets/s × 1,400 bytes/packet × 8 bits/byte
+  = 11,200,000 bits/s
+  ≈ 11.2 Mbit/s
 ```
 
-Đây chỉ là phép đổi đơn vị nhằm hiểu dashboard. Trong thực tế phải cộng overhead lớp liên kết nếu muốn tính băng thông vật lý, phân biệt tải trung bình với burst và kiểm tra liệu đường truyền hay bộ xử lý packet đang bão hòa.
+This unit conversion simply aids reading dashboards. In practice, add link-layer overhead for physical bandwidth, separate averages from bursts, and check whether links or packet processors are saturating.
 
-**Cần phân biệt:**
+**Distinguish:**
 
-- **Bandwidth saturation:** tổng bps vượt năng lực kênh truyền.
-- **Packet-processing saturation:** pps vượt công suất xử lý thiết bị, có thể xuất hiện ngay khi bps chưa chạm trần.
-- **State/resource exhaustion:** giới hạn table, CPU, queue hoặc dịch vụ đã đạt ngưỡng, không nhất thiết do băng thông.
+- **Bandwidth saturation:** total bps exceeds link capacity.
+- **Packet-processing saturation:** pps exceeds device forwarding capacity, which can occur even below max bps.
+- **State/resource exhaustion:** table, CPU, queue, or service limits are reached regardless of raw bandwidth.
 
-Một kế hoạch chống DNS amplification chỉ nhìn AF mà không xem **đường đi, bps, pps và khả năng hấp thụ ở upstream** sẽ thiếu thông tin quyết định.
+A DNS amplification defense focused only on AF without evaluating **paths, bps, pps, and upstream absorption** misses the decisive factors.
 
-## 5. Những yếu tố khiến phản hồi DNS có kích thước lớn
+## 5. Factors producing large DNS responses
 
-Khả năng khuếch đại phụ thuộc cách truy vấn/phản hồi được mã hóa và cấu hình máy chủ DNS. Những yếu tố thường được nhắc đến:
+Amplification potential depends on query/response encoding and DNS server configuration. Common factors include:
 
-| Yếu tố | Ảnh hưởng tới kích thước hoặc hành vi | Điều cần đánh giá để phòng thủ |
+| Factor | Effect on size or behavior | Defensive evaluation needed |
 |---|---|---|
-| **Nhiều bản ghi trong câu trả lời** | phản hồi có thể dài hơn truy vấn ngắn | record set hợp lệ, vận hành zone và mức tải |
-| **DNSSEC** | bản ghi/chữ ký như RRSIG và DNSKEY làm tăng kích thước một số phản hồi | giữ xác thực DNSSEC; tối ưu kích thước và giới hạn UDP hợp lý |
-| **EDNS(0)** | cho phép client/server thỏa thuận khả năng nhận UDP payload lớn hơn giới hạn DNS truyền thống | kích thước quảng bá, fragmentation, fallback sang TCP |
-| **Additional section** | thông tin bổ trợ có thể làm phản hồi dài hơn | cấu hình authoritative và nhu cầu tương thích |
-| **Máy chủ recursive mở rộng quá mức** | cho client ngoài phạm vi dùng dịch vụ và tạo truy vấn thay họ | ACL recursion, quyền client, rate limiting và giám sát |
-| **Authoritative DNS công khai** | cần trả lời nhiều truy vấn Internet, trong đó có phản hồi lớn hợp lệ | RRL phù hợp, DNS Cookies khi hỗ trợ, upstream capacity |
+| **Multiple records in answer** | Replies grow much larger than short queries | Legitimate record sets, zone hygiene, load levels |
+| **DNSSEC** | Records/signatures like RRSIG and DNSKEY enlarge some responses | Keep DNSSEC validation; optimize sizes and sensible UDP limits |
+| **EDNS(0)** | Lets client/server negotiate UDP payload sizes above legacy DNS caps | Advertised buffer size, fragmentation, TCP fallback |
+| **Additional section** | Extra records lengthen responses | Authoritative config and compatibility needs |
+| **Overly open recursive server** | Accepts external clients and fetches external data on their behalf | Recursion ACLs, client rights, rate limits, monitoring |
+| **Public authoritative DNS** | Must answer diverse Internet queries, including legitimate large ones | Tuned RRL, DNS Cookies if supported, upstream capacity |
 
-### 5.1. EDNS(0) có vai trò gì?
+### 5.1. What role does EDNS(0) play?
 
-**EDNS(0)** (RFC 6891) mở rộng khả năng DNS bằng cơ chế tùy chọn bổ sung, trong đó có khả năng quảng bá kích thước UDP payload mà bên nhận có thể xử lý. Mục đích của EDNS(0) là hỗ trợ DNS hiện đại chứ không phải tạo ra DDoS. Tuy nhiên, khi môi trường mạng cho phép gói nguồn giả, phản hồi UDP lớn có thể làm tăng chi phí nhận của đích.
+**EDNS(0)** (RFC 6891) extends DNS via option mechanisms, including advertising the UDP payload size a receiver can accept. EDNS(0) enables modern DNS features, not DDoS. However, where networks permit spoofed source IPs, larger UDP replies raise receiver cost.
 
-Thiết kế an toàn cần cân đối:
+Safe design balances:
 
-- Tránh quảng bá kích thước UDP vượt khả năng vận chuyển ổn định của đường mạng.
-- Hỗ trợ **fallback và DNS over TCP** theo yêu cầu vận hành.
-- Kiểm tra tình trạng **fragmentation/PMTU**, timeout và tỷ lệ retry.
-- Tương thích với DNSSEC và các bản ghi hợp lệ có kích thước lớn.
+- Avoid advertising UDP sizes exceeding reliable path transport limits.
+- Support **fallback and DNS over TCP** per operational requirements.
+- Monitor **fragmentation/PMTU**, timeouts, and retry rates.
+- Preserve compatibility with DNSSEC and legitimate large record sets.
 
-**Không nên tùy tiện tắt EDNS(0)** hoặc chặn DNS over TCP vì có thể làm hỏng phân giải tên hợp lệ, nhất là với DNSSEC và những câu trả lời lớn.
+**Never arbitrarily disable EDNS(0)** or block DNS over TCP, as doing so breaks legitimate name resolution, especially for DNSSEC and large answers.
 
-### 5.2. DNSSEC: bảo vệ tính xác thực, không phải biện pháp chống DDoS
+### 5.2. DNSSEC: integrity protection, not a DDoS control
 
-**DNSSEC** giúp resolver xác minh tính xác thực và toàn vẹn của dữ liệu DNS trong mô hình tin cậy của DNSSEC. Chữ ký và dữ liệu hỗ trợ làm một số phản hồi lớn hơn; điều đó có thể ảnh hưởng kích thước packet.
+**DNSSEC** lets resolvers verify DNS data authenticity and integrity within the DNSSEC trust model. Cryptographic signatures and keys enlarge certain replies, impacting packet sizes.
 
-Tuy nhiên, **tắt DNSSEC để giảm amplification** có thể đánh đổi trực tiếp khả năng xác minh dữ liệu DNS. Hướng xử lý đúng là kết hợp bảo vệ authoritative, source validation, RRL, DNS Cookies khi phù hợp, chính sách UDP response hợp lý và năng lực chống DDoS upstream. Không nên coi DNSSEC là nguyên nhân duy nhất hoặc dùng việc loại bỏ bảo vệ tính toàn vẹn như giải pháp mặc định.
+However, **disabling DNSSEC to shrink amplification** directly sacrifices DNS integrity verification. The sound path combines authoritative hardening, source validation, RRL, DNS Cookies where appropriate, sensible UDP response policies, and upstream DDoS capacity. Never blame DNSSEC alone or strip integrity checks as a knee-jerk fix.
 
-## 6. Open resolver và authoritative server khác nhau thế nào?
+## 6. How open resolvers and authoritative servers differ
 
-Đây là phân biệt quan trọng khi **hardening hạ tầng DNS**.
+This distinction is fundamental when **hardening DNS infrastructure**.
 
-### 6.1. Recursive resolver bị mở ra ngoài phạm vi
+### 6.1. Over-exposed recursive resolvers
 
-Một resolver nội bộ được thiết kế để phục vụ nhân viên hoặc workload nhưng chấp nhận **recursive queries từ toàn Internet** khi không có nhu cầu thường được gọi là **open resolver**. Điều này tạo ra bề mặt lạm dụng và có thể khiến tài nguyên DNS của tổ chức hỗ trợ lưu lượng phản xạ.
+An internal resolver meant for employees or workloads that accepts **recursive queries from the entire Internet** unintentionally is called an **open resolver**. It creates an abuse surface and lets enterprise DNS resources fuel reflected traffic.
 
-Phòng vệ ưu tiên:
+Priority controls:
 
-1. Xác định rõ **nhóm client được phép dùng recursion**.
-2. Giới hạn bằng ACL, firewall, chính sách mạng và tính năng xác thực/phân quyền nếu nền tảng hỗ trợ.
-3. Tách resolver nội bộ khỏi authoritative service public khi cần, tránh áp chính sách recursion cho toàn bộ Internet.
-4. Ghi log truy vấn theo mức cần thiết, giới hạn tài nguyên và theo dõi lưu lượng egress bất thường.
-5. Kiểm tra IPv4 và IPv6, các interface public/private và mọi region/node.
+1. Explicitly define **which clients may use recursion**.
+2. Enforce restrictions via ACLs, firewalls, network policies, and auth where supported.
+3. Separate internal resolvers from public authoritative services so public policies never enable Internet-wide recursion.
+4. Log queries appropriately, cap resources, and monitor abnormal egress traffic.
+5. Audit both IPv4 and IPv6 across public/private interfaces and every region/node.
 
-Ví dụ khái niệm về yêu cầu cấu hình:
+Conceptual configuration intent:
 
 ```text
-Recursive DNS phục vụ:
-  - subnet nội bộ đã được quản lý
-  - máy khách VPN/đường private được phê duyệt
+Recursive DNS serves:
+  - managed internal subnets
+  - approved VPN clients / private paths
 
-Recursive DNS không phục vụ:
-  - nguồn Internet bất kỳ không được ủy quyền
+Recursive DNS rejects:
+  - arbitrary unauthorized Internet sources
 
-Authoritative DNS cho tên miền công khai:
-  - phải trả lời truy vấn public hợp lệ theo thiết kế
-  - bảo vệ bằng cơ chế phù hợp với authoritative service
+Authoritative DNS for public domains:
+  - must answer legitimate public queries by design
+  - protected by controls suited to authoritative roles
 ```
 
-### 6.2. Authoritative server công khai không phải “open resolver”
+### 6.2. Public authoritative servers are not "open resolvers"
 
-Authoritative nameserver cho một miền public **cần phản hồi truy vấn từ nhiều mạng trên Internet**. Nếu chặn mọi nguồn lạ, người dùng ở các ISP khác có thể không phân giải được tên miền.
+Authoritative nameservers for public domains **must answer queries from networks across the Internet**. Blocking unknown sources breaks domain resolution for external users.
 
-Do đó **không áp chính sách “chỉ allow subnet nội bộ”** lên authoritative DNS public. Thay vào đó phải đánh giá **khả năng phản xạ, rate limiting, tính sẵn sàng/Anycast, bảo vệ nguồn IP upstream và log**. Một authoritative server public không có nghĩa nó cho phép **recursion**; hai chức năng và cách kiểm soát phải được tách bạch.
+Therefore, **never apply an "allow internal subnets only" policy** to public authoritative DNS. Instead, evaluate **reflection exposure, rate limiting, Anycast/availability, upstream IP protection, and logging**. Serving public authoritative zones does not require **recursion**; keep those two roles and control sets strictly separate.
 
-| Thuộc tính | Recursive resolver nội bộ | Authoritative DNS public |
+| Attribute | Internal recursive resolver | Public authoritative DNS |
 |---|---|---|
-| Chức năng | thay client phân giải các tên miền | cung cấp câu trả lời có thẩm quyền cho zone |
-| Đối tượng hợp lệ | nhóm client đã được ủy quyền | resolver/client cần phân giải domain public |
-| Biện pháp quan trọng | giới hạn recursion/ACL và firewall | RRL, khả năng chịu tải, Anycast và kiểm soát lạm dụng |
-| Sai lầm thường gặp | mở recursion ra mọi nguồn Internet | khóa hoàn toàn truy vấn public làm website không thể được tìm thấy |
-| Logging | quan sát client và hoạt động resolver | quan sát query/response theo node, rps, bps/pps |
+| Function | Resolves external domains for clients | Serves authoritative answers for owned zones |
+| Authorized users | Approved internal clients | Any resolver/client looking up public domains |
+| Key controls | Recursion ACLs and firewalls | RRL, capacity headroom, Anycast, abuse monitoring |
+| Common mistake | Leaving recursion open to all Internet IPs | Blocking public queries, making websites unreachable |
+| Logging | Tracks client usage and resolver behavior | Tracks query/response rates per node, rps, bps/pps |
 
-## 7. Phòng vệ nền tảng: chống giả mạo địa chỉ IP nguồn
+## 7. Foundational defense: stopping source IP spoofing
 
-**Source Address Validation (SAV)** và **ingress filtering** theo tinh thần **BCP 38 / RFC 2827** ngăn gói tin mang source IP không hợp lệ thoát khỏi hoặc đi vào một ranh giới mạng phù hợp. Đây là một biện pháp cơ sở để **giảm điều kiện cần cho phản xạ UDP**.
+**Source Address Validation (SAV)** and **ingress filtering** following **BCP 38 / RFC 2827** block packets bearing invalid source IPs from leaving or entering an authorized boundary. This removes a core prerequisite for **UDP reflection**.
 
-Tư duy cơ bản:
+Basic logic:
 
 ```text
-Mạng khách hàng A được cấp những dải địa chỉ hợp lệ
+Customer network A is assigned valid address ranges
         |
         v
-Router biên: xác minh nguồn gói tin thuộc những dải được phép
+Edge router: verify packet source belongs to permitted ranges
         |
-        +-- Nguồn hợp lệ: xử lý theo routing/policy
+        +-- Valid source: forward per routing/policy
         |
-        +-- Nguồn không thuộc phạm vi được phép: từ chối
+        +-- Unauthorized source: drop
 ```
 
-**Vì sao phải làm tại mạng xuất phát?** Khi một gói UDP có địa chỉ nguồn giả đã đi ra Internet và đến máy chủ DNS trung gian, nạn nhân ở cuối chuỗi không thể buộc mạng xuất phát “thu hồi” gói đó. Họ vẫn cần giảm thiểu upstream, nhưng **lọc nguồn tại mạng gửi** giúp giảm khả năng tạo phản xạ ngay từ đầu.
+**Why enforce at the originating network?** Once a spoofed UDP packet reaches the Internet and hits an intermediate DNS server, the downstream victim cannot make the originating network "recall" it. Victims still need upstream mitigation, while **origin-side filtering** curbs reflection at its source.
 
-### 7.1. BCP 38, BCP 84 và uRPF
+### 7.1. BCP 38, BCP 84, and uRPF
 
-- **BCP 38** đưa ra nguyên tắc lọc nguồn không hợp lệ ở biên mạng.
-- **BCP 84 / RFC 3704** bàn về các kỹ thuật ingress filtering trong môi trường multihomed phức tạp.
-- **Unicast Reverse Path Forwarding (uRPF)** là một trong các cơ chế thiết bị có thể dùng để kiểm tra tính hợp lý của đường trở về tới địa chỉ nguồn; **strict** hoặc **loose** mode có hành vi khác nhau.
+- **BCP 38** defines edge filtering principles for invalid source addresses.
+- **BCP 84 / RFC 3704** covers ingress filtering in complex multihomed networks.
+- **Unicast Reverse Path Forwarding (uRPF)** checks whether a valid return route exists for a packet's source IP; **strict** and **loose** modes behave differently.
 
-**Không nên bật strict uRPF một cách máy móc** trên hạ tầng có asymmetric routing, multihoming hoặc policy routing: gói hợp lệ có thể đến từ interface khác với tuyến quay về tốt nhất và bị chặn sai. Cần thiết kế theo topology, route, prefix delegation, nhu cầu tunneling và đánh giá chặn nhầm.
+**Never blindly enable strict uRPF** across asymmetric routing, multihoming, or policy-routed networks: legitimate packets arriving on an interface differing from the best return route will be falsely dropped. Design around topology, routes, prefix delegations, tunnels, and false-positive risk.
 
-### 7.2. Vai trò phối hợp của các bên
+### 7.2. Multi-party coordination roles
 
-| Bên tham gia | Trách nhiệm phù hợp |
+| Participant | Appropriate responsibility |
 |---|---|
-| ISP/access network | lọc nguồn IP không hợp lệ tại phía khách hàng khi có thể |
-| Doanh nghiệp vận hành mạng | kiểm soát egress/source validation trên subnet và gateway được quản lý |
-| Nhà cung cấp cloud | chính sách anti-spoofing ở lớp nền tảng theo dịch vụ; khách hàng vẫn cần kiểm tra cấu hình được phép |
-| Nhà vận hành DNS | tránh mở recursion không cần thiết, giới hạn phản hồi/rate và theo dõi hành vi |
-| Chủ dịch vụ bị DDoS | thiết kế mitigation upstream, phát hiện và kích hoạt ứng phó |
-| Đội SOC/SRE/Network | ghép bằng chứng mạng, DNS và business metrics, xác minh hiệu lực biện pháp |
+| ISP/access network | Filter invalid customer source IPs wherever feasible |
+| Enterprise network operator | Enforce egress/source validation on managed subnets and gateways |
+| Cloud provider | Platform-level anti-spoofing per service; customers still audit permitted configs |
+| DNS operator | Disable unneeded recursion, cap responses/rates, monitor anomalies |
+| DDoS target owner | Provision upstream mitigation, detect early, trigger response |
+| SOC/SRE/Network teams | Correlate network, DNS, and business metrics; verify mitigation efficacy |
 
-Không một tổ chức đơn lẻ có thể triển khai SAV cho toàn Internet. Phòng chống DNS reflection/amplification vì thế đòi hỏi **phối hợp hệ sinh thái mạng** và phòng vệ ở nhiều vị trí.
+No single organization can enforce SAV across the entire Internet. Defending against DNS reflection/amplification therefore relies on **ecosystem coordination** and defense at multiple layers.
 
-## 8. Response Rate Limiting (RRL) và DNS Cookies
+## 8. Response Rate Limiting (RRL) and DNS Cookies
 
-### 8.1. Response Rate Limiting trên authoritative DNS
+### 8.1. Response Rate Limiting on authoritative DNS
 
-**DNS Response Rate Limiting (RRL)** là cơ chế hạn chế những phản hồi có mẫu lặp lại hoặc tốc độ bất thường theo khả năng triển khai của DNS server. Đối với authoritative server, RRL giúp giảm khả năng bị dùng để phát sinh lượng lớn phản hồi lặp lại.
+**DNS Response Rate Limiting (RRL)** throttles repetitive or abnormal response patterns per the DNS server's capabilities. On authoritative servers, it limits abuse for generating heavy repeated replies.
 
-Điểm cần hiểu:
+Key points:
 
-- RRL thường đánh giá **phản hồi**, không phải luôn giới hạn đơn giản “N request/giây từ một IP”.
-- Một số triển khai có cơ chế **slip/truncation** trong hoàn cảnh nhất định, khuyến khích client hợp lệ thử lại qua TCP.
-- Cách phân nhóm và giới hạn phụ thuộc **DNS implementation**; không có một bộ số mặc định phù hợp mọi dịch vụ.
-- Nếu nhiều resolver hợp lệ dùng chung địa chỉ nguồn hoặc nhà cung cấp DNS có traffic lớn, rate limit quá thấp gây **false positive/khó phân giải**.
-- RRL tại một authoritative server có thể giảm lượng phản hồi phát ra từ server đó, nhưng **không xử lý gói phản xạ do những server khác trên Internet gửi tới nạn nhân**.
+- RRL evaluates **responses**, not merely a naive "N requests/sec per IP" rule.
+- Many implementations support **slip/truncation** under pressure, nudging legitimate clients to retry over TCP.
+- Grouping and rate rules vary by **DNS implementation**; no single set of defaults fits every deployment.
+- When major legitimate resolvers share IPs or send high traffic, overly tight limits cause **false positives and resolution failures**.
+- RRL on your authoritative server curbs replies emitted by your server, **not reflected traffic sent to a victim from other Internet DNS servers**.
 
-Một quy trình hợp lý là thu **baseline query/response rate**, bật theo chế độ đo/quan sát nếu sản phẩm hỗ trợ, kiểm thử resolver hợp lệ và theo dõi timeout, retry TCP, tỷ lệ lỗi, latency trước khi siết giới hạn.
+A sound rollout collects **query/response baselines**, enables observe/log-only mode where supported, tests legitimate resolvers, and tracks timeouts, TCP retries, error rates, and latency before enforcing strict limits.
 
 ### 8.2. DNS Cookies
 
-**DNS Cookies** (RFC 7873) cung cấp một cơ chế dựa trên cookie để hỗ trợ máy chủ DNS kiểm tra một mức liên hệ giữa client/server và giảm một số nguy cơ liên quan đến địa chỉ nguồn giả mạo. Khi được client và server hỗ trợ, nó có thể bổ sung tín hiệu **xác thực tính liên tục của nguồn** ở mức giao thức.
+**DNS Cookies** (RFC 7873) provide a lightweight cookie mechanism helping DNS servers verify client/server continuity and reduce certain spoofed-source risks. Where supported by both sides, cookies add a protocol-level signal of **source continuity**.
 
-Tuy nhiên:
+However:
 
-- DNS Cookies không phải xác thực danh tính người dùng, không giống mật khẩu hoặc chứng chỉ TLS.
-- Không phải mọi client hoặc server đều triển khai hoặc sử dụng cookies theo cùng cách.
-- Cơ chế phải tương thích với client hợp lệ và hành vi fallback của DNS server.
-- Không thể coi việc bật DNS Cookies là bảo đảm loại bỏ mọi phản xạ, flooding hoặc DoS.
+- DNS Cookies are not user authentication like passwords or TLS certificates.
+- Client and server support and implementations vary.
+- Behavior must remain compatible with legitimate clients and fallback paths.
+- Enabling DNS Cookies never guarantees immunity to all reflection, flooding, or DoS.
 
-Phải xem **khả năng hỗ trợ của phần mềm DNS** và giám sát lỗi của client trước/sau thay đổi. Đối với authoritative DNS quan trọng, DNS Cookies thường là **kiểm soát bổ sung** cùng RRL, mạng Anycast và hạ tầng giảm thiểu upstream.
+Verify **DNS software support** and monitor client errors before and after changes. For critical authoritative DNS, DNS Cookies work best as a **supplementary control** alongside RRL, Anycast, and upstream mitigation.
 
-### 8.3. Vai trò của DNS over TCP
+### 8.3. Role of DNS over TCP
 
-DNS qua **TCP** có bước thiết lập kết nối, nên không có cùng kiểu phản xạ một-datagram-gửi-phản-hồi-lớn tới địa chỉ IP bị spoof như truy vấn UDP không xác nhận. TCP cũng cần có năng lực phục vụ câu trả lời lớn và xử lý truncated responses theo thiết kế DNS.
+DNS over **TCP** includes a connection handshake, avoiding the single-datagram UDP reflection risk toward spoofed IPs. TCP also supports large answers and truncated-response retries per DNS standards.
 
-Nhưng **không nên chuyển toàn bộ DNS sang TCP với giả định sẽ chấm dứt mọi DoS**: TCP có chi phí tài nguyên và những nguy cơ khác. Cần cấu hình timeout, giới hạn kết nối, bảo vệ trạng thái và công suất phù hợp. Quan trọng là **hỗ trợ chuẩn DNS và hoạt động ổn định** trong khi kiểm soát vấn đề nguồn giả mạo và phản hồi.
+Still, **do not force all DNS onto TCP expecting all DoS to vanish**: TCP carries state overhead and distinct exhaustion risks. Size timeouts, connection caps, state protections, and capacity appropriately. The goal is **standards-compliant, resilient DNS** while curbing spoofing and unbounded replies.
 
-## 9. Anycast, CDN DNS và năng lực phục vụ phân tán
+## 9. Anycast, DNS CDNs, and distributed capacity
 
-**Anycast** cho phép nhiều điểm hiện diện (PoP) quảng bá cùng một địa chỉ IP theo thiết kế routing. Trong authoritative DNS quy mô lớn, Anycast có thể giúp phân bố truy vấn giữa các địa điểm và giảm điểm nghẽn đơn lẻ.
+**Anycast** lets multiple points of presence (PoPs) advertise the same IP address via routing. For large authoritative DNS, Anycast spreads queries across locations and reduces single points of failure.
 
-Các lợi ích tiềm năng:
+Potential benefits:
 
-- Phân tán lưu lượng DNS hợp lệ và một phần lưu lượng bất thường theo topology.
-- Hạn chế tác động của sự cố khu vực khi các PoP có năng lực và cơ chế định tuyến phù hợp.
-- Cho phép kết hợp scrubbing/mitigation gần nguồn traffic.
+- Distributes legitimate queries and portions of anomalous traffic topologically.
+- Limits regional outage impact when PoPs have proper capacity and routing health.
+- Pairs well with scrubbing/mitigation close to traffic origins.
 
-**Giới hạn quan trọng:** Anycast không làm tổng lưu lượng tấn công biến mất. Một số PoP có thể vẫn quá tải, routing có thể thay đổi, và lưu lượng tới **nạn nhân nhận phản hồi** không tự được bảo vệ chỉ vì các DNS reflector dùng Anycast. Cần phân biệt:
+**Key limitation:** Anycast does not make total attack traffic disappear. Individual PoPs can still overload, routing shifts occur, and a **victim receiving reflected replies** gains no protection simply because third-party DNS reflectors use Anycast. Distinguish three separate goals:
 
-1. **Bảo vệ authoritative DNS của chính tổ chức khỏi DDoS trực tiếp.**
-2. **Giảm khả năng authoritative DNS bị lợi dụng làm reflector.**
-3. **Bảo vệ dịch vụ khác của tổ chức đang bị nhận DNS amplification từ Internet.**
+1. **Protecting your own authoritative DNS from direct DDoS.**
+2. **Preventing your authoritative DNS from being abused as a reflector.**
+3. **Protecting your other services receiving reflected DNS traffic from the Internet.**
 
-Ba mục tiêu này liên quan nhưng có **đường lưu lượng, chủ thể kiểm soát và biện pháp khác nhau**.
+These goals are related yet have **different traffic paths, owners, and controls**.
 
-## 10. Bảo vệ mạng/dịch vụ đang nhận lưu lượng DNS phản xạ
+## 10. Protecting networks/services receiving reflected DNS traffic
 
-Khi một website/API hoặc dải IP của doanh nghiệp trở thành **đích nhận phản hồi DNS không mong muốn**, tăng CPU cho ứng dụng không xử lý được đường truyền đã bão hòa.
+When an enterprise website, API, or IP block becomes the **recipient of unsolicited DNS responses**, adding app CPU cannot clear a saturated network link.
 
-### 10.1. Thứ tự ưu tiên theo điểm nghẽn
+### 10.1. Priority order by bottleneck
 
-| Tình huống | Dấu hiệu | Kiểm soát ưu tiên |
+| Situation | Signals | Priority controls |
 |---|---|---|
-| **Internet uplink bão hòa** | packet loss, bps tại WAN gần/vượt công suất | ISP, upstream mitigation, scrubbing, chuyển tuyến đã phê duyệt |
-| **Firewall/router bị quá tải pps** | CPU/data-plane drops tăng, throughput không nhất thiết max | lọc sớm upstream, tối ưu capacity/policy theo nhà cung cấp |
-| **Lưu lượng UDP DNS không được yêu cầu tới host không dùng DNS** | nhiều response DNS inbound, không có query tương ứng | lọc tại upstream/edge có ngữ cảnh, theo dõi chặn nhầm |
-| **DNS resolver của tổ chức quá tải** | độ trễ phân giải tăng, timeout, queue/cache pressure | năng lực resolver, ACL recursion, rate control và dự phòng |
-| **Authoritative DNS chính bị tấn công** | tỷ lệ query đột biến, lỗi SERVFAIL/timeout phân giải ngoài mạng | Anycast/DNS provider, RRL, DDoS mitigation, health check đa vùng |
-| **API/web vẫn lỗi sau khi traffic giảm** | backend saturation, retry storm, queue còn tồn | khôi phục dịch vụ, backpressure, kiểm tra phụ thuộc |
+| **Internet uplink saturated** | Packet loss; WAN bps at/above capacity | ISP, upstream mitigation, scrubbing, approved route diversion |
+| **Firewall/router pps overloaded** | Rising CPU/data-plane drops even below max throughput | Early upstream filtering, capacity/policy tuning per vendor |
+| **Unsolicited UDP DNS hitting non-DNS hosts** | Heavy inbound DNS replies with no matching queries | Contextual upstream/edge filtering; watch for collateral drops |
+| **Enterprise DNS resolver overloaded** | Rising resolution latency, timeouts, queue/cache pressure | Resolver sizing, recursion ACLs, rate controls, redundancy |
+| **Primary authoritative DNS attacked** | Query rate spikes, external SERVFAIL/timeouts | Anycast/DNS provider, RRL, DDoS mitigation, multi-region health checks |
+| **API/web still failing after traffic drops** | Backend saturation, retry storms, lingering queues | Service recovery, backpressure, dependency checks |
 
-**Nguyên tắc:** nếu lưu lượng làm nghẽn **đường mạng trước firewall**, chỉ chặn ở firewall nội bộ là **quá muộn** để cứu uplink. Cần liên hệ ISP/DDoS provider để hấp thụ hoặc loại bỏ traffic **trước điểm bão hòa**.
+**Rule:** if traffic saturates the **network link ahead of the firewall**, internal firewall drops act **too late** to save the uplink. Engage the ISP/DDoS provider to absorb or shed traffic **before the saturation point**.
 
-### 10.2. Lọc phản hồi DNS không mong muốn
+### 10.2. Filtering unsolicited DNS responses
 
-Đối với đích **không cần nhận DNS response trực tiếp**, có thể thiết kế lọc traffic UDP/53 không phù hợp, dựa trên vị trí và bằng chứng đã xác nhận.
+For targets that **never need direct DNS responses**, filters can drop improper UDP/53 traffic based on placement and verified evidence.
 
-Tuy nhiên, **đừng áp một quy tắc chặn mọi UDP/53 trên toàn tổ chức** nếu mạng có resolver, authoritative server hoặc các ứng dụng DNS hợp lệ. Cũng không nên mặc định response DNS chỉ dùng một kết hợp port cố định ở mọi đường đi: phải xem endpoint resolver, NAT, giao thức và sơ đồ kết nối thực tế.
+However, **never apply a blanket enterprise-wide block on all UDP/53** if the network hosts resolvers, authoritative servers, or legitimate DNS clients. Do not assume DNS responses always match one rigid port pairing along every path; check resolver endpoints, NAT, protocols, and actual topologies.
 
-Một chính sách tốt có thể chia:
+Clean segmentation policies distinguish:
 
-- **Vùng website/API chỉ phục vụ HTTPS:** không mở dịch vụ DNS inbound nếu không có nhu cầu.
-- **Resolver được phép:** chỉ nhận queries từ client đã được ủy quyền; cho phép phản hồi liên quan theo cơ chế stateful và thiết kế hạ tầng.
-- **Authoritative DNS public:** cho phép DNS queries từ Internet và có cơ chế chịu tải/rate control phù hợp.
-- **Mạng giám sát/nhà cung cấp:** tạo ngoại lệ rõ ràng, có owner và đo lường tác động.
+- **HTTPS-only web/API zones:** expose no inbound DNS services unless required.
+- **Authorized resolvers:** accept queries solely from authorized clients; permit matching replies via stateful rules and proper topology.
+- **Public authoritative DNS:** permit public Internet queries backed by load tolerance and rate controls.
+- **Monitoring/provider networks:** define explicit, owned exemptions and measure impact.
 
-Việc lọc theo các IP nameserver được cho là “kẻ tấn công” thường không bền vững: nhiều DNS reflector có thể là **máy chủ hợp pháp đang bị lạm dụng**, và chặn quá rộng có thể phá hoạt động phân giải DNS.
+Blocking the source IPs of nameservers labeled "attackers" rarely scales: many reflectors are **legitimate abused servers**, and broad blocks break real name resolution.
 
-### 10.3. Scrubbing, RTBH và FlowSpec
+### 10.3. Scrubbing, RTBH, and FlowSpec
 
-Nhà mạng hoặc nhà cung cấp giảm thiểu DDoS có thể cung cấp:
+Carriers and DDoS mitigation providers may offer:
 
-- **Traffic scrubbing:** chuyển/định tuyến lưu lượng qua hạ tầng có năng lực lọc, sau đó chuyển phần hợp lệ về dịch vụ.
-- **Remote Triggered Black Hole (RTBH):** kỹ thuật định tuyến làm traffic tới một đích/prefix bị loại bỏ theo quy trình; có thể bảo vệ các hạ tầng khác nhưng **làm mất dịch vụ tại đích bị blackhole**.
-- **BGP FlowSpec:** cơ chế phân phối một số quy tắc xử lý/lọc flow trong môi trường được hỗ trợ và được nhà mạng phê duyệt.
+- **Traffic scrubbing:** diverts traffic through high-capacity filtering infrastructure and forwards clean traffic onward.
+- **Remote Triggered Black Hole (RTBH):** routing control dropping all traffic toward a prefix; shields other infrastructure yet **renders the blackholed target unreachable**.
+- **BGP FlowSpec:** distributes granular flow-filtering rules in supported, carrier-approved environments.
 
-Không coi RTBH/FlowSpec là thao tác tự triển khai tùy tiện. Cần **đánh giá mức độ tác động, quyền điều khiển định tuyến, thời hạn áp dụng, điều kiện rollback và xác minh an toàn** với upstream.
+Never treat RTBH/FlowSpec as casual self-service switches. Evaluate **impact scope, routing authority, duration limits, rollback triggers, and upstream verification**.
 
-## 11. Phòng vệ DNS resolver và authoritative server của tổ chức
+## 11. Hardening enterprise DNS resolvers and authoritative servers
 
-### 11.1. Checklist recursive resolver
+### 11.1. Recursive resolver checklist
 
-- Recursion chỉ phục vụ **nhóm client được phép**, trên IPv4/IPv6 và interface đúng.
-- Không có endpoint DNS quản trị hoặc recursion công khai ngoài ý định.
-- Có **rate/connection safeguards**, giới hạn tài nguyên và logging phù hợp.
-- Cache, timeout, upstream forwarder và DNS over TCP vận hành ổn định.
-- Có dự phòng và giám sát từ nhiều subnet/vùng.
-- Quyền cập nhật cấu hình/zone được giới hạn; tài khoản quản trị được audit.
-- Đã kiểm tra cấu hình ở **mọi node/region**, không chỉ máy chính.
+- Recursion restricted strictly to **authorized clients** across both IPv4/IPv6 and valid interfaces.
+- No unintended public recursion or administrative DNS endpoints exposed.
+- **Rate/connection safeguards**, resource caps, and proper logging enabled.
+- Caching, timeouts, upstream forwarders, and DNS over TCP working reliably.
+- Redundancy and monitoring active across multiple subnets/zones.
+- Zone/config change permissions restricted and admin accounts audited.
+- Configurations verified across **every node and region**, not just primaries.
 
-### 11.2. Checklist authoritative DNS
+### 11.2. Authoritative DNS checklist
 
-- Zone và dịch vụ public hoạt động qua UDP/TCP theo thiết kế.
-- Không bật recursion công khai nếu không có yêu cầu rõ ràng.
-- Có **RRL hoặc chức năng kiểm soát phản hồi phù hợp** với đặc tính authoritative.
-- DNSSEC và EDNS(0) được cấu hình đúng; kiểm soát fragmentation/TC/TCP fallback.
-- Có năng lực dự phòng/Anycast hoặc nhà cung cấp DNS chịu tải tương ứng với mức rủi ro.
-- Có telemetry theo **node, zone, query type, response size, bps, pps và latency**.
-- Có cơ chế phát hiện **bất thường egress response volume** và yêu cầu hỗ trợ ISP khi cần.
-- Có đầu mối vận hành, runbook và kiểm thử thay đổi trước khi áp dụng chính sách rộng.
+- Public zones serve over UDP and TCP per specification.
+- Public recursion disabled unless explicitly required.
+- **RRL or suitable response controls** tuned for authoritative workloads.
+- DNSSEC and EDNS(0) properly configured; fragmentation/TC/TCP fallback validated.
+- Redundancy/Anycast or DDoS-resilient DNS provider aligned with risk level.
+- Telemetry covering **node, zone, query type, response size, bps, pps, and latency**.
+- Detection for **abnormal egress response volumes** and ISP escalation paths.
+- Operational owners, runbooks, and pre-change validation before broad rollout.
 
-### 11.3. Những cấu hình sai dễ gây hiểu lầm
+### 11.3. Common configuration misconceptions
 
-| Nhận định sai | Vì sao sai | Cách tiếp cận đúng |
+| Misconception | Why it is wrong | Proper approach |
 |---|---|---|
-| “Open resolver và authoritative DNS public là một” | recursion và phục vụ authoritative là hai vai trò khác nhau | giới hạn recursion, giữ khả năng truy vấn authoritative hợp lệ |
-| “Chặn UDP/53 hoàn toàn là an toàn” | DNS hợp lệ có thể bị hỏng; cần TCP fallback và nhiều đường phân giải | lọc theo vai trò, nguồn, đích và policy |
-| “Tắt DNSSEC sẽ giải quyết DDoS” | mất khả năng xác minh dữ liệu; phản xạ từ nhiều máy chủ khác vẫn có thể xảy ra | giữ DNSSEC và xử lý nguồn giả mạo/giảm thiểu |
-| “Bật RRL thì không cần ISP” | RRL chỉ điều khiển server của mình, không cứu uplink đang nhận từ Internet | thiết kế upstream DDoS mitigation |
-| “Có Anycast là hết nghẽn” | tải vẫn tồn tại và có thể tập trung theo routing | giám sát PoP và thiết kế capacity |
-| “DNS Cookies chặn mọi request giả nguồn” | hỗ trợ client/server và tương thích khác nhau | dùng như một lớp kiểm soát bổ sung |
+| "Open resolvers and public authoritative DNS are the same." | Recursion and authoritative hosting are distinct roles | Restrict recursion while serving legitimate authoritative queries |
+| "Blocking UDP/53 completely is safe." | Breaks legitimate DNS; TCP fallback and multiple paths matter | Filter by role, source, destination, and policy |
+| "Disabling DNSSEC stops DDoS." | Sacrifices data integrity while third-party reflection persists | Keep DNSSEC; fix spoofing and mitigation |
+| "Enabling RRL removes the need for ISP help." | RRL only throttles your server, not inbound Internet floods | Maintain upstream DDoS mitigation |
+| "Anycast prevents all congestion." | Load still exists and routing can concentrate traffic | Monitor PoPs and plan capacity |
+| "DNS Cookies stop all spoofed requests." | Client/server adoption and compatibility vary | Use as an additional defense layer |
 
-## 12. Giám sát phát hiện DNS amplification
+## 12. Monitoring to detect DNS amplification
 
-Điểm khó trong phát hiện là xác định **dấu hiệu phản xạ**, không chỉ đếm nhiều DNS packets. Cần tách bối cảnh **nạn nhân**, **máy chủ DNS có nguy cơ làm reflector** và **dịch vụ DNS đang bị flood trực tiếp**.
+The detection challenge is identifying **reflection signals**, not merely counting DNS packets. Separate contexts for **victim**, **abusable DNS reflector**, and **directly flooded DNS service**.
 
-### 12.1. Telemetry phía nạn nhân
+### 12.1. Victim-side telemetry
 
-| Tín hiệu | Ý nghĩa cần kiểm tra | Hạn chế |
+| Signal | What to inspect | Limitations |
 |---|---|---|
-| Inbound UDP bps/pps tăng bất thường | áp lực tài nguyên mạng | không tự xác định nguyên nhân là DNS amplification |
-| Nhiều DNS responses với nguồn IP đa dạng | phù hợp giả thuyết reflection | IP nameserver có thể là hệ thống DNS hợp pháp |
-| Phản hồi DNS không gắn với query đang chờ | đích nhận response ngoài dự kiến | cần resolver logs hoặc state/packet context đáng tin |
-| UDP source port 53 thường xuất hiện | tín hiệu thường gặp với DNS response | chỉ port không đủ kết luận; NAT/tunnel có thể khác |
-| Firewall packet drop/interface discard tăng | dấu hiệu nghẽn thiết bị/đường | có thể do lỗi link hay thay đổi traffic khác |
-| Ping/API synthetic monitor thất bại theo nhiều vùng | đo ảnh hưởng người dùng | ping không thay thế SLO ứng dụng |
-| Latency DNS và API cùng tăng | có thể là shared uplink bị ảnh hưởng | cần ghép mốc thời gian và telemetry các tầng |
+| Unusual spike in inbound UDP bps/pps | Network resource pressure | Does not automatically prove DNS amplification |
+| Diverse source IPs sending DNS replies | Consistent with reflection hypothesis | Nameserver IPs may be legitimate third-party DNS |
+| DNS replies lacking pending outbound queries | Target receiving unexpected responses | Requires reliable resolver logs or stateful/packet context |
+| Frequent UDP source port 53 | Common sign of DNS responses | Port alone proves nothing; NAT/tunnels alter ports |
+| Rising firewall drops/interface discards | Appliance or link congestion | Could stem from link faults or other traffic shifts |
+| Multi-region ping/API probes failing | Measures user impact | Ping does not replace application SLOs |
+| DNS and API latency rising together | Shared uplink possibly impacted | Correlate timestamps and multi-layer telemetry |
 
-**Quan trọng:** DNS reflection có thể nhắm vào IP không vận hành DNS. Các phản hồi inbound thường không mang ý nghĩa đối với ứng dụng đích. Nhưng nếu tài sản là resolver hoặc authoritative server, phải đối chiếu kỹ với truy vấn/phản hồi hợp lệ trước khi áp dụng lọc.
+**Important:** DNS reflection can strike IPs running no DNS services. Those inbound replies mean nothing to the target app. Yet if the target is a resolver or authoritative server, carefully separate legitimate traffic before filtering.
 
-### 12.2. Telemetry phía DNS server có thể bị lạm dụng
+### 12.2. Telemetry on potentially abusable DNS servers
 
-- Tỷ lệ **query và response** theo nguồn, zone, record type, result code (NOERROR, NXDOMAIN...) và kích thước.
-- **Response bytes/query bytes** và biến động của phân phối kích thước phản hồi.
-- Tỷ lệ phản hồi lớn, UDP fragmentation, truncated response và TCP retry.
-- Số lượng/độ đa dạng IP nguồn và bất thường theo lịch sử, nhưng lưu ý **IP có thể bị spoof**.
-- Lưu lượng egress UDP tới những mạng không phải client mong đợi; theo dõi từ NetFlow/flow logs.
-- DNS service CPU/memory, cache hit ratio, queue, packet loss và lỗi giải mã.
-- Tác động của RRL/cookies: tỷ lệ phản hồi bị giới hạn, query timeout, lỗi client hợp lệ.
+- **Query and response** ratios by source, zone, record type, RCODE (NOERROR, NXDOMAIN, etc.), and size.
+- **Response-bytes to query-bytes** ratio and shifts in response size distributions.
+- Rates of large responses, UDP fragmentation, truncated responses, and TCP retries.
+- Source IP volume/diversity vs. historical baselines, noting **IPs can be spoofed**.
+- Outbound UDP egress toward non-client networks tracked via NetFlow/flow logs.
+- DNS CPU/memory, cache hit ratio, queues, packet loss, and parsing errors.
+- Impact of RRL/cookies: throttled reply rates, query timeouts, legitimate client errors.
 
-Một hệ thống authoritative public **thường có rất nhiều client khác nhau**; chỉ đếm số IP nguồn duy nhất không đủ chứng minh tấn công. Nên dùng **baseline theo thời gian, loại truy vấn, kích thước và tác động tài nguyên**.
+Public authoritative servers **naturally serve vast client populations**; counting unique source IPs alone never proves an attack. Rely on **baselines across time, query type, size, and resource load**.
 
-### 12.3. Thu thập ở đâu?
+### 12.3. Where to collect telemetry
 
 ```mermaid
 flowchart LR
@@ -426,239 +426,239 @@ flowchart LR
     M3[Firewall counters / traffic samples] -.-> F
     M4[DNS query logs + service health] -.-> S
     M5[External synthetic monitoring] -.-> S
-    SOC[SOC / Incident coordination] <-->|"Tương quan thời gian"| M2
-    SOC <-->|"Đối chiếu ảnh hưởng"| M4
-    SOC <-->|"Phạm vi phục vụ"| M5
+    SOC[SOC / Incident coordination] <-->|"Time correlation"| M2
+    SOC <-->|"Impact correlation"| M4
+    SOC <-->|"Service coverage"| M5
 ```
 
-Nếu uplink đã nghẽn trước firewall, một sensor đặt **bên trong** có thể thấy rất ít traffic và thậm chí ngừng báo cảnh báo. Vì thế **số liệu nhà mạng/edge** có thể là nguồn đáng tin nhất để xác nhận quy mô sự cố đầu vào.
+If an uplink saturates ahead of the firewall, an **internal** sensor may see minimal traffic and even stop firing alerts. **ISP/edge metrics** are often the only reliable source to gauge true inbound scale.
 
-## 13. Phân biệt DNS amplification với các hiện tượng khác
+## 13. Distinguishing DNS amplification from other phenomena
 
-| Hiện tượng | Nơi áp lực xuất hiện | Tín hiệu phân biệt |
+| Phenomenon | Where pressure appears | Distinguishing signals |
 |---|---|---|
-| **DNS reflection/amplification** | đích nhận các DNS responses không mong muốn | nhiều nguồn DNS, response inbound lớn, thiếu truy vấn tương ứng |
-| **DNS query flood trực tiếp** | resolver/authoritative DNS nhận quá nhiều truy vấn | inbound queries tới dịch vụ DNS tăng, server CPU/pps/timeout |
-| **Water torture / random-subdomain attack** | hạ tầng authoritative và resolver chịu tải phân giải những tên khác nhau | nhiều truy vấn tới các tên không tồn tại hoặc biến thể, cache hit thấp |
-| **Legitimate traffic surge** | ứng dụng hoặc DNS tăng tải do nhu cầu thật | tương quan sự kiện nghiệp vụ, phiên hợp lệ và tỷ lệ hoàn thành |
-| **Resolver retry storm** | client/resolver lặp lại truy vấn do upstream lỗi | retry tăng theo timeout, lỗi DNS và thay đổi mạng |
-| **Lỗi DNSSEC/EDNS/MTU** | phân giải bị timeout/fragmentation dù không bị tấn công | lỗi tập trung theo loại response, network path, TCP fallback |
-| **UDP flood không phải DNS** | đường mạng/host nhận lưu lượng UDP bất thường | packet không mang cấu trúc DNS hoặc không liên quan port/protocol DNS |
+| **DNS reflection/amplification** | Target receives unwanted DNS responses | Diverse DNS sources, large inbound replies, missing matching queries |
+| **Direct DNS query flood** | Resolver/authoritative DNS swamped by queries | Inbound queries spike; server CPU/pps/timeouts rise |
+| **Water torture / random-subdomain attack** | Authoritative and resolver tiers strained resolving unique names | Floods of non-existent or randomized names; plummeting cache hits |
+| **Legitimate traffic surge** | App or DNS scales with real user demand | Correlates with business events, valid sessions, and completion rates |
+| **Resolver retry storm** | Clients/resolvers retry on upstream failure | Retries track timeouts, DNS errors, and network changes |
+| **DNSSEC/EDNS/MTU faults** | Resolution times out or fragments without attack | Errors cluster by response type, path, and TCP fallback |
+| **Non-DNS UDP flood** | Links/hosts receive abnormal UDP traffic | Payloads lack DNS structure or unrelated ports/protocols |
 
-Phân loại đúng rất quan trọng vì **lưu lượng DNS trả về do reflection** và **truy vấn trực tiếp làm quá tải authoritative** có những cách giảm thiểu khác nhau. Chặn mọi DNS traffic có thể che triệu chứng trên một giao diện nhưng làm mất khả năng phân giải của khách hàng thật.
+Accurate classification matters because **inbound reflected DNS replies** and **direct query floods against authoritative DNS** require different mitigations. Blocking all DNS can mask symptoms on one interface while blinding real customers.
 
-## 14. Threat modeling: bảo vệ nạn nhân và giảm vai trò reflector
+## 14. Threat modeling: shielding victims and curbing reflector roles
 
-Trong mô hình hóa mối đe dọa mạng, cần xem cả **hành vi tấn công**, **tài sản chịu ảnh hưởng** và **vị trí thực thi kiểm soát**.
+In network threat modeling, evaluate **attack mechanics**, **impacted assets**, and **control placement** together.
 
-### 14.1. Ví dụ kiến trúc
+### 14.1. Illustrative architecture
 
-Giả định doanh nghiệp vận hành:
+Assume an enterprise operates:
 
-- Website/API qua CDN và load balancer.
-- Authoritative DNS do nhà cung cấp DNS quản lý.
-- Recursive DNS nội bộ phục vụ nhân viên qua VPN.
-- Một kết nối Internet vào văn phòng và đường private giữa văn phòng – cloud.
+- Web/API behind a CDN and load balancer.
+- Authoritative DNS hosted by a managed DNS provider.
+- Internal recursive DNS serving employees over VPN.
+- An office Internet link plus private connectivity between office and cloud.
 
 ```mermaid
 flowchart TB
-    C[Khách hàng Internet] --> D[Authoritative DNS public]
+    C[Internet users] --> D[Public authoritative DNS]
     C --> W[CDN / WAF]
     W --> A[Origin API]
-    E[Nhân viên/VPN] --> R[Recursive DNS nội bộ]
+    E[Employees/VPN] --> R[Internal recursive DNS]
     R --> D
-    U["Phản hồi UDP DNS không mong muốn từ Internet"] -.-> I[ISP / WAN edge]
-    I --> F[Firewall văn phòng]
+    U["Unsolicited UDP DNS replies from Internet"] -.-> I[ISP / WAN edge]
+    I --> F[Office firewall]
     F --> A
-    I -. "Mitigation upstream" .-> P[DDoS provider]
+    I -. "Upstream mitigation" .-> P[DDoS provider]
 ```
 
-Đồ thị trên mô tả **những đường chức năng và giả thuyết tác động**, không phải một topology production cụ thể. Trường hợp website đặt hoàn toàn sau CDN, mức phơi lộ IP origin và vai trò của kết nối văn phòng có thể rất khác. Cần xác minh các tuyến thật trước khi đề xuất biện pháp.
+This graph illustrates **functional paths and impact hypotheses**, not a concrete production topology. If websites sit completely behind a CDN, origin exposure and office-link roles differ significantly. Always verify live paths before recommending controls.
 
-### 14.2. Bảng kịch bản
+### 14.2. Scenario matrix
 
-| Kịch bản | Điểm yếu giả định | Tác động | Biện pháp chủ đạo | Bằng chứng cần kiểm tra |
+| Scenario | Assumed weakness | Impact | Primary defense | Evidence to check |
 |---|---|---|---|---|
-| Văn phòng nhận UDP DNS phản xạ | uplink nhỏ, không có bảo vệ upstream | VPN/API nội bộ mất kết nối | ISP scrubbing, lọc sớm, dự phòng mạng | WAN bps/pps, packet drops, synthetic checks |
-| Resolver nội bộ mở recursion public | ACL sai hoặc firewall mở UDP/TCP DNS ngoài dự kiến | máy chủ bị lạm dụng, tiêu hao tài nguyên và egress | đóng recursion ngoài scope, ACL, log | cấu hình hiệu lực IPv4/IPv6, query ACL logs |
-| Authoritative server bị dùng làm reflector | phản hồi UDP lớn, không có kiểm soát theo nhu cầu | tăng egress và nguy cơ tham gia reflection | RRL/cookies khi phù hợp, vận hành Anycast | response size/rate, tác động đến resolver hợp lệ |
-| Authoritative DNS bị query flood trực tiếp | DNS provider thiếu capacity/HA | người dùng không phân giải được domain | nhà cung cấp DNS chống DDoS, Anycast, health tests | lookup latency đa vùng, provider telemetry |
-| DNSSEC/EDNS bị cấu hình sai sau hardening | mất TCP fallback hoặc MTU không phù hợp | người dùng hợp lệ phân giải lỗi | sửa cấu hình, test đáp ứng lớn qua UDP/TCP | DNSSEC validation, truncated/TCP retry tests |
-| Mitigation chặn nhầm traffic hợp lệ | điều kiện lọc quá rộng | dịch vụ hỏng dù DDoS đã giảm | canary/rollback, owner phê duyệt | false-positive metrics và SLO |
+| Office receives reflected UDP DNS | Small uplink, no upstream defense | Internal VPN/APIs lose connectivity | ISP scrubbing, early filtering, redundant links | WAN bps/pps, packet drops, synthetic checks |
+| Internal resolver opens public recursion | Misconfigured ACL or firewall exposing UDP/TCP DNS | Server abused, consuming resources and egress | Restrict recursion to scope, ACLs, logging | Effective IPv4/IPv6 configs, query ACL logs |
+| Authoritative server abused as reflector | Large UDP replies without rate checks | Elevated egress and reflection involvement | RRL/cookies where suited, Anycast operations | Response size/rate, legitimate resolver impact |
+| Authoritative DNS hit by direct query flood | DNS provider lacks capacity/HA | Users unable to resolve domain | DDoS-resilient DNS provider, Anycast, health tests | Multi-region lookup latency, provider telemetry |
+| DNSSEC/EDNS misconfigured after hardening | Broken TCP fallback or bad MTU | Legitimate users fail resolution | Fix config, test large UDP/TCP answers | DNSSEC validation, truncated/TCP retry tests |
+| Mitigation blocks legitimate traffic | Over-broad filter criteria | Service stays broken even as DDoS drops | Canary/rollback, owner approval | False-positive metrics and SLOs |
 
-Trong STRIDE, vấn đề chủ đạo là **Denial of Service**; nhưng thiết kế cũng liên quan tới xác thực nguồn, toàn vẹn dữ liệu DNSSEC, khả năng phát hiện và kiểm toán. Cần đánh giá **rủi ro còn lại** vì mạng nguồn bên ngoài có thể không triển khai SAV.
+Under STRIDE, the dominant category is **Denial of Service**, yet designs also intersect source spoofing, DNSSEC data integrity, observability, and auditing. Assess **residual risk**, since external networks may still lack SAV.
 
-## 15. Playbook ứng phó DNS amplification DDoS
+## 15. DNS amplification DDoS response playbook
 
-Quy trình nên được chuẩn bị **trước** khi xảy ra sự cố, với quyền truy cập dashboard upstream, số điện thoại liên hệ NOC/SOC và những biện pháp đã phê duyệt.
+Procedures must be prepared **before** incidents occur, with upstream dashboard logins, NOC/SOC phone trees, and pre-approved actions ready.
 
-### Giai đoạn A — Phát hiện và xác định phạm vi
+### Phase A — Detection and scoping
 
-1. Xác nhận tác động qua website/API, VPN, DNS synthetic monitoring, latency, tỷ lệ giao dịch thành công và hỗ trợ khách hàng.
-2. Xem **ISP/edge bps và pps**, vị trí packet drops, công suất link, tình trạng firewall/router.
-3. Đối chiếu traffic DNS: inbound **responses** hay inbound **queries**, UDP/TCP, nguồn/đích, phân bố kích thước packet, thời gian xuất hiện.
-4. Xác định đích bị ảnh hưởng là **IP web/API**, DNS authoritative, resolver hay cả một đường mạng chia sẻ.
-5. Kiểm tra yếu tố khác gần thời điểm sự cố: thay đổi route, DNS provider, cấu hình firewall, đợt truy cập hợp lệ hoặc lỗi ứng dụng.
+1. Confirm user impact via web/API, VPN, DNS synthetic monitoring, latency, transaction success, and support tickets.
+2. Check **ISP/edge bps and pps**, drop locations, link headroom, and firewall/router health.
+3. Inspect DNS traffic: inbound **responses** vs. inbound **queries**, UDP vs. TCP, sources/destinations, packet-size distribution, and onset timing.
+4. Identify whether the affected target is a **web/API IP**, authoritative DNS, resolver, or shared link.
+5. Check adjacent events: route changes, DNS provider shifts, firewall edits, legitimate surges, or app bugs.
 
-### Giai đoạn B — Giảm tác động tại nơi hiệu quả
+### Phase B — Mitigating at the effective point
 
-1. Nếu WAN đang bão hòa, **kích hoạt nhà cung cấp chống DDoS/ISP upstream** theo quy trình; cung cấp thông tin lưu lượng đã được xác minh.
-2. Áp chính sách lọc cho **đích và giao thức phù hợp**, hạn chế chặn rộng làm hỏng recursive/authoritative DNS hợp lệ.
-3. Nếu tổ chức có resolver đang bị lạm dụng, **khẩn trương giới hạn recursion theo client được phép** và kiểm tra trên mọi địa chỉ/instance.
-4. Nếu authoritative DNS đang tham gia phản xạ, đánh giá bật/tinh chỉnh RRL, DNS Cookies và năng lực provider mà không phá phân giải DNSSEC/TCP.
-5. Nếu authoritative DNS **là nạn nhân trực tiếp**, làm việc với DNS provider về Anycast, scrubbing, fallback và health checks đa vùng.
-6. Giám sát **false positive, bps/pps, DNS resolution success, API SLO** ngay sau mỗi thay đổi; rollback nếu làm hỏng lưu lượng được phê duyệt.
+1. If the WAN link is saturating, **engage the DDoS provider / upstream ISP** per runbook and supply verified traffic data.
+2. Apply filters scoped to the **right targets and protocols**, avoiding broad drops that break legitimate recursive/authoritative DNS.
+3. If an enterprise resolver is being abused, **urgently lock recursion to authorized clients** across all IPs and instances.
+4. If authoritative DNS participates in reflection, evaluate RRL, DNS Cookies, and provider capacity without breaking DNSSEC/TCP resolution.
+5. If authoritative DNS is the **direct victim**, coordinate Anycast, scrubbing, fallbacks, and multi-region health checks with the DNS provider.
+6. Monitor **false positives, bps/pps, DNS resolution success, and API SLOs** right after every change; roll back if approved traffic breaks.
 
-### Giai đoạn C — Phục hồi và điều tra
+### Phase C — Recovery and investigation
 
-- Kiểm tra lưu lượng đã giảm **trước điểm nghẽn**, không chỉ tại firewall nội bộ.
-- Xác minh resolver phục vụ client được phép, authoritative trả lời đúng qua **UDP và TCP**, chữ ký DNSSEC vẫn hợp lệ nếu được dùng.
-- Theo dõi queue, connection/state table, retry storm, cache và ứng dụng vẫn còn lỗi sau khi mạng ổn định.
-- Lưu timeline, network metrics, DNS logs đã giảm dữ liệu nhạy cảm, policy diff và các quyết định của ISP/provider.
-- Ghi tác động nghiệp vụ, thời gian phát hiện (**MTTD**), thời gian phục hồi (**MTTR**) và những kiểm soát cần sửa trước lần sau.
+- Confirm traffic dropped **ahead of the bottleneck**, not merely at the internal firewall.
+- Verify resolvers serve authorized clients, authoritative servers answer over **UDP and TCP**, and DNSSEC signatures validate if enabled.
+- Watch queues, state tables, retry storms, caches, and apps for lingering post-congestion faults.
+- Archive timelines, network metrics, sanitized DNS logs, policy diffs, and ISP/provider decisions.
+- Document business impact, detection time (**MTTD**), recovery time (**MTTR**), and gaps to fix before the next event.
 
-### Giao trách nhiệm
+### Responsibility assignment
 
-| Vai trò | Phần việc |
+| Role | Responsibilities |
 |---|---|
-| Incident commander / SRE | điều phối ưu tiên kinh doanh, quyết định kích hoạt giảm thiểu |
-| Network/NOC | xác định điểm nghẽn, liên hệ ISP/upstream, quản lý routing/filter |
-| DNS operations | phân biệt recursive/authoritative, chỉnh RRL/ACL và test DNSSEC/EDNS |
-| SOC | phân tích dấu hiệu, lưu bằng chứng và phối hợp điều tra |
-| Cloud/platform | kiểm tra ingress, VPC, load balancer, private connectivity và capacity |
-| Product/support | thông báo tình trạng dịch vụ và đo ảnh hưởng người dùng |
+| Incident commander / SRE | Align business priorities, authorize mitigation activations |
+| Network/NOC | Locate bottlenecks, engage ISP/upstream, manage routing/filters |
+| DNS operations | Distinguish recursive/authoritative, tune RRL/ACLs, test DNSSEC/EDNS |
+| SOC | Analyze indicators, preserve evidence, coordinate investigation |
+| Cloud/platform | Inspect ingress, VPC, load balancers, private paths, capacity |
+| Product/support | Communicate service status and track customer impact |
 
-## 16. Kiểm thử và xác minh an toàn trong môi trường được phép
+## 16. Safe testing and validation in authorized environments
 
-**Không tạo lưu lượng phản xạ tới địa chỉ của bên thứ ba, không giả mạo IP nguồn để thử nghiệm trên Internet và không thực hiện flood thực tế.** Những bài kiểm thử hợp lệ vẫn giúp xác minh gần hết phần cấu hình phòng vệ quan trọng.
+**Never generate reflected traffic toward third parties, spoof source IPs on the Internet, or run live floods.** Valid non-disruptive checks still verify nearly all critical defensive controls.
 
-### 16.1. Những phép kiểm tra an toàn
+### 16.1. Safe validation checks
 
-- **Review cấu hình DNS server:** authoritative có bật recursion ngoài dự kiến không? ACL đã bao phủ IPv4/IPv6 chưa?
-- **Kiểm tra quyền truy vấn từ mạng thuộc tổ chức:** dùng client trong lab để xác minh resolver trả lời đúng cho nguồn được phép và từ chối nguồn thử nghiệm không được phép.
-- **Kiểm tra DNSSEC/EDNS/TCP fallback:** truy vấn domain do tổ chức quản lý, so sánh phản hồi thông thường và loại phản hồi lớn hợp lệ, đánh giá timeout/TC flag khi thích hợp.
-- **Kiểm tra giám sát:** mô phỏng tăng nhẹ traffic DNS trong phạm vi lab với giới hạn đã duyệt hoặc dùng dữ liệu PCAP mẫu không gây hại để kiểm tra pipeline và alert.
-- **Kiểm tra ISP runbook:** diễn tập bàn giao metadata sự cố, quyền kích hoạt scrubbing, cách rollback và đầu mối liên hệ.
-- **Kiểm tra BCP 38:** audit cấu hình source-validation, prefix và mạng multihomed trên router được quản lý; không chứng minh bằng cách phát tán gói giả nguồn ra Internet.
-- **Kiểm tra mạng có bị chặn nhầm không:** DNS resolver nội bộ, authoritative công khai, IPv6, TCP fallback và người dùng qua VPN vẫn hoạt động.
+- **DNS config review:** is recursion accidentally enabled on authoritative servers? Do ACLs cover both IPv4 and IPv6?
+- **Authorized query-access checks:** test from lab clients that resolvers answer authorized sources and reject unauthorized test sources.
+- **DNSSEC/EDNS/TCP fallback checks:** query owned domains comparing normal vs. valid large responses, checking timeouts and TC flags where relevant.
+- **Monitoring checks:** simulate mild lab DNS growth within approved bounds or replay benign PCAPs to verify pipelines and alerts.
+- **ISP runbook drills:** rehearse handing off incident metadata, scrubbing activation authority, rollback steps, and contacts.
+- **BCP 38 audits:** review source-validation configs, prefixes, and multihomed paths on managed routers; never prove it by emitting spoofed packets onto the Internet.
+- **Collateral-block checks:** ensure internal resolvers, public authoritative zones, IPv6, TCP fallback, and VPN users continue operating cleanly.
 
-### 16.2. Ví dụ lệnh đọc thông tin DNS
+### 16.2. Example read-only DNS inspection commands
 
-Các lệnh sau **chỉ đọc**, dùng với domain/resolver mà tổ chức cho phép thử nghiệm. Chúng phục vụ quan sát đặc tính phản hồi, không tạo phản xạ tới nạn nhân.
+The commands below are **read-only** for domains/resolvers your organization authorizes testing. They inspect response behavior without reflecting traffic at victims.
 
 ```bash
-# Xem thông tin trả lời bình thường của domain minh họa
+# Inspect normal answer details for an illustrative domain
 dig example.com A
 
-# Kiểm tra truy vấn TCP hoạt động
+# Verify TCP query functionality
 dig +tcp example.com A
 
-# Quan sát một truy vấn DNSSEC với tên miền được phép
+# Inspect a DNSSEC query against an authorized domain
 dig +dnssec example.com DNSKEY
 
-# Dùng resolver của lab/đội vận hành đã cho phép thay vì public server bất kỳ
+# Query an authorized lab/operations resolver rather than arbitrary public servers
 dig @192.0.2.53 example.com A
 ```
 
-**Lưu ý:** `192.0.2.53` thuộc dải tài liệu RFC 5737, là **địa chỉ minh họa**, không phải resolver thực được cấu hình sẵn. Hãy thay bằng resolver do tổ chức kiểm soát và chỉ gửi lượng truy vấn nhỏ, được phép. Không diễn giải một lần `dig` trả lời thành bằng chứng toàn bộ DNS hoạt động tốt từ mọi khu vực. Để đo tính sẵn sàng, cần test **từ nhiều vantage points**, thời điểm và loại bản ghi phù hợp.
+**Note:** `192.0.2.53` belongs to the RFC 5737 documentation block and is an **illustrative address**, not a live configured resolver. Substitute a resolver you control and send only small, authorized query counts. Never treat one successful `dig` as proof all DNS works globally; verify availability across **multiple vantage points**, times, and record types.
 
-### 16.3. Quan sát counters và log
+### 16.3. Reviewing counters and logs
 
-Một bảng validation có thể gồm:
+An acceptance validation table might include:
 
-| Test case | Kết quả mong đợi | Bằng chứng |
+| Test case | Expected outcome | Evidence |
 |---|---|---|
-| Client nội bộ truy vấn recursive resolver | trả lời hợp lệ | DNS logs + kết quả lookup |
-| Client lab ngoài allowlist truy vấn recursion | bị từ chối theo policy | ACL/response/log; không cần flood |
-| Client Internet phân giải authoritative public | thành công với UDP/TCP khi cần | external DNS checks |
-| Truy vấn DNSSEC hợp lệ | validate thành công ở resolver hỗ trợ | DNSSEC validation result |
-| Bật/tinh chỉnh RRL | giảm phản hồi lặp bất thường theo test được phép, vẫn phục vụ resolver thật | rate counters + latency/error |
-| Route WAN chuyển dự phòng | monitoring và liên hệ provider còn hoạt động | runbook/synthetic tests |
-| Source validation bị cấu hình lệch trong lab | cảnh báo hoặc policy check phát hiện | cấu hình router + kiểm tra chính sách |
-| Mitigation ở upstream được diễn tập | xác định đúng người duyệt và đường rollback | biên bản tabletop |
+| Internal client queries recursive resolver | Valid answer returned | DNS logs + lookup output |
+| Out-of-allowlist lab client attempts recursion | Rejected per policy | ACL/response/log; no flood needed |
+| External client resolves public authoritative zone | Succeeds over UDP and TCP as needed | External DNS checks |
+| Valid DNSSEC query | Validates cleanly on supporting resolver | DNSSEC validation result |
+| RRL enabled/tuned | Curbs abnormal repeated replies under approved tests while serving real resolvers | Rate counters + latency/errors |
+| WAN route fails over | Monitoring and provider escalation paths stay intact | Runbook/synthetic tests |
+| Misconfigured source validation in lab | Alert or policy check flags deviation | Router config + policy audit |
+| Upstream mitigation rehearsed | Approvers and rollback path verified | Tabletop minutes |
 
-Kiểm thử chịu tải cường độ cao, nếu thật sự cần để xác minh năng lực provider, phải dùng **dịch vụ diễn tập/đối tác có hợp đồng, phê duyệt và phạm vi riêng**. Không tự tạo DNS reflection traffic nhắm tới Internet để kiểm tra năng lực.
+High-volume load testing, if genuinely needed to verify provider capacity, must engage **contracted testing partners under dedicated approvals and scope**. Never bounce DNS reflection across the Internet to test capacity.
 
-## 17. Một tình huống thực tế giả định: API không chạy DNS nhưng nhận DNS responses
+## 17. Hypothetical realistic scenario: non-DNS API receives DNS responses
 
-**Bối cảnh:** API thanh toán của doanh nghiệp chạy qua HTTPS. Các metrics cho thấy:
+**Context:** an enterprise payment API runs over HTTPS. Telemetry shows:
 
-- Request hợp lệ tới API giảm thành công trong cùng một khoảng thời gian.
-- WAN inbound UDP traffic tăng mạnh; phần lớn packet có hình thái phản hồi DNS.
-- Nhiều địa chỉ IP nguồn là máy chủ DNS của các mạng khác nhau.
-- Tài nguyên CPU của API vẫn ở mức bình thường nhưng router biên ghi nhận packet drops.
+- Legitimate API request success drops during the same window.
+- Inbound WAN UDP traffic spikes sharply; most packets resemble DNS responses.
+- Numerous source IPs belong to DNS servers across external networks.
+- API server CPU stays normal, yet the edge router logs packet drops.
 
-**Giả thuyết chính:** một đợt DNS reflection/amplification đang tiêu tốn năng lực mạng, làm người dùng không thể truy cập API dù ứng dụng chưa cạn CPU.
+**Primary hypothesis:** a DNS reflection/amplification wave is exhausting network capacity, blocking user access to the API even though application CPU is idle.
 
-### 17.1. Xác minh thay vì kết luận vội
+### 17.1. Verify before jumping to conclusions
 
-1. Kiểm tra API có tự chạy DNS service hay không; xác nhận resolver nội bộ không nằm trên IP đích bị ảnh hưởng.
-2. Ghép log WAN, firewall, flow metadata và synthetic monitoring để xác định thời điểm và điểm nghẽn.
-3. Kiểm tra xem packet là **DNS responses không tương ứng với query** hay truy vấn hợp lệ trong hệ thống.
-4. Đối chiếu thay đổi routing, DNS, provider hoặc marketing có thể tác động traffic.
-5. Xác nhận với ISP liệu upstream có thấy cùng pattern trước khi traffic tới firewall.
+1. Confirm whether the API host runs any DNS services; verify internal resolvers do not share the targeted IP.
+2. Correlate WAN, firewall, flow metadata, and synthetic monitoring to lock down onset time and bottleneck.
+3. Verify whether packets are **unsolicited DNS responses** rather than legitimate queries.
+4. Check recent routing, DNS, provider, or marketing changes that might shift traffic.
+5. Confirm with the ISP whether upstream sees the same pattern ahead of the firewall.
 
-### 17.2. Hành động phù hợp
+### 17.2. Appropriate actions
 
-Vì băng thông bị nghẽn **trước router/firewall**, ưu tiên liên hệ DDoS provider/ISP để áp chính sách giảm thiểu upstream theo mẫu đã xác minh. Sau đó đo lại **WAN bps/pps**, packet drops và **tỷ lệ giao dịch thanh toán thành công**. Nếu chỉ thêm một rule chặn UDP tại firewall bên trong, router vẫn phải nhận phần lớn lưu lượng và đường vào có thể còn bão hòa.
+Because bandwidth is congested **ahead of the router/firewall**, prioritize contacting the DDoS provider/ISP to apply validated upstream mitigations. Afterward, re-measure **WAN bps/pps**, packet drops, and **payment transaction success rate**. Adding a UDP drop rule solely on the internal firewall still forces the router and uplink to ingest the flood.
 
-### 17.3. Điều không nên làm
+### 17.3. What not to do
 
-- **Không** tự chặn toàn bộ mọi DNS server nguồn trên Internet, vì nhiều nguồn là hệ thống hợp pháp bị lợi dụng.
-- **Không** tắt DNSSEC của website do nhầm nó là nguyên nhân chính.
-- **Không** mở rộng web/API worker vô hạn khi điểm nghẽn là WAN.
-- **Không** tuyên bố hết sự cố chỉ vì một dashboard nội bộ im lặng; sensor có thể đã mất feed do nghẽn.
-- **Không** bỏ qua kiểm tra DNS resolution của khách hàng thật sau khi thay đổi policy.
+- **Do not** blanket-block all source DNS servers across the Internet, as many are abused legitimate resolvers.
+- **Do not** disable DNSSEC on your domain mistaking it for the root cause.
+- **Do not** scale web/API workers indefinitely when the WAN link is the bottleneck.
+- **Do not** declare the incident over simply because an internal dashboard goes quiet; sensors may have lost telemetry due to congestion.
+- **Do not** skip verifying real customer DNS resolution after policy updates.
 
-**Bài học:** phân tích **nơi traffic bị nghẽn** và **đường đi phản xạ**, thay vì chỉ đo CPU ứng dụng.
+**Lesson:** analyze **where traffic congests** and the **reflection path**, rather than watching application CPU alone.
 
-## 18. Những nhầm lẫn phổ biến
+## 18. Common misconceptions
 
-1. **“DNS amplification chỉ xảy ra khi nạn nhân chạy DNS.”** Nạn nhân có thể là bất kỳ IP/mạng nhận phản hồi DNS phản xạ.
-2. **“Open resolver và authoritative server công khai là như nhau.”** Recursion dành cho client được phép; authoritative phục vụ bản ghi public cho Internet.
-3. **“Chặn DNS trên firewall là giải pháp đủ.”** Nếu uplink bão hòa trước firewall, cần giảm tải ở upstream.
-4. **“UDP luôn nguy hiểm.”** UDP phục vụ nhiều ứng dụng hợp lệ; vấn đề phản xạ liên quan source spoofing và bất đối xứng phản hồi.
-5. **“AF là một con số cố định của DNS.”** Phụ thuộc bản ghi, EDNS, DNSSEC, kích thước đo và overhead.
-6. **“Chỉ cần ngăn IP giả ở nạn nhân.”** Giảm khả năng spoofing hiệu quả nhất đòi hỏi SAV ở mạng phát sinh; nạn nhân cần mitigation upstream.
-7. **“Bật RRL là mọi DDoS DNS sẽ biến mất.”** RRL bảo vệ một server cụ thể; không lọc toàn bộ Internet và có thể gây false positive.
-8. **“DNSSEC làm phản hồi lớn nên tốt nhất tắt đi.”** DNSSEC bảo vệ xác thực dữ liệu; không nên hy sinh mục tiêu an ninh này một cách máy móc.
-9. **“Anycast tự nhân công suất vô hạn.”** Mỗi PoP và đường mạng vẫn có giới hạn, routing có thể dồn tải.
-10. **“Chặn TCP/53 giúp chống amplification.”** DNS cần TCP trong nhiều tình huống hợp lệ; chặn có thể làm hỏng trả lời lớn và DNSSEC.
-11. **“Nhiều DNS responses nghĩa là tấn công.”** Resolver hợp lệ cũng nhận responses; cần đối chiếu request history, baseline và business impact.
-12. **“DDoS chỉ tính Gbps.”** pps, packet drops, state exhaustion và SLO quan trọng không kém.
-13. **“Tài nguyên cloud co giãn nên không sợ DDoS.”** Uplink, provider quotas, dependencies và chi phí vẫn là điểm giới hạn.
-14. **“Kiểm thử phản xạ trên Internet là cần thiết.”** Có thể xác minh phần lớn kiểm soát bằng audit cấu hình, lab an toàn và diễn tập được phép.
+1. **"DNS amplification only hits targets running DNS."** Any IP/network can receive reflected DNS replies.
+2. **"Open resolvers and public authoritative servers are identical."** Recursion serves authorized clients; authoritative servers answer public domain lookups.
+3. **"Blocking DNS on the firewall is sufficient."** If the uplink saturates before the firewall, shed load upstream.
+4. **"UDP is inherently dangerous."** UDP powers countless legitimate apps; reflection stems from source spoofing and reply asymmetry.
+5. **"AF is a fixed number for DNS."** It varies with records, EDNS, DNSSEC, measurement layers, and overhead.
+6. **"Stopping spoofed IPs at the victim is enough."** Meaningful anti-spoofing requires SAV at originating networks; victims need upstream mitigation.
+7. **"Turning on RRL stops all DNS DDoS."** RRL only protects one specific server; it cannot scrub the Internet and can cause false positives.
+8. **"DNSSEC enlarges replies, so turn it off."** DNSSEC secures data authenticity; never sacrifice this security objective lightly.
+9. **"Anycast multiplies capacity infinitely."** Each PoP and link remains finite, and routing can concentrate load.
+10. **"Blocking TCP/53 prevents amplification."** DNS relies on TCP in legitimate scenarios; blocking breaks large answers and DNSSEC.
+11. **"High DNS response counts prove an attack."** Legitimate resolvers also receive heavy replies; check query history, baselines, and business impact.
+12. **"DDoS is measured strictly in Gbps."** Pps, drops, state exhaustion, and SLOs matter just as much.
+13. **"Cloud auto-scales, so DDoS can't hurt us."** Uplinks, provider quotas, dependencies, and bills still constrain systems.
+14. **"Live reflection testing on the Internet is necessary."** Config audits, safe lab checks, and authorized drills validate nearly all controls.
 
-## 19. Câu hỏi tự kiểm tra và bài tập
+## 19. Self-check questions and exercises
 
-**Câu 1.** Giải thích **reflection** và **amplification** khác nhau ở điểm nào. Một DNS resolver nội bộ chỉ cho phép truy vấn từ subnet được phê duyệt đã giải quyết được những nguy cơ nào và chưa giải quyết được nguy cơ nào?
+**Q1.** Explain how **reflection** and **amplification** differ. Which risks does an internal DNS resolver accepting recursion solely from approved subnets mitigate, and which remain open?
 
-**Câu 2.** Vì sao các mạng nguồn cần triển khai **BCP 38 / source address validation**, thay vì chỉ trông chờ nạn nhân lọc gói?
+**Q2.** Why must originating networks deploy **BCP 38 / source address validation** rather than expecting victims to filter everything?
 
-**Câu 3.** Một authoritative DNS server public trả lời nhiều client ngoài Internet. Vì sao chặn mọi truy vấn từ địa chỉ không nằm trong mạng công ty là phương án sai?
+**Q3.** A public authoritative DNS server answers diverse Internet clients. Why is blocking queries outside corporate IP ranges the wrong approach?
 
-**Câu 4.** EDNS(0), DNSSEC và DNS over TCP có quan hệ gì với kích thước phản hồi và độ tin cậy của phân giải tên? Vì sao không nên tắt tùy tiện các chức năng này?
+**Q4.** How do EDNS(0), DNSSEC, and DNS over TCP relate to response sizes and resolution reliability? Why shouldn't they be blindly disabled?
 
-**Câu 5.** Khi một đợt DDoS làm nghẽn đường WAN trước firewall, việc áp rule drop ở firewall có hạn chế gì? Nêu vai trò của ISP, scrubbing và các chỉ số cần kiểm chứng.
+**Q5.** When a DDoS saturates the WAN link ahead of the firewall, what are the limits of firewall drop rules? Explain the roles of the ISP, scrubbing, and metrics to verify.
 
-**Câu 6.** Nêu ít nhất bốn nguồn telemetry giúp phân biệt **DNS reflection vào một API** với **DNS query flood trực tiếp vào authoritative DNS**.
+**Q6.** Name at least four telemetry sources helping distinguish **DNS reflection against an API** from a **direct DNS query flood against authoritative DNS**.
 
-**Câu 7.** RRL có thể gây false positive thế nào đối với recursive resolvers hợp lệ? Nên đo các chỉ số nào sau khi triển khai?
+**Q7.** How can RRL trigger false positives for legitimate recursive resolvers? Which metrics should you monitor after enabling it?
 
-**Câu 8.** Một nhóm báo cáo “DNS amplification factor = 20” nhưng không ghi cách đo. Những câu hỏi nào cần đặt ra trước khi dùng số liệu cho capacity planning?
+**Q8.** A team reports "DNS amplification factor = 20" without stating measurement details. What questions should be asked before using that figure for capacity planning?
 
-**Bài tập 1 — threat model:** thiết kế sơ đồ cho doanh nghiệp có authoritative DNS public, recursive DNS private, CDN/WAF, API, mạng văn phòng, VPN và ISP. Lập ít nhất **bốn kịch bản**, phân biệt DNS **bị lạm dụng làm reflector**, DNS **bị query flood**, và **ứng dụng bị nhận DNS response phản xạ**. Với mỗi kịch bản ghi: tài sản, trust boundary, điểm nghẽn, nguồn log, biện pháp phòng vệ, owner và rủi ro còn lại.
+**Exercise 1 — Threat model:** design a diagram for an organization operating public authoritative DNS, private recursive DNS, CDN/WAF, an API, an office network, VPN, and an ISP. Define at least **four scenarios**, separating DNS **abused as a reflector**, DNS **hit by a query flood**, and **an application receiving reflected DNS responses**. For each scenario list: assets, trust boundaries, bottlenecks, log sources, defenses, owner, and residual risks.
 
-**Bài tập 2 — hardening checklist:** xây checklist kiểm tra recursion ACL, IPv4/IPv6, firewall, EDNS/DNSSEC/TCP fallback, RRL và monitoring cho một DNS server thử nghiệm do tổ chức sở hữu. Không thực hiện truy vấn cường độ cao hoặc phát gói giả địa chỉ nguồn ra Internet.
+**Exercise 2 — Hardening checklist:** build an audit checklist covering recursion ACLs, IPv4/IPv6, firewalls, EDNS/DNSSEC/TCP fallback, RRL, and monitoring for an organization-owned lab DNS server. Do not run high-volume queries or emit spoofed packets onto the Internet.
 
-**Bài tập 3 — tabletop response:** giả định CDN/WAF vẫn báo API hoạt động, nhưng WAN của văn phòng mất kết nối do nhiều DNS responses. Hãy lập timeline 30 phút đầu theo **vai trò**: ai nhận diện, ai liên hệ ISP, ai xác minh nhầm traffic hợp lệ, ai quyết định thay đổi routing và ai báo trạng thái cho người dùng.
+**Exercise 3 — Tabletop response:** assume the CDN/WAF reports the API is healthy, yet the office WAN drops offline under heavy DNS responses. Draft a first-30-minute timeline by **role**: who detects, who calls the ISP, who checks for false-positive legitimate blocks, who approves route shifts, and who updates users.
 
-## 20. Tổng kết
+## 20. Summary
 
-**DNS amplification** là ví dụ tiêu biểu của DDoS dựa trên **phản xạ qua hệ thống DNS** và **bất đối xứng kích thước yêu cầu/phản hồi**. Điều kiện quan trọng là khả năng gửi gói UDP có địa chỉ nguồn giả mạo tại một số mạng phát sinh; các máy chủ DNS có thể bị lợi dụng để phát phản hồi lớn tới đích không mong muốn. Vì thế phải xem xét **DNS protocol, route, source validation, authoritative/recursive roles và vị trí nghẽn lưu lượng** cùng lúc.
+**DNS amplification** exemplifies DDoS built on **DNS reflection** and **request/response size asymmetry**. A key enabler is the ability to emit spoofed-source UDP packets from permissive originating networks, allowing DNS servers to be abused to send large replies toward unintended targets. Defenders must therefore evaluate **the DNS protocol, routing, source validation, authoritative vs. recursive roles, and congestion points** together.
 
-Phòng vệ hiệu quả cần các lớp bổ sung nhau: **BCP 38/BCP 84** để hạn chế giả nguồn, **giới hạn recursion** cho resolver nội bộ, **RRL/DNS Cookies/EDNS và TCP fallback** có cấu hình phù hợp ở DNS server, **Anycast và năng lực nhà cung cấp DNS**, cùng **ISP/CDN/scrubbing ở upstream** khi nạn nhân bị bão hòa đường truyền. Giám sát phải kết hợp bps, pps, packet drops, DNS query/response logs, flow metadata và **SLO của người dùng hợp lệ**.
+Effective defense layers complementary controls: **BCP 38/BCP 84** to curb spoofing, **strict recursion scoping** on internal resolvers, properly tuned **RRL/DNS Cookies/EDNS and TCP fallback** on DNS servers, **Anycast and resilient DNS providers**, plus **upstream ISP/CDN/scrubbing** when victims face link saturation. Monitoring must combine bps, pps, packet drops, DNS query/response logs, flow metadata, and **legitimate user SLOs**.
 
-Mục tiêu không chỉ là giảm lượng traffic đáng ngờ mà còn phải bảo đảm **DNS hợp lệ vẫn hoạt động, ứng dụng phục hồi và cấu hình an ninh không tạo ra một sự cố mới**.
+The objective is not merely shrinking suspicious traffic graphs, but ensuring **legitimate DNS continues working, applications recover, and security changes never cause a new outage**.
 
-**Tài liệu tham khảo để đọc sâu:** RFC 2827 / BCP 38 (*Network Ingress Filtering*); RFC 3704 / BCP 84 (*Ingress Filtering for Multihomed Networks*); RFC 5358 (*Preventing Use of Recursive Nameservers in Reflector Attacks*); RFC 6891 (*Extension Mechanisms for DNS (EDNS(0))*); RFC 7873 (*Domain Name System (DNS) Cookies*); RFC 7766 (*DNS Transport over TCP – Implementation Requirements*); RFC 4732 (*Internet Denial-of-Service Considerations*); tài liệu nhà cung cấp authoritative DNS về Response Rate Limiting và DDoS mitigation.
+**Further reading:** RFC 2827 / BCP 38 (*Network Ingress Filtering*); RFC 3704 / BCP 84 (*Ingress Filtering for Multihomed Networks*); RFC 5358 (*Preventing Use of Recursive Nameservers in Reflector Attacks*); RFC 6891 (*Extension Mechanisms for DNS (EDNS(0))*); RFC 7873 (*Domain Name System (DNS) Cookies*); RFC 7766 (*DNS Transport over TCP – Implementation Requirements*); RFC 4732 (*Internet Denial-of-Service Considerations*); authoritative DNS vendor documentation on Response Rate Limiting and DDoS mitigation.

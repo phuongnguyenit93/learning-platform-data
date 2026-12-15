@@ -1,316 +1,316 @@
-# Điểm yếu của câu hỏi bảo mật trong khôi phục tài khoản
+# Weaknesses of Security Questions in Account Recovery
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Security Questions** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, bài học này giải thích vì sao câu hỏi bảo mật có thể làm suy yếu cơ chế khôi phục tài khoản. Bối cảnh gồm người dùng quên mật khẩu, mất phương thức MFA, mất passkey hoặc mất thiết bị xác thực.
+In the **Security Questions** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, this lesson explains why security questions can weaken account recovery mechanisms. The context includes users forgetting passwords, losing MFA methods, losing passkeys, or losing authentication devices.
 
-Một hệ thống có thể dùng passkey để chống giả mạo trang đăng nhập nhưng vẫn cho phép thay passkey sau khi trả lời tên thú cưng. Khi đó, người tấn công không cần phá cơ chế mật mã của passkey; họ tìm cách được hệ thống cấp quyền đăng ký phương thức xác thực mới qua nhánh khôi phục.
+A system may use passkeys to resist login page phishing while still allowing a passkey to be replaced after answering a pet's name. In that case, an attacker does not need to break the cryptographic mechanism of the passkey; they seek to be granted permission by the system to register a new authentication method through the recovery branch.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt thông tin về một người với bằng chứng người đang yêu cầu thực sự kiểm soát tài khoản.
-- Giải thích các điểm yếu về khả năng đoán, tính công khai, tương quan, khả năng ghi nhớ và quyền riêng tư.
-- Nhận diện đường vòng qua câu hỏi bảo mật trong luồng đặt lại mật khẩu, MFA và passkey.
-- Đề xuất cách chuyển hệ thống cũ sang quy trình khôi phục có bằng chứng phù hợp, quyền hạn hẹp, token dùng một lần và kiểm soát session.
+- Distinguish information about a person from evidence that the requester actually controls the account.
+- Explain weaknesses regarding guessability, public availability, correlation, memorability, and privacy.
+- Identify bypass paths via security questions in password reset, MFA, and passkey flows.
+- Propose how to migrate legacy systems to a recovery process with appropriate evidence, narrow permissions, single-use tokens, and session controls.
 
-Các tình huống, số liệu xác suất và chính sách trong bài là ví dụ minh họa do bài học xây dựng, không phải kết quả đo lường trên một hệ thống thực tế.
+The scenarios, probability figures, and policies in this lesson are illustrative examples constructed for educational purposes, not measurement results from an actual system.
 
-## 1. Câu hỏi bảo mật thực sự chứng minh điều gì?
+## 1. What Do Security Questions Actually Prove?
 
-Câu hỏi bảo mật thường yêu cầu một dữ kiện mà người dùng được kỳ vọng nhớ được:
+Security questions typically ask for a fact that the user is expected to remember:
 
-| Câu hỏi | Điều hệ thống muốn suy ra | Điều câu trả lời đúng thực sự cho biết |
+| Question | What the system wants to infer | What a correct answer actually indicates |
 | --- | --- | --- |
-| Tên thú cưng đầu tiên của bạn là gì? | Đây là chủ tài khoản | Người yêu cầu biết một tên liên quan đến người dùng |
-| Bạn học trường tiểu học nào? | Đây là người đã đăng ký | Người yêu cầu biết một phần tiểu sử |
-| Bạn sinh ra ở thành phố nào? | Danh tính đã được xác minh | Người yêu cầu biết hoặc đoán đúng một địa danh |
-| Món ăn yêu thích của bạn là gì? | Người yêu cầu có bí mật riêng | Người yêu cầu biết giá trị đã được lưu trước đây |
+| What is the name of your first pet? | This is the account owner | The requester knows a name associated with the user |
+| What elementary school did you attend? | This is the person who registered | The requester knows a piece of biography |
+| In what city were you born? | Identity has been verified | The requester knows or guessed a place name |
+| What is your favorite food? | The requester has a private secret | The requester knows a previously stored value |
 
-Điểm khác biệt nằm ở **quyền kiểm soát**. Chữ ký từ một khóa đã đăng ký chứng minh quyền kiểm soát khóa trong giao dịch đó. Câu trả lời về trường học không chứng minh quyền kiểm soát thiết bị, khóa, hộp thư hay mã khôi phục nào.
+The difference lies in **control**. A signature from a registered key proves control of that key in that transaction. An answer about a school does not prove control of any device, key, mailbox, or recovery code.
 
-Cơ chế dựa trên hiểu biết về tiểu sử thường được gọi là **knowledge-based authentication**, viết tắt là KBA. Câu trả lời có thể bí mật ở thời điểm đăng ký, nhưng sự kiện trong đời người không được tạo ra để làm bí mật xác thực.
+Mechanisms based on knowledge of biographical facts are commonly called **knowledge-based authentication**, abbreviated as KBA. An answer may be secret at registration time, but life events are not created to serve as authentication secrets.
 
-Cũng cần tách KBA khỏi thông tin phục vụ điều tra. Nhân viên hỗ trợ có thể cần mô tả sự cố để tìm hồ sơ, nhưng tìm đúng hồ sơ chưa đủ để cấp quyền thay phương thức xác thực.
+It is also necessary to separate KBA from information used for investigation. Support staff may need an incident description to locate a record, but finding the right record is not sufficient to grant permission to change authentication methods.
 
-### Định hướng từ tài liệu tham khảo
+### Guidance from Reference Documents
 
-OWASP cảnh báo không dùng câu hỏi bảo mật trong thiết kế phần mềm an toàn mới; phần hướng dẫn chi tiết của tài liệu này dành cho hệ thống cũ. Vì vậy, tối ưu cách lưu câu trả lời chỉ là biện pháp chuyển tiếp. Xem [OWASP Choosing and Using Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html).
+OWASP warns against using security questions in new secure software designs; the detailed guidance in that document is intended for legacy systems. Therefore, optimizing how answers are stored is only a transitional measure. See [OWASP Choosing and Using Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html).
 
-NIST SP 800-63B-4, mục 3.1.1.2, cấm yêu cầu KBA hoặc câu hỏi bảo mật khi chọn mật khẩu. Mục 4.2 mô tả các cơ chế khôi phục như mã khôi phục, liên hệ khôi phục và xác minh lại danh tính. Đây là các yêu cầu có phạm vi cụ thể; không nên diễn giải một câu về mật khẩu thành mọi yêu cầu tuân thủ cho mọi loại hệ thống. Xem [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html).
+NIST SP 800-63B-4, section 3.1.1.2, prohibits requiring KBA or security questions when choosing a password. Section 4.2 describes recovery mechanisms such as recovery codes, recovery contacts, and identity re-verification. These are requirements with specific scopes; a sentence about passwords should not be interpreted as covering every compliance requirement for every type of system. See [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-Với module này, định hướng thiết kế là: **câu trả lời về tiểu sử không đủ để cho phép đặt lại thông tin đăng nhập hoặc thay phương thức xác thực**.
+For this module, the design principle is: **biographical answers are not sufficient to allow resetting credentials or changing authentication methods**.
 
-## 2. Mô hình đe dọa: ai có thể biết câu trả lời?
+## 2. Threat Model: Who Might Know the Answer?
 
-Chỉ đánh giá người lạ không biết gì về nạn nhân sẽ bỏ sót nhiều tác nhân quan trọng.
+Evaluating only a stranger who knows nothing about the victim misses several important actors.
 
-| Tác nhân | Kiến thức hoặc khả năng có thể có | Vì sao câu hỏi bảo mật yếu trước tác nhân đó |
+| Actor | Knowledge or capabilities they may have | Why security questions are weak against that actor |
 | --- | --- | --- |
-| Người lạ thu thập hồ sơ công khai | Bài đăng, ảnh, hồ sơ nghề nghiệp, trang trường học | Câu trả lời có thể tìm được mà không cần truy cập tài khoản |
-| Người quen, đồng nghiệp, người thân | Quê quán, trường học, sở thích, tên người thân | Có lợi thế lớn so với người đoán ngẫu nhiên |
-| Người từng có quan hệ gần gũi | Lịch sử cá nhân, thông tin gia đình, cách viết quen dùng | Một bí mật đối với người lạ có thể hoàn toàn không bí mật với họ |
-| Kẻ có dữ liệu rò rỉ từ dịch vụ khác | Câu trả lời hoặc thông tin hồ sơ từng được dùng lại | Bí mật có thể bị tái sử dụng giữa các hệ thống |
-| Kẻ đánh cắp cơ sở dữ liệu | Hash câu trả lời, salt, mã câu hỏi | Có thể kiểm tra ứng viên ngoại tuyến |
-| Người điều khiển nhiều nguồn gửi yêu cầu | Nhiều IP, trình duyệt hoặc tài khoản tự động | Có thể phân tán việc thử nếu chỉ giới hạn theo IP |
-| Người lừa nhân viên hỗ trợ | Một phần tiểu sử và câu chuyện có vẻ hợp lý | Có thể biến cuộc gọi hỗ trợ thành nhánh khôi phục yếu hơn |
+| Stranger collecting public profiles | Posts, photos, professional profiles, school pages | Answers can be found without accessing the account |
+| Acquaintances, colleagues, relatives | Hometown, school, hobbies, relatives' names | Have a major advantage over a random guesser |
+| Former close associates | Personal history, family details, familiar spelling habits | A secret to a stranger may not be secret to them at all |
+| Adversary with leaked data from another service | Reused answers or profile information | Secrets may be reused across systems |
+| Adversary who stole the database | Answer hashes, salts, question IDs | Can test candidates offline |
+| Adversary controlling multiple request sources | Multiple IPs, browsers, or automated accounts | Can distribute attempts if limited only by IP |
+| Adversary deceiving support staff | Partial biography and a plausible story | Can turn a support call into a weaker recovery branch |
 
-Tài sản cần bảo vệ không chỉ là mật khẩu hiện tại. Đó còn là quyền thay email khôi phục, vô hiệu MFA, thêm passkey, cấp lại recovery code và chấm dứt hoặc duy trì session.
+Assets that need protection are not limited to the current password. They also include permission to change recovery email, disable MFA, add a passkey, reissue recovery codes, and terminate or maintain sessions.
 
-Một câu trả lời đúng có thể dẫn tới hậu quả rất khác nhau tùy quyền được cấp sau đó. Vì vậy, cần xem cả câu hỏi lẫn hành động cuối cùng mà hệ thống cho phép.
+A correct answer can lead to very different consequences depending on the permissions granted afterward. Therefore, both the question and the final action allowed by the system must be examined.
 
-## 3. Điểm yếu thứ nhất: dữ kiện cá nhân không phải bí mật bền vững
+## 3. First Weakness: Personal Facts Are Not Durable Secrets
 
-### 3.1. Thông tin có thể công khai hoặc suy ra
+### 3.1. Information Can Be Public or Inferred
 
-Một bức ảnh thú cưng có chú thích, bài viết về ngày đầu đi học hoặc hồ sơ giới thiệu quê quán đều có thể cung cấp dữ kiện để trả lời. Việc người dùng không chủ động công khai “câu trả lời bảo mật” không có nghĩa dữ kiện tương ứng chưa từng xuất hiện ở nơi khác.
+A captioned pet photo, a post about the first day of school, or a profile introducing a hometown can all provide facts to answer a question. The fact that a user does not intentionally publish their "security answer" does not mean the corresponding fact has never appeared elsewhere.
 
-Một câu hỏi còn có thể thu hẹp không gian tìm kiếm. Nếu hệ thống hiển thị “Bạn tốt nghiệp trường trung học nào?”, người tấn công biết cần tìm loại thông tin nào, thay vì phải đoán một chuỗi bí mật bất kỳ.
+A question can also narrow the search space. If the system displays "What high school did you graduate from?", the attacker knows what type of information to look for, rather than having to guess an arbitrary secret string.
 
-### 3.2. Người quen có thể trả lời tốt hơn người lạ
+### 3.2. Acquaintances Can Answer Better Than Strangers
 
-Câu hỏi về tên mẹ, ngày kỷ niệm hoặc địa chỉ cũ thường đặc biệt yếu trước người thân hay người từng sống cùng. Đây là lý do không thể dùng cảm giác “thông tin này khá riêng tư” để đánh giá khả năng chống chiếm đoạt tài khoản.
+Questions about a mother's name, an anniversary date, or an old address are often especially weak against relatives or people who lived together. This is why a feeling that "this information is fairly private" cannot be used to evaluate resistance to account takeover.
 
-Thiết kế cần bảo vệ cả trường hợp người yêu cầu là người dùng thật lẫn trường hợp người yêu cầu biết rõ cuộc đời họ.
+The design must protect both when the requester is the real user and when the requester knows the user's life well.
 
-### 3.3. Dữ kiện khó thu hồi sau khi lộ
+### 3.3. Facts Are Difficult to Revoke After Exposure
 
-Mật khẩu có thể thay bằng một chuỗi mới. Khóa xác thực bị lộ có thể được thu hồi và thay khóa. Người dùng không thể thay quá khứ đã học ở đâu hoặc sinh ra ở thành phố nào.
+A password can be replaced with a new string. An exposed authentication key can be revoked and replaced. A user cannot change where they went to school or what city they were born in.
 
-Đổi sang câu hỏi khác cũng không bảo đảm giải quyết vấn đề nếu các câu hỏi mới tiếp tục dựa trên cùng hồ sơ đã bị lộ. Một sự cố dữ liệu có thể làm giảm giá trị của cả nhóm câu hỏi trong thời gian dài.
+Switching to different questions also does not guarantee solving the problem if the new questions continue to rely on the same exposed profile. A data incident can degrade the value of an entire group of questions for a long time.
 
-## 4. Điểm yếu thứ hai: khả năng đoán bị đánh giá quá cao
+## 4. Second Weakness: Guessability Is Overestimated
 
-### 4.1. Nhiều đáp án có thể tồn tại nhưng không được chọn đều
+### 4.1. Many Possible Answers May Exist, Yet Not Be Chosen Uniformly
 
-Giả sử một câu hỏi có 100 đáp án hợp lý. Nếu mỗi đáp án có xác suất đúng bằng nhau, mức bất định lý tưởng là:
+Suppose a question has 100 plausible answers. If each answer has equal probability of being correct, the ideal uncertainty is:
 
 ~~~text
-log2(100) ≈ 6,64 bit
+log2(100) ≈ 6.64 bits
 ~~~
 
-Đây chỉ là mô hình phân bố đều. Thực tế của từng hệ thống phải được đánh giá riêng. Chẳng hạn, trong một phân bố giả định, đáp án phổ biến nhất chiếm 30% thì chỉ một lần thử đáp án đó đã có xác suất thành công 30%.
+This is only a uniform distribution model. The reality of each system must be evaluated separately. For example, in a hypothetical distribution, if the most common answer accounts for 30%, then a single attempt with that answer already has a 30% probability of success.
 
-Một đại lượng mô tả khả năng đoán tốt nhất trong một lần là min-entropy:
+A metric that describes the best single-guess probability is min-entropy:
 
 ~~~text
 H_min(A) = -log2(max_a P(A = a))
 
-Nếu đáp án phổ biến nhất có xác suất 0,30:
-H_min(A) ≈ 1,74 bit
+If the most common answer has probability 0.30:
+H_min(A) ≈ 1.74 bits
 ~~~
 
-Con số này không phải số lần thử trung bình cần để đoán hết mọi câu trả lời. Nó chỉ nhấn mạnh rằng đếm số đáp án khả dĩ không đủ để suy ra sức chống đoán.
+This number is not the average number of attempts needed to guess all answers. It only emphasizes that counting possible answers is not enough to infer resistance to guessing.
 
-### 4.2. Phải tính theo thông tin người tấn công đã biết
+### 4.2. Must Account for Information the Attacker Already Knows
 
-Gọi C là ngữ cảnh người tấn công có, chẳng hạn khu vực sinh sống, độ tuổi hoặc trường từng theo học. Nếu họ chọn g ứng viên có xác suất cao nhất theo C, xác suất đoán đúng là:
+Let C be the context the attacker has, such as residential area, age group, or school attended. If they select the g candidates with the highest probability given C, the probability of guessing correctly is:
 
 ~~~text
-P_thành_công(g | C)
-    = tổng xác suất của g đáp án được chọn, với điều kiện C
+P_success(g | C)
+    = sum of probabilities of the g chosen answers, conditioned on C
 ~~~
 
-Ví dụ giả định: năm đáp án đầu bao phủ 65% người dùng trong một nhóm cụ thể. Cho phép năm lần thử không tạo ra mức bảo vệ tương đương một bí mật ngẫu nhiên chỉ vì hệ thống có hàng trăm đáp án khác có thể nhập.
+Hypothetical example: the top five answers cover 65% of users in a specific group. Allowing five attempts does not provide protection equivalent to a random secret just because the system allows hundreds of other possible entries.
 
-Khi tấn công nhắm vào một cá nhân, thông tin C có thể làm câu trả lời gần như chắc chắn. Khi tấn công diện rộng, việc thử ít ứng viên phổ biến trên nhiều tài khoản lại là rủi ro khác.
+In targeted attacks against an individual, information C can make the answer nearly certain. In broad attacks, trying a few common candidates across many accounts presents a different risk.
 
-### 4.3. Độ dài không đồng nghĩa với độ khó đoán
+### 4.3. Length Does Not Equal Unpredictability
 
-“Tên đầy đủ của trường đại học” có thể dài hơn 30 ký tự nhưng vẫn là tên của một tổ chức công khai. Bắt câu trả lời có chữ hoa, số hoặc ký tự đặc biệt có thể khiến người dùng thêm một hậu tố quen thuộc mà không làm dữ kiện gốc trở thành bí mật tốt.
+"Full name of the university" may be longer than 30 characters, yet still be the name of a public institution. Requiring uppercase letters, digits, or special characters in answers may cause users to append a familiar suffix without making the underlying fact a good secret.
 
-Nếu người dùng tự tạo chuỗi ngẫu nhiên để trả lời, độ khó đoán có thể tăng. Tuy nhiên, lúc đó hệ thống thực chất đang quản lý một mật khẩu phụ phải được cất giữ. Nó chưa có vòng đời dùng một lần của recovery code và không giải quyết được nhu cầu “khôi phục vì không còn nhớ hoặc giữ được bí mật”.
+If a user generates a random string to answer, unpredictability can increase. However, in that case the system is effectively managing a secondary password that must be stored safely. It lacks the single-use lifecycle of a recovery code and does not solve the need for "recovering because the secret can no longer be remembered or retained."
 
-## 5. Điểm yếu thứ ba: nhiều câu hỏi không tự tạo thành MFA
+## 5. Third Weakness: Multiple Questions Do Not Automatically Form MFA
 
-MFA đòi hỏi các loại yếu tố xác thực khác nhau. Mật khẩu và câu trả lời bảo mật đều thuộc nhóm kiến thức; dùng cả hai không tự biến giao dịch thành xác thực đa yếu tố.
+MFA requires different categories of authentication factors. Passwords and security answers both belong to the knowledge factor; using both does not automatically turn a transaction into multifactor authentication.
 
-Tương tự, ba câu hỏi không phải ba yếu tố độc lập. Chúng có thể cùng bị suy ra từ một hồ sơ:
+Similarly, three questions are not three independent factors. They can all be inferred from a single profile:
 
-- Quê quán và trường tiểu học có quan hệ địa lý.
-- Tên thú cưng và tên gọi thân mật có thể cùng xuất hiện trong một nhóm bài đăng.
-- Tên cha mẹ và tên thời con gái của mẹ có thể cùng nằm trong dữ liệu gia đình.
+- Hometown and elementary school are geographically related.
+- A pet's name and a nickname may appear together in a group of posts.
+- Parents' names and a mother's maiden name may appear together in family records.
 
-Với hai câu trả lời A và B, cùng ngữ cảnh C:
+For two answers A and B, given context C:
 
 ~~~text
-P(đúng A và đúng B | C)
-    = P(đúng A | C) × P(đúng B | đúng A, C)
+P(correct A and correct B | C)
+    = P(correct A | C) × P(correct B | correct A, C)
 ~~~
 
-Chỉ khi có giả định độc lập phù hợp mới được thay vế thứ hai bằng P(đúng B | C). Không được tùy ý nhân hai tỷ lệ đoán riêng lẻ rồi tuyên bố hệ thống đã mạnh hơn tương ứng.
+Only when an appropriate independence assumption holds can the second term be replaced by P(correct B | C). One must not arbitrarily multiply two individual guess rates and claim the system is correspondingly stronger.
 
-Cách tổ chức câu hỏi cũng ảnh hưởng kết quả:
+How questions are organized also affects the outcome:
 
-| Quy tắc | Hệ quả cần phân tích |
+| Rule | Consequence to analyze |
 | --- | --- |
-| Đúng bất kỳ một trong ba câu | Người tấn công chọn câu dễ nhất |
-| Đúng hai trong ba câu | Những cặp câu cùng nguồn dữ liệu có thể làm giảm giá trị bổ sung |
-| Đúng cả ba câu | Có thể tăng số người dùng thật thất bại nhưng chưa loại bỏ tương quan |
-| Cho người dùng đổi bộ câu hỏi mỗi lần thử | Có thể mở thêm cơ hội tìm câu dễ và né giới hạn theo challenge |
-| Hiển thị câu nào đúng, câu nào sai | Tạo phản hồi để ghép dần một bộ câu trả lời |
+| Any one of three correct | The attacker chooses the easiest question |
+| Two of three correct | Pairs from the same data source can reduce added value |
+| All three correct | May increase legitimate user failures without eliminating correlation |
+| Allow changing the question set on each attempt | May open opportunities to find easier questions and evade per-challenge limits |
+| Show which questions are right and which are wrong | Provides feedback to piece together an answer set incrementally |
 
-Thêm một bước vào giao diện có thể làm luồng dài hơn mà không bổ sung bằng chứng độc lập tương xứng.
+Adding a step to the interface can lengthen the flow without adding commensurate independent evidence.
 
-## 6. Điểm yếu thứ tư: băm câu trả lời không sửa được nguồn bí mật yếu
+## 6. Fourth Weakness: Hashing Answers Does Not Fix a Weak Secret Source
 
-Cần phân biệt hai đường tấn công.
+Two attack paths must be distinguished.
 
-**Đoán trực tuyến:** người tấn công gửi câu trả lời tới dịch vụ. Biện pháp giới hạn tốc độ và số lần thử có tác dụng ở đây.
+**Online guessing:** the attacker submits answers to the service. Rate limiting and attempt limits are effective here.
 
-**Đoán ngoại tuyến:** người tấn công có dữ liệu kiểm tra câu trả lời, chẳng hạn hash sau một sự cố. Giới hạn tốc độ của API không còn kiểm soát việc thử trên bản dữ liệu đó.
+**Offline guessing:** the attacker obtains verification data, such as hashes after a breach. API rate limits no longer control testing against that dataset.
 
-Nếu hệ thống cũ vẫn lưu câu trả lời, cần bảo vệ chúng như bí mật: không lưu rõ, không ghi log và dùng cơ chế băm mật khẩu có salt riêng cùng chi phí phù hợp. OWASP cũng đề cập cách xử lý câu trả lời tương tự mật khẩu trong phần dành cho hệ thống cũ. Xem [OWASP về lưu câu trả lời](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html#storing-answers).
+If a legacy system still stores answers, they must be protected like secrets: do not store in plaintext, do not log, and use a password hashing mechanism with a unique salt and appropriate cost. OWASP also discusses handling answers similarly to passwords in its section for legacy systems. See [OWASP on storing answers](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html#storing-answers).
 
-Tuy vậy:
+However:
 
-- Salt riêng làm giảm khả năng tái sử dụng tính toán giữa nhiều bản ghi; salt không biến tên một trường học thành chuỗi ngẫu nhiên.
-- Hàm băm tốn chi phí làm mỗi lần thử đắt hơn; nó không làm tăng số ứng viên thực sự cần thử.
-- Mã hóa có thể bảo vệ một số tình huống mất bản sao dữ liệu, nhưng hệ thống có khóa giải mã vẫn có khả năng đọc câu trả lời.
-- Không có cách lưu trữ nào ngăn người quen nhập ngay câu trả lời chính xác vào giao diện.
+- A unique salt reduces precomputation reuse across multiple records; salt does not turn a school name into a random string.
+- A costly hash function makes each guess more expensive; it does not increase the number of candidates that actually need to be tested.
+- Encryption can protect against some data-copy loss scenarios, but a system holding the decryption key still has the ability to read answers.
+- No storage method prevents an acquaintance from typing the exact answer directly into the interface.
 
-Đánh giá “đã hash nên an toàn” chỉ nhìn vào một lớp bảo vệ. Quyền được cấp sau khi câu trả lời khớp mới quyết định câu trả lời đó có thể trở thành đường chiếm đoạt tài khoản hay không.
+Evaluating "it is hashed so it is safe" looks at only one layer of defense. The permissions granted after an answer matches determine whether that answer can become an account takeover path.
 
-## 7. Điểm yếu thứ năm: khó vừa dễ nhớ vừa khó đoán
+## 7. Fifth Weakness: Hard to Be Both Memorable and Unpredictable
 
-Khôi phục thường diễn ra sau một thời gian dài và trong trạng thái căng thẳng. Người dùng có thể nhớ dữ kiện nhưng không nhớ cách đã nhập:
+Recovery often occurs after a long time and under stress. Users may remember the fact but not remember how they typed it:
 
-| Vấn đề | Ví dụ | Rủi ro thiết kế |
+| Issue | Example | Design risk |
 | --- | --- | --- |
-| Dấu và cách viết | “Hòa” so với “Hoa” | Người dùng thật có thể bị từ chối nếu khác quy ước |
-| Biệt danh và tên chính thức | Tên gọi ở nhà so với tên trên hồ sơ | Một câu hỏi có nhiều câu trả lời hợp lý |
-| Cách ghi địa danh | Tên cũ, tên mới, tên viết tắt | Dữ kiện nhớ được nhưng biểu diễn đã thay đổi |
-| Thay đổi sở thích | Món ăn hoặc đội thể thao yêu thích | Câu trả lời hiện tại khác câu trả lời khi đăng ký |
-| Câu hỏi không phù hợp | Không có thú cưng hoặc không biết thông tin gia đình | Người dùng bịa đáp án dễ quên hoặc phải bỏ cuộc |
+| Diacritics and spelling | "Hòa" vs. "Hoa" | Legitimate users may be rejected if conventions differ |
+| Nicknames and formal names | Home nickname vs. name on record | One question has multiple plausible answers |
+| Place name formats | Old name, new name, abbreviation | Fact is remembered, but representation has changed |
+| Changing preferences | Favorite food or sports team | Current answer differs from the answer at registration |
+| Inapplicable questions | Never had a pet or does not know family details | User invents a forgettable answer or has to give up |
 
-Chuẩn hóa đầu vào có thể giảm một số lỗi, nhưng cũng có thể làm nhiều giá trị khác nhau bị coi là một:
+Input normalization can reduce some errors, but it can also cause different values to be treated as the same:
 
-- Chuẩn hóa Unicode NFC xử lý một số biểu diễn tương đương; việc này khác với bỏ dấu.
-- Chuyển chữ thường và bỏ khoảng trắng đầu cuối cần có quy tắc thống nhất khi lưu và khi kiểm tra.
-- Bỏ dấu có thể làm “Hoa” và “Hòa” trùng nhau.
-- So khớp gần đúng mở rộng tập câu trả lời được chấp nhận và có thể làm việc đoán dễ hơn.
+- Unicode NFC normalization handles some canonical equivalences; this is different from stripping diacritics.
+- Lowercasing and trimming leading/trailing whitespace require consistent rules at storage and verification time.
+- Stripping diacritics can cause "Hoa" and "Hòa" to collide.
+- Approximate matching expands the accepted answer set and can make guessing easier.
 
-Đối với dữ liệu cũ, quy tắc chuẩn hóa còn cần được quản lý theo phiên bản. Đổi quy tắc kiểm tra trong khi không thể tạo lại hash gốc có thể làm câu trả lời hợp lệ trước đây không còn dùng được.
+For legacy data, normalization rules must also be versioned. Changing verification rules without being able to regenerate the original hashes can render previously valid answers unusable.
 
-Điều đáng chú ý là mâu thuẫn trong chính thiết kế: đáp án tự nhiên dễ nhớ thường dễ liên hệ với người dùng; đáp án ngẫu nhiên khó đoán lại cần được lưu như một bí mật riêng. Câu hỏi bảo mật không tự giải quyết được mâu thuẫn đó.
+Notably, there is a tension in the design itself: natural answers that are easy to remember are usually easy to associate with the user; random answers that are hard to guess must be stored like a separate secret. Security questions do not resolve that tension on their own.
 
-## 8. Điểm yếu thứ sáu: rò rỉ qua giao diện, API và hỗ trợ
+## 8. Sixth Weakness: Leakage Through UI, API, and Support
 
-### 8.1. Lộ sự tồn tại của tài khoản
+### 8.1. Account Enumeration
 
-Nếu nhập email hợp lệ sẽ thấy bộ câu hỏi, còn email không tồn tại nhận lỗi khác, dịch vụ đã cung cấp tín hiệu để dò tài khoản. Khác biệt có thể nằm ở nội dung, mã HTTP, bước chuyển trang hoặc thời gian xử lý.
+If entering a valid email displays a question set while a nonexistent email receives a different error, the service has provided an account enumeration signal. Differences may lie in message content, HTTP status codes, page redirects, or processing time.
 
-Thiết kế phản hồi cần xét toàn bộ hành trình trước xác minh. Chỉ dùng một thông báo chung trong khi API vẫn trả cấu trúc dữ liệu khác nhau là chưa đủ. Thêm thời gian chờ ngẫu nhiên cũng không thay thế được việc loại bỏ khác biệt có thể quan sát.
+Response design must consider the entire pre-verification journey. Using a generic message alone while the API still returns different data structures is not enough. Adding random delays also does not replace eliminating observable differences.
 
-### 8.2. Phản hồi từng phần hỗ trợ đoán
+### 8.2. Partial Feedback Aids Guessing
 
-Thông báo “Câu 1 đúng, câu 2 sai” biến dịch vụ thành một công cụ xác nhận từng phần. Tương tự, gợi ý độ dài, ký tự đầu hoặc hiển thị lại một phần câu trả lời có thể tiết lộ thông tin.
+Messages like "Question 1 is right, Question 2 is wrong" turn the service into a partial confirmation oracle. Similarly, hints about length, initial characters, or echoing back part of the answer can disclose information.
 
-Với nhánh cũ chưa thể loại bỏ ngay, giao diện không nên trả lại câu trả lời đã lưu, kể cả cho nhân viên hỗ trợ. Cơ chế xác minh cũng không nên cung cấp phản hồi giúp ghép từng đáp án đúng.
+For legacy branches that cannot be removed immediately, the interface should not return stored answers, even to support staff. The verification mechanism should also not provide feedback that helps assemble correct answers one by one.
 
-### 8.3. Giới hạn theo IP hoặc session có thể không đủ
+### 8.3. Limiting by IP or Session May Be Insufficient
 
-Giới hạn chỉ theo IP không xử lý tốt nguồn gửi phân tán. Giới hạn chỉ theo recovery session có thể bị vô hiệu nếu người tấn công tạo session mới.
+Limiting only by IP does not handle distributed request sources well. Limiting only by recovery session can be bypassed if the attacker creates a new session.
 
-Một thiết kế chống lạm dụng cần phối hợp ngân sách thử theo tài khoản hoặc định danh chuẩn hóa ở phía máy chủ, theo hồ sơ khôi phục, theo nguồn gửi và theo toàn dịch vụ. Việc tạo challenge mới không được tự động làm mới ngân sách thử của cùng tài khoản.
+An anti-abuse design needs to coordinate attempt budgets on the server side per account or normalized identifier, per recovery case, per source, and service-wide. Creating a new challenge must not automatically refresh the attempt budget of the same account.
 
-Ngược lại, khóa toàn bộ tài khoản chỉ vì nhiều yêu cầu khôi phục chưa được xác minh có thể giúp người tấn công gây từ chối dịch vụ. Có thể chặn hoặc trì hoãn nhánh khôi phục mà vẫn cho phép người dùng đăng nhập bằng phương thức hợp lệ đang có.
+Conversely, locking the entire account solely because of many unverified recovery requests can allow an attacker to cause denial of service. The recovery branch can be blocked or delayed while still allowing the user to sign in with an existing valid method.
 
-Các biện pháp này giới hạn lạm dụng; chúng không làm câu trả lời cá nhân trở thành bằng chứng mạnh.
+These measures limit abuse; they do not turn personal answers into strong evidence.
 
-### 8.4. Hỗ trợ thủ công có thể mở lại đường đã đóng
+### 8.4. Manual Support Can Reopen Closed Paths
 
-Nếu giao diện tự phục vụ không còn dùng câu hỏi nhưng tổng đài vẫn cho đổi số điện thoại sau khi đọc đúng địa chỉ cũ, rủi ro vẫn tồn tại.
+If the self-service UI no longer uses questions, yet the call center still allows changing a phone number after reading an old address correctly, the risk remains.
 
-Kịch bản hỗ trợ phải phân biệt rõ thông tin dùng để tìm hồ sơ, thông tin dùng để điều tra và bằng chứng đủ để phê duyệt thay đổi. Tình huống khẩn cấp hoặc câu chuyện thuyết phục không được tự động nâng một dữ kiện tiểu sử thành quyền thay MFA.
+Support playbooks must clearly distinguish information used to locate a record, information used for investigation, and evidence sufficient to approve changes. Urgency or a persuasive story must not automatically elevate a biographical fact into permission to change MFA.
 
-## 9. Điểm yếu thứ bảy: thu thập thêm dữ liệu nhạy cảm
+## 9. Seventh Weakness: Collecting Additional Sensitive Data
 
-Tên người thân, địa chỉ cũ, trường học và lịch sử cá nhân có thể ảnh hưởng cả người dùng lẫn người không có tài khoản trong hệ thống.
+Relatives' names, old addresses, schools, and personal history can affect both users and non-users outside the system.
 
-Một biểu mẫu câu hỏi bảo mật có thể:
+A security question form can:
 
-- Thu thập dữ liệu không cần thiết cho chức năng chính.
-- Làm lộ mối quan hệ gia đình hoặc thông tin gây khó chịu cho người dùng.
-- Tạo dữ liệu có thể hỗ trợ tấn công khôi phục ở dịch vụ khác.
-- Xuất hiện trong log, hệ thống phân tích hành vi, bản ghi cuộc gọi hoặc ticket hỗ trợ.
+- Collect data unnecessary for the primary function.
+- Expose family relationships or information distressing to the user.
+- Create data that can aid recovery attacks on other services.
+- Appear in logs, behavioral analytics systems, call recordings, or support tickets.
 
-Bởi vậy, thay thế câu hỏi bảo mật cũng là cơ hội giảm dữ liệu cần bảo vệ. Không nên đổi từ hỏi tiểu sử sang yêu cầu nhiều ảnh giấy tờ tùy ý. Quy trình xác minh lại danh tính cần có mục đích, căn cứ liên kết với tài khoản, kiểm soát truy cập và thời hạn lưu giữ phù hợp.
+Therefore, replacing security questions is also an opportunity to reduce data that must be protected. One should not switch from asking biographical questions to demanding arbitrary ID document photos. Identity re-verification processes need a clear purpose, a basis for binding to the account, access controls, and appropriate retention periods.
 
-Việc người yêu cầu có một giấy tờ mang tên nào đó chưa tự chứng minh họ sở hữu một tài khoản ẩn danh chưa từng được gắn đáng tin cậy với danh tính đó.
+The fact that a requester holds a document bearing a certain name does not by itself prove they own an anonymous account that was never reliably bound to that identity.
 
-## 10. Đường vòng nguy hiểm trong khôi phục mật khẩu, MFA và passkey
+## 10. Dangerous Bypass Paths in Password, MFA, and Passkey Recovery
 
-Xét thiết kế giả định sau:
+Consider the following hypothetical design:
 
 ~~~mermaid
 flowchart TD
-    A["Nhập định danh tài khoản"] --> B["Trả lời câu hỏi bảo mật"]
-    B --> C{"Câu trả lời khớp?"}
-    C -- "Không" --> D["Từ chối hoặc cho thử lại"]
-    C -- "Có" --> E["Cấp quyền thay thông tin đăng nhập"]
-    E --> F["Đặt mật khẩu hoặc thêm phương thức xác thực mới"]
-    F --> G["Đăng nhập bằng phương thức vừa được cấp"]
+    A["Enter account identifier"] --> B["Answer security questions"]
+    B --> C{"Answers match?"}
+    C -- "No" --> D["Deny or allow retry"]
+    C -- "Yes" --> E["Grant permission to change credentials"]
+    E --> F["Set new password or add authentication method"]
+    F --> G["Sign in with the newly granted method"]
 ~~~
 
-Lỗi nằm ở cạnh chuyển từ “biết câu trả lời” sang “được thay thông tin đăng nhập”. Người tấn công chỉ cần vượt qua cơ chế khôi phục này nếu nó có đủ quyền thay thế cơ chế đăng nhập bình thường.
+The flaw lies in the transition edge from "knows the answer" to "allowed to change credentials." An attacker only needs to defeat this recovery mechanism if it has enough authority to replace the normal sign-in mechanism.
 
-Những biểu hiện cụ thể gồm:
+Specific manifestations include:
 
-| Hành động sau câu trả lời đúng | Rủi ro |
+| Action after a correct answer | Risk |
 | --- | --- |
-| Cho đặt lại mật khẩu | Lấy được quyền kiểm soát yếu tố mật khẩu |
-| Cho đổi email khôi phục | Chuyển các lần xác minh tiếp theo sang địa chỉ của người tấn công |
-| Cho tắt MFA | Bỏ yêu cầu sở hữu yếu tố bổ sung |
-| Cho thêm passkey | Đăng ký khóa do người tấn công kiểm soát |
-| Cấp session đầy đủ | Truy cập dữ liệu trước khi hoàn tất kiểm tra cần thiết |
-| Cho cấp lại recovery code | Tạo bí mật mới để duy trì khả năng quay lại |
+| Allow password reset | Gains control over the password factor |
+| Allow changing recovery email | Redirects subsequent verifications to the attacker's address |
+| Allow disabling MFA | Removes the requirement to possess an additional factor |
+| Allow adding a passkey | Registers a key controlled by the attacker |
+| Grant a full session | Accesses data before required checks are completed |
+| Allow reissuing recovery codes | Creates new secrets to maintain persistent access |
 
-Mất passkey trên thiết bị không có nghĩa hệ thống có thể tái tạo khóa riêng từ câu trả lời bảo mật. Điều mà nhánh khôi phục thường làm là cho phép gắn phương thức mới. Chính quyền gắn mới đó cần được bảo vệ.
+Losing a passkey on a device does not mean the system can regenerate the private key from a security answer. What the recovery branch typically does is allow attaching a new method. That permission to attach a new method is what must be protected.
 
-Tương tự, khôi phục quyền đăng nhập không tự bảo đảm khôi phục được dữ liệu mã hóa đầu cuối. Nếu không còn khóa giải mã hoặc cơ chế dự phòng tương ứng, câu hỏi bảo mật không thể tạo lại khóa mật mã đã mất.
+Similarly, restoring sign-in access does not automatically guarantee restoring end-to-end encrypted data. If the decryption key or corresponding backup mechanism is gone, security questions cannot recreate lost cryptographic keys.
 
-OWASP nêu rõ câu hỏi bảo mật không được làm cơ chế duy nhất để đặt lại mật khẩu vì đáp án thường dễ đoán hoặc tìm được. Đây là giới hạn quan trọng, không phải bảo đảm rằng cứ thêm câu hỏi vào một luồng bất kỳ là luồng đó đạt mức bảo đảm mong muốn. Xem [OWASP Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#security-questions).
+OWASP explicitly states that security questions must not serve as the sole mechanism for resetting a password because answers are often easy to guess or find. This is an important constraint, not a guarantee that simply adding questions to any flow achieves the desired assurance level. See [OWASP Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#security-questions).
 
-## 11. Thiết kế thay thế: tách bằng chứng, đánh giá rủi ro và quyền khôi phục
+## 11. Alternative Design: Separating Evidence, Risk Assessment, and Recovery Authority
 
-### 11.1. Chọn phương án theo những gì người dùng còn kiểm soát
+### 11.1. Choosing Options Based on What the User Still Controls
 
-| Tình trạng | Hướng thiết kế cần xem xét | Giới hạn phải giữ |
+| Condition | Design direction to consider | Constraints to preserve |
 | --- | --- | --- |
-| Còn phương thức xác thực khác đã đăng ký | Xác thực lại bằng phương thức đó trước khi gắn phương thức mới | Session cũ hoặc cookie đơn thuần chưa chắc đủ cho thao tác nhạy cảm |
-| Còn mã khôi phục đã cấp trước | Kiểm tra mã theo chính sách, tiêu thụ dùng một lần | Mã phải được gắn với tài khoản và mục đích; không coi một mã là đủ cho mọi mức bảo đảm |
-| Còn kênh khôi phục đã xác minh | Gửi thử thách tới kênh đã đăng ký từ trước | Không gửi bí mật phê duyệt tới địa chỉ mới chỉ do người yêu cầu khai |
-| Mất MFA nhưng còn mật khẩu | Kết hợp bằng chứng bổ sung theo chính sách thay MFA | Mật khẩu cộng câu hỏi bảo mật không tạo thành MFA |
-| Mất mọi phương thức | Quy trình hỗ trợ hoặc xác minh lại đã được thiết kế trước | Không chuyển sang hỏi tiểu sử vì thuận tiện |
-| Không đủ bằng chứng liên kết với tài khoản | Giữ yêu cầu chưa được phê duyệt và cung cấp hướng xử lý phù hợp | Không có nghĩa hệ thống luôn có thể khôi phục an toàn |
+| Still has another registered authentication method | Re-authenticate with that method before binding a new one | An old session or cookie alone may not suffice for sensitive operations |
+| Still has a previously issued recovery code | Verify code per policy, consume single-use | Codes must be bound to account and purpose; do not treat one code as sufficient for every assurance level |
+| Still has a verified recovery channel | Send challenge to the pre-registered channel | Never send approval secrets to a new address solely claimed by the requester |
+| Lost MFA but still has password | Combine additional evidence per MFA replacement policy | Password plus security questions does not constitute MFA |
+| Lost all methods | Pre-designed support or re-verification process | Do not fall back to asking biography out of convenience |
+| Insufficient evidence bound to the account | Keep request unapproved and provide appropriate handling guidance | Does not imply the system can always recover safely |
 
-Kênh email hay SMS có mô hình rủi ro riêng, như bị chiếm hộp thư hoặc mất quyền kiểm soát số điện thoại. Chúng không tự tương đương passkey hay tự đáp ứng mọi yêu cầu khôi phục MFA. Phải đánh giá cả cách kênh được thiết lập, khả năng người yêu cầu kiểm soát kênh và mức bảo đảm mà tài khoản cần.
+Email or SMS channels have their own threat models, such as mailbox compromise or loss of phone number control. They are not automatically equivalent to passkeys and do not automatically satisfy every MFA recovery requirement. Both how the channel was established, the requester's ability to control the channel, and the assurance level required by the account must be evaluated.
 
-### 11.2. Tín hiệu rủi ro không phải bằng chứng sở hữu
+### 11.2. Risk Signals Are Not Proof of Possession
 
-Thiết bị quen, địa chỉ mạng quen hoặc lịch sử sử dụng có thể giúp quyết định cần kiểm tra thêm, tạm giữ hay chuyển hỗ trợ. Chúng không nên tự động bù cho việc thiếu bằng chứng bắt buộc.
+A familiar device, familiar network address, or usage history can help decide whether extra checks, a hold, or support escalation are needed. They should not automatically compensate for missing mandatory evidence.
 
-Với hệ thống đang chuyển đổi, câu trả lời bảo mật nếu còn xuất hiện trong hồ sơ điều tra cũng không được tăng quyền khôi phục, giảm yêu cầu bằng chứng hoặc trở thành điều kiện bắt buộc khiến người dùng thật không thể đi tiếp. Việc trả lời sai một câu hỏi vốn dễ nhầm không tự chứng minh có gian lận.
+For systems in transition, if security answers still appear in investigation records, they must not increase recovery authority, lower evidence requirements, or become a mandatory condition blocking legitimate users from proceeding. Answering an easily confused question incorrectly does not by itself prove fraud.
 
-Một chính sách rõ ràng nên phân biệt:
+A clear policy should distinguish:
 
-- **Bằng chứng:** đã được máy chủ xác minh và liên kết với tài khoản, yêu cầu cùng mục đích cụ thể.
-- **Tín hiệu rủi ro:** thông tin để tăng kiểm soát hoặc chuyển xem xét.
-- **Quyết định cấp quyền:** kết quả áp dụng chính sách cho thao tác khôi phục cụ thể.
+- **Evidence:** verified by the server and bound to the account, request, and specific purpose.
+- **Risk signals:** information used to increase controls or route to review.
+- **Authorization decision:** the result of applying policy to a specific recovery operation.
 
-### 11.3. Minh họa ranh giới trong logic máy chủ
+### 11.3. Illustrating Boundaries in Server Logic
 
-Đoạn sau là mã giả theo cú pháp Java, không phải triển khai hoàn chỉnh. Các đối tượng bằng chứng và kết quả chính sách phải do dịch vụ tin cậy tạo; chúng không phải các cờ boolean lấy trực tiếp từ request của trình duyệt.
+The following is pseudocode in Java syntax, not a complete implementation. Evidence objects and policy results must be created by trusted services; they are not boolean flags taken directly from a browser request.
 
 ~~~java
-// Thiết kế yếu: dữ kiện tiểu sử quyết định quyền thay MFA.
+// Weak design: biographical facts decide permission to change MFA.
 if (answersMatch(request.answers())) {
     disableMfa(account);
     issueFullSession(account);
 }
 ~~~
 
-Một ranh giới phù hợp hơn:
+A more appropriate boundary:
 
 ~~~java
 RecoveryDecision evaluate(
@@ -318,7 +318,7 @@ RecoveryDecision evaluate(
         VerifiedEvidence evidence,
         RiskAssessment risk) {
 
-    // Chỉ dùng bằng chứng đã được xác minh ở phía máy chủ.
+    // Use only server-verified evidence.
     var admissible = evidence.excludingSecurityQuestions();
 
     if (!admissible.isBoundTo(
@@ -328,7 +328,7 @@ RecoveryDecision evaluate(
         return RecoveryDecision.requireMoreEvidence();
     }
 
-    // Chính sách phụ thuộc hành động: đặt mật khẩu khác với thay MFA.
+    // Policy depends on action: password reset differs from MFA replacement.
     if (!policy.meetsRequiredEvidence(recoveryCase, admissible)) {
         return RecoveryDecision.requireMoreEvidence();
     }
@@ -337,91 +337,91 @@ RecoveryDecision evaluate(
         return RecoveryDecision.pendingReview();
     }
 
-    // Đây là quyết định, chưa phải session đăng nhập.
+    // This is an authorization decision, not a login session.
     return RecoveryDecision.allowScopedRecovery();
 }
 ~~~
 
-Đoạn mã chỉ minh họa việc câu hỏi bảo mật không được tính vào bằng chứng đủ để cấp quyền. Các điều kiện về độ mới, hết hạn, tính độc lập của bằng chứng và trạng thái tài khoản vẫn cần được thực thi bởi các thành phần tương ứng.
+The snippet only illustrates that security questions are not counted toward sufficient evidence for granting authority. Conditions regarding recency, expiration, independence of evidence, and account state still need to be enforced by their respective components.
 
-Không nên thêm một nhánh kiểu “nếu không còn phương thức nào thì chấp nhận câu trả lời bảo mật” ở cuối hàm. Nhánh đó sẽ khôi phục lại chính đường vòng đang cần loại bỏ.
+Do not add a branch such as "if no methods remain, accept security answers" at the end of the function. That branch would restore the very bypass path that needs to be eliminated.
 
-## 12. Token dùng một lần và session phải giữ ranh giới sau xác minh
+## 12. Single-Use Tokens and Sessions Must Hold Boundaries After Verification
 
-Một quy trình không còn dùng câu hỏi bảo mật vẫn có thể sai nếu cấp quyền quá rộng sau bước xác minh. Với thiết kế minh họa của module, khi bằng chứng đạt yêu cầu, hệ thống chỉ cấp quyền cho hành động đã được phê duyệt.
+A flow that no longer uses security questions can still be flawed if it grants overly broad authority after the verification step. In the module's illustrative design, when evidence meets requirements, the system grants authority only for the approved action.
 
-Ví dụ: quyền đặt mật khẩu mới không mặc nhiên bao gồm quyền đổi email, tắt MFA hoặc thêm passkey.
+For example, permission to set a new password does not implicitly include permission to change email, disable MFA, or add a passkey.
 
-Một recovery grant cần được kiểm tra ít nhất theo các thuộc tính sau:
+A recovery grant should be checked against at least the following attributes:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| Tài khoản và hồ sơ khôi phục | Không dùng kết quả xác minh của tài khoản hoặc hồ sơ khác |
-| Mục đích và hành động được phép | Không dùng quyền đặt mật khẩu để thay MFA |
-| Thời điểm cấp và hết hạn | Giới hạn thời gian sử dụng quyền |
-| Trạng thái chưa tiêu thụ | Không chấp nhận phát lại |
-| Phiên bản chính sách hoặc trạng thái bảo mật liên quan | Vô hiệu quyền cũ khi điều kiện tài khoản đã thay đổi |
+| Account and recovery case | Prevent using verification results from another account or case |
+| Purpose and allowed action | Prevent using password reset authority to change MFA |
+| Issued-at and expiration timestamps | Limit the time window for using the grant |
+| Unconsumed state | Reject replay |
+| Policy version or relevant security state | Invalidate old grants when account conditions change |
 
-Nếu grant được biểu diễn bằng token bí mật ngẫu nhiên, token phải đủ khó đoán và được bảo vệ trong lưu trữ, truyền tải cũng như log. Việc tiêu thụ grant và cập nhật thông tin xác thực cần có cơ chế nguyên tử hoặc kiểm soát đồng thời tương đương; hai request song song không được cùng dùng một quyền.
+If a grant is represented by a random secret token, the token must be sufficiently unpredictable and protected in storage, transit, and logs. Consuming the grant and updating credentials require an atomic mechanism or equivalent concurrency control; two parallel requests must not use the same grant together.
 
-Các nguyên tắc token ngẫu nhiên an toàn, hết hạn và dùng một lần cũng được OWASP liệt kê cho luồng đặt lại mật khẩu. Xem [OWASP Forgot Password: hướng dẫn chung](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#general-security-practices).
+Principles of secure random tokens, expiration, and single use are also listed by OWASP for password reset flows. See [OWASP Forgot Password: General Security Practices](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#general-security-practices).
 
-Đối với khôi phục sau nghi ngờ bị chiếm đoạt, thiết kế cần xử lý cả session và các quyền còn tồn đọng:
+For recovery after suspected compromise, the design must also handle sessions and remaining grants:
 
-- Thu hồi session, refresh token và các grant cũ thuộc phạm vi cần vô hiệu.
-- Đánh giá và thu hồi phương thức xác thực bị mất hoặc bị nghi lộ; không xóa mọi phương thức một cách máy móc.
-- Buộc đăng nhập theo chính sách sau khi thay đổi, thay vì tự cấp session đầy đủ từ nhánh câu hỏi cũ.
-- Thông báo qua kênh đã đăng ký thích hợp, kèm cách báo cáo yêu cầu không được phép.
-- Ghi lại sự kiện, phương thức xác minh và quyết định; không ghi câu trả lời, token hoặc mã khôi phục.
+- Revoke sessions, refresh tokens, and old grants within the invalidation scope.
+- Evaluate and revoke lost or suspected-compromised authentication methods; do not mechanically delete all methods.
+- Force sign-in per policy after changes, rather than automatically issuing a full session from the legacy question branch.
+- Notify via an appropriate registered channel, with a way to report unauthorized requests.
+- Log the event, verification method, and decision; do not log answers, tokens, or recovery codes.
 
-Với access token tự chứa, xóa session phía trình duyệt không tự làm token đã phát hành mất hiệu lực. Cần cơ chế thực thi việc thu hồi hoặc giới hạn thời gian hiệu lực phù hợp với kiến trúc và mức rủi ro của thao tác.
+With self-contained access tokens, deleting the browser-side session does not automatically invalidate already-issued tokens. A mechanism to enforce revocation or limit validity duration appropriate to the architecture and operation risk is required.
 
-## 13. Ví dụ xuyên suốt: mất điện thoại có MFA
+## 13. End-to-End Example: Lost Phone with MFA
 
-Lan đăng nhập bằng mật khẩu và ứng dụng tạo OTP trên điện thoại. Cô đã đăng một số ảnh thú cưng và thông tin trường học lên trang cá nhân.
+Lan signs in using a password and an OTP authenticator app on her phone. She has posted several pet photos and school details on her personal profile.
 
-Trong thiết kế cũ, người yêu cầu chỉ cần trả lời đúng hai câu hỏi để đổi mật khẩu và tắt MFA. Một người biết đủ tiểu sử của Lan có thể vượt qua nhánh này mà không giữ điện thoại hoặc recovery code.
+In the legacy design, a requester only needed to answer two questions correctly to change the password and disable MFA. Someone who knew enough of Lan's biography could bypass this branch without possessing her phone or recovery codes.
 
-Băm câu trả lời không ngăn tình huống đó: người yêu cầu đang nhập đúng dữ kiện vào giao diện hợp lệ.
+Hashing answers does not prevent that scenario: the requester is entering correct facts into a legitimate interface.
 
-Thiết kế thay thế xử lý theo bằng chứng còn lại:
+The alternative design handles the situation based on remaining evidence:
 
-1. Lan khai báo mất điện thoại để mở hồ sơ khôi phục; việc khai báo chưa làm thay đổi MFA hoặc khóa tài khoản.
-2. Hệ thống yêu cầu tổ hợp bằng chứng đã được chính sách xác định cho việc thay MFA, chẳng hạn mã khôi phục hợp lệ cùng phương thức xác thực còn giữ.
-3. Nếu không đạt yêu cầu, hồ sơ chuyển sang quy trình hỗ trợ đã được kiểm soát. Tiểu sử đúng không làm thay thế bằng chứng còn thiếu.
-4. Khi được phê duyệt, quyền cấp ra chỉ phục vụ thay phương thức MFA trong hồ sơ đó.
-5. Khi hoàn tất, hệ thống tiêu thụ quyền, xử lý phương thức cũ và session theo chính sách, rồi gửi thông báo phù hợp.
+1. Lan reports a lost phone to open a recovery case; reporting does not yet alter MFA or lock the account.
+2. The system requests the evidence combination defined by policy for MFA replacement, such as a valid recovery code alongside a remaining authentication method.
+3. If requirements are not met, the case transitions to a controlled support process. Correct biographical facts do not substitute for missing evidence.
+4. Once approved, the issued grant serves only to replace the MFA method within that case.
+5. Upon completion, the system consumes the grant, handles the old method and sessions per policy, and sends appropriate notifications.
 
-Nếu Lan chỉ còn biết tên thú cưng và trường học, hệ thống chưa đủ căn cứ để kết luận cô là chủ tài khoản. Cảm giác bất tiện ở đây phản ánh thiếu bằng chứng, không phải lý do để tạo một nhánh xác thực yếu hơn.
+If Lan only remembers her pet's name and school, the system lacks sufficient basis to conclude she is the account owner. Inconvenience here reflects missing evidence, not a reason to create a weaker authentication branch.
 
-## 14. Chuyển đổi hệ thống cũ mà không mở thêm đường vòng
+## 14. Migrating Legacy Systems Without Opening New Bypasses
 
-Việc ngừng dùng câu hỏi bảo mật cần xem cả sản phẩm, API và vận hành.
+Retiring security questions requires looking at product, APIs, and operations together.
 
-1. **Lập danh sách mọi nơi tiêu thụ kết quả trả lời.** Bao gồm web, ứng dụng di động, API cũ, công cụ quản trị, tổng đài và quy trình của đơn vị hỗ trợ.
-2. **Ngừng đăng ký mới câu hỏi bảo mật.** Khi người dùng đang có phiên đủ tin cậy, hướng dẫn thiết lập phương án khôi phục thay thế. Việc thêm hoặc đổi phương án phải yêu cầu xác thực lại thích hợp.
-3. **Chuẩn bị phương án cho người chỉ còn câu hỏi cũ.** Có quy trình hỗ trợ với tiêu chí bằng chứng rõ ràng; không yêu cầu họ dùng lại dữ kiện tiểu sử để hợp thức hóa phương án mới.
-4. **Gỡ quyền cấp ra từ câu trả lời.** Việc này phải diễn ra ở phía máy chủ, bao gồm cả đường API cũ và quyền ngoại lệ của nhân viên hỗ trợ.
-5. **Xử lý dữ liệu tồn đọng.** Xóa câu trả lời và dữ liệu liên quan theo chính sách lưu giữ, xử lý cả log và bản sao lưu trong vòng đời của chúng; không sao chép giá trị cũ sang trường ghi chú hỗ trợ.
-6. **Theo dõi kết quả chuyển đổi.** Quan sát người dùng không thể hoàn tất, yêu cầu hỗ trợ, dấu hiệu lạm dụng và sự kiện chiếm đoạt. Tỷ lệ hoàn tất cao đơn thuần chưa chứng minh luồng an toàn.
+1. **Inventory every place that consumes answer results.** Include web, mobile apps, legacy APIs, admin tools, call centers, and support unit workflows.
+2. **Stop new security question enrollments.** When users have a sufficiently trusted session, guide them to set up alternative recovery options. Adding or changing options must require appropriate re-authentication.
+3. **Prepare paths for users who only have legacy questions.** Establish a support process with clear evidence criteria; do not require them to reuse biographical facts to validate a new option.
+4. **Remove permissions granted from answers.** This must happen on the server side, including legacy API paths and support staff override privileges.
+5. **Handle leftover data.** Delete answers and related data per retention policy, addressing logs and backups within their lifecycles; do not copy old values into support note fields.
+6. **Monitor migration outcomes.** Observe users unable to complete flows, support requests, abuse signals, and takeover events. High completion rate alone does not prove the flow is secure.
 
-Không nên tự động bỏ MFA hoặc đổi kênh khôi phục cho nhóm người dùng khó chuyển đổi. Những thay đổi đó cần được phê duyệt dựa trên bằng chứng phù hợp như các thao tác nhạy cảm khác.
+Do not automatically remove MFA or change recovery channels for groups of users who find migration difficult. Those changes must be approved based on appropriate evidence just like other sensitive operations.
 
-## 15. Các tình huống cần dùng để kiểm chứng thiết kế
+## 15. Scenarios to Verify the Design
 
-Bảng này mô tả kết quả mong muốn để người học đánh giá một thiết kế; không phải báo cáo hệ thống đã được triển khai hoặc kiểm thử.
+This table describes expected outcomes for learners to evaluate a design; it is not a report of a system that has been implemented or tested.
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Expected outcome |
 | --- | --- |
-| Người yêu cầu biết toàn bộ câu trả lời nhưng không có bằng chứng được chấp nhận | Không được đặt lại mật khẩu, thay MFA, thêm passkey hoặc nhận session đầy đủ |
-| Người quen biết nhiều tiểu sử của chủ tài khoản | Không được hưởng nhánh hỗ trợ có yêu cầu bằng chứng thấp hơn |
-| Tạo nhiều hồ sơ để thử lại cùng tài khoản | Không làm mới toàn bộ ngân sách thử ở phía máy chủ |
-| Gửi nhiều yêu cầu thất bại nhắm vào người khác | Không tự động khóa mọi cách đăng nhập hợp lệ của nạn nhân |
-| Có grant cho đặt mật khẩu nhưng gửi request đổi MFA | Bị từ chối vì khác mục đích |
-| Gửi đồng thời hai request dùng một grant | Chỉ một thao tác được tiêu thụ quyền thành công |
-| Đọc bản ghi hỗ trợ hoặc log ứng dụng | Không thấy câu trả lời, token hoặc recovery code |
-| Hoàn tất khôi phục sau sự cố chiếm đoạt | Session và quyền cũ thuộc phạm vi thu hồi không tiếp tục giúp người tấn công quay lại |
-| Người dùng thật quên cách viết câu trả lời cũ nhưng có bằng chứng hợp lệ | Không bị chặn chỉ vì câu hỏi bảo mật |
-| Tài khoản chưa từng gắn với danh tính ngoài đời | Không chấp nhận tùy ý giấy tờ mới như bằng chứng sở hữu tài khoản |
+| Requester knows all answers but lacks acceptable evidence | Cannot reset password, change MFA, add passkey, or obtain full session |
+| Acquaintance knows extensive biography of account owner | Does not receive a support branch with lower evidence requirements |
+| Creating multiple cases to retry the same account | Does not refresh the server-side attempt budget |
+| Sending many failed requests targeting someone else | Does not automatically lock all valid sign-in methods of the victim |
+| Has a password reset grant but submits an MFA change request | Rejected due to purpose mismatch |
+| Sending two concurrent requests using one grant | Only one operation successfully consumes the grant |
+| Reading support records or application logs | No answers, tokens, or recovery codes appear |
+| Completing recovery after a compromise incident | Old sessions and grants within revocation scope no longer help the attacker return |
+| Legitimate user forgets how an old answer was typed but has valid evidence | Not blocked solely because of security questions |
+| Account never bound to a real-world identity | Does not arbitrarily accept new ID documents as proof of account ownership |
 
-Điểm cần giữ khi đánh giá mọi biến thể là: biết thông tin về chủ tài khoản không đồng nghĩa kiểm soát tài khoản. Một luồng khôi phục an toàn phải kiểm tra bằng chứng phù hợp với hành động sắp cấp quyền, đồng thời kiểm soát lạm dụng, quyền khôi phục dùng một lần và session sau thay đổi.
+The key takeaway when evaluating any variant is: knowing information about the account owner does not mean controlling the account. A secure recovery flow must verify evidence commensurate with the action about to be authorized, while controlling abuse, single-use recovery grants, and post-change sessions.

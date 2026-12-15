@@ -1,62 +1,62 @@
-# Code review: Rà soát mã nguồn có bằng chứng trong Secure Development
+# Code review: Evidence-based source code review in Secure Development
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau khi học bài này, người học có thể:
+After studying this lesson, learners can:
 
-1. Giải thích **code review** là gì, vì sao nó vừa hỗ trợ chất lượng phần mềm vừa là một **security control có thể đánh giá bằng bằng chứng**.
-2. Phân biệt review về logic/maintainability với **security-focused code review**, design review, static analysis, dynamic testing, penetration testing và audit.
-3. Xây dựng quy trình review dựa trên **risk, phạm vi thay đổi, trust boundary, dữ liệu, nghiệp vụ và độ nhạy cảm** thay vì chỉ dựa vào số dòng code.
-4. Đọc một pull request theo luồng **requirements → data flow → attack surface → security invariant → code path → tests → evidence → decision**.
-5. Nhận diện các lỗi phổ biến: authentication/authorization, IDOR/BOLA, injection, secret exposure, cryptography misuse, insecure deserialization, business logic, race condition, logging và insecure configuration.
-6. Đặt câu hỏi review và yêu cầu **positive, negative, abuse-case và failure tests** có khả năng chứng minh hoặc bác bỏ một security claim.
-7. Thực hiện review cho ứng dụng **Java/Spring Boot**, bao gồm Spring Security, repository, REST API, async jobs, transaction, KMS và tích hợp nhà cung cấp.
-8. Phân biệt **reviewed, approved, merged, deployed, verified và assured**; biết vì sao một dấu phê duyệt không đồng nghĩa hệ thống an toàn.
-9. Thiết lập quy tắc reviewers, separation of duties, branch protection, quản lý findings, ngoại lệ và evidence provenance.
-10. Đo hiệu quả code review, đánh giá design/operating effectiveness và tích hợp review vào chương trình security assurance liên tục.
+1. Explain what **code review** is, why it supports software quality, and how it functions as an **evidence-evaluatable security control**.
+2. Distinguish logic/maintainability reviews from **security-focused code review**, design review, static analysis, dynamic testing, penetration testing, and auditing.
+3. Establish a review workflow driven by **risk, change scope, trust boundaries, data, business logic, and sensitivity** rather than line count alone.
+4. Read a pull request following the flow **requirements → data flow → attack surface → security invariant → code path → tests → evidence → decision**.
+5. Identify common flaws: authentication/authorization, IDOR/BOLA, injection, secret exposure, cryptography misuse, insecure deserialization, business logic, race conditions, logging, and insecure configuration.
+6. Formulate review questions and require **positive, negative, abuse-case, and failure tests** capable of proving or refuting a security claim.
+7. Conduct reviews for **Java/Spring Boot** applications, covering Spring Security, repositories, REST APIs, async jobs, transactions, KMS, and provider integrations.
+8. Distinguish **reviewed, approved, merged, deployed, verified, and assured**; understand why an approval stamp does not equate to a secure system.
+9. Define rules for reviewers, separation of duties, branch protection, finding management, exceptions, and evidence provenance.
+10. Measure code review effectiveness, evaluate design/operating effectiveness, and integrate reviews into a continuous security assurance program.
 
-Bài thuộc chương **Secure development** của module **SECURITY_SECURITY_ASSURANCE**. Module xây dựng cách đánh giá **có bằng chứng** rằng hệ thống đáp ứng các mục tiêu bảo mật, từ phân tích rủi ro và yêu cầu, security controls tới kiểm thử, audit, remediation và vận hành security assurance liên tục. Vì vậy, trọng tâm không phải “đã có người bấm Approve chưa?” mà là **“những giả định và đường code tạo rủi ro đã được đánh giá ra sao; reviewer kiểm tra điều gì; phát hiện được xử lý thế nào; bằng chứng nào gắn kết review với code đang chạy?”**
+This lesson belongs to the **Secure development** chapter of the **SECURITY_SECURITY_ASSURANCE** module. The module builds an **evidence-based** approach to assess whether a system satisfies security objectives, from risk analysis and requirements to security controls, testing, auditing, remediation, and continuous security assurance operations. Accordingly, the focus is not “Did someone click Approve?” but **“How were risk-creating assumptions and code paths evaluated; what did the reviewer inspect; how were findings handled; and what evidence binds the review to the running code?”**
 
-## 2. Code review là gì?
+## 2. What is code review?
 
-**Code review** là hoạt động một hoặc nhiều người có năng lực phù hợp kiểm tra thay đổi mã nguồn và các thành phần liên quan, trước hoặc sau một mốc tích hợp theo quy trình, để phát hiện lỗi, xác nhận yêu cầu và cải thiện khả năng hiểu, bảo trì, kiểm thử và vận hành.
+**Code review** is the activity in which one or more qualified people inspect source code changes and related components, before or after a workflow integration point, to detect defects, confirm requirements, and improve understandability, maintainability, testability, and operability.
 
-Đối với bảo mật, code review là việc phân tích cách code xử lý **identity, quyền, input, state, tài nguyên, dữ liệu, trust boundary, sự cố và hành vi thất bại** để xem security requirements và controls có được triển khai đúng hay không.
+For security, code review analyzes how code handles **identity, permissions, inputs, state, resources, data, trust boundaries, faults, and failure modes** to determine whether security requirements and controls are properly implemented.
 
-Ví dụ:
+Examples:
 
-- User đăng nhập hợp lệ nhưng có thể yêu cầu dữ liệu tenant khác?
-- Một request bị từ chối có tạo job hoặc ghi file trước khi kiểm tra quyền?
-- Service token dùng để gọi provider có xuất hiện trong exception/log?
-- Retry cùng một lệnh chuyển tiền có thực hiện giao dịch hai lần?
-- Worker có chấp nhận payload giả mạo hoặc xử lý job sau khi quyền bị thu hồi?
-- Một configuration default có mở endpoint quản trị trong production?
-- Dữ liệu nhạy cảm có lọt qua debug log, queue, cache, export hoặc test fixture?
+- A user logs in validly, yet can they request another tenant's data?
+- Does a denied request create a job or write a file before permissions are checked?
+- Do service tokens used to call providers appear in exceptions/logs?
+- Does retrying the same transfer command execute the transaction twice?
+- Does a worker accept forged payloads or process jobs after permissions are revoked?
+- Does a default configuration expose administrative endpoints in production?
+- Does sensitive data leak through debug logs, queues, caches, exports, or test fixtures?
 
-Code review có thể tìm ra vấn đề mà các scanner không suy ra được từ ngữ cảnh nghiệp vụ, chẳng hạn **“người lập giao dịch không được tự phê duyệt”** hoặc **“tenant A không được xuất hồ sơ của tenant B”**.
+Code review uncovers flaws scanners cannot infer from business context, such as **“the transaction creator must not self-approve”** or **“tenant A must not export tenant B's records.”**
 
-### 2.1. Review không phải bằng chứng duy nhất
+### 2.1. Review is not the sole evidence
 
-Một reviewer xác nhận code có kiểm tra authorization là **design/implementation evidence**. Để kết luận control hoạt động khi chạy còn cần phù hợp với scope:
+A reviewer confirming that code checks authorization provides **design/implementation evidence**. Concluding that the control operates at runtime also requires within scope:
 
-- Kiểm thử đúng chủ thể, tài nguyên, hành động và trường hợp sai.
-- Kết quả CI/test report gắn commit/build.
-- Bằng chứng branch/merge và artifact đã triển khai.
-- Kiểm tra cấu hình/policy runtime.
-- Audit logs hoặc independent retest khi rủi ro yêu cầu.
+- Tests exercising valid subjects, resources, actions, and negative cases.
+- CI/test reports bound to the commit/build.
+- Branch/merge evidence and deployed artifact records.
+- Runtime configuration/policy verification.
+- Audit logs or independent retesting where risk demands.
 
-Không nên nâng trạng thái “review approved” thành “production security assured”.
+Never promote “review approved” to “production security assured.”
 
-### 2.2. Code review là control phòng ngừa và phát hiện
+### 2.2. Code review is both a preventive and detective control
 
-- **Preventive:** branch protection chặn merge nếu chưa có approval bắt buộc.
-- **Detective:** reviewer hoặc tool phát hiện security gap.
-- **Corrective:** tác giả sửa code và bổ sung test; reviewer retest hoặc kiểm tra diff.
-- **Assurance:** lưu dấu vết người kiểm tra, tiêu chí, findings, actions, phiên bản code và giới hạn.
+- **Preventive:** branch protection blocks merging until mandatory approvals exist.
+- **Detective:** reviewers or tools detect security gaps.
+- **Corrective:** the author fixes the code and adds tests; the reviewer retests or inspects the diff.
+- **Assurance:** records who inspected, criteria, findings, actions, code versions, and limitations.
 
-Một quy trình chỉ có check-box mà không có review chất lượng có thể tồn tại về mặt hình thức nhưng **operating effectiveness thấp**.
+A checkbox-only workflow lacking quality review may exist formally while exhibiting **low operating effectiveness**.
 
-## 3. Code review liên hệ với SDLC và security assurance thế nào?
+## 3. How code review connects to SDLC and security assurance
 
 ```mermaid
 flowchart LR
@@ -75,62 +75,62 @@ flowchart LR
     ASS -. "Feedback" .-> R
 ```
 
-Trong vòng đời phát triển:
+Across the development lifecycle:
 
-1. **Trước khi code:** xác định rủi ro, trust boundaries, security objectives, invariants và testable requirements.
-2. **Khi thực hiện:** commit nhỏ, thay đổi có scope, không đưa secrets/PII vào repository.
-3. **Khi mở PR:** tác giả mô tả hành vi trước/sau, risk impact, test/evidence, migration và rollback.
-4. **Trong review:** kiểm tra logic, boundary, bypass paths và coverage của tests.
-5. **Khi sửa finding:** lưu context của nhận xét, commit giải quyết và kết quả xác minh.
-6. **Khi merge:** kiểm tra các điều kiện, approvals còn hiệu lực và branch/commit được bảo vệ.
-7. **Khi release:** ràng buộc commit SHA, artifact digest, config và môi trường thực tế.
-8. **Sau release:** kiểm chứng hoạt động trong scope và quan sát drift/sự cố để điều chỉnh checklist.
+1. **Before coding:** define risks, trust boundaries, security objectives, invariants, and testable requirements.
+2. **During implementation:** make small, scoped commits; keep secrets/PII out of the repository.
+3. **When opening a PR:** author documents before/after behavior, risk impact, tests/evidence, migrations, and rollback.
+4. **During review:** inspect logic, boundaries, bypass paths, and test coverage.
+5. **When fixing findings:** record comment context, resolving commit, and verification results.
+6. **At merge:** confirm conditions, still-valid approvals, and protected branches/commits.
+7. **At release:** bind commit SHA, artifact digest, config, and actual environment.
+8. **Post-release:** verify behavior within scope and monitor drift/incidents to refine checklists.
 
-**Security code review** không thay thế một chương trình assurance toàn bộ; nó là một mắt xích trong chuỗi risk → requirements → controls → verification → evidence → decision.
+**Security code review** does not replace a full assurance program; it is one link in the chain risk → requirements → controls → verification → evidence → decision.
 
-## 4. Phân biệt các hoạt động review và kiểm thử
+## 4. Distinguishing review and testing activities
 
-| Hoạt động | Đối tượng | Thế mạnh | Giới hạn |
+| Activity | Target | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **General code review** | Diff, API/contract, logic, readability | Tính đúng, độ dễ bảo trì, tích hợp | Có thể không có security context |
-| **Security-focused review** | Threat scenarios, data flows, authz, trust boundaries, failure paths | Hiểu nghiệp vụ và đường khai thác phức tạp | Phụ thuộc năng lực reviewer/scope |
-| **Architecture/design review** | Mô hình, ADR, boundary, control choice | Phát hiện lỗi thiết kế trước khi code | Không chứng minh implementation |
-| **SAST** | Source/bytecode | Rà soát mẫu lỗi có thể tự động, chạy lặp | False positives/negatives, thiếu business context |
-| **SCA** | Dependencies/SBOM | Nhận diện package, version và thông tin lỗ hổng | Không xác nhận dependency có được khai thác trong use-case |
-| **Secret scanning** | Source/history/artifacts | Tìm credential lộ hoặc mẫu secret | Không thay key management và kiểm tra hiệu lực |
-| **DAST/API testing** | Hệ thống đang chạy | Kiểm tra hành vi ở API/network | Độ phủ theo endpoint/đầu vào và auth context |
-| **Fuzzing/property testing** | Parser, input, invariant | Khám phá trường hợp không lường trước | Phải có oracle và kiểm soát runtime |
-| **Penetration testing** | Paths đã xác định trong hệ thống triển khai | Phát hiện chuỗi khai thác thực tế | Có time/scope giới hạn; không thay review liên tục |
-| **Audit/assurance assessment** | Control design/operation/evidence | Kết luận theo yêu cầu, kỳ và phạm vi | Không tự tạo ra coverage kỹ thuật |
+| **General code review** | Diffs, APIs/contracts, logic, readability | Correctness, maintainability, integration | May lack security context |
+| **Security-focused review** | Threat scenarios, data flows, authz, trust boundaries, failure paths | Understands business logic and complex exploit paths | Depends on reviewer capability/scope |
+| **Architecture/design review** | Models, ADRs, boundaries, control choices | Catches design flaws before coding | Does not prove implementation |
+| **SAST** | Source/bytecode | Repeatable, automated scanning of known bug patterns | False positives/negatives; lacks business context |
+| **SCA** | Dependencies/SBOMs | Identifies packages, versions, and advisory matches | Does not confirm whether a flaw is exploitable in use case |
+| **Secret scanning** | Source/history/artifacts | Finds leaked credentials or secret patterns | Does not replace key management or validity checks |
+| **DAST/API testing** | Running system | Verifies API/network runtime behavior | Limited by endpoint/input discovery and auth context |
+| **Fuzzing/property testing** | Parsers, inputs, invariants | Discovers unexpected edge cases | Requires oracles and runtime bounds |
+| **Penetration testing** | Defined paths in a deployed system | Tests realistic exploit chains | Bounded by time/scope; does not replace continuous review |
+| **Audit/assurance assessment** | Control design/operation/evidence | Concludes against requirements, period, and scope | Does not independently generate technical coverage |
 
-Nên kết hợp các hoạt động; không đếm SAST pass, unit test pass và một approval là ba bằng chứng độc lập nếu chúng cùng phụ thuộc một giả định sai.
+Combine activities; never count a passing SAST run, a passing unit test, and one approval as three independent proofs if all three rely on the same flawed assumption.
 
-## 5. Những thay đổi nào cần security review sâu?
+## 5. Which changes need deep security review?
 
-Không nhất thiết mọi thay đổi có cùng mức review. Cần **risk-based triage**.
+Not every change needs the same review depth. Apply **risk-based triage**.
 
-Một PR thường có mức ưu tiên review bảo mật cao nếu thay đổi:
+A PR generally warrants high-priority security review if it modifies:
 
-- Authentication, MFA, session, token, identity federation.
-- Authorization, tenant isolation, permission mapping, access delegation.
-- KMS, cryptography, certificates, secrets và key lifecycle.
-- Payment, balance, approval, idempotency, fraud hoặc financial accounting.
-- Input parsing, deserialization, file upload, template/rendering, shell execution.
-- API public-facing hoặc điểm giao cắt trust boundary.
-- PII, privacy purposes, data export, retention, deletion và analytics.
-- External integrations, webhooks, signing, callbacks, supplier SDK.
-- Broker/queue, worker, scheduled job và retry/concurrency.
-- Cloud IAM, network, IaC, container, CI/CD pipeline, deployment config.
-- Admin/debug/support/feature flags/break-glass.
-- Logging, audit, monitoring và incident evidence.
-- Dependency có security advisory hoặc phiên bản rủi ro.
-- Migration làm thay đổi schema, permissions hoặc encryption của dữ liệu.
+- Authentication, MFA, sessions, tokens, or identity federation.
+- Authorization, tenant isolation, permission mappings, or access delegation.
+- KMS, cryptography, certificates, secrets, or key lifecycles.
+- Payments, balances, approvals, idempotency, fraud, or financial accounting.
+- Input parsing, deserialization, file uploads, template rendering, or shell execution.
+- Public-facing APIs or trust-boundary crossings.
+- PII, privacy purposes, data exports, retention, deletion, or analytics.
+- External integrations, webhooks, signing, callbacks, or supplier SDKs.
+- Brokers/queues, workers, scheduled jobs, or retry/concurrency logic.
+- Cloud IAM, networking, IaC, containers, CI/CD pipelines, or deployment configs.
+- Admin/debug/support/feature flags/break-glass paths.
+- Logging, auditing, monitoring, or incident evidence.
+- Dependencies with security advisories or risky versions.
+- Migrations altering data schemas, permissions, or encryption.
 
-### 5.1. Risk cao không nhất thiết có diff lớn
+### 5.1. High risk does not require a large diff
 
-Một dòng bỏ `@PreAuthorize`, thay `AND tenant_id = ?` thành truy vấn không có tenant predicate, hoặc đặt `permitAll()` cho route mới có thể mang rủi ro lớn hơn một PR refactor hàng nghìn dòng.
+Removing `@PreAuthorize` on a single line, dropping `AND tenant_id = ?` from a query predicate, or setting `permitAll()` on a new route can carry greater risk than a thousand-line refactoring PR.
 
-Một cách ưu tiên đơn giản:
+A simple prioritization mental model:
 
 ```text
 Review Priority ~
@@ -141,69 +141,69 @@ Review Priority ~
   × Uncertainty / evidence gaps
 ```
 
-Đây là mô hình tư duy, **không phải thang điểm chuẩn**. Tổ chức có thể đặt mức Critical/High/Standard với reviewer skills và gate tương ứng, nhưng không dùng phép nhân số giả làm độ chính xác khoa học.
+This is a mental model, **not a formal scoring scale**. Organizations can define Critical/High/Standard tiers with matching reviewer skills and gates, without pretending arbitrary multiplication yields scientific precision.
 
-### 5.2. Đánh giá impact theo đối tượng
+### 5.2. Assessing impact per object
 
-Thay đổi tưởng chỉ tối ưu hiệu năng có thể ảnh hưởng authorization nếu cache không bao gồm tenant/subject; thay đổi logging có thể tạo disclosure; đổi transaction boundary có thể phá idempotency. Reviewer nên hỏi **“thay đổi này làm dịch chuyển những giả định an toàn nào?”** chứ không chỉ đọc tên ticket.
+A seemingly pure performance optimization can break authorization if caches omit tenant/subject keys; a logging tweak can create disclosure; shifting a transaction boundary can break idempotency. Reviewers should ask **“which security assumptions does this change shift?”** rather than merely reading the ticket title.
 
-## 6. Scope của một review: nhìn rộng hơn diff
+## 6. Review scope: looking beyond the diff
 
-Chỉ đọc dòng xanh/đỏ rất dễ bỏ sót đường thực thi.
+Reading only red/green diff lines easily misses execution paths.
 
-Các vùng cần khảo sát trong **chính PR và context liên quan**:
+Areas to examine across **the PR and its surrounding context**:
 
-1. Requirement, ticket, threat model/ADR và acceptance criteria.
+1. Requirements, tickets, threat models/ADRs, and acceptance criteria.
 2. API routes, controllers, middleware/filters.
-3. Service methods, policy decision/enforcement.
-4. Repository/query và data model.
-5. Async broker, producer, consumer, scheduler, DLQ.
-6. Config, feature flags, IAM, IaC và environment.
-7. Dependencies, generated code, serializers, schema/migration.
-8. Error handling, logs, metrics, traces và audit.
-9. Tests, fixtures, stubs và missing negative cases.
-10. Callers/consumers của function được đổi và alternative entry points.
+3. Service methods, policy decisions/enforcement.
+4. Repositories/queries and data models.
+5. Async brokers, producers, consumers, schedulers, DLQs.
+6. Configs, feature flags, IAM, IaC, and environments.
+7. Dependencies, generated code, serializers, schemas/migrations.
+8. Error handling, logs, metrics, traces, and audits.
+9. Tests, fixtures, stubs, and missing negative cases.
+10. Callers/consumers of modified functions and alternative entry points.
 
-### 6.1. “Diff view” và “call graph view”
+### 6.1. “Diff view” and “call graph view”
 
-- **Diff view:** thay đổi được sửa ở đâu?
-- **Call graph view:** ai có thể gọi code đó và với credential/context nào?
-- **Data flow view:** dữ liệu đi từ nguồn nào tới sink nào và qua những boundaries nào?
-- **State view:** trước/sau hành động, race/retry có thể đổi trạng thái gì?
-- **Deployment view:** configuration/build nào thực sự chạy?
+- **Diff view:** where were changes made?
+- **Call graph view:** who can invoke that code, and under which credentials/contexts?
+- **Data flow view:** from which sources to which sinks does data travel, and across which boundaries?
+- **State view:** before/after the action, what can races or retries mutate?
+- **Deployment view:** which configuration and build actually run?
 
-Reviewer có thể dùng công cụ tìm callers hoặc call graph trong scope đã cho phép, nhưng kết luận phải dựa trên **đường có thể thực thi**, không chỉ dựa trên kết quả tìm tên function.
+Reviewers may use caller-search or call-graph tools within authorized scope, but conclusions must rest on **reachable execution paths**, not mere function-name string matches.
 
-### 6.2. Phạm vi review phải nêu giới hạn
+### 6.2. Review scope must state limitations
 
-Một review tập trung vào endpoint export không được suy ra đã xem toàn bộ user-management subsystem. Ghi scope cụ thể: packages/classes/routes, trust boundaries, data flows, versions, tests và exceptions. Khi bỏ qua phần lớn diff do thời gian hoặc generated files, phải nêu rõ chứ không báo review toàn diện.
+A review focused on an export endpoint must not imply the entire user-management subsystem was reviewed. Record explicit scope: packages/classes/routes, trust boundaries, data flows, versions, tests, and exclusions. When skipping large generated diffs or out-of-time areas, state that explicitly rather than claiming a comprehensive review.
 
-## 7. Vai trò và separation of duties
+## 7. Roles and separation of duties
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Author** | Giải thích thay đổi, risk, tests, remediation và giới hạn |
-| **Peer Reviewer** | Đánh giá logic, code quality, maintainability và tests |
-| **Security Reviewer/AppSec** | Threat scenarios, trust boundaries, crypto/authz/data handling và negative cases |
-| **Service/Code Owner** | Xác nhận domain invariants, design, operational impact |
-| **Data/Privacy Owner** | Kiểm tra purpose, classification, access, retention và quyền cá nhân |
-| **Platform/IAM Reviewer** | Cloud permission, infrastructure, identity, delivery pipeline |
-| **QA/Test Engineer** | Kiểm tra test strategy, regression, failure cases |
-| **Risk Owner** | Quyết định residual risk/exception đúng thẩm quyền |
-| **Release/Change Authority** | Kiểm tra release gate và evidence trước triển khai |
-| **Independent Assessor/Audit** | Đánh giá tính hiệu lực và tính đủ của evidence theo scope |
+| **Author** | Explains changes, risks, tests, remediation, and limitations |
+| **Peer Reviewer** | Evaluates logic, code quality, maintainability, and tests |
+| **Security Reviewer/AppSec** | Threat scenarios, trust boundaries, crypto/authz/data handling, and negative cases |
+| **Service/Code Owner** | Confirms domain invariants, design, and operational impact |
+| **Data/Privacy Owner** | Verifies purpose, classification, access, retention, and individual rights |
+| **Platform/IAM Reviewer** | Cloud permissions, infrastructure, identity, delivery pipelines |
+| **QA/Test Engineer** | Reviews test strategy, regressions, and failure cases |
+| **Risk Owner** | Decides residual risk/exceptions within authority |
+| **Release/Change Authority** | Verifies release gates and evidence prior to deployment |
+| **Independent Assessor/Audit** | Evaluates control effectiveness and evidence sufficiency within scope |
 
-Một số vai trò có thể do cùng người đảm nhận theo quy mô tổ chức, nhưng các thay đổi rủi ro cao nên có **independent challenge** thích hợp. Không để tác giả tự phê duyệt security-critical change theo cách lách quy trình.
+Roles may overlap depending on team size, yet high-risk changes require appropriate **independent challenge**. Never let an author self-approve security-critical changes by circumventing process rules.
 
-### 7.1. Reviewer phù hợp hơn reviewer đông
+### 7.1. Qualified reviewers matter more than reviewer count
 
-Hai approval từ những người không hiểu authorization có thể kém giá trị hơn một review đúng chuyên môn kèm kiểm thử đáng tin. Code ownership, familiarity với hệ thống và training nên ảnh hưởng cách chọn reviewer.
+Two approvals from reviewers who do not understand authorization carry less value than one review by someone with the right expertise alongside trustworthy tests. Code ownership, system familiarity, and training should guide reviewer assignment.
 
-### 7.2. Tránh “rubber-stamp approval”
+### 7.2. Avoiding “rubber-stamp approvals”
 
-Các dấu hiệu: approve tức thì cho PR lớn, không đọc diff, không xét test failure, không kiểm tra thread được resolve, hoặc reviewer không được cấp context. Cần cải thiện **review load, PR size, checklist và reviewer readiness**, không chỉ tăng con số approval bắt buộc.
+Warning signs: instant approvals on huge PRs, unread diffs, ignored test failures, unresolved threads left unchecked, or reviewers lacking context. Address **review load, PR size, checklists, and reviewer readiness** rather than merely bumping mandatory approval counts.
 
-## 8. Quy trình review một pull request
+## 8. Pull request review workflow
 
 ```mermaid
 flowchart TD
@@ -222,271 +222,271 @@ flowchart TD
     K --> L["Deploy + verify, record evidence"]
 ```
 
-### 8.1. Bước 1 — chuẩn bị PR
+### 8.1. Step 1 — preparing the PR
 
-Một mô tả PR có thể chứa:
+A PR description may include:
 
-- **Why:** yêu cầu và business objective.
-- **What:** thay đổi behavior và data flow.
-- **Risk:** dữ liệu nhạy cảm, users/tenants, permission/secret/network changes.
-- **Security assumptions:** trust boundary và invariants phải giữ.
-- **Tests:** command/result, negative scenarios và scope.
-- **Migration/deployment:** config, rollout, rollback và key/schema dependencies.
-- **Evidence:** issue/ADR, test report, design review và policy revision.
-- **Known limitations:** môi trường chưa thử, dependencies hoặc open findings.
+- **Why:** requirement and business objective.
+- **What:** behavior and data-flow changes.
+- **Risk:** sensitive data, users/tenants, permission/secret/network changes.
+- **Security assumptions:** trust boundaries and invariants that must hold.
+- **Tests:** commands/results, negative scenarios, and scope.
+- **Migration/deployment:** configs, rollout, rollback, and key/schema dependencies.
+- **Evidence:** issues/ADRs, test reports, design reviews, and policy revisions.
+- **Known limitations:** untested environments, dependencies, or open findings.
 
-Khi viết mô tả tránh chép raw token, credential hoặc PII thực.
+Avoid pasting raw tokens, credentials, or real PII into PR descriptions.
 
-### 8.2. Bước 2 — review theo thứ tự
+### 8.2. Step 2 — ordered review
 
-1. Hiểu yêu cầu và định nghĩa “đúng”.
-2. Xác định actors và data classification.
-3. Vẽ request/data flow và trust boundaries.
-4. Nêu security invariants.
-5. Đọc diff; mở code quanh call sites và sinks.
-6. Thử nghĩ như một user hợp lệ nhưng cố dùng sai quyền.
-7. Xem input, state, side effects và failure behavior.
-8. Đọc test để biết điều gì thực sự được chứng minh.
-9. Kiểm tra config/IAM/dependency/delivery changes.
-10. Ghi finding có evidence, severity, remediation và owner.
-11. Sau fix, xem lại **thay đổi mới**, không chỉ nhận câu “fixed”.
-12. Chỉ approve trong phạm vi đã kiểm tra.
+1. Understand requirements and what defines “correct.”
+2. Identify actors and data classifications.
+3. Map request/data flows and trust boundaries.
+4. State security invariants.
+5. Read the diff; inspect surrounding call sites and sinks.
+6. Think like a legitimate user attempting to misuse permissions.
+7. Inspect inputs, state, side effects, and failure behaviors.
+8. Read tests to see what is genuinely proven.
+9. Check config/IAM/dependency/delivery changes.
+10. Record findings with evidence, severity, remediation, and owners.
+11. After fixes, review the **new changes**—never accept a bare “fixed.”
+12. Approve strictly within the inspected scope.
 
-### 8.3. Bước 3 — kiểm tra sau approval
+### 8.3. Step 3 — post-approval checks
 
-Phải xem xét review có còn hiệu lực sau force-push/commit mới không, branch protection có yêu cầu fresh approvals không, CI có chạy trên merge result/relevant commit không và mọi required checks có thực sự gắn đúng SHA.
+Check whether reviews remain valid after force-pushes/new commits, whether branch protection requires fresh approvals, whether CI ran against the merge result/relevant commit, and whether all required checks bind to the exact SHA.
 
-## 9. Security invariants giúp review có tiêu chí
+## 9. Security invariants give reviews clear criteria
 
-**Invariant** là điều kiện phải đúng trước, trong và sau luồng xử lý, kể cả lỗi và concurrency.
+An **invariant** is a condition that must hold before, during, and after a flow, including during errors and concurrency.
 
-Ví dụ hệ thống chuyển tiền:
+Example funds-transfer system:
 
-- User chỉ xem giao dịch thuộc tenant mà họ được ủy quyền.
-- Người lập không thể tự phê duyệt nếu policy yêu cầu dual control.
-- Một idempotency key với cùng business scope chỉ tạo một logical transfer.
-- Transaction balance không được âm nếu nghiệp vụ cấm.
-- Token/secret không xuất hiện trong response, logs và events.
-- Worker không đọc dữ liệu tenant khác thông qua quyền service account rộng.
-- API bị từ chối không tạo side effects nhạy cảm.
-- Audit record quan trọng phải phản ánh đúng actor, action, resource và outcome.
-- Thao tác lỗi không được tự động chuyển sang cấu hình kém an toàn.
+- Users only view transactions belonging to tenants they are authorized for.
+- Creators cannot self-approve when policy requires dual control.
+- One idempotency key within the same business scope creates at most one logical transfer.
+- Transaction balances cannot go negative if forbidden by business rules.
+- Tokens/secrets never appear in responses, logs, or events.
+- Workers never read another tenant's data via broad service-account permissions.
+- Denied APIs create no sensitive side effects.
+- Critical audit records accurately reflect actor, action, resource, and outcome.
+- Failed operations never automatically fall back to weaker configurations.
 
-### 9.1. Chuyển invariant thành reviewer question
+### 9.1. Turning invariants into reviewer questions
 
-| Invariant | Câu hỏi review | Negative/failure test |
+| Invariant | Review question | Negative/failure test |
 | --- | --- | --- |
-| Tenant isolation | Có nguồn tenant đáng tin và query predicate? | Token hợp lệ A truy cập object B |
-| Approval separation | Trạng thái trước/sau và danh tính approver được kiểm tra? | Creator cố tự approve |
-| Idempotency | Có unique business key và atomic state? | Retry/concurrent same-key requests |
-| Data minimization | DTO có chỉ chứa allowed fields? | Caller quyền thấp không nhận PII |
-| Fail secure | KMS/IdP/policy outage có fallback yếu? | Fault injection timeout |
-| Audit integrity | Denied operation có log đúng, không chứa secrets? | Error/deny log inspection |
-| Event authenticity | Worker xác minh message/provenance? | Fake producer/replayed job |
+| Tenant isolation | Are there a trusted tenant source and query predicate? | Valid token A accesses object B |
+| Approval separation | Are pre/post states and approver identity verified? | Creator attempts self-approval |
+| Idempotency | Are there unique business keys and atomic state? | Retries/concurrent same-key requests |
+| Data minimization | Do DTOs contain only allowed fields? | Low-privilege caller receives no PII |
+| Fail secure | Do KMS/IdP/policy outages trigger weak fallbacks? | Fault-injection timeout |
+| Audit integrity | Do denied operations log cleanly without secrets? | Error/deny log inspection |
+| Event authenticity | Do workers verify messages/provenance? | Fake producer/replayed job |
 
-Reviewer không nên hài lòng với assert “HTTP 403” nếu token đã hết hạn, request không vào đúng code path hoặc side effect xảy ra trước khi bị chặn.
+Reviewers must not be satisfied by asserting “HTTP 403” if the token was expired, the request never reached the target code path, or side effects occurred prior to blocking.
 
-## 10. Checklist review authentication và session
+## 10. Authentication and session review checklist
 
-Các câu hỏi:
+Questions:
 
-- Token/cookie/certificate được xác minh bằng thư viện đáng tin?
-- Issuer, audience, signature, expiry và allowed algorithms được kiểm tra?
-- Có nguy cơ dùng access token cho mục đích không được phát hành?
-- Session cookie có Secure/HttpOnly/SameSite phù hợp mô hình?
-- CSRF được phòng vệ ở endpoints dựa vào cookie authentication?
-- MFA/step-up được áp dụng đúng rủi ro; bypass/recovery được bảo vệ?
-- Password xử lý bằng password hashing/KDF phù hợp chứ không lưu plaintext?
-- Reset/change credentials có revoke/rotate sessions theo policy?
-- Login errors có tạo user enumeration hoặc sensitive information disclosure?
-- Tài khoản disabled hoặc role changed còn dùng session cũ tới khi nào?
-- API client thực sự validate TLS/hostname, không có trust-all?
-- Brute force/credential abuse được giám sát và hạn chế phù hợp?
+- Are tokens/cookies/certificates verified via trusted libraries?
+- Are issuer, audience, signature, expiry, and allowed algorithms validated?
+- Could an access token be misused outside its intended purpose?
+- Do session cookies carry appropriate `Secure`/`HttpOnly`/`SameSite` flags?
+- Is CSRF protected on endpoints relying on cookie authentication?
+- Is MFA/step-up enforced per risk, with bypass/recovery paths protected?
+- Are passwords handled with appropriate password hashing/KDFs rather than stored in plaintext?
+- Do credential resets/changes revoke/rotate sessions per policy?
+- Do login errors cause user enumeration or sensitive info disclosure?
+- How long can a disabled account or role-changed user keep using old sessions?
+- Do API clients genuinely validate TLS/hostnames without trust-all settings?
+- Are brute-force/credential abuse attempts monitored and rate-limited appropriately?
 
-**Lưu ý:** Không lấy “Spring Security dependency có mặt” làm bằng chứng rằng mọi route có authentication/authorization đúng. Cấu hình filter chain, matchers, method security, websocket/internal calls và path normalization cần được kiểm tra trong scope.
+**Note:** Never treat “Spring Security dependency is present” as proof that every route enforces proper authentication/authorization. Filter chains, matchers, method security, WebSockets/internal calls, and path normalization must all be checked in scope.
 
-## 11. Checklist review authorization và tenant isolation
+## 11. Authorization and tenant isolation review checklist
 
-Đây là vùng rủi ro cao trong các hệ thống đa tenant.
+This is a high-risk area in multi-tenant systems.
 
-- Mọi action nhạy cảm có server-side authorization?
-- Policy phân biệt **subject–action–resource–context**, không chỉ role chung?
-- Resource ID được tra từ trusted source, tránh tin resource owner/tenant do client khai?
-- Service/repository queries có tenant/owner predicate?
-- Bulk/search/export/download paths có cùng chính sách?
-- Admin/debug/legacy endpoints có bypass?
-- Object storage URLs và cache keys có kiểm tra đúng scope?
-- Authorization chạy **trước side effects** (enqueue, publish, write, external call)?
-- Worker/scheduler có thực thi policy tương ứng khi nhận job?
-- Long-lived jobs có cần re-check khi permission/revocation đổi?
-- Service account/batch job có quyền vượt user delegation quá rộng?
-- Permission inheritance/group membership có tạo privilege creep?
-- Row-level security hoặc application-layer controls có được kiểm thử đồng nhất?
-- Denied responses có lộ tồn tại của resource hay metadata không?
-- Có test với subject được xác thực và resource thực sự tồn tại ở tenant khác?
+- Do all sensitive actions enforce server-side authorization?
+- Does policy distinguish **subject–action–resource–context**, not just generic roles?
+- Are resource IDs resolved from trusted sources rather than trusting client-supplied owners/tenants?
+- Do service/repository queries include tenant/owner predicates?
+- Do bulk/search/export/download paths enforce the exact same policies?
+- Do admin/debug/legacy endpoints create bypasses?
+- Do object storage URLs and cache keys enforce proper scoping?
+- Does authorization run **before side effects** (enqueuing, publishing, writing, external calls)?
+- Do workers/schedulers enforce matching policies when receiving jobs?
+- Do long-lived jobs need re-checks when permissions/revocations change?
+- Do service accounts/batch jobs exceed user delegation scope?
+- Does permission inheritance/group membership cause privilege creep?
+- Are row-level security or application-layer controls tested uniformly?
+- Do denied responses leak resource existence or metadata?
+- Are there tests with an authenticated subject and a real resource in another tenant?
 
-### 11.1. Nhận diện IDOR/BOLA
+### 11.1. Spotting IDOR/BOLA
 
-API nhận `GET /transactions/{id}` có thể dùng `findById(id)` rồi trả entity. Dù user đã authenticated, authorization theo record chưa chắc xảy ra. BOLA/IDOR là rủi ro **resource-level**; giải pháp cần kiểm tra subject/tenant/owner/relationship tại boundary đáng tin và giữ ràng buộc ở data layer.
+An API receiving `GET /transactions/{id}` may call `findById(id)` and return the entity. Even when authenticated, per-record authorization might not occur. BOLA/IDOR is a **resource-level** risk; fixes must verify subject/tenant/owner/relationship at a trusted boundary and enforce predicates at the data layer.
 
-### 11.2. Resource type khác nhau cần rules khác nhau
+### 11.2. Different resource types need different rules
 
-Quyền xem transaction có thể không đồng nghĩa quyền export CSV, approve refund, update beneficiary hoặc view audit evidence. Reviewer phải xét **action-level** permission và data classification, không suy luận một role cho mọi hoạt động.
+Permission to view a transaction does not imply permission to export CSVs, approve refunds, update beneficiaries, or view audit evidence. Reviewers must assess **action-level** permissions and data classifications rather than generalizing one role across all actions.
 
-## 12. Input validation, injection và output handling
+## 12. Input validation, injection, and output handling
 
 ### 12.1. Input validation
 
-Kiểm tra:
+Inspect:
 
-- Kiểu, độ dài, encoding, schema, enum, allowed values và business constraints.
-- ID, URL, file path, filename, header, content type và multipart handling.
-- Giá trị null/empty, overflow/underflow, date/time zone và unexpected Unicode.
-- Phân biệt validation syntax với authorization/business invariant.
-- Giá trị dùng trong query, command, template, log hoặc external API có normalization rõ.
-- Không dùng client-side validation như security boundary duy nhất.
+- Types, lengths, encodings, schemas, enums, allowed values, and business constraints.
+- IDs, URLs, file paths, filenames, headers, content types, and multipart handling.
+- Null/empty values, overflows/underflows, timezones, and unexpected Unicode.
+- Separating syntax validation from authorization/business invariants.
+- Clear normalization for values passed to queries, commands, templates, logs, or external APIs.
+- Never relying on client-side validation as the sole security boundary.
 
 ### 12.2. Injection
 
-Các đường cần xem:
+Paths to inspect:
 
-| Vùng | Rủi ro | Cách review |
+| Area | Risk | How to review |
 | --- | --- | --- |
-| SQL/JPQL | Query concatenation từ input | Parameterized queries, allowlist cho identifier động |
-| Shell/process | Command injection | Tránh shell, tách arguments, allowlist commands |
-| HTML/template | XSS/SSTI | Context-aware output encoding, template sandbox |
-| XML | XXE/entity expansion | Secure parser config, external entity disabled theo nhu cầu |
-| JSON/query DSL | Injection vào search/filter | Strong schema và typed query builders |
-| LDAP/NoSQL | Injection vào filter/query | Binding/structured query APIs |
-| Path/file | Traversal, symlink | Canonical path, allowed root, secure file operations |
-| SSRF | Server gọi URL do client kiểm soát | Endpoint allowlist, DNS/IP checks, egress policy |
+| SQL/JPQL | Query concatenation from input | Parameterized queries, allowlists for dynamic identifiers |
+| Shell/process | Command injection | Avoid shells, separate argument arrays, command allowlists |
+| HTML/template | XSS/SSTI | Context-aware output encoding, template sandboxes |
+| XML | XXE/entity expansion | Secure parser config, external entities disabled as needed |
+| JSON/query DSL | Injection into search/filters | Strong schemas and typed query builders |
+| LDAP/NoSQL | Injection into filters/queries | Structured binding/query APIs |
+| Path/file | Traversal, symlinks | Canonical paths, allowed roots, safe file operations |
+| SSRF | Server fetches client-controlled URLs | Endpoint allowlists, DNS/IP checks, egress policies |
 
-**Parameterized SQL** không tự xử lý table/column name động: identifiers cần allowlist rõ. Input validation không thay authorization.
+**Parameterized SQL** does not handle dynamic table/column names: identifiers need explicit allowlists. Input validation does not replace authorization.
 
-### 12.3. Output và error handling
+### 12.3. Output and error handling
 
-- API trả DTO tối thiểu; tránh serialize nguyên entity nhạy cảm.
-- HTML/JSON/CSV output cần xử lý encoding theo context.
-- CSV xuất ra có thể bị formula injection khi người nhận mở bằng spreadsheet; cần policy/encoding phù hợp.
-- Error messages không tiết lộ SQL, stack trace, tokens, keys hoặc internal topology.
-- HTTP status/error body thống nhất, không phá monitoring hoặc user experience.
-- Logging input không vô tình tạo log injection/PII exposure.
+- APIs return minimal DTOs; avoid serializing raw sensitive entities.
+- HTML/JSON/CSV outputs require context-appropriate encoding.
+- Exported CSVs can trigger formula injection in spreadsheets; apply appropriate policies/encoding.
+- Error messages must never leak SQL, stack traces, tokens, keys, or internal topology.
+- Consistent HTTP status/error bodies that preserve monitoring and user experience.
+- Logging inputs must not introduce log injection or PII exposure.
 
-## 13. Secret, cryptography và key-management review
+## 13. Secret, cryptography, and key-management review
 
-Các câu hỏi cho code chứa secrets/crypto:
+Questions for code handling secrets/crypto:
 
-- Secret/key có bị hard-code, commit trong fixtures hoặc đưa vào container image?
-- Application lấy secret từ approved provider và runtime identity?
-- Token/key có bị log ở exception/debug?
-- Mã hóa có dùng approved algorithm/mode, nonce/IV strategy và authenticated encryption khi cần?
-- AEAD tag được verify trước khi dùng plaintext; AAD có ràng buộc context phù hợp?
-- Có phân biệt encrypt, hash, HMAC và digital signature theo mục tiêu?
-- TLS client không bỏ qua certificate/hostname checks?
-- Key version/rotation/revocation/expiry có được hỗ trợ?
-- KMS role có least privilege; có quyền decrypt ngoài purpose không?
-- Error/fallback có sử dụng plaintext hoặc khóa dự phòng yếu?
-- Backup/export/logs còn plaintext copies?
-- Crypto library có được duy trì và cấu hình theo baseline có phiên bản?
+- Are secrets/keys hardcoded, committed in fixtures, or baked into container images?
+- Does the app fetch secrets from approved providers via runtime identity?
+- Can tokens/keys appear in exception/debug logs?
+- Does encryption use approved algorithms/modes, nonce/IV strategies, and authenticated encryption where needed?
+- Are AEAD tags verified before consuming plaintext; does AAD bind appropriate context?
+- Are encrypt, hash, HMAC, and digital signatures properly distinguished by goal?
+- Do TLS clients strictly preserve certificate/hostname verification (no trust-all)?
+- Are key versioning, rotation, revocation, and expiry supported?
+- Do KMS roles enforce least privilege without out-of-purpose decryption rights?
+- Do error/fallback paths revert to plaintext or weak fallback keys?
+- Do backups/exports/logs retain plaintext copies?
+- Are crypto libraries maintained and configured against versioned baselines?
 
-### 13.1. Secret scanning có giới hạn
+### 13.1. Secret scanning has limits
 
-Không tìm thấy secret trong commit mới không chứng minh secret chưa từng lộ trong history hoặc runtime. Nếu phát hiện credential thật, **không chỉ xóa dòng code**: revoke/rotate, đánh giá việc đã sử dụng, làm sạch khả năng truy cập và ghi incident/evidence theo quy trình.
+Finding no secrets in a new commit does not prove secrets were never exposed in Git history or runtime. If a real credential is found, **do not merely delete the line of code**: revoke/rotate it, assess prior usage, clean up exposure, and record the incident/evidence per process.
 
-### 13.2. Đừng phát minh crypto
+### 13.2. Do not invent crypto
 
-Reviewer nên thách thức encryption/hash/signature tự viết, nonce ngẫu nhiên không được quản lý, so sánh signature bằng string tùy ý, mode không xác thực hoặc lựa chọn thuật toán “theo cảm tính”. Khi cần, yêu cầu chuyên gia crypto review và test vectors/phân tích threats.
+Reviewers should challenge custom encryption/hashing/signing, unmanaged random nonces, ad-hoc string comparisons for signatures, unauthenticated encryption modes, or arbitrary algorithm choices. Request crypto specialist review, test vectors, and threat analysis when warranted.
 
-## 14. Business logic, consistency và concurrency
+## 14. Business logic, consistency, and concurrency
 
-Security vulnerabilities thường nằm ở logic nghiệp vụ, không phải hàm độc hại.
+Security vulnerabilities frequently reside in business logic rather than obviously dangerous functions.
 
-Ví dụ:
+Examples:
 
-- Nhân viên tự approve giao dịch do họ tạo.
-- Thay amount sau khi approval nhưng giữ approval cũ.
-- Request đến trễ dùng token/quyền đã bị thu hồi.
-- Hai request rút tiền cùng kiểm tra số dư trước khi trừ.
-- Payment retry tạo hai lần chuyển khoản.
-- Idempotency key không ràng buộc tenant/actor/action.
-- Job xử lý lần hai sau recovery, bỏ qua state constraints.
-- Workflow cho phép nhảy trạng thái trái phép.
+- Staff self-approving transactions they created.
+- Modifying the amount after approval while keeping the old approval.
+- Late requests executing under revoked tokens/permissions.
+- Two concurrent withdrawals both reading the pre-deduction balance.
+- Payment retries creating duplicate transfers.
+- Idempotency keys unbound to tenant/actor/action.
+- Jobs re-running after recovery and bypassing state constraints.
+- Workflows allowing unauthorized state transitions.
 
 ### 14.1. State-machine review
 
-Reviewer nên liệt kê:
+Reviewers should enumerate:
 
-- Các trạng thái hợp lệ và transitions.
-- Ai được thực hiện từng transition?
-- Điều kiện tiền đề (preconditions) và hậu điều kiện (postconditions)?
-- Side effects nào chạy trước/sau commit?
-- Điều gì xảy ra khi retry, timeout, exception và rollback?
-- Atomicity được thực hiện ở DB, application lock hay distributed coordinator?
-- Có optimistic locking/version, unique constraint hoặc outbox khi cần?
-- Có đường admin/manual override cần audit?
+- Valid states and transitions.
+- Who is permitted to execute each transition?
+- Preconditions and postconditions?
+- Which side effects execute before/after commit?
+- What happens on retries, timeouts, exceptions, and rollbacks?
+- Is atomicity enforced by the DB, application locks, or a distributed coordinator?
+- Are optimistic locking/versions, unique constraints, or outbox patterns needed?
+- Are admin/manual override paths audited?
 
-### 14.2. TOCTOU và time-of-check/time-of-use
+### 14.2. TOCTOU and time-of-check/time-of-use
 
-Nếu code kiểm tra quyền hoặc trạng thái rồi thực hiện hành động ở thời điểm khác, quyền/state có thể thay đổi giữa hai bước. Cần đánh giá transaction/isolation, reauthorization, concurrency control, version checks và business invariant tại thời điểm ghi, không chỉ ở UI.
+If code checks permissions or state and acts later, permissions/state can change in between. Assess transaction isolation, reauthorization, concurrency controls, version checks, and business invariants at write time—not solely in the UI.
 
-### 14.3. Async jobs và replay
+### 14.3. Async jobs and replay
 
-Một job có chữ ký hoặc message từ broker tin cậy vẫn có thể là **job hợp lệ đã lỗi thời**, cần idempotency và TTL/state policy. Reviewer không nên chỉ hỏi “message đã authenticated chưa?” mà phải hỏi “message có còn quyền gây side effect này không?”.
+A signed job or message from a trusted broker can still be a **valid but stale job**, requiring idempotency and TTL/state policies. Reviewers must ask not only “is the message authenticated?” but “is this message still authorized to trigger this side effect?”
 
-## 15. Data protection, privacy và logging
+## 15. Data protection, privacy, and logging
 
-Đối với dữ liệu cá nhân, tài chính hoặc dữ liệu mật:
+For personal, financial, or confidential data:
 
-- Data classification và purpose có rõ không?
-- API/DTO trả field tối thiểu theo role?
-- Có tránh expose identifier qua URL, error, analytics hoặc response?
-- Database/log/cache/queue/export/backup có chính sách bảo vệ tương ứng?
-- Quyền truy cập dữ liệu có dựa trên tenant/owner/relationship?
-- Delete/retention logic có bao phủ indexes, copies, vendors?
-- Mã hóa phù hợp với threat model nhưng quyền decrypt vẫn giới hạn?
-- Logging/audit có thể phục vụ điều tra mà không chép raw PII?
-- Support/admin actions có elevated access và review?
-- Data migration/ETL có thay đổi mục đích hoặc ranh giới tin cậy?
+- Are data classification and purpose clear?
+- Do APIs/DTOs return minimal fields per role?
+- Are identifiers kept out of URLs, errors, analytics, or responses where unnecessary?
+- Do databases/logs/caches/queues/exports/backups have matching protection policies?
+- Is data access governed by tenant/owner/relationship?
+- Do deletion/retention flows cover indexes, copies, and vendors?
+- Is encryption aligned with the threat model while keeping decryption rights restricted?
+- Do logging/auditing support investigations without copying raw PII?
+- Do support/admin elevated accesses have controls and reviews?
+- Do data migrations/ETLs alter purpose or trust boundaries?
 
-### 15.1. Review audit trail
+### 15.1. Reviewing audit trails
 
-Một audit event có thể cần actor reference, action, resource, decision/outcome, correlation ID, policy/build version và timestamp. Không ghi raw access token, password, private key hoặc payload nhạy cảm để “đủ evidence”.
+An audit event may need actor reference, action, resource, decision/outcome, correlation ID, policy/build version, and timestamp. Never log raw access tokens, passwords, private keys, or sensitive payloads “just to have evidence.”
 
-Không được mặc định “audit event tồn tại” nghĩa là **thao tác đã được chặn**: đối chiếu enforcement result và resource effects.
+Never assume “an audit event exists” means **the operation was blocked**: reconcile enforcement outcomes against actual resource side effects.
 
-## 16. Frameworks, dependencies, IaC và CI/CD
+## 16. Frameworks, dependencies, IaC, and CI/CD
 
-Code review phải xét những thay đổi phi mã ứng dụng:
+Code review must cover non-application-code changes:
 
-- **Dependencies:** package/version, nguồn, lockfile, SBOM, transitive risks, unmaintained libraries.
-- **Build:** plugin, scripts, package registry, reproducibility, artifact signing/provenance.
-- **CI/CD:** workflow permissions, protected variables, unsafe pull-request triggers, deployment secrets, branch/environment rules.
-- **IaC/cloud:** IAM roles, wildcard resources, security groups, storage ACL, public exposure, backup encryption, network ingress/egress.
-- **Containers:** base image, runtime user, capabilities, mounted secrets, read-only filesystem, image provenance.
+- **Dependencies:** packages/versions, origins, lockfiles, SBOMs, transitive risks, unmaintained libraries.
+- **Builds:** plugins, scripts, registries, reproducibility, artifact signing/provenance.
+- **CI/CD:** workflow permissions, protected variables, unsafe pull-request triggers, deploy secrets, branch/environment rules.
+- **IaC/cloud:** IAM roles, wildcard resources, security groups, storage ACLs, public exposure, backup encryption, network ingress/egress.
+- **Containers:** base images, runtime users, capabilities, mounted secrets, read-only filesystems, image provenance.
 - **Kubernetes:** service accounts, RBAC, NetworkPolicy, admission policies, secret mounting.
-- **Config:** default credentials, debug flags, public management endpoints, feature flags and fallback.
-- **Infrastructure observability:** audit logging enabled, retention và protection.
+- **Configs:** default credentials, debug flags, public management endpoints, feature flags, and fallbacks.
+- **Infrastructure observability:** audit logging enabled, retention, and protection.
 
 ### 16.1. Supply-chain evidence
 
-Một SCA finding có thể yêu cầu kiểm tra package version/exploitability/exposure trước khi quyết định. Không nên coi “dependency update merged” là bằng chứng fix đã chạy; cần build artifact và deployment mapping.
+An SCA finding may require inspecting package versions, exploitability, and exposure before deciding. Do not treat “dependency update merged” as proof the fix is running; check build artifacts and deployment mappings.
 
-### 16.2. Code review trên pipeline file cũng là security review
+### 16.2. Reviewing pipeline files is security review
 
-Một thay đổi CI workflow cấp quyền ghi repository hoặc lấy secrets trong event do fork kiểm soát có thể nguy hiểm dù application code không đổi. Nên có **code owners và required review cho security-critical configuration**.
+A CI workflow change granting repo write permissions or exposing secrets to fork-controlled events can be critical even with zero application code changes. Enforce **code owners and required reviews for security-critical configuration**.
 
-## 17. Java/Spring Boot: ví dụ lỗi BOLA ở API report
+## 17. Java/Spring Boot: BOLA example in a report API
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Nền tảng chuyển tiền đa tenant có nhân viên đối soát xuất báo cáo. User được xác thực bằng OAuth2/OIDC và có role `REPORT_EXPORT`. API nhận report ID từ path và trả dữ liệu.
+A multi-tenant money-transfer platform lets reconciliation staff export reports. Users authenticate via OAuth2/OIDC and hold the `REPORT_EXPORT` role. The API takes a report ID from the path and returns data.
 
-**Requirement:** caller chỉ được export report thuộc tenant và resource scope đã được cấp; response phải chỉ chứa fields được duyệt. Người có role export không tự được đọc report của tenant khác.
+**Requirement:** callers may export only reports belonging to their granted tenant and resource scope; responses must contain only approved fields. Holding the export role must not allow reading reports from other tenants.
 
-### 17.2. Ví dụ dễ gây lỗi
+### 17.2. Error-prone example
 
 ```java
-// PSEUDOCODE KHÔNG AN TOÀN, chỉ dùng để nhận diện lỗi.
+// INSECURE PSEUDOCODE, for defect identification only.
 @GetMapping("/reports/{id}/download")
 public ReportDto download(@PathVariable UUID id) {
     Report report = reportRepository.findById(id)
@@ -495,26 +495,26 @@ public ReportDto download(@PathVariable UUID id) {
 }
 ```
 
-Nếu gateway chỉ kiểm tra authentication/role chung, code trên có thể trả report khác tenant khi caller biết ID. Ngoài ra, `ReportDto.from(report)` có nguy cơ xuất quá nhiều fields nếu mapping không có policy.
+If the gateway checks only authentication/generic roles, this code can return another tenant's report whenever a caller knows the ID. Furthermore, `ReportDto.from(report)` risks leaking excess fields if mapping lacks policy constraints.
 
-### 17.3. Những câu hỏi reviewer phải đặt
+### 17.3. Questions reviewers must ask
 
-- Tenant scope lấy từ token đã xác minh hay request parameter?
-- Token có đúng issuer/audience/scope và session còn hợp lệ?
-- Report ID có được kiểm tra owner/tenant và status trước khi trả?
-- Repository query có predicate tenant?
-- Có phân biệt `VIEW_REPORT` và `EXPORT_REPORT`?
-- Có policy về field-level export và rate limiting?
-- Report có thể tải bằng presigned URL không? Nếu có, URL có expiry/owner checks?
-- Audit event ghi actor/report/result nhưng không ghi nội dung?
-- Bulk export/search/worker path có cùng quyền?
-- Thay đổi quyền giữa lúc tạo job và download được xử lý thế nào?
-- Denied request có enqueue job hoặc phát URL không?
+- Is tenant scope taken from the verified token or a request parameter?
+- Does the token have valid issuer/audience/scope and an active session?
+- Is the report ID checked for owner/tenant and status before returning?
+- Does the repository query enforce a tenant predicate?
+- Are `VIEW_REPORT` and `EXPORT_REPORT` distinguished?
+- Are field-level export policies and rate limiting enforced?
+- Can reports be downloaded via presigned URLs? If so, do URLs enforce expiry/owner checks?
+- Do audit events capture actor/report/result without leaking contents?
+- Do bulk export/search/worker paths enforce equivalent permissions?
+- How are permission changes between job creation and download handled?
+- Does a denied request enqueue jobs or issue URLs?
 
-### 17.4. Phác thảo khắc phục
+### 17.4. Remediation sketch
 
 ```java
-// Pseudocode giảng dạy: các service và DTO cần tự triển khai.
+// Teaching pseudocode: services and DTOs must be implemented separately.
 public DownloadTicket issueDownload(
         AuthenticatedPrincipal caller, UUID reportId) {
 
@@ -533,7 +533,7 @@ public DownloadTicket issueDownload(
         throw new AccessDeniedException("Not authorized");
     }
 
-    // Data layer vẫn ràng buộc tenant/resource, không chỉ tin gateway.
+    // Data layer also binds tenant/resource, not trusting the gateway alone.
     ReportData data = reportRepository
         .loadExportableByIdAndTenant(
             reportId,
@@ -541,7 +541,7 @@ public DownloadTicket issueDownload(
             result.allowedFields())
         .orElseThrow(NotFoundException::new);
 
-    // Ticket có scope/expiry; download path cần kiểm chứng quyền.
+    // Ticket carries scope/expiry; the download path must validate authorization.
     return downloadService.createScopedTicket(
         caller.subjectId(),
         reportId,
@@ -551,15 +551,15 @@ public DownloadTicket issueDownload(
 }
 ```
 
-**Điều chưa thể kết luận từ pseudocode:** việc thực thi policy và query có đúng không, ticket có chống replay/thu hồi không, field projection có bảo đảm không, object storage có bypass không, log có leak không và release đã triển khai đúng version không. Các điểm này phải được kiểm thử.
+**What cannot be concluded from pseudocode:** whether policy evaluation and queries execute accurately, whether tickets prevent replay/handle revocation, whether field projection holds, whether object storage can be bypassed, whether logs leak data, and whether the release runs this exact version. All of these require testing.
 
-### 17.5. Chứng minh fix thay vì chỉ nói “đã thêm if”
+### 17.5. Proving the fix instead of saying “added an if”
 
-Cần positive test cho tenant A có quyền export report A, negative test với token hợp lệ của tenant B truy cập report A, test role view-only không export, test report chưa approved không download, test URL cũ sau revocation và test không tạo file/job khi denied.
+Require positive tests for tenant A authorized to export report A, negative tests with a valid tenant B token accessing report A, view-only role denial tests, unapproved-report denial tests, revoked-URL tests, and tests confirming no files/jobs are created on denial.
 
-## 18. Java/Spring Boot: kiểm thử theo authorization boundary
+## 18. Java/Spring Boot: testing across authorization boundaries
 
-Một bài review tốt kiểm tra **đúng nguyên nhân bị từ chối**, không chỉ status HTTP.
+A good review verifies **the exact cause of denial**, not merely the HTTP status.
 
 ```gherkin
 Feature: Tenant-scoped report export
@@ -587,109 +587,109 @@ Feature: Tenant-scoped report export
     And the result is recorded for investigation
 ```
 
-### 18.1. Test matrix cần có
+### 18.1. Required test matrix
 
-| Test | Input/Context | Kỳ vọng | Evidence |
+| Test | Input/Context | Expectation | Evidence |
 | --- | --- | --- | --- |
-| CR-01 | Đúng user/tenant/report/action | Permit, đúng field | Integration test |
-| CR-02 | Token hợp lệ, khác tenant | Deny, không side effects | Negative test + DB/object check |
-| CR-03 | Role view-only yêu cầu export | Deny | Policy test |
-| CR-04 | Resource không tồn tại | Không leak metadata | Response/security review |
-| CR-05 | Report ID có thể đoán | Vẫn phải deny theo resource | BOLA test |
-| CR-06 | Export ticket hết hạn hoặc revoked | Bị chặn theo policy | Ticket validation test |
-| CR-07 | Direct storage URL ngoài scope | Không tải được | Storage policy test |
-| CR-08 | Worker nhận job giả từ producer khác | Từ chối | Queue identity/auth test |
-| CR-09 | Policy service timeout | Không fallback cho phép | Failure injection |
-| CR-10 | Auditing/logging khi exception | Không lộ PII/secret | Log inspection |
-| CR-11 | Retry/concurrent export | Không tạo side effects ngoài policy | Concurrency test |
-| CR-12 | Deployment khác region | Cùng policy hoặc exception rõ | Runtime config/region test |
+| CR-01 | Valid user/tenant/report/action | Permit, approved fields only | Integration test |
+| CR-02 | Valid token, different tenant | Deny, no side effects | Negative test + DB/object check |
+| CR-03 | View-only role requesting export | Deny | Policy test |
+| CR-04 | Non-existent resource | No metadata leaked | Response/security review |
+| CR-05 | Guessable report ID | Denied per resource | BOLA test |
+| CR-06 | Expired or revoked export ticket | Blocked per policy | Ticket validation test |
+| CR-07 | Out-of-scope direct storage URL | Download blocked | Storage policy test |
+| CR-08 | Worker receives forged job from wrong producer | Rejected | Queue identity/auth test |
+| CR-09 | Policy service timeout | No allow fallback | Failure injection |
+| CR-10 | Auditing/logging on exception | No PII/secrets leaked | Log inspection |
+| CR-11 | Retry/concurrent exports | No out-of-policy side effects | Concurrency test |
+| CR-12 | Different region deployment | Same policy or explicit exception | Runtime config/region test |
 
-### 18.2. Review test code cũng quan trọng
+### 18.2. Reviewing test code matters too
 
-Nếu test Bob dùng token không hợp lệ, test có thể pass do authentication failure mà không chứng minh authorization. Nếu report R1 không tồn tại, kết quả 404 không chứng minh tenant isolation. Cần kiểm tra **preconditions và oracle** của test, không chỉ tên test.
+If Bob's test uses an invalid token, the test passes due to authentication failure without proving authorization. If report R1 does not exist, a 404 does not prove tenant isolation. Inspect test **preconditions and oracles**, not merely test names.
 
-### 18.3. Không dùng dữ liệu thực không cần thiết
+### 18.3. Avoid unnecessary real data
 
-Dùng fixtures giả lập có phân biệt tenant, role, owner và trạng thái. Tránh đưa access token thật, private key hoặc thông tin khách hàng thực vào test output, snapshot hoặc PR comments.
+Use synthetic fixtures distinguishing tenants, roles, owners, and states. Keep real access tokens, private keys, and real customer records out of test outputs, snapshots, and PR comments.
 
-## 19. Tổng kết giai đoạn đánh giá code và test
+## 19. Summary of the code and test evaluation phase
 
-Một quyết định review có căn cứ cần trả lời được: **vì sao thay đổi là cần thiết; resource và trust boundary nào bị ảnh hưởng; invariant nào phải giữ; reviewer đã nhìn những đường code nào; negative/failure tests nào hỗ trợ; finding nào vẫn mở; ai chấp nhận giới hạn còn lại**.
+A justified review decision must answer: **why the change is needed; which resources and trust boundaries are affected; which invariants must hold; which code paths the reviewer inspected; which negative/failure tests support it; which findings remain open; and who accepts remaining limitations.**
 
-Đó là cơ sở để kết nối code review với evidence package, release decision và security assurance liên tục ở các phần tiếp theo.
+This forms the foundation connecting code review to evidence packages, release decisions, and continuous security assurance in the sections below.
 
-## 20. Review comments: cách viết nhận xét có thể hành động
+## 20. Review comments: writing actionable feedback
 
-Review bảo mật hiệu quả vừa phải **phát hiện đúng vấn đề** vừa giúp người sửa hiểu điều kiện an toàn. Nhận xét nên phân biệt:
+Effective security reviews both **pinpoint real flaws** and help authors understand safe criteria. Comments should distinguish:
 
-- **Blocking finding:** có bằng chứng vi phạm requirement/security invariant hoặc rủi ro không chấp nhận để merge.
-- **Question:** chưa có đủ context để kết luận; cần làm rõ behavior, trust boundary hoặc giả định.
-- **Suggestion:** cải thiện readability, maintainability hoặc defense-in-depth nhưng không phải lúc nào cũng là blocker.
-- **Positive evidence:** một invariant/test quan trọng đã được reviewer xác nhận.
-- **Out-of-scope observation:** phát hiện liên quan nhưng cần ticket riêng và risk triage.
+- **Blocking finding:** evidence of a violated requirement/security invariant or unacceptable risk to merge.
+- **Question:** insufficient context to conclude; requires clarifying behavior, trust boundaries, or assumptions.
+- **Suggestion:** readability, maintainability, or defense-in-depth improvement, not necessarily blocking.
+- **Positive evidence:** a key invariant/test confirmed by the reviewer.
+- **Out-of-scope observation:** related issue needing a separate ticket and risk triage.
 
-### 20.1. Mẫu nhận xét tốt
+### 20.1. Example of a strong comment
 
-> **Security finding — Authorization, blocking.** Trong `downloadReport(id)`, truy vấn `findById(id)` không ràng buộc resource với tenant của caller. User có role `REPORT_EXPORT` nhưng thuộc tenant B có thể thử report của tenant A. Đề nghị kiểm tra quyền theo subject/resource/action, ràng buộc tenant ở query, kiểm tra đường download khác và bổ sung negative test với token B hợp lệ, report A tồn tại và xác nhận không tạo file/job trước khi deny.
+> **Security finding — Authorization, blocking.** In `downloadReport(id)`, `findById(id)` does not bind the resource to the caller's tenant. A user holding `REPORT_EXPORT` in tenant B can probe tenant A's reports. Please enforce subject/resource/action authorization, scope the query by tenant, check alternative download paths, add a negative test with a valid tenant B token against an existing report A, and verify no file/job is created prior to denial.
 
-Mẫu nhận xét trên nêu:
+This comment specifies:
 
-1. Vị trí code và điều kiện lỗi.
-2. Security requirement/boundary bị vi phạm.
-3. Kịch bản lạm dụng có thể kiểm chứng.
-4. Hướng remediation không quá phụ thuộc một implement cụ thể.
-5. Evidence/test cần để đóng finding.
+1. Code location and defect condition.
+2. Violated security requirement/boundary.
+3. Verifiable abuse scenario.
+4. Remediation direction without over-constraining implementation.
+5. Evidence/tests needed to close the finding.
 
-### 20.2. Những phản hồi không đủ
+### 20.2. Inadequate feedback
 
-- “Security issue, fix it”: thiếu vị trí, risk, action.
-- “Sửa authorization nhé”: không nói resource/action.
-- “SAST xanh rồi”: không giải quyết business logic.
-- “Đã test”: không nêu môi trường, testcase hoặc result.
-- “Reviewer approve vì thời gian gấp”: không có quyết định residual risk hợp lệ.
+- “Security issue, fix it”: lacks location, risk, action.
+- “Fix authorization”: omits resource/action.
+- “SAST is green”: fails to address business logic.
+- “Tested”: omits environment, test cases, or outcomes.
+- “Approved due to tight deadline”: lacks a valid residual risk decision.
 
-Thái độ review nên tôn trọng người viết, tập trung vào **code, invariant và evidence**; không quy kết động cơ cá nhân.
+Maintain respectful tone focused on **code, invariants, and evidence**; never attribute personal motives.
 
-## 21. Findings: ghi nhận, đánh giá và xử lý
+## 21. Findings: recording, assessing, and treating
 
-Một finding nên có:
+A finding should contain:
 
-| Field | Nội dung |
+| Field | Content |
 | --- | --- |
-| Finding ID | Định danh duy nhất, link tới review/PR |
-| Title | Vấn đề ngắn gọn, rõ control |
-| Location | Commit SHA, file/line hoặc call path |
-| Requirement/control | Mục tiêu bảo vệ đang đánh giá |
-| Scenario | Preconditions, attacker/caller, action và outcome |
+| Finding ID | Unique ID linked to review/PR |
+| Title | Concise summary naming the control |
+| Location | Commit SHA, file/line, or call path |
+| Requirement/control | Protection objective under assessment |
+| Scenario | Preconditions, attacker/caller, action, and outcome |
 | Impact | Confidentiality/integrity/availability/privacy/business |
-| Likelihood/exposure | Điều kiện khai thác và phạm vi tiếp xúc |
-| Severity/priority | Theo methodology của tổ chức, có rationale |
-| Evidence | Code excerpt an toàn, tests, config, logs đã redact |
-| Owner | Người/team sửa và người review |
-| Status | Open, triaged, fixed, verified, accepted exception... |
-| Remediation | Code/config/test changes và rollout plan |
-| Retest | Phương pháp, commit/build/environment, result |
-| Residual risk | Điều chưa giải quyết và người phê duyệt |
+| Likelihood/exposure | Exploitation conditions and exposure scope |
+| Severity/priority | Per organizational methodology, with rationale |
+| Evidence | Safe code excerpts, tests, configs, redacted logs |
+| Owner | Assignee/team fixing and reviewer |
+| Status | Open, triaged, fixed, verified, accepted exception, etc. |
+| Remediation | Code/config/test changes and rollout plan |
+| Retest | Method, commit/build/environment, result |
+| Residual risk | Unresolved items and approver |
 
-### 21.1. Severity khác priority
+### 21.1. Severity differs from priority
 
-- **Severity:** mức tác động/rủi ro của phát hiện trong ngữ cảnh.
-- **Priority:** thứ tự xử lý dựa trên severity, exposure, exploitability, dependencies, deadline và business constraints.
+- **Severity:** impact/risk level of the finding in context.
+- **Priority:** remediation ordering driven by severity, exposure, exploitability, dependencies, deadlines, and business constraints.
 
-Không nên chỉ nhìn CVSS cho business-logic findings. Một lỗi “chuyển nhầm tiền” có thể không gắn CVE hay pattern scanner nhưng vẫn rất nghiêm trọng.
+Never rely solely on CVSS for business-logic findings. A “wrong-account money transfer” flaw may carry no CVE or scanner rule match yet still be critical.
 
-### 21.2. Không coi comment resolved là finding đã verify
+### 21.2. Do not treat “resolved comment” as verified finding
 
-Một thread được đánh dấu resolved có thể chỉ có nghĩa người tham gia đã xử lý thảo luận. Cần kiểm tra:
+Marking a thread resolved may merely mean discussion ended. Verify:
 
-- Diff thực sự đã thay đổi đúng đường code?
-- Tests tái hiện lỗi trước fix và pass sau fix?
-- Có đường tương tự khác chưa sửa?
-- Commit/PR merge có bao gồm fix?
-- Runtime deployment và data migration cần chứng minh thêm không?
-- Finding status có được cập nhật theo evidence và risk owner?
+- Did the diff actually fix the right code path?
+- Did tests reproduce the bug pre-fix and pass post-fix?
+- Do unfixed sibling paths remain?
+- Did the merge commit/PR include the fix?
+- Do runtime deployment and data migration need extra proof?
+- Was finding status updated per evidence and risk owner?
 
-### 21.3. Những trạng thái hữu ích
+### 21.3. Useful lifecycle states
 
 ```text
 OPEN
@@ -705,139 +705,139 @@ OPEN / TRIAGED
   -> REASSESS_AT_EXPIRY
 ```
 
-“Accepted risk” không phải “control passed”. Nó là một quyết định có thẩm quyền, điều kiện, thời hạn và giám sát riêng.
+“Accepted risk” is not “control passed.” It is an authorized, conditional, time-bound decision requiring separate monitoring.
 
-## 22. Risk-based review gate và branch protection
+## 22. Risk-based review gates and branch protection
 
-Không phải mọi PR cần AppSec chuyên trách, nhưng security-critical changes cần chính sách phù hợp mức rủi ro.
+Not every PR needs dedicated AppSec review, yet security-critical changes require risk-proportional governance.
 
-| Risk class | Gợi ý review | Điều kiện merge |
+| Risk class | Suggested review | Merge conditions |
 | --- | --- | --- |
-| **Standard** | Peer/code owner hiểu domain | Automated checks và review theo policy |
-| **Elevated** | Domain reviewer + reviewer am hiểu security | Security-impact checklist, negative tests và approval phù hợp |
-| **Critical** | Independent security review và risk/change owner | Evidence đặc biệt: design, abuse cases, tests, migration/rollback, open finding decision |
-| **Emergency** | Fast-track theo quy trình được duyệt | Giới hạn scope, audit, owner, hậu kiểm và follow-up bắt buộc |
+| **Standard** | Peer/code owner familiar with domain | Automated checks and review per policy |
+| **Elevated** | Domain reviewer + security-versed reviewer | Security-impact checklist, negative tests, and proper approvals |
+| **Critical** | Independent security review and risk/change owner | Special evidence: design, abuse cases, tests, migration/rollback, open-finding decisions |
+| **Emergency** | Fast-track per approved process | Bounded scope, audit, owner, post-check, and mandatory follow-up |
 
-Đây là **phân loại ví dụ**, không phải ngưỡng bắt buộc cho mọi tổ chức.
+This is an **illustrative classification**, not a mandatory threshold for all organizations.
 
-### 22.1. Các branch protections cần xem
+### 22.1. Branch protections to verify
 
-- Required reviewers và code-owner rules.
-- Không self-approve/security-rule bypass tùy tiện.
-- Phê duyệt có hiệu lực sau commit mới hay phải re-review?
-- Required CI checks gắn đúng merge/commit SHA.
-- Signed commits hoặc artifact provenance khi policy yêu cầu.
-- Protected branches/tags và hạn chế force-push.
-- Workflow permissions và separation giữa build/deploy/approve.
-- Quyền merge/release/bypass có được review định kỳ?
-- Người quản lý repository có thể vô hiệu branch rules không, và có audit?
+- Required reviewers and code-owner rules.
+- No arbitrary self-approval or security-rule bypasses.
+- Do approvals persist across new commits or require re-review?
+- Required CI checks bound to exact merge/commit SHAs.
+- Signed commits or artifact provenance where policy mandates.
+- Protected branches/tags and force-push restrictions.
+- Workflow permissions and separation across build/deploy/approve.
+- Periodic review of merge/release/bypass privileges.
+- Can repo admins disable branch rules, and is that audited?
 
-### 22.2. Gate phải xét kết quả, không chỉ sự hiện diện
+### 22.2. Gates must inspect outcomes, not mere presence
 
-Ví dụ rule yêu cầu “SAST completed” nhưng kết quả có high findings chưa triage; hoặc “tests passed” nhưng test suite không chứa negative case liên quan. Gate nên xem **blocking severity, findings, test relevance, scope và exception**.
+For example, a rule requiring “SAST completed” passes even with untriaged high findings; or “tests passed” passes when the suite lacks relevant negative cases. Gates should check **blocking severity, findings, test relevance, scope, and exceptions**.
 
 ### 22.3. Merge ≠ Deploy ≠ Secure
 
-- **Approved:** reviewer đồng ý trong scope.
-- **Merged:** commit đã vào branch theo workflow.
-- **Built:** artifact được tạo từ source và dependencies cụ thể.
-- **Deployed:** artifact/config thực chạy ở environment.
-- **Verified:** tests hoặc observation kiểm tra control trong scope.
-- **Assured:** claim được kết luận có căn cứ, nêu assumptions/limitations và residual risk.
+- **Approved:** reviewer agrees within scope.
+- **Merged:** commit entered branch per workflow.
+- **Built:** artifact produced from specific source and dependencies.
+- **Deployed:** artifact/config actively running in environment.
+- **Verified:** tests or observations validated the control in scope.
+- **Assured:** claim concluded with justification, stated assumptions/limitations, and residual risk.
 
-Báo cáo không nên dùng các trạng thái thay thế nhau.
+Reports must never interchange these statuses.
 
-## 23. Evidence: code review phải chứng minh được điều gì?
+## 23. Evidence: what must code review prove?
 
-Với mục tiêu “mọi thay đổi rủi ro cao được security review trước release”, cần chứng minh cả **design effectiveness** và **operating effectiveness**.
+For the objective “every high-risk change receives security review prior to release,” demonstrate both **design effectiveness** and **operating effectiveness**.
 
 ### 23.1. Design effectiveness
 
-- Có chính sách xác định thay đổi nào cần review.
-- Tài nguyên/risk classes có owner.
-- Reviewer selection, independence và competencies phù hợp.
-- Branch rules/merge gates ngăn bypass.
-- Scope, checklists, findings và approvals được định nghĩa.
-- Có yêu cầu negative/failure tests khi rủi ro cần.
-- Có quy trình exception và emergency.
-- Có cách liên kết commit, PR, build, deployment và evidence.
+- Policy defines which changes require review.
+- Resources/risk classes have owners.
+- Reviewer selection, independence, and competencies are appropriate.
+- Branch rules/merge gates prevent bypass.
+- Scope, checklists, findings, and approvals are defined.
+- Negative/failure tests are required when risk warrants.
+- Exception and emergency procedures exist.
+- Mechanism links commit, PR, build, deployment, and evidence.
 
 ### 23.2. Operating effectiveness
 
-Trong kỳ đánh giá:
+Within the assessment period:
 
-- Chọn đúng population PR/changes (bao gồm hotfix, bot commits, config changes).
-- Kiểm tra mỗi mẫu có đúng reviewers/approvals khi merge.
-- Kiểm tra timestamps và commit SHA: review trước merge, review còn hiệu lực.
-- Kiểm tra CI/test/security findings và lý do waiver.
-- Xác nhận code owner/security reviewer có kiểm tra rủi ro thực.
-- Đối chiếu deployment provenance và change ticket.
-- Kiểm tra exceptions/hotfix hậu kiểm và findings closure.
-- Kiểm tra bypass events, admin overrides và policy drift.
+- Select an accurate population of PRs/changes (including hotfixes, bot commits, config changes).
+- Verify each sample held required reviewers/approvals at merge time.
+- Check timestamps and commit SHAs: review preceded merge and remained valid.
+- Check CI/test/security findings and waiver rationales.
+- Confirm code owners/security reviewers actually examined real risks.
+- Reconcile deployment provenance and change tickets.
+- Check post-hoc emergency/exception reviews and finding closures.
+- Inspect bypass events, admin overrides, and policy drift.
 
 ### 23.3. Evidence integrity/provenance
 
-Một screenshot PR “Approved” thiếu nhiều thuộc tính. Evidence mạnh hơn có thể gồm:
+A screenshot of “PR Approved” lacks critical attributes. Stronger evidence includes:
 
-- Immutable/auditable PR ID, repository và target branch.
+- Immutable/auditable PR ID, repository, and target branch.
 - Base/head/merge commit SHAs.
-- Reviewer identity/role và approval timestamps.
+- Reviewer identities/roles and approval timestamps.
 - Review comments/threads/finding IDs.
-- CI run IDs và test reports gắn SHA.
+- CI run IDs and SHA-bound test reports.
 - Branch protection/ruleset revision.
-- Build artifact digest và deployment ID.
-- Exception ID, scope, expiry và risk owner.
-- Collector, collection time, retention và integrity controls.
+- Build artifact digest and deployment ID.
+- Exception ID, scope, expiry, and risk owner.
+- Collector, collection timestamp, retention, and integrity controls.
 
-Nếu repository hosting có API export/audit events, có thể dùng để thu evidence có provenance; tránh sao chép raw secrets và PII.
+If repository hosting provides audit/API exports, use them to collect provenance-backed evidence; never copy raw secrets or PII.
 
-## 24. Claim–Argument–Evidence cho Code review
+## 24. Claim–Argument–Evidence for code review
 
-Ví dụ **Claim CR-SEC-001**:
+Example **Claim CR-SEC-001**:
 
-> Các thay đổi ảnh hưởng đến authorization của Transfer API được đánh giá trước merge theo tiêu chí tenant isolation, least privilege và failure safety, với findings nghiêm trọng được xử lý hoặc đưa ra quyết định rủi ro đúng thẩm quyền.
+> Changes affecting Transfer API authorization are reviewed prior to merge against tenant isolation, least privilege, and failure-safety criteria, with critical findings remediated or governed by authorized risk decisions.
 
 **Argument:**
 
-1. Security-impact triage nhận diện authz changes.
-2. Code-owner/security reviewer được phân công.
-3. Reviewer kiểm tra subject–action–resource policy và query boundaries.
-4. Negative cross-tenant tests chạy trên commit được review.
-5. Blocking findings phải đóng có retest; exception có owner/expiry.
-6. Branch rules chặn merge thiếu conditions.
-7. Deployment trace từ merged SHA tới artifact/runtime.
+1. Security-impact triage identifies authz changes.
+2. Code-owner/security reviewers are assigned.
+3. Reviewers inspect subject–action–resource policies and query boundaries.
+4. Negative cross-tenant tests execute on the reviewed commit.
+5. Blocking findings close with retests; exceptions carry owners/expirations.
+6. Branch rules block merges missing criteria.
+7. Deployment traces merged SHA to artifact/runtime.
 
-**Evidence:** ticket/risk mapping; PR diff; review comments; approval timeline; CI tests với testcase IDs; branch rule export; build/deploy mapping; finding closure và exception records.
+**Evidence:** ticket/risk mappings; PR diffs; review comments; approval timelines; CI tests with test case IDs; branch rule exports; build/deploy mappings; finding closures and exception records.
 
-**Assumptions:** repository inventory đầy đủ; review logs không bị sửa; required checks không bị bypass ngoài audit; testers dùng dữ liệu đại diện.
+**Assumptions:** repository inventory is complete; review logs are untampered; required checks were not bypassed outside audit; testers use representative fixtures.
 
-**Limitations:** có thể chưa bao gồm bypass qua legacy API, worker độc lập hoặc third-party provider; những phần này phải được đánh giá riêng.
+**Limitations:** may exclude bypasses via legacy APIs, standalone workers, or third-party providers; those require separate assessment.
 
-**Conclusion:** chỉ ghi “verified within scope” nếu evidence hỗ trợ; thiếu reviewer hoặc negative tests phù hợp thì ghi **partial/insufficient evidence** hoặc failed nếu control vi phạm.
+**Conclusion:** record “verified within scope” only if evidence supports it; if reviewers or negative tests are absent, record **partial/insufficient evidence**, or failed if controls were violated.
 
-### 24.1. Đánh giá theo thời gian
+### 24.1. Point-in-time evaluation
 
-Nếu một finding chỉ được sửa sau ngày release, review trong kỳ trước **không thể được ghi ngược thành pass**. Cần tách kết luận theo commit/build và thời điểm trước/sau remediation.
+If a finding is fixed only after release, the prior period's review **cannot be retroactively flipped to pass**. Separate conclusions by commit/build and before/after remediation.
 
-### 24.2. Sampling và population
+### 24.2. Sampling and population
 
-Một mẫu PR đã review không chứng minh mọi PR đều được review. Báo cáo nên có:
+A sample of reviewed PRs does not prove every PR was reviewed. Reports should state:
 
-- **Population:** tổng thay đổi thuộc phạm vi, bao gồm direct commits và hotfix.
-- **Sampling:** cách chọn, độ phủ thay đổi critical, thời gian/kho.
-- **Evidence:** từng PR review trail, checks và exceptions.
-- **Limitations:** nguồn không đầy đủ, missing audit logs, permissions thay đổi.
-- **Finding:** nếu phát hiện bypass, đánh giá ảnh hưởng ngoài mẫu.
+- **Population:** total in-scope changes, including direct commits and hotfixes.
+- **Sampling:** selection method, coverage of critical changes, timeframe/repos.
+- **Evidence:** per-PR review trails, checks, and exceptions.
+- **Limitations:** incomplete sources, missing audit logs, permission changes.
+- **Findings:** if bypasses surface, assess impact beyond the sample.
 
-## 25. Mẫu hồ sơ YAML cho Code review assurance
+## 25. Sample YAML record for code review assurance
 
-Đây là **mẫu minh họa**, không phải cấu trúc YAML của module, không chứa dữ liệu nhạy cảm hoặc bằng chứng thật.
+This is an **illustrative template**, not a required module schema, containing no sensitive data or real evidence.
 
 ```yaml
 code_review_assurance:
   assessment_id: "CR-ASSURANCE-DEMO-006"
   service: "transfer-platform"
-  language: "vi"
+  language: "en"
   repo_reference: "<repository-id>"
   change:
     pr_id: "<pull-request-id>"
@@ -915,59 +915,59 @@ code_review_assurance:
       - "New bypass finding or critical incident"
 ```
 
-### 25.1. Vì sao evidence record cần commit/build?
+### 25.1. Why evidence records require commits/builds
 
-Một test thành công trên commit cũ có thể không áp dụng cho PR đã thêm code mới. Reviewer approval trước force-push có thể không bao phủ các thay đổi sau đó. Ràng buộc **reviewed SHA → tested SHA → merged SHA → deployed artifact** giúp tránh kết luận sai.
+A passing test on an older commit may not apply after new code enters the PR. A reviewer approval prior to a force-push may not cover subsequent edits. Binding **reviewed SHA → tested SHA → merged SHA → deployed artifact** prevents invalid conclusions.
 
-### 25.2. Giữ evidence an toàn
+### 25.2. Keeping evidence secure
 
-Review artifacts có thể lộ kiến trúc, lỗ hổng chưa sửa, IAM policy, endpoint nội bộ và PII nếu lưu tùy tiện. Nên dùng evidence store được kiểm soát, redaction phù hợp, access review và retention; không paste secrets/token vào nhận xét hoặc ví dụ.
+Review artifacts can expose architecture, unpatched flaws, IAM policies, internal endpoints, and PII if stored carelessly. Use access-controlled evidence stores, redaction, access reviews, and retention; never paste secrets/tokens into comments or examples.
 
-## 26. Risk–control–evidence matrix cho Secure Development
+## 26. Risk–control–evidence matrix for Secure Development
 
 | Risk | Control objective | Review / control | Evidence |
 | --- | --- | --- | --- |
-| CR-R01: BOLA/IDOR | Không truy cập object ngoài scope | Resource authz review, negative test | Diff, policy, cross-tenant test |
-| CR-R02: SQL injection | Query không bị điều khiển bởi input nguy hiểm | Parameter binding, taint/path review | Code review, SAST, query test |
-| CR-R03: Credential lộ | Secrets không có trong code/log | Secret scan, key-provider review | Scan report, KMS config, log inspection |
-| CR-R04: Crypto misuse | Primitive/key đúng mục tiêu | Crypto specialist review, tamper tests | Algorithm baseline, test vectors |
-| CR-R05: Payment double-execution | Idempotency/atomicity khi retry | Transaction/locking review | Concurrency test, DB constraint |
-| CR-R06: Quy trình approve bị bypass | State/role/separation đúng | Business invariant review | Approval negative tests |
-| CR-R07: Async confused deputy | Worker không vượt caller scope | Delegation/job integrity review | Queue policy, replay test |
-| CR-R08: PII logging | Không tạo disclosure qua telemetry | DTO/logging/privacy review | Redaction test và log sample |
-| CR-R09: Public cloud resource | Deploy không mở truy cập trái policy | IaC/IAM review | Config diff, policy scan, runtime evidence |
-| CR-R10: Supply-chain injection | Dependency/build đúng nguồn | SCA, lockfile, CI permissions | SBOM, provenance và pipeline review |
-| CR-R11: Unsafe emergency change | Hotfix có review và hậu kiểm | Emergency governance | Change log, approval, follow-up |
-| CR-R12: Findings bị đóng hình thức | Fix được kiểm chứng | Retest & evidence gate | Before/after testcase, PR/build |
-| CR-R13: Reviewer bypass | Mọi critical change có approval đúng | Branch protection và audit | Ruleset, review timeline, bypass logs |
-| CR-R14: Policy drift | Runtime khớp code/config được review | Release provenance/drift check | Deployment ID, runtime config test |
+| CR-R01: BOLA/IDOR | Prevent out-of-scope object access | Resource authz review, negative tests | Diff, policy, cross-tenant tests |
+| CR-R02: SQL injection | Prevent unsafe input from steering queries | Parameter binding, taint/path review | Code review, SAST, query tests |
+| CR-R03: Credential leak | Keep secrets out of code/logs | Secret scans, key-provider review | Scan reports, KMS config, log inspection |
+| CR-R04: Crypto misuse | Align primitives/keys with objectives | Crypto specialist review, tamper tests | Algorithm baseline, test vectors |
+| CR-R05: Payment double-execution | Enforce idempotency/atomicity on retry | Transaction/locking review | Concurrency tests, DB constraints |
+| CR-R06: Approval flow bypass | Enforce state/role/separation | Business invariant review | Approval negative tests |
+| CR-R07: Async confused deputy | Keep workers within caller scope | Delegation/job integrity review | Queue policy, replay tests |
+| CR-R08: PII logging | Prevent telemetry disclosure | DTO/logging/privacy review | Redaction tests and log samples |
+| CR-R09: Public cloud resource | Prevent out-of-policy public deployment | IaC/IAM review | Config diff, policy scan, runtime evidence |
+| CR-R10: Supply-chain injection | Verify dependency/build origins | SCA, lockfiles, CI permissions | SBOM, provenance, pipeline review |
+| CR-R11: Unsafe emergency change | Ensure hotfixes receive review and post-check | Emergency governance | Change logs, approvals, follow-ups |
+| CR-R12: Rubber-stamped finding closures | Ensure fixes are verified | Retest & evidence gates | Before/after tests, PR/build |
+| CR-R13: Reviewer bypass | Ensure critical changes hold valid approvals | Branch protection and auditing | Rulesets, review timelines, bypass logs |
+| CR-R14: Policy drift | Keep runtime aligned with reviewed code/config | Release provenance/drift checks | Deployment ID, runtime config tests |
 
-Matrix không mặc định mỗi control chỉ có một bằng chứng. Cần đánh giá **độ độc lập, tính mới và coverage** của các artifacts; ba báo cáo cùng dựa vào cùng một fixture sai không tạo ba xác nhận độc lập.
+The matrix does not imply one evidence item suffices per control. Evaluate **independence, freshness, and coverage** across artifacts; three reports built on the same flawed fixture do not constitute three independent confirmations.
 
-## 27. Case study: Lỗi approval và idempotency trong Java/Spring Boot
+## 27. Case study: approval and idempotency flaws in Java/Spring Boot
 
-### 27.1. Nghiệp vụ và invariant
+### 27.1. Business rules and invariants
 
-Một hệ thống chuyển tiền theo lịch có API:
+A scheduled money-transfer system exposes APIs:
 
-- `POST /transfers`: tạo yêu cầu chuyển tiền.
-- `POST /transfers/{id}/approve`: phê duyệt.
-- `POST /transfers/{id}/execute`: thực thi sau phê duyệt.
-- Worker gửi lệnh tới payment provider và nhận callback.
+- `POST /transfers`: creates a transfer request.
+- `POST /transfers/{id}/approve`: approves it.
+- `POST /transfers/{id}/execute`: executes after approval.
+- Worker dispatches payment commands to the provider and handles callbacks.
 
-Các invariants:
+Invariants:
 
-1. Giao dịch thuộc đúng tenant và chủ thể có permission.
-2. Maker không được tự approve khi policy yêu cầu dual control.
-3. Amount/beneficiary đã duyệt không bị thay đổi mà không yêu cầu approve lại.
-4. Một transfer chỉ tạo **một logical payment** mặc dù có retry, timeout và concurrent calls.
-5. Audit ghi actor/state transition và outcome, không lộ tài khoản/PII vượt mức.
-6. Khi provider không phản hồi, không tự suy ra giao dịch thất bại để thực thi lại.
+1. Transfers belong to the authorized tenant and permitted subject.
+2. Makers cannot self-approve when policy requires dual control.
+3. Approved amounts/beneficiaries cannot change without re-approval.
+4. One transfer generates **one logical payment** despite retries, timeouts, and concurrent calls.
+5. Audits log actor/state transitions and outcomes without leaking excessive accounts/PII.
+6. When the provider fails to respond, never assume failure and blindly re-execute.
 
-### 27.2. Pseudocode nguy hiểm
+### 27.2. Dangerous pseudocode
 
 ```java
-// Pseudocode không an toàn: không dùng làm implementation.
+// Insecure pseudocode: never use as production implementation.
 public void approveAndExecute(UUID transferId, User caller) {
     Transfer transfer = repository.findById(transferId)
         .orElseThrow(NotFoundException::new);
@@ -985,325 +985,325 @@ public void approveAndExecute(UUID transferId, User caller) {
 }
 ```
 
-Vấn đề cần review:
+Issues to catch in review:
 
-- Không ràng buộc `transferId` với caller tenant.
-- Không kiểm tra caller là maker.
-- Nhánh không có quyền vẫn có thể thực thi transfer đã approved.
-- Không có state transition hoặc version check.
-- Không có idempotency key và unique delivery constraint.
-- Gọi provider trước khi DB state được commit; retry có thể double-send.
-- Không xác minh status sau callback, duplicate response hay failure.
-- Audit/approval record không có actor, timestamp và policy version.
-- Có thể gửi payment khi một thread khác hủy/đổi giao dịch.
+- Does not bind `transferId` to caller's tenant.
+- Does not check whether caller is the maker.
+- Unauthorized branches can still execute an already-approved transfer.
+- No state machine or version checks.
+- No idempotency key or unique delivery constraint.
+- Calls provider prior to committing DB state; retries can double-send.
+- Ignores post-callback status verification, duplicate responses, or failures.
+- Audit/approval records lack actor, timestamp, and policy version.
+- Could dispatch payment while another thread cancels/modifies the transfer.
 
-### 27.3. Thiết kế khắc phục theo lớp
+### 27.3. Layered remediation design
 
-Không có một đoạn `synchronized` nào đủ bảo đảm trạng thái trong hệ thống nhiều instances.
+No single `synchronized` block can guarantee state across multi-instance deployments.
 
-Một thiết kế có thể gồm:
+A sound design can include:
 
-1. Authenticated subject/tenant lấy từ nguồn đáng tin.
-2. Authorization theo action/resource và SoD trước khi thay đổi trạng thái.
-3. Transfer state-machine rõ (`DRAFT → PENDING_APPROVAL → APPROVED → PROCESSING → COMPLETED/FAILED/UNKNOWN`).
-4. Approved snapshot hoặc version ràng buộc amount/beneficiary.
-5. Atomic state transitions qua database transaction và optimistic lock/conditional update.
-6. Unique business idempotency key và deduplication tại DB/outbox.
-7. Outbox event sau commit; worker xử lý at-least-once nhưng có idempotency.
-8. Provider idempotency/lookup/reconciliation theo contract, không retry mù.
-9. Callback có signature/authentication, replay protection và state validation.
-10. Audit metadata và positive/negative/failure tests.
-11. Phân biệt trạng thái `UNKNOWN` khi payment outcome chưa xác định để đối soát.
-12. Migration plan nếu dữ liệu cũ thiếu idempotency/state fields.
+1. Authenticated subject/tenant derived from trusted source.
+2. Action/resource authorization and SoD checked before mutating state.
+3. Explicit transfer state machine (`DRAFT → PENDING_APPROVAL → APPROVED → PROCESSING → COMPLETED/FAILED/UNKNOWN`).
+4. Approved snapshot or version binding amount/beneficiary.
+5. Atomic state transitions via database transactions and optimistic locking/conditional updates.
+6. Unique business idempotency keys and DB/outbox deduplication.
+7. Outbox events emitted post-commit; idempotent at-least-once worker execution.
+8. Provider idempotency/lookup/reconciliation per contract rather than blind retries.
+9. Signed/authenticated callbacks with replay protection and state validation.
+10. Audit metadata and positive/negative/failure tests.
+11. Distinct `UNKNOWN` state when payment outcomes are indeterminate, pending reconciliation.
+12. Migration plan if legacy records lack idempotency/state fields.
 
-### 27.4. Tests cần yêu cầu trước approval
+### 27.4. Tests to require before approval
 
-| Test | Kịch bản | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
-| PAY-01 | Maker tự approve | Deny, state không đổi |
-| PAY-02 | Approver tenant B approve transfer A | Deny, không event |
-| PAY-03 | Approver hợp lệ nhưng transfer đã hủy | Deny, không payment |
-| PAY-04 | Amount đổi sau approval | Reapprove hoặc deny theo policy |
-| PAY-05 | Hai execute đồng thời cho một transfer | Một logical payment |
-| PAY-06 | Provider timeout nhưng request đã nhận | Reconcile trước retry, không double-send |
-| PAY-07 | Worker nhận cùng event hai lần | Idempotent outcome |
-| PAY-08 | Callback bị replay hoặc sai chữ ký | Reject/ignore theo policy |
-| PAY-09 | DB commit thất bại | Không tạo external side effect ngoài thiết kế |
-| PAY-10 | Worker crash sau external send | Có recovery/reconciliation đúng |
-| PAY-11 | Policy service outage | Không tự cấp quyền approve |
-| PAY-12 | Log lỗi | Không lộ token/payment secret/PII |
+| PAY-01 | Maker attempts self-approval | Denied, state unchanged |
+| PAY-02 | Tenant B approver attempts transfer A | Denied, no events |
+| PAY-03 | Valid approver on cancelled transfer | Denied, no payment |
+| PAY-04 | Amount modified post-approval | Re-approval required or denied per policy |
+| PAY-05 | Two concurrent executes on one transfer | Single logical payment |
+| PAY-06 | Provider timeout after receiving request | Reconciled before retry, no double-send |
+| PAY-07 | Worker receives same event twice | Idempotent outcome |
+| PAY-08 | Replayed or invalid-signature callback | Rejected/ignored per policy |
+| PAY-09 | DB commit fails | No out-of-design external side effects |
+| PAY-10 | Worker crashes after external send | Proper recovery/reconciliation |
+| PAY-11 | Policy service outage | Never self-grants approval |
+| PAY-12 | Error logs | No tokens/payment secrets/PII exposed |
 
-Những tests cần dùng **stubs/fixtures và môi trường kiểm soát**; không thực hiện giao dịch tài chính thật chỉ để kiểm tra.
+These tests must use **stubs/fixtures in controlled environments**; never trigger real financial transfers just for testing.
 
-### 27.5. Assurance conclusion minh họa
+### 27.5. Illustrative assurance conclusion
 
-Nếu review phát hiện idempotency chưa có nhưng CI unit tests xanh, không được kết luận “approved for secure release” chỉ từ CI. Cần ghi finding, severity/impact, remediation, test plan và quyết định gate/exception. Sau fix, evidence phải gắn đúng commit và đường worker/provider tương ứng.
+If review uncovers missing idempotency even while CI unit tests are green, never conclude “approved for secure release” from CI alone. Record the finding, severity/impact, remediation, test plan, and gate/exception decision. Once fixed, bind evidence to the exact commit and worker/provider paths.
 
-## 28. Review các thay đổi không có pull request
+## 28. Reviewing non-pull-request changes
 
-Mọi code change không nhất thiết đi qua PR chuẩn: emergency hotfix, vendor update, cherry-pick, direct branch commit, bot/dependency update, database migration hoặc incident remediation.
+Not all code changes follow a standard PR: emergency hotfixes, vendor updates, cherry-picks, direct branch commits, bot/dependency updates, database migrations, or incident remediations.
 
-Review control nên kiểm tra:
+Review controls should verify:
 
-- Những thay đổi nào được phép fast-track và ai có thẩm quyền?
-- Có record change ID và lý do?
-- Ai phê duyệt nếu thiếu review trước khi release?
-- Có runtime monitoring tăng cường, rollback và thời hạn hậu kiểm?
-- Tất cả commits sau hotfix có được đưa lại vào mainline và test?
-- Branch rules/bypass events được ghi đầy đủ?
-- Có khả năng đối chiếu release với commit thực tế?
-- Risk owner có biết ngoại lệ tồn tại tới khi nào?
+- Which changes qualify for fast-tracking and who holds authority?
+- Are change IDs and justifications recorded?
+- Who approves if pre-release review is skipped?
+- Are heightened runtime monitoring, rollback, and post-review deadlines set?
+- Are all hotfix commits merged back to mainline and tested?
+- Are branch rule/bypass events completely logged?
+- Can releases be reconciled against actual commits?
+- Do risk owners know how long exceptions remain active?
 
-### 28.1. Emergency không đồng nghĩa bỏ assurance
+### 28.1. Emergency does not mean abandoning assurance
 
-Ví dụ lỗ hổng đang bị khai thác cần fix khẩn cấp. Quy trình có thể giảm thời gian review nhưng phải duy trì **minimum safety checks, owner, change scope, evidence, alerting và retrospective review**. Nếu thiếu trước deployment, cần ghi giới hạn rõ thay vì tạo approval giả có timestamp trước sự kiện.
+Suppose an actively exploited flaw demands an urgent fix. Process can compress review timelines while retaining **minimum safety checks, owners, change scopes, evidence, alerting, and retrospective reviews**. If something was skipped pre-deploy, document the gap explicitly rather than backdating a fabricated approval timestamp.
 
-### 28.2. Bot changes cũng cần quản lý
+### 28.2. Bot changes need governance too
 
-Dependency bot có thể tự mở PR; automatic merge chỉ an toàn nếu ruleset, tests, provenance và change-risk classification được phê duyệt. Package update có thể thay đổi transitive behavior, license, runtime hoặc security configuration. “Bot tạo PR” không làm mất trách nhiệm của code owner.
+Dependency bots can auto-open PRs; auto-merging is safe only when rulesets, tests, provenance, and change-risk tiers are approved. Package updates can alter transitive behavior, licenses, runtimes, or security defaults. “A bot opened the PR” does not absolve code owners of accountability.
 
-## 29. AI-assisted code review: sử dụng và giới hạn
+## 29. AI-assisted code review: utility and limitations
 
-Công cụ AI có thể hỗ trợ tóm tắt diff, gợi ý test cases, tìm patterns và đặt câu hỏi về attack surface. Nhưng phải kiểm chứng kết quả:
+AI tools can summarize diffs, suggest test cases, spot patterns, and raise attack-surface questions. However, outputs must be verified:
 
-- AI có thể **bỏ sót business invariants** hoặc suy sai call graph.
-- AI có thể viện dẫn method/endpoint không tồn tại hoặc kết luận thiếu runtime context.
-- “Không tìm thấy lỗi” không phải bằng chứng mọi đường đã được bảo vệ.
-- Gợi ý code có thể sai về version, framework, authorization hoặc data handling.
-- Prompt/context truyền ra hệ thống AI có thể chứa proprietary code, secrets, PII hoặc vulnerability details.
-- Tổ chức cần đánh giá chính sách data governance, provider terms và cơ chế review đầu ra.
+- AI may **miss business invariants** or misread call graphs.
+- AI may hallucinate nonexistent methods/endpoints or draw conclusions lacking runtime context.
+- “No bugs found” is not proof that all paths are protected.
+- Code suggestions may be wrong on versions, frameworks, authorization, or data handling.
+- Prompts/contexts sent to external AI systems can leak proprietary code, secrets, PII, or vulnerability details.
+- Organizations must evaluate data governance policies, provider terms, and output review mechanisms.
 
-### 29.1. Review AI output như code do người viết
+### 29.1. Review AI output like human-written code
 
-- Tác giả chịu trách nhiệm với code được merge.
-- Reviewer phải đọc, kiểm tra behavior và tests; không copy approval AI thành kết luận.
-- Tool findings được triage với code evidence.
-- Cần biết phạm vi đầu vào, mô hình/phương pháp và limitations nếu dùng làm evidence.
-- Không gửi token/key hay dữ liệu khách hàng thật vào prompt.
-- Yêu cầu negative tests cho recommendations ảnh hưởng security boundaries.
+- Authors remain accountable for merged code.
+- Reviewers must read and verify behaviors and tests; never paste AI sign-offs as review conclusions.
+- Tool findings require triage against code evidence.
+- Record input scope, models/methods, and limitations if referenced as evidence.
+- Never paste real tokens/keys or customer data into prompts.
+- Require negative tests for recommendations touching security boundaries.
 
-### 29.2. Security findings AI không tự quyết định severity
+### 29.2. AI security findings do not set severity autonomously
 
-Severity phải xét môi trường, exposure, assets và exploit prerequisites; AI hoặc scanner chỉ là tín hiệu hỗ trợ.
+Severity depends on environment, exposure, assets, and exploit prerequisites; AI or scanners provide only supporting signals.
 
-## 30. Metrics: đo chất lượng review thay vì đếm approval
+## 30. Metrics: measuring review quality instead of counting approvals
 
-| Metric | Giúp hiểu điều gì | Giới hạn/cảnh báo |
+| Metric | What it reveals | Caveats/warnings |
 | --- | --- | --- |
-| Tỷ lệ changes thuộc review population | Phạm vi kiểm soát | Mẫu số thiếu hotfix/direct commits thì sai |
-| Tỷ lệ critical PR có security reviewer phù hợp | Độ phủ chuyên môn | Approval không đồng nghĩa đọc kỹ |
-| Tỷ lệ blocking findings có retest | Remediation assurance | Retest phải tái hiện đúng failure |
-| Số permission/authz findings theo subsystem | Risk concentrations | Tăng findings có thể do detection tốt hơn |
-| Review turnaround theo risk class | Khả năng triển khai review | Quá nhanh có thể rubber-stamp; quá chậm cản dev |
-| Re-review rate sau significant updates | Approval còn đúng commit | Cần gắn revision và timestamps |
-| Defect escape/incident root cause | Hiệu quả kiểm soát qua release | Attribution giữa controls có giới hạn |
-| Tỷ lệ PR có negative test cho security requirement | Coverage thực tế | Tên test không chứng minh test đúng |
-| Findings reopened sau fix | Chất lượng remediation/review | Cần xét severity, root cause và population |
-| Open exceptions quá hạn | Rủi ro tồn đọng | Accepted risk không phải pass |
-| Branch-rule bypass events | Kiểm soát emergency/direct commits | Có event được duyệt vẫn cần hậu kiểm |
-| Evidence completeness/freshness | Khả năng audit | Nhiều artifact không đồng nghĩa đúng scope |
-| PR size/risk distribution | Review load và triage | Không dùng LOC để suy ra severity |
+| % changes within review population | Control scope | Denominator missing hotfixes/direct commits is misleading |
+| % critical PRs with qualified security reviewer | Expertise coverage | Approval alone does not prove deep reading |
+| % blocking findings with retests | Remediation assurance | Retests must reproduce the original failure |
+| Authz/permission findings by subsystem | Risk concentrations | Rising findings may reflect stronger detection |
+| Review turnaround by risk tier | Operational feasibility | Too fast suggests rubber-stamping; too slow blocks dev |
+| Re-review rate after significant updates | Approvals bound to latest commit | Requires revision and timestamp binding |
+| Defect escape/incident root causes | Cross-release control effectiveness | Attribution across controls has limits |
+| % PRs with negative tests for security requirements | Real coverage | Test names alone do not prove test validity |
+| Findings reopened after fix | Remediation/review quality | Weigh severity, root cause, and population |
+| Overdue open exceptions | Lingering risk | Accepted risk is not a pass |
+| Branch-rule bypass events | Control of emergency/direct commits | Even approved events require post-check |
+| Evidence completeness/freshness | Audit readiness | Many artifacts do not imply right scope |
+| PR size/risk distribution | Review load and triage | Never equate LOC with severity |
 
-### 30.1. Các chỉ số dễ làm méo hành vi
+### 30.1. Metrics that distort behavior
 
-- **“100% approved PR”:** có thể đo automation chứ không đo năng lực review.
-- **“Zero findings”:** có thể khuyến khích bỏ qua lỗi.
-- **“Review trung bình dưới 2 phút”:** có thể giảm độ sâu.
-- **“Càng nhiều comments càng tốt”:** khuyến khích nhận xét hình thức.
-- **“SAST pass”:** không đủ cho business logic, authorization và runtime policy.
+- **“100% approved PRs”:** may measure automation settings rather than review capability.
+- **“Zero findings”:** can incentivize overlooking defects.
+- **“Average review under 2 minutes”:** drives superficial reading.
+- **“More comments is better”:** encourages nitpicking over substance.
+- **“SAST passed”:** fails to cover business logic, authorization, and runtime policy.
 
-Nên theo dõi **coverage, severity, remediation validity, incident feedback và reviewer workload** kết hợp đánh giá mẫu thực tế.
+Track **coverage, severity, remediation validity, incident feedback, and reviewer workload** paired with real sample audits.
 
-## 31. Assurance theo kỳ: từ từng PR tới chương trình liên tục
+## 31. Periodic assurance: from individual PRs to a continuous program
 
-Một chương trình review có thể đánh giá theo chu kỳ:
+A review program can be assessed periodically:
 
-1. Xác định population thay đổi thuộc kỳ từ các nguồn đáng tin.
-2. Phân loại rủi ro và thay đổi critical.
-3. Đối chiếu các required approvals/checks với policy version theo thời điểm.
-4. Chọn mẫu theo risk, service, reviewer, team, release và emergency routes.
-5. Kiểm tra review comments, tests, findings, risk acceptance.
-6. Soát branch protection/bypass logs và reviewer independence.
-7. Đối chiếu commit/build/deployment để kiểm tra evidence còn áp dụng.
-8. Tổng hợp gaps: thiếu scope, thiếu negative tests, false acceptance, bypass.
-9. Giao owner, priority, deadline và retest.
-10. Reassess khi thay đổi architecture, framework, supplier, risk hoặc incident.
+1. Establish the period's change population from authoritative sources.
+2. Classify risks and critical changes.
+3. Reconcile required approvals/checks against active policy versions at the time.
+4. Sample across risk tiers, services, reviewers, teams, releases, and emergency paths.
+5. Inspect review comments, tests, findings, and risk acceptances.
+6. Audit branch protection/bypass logs and reviewer independence.
+7. Reconcile commits/builds/deployments to verify evidence still applies.
+8. Summarize gaps: missing scope, missing negative tests, false acceptances, bypasses.
+9. Assign owners, priorities, deadlines, and retests.
+10. Reassess when architecture, frameworks, suppliers, risks, or incidents shift.
 
-### 31.1. Design và operating effectiveness phải tách
+### 31.1. Separate design and operating effectiveness
 
-Một ruleset bật “required code review” là design/config evidence. Để chứng minh hoạt động, cần chọn PR thực tế và kiểm tra approvals đúng commit, required checks, bypass, findings và enforcement.
+A ruleset enabling “required code reviews” is design/config evidence. Proving operating effectiveness requires sampling real PRs and verifying commit-bound approvals, required checks, bypass logs, findings, and enforcement.
 
-### 31.2. Lessons learned từ sự cố
+### 31.2. Lessons learned from incidents
 
-Nếu production incident do BOLA bị review bỏ sót, chương trình nên:
+If a production incident arises from BOLA missed during review, the program should:
 
-- Phân tích vì sao checklist/reviewer/tests không phát hiện.
-- Xác định các routes có cùng pattern.
-- Bổ sung negative tests, coding guidance và reusable policies.
-- Cập nhật risk/threat model.
-- Hướng dẫn reviewer nhận diện pattern và test oracles.
-- Theo dõi findings cùng root cause sau thay đổi.
+- Analyze why checklists, reviewers, and tests missed it.
+- Identify sibling routes sharing the pattern.
+- Add negative tests, coding guidance, and reusable policies.
+- Update threat/risk models.
+- Coach reviewers on recognizing the pattern and test oracles.
+- Track recurring findings with the same root cause after updates.
 
-Không chỉ thêm một dòng checklist mà không xác minh công cụ và review behavior đã đổi.
+Never merely append one checklist bullet without verifying tools and review behavior actually changed.
 
-## 32. Runbook review nhanh cho PR có security impact
+## 32. Quick review runbook for security-impacting PRs
 
-### 32.1. Trước khi đọc diff
+### 32.1. Before reading the diff
 
-- Xác định reviewer độc lập và domain owner.
-- Đọc business/security requirement, dữ liệu và actor.
-- Liệt kê trust boundaries và entry points.
-- Đặt security invariants, tiêu chí permit/deny.
-- Kiểm tra size/scope; yêu cầu chia PR nếu không thể review hiệu quả.
+- Identify independent reviewers and domain owners.
+- Read business/security requirements, data classes, and actors.
+- Enumerate trust boundaries and entry points.
+- State security invariants and permit/deny criteria.
+- Check PR size/scope; split oversized PRs that cannot be reviewed effectively.
 
-### 32.2. Trong khi review
+### 32.2. During review
 
-- Tìm code paths, sinks và data flows liên quan.
-- Kiểm tra authn/authz ở cả controller/service/repository.
-- Xem input, output, state transitions, retries và failure.
-- Xem secrets, crypto, logs, config, dependencies, cloud/IaC.
-- Tìm abuse cases đối với user hợp lệ nhưng cố dùng sai quyền.
-- Kiểm tra tests dương tính, âm tính, side effects và concurrency.
-- Ghi findings có reproduction/evidence an toàn, không lộ bí mật.
-- Phân biệt blocker, question, suggestion và out-of-scope.
+- Trace relevant code paths, sinks, and data flows.
+- Verify authN/authZ across controllers, services, and repositories.
+- Inspect inputs, outputs, state transitions, retries, and failures.
+- Inspect secrets, crypto, logs, configs, dependencies, and cloud/IaC.
+- Hunt for abuse cases by authenticated users misusing permissions.
+- Inspect positive, negative, side-effect, and concurrency tests.
+- Record findings with safe reproduction steps/evidence—never expose secrets.
+- Separate blockers, questions, suggestions, and out-of-scope items.
 
-### 32.3. Trước approve/merge
+### 32.3. Before approving/merging
 
-- Fix có đúng root cause và các paths tương tự?
-- Test report gắn đúng commit, không phải commit cũ?
-- Không còn blocking findings chưa xử lý hoặc exception không hợp lệ?
-- Approval và required checks còn hiệu lực sau commit cuối?
-- Release/rollback/migration requirements đã có owner?
-- Evidence đã có source, timestamps, scope và limitations?
-- Cần security reviewer, data owner hoặc risk owner chấp thuận thêm không?
+- Does the fix address the root cause and sibling paths?
+- Are test reports bound to the exact commit rather than an earlier one?
+- Are there zero unresolved blocking findings or invalid exceptions?
+- Did approvals and required checks remain valid after the final commit?
+- Do release/rollback/migration needs have owners?
+- Does evidence carry provenance, timestamps, scope, and limitations?
+- Are additional sign-offs needed from security reviewers, data owners, or risk owners?
 
-### 32.4. Sau release (với control quan trọng)
+### 32.4. Post-release (for critical controls)
 
-- Đối chiếu deployed artifact với reviewed commit.
-- Kiểm tra runtime authorization/config/feature flags.
-- Thực hiện smoke/negative/failure test phù hợp môi trường.
-- Theo dõi audit/incident signal và policy drift.
-- Đóng finding khi verification đạt, không chỉ khi PR merge.
+- Reconcile the deployed artifact against the reviewed commit.
+- Verify runtime authorization/configs/feature flags.
+- Execute environment-appropriate smoke/negative/failure tests.
+- Monitor audit/incident signals and policy drift.
+- Close findings only upon verified remediation, not on PR merge.
 
-## 33. Những sai lầm thường gặp
+## 33. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why it is dangerous | How to improve |
 | --- | --- | --- |
-| Chỉ đọc dòng thay đổi | Bỏ sót callers, sinks và trust boundary | Review call/data/state paths |
-| Reviewer chỉ xem style | Business/security invariant không được thách thức | Risk-based checklist và domain review |
-| Coi authenticated là authorized | BOLA/IDOR và broken object permissions | Subject–action–resource checks |
-| Tin tenant ID từ client | Cross-tenant disclosure | Trusted identity + resource predicates |
-| Có 403 là test pass | Có thể do invalid token, resource không tồn tại hoặc đã tạo side effects | Valid preconditions và negative oracles |
-| Không xem async/worker paths | Confused deputy, replay, delayed authority | Job scope, identity, state và retest |
-| Chỉ dựa SAST/SCA | Bỏ qua business logic, race và design | Human review + tests |
-| PR quá lớn | Reviewer fatigue và hidden changes | Chia scope, review architecture trước |
-| Approve ngay khi mở PR | Rubber stamp | Reviewer workload và code ownership |
-| Không review sau force-push | Approval áp dụng commit cũ | Fresh approval rules |
-| Chỉ sửa dòng bị report | Lỗi tương tự còn ở paths khác | Root-cause pattern search |
-| Đóng finding sau merge | Production chưa có fix hoặc test sai | Runtime/commit-linked verification |
-| Coi cryptography library là proof | Key/nonce/mode/config có thể sai | Crypto design + negative tests |
-| Không review CI/IaC | IAM/secret/pipeline có thể bị mở quyền | Code-owner rules cho config |
-| Không kiểm tra migration | Schema/data/key lifecycle có thể phá invariant | Dry-run, rollback và restore tests |
-| Ghi raw secret vào comment | Tạo disclosure mới | Reference/redaction, secret rotation |
-| Đặt KPI zero findings | Che giấu vấn đề và giảm phát hiện | Đo detection + remediation |
-| Risk acceptance không có expiry | Ngoại lệ tồn tại mãi | Owner, scope, deadline, compensating controls |
-| Emergency bỏ mọi review | Hotfix tạo lỗi mới | Minimum checks và hậu kiểm |
-| AI approval là sign-off | Không có reviewer chịu trách nhiệm | Human verification và evidence |
-| Review policy nhưng không review runtime | Drift và bypass | Policy deployment/version evidence |
+| Reading only changed lines | Misses callers, sinks, and trust boundaries | Review call/data/state paths |
+| Reviewing style only | Business/security invariants go unchallenged | Risk-based checklists and domain review |
+| Treating authenticated as authorized | Enables BOLA/IDOR and broken object permissions | Subject–action–resource checks |
+| Trusting client-supplied tenant IDs | Causes cross-tenant disclosure | Trusted identity + resource predicates |
+| Treating 403 as passing test | Could result from invalid tokens, missing IDs, or prior side effects | Valid preconditions and negative oracles |
+| Ignoring async/worker paths | Confused deputy, replay, stale authority | Job scope, identity, state, and retests |
+| Relying solely on SAST/SCA | Misses business logic, races, and design flaws | Human reviews + tests |
+| Oversized PRs | Reviewer fatigue and hidden changes | Split scope, review architecture early |
+| Approving right when PR opens | Rubber-stamping | Manage reviewer workload and ownership |
+| Not re-reviewing after force-push | Approval reflects an old commit | Enforce fresh-approval rules |
+| Fixing only the reported line | Same flaw persists on sibling paths | Root-cause pattern sweeps |
+| Closing findings on merge | Fix might not be deployed or tests flawed | Runtime/commit-linked verification |
+| Treating crypto libraries as proof | Keys/nonces/modes/configs can still fail | Crypto design + negative tests |
+| Skipping CI/IaC reviews | IAM/secrets/pipelines can be opened up | Code-owner rules on config |
+| Ignoring migrations | Schema/data/key lifecycles can break invariants | Dry-runs, rollbacks, and restore tests |
+| Pasting raw secrets in comments | Creates a new disclosure | References/redaction, secret rotation |
+| Setting zero-findings KPIs | Encourages hiding issues and reducing detection | Measure detection + remediation |
+| Non-expiring risk acceptances | Exceptions linger forever | Owners, scopes, deadlines, compensating controls |
+| Emergency skipping all reviews | Hotfixes introduce new flaws | Minimum checks and post-hoc reviews |
+| Treating AI sign-off as approval | Lacks accountable human review | Human verification and evidence |
+| Reviewing policies without runtime | Drift and bypasses go unseen | Policy deployment/version evidence |
 
-## 34. Checklist Code review trong Security Assurance
+## 34. Code review checklist in Security Assurance
 
-### 34.1. Scope, design và governance
+### 34.1. Scope, design, and governance
 
-- [ ] PR có requirement, business context, risk classification và scope rõ?
-- [ ] Có danh sách entry points, trust boundaries và data flows bị tác động?
-- [ ] Security invariants và acceptance criteria đủ kiểm thử?
-- [ ] Có reviewers hiểu domain, phù hợp security risk và tránh self-approval?
-- [ ] Có policy/ADR/threat model liên quan đã cập nhật khi cần?
-- [ ] Generated code, dependencies, config, IaC, CI và migration được xét?
-- [ ] Code path liên quan ngoài diff được xem hoặc ghi limitations?
-- [ ] Các đường admin/legacy/bulk/worker/storage bypass được kiểm tra?
+- [ ] PR states clear requirements, business context, risk tier, and scope?
+- [ ] Affected entry points, trust boundaries, and data flows are listed?
+- [ ] Security invariants and acceptance criteria are testable?
+- [ ] Reviewers understand the domain, match security risk, and avoid self-approval?
+- [ ] Related policies/ADRs/threat models are updated as needed?
+- [ ] Generated code, dependencies, configs, IaC, CI, and migrations are inspected?
+- [ ] Surrounding paths outside the diff are inspected or recorded as limitations?
+- [ ] Admin/legacy/bulk/worker/storage bypass paths are checked?
 
-### 34.2. Authentication, authorization và dữ liệu
+### 34.2. Authentication, authorization, and data
 
-- [ ] Token/session/certificate được xác minh đúng issuer/audience/validity/trust?
-- [ ] Authorization kiểm tra subject/resource/action/context, không chỉ role?
-- [ ] Tenant/resource scope được lấy từ trusted source và ràng buộc data layer?
-- [ ] Quyền export/admin/approve được tách khỏi quyền view thông thường?
-- [ ] Có kiểm tra IDOR/BOLA, replay, privilege escalation, confused deputy?
-- [ ] Input validation, injection và output encoding phù hợp sinks?
-- [ ] Sensitive data và PII được giới hạn trong DTO/log/export/cache?
-- [ ] Secrets/key không hard-code và không đi vào logs/errors?
-- [ ] Crypto/certificate/key lifecycle tuân thủ policy phù hợp?
+- [ ] Tokens/sessions/certificates validate issuer/audience/validity/trust?
+- [ ] Authorization checks subject/resource/action/context rather than roles alone?
+- [ ] Tenant/resource scope derives from trusted sources and binds data queries?
+- [ ] Export/admin/approve permissions are separated from ordinary view rights?
+- [ ] Checked for IDOR/BOLA, replay, privilege escalation, and confused deputy?
+- [ ] Input validation, injection defenses, and output encoding match sinks?
+- [ ] Sensitive data and PII are constrained across DTOs/logs/exports/caches?
+- [ ] Secrets/keys are never hardcoded and kept out of logs/errors?
+- [ ] Crypto/certificate/key lifecycles conform to applicable policies?
 
-### 34.3. State, concurrency, integration và failure
+### 34.3. State, concurrency, integrations, and failures
 
-- [ ] Business state machine và separation of duties được bảo toàn?
-- [ ] Có idempotency, concurrency/transaction/locking đúng risk?
-- [ ] Retry/timeout/provider outage không tạo duplicate side effects?
-- [ ] Async jobs xác minh scope, identity, integrity và reauthorization cần thiết?
-- [ ] Denied/failed requests không tạo side effects ngoài policy?
-- [ ] Feature flags, fallback, rollback và emergency behavior được kiểm tra?
-- [ ] Database migration/backup/restore có an toàn về quyền và dữ liệu?
-- [ ] Third-party/dependency/CI/IaC modifications được review?
+- [ ] Business state machines and separation of duties are preserved?
+- [ ] Idempotency, concurrency/transactions/locking match risk?
+- [ ] Retries/timeouts/provider outages create no duplicate side effects?
+- [ ] Async jobs verify scope, identity, integrity, and required reauthorization?
+- [ ] Denied/failed requests create no out-of-policy side effects?
+- [ ] Feature flags, fallbacks, rollbacks, and emergency behavior are checked?
+- [ ] Database migrations/backups/restores preserve permission and data safety?
+- [ ] Third-party/dependency/CI/IaC edits are reviewed?
 
-### 34.4. Tests, findings và evidence
+### 34.4. Tests, findings, and evidence
 
-- [ ] Positive, negative, abuse-case và failure tests có relevance?
-- [ ] Test dùng đúng token/resource/state để kiểm chứng control?
-- [ ] Có tests cho cross-tenant, wrong role, revoked access, concurrent retry?
-- [ ] Tests kiểm tra DB/queue/object/audit side effects?
-- [ ] Security findings có severity, evidence, owner, remediation và retest?
-- [ ] Blocking findings được xử lý hoặc có exception đúng thẩm quyền?
-- [ ] Reviewer kiểm tra commit mới sau fix, không chỉ thread resolved?
-- [ ] CI/checks và approval gắn đúng SHA của code được merge?
-- [ ] PR/build/deployment mapping được lưu với source/timestamp?
-- [ ] Scope, unknowns, exclusions và residual risk được ghi trong kết luận?
-- [ ] Sau release có runtime verification khi risk yêu cầu?
-- [ ] Không lưu raw token, key, secret hoặc customer data trong evidence?
+- [ ] Positive, negative, abuse-case, and failure tests are relevant?
+- [ ] Tests supply valid tokens/resources/states to prove controls?
+- [ ] Tests cover cross-tenant, wrong roles, revoked access, and concurrent retries?
+- [ ] Tests assert DB/queue/object/audit side effects?
+- [ ] Security findings carry severity, evidence, owner, remediation, and retests?
+- [ ] Blocking findings are resolved or covered by authorized exceptions?
+- [ ] Reviewers inspect post-fix commits rather than just resolved threads?
+- [ ] CI checks and approvals bind to the merged commit SHA?
+- [ ] PR/build/deployment mappings retain sources and timestamps?
+- [ ] Scope, unknowns, exclusions, and residual risk are stated in conclusions?
+- [ ] Runtime verification runs post-release when risk requires?
+- [ ] Evidence stores contain no raw tokens, keys, secrets, or real customer data?
 
-Checklist giúp review có hệ thống, nhưng **không phải công cụ thay thế đánh giá ngữ cảnh và chuyên môn**. Một PR có tất cả ô checked vẫn có thể tồn tại control gap nếu checklist không phản ánh threat scenario thực tế.
+Checklists bring structure to reviews, yet **never replace contextual judgment and expertise**. A PR with every box ticked can still harbor control gaps if the checklist missed real threat scenarios.
 
-## 35. Bài tập vận dụng
+## 35. Applied exercises
 
-**Bài 1 — Review một PR nhỏ nhưng rủi ro cao.** Một PR xóa predicate `tenant_id` khỏi query báo cáo để cải thiện performance. Xác định risk class, security invariant, reviewers, test cases và merge decision.
+**Exercise 1 — Reviewing a small, high-risk PR.** A PR removes a `tenant_id` predicate from a report query to boost performance. Identify the risk class, security invariant, required reviewers, test cases, and merge decision.
 
-**Bài 2 — Authentication khác authorization.** Endpoint chỉ có `@PreAuthorize("isAuthenticated()")` rồi dùng `findById`. Trình bày điều gì đã được chứng minh và điều gì chưa; đề xuất data-layer control và test hợp lệ.
+**Exercise 2 — Authentication differs from authorization.** An endpoint uses only `@PreAuthorize("isAuthenticated()")` and calls `findById`. Explain what is proven versus unproven; propose data-layer controls and valid tests.
 
-**Bài 3 — Reviewer comment.** Viết nhận xét blocking cho method cho phép `EXPORT` chỉ dựa role chung mà không ràng buộc tenant; nêu code path, scenario, impact, remediation, negative test và evidence.
+**Exercise 3 — Reviewer comment.** Write a blocking comment for a method allowing `EXPORT` based solely on a generic role without tenant scoping; include code path, scenario, impact, remediation, negative tests, and evidence.
 
-**Bài 4 — Idempotency.** Hai request đồng thời cùng chuyển tiền, cả hai đọc status PENDING và gọi provider. Lập state diagram, các race windows, DB unique/locking/outbox controls, tests và recovery strategy.
+**Exercise 4 — Idempotency.** Two concurrent transfer requests both read `PENDING` status and invoke the provider. Draw the state diagram, identify race windows, propose DB unique/locking/outbox controls, tests, and recovery strategies.
 
-**Bài 5 — Bảo vệ secrets.** PR chứa API key trong test fixture rồi tác giả xóa ở commit sau. Nêu vì sao việc xóa chưa đủ và liệt kê hành động revoke/rotate, history/exposure assessment, evidence.
+**Exercise 5 — Protecting secrets.** A PR commits an API key in a test fixture and deletes it in the next commit. Explain why deletion is insufficient and list revocation/rotation, history/exposure assessment, and evidence actions.
 
-**Bài 6 — SSRF.** Service nhận callback URL từ user để webhook test. Lập danh sách nguồn–sink, URL validation, DNS/IP handling, egress restriction, redirect behavior và negative tests.
+**Exercise 6 — SSRF.** A service accepts a user-supplied callback URL for webhook testing. Map source–sink paths, URL validation, DNS/IP checks, egress restrictions, redirect behavior, and negative tests.
 
-**Bài 7 — Privacy.** Một logger mới ghi raw JSON request chứa customer profile. Đánh giá threat, retention, access, redaction và cách kiểm chứng không lộ dữ liệu trong exceptions.
+**Exercise 7 — Privacy.** A new logger dumps raw JSON requests containing customer profiles. Assess threats, retention, access, redaction, and how to prove exceptions leak no data.
 
-**Bài 8 — CI workflow.** Một PR tăng permission cho CI workflow và cung cấp secrets vào job chạy trên pull request. Đặt câu hỏi review về trust boundary, fork permissions, branch rules và test.
+**Exercise 8 — CI workflows.** A PR elevates CI workflow permissions and exposes secrets to pull-request jobs. Formulate review questions on trust boundaries, fork permissions, branch rules, and tests.
 
-**Bài 9 — Risk-based triage.** Phân loại mức review cho PR sửa typo UI, đổi JWT validation, tăng timeout external provider và sửa IAM wildcard; giải thích vì sao kích thước diff không quyết định mức rủi ro.
+**Exercise 9 — Risk-based triage.** Classify review tiers for PRs fixing a UI typo, altering JWT validation, raising an external provider timeout, and adding an IAM wildcard; explain why diff size does not determine risk.
 
-**Bài 10 — Test oracle.** Một test “Bob cannot access Alice's report” dùng Bob token đã hết hạn. Chứng minh vì sao pass giả và sửa setup để kiểm tra authorization chứ không phải authentication.
+**Exercise 10 — Test oracles.** A test “Bob cannot access Alice's report” uses an expired token for Bob. Show why it falsely passes and fix the setup to test authorization rather than authentication.
 
-**Bài 11 — Review evidence.** Tổ chức có screenshot “Approved” nhưng không lưu head SHA, ruleset, CI run hay thời gian. Viết kết luận assurance nêu hạn chế và các evidence còn thiếu.
+**Exercise 11 — Review evidence.** An organization holds an “Approved” screenshot without head SHA, ruleset, CI run, or timestamps. Draft an assurance conclusion documenting limitations and missing evidence.
 
-**Bài 12 — Emergency hotfix.** Lỗi BOLA đang bị khai thác trong production, cần tắt endpoint và hotfix. Thiết kế minimum review gate, containment, rollback, post-release verification và retrospective.
+**Exercise 12 — Emergency hotfix.** An active BOLA exploit in production requires disabling an endpoint and shipping a hotfix. Design minimum review gates, containment, rollback, post-release verification, and a retrospective.
 
-**Bài 13 — SCA finding.** Dependency có advisory nhưng SCA chỉ đánh dấu high. Thiết kế triage theo affected versions, exploit preconditions, reachable paths, mitigation, upgrade tests và evidence.
+**Exercise 13 — SCA finding.** A dependency carries an advisory marked high by SCA. Design a triage covering affected versions, exploit preconditions, reachable paths, mitigations, upgrade tests, and evidence.
 
-**Bài 14 — Finding closure.** Reviewer phát hiện report export thiếu authorization; developer thêm check tại controller. Lập kế hoạch kiểm tra bypass qua worker, bulk API, cached URL và service account trước khi đóng finding.
+**Exercise 14 — Finding closure.** A reviewer spots missing authorization on report exports; the developer adds a check in the controller. Plan bypass checks across workers, bulk APIs, cached URLs, and service accounts before closing the finding.
 
-**Bài 15 — Multi-repo coverage.** Nhiều repositories khác nhau cùng triển khai policy authorization. Lập review population, sampling strategy, review checklist, metrics và limitations của assurance report theo quý.
+**Exercise 15 — Multi-repo coverage.** Multiple repositories independently implement authorization policies. Define review populations, sampling strategy, review checklists, metrics, and limitations for a quarterly assurance report.
 
-**Bài 16 — AI-assisted review.** Công cụ AI nói PR an toàn nhưng không được cung cấp schema multi-tenant và worker code. Nêu các giả định chưa kiểm tra, rủi ro privacy và trách nhiệm của human reviewer.
+**Exercise 16 — AI-assisted review.** An AI tool declares a PR safe without seeing the multi-tenant schema or worker code. List unverified assumptions, privacy risks, and human reviewer accountability.
 
-**Bài 17 — Design versus operating effectiveness.** Repository có branch rule bắt buộc hai reviewers, nhưng sáu hotfix trong tháng được merge bằng admin bypass. Viết findings, scope, evidence và treatment.
+**Exercise 17 — Design versus operating effectiveness.** A repository requires two reviewers via branch rules, yet six hotfixes that month merged using admin bypass. Write findings, scope, evidence, and treatment.
 
-**Bài 18 — Claim–Argument–Evidence.** Soạn assurance case cho claim “Mọi thay đổi quyền truy cập dữ liệu nhạy cảm đều qua review phù hợp trước khi release”, gồm owner, risk, kiểm thử, audit, exceptions và sampling limitations.
+**Exercise 18 — Claim–Argument–Evidence.** Draft an assurance case for the claim “Every change modifying sensitive data access permissions receives qualified review prior to release,” covering owners, risks, tests, audits, exceptions, and sampling limitations.
 
-## 36. Kết luận
+## 36. Conclusion
 
-**Code review** là hoạt động đánh giá thay đổi mã nguồn và context để nhận diện lỗi, xác minh behavior, thách thức security assumptions và ngăn control gaps trước khi tích hợp hoặc triển khai. Review có giá trị cao khi xét **yêu cầu nghiệp vụ, trust boundaries, subject/resource authorization, input/output, state machine, concurrency, cryptography, supply chain, infrastructure và failure paths**; đồng thời yêu cầu tests có oracle đúng và kiểm tra những đường có thể bypass. Một approval không thay thế bằng chứng rằng thay đổi thực sự đúng.
+**Code review** evaluates code changes and surrounding context to detect bugs, verify behavior, challenge security assumptions, and prevent control gaps before integration or deployment. Reviews deliver the highest value when examining **business requirements, trust boundaries, subject/resource authorization, inputs/outputs, state machines, concurrency, cryptography, supply chains, infrastructure, and failure paths**, while demanding tests with valid oracles and checking bypass paths. An approval stamp never substitutes for proof that a change is genuinely sound.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, code review trở thành một security assurance control khi tổ chức truy vết **risk → requirements/invariants → code/diff/call paths → reviewer findings → remediation → positive/negative/failure tests → approved commit → deployed artifact → runtime evidence → limitations/residual risk**. Kết luận phải nêu phạm vi, thời điểm, người review, phiên bản code và phần chưa chứng minh; findings được đóng nhờ **kiểm chứng**, không phải chỉ nhờ merge hoặc resolve comment. Bằng cách kết hợp review có trọng tâm với kiểm thử và governance, tổ chức tạo được bằng chứng lặp lại và cải thiện liên tục chất lượng phát triển an toàn.
+Within **SECURITY_SECURITY_ASSURANCE**, code review becomes an assurance control when organizations trace **risk → requirements/invariants → code/diffs/call paths → reviewer findings → remediation → positive/negative/failure tests → approved commits → deployed artifacts → runtime evidence → limitations/residual risk**. Conclusions must specify scope, period, reviewers, code revisions, and unverified portions; findings close only through **verification**, never merely by merging PRs or resolving comments. By pairing focused reviews with testing and governance, teams build repeatable evidence and continuously strengthen secure development quality.

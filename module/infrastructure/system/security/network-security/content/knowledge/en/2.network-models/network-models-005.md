@@ -1,120 +1,120 @@
-# DMZ và vùng dịch vụ công khai
+# DMZ and public-facing service zones
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **DMZ (Demilitarized Zone)** là gì, vì sao dịch vụ công khai cần được tách khỏi mạng nội bộ và giới hạn mà DMZ có thể bảo vệ.
-- Đọc và thiết kế sơ đồ phân vùng mạng có Internet, vùng biên, DMZ, mạng ứng dụng, mạng dữ liệu và mạng quản trị.
-- Xác định đúng luồng truy cập cần thiết, áp dụng nguyên tắc **mặc định từ chối (default deny)** và **đặc quyền tối thiểu (least privilege)** cho firewall.
-- Phân tích các rủi ro như xâm nhập máy chủ web, di chuyển ngang, lạm dụng quyền quản trị, rò rỉ dữ liệu và truy cập ra ngoài từ DMZ.
-- Đề xuất biện pháp bảo vệ và cách kiểm chứng DMZ trong hạ tầng tại chỗ, đám mây hoặc Kubernetes.
+- Explain what a **DMZ (Demilitarized Zone)** is, why public-facing services need to be separated from internal networks, and the limits of what a DMZ can protect.
+- Read and design network zone diagrams containing the Internet, edge, DMZ, application network, data network, and management network.
+- Identify required access flows and apply **default deny** and **least privilege** principles to firewalls.
+- Analyze risks such as web server compromise, lateral movement, administrative privilege abuse, data exfiltration, and outbound connections from the DMZ.
+- Propose protective controls and verification methods for a DMZ across on-premises, cloud, or Kubernetes infrastructure.
 
-Bài này thuộc phạm vi `SECURITY_NETWORK_SECURITY`: xây dựng kiến trúc mạng an toàn bằng phân đoạn mạng, firewall, xác thực kết nối, giám sát xâm nhập và phân tích luồng lưu lượng. **DMZ là một ranh giới kiểm soát**, không phải một mạng mặc nhiên an toàn.
+This lesson belongs to `SECURITY_NETWORK_SECURITY`: building secure network architectures through network segmentation, firewalls, connection authentication, intrusion monitoring, and traffic flow analysis. **A DMZ is a control boundary**, not an inherently safe network.
 
-## 2. DMZ là gì?
+## 2. What is a DMZ?
 
-**DMZ** là vùng mạng được tách riêng để đặt các thành phần cần giao tiếp với bên ngoài, chẳng hạn reverse proxy, web gateway, mail relay, DNS authoritative công khai hoặc cổng API. DMZ nằm giữa các nguồn có mức tin cậy khác nhau, thường là Internet và mạng ứng dụng nội bộ.
+A **DMZ** is a segregated network zone designed to host components that must communicate with external parties, such as reverse proxies, web gateways, mail relays, public authoritative DNS servers, or API gateways. A DMZ sits between sources of differing trust levels, typically the Internet and the internal application network.
 
-Nếu đưa máy chủ web có cổng công khai vào cùng mạng với cơ sở dữ liệu và hệ thống nhân sự, kẻ tấn công khai thác được web có thể dễ dàng tìm đường tới tài nguyên nhạy cảm. Đưa điểm tiếp nhận truy cập công khai vào DMZ giúp giới hạn phạm vi của một sự cố: từ DMZ chỉ có các đường kết nối đã được phê duyệt đi sâu hơn vào hệ thống.
+If an Internet-facing web server is placed on the same network as databases and HR systems, an attacker who exploits the web server can easily find paths to sensitive resources. Placing public entry points in a DMZ limits the blast radius of an incident: from the DMZ, only pre-approved connection paths extend deeper into the system.
 
-Ba nguyên tắc cốt lõi:
+Three core principles:
 
-1. **Phân vùng rõ ràng:** thiết bị DMZ không cùng vùng tin cậy với ứng dụng và dữ liệu nội bộ; sự phân tách phải được thực thi qua routing, firewall, ACL hoặc cơ chế tương đương.
-2. **Kiểm soát mọi ranh giới:** chỉ mở đúng nguồn, đích, giao thức và cổng cần dùng; việc cho một cổng đi qua không đồng nghĩa dịch vụ phía sau đã an toàn.
-3. **Giả định DMZ có thể bị xâm nhập:** thiết kế sao cho một máy trong DMZ bị chiếm quyền vẫn không thể tự do truy cập mạng ứng dụng, dữ liệu hay quản trị.
+1. **Clear zoning:** DMZ hosts do not share a trust zone with internal applications and data; separation must be enforced through routing, firewalls, ACLs, or equivalent mechanisms.
+2. **Control every boundary:** open only the exact sources, destinations, protocols, and ports needed; letting a port through does not mean the backend service is safe.
+3. **Assume the DMZ can be compromised:** design so that a fully compromised host in the DMZ still cannot freely reach the application, data, or management networks.
 
-DMZ **không** đồng nghĩa với việc chỉ gán một VLAN tên `dmz`, mở NAT port-forward hay cài WAF. VLAN tổ chức lưu lượng ở lớp 2; NAT chuyển đổi địa chỉ; WAF lọc một số tấn công lớp ứng dụng. Để phân đoạn có hiệu lực, cần kiểm soát đường đi giữa các vùng và quyền truy cập ở cả lớp mạng lẫn ứng dụng.
+A DMZ does **not** mean merely naming a VLAN `dmz`, enabling NAT port-forwarding, or installing a WAF. VLANs organize Layer 2 traffic; NAT translates addresses; a WAF filters certain application-layer attacks. For segmentation to be effective, paths between zones and access permissions must be controlled at both the network and application layers.
 
-## 3. Các vùng trong một kiến trúc điển hình
+## 3. Zones in a typical architecture
 
-| Vùng | Thành phần thường gặp | Mức tiếp xúc và chính sách |
+| Zone | Common components | Exposure and policy |
 |---|---|---|
-| Internet / mạng không tin cậy | Người dùng, bot, đối tác bên ngoài | Không cho đi trực tiếp vào ứng dụng hoặc cơ sở dữ liệu nội bộ. |
-| Biên công khai (edge) | CDN, chống DDoS, WAF, public load balancer | Nhận kết nối công khai; lọc và chuyển đúng dịch vụ vào DMZ hoặc đích private được quy định. |
-| DMZ | Reverse proxy, web gateway, mail relay, bastion dành riêng nếu có | Tiếp xúc với lưu lượng bên ngoài; bị hạn chế đường đi vào private và đường đi ra Internet. |
-| Ứng dụng nội bộ (application/private) | API, service xử lý nghiệp vụ, worker | Chỉ nhận yêu cầu từ thành phần DMZ hoặc dịch vụ được phép; xác thực từng yêu cầu. |
-| Dữ liệu (data) | Database, cache nhạy cảm, kho bí mật | Không nhận kết nối trực tiếp từ Internet hay DMZ; chỉ phục vụ danh tính ứng dụng được duyệt. |
-| Quản trị (management) | VPN/ZTNA, bastion, giám sát, công cụ triển khai | Luồng tách biệt, xác thực mạnh, ghi nhật ký và giới hạn theo vai trò. |
+| Internet / untrusted network | Users, bots, external partners | Disallow direct access to internal applications or databases. |
+| Public edge | CDN, DDoS protection, WAF, public load balancer | Receives public connections; filters and forwards only intended services to the DMZ or specified private targets. |
+| DMZ | Reverse proxy, web gateway, mail relay, dedicated bastion if any | Exposed to external traffic; restricted in paths into private zones and outbound to the Internet. |
+| Internal application (application/private) | APIs, business-logic services, workers | Accepts requests only from designated DMZ components or authorized services; authenticates each request. |
+| Data | Databases, sensitive caches, secret stores | Accepts no direct connections from Internet or DMZ; serves only approved application identities. |
+| Management | VPN/ZTNA, bastion, monitoring, deployment tools | Isolated paths, strong authentication, logging, and role-based restrictions. |
 
-Không phải hệ thống nào cũng có đủ sáu subnet vật lý. Một kiến trúc nhỏ có thể gộp một số thành phần, nhưng **ranh giới quyền truy cập** giữa luồng công khai, ứng dụng, dữ liệu và quản trị vẫn phải rõ.
+Not every system has six separate physical subnets. A smaller architecture may combine certain components, yet **access boundaries** between public flows, applications, data, and administration must remain clear.
 
-### Sơ đồ tham chiếu
+### Reference diagram
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng Internet"] --> EDGE["CDN / DDoS / WAF"]
-    EDGE --> F1["Firewall biên"]
+    U["Internet users"] --> EDGE["CDN / DDoS / WAF"]
+    EDGE --> F1["Perimeter firewall"]
     F1 --> RP["Reverse proxy / Gateway<br/>DMZ"]
-    RP --> F2["Firewall nội bộ"]
-    F2 --> APP["Ứng dụng API<br/>Mạng private"]
-    APP --> PDB["Kiểm soát phân đoạn"]
-    PDB --> DB[("Database<br/>Vùng dữ liệu")]
-    ADMIN["Quản trị viên"] --> ACCESS["VPN hoặc ZTNA<br/>MFA"]
-    ACCESS --> BASTION["Bastion quản trị"]
-    BASTION -. "Quyền quản trị giới hạn" .-> RP
-    BASTION -. "Theo phê duyệt" .-> APP
+    RP --> F2["Internal firewall"]
+    F2 --> APP["API application<br/>Private network"]
+    APP --> PDB["Segmentation control"]
+    PDB --> DB[("Database<br/>Data zone")]
+    ADMIN["Administrators"] --> ACCESS["VPN or ZTNA<br/>MFA"]
+    ACCESS --> BASTION["Admin bastion"]
+    BASTION -. "Restricted admin access" .-> RP
+    BASTION -. "Per approval" .-> APP
 ~~~
 
-**Giải thích:** người dùng truy cập dịch vụ qua lớp bảo vệ biên và gateway DMZ. Gateway mới được phép chuyển yêu cầu sang một API cụ thể trong mạng private. API cần quyền riêng để đọc/ghi dữ liệu. Nhánh quản trị đi qua VPN hoặc ZTNA và bastion; không mở cổng quản trị cho toàn Internet. Sơ đồ là mô hình logic; trong triển khai cloud, WAF và load balancer có thể tích hợp với nhau.
+**Explanation:** users access the service through edge protections and a DMZ gateway. Only the gateway may forward requests to a specific API in the private network. The API requires separate privileges to read/write data. The administrative path goes through VPN or ZTNA and a bastion; administrative ports are never exposed to the entire Internet. The diagram is a logical model; in cloud deployments, a WAF and load balancer may be integrated.
 
-## 4. Các kiểu triển khai DMZ
+## 4. Common DMZ deployment patterns
 
-### 4.1. Firewall ba chân (three-legged firewall)
+### 4.1. Three-legged firewall
 
-Một firewall có ít nhất ba giao diện hoặc vùng logic: `outside`, `dmz` và `inside`. Firewall quyết định luồng nào được chuyển giữa các vùng. Mô hình này đơn giản, dễ kiểm soát tập trung nhưng firewall trở thành điểm trọng yếu: sai chính sách hoặc hỏng thiết bị có thể ảnh hưởng nhiều vùng.
+A single firewall has at least three interfaces or logical zones: `outside`, `dmz`, and `inside`. The firewall decides which flows pass between zones. This pattern is simple and easy to control centrally, though the firewall becomes a critical choke point: a policy mistake or appliance failure can affect multiple zones.
 
-### 4.2. Screened subnet với hai lớp firewall
+### 4.2. Screened subnet with two firewall layers
 
-Firewall biên kiểm soát Internet ↔ DMZ; firewall nội bộ kiểm soát DMZ ↔ mạng ứng dụng. Cách này tách trách nhiệm, có thể tạo thêm chiều sâu phòng vệ và giảm tác động khi một cấu hình sai. Tuy nhiên, hai thiết bị không tự động an toàn hơn nếu chính sách bị mở quá rộng, thiếu giám sát hoặc cả hai phụ thuộc cùng hệ thống quản trị yếu.
+An outer perimeter firewall controls Internet ↔ DMZ; an internal firewall controls DMZ ↔ application network. This separates responsibilities, can add defense in depth, and reduces impact from a single misconfiguration. However, two appliances are not automatically safer if policies are overly permissive, unmonitored, or managed through the same weak administration system.
 
-### 4.3. Reverse proxy hoặc gateway làm điểm vào
+### 4.3. Reverse proxy or gateway as entry point
 
-Một public load balancer / reverse proxy nằm ở vùng biên hoặc DMZ nhận HTTPS rồi chuyển tiếp tới dịch vụ riêng. Đây là mô hình phổ biến cho website và API. Gateway có thể thực hiện định tuyến, giới hạn kích thước yêu cầu, rate limit và kiểm tra một số header. **Mỗi API vẫn cần xác thực và phân quyền riêng**; reverse proxy không thay thế kiểm tra quyền nghiệp vụ.
+A public load balancer / reverse proxy in the edge or DMZ receives HTTPS and forwards to private services. This is common for websites and APIs. The gateway can handle routing, request-size limits, rate limiting, and header checks. **Each API still requires its own authentication and authorization**; a reverse proxy does not replace business-permission checks.
 
-### 4.4. DMZ logic trong cloud và Kubernetes
+### 4.4. Logical DMZ in the cloud and Kubernetes
 
-Trong cloud, mô hình tương đương thường gồm public load balancer, subnet public cho điểm vào nếu cần, subnet private cho ứng dụng và subnet dữ liệu tách biệt. Security group, firewall, bảng định tuyến và kiểm soát danh tính cùng tạo ranh giới.
+In the cloud, the equivalent model typically uses a public load balancer, public subnets for entry points if needed, private subnets for applications, and separate data subnets. Security groups, firewalls, route tables, and identity controls together establish boundaries.
 
-Trong Kubernetes, ingress controller / gateway xử lý lưu lượng từ ngoài vào; pod ứng dụng và database cần được giới hạn bằng `NetworkPolicy` hoặc cơ chế mạng phù hợp. **Namespace đơn thuần không tạo ra cô lập lưu lượng.** Chính sách chỉ có hiệu lực khi thành phần mạng (CNI) hỗ trợ và thực thi.
+In Kubernetes, an ingress controller / gateway handles inbound external traffic; application pods and databases must be restricted with `NetworkPolicy` or suitable network mechanisms. **Namespaces alone do not provide traffic isolation.** Policies take effect only when the network plugin (CNI) supports and enforces them.
 
-## 5. Thiết kế luồng lưu lượng: ai được nói chuyện với ai?
+## 5. Designing traffic flows: who talks to whom?
 
-Giả sử một công ty cung cấp trang mua hàng công khai và API xử lý đơn. Dải địa chỉ minh họa:
+Suppose a company exposes a public shopping site and an order-processing API. Illustrative address ranges:
 
-- Public VIP: `203.0.113.10` (địa chỉ dành cho tài liệu, không phải địa chỉ triển khai thực tế).
+- Public VIP: `203.0.113.10` (documentation address range, not a real production address).
 - DMZ: `10.20.10.0/24`, reverse proxy `10.20.10.10`.
-- Ứng dụng private: `10.20.20.0/24`, API `10.20.20.20`.
-- Dữ liệu: `10.20.30.0/24`, PostgreSQL `10.20.30.30`.
-- Quản trị: `10.20.40.0/24`, bastion `10.20.40.10`.
+- Private application: `10.20.20.0/24`, API `10.20.20.20`.
+- Data: `10.20.30.0/24`, PostgreSQL `10.20.30.30`.
+- Management: `10.20.40.0/24`, bastion `10.20.40.10`.
 
-Khi viết yêu cầu firewall, luôn mô tả **nguồn → đích → giao thức/cổng → lý do → hành động**. Nếu có thể, dùng danh tính của workload hoặc nhóm bảo mật thay cho dải địa chỉ quá rộng.
+When writing firewall requirements, always document **source → destination → protocol/port → justification → action**. Whenever possible, use workload identities or security groups instead of overly broad IP ranges.
 
-| Luồng | Giao thức / cổng | Quyết định | Lý do |
+| Flow | Protocol / port | Decision | Justification |
 |---|---|---|---|
-| Internet → public VIP HTTPS | TCP 443 | Cho phép qua lớp bảo vệ biên | Tiếp nhận yêu cầu của người dùng. |
-| Edge/WAF → reverse proxy DMZ | TCP 443 | Chỉ cho phép từ địa chỉ hoặc danh tính edge đã tin cậy | Không để client bỏ qua lớp edge. |
-| Reverse proxy DMZ → API private | TCP 8443 | Chỉ `10.20.10.10` → `10.20.20.20` | Gửi yêu cầu đã định tuyến tới API. |
-| API private → PostgreSQL | TCP 5432 | Chỉ `10.20.20.20` → `10.20.30.30` | Truy cập dữ liệu của ứng dụng. |
-| VPN/ZTNA → bastion | HTTPS hoặc giao thức truy cập đã quản lý | Cho phép người dùng, thiết bị và vai trò hợp lệ | Thiết lập phiên quản trị có kiểm soát. |
-| Bastion → máy cần quản trị trong DMZ | SSH TCP 22, khi thật sự cần | Cho phép theo đối tượng và thời hạn | Bảo trì có xác thực, ghi log. |
-| Máy DMZ → resolver dành cho DMZ | UDP/TCP 53 | Chỉ resolver được chỉ định | Phân giải tên miền có kiểm soát. |
-| Máy DMZ → egress proxy | TCP 443 | Chỉ proxy và đích cập nhật được duyệt | Cập nhật hệ thống hoặc gọi API cần thiết. |
-| Internet → database, máy private, SSH/RDP DMZ | Mọi cổng không được công bố | Từ chối | Không phơi bày dịch vụ nội bộ hoặc quản trị. |
-| DMZ → mọi hệ thống private khác | Mặc định mọi cổng | Từ chối và ghi nhận phù hợp | Ngăn quét mạng và di chuyển ngang. |
+| Internet → public VIP HTTPS | TCP 443 | Allow through edge protection | Accept user requests. |
+| Edge/WAF → DMZ reverse proxy | TCP 443 | Allow only from trusted edge addresses or identities | Prevent clients from bypassing the edge layer. |
+| DMZ reverse proxy → private API | TCP 8443 | Only `10.20.10.10` → `10.20.20.20` | Forward routed requests to the API. |
+| Private API → PostgreSQL | TCP 5432 | Only `10.20.20.20` → `10.20.30.30` | Application data access. |
+| VPN/ZTNA → bastion | HTTPS or managed access protocol | Allow valid users, devices, and roles | Establish controlled admin sessions. |
+| Bastion → DMZ host requiring admin | SSH TCP 22, only when genuinely needed | Allow per target and time window | Authenticated maintenance with logging. |
+| DMZ host → DMZ-dedicated resolver | UDP/TCP 53 | Designated resolver only | Controlled domain resolution. |
+| DMZ host → egress proxy | TCP 443 | Approved proxy and update targets only | System updates or required API calls. |
+| Internet → database, private hosts, DMZ SSH/RDP | All unpublished ports | Deny | Do not expose internal or management services. |
+| DMZ → all other private systems | All ports by default | Deny and log appropriately | Prevent network scanning and lateral movement. |
 
-Trong bảng, luồng đầu tiên mô tả điểm vào công khai; luồng thứ hai mô tả bước chuyển tiếp sau edge. Nếu kiến trúc không dùng CDN/WAF tách riêng, các thành phần và quy tắc được điều chỉnh tương ứng.
+In this table, the first flow describes the public entry point and the second describes forwarding after the edge. If an architecture does not use a separate CDN/WAF, components and rules are adjusted accordingly.
 
-### Quy tắc mẫu ở dạng giả mã
+### Sample rules in pseudocode
 
 ~~~text
 DEFAULT_POLICY = DENY
 
-ALLOW Internet      -> Public_VIP        TCP/443   # HTTPS công khai
-ALLOW Trusted_Edge  -> DMZ_Reverse_Proxy TCP/443   # Chỉ qua WAF/edge
-ALLOW DMZ_Proxy     -> Private_API       TCP/8443  # Đúng dịch vụ
-ALLOW Private_API   -> Database          TCP/5432  # Chỉ workload API
-ALLOW Bastion       -> Approved_DMZ_Host TCP/22    # Quyền và thời hạn riêng
+ALLOW Internet      -> Public_VIP        TCP/443   # Public HTTPS
+ALLOW Trusted_Edge  -> DMZ_Reverse_Proxy TCP/443   # Via WAF/edge only
+ALLOW DMZ_Proxy     -> Private_API       TCP/8443  # Exact service
+ALLOW Private_API   -> Database          TCP/5432  # API workload only
+ALLOW Bastion       -> Approved_DMZ_Host TCP/22    # Scoped and time-bound
 ALLOW DMZ_Hosts     -> DMZ_DNS_Resolver  UDP,TCP/53
 ALLOW DMZ_Hosts     -> Egress_Proxy      TCP/443
 
@@ -123,191 +123,191 @@ DENY  Internet      -> Management_Or_Data          LOG
 DENY  Any           -> Any                         LOG_RATE_LIMITED
 ~~~
 
-Đây là **giả mã chính sách**, không phải cú pháp cấu hình dùng nguyên văn cho một firewall cụ thể. Thực tế cần xét thứ tự rule, chiều trả lời, NAT, định tuyến, các rule hệ thống và khả năng ghi log. Với firewall **stateful**, gói trả lời thuộc kết nối đã được phép thường được nhận diện theo trạng thái; với ACL/firewall **stateless**, phải cấu hình chiều về một cách phù hợp.
+This is **policy pseudocode**, not verbatim configuration syntax for any specific firewall. In practice, account for rule ordering, return traffic, NAT, routing, system rules, and logging capacity. With **stateful** firewalls, return packets belonging to permitted connections are normally recognized by state; with **stateless** ACLs/firewalls, return directions must be configured explicitly.
 
-## 6. Sáu quyết định thiết kế thường dễ bị bỏ sót
+## 6. Six design decisions often overlooked
 
-### 6.1. Luồng vào (ingress)
+### 6.1. Inbound flows (ingress)
 
-Chỉ công bố đúng hostname và dịch vụ cần truy cập từ ngoài. Ưu tiên HTTPS với cấu hình TLS hiện hành, quản lý vòng đời chứng chỉ và giới hạn giao thức cũ. Nếu có CDN/WAF phía trước, ngăn client truy cập thẳng IP origin nếu yêu cầu kiến trúc là tất cả lưu lượng phải qua edge.
+Expose only the exact hostnames and services needed externally. Prefer HTTPS with current TLS configurations, certificate lifecycle management, and legacy protocol deprecation. If a CDN/WAF sits in front, prevent clients from hitting the origin IP directly when the architecture requires all traffic to traverse the edge.
 
-WAF giúp phát hiện hoặc chặn một số mẫu tấn công HTTP, nhưng không thể thay thế sửa lỗi ứng dụng như SQL injection, phân quyền thiếu kiểm soát hay logic nghiệp vụ sai.
+A WAF helps detect or block certain HTTP attack patterns, but cannot replace fixing application flaws such as SQL injection, broken access control, or flawed business logic.
 
-### 6.2. Luồng từ DMZ vào private (east–west)
+### 6.2. Flows from DMZ into private zones (east–west)
 
-Đây là ranh giới quan trọng nhất để hạn chế tác động khi DMZ bị xâm nhập. Chỉ gateway được định danh mới được phép truy cập API đích; không mở cả subnet DMZ tới cả subnet private.
+This is the most critical boundary for limiting impact if the DMZ is compromised. Only an identified gateway should be allowed to call the target API; do not open the entire DMZ subnet to the entire private subnet.
 
-Mỗi yêu cầu đi sâu vào hệ thống cần được xác thực và phân quyền theo vai trò, phiên hoặc danh tính máy. Có thể dùng mTLS cho kết nối giữa các dịch vụ, song mTLS **xác thực hai đầu và bảo vệ kênh**, không tự quyết định người dùng có quyền xem đơn hàng nào.
+Every request moving deeper into the system should be authenticated and authorized by role, session, or machine identity. Mutual TLS (mTLS) can be used between services, though mTLS **authenticates both endpoints and protects the channel** — it does not decide which orders a user may view.
 
-### 6.3. Luồng từ DMZ ra ngoài (egress)
+### 6.3. Flows from DMZ outward (egress)
 
-Máy DMZ cũng có thể khởi tạo kết nối ra Internet: tải gói cập nhật, gọi dịch vụ đối tác hoặc gửi dữ liệu cho kẻ tấn công sau khi bị chiếm quyền. Vì vậy, đừng mặc định mở outbound toàn bộ.
+DMZ hosts can also initiate outbound Internet connections: fetching updates, calling partner services, or exfiltrating data to an attacker after compromise. Therefore, do not leave outbound traffic open by default.
 
-Nên cho phép các đích cụ thể qua egress proxy, resolver DNS được duyệt và dịch vụ thời gian nếu cần. Ghi nhận lưu lượng bất thường, ví dụ nhiều truy vấn DNS lạ, lưu lượng tải lên đột biến hoặc kết nối đến đích chưa từng thấy.
+Allow specific targets through an egress proxy, approved DNS resolvers, and time services if needed. Alert on anomalous traffic such as bursts of strange DNS queries, sudden upload spikes, or connections to previously unseen destinations.
 
-### 6.4. DNS và định tuyến
+### 6.4. DNS and routing
 
-DNS public trỏ hostname dịch vụ tới địa chỉ công khai của edge hoặc load balancer; DNS private trả lời tên dịch vụ nội bộ theo quyền và nhu cầu truy cập. Không đưa tên, địa chỉ nội bộ hoặc bản ghi quản trị không cần thiết ra DNS public.
+Public DNS maps service hostnames to the public address of the edge or load balancer; private DNS resolves internal service names according to access needs and permissions. Do not publish internal names, internal addresses, or administrative records to public DNS.
 
-Cần kiểm tra **đường đi hai chiều** qua firewall và các thiết bị định tuyến. Định tuyến bất đối xứng có thể làm lưu lượng bị từ chối bởi firewall stateful. NAT/port-forward chỉ biến đổi địa chỉ, **không phải** ranh giới bảo mật độc lập.
+Verify **bidirectional paths** through firewalls and routers. Asymmetric routing can cause traffic to be dropped by stateful firewalls. NAT/port-forwarding merely transforms addresses and is **not** an independent security boundary.
 
-### 6.5. Đường quản trị
+### 6.5. Administrative access
 
-Không mở SSH, RDP, bảng điều khiển database hoặc giao diện quản trị ra Internet chỉ vì máy nằm trong DMZ. Ưu tiên ZTNA/VPN, MFA, kiểm tra danh tính thiết bị, bastion, phân quyền theo nhiệm vụ và quyền tạm thời. Tài khoản dịch vụ DMZ không được mang quyền quản trị đối với toàn bộ mạng nội bộ.
+Never expose SSH, RDP, database consoles, or management interfaces to the Internet just because a host sits in the DMZ. Prefer ZTNA/VPN, MFA, device identity checks, bastions, role-based permissions, and ephemeral privileges. DMZ service accounts must never hold administrative privileges over the internal network.
 
-Nhật ký quản trị cần thể hiện ai truy cập, khi nào, máy đích nào, quyền gì; nên gửi đến hệ thống log ngoài vùng có thể bị xâm nhập để hạn chế xóa dấu vết.
+Admin audit logs should capture who accessed what, when, which target host, and with what privileges; forward logs outside the potentially compromised zone to limit tampering.
 
-### 6.6. Tính sẵn sàng và cập nhật
+### 6.6. Availability and updates
 
-Gateway hoặc firewall là đường đi trọng yếu, vì vậy phải thiết kế giám sát sức khỏe dịch vụ, dự phòng phù hợp, sao lưu cấu hình, quản lý thay đổi và phương án khôi phục. Triển khai bản vá có kiểm soát, kiểm tra lại rule sau khi thêm/bớt dịch vụ và xóa rule tạm đã hết hạn.
+Gateways and firewalls are critical paths, so design health checks, appropriate redundancy, configuration backups, change management, and recovery procedures. Roll out patches in a controlled manner, re-verify rules when services are added or removed, and purge expired temporary rules.
 
-Một chính sách chặn quá mức có thể gây gián đoạn sản phẩm; chính sách mở quá mức làm suy yếu phân đoạn. Quản lý rule theo vòng đời giúp cân bằng hai yêu cầu này.
+An overly restrictive policy can disrupt production; an overly permissive policy weakens segmentation. Lifecycle rule management balances both needs.
 
-## 7. Phòng vệ nhiều lớp quanh DMZ
+## 7. Defense in depth around a DMZ
 
-| Lớp kiểm soát | Vai trò | Giới hạn cần hiểu |
+| Control layer | Role | Limitations to understand |
 |---|---|---|
-| Firewall/ACL/segmentation | Giới hạn nguồn, đích, cổng và hướng lưu lượng | Không phân biệt toàn bộ nội dung hay quyền nghiệp vụ. |
-| WAF/API gateway | Lọc, định tuyến, hạn chế tốc độ và xác thực một số luồng HTTP | Không bảo đảm ứng dụng không có lỗ hổng. |
-| IDS/IPS | IDS quan sát và cảnh báo; IPS có thể chủ động chặn dựa trên chính sách phát hiện | Cần hiệu chỉnh để tránh bỏ sót hoặc chặn nhầm. |
-| DDoS protection/CDN | Hấp thụ hoặc lọc lưu lượng quá tải tại biên | Không xử lý lỗi phân quyền hay dữ liệu phía trong. |
-| TLS/mTLS và quản lý chứng chỉ | Bảo vệ dữ liệu trên đường truyền; mTLS xác thực cả hai đầu | Không thay kiểm soát quyền dữ liệu. |
-| EDR/hardening trên máy DMZ | Giảm bề mặt tấn công, phát hiện mã độc và hành vi bất thường | Không thay phân đoạn mạng. |
-| Log tập trung/SIEM | Liên kết firewall, proxy, ứng dụng và danh tính để phát hiện sự cố | Chỉ hiệu quả khi log đầy đủ, đồng bộ thời gian và có quy trình xử lý. |
+| Firewall/ACL/segmentation | Restricts source, destination, port, and traffic direction | Does not inspect full application content or business permissions. |
+| WAF/API gateway | Filters, routes, rate-limits, and authenticates certain HTTP flows | Does not guarantee the application is vulnerability-free. |
+| IDS/IPS | IDS observes and alerts; IPS can actively block based on detection policies | Requires tuning to avoid false negatives or false positives. |
+| DDoS protection/CDN | Absorbs or filters volumetric traffic at the edge | Does not fix authorization or backend data flaws. |
+| TLS/mTLS and certificate management | Protects data in transit; mTLS authenticates both endpoints | Does not replace data access controls. |
+| EDR/hardening on DMZ hosts | Reduces host attack surface, detects malware and anomalous behavior | Does not replace network segmentation. |
+| Centralized logging/SIEM | Correlates firewall, proxy, application, and identity events for incident detection | Effective only with complete logs, synced clocks, and response workflows. |
 
-Khi phân tích lưu lượng, có thể quan sát các dấu hiệu: DMZ bắt đầu quét nhiều địa chỉ private, lượng truy vấn DNS tăng bất thường, gateway gửi dữ liệu ra đích mới, số lỗi xác thực tăng mạnh, hoặc backend nhận kết nối từ nguồn không nằm trong danh sách cho phép. Cần gắn **request ID / trace ID** qua các tầng và đồng bộ thời gian để điều tra đúng một phiên.
+During traffic analysis, watch for signs such as: DMZ hosts scanning private IP ranges, unusual DNS query spikes, gateways sending data to new destinations, surging auth failures, or backends receiving connections from unlisted sources. Propagate a **request ID / trace ID** across tiers and synchronize clocks to trace a single session accurately.
 
-## 8. Mô hình hóa mối đe dọa: giả sử web gateway đã bị chiếm quyền
+## 8. Threat modeling: suppose the web gateway is compromised
 
-Hãy bắt đầu từ tài sản cần bảo vệ (dữ liệu khách hàng, khóa API, cơ sở dữ liệu), điểm vào (HTTPS public, giao diện quản trị, API đối tác), ranh giới tin cậy và quyền mỗi thành phần được cấp.
+Start with the assets to protect (customer data, API keys, databases), entry points (public HTTPS, admin interfaces, partner APIs), trust boundaries, and privileges assigned to each component.
 
-| Kịch bản | Điều gì có thể xảy ra? | Kiểm soát giảm thiểu |
+| Scenario | What could happen? | Mitigating controls |
 |---|---|---|
-| Khai thác lỗ hổng web hoặc reverse proxy | Kẻ tấn công chạy mã trên máy DMZ rồi thử kết nối vào mạng private | Vá lỗi, hardening, EDR; firewall chỉ mở gateway → đúng API; phân quyền ứng dụng. |
-| Di chuyển ngang sau xâm nhập DMZ | Quét SMB, SSH, database, service discovery | Phân đoạn chặt, default deny, không dùng chung thông tin xác thực quản trị. |
-| SSRF từ ứng dụng/gateway | Server bị lợi dụng gọi endpoint nội bộ hoặc dịch vụ metadata cloud | Kiểm soát egress, chặn các đích nhạy cảm, cấu hình an toàn metadata service, kiểm tra URL đầu vào. |
-| Đánh cắp khóa API hoặc tài khoản dịch vụ | Sử dụng danh tính hợp lệ để gọi backend quá quyền | Bí mật lưu trong hệ thống quản lý secrets, xoay vòng, quyền tối thiểu, theo dõi hành vi bất thường. |
-| DDoS hoặc bot làm nghẽn tầng công khai | Mất khả dụng gateway và ảnh hưởng dịch vụ phía sau | Chống DDoS, rate limit, giới hạn kết nối, autoscaling có giới hạn và cơ chế dự phòng. |
-| Lạm dụng DNS hoặc kết nối outbound | Kết nối C2, tải mã độc hoặc rò rỉ dữ liệu | Resolver riêng, lọc đích DNS/HTTP, proxy egress, cảnh báo upload bất thường. |
-| Chiếm phiên quản trị | Thay đổi firewall hoặc triển khai mã độc sâu hơn | MFA, phân quyền tách biệt, duyệt quyền tạm, log phiên và kiểm soát thiết bị. |
+| Exploiting a web or reverse-proxy vulnerability | Attacker runs code on a DMZ host and probes private networks | Patching, hardening, EDR; firewall allows only gateway → exact API; app authorization. |
+| Lateral movement after DMZ compromise | Scanning SMB, SSH, databases, service discovery | Tight segmentation, default deny, no shared administrative credentials. |
+| SSRF from application/gateway | Server tricked into calling internal endpoints or cloud metadata service | Egress controls, block sensitive targets, harden metadata service, validate input URLs. |
+| Stolen API keys or service accounts | Legitimate identity abused to call over-privileged backend APIs | Store secrets in a secrets manager, rotate, least privilege, monitor behavior anomalies. |
+| DDoS or bots saturating public tier | Gateway outage impacting downstream services | DDoS protection, rate limits, connection limits, bounded autoscaling, failover. |
+| DNS abuse or outbound C2 | C2 callbacks, malware staging, or data exfiltration | Dedicated resolver, DNS/HTTP filtering, egress proxy, alerts on upload anomalies. |
+| Compromised admin session | Modifying firewall rules or deploying malware deeper inside | MFA, separated privileges, temporary approvals, session logging, device posture checks. |
 
-Một cách kiểm tra thiết kế hữu ích là hỏi: **“Nếu máy reverse proxy trong DMZ bị chiếm hoàn toàn, kẻ tấn công có thể truy cập trực tiếp cơ sở dữ liệu không?”** Kiến trúc trong ví dụ phải trả lời **không** ở mức đường mạng: chỉ API được phép kết nối database. Dù vậy, nếu API có lỗ hổng phân quyền, kẻ tấn công vẫn có thể lạm dụng API; vì vậy kiểm soát ở ứng dụng luôn cần thiết.
+A practical design check is to ask: **"If the reverse proxy in the DMZ is completely compromised, can the attacker connect directly to the database?"** The example architecture must answer **no** at the network level: only the API may connect to the database. Even then, if the API has an authorization bug, the attacker can still abuse the API; application-layer controls remain essential.
 
-## 9. Truy vết một yêu cầu HTTPS hợp lệ
+## 9. Tracing a legitimate HTTPS request
 
-Ví dụ khách hàng gọi `https://shop.example.com/api/orders`:
+Suppose a customer calls `https://shop.example.com/api/orders`:
 
-1. DNS public trả về điểm vào edge hoặc public load balancer đã công bố.
-2. Người dùng bắt tay TLS với endpoint được thiết kế để kết thúc TLS. Nếu dùng CDN/WAF, lớp này áp dụng chính sách lưu lượng và chuyển tiếp tới origin được cho phép.
-3. Firewall/route đưa kết nối HTTPS từ edge tới reverse proxy DMZ; rule không cho client trực tiếp bỏ qua edge.
-4. Reverse proxy chọn tuyến API, chuyển yêu cầu tới `10.20.20.20:8443` qua kết nối riêng có xác thực khi thích hợp.
-5. API kiểm tra token, quyền của người dùng đối với đơn hàng và tính hợp lệ của dữ liệu.
-6. Chỉ service API được truy cập PostgreSQL `10.20.30.30:5432` với danh tính database có quyền phù hợp.
-7. Dữ liệu trả về theo những kết nối đã được phép; gateway ghi request ID, trạng thái và thời gian xử lý mà không lộ token hoặc dữ liệu nhạy cảm trong log.
-8. Nhân viên vận hành đối chiếu log proxy, ứng dụng và firewall khi cần điều tra.
+1. Public DNS returns the published edge entry point or public load balancer.
+2. The client completes a TLS handshake with the designated TLS termination endpoint. If CDN/WAF is used, it applies traffic policies and forwards to the permitted origin.
+3. Firewalls/routing carry the HTTPS connection from the edge to the DMZ reverse proxy; rules block clients from bypassing the edge directly.
+4. The reverse proxy selects the API route and forwards the request to `10.20.20.20:8443` over an authenticated private connection where appropriate.
+5. The API validates the token, the user's authorization for the order, and input validity.
+6. Only the API service may reach PostgreSQL `10.20.30.30:5432` using a database identity scoped to the required permissions.
+7. Data returns along the permitted connections; the gateway logs request ID, status, and latency without leaking tokens or sensitive data in logs.
+8. Operations engineers correlate proxy, application, and firewall logs when investigating.
 
-Có thể có nhiều chặng TLS độc lập: client ↔ edge, edge ↔ DMZ và DMZ ↔ API. **TLS bị kết thúc tại một proxy không có nghĩa chặng tiếp theo tự động được mã hóa**; từng chặng phải được cấu hình và kiểm tra.
+There may be multiple independent TLS legs: client ↔ edge, edge ↔ DMZ, and DMZ ↔ API. **Terminating TLS at a proxy does not mean the next hop is automatically encrypted**; each leg must be configured and verified.
 
-## 10. DMZ trên hạ tầng đám mây: ví dụ tham chiếu
+## 10. DMZ on cloud infrastructure: reference example
 
-Với một hệ thống dùng VPC/VNet, có thể bố trí:
+For a system running in a VPC/VNet, you can structure:
 
-- **Public entry:** WAF gắn với CDN hoặc public application load balancer; các thành phần cần public reachability nằm trong cấu hình mạng tương ứng.
-- **Private application subnet:** máy ảo/container chạy API chỉ nhận cổng backend từ security group hoặc endpoint của load balancer/gateway.
-- **Private data subnet:** database chỉ nhận kết nối từ nhóm ứng dụng hợp lệ; không cấp public endpoint nếu không có nhu cầu đã duyệt.
-- **Management plane:** ưu tiên truy cập quản trị qua dịch vụ quản lý danh tính/phiên từ xa, VPN hoặc ZTNA; theo dõi audit log.
-- **Controlled outbound:** ứng dụng hoặc DMZ dùng NAT gateway/egress proxy khi cần kết nối outbound, kèm giới hạn đích phù hợp.
+- **Public entry:** WAF attached to a CDN or public application load balancer; components needing public reachability reside in the corresponding network configuration.
+- **Private application subnet:** VMs/containers running APIs accept backend ports only from the load balancer/gateway security group or endpoint.
+- **Private data subnet:** databases accept connections only from the valid application group; avoid assigning public endpoints unless an approved requirement exists.
+- **Management plane:** prefer remote identity/session management services, VPN, or ZTNA; monitor audit logs.
+- **Controlled outbound:** applications or DMZ use a NAT gateway/egress proxy when outbound connections are needed, paired with destination restrictions.
 
-Trong AWS, **security group thường stateful**, còn **network ACL (NACL) stateless**. Subnet có tuyến tới Internet Gateway không tự làm cho mọi máy trong đó được Internet truy cập: còn phụ thuộc địa chỉ công khai, endpoint, security group, NACL và route thực tế. NAT gateway chủ yếu hỗ trợ outbound cho private subnet; không biến database thành dịch vụ public inbound.
+In AWS, **security groups are typically stateful**, while **network ACLs (NACLs) are stateless**. Having a route to an Internet Gateway in a subnet does not automatically expose every host in it to the Internet: public addresses, endpoints, security groups, NACLs, and actual routes all determine reachability. A NAT gateway primarily supports outbound connectivity for private subnets; it does not turn a database into a public inbound service.
 
-Với Kubernetes, hãy kiểm tra thêm ingress/gateway, chính sách `NetworkPolicy` (bao gồm ingress *và* egress), tài khoản dịch vụ, secrets, quyền của ingress controller và khả năng CNI thực thi chính sách. Đừng dựa vào việc “pod ở namespace khác” để coi như đã có DMZ.
+With Kubernetes, also check ingress/gateway objects, `NetworkPolicy` (both ingress *and* egress), service accounts, secrets, ingress controller privileges, and whether the CNI actually enforces policies. Do not treat "pods in different namespaces" as equivalent to having a DMZ.
 
-## 11. Triển khai, kiểm thử và vận hành
+## 11. Implementation, testing, and operations
 
-### Bước 1 — Lập danh mục dịch vụ và luồng
+### Step 1 — Inventory services and flows
 
-Ghi từng tài sản, chủ sở hữu, mức nhạy cảm, cổng phục vụ, nguồn được phép, dữ liệu truy cập và lý do nghiệp vụ. Vẽ đường đi của **người dùng**, **service-to-service**, **quản trị** và **kết nối outbound**; bốn nhóm này thường có quyền rất khác nhau.
+Record each asset, owner, sensitivity level, listening port, permitted sources, accessed data, and business justification. Map **user**, **service-to-service**, **administrative**, and **outbound** flows separately; these four groups usually carry very different privileges.
 
-### Bước 2 — Thực thi phân đoạn
+### Step 2 — Enforce segmentation
 
-Tạo zone/subnet và routing theo thiết kế, áp dụng firewall/ACL hoặc chính sách phân đoạn bằng cấu hình có quản lý phiên bản. Khởi đầu bằng deny mặc định và thêm các rule cần thiết, đủ hẹp về nguồn/đích, cổng và môi trường. Với dịch vụ động, ưu tiên nhóm bảo mật hoặc danh tính workload.
+Create zones/subnets and routing per design, applying firewalls/ACLs or segmentation policies with version-controlled configuration. Start from default deny and add narrow rules scoped by source, destination, port, and environment. For dynamic services, prefer security groups or workload identities.
 
-### Bước 3 — Bảo vệ ứng dụng và danh tính
+### Step 3 — Protect applications and identities
 
-Bật TLS, xác thực/ủy quyền ở API, chính sách tài khoản dịch vụ, lưu secrets đúng chỗ, hạn chế đặc quyền tiến trình và quản lý bản vá. WAF, IDS/IPS, EDR và chống DDoS bổ sung tùy mức rủi ro.
+Enable TLS, API authentication/authorization, service account policies, proper secrets storage, process least privilege, and patch management. Add WAF, IDS/IPS, EDR, and DDoS protection as risk dictates.
 
-### Bước 4 — Kiểm tra cả đường hợp lệ và đường bị chặn
+### Step 4 — Test both permitted and blocked paths
 
-Trên hệ thống bạn có quyền kiểm thử, thực hiện bảng kiểm sau:
+On systems you are authorized to test, execute the following checklist:
 
-| Phép thử | Kỳ vọng |
+| Test | Expected result |
 |---|---|
-| Người dùng ngoài truy cập hostname HTTPS hợp lệ | Truy cập thành công qua điểm vào chính thức, chứng chỉ hợp lệ. |
-| Client ngoài thử đến port DB hoặc SSH/RDP | Không kết nối được; log/chính sách thể hiện đúng lý do. |
-| Reverse proxy DMZ gọi đúng API/cổng | Thành công và có dấu vết request ID. |
-| Máy khác trong DMZ thử truy cập database | Bị chặn. |
-| Máy DMZ gọi ra địa chỉ Internet không được duyệt | Bị chặn hoặc buộc qua egress proxy được kiểm soát. |
-| Quản trị viên hợp lệ qua VPN/ZTNA và bastion | Thành công với MFA và quyền đúng phạm vi. |
-| Tài khoản không có quyền hoặc phiên hết hạn | Bị từ chối, có audit log. |
-| Một node gateway hỏng | Cơ chế dự phòng/khôi phục hoạt động theo mục tiêu sẵn sàng đã thống nhất. |
+| External user accesses valid HTTPS hostname | Succeeds via official entry point with valid certificate. |
+| External client tries DB port or SSH/RDP | Fails to connect; logs/policies reflect the reason. |
+| DMZ reverse proxy calls designated API/port | Succeeds and produces a request ID trace. |
+| Another DMZ host tries to access database | Blocked. |
+| DMZ host calls unapproved Internet address | Blocked or forced through controlled egress proxy. |
+| Authorized admin via VPN/ZTNA and bastion | Succeeds with MFA and scoped privileges. |
+| Unauthorized account or expired session | Rejected with audit log entry. |
+| One gateway node fails | Failover/recovery operates within agreed availability targets. |
 
-Ví dụ kiểm tra HTTPS với tài nguyên được phép:
+Example HTTPS check against an authorized resource:
 
 ~~~bash
 curl -I https://shop.example.com
 ~~~
 
-Để kiểm tra rule firewall, cần nhìn **cả kết quả kết nối từ đúng vùng nguồn** và log tương ứng; một lệnh `curl` thành công từ máy cá nhân không chứng minh ranh giới DMZ ↔ private đã được khóa đúng. Kiểm tra định kỳ sau mỗi thay đổi route, WAF, gateway, autoscaling hoặc cấu hình mạng.
+To validate firewall rules, inspect **both connection outcomes from the actual source zone** and the corresponding logs; a successful `curl` from a personal laptop does not prove the DMZ ↔ private boundary is locked down properly. Re-test regularly after route, WAF, gateway, autoscaling, or network configuration changes.
 
-### Bước 5 — Quan sát và phản ứng sự cố
+### Step 5 — Observe and respond to incidents
 
-Tập trung log firewall, proxy, DNS, VPN/ZTNA, EDR và ứng dụng với thời gian đồng bộ; giới hạn thông tin nhạy cảm được ghi. Tạo cảnh báo theo mẫu như DMZ → database bị từ chối hàng loạt, kết nối outbound tới đích lạ, thay đổi firewall ngoài kế hoạch hoặc thất bại MFA tăng vọt.
+Centralize firewall, proxy, DNS, VPN/ZTNA, EDR, and application logs with synchronized clocks; limit sensitive fields logged. Build alerts for patterns such as repeated DMZ → database denials, outbound connections to unfamiliar targets, unscheduled firewall changes, or spikes in MFA failures.
 
-Khi nghi ngờ máy DMZ bị xâm nhập, cần có quy trình cô lập workload/host, thu thập bằng chứng, thu hồi token, xác định luồng đã đi qua ranh giới, khôi phục từ bản tin cậy và điều chỉnh chính sách trước khi phục hồi dịch vụ.
+When a DMZ host compromise is suspected, have a runbook to isolate the workload/host, preserve evidence, revoke tokens, inspect flows that crossed boundaries, rebuild from trusted images, and tighten policies before restoring service.
 
-## 12. Lỗi thiết kế phổ biến
+## 12. Common design mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách sửa |
+| Mistake | Why is it dangerous? | How to fix |
 |---|---|---|
-| Đặt web, API và database chung một subnet “cho tiện” | Xâm nhập web có đường mạng thuận lợi tới dữ liệu | Tách zone và chặn trực tiếp DMZ → database. |
-| Đặt tên VLAN là DMZ nhưng routing giữa các VLAN mở rộng | Nhãn VLAN không có tác dụng kiểm soát quyền | Đặt và kiểm thử ACL/firewall giữa các VLAN. |
-| Mở `DMZ → LAN: ANY` để ứng dụng “chạy được” | Một máy DMZ bị chiếm có thể quét mạng nội bộ | Chỉ mở đúng nguồn, đích và cổng cần dùng. |
-| Chỉ kiểm soát ingress, cho DMZ outbound tự do | Tạo đường tải mã độc hoặc rò rỉ dữ liệu | Dùng lọc egress, resolver riêng và giám sát kết nối. |
-| Cho truy cập trực tiếp origin để thử lỗi | Bỏ qua WAF/rate limit và làm lộ origin | Dùng kênh quản trị riêng; giới hạn origin chỉ nhận từ edge. |
-| Mở SSH/RDP public với mật khẩu | Gia tăng rủi ro dò quét, đánh cắp danh tính | VPN/ZTNA, MFA, bastion, quyền tối thiểu. |
-| Tin toàn bộ lưu lượng từ DMZ là an toàn | DMZ là nơi dễ tiếp xúc nguồn tấn công | Xác thực backend, phân quyền API, mTLS khi phù hợp. |
-| Dùng NAT như biện pháp bảo mật duy nhất | NAT không kiểm soát đầy đủ quyền hoặc lưu lượng ứng dụng | Áp dụng firewall, phân đoạn và xác thực. |
-| Không thu hồi rule tạm và secrets cũ | Quyền tích lũy theo thời gian | Quy định chủ sở hữu, hạn dùng, review và xoay vòng. |
+| Putting web, API, and database in one subnet "for convenience" | Web compromise gets an open network path to data | Separate zones and block direct DMZ → database access. |
+| Naming a VLAN "DMZ" while leaving inter-VLAN routing wide open | A VLAN label provides zero access control | Enforce and test ACLs/firewalls between VLANs. |
+| Opening `DMZ → LAN: ANY` to make the app "work" | A compromised DMZ host can scan the internal network | Open only exact required sources, destinations, and ports. |
+| Filtering ingress only while leaving DMZ outbound wide open | Enables malware download or data exfiltration | Apply egress filtering, dedicated resolvers, and connection monitoring. |
+| Leaving direct origin access open for debugging | Bypasses WAF/rate limits and exposes origin | Use a dedicated admin channel; restrict origin to accept only edge traffic. |
+| Exposing public SSH/RDP with password auth | High exposure to scanning and credential theft | Use VPN/ZTNA, MFA, bastion, and least privilege. |
+| Trusting all traffic arriving from the DMZ | The DMZ is directly exposed to attack traffic | Authenticate backends, authorize APIs, use mTLS where appropriate. |
+| Relying on NAT as the sole security control | NAT does not govern authorization or application traffic | Pair with firewalls, segmentation, and authentication. |
+| Failing to revoke temporary rules and old secrets | Privileges accumulate over time | Assign owners, expiration dates, reviews, and rotation. |
 
-## 13. Bài tập tình huống
+## 13. Scenario exercise
 
-**Tình huống:** doanh nghiệp công bố website qua reverse proxy trong DMZ. Firewall hiện cho phép `10.20.10.0/24 → 10.20.0.0/16 : ANY`. Website phải đọc đơn hàng từ API và API cần truy cập PostgreSQL.
+**Scenario:** a company publishes its website through a reverse proxy in a DMZ. The firewall currently allows `10.20.10.0/24 → 10.20.0.0/16 : ANY`. The website needs to read orders from an API, and the API needs to query PostgreSQL.
 
-**Câu hỏi 1:** Rule hiện tại có vấn đề gì?
+**Question 1:** What is wrong with the current rule?
 
-**Gợi ý trả lời:** cả subnet DMZ có thể truy cập một dải private lớn qua mọi cổng. Nếu một máy DMZ bị chiếm quyền, kẻ tấn công có thể kết nối tới nhiều máy nội bộ, bao gồm dịch vụ chưa công bố. Rule quá rộng và đi ngược nguyên tắc đặc quyền tối thiểu.
+**Suggested answer:** the entire DMZ subnet can reach a large private range on every port. If a DMZ host is compromised, an attacker can connect to many internal hosts, including unpublished services. The rule is overly broad and violates least privilege.
 
-**Câu hỏi 2:** Nên thay rule bằng những luồng nào?
+**Question 2:** Which flows should replace that rule?
 
-**Gợi ý trả lời:** chỉ reverse proxy `10.20.10.10 → API 10.20.20.20:8443`; chỉ API `10.20.20.20 → PostgreSQL 10.20.30.30:5432`. Phần còn lại từ DMZ đến private bị từ chối; tách thêm quản trị và DNS/egress theo nhu cầu. API vẫn kiểm tra quyền từng người dùng.
+**Suggested answer:** only reverse proxy `10.20.10.10 → API 10.20.20.20:8443`; only API `10.20.20.20 → PostgreSQL 10.20.30.30:5432`. All other DMZ-to-private access is denied; separate management and DNS/egress flows as needed. The API must still check per-user permissions.
 
-**Câu hỏi 3:** Những phép thử tối thiểu sau khi thay rule?
+**Question 3:** What minimum tests are needed after changing the rule?
 
-**Gợi ý trả lời:** xác nhận HTTPS public và API xử lý đơn hàng còn hoạt động; xác nhận DMZ không thể gọi trực tiếp database hoặc máy private khác; xác nhận quản trị có MFA và log; kiểm tra kết nối outbound và log firewall; kiểm tra khả năng phục hồi khi gateway gặp sự cố.
+**Suggested answer:** verify public HTTPS and order-processing API still work; verify the DMZ cannot directly reach the database or other private hosts; verify admin access enforces MFA and logging; check outbound connectivity and firewall logs; test failover when a gateway fails.
 
-## 14. Checklist trước khi công bố một dịch vụ từ DMZ
+## 14. Pre-launch checklist for publishing a DMZ service
 
-- [ ] Đã xác định chính xác public hostname, điểm kết thúc TLS, đường đi qua edge và backend.
-- [ ] Đã vẽ trust boundary giữa Internet, DMZ, application, data và management.
-- [ ] Tất cả rule đều có nguồn/đích/cổng/lý do/chủ sở hữu; mặc định deny.
-- [ ] Không có Internet → database hay DMZ → private rộng không có kiểm soát.
-- [ ] Đã giới hạn outbound, DNS resolver, route, NAT và nguồn được phép truy cập origin.
-- [ ] Backend xác thực và phân quyền; secrets và quyền máy dịch vụ được giới hạn.
-- [ ] Giao diện quản trị chỉ đi qua kênh quản lý có xác thực mạnh và audit log.
-- [ ] Có giám sát firewall, gateway, ứng dụng; có cảnh báo và quy trình sự cố.
-- [ ] Có phép thử cho luồng được phép, luồng bị chặn và khả năng phục hồi.
-- [ ] Có lịch review rule, cập nhật và thu hồi quyền tạm.
+- [ ] Public hostname, TLS termination point, edge path, and backend path are accurately defined.
+- [ ] Trust boundaries between Internet, DMZ, application, data, and management zones are mapped.
+- [ ] Every rule specifies source/destination/port/justification/owner; default deny is enforced.
+- [ ] No Internet → database or broad uncontrolled DMZ → private access exists.
+- [ ] Outbound access, DNS resolvers, routes, NAT, and allowed origin sources are restricted.
+- [ ] Backends authenticate and authorize requests; secrets and service accounts are least-privilege.
+- [ ] Management interfaces are reachable only through an admin channel with strong auth and audit logs.
+- [ ] Firewall, gateway, and application monitoring, alerting, and incident runbooks are in place.
+- [ ] Tests exist for allowed flows, blocked flows, and resiliency.
+- [ ] Schedules exist for rule reviews, patching, and revoking temporary exceptions.
 
-### Ghi nhớ
+### Key takeaway
 
-DMZ giúp công khai dịch vụ mà vẫn **giữ ranh giới kiểm soát với mạng nội bộ**. Thiết kế đúng không dừng ở chỗ đặt reverse proxy trong một subnet riêng: phải xác định luồng cần thiết, thực thi phân đoạn, bảo vệ danh tính, kiểm soát ingress/egress và chứng minh các đường truy cập không được phép thực sự bị chặn.
+A DMZ lets you expose services publicly while **maintaining a control boundary with the internal network**. Proper design does not stop at placing a reverse proxy in a separate subnet: you must define required flows, enforce segmentation, protect identities, control ingress/egress, and prove that unauthorized paths are genuinely blocked.

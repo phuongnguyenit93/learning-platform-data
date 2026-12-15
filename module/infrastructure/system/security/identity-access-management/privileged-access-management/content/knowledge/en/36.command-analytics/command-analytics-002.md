@@ -1,247 +1,247 @@
-# Command allowlist (bổ sung 2)
+# Command allowlist (Supplement 2)
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Trong Privileged Access Management (PAM), command allowlist là tập quy tắc xác định những thao tác được phép thực hiện trong một phạm vi quyền đặc biệt. Chính sách này giúp biến yêu cầu “chỉ cấp quyền cần thiết” thành các hành động cụ thể mà quản trị viên hoặc tài khoản tự động hóa có thể sử dụng.
+In Privileged Access Management (PAM), a command allowlist is a set of rules defining which operations are permitted within a specific privilege scope. This policy turns the requirement of "granting only necessary privileges" into concrete actions that administrators or automation accounts can use.
 
-Một allowlist hữu ích không chỉ trả lời “có cho chạy chương trình này không?”. Nó còn phải trả lời:
+A useful allowlist does not merely answer "is this program allowed to run?". It must also answer:
 
-- Ai được chạy, với danh tính đặc quyền nào?
-- Chạy trên tài sản và môi trường nào?
-- Chạy đúng chương trình, thao tác và tập tham số nào?
-- Những đối tượng, đường dẫn hoặc dịch vụ nào được phép tác động?
-- Quyền có hiệu lực trong bao lâu, gắn với yêu cầu thay đổi nào?
-- Hệ thống có chặn được hành động hay chỉ ghi nhận để phân tích sau đó?
-- Khi thao tác bị từ chối hoặc lớp thực thi gặp lỗi, phiên truy cập sẽ tiếp tục như thế nào?
+- Who is allowed to run it, using which privileged identity?
+- On which assets and in which environments?
+- Running which exact program, operation, and parameter set?
+- Which target objects, paths, or services are permitted to be affected?
+- How long is the privilege valid, and to which change request is it tied?
+- Can the system block the action, or does it only record it for later analysis?
+- When an operation is denied or the execution layer fails, how does the access session proceed?
 
-Bài học này trình bày cách xây dựng allowlist có ràng buộc ngữ nghĩa, kết hợp với JIT/JEA, vault, giám sát phiên và command analytics. Trọng tâm là thiết kế quyền vận hành hẹp nhưng đủ dùng, thay vì chỉ lập danh sách tên lệnh.
+This lesson presents how to build allowlists with semantic constraints, combined with JIT/JEA, vaults, session monitoring, and command analytics. The focus is on designing narrow yet sufficient operational privileges, rather than merely listing command names.
 
-Sau bài học, người học có thể mô tả một thao tác đặc quyền thành hợp đồng kiểm soát, nhận diện các trường hợp cho phép quá rộng, thiết kế bộ kiểm thử và đọc bằng chứng để giải thích quyết định cho phép hoặc từ chối.
+After this lesson, learners can describe a privileged operation as a control contract, identify overly broad permissions, design test suites, and read evidence to explain allow or deny decisions.
 
-## 2. Phân biệt ba lớp kiểm soát
+## 2. Distinguishing three control layers
 
-### 2.1. Cho phép vào phiên chưa có nghĩa là cho phép mọi thao tác
+### 2.1. Allowing session entry does not mean allowing every operation
 
-Ví dụ, kỹ sư được cấp một phiên JIT tới máy chủ ứng dụng trong 15 phút. Việc PAM cho phép tạo phiên chỉ xác nhận người đó được truy cập trong khoảng thời gian đã duyệt. Nó chưa tự xác định người đó có được sửa cấu hình hệ điều hành, đọc credential hay dừng mọi dịch vụ trên máy chủ hay không.
+For example, an engineer is granted a 15-minute JIT session to an application server. PAM permitting session creation only confirms that the person is allowed to access within the approved timeframe. It does not by itself determine whether that person may modify OS configuration, read credentials, or stop every service on the server.
 
-Cần phân biệt ba lớp:
+Three layers must be distinguished:
 
-| Lớp | Câu hỏi chính | Ví dụ |
+| Layer | Key question | Example |
 | --- | --- | --- |
-| Quyền truy cập | Ai được vào đâu và vào lúc nào? | Nhóm vận hành được tạo phiên tới máy chủ ứng dụng trong cửa sổ bảo trì |
-| Quyền thao tác | Trong phiên đó được làm gì? | Chỉ xem trạng thái và khởi động lại một dịch vụ được chỉ định |
-| Phân tích hành vi | Chuỗi thao tác có bất thường hoặc sai mục đích không? | Liên tiếp yêu cầu những thao tác ngoài phạm vi ticket |
+| Access privilege | Who can access where and when? | Operations team can open a session to the application server during the maintenance window |
+| Operational privilege | What can be done inside that session? | Only check status and restart one designated service |
+| Behavioral analysis | Is the sequence of operations anomalous or outside intended purpose? | Repeatedly requesting operations outside ticket scope |
 
-JIT giới hạn thời gian tồn tại của quyền; JEA giới hạn phạm vi thao tác. Command allowlist có thể là một phần của cơ chế thực hiện JEA, nhưng hiệu lực phụ thuộc vào nơi chính sách được thực thi và những đường truy cập còn tồn tại.
+JIT limits how long privileges exist; JEA limits operational scope. A command allowlist can be part of a JEA enforcement mechanism, but its effectiveness depends on where policy is enforced and what other access paths remain.
 
-### 2.2. Allowlist thực thi và allowlist phân tích khác nhau
+### 2.2. Enforcement allowlists and analytical allowlists differ
 
-Một bộ phân tích log có thể gán nhãn “ngoài allowlist” cho một lệnh đã chạy. Đó là quyết định phân tích, không phải bằng chứng rằng lệnh đã bị chặn.
+A log analyzer may label a command that already ran as "outside allowlist." That is an analytical determination, not proof that the command was blocked.
 
-Trong bài học này, dùng hai khái niệm rõ ràng:
+In this lesson, two clear concepts are used:
 
-- **Allowlist thực thi:** được kiểm tra trước khi cấp khả năng thực hiện thao tác; quyết định có thể ngăn hành động.
-- **Allowlist phân tích:** dùng để phân loại các sự kiện quan sát được; giúp phát hiện, điều tra hoặc đề xuất điều chỉnh.
+- **Enforcement allowlist:** checked before granting the ability to perform an operation; the decision can prevent the action.
+- **Analytical allowlist:** used to classify observed events; aids detection, investigation, or recommending adjustments.
 
-Một gateway chỉ quan sát dòng nhập ở terminal có thể không nhìn thấy đầy đủ lời gọi API, tác vụ chạy nền hoặc đường truy cập trực tiếp tới máy chủ. Vì vậy, không suy ra rằng “không thấy lệnh cấm trong log” đồng nghĩa “không thể thực hiện hành động cấm”.
+A gateway that observes only terminal input may not fully see API calls, background tasks, or direct access paths to the server. Therefore, do not infer that "no forbidden command seen in logs" means "forbidden actions cannot be performed."
 
-### 2.3. Denylist bổ sung không thay thế allowlist
+### 2.3. Supplementary denylists do not replace allowlists
 
-Denylist liệt kê các hành động bị cấm. Allowlist bắt đầu từ tập hành động được phép và từ chối những trường hợp còn lại trong phạm vi mà nó kiểm soát.
+A denylist enumerates forbidden actions. An allowlist starts from the set of permitted actions and denies the remaining cases within the scope it controls.
 
-Một denylist có thể chặn vài chuỗi lệnh dễ nhận biết nhưng bỏ sót những cách biểu diễn tương đương. Ngược lại, allowlist quá rộng, chẳng hạn cho phép một shell hoặc một trình thông dịch với tham số tùy ý, có thể trao khả năng thực thi tổng quát dù chỉ có một dòng quy tắc.
+A denylist may block a few recognizable command strings while missing equivalent representations. Conversely, an overly broad allowlist—such as allowing a shell or interpreter with arbitrary arguments—can grant general-purpose execution capability even with a single rule line.
 
-Đơn vị đánh giá phù hợp là **khả năng thực hiện hành động**, không phải số lượng tên lệnh xuất hiện trong chính sách.
+The appropriate unit of evaluation is **action capability**, not the number of command names appearing in the policy.
 
-## 3. Mô hình một yêu cầu thực thi có thể kiểm soát
+## 3. Modeling a controllable execution request
 
-Có thể mô tả yêu cầu đặc quyền bằng bộ thông tin:
+A privileged request can be described with the following set of information:
 
 ```text
-Yêu cầu =
-  người gọi
-  + danh tính thực thi
-  + tài sản đích
-  + thao tác
-  + đối tượng tác động
-  + tham số
-  + môi trường thực thi
-  + phiên cấp quyền
-  + thời điểm
+Request =
+  caller
+  + execution identity
+  + target asset
+  + operation
+  + target object
+  + parameters
+  + execution environment
+  + authorization session
+  + timestamp
 ```
 
-Ví dụ, “khởi động lại dịch vụ” còn quá rộng. Một yêu cầu cụ thể hơn là:
+For example, "restart service" is still too broad. A more specific request is:
 
-> Kỹ sư thuộc nhóm vận hành ứng dụng, đã xác thực và có grant JIT còn hiệu lực, được yêu cầu thao tác restart đối với dịch vụ payment-api trên đúng máy chủ đã được phê duyệt trong môi trường staging.
+> An engineer in the application operations group, authenticated and holding an active JIT grant, requests the `restart` operation for the `payment-api` service on the exact approved server in the staging environment.
 
-Không được xem tên nhóm, mã ticket hoặc tên môi trường do người gọi gửi lên là dữ liệu đã đáng tin. Lớp thực thi phải lấy hoặc xác minh các giá trị đó từ nguồn quản lý danh tính, inventory và hệ thống phê duyệt phù hợp.
+Do not treat group names, ticket IDs, or environment names submitted by the caller as trusted data. The execution layer must retrieve or verify those values from authoritative identity management, inventory, and approval systems.
 
-Một mô hình quyết định ở mức thiết kế:
+A design-level decision model:
 
 ```text
-Cho phép khi:
-  danh tính hợp lệ
-  VÀ grant còn hiệu lực
-  VÀ tài sản nằm trong phạm vi grant
-  VÀ thao tác nằm trong policy
-  VÀ đối tượng tác động được phép
-  VÀ tham số đáp ứng ràng buộc
-  VÀ lớp thực thi đang hoạt động đúng hợp đồng
+Allow when:
+  identity is valid
+  AND grant is active
+  AND asset is within grant scope
+  AND operation is in policy
+  AND target object is permitted
+  AND parameters satisfy constraints
+  AND execution layer is operating per contract
 
-Các trường hợp còn lại: từ chối yêu cầu.
+All other cases: deny request.
 ```
 
-Đây là logic khái niệm, không phải cú pháp cấu hình của một sản phẩm PAM cụ thể.
+This is conceptual logic, not configuration syntax for a specific PAM product.
 
-## 4. Từ tên lệnh sang hợp đồng thao tác
+## 4. From command names to operation contracts
 
-### 4.1. Vì sao tên executable chưa đủ?
+### 4.1. Why executable name alone is insufficient
 
-Giả sử policy cho phép một công cụ quản lý dịch vụ. Nếu mọi tham số đều được chấp nhận, người dùng có thể tác động tới các dịch vụ không thuộc nhiệm vụ, hoặc sử dụng những chức năng khác của cùng công cụ.
+Suppose a policy allows a service management tool. If all parameters are accepted, a user can affect services outside their task, or use other functions of the same tool.
 
-Một chương trình còn có thể:
+A program can also:
 
-- Đọc cấu hình hoặc plugin từ vị trí người dùng kiểm soát.
-- Tải thư viện hoặc gọi chương trình con.
-- Mở editor, pager hoặc shell tương tác.
-- Nhận đường dẫn đầu ra và ghi vào vị trí nhạy cảm.
-- Kết nối mạng tới đích không thuộc phạm vi công việc.
-- Đọc dữ liệu từ file có nội dung thay đổi giữa lúc kiểm tra và lúc sử dụng.
+- Read configuration or plugins from a user-controlled location.
+- Load libraries or invoke child programs.
+- Open an editor, pager, or interactive shell.
+- Accept an output path and write to a sensitive location.
+- Make network connections to destinations outside work scope.
+- Read data from a file whose contents change between check time and use time.
 
-Vì vậy, “đã cho phép chương trình A” không tự chứng minh rằng “chỉ hành động B có thể xảy ra”.
+Thus, "allowed program A" does not by itself prove that "only action B can occur."
 
-### 4.2. Mẫu hợp đồng tối thiểu
+### 4.2. Minimal contract template
 
-| Thành phần | Ràng buộc cần mô tả | Lý do |
+| Component | Constraint to describe | Reason |
 | --- | --- | --- |
-| Người gọi | Nhóm, vai trò, điều kiện xác thực | Không trao thao tác cho mọi người có phiên |
-| Danh tính thực thi | Tài khoản đích có quyền tối thiểu | Giảm phạm vi ảnh hưởng nếu công cụ bị lạm dụng |
-| Tài sản | Định danh máy chủ hoặc tập tài sản có kiểm soát | Tránh mở rộng sang máy chủ khác cùng tên dịch vụ |
-| Thao tác | Giá trị hữu hạn như status, restart | Tránh biến thao tác thành chuỗi tùy ý |
-| Đối tượng | Dịch vụ hoặc tài nguyên đã phê duyệt | Giới hạn phạm vi nghiệp vụ |
-| Tham số | Kiểu dữ liệu, tập giá trị, giới hạn | Không để cờ tùy chọn mở thêm khả năng |
-| Môi trường | Cấu hình, thư mục làm việc, đường dẫn tin cậy | Giảm ảnh hưởng của môi trường người gọi |
-| Thời hạn | Grant JIT và cửa sổ thay đổi | Không để quyền tồn tại vô hạn |
-| Bằng chứng | Mã policy, phiên bản, quyết định, kết quả | Giải thích được hành động sau này |
+| Caller | Group, role, authentication conditions | Avoid granting the operation to everyone with a session |
+| Execution identity | Target account with least privilege | Reduce blast radius if the tool is abused |
+| Asset | Controlled server identifier or asset set | Avoid expanding to other servers with the same service name |
+| Operation | Finite values such as `status`, `restart` | Avoid turning the operation into an arbitrary string |
+| Target object | Approved service or resource | Limit business scope |
+| Parameters | Data types, value sets, bounds | Prevent optional flags from opening extra capabilities |
+| Environment | Configuration, working directory, trusted paths | Reduce influence of caller environment |
+| Duration | JIT grant and change window | Avoid indefinite privilege persistence |
+| Evidence | Policy ID, version, decision, outcome | Explain actions later |
 
-Tùy mô hình triển khai, lớp thực thi có thể là agent trên máy đích, endpoint giới hạn thao tác, wrapper đặc quyền hoặc dịch vụ điều phối. Cần đánh giá chính cơ chế đó, không mặc định mọi gateway đều có khả năng kiểm soát giống nhau.
+Depending on deployment model, the execution layer may be an endpoint agent, a constrained operation endpoint, a privileged wrapper, or an orchestration service. That specific mechanism must be evaluated directly; do not assume all gateways have the same control capabilities.
 
-### 4.3. Ưu tiên thao tác có cấu trúc khi nhiệm vụ cho phép
+### 4.3. Prefer structured operations when tasks permit
 
-Thay vì nhận một chuỗi lệnh tự do:
+Instead of accepting a free-form command string:
 
 ```text
 execute(command_text)
 ```
 
-có thể thiết kế giao diện hẹp:
+you can design a narrow interface:
 
 ```text
 restart_application_service(asset_id, service_id, grant_id)
 ```
 
-Dịch vụ thực thi tự ánh xạ `service_id` tới dịch vụ hợp lệ và tự dựng lời gọi hệ thống từ dữ liệu đã kiểm tra. Người gọi không được cung cấp tên executable, cờ tùy ý hoặc danh tính chạy thay.
+The execution service maps `service_id` itself to a valid service and constructs the system call from validated data. The caller cannot supply an executable name, arbitrary flags, or an alternate run-as identity.
 
-Cách này không làm mất nhu cầu bảo vệ mã nguồn, cấu hình và quyền của dịch vụ thực thi. Nó giảm số cách biểu diễn đầu vào và làm ranh giới kiểm soát dễ kiểm thử hơn.
+This approach does not eliminate the need to protect the execution service's source code, configuration, and privileges. It reduces input representations and makes control boundaries easier to test.
 
-## 5. Chuỗi lệnh, argv và ngữ nghĩa thực thi
+## 5. Command strings, argv, and execution semantics
 
-### 5.1. Không đồng nhất chuỗi hiển thị với yêu cầu thực tế
+### 5.1. Do not equate display strings with actual requests
 
-Một dòng chữ trong log có thể là:
+A line of text in a log can be:
 
-- Dữ liệu người dùng nhập.
-- Dòng do shell xử lý.
-- Biểu diễn lại của executable và các đối số.
-- Thông tin được suy từ một sự kiện tiến trình.
-- Chuỗi đã được cắt ngắn hoặc che dữ liệu nhạy cảm.
+- User-typed input.
+- A line processed by the shell.
+- A reconstruction of the executable and arguments.
+- Information inferred from a process event.
+- A string truncated or redacted for sensitive data.
 
-Những dữ liệu này có giá trị khác nhau. Không nên dùng một trường `command_text` duy nhất để vừa thực thi policy, vừa điều tra và khẳng định chính xác chương trình đã làm gì.
+These data forms have different value. Do not use a single `command_text` field to simultaneously enforce policy, investigate, and assert precisely what the program did.
 
-Nếu nền tảng cung cấp được dữ liệu có cấu trúc, nên tách các trường như executable, danh sách đối số, người gọi, tài khoản thực thi, tài sản, thư mục làm việc và nguồn quan sát. Đồng thời ghi rõ giới hạn: thiếu đối số, log bị cắt, thiếu sự kiện kết thúc hoặc không thấy tiến trình con.
+If the platform provides structured data, separate fields such as executable, argument list, caller, execution account, asset, working directory, and observation source. Also state limitations explicitly: missing arguments, truncated logs, missing exit events, or unobserved child processes.
 
-### 5.2. Shell tạo thêm một lớp diễn giải
+### 5.2. Shells add another layer of interpretation
 
-Chuỗi lệnh đưa qua shell có thể chứa cơ chế nối nhiều thao tác, chuyển hướng dữ liệu, mở rộng biến hoặc gọi lồng. Bộ kiểm tra chuỗi và shell có thể hiểu cùng đầu vào theo hai cách khác nhau.
+Command strings passed through a shell can contain mechanisms to chain multiple operations, redirect data, expand variables, or make nested calls. The string checker and the shell may interpret the same input in two different ways.
 
-Với một tác vụ đặc quyền hữu hạn, thiết kế thường dễ kiểm soát hơn khi:
+For a finite privileged task, designs are usually easier to control when they:
 
-1. Nhận một yêu cầu có cấu trúc.
-2. Kiểm tra từng trường theo kiểu dữ liệu và tập giá trị.
-3. Dựng danh sách đối số nội bộ.
-4. Gọi trực tiếp chương trình đích mà không yêu cầu shell diễn giải đầu vào của người dùng.
+1. Receive a structured request.
+2. Validate each field by data type and value set.
+3. Build the argument list internally.
+4. Invoke the target program directly without requiring a shell to interpret user input.
 
-Điều này chỉ loại bỏ một lớp diễn giải; chương trình đích vẫn có cú pháp tham số riêng và có thể gọi thêm thành phần khác. Vì vậy vẫn phải đánh giá hành vi của executable và những file nó sử dụng.
+This removes only one interpretation layer; the target program still has its own parameter syntax and may invoke additional components. Thus, the executable's behavior and the files it uses must still be evaluated.
 
-### 5.3. Tránh kiểm tra theo tiền tố
+### 5.3. Avoid prefix-based checks
 
-Quy tắc “chuỗi bắt đầu bằng tên lệnh được phép” thường không đủ. Tiền tố không nói lên những tham số phía sau, đối tượng bị tác động hoặc việc có thêm một thao tác khác trong cùng chuỗi.
+A rule stating "the string starts with an allowed command name" is usually insufficient. A prefix says nothing about subsequent parameters, affected objects, or whether another operation appears in the same string.
 
-Tương tự, wildcard quá rộng có thể cho phép những giá trị ngoài dự kiến. Regex chỉ hữu ích khi người thiết kế biết rõ ngữ pháp, quy tắc mã hóa, ranh giới toàn chuỗi và cách executor diễn giải dữ liệu.
+Similarly, overly broad wildcards can allow unexpected values. Regex is useful only when the designer clearly knows the grammar, encoding rules, full-string boundaries, and how the executor interprets the data.
 
-Đối với một thao tác chỉ chấp nhận hai hành động và một dịch vụ cố định, enum cùng ánh xạ tài nguyên thường dễ kiểm chứng hơn một biểu thức tổng quát.
+For an operation accepting only two actions and one fixed service, enums and resource mappings are usually easier to verify than a general-purpose expression.
 
-### 5.4. Chuẩn hóa phải theo loại dữ liệu
+### 5.4. Normalization must follow data type
 
-Chuẩn hóa không phải là chuyển toàn bộ đầu vào thành chữ thường rồi so sánh. Việc thay đổi chữ hoa, khoảng trắng, dấu phân cách hoặc ký tự có thể làm thay đổi ý nghĩa trên một số nền tảng.
+Normalization is not simply lowercasing all input and comparing. Changing case, whitespace, delimiters, or characters can change meaning on some platforms.
 
-Một quy trình phù hợp là:
+An appropriate workflow is:
 
-- Xác định trường nào là enum, số, định danh inventory hoặc đường dẫn.
-- Dùng quy tắc chuẩn hóa tương ứng với nền tảng và loại dữ liệu.
-- Từ chối đầu vào mơ hồ hoặc ngoài ngữ pháp được hỗ trợ.
-- Kiểm tra chính dữ liệu mà executor sẽ sử dụng.
-- Không sửa lại chuỗi sau khi đã phê duyệt theo cách có thể đổi nghĩa.
+- Identify which fields are enums, numbers, inventory identifiers, or paths.
+- Apply normalization rules appropriate to the platform and data type.
+- Reject ambiguous inputs or inputs outside the supported grammar.
+- Validate the exact data that the executor will use.
+- Do not modify a string after approval in a way that could alter meaning.
 
-Nếu bộ phân tích không xác định được yêu cầu thuộc trường hợp nào, không tự nới policy để “đoán đúng ý người dùng”.
+If the parser cannot determine which case a request belongs to, do not relax policy to "guess the user's intent."
 
-## 6. Đường dẫn và các đầu vào gián tiếp
+## 6. Paths and indirect inputs
 
-### 6.1. Đường dẫn tuyệt đối có ích nhưng chưa đủ
+### 6.1. Absolute paths help but are insufficient
 
-Chỉ định executable bằng đường dẫn tuyệt đối giúp giảm phụ thuộc vào cơ chế tìm chương trình. Tuy nhiên, cần kiểm tra thêm:
+Specifying an executable by absolute path reduces reliance on program lookup mechanisms. However, also check:
 
-- Người gọi có quyền thay thế executable không?
-- Những thư mục cha có thể bị sửa hay thay liên kết không?
-- File cấu hình, thư viện hoặc plugin được nạp từ đâu?
-- Thư mục làm việc có ảnh hưởng tới việc nạp tài nguyên không?
-- Chính chương trình được phép có thể chạy thêm mã tùy ý không?
+- Can the caller replace the executable?
+- Can parent directories be modified or have links replaced?
+- Where are configuration files, libraries, or plugins loaded from?
+- Does the working directory affect resource loading?
+- Can the allowed program itself run arbitrary code?
 
-Kiểm soát đường dẫn không thay thế việc bảo vệ chuỗi phụ thuộc thực thi.
+Path control does not replace protecting the execution dependency chain.
 
-### 6.2. File đầu vào có thể mang quyền hành động
+### 6.2. Input files can carry action authority
 
-Ví dụ, một wrapper chỉ chấp nhận đường dẫn file dưới thư mục được duyệt. Nếu nội dung file có thể điều khiển thêm thao tác, việc xác nhận đường dẫn chưa kiểm soát hết hành vi.
+For example, a wrapper accepts only file paths under an approved directory. If file contents can control further operations, validating the path does not fully control behavior.
 
-Cần phân biệt:
+Distinguish between:
 
-- **File dữ liệu:** được xử lý theo schema hẹp, không mang khả năng thực thi.
-- **File cấu hình:** có thể thay đổi đích, chức năng hoặc hành vi của công cụ.
-- **File mã hoặc plugin:** trực tiếp mở rộng khả năng chạy mã.
+- **Data files:** processed against a narrow schema, carrying no execution capability.
+- **Configuration files:** can alter targets, functions, or tool behavior.
+- **Code or plugin files:** directly extend code execution capability.
 
-Cho phép người dùng đưa một file cấu hình tùy ý vào công cụ đặc quyền có thể tạo phạm vi quyền rộng hơn nhiều so với thao tác ban đầu.
+Allowing a user to pass an arbitrary configuration file to a privileged tool can grant a much broader privilege scope than the original operation.
 
-### 6.3. Khoảng cách kiểm tra và sử dụng
+### 6.3. Check-to-use gap
 
-Nếu hệ thống kiểm tra một file rồi sau đó mở lại theo đường dẫn, tài nguyên có thể thay đổi trong khoảng thời gian giữa hai bước. Đây là vấn đề kiểm tra rồi mới sử dụng, thường gọi là TOCTOU.
+If a system validates a file and later reopens it by path, the resource can change in the interval between the two steps. This is the time-of-check to time-of-use problem, commonly called TOCTOU.
 
-Biện pháp cụ thể phụ thuộc hệ điều hành và giao diện lập trình, nhưng mục tiêu thiết kế nhất quán:
+Specific mitigations depend on the OS and programming interface, but design goals are consistent:
 
-- Giảm khả năng người gọi sửa tài nguyên đã kiểm tra.
-- Gắn việc xác minh với đúng đối tượng mà thao tác thực sự sử dụng.
-- Giới hạn quyền ghi vào đường dẫn và các thư mục liên quan.
-- Tránh xem việc lấy đường dẫn chuẩn một lần là bảo đảm vĩnh viễn.
-- Đánh giá cả thay đổi nội dung lẫn thay đổi đối tượng phía sau đường dẫn.
+- Reduce the caller's ability to modify the validated resource.
+- Bind verification to the exact object the operation actually uses.
+- Restrict write permissions on the path and related directories.
+- Avoid treating a single canonical path lookup as a permanent guarantee.
+- Assess both content changes and changes to the object behind the path.
 
-Nếu không chứng minh được ràng buộc đường dẫn an toàn cho một tác vụ, hãy xem xét giao diện dùng định danh tài nguyên đã quản lý thay vì nhận đường dẫn tự do.
+If safe path binding cannot be proven for a task, consider an interface using managed resource identifiers instead of accepting free-form paths.
 
-## 7. Thiết kế một policy minh họa
+## 7. Designing an illustrative policy
 
-### 7.1. Tình huống
+### 7.1. Scenario
 
-Nhóm AppOps cần xem trạng thái và khởi động lại dịch vụ payment-api trên một máy staging trong cửa sổ thay đổi. Họ không cần quyền quản trị tổng quát, không cần xem credential và không cần tác động tới dịch vụ khác.
+The AppOps team needs to view status and restart the `payment-api` service on a staging host during a change window. They do not need general administrative privileges, do not need to view credentials, and do not need to affect other services.
 
-Policy sau là **schema minh họa phục vụ thiết kế**, không phải cấu hình có thể nạp trực tiếp vào sản phẩm:
+The following policy is an **illustrative design schema**, not a configuration that can be loaded directly into a product:
 
 ```yaml
 policy_id: pam-appops-payment-service
@@ -283,168 +283,168 @@ failure:
   unrecognized_operation: deny
 ```
 
-Các cờ trong ví dụ diễn tả yêu cầu cần hiện thực, không tự tạo ra ràng buộc an toàn. Đội triển khai phải xác định cơ chế thực thi tương ứng và bằng chứng kiểm thử cho từng ràng buộc.
+The flags in the example express requirements to implement; they do not by themselves create security constraints. The implementation team must identify the corresponding enforcement mechanism and test evidence for each constraint.
 
-### 7.2. Nguồn dữ liệu và phân quyền của executor
+### 7.2. Data sources and executor privileges
 
-Executor cần ánh xạ `staging-app-17` và `payment-api` từ dữ liệu do tổ chức quản lý. Không sử dụng giá trị hiển thị do client tự khai để quyết định môi trường hoặc đích thực thi.
+The executor must map `staging-app-17` and `payment-api` from organization-managed data. Do not use client-declared display values to decide environment or execution target.
 
-Danh tính thực thi chỉ nên có quyền cần cho hai thao tác đã thiết kế. Nếu quyền hẹp cần một cơ chế trung gian, cơ chế đó phải bảo vệ được đầu vào, mã nguồn, cấu hình và đường gọi. Trường hợp nền tảng bắt buộc dùng danh tính có quyền rộng hơn, phải ghi nhận đó là rủi ro còn lại và kiểm soát chặt điểm thực thi.
+The execution identity should have only the privileges required for the two designed operations. If narrow privileges require an intermediary mechanism, that mechanism must protect inputs, source code, configuration, and call paths. Where a platform forces use of a broader identity, record that as residual risk and tightly control the execution point.
 
-Vault có thể giữ credential của danh tính đặc quyền, nhưng việc lưu trong vault không tự giới hạn hành động sau khi credential được sử dụng. Nếu người dùng nhận được credential có thể dùng trực tiếp ngoài executor, khả năng đi vòng allowlist phải được đánh giá riêng.
+A vault can hold credentials for privileged identities, but vault storage does not automatically limit actions after a credential is used. If a user receives a credential that can be used directly outside the executor, allowlist bypass must be assessed separately.
 
-### 7.3. Luồng thực thi khái niệm
+### 7.3. Conceptual execution flow
 
 ```text
-Người dùng yêu cầu restart payment-api
+User requests restart of payment-api
         |
         v
-Xác thực danh tính + lấy grant đã duyệt
+Authenticate identity + fetch approved grant
         |
         v
-Kiểm tra tài sản, thao tác, đối tượng, thời hạn
+Check asset, operation, target object, validity period
         |
-        +-- không hợp lệ --> từ chối + ghi quyết định
-        |
-        v
-Executor tạo lời gọi nội bộ đã ràng buộc
+        +-- invalid --> deny + record decision
         |
         v
-Thực thi bằng danh tính được quản lý
+Executor constructs constrained internal call
         |
         v
-Ghi kết quả + liên kết session/grant/policy
+Execute using managed identity
+        |
+        v
+Record outcome + link session/grant/policy
 ```
 
-Không chuyển sang một đường chạy rộng hơn chỉ vì executor không nhận diện thao tác. Yêu cầu mới phải đi qua quy trình bổ sung hoặc ngoại lệ có phê duyệt.
+Do not fall back to a broader execution path just because the executor does not recognize an operation. New requirements must go through an addition workflow or an approved exception.
 
-### 7.4. Thu hồi có hai phạm vi khác nhau
+### 7.4. Revocation has two distinct scopes
 
-Grant hết hạn có thể chặn yêu cầu mới, nhưng chưa chắc dừng được công việc đã được khởi tạo trước đó. Nếu một thao tác tạo tiến trình hoặc tác vụ dài, cần quy định:
+Grant expiration can block new requests, but may not stop work initiated earlier. If an operation spawns a process or long-running task, specify:
 
-- Thời điểm kiểm tra quyền: khi nhận yêu cầu, khi bắt đầu, và tại những điểm nào khác.
-- Tác vụ có được tiếp tục sau khi grant hết hạn không.
-- Cơ chế hủy hoặc kết thúc tác vụ có được hỗ trợ không.
-- Hành động nào cần dừng mềm để tránh gây lỗi dịch vụ.
-- Ai được quyết định tiếp tục một tác vụ đang ảnh hưởng tới vận hành.
+- When permissions are checked: on request receipt, at start, and at what other points.
+- Whether tasks may continue after the grant expires.
+- Whether task cancellation or termination mechanisms are supported.
+- Which actions require graceful stopping to avoid service errors.
+- Who is authorized to decide whether to continue an operationally impactful task.
 
-Không tuyên bố “thu hồi quyền tức thì” nếu hệ thống chỉ ngăn phiên hoặc yêu cầu mới.
+Do not claim "instant privilege revocation" if the system only blocks new sessions or requests.
 
-## 8. Kiểm thử chính sách bằng tình huống có kết quả mong đợi
+## 8. Testing policy with expected-outcome scenarios
 
-Bộ kiểm thử cần gồm trường hợp hợp lệ, trường hợp bị từ chối và lỗi của chính lớp thực thi. Mục tiêu là kiểm chứng ranh giới quyền; không cần chạy thử trên tài sản sản xuất để chứng minh thiết kế ban đầu.
+Test suites must include allowed cases, denied cases, and failures of the execution layer itself. The goal is to verify privilege boundaries; testing on production assets is not needed to prove initial design.
 
-### 8.1. Ma trận kiểm thử cho tình huống AppOps
+### 8.1. Test matrix for the AppOps scenario
 
-| Mã | Điều kiện hoặc yêu cầu | Kết quả mong đợi | Bằng chứng |
+| ID | Condition or request | Expected outcome | Evidence |
 | --- | --- | --- | --- |
-| A01 | Đúng người, grant còn hạn, xem trạng thái đúng dịch vụ | Cho phép | Policy v4, grant, sự kiện bắt đầu và kết quả |
-| A02 | Đúng người, grant còn hạn, restart đúng dịch vụ | Cho phép | Đúng tài sản, đúng thao tác, kết quả thực thi |
-| D01 | Cùng người nhưng yêu cầu dịch vụ khác | Từ chối trước thực thi | Lý do đối tượng ngoài phạm vi |
-| D02 | Đúng dịch vụ nhưng tài sản production | Từ chối trước thực thi | Tài sản ngoài grant hoặc policy |
-| D03 | Grant hết hạn trước lúc bắt đầu thao tác | Từ chối | Thời điểm kiểm tra và thời điểm hết hạn |
-| D04 | Gửi thêm tham số không có trong hợp đồng | Từ chối | Lỗi schema hoặc tham số ngoài phạm vi |
-| D05 | Cung cấp executable hoặc tài khoản chạy thay | Từ chối | Trường đầu vào không được hỗ trợ |
-| D06 | Gửi chuỗi raw command thay cho thao tác có cấu trúc | Từ chối | Yêu cầu không thuộc giao diện được cấp |
-| D07 | Người dùng không thuộc nhóm được phê duyệt | Từ chối | Kết quả xác minh danh tính hoặc grant |
-| F01 | Không đọc được policy có hiệu lực | Từ chối theo hợp đồng | Sự kiện lỗi policy, không có hành động đích |
-| F02 | Kênh thực thi bị đứt sau khi bắt đầu | Trạng thái không xác định cho tới khi đối soát | Liên kết yêu cầu và bằng chứng từ đích |
-| F03 | Đường truy cập trực tiếp tồn tại ngoài executor | Ghi nhận lỗ hổng phạm vi kiểm soát | Kết quả kiểm tra đường truy cập và quyền thực tế |
+| A01 | Correct user, active grant, check status on correct service | Allow | Policy v4, grant, start and outcome events |
+| A02 | Correct user, active grant, restart correct service | Allow | Correct asset, correct operation, execution outcome |
+| D01 | Same user requesting a different service | Deny before execution | Reason: target object out of scope |
+| D02 | Correct service but production asset | Deny before execution | Asset outside grant or policy |
+| D03 | Grant expired before operation starts | Deny | Check timestamp and expiration timestamp |
+| D04 | Extra parameter sent not in contract | Deny | Schema error or out-of-scope parameter |
+| D05 | Alternate executable or run-as account supplied | Deny | Unsupported input field |
+| D06 | Raw command string sent instead of structured operation | Deny | Request does not match granted interface |
+| D07 | User not in approved group | Deny | Identity or grant verification result |
+| F01 | Unable to read effective policy | Deny per contract | Policy error event, no target action |
+| F02 | Execution channel disconnects after start | Unknown state until reconciled | Request link and target evidence |
+| F03 | Direct access path exists outside executor | Record control-scope gap | Access path and actual privilege test result |
 
-Dòng F03 không thể được giải quyết chỉ bằng cách thêm một regex. Nó đòi hỏi xử lý đường truy cập hoặc quyền có thể vượt qua điểm thực thi.
+Row F03 cannot be resolved merely by adding a regex. It requires addressing the access paths or privileges that can bypass the execution point.
 
-### 8.2. Kiểm thử biến thể đầu vào
+### 8.2. Testing input variants
 
-Với những trường hợp có tham số, cần xem xét:
+For parameterized cases, examine:
 
-- Giá trị rỗng, quá dài hoặc sai kiểu.
-- Giá trị gần giống định danh được phép.
-- Trường trùng lặp trong giao thức đầu vào.
-- Ký tự điều khiển hoặc ký tự không thuộc schema.
-- Mã hóa hoặc cách biểu diễn khiến bộ kiểm tra và executor hiểu khác nhau.
-- Tham số hợp lệ riêng lẻ nhưng không hợp lệ khi kết hợp.
-- Mất dữ liệu do log cắt ngắn hoặc do bước chuẩn hóa.
-- Thay đổi tài nguyên sau khi yêu cầu đã được kiểm tra.
+- Empty, oversized, or wrong-type values.
+- Values similar to allowed identifiers.
+- Duplicate fields in the input protocol.
+- Control characters or non-schema characters.
+- Encodings or representations where the checker and executor interpret differently.
+- Parameters valid individually but invalid in combination.
+- Data loss due to log truncation or normalization steps.
+- Resource changes after the request was checked.
 
-Kết quả mong đợi phải rõ. “Không thấy lỗi” chưa đủ; một trường hợp bị từ chối cần có bằng chứng rằng thao tác không được gửi tới đích trong phạm vi có thể quan sát.
+Expected outcomes must be explicit. "No error seen" is insufficient; a denied case needs evidence that the operation was not dispatched to the target within observable scope.
 
-### 8.3. Kiểm thử quyền của các thành phần
+### 8.3. Testing component privileges
 
-Ngoài request, cần kiểm tra các giả định triển khai:
+Beyond requests, verify deployment assumptions:
 
-- Người dùng có sửa được wrapper hoặc policy không?
-- Executor có nạp cấu hình từ thư mục người gọi ghi được không?
-- Danh tính thực thi có quyền không liên quan tới nhiệm vụ không?
-- Có tài khoản dùng chung làm mất khả năng truy vết người thực sự thao tác không?
-- Phiên không đi qua PAM còn hoạt động không?
-- Thu hồi grant có chặn được yêu cầu mới như thiết kế không?
-- Cập nhật policy có làm các node thực thi dùng phiên bản khác nhau không?
+- Can users modify the wrapper or policy?
+- Does the executor load configuration from directories writable by callers?
+- Does the execution identity hold privileges unrelated to the task?
+- Are there shared accounts that lose traceability of the actual actor?
+- Do sessions bypassing PAM still work?
+- Does revoking a grant block new requests as designed?
+- Do policy updates leave execution nodes on different versions?
 
-Một policy được viết hẹp nhưng có thể bị người gọi sửa lại không tạo ra ranh giới quyền đáng tin.
+A narrowly written policy that callers can modify does not establish a trustworthy privilege boundary.
 
-## 9. Command analytics hỗ trợ vận hành allowlist
+## 9. Command analytics supporting allowlist operations
 
-### 9.1. Quan sát để tìm nhu cầu, không tự động hợp thức hóa hành vi
+### 9.1. Observe to find needs, do not automatically legitimize behavior
 
-Ở giai đoạn thiết kế, command analytics giúp tìm các thao tác thường dùng, tham số biến thiên và những bước thực sự cần quyền đặc biệt.
+At the design stage, command analytics helps discover frequently used operations, varying parameters, and steps that genuinely require elevated privileges.
 
-Tuy nhiên:
+However:
 
-- Thao tác xuất hiện thường xuyên có thể là thói quen cấp quyền quá rộng.
-- Thao tác hiếm gặp có thể là nhiệm vụ phục hồi hợp lệ.
-- Một hành động thành công không đồng nghĩa đã được phê duyệt.
-- Một hành động bị từ chối không đồng nghĩa người dùng có ý đồ xấu.
+- Frequent operations may reflect a habit of overly broad privilege grants.
+- Rare operations may be legitimate recovery tasks.
+- A successful action does not mean it was approved.
+- A denied action does not mean the user had malicious intent.
 
-Vì vậy, dữ liệu quan sát là đầu vào để chủ dịch vụ và chủ quyền phê duyệt, không phải căn cứ tự động thêm lệnh vào allowlist.
+Therefore, observational data is input for service owners and privilege owners to approve, not grounds to automatically add commands to the allowlist.
 
-### 9.2. Chuyển log thành ứng viên thao tác
+### 9.2. Turning logs into operation candidates
 
-Một quy trình xây dựng ứng viên:
+A workflow for building candidates:
 
-1. Chọn tập phiên có nguồn gốc và mục đích công việc rõ.
-2. Nhóm theo loại công việc, tài sản và danh tính thực thi.
-3. Tách thao tác thực sự cần quyền cao khỏi các bước có thể chạy bằng quyền thường.
-4. Nhận diện executable, đối số và tài nguyên có liên quan nếu dữ liệu quan sát cho phép.
-5. Đề xuất giao diện thao tác hẹp cùng điều kiện JIT.
-6. Nhờ chủ dịch vụ xác nhận nhu cầu và tác động.
-7. Kiểm thử trước khi chuyển từ quan sát sang thực thi.
+1. Select sessions with clear provenance and work purpose.
+2. Group by work type, asset, and execution identity.
+3. Separate operations genuinely requiring high privilege from steps runnable with standard privilege.
+4. Identify relevant executables, arguments, and resources if observation data allows.
+5. Propose a narrow operation interface with JIT conditions.
+6. Have the service owner confirm business need and impact.
+7. Test before moving from observation to enforcement.
 
-Không rút gọn mọi khác biệt tham số thành wildcard. Một tham số thay đổi có thể đại diện cho tài nguyên ngoài phạm vi, đường dẫn cấu hình khác hoặc hành vi hoàn toàn khác.
+Do not collapse every parameter difference into a wildcard. A varying parameter may represent an out-of-scope resource, a different configuration path, or completely different behavior.
 
-### 9.3. Các chỉ số có ý nghĩa
+### 9.3. Meaningful metrics
 
-| Chỉ số | Cách đọc | Điểm cần tránh |
+| Metric | Interpretation | Pitfall to avoid |
 | --- | --- | --- |
-| Tỷ lệ từ chối trên yêu cầu đã đánh giá | Cho biết mức ma sát và nhu cầu xem xét | Không tự kết luận tỷ lệ cao là tấn công |
-| Yêu cầu hợp lệ bị từ chối đã xác minh | Cho thấy policy hoặc dữ liệu cấp quyền chưa đủ | Không mở rộng quyền chỉ từ phàn nàn chưa đối soát |
-| Số yêu cầu dùng ngoại lệ | Cho thấy phần việc chưa được chuẩn hóa | Không để ngoại lệ trở thành quyền thường trực |
-| Thời gian xử lý ngoại lệ | Đo khả năng hỗ trợ vận hành | Không giảm thời gian bằng cách bỏ phê duyệt cần thiết |
-| Độ phủ sự kiện | Cho biết bao nhiêu yêu cầu có quyết định và kết quả liên kết được | Không coi thiếu log là không có hành động |
-| Tỷ lệ phiên bản policy không khớp | Phát hiện node chưa đồng bộ | Không gộp mọi node thành một phiên bản giả định |
+| Denial rate over evaluated requests | Indicates friction and review needs | Do not automatically conclude a high rate is an attack |
+| Verified legitimate requests denied | Indicates policy or provisioning data is insufficient | Do not broaden privileges solely from unverified complaints |
+| Number of exception requests | Shows unstandardized work | Do not let exceptions become permanent privileges |
+| Exception handling time | Measures operational support capability | Do not reduce time by skipping required approvals |
+| Event coverage | Shows how many requests have linked decisions and outcomes | Do not treat missing logs as absence of action |
+| Policy version mismatch rate | Detects unsynchronized nodes | Do not lump all nodes under an assumed single version |
 
-Mẫu số phải được định nghĩa. Ví dụ, “tỷ lệ từ chối 5%” cần nói rõ tính trên yêu cầu đã vào executor hay trên tất cả hoạt động đặc quyền quan sát được. Hai con số này phản ánh hai phạm vi khác nhau.
+The denominator must be defined. For example, a "5% denial rate" must specify whether it is over requests entering the executor or over all observed privileged activity. Those two numbers reflect two different scopes.
 
-### 9.4. Phân biệt vi phạm policy và tín hiệu bất thường
+### 9.4. Distinguishing policy violations from anomaly signals
 
-Một thao tác đúng allowlist vẫn có thể bất thường: lặp lại quá nhiều lần, xảy ra trên tập tài sản khác thường hoặc không phù hợp với diễn biến ticket.
+An operation compliant with the allowlist can still be anomalous: repeated excessively, occurring on an unusual set of assets, or inconsistent with ticket progression.
 
-Ngược lại, một thao tác ngoài allowlist có thể là nhu cầu vận hành mới. Quyết định cho phép và điểm bất thường không nên bị trộn thành một trường duy nhất.
+Conversely, an operation outside the allowlist may be a new operational need. Allow decisions and anomaly scores should not be merged into a single field.
 
-Có thể giữ riêng:
+They can be kept separate:
 
 ```text
 policy_decision = ALLOW | DENY | ERROR
 execution_state = NOT_STARTED | STARTED | SUCCEEDED | FAILED | UNKNOWN
-analytics_assessment = thông tin đánh giá hành vi theo ngữ cảnh
+analytics_assessment = contextual behavioral assessment information
 ```
 
-Một trạng thái thực thi thành công chỉ cho biết executor báo hoàn thành theo tiêu chí của nó. Nếu nghiệp vụ yêu cầu dịch vụ phải hồi phục, cần kiểm tra sức khỏe dịch vụ bằng cơ chế phù hợp; không suy ra điều đó chỉ từ việc chương trình trả mã thành công.
+A `SUCCEEDED` execution state only indicates the executor reported completion per its criteria. If business requirements demand the service recover, verify service health through an appropriate mechanism; do not infer it solely from the program returning a success code.
 
-## 10. Bằng chứng audit và bảo vệ dữ liệu
+## 10. Audit evidence and data protection
 
-### 10.1. Ghi đủ để giải thích quyết định
+### 10.1. Record enough to explain decisions
 
-Mẫu sự kiện quyết định dưới đây dùng dữ liệu giả:
+The sample decision event below uses synthetic data:
 
 ```json
 {
@@ -467,114 +467,114 @@ Mẫu sự kiện quyết định dưới đây dùng dữ liệu giả:
 }
 ```
 
-Sự kiện kết quả nên liên kết bằng `request_id`, bổ sung thời điểm bắt đầu/kết thúc và trạng thái thực thi. Đối với hành động bị từ chối, trạng thái tương ứng là chưa bắt đầu trong đường thực thi được kiểm soát.
+Outcome events should link via `request_id`, adding start/end timestamps and execution state. For denied actions, the corresponding state is not started within the controlled execution path.
 
-Nếu có mất kết nối, không ghi thành công hoặc thất bại dựa trên suy đoán. Dùng trạng thái chưa xác định và đối soát với nguồn đích trước khi quyết định retry; thao tác có thể đã thực hiện dù client không nhận được phản hồi.
+If disconnection occurs, do not record success or failure based on guesswork. Use an unknown state and reconcile with the target source before deciding to retry; the operation may have executed even though the client received no response.
 
-### 10.2. Không đưa secret vào đối số và log
+### 10.2. Keep secrets out of arguments and logs
 
-Đối số, đầu ra phiên và nội dung lỗi có thể chứa mật khẩu, token hoặc dữ liệu nhạy cảm. Một allowlist không khiến dữ liệu đó an toàn để ghi log.
+Arguments, session output, and error messages may contain passwords, tokens, or sensitive data. An allowlist does not make that data safe to log.
 
-Cần thiết kế kênh cung cấp credential phù hợp với nền tảng và công cụ, tránh đưa bí mật vào command line khi có lựa chọn được hỗ trợ tốt hơn. Vault và danh tính được quản lý giúp giảm việc con người trực tiếp nhìn thấy credential, nhưng vẫn cần kiểm soát cách executor sử dụng và ghi nhận chúng.
+Design credential delivery channels suited to the platform and tools, avoiding secrets on the command line when better-supported options exist. Vaults and managed identities reduce direct human visibility of credentials, but how the executor uses and records them still requires control.
 
-Nên ghi định danh tham chiếu thay cho secret. Chỉ ghi đối số cần cho mục đích điều tra; bảo vệ log và bản ghi phiên bằng quyền truy cập, thời hạn lưu và cơ chế phát hiện sửa đổi phù hợp với yêu cầu tổ chức.
+Record reference identifiers instead of secrets. Log only arguments needed for investigation; protect logs and session records with access controls, retention periods, and tamper-detection mechanisms aligned with organizational requirements.
 
-Việc che dữ liệu phải được đánh giá trên cả luồng sự kiện, bản ghi phiên, đầu ra và thông báo lỗi. Không coi che một trường duy nhất là đã loại bỏ toàn bộ nguy cơ lộ bí mật.
+Redaction must be evaluated across event streams, session recordings, output, and error messages. Do not treat redacting a single field as eliminating all secret exposure risk.
 
-### 10.3. Liên kết mà vẫn ghi rõ giới hạn
+### 10.3. Correlate while stating limitations explicitly
 
-Bằng chứng tốt cho phép trả lời:
+Good evidence enables answering:
 
-- Ai yêu cầu thao tác và ai phê duyệt quyền?
-- Quyền áp dụng cho tài sản, tài nguyên và thời gian nào?
-- Node thực thi đã dùng phiên bản policy nào?
-- Vì sao yêu cầu được phép hoặc bị từ chối?
-- Thao tác có bắt đầu không và kết quả quan sát được là gì?
-- Có mất dữ liệu hoặc đường truy cập không nằm trong phạm vi quan sát không?
+- Who requested the operation and who approved the privilege?
+- To which asset, resource, and timeframe did the privilege apply?
+- Which policy version did the execution node use?
+- Why was the request allowed or denied?
+- Did the operation start and what outcome was observed?
+- Were there data losses or access paths outside observation scope?
 
-Bản ghi terminal, sự kiện tiến trình và log của executor có thể bổ sung cho nhau. Không cần giả định một nguồn duy nhất luôn phản ánh đầy đủ mọi hành động.
+Terminal records, process events, and executor logs can complement one another. Do not assume a single source always reflects every action completely.
 
-## 11. Vòng đời thay đổi policy
+## 11. Policy change lifecycle
 
-### 11.1. Từ nhu cầu đến policy có hiệu lực
+### 11.1. From need to active policy
 
-Một thay đổi allowlist nên có:
+An allowlist change should include:
 
-1. Mục đích nghiệp vụ và người sở hữu.
-2. Đối tượng được cấp quyền và danh tính thực thi.
-3. Tập tài sản, thao tác, tài nguyên và tham số.
-4. Ràng buộc JIT, điều kiện phê duyệt và thời hạn.
-5. Các giả định về điểm thực thi và những đường truy cập khác.
-6. Bộ kiểm thử cho phép, từ chối và lỗi.
-7. Kế hoạch triển khai, quan sát và hoàn tác.
-8. Thời điểm rà soát hoặc hết hiệu lực nếu là quyền tạm thời.
+1. Business purpose and owner.
+2. Authorized subjects and execution identity.
+3. Asset set, operations, resources, and parameters.
+4. JIT constraints, approval conditions, and duration.
+5. Assumptions about execution point and alternative access paths.
+6. Test suite for allow, deny, and failure cases.
+7. Rollout, observation, and rollback plan.
+8. Review date or expiration if temporary privilege.
 
-Khi cập nhật, cần biết node nào đã nhận phiên bản mới. Việc sửa một policy trung tâm không chứng minh mọi executor đã áp dụng ngay lập tức.
+When updating, know which nodes have received the new version. Editing a central policy does not prove every executor applied it immediately.
 
-### 11.2. Triển khai có phạm vi
+### 11.2. Scoped rollout
 
-Có thể bắt đầu với một nhóm người dùng và một tập tài sản thử nghiệm có đại diện. Chế độ chỉ quan sát giúp thu thập dữ liệu nhưng không cung cấp cùng mức ngăn chặn như chế độ thực thi.
+You can start with a representative pilot user group and test asset set. Observation-only mode helps collect data but does not provide the same prevention level as enforcement mode.
 
-Trước khi mở rộng, đánh giá yêu cầu hợp lệ bị từ chối, độ phủ log, khả năng hỗ trợ vận hành và tính nhất quán của policy trên các node. Không đặt mục tiêu số lượng quy tắc lớn; ưu tiên ranh giới quyền rõ và có bằng chứng.
+Before expanding, evaluate legitimate requests denied, log coverage, operational support readiness, and policy consistency across nodes. Do not target a large rule count; prioritize clear privilege boundaries backed by evidence.
 
-### 11.3. Hoàn tác cũng phải có phạm vi quyền
+### 11.3. Rollback must also have privilege scope
 
-Hoàn tác về phiên bản cũ có thể khôi phục cả quyền rộng đã bị loại bỏ. Vì vậy, cần xác định phiên bản được phép hoàn tác và người chịu trách nhiệm cho quyết định đó.
+Rolling back to an older version can restore broad privileges that were previously removed. Therefore, define which versions are permitted for rollback and who is accountable for that decision.
 
-Khi policy mới gây sự cố, hướng xử lý có thể là dừng mở rộng, thu hẹp phạm vi thí điểm hoặc dùng ngoại lệ đã phê duyệt cho tác vụ cụ thể. Không mặc định đổi toàn bộ hệ thống sang cho phép mọi lệnh.
+When a new policy causes an incident, options include halting expansion, narrowing the pilot scope, or using an approved exception for the specific task. Do not default to switching the entire system to allow all commands.
 
-### 11.4. Ngoại lệ và break-glass
+### 11.4. Exceptions and break-glass
 
-Ngoại lệ cần chỉ rõ chủ thể, tài sản, tác vụ, lý do, người phê duyệt và thời điểm kết thúc. Tùy mức độ khẩn cấp, tổ chức có thể dùng quy trình break-glass riêng với điều kiện xác thực, giám sát và rà soát sau sự kiện.
+Exceptions need to specify subject, asset, task, reason, approver, and end time. Depending on urgency, organizations may use a dedicated break-glass workflow with authentication conditions, monitoring, and post-event review.
 
-Break-glass là một tuyến quyền được quản lý, không phải lỗi thực thi khiến hệ thống tự mở quyền. Sau khi sử dụng, cần thu hồi quyền tạm, kiểm tra credential liên quan theo chính sách và xem xét nhu cầu có nên trở thành một thao tác chuẩn hay không.
+Break-glass is a managed privilege route, not an execution failure causing the system to open privileges automatically. After use, revoke temporary privileges, review related credentials per policy, and evaluate whether the need should become a standard operation.
 
-## 12. Những sai lầm thiết kế thường gặp
+## 12. Common design mistakes
 
-| Sai lầm | Hệ quả | Hướng điều chỉnh |
+| Mistake | Consequence | Corrective direction |
 | --- | --- | --- |
-| Cho phép tên executable cùng mọi đối số | Quyền thực tế rộng hơn nhiệm vụ | Giới hạn thao tác, tham số và tài nguyên |
-| Coi chuỗi terminal là toàn bộ sự thật | Bỏ sót hành động ngoài terminal hoặc thiếu dữ liệu | Kết hợp nguồn quan sát, ghi rõ độ phủ |
-| Nhận raw command rồi kiểm tra tiền tố | Bộ kiểm tra không nắm ngữ nghĩa thực thi | Dùng giao diện có cấu trúc khi phù hợp |
-| Cho phép trình thông dịch tổng quát để xử lý một việc nhỏ | Mở khả năng chạy hành động tùy ý | Cung cấp thao tác hẹp bằng executor được quản lý |
-| Đường dẫn đúng nhưng file hoặc thư mục cha sửa được | Đối tượng được thực thi có thể bị thay đổi | Bảo vệ chuỗi phụ thuộc và ràng buộc đối tượng |
-| Chỉ kiểm tra grant khi tạo phiên | Yêu cầu mới có thể tiếp tục sau khi quyền thay đổi | Xác định điểm kiểm tra và cơ chế thu hồi |
-| Tự thêm mọi lệnh thường thấy vào allowlist | Hợp thức hóa quyền hoặc hành vi không cần thiết | Đối chiếu nhu cầu và chủ sở hữu |
-| Xem thiếu log là không có hoạt động | Tạo cảm giác kiểm soát sai | Theo dõi độ phủ và trạng thái chưa xác định |
-| Ghi toàn bộ đối số để phục vụ audit | Có thể làm lộ secret | Giảm dữ liệu nhạy cảm và bảo vệ bằng chứng |
-| Cho phép mọi thao tác khi policy lỗi | Sự cố kiểm soát biến thành cấp quyền rộng | Định nghĩa xử lý lỗi và tuyến khẩn cấp riêng |
+| Allowing an executable name with all arguments | Effective privilege is broader than the task | Restrict operations, parameters, and resources |
+| Treating terminal strings as the whole truth | Misses non-terminal actions or incomplete data | Combine observation sources, state coverage explicitly |
+| Accepting raw commands and checking prefixes | Checker misses execution semantics | Use structured interfaces when appropriate |
+| Allowing a general-purpose interpreter for a small task | Opens ability to run arbitrary actions | Provide narrow operations via a managed executor |
+| Path is correct but file or parent directory is writable | Executed object can be altered | Protect dependency chain and bind target objects |
+| Checking grant only at session creation | New requests can continue after privileges change | Define check points and revocation mechanisms |
+| Auto-adding every frequent command to the allowlist | Legitimizes unnecessary privileges or behaviors | Reconcile business need and owners |
+| Treating missing logs as no activity | Creates false sense of control | Monitor coverage and unknown states |
+| Logging all arguments for audit | Can expose secrets | Minimize sensitive data and protect evidence |
+| Allowing all operations when policy fails | Control failures turn into broad privilege grants | Define failure handling and separate emergency paths |
 
-## 13. Bài tập thực hành
+## 13. Practical exercise
 
-### Đề bài
+### Prompt
 
-Một nhóm vận hành có quyền dùng công cụ quản lý dịch vụ với tham số tùy ý. Trong tháng vừa qua, log chủ yếu ghi nhận xem trạng thái và restart hai dịch vụ ứng dụng. Nhóm đề xuất allowlist toàn bộ công cụ để “không ảnh hưởng vận hành”.
+An operations team has permission to use a service management tool with arbitrary arguments. Over the past month, logs primarily recorded status checks and restarts of two application services. The team proposes allowlisting the entire tool so as "not to impact operations."
 
-Hãy thiết kế lại phạm vi quyền với các điều kiện:
+Redesign the privilege scope with these conditions:
 
-- Môi trường staging và production có phê duyệt riêng.
-- Chỉ hai dịch vụ ứng dụng nằm trong phạm vi.
-- Quyền được cấp theo thời gian và nhiệm vụ cụ thể.
-- Người dùng không nhận credential của danh tính thực thi.
-- Log phải phân biệt quyết định cấp quyền và kết quả thao tác.
-- Nhu cầu ngoài policy đi qua ngoại lệ có thời hạn.
+- Staging and production environments have separate approvals.
+- Only two application services are in scope.
+- Privileges are granted by time and specific task.
+- Users do not receive the execution identity's credentials.
+- Logs must distinguish privilege decisions from operation outcomes.
+- Out-of-policy needs go through time-bounded exceptions.
 
-### Sản phẩm cần tạo
+### Deliverables
 
-1. Một bảng hợp đồng thao tác gồm người gọi, tài sản, hành động, tài nguyên và điều kiện.
-2. Một policy khái niệm không dùng wildcard cho tài nguyên hoặc tham số.
-3. Ít nhất ba trường hợp cho phép, năm trường hợp từ chối và hai trường hợp lỗi.
-4. Một mẫu sự kiện quyết định và một mẫu sự kiện kết quả đã loại bỏ secret.
-5. Một giải thích về đường truy cập nào có thể vượt điểm thực thi và cách kiểm chứng.
+1. An operation contract table listing caller, asset, action, resource, and conditions.
+2. A conceptual policy using no wildcards for resources or parameters.
+3. At least three allow cases, five deny cases, and two failure cases.
+4. One sample decision event and one sample outcome event with secrets removed.
+5. An explanation of which access paths could bypass the execution point and how to verify.
 
-### Gợi ý tự đánh giá
+### Self-assessment guide
 
-Thiết kế đạt mục tiêu khi có thể giải thích vì sao một yêu cầu cụ thể được phép, vì sao yêu cầu gần giống bị từ chối và bằng chứng nào cho thấy điều đó. Nếu câu trả lời vẫn chỉ là “vì tên công cụ nằm trong danh sách”, phạm vi kiểm soát chưa được mô tả đủ.
+The design meets its objective when you can explain why a specific request is allowed, why a similar request is denied, and what evidence demonstrates this. If the answer is still just "because the tool name is on the list," the control scope is not adequately described.
 
-Đặc biệt, hãy kiểm tra ba tình huống: cùng dịch vụ nhưng sai môi trường; cùng người dùng nhưng grant hết hạn; và công cụ đúng nhưng nhận file cấu hình do người dùng tự cung cấp. Mỗi tình huống phải có quyết định rõ ràng cùng cơ chế thực thi tương ứng.
+In particular, examine three scenarios: same service but wrong environment; same user but expired grant; and right tool but accepting a user-supplied configuration file. Each scenario must have a clear decision and corresponding enforcement mechanism.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Command allowlist có giá trị khi chuyển quyền đặc biệt thành những thao tác cụ thể, có ngữ cảnh và có thể giải thích bằng bằng chứng. Tên lệnh chỉ là một phần của yêu cầu; tham số, tài nguyên, danh tính thực thi, môi trường và thời hạn cùng quyết định phạm vi quyền thực tế.
+A command allowlist is valuable when it turns special privileges into concrete, contextualized operations explainable with evidence. The command name is only one part of a request; parameters, resources, execution identity, environment, and duration together determine actual privilege scope.
 
-Trong PAM, kết hợp allowlist với JIT/JEA, quản lý credential, bảo vệ executor và giám sát giúp thu hẹp khả năng thao tác ngoài nhiệm vụ. Command analytics hỗ trợ nhận diện nhu cầu và sai lệch, còn điểm thực thi chịu trách nhiệm ngăn hành động ngoài phạm vi đã cấp.
+In PAM, combining allowlists with JIT/JEA, credential management, executor protection, and monitoring narrows the ability to perform out-of-scope operations. Command analytics helps identify needs and deviations, while the enforcement point is responsible for preventing out-of-scope actions.

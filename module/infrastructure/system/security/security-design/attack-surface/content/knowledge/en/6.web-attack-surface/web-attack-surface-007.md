@@ -1,221 +1,221 @@
 # Path parameter
 
-Trong một ứng dụng web, URL không chỉ cho biết người dùng đang mở trang nào. Một phần của đường dẫn có thể xác định tài nguyên hoặc hành động mà máy chủ cần xử lý. Ví dụ, trong đường dẫn /api/invoices/INV-2048, đoạn INV-2048 là tham số đường dẫn dùng để xác định hóa đơn. Tương tự, /users/42, /teams/blue/projects/roadmap hoặc /files/report.pdf đều có thể chứa giá trị do client lựa chọn.
+In a web application, a URL does more than indicate which page a user is opening. Part of the path can identify the resource or action the server needs to process. For example, in `/api/invoices/INV-2048`, the segment `INV-2048` is a path parameter identifying an invoice. Similarly, `/users/42`, `/teams/blue/projects/roadmap`, or `/files/report.pdf` can all contain client-selected values.
 
-**Path parameter (tham số đường dẫn)** là một phần biến đổi của URL path được router hoặc ứng dụng trích xuất để xác định tài nguyên, nhóm tài nguyên hoặc ngữ cảnh xử lý. Giá trị này thường đến từ yêu cầu của client nên phải được xem là dữ liệu không đáng tin cậy. Cách ứng dụng phân tích, chuẩn hóa, tra cứu và sử dụng path parameter có thể tạo ra điểm vào quan trọng trong bề mặt tấn công web.
+A **path parameter** is a variable segment of a URL path extracted by a router or application to identify a resource, resource group, or processing context. Because this value comes from the client's request, it must be treated as untrusted input. How an application parses, normalizes, looks up, and uses path parameters can create significant entry points in the web attack surface.
 
-Quản lý path parameter đòi hỏi nhiều lớp kiểm soát: xác định đúng route, xác thực định dạng, kiểm tra quyền trên tài nguyên, bảo vệ ranh giới tenant, xử lý đường dẫn an toàn và tránh đưa giá trị thô vào các thành phần nhạy cảm như truy vấn cơ sở dữ liệu, hệ thống tệp hoặc lệnh hệ điều hành.
+Managing path parameters requires multiple layers of control: accurate route matching, format validation, resource-level authorization, tenant boundary enforcement, safe path handling, and avoiding passing raw values into sensitive sinks such as database queries, filesystems, or OS commands.
 
-## 1. Cấu trúc URL và vị trí của path parameter
+## 1. URL structure and placement of path parameters
 
-Một URL có thể gồm scheme, host, port, path, query string và fragment. Path parameter nằm trong phần path và thường được router nhận diện theo mẫu route.
+A URL can consist of scheme, host, port, path, query string, and fragment. Path parameters reside in the path portion and are typically matched by the router according to a route pattern.
 
-Ví dụ:
+Example:
 
 ~~~text
 https://shop.example.com/api/orders/ORD-2048/items/3?view=summary
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Scheme là https.
-- Host là shop.example.com.
-- Path là /api/orders/ORD-2048/items/3.
-- Query parameter là view=summary.
-- ORD-2048 và 3 là các path parameter nếu route được khai báo tương ứng.
+- The scheme is `https`.
+- The host is `shop.example.com`.
+- The path is `/api/orders/ORD-2048/items/3`.
+- The query parameter is `view=summary`.
+- `ORD-2048` and `3` are path parameters if the route is declared accordingly.
 
-Một route có thể được biểu diễn như /api/orders/{order_id}/items/{item_id}. Router ánh xạ yêu cầu thực tế vào route này rồi cung cấp giá trị order_id và item_id cho handler.
+A route might be expressed as `/api/orders/{order_id}/items/{item_id}`. The router maps the concrete request to this route and passes `order_id` and `item_id` values to the handler.
 
-Path parameter khác query parameter ở vị trí và cách ứng dụng thường sử dụng:
+Path parameters differ from query parameters in placement and typical usage:
 
-| Loại | Ví dụ | Công dụng thường gặp |
+| Type | Example | Common usage |
 |---|---|---|
-| Path parameter | /users/42 | Xác định một tài nguyên cụ thể |
-| Query parameter | /users?role=admin | Lọc, sắp xếp hoặc điều chỉnh cách truy vấn |
-| Header | Accept-Language: vi | Truyền metadata hoặc tùy chọn cho request |
-| Request body | JSON chứa thông tin cập nhật | Gửi dữ liệu tạo mới hoặc thay đổi tài nguyên |
+| Path parameter | `/users/42` | Identify a specific resource |
+| Query parameter | `/users?role=admin` | Filter, sort, or adjust query behavior |
+| Header | `Accept-Language: vi` | Pass metadata or request preferences |
+| Request body | JSON containing update fields | Send data to create or modify a resource |
 
-Tên gọi không quyết định độ tin cậy. Dù giá trị nằm trong path, query, header hay body, client vẫn có thể tự thay đổi nó. Path parameter không phải bằng chứng về danh tính hoặc quyền truy cập.
+Location does not determine trust. Whether a value sits in the path, query, header, or body, the client can alter it. A path parameter is never proof of identity or access permission.
 
-## 2. Các loại path parameter thường gặp
+## 2. Common types of path parameters
 
-Path parameter có thể biểu diễn nhiều loại dữ liệu. Mỗi loại dẫn đến yêu cầu xác minh khác nhau:
+Path parameters can represent many types of data. Each type leads to different verification requirements:
 
-| Loại giá trị | Ví dụ route | Điều cần kiểm soát |
+| Value type | Route example | Controls required |
 |---|---|---|
-| Định danh tài nguyên | /invoices/{invoice_id} | Định dạng ID, quyền trên đúng đối tượng |
-| Định danh tenant | /tenants/{tenant_id}/users | Membership và quyền trong tenant |
-| Slug hoặc tên thân thiện | /articles/{slug} | Chuẩn hóa, ký tự hợp lệ, xử lý trùng tên |
-| Phân cấp tài nguyên | /teams/{team_id}/projects/{project_id} | Quan hệ cha-con và quyền trên từng cấp |
-| Phiên bản API | /v2/customers/{id} | Chính sách hỗ trợ và kiểm soát phiên bản |
-| Tên tệp | /downloads/{filename} | Ngăn truy cập vượt thư mục và kiểm soát loại tệp |
-| Ngày hoặc khoảng thời gian | /reports/{year}/{month} | Kiểm tra miền giá trị và giới hạn tài nguyên |
-| Ngôn ngữ hoặc khu vực | /vi/products/{slug} | Danh sách giá trị được hỗ trợ |
-| Hành động hoặc trạng thái | /jobs/{id}/cancel | Kiểm tra phương thức, trạng thái và quyền thực hiện |
+| Resource identifier | `/invoices/{invoice_id}` | ID format, permission on the exact object |
+| Tenant identifier | `/tenants/{tenant_id}/users` | Membership and permissions within the tenant |
+| Slug or friendly name | `/articles/{slug}` | Normalization, allowed characters, collision handling |
+| Resource hierarchy | `/teams/{team_id}/projects/{project_id}` | Parent-child relationship and permissions at each level |
+| API version | `/v2/customers/{id}` | Support policy and version control |
+| Filename | `/downloads/{filename}` | Prevent directory traversal and restrict file types |
+| Date or time range | `/reports/{year}/{month}` | Value range checks and resource limits |
+| Language or locale | `/vi/products/{slug}` | List of supported values |
+| Action or state | `/jobs/{id}/cancel` | Method, state, and execution permission checks |
 
-Không nên dùng một quy tắc xác thực chung cho mọi loại parameter. UUID, số nguyên, slug, tên tệp và ngày tháng có cấu trúc khác nhau; cần xác định kiểu dữ liệu và giới hạn phù hợp với từng route.
+Do not apply one generic validation rule to every parameter type. UUIDs, integers, slugs, filenames, and dates have distinct structures; define data types and bounds tailored to each route.
 
-## 3. Path parameter tạo ra bề mặt tấn công như thế nào?
+## 3. How path parameters create attack surface
 
-Mỗi path parameter là một điểm đầu vào. Giá trị của nó có thể ảnh hưởng đến:
+Every path parameter is an input point. Its value can affect:
 
-- Route hoặc handler được chọn.
-- Bản ghi được đọc, sửa hoặc xóa.
-- Tenant hoặc workspace được truy cập.
-- Đường dẫn tệp mà máy chủ mở.
-- Truy vấn cơ sở dữ liệu hoặc thao tác tìm kiếm.
-- Dịch vụ nội bộ mà ứng dụng gọi.
-- Khóa cache và nội dung được trả về.
-- Tài nguyên tính toán cần thiết để xử lý request.
+- Which route or handler is selected.
+- Which record is read, modified, or deleted.
+- Which tenant or workspace is accessed.
+- Which file path the server opens.
+- Which database queries or search operations run.
+- Which internal services the application invokes.
+- Cache keys and returned content.
+- Compute resources required to handle the request.
 
-Ví dụ, /api/accounts/{account_id}/statements/{statement_id} có hai tham số. Ứng dụng cần xác minh tài khoản thuộc phạm vi người dùng được phép truy cập và sao kê thực sự thuộc tài khoản đó. Nếu chỉ kiểm tra statement_id tồn tại, người dùng có thể thay ID để yêu cầu một sao kê khác.
+For example, `/api/accounts/{account_id}/statements/{statement_id}` has two parameters. The application must verify that the account falls within the user's authorized scope and that the statement actually belongs to that account. Checking only that `statement_id` exists allows a user to swap IDs to request another statement.
 
-Path parameter cũng có thể đi qua nhiều thành phần: CDN, reverse proxy, WAF, API gateway, router, middleware, handler và thư viện xử lý dữ liệu. Nếu các thành phần diễn giải đường dẫn khác nhau, kiểm soát ở lớp trước có thể không khớp với cách lớp sau xử lý.
+Path parameters can also pass through multiple components: CDN, reverse proxy, WAF, API gateway, router, middleware, handler, and data-processing libraries. If components interpret paths differently, controls at an earlier layer may not align with how a downstream layer processes them.
 
-## 4. Rủi ro phổ biến liên quan đến path parameter
+## 4. Common risks associated with path parameters
 
-### 4.1. Truy cập đối tượng không đúng quyền (IDOR / BOLA)
+### 4.1. Insecure direct object reference (IDOR / BOLA)
 
-Insecure Direct Object Reference (IDOR) và Broken Object Level Authorization (BOLA) xảy ra khi ứng dụng cho phép người dùng thao tác với một đối tượng chỉ bằng cách cung cấp định danh, mà không kiểm tra đầy đủ quyền trên đối tượng đó.
+Insecure Direct Object Reference (IDOR) and Broken Object Level Authorization (BOLA) occur when an application lets users operate on an object merely by supplying an identifier, without adequately verifying permissions on that object.
 
-Ví dụ, người dùng A đăng nhập và xem hóa đơn qua /api/invoices/1001. Nếu đổi thành /api/invoices/1002 và máy chủ trả hóa đơn của người dùng B, API đã thiếu kiểm tra quyền ở cấp đối tượng.
+For instance, user A logs in and views an invoice at `/api/invoices/1001`. If changing it to `/api/invoices/1002` causes the server to return user B's invoice, the API lacks object-level authorization.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- ID khó đoán không thay thế kiểm soát truy cập.
-- Xác thực thành công không đồng nghĩa được truy cập mọi đối tượng.
-- Kiểm tra quyền ở giao diện không bảo vệ API khi client gọi trực tiếp.
-- Cần xác minh quan hệ giữa đối tượng, chủ sở hữu, tenant và actor ở phía máy chủ.
-- Cần áp dụng cho đọc, cập nhật, xóa, tải xuống, export và hành động phụ.
+- Unguessable IDs do not replace access controls.
+- Successful authentication does not grant access to every object.
+- UI permission checks do not protect APIs when clients call them directly.
+- Relationships among object, owner, tenant, and actor must be verified server-side.
+- Checks must apply to read, update, delete, download, export, and auxiliary actions.
 
 ### 4.2. Path traversal
 
-Path traversal xảy ra khi giá trị path parameter được dùng để tạo đường dẫn tệp mà không giới hạn đúng thư mục cho phép. Kẻ tấn công có thể tìm cách đưa thành phần biểu diễn thư mục cha hoặc các biến thể mã hóa vào tên tệp để ứng dụng truy cập ra ngoài vùng dự kiến.
+Path traversal occurs when a path parameter is used to construct a file path without properly confining it to an allowed directory. An attacker may attempt to introduce parent-directory sequences or encoded variants into a filename to make the application access locations outside the intended area.
 
-Ví dụ route /download/{filename} có thể gặp rủi ro nếu handler nối trực tiếp filename vào thư mục lưu trữ. Các dạng đường dẫn chứa ../, dấu phân cách được mã hóa hoặc nhiều lớp mã hóa có thể làm sai lệch cách kiểm tra nếu các lớp xử lý không thống nhất.
+For example, a route `/download/{filename}` can be risky if the handler concatenates `filename` directly onto a storage directory. Paths containing `../`, encoded separators, or multiple encoding layers can bypass naive checks if processing layers disagree.
 
-Biện pháp chính:
+Primary defenses:
 
-- Không coi tên tệp do client gửi là đường dẫn tin cậy.
-- Ưu tiên ánh xạ ID tệp sang khóa lưu trữ do máy chủ quản lý.
-- Nếu buộc phải nhận tên, giới hạn ký tự và định dạng theo nghiệp vụ.
-- Chuẩn hóa đường dẫn theo một quy tắc nhất quán trước khi kiểm tra.
-- Sau khi phân giải đường dẫn, xác minh kết quả vẫn nằm trong thư mục gốc được phép.
-- Không dựa riêng vào việc loại bỏ chuỗi ../; cần kiểm tra đường dẫn cuối cùng.
-- Tài khoản tiến trình chỉ nên có quyền đọc/ghi trong vùng cần thiết.
+- Never treat client-supplied filenames as trusted paths.
+- Prefer mapping file IDs to server-managed storage keys.
+- If accepting names is unavoidable, restrict characters and format per business rules.
+- Normalize paths under one consistent rule before checking.
+- After resolving the final path, verify it remains inside the permitted root directory.
+- Do not rely solely on stripping `../`; verify the final resolved path.
+- Process accounts should have read/write permissions limited to required directories only.
 
-### 4.3. Sai khác trong giải mã và chuẩn hóa đường dẫn
+### 4.3. Discrepancies in path decoding and normalization
 
-URL có thể chứa percent-encoding, dấu phân cách, ký tự Unicode và các thành phần đường dẫn đặc biệt. Reverse proxy, WAF, router và framework có thể giải mã hoặc chuẩn hóa ở các thời điểm khác nhau.
+URLs can contain percent-encoding, separators, Unicode characters, and special path segments. Reverse proxies, WAFs, routers, and frameworks may decode or normalize at different stages.
 
-Rủi ro xuất hiện khi một lớp kiểm tra chuỗi ở dạng này nhưng lớp sau diễn giải thành dạng khác. Ví dụ, bộ lọc kiểm tra chuỗi trước khi giải mã trong khi router giải mã sau đó; hoặc một thành phần giải mã hai lần còn thành phần khác chỉ giải mã một lần.
+Risk arises when one layer inspects a string in one form while a downstream layer interprets it in another. For instance, a filter inspects the string before decoding while the router decodes afterward; or one component decodes twice while another decodes once.
 
-Các trường hợp cần xem xét:
+Cases to review:
 
-- Ký tự / và \ cùng cách xử lý trên từng nền tảng.
-- Dấu chấm và các segment biểu diễn thư mục hiện tại hoặc thư mục cha.
-- Percent-encoding và dữ liệu được mã hóa nhiều lần.
-- Ký tự Unicode tương đương hoặc dạng chuẩn hóa khác nhau.
-- Chữ hoa/chữ thường trong route và tên tài nguyên.
-- Dấu / ở cuối, dấu phân cách lặp và segment rỗng.
-- Quy tắc xử lý dấu chấm phẩy hoặc ký tự đặc biệt của framework.
+- `/` and `\` characters and platform-specific handling.
+- Dots and segments representing current or parent directories.
+- Percent-encoding and multi-layered encoding.
+- Equivalent Unicode characters or differing normalization forms.
+- Case sensitivity in routes and resource names.
+- Trailing `/`, repeated separators, and empty segments.
+- Framework rules for semicolons or special characters.
 
-Ứng dụng cần thống nhất cách phân tích path giữa proxy, gateway và backend. Không nên dựa vào một regex đơn lẻ để thay thế việc chuẩn hóa và xác minh theo quy tắc của framework.
+Applications must standardize path parsing across proxies, gateways, and backends. Do not rely on a single regex to replace framework-consistent normalization and verification.
 
-### 4.4. Injection tại nơi sử dụng parameter
+### 4.4. Injection at parameter usage sinks
 
-Path parameter thường được chuyển đến truy vấn dữ liệu, câu lệnh tìm kiếm, hệ thống tệp, template hoặc công cụ hệ điều hành. Nếu ghép chuỗi trực tiếp vào một biểu thức hoặc lệnh, dữ liệu có thể bị diễn giải như cú pháp thay vì giá trị.
+Path parameters are frequently passed to data queries, search expressions, filesystems, templates, or OS tools. Concatenating them directly into expressions or commands allows input to be interpreted as syntax rather than data.
 
-Ví dụ về nơi cần rà soát:
+Examples of sinks to review:
 
-- Truy vấn SQL hoặc truy vấn NoSQL được tạo bằng nối chuỗi.
-- Bộ lọc tìm kiếm hoặc biểu thức regular expression.
-- Lệnh shell hoặc tiến trình con.
-- Đường dẫn tệp và tên archive.
-- Template engine hoặc bộ phân tích biểu thức.
-- Truy vấn tới dịch vụ khác được tạo từ URL hoặc tên host.
+- SQL or NoSQL queries built via string concatenation.
+- Search filters or regular expressions.
+- Shell commands or subprocesses.
+- File paths and archive entry names.
+- Template engines or expression evaluators.
+- Calls to downstream services built from URLs or hostnames.
 
-Biện pháp:
+Mitigations:
 
-- Dùng prepared statement hoặc API truy vấn có tham số.
-- Chọn trường và toán tử từ danh sách cho phép thay vì nhận cú pháp tùy ý.
-- Tránh đưa parameter trực tiếp vào shell; dùng API thư viện chuyên dụng.
-- Giới hạn độ dài và tập ký tự theo kiểu dữ liệu.
-- Tách dữ liệu khỏi cú pháp và kiểm tra đầu ra ở đúng lớp tiêu thụ.
+- Use prepared statements or parameterized query APIs.
+- Select fields and operators from allowlists rather than accepting arbitrary syntax.
+- Avoid passing parameters directly to shells; use dedicated library APIs.
+- Limit length and character sets according to data type.
+- Separate data from syntax and enforce output controls at the consuming layer.
 
-Xác thực đầu vào không thay thế cơ chế an toàn tại sink. Một giá trị hợp lệ về định dạng vẫn có thể cần được truyền bằng API có tham số.
+Input validation does not replace safety at the sink. A syntactically valid value may still require parameterized APIs downstream.
 
-### 4.5. Route confusion và truy cập nhầm handler
+### 4.5. Route confusion and wrong handler invocation
 
-Một ứng dụng có thể khai báo nhiều route gần giống nhau, route tĩnh và route động, hoặc route có mức ưu tiên khác nhau. Nếu thứ tự khớp route không rõ ràng, một path parameter có thể khiến request đi vào handler ngoài dự kiến.
+An application may declare similar routes, static and dynamic routes, or routes with differing precedence. If route matching order is ambiguous, a path parameter may cause a request to hit an unintended handler.
 
-Ví dụ, route /admin/{section} có thể cạnh tranh với /admin/users tùy cách framework sắp xếp route. Một số proxy và framework cũng có quy tắc khác nhau với dấu gạch chéo, segment rỗng hoặc phần mở rộng.
+For example, `/admin/{section}` might compete with `/admin/users` depending on how the framework orders routes. Proxies and frameworks may also differ on trailing slashes, empty segments, or file extensions.
 
-Nên:
+Recommendations:
 
-- Khai báo route tĩnh và route động rõ ràng.
-- Dùng constraint theo kiểu dữ liệu cho parameter.
-- Kiểm tra thứ tự và mức ưu tiên route.
-- Đối chiếu route ở gateway với route backend.
-- Trả lỗi nhất quán khi route không hợp lệ.
-- Kiểm thử các trường hợp trùng, lồng nhau và gần giống nhau.
+- Declare static and dynamic routes explicitly.
+- Apply data-type constraints to parameters.
+- Verify route ordering and precedence.
+- Reconcile gateway routes against backend routes.
+- Return consistent errors for invalid routes.
+- Test overlapping, nested, and lookalike routes.
 
-### 4.6. Lạm dụng tài nguyên và từ chối dịch vụ
+### 4.6. Resource abuse and denial of service
 
-Parameter có thể điều khiển độ lớn hoặc chi phí của thao tác. Ví dụ, một route nhận năm, tháng, ID nhóm hoặc tên báo cáo có thể kích hoạt truy vấn rất lớn, tìm kiếm tốn tài nguyên hoặc xử lý biểu thức phức tạp.
+Parameters can control the scale or cost of an operation. For example, a route accepting year, month, group ID, or report name can trigger massive queries, expensive searches, or complex expression evaluation.
 
-Các biện pháp cần cân nhắc:
+Controls to consider:
 
-- Giới hạn độ dài và miền giá trị của parameter.
-- Giới hạn số lượng kết quả, thời gian truy vấn và kích thước phản hồi.
-- Dùng pagination có giới hạn tối đa.
-- Đặt timeout và quota cho thao tác tốn tài nguyên.
-- Tránh regex có thể gây backtracking quá mức.
-- Theo dõi tần suất lỗi và request tốn tài nguyên theo route.
+- Bound parameter lengths and value ranges.
+- Cap result counts, query execution times, and response sizes.
+- Use bounded pagination.
+- Enforce timeouts and quotas on expensive operations.
+- Avoid regexes prone to catastrophic backtracking.
+- Monitor error rates and expensive requests per route.
 
-### 4.7. Rò rỉ qua cache và xử lý đa tenant
+### 4.7. Cache leakage and multi-tenant handling
 
-Nếu cache key được tạo từ path nhưng bỏ qua tenant, danh tính hoặc quyền, ứng dụng có thể trả dữ liệu của người dùng hoặc tenant khác. Nguy cơ tăng khi nhiều khách hàng dùng chung một endpoint và cùng một ID hoặc slug.
+If a cache key is built from the path while omitting tenant, identity, or permissions, the application may serve another user's or tenant's data. Risk increases when multiple customers share an endpoint and use identical IDs or slugs.
 
-Cache phải được thiết kế theo phạm vi dữ liệu. Cần xác minh quyền trước khi trả dữ liệu nhạy cảm từ cache, đưa các chiều phân tách cần thiết vào cache key và tránh lưu phản hồi cá nhân hóa trong cache dùng chung nếu không có chính sách phù hợp.
+Caching must respect data scope. Verify permissions before returning sensitive cached data, include required isolation dimensions in cache keys, and avoid storing personalized responses in shared caches without explicit policy.
 
-## 5. Xác thực và chuẩn hóa path parameter
+## 5. Validating and normalizing path parameters
 
-Xác thực parameter cần thực hiện sớm, theo quy tắc cụ thể của route và kiểu dữ liệu.
+Parameter validation should occur early according to route-specific rules and data types.
 
-### 5.1. Kiểm tra kiểu dữ liệu
+### 5.1. Data type validation
 
-Ví dụ:
+Examples:
 
-- ID số nguyên phải nằm trong miền giá trị được hỗ trợ.
-- UUID phải đúng cấu trúc mà ứng dụng sử dụng.
-- Slug chỉ nên chứa tập ký tự đã quy định.
-- Mã khu vực hoặc ngôn ngữ phải thuộc danh sách được hỗ trợ.
-- Ngày tháng phải hợp lệ theo định dạng và lịch được chọn.
-- Tên tệp cần tuân thủ chính sách tên và phần mở rộng của nghiệp vụ.
+- Integer IDs must fall within supported bounds.
+- UUIDs must conform to the structure used by the application.
+- Slugs should contain only the designated character set.
+- Locale or language codes must belong to the supported list.
+- Dates must be valid per chosen format and calendar rules.
+- Filenames must obey business naming and extension policies.
 
-Không nên chỉ kiểm tra rằng parameter không rỗng. Cần kiểm tra độ dài tối đa, tập ký tự, kiểu, miền giá trị và quan hệ với tài nguyên khác.
+Do not merely check that a parameter is non-empty. Validate maximum length, character set, type, value bounds, and relationships to other resources.
 
-### 5.2. Chuẩn hóa nhất quán
+### 5.2. Consistent normalization
 
-Chuẩn hóa giúp các thành phần diễn giải cùng một giá trị theo một cách. Quy trình nên xác định rõ:
+Normalization ensures components interpret a value identically. Define clearly:
 
-1. Thành phần nào chịu trách nhiệm phân tích URL.
-2. Khi nào percent-decoding được thực hiện.
-3. Quy tắc Unicode và chữ hoa/chữ thường.
-4. Cách xử lý dấu phân cách, segment rỗng và dấu / cuối.
-5. Dạng chuẩn được truyền cho các lớp sau.
-6. Cách từ chối đầu vào mơ hồ hoặc không hợp lệ.
+1. Which component is responsible for URL parsing.
+2. When percent-decoding occurs.
+3. Unicode and case-sensitivity rules.
+4. Handling of separators, empty segments, and trailing `/`.
+5. The canonical form passed to downstream layers.
+6. How ambiguous or invalid inputs are rejected.
 
-Tránh giải mã lặp lại hoặc chuẩn hóa khác nhau giữa proxy và ứng dụng. Nếu một giá trị không thể được diễn giải duy nhất theo quy tắc đã định, nên từ chối thay vì đoán ý định.
+Avoid repeated decoding or conflicting normalization between proxies and applications. If a value cannot be interpreted unambiguously under defined rules, reject it rather than guessing intent.
 
-### 5.3. Ràng buộc ở router
+### 5.3. Router constraints
 
-Nhiều framework hỗ trợ route constraint hoặc kiểu parameter. Dùng chúng để giới hạn giá trị ngay tại route, ví dụ ID UUID hoặc số nguyên. Tuy nhiên, route constraint chỉ xác nhận hình dạng dữ liệu; nó không chứng minh actor có quyền truy cập tài nguyên.
+Many frameworks support route constraints or parameter types. Use them to constrain values at the router level, such as UUIDs or integer IDs. However, route constraints verify only data shape; they do not prove the actor is authorized to access the resource.
 
-### 5.4. Ví dụ kiểm tra parameter
+### 5.4. Parameter check example
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ~~~text
 route: GET /api/invoices/{invoice_id}
@@ -238,58 +238,58 @@ if not authorize(user, "invoice:read", invoice):
 return invoice
 ~~~
 
-Ví dụ cho thấy việc phân tích ID, giới hạn truy vấn theo tenant và kiểm tra quyền là các bước riêng biệt. Ứng dụng có thể chọn cách trả 403 hoặc 404 theo chính sách chống dò tìm tài nguyên, nhưng phải giữ hành vi nhất quán và tránh làm lộ dữ liệu.
+This example shows ID parsing, tenant-scoped lookup, and authorization as distinct steps. Applications may choose to return 403 or 404 per anti-enumeration policy, while keeping behavior consistent and avoiding data disclosure.
 
-## 6. Kiểm soát quyền trên tài nguyên được xác định bằng path
+## 6. Controlling permissions on path-identified resources
 
-Path parameter thường chọn một tài nguyên. Vì vậy, kiểm soát truy cập cần gắn với đối tượng cụ thể thay vì chỉ kiểm tra vai trò chung.
+Path parameters usually select a specific resource. Therefore, access control must bind to the exact object rather than checking only a generic role.
 
-Với mỗi request, backend nên xác định:
+For every request, the backend should determine:
 
-- Danh tính đã được xác thực là ai?
-- Tenant hoặc workspace đang hoạt động là gì?
-- Parameter xác định tài nguyên nào?
-- Tài nguyên có thuộc tenant hoặc phạm vi của actor không?
-- Actor có quyền thực hiện đúng hành động trên tài nguyên đó không?
-- Trạng thái tài nguyên có cho phép hành động tại thời điểm này không?
+- Who is the authenticated identity?
+- What is the active tenant or workspace?
+- Which resource does the parameter select?
+- Does the resource belong to the actor's tenant or scope?
+- Does the actor have permission to perform the exact action on that resource?
+- Does the resource's state allow the action right now?
 
-Ví dụ, quyền invoice:read không nhất thiết cho phép invoice:delete. Quyền xem một dự án cũng không tự động cho phép xem mọi dự án con hoặc mọi tệp gắn với dự án.
+For instance, `invoice:read` does not necessarily grant `invoice:delete`. Permission to view a project does not automatically grant permission to view every sub-project or attached file.
 
-Với route phân cấp như /teams/{team_id}/projects/{project_id}, cần xác minh project thực sự thuộc team được chỉ ra. Không chỉ kiểm tra riêng lẻ rằng cả hai ID đều tồn tại.
+For hierarchical routes like `/teams/{team_id}/projects/{project_id}`, verify that the project actually belongs to the specified team. Do not check merely that both IDs exist independently.
 
-### 6.1. Không dùng ID bí mật làm cơ chế phân quyền
+### 6.1. Do not use secret IDs as authorization
 
-UUID, mã ngẫu nhiên hoặc slug khó đoán có thể giảm khả năng đoán tài nguyên nhưng không thay thế authorization. ID có thể bị lộ qua log, liên kết, email, lịch sử trình duyệt, referrer hoặc dữ liệu chia sẻ.
+UUIDs, random codes, or hard-to-guess slugs reduce guessability but do not replace authorization. IDs can leak via logs, links, emails, browser history, referrers, or shared data.
 
-### 6.2. Kiểm tra cả thao tác phụ
+### 6.2. Check auxiliary operations too
 
-Không chỉ endpoint đọc chính cần kiểm tra quyền. Các route tải tệp, xem trước, export, đếm số lượng, autocomplete, lịch sử, phiên bản và hành động hàng loạt đều có thể làm lộ hoặc thay đổi dữ liệu.
+Not only primary read endpoints require permission checks. File downloads, previews, exports, counts, autocomplete, history, version endpoints, and bulk actions can all leak or mutate data.
 
-## 7. Xử lý path parameter khi truy cập hệ thống tệp
+## 7. Handling path parameters in filesystem access
 
-Route chứa tên tệp hoặc đường dẫn là trường hợp cần thận trọng vì quy tắc đường dẫn khác nhau giữa hệ điều hành, thư viện và filesystem.
+Routes containing filenames or paths require extra caution because path semantics differ across operating systems, libraries, and filesystems.
 
-Thiết kế ưu tiên:
+Preferred design:
 
-- Client gửi một file ID ổn định.
-- Backend tra cứu metadata tệp và quyền của actor.
-- Backend lấy storage key do máy chủ quản lý.
-- Storage layer chỉ truy cập vùng được cấu hình.
-- Tệp được trả về sau khi xác minh quyền và loại nội dung.
+- Client submits a stable file ID.
+- Backend looks up file metadata and actor permissions.
+- Backend retrieves a server-managed storage key.
+- Storage layer accesses only the configured area.
+- File is returned after verifying permissions and content type.
 
-Nếu nghiệp vụ bắt buộc nhận đường dẫn tương đối, cần chuẩn hóa bằng thư viện đường dẫn phù hợp, phân giải đường dẫn cuối cùng và xác minh nó nằm bên trong thư mục gốc được phép. Kiểm tra phải xét symlink và hành vi của filesystem nếu môi trường hỗ trợ chúng.
+If business logic strictly requires accepting a relative path, normalize it with an appropriate path library, resolve the final path, and verify it resides inside the permitted root directory. Checks must account for symlinks and filesystem behavior where supported.
 
-Không nên:
+Avoid:
 
-- Nối chuỗi tên tệp trực tiếp vào thư mục gốc rồi mở.
-- Dựa vào việc xóa một vài chuỗi đặc biệt.
-- Cho phép client chọn ổ đĩa, thư mục gốc hoặc đường dẫn tuyệt đối.
-- Chạy ứng dụng bằng tài khoản có quyền đọc toàn bộ máy chủ.
-- Trả về thông báo lỗi chứa đường dẫn nội bộ hoặc cấu trúc filesystem.
+- Concatenating filenames directly onto a root directory and opening.
+- Relying on stripping a few special substrings.
+- Allowing clients to specify drives, root folders, or absolute paths.
+- Running the application under an account able to read the entire host.
+- Returning error messages containing internal paths or filesystem layout.
 
-## 8. Các lớp trung gian cần thống nhất cách xử lý
+## 8. Intermediary layers must agree on handling
 
-Path parameter có thể được xử lý qua nhiều lớp trước khi tới ứng dụng:
+Path parameters may traverse several layers before reaching the application:
 
 ~~~mermaid
 flowchart LR
@@ -303,195 +303,195 @@ flowchart LR
   service --> data["Database / storage / service"]
 ~~~
 
-Mỗi lớp cần thống nhất về:
+Each layer must align on:
 
-- Cách giải mã và chuẩn hóa path.
-- Quy tắc route và dấu phân cách.
-- Giới hạn kích thước URL và số segment.
-- Xử lý request bất thường hoặc mơ hồ.
-- Truyền identity và tenant context.
-- Ghi log an toàn và correlation ID.
+- Path decoding and normalization rules.
+- Route and separator handling.
+- URL length and segment count limits.
+- Handling malformed or ambiguous requests.
+- Passing identity and tenant context.
+- Safe logging and correlation IDs.
 
-WAF có thể chặn một số mẫu đầu vào đáng ngờ nhưng không thay thế kiểm tra quyền trong backend. API gateway có thể xác thực token nhưng không nhất thiết biết tài nguyên cụ thể thuộc tenant nào. Route handler vẫn phải thực thi các kiểm soát thuộc trách nhiệm của nó.
+A WAF can block certain suspicious input patterns, yet it does not replace backend permission checks. An API gateway can verify tokens, yet it does not necessarily know which tenant owns a specific resource. Route handlers must still enforce the controls within their responsibility.
 
-## 9. Xây dựng inventory cho path parameter
+## 9. Building a path parameter inventory
 
-Để quản lý bề mặt tấn công, cần lập danh mục route và parameter thay vì chỉ liệt kê hostname hoặc endpoint.
+To manage the attack surface, catalog routes and parameters instead of listing only hostnames or endpoints.
 
-Các trường nên ghi nhận:
+Fields to record:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Route pattern | Mẫu route, ví dụ /api/invoices/{invoice_id} |
-| HTTP method | GET, POST, PATCH, DELETE hoặc phương thức khác |
-| Parameter name | Tên biến, ví dụ invoice_id |
+| Route pattern | Route template, e.g., `/api/invoices/{invoice_id}` |
+| HTTP method | GET, POST, PATCH, DELETE, or other method |
+| Parameter name | Variable name, e.g., `invoice_id` |
 | Data type | UUID, integer, slug, date, filename |
-| Source | Client, token context hoặc route lồng nhau |
-| Purpose | Tài nguyên hoặc hành động được chọn |
-| Authentication | Cơ chế xác thực bắt buộc |
-| Authorization | Quyền cần kiểm tra trên đối tượng |
-| Tenant scope | Quy tắc ràng buộc tenant/workspace |
-| Downstream use | Database, filesystem, search hoặc service |
-| Validation | Kiểu, độ dài, allowlist và chuẩn hóa |
-| Owner | Nhóm sở hữu endpoint |
-| Exposure | Public, partner, internal hoặc admin |
-| Evidence / review | Kiểm thử, tài liệu và ngày xác minh |
+| Source | Client, token context, or nested route |
+| Purpose | Selected resource or action |
+| Authentication | Required authentication mechanism |
+| Authorization | Required object-level permissions |
+| Tenant scope | Tenant/workspace binding rules |
+| Downstream use | Database, filesystem, search, or service |
+| Validation | Type, length, allowlist, and normalization |
+| Owner | Endpoint owning team |
+| Exposure | Public, partner, internal, or admin |
+| Evidence / review | Tests, documentation, and verification date |
 
-Ví dụ inventory:
+Example inventory:
 
-| Route | Parameter | Mục tiêu | Kiểm soát trọng tâm |
+| Route | Parameter | Target | Key controls |
 |---|---|---|---|
-| GET /api/invoices/{invoice_id} | invoice_id UUID | Đọc hóa đơn | Tenant scope và quyền đọc trên invoice |
-| PATCH /api/users/{user_id} | user_id UUID | Cập nhật hồ sơ | Quyền sửa đối tượng và trường được phép |
-| GET /files/{file_id} | file_id UUID | Tải tệp | Quyền trên tệp và storage key phía máy chủ |
-| GET /reports/{year}/{month} | year, month integer | Tạo báo cáo | Miền giá trị, quota và quyền báo cáo |
-| POST /teams/{team_id}/projects/{project_id}/archive | Hai ID | Lưu trữ dự án | Quan hệ team-project, vai trò và trạng thái |
+| GET /api/invoices/{invoice_id} | `invoice_id` UUID | Read invoice | Tenant scope and read permission on invoice |
+| PATCH /api/users/{user_id} | `user_id` UUID | Update profile | Object edit permission and allowed fields |
+| GET /files/{file_id} | `file_id` UUID | Download file | File permission and server-side storage key |
+| GET /reports/{year}/{month} | `year`, `month` integer | Generate report | Value bounds, quota, and report permissions |
+| POST /teams/{team_id}/projects/{project_id}/archive | Two IDs | Archive project | Team-project relationship, role, and state |
 
-Inventory cần phản ánh cả route cũ, route phiên bản mới, endpoint nội bộ và route chỉ dùng cho quản trị. Route không được sử dụng nên được xác minh trước khi gỡ bỏ.
+The inventory must cover legacy routes, newer versioned routes, internal endpoints, and admin-only routes. Unused routes should be verified before removal.
 
-## 10. Kiểm thử path parameter có kiểm soát
+## 10. Controlled testing of path parameters
 
-Kiểm thử cần được thực hiện trên môi trường và tài khoản được phê duyệt. Dùng dữ liệu thử nghiệm có thể phân biệt rõ chủ sở hữu và tenant để xác minh kết quả.
+Testing must use approved environments and accounts. Use test data that clearly distinguishes owners and tenants to verify outcomes.
 
-### 10.1. Ma trận kiểm thử cơ bản
+### 10.1. Basic test matrix
 
-| Nhóm kiểm thử | Tình huống | Kết quả mong đợi |
+| Test group | Scenario | Expected outcome |
 |---|---|---|
-| Kiểu dữ liệu | ID sai định dạng | Từ chối với phản hồi kiểm soát |
-| Độ dài | Giá trị vượt giới hạn | Từ chối trước khi xử lý tốn tài nguyên |
-| Giá trị biên | Số âm, số quá lớn, ngày không hợp lệ | Từ chối hoặc xử lý theo quy tắc nghiệp vụ |
-| Đối tượng | ID thuộc người dùng khác | Không tiết lộ hoặc cho phép truy cập |
-| Tenant | ID thuộc tenant khác | Từ chối theo chính sách |
-| Quan hệ phân cấp | Project không thuộc team trong path | Từ chối |
-| Phương thức | Dùng method không được route hỗ trợ | Trả lỗi method phù hợp |
-| Chuẩn hóa | Dấu phân cách hoặc encoding bất thường | Hành vi nhất quán, từ chối đầu vào mơ hồ |
-| Tệp | Tên hoặc ID tệp không được phép | Không truy cập ra ngoài vùng lưu trữ |
-| Tài nguyên | Parameter kích hoạt truy vấn lớn | Giới hạn kết quả, thời gian và quota |
-| Cache | Hai tenant dùng cùng route và ID | Không trả chéo dữ liệu |
-| Lỗi | Tài nguyên không tồn tại | Không tiết lộ đường dẫn hoặc thông tin nội bộ |
+| Data type | Malformed ID | Rejected with controlled response |
+| Length | Value exceeding limit | Rejected prior to expensive processing |
+| Boundary values | Negative numbers, oversized integers, invalid dates | Rejected or handled per business rules |
+| Object | ID belonging to another user | Neither disclosed nor accessible |
+| Tenant | ID belonging to another tenant | Rejected per policy |
+| Hierarchy | Project does not belong to team in path | Rejected |
+| Method | Method unsupported by route | Appropriate method error returned |
+| Normalization | Unusual separators or encodings | Consistent behavior, ambiguous input rejected |
+| Files | Unpermitted filename or file ID | No access outside storage area |
+| Resources | Parameter triggering large query | Result count, execution time, and quota bounded |
+| Cache | Two tenants using same route and ID | No cross-tenant data leakage |
+| Errors | Non-existent resource | No internal paths or details disclosed |
 
-### 10.2. Kiểm thử quyền trên đối tượng
+### 10.2. Testing object-level permissions
 
-Chuẩn bị hai người dùng và hai tenant thử nghiệm. Tạo tài nguyên riêng cho từng người dùng, sau đó kiểm tra:
+Prepare two test users and two test tenants. Create distinct resources for each user, then verify:
 
-1. Người dùng A truy cập tài nguyên A với quyền phù hợp.
-2. Người dùng A thay path parameter bằng ID tài nguyên B.
-3. Người dùng A thử các hành động khác nhau như đọc, sửa, xóa và export.
-4. Người dùng thuộc nhiều tenant chuyển ngữ cảnh và kiểm tra lại quyền.
-5. Người dùng bị thu hồi membership thử sử dụng phiên hoặc token còn hiệu lực theo chính sách.
-6. Các endpoint phụ sử dụng cùng ID cũng được kiểm tra.
+1. User A accesses resource A with appropriate permissions.
+2. User A replaces the path parameter with resource B's ID.
+3. User A tests different actions such as read, edit, delete, and export.
+4. Multi-tenant users switch contexts and re-verify permissions.
+5. Users whose membership was revoked test remaining sessions or tokens per policy.
+6. Auxiliary endpoints using the same ID are also tested.
 
-Ghi lại actor, tenant, route, method, parameter đã che giấu khi cần, đối tượng thử nghiệm, kết quả mong đợi và kết quả thực tế.
+Record actor, tenant, route, method, masked parameter where needed, test object, expected outcome, and actual outcome.
 
-### 10.3. Kiểm thử chuẩn hóa và route
+### 10.3. Testing normalization and routing
 
-Kiểm tra các dạng biểu diễn tương đương hoặc mơ hồ trong môi trường được phép. So sánh cách CDN, WAF, proxy và framework xử lý. Xác minh cùng một request không bị kiểm tra như một route nhưng thực thi ở route khác.
+Test equivalent or ambiguous representations in an approved environment. Compare how CDN, WAF, proxy, and framework handle them. Verify that a single request is not evaluated under one route yet executed under another.
 
-Với route truy cập tệp, dùng bộ dữ liệu kiểm thử trong thư mục cô lập để xác nhận không thể truy cập tệp nằm ngoài vùng cho phép. Không thử trên dữ liệu hoặc filesystem không thuộc phạm vi.
+For file-access routes, use test datasets in an isolated directory to confirm files outside the permitted area cannot be read. Do not test against out-of-scope data or filesystems.
 
-### 10.4. Kiểm thử hồi quy
+### 10.4. Regression testing
 
-Khi thay đổi router, framework, reverse proxy, WAF hoặc quy tắc chuẩn hóa, chạy lại bộ kiểm thử path parameter. Một bản cập nhật có thể thay đổi cách giải mã, route matching hoặc xử lý dấu phân cách.
+Whenever changing routers, frameworks, reverse proxies, WAFs, or normalization rules, re-run the path parameter test suite. Updates can alter decoding, route matching, or separator handling.
 
-## 11. Giám sát và ghi log
+## 11. Monitoring and logging
 
-Log hỗ trợ phát hiện hành vi dò tìm tài nguyên và điều tra sự cố. Nên ghi:
+Logs support detecting resource enumeration and investigating incidents. Record:
 
-- Route pattern và HTTP method.
-- Kết quả xác thực và phân quyền.
-- Mã lỗi hoặc lý do từ chối ở mức an toàn.
-- Actor, tenant context và correlation ID.
-- Loại tài nguyên hoặc ID đã được che giấu theo chính sách.
-- Thời điểm, nguồn request và số lượng yêu cầu liên quan.
+- Route pattern and HTTP method.
+- Authentication and authorization outcomes.
+- Safe error code or denial reason.
+- Actor, tenant context, and correlation ID.
+- Resource type or masked ID per policy.
+- Timestamp, request source, and related request volume.
 
-Tránh ghi token, cookie, secret, nội dung dữ liệu nhạy cảm hoặc toàn bộ path chứa thông tin cá nhân nếu không cần thiết. Path có thể chứa email, mã khách hàng hoặc thông tin định danh; cần có quy tắc masking và quyền truy cập log.
+Avoid logging tokens, cookies, secrets, sensitive data contents, or full paths containing personal data unless necessary. Paths can contain emails, customer IDs, or identifying info; enforce masking rules and log access controls.
 
-Các tín hiệu cần theo dõi:
+Signals to watch:
 
-- Một người dùng thử nhiều ID tài nguyên liên tiếp.
-- Nhiều yêu cầu bị từ chối do tenant mismatch hoặc object ownership.
-- Tần suất cao với parameter sai định dạng.
-- Nhiều request nhắm vào route quản trị hoặc endpoint tải tệp.
-- Mẫu truy cập khác thường vào tài nguyên nhạy cảm.
-- Request có cách mã hóa hoặc chuẩn hóa bất thường.
+- One user probing numerous resource IDs sequentially.
+- Elevated denials due to tenant mismatch or object ownership.
+- High rates of malformed parameters.
+- Elevated requests targeting admin routes or file download endpoints.
+- Unusual access patterns to sensitive resources.
+- Requests with abnormal encoding or normalization patterns.
 
-Một lần truy cập bị từ chối không nhất thiết là tấn công. Cần tương quan nhiều sự kiện, bối cảnh người dùng và hành vi bình thường để giảm cảnh báo sai.
+A single denied access is not necessarily an attack. Correlate multiple events, user context, and baseline behavior to reduce false positives.
 
-## 12. Nguyên tắc thiết kế an toàn
+## 12. Secure design principles
 
-Khi thiết kế endpoint mới hoặc rà soát route hiện có, áp dụng các nguyên tắc:
+When designing new endpoints or reviewing existing routes, apply these principles:
 
-1. Xem mọi path parameter từ client là dữ liệu không tin cậy.
-2. Định nghĩa kiểu, độ dài, miền giá trị và tập ký tự cho từng parameter.
-3. Dùng route constraint rõ ràng và tránh route mơ hồ.
-4. Chuẩn hóa path một cách nhất quán giữa proxy, gateway và ứng dụng.
-5. Xác thực danh tính trước khi xử lý hành động cần bảo vệ.
-6. Kiểm tra quyền trên đúng đối tượng, tenant và hành động ở backend.
-7. Không dùng ID khó đoán làm cơ chế phân quyền.
-8. Dùng truy vấn có tham số và API thư viện an toàn tại các thành phần tiêu thụ.
-9. Dùng ID tệp và storage key do máy chủ quản lý thay vì tin đường dẫn từ client.
-10. Giới hạn thời gian, kích thước, số lượng kết quả và tài nguyên tính toán.
-11. Ghi log đủ để điều tra nhưng tránh lưu secret và dữ liệu nhạy cảm.
-12. Kiểm thử lại khi thay đổi route, proxy, framework hoặc chính sách truy cập.
+1. Treat every client-supplied path parameter as untrusted data.
+2. Define type, length, value range, and character set for each parameter.
+3. Use explicit route constraints and avoid ambiguous routes.
+4. Normalize paths consistently across proxy, gateway, and application.
+5. Authenticate identity before processing protected actions.
+6. Enforce backend permissions on the exact object, tenant, and action.
+7. Never use hard-to-guess IDs as an authorization mechanism.
+8. Use parameterized queries and safe library APIs at consuming sinks.
+9. Use server-managed file IDs and storage keys instead of trusting client paths.
+10. Bound execution time, size, result counts, and compute resources.
+11. Log enough for investigation without storing secrets and sensitive data.
+12. Re-test when changing routes, proxies, frameworks, or access policies.
 
-## 13. Checklist rà soát endpoint
+## 13. Endpoint review checklist
 
-Trước khi đưa endpoint vào production, hãy kiểm tra:
+Before releasing an endpoint to production, check:
 
-- [ ] Route pattern và HTTP method được xác định rõ.
-- [ ] Mỗi path parameter có kiểu dữ liệu và giới hạn cụ thể.
-- [ ] Giá trị được phân tích và chuẩn hóa nhất quán.
-- [ ] Route tĩnh và động không xung đột ngoài dự kiến.
-- [ ] Backend xác thực danh tính và kiểm tra quyền trên từng đối tượng.
-- [ ] Quan hệ tài nguyên cha-con và tenant được xác minh.
-- [ ] Parameter không được nối trực tiếp vào SQL, shell hoặc biểu thức không an toàn.
-- [ ] Truy cập tệp dùng storage key do máy chủ quản lý hoặc kiểm tra containment.
-- [ ] Cache key và dữ liệu trả về được phân tách theo quyền/tenant khi cần.
-- [ ] Có giới hạn kích thước, thời gian, pagination và quota.
-- [ ] Log không chứa token, secret hoặc thông tin nhạy cảm không cần thiết.
-- [ ] Có kiểm thử quyền chéo đối tượng, chéo tenant và kiểm thử hồi quy.
-- [ ] Owner và bằng chứng xác minh được cập nhật trong inventory.
+- [ ] Route pattern and HTTP methods are explicitly defined.
+- [ ] Each path parameter has a concrete data type and bounds.
+- [ ] Values are parsed and normalized consistently.
+- [ ] Static and dynamic routes do not conflict unexpectedly.
+- [ ] The backend authenticates identity and checks object-level permissions.
+- [ ] Parent-child resource and tenant relationships are verified.
+- [ ] Parameters are not concatenated directly into SQL, shells, or unsafe expressions.
+- [ ] File access uses server-managed storage keys or containment verification.
+- [ ] Cache keys and returned data are isolated by permission/tenant where required.
+- [ ] Size, time, pagination, and quota limits are enforced.
+- [ ] Logs contain no tokens, secrets, or unnecessary sensitive details.
+- [ ] Cross-object, cross-tenant, and regression tests exist.
+- [ ] Owner and verification evidence are updated in the inventory.
 
-## 14. Ví dụ thực hành: rà soát route tải hóa đơn
+## 14. Practical example: reviewing an invoice download route
 
-Giả sử một ứng dụng có endpoint GET /api/invoices/{invoice_id}. Mục tiêu là cho phép người dùng xem hóa đơn thuộc tenant của họ.
+Suppose an application exposes `GET /api/invoices/{invoice_id}`. The goal is to let users view invoices belonging to their tenant.
 
-Quy trình rà soát:
+Review workflow:
 
-1. Xác định route, method, kiểu ID và nhóm người dùng được phép.
-2. Xác minh middleware xác thực cung cấp danh tính và tenant context đáng tin cậy.
-3. Kiểm tra handler phân tích ID theo kiểu đã định.
-4. Kiểm tra truy vấn chỉ tìm hóa đơn trong tenant context hiện tại.
-5. Xác minh quyền đọc trên hóa đơn và các trường dữ liệu được trả về.
-6. Kiểm tra endpoint tải PDF, preview, export và lịch sử có cùng chính sách.
-7. Kiểm tra cache không trả phản hồi của tenant khác.
-8. Kiểm thử với hai tenant và các vai trò khác nhau.
-9. Xem log để bảo đảm sự kiện truy cập và từ chối được ghi nhận an toàn.
-10. Ghi kết quả, owner, bằng chứng và ngày rà soát tiếp theo.
+1. Identify route, method, ID type, and permitted user groups.
+2. Verify authentication middleware provides trusted identity and tenant context.
+3. Check that the handler parses the ID per defined type.
+4. Check that the query looks up invoices solely within the active tenant context.
+5. Verify read permissions on the invoice and returned fields.
+6. Check that PDF download, preview, export, and history endpoints enforce the same policy.
+7. Verify caching does not serve another tenant's response.
+8. Test across two tenants and multiple roles.
+9. Inspect logs to ensure access and denial events are safely recorded.
+10. Record findings, owner, evidence, and next review date.
 
-Nếu phát hiện API chỉ kiểm tra người dùng đã đăng nhập mà không kiểm tra quyền trên hóa đơn, cần sửa kiểm soát ở backend, bổ sung kiểm thử hồi quy và đánh giá các endpoint khác dùng cùng mô hình truy cập.
+If the API is found to verify only that the user is logged in without checking invoice permissions, fix the backend control, add regression tests, and audit other endpoints following the same access pattern.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-- **Tin tưởng path parameter:** cho rằng ID hoặc slug do client gửi lên là hợp lệ và được phép truy cập.
-- **Chỉ xác thực đăng nhập:** bỏ qua quyền trên đối tượng hoặc quan hệ tenant.
-- **Dựa vào ID khó đoán:** xem UUID hoặc mã ngẫu nhiên như một biện pháp authorization.
-- **Kiểm tra chuỗi trước khi chuẩn hóa:** bỏ sót cách diễn giải khác ở proxy hoặc framework.
-- **Nối parameter vào đường dẫn tệp:** tạo nguy cơ path traversal và truy cập ngoài thư mục.
-- **Dùng route động quá rộng:** khiến request đi vào handler không mong muốn.
-- **Bỏ qua endpoint phụ:** bảo vệ route đọc chính nhưng quên preview, export, download hoặc bulk action.
-- **Cache thiếu phạm vi:** trả dữ liệu giữa người dùng hoặc tenant.
-- **Không giới hạn tài nguyên:** cho phép parameter kích hoạt truy vấn hoặc xử lý quá tốn kém.
-- **Log toàn bộ URL:** vô tình lưu thông tin cá nhân hoặc định danh nhạy cảm.
-- **Không kiểm thử sau thay đổi hạ tầng:** proxy hoặc framework mới có thể làm thay đổi cách xử lý path.
+- **Trusting path parameters:** assuming client-sent IDs or slugs are valid and authorized.
+- **Checking login only:** omitting object-level permissions or tenant relationships.
+- **Relying on unguessable IDs:** treating UUIDs or random tokens as authorization.
+- **Validating strings before normalization:** missing alternative interpretations by proxies or frameworks.
+- **Concatenating parameters into file paths:** creating path traversal and out-of-directory access risks.
+- **Using overly broad dynamic routes:** routing requests to unintended handlers.
+- **Overlooking auxiliary endpoints:** protecting the primary read route while forgetting preview, export, download, or bulk actions.
+- **Unscoped caching:** serving data across users or tenants.
+- **Omitting resource bounds:** letting parameters trigger excessively expensive queries or processing.
+- **Logging full URLs:** inadvertently capturing personal data or sensitive identifiers.
+- **Skipping tests after infrastructure changes:** new proxies or frameworks can alter path handling.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-1. Path parameter khác query parameter ở vị trí và cách router sử dụng như thế nào?
-2. Vì sao kiểm tra định dạng ID không đủ để ngăn IDOR hoặc BOLA?
-3. Path traversal có thể xuất hiện khi parameter được dùng để mở tệp ra sao?
-4. Vì sao proxy, WAF và backend cần thống nhất cách giải mã và chuẩn hóa path?
-5. Với route lồng nhau, cần xác minh những quan hệ nào giữa tài nguyên?
-6. Những endpoint phụ nào cần được kiểm thử cùng route chính?
+1. How do path parameters differ from query parameters in placement and router usage?
+2. Why is validating ID format insufficient to prevent IDOR or BOLA?
+3. How can path traversal occur when a parameter is used to open files?
+4. Why must proxies, WAFs, and backends agree on path decoding and normalization?
+5. For nested routes, which resource relationships must be verified?
+6. Which auxiliary endpoints should be tested alongside the primary route?
 
-Path parameter là điểm vào quan trọng vì nó thường quyết định tài nguyên và hành động mà ứng dụng thực hiện. Khi route được định nghĩa rõ, dữ liệu được chuẩn hóa nhất quán, quyền được kiểm tra trên đúng đối tượng và mọi thành phần tiêu thụ đều xử lý an toàn, tổ chức có thể giảm nguy cơ truy cập chéo dữ liệu, path traversal và sai lệch trong định tuyến.
+Path parameters are critical entry points because they often determine which resource and action an application executes. When routes are clearly defined, data is normalized consistently, permissions are checked on the exact object, and every consuming component handles values safely, organizations can reduce risks of cross-data access, path traversal, and routing mismatches.

@@ -1,142 +1,142 @@
-# Điều kiện xác thực trước khi phát hành JWT
+# Authentication Requirements Before Issuing a JWT
 
-> **Phạm vi:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. Bài viết trình bày nguyên tắc bảo mật chung cho hệ thống phát hành JWT, không phụ thuộc ngôn ngữ lập trình hay framework.
+> **Scope:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. This article presents general security principles for JWT issuance systems, independent of programming language or framework.
 
-## 1. Vì sao phải xác thực trước khi cấp JWT?
+## 1. Why Must Authentication Occur Before Issuing a JWT?
 
-Khi một hệ thống phát hành JSON Web Token (JWT), hệ thống đang đưa ra một **khẳng định có thể kiểm chứng** về một chủ thể (`sub`), bên phát hành (`iss`), đối tượng nhận token (`aud`) và các thông tin/đặc quyền liên quan. Chữ ký số giúp bên nhận phát hiện token bị sửa đổi và xác minh nguồn phát hành; **chữ ký không chứng minh rằng quy trình xác thực ban đầu đã đúng**. Nếu cấp token cho người chưa được xác thực hoặc gán quyền sai, một JWT được ký hợp lệ vẫn có thể tạo ra rủi ro nghiêm trọng.
+When a system issues a JSON Web Token (JWT), it is making a **verifiable assertion** about a subject (`sub`), an issuer (`iss`), an intended token recipient (`aud`), and related attributes/privileges. A digital signature enables the recipient to detect token tampering and verify the issuing source; **the signature does not prove that the initial authentication process was correct**. If a token is issued to an unauthenticated user or assigned incorrect permissions, a validly signed JWT can still create severe risks.
 
-Cần tách ba quyết định:
+Three decisions must be separated:
 
-1. **Authentication (xác thực):** Bằng chứng nào cho phép hệ thống tin rằng yêu cầu đến từ người dùng, thiết bị hoặc dịch vụ được khai báo?
-2. **Authorization (phân quyền):** Chủ thể đã xác thực được phép thực hiện hành động nào, với tài nguyên nào, và được nhận những phạm vi quyền (`scope`) nào?
-3. **Token issuance (phát hành token):** Có đủ điều kiện để tạo token mang các claim phù hợp, có thời hạn, đúng đối tượng nhận và được bảo vệ bằng khóa ký hay chưa?
+1. **Authentication:** What evidence allows the system to trust that the request originates from the claimed user, device, or service?
+2. **Authorization:** Which actions and resources is the authenticated subject permitted to access, and which permission scopes (`scope`) may they receive?
+3. **Token issuance:** Have all conditions been met to generate a token carrying appropriate claims, an expiration time, the right intended audience, and protection via a signing key?
 
-JWT là **định dạng token**, không phải phương thức đăng nhập. Nhiều JWT trong thực tế là JWS được ký, **không được mã hóa**: nội dung payload có thể đọc được sau khi giải mã Base64URL. Không đưa mật khẩu, mã OTP, khóa bí mật hay dữ liệu nhạy cảm không cần thiết vào claim.
+JWT is a **token format**, not a login method. Many JWTs in practice are signed JWSs, **not encrypted**: the payload content can be read after Base64URL decoding. Do not place passwords, OTP codes, secret keys, or unnecessary sensitive data into claims.
 
-Không phải mọi JWT đều đại diện cho người dùng vừa đăng nhập. Token dành cho dịch vụ, thiết bị, công việc máy chủ hoặc phiên được gia hạn có thể dựa trên bằng chứng khác. Điều kiện cốt lõi là **chủ thể và mức tin cậy phải được xác minh bằng cơ chế phù hợp với mục đích phát hành**.
+Not every JWT represents a user who has just logged in. Tokens for services, devices, server jobs, or renewed sessions may rely on other evidence. The core condition is that **the subject and trust level must be verified using a mechanism appropriate to the issuance purpose**.
 
-## 2. Các điều kiện cần kiểm tra
+## 2. Conditions to Verify
 
-| Nhóm điều kiện | Câu hỏi phải trả lời trước khi cấp | Khi không đạt |
+| Condition Group | Questions to Answer Before Issuance | When Failed |
 | --- | --- | --- |
-| Kênh và yêu cầu | Yêu cầu đi qua kênh bảo mật; loại token, luồng và đầu vào có được hỗ trợ? | Từ chối yêu cầu hoặc chuyển sang luồng an toàn |
-| Bằng chứng xác thực | Thông tin đăng nhập, chứng thư, mã ủy quyền, assertion hay refresh token có thật sự hợp lệ và còn hiệu lực? | Không phát hành JWT |
-| Danh tính/chủ thể | Có xác định được chủ thể đáng tin cậy, đúng loại (người dùng, dịch vụ, thiết bị)? | Không tự tạo `sub` từ dữ liệu chưa xác minh |
-| Trạng thái và rủi ro | Chủ thể có bị vô hiệu hóa, khóa, thu hồi phiên hoặc yêu cầu xác thực bổ sung? | Chặn hoặc yêu cầu bước xác thực phù hợp |
-| Ứng dụng yêu cầu | Client có được nhận loại token, audience, scope và luồng đang yêu cầu? | Từ chối hoặc điều chỉnh theo chính sách |
-| Quyền và claim | Những quyền định đưa vào token có nguồn từ máy chủ tin cậy và được phép cấp? | Loại quyền không hợp lệ hoặc từ chối |
-| Chính sách phát hành | `iss`, `sub`, `aud`, thời hạn, khóa ký và thuật toán đã được xác định an toàn? | Không ký/phát hành khi chưa đủ điều kiện |
+| Channel and request | Does the request arrive over a secure channel; are the token type, flow, and inputs supported? | Reject the request or redirect to a secure flow |
+| Authentication evidence | Are the credentials, certificate, authorization code, assertion, or refresh token genuinely valid and active? | Do not issue the JWT |
+| Identity/subject | Can a trustworthy subject of the right type (user, service, device) be identified? | Do not derive `sub` from unverified data |
+| Status and risk | Is the subject disabled, locked, session-revoked, or requiring additional authentication? | Block or require the appropriate authentication step |
+| Requesting application | Is the client permitted to receive the requested token type, audience, scope, and flow? | Reject or adjust according to policy |
+| Permissions and claims | Do the permissions to be placed in the token originate from a trusted server and are they permitted to be granted? | Strip invalid permissions or reject |
+| Issuance policy | Have `iss`, `sub`, `aud`, lifetime, signing key, and algorithm been securely determined? | Do not sign/issue until all conditions are met |
 
-Các kiểm tra này không nhất thiết là bảy lời gọi tuần tự. Có kiểm tra thực hiện tại cổng API, nhà cung cấp danh tính (Identity Provider), máy chủ ủy quyền hoặc dịch vụ phát hành. Điều quan trọng là **không được bỏ qua điều kiện chỉ vì một thành phần khác đã cung cấp tên người dùng hoặc claim**.
+These checks do not necessarily have to be seven sequential calls. Some checks may be performed at the API gateway, Identity Provider, authorization server, or issuance service. What matters is **never skipping a condition simply because another component already supplied a username or claim**.
 
-## 3. Xác thực bằng chứng theo từng luồng
+## 3. Verifying Evidence by Flow
 
-### 3.1. Đăng nhập trực tiếp bằng thông tin xác thực
+### 3.1. Direct Login with Credentials
 
-Ví dụ người dùng gửi tên tài khoản và mật khẩu để xin access token:
+For example, a user submits an account name and password to request an access token:
 
-- Chỉ nhận thông tin xác thực qua kênh TLS được cấu hình đúng; xác thực dữ liệu đầu vào và giới hạn kích thước yêu cầu.
-- Tra cứu danh tính từ nguồn tin cậy; kiểm tra mật khẩu với giá trị dẫn xuất đã lưu bằng thuật toán băm mật khẩu chuyên dụng như Argon2id, scrypt hoặc bcrypt, tùy chính sách hệ thống. Không so sánh mật khẩu với bản rõ đã lưu.
-- Áp dụng hạn chế thử sai, giám sát bất thường và phản hồi lỗi không tiết lộ tài khoản có tồn tại hay không.
-- Nếu tài khoản bật xác thực đa yếu tố (MFA), hoặc chính sách/rủi ro yêu cầu xác thực tăng cường, chỉ coi đăng nhập hoàn tất sau khi bằng chứng bổ sung hợp lệ.
-- Xem lại trạng thái tài khoản và những hạn chế có thể thay đổi trong thời gian xác thực, trước thời điểm tạo token.
+- Only accept credentials over a properly configured TLS channel; validate input data and enforce request size limits.
+- Look up the identity from a trusted source; verify the password against the stored derived value using a dedicated password-hashing algorithm such as Argon2id, scrypt, or bcrypt, depending on system policy. Never compare passwords against stored plaintext.
+- Apply brute-force rate limiting, anomaly monitoring, and error responses that do not disclose whether an account exists.
+- If the account has multi-factor authentication (MFA) enabled, or policy/risk requires stepped-up authentication, treat login as complete only after the additional evidence is validated.
+- Re-check account status and restrictions that may have changed during authentication before creating the token.
 
-**Ví dụ:** Người dùng nhập đúng mật khẩu nhưng bước xác thực OTP bắt buộc thất bại. Hệ thống chưa có bằng chứng xác thực đủ mạnh cho phiên đó, nên không được cấp access token có mức quyền đăng nhập đầy đủ.
+**Example:** A user enters the correct password, but the mandatory OTP verification step fails. The system does not yet have sufficiently strong authentication evidence for that session, so it must not issue an access token with full login privileges.
 
-### 3.2. Đăng nhập liên kết / SSO
+### 3.2. Federated Login / SSO
 
-Khi hệ thống nhận khẳng định danh tính từ nhà cung cấp bên ngoài, việc “có một token được gửi tới” **chưa đủ** để tin vào danh tính:
+When a system receives an identity assertion from an external provider, merely "having a token sent to it" is **not enough** to trust the identity:
 
-- Chỉ tin những nhà cung cấp đã được cấu hình; xác minh chữ ký và thuật toán theo danh sách cho phép, khóa xác minh được gắn với đúng nhà phát hành.
-- Kiểm tra các trường bắt buộc của assertion hoặc token nhận vào theo giao thức: chẳng hạn `iss`, `aud`, `exp`, `nbf` nếu có, và `nonce` khi luồng OpenID Connect yêu cầu; kiểm tra trạng thái, tính nhất quán và khả năng sử dụng một lần của mã ủy quyền nếu áp dụng.
-- Ánh xạ định danh từ nhà cung cấp bên ngoài sang chủ thể nội bộ bằng quy tắc được kiểm soát. Không mặc định email hoặc tên hiển thị do client cung cấp là định danh đã xác minh.
-- Chỉ sau khi thông tin từ nguồn ngoài đã được xác minh, hệ thống mới xét cấp **JWT của chính mình**, với `iss`, `aud` và quyền do chính mình quyết định.
+- Trust only configured providers; verify the signature and algorithm against an allowlist, with verification keys bound to the exact issuer.
+- Validate required fields of the incoming assertion or token according to the protocol: such as `iss`, `aud`, `exp`, `nbf` if present, and `nonce` when required by the OpenID Connect flow; validate the status, consistency, and single-use property of the authorization code if applicable.
+- Map the identifier from the external provider to an internal subject using controlled rules. Do not assume a client-supplied email or display name is a verified identifier.
+- Only after information from the external source has been verified should the system consider issuing **its own JWT**, with `iss`, `aud`, and permissions determined by itself.
 
-**Ví dụ:** Một ID token được ký đúng nhưng có `aud` dành cho ứng dụng khác. Hệ thống phải từ chối sử dụng token ấy làm bằng chứng đăng nhập vào ứng dụng hiện tại.
+**Example:** A properly signed ID token has an `aud` intended for a different application. The system must reject using that token as login evidence for the current application.
 
-### 3.3. Dịch vụ gọi dịch vụ (machine-to-machine)
+### 3.3. Service-to-Service Calls (Machine-to-Machine)
 
-Không có người dùng đăng nhập cũng có thể phát hành JWT nếu giao thức cho phép và **danh tính ứng dụng/dịch vụ đã được xác thực**. Bằng chứng có thể là bí mật client được bảo vệ đúng cách, chứng thư mTLS, workload identity hay cơ chế xác thực tương đương.
+Even without a logged-in user, a JWT can still be issued if the protocol permits it and **the application/service identity has been authenticated**. Evidence may be a properly protected client secret, an mTLS certificate, workload identity, or an equivalent authentication mechanism.
 
-Hệ thống phải xác minh danh tính client, loại grant/luồng được cho phép, phạm vi tài nguyên và quyền được cấp cho **chính dịch vụ đó**. Không gán `sub` của người dùng chỉ vì dịch vụ gửi lên một tên người dùng. Nếu dịch vụ hành động “thay mặt” người dùng, phải có ủy quyền/delegation hợp lệ theo giao thức riêng.
+The system must verify the client identity, allowed grant/flow type, resource scope, and permissions granted to **that service itself**. Do not assign a user's `sub` merely because the service sends a username. If the service acts "on behalf of" a user, valid authorization/delegation under the specific protocol is required.
 
-### 3.4. Gia hạn bằng refresh token
+### 3.4. Renewal via Refresh Token
 
-Việc đổi refresh token lấy access token mới thường **không yêu cầu nhập lại mật khẩu mỗi lần**, nhưng bản thân refresh token phải được kiểm tra như một bằng chứng được cấp trước đó:
+Exchanging a refresh token for a new access token typically **does not require re-entering a password every time**, but the refresh token itself must be verified as previously issued evidence:
 
-- Kiểm tra tính hợp lệ, thời hạn, trạng thái thu hồi, liên kết với client/phiên và quy định ràng buộc với bên sở hữu (sender-constraining) nếu được áp dụng.
-- Áp dụng luân chuyển refresh token (rotation), phát hiện tái sử dụng hoặc cơ chế bảo vệ tương ứng theo mô hình bảo mật.
-- Đánh giá lại chính sách liên quan: tài khoản bị khóa, phiên đã bị thu hồi, quyền đã bị giảm, mức rủi ro mới hay yêu cầu đăng nhập lại.
-- Không cấp thêm quyền mới chỉ vì bên gọi yêu cầu scope rộng hơn. Thông thường token mới không được vượt quá phạm vi quyền mà grant/phiên hiện tại cho phép.
+- Verify validity, expiration, revocation status, binding to the client/session, and sender-constraining rules if applied.
+- Apply refresh token rotation, reuse detection, or corresponding protections according to the security model.
+- Re-evaluate relevant policies: whether the account is locked, the session has been revoked, permissions have been reduced, new risk levels apply, or re-authentication is required.
+- Do not grant additional new permissions simply because the caller requests a broader scope. Typically, the new token must not exceed the permission scope allowed by the current grant/session.
 
-Refresh token không nhất thiết có định dạng JWT; nó thường là giá trị opaque. **Không kiểm tra refresh token bằng cách mặc định giải mã nó như access JWT**.
+A refresh token does not necessarily have to be in JWT format; it is often an opaque value. **Do not validate a refresh token by blindly decoding it as an access JWT**.
 
-## 4. Kiểm tra trạng thái, mức tin cậy và rủi ro
+## 4. Checking Status, Trust Level, and Risk
 
-Sau khi bằng chứng đăng nhập hợp lệ, vẫn phải đánh giá chủ thể còn **đủ điều kiện nhận token** hay không. Tùy hệ thống, các điều kiện bao gồm:
+After login evidence is valid, the system must still evaluate whether the subject remains **eligible to receive a token**. Depending on the system, conditions include:
 
-- Tài khoản hoặc dịch vụ chưa bị khóa, vô hiệu hóa hay xóa; chính sách tổ chức/khách hàng còn cho phép truy cập.
-- Phiên, thiết bị hoặc grant chưa bị thu hồi; yêu cầu chưa vượt hạn mức hay vi phạm chính sách chống lạm dụng.
-- Mức xác thực vừa đạt đáp ứng thao tác dự kiến. Quyền nhạy cảm có thể cần **step-up authentication** (ví dụ xác thực lại bằng MFA), ngay cả khi phiên thông thường vẫn hợp lệ.
-- Thông tin xác minh bắt buộc cho nghiệp vụ (ví dụ email đã xác nhận trước khi truy cập tính năng cụ thể) được đánh giá theo đúng chính sách; không mặc định mọi hệ thống đều bắt buộc điều kiện ấy.
-- Các tín hiệu bất thường như thay đổi thiết bị, địa điểm truy cập, tốc độ đăng nhập hoặc dấu hiệu chiếm đoạt phiên được xử lý theo chính sách rủi ro.
+- The account or service has not been locked, disabled, or deleted; organization/tenant policy still permits access.
+- The session, device, or grant has not been revoked; the request has not exceeded rate limits or violated anti-abuse policies.
+- The authentication level just achieved satisfies the intended operation. Sensitive permissions may require **step-up authentication** (e.g., re-authenticating with MFA), even when a normal session remains valid.
+- Business-required verification details (e.g., verified email before accessing a specific feature) are evaluated according to exact policy; do not assume every system mandates that condition.
+- Anomaly signals such as changes in device, access location, login velocity, or signs of session hijacking are handled according to risk policy.
 
-**Trạng thái “đã đăng nhập” không đồng nghĩa “được cấp mọi quyền”.** Hệ thống có thể cho phép xác thực thành công nhưng chỉ cấp token với quyền hạn chế, yêu cầu xác thực bổ sung hoặc từ chối cấp token cho một audience cụ thể.
+**A "logged-in" state does not mean "granted all permissions."** The system may allow authentication to succeed while issuing only a token with restricted permissions, requiring additional authentication, or denying token issuance for a specific audience.
 
-## 5. Kiểm tra quyền cấp token và các claim trước khi ký
+## 5. Checking Token Issuance Permissions and Claims Before Signing
 
-Một yêu cầu phát hành thường có các tham số như loại token, `scope`, `audience`, client và thời lượng. Không lấy nguyên các giá trị bên gọi gửi lên làm nội dung JWT.
+An issuance request typically contains parameters such as token type, `scope`, `audience`, client, and duration. Do not copy caller-supplied values directly as JWT content.
 
-| Claim / thông tin | Nguyên tắc xác định |
+| Claim / Information | Determination Principle |
 | --- | --- |
-| `iss` (issuer) | Do máy chủ phát hành cấu hình; không nhận giá trị tùy ý từ client |
-| `sub` (subject) | Lấy từ định danh đã được xác thực/ánh xạ đáng tin cậy; nên ổn định, không tiết lộ dữ liệu không cần thiết |
-| `aud` (audience) | Chỉ định đúng dịch vụ chấp nhận token; phải là audience được chính sách cho phép |
-| `iat`, `nbf`, `exp` | Dựa vào đồng hồ máy chủ, thời hạn và giới hạn theo loại token; `nbf` là tùy chọn trong nhiều ngữ cảnh |
-| `jti` | Định danh token duy nhất khi cần hỗ trợ theo dõi, chống phát lại hoặc thu hồi |
-| `scope` / quyền / role | Lấy từ quyết định phân quyền phía máy chủ; giới hạn bởi quyền của chủ thể, client, grant và tài nguyên |
-| `amr` / `acr` (nếu dùng) | Chỉ phản ánh phương thức hoặc mức xác thực đã thực sự đạt, theo đúng ngữ nghĩa của giao thức |
+| `iss` (issuer) | Configured by the issuing server; never accept arbitrary values from the client |
+| `sub` (subject) | Derived from an authenticated/reliably mapped identifier; should be stable and not disclose unnecessary data |
+| `aud` (audience) | Specifies the exact service accepting the token; must be an audience permitted by policy |
+| `iat`, `nbf`, `exp` | Based on server clock, lifetime, and limits by token type; `nbf` is optional in many contexts |
+| `jti` | Unique token identifier when needed to support tracking, replay protection, or revocation |
+| `scope` / permissions / role | Derived from server-side authorization decisions; bounded by the permissions of the subject, client, grant, and resource |
+| `amr` / `acr` (if used) | Reflects only the authentication methods or assurance level actually achieved, per exact protocol semantics |
 
-Ví dụ client yêu cầu `orders:read orders:delete` nhưng chỉ được phép đọc đơn hàng: máy chủ có thể chỉ cấp `orders:read` nếu giao thức và chính sách cho phép cấp tập con, hoặc từ chối yêu cầu. **Không tin một trường `role: admin` trong request** để tạo role tương ứng trong JWT.
+For example, a client requests `orders:read orders:delete` but is only permitted to read orders: the server may issue only `orders:read` if the protocol and policy allow issuing a subset, or reject the request. **Never trust a `role: admin` field in the request** to create a corresponding role in the JWT.
 
-Trước khi ký cần bảo đảm:
+Before signing, ensure:
 
-1. Loại token và cấu trúc claim phù hợp giao thức đang áp dụng; **ID token và access token có mục đích khác nhau** và không thể tùy tiện hoán đổi.
-2. Thời gian sống được giới hạn theo chính sách và mức rủi ro; đồng hồ máy chủ được đồng bộ. Hạn chế token sống quá lâu vì token đã phát hành có thể vẫn còn hiệu lực sau khi quyền thay đổi.
-3. Khóa ký thuộc quyền kiểm soát của issuer, còn dùng được, thuật toán được chọn từ cấu hình cố định/danh sách cho phép; thông tin `kid` không được biến thành đường dẫn hoặc lệnh truy xuất khóa tùy ý.
-4. Không đưa bí mật, dữ liệu cá nhân không cần thiết hoặc quyền vượt quá nhu cầu vào payload. Khi cần giữ bí mật claim, sử dụng cơ chế mã hóa thích hợp hoặc không chứa dữ liệu ấy trong token.
-5. Cơ chế ghi nhận sự kiện phát hành có đủ thông tin phục vụ kiểm toán (chủ thể, client, thời điểm, kết quả, mã tương quan), nhưng không ghi mật khẩu, OTP, refresh token hoặc JWT nguyên vẹn vào log.
+1. The token type and claim structure match the active protocol; **ID tokens and access tokens serve different purposes** and cannot be arbitrarily interchanged.
+2. The lifetime is bounded according to policy and risk level; server clocks are synchronized. Avoid overly long-lived tokens because an issued token may remain valid after permissions change.
+3. The signing key is under the issuer's control and still active, and the algorithm is chosen from a fixed configuration/allowlist; `kid` information must not be turned into an arbitrary file path or key lookup command.
+4. Do not place secrets, unnecessary personal data, or excessive permissions into the payload. When claims must remain confidential, use an appropriate encryption mechanism or omit that data from the token.
+5. Issuance event logging captures sufficient information for auditing (subject, client, timestamp, outcome, correlation ID), without logging passwords, OTPs, refresh tokens, or raw JWTs.
 
-Những điều kiện này là **kiểm tra trước khi phát hành**. Sau khi nhận JWT, resource server **vẫn phải** tự xác minh chữ ký, issuer, audience, thời gian, loại token và chính sách phân quyền ở thời điểm sử dụng.
+These conditions are **pre-issuance checks**. After receiving a JWT, the resource server **must still** independently verify the signature, issuer, audience, timestamps, token type, and authorization policy at the time of use.
 
-## 6. Quy trình ra quyết định mẫu
+## 6. Sample Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu phát hành"] --> B{"Kênh, client và luồng hợp lệ?"}
-    B -- "Không" --> X["Từ chối và ghi nhận an toàn"]
-    B -- "Có" --> C["Kiểm chứng bằng chứng xác thực theo luồng"]
-    C --> D{"Xác thực đạt yêu cầu?"}
-    D -- "Không" --> X
-    D -- "Có" --> E["Kiểm tra trạng thái và tín hiệu rủi ro"]
-    E --> F{"Cần xác thực bổ sung?"}
-    F -- "Có" --> G["Thực hiện step-up / MFA theo chính sách"]
-    G --> H{"Đạt?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["Quyết định quyền, scope, audience"]
-    F -- "Không" --> I
-    I --> J{"Được phép cấp token?"}
-    J -- "Không" --> X
-    J -- "Có" --> K["Lập claim, thời hạn, chọn khóa ký"]
-    K --> L{"Chính sách token và khóa đạt?"}
-    L -- "Không" --> X
-    L -- "Có" --> M["Ký JWT, ghi nhận sự kiện, trả token qua kênh an toàn"]
+    A["Receive issuance request"] --> B{"Channel, client, and flow valid?"}
+    B -- "No" --> X["Reject and log securely"]
+    B -- "Yes" --> C["Verify authentication evidence for flow"]
+    C --> D{"Authentication meets requirements?"}
+    D -- "No" --> X
+    D -- "Yes" --> E["Check status and risk signals"]
+    E --> F{"Additional authentication needed?"}
+    F -- "Yes" --> G["Perform step-up / MFA per policy"]
+    G --> H{"Passed?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["Determine permissions, scope, audience"]
+    F -- "No" --> I
+    I --> J{"Permitted to issue token?"}
+    J -- "No" --> X
+    J -- "Yes" --> K["Build claims, lifetime, select signing key"]
+    K --> L{"Token and key policies satisfied?"}
+    L -- "No" --> X
+    L -- "Yes" --> M["Sign JWT, log event, return token via secure channel"]
 ~~~
 
-*Một sơ đồ luồng thể hiện các cổng quyết định; từng hệ thống có thể phân bố kiểm tra giữa các thành phần khác nhau.*
+*A flowchart illustrating the decision gates; each system may distribute checks across different components.*
 
-Mã giả dưới đây minh họa **nguyên tắc**, không gắn với thư viện hoặc nền tảng cụ thể:
+The pseudocode below illustrates the **principles**, independent of any specific library or platform:
 
 ~~~text
 function issueJwt(request, context):
@@ -179,56 +179,56 @@ function issueJwt(request, context):
     return securelyReturnToken(token)
 ~~~
 
-Các hàm giả định đã thực thi kiểm tra nội bộ và không cho phép chọn thuật toán/khóa theo dữ liệu không đáng tin cậy từ request. Xử lý lỗi phải hạn chế tiết lộ dữ liệu nhạy cảm; thông tin chi tiết có thể được ghi ở hệ thống giám sát được bảo vệ.
+These hypothetical functions enforce internal checks and disallow selecting algorithms/keys from untrusted request data. Error handling must limit exposure of sensitive data; detailed information may be logged in a protected monitoring system.
 
-## 7. Ví dụ xuyên suốt
+## 7. End-to-End Example
 
-Một người dùng đăng nhập để đọc đơn hàng qua API:
+A user logs in to read orders via an API:
 
-1. Trình khách gửi yêu cầu đăng nhập trên HTTPS. Máy chủ xác minh mật khẩu; nếu phiên thuộc diện phải MFA thì xác minh thêm yếu tố thứ hai.
-2. Hệ thống xác định `sub = user-482` từ kho danh tính, xác nhận tài khoản đang hoạt động và không có phiên bị thu hồi.
-3. Client yêu cầu access token dùng cho `orders-api` với scope `orders:read`. Máy chủ xác nhận client và người dùng đều được phép truy cập; không tự động gán quyền sửa/xóa đơn hàng.
-4. Máy chủ tạo claim phù hợp (ví dụ `iss`, `sub`, `aud`, `iat`, `exp`, `scope`), ký bằng khóa được quản lý và trả token an toàn.
-5. Khi gọi `orders-api`, API kiểm tra token và quyền truy cập của chính đối tượng đơn hàng. Việc token có `orders:read` không tự động cho phép xem đơn hàng của mọi người dùng.
+1. The client sends a login request over HTTPS. The server verifies the password; if the session falls under MFA requirements, it also verifies the second factor.
+2. The system resolves `sub = user-482` from the identity store, confirming the account is active and no session has been revoked.
+3. The client requests an access token for `orders-api` with scope `orders:read`. The server confirms both the client and the user are permitted access; it does not automatically assign order modification/deletion permissions.
+4. The server creates the appropriate claims (e.g., `iss`, `sub`, `aud`, `iat`, `exp`, `scope`), signs with a managed key, and returns the token securely.
+5. When calling `orders-api`, the API validates the token and access permissions on the order object itself. Having `orders:read` in the token does not automatically allow viewing every user's orders.
 
-Các tình huống dẫn tới kết quả khác nhau:
+Scenarios leading to different outcomes:
 
-| Tình huống | Kết quả trước khi cấp JWT | Lý do |
+| Scenario | Pre-Issuance JWT Outcome | Reason |
 | --- | --- | --- |
-| Sai mật khẩu | Từ chối | Không có bằng chứng xác thực hợp lệ |
-| Đúng mật khẩu, MFA bắt buộc chưa hoàn tất | Chưa cấp token đăng nhập đầy đủ | Mức xác thực chưa đạt |
-| Đăng nhập đúng, tài khoản đã bị vô hiệu hóa | Từ chối | Chủ thể không đủ điều kiện |
-| SSO token dành cho client khác | Từ chối | `aud` của bằng chứng xác thực không khớp |
-| Dịch vụ có chứng thư hợp lệ và được phép đọc dữ liệu | Có thể cấp token dịch vụ với scope giới hạn | Chủ thể dịch vụ được xác thực và phân quyền |
-| Refresh token đã bị thu hồi hoặc bị tái sử dụng trái chính sách | Từ chối và xử lý sự kiện bảo mật | Bằng chứng gia hạn không còn đáng tin |
-| Yêu cầu scope vượt quyền được cấp | Giảm scope hoặc từ chối theo chính sách | Đăng nhập thành công không tạo thêm quyền |
+| Wrong password | Rejected | No valid authentication evidence |
+| Correct password, mandatory MFA incomplete | Full login token not issued | Authentication level not met |
+| Valid login, account disabled | Rejected | Subject is ineligible |
+| SSO token intended for another client | Rejected | Authentication evidence `aud` mismatch |
+| Service with valid certificate and permission to read data | Service token may be issued with limited scope | Service subject is authenticated and authorized |
+| Refresh token revoked or reused against policy | Rejected and handled as a security event | Renewal evidence is no longer trustworthy |
+| Request asks for scope exceeding granted permissions | Reduce scope or reject per policy | Successful login does not create additional permissions |
 
-## 8. Các sai lầm cần tránh
+## 8. Mistakes to Avoid
 
-- **Cấp JWT ngay khi tìm thấy tài khoản** mà chưa xác minh bằng chứng đăng nhập.
-- **Dùng tên người dùng, role hoặc audience do client gửi** làm claim đã được xác thực.
-- **Tin chữ ký của token ngoài hệ thống mà bỏ qua issuer, audience, thời hạn hoặc loại token.**
-- **Coi token đã ký là bí mật được mã hóa** rồi nhét thông tin nhạy cảm vào payload.
-- **Cấp refresh/access token mới sau khi phiên đã bị thu hồi**, hoặc cấp lại toàn bộ quyền cũ khi chính sách đã thay đổi.
-- **Bỏ qua giới hạn thử sai, MFA hay kiểm soát rủi ro theo chính sách**; hoặc bắt mọi luồng dịch vụ phải có OTP của người dùng dù luồng ấy không có người dùng.
-- **Không kiểm tra ở resource server**, vì cho rằng mọi quyền đã được quyết định một lần khi phát hành JWT.
+- **Issuing a JWT immediately upon finding an account** without verifying login evidence.
+- **Using a client-sent username, role, or audience** as an authenticated claim.
+- **Trusting the signature of an external token while ignoring issuer, audience, expiration, or token type.**
+- **Treating a signed token as an encrypted secret** and stuffing sensitive information into the payload.
+- **Issuing new refresh/access tokens after a session has been revoked**, or re-issuing all old permissions when policy has changed.
+- **Skipping brute-force limits, MFA, or policy-driven risk controls**; or forcing every service flow to have a user OTP even when no user is involved.
+- **Skipping checks at the resource server** under the assumption that all permissions were decided once at JWT issuance.
 
-## 9. Tiêu chí kiểm thử tối thiểu
+## 9. Minimum Testing Criteria
 
-Khi triển khai cổng phát hành token, nên có các bài kiểm tra bảo mật cho ít nhất các nhóm sau:
+When implementing a token issuance gateway, security tests should cover at least the following groups:
 
-- **Bằng chứng thất bại:** sai mật khẩu, chữ ký assertion sai, `aud` không hợp lệ, mã/refresh token hết hạn hoặc bị thu hồi → không cấp JWT.
-- **Chủ thể/trạng thái thất bại:** tài khoản khóa, client không được phép dùng luồng, phiên bị thu hồi, step-up chưa đạt → không cấp token có quyền tương ứng.
-- **Phân quyền:** yêu cầu scope/role/audience vượt quyền → không được nâng quyền; đầu vào giả mạo `sub`, `iss` hoặc `role` không thay đổi claim đáng tin cậy.
-- **Chính sách JWT:** token phát hành có `iss`, `sub`, `aud`, thời hạn và loại token đúng; thuật toán/khóa ký không được quyết định tùy ý bởi request.
-- **Vận hành:** lỗi không làm lộ trạng thái tài khoản hoặc bí mật; log không chứa token/credential nguyên vẹn; áp dụng rate limit phù hợp và phát hiện sự kiện bất thường.
+- **Failed evidence:** wrong password, invalid assertion signature, invalid `aud`, expired or revoked code/refresh token → no JWT issued.
+- **Failed subject/status:** locked account, client disallowed for flow, revoked session, incomplete step-up → no token issued with corresponding privileges.
+- **Authorization:** requesting excessive scope/role/audience → no privilege escalation; spoofed inputs for `sub`, `iss`, or `role` do not alter trusted claims.
+- **JWT policy:** issued token has correct `iss`, `sub`, `aud`, lifetime, and token type; algorithm/signing key cannot be arbitrarily chosen by the request.
+- **Operations:** errors do not leak account status or secrets; logs do not contain raw tokens/credentials; appropriate rate limits are enforced and anomalous events are detected.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và các registered claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): các thực hành bảo mật khi xây dựng và kiểm tra JWT, đặc biệt xác minh thuật toán, issuer, audience và tách loại token.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): cấu trúc JWT access token trong ngữ cảnh OAuth 2.0.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): hướng dẫn bảo vệ các luồng OAuth 2.0, mã ủy quyền và refresh token.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): quy tắc xác minh ID token và xác thực liên kết.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and registered claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): security practices when constructing and validating JWTs, especially verifying algorithm, issuer, audience, and separating token types.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token structure in the OAuth 2.0 context.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): guidance on protecting OAuth 2.0 flows, authorization codes, and refresh tokens.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): rules for ID token verification and federated authentication.
 
-**Nguyên tắc kết luận:** JWT chỉ nên được ký và phát hành sau khi hệ thống đã xác minh đầy đủ **bằng chứng của chủ thể**, **điều kiện của client/luồng**, **quyền được cấp** và **chính sách của token**. Mỗi bên nhận JWT vẫn phải tự kiểm tra token và quyền truy cập trong ngữ cảnh của mình.
+**Concluding Principle:** A JWT should only be signed and issued after the system has thoroughly verified the **subject's evidence**, **client/flow conditions**, **granted permissions**, and **token policy**. Every JWT recipient must still independently validate the token and access permissions within its own context.

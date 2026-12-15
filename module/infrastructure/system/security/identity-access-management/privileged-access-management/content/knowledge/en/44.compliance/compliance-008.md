@@ -1,421 +1,421 @@
-# Kiểm thử hiệu lực kiểm soát đặc quyền (Control testing)
+# Testing Privileged Access Control Effectiveness (Control Testing)
 
-Một chính sách PAM yêu cầu quản trị viên chỉ được nâng quyền sau khi phê duyệt, quyền phải hết hạn sau 30 phút và mọi phiên phải có bằng chứng. Giao diện có đủ ba tùy chọn đó chưa chứng minh kiểm soát hoạt động. Phép kiểm thử cần chỉ ra yêu cầu chưa được duyệt bị chặn, quyền được thu hồi đúng hạn trên tài nguyên đích và bằng chứng của các phiên thuộc phạm vi có thể truy xuất.
+A PAM policy requires administrators to elevate privileges only after approval, privileges to expire after 30 minutes, and every session to have evidence. Having those three options in the UI does not prove the control works. Testing must demonstrate that unapproved requests are blocked, privileges are revoked on time at the target resource, and evidence for in-scope sessions is retrievable.
 
-**Control testing** là quá trình thu thập, đối chiếu và đánh giá bằng chứng để xác định một kiểm soát có được thiết kế phù hợp và có vận hành theo tiêu chí đã xác định hay không. Trong Privileged Access Management (PAM), phép thử phải đi xuyên qua danh tính, quyết định cấp quyền, thông tin xác thực, tài nguyên đích, phiên sử dụng và dấu vết kiểm toán. Một kết quả “success” của bộ điều phối không thay thế được bằng chứng ở điểm thực thi.
+**Control testing** is the process of collecting, reconciling, and evaluating evidence to determine whether a control is appropriately designed and operating per defined criteria. In Privileged Access Management (PAM), tests must traverse identity, authorization decisions, authentication material, target resources, usage sessions, and audit trails. A "success" status from an orchestrator does not replace evidence at the enforcement point.
 
-Bài này hướng dẫn kiểm thử kiểm soát đối với tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Nội dung tập trung vào cách biến yêu cầu thành phép thử có thể lặp lại, xác lập tổng thể và mẫu, đánh giá ngoại lệ, rồi báo cáo trong phạm vi bằng chứng thực sự hỗ trợ.
+This lesson guides control testing for administrative accounts, service accounts, and sensitive infrastructure. It focuses on turning requirements into repeatable tests, establishing populations and samples, evaluating exceptions, and reporting within what evidence actually supports.
 
-## 1. Phân biệt mục tiêu, kiểm soát và phép kiểm thử
+## 1. Distinguishing Objectives, Controls, and Tests
 
-Ba khái niệm này liên quan nhưng không đồng nhất:
+These three concepts are related yet distinct:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ trong PAM |
+| Component | Question to Answer | PAM Example |
 | --- | --- | --- |
-| Mục tiêu kiểm soát | Rủi ro nào cần giảm? | Hạn chế việc duy trì quyền quản trị sau khi công việc kết thúc |
-| Kiểm soát | Cơ chế nào giúp đạt mục tiêu? | JIT cấp quyền có thời hạn, kèm cơ chế thu hồi và phát hiện lỗi thu hồi |
-| Phép kiểm thử | Bằng chứng nào cho thấy cơ chế đáp ứng tiêu chí? | Đối chiếu thời hạn được duyệt, thời điểm thu hồi và quyền thực tế trên máy đích |
+| Control objective | Which risk needs reducing? | Limit retention of administrative privileges after work ends |
+| Control | Which mechanism achieves the objective? | Time-bound JIT grants with revocation and revocation-failure detection |
+| Test | What evidence shows the mechanism meets criteria? | Reconcile approved duration, revocation timestamp, and effective privileges on target host |
 
-Một kiểm soát không nhất thiết thuộc riêng sản phẩm PAM. Quy trình nghỉ việc có thể cần sự phối hợp của hệ thống nhân sự, IdP, kho mật khẩu, nền tảng PAM và quản trị tài nguyên. Nếu nhân sự đã bị khóa trên IdP nhưng phiên đặc quyền đang tồn tại vẫn sử dụng được, phép thử chỉ tại IdP sẽ bỏ sót một phần mục tiêu.
+A control does not necessarily belong exclusively to the PAM product. Offboarding may require coordination across HR, IdP, password vault, PAM platform, and resource administration. If an employee is locked in the IdP while an active privileged session remains usable, testing only the IdP misses part of the objective.
 
-### 1.1. Ba góc đánh giá
+### 1.1. Three Evaluation Angles
 
-**Thiết kế phù hợp — design effectiveness.** Kiểm soát, nếu được vận hành đúng, có khả năng xử lý rủi ro đã nêu hay không? Ví dụ, JIT thu hồi thành viên nhóm nhưng để lại một token có quyền rộng và thời hạn dài có thể chưa đáp ứng mục tiêu chấm dứt khả năng sử dụng đặc quyền.
+**Design effectiveness.** If operated correctly, can the control address the stated risk? For example, JIT removing group membership while leaving a long-lived broad-scope token may fail to terminate privileged capability.
 
-**Được triển khai — implementation.** Thiết kế có thực sự được áp dụng cho tài nguyên, danh tính và đường truy cập thuộc phạm vi hay chưa? Một policy đúng nhưng chưa gán cho nhóm máy sản xuất không bảo vệ được nhóm máy đó.
+**Implementation.** Has the design actually been applied to in-scope resources, identities, and access paths? A sound policy not assigned to the production server group does not protect those servers.
 
-**Vận hành có hiệu lực — operating effectiveness.** Trong khoảng thời gian kiểm tra, kiểm soát có hoạt động nhất quán theo thiết kế và tiêu chí không? Một lần trình diễn thành công tại cuối kỳ không chứng minh mọi lần thực thi trong cả kỳ.
+**Operating effectiveness.** During the review period, did the control operate consistently per design and criteria? One successful demo at period end does not prove every execution across the entire period.
 
-Có thể phải ghi nhận nhiều kết luận cho cùng một kiểm soát. Chẳng hạn thiết kế hợp lý, triển khai đầy đủ, nhưng vận hành thất bại khi một tác vụ thu hồi bị lỗi và không được xử lý.
+Multiple conclusions may be needed for the same control. For example: sound design, complete implementation, yet failed operation when a revocation job errored out and went unhandled.
 
-### 1.2. Kiểm thử khác với quan sát trạng thái
+### 1.2. Testing Differs from Status Monitoring
 
-Giám sát phát hiện tình huống đang xảy ra, còn kiểm thử kiểm soát đánh giá một mục tiêu và tiêu chí cụ thể. Dữ liệu giám sát có thể là đầu vào cho kiểm thử, nhưng không tự tạo ra kết luận.
+Monitoring detects ongoing situations, whereas control testing evaluates a specific objective and criterion. Monitoring data can feed into testing, yet does not by itself produce conclusions.
 
-Ví dụ, biểu đồ cho thấy 99% tác vụ luân chuyển credential thành công. Trước khi sử dụng số liệu này, người kiểm thử cần biết:
+For instance, a chart shows 99% of credential rotation jobs succeeded. Before using this metric, the tester needs to know:
 
-- Mẫu số có bao gồm các tác vụ đáng lẽ phải chạy nhưng không được lên lịch không?
-- “Thành công” biểu thị cập nhật trong vault hay cả cập nhật trên tài nguyên đích?
-- Có tính thử lại nhiều lần thành nhiều lần thành công không?
-- Credential cũ có còn được chấp nhận ở đường truy cập khác không?
-- Các tài khoản được miễn trừ có nằm ngoài mẫu số một cách hợp lệ không?
+- Does the denominator include jobs that should have run yet were never scheduled?
+- Does "succeeded" indicate vault update or also target resource update?
+- Were multiple retries counted as multiple successes?
+- Is the old credential still accepted on another access path?
+- Were exempted accounts validly excluded from the denominator?
 
-Không có cảnh báo cũng chưa phải bằng chứng rằng không có sai lệch. Nguồn log có thể đã mất kết nối hoặc quy tắc cảnh báo chưa được bật.
+Zero alerts also does not prove zero discrepancies. Log sources may have disconnected or alert rules may not be enabled.
 
-## 2. Viết tiêu chí đủ cụ thể để kiểm thử
+## 2. Writing Criteria Specific Enough to Test
 
-Một mô tả như “quản lý quyền quản trị an toàn” không đủ để xác định PASS hay FAIL. Tiêu chí nên nêu rõ đối tượng, điều kiện, hành vi mong đợi, thời hạn và bằng chứng.
+A statement like "manage admin rights securely" is insufficient to decide PASS or FAIL. Criteria should state objects, conditions, expected behavior, timelines, and evidence.
 
-Ví dụ, tổ chức đặt ra yêu cầu nội bộ:
+For example, an organization sets an internal requirement:
 
-> Đối với truy cập quản trị thông thường vào nhóm máy sản xuất P, người yêu cầu phải được người có thẩm quyền khác phê duyệt trước khi quyền có hiệu lực. Quyền được cấp tối đa 30 phút và khả năng sử dụng quyền phải chấm dứt trong vòng 60 giây sau hạn, theo cơ chế thu hồi đã được phê duyệt.
+> For routine administrative access to production server group P, the requester must be approved by a different authorized person prior to privilege activation. Privileges are granted for at most 30 minutes and usability must cease within 60 seconds past expiry, per the approved revocation mechanism.
 
-Các giá trị 30 phút và 60 giây trong ví dụ là giả định của tổ chức, không phải ngưỡng chung cho mọi hệ thống. Trước khi kiểm thử, cần thống nhất cách hiểu “khả năng sử dụng quyền”: chặn phiên mới, thu hồi quyền hiện hữu hay kết thúc cả phiên đang chạy. Đây là các hành vi khác nhau.
+The values 30 minutes and 60 seconds here are organizational assumptions, not universal thresholds for all systems. Before testing, agree on what "privilege usability" means: blocking new sessions, revoking existing privileges, or terminating active sessions. These are distinct behaviors.
 
-Một hồ sơ tiêu chí có thể viết như sau:
+A criteria record might read:
 
-| Thuộc tính | Nội dung ví dụ |
+| Attribute | Example Content |
 | --- | --- |
 | Control ID | PAM-JIT-01 |
-| Tài nguyên | Nhóm máy sản xuất P theo danh sách đã chốt |
-| Danh tính | Tài khoản quản trị con người có định danh cá nhân |
-| Điều kiện | Truy cập thông thường; đường khẩn cấp được kiểm tra bằng tiêu chí riêng |
-| Yêu cầu | Phê duyệt độc lập trước khi cấp quyền |
-| Thời hạn | Thời lượng tối đa và độ trễ thu hồi theo chính sách nội bộ |
-| Bằng chứng | Request, approval, grant, revoke, quyền tại đích và thử truy cập sau hạn |
-| Khoảng thời gian | Mốc bắt đầu và kết thúc, kèm múi giờ |
-| Ngoại lệ | Chỉ chấp nhận ngoại lệ được phê duyệt trước và còn hiệu lực |
+| Resources | Production server group P per locked list |
+| Identities | Human admin accounts with personal identity |
+| Conditions | Routine access; emergency paths tested under separate criteria |
+| Requirement | Independent approval prior to privilege grant |
+| Duration | Max duration and revocation latency per internal policy |
+| Evidence | Request, approval, grant, revoke, target privileges, and post-expiry access test |
+| Timeframe | Start and end timestamps with time zone |
+| Exceptions | Only pre-approved and currently active exceptions accepted |
 
-Mọi thay đổi tiêu chí giữa kỳ cần được giữ lịch sử. Nếu chính sách đổi từ 60 phút thành 30 phút vào giữa tháng, đánh giá từng sự kiện theo phiên bản có hiệu lực tại thời điểm đó. Không dùng cấu hình hiện tại để diễn giải toàn bộ lịch sử.
+Any mid-period criteria changes require preserved history. If policy changed from 60 minutes to 30 minutes mid-month, evaluate each event against the version active at that time. Never use current config to interpret the entire history.
 
-## 3. Xây dựng ma trận kiểm thử PAM
+## 3. Building a PAM Testing Matrix
 
-Ma trận giúp liên kết rủi ro với cách kiểm thử và bằng chứng. Cột bằng chứng không nên chỉ liệt kê ảnh chụp màn hình; phải nêu nguồn có thể xác minh quyết định và trạng thái thực thi.
+A matrix links risks to test methods and evidence. The evidence column should not list only screenshots; it must state sources capable of verifying decisions and execution states.
 
-| Kiểm soát | Rủi ro chính | Phép thử trọng tâm | Bằng chứng cần đối chiếu |
+| Control | Primary Risk | Core Test | Evidence to Reconcile |
 | --- | --- | --- | --- |
-| Kiểm kê tài khoản đặc quyền | Tài khoản không được quản lý tiếp tục tồn tại | So sánh nguồn tài sản, quyền tại đích và danh sách được onboard | Danh sách tài nguyên, principal, entitlement và tài khoản PAM |
-| Least privilege/JEA | Tài khoản làm được nhiều hơn nhu cầu | Thử thao tác được phép và thao tác ngoài phạm vi | Policy, nhóm quyền, kết quả thực thi trên đích |
-| Phê duyệt JIT | Quyền được cấp khi chưa có quyết định hợp lệ | Đối chiếu người duyệt, thời điểm duyệt, tài nguyên và thời hạn | Request, approval và grant cùng định danh |
-| Thu hồi quyền | Quyền vẫn dùng được sau hạn | Quan sát quyền tại đích và thử lại khả năng sử dụng sau hạn | Revoke event, trạng thái nhóm/token và kết quả truy cập |
-| Vault và luân chuyển credential | Credential cũ hoặc bản sao không được kiểm soát vẫn dùng được | Kiểm tra cập nhật ở vault, tại đích và ảnh hưởng tới bên sử dụng | Phiên bản credential, tác vụ rotation, xác nhận đích, trạng thái ứng dụng |
-| Ghi nhận phiên | Không thể truy nguyên hoạt động quản trị | Đối chiếu tổng thể phiên với log/bản ghi và thử truy xuất | Session ledger, metadata bản ghi, kiểm tra quyền đọc bằng chứng |
-| Break-glass | Đường khẩn cấp bị lạm dụng hoặc không dùng được khi cần | Kiểm tra điều kiện kích hoạt, thông báo, hậu kiểm và trả trạng thái an toàn | Nhật ký sử dụng, cảnh báo, quyết định hậu kiểm, rotation sau dùng |
-| Offboarding | Người đã rời tổ chức còn truy cập hoặc giữ secret | Đối chiếu sự kiện nghỉ việc với quyền, phiên và credential liên quan | Thời điểm kết thúc, disable/revoke, phiên và xác nhận thay secret |
+| Privileged account inventory | Unmanaged accounts persist | Compare asset sources, target permissions, and onboarded list | Resource lists, principals, entitlements, and PAM accounts |
+| Least privilege/JEA | Accounts can do more than needed | Test permitted actions and out-of-scope actions | Policies, permission groups, execution results on target |
+| JIT approval | Privileges granted without valid decision | Reconcile approver, approval time, resource, and duration | Request, approval, and grant sharing identifiers |
+| Privilege revocation | Privileges remain usable past expiry | Observe target privileges and re-test usability past expiry | Revoke event, group/token states, and access results |
+| Vault and credential rotation | Old credentials or unmanaged copies still work | Check vault updates, target updates, and consumer impact | Credential versions, rotation jobs, target confirmations, app status |
+| Session recording | Administrative activity untraceable | Reconcile full session population with logs/recordings and test retrieval | Session ledger, recording metadata, evidence read-access checks |
+| Break-glass | Emergency path abused or unusable when needed | Check activation rules, notifications, post-review, and safe restoration | Usage logs, alerts, post-review decisions, post-use rotation |
+| Offboarding | Departed personnel retain access or secrets | Reconcile termination event with privileges, sessions, and related credentials | Termination timestamp, disable/revoke, sessions, and secret change confirmations |
 
-Ma trận là bản đồ công việc. Mỗi dòng vẫn cần thủ tục đủ chi tiết để người khác lặp lại phép thử và hiểu phạm vi của kết luận.
+The matrix is a work map. Each row still requires procedures detailed enough for someone else to repeat the test and grasp conclusion boundaries.
 
-Không mặc định mọi kiểm soát đều cần chạy thao tác chủ động trên sản xuất. Có phép thử phù hợp với đối chiếu log toàn bộ kỳ, có phép thử cần tài khoản kiểm thử, và có phép thử phải được bố trí trong môi trường riêng.
+Do not assume every control requires running active tests on production. Some tests suit full-period log reconciliation, some require test accounts, and some belong in isolated environments.
 
-## 4. Lập kế hoạch, phạm vi và điều kiện thực hiện
+## 4. Planning, Scope, and Execution Conditions
 
-### 4.1. Chốt phạm vi trước khi lấy dữ liệu
+### 4.1. Lock Scope Before Pulling Data
 
-Phạm vi nên xác định được bằng danh sách hoặc quy tắc truy vấn rõ ràng:
+Scope should be defined by explicit lists or query rules:
 
-- Hệ thống, tenant, vùng mạng và môi trường.
-- Tài nguyên đích và đường truy cập: qua broker, SSH trực tiếp, console cloud hoặc API.
-- Loại danh tính: con người, dịch vụ, workload, nhà cung cấp.
-- Loại credential: mật khẩu, SSH key, certificate, token hoặc cơ chế định danh không dùng secret dài hạn.
-- Policy và phiên bản policy áp dụng.
-- Kỳ kiểm tra, thời điểm chốt dữ liệu và các trường hợp giao nhau với ranh giới kỳ.
+- Systems, tenants, network zones, and environments.
+- Target resources and access paths: via broker, direct SSH, cloud console, or API.
+- Identity types: human, service, workload, vendor.
+- Credential types: passwords, SSH keys, certificates, tokens, or secretless identity mechanisms.
+- Applicable policies and policy versions.
+- Review period, data cutoff time, and boundary-crossing cases.
 
-Nếu chỉ thử kết nối qua cổng PAM mà không xem xét đường SSH trực tiếp vẫn mở, kết luận chỉ hỗ trợ đường qua cổng. Muốn kết luận mọi truy cập quản trị đều chịu kiểm soát, phải kiểm tra khả năng đi vòng hoặc có bằng chứng độc lập rằng các đường khác bị hạn chế.
+Testing only connections through the PAM gateway while leaving direct SSH open limits conclusions to the gateway path. To conclude all administrative access is controlled, test bypass paths or hold independent evidence that other paths are restricted.
 
-### 4.2. Phân công trách nhiệm
+### 4.2. Assigning Responsibilities
 
-Control owner giải thích mục tiêu và cơ chế vận hành. Người kiểm thử lựa chọn thủ tục, thu thập và đánh giá bằng chứng theo vai trò được giao. Chủ hệ thống xác nhận tác động có thể xảy ra khi thực hiện phép thử.
+Control owners explain objectives and operating mechanics. Testers select procedures, collect, and evaluate evidence per assigned roles. System owners confirm potential impacts of running tests.
 
-Mức độ độc lập cần phù hợp với mục đích đánh giá. Người vận hành có thể tự kiểm tra thường xuyên, nhưng báo cáo phải thể hiện đây là tự kiểm tra. Một hoạt động đánh giá độc lập không nên chỉ dựa vào tuyên bố của chính người chịu trách nhiệm vận hành.
+Independence must fit evaluation intent. Operators can run frequent self-checks, yet reports must label them as self-checks. Independent assessments should not rely solely on assertions by the operators responsible for execution.
 
-Định danh rõ ai được chạy thao tác, ai quan sát, ai bảo quản bằng chứng, ai phân loại phát hiện và ai chấp nhận rủi ro còn lại. Tránh để người sửa lỗi tự quyết định đóng phát hiện mà không có bước xác minh theo quy trình.
+Clearly identify who executes actions, who observes, who preserves evidence, who classifies findings, and who accepts residual risk. Avoid letting defect fixers unilaterally close findings without procedural verification.
 
-### 4.3. Thiết kế phép thử không gây gián đoạn ngoài dự kiến
+### 4.3. Designing Tests Without Unintended Disruption
 
-Luân chuyển mật khẩu, thu hồi token và chấm dứt phiên có thể ảnh hưởng ứng dụng hoặc hoạt động quản trị. Kế hoạch cần nêu tài khoản kiểm thử, tài nguyên đích, cửa sổ thực hiện, điều kiện dừng và cách khôi phục.
+Password rotation, token revocation, and session termination can disrupt apps or admin work. Plans must specify test accounts, target resources, execution windows, stop conditions, and recovery steps.
 
-Một phép thử “credential cũ không còn dùng được” có thể gây khóa tài khoản nếu thử sai nhiều lần. Chỉ chạy số lần cần thiết bằng tài khoản và phương thức đã được cho phép; không đưa secret thật vào dòng lệnh, tệp bằng chứng hoặc lịch sử terminal.
+Testing "old credential no longer works" can lock an account after too many failed tries. Execute only necessary attempts using authorized accounts and methods; exclude real secrets from command lines, evidence files, or terminal histories.
 
-Ưu tiên chứng minh cơ chế ở môi trường kiểm thử tương đương rồi kiểm tra cấu hình và bằng chứng vận hành trên sản xuất. Nếu môi trường khác biệt, ghi rõ phần nào chưa được chứng minh. Không dùng thành công trong lab để tự kết luận hiệu lực vận hành của sản xuất.
+Prefer proving mechanics in an equivalent test environment, then inspecting production config and operational evidence. Where environments differ, document what remains unproven. Never use lab success alone to conclude production operating effectiveness.
 
-## 5. Xác lập tổng thể kiểm tra và độ đầy đủ dữ liệu
+## 5. Establishing Test Population and Data Completeness
 
-**Tổng thể — population** là tập các đối tượng hoặc lần thực thi mà kết luận hướng tới. Đơn vị tổng thể có thể là một tài khoản, một quyền được cấp, một yêu cầu truy cập, một phiên hoặc một lần rotation đến hạn.
+**Population** is the set of objects or executions the conclusion addresses. Population units may be an account, a granted privilege, an access request, a session, or a rotation due event.
 
-Chọn sai đơn vị có thể làm sai kết quả dù lấy mẫu đúng kỹ thuật. Muốn kiểm tra mỗi lần cấp quyền có phê duyệt, đơn vị phù hợp là lần cấp quyền. Chọn một danh sách người dùng sẽ bỏ sót việc cùng một người được cấp quyền nhiều lần theo các điều kiện khác nhau.
+Picking the wrong unit skews results despite sound sampling technique. To check whether every grant had approval, the right unit is the grant. Picking a user list misses the same person receiving privileges multiple times under varying conditions.
 
-### 5.1. Không lấy tổng thể chỉ từ nơi báo thành công
+### 5.1. Do Not Pull Population Solely from Success Logs
 
-Nếu lấy tổng thể rotation từ danh sách tác vụ đã chạy, những tác vụ đáng lẽ phải được tạo nhưng chưa từng tồn tại sẽ biến mất khỏi phép thử.
+Pulling rotation population from executed job lists omits jobs that should have been generated yet never existed.
 
-Một cách đối chiếu hợp lý:
+A sound reconciliation approach:
 
-1. Xác định tài khoản thuộc diện phải rotation và lịch có hiệu lực.
-2. Suy ra những lần đến hạn trong kỳ theo lịch đó.
-3. Đối chiếu với các tác vụ thực tế, kể cả lỗi, hủy và chưa chạy.
-4. Kiểm tra các lần đổi lịch, miễn trừ hoặc ngừng sử dụng được phê duyệt.
-5. Ghi nhận trường hợp đến hạn nhưng không có lần thực thi tương ứng.
+1. Identify accounts subject to rotation and active schedules.
+2. Derive expected due occurrences during the period per schedule.
+3. Reconcile against actual jobs, including failures, cancellations, and unrun cases.
+4. Check approved schedule changes, exemptions, or decommissions.
+5. Flag due occurrences lacking corresponding executions.
 
-Tương tự, danh sách phiên trong kho ghi hình không phải tổng thể độc lập để kiểm tra “mọi phiên đều được ghi”. Nên lấy tổng thể phiên từ nguồn giao dịch hoặc nguồn đích, rồi đối chiếu với kho bằng chứng.
+Likewise, session lists in the recording store are not an independent population to verify "all sessions were recorded". Pull session populations from transaction or target sources, then reconcile against the evidence store.
 
-### 5.2. Kiểm tra kỹ thuật trích xuất
+### 5.2. Verify Extraction Mechanics
 
-Lưu tiêu chí truy vấn, bộ lọc, phạm vi thời gian, múi giờ và thời điểm xuất. Kiểm tra phân trang, giới hạn số bản ghi, tài khoản có quyền đọc nguồn nào và nguồn nào đang lỗi kết nối.
+Save query criteria, filters, time ranges, time zones, and export times. Check pagination, row caps, which sources the extraction account can read, and any sources with connection errors.
 
-Với tập dữ liệu lớn, cần xác minh:
+For large datasets, verify:
 
-- Trang cuối thực sự đã được lấy và không có cảnh báo cắt bớt.
-- Số bản ghi trước và sau chuẩn hóa có giải thích được.
-- Khóa định danh đủ phân biệt một lần thực thi với lần thử lại.
-- Các trường quan trọng không bị null hoặc bị mất khi export.
-- Dữ liệu đã quá thời hạn lưu giữ có làm kỳ kiểm tra bị thiếu không.
-- Thời điểm ghi log và thời điểm sự kiện có khác nhau do hàng đợi hay không.
+- The last page was actually fetched without truncation warnings.
+- Record counts before and after normalization are explainable.
+- Identifier keys distinguish one execution from retries.
+- Critical fields are not null or dropped during export.
+- Retention expirations did not cause gaps in the test period.
+- Log write times and event times diverge due to queuing.
 
-Một mã băm chứng minh tệp không đổi kể từ khi tính băm; nó không chứng minh truy vấn ban đầu lấy đủ dữ liệu hoặc nguồn log phản ánh đúng thực tế.
+A hash proves a file did not change since hashing; it does not prove the initial query fetched complete data or that source logs reflected reality.
 
-### 5.3. Chuẩn hóa thời gian và ranh giới kỳ
+### 5.3. Time Normalization and Period Boundaries
 
-Chọn quy ước rõ ràng, chẳng hạn khoảng nửa mở `[start, end)`, và chuyển các mốc về cùng chuẩn thời gian để so sánh. Vẫn giữ giá trị gốc, múi giờ và nguồn chuyển đổi trong bằng chứng.
+Adopt explicit conventions, such as half-open intervals `[start, end)`, converting milestones to one time standard for comparison. Retain raw values, time zones, and conversion provenance in evidence.
 
-Một quyền được cấp trước đầu kỳ nhưng hết hạn trong kỳ vẫn có thể thuộc tổng thể kiểm tra thu hồi. Một quyền được cấp gần cuối kỳ và hết hạn sau cuối kỳ cần bằng chứng bổ sung nếu muốn kiểm tra đủ vòng đời. Không đánh dấu PASS chỉ vì chưa đến thời điểm phải thu hồi khi chốt báo cáo.
+A privilege granted prior to period start yet expiring inside the period may still enter revocation testing. A privilege granted near period end and expiring afterward needs supplemental evidence to test full lifecycle. Never mark PASS simply because revocation was not yet due at report cutoff.
 
-Độ trễ log và sai lệch đồng hồ phải được đánh giá. Nếu bằng chứng không đủ độ chính xác để phân biệt thu hồi trước hay sau ngưỡng 60 giây, kết quả chưa đủ cơ sở kết luận theo ngưỡng đó.
+Log latency and clock skew must be assessed. If evidence lacks precision to tell whether revocation happened before or after a 60-second threshold, results lack sufficient basis to conclude against that threshold.
 
-## 6. Chọn mẫu theo rủi ro và ghi rõ giới hạn
+## 6. Risk-Based Sampling and Explicitly Stating Limitations
 
-Không có một cỡ mẫu cố định phù hợp cho mọi kiểm soát PAM. Cách chọn phụ thuộc vào tần suất thực thi, quy mô tổng thể, mức độ tự động, mức tin cậy mong muốn, lịch sử sai lệch và mục đích đánh giá.
+No fixed sample size suits every PAM control. Selection depends on execution frequency, population size, automation level, desired confidence, discrepancy history, and assessment purpose.
 
-### 6.1. Ba cách tiếp cận
+### 6.1. Three Approaches
 
-**Kiểm tra toàn bộ bằng phân tích dữ liệu.** Phù hợp với các điều kiện có thể xác định từ dữ liệu đáng tin cậy, như mọi grant đều có approval trước đó. Vẫn cần kiểm tra chất lượng dữ liệu và logic nối. Dữ liệu không chứa quyền thực tế tại đích thì phân tích toàn bộ log cũng không chứng minh được trạng thái tại đích.
+**Full-population data analysis.** Suits conditions determinable from reliable data, such as every grant having prior approval. Still requires verifying data quality and join logic. If data lacks effective target privileges, analyzing all logs still does not prove target state.
 
-**Chọn mẫu xác suất.** Mỗi phần tử có xác suất được chọn theo thiết kế đã xác định. Việc suy rộng cần phương pháp thống kê, giả định và cách xử lý sai lệch phù hợp. Không gọi một mẫu là ngẫu nhiên chỉ vì người kiểm thử chọn các dòng rải rác.
+**Probability sampling.** Each element has a selection probability per a defined design. Extrapolation requires statistical methods, assumptions, and proper handling of discrepancies. Do not call a sample random merely because the tester picked scattered rows.
 
-**Chọn mẫu có chủ đích theo rủi ro.** Ưu tiên tài nguyên quan trọng, quyền cao, truy cập ngoài giờ, thay đổi policy, lần thu hồi lỗi và đường khẩn cấp. Cách này hữu ích để tìm vấn đề nhưng thường không hỗ trợ suy rộng tỷ lệ sai lệch của toàn bộ tổng thể.
+**Judgmental risk-based sampling.** Prioritizes critical assets, high privileges, out-of-hours access, policy changes, failed revocations, and emergency paths. Useful for uncovering issues yet generally does not support extrapolating defect rates across the whole population.
 
-Có thể kết hợp các cách trên. Ví dụ kiểm tra toàn bộ mối liên hệ grant–approval bằng dữ liệu, rồi chọn mẫu có chủ đích để thử quyền thực tế và khả năng truy xuất bản ghi.
+Approaches can combine: e.g., test all grant–approval links via data analysis, then sample risk-based items to test effective target privileges and recording retrieval.
 
-### 6.2. Phân tầng để tránh mẫu chỉ phản ánh đường thuận lợi
+### 6.2. Stratifying to Avoid Happy-Path-Only Samples
 
-Các tầng đáng xem xét gồm:
+Dimensions worth stratifying include:
 
-| Chiều phân tầng | Ví dụ |
+| Stratification Dimension | Examples |
 | --- | --- |
-| Mức nhạy cảm | Hệ thống danh tính, vault, cơ sở dữ liệu sản xuất |
-| Loại principal | Quản trị viên, service account, workload, vendor |
-| Cơ chế quyền | JIT, quyền thường trực có ngoại lệ, break-glass |
-| Công nghệ đích | Máy chủ, thiết bị mạng, cloud, cơ sở dữ liệu |
-| Thời điểm | Trước/sau đổi policy, ngoài giờ, giai đoạn failover |
-| Kết quả vận hành | Thành công, lỗi, thử lại, hủy, timeout |
+| Sensitivity | Identity systems, vault, production databases |
+| Principal type | Administrators, service accounts, workloads, vendors |
+| Privilege mechanism | JIT, standing privileges with exceptions, break-glass |
+| Target technology | Servers, network appliances, cloud, databases |
+| Timing | Pre/post policy change, out-of-hours, failover windows |
+| Operational outcome | Success, error, retry, cancel, timeout |
 
-Ghi tổng số phần tử từng tầng, cách chọn, lý do chọn và phần bị loại. Một mẫu chỉ gồm các tác vụ thành công vào giờ hành chính sẽ không phản ánh tốt hành vi khi connector lỗi hoặc khi hệ thống chuyển vùng.
+Record total count per stratum, selection method, rationale, and exclusions. A sample containing only successful business-hours tasks poorly reflects behavior during connector outages or failovers.
 
-Nếu chọn ngẫu nhiên, lưu quy tắc và seed khi phù hợp để tái lập. Nếu chọn theo rủi ro, lưu tiêu chí xếp ưu tiên. Không thay âm thầm một mẫu thất bại bằng mẫu khác dễ kiểm tra hơn.
+For random samples, retain rules and seeds where applicable for reproducibility. For risk-based samples, document prioritization criteria. Never silently swap a failing sample item for an easier one.
 
-### 6.3. Xử lý sai lệch trong mẫu
+### 6.3. Handling Sample Discrepancies
 
-Một sai lệch cần được phân tích về bản chất, ảnh hưởng và khả năng lan rộng. Có thể mở rộng kiểm tra cho cùng connector, cùng phiên bản policy hoặc cùng khung thời gian để xác định phạm vi ảnh hưởng.
+A discrepancy requires analyzing its nature, impact, and spread. Expand testing to the same connector, policy version, or timeframe to determine impact scope.
 
-Tỷ lệ “1 lỗi trên 24 mẫu” chỉ mô tả tập mẫu đã kiểm tra. Với mẫu có chủ đích, không được tự chuyển thành khẳng định “4,17% mọi lần cấp quyền đều lỗi”.
+A rate of "1 defect in 24 samples" describes only the tested sample. With risk-based sampling, do not turn it into "4.17% of all grants fail".
 
-Kết quả không thu thập được bằng chứng không mặc nhiên là thành công. Cần ghi thiếu bằng chứng, xác minh nguyên nhân và đánh giá liệu bản thân việc thiếu bằng chứng có vi phạm tiêu chí kiểm soát hay không.
+Failing to collect evidence is not automatically a pass. Record missing evidence, identify root cause, and assess whether the missing evidence itself violates control criteria.
 
-## 7. Thực hiện phép thử: từ policy đến hành vi trên đích
+## 7. Executing Tests: From Policy to Target Behavior
 
-Một thủ tục kiểm thử hữu ích thường có: điều kiện đầu vào, các bước, bằng chứng kỳ vọng, tiêu chí đánh giá và điều kiện dừng. Kết hợp nhiều phương thức giúp giảm phụ thuộc vào một nguồn.
+A useful test procedure includes preconditions, steps, expected evidence, evaluation criteria, and stop conditions. Combining methods reduces single-source reliance.
 
-| Phương thức | Giá trị | Giới hạn |
+| Method | Value | Limitations |
 | --- | --- | --- |
-| Phỏng vấn | Hiểu thiết kế, trách nhiệm và đường ngoại lệ | Lời giải thích không tự chứng minh vận hành |
-| Kiểm tra tài liệu/cấu hình | Xác định policy và cấu hình có hiệu lực | Cấu hình có thể chưa được áp dụng tại đích |
-| Quan sát | Thấy quy trình diễn ra trực tiếp | Chỉ phản ánh thời điểm quan sát |
-| Tái thực hiện có kiểm soát | Kiểm chứng hành vi bằng một kịch bản xác định | Cần quyền thực hiện và quản lý tác động |
-| Phân tích dữ liệu | Bao phủ nhiều giao dịch trong kỳ | Phụ thuộc độ đầy đủ, độ tin cậy của dữ liệu và logic |
+| Inquiry | Understand design, ownership, and exception paths | Explanations do not independently prove operation |
+| Document/config inspection | Identify active policies and configs | Config may not be applied on targets |
+| Observation | Watch process run live | Reflects only the observed moment |
+| Controlled re-performance | Verify behavior with a defined scenario | Requires execution rights and impact management |
+| Data analytics | Covers many transactions across the period | Depends on data completeness, reliability, and logic |
 
-### 7.1. JIT: phê duyệt và thu hồi
+### 7.1. JIT: Approval and Revocation
 
-**Mục tiêu:** chỉ cấp quyền đúng phạm vi sau phê duyệt và kết thúc khả năng sử dụng đúng thời hạn.
+**Objective:** grant only scoped privilege after approval and terminate usability on schedule.
 
-Một kịch bản kiểm thử:
+A test scenario:
 
-1. Tạo yêu cầu bằng tài khoản kiểm thử không có quyền quản trị nền.
-2. Trước phê duyệt, thử một hành động quản trị vô hại đã được cho phép trong kế hoạch.
-3. Xác nhận hành động bị từ chối vì chưa có quyền.
-4. Duyệt bằng danh tính có thẩm quyền, khác người yêu cầu theo tiêu chí.
-5. Đối chiếu tài nguyên, phạm vi quyền và thời lượng được duyệt với grant.
-6. Trong thời hạn, xác nhận hành động được phép; hành động ngoài phạm vi vẫn bị chặn.
-7. Sau hạn và cửa sổ thu hồi được phép, kiểm tra quyền tại đích và thử lại.
-8. Kiểm tra phiên đã tồn tại theo đúng yêu cầu của chính sách.
-9. Đối chiếu event thu hồi, lỗi nếu có, cảnh báo và xử lý tiếp theo.
+1. Create a request using a test account lacking baseline admin rights.
+2. Pre-approval, attempt a benign administrative action permitted in the test plan.
+3. Confirm the action is denied due to lacking privilege.
+4. Approve via an authorized identity distinct from requester per criteria.
+5. Reconcile resource, privilege scope, and approved duration against the grant.
+6. Within window, confirm permitted actions succeed; out-of-scope actions stay blocked.
+7. Past expiry and allowed revocation window, inspect target privileges and retry.
+8. Verify existing sessions behave per policy requirements.
+9. Reconcile revocation events, errors if any, alerts, and follow-up handling.
 
-Nếu thao tác sau hạn bị từ chối vì máy đích mất mạng, kết quả chưa chứng minh quyền đã được thu hồi. Cần phân biệt nguyên nhân từ chối bằng bằng chứng thích hợp.
+If the post-expiry action is denied because the target host went offline, results do not yet prove privilege revocation. Separate denial causes with proper evidence.
 
-Nếu tài khoản có thêm quyền từ nhóm khác, một lần revoke thành công trong PAM có thể không kết thúc đặc quyền thực tế. Phép thử phải xem quyền hiệu lực tổng hợp, gồm nhóm lồng nhau, role khác hoặc credential thay thế.
+If the account holds privileges from another group, a successful PAM revoke may not terminate effective privileges. Tests must inspect aggregate effective rights, including nested groups, other roles, or alternate credentials.
 
-### 7.2. JEA/least privilege: thử cả hành động được phép và bị cấm
+### 7.2. JEA/Least Privilege: Test Both Allowed and Blocked Actions
 
-Chỉ kiểm tra một lệnh được phép chạy thành công là chưa đủ. Với một vai trò vận hành giới hạn, chọn ít nhất các nhóm hành vi cần chứng minh theo phạm vi:
+Testing one allowed command succeeding is insufficient. For a restricted operational role, select at least these behavior groups per scope:
 
-- Hành động nghiệp vụ được cho phép.
-- Hành động quản trị nằm ngoài vai trò.
-- Tài nguyên ngoài tập được cấp quyền.
-- Thay đổi phương thức gọi mà có thể vượt giới hạn của cùng hành động.
+- Permitted business operations.
+- Administrative operations outside the role.
+- Resources outside the granted set.
+- Invocation method variations that might bypass restrictions on the same operation.
 
-Không biến phép thử thành khai thác tùy ý. Các hành động âm tính phải nằm trong kế hoạch được cho phép và có tác động đã biết. Chỉ cần chứng minh đường kiểm soát có chặn hay không, không cần thực hiện phá hủy để chứng minh quyền quá rộng.
+Do not turn tests into arbitrary exploitation. Negative actions must remain within the authorized plan with known impacts. Only prove whether the control blocks, without running destructive commands to prove excessive rights.
 
-Lưu policy phiên bản tương ứng và phản hồi từ điểm thực thi. Ảnh giao diện role “read-only” không thay thế được xác nhận hành vi.
+Retain the matching policy version and enforcement-point response. A screenshot of a "read-only" role label does not replace behavioral confirmation.
 
-### 7.3. Vault và rotation: kiểm tra cả hai phía
+### 7.3. Vault and Rotation: Verify Both Sides
 
-**Mục tiêu:** credential được quản lý, thay đúng kỳ hoặc đúng sự kiện, và trạng thái giữa vault, tài nguyên đích cùng bên sử dụng nhất quán.
+**Objective:** credentials are managed, rotated on schedule or event, and state aligns across vault, targets, and consumers.
 
-Các bước cần điều chỉnh theo loại credential:
+Adapt steps to credential type:
 
-1. Xác định tài khoản phải rotation, lịch đến hạn và ngoại lệ có hiệu lực.
-2. Đối chiếu lần rotation với tài khoản, tài nguyên và phiên bản credential.
-3. Kiểm tra bằng chứng cập nhật tại đích, không chỉ trạng thái tác vụ trên vault.
-4. Khi được phép, xác nhận credential mới sử dụng được bằng thao tác xác thực tối thiểu.
-5. Xác nhận credential cũ bị từ chối sau thời gian chuyển tiếp đã được phê duyệt.
-6. Kiểm tra bên sử dụng đã nhận credential mới mà không tiếp tục phụ thuộc bản cũ.
-7. Xác minh xử lý lỗi, thử lại, cảnh báo và trường hợp cập nhật một phía thành công.
-8. Không đưa giá trị credential vào báo cáo hoặc log kiểm thử.
+1. Identify accounts requiring rotation, due schedules, and active exceptions.
+2. Reconcile rotation runs against account, resource, and credential version.
+3. Verify target update evidence, not solely vault job status.
+4. Where authorized, confirm the new credential works via minimal authentication.
+5. Confirm old credentials are rejected past the approved grace period.
+6. Check that consumers adopted the new credential without lingering on the old copy.
+7. Verify error handling, retries, alerts, and partial one-sided updates.
+8. Keep credential values out of reports and test logs.
 
-Một số cơ chế có giai đoạn chồng lấn hai credential để tránh gián đoạn. Phải đánh giá theo thiết kế được phê duyệt, gồm thời điểm hết chồng lấn; không coi việc credential cũ còn dùng được trong mọi trường hợp là cùng một loại lỗi.
+Some mechanisms include a dual-credential overlap window to avoid outages. Evaluate per approved design, including overlap end time; do not treat old credentials working during overlap as the same defect class.
 
-Đổi mật khẩu không tự hủy mọi phiên, token hoặc vé đã phát hành trước đó. Nếu mục tiêu gồm chấm dứt quyền sau nghi ngờ lộ credential, cần phép thử riêng cho các dạng trạng thái xác thực còn tồn tại.
+Changing passwords does not automatically invalidate pre-existing sessions, tokens, or tickets. When objectives include terminating access after suspected exposure, run separate tests for lingering authentication states.
 
-Với service account, xem cả phụ thuộc ứng dụng và danh sách bên sử dụng. Tài khoản đã rotation nhưng ứng dụng dùng một tài khoản phụ nằm ngoài vault có thể khiến số liệu thành công che giấu một đường truy cập chưa được quản lý.
+For service accounts, inspect app dependencies and consumer lists. An account rotated in the vault while an app uses an unmanaged secondary account lets success metrics hide an unmanaged access path.
 
-### 7.4. Giám sát và bằng chứng phiên
+### 7.4. Session Monitoring and Evidence
 
-**Mục tiêu:** hoạt động thuộc phạm vi có thể gắn với danh tính, được ghi nhận theo chính sách và chỉ người được phép mới truy cập được bằng chứng.
+**Objective:** in-scope activity is attributable to identity, logged per policy, and evidence is accessible only to authorized personnel.
 
-Thủ tục nên kiểm tra:
+Procedures should check:
 
-- Từ tổng thể phiên độc lập, tìm bản ghi/log tương ứng bằng session ID và định danh khác.
-- Phân biệt phiên kết nối thất bại, phiên bị hủy và phiên có hoạt động thực tế.
-- Kiểm tra metadata, thời gian, tài nguyên đích, danh tính và khả năng truy xuất.
-- Kiểm tra bản ghi không rỗng, không hỏng và bao phủ phần hoạt động cần thiết.
-- Kiểm tra thời hạn lưu, quyền đọc/xóa và dấu vết truy cập bằng chứng theo tiêu chí.
-- Xác minh cảnh báo và cách xử lý khi bộ phận ghi nhận bị lỗi.
+- From an independent session population, locate recordings/logs via session ID and other keys.
+- Separate failed connections, canceled sessions, and sessions with actual activity.
+- Verify metadata, timestamps, target resources, identities, and retrievability.
+- Check recordings are non-empty, uncorrupted, and cover required activity segments.
+- Verify retention periods, read/delete permissions, and evidence access audit trails per criteria.
+- Confirm alerts and handling when recording components fail.
 
-Có tệp ghi hình chưa chứng minh mọi lệnh đều được bao phủ; có log lệnh chưa chứng minh có đầy đủ dữ liệu màn hình. Chọn dạng bằng chứng theo yêu cầu thực tế, không gán khả năng cho một công nghệ ghi nhận mà chưa xác nhận.
+Having a video file does not prove all commands were captured; having command logs does not prove full screen data exists. Match evidence types to actual requirements without attributing unverified capabilities to a recording tech.
 
-Cũng cần kiểm tra việc che thông tin nhạy cảm theo thiết kế. Bằng chứng kiểm thử không nên tạo thêm bản sao secret hoặc dữ liệu sản xuất ngoài quy trình bảo vệ đã định.
+Test sensitive-data redaction per design as well. Test evidence must not spawn extra secret or production data copies outside defined protection workflows.
 
-### 7.5. Đường khẩn cấp và offboarding
+### 7.5. Emergency Paths and Offboarding
 
-Break-glass cần được đánh giá cả khả năng sử dụng khi phụ thuộc thông thường gặp sự cố và khả năng kiểm soát sau sử dụng. Tùy thiết kế, các tiêu chí có thể gồm điều kiện kích hoạt, người được giữ quyền, thông báo, giải trình, hậu kiểm và rotation credential sau dùng.
+Break-glass requires assessing both usability during normal dependency outages and post-use controls. Depending on design, criteria may include activation conditions, custodians, notifications, justification, post-review, and post-use credential rotation.
 
-Không áp tiêu chí phê duyệt truy cập thông thường lên đường khẩn cấp nếu thiết kế đã phê duyệt cho phép trình tự khác. Thay vào đó, kiểm thử đúng các điều kiện và kiểm soát bù của đường khẩn cấp.
+Do not apply standard access approval criteria to emergency paths if approved design allows a different sequence. Instead, test the exact conditions and compensating controls of the emergency path.
 
-Với offboarding, lấy thời điểm kết thúc quan hệ làm đầu vào và kiểm tra những điểm vẫn có thể giữ quyền: tài khoản cá nhân, nhóm quản trị, SSH key, token, phiên đang mở, credential dùng chung người đó từng biết và quyền vendor liên quan. Chỉ khóa tài khoản PAM chưa đủ nếu người đó vẫn có tài khoản cục bộ tại đích.
+For offboarding, take relationship termination time as input and check lingering access points: personal accounts, admin groups, SSH keys, tokens, open sessions, shared credentials the user knew, and related vendor rights. Locking only the PAM account is insufficient if local target accounts remain.
 
-## 8. Giữ bằng chứng đủ để tái lập và xem xét
+## 8. Retaining Enough Evidence for Reproducibility and Review
 
-Một bằng chứng tốt phải trả lời được ai, làm gì, trên tài nguyên nào, vào lúc nào, theo tiêu chí nào và từ nguồn nào. Một chuỗi bằng chứng cho JIT thường liên kết được:
+Good evidence answers who, did what, on which resource, when, against which criteria, and from which source. A JIT evidence chain typically links:
 
 ```text
 request_id
-  -> approval_id + approver + thời điểm
-  -> grant_id + principal + resource + phạm vi + hạn
-  -> session_id hoặc hành vi thực thi tại đích
-  -> revoke_id + thời điểm + trạng thái quyền thực tế
-  -> test_id + kết quả + tham chiếu bằng chứng
+  -> approval_id + approver + timestamp
+  -> grant_id + principal + resource + scope + duration
+  -> session_id or target execution actions
+  -> revoke_id + timestamp + effective privilege state
+  -> test_id + outcome + evidence references
 ```
 
-Nếu một request có nhiều grant hoặc nhiều phiên, giữ quan hệ một-nhiều. Nối chỉ theo tên người dùng và phút gần nhất có thể ghép nhầm một lần duyệt cho nhiều lần cấp quyền.
+If one request yields multiple grants or sessions, preserve one-to-many relationships. Joining solely on username and nearest minute can mispair approvals, grants, and sessions.
 
-### 8.1. Bộ hồ sơ tối thiểu của một phép thử
+### 8.1. Minimum Record Set for a Test
 
-| Nhóm | Trường cần giữ |
+| Group | Fields to Retain |
 | --- | --- |
-| Định danh | Test ID, Control ID, người thực hiện, người xem xét |
-| Phạm vi | Kỳ kiểm tra, môi trường, tài nguyên, principal, policy version |
-| Tổng thể và mẫu | Nguồn, truy vấn, số lượng, cách chọn, danh sách phần tử mẫu |
-| Thực thi | Điều kiện đầu vào, bước thực hiện, thời điểm, kết quả mong đợi |
-| Kết quả | Quan sát thực tế, PASS/FAIL/chưa đủ bằng chứng, lý do |
-| Bằng chứng | Nguồn, mã tham chiếu, thời điểm xuất, mã băm khi áp dụng |
-| Xử lý | Phát hiện, owner, kế hoạch, ngày dự kiến và điều kiện kiểm thử lại |
+| Identity | Test ID, Control ID, performer, reviewer |
+| Scope | Review period, environment, resources, principals, policy version |
+| Population and sample | Sources, queries, counts, selection method, sample item list |
+| Execution | Preconditions, steps executed, timestamps, expected outcome |
+| Outcome | Actual observations, PASS/FAIL/insufficient evidence, rationale |
+| Evidence | Sources, reference IDs, export times, hashes where applicable |
+| Remediation | Findings, owner, plan, target date, and retest conditions |
 
-Dùng mã tham chiếu thay vì chép toàn bộ log nhạy cảm vào báo cáo. Kho bằng chứng cần quyền truy cập phù hợp và chính sách lưu giữ đã được xác định.
+Use reference IDs instead of pasting full sensitive logs into reports. Evidence repositories require appropriate access control and defined retention policies.
 
-### 8.2. Ảnh chụp và export bổ trợ cho nhau
+### 8.2. Screenshots and Exports Complement Each Other
 
-Ảnh chụp thuận tiện để trình bày một trạng thái nhưng thường thiếu dữ liệu nền, bộ lọc và khả năng kiểm tra hàng loạt. Export có thể đối chiếu được nhưng vẫn cần nguồn, điều kiện truy vấn và kiểm tra tính toàn vẹn.
+Screenshots clearly illustrate a state yet often lack background data, filters, and bulk verifiability. Exports support reconciliation yet still need provenance, query parameters, and integrity checks.
 
-Không dùng thời điểm tạo tệp ảnh làm bằng chứng duy nhất cho thời điểm sự kiện. Khi dữ liệu đã được che hoặc chuẩn hóa, lưu cách biến đổi và liên kết tới bản gốc được bảo vệ để người có quyền có thể đối chiếu.
+Never use an image file's creation timestamp as sole proof of event timing. When data is redacted or normalized, retain transformation methods and links to protected originals so authorized personnel can cross-check.
 
-Nếu bằng chứng biến mất vì retention ngắn hơn kỳ kiểm tra, ghi nhận giới hạn và đánh giá yêu cầu lưu giữ. Không dựng lại log rồi trình bày như bằng chứng gốc.
+If evidence vanished because retention was shorter than the review period, document the limitation and review retention requirements. Never reconstruct logs and present them as original evidence.
 
-## 9. Phân loại kết quả, ngoại lệ và phát hiện
+## 9. Classifying Results, Exemptions, and Findings
 
-Định nghĩa trạng thái trước khi thực hiện để tránh thay đổi cách chấm theo kết quả:
+Define statuses prior to execution to avoid shifting scoring based on results:
 
-| Trạng thái | Khi sử dụng |
+| Status | When Used |
 | --- | --- |
-| PASS | Có đủ bằng chứng phù hợp cho thấy phần tử hoặc phép thử đáp ứng tiêu chí |
-| FAIL | Có bằng chứng cho thấy một hoặc nhiều tiêu chí không được đáp ứng |
-| INCONCLUSIVE | Chưa đủ bằng chứng tin cậy để quyết định |
-| NOT_APPLICABLE | Có lý do phạm vi hợp lệ cho thấy tiêu chí không áp dụng |
-| NOT_TESTED | Phép thử dự kiến chưa được thực hiện |
+| PASS | Sufficient appropriate evidence shows the item or test met criteria |
+| FAIL | Evidence shows one or more criteria were not met |
+| INCONCLUSIVE | Insufficient reliable evidence to decide |
+| NOT_APPLICABLE | Valid scope rationale shows criteria do not apply |
+| NOT_TESTED | Planned test has not yet been executed |
 
-Các trạng thái này thuộc hồ sơ kiểm thử của bài học. Chúng không phải các giá trị thay thế cho field trạng thái tạo Knowledge trong YAML.
+These statuses belong to the lesson's test records. They are not replacement values for Knowledge authoring status fields in YAML.
 
-Một phép thử có thể có nhiều bước và một bước FAIL đã đủ làm thất bại tiêu chí liên quan. Không lấy trung bình các bước để biến một khả năng truy cập trái phép thành kết quả đạt.
+A test can have multiple steps, and one FAIL step suffices to fail the related criterion. Never average steps together to turn an unauthorized access capability into a passing result.
 
-### 9.1. Phân biệt miễn trừ và sai lệch
+### 9.1. Distinguishing Exemptions from Discrepancies
 
-**Miễn trừ được phê duyệt** là quyết định phạm vi/rủi ro có trước, xác định rõ đối tượng, lý do, chủ sở hữu, thời hạn và kiểm soát bù. Người kiểm thử xác minh quyết định còn hiệu lực và kiểm soát bù thực sự hoạt động.
+**Approved exemption** is a prior scope/risk decision specifying objects, rationale, owner, duration, and compensating controls. Testers verify the decision remains active and compensating controls actually operate.
 
-**Sai lệch kiểm soát** là điều kiện quan sát không đáp ứng tiêu chí đang áp dụng. Phê duyệt hồi tố sau khi phát hiện có thể là một quyết định xử lý rủi ro, nhưng không làm biến mất việc kiểm soát đã không vận hành đúng trong kỳ.
+**Control discrepancy** is an observed condition failing active criteria. Retroactive approval post-discovery can be a risk-handling decision, yet does not erase that the control failed to operate properly during the period.
 
-**Giới hạn bằng chứng** là tình huống chưa thể xác định kiểm soát có vận hành hay không. Nếu chính sách yêu cầu phải có log mà log thiếu, đồng thời có thể tồn tại một phát hiện riêng về lưu giữ bằng chứng.
+**Evidence limitation** is when control operation cannot be determined. Where policy mandates logs that are missing, a separate finding on evidence retention may also exist.
 
-### 9.2. Đánh giá mức độ dựa trên tác động
+### 9.2. Impact-Based Severity Assessment
 
-Xem xét mức đặc quyền, tài nguyên, thời gian phơi nhiễm, khả năng khai thác, số đối tượng ảnh hưởng, đường đi vòng và khả năng phát hiện. Một sai lệch duy nhất tại tài khoản quản trị hệ thống danh tính có thể nghiêm trọng hơn nhiều sai lệch về nhãn hiển thị.
+Consider privilege level, resources, exposure duration, exploitability, affected count, bypass paths, and detectability. A single discrepancy on an identity-system admin account can outweigh many display-label discrepancies.
 
-Phân biệt lỗi thiết kế, cấu hình, tích hợp, vận hành thủ công và chất lượng bằng chứng. Ví dụ “revoke event được ghi nhưng nhóm tại đích không đổi” cần xác định connector, retry và kiểm tra xác nhận tại đích, thay vì chỉ yêu cầu người vận hành bấm thu hồi thêm một lần.
+Separate design, configuration, integration, manual operation, and evidence quality failures. For example, "revoke event logged yet target group unchanged" requires checking connectors, retries, and target confirmation, rather than merely asking an operator to click revoke again.
 
-### 9.3. Báo cáo đúng tầng kết luận
+### 9.3. Reporting at the Right Conclusion Tier
 
-Kết quả PASS của một mẫu không đồng nghĩa kiểm soát toàn kỳ có hiệu lực. Kết luận cấp kiểm soát phải tổng hợp thiết kế, triển khai, vận hành, độ đầy đủ bằng chứng và giới hạn phương pháp.
+Passing a sample does not mean the control operated effectively across the full period. Control-level conclusions must synthesize design, implementation, operation, evidence completeness, and methodological limits.
 
-Kết luận cấp module PAM lại rộng hơn một kiểm soát. Việc kiểm thử JIT thành công không chứng minh kiểm kê tài khoản đầy đủ, credential được rotation hay bằng chứng phiên được bảo vệ.
+PAM module-level conclusions are broader than a single control. Passing JIT testing does not prove complete account inventory, credential rotation, or protected session evidence.
 
-## 10. Ví dụ xuyên suốt: kiểm thử PAM trong một kỳ
+## 10. End-to-End Example: Testing PAM Within a Period
 
-Giả sử nhóm đánh giá kiểm tra nhóm máy sản xuất P trong một tháng, theo chính sách nội bộ đã chốt. Các số liệu dưới đây chỉ minh họa cách lập luận.
+Suppose an assessment team tests production server group P for one month against locked internal policy. Figures below illustrate reasoning only.
 
-### 10.1. Tổng thể đã đối chiếu
+### 10.1. Reconciled Populations
 
-- Có 240 yêu cầu truy cập: 210 được cấp và 30 bị từ chối.
-- Trong 210 lần cấp, có 200 lần thông thường và 10 lần break-glass.
-- Trong tình huống minh họa này, mỗi lần cấp tạo đúng một phiên, nên có 210 phiên.
-- Có 64 lần rotation đến hạn theo lịch áp dụng trong kỳ.
+- 240 access requests: 210 granted and 30 denied.
+- Among 210 grants, 200 were routine and 10 were break-glass.
+- In this illustrative scenario, each grant opened exactly one session, yielding 210 sessions.
+- 64 rotations came due per active schedules during the period.
 
-Nhóm đối chiếu danh sách yêu cầu với grant ledger, danh sách phiên với nguồn đích và lịch rotation với inventory tài khoản. Những con số bằng nhau ở đây không được mặc định cho hệ thống khác; một lần cấp thực tế có thể mở nhiều phiên hoặc không mở phiên nào.
+The team reconciled request lists against the grant ledger, session lists against target sources, and rotation schedules against account inventory. Matching counts here must not be assumed for real systems; one grant might open many sessions or none.
 
-### 10.2. Thiết kế phép thử
+### 10.2. Test Design
 
-| Test ID | Phạm vi | Phương pháp | Kết quả minh họa |
+| Test ID | Scope | Method | Illustrative Outcome |
 | --- | --- | --- | --- |
-| T-01 | 200 grant thông thường | Đối chiếu approval hợp lệ trước grant trên toàn bộ tổng thể | Không thấy sai lệch theo các trường đã kiểm tra |
-| T-02 | 24 grant thông thường được chọn theo rủi ro | Kiểm tra hết hạn và khả năng sử dụng tại đích | 1 trường hợp vẫn dùng được sau cửa sổ thu hồi |
-| T-03 | 10 lần break-glass | Kiểm tra toàn bộ theo tiêu chí khẩn cấp riêng | 1 lần thiếu hậu kiểm trong thời hạn nội bộ |
-| T-04 | 210 phiên | Đối chiếu với kho bằng chứng và kiểm tra truy xuất theo thủ tục | 1 bản ghi ban đầu chưa có, cần xác minh thời điểm hoàn tất |
-| T-05 | 6 trong 64 lần rotation, chọn theo rủi ro | Đối chiếu vault, đích và thử xác thực được cho phép | 1 trường hợp vault báo thành công nhưng đích chưa đồng bộ |
+| T-01 | 200 routine grants | Reconcile valid approval prior to grant across full population | No discrepancies observed across checked fields |
+| T-02 | 24 routine grants selected by risk | Check expiry and target usability | 1 case remained usable past revocation window |
+| T-03 | 10 break-glass events | Full inspection against separate emergency criteria | 1 case lacked post-review within internal deadline |
+| T-04 | 210 sessions | Reconcile against evidence store and test retrieval per procedure | 1 recording initially missing, verify completion time |
+| T-05 | 6 of 64 rotations, risk-selected | Reconcile vault, target, and authorized auth test | 1 case vault reported success while target unsynced |
 
-T-01 không có sai lệch chỉ hỗ trợ tiêu chí phê duyệt trong dữ liệu đã kiểm tra. T-02 cho thấy một điểm thất bại khác, nên không thể dùng T-01 để tuyên bố kiểm soát JIT tổng thể đạt.
+No discrepancies in T-01 supports only the approval criterion within inspected data. T-02 reveals a different failure point, so T-01 cannot declare overall JIT control passing.
 
-### 10.3. Điều tra trước khi kết luận
+### 10.3. Investigating Before Concluding
 
-Với T-02, nhóm thấy tác vụ revoke lỗi trên một connector. Quyền vẫn có hiệu lực ở đích và cảnh báo không được xử lý trong thời gian yêu cầu. Đây là bằng chứng sai lệch vận hành; tiếp tục xác định các grant cùng connector và giai đoạn ảnh hưởng.
+For T-02, the team found the revoke job failed on one connector. Target privileges stayed active and alerts went unhandled within required SLA. This is operational discrepancy evidence; proceed to identify other grants sharing that connector and affected window.
 
-Với T-03, đường khẩn cấp được sử dụng hợp lệ, nhưng hậu kiểm quá hạn. Không mô tả thành “truy cập chưa được phê duyệt” nếu chính sách khẩn cấp cho phép truy cập trước và hậu kiểm sau. Phát hiện phải bám đúng tiêu chí đã vi phạm.
+For T-03, emergency access was validly invoked, yet post-review was overdue. Do not label it "unauthorized access" if emergency policy allows access first and review later. Findings must adhere to the exact violated criterion.
 
-Với T-04, bản ghi đang hoàn tất sau khi phiên vừa đóng. Nhóm chờ đến hết độ trễ cho phép theo thiết kế, trích xuất lại và kiểm tra truy xuất. Nếu bản ghi xuất hiện đầy đủ trong thời hạn thì không coi độ trễ ban đầu là sai lệch. Vẫn giữ bằng chứng và cách giải quyết khác biệt giữa hai lần lấy dữ liệu.
+For T-04, the recording was still finalizing right after session close. The team waited out the design-permitted latency, re-extracted, and verified retrieval. If the full recording appears within SLA, initial delay is not a discrepancy. Retain evidence and reconciliation of the difference between pulls.
 
-Với T-05, phải xác định credential nào có hiệu lực thực tế, ứng dụng nào bị ảnh hưởng và cửa sổ chồng lấn có được phép hay không. Không chạy lại rotation rồi xóa dấu vết lần thất bại để thay bằng kết quả thành công mới.
+For T-05, identify which credential actually took effect, which apps were impacted, and whether overlap windows were permitted. Never re-run rotation and erase the failed attempt's trace to swap in a clean success.
 
-### 10.4. Cách viết kết luận có giới hạn
+### 10.4. Writing Scoped Conclusions
 
-Một kết luận phù hợp có thể là:
+An appropriate conclusion might read:
 
-> Trong phạm vi máy sản xuất P và kỳ đã xác định, đối chiếu 200 lần cấp quyền thông thường không phát hiện thiếu phê duyệt theo các trường dữ liệu được kiểm tra. Kiểm tra thu hồi trên 24 mẫu có chủ đích phát hiện một trường hợp quyền vẫn sử dụng được sau cửa sổ cho phép. Kết quả này chứng minh có sai lệch ở phần tử đã kiểm tra, chưa phải ước lượng tỷ lệ sai lệch của toàn bộ tổng thể. Phạm vi ảnh hưởng của connector đang được mở rộng kiểm tra.
+> Within production group P and the stated period, reconciling 200 routine grants identified no missing approvals across checked fields. Revocation testing on 24 judgmentally selected items identified one case where privileges remained usable past the allowed window. This proves a discrepancy in the tested item, not an estimated defect rate across the entire population. Connector impact scope is undergoing expanded verification.
 
-Sau đó trình bày riêng phát hiện break-glass và rotation, cùng ảnh hưởng, owner và bước xử lý. Không gộp mọi quan sát thành một tỷ lệ “compliance” duy nhất làm che khuất rủi ro.
+Then present break-glass and rotation findings separately with impact, owner, and next steps. Never collapse all observations into a single "compliance" percentage hiding risk.
 
-## 11. Mẫu hồ sơ một phép thử
+## 11. Sample Test Record
 
-Mẫu YAML dưới đây là nội dung minh họa cho hồ sơ kiểm thử, không phải chỉ thị tạo thêm file hoặc thay schema metadata bài học:
+The YAML sample below illustrates test record content, not an instruction to create extra files or alter lesson metadata schemas:
 
 ```yaml
 test:
   id: PAM-TEST-JIT-EXPIRY-01
   controlId: PAM-JIT-01
-  objective: Quyền không còn sử dụng được sau hạn theo chính sách nội bộ
+  objective: Privileges no longer usable past expiry per internal policy
   criteriaVersion: policy-revision-7
   period:
     start: "2026-10-01T00:00:00+07:00"
@@ -440,7 +440,7 @@ test:
   execution:
     procedureRef: PROC-JIT-EXPIRY-03
     targetConfirmationRequired: true
-    expected: Quyền hết hiệu lực trong cửa sổ thu hồi được phê duyệt
+    expected: Privileges cease within approved revocation window
   result:
     status: FAIL
     tested: 24
@@ -452,93 +452,93 @@ test:
       - E-TARGET-024
       - E-REVOKE-024
     findingRef: F-PAM-007
-    limitation: Không suy rộng tỷ lệ từ mẫu có chủ đích
+    limitation: Do not extrapolate rate from judgmental sample
 ```
 
-Không đặt secret, credential cũ/mới hoặc token trong hồ sơ. Nếu cần xác định một phiên bản credential, dùng mã phiên bản hoặc tham chiếu không tiết lộ giá trị.
+Never store secrets, old/new credentials, or tokens in records. When identifying a credential version, use version IDs or non-disclosing references.
 
-Một phát hiện tương ứng cần nêu ít nhất:
+A corresponding finding should state at minimum:
 
-- **Tiêu chí:** quyền không còn dùng được sau cửa sổ thu hồi đã phê duyệt.
-- **Điều kiện thực tế:** quyền tại tài nguyên đích vẫn hoạt động sau thời điểm đó.
-- **Bằng chứng:** định danh grant, mốc thời gian, trạng thái đích, kết quả thao tác kiểm thử và log connector.
-- **Nguyên nhân:** phần đã xác minh và phần còn điều tra, không gán suy đoán thành kết luận.
-- **Ảnh hưởng:** tài nguyên/quyền liên quan, thời gian phơi nhiễm và phạm vi chưa xác định.
-- **Hành động:** xử lý tức thời, khắc phục nguyên nhân, mở rộng kiểm tra và kiểm thử lại.
-- **Trách nhiệm:** owner, người xem xét, hạn xử lý và thẩm quyền chấp nhận rủi ro.
+- **Criterion:** privileges cease to be usable past the approved revocation window.
+- **Condition:** privileges on target resource remained active past that point.
+- **Evidence:** grant ID, timestamps, target state, test operation result, and connector logs.
+- **Cause:** verified portions and portions still under investigation, without stating guesses as conclusions.
+- **Impact:** affected resources/privileges, exposure duration, and undetermined scope.
+- **Actions:** immediate containment, root-cause fix, expanded checks, and retesting.
+- **Accountability:** owner, reviewer, due date, and risk acceptance authority.
 
-## 12. Khắc phục và kiểm thử lại
+## 12. Remediation and Retesting
 
-Khắc phục tức thời có thể là thu hồi quyền còn treo hoặc cô lập một đường truy cập theo quy trình ứng phó. Khắc phục nguyên nhân có thể là sửa connector, thêm xác nhận trạng thái tại đích, điều chỉnh retry hoặc cải thiện cảnh báo.
+Immediate containment may mean revoking lingering privileges or isolating an access path per response workflows. Root-cause remediation may involve fixing connectors, adding target state confirmation, tuning retries, or improving alerting.
 
-Hai loại hành động cần được theo dõi riêng. Việc một quản trị viên tự thu hồi quyền sau phát hiện giải quyết phần tử hiện tại nhưng chưa chứng minh cơ chế tự động đã được sửa.
+Track both action types separately. An admin manually revoking privileges after discovery fixes the current item without proving the automated mechanism is fixed.
 
-Một kế hoạch kiểm thử lại nên bao gồm:
+A retest plan should include:
 
-1. Xác nhận thay đổi đã được triển khai đúng môi trường và phiên bản.
-2. Tái thực hiện kịch bản từng thất bại với điều kiện tương đương.
-3. Kiểm tra các điều kiện biên liên quan, như timeout hoặc mất kết nối trong lúc thu hồi.
-4. Kiểm tra cảnh báo và xử lý khi đường chính thất bại.
-5. Thu thập bằng chứng vận hành bổ sung nếu kết luận yêu cầu tính ổn định trong một khoảng thời gian.
-6. Đánh giá phần tồn tại từ trước thay đổi, không chỉ các giao dịch mới.
-7. Ghi người xác minh và quyết định đóng, chấp nhận rủi ro hoặc tiếp tục theo dõi.
+1. Confirming the change deployed to the right environment and version.
+2. Re-running the previously failing scenario under equivalent conditions.
+3. Testing related boundary cases, such as timeouts or disconnects during revocation.
+4. Checking alerts and handling when primary paths fail.
+5. Gathering supplemental operational evidence if stability over a timeframe is required.
+6. Assessing items pre-dating the change, not solely new transactions.
+7. Recording the validator and closure, risk acceptance, or continued monitoring decision.
 
-Không sửa kết quả FAIL lịch sử thành PASS. Giữ kết quả ban đầu, trạng thái khắc phục và kết quả kiểm thử lại như các mốc riêng. Điều này cho phép người xem hiểu thời gian kiểm soát chưa có hiệu lực và thời điểm đã được xác nhận khôi phục.
+Never overwrite historical FAIL outcomes into PASS. Preserve initial outcomes, remediation status, and retest results as distinct milestones. This lets readers see how long controls were ineffective and when restoration was confirmed.
 
-Nếu thay đổi thiết kế khiến tiêu chí cũ không còn phù hợp, phải có quyết định thay đổi và tiêu chí mới rõ ràng. Đó không phải lý do để xóa sai lệch xảy ra trước khi thay đổi có hiệu lực.
+If design changes render old criteria unsuitable, document a formal change decision and new criteria. That does not justify erasing discrepancies that occurred before the change took effect.
 
-## 13. Những lỗi khiến kết quả kiểm thử không đáng tin
+## 13. Mistakes That Make Test Results Unreliable
 
-| Lỗi thường gặp | Vì sao kết luận yếu | Cách xử lý |
+| Common Mistake | Why Conclusions Are Weak | Fix |
 | --- | --- | --- |
-| Chỉ chụp cấu hình PAM | Không chứng minh triển khai hoặc vận hành tại đích | Kết hợp cấu hình, giao dịch trong kỳ và xác nhận ở đích |
-| Chỉ chọn tác vụ thành công | Loại mất chính các tình huống rủi ro | Xây tổng thể từ nghĩa vụ phải thực hiện, giữ lỗi và trường hợp chưa chạy |
-| Lấy mẫu từ bản ghi phiên để kiểm tra đủ bản ghi | Tập bị thiếu không bao giờ xuất hiện trong mẫu | Dùng nguồn phiên độc lập để đối chiếu |
-| Dùng cùng username để nối mọi sự kiện | Có thể ghép nhầm lần duyệt, grant và phiên | Ưu tiên ID và kiểm tra quan hệ một-nhiều |
-| Chỉ thử trong thời hạn quyền | Không chứng minh thu hồi | Kiểm tra sau hạn, tại đích và với phiên đang tồn tại khi cần |
-| Coi API trả success là kết quả cuối | Bộ điều phối có thể chưa thực thi xong hoặc đích lỗi | Xác nhận trạng thái thực tế và độ trễ hợp lệ |
-| Gộp thiếu log vào PASS | Không có bằng chứng cho tiêu chí | Ghi INCONCLUSIVE hoặc phát hiện thiếu bằng chứng theo yêu cầu |
-| Loại mọi tài khoản có nhãn exception | Nhãn không chứng minh miễn trừ hợp lệ | Kiểm tra phê duyệt, phạm vi, thời hạn và kiểm soát bù |
-| Thay mẫu lỗi bằng mẫu khác | Che giấu sai lệch và làm sai phương pháp chọn | Giữ phần tử lỗi và giải thích mọi thay đổi mẫu |
-| Suy rộng từ mẫu có chủ đích | Mẫu không được thiết kế để ước lượng toàn bộ | Giới hạn kết luận và dùng phương pháp phù hợp nếu cần suy rộng |
-| Chạy lại rồi chỉ giữ kết quả đẹp | Xóa dấu vết thất bại và thời gian phơi nhiễm | Giữ lịch sử, phân biệt lần đầu và lần kiểm thử lại |
+| Screenshotting only PAM config | Fails to prove target implementation or operation | Combine config, in-period transactions, and target confirmations |
+| Selecting only successful jobs | Drops the exact high-risk cases | Build population from obligations; keep errors and unrun items |
+| Sampling from recordings to check recording completeness | Missing items never enter the sample | Reconcile against independent session sources |
+| Joining everything by username | Can mispair approvals, grants, and sessions | Prioritize IDs and verify one-to-many links |
+| Testing only inside the active window | Fails to prove revocation | Test past expiry, on targets, and on active sessions if needed |
+| Treating API success as final outcome | Orchestrator may not finish or target may fail | Verify actual state and valid latency |
+| Folding missing logs into PASS | Lacks evidence for the criterion | Mark INCONCLUSIVE or missing-evidence finding per requirements |
+| Excluding every account labeled exception | Label does not prove valid exemption | Verify approval, scope, expiration, and compensating controls |
+| Swapping failing sample items for others | Hides discrepancies and breaks selection method | Retain failing items and explain any sample adjustments |
+| Extrapolating from judgmental samples | Sample was not designed for population estimation | Bound conclusions and use probability methods if extrapolating |
+| Re-running and keeping only clean results | Erases failure trail and exposure window | Keep history, separating initial test from retest |
 
-## 14. Bài thực hành
+## 14. Practical Exercises
 
-### Bài 1: Chuyển chính sách thành thủ tục
+### Exercise 1: Turning Policy into Procedures
 
-Cho yêu cầu nội bộ: “Mọi quyền quản trị thông thường trên nhóm máy Q phải có phê duyệt độc lập và tự hết hạn”.
+Given internal requirement: "All routine administrative privileges on server group Q must have independent approval and automatically expire."
 
-Hãy xác định đơn vị tổng thể, người duyệt hợp lệ, thời hạn, điểm thực thi, đường có thể đi vòng và cách kiểm tra phiên đang mở. Viết các bước kiểm thử cả trường hợp được phép lẫn bị từ chối. Nêu phần còn thiếu trong yêu cầu trước khi có thể đặt tiêu chí PASS/FAIL.
+Identify population unit, valid approvers, duration, enforcement points, bypass paths, and how to test open sessions. Write test steps for both allowed and denied cases. Note what is still missing from the requirement before setting PASS/FAIL criteria.
 
-**Gợi ý tự đối chiếu:** nếu chưa biết “hết hạn” có áp dụng cho phiên đã mở hay chỉ cho phiên mới, không thể kết luận đúng theo cùng một tiêu chí.
+**Self-check hint:** without knowing whether "expire" applies to already-open sessions or only new sessions, you cannot conclude cleanly against the same criterion.
 
-### Bài 2: Phát hiện tổng thể bị thiếu
+### Exercise 2: Detecting Missing Population
 
-Vault báo 500 lần rotation thành công và 3 lần thất bại. Inventory cùng lịch có hiệu lực cho thấy có 520 lần đến hạn. Có 7 lần được miễn trừ hợp lệ trước kỳ và không thuộc nghĩa vụ phải chạy trong kỳ.
+The vault reports 500 successful rotations and 3 failures. Inventory plus active schedules show 520 due occurrences. Seven were validly exempted pre-period and excluded from period obligations.
 
-Hãy tính số lần cần có bằng chứng thực thi, xác định phần chưa được giải thích và đề xuất nguồn để đối chiếu. Không giả định các lần còn lại đều thất bại hoặc đều được hoãn hợp lệ.
+Calculate occurrences requiring execution evidence, identify the unexplained gap, and propose sources to reconcile. Do not assume remaining occurrences all failed or were validly deferred.
 
-**Hướng xử lý:** nếu các con số cùng đơn vị và không có lần thử lại bị đếm trùng, nghĩa vụ còn 513 lần, đã có 503 kết quả thực thi và còn 10 lần cần làm rõ. Trước khi kết luận, vẫn phải kiểm tra các giả định về đơn vị, lịch, retry và phạm vi miễn trừ.
+**Guidance:** assuming consistent units and no duplicate-counted retries, obligation stands at 513 runs, 503 have execution results, leaving 10 requiring clarification. Before concluding, still check unit, schedule, retry, and exemption scope assumptions.
 
-### Bài 3: Đánh giá bằng chứng chưa đủ
+### Exercise 3: Assessing Insufficient Evidence
 
-Một mẫu JIT có revoke event đúng hạn. Khi người kiểm thử thử lại, kết nối bị timeout vì đường mạng tới đích lỗi.
+A JIT sample has an on-time revoke event. When the tester retries access, the connection times out due to a network outage to the target.
 
-Hãy chọn kết quả phù hợp cho tiêu chí “quyền không còn dùng được ở đích”, giải thích bằng chứng thiếu và nêu cách hoàn tất phép thử.
+Select the appropriate result for "privileges no longer usable on target", explain the missing evidence, and state how to complete the test.
 
-**Hướng xử lý:** revoke event hỗ trợ việc bộ điều phối đã phát lệnh, còn timeout không chứng minh quyền đã mất. Cần xác nhận trạng thái quyền tại đích hoặc thử lại khi đường kết nối hợp lệ, theo thủ tục và thời điểm được phép.
+**Guidance:** the revoke event supports that the orchestrator issued the command, whereas a timeout does not prove privileges ceased. Verify target privilege state or retry once connectivity recovers, within authorized procedure and window.
 
-### Bài 4: Viết phát hiện và điều kiện đóng
+### Exercise 4: Writing Findings and Closure Conditions
 
-Trong 15 mẫu được chọn theo rủi ro, một tài khoản dịch vụ vẫn xác thực được bằng credential cũ sau thời gian chuyển tiếp cho phép.
+Among 15 risk-selected samples, one service account still authenticates with its old credential past the allowed overlap period.
 
-Viết phát hiện gồm tiêu chí, điều kiện, bằng chứng, ảnh hưởng và giới hạn. Đề xuất xử lý tức thời cùng điều kiện kiểm thử lại. Không ước lượng tỷ lệ lỗi toàn bộ tài khoản dịch vụ từ 15 mẫu này.
+Write a finding stating criterion, condition, evidence, impact, and limitations. Propose immediate containment alongside retest criteria. Do not estimate the defect rate across all service accounts from these 15 samples.
 
-## 15. Các điểm cần ghi nhớ
+## 15. Key Takeaways
 
-Control testing có giá trị khi nối được rủi ro, tiêu chí, tổng thể, phép thử và bằng chứng. Với PAM, đường nối này phải tới tài nguyên đích và khả năng sử dụng đặc quyền thực tế.
+Control testing delivers value when connecting risk, criteria, population, tests, and evidence. In PAM, this thread must reach target resources and actual privilege usability.
 
-Một kế hoạch tốt kiểm tra cả hành động hợp lệ và hành động phải bị chặn, cả vận hành thông thường lẫn lỗi và đường khẩn cấp. Một bộ bằng chứng tốt giải thích được độ đầy đủ dữ liệu, cách chọn mẫu, thời gian và quan hệ giữa request, approval, grant, session và revoke.
+A sound plan tests both permitted and blocked actions, routine operations as well as failures and emergency paths. A solid evidence set explains data completeness, sampling method, timing, and relationships among request, approval, grant, session, and revocation.
 
-Kết luận phải tương xứng với phạm vi đã kiểm tra. Giữ rõ ranh giới giữa thiết kế, triển khai, vận hành; giữa sai lệch, miễn trừ và thiếu bằng chứng; giữa khắc phục tức thời và kiểm thử lại nguyên nhân. Nhờ đó, kết quả kiểm thử hỗ trợ cải thiện kiểm soát đặc quyền và cung cấp bằng chứng có thể xem xét trong hoạt động kiểm toán.
+Conclusions must stay proportional to tested scope. Maintain clear boundaries between design, implementation, and operation; between discrepancy, exemption, and missing evidence; and between immediate containment and root-cause retesting. Thus, test outcomes drive privileged control improvements and provide reviewable audit evidence.

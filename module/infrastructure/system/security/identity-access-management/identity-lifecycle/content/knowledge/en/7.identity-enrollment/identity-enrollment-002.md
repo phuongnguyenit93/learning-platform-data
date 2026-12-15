@@ -1,345 +1,345 @@
-# Tạo username trong quy trình Identity Enrollment
+# Username Generation in the Identity Enrollment Process
 
-**Username** là tên tài khoản mà người dùng có thể nhập để đăng nhập hoặc để hệ thống hiển thị, tìm kiếm và quản trị tài khoản. Trong quản lý định danh và truy cập (*Identity and Access Management* — **IAM**), việc **tạo username** là một bước của *identity enrollment* — đăng ký và thiết lập danh tính ban đầu. Bước này tưởng như chỉ là nối họ tên thành một chuỗi, nhưng phải giải quyết nhiều yêu cầu: đúng người, không trùng, phù hợp quy tắc của IdP và ứng dụng đích, không làm lộ dữ liệu không cần thiết, có thể đổi tên mà không mất liên kết lịch sử, và không vô tình phục hồi quyền khi tài khoản cũ được sử dụng lại.
+A **username** is the account name a user can enter to sign in or that the system uses to display, search, and administer an account. In **Identity and Access Management (IAM)**, **username generation** is a step within *identity enrollment*—registering and establishing an initial identity. Although this step may look like simply concatenating a first and last name into a string, it must satisfy multiple requirements: identifying the right person, avoiding collisions, conforming to IdP and target-application rules, avoiding unnecessary data exposure, supporting renames without losing historical linkage, and preventing accidental privilege restoration when an old account is reused.
 
-Bài thuộc chương **Identity enrollment** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Ta xem username trong toàn bộ vòng đời **Joiner–Mover–Leaver (JML)**: từ xác minh danh tính nhân sự, sinh tên đăng nhập, cấp phát IdP/SSO/SCIM đến cập nhật và vô hiệu hóa tài khoản. Mục tiêu là bảo đảm username phục vụ việc truy cập thuận tiện nhưng **không bị nhầm với định danh bất biến hoặc bằng chứng về quyền**.
+This lesson belongs to the **Identity enrollment** chapter of module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. We examine usernames across the entire **Joiner–Mover–Leaver (JML)** lifecycle: from HR identity verification, login name generation, and IdP/SSO/SCIM provisioning to account updates and deactivation. The goal is to ensure usernames support convenient access while **not being mistaken for an immutable identifier or proof of authorization**.
 
-Sau bài học, bạn có thể phân biệt username với user ID và email; thiết kế quy tắc đặt tên, chuẩn hóa và kiểm tra duy nhất; xử lý trùng lặp và cấp phát đồng thời; hiểu cách đồng bộ username qua IdP/SCIM; và kiểm thử các trường hợp thay đổi họ tên, chuyển vai trò, nghỉ việc và tái tuyển dụng.
+After this lesson, you will be able to distinguish a username from a user ID and an email address; design naming, normalization, and uniqueness policies; handle duplicates and concurrent provisioning; understand how usernames synchronize across IdP/SCIM; and test cases involving name changes, role transfers, offboarding, and rehires.
 
-## 1. Username là gì, và không phải là gì?
+## 1. What is a username, and what is it not?
 
-Giả sử công ty tuyển một nhân viên tên **Nguyễn Văn An**. Bộ phận IAM có thể tạo username `nvanan` để người đó đăng nhập. Nhưng hệ thống còn cần một **định danh nội bộ ổn định**, ví dụ `identityId=id-4812`, để biết chính xác tài khoản này thuộc về ai dù username thay đổi sau này.
+Suppose a company hires an employee named **Nguyễn Văn An**. IAM may generate the username `nvanan` for that person to sign in. However, the system also needs a **stable internal identifier**, such as `identityId=id-4812`, to know exactly whom this account belongs to even if the username changes later.
 
-| Thành phần | Ví dụ minh họa | Mục đích | Có nên xem là bất biến? |
+| Component | Illustrative example | Purpose | Should it be treated as immutable? |
 | --- | --- | --- | --- |
-| **Identity ID** | `id-4812` | Khóa ổn định liên kết hồ sơ IAM, quyền và lịch sử kiểm toán | Có; nên ổn định, không phụ thuộc tên hiển thị |
-| **Username / login name** | `nvanan` | Tên người dùng nhập để đăng nhập hoặc tìm tài khoản | Không bắt buộc; có thể đổi theo chính sách |
-| **Display name** | `Nguyễn Văn An` | Tên đọc được trên giao diện | Có thể đổi theo hồ sơ nhân sự |
-| **Email** | `an.nguyen@example.com` | Địa chỉ liên lạc hoặc một hình thức login name nếu được cấu hình | Có thể đổi hoặc có bí danh; không mặc nhiên là khóa duy nhất vĩnh viễn |
-| **HR person ID** | `EMP-008742` | Định danh hồ sơ nhân sự trong nguồn có thẩm quyền | Thường ổn định trong phạm vi nguồn, cần kiểm tra chính sách tái tuyển dụng |
-| **IdP subject / object ID** | `user-9b31` | Khóa tài khoản kỹ thuật tại IdP; trong OIDC, `sub` là định danh chủ thể do issuer cấp | Không được suy từ username; ổn định theo cam kết của IdP và phạm vi issuer |
+| **Identity ID** | `id-4812` | Stable key linking the IAM profile, permissions, and audit history | Yes; should be stable and independent of display name |
+| **Username / login name** | `nvanan` | Name the user enters to sign in or look up an account | Not required; may change per policy |
+| **Display name** | `Nguyễn Văn An` | Human-readable name shown in the UI | Can change according to HR records |
+| **Email** | `an.nguyen@example.com` | Contact address or a form of login name if configured | Can change or have aliases; not inherently a permanent unique key |
+| **HR person ID** | `EMP-008742` | HR record identifier in the authoritative source | Usually stable within the source scope; check rehire policy |
+| **IdP subject / object ID** | `user-9b31` | Technical account key in the IdP; in OIDC, `sub` is the subject identifier issued by the issuer | Must not be derived from username; stable per IdP commitment and issuer scope |
 
-Các giá trị trên chỉ là ví dụ. Trong hệ thống thực tế, username có thể là email, mã nhân viên, dạng `first.last`, hoặc một chuỗi được sinh riêng. **Không tồn tại một định dạng username bắt buộc cho mọi tổ chức, IdP hoặc giao thức.**
+The values above are examples only. In real systems, a username may be an email address, an employee ID, a `first.last` pattern, or a custom-generated string. **There is no single mandatory username format for every organization, IdP, or protocol.**
 
-Điểm quan trọng nhất: **username là thuộc tính có thể thay đổi; danh tính là thực thể cần được quản lý liên tục.** Một tên đăng nhập trùng hoặc bị tái sử dụng không được làm IAM nhầm quyền, hồ sơ kiểm toán hay quyền sở hữu tài nguyên giữa hai người.
+Most importantly: **a username is a mutable attribute; an identity is an entity that requires continuous management.** A duplicate or reused login name must never cause IAM to confuse permissions, audit trails, or resource ownership between two people.
 
-### Username không phải bằng chứng xác thực hoặc quyền truy cập
+### A username is not proof of authentication or access rights
 
-Biết một username không chứng minh người gửi yêu cầu là chủ tài khoản. Hệ thống vẫn phải xác thực bằng mật khẩu/MFA, passkey hoặc phương thức được phê duyệt; sau đó kiểm tra quyền theo RBAC/ABAC và ngữ cảnh. Việc tạo username thành công cũng **không có nghĩa** người dùng đã được phép đăng nhập, đã có phiên SSO hoặc đã được cấp quyền ứng dụng.
+Knowing a username does not prove that the requester owns the account. The system must still authenticate via password/MFA, passkey, or an approved mechanism, and then evaluate permissions via RBAC/ABAC and context. Successfully generating a username also **does not mean** the user is allowed to sign in yet, already has an SSO session, or has been granted application permissions.
 
-## 2. Nguồn dữ liệu đầu vào: chỉ tạo username cho danh tính đã được xác minh
+## 2. Input data sources: generate usernames only for verified identities
 
-Trong luồng Joiner, dữ liệu thường được nhận từ HRIS hoặc hệ thống quản lý đối tác có thẩm quyền. Việc tạo username phải gắn với quy trình xác nhận **người đó là ai**, **tình trạng quan hệ với tổ chức**, và **thời điểm bắt đầu có hiệu lực**.
+In a Joiner flow, data is typically received from an authoritative HRIS or partner management system. Username generation must be tied to a process that confirms **who the person is**, **the status of their organizational relationship**, and **when access takes effect**.
 
-| Trường đầu vào | Công dụng | Điều cần kiểm tra |
+| Input field | Usage | What to validate |
 | --- | --- | --- |
-| `sourceSystem` và `sourcePersonId` | Nhận diện bản ghi duy nhất tại nguồn nhân sự | Nguồn đáng tin cậy, ID không rỗng, phân biệt namespace |
-| `legalName` hoặc tên công việc được phép dùng | Đề xuất username dễ nhớ | Có thể có dấu, ký tự đặc biệt, nhiều hệ chữ viết, tên thay đổi |
-| `employmentStatus` | Xác định có đủ điều kiện khởi tạo hay chỉ được chuẩn bị trước | Trạng thái đã được phê duyệt; không suy từ bản ghi thiếu |
-| `effectiveAt` | Xác định khi nào danh tính hoặc quyền đăng nhập được kích hoạt | Múi giờ, ngày bắt đầu, thay đổi lịch nhận việc |
-| `workerType` / `organizationUnit` | Áp quy tắc namespace hoặc quy trình khác cho nhân viên, nhà thầu | Thuộc tính đúng nguồn, không tự cấp đặc quyền theo tên |
-| `sponsorId` (nếu là đối tác) | Gắn người chịu trách nhiệm và thời hạn | Người bảo trợ còn hợp lệ, thời hạn và quy trình thu hồi rõ ràng |
+| `sourceSystem` and `sourcePersonId` | Uniquely identify the record at the HR source | Trusted source, non-empty ID, namespace separation |
+| `legalName` or permitted work name | Propose a memorable username | May include diacritics, special characters, multiple scripts, or name changes |
+| `employmentStatus` | Determine eligibility for provisioning vs. pre-staging only | Approved status; do not infer from incomplete records |
+| `effectiveAt` | Determine when the identity or login access is activated | Time zone, start date, onboarding schedule changes |
+| `workerType` / `organizationUnit` | Apply different namespace or workflow rules for employees vs. contractors | Attribute from authoritative source; do not self-grant privileges based on name |
+| `sponsorId` (if partner/contractor) | Bind an accountable sponsor and expiration | Valid sponsor, clear expiration and revocation workflow |
 
-Không cần đưa mọi trường HR vào username. Ví dụ, ngày sinh, số định danh cá nhân, số điện thoại và các dữ liệu nhạy cảm **không nên** được ghép vào username để phân biệt người trùng tên. Username có thể xuất hiện trong địa chỉ email, URL, log, màn hình đăng nhập hoặc danh mục nhân viên; cấu trúc của nó có thể làm lộ thông tin nếu thiết kế thiếu cân nhắc.
+Not every HR field belongs in a username. For example, date of birth, national ID numbers, phone numbers, and sensitive data **should not** be concatenated into usernames to disambiguate people with identical names. Usernames may appear in email addresses, URLs, logs, login screens, or employee directories; poorly designed structures can leak personal information.
 
-Nếu có hai hồ sơ HR cùng tên hoặc một người được tuyển lại, không được tự động kết luận đó là cùng một người dựa trên tên hay email. Phải đối chiếu định danh nguồn và quy trình xác minh theo chính sách trước khi tạo hoặc liên kết tài khoản.
+If two HR records share the same name or a person is rehired, do not automatically conclude they are the same individual based on name or email. Source identifiers and policy-compliant verification workflows must be reconciled before creating or linking accounts.
 
-## 3. Thiết kế chính sách đặt username
+## 3. Designing a username naming policy
 
-Một chính sách tốt phải đủ đơn giản để người dùng nhận biết và đủ chính xác để hệ thống thực thi thống nhất.
+A good policy must be simple enough for users to recognize and precise enough for systems to enforce consistently.
 
-### 3.1. Xác định phạm vi duy nhất
+### 3.1. Define the uniqueness scope
 
-Trước khi chọn cú pháp, hãy trả lời **username cần duy nhất ở đâu**: trên một IdP, trong toàn bộ tenant, trong một hệ thống directory, hay giữa nhiều tổ chức và ứng dụng? Hai tenant độc lập có thể cùng chứa `nvanan`, nhưng nếu các ứng dụng dùng một namespace đăng nhập chung thì xung đột vẫn xảy ra.
+Before choosing a syntax, answer **where the username must be unique**: within a single IdP, across an entire tenant, inside one directory, or across multiple organizations and applications? Two independent tenants might both contain `nvanan`, yet if applications share a common login namespace, collisions will still occur.
 
-Nên định nghĩa rõ:
+Clearly define:
 
-- **Namespace:** ví dụ `iam.company.internal`, một tenant cụ thể hoặc toàn bộ tổ chức.
-- **Ký tự hợp lệ:** chữ cái, chữ số, dấu chấm, dấu gạch ngang hoặc gạch dưới theo khả năng của IdP/đích.
-- **Độ dài tối thiểu/tối đa:** phải kiểm tra giới hạn thực tế của mọi hệ thống mà username sẽ đi qua.
-- **Phân biệt chữ hoa/chữ thường:** chính sách phải thống nhất giữa nơi tạo, tìm kiếm và đăng nhập; không được giả định các hệ thống có cùng quy tắc.
-- **Tên bị cấm hoặc dự trữ:** `admin`, `root`, `system`, `support`, các tên dịch vụ và tên dễ gây nhầm với tài khoản có quyền cao.
-- **Quy tắc xử lý trùng:** thêm hậu tố, tạo chuỗi thay thế hoặc chuyển kiểm tra thủ công theo chính sách.
-- **Quy tắc đổi tên và tái sử dụng:** khi nào đổi username, khi nào giữ bí danh cũ và có được cấp lại tên đã ngừng sử dụng không.
+- **Namespace:** e.g., `iam.company.internal`, a specific tenant, or the entire organization.
+- **Allowed characters:** letters, digits, dots, hyphens, or underscores based on IdP/target capabilities.
+- **Minimum/maximum length:** check actual constraints of every system the username will pass through.
+- **Case sensitivity:** the policy must be consistent across creation, lookup, and sign-in; do not assume all systems share the same rules.
+- **Prohibited or reserved names:** `admin`, `root`, `system`, `support`, service names, and names easily confused with highly privileged accounts.
+- **Collision resolution rules:** append a suffix, generate an alternative string, or route to manual review per policy.
+- **Rename and reuse rules:** when a username may change, when old aliases are retained, and whether retired names may ever be reissued.
 
-### 3.2. Tạo username dễ sử dụng nhưng không phụ thuộc mã định danh nhạy cảm
+### 3.2. Create usable usernames without relying on sensitive identifiers
 
-Các mẫu phổ biến gồm `firstname.lastname`, chữ đầu tên + họ, hoặc tên thân thiện kèm hậu tố ngắn. Ví dụ: `an.nguyen`, `nvanan`, `an.nguyen2`. Mỗi mẫu có ưu và nhược điểm:
+Common patterns include `firstname.lastname`, initials + last name, or a friendly name with a short suffix—for example, `an.nguyen`, `nvanan`, `an.nguyen2`. Each pattern has pros and cons:
 
-| Mẫu | Thuận lợi | Rủi ro / giới hạn |
+| Pattern | Advantage | Risk / limitation |
 | --- | --- | --- |
-| `ten.ho` | Tương đối dễ đọc, dễ nhớ | Trùng tên; cách tách họ/tên khác nhau theo văn hóa; đổi tên ảnh hưởng login |
-| `chu_dau_ho + ten` | Ngắn, thường dễ gõ | Rất dễ trùng trong tổ chức lớn |
-| `ten.ho + hau_to` | Giữ khả năng nhận biết khi trùng | Cần hậu tố ổn định, tránh quy tắc phỏng đoán gây nhầm |
-| Username ngẫu nhiên | Ít lộ tên thật hơn, dễ bảo đảm duy nhất | Khó nhớ, tăng nhu cầu tìm kiếm hoặc tài liệu onboarding |
+| `first.last` | Relatively readable and memorable | Name collisions; cultural differences in splitting given/family names; name changes affect login |
+| `initials + given_name` | Short, usually easy to type | High collision rate in large organizations |
+| `first.last + suffix` | Preserves recognizability on collision | Needs a stable suffix; avoid predictable rules that cause confusion |
+| Random username | Exposes less of the real name; easy to guarantee uniqueness | Harder to remember; increases directory lookup or onboarding support needs |
 
-**Không nên dùng số căn cước, ngày sinh hoặc mật khẩu một phần làm hậu tố.** Nếu cần tránh trùng, có thể dùng một mã phân biệt được tạo riêng theo chính sách, không chứa thông tin nhạy cảm và được giữ ổn định sau khi phát hành.
+**Do not use national ID numbers, birth dates, or partial passwords as suffixes.** If disambiguation is needed, use a policy-generated discriminator containing no sensitive data and keep it stable once issued.
 
-### 3.3. Chuẩn hóa tiếng Việt và tên quốc tế
+### 3.3. Normalizing Vietnamese and international names
 
-Tên tiếng Việt có dấu và nhiều tên thuộc các hệ chữ khác không thể đưa thẳng vào mọi directory hoặc ứng dụng cũ. Một pipeline có thể dùng chuẩn hóa Unicode, chuyển tự (transliteration) theo chính sách, chuyển về chữ thường, bỏ dấu câu không hợp lệ rồi kiểm tra ký tự. Tuy nhiên, cần thận trọng:
+Vietnamese names with diacritics and many names from other scripts cannot be passed directly into every legacy directory or application. A pipeline may apply Unicode normalization, policy-defined transliteration, lowercasing, stripping of invalid punctuation, and character validation. However, exercise caution:
 
-- `Đ` và `đ` cần có quy tắc chuyển thành `d` nếu hệ thống chỉ hỗ trợ ASCII; không phải mọi thao tác xóa dấu tự động đều xử lý đúng chúng.
-- Các tên khác nhau có thể tạo ra cùng một chuỗi sau khi bỏ dấu: `Hòa`, `Hoa` và nhiều biến thể khác có thể xung đột.
-- Cấu trúc tên theo văn hóa khác nhau; không nên giả định “từ đầu là firstname, từ cuối là lastname” với mọi người.
-- Việc chuẩn hóa chữ hoa/chữ thường, dạng Unicode và dấu chấm phải đồng bộ với cơ sở dữ liệu, IdP và ứng dụng đích.
-- Nếu không thể sinh tên hợp lệ hoặc dễ bị nhầm, hệ thống nên đưa ra một phương án thay thế hoặc chuyển cho người có trách nhiệm duyệt.
+- `Đ` and `đ` require an explicit rule converting them to `d` if the target supports ASCII only; not every automatic accent-stripping utility handles them properly.
+- Different names may collapse into the same string after stripping diacritics: `Hòa`, `Hoa`, and other variants can collide.
+- Cultural name structures vary; do not assume "first word is given name, last word is family name" for everyone.
+- Case folding, Unicode normalization form, and dot handling must align with the database, IdP, and target applications.
+- If a valid or unambiguous name cannot be generated, the system should offer an alternative or route it to an authorized reviewer.
 
-**Ví dụ minh họa:**
+**Illustrative example:**
 
 ```text
-Tên hiển thị:     Nguyễn Văn An
-Ứng viên username: nvanan
+Display name:       Nguyễn Văn An
+Username candidate: nvanan
 
-Tên hiển thị:     Nguyễn Văn Ân
-Ứng viên username: nvanan  # có thể trùng sau khi bỏ dấu
+Display name:       Nguyễn Văn Ân
+Username candidate: nvanan  # may collide after stripping diacritics
 
-Kết quả phải được xử lý bằng kiểm tra unique và quy tắc hậu tố,
-không được cấp cùng một login name cho hai danh tính khác nhau.
+The result must be handled via uniqueness checks and suffix rules;
+two different identities must never be issued the same login name.
 ```
 
-Không được xem thuật toán chuyển tự hay cắt tên như một phép chứng minh danh tính. Đó chỉ là cách **đề xuất chuỗi đăng nhập**; ID ổn định mới là điểm liên kết kỹ thuật giữa các hồ sơ.
+Do not treat a transliteration or truncation algorithm as proof of identity. It is only a way to **propose a login string**; a stable ID remains the technical anchor linking records.
 
-## 4. Quy trình tạo username an toàn, nhất quán
+## 4. Safe, consistent username generation workflow
 
 ```mermaid
 flowchart TD
-    A[Nhận sự kiện Joiner từ nguồn đáng tin] --> B[Kiểm tra trạng thái và định danh HR]
-    B --> C{Đã có danh tính được liên kết?}
-    C -- Có --> D[Giữ danh tính và xem chính sách username hiện tại]
-    C -- Không --> E[Sinh identityId ổn định]
-    E --> F[Tạo username ứng viên theo quy tắc]
-    F --> G[Chuẩn hóa, kiểm tra cú pháp và tên dự trữ]
-    G --> H{Có thể đặt username duy nhất?}
-    H -- Không --> I[Hậu tố mới hoặc xử lý ngoại lệ]
+    A[Receive Joiner event from trusted source] --> B[Validate status and HR identifier]
+    B --> C{Existing linked identity?}
+    C -- Yes --> D[Keep identity and check current username policy]
+    C -- No --> E[Generate stable identityId]
+    E --> F[Generate candidate username per rules]
+    F --> G[Normalize, validate syntax and reserved names]
+    G --> H{Unique username available?}
+    H -- No --> I[Next suffix or exception handling]
     I --> G
-    H -- Có --> J[Giữ chỗ và lưu bản ghi bằng ràng buộc unique]
-    J --> K[Đăng ký tại IdP và hệ thống đích]
-    K --> L[Đọc lại kết quả và ghi audit]
+    H -- Yes --> J[Reserve and persist record with unique constraint]
+    J --> K[Register in IdP and target systems]
+    K --> L[Read back result and write audit log]
     D --> L
 ```
 
-Các bước có trách nhiệm khác nhau:
+Each step carries distinct responsibilities:
 
-1. **Xác minh nguồn và người:** đối chiếu bản ghi HR, tình trạng hợp lệ, namespace và ID duy nhất. Không tạo tài khoản mới nếu bản ghi đã được liên kết đúng với một identity hiện hữu.
-2. **Sinh khóa nội bộ bất biến:** IAM tạo `identityId` hoặc nhận khóa đáng tin từ nguồn đã có chính sách. Khóa này dùng để liên kết tài khoản và kiểm toán dài hạn.
-3. **Đề xuất username:** thực hiện chuẩn hóa theo phiên bản chính sách đã biết. Không gán quyền dựa trên cấu trúc username.
-4. **Kiểm tra quy tắc và uniqueness:** từ chối chuỗi rỗng, quá dài, chứa ký tự cấm hoặc trùng với tài khoản/tên dự trữ trong namespace tương ứng.
-5. **Giữ chỗ và tạo bản ghi atomically:** dùng ràng buộc duy nhất ở nơi lưu thông tin để giải quyết hai yêu cầu đồng thời. Chỉ truy vấn xem “tên có tồn tại không” rồi ghi sau **không đủ** chống race condition.
-6. **Provision IdP và ứng dụng:** lưu các ID đã tạo, theo dõi lỗi từng hệ thống, và không đánh dấu hoàn tất cho đến khi xác minh kết quả theo phạm vi quy trình.
-7. **Ghi audit:** lưu danh tính nguồn, identityId, tên được cấp, phiên bản chính sách, quyết định xử lý trùng và mã liên kết sự kiện; không ghi mật khẩu hoặc token.
+1. **Verify source and person:** cross-check the HR record, valid status, namespace, and unique ID. Do not create a new account if the record is already properly linked to an existing identity.
+2. **Generate an immutable internal key:** IAM generates `identityId` or accepts a trusted policy-governed source key. This key binds accounts and long-term audit trails.
+3. **Propose username:** normalize according to a known policy version. Never assign permissions based on username structure.
+4. **Validate rules and uniqueness:** reject empty strings, overly long strings, forbidden characters, or collisions with existing accounts/reserved names in the relevant namespace.
+5. **Reserve and create atomically:** enforce a uniqueness constraint in the data store to handle concurrent requests. Simply querying whether "the name exists" and inserting afterward is **not enough** to prevent race conditions.
+6. **Provision IdP and applications:** store the generated IDs, track per-system failures, and do not mark complete until outcomes are verified within workflow scope.
+7. **Write audit log:** record the source identity, `identityId`, issued username, policy version, collision-resolution decision, and event correlation ID; never log passwords or tokens.
 
-### 4.1. Giải quyết trùng tên khi hai người cùng đăng ký
+### 4.1. Resolving collisions when two people enroll simultaneously
 
-Giả sử hai người tên Nguyễn Văn An được onboarding gần cùng lúc. Cả hai tiến trình đều đề xuất `nvanan`. Nếu chỉ chạy `SELECT username WHERE ...` và cùng thấy tên trống, cả hai có thể cố gắng tạo một login name giống nhau.
+Suppose two individuals named Nguyễn Văn An are onboarded nearly simultaneously. Both workflows propose `nvanan`. If they merely run `SELECT username WHERE ...` and both observe it is available, both may attempt to create the same login name.
 
-Để tránh, nơi quản lý username cần ràng buộc **UNIQUE theo namespace và khóa chuẩn hóa**. Khi ghi tên đầu tiên thành công, giao dịch còn lại nhận thông báo xung đột rồi thử ứng viên kế tiếp. Cần sử dụng cùng quy tắc so sánh khi ghi, tra cứu và cấp phát. Dưới đây là giả mã:
+To prevent this, the username store needs a **UNIQUE constraint on namespace and canonicalized key**. When the first write succeeds, the competing transaction receives a conflict error and tries the next candidate. The exact same comparison rules must be used during writes, lookups, and issuance. Below is pseudocode:
 
 ```text
-taoUsername(identityId, tenHienThi, namespace):
-    neu identityId da co username da cap:
-        tra ve username hien co  // idempotent
+generateUsername(identityId, displayName, namespace):
+    if identityId already has an issued username:
+        return existing username  // idempotent
 
-    base = taoUngVienVaChuanHoa(tenHienThi)
-    neu base khong hop le:
-        chuyenXuLyNgoaiLe()
+    base = buildAndNormalizeCandidate(displayName)
+    if base is invalid:
+        routeToExceptionHandling()
 
-    cho moi candidate trong danhSachUngVien(base):
-        neu candidate thuoc tap tenDuTru: tiep tuc
-        thu:
-            giaoDich:
+    for each candidate in candidateList(base):
+        if candidate in reservedNames: continue
+        try:
+            transaction:
                 INSERT usernameReservation(
                     namespace, usernameCanonical=candidate, identityId
                 )
                 // UNIQUE(namespace, usernameCanonical)
-            tra ve candidate
-        neu loi unique do trung ten:
-            tiep tuc
+            return candidate
+        catch uniqueConstraintViolation:
+            continue
 
-    chuyenXuLyNgoaiLe("Khong con ung vien hop le")
+    routeToExceptionHandling("No valid candidates remaining")
 ```
 
-Giả mã không phải mã triển khai hoàn chỉnh. Trong thực tế phải thiết kế xử lý timeout, lỗi giao dịch, danh sách ứng viên, khóa idempotency, trạng thái reservation đang chờ cấp phát, và khả năng IdP có quy tắc riêng. Nếu IdP báo trùng do tài khoản tồn tại ngoài nguồn IAM, **không tự chiếm hoặc đổi chủ tài khoản đó**: cần đối soát và xử lý xung đột theo quy trình.
+Pseudocode is not production-ready implementation code. Real systems must handle timeouts, transaction failures, candidate generation limits, idempotency keys, pending-provisioning reservation states, and the possibility that an IdP enforces its own rules. If the IdP reports a collision because an account already exists outside IAM's source, **do not automatically seize or reassign ownership of that account**: reconcile and resolve the conflict through the governance workflow.
 
-### 4.2. Username phải nhất quán qua nhiều hệ thống
+### 4.2. Keeping usernames consistent across multiple systems
 
-Một username nội bộ có thể quá dài hoặc chứa ký tự được IdP chấp nhận nhưng ứng dụng đích không hỗ trợ. Có hai hướng chính:
+An internal username may be too long or contain characters accepted by the IdP but rejected by a target application. There are two main approaches:
 
-- **Cùng một username trên các hệ thống**, khi tất cả mục tiêu chấp nhận cùng namespace, cú pháp và ngữ nghĩa.
-- **Duy trì một login name chính và ánh xạ riêng cho ứng dụng đích**, khi hệ thống cũ hoặc bên thứ ba có yêu cầu khác nhau.
+- **Same username across systems**, when all targets share the same namespace, syntax, and semantics.
+- **Maintain a primary login name and separate target-application mappings**, when legacy or third-party systems impose different constraints.
 
-Trong cả hai trường hợp, dùng **ID bền vững** để liên kết các account. Không ghép tài khoản bằng suy đoán username trông giống nhau. Lưu rõ ánh xạ nguồn → identityId → IdP user ID → application user ID, và kiểm soát quyền sửa các ánh xạ này.
+In both cases, use **persistent IDs** to link accounts. Never correlate accounts by guessing based on similar-looking usernames. Explicitly store the mapping source → `identityId` → IdP user ID → application user ID, and restrict who can modify these mappings.
 
-## 5. Tạo username, IdP, SSO và SCIM liên kết thế nào?
+## 5. How username generation, IdP, SSO, and SCIM connect
 
-Một luồng đơn giản:
+A simplified flow:
 
 ```mermaid
 sequenceDiagram
     participant HR as HRIS
     participant IAM as IAM Enrollment
     participant IdP as IdP
-    participant App as Ứng dụng đích
-    HR->>IAM: Bản ghi Joiner đã xác minh
-    IAM->>IAM: Identity ID + username duy nhất
-    IAM->>IdP: Tạo/chuẩn bị tài khoản
-    IdP-->>IAM: IdP user ID + trạng thái
-    IAM->>App: Provision qua SCIM/API theo chính sách
-    App-->>IAM: Account ID + kết quả
-    IAM->>IdP: Kích hoạt theo thời điểm hiệu lực
-    IAM->>App: Đối soát tài khoản và quyền kỳ vọng
-    IAM->>IAM: Ghi audit và trạng thái hoàn tất
+    participant App as Target Application
+    HR->>IAM: Verified Joiner record
+    IAM->>IAM: Identity ID + unique username
+    IAM->>IdP: Create/stage account
+    IdP-->>IAM: IdP user ID + status
+    IAM->>App: Provision via SCIM/API per policy
+    App-->>IAM: Account ID + result
+    IAM->>IdP: Activate at effective time
+    IAM->>App: Reconcile expected account and permissions
+    IAM->>IAM: Write audit log and completion state
 ```
 
-**IdP** dùng username hoặc thuộc tính đăng nhập để nhận diện tài khoản khi người dùng xác thực. **SSO** cho phép ứng dụng dựa vào kết quả xác thực từ IdP. **SCIM** hỗ trợ provision và quản lý tài khoản/nhóm tại hệ thống tương thích. Các cơ chế này phục vụ những bước khác nhau; có username ở IdP không tự bảo đảm ứng dụng đã nhận đúng quyền, và tạo tài khoản bằng SCIM không có nghĩa người dùng đã được phép đăng nhập.
+The **IdP** uses the username or login attribute to identify an account when a user authenticates. **SSO** allows applications to rely on authentication results from the IdP. **SCIM** supports provisioning and managing accounts/groups in compatible systems. These mechanisms serve different steps; having a username in the IdP does not guarantee an application has received the right permissions, and creating an account via SCIM does not mean the user is already allowed to sign in.
 
-### Một số trường SCIM dễ nhầm
+### Commonly confused SCIM fields
 
-| Trường SCIM | Vai trò thường gặp | Lưu ý |
+| SCIM field | Typical role | Notes |
 | --- | --- | --- |
-| `userName` | Tên duy nhất của người dùng trong phạm vi tài nguyên SCIM do nhà cung cấp dịch vụ quản lý | Cần kiểm tra chính sách uniqueness và khả năng đổi tên của đích |
-| `externalId` | Định danh do phía client cung cấp để liên kết đối tượng | Do client quản lý; không đồng nhất với `id` của service provider |
-| `id` | Định danh do SCIM service provider cấp | Không nên tự suy ra từ username |
-| `displayName` | Tên đọc được, phục vụ hiển thị | Có thể thay đổi và không có vai trò xác thực mặc định |
-| `active` | Trạng thái hoạt động được hệ thống đích hỗ trợ | Cần xác minh ảnh hưởng thực tế đến khả năng đăng nhập và phiên |
+| `userName` | Unique user name within the SCIM resource scope managed by the service provider | Check target uniqueness policy and rename support |
+| `externalId` | Client-supplied identifier for correlating objects | Managed by the client; not identical to the service provider's `id` |
+| `id` | Identifier assigned by the SCIM service provider | Should not be derived from username |
+| `displayName` | Human-readable name for display purposes | Mutable and carries no default authentication role |
+| `active` | Active status supported by the target system | Verify its actual effect on login capability and sessions |
 
-Các ứng dụng có thể triển khai SCIM khác nhau; cần kiểm thử cách chúng xử lý thay đổi `userName`, cập nhật `active` và đồng bộ nhóm. Với OIDC, ứng dụng thường nên dùng định danh chủ thể ổn định trong phạm vi issuer để liên kết user, thay vì dùng username hoặc email thay cho khóa tài khoản.
+Applications may implement SCIM differently; test how they handle `userName` changes, `active` updates, and group synchronization. With OIDC, applications should generally use the stable subject identifier within the issuer scope to correlate users, rather than using username or email as the account key.
 
-## 6. Username trong vòng đời Joiner–Mover–Leaver
+## 6. Usernames across the Joiner–Mover–Leaver lifecycle
 
-### 6.1. Joiner: chuẩn bị trước, cấp đúng người và đúng thời điểm
+### 6.1. Joiner: pre-stage early, grant to the right person at the right time
 
-Khi có sự kiện Joiner, IAM có thể **tạo và giữ chỗ username** sau khi nhận đủ bằng chứng và đã liên kết đúng hồ sơ HR. Tuy nhiên, ngày tạo username, ngày tạo account tại IdP và ngày người dùng được phép đăng nhập có thể khác nhau.
+Upon a Joiner event, IAM can **generate and reserve a username** once sufficient evidence is received and correlated with the right HR record. However, the username creation date, IdP account creation date, and date the user is permitted to sign in may differ.
 
-**Ví dụ:** HR xác nhận Nguyễn Văn An bắt đầu ngày 01/12 lúc 09:00. Ngày 28/11, IAM có thể chuẩn bị account và đặt username `nvanan` theo chính sách. Tại `effectiveAt`, hệ thống mới kích hoạt đăng nhập và cấp quyền cơ sở được duyệt. Nếu HR lùi ngày bắt đầu, IAM phải cập nhật lịch kích hoạt cũ; không cấp quyền chỉ vì username đã được đăng ký.
+**Example:** HR confirms Nguyễn Văn An starts on Dec 1 at 09:00. On Nov 28, IAM may stage the account and reserve username `nvanan` per policy. At `effectiveAt`, the system activates sign-in and grants approved baseline permissions. If HR postpones the start date, IAM must update the activation schedule; never grant permissions merely because the username was registered.
 
-Sau provisioning cần kiểm tra username được gắn với **đúng identityId và đúng IdP user ID**, trạng thái đăng nhập phù hợp, các nhóm/role cần thiết và bất kỳ tài khoản đích nào đã được tạo. Nếu có trùng hoặc không xác minh được chủ thể, phải dừng bước liên quan và chuyển kiểm tra thay vì tái sử dụng account có tên giống nhau.
+After provisioning, verify that the username is bound to the **correct `identityId` and IdP user ID**, with the appropriate login state, required groups/roles, and any created target accounts. If a collision occurs or the principal cannot be verified, halt the affected step and route for review rather than reusing a same-named account.
 
-### 6.2. Mover: chuyển vai trò không nhất thiết đổi username
+### 6.2. Mover: role changes do not necessarily require changing usernames
 
-Khi người dùng chuyển phòng ban hoặc dự án, **username thường không cần đổi**. Việc cần làm chính là tính lại quyền theo RBAC/ABAC, thu hồi quyền không còn hợp lệ và cấp quyền mới theo thời điểm được phê duyệt. Nếu tổ chức nhúng tên bộ phận vào username, mỗi lần đổi vai trò có thể kéo theo đổi login name, email, script và liên kết ứng dụng; đây là chi phí cần cân nhắc ngay từ thiết kế.
+When a user transfers departments or projects, **the username usually does not need to change**. The core task is recomputing RBAC/ABAC permissions, revoking obsolete permissions, and granting new ones at the approved effective time. If an organization embeds department names in usernames, every role transfer can trigger login name, email, script, and application link changes—a cost to consider at design time.
 
-Khi đổi họ tên hợp pháp hoặc đổi tên hiển thị, tổ chức có thể cho phép đổi username nhưng vẫn giữ `identityId`, IdP subject và lịch sử kiểm toán liên tục. Một số hệ thống đích không hỗ trợ rename trực tiếp; cần migration được kiểm soát hoặc ánh xạ riêng. **Đổi username không được tạo một user mới rồi bỏ lại tài khoản cũ với quyền đang hoạt động.**
+Upon a legal name change or display name change, the organization may allow renaming the username while preserving `identityId`, the IdP subject, and continuous audit history. Some target systems do not support direct renames and require controlled migration or separate mappings. **Changing a username must never create a new user while leaving the old account with active permissions.**
 
-### 6.3. Leaver: vô hiệu hóa tài khoản, bảo vệ tên khỏi tái sử dụng sai
+### 6.3. Leaver: disable accounts and protect names from improper reuse
 
-Khi có Leaver hợp lệ, IAM phải chặn đăng nhập theo chính sách, thu hồi hoặc vô hiệu hóa quyền tại các ứng dụng, xử lý session/token còn hiệu lực và giữ đủ dữ liệu đối soát. **Xóa hoặc đổi username không phải cơ chế thu hồi truy cập.** Người dùng có thể còn session, token, tài khoản cục bộ hoặc credential không phụ thuộc login name.
+Upon a valid Leaver event, IAM must block login per policy, revoke or disable application permissions, handle active sessions/tokens, and retain sufficient reconciliation data. **Deleting or renaming a username is not an access-revocation mechanism.** Users may still hold active sessions, tokens, local accounts, or credentials independent of the login name.
 
-Nếu một username đã được phát hành rồi người đó nghỉ việc, nên có chính sách **không tái cấp tên trong khoảng thời gian lưu giữ hoặc dài hạn** khi cần chống nhầm lẫn. Tái cấp quá sớm có thể khiến email, lịch sử audit, dữ liệu tích hợp, thông báo hoặc hệ thống cũ liên kết nhầm người mới với người cũ. Có thể lưu username trong danh mục *reserved/retired aliases* mà không giữ account đăng nhập hoạt động.
+Once a username has been issued and that person leaves, policy should **prohibit reissuing the name during a retention window or long-term** when needed to prevent confusion. Reissuing too early can cause emails, audit logs, integration data, notifications, or legacy systems to misassociate the new hire with the former employee. Usernames can be tracked in a *reserved/retired aliases* list without keeping an active login account.
 
-### 6.4. Rehire: một người quay lại chưa chắc dùng lại quyền cũ
+### 6.4. Rehire: a returning person should not automatically regain old permissions
 
-Khi nhân viên được tuyển dụng lại, hệ thống cần **xác minh cùng chủ thể** qua ID đáng tin cậy và chính sách nhân sự. Tổ chức có thể chọn tái sử dụng username cũ hoặc cấp username mới, tùy ràng buộc. Dù chọn cách nào, **không tự phục hồi nhóm, role, quyền đặc quyền, API key hay session của đợt làm việc trước**. Phải tính quyền mới từ trạng thái và công việc hiện tại.
+When a former employee is rehired, the system must **verify it is the same principal** via trusted IDs and HR policy. The organization may choose to reuse the old username or issue a new one depending on constraints. Either way, **do not automatically restore groups, roles, privileged access, API keys, or sessions from the prior employment period**. Permissions must be computed fresh from current status and duties.
 
-Trong trường hợp hai người khác nhau có cùng tên, hoặc địa chỉ email cũ được cấp lại, không được dùng username cũ làm căn cứ ghép hai danh tính. Mọi liên kết phải dựa vào ID nguồn, xác minh danh tính và quy tắc chống gộp nhầm.
+If two different individuals share a name, or an old email address is reassigned, never use the old username as grounds to merge two identities. All linkage must rely on source IDs, identity verification, and rules against mis-merging.
 
-## 7. Tạo username cho tài khoản dịch vụ và danh tính ứng dụng
+## 7. Username generation for service accounts and application identities
 
-Không phải mọi username đều dành cho con người. Một service account có thể có tên như `svc-order-sync-prod`, còn workload identity dùng một định danh kỹ thuật không nằm trong giao diện đăng nhập con người. Mục tiêu đặt tên ở đây là **dễ quản trị, giới hạn phạm vi và phân biệt mục đích**, không phải gắn họ tên của người tạo tài khoản.
+Not all usernames belong to humans. A service account might be named `svc-order-sync-prod`, while a workload identity uses a technical identifier outside human login interfaces. The naming goal here is **manageability, scope limitation, and clear purpose**, not embedding the creator's personal name.
 
-Một chính sách cho danh tính máy nên có:
+A policy for machine identities should cover:
 
-| Thành phần | Cách áp dụng |
+| Element | How to apply |
 | --- | --- |
-| Tiền tố hoặc namespace | Phân biệt `svc-`, `job-` hoặc các loại workload theo quy định nội bộ |
-| Mục đích | Ví dụ `order-sync`, mô tả tác vụ mà danh tính thực hiện |
-| Môi trường | Phân biệt `dev`, `test`, `prod` khi cần cô lập quyền |
-| Chủ sở hữu | Ghi nhóm chịu trách nhiệm ở metadata IAM; không dựa vào tên người trong username |
-| Quyền và credential | Role tối thiểu, credential được quản lý, ưu tiên xác thực workload/ngắn hạn khi hỗ trợ |
-| Kết thúc vòng đời | Thu hồi khi ứng dụng ngừng dùng hoặc chuyển chủ sở hữu, kể cả khóa/API consent liên quan |
+| Prefix or namespace | Distinguish `svc-`, `job-`, or workload types per internal standards |
+| Purpose | E.g., `order-sync`, describing the task the identity performs |
+| Environment | Distinguish `dev`, `test`, `prod` when isolation of permissions is required |
+| Owner | Record the accountable team in IAM metadata; avoid relying on a person's name inside the username |
+| Permissions and credentials | Least-privilege roles, managed credentials, preferring workload/short-lived authentication when supported |
+| End of lifecycle | Revoke when the application is retired or ownership changes, including related keys/API consents |
 
-Ví dụ, `svc-order-sync-prod` cho dịch vụ đồng bộ dữ liệu không nên chia sẻ secret với `svc-order-sync-test`. Nếu kỹ sư quản lý ứng dụng nghỉ việc, danh tính máy cần được rà soát chủ sở hữu và thông tin xác thực; việc tự động xóa mọi service account liên quan có thể làm gián đoạn sản xuất nếu chưa thực hiện chuyển giao theo kế hoạch.
+For example, `svc-order-sync-prod` for a data sync service should not share secrets with `svc-order-sync-test`. If the engineer managing the application leaves, the machine identity must undergo ownership and credential review; automatically deleting every associated service account could disrupt production if a planned handover has not taken place.
 
-Không phải hệ thống nào cũng cho workload đăng nhập bằng username. Với managed identity hoặc workload federation, định danh hệ thống cấp có thể là khóa chính; tên thân thiện chỉ là thuộc tính quản trị. Cần phân biệt giữa **display name của ứng dụng**, **client ID**, **service principal ID** và **tên tài khoản kỹ thuật**.
+Not every system lets workloads sign in with a username. With managed identities or workload federation, a system-assigned identifier may serve as the primary key while a friendly name is merely an administrative attribute. Distinguish between **application display name**, **client ID**, **service principal ID**, and **technical account name**.
 
-## 8. Những lỗi thường gặp khi tạo username
+## 8. Common mistakes in username generation
 
-| Lỗi | Hậu quả | Biện pháp |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Dùng họ tên/email làm khóa liên kết người dùng | Nhầm người khi đổi tên hoặc tái sử dụng email | Dùng identity ID ổn định và ánh xạ từ nguồn đã xác minh |
-| Hai tiến trình cùng cấp một username | Xung đột, cấp phát sai hoặc lỗi onboarding | Ràng buộc unique theo namespace, ghi atomically, xử lý retry |
-| Dùng trường HR nhạy cảm làm hậu tố | Lộ thông tin cá nhân qua login name và audit | Dùng mã phân biệt không chứa thông tin nhạy cảm |
-| Bỏ dấu nhưng không kiểm tra trùng | Hai tên khác nhau trở thành một login name | Chuẩn hóa có chính sách và kiểm tra uniqueness sau chuẩn hóa |
-| Mặc định mọi hệ thống hỗ trợ cùng một cú pháp | SCIM/IdP/app đích từ chối hoặc tạo account sai | Kiểm thử ràng buộc từng đích, lưu ánh xạ nếu cần |
-| Đổi username bằng cách tạo account mới | Mồ côi quyền và dữ liệu ở account cũ | Giữ ID bất biến; hỗ trợ rename/migration có đối soát |
-| Xóa username thay cho khóa quyền | Session, token và tài khoản đích có thể vẫn còn | Thực thi Leaver trên IdP và mọi đường truy cập có liên quan |
-| Tái cấp tên cũ cho người khác | Nhầm email, lịch sử và tài nguyên giữa hai chủ thể | Chính sách giữ chỗ/bí danh ngừng sử dụng và identity matching |
-| Cho rằng username là bí mật | Thiết kế kiểm soát dựa vào việc giấu tên đăng nhập | Xác thực mạnh, chống enumeration, rate limiting và bảo vệ phục hồi |
+| Using full name/email as the user-linking key | Misidentifying people on rename or email reuse | Use a stable identity ID and mappings from a verified source |
+| Two processes issuing the same username concurrently | Collisions, misprovisioning, or onboarding errors | Namespace-scoped unique constraints, atomic writes, retry handling |
+| Using sensitive HR fields as suffixes | Personal data exposure via login names and audit logs | Use discriminators containing no sensitive data |
+| Stripping diacritics without checking collisions | Two distinct names collapse into one login name | Policy-governed normalization and post-normalization uniqueness checks |
+| Assuming every system supports the same syntax | SCIM/IdP/target app rejects or miscreates accounts | Test per-target constraints; store separate mappings if needed |
+| Renaming by creating a new account | Orphaned permissions and data on the old account | Keep immutable ID; support reconciled rename/migration |
+| Deleting username instead of revoking access | Sessions, tokens, and target accounts may remain active | Execute Leaver across IdP and all relevant access paths |
+| Reissuing an old name to someone else | Email, history, and resource mix-ups between principals | Retired-alias reservation policy and identity matching |
+| Treating usernames as secrets | Designing controls around hiding login names | Strong authentication, anti-enumeration, rate limiting, and recovery protection |
 
-### Username enumeration là gì?
+### What is username enumeration?
 
-Nếu màn hình đăng nhập hoặc khôi phục mật khẩu trả thông báo “username không tồn tại” cho một trường hợp và “mật khẩu sai” cho trường hợp khác, người ngoài có thể thử nhiều tên để suy đoán tài khoản tồn tại (*account enumeration*). Điều này làm tăng khả năng nhắm mục tiêu lừa đảo hoặc dò mật khẩu.
+If a sign-in or password-recovery screen returns "username does not exist" in one case and "incorrect password" in another, outsiders can probe many names to deduce which accounts exist (*account enumeration*). This increases the effectiveness of targeted phishing or password guessing.
 
-Thiết kế nên hạn chế thông tin phân biệt không cần thiết trong phản hồi công khai, dùng rate limiting và giám sát hành vi đáng ngờ, đồng thời bảo đảm thông báo nội bộ vẫn hữu ích cho người hợp lệ. **Username không được coi là mật khẩu**; việc khó đoán tên không thay thế MFA, quản lý phiên và kiểm tra quyền.
+Design should limit unnecessary distinguishing information in public responses, apply rate limiting and suspicious-activity monitoring, while keeping internal diagnostics useful for authorized staff. **Usernames must never be treated as passwords**; hard-to-guess names do not replace MFA, session management, and authorization checks.
 
-## 9. Kiểm thử và đo chất lượng quy trình tạo username
+## 9. Testing and measuring username generation quality
 
-Một quy trình enrollment tốt cần được đánh giá theo cả tính đúng đắn và khả năng vận hành:
+A sound enrollment workflow should be evaluated on both correctness and operational reliability:
 
-| Chỉ số hoặc kiểm thử | Cần xác nhận điều gì? |
+| Metric or test | What needs to be verified? |
 | --- | --- |
-| Tỷ lệ tạo username thành công | Bao nhiêu Joiner được tạo tên hợp lệ và được provision đúng hạn? |
-| Tỷ lệ collision | Bao nhiêu tên dự kiến bị trùng sau chuẩn hóa? Chính sách hậu tố có xử lý được không? |
-| Khả năng chạy lại | Cùng một sự kiện nhập hai lần có giữ nguyên một username, không tạo tài khoản thừa không? |
-| Khả năng xử lý đồng thời | Hai Joiner trùng tên được cấp hai tên duy nhất, không có race condition không? |
-| Tính nhất quán IdP/SCIM | Username, externalId và account ID có liên kết đúng cùng một danh tính không? |
-| Rename và tái tuyển dụng | Có giữ được lịch sử, role hợp lệ và không phục hồi quyền cũ không? |
-| Leaver | Khóa quyền và tài khoản đích có hoàn tất dù username còn được lưu trong audit không? |
-| Thời gian xử lý | Chậm ở bước kiểm tra nguồn, giữ chỗ, IdP hay connector ứng dụng? |
+| Username generation success rate | How many Joiners receive a valid name and are provisioned on time? |
+| Collision rate | How many proposed names collide after normalization? Does the suffix policy handle them? |
+| Idempotency | Does replaying the same event yield the same username without creating extra accounts? |
+| Concurrency handling | Are two same-name Joiners issued two distinct names without race conditions? |
+| IdP/SCIM consistency | Do username, `externalId`, and account ID all link to the same identity? |
+| Rename and rehire | Are history and valid roles preserved without restoring old permissions? |
+| Leaver | Are target access and accounts disabled even while the username remains in audit logs? |
+| Processing latency | Are bottlenecks at source validation, reservation, IdP, or application connectors? |
 
-### Bộ ca kiểm thử tối thiểu
+### Minimum test suite
 
-1. **Tên đơn giản:** người mới không có tài khoản, sinh tên hợp lệ và liên kết chính xác HR ID.
-2. **Tên có dấu / Unicode:** quy tắc chuyển tự đã định nghĩa tạo username hợp lệ; không làm hỏng tên hiển thị.
-3. **Trùng tên sau chuẩn hóa:** hai người khác nhau nhận username riêng biệt, ID không bị ghép nhầm.
-4. **Tên dự trữ / quá dài:** từ chối hoặc tạo phương án thay thế theo chính sách; không dùng tên giả quản trị.
-5. **Hai sự kiện đồng thời:** chỉ một tiến trình giữ được ứng viên đầu tiên; tiến trình còn lại xử lý collision an toàn.
-6. **Sự kiện lặp lại:** tạo tên lần hai trả về kết quả đã có, không sinh username thứ hai.
-7. **IdP báo lỗi hoặc bị gián đoạn:** trạng thái reservation được quản lý, retry có kiểm soát và không tạo account mồ côi.
-8. **Thay đổi tên hiển thị:** identity ID và lịch sử vẫn giữ nguyên, username chỉ đổi nếu chính sách cho phép.
-9. **Mover:** nhóm/role thay đổi chính xác nhưng không đổi identity ID; không để quyền cũ tồn dư.
-10. **Leaver và rehire:** username cũ không bị cấp cho người khác ngoài chính sách; người quay lại không tự nhận quyền cũ.
+1. **Simple name:** new hire with no existing account generates a valid name and links accurately to the HR ID.
+2. **Accented / Unicode name:** defined transliteration rules produce a valid username without corrupting the display name.
+3. **Post-normalization collision:** two different people receive distinct usernames without mis-merging IDs.
+4. **Reserved / overly long name:** rejected or given a policy-compliant alternative; never uses pseudo-admin names.
+5. **Two concurrent events:** only one process secures the first candidate; the other resolves the collision safely.
+6. **Duplicate event:** second run returns the existing result without generating a second username.
+7. **IdP error or outage:** reservation state is managed, retries are controlled, and no orphaned accounts are left behind.
+8. **Display name change:** identity ID and history remain intact; username changes only if policy permits.
+9. **Mover:** groups/roles change accurately without changing the identity ID; no stale permissions remain.
+10. **Leaver and rehire:** old username is not issued to others outside policy; returning user does not automatically inherit old permissions.
 
-### Dữ liệu audit nên lưu
+### Audit data to record
 
-Khi cấp username, cần lưu `eventId` hoặc correlation ID, nguồn HR đáng tin, identity ID, username đã cấp, namespace, phiên bản quy tắc, thời điểm, danh tính hệ thống thực thi, trạng thái IdP/SCIM và kết quả đối soát. Với rename, ghi quan hệ giữa tên trước/sau cùng ID ổn định. Không lưu mật khẩu, token, bí mật OAuth hoặc dữ liệu HR không liên quan chỉ vì muốn “đầy đủ log”.
+When issuing a username, record `eventId` or correlation ID, trusted HR source, identity ID, issued username, namespace, rule version, timestamp, executing system identity, IdP/SCIM status, and reconciliation outcome. For renames, log the before/after relationship alongside the stable ID. Never log passwords, tokens, OAuth secrets, or unrelated HR data just to make logs "complete."
 
-## 10. Tình huống thực tế: ba nhân sự có tên gần giống
+## 10. Practical scenario: three hires with similar names
 
-Giả sử HRIS gửi ba sự kiện Joiner:
+Suppose HRIS emits three Joiner events:
 
-| ID nguồn | Tên hiển thị | Username ứng viên | Quyết định minh họa |
+| Source ID | Display name | Candidate username | Illustrative decision |
 | --- | --- | --- | --- |
-| `EMP-1001` | Nguyễn Văn An | `nvanan` | Cấp `nvanan` nếu chưa có và hợp lệ |
-| `EMP-1002` | Nguyễn Văn Ân | `nvanan` | Phát hiện trùng sau chuyển tự, cấp `nvanan2` hoặc hậu tố được chính sách chọn |
-| `EMP-1003` | Nguyễn Văn An | `nvanan` | Phát hiện trùng, cấp tên khác như `nvanan3` sau kiểm tra duy nhất |
+| `EMP-1001` | Nguyễn Văn An | `nvanan` | Issue `nvanan` if available and valid |
+| `EMP-1002` | Nguyễn Văn Ân | `nvanan` | Collision detected post-transliteration; issue `nvanan2` or policy-selected suffix |
+| `EMP-1003` | Nguyễn Văn An | `nvanan` | Collision detected; issue another name like `nvanan3` after uniqueness check |
 
-Tên cuối cùng phụ thuộc vào **thứ tự giữ chỗ hợp lệ, chính sách hậu tố và trạng thái namespace**. Bảng không hàm ý `nvanan2` hoặc `nvanan3` luôn sẵn có, cũng không nên xây dựng bảo mật dựa trên việc số hậu tố khó đoán.
+The final name depends on **valid reservation order, suffix policy, and namespace state**. The table does not imply `nvanan2` or `nvanan3` are always available, nor should security ever rely on suffix numbers being hard to guess.
 
-Sau một năm, `EMP-1001` đổi họ tên; tổ chức cho phép đổi login name nhưng giữ identity ID và ID tài khoản IdP. `EMP-1002` chuyển bộ phận; IAM điều chỉnh role chứ không cần đổi username. `EMP-1003` nghỉ việc; IAM vô hiệu hóa truy cập, giữ bí danh cũ theo chính sách và đối soát session/token ở ứng dụng. Cả ba tình huống cho thấy **định danh ổn định, username, thông tin nhân sự và quyền truy cập** cần được quản trị độc lập nhưng liên kết chặt chẽ.
+One year later, `EMP-1001` changes their legal name; the organization permits changing the login name while preserving the identity ID and IdP account ID. `EMP-1002` transfers departments; IAM adjusts roles without needing to change the username. `EMP-1003` leaves the company; IAM disables access, reserves the old alias per policy, and reconciles application sessions/tokens. All three scenarios show that **stable identity, username, HR attributes, and access rights** must be governed independently yet tightly linked.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-**Câu 1.** Hai nhân viên trùng họ tên. Nếu cùng đề xuất `an.nguyen`, có thể cấp username cho người đến trước bằng cách truy vấn kiểm tra rồi ghi vào database không?
+**Question 1.** Two employees have the same full name. If both are proposed `an.nguyen`, is it sufficient to issue the username to the first arrival by querying to check availability and then writing to the database?
 
-**Trả lời:** Chưa đủ. Cần ràng buộc unique và cơ chế tạo/giữ chỗ atomically để xử lý hai yêu cầu đồng thời; sau khi trùng, ứng viên còn lại cần được cấp một tên khác đúng chính sách.
+**Answer:** Not sufficient. A unique constraint and atomic creation/reservation mechanism are required to handle concurrent requests; after a collision, the remaining candidate must receive another policy-compliant name.
 
-**Câu 2.** Khi nhân viên chuyển từ phòng hỗ trợ sang phòng kế toán, có bắt buộc đổi username để cập nhật quyền không?
+**Question 2.** When an employee moves from Support to Accounting, is it mandatory to change their username to update permissions?
 
-**Trả lời:** Không. Thay đổi vai trò nên được xử lý qua RBAC/ABAC, nhóm và quyền tại ứng dụng. Username có thể giữ nguyên, trong khi identity ID vẫn là liên kết ổn định.
+**Answer:** No. Role changes should be handled through RBAC/ABAC, groups, and application permissions. The username can stay the same while the identity ID remains the stable anchor.
 
-**Câu 3.** Đã xóa username ở IdP thì có bảo đảm người nghỉ việc không còn truy cập ứng dụng không?
+**Question 3.** If a username is deleted in the IdP, does that guarantee the departing employee no longer has access to applications?
 
-**Trả lời:** Không. Có thể còn phiên, token, quyền hoặc tài khoản cục bộ. Quy trình Leaver cần vô hiệu hóa và kiểm chứng các đường truy cập liên quan.
+**Answer:** No. Active sessions, tokens, entitlements, or local accounts may remain. The Leaver workflow must disable and verify all relevant access paths.
 
-**Câu 4.** Trong SCIM, `userName`, `externalId` và `id` có thể dùng thay thế lẫn nhau không?
+**Question 4.** In SCIM, can `userName`, `externalId`, and `id` be used interchangeably?
 
-**Trả lời:** Không. Chúng có vai trò và bên quản lý khác nhau. Cần lưu ánh xạ chính xác và dựa vào ID ổn định để liên kết danh tính xuyên hệ thống.
+**Answer:** No. They serve different roles and have different managing parties. Exact mappings must be stored and cross-system identity correlation must rely on stable IDs.
 
-**Câu 5.** Khi tái tuyển dụng một nhân viên đã nghỉ, có thể kích hoạt lại toàn bộ vai trò của lần làm việc trước vì username trùng không?
+**Question 5.** When rehiring a former employee, can all roles from the prior employment be reactivated because the username matches?
 
-**Trả lời:** Không. Phải xác minh đó là cùng chủ thể và tính tập quyền từ vai trò, chính sách và phê duyệt hiện tại. Username không quyết định quyền.
+**Answer:** No. The principal must be verified as the same individual, and entitlements must be calculated from current roles, policies, and approvals. Usernames do not determine permissions.
 
-## Kết luận
+## Conclusion
 
-**Tạo username** là bước nhỏ nhưng quan trọng trong *Identity enrollment*. Tên đăng nhập phải tuân theo namespace, cú pháp, chuẩn hóa và quy tắc duy nhất; được cấp bằng cơ chế tránh xung đột đồng thời; và luôn liên kết với **định danh bất biến đã được xác minh**. Khi kết hợp với IdP, SSO, SCIM và chính sách RBAC/ABAC, username hỗ trợ người dùng đăng nhập thuận tiện nhưng không thay thế kiểm soát quyền. Quản lý đúng cả lúc Joiner, Mover, Leaver và rehire sẽ giúp hạn chế nhầm danh tính, tài khoản mồ côi và quyền truy cập tồn dư.
+**Username generation** is a small yet critical step in *Identity enrollment*. Login names must obey namespace, syntax, normalization, and uniqueness rules; be issued via concurrency-safe mechanisms; and always remain bound to a **verified immutable identifier**. Combined with IdP, SSO, SCIM, and RBAC/ABAC policies, usernames support convenient sign-in without replacing access controls. Managing them properly across Joiner, Mover, Leaver, and rehire events prevents identity confusion, orphaned accounts, and residual access.

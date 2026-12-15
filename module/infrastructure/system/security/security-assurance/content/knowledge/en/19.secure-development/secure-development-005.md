@@ -1,158 +1,158 @@
-# Dependency review trong Secure development
+# Dependency review in Secure development
 
-## 1. Dependency review là gì và vì sao cần thiết?
+## 1. What is dependency review and why is it necessary?
 
-Một ứng dụng Java có thể chỉ chứa vài chục lớp do nhóm phát triển tự viết, nhưng sử dụng hàng trăm thành phần phần mềm bên ngoài thông qua framework, thư viện, plugin build, SDK và container image. Khi một thành phần có lỗ hổng, bị thay thế bằng gói độc hại hoặc được cấu hình sai, rủi ro có thể truyền vào hệ thống dù phần mã do nhóm tự viết không thay đổi.
+A Java application may contain only a few dozen classes written by the development team, yet incorporate hundreds of external software components through frameworks, libraries, build plugins, SDKs, and container images. When a component contains a vulnerability, is replaced by a malicious package, or is misconfigured, risk enters the system even if the team's own code has not changed.
 
-Giả sử nền tảng học tập bổ sung chức năng tải lên bài làm dạng PDF. Nhóm dùng một thư viện xử lý tài liệu thông qua SDK báo cáo. Một cảnh báo bảo mật xuất hiện cho thư viện đọc tài liệu ở tầng dependency gián tiếp. Nếu nhóm chỉ kiểm tra danh sách dependency khai báo trực tiếp trong `pom.xml`, vấn đề có thể bị bỏ sót. Ngược lại, nếu scanner báo một lỗ hổng trong thành phần không hề được đóng gói hoặc không có đường khai thác phù hợp, chặn mọi bản phát hành mà không phân tích cũng có thể gây gián đoạn không cần thiết.
+Suppose the learning platform adds a PDF assignment upload feature. The team uses a document-processing library pulled in via a reporting SDK. A security alert triggers for the document-reading library at the transitive dependency layer. If the team inspects only direct dependencies declared in `pom.xml`, the issue can be missed. Conversely, if a scanner reports a vulnerability in a component that is never packaged or lacks a viable exploit path, blindly blocking every release without analysis can cause unnecessary disruption.
 
-**Dependency review** là quá trình kiểm kê, đánh giá và quyết định cách sử dụng các thành phần bên thứ ba hoặc thành phần nội bộ được tái sử dụng trong phần mềm. Quá trình này xem xét **lỗ hổng đã biết, độ tin cậy của nguồn cung, hành vi đáng ngờ, khả năng bảo trì, giấy phép, tương thích và mức ảnh hưởng đến hệ thống**. Kết quả cần đủ bằng chứng để giải thích vì sao một dependency được dùng, nâng cấp, thay thế, hạn chế hoặc chấp nhận rủi ro trong điều kiện cụ thể.
+**Dependency review** is the process of inventorying, evaluating, and deciding how to use third-party or reused internal components within software. This process examines **known vulnerabilities, supply-source trustworthiness, suspicious behavior, maintainability, licensing, compatibility, and system impact**. Outputs must carry enough evidence to explain why a dependency is used, upgraded, replaced, constrained, or accepted under defined conditions.
 
-Trong chương **Secure development** của module **SECURITY_SECURITY_ASSURANCE**, dependency review là một hoạt động của chương trình **security assurance**: từ phân tích rủi ro chuỗi cung ứng, lựa chọn security controls, kiểm thử và rà soát, đến lưu bằng chứng, audit và khắc phục phát hiện trong phát triển cũng như vận hành. Chỉ có một lần quét thành công chưa đủ để khẳng định mọi dependency an toàn; cần xác định chính xác cái gì đã được kiểm tra, trên phiên bản nào, với nguồn dữ liệu và giới hạn nào.
+Within the **Secure development** chapter of the **SECURITY_SECURITY_ASSURANCE** module, dependency review is a **security assurance** activity: from analyzing supply-chain risks, selecting security controls, testing and reviewing, to retaining evidence, auditing, and remediating findings across both development and operations. A single successful scan is insufficient to claim all dependencies are safe; you must know precisely what was checked, on which version, against which data sources, and under what limitations.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện dependency trực tiếp, gián tiếp, runtime, build, test và các thành phần ngoài ngôn ngữ Java.
-2. Phân biệt **dependency review**, **Software Composition Analysis (SCA)** và **Software Bill of Materials (SBOM)**.
-3. Mô tả các nhóm rủi ro: lỗ hổng đã biết, thành phần độc hại, nguồn cung bị xâm nhập, phiên bản không kiểm soát, giấy phép và bỏ rơi bảo trì.
-4. Thực hiện một quy trình review từ inventory, phát hiện, triage, xử lý đến retest và lưu evidence.
-5. Đánh giá mức ưu tiên theo kịch bản khai thác và tác động kinh doanh, không chỉ theo điểm severity của scanner.
-6. Thiết kế kiểm soát và assurance claims cho dependency review trong CI/CD, khi phát hành và trong vận hành.
+1. Identify direct, transitive, runtime, build, test, and non-Java dependencies.
+2. Distinguish **dependency review**, **Software Composition Analysis (SCA)**, and **Software Bill of Materials (SBOM)**.
+3. Describe risk categories: known vulnerabilities, malicious components, compromised supply sources, uncontrolled version drift, licensing, and unmaintained packages.
+4. Execute a review workflow from inventory, detection, triage, and treatment to retesting and evidence retention.
+5. Prioritize remediation using exploit scenarios and business impact rather than scanner severity scores alone.
+6. Design controls and assurance claims for dependency review in CI/CD, at release, and in operations.
 
-## 2. Những khái niệm cần phân biệt
+## 2. Key concepts to distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Dependency** | Thành phần mà dự án cần để xây dựng, kiểm thử hoặc vận hành | Thư viện HTTP, JSON parser, JDBC driver |
-| **Direct dependency** | Thành phần được dự án khai báo trực tiếp | `spring-boot-starter-web` trong `pom.xml` |
-| **Transitive dependency** | Thành phần được kéo vào thông qua dependency khác | Thư viện logging đi kèm framework |
-| **Dependency graph** | Đồ thị quan hệ giữa các thành phần và phiên bản được giải quyết | Ứng dụng → SDK → parser |
-| **SCA** | Phân tích thành phần phần mềm để nhận diện thành phần, phiên bản và các rủi ro liên quan | Quét thư viện để đối chiếu advisory |
-| **SBOM** | Danh mục thành phần phần mềm và quan hệ phụ thuộc, được tạo theo một phạm vi và thời điểm | CycloneDX hoặc SPDX của một bản build |
-| **Security advisory** | Thông báo về vấn đề bảo mật và thông tin liên quan | Advisory từ nhà phát hành, kho cảnh báo hoặc nhà cung cấp |
-| **CVE** | Định danh cho lỗ hổng được ghi nhận theo hệ thống CVE | Một CVE gắn với nhiều phiên bản bị ảnh hưởng |
-| **CVSS** | Hệ thống mô tả và chấm mức nghiêm trọng kỹ thuật của lỗ hổng | Base score được scanner hiển thị |
-| **EPSS** | Ước lượng xác suất bị khai thác trong thực tế theo mô hình xác suất | Một tín hiệu để sắp xếp ưu tiên điều tra |
-| **KEV catalog** | Danh mục lỗ hổng đã được biết có khai thác thực tế, như CISA KEV | Tín hiệu khai thác cần quan tâm đặc biệt |
-| **Provenance** | Thông tin nguồn gốc và cách artifact được tạo, phát hành | Repository, commit, pipeline, người phát hành |
-| **Risk acceptance/exception** | Quyết định chấp nhận rủi ro còn lại có thẩm quyền và điều kiện | Cho phép tạm dùng thành phần chưa vá trong giới hạn |
+| **Dependency** | Component a project needs to build, test, or run | HTTP library, JSON parser, JDBC driver |
+| **Direct dependency** | Component explicitly declared by the project | `spring-boot-starter-web` in `pom.xml` |
+| **Transitive dependency** | Component pulled in via another dependency | Logging library bundled with a framework |
+| **Dependency graph** | Graph of relationships and resolved versions across components | App → SDK → parser |
+| **SCA** | Software Composition Analysis to identify components, versions, and related risks | Scanning libraries against advisories |
+| **SBOM** | Inventory of software components and dependency links generated for a scope and time | CycloneDX or SPDX for a build |
+| **Security advisory** | Notice detailing a security issue and relevant metadata | Publisher, advisory database, or vendor notice |
+| **CVE** | Identifier for a cataloged vulnerability under the CVE system | One CVE mapped to affected version ranges |
+| **CVSS** | System for describing and scoring technical severity of a vulnerability | Base score shown by scanners |
+| **EPSS** | Probabilistic estimate of real-world exploitation likelihood | A signal for prioritizing investigation |
+| **KEV catalog** | Catalog of vulnerabilities with known active exploitation, such as CISA KEV | Signal warranting heightened attention |
+| **Provenance** | Metadata on origin and how an artifact was built and released | Repository, commit, pipeline, publisher |
+| **Risk acceptance/exception** | Authorized, conditional decision to accept residual risk | Allowing temporary use of an unpatched component within bounds |
 
-**SBOM không phải báo cáo lỗ hổng.** SBOM trả lời “bản phát hành chứa thành phần nào?”; SCA dùng thông tin thành phần và nguồn tri thức khác để phát hiện vấn đề. Một SBOM đầy đủ hỗ trợ rà soát và ứng phó nhưng không chứng minh thành phần an toàn.
+**An SBOM is not a vulnerability report.** An SBOM answers “which components are in this release?”; SCA pairs component metadata with intelligence sources to detect issues. A complete SBOM aids review and incident response, but does not prove components are secure.
 
-**Một kết quả SCA không đồng nghĩa bằng chứng khai thác được.** Scanner có thể phát hiện phiên bản khớp với advisory nhưng chưa xác nhận thành phần có mặt trong artifact cuối, nhánh code dễ tổn thương có được gọi, hay cấu hình hiện tại cho phép kẻ tấn công tiếp cận hay không. Đây là lý do triage và kiểm chứng kỹ thuật là bắt buộc.
+**An SCA match is not proof of exploitability.** A scanner may flag a version matching an advisory without confirming the component enters the final artifact, whether the vulnerable code path is reachable, or whether current configuration allows an attacker to trigger it. That is why triage and technical verification are mandatory.
 
-## 3. Phạm vi review: không chỉ các thư viện trong pom.xml
+## 3. Review scope: look beyond pom.xml libraries
 
-### 3.1. Các nhóm dependency
+### 3.1. Dependency categories
 
-| Nhóm | Ví dụ | Lý do phải review |
+| Category | Examples | Why review is required |
 |---|---|---|
-| **Application runtime** | Framework, HTTP client, parser, JDBC driver | Chạy cùng ứng dụng và có thể xử lý dữ liệu không tin cậy |
-| **Transitive runtime** | Thư viện được SDK hoặc framework kéo vào | Có thể chứa lỗ hổng dù chưa được khai báo trực tiếp |
-| **Build-time tools/plugins** | Maven plugin, compiler plugin, code generator | Có thể thực thi mã trong build và tiếp cận source, secret, artifact |
-| **Test/development tools** | Test framework, test container, formatter | Tác động đến CI, máy phát triển và độ tin cậy của chuỗi build |
-| **Container/base image** | Image JDK, hệ điều hành, thư viện native | Có thể mang package hệ điều hành hoặc runtime có vấn đề |
-| **Frontend và tài sản web** | NPM package, JS bundle, CSS/JS từ CDN | Chạy trên trình duyệt hoặc được tải từ nguồn bên ngoài |
-| **Hạ tầng và công cụ vận hành** | Agent, exporter, sidecar, IaC module | Có quyền truy cập hệ thống và tài nguyên vận hành |
-| **SDK/API bên thứ ba** | SDK thanh toán, email, phân tích | Có thể chuyển dữ liệu, dùng token và kéo theo nhiều dependency |
+| **Application runtime** | Frameworks, HTTP clients, parsers, JDBC drivers | Runs inside the app and may process untrusted data |
+| **Transitive runtime** | Libraries pulled in by SDKs or frameworks | May harbor flaws even when not directly declared |
+| **Build-time tools/plugins** | Maven plugins, compiler plugins, code generators | Can execute code during builds and access source, secrets, artifacts |
+| **Test/development tools** | Test frameworks, test containers, formatters | Impacts CI, developer machines, and build-chain integrity |
+| **Container/base images** | JDK images, OS packages, native libraries | Can introduce vulnerable OS or runtime packages |
+| **Frontend and web assets** | NPM packages, JS bundles, CDN-loaded CSS/JS | Runs in browsers or loads from external origins |
+| **Infrastructure and ops tooling** | Agents, exporters, sidecars, IaC modules | Holds privileges over systems and operational resources |
+| **Third-party SDKs/APIs** | Payment, email, analytics SDKs | May transmit data, use tokens, and pull transitive dependencies |
 
-**Dependency gián tiếp** có thể nhiều hơn dependency trực tiếp. Cần phân tích phiên bản *thực sự được resolve*, thay vì chỉ dựa vào cấu hình khai báo. Dependency management/BOM có thể áp phiên bản; conflict resolution có thể chọn phiên bản khác so với suy đoán ban đầu.
+**Transitive dependencies** often outnumber direct ones. Analyze the *actually resolved* versions rather than relying solely on declared configurations. `dependencyManagement`/BOMs can enforce versions; conflict resolution may select a version different from initial expectations.
 
-### 3.2. Cần xác định phạm vi artifact nào?
+### 3.2. Which artifact scope must be defined?
 
-Một lần review nên ghi rõ:
+A review should explicitly record:
 
-- Tên service, repository, commit và tag/release.
-- Dependency graph dùng cho build nào: production, test, CLI tool hoặc nhiều module.
-- Artifact được phát hành: JAR/WAR, container image, frontend bundle và thành phần runtime khác.
-- Môi trường triển khai và điều kiện vận hành: hệ điều hành, Java runtime, feature flags, đường xử lý dữ liệu.
-- Nguồn registry, mirror và repository nội bộ đang sử dụng.
-- Những thành phần chưa quan sát được: thư viện tải động, JAR được chép thủ công, native library, script cài đặt hoặc plugin riêng.
+- Service name, repository, commit, and tag/release.
+- Which build the dependency graph represents: production, test, CLI tool, or multi-module.
+- Released artifacts: JAR/WAR, container images, frontend bundles, and other runtime components.
+- Target environment and operating conditions: OS, Java runtime, feature flags, data-processing paths.
+- Active registries, mirrors, and internal repositories.
+- Unobserved components: dynamically loaded libraries, manually copied JARs, native libraries, install scripts, or private plugins.
 
-Một dependency chỉ xuất hiện trong bài test có thể tạo rủi ro cho CI nhưng không đi vào runtime production. Ngược lại, thư viện có sẵn trong container image hoặc được tải lúc chạy có thể không xuất hiện trong `mvn dependency:tree`. Vì vậy, cần tách phạm vi build, runtime và môi trường thay vì kết luận từ một danh sách.
+A test-only dependency may pose CI risks without entering production runtime. Conversely, libraries baked into a container image or fetched at runtime may never show up in `mvn dependency:tree`. Separate build, runtime, and environment scopes instead of generalizing from a single list.
 
-## 4. Threat model cho software supply chain
+## 4. Threat model for the software supply chain
 
-Dependency review không chỉ tìm CVE. Các kịch bản cần xem xét gồm:
+Dependency review does more than hunt for CVEs. Scenarios to evaluate include:
 
-| Kịch bản | Đường rủi ro | Kiểm soát có liên quan |
+| Scenario | Risk path | Relevant controls |
 |---|---|---|
-| **Known vulnerable component** | Phiên bản có lỗ hổng được dùng trên đường xử lý có thể bị khai thác | SCA, triage reachability, nâng cấp và regression test |
-| **Malicious package** | Kẻ tấn công phát hành gói chứa hành vi độc hại | Registry đáng tin, review nguồn gốc, đánh giá hành vi, policy gói |
-| **Dependency confusion** | Build tải gói giả mạo tên gói nội bộ từ registry công khai | Quản lý namespace và thứ tự nguồn, registry/mirror được kiểm soát |
-| **Typosquatting** | Người phát triển thêm gói có tên gần giống gói hợp lệ | Review thay đổi manifest/lockfile, allowlist nếu phù hợp |
-| **Maintainer/repository compromise** | Tài khoản phát hành hoặc kho mã của thành phần bị chiếm | Kiểm tra provenance, hành vi phát hành và quyền tin cậy |
-| **Build-tool compromise** | Plugin trong CI thực thi mã khi build và lấy secret | Pin phiên bản, kiểm soát plugin, quyền tối thiểu, CI isolation |
-| **Uncontrolled version drift** | Build hôm nay resolve phiên bản khác hôm qua | Lock/constraint, quản lý BOM, build reproducibility |
-| **Unmaintained dependency** | Thành phần không được vá, phụ thuộc quá cũ | Theo dõi lịch sử bảo trì, kế hoạch thay thế |
-| **License/contract issue** | Giấy phép hoặc điều khoản không phù hợp cách phân phối | Rà soát license và nghĩa vụ cùng legal/compliance |
-| **Incomplete inventory** | Thành phần trong image, fat JAR hoặc tải động không được ghi nhận | SBOM nhiều lớp, quét artifact, kiểm tra thủ công đường đi |
+| **Known vulnerable component** | Vulnerable version sits on an exploitable execution path | SCA, reachability triage, upgrades, and regression tests |
+| **Malicious package** | Attacker publishes a package containing malicious behavior | Trusted registries, provenance review, behavior assessment, package policies |
+| **Dependency confusion** | Build fetches a spoofed internal package name from a public registry | Namespace governance and source ordering, controlled registries/mirrors |
+| **Typosquatting** | Developer adds a misspelled package name resembling a legitimate one | Manifest/lockfile diff review, allowlists where suitable |
+| **Maintainer/repository compromise** | Component's publisher account or source repo is hijacked | Check provenance, release behavior, and trust permissions |
+| **Build-tool compromise** | CI plugin executes code during build and exfiltrates secrets | Version pinning, plugin controls, least privilege, CI isolation |
+| **Uncontrolled version drift** | Today's build resolves a different version than yesterday's | Locks/constraints, BOM governance, build reproducibility |
+| **Unmaintained dependency** | Component receives no patches or is severely outdated | Track maintenance health, replacement plans |
+| **License/contract issue** | License or terms conflict with distribution model | License and obligation review with legal/compliance |
+| **Incomplete inventory** | Components in images, fat JARs, or dynamic loads go unrecorded | Multi-layer SBOMs, artifact scanning, manual path checks |
 
-**Checksum và chữ ký artifact** giúp kiểm tra tính toàn vẹn và nguồn gốc theo cơ chế được thiết kế. Chúng không chứng minh mã nguồn không có lỗ hổng hay không chứa chức năng nguy hiểm. Một gói độc hại được ký bởi tài khoản phát hành đã bị chiếm vẫn có thể gây hại.
+**Artifact checksums and signatures** verify integrity and origin under their designed trust mechanisms. They do not prove source code lacks vulnerabilities or malicious logic. A malicious package signed by a compromised publisher account still causes harm.
 
-### Ví dụ chuỗi rủi ro
+### Example risk chain
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng học tập"] --> B["SDK xuất báo cáo"]
-    B --> C["Thư viện xử lý tài liệu"]
-    C --> D["Đầu vào PDF do người dùng tải lên"]
-    D --> E{"Có đường xử lý lỗ hổng?"}
-    E -->|Có| F["Rủi ro xử lý dữ liệu không tin cậy"]
-    E -->|Chưa xác minh| G["Điều tra reachability và cấu hình"]
-    E -->|Không, có bằng chứng| H["Ghi nhận giới hạn ảnh hưởng"]
-    F --> I["Nâng cấp, cách ly hoặc tắt tính năng"]
+    A["Learning application"] --> B["Report export SDK"]
+    B --> C["Document processing library"]
+    C --> D["User-uploaded PDF input"]
+    D --> E{"Vulnerable processing path?"}
+    E -->|Yes| F["Untrusted data processing risk"]
+    E -->|Unverified| G["Investigate reachability and config"]
+    E -->|No, with evidence| H["Document impact boundaries"]
+    F --> I["Upgrade, isolate, or disable feature"]
     G --> I
-    I --> J["Retest và cập nhật risk/evidence"]
+    I --> J["Retest and update risk/evidence"]
 ```
 
-Đường A → B → C cho thấy vì sao review gián tiếp quan trọng. Mối liên kết từ tài liệu PDF đến code xử lý quyết định khả năng khai thác. Việc đánh giá chỉ dựa trên tên thư viện và điểm severity sẽ bỏ qua điều kiện thực tế.
+Path A → B → C shows why transitive review matters. The link from user PDF input to the processing code determines exploitability. Assessing solely by library name and severity score misses actual runtime conditions.
 
-## 5. Quy trình dependency review có thể kiểm chứng
+## 5. A verifiable dependency review workflow
 
-Một quy trình đầy đủ gồm các bước có thể tái hiện:
+A complete, repeatable process includes:
 
-1. **Inventory:** xác định scope, giải quyết dependency graph và thu thập artifact/SBOM.
-2. **Detect:** đối chiếu advisory, quét thành phần, kiểm tra license, provenance và tín hiệu chuỗi cung ứng.
-3. **Validate:** xác minh tên gói, phiên bản, đường dependency, kết quả quét, cấu hình và phạm vi ảnh hưởng.
-4. **Prioritize:** đánh giá exploitability, reachability, mức phơi lộ, tác động tài sản và tình trạng khai thác.
-5. **Decide:** chọn nâng cấp, thay thế, loại bỏ, giảm thiểu tạm, chấp nhận có điều kiện hoặc kết luận không bị ảnh hưởng có bằng chứng.
-6. **Implement:** cập nhật dependency/BOM/plugin/image hoặc cấu hình phòng vệ.
-7. **Verify:** build lại, kiểm thử tương thích, test bảo mật, quét lại và kiểm tra artifact cuối.
-8. **Record:** liên kết finding, quyết định, owner, ngày hết hạn, evidence và trạng thái residual risk.
-9. **Monitor:** theo dõi advisory mới, thay đổi version, provenance, registry và độ mới của evidence.
+1. **Inventory:** define scope, resolve dependency graph, and collect artifacts/SBOMs.
+2. **Detect:** match advisories, scan components, inspect licenses, provenance, and supply-chain signals.
+3. **Validate:** confirm package name, version, dependency path, scan findings, config, and affected scope.
+4. **Prioritize:** assess exploitability, reachability, exposure, asset impact, and active exploitation status.
+5. **Decide:** choose to upgrade, replace, remove, temporarily mitigate, conditionally accept, or document verified non-impact.
+6. **Implement:** update dependencies/BOMs/plugins/images or protective configurations.
+7. **Verify:** rebuild, run compatibility and security tests, re-scan, and inspect the final artifact.
+8. **Record:** link finding, decision, owner, expiration date, evidence, and residual risk status.
+9. **Monitor:** track new advisories, version shifts, provenance, registries, and evidence freshness.
 
 ```mermaid
 flowchart TD
-    A["Commit / release / cảnh báo mới"] --> B["Inventory graph, artifact, SBOM"]
-    B --> C["SCA và review nguồn gốc / license"]
-    C --> D{"Có finding?"}
-    D -->|Không| E["Lưu evidence, giới hạn và thời gian quét"]
-    D -->|Có| F["Triage: version, scope, reachability, exploitability"]
-    F --> G{"Cần xử lý?"}
-    G -->|Không bị ảnh hưởng, có bằng chứng| H["Document finding / rationale"]
-    G -->|Có| I["Nâng cấp / thay thế / giảm thiểu"]
-    I --> J["Build, test và quét lại"]
-    J --> K{"Đạt tiêu chí?"}
-    K -->|Chưa| I
-    K -->|Đạt| L["Cập nhật residual risk và lưu bằng chứng"]
-    F --> M["Ngoại lệ có thời hạn nếu chưa thể sửa"]
+    A["Commit / release / new advisory"] --> B["Inventory graph, artifacts, SBOM"]
+    B --> C["SCA and provenance / license review"]
+    C --> D{"Findings?"}
+    D -->|No| E["Save evidence, limits, and scan time"]
+    D -->|Yes| F["Triage: version, scope, reachability, exploitability"]
+    F --> G{"Action required?"}
+    G -->|Not affected, with evidence| H["Document finding / rationale"]
+    G -->|Yes| I["Upgrade / replace / mitigate"]
+    I --> J["Build, test, and re-scan"]
+    J --> K{"Criteria met?"}
+    K -->|No| I
+    K -->|Yes| L["Update residual risk and retain evidence"]
+    F --> M["Time-bound exception if unfixable now"]
     M --> L
-    E --> N["Giám sát liên tục"]
+    E --> N["Continuous monitoring"]
     H --> N
     L --> N
     N --> A
 ```
 
-Kết quả “không có finding” chỉ áp dụng cho danh mục thành phần, cơ sở dữ liệu advisory, phiên bản artifact và thời điểm quét cụ thể. Không có advisory hôm nay không bảo đảm ngày mai không xuất hiện vấn đề.
+A “no findings” result applies strictly to that specific component list, advisory database state, artifact version, and scan timestamp. Zero advisories today does not guarantee zero issues tomorrow.
 
-## 6. Kiểm kê dependency trong dự án Maven/Java
+## 6. Inventorying dependencies in Maven/Java projects
 
-### 6.1. Đọc khai báo, nhưng phải kiểm tra phiên bản được resolve
+### 6.1. Read declarations, but verify resolved versions
 
-Ví dụ ứng dụng có dependency trực tiếp:
+Example application with direct dependencies:
 
 ```xml
 <dependencies>
@@ -169,17 +169,17 @@ Ví dụ ứng dụng có dependency trực tiếp:
 </dependencies>
 ```
 
-Trong ví dụ giả định, `report-sdk` phụ thuộc vào `document-parser`. Chỉ đọc `pom.xml` không cho thấy đầy đủ thư viện được kéo theo. Có thể dùng Maven để xem graph của dự án:
+In this hypothetical example, `report-sdk` depends on `document-parser`. Reading `pom.xml` alone fails to show all pulled libraries. Use Maven to inspect the resolved graph:
 
 ```bash
-# Chạy tại thư mục gốc của dự án Maven.
+# Run at the root directory of the Maven project.
 mvn -B dependency:tree
 
-# Lưu kết quả để tham chiếu trong quá trình review.
+# Save output for reference during review.
 mvn -B dependency:tree -DoutputFile=target/dependency-tree.txt
 ```
 
-Ví dụ kết quả đã rút gọn, **toàn bộ tọa độ gói và số phiên bản com.example là giả định**:
+Truncated example output—**all `com.example` coordinates and version numbers are fictional**:
 
 ```text
 com.example:learning-platform:jar:1.0.0
@@ -188,242 +188,242 @@ com.example:learning-platform:jar:1.0.0
    \- com.example.reporting:document-parser:jar:1.7.0
 ```
 
-Cần chú ý đến *effective POM*, `dependencyManagement`, BOM được import, scope, optional dependency, exclusion và các profile Maven đang bật. Phiên bản được chọn trong dependency graph có thể chịu ảnh hưởng của version mediation. Khi review bản phát hành, nên kiểm tra cả artifact được đóng gói thay vì mặc định mọi thành phần trong graph đều đi vào production.
+Pay attention to the *effective POM*, `dependencyManagement`, imported BOMs, scopes, optional dependencies, exclusions, and active Maven profiles. Resolved versions in the graph can shift due to version mediation. When reviewing a release, inspect the packaged artifact itself rather than assuming everything in the graph enters production.
 
-### 6.2. Plugin build cũng là dependency đáng xem xét
+### 6.2. Build plugins are dependencies worth reviewing too
 
-Maven plugins có thể thực thi code trong build với quyền của quá trình CI. Cần:
+Maven plugins execute code during builds with CI job privileges. You must:
 
-- Có danh sách plugin và phiên bản thực sự được dùng trong pipeline.
-- Pin phiên bản plugin và nguồn repository phù hợp với chính sách.
-- Kiểm tra thay đổi plugin trong pull request, nhất là plugin mới hoặc plugin có hành vi tải mã từ mạng.
-- Hạn chế secret, quyền ghi và token CI cung cấp cho job có thể thực thi mã bên ngoài.
-- Rà soát checksum, cấu hình mirror/registry và provenance nếu có.
+- Maintain a list of plugins and versions actually executed in the pipeline.
+- Pin plugin versions and repository sources per policy.
+- Review plugin changes in pull requests, especially new plugins or those making network calls.
+- Restrict secrets, write scopes, and CI tokens exposed to jobs running external code.
+- Review checksums, mirror/registry configs, and provenance where available.
 
-Một plugin có phiên bản mới nhất vẫn cần được đánh giá theo độ tin cậy và tương thích. Tự động “nâng lên latest” không đủ thay thế quản lý thay đổi.
+A plugin's latest version still requires evaluation for trustworthiness and compatibility. Blindly “bumping to latest” does not replace change management.
 
-### 6.3. Xây dựng SBOM từ artifact
+### 6.3. Building SBOMs from artifacts
 
-Các định dạng phổ biến để trao đổi SBOM gồm **CycloneDX** và **SPDX**. Khi thiết kế pipeline, có thể sử dụng plugin Maven tương ứng đã được phê duyệt và pin phiên bản để tạo SBOM cho đúng build/release. Một SBOM hữu ích thường chứa:
+Common SBOM exchange formats include **CycloneDX** and **SPDX**. When designing pipelines, use approved, version-pinned Maven plugins to generate SBOMs per build/release. A useful SBOM typically captures:
 
-- Tên thành phần, version, hệ sinh thái, định danh gói như **Package URL (purl)** nếu có.
-- Quan hệ dependency, scope hoặc mục đích sử dụng.
-- Hash hoặc thông tin nhận diện artifact phù hợp.
-- Dấu thời gian, công cụ và phiên bản công cụ tạo SBOM.
-- Build/release, commit và artifact mà SBOM mô tả.
-- Thông tin license và nguồn gốc khi thu thập được.
+- Component name, version, ecosystem, and package identifiers like **Package URL (purl)** where available.
+- Dependency relationships, scope, or intended usage.
+- Hashes or appropriate artifact identifiers.
+- Timestamps, generator tool, and tool version.
+- Target build/release, commit, and artifact described by the SBOM.
+- License and origin metadata when obtainable.
 
-SBOM của Maven chưa chắc bao phủ package hệ điều hành trong container image hoặc thành phần JavaScript frontend. Với ứng dụng nhiều lớp, cần inventory riêng hoặc hợp nhất có kiểm soát để tránh tưởng rằng SBOM một lớp phản ánh toàn bộ runtime.
+A Maven SBOM may omit OS packages inside a container image or JavaScript frontend assets. For multi-layer applications, produce separate inventories or merge them deliberately rather than assuming a single-layer SBOM represents the full runtime.
 
-## 7. Tìm và xác minh các vấn đề trong dependency
+## 7. Detecting and validating dependency issues
 
-### 7.1. SCA và nguồn advisory
+### 7.1. SCA and advisory sources
 
-SCA thường nhận diện thành phần dựa trên manifest, lockfile, dependency graph, binary/artifact hoặc SBOM, rồi đối chiếu với nguồn advisory. Ví dụ hệ sinh thái công cụ và dữ liệu thường được dùng:
+SCA typically identifies components via manifests, lockfiles, dependency graphs, binaries/artifacts, or SBOMs, matching them against advisory feeds. Common tools and intelligence sources include:
 
-- **OWASP Dependency-Check:** hỗ trợ nhận diện dependency và các lỗ hổng đã biết trong nhiều loại thành phần.
-- **OSV:** cơ sở thông tin lỗ hổng gắn với các package/ecosystem và phiên bản.
-- **Nguồn advisory của dự án/nhà cung cấp:** mô tả phiên bản ảnh hưởng, cấu hình và phiên bản sửa lỗi.
-- **CVE/NVD:** định danh và dữ liệu mô tả lỗ hổng.
-- **CISA KEV:** tín hiệu rằng lỗ hổng được liệt kê đã có bằng chứng khai thác thực tế theo tiêu chí của danh mục.
-- **EPSS:** tín hiệu dự báo mức độ có khả năng bị khai thác; cần xem cùng bối cảnh và phương pháp đánh giá.
+- **OWASP Dependency-Check:** identifies dependencies and known vulnerabilities across many component ecosystems.
+- **OSV:** vulnerability database keyed to packages/ecosystems and version ranges.
+- **Project/vendor advisories:** describe affected versions, configurations, and fixed releases.
+- **CVE/NVD:** vulnerability identifiers and descriptive data.
+- **CISA KEV:** signal indicating listed vulnerabilities have documented real-world exploitation under catalog criteria.
+- **EPSS:** probabilistic signal estimating exploitation likelihood; evaluate alongside context and methodology.
 
-Không một cơ sở dữ liệu hay scanner nào bao phủ mọi vấn đề. Các nguồn có độ trễ cập nhật, khác biệt về định danh hoặc phiên bản, đôi khi gán kết quả sai. Cần lưu nguồn advisory, thời điểm cập nhật và phiên bản dữ liệu được sử dụng.
+No single database or scanner catches everything. Sources experience update lag, identifier or version mismatches, and occasional misattributions. Always record advisory sources, database update timestamps, and scanner versions.
 
-### 7.2. Kiểm tra tính đúng của finding
+### 7.2. Verifying finding validity
 
-Khi nhận cảnh báo, nên xác minh:
+Upon receiving an alert, verify:
 
-1. **Identity:** tọa độ gói, ecosystem và phiên bản có được nhận diện chính xác?
-2. **Presence:** gói có trong artifact, runtime hoặc môi trường bị ảnh hưởng không?
-3. **Affected range:** phiên bản/cấu hình có nằm trong phạm vi advisory mô tả không?
-4. **Reachability:** ứng dụng có gọi đến chức năng bị ảnh hưởng hoặc cung cấp đường tới nó không?
-5. **Exploit prerequisites:** khai thác đòi hỏi input, quyền, cấu hình hoặc điều kiện nào?
-6. **Exposure:** thành phần có tiếp nhận dữ liệu không tin cậy, nằm trên Internet-facing path hay có quyền cao?
-7. **Controls:** phân quyền, sandbox, giới hạn input, network segmentation hoặc biện pháp hiện tại có thực sự giảm rủi ro?
-8. **Fix availability:** đã có bản vá, phiên bản thay thế hoặc mitigation chính thức chưa?
+1. **Identity:** are package coordinates, ecosystem, and version accurately identified?
+2. **Presence:** is the package actually in the affected artifact, runtime, or environment?
+3. **Affected range:** does the version/config fall inside the advisory's affected bounds?
+4. **Reachability:** does the application invoke the vulnerable function or expose a path to it?
+5. **Exploit prerequisites:** what inputs, privileges, configs, or conditions does exploitation require?
+6. **Exposure:** does the component process untrusted inputs, sit on an internet-facing path, or hold elevated privileges?
+7. **Controls:** do existing authorization, sandboxing, input limits, or network segmentation actually mitigate the risk?
+8. **Fix availability:** is an official patch, replacement version, or formal mitigation available?
 
-**Không chứng minh được reachability không đồng nghĩa đã chứng minh không bị ảnh hưởng.** Phân tích tĩnh hoặc runtime tracing có thể bỏ sót reflection, dynamic loading, native code, feature flags hay luồng hiếm. Kết luận “not affected” phải nêu phương pháp, phạm vi và giới hạn.
+**Failing to prove reachability does not prove non-impact.** Static analysis or runtime tracing can miss reflection, dynamic loading, native code, feature flags, or rare paths. A “not affected” conclusion must document methodology, scope, and limitations.
 
-### 7.3. Các trạng thái triage cần rõ ràng
+### 7.3. Explicit triage states
 
-| Trạng thái | Khi nào sử dụng? | Bằng chứng tối thiểu |
+| State | When to use | Minimum evidence |
 |---|---|---|
-| **Confirmed affected** | Thành phần/cấu hình có trong phạm vi ảnh hưởng; có kịch bản tác động hợp lý | Artifact, version, advisory, đường ảnh hưởng |
-| **Potentially affected** | Chưa đủ thông tin để kết luận | Khoảng trống, owner, kế hoạch điều tra |
-| **Not affected (verified)** | Có căn cứ kỹ thuật cho thấy điều kiện ảnh hưởng không thỏa | Version/cấu hình/đường thực thi và kiểm tra xác nhận |
-| **False positive** | Công cụ gán sai package, version hoặc advisory | Dấu vết nhận diện, nguồn kiểm chứng và lý do |
-| **Fixed and verified** | Đã triển khai xử lý và test/quét lại đạt | Build mới, evidence test, scan, release mapping |
-| **Accepted with conditions** | Residual risk được người có thẩm quyền chấp nhận tạm thời | Risk assessment, biện pháp bù đắp, hạn, approver |
+| **Confirmed affected** | Component/config is within affected range; plausible impact scenario exists | Artifact, version, advisory, impact path |
+| **Potentially affected** | Insufficient information to conclude | Gaps, owner, investigation plan |
+| **Not affected (verified)** | Technical evidence shows impact conditions do not hold | Version/config/execution path and verification checks |
+| **False positive** | Tool misidentified package, version, or advisory | Identification trace, verification source, and rationale |
+| **Fixed and verified** | Treatment deployed and tests/rescans pass | New build, test evidence, scan, release mapping |
+| **Accepted with conditions** | Residual risk temporarily accepted by authorized party | Risk assessment, compensating controls, expiry, approver |
 
-Các trạng thái này là ví dụ quản lý finding; tổ chức có thể dùng nhãn khác nhưng cần tránh nhập nhằng giữa “đã sửa”, “chưa thấy khai thác” và “đã chấp nhận”.
+These states illustrate finding management; organizations may choose different labels, provided they never conflate “fixed,” “not yet seen exploited,” and “accepted.”
 
-## 8. Ưu tiên xử lý dựa trên risk
+## 8. Risk-based prioritization
 
-**CVSS là thước đo severity kỹ thuật, không phải điểm rủi ro kinh doanh của hệ thống.** Một lỗ hổng có CVSS cao trong thư viện không dùng tại runtime có thể có mức ưu tiên khác với lỗ hổng có severity thấp hơn nhưng cho phép lộ dữ liệu người học qua API công khai.
+**CVSS measures technical severity, not business system risk.** A high-CVSS flaw in a library unused at runtime warrants different urgency than a lower-severity flaw exposing learner data over a public API.
 
-Mô hình triage nên kết hợp:
+Triage models should weigh:
 
-| Yếu tố | Câu hỏi | Tác dụng đối với quyết định |
+| Factor | Question | Impact on decision |
 |---|---|---|
-| **Technical severity** | Advisory và CVSS phản ánh tác động kỹ thuật nào? | Ước lượng độ nghiêm trọng của vấn đề |
-| **Known exploitation** | Có tín hiệu đang bị khai thác hoặc thuộc danh mục KEV? | Có thể tăng ưu tiên và yêu cầu phản ứng nhanh |
-| **Exploit probability** | EPSS và thông tin đe dọa nói gì, có đáng tin tại thời điểm xét? | Hỗ trợ sắp xếp điều tra, không thay thế đánh giá |
-| **Reachability** | Thành phần và chức năng lỗi có nằm trên luồng có thể tiếp cận? | Phân biệt hiện diện với khả năng tác động |
-| **Exposure** | Dữ liệu đầu vào do ai kiểm soát, có mở Internet hay nội bộ? | Xem xét đường tấn công thực tế |
-| **Privilege and blast radius** | Thành phần chạy với quyền nào, ảnh hưởng bao nhiêu tenant/dịch vụ? | Đánh giá hậu quả và phạm vi |
-| **Compensating controls** | Có biện pháp giảm thiểu được xác minh không? | Điều chỉnh khả năng khai thác hoặc tác động |
-| **Asset and business impact** | Có ảnh hưởng dữ liệu, kỳ thi, thanh toán hoặc nghĩa vụ không? | Gắn mức ưu tiên với mục tiêu tổ chức |
-| **Remediation feasibility** | Có bản vá, có tương thích, có cách cô lập tạm thời? | Chọn kế hoạch xử lý khả thi và thời hạn |
-| **Uncertainty** | Thiếu những bằng chứng gì và rủi ro của việc chờ là bao nhiêu? | Quyết định điều tra thêm, giảm thiểu hoặc escalation |
+| **Technical severity** | What technical impact do advisory and CVSS reflect? | Estimates technical seriousness |
+| **Known exploitation** | Are there active exploitation signals or KEV listing? | Can elevate priority and demand rapid response |
+| **Exploit probability** | What do EPSS and threat intelligence say, and how reliable are they today? | Aids investigation ordering; does not replace assessment |
+| **Reachability** | Are the component and flawed function on a reachable path? | Distinguishes mere presence from actual exposure |
+| **Exposure** | Who controls inputs; is the path internet-facing or internal? | Evaluates real-world attack avenues |
+| **Privilege and blast radius** | Which privileges does it run with; how many tenants/services are affected? | Gauges consequence and scope |
+| **Compensating controls** | Are verified mitigations active? | Adjusts likelihood or impact |
+| **Asset and business impact** | Does it affect data, exams, payments, or obligations? | Aligns priority with organizational goals |
+| **Remediation feasibility** | Is a compatible patch or temporary isolation available? | Guides feasible treatment plans and deadlines |
+| **Uncertainty** | What evidence is missing, and what is the risk of waiting? | Drives further investigation, mitigation, or escalation |
 
-Không nên tính một điểm rủi ro bằng cách nhân các giá trị tùy ý mà không định nghĩa thang đo. Tổ chức có thể dùng ma trận likelihood × impact hoặc cách khác, nhưng phải ghi rõ giả định, owner, căn cứ đánh giá và tiêu chí vượt ngưỡng.
+Avoid computing pseudo-risk scores by multiplying arbitrary numbers without calibrated scales. Teams may use a likelihood × impact matrix or other methods, provided assumptions, owners, rationales, and threshold criteria are explicit.
 
-### Ma trận ưu tiên minh họa
+### Illustrative prioritization matrix
 
-| Finding giả định | Phân tích | Hướng xử lý |
+| Hypothetical finding | Analysis | Treatment direction |
 |---|---|---|
-| Parser trong API nhận PDF không tin cậy, có advisory nghiêm trọng và bản vá | Đường đầu vào dễ tiếp cận; tác động đến dịch vụ có dữ liệu nhạy cảm | Ưu tiên xử lý cao, có thể hạn chế tính năng tạm thời |
-| Dependency chỉ xuất hiện trong test nhưng plugin chạy cùng token CI có quyền cao | Không ảnh hưởng trực tiếp runtime nhưng có rủi ro chuỗi build | Rà soát quyền CI, nguồn gói, cập nhật và cô lập pipeline |
-| Scanner gán nhầm CVE của package khác cùng tên | Có bằng chứng package identity không khớp | Ghi false positive có giải thích; điều chỉnh mapping nếu cần |
-| Thư viện runtime có severity trung bình nhưng được dùng ở đường admin | Tác động kinh doanh và quyền cao có thể lớn | Điều tra điều kiện khai thác; ưu tiên theo rủi ro thực tế |
-| Không có advisory nhưng gói mới có nguồn gốc mơ hồ và cài script tùy ý | Rủi ro malicious package không được phản ánh bởi CVE | Review provenance, hành vi script và nguồn phát hành trước khi dùng |
+| Parser in untrusted PDF upload API with critical advisory and available patch | Accessible input path; impacts service holding sensitive data | High priority; consider temporarily restricting feature |
+| Test-only dependency running alongside high-privilege CI tokens | No direct production runtime impact, but build-chain risk | Review CI permissions, package source, update, and isolate pipeline |
+| Scanner misattributed CVE from another package sharing a name | Evidence proves package identity mismatch | Record documented false positive; adjust mapping if needed |
+| Runtime library with medium severity used on admin path | Business impact and privileges may be high | Investigate exploit conditions; prioritize by real risk |
+| No advisory, yet new package has opaque origin and custom install scripts | Malicious-package risk unreflected by CVEs | Review provenance, script behavior, and publisher before use |
 
-Mức ưu tiên nên được cập nhật khi có advisory mới, bằng chứng exploit mới, thay đổi feature, thay đổi exposure hoặc khi controls không còn hiệu lực.
+Priorities must be updated when new advisories, new exploit evidence, feature changes, exposure shifts, or control failures occur.
 
-## 9. Lựa chọn cách xử lý và xác minh kết quả
+## 9. Choosing treatments and verifying outcomes
 
-Các hướng xử lý thường gặp:
+Common treatment options:
 
-| Biện pháp | Khi nào phù hợp? | Cần xác minh |
+| Action | When suitable | What to verify |
 |---|---|---|
-| **Upgrade/Patch** | Có phiên bản sửa lỗi hoặc bản phát hành an toàn được hỗ trợ | Build, test, dependency graph, artifact, SCA lại |
-| **Replace** | Dependency bị bỏ rơi, không đáng tin hoặc khó vá | Chức năng tương đương, tác động API, performance, license |
-| **Remove** | Tính năng/gói không còn dùng | Không còn đường dependency, artifact không chứa gói |
-| **Constrain/Override transitive version** | Phụ thuộc gián tiếp kéo phiên bản lỗi, có thể kiểm soát version | Tương thích API/ABI, regression, graph cuối |
-| **Mitigate** | Chưa thể cập nhật ngay hoặc đang điều tra | Tính hiệu lực của WAF, cô lập, disable feature hoặc giới hạn input |
-| **Temporarily disable** | Chức năng có rủi ro cao và chưa có cách giảm đủ mạnh | Endpoint/feature thực sự không còn đường truy cập |
-| **Accept with conditions** | Residual risk trong giới hạn và có thẩm quyền chấp nhận | Approval, owner, expiry, controls, theo dõi và trigger review |
+| **Upgrade/Patch** | Fixed or supported safe version exists | Build, tests, dependency graph, artifact, re-SCA |
+| **Replace** | Dependency is abandoned, untrusted, or hard to patch | Functional parity, API impact, performance, license |
+| **Remove** | Feature/package is unused | Dependency path gone, package absent from artifact |
+| **Constrain/Override transitive version** | Transitive dependency pulls flawed version; version controllable | API/ABI compatibility, regressions, final graph |
+| **Mitigate** | Immediate upgrade impossible or under investigation | Effectiveness of WAF, isolation, disabled feature, or input bounds |
+| **Temporarily disable** | High-risk feature lacking adequate mitigations | Endpoint/feature genuinely unreachable |
+| **Accept with conditions** | Residual risk within limits and authorized | Approval, owner, expiry, controls, monitoring, and review triggers |
 
-### 9.1. Khi nâng cấp dependency
+### 9.1. When upgrading a dependency
 
-Nên thực hiện:
+Steps to perform:
 
-1. Xác định phiên bản mục tiêu theo advisory, ghi chú phát hành và nguồn chính thức.
-2. Kiểm tra thay đổi API, hành vi, serialization, logging, cơ chế bảo mật, license và yêu cầu runtime.
-3. Cập nhật khai báo hoặc BOM/`dependencyManagement` của nguồn tạo version.
-4. Build lại; xem dependency graph có thực sự chọn phiên bản mong muốn.
-5. Chạy unit, integration, security regression và test nghiệp vụ bị ảnh hưởng.
-6. Kiểm tra artifact/container cuối; scan lại và tạo SBOM mới.
-7. Liên kết commit, pull request, build, kết quả test và finding để chứng minh xử lý hoàn tất.
+1. Identify target version via official advisories, release notes, and authoritative sources.
+2. Check changes in APIs, behavior, serialization, logging, security defaults, licenses, and runtime needs.
+3. Update declarations or the BOM/`dependencyManagement` managing that version.
+4. Rebuild; inspect the dependency graph to confirm the intended version actually resolved.
+5. Run affected unit, integration, security regression, and business tests.
+6. Inspect the final artifact/container; re-scan and generate an updated SBOM.
+7. Link commit, pull request, build, test results, and finding to prove remediation is complete.
 
-Với Maven, override dependency gián tiếp có thể giúp vá nhanh, nhưng phải xác minh tương thích với SDK cấp trên. Một bản vá chỉ thay số phiên bản trong `pom.xml` mà không thay thành phần được đóng gói không được xem là hoàn tất.
+With Maven, overriding a transitive dependency can patch quickly, but compatibility with the parent SDK must be verified. A fix that merely changes a version string in `pom.xml` without updating the packaged component is not complete.
 
-### 9.2. Khi chưa có bản vá
+### 9.2. When no patch exists yet
 
-Có thể tạm thời giảm rủi ro bằng cách tắt chức năng nhận input không tin cậy, giới hạn đường truy cập, giảm quyền tiến trình, cách ly xử lý tài liệu hoặc tăng giám sát. Các biện pháp này cần được test theo kịch bản khai thác dự kiến và có hạn xem xét. Không mặc định WAF hoặc network policy sẽ loại bỏ mọi kiểu khai thác ở thư viện.
+Temporarily reduce risk by disabling untrusted-input paths, restricting access routes, dropping process privileges, sandboxing document parsing, or increasing monitoring. Test these mitigations against expected exploit scenarios and assign review deadlines. Never assume a WAF or network policy eliminates every library flaw.
 
-Nếu rủi ro vượt ngưỡng hoặc rơi vào loại không được phép chấp nhận, quyết định có thể là trì hoãn phát hành hoặc vô hiệu hóa tính năng cho đến khi có biện pháp phù hợp.
+If risk breaches thresholds or falls into unacceptable categories, delay release or disable the feature until adequate safeguards exist.
 
-## 10. Assurance case cho dependency review
+## 10. Assurance case for dependency review
 
-Trong security assurance, cần chuyển lời khẳng định chung thành các **claim** có thể đánh giá bằng evidence.
+In security assurance, convert broad assertions into **claims** evaluable with evidence.
 
-| Claim | Tiêu chí kiểm chứng | Evidence phù hợp |
+| Claim | Verification criteria | Suitable evidence |
 |---|---|---|
-| **CLM-01: Thành phần trong release được kiểm kê** | Phạm vi và định danh dependency đầy đủ cho các lớp chính | Graph, SBOM, manifest/lockfile, binary/container scan |
-| **CLM-02: Component nguồn gốc không xác định được kiểm soát** | Gói được lấy qua nguồn đã phê duyệt, có thông tin provenance đủ theo policy | Registry config, allowlist/approval, provenance, hash/signature khi có |
-| **CLM-03: Advisory liên quan được đánh giá** | Finding được phân loại, có owner và lý do xác minh | SCA report, advisory mapping, triage record |
-| **CLM-04: Rủi ro vượt ngưỡng được xử lý trước release** | Có patch/mitigation hoặc quyết định theo thẩm quyền | Risk record, PR, test, exception approval |
-| **CLM-05: Dependency được cập nhật và kiểm chứng** | Phiên bản/đường dependency và artifact cuối phản ánh sửa đổi | Build output, tree, SBOM mới, scan và test pass |
-| **CLM-06: Hoạt động giám sát tiếp tục sau phát hành** | Có trigger và owner khi advisory mới hoặc gói thay đổi | Alert subscription, backlog, dashboard, lịch review |
-| **CLM-07: Ngoại lệ không tồn tại vô thời hạn** | Mỗi exception có hạn, control, approver và trigger tái đánh giá | Exception register, expiry review, evidence bù đắp |
+| **CLM-01: Release components are inventoried** | Scope and dependency identities complete across key layers | Graph, SBOM, manifests/lockfiles, binary/container scans |
+| **CLM-02: Unverified-origin components are controlled** | Packages come from approved sources with sufficient policy provenance | Registry configs, allowlists/approvals, provenance, hashes/signatures |
+| **CLM-03: Relevant advisories are evaluated** | Findings triaged with owners and verification rationales | SCA reports, advisory mappings, triage records |
+| **CLM-04: Above-threshold risks are treated pre-release** | Patch/mitigation or authorized risk decision recorded | Risk records, PRs, tests, exception approvals |
+| **CLM-05: Dependencies are updated and verified** | Resolved versions/paths and final artifacts reflect changes | Build outputs, trees, new SBOMs, passing scans and tests |
+| **CLM-06: Monitoring continues post-release** | Triggers and owners exist for new advisories or package shifts | Alert subscriptions, backlogs, dashboards, review schedules |
+| **CLM-07: Exceptions do not persist indefinitely** | Every exception has expiry, controls, approver, and reassessment triggers | Exception register, expiry reviews, compensating evidence |
 
-### 10.1. Ví dụ assurance case nhỏ
+### 10.1. Small assurance case example
 
 ```text
-CLAIM: Release R không còn phụ thuộc runtime vào phiên bản parser dễ tổn thương
+CLAIM: Release R no longer depends at runtime on the vulnerable parser version
   |
-  +-- ARGUMENT: Dependency graph đã resolve phiên bản đã sửa
-  |     +-- EVIDENCE: dependency:tree của commit/release R
+  +-- ARGUMENT: Dependency graph resolves the fixed version
+  |     +-- EVIDENCE: dependency:tree at commit/release R
   |
-  +-- ARGUMENT: Artifact được triển khai không chứa bản cũ
-  |     +-- EVIDENCE: SBOM và quét JAR/container của bản build R
+  +-- ARGUMENT: Deployed artifact contains no old version
+  |     +-- EVIDENCE: SBOM and JAR/container scan of build R
   |
-  +-- ARGUMENT: Thay đổi không phá chức năng hay control liên quan
+  +-- ARGUMENT: Change breaks neither functionality nor related controls
   |     +-- EVIDENCE: Unit, integration, negative security regression tests
   |
-  +-- ASSUMPTION: Không tải thêm parser khác trong runtime
-  +-- LIMITATION: SBOM chưa bao phủ một plugin tự tải động
+  +-- ASSUMPTION: No additional parser is loaded dynamically at runtime
+  +-- LIMITATION: SBOM does not cover one dynamically loaded plugin
 ```
 
-Khi limitation còn ảnh hưởng claim, không nên kết luận “đã kiểm tra toàn bộ”. Có thể thu hẹp claim hoặc bổ sung kiểm tra để xử lý khoảng trống.
+When limitations impact the claim, never state “fully verified.” Either narrow the claim or add checks to close the gap.
 
-### 10.2. Evidence cần truy vết được
+### 10.2. Traceable evidence requirements
 
-Một hồ sơ dependency review nên ghi:
+A dependency review record should capture:
 
-- Service/repository, PR/commit, release, build ID, artifact digest và môi trường.
-- Manifest, dependency graph, SBOM, công cụ và phiên bản scanner.
-- Thời điểm quét, thời điểm dữ liệu advisory cập nhật, nguồn advisory.
-- Danh sách finding và định danh package/version/đường phụ thuộc.
-- Severity và phân tích risk, lý do ưu tiên, owner và hạn xử lý.
-- Quyết định sửa, giảm thiểu, không ảnh hưởng hoặc chấp nhận có điều kiện.
-- Commit xử lý, kết quả test, quét lại, reviewer và trạng thái cuối.
-- Phạm vi chưa bao phủ, giả định và trigger đánh giá lại.
+- Service/repository, PR/commit, release, build ID, artifact digest, and environment.
+- Manifests, dependency graph, SBOM, scanner tools, and scanner versions.
+- Scan timestamp, advisory database timestamp, and advisory sources.
+- List of findings with package/version/dependency-path identifiers.
+- Severity and risk analysis, priority rationale, owner, and due date.
+- Decision to fix, mitigate, mark non-affected, or conditionally accept.
+- Remediation commit, test results, rescans, reviewer, and final status.
+- Uncovered scope, assumptions, and reassessment triggers.
 
-Lưu artifact ở nơi được kiểm soát quyền và chống sửa đổi trái phép, với retention tương ứng nhu cầu audit/điều tra. Không ghi secret, token registry hoặc thông tin nhạy cảm vào báo cáo được chia sẻ rộng rãi.
+Store artifacts with access control and tamper protection, retaining them to satisfy audit and investigation needs. Never record secrets, registry tokens, or sensitive data in broadly shared reports.
 
-## 11. Ví dụ xuyên suốt: SDK báo cáo kéo parser có lỗ hổng
+## 11. End-to-end example: reporting SDK pulls a vulnerable parser
 
-Giả sử một nền tảng học tập đa tenant dùng Java/Spring Boot có chức năng cho giảng viên tải PDF kết quả. Dịch vụ `report-service` khai báo dependency `com.example.reporting:report-sdk:2.4.0`; SDK kéo `com.example.reporting:document-parser:1.7.0`.
+Suppose a multi-tenant Java/Spring Boot learning platform lets instructors upload grade PDFs. `report-service` declares `com.example.reporting:report-sdk:2.4.0`, which pulls in `com.example.reporting:document-parser:1.7.0`.
 
-**Tất cả tên nhóm `com.example`, phiên bản và finding trong ví dụ này là dữ liệu giả định để học quy trình, không phải thông báo về lỗ hổng có thật.**
+**All `com.example` group names, versions, and findings in this example are fictional data for learning the workflow, not notices of real vulnerabilities.**
 
-### 11.1. Phát hiện
+### 11.1. Detection
 
-Sau pull request, SCA báo:
+After a pull request, SCA reports:
 
 ```text
-Finding: DEMO-PARSER-001 (minh họa)
+Finding: DEMO-PARSER-001 (illustrative)
 Component: com.example.reporting:document-parser:1.7.0
 Introduced by: report-sdk:2.4.0
-Affected range: < 1.8.0 (giả định)
-Fixed version: 1.8.0 (giả định)
-Possible impact: xử lý dữ liệu đầu vào độc hại trong parser
-Detection source: scanner và nguồn advisory giả định
+Affected range: < 1.8.0 (hypothetical)
+Fixed version: 1.8.0 (hypothetical)
+Possible impact: handling malicious input in parser
+Detection source: hypothetical scanner and advisory source
 ```
 
-Nhóm không vội kết luận service bị khai thác chỉ từ kết quả scanner. Reviewer xác minh SDK thực sự gọi parser, bản build runtime chứa thành phần đó, và API nhận PDF do người dùng cung cấp.
+The team does not immediately declare the service exploitable from the scanner output alone. Reviewers verify the SDK actually invokes the parser, the runtime build bundles it, and an API accepts user-supplied PDFs.
 
-### 11.2. Phân tích risk
+### 11.2. Risk analysis
 
-| Yếu tố | Kết quả điều tra giả định |
+| Factor | Hypothetical investigation outcome |
 |---|---|
-| Asset | Dữ liệu kết quả và tính sẵn sàng của dịch vụ báo cáo |
-| Exposure | Endpoint upload PDF có thể được tài khoản đã xác thực sử dụng |
-| Reachability | Luồng upload đưa file vào parser bị ảnh hưởng |
-| Impact | Parser có thể làm gián đoạn xử lý; mức tác động thực tế cần xác minh thêm |
-| Current controls | Giới hạn kích thước file, rate limit, quyền tenant, container có quyền hạn chế |
-| Uncertainty | Chưa đánh giá đầy đủ điều kiện kích hoạt và phạm vi ảnh hưởng |
-| Fix | Có bản 1.8.0 theo advisory giả định; cần test tương thích SDK |
-| Decision | Ưu tiên xử lý, giới hạn upload nếu cần trước khi phát hành |
+| Asset | Grade data and availability of the reporting service |
+| Exposure | PDF upload endpoint accessible by authenticated users |
+| Reachability | Upload flow feeds files into the affected parser |
+| Impact | Parser could disrupt processing; full impact requires deeper check |
+| Current controls | File size limits, rate limits, tenant authz, restricted container privileges |
+| Uncertainty | Trigger conditions and full impact scope not yet fully assessed |
+| Fix | Version 1.8.0 available per hypothetical advisory; SDK compatibility test needed |
+| Decision | Prioritize remediation; restrict uploads if necessary before release |
 
-Controls như giới hạn file hoặc quyền tenant không chứng minh parser không lỗi. Chúng có thể giảm một số điều kiện, nhưng không thay thế bản sửa khi đường khai thác còn tồn tại.
+Controls like file size limits or tenant authorization do not prove the parser is flaw-free. They reduce certain conditions, but do not replace patching when an exploit path remains.
 
-### 11.3. Xử lý
+### 11.3. Remediation
 
-Nhóm thử nâng cấp SDK lên phiên bản đã dùng parser sửa lỗi, hoặc nếu SDK chưa cập nhật, cân nhắc override phiên bản transitive có kiểm soát. Sau đó:
+The team tries upgrading the SDK to a release bundling the patched parser, or—if the SDK lags—evaluates controlled transitive version overriding. Next:
 
-1. Chạy Maven dependency tree để xác nhận `document-parser` thực sự là phiên bản được sửa.
-2. Build lại JAR/container và kiểm tra inventory của artifact cuối.
-3. Chạy test mở PDF hợp lệ, PDF lỗi, tải lên bất thường, quyền tenant và xuất báo cáo.
-4. Chạy lại SCA; rà soát thêm thay đổi dependency phát sinh.
-5. Lưu SBOM mới, kết quả test, scan và kết luận risk.
+1. Run Maven dependency tree to confirm `document-parser` actually resolves to the fixed version.
+2. Rebuild the JAR/container and verify the final artifact's inventory.
+3. Run tests for valid PDFs, malformed PDFs, anomalous uploads, tenant authorization, and report exports.
+4. Re-run SCA; inspect any newly introduced dependency shifts.
+5. Save the new SBOM, test results, scan, and risk conclusion.
 
-Nếu SDK không tương thích với parser đã sửa, nhóm có thể cần thay SDK hoặc tạm dừng chức năng. Quyết định chấp nhận tạm thời phải có risk owner, biện pháp bù đắp đã kiểm chứng, thời hạn và cấp phê duyệt phù hợp.
+If the SDK is incompatible with the patched parser, the team may need to swap SDKs or pause the feature. Temporary risk acceptance requires a risk owner, verified compensating controls, an expiration date, and appropriate approval authority.
 
-### 11.4. Hồ sơ review minh họa
+### 11.4. Illustrative review record
 
 ```yaml
 finding_id: DEMO-PARSER-001
@@ -452,184 +452,184 @@ verification:
   accepted_residual_risk: false
 ```
 
-Hồ sơ này cố ý để `verification.status: PENDING`. Chỉ sau khi có kết quả kiểm chứng trên artifact mục tiêu và review, mới đổi thành trạng thái đã xác minh. Việc sửa phiên bản trên một nhánh code chưa triển khai chưa chứng minh bản đang chạy đã an toàn hơn.
+This record intentionally leaves `verification.status: PENDING`. Only after verification completes on the target artifact and is reviewed should the state transition to verified. Bumping a version on an undeployed code branch does not prove the running system is safer.
 
-## 12. Tích hợp dependency review vào SDLC và CI/CD
+## 12. Integrating dependency review into SDLC and CI/CD
 
-Review có hiệu quả nhất khi kết hợp các trigger tự động với quyết định có ngữ cảnh:
+Reviews work best when combining automated triggers with context-aware decisions:
 
-| Thời điểm | Hoạt động | Đầu ra |
+| Checkpoint | Activity | Output |
 |---|---|---|
-| **Thiết kế/chọn thư viện** | Xác định nhu cầu, ưu tiên thư viện được duy trì và đáng tin; xét license, data flow | Decision record, dependency owner |
-| **Pull request** | Kiểm tra thay đổi manifest/lockfile/BOM/plugins; scan và review gói mới | PR comment, SCA report, triage |
-| **Build/CI** | Resolve graph, kiểm tra nguồn, quét artifact, tạo SBOM, test | Build evidence gắn commit |
-| **Release gate** | Xem xét finding vượt ngưỡng và exception; xác minh artifact cuối | Release approval/evidence |
-| **Vận hành** | Re-scan SBOM/artifact khi có advisory mới; theo dõi gói quá cũ | Alert, backlog, risk update |
-| **Ứng phó sự cố** | Xác định dịch vụ nào dùng thành phần bị ảnh hưởng và phiên bản đang triển khai | Impact inventory, mitigation, retest |
+| **Design / library selection** | Define needs; favor maintained, trustworthy libraries; check licenses, data flows | Decision record, dependency owner |
+| **Pull request** | Inspect manifest/lockfile/BOM/plugin diffs; scan and review new packages | PR comments, SCA report, triage |
+| **Build/CI** | Resolve graph, verify sources, scan artifacts, generate SBOM, test | Commit-bound build evidence |
+| **Release gate** | Review threshold-exceeding findings and exceptions; verify final artifact | Release approval/evidence |
+| **Operations** | Re-scan SBOMs/artifacts on new advisories; track aging packages | Alerts, backlog, risk updates |
+| **Incident response** | Identify which services use affected components and deployed versions | Impact inventory, mitigation, retest |
 
-### 12.1. Thay đổi dependency trong pull request
+### 12.1. Dependency changes in pull requests
 
-Reviewer nên hỏi:
+Reviewers should ask:
 
-- Dependency được thêm vì yêu cầu gì? Có thể dùng thư viện đã có hoặc API chuẩn không?
-- Đã kiểm tra tên gói, nhà phát hành, registry, provenance và license?
-- Version có được kiểm soát bằng BOM, lockfile hoặc cơ chế cố định phù hợp?
-- Dependency kéo theo thành phần nào, kể cả plugin và native artifact?
-- Có script cài đặt, code generator hoặc hành vi gọi mạng ở build time?
-- Quyền và dữ liệu mà dependency có thể truy cập là gì?
-- Có changelog, cách cập nhật, lịch sử bảo trì và chính sách báo lỗi bảo mật?
-- Có test cho luồng nghiệp vụ và security boundary bị ảnh hưởng?
-- Ai là owner sẽ theo dõi advisory và bảo trì về sau?
+- What requirement justifies adding this dependency? Can existing libraries or standard APIs be used?
+- Were package name, publisher, registry, provenance, and license checked?
+- Is the version pinned via BOM, lockfile, or appropriate constraints?
+- Which transitive components—including plugins and native artifacts—are pulled in?
+- Are there install scripts, code generators, or build-time network calls?
+- What permissions and data can the dependency access?
+- Are there changelogs, upgrade paths, maintenance history, and a security reporting policy?
+- Are impacted business flows and security boundaries covered by tests?
+- Who owns ongoing advisory tracking and maintenance?
 
-Không nên coi số sao, tuổi đời gói hoặc số download là bằng chứng tuyệt đối về chất lượng. Chúng chỉ là tín hiệu tham khảo bên cạnh nguồn gốc, quá trình phát hành, hoạt động bảo trì và phù hợp với nhu cầu.
+Do not treat star counts, package age, or download volume as absolute proof of quality. They are merely reference signals alongside provenance, release practices, maintenance activity, and fitness for purpose.
 
-### 12.2. Gate tự động và ngoại lệ có kiểm soát
+### 12.2. Automated gates and controlled exceptions
 
-Một policy CI có thể quy định:
+A CI policy may stipulate:
 
 ```text
-Trên mỗi PR:
-  - Kiểm tra manifest, lockfile, BOM và plugin thay đổi.
+On each PR:
+  - Check manifest, lockfile, BOM, and plugin changes.
   - Resolve dependency graph.
-  - Scan thành phần và kiểm tra nguồn gói.
-  - Tạo report gắn với commit.
-  - Nếu có finding vượt ngưỡng: yêu cầu triage/approval.
+  - Scan components and verify package origins.
+  - Generate commit-bound reports.
+  - If findings exceed thresholds: require triage/approval.
 
-Trước release:
-  - Scan artifact cuối và tạo SBOM theo release.
-  - Đối chiếu open findings và exception còn hiệu lực.
-  - Chạy test phù hợp cho dependency đã sửa.
-  - Chỉ cho phép phát hành khi đạt policy hoặc có quyết định đúng thẩm quyền.
+Before release:
+  - Scan final artifact and generate release-bound SBOM.
+  - Reconcile open findings and valid exceptions.
+  - Run relevant tests for modified dependencies.
+  - Permit release only when policy is met or authorized decision exists.
 
-Sau release:
-  - Theo dõi advisory mới cho SBOM/artifact đang triển khai.
-  - Tạo finding có owner và SLA theo mức rủi ro.
-  - Retest sau remediation; cập nhật trạng thái và evidence.
+After release:
+  - Monitor new advisories against deployed SBOMs/artifacts.
+  - Create findings with owners and risk-based SLAs.
+  - Retest after remediation; update status and evidence.
 ```
 
-Gate tự động nên kiểm tra điều kiện đo được. Những trường hợp đòi hỏi phân tích reachability, tính phù hợp của mitigation hoặc quyết định risk acceptance cần có con người và thẩm quyền rõ ràng. Việc tắt scanner để pipeline xanh hoặc duy trì allowlist vô thời hạn làm mất giá trị assurance.
+Automated gates should check measurable conditions. Cases needing reachability analysis, mitigation adequacy checks, or risk acceptance require human judgment and clear authority. Disabling scanners to make a pipeline green or maintaining perpetual allowlists destroys assurance value.
 
-### 12.3. Version pinning và reproducible builds
+### 12.3. Version pinning and reproducible builds
 
-- Pin phiên bản dependency hoặc dùng BOM/lockfile/constraint theo ecosystem.
-- Pin phiên bản plugin và kiểm soát nguồn tải.
-- Kiểm tra registry/mirror để tránh thay đổi nguồn ngoài dự kiến.
-- Gắn build với commit, toolchain và artifact digest.
-- Ghi lại metadata đủ để tái hiện dependency graph.
+- Pin dependency versions or use BOMs/lockfiles/constraints per ecosystem.
+- Pin plugin versions and control download sources.
+- Inspect registries/mirrors to avoid unexpected source shifts.
+- Bind builds to commits, toolchains, and artifact digests.
+- Record sufficient metadata to reproduce the dependency graph.
 
-Pin phiên bản giúp hạn chế drift nhưng **không tự vá lỗ hổng**. Một phiên bản cố định có thể trở nên rủi ro khi có advisory mới; cần lịch cập nhật và cơ chế theo dõi liên tục.
+Pinning curbs drift, yet **does not patch vulnerabilities on its own**. A pinned version can become risky when a new advisory publishes; scheduled updates and continuous monitoring remain necessary.
 
-## 13. Quản lý finding, exception và quyết định rủi ro
+## 13. Managing findings, exceptions, and risk decisions
 
-Một finding nên có: ID, hệ thống và artifact bị ảnh hưởng, package/version, advisory, đánh giá mức ảnh hưởng, owner, thời hạn, trạng thái, biện pháp xử lý và evidence. Việc chuyển trạng thái cần theo tiêu chí nhất quán.
+Each finding should specify: ID, affected system and artifact, package/version, advisory, impact evaluation, owner, deadline, status, treatment, and evidence. Status transitions must follow consistent criteria.
 
-### 13.1. Ai quyết định?
+### 13.1. Who decides?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Development/service owner** | Hiểu đường dependency, chọn giải pháp kỹ thuật, thực hiện thay đổi |
-| **Security/AppSec** | Cung cấp công cụ, triage, tư vấn threat và review bằng chứng |
-| **Platform/CI owner** | Bảo vệ nguồn build, registry, plugin và pipeline |
-| **Risk owner** | Đánh giá rủi ro của dịch vụ và đề xuất xử lý/chấp nhận trong thẩm quyền |
-| **Legal/compliance** | Đánh giá license, hợp đồng và nghĩa vụ khi liên quan |
-| **Người phê duyệt ngoại lệ** | Quyết định theo phân cấp risk appetite và lưu điều kiện |
-| **Audit/assurance độc lập** | Kiểm tra quy trình, mẫu evidence và chất lượng quyết định theo phạm vi |
+| **Development/service owner** | Understands dependency paths, selects technical fixes, executes changes |
+| **Security/AppSec** | Provides tooling, triage, threat guidance, and evidence review |
+| **Platform/CI owner** | Secures build sources, registries, plugins, and pipelines |
+| **Risk owner** | Assesses service risk and proposes treatment/acceptance within authority |
+| **Legal/compliance** | Evaluates licenses, contracts, and obligations where relevant |
+| **Exception approver** | Decides per risk-appetite delegation and records conditions |
+| **Independent audit/assurance** | Samples processes, evidence, and decision quality within scope |
 
-Không nên mặc định nhóm security là chủ sở hữu mọi rủi ro do dependency. Đơn vị sở hữu dịch vụ và dữ liệu cần chịu trách nhiệm đối với hậu quả trong phạm vi của mình; nhóm security hỗ trợ và giám sát phù hợp.
+Never default to making the security team the owner of every dependency risk. The unit owning the service and data must remain accountable for consequences in its scope, with security supporting and overseeing appropriately.
 
-### 13.2. Ngoại lệ cần có hạn
+### 13.2. Exceptions must expire
 
-Ví dụ một plugin được dùng trong CI nhưng chưa có bản vá. Nếu phải xin ngoại lệ, ghi:
+Suppose a CI plugin lacks a patch. When requesting an exception, record:
 
-- Phạm vi cụ thể: pipeline, plugin, phiên bản, repository và quyền liên quan.
-- Kịch bản rủi ro, impact, lý do chưa xử lý và giả định.
-- Biện pháp bù đắp như cô lập runner, hạn chế token, không cho PR không tin cậy truy cập secret.
-- Người chịu trách nhiệm, người phê duyệt, thời hạn và lịch review.
-- Trigger đánh giá lại: có patch, exploit mới, nguồn bị xâm nhập, thay đổi build hoặc ngoại lệ hết hạn.
-- Bằng chứng rằng biện pháp bù đắp thực sự có hiệu lực.
+- Exact scope: pipeline, plugin, version, repository, and permissions involved.
+- Risk scenario, impact, reason it cannot be resolved now, and assumptions.
+- Compensating controls such as runner isolation, restricted tokens, and blocking untrusted PR access to secrets.
+- Owner, approver, expiration date, and review schedule.
+- Reassessment triggers: patch release, new exploit, source compromise, build changes, or exception expiration.
+- Evidence demonstrating compensating controls are actually effective.
 
-Khi điều kiện thay đổi, phải review lại. Không nên để exception ở trạng thái “accepted” vô hạn hoặc tự động gia hạn mà không đánh giá.
+Re-evaluate whenever conditions shift. Never leave an exception in “accepted” indefinitely or auto-renew without review.
 
-## 14. Các chỉ số giúp đánh giá hiệu quả
+## 14. Metrics to evaluate effectiveness
 
-| Chỉ số | Cách hiểu | Lưu ý |
+| Metric | Interpretation | Notes |
 |---|---|---|
-| **Inventory coverage** | Tỷ lệ artifact/dịch vụ quan trọng có dependency inventory/SBOM cập nhật | Mẫu số phải rõ; cần kiểm tra cả lớp runtime và build |
-| **Scan freshness** | Tuổi của kết quả quét so với build và dữ liệu advisory | Scan cũ có thể bỏ sót advisory mới |
-| **Open risk by severity** | Số finding theo mức rủi ro sau triage | Không đồng nhất severity scanner với risk |
-| **Mean/median time to remediate** | Thời gian từ nhận diện đến khi sửa và kiểm chứng | Theo nhóm mức độ; tránh đóng sớm để đẹp KPI |
-| **SLA breach** | Tỷ lệ finding quá hạn xử lý theo policy | Kiểm tra lý do và mức ảnh hưởng |
-| **Exception age/expiry** | Số ngoại lệ còn mở và quá hạn | Theo dõi điều kiện bù đắp và owner |
-| **Transitive finding ratio** | Tỷ lệ finding xuất phát từ dependency gián tiếp | Hữu ích khi lên kế hoạch BOM và nâng cấp SDK |
-| **Fix verification rate** | Tỷ lệ remediation có build, test và scan sau sửa | Kiểm tra cả artifact được triển khai |
-| **Dependency update cadence** | Tần suất cập nhật thành phần trọng yếu | Tần suất cao không đồng nghĩa luôn tốt; cần test |
-| **Supply-chain provenance coverage** | Tỷ lệ artifact quan trọng có nguồn gốc và dữ liệu build truy vết được | Nêu rõ mức độ tin cậy, phạm vi và cơ chế xác minh |
+| **Inventory coverage** | % critical artifacts/services with current dependency inventories/SBOMs | Clear denominator required; check both runtime and build layers |
+| **Scan freshness** | Age of scan results relative to builds and advisory feeds | Stale scans miss newly published advisories |
+| **Open risk by severity** | Finding counts by risk level post-triage | Do not equate scanner severity with actual risk |
+| **Mean/median time to remediate** | Time from discovery to fix and verification | Group by risk tier; avoid premature closures to game KPIs |
+| **SLA breach** | % findings past policy remediation deadlines | Examine causes and impact |
+| **Exception age/expiry** | Open and overdue exceptions | Track compensating controls and owners |
+| **Transitive finding ratio** | % findings originating from transitive dependencies | Useful for planning BOMs and SDK upgrades |
+| **Fix verification rate** | % remediations backed by post-fix build, tests, and scans | Verify against deployed artifacts |
+| **Dependency update cadence** | Frequency of updating critical components | High frequency is not automatically better; requires testing |
+| **Supply-chain provenance coverage** | % critical artifacts with traceable origins and build metadata | State trust level, scope, and verification mechanism |
 
-Đo lường nên phục vụ phát hiện khoảng trống và quyết định đầu tư. Nếu chỉ đánh giá số lượng finding giảm, nhóm có thể bị khuyến khích giảm quét hoặc trì hoãn ghi nhận. Hãy kết hợp coverage, chất lượng triage, mức rủi ro còn lại và bằng chứng khắc phục.
+Metrics should expose gaps and guide investment. Measuring only declining finding counts may incentivize reducing scan scope or delaying triage. Combine coverage, triage quality, residual risk, and remediation evidence.
 
-## 15. Sai lầm thường gặp và cách tránh
+## 15. Common mistakes and how to avoid them
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ đọc `pom.xml` mà bỏ qua dependency graph | Bỏ sót transitive dependency hoặc version conflict | Resolve graph và đối chiếu artifact cuối |
-| Chỉ quét mã nguồn, không quét container/base image | Bỏ sót package runtime và native library | Inventory nhiều lớp và quét image đã build |
-| Coi “scanner xanh” là toàn bộ assurance | Bỏ sót rủi ro chưa có advisory, nguồn gốc mơ hồ | Review provenance, behavior, license và risk |
-| Chặn mọi cảnh báo mà không triage | Giảm tính khả dụng, tạo áp lực bỏ qua gate | Đánh giá version, exposure, reachability, impact |
-| Đóng finding ngay sau khi đổi version | Artifact triển khai có thể vẫn chứa bản cũ | Build, test, re-scan và xác minh artifact mới |
-| Dùng CVSS làm risk score cuối cùng | Thiếu bối cảnh tài sản và đường khai thác | Kết hợp exploitability, controls, business impact |
-| Tự động nâng mọi gói lên bản mới nhất | Có thể làm hỏng tương thích, kéo gói không tin cậy | Review changelog, test và kiểm soát nguồn |
-| Bỏ qua plugin/CI dependencies | Có thể lộ mã nguồn hoặc token pipeline | Review build tool và quyền CI |
-| Exception không owner, không hết hạn | Rủi ro tồn tại kéo dài không ai theo dõi | Áp dụng approval, expiry, compensation và re-review |
-| Dùng một SBOM cho mọi môi trường | Không phản ánh khác biệt artifact, image, cấu hình | Gắn SBOM với build/release và phạm vi |
+| Reading `pom.xml` only and ignoring the dependency graph | Misses transitive dependencies and version conflicts | Resolve the graph and inspect the final artifact |
+| Scanning source code without scanning containers/base images | Misses OS runtime packages and native libraries | Multi-layer inventories and built-image scanning |
+| Treating “green scanner” as full assurance | Misses pre-advisory risks and shady origins | Review provenance, behavior, licenses, and risk |
+| Blocking every alert without triage | Hurts availability and pressures teams to bypass gates | Assess version, exposure, reachability, and impact |
+| Closing findings right after bumping versions | Deployed artifact may still contain the old version | Build, test, re-scan, and verify the new artifact |
+| Using CVSS as the final risk score | Lacks asset context and exploit path awareness | Combine exploitability, controls, and business impact |
+| Auto-updating everything to latest | Risk of breaking compatibility or pulling malicious releases | Review changelogs, test, and verify sources |
+| Ignoring plugins/CI dependencies | Can leak source code or pipeline tokens | Review build tooling and CI privileges |
+| Unowned, non-expiring exceptions | Unmonitored risk lingers indefinitely | Enforce approvals, expirations, compensating controls, and re-reviews |
+| Reusing one SBOM across every environment | Fails to reflect differences in artifacts, images, and configs | Bind SBOMs to specific builds/releases and scopes |
 
-## 16. Checklist thực hành cho một lần dependency review
+## 16. Practical checklist for a dependency review
 
-Trước khi chấp thuận dependency hoặc một bản phát hành, kiểm tra:
+Before approving a dependency or release, verify:
 
-- [ ] Đã xác định service, commit, release, artifact và môi trường được review?
-- [ ] Có dependency graph và inventory cho dependency trực tiếp/gián tiếp?
-- [ ] Build plugins, container image, frontend/native dependencies có được xét trong phạm vi phù hợp?
-- [ ] Dependency mới có lý do sử dụng, owner, nguồn gốc và giấy phép được rà soát?
-- [ ] Phiên bản đã resolve và phiên bản trong artifact cuối có khớp kỳ vọng?
-- [ ] Có SCA report gắn nguồn advisory và thời gian cập nhật?
-- [ ] Finding đã được xác minh package identity, affected range, exposure, reachability và impact?
-- [ ] Mức ưu tiên có xét tín hiệu exploit thực tế, rủi ro kinh doanh và độ bất định?
-- [ ] Có quyết định cụ thể: upgrade, remove, replace, mitigate hoặc accept theo thẩm quyền?
-- [ ] Với thay đổi dependency, đã chạy test chức năng, tương thích và security regression?
-- [ ] Đã quét lại artifact, tạo/cập nhật SBOM và xác minh remediation?
-- [ ] Finding/exception có owner, hạn, lý do và bằng chứng?
-- [ ] Có kế hoạch theo dõi advisory mới cho artifact đang vận hành?
-- [ ] Evidence lưu đủ thông tin để truy vết và audit nhưng không làm lộ secret?
+- [ ] Are service, commit, release, artifact, and target environment clearly identified?
+- [ ] Do dependency graphs and inventories cover direct and transitive dependencies?
+- [ ] Are build plugins, container images, and frontend/native dependencies scoped appropriately?
+- [ ] Do new dependencies have documented justification, owners, provenance, and license reviews?
+- [ ] Do resolved versions match versions packaged inside the final artifact?
+- [ ] Does the SCA report record advisory sources and database update timestamps?
+- [ ] Were findings validated for package identity, affected range, exposure, reachability, and impact?
+- [ ] Does prioritization weigh real-world exploit signals, business risk, and uncertainty?
+- [ ] Is there an explicit decision: upgrade, remove, replace, mitigate, or authorized acceptance?
+- [ ] For dependency changes, did functional, compatibility, and security regression tests pass?
+- [ ] Was the rebuilt artifact re-scanned, SBOM regenerated, and remediation verified?
+- [ ] Do findings/exceptions carry owners, deadlines, rationales, and evidence?
+- [ ] Is continuous advisory monitoring active for deployed artifacts?
+- [ ] Is evidence stored with full audit traceability while exposing no secrets?
 
-Checklist hỗ trợ tính đầy đủ. Kết luận assurance vẫn phải dựa trên bằng chứng và phạm vi thực sự được kiểm chứng.
+Checklists support completeness. Assurance conclusions must still rest on actually verified evidence and scope.
 
-## 17. Câu hỏi tự ôn tập
+## 17. Self-review questions
 
-1. Vì sao lỗ hổng ở transitive dependency có thể ảnh hưởng đến ứng dụng dù nhóm không khai báo thư viện đó trực tiếp?
-2. SBOM và SCA khác nhau ở chức năng nào? Có SBOM có đủ để khẳng định một release an toàn không?
-3. Một scanner báo CVSS cao cho thư viện test-only. Những câu hỏi nào cần trả lời trước khi ưu tiên xử lý?
-4. Vì sao không thể đóng finding chỉ dựa vào thay đổi phiên bản trong `pom.xml`?
-5. Trong trường hợp plugin CI bị nghi ngờ có hành vi độc hại, những tài sản và controls nào cần đánh giá ngoài ứng dụng runtime?
-6. Nếu một dependency chưa có bản vá, cần những nội dung gì trong hồ sơ ngoại lệ và assurance evidence?
-7. Hãy lập ma trận claim → evidence cho việc chứng minh một phiên bản parser có lỗ hổng đã được loại khỏi artifact triển khai.
+1. Why can a vulnerability in a transitive dependency impact an application even when the team never directly declared that library?
+2. How do SBOM and SCA differ functionally? Is having an SBOM enough to claim a release is secure?
+3. A scanner reports a high CVSS score on a test-only library. Which questions must be answered before prioritizing treatment?
+4. Why cannot a finding be closed solely based on editing a version number in `pom.xml`?
+5. If a CI plugin is suspected of malicious behavior, which assets and controls beyond runtime app code must be assessed?
+6. If a dependency lacks a patch, what content belongs in the exception record and assurance evidence?
+7. Build a claim → evidence matrix proving a vulnerable parser version has been eliminated from the deployed artifact.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-- **Dependency review** xem xét cả lỗ hổng, nguồn cung, phiên bản, giấy phép, khả năng bảo trì và tác động của thành phần đối với hệ thống.
-- **SCA** phát hiện và hỗ trợ phân tích vấn đề; **SBOM** kiểm kê thành phần theo một phạm vi/build. Cả hai đều có giới hạn.
-- Review phải bao phủ dependency trực tiếp, gián tiếp, build/plugin, runtime và các lớp artifact liên quan.
-- Ưu tiên xử lý dựa trên **risk**: affected range, reachability, exposure, khả năng khai thác, controls và tác động, thay vì chỉ dựa vào CVSS.
-- Một remediation hoàn tất khi **artifact thực sự đã thay đổi** và có bằng chứng build, test, scan/review lại.
-- Governance xác định owner, thẩm quyền, thời hạn và ngoại lệ; assurance liên kết **claim → control → evidence → residual risk → decision**.
-- Dependency review cần chạy khi chọn thư viện, đổi dependency, phát hành và khi xuất hiện advisory mới cho phần mềm đang vận hành.
+- **Dependency review** examines vulnerabilities, supply-source trustworthiness, versioning, licenses, maintainability, and system impact.
+- **SCA** detects and aids analysis of issues; **SBOM** inventories components for a scope/build. Both have limitations.
+- Reviews must span direct, transitive, build/plugin, runtime, and related artifact layers.
+- Prioritize treatment by **risk**: affected range, reachability, exposure, exploitability, controls, and impact—not CVSS alone.
+- Remediation completes only when the **actual artifact changes** with build, test, and rescan/review evidence.
+- Governance assigns owners, authority, expirations, and exceptions; assurance links **claim → control → evidence → residual risk → decision**.
+- Dependency reviews run at library selection, dependency updates, releases, and whenever new advisories affect running software.
 
-### Tài liệu tham khảo định hướng
+### Further reading and standards
 
-- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** thực hành phát triển phần mềm an toàn, quản lý thành phần và đáp ứng lỗ hổng.
-- **OWASP Software Component Verification Standard (SCVS):** tham khảo các yêu cầu xác minh và quản trị thành phần phần mềm.
-- **OWASP Dependency-Check:** công cụ hỗ trợ nhận diện dependency và đối chiếu lỗ hổng đã biết.
-- **CycloneDX / SPDX:** các định dạng trao đổi thông tin SBOM và thành phần phần mềm.
-- **OpenSSF Scorecard và SLSA:** nguồn tham khảo cho tín hiệu thực hành bảo mật dự án và provenance/chuỗi cung ứng build.
-- **OSV, CVE, CISA KEV, EPSS:** các nguồn thông tin hỗ trợ nhận diện và ưu tiên lỗ hổng.
+- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** secure software development practices, component management, and vulnerability response.
+- **OWASP Software Component Verification Standard (SCVS):** reference for software component verification and governance requirements.
+- **OWASP Dependency-Check:** tool supporting dependency identification and known-vulnerability matching.
+- **CycloneDX / SPDX:** SBOM exchange formats for software component metadata.
+- **OpenSSF Scorecard and SLSA:** references for project security posture signals and build supply-chain provenance.
+- **OSV, CVE, CISA KEV, EPSS:** vulnerability intelligence sources supporting identification and prioritization.
 
-Các công cụ và cơ sở dữ liệu có phạm vi, hạn chế, lịch cập nhật và mức độ tin cậy khác nhau. Khi áp dụng, hãy kiểm tra tài liệu chính thức, chính sách tổ chức và khả năng tái hiện bằng chứng trên artifact thực tế.
+Tools and databases vary in coverage, limitations, update cadence, and reliability. When applying them, verify official documentation, organizational policies, and evidence reproducibility against real artifacts.

@@ -1,459 +1,459 @@
-# Kiểm tra kết nối sau onboarding
+# Post-Onboarding Connection Testing
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Onboarding** của **Privileged Access Management (PAM)**, kiểm tra kết nối là bước xác minh rằng danh tính được phép có thể đi qua đúng luồng kiểm soát để thực hiện đúng nhiệm vụ trên hệ thống đích.
+In the **Onboarding** chapter of **Privileged Access Management (PAM)**, connection testing is the step verifying that an authorized identity can traverse the right control flow to perform the right task on the target system.
 
-Phạm vi gồm tài khoản quản trị, tài khoản dịch vụ và những đường truy cập đến hạ tầng nhạy cảm. Việc kiểm tra cần gắn với kiểm kê quyền, least privilege, JIT/JEA, vault, luân chuyển credential, giám sát phiên và bằng chứng phục vụ kiểm toán, ứng phó sự cố.
+The scope covers administrative accounts, service accounts, and access paths to sensitive infrastructure. Testing must tie into privilege inventory, least privilege, JIT/JEA, vaulting, credential rotation, session monitoring, and evidence for auditing and incident response.
 
-**Mở được cổng mạng hoặc đăng nhập thành công chưa đủ để nghiệm thu onboarding.** Cần biết đã kết nối đến đâu, bằng danh tính nào, theo chính sách nào, sử dụng credential hoặc phiên bản nào và có thực hiện đúng tác vụ được phép hay không.
+**Being able to open a network port or log in successfully is not enough to accept onboarding.** You need to know where you connected, under which identity, under which policy, using which credential or version, and whether the exact permitted task actually works.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân tách kết nối thành các lớp để xác minh và chẩn đoán.
-- Lập ma trận kiểm tra cho người vận hành, workload và thành phần quản lý credential.
-- Phân biệt kết nối mới với phiên hoặc cache có sẵn.
-- Xác minh cả tác vụ được phép và giới hạn truy cập mong muốn.
-- Kiểm tra tác động của rotation, hết hạn và thu hồi theo cơ chế hệ thống.
-- Ghi kết quả và bằng chứng đủ để quyết định nghiệm thu hoặc tiếp tục xử lý.
+- Break connections down into layers for verification and diagnosis.
+- Build a test matrix for operators, workloads, and credential management components.
+- Distinguish fresh connections from pre-existing sessions or caches.
+- Verify both permitted tasks and desired access boundaries.
+- Test the impact of rotation, expiration, and revocation according to system mechanics.
+- Record results and evidence sufficient to decide acceptance or continued remediation.
 
-## 1. “Kết nối thành công” cần được định nghĩa cụ thể
+## 1. "Successful Connection" Must Be Specifically Defined
 
-Một hệ thống PAM có thể có nhiều đường kết nối độc lập:
+A PAM system may have multiple independent connection paths:
 
-| Đường | Mục tiêu cần xác minh |
+| Path | Objective to Verify |
 | --- | --- |
-| Người dùng đến cổng PAM | Xác thực danh tính và tiếp nhận yêu cầu đúng |
-| Cổng PAM đến nguồn danh tính | Đánh giá điều kiện xác thực và thông tin danh tính |
-| Broker đến vault | Được lấy hoặc sử dụng đúng credential cho phiên |
-| Broker đến hệ thống đích | Thiết lập phiên đúng giao thức, tài khoản và tài nguyên |
-| Workload đến dịch vụ bí mật | Xác thực workload và lấy đúng bí mật trong phạm vi |
-| Workload đến hệ thống đích | Dùng cơ chế mới để thực hiện chức năng hợp lệ |
-| Bộ rotation đến hệ thống đích | Quản lý credential được giao và xác minh kết quả |
-| Các thành phần đến nơi nhận audit | Gửi và liên kết bằng chứng cần thiết |
+| User to PAM portal | Authenticate identity and properly accept requests |
+| PAM portal to identity source | Evaluate authentication conditions and identity information |
+| Broker to vault | Permitted to retrieve or use the right credential for the session |
+| Broker to target system | Establish session with right protocol, account, and resource |
+| Workload to secret service | Authenticate workload and fetch right secret within scope |
+| Workload to target system | Use new mechanism to execute legitimate functions |
+| Rotation engine to target system | Manage assigned credentials and verify outcomes |
+| Components to audit destination | Ship and correlate required evidence |
 
-Thành công ở một đường không chứng minh đường khác hoạt động.
+Success on one path does not prove other paths work.
 
-Ví dụ, quản trị viên lấy được mật khẩu từ vault rồi đăng nhập trực tiếp bằng máy cá nhân không chứng minh broker có thể mở phiên. Một lần đăng nhập từ máy cá nhân cũng không chứng minh ứng dụng ở vùng mạng khác có thể kết nối.
+For example, an administrator retrieving a password from the vault and logging in directly from a personal laptop does not prove the broker can open a session. Logging in from a personal laptop also does not prove an application in another network zone can connect.
 
-### Ba câu hỏi phải trả lời riêng
+### Three Questions That Must Be Answered Separately
 
-1. **Khả năng kết nối:** các thành phần có tiếp cận đúng nhau không?
-2. **Quyền sử dụng:** danh tính và hành động có được chấp nhận theo chính sách không?
-3. **Chức năng nghiệp vụ hoặc vận hành:** nhiệm vụ hợp lệ có hoàn thành với quyền được thiết kế không?
+1. **Reachability:** can the components reach the right counterparts?
+2. **Authorization to use:** are the identity and action accepted under policy?
+3. **Business or operational functionality:** does the legitimate task complete with the designed privileges?
 
-Một lần kiểm tra có thể trả lời một hoặc nhiều câu hỏi, nhưng báo cáo phải nói rõ phạm vi chứng minh.
+One test may answer one or more questions, yet the report must clearly state the scope proven.
 
-## 2. Xác định đường đi thực tế trước khi kiểm tra
+## 2. Identifying Actual Paths Before Testing
 
-### 2.1. Đường của người vận hành
+### 2.1. Operator Path
 
 ~~~mermaid
 flowchart LR
-    User[Người vận hành] --> Portal[Cổng PAM]
-    IdP[Nguồn danh tính] --> Portal
-    Portal --> Policy[Chính sách và phê duyệt]
-    Policy --> Broker[Session broker]
+    User[Operator] --> Portal[PAM Portal]
+    IdP[Identity Source] --> Portal
+    Portal --> Policy[Policies and Approvals]
+    Policy --> Broker[Session Broker]
     Broker --> Vault[Vault]
-    Broker --> Target[Hệ thống đích]
-    Portal --> Audit[Bằng chứng]
+    Broker --> Target[Target System]
+    Portal --> Audit[Evidence]
     Broker --> Audit
     Target --> Audit
 ~~~
 
-Người dùng cần được liên kết với yêu cầu, quyết định và tài khoản tại đích. Nếu đích chỉ thấy tài khoản dùng chung, phải có cơ chế bằng chứng tương ứng để phân biệt từng phiên.
+Users must be correlated with requests, decisions, and target-side accounts. If the target sees only a shared account, an appropriate evidence mechanism is needed to distinguish individual sessions.
 
-### 2.2. Đường của workload
+### 2.2. Workload Path
 
 ~~~text
-Danh tính workload
+Workload identity
        |
        v
-Cơ chế xác thực và chính sách lấy bí mật
+Authentication mechanism and secret-retrieval policy
        |
        v
-Credential được phân phối theo thiết kế
+Credential distributed per design
        |
        v
-Ứng dụng hoặc job kết nối đến hệ thống đích
+Application or job connects to target system
        |
        v
-Tác vụ hợp lệ và bằng chứng
+Legitimate task and evidence
 ~~~
 
-Ứng dụng có thể kết nối trực tiếp đến đích sau khi nhận credential. Điều cần xác minh là đúng cơ chế đã được chấp nhận, không phải ép mọi luồng ứng dụng đi qua broker dành cho phiên tương tác.
+Applications may connect directly to the target after receiving credentials. What needs verification is the exact approved mechanism, rather than forcing every application flow through a broker meant for interactive sessions.
 
-### 2.3. Đường quản lý credential
+### 2.3. Credential Management Path
 
-Bộ rotation có danh tính, tuyến mạng và quyền khác với người dùng hoặc workload. Kiểm tra sử dụng credential thành công chưa chứng minh có thể đổi, thu hồi hoặc đối soát credential đó.
+The rotation engine has a different identity, network route, and privileges from users or workloads. Testing successful credential usage does not prove the ability to change, revoke, or reconcile that credential.
 
-## 3. Lập hợp đồng kiểm tra
+## 3. Establishing a Test Contract
 
-Trước khi bắt đầu, cần xác định điều gì được coi là thành công cho từng đối tượng.
+Before starting, define what counts as success for each object.
 
-Một hợp đồng kiểm tra tối thiểu gồm:
+A minimal test contract includes:
 
-- Tài khoản, principal hoặc workload trong phạm vi.
-- Hệ thống đích, môi trường và endpoint.
-- Điểm xuất phát và đường truy cập bắt buộc.
-- Chính sách, điều kiện và người phê duyệt nếu có.
-- Tác vụ được phép cần chứng minh.
-- Giới hạn hoặc hành vi bị từ chối cần xác nhận.
-- Cách tạo kết nối mới và nhận diện phiên.
-- Cơ chế credential, phiên bản hoặc nguồn xác thực.
-- Bằng chứng mong đợi và nơi lưu được bảo vệ.
-- Tiêu chí dừng, người xử lý và tác động có thể chấp nhận.
+- Accounts, principals, or workloads in scope.
+- Target system, environment, and endpoint.
+- Starting point and mandatory access path.
+- Policies, conditions, and approvers if any.
+- Permitted tasks needing proof.
+- Restrictions or denied behaviors needing confirmation.
+- How fresh connections are created and sessions identified.
+- Credential mechanism, version, or authentication source.
+- Expected evidence and protected storage location.
+- Stop criteria, handlers, and acceptable impact.
 
-### Ví dụ một tiêu chí đủ rõ
+### Example of a Sufficiently Clear Criterion
 
-> Workload A trong môi trường production được xác thực bằng danh tính của A, nhận credential của tài khoản runtime A, mở kết nối mới đến đúng dịch vụ dữ liệu và hoàn thành tác vụ đã chọn trong phạm vi ứng dụng A.
+> Workload A in the production environment authenticates using A's identity, receives the credential of runtime account A, opens a fresh connection to the exact data service, and completes the selected task within application A's scope.
 
-Tiêu chí này rõ hơn “ứng dụng kết nối được”, vì nó xác định cả danh tính, nguồn credential, kết nối mới và chức năng cần giữ.
+This criterion is clearer than "application can connect," because it specifies identity, credential source, fresh connection, and functionality to preserve.
 
-### Đóng băng ngữ cảnh đủ để giải thích kết quả
+### Freezing Enough Context to Explain Results
 
-Cần ghi phiên bản hoặc trạng thái liên quan của chính sách, mapping đích và credential. Nếu cấu hình thay đổi giữa lúc kiểm tra, kết quả trước đó có thể không còn chứng minh trạng thái mới.
+Record relevant versions or states of policies, target mappings, and credentials. If configuration changes mid-test, earlier results may no longer prove the new state.
 
-Không cần dừng mọi thay đổi của tổ chức, nhưng phải nhận diện được những thay đổi có liên quan và kiểm tra lại phần bị ảnh hưởng.
+You do not need to freeze every organizational change, yet you must recognize relevant changes and re-test affected parts.
 
-## 4. Ma trận kiểm tra theo đối tượng và đường sử dụng
+## 4. Test Matrix by Object and Usage Path
 
-| Đối tượng | Đường cần kiểm tra | Tác vụ cho phép | Giới hạn cần xác nhận |
+| Object | Path to Test | Permitted Task | Boundary to Confirm |
 | --- | --- | --- | --- |
-| Người vận hành | Cổng PAM, phê duyệt, broker, đích | Nhiệm vụ quản trị được chấp nhận | Không vào tài nguyên hoặc quyền ngoài phạm vi |
-| Workload runtime | Danh tính workload, lấy bí mật, đích | Chức năng dịch vụ cần thiết | Không lấy bí mật của workload khác |
-| Pipeline triển khai | Danh tính pipeline, điều kiện chạy, đích | Phát hành hoặc migration được phép | Không dùng từ luồng hoặc môi trường ngoài chính sách |
-| Bộ rotation | Vault, connector, đích | Quản lý credential được giao | Không có quyền rộng ngoài nhiệm vụ |
-| Đường khẩn cấp | Quy trình break-glass phù hợp | Phục hồi trong tình huống đã định nghĩa | Có trách nhiệm, bằng chứng và xử lý sau sử dụng |
+| Operator | PAM portal, approval, broker, target | Approved administrative task | Cannot enter out-of-scope resources or privileges |
+| Runtime workload | Workload identity, secret retrieval, target | Required service function | Cannot fetch another workload's secrets |
+| Deployment pipeline | Pipeline identity, run conditions, target | Permitted release or migration | Cannot be used from out-of-policy flows or environments |
+| Rotation engine | Vault, connector, target | Managing assigned credentials | Holds no broad privileges outside its duty |
+| Emergency path | Suitable break-glass workflow | Recovery in defined scenarios | Has accountability, evidence, and post-use handling |
 
-Các kiểm tra phải được lựa chọn theo phạm vi onboarding. Không phải bài nào cũng cần thử mọi loại lỗi hay mọi thành phần của toàn nền tảng.
+Tests must be chosen according to onboarding scope. Not every case needs testing every failure mode or every component across the entire platform.
 
-Với những kịch bản có tác động như failover hoặc ngắt một phụ thuộc, chỉ thực hiện trong điều kiện đã được chấp nhận. Có thể dùng môi trường phù hợp để xác minh thiết kế rồi xác nhận cấu hình tương ứng ở production.
+For impactful scenarios like failover or disconnecting a dependency, execute only under approved conditions. Use suitable environments to verify design, then confirm corresponding configurations in production.
 
-## 5. Lớp 1: đúng tài nguyên, endpoint và môi trường
+## 5. Layer 1: Right Resource, Endpoint, and Environment
 
-Trước khi chẩn đoán mật khẩu hoặc policy, cần xác nhận không kiểm tra nhầm đích.
+Before diagnosing passwords or policies, confirm you are not testing the wrong target.
 
-Những thông tin cần đối chiếu:
+Information to cross-check:
 
-- Tên và định danh tài nguyên.
-- Môi trường thử nghiệm hoặc production.
-- Tenant, miền quản lý, instance hoặc cụm.
-- Tài khoản đích và nguồn xác thực.
-- Endpoint logic, node và vai trò nếu có.
-- Mapping giữa bản ghi PAM và hệ thống thực tế.
+- Resource name and identifier.
+- Test or production environment.
+- Tenant, management domain, instance, or cluster.
+- Target account and authentication source.
+- Logical endpoint, nodes, and roles if any.
+- Mapping between the PAM record and the actual system.
 
-Hai hệ thống có thể cùng chứa một tài khoản tên “admin”. Một endpoint kiểm tra có thể trỏ sang môi trường khác nhưng vẫn chấp nhận cùng credential. Đăng nhập thành công trong trường hợp đó là kết quả gây hiểu nhầm.
+Two systems may both contain an account named "admin." A test endpoint may point to another environment yet still accept the same credential. A successful login in that case is a misleading result.
 
-### Dấu hiệu cần dừng
+### Signals to Stop
 
-Nếu danh tính máy chủ, chứng thư, host key hoặc định danh tài nguyên không khớp với giá trị được chấp nhận, cần xử lý sai lệch trước khi gửi credential.
+If server identity, certificate, host key, or resource identifier does not match the accepted value, resolve the mismatch before transmitting credentials.
 
-Không bỏ kiểm tra đích hoặc chấp nhận một định danh mới tùy ý chỉ để làm cho bước tiếp theo thành công.
+Do not disable target checks or arbitrarily accept a new identifier merely to make the next step succeed.
 
-## 6. Lớp 2: phân giải tên, tuyến mạng và giao thức
+## 6. Layer 2: Name Resolution, Network Routes, and Protocols
 
-Kiểm tra từ đúng điểm xuất phát:
+Test from the exact starting point:
 
-- Broker thực sự được chọn.
-- Node connector hoặc bộ rotation.
-- Môi trường chạy workload.
-- Điểm truy cập của người dùng khi có liên quan.
+- The actually selected broker.
+- The connector or rotation engine node.
+- The workload's runtime environment.
+- User access points when relevant.
 
-### Những điều cần xác minh
+### What to Verify
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| Phân giải tên | Tên đích được phân giải thành tài nguyên dự kiến không? |
-| Tuyến mạng | Có tuyến từ đúng nguồn đến đúng đích không? |
-| Cổng và giao thức | Đích có tiếp nhận đúng giao thức được thiết kế không? |
-| Trung gian | Proxy, gateway hoặc cân bằng tải có tham gia không? |
-| Bảo vệ đường truyền | Quan hệ tin cậy và tham số kết nối có đáp ứng chính sách không? |
-| Thời gian chờ | Timeout ở từng chặng có phù hợp với cách kết nối không? |
+| Name resolution | Does the target name resolve to the expected resource? |
+| Network route | Is there a route from the right source to the right destination? |
+| Port and protocol | Does the target accept the designed protocol? |
+| Intermediaries | Are proxies, gateways, or load balancers involved? |
+| Transport protection | Do trust relationships and connection parameters meet policy? |
+| Timeouts | Are timeouts at each hop suitable for the connection method? |
 
-Một kết quả mở cổng chỉ cho biết mức tiếp cận nhất định. Nó chưa chứng minh danh tính máy chủ, xác thực người dùng, quyền ở đích hoặc khả năng ghi bằng chứng.
+An open port result only indicates a certain level of reachability. It does not prove server identity, user authentication, target-side privileges, or evidence recording capability.
 
-Timeout cũng không tự chứng minh credential sai. Lỗi có thể đến từ tuyến mạng, dịch vụ không đáp ứng hoặc thành phần trung gian.
+Timeouts also do not automatically prove a wrong credential. Errors can come from network routes, unresponsive services, or intermediate components.
 
-### Không mở rộng phạm vi để tìm lỗi
+### Do Not Broaden Scope to Troubleshoot
 
-Chỉ kiểm tra những endpoint và giao thức được giao. Khi cần thay đổi tuyến hoặc quyền mạng, phải sửa đúng nguyên nhân; không mở truy cập rộng cho mọi nguồn như một cấu hình lâu dài.
+Test only assigned endpoints and protocols. When routes or network permissions need changes, fix the exact root cause; do not open broad access for all sources as a permanent configuration.
 
-## 7. Lớp 3: xác thực danh tính yêu cầu
+## 7. Layer 3: Authenticating the Requesting Identity
 
-### 7.1. Người vận hành
+### 7.1. Operators
 
-Cần xác minh:
+Verify:
 
-- Đúng danh tính cá nhân, nhóm và môi trường.
-- Điều kiện xác thực cần thiết được áp dụng.
-- Yêu cầu được gắn với đúng người, mục đích và tài nguyên.
-- Phiên hoặc ngữ cảnh đăng nhập cũ không làm bỏ qua điều kiện cần kiểm tra.
+- Right personal identity, group, and environment.
+- Required authentication conditions are enforced.
+- Request is tied to the right person, purpose, and resource.
+- Old login sessions or contexts do not bypass conditions needing testing.
 
-Nếu mục tiêu là xác minh một yêu cầu mới với điều kiện xác thực cụ thể, việc dùng một phiên cũ có thể không đủ. Cần tạo ngữ cảnh kiểm tra theo cơ chế được hỗ trợ và ghi rõ trạng thái sử dụng.
+If the goal is verifying a new request with specific authentication conditions, reusing an old session may be insufficient. Create a test context via supported mechanisms and clearly note usage state.
 
-### 7.2. Workload
+### 7.2. Workloads
 
-Cần kiểm tra danh tính thực tế của workload, nơi phát hành thông tin xác thực và các điều kiện tin cậy.
+Check the actual workload identity, where authentication credentials are issued, and trust conditions.
 
-Một thao tác chạy bằng tài khoản quản trị viên trên cùng máy không chứng minh workload sẽ được cấp cùng quyền. Những khác biệt về môi trường, định danh tiến trình hoặc điều kiện nhận token có thể làm kết quả khác nhau.
+An operation run under an administrator account on the same host does not prove the workload will receive the same privileges. Differences in environment, process identity, or token-acquisition conditions can produce different results.
 
-### 7.3. Bộ phận trung gian
+### 7.3. Intermediary Components
 
-Broker và connector cũng phải được xác thực với vault hoặc dịch vụ liên quan. Người dùng đã đăng nhập cổng PAM thành công không có nghĩa danh tính của broker được cấp quyền lấy credential.
+Brokers and connectors must also authenticate to the vault or related services. A user logging into the PAM portal successfully does not mean the broker's identity has permission to fetch credentials.
 
-Không xử lý lỗi này bằng cách cấp cho broker quyền đọc toàn bộ kho.
+Do not fix this error by granting the broker read access to the entire vault.
 
-## 8. Lớp 4: chính sách và quyết định cấp quyền
+## 8. Layer 4: Policies and Grant Decisions
 
-Xác thực trả lời “ai đang yêu cầu”. Phân quyền trả lời “danh tính này được làm gì trong điều kiện hiện tại”.
+Authentication answers "who is requesting." Authorization answers "what can this identity do under current conditions."
 
-Cần xác nhận:
+Confirm:
 
-- Đúng tài nguyên và hành động được xét.
-- Điều kiện môi trường, thời gian hoặc thiết bị nếu có.
-- Quyền nhóm, quyền kế thừa và policy khác có ảnh hưởng.
-- Luồng phê duyệt được áp dụng khi cần.
-- Quyền xem bí mật và quyền khởi tạo phiên được tách đúng ý định.
-- Người yêu cầu không vô tình nhận quyền quản trị chính sách.
+- Exact resource and action evaluated.
+- Environmental, time, or device conditions if any.
+- Group rights, inherited rights, and other affecting policies.
+- Approval flows enforced when required.
+- Secret-viewing rights and session-initiation rights separated as intended.
+- Requesters do not accidentally receive policy administration rights.
 
-### Kiểm tra bị từ chối phải có nguyên nhân đúng
+### Denial Tests Must Have the Right Cause
 
-Một danh tính thử ngoài phạm vi bị từ chối vì nguồn xác thực hỏng chưa chứng minh policy đã chặn truy cập đúng.
+An out-of-scope test identity rejected because the authentication source is broken does not prove the policy blocked access properly.
 
-Cần xác định yêu cầu đã đến lớp nào và vì sao bị từ chối. Kết quả mong đợi là chính sách hạn chế đúng hành động trong một ngữ cảnh kiểm tra hợp lệ.
+Determine which layer the request reached and why it was denied. Expected results are policies restricting the exact action within a valid test context.
 
-Nếu dùng công cụ mô phỏng hoặc đánh giá policy, cần ghi rõ đó là bằng chứng của mô hình hoặc cấu hình được đánh giá. Không coi nó tự chứng minh mọi chặng mạng và thành phần thực thi đã hoạt động.
+If using policy simulation or evaluation tools, explicitly record that as evidence of the evaluated model or configuration. Do not treat it as automatically proving all network hops and enforcement components work.
 
-## 9. Lớp 5: lấy đúng credential hoặc cơ chế xác thực
+## 9. Layer 5: Retrieving the Right Credential or Authentication Mechanism
 
-Một lần lấy bí mật cần xác nhận đúng bản ghi, scope và bên được nhận.
+A secret retrieval must confirm the right record, scope, and recipient.
 
-Những bằng chứng có thể dùng:
+Usable evidence includes:
 
-- ID bản ghi quản lý.
-- ID hoặc phiên bản credential theo khả năng hệ thống.
-- Danh tính người hoặc workload nhận.
-- Mã yêu cầu và thời điểm.
-- Kết quả kiểm tra quyền.
-- Trạng thái cấp hoặc sử dụng.
+- Managed record ID.
+- Credential ID or version per system capabilities.
+- Receiving human or workload identity.
+- Request ID and timestamp.
+- Authorization check outcome.
+- Issuance or usage state.
 
-Không in giá trị bí mật ra màn hình, log, ảnh chụp hoặc hồ sơ kiểm tra để chứng minh đã lấy đúng.
+Do not print secret values to screens, logs, screenshots, or test records to prove the right one was fetched.
 
-### Các trường hợp dễ gây hiểu nhầm
+### Misleading Cases
 
-| Trường hợp | Vì sao chưa đủ |
+| Case | Why It Is Insufficient |
 | --- | --- |
-| Người quản trị đọc được bí mật | Chưa chứng minh workload hoặc broker có quyền đúng |
-| Workload còn mật khẩu trong cấu hình cũ | Có thể đang bỏ qua đường lấy bí mật mới |
-| Vault trả về một bản ghi cùng tên | Có thể nhầm môi trường hoặc principal |
-| Cache vẫn giữ phiên bản cũ | Chưa chứng minh cơ chế cập nhật hoạt động |
-| Credential có thời hạn được cấp | Chưa chứng minh quyền ở đích và phiên hết đúng thời điểm |
+| Administrator can read the secret | Does not prove workload or broker has right permissions |
+| Workload still has password in old config | May be bypassing the new secret retrieval path |
+| Vault returns a record with matching name | May confuse environments or principals |
+| Cache still holds old version | Does not prove update mechanism works |
+| Time-bound credential issued | Does not prove target privileges and sessions end on time |
 
-Nếu nền tảng dùng danh tính liên kết, token hoặc chứng thư thay cho mật khẩu tĩnh, cần xác minh quan hệ tin cậy, phạm vi và vòng đời tương ứng. Không ép mọi mô hình về một thao tác “đọc mật khẩu”.
+If the platform uses federated identities, tokens, or certificates instead of static passwords, verify corresponding trust relationships, scopes, and lifecycles. Do not force every model into a "read password" operation.
 
-## 10. Lớp 6: xác thực tại đích bằng kết nối mới
+## 10. Layer 6: Target Authentication via a Fresh Connection
 
-Kết nối cần được thiết lập bằng đúng đường và danh tính đã chọn.
+Connections must be established along the exact chosen path and identity.
 
-### Vì sao phải kiểm tra kết nối mới?
+### Why Test a Fresh Connection?
 
-Một phiên đang tồn tại có thể tiếp tục hoạt động sau khi mật khẩu đã đổi hoặc quyền nhận credential đã bị thu hồi, tùy cơ chế của đích.
+An existing session may continue operating after a password has changed or secret-retrieval rights were revoked, depending on target mechanics.
 
-Connection pool cũng có thể tái sử dụng kết nối cũ. Ứng dụng vẫn trả kết quả thành công chưa chứng minh nó đã lấy và sử dụng credential mới.
+Connection pools can also reuse old connections. An application still returning successful results does not prove it fetched and used the new credential.
 
-Cần có cách nhận diện:
+There must be a way to identify:
 
-- Thời điểm và ID của kết nối mới.
-- Tài khoản hoặc principal mà đích nhận.
-- Endpoint thực tế.
-- Phiên bản credential hoặc liên kết với lần cấp nếu hệ thống cung cấp.
-- Kết quả xác thực.
+- Timestamp and ID of the fresh connection.
+- Account or principal received by the target.
+- Actual endpoint.
+- Credential version or link to issuance if provided by the system.
+- Authentication outcome.
 
-Cách tạo kết nối mới phải phù hợp với ứng dụng và mức tác động. Không tự đóng hàng loạt phiên production chỉ để có một phép thử.
+How fresh connections are created must suit the application and impact level. Do not mass-close production sessions just to get one test.
 
-### Đối với broker
+### For Brokers
 
-Cần xác nhận người dùng thực sự làm việc qua phiên được cho phép, không tự động chuyển sang đường trực tiếp khác khi broker lỗi.
+Confirm users genuinely work through permitted sessions, without automatically falling back to other direct paths when the broker fails.
 
-Nếu dùng tài khoản chung ở đích, bằng chứng phải giữ liên kết giữa người yêu cầu và phiên tại đích.
+If using a shared target-side account, evidence must preserve correlation between the requester and the target session.
 
-### Đối với ứng dụng
+### For Applications
 
-Cần chạy từ đúng môi trường runtime và theo cách nhận credential sẽ dùng trong vận hành. Một công cụ thử thủ công là bằng chứng bổ sung, không thay thế toàn bộ kiểm tra đường ứng dụng.
+Run from the exact runtime environment and via the secret-retrieval method used in operations. A manual test tool is supplemental evidence, not a replacement for full application-path testing.
 
-## 11. Lớp 7: tác vụ hợp lệ và giới hạn least privilege
+## 11. Layer 7: Legitimate Tasks and Least Privilege Boundaries
 
-Đăng nhập được chưa chứng minh đủ quyền cho công việc; có đủ quyền cho công việc cũng chưa chứng minh không có quyền dư.
+Being able to log in does not prove sufficient privileges for the job; having sufficient privileges for the job also does not prove there are no excess privileges.
 
-### Kiểm tra tác vụ được phép
+### Testing Permitted Tasks
 
-Chọn những tác vụ đại diện cho mục tiêu onboarding:
+Choose tasks representative of onboarding goals:
 
-- Người vận hành đọc thông tin chẩn đoán trong phạm vi.
-- Ứng dụng thực hiện chức năng dữ liệu được giao.
-- Pipeline triển khai vào đúng tài nguyên.
-- Connector xác minh credential của đúng tài khoản.
+- Operator reads diagnostic info within scope.
+- Application executes assigned data functions.
+- Pipeline deploys to the right resource.
+- Connector verifies credentials for the right account.
 
-Nếu công việc cần ghi dữ liệu, chỉ thử một thao tác đọc có thể chưa đủ. Cần chọn phép thử ghi phù hợp, chẳng hạn trên tài nguyên kiểm tra được chấp nhận hoặc trong môi trường đại diện.
+If the job requires writing data, testing only a read operation may be insufficient. Pick a suitable write test, such as on an approved test resource or in a representative environment.
 
-Không dùng hành động phá hủy production để làm bằng chứng.
+Do not use destructive production actions as evidence.
 
-### Kiểm tra giới hạn
+### Testing Boundaries
 
-Các giới hạn cần xác nhận có thể gồm:
+Boundaries to confirm may include:
 
-- Không truy xuất bí mật của dịch vụ khác.
-- Không truy cập môi trường ngoài phạm vi.
-- Không tự cấp role hoặc sửa policy.
-- Không thực hiện hành động ngoài nhiệm vụ JEA.
-- Không kích hoạt quyền JIT khi thiếu điều kiện.
+- Cannot retrieve secrets of other services.
+- Cannot access out-of-scope environments.
+- Cannot self-grant roles or modify policies.
+- Cannot execute actions outside JEA duties.
+- Cannot activate JIT privileges when conditions are missing.
 
-Nên dùng danh tính và tài nguyên kiểm tra được kiểm soát hoặc cơ chế đánh giá quyền phù hợp. Không thử đoán credential hay truy cập ngẫu nhiên vào tài nguyên ngoài phạm vi.
+Use controlled test identities and resources or suitable privilege-assessment mechanisms. Do not guess credentials or randomly probe out-of-scope resources.
 
-### Tránh sửa lỗi bằng quyền quá rộng
+### Avoid Fixing Errors with Overly Broad Privileges
 
-Khi tác vụ hợp lệ bị từ chối, cần xác định hành động, tài nguyên và điều kiện đang thiếu. Không mặc định cấp quản trị toàn hệ thống để làm cho phép thử chuyển sang thành công.
+When a legitimate task is denied, identify the missing action, resource, and condition. Do not default to granting system-wide admin just to turn the test into a pass.
 
-## 12. Kiểm tra sau rotation và thay đổi vòng đời
+## 12. Post-Rotation and Lifecycle Change Checks
 
-Khi rotation thuộc phạm vi onboarding, cần xác minh từ đầu đến cuối:
+When rotation is within onboarding scope, verify end-to-end:
 
-1. Thao tác thay đổi được thực hiện đúng nơi có thẩm quyền.
-2. Vault hoặc cơ chế cấp ghi nhận đúng trạng thái.
-3. Bên phụ thuộc nhận được phiên bản phù hợp.
-4. Kết nối mới sử dụng cơ chế mới thành công.
-5. Tác vụ hợp lệ vẫn hoạt động.
-6. Credential cũ và phiên cũ được xử lý theo mục tiêu đã định nghĩa.
-7. Bằng chứng liên kết được toàn bộ thao tác.
+1. Change operation runs at the authoritative location.
+2. Vault or issuing mechanism records exact state.
+3. Dependencies receive the appropriate version.
+4. Fresh connection using the new mechanism succeeds.
+5. Legitimate tasks continue working.
+6. Old credentials and old sessions are handled per defined objectives.
+7. Evidence links the entire operation.
 
-### Không đồng nhất các thời điểm
+### Do Not Equate Timestamps
 
 ~~~text
-Hết quyền yêu cầu trong PAM
+Request permission in PAM expires
           |
-          | không tự đồng nghĩa
+          | does not automatically mean
           v
-Credential ở đích hết hiệu lực
+Credential at target becomes invalid
           |
-          | không tự đồng nghĩa
+          | does not automatically mean
           v
-Mọi phiên đã mở đều kết thúc
+All open sessions terminate
 ~~~
 
-Với JIT, lease hoặc checkout, cần xác định hệ thống thực thi hết hạn ở đâu. Một bản ghi đã hết thời gian không đủ nếu đích vẫn chấp nhận credential hoặc phiên đang tồn tại ngoài mục tiêu.
+For JIT, leases, or checkouts, determine where the system enforces expiration. An expired record is insufficient if the target still accepts the credential or sessions persist beyond goals.
 
-Nếu nền tảng có độ trễ áp dụng, tiêu chí cần ghi rõ mức bảo đảm và thời điểm phải hoàn tất theo cơ chế thực tế. Không tự đặt một ngưỡng chung cho mọi hệ thống.
+If the platform has enforcement latency, criteria must state assurance levels and when completion must occur per actual mechanics. Do not set one generic threshold for every system.
 
-### Kết quả chưa xác định
+### Unknown Outcomes
 
-Nếu mất kết nối sau yêu cầu đổi mật khẩu, không biết đích đã đổi hay chưa thì phải giữ trạng thái cần đối soát.
+If connectivity drops after a password-change request and it is unknown whether the target changed, keep a state requiring reconciliation.
 
-Không lặp thao tác đổi liên tục để “thử lại cho chắc”. Việc này có thể làm vault, đích và ứng dụng lệch trạng thái hơn hoặc chạm cơ chế khóa tài khoản.
+Do not repeatedly loop change operations to "retry to be sure." This can push the vault, target, and applications further out of sync or trigger account lockout mechanisms.
 
-## 13. Kiểm tra bằng chứng và khả năng giám sát
+## 13. Checking Evidence and Observability
 
-Một yêu cầu được thực hiện thành công nhưng không có bằng chứng theo yêu cầu chưa đáp ứng tiêu chí đầy đủ.
+A request executed successfully without required evidence has not met full criteria.
 
-Cần xác nhận có thể liên kết:
+Confirm the ability to correlate:
 
 ~~~text
-Danh tính yêu cầu
+Requesting identity
       |
       v
-Quyết định và phạm vi cho phép
+Decision and permitted scope
       |
       v
-Lần lấy / sử dụng credential
+Credential retrieval / usage
       |
       v
-Phiên hoặc kết nối ở đích
+Session or connection at target
       |
       v
-Tác vụ và kết quả cần chứng minh
+Task and outcome to prove
 ~~~
 
-Những trường hữu ích gồm mã yêu cầu, ID tài nguyên, tài khoản đích, ID phiên, thời gian, kết quả và tham chiếu credential.
+Useful fields include request ID, resource ID, target account, session ID, timestamp, outcome, and credential reference.
 
-### Kiểm tra giới hạn của giám sát
+### Checking Monitoring Limitations
 
-Không mặc định mọi giao thức đều có bản ghi phiên hoặc mọi hành động đều nhìn thấy được.
+Do not assume every protocol has session recordings or every action is visible.
 
-Với ứng dụng dùng connection pool và tài khoản chung, log đăng nhập ở đích thường không tự phân biệt từng người dùng nghiệp vụ. Muốn kết luận đến người dùng cuối cần bằng chứng tương ứng từ lớp ứng dụng.
+For applications using connection pools and shared accounts, target login logs typically do not automatically distinguish individual business users. Concluding down to end users requires corresponding application-layer evidence.
 
-Bản ghi phiên hoặc log thao tác có thể chứa dữ liệu nhạy cảm. Cần kiểm tra quyền xem và cách bảo vệ thay vì phát tán toàn bộ dữ liệu vào báo cáo nghiệm thu.
+Session recordings or action logs may contain sensitive data. Verify viewing permissions and protection methods rather than dumping entire datasets into acceptance reports.
 
-### Khi audit không đến nơi
+### When Audits Fail to Arrive
 
-Cần phân biệt không có hoạt động, chưa nhận được log, lỗi gửi hoặc lỗi liên kết. Nếu đây là tiêu chí bắt buộc, không đánh dấu đã đạt chỉ vì kết nối vẫn hoạt động.
+Distinguish no activity, log not yet received, forwarding error, or correlation error. If this is a mandatory criterion, do not mark passed merely because connections still work.
 
-## 14. Chẩn đoán theo lớp và kiểm soát thay đổi
+## 14. Layered Diagnosis and Change Control
 
-Một quy trình chẩn đoán hiệu quả bắt đầu từ điểm thất bại đã quan sát.
+An effective diagnostic workflow starts from the observed point of failure.
 
-| Triệu chứng | Cần kiểm tra trước | Không nên kết luận ngay |
+| Symptom | Check First | Do Not Jump to Concluding |
 | --- | --- | --- |
-| Timeout từ broker | Đúng node, DNS, tuyến, cổng, đích | Mật khẩu sai |
-| Đích có định danh không khớp | Mapping, chứng thư hoặc host key được chấp nhận | Chỉ cần bỏ kiểm tra |
-| Đăng nhập PAM được, mở phiên không được | Policy, broker, quyền lấy credential, kết nối đích | Tài khoản người dùng cần toàn quyền |
-| Lấy bí mật thành công, đích từ chối | Đúng principal, phiên bản, nguồn xác thực, trạng thái đích | Vault chắc chắn bị lỗi |
-| Đăng nhập được, tác vụ bị từ chối | Quyền hiệu lực và scope tác vụ | Cần cấp admin toàn hệ thống |
-| Ứng dụng chạy, kết nối mới lỗi | Pool, cache, cấu hình nhận credential, phiên bản mới | Rotation đã thành công |
-| Chỉ một vùng mạng lỗi | Điểm xuất phát, tuyến và cấu hình vùng đó | Mọi tài khoản đều lỗi |
-| Có phiên nhưng thiếu audit | Đường ghi nhận, bộ nhận, mã liên kết | Không có hoạt động cần ghi |
+| Timeout from broker | Right node, DNS, route, port, target | Wrong password |
+| Target has mismatched identity | Mapping, accepted certificate or host key | Just skip verification |
+| PAM login works, session fails | Policy, broker, credential retrieval rights, target connectivity | User account needs full admin |
+| Secret retrieval succeeds, target rejects | Right principal, version, auth source, target state | Vault is definitely broken |
+| Login works, task denied | Effective privileges and task scope | Need system-wide admin grant |
+| App runs, fresh connection fails | Pool, cache, secret-retrieval config, new version | Rotation succeeded |
+| Only one network zone fails | Starting point, route, and that zone's configuration | Every account is broken |
+| Session exists yet audit missing | Logging pipeline, collector, correlation ID | No activity needed recording |
 
-### Thay đổi từng nguyên nhân có căn cứ
+### Changing One Evidence-Backed Cause at a Time
 
-Nếu đồng thời sửa policy, mạng và credential, kết quả cuối khó giải thích. Nên ghi giả thuyết, thay đổi liên quan và phần kiểm tra lại.
+If policies, networking, and credentials are modified simultaneously, final results are hard to explain. Record hypotheses, related changes, and re-tested parts.
 
-Khi thay đổi có thể ảnh hưởng các tiêu chí đã đạt, cần kiểm tra lại đúng phần bị tác động. Không cần lặp toàn bộ ma trận nếu không có lý do mới.
+When a change may affect already-passed criteria, re-test the exact impacted parts. You do not need to repeat the entire matrix without new cause.
 
-Nếu có dấu hiệu credential bị lộ hoặc đang bị lạm dụng, chuyển sang quy trình ứng phó phù hợp thay vì tiếp tục thử nhiều lần trên cùng đường truy cập.
+If there are signs of credential compromise or abuse, switch to appropriate incident response procedures rather than continuing repeated attempts on the same access path.
 
-## 15. Ví dụ xuyên suốt: workload A kết nối cơ sở dữ liệu
+## 15. End-to-End Example: Workload A Connecting to a Database
 
-### Thiết kế mong muốn
+### Desired Design
 
-Workload A dùng danh tính riêng để lấy credential runtime A từ vault. Ứng dụng kết nối trực tiếp đến cơ sở dữ liệu A. Người vận hành dùng broker với tài khoản bảo trì riêng.
+Workload A uses a dedicated identity to fetch runtime A credentials from the vault. The application connects directly to database A. Operators use the broker with a dedicated maintenance account.
 
-### Kết quả ban đầu
+### Initial Results
 
-| Phép kiểm tra | Kết quả quan sát | Phạm vi chứng minh |
+| Check | Observed Outcome | Proven Scope |
 | --- | --- | --- |
-| DBA mở phiên broker | Thành công | Đường của DBA hoạt động trong ngữ cảnh đã thử |
-| Ứng dụng đang phục vụ yêu cầu | Thành công | Những kết nối hiện hữu vẫn thực hiện được tác vụ đã quan sát |
-| Workload A lấy bí mật mới | Thành công | Danh tính A được cấp bản ghi đã kiểm tra |
-| Ứng dụng mở kết nối mới | Thất bại | Còn lỗi trên đường xác thực mới của ứng dụng |
+| DBA opens broker session | Succeeded | DBA path works in tested context |
+| Application serving requests | Succeeded | Existing connections still execute observed tasks |
+| Workload A fetches new secret | Succeeded | Identity A is granted checked record |
+| Application opens fresh connection | Failed | Error remains on application's fresh auth path |
 
-Không được gộp ba kết quả đầu để kết luận onboarding đã hoàn tất.
+You must not combine the first three results to conclude onboarding is complete.
 
-### Phân tích
+### Analysis
 
-Nhóm xác định ứng dụng đọc credential khi khởi động và vẫn giữ bản cũ. Pool hiện tại tạo cảm giác dịch vụ đã chuyển sang cơ chế mới.
+The team discovers the application reads credentials at startup and still keeps the old copy. The current pool creates the impression the service switched to the new mechanism.
 
-Cách xử lý:
+Remediation:
 
-1. Xác nhận đúng bản ghi, principal và phiên bản.
-2. Kiểm tra cấu hình nạp lại bí mật của ứng dụng.
-3. Thực hiện chuyển đổi theo kế hoạch được chấp nhận.
-4. Mở kết nối mới theo cách kiểm soát được.
-5. Kiểm tra chức năng hợp lệ.
-6. Xác nhận credential cũ và phiên cũ theo chính sách.
-7. Lưu bằng chứng và cập nhật kết quả.
+1. Confirm the right record, principal, and version.
+2. Check the application's secret-reload configuration.
+3. Perform cutover per approved plan.
+4. Open a fresh connection in a controlled manner.
+5. Verify legitimate functionality.
+6. Confirm old credentials and old sessions per policy.
+7. Save evidence and update results.
 
-Không cần cấp thêm quyền database nếu nguyên nhân thực tế là ứng dụng đang dùng credential cũ.
+There is no need to grant extra database privileges if the actual cause is the application using an old credential.
 
-### Kiểm tra giới hạn và audit
+### Testing Boundaries and Auditing
 
-Dùng một danh tính thử được kiểm soát để xác nhận không nhận được bí mật A khi ngoài policy. Cần kiểm tra lý do từ chối đúng lớp, không chỉ quan sát một lỗi chung.
+Use a controlled test identity to confirm secret A is not issued when out of policy. Verify the denial reason at the right layer, rather than just observing a generic error.
 
-Đồng thời, liên kết yêu cầu lấy bí mật của A với phiên bản đã cấp và kết nối mới ở đích theo khả năng tích hợp. Nếu chưa có đủ liên kết, phải ghi giới hạn bằng chứng.
+At the same time, correlate A's secret-retrieval request with the issued version and fresh connection at the target per integration capability. If full correlation is lacking, document evidence limitations.
 
-## 16. Mẫu hồ sơ kiểm tra
+## 16. Sample Test Record
 
-Hồ sơ nên mô tả kế hoạch, bằng chứng và kết quả, không chứa giá trị bí mật.
+Records should describe the plan, evidence, and outcomes without containing secret values.
 
-Ví dụ sau là **dữ liệu minh họa, không phải cấu hình có thể chạy của một sản phẩm**:
+The following example is **illustrative data, not a runnable configuration of a product**:
 
 ~~~yaml
 verification:
@@ -491,111 +491,111 @@ decision:
   remaining_action: complete-evidence-verification
 ~~~
 
-Các giá trị “pass” chỉ có ý nghĩa khi có bằng chứng tương ứng. Ví dụ này vẫn chưa hoàn tất vì liên kết bằng chứng còn chờ xử lý.
+"Pass" values only have meaning when backed by corresponding evidence. This example remains incomplete because evidence correlation is still pending.
 
-Tham chiếu policy hoặc credential nên dẫn đến nơi được bảo vệ, không sao chép token, khóa hoặc toàn bộ cấu hình nhạy cảm vào báo cáo.
+Policy or credential references should point to protected locations, rather than copying tokens, keys, or entire sensitive configs into reports.
 
-## 17. Phân loại kết quả và quyết định nghiệm thu
+## 17. Classifying Outcomes and Acceptance Decisions
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| PASS | Kết quả mong đợi đã được quan sát với bằng chứng trong phạm vi xác định |
-| FAIL | Kết quả quan sát không đáp ứng tiêu chí |
-| BLOCKED | Chưa thực hiện hoặc chưa thể kết luận do thiếu điều kiện |
-| INCONCLUSIVE | Đã có quan sát nhưng bằng chứng chưa đủ để phân biệt nguyên nhân hoặc kết quả |
-| NOT_APPLICABLE | Tiêu chí không áp dụng, có lý do và phạm vi được xác nhận |
+| PASS | Expected outcome observed with evidence within defined scope |
+| FAIL | Observed outcome does not meet criterion |
+| BLOCKED | Not executed or inconclusive due to missing prerequisites |
+| INCONCLUSIVE | Observation made yet evidence is insufficient to distinguish cause or outcome |
+| NOT_APPLICABLE | Criterion does not apply, with confirmed reason and scope |
 
-Trong ma trận, “bị từ chối đúng chính sách” có thể là PASS của một phép kiểm tra giới hạn. Ngược lại, không thể thực hiện vì đích không sẵn sàng phải được ghi là chưa đủ điều kiện, không phải đã chứng minh từ chối đúng.
+In the matrix, "properly denied per policy" may be a PASS for a boundary check. Conversely, inability to execute because the target is unavailable must be recorded as blocked/insufficient conditions, not as proving proper denial.
 
-### Tiêu chí quyết định
+### Decision Criteria
 
-Có thể nghiệm thu khi các tiêu chí bắt buộc đã đạt:
+Acceptance can occur when mandatory criteria pass:
 
-- Đúng tài nguyên, endpoint và môi trường.
-- Đúng danh tính, policy và đường truy cập.
-- Xác thực mới và tác vụ hợp lệ thành công.
-- Giới hạn quan trọng được xác nhận theo phương pháp phù hợp.
-- Vòng đời credential được kiểm tra trong phạm vi yêu cầu.
-- Có bằng chứng cần thiết và người nhận bàn giao.
-- Phần còn lại được nêu rõ, không bị tính thành hoàn tất.
+- Right resource, endpoint, and environment.
+- Right identity, policy, and access path.
+- Fresh authentication and legitimate tasks succeed.
+- Key boundaries confirmed via appropriate methods.
+- Credential lifecycle tested within required scope.
+- Required evidence and handover recipients exist.
+- Remaining parts clearly stated, not counted as complete.
 
-Nếu chấp nhận một ngoại lệ, cần có chủ sở hữu, lý do, phạm vi, biện pháp bù đắp và thời hạn xem xét. Ngoại lệ không biến một tiêu chí chưa đạt thành bằng chứng rằng cơ chế đó đã hoạt động.
+If accepting an exception, record owner, justification, scope, compensating controls, and review deadline. An exception does not turn an unmet criterion into proof that the mechanism worked.
 
-### Không đo hoàn tất bằng số lần đăng nhập
+### Do Not Measure Completion by Login Counts
 
-Mười lần đăng nhập bằng cùng một phiên hoặc từ cùng một điểm xuất phát không thay thế những đường còn chưa được kiểm tra.
+Ten logins using the same session or from the same starting point do not replace untested paths.
 
-Đơn vị báo cáo nên là tiêu chí, tài khoản và đường sử dụng theo ma trận. Không trộn số phiên với số tài nguyên hoặc số workload để tạo tỷ lệ hoàn thành.
+Reporting units should be criteria, accounts, and usage paths per matrix. Do not mix session counts with resource counts or workload counts to fabricate completion rates.
 
-## 18. Bàn giao và khi nào cần kiểm tra lại
+## 18. Handover and When to Re-Test
 
-Sau nghiệm thu, người vận hành cần biết:
+After acceptance, operators must know:
 
-- Đường truy cập và cách nhận credential được chấp nhận.
-- Đầu mối xử lý lỗi theo từng lớp.
-- Hành vi dự kiến khi vault, broker hoặc đích không sẵn sàng.
-- Cách dùng đường khẩn cấp theo quy trình.
-- Nơi xem bằng chứng và trạng thái rotation.
-- Những ngoại lệ hoặc giới hạn còn tồn tại.
+- Approved access paths and credential retrieval methods.
+- Escalation contacts per layer.
+- Expected behavior when the vault, broker, or target is unavailable.
+- How to use emergency paths per procedure.
+- Where to view evidence and rotation status.
+- Remaining exceptions or limitations.
 
-Cần kiểm tra lại phần liên quan khi có thay đổi:
+Re-test affected parts when changes occur:
 
-- Endpoint, tuyến mạng, proxy hoặc vai trò cụm.
-- Danh tính, nhóm, policy hoặc quan hệ tin cậy.
-- Credential, nguồn xác thực hoặc cách nạp bí mật.
-- Connector, broker, giao thức hoặc ứng dụng.
-- Cơ chế audit và liên kết phiên.
-- Khôi phục dữ liệu PAM hoặc hệ thống đích từ backup.
+- Endpoints, network routes, proxies, or cluster roles.
+- Identities, groups, policies, or trust relationships.
+- Credentials, authentication sources, or secret-loading methods.
+- Connectors, brokers, protocols, or applications.
+- Audit mechanisms and session correlation.
+- Restoring PAM or target system data from backup.
 
-Sau khôi phục, dữ liệu credential trong vault có thể không còn khớp đích. Cần đối soát trước khi coi trạng thái cũ là đã được xác minh.
+After restoration, credential data in the vault may no longer match the target. Reconcile before considering old states verified.
 
-Khi có lỗi mới, lưu ngữ cảnh và bằng chứng đủ để người tiếp nhận tái hiện trong phạm vi được phép. Không gửi mật khẩu kèm yêu cầu hỗ trợ.
+When new errors occur, save context and sufficient evidence for the recipient to reproduce within permitted scope. Do not send passwords alongside support requests.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Lỗi | Hệ quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra cổng mạng | Bỏ sót xác thực, quyền và chức năng | Kiểm tra từng lớp theo đường thực tế |
-| Kiểm tra từ máy quản trị viên | Không đại diện cho broker hoặc workload | Dùng đúng điểm xuất phát |
-| Dùng phiên cũ sau rotation | Hiểu nhầm credential mới đã hoạt động | Xác minh kết nối mới |
-| Chỉ dùng danh tính admin | Không thấy lỗi quyền của danh tính thật | Kiểm tra bằng principal được thiết kế |
-| Lấy được bí mật là báo hoàn tất | Chưa chứng minh đích chấp nhận hoặc tác vụ chạy | Xác minh đến hệ thống đích |
-| Cấp quyền rộng để hết lỗi | Làm suy yếu least privilege | Xác định quyền và điều kiện còn thiếu |
-| Bỏ kiểm tra định danh máy chủ | Có thể gửi credential sai đích | Xử lý quan hệ tin cậy và mapping |
-| Coi mọi lỗi là bị từ chối đúng | Nhầm sự cố với thực thi policy | Kiểm tra nguyên nhân và lớp thất bại |
-| Ghi bí mật vào log kiểm tra | Tạo thêm nơi lộ credential | Dùng ID, phiên bản và tham chiếu |
-| Bỏ qua bằng chứng hoặc ngoại lệ | Khó nghiệm thu và điều tra | Ghi kết quả, giới hạn, chủ sở hữu và việc còn lại |
+| Checking only network ports | Misses authentication, privileges, and functionality | Test each layer along actual paths |
+| Testing from admin workstation | Not representative of broker or workload | Use exact starting point |
+| Using old session after rotation | Mistakenly thinks new credential works | Verify fresh connections |
+| Using only admin identity | Misses privilege errors of actual identity | Test with designed principal |
+| Reporting complete once secret retrieved | Does not prove target accepts or task runs | Verify through to target system |
+| Granting broad privileges to clear errors | Weakens least privilege | Identify missing permissions and conditions |
+| Disabling server identity verification | May send credentials to wrong target | Fix trust relationships and mappings |
+| Treating every error as proper denial | Confuses outage with policy enforcement | Check cause and failure layer |
+| Logging secrets in test logs | Creates extra credential exposure points | Use IDs, versions, and references |
+| Ignoring evidence or exceptions | Difficult acceptance and investigation | Record results, limitations, owners, and pending work |
 
-## 20. Bài tập tự đánh giá
+## 20. Self-Assessment Exercise
 
-Một nhóm đã onboard tài khoản dịch vụ vào vault. Kiểm tra từ máy DBA mở được cổng đích, lấy được mật khẩu và đăng nhập thành công. Ứng dụng vẫn chạy trên pool cũ. Một danh tính thử ngoài phạm vi bị lỗi timeout khi yêu cầu bí mật. Log phiên chưa được liên kết với yêu cầu PAM.
+A team onboarded a service account into the vault. Testing from a DBA machine opened the target port, retrieved the password, and logged in successfully. The application still runs on an old pool. An out-of-scope test identity hit a timeout when requesting the secret. Session logs are not yet correlated with PAM requests.
 
-Hãy xác định:
+Identify:
 
-1. Những phần nào đã được chứng minh và những phần nào còn chưa rõ?
-2. Vì sao kết nối của DBA không đủ đại diện cho ứng dụng?
-3. Timeout có chứng minh policy đã từ chối đúng không?
-4. Cần kiểm tra gì sau rotation?
-5. Có thể nghiệm thu khi chưa liên kết được bằng chứng bắt buộc không?
+1. Which parts have been proven and which remain unclear?
+2. Why is the DBA connection insufficient to represent the application?
+3. Does the timeout prove the policy denied access properly?
+4. What needs checking after rotation?
+5. Can acceptance occur while mandatory evidence remains uncorrelated?
 
-### Gợi ý phân tích
+### Analysis Hints
 
-**Phạm vi:** đã có bằng chứng cho một đường thủ công từ máy DBA. Chưa đủ chứng minh đường runtime, credential mới, quyền tác vụ và vòng đời phiên.
+**Scope:** evidence exists for one manual path from a DBA machine. Insufficient to prove runtime path, new credential, task privileges, and session lifecycle.
 
-**Ứng dụng:** có điểm xuất phát, danh tính, cấu hình lấy bí mật và pool riêng. Cần kiểm tra đúng đường và kết nối mới.
+**Application:** has its own starting point, identity, secret-retrieval config, and pool. Must test the right path and fresh connections.
 
-**Timeout:** chỉ cho biết yêu cầu chưa hoàn tất trong thời gian quan sát. Phải xác định lớp thất bại trước khi kết luận về policy.
+**Timeout:** only indicates the request did not finish within the observation time. Determine the failure layer before concluding about policy.
 
-**Rotation:** cần xác minh đích, phiên bản, bên phụ thuộc, kết nối mới, tác vụ hợp lệ và cách xử lý credential hoặc phiên cũ.
+**Rotation:** verify target, version, dependencies, fresh connections, legitimate tasks, and handling of old credentials or sessions.
 
-**Nghiệm thu:** tiêu chí bằng chứng bắt buộc còn thiếu thì chưa thể báo hoàn tất theo tiêu chí đó. Nếu có quyết định chấp nhận ngoại lệ, phải ghi rõ giới hạn và trách nhiệm.
+**Acceptance:** if a mandatory evidence criterion is missing, cannot report complete on that criterion. If an exception is decided, document limitations and responsibilities clearly.
 
-## 21. Những điểm cần ghi nhớ
+## 21. Key Takeaways
 
-- Kiểm tra phải theo đúng tài khoản, điểm xuất phát, đường sử dụng và tài nguyên thực tế.
-- Kết nối mạng, xác thực, phân quyền, chức năng và bằng chứng là những lớp cần phân biệt.
-- Phiên đang tồn tại hoặc cache có thể che giấu lỗi của credential mới.
-- Cần xác nhận tác vụ được phép và những giới hạn quan trọng của least privilege, JIT/JEA.
-- Hết hạn trong PAM không tự chứng minh credential và phiên ở đích đã bị thu hồi.
-- Một lỗi chung không chứng minh chính sách đã chặn đúng; cần biết nguyên nhân và phạm vi bằng chứng.
-- Nghiệm thu dựa trên tiêu chí đã xác minh, cùng ngoại lệ và công việc còn lại được mô tả rõ.
+- Testing must follow exact accounts, starting points, usage paths, and real resources.
+- Network reachability, authentication, authorization, functionality, and evidence are layers to distinguish.
+- Existing sessions or caches can mask failures of a new credential.
+- Confirm permitted tasks and critical boundaries of least privilege and JIT/JEA.
+- Expiration in PAM does not automatically prove target credentials and sessions were revoked.
+- A generic error does not prove policy blocked properly; know the cause and evidence scope.
+- Acceptance rests on verified criteria, with exceptions and remaining work clearly described.

@@ -1,77 +1,77 @@
-# Administrator action review — Rà soát hành động khôi phục của quản trị viên
+# Administrator action review
 
-## 1. Mục đích của việc rà soát hành động
+## 1. Purpose of reviewing administrative actions
 
-Trong quy trình khôi phục tài khoản, quản trị viên có thể vô hiệu yếu tố MFA bị mất, khởi tạo một bước đăng ký lại passkey, cho phép đặt lại mật khẩu hoặc thực hiện thay đổi liên quan đến phiên. Những thao tác này giúp người dùng hợp lệ lấy lại quyền truy cập, nhưng cũng có thể trở thành đường chiếm tài khoản nếu bị thực hiện sai hoặc bị lạm dụng.
+In account recovery workflows, administrators may invalidate a lost MFA factor, initiate a passkey re-enrollment step, permit a password reset, or apply session-related changes. These operations help legitimate users regain access, but they can also become an account takeover path if executed incorrectly or abused.
 
-Administrator action review là hoạt động xem xét các hành động quản trị đã được yêu cầu, được cho phép và thực sự được thực hiện trong một hồ sơ khôi phục. Người rà soát phải đối chiếu chúng với phạm vi quản lý, bằng chứng, chính sách và phê duyệt có hiệu lực tại thời điểm hành động xảy ra.
+Administrator action review is the examination of administrative actions requested, authorized, and actually executed within a recovery case. Reviewers must reconcile them against management scope, evidence, policy, and approvals valid at the time the action occurred.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, việc rà soát cần bao quát cả quá trình lấy lại quyền truy cập sau khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Nó không dừng ở câu hỏi “quản trị viên đã bấm nút nào”, mà phải xác định tài khoản nào bị tác động, bí mật hoặc khả năng khôi phục nào được cấp, rủi ro nào còn tồn tại và phiên nào vẫn có thể sử dụng.
+Within `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, review must span the entire process of regaining access after losing passwords, MFA, passkeys, or authentication devices. It does not stop at asking “which button did the administrator click,” but must determine which account was affected, which secrets or recovery capabilities were issued, what risks remain, and which sessions can still be used.
 
-Kết quả mong muốn là một kết luận có căn cứ về hành động cụ thể và các điểm chưa thể xác định, kèm biện pháp xử lý có người chịu trách nhiệm. Một bản ghi “đã xem log” không chứng minh hồ sơ đã được rà soát đầy đủ.
+The desired outcome is an evidence-backed conclusion regarding specific actions and undetermined points, accompanied by remediation steps with accountable owners. A log entry saying “reviewed logs” does not prove a case was thoroughly reviewed.
 
-## 2. Phân biệt phê duyệt, rà soát và điều tra
+## 2. Distinguishing approval, review, and investigation
 
-Ba hoạt động này liên quan nhưng không thay thế nhau.
+These three activities are related but do not substitute for one another.
 
-| Hoạt động | Câu hỏi chính | Thời điểm điển hình | Giới hạn |
+| Activity | Primary question | Typical timing | Limits |
 |---|---|---|---|
-| Phê duyệt hành động | Kế hoạch này có được phép thực hiện với bằng chứng và điều kiện hiện tại không? | Trước khi thực thi nếu chính sách yêu cầu | Không chứng minh hệ thống đã thực hiện đúng kế hoạch |
-| Rà soát hành động | Điều thực sự xảy ra có đúng đối tượng, phạm vi và điều kiện đã được cho phép không? | Trong hoặc sau quá trình xử lý | Không tự chứng minh danh tính người yêu cầu nếu thiếu bằng chứng gốc |
-| Điều tra sự cố | Có xâm nhập hoặc lạm dụng không, phạm vi ảnh hưởng là gì và cần xử lý thế nào? | Khi có dấu hiệu hoặc kết luận cần chuyển điều tra | Cần thẩm quyền và phương pháp điều tra phù hợp |
+| Action approval | Is this plan permitted to execute given current evidence and conditions? | Before execution if policy requires | Does not prove the system executed the plan accurately |
+| Action review | Did what actually happen match the authorized target, scope, and conditions? | During or after processing | Does not itself prove the requester's identity if original evidence is missing |
+| Incident investigation | Was there intrusion or abuse, what is the blast radius, and how must it be remediated? | When indicators or findings require escalation | Requires appropriate investigative authority and methodology |
 
-Phê duyệt trước không làm mất nhu cầu rà soát sau. Một kế hoạch đúng vẫn có thể bị thực thi sai vì lỗi chọn tài khoản đích, thay đổi dữ liệu giữa hai thời điểm, quyền được cấp quá rộng hoặc sai sót trong tích hợp với hệ thống xác thực.
+Prior approval does not eliminate the need for post-action review. A valid plan can still be executed incorrectly due to selecting the wrong target account, data changing between two points in time, overly broad granted permissions, or integration flaws with the authentication system.
 
-Ngược lại, việc một hành động đã được rà soát sau khi xảy ra không làm nó trở thành hợp lệ từ trước. Nếu chính sách bắt buộc phê duyệt trước mà hành động đã thực hiện khi chưa có phê duyệt, kết luận cần ghi nhận đúng sai lệch đó. Không tạo một phê duyệt lùi thời gian để che khoảng trống.
+Conversely, an action being reviewed after occurrence does not retroactively make it valid beforehand. If policy required prior approval and the action executed without approval, the conclusion must accurately record that discrepancy. Do not fabricate a backdated approval to cover the gap.
 
-Một cảnh báo bất thường cũng chưa đủ để kết luận quản trị viên có hành vi gian lận. Rà soát cần phân biệt hành động được cho phép, lỗi thao tác, lỗi kiểm soát kỹ thuật, thiếu bằng chứng và dấu hiệu cần điều tra.
+An anomaly alert alone is also insufficient to conclude an administrator committed fraud. Review must distinguish authorized actions, operator mistakes, technical control defects, missing evidence, and indicators requiring investigation.
 
-## 3. Xác định đơn vị rà soát và người chịu trách nhiệm
+## 3. Defining the unit of review and accountable owners
 
-### 3.1. Rà soát theo hồ sơ, nhưng không bỏ qua từng lần thực thi
+### 3.1. Review by case, without overlooking individual executions
 
-Hồ sơ khôi phục là điểm tập hợp thông tin thuận tiện: tài khoản đích, lý do, bằng chứng, kế hoạch, phê duyệt và kết quả. Tuy nhiên, một hồ sơ có thể có nhiều lần thử, hành động lặp lại hoặc thay đổi kế hoạch.
+A recovery case is a convenient aggregation point: target account, reason, evidence, plan, approvals, and outcomes. However, a single case may involve multiple attempts, repeated actions, or plan revisions.
 
-Vì vậy, người rà soát cần nhìn được cả chuỗi hồ sơ và từng lần thực thi. Ví dụ, ba lần gọi API cấp token không nhất thiết là ba lần cấp thành công; nhưng cũng không thể mặc định rằng chúng chỉ là một lần vì giao diện hiển thị cùng một yêu cầu.
+Therefore, reviewers need visibility into both the case timeline and each individual execution. For example, three API calls to issue a token do not necessarily mean three successful issuances; nor can one assume they represent a single issuance simply because the UI displays one request.
 
-Mỗi lần thực thi nên có định danh ổn định để liên kết với lần thử lại và kết quả thực tế. Nếu một lần thử hết thời gian chờ, cần xác minh tại bên thực thi thay vì tự suy ra rằng thay đổi chưa xảy ra.
+Each execution should have a stable identifier linking retries and actual outcomes. If an attempt times out, verify at the executor rather than assuming the mutation did not occur.
 
-### 3.2. Tách người thực hiện và người kết luận khi cần độc lập
+### 3.2. Separating the actor from the reviewer when independence is needed
 
-Người vận hành có thể bổ sung diễn giải hoặc tài liệu cho hồ sơ của mình. Với hành động cần rà soát độc lập, người đó không nên tự đưa ra kết luận cuối cùng rằng thao tác của chính mình là phù hợp.
+An operator can add explanations or documentation to their own case. For actions requiring independent review, that person should not issue the final conclusion that their own operation was appropriate.
 
-Người rà soát cần đủ quyền để xem các bằng chứng liên quan nhưng không nhất thiết cần quyền đổi credential hay tạo phiên cho tài khoản đích. Quyền đọc hồ sơ rà soát và quyền thực thi khôi phục là các quyền riêng.
+Reviewers need sufficient permissions to view relevant evidence, but do not necessarily need permissions to alter credentials or create sessions for the target account. Review-reading permissions and recovery-execution permissions are separate rights.
 
-Nếu người rà soát có xung đột lợi ích, đã trực tiếp tham gia hành động hoặc thiếu phạm vi quản lý đối với tenant liên quan, hồ sơ cần được phân công lại theo chính sách. Có thêm một chữ ký không tự tạo ra tính độc lập nếu cả hai tài khoản đều do cùng một người kiểm soát.
+If a reviewer has a conflict of interest, directly participated in the action, or lacks management scope over the relevant tenant, the case must be reassigned per policy. Adding another signature does not create independence if both accounts are controlled by the same person.
 
-### 3.3. Chỉ định người xử lý phát hiện
+### 3.3. Assigning owners to findings
 
-Mỗi phát hiện cần có người chịu trách nhiệm, mức ưu tiên, việc cần làm và điều kiện xác minh kết thúc. Không nên đóng rà soát chỉ vì đã gửi một thông báo cho nhóm khác mà chưa xác định ai tiếp nhận và kết quả cần đạt.
+Each finding needs an accountable owner, priority level, required remediation, and closure verification criteria. Do not close a review simply because a notification was sent to another team without identifying who accepted ownership and what outcome must be reached.
 
-## 4. Nguồn dữ liệu để tái dựng hành động
+## 4. Data sources for reconstructing actions
 
-Rà soát đáng tin cậy cần đối chiếu nhiều lớp dữ liệu, không chỉ dựa vào ghi chú tự do của người thực hiện.
+Reliable review requires cross-checking multiple data layers rather than relying solely on the operator's free-form notes.
 
-| Nguồn | Điều có thể xác nhận | Điều không được tự suy ra |
+| Source | What can be verified | What must not be inferred automatically |
 |---|---|---|
-| Hồ sơ yêu cầu | Tài khoản đích, lý do đã khai báo, diễn biến xử lý | Người yêu cầu chắc chắn là chủ tài khoản |
-| Kết quả kiểm tra bằng chứng | Bằng chứng nào đã được đánh giá theo chính sách nào | Bằng chứng còn hiệu lực mãi hoặc đủ cho mọi hành động khác |
-| Kế hoạch và phê duyệt | Những hành động cụ thể đã được cho phép, phiên bản và thời hạn | Mọi thay đổi thực tế đều nằm trong phê duyệt |
-| Sự kiện quyết định chính sách | Người thực hiện được đánh giá quyền như thế nào tại thời điểm kiểm tra | Hành động chắc chắn đã xảy ra thành công |
-| Nhật ký của dịch vụ thực thi | Lệnh được nhận, trạng thái xử lý, lỗi và định danh thao tác | Trạng thái ở mọi hệ thống phụ thuộc đã đồng bộ hoàn toàn |
-| Trạng thái hoặc lịch sử phía quản lý credential | Yếu tố nào bị vô hiệu, yếu tố nào được đăng ký, phiên nào bị thu hồi | Ai là người đang giữ yếu tố mới nếu không có bằng chứng liên kết |
-| Sự kiện sử dụng khả năng khôi phục | Token hoặc quyền giới hạn đã được tiêu thụ cho bước nào | Người sử dụng chắc chắn hợp lệ chỉ vì token đúng |
-| Kết quả gửi thông báo | Thông báo được tạo, gửi hoặc được nhà cung cấp chấp nhận | Chủ tài khoản đã đọc, hiểu hoặc đồng ý với thay đổi |
+| Request case | Target account, stated reason, processing timeline | That the requester is definitely the account owner |
+| Evidence check outcomes | Which evidence was evaluated under which policy | That evidence stays valid forever or suffices for other actions |
+| Plan and approvals | Which specific actions were permitted, version, and expiration | That every actual change stayed within approval |
+| Policy decision events | How the operator's permissions were evaluated at check time | That the action definitely succeeded |
+| Execution service logs | Command received, processing status, errors, and operation IDs | That state across all dependent systems synchronized fully |
+| Credential management state or history | Which factors were invalidated, enrolled, and which sessions revoked | Who currently holds the new factor without binding evidence |
+| Recovery capability usage events | For which step the token or restricted grant was consumed | That the user is legitimate solely because the token matched |
+| Notification delivery outcomes | Notice was generated, sent, or accepted by provider | That the account owner read, understood, or consented to the change |
 
-Các nguồn phải được liên kết bằng định danh hồ sơ, tài khoản ổn định, tenant, kế hoạch và lần thực thi. Không chỉ ghép bằng tên hiển thị hoặc địa chỉ email vì các giá trị này có thể thay đổi hoặc trùng nhau trong những phạm vi khác nhau.
+Sources must be correlated using case identifiers, stable account identifiers, tenants, plans, and executions. Do not join solely on display names or email addresses because those values can change or collide across scopes.
 
-Khi tài khoản ứng dụng dùng danh tính từ nhà cung cấp bên ngoài, nhật ký cục bộ có thể chỉ ghi việc gọi API của bên đó. Nếu không có kết quả xác nhận tương ứng, cần ghi rõ giới hạn quan sát thay vì kết luận credential bên ngoài đã đổi đúng.
+When an application account uses an identity from an external provider, local logs may only record calling that provider's API. Without corresponding confirmation results, explicitly document the observation boundary rather than concluding the external credential changed properly.
 
-## 5. Sự kiện kiểm toán cần mô tả điều gì?
+## 5. What should audit events describe?
 
-Một sự kiện hành động nên phân biệt người khởi xướng, người phê duyệt, dịch vụ thực thi và chủ thể hiệu lực. Nếu dịch vụ chạy bằng tài khoản kỹ thuật, chỉ ghi tên dịch vụ sẽ làm mất dấu người quản trị đã yêu cầu hành động.
+An action event should distinguish the initiator, approvers, execution service, and effective subject. If a service runs under a technical account, logging only the service name loses track of the administrator who requested the action.
 
-Ví dụ sự kiện tối giản:
+Minimal event example:
 
 ```json
 {
@@ -95,192 +95,192 @@ Ví dụ sự kiện tối giản:
 }
 ```
 
-Ví dụ này không chứa token, mật khẩu, mã OTP, khóa riêng hoặc bản sao giấy tờ định danh. Các định danh vẫn là dữ liệu cần được bảo vệ theo chính sách truy cập và lưu giữ phù hợp.
+This example contains no tokens, passwords, OTP codes, private keys, or identity document copies. Identifiers still remain data requiring protection under appropriate access and retention policies.
 
-`occurredAt` thể hiện thời điểm được nguồn sự kiện báo cáo; `recordedAt` thể hiện thời điểm hệ thống ghi nhận. Sự chậm trễ truyền tải hoặc sai lệch đồng hồ có thể khiến thứ tự nhận khác thứ tự nghiệp vụ. Khi cần quyết định một phê duyệt có tồn tại trước thực thi hay không, nên đối chiếu thêm phiên bản trạng thái và lịch sử có thẩm quyền, không chỉ sắp xếp theo một cột thời gian.
+`occurredAt` reflects the timestamp reported by the event source; `recordedAt` reflects when the system recorded it. Delivery delays or clock skew can make receipt order differ from business order. When determining whether an approval existed prior to execution, also cross-check state versions and authoritative history rather than sorting by a single timestamp column alone.
 
-Kết quả cần đủ cụ thể để phân biệt đã yêu cầu, đang xử lý, thành công được xác nhận, thất bại và chưa biết kết quả. Không gom mọi phản hồi không lỗi của giao diện thành “đã khôi phục thành công”.
+Outcomes must be specific enough to distinguish requested, in progress, confirmed success, failed, and unknown outcome. Do not lump every non-error UI response into “recovered successfully.”
 
-## 6. Đối chiếu hành động với phạm vi đã được phép
+## 6. Reconciling actions against authorized scope
 
-Người rà soát cần kiểm tra sự khớp nhau của đối tượng, hành động và điều kiện, thay vì chỉ tìm một bản phê duyệt có cùng số hồ sơ.
+Reviewers need to verify alignment of targets, actions, and conditions, rather than merely finding an approval record carrying the same case number.
 
-### 6.1. Đúng người thực hiện và miền quản lý
+### 6.1. Correct operator and management domain
 
-Xác định người khởi xướng có quyền đối với tài khoản đích tại thời điểm hành động hay không. Một quản trị viên hiện đã có quyền không chứng minh họ đã có quyền lúc thực hiện. Tương tự, việc quyền đã bị thu hồi sau đó không tự chứng minh hành động trước đó là trái phép.
+Determine whether the initiator held permission for the target account at the time of the action. An administrator holding permissions today does not prove they held permissions at execution time. Likewise, later permission revocation does not by itself prove an earlier action was unauthorized.
 
-Trong hệ thống nhiều tenant, phải đối chiếu miền có thẩm quyền quản lý credential. Quyền quản lý thành viên của tenant A không mặc nhiên cho phép thay đổi một danh tính toàn cục đang dùng ở cả tenant A và tenant B.
+In multi-tenant systems, reconcile the domain holding authority over credentials. Tenant A membership management permissions do not implicitly allow modifying a global identity used across both tenant A and tenant B.
 
-### 6.2. Đúng tài khoản, yếu tố và hành động
+### 6.2. Correct account, factor, and action
 
-Nếu kế hoạch duyệt vô hiệu `factor-19`, kết quả vô hiệu `factor-20` là sai lệch ngay cả khi cả hai cùng thuộc một tài khoản. Nếu phê duyệt chỉ cho phép đăng ký lại MFA, việc đổi email khôi phục là một hành động khác cần được đánh giá riêng.
+If the approved plan invalidated `factor-19`, invalidating `factor-20` is a discrepancy even if both belong to the same account. If approval only permitted MFA re-enrollment, changing the recovery email is a separate action requiring separate evaluation.
 
-Phải xem cả hành động phụ do hệ thống tự kích hoạt. Một nút hỗ trợ có thể gọi nhiều dịch vụ, làm thay đổi credential, phiên và kênh liên hệ. Phạm vi rà soát nên bao gồm các tác động thực tế đó, không chỉ nhãn trên nút.
+Inspect secondary actions automatically triggered by the system as well. One support button may call multiple services, modifying credentials, sessions, and contact channels. Review scope should cover those actual effects, not just the button label.
 
-### 6.3. Đúng bằng chứng và phê duyệt
+### 6.3. Correct evidence and approvals
 
-Kiểm tra bằng chứng được chấp nhận cho đúng chủ thể, đúng loại yêu cầu và đúng phiên bản kế hoạch. Một bằng chứng đã được dùng để mở hồ sơ chưa chắc đủ để thay đổi kênh khôi phục hoặc tác động tài khoản đặc quyền.
+Verify that accepted evidence applied to the exact subject, request type, and plan version. Evidence used to open a case may not be sufficient to change recovery channels or affect privileged accounts.
 
-Khi cần phê duyệt độc lập, đối chiếu người duyệt, phạm vi phê duyệt, thời hạn và phiên bản kế hoạch. Phê duyệt đã hết hạn hoặc được cấp cho kế hoạch cũ không nên được coi là cho phép mọi thay đổi sau đó.
+When independent approval is required, reconcile the approver, approval scope, expiration, and plan version. Expired approvals or approvals granted for an older plan must not be treated as authorizing subsequent changes.
 
-### 6.4. Đúng điều kiện thực thi
+### 6.4. Correct execution conditions
 
-Xác nhận các điều kiện bắt buộc như xác thực lại quản trị viên, trạng thái hồ sơ, giới hạn rủi ro hoặc thời gian chờ đã được đánh giá đúng lúc. Nếu tài khoản được nâng thành tài khoản đặc quyền sau khi duyệt nhưng trước khi thực thi, hệ thống cần áp dụng chính sách hiện hành tương ứng.
+Confirm that mandatory conditions such as administrator re-authentication, case status, risk limits, or waiting periods were evaluated at the proper time. If the account was elevated to a privileged account after approval but prior to execution, the system needed to apply the corresponding current policy.
 
-Một kết quả “policy allow” đơn lẻ chưa đủ nếu hành động thực tế dùng đối tượng hoặc tham số khác với đối tượng đã được kiểm tra. Dữ liệu kiểm toán phải cho phép nối quyết định chính sách với đúng lần thực thi.
+A single “policy allow” result is insufficient if the actual action used a target or parameters different from what was checked. Audit data must allow linking policy decisions to the exact execution.
 
-## 7. Rà soát kết quả khôi phục và quyền truy cập còn lại
+## 7. Reviewing recovery outcomes and remaining access
 
-Một hành động đúng quy trình vẫn có thể để lại trạng thái cần xử lý. Vì vậy, cần xem kết quả sau can thiệp, đặc biệt với credential và phiên.
+A compliant action can still leave states requiring remediation. Therefore, post-intervention outcomes must be inspected, especially for credentials and sessions.
 
-Các câu hỏi chính gồm:
+Key questions include:
 
-- Yếu tố bị mất đã thực sự bị vô hiệu ở nơi có thẩm quyền chưa?
-- Khả năng khôi phục được cấp có đúng tài khoản, mục đích, thời hạn và tính dùng một lần không?
-- Có thêm một đường đăng nhập cục bộ để vượt qua nhà cung cấp danh tính bên ngoài không?
-- Yếu tố mới được đăng ký có gắn với bước khôi phục hợp lệ không?
-- Phiên hoặc refresh token thuộc phạm vi cần thu hồi đã bị xử lý đến đâu?
-- Phiên khôi phục có bị sử dụng để truy cập dữ liệu hoặc đổi quyền ngoài mục đích không?
-- Thông báo bắt buộc có được gửi theo đúng chính sách và có lỗi cần xử lý không?
+- Was the lost factor actually invalidated at the authoritative store?
+- Did the issued recovery capability match the exact account, purpose, expiration, and single-use constraint?
+- Was a local sign-in path added that bypasses an external identity provider?
+- Was the newly enrolled factor bound to a valid recovery step?
+- To what extent were sessions or refresh tokens within revocation scope actually processed?
+- Was the recovery session used to access data or alter permissions beyond its purpose?
+- Were mandatory notifications sent per policy, and are there errors requiring handling?
 
-Không cần sao chép bí mật khôi phục vào hệ thống rà soát để trả lời những câu hỏi này. Có thể dùng định danh token hoặc grant, thông tin mục đích, thời điểm phát hành, hết hạn, tiêu thụ và kết quả xử lý.
+Recovery secrets do not need to be copied into the review system to answer these questions. Token or grant identifiers, purpose details, issuance timestamps, expirations, consumption, and processing outcomes can be used.
 
-Trong hệ thống phân tán, thu hồi có thể mất thời gian lan truyền. Kết luận cần phản ánh khả năng thực tế: đã ghi nhận yêu cầu thu hồi, đã xác nhận tại nguồn có thẩm quyền hoặc còn phần chưa đối chiếu được. Không ghi “mọi phiên đã bị chặn” khi chỉ mới gửi một lệnh thu hồi.
+In distributed systems, revocation may take time to propagate. Conclusions should reflect actual visibility: revocation request recorded, confirmed at the authoritative source, or parts still unreconciled. Do not record “all sessions blocked” when only a revocation command was dispatched.
 
-Trạng thái hiện tại chỉ cho biết điều đang tồn tại. Nếu một yếu tố đã được thêm rồi xóa trước lúc rà soát, ảnh chụp hiện tại có thể không cho thấy khoảng thời gian yếu tố đó từng có hiệu lực. Muốn đánh giá giai đoạn đó phải dùng lịch sử sự kiện phù hợp.
+Current state shows only what exists right now. If a factor was added and later deleted before the review, a current snapshot might not show the window during which that factor was active. Evaluating that period requires appropriate event history.
 
-## 8. Thiếu log là một kết quả cần xử lý
+## 8. Missing logs are a finding to handle
 
-Không tìm thấy sự kiện thực thi có thể có nhiều nguyên nhân: thao tác chưa xảy ra, log chưa đến, dịch vụ mất kết nối, dữ liệu bị xóa hoặc đường thực thi không phát log. Không nên chọn một cách giải thích thuận tiện rồi đóng hồ sơ.
+Not finding an execution event can have several causes: the operation never ran, logs have not arrived, a service lost connectivity, data was deleted, or an execution path emitted no logs. Do not pick a convenient explanation and close the case.
 
-Cần phân biệt ít nhất các tình huống:
+At least the following situations must be distinguished:
 
-| Tình huống quan sát | Kết luận phù hợp tại thời điểm rà soát | Việc tiếp theo |
+| Observed situation | Appropriate conclusion at review time | Next step |
 |---|---|---|
-| Có yêu cầu nhưng chưa có kết quả, vẫn trong khoảng chờ hợp lệ | Đang chờ đối chiếu | Theo dõi đến hạn và hỏi nguồn thực thi |
-| Hết hạn đối chiếu nhưng không có bằng chứng đủ | Chưa xác định được kết quả | Mở phát hiện thiếu dấu vết, xác minh trạng thái tại nguồn |
-| Nguồn quản lý credential xác nhận thay đổi nhưng thiếu sự kiện kiểm toán bắt buộc | Đã có thay đổi và có sai lệch kiểm soát kiểm toán | Đánh giá tác động, phục hồi khả năng quan sát và chuyển xử lý phù hợp |
-| Sự kiện nói thành công nhưng trạng thái nguồn mâu thuẫn | Dữ liệu chưa nhất quán | Đối chiếu phiên bản, độ trễ, lịch sử và lỗi tích hợp |
+| Request exists without outcome, still within valid wait window | Pending reconciliation | Monitor until deadline and query the execution source |
+| Reconciliation window expired without sufficient evidence | Outcome undetermined | Open missing-trail finding, verify state at source |
+| Credential authority confirms change but mandatory audit event is missing | Change occurred with audit-control discrepancy | Assess impact, restore observability, and escalate appropriately |
+| Event claims success while source state contradicts it | Inconsistent data | Reconcile versions, latency, history, and integration errors |
 
-Về thiết kế, có thể dùng cơ chế ghi bền vững ý định thực thi cùng thay đổi trạng thái nội bộ, sau đó chuyển sự kiện qua outbox. Tuy nhiên, giao dịch cục bộ không tự làm cho lời gọi sang nhà cung cấp danh tính bên ngoài trở thành một giao dịch nguyên tử. Vẫn cần định danh thao tác, xử lý lặp và đối chiếu kết quả bên ngoài.
+By design, durable recording of execution intent alongside internal state transitions can be paired with emitting events via an outbox. However, a local transaction does not automatically make calls to an external identity provider atomic. Operation identifiers, duplicate handling, and reconciliation of external outcomes are still needed.
 
-Rà soát chỉ có thể dựa trên dữ liệu còn tồn tại và có thể tin cậy ở mức nào đó. Log được bảo vệ khỏi sửa đổi giúp tăng độ tin cậy, nhưng không chứng minh rằng mọi hành động đều đã được ghi hoặc nội dung ban đầu luôn đúng.
+Review can only rely on data that still exists and is trustworthy to some degree. Tamper-resistant logs increase confidence, but they do not prove every action was logged or that initial contents were always accurate.
 
-## 9. Tín hiệu bất thường và cách diễn giải
+## 9. Anomaly signals and how to interpret them
 
-Một số mẫu hành vi đáng được ưu tiên xem xét:
+Certain behavioral patterns warrant prioritized examination:
 
-- Một người vận hành khôi phục nhiều tài khoản trong thời gian ngắn, nhất là nhiều tài khoản đặc quyền.
-- Cùng một người yêu cầu xuất hiện trong nhiều hồ sơ với tài khoản đích khác nhau.
-- Đổi kênh liên hệ rồi ngay sau đó cấp khả năng khôi phục tới chính kênh mới.
-- Hành động nằm ngoài tenant thường được người vận hành quản lý.
-- Cặp người đề xuất và phê duyệt lặp lại nhiều bất thường hoặc tự duyệt qua các tài khoản khác nhau.
-- Token khôi phục được tiêu thụ nhiều lần, sai mục đích hoặc có nhiều grant còn hoạt động ngoài kế hoạch.
-- Sử dụng quyền khẩn cấp nhưng không có sự kiện kích hoạt và diễn giải tương ứng.
+- An operator recovering many accounts in a short period, especially multiple privileged accounts.
+- The same requester appearing across multiple cases with different target accounts.
+- Changing a contact channel and immediately issuing a recovery capability to that new channel.
+- Actions falling outside the tenants normally managed by the operator.
+- Proposer and approver pairs repeating unusually often or self-approving across different accounts.
+- Recovery tokens consumed multiple times, used off-purpose, or multiple grants remaining active outside the plan.
+- Using emergency permissions without corresponding trigger events and explanations.
 
-Các tín hiệu này giúp sắp xếp ưu tiên, không phải bản án tự động. Khối lượng lớn có thể xuất phát từ một sự cố diện rộng; hoạt động ngoài giờ có thể phù hợp với ca trực. Người rà soát cần xem bối cảnh và đối chiếu bằng chứng.
+These signals help prioritize rather than serving as automatic verdicts. High volume may stem from a widespread outage; off-hours activity may align with shifts. Reviewers must inspect context and cross-check evidence.
 
-Ngược lại, không có tín hiệu bất thường cũng không chứng minh hồ sơ hợp lệ. Một hành động duy nhất vào giờ làm việc vẫn có thể gây chiếm tài khoản nếu sai tài khoản đích hoặc bỏ qua bằng chứng.
+Conversely, the absence of anomaly signals does not prove a case is valid. A single operation during business hours can still cause account takeover if applied to the wrong target account or without evidence.
 
-Ngưỡng phát hiện nên gắn với quy mô, loại tài khoản và đặc điểm vận hành. Không có một con số cố định phù hợp cho mọi tổ chức. Cần theo dõi cảnh báo sai, các trường hợp bị bỏ sót đã được phát hiện và khả năng người vận hành thay đổi hành vi để né quy tắc đơn giản.
+Detection thresholds should reflect scale, account types, and operational characteristics. There is no single fixed number suitable for every organization. Track false alerts, discovered misses, and the possibility of operators shifting behavior to evade naive rules.
 
-## 10. Phân loại kết quả và quản lý phát hiện
+## 10. Classifying outcomes and managing findings
 
-Một mô hình kết quả có thể tách việc đánh giá hành động khỏi tiến độ xử lý phát hiện.
+An outcome model can separate evaluating the action from tracking remediation progress on findings.
 
-### 10.1. Kết luận đối với hành động
+### 10.1. Action conclusions
 
-| Kết luận | Ý nghĩa |
+| Conclusion | Meaning |
 |---|---|
-| Phù hợp với bằng chứng đã đối chiếu | Đủ dữ liệu cần thiết và không tìm thấy sai lệch trong phạm vi rà soát đã nêu |
-| Có sai lệch được xác nhận | Đã xác định một điều kiện, phạm vi hoặc kết quả không đúng yêu cầu |
-| Chưa đủ dữ liệu để kết luận | Thiếu hoặc mâu thuẫn bằng chứng khiến chưa thể xác nhận |
-| Cần chuyển điều tra | Có dấu hiệu cần xử lý theo quy trình điều tra hoặc ứng phó sự cố |
+| Consistent with reconciled evidence | Sufficient data and no discrepancies found within stated review scope |
+| Confirmed discrepancy | A condition, scope, or outcome was identified as non-compliant |
+| Insufficient data to conclude | Missing or conflicting evidence prevents confirmation |
+| Requires investigation escalation | Indicators warrant handling under investigation or incident response workflows |
 
-“Phù hợp” phải kèm phạm vi và thời điểm đánh giá. Nó không có nghĩa là người rà soát bảo đảm mọi rủi ro đã biến mất hoặc mọi hành động trong tương lai đều an toàn.
+“Consistent” must be accompanied by the scope and timestamp of evaluation. It does not mean the reviewer guarantees all risks have vanished or all future actions are safe.
 
-Ngoại lệ được phép cần có căn cứ về người cho phép, điều kiện, thời hạn và biện pháp bù. Một giải thích hợp lý sau sự kiện không tự biến một hành động trái chính sách thành ngoại lệ đã được cho phép.
+Permitted exceptions require documentation of who authorized them, conditions, expiration, and compensating controls. A plausible post-incident explanation does not turn a policy-violating action into a pre-authorized exception.
 
-### 10.2. Tiến độ xử lý phát hiện
+### 10.2. Finding remediation progress
 
-Một phát hiện có thể đi qua các trạng thái: mới ghi nhận, đã tiếp nhận, đang khắc phục, chờ xác minh và đã đóng. Kết luận “có sai lệch” vẫn được lưu ngay cả khi biện pháp khắc phục sau đó đã hoàn tất.
+A finding may move through states: newly recorded, acknowledged, remediating, pending verification, and closed. The “confirmed discrepancy” conclusion remains preserved even after subsequent remediation finishes.
 
-Không nên đổi lịch sử thành “không có vấn đề” chỉ vì đã sửa lỗi. Việc giữ nguyên kết luận ban đầu giúp phân tích nguyên nhân, nhận diện tái diễn và đánh giá hiệu quả kiểm soát.
+Do not rewrite history to “no issues” simply because a bug was fixed. Preserving the initial conclusion enables root-cause analysis, recurrence detection, and control effectiveness evaluation.
 
-## 11. Khắc phục theo tác động, không theo cảm tính
+## 11. Remediating by impact, not by impulse
 
-Khi phát hiện sai lệch, bước đầu là xác định rủi ro hiện tại và thẩm quyền xử lý. Người rà soát có thể đề xuất hoặc chuyển yêu cầu; quyền đọc hồ sơ không tự cho phép họ thay đổi tài khoản.
+When a discrepancy is discovered, the first step is determining current risk and remediation authority. Reviewers can propose or route requests; case-reading permission does not itself authorize modifying accounts.
 
-Ví dụ các hướng xử lý:
+Examples of remediation directions:
 
-| Phát hiện | Hành động cần cân nhắc theo chính sách |
+| Finding | Action to consider per policy |
 |---|---|
-| Grant khôi phục cấp sai người nhận và còn hiệu lực | Vô hiệu grant, xác minh đã bị tiêu thụ chưa, đánh giá thay đổi phát sinh |
-| Yếu tố mới được thêm ngoài kế hoạch | Kiểm tra nguồn gốc, giới hạn hoặc vô hiệu khi có thẩm quyền, xác minh lại chủ thể |
-| Phiên thuộc phạm vi bắt buộc thu hồi vẫn hoạt động | Thực hiện thu hồi còn thiếu và xác minh mức hiệu lực thực tế |
-| Có thay đổi credential nhưng thiếu log bắt buộc | Bảo toàn dữ liệu còn lại, đối chiếu nguồn và xử lý lỗi ghi nhận |
-| Quản trị viên vượt tenant hoặc tự duyệt trái quy định | Chuyển điều tra và xem xét giới hạn quyền vận hành theo thẩm quyền |
+| Recovery grant issued to wrong recipient and still valid | Revoke grant, verify whether consumed, assess resulting changes |
+| New factor added outside plan | Check provenance, restrict or invalidate when authorized, re-verify subject |
+| Sessions within mandatory revocation scope still active | Execute missing revocation and verify actual effective coverage |
+| Credential mutation occurred without mandatory logs | Preserve remaining data, reconcile sources, and fix logging defects |
+| Administrator crossed tenants or self-approved improperly | Escalate to investigation and evaluate restricting operator privileges per authority |
 
-Không nên tự động khóa hàng loạt tài khoản chỉ vì xuất hiện một tín hiệu thống kê. Biện pháp hạn chế có thể gây gián đoạn lớn và cần tương xứng với chứng cứ, mức tác động và chính sách ứng phó.
+Do not automatically bulk-lock accounts solely because a statistical signal fired. Restrictive measures can cause major disruption and must be proportionate to evidence, impact, and response policy.
 
-Khắc phục credential thường không phải phép đảo ngược đơn giản. Nếu kẻ tấn công đã đọc dữ liệu hoặc tạo một đường truy cập khác, xóa yếu tố vừa thêm không xóa tác động đã xảy ra. Cần xem xét cả khoảng thời gian truy cập, phiên phát sinh và hành động liên quan.
+Credential remediation is rarely a simple undo. If an attacker already read data or created another access path, deleting the newly added factor does not erase prior impact. Access timeframes, spawned sessions, and related actions must also be examined.
 
-Không khôi phục một credential cũ đã bị coi là mất hoặc bị lộ chỉ để đưa tài khoản về trạng thái trước hành động sai. Một quy trình khôi phục mới có kiểm soát thường cần thiết hơn việc “undo” mù quáng.
+Do not restore an old credential already deemed lost or compromised solely to return the account to its pre-incident state. A new controlled recovery workflow is usually necessary rather than blindly “undoing.”
 
-## 12. Quy trình rà soát thực hành
+## 12. Practical review workflow
 
 ```mermaid
 flowchart TD
-    A[Chọn hồ sơ và xác định phạm vi rà soát] --> B[Thu thập kế hoạch, phê duyệt và các lần thực thi]
-    B --> C[Đối chiếu nguồn có thẩm quyền và lịch sử thay đổi]
-    C --> D{Đủ dữ liệu để đánh giá?}
-    D -->|Chưa đủ| E[Ghi khoảng trống, giao người xác minh và thời hạn]
+    A[Select case and define review scope] --> B[Gather plans, approvals, and executions]
+    B --> C[Reconcile authoritative sources and change history]
+    C --> D{Sufficient data to evaluate?}
+    D -->|Not yet| E[Log gap, assign verifier and deadline]
     E --> C
-    D -->|Đủ| F[So sánh hành động thực tế với điều kiện được phép]
-    F --> G{Có sai lệch hoặc dấu hiệu cần điều tra?}
-    G -->|Có| H[Mở phát hiện và chuyển xử lý theo thẩm quyền]
-    H --> I[Xác minh biện pháp đã đạt kết quả]
-    G -->|Không| J[Ghi kết luận cùng phạm vi và bằng chứng]
+    D -->|Sufficient| F[Compare actual actions with permitted conditions]
+    F --> G{Discrepancy or investigation indicator?}
+    G -->|Yes| H[Open finding and route to authoritative handler]
+    H --> I[Verify remediation achieved outcome]
+    G -->|No| J[Record conclusion with scope and evidence]
     I --> J
-    J --> K[Đóng lượt rà soát, giữ lịch sử và việc còn tồn đọng]
+    J --> K[Close review round, retain history and open items]
 ```
 
-Trong thực tế, một lượt rà soát có thể kết thúc với kết luận chưa đủ dữ liệu hoặc đã chuyển điều tra, trong khi phát hiện vẫn mở. Không cần giữ mọi hồ sơ ở cùng một trạng thái chung; điều quan trọng là các phần chưa giải quyết có người sở hữu và không bị biểu diễn thành đã đạt yêu cầu.
+In practice, a review round may conclude with insufficient data or investigation escalation while findings remain open. Not every case needs to be forced into one generic state; what matters is that unresolved items have owners and are not misrepresented as passing.
 
-Biên bản nên nêu tài khoản đích, các định danh thực thi đã xem, khoảng thời gian, nguồn bằng chứng, chính sách đối chiếu, kết luận, phần chưa xác minh và các phát hiện liên kết. Không sao chép toàn bộ dữ liệu nhạy cảm vào biên bản nếu chỉ cần tham chiếu tới kho bằng chứng được bảo vệ.
+The review record should state the target account, examined execution IDs, timeframe, evidence sources, referenced policy, conclusion, unverified portions, and linked findings. Do not copy full sensitive data into the review record when referencing a protected evidence store suffices.
 
-## 13. Ví dụ: vượt phạm vi khi hỗ trợ mất MFA
+## 13. Example: scope overrun during MFA loss support
 
-Minh mất điện thoại chứa MFA của tài khoản `identity-482` thuộc tenant A. Kế hoạch phiên bản 5 được phê duyệt cho hai việc: vô hiệu `factor-19` và cấp một grant chỉ cho phép đăng ký lại MFA. Kế hoạch không cho phép đổi email khôi phục.
+Minh lost the MFA phone for account `identity-482` in tenant A. Plan revision 5 was approved for two tasks: invalidate `factor-19` and issue a grant solely permitting MFA re-enrollment. The plan did not permit changing the recovery email.
 
-Khi rà soát, chuyên viên thấy ba nhóm sự kiện:
+During review, the specialist observes three groups of events:
 
-1. `factor-19` bị vô hiệu đúng tài khoản và đúng lần thực thi được duyệt.
-2. Grant đăng ký lại MFA được cấp, tiêu thụ một lần và dẫn tới việc thêm một yếu tố mới.
-3. Email khôi phục được đổi sau đó trong cùng hồ sơ nhưng không có kế hoạch mới hoặc căn cứ phê duyệt tương ứng.
+1. `factor-19` was invalidated on the exact account and approved execution.
+2. The MFA re-enrollment grant was issued, consumed once, and resulted in adding a new factor.
+3. The recovery email was changed afterward in the same case without a new plan or corresponding approval basis.
 
-Hai nhóm đầu phù hợp với tập hành động được duyệt không làm nhóm thứ ba trở nên hợp lệ. Người rà soát ghi một phát hiện riêng về thay kênh khôi phục ngoài phạm vi và kiểm tra kênh mới đã được sử dụng để phát hành thêm khả năng khôi phục hay chưa.
+The first two groups matching the approved action set do not make the third group valid. The reviewer opens a separate finding for an out-of-scope recovery channel change and checks whether the new channel was used to issue additional recovery capabilities.
 
-Giả sử sự kiện gửi thông báo về việc đổi email có trạng thái đã được nhà cung cấp chấp nhận. Điều đó không chứng minh Minh đã đọc hoặc chấp thuận thay đổi. Cũng không thể dùng việc người yêu cầu đọc đúng mã gửi tới email mới để chứng minh họ vốn sở hữu tài khoản.
+Suppose the notification event for the email change shows provider acceptance. That does not prove Minh read or approved the change. Nor can the requester reading back a code sent to the new email be used to prove they originally owned the account.
 
-Nếu người vận hành giải thích rằng Minh yêu cầu thêm qua điện thoại, lời giải thích được lưu làm thông tin bổ sung. Người rà soát vẫn phải đối chiếu chính sách đổi kênh, bằng chứng về chủ thể và thẩm quyền cho hành động đó. Không sửa kế hoạch cũ để làm nó có vẻ đã bao gồm yêu cầu từ đầu.
+If the operator explains that Minh additionally requested it by phone, that explanation is saved as supplementary context. The reviewer must still evaluate channel-change policy, subject evidence, and authority for that action. Do not edit the old plan to make it look as if it included the request from the start.
 
-Sau khi bên có thẩm quyền xử lý kênh mới và các grant liên quan, người xác minh kiểm tra kết quả thực tế rồi đóng phát hiện nếu đã đạt điều kiện. Lịch sử vẫn cho thấy hành động ngoài phạm vi từng xảy ra và đã được khắc phục như thế nào.
+Once the authoritative party handles the new channel and related grants, the verifier checks actual outcomes before closing the finding if conditions are met. History still shows that an out-of-scope action occurred and how it was remediated.
 
-## 14. Rà soát có chọn mẫu và theo dõi hiệu quả
+## 14. Sampling reviews and tracking effectiveness
 
-Một tổ chức có thể kết hợp rà soát bắt buộc cho hành động tác động cao, rà soát theo tín hiệu rủi ro và chọn mẫu các hồ sơ thông thường. Chính sách cần nêu rõ loại nào phải được kiểm tra toàn bộ và loại nào được chọn mẫu.
+An organization can combine mandatory reviews for high-impact actions, risk-signal-driven reviews, and sampling of routine cases. Policy must state which categories require full review and which are sampled.
 
-Chỉ xem các hồ sơ có cảnh báo sẽ bỏ qua sai lệch chưa có quy tắc phát hiện. Chỉ chọn các hồ sơ đã thành công cũng có thể bỏ qua những lần thử thất bại thể hiện hành vi dò quyền hoặc lạm dụng công cụ hỗ trợ.
+Reviewing only alerted cases misses discrepancies lacking detection rules. Sampling only succeeded cases can also miss failed attempts that reveal permission probing or support-tool abuse.
 
-Các chỉ số hữu ích gồm tỷ lệ hành động có đủ dấu vết bắt buộc, số phát hiện quá hạn, thời gian từ thực thi đến rà soát, tỷ lệ thiếu dữ liệu đối chiếu và số sai lệch tái diễn theo nguyên nhân. Khi báo cáo tỷ lệ, cần định nghĩa rõ mẫu số là hành động, hồ sơ hay lần thực thi và phạm vi nào đã được quan sát.
+Useful metrics include the percentage of actions with complete mandatory trails, overdue findings, time from execution to review, rate of missing reconciliation data, and recurring discrepancies by root cause. When reporting percentages, explicitly define whether the denominator is actions, cases, or executions, and which scope was observed.
 
-Không nên dùng số lượng hồ sơ đóng làm thước đo duy nhất. Nó có thể thúc đẩy kết luận vội khi dữ liệu còn thiếu. Một chương trình rà soát tốt tạo được phát hiện có thể xử lý, làm rõ giới hạn bằng chứng và giúp sửa các điểm yếu lặp lại trong quy trình.
+Do not use closed-case counts as the sole metric. That can incentivize hasty conclusions while data is missing. A strong review program produces actionable findings, clarifies evidence boundaries, and helps fix recurring weaknesses in the workflow.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key takeaways
 
-Rà soát hành động quản trị là đối chiếu điều thực sự xảy ra với điều đã được cho phép, dựa trên bằng chứng có thể liên kết và nguồn có thẩm quyền. Quyền của người thực hiện, bằng chứng về người yêu cầu, phê duyệt kế hoạch và kết quả thực thi phải được xem riêng rồi nối lại thành một chuỗi nhất quán.
+Administrator action review means reconciling what actually occurred against what was authorized, based on linkable evidence and authoritative sources. Operator permissions, requester evidence, plan approvals, and execution outcomes must be examined separately and then joined into a consistent chain.
 
-Thiếu dữ liệu cần được ghi thành khoảng trống phải xử lý; bất thường cần được xem trong bối cảnh; sai lệch đã xác nhận cần người chịu trách nhiệm và điều kiện xác minh khắc phục. Không yếu tố nào trong số đó nên bị thay thế bằng một ô đánh dấu “đã xem”.
+Missing data must be recorded as a gap to resolve; anomalies must be viewed in context; confirmed discrepancies need accountable owners and remediation verification criteria. None of those elements should be replaced by a “reviewed” checkbox.
 
-Đối với khôi phục tài khoản, kết luận còn phải xét credential mới, khả năng khôi phục dùng một lần và phiên còn hoạt động. Người dùng đăng nhập lại được là một kết quả chức năng; việc tài khoản đã trở về trạng thái kiểm soát phù hợp cần được chứng minh bằng các thay đổi và bằng chứng tương ứng.
+For account recovery, conclusions must also examine new credentials, single-use recovery capabilities, and active sessions. A user being able to sign back in is a functional outcome; proving the account returned to an appropriate state of control must be demonstrated by corresponding changes and evidence.

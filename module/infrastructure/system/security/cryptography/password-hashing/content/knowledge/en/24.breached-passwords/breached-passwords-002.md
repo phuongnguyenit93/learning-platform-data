@@ -1,199 +1,199 @@
-# Password denylist: chặn mật khẩu phổ biến, dễ đoán và đã bị lộ
+# Password denylist: blocking common, guessable, and breached passwords
 
-## 1. Password denylist là gì và tại sao cần nó?
+## 1. What is a password denylist and why is it needed?
 
-**Password denylist** (còn gọi là *password blocklist*) là tập mật khẩu hoặc mẫu bí mật **không được chấp nhận khi đặt mật khẩu mới**, vì chúng quá phổ biến, đã xuất hiện trong dữ liệu rò rỉ hoặc dễ dự đoán từ ngữ cảnh của người dùng/dịch vụ.
+A **password denylist** (also known as a *password blocklist*) is a set of passwords or secret patterns **disallowed when setting a new password**, because they are too common, have appeared in data breaches, or are easily guessed from user/service context.
 
-Ví dụ, một ứng dụng có thể từ chối các lựa chọn như `123456`, `password`, một mật khẩu từng được ghi nhận trong tập dữ liệu rò rỉ, hoặc chuỗi chứa tên dịch vụ cùng một năm dễ đoán. **Đây là ví dụ minh họa**, không phải một danh sách đầy đủ: một tập denylist thực tế cần nguồn dữ liệu được duy trì và quy tắc có thể kiểm thử.
+For example, an application may reject choices like `123456`, `password`, a password previously recorded in a breach dataset, or a string combining the service name with a predictable year. **These are illustrative examples**, not a complete list: a real-world denylist requires maintained data sources and testable rules.
 
-Mục tiêu của denylist khác với một thuật toán băm mật khẩu:
+A denylist serves a different goal from a password hashing algorithm:
 
-- **Denylist:** đánh giá **bí mật người dùng dự định chọn** có nên được chấp nhận hay không.
-- **Password KDF:** sau khi bí mật được chấp nhận, tạo *password verifier* khó thử đoán ngoại tuyến bằng Argon2id, bcrypt, scrypt hoặc PBKDF2, với salt và work factor phù hợp.
-- **Rate limit/MFA:** giảm nguy cơ dò đoán trực tuyến và sử dụng trái phép tài khoản sau khi có credential.
+- **Denylist:** evaluates whether the **secret a user intends to choose** should be accepted.
+- **Password KDF:** after a secret is accepted, derives a *password verifier* resistant to offline guessing via Argon2id, bcrypt, scrypt, or PBKDF2 with an appropriate salt and work factor.
+- **Rate limiting/MFA:** reduces the risk of online guessing and unauthorized account access after credentials exist.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, denylist là lớp bảo vệ **trước khi lưu mật khẩu** nhằm ngăn người dùng chọn bí mật mà attacker có thể thử ngay ở những vị trí đầu tiên của danh sách đoán.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, a denylist is a **pre-storage defense layer** aimed at stopping users from picking secrets that an attacker would try at the very top of a guessing list.
 
-> **Nguyên tắc chính:** Mật khẩu **có mặt trong denylist** phải được chọn lại khi tạo/đổi/đặt lại credential theo chính sách. Mật khẩu **không nằm trong danh sách** không tự nhiên trở thành mạnh; vẫn phải lưu bằng password KDF có salt/cost, dùng TLS và bảo vệ đăng nhập.
+> **Core principle:** A password **present on the denylist** must be replaced during credential creation/change/reset per policy. A password **absent from the list** does not automatically become strong; it must still be stored using a salted, cost-configured password KDF, transmitted over TLS, and protected at login.
 
-## 2. Mô hình đe dọa: tại sao cost cao vẫn chưa đủ?
+## 2. Threat model: why high cost alone is not enough
 
-Khi database chứa password hash bị lộ, kẻ tấn công có thể thử các mật khẩu ứng viên **ngoại tuyến**. Họ không cần gửi mỗi phép thử đến API đăng nhập, nên giới hạn tốc độ hoặc CAPTCHA của hệ thống không giới hạn hoạt động trên bản sao dữ liệu.
+When a database containing password hashes leaks, attackers can test candidate passwords **offline**. They do not have to send each guess to the login API, so system rate limits or CAPTCHAs do not throttle work against the stolen copy.
 
-Giả sử một tài khoản dùng mật khẩu nằm ở **vị trí đầu tiên** trong danh sách đoán. Dù Argon2id buộc attacker dùng nhiều CPU/RAM hơn SHA-256 cho mỗi phép thử, họ có thể chỉ cần **một lần thử** đối với tài khoản này.
+Suppose an account uses a password sitting at the **first position** of a guessing list. Even though Argon2id forces an attacker to spend much more CPU/RAM per guess than SHA-256, they may only need **one attempt** against that account.
 
 ~~~mermaid
 flowchart TD
-    A["Attacker có bản sao verifier và salt"] --> B["Thử mật khẩu phổ biến/bị lộ trước"]
-    B --> C["Tính đúng KDF với salt và cost của bản ghi"]
-    C --> D{"Có khớp?"}
-    D -->|"Có"| E["Mật khẩu có thể đã bị đoán ra"]
-    D -->|"Không"| F["Thử ứng viên tiếp theo"]
+    A["Attacker holds a copy of verifier and salt"] --> B["Tries common/breached passwords first"]
+    B --> C["Computes exact KDF with record's salt and cost"]
+    C --> D{"Match?"}
+    D -->|"Yes"| E["Password may have been guessed"]
+    D -->|"No"| F["Tries next candidate"]
     F --> C
 ~~~
 
-| Lớp bảo vệ | Giảm được rủi ro nào? | Không tự giải quyết được |
+| Defense layer | What risk does it reduce? | What it cannot solve alone |
 | --- | --- | --- |
-| **Denylist** | Ngăn lựa chọn mật khẩu được biết là phổ biến/bị lộ hoặc quá dễ dự đoán | Không chứng minh mật khẩu ngoài danh sách có entropy cao |
-| **Salt ngẫu nhiên riêng** | Làm cho cùng mật khẩu có thể cho hash khác giữa các bản ghi, hạn chế bảng tính trước dùng chung | Không ngăn attacker kiểm tra ứng viên với salt đã lộ |
-| **Argon2id/scrypt/bcrypt/PBKDF2** | Tăng chi phí mỗi phép thử mật khẩu ngoại tuyến | Mật khẩu phổ biến vẫn thường bị thử đầu tiên |
-| **MFA/passkey** | Giảm phụ thuộc vào một mật khẩu nếu bị đoán hoặc tái sử dụng | Không làm password hash yếu trở nên mạnh |
-| **Rate limit, giám sát** | Chống dò qua API trực tuyến và lạm dụng endpoint | Không hạn chế tốc độ thử trên database bị đánh cắp |
+| **Denylist** | Prevents selecting known common/breached or overly predictable passwords | Does not prove unlisted passwords have high entropy |
+| **Unique random salt** | Causes identical passwords to produce different hashes across records, thwarting shared precomputed tables | Does not prevent attackers from testing candidates against a leaked salt |
+| **Argon2id/scrypt/bcrypt/PBKDF2** | Increases the cost of each offline password guess | Common passwords are still tried first |
+| **MFA/passkey** | Reduces reliance on a single password if guessed or reused | Does not make weak password hashes strong |
+| **Rate limiting, monitoring** | Mitigates online API guessing and endpoint abuse | Does not throttle attempts against a stolen database |
 
-**Denylist và KDF bổ sung nhau.** Chỉ chạy denylist rồi lưu `SHA256(password)` vẫn sai vì một mật khẩu ngoài danh sách có thể bị đoán bằng công cụ thử nhanh. Chỉ tăng cost nhưng chấp nhận mọi mật khẩu đã lộ cũng không đạt mục tiêu phòng ngừa.
+**Denylists and KDFs complement each other.** Running a denylist and then storing `SHA256(password)` is still wrong because an unlisted password can be cracked with high-speed tools. Increasing KDF cost while accepting every breached password also fails the prevention goal.
 
-## 3. Denylist nên chứa những gì?
+## 3. What should a denylist contain?
 
-Một chính sách tốt không chỉ chứa vài chuỗi như `123456`; nó có thể kết hợp nhiều nguồn:
+A sound policy includes more than a handful of strings like `123456`; it can combine multiple sources:
 
-| Nguồn | Ví dụ loại dữ liệu | Lợi ích | Lưu ý |
+| Source | Example data types | Benefits | Notes |
 | --- | --- | --- | --- |
-| **Mật khẩu bị lộ** | Các giá trị từng xuất hiện trong tập dữ liệu credential bị xâm phạm | Chặn bí mật attacker thường đã đưa vào danh sách thử | Phải có nguồn hợp pháp, đáng tin, cập nhật và bảo vệ dữ liệu tải về |
-| **Mật khẩu phổ biến** | Các chuỗi người dùng hay chọn, biến thể bàn phím và số tăng dần | Chặn lựa chọn dễ đoán dù chưa có bằng chứng bị lộ | Cần dữ liệu đủ rộng, không chỉ top 10 |
-| **Từ ngữ theo ngữ cảnh dịch vụ** | Tên sản phẩm, miền dịch vụ, tên công ty và biến thể rõ ràng | Chặn mật khẩu liên hệ trực tiếp với nơi đăng nhập | Tránh cấm quá rộng làm mất UX |
-| **Thông tin gắn với người dùng** | Tên đăng nhập, email local-part, tên hiển thị nếu phù hợp | Chặn password gắn với identifier dễ biết | Không dùng thông tin nhạy cảm một cách tùy tiện hoặc log dữ liệu |
-| **Mẫu dễ đoán đã được nhận diện** | Chuỗi lặp, bàn phím tuần tự, biến thể thông dụng | Giảm một số bí mật yếu chưa nằm trong danh sách exact | Không giả định vài regex có thể thay thế một tập mật khẩu bị lộ |
+| **Breached passwords** | Values observed in compromised credential datasets | Blocks secrets attackers have typically already added to guessing lists | Must come from lawful, trustworthy sources, stay updated, and protect downloaded data |
+| **Common passwords** | Frequently chosen strings, keyboard walks, sequential digits | Blocks easily guessed choices even without breach evidence | Requires broad data, not just top 10 |
+| **Service-context terms** | Product name, service domain, company name, and obvious variants | Blocks passwords tied directly to the login target | Avoid overly broad bans that hurt UX |
+| **User-bound attributes** | Username, email local-part, display name if appropriate | Blocks passwords tied to easily known identifiers | Do not misuse sensitive info or log raw values |
+| **Recognized predictable patterns** | Repeated characters, sequential keyboards, common mutations | Reduces some weak secrets absent from exact lists | Do not assume a few regexes can replace a breached-password corpus |
 
-### Mật khẩu từng bị lộ và mật khẩu yếu có giống nhau không?
+### Are previously breached passwords and weak passwords the same?
 
-Không hoàn toàn:
+Not completely:
 
-- Một mật khẩu **đã bị lộ** có thể trông dài và phức tạp, nhưng attacker đã có nó trong tập thử. Nếu tái sử dụng mật khẩu ấy ở dịch vụ khác, credential stuffing có thể thành công.
-- Một mật khẩu **chưa có trong nguồn dữ liệu bị lộ** vẫn có thể yếu, vì đơn giản hoặc gắn với tên người dùng.
-- Một mật khẩu dài được sinh ngẫu nhiên có thể không khớp denylist; điều đó **không tự xác nhận** nó chưa từng bị lộ ở nguồn dữ liệu chưa thu thập được.
+- A **breached password** may look long and complex, yet attackers already have it in their guessing sets. If reused across services, credential stuffing can succeed.
+- A password **not in breached sources** can still be weak because it is simple or tied to the username.
+- A long, randomly generated password may not match a denylist; that **does not by itself confirm** it has never been breached in an uncollected source.
 
-Vì thế, cần xem denylist là **bằng chứng loại trừ những lựa chọn không nên dùng**, chứ không phải máy chấm điểm entropy toàn năng.
+Therefore, treat a denylist as **exclusion evidence against choices that should not be allowed**, not an omnipotent entropy grader.
 
-## 4. Kiểm tra denylist vào thời điểm nào?
+## 4. When should the denylist be checked?
 
-Thời điểm quan trọng nhất là **khi người dùng tạo mật khẩu mới**:
+The most critical moment is **when a user creates a new password**:
 
-1. Đăng ký tài khoản bằng mật khẩu.
-2. Đổi mật khẩu trong phiên đã xác thực.
-3. Đặt lại mật khẩu qua luồng khôi phục được ủy quyền.
-4. Tạo hoặc thay mật khẩu của credential phụ nếu sản phẩm hỗ trợ.
-5. Chuyển tài khoản từ cơ chế đăng nhập khác sang mật khẩu cục bộ theo chính sách.
+1. Account registration with a password.
+2. Password change within an authenticated session.
+3. Password reset through an authorized recovery flow.
+4. Creating or changing secondary credential passwords if supported by the product.
+5. Migrating an account from another login mechanism to a local password per policy.
 
-Tại các điểm này, ứng dụng có **plaintext của mật khẩu do chính người dùng vừa gửi qua TLS** để kiểm tra trước khi gọi KDF. Sau khi xử lý, không lưu plaintext hoặc đưa mật khẩu vào log/job.
+At these points, the application holds the **plaintext password just submitted by the user over TLS** to check before invoking the KDF. After processing, never store plaintext or pass the password into logs/background jobs.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng đề xuất mật khẩu mới qua TLS"] --> B["Kiểm tra giới hạn input và chính sách độ dài"]
-    B --> C["Denylist: phổ biến, bị lộ, từ ngữ theo ngữ cảnh"]
-    C --> D{"Được chấp nhận?"}
-    D -->|"Không"| E["Yêu cầu chọn mật khẩu mới; không tạo credential"]
-    D -->|"Có"| F["Password KDF có salt ngẫu nhiên và cost phù hợp"]
-    F --> G["Lưu verifier + thuật toán/tham số"]
-    G --> H["Cập nhật credential có điều kiện và xử lý phiên"]
+    A["User proposes new password over TLS"] --> B["Validate input bounds and length policy"]
+    B --> C["Denylist: common, breached, context terms"]
+    C --> D{"Accepted?"}
+    D -->|"No"| E["Ask for a new password; do not create credential"]
+    D -->|"Yes"| F["Password KDF with random salt and proper cost"]
+    F --> G["Store verifier + algorithm/parameters"]
+    G --> H["Conditionally update credential and handle sessions"]
 ~~~
 
-**Không kiểm tra denylist sau khi đã lưu mật khẩu mới rồi mới thông báo lỗi**, vì khi đó database có thể tạm chứa credential không được phép. Hãy xác định thứ tự xử lý cùng điều kiện transaction để không có trạng thái cập nhật dở dang.
+**Never check the denylist only after saving the new password and then raise an error**, as the database could temporarily hold a disallowed credential. Define processing order and transaction conditions so no half-updated state occurs.
 
-### Có nên tra denylist ở mỗi lần đăng nhập?
+### Should the denylist be checked on every login?
 
-Không nên thay phép **xác minh mật khẩu** bằng kiểm tra denylist hoặc kiểm tra denylist trước khi xác minh:
+Never replace **password verification** with a denylist check, nor run a denylist check before verification:
 
-- Khi đăng nhập, phải dùng **password verifier của tài khoản** với API thư viện; một mật khẩu bị denylist **không chứng minh** người nhập là chủ tài khoản.
-- Với hệ thống cũ, có thể kiểm tra mật khẩu vừa được **xác minh thành công** rồi yêu cầu người dùng **đổi mật khẩu** nếu nó nằm trong danh sách mới, theo một luồng có kiểm soát.
-- Không tự khóa tài khoản dựa trên chuỗi mật khẩu **do người lạ gửi sai**: attacker có thể chủ động gửi mật khẩu phổ biến để gây từ chối dịch vụ.
-- Nếu có bằng chứng mật khẩu tài khoản đã bị lộ, chính sách có thể yêu cầu reset và thu hồi phiên, độc lập với việc người dùng có đăng nhập hay không.
+- At login, verify against the **account's password verifier** via the library API; entering a denylisted password **does not prove** the caller owns the account.
+- For legacy systems, you may check a password immediately after it **verifies successfully** and require the user to **change their password** if it appears on an updated list, following a controlled flow.
+- Never lock an account based on a **wrong password sent by a stranger**: an attacker could deliberately submit common passwords to trigger denial of service.
+- If there is evidence that an account's password was compromised, policy may require a reset and session revocation independently of whether the user logs in.
 
-**Không thể tra denylist chính xác của mật khẩu gốc chỉ từ Argon2id/bcrypt/scrypt hash đã lưu.** KDF được thiết kế để ứng dụng không cần biết lại plaintext sau khi tạo verifier. Muốn đánh giá một bí mật đã lưu, cần người dùng cung cấp lại nó trong lần xác thực hợp lệ hoặc sử dụng luồng đổi/đặt lại mật khẩu.
+**You cannot accurately check the original password against a denylist from a stored Argon2id/bcrypt/scrypt hash alone.** KDFs are designed so the application never needs the plaintext again after creating the verifier. Evaluating a stored secret requires the user to supply it again during valid authentication or via a change/reset flow.
 
-## 5. Quy trình đánh giá mật khẩu mới
+## 5. New password evaluation workflow
 
-Một pipeline hợp lý:
+A reasonable pipeline:
 
-| Bước | Mục tiêu | Lưu ý |
+| Step | Goal | Notes |
 | --- | --- | --- |
-| 1. **Input validation** | Kiểm tra loại dữ liệu, giới hạn byte/ký tự và định dạng request | Không cắt mật khẩu âm thầm; vẫn hỗ trợ passphrase dài |
-| 2. **Chính sách cơ bản** | Kiểm tra độ dài tối thiểu và các điều kiện sản phẩm | Không lạm dụng bắt buộc “hoa/thường/số/ký tự đặc biệt” như thước đo duy nhất |
-| 3. **Denylist phổ biến/bị lộ** | Tìm khớp chính xác hoặc biến thể đã xác định theo chính sách | Nêu rõ quy tắc chuẩn hóa; quản lý phiên bản nguồn |
-| 4. **Denylist theo ngữ cảnh** | Tránh mật khẩu chứa tên dịch vụ hoặc định danh dễ biết | Không tạo quy tắc quá rộng và gây false positive |
-| 5. **Cho phép hoặc từ chối** | Nếu bị từ chối, báo lý do **có ích nhưng không lộ dữ liệu nhạy cảm** | Không đưa mẫu mật khẩu vào log/analytics |
-| 6. **Password KDF** | Argon2id/scrypt/bcrypt/PBKDF2 với salt và cost phù hợp | Chỉ chạy khi mật khẩu đã qua chính sách; giới hạn tài nguyên |
-| 7. **Lưu nguyên tử** | Lưu hash và metadata, cập nhật credential/version an toàn | Xử lý race nếu có nhiều luồng đổi mật khẩu |
+| 1. **Input validation** | Check data type, byte/character limits, and request format | Do not silently truncate passwords; support long passphrases |
+| 2. **Baseline policy** | Check minimum length and product requirements | Do not over-rely on “upper/lower/digit/symbol” as the sole metric |
+| 3. **Common/breached denylist** | Find exact matches or policy-defined variants | Specify normalization rules; version data sources |
+| 4. **Contextual denylist** | Avoid passwords containing service names or easily known identifiers | Avoid overly broad rules causing false positives |
+| 5. **Allow or reject** | If rejected, give a **helpful reason without leaking sensitive data** | Never include password samples in logs/analytics |
+| 6. **Password KDF** | Argon2id/scrypt/bcrypt/PBKDF2 with proper salt and cost | Run only after the password passes policy; bound resources |
+| 7. **Atomic save** | Store hash and metadata; update credential/version safely | Handle races when multiple password-change flows run |
 
-Ví dụ thông báo:
+Example notification:
 
-> **Mật khẩu này quá phổ biến hoặc từng xuất hiện trong dữ liệu bị lộ.** Hãy chọn một mật khẩu khác, dài và khó đoán, tốt nhất do trình quản lý mật khẩu tạo.
+> **This password is too common or has appeared in breached data.** Please choose another password that is long and hard to guess, ideally generated by a password manager.
 
-Tránh chỉ báo mơ hồ như “Mật khẩu không đủ phức tạp” mà không giúp người dùng biết phải làm gì. Cũng không nên hiển thị **số lần xuất hiện trong dữ liệu rò rỉ** hoặc nguồn cụ thể nếu điều đó không cần thiết cho UX và quyền riêng tư.
+Avoid vague messages like “Password is not complex enough” that give users no actionable guidance. Also avoid displaying the **breach occurrence count** or specific source unless necessary for UX and privacy.
 
-## 6. Danh sách cục bộ hay dịch vụ tra cứu?
+## 6. Local list or lookup service?
 
-Có hai kiến trúc thường gặp:
+Two common architectures exist:
 
-| Phương án | Ưu điểm | Đánh đổi và yêu cầu |
+| Approach | Advantages | Trade-offs and requirements |
 | --- | --- | --- |
-| **Denylist cục bộ (offline)** | Không phải gửi truy vấn sang bên thứ ba khi người dùng nhập mật khẩu; độ trễ dự đoán được | Phải tải, kiểm chứng, cập nhật dữ liệu; cần dung lượng lưu và chính sách truy cập |
-| **Dịch vụ tra cứu dạng range/k-anonymity** | Có thể tra cứu tập dữ liệu rất lớn mà không tải toàn bộ; cập nhật thông qua nhà cung cấp | Cần kết nối ngoài, đánh giá riêng tư, độ trễ, rate limit, availability và quy trình fallback |
-| **Bộ lọc xác suất (Bloom filter)** | Giảm bộ nhớ khi kiểm tra membership trên tập lớn | Có thể có **false positive**; cần quyết định có tra cứu xác minh khớp hay chấp nhận rủi ro từ chối nhầm |
-| **Kết hợp** | Dùng local list phổ biến + range lookup cho danh sách bị lộ lớn | Có nhiều nguồn dữ liệu và trạng thái lỗi hơn để quản lý |
+| **Local denylist (offline)** | No external queries when users enter passwords; predictable latency | Must download, verify, and update data; requires storage and access policies |
+| **Range/k-anonymity lookup service** | Can query massive datasets without downloading everything; updated by provider | Requires external connectivity, privacy review, latency/rate-limit/availability handling, and fallback plan |
+| **Probabilistic filter (Bloom filter)** | Reduces memory for membership checks over large sets | Can have **false positives**; decide whether to confirm with an exact lookup or accept false-rejection risk |
+| **Hybrid** | Local list for common passwords + range lookup for large breach lists | More data sources and failure states to manage |
 
-### Ưu tiên cục bộ khi nào?
+### When to prefer local?
 
-Có thể ưu tiên khi yêu cầu quyền riêng tư nghiêm ngặt, không muốn tiết lộ **bất kỳ thông tin phát sinh từ mật khẩu đề xuất** tới bên ngoài, hoặc hệ thống cần ổn định khi mạng tới dịch vụ tra cứu không sẵn sàng.
+Prefer local when privacy requirements are strict, you must avoid leaking **any information derived from a proposed password** externally, or the system needs resilience when the network to a lookup service is unavailable.
 
-Dữ liệu cục bộ cần:
+Local data needs:
 
-- Nguồn hợp pháp và có độ tin cậy; không phân phối lại tập dữ liệu bí mật chứa thông tin nhận diện người dùng.
-- Phiên bản, ngày cập nhật và kiểm tra toàn vẹn/chữ ký từ nguồn tin cậy nếu có.
-- Cơ chế cập nhật atomically, rollback về phiên bản đã kiểm chứng và giám sát độ cũ.
-- Quyền truy cập tối thiểu; không đưa dữ liệu nguồn vào response HTTP hay log người dùng.
-- Chỉ số vận hành như kích thước, tỷ lệ khớp tổng hợp, lỗi tải/cập nhật và mức sử dụng bộ nhớ.
+- Lawful, trustworthy sources; never redistribute secret datasets containing user-identifying information.
+- Versioning, update dates, and integrity/signature verification from a trusted source where available.
+- Atomic update mechanisms, rollback to a verified version, and staleness monitoring.
+- Least-privilege access; never expose source data in HTTP responses or user logs.
+- Operational metrics such as size, aggregate match rate, load/update errors, and memory usage.
 
-**Denylist cục bộ không tự động đồng nghĩa kiểm tra hoàn hảo.** Dữ liệu có thể thiếu, lỗi thời hoặc không phản ánh những mật khẩu đã lộ gần đây.
+**A local denylist does not automatically guarantee perfect screening.** Data can still be incomplete, stale, or miss recently breached passwords.
 
-## 7. Range lookup: giảm lộ mật khẩu khi dùng dịch vụ bên ngoài
+## 7. Range lookup: reducing password exposure with external services
 
-Một kiểu tra cứu được dùng trong thực tế là **k-anonymity theo tiền tố hash**, chẳng hạn ý tưởng của dịch vụ Pwned Passwords. Thay vì gửi mật khẩu gốc hoặc toàn bộ hash của nó, client phía server có thể:
+One pattern used in practice is **hash-prefix k-anonymity**, such as the Pwned Passwords service design. Instead of sending the raw password or its full hash, a server-side client can:
 
-1. Tính **SHA-1 digest** của mật khẩu đề xuất ở dạng byte được xác định rõ.
-2. Biểu diễn digest thành **40 ký tự hex viết hoa**.
-3. Chỉ gửi **5 ký tự hex đầu** (20 bit tiền tố) tới endpoint range.
-4. Nhận danh sách các **hậu tố hash** trong nhóm đó, thường đi kèm số lần được ghi nhận.
-5. So sánh **35 ký tự hex cuối** của digest với kết quả trả về để biết mật khẩu có được liệt kê hay không.
+1. Compute the **SHA-1 digest** of the proposed password using a well-defined byte representation.
+2. Format the digest as **40 uppercase hex characters**.
+3. Send only the **first 5 hex characters** (20-bit prefix) to the range endpoint.
+4. Receive the list of **hash suffixes** in that bucket, typically with recorded counts.
+5. Compare the **last 35 hex characters** of its digest against the returned results to tell whether the password is listed.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant A as Máy chủ ứng dụng
-    participant R as Dịch vụ range
-    U->>A: Đề xuất mật khẩu qua HTTPS
-    A->>A: SHA-1(password), lấy 5 ký tự hex đầu
-    A->>R: Chỉ gửi prefix của digest
-    R-->>A: Các suffix trong nhóm + số lần xuất hiện
-    A->>A: So suffix cục bộ; không gửi raw password
-    A-->>U: Chấp nhận hoặc yêu cầu chọn mật khẩu khác
+    actor U as User
+    participant A as Application server
+    participant R as Range service
+    U->>A: Proposes password over HTTPS
+    A->>A: SHA-1(password), take first 5 hex chars
+    A->>R: Send digest prefix only
+    R-->>A: Suffixes in bucket + occurrence counts
+    A->>A: Match suffix locally; never send raw password
+    A-->>U: Accept or ask to choose another password
 ~~~
 
-### Tại sao SHA-1 ở đây không mâu thuẫn với khuyến nghị password hashing?
+### Why doesn't SHA-1 here contradict password hashing guidance?
 
-SHA-1 **không được dùng để lưu password verifier**. Nó chỉ phục vụ **tra cứu membership** trong tập dữ liệu mật khẩu đã lộ, theo giao thức đã chọn. Mật khẩu được chấp nhận vẫn phải lưu bằng **Argon2id, scrypt, bcrypt hoặc PBKDF2** với salt và cost thích hợp.
+SHA-1 is **not used to store password verifiers**. It only serves **membership lookup** in a breached-password dataset per the chosen protocol. Accepted passwords must still be stored using **Argon2id, scrypt, bcrypt, or PBKDF2** with appropriate salts and costs.
 
-Không thay `SHA-1` trong giao thức range bằng SHA-256 một cách tùy tiện nếu nhà cung cấp quy định đầu vào SHA-1; việc truy vấn phải tuân thủ đúng hợp đồng API. Ngược lại, không dùng một lần `SHA1(password)` hoặc `SHA256(password)` làm cơ chế lưu mật khẩu.
+Do not arbitrarily replace `SHA-1` in a range protocol with SHA-256 if the provider expects SHA-1 input; queries must adhere to the API contract. Conversely, never use a single `SHA1(password)` or `SHA256(password)` as a password storage mechanism.
 
-### k-anonymity có che giấu hoàn toàn thông tin không?
+### Does k-anonymity hide everything completely?
 
-**Không.** Một tiền tố 5 ký tự hex đại diện cho một nhóm hash thay vì một giá trị đầy đủ, giúp giảm mức lộ so với gửi plaintext hoặc toàn digest. Nhưng nhà cung cấp/đường truyền vẫn có thể thấy **prefix, địa chỉ mạng, thời điểm và tần suất truy vấn**; dữ liệu có thể tạo tương quan trong một số mô hình đe dọa.
+**No.** A 5-hex-character prefix represents a bucket of hashes rather than a full value, reducing exposure compared to sending plaintext or the full digest. However, the provider/network path can still see the **prefix, network address, timestamp, and query frequency**; data can correlate under some threat models.
 
-Cần xác định rõ:
+Be explicit about:
 
-- Chỉ gửi **prefix**, không gửi plaintext, toàn bộ digest, email, username hoặc dữ liệu tài khoản.
-- Dùng HTTPS, timeout và host đáng tin cậy; kiểm soát proxy, retry và log.
-- Nếu phía frontend trực tiếp gọi dịch vụ bên ngoài, địa chỉ IP client và thông tin trình duyệt có thể lộ thêm; cân nhắc tra cứu qua backend hoặc dữ liệu cục bộ.
-- Có thể cache kết quả **theo prefix**, không cache mật khẩu người dùng hoặc full hash cùng danh tính.
-- Không suy rằng một mật khẩu không có trong kết quả chắc chắn chưa từng bị lộ.
+- Sending **only the prefix**; never send plaintext, full digest, email, username, or account data.
+- Using HTTPS, timeouts, and trusted hosts; controlling proxies, retries, and logging.
+- If the frontend calls an external service directly, the client IP address and browser info may leak further; consider querying via the backend or local data.
+- You may cache results **by prefix**, not user passwords or full hashes paired with identities.
+- Never infer that an absent password has definitely never been breached.
 
-## 8. Thực hành Python: denylist cục bộ trước khi hash Argon2id
+## 8. Python practice: local denylist before Argon2id hashing
 
-Đoạn code sau mô phỏng một denylist rất nhỏ cho mục đích **học tập**. Không dùng tập ví dụ này làm danh sách production: nó không đủ rộng và không có cập nhật từ dữ liệu bị lộ.
+The following code simulates a tiny denylist for **educational purposes**. Do not use this sample set as a production list: it lacks breadth and breached-data updates.
 
-Tại đây, danh sách được lưu dưới dạng **SHA-256 digest chỉ để tra cứu khớp mẫu**. Digest này **không phải password verifier** và không được dùng thay thế Argon2id. Mã minh họa kiểm tra ngữ cảnh bằng bản sao *casefold* **chỉ cho quyết định denylist**; khi tạo Argon2id hash, dùng **đúng mật khẩu người dùng đề xuất**, không tự biến nó thành lowercase.
+Here, the list is stored as **SHA-256 digests solely for pattern-match lookup**. This digest is **not a password verifier** and must not replace Argon2id. The demo checks context using a *casefold* copy **only for the denylist decision**; when generating the Argon2id hash, pass the **exact password proposed by the user**, without lowercasing it.
 
 ~~~python
-# Cài đặt: python -m pip install argon2-cffi
+# Install: python -m pip install argon2-cffi
 import hashlib
 from argon2 import PasswordHasher
 
@@ -206,7 +206,7 @@ EXAMPLE_BLOCKED = (
     "password-password",
 )
 
-# Ví dụ membership lookup; KHÔNG phải hash lưu tài khoản.
+# Membership lookup example; NOT account storage hashes.
 EXAMPLE_DIGESTS = {
     hashlib.sha256(word.casefold().encode("utf-8")).digest()
     for word in EXAMPLE_BLOCKED
@@ -214,7 +214,7 @@ EXAMPLE_DIGESTS = {
 
 hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB; phải benchmark trước production.
+    memory_cost=65536,  # KiB; must benchmark before production.
     parallelism=1,
 )
 
@@ -224,19 +224,19 @@ def deny_reason(
 ) -> str | None:
     if not isinstance(proposed, str):
         return "invalid_input"
-    # Ngưỡng demo; sản phẩm thật cần chính sách độ dài được phê duyệt.
+    # Demo threshold; real products need an approved length policy.
     if len(proposed) < 15:
         return "too_short"
     if len(proposed.encode("utf-8")) > 1024:
         return "too_large"
 
-    # Chỉ chuẩn hóa cho mục đích so denylist, không cho password KDF.
+    # Normalize only for denylist lookup, never for password KDF.
     lookup = proposed.casefold()
     digest = hashlib.sha256(lookup.encode("utf-8")).digest()
     if digest in EXAMPLE_DIGESTS:
         return "common_or_breached"
 
-    # Quy tắc ngữ cảnh minh họa; kiểm soát độ dài để giảm false positive.
+    # Illustrative context rule; enforce minimum length to curb false positives.
     context_terms = (username.casefold(), service_label.casefold())
     if any(len(term) >= 4 and term in lookup for term in context_terms):
         return "context_specific"
@@ -248,9 +248,9 @@ def hash_new_password(
 ) -> str:
     reason = deny_reason(proposed, username, service_label)
     if reason is not None:
-        # Không trả proposed, digest hoặc nguồn match vào log.
-        raise ValueError("Hãy chọn mật khẩu khác, dài và khó đoán hơn.")
-    # Thư viện tự tạo salt; lưu nguyên chuỗi PHC cùng metadata.
+        # Never write proposed, digest, or match source to logs.
+        raise ValueError("Please choose another longer, harder-to-guess password.")
+    # Library generates salt; store full PHC string and metadata.
     return hasher.hash(proposed)
 
 
@@ -259,7 +259,7 @@ assert deny_reason(
 ) == "common_or_breached"
 assert deny_reason(
     "password1234-longer", "nguoidung", "hocvien"
-) is None  # Ví dụ nhỏ không chặn mọi biến thể.
+) is None  # Tiny sample does not catch every variant.
 assert deny_reason(
     "hocvien-mat-khau-2026", "nguoidung", "hocvien"
 ) == "context_specific"
@@ -270,17 +270,17 @@ verifier = hash_new_password(
 assert hasher.verify(verifier, "nhung-ngay-mua-ben-hang-cay")
 ~~~
 
-**Điểm cần lưu ý về ví dụ:**
+**Notes on the example:**
 
-- Quy tắc có thể **bỏ sót biến thể**: `password1234-longer` không khớp exact denylist dù chứa từ phổ biến. Đây là minh họa rằng một danh sách rất nhỏ **không thể thay thế nguồn breached passwords thực tế**.
-- Nếu chỉ kiểm tra exact match, `password` khác `password1`; các lựa chọn gần giống phải được xử lý bằng dữ liệu đủ rộng hoặc chính sách bổ sung có kiểm soát, không bằng regex tùy tiện chặn mọi chuỗi chứa từ phổ biến.
-- `casefold()` chỉ áp dụng cho **lookup** trong bài demo. Việc chuyển đổi Unicode, loại khoảng trắng hoặc đổi chữ hoa/thường **trước khi băm/xác minh mật khẩu** có thể làm các mật khẩu khác nhau trở thành tương đương và phải được định nghĩa rất rõ nếu hệ thống muốn làm vậy.
-- Một hash SHA-256 của từ điển nhỏ **không bảo mật được những từ trong từ điển**. Không lưu plaintext mật khẩu của người dùng thật trong danh sách hay log; các ví dụ đều là chuỗi giả.
-- Thư viện password hashing vẫn phải xác minh bằng API `verify()`; không so mật khẩu với chuỗi hash bằng `==`.
+- Rules can **miss variants**: `password1234-longer` does not match the exact denylist despite containing a common term. This demonstrates that a tiny list **cannot substitute for a real breached-password source**.
+- Under exact matching alone, `password` differs from `password1`; close variants should be addressed with broad datasets or controlled supplemental policies, not arbitrary regexes blocking any string containing a common word.
+- `casefold()` applies only to **lookup** in this demo. Transforming Unicode, stripping spaces, or changing case **before hashing/verifying passwords** makes distinct passwords equivalent and must be explicitly specified if a system chooses to do so.
+- A SHA-256 hash of a small dictionary **does not secure the dictionary words**. Never put real user plaintext passwords in lists or logs; all examples are synthetic strings.
+- The password hashing library must still verify via `verify()`; never compare passwords against hash strings using `==`.
 
-## 9. Thực hành Python: xử lý phản hồi range không gọi mạng thật
+## 9. Python practice: handling range responses without live network calls
 
-Ví dụ dưới minh họa logic **chuẩn bị prefix** và **đối chiếu suffix** theo một dịch vụ range giả lập. Nó **không gửi request mạng** và không tự tuyên bố kết quả từ cơ sở dữ liệu rò rỉ thật. Lớp mạng production phải áp dụng hợp đồng API, TLS, timeout, giới hạn tải và kiểm tra định dạng response.
+The example below illustrates **prefix preparation** and **suffix matching** against a simulated range service. It **makes no network requests** and claims no results from a real breach database. A production network layer must enforce the API contract, TLS, timeouts, payload limits, and response format validation.
 
 ~~~python
 import hashlib
@@ -299,7 +299,7 @@ def range_query_parts(proposed: str) -> tuple[str, str]:
 def suffix_seen_in_range(
     response_text: str, expected_suffix: str
 ) -> bool:
-    # Hợp đồng minh họa: mỗi dòng SUFFIX:COUNT.
+    # Illustrative contract: each line is SUFFIX:COUNT.
     if len(expected_suffix) != 35:
         raise ValueError("Invalid suffix length")
     if not set(expected_suffix).issubset(HEX):
@@ -313,7 +313,7 @@ def suffix_seen_in_range(
             continue
         if not count_text.isdecimal():
             continue
-        # Dữ liệu padding của API có thể có COUNT = 0.
+        # API padding entries may have COUNT = 0.
         if suffix.upper() == expected_suffix and int(count_text) > 0:
             return True
     return False
@@ -324,225 +324,225 @@ prefix, suffix = range_query_parts(test_password)
 assert len(prefix) == 5
 assert len(suffix) == 35
 
-# Dữ liệu giả để xác nhận thuật toán lookup, không phải leak thực tế.
+# Synthetic data to validate lookup logic, not a real leak.
 fake_range_response = f"{suffix}:2\n" + ("A" * 35) + ":0"
 assert suffix_seen_in_range(fake_range_response, suffix)
 assert not suffix_seen_in_range(("B" * 35) + ":0", suffix)
 ~~~
 
-Khi tích hợp nhà cung cấp:
+When integrating a provider:
 
-1. Truy vấn **chỉ prefix** theo đúng endpoint/method đã được phê duyệt.
-2. Không gửi mật khẩu, **không gửi full SHA-1 digest** và không đưa thông tin tài khoản vào query, header hoặc telemetry.
-3. Kiểm tra response về kích thước, định dạng, hậu tố hợp lệ và giới hạn xử lý để tránh dữ liệu bất thường.
-4. Diễn giải **count dương** là xuất hiện trong tập được nhà cung cấp ghi nhận; count 0 ở mục padding **không phải** bằng chứng mật khẩu bị lộ.
-5. Xử lý timeout hoặc lỗi mạng theo một chính sách có chủ đích; đừng tự động tuyên bố “mật khẩu an toàn”.
+1. Query **only the prefix** using the approved endpoint/method.
+2. Never send the password, **never send the full SHA-1 digest**, and never put account information in queries, headers, or telemetry.
+3. Validate response size, format, suffix validity, and parsing limits to guard against malformed data.
+4. Interpret **positive counts** as present in the provider's dataset; a 0 count in padding rows is **not** evidence of a breached password.
+5. Handle timeouts or network failures per an explicit policy; never default to “password is safe.”
 
-**Không dùng kết quả range check để xác minh đăng nhập.** Nó chỉ hỗ trợ **chặn đề xuất mật khẩu mới**; việc kiểm tra mật khẩu cũ khi đăng nhập phải đi qua password KDF đã lưu.
+**Never use range-check results to verify login.** They only support **blocking new password proposals**; verifying an existing password at login must go through the stored password KDF.
 
-## 10. Unicode, chữ hoa/thường và biến thể gần giống
+## 10. Unicode, case sensitivity, and near variants
 
-Việc chuẩn hóa ảnh hưởng mạnh đến khả năng khớp denylist và khả năng đăng nhập:
+Normalization strongly affects both denylist matching and login behavior:
 
-| Câu hỏi | Hướng xử lý |
+| Question | Recommended handling |
 | --- | --- |
-| So khớp `Password` và `password` thế nào? | Có thể xem như cùng nhóm khi **chặn lựa chọn** nếu chính sách định nghĩa, nhưng không tự biến chữ hoa/thường của mật khẩu trước KDF |
-| Có `é` dạng ký tự dựng sẵn và dạng kết hợp? | Cần chính sách Unicode nhất quán; tránh đổi quy tắc sau khi tài khoản đã có hash |
-| Có tự trim khoảng trắng đầu/cuối? | Không làm âm thầm nếu khoảng trắng là ký tự mật khẩu hợp lệ; điều này có thể đổi bí mật |
-| Có chặn toàn bộ chuỗi chứa “password”? | Có thể tăng false positive cho passphrase dài hợp lệ; cần đánh giá ngữ cảnh và chất lượng tập dữ liệu |
-| Có áp NFKC/casefold cho toàn bộ mật khẩu trước hash? | Không tự làm trừ khi đã thiết kế rõ, kiểm thử và có kế hoạch tương thích |
-| Username/email là Unicode hoặc có biến thể? | Xác định cách so ngữ cảnh theo chính sách, tránh đưa PII vào dịch vụ tra cứu |
+| How to match `Password` vs `password`? | Can be grouped when **blocking choices** if policy defines it, without altering password case before the KDF |
+| Precomposed vs decomposed `é`? | Enforce a consistent Unicode policy; avoid changing rules after accounts already have hashes |
+| Auto-trim leading/trailing whitespace? | Do not do so silently if spaces are valid password characters; doing so changes the secret |
+| Block every string containing “password”? | Can spike false positives on valid long passphrases; evaluate context and dataset quality |
+| Apply NFKC/casefold to all passwords before hashing? | Do not do so unless explicitly designed, tested, and covered by a compatibility plan |
+| Unicode or variant usernames/emails? | Define contextual matching per policy; avoid sending PII to lookup services |
 
-**Ví dụ:**
+**Examples:**
 
-- `Password123` có thể bị chặn nhờ nguồn dữ liệu phổ biến hoặc một chính sách case-insensitive denylist.
-- `mat khau bi lo` không đương nhiên yếu chỉ vì chứa khoảng trắng; cần đánh giá cả độ dài, tính dự đoán và dữ liệu bị lộ.
-- Một passphrase dài do người dùng tự chọn có thể chứa một từ thông dụng mà vẫn khó đoán hơn nhiều chuỗi ngắn “phức tạp”. Đừng để một quy tắc substring sơ sài loại bỏ hàng loạt lựa chọn tốt.
+- `Password123` can be blocked via common-password datasets or a case-insensitive denylist policy.
+- `mat khau bi lo` is not inherently weak simply for containing spaces; evaluate length, predictability, and breach data together.
+- A long user-chosen passphrase might contain a common word yet remain harder to guess than many short “complex” strings. Do not let a naive substring rule reject good choices en masse.
 
-Với **bcrypt**, nhiều thư viện có giới hạn lịch sử **72 byte** đầu vào. Đây là lý do bổ sung để cân nhắc Argon2id cho ứng dụng mới cần passphrase Unicode dài. Kiểm tra denylist **không giải quyết** giới hạn byte của bcrypt hoặc việc nâng cấp các bản ghi cũ có xử lý đầu vào khác nhau.
+With **bcrypt**, many libraries have a historical **72-byte** input limit. That is another reason to favor Argon2id for new applications supporting long Unicode passphrases. Denylist checking **does not fix** bcrypt's byte limit or legacy records processed with different input rules.
 
-## 11. Vấn đề false positive, false negative và trải nghiệm người dùng
+## 11. False positives, false negatives, and user experience
 
-Một denylist **không toàn diện** có thể bỏ sót mật khẩu đã bị lộ (*false negative theo tập dữ liệu thực tế*). Ngược lại, nếu nguồn hỏng hoặc bộ lọc xác suất báo có mặt dù không có, người dùng có thể bị từ chối nhầm (*false positive*).
+An **incomplete** denylist can miss breached passwords (*false negatives relative to the real world*). Conversely, if a source breaks or a probabilistic filter reports membership erroneously, users can be wrongly rejected (*false positives*).
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Situation | Risk | Mitigation |
 | --- | --- | --- |
-| Danh sách quá nhỏ | Bỏ sót phần lớn mật khẩu phổ biến/bị lộ | Dùng nguồn có độ phủ rộng và lịch cập nhật |
-| Bloom filter báo khớp giả | Từ chối một mật khẩu ngoài tập denylist | Có thể xác nhận bằng lookup chính xác trước khi chặn |
-| Chặn mọi mật khẩu chứa tên phổ biến ngắn | Tỷ lệ từ chối nhầm cao, UX xấu | Đặt ngưỡng ngữ cảnh và đánh giá chất lượng chính sách |
-| Danh sách có dữ liệu không đáng tin | Chặn tùy tiện hoặc đưa dữ liệu độc hại vào pipeline | Kiểm chứng nguồn, chữ ký/checksum, giới hạn định dạng |
-| Dịch vụ range lỗi | Không biết mật khẩu có xuất hiện trong nguồn hay không | Chính sách fail-safe minh bạch; không tuyên bố “đã kiểm tra và an toàn” |
-| Mật khẩu không khớp list | Người dùng tưởng được xác nhận là “không bị lộ” | Chỉ thông báo rằng nó **đáp ứng kiểm tra hiện tại**, không bảo đảm tuyệt đối |
+| List too small | Misses most common/breached passwords | Use broad-coverage sources with an update schedule |
+| Bloom filter false match | Rejects a password outside the denylist | Confirm with an exact lookup before blocking |
+| Blocking any password containing a short common name | High false-rejection rate, poor UX | Set contextual thresholds and evaluate policy quality |
+| Untrusted data in the list | Arbitrary rejections or malicious pipeline input | Verify sources, signatures/checksums, and format bounds |
+| Range service failure | Unknown whether password appears in source | Transparent fail-safe policy; never claim “checked and safe” |
+| Password does not match list | Users assume it is certified “unbreached” | Inform them only that it **passed current checks**, with no absolute guarantee |
 
-### Phản hồi cho người dùng nên như thế nào?
+### How should user feedback be phrased?
 
-Một phản hồi tốt vừa **cụ thể** vừa **không tiết lộ bí mật**:
+Good feedback is **specific** yet **reveals no secrets**:
 
-> Mật khẩu này nằm trong nhóm phổ biến hoặc có nguy cơ đã bị lộ. Vui lòng chọn một mật khẩu khác mà bạn chưa dùng ở dịch vụ nào, hoặc tạo mật khẩu mới bằng trình quản lý mật khẩu.
+> This password is too common or at risk of having been breached. Please choose another password you haven't used on any other service, or generate a new password with a password manager.
 
-Tránh yêu cầu đổi ký tự nhỏ trong mật khẩu bị chặn (ví dụ “thêm dấu ! là được”) — các biến thể như vậy thường vẫn dự đoán được. Cũng không nên buộc người dùng nhớ mật khẩu ngẫu nhiên không có công cụ hỗ trợ; hãy hỗ trợ **password manager** và passphrase dài.
+Avoid telling users to make tiny tweaks to a blocked password (e.g., “just add an !”)—such variants usually remain predictable. Also avoid forcing users to memorize random strings unaided; support **password managers** and long passphrases.
 
-## 12. Riêng tư và an toàn khi kiểm tra mật khẩu bị lộ
+## 12. Privacy and safety when checking breached passwords
 
-Để so với denylist, ứng dụng phải xử lý **plaintext password đề xuất** trong thời gian rất ngắn. Đây là vùng dữ liệu nhạy cảm:
+To check against a denylist, the application must briefly handle the **proposed plaintext password**. This is a sensitive data zone:
 
-- Không gửi plaintext password qua **third-party API**, log, crash reporter, analytics, APM hoặc event bus.
-- Nếu dùng range lookup, chỉ gửi prefix digest theo giao thức đã kiểm tra; không kèm email, account ID, IP user hoặc user agent vào dữ liệu tùy biến.
-- Dùng TLS với dịch vụ ngoài; kiểm tra chứng chỉ, tên host, timeout và giới hạn retry.
-- Không cache plaintext password hoặc full password digest theo user; cache **response theo prefix** có thời hạn và dung lượng giới hạn nếu chính sách cho phép.
-- Tránh lấy dữ liệu denylist bằng cách thu thập mật khẩu thật từ các log đăng nhập.
-- Không để công cụ support/admin truy cập được mật khẩu người dùng chỉ vì cần kiểm tra denylist; chỉ báo kết quả ở mức cần thiết.
-- Nếu lưu danh sách nguồn có thể chứa dữ liệu từ sự cố, phải tuân thủ yêu cầu riêng tư, giấy phép và chính sách xử lý dữ liệu.
+- Never send plaintext passwords to **third-party APIs**, logs, crash reporters, analytics, APM, or event buses.
+- If using range lookup, send only the digest prefix per the verified protocol; never attach email, account ID, user IP, or user agent in custom fields.
+- Use TLS for external services; verify certificates, hostnames, timeouts, and bounded retries.
+- Never cache plaintext passwords or full password digests per user; cache **responses by prefix** with bounded TTL and size if policy allows.
+- Avoid building denylists by harvesting real user passwords from login logs.
+- Never let support/admin tools read user passwords solely because denylist checks exist; expose outcomes only at the necessary level.
+- If storing source lists that may stem from incidents, comply with privacy, licensing, and data-governance requirements.
 
-**Một sự phân biệt mật mã quan trọng:**
+**A critical cryptographic distinction:**
 
-| Dữ liệu | SHA-1/SHA-256 có phù hợp làm giá trị lưu? |
+| Data | Is SHA-1/SHA-256 suitable as a stored value? |
 | --- | --- |
-| **Mật khẩu người dùng** thường có entropy thấp | **Không** — cần password KDF có salt và work factor |
-| **Digest tra cứu danh sách bị lộ** | Có thể dùng theo giao thức index/range đã được đánh giá, **không phải password verifier** |
-| **Token ngẫu nhiên đủ entropy** | Digest SHA-256 có thể phù hợp để lưu token verifier, tùy thiết kế |
+| **User passwords** (typically low entropy) | **No** — requires a salted password KDF with a work factor |
+| **Breached-list lookup digests** | Acceptable under an evaluated index/range protocol, **not as a password verifier** |
+| **High-entropy random tokens** | SHA-256 digests can be suitable for storing token verifiers, depending on design |
 
-Không nhầm việc tra cứu mật khẩu bị lộ bằng SHA-1/SHA-256 với việc “băm mật khẩu bằng SHA-1/SHA-256 để lưu database”.
+Do not confuse looking up breached passwords via SHA-1/SHA-256 with “hashing passwords with SHA-1/SHA-256 for database storage.”
 
-## 13. Xử lý khi nguồn denylist không khả dụng
+## 13. Handling unavailable denylist sources
 
-Nếu denylist là bước kiểm soát bắt buộc mà dịch vụ tra cứu lỗi, ứng dụng phải có **chính sách rõ ràng**, không tùy tiện xử lý theo may rủi.
+If the denylist is a mandatory control and the lookup service fails, the application must follow an **explicit policy**, not ad-hoc behavior.
 
-Một số lựa chọn:
+Options include:
 
-1. **Denylist cục bộ dự phòng:** chặn tập phổ biến/bị lộ đã có, ghi nhận việc nguồn nâng cao đang lỗi và giới hạn retry. Độ phủ có thể thấp hơn bình thường; cần nêu rõ và giám sát.
-2. **Tạm hoãn thao tác đặt mật khẩu mới:** nếu chính sách yêu cầu kiểm tra đầy đủ và không có nguồn tin cậy, trả lỗi kỹ thuật thân thiện, không thay credential cũ.
-3. **Cho phép ở chế độ suy giảm được phê duyệt:** chỉ khi mô hình rủi ro của tổ chức cho phép, có metric/cảnh báo và quy trình xử lý hậu kỳ phù hợp; không được mặc định coi đó là “đã an toàn”.
+1. **Fallback local denylist:** block existing known common/breached entries, log the enhanced-source outage, and bound retries. Coverage may be lower than normal; document and monitor this clearly.
+2. **Temporarily defer setting new passwords:** if policy mandates full screening and no trusted source is available, return a friendly technical error without modifying the existing credential.
+3. **Allow under an approved degraded mode:** only if the organization's risk model permits it, with metrics/alerts and follow-up remediation; never assume it is “safe” by default.
 
-Phân biệt **không có match** với **không kiểm tra được**. Nếu API timeout, không coi trạng thái đó là “mật khẩu chắc chắn chưa bị lộ”. Không ghi plaintext để kiểm tra lại trong job nền; nếu cần kiểm tra lại, phải thiết kế một luồng có quyền xác minh và không giữ bí mật của người dùng ngoài thời gian cần thiết.
+Distinguish **no match** from **unable to check**. If an API times out, never treat that state as “password is definitely unbreached.” Never store plaintext to re-check in a background job; if re-checking is needed, design an authorized verification flow that retains user secrets no longer than necessary.
 
-### Khả năng chịu tải và chống DoS
+### Load resilience and DoS prevention
 
-Một endpoint đăng ký/đổi mật khẩu có thể bị bot lạm dụng để tạo hàng nghìn yêu cầu denylist và Argon2id:
+Registration/password-change endpoints can be abused by bots to trigger thousands of denylist and Argon2id operations:
 
-- **Rate limit, kiểm tra kích thước và quyền** trước các bước tốn CPU/RAM hoặc gọi dịch vụ ngoài.
-- Cache theo prefix (không theo password) có thể giảm số request range, nhưng cần giới hạn bộ nhớ và TTL.
-- Giới hạn đồng thời và timeout cho range API, tránh queue vô hạn hoặc làm cạn connection pool.
-- Chỉ chạy KDF khi mật khẩu mới **được chấp nhận**, với cấu hình đã benchmark.
-- Không hiển thị khác biệt dễ khai thác để liệt kê tài khoản ở endpoint reset/đổi mật khẩu công khai.
+- Enforce **rate limiting, size checks, and authorization** before CPU/RAM-heavy steps or external calls.
+- Caching by prefix (not password) reduces range requests, but requires memory bounds and TTLs.
+- Cap concurrency and timeouts on range APIs to avoid unbounded queues or exhausting connection pools.
+- Run the KDF only after the new password **is accepted**, using benchmarked settings.
+- Do not expose exploitable differences enabling account enumeration on public reset/change endpoints.
 
-Khi tăng work factor Argon2id hoặc scrypt, cần kiểm tra **RAM đỉnh và số KDF đồng thời**, chứ không chỉ thời gian một phép hash ở tải nhẹ.
+When raising Argon2id or scrypt work factors, test **peak RAM and concurrent KDF count**, not just single-hash latency under light load.
 
-## 14. Cập nhật denylist, xử lý mật khẩu cũ và sự cố rò rỉ
+## 14. Updating denylists, handling old passwords, and breach incidents
 
-Nguồn denylist thay đổi theo thời gian. Một mật khẩu được chấp nhận năm trước có thể xuất hiện trong dữ liệu bị lộ sau đó.
+Denylist sources change over time. A password accepted last year may appear in leaked data later.
 
-**Không thể tự xem toàn bộ password hash trong DB là “có bị lộ không”** bằng một phép tra cứu denylist đơn giản. Password KDF không cho phép khôi phục plaintext của mọi tài khoản.
+**You cannot check whether all stored DB password hashes are “breached”** through a simple denylist lookup. Password KDFs do not allow recovering plaintext for every account.
 
-Các hướng vận hành:
+Operational paths:
 
-1. Khi người dùng **đổi/đặt lại mật khẩu**, luôn kiểm tra theo phiên bản denylist hiện hành.
-2. Sau **đăng nhập thành công** bằng mật khẩu cũ, ứng dụng có thể kiểm tra bí mật vừa được nhập hợp lệ nếu chính sách và riêng tư cho phép, rồi yêu cầu đổi mật khẩu nếu bị chặn.
-3. Nếu nhận cảnh báo credential bị lộ có **bằng chứng gắn với tài khoản cụ thể**, áp dụng phản ứng phù hợp: thông báo, buộc thay hoặc vô hiệu hóa mật khẩu và xem xét MFA/session.
-4. Với nguồn denylist mới, có thể gửi **thông báo khuyến nghị đổi mật khẩu** theo chiến lược bảo mật mà không tuyên bố một tài khoản cụ thể đã lộ nếu không có bằng chứng.
-5. Không dùng “rehash cùng mật khẩu với cost cao hơn” như cách xử lý bí mật đã bị attacker biết; **phải đổi bí mật** hoặc thu hồi credential.
+1. When users **change or reset passwords**, always check against the current denylist version.
+2. After a **successful login** with an existing password, the application may check the validly entered secret if privacy and policy permit, then require a password change if blocked.
+3. Upon receiving credential-exposure alerts with **evidence tied to specific accounts**, take appropriate action: notify, force rotation or disable the password, and review MFA/sessions.
+4. With updated denylist sources, you can send **advisory password-change notices** per security strategy without claiming a specific account was compromised absent evidence.
+5. Never use “rehash the same password with a higher cost” to remediate an exposed secret; **the secret must be changed** or the credential revoked.
 
-### Nâng cấp hash không đồng nghĩa kiểm tra denylist
+### Upgrading hashes is not the same as checking the denylist
 
-Một bản ghi bcrypt/PBKDF2/scrypt có thể được di chuyển sang Argon2id bằng cách **verify thành công mật khẩu người dùng nhập**, sau đó tạo hash mới với salt và tham số Argon2id. Tuy nhiên:
+A bcrypt/PBKDF2/scrypt record can be migrated to Argon2id by **successfully verifying the user-entered password**, then creating a new hash with an Argon2id salt and parameters. However:
 
-- Nếu mật khẩu đầu vào **nằm trong denylist**, ưu tiên hướng người dùng **chọn mật khẩu mới** thay vì rehash và tiếp tục sử dụng cùng bí mật.
-- Nếu chỉ tăng cost trong đợt migration, không khẳng định mật khẩu cũ đã được kiểm tra chất lượng.
-- Với tài khoản đã bị xâm nhập, phải đánh giá thu hồi session/refresh token và kênh khôi phục, không chỉ thay thuật toán lưu trữ.
+- If the input password **is on the denylist**, prioritize guiding the user to **choose a new password** instead of rehashing and continuing with the same secret.
+- If a migration only raises cost, do not claim old passwords have passed quality screening.
+- For compromised accounts, evaluate revoking sessions/refresh tokens and recovery channels, not just changing the storage algorithm.
 
-## 15. Phương pháp kiểm thử denylist
+## 15. Testing methodology for denylists
 
-Đội triển khai nên kiểm thử bằng **mật khẩu giả và dữ liệu thử**, không dùng mật khẩu thật của người dùng hoặc dữ liệu rò rỉ chứa thông tin nhận dạng.
+Implementation teams should test using **synthetic passwords and test data**, never real user passwords or leaked datasets containing identifying info.
 
-| Trường hợp | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Mật khẩu nằm chính xác trong denylist | Bị từ chối trước khi lưu verifier |
-| Biến thể hoa/thường đã được chính sách bao phủ | Bị từ chối; không tự thay đổi mật khẩu trước KDF |
-| Mật khẩu chứa tên dịch vụ hoặc username rõ ràng | Bị từ chối theo ngưỡng ngữ cảnh đã quy định |
-| Passphrase dài không khớp denylist | Được chấp nhận nếu đáp ứng toàn bộ các điều kiện khác |
-| Mật khẩu UTF-8 có dấu/emoji | Xử lý byte/ký tự nhất quán, không cắt/truncate âm thầm |
-| Mật khẩu vượt giới hạn input | Bị từ chối có kiểm soát trước KDF và external lookup |
-| Range API trả suffix đúng với count > 0 | Kết luận có trong tập nhà cung cấp; từ chối theo chính sách |
-| Range API chỉ có suffix với count = 0 | Không coi mục padding là password bị lộ |
-| Range API lỗi hoặc timeout | Theo đúng chính sách suy giảm/hoãn; không kết luận “an toàn” |
-| Bloom filter báo match giả | Có cơ chế xác nhận hoặc xử lý false positive theo thiết kế |
-| Tập denylist được cập nhật | Phiên bản mới được nạp nguyên tử, có metadata và rollback |
-| Mật khẩu nằm ngoài denylist | Vẫn được hash bằng Argon2id/scrypt/bcrypt/PBKDF2, salt mới |
-| Nhiều request đăng ký đồng thời | Rate limit và giới hạn KDF/lookup hoạt động theo năng lực |
-| Đăng nhập mật khẩu sai nhưng nằm trong denylist | Không tự suy ra account, không bỏ qua verify hoặc khóa nạn nhân |
-| Đăng nhập thành công với mật khẩu hiện bị chặn | Quy trình đổi mật khẩu diễn ra sau xác minh, có bảo vệ phiên |
-| Kiểm tra log/APM/analytics | Không thấy plaintext, full hash tra cứu hay thông tin truy vấn nhạy cảm |
+| Exact password in denylist | Rejected before storing verifier |
+| Case variant covered by policy | Rejected; password is not altered before KDF |
+| Password containing service name or obvious username | Rejected per configured contextual thresholds |
+| Long passphrase not matching denylist | Accepted if all other requirements pass |
+| UTF-8 password with diacritics/emoji | Consistent byte/character handling; no silent truncation |
+| Password exceeding input limit | Controlled rejection before KDF and external lookup |
+| Range API returns matching suffix with `count > 0` | Concludes present in provider set; reject per policy |
+| Range API returns suffix only with `count = 0` | Padding entry not treated as breached password |
+| Range API error or timeout | Follows degraded/deferral policy; never claims “safe” |
+| Bloom filter reports false match | Confirmation or false-positive handling works per design |
+| Denylist dataset updated | New version loaded atomically, with metadata and rollback |
+| Password outside denylist | Still hashed with Argon2id/scrypt/bcrypt/PBKDF2 and fresh salt |
+| High concurrent registration requests | Rate limits and KDF/lookup concurrency bounds hold within capacity |
+| Failed login with a denylisted password | No account inference, no verification bypass, no victim lockout |
+| Successful login with a now-blocked password | Password change occurs post-verification with session protection |
+| Log/APM/analytics inspection | No plaintext, full lookup hashes, or sensitive query data present |
 
-### Chỉ số vận hành nên theo dõi
+### Operational metrics to monitor
 
-- Tỷ lệ mật khẩu mới bị từ chối **theo nhóm lý do tổng hợp**; không ghi giá trị mật khẩu.
-- Tuổi và phiên bản nguồn denylist, lỗi cập nhật, số bản ghi và tỷ lệ tải thành công.
-- Thời gian tra cứu p50/p95/p99, cache hit rate theo prefix và số timeout/rate-limit upstream.
-- Tỷ lệ nhánh xử lý suy giảm, lỗi create/change/reset do hệ thống denylist không sẵn sàng.
-- CPU/RAM và số phép KDF đồng thời ở luồng thay mật khẩu.
-- Chỉ số người dùng phải thử nhiều lần để chọn mật khẩu, để nhận diện quy tắc chặn quá rộng.
+- New-password rejection rate **by aggregate reason group**; never log password values.
+- Denylist source age and version, update failures, record count, and load success rate.
+- Lookup p50/p95/p99 latency, prefix cache hit rate, and upstream timeouts/rate limits.
+- Rate of degraded-path executions and create/change/reset failures due to denylist unavailability.
+- CPU/RAM and concurrent KDF count on password-change paths.
+- Multi-attempt metrics showing users struggling to pick passwords, to spot overly broad blocking rules.
 
-Không biến metric thành **cơ sở dữ liệu những mật khẩu người dùng đã thử**. Ngay cả token/digest một chiều của mật khẩu đề xuất cũng có thể bị thử từ điển nếu bị ghi lại và liên kết với người dùng.
+Never turn metrics into **a database of passwords users tried**. Even a one-way digest/token of a proposed password can be dictionary-attacked if logged and linked to users.
 
-## 16. Những hiểu nhầm thường gặp
+## 16. Common misconceptions
 
-**“Mật khẩu qua denylist thì chắc chắn an toàn.”** Không. Danh sách có thể thiếu dữ liệu; còn phải xét độ dài, khả năng đoán, không tái sử dụng, KDF và bảo vệ đăng nhập.
+**“A password that passes the denylist is definitely safe.”** No. Lists can have gaps; length, guessability, uniqueness, KDF strength, and login protections still matter.
 
-**“Chỉ cần bật Argon2id, không cần denylist.”** Sai về mục tiêu phòng ngừa mật khẩu phổ biến. Cost tăng giá mỗi phép thử; mật khẩu đã lộ có thể bị thử rất sớm.
+**“Just enable Argon2id; no denylist needed.”** Wrong regarding common-password prevention. Cost increases the price per guess; breached passwords may be tried right at the start.
 
-**“Denylist có thể thay thế salt.”** Sai. Salt ngẫu nhiên riêng cho mỗi hash là thành phần khác; denylist chỉ quyết định chấp nhận bí mật mới hay không.
+**“A denylist can replace salts.”** Wrong. Unique random salts per hash serve a separate role; the denylist only decides whether a new secret is accepted.
 
-**“Chỉ dùng vài regex yêu cầu hoa/thường/số/ký tự đặc biệt là đủ.”** Không. Các mật khẩu đã bị lộ có thể đáp ứng các quy tắc hình thức. Nên kiểm tra nguồn phổ biến/bị lộ và ngữ cảnh.
+**“A few regexes requiring upper/lower/digits/symbols are enough.”** No. Breached passwords can satisfy formal character rules. Check common/breached sources and context.
 
-**“Cứ cấm mọi chuỗi chứa một từ trong denylist là an toàn nhất.”** Không. Chặn substring quá rộng có thể làm passphrase dài khó dùng, tăng false positive mà không bảo đảm chống các biến thể khác.
+**“Banning every string containing a denylist word is safest.”** No. Overly broad substring blocking breaks valid long passphrases and spikes false positives without catching other variants.
 
-**“Gửi plaintext password cho dịch vụ kiểm tra bị lộ là bắt buộc.”** Không. Có thể dùng dữ liệu cục bộ hoặc giao thức range/k-anonymity gửi chỉ phần prefix.
+**“Sending plaintext passwords to a breach-checking service is mandatory.”** No. You can use local datasets or prefix-only range/k-anonymity protocols.
 
-**“k-anonymity đảm bảo nhà cung cấp không suy ra bất kỳ điều gì.”** Không. Nhà cung cấp vẫn có thể thấy prefix và metadata mạng/thời gian; cần đánh giá quyền riêng tư và mô hình đe dọa.
+**“k-anonymity guarantees the provider can infer nothing.”** No. The provider still sees prefixes and network/timing metadata; assess privacy and threat models.
 
-**“Dùng SHA-1 khi range lookup nghĩa là SHA-1 an toàn để lưu mật khẩu.”** Sai. SHA-1 ở đây chỉ là công cụ tra chỉ mục; verifier vẫn phải dùng password KDF.
+**“Using SHA-1 in range lookups means SHA-1 is safe for password storage.”** Wrong. Here SHA-1 is only an index lookup tool; verifiers must still use a password KDF.
 
-**“Range API không trả match tức là mật khẩu chắc chắn chưa bị lộ.”** Không. Kết quả chỉ phản ánh phạm vi dữ liệu và thời điểm của nhà cung cấp.
+**“No match from the range API means the password has definitely never been breached.”** No. Results reflect only the provider's dataset scope and point-in-time coverage.
 
-**“Nếu dịch vụ denylist timeout, có thể báo mật khẩu đã kiểm tra là an toàn.”** Sai. Đây là **không kiểm tra được**, phải xử lý riêng theo chính sách.
+**“If the denylist service times out, you can mark the password checked and safe.”** Wrong. That state is **unable to verify**, requiring separate policy handling.
 
-**“Kẻ lạ nhập mật khẩu bị chặn vào trang đăng nhập là lý do khóa tài khoản.”** Sai. Đừng dùng dữ liệu do người chưa xác thực gửi để gây denial of service cho chủ tài khoản.
+**“A stranger entering a blocked password at login is grounds to lock the account.”** Wrong. Never let unauthenticated input trigger denial of service against the account owner.
 
-**“Mật khẩu cũ đã được hash thì có thể lấy lại để so denylist khi cập nhật danh sách.”** Sai. KDF được thiết kế để không giải ngược; có thể kiểm tra khi người dùng xác minh hợp lệ hoặc qua quy trình đặt lại.
+**“Old hashed passwords can be reversed to check against updated denylists.”** Wrong. KDFs are designed not to be reversed; check on valid authentication or via reset workflows.
 
-## 17. Checklist triển khai password denylist
+## 17. Password denylist implementation checklist
 
-- [ ] Xác định phạm vi: đăng ký, đổi mật khẩu, reset và credential phụ được hỗ trợ.
-- [ ] Dùng nguồn phổ biến/bị lộ uy tín, được cập nhật, có quyền sử dụng hợp lệ và phiên bản rõ ràng.
-- [ ] Bổ sung các quy tắc ngữ cảnh đã kiểm thử (tên dịch vụ, username/email), tránh chặn quá rộng.
-- [ ] Hỗ trợ passphrase dài và password manager; không cắt mật khẩu âm thầm.
-- [ ] Định nghĩa rõ cách xử lý Unicode, hoa/thường và byte ở bước **tra denylist**, không vô ý thay mật khẩu trước KDF.
-- [ ] Kiểm tra mật khẩu mới **trước** khi tạo/lưu hash; phản hồi lý do dễ hiểu mà không log bí mật.
-- [ ] Nếu dùng nguồn local, có kiểm chứng bản cập nhật, rollback và metric độ cũ.
-- [ ] Nếu dùng Bloom filter, đánh giá false positive và cơ chế xác nhận.
-- [ ] Nếu dùng range API, chỉ gửi prefix, dùng TLS, timeout, giới hạn retry và xử lý count 0 đúng.
-- [ ] Không gửi plaintext hoặc full digest gắn account tới nhà cung cấp; không log prefix kèm danh tính nếu không cần.
-- [ ] Có chính sách suy giảm khi nguồn không hoạt động; không coi lỗi tra cứu là “không bị lộ”.
-- [ ] Dùng rate limit và giới hạn đồng thời trước những thao tác nặng hoặc gọi mạng.
-- [ ] Chỉ lưu mật khẩu được chấp nhận bằng Argon2id/scrypt/bcrypt/PBKDF2 với salt và work factor đã benchmark.
-- [ ] Khi cần nâng cấp hash cũ, xác minh trước; nếu mật khẩu đang bị chặn, hướng đổi sang **bí mật mới**.
-- [ ] Không khóa tài khoản chỉ vì một người chưa xác thực thử mật khẩu có trong denylist.
-- [ ] Kiểm thử account enumeration, concurrency, Unicode, lỗi upstream, false positive và không lộ log.
-- [ ] Khi có bằng chứng credential bị lộ, xử lý sự cố, buộc đổi/thu hồi password và session nếu phù hợp.
+- [ ] Define scope: registration, password change, reset, and supported secondary credentials.
+- [ ] Use reputable, updated common/breached sources with lawful usage rights and clear versioning.
+- [ ] Add tested contextual rules (service name, username/email) without overly broad blocking.
+- [ ] Support long passphrases and password managers; never silently truncate passwords.
+- [ ] Explicitly define Unicode, casing, and byte handling at the **denylist check**, avoiding accidental password mutation before KDF.
+- [ ] Check new passwords **before** creating/storing hashes; return helpful reasons without logging secrets.
+- [ ] If using local sources, implement update verification, rollback, and staleness metrics.
+- [ ] If using a Bloom filter, evaluate false positives and confirmation mechanisms.
+- [ ] If using a range API, send only prefixes, use TLS, timeouts, bounded retries, and handle `count = 0` properly.
+- [ ] Never send plaintext or account-linked full digests to providers; avoid logging prefixes alongside identities unless required.
+- [ ] Define a degraded-mode policy when sources fail; never treat lookup errors as “not breached.”
+- [ ] Enforce rate limiting and concurrency caps before heavy operations or network calls.
+- [ ] Store accepted passwords only via Argon2id/scrypt/bcrypt/PBKDF2 with benchmarked salts and work factors.
+- [ ] When upgrading legacy hashes, verify first; if the password is now blocked, guide changing to a **new secret**.
+- [ ] Never lock accounts solely because an unauthenticated caller tried a denylisted password.
+- [ ] Test account enumeration, concurrency, Unicode, upstream failures, false positives, and log redaction.
+- [ ] When evidence of credential compromise exists, run incident response, force rotation/revocation of passwords and sessions if appropriate.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. **Password denylist dùng để làm gì?** Chặn việc chọn mật khẩu quá phổ biến, đã bị lộ hoặc dễ đoán theo ngữ cảnh trước khi lưu credential.
-2. **Vì sao Argon2id không tự làm mật khẩu `123456` mạnh?** Vì mật khẩu ấy có thể là ứng viên đầu tiên attacker thử, dù mỗi phép thử tốn tài nguyên.
-3. **Denylist có thay thế salt không?** Không. Salt giúp mỗi password hash có bài toán riêng; denylist giúp loại bí mật không nên chọn.
-4. **Kiểm tra denylist nên làm ở thời điểm nào?** Khi tạo, đổi hoặc đặt lại mật khẩu; với credential cũ có thể đánh giá sau xác minh thành công và yêu cầu đổi.
-5. **Có thể biết mật khẩu gốc trong Argon2id hash có nằm trong denylist chỉ bằng cách đọc DB không?** Không. KDF được thiết kế để không giải ngược plaintext.
-6. **Range lookup thường gửi dữ liệu gì?** Theo giao thức đã mô tả, chỉ 5 ký tự hex đầu của SHA-1 digest, không phải mật khẩu hoặc full digest.
-7. **Tại sao SHA-1 ở range lookup không có nghĩa nên lưu mật khẩu bằng SHA-1?** Vì một bên là chỉ mục tra cứu, bên kia là password verifier chống dò ngoại tuyến.
-8. **Một mục trong range response có count = 0 nghĩa là gì?** Có thể là padding; không được coi là bằng chứng mật khẩu xuất hiện trong nguồn.
-9. **Khi upstream denylist không truy cập được, có được báo “mật khẩu an toàn” không?** Không. Phải theo chính sách fallback/hoãn và giám sát lỗi.
-10. **Bloom filter có điểm yếu nào?** Có thể báo match giả, dẫn tới từ chối nhầm nếu không có bước xác nhận phù hợp.
-11. **Vì sao không nên lowercase mật khẩu thật trước khi băm chỉ để check denylist?** Vì điều đó thay đổi bí mật được xác minh và có thể làm nhiều mật khẩu khác nhau thành tương đương.
-12. **Nếu mật khẩu đã lộ, tăng work factor và rehash cùng mật khẩu có đủ không?** Không. Phải đổi hoặc vô hiệu hóa bí mật đã lộ; xem xét thu hồi phiên và MFA.
+1. **What is a password denylist for?** Blocking overly common, breached, or contextually guessable passwords before storing credentials.
+2. **Why doesn't Argon2id automatically make `123456` strong?** Because that password may be the first candidate an attacker tries, even if each attempt is resource-intensive.
+3. **Does a denylist replace salts?** No. Salts give each password hash an independent problem; a denylist filters out poor secret choices.
+4. **When should denylist checks happen?** During password creation, change, or reset; for legacy credentials, they can be evaluated after successful verification to prompt rotation.
+5. **Can you tell whether the original password inside an Argon2id hash is on a denylist just by reading the DB?** No. KDFs are designed so plaintext cannot be reversed.
+6. **What does a range lookup typically transmit?** Under the described protocol, only the first 5 hex characters of the SHA-1 digest, not the password or full digest.
+7. **Why doesn't SHA-1 in range lookups mean storing passwords with SHA-1?** Because one is a lookup index and the other is a password verifier defending against offline cracking.
+8. **What does an entry with `count = 0` in a range response mean?** Likely padding; it must not be treated as evidence the password appeared in the source.
+9. **When the upstream denylist is unreachable, can you report “password is safe”?** No. Follow the fallback/deferral policy and monitor errors.
+10. **What is a weakness of a Bloom filter?** It can produce false matches, causing false rejections without an appropriate confirmation step.
+11. **Why shouldn't you lowercase the real password before hashing just to check a denylist?** Because that alters the verified secret and can collapse distinct passwords into one.
+12. **If a password is breached, is raising the work factor and rehashing the same password sufficient?** No. The breached secret must be changed or revoked; review session revocation and MFA as well.
 
-**Ghi nhớ:** **Password denylist** giúp ngăn người dùng chọn **mật khẩu phổ biến, đã bị lộ hoặc dễ đoán**, đặc biệt hữu ích khi attacker thử các ứng viên ưu tiên ngoại tuyến. Hãy kiểm tra denylist **trước khi tạo hash mới**, bảo vệ plaintext trong quá trình tra cứu, cân nhắc danh sách cục bộ hoặc range lookup với đánh giá quyền riêng tư, và xử lý nguồn không sẵn sàng đúng chính sách. Mật khẩu được chấp nhận vẫn phải lưu bằng **Argon2id, scrypt, bcrypt hoặc PBKDF2** với salt và cost phù hợp, cùng rate limit, MFA và quản lý phiên.
+**Key takeaway:** A **password denylist** prevents users from picking **common, breached, or guessable passwords**, which is especially critical against offline attackers prioritizing top candidates. Check the denylist **before creating a new hash**, protect plaintext during lookup, weigh local lists versus range lookups with privacy analysis, and handle unavailable sources per policy. Accepted passwords must still be stored with **Argon2id, scrypt, bcrypt, or PBKDF2** using proper salts and costs, alongside rate limiting, MFA, and session management.

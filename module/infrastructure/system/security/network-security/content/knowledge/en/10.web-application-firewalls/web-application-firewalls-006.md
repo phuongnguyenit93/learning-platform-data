@@ -1,42 +1,42 @@
-# Request size limit trong Web Application Firewall: Giới hạn kích thước yêu cầu HTTP
+# Request Size Limits in Web Application Firewalls: Limiting HTTP Request Size
 
-## 1. Request size limit là gì?
+## 1. What Is a Request Size Limit?
 
-**Request size limit** là cơ chế đặt ngưỡng cho kích thước của **yêu cầu HTTP** mà một lớp bảo vệ hoặc máy chủ được phép tiếp nhận, lưu đệm, phân tích hay chuyển tiếp. Giới hạn có thể áp dụng cho dòng yêu cầu và URI, các HTTP header, phần thân (request body), tệp tải lên, dữ liệu biểu mẫu hoặc kích thước dữ liệu sau khi giải nén/giải mã. Từng thiết bị có thể hỗ trợ những loại giới hạn khác nhau.
+A **request size limit** is a mechanism that sets thresholds on the size of an **HTTP request** a defense layer or server is allowed to accept, buffer, inspect, or forward. Limits can apply to the request line and URI, HTTP headers, the request body, uploaded files, form data, or the decompressed/decoded data size. Individual appliances and platforms may support different limit types.
 
-Trong chương **Web application firewall** của học phần **SECURITY_NETWORK_SECURITY**, request size limit là một thành phần của phòng vệ nhiều lớp trước tình trạng tiêu thụ tài nguyên quá mức, xử lý yêu cầu bất thường và điểm mù kiểm tra nội dung. Nó cần được phối hợp với firewall, phân đoạn mạng, xác thực, giám sát IDS/IPS, reverse proxy, giới hạn tốc độ và kiểm soát ở ứng dụng. WAF chỉ kiểm soát lưu lượng HTTP mà nó nhìn thấy; một VPN, firewall L3/L4 hay hệ thống lọc DNS không tự thực thi giới hạn kích thước nội dung HTTP tương đương.
+In the **Web application firewall** chapter of the **SECURITY_NETWORK_SECURITY** module, request size limits are one component of defense in depth against excessive resource consumption, malformed request handling, and content-inspection blind spots. They must be coordinated with firewalls, network segmentation, authentication, IDS/IPS monitoring, reverse proxies, rate limiting, and application controls. A WAF governs only the HTTP traffic it sees; a VPN, L3/L4 firewall, or DNS filter does not inherently enforce equivalent HTTP content size limits.
 
-Ví dụ: API nhận các đơn hàng JSON thông thường nhỏ hơn vài chục KiB, trong khi một endpoint tải tệp có thể cần cho phép hàng chục MiB. Nếu áp dụng một ngưỡng duy nhất cho mọi đường dẫn, hệ thống dễ gặp một trong hai vấn đề: ngưỡng quá lớn khiến API thường phải tiếp xúc với payload không cần thiết, hoặc ngưỡng quá nhỏ làm người dùng không thể tải tệp hợp lệ.
+For example, an API receiving typical JSON orders stays below a few tens of KiB, whereas a file-upload endpoint may need to permit tens of MiB. Applying a single threshold across every path leads to one of two problems: a limit set too high exposes regular APIs to unnecessary payloads, while a limit set too low prevents users from uploading valid files.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt giới hạn kích thước HTTP request với giới hạn tốc độ, thời gian xử lý và giới hạn bộ nhớ.
-2. Xác định đúng phần nào của yêu cầu đang được đo, kể cả upload, multipart, streaming, dữ liệu nén và HTTP/2, HTTP/3.
-3. Hiểu sự khác nhau giữa **giới hạn tiếp nhận/chặn** và **giới hạn nội dung mà WAF thực sự kiểm tra**.
-4. Xây dựng ngưỡng dựa trên đặc điểm API, nghiệp vụ, tài nguyên và ma trận rủi ro.
-5. Chẩn đoán lỗi 413, 414, 431 và sự không nhất quán giữa CDN, WAF, reverse proxy, ingress và ứng dụng.
-6. Kiểm tra hiệu lực chính sách trong lab và giám sát false positive trước khi triển khai rộng.
+1. Distinguish HTTP request size limits from rate limits, processing timeouts, and memory limits.
+2. Identify exactly which part of a request is being measured, including uploads, multipart, streaming, compressed payloads, and HTTP/2 or HTTP/3.
+3. Understand the difference between **acceptance/blocking limits** and **the content range the WAF actually inspects**.
+4. Establish thresholds grounded in API characteristics, business needs, resources, and risk matrices.
+5. Diagnose 413, 414, and 431 errors as well as inconsistencies across CDN, WAF, reverse proxy, ingress, and application.
+6. Verify policy effectiveness in a lab and monitor false positives before wide rollout.
 
-## 2. Vì sao giới hạn kích thước yêu cầu là biện pháp bảo vệ?
+## 2. Why Are Request Size Limits a Security Control?
 
-Mỗi HTTP request tiêu thụ tài nguyên để nhận dữ liệu qua mạng, quản lý kết nối, cấp phát bộ nhớ, ghi buffer hoặc file tạm, giải nén, phân tích định dạng, kiểm tra quy tắc bảo mật và chuyển tiếp đến ứng dụng.
+Every HTTP request consumes resources to receive network bytes, manage connections, allocate memory, write buffers or temp files, decompress, parse formats, evaluate security rules, and forward to the application.
 
-| Nguy cơ | Tác động có thể xảy ra | Vai trò của request size limit |
+| Risk | Potential Impact | Role of Request Size Limits |
 | --- | --- | --- |
-| Body quá lớn so với chức năng API | Tăng bộ nhớ, I/O, CPU, độ trễ và chi phí vận hành | Chặn trước khi tầng xử lý nghiệp vụ phải nhận toàn bộ dữ liệu |
-| Header hoặc URI bất thường | Tăng chi phí phân tích cú pháp, áp lực buffer hoặc gây lỗi parser | Giới hạn header/URI bằng ngưỡng và quy tắc thích hợp |
-| Tệp tải lên quá lớn | Tiêu tốn băng thông, bộ nhớ đệm, lưu trữ tạm và hệ thống quét tệp | Kiểm soát kích thước yêu cầu, số tệp và kích thước từng tệp |
-| Dữ liệu nén nở rất lớn khi xử lý | Dữ liệu sau giải nén tiêu tốn tài nguyên hơn nhiều so với dữ liệu trên đường truyền | Xét ngưỡng dữ liệu sau giải nén và hạn mức tài nguyên của tầng giải nén |
-| WAF chỉ phân tích một phần body | Nội dung vượt vùng kiểm tra có thể không được đánh giá bởi các quy tắc phụ thuộc body | Định nghĩa hành động khi body vượt giới hạn kiểm tra; tránh mặc định cho qua |
-| Lượng lớn request nhỏ | Có thể làm cạn giới hạn kết nối hoặc khả năng xử lý | Kết hợp rate limiting, concurrency limit, timeout; size limit đơn lẻ chưa đủ |
+| Body far larger than API function requires | Increases memory, I/O, CPU, latency, and operational cost | Blocks before business logic layers must receive full payloads |
+| Anomalous headers or URI | Raises parsing cost, buffer pressure, or triggers parser bugs | Caps headers/URIs via appropriate thresholds and rules |
+| Oversized uploaded files | Consumes bandwidth, buffers, temp storage, and file scanners | Constrains request size, file count, and per-file size |
+| Compressed data expanding massively during processing | Post-decompression data consumes far more resources than wire bytes | Evaluates post-decompression thresholds and extractor resource caps |
+| WAF inspects only part of the body | Content past the inspection window goes unassessed by body-dependent rules | Defines action when body exceeds inspection limit; avoids silent pass-through |
+| High volume of small requests | Can exhaust connection limits or processing capacity | Combine with rate limiting, concurrency limits, timeouts; size limits alone are insufficient |
 
-**Ví dụ tính dung lượng minh họa:** nếu một thành phần lưu toàn bộ body 4 MiB trong RAM và có 200 yêu cầu tương tự đồng thời, riêng bản sao dữ liệu body đã tương đương **800 MiB** (4 × 200), chưa kể header, kết nối, dữ liệu đã giải nén, bộ đệm nhiều lớp và chi phí của ứng dụng. Không phải hệ thống nào cũng giữ trọn body trong RAM; streaming hoặc lưu file tạm có mô hình tài nguyên khác. Con số này dùng để giải thích vì sao **kích thước × số yêu cầu đồng thời × số bản sao dữ liệu** đều quan trọng.
+**Illustrative capacity calculation:** if a component buffers an entire 4 MiB body in RAM and handles 200 similar requests concurrently, the body copies alone equal **800 MiB** (4 × 200), before counting headers, connections, decompressed data, multi-layer buffers, and application overhead. Not every system buffers full bodies in RAM; streaming or temp-file spooling carries different resource profiles. This figure illustrates why **size × concurrent requests × buffer copies** all matter.
 
-Request size limit giúp giảm bề mặt tiêu thụ tài nguyên, nhưng **không phải bảo đảm chống mọi DoS/DDoS**. Kẻ tấn công có thể gửi nhiều request rất nhỏ, giữ kết nối chậm, hoặc khai thác nghiệp vụ vốn đòi hỏi xử lý tốn kém. Cần các lớp giới hạn khác và giám sát theo bối cảnh.
+Request size limits shrink the resource-exhaustion surface, but **they do not guarantee protection against all DoS/DDoS**. Attackers can send floods of tiny requests, hold slow connections open, or trigger expensive business logic. Other limit layers and contextual monitoring are required.
 
-## 3. Một yêu cầu HTTP có những kích thước nào?
+## 3. What Sizes Exist Inside an HTTP Request?
 
-Một request đơn giản có thể được hình dung như sau:
+A simple request can be pictured as follows:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -48,52 +48,52 @@ Authorization: Bearer [redacted]
 {"items":[{"sku":"A1","quantity":1}]}
 ~~~
 
-Đây là **dữ liệu minh họa**, không phải yêu cầu thực tế. Các ví dụ về địa chỉ trong bài dùng tên miền dành cho tài liệu và phòng lab; không đưa token thật vào tài liệu hoặc log.
+This is **illustrative data**, not a real request. Address examples in this lesson use documentation and lab domains; never put real tokens into documentation or logs.
 
-Các vùng cần phân biệt:
+Components to distinguish:
 
-| Thành phần | Cần giới hạn gì? | Ví dụ tình huống |
+| Component | What to Limit? | Example Scenario |
 | --- | --- | --- |
-| Request line / request target | Độ dài đường dẫn, query string, request target | URL có query chứa dữ liệu rất dài |
-| Một header field | Kích thước của từng trường | Cookie hoặc Authorization header bất thường |
-| Toàn bộ header section | Tổng kích thước header | Nhiều header nhỏ cộng lại thành lượng lớn |
-| Request body | Số byte nội dung được nhận | JSON, XML, biểu mẫu, dữ liệu nhị phân |
-| Phần không phải tệp trong multipart | Trường text hoặc metadata | Nhiều tham số lớn đi cùng file upload |
-| Tệp và toàn bộ multipart | Kích thước từng file, số file, tổng body gồm boundary/metadata | Upload nhiều file trong một request |
-| Nội dung sau giải nén/giải mã | Dung lượng được mở rộng khi xử lý | Payload nén có kích thước nhỏ trên đường truyền |
-| Số thành phần bên trong body | Số key, phần tử, độ sâu, độ dài từng trường | JSON có rất nhiều đối tượng lồng nhau |
+| Request line / request target | Path length, query string, request target | URL carrying a huge query string |
+| Single header field | Size of each individual field | Oversized Cookie or Authorization header |
+| Entire header section | Total header size | Many small headers summing to a large block |
+| Request body | Number of content bytes accepted | JSON, XML, forms, binary payloads |
+| Non-file parts in multipart | Text fields or metadata | Large parameters accompanying a file upload |
+| Files and entire multipart | Per-file size, file count, total body including boundaries/metadata | Uploading multiple files in one request |
+| Post-decompression/decoding content | Expanded size during processing | Compressed payload small on the wire |
+| Elements inside the body | Key count, array elements, nesting depth, per-field length | Deeply nested JSON objects |
 
-**Header và body là hai loại giới hạn khác nhau.** Giới hạn body 10 MiB không có nghĩa hệ thống cho phép header lớn 10 MiB. Và việc có giới hạn kích thước tệp không tự giới hạn tổng số tệp trong một request.
+**Header and body limits are separate.** A 10 MiB body limit does not mean the system accepts a 10 MiB header. Likewise, a per-file size cap does not automatically bound the total number of files in a request.
 
-### 3.1. Các đơn vị thường gặp
+### 3.1. Common Units
 
-- **Byte (B):** đơn vị cơ bản; **KiB = 1.024 byte**, **MiB = 1.048.576 byte**.
-- **KB/MB:** đôi khi được dùng theo cơ số 1.000; tài liệu sản phẩm có thể dùng cách ký hiệu khác.
-- Một số lệnh cấu hình dùng hậu tố **k**, **m** theo quy ước riêng của phần mềm; không tự suy ra từ chữ “MB” trong tài liệu nghiệp vụ.
-- Mỗi lớp cần nêu rõ giới hạn tính theo **wire bytes**, **body bytes**, **decoded bytes** hay **giá trị đã phân tích cú pháp**.
+- **Byte (B):** base unit; **KiB = 1,024 bytes**, **MiB = 1,048,576 bytes**.
+- **KB/MB:** sometimes used in base 1,000; product documentation may follow different conventions.
+- Some configuration directives use suffixes like **k** or **m** per software convention; never guess from “MB” in business specs.
+- Each layer should clarify whether limits measure **wire bytes**, **body bytes**, **decoded bytes**, or **parsed values**.
 
-Ví dụ một file 20 MiB được đưa vào biểu mẫu multipart có thể khiến tổng HTTP body **lớn hơn 20 MiB** do boundary, tiêu đề từng phần và các trường khác. Nếu giới hạn tổng body đúng 20 MiB, file 20 MiB có thể bị từ chối dù file tự thân không vượt yêu cầu nghiệp vụ.
+For instance, putting a 20 MiB file into a multipart form can push the total HTTP body **above 20 MiB** due to boundaries, part headers, and extra fields. If the total body cap is exactly 20 MiB, a 20 MiB file will be rejected even though the file itself fits the business rule.
 
-### 3.2. Content-Length và Transfer-Encoding
+### 3.2. `Content-Length` and `Transfer-Encoding`
 
-Với HTTP/1.1, client có thể khai báo kích thước body qua **Content-Length** hoặc dùng cơ chế truyền theo chunk khi phù hợp. **Không coi giá trị Content-Length là bằng chứng đáng tin duy nhất**: thiết bị phải bảo đảm framing hợp lệ và theo dõi lượng dữ liệu nhận thực tế.
+In HTTP/1.1, clients can declare body size via **`Content-Length`** or use chunked transfer encoding where applicable. **Never treat `Content-Length` as the sole trustworthy proof**: appliances must enforce valid framing and count actual received bytes.
 
-Với HTTP/2 và HTTP/3, dữ liệu được mang trong các frame/stream theo cơ chế khác HTTP/1.1. Một yêu cầu ở mức ứng dụng vẫn có body và vẫn cần ngưỡng, nhưng **kích thước từng frame không phải kích thước toàn bộ request**. Nếu các lớp trung gian chuyển đổi phiên bản HTTP, cách diễn giải ranh giới request phải nhất quán để tránh sai khác khi kiểm tra và chuyển tiếp.
+In HTTP/2 and HTTP/3, data travels inside frames/streams using mechanisms different from HTTP/1.1. An application-level request still has a body needing limits, yet **individual frame size is not the total request size**. When intermediary layers translate HTTP versions, request boundary interpretation must stay consistent to avoid inspection and forwarding discrepancies.
 
-Việc xử lý mâu thuẫn header định ranh giới dữ liệu, chuyển đổi protocol và request normalization phải tuân thủ chuẩn HTTP và quy tắc parser chặt chẽ. Không “chữa” sai lệch parser bằng cách chỉ tăng giới hạn body.
+Resolving conflicting length-delimiting headers, protocol translations, and request normalization must obey HTTP standards and strict parser rules. Never “fix” parser mismatches merely by raising body limits.
 
-### 3.3. Compression, encoding và dạng dữ liệu
+### 3.3. Compression, Encoding, and Data Formats
 
-Body nén có thể rất nhỏ trên đường truyền nhưng trở nên lớn sau khi ứng dụng giải nén. Vì vậy nên xem xét:
+A compressed body can be tiny on the wire yet expand dramatically when decompressed by the application. Consider:
 
-1. **Giới hạn dữ liệu nhận được** trước khi giải nén.
-2. **Giới hạn kích thước đầu ra sau giải nén** khi ứng dụng hoặc gateway hỗ trợ.
-3. Giới hạn **tỉ lệ giải nén, độ sâu lồng nhau, thời gian và CPU** tại thành phần xử lý file/định dạng khi thích hợp.
-4. Kiểm tra cùng định dạng dữ liệu mà ứng dụng thực sự sử dụng, để tránh trường hợp WAF chỉ thấy bản nén còn backend phân tích bản đã giải nén.
+1. **Pre-decompression limit** on received bytes.
+2. **Post-decompression output limit** where supported by the application or gateway.
+3. Limits on **compression ratio, nesting depth, time, and CPU** in file/format handlers where appropriate.
+4. Inspecting the same data representation the application actually consumes, avoiding cases where the WAF sees only compressed bytes while the backend parses decompressed payloads.
 
-Đối với JSON, XML hay multipart, chỉ kiểm tra tổng số byte cũng không đủ: một payload dưới ngưỡng vẫn có thể chứa quá nhiều phần tử, trường lồng nhau hoặc cấu trúc phức tạp. Parser và ứng dụng cần thêm **schema validation** và hạn mức theo cấu trúc.
+For JSON, XML, or multipart, checking total byte count alone is insufficient: a small payload in bytes can still carry excessive elements, deep nesting, or costly structures. Parsers and applications also need **schema validation** and structural quotas.
 
-## 4. Vị trí áp dụng giới hạn trong một kiến trúc web
+## 4. Where to Enforce Limits in a Web Architecture
 
 ~~~mermaid
 flowchart LR
@@ -104,114 +104,114 @@ flowchart LR
     APP --> STORE[Object storage / Database]
 ~~~
 
-Trong thực tế, WAF có thể nằm **ngay trong CDN, reverse proxy, ingress hoặc một dịch vụ cloud**, không nhất thiết là một hộp mạng riêng. Sơ đồ minh họa các **chức năng** để phân tích giới hạn ở từng lớp.
+In practice, the WAF may reside **inside the CDN, reverse proxy, ingress, or a cloud service**, rather than as a separate appliance. The diagram illustrates **functional layers** for analyzing limits.
 
-| Lớp | Có thể kiểm soát | Câu hỏi vận hành |
+| Layer | What It Can Control | Operational Questions |
 | --- | --- | --- |
-| CDN/edge | Ngưỡng upload, header, thời gian chờ, số kết nối, rate limiting tùy dịch vụ | Request bị từ chối từ edge hay đã đến origin? |
-| WAF | Giới hạn request, giới hạn vùng body kiểm tra, quy tắc theo đường dẫn nếu hỗ trợ | Khi quá giới hạn, WAF chặn, bỏ qua, hay chỉ phân tích một phần? |
-| Reverse proxy/ingress | Body size, buffering, timeout, header size | Phần proxy đang reject trước khi WAF có cơ hội quan sát? |
-| API gateway | Giới hạn theo route, client, API, quota và xác thực nếu có | Endpoint upload khác endpoint JSON ra sao? |
-| Ứng dụng | Giới hạn body thực nhận, schema, số mục, kích thước từng trường/tệp | Nếu proxy bị bypass, app có tự bảo vệ được không? |
-| Storage/worker | Giới hạn loại file, dung lượng lưu, xử lý hậu kỳ | File lớn đã qua mạng có tiếp tục gây áp lực khi xử lý không? |
+| CDN/edge | Upload caps, headers, timeouts, connection counts, rate limiting depending on service | Was the request rejected at the edge or did it reach the origin? |
+| WAF | Request caps, body inspection window, per-path rules if supported | When limits are exceeded, does the WAF block, bypass, or inspect partially? |
+| Reverse proxy/ingress | Body size, buffering, timeouts, header size | Is the proxy rejecting before the WAF even sees the request? |
+| API gateway | Per-route, per-client, per-API limits, quotas, and authentication if present | How do upload endpoints differ from JSON endpoints? |
+| Application | Actual received body limit, schema, item count, per-field/per-file size | If proxies are bypassed, can the app protect itself? |
+| Storage/worker | File type caps, storage quotas, post-processing | Do large accepted files still overwhelm downstream processing? |
 
-**Nguyên tắc triển khai:** đặt giới hạn ở **điểm sớm có thể chặn hiệu quả**, đồng thời giữ kiểm tra tại backend vì yêu cầu có thể đến qua đường khác, proxy khác hoặc trong một biến thể triển khai mới. Một lớp giới hạn quá cao không thể bù cho tầng sau có bộ nhớ hoặc parser yếu; một lớp quá thấp có thể làm chức năng hợp lệ không thể sử dụng.
+**Deployment principle:** enforce limits **as early as they can be safely rejected**, while retaining backend checks because traffic can arrive via alternate paths, different proxies, or future deployment variants. A high limit upstream cannot compensate for a weak parser or tight memory downstream; an overly low limit anywhere can break legitimate features.
 
-### 4.1. Giới hạn tiếp nhận và giới hạn kiểm tra của WAF
+### 4.1. WAF Acceptance Limit vs. WAF Inspection Limit
 
-Hai khái niệm rất dễ nhầm:
+Two easily confused concepts:
 
-- **Enforcement/request body maximum:** ngưỡng mà hệ thống **cho phép hoặc từ chối** một request vì quá kích thước.
-- **Inspection/body processing limit:** lượng nội dung tối đa WAF **đọc và phân tích bằng các quy tắc**; có thể nhỏ hơn ngưỡng hệ thống thực sự tiếp nhận.
+- **Enforcement/request body maximum:** the threshold at which the system **permits or rejects** an oversized request.
+- **Inspection/body processing limit:** the maximum content volume the WAF **reads and evaluates against rules**; this may be smaller than what the system actually accepts.
 
-Giả sử một WAF chỉ phân tích 128 KiB đầu của một body 5 MiB. Tùy cấu hình và sản phẩm, nó có thể **từ chối** body vượt ngưỡng hoặc **chỉ quét phần đầu rồi cho request đi tiếp**. Trường hợp thứ hai có nguy cơ tạo **điểm mù bảo mật**: một rule phát hiện mẫu bất thường ở body sẽ không đánh giá phần chưa được đọc.
+Suppose a WAF inspects only the first 128 KiB of a 5 MiB body. Depending on configuration and product, it may **reject** bodies above the threshold or **scan only the prefix and pass the rest through**. The second behavior risks creating a **security blind spot**: body-dependent detection rules never evaluate unread bytes.
 
-Do đó, khi xem cấu hình, đừng chỉ hỏi “giới hạn WAF bao nhiêu MiB?”; phải hỏi:
+When auditing configurations, do not just ask “what is the WAF limit in MiB?”; ask:
 
-1. Thiết bị **chặn** vượt ngưỡng nào?
-2. Thiết bị **kiểm tra đầy đủ** đến bao nhiêu byte?
-3. Với body vượt giới hạn kiểm tra, hành động là **reject, partial inspection, bypass hay chỉ ghi log**?
-4. Có ngoại lệ cho **file upload**, **multipart**, **streaming** hoặc một số content type hay không?
-5. Trong **detection-only/monitor mode**, hành vi có khác enforcement mode không?
+1. Above what threshold does the device **block**?
+2. Up to how many bytes does it **fully inspect**?
+3. For bodies exceeding the inspection limit, is the action **reject, partial inspection, bypass, or log only**?
+4. Are there exceptions for **file uploads**, **multipart**, **streaming**, or certain content types?
+5. In **detection-only/monitor mode**, does behavior differ from enforcement mode?
 
-Chỉ khi nắm rõ cả năm điểm mới có thể đánh giá rằng body lớn đã được bảo vệ theo mục tiêu thiết kế.
+Only by verifying all five answers can you judge whether large bodies are protected as designed.
 
-### 4.2. Ranh giới WAF và ứng dụng
+### 4.2. Boundary Between WAF and Application
 
-Giới hạn của WAF không nên trở thành căn cứ để ứng dụng bỏ kiểm tra dữ liệu. API vẫn phải xác minh quyền người dùng, Content-Type, cấu trúc JSON, độ dài trường, số phần tử, quota theo tài khoản, loại file được phép, virus/malware scanning khi cần và tổng dung lượng lưu trữ.
+WAF limits are no excuse for the application to skip validation. APIs must still verify user permissions, `Content-Type`, JSON structure, field lengths, element counts, account quotas, allowed file types, virus/malware scanning where needed, and total storage capacity.
 
-Ngược lại, đặt mọi kiểm tra tại ứng dụng có thể buộc backend tốn tài nguyên nhận và xử lý request bất thường trước khi quyết định từ chối. Vì vậy **proxy/WAF chịu trách nhiệm giới hạn sớm; ứng dụng chịu trách nhiệm xác thực dữ liệu và chính sách nghiệp vụ**.
+Conversely, leaving all checks solely to the application forces the backend to expend resources receiving and parsing oversized requests before rejecting them. Thus, **the proxy/WAF handles early size enforcement; the application handles data validation and business policy**.
 
-## 5. Những mã phản hồi HTTP thường gặp
+## 5. Common HTTP Response Status Codes
 
-| Trạng thái | Tên theo HTTP hiện đại | Điều thường gợi ý | Lưu ý |
+| Status | Modern HTTP Name | Typical Indication | Notes |
 | --- | --- | --- | --- |
-| **413** | Content Too Large | Body/request content lớn hơn mức server chấp nhận | Tên cũ thường được gọi là Payload Too Large |
-| **414** | URI Too Long | Request target/URI vượt giới hạn mà server hỗ trợ | Không phải lỗi file upload lớn |
-| **431** | Request Header Fields Too Large | Header riêng lẻ hoặc tổng header quá lớn | Cần kiểm tra cookie, token và proxy |
-| **400** | Bad Request | Cú pháp, framing hoặc yêu cầu không hợp lệ | Không chứng minh lỗi chỉ do kích thước |
-| **429** | Too Many Requests | Tần suất gửi request vượt chính sách | Đây là **rate limit**, không phải size limit |
-| **502/503/504** | Các lỗi gateway/service | Thành phần trung gian hoặc backend thất bại | Không nên tự kết luận kích thước là nguyên nhân |
+| **413** | Content Too Large | Body/request content exceeds what server accepts | Formerly called Payload Too Large |
+| **414** | URI Too Long | Request target/URI exceeds server limit | Not an oversized file upload error |
+| **431** | Request Header Fields Too Large | An individual header or total headers are too large | Check cookies, tokens, and proxies |
+| **400** | Bad Request | Invalid syntax, framing, or malformed request | Does not prove size alone caused the error |
+| **429** | Too Many Requests | Request frequency exceeds policy | This is a **rate limit**, not a size limit |
+| **502/503/504** | Gateway/service errors | Intermediary or backend failure | Do not assume size is the root cause without evidence |
 
-Theo **RFC 9110**, 413 chỉ ra rằng server từ chối xử lý vì nội dung yêu cầu lớn hơn mức sẵn sàng hoặc có thể xử lý. Nếu giới hạn chỉ mang tính tạm thời, server có thể gửi **Retry-After** trong các trường hợp thích hợp. Tuy nhiên không phải sản phẩm WAF nào cũng trả đúng 413 cho mọi quy tắc kích thước: một rule tùy chỉnh có thể dùng 403 hoặc một mã khác. Khi phân tích phải kết hợp **status, response header, request ID và log rule**.
+Per **RFC 9110**, 413 indicates the server refuses to process a request because the request content exceeds what it is willing or able to process. When the limitation is temporary, servers may include **`Retry-After`** where appropriate. However, not every WAF returns 413 for size rules: custom rules may return 403 or another code. Investigation must correlate **status, response headers, request ID, and rule logs**.
 
-Về trải nghiệm người dùng, phản hồi 413 nên đi kèm thông báo rõ giới hạn upload hoặc kích thước được chấp nhận, tránh làm lộ cấu hình nhạy cảm. Nếu yêu cầu đã bị chặn ở edge, frontend có thể hiển thị thông báo phù hợp mà không tự động gửi lại cùng payload lớn vô hạn.
+For user experience, a 413 response should communicate clear upload or size limits without leaking sensitive configuration details. When rejected at the edge, the frontend should show a helpful message rather than automatically retrying the same oversized payload endlessly.
 
-## 6. Thiết kế ngưỡng dựa trên nghiệp vụ
+## 6. Designing Thresholds Around Business Needs
 
-### 6.1. Phân nhóm endpoint
+### 6.1. Grouping Endpoints
 
-Thay vì dùng một ngưỡng rất rộng cho toàn bộ site, phân loại chức năng và thiết kế ngưỡng cho mỗi nhóm **nếu nền tảng có hỗ trợ chính sách theo route**:
+Rather than a single wide threshold site-wide, classify functions and tailor thresholds per group **if the platform supports per-route policies**:
 
-| Nhóm endpoint | Dữ liệu thông thường | Giới hạn minh họa | Kiểm soát bổ sung |
+| Endpoint Group | Typical Data | Illustrative Limit | Additional Controls |
 | --- | --- | --- | --- |
-| API giao dịch JSON | Object JSON tương đối nhỏ | 64 KiB body | Schema, số dòng hàng, độ sâu JSON |
-| Webhook tích hợp | JSON có chữ ký, đôi khi lớn hơn API chính | 1 MiB body | Xác minh chữ ký, chống phát lại, quota |
-| Upload ảnh | Multipart/file nhị phân | 20 MiB **tổng body** | Giới hạn từng file, loại file, số file, quét nội dung |
-| Upload PDF chứng từ | Multipart/file nhị phân | 25 MiB **tổng body** | Giới hạn loại file, hậu xử lý và lưu trữ |
-| Trang chỉ đọc | GET/HEAD thường không cần body | Hạn chế body theo cấu hình hỗ trợ | Giới hạn URL/query/header |
-| Endpoint nội bộ quản trị | Metadata nhỏ | Nhỏ, theo API contract | Xác thực mạnh, mạng nguồn, audit |
+| JSON transaction APIs | Relatively small JSON objects | 64 KiB body | Schema, line-item count, JSON depth |
+| Integration webhooks | Signed JSON, sometimes larger than core APIs | 1 MiB body | Signature verification, replay protection, quotas |
+| Image uploads | Multipart/binary files | 20 MiB **total body** | Per-file cap, file type, file count, content scanning |
+| PDF document uploads | Multipart/binary files | 25 MiB **total body** | File type restriction, post-processing, and storage caps |
+| Read-only pages | GET/HEAD usually need no body | Restrict bodies per supported config | URL/query/header limits |
+| Internal admin endpoints | Small metadata | Small, per API contract | Strong authentication, source network, auditing |
 
-Các con số trong bảng **chỉ là ví dụ**, không phải ngưỡng mặc định hay khuyến nghị áp dụng cho mọi hệ thống. Với API trả nhận dữ liệu nhị phân, streaming, camera, sao lưu hoặc upload nhiều phần, hợp đồng API sẽ khác đáng kể.
+Values in the table are **illustrative only**, not universal defaults or recommendations. APIs handling binary payloads, streaming, camera feeds, backups, or multipart uploads have markedly different contracts.
 
-### 6.2. Cách chọn ngưỡng có căn cứ
+### 6.2. Evidence-Based Threshold Selection
 
-1. **Lấy yêu cầu sản phẩm:** kích thước file tối đa công bố, số tệp mỗi lần, số mục trong một đơn hàng, giới hạn payload của webhook và hợp đồng API.
-2. **Quan sát lưu lượng hợp lệ:** thống kê kích thước request theo route, phương thức, client và môi trường; xem phân vị cao như p95/p99 cùng các trường hợp hiếm như sao lưu và cuối tháng.
-3. **Xác định giới hạn cứng:** ngưỡng mà backend, parser, tài nguyên lưu trữ và upstream có thể xử lý an toàn khi có nhiều request đồng thời.
-4. **Tính phần overhead hợp lệ:** multipart boundary, metadata, chữ ký, encoding, các header cần thiết và sai khác giữa MiB/MB.
-5. **Chọn ngưỡng theo route:** vừa đủ cho nhu cầu được phê duyệt, có biên độ hợp lý; xem xét ngoại lệ có thời hạn.
-6. **Đối chiếu mọi lớp:** CDN, WAF, proxy, ingress, API gateway, app, serverless runtime và nơi lưu file.
-7. **Thử positive/negative:** ở mức dưới, bằng và vượt ngưỡng; kiểm tra mã HTTP và điểm chặn thực sự.
-8. **Giám sát sau triển khai:** phân tích 413/431/414, số lỗi upload hợp lệ, latency và tải tài nguyên.
+1. **Gather product requirements:** published max file size, files per upload, max order line items, webhook payload specs, and API contracts.
+2. **Observe legitimate traffic:** measure request sizes by route, method, client, and environment; inspect high percentiles (p95/p99) plus rare events like backups and month-end batches.
+3. **Establish hard ceilings:** what the backend, parsers, storage, and upstreams can safely handle under concurrent load.
+4. **Include legitimate overhead:** multipart boundaries, metadata, signatures, encoding, required headers, and MiB/MB unit differences.
+5. **Set per-route thresholds:** tight enough for approved use cases with sensible headroom; govern temporary exceptions with expiry.
+6. **Align every layer:** CDN, WAF, proxy, ingress, API gateway, app, serverless runtime, and file store.
+7. **Run positive/negative tests:** below, at, and above thresholds; verify HTTP codes and exact blocking layer.
+8. **Monitor post-rollout:** track 413/431/414 rates, legitimate upload failures, latency, and resource load.
 
-Ngưỡng phải là một **quyết định kỹ thuật có owner và điều kiện kiểm thử**, thay vì một giá trị được sao chép từ cấu hình mẫu.
+Thresholds should be **engineering decisions with an owner and test criteria**, not values copy-pasted from sample configs.
 
-### 6.3. Tính đến tải đồng thời
+### 6.3. Accounting for Concurrent Load
 
-Một ngưỡng 20 MiB có thể phù hợp với một lần upload nhưng không có nghĩa hệ thống xử lý được số lượng upload đồng thời không giới hạn. Cần cân nhắc số kết nối, lượng buffer trên RAM/disk, tốc độ mạng, dung lượng file tạm, timeout, tác vụ quét file và tốc độ xử lý backend.
+A 20 MiB cap may suit one upload yet still fail if the system cannot sustain unbounded concurrent uploads. Account for connection counts, RAM/disk buffers, network throughput, temp disk capacity, timeouts, file-scanning tasks, and backend processing speed.
 
-Với endpoint upload lớn, có thể dùng streaming hoặc **upload trực tiếp đến object storage qua URL cấp quyền ngắn hạn** nếu kiến trúc hỗ trợ. Cách đó giảm việc truyền toàn bộ file qua API server, nhưng yêu cầu thiết kế an toàn riêng: phạm vi URL, kích thước/loại file, quyền sở hữu object, thời hạn, quét hậu tải lên và kiểm soát tải xuống. Không coi việc tránh WAF trên tuyến upload là tự động an toàn.
+For large uploads, consider streaming or **direct-to-object-storage uploads via short-lived signed URLs** where architecture permits. This offloads bulk bytes from API servers, though it introduces distinct security requirements: URL scope, file size/type constraints, object ownership, expiration, post-upload scanning, and download controls. Never assume bypassing the WAF on an upload path is automatically safe.
 
-## 7. Ví dụ cấu hình tại reverse proxy: Nginx
+## 7. Configuration Example at a Reverse Proxy: Nginx
 
-Nginx có directive **client_max_body_size** để giới hạn kích thước body được chấp nhận, có thể khai báo ở phạm vi http, server hoặc location. Khi request vượt giới hạn thực thi, Nginx thường trả HTTP **413**. Cấu hình phải được áp dụng ở đúng virtual host, location và phiên bản phần mềm đang dùng.
+Nginx provides the **`client_max_body_size`** directive to cap accepted body sizes, configurable in `http`, `server`, or `location` blocks. When exceeded, Nginx typically returns HTTP **413**. Configuration must target the exact virtual host, location, and software version in use.
 
-Ví dụ dưới đây **chỉ dùng trong phòng lab hoặc làm tài liệu tham khảo**, với server_name và backend giả định:
+The example below is **for lab use or reference only**, with hypothetical `server_name` and backends:
 
 ~~~nginx
 server {
     listen 443 ssl;
     server_name app.lab.test;
 
-    # Ngưỡng mặc định cho body ở site này.
+    # Default body limit for this site.
     client_max_body_size 64k;
 
     location /api/ {
         proxy_pass http://api_backend;
     }
 
-    # Chỉ endpoint upload được phép nhận body lớn hơn.
+    # Only the upload endpoint is allowed a larger body.
     location /upload/ {
         client_max_body_size 20m;
         proxy_pass http://upload_backend;
@@ -219,215 +219,215 @@ server {
 }
 ~~~
 
-**Cách đọc:**
+**How to read this:**
 
-- Request vào các location kế thừa giá trị server sẽ có body limit 64k, trừ khi có cấu hình ghi đè khác.
-- Location upload dùng giới hạn riêng 20m (theo cú pháp kích thước của Nginx), áp dụng cho **tổng request body**, không phải chỉ bytes của file.
-- Đây **chưa phải cấu hình server hoàn chỉnh**: certificate/key, các upstream, routing, cấu hình an toàn và cơ chế quản lý config chưa được trình bày.
-- Một request qua proxy còn có thể bị từ chối bởi edge/WAF, gateway, runtime hoặc ứng dụng trước/sau lớp Nginx.
+- Requests hitting locations inheriting the server block get a 64k body limit unless overridden.
+- The `/upload/` location applies its own 20m limit (in Nginx size syntax) to the **total request body**, not just file bytes.
+- This is **not a complete server config**: certificates/keys, upstream definitions, routing, security settings, and config management are omitted.
+- Requests through the proxy may still be rejected by edge/WAF, gateway, runtime, or application layers before or after Nginx.
 
-### 7.1. Giới hạn body và giới hạn header là các directive khác nhau
+### 7.1. Body Limits and Header Limits Are Different Directives
 
-**client_max_body_size** không phải công cụ tổng quát để giới hạn mọi thành phần HTTP. HTTP header có các giới hạn và cấu hình xử lý buffer riêng; tên directive và hiệu lực phụ thuộc phiên bản Nginx cũng như giao thức HTTP. Hãy kiểm tra tài liệu Nginx tương ứng khi cấu hình request line, cookie hoặc header lớn.
+**`client_max_body_size`** is not a catch-all tool for limiting every HTTP component. HTTP headers have separate limits and buffer directives; exact names and effects depend on the Nginx version and HTTP protocol. Check the relevant Nginx docs when sizing request lines, cookies, or large headers.
 
-Nếu log ghi lỗi header quá dài, tăng body limit sẽ không xử lý nguyên nhân. Ngược lại, upload 413 do body lớn không nên giải quyết bằng cách nới header buffer.
+If logs report oversized headers, increasing body limits will not solve the cause. Conversely, a 413 on uploads due to body size should not be addressed by enlarging header buffers.
 
-### 7.2. Kiểm tra cấu hình và log
+### 7.2. Testing Configuration and Logs
 
-Trên **môi trường lab có quyền quản trị**, có thể kiểm tra cú pháp file Nginx trước khi triển khai:
+In an **administrative lab environment**, validate Nginx config syntax before deployment:
 
 ~~~bash
-# Chỉ kiểm tra cú pháp và khả năng đọc các tệp cấu hình.
+# Validates config syntax and file readability only.
 sudo nginx -t
 
-# Quan sát log bằng công cụ vận hành của lab.
-# Đối chiếu thời điểm, request ID và status 413 với endpoint thực tế.
+# Inspect logs using lab operational tools.
+# Correlate timestamp, request ID, and status 413 against the real endpoint.
 ~~~
 
-Kết quả kiểm tra cú pháp thành công **không chứng minh** rằng request đã được chặn đúng ngưỡng. Sau khi cấu hình có hiệu lực, phải thử từ client qua **đúng hostname, đường đi và các lớp trung gian**, đồng thời đối chiếu access/error logs.
+A successful syntax check **does not prove** requests are blocked at the intended threshold. Once active, test from a client through the **real hostname, path, and intermediaries**, and cross-check access/error logs.
 
-## 8. Ví dụ với ModSecurity và WAF kiểm tra body
+## 8. Example with ModSecurity and Body-Inspecting WAFs
 
-Một WAF dựa trên **ModSecurity** có các cấu hình liên quan đến request body. Tên directive và semantics có thể khác giữa phiên bản/connector; cần đọc tài liệu đúng phiên bản được triển khai.
+A **ModSecurity**-based WAF provides directives controlling request bodies. Exact names and semantics vary across versions/connectors; read docs for your deployed version.
 
 ~~~apache
-# Minh họa cho môi trường lab dùng ModSecurity tương thích.
+# Illustration for a lab environment using compatible ModSecurity.
 SecRequestBodyAccess On
 
-# Giới hạn tổng request body được xử lý/chấp nhận theo cấu hình WAF.
+# Maximum total request body processed/accepted per WAF config.
 SecRequestBodyLimit 10485760
 
-# Giới hạn phần body không phải file trong các trường hợp được hỗ trợ.
+# Limit for non-file body portion where supported.
 SecRequestBodyNoFilesLimit 131072
 
-# Từ chối khi vượt giới hạn thay vì chỉ xử lý một phần.
+# Reject when limit is exceeded instead of partial processing.
 SecRequestBodyLimitAction Reject
 ~~~
 
-Trong ví dụ, 10.485.760 byte tương ứng 10 MiB và 131.072 byte tương ứng 128 KiB. Phần cấu hình **không đủ để tạo chính sách WAF hoàn chỉnh**; nó không trình bày rule engine, connector, cấu hình parser, ngoại lệ và các chế độ phát hiện/chặn khác.
+In this example, 10,485,760 bytes equals 10 MiB and 131,072 bytes equals 128 KiB. This snippet **is insufficient for a complete WAF policy**; it omits rule engines, connectors, parser configurations, exceptions, and detection/blocking modes.
 
-Đặc biệt cần kiểm tra:
+Verify specifically:
 
-- **SecRequestBodyLimit** và **SecRequestBodyNoFilesLimit** không phải hai cách viết của cùng một giới hạn. Thành phần multipart là tệp và phần không phải tệp có thể được tính/kiểm tra khác nhau.
-- **SecRequestBodyLimitAction Reject** hướng tới từ chối request vượt ngưỡng, còn **ProcessPartial** có thể tiếp tục xử lý một phần body và tạo ra điểm mù nếu policy kỳ vọng quét toàn bộ.
-- Trong **DetectionOnly** hoặc một số mode triển khai, hành vi chặn có thể bị thay đổi so với cấu hình enforcement. Không được chỉ đọc directive rồi khẳng định chắc chắn request đã bị từ chối.
-- Khi một thành phần phía trước có ngưỡng nhỏ hơn, request có thể bị chặn **trước khi đến ModSecurity**; log WAF có thể không có sự kiện tương ứng.
-- Dù WAF kiểm tra body đầy đủ trong giới hạn đã định, ứng dụng vẫn cần kiểm tra schema, quyền truy cập và yêu cầu nghiệp vụ.
+- **`SecRequestBodyLimit`** and **`SecRequestBodyNoFilesLimit`** are not aliases for the same cap. Multipart file parts and non-file parts may be accounted for and inspected differently.
+- **`SecRequestBodyLimitAction Reject`** aims to reject requests above the cap, whereas **`ProcessPartial`** continues with partial body inspection, creating blind spots if policy expects full-body scanning.
+- In **`DetectionOnly`** or certain deployment modes, blocking behavior may differ from enforcement configurations. Never conclude a request was denied solely by reading one directive.
+- When an upstream component enforces a smaller limit, requests may be rejected **before reaching ModSecurity**, leaving no WAF event logged.
+- Even when the WAF inspects the full body within configured caps, the application must still enforce schemas, authorization, and business rules.
 
-**Không sao chép trực tiếp** giá trị 10 MiB vào một ứng dụng thực tế nếu có endpoint upload lớn hơn. Ngưỡng cần tương thích với contract, phương thức xử lý dữ liệu và mức bảo vệ mong muốn.
+**Do not copy 10 MiB verbatim** into a live system with larger upload endpoints. Thresholds must align with API contracts, data-handling methods, and protection goals.
 
-## 9. Multipart upload, streaming và các trường hợp đặc biệt
+## 9. Multipart Uploads, Streaming, and Edge Cases
 
-### 9.1. Multipart/form-data
+### 9.1. `multipart/form-data`
 
-Một request multipart có thể gồm file, tên file, field text, boundary và nhiều metadata. Cần phân biệt:
+A multipart request can mix files, filenames, text fields, boundaries, and metadata. Distinguish:
 
-| Loại ngưỡng | Mục tiêu |
+| Threshold Type | Target |
 | --- | --- |
-| Tổng HTTP request body | Chặn request vượt sức chịu đựng của đường xử lý |
-| Tổng dung lượng các file | Tránh upload nhiều file làm vượt quota |
-| Dung lượng mỗi file | Ràng buộc nghiệp vụ cho từng file |
-| Số file và số phần | Tránh quá nhiều phần nhỏ tạo áp lực parser |
-| Tên file, metadata, text fields | Tránh field bất thường, xử lý sai định dạng |
-| Dung lượng sau giải mã/xử lý | Phòng ngừa áp lực từ file nén, ảnh, PDF hoặc tài liệu phức tạp |
+| Total HTTP request body | Reject requests exceeding path processing capacity |
+| Combined size of all files | Prevent multi-file uploads from exceeding quota |
+| Individual file size | Business constraint per file |
+| File count and part count | Prevent numerous tiny parts from straining parsers |
+| Filenames, metadata, text fields | Prevent anomalous fields and format mishandling |
+| Post-decoding/processing size | Guard against resource spikes from archives, images, PDFs, or complex docs |
 
-Giới hạn multipart cần được thực hiện ở tầng có khả năng hiểu multipart; một WAF chỉ lọc tổng số byte không nhất thiết có thể kiểm soát **từng file**. Tên tệp và loại MIME từ client chỉ là tín hiệu, không đủ để xác minh loại file.
+Multipart limits require a multipart-aware layer; a WAF checking only total byte count cannot necessarily constrain **individual files**. Client-provided filenames and MIME types are signals only, insufficient to verify file types.
 
-### 9.2. Streaming, chunked body và upload nhiều phần
+### 9.2. Streaming, Chunked Bodies, and Multipart Chunked Uploads
 
-Với request body truyền dần, hệ thống phải theo dõi **lượng dữ liệu cộng dồn khi tiếp nhận**. Không được bỏ kiểm tra chỉ vì chưa biết trước tổng kích thước. Cần hiểu buffer, disk-spooling, timeout và việc hủy luồng sau khi vượt ngưỡng có hoạt động đúng không.
+For streamed request bodies, systems must track **cumulative bytes received**. Never skip checks simply because total length is unknown upfront. Verify buffering, disk spooling, timeouts, and stream cancellation when thresholds are exceeded.
 
-Một hệ thống upload nhiều phần có thể chia file thành các request riêng. Giới hạn **mỗi request** khi đó không còn tương đương với giới hạn **tổng dung lượng của một phiên upload hoặc một đối tượng file**. Ứng dụng/storage cần kiểm soát quota, số phần, tổng kích thước và thời hạn của phiên upload.
+Chunked/resumable upload systems split files across separate requests. **Per-request** limits then no longer equal **total upload session or file object size**. The application/storage layer must enforce quotas, part counts, total size, and session expirations.
 
-### 9.3. JSON, GraphQL, XML
+### 9.3. JSON, GraphQL, and XML
 
-Một payload nhỏ về số byte vẫn có thể chứa cấu trúc có chi phí xử lý lớn. Bổ sung các kiểm tra như:
+A payload small in bytes can still carry structures with high processing cost. Add checks such as:
 
-- Độ dài tối đa của từng trường và số lượng phần tử danh sách.
-- Độ sâu đối tượng, số lượng node và giới hạn parser.
-- Với GraphQL, đánh giá độ phức tạp truy vấn, độ sâu và lượng dữ liệu mà truy vấn có thể yêu cầu.
-- Với XML, cấu hình parser an toàn, giới hạn tài nguyên và tránh xử lý thực thể/nguồn bên ngoài ngoài dự kiến.
-- Timeout hợp lý và hạn mức CPU/bộ nhớ tại tầng ứng dụng.
+- Maximum length per field and array element counts.
+- Object nesting depth, node counts, and parser bounds.
+- For GraphQL, query complexity, depth, and data retrieval budgets.
+- For XML, hardened parser settings, resource limits, and blocking unexpected external entities/sources.
+- Reasonable timeouts and CPU/memory caps at the application layer.
 
-Đó là những lớp bảo vệ **bổ sung**, không thể thay thế bằng một con số request body limit.
+These are **complementary** defenses that cannot be replaced by a single request body limit number.
 
-## 10. Mô hình hóa mối đe dọa cho request size limit
+## 10. Threat Modeling Request Size Limits
 
-Khi xây threat model, hãy xác định **tài sản cần bảo vệ, nơi có thể tiêu tốn tài nguyên, đường đưa request vào và nơi thực thi quyết định từ chối**.
+When threat modeling, map **assets to protect, resource-exhaustion points, request ingress paths, and where rejections occur**.
 
 ~~~mermaid
 flowchart TD
-    R[HTTP request từ client] --> E{Giới hạn ở edge?}
-    E -->|Vượt và block| X[Phản hồi lỗi, ghi log có kiểm soát]
-    E -->|Được nhận| W{WAF kiểm tra toàn body?}
-    W -->|Vượt giới hạn kiểm tra| P{Chính sách vượt ngưỡng?}
+    R[HTTP request from client] --> E{Edge limit?}
+    E -->|Exceeded and blocked| X[Error response, controlled logging]
+    E -->|Accepted| W{Does WAF inspect full body?}
+    W -->|Exceeds inspection limit| P{Overflow policy?}
     P -->|Reject| X
-    P -->|Partial/bypass| A[Khoảng kiểm tra có thể bị thiếu]
-    W -->|Trong ngưỡng| Q[Rule WAF / Phân tích HTTP]
+    P -->|Partial/bypass| A[Potential inspection gap]
+    W -->|Within limit| Q[WAF rules / HTTP analysis]
     Q --> B[Proxy / API gateway]
     A --> B
-    B --> C[Ứng dụng: schema + quota + xác thực]
+    B --> C[Application: schema + quota + auth]
 ~~~
 
-**Câu hỏi kiểm soát trọng tâm:** Điều gì xảy ra khi request không thể được WAF kiểm tra đầy đủ? Với endpoint nhạy cảm, thường cần thiết kế để request không vượt vùng kiểm tra hoặc có cơ chế từ chối/chuyển sang luồng xử lý chuyên dụng được kiểm soát.
+**Core control question:** What happens when a request cannot be fully inspected by the WAF? For sensitive endpoints, design so requests stay within inspection bounds or route oversized payloads through dedicated, hardened, access-controlled flows.
 
-| Kịch bản | Điểm yếu có thể có | Biện pháp phòng vệ |
+| Scenario | Potential Weakness | Defense |
 | --- | --- | --- |
-| Body lớn làm backend quá tải | Proxy hoặc WAF cho phép lớn hơn khả năng backend | Thống nhất giới hạn; quota và concurrency control |
-| File upload hợp lệ bị chặn | Một lớp ở edge đặt ngưỡng nhỏ hơn contract | Thiết lập ngưỡng theo route; kiểm thử end-to-end |
-| WAF chỉ kiểm tra prefix body | Chế độ partial/bypass bị hiểu lầm là bảo vệ toàn bộ | Định nghĩa hành động khi vượt inspection limit và giám sát |
-| Header lớn hoặc URI dài | Nhầm lẫn giữa header/URI limit với body limit | Giới hạn riêng; phân tích lỗi 414/431 |
-| Body nén mở rộng quá mức | Chỉ giới hạn kích thước trên đường truyền | Giới hạn dữ liệu giải nén và tài nguyên xử lý |
-| Nhiều request nhỏ liên tục | Chỉ giới hạn size, không giới hạn tốc độ/đồng thời | Rate limit, connection/time quotas, DDoS protection |
-| Request tới origin qua đường khác edge | Chính sách chỉ có tại CDN/WAF công cộng | Chặn truy cập trực tiếp origin; tự bảo vệ ở proxy/backend |
-| Các lớp diễn giải request khác nhau | Framing/normalization không nhất quán | Parser nghiêm ngặt, kiểm tra chuẩn HTTP, đồng nhất cấu hình |
+| Oversized body overloads backend | Proxy or WAF allows more than backend capacity | Align limits; enforce quotas and concurrency controls |
+| Valid file upload blocked | An edge layer sets a threshold below contract | Configure per-route limits; run end-to-end tests |
+| WAF inspects only body prefix | Partial/bypass mode mistaken for full protection | Define overflow action and monitor inspection limits |
+| Large headers or long URI | Confusing header/URI limits with body limits | Separate limits; investigate 414/431 errors |
+| Compressed body expands excessively | Limiting only wire bytes | Enforce decompressed size and processing limits |
+| Flood of tiny requests | Limiting size without rate/concurrency controls | Rate limits, connection/time quotas, DDoS protection |
+| Requests hit origin via alternate path | Policy exists only on public CDN/WAF | Block direct origin access; enforce limits in proxy/backend |
+| Layers interpret request differently | Inconsistent framing/normalization | Strict parsers, HTTP standard checks, aligned configs |
 
-### 10.1. Hạn chế truy cập trực tiếp backend
+### 10.1. Restricting Direct Backend Access
 
-Nếu edge WAF chặn body quá lớn nhưng origin vẫn truy cập trực tiếp từ Internet hoặc mạng khác, client có thể đi qua đường không chịu chính sách edge. Cần quản lý DNS, routing, firewall/security group, xác thực tại origin và chỉ cho những nguồn upstream hợp lệ, đồng thời giữ giới hạn ở backend.
+If the edge WAF blocks oversized bodies yet the origin remains reachable directly from the Internet or other networks, clients can bypass edge policies. Manage DNS, routing, firewalls/security groups, origin authentication, and allow only valid upstream sources while keeping backend limits intact.
 
-Trong môi trường microservices, ingress hoặc API gateway nội bộ có thể là điểm thực thi bổ sung cho lưu lượng east-west. Nếu một dịch vụ được gọi trực tiếp từ dịch vụ khác, giới hạn ở WAF công cộng không nhất thiết có tác dụng trên luồng đó.
+In microservices, internal ingresses or API gateways provide additional enforcement points for east–west traffic. Direct service-to-service calls will not necessarily pass through public WAF limits.
 
-### 10.2. Giám sát xâm nhập và lưu lượng
+### 10.2. Intrusion and Traffic Monitoring
 
-WAF log có thể cho thấy request bị chặn do kích thước; IDS/IPS hoặc NDR có thể bổ sung metadata dòng lưu lượng. Tuy nhiên với HTTPS, thiết bị không kết thúc TLS thường không đọc được body HTTP. Việc một network sensor nhìn thấy kết nối TCP lớn **không đủ** để biết rule request body đã áp dụng.
+WAF logs can show requests blocked for size; IDS/IPS or NDR can supply flow metadata. However, with HTTPS, devices not terminating TLS normally cannot read HTTP bodies. Seeing a large TCP stream on a network sensor **does not indicate** whether request body rules applied.
 
-Không nên tự động coi mọi phản hồi 413 là tấn công. Người dùng tải nhầm file lớn, client tích hợp sai contract hoặc thay đổi sản phẩm chưa cập nhật chính sách đều có thể tạo lỗi hợp lệ. Cần phân biệt **misconfiguration, false positive và hoạt động bất thường** bằng log, tần suất và ngữ cảnh.
+Do not automatically treat every 413 response as an attack. Users uploading oversized files by mistake, misconfigured API clients, or lagging policies after product updates all generate legitimate 413s. Distinguish **misconfiguration, false positives, and anomalous activity** via logs, frequency, and context.
 
-## 11. Kiểm thử request size limit trong môi trường lab
+## 11. Testing Request Size Limits in a Lab Environment
 
-Giả sử lab có hostname **app.lab.test**, một API JSON và một endpoint upload. Các ví dụ dùng file thử **không chứa dữ liệu nhạy cảm** đã chuẩn bị trước, với quyền kiểm thử và ngưỡng đã được phê duyệt.
+Assume a lab environment with hostname **`app.lab.test`**, a JSON API, and an upload endpoint. Examples use pre-built **non-sensitive** test files under authorized testing and approved thresholds.
 
-### 11.1. Ma trận kiểm thử
+### 11.1. Test Matrix
 
-| Kịch bản | Kích thước / dữ liệu | Kỳ vọng |
+| Scenario | Size / Payload | Expectation |
 | --- | --- | --- |
-| API JSON hợp lệ, nhỏ | Dưới 64 KiB và đúng schema | Được xử lý theo logic ứng dụng |
-| API JSON sát ngưỡng | Gần 64 KiB, hợp lệ | Xác minh chính xác cách tính và làm tròn |
-| API JSON vượt ngưỡng | Trên giới hạn được công bố | Bị từ chối ở lớp đã định; thường là 413 |
-| Upload hợp lệ | Tổng body nhỏ hơn giới hạn upload, tệp đúng quy định | Được tiếp nhận |
-| Upload vượt tổng body | Tổng multipart vượt giới hạn | Bị từ chối, không tạo đối tượng lưu trữ hoàn chỉnh |
-| Cookie/header bất thường | Vượt header limit | Bị từ chối tại lớp kiểm soát header; có thể là 431 |
-| URI quá dài | Vượt giới hạn request target | Bị từ chối; có thể là 414 |
-| Body truyền nhiều chunk | Tổng cộng vượt ngưỡng | Hệ thống vẫn thực thi giới hạn khi nhận luồng |
-| Body nén mở rộng lớn | Trên giới hạn xử lý sau giải nén | Tầng giải nén/parser bảo vệ đúng |
-| Upload nhiều phần | Mỗi request nhỏ nhưng tổng file vượt quota | Hệ thống upload/storage từ chối tổng dung lượng |
+| Valid small JSON API call | Under 64 KiB and schema-compliant | Processed per application logic |
+| JSON API near threshold | Near 64 KiB, valid | Verify exact measurement and rounding |
+| JSON API over threshold | Above published limit | Rejected at designated layer; typically 413 |
+| Valid upload | Total body under upload cap, valid file | Accepted |
+| Upload over total body cap | Total multipart exceeds limit | Rejected; no complete stored object created |
+| Anomalous cookie/header | Exceeds header limit | Rejected at header-enforcement layer; possibly 431 |
+| Overly long URI | Exceeds request-target limit | Rejected; possibly 414 |
+| Chunked streaming body | Cumulative bytes exceed cap | System still enforces limit mid-stream |
+| Compressed body expanding large | Above post-decompression processing cap | Decompression/parser layer protects cleanly |
+| Multi-part/chunked file upload | Small individual requests totaling over quota | Upload/storage system rejects total size |
 
-Không cần tạo ra lưu lượng lớn cực đoan để kiểm thử chức năng. Chỉ cần những trường hợp **ngay dưới, tại và ngay trên** ngưỡng trong lab, kèm một số loại dữ liệu được hỗ trợ. Tránh quét/thử tải đến các máy không thuộc phạm vi đánh giá.
+You do not need extreme load generation to test functional limits. Test **just below, at, and just above** thresholds in the lab across supported payload types. Avoid scanning or load-testing hosts outside evaluation scope.
 
-### 11.2. Ví dụ curl để gửi tệp thử
+### 11.2. Example `curl` Commands for Sending Test Files
 
 ~~~bash
-# Gửi JSON nhỏ đã chuẩn bị sẵn trong lab.
+# Send a small pre-built JSON test file in the lab.
 curl -i --max-time 10 \
   -H 'Content-Type: application/json' \
   --data-binary @sample-small.json \
   https://app.lab.test/api/orders
 
-# Kiểm tra một request JSON vượt ngưỡng bằng tệp thử riêng.
+# Test an over-limit JSON request using a separate test file.
 curl -i --max-time 10 \
   -H 'Content-Type: application/json' \
   --data-binary @sample-over-limit.json \
   https://app.lab.test/api/orders
 
-# Thử upload dạng multipart vào endpoint được cấp phép.
+# Test multipart upload to an authorized endpoint.
 curl -i --max-time 30 \
   -F 'file=@sample-document.pdf' \
   https://app.lab.test/upload/
 ~~~
 
-Lệnh trên là ví dụ thao tác trên **lab**; các file cần tồn tại trước khi chạy và hostname phải trỏ đến endpoint được phê duyệt. Đừng đưa API key, cookie phiên thật hoặc dữ liệu khách hàng vào file thử. Quan sát status code, response headers, thời gian, response body đã làm sạch và request ID; sau đó kiểm tra log trên edge, WAF, proxy và backend.
+These commands are **lab** examples; files must exist locally before execution and hostnames must resolve to authorized endpoints. Never put real API keys, session cookies, or customer data in test files. Observe status codes, response headers, timing, sanitized response bodies, and request IDs; then inspect edge, WAF, proxy, and backend logs.
 
-### 11.3. Cách xác định lớp nào đã từ chối
+### 11.3. Identifying Which Layer Rejected the Request
 
-Nếu nhận 413:
+Upon receiving 413:
 
-1. Kiểm tra hostname và tuyến: client đang qua CDN/WAF hay gọi thẳng origin?
-2. Đối chiếu request ID/correlation ID nếu có, cùng thời điểm ở access log các lớp.
-3. Xem WAF có sự kiện **size limit exceeded** hay chỉ có reverse proxy ghi 413.
-4. Nếu không thấy request ở backend, xác định lớp upstream đã chặn và kiểm tra đây có phải kết quả dự kiến.
-5. Nếu thấy backend vẫn phải nhận/xử lý nhiều dữ liệu, kiểm tra đường streaming, buffer, thứ tự thực thi và policy.
-6. Với multipart, tính **tổng body** gồm cả metadata; với body nén, xác minh tầng nào đo dữ liệu trước/sau giải nén.
-7. Lặp lại bằng request hợp lệ dưới ngưỡng để chắc chắn chức năng bình thường vẫn hoạt động.
+1. Check hostname and path: did the client go through CDN/WAF or hit the origin directly?
+2. Cross-reference request ID/correlation ID if present, along with timestamps across layer access logs.
+3. Check whether the WAF logged a **`size limit exceeded`** event or only the reverse proxy logged 413.
+4. If no request reached the backend, identify which upstream layer blocked it and confirm that matches design.
+5. If the backend still received/processed bulk data, inspect streaming paths, buffers, execution order, and policies.
+6. For multipart, calculate **total body** including metadata; for compressed bodies, verify which layer measures pre- vs. post-decompression bytes.
+7. Repeat with a valid under-limit request to verify normal functionality remains intact.
 
-**Tiêu chí đạt:** request hợp lệ theo hợp đồng vẫn hoạt động; request vượt giới hạn bị từ chối đúng lớp; WAF không âm thầm bỏ qua phần cần kiểm tra; backend không nhận dữ liệu trái giới hạn; logs đủ để truy tìm nguyên nhân.
+**Pass criteria:** contract-compliant valid requests succeed; oversized requests fail at the intended layer; the WAF does not silently skip required inspection; the backend receives no out-of-policy payloads; logs suffice for root-cause tracing.
 
-## 12. Giám sát, tinh chỉnh và quản trị thay đổi
+## 12. Monitoring, Tuning, and Change Management
 
-### 12.1. Những tín hiệu cần theo dõi
+### 12.1. Signals to Track
 
-| Tín hiệu | Ý nghĩa thực tế |
+| Signal | Practical Meaning |
 | --- | --- |
-| Số lần 413 theo route, client và thời gian | Tìm endpoint có nhiều request vượt ngưỡng |
-| 414 và 431 | Tách vấn đề request target/header khỏi body |
-| WAF event: body limit / inspection limit | Phát hiện nguy cơ WAF chỉ kiểm tra một phần hoặc bỏ qua body |
-| p50/p95/p99 request body size theo route | Đo nhu cầu hợp lệ để tinh chỉnh |
-| Upload success/failure và phản hồi từ người dùng | Xác định false positive ảnh hưởng sản phẩm |
-| Proxy buffer memory, temp disk, CPU, latency | Kiểm tra tác động tài nguyên của body lớn |
-| Tần suất và số lượng request đồng thời | Xem size limit có cần kết hợp rate/concurrency limit |
-| Thay đổi rule, ngoại lệ và owner | Phát hiện policy drift và ngoại lệ không còn hợp lý |
+| 413 count by route, client, and time | Spots endpoints experiencing frequent limit rejections |
+| 414 and 431 | Separates request-target/header issues from body limits |
+| WAF event: body limit / inspection limit | Detects risks of partial body inspection or bypass |
+| p50/p95/p99 request body size per route | Measures legitimate demand for tuning |
+| Upload success/failure and user feedback | Identifies product-impacting false positives |
+| Proxy buffer memory, temp disk, CPU, latency | Monitors resource footprint of large bodies |
+| Request frequency and concurrency | Shows whether size limits need paired rate/concurrency limits |
+| Changes to rules, exceptions, and owners | Spots policy drift and stale exceptions |
 
-Ví dụ log **minh họa** đã loại thông tin cá nhân:
+**Illustrative** log with personal data removed:
 
 ~~~text
 timestamp=2026-11-28T09:30:00Z
@@ -438,71 +438,71 @@ observed_body_bytes=81920 configured_limit_bytes=65536
 http_status=413
 ~~~
 
-Đọc log: request bị chặn vì body 81.920 byte vượt ngưỡng 65.536 byte trong ví dụ. Nó **không tự chứng minh** hành vi tấn công. Nếu endpoint dự kiến nhận JSON dưới 64 KiB, hãy kiểm tra client và contract; nếu đây là thay đổi sản phẩm hợp lệ, cần cập nhật thiết kế, kiểm tra toàn bộ lớp và ghi lại phê duyệt.
+Reading the log: the request was blocked because its 81,920-byte body exceeded the illustrative 65,536-byte threshold. It **does not prove** an attack. If the endpoint expects JSON under 64 KiB, check the client and contract; if this reflects a legitimate product change, update the design, verify all layers, and record approval.
 
-### 12.2. Cách xử lý false positive
+### 12.2. Handling False Positives
 
-Khi người dùng hợp lệ bị chặn:
+When legitimate users are blocked:
 
-1. Thu thập request ID, endpoint, kiểu dữ liệu và kích thước, tránh lưu payload chứa bí mật.
-2. Xác minh đúng giới hạn nào gây lỗi: body, header, URI, tổng multipart, size sau giải nén hay rule WAF riêng.
-3. Kiểm tra contract API, thay đổi client, proxy và sản phẩm.
-4. Nếu cần thay đổi ngưỡng, ưu tiên điều chỉnh **phạm vi hẹp đúng endpoint**, có owner và giới hạn cứng phù hợp tài nguyên.
-5. Kiểm tra lại luồng hợp lệ lẫn luồng vượt ngưỡng; đối chiếu WAF inspection limit và backend capacity.
-6. Ghi lại thay đổi, thời hạn ngoại lệ, người phê duyệt và tiêu chí khôi phục.
+1. Collect request ID, endpoint, data type, and size while avoiding storing payloads with secrets.
+2. Identify the exact failing cap: body, header, URI, multipart total, post-decompression size, or a specific WAF rule.
+3. Verify the API contract, client changes, proxies, and product requirements.
+4. When adjusting thresholds, prefer a **narrow per-endpoint adjustment** with an owner and resource-safe hard cap.
+5. Re-test both valid and over-limit flows; align WAF inspection limits with backend capacity.
+6. Record the change, exception expiry, approver, and rollback criteria.
 
-Không nên vô hiệu hóa toàn bộ body inspection của WAF chỉ để một loại file tải lên thành công. Nếu upload cần luồng chuyên dụng, hãy thiết kế một đường xử lý có **kiểm soát kích thước, quyền truy cập, loại file, quét nội dung và quota** riêng.
+Never disable WAF body inspection altogether simply to let one file upload succeed. If uploads need a specialized pipeline, build a dedicated path with its own **size limits, access control, file-type checks, content scanning, and quotas**.
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Request size limit là tối đa kích thước tệp.” | Có thể đo toàn body gồm nhiều file và metadata; giới hạn file đơn lẻ là điều kiện riêng. |
-| “WAF cho phép body 20 MiB nghĩa là kiểm tra đầy đủ 20 MiB.” | Giới hạn kiểm tra có thể thấp hơn; phải xem hành động khi vượt ngưỡng. |
-| “Có Content-Length hợp lệ nên không cần đếm byte nhận.” | Phải kiểm tra framing và thực tế dữ liệu trên đường tiếp nhận. |
-| “Một request lớn chỉ tốn tài nguyên bằng đúng kích thước trên dây.” | Bộ đệm, giải nén, parser, bản sao dữ liệu và xử lý hậu kỳ có thể tốn hơn. |
-| “413 giống 429.” | 413 liên quan kích thước nội dung; 429 liên quan tần suất request. |
-| “Tăng header limit sẽ sửa lỗi upload body 413.” | Header/URI/body có các giới hạn và mã lỗi khác nhau. |
-| “Đã giới hạn ở CDN nên backend không cần giới hạn.” | Có thể có đường đi khác, cấu hình thay đổi hoặc request nội bộ. |
-| “Bật WAF là mọi request HTTPS đều được kiểm tra.” | Phải xác minh điểm kết thúc TLS, vùng quan sát và chế độ enforcement. |
-| “Chặn body lớn là đủ phòng chống DDoS.” | Cần thêm rate limiting, concurrency limit, timeout và kiểm soát tài nguyên. |
-| “Chỉ cần chạy curl thành công dưới ngưỡng.” | Cần thử cả trường hợp vượt ngưỡng và kiểm tra lớp nào thực thi. |
+| “Request size limit means max file size.” | It often measures the whole body including multiple files and metadata; per-file caps are separate. |
+| “WAF allowing a 20 MiB body means it inspects all 20 MiB.” | The inspection limit may be lower; verify what happens past that cap. |
+| “With a valid `Content-Length`, counting received bytes isn’t needed.” | Framing and actual bytes on the receive path must still be enforced. |
+| “A large request only costs RAM equal to its wire size.” | Buffers, decompression, parsers, copies, and post-processing multiply resource usage. |
+| “413 is the same as 429.” | 413 concerns content size; 429 concerns request rate. |
+| “Raising header limits fixes 413 upload body errors.” | Headers, URIs, and bodies have separate caps and error codes. |
+| “Once limited at the CDN, the backend needs no limits.” | Alternate routes, config changes, or internal requests may bypass CDN. |
+| “Turning on WAF means all HTTPS requests are inspected.” | Verify TLS termination, visibility scope, and enforcement mode. |
+| “Blocking large bodies suffices against DDoS.” | Rate limiting, concurrency limits, timeouts, and resource caps are also required. |
+| “A passing `curl` test below the cap is enough.” | Must also test above the cap and verify which layer enforces it. |
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercise
 
-**Bối cảnh:** một dịch vụ có API xử lý đơn hàng và endpoint upload hóa đơn. Contract quy định API JSON tối đa **64 KiB**, upload hóa đơn **20 MiB tổng body**, header section ở mức hạn chế riêng. Hệ thống đi qua CDN → WAF → reverse proxy → app. Các kết quả trong bảng là **giả định để học**, chưa phải đo đạc thực tế.
+**Context:** A service runs an order-processing API and an invoice-upload endpoint. The contract specifies a **64 KiB** max for the JSON API, **20 MiB total body** for invoice uploads, and a separate header-section limit. Traffic flows through CDN → WAF → reverse proxy → app. Values in the table are **hypothetical for learning**, not live measurements.
 
-| Thành phần | Cấu hình giả định |
+| Component | Hypothetical Configuration |
 | --- | --- |
-| CDN | Tổng body tối đa 25 MiB |
-| WAF | Body inspection limit 128 KiB; khi vượt ngưỡng có thể ProcessPartial theo policy hiện tại |
-| Reverse proxy | Mặc định 64 KiB; riêng upload 20 MiB |
-| API app | JSON schema tối đa 64 KiB; upload kiểm tra file và tổng body |
+| CDN | Max total body 25 MiB |
+| WAF | Body inspection limit 128 KiB; exceeding it triggers `ProcessPartial` under current policy |
+| Reverse proxy | Default 64 KiB; upload route 20 MiB |
+| API app | JSON schema max 64 KiB; upload validates files and total body |
 
-**Câu hỏi:**
+**Questions:**
 
-1. Một JSON 80 KiB gửi vào API nên bị từ chối ở đâu và vì sao?
-2. Một upload multipart tổng 19 MiB có thể được proxy chấp nhận, nhưng WAF với inspection limit 128 KiB sẽ kiểm tra đầy đủ được hay không?
-3. Nếu WAF ProcessPartial và vẫn cho upload 19 MiB đi tiếp, rủi ro giám sát nào xuất hiện?
-4. Một tệp đơn lẻ đúng 20 MiB được gửi bằng multipart có chắc đi qua proxy đang giới hạn tổng body 20 MiB không?
-5. Khi client nhận 413 mà WAF không có log, nên kiểm tra thành phần nào và vì sao?
-6. Nếu số lượng upload đồng thời tăng mạnh nhưng mỗi file đều dưới ngưỡng, cần thêm những kiểm soát nào?
-7. Nếu một API nén payload trước khi gửi, vì sao giới hạn 64 KiB ở đường truyền chưa chắc bảo vệ parser backend?
+1. Where should an 80 KiB JSON request sent to the API be rejected, and why?
+2. Would a 19 MiB total multipart upload be accepted by the proxy, and will the WAF with a 128 KiB inspection limit inspect it completely?
+3. If the WAF uses `ProcessPartial` and passes the 19 MiB upload through, what monitoring risk arises?
+4. Is a single 20 MiB file sent via multipart guaranteed to pass a proxy with a 20 MiB total body limit?
+5. When the client gets 413 without any WAF log, which components should you inspect and why?
+6. If concurrent uploads surge while each individual file stays below the cap, what extra controls are needed?
+7. If an API compresses payloads before sending, why might a 64 KiB wire limit fail to protect the backend parser?
 
-**Gợi ý đáp án:** (1) API JSON vượt contract; reverse proxy có giới hạn 64 KiB và có thể từ chối trước khi app xử lý, song cần kiểm tra đường đi thực tế. (2) Không, khi WAF chỉ phân tích 128 KiB theo cấu hình giả định. (3) Phần body không được kiểm tra có thể tạo điểm mù cho rule phụ thuộc nội dung. (4) Không, metadata và boundary làm tổng multipart lớn hơn file. (5) CDN hoặc reverse proxy có thể chặn trước, hoặc WAF không ghi log; cần đối chiếu request ID. (6) Giới hạn đồng thời/tốc độ, buffer, temp disk, storage quota và timeout. (7) Sau giải nén, dữ liệu có thể lớn hơn đáng kể, cần giới hạn ở tầng xử lý decoded content.
+**Suggested answers:** (1) JSON API exceeds contract; the reverse proxy has a 64 KiB limit and can reject before the app processes it, though real paths should be verified. (2) Yes for the proxy, no for full WAF inspection since it analyzes only 128 KiB under the hypothetical setting. (3) Uninspected body bytes can create blind spots for content-dependent rules. (4) No, multipart metadata and boundaries push total body size above the file size. (5) The CDN or reverse proxy may have rejected earlier, or WAF logging may be misconfigured; correlate request IDs. (6) Concurrency/rate limits, buffer/temp-disk caps, storage quotas, and timeouts. (7) After decompression, payloads can expand substantially, requiring limits at the decoded-content processing layer.
 
-## 15. Tổng kết
+## 15. Summary
 
-**Request size limit** giúp WAF và các lớp xử lý HTTP kiểm soát lượng dữ liệu được tiếp nhận, kiểm tra và chuyển tiếp. Muốn sử dụng hiệu quả, cần phân biệt **body, header, URI, file upload, dữ liệu nén và giới hạn vùng inspection**, chọn ngưỡng theo contract của từng endpoint, đối chiếu giữa edge/WAF/proxy/backend và kiểm thử từ đúng đường đi. Quan trọng nhất là phải biết **request vượt giới hạn sẽ bị chặn hay chỉ được kiểm tra một phần**.
+**Request size limits** help WAFs and HTTP processing layers govern how much data is accepted, inspected, and forwarded. Using them effectively requires separating **body, headers, URI, file uploads, compressed data, and inspection boundaries**, tailoring thresholds to each endpoint's contract, aligning edge/WAF/proxy/backend settings, and testing along real traffic paths. Above all, know **whether oversized requests are blocked or only partially inspected**.
 
-Trong **SECURITY_NETWORK_SECURITY**, request size limit là một phần của kiến trúc phòng vệ nhiều lớp cùng phân đoạn, firewall, xác thực, VPN, IDS/IPS và giám sát. Nó giảm tác động của lưu lượng bất thường khi được kết hợp với kiểm soát tốc độ, kết nối, tài nguyên, xác thực và kiểm tra dữ liệu ở tầng ứng dụng.
+In **SECURITY_NETWORK_SECURITY**, request size limits form part of defense in depth alongside segmentation, firewalls, authentication, VPNs, IDS/IPS, and monitoring. They curb the impact of anomalous traffic when paired with rate, connection, resource, authentication, and application-layer data controls.
 
-### Tài liệu tra cứu
+### Reference Documentation
 
-- **RFC 9110 — HTTP Semantics:** ý nghĩa status 413, 414, 431 và các thuộc tính của HTTP request.
-- **RFC 9112 — HTTP/1.1:** message framing và quy tắc xử lý Content-Length/Transfer-Encoding.
-- **RFC 9113 — HTTP/2** và **RFC 9114 — HTTP/3:** mô hình request qua stream và các đặc điểm giao thức.
-- **OWASP Web Application Firewall / ModSecurity Reference Manual:** các khái niệm kiểm tra request body và hành động khi vượt giới hạn.
-- **OWASP Core Rule Set Documentation:** cách quản trị chính sách WAF, kiểm soát false positive và khả năng kiểm tra.
-- **Nginx Documentation — client_max_body_size:** giới hạn body ở cấu hình http/server/location.
-- **OWASP File Upload Cheat Sheet:** giới hạn file, phân loại nội dung, lưu trữ và bảo vệ luồng upload.
+- **RFC 9110 — HTTP Semantics:** meanings of status codes 413, 414, 431 and HTTP request properties.
+- **RFC 9112 — HTTP/1.1:** message framing and `Content-Length`/`Transfer-Encoding` rules.
+- **RFC 9113 — HTTP/2** and **RFC 9114 — HTTP/3:** stream-based request models and protocol specifics.
+- **OWASP Web Application Firewall / ModSecurity Reference Manual:** request body inspection concepts and overflow actions.
+- **OWASP Core Rule Set Documentation:** WAF policy governance, false-positive control, and inspection scope.
+- **Nginx Documentation — `client_max_body_size`:** body limits across `http`/`server`/`location` blocks.
+- **OWASP File Upload Cheat Sheet:** file limits, content validation, storage, and upload flow protection.

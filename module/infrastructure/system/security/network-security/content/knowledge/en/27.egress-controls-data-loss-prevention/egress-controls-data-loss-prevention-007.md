@@ -1,201 +1,201 @@
-# Phát hiện data exfiltration qua HTTPS
+# Detecting Data Exfiltration Over HTTPS
 
-**Data exfiltration qua HTTPS** là hành vi đưa dữ liệu từ một hệ thống ra điểm nhận không được phép thông qua các kết nối HTTPS, hoặc lợi dụng một dịch vụ HTTPS hợp lệ để chuyển dữ liệu vượt phạm vi được ủy quyền. HTTPS bảo vệ tính bí mật và toàn vẹn **trên kênh truyền** giữa các TLS peers, nhưng **không quyết định người gửi có quyền chuyển dữ liệu đó hay không**. Vì vậy, một kết nối tới **TCP 443**, TLS handshake thành công và chứng thư hợp lệ **không đồng nghĩa luồng dữ liệu đó hợp pháp**.
+**Data exfiltration over HTTPS** is the act of moving data from a system to an unauthorized destination over HTTPS connections, or abusing a legitimate HTTPS service to transfer data beyond authorized scope. HTTPS protects confidentiality and integrity **on the transport channel** between TLS peers, yet **does not determine whether the sender is authorized to transfer that data**. Thus, a connection to **TCP 443**, a successful TLS handshake, and a valid certificate **do not mean that data flow is lawful or authorized**.
 
-Ví dụ: một ứng dụng tài chính định kỳ gửi báo cáo đã được phê duyệt tới hệ thống lưu trữ đối tác; lưu lượng upload lớn có thể hoàn toàn bình thường. Ngược lại, một tiến trình bất thường trên máy nhân viên tải hàng loạt hồ sơ khách hàng rồi đẩy chúng tới một tài khoản cloud storage cá nhân qua HTTPS có thể là sự cố rò rỉ dữ liệu. Hai trường hợp đều dùng giao thức bảo mật; sự khác biệt nằm ở **chủ thể, dữ liệu, đích nhận, mục đích, thời điểm, quyền và bằng chứng về hành vi**.
+For example, a finance application periodically sends approved reports to a partner storage system; large upload traffic may be completely normal. Conversely, an anomalous process on an employee laptop reading bulk customer records and pushing them to a personal cloud storage account over HTTPS may indicate a data-leakage incident. Both cases use the same secure protocol; the difference lies in **the principal, the data, the recipient, the purpose, the timing, the permissions, and behavioral evidence**.
 
-Trong chương **Kiểm soát egress và chống thất thoát dữ liệu** thuộc module **SECURITY_NETWORK_SECURITY**, bài học này kết hợp kiến thức về firewall/egress gateway, proxy, TLS/PKI, DNS, IDS/IPS, phân đoạn mạng, cloud, container và Zero Trust. Mục tiêu là thiết kế **phát hiện đa tín hiệu**, điều tra có căn cứ và giảm thiểu thất thoát mà vẫn bảo vệ hoạt động nghiệp vụ và quyền riêng tư.
+In the **Egress Controls and Data Loss Prevention** chapter of the **SECURITY_NETWORK_SECURITY** module, this lesson combines knowledge of firewalls/egress gateways, proxies, TLS/PKI, DNS, IDS/IPS, network segmentation, cloud, containers, and Zero Trust. The objective is to design **multi-signal detection**, evidence-based investigation, and loss reduction while protecting business operations and user privacy.
 
-> **Nguyên tắc trọng tâm:** **Không thể nhìn thấy nội dung HTTPS bằng flow logs thuần túy**; đồng thời **không cần và không nên giải mã tất cả HTTPS** để có giá trị phát hiện. Hãy phối hợp metadata mạng, danh tính tiến trình/người dùng, thông tin tài nguyên dữ liệu, chính sách đích nhận, sự kiện upload và telemetry từ các điểm có quyền quan sát.
+> **Core principle:** **You cannot see HTTPS content from pure flow logs**; at the same time, **you do not need and should not decrypt all HTTPS** to achieve detection value. Combine network metadata, process/user identity, data resource information, destination policies, upload events, and telemetry from authorized observation points.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **HTTPS upload hợp lệ, chia sẻ ngoài chính sách, data exfiltration, backup/sync** và truy cập dữ liệu trái quyền.
-2. Hiểu những trường thường quan sát được từ **NetFlow/IPFIX, firewall, DNS, TLS, SWG/forward proxy, endpoint EDR, DLP và cloud audit logs**.
-3. Giải thích **TLS 1.2/1.3, SNI, ECH, HTTP/2, HTTP/3/QUIC** làm thay đổi khả năng nhìn thấy hostname, request path, payload và byte counts.
-4. Thiết kế **egress inventory** gồm user, device, workload, process, destination, account/tenant, data classification và policy decision.
-5. Xây dựng **baseline theo role/app/time window** và phát hiện bất thường bằng nhiều tín hiệu, tránh dựa vào một ngưỡng dung lượng cứng.
-6. Nhận diện rủi ro **personal cloud storage, file-sharing, API upload, service accounts và các kênh HTTPS hợp lệ bị lạm dụng**.
-7. Đánh giá **TLS inspection** dựa trên pháp lý, riêng tư, chứng thư, tính tương thích và kiểm soát truy cập, không giải mã mặc định mọi lưu lượng.
-8. Phân tích những đường **bypass egress controls**: direct IP, alternate proxy, IPv6, QUIC, unapproved DoH, cloud NAT, Kubernetes và hybrid routes.
-9. Viết **mô hình chính sách, quy tắc tương quan/điểm rủi ro, log giả lập và truy vấn minh họa** có giới hạn.
-10. Thực hiện **triage, containment, xác minh dữ liệu/tài khoản bị ảnh hưởng, điều tra và phục hồi**, cùng bộ test an toàn không chuyển dữ liệu nhạy cảm thật.
+1. Distinguish **legitimate HTTPS uploads, out-of-policy sharing, data exfiltration, backup/sync**, and unauthorized data access.
+2. Understand fields commonly observable from **NetFlow/IPFIX, firewalls, DNS, TLS, SWG/forward proxies, endpoint EDR, DLP, and cloud audit logs**.
+3. Explain how **TLS 1.2/1.3, SNI, ECH, HTTP/2, and HTTP/3/QUIC** change visibility into hostnames, request paths, payloads, and byte counts.
+4. Design an **egress inventory** covering users, devices, workloads, processes, destinations, accounts/tenants, data classifications, and policy decisions.
+5. Build **baselines by role/app/time window** and detect anomalies using multiple signals, avoiding reliance on a single hard volume threshold.
+6. Identify risks from **personal cloud storage, file-sharing, API uploads, service accounts, and abused legitimate HTTPS channels**.
+7. Evaluate **TLS inspection** based on legal, privacy, certificate, compatibility, and access-control factors rather than decrypting all traffic by default.
+8. Analyze **egress-control bypass paths**: direct IPs, alternate proxies, IPv6, QUIC, unapproved DoH, cloud NAT, Kubernetes, and hybrid routes.
+9. Write **bounded policy models, correlation/risk-scoring rules, synthetic logs, and illustrative queries**.
+10. Perform **triage, containment, affected data/account verification, investigation, and recovery**, alongside safe test suites that do not transmit real sensitive data.
 
-## 2. Data exfiltration là gì trong ngữ cảnh egress?
+## 2. What is data exfiltration in an egress context?
 
-**Egress** là lưu lượng đi **từ một vùng được bảo vệ đến vùng/dịch vụ bên ngoài vùng đó**. Trong một doanh nghiệp, “bên ngoài” có thể là Internet, một SaaS tenant cá nhân, tài khoản cloud khác, mạng đối tác, một segment nội bộ ít tin cậy hơn hoặc kho lưu trữ không được phê duyệt.
+**Egress** is traffic traveling **from a protected zone to a zone/service outside it**. In an enterprise, "outside" may be the Internet, a personal SaaS tenant, another cloud account, a partner network, a less trusted internal segment, or an unapproved repository.
 
-**Data exfiltration** tập trung vào việc dữ liệu đi tới bên nhận không được phép; không nhất thiết phải dùng giao thức lạ. HTTPS là kênh thường được chọn cho nhiều nghiệp vụ hợp lệ, do đó **phát hiện cần dựa trên ngữ cảnh**, tránh coi mọi upload là đe dọa.
+**Data exfiltration** focuses on data moving to an unauthorized recipient; it does not require an exotic protocol. HTTPS is commonly chosen for legitimate operations, so **detection must rely on context** rather than treating every upload as a threat.
 
-### 2.1. Các tình huống cần tách biệt
+### 2.1. Scenarios to separate
 
-| Tình huống | Ví dụ | Đánh giá ban đầu |
-| --- | --- | --- |
-| **Truyền dữ liệu hợp lệ** | ERP gửi hóa đơn tới API nhà cung cấp đã duyệt | Hợp lệ nếu identity, phạm vi và dữ liệu đúng |
-| **Backup/replication** | Database backup mã hóa tới bucket doanh nghiệp | Lưu lượng lớn nhưng có owner, lịch và account đúng |
-| **Chia sẻ sai chính sách** | Nhân viên tải bản nội bộ lên cloud cá nhân vì thuận tiện | Vi phạm chính sách, chưa kết luận ý đồ độc hại |
-| **Compromised account/session** | Access token bị chiếm dùng để xuất dữ liệu qua API | Cần xác thực dấu hiệu account takeover và data access |
-| **Compromised endpoint** | Tiến trình trái chuẩn đọc nhiều tệp rồi upload qua HTTPS | Nghi vấn cần endpoint/process evidence |
-| **Misconfigured workload** | Service tự đẩy log chứa PII tới analytics vendor | Có thể là exposure vô ý, vẫn cần xử lý |
-| **Unauthorized cross-tenant transfer** | Workload đẩy dữ liệu sang cloud account khác | Cần kiểm tra IAM, tenant và storage audit |
-| **Test/telemetry hợp lệ** | Synthetic upload của DLP testing | Hợp lệ nếu trong lịch/phạm vi được cấp |
+| Scenario | Example | Initial assessment |
+|---|---|---|
+| **Legitimate data transfer** | ERP sends invoices to an approved vendor API | Valid if identity, scope, and data match |
+| **Backup/replication** | Encrypted database backup to a corporate bucket | High volume yet has owner, schedule, and right account |
+| **Out-of-policy sharing** | Employee uploads internal draft to personal cloud for convenience | Policy violation; does not yet prove malicious intent |
+| **Compromised account/session** | Stolen access token used to export data via API | Needs verification of account takeover and data access |
+| **Compromised endpoint** | Non-standard process reads many files and uploads via HTTPS | Suspicious; requires endpoint/process evidence |
+| **Misconfigured workload** | Service pushes logs containing PII to an analytics vendor | Possibly accidental exposure; still needs remediation |
+| **Unauthorized cross-tenant transfer** | Workload pushes data to another cloud account | Inspect IAM, tenant, and storage audits |
+| **Valid test/telemetry** | Synthetic upload for DLP testing | Valid if within authorized schedule/scope |
 
-**Một hành vi không hợp chính sách không tự chứng minh tội phạm hay chủ ý của người dùng.** SOC cần phân biệt **sự kiện, mức tin cậy của tín hiệu, mức ảnh hưởng và giả thuyết** trước khi gắn nhãn.
+**A non-compliant action does not by itself prove crime or user intent.** The SOC must separate **events, signal confidence, impact, and hypotheses** before assigning labels.
 
-### 2.2. Dữ liệu nào cần quan tâm?
+### 2.2. Which data matters?
 
-- Thông tin cá nhân, dữ liệu khách hàng và hồ sơ nhân sự.
-- Tài liệu kinh doanh bí mật, hợp đồng, tài chính.
-- Source code, thiết kế hệ thống, cấu hình nội bộ.
-- Credentials, API keys, token, private keys và secrets.
-- Dữ liệu sức khỏe/thanh toán theo chính sách pháp lý tương ứng.
+- Personal data, customer records, and HR files.
+- Confidential business documents, contracts, financials.
+- Source code, system designs, internal configurations.
+- Credentials, API keys, tokens, private keys, and secrets.
+- Healthcare/payment data subject to relevant regulations.
 - Database exports, log archives, customer snapshots.
-- Dữ liệu nghiên cứu, tài sản trí tuệ và tài liệu chưa công bố.
+- Research data, intellectual property, and unpublished documents.
 
-Cần có **data inventory, classification labels, owner, retention, vùng xử lý và những điểm xuất dữ liệu hợp lệ**. Nếu không biết dữ liệu nào nhạy cảm, detector chỉ có network bytes sẽ rất khó xếp mức ưu tiên.
+Maintain a **data inventory, classification labels, owners, retention, processing regions, and approved data export points**. Without knowing which data is sensitive, a detector seeing only network bytes struggles to prioritize.
 
-### 2.3. Data transfer và data access là hai sự kiện khác nhau
+### 2.3. Data transfer and data access are two distinct events
 
-Một user có thể **đọc 10.000 records** từ database mà chưa upload ra Internet; một upload 300 MB có thể chứa video truyền thông công khai. Để đánh giá nghi vấn exfiltration, cần đối chiếu **source data access/export** với **network/upload destination** và quyền của chủ thể.
+A user can **read 10,000 records** from a database without uploading them to the Internet; a 300 MB upload might contain a public marketing video. To assess suspected exfiltration, cross-reference **source data access/export** with **network/upload destination** and the principal's permissions.
 
-### 2.4. Những nhầm lẫn cần tránh
+### 2.4. Misconceptions to avoid
 
-- **TLS 443 = hợp lệ**: sai, TLS mã hóa kênh chứ không kiểm tra quyền nghiệp vụ.
-- **Bytes_out lớn = exfiltration**: sai nếu không có baseline và context.
-- **IP đích là cloud provider uy tín = an toàn**: có thể là tài khoản cá nhân trong cùng nền tảng.
-- **Không có DLP alert = không có rò rỉ**: DLP có thể không quan sát hoặc không hiểu dữ liệu đã mã hóa.
-- **Một domain lạ = độc hại**: có thể do CDN, update, SaaS mới hoặc hệ thống thử nghiệm.
+- **TLS 443 = legitimate**: false; TLS encrypts the channel without checking business authorization.
+- **High bytes_out = exfiltration**: false without baselines and context.
+- **Destination IP belongs to a reputable cloud provider = safe**: could be a personal account on the same platform.
+- **No DLP alert = no leak**: DLP may lack visibility or fail to inspect encrypted data.
+- **Unfamiliar domain = malicious**: could be a CDN, update, new SaaS, or test system.
 
-## 3. Threat model: nguồn, đích và trust boundaries
+## 3. Threat model: sources, destinations, and trust boundaries
 
-Một kịch bản thường có ba câu hỏi:
+A scenario usually has three questions:
 
-1. **Dữ liệu xuất phát từ đâu?** Endpoint nhân viên, application server, container, database hoặc cloud storage.
-2. **Chủ thể nào tạo hành vi?** User, process, workload identity, service account, automation hoặc một phiên bị chiếm.
-3. **Bên nhận nào nhận dữ liệu?** SaaS tenant/account đã phê duyệt hay chưa, external API, private/public endpoint hoặc cloud bucket.
+1. **Where does data originate?** Employee endpoint, application server, container, database, or cloud storage.
+2. **Who/what initiates the action?** User, process, workload identity, service account, automation, or a compromised session.
+3. **Which recipient receives the data?** Approved or unapproved SaaS tenant/account, external API, private/public endpoint, or cloud bucket.
 
-### 3.1. Luồng phòng vệ điển hình
+### 3.1. Typical defensive flow
 
 ~~~mermaid
 flowchart LR
-    D[("Dữ liệu nhạy cảm / database")] -->|"Read/export event"| APP["User, app hoặc workload"]
+    D[("Sensitive data / database")] -->|"Read/export event"| APP["User, app, or workload"]
     APP -->|"HTTPS egress"| EDGE["SWG/Proxy/Firewall/Egress gateway"]
     EDGE -->|"TLS/QUIC network flow"| DEST["External HTTPS destination"]
     APP -. "Process, identity, device telemetry" .-> SOC["Correlation / SIEM / DLP"]
     D -. "DB/object/storage audit" .-> SOC
     EDGE -. "Request/flow/policy metadata" .-> SOC
-    DEST -. "SaaS/tenant API audit nếu có" .-> SOC
+    DEST -. "SaaS/tenant API audit if available" .-> SOC
     SOC --> TRIAGE{"Authorized transfer?"}
-    TRIAGE -->|"Có bằng chứng phù hợp"| VALID["Giữ hoạt động và baseline"]
-    TRIAGE -->|"Nghi vấn có căn cứ"| IR["Triage, contain, validate impact"]
+    TRIAGE -->|"Sufficient evidence"| VALID["Preserve operations and baseline"]
+    TRIAGE -->|"Credible suspicion"| IR["Triage, contain, validate impact"]
 ~~~
 
-### 3.2. Trust boundaries khác nhau
+### 3.2. Different trust boundaries
 
-| Biên | Điểm thực thi có thể dùng | Dữ liệu quan sát thường có |
-| --- | --- | --- |
-| User endpoint → Internet | EDR, device DLP, SWG, endpoint firewall | Process, file operation, user identity, upload |
-| Office → Internet | Firewall, proxy, DNS resolver | Source NAT/IP, destination, TLS metadata, policy |
-| Workload/VPC → Internet | Cloud egress firewall, NAT, proxy | Workload/IP/port, DNS và egress flow |
+| Boundary | Available enforcement points | Typically observable data |
+|---|---|---|
+| User endpoint → Internet | EDR, device DLP, SWG, endpoint firewall | Process, file operations, user identity, uploads |
+| Office → Internet | Firewall, proxy, DNS resolver | NAT/source IP, destination, TLS metadata, policy |
+| Workload/VPC → Internet | Cloud egress firewall, NAT, proxy | Workload/IP/port, DNS, and egress flows |
 | Kubernetes Pod → external | NetworkPolicy/CNI, egress gateway/proxy | Pod/namespace, destination, policy verdict |
 | SaaS tenant → external sharing | SaaS audit/DLP/CASB via API | Owner, sharing action, target tenant/account |
-| Database → app/export | DB audit, data access monitoring | Principal, operation, record scope và thời điểm |
+| Database → app/export | DB audit, data access monitoring | Principal, operation, record scope, and time |
 
-**Một firewall tại Internet gateway không tự biết database record nào được đọc**, và một database audit log không tự biết file export cuối cùng được tải lên tài khoản cloud nào. Cần correlation và quản trị IDs xuyên các biên.
+**A firewall at the Internet gateway does not automatically know which database records were read**, and a database audit log does not automatically know which cloud account received an exported file. Correlation and ID governance across boundaries are required.
 
-### 3.3. Phạm vi người dùng và hệ thống
+### 3.3. Scope of users and systems
 
-Threat model nên có:
+The threat model should cover:
 
-- Nhân viên tại văn phòng, từ xa qua VPN/ZTNA và thiết bị BYOD.
-- Privileged administrators, service desks và nhà thầu.
+- Employees in the office, remote via VPN/ZTNA, and BYOD devices.
+- Privileged administrators, service desks, and contractors.
 - Servers/workloads, CI/CD jobs, Kubernetes Pods, cloud functions.
 - SaaS apps, cloud object storage, private endpoints, external partners.
-- Đường IPv4/IPv6, HTTP proxy, HTTP/3/QUIC, direct outbound, backup/DR.
+- IPv4/IPv6 paths, HTTP proxies, HTTP/3/QUIC, direct outbound, backup/DR.
 
-Không nên chỉ kiểm tra một laptop dùng HTTPS trong khi hệ thống thật có **NAT gateway, SaaS-to-SaaS transfers và workload egress** mà gateway không quan sát.
+Do not inspect only a laptop using HTTPS when the real system includes **NAT gateways, SaaS-to-SaaS transfers, and workload egress** unseen by the employee gateway.
 
-## 4. HTTPS/TLS thực sự che giấu và để lộ điều gì?
+## 4. What does HTTPS/TLS actually hide and reveal?
 
-**HTTPS** là HTTP chạy qua một kênh bảo mật phù hợp, thông thường **TLS**; với HTTP/3 dùng **QUIC** tích hợp bảo vệ dựa trên TLS 1.3. Các lớp giám sát có mức quan sát khác nhau tùy nơi đặt, giao thức, cấu hình và quyền giải mã.
+**HTTPS** is HTTP running over an appropriate secure channel, typically **TLS**; HTTP/3 uses **QUIC** integrating TLS 1.3-based protection. Monitoring layers have differing visibility depending on placement, protocol, configuration, and decryption authority.
 
-### 4.1. Không thể suy từ cổng
+### 4.1. Cannot be inferred from port
 
-- **TCP 443** thường phục vụ HTTPS nhưng có thể mang giao thức khác.
-- **UDP 443** thường gắn với HTTP/3/QUIC nhưng cũng có những traffic khác.
-- HTTPS có thể chạy trên **cổng không phải 443**.
-- Một client có thể kết nối trực tiếp IP hoặc qua proxy/PrivateLink theo chính sách.
+- **TCP 443** usually serves HTTPS yet can carry other protocols.
+- **UDP 443** is often tied to HTTP/3/QUIC yet also carries other traffic.
+- HTTPS can run on **non-443 ports**.
+- Clients can connect directly by IP or via proxy/PrivateLink per policy.
 
-**Port 443 không chứng minh protocol, chủ thể hay mục đích dữ liệu.**
+**Port 443 does not prove protocol, principal, or data purpose.**
 
 ### 4.2. Visibility matrix
 
-| Trường/thông tin | Network flow không giải mã | TLS-aware sensor | Terminating/inspecting proxy | Endpoint/app audit |
-| --- | --- | --- | --- | --- |
-| Source/destination IP, port, protocol | Thường có tại điểm capture | Có | Có theo đường qua proxy | Có thể có |
-| Tổng bytes/packets, thời gian | Có, theo khả năng flow collector | Có | Có | Có thể liên kết tới process |
-| DNS query trước kết nối | Không tự có | Cần liên kết DNS telemetry | Có thể có proxy DNS | Có thể biết hostname |
-| TLS version/certificate metadata | Có thể một phần, tùy TLS | Có thể quan sát một số trường | Thấy ở phiên TLS proxy làm peer | App có thể biết TLS state |
-| SNI hostname | Có thể thấy nếu không được che | Có thể thấy nếu không bị ECH che | Có khi proxy là TLS endpoint | App biết đích được yêu cầu |
-| HTTP Host, URL/path, method | **Không** từ ciphertext | **Không** nếu không terminate/decrypt | Có khi proxy giải mã đúng phiên | Có khi log HTTP layer |
-| Upload payload/file content | **Không** | **Không** | Chỉ thấy khi proxy giải mã, policy cho phép và protocol hỗ trợ | Có thể theo endpoint DLP/file events |
-| User/tenant/cloud account | Không suy trực tiếp từ IP | Không suy trực tiếp từ TLS | Có thể qua auth proxy/SaaS APIs | Có thể từ IdP/EDR/SaaS audit |
-| Loại dữ liệu/classification | Không thể chắc chắn từ bytes | Không thể chắc chắn từ handshake | DLP classifier khi thấy nội dung | Data labels/source audit |
+| Field/information | Uninspected network flow | TLS-aware sensor | Terminating/inspecting proxy | Endpoint/app audit |
+|---|---|---|---|---|
+| Source/destination IP, port, protocol | Usually present at capture point | Yes | Yes on proxied paths | May be available |
+| Total bytes/packets, duration | Yes, per flow collector capability | Yes | Yes | Can link to process |
+| Pre-connection DNS query | Not automatic | Needs DNS telemetry correlation | May have proxy DNS | May know hostname |
+| TLS version/certificate metadata | Partial, TLS-dependent | Can observe selected fields | Visible on proxy's TLS session | App may know TLS state |
+| SNI hostname | Visible if unhidden | Visible if not hidden by ECH | Available when proxy is TLS endpoint | App knows requested target |
+| HTTP Host, URL/path, method | **No** from ciphertext | **No** without terminating/decrypting | Available when proxy decrypts properly | Available if HTTP layer logged |
+| Upload payload/file content | **No** | **No** | Visible only when proxy decrypts, policy permits, and protocol supported | Possible via endpoint DLP/file events |
+| User/tenant/cloud account | Not directly inferred from IP | Not directly inferred from TLS | Possible via auth proxy/SaaS APIs | Possible via IdP/EDR/SaaS audits |
+| Data type/classification | Cannot be certain from bytes | Cannot be certain from handshake | DLP classifier when content visible | Data labels/source audits |
 
-**Nhìn được hostname không đồng nghĩa nhìn được nội dung upload; nhìn được nội dung upload không đồng nghĩa biết người dùng có được phép chia sẻ dữ liệu đó hay không.**
+**Seeing a hostname does not mean seeing the upload content; seeing upload content does not mean knowing whether the user is authorized to share it.**
 
-### 4.3. TLS 1.3 và certificate visibility
+### 4.3. TLS 1.3 and certificate visibility
 
-Trong TLS 1.3, nhiều phần của handshake sau ServerHello, bao gồm **server certificate**, được mã hóa. Một passive sensor không có khóa và không terminate TLS **không thể mặc định đọc server certificate** như trong một số tình huống TLS 1.2. Những mô tả “IDS luôn thấy chứng thư HTTPS của server” là không chính xác nếu không nêu phiên bản và điểm quan sát.
+In TLS 1.3, much of the handshake after ServerHello, including the **server certificate**, is encrypted. A passive sensor lacking keys and not terminating TLS **cannot by default read the server certificate** as in some TLS 1.2 scenarios. Claims that "IDS always sees the server's HTTPS certificate" are inaccurate without specifying version and observation point.
 
-### 4.4. Server Name Indication và Encrypted ClientHello
+### 4.4. Server Name Indication and Encrypted ClientHello
 
-**SNI** có thể cung cấp hostname đích trong ClientHello khi không được mã hóa. **Encrypted ClientHello (ECH)**, khi được client/server hỗ trợ và sử dụng, làm giảm khả năng nhìn thấy tên đích thật ở passive observer. Việc quan sát được outer SNI hoặc một tên công khai **không chứng minh đó là hostname ứng dụng cuối cùng**.
+**SNI** can supply the target hostname in ClientHello when unencrypted. **Encrypted ClientHello (ECH)**, when supported and used by client/server, reduces passive observers' visibility into the real target name. Observing an outer SNI or public name **does not prove it is the final application hostname**.
 
-### 4.5. Connection encryption không làm mất mọi metadata
+### 4.5. Connection encryption does not eliminate all metadata
 
-Dù không thấy URL/payload, một hệ thống được quyền quan sát vẫn có thể thu thập **source identity, flow size, directionality, timing, connection count, destination address, approved resolver lookup, endpoint process events và SaaS account audit**. Những tín hiệu này không đảm bảo xác định nội dung, nhưng có thể tạo nghi vấn đáng điều tra khi tương quan.
+Even without seeing URLs/payloads, an authorized monitoring system can collect **source identity, flow size, directionality, timing, connection counts, destination addresses, approved resolver lookups, endpoint process events, and SaaS account audits**. These signals do not guarantee content identification, yet create investigable suspicion when correlated.
 
-## 5. TLS fingerprints, SNI, JA3/JA4 và giới hạn suy luận
+## 5. TLS fingerprints, SNI, JA3/JA4, and inference limits
 
-Một số cảm biến sử dụng **TLS/QUIC fingerprinting** hoặc thông tin client handshake để nhóm những loại client stacks. Những tên fingerprint như **JA3/JA4** xuất hiện trong một số công cụ, nhưng thuật toán, trường, khả năng quan sát, chính sách hashing và hỗ trợ phiên bản **khác nhau theo triển khai**.
+Some sensors use **TLS/QUIC fingerprinting** or client handshake fields to group client stacks. Fingerprint names like **JA3/JA4** appear in various tools, though algorithms, fields, observability, hashing policies, and version support **vary by implementation**.
 
-### 5.1. Khi fingerprints hữu ích
+### 5.1. When fingerprints are useful
 
-- Một tiến trình bất thường dùng TLS stack khác baseline của ứng dụng doanh nghiệp.
-- Đột biến nhóm clients có handshake behavior chưa từng thấy từ một nhóm endpoints.
-- Correlation với **process identity, destination risk, EDR detections và data-access events**.
-- Phân biệt hoạt động mới với hành vi sync đã có lịch sử trong môi trường cụ thể.
+- An anomalous process uses a TLS stack differing from the enterprise app baseline.
+- A spike in clients exhibiting handshake behavior never seen from an endpoint group.
+- Correlation with **process identity, destination risk, EDR detections, and data-access events**.
+- Distinguishing new activity from historically known sync behavior in a specific environment.
 
-### 5.2. Tại sao fingerprint không đủ là bằng chứng?
+### 5.2. Why fingerprints alone are insufficient proof
 
-Nhiều ứng dụng hợp lệ dùng cùng một thư viện TLS. Browser/update có thể làm fingerprints đổi; middleware/proxy có thể tạo fingerprint thay cho ứng dụng gốc; privacy features và QUIC làm visibility khác đi. **Fingerprint match không xác nhận mã độc, cũng không chỉ ra một file đã bị gửi**.
+Many legitimate applications share the same TLS library. Browser/OS updates alter fingerprints; middleware/proxies generate their own fingerprints on behalf of clients; privacy features and QUIC change visibility. **A fingerprint match neither confirms malware nor proves a file was sent.**
 
-### 5.3. SNI/domain reputation có thể sai
+### 5.3. SNI/domain reputation can be wrong
 
-- Cloud CDN/shared hosting dùng chung nhiều IP và certificates.
-- Tên miền mới không mặc nhiên độc hại.
-- Dịch vụ hợp lệ có thể có **personal tenants hoặc unapproved storage accounts**.
-- Domain reputation feed có false positives, stale data và những khoảng không bao phủ.
-- Khi ECH có hiệu lực, observer không nhất thiết biết true target hostname.
+- Cloud CDNs/shared hosting share IPs and certificates across many parties.
+- Newly observed domains are not inherently malicious.
+- Legitimate services can host **personal tenants or unapproved storage accounts**.
+- Domain reputation feeds have false positives, stale entries, and coverage gaps.
+- When ECH is active, observers do not necessarily know the true target hostname.
 
-**Sử dụng domain reputation như một tín hiệu bổ sung**, không làm nền duy nhất cho khóa tài khoản, cáo buộc hay phân loại incident.
+**Use domain reputation as a supporting signal**, never as the sole basis for locking accounts, accusing users, or classifying incidents.
 
-### 5.4. TLS session reuse và HTTP/2 multiplexing
+### 5.4. TLS session reuse and HTTP/2 multiplexing
 
-Một HTTPS/TLS connection có thể mang **nhiều requests/streams**, đặc biệt với HTTP/2; HTTP/3 cũng hỗ trợ multiplexed streams. Do đó **“một flow lớn” không tự tương ứng “một file upload”**. Client-side connection pooling, proxy aggregation và long-lived streams thay đổi ý nghĩa của số lượng kết nối.
+One HTTPS/TLS connection can carry **multiple requests/streams**, especially with HTTP/2; HTTP/3 also supports multiplexed streams. Hence **"one large flow" does not automatically equal "one file upload."** Client-side connection pooling, proxy aggregation, and long-lived streams change what connection counts mean.
 
-### 5.5. Tổng quan giới hạn quan sát
+### 5.5. Summary of observation limits
 
-**Có thể suy:** những luồng nào có upload bytes cao bất thường, từ process/người dùng nào nếu có telemetry liên kết, tới endpoints nào và gần thời điểm dữ liệu nào được đọc.
+**Can infer:** which flows show unusually high upload bytes, from which process/user if correlated telemetry exists, to which endpoints, and near when specific data was read.
 
-**Không thể khẳng định chỉ từ passive TLS:** tên file, nội dung hồ sơ, cloud tenant đích, HTTP method/path hoặc chủ ý người dùng. Muốn kết luận cần thêm nguồn quan sát có quyền hoặc bằng chứng nghiệp vụ.
+**Cannot confirm from passive TLS alone:** filename, record contents, target cloud tenant, HTTP method/path, or user intent. Drawing conclusions requires authorized observation sources or business evidence.
 
-## 6. Kiến trúc quan sát và kiểm soát egress
+## 6. Architecture for egress observation and control
 
-Một hệ thống phát hiện hiệu quả không nên chỉ dùng một sensor. Cần hiểu **traffic có thật sự đi qua sensor đó không**.
+An effective detection system should never rely on a single sensor. You must know whether **traffic actually traverses that sensor**.
 
 ### 6.1. Reference architecture
 
@@ -219,34 +219,34 @@ flowchart TB
     EG -. "Workload + flow data" .-> CORR
     FW -. "Allow/deny flows + NAT" .-> CORR
     DB -. "Object/SQL audit" .-> CORR
-    EXT -. "SaaS API audit nếu có" .-> CORR
+    EXT -. "SaaS API audit if available" .-> CORR
     CORR --> SOC["SOC triage & authorized containment"]
 ~~~
 
-Sơ đồ là khái niệm, không quy định tất cả lưu lượng phải qua proxy giải mã. **Đường quản trị, ứng dụng được miễn kiểm tra TLS, private endpoints, cloud SaaS-to-SaaS và máy chủ không cài agent** có thể có telemetry riêng. Vì vậy luôn cần **coverage inventory và negative tests**.
+The diagram is conceptual and does not mandate all traffic pass through a decrypting proxy. **Management paths, TLS-inspection-exempt apps, private endpoints, cloud SaaS-to-SaaS, and agentless servers** may have separate telemetry. Always maintain **coverage inventories and negative tests**.
 
-### 6.2. Bốn cấp quan sát
+### 6.2. Four observation tiers
 
-| Cấp | Nguồn | Khả năng chính | Điểm mù |
-| --- | --- | --- | --- |
-| **L3/L4** | Firewall/NetFlow/IPFIX/cloud flow | Destination IP, port, bytes, duration, allow/deny | HTTP body, account, file contents |
-| **TLS/session** | TLS-aware gateway, IDS, proxy handshake | TLS metadata, SNI khi có, handshake errors | Payload nếu không giải mã |
-| **L7/proxy/SaaS** | SWG, forward proxy, CASB/SaaS audit | HTTP method/URL/category, user/account, DLP khi có visibility | Direct bypass, opaque end-to-end encryption, API gaps |
-| **Endpoint/data** | EDR, endpoint DLP, file/DB/storage audit | Process, file label, export and read activity | Unmanaged devices, SaaS server-side transfers, missing logs |
+| Tier | Sources | Core capabilities | Blind spots |
+|---|---|---|---|
+| **L3/L4** | Firewall/NetFlow/IPFIX/cloud flows | Destination IP, port, bytes, duration, allow/deny | HTTP body, account, file contents |
+| **TLS/session** | TLS-aware gateway, IDS, proxy handshake | TLS metadata, SNI if visible, handshake errors | Payload if uninspected |
+| **L7/proxy/SaaS** | SWG, forward proxy, CASB/SaaS audit | HTTP method/URL/category, user/account, DLP when visible | Direct bypasses, opaque E2EE, API gaps |
+| **Endpoint/data** | EDR, endpoint DLP, file/DB/storage audits | Process, file label, export and read activity | Unmanaged devices, SaaS server-side transfers, missing logs |
 
-**Cấp cao hơn không tự tốt hơn ở mọi ngữ cảnh.** Chẳng hạn endpoint DLP có thể biết file đang bị gửi mà không cần giải mã TLS ở gateway; SaaS audit có thể cho biết tenant đích nhưng không nhìn thấy dữ liệu phát sinh trong một client không được quản lý.
+**Higher tiers are not automatically better in every context.** For example, endpoint DLP can see a file being sent without decrypting TLS at the gateway; SaaS audits can show the target tenant yet miss data originating from an unmanaged client.
 
-### 6.3. Phân tách detection và prevention
+### 6.3. Separating detection and prevention
 
-- **Detection:** tạo cảnh báo hoặc case dựa trên tín hiệu đủ mức tin cậy.
-- **Prevention:** chặn upload, yêu cầu người dùng giải trình, quarantine session, đổi chính sách, vô hiệu token hoặc cô lập thiết bị theo điều kiện được phê duyệt.
-- **Containment:** phản ứng khi có sự cố đang diễn ra; mức độ mạnh phụ thuộc rủi ro và tác động nghiệp vụ.
+- **Detection:** generate an alert or case based on sufficiently confident signals.
+- **Prevention:** block uploads, require user justification, quarantine sessions, adjust policies, revoke tokens, or isolate devices under approved conditions.
+- **Containment:** respond to an ongoing incident; strength depends on risk and business impact.
 
-**Không phải mọi alert nên tự động cắt kết nối.** Một backup lớn có thể tạo tín hiệu giống exfil; có thể chọn alert-only, user coaching hoặc require justification cho lớp rủi ro thấp, trong khi dữ liệu cực nhạy cảm đẩy tới unapproved tenant có thể cần block tức thời theo policy.
+**Not every alert should automatically sever connections.** A large backup can resemble exfiltration; lower-risk classes may use alert-only, user coaching, or justification prompts, whereas highly sensitive data pushed to an unapproved tenant may warrant immediate policy blocking.
 
-## 7. NetFlow, IPFIX, firewall và NAT logs
+## 7. NetFlow, IPFIX, firewall, and NAT logs
 
-**Flow telemetry** cho biết phiên lưu lượng đi/đến, thường ở dạng tổng hợp. Ví dụ record có thể có:
+**Flow telemetry** reports traffic sessions, typically in aggregated form. An example record may look like:
 
 ~~~json
 {
@@ -266,23 +266,23 @@ Sơ đồ là khái niệm, không quy định tất cả lưu lượng phải q
 }
 ~~~
 
-**203.0.113.42** thuộc dải địa chỉ dành cho tài liệu, không phải endpoint cần kết nối ngoài thực tế. Bytes ở trên minh họa **chiều dữ liệu**, chưa có bằng chứng đó là file nhạy cảm hay một HTTP upload thành công.
+**203.0.113.42** belongs to a documentation address block, not a real external endpoint. The byte counts above illustrate **data direction**, without yet proving it was a sensitive file or a completed HTTP upload.
 
-### 7.1. Directionality quan trọng hơn tổng bytes
+### 7.1. Directionality matters more than total bytes
 
-Một flow có tổng 500 MB chưa biết upload hay download nếu chỉ ghi một trường bytes chung. Nên chuẩn hóa:
+A flow totaling 500 MB does not tell upload from download if only one combined byte field is recorded. Normalize:
 
-- **Client → server bytes** và **server → client bytes** nếu sensor cung cấp đáng tin.
-- Source/destination theo hướng khởi tạo session, không nhầm sau NAT.
-- TCP/UDP và connection lifecycle.
-- Số flows và kích thước aggregate theo user/device/app.
-- Sampling rate/flow timeout để hiểu độ chính xác.
+- **Client → server bytes** and **server → client bytes** when reliably supplied by the sensor.
+- Source/destination by session initiator, avoiding post-NAT confusion.
+- TCP/UDP and connection lifecycle.
+- Flow counts and aggregate sizes by user/device/app.
+- Sampling rates/flow timeouts to understand accuracy.
 
-**Không đồng nhất “egress bytes” ở một firewall với “application upload bytes”**: retransmissions, TLS overhead, proxies hoặc direction counters khác nhau có thể làm số liệu lệch.
+**Do not equate "egress bytes" at a firewall with "application upload bytes"**: retransmissions, TLS overhead, proxies, or differing direction counters can skew numbers.
 
 ### 7.2. NAT correlation
 
-Nhiều users có thể cùng một public NAT IP. Nếu chỉ gắn alarm với IP NAT, sẽ không biết chủ thể nào:
+Multiple users can share one public NAT IP. Alerting solely on the NAT IP hides the actual principal:
 
 ~~~text
 Original source:     endpoint-042 / 10.60.14.25:51432
@@ -291,75 +291,75 @@ Destination:         203.0.113.42:443
 Correlation:         NAT table + EDR device + IdP user session
 ~~~
 
-Đối chiếu phải dùng **timestamp, port mappings, zone và đồng bộ đồng hồ**; không suy một public IP là một user. Nếu record NAT hết retention, ghi rõ giới hạn bằng chứng.
+Correlation must use **timestamps, port mappings, zones, and synchronized clocks**; never infer one public IP equals one user. If NAT records expire, document the evidence limitation clearly.
 
-### 7.3. Cloud flow logs và sampling
+### 7.3. Cloud flow logs and sampling
 
-Cloud flow logs có thể **aggregate records**, cung cấp fields/intervals khác nhau hoặc chỉ cho biết accept/reject theo điểm quan sát. Một số flow logs không đại diện đủ mọi packet hoặc direction. Cần đọc schema của platform đang dùng và không coi **sum(bytes)** là số byte nội dung đã ra khỏi tổ chức với độ chính xác tuyệt đối.
+Cloud flow logs may **aggregate records**, expose differing fields/intervals, or report only accept/reject at the observation point. Some flow logs do not represent every packet or direction. Read your platform's schema and never treat `sum(bytes)` as exact content bytes leaving the organization.
 
-### 7.4. Kết hợp firewall deny logs
+### 7.4. Incorporating firewall deny logs
 
-Một deny event có thể cho thấy egress policy chặn kết nối tới đích chưa duyệt. Tuy nhiên:
+A deny event shows egress policy blocked a connection to an unapproved target. However:
 
-- Deny không chứng minh có dữ liệu đã truyền thành công.
-- Allow không chứng minh có dữ liệu exfil.
-- Không có record có thể do flow chưa qua sensor, sampling hoặc logging disabled.
+- Deny does not prove whether data was transferred earlier.
+- Allow does not prove data exfiltration occurred.
+- Absence of records can stem from flows bypassing sensors, sampling, or disabled logging.
 
-Để điều tra phải hỏi **request đã tới đâu** và có telemetry ở từng hop hay không.
+Investigations must ask **where the request reached** and whether telemetry exists at each hop.
 
-## 8. DNS telemetry và domain intelligence
+## 8. DNS telemetry and domain intelligence
 
-DNS logs có thể liên kết **hostname được truy vấn, nguồn hỏi, record type, response code, thời điểm và resolver**. Đây là tín hiệu hữu ích trong egress monitoring, nhưng không phải chứng cứ upload.
+DNS logs link **queried hostnames, query sources, record types, response codes, timestamps, and resolvers**. This is a valuable egress monitoring signal, though not proof of an upload.
 
-### 8.1. Các dấu hiệu nên xem
+### 8.1. Signals to inspect
 
-| Dấu hiệu DNS | Giả thuyết ban đầu | Cần kiểm chứng |
-| --- | --- | --- |
-| Destination domain mới cho user/process | Ứng dụng mới hoặc kết nối bất thường | App inventory, endpoint process, owner |
-| DNS query tới personal cloud storage | Khả năng chia sẻ ngoài kênh được duyệt | Tenant/account, upload action, policy |
-| Domain reputation xấu với bằng chứng đáng tin | Có thể liên quan hạ tầng độc hại | Feed quality, DNS answers, actual connection |
-| Query volume tăng mạnh | Retry loop, ndots/search hoặc hành vi bất thường | Baseline, resolver errors, application changes |
-| DNS query lạ nhưng không có connection | Lookup-only, blocked connection hoặc cache | Network flow và app telemetry |
-| DNS không có nhưng flow tới IP | Cache, direct-IP, proxy DNS, DoH hoặc logging gap | Process/proxy path và data source coverage |
+| DNS signal | Initial hypothesis | What to verify |
+|---|---|---|
+| New destination domain for user/process | New app or anomalous connection | App inventory, endpoint process, owner |
+| DNS query to personal cloud storage | Potential out-of-policy sharing | Tenant/account, upload action, policy |
+| Bad domain reputation with reliable evidence | Possible malicious infrastructure | Feed quality, DNS answers, actual connection |
+| Sharp query volume increase | Retry loop, ndots/search, or anomaly | Baseline, resolver errors, app changes |
+| Unusual DNS query without connection | Lookup-only, blocked connection, or cache | Network flows and app telemetry |
+| No DNS query yet flow to IP | Cache, direct-IP, proxy DNS, DoH, or logging gap | Process/proxy path and source coverage |
 
-### 8.2. DNS không xác thực HTTP destination
+### 8.2. DNS does not authenticate HTTP destinations
 
-Một HTTPS request có thể đi qua proxy nơi hostname được resolve **ở phía proxy**, không ở client. Có thể có CDN/shared IP và cache. Do đó **“client không hỏi DNS cho domain X” không chứng minh client không truy cập X**.
+An HTTPS request can go through a proxy where hostnames are resolved **on the proxy side**, not on the client. CDNs/shared IPs and caches also exist. Therefore, **"client did not query DNS for domain X" does not prove client did not access X**.
 
 ### 8.3. DNS over HTTPS/DoT
 
-Nếu ứng dụng dùng **DoH hoặc DoT** với resolver khác, corporate DNS logs có thể không thấy tên truy vấn. Phải xem **policy về approved resolvers, endpoint agent/proxy behavior và egress destinations**, không coi mọi DoH là tấn công: resolver mã hóa có thể là lựa chọn bảo vệ riêng tư hợp lệ khi được cho phép.
+If an app uses **DoH or DoT** with an external resolver, corporate DNS logs may not see queried names. Review **policies on approved resolvers, endpoint agent/proxy behavior, and egress destinations**, without treating all DoH as an attack: encrypted DNS can be a valid privacy choice when sanctioned.
 
-### 8.4. Domain risk không phải tenant risk
+### 8.4. Domain risk is not tenant risk
 
-Các nền tảng cloud storage lớn có thể dùng một domain cho nhiều customers. **Cho phép domain của nhà cung cấp** không tự phân biệt **enterprise tenant** với **tài khoản cá nhân**. Muốn phân biệt cần dữ liệu từ **CASB/SaaS API, account/tenant identifiers, proxy-integrated identity hoặc endpoint DLP** nếu công nghệ hỗ trợ.
+Major cloud storage platforms use one domain for many customers. **Allowing the provider's domain** does not distinguish an **enterprise tenant** from a **personal account**. Separating them requires data from **CASB/SaaS APIs, account/tenant identifiers, proxy-integrated identity, or endpoint DLP** where supported.
 
-### 8.5. Không lộ thông tin trong tên miền
+### 8.5. Do not expose information in domain names
 
-Query names có thể chứa tên nội bộ, project, máy hoặc dữ liệu cá nhân. DNS logs phải có **RBAC/retention/redaction** phù hợp, và tuyệt đối tránh đưa secrets vào phần tên hostname khi thiết kế ứng dụng.
+Query names can contain internal names, projects, hosts, or personal data. DNS logs must have appropriate **RBAC/retention/redaction**, and application designs must strictly avoid embedding secrets inside hostnames.
 
-## 9. Forward proxy, SWG và HTTP request telemetry
+## 9. Forward proxy, SWG, and HTTP request telemetry
 
-Một **Secure Web Gateway (SWG)** hoặc **forward proxy** có thể cung cấp access logs gắn với user/device, URL category, HTTP method, response status, bytes và policy decision, nhưng **chỉ với những luồng nó thật sự quản lý** và ở mức quan sát cho phép.
+A **Secure Web Gateway (SWG)** or **forward proxy** can supply access logs tied to users/devices, URL categories, HTTP methods, response statuses, bytes, and policy decisions, **only for flows it actually manages** and at the permitted observation level.
 
-### 9.1. Proxy HTTPS theo CONNECT
+### 9.1. HTTPS proxies using CONNECT
 
-Một proxy có thể nhận **HTTP CONNECT** để thiết lập tunnel tới hostname/port. Nếu chỉ tạo tunnel mà không giải mã TLS bên trong, proxy có thể biết **đích CONNECT, kết nối và byte counts**, nhưng **không nhất thiết biết HTTP POST/path/body bên trong**.
+A proxy may receive **HTTP CONNECT** to establish a tunnel to a hostname/port. If it only tunnels without decrypting inner TLS, the proxy knows the **CONNECT target, connection, and byte counts**, yet **does not necessarily know the inner HTTP POST/path/body**.
 
-### 9.2. Proxy terminate/decrypt TLS
+### 9.2. Proxies terminating/decrypting TLS
 
-Khi proxy là một TLS endpoint có quyền xử lý nội dung theo chính sách, nó có thể quan sát **HTTP method, URL/path, MIME/content type, upload request body** trong những giới hạn kỹ thuật và pháp lý. Điều này có thể cấp tín hiệu cho DLP classifier và allow/block decisions.
+When a proxy is an authorized TLS endpoint handling content per policy, it can observe **HTTP methods, URLs/paths, MIME/content types, and upload request bodies** within technical and legal bounds. This can feed DLP classifiers and allow/block decisions.
 
-Nhưng cần lưu ý:
+However, note:
 
-- HTTP POST/PUT/PATCH thường có thể chuyển dữ liệu, nhưng **không đồng nghĩa mỗi POST là exfil**.
-- Request body có thể compressed/encrypted ở tầng ứng dụng.
-- Chunked/streamed HTTP, HTTP/2 multiplexing và long-lived connections làm quota/inspection phức tạp.
-- CDN và shared SaaS domains làm **destination reputation** kém phân biệt account.
-- TLS interception có thể làm hỏng client-certificate auth hoặc certificate pinning.
-- Không phải mọi proxy nhìn thấy traffic **HTTP/3/QUIC** hoặc TCP direct bypass.
+- HTTP POST/PUT/PATCH commonly transfer data, yet **not every POST is exfiltration**.
+- Request bodies can be compressed/encrypted at the application layer.
+- Chunked/streamed HTTP, HTTP/2 multiplexing, and long-lived connections complicate quotas/inspection.
+- CDNs and shared SaaS domains reduce **destination reputation** precision across accounts.
+- TLS interception can break client-certificate auth or certificate pinning.
+- Not every proxy sees **HTTP/3/QUIC** or direct TCP bypasses.
 
-### 9.3. Một access log mẫu
+### 9.3. Sample access log
 
 ~~~json
 {
@@ -381,136 +381,136 @@ Nhưng cần lưu ý:
 }
 ~~~
 
-Record có **request_bytes lớn**, **destination_tenant_class không được duyệt** và status thành công. Đây là tổ hợp đáng điều tra. Nhưng vì **content_inspected=false**, log chưa chứng minh payload chứa PII hay secrets. Nếu nơi phát sinh sự kiện không có khả năng phân biệt tenant, không được bịa trường **destination_tenant_class** từ mỗi hostname.
+This record shows **high `request_bytes`**, an **unapproved `destination_tenant_class`**, and a success status. That combination warrants investigation. Yet because `content_inspected=false`, the log does not prove the payload held PII or secrets. If the logging point lacks tenant differentiation, never fabricate `destination_tenant_class` from hostname alone.
 
-### 9.4. Reverse proxy khác forward proxy
+### 9.4. Reverse proxy vs forward proxy
 
-Reverse proxy bảo vệ **dịch vụ mà tổ chức công bố cho client**; forward proxy/SWG kiểm soát **client ra Internet**. Một public WAF/ingress gateway bảo vệ API inbound **không tự thấy upload từ nhân viên tới SaaS bên ngoài** nếu luồng đi theo route khác.
+A reverse proxy protects **services published by the organization to clients**; a forward proxy/SWG controls **clients exiting to the Internet**. A public WAF/ingress gateway protecting inbound APIs **does not automatically see employee uploads to external SaaS** if those flows take another route.
 
-## 10. Endpoint telemetry, EDR và file-level DLP
+## 10. Endpoint telemetry, EDR, and file-level DLP
 
-**Endpoint DLP** và **EDR** thường có lợi thế khi cần liên kết **file access, tiến trình, user session và network connection** ở máy nguồn mà không phải giải mã toàn bộ HTTPS qua gateway.
+**Endpoint DLP** and **EDR** have an advantage when correlating **file access, processes, user sessions, and network connections** on the source host without needing to decrypt all HTTPS at a gateway.
 
-### 10.1. Chuỗi tín hiệu đáng giá
+### 10.1. High-value signal sequence
 
-Ví dụ một sự kiện kiểm tra:
+Example inspection chain:
 
-1. Người dùng/tiến trình truy cập thư mục chứa dữ liệu được phân loại nhạy cảm.
-2. Ứng dụng tạo file archive hoặc tập hợp nhiều tài liệu theo workflow.
-3. Tiến trình phát sinh upload HTTPS ra một dịch vụ không thuộc danh mục đã phê duyệt.
-4. SaaS audit/endpoint DLP có tín hiệu đích là **personal account**.
-5. Không có change ticket hoặc business approval cho đợt chuyển dữ liệu.
+1. A user/process accesses a folder containing data classified as sensitive.
+2. An application creates an archive or aggregates multiple documents per workflow.
+3. The process initiates an HTTPS upload to an unlisted service.
+4. SaaS audit/endpoint DLP indicates the target is a **personal account**.
+5. No change ticket or business approval exists for the data transfer.
 
-Nhiều tín hiệu nhất quán tạo bằng chứng mạnh hơn **chỉ một file access hoặc một flow lớn**.
+Multiple consistent signals form stronger evidence than **a single file read or a single large flow**.
 
 ### 10.2. Process identity
 
-EDR có thể cung cấp:
+EDR can provide:
 
-- Process executable path, signer, parent process và process tree.
-- User context, device ID và tình trạng agent.
-- File read/write/access events theo chính sách/khả năng.
-- Network connection metadata theo process.
-- Alert về hành vi bất thường hoặc malware.
+- Process executable path, signer, parent process, and process tree.
+- User context, device ID, and agent health.
+- File read/write/access events per policy/capability.
+- Per-process network connection metadata.
+- Alerts on anomalous behavior or malware.
 
-**Process name hoặc signer hợp lệ không tự chứng minh một upload hợp lệ.** Browser hoặc công cụ đồng bộ được phê duyệt vẫn có thể bị dùng sai; mặt khác script backup hợp lệ có thể trông giống job đóng gói dữ liệu.
+**A valid process name or signer does not prove an upload is authorized.** Approved browsers or sync tools can still be misused; conversely, valid backup scripts can look like data-packaging jobs.
 
 ### 10.3. File classification
 
-DLP có thể dùng:
+DLP can leverage:
 
-- Data labels do tổ chức gắn.
-- Phát hiện mẫu dữ liệu nhạy cảm theo chính sách.
-- Exact Data Match (EDM) hoặc fingerprinting nếu nguồn được cho phép.
-- File metadata, repository ownership, share permissions và policy labels.
-- User/app context để phân biệt tác vụ nghiệp vụ.
+- Organization-applied data labels.
+- Policy-based sensitive pattern detection.
+- Exact Data Match (EDM) or fingerprinting where authorized.
+- File metadata, repository ownership, share permissions, and policy labels.
+- User/app context to distinguish legitimate business tasks.
 
-Classifier có **false positives/false negatives**. Dữ liệu được mã hóa ở tầng ứng dụng, biến đổi định dạng hoặc nằm trong archive có thể vượt khả năng kiểm tra của một sensor; không kết luận “không có DLP match = không có dữ liệu nhạy cảm”.
+Classifiers have **false positives/false negatives**. Application-encrypted data, format transformations, or nested archives can evade a sensor's inspection; never conclude "no DLP match = no sensitive data."
 
 ### 10.4. Endpoint coverage
 
-Đặt câu hỏi:
+Ask:
 
-1. Có bao nhiêu **managed devices** đang chạy DLP/EDR healthy?
-2. Chính sách có áp trên **macOS, Windows, Linux, mobile/BYOD** tương ứng không?
-3. Có phân biệt user interactive uploads với **background service, backup hoặc agent** không?
-4. Agent có thấy traffic của **containers, virtual machines và browser isolation** không?
-5. Có offline mode, tamper resistance, log buffering và health alert không?
+1. How many **managed devices** are running healthy DLP/EDR?
+2. Do policies apply across **macOS, Windows, Linux, mobile/BYOD** appropriately?
+3. Are interactive user uploads separated from **background services, backups, or agents**?
+4. Do agents see traffic from **containers, virtual machines, and browser isolation**?
+5. Are offline mode, tamper resistance, log buffering, and health alerts in place?
 
-Mất agent hoặc telemetry coverage là **rủi ro đo lường**, không chứng minh không có data transfer.
+Missing agents or telemetry coverage is a **measurement risk**, not proof of zero data transfers.
 
-## 11. SaaS, CASB và phân biệt tài khoản doanh nghiệp với tài khoản cá nhân
+## 11. SaaS, CASB, and distinguishing enterprise vs personal accounts
 
-**Cloud Access Security Broker (CASB)** và các tính năng SaaS Security Posture Management (SSPM)/SaaS audit có thể hỗ trợ quan sát việc dùng dịch vụ cloud. Cần phân biệt hai hướng phổ biến:
+**Cloud Access Security Brokers (CASB)** and SaaS Security Posture Management (SSPM)/SaaS audits assist visibility into cloud service usage. Distinguish two common approaches:
 
-- **Inline control:** traffic đi qua proxy hoặc điểm truy cập có thể kiểm tra theo danh tính, ứng dụng, session và chính sách.
-- **API-based/out-of-band integration:** sản phẩm dùng API của SaaS để đọc audit, sharing activity, files/permissions hoặc policy events trong phạm vi được cấp; không cần thấy mọi packet trên mạng.
+- **Inline control:** traffic traverses a proxy or access point capable of evaluating identity, app, session, and policy.
+- **API-based/out-of-band integration:** the product uses SaaS APIs to read audits, sharing activity, files/permissions, or policy events within granted scope, without seeing every network packet.
 
-### 11.1. Hạn chế của từng hướng
+### 11.1. Limitations of each approach
 
-| Hướng | Lợi thế | Giới hạn |
-| --- | --- | --- |
-| Inline SWG/CASB | Quyết định tại thời điểm request, có thể chặn upload trước khi hoàn tất | Cần traffic thực sự qua PEP; TLS visibility/compatibility |
-| SaaS API audit | Biết user, account/tenant, sharing link, object ID và action theo API | Độ trễ, API rate limits, retention, quyền truy cập |
-| Endpoint DLP | Gắn file/classification với process/user trước khi upload | Không bao phủ unmanaged endpoint hoặc SaaS-to-SaaS |
-| Cloud activity audit | Biết cloud role, bucket/object/tenant và resource events | Không luôn nhìn data contents hoặc external endpoint hoàn chỉnh |
+| Approach | Advantages | Limitations |
+|---|---|---|
+| Inline SWG/CASB | Real-time request decisions; can block uploads before completion | Requires traffic to pass PEP; TLS visibility/compatibility |
+| SaaS API audit | Knows user, account/tenant, sharing links, object IDs, API actions | Latency, API rate limits, retention, access permissions |
+| Endpoint DLP | Binds files/classifications to process/user before upload | Misses unmanaged endpoints or SaaS-to-SaaS |
+| Cloud activity audit | Knows cloud roles, buckets/objects/tenants, resource events | Often lacks payload contents or full external endpoints |
 
-### 11.2. Domain allowlist không đủ
+### 11.2. Domain allowlists are insufficient
 
-Một tổ chức dùng dịch vụ lưu trữ doanh nghiệp tại **storage.provider.example.test**. User có thể đồng thời đăng nhập một **personal account** trên cùng domain/platform. Nếu policy chỉ nói “allow provider domain”, nó có thể không phân biệt dữ liệu nào được tải lên **enterprise tenant** và dữ liệu nào vào **personal tenant**.
+An organization uses enterprise storage at `storage.provider.example.test`. A user can simultaneously sign into a **personal account** on the same domain/platform. If policy says only "allow provider domain," it may fail to tell uploads to the **enterprise tenant** apart from uploads to a **personal tenant**.
 
-Giải pháp có thể gồm:
+Solutions may include:
 
-1. Xác định **approved tenant/account IDs**.
-2. Dùng native SaaS sharing restrictions và audit API khi hỗ trợ.
-3. Dùng **tenant restrictions** tại identity/proxy layer nếu sản phẩm có tính năng.
-4. Dùng endpoint DLP gắn data classification vào thao tác chia sẻ.
-5. Đánh giá browser profiles, managed apps và device posture.
-6. Kiểm thử cả **web UI, API client, mobile/desktop sync và service accounts**.
+1. Defining **approved tenant/account IDs**.
+2. Using native SaaS sharing restrictions and audit APIs where supported.
+3. Enforcing **tenant restrictions** at the identity/proxy layer if supported by the product.
+4. Using endpoint DLP to bind data classification to sharing actions.
+5. Evaluating browser profiles, managed apps, and device posture.
+6. Testing **web UIs, API clients, mobile/desktop sync, and service accounts**.
 
-Không giả định mọi SWG có khả năng đọc account ID từ traffic mã hóa, hoặc mọi SaaS đều hỗ trợ chính sách tenant restriction như nhau.
+Do not assume every SWG can extract account IDs from encrypted traffic, or that all SaaS platforms support tenant restrictions identically.
 
-### 11.3. Chia sẻ link không giống upload
+### 11.3. Link sharing is not the same as uploading
 
-Trong một số SaaS, dữ liệu đã nằm trong tenant được duyệt nhưng user thay **sharing permission** để tạo public link hoặc cấp quyền cho external guest. Không nhất thiết có upload HTTPS lớn lúc đó. Vì vậy **exfiltration detection không chỉ dựa vào bytes outbound**; cần kết hợp **share-link, invite, download và external access audit**.
+In some SaaS platforms, data already resides in an approved tenant yet a user alters **sharing permissions** to create a public link or invite external guests. No large HTTPS upload happens at that moment. Hence **exfiltration detection must not rely solely on outbound bytes**; combine **share-link, invite, download, and external-access audits**.
 
 ### 11.4. SaaS-to-SaaS transfers
 
-Một ứng dụng SaaS được tích hợp với SaaS khác có thể chuyển dữ liệu **trực tiếp trong cloud**, bỏ qua văn phòng, VPN và gateway Internet của tổ chức. Nên inventory **OAuth grants, third-party integrations, connector permissions, app-to-app exports, webhook destinations** và log từ SaaS API.
+A SaaS app integrated with another SaaS can transfer data **directly in the cloud**, bypassing corporate offices, VPNs, and Internet gateways. Inventory **OAuth grants, third-party integrations, connector permissions, app-to-app exports, webhook destinations**, and SaaS API logs.
 
-### 11.5. Dữ liệu thuộc tenant có quyền nào?
+### 11.5. Which tenant has permission for the data?
 
-Một file được sao chép tới **enterprise cloud tenant** vẫn có thể lộ nếu folder bị chia sẻ public. Ngược lại, một transfer tới nhà cung cấp bên ngoài có hợp đồng và DPA được duyệt có thể hợp lệ. Đánh giá phải dựa trên **resource owner, contract/authorization và data transfer policy**, không chỉ “nội bộ vs bên ngoài”.
+A file copied to an **enterprise cloud tenant** can still leak if the folder is shared publicly. Conversely, a transfer to an external vendor under an approved contract and DPA can be legitimate. Assessments must rest on **resource owner, contract/authorization, and data transfer policy**, not simply "internal vs external."
 
-## 12. Cloud workloads, containers và Kubernetes egress
+## 12. Cloud workloads, containers, and Kubernetes egress
 
-Workloads trong cloud có thể truyền dữ liệu HTTPS qua **NAT Gateway, egress firewall, service mesh egress gateway, HTTP proxy, private endpoint hoặc direct Internet gateway**. Không phải tất cả luồng đều đi qua SWG của nhân viên.
+Cloud workloads can transmit HTTPS data via **NAT Gateways, egress firewalls, service mesh egress gateways, HTTP proxies, private endpoints, or direct Internet gateways**. Not all flows pass through the employee SWG.
 
-### 12.1. Workload identity và data source
+### 12.1. Workload identity and data sources
 
-Đối với server/cloud, cần liên kết:
+For servers/cloud, correlate:
 
-- **Service account/workload identity, cloud role, Pod/namespace**, node và image.
-- Data access events từ database, object storage hoặc secrets manager.
-- Destination FQDN/IP, TLS identity và egress path.
-- IaC/deployment changes, CI/CD job identity, scheduled jobs.
-- NetworkPolicy/security group/firewall và proxy policy quyết định.
+- **Service accounts/workload identities, cloud roles, Pods/namespaces**, nodes, and images.
+- Data access events from databases, object storage, or secrets managers.
+- Destination FQDNs/IPs, TLS identities, and egress paths.
+- IaC/deployment changes, CI/CD job identities, scheduled jobs.
+- NetworkPolicy/security group/firewall and proxy policy decisions.
 
-**Một public NAT IP thường đại diện nhiều Pods hoặc VMs**; cần đủ log để quy về workload chứ không quy cho máy NAT chung.
+**One public NAT IP often represents many Pods or VMs**; logs must be rich enough to attribute to the exact workload rather than the shared NAT host.
 
 ### 12.2. Kubernetes NetworkPolicy
 
-Kubernetes **NetworkPolicy chuẩn** chủ yếu mô tả **L3/L4 connectivity** qua Pod/namespace/IPBlock/port. Nó **không phải DLP classifier và không có field FQDN allowlist portable cho mọi CNI**.
+Standard **Kubernetes NetworkPolicy** primarily describes **L3/L4 connectivity** via Pods/namespaces/IPBlocks/ports. It **is not a DLP classifier and has no portable FQDN allowlist field across all CNIs**.
 
-Một NetworkPolicy chỉ cho workload đi qua egress gateway/proxy có thể hữu ích, nhưng phải xác minh:
+A NetworkPolicy forcing workloads through an egress gateway/proxy can help, yet you must verify:
 
-1. CNI thực sự **enforce egress**.
-2. Các Pods/namespace selectors đúng.
-3. DNS path/CoreDNS/NodeLocal DNSCache còn hoạt động.
-4. HostNetwork, privileged pods, NodePort, sidecar bypass và IPv6 được kiểm tra riêng.
-5. NAT/Service translation không mở rộng đường ngoài ý muốn.
+1. The CNI actually **enforces egress**.
+2. Pod/namespace selectors are accurate.
+3. DNS paths/CoreDNS/NodeLocal DNSCache still work.
+4. HostNetwork, privileged pods, NodePorts, sidecar bypasses, and IPv6 are checked separately.
+5. NAT/Service translation does not open unintended paths.
 
-### 12.3. Egress gateway và policy theo workload
+### 12.3. Egress gateways and per-workload policies
 
 ~~~mermaid
 flowchart LR
@@ -522,324 +522,324 @@ flowchart LR
     W -. "Workload identity" .-> S
 ~~~
 
-**Egress gateway không tự ngăn Pod khác gọi backend database nội bộ**; cần microsegmentation east–west và application authorization. Cũng không tự chứng minh không có dữ liệu rò rỉ qua **private endpoint hoặc cloud account khác**.
+**An egress gateway does not automatically stop another Pod from calling internal backend databases**; east–west microsegmentation and application authorization are required. Nor does it prove data is not leaking via **private endpoints or other cloud accounts**.
 
-### 12.4. Cloud private endpoint
+### 12.4. Cloud private endpoints
 
-Private endpoint có thể khiến lưu lượng đi qua private route mà không cần public Internet. Nhưng hành vi truyền dữ liệu giữa **cloud accounts/tenants** vẫn cần được xem xét dưới góc độ egress và data access:
+Private endpoints route traffic privately without touching the public Internet. Yet transfers across **cloud accounts/tenants** still require egress and data-access scrutiny:
 
-- IAM role nào được phép ghi bucket/object?
-- Resource policy có cho cross-account writes không?
-- KMS key/certificate và object audit có đầy đủ?
-- Dữ liệu nào được copy và đâu là account đích?
+- Which IAM role is allowed to write to the bucket/object?
+- Do resource policies permit cross-account writes?
+- Are KMS keys/certificates and object audits complete?
+- Which data is copied, and which account is the destination?
 
-**Private path không đồng nghĩa authorized data sharing.**
+**A private path does not mean authorized data sharing.**
 
-### 12.5. Serverless và managed services
+### 12.5. Serverless and managed services
 
-Một cloud function, ETL service hoặc managed export job có thể không chạy dưới CNI/agent truyền thống. Cần **cloud audit, IAM/resource policies, API gateway/proxy integrations và provider telemetry** phù hợp; không trông chờ EDR trên laptop phát hiện sự kiện này.
+A cloud function, ETL service, or managed export job may not run under traditional CNIs/agents. Use appropriate **cloud audits, IAM/resource policies, API gateway/proxy integrations, and provider telemetry**; do not expect laptop EDR to detect these events.
 
-## 13. Baseline lưu lượng HTTPS theo hành vi và vai trò
+## 13. Behavioral and role-based HTTPS traffic baselines
 
-Một **baseline** mô tả hành vi bình thường của user, service, application hoặc device theo thời gian và ngữ cảnh. Không nên dùng một ngưỡng như **“upload hơn 100 MB thì exfil”** cho mọi trường hợp.
+A **baseline** describes normal behavior of a user, service, application, or device over time and context. Never apply a single hard threshold like **"uploads over 100 MB are exfiltration"** across all cases.
 
-### 13.1. Các chiều baseline
+### 13.1. Baseline dimensions
 
-| Dimension | Ví dụ | Lý do |
-| --- | --- | --- |
-| **User/role** | Finance, developer, HR, contractor | Mức dùng dữ liệu khác nhau |
-| **Workload/process** | Browser, backup agent, CI job, database export | Luồng tự động khác luồng tương tác |
-| **Destination class** | Approved enterprise SaaS, vendor API, unknown | Quyền chuyển dữ liệu khác nhau |
-| **Data class** | Public, internal, confidential, restricted | Risk severity khác nhau |
-| **Time** | Business hours, monthly backup, quarter-end close | Có seasonality hợp lệ |
-| **Direction** | Uploaded vs downloaded bytes | Chỉ phần đi ra phản ánh câu hỏi exfil |
-| **Device trust** | Managed/compliant, unmanaged | Ngữ cảnh posture |
-| **Account/tenant** | Enterprise-approved vs personal/unmanaged | Cùng domain có thể có nhiều đích |
-| **Region/network** | Office, VPN, roaming, cloud region | Latency và routing khác nhau |
+| Dimension | Example | Reason |
+|---|---|---|
+| **User/role** | Finance, developer, HR, contractor | Different data usage profiles |
+| **Workload/process** | Browser, backup agent, CI job, database export | Automated vs interactive flows differ |
+| **Destination class** | Approved enterprise SaaS, vendor API, unknown | Transfer permissions vary |
+| **Data class** | Public, internal, confidential, restricted | Risk severity varies |
+| **Time** | Business hours, monthly backup, quarter-end close | Legitimate seasonality exists |
+| **Direction** | Uploaded vs downloaded bytes | Only outbound reflects exfil questions |
+| **Device trust** | Managed/compliant, unmanaged | Posture context |
+| **Account/tenant** | Enterprise-approved vs personal/unmanaged | Same domain can host multiple targets |
+| **Region/network** | Office, VPN, roaming, cloud region | Latency and routing differ |
 
-### 13.2. Ví dụ baseline giả lập
+### 13.2. Simulated baseline example
 
-| Hoạt động | Median upload/ngày (giả lập) | P95 upload/ngày (giả lập) | Nhận xét |
-| --- | ---: | ---: | --- |
-| Sales → approved CRM | 30 MB | 120 MB | Nhiều tài liệu khách hàng được duyệt |
-| Engineering → approved artifact registry | 450 MB | 3 GB | Build artifacts lớn là bình thường |
-| Backup job → approved object storage | 90 GB | 140 GB | Theo lịch backup riêng |
-| HR → approved HR SaaS | 15 MB | 65 MB | Dữ liệu nhạy cảm dù kích thước nhỏ |
-| Contractor → restricted support portal | 4 MB | 18 MB | Quyền nhỏ, thời hạn ngắn |
+| Activity | Median upload/day (simulated) | P95 upload/day (simulated) | Notes |
+|---|---:|---:|---|
+| Sales → approved CRM | 30 MB | 120 MB | Many approved customer docs |
+| Engineering → approved artifact registry | 450 MB | 3 GB | Large build artifacts are normal |
+| Backup job → approved object storage | 90 GB | 140 GB | Follows dedicated backup schedule |
+| HR → approved HR SaaS | 15 MB | 65 MB | Sensitive data despite small size |
+| Contractor → restricted support portal | 4 MB | 18 MB | Narrow permissions, short term |
 
-**Các số liệu là minh họa đào tạo, không phải chuẩn ngành.** Trong vận hành cần thu thập baseline đủ kỳ, phân loại công việc và theo dõi seasonal workloads; không áp ngưỡng giống nhau.
+**These figures are training illustrations, not industry benchmarks.** In operations, collect baselines over sufficient periods, categorize workflows, and track seasonal jobs rather than applying uniform thresholds.
 
-### 13.3. Rolling baseline
+### 13.3. Rolling baselines
 
-Một detector có thể so **upload bytes trong 1 giờ/ngày** với rolling median, percentile hoặc robust statistics theo nhóm có ý nghĩa. Khi nhóm quá ít mẫu, cần dùng **peer-group baseline và chuyên gia duyệt**, không tạo ngưỡng tùy tiện từ một vài phiên.
+A detector can compare **hourly/daily upload bytes** against rolling medians, percentiles, or robust statistics within meaningful cohorts. When cohort sample sizes are small, use **peer-group baselines and expert review** instead of arbitrary thresholds derived from a few sessions.
 
-### 13.4. Không học từ dữ liệu đã bị nhiễm
+### 13.4. Do not learn from already-compromised data
 
-Nếu baseline giai đoạn huấn luyện có sẵn hành vi chia sẻ sai chính sách, detector có thể coi nó là “bình thường”. Vì vậy phải:
+If the training window already contains out-of-policy sharing, detectors may treat it as "normal." Therefore:
 
-- Xác định **approved workflows** từ business owners.
-- Loại/đánh dấu những incident periods được biết.
-- Theo dõi policy drift khi ứng dụng mới hoặc kỳ báo cáo thay đổi.
-- Không auto-update baseline ngay khi xuất hiện activity bất thường.
+- Identify **approved workflows** with business owners.
+- Exclude/tag known incident periods.
+- Track policy drift when new apps or reporting cycles change.
+- Never auto-update baselines immediately upon anomalous activity.
 
-### 13.5. Một upload nhỏ có thể nghiêm trọng
+### 13.5. A small upload can be critical
 
-Một file chứa API key hoặc danh sách khách hàng nhỏ có thể dưới mọi ngưỡng dung lượng. **Data sensitivity và destination authorization** quan trọng hơn kích thước tuyệt đối. Nên kết hợp **content-level policy ở điểm có quyền quan sát** và **source access events**.
+A file containing an API key or a small customer list can fall below any volume threshold. **Data sensitivity and destination authorization** outweigh raw size. Pair **content-level policies at authorized observation points** with **source access events**.
 
-## 14. Behavioral analytics và anomaly detection
+## 14. Behavioral analytics and anomaly detection
 
-### 14.1. Những tín hiệu có giá trị
+### 14.1. High-value signals
 
-1. **New destination** chưa từng có đối với user/workload và chưa được phê duyệt.
-2. **Upload tăng bất thường** so với baseline cùng role/process.
-3. **Unusual time/window** không khớp lịch làm việc/backup.
-4. **Sensitive data access/export** ngay trước outbound flow.
-5. **Process deviation**: ứng dụng chưa được duyệt kết nối ra ngoài.
-6. **New SaaS tenant/account**, đặc biệt personal/unmanaged.
-7. **IdP/EDR risk**: risky session, device non-compliant hoặc tiến trình bị cảnh báo.
-8. **Multiple destinations** không liên quan nghiệp vụ trong thời gian ngắn.
-9. **Policy bypass indicators**: direct egress/proxy bypass, IPv6 path khác.
-10. **Contractor/privileged context** với data access ngoài vai trò.
+1. **New destination** never previously seen for the user/workload and unapproved.
+2. **Anomalous upload spike** relative to same-role/process baseline.
+3. **Unusual time/window** inconsistent with work/backup schedules.
+4. **Sensitive data access/export** immediately preceding an outbound flow.
+5. **Process deviation**: an unapproved app connecting outward.
+6. **New SaaS tenant/account**, especially personal/unmanaged.
+7. **IdP/EDR risk**: risky sessions, non-compliant devices, or alerted processes.
+8. **Multiple unrelated destinations** within a short window.
+9. **Policy bypass indicators**: direct egress/proxy bypass, different IPv6 paths.
+10. **Contractor/privileged context** accessing data outside role scope.
 
-### 14.2. Tương quan theo thời gian
+### 14.2. Time-based correlation
 
-Một chuỗi giả lập:
+Simulated sequence:
 
 ~~~text
-09:01  IdP: user đăng nhập từ device đã được xác thực.
-09:02  Data audit: user đọc nhiều tài liệu "Restricted".
-09:04  Endpoint: tiến trình ngoài workflow thường đọc các file đó.
-09:05  Proxy: upload 65 MB tới SaaS tenant chưa được phê duyệt.
-09:05  Firewall: network flow outbound tương ứng.
-09:06  SaaS audit: account đích nhận object mới, nếu nguồn audit có quyền.
+09:01  IdP: user signs in from a verified device.
+09:02  Data audit: user reads multiple "Restricted" documents.
+09:04  Endpoint: a process outside normal workflows reads those files.
+09:05  Proxy: 65 MB upload to an unapproved SaaS tenant.
+09:05  Firewall: corresponding outbound network flow.
+09:06  SaaS audit: target account receives new object, if audit access exists.
 ~~~
 
-Chuỗi tạo **giả thuyết nghi vấn exfiltration đáng điều tra**, nhưng SOC vẫn cần xem **ticket chuyển dữ liệu, owner approval, tài khoản đích và tính chính xác của identity mapping**. Không tự kết luận đã có dữ liệu bí mật bị lộ chỉ vì upload bytes gần lượng file đọc.
+This sequence builds an **investigable exfiltration hypothesis**, yet the SOC must still check **data transfer tickets, owner approvals, target accounts, and identity mapping accuracy**. Never automatically conclude confidential data leaked simply because upload bytes approximate the read file size.
 
-### 14.3. Nguyên tắc giảm false positive
+### 14.3. Principles for reducing false positives
 
-- Loại trừ **approved backup/ETL schedules** có owner, đúng service identity và destination account.
-- Không tạo allow exception vĩnh viễn chỉ theo process name.
-- Dùng **destination tenant/account** thay vì domain chung khi có dữ liệu.
-- Phân biệt release pipeline/artifact uploads với dữ liệu khách hàng.
-- Có peer baseline và hiểu sự kiện định kỳ như báo cáo quý.
-- Đòi **tối thiểu hai nguồn bằng chứng độc lập** trước tự động containment mạnh trong những workflow nhạy cảm, trừ khi chính sách bắt buộc block một hành vi rõ ràng.
+- Exclude **approved backup/ETL schedules** with owners, right service identities, and destination accounts.
+- Never create permanent allow exceptions solely by process name.
+- Use **destination tenant/account** instead of generic domains when data exists.
+- Separate release pipeline/artifact uploads from customer data.
+- Use peer baselines and account for periodic events like quarterly reporting.
+- Require **at least two independent evidence sources** before harsh automated containment in sensitive workflows, unless policy mandates blocking an explicit violation.
 
-### 14.4. Không nhầm volume với intent
+### 14.4. Do not confuse volume with intent
 
-Một user tải lên nhiều files nhỏ thay vì một file lớn vẫn có thể là workflow hợp lệ. Tương tự, upload lúc nửa đêm có thể do timezone hoặc batch processing. **Volume, thời gian và domain** chỉ là tín hiệu; cần **quyền và dữ liệu đích** để xác định hành vi trái chính sách.
+A user uploading many small files instead of one large file can still be a valid workflow. Similarly, midnight uploads may stem from timezones or batch processing. **Volume, timing, and domain** are only signals; **permissions and destination data** establish out-of-policy actions.
 
-### 14.5. Baseline drift và versioning
+### 14.5. Baseline drift and versioning
 
-Mỗi detection policy nên có **version, ngày hiệu lực, baseline window, nguồn dữ liệu, trường được phép sử dụng và owner**. Khi hệ thống migration sang một nhà cung cấp mới, rule phải được re-evaluate thay vì tạo alert hàng loạt rồi tắt hết.
+Every detection policy should record **version, effective date, baseline window, data sources, permitted fields, and owner**. When systems migrate to a new provider, re-evaluate rules rather than firing mass alerts and disabling everything.
 
-## 15. Phân loại dữ liệu và chính sách DLP
+## 15. Data classification and DLP policies
 
 ### 15.1. Data classification
 
-Một mô hình có thể sử dụng:
+A model may use:
 
-| Nhãn | Ví dụ | Quy tắc chuyển dữ liệu gợi ý |
-| --- | --- | --- |
-| **Public** | Tài liệu công bố | Có thể share ngoài nếu hợp pháp |
-| **Internal** | Hướng dẫn nội bộ | Chỉ kênh/doanh nghiệp được duyệt |
-| **Confidential** | Hợp đồng, số liệu kinh doanh | Destination/recipient approved + audit |
-| **Restricted** | Hồ sơ khách hàng, secrets, dữ liệu nhạy cảm | Strict allowlist, IAM, encryption, DLP |
+| Label | Example | Suggested data-transfer rules |
+|---|---|---|
+| **Public** | Published documents | May be shared externally if lawful |
+| **Internal** | Internal guides | Approved channels/enterprise targets only |
+| **Confidential** | Contracts, business metrics | Approved destination/recipient + audit |
+| **Restricted** | Customer records, secrets, sensitive data | Strict allowlist, IAM, encryption, DLP |
 
-**Các mức nhãn là minh họa**. Tổ chức phải áp theo quy định nội bộ/pháp lý, asset owner và dữ liệu cụ thể.
+**Classification levels are illustrative.** Organizations must follow internal/legal rules, asset owners, and specific datasets.
 
-### 15.2. Chính sách theo ngữ cảnh
+### 15.2. Context-aware policies
 
-| Data class | Destination | Chủ thể | Hành động gợi ý |
-| --- | --- | --- | --- |
+| Data class | Destination | Principal | Suggested action |
+|---|---|---|---|
 | Public | Public company CDN | Approved publisher | Allow + publish audit |
-| Internal | Enterprise storage tenant | Managed employee | Allow theo app policy |
-| Confidential | Approved partner API | Service account đã phê duyệt | Allow với encryption, least privilege, logs |
-| Confidential | Unmanaged personal cloud account | Employee | Block/quarantine hoặc require approval theo policy |
-| Restricted | Unknown/unmanaged endpoint | Bất kỳ | Deny + incident triage |
-| Restricted | Approved legal/HR vendor | Authorized workflow | Allow có điều kiện, audit và retention |
+| Internal | Enterprise storage tenant | Managed employee | Allow per app policy |
+| Confidential | Approved partner API | Approved service account | Allow with encryption, least privilege, logs |
+| Confidential | Unmanaged personal cloud account | Employee | Block/quarantine or require approval per policy |
+| Restricted | Unknown/unmanaged endpoint | Any | Deny + incident triage |
+| Restricted | Approved legal/HR vendor | Authorized workflow | Conditional allow, audit, and retention |
 
-### 15.3. Những loại bằng chứng DLP
+### 15.3. Types of DLP evidence
 
-- Label trên file/document repository.
-- Exact match/fingerprint của tài liệu được bảo vệ.
-- Cloud data access/export action của user/service.
-- Endpoint file access và process-to-network correlation.
-- Inline content inspection khi có quyền và khả năng.
-- SaaS tenant/account permission changes và download/export events.
+- Labels on files/document repositories.
+- Exact data matches/fingerprints of protected documents.
+- User/service cloud data access/export actions.
+- Endpoint file access and process-to-network correlation.
+- Inline content inspection when authorized and capable.
+- SaaS tenant/account permission changes and download/export events.
 
-### 15.4. Không suy từ MIME/content-type
+### 15.4. Do not infer from MIME/Content-Type
 
-HTTP **Content-Type** do client/server khai báo có thể không phản ánh nội dung thật. File extension, MIME và compression cũng không đủ xác định data sensitivity. **DLP policy cần content/label/source ownership kết hợp authorization**, không dựa một metadata dễ thay đổi.
+Client/server-declared HTTP `Content-Type` may not match real contents. File extensions, MIME types, and compression also fail to determine data sensitivity. **DLP policies require content/label/source ownership combined with authorization**, not easily altered metadata.
 
-### 15.5. Chú ý dữ liệu nhỏ và secrets
+### 15.5. Watch small data and secrets
 
-Data exfiltration có thể chỉ gồm **một token, một SSH key, một truy vấn DB xuất vài dòng**. Vì vậy thêm detection cho **secrets access, unusual copy/export, external share, cross-account permission changes** ngay cả khi tổng egress bytes thấp.
+Data exfiltration can consist of **one token, one SSH key, or a DB query exporting a few rows**. Add detection for **secrets access, unusual copy/export, external sharing, and cross-account permission changes** even when total egress bytes are low.
 
-## 16. TLS inspection: giá trị, rủi ro và giới hạn
+## 16. TLS inspection: value, risks, and limits
 
-**TLS inspection** ở một proxy có quyền thường là quá trình proxy thiết lập hai hoặc nhiều phiên TLS, quan sát nội dung ở điểm kết thúc phiên TLS của nó rồi chuyển request tới upstream qua phiên bảo mật khác. Đây là **một quyết định tin cậy và quyền riêng tư nghiêm túc**, không đơn thuần bật một nút trong firewall.
+**TLS inspection** at an authorized proxy typically involves terminating client TLS and forwarding requests over another secure session to upstream. This is a **serious trust and privacy decision**, not merely flipping a firewall switch.
 
-### 16.1. TLS inspection có thể giúp gì?
+### 16.1. What can TLS inspection help with?
 
-Tùy proxy và ứng dụng, inspection có thể:
+Depending on proxy and app, inspection can:
 
-- Thấy **HTTP method/path/request metadata** để phát hiện upload.
-- Kiểm tra **file labels, data patterns, document fingerprints** với DLP engine.
-- Áp **destination category, tenant/account restrictions** nếu khả năng nhận dạng có hỗ trợ.
-- Chặn hoặc quarantine request trước khi payload đến nơi đích.
-- Ghi policy decision và chứng cứ đủ mức cần thiết.
+- Reveal **HTTP method/path/request metadata** to detect uploads.
+- Check **file labels, data patterns, document fingerprints** with DLP engines.
+- Enforce **destination categories, tenant/account restrictions** when identification is supported.
+- Block or quarantine requests before payloads reach destinations.
+- Log policy decisions and necessary evidence.
 
-### 16.2. Những chi phí và rủi ro
+### 16.2. Costs and risks
 
-| Vấn đề | Rủi ro | Kiểm soát |
-| --- | --- | --- |
-| **Private data visibility** | Proxy/operator có thể thấy nội dung nhạy cảm | Legal/HR approval, least privilege, redaction |
-| **Private CA deployment** | Phát hành CA/trust sai có thể tạo nguy cơ MITM | Bảo vệ keys/HSM, quản lý cert lifecycle |
-| **Certificate pinning** | Client từ chối MITM proxy dù endpoint hợp lệ | Đánh giá bypass được phê duyệt hoặc endpoint DLP |
-| **Client mTLS** | Proxy làm thay đổi peer identity và client cert handshake | Chọn pass-through hoặc thiết kế identity binding |
-| **TLS 1.3/ECH/QUIC** | Traffic có thể không được quan sát theo cách mong đợi | Kiểm chứng protocol/visibility, không tự giả |
-| **Latency/performance** | TLS/session cost, proxy capacity bottleneck | HA, scaling, SLO, canary |
-| **Sensitive apps** | Banking/health/employee private sessions bị thu thập quá mức | Exclusion policy có căn cứ và data minimization |
-| **Certificate validation** | Proxy bỏ validate upstream gây MITM | Bắt buộc xác minh upstream trust/name |
-| **Data residency** | Payload/logs qua PoP ngoài phạm vi | Vị trí data plane và retention agreements |
+| Issue | Risk | Control |
+|---|---|---|
+| **Private data visibility** | Proxy/operators can view sensitive content | Legal/HR approval, least privilege, redaction |
+| **Private CA deployment** | Misissued CA/trust creates MITM risk | Protect keys/HSMs, manage cert lifecycles |
+| **Certificate pinning** | Clients reject MITM proxy despite valid endpoints | Approved bypass evaluation or endpoint DLP |
+| **Client mTLS** | Proxy alters peer identity and client cert handshake | Use pass-through or proper identity-binding design |
+| **TLS 1.3/ECH/QUIC** | Traffic may not be observable as expected | Verify protocols/visibility rather than assuming |
+| **Latency/performance** | TLS/session overhead, proxy capacity bottlenecks | HA, scaling, SLOs, canaries |
+| **Sensitive apps** | Banking/health/employee private sessions over-collected | Justified exclusion policies and data minimization |
+| **Certificate validation** | Proxy skipping upstream validation enables MITM | Mandate upstream trust/hostname verification |
+| **Data residency** | Payloads/logs traverse out-of-scope PoPs | Data plane placement and retention agreements |
 
-### 16.3. Giới hạn khi HTTPS chứa payload mã hóa bên trong
+### 16.3. Limits when HTTPS carries inner encrypted payloads
 
-Nếu ứng dụng **mã hóa file ở tầng ứng dụng trước khi upload**, dù proxy terminate TLS, DLP có thể chỉ nhìn thấy ciphertext/opaque object. Do đó vẫn cần **endpoint DLP, source repository labels và SaaS/object audit**. Không cố suy nội dung từ kích thước ciphertext.
+If an app **encrypts files at the application layer before upload**, even a TLS-terminating proxy sees only ciphertext/opaque objects. Hence **endpoint DLP, source repository labels, and SaaS/object audits** remain necessary. Never guess contents from ciphertext size.
 
-### 16.4. Chính sách loại trừ phải có owner
+### 16.4. Exclusion policies must have owners
 
-Một số ứng dụng có thể cần **TLS inspection bypass** để bảo đảm tính riêng tư hoặc tương thích. Mỗi ngoại lệ nên ghi:
+Some apps require **TLS inspection bypass** for privacy or compatibility. Each exception should record:
 
-1. Host/app/owner và lý do.
-2. Phạm vi user/device/resource được miễn.
-3. Cách bảo vệ thay thế: endpoint DLP, SaaS audit, IAM/tenant restriction.
-4. Thời hạn rà soát lại.
-5. Bằng chứng rằng **bypass inspection không đồng nghĩa bypass toàn bộ egress policy**.
+1. Host/app/owner and rationale.
+2. Exempt user/device/resource scope.
+3. Compensating protections: endpoint DLP, SaaS audits, IAM/tenant restrictions.
+4. Review deadline.
+5. Confirmation that **bypassing inspection does not mean bypassing the rest of egress policy**.
 
-**Không bao giờ dùng chứng thư giả hoặc tắt kiểm tra danh tính TLS của upstream để che lỗi interception**. Nếu proxy không hỗ trợ app, chọn chế độ đường đi được thiết kế, không âm thầm hạ bảo mật.
+**Never forge certificates or disable upstream TLS identity checks to hide interception failures.** If a proxy cannot support an app, choose a designed routing mode rather than silently downgrading security.
 
-### 16.5. Mục tiêu coverage đo được
+### 16.5. Measurable coverage goals
 
-Thay vì tuyên bố “100% HTTPS đã được kiểm tra”, nên báo cáo:
+Instead of claiming "100% of HTTPS is inspected," report:
 
-- Phần trăm traffic qua approved proxy.
-- Phần trăm traffic phù hợp chính sách TLS inspection.
-- Exclusions với owner, lý do, thời hạn.
-- Số session opaque/TLS passthrough.
-- Coverage của endpoint DLP và SaaS audit cho phần traffic không inspect.
+- Percentage of traffic passing through approved proxies.
+- Percentage of traffic eligible under TLS inspection policy.
+- Exclusions with owners, reasons, and deadlines.
+- Count of opaque/TLS passthrough sessions.
+- Endpoint DLP and SaaS audit coverage for uninspected traffic.
 - Direct egress/IPv6/QUIC path detection.
 
-## 17. HTTP/2, HTTP/3/QUIC, ECH và các thay đổi quan sát
+## 17. HTTP/2, HTTP/3/QUIC, ECH, and observability shifts
 
-### 17.1. HTTP/2 trên TLS
+### 17.1. HTTP/2 over TLS
 
-HTTP/2 thường multiplex nhiều streams trên một kết nối TLS. Một passive observer thấy **connection-level flow** nhưng không phân biệt từng HTTP request/response nếu không giải mã. Proxy terminate TLS có thể tạo **per-request/per-stream metrics**, song các sản phẩm khác nhau về buffering, size limits và log schemas.
+HTTP/2 multiplexes many streams over a single TLS connection. Passive observers see **connection-level flows** without separating individual HTTP requests/responses unless decrypting. TLS-terminating proxies can emit **per-request/per-stream metrics**, though products differ in buffering, size limits, and log schemas.
 
-### 17.2. HTTP/3 qua QUIC
+### 17.2. HTTP/3 over QUIC
 
-HTTP/3 sử dụng QUIC trên UDP (thường UDP 443). Một số giải pháp SWG/NGFW xử lý QUIC khác HTTPS/TCP; một số có thể chỉ quan sát network metadata, một số có khả năng QUIC-aware logging hoặc đưa traffic về các đường được quản lý theo chính sách.
+HTTP/3 uses QUIC over UDP (commonly UDP 443). SWGs/NGFWs handle QUIC differently from HTTPS/TCP; some observe only network metadata, while others provide QUIC-aware logging or steer traffic onto managed paths per policy.
 
-**Không nên coi mọi UDP 443 là exfil hoặc áp mặc định “chặn QUIC là đã chặn HTTPS data exfil”.** Browser có thể fallback về TCP, ứng dụng hợp lệ có thể bị tăng độ trễ và vẫn còn HTTPS upload qua kênh khác.
+**Do not treat all UDP 443 as exfiltration or assume "blocking QUIC blocks HTTPS data exfiltration."** Browsers may fall back to TCP, valid apps may suffer added latency, and HTTPS uploads remain possible via other channels.
 
-### 17.3. TLS 1.3 và ECH
+### 17.3. TLS 1.3 and ECH
 
-TLS 1.3 giảm một số handshake metadata nhìn được bởi passive sensors; ECH khi được hỗ trợ bảo vệ ClientHello nhạy cảm hơn. Trong các luồng đó:
+TLS 1.3 reduces handshake metadata visible to passive sensors; ECH, when supported, shields sensitive ClientHello details further. On those flows:
 
-- Đừng xây rule bắt buộc **true SNI** phải hiện trên mạng.
-- Đừng giả định passive observer có thể đọc server certificate.
-- Dùng **endpoint process/app visibility, approved DNS/proxy, flow stats và SaaS API audit** để bù khoảng trống.
+- Do not build rules requiring **true SNI** to appear on the wire.
+- Do not assume passive observers can read server certificates.
+- Rely on **endpoint process/app visibility, approved DNS/proxies, flow stats, and SaaS API audits** to close gaps.
 
-### 17.4. Encrypted DNS và resolver governance
+### 17.4. Encrypted DNS and resolver governance
 
-Ứng dụng dùng DoH/DoT có thể không xuất hiện trong managed DNS logs. Một chính sách tốt nên xác định **approved DNS resolvers**, đồng thời có **privacy và compatibility review**. Không làm lộ tên truy vấn chỉ để giám sát nếu endpoint DLP/tenant audit đã đủ cho use case.
+Apps using DoH/DoT may not appear in managed DNS logs. Good policy specifies **approved DNS resolvers**, paired with **privacy and compatibility reviews**. Do not expose raw query names purely for monitoring if endpoint DLP/tenant audits already cover the use case.
 
-### 17.5. WebSocket và long-lived HTTP connections
+### 17.5. WebSockets and long-lived HTTP connections
 
-Ứng dụng có thể dùng WebSocket hoặc long-running streams; traffic upload không gói gọn trong một HTTP POST thông thường. Với những luồng này, cần metrics **duration, bytes by direction, identity, destination và application-level messages** nếu endpoint/app có logging thích hợp.
+Apps may use WebSockets or long-running streams; uploads are not packaged into discrete HTTP POSTs. For such flows, track **duration, directional bytes, identity, destination, and application-level messages** where endpoints/apps log appropriately.
 
 ### 17.6. QUIC connection migration
 
-QUIC có thể có hành vi chuyển đường theo network changes. Nếu firewall/collector dùng 5-tuple đơn giản, việc tổng hợp phiên và attribution có thể không khớp trực giác. Cần dựa vào **sensor semantics, endpoint identity, request/connection IDs khi được cung cấp** và chuẩn hóa trước khi so ngưỡng.
+QUIC can migrate paths across network changes. If firewalls/collectors use simple 5-tuples, session aggregation and attribution may behave counterintuitively. Rely on **sensor semantics, endpoint identity, and request/connection IDs when provided**, normalizing before comparing against thresholds.
 
-## 18. Egress bypass: phạm vi cần kiểm tra và cách phòng vệ
+## 18. Egress bypass: paths to inspect and defend
 
-Một policy egress chỉ hiệu quả khi **mọi đường đi liên quan tới workload được bao phủ**. Trong bối cảnh phát hiện, “bypass” có thể là cấu hình nhầm, một workload cũ chưa qua proxy hoặc một hành vi chủ ý né PEP. Không phân loại nguyên nhân khi chưa có bằng chứng.
+An egress policy is effective only when **all workload-relevant paths are covered**. In detection, a "bypass" may be a misconfiguration, a legacy workload skipping the proxy, or deliberate PEP evasion. Never classify root cause without evidence.
 
-### 18.1. Những đường quan sát dễ bỏ sót
+### 18.1. Commonly overlooked observation paths
 
-| Đường | Vì sao có thể bị bỏ sót | Kiểm soát |
-| --- | --- | --- |
-| **Direct TCP 443** | Workload không dùng proxy hoặc app ignores PAC | Network egress allowlist, endpoint/process telemetry |
-| **HTTP/3/QUIC UDP 443** | Proxy chỉ hỗ trợ HTTPS/TCP hoặc log khác | Protocol-aware monitoring và policy phù hợp |
-| **IPv6 public egress** | Firewall policy chỉ lập cho IPv4 | Dual-stack egress inventory và tests |
-| **Cloud NAT khác** | Subnet có route tới NAT/gateway chưa quản lý | Route/firewall audit, centralized egress |
-| **Private cloud endpoint** | Không qua Internet SWG | IAM/object audit, private endpoint policy |
-| **SaaS-to-SaaS transfer** | Không đi từ thiết bị công ty | SaaS OAuth/integration inventory và API audit |
-| **Unmanaged/BYOD device** | Thiếu endpoint DLP/EDR | Browser restrictions, SaaS control, ZTNA posture |
-| **Kubernetes hostNetwork/privileged** | Có thể đi khác CNI egress policy | Admission, host firewall và privileged restrictions |
-| **Alternate proxy/VPN** | Route qua hạ tầng không ghi log tập trung | Asset inventory và zero-trust route checks |
-| **Encrypted DNS khác resolver** | Corporate DNS logs không thấy query | Approved resolver policy, alternative telemetry |
-| **Out-of-band partner link** | Traffic không qua Internet gateway | Partner gateway, contract, route và audit |
+| Path | Why it can be missed | Control |
+|---|---|---|
+| **Direct TCP 443** | Workload skips proxy or app ignores PAC | Network egress allowlists, endpoint/process telemetry |
+| **HTTP/3/QUIC UDP 443** | Proxy supports only HTTPS/TCP or logs differently | Protocol-aware monitoring and appropriate policy |
+| **Public IPv6 egress** | Firewall policies cover only IPv4 | Dual-stack egress inventories and tests |
+| **Alternate Cloud NAT** | Subnet routes to unmanaged NAT/gateway | Route/firewall audits, centralized egress |
+| **Private cloud endpoints** | Does not pass Internet SWG | IAM/object audits, private endpoint policies |
+| **SaaS-to-SaaS transfers** | Does not originate from corporate devices | SaaS OAuth/integration inventories and API audits |
+| **Unmanaged/BYOD devices** | Lacks endpoint DLP/EDR | Browser restrictions, SaaS controls, ZTNA posture |
+| **Kubernetes hostNetwork/privileged** | Can bypass default CNI egress policies | Admission controls, host firewalls, privilege limits |
+| **Alternate proxies/VPNs** | Routes through unlogged infrastructure | Asset inventories and Zero Trust route checks |
+| **Encrypted DNS to other resolvers** | Corporate DNS logs miss queries | Approved resolver policies, alternative telemetry |
+| **Out-of-band partner links** | Traffic bypasses Internet gateway | Partner gateways, contracts, routes, and audits |
 
-### 18.2. Không dùng một allowlist domain chung làm DLP hoàn chỉnh
+### 18.2. Do not use a generic domain allowlist as complete DLP
 
-Nếu **cloud-storage.example.test** được duyệt, còn destination là personal account, domain allow có thể đúng nhưng **data transfer authorization** vẫn sai. Phải bổ sung **account/tenant-aware policy, classification và backend audit**.
+If `cloud-storage.example.test` is approved while the target is a personal account, domain allows match yet **data transfer authorization** fails. Add **account/tenant-aware policies, classification, and backend audits**.
 
-### 18.3. Direct IP và certificate identity
+### 18.3. Direct IPs and certificate identity
 
-Một process có thể tạo HTTPS connection tới một IP nhưng certificate vẫn dùng hostname; ngược lại có trường hợp TLS handshake thất bại do hostname mismatch. Đối với security detection, **đừng suy client không có domain chỉ vì flow log không ghi DNS query**; đối chiếu endpoint/proxy TLS server-name và route khi được phép quan sát.
+A process can open an HTTPS connection to an IP while the certificate still uses a hostname; conversely, TLS handshakes may fail on hostname mismatch. For security detection, **do not assume a client lacked a domain simply because flow logs show no DNS query**; cross-check endpoint/proxy TLS server names and routes when authorized.
 
-### 18.4. IPv6 không phải ngoại lệ tùy chọn
+### 18.4. IPv6 is not an optional exception
 
-Nếu tổ chức vận hành dual-stack, một policy IPv4 chặn đích không được duyệt có thể bị vô hiệu về kết quả thực tế nếu IPv6 route vẫn mở. **Test UDP/TCP, A/AAAA, client fallback, IPv6 firewall và cloud load balancers** theo topology đang dùng.
+In dual-stack environments, an IPv4 policy blocking unapproved targets can be rendered ineffective if IPv6 routes remain open. **Test UDP/TCP, A/AAAA, client fallbacks, IPv6 firewalls, and cloud load balancers** matching your topology.
 
-### 18.5. Nguyên tắc phòng vệ
+### 18.5. Defensive principles
 
-1. Inventory **mọi egress points và routing domains**.
-2. Default-deny đến những network segments đặc biệt nhạy cảm khi phù hợp, có exceptions được duyệt.
-3. Tập trung Internet egress qua **approved SWG/proxy/firewall** đối với workloads cần kiểm soát.
-4. Bảo vệ cloud/Kubernetes **route/NAT/security groups**, không chỉ cấu hình trên Pod.
-5. Chặn hoặc phát hiện **proxy bypass/tenant misuse** theo sản phẩm hỗ trợ.
-6. Duy trì telemetry coverage cho **private transfers và SaaS APIs**.
-7. Kiểm thử **positive workflow** và **negative path** từ môi trường được cấp phép.
+1. Inventory **all egress points and routing domains**.
+2. Default-deny to particularly sensitive network segments where appropriate, with approved exceptions.
+3. Centralize Internet egress via **approved SWGs/proxies/firewalls** for controlled workloads.
+4. Protect cloud/Kubernetes **routes/NAT/security groups**, not only Pod configs.
+5. Block or detect **proxy bypasses/tenant misuse** per product capability.
+6. Maintain telemetry coverage for **private transfers and SaaS APIs**.
+7. Test **positive workflows** and **negative paths** from authorized environments.
 
-**Không dùng những kỹ thuật đi vòng cụ thể để thử trên hệ thống production không được phép**. Với bài lab có thể mô phỏng policy decision hoặc dùng endpoints giả lập trong network test riêng.
+**Do not use specific bypass techniques on unauthorized production systems.** In labs, simulate policy decisions or use synthetic endpoints in isolated test networks.
 
-## 19. Thiết kế quy tắc phát hiện đa tín hiệu
+## 19. Designing multi-signal detection rules
 
-Một rule mạnh cần biểu diễn được **điều kiện, bằng chứng, ngưỡng, ngoại lệ, độ tin cậy và hành động**. Không có một threshold phù hợp mọi doanh nghiệp.
+A strong rule expresses **conditions, evidence, thresholds, exceptions, confidence, and actions**. No single threshold fits every enterprise.
 
-### 19.1. Những nhóm tín hiệu
+### 19.1. Signal groups
 
-| Mã | Tín hiệu | Điểm mạnh | Hạn chế |
-| --- | --- | --- | --- |
-| **S1** | Upload bytes vượt baseline cho role/process | Dễ đo từ flow | Không biết nội dung |
-| **S2** | Unapproved SaaS tenant/account | Chỉ đúng loại đích | Cần CASB/API/proxy hỗ trợ |
-| **S3** | Sensitive data read/export trước upload | Liên kết nguồn dữ liệu | Audit có thể thiếu hoặc không gắn được user |
-| **S4** | New destination/risky domain | Phát hiện môi trường đích khác thường | Reputation false positive |
-| **S5** | Unusual process/device posture | Bổ sung nghi vấn endpoint | Process có thể hợp lệ |
-| **S6** | Out-of-hours hoặc pattern khác lịch | Tìm lệch workflow | Timezone/batch/shift |
-| **S7** | Direct/proxy-bypass egress | Phát hiện coverage violation | Có ngoại lệ hệ thống hợp lệ |
-| **S8** | External sharing permission change | Không cần upload bytes | Chỉ có khi SaaS API audit |
-| **S9** | Privileged access hoặc suspicious IdP event | Tăng ngữ cảnh rủi ro | Không trực tiếp chứng minh data loss |
-| **S10** | DLP content/classification match | Bằng chứng dữ liệu mạnh hơn | False negatives và visibility limits |
+| Code | Signal | Strengths | Limitations |
+|---|---|---|---|
+| **S1** | Upload bytes exceed role/process baseline | Easy to measure from flows | Blind to content |
+| **S2** | Unapproved SaaS tenant/account | Pinpoints destination type | Requires CASB/API/proxy support |
+| **S3** | Sensitive data read/export before upload | Links data source | Audits may lag or lack user binding |
+| **S4** | New destination/risky domain | Flags unusual endpoints | Reputation false positives |
+| **S5** | Unusual process/device posture | Adds endpoint suspicion | Process may be legitimate |
+| **S6** | Out-of-hours or off-schedule pattern | Finds workflow deviations | Timezones/batches/shifts |
+| **S7** | Direct/proxy-bypass egress | Catches coverage violations | Legitimate system exceptions exist |
+| **S8** | External sharing permission change | Needs no upload bytes | Available only with SaaS API audits |
+| **S9** | Privileged access or suspicious IdP event | Adds risk context | Does not directly prove data loss |
+| **S10** | DLP content/classification match | Stronger data evidence | False negatives and visibility limits |
 
-### 19.2. Một chiến lược correlation
+### 19.2. A correlation strategy
 
-Ví dụ minh họa:
+Illustrative examples:
 
-- **Low priority:** S1 đơn lẻ, nhưng ứng dụng có baseline chưa ổn định.
-- **Medium priority:** S1 + S4, process không có owner hoặc chưa có phê duyệt.
-- **High priority:** S1 + S2 + S3, cùng user/device trong time window hợp lý.
-- **Critical review:** S3/S10 gắn dữ liệu Restricted với unapproved destination/account và có bằng chứng transfer thành công, hoặc có active compromise indicators.
+- **Low priority:** S1 alone, when an app's baseline is still unstable.
+- **Medium priority:** S1 + S4, process lacks an owner or approval.
+- **High priority:** S1 + S2 + S3, same user/device within a reasonable time window.
+- **Critical review:** S3/S10 tying Restricted data to an unapproved destination/account with confirmed transfer evidence or active compromise indicators.
 
-**Mức độ ưu tiên tùy chính sách doanh nghiệp**, không phải một công thức chuẩn tự động kết luận sự cố.
+**Priorities depend on enterprise policy**, not a universal formula automatically declaring an incident.
 
-### 19.3. Các trường buộc phải chuẩn hóa
+### 19.3. Fields that must be normalized
 
-Một event correlation có thể cần:
+An event correlation record may need:
 
 ~~~text
 timestamp_utc
@@ -854,42 +854,42 @@ policy.id / version / action
 evidence.source / confidence / visibility_limit
 ~~~
 
-Nếu một nguồn không có **cloud_tenant_id** hoặc **bytes_up**, cần để **unknown/not_observed**; tuyệt đối không tự suy giá trị chính xác từ destination IP hay tổng bytes.
+If a source lacks `cloud_tenant_id` or `bytes_up`, mark it `unknown`/`not_observed`; never fabricate exact values from destination IPs or total bytes.
 
-### 19.4. Cửa sổ thời gian và tính nhân quả
+### 19.4. Time windows and causality
 
-Một database export và một upload gần nhau về thời gian chưa chắc cùng dữ liệu. SOC cần:
+A database export and an upload close in time do not necessarily carry the same data. The SOC needs:
 
-- Cùng subject/device/process chain, không chỉ cùng NAT IP.
-- Timestamps chuẩn hóa và clock synchronization.
-- Dữ liệu nguồn/đích được gắn ID/label hoặc evidence tương thích.
-- Request/session IDs nếu proxy/App/SaaS hỗ trợ.
-- Đánh giá các job nền hợp lệ chạy cùng lúc.
+- Matching subject/device/process chains, not just the same NAT IP.
+- Normalized timestamps and clock synchronization.
+- Source/destination data linked by IDs/labels or compatible evidence.
+- Request/session IDs when supported by proxy/app/SaaS.
+- Accounting for concurrent legitimate background jobs.
 
-### 19.5. Alert severity không phải verdict pháp lý
+### 19.5. Alert severity is not a legal verdict
 
-Mục tiêu của detector là **ưu tiên điều tra hoặc thực thi policy có căn cứ**, không khẳng định motive hay gán nhãn cá nhân từ một vài tín hiệu. Triage phải có review và cơ chế sửa false positive.
+Detectors aim to **prioritize investigations or enforce evidence-backed policy**, not assert motive or accuse individuals from a few signals. Triage requires human review and false-positive correction mechanisms.
 
-## 20. Risk scoring và mô hình quyết định phòng vệ
+## 20. Risk scoring and defensive decision models
 
-Một score giúp SOC ưu tiên, nhưng chỉ hữu ích nếu **giải thích được tại sao tăng điểm** và đo được false-positive rate. Dưới đây là một ví dụ đào tạo, **không phải mô hình có thể chạy nguyên trạng hoặc tiêu chuẩn ngành**.
+Scoring helps SOC prioritization, yet works only if **score increases are explainable** and false-positive rates are measured. Below is a training illustration, **not a production-ready model or industry standard**.
 
-### 20.1. Bảng trọng số minh họa
+### 20.1. Illustrative weighting table
 
-| Tín hiệu | Điểm ví dụ | Cần bằng chứng |
-| --- | ---: | --- |
-| Upload vượt p95 của peer-group nhiều lần | +10 | Flow/proxy bytes theo chiều và baseline đủ mẫu |
-| Tài khoản SaaS đích không được duyệt | +25 | CASB/SaaS/tenant-aware policy |
-| Data class Confidential/Restricted vừa được truy cập | +25 | Data access/DLP/file label theo cùng principal |
-| Device có high-risk EDR alert | +20 | EDR finding đã được xác minh |
-| Destination mới, thiếu business owner | +10 | App inventory và domain/account metadata |
-| Direct egress ngoài đường approved proxy | +15 | Route/firewall evidence thực |
-| Phù hợp lịch backup/release đã duyệt | −25 | Job owner, service identity, lịch và approved destination |
-| Có data-transfer ticket hợp lệ | −20 | Ticket resource/scope/time/owner khớp |
+| Signal | Example points | Evidence required |
+|---|---:|---|
+| Upload exceeds peer-group p95 multiple times | +10 | Directional flow/proxy bytes and sufficient baseline sample |
+| Unapproved destination SaaS account | +25 | CASB/SaaS/tenant-aware policy |
+| Confidential/Restricted data class recently accessed | +25 | Data access/DLP/file label for same principal |
+| Device has high-risk EDR alert | +20 | Verified EDR finding |
+| New destination lacking business owner | +10 | App inventory and domain/account metadata |
+| Direct egress bypassing approved proxy | +15 | Real route/firewall evidence |
+| Matches approved backup/release schedule | −25 | Job owner, service identity, schedule, approved destination |
+| Valid data-transfer ticket exists | −20 | Matching ticket resource/scope/time/owner |
 
-**Không cộng điểm khi nguồn thiếu dữ liệu.** Nếu không có tenant ID, không cho +25 chỉ vì domain của nhà cung cấp. Nếu log từ nhiều sensor là bản sao cùng một sự kiện, cần tránh **double counting**.
+**Never add points when a source lacks data.** Without a tenant ID, do not add +25 just for the provider's domain. When multiple sensors log copies of the same event, prevent **double counting**.
 
-### 20.2. Giả mã xử lý sự kiện an toàn
+### 20.2. Safe event-processing pseudocode
 
 ~~~text
 function detectPossibleHttpsExfil(events, baselines, appCatalog):
@@ -939,35 +939,35 @@ function detectPossibleHttpsExfil(events, baselines, appCatalog):
     return findings
 ~~~
 
-### 20.3. Phân biệt risk score và hành động
+### 20.3. Separating risk scores from actions
 
-Một score cao **không đồng nghĩa quyền tự động khóa tài khoản, xóa file hay công bố danh tính**. Action phải dựa trên severity, chắc chắn của bằng chứng, nội dung policy, độ tin cậy sensor và rủi ro làm gián đoạn doanh nghiệp.
+A high score **does not authorize automatically locking accounts, deleting files, or exposing identities**. Actions must reflect severity, evidence certainty, policy rules, sensor reliability, and business disruption risk.
 
-Một policy có thể chọn:
+Policies may choose:
 
-- **Observe:** ghi log và xây baseline.
-- **Alert:** tạo case có evidence và business context.
-- **Warn/justify:** yêu cầu người dùng xác nhận nghiệp vụ nếu sản phẩm hỗ trợ.
-- **Block transfer:** chặn một upload rõ ràng vi phạm DLP policy tại PEP.
-- **Quarantine session/device:** chỉ trong incident process, có rollback/owner.
-- **Revoke credentials/permissions:** khi có evidence về account compromise và được phê duyệt.
+- **Observe:** log and build baselines.
+- **Alert:** create a case with evidence and business context.
+- **Warn/justify:** prompt the user for business confirmation where supported.
+- **Block transfer:** stop an upload clearly violating DLP policy at the PEP.
+- **Quarantine session/device:** only within incident workflows with rollback/owners.
+- **Revoke credentials/permissions:** when account compromise evidence exists and is approved.
 
-### 20.4. Phân cấp confidence
+### 20.4. Confidence tiers
 
-| Mức | Ví dụ evidence | Cách diễn giải |
-| --- | --- | --- |
-| **Thấp** | Một flow lớn tới IP cloud | Bất thường định lượng, chưa có data/destination context |
-| **Trung bình** | Flow lớn + process mới + đích chưa catalog | Cần triage và xác minh ownership |
-| **Cao** | File Restricted + upload tới personal account + cùng user/device | Nghi vấn mạnh, cân nhắc block hoặc containment theo policy |
-| **Đã xác minh transfer ngoài quyền** | SaaS/object audit + data owner + policy unauthorized + end-to-end correlation | Đủ để mở xử lý data loss theo bằng chứng; phạm vi phải điều tra |
+| Tier | Example evidence | Interpretation |
+|---|---|---|
+| **Low** | One large flow to a cloud IP | Quantitative anomaly; lacks data/destination context |
+| **Medium** | Large flow + new process + uncataloged destination | Needs triage and ownership verification |
+| **High** | Restricted file + upload to personal account + same user/device | Strong suspicion; consider policy block or containment |
+| **Confirmed unauthorized transfer** | SaaS/object audit + data owner + unauthorized policy + E2E correlation | Sufficient to handle data loss per evidence; scope must be investigated |
 
-**“Đã xác minh transfer” không mặc nhiên “đã xác minh người dùng cố ý thực hiện”**. Intent cần điều tra riêng và không nên suy đoán trong detector.
+**"Confirmed transfer" does not automatically mean "confirmed intentional user misconduct."** Intent requires separate investigation and should not be guessed inside detectors.
 
-## 21. Truy vấn phân tích minh họa và ngưỡng theo baseline
+## 21. Illustrative analytical queries and baseline thresholds
 
-Một truy vấn hữu ích phải nêu rõ **schema, đơn vị bytes, time window, data source và điều kiện thiếu dữ liệu**. Ví dụ dưới dùng **SQL giả định trên một bảng đã chuẩn hóa**, không phải lệnh cho một SIEM/cloud vendor cụ thể.
+A useful query must state **schema, byte units, time windows, data sources, and missing-data handling**. The example below uses **hypothetical SQL over a normalized table**, not a query for any specific SIEM/cloud vendor.
 
-### 21.1. Schema logic
+### 21.1. Logical schema
 
 ~~~text
 egress_flow_events(
@@ -985,13 +985,13 @@ egress_flow_events(
 )
 ~~~
 
-**bytes_client_to_server** chỉ dùng khi flow collector xác nhận direction; nếu không, để NULL và loại khỏi phép tính upload direction. **destination_account_class** có thể là approved/unapproved/unknown, nhưng chỉ khi nguồn có cách kiểm chứng tenant/account thực.
+`bytes_client_to_server` is populated only when the flow collector confirms direction; otherwise leave `NULL` and exclude from directional upload calculations. `destination_account_class` may be `approved`/`unapproved`/`unknown`, only when the source has a way to verify real tenants/accounts.
 
-### 21.2. Truy vấn tổng hợp outbound
+### 21.2. Outbound aggregation query
 
 ~~~sql
--- PSEUDO SQL CHO DỮ LIỆU LAB, KHÔNG CHẠY TRÊN DATABASE THẬT.
--- Bảng đầu vào đã được deduplicate và direction được chuẩn hóa.
+-- PSEUDO SQL FOR LAB DATA; DO NOT RUN ON PRODUCTION DATABASES.
+-- Input table is already deduplicated and direction-normalized.
 SELECT
     identity_id,
     device_or_workload_id,
@@ -1011,11 +1011,11 @@ GROUP BY
     destination_account_class;
 ~~~
 
-Truy vấn này **chỉ tổng hợp dữ liệu đã quan sát**; không quyết định data sensitivity hay hành vi hợp pháp. **SUM trên flow sampled/duplicated** có thể sai lệch, cần normalize trước.
+This query **only aggregates observed data**; it does not determine data sensitivity or lawful behavior. `SUM` over sampled/duplicated flows can distort results and must be normalized first.
 
-### 21.3. Thêm baseline/risk context
+### 21.3. Adding baseline/risk context
 
-Thay vì hardcode 100 MB, sử dụng:
+Instead of hardcoding 100 MB, use:
 
 ~~~text
 daily_upload_observed = sum(verified_client_to_server_bytes)
@@ -1029,28 +1029,28 @@ else:
     retain_observation_for_trend_analysis()
 ~~~
 
-Các biến là **logic khái niệm**. Đừng áp threshold “ratio > N” cho mọi nhóm khi một HR record 50 KB đã có thể nhạy cảm hơn một backup 100 GB.
+Variables represent **conceptual logic**. Never apply `ratio > N` uniformly across cohorts when a 50 KB HR record can be far more sensitive than a 100 GB backup.
 
-### 21.4. Xử lý dữ liệu thiếu
+### 21.4. Handling missing fields
 
-| Trường bị thiếu | Cách diễn giải |
-| --- | --- |
-| **User identity** | Có thể chỉ biết device/workload; đừng gán user từ NAT IP |
-| **Process name** | Không suy mọi traffic từ browser |
-| **Tenant/account ID** | Không thể kết luận enterprise vs personal chỉ từ SaaS IP |
-| **HTTP method** | Không suy POST từ TCP 443 |
-| **Upload bytes direction** | Không suy từ total flow bytes |
-| **Data classification** | Không tự gán Restricted từ file size |
-| **Policy verdict** | Không giả định allow/deny; phải đọc enforcement logs |
-| **Exact transfer completion** | Connection open không chứng minh file hoàn tất |
+| Missing field | How to interpret |
+|---|---|
+| **User identity** | May know only device/workload; never infer user from NAT IP |
+| **Process name** | Never assume all traffic came from a browser |
+| **Tenant/account ID** | Cannot tell enterprise vs personal from SaaS IP alone |
+| **HTTP method** | Cannot infer POST from TCP 443 |
+| **Upload byte direction** | Cannot infer from total flow bytes |
+| **Data classification** | Never auto-label Restricted from file size |
+| **Policy verdict** | Never guess allow/deny; read enforcement logs |
+| **Exact transfer completion** | Open connection does not prove file transfer finished |
 
-### 21.5. Không biến truy vấn thành hồ sơ giám sát quá mức
+### 21.5. Do not turn queries into excessive surveillance records
 
-Các trường định danh cần **purpose limitation, access control và retention**. Không nên xây bảng vĩnh viễn ghép chi tiết mọi URL người dùng với hồ sơ nhân sự chỉ để giải quyết vài use cases DLP; lưu bằng chứng đúng phạm vi, tránh thu thập thông tin không cần thiết.
+Identity fields require **purpose limitation, access controls, and retention**. Never build permanent tables joining every user URL with HR profiles merely to satisfy a few DLP use cases; store properly scoped evidence and avoid unnecessary data collection.
 
-## 22. Chính sách egress và DLP trung lập với sản phẩm
+## 22. Product-neutral egress and DLP policy
 
-YAML sau mô tả **ý định bảo mật**, không thể dán trực tiếp vào firewall, Kubernetes NetworkPolicy, SWG, CASB, DLP hay SIEM. Mỗi mục phải được ánh xạ thành **control implementation + owner + test evidence**.
+The YAML below expresses **security intent** and cannot be pasted directly into firewalls, Kubernetes NetworkPolicy, SWGs, CASB, DLP, or SIEMs. Every entry must map to **control implementations + owners + test evidence**.
 
 ~~~yaml
 httpsEgressDlpPolicy:
@@ -1118,249 +1118,249 @@ httpsEgressDlpPolicy:
     maintainRollbackPlan: true
 ~~~
 
-### 22.1. Vì sao policy này không tự chặn traffic?
+### 22.1. Why does this policy not block traffic on its own?
 
-Ví dụ **prohibitUnapprovedSharingOfRestrictedData: true** chỉ là một tuyên bố. Phải cấu hình thực:
+For example, `prohibitUnapprovedSharingOfRestrictedData: true` is only a declaration. Real configuration requires:
 
-- Nguồn data classification/label.
-- Đích và account/tenant có thể xác minh.
-- PEP có khả năng chặn upload theo session.
-- Các luồng bypass tại firewall/endpoint/cloud.
-- Cơ chế exception owner và alert.
-- Kiểm thử rằng **dữ liệu lab đã gắn Restricted bị chặn**, còn bản báo cáo hợp lệ được chuyển thành công.
+- Data classification/label sources.
+- Verifiable destinations and accounts/tenants.
+- A PEP capable of blocking session uploads.
+- Closing bypass flows at firewalls/endpoints/cloud.
+- Exception owners and alerting.
+- Testing that **lab files labeled Restricted are blocked**, while valid reports transfer cleanly.
 
-### 22.2. Không sử dụng DLP thay cho IAM
+### 22.2. Do not substitute DLP for IAM
 
-DLP có thể phát hiện hoặc chặn một cách chia sẻ; IAM/authorization kiểm soát **ai đọc/export dữ liệu từ đầu**. Một attacker có token hợp lệ quá rộng có thể đọc cả hệ thống trước khi upload. Phòng vệ phải có **least privilege ở data source** cùng với egress policy.
+DLP can detect or block a sharing action; IAM/authorization governs **who can read/export data in the first place**. An attacker holding an overly broad valid token can read the whole system prior to upload. Defense needs **least privilege at the data source** alongside egress policies.
 
-### 22.3. Chính sách với ứng dụng có nội dung mã hóa đầu-cuối
+### 22.3. Policies for applications with end-to-end encrypted payloads
 
-Nếu proxy không xem được payload vì encryption ở tầng ứng dụng, policy phải dựa trên **endpoint data labels, account authorization, transfer metadata, SaaS audits và source access controls**. Không bịa kết quả DLP content match.
+If a proxy cannot read payloads due to app-layer encryption, policies must rely on **endpoint data labels, account authorization, transfer metadata, SaaS audits, and source access controls**. Never fabricate DLP content-match results.
 
-### 22.4. Chứng cứ enforcement
+### 22.4. Enforcement evidence
 
-Sau khi bật policy, kiểm tra:
+After enabling policy, verify:
 
-1. Transfer hợp lệ tới **approved tenant** vẫn pass.
-2. Restricted synthetic file tới **unapproved account** bị chặn ở lớp được thiết kế.
-3. Direct route/proxy bypass không bỏ qua kiểm soát được yêu cầu.
-4. Alert/incident case có **rule ID, policy version, data source và source confidence**.
-5. Các ngoại lệ TLS inspection có owner/expiry và compensating controls.
-6. Cloud/Kubernetes workloads có coverage không phụ thuộc SWG của nhân viên.
+1. Valid transfers to **approved tenants** still pass.
+2. Synthetic Restricted files to **unapproved accounts** are blocked at the designed layer.
+3. Direct routes/proxy bypasses cannot evade required controls.
+4. Alerts/incident cases include **rule ID, policy version, data sources, and source confidence**.
+5. TLS inspection exclusions have owners/expiries and compensating controls.
+6. Cloud/Kubernetes workloads have coverage independent of employee SWGs.
 
-## 23. Egress prevention và phản ứng theo độ nhạy cảm dữ liệu
+## 23. Egress prevention and response by data sensitivity
 
-**Prevention** có thể xảy ra trước khi traffic tới Internet, tại proxy, endpoint, cloud IAM hoặc một application-layer policy. Một tổ chức nên thiết kế nhiều lớp, nhưng không nên bật các hành động gián đoạn chỉ dựa vào volume anomaly.
+**Prevention** can occur before traffic reaches the Internet, at a proxy, endpoint, cloud IAM, or application-layer policy. Organizations should layer defenses without triggering disruptive blocks from volume anomalies alone.
 
-### 23.1. Ma trận chính sách minh họa
+### 23.1. Illustrative policy matrix
 
-| Use case | Data sensitivity | Đích nhận | Kiểm soát chính | Hành động gợi ý |
-| --- | --- | --- | --- | --- |
-| Backup database đã duyệt | Restricted | Enterprise backup account | IAM, storage policy, encrypted transfer, audit | Allow theo lịch và owner |
-| HR export theo ticket hợp lệ | Confidential | Approved HR vendor tenant | User role, data owner approval, DLP, TLS | Allow có điều kiện + audit |
+| Use case | Data sensitivity | Destination | Primary controls | Suggested action |
+|---|---|---|---|---|
+| Approved database backup | Restricted | Enterprise backup account | IAM, storage policy, encrypted transfer, audit | Allow per schedule and owner |
+| HR export under valid ticket | Confidential | Approved HR vendor tenant | User role, data owner approval, DLP, TLS | Conditional allow + audit |
 | Source artifact publish | Internal | Approved repository | Workload identity, repository access, hashes | Allow + baseline |
-| User đưa file Internal lên personal cloud | Internal | Unapproved personal tenant | CASB/endpoint DLP/tenant policy | Warn/block theo policy |
-| File Restricted tới unknown endpoint | Restricted | Unknown/unapproved | Endpoint DLP, egress firewall, source audit | Block + investigate |
-| Unmanaged device tải hồ sơ khách hàng | Restricted | Bất kỳ | ZTNA posture, SaaS download control, app auth | Deny theo resource policy |
-| SaaS public share link được tạo | Confidential | Unrestricted external sharing | SaaS sharing policy/API audit | Disable sharing + review theo quyền |
-| Server workload upload sang cloud account mới | Restricted | Cross-account | IAM resource policy, cloud audit, egress controls | Deny/review theo approval |
+| User moves Internal file to personal cloud | Internal | Unapproved personal tenant | CASB/endpoint DLP/tenant policy | Warn/block per policy |
+| Restricted file to unknown endpoint | Restricted | Unknown/unapproved | Endpoint DLP, egress firewall, source audit | Block + investigate |
+| Unmanaged device downloads customer records | Restricted | Any | ZTNA posture, SaaS download controls, app auth | Deny per resource policy |
+| SaaS public share link created | Confidential | Unrestricted external sharing | SaaS sharing policy/API audit | Disable sharing + review by permissions |
+| Server workload uploads to new cloud account | Restricted | Cross-account | IAM resource policy, cloud audit, egress controls | Deny/review per approval |
 
-### 23.2. Chặn tại nguồn dữ liệu khi phù hợp
+### 23.2. Block at the data source when appropriate
 
-Nếu dữ liệu Restricted không được xuất khỏi database, chính sách **database/export permissions** có thể loại bỏ nhu cầu phân biệt luồng HTTPS mã hóa sau đó. Nên phối hợp:
+If Restricted data must never leave a database, **database/export permissions** can eliminate the need to classify encrypted HTTPS flows downstream. Coordinate:
 
-- Least privilege SELECT/EXPORT và field/row-level restrictions.
-- API scopes, object/tenant authorization.
-- KMS, access logs và data classification.
-- Approved data export workflow với owner/ticket.
-- DLP/egress policy ở các bước ra khỏi hệ thống.
+- Least-privilege SELECT/EXPORT and field/row-level restrictions.
+- API scopes and object/tenant authorization.
+- KMS, access logs, and data classification.
+- Approved data export workflows with owners/tickets.
+- DLP/egress policies at system exit points.
 
-**Một kết nối HTTPS có thể bảo mật về kỹ thuật nhưng vẫn sai về quyền dữ liệu**; kiểm soát ở source thường có tín hiệu nghiệp vụ tốt hơn firewall.
+**An HTTPS connection can be technically secure while still violating data permissions**; source-side controls often carry stronger business signals than firewalls.
 
-### 23.3. Chặn tại destination/account
+### 23.3. Block at the destination/account
 
-Hạn chế upload tới **personal SaaS account** có thể cần broker nhận biết tenant/account; không chỉ domain/IP allowlist. Khi không có tính năng tenant-aware, dùng **SaaS native restrictions, managed browser/device policy và endpoint DLP** theo khả năng.
+Restricting uploads to **personal SaaS accounts** may require tenant/account-aware brokers, not merely domain/IP allowlists. Where tenant-aware features are unavailable, use **native SaaS restrictions, managed browser/device policies, and endpoint DLP** per capability.
 
-### 23.4. Block, alert và exception
+### 23.4. Blocks, alerts, and exceptions
 
-Chính sách phản ứng nên có:
+Response policies should include:
 
-- **Block** với điều kiện cao độ chắc chắn, ví dụ Restricted data đã gắn nhãn tới external account không được duyệt.
-- **Alert/triage** với metadata bất thường nhưng chưa biết payload.
-- **User guidance/justification** với những lỗi thao tác vô ý khi sản phẩm hỗ trợ.
-- **Temporary exception** được data owner phê duyệt, có time scope/recipient limit.
-- **Post-event review** để cải thiện detection khi false positive có bằng chứng.
+- **Block** for high-confidence conditions, e.g., labeled Restricted data going to unapproved external accounts.
+- **Alert/triage** for anomalous metadata with unknown payloads.
+- **User guidance/justification** for unintentional mistakes where products support it.
+- **Temporary exceptions** approved by data owners with time/recipient bounds.
+- **Post-event reviews** to refine detection when false positives are proven.
 
-Không đưa vào exception các quy tắc kiểu **allow all personal storage** chỉ vì một phòng ban cần chuyển một số báo cáo hợp lệ.
+Never add exception rules like **allow all personal storage** just because one department needs to send a few valid reports.
 
-### 23.5. Rủi ro tự động containment
+### 23.5. Risks of automated containment
 
-Khóa tài khoản hoặc cô lập máy tự động có thể làm mất business availability, đặc biệt với service accounts/production clusters. Đối với các tín hiệu chưa chắc chắn, nên ưu tiên **bảo toàn bằng chứng, xác minh owner và quy trình phê duyệt**, trừ những policy được duyệt từ trước cho dữ liệu tối nhạy cảm.
+Automatically locking accounts or isolating hosts can disrupt business availability, especially for service accounts/production clusters. For uncertain signals, prefer **evidence preservation, owner verification, and approval workflows**, unless pre-approved policies cover ultra-sensitive data.
 
-### 23.6. Cải thiện coverage
+### 23.6. Improving coverage
 
-- Device chưa quản lý: giới hạn quyền download tại SaaS/app.
-- Workload không có agent: cloud IAM, VPC egress, API audit.
-- TLS không inspect: endpoint data lineage + SaaS access.
-- External third-party: hợp đồng, app/API audit, data handling controls.
-- Hybrid/private network: segmentation và những điểm egress quan sát riêng.
+- Unmanaged devices: restrict downloads at the SaaS/app layer.
+- Agentless workloads: cloud IAM, VPC egress, API audits.
+- Uninspected TLS: endpoint data lineage + SaaS access audits.
+- External third parties: contracts, app/API audits, data-handling controls.
+- Hybrid/private networks: segmentation and separate egress observation points.
 
-## 24. Runbook: điều tra nghi vấn data exfiltration qua HTTPS
+## 24. Runbook: investigating suspected data exfiltration over HTTPS
 
-**Tình huống giả lập:** SOC nhận được một cảnh báo proxy: user lab vừa upload lượng dữ liệu cao hơn baseline tới một tài khoản cloud storage không thuộc danh sách doanh nghiệp. EDR cho thấy thiết bị đã truy cập nhiều tài liệu Confidential trước đó. Đây là **nghi vấn cần xử lý**, chưa đủ cơ sở để kết luận mức dữ liệu hoặc chủ ý.
+**Simulated scenario:** The SOC receives a proxy alert: a lab user just uploaded above-baseline data to an unlisted cloud storage account. EDR shows the device previously accessed several Confidential documents. This is a **suspicion needing investigation**, not yet grounds to conclude data volume leaked or intent.
 
-### Giai đoạn 1 – Xác nhận alert và phạm vi
+### Phase 1 – Confirm alert and scope
 
-1. Xác định **alert ID, policy rule, data sources, confidence, timestamp**.
-2. Kiểm tra trường **bytes_up** có xác minh direction hay là total traffic.
-3. Kiểm tra có **TLS inspection, SaaS tenant data hoặc endpoint labels** hay không.
-4. Kiểm tra destination domain/IP và **account/tenant identifier được xác minh**.
-5. Tìm baseline đúng **role, app, process, time window**.
-6. Kiểm tra alert trùng do proxy, firewall và NetFlow cùng ghi một session.
-7. Xác nhận chủ thể bằng **IdP/EDR/NAT correlation**, không từ public IP chung.
-8. Kiểm tra sự kiện có nằm trong **approved transfer/backup/change ticket** không.
+1. Identify **alert ID, policy rule, data sources, confidence, and timestamp**.
+2. Check whether `bytes_up` confirms direction or reflects total traffic.
+3. Check whether **TLS inspection, SaaS tenant data, or endpoint labels** are present.
+4. Verify destination domain/IP and **verified account/tenant identifiers**.
+5. Locate the baseline for the right **role, app, process, and time window**.
+6. Check for duplicate alerts from proxy, firewall, and NetFlow logging the same session.
+7. Confirm the principal via **IdP/EDR/NAT correlation**, never from a shared public IP.
+8. Check whether the event falls under an **approved transfer/backup/change ticket**.
 
-**Kết quả bước này:** phân biệt genuine signal với logging error, job hợp lệ hoặc thiếu ngữ cảnh.
+**Outcome of this step:** separate genuine signals from logging errors, legitimate jobs, or missing context.
 
-### Giai đoạn 2 – Xác nhận source data và luồng
+### Phase 2 – Confirm source data and flows
 
-| Câu hỏi | Nguồn evidence |
-| --- | --- |
-| User/process nào tạo upload? | Endpoint EDR/DLP, proxy auth session |
-| Đã đọc/tạo/export dữ liệu nào? | File audit, database audit, object access logs |
-| Dữ liệu mang nhãn gì? | Data catalog, file labels, owner |
-| Đích nhận là domain hay đúng account nào? | CASB/SaaS audit, proxy tenant controls |
-| Request có thành công không? | Proxy completion, SaaS object creation, network/session logs |
-| Có workflow được phê duyệt không? | Ticket, owner và business schedule |
-| Có malware/account compromise indicators không? | EDR/IdP risk, process lineage |
-| Có dữ liệu đi qua kênh khác không? | Firewall/NAT/IPv6, cloud/SaaS audit |
+| Question | Evidence source |
+|---|---|
+| Which user/process initiated the upload? | Endpoint EDR/DLP, proxy auth session |
+| Which data was read/created/exported? | File audits, database audits, object access logs |
+| What label does the data carry? | Data catalog, file labels, owner |
+| Is the target a domain or an exact account? | CASB/SaaS audits, proxy tenant controls |
+| Did the request succeed? | Proxy completion, SaaS object creation, network/session logs |
+| Is there an approved workflow? | Tickets, owners, and business schedules |
+| Are there malware/account-compromise indicators? | EDR/IdP risk, process lineage |
+| Did data take another channel? | Firewall/NAT/IPv6, cloud/SaaS audits |
 
-Không chỉ đối chiếu **flow bytes ≈ file bytes** rồi khẳng định nội dung đã chuyển. Compression, TLS overhead, multiplexing và ứng dụng khác có thể làm số lượng tương tự nhưng không cùng đối tượng.
+Do not simply match `flow bytes ≈ file bytes` and claim that content was transferred. Compression, TLS overhead, multiplexing, and other apps can produce similar numbers for unrelated objects.
 
-### Giai đoạn 3 – Đánh giá mức khẩn cấp
+### Phase 3 – Assess urgency
 
-Một case ưu tiên cao khi có **đích account không được phê duyệt + sensitive data access + upload confirmed + credential/process anomaly**. Tuy vậy mức độ ảnh hưởng phải dựa trên:
+A case is high priority when **unapproved destination account + sensitive data access + confirmed upload + credential/process anomaly** align. Still, impact must rely on:
 
-- Data class và số record/object được xác định.
-- Bên nhận, account ownership và khả năng external sharing.
-- Account/workload privileges và khả năng tiếp tục xuất dữ liệu.
-- Bằng chứng data access/download của bên nhận nếu có.
-- Quy định xử lý sự cố, thời hạn thông báo theo pháp luật/hợp đồng liên quan.
+- Data class and identified record/object counts.
+- Recipient, account ownership, and external sharing potential.
+- Account/workload privileges and ongoing export capability.
+- Evidence of recipient data access/downloads if available.
+- Incident handling rules and legal/contractual notification deadlines.
 
-**Không tự kết luận “bị lộ 100.000 hồ sơ” chỉ từ con số 100.000 records được truy vấn** nếu không có bằng chứng export/transfer tương ứng.
+**Do not automatically conclude "100,000 records exposed" solely from 100,000 queried records** without matching export/transfer evidence.
 
-### Giai đoạn 4 – Containment có kiểm soát
+### Phase 4 – Controlled containment
 
-Theo phân quyền IR/SOC và mức độ chắc chắn:
+According to IR/SOC authority and confidence level:
 
-1. **Block đúng session/destination/account/upload rule** nếu PEP hỗ trợ.
-2. Tạm giới hạn **user/service account access tới nguồn dữ liệu** khi có nguy cơ tiếp tục truy xuất.
-3. Thu hồi token/credential nghi bị chiếm và bắt buộc authentication lại theo incident process.
-4. Cô lập endpoint bị nghi compromise theo quyết định của IR owner, cân nhắc tác động.
-5. Disable external share link hoặc quarantine file ở SaaS **qua tính năng và quyền được cấp**.
-6. Giữ những luồng sản xuất hợp lệ bằng exception hẹp và monitoring thay vì cắt cả Internet gateway.
-7. Bảo toàn logs và forensic artifacts với chain of custody phù hợp.
+1. **Block the exact session/destination/account/upload rule** if supported by the PEP.
+2. Temporarily restrict **user/service-account access to data sources** if ongoing access risk exists.
+3. Revoke suspected compromised tokens/credentials and enforce re-authentication per incident process.
+4. Isolate suspected compromised endpoints per IR owner decision, weighing business impact.
+5. Disable external share links or quarantine files in SaaS **via authorized features and permissions**.
+6. Keep legitimate production flows running using narrow exceptions and monitoring instead of severing the entire Internet gateway.
+7. Preserve logs and forensic artifacts with proper chain of custody.
 
-Không dùng hành động **xóa bằng chứng, phá hủy dữ liệu đích hoặc truy cập trái phép tài khoản cá nhân** để “thu hồi file”. Nếu dữ liệu đã ra ngoài, quy trình pháp lý/hợp đồng và vendor response phải được thực hiện đúng thẩm quyền.
+Never perform **evidence deletion, remote destination tampering, or unauthorized personal-account access** to "retrieve files." If data left the organization, legal/contractual and vendor response workflows must execute under proper authority.
 
-### Giai đoạn 5 – Điều tra root cause
+### Phase 5 – Root-cause investigation
 
-- Người dùng thao tác sai vì thiếu kênh chia sẻ được duyệt?
-- Account bị chiếm qua phishing/MFA fatigue/session hijack?
-- DLP policy không thấy payload do encryption ở tầng ứng dụng?
-- Personal SaaS tenant không được phân biệt bởi domain allowlist?
-- Egress bị bypass qua direct IP/QUIC/IPv6 hoặc cloud NAT?
-- DB/API quyền export quá rộng?
-- Connector/script/workload service account có excess privileges?
-- SaaS sharing rules thiếu external recipient restrictions?
-- Alert bị trễ do API audit ingestion hoặc flow sampling?
+- Did a user err because approved sharing channels were lacking?
+- Was an account compromised via phishing/MFA fatigue/session hijacking?
+- Did DLP policy miss the payload due to app-layer encryption?
+- Did a domain allowlist fail to distinguish a personal SaaS tenant?
+- Was egress bypassed via direct IP/QUIC/IPv6 or cloud NAT?
+- Were DB/API export permissions overly broad?
+- Did a connector/script/workload service account hold excess privileges?
+- Did SaaS sharing rules lack external recipient restrictions?
+- Were alerts delayed by API audit ingestion or flow sampling?
 
-Phân biệt nguyên nhân **thiết kế**, **cấu hình**, **giám sát**, **tài khoản** và **ứng dụng**. Một incident thường có nhiều yếu tố góp phần.
+Separate **design**, **configuration**, **monitoring**, **account**, and **application** causes. Incidents commonly involve multiple contributing factors.
 
-### Giai đoạn 6 – Phục hồi và học hỏi
+### Phase 6 – Recovery and lessons learned
 
-1. Kiểm tra transfer ngoài quyền đã dừng theo bằng chứng từ PEP/flows/SaaS.
-2. Khôi phục legitimate workflows có quyền, không giữ blanket block dài hạn nếu làm gián đoạn không cần thiết.
-3. Thu hẹp IAM/resource permissions và egress exceptions.
-4. Bổ sung tenant-aware restrictions hoặc endpoint DLP nếu là gap.
-5. Tái kiểm thử các đường IPv4/IPv6, proxy và SaaS-to-SaaS.
-6. Đo MTTD/MTTR, false positives, affected objects, revoked sessions.
-7. Giao owner/action/deadline và thực hiện follow-up control validation.
-8. Giới hạn lưu giữ case data theo chính sách và bảo đảm người liên quan có quyền được bảo vệ.
+1. Verify unauthorized transfers stopped using PEP/flow/SaaS evidence.
+2. Restore authorized legitimate workflows rather than leaving broad disruptive blocks in place unnecessarily.
+3. Tighten IAM/resource permissions and egress exceptions.
+4. Add tenant-aware restrictions or endpoint DLP if gaps existed.
+5. Re-test IPv4/IPv6, proxy, and SaaS-to-SaaS paths.
+6. Measure MTTD/MTTR, false positives, affected objects, and revoked sessions.
+7. Assign owners/actions/deadlines and perform follow-up control validation.
+8. Bound case-data retention per policy and safeguard affected individuals' rights.
 
-### 24.1. Mẫu bảng điều tra
+### 24.1. Investigation checklist table
 
-| Hạng mục | Trạng thái cần có |
-| --- | --- |
+| Item | Required status |
+|---|---|
 | Source user/workload | Verified / suspected / unknown |
 | Device/process | Verified / suspected / unavailable |
-| Sensitive data objects | Identified IDs/classification hoặc unknown |
-| Egress direction và amount | Observed metrics + sampling limitations |
-| Destination domain/account | Verified account/tenant hoặc domain-only |
+| Sensitive data objects | Identified IDs/classification or unknown |
+| Egress direction and amount | Observed metrics + sampling limitations |
+| Destination domain/account | Verified account/tenant or domain-only |
 | Transfer completion | Confirmed / partial / unknown |
 | Unauthorized nature | Owner/policy confirmation |
 | Active compromise | Evidence present / absent / unknown |
 | Containment actions | Owner, time, rollback, affected systems |
-| Notifications | Legal/privacy/security review theo áp dụng |
+| Notifications | Legal/privacy/security review as applicable |
 
-### 24.2. Tách detection, confirmation và impact
+### 24.2. Separating detection, confirmation, and impact
 
-Một detector có thể tạo alert từ 200 MB upload; SaaS audit sau đó xác nhận file mới; nhưng nội dung file thực tế chưa xác minh. **Ghi ba mức riêng:** có hoạt động đáng ngờ, có transfer thành công, và dữ liệu nào thực sự bị ảnh hưởng. Không rút gọn thành một câu kết luận vượt bằng chứng.
+A detector may alert on a 200 MB upload; SaaS audits later confirm a new file; yet actual file contents remain unverified. **Record three distinct levels:** suspicious activity observed, transfer succeeded, and which data was actually affected. Never collapse them into one statement exceeding the evidence.
 
-## 25. Case study 1: upload qua HTTPS tới tài khoản lưu trữ cá nhân
+## 25. Case study 1: HTTPS upload to a personal storage account
 
-**Bối cảnh:** Tổ chức dùng một SaaS storage provider cho cả enterprise tenant và các tài khoản cá nhân. Employee laptop đã được quản lý, SWG ghi nhận một HTTPS upload **180 MB** tới domain của provider và không có alert domain reputation vì provider là dịch vụ uy tín.
+**Context:** An organization uses a SaaS storage provider supporting both an enterprise tenant and personal accounts. On a managed employee laptop, the SWG logs an **180 MB** HTTPS upload to the provider's domain with zero domain-reputation alerts because the provider is reputable.
 
-### 25.1. Chuỗi sự kiện giả lập
+### 25.1. Simulated event sequence
 
 ~~~text
-08:45  User đăng nhập IdP, MFA thành công.
-09:02  Endpoint file audit: mở các báo cáo dự án có nhãn Confidential.
-09:07  Endpoint DLP: những file đó được dùng trong một phiên upload.
-09:08  SWG: HTTPS request bytes_up tăng đột biến.
-09:09  CASB: account đích thuộc personal tenant không được phê duyệt.
-09:10  SaaS audit: object mới được tạo trong account đích.
-09:12  SOC: không tìm thấy approved transfer request cùng phạm vi.
+08:45  User authenticates to IdP, MFA succeeds.
+09:02  Endpoint file audit: opens project reports labeled Confidential.
+09:07  Endpoint DLP: those files are referenced in an upload session.
+09:08  SWG: HTTPS request bytes_up spikes sharply.
+09:09  CASB: target account belongs to an unapproved personal tenant.
+09:10  SaaS audit: new object created in target account.
+09:12  SOC: no approved transfer request found in scope.
 ~~~
 
-Đây là **bản ghi huấn luyện**, không phải sự kiện người dùng thật. Những field như DLP file link, tenant ID và object creation chỉ xuất hiện nếu sản phẩm có hỗ trợ/cho phép quan sát.
+This is a **training log**, not a real user event. Fields like DLP file links, tenant IDs, and object creation appear only when products support and are authorized to observe them.
 
-### 25.2. Vì sao chỉ dùng firewall sẽ bỏ sót?
+### 25.2. Why firewalls alone miss this
 
-Firewall có thể thấy **destination SaaS IP/443**, tổng upload và cho phép vì IP/provider thuộc danh mục trusted. Nó **không tự biết tenant cá nhân**, nội dung hay quyền chia sẻ. Đây là khoảng trống giữa **destination service allowed** và **destination account authorized**.
+The firewall sees only **destination SaaS IP/443** and total upload, allowing it because the IP/provider is trusted. It **cannot automatically identify personal tenants**, contents, or sharing permissions. This is the gap between **destination service allowed** and **destination account authorized**.
 
-### 25.3. Điều gì giúp tăng confidence?
+### 25.3. What increases confidence?
 
-- Source file audit xác định tài liệu Confidential, không chỉ dung lượng.
-- Proxy/EDR liên kết cùng user/device/process và time window.
-- CASB xác nhận personal account thay vì suy từ domain.
-- SaaS audit xác nhận object được tạo.
-- Application/data owner xác minh không có approval.
+- Source file audits identify Confidential documents, not merely volume.
+- Proxy/EDR bind the same user/device/process and time window.
+- CASB confirms personal account rather than guessing from domain.
+- SaaS audits confirm object creation.
+- Application/data owners confirm no approval existed.
 
-### 25.4. Hành động phù hợp
+### 25.4. Appropriate actions
 
-1. Dừng những uploads tiếp theo tới unapproved account theo policy nếu PEP hỗ trợ.
-2. Bảo toàn evidence và kiểm tra tác động dữ liệu, không suy motive.
-3. Xem xét user guidance, phishing/account risk và sự tồn tại kênh chia sẻ hợp lệ.
-4. Siết SaaS tenant restrictions, app sharing controls và endpoint DLP.
-5. Kiểm tra các browser/native sync/API client paths, IPv4/IPv6.
-6. Tái chạy ca positive: approved account workflow vẫn hoạt động.
+1. Stop subsequent uploads to the unapproved account per policy if supported by the PEP.
+2. Preserve evidence and assess data impact without speculating on intent.
+3. Review user coaching, phishing/account risk, and availability of sanctioned sharing channels.
+4. Tighten SaaS tenant restrictions, app sharing controls, and endpoint DLP.
+5. Check browser/native sync/API client paths, IPv4/IPv6.
+6. Re-run positive case: approved account workflow keeps working.
 
-### 25.5. Bài học
+### 25.5. Lesson
 
-**Cloud provider reputation không phải data authorization.** Khi nhiều tenants dùng chung dịch vụ, cần nhận biết **account/tenant đích hoặc nguồn dữ liệu**, không đủ chỉ cho phép tên miền.
+**Cloud provider reputation is not data authorization.** When multiple tenants share one service, you must identify the **target account/tenant or data source**, rather than merely allowing the domain name.
 
-## 26. Case study 2: cloud workload ghi dữ liệu qua HTTPS
+## 26. Case study 2: cloud workload writing data over HTTPS
 
-**Bối cảnh:** Một analytics job trong Kubernetes có quyền đọc bảng tổng hợp khách hàng. Job chạy bằng service account, upload kết quả tới object storage qua một **cloud private endpoint**. Network team chỉ giám sát Internet egress qua forward proxy của nhân viên nên không thấy bất thường.
+**Context:** A Kubernetes analytics job has permission to read aggregated customer tables. Running under a service account, the job uploads outputs to object storage through a **cloud private endpoint**. The network team monitors only Internet egress via the employee forward proxy and sees no anomalies.
 
-### 26.1. Điều tra bối cảnh
+### 26.1. Investigating the context
 
-Một thay đổi IaC gần đây bổ sung quyền **write object tới một cloud account mới** cho workload. API audit ghi nhận export nhiều objects từ source storage và PutObject tương ứng ở account đích. Private endpoint không đi qua Internet gateway, và không có một file upload HTTPS rõ ràng tại SWG.
+A recent IaC change granted the workload permission to **write objects to a new cloud account**. API audits record exporting multiple objects from source storage and corresponding `PutObject` calls in the target account. The private endpoint skips the Internet gateway, and no explicit HTTPS file upload appears at the SWG.
 
-**Không thể coi “không có proxy log” là không có dữ liệu chuyển ra ngoài**. Một đường private cross-account transfer có thể cần xử lý theo data egress policy tương đương.
+**Never treat "no proxy log" as "no data leaving."** A private cross-account transfer can require equivalent data egress policy treatment.
 
-### 26.2. Kiến trúc kiểm soát
+### 26.2. Control architecture
 
 ~~~mermaid
 flowchart TD
@@ -1376,113 +1376,113 @@ flowchart TD
     DET --> SOC["Triage and approved response"]
 ~~~
 
-### 26.3. Những lỗ hổng tiềm tàng
+### 26.3. Potential gaps
 
-| Lớp | Lỗ hổng | Cách khắc phục |
-| --- | --- | --- |
-| IAM | Service account có quyền ghi ngoài danh sách | Least-privilege role/resource policies |
-| Cloud account | Cross-account destination chưa duyệt | Account/organization restrictions, audit |
-| Network | Private endpoint path nằm ngoài SWG | Private path inventory/flow telemetry |
-| Kubernetes | Workload egress policy rộng | NetworkPolicy/CNI và egress gateway theo khả năng |
-| Data | Dataset được export không có owner approval | Data access/export authorization |
-| Detection | Chỉ đo outbound TCP/443 public | Correlate cloud API/storage audit |
-| Governance | IaC thay role mà không review | Change approval, policy-as-code và drift monitoring |
+| Layer | Gap | Remediation |
+|---|---|---|
+| IAM | Service account holds write rights outside allowlist | Least-privilege roles/resource policies |
+| Cloud account | Unapproved cross-account target | Account/organization restrictions, audits |
+| Network | Private endpoint path sits outside SWG | Private path inventories/flow telemetry |
+| Kubernetes | Broad workload egress policy | NetworkPolicy/CNI and egress gateways as supported |
+| Data | Dataset exported without owner approval | Data access/export authorization |
+| Detection | Measuring only public outbound TCP/443 | Correlate cloud API/storage audits |
+| Governance | IaC changes roles without review | Change approvals, policy-as-code, drift monitoring |
 
-### 26.4. Tiêu chí xác minh
+### 26.4. Verification criteria
 
-1. Workload chỉ được đọc các datasets được cấp quyền.
-2. Writes chỉ tới **approved account/bucket/container**.
-3. Mọi cross-account grant có owner/approval và audit.
-4. NetworkPolicy và cloud network rules có bằng chứng enforcement.
-5. Positive backup/ETL workflow tiếp tục hoạt động.
-6. Negative test tới unapproved account bị từ chối theo IAM/resource policy.
-7. Logs cho thấy **object/action/identity** dù payload vẫn mã hóa.
+1. The workload reads only authorized datasets.
+2. Writes target only **approved accounts/buckets/containers**.
+3. Every cross-account grant has owner/approval and auditing.
+4. NetworkPolicy and cloud network rules show enforcement evidence.
+5. Positive backup/ETL workflows continue running.
+6. Negative tests to unapproved accounts are rejected by IAM/resource policy.
+7. Logs record **object/action/identity** even while payloads stay encrypted.
 
-### 26.5. Bài học
+### 26.5. Lesson
 
-**Data exfiltration không nhất thiết rời cloud qua Internet**. Cloud cross-account, SaaS integrations và private endpoints vẫn cần được đánh giá theo quyền dữ liệu, audit và đích nhận.
+**Data exfiltration does not have to leave the cloud over the Internet.** Cloud cross-account transfers, SaaS integrations, and private endpoints must still be evaluated for data permissions, auditing, and recipients.
 
-## 27. Ma trận kiểm thử an toàn cho HTTPS exfiltration detection
+## 27. Safe test matrix for HTTPS exfiltration detection
 
-**Phạm vi:** chỉ dùng **lab network, synthetic files, fake identities, test SaaS tenants và cloud accounts do tổ chức kiểm soát**. Không dùng dữ liệu cá nhân hoặc bí mật thật; không tạo payload exfil cho tài khoản bên thứ ba; không thực hiện flood, scan hoặc làm quá tải proxy. Những trường hợp policy bypass được **mô phỏng có kiểm soát hoặc thử tại đường lab đã được cấp quyền**, không thử trên production trái phép.
+**Scope:** use only **lab networks, synthetic files, fake identities, test SaaS tenants, and organization-controlled cloud accounts**. Never use real personal data or real secrets; never craft exfiltration payloads toward third-party accounts; never flood, scan, or overload proxies. Policy bypass scenarios are **controlled simulations or tested on authorized lab paths**, never on unauthorized production.
 
-### 27.1. Các ca kiểm thử
+### 27.1. Test cases
 
-| Mã | Tình huống | Kết quả kỳ vọng |
-| --- | --- | --- |
-| T-01 | User hợp lệ upload báo cáo Public tới enterprise SaaS tenant | Allow, policy decision và audit đúng |
-| T-02 | Backup job hợp lệ tải lượng dữ liệu lớn vào approved backup account | Không tự báo exfil chỉ vì volume |
-| T-03 | Developer upload build artifact lớn tới approved registry | Baseline role/process tránh false positive |
-| T-04 | HR user gửi synthetic Restricted file tới unapproved test account | DLP/policy block hoặc alert theo thiết kế |
-| T-05 | Upload small synthetic secret marker tới unapproved account | Data classification quan trọng hơn byte threshold |
-| T-06 | User upload lượng cao nhưng không có classification source | Alert có limitations, không kết luận Restricted |
-| T-07 | Một NetFlow record có nhiều bytes nhưng direction unknown | Không gọi bytes là upload có xác nhận |
-| T-08 | Cùng một session được ghi ở proxy và firewall | Deduplicate/correlate, không cộng hai lần |
-| T-09 | Nhiều clients dùng một NAT IP | Attribution dùng source mapping/identity, không gán một user |
-| T-10 | Destination domain là trusted SaaS nhưng tenant cá nhân | Tenant-aware policy nhận diện khi có evidence |
-| T-11 | Cùng trusted domain vào enterprise-approved tenant | Allow theo policy, không chặn toàn provider |
-| T-12 | SaaS external sharing link đổi từ private sang public trong test tenant | SaaS audit phát hiện dù egress bytes thấp |
-| T-13 | SaaS-to-SaaS integration được cấp quyền truy cập file mẫu | API/integration audit có coverage |
-| T-14 | OAuth app không được phê duyệt được cấp quyền test data | Governance/alert ghi nhận risky grant |
-| T-15 | HTTPS flow không qua proxy đã được kiểm soát trong lab | Firewall/endpoint telemetry phát hiện path ngoài policy |
-| T-16 | TCP 443 tới đích không được duyệt | Egress enforcement deny ở lớp được chỉ định |
-| T-17 | UDP 443/HTTP/3 tới endpoint test được duyệt | Sensor coverage và protocol classification được ghi nhận |
-| T-18 | HTTP/2 nhiều requests trên một TLS session | Không suy 1 flow = 1 upload object |
-| T-19 | HTTP/3/QUIC connection thay đường trong lab | Collector attribution và limitations được ghi |
-| T-20 | TLS 1.3 passive sensor không thấy server certificate | Không tuyên bố đã quan sát chứng thư từ ciphertext |
-| T-21 | Client dùng ECH khi test environment hỗ trợ | Detection không phụ thuộc true SNI nhìn thấy |
-| T-22 | TLS inspection được bật cho approved test app | HTTP metadata được log theo policy và privacy |
-| T-23 | Client certificate/pinning test app không tương thích inspection | Exception được xử lý/ghi nhận, TLS verification không tắt |
-| T-24 | TLS-inspection-exempt traffic phát sinh data upload test | Endpoint/SaaS audit là compensating telemetry |
-| T-25 | HTTP content-type giả/không khớp test file | Không dùng MIME để kết luận sensitivity |
-| T-26 | Đã mã hóa file ở tầng app trước TLS trong test | DLP ghi nhận visibility limit, không bịa plaintext inspection |
-| T-27 | Process mới trên endpoint truy cập synthetic files và có outbound flow | Correlation nâng độ ưu tiên nhưng cần owner/approval |
-| T-28 | Endpoint EDR không báo lỗi nhưng personal upload trái policy | DLP/tenant signals vẫn phát hiện |
-| T-29 | Endpoint không có DLP agent | Coverage gap được báo; không kết luận không có transfer |
-| T-30 | DNS query tên lạ không có outbound connection | Không kết luận transfer thành công |
-| T-31 | HTTPS flow không có DNS log do resolver phía proxy | Đối chiếu proxy/DNS source đúng |
-| T-32 | DoH/DoT từ ứng dụng được quản lý và phê duyệt | Không tự đánh dấu độc hại |
-| T-33 | Unapproved resolver trong lab xuất hiện | Resolver governance/log phát hiện |
-| T-34 | SaaS domain reputation thấp nhưng account/flow là workflow test hợp lệ | Human review tránh false positive |
-| T-35 | Cloud Kubernetes Pod gọi approved external API | NetworkPolicy/egress gateway áp đúng route |
-| T-36 | Kubernetes Pod thử egress ngoài allowlist trong lab | CNI/cloud policy chặn hoặc ghi event |
-| T-37 | Pod hostNetwork khác Pod thường về egress | Host firewall/coverage được kiểm tra riêng |
-| T-38 | IPv4 policy chặn nhưng IPv6 route test chưa được cấu hình | Dual-stack gap được phát hiện và sửa |
-| T-39 | Cloud function/serverless test copy tới approved storage account | Cloud API audit gắn service identity |
-| T-40 | Cloud workload thử ghi object mẫu tới unapproved cross-account destination | IAM/resource policy từ chối, không dựa SWG |
-| T-41 | Application DB user xuất lượng lớn records trong lab | Data access/export alert có context |
-| T-42 | Database export không có HTTPS flow tương ứng | Không kết luận có exfil từ data-access event đơn lẻ |
-| T-43 | HTTPS upload cao trong cuối kỳ tài chính được phê duyệt | Baseline/ticket tránh alert không cần |
-| T-44 | Synthetic Restricted upload đúng approved partner account | Allow có điều kiện và audit, không blanket block |
-| T-45 | IdP/MDM high-risk state xuất hiện cùng transfer | Priority tăng theo evidence quality |
-| T-46 | Policy mới làm false positive với backup job | Rollback/exception hẹp, kiểm chứng negative controls còn hiệu lực |
-| T-47 | SaaS audit API đến trễ so với proxy logs | Correlation xử lý late events và update case |
-| T-48 | Proxy, firewall, app và DB clocks lệch trong lab | Normalization/time skew được phát hiện |
-| T-49 | SWG chỉ thấy CONNECT tunnel, không decrypt | Không tạo HTTP method/file evidence giả |
-| T-50 | Direct private endpoint transfer ngoài Internet proxy | IAM/cloud account/resource audit phát hiện |
+| ID | Scenario | Expected outcome |
+|---|---|---|
+| T-01 | Valid user uploads Public report to enterprise SaaS tenant | Allow; policy decision and audit accurate |
+| T-02 | Valid backup job pushes large volume to approved backup account | Does not alert as exfil solely on volume |
+| T-03 | Developer uploads large build artifact to approved registry | Role/process baseline avoids false positive |
+| T-04 | HR user sends synthetic Restricted file to unapproved test account | DLP/policy blocks or alerts as designed |
+| T-05 | Upload small synthetic secret marker to unapproved account | Data classification outweighs byte threshold |
+| T-06 | High-volume user upload without classification source | Alert states limitations; never concludes Restricted |
+| T-07 | NetFlow record has high bytes with unknown direction | Never calls bytes confirmed upload |
+| T-08 | Same session logged at proxy and firewall | Deduplicated/correlated, not double-counted |
+| T-09 | Many clients share one NAT IP | Attribution uses source mapping/identity, not one user |
+| T-10 | Trusted SaaS domain with personal tenant | Tenant-aware policy detects when evidence exists |
+| T-11 | Same trusted domain to enterprise-approved tenant | Allowed by policy; does not block whole provider |
+| T-12 | SaaS external share link flipped from private to public in test tenant | SaaS audit detects despite low egress bytes |
+| T-13 | SaaS-to-SaaS integration granted access to sample file | API/integration audit provides coverage |
+| T-14 | Unapproved OAuth app granted test data access | Governance/alert logs risky grant |
+| T-15 | HTTPS flow bypassing controlled proxy in lab | Firewall/endpoint telemetry detects out-of-policy path |
+| T-16 | TCP 443 to unapproved destination | Egress enforcement denies at designated layer |
+| T-17 | UDP 443/HTTP/3 to approved test endpoint | Sensor coverage and protocol classification recorded |
+| T-18 | HTTP/2 multiple requests on one TLS session | Never assumes 1 flow = 1 uploaded object |
+| T-19 | HTTP/3/QUIC connection migrates path in lab | Collector attribution and limitations recorded |
+| T-20 | TLS 1.3 passive sensor sees no server certificate | Never claims cert observed from ciphertext |
+| T-21 | Client uses ECH when test environment supports it | Detection does not depend on visible true SNI |
+| T-22 | TLS inspection enabled for approved test app | HTTP metadata logged per policy and privacy |
+| T-23 | Certificate/pinning test app incompatible with inspection | Exception handled/recorded; TLS verification stays enabled |
+| T-24 | TLS-inspection-exempt traffic runs test data upload | Endpoint/SaaS audits provide compensating telemetry |
+| T-25 | Spoofed/mismatched HTTP Content-Type on test file | MIME not used to infer sensitivity |
+| T-26 | App-layer encrypted file before TLS in test | DLP logs visibility limit; never fabricates plaintext inspection |
+| T-27 | New endpoint process accesses synthetic files with outbound flow | Correlation raises priority yet requires owner/approval |
+| T-28 | Endpoint EDR raises no error yet out-of-policy personal upload occurs | DLP/tenant signals still detect |
+| T-29 | Endpoint lacks DLP agent | Coverage gap reported; never concludes zero transfers |
+| T-30 | DNS query for unfamiliar name without outbound connection | Never concludes transfer succeeded |
+| T-31 | HTTPS flow lacks DNS log due to proxy-side resolution | Correlates right proxy/DNS sources |
+| T-32 | DoH/DoT from managed and approved app | Not automatically flagged malicious |
+| T-33 | Unapproved resolver appears in lab | Resolver governance/logs detect |
+| T-34 | Low-reputation SaaS domain yet valid test account/flow | Human review avoids false positive |
+| T-35 | Cloud Kubernetes Pod calls approved external API | NetworkPolicy/egress gateway enforces right route |
+| T-36 | Kubernetes Pod tries out-of-allowlist egress in lab | CNI/cloud policy blocks or logs event |
+| T-37 | hostNetwork Pod differs from normal Pod on egress | Host firewall/coverage tested separately |
+| T-38 | IPv4 policy blocks while IPv6 test route unconfigured | Dual-stack gap detected and fixed |
+| T-39 | Cloud function/serverless test copies to approved storage account | Cloud API audit attributes service identity |
+| T-40 | Cloud workload tries writing sample object to unapproved cross-account target | IAM/resource policy rejects without relying on SWG |
+| T-41 | Application DB user exports large records in lab | Data access/export alert carries context |
+| T-42 | Database export has no matching HTTPS flow | Never concludes exfil from isolated data-access event |
+| T-43 | Approved high HTTPS upload during financial close | Baseline/ticket avoids unnecessary alert |
+| T-44 | Synthetic Restricted upload to exact approved partner account | Conditionally allowed and audited, not blanket-blocked |
+| T-45 | High-risk IdP/MDM state coincides with transfer | Priority increases based on evidence quality |
+| T-46 | New policy causes false positive on backup job | Rollback/narrow exception; negative controls verified intact |
+| T-47 | SaaS audit API arrives delayed relative to proxy logs | Correlation handles late events and updates cases |
+| T-48 | Proxy, firewall, app, and DB clocks skewed in lab | Normalization/time skew detected |
+| T-49 | SWG sees only unencrypted-tunnel CONNECT | Never fabricates HTTP method/file evidence |
+| T-50 | Direct private endpoint transfer outside Internet proxy | IAM/cloud account/resource audit detects |
 
-### 27.2. Cấu trúc evidence cho một bài test
+### 27.2. Evidence structure for a test
 
-Một ca đạt cần lưu:
+A passing case should retain:
 
-1. **Test case ID, phạm vi được phép, môi trường và owner**.
-2. Identity được che định danh; endpoint/workload và posture.
-3. Source data: **test resource ID, classification** và ticket.
-4. Destination: **FQDN/IP/service, account/tenant khi đã xác minh**.
-5. Protocol: TCP/TLS, UDP/QUIC, HTTP version theo khả năng quan sát.
-6. Network: bytes theo chiều, NAT mapping, proxy/egress path.
-7. Application: file/share/object event và request status khi có.
-8. Decision: allow/alert/block/unknown tại đúng PEP.
-9. Expected/observed result, policy version và source limitations.
-10. Không chứa password, access token, real PII, private keys hoặc real document content.
+1. **Test case ID, authorized scope, environment, and owner**.
+2. Redacted identity; endpoint/workload and posture.
+3. Source data: **test resource ID, classification**, and ticket.
+4. Destination: **FQDN/IP/service, verified account/tenant**.
+5. Protocol: TCP/TLS, UDP/QUIC, HTTP version as observable.
+6. Network: directional bytes, NAT mapping, proxy/egress path.
+7. Application: file/share/object event and request status where available.
+8. Decision: allow/alert/block/unknown at the exact PEP.
+9. Expected/observed results, policy version, and source limitations.
+10. Zero passwords, access tokens, real PII, private keys, or real document contents.
 
-### 27.3. Positive tests quan trọng ngang negative tests
+### 27.3. Positive tests matter as much as negative tests
 
-Nếu detector chặn mọi upload lớn, nó có thể làm backup, report distribution và build release thất bại. Bộ test phải xác nhận **authorized transfers còn hoạt động** theo chính sách, đồng thời những destination/tài khoản ngoài quyền được từ chối khi có khả năng enforcement.
+If a detector blocks every large upload, it can break backups, report distribution, and build releases. Test suites must confirm **authorized transfers keep working** per policy while out-of-scope destinations/accounts are rejected where enforcement exists.
 
-### 27.4. Kiểm thử với file giả lập
+### 27.4. Testing with synthetic files
 
-Ví dụ tạo synthetic metadata, không sử dụng thông tin cá nhân thật:
+Example synthetic metadata without real personal information:
 
 ~~~json
 {
@@ -1498,237 +1498,237 @@ Ví dụ tạo synthetic metadata, không sử dụng thông tin cá nhân thậ
 }
 ~~~
 
-Không cần tạo một mẫu credential thật hoặc payload dữ liệu khách hàng để kiểm tra chính sách. **Synthetic labels và test tenants** có thể đủ để xác minh logic detection/PEP. Với classifier cần xem nội dung, dùng **mẫu kiểm thử được tổ chức phê duyệt** không chứa dữ liệu thật.
+You do not need real credential samples or customer payloads to test policies. **Synthetic labels and test tenants** suffice to verify detection/PEP logic. For classifiers requiring content inspection, use **organization-approved test patterns** containing no real data.
 
-### 27.5. Điều kiện dừng test
+### 27.5. Test stop criteria
 
-Dừng và báo owner khi:
+Halt and notify the owner when:
 
-- Test traffic bất ngờ đi tới IP/account không thuộc lab.
-- Có bằng chứng DLP/EDR collection chứa dữ liệu thật.
-- Policy thay đổi làm gián đoạn production user/workload.
-- Phát hiện điều kiện vượt phạm vi ủy quyền.
+- Test traffic unexpectedly reaches an IP/account outside the lab.
+- Evidence shows DLP/EDR collection captured real data.
+- Policy changes disrupt production users/workloads.
+- Conditions exceed authorized scope.
 
-**Mục tiêu là kiểm thử phòng vệ, không chứng minh có thể gửi dữ liệu ra ngoài bằng thủ thuật né giám sát.**
+**The goal is testing defenses, not proving data can be smuggled out via evasion tricks.**
 
-## 28. Troubleshooting, tuning và giảm báo động sai
+## 28. Troubleshooting, tuning, and reducing false positives
 
-### 28.1. Alert xảy ra nhưng không thấy HTTP upload
+### 28.1. Alert fires yet no HTTP upload is seen
 
-Kiểm tra:
+Check:
 
-- Sensor chỉ thấy **TLS/NetFlow** nên không có HTTP method/payload.
-- TLS session dùng **HTTP/2, HTTP/3, WebSocket hoặc opaque tunnel**.
-- Proxy chưa bật L7 logging hoặc log sampling.
-- Endpoint app dùng một đường không qua SWG.
-- Event mới chỉ thể hiện **connection established**, chưa có completed object/upload audit.
+- The sensor sees only **TLS/NetFlow** and lacks HTTP methods/payloads.
+- The TLS session uses **HTTP/2, HTTP/3, WebSockets, or an opaque tunnel**.
+- The proxy lacks L7 logging enabled or uses log sampling.
+- The endpoint app took a path bypassing the SWG.
+- The event reflects only **connection established**, without completed object/upload audits.
 
-Không ghi **HTTP POST confirmed** nếu chỉ có outbound TCP 443.
+Never record **"HTTP POST confirmed"** from outbound TCP 443 alone.
 
-### 28.2. Upload lớn nhưng business owner nói hợp lệ
+### 28.2. Large upload yet business owner says it is valid
 
-Xác minh:
+Verify:
 
-1. **User/service identity** khớp đúng app owner/automation.
-2. Dữ liệu được phép xuất, nguồn và destination account thuộc danh sách.
-3. Transfer có ticket/contract/approved workflow.
-4. Lịch, process/endpoint và volume phù hợp baseline.
-5. Không có external sharing policy trái phép sau upload.
+1. **User/service identity** matches the exact app owner/automation.
+2. Data is permitted for export; source and destination account are listed.
+3. The transfer has a ticket/contract/approved workflow.
+4. Schedule, process/endpoint, and volume match baseline.
+5. No unauthorized external sharing policy occurred post-upload.
 
-Nếu hợp lệ, tạo **exception cụ thể theo owner/app/account/time/risk** hoặc điều chỉnh baseline, không disable DLP cho cả provider domain.
+If valid, create a **specific exception by owner/app/account/time/risk** or adjust the baseline rather than disabling DLP across the entire provider domain.
 
-### 28.3. Flow large nhưng proxy bytes nhỏ
+### 28.3. Large flow yet small proxy bytes
 
-Lý do có thể là:
+Possible reasons:
 
-- Hai sensors đo các chiều hoặc time windows khác nhau.
-- Traffic không qua proxy, hoặc có những requests khác cùng connection.
-- Firewall flow có retransmission/TLS overhead.
-- NAT/session mapping hoặc sampling không khớp.
-- Proxy request bytes chỉ tính HTTP body hoặc nội dung một request.
+- Two sensors measure different directions or time windows.
+- Traffic skipped the proxy, or multiple requests shared one connection.
+- Firewall flows include retransmissions/TLS overhead.
+- NAT/session mappings or sampling did not match.
+- Proxy request bytes count only HTTP bodies or single-request contents.
 
-Cần normalize **đơn vị, field semantics, capture location và timeline** trước khi đánh giá.
+Normalize **units, field semantics, capture locations, and timelines** before evaluating.
 
-### 28.4. DNS log có domain nhưng không có flow
+### 28.4. DNS log has domain yet no flow
 
-Domain có thể đã được resolve nhưng client không kết nối, request bị blocked, DNS response cache/proxy route khác, hoặc hệ thống chỉ hỏi dự phòng. **DNS query không xác nhận data transfer.**
+The domain may have been resolved without the client connecting, the request was blocked, DNS responses were cached/proxied differently, or the system performed speculative prefetching. **A DNS query does not confirm a data transfer.**
 
-### 28.5. DLP content classifier không match
+### 28.5. DLP content classifier does not match
 
-Xem:
+Check:
 
-- File có nhãn hoặc nguồn data classification đúng không?
-- Sensor có thực sự **thấy payload** không?
-- File có được mã hóa ở tầng app, compressed/streamed hoặc chuyển dạng không?
-- Classifier có hỗ trợ type/size/encoding không?
-- Có mất endpoint agent hoặc SaaS API permission không?
+- Does the file have the right label or data-classification source?
+- Does the sensor actually **see the payload**?
+- Was the file app-encrypted, compressed/streamed, or transformed?
+- Does the classifier support the file type/size/encoding?
+- Were endpoint agents or SaaS API permissions lost?
 
-Không sửa bằng cách giả tạo **content classification** từ file size hay tên file.
+Never compensate by fabricating **content classification** from file size or filename.
 
-### 28.6. Không có cảnh báo trên workload cloud
+### 28.6. No alerts on cloud workloads
 
-Nên kiểm tra:
+Check:
 
-- Workload traffic đi **NAT, private endpoint, egress gateway hay SaaS-to-SaaS**?
-- Có CNI/NetworkPolicy logs và cloud resource audit không?
-- Workload identity/account fields có được gửi tới SIEM không?
-- Cloud API logs có **write/copy/export operation** không?
-- Có ingestion delay, event sampling hoặc retention gap không?
+- Does workload traffic take **NAT, private endpoints, egress gateways, or SaaS-to-SaaS**?
+- Are CNI/NetworkPolicy logs and cloud resource audits present?
+- Are workload identity/account fields sent to SIEM?
+- Do cloud API logs capture **write/copy/export operations**?
+- Are there ingestion delays, event sampling, or retention gaps?
 
-Không khẳng định không có leak chỉ vì **employee SWG** không thấy lưu lượng.
+Never claim zero leaks solely because the **employee SWG** saw no traffic.
 
-### 28.7. False positives và false negatives
+### 28.7. False positives and false negatives
 
-| Vấn đề | Ví dụ | Cách cải tiến |
-| --- | --- | --- |
-| **False positive** | Dev upload release artifact lớn | Baseline theo app/service account/registry |
-| **False positive** | Tháng cuối quý có export hợp lệ | Seasonal workflow + approved ticket |
-| **False positive** | CDN/destination vừa đổi IP | Inventory/reputation context, DNS/TLS data |
-| **False negative** | Một secret nhỏ ra personal account | Data sensitivity/endpoint DLP |
-| **False negative** | Sao chép SaaS-to-SaaS | SaaS integration audits |
-| **False negative** | Traffic bypass proxy qua IPv6 | IPv6 route/firewall inventory |
-| **False negative** | App-level encrypted payload | Source file labels + data access audit |
-| **False negative** | Workload dùng private cloud endpoint | Cloud IAM/object audit |
+| Issue | Example | Improvement |
+|---|---|---|
+| **False positive** | Dev uploads large release artifact | Baseline by app/service account/registry |
+| **False positive** | Quarter-end valid export | Seasonal workflows + approved tickets |
+| **False positive** | CDN/destination rotated IPs | Inventory/reputation context, DNS/TLS data |
+| **False negative** | Small secret sent to personal account | Data sensitivity/endpoint DLP |
+| **False negative** | SaaS-to-SaaS copy | SaaS integration audits |
+| **False negative** | Traffic bypasses proxy via IPv6 | IPv6 route/firewall inventories |
+| **False negative** | App-level encrypted payload | Source file labels + data access audits |
+| **False negative** | Workload uses private cloud endpoint | Cloud IAM/object audits |
 
-### 28.8. Các KPI cho tuning
+### 28.8. KPIs for tuning
 
-- **Alert precision** trong cases được review, theo detector và nhóm người dùng.
-- **True-positive confirmation rate** với evidence quality tags.
-- **Time to detection (MTTD)** và **time to contain (MTTC)**.
-- **False-positive business cost**: block sai, mất thời gian user/SOC.
-- **Coverage**: endpoint DLP, managed proxy, cloud audit, tenant-aware monitoring.
-- **Unknown destinations/unknown identities/unknown bytes direction**.
-- **Policy bypass exposure**: số đường proxy/IPv6/host/cloud path thiếu coverage.
-- **Exception count và thời hạn**, dữ liệu nhạy cảm ngoại lệ.
-- **Data owner sign-off** và hiệu lực object authorization ở nguồn.
+- **Alert precision** across reviewed cases, by detector and user cohort.
+- **True-positive confirmation rate** with evidence quality tags.
+- **Time to detect (MTTD)** and **time to contain (MTTC)**.
+- **False-positive business cost**: erroneous blocks, wasted user/SOC time.
+- **Coverage**: endpoint DLP, managed proxies, cloud audits, tenant-aware monitoring.
+- **Unknown destinations/unknown identities/unknown byte direction**.
+- **Policy bypass exposure**: proxy/IPv6/host/cloud paths lacking coverage.
+- **Exception counts and durations**, plus sensitive data under exceptions.
+- **Data owner sign-offs** and effectiveness of source object authorization.
 
-### 28.9. Tính riêng tư và quản trị model
+### 28.9. Privacy and model governance
 
-Nếu dùng anomaly model hoặc machine learning, phải document **features, training window, drift, false-positive evaluation, decision thresholds, bias/seasonality**. Quyết định ảnh hưởng người dùng cần có **human oversight** và khả năng giải thích, không tự áp biện pháp nghiêm trọng chỉ từ một score không minh bạch.
+If using anomaly models or machine learning, document **features, training windows, drift, false-positive evaluation, decision thresholds, and bias/seasonality**. Decisions affecting users require **human oversight** and explainability; never trigger severe actions solely from an opaque score.
 
-## 29. Câu hỏi ôn tập và bài tập thiết kế
+## 29. Review questions and design exercise
 
-### Câu hỏi 1 – Vì sao HTTPS hợp lệ không chứng minh transfer được phép?
+### Question 1 – Why does valid HTTPS not prove a transfer is authorized?
 
-**Gợi ý:** TLS bảo vệ kết nối nhưng không xác nhận user có quyền mang dữ liệu nào tới tài khoản nào.
+**Hint:** TLS protects the connection yet does not confirm the user is authorized to move which data to which account.
 
-### Câu hỏi 2 – NetFlow/IPFIX có thể đọc tên file và payload HTTPS không?
+### Question 2 – Can NetFlow/IPFIX read filenames and HTTPS payloads?
 
-**Gợi ý:** Không. Flow thường thấy IP/port/bytes/time; cần endpoint, proxy có quyền hoặc SaaS audit.
+**Hint:** No. Flows typically show IP/port/bytes/time; endpoints, authorized proxies, or SaaS audits are required.
 
-### Câu hỏi 3 – Tại sao TLS 1.3 ảnh hưởng tới khả năng thấy server certificate ở passive IDS?
+### Question 3 – Why does TLS 1.3 affect server certificate visibility at passive IDS?
 
-**Gợi ý:** Certificate handshake được mã hóa theo quy trình TLS 1.3, không mặc định hiện rõ như một số TLS 1.2 captures.
+**Hint:** Certificate handshakes are encrypted under TLS 1.3, not exposed in cleartext by default like some TLS 1.2 captures.
 
-### Câu hỏi 4 – ECH làm thay đổi việc dựa vào SNI như thế nào?
+### Question 4 – How does ECH change reliance on SNI?
 
-**Gợi ý:** True hostname có thể bị che; outer SNI không nhất thiết là đích ứng dụng cuối cùng.
+**Hint:** The true hostname can be hidden; outer SNI is not necessarily the final application destination.
 
-### Câu hỏi 5 – Một HTTPS flow có bytes_client_to_server lớn có phải upload file nhạy cảm không?
+### Question 5 – Is an HTTPS flow with high `bytes_client_to_server` necessarily a sensitive file upload?
 
-**Gợi ý:** Chưa thể biết; cần HTTP/app/file data, baseline và destination authorization.
+**Hint:** Cannot tell yet; HTTP/app/file data, baselines, and destination authorization are needed.
 
-### Câu hỏi 6 – Vì sao domain allowlist của cloud provider không phân biệt account?
+### Question 6 – Why do cloud provider domain allowlists fail to distinguish accounts?
 
-**Gợi ý:** Nhiều tenants/accounts dùng cùng domain/IP; cần tenant-aware/SaaS audit/DLP.
+**Hint:** Multiple tenants/accounts share the same domain/IP; tenant-aware controls/SaaS audits/DLP are needed.
 
-### Câu hỏi 7 – Tại sao HTTP CONNECT proxy log không đủ biết PUT/POST?
+### Question 7 – Why are HTTP CONNECT proxy logs insufficient to reveal PUT/POST?
 
-**Gợi ý:** CONNECT có thể chỉ tạo một TLS tunnel; proxy không terminate/decrypt request bên trong.
+**Hint:** CONNECT may create only a TLS tunnel; the proxy does not terminate/decrypt inner requests.
 
-### Câu hỏi 8 – Nên kết hợp data access logs và outbound flow ra sao?
+### Question 8 – How should data access logs and outbound flows be correlated?
 
-**Gợi ý:** Cùng identity/process/time window, data classification, destination account và request IDs; chú ý correlation không tự chứng minh cùng file.
+**Hint:** Match identity/process/time window, data classification, destination account, and request IDs; note correlation alone does not prove the exact same file.
 
-### Câu hỏi 9 – Vì sao một file chứa secret nhỏ vẫn cần alert?
+### Question 9 – Why must a small file containing a secret still trigger an alert?
 
-**Gợi ý:** Impact từ tính nhạy cảm lớn hơn upload volume.
+**Hint:** Impact from data sensitivity outweighs upload volume.
 
-### Câu hỏi 10 – TLS inspection có những rủi ro chính nào?
+### Question 10 – What are the primary risks of TLS inspection?
 
-**Gợi ý:** Quyền riêng tư, private CA trust, certificate pinning/mTLS, latency, data residency và nội dung mã hóa tầng ứng dụng.
+**Hint:** Privacy, private CA trust, certificate pinning/mTLS, latency, data residency, and app-encrypted content.
 
-### Câu hỏi 11 – HTTP/3 thường liên quan protocol nào?
+### Question 11 – Which protocol is HTTP/3 typically associated with?
 
-**Gợi ý:** QUIC thường trên UDP, nhưng không suy mọi UDP 443 là HTTP/3.
+**Hint:** QUIC usually over UDP, though do not assume all UDP 443 is HTTP/3.
 
-### Câu hỏi 12 – Vì sao không có DNS log chưa chứng minh không có HTTPS connection?
+### Question 12 – Why does absence of DNS logs not prove absence of HTTPS connections?
 
-**Gợi ý:** Cached DNS, proxy-side resolution, DoH/DoT, direct IP hoặc telemetry gap.
+**Hint:** Cached DNS, proxy-side resolution, DoH/DoT, direct IPs, or telemetry gaps.
 
-### Câu hỏi 13 – Thế nào là visibility gap trong Kubernetes?
+### Question 13 – What is a visibility gap in Kubernetes?
 
-**Gợi ý:** CNI/hostNetwork/NAT/private endpoint có thể đi ngoài employee SWG; cần cloud/workload logs riêng.
+**Hint:** CNI/hostNetwork/NAT/private endpoints can bypass employee SWGs; dedicated cloud/workload logs are needed.
 
-### Câu hỏi 14 – Đích SaaS cùng domain nhưng account personal thay đổi quyết định ra sao?
+### Question 14 – How does a SaaS target sharing the domain yet using a personal account change the decision?
 
-**Gợi ý:** Dữ liệu có thể ra khỏi authorized enterprise tenant dù provider vẫn trusted.
+**Hint:** Data can leave the authorized enterprise tenant even while the provider remains trusted.
 
-### Câu hỏi 15 – Một event database EXPORT đã đủ xác nhận exfiltration chưa?
+### Question 15 – Is a database EXPORT event alone enough to confirm exfiltration?
 
-**Gợi ý:** Chưa. Cần xem dữ liệu sau export đi đâu, transfer completion và quyền nghiệp vụ.
+**Hint:** No. You must see where exported data went, transfer completion, and business permissions.
 
-### Câu hỏi 16 – Vì sao auto-block từ volume anomaly đơn lẻ có thể nguy hiểm?
+### Question 16 – Why can auto-blocking from a single volume anomaly be dangerous?
 
-**Gợi ý:** Backup/release hợp lệ có thể rất lớn; mất availability và gây false positives.
+**Hint:** Valid backups/releases can be huge; risking availability loss and false positives.
 
-### Câu hỏi 17 – Khi flow và proxy log không cùng số bytes, nguyên nhân nào cần xét?
+### Question 17 – When flow and proxy logs disagree on bytes, what causes should be checked?
 
-**Gợi ý:** Direction, request/body semantics, sampling, retransmission, NAT, compression và thời gian capture.
+**Hint:** Direction, request/body semantics, sampling, retransmissions, NAT, compression, and capture timing.
 
-### Câu hỏi 18 – Khi điều tra, cần phân biệt ba mức kết luận nào?
+### Question 18 – During an investigation, what three conclusion tiers must be separated?
 
-**Gợi ý:** Có nghi vấn từ tín hiệu, có transfer hoàn tất theo bằng chứng, và dữ liệu nào ngoài quyền thực sự bị ảnh hưởng.
+**Hint:** Suspicion from signals, transfer completed per evidence, and which unauthorized data was actually impacted.
 
-### Câu hỏi 19 – Vì sao cloud private endpoint vẫn nằm trong phạm vi data egress?
+### Question 19 – Why do cloud private endpoints still fall within data egress scope?
 
-**Gợi ý:** Cross-account copy có thể là chuyển dữ liệu ngoài tổ chức dù không đi Internet public.
+**Hint:** Cross-account copies can move data outside the organization without traversing the public Internet.
 
-### Câu hỏi 20 – Những bằng chứng nào cần bảo vệ quyền riêng tư?
+### Question 20 – Which evidence requires privacy protection?
 
-**Gợi ý:** User/device IDs, browsing/upload activity, file names/labels, request metadata, tenant/account và DLP matches.
+**Hint:** User/device IDs, browsing/upload activity, filenames/labels, request metadata, tenants/accounts, and DLP matches.
 
-### Bài tập thiết kế tổng hợp
+### Comprehensive design exercise
 
-Một công ty có **1.000 endpoints**, hai vùng Kubernetes, SaaS enterprise storage, cloud object storage và hệ thống HR/Finance/Engineering. Người dùng làm việc ở văn phòng, VPN và ZTNA. Workloads dùng cả NAT Internet và private endpoints; doanh nghiệp muốn phát hiện việc dữ liệu **Confidential/Restricted được đưa ra ngoài qua HTTPS** nhưng không gây gián đoạn backup/build và không buộc giải mã mọi HTTPS.
+A company has **1,000 endpoints**, two Kubernetes regions, enterprise SaaS storage, cloud object storage, and HR/Finance/Engineering systems. Users work from the office, VPN, and ZTNA. Workloads use both NAT Internet and private endpoints; the business wants to detect **Confidential/Restricted data leaving via HTTPS** without disrupting backups/builds and without forcing decryption of all HTTPS.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Vẽ **data source → endpoint/workload → DNS/proxy/egress gateway → destination** và các trust boundaries.
-2. Lập inventory các **user roles, devices, processes, workloads, source data classes, approved tenants/accounts, egress paths**.
-3. Nêu chính xác **flow/TLS metadata nào nhìn được và không nhìn được** trong TLS 1.3, ECH, QUIC.
-4. Thiết kế routing/effective egress controls cho endpoint, on-prem servers, Kubernetes Pods, hostNetwork và cloud private endpoints.
-5. Thiết kế **endpoint DLP + proxy/SWG + SaaS API/CASB + database/object audit** phối hợp.
-6. Lập ma trận quyền upload cho HR, Finance, Developer, Backup service và Contractor theo classification và account.
-7. Định nghĩa **correlation keys** giữa IdP, device, process, DB access, flow, proxy request và SaaS object event.
-8. Thiết kế **baselines** theo role, process, destination và seasonality thay vì threshold chung.
-9. Mô tả một **risk scoring rule** có yếu tố data sensitivity, tenant destination, endpoint risk và workflow exception.
-10. Giải thích **false positives** của build/backup và false negatives của secrets nhỏ.
-11. Nêu điều kiện khi TLS inspection có lợi và khi cần pass-through với compensating controls.
-12. Thiết kế chính sách cho **HTTP/3/QUIC, IPv6, DoH/DoT và direct routes** không dựa vào việc mọi flow phải decrypt.
-13. Chỉ ra cách phát hiện **SaaS personal account** dùng chung domain với enterprise tenant.
-14. Thiết kế cloud IAM/resource controls để chặn **cross-account object writes** ngoài danh sách.
-15. Xây **ít nhất 15 positive/negative tests** bằng synthetic data, không dùng PII thật.
-16. Xây runbook **triage → confirmation → containment → impact assessment → recovery** với evidence limitations.
-17. Đặt KPI: detection coverage, precision, MTTD/MTTC, source/data attribution và exception expiry.
-18. Xác định **privacy/retention policy và human-review gate** trước khi xử lý account/user.
+1. Draw **data source → endpoint/workload → DNS/proxy/egress gateway → destination** and trust boundaries.
+2. Inventory **user roles, devices, processes, workloads, source data classes, approved tenants/accounts, and egress paths**.
+3. State exactly **which flow/TLS metadata is visible and invisible** under TLS 1.3, ECH, and QUIC.
+4. Design routing/effective egress controls for endpoints, on-prem servers, Kubernetes Pods, hostNetwork, and cloud private endpoints.
+5. Design coordinated **endpoint DLP + proxy/SWG + SaaS API/CASB + database/object audits**.
+6. Build an upload permission matrix for HR, Finance, Developer, Backup service, and Contractor by classification and account.
+7. Define **correlation keys** across IdP, device, process, DB access, flow, proxy request, and SaaS object events.
+8. Design **baselines** by role, process, destination, and seasonality rather than a global threshold.
+9. Describe a **risk scoring rule** incorporating data sensitivity, destination tenant, endpoint risk, and workflow exceptions.
+10. Explain **false positives** for builds/backups and **false negatives** for small secrets.
+11. State conditions where TLS inspection helps vs when pass-through with compensating controls is needed.
+12. Design policies for **HTTP/3/QUIC, IPv6, DoH/DoT, and direct routes** without assuming every flow can be decrypted.
+13. Show how to detect **personal SaaS accounts** sharing the enterprise tenant's domain.
+14. Design cloud IAM/resource controls blocking unlisted **cross-account object writes**.
+15. Build **at least 15 positive/negative tests** using synthetic data, never real PII.
+16. Build a **triage → confirmation → containment → impact assessment → recovery** runbook noting evidence limitations.
+17. Set KPIs: detection coverage, precision, MTTD/MTTC, source/data attribution, and exception expiry.
+18. Define **privacy/retention policies and human-review gates** before acting on accounts/users.
 
-**Tiêu chí đạt:** hệ thống có thể phát hiện hoặc chặn những transfers **thực sự trái quyền** bằng tín hiệu nhiều lớp; vẫn cho nghiệp vụ hợp lệ chạy; và phân biệt rõ **network metadata, upload completion, data classification, account ownership và application authorization**.
+**Acceptance criteria:** the system detects or blocks **genuinely unauthorized transfers** via multi-layered signals, keeps legitimate business running, and clearly separates **network metadata, upload completion, data classification, account ownership, and application authorization**.
 
-## 30. Những điều cần ghi nhớ
+## 30. Key takeaways
 
-- **HTTPS/TLS bảo vệ kênh truyền, không xác nhận quyền chuyển dữ liệu.** Một kết nối có TLS hợp lệ vẫn có thể bị lạm dụng để gửi dữ liệu ra ngoài.
-- **Data exfiltration phải được đánh giá theo dữ liệu, chủ thể, đích nhận, mục đích và quyền**, không chỉ theo cổng 443 hoặc tổng bytes.
-- **Flow/NAT logs cho network metadata**; passive TLS sensors không tự xem HTTP payload. TLS 1.3, ECH, HTTP/2 và QUIC còn ảnh hưởng độ bao phủ của từng trường.
-- **Forward proxy chỉ tạo CONNECT tunnel không tự biết HTTP method/file**; TLS inspection có thể quan sát hơn nhưng cần quyền riêng tư, cert validation và compatibility review.
-- **Endpoint EDR/DLP, proxy/SWG, DNS, cloud storage audit, SaaS/CASB và ứng dụng** cung cấp những mảnh bằng chứng khác nhau; cần tương quan đúng người dùng, workload và time window.
-- **Cloud provider/domain được tin không đồng nghĩa account/tenant đích được duyệt**; personal SaaS tenants và external shares cần cơ chế kiểm soát riêng.
-- **Data sensitivity quan trọng hơn dung lượng**: một secret nhỏ có thể nghiêm trọng hơn một bản backup lớn được phê duyệt.
-- **Baseline phải theo role, app, process, destination, lịch và approval**, không lấy ngưỡng byte chung cho mọi workload.
-- **Risk score là công cụ ưu tiên điều tra, không phải phán quyết về chủ ý**; không suy fields thiếu hoặc cộng lặp cùng một sự kiện.
-- **Egress coverage phải bao gồm TCP/HTTPS, HTTP/3/QUIC, IPv6, direct proxy bypass, Kubernetes/hostNetwork, cloud NAT và private endpoints** theo topology thực.
-- **Private cloud cross-account và SaaS-to-SaaS transfers cũng là các đường dữ liệu ra ngoài**, dù không đi qua Internet proxy của nhân viên.
-- **DLP không thay IAM và business authorization ở nguồn dữ liệu**; cần hạn chế export/read và kiểm tra người nhận.
-- **Containment phải có bằng chứng, quyền và tác động được đánh giá**, bảo toàn logs, tránh xóa hoặc truy cập tài sản bên ngoài trái phép.
-- **Kiểm thử bằng dữ liệu tổng hợp và tài khoản lab** phải có cả allow hợp lệ và deny ngoài chính sách; không dùng dữ liệu khách hàng hoặc secrets thật.
-- **Một alert chỉ xác nhận nghi vấn**, còn kết luận về transfer hoàn tất và dữ liệu bị ảnh hưởng cần chứng cứ độc lập, được ghi rõ giới hạn.
+- **HTTPS/TLS protects the transport channel, not data-transfer authorization.** A connection with valid TLS can still be abused to send data outward.
+- **Data exfiltration must be evaluated by data, principal, recipient, purpose, and permissions**, never port 443 or total bytes alone.
+- **Flow/NAT logs provide network metadata**; passive TLS sensors do not automatically see HTTP payloads. TLS 1.3, ECH, HTTP/2, and QUIC also affect field coverage.
+- **Forward proxies running only CONNECT tunnels do not automatically know HTTP methods/files**; TLS inspection increases visibility yet requires privacy, certificate validation, and compatibility reviews.
+- **Endpoint EDR/DLP, proxies/SWGs, DNS, cloud storage audits, SaaS/CASB, and applications** supply different evidence fragments requiring accurate user, workload, and time-window correlation.
+- **Trusted cloud providers/domains do not mean approved destination accounts/tenants**; personal SaaS tenants and external shares require dedicated controls.
+- **Data sensitivity outweighs volume**: one small secret can be more severe than an approved large backup.
+- **Baselines must follow role, app, process, destination, schedule, and approvals**, never one global byte threshold for all workloads.
+- **Risk scores prioritize investigations rather than judging intent**; never guess missing fields or double-count the same event.
+- **Egress coverage must include TCP/HTTPS, HTTP/3/QUIC, IPv6, direct proxy bypasses, Kubernetes/hostNetwork, cloud NAT, and private endpoints** per real topology.
+- **Private cloud cross-account and SaaS-to-SaaS transfers are also outbound data paths**, even without touching the employee Internet proxy.
+- **DLP does not replace IAM and business authorization at data sources**; restrict exports/reads and validate recipients.
+- **Containment requires evidence, authority, and impact assessment**, preserving logs while avoiding deleting data or accessing external assets without authorization.
+- **Testing with synthetic data and lab accounts** must cover both valid allows and out-of-policy denies without using real customer data or secrets.
+- **An alert confirms only suspicion**, whereas conclusions about completed transfers and impacted data require independent evidence with explicitly documented limitations.

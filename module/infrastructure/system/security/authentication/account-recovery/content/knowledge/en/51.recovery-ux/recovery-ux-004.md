@@ -1,92 +1,92 @@
 # Safe retry experience
 
-## 1. Thế nào là trải nghiệm thử lại an toàn?
+## 1. What is a safe retry experience?
 
-Trong khôi phục tài khoản, người dùng có thể bấm nút hai lần, mất mạng sau khi gửi mã, không nhận được email hoặc mở lại một trang đã hết hạn. Safe retry experience giúp họ tiếp tục trong các tình huống đó mà vẫn hiểu trạng thái hiện tại, đồng thời không tạo thêm tác dụng phụ hoặc làm suy yếu kiểm soát xác minh.
+During account recovery, users may click a button twice, lose network connectivity after submitting a code, fail to receive an email, or reopen an expired page. A safe retry experience helps them proceed in those situations while still understanding the current state, without creating unintended side effects or weakening verification controls.
 
-Một lần chờ quá lâu không đủ để kết luận thao tác thất bại. Máy chủ có thể đã đặt lại mật khẩu nhưng phản hồi bị mất trên đường về. Nếu giao diện khẳng định “Chưa có thay đổi nào” rồi gửi lại như một thao tác mới, người dùng và hệ thống có thể đi theo hai trạng thái khác nhau.
+A single long wait is not enough to conclude that an operation failed. The server may already have reset the password while the response was lost on the way back. If the UI asserts “No changes were made” and re-sends it as a new operation, the user and the system can end up in two different states.
 
-Trải nghiệm thử lại cần đạt ba mục tiêu:
+A retry experience needs to achieve three goals:
 
-- Nói đúng điều đã biết và điều chưa xác định.
-- Chỉ cho phép hành động tiếp theo phù hợp với trạng thái máy chủ.
-- Giữ nguyên giới hạn thử, hiệu lực token và quyền của phiên khôi phục.
+- Accurately state what is known and what is still undetermined.
+- Only allow the next action that matches the server state.
+- Preserve attempt limits, token validity, and recovery session permissions.
 
-Nút “Thử lại” là một phần của giao diện cho chính sách đó. Việc ẩn hoặc vô hiệu hóa nút không thay thế kiểm soát phía máy chủ.
+A “Retry” button is part of the UI for that policy. Hiding or disabling the button does not replace server-side controls.
 
-## 2. Phân biệt các loại thử lại
+## 2. Distinguishing types of retries
 
-Không nên gom mọi tình huống thành một hành động duy nhất.
+Do not lump every situation into a single action.
 
-| Tình huống | Ý định thực tế | Rủi ro nếu xử lý sai |
+| Situation | Actual intent | Risk if handled improperly |
 | --- | --- | --- |
-| Mất phản hồi sau khi gửi | Gửi lại cùng một thao tác hoặc kiểm tra kết quả | Lặp thay đổi, lặp gửi thông báo |
-| Mã bị từ chối và người dùng sửa mã | Gửi bằng chứng mới | Không tính đủ các lần đoán mã |
-| Không nhận được mã | Yêu cầu gửi lại theo chính sách | Gửi dồn email/SMS, vô hiệu hóa mã đang đến |
-| Mã hoặc ngữ cảnh hết hạn | Khởi động bước hoặc luồng mới được phép | Dùng lại bằng chứng không còn hiệu lực |
-| Bị giới hạn tần suất | Chờ rồi yêu cầu tiếp tục | Vượt giới hạn bằng tải lại trang hoặc đổi tab |
-| Thao tác đã hoàn tất | Xem kết quả và chuyển bước | Thực hiện lại một hành động nhạy cảm |
+| Lost response after submission | Re-send the same operation or check the result | Duplicate changes, duplicate notifications |
+| Code rejected and user edits code | Submit new evidence | Under-counting code guessing attempts |
+| Code not received | Request a resend per policy | Flooding email/SMS, invalidating an in-flight code |
+| Code or context expired | Start a permitted new step or flow | Reusing evidence that is no longer valid |
+| Rate-limited | Wait and then request to continue | Bypassing limits by refreshing or switching tabs |
+| Operation already completed | View result and move to next step | Re-executing a sensitive action |
 
-Sửa một ký tự của mã là thay đổi bằng chứng, không phải bản sao vận chuyển của cùng yêu cầu. Ngược lại, hai lần gửi cùng một thao tác vì kết nối chập chờn có thể cần được nhận diện là yêu cầu trùng.
+Editing one character of a code changes the evidence, not a transport duplicate of the same request. Conversely, sending the same operation twice due to flaky connectivity may need to be recognized as a duplicate request.
 
-[RFC 9110 về phương thức idempotent](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2) lưu ý rằng client không nên tự động thử lại thao tác không idempotent nếu không có cơ sở biết việc lặp lại là an toàn hoặc thao tác ban đầu chưa được áp dụng. Vì vậy, một middleware tự thử lại mọi POST không phải mặc định thích hợp cho toàn bộ luồng khôi phục.
+[RFC 9110 on idempotent methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2) notes that clients should not automatically retry non-idempotent operations unless there is reason to know that repeating is safe or that the initial operation was not applied. Therefore, middleware that automatically retries every POST is not an appropriate default for the entire recovery flow.
 
-## 3. Giao diện phải biểu diễn cả trạng thái chưa rõ kết quả
+## 3. The UI must represent undetermined outcomes as well
 
-Có thể mô hình hóa giao diện bằng các trạng thái sau:
+The UI can be modeled using the following states:
 
-| Trạng thái | Thông báo minh họa | Hành động |
+| State | Illustrative message | Action |
 | --- | --- | --- |
-| Sẵn sàng | “Nhập mã xác minh.” | Gửi bằng chứng |
-| Đang xử lý | “Đang xác minh…” | Ngăn gửi trùng trong cùng thao tác |
-| Chưa xác định kết quả | “Chưa nhận được kết quả. Hệ thống sẽ kiểm tra trạng thái.” | Đối chiếu hoặc thử lại theo hợp đồng |
-| Bằng chứng bị từ chối | “Không thể xác minh mã này.” | Sửa mã hoặc dùng đường tiếp tục được phép |
-| Cần chờ | “Chưa thể tiếp tục lúc này. Vui lòng thử lại sau.” | Chờ theo chỉ dẫn |
-| Ngữ cảnh không còn dùng được | “Phiên khôi phục không còn hiệu lực.” | Bắt đầu lại hoặc dùng trợ giúp |
-| Hoàn tất | “Thay đổi đã được xác nhận.” | Chuyển sang bước tiếp theo |
+| Ready | “Enter verification code.” | Submit evidence |
+| Processing | “Verifying…” | Prevent duplicate submission within the same operation |
+| Outcome undetermined | “Result not yet received. The system will check the status.” | Reconcile or retry per contract |
+| Evidence rejected | “Unable to verify this code.” | Edit the code or use a permitted continuation path |
+| Waiting required | “Unable to continue right now. Please try again later.” | Wait as instructed |
+| Context no longer usable | “Recovery session is no longer valid.” | Start over or use help |
+| Completed | “Change confirmed.” | Move to the next step |
 
-Khi đang xử lý, giữ một chỉ báo rõ ràng và tên hành động ổn định. Chặn nhấp đúp để giảm yêu cầu vô tình, nhưng vẫn xử lý trường hợp client gửi song song qua tab khác hoặc API.
+While processing, keep a clear indicator and a stable action label. Block double-clicks to reduce accidental requests, while still handling cases where the client sends requests in parallel from another tab or via API.
 
-Timeout và thao tác hủy chờ ở trình duyệt chỉ nói rằng client ngừng chờ kết quả. Chúng không chứng minh máy chủ đã hủy công việc. Thông báo cần phản ánh giới hạn này; không tự chuyển về một trạng thái “chưa từng gửi”.
+A timeout or cancelling a wait in the browser only says that the client stopped waiting for the result. They do not prove the server cancelled the work. Messages need to reflect this limit; do not revert automatically to a “never sent” state.
 
-Với trình đọc màn hình, thông báo các thay đổi quan trọng qua vùng trạng thái phù hợp. Đừng đọc đồng hồ chờ mỗi giây hoặc kéo focus khỏi trường nhập sau mọi phản hồi nền. Khi có lỗi cần sửa, cung cấp hướng dẫn gắn với đúng trường.
+For screen readers, announce important changes via an appropriate status region. Do not read out a wait timer every second or pull focus out of an input field after every background response. When there is an error to fix, provide guidance tied to the exact field.
 
-## 4. Hợp đồng chống lặp thao tác
+## 4. Operation deduplication contract
 
-Idempotency có thể giúp máy chủ nhận ra các lần gửi lại thuộc cùng ý định. [Bài viết của AWS về retry và API idempotent](https://builder.aws.com/content/3Ev0BENTyBr0XxzRk5FDZzgNYos/making-retries-safe-with-idempotent-apis) mô tả việc dùng định danh yêu cầu và trả kết quả có cùng ý nghĩa để hạn chế tác dụng phụ khi gửi lại.
+Idempotency can help the server recognize re-submissions belonging to the same intent. The [AWS article on retries and idempotent APIs](https://builder.aws.com/content/3Ev0BENTyBr0XxzRk5FDZzgNYos/making-retries-safe-with-idempotent-apis) describes using a request identifier and returning results with equivalent meaning to limit side effects when retrying.
 
-Áp dụng cho khôi phục cần xác định rõ:
+Applying this to recovery requires clearly defining:
 
-- Một định danh gắn với một thao tác và ngữ cảnh được phép.
-- Gửi lại cùng định danh cùng dữ liệu không tạo thay đổi lần nữa.
-- Cùng định danh nhưng dữ liệu khác phải được xử lý như xung đột theo hợp đồng.
-- Định danh mới không làm mất hiệu lực giới hạn thử hoặc giới hạn gửi.
-- Yêu cầu trùng đang xử lý có kết quả chờ rõ ràng.
+- One identifier bound to one operation and permitted context.
+- Re-submitting the same identifier with the same data does not apply the change again.
+- The same identifier with different data must be handled as a conflict per contract.
+- A new identifier does not invalidate attempt limits or send limits.
+- An in-flight duplicate request has a clear pending result.
 
-Ví dụ hợp đồng giả định:
+Hypothetical contract example:
 
 ```text
-Thao tác: yêu cầu gửi lại mã
-Định danh thao tác: op_example_A
-Ngữ cảnh: recovery context hiện tại
-Khi mất phản hồi: dùng lại op_example_A theo hợp đồng retry
-Khi người dùng chủ động yêu cầu một lần gửi mới: tạo thao tác mới,
-nhưng vẫn phải qua kiểm tra thời gian chờ và ngân sách gửi
+Operation: request code resend
+Operation ID: op_example_A
+Context: current recovery context
+When response is lost: reuse op_example_A per retry contract
+When user actively requests a new send: create a new operation,
+but still pass cooldown and send budget checks
 ```
 
-Định danh chống lặp không phải token xác minh hay quyền đăng nhập. Máy chủ vẫn kiểm tra ngữ cảnh, CSRF khi phù hợp và quyền truy cập kết quả.
+A deduplication identifier is not a verification token or login authorization. The server still validates the context, CSRF where applicable, and permission to access the result.
 
-Riêng token dùng một lần, tính nguyên tử của việc kiểm tra và tiêu thụ vẫn cần được bảo đảm. Chỉ thêm một khóa idempotency vào request không ngăn được hai yêu cầu cùng sử dụng token nếu phần chuyển trạng thái phía máy chủ còn có race condition.
+Specifically for one-time tokens, atomicity of checking and consuming must still be guaranteed. Merely adding an idempotency key to a request does not prevent two requests from using the same token if server-side state transitions still have a race condition.
 
-Nếu phải đối chiếu kết quả qua một API trạng thái, chỉ trả thông tin cho ngữ cảnh có quyền xem. Không cho người ngoài tra cứu tiến độ bằng email hoặc đoán một mã thao tác. Kết quả đã có cũng không tự tái cấp quyền sau khi quyền hoặc phiên đã bị thu hồi.
+If results must be reconciled via a status API, only return information to a context authorized to view it. Do not allow outsiders to look up progress by email or by guessing an operation ID. An existing result also does not re-grant access after authorization or the session has been revoked.
 
-## 5. Thời gian chờ và giới hạn thử
+## 5. Wait times and attempt limits
 
-Thời gian chờ giúp giảm gửi dồn và hỗ trợ người dùng hiểu lúc nào nên tiếp tục. Máy chủ quyết định việc chấp nhận yêu cầu; đồng hồ giao diện chỉ thể hiện chỉ dẫn hiện tại.
+Wait times help reduce request flooding and help users understand when they should continue. The server decides whether to accept a request; the UI timer only displays the current guidance.
 
-[RFC 6585 định nghĩa HTTP 429](https://www.rfc-editor.org/rfc/rfc6585.html#section-4) cho trường hợp quá nhiều yêu cầu và cho phép phản hồi kèm `Retry-After`. [RFC 9110 mô tả Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3) với giá trị là số giây chờ hoặc một thời điểm HTTP-date.
+[RFC 6585 defines HTTP 429](https://www.rfc-editor.org/rfc/rfc6585.html#section-4) for too many requests and allows responses to include `Retry-After`. [RFC 9110 describes Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3) with a value in wait seconds or an HTTP-date timestamp.
 
-Ví dụ ở một bước được phép công bố khoảng chờ:
+Example at a step where disclosing the wait period is permitted:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -96,79 +96,79 @@ Content-Type: application/json
 
 {
   "code": "RECOVERY_RETRY_LATER",
-  "message": "Chưa thể tiếp tục lúc này. Vui lòng thử lại sau."
+  "message": "Unable to continue right now. Please try again later."
 }
 ```
 
-Giá trị 60 chỉ là minh họa, không phải thời hạn mặc định cho mọi hệ thống.
+The value `60` is only illustrative, not a default duration for every system.
 
-Client cần hiểu phản hồi theo hợp đồng, không coi mọi lỗi mạng là 429. Khi nhận thời gian chờ hợp lệ, giao diện thông báo khoảng chờ và không gửi trước hạn. Nếu hết đồng hồ, người dùng được yêu cầu tiếp tục; máy chủ vẫn có thể đánh giá lại và yêu cầu chờ thêm.
+The client needs to interpret responses according to the contract and not treat every network error as a `429`. When receiving a valid wait time, the UI informs the user of the wait period and does not send early. Once the timer finishes, the user is allowed to try continuing; the server may still re-evaluate and require waiting longer.
 
-Các lớp tự động thử lại nên có số lần tối đa, thời hạn tổng và khoảng nghỉ phù hợp. Với lỗi tạm thời được phép retry, có thể tăng khoảng nghỉ và thêm độ lệch ngẫu nhiên để giảm dồn tải. Chỉ chọn một nơi điều phối retry nhằm tránh vòng lặp ở client, gateway và service nhân số yêu cầu lên.
+Automatic retry layers should have a maximum attempt count, total deadline, and appropriate backoff interval. For transient errors allowed to be retried, backoff can be increased and jitter added to reduce load spikes. Choose only one place to orchestrate retries to avoid loops across client, gateway, and service multiplying request counts.
 
-Không áp dụng retry tự động cho mọi lần mã sai. Một mã bị từ chối là kết quả xác minh, không phải sự cố mạng cần phát lại liên tục.
+Do not apply automatic retries to every wrong code attempt. A rejected code is a verification result, not a network failure that needs continuous replay.
 
-## 6. Gửi lại mã mà người dùng vẫn hiểu mã nào còn dùng được
+## 6. Resending codes while users still know which code is valid
 
-“Gửi lại mã” có thể là gửi lại cùng một mã còn hiệu lực hoặc phát hành mã mới, tùy thiết kế. Nếu mã mới vô hiệu hóa mã cũ, cần giải thích rõ sau phản hồi phù hợp: “Hãy dùng mã mới nhất. Mã trước đó không còn hiệu lực.”
+“Resend code” can mean resending the same still-valid code or issuing a new code, depending on design. If a new code invalidates the old code, explain clearly after the appropriate response: “Please use the newest code. Previous codes are no longer valid.”
 
-Một hành trình dễ hiểu gồm:
+An understandable journey includes:
 
-1. Giữ người dùng tại bước hiện tại khi yêu cầu gửi lại.
-2. Hiển thị trạng thái đang xử lý và chặn gửi trùng vô tình.
-3. Chỉ thông báo kết quả tương ứng với phản hồi máy chủ.
-4. Cập nhật hướng dẫn về mã đang có hiệu lực và thời gian chờ.
-5. Cung cấp đường tiếp tục nếu người dùng không còn dùng được phương thức này.
+1. Keep the user at the current step when requesting a resend.
+2. Show processing state and prevent accidental duplicate submissions.
+3. Only announce outcomes matching the server response.
+4. Update guidance on which code is currently valid and the wait time.
+5. Provide a continuation path if the user can no longer use this method.
 
-Không khẳng định mã đã đến hộp thư hoặc điện thoại chỉ vì hệ thống đã tiếp nhận yêu cầu. Có thể hướng dẫn kiểm tra kênh nhận, thư rác và thời gian chờ; không bắt người dùng bấm gửi lại liên tục.
+Do not assert that the code has arrived in the inbox or phone just because the system accepted the request. You can guide checking the receiving channel, spam folder, and wait time; do not force users to click resend repeatedly.
 
-Khi có nhiều phản hồi về không đúng thứ tự, giao diện cần tránh để phản hồi cũ ghi đè ngữ cảnh mới. Chẳng hạn, sau khi chuyển sang phương thức khác, một phản hồi gửi lại chậm không được tự kéo người dùng trở về màn hình cũ.
+When multiple responses arrive out of order, the UI needs to avoid letting an old response overwrite a new context. For instance, after switching to another method, a slow resend response must not pull the user back to the old screen.
 
-Đổi ngôn ngữ, tải lại trang hoặc mở tab mới không làm mới ngân sách gửi. Máy chủ cần kiểm soát theo những phạm vi thích hợp của hệ thống, đồng thời tránh làm người dùng chung mạng bị ảnh hưởng quá mức chỉ vì dùng cùng địa chỉ IP.
+Switching languages, refreshing the page, or opening a new tab does not reset the send budget. The server must enforce controls across appropriate scopes of the system, while avoiding overly impacting users on shared networks just because they share an IP address.
 
-## 7. Không biến thử lại thành công cụ lạm dụng
+## 7. Do not turn retries into an abuse vector
 
-[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) khuyến nghị bảo vệ khỏi yêu cầu tự động quá mức và không khóa tài khoản chỉ vì bị tấn công qua chức năng quên mật khẩu. Kẻ ngoài có thể dùng việc khóa như vậy để ngăn chủ tài khoản truy cập.
+[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) recommends protecting against excessive automated requests and not locking accounts merely because they are targeted through the forgot-password feature. Outsiders could use such lockouts to deny the account owner access.
 
-Trong thiết kế safe retry, cần tách:
+In a safe retry design, separate:
 
-- Giới hạn yêu cầu gửi hướng dẫn.
-- Giới hạn các lần thử bằng chứng.
-- Thời hạn của token hoặc challenge.
-- Quyền và thời hạn của phiên khôi phục.
-- Trạng thái đăng nhập thông thường của tài khoản.
+- Limits on requests to send instructions.
+- Limits on evidence verification attempts.
+- Lifetime of tokens or challenges.
+- Permissions and lifetime of the recovery session.
+- Normal sign-in status of the account.
 
-Yêu cầu một mã mới không mặc nhiên được đặt lại toàn bộ số lần đoán. Tạo một recovery context mới cũng không nên trở thành cách vượt các giới hạn rộng hơn mà chính sách đang bảo vệ.
+Requesting a new code does not implicitly reset the entire guess budget. Creating a new recovery context should also not become a way to bypass broader limits enforced by policy.
 
-Tại bước công khai, phản hồi cần giữ mức tiết lộ nhất quán giữa định danh tồn tại và không tồn tại. Nội dung chờ, mã lỗi và metadata cũng cần phù hợp với mức tiết lộ đó. Không công khai “tài khoản này chỉ còn một lần thử” nếu người gửi chưa được phép biết trạng thái riêng của tài khoản.
+At public steps, responses need to maintain consistent disclosure levels between existing and non-existent identifiers. Wait messages, error codes, and metadata must also match that disclosure level. Do not disclose “this account only has one attempt left” if the sender is not yet authorized to know the account's private status.
 
-Không hướng người dùng tắt MFA, đổi thiết bị để né giới hạn hoặc gửi token cho nhân viên hỗ trợ. Nếu không còn phương thức sử dụng được, cung cấp quy trình dự phòng có xác minh phù hợp; việc người dùng gặp khó khăn không tự trở thành bằng chứng danh tính.
+Do not tell users to disable MFA, switch devices to dodge limits, or send tokens to support staff. If no usable method remains, provide a fallback process with appropriate verification; a user's difficulty does not by itself become proof of identity.
 
-## 8. Thao tác nhạy cảm đã hoàn tất nhưng phản hồi bị mất
+## 8. A sensitive operation completed but the response was lost
 
-Đặt lại mật khẩu, thay MFA hoặc thu hồi passkey có thể làm thay đổi trạng thái mà request đang dựa vào. Vì vậy, nút thử lại ở bước cuối cần được thiết kế cùng hợp đồng chuyển trạng thái.
+Resetting a password, replacing MFA, or revoking a passkey can alter the very state that the request relied upon. Therefore, a retry button at the final step needs to be designed alongside the state-transition contract.
 
-Ví dụ: máy chủ đã chấp nhận token, lưu mật khẩu mới và đánh dấu token đã dùng. Phản hồi bị mất. Nếu client gửi lại, một câu “Token đã dùng” đơn lẻ có thể khiến chủ tài khoản tưởng khôi phục thất bại.
+For example: the server accepted the token, saved the new password, and marked the token used. The response was lost. If the client re-sends, a bare “Token already used” message might make the account owner think recovery failed.
 
-Một thiết kế có đối chiếu kết quả cần cho phép xác nhận cùng thao tác đã hoàn tất trong phạm vi quyền thích hợp. Điều đó không có nghĩa cho phép token đã dùng thực hiện thay đổi mới. Nếu không còn quyền xem kết quả, giao diện hướng người dùng tới lối tiếp tục an toàn, chẳng hạn đăng nhập bằng phương thức vừa thiết lập hoặc bắt đầu lại theo chính sách.
+A design with result reconciliation should allow confirming that the same operation completed within the appropriate permission scope. That does not mean allowing a used token to perform a new change. If permission to view the result no longer exists, the UI guides the user to a safe continuation path, such as signing in with the newly set method or starting over per policy.
 
-Cũng phải mô tả đúng phạm vi session. Nếu thay đổi đã hoàn tất nhưng một phần xử lý thu hồi phiên còn đang chờ, không thông báo mọi phiên đã bị đóng. Việc gửi lại request không được tự tạo phiên đăng nhập mới hoặc kéo dài phiên khôi phục.
+The session scope must also be described accurately. If the change completed while part of session revocation is still pending, do not announce that all sessions have been closed. Re-sending a request must not automatically create a new sign-in session or extend the recovery session.
 
-Dữ liệu nhạy cảm không nên được lưu vào lịch sử trình duyệt, log hay bộ nhớ bền vững chỉ để thuận tiện cho retry. Giữ những thông tin tối thiểu phục vụ cùng thao tác trong phạm vi được cho phép, rồi xóa khi kết thúc.
+Sensitive data should not be saved in browser history, logs, or persistent storage just to make retries convenient. Keep the minimum information needed for the same operation within the permitted scope, then clear it upon completion.
 
-## 9. Tình huống minh họa
+## 9. Illustrative scenario
 
-Nam mất điện thoại chứa MFA và đang dùng phương thức khôi phục đã đăng ký. Mạng trên máy tính không ổn định.
+Nam lost the phone containing his MFA and is using a registered recovery method. The network on his computer is unstable.
 
-| Thời điểm | Điều xảy ra | Trải nghiệm cần có |
+| Moment | What happens | Required experience |
 | --- | --- | --- |
-| Nam bấm xác minh | Một thao tác được gửi | Hiển thị đang xử lý, tránh nhấp đúp |
-| Máy chủ xử lý nhưng phản hồi bị mất | Client chưa biết kết quả | Hiển thị chưa xác định kết quả |
-| Client đối chiếu theo hợp đồng | Nhận kết quả của cùng thao tác | Chuyển đúng bước, không xác minh lại như một ý định mới |
-| Nam yêu cầu mã mới ở bước khác | Tạo ý định gửi mới | Kiểm tra hạn chờ và ngân sách gửi |
-| Nam mở thêm tab | Xuất hiện một giao diện khác | Vẫn chịu cùng kiểm soát máy chủ |
-| Thay đổi cuối được xác nhận | Luồng đạt kết quả thực tế | Thông báo đúng thay đổi và đường đăng nhập tiếp theo |
+| Nam clicks verify | One operation is sent | Show processing, prevent double-click |
+| Server processes but response is lost | Client does not yet know the outcome | Show outcome undetermined |
+| Client reconciles per contract | Receives result of the same operation | Advance to the right step, do not re-verify as a new intent |
+| Nam requests a new code at another step | Creates a new send intent | Check cooldown and send budget |
+| Nam opens another tab | Another UI instance appears | Still subject to the same server controls |
+| Final change is confirmed | Flow reaches actual outcome | Announce exact change and next sign-in path |
 
-Nếu đối chiếu không thành công, hệ thống giữ thông báo trung thực và giới hạn số lần thử tự động. Người dùng có một hành động tiếp tục rõ ràng thay vì vòng xoay vô hạn hoặc thông báo thành công không có căn cứ.
+If reconciliation fails, the system keeps an honest message and limits automatic attempts. The user has a clear continuation action rather than an infinite spinner or an unfounded success notice.
 
-Trải nghiệm thử lại an toàn giúp người dùng tiếp tục sau gián đoạn mà vẫn bảo toàn ý định của thao tác. Giao diện giải thích trạng thái; hợp đồng API, token dùng một lần, giới hạn lạm dụng và kiểm soát session giữ cho việc tiếp tục đó an toàn.
+A safe retry experience helps users recover from interruptions while preserving the intent of the operation. The UI explains the state; the API contract, one-time tokens, abuse limits, and session controls keep that continuation safe.

@@ -1,591 +1,591 @@
 # Cross-boundary data flow
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cross-boundary data flow và phân biệt luồng dữ liệu nội bộ với luồng vượt qua ranh giới tin cậy.
-- Xác định trust boundary giữa service, tenant, account, network, cloud, region, data store và tổ chức.
-- Mô hình hóa dữ liệu, identity, context và quyền khi đi qua nhiều thành phần.
-- Đánh giá rủi ro khi dữ liệu được chia sẻ, chuyển tiếp, sao chép, biến đổi hoặc export.
-- Bảo vệ provenance, integrity, confidentiality và tenant isolation trong suốt vòng đời luồng.
-- Thiết kế authentication, authorization, encryption, key management và egress control theo từng boundary.
-- Kiểm soát identity propagation, delegated access, service account và confused deputy.
-- Quản lý schema transformation, data classification, minimization, retention và data residency.
-- Phát hiện rủi ro từ replay, duplicate, stale permission, TOCTOU, partial failure và policy drift.
-- Thiết lập lineage, audit, monitoring và kiểm thử end-to-end cho cross-boundary data flow.
+- Explain cross-boundary data flows and distinguish internal data flows from flows crossing trust boundaries.
+- Identify trust boundaries across services, tenants, accounts, networks, clouds, regions, data stores, and organizations.
+- Model data, identities, context, and permissions as they traverse multiple components.
+- Assess risks when data is shared, forwarded, copied, transformed, or exported.
+- Protect provenance, integrity, confidentiality, and tenant isolation throughout the flow lifecycle.
+- Design authentication, authorization, encryption, key management, and egress controls per boundary.
+- Control identity propagation, delegated access, service accounts, and confused deputies.
+- Manage schema transformations, data classification, minimization, retention, and data residency.
+- Detect risks arising from replay, duplicates, stale permissions, TOCTOU, partial failures, and policy drift.
+- Establish lineage, auditing, monitoring, and end-to-end testing for cross-boundary data flows.
 
-## 1. Cross-boundary data flow là gì?
+## 1. What Is a Cross-Boundary Data Flow?
 
-**Cross-boundary data flow** là luồng dữ liệu di chuyển qua một hoặc nhiều ranh giới có khác biệt về mức độ tin cậy, quyền kiểm soát, danh tính, chính sách bảo mật hoặc trách nhiệm vận hành. Ranh giới có thể nằm giữa hai service, hai tenant, hai cloud account, hai network zone, hai region, hai tổ chức hoặc giữa hệ thống nội bộ và nhà cung cấp bên ngoài.
+A **cross-boundary data flow** is a data flow that moves across one or more boundaries where trust levels, control authority, identities, security policies, or operational responsibilities differ. Boundaries can lie between two services, two tenants, two cloud accounts, two network zones, two regions, two organizations, or between internal systems and external vendors.
 
-Dữ liệu có thể đi qua boundary bằng API call, message/event, file transfer, database replication, ETL, backup, log export, telemetry, object storage sharing hoặc service mesh. Mỗi lần vượt boundary, hệ thống cần xác định dữ liệu nào được phép đi qua, ai có quyền gửi/nhận, dữ liệu có được bảo vệ trong truyền và lưu trữ không, consumer có thể tin điều gì và trách nhiệm kiểm soát thuộc về ai.
+Data can cross boundaries via API calls, messages/events, file transfers, database replication, ETL, backups, log exports, telemetry, object storage sharing, or service meshes. Every time data crosses a boundary, the system must determine what data is allowed through, who may send/receive it, whether it is protected in transit and at rest, what the consumer can trust, and who owns enforcement.
 
-Cross-boundary data flow là trọng tâm của **data flow và trust attack surface**. Một hệ thống có thể bảo vệ từng service riêng lẻ nhưng vẫn gặp sự cố khi identity context bị mất, dữ liệu nhạy cảm được chuyển sang vùng có policy yếu hơn hoặc consumer tin metadata do producer tự khai.
+Cross-boundary data flows are central to the **data flow and trust attack surface**. A system may secure each individual service yet still suffer incidents when identity context is lost, sensitive data moves into a zone with weaker policies, or consumers trust self-asserted producer metadata.
 
-### 1.1. Boundary không chỉ là network boundary
+### 1.1. Boundaries Are Not Only Network Boundaries
 
-Hai service nằm trong cùng VPC vẫn có thể thuộc hai trust domain khác nhau. Hai workload cùng cluster có thể thuộc tenant hoặc team khác nhau. Ngược lại, hai region hoặc cloud account khác nhau có thể được kết nối bằng identity federation và policy chặt chẽ. Cần xác định boundary theo quyền kiểm soát và policy, không chỉ theo sơ đồ mạng.
+Two services inside the same VPC can still belong to different trust domains. Two workloads in the same cluster can belong to different tenants or teams. Conversely, two different regions or cloud accounts can be connected via identity federation and strict policies. Define boundaries by control authority and policy, not solely by network diagrams.
 
-### 1.2. Vì sao luồng qua boundary nhạy cảm?
+### 1.2. Why Boundary-Crossing Flows Are Sensitive
 
-- Dữ liệu có thể rời khỏi vùng kiểm soát ban đầu.
-- Consumer có thể hiểu sai classification hoặc quyền của producer.
-- Identity và tenant context có thể bị mất hoặc bị giả mạo.
-- Transform có thể làm thay đổi semantics hoặc loại bỏ metadata bảo mật.
-- Bản sao có thể tồn tại lâu hơn dữ liệu nguồn.
-- Policy ở destination có thể yếu hơn source.
-- Một service trung gian có thể dùng quyền của mình thay mặt caller.
-- Failure hoặc retry có thể tạo duplicate, stale data hoặc ghi sai destination.
+- Data may leave its original zone of control.
+- Consumers may misinterpret the producer's classification or permissions.
+- Identity and tenant context can be lost or spoofed.
+- Transformations can alter semantics or strip security metadata.
+- Copies may outlive the source data.
+- Policies at the destination may be weaker than at the source.
+- An intermediate service may exercise its own privileges on behalf of a caller.
+- Failures or retries can cause duplicates, stale data, or writes to the wrong destination.
 
-### 1.3. Phạm vi bài học
+### 1.3. Scope of This Lesson
 
-Bài học tập trung vào luồng dữ liệu sau khi đã đi vào hệ thống và cách bảo vệ khi dữ liệu đi qua nhiều trust domain. Các nội dung gồm API/service integration, message/event, shared storage, cross-account transfer, tenant-to-tenant sharing, replication, analytics, vendor exchange và data export.
+This lesson focuses on data flows after data has entered the system and how to protect them as they traverse multiple trust domains. Topics include API/service integrations, messages/events, shared storage, cross-account transfers, tenant-to-tenant sharing, replication, analytics, vendor exchanges, and data exports.
 
-## 2. Phân loại boundary
+## 2. Boundary Classification
 
-Cần xác định loại boundary vì mỗi loại có chính sách và cơ chế bảo vệ khác nhau.
+Identify the boundary type because each type requires different policies and protection mechanisms.
 
-| Boundary | Ví dụ | Câu hỏi bảo mật |
+| Boundary | Example | Security Questions |
 |---|---|---|
-| Service | API giữa hai microservice | Caller identity và resource scope có được giữ không? |
-| Tenant | Dữ liệu tenant A sang tenant B | Có authorization và consent đúng không? |
-| Network zone | Internal sang DMZ hoặc Internet | Egress và destination có được kiểm soát không? |
-| Cloud account | Account production sang analytics | Role, bucket policy và key scope có đúng không? |
-| Organization | Công ty sang vendor/partner | Hợp đồng, purpose và data handling có rõ không? |
-| Region/country | Region nội địa sang region khác | Data residency và transfer requirement có được đáp ứng không? |
-| Classification | Confidential sang internal/public | Có được phép hạ classification không? |
-| Privilege | User context sang service identity | Có confused deputy hoặc privilege amplification không? |
+| Service | API between two microservices | Are caller identity and resource scope preserved? |
+| Tenant | Data from tenant A to tenant B | Are proper authorization and consent in place? |
+| Network zone | Internal to DMZ or Internet | Are egress and destinations controlled? |
+| Cloud account | Production account to analytics | Are roles, bucket policies, and key scopes accurate? |
+| Organization | Company to vendor/partner | Are contract, purpose, and data handling clear? |
+| Region/country | Domestic region to another region | Are data residency and transfer requirements met? |
+| Classification | Confidential to internal/public | Is downgrading classification permitted? |
+| Privilege | User context to service identity | Is there confused deputy or privilege amplification risk? |
 
-### 2.1. Trust boundary và policy boundary
+### 2.1. Trust Boundaries vs. Policy Boundaries
 
-Trust boundary mô tả nơi giả định tin cậy thay đổi. Policy boundary mô tả nơi một tập quy tắc khác được áp dụng. Hai loại có thể trùng nhau nhưng không bắt buộc. Ví dụ một data lake có thể nằm trong cùng cloud account nhưng có policy truy cập khác với application database.
+A trust boundary describes where trust assumptions change. A policy boundary describes where a different rule set applies. The two often overlap but need not be identical. For example, a data lake may sit in the same cloud account yet enforce different access policies than the application database.
 
-### 2.2. Boundary map
+### 2.2. Boundary Mapping
 
-Với mỗi luồng, vẽ source, intermediary, destination và boundary. Ghi identity, protocol, data classification, encryption, authorization và owner ở từng đoạn. Không chỉ vẽ mũi tên giữa hai hộp mà bỏ qua broker, cache, temporary storage hoặc export job.
+For each flow, map the source, intermediaries, destination, and boundaries. Record identity, protocol, data classification, encryption, authorization, and owner at every segment. Never just draw an arrow between two boxes while ignoring brokers, caches, temporary storage, or export jobs.
 
-### 2.3. Boundary có thể thay đổi
+### 2.3. Boundaries Can Shift
 
-Một service có thể chuyển từ private sang public, tenant mới có thể được onboard, vendor có thể thay region xử lý hoặc data lake có thể được mở cho nhóm mới. Khi policy hoặc topology thay đổi, luồng cũ cần được đánh giá lại.
+A service may transition from private to public, a new tenant may onboard, a vendor may change processing regions, or a data lake may open to a new group. Whenever policies or topology change, existing flows must be re-evaluated.
 
-## 3. Inventory cross-boundary flow
+## 3. Inventorying Cross-Boundary Flows
 
-Inventory cần mô tả cả dữ liệu và quyền đi cùng luồng.
+An inventory must document both the data and the permissions traveling with the flow.
 
-### 3.1. Trường thông tin tối thiểu
+### 3.1. Minimum Information Fields
 
-Với mỗi data flow, ghi:
+For each data flow, record:
 
-- Flow ID, owner và mục đích nghiệp vụ.
-- Source system, producer identity và source resource.
-- Intermediary: gateway, broker, ETL, cache hoặc storage.
-- Destination system, consumer identity và destination resource.
-- Boundary type và trust level hai phía.
-- Data classification, field và record scope.
-- Protocol, format, schema và version.
-- Authentication, authorization và integrity control.
-- Encryption in transit/at rest và key owner.
-- Transformation, masking, tokenization hoặc aggregation.
-- Retention, replication, backup và deletion behavior.
-- Network route, egress policy và region.
-- Audit, monitoring, incident owner và review date.
+- Flow ID, owner, and business purpose.
+- Source system, producer identity, and source resource.
+- Intermediaries: gateways, brokers, ETL, caches, or storage.
+- Destination system, consumer identity, and destination resource.
+- Boundary type and trust levels on both sides.
+- Data classification, fields, and record scope.
+- Protocol, format, schema, and version.
+- Authentication, authorization, and integrity controls.
+- Encryption in transit/at rest and key owner.
+- Transformations, masking, tokenization, or aggregation.
+- Retention, replication, backup, and deletion behavior.
+- Network route, egress policy, and region.
+- Audit, monitoring, incident owner, and review date.
 
-### 3.2. Phát hiện luồng không được khai báo
+### 3.2. Discovering Undeclared Flows
 
-Tìm các đường truyền dữ liệu ngoài API spec:
+Look for data transfer paths outside API specifications:
 
-- Scheduled export và batch transfer.
-- Object storage replication hoặc notification.
-- Database link, CDC và read replica.
-- Message bridge và cross-account subscription.
-- Vendor support bundle hoặc diagnostic upload.
-- Analytics SDK, telemetry và crash reporting.
-- Backup copy, snapshot và disaster recovery.
-- Manual download, spreadsheet và shared folder.
-- Service mesh egress và proxy route.
-- Admin console export hoặc support impersonation.
+- Scheduled exports and batch transfers.
+- Object storage replication or notifications.
+- Database links, CDC, and read replicas.
+- Message bridges and cross-account subscriptions.
+- Vendor support bundles or diagnostic uploads.
+- Analytics SDKs, telemetry, and crash reporting.
+- Backup copies, snapshots, and disaster recovery.
+- Manual downloads, spreadsheets, and shared folders.
+- Service mesh egress and proxy routes.
+- Admin console exports or support impersonation.
 
-### 3.3. Data flow register
+### 3.3. Data Flow Register
 
-Duy trì một register có owner và trạng thái. Luồng mới chỉ được bật sau khi xác định source, destination, purpose, data classification, identity, policy và retention. Luồng đã ngừng cần revoke credential, xóa subscription và xử lý bản sao theo retention.
+Maintain a register with owners and status. New flows should only be enabled after defining source, destination, purpose, data classification, identity, policy, and retention. Decommissioned flows must revoke credentials, delete subscriptions, and handle copies per retention policy.
 
-### 3.4. Không nhầm inventory endpoint với inventory flow
+### 3.4. Do Not Confuse Endpoint Inventory with Flow Inventory
 
-Một API endpoint có thể tạo nhiều data flow tới database, queue, analytics và vendor. Ngược lại, một flow có thể đi qua nhiều endpoint và worker. Inventory cần mô tả quan hệ end-to-end thay vì chỉ liệt kê URL.
+A single API endpoint can spawn multiple data flows to databases, queues, analytics, and vendors. Conversely, a single flow may pass through multiple endpoints and workers. The inventory must capture end-to-end relationships rather than just a list of URLs.
 
-## 4. Source, intermediary và destination
+## 4. Source, Intermediary, and Destination
 
-Mỗi thành phần trong luồng có vai trò và mức tin cậy riêng.
+Each component in a flow plays a distinct role with its own trust level.
 
 ### 4.1. Source
 
-Xác định ai tạo dữ liệu, nguồn có được xác thực không, dữ liệu có thể bị sửa sau khi tạo không và source có quyền phát dữ liệu loại đó không. Producer identity không thay thế validation nội dung.
+Determine who creates the data, whether the source is authenticated, whether data can be modified after creation, and whether the source is authorized to emit that data type. Producer identity does not replace content validation.
 
-### 4.2. Intermediary
+### 4.2. Intermediaries
 
-Gateway, broker, ETL, cache, proxy và temporary storage có thể đọc, sửa, route hoặc lưu dữ liệu. Chúng cần được đưa vào threat model. Một intermediary có quyền đọc plaintext có thể trở thành điểm rò rỉ hoặc confused deputy.
+Gateways, brokers, ETL pipelines, caches, proxies, and temporary storage can read, modify, route, or store data. Include them in the threat model. An intermediary with plaintext access can become a leakage point or confused deputy.
 
 ### 4.3. Destination
 
-Consumer cần xác minh data contract, source identity, tenant context và authorization trước khi sử dụng. Destination phải có access policy, encryption, retention và deletion phù hợp với classification nhận được.
+Consumers must verify the data contract, source identity, tenant context, and authorization before using data. The destination must enforce access policies, encryption, retention, and deletion matching the received classification.
 
-### 4.4. Shared responsibility
+### 4.4. Shared Responsibility
 
-Trong cloud hoặc vendor integration, trách nhiệm bảo vệ có thể chia giữa provider và customer. Ghi rõ ai quản lý network, encryption key, access policy, log, backup, deletion và incident notification. Không giả định provider tự chịu trách nhiệm cho mọi bản sao dữ liệu.
+In cloud or vendor integrations, protection responsibilities may be split between provider and customer. Explicitly document who manages networking, encryption keys, access policies, logs, backups, deletion, and incident notification. Never assume a provider automatically protects every copy of your data.
 
-## 5. Data classification và policy propagation
+## 5. Data Classification and Policy Propagation
 
-Classification cần được duy trì khi dữ liệu đi qua boundary và được biến đổi.
+Classification must be preserved as data crosses boundaries and undergoes transformations.
 
-### 5.1. Phân loại dữ liệu
+### 5.1. Data Classification
 
-Có thể dùng các mức public, internal, confidential, restricted hoặc hệ phân loại của tổ chức. Ngoài mức tổng thể, có thể gắn nhãn cho field như PII, payment, credential, health, security telemetry hoặc regulated data.
+Use levels such as public, internal, confidential, restricted, or your organization's taxonomy. Beyond overall levels, tag fields such as PII, payment, credentials, health, security telemetry, or regulated data.
 
-### 5.2. Không tự động hạ classification
+### 5.2. Do Not Automatically Downgrade Classification
 
-Khi dữ liệu được aggregate, mask hoặc tokenization, classification có thể thay đổi nếu có bằng chứng và policy cho phép. Việc copy sang analytics hoặc đổi format không làm dữ liệu trở thành public. Chỉ hạ classification theo quy trình được phê duyệt và xem xét khả năng tái nhận diện.
+When data is aggregated, masked, or tokenized, classification may change only if supported by evidence and policy. Copying to analytics or changing file formats does not make data public. Downgrade classification only through an approved process that evaluates re-identification risk.
 
-### 5.3. Policy propagation
+### 5.3. Policy Propagation
 
-Metadata classification, tenant, purpose, retention và sensitivity cần đi cùng data flow hoặc được ánh xạ bằng metadata đáng tin. Consumer không nên phải suy đoán mức bảo vệ từ tên file, topic hoặc bucket.
+Metadata for classification, tenant, purpose, retention, and sensitivity should travel with the data flow or be mapped via trusted metadata. Consumers should never have to guess protection requirements from filenames, topic names, or bucket names.
 
-### 5.4. Field-level policy
+### 5.4. Field-Level Policies
 
-Một record có thể chứa field với sensitivity khác nhau. Có thể cần tách field, masking hoặc projection trước khi chuyển sang destination. Không gửi toàn bộ record nếu consumer chỉ cần một phần.
+A single record may contain fields with different sensitivities. Split fields, mask, or project before sending to a destination. Never send the full record if the consumer needs only a subset.
 
-## 6. Identity propagation và delegated access
+## 6. Identity Propagation and Delegated Access
 
-Một trong những rủi ro lớn nhất của cross-boundary flow là mất hoặc thay đổi identity context.
+One of the biggest risks in cross-boundary flows is losing or altering identity context.
 
-### 6.1. End-user context
+### 6.1. End-User Context
 
-Khi service A gọi service B thay mặt user, cần xác định B có cần biết user gốc hay chỉ cần service identity. Nếu cần delegated access, truyền context bằng token hoặc cơ chế delegation được thiết kế rõ, có audience, scope và lifetime phù hợp.
+When service A calls service B on behalf of a user, determine whether B needs the original user identity or only the service identity. If delegated access is needed, pass context via an explicitly designed token or delegation mechanism with appropriate audience, scope, and lifetime.
 
-### 6.2. Service identity
+### 6.2. Service Identity
 
-Service-to-service authentication xác minh workload gọi. Nó không tự chứng minh workload được phép đọc mọi resource. Destination vẫn cần authorize principal trên action và resource cụ thể.
+Service-to-service authentication verifies the calling workload. It does not automatically prove the workload is allowed to read every resource. The destination still must authorize the principal for the specific action and resource.
 
-### 6.3. Confused deputy
+### 6.3. Confused Deputy
 
-Một service có quyền rộng có thể bị caller lừa dùng quyền đó để truy cập dữ liệu ngoài phạm vi caller. Giữ caller context, kiểm tra delegated permission và giới hạn service identity theo task. Không dùng service account tổng quát để phục vụ mọi tenant.
+A broadly privileged service can be tricked by a caller into exercising those privileges on data outside the caller's scope. Preserve caller context, enforce delegated permissions, and scope service identities per task. Never use a single catch-all service account to serve all tenants.
 
-### 6.4. Token audience và scope
+### 6.4. Token Audience and Scope
 
-Token dành cho service B không nên được chấp nhận tại service C. Kiểm tra issuer, audience, subject, expiry, scope và delegation chain. Không chuyển tiếp access token nguyên bản tới mọi downstream chỉ vì tiện.
+A token issued for service B must not be accepted by service C. Verify issuer, audience, subject, expiration, scope, and delegation chain. Never forward raw access tokens blindly to every downstream service out of convenience.
 
-### 6.5. Identity mapping qua tổ chức
+### 6.5. Cross-Organization Identity Mapping
 
-Với partner hoặc vendor, ánh xạ identity ngoài vào principal nội bộ theo allowlist và purpose. Không dùng email, username hoặc field trong payload làm bằng chứng identity nếu chưa xác minh qua cơ chế tin cậy.
+For partners or vendors, map external identities to internal principals using allowlists and purpose restrictions. Never treat emails, usernames, or payload fields as identity proof unless verified through a trusted mechanism.
 
-## 7. Authorization xuyên boundary
+## 7. Cross-Boundary Authorization
 
-Authorization cần được đánh giá ở source, intermediary và destination theo trách nhiệm của từng lớp.
+Authorization must be evaluated at the source, intermediaries, and destination according to each layer's responsibilities.
 
-### 7.1. Source authorization
+### 7.1. Source Authorization
 
-Source chỉ phát dữ liệu mà caller hoặc workload được phép truy cập. Nếu user yêu cầu export, kiểm tra quyền trên tenant, record và field trước khi tạo file.
+The source may emit only data the caller or workload is authorized to access. If a user requests an export, verify tenant, record, and field permissions before generating the file.
 
-### 7.2. Destination authorization
+### 7.2. Destination Authorization
 
-Destination xác minh producer được phép ghi vào resource nào. Không tin rằng request đã được authorize ở source thì destination có thể bỏ qua kiểm tra. Policy có thể thay đổi giữa lúc tạo và lúc xử lý.
+The destination verifies which resources a producer is allowed to write to. Never assume that because a request was authorized at the source, the destination can skip checks. Policies may change between creation and processing time.
 
-### 7.3. Tenant boundary
+### 7.3. Tenant Boundaries
 
-Tenant context phải được xác minh bằng identity hoặc mapping server-side. Không lấy tenant ID từ payload làm authority. Với batch hoặc multi-tenant flow, ghi rõ tenant scope và kiểm tra từng record nếu dataset có thể trộn tenant.
+Tenant context must be verified via identity or server-side mapping. Never treat a tenant ID inside a payload as authoritative. For batch or multi-tenant flows, declare tenant scope explicitly and validate per record if datasets can mix tenants.
 
-### 7.4. Purpose limitation
+### 7.4. Purpose Limitation
 
-Một consumer được phép nhận dữ liệu cho analytics không nhất thiết được phép dùng dữ liệu cho quảng cáo, profiling hoặc mục đích khác. Gắn purpose với flow và enforce ở destination khi có thể.
+A consumer authorized to receive data for analytics is not necessarily allowed to use it for advertising, profiling, or other purposes. Bind purpose to the flow and enforce it at the destination where possible.
 
-### 7.5. Least privilege
+### 7.5. Least Privilege
 
-Giới hạn quyền read, write, publish, subscribe, export, decrypt và administer riêng biệt. Tách identity cho transfer job, consumer và operator. Thu hồi quyền khi flow kết thúc.
+Separate read, write, publish, subscribe, export, decrypt, and administer permissions. Segregate identities for transfer jobs, consumers, and operators. Revoke permissions when a flow ends.
 
-## 8. Confidentiality và encryption
+## 8. Confidentiality and Encryption
 
-Dữ liệu cần được bảo vệ khi di chuyển và khi được lưu ở intermediary hoặc destination.
+Data must be protected in transit and while stored in intermediaries or destinations.
 
-### 8.1. Encryption in transit
+### 8.1. Encryption in Transit
 
-Dùng TLS hoặc cơ chế mã hóa được nền tảng hỗ trợ cho API, broker, database replication và file transfer. Xác minh certificate, hostname, trust chain và protocol version. Không tắt certificate validation để khắc phục lỗi kết nối tạm thời.
+Use TLS or platform-supported encryption for APIs, brokers, database replication, and file transfers. Verify certificates, hostnames, trust chains, and protocol versions. Never disable certificate validation as a workaround for transient connection errors.
 
-### 8.2. Encryption at rest
+### 8.2. Encryption at Rest
 
-Mã hóa database, object storage, queue, backup, staging và cache khi classification yêu cầu. Kiểm tra bản sao, snapshot và export có dùng encryption tương đương không.
+Encrypt databases, object storage, queues, backups, staging, and caches when classification requires it. Verify that replicas, snapshots, and exports use equivalent encryption.
 
-### 8.3. Key ownership
+### 8.3. Key Ownership
 
-Xác định ai kiểm soát key, ai có quyền encrypt/decrypt, cách rotation và cách thu hồi. Cross-account flow cần xem key policy có cho phép đúng destination principal hay không. Không chia sẻ một key quản trị rộng cho nhiều tenant hoặc service nếu có thể tách.
+Define who controls keys, who holds encrypt/decrypt permissions, rotation schedules, and revocation procedures. Cross-account flows must verify whether key policies grant access strictly to intended destination principals. Avoid sharing one broad administrative key across many tenants or services where separation is feasible.
 
-### 8.4. End-to-end encryption
+### 8.4. End-to-End Encryption
 
-Trong một số luồng, intermediary không cần đọc plaintext. Có thể mã hóa ở source và giải mã tại consumer. Đánh giá key distribution, metadata leakage, search/processing requirement và recovery trước khi áp dụng.
+In some flows, intermediaries do not need plaintext access. Data can be encrypted at the source and decrypted at the consumer. Evaluate key distribution, metadata leakage, search/processing requirements, and recovery before adopting this approach.
 
-### 8.5. Encryption không thay authorization
+### 8.5. Encryption Does Not Replace Authorization
 
-Một principal có quyền decrypt vẫn có thể đọc toàn bộ dữ liệu. Giới hạn quyền key và resource, audit decrypt event và không dùng encryption như lý do bỏ qua access control.
+A principal holding decryption rights can still read all decrypted data. Restrict both key permissions and resource permissions, audit decryption events, and never use encryption as an excuse to skip access controls.
 
-## 9. Integrity, authenticity và provenance
+## 9. Integrity, Authenticity, and Provenance
 
-Dữ liệu qua nhiều intermediary có thể bị thay đổi, replay hoặc gắn nhầm nguồn.
+Data traversing multiple intermediaries can be altered, replayed, or misattributed.
 
-### 9.1. Integrity control
+### 9.1. Integrity Controls
 
-Dùng TLS, checksum, message authentication code hoặc digital signature theo threat model. Checksum phát hiện lỗi truyền tải nhưng không chứng minh nguồn đáng tin nếu attacker có thể thay cả dữ liệu và checksum.
+Use TLS, checksums, message authentication codes, or digital signatures according to the threat model. Checksums detect transit corruption but do not prove trusted origin if an attacker can modify both data and checksum.
 
-### 9.2. Digital signature
+### 9.2. Digital Signatures
 
-Signature có thể xác minh producer và integrity của payload nếu key được quản lý đúng. Xác minh canonical representation, algorithm, key identity và key status. Xử lý rotation và revoke khi key compromise.
+Signatures can verify producer identity and payload integrity if keys are properly managed. Validate canonical representation, algorithm, key identity, and key status. Handle rotation and revocation on key compromise.
 
-### 9.3. Provenance metadata
+### 9.3. Provenance Metadata
 
-Ghi producer, source resource, event ID, timestamp, schema version, transformation, artifact digest và transfer job. Metadata cần được bảo vệ khỏi sửa đổi hoặc được ký/xác minh khi yêu cầu.
+Record producer, source resource, event ID, timestamp, schema version, transformations, artifact digests, and transfer job IDs. Metadata must be protected from tampering or signed/verified where required.
 
-### 9.4. Replay protection
+### 9.4. Replay Protection
 
-Dùng event ID, nonce, timestamp, sequence hoặc idempotency key. Kiểm tra replay window và trạng thái đã xử lý. Không dùng timestamp đơn lẻ nếu clock drift hoặc delayed delivery là bình thường.
+Use event IDs, nonces, timestamps, sequence numbers, or idempotency keys. Enforce replay windows and processed-state tracking. Never rely on timestamps alone if clock drift or delayed delivery is normal.
 
-### 9.5. Transformation integrity
+### 9.5. Transformation Integrity
 
-Khi ETL hoặc service biến đổi dữ liệu, ghi version của transformation và kết quả kiểm tra. Với luồng quan trọng, dùng hash/manifest hoặc reconciliation để xác minh record count và business invariant.
+When ETL or services transform data, record transformation versions and validation outcomes. For critical flows, use hashes/manifests or reconciliation to verify record counts and business invariants.
 
-## 10. Data transformation và semantic drift
+## 10. Data Transformation and Semantic Drift
 
-Dữ liệu thường được biến đổi khi qua boundary: đổi schema, encoding, timezone, field name, precision hoặc business meaning.
+Data is frequently transformed across boundaries: changing schemas, encodings, timezones, field names, precision, or business meaning.
 
-### 10.1. Schema mapping
+### 10.1. Schema Mapping
 
-Ghi mapping source-to-target và version. Kiểm tra required field, default, null handling, enum, numeric precision và date/time. Không coi parse thành công là mapping đúng.
+Document source-to-target mappings and versions. Check required fields, defaults, null handling, enums, numeric precision, and date/time formats. Never equate successful parsing with correct mapping.
 
-### 10.2. Semantic drift
+### 10.2. Semantic Drift
 
-Một field có thể giữ tên nhưng đổi ý nghĩa giữa hệ thống. Ví dụ status code hoặc timestamp được hiểu khác nhau. Contract cần định nghĩa semantics, unit, timezone và state transition.
+A field may keep the same name while changing meaning between systems—for example, status codes or timestamps interpreted differently. Contracts must define semantics, units, timezones, and state transitions.
 
-### 10.3. Data minimization và projection
+### 10.3. Data Minimization and Projection
 
-Chỉ chuyển field cần thiết. Loại bỏ credential, debug field hoặc PII không phục vụ purpose. Mask/tokenize dữ liệu khi destination không cần giá trị gốc.
+Transfer only needed fields. Strip credentials, debug fields, or PII not serving the purpose. Mask or tokenize data when the destination does not need raw values.
 
 ### 10.4. Reconciliation
 
-So sánh record count, key, checksum, aggregate và business invariant sau transform. Ghi nhận record bị reject hoặc quarantine. Không âm thầm drop dữ liệu mà không có báo cáo và owner.
+Compare record counts, keys, checksums, aggregates, and business invariants after transformations. Track rejected or quarantined records. Never silently drop data without reporting and ownership.
 
-### 10.5. Transformation code
+### 10.5. Transformation Code
 
-ETL script, mapping rule và schema converter là code có thể ảnh hưởng confidentiality và integrity. Review source, dependency, permission và release version như các thành phần sản xuất khác.
+ETL scripts, mapping rules, and schema converters are code that directly affects confidentiality and integrity. Review source, dependencies, permissions, and release versions like any other production component.
 
-## 11. Network path và egress control
+## 11. Network Paths and Egress Controls
 
-Cross-boundary data flow cần network route được xác định và giới hạn.
+Cross-boundary data flows require defined and constrained network routes.
 
-### 11.1. Egress inventory
+### 11.1. Egress Inventory
 
-Ghi destination hostname/resource ID, port, protocol, region, account, service identity và data type. Theo dõi outbound traffic từ workload, proxy, worker và managed integration.
+Record destination hostnames/resource IDs, ports, protocols, regions, accounts, service identities, and data types. Monitor outbound traffic from workloads, proxies, workers, and managed integrations.
 
-### 11.2. Allowlist
+### 11.2. Allowlists
 
-Chỉ cho phép destination cần thiết. Hạn chế wildcard domain, unrestricted Internet egress và dynamic URL do client chọn. Kiểm tra redirect và DNS resolution để tránh destination drift.
+Permit only required destinations. Restrict wildcard domains, unrestricted Internet egress, and client-chosen dynamic URLs. Check redirects and DNS resolution to prevent destination drift.
 
 ### 11.3. Segmentation
 
-Tách application, data, management và integration zone theo policy. Dùng private endpoint hoặc private link khi phù hợp. Network segmentation bổ sung cho identity và authorization, không thay thế chúng.
+Separate application, data, management, and integration zones by policy. Use private endpoints or private links where appropriate. Network segmentation complements identity and authorization; it does not replace them.
 
-### 11.4. Proxy và service mesh
+### 11.4. Proxies and Service Meshes
 
-Proxy có thể terminate TLS, rewrite header hoặc route traffic. Xác định nơi TLS kết thúc, ai có thể đọc plaintext và metadata nào được forward. Service mesh identity và policy cần được kiểm tra cùng application authorization.
+Proxies may terminate TLS, rewrite headers, or route traffic. Identify where TLS terminates, who can read plaintext, and which metadata is forwarded. Service mesh identities and policies must be evaluated alongside application authorization.
 
-### 11.5. DNS và destination integrity
+### 11.5. DNS and Destination Integrity
 
-Theo dõi thay đổi DNS, certificate và endpoint. Một hostname hợp lệ có thể trỏ tới resource khác theo thời gian. Với flow nhạy cảm, pin hoặc validate destination identity theo khả năng nền tảng.
+Monitor changes to DNS, certificates, and endpoints. A valid hostname may resolve to a different resource over time. For sensitive flows, pin or validate destination identity as supported by the platform.
 
-## 12. Cross-tenant và cross-account transfer
+## 12. Cross-Tenant and Cross-Account Transfers
 
-Chuyển dữ liệu giữa tenant hoặc account có rủi ro cao vì ownership và policy có thể khác nhau.
+Moving data between tenants or accounts carries high risk because ownership and policies may differ.
 
-### 12.1. Tenant-to-tenant
+### 12.1. Tenant-to-Tenant
 
-Xác định ai yêu cầu chia sẻ, tenant nào sở hữu dữ liệu, tenant nào nhận và purpose. Dùng authorization rõ ràng, consent hoặc approval nếu yêu cầu. Không cho consumer tự thay tenant context bằng payload.
+Identify who requested the share, which tenant owns the data, which tenant receives it, and the purpose. Require explicit authorization, consent, or approval where needed. Never let consumers switch tenant context via payload fields.
 
-### 12.2. Cross-account cloud
+### 12.2. Cross-Account Cloud
 
-Kiểm tra resource policy, role trust, bucket policy, KMS key policy, network path và audit ở cả source lẫn destination. Tránh wildcard principal hoặc quyền decrypt rộng chỉ để transfer thuận tiện.
+Inspect resource policies, role trust policies, bucket policies, KMS key policies, network paths, and audits in both source and destination accounts. Avoid wildcard principals or broad decryption permissions merely for transfer convenience.
 
-### 12.3. Account boundary không phải security boundary duy nhất
+### 12.3. Account Boundaries Are Not the Only Security Boundary
 
-Hai account cùng một tổ chức vẫn có thể có mức phân loại khác nhau. Ngược lại, cross-account access có thể được kiểm soát bằng identity federation và resource policy. Xác định boundary theo ownership và policy thực tế.
+Two accounts in the same organization may still carry different classifications. Conversely, cross-account access can be tightly controlled via identity federation and resource policies. Define boundaries based on actual ownership and policies.
 
-### 12.4. Destination validation
+### 12.4. Destination Validation
 
-Trước khi transfer, xác minh resource ID, account, region, owner, classification và retention. Không dựa vào display name hoặc URL do operator/client nhập mà không resolve và authorize.
+Before transferring, verify resource ID, account, region, owner, classification, and retention. Never rely on operator- or client-entered display names or URLs without resolving and authorizing them.
 
-## 13. Cross-organization và third-party sharing
+## 13. Cross-Organization and Third-Party Sharing
 
-Khi dữ liệu rời tổ chức, tổ chức mất một phần khả năng kiểm soát trực tiếp.
+When data leaves the organization, direct control is partially lost.
 
-### 13.1. Purpose và data sharing agreement
+### 13.1. Purpose and Data Sharing Agreements
 
-Xác định purpose, data field, recipient, retention, onward transfer, deletion, incident notification và audit evidence. Không gửi dữ liệu vượt quá phạm vi đã thỏa thuận.
+Define purpose, data fields, recipients, retention, onward transfer, deletion, incident notification, and audit evidence. Never send data beyond agreed scope.
 
-### 13.2. Vendor due diligence
+### 13.2. Vendor Due Diligence
 
-Đánh giá identity, encryption, access control, region, subprocessors, backup, deletion và incident response. Xác định bằng chứng cần nhận và chu kỳ review.
+Assess identity, encryption, access controls, regions, subprocessors, backups, deletion, and incident response. Specify required evidence and review cycles.
 
-### 13.3. Secure transfer channel
+### 13.3. Secure Transfer Channels
 
-Dùng API, managed file transfer hoặc channel đã phê duyệt. Xác thực recipient, mã hóa file, ký manifest và tránh gửi qua email hoặc shared link công khai nếu dữ liệu nhạy cảm.
+Use approved APIs, managed file transfers, or sanctioned channels. Authenticate recipients, encrypt files, sign manifests, and avoid sending sensitive data via email or public shared links.
 
-### 13.4. Onward transfer
+### 13.4. Onward Transfers
 
-Yêu cầu recipient không chia sẻ tiếp ngoài policy. Nếu có subprocessor, cần inventory và kiểm soát tương ứng. Theo dõi nơi dữ liệu được lưu và xử lý.
+Require recipients not to share data beyond policy. If subprocessors exist, inventory them and apply corresponding controls. Track where data is stored and processed.
 
-### 13.5. End-of-purpose deletion
+### 13.5. End-of-Purpose Deletion
 
-Khi mục đích kết thúc, revoke access, xóa bản sao theo agreement/retention và nhận bằng chứng nếu cần. Xem cả backup, archive, staging và support export.
+When the purpose ends, revoke access, delete copies per agreement/retention, and obtain evidence where required. Account for backups, archives, staging, and support exports.
 
-## 14. Region, residency và data sovereignty
+## 14. Region, Residency, and Data Sovereignty
 
-Luồng dữ liệu qua region hoặc quốc gia có thể chịu yêu cầu pháp lý và hợp đồng khác nhau.
+Data flows across regions or countries may be subject to differing legal and contractual requirements.
 
-### 14.1. Data location inventory
+### 14.1. Data Location Inventory
 
-Ghi region của source, intermediary, backup, log, key và destination. Một service có thể xử lý dữ liệu ở nhiều region dù database chính nằm tại một nơi.
+Record the regions of sources, intermediaries, backups, logs, keys, and destinations. A service may process data across multiple regions even if the primary database resides in one place.
 
-### 14.2. Residency policy
+### 14.2. Residency Policies
 
-Xác định field/classification nào được phép rời region hoặc country. Enforce ở transfer service và storage policy. Không chỉ dựa vào tên bucket hoặc account.
+Define which fields or classifications may leave a region or country. Enforce at transfer services and storage policies. Never rely solely on bucket or account naming conventions.
 
-### 14.3. Replication và failover
+### 14.3. Replication and Failover
 
-Geo-replication, disaster recovery và backup copy cũng là data flow. Xác định data residency, encryption key location, access principal và thời gian lưu ở replica.
+Geo-replication, disaster recovery, and backup copies are also data flows. Define data residency, encryption key locations, access principals, and retention periods for replicas.
 
-### 14.4. Legal hold và deletion
+### 14.4. Legal Hold and Deletion
 
-Retention, legal hold và deletion có thể xung đột với replication hoặc backup. Cần policy rõ về xóa ở source/destination, tombstone propagation và thời điểm backup hết hạn.
+Retention, legal holds, and deletion requests can conflict with replication or backups. Establish clear policies for source/destination deletion, tombstone propagation, and backup expiration windows.
 
-## 15. Storage, cache, queue và temporary copy
+## 15. Storage, Caches, Queues, and Temporary Copies
 
-Dữ liệu thường được lưu tạm ở nhiều nơi trong quá trình truyền.
+Data is routinely buffered or persisted temporarily during transit.
 
-### 15.1. Temporary storage
+### 15.1. Temporary Storage
 
-Temporary file, staging bucket, spool directory và worker workspace có thể giữ plaintext. Giới hạn quyền, encryption, retention và cleanup. Không giả định file tạm tự biến mất khi job kết thúc.
+Temporary files, staging buckets, spool directories, and worker workspaces can hold plaintext. Restrict permissions, encryption, retention, and cleanup. Never assume temporary files vanish automatically when a job finishes.
 
-### 15.2. Cache
+### 15.2. Caches
 
-Cache có thể giữ dữ liệu sau khi quyền bị thu hồi hoặc tenant context thay đổi. Cache key cần bao gồm scope thích hợp; purge khi policy hoặc source data thay đổi. Không dùng shared cache mà thiếu tenant isolation.
+Caches can retain data after permissions are revoked or tenant context changes. Cache keys must include appropriate scope; purge caches when policies or source data change. Never use shared caches without tenant isolation.
 
-### 15.3. Queue và broker
+### 15.3. Queues and Brokers
 
-Message retention, dead-letter queue, replay và export đều tạo bản sao. Giới hạn consumer ACL, encryption, retention và payload visibility. Không để broker metadata trở thành nguồn authority duy nhất.
+Message retention, dead-letter queues, replays, and exports all create copies. Restrict consumer ACLs, encryption, retention, and payload visibility. Never let broker metadata become the sole source of authority.
 
-### 15.4. Backup và snapshot
+### 15.4. Backups and Snapshots
 
-Backup copy cần access policy, key, region, retention và audit tương đương dữ liệu gốc. Restore test cần giữ tenant boundary và classification. Không dùng backup để bypass deletion hoặc data sharing restriction.
+Backup copies require access policies, keys, regions, retention, and audits equivalent to primary data. Restore tests must preserve tenant boundaries and classifications. Never use backups to bypass deletion or data-sharing restrictions.
 
-### 15.5. Temporary copy inventory
+### 15.5. Temporary Copy Inventory
 
-Theo dõi mọi bản sao được tạo bởi transfer, transform, retry, error handling và troubleshooting. Xóa hoặc expire theo policy và ghi nhận completion.
+Track every copy created by transfers, transformations, retries, error handling, and troubleshooting. Delete or expire them per policy and log completion.
 
-## 16. Consistency, ordering và partial failure
+## 16. Consistency, Ordering, and Partial Failures
 
-Cross-boundary flow có thể thất bại giữa chừng hoặc cập nhật không đồng thời.
+Cross-boundary flows can fail mid-flight or update asynchronously.
 
-### 16.1. Delivery semantics
+### 16.1. Delivery Semantics
 
-Xác định at-most-once, at-least-once hoặc semantics của nền tảng. Không suy luận exactly-once end-to-end chỉ từ broker guarantee. External side effect cần idempotency và reconciliation.
+Identify platform guarantees: at-most-once, at-least-once, or other semantics. Do not infer end-to-end exactly-once semantics solely from broker guarantees. External side effects require idempotency and reconciliation.
 
 ### 16.2. Ordering
 
-Event có thể đến sai thứ tự hoặc bị delay. Dùng sequence/version và business rule để từ chối stale update khi cần. Với partitioned stream, xác định ordering chỉ được đảm bảo trong phạm vi nào.
+Events can arrive out of order or delayed. Use sequence numbers/versions and business rules to reject stale updates where needed. For partitioned streams, determine the exact scope within which ordering is guaranteed.
 
-### 16.3. Partial failure
+### 16.3. Partial Failures
 
-Source có thể gửi thành công nhưng destination chưa commit; hoặc destination commit nhưng acknowledgment bị mất. Ghi transfer ID, checkpoint và trạng thái từng batch. Có quy trình resume/reconcile.
+The source may send successfully while the destination fails to commit, or the destination commits while the acknowledgment is lost. Record transfer IDs, checkpoints, and per-batch status. Maintain resume/reconcile procedures.
 
 ### 16.4. Idempotency
 
-Dùng stable event ID hoặc idempotency key theo source, destination và operation. Deduplication store phải được bảo vệ và có retention phù hợp với replay window.
+Use stable event IDs or idempotency keys scoped by source, destination, and operation. Deduplication stores must be protected and retain keys for at least the replay window.
 
 ### 16.5. Compensation
 
-Một transfer có thể kích hoạt nhiều side effect. Xác định hành động bù trừ khi một bước thất bại. Không giả định xóa bản sao ở destination tự đảo ngược mọi tác động downstream.
+A transfer can trigger multiple downstream side effects. Define compensating actions when one step fails. Never assume deleting a copy at the destination automatically reverses downstream impacts.
 
-## 17. Policy enforcement và data loss prevention
+## 17. Policy Enforcement and Data Loss Prevention
 
-Policy cần được thực thi trên toàn luồng, không chỉ tại source hoặc destination.
+Policies must be enforced across the entire flow, not merely at the source or destination.
 
-### 17.1. Policy decision points
+### 17.1. Policy Decision Points
 
-Có thể đặt kiểm soát tại API gateway, data access layer, broker, transfer service, storage policy, DLP engine và destination consumer. Xác định policy nào là authoritative và cách đồng bộ version.
+Place controls at API gateways, data access layers, brokers, transfer services, storage policies, DLP engines, and destination consumers. Define which policies are authoritative and how versions stay synchronized.
 
-### 17.2. DLP và sensitive data detection
+### 17.2. DLP and Sensitive Data Detection
 
-DLP có thể phát hiện pattern như credential, PII hoặc dữ liệu regulated trước khi export. Kết quả có thể dùng để block, quarantine, redact hoặc yêu cầu approval. False positive/negative cần được quản lý.
+DLP can detect patterns such as credentials, PII, or regulated data before export. Findings can block, quarantine, redact, or require approval. Manage false positives/negatives and exception workflows.
 
-### 17.3. Policy drift
+### 17.3. Policy Drift
 
-Source và destination có thể áp dụng policy khác nhau hoặc cập nhật không đồng thời. Theo dõi version, effective date và exception. Khi policy service không khả dụng, quyết định với dữ liệu nhạy cảm nên fail closed hoặc pending.
+Source and destination may enforce differing policies or update asynchronously. Track policy versions, effective dates, and exceptions. When a policy service is unavailable, decisions involving sensitive data should fail closed or queue as pending.
 
-### 17.4. Data usage control
+### 17.4. Data Usage Controls
 
-Một số luồng cần hạn chế purpose, onward transfer, download hoặc retention. Metadata policy có thể giúp consumer áp dụng rule nhưng cần được bảo vệ khỏi sửa đổi.
+Some flows require restrictions on purpose, onward transfer, downloads, or retention. Policy metadata can help consumers enforce rules, provided it is protected against tampering.
 
-### 17.5. Exception
+### 17.5. Exceptions
 
-Exception cần scope, owner, reason, approval, compensating control và expiry. Không cho phép exception ở source tự động nới policy tại mọi destination.
+Exceptions require scope, owner, justification, approval, compensating controls, and expiration. Never let an exception at the source automatically relax policies at every destination.
 
-## 18. Monitoring, audit và lineage xuyên boundary
+## 18. Monitoring, Auditing, and Cross-Boundary Lineage
 
-### 18.1. Audit fields
+### 18.1. Audit Fields
 
-Ghi:
+Record:
 
-- Flow ID và boundary crossed.
-- Source/destination resource và identity.
-- Actor hoặc workload principal.
-- Data classification, tenant và purpose.
-- Protocol, schema và transformation version.
-- Transfer ID, batch/event ID và correlation.
-- Bytes/records, thời gian và kết quả.
-- Encryption/key reference và policy decision.
-- Approval/exception reference.
-- Retry, replay, quarantine và deletion event.
+- Flow ID and boundaries crossed.
+- Source/destination resources and identities.
+- Actor or workload principal.
+- Data classification, tenant, and purpose.
+- Protocol, schema, and transformation version.
+- Transfer ID, batch/event ID, and correlation ID.
+- Bytes/records, timestamps, and outcomes.
+- Encryption/key references and policy decisions.
+- Approval/exception references.
+- Retry, replay, quarantine, and deletion events.
 
-Không ghi raw payload hoặc secret nếu không cần.
+Avoid logging raw payloads or secrets unless strictly necessary.
 
-### 18.2. Monitoring signals
+### 18.2. Monitoring Signals
 
-- Egress tới destination chưa được phê duyệt.
-- Data volume hoặc record count tăng bất thường.
-- Cross-tenant/cross-account transfer ngoài baseline.
-- Encryption hoặc certificate failure.
-- Signature/provenance mismatch.
-- Schema drift và rejected record spike.
-- Queue lag, duplicate, replay hoặc partial failure.
-- Access/decrypt event từ principal lạ.
-- Destination region hoặc resource ID thay đổi.
-- Temporary copy vượt retention.
+- Egress to unapproved destinations.
+- Unusual spikes in data volume or record counts.
+- Cross-tenant/cross-account transfers outside baseline.
+- Encryption or certificate failures.
+- Signature/provenance mismatches.
+- Schema drift and spikes in rejected records.
+- Queue lag, duplicates, replays, or partial failures.
+- Access/decryption events from unfamiliar principals.
+- Changes in destination regions or resource IDs.
+- Temporary copies exceeding retention limits.
 
-### 18.3. End-to-end correlation
+### 18.3. End-to-End Correlation
 
-Dùng flow ID, transfer ID và correlation ID xuyên source, intermediary và destination. Không dùng một correlation ID làm secret hoặc quyền truy cập. Bảo đảm log ở các hệ thống có thể liên kết nhưng vẫn tôn trọng data minimization.
+Use flow IDs, transfer IDs, and correlation IDs across source, intermediaries, and destination. Never use a correlation ID as a secret or access credential. Ensure logs across systems can be linked while respecting data minimization.
 
-### 18.4. Data lineage
+### 18.4. Data Lineage
 
-Lineage cần trả lời dữ liệu bắt đầu từ đâu, qua transform nào, bản sao ở đâu, ai đã truy cập và consumer cuối là ai. Với data lake hoặc analytics, lineage giúp xác định downstream dataset cần xử lý khi source bị compromise hoặc có yêu cầu deletion.
+Lineage must answer where data originated, which transformations it passed through, where copies live, who accessed it, and who the final consumers are. In data lakes or analytics, lineage helps locate downstream datasets requiring action when a source is compromised or a deletion request arrives.
 
-## 19. Incident response cho cross-boundary flow
+## 19. Incident Response for Cross-Boundary Flows
 
-Khi phát hiện dữ liệu đi sai destination, bị lộ hoặc bị sửa, cần xử lý cả luồng và các bản sao.
+When data is sent to the wrong destination, exposed, or tampered with, respond across both the flow and all copies.
 
-### 19.1. Khoanh vùng
+### 19.1. Scoping
 
-- Xác định flow ID, source, intermediary và destination.
-- Xác định data classification, field, tenant và số record.
-- Xác định identity, token, key và principal đã dùng.
-- Xác định thời gian, volume và các bản sao.
-- Kiểm tra downstream consumer và onward transfer.
-- Giữ log, manifest, hash, signature và audit evidence.
+- Identify flow ID, source, intermediaries, and destination.
+- Identify data classification, fields, tenants, and record counts.
+- Identify used identities, tokens, keys, and principals.
+- Determine timeframe, volume, and existing copies.
+- Check downstream consumers and onward transfers.
+- Preserve logs, manifests, hashes, signatures, and audit evidence.
 
-### 19.2. Ứng phó
+### 19.2. Response
 
-1. Dừng hoặc hạn chế flow nếu có thể mà không làm mất evidence.
-2. Revoke credential, token hoặc trust relationship liên quan.
-3. Chặn destination hoặc network route không được phép.
-4. Cô lập/quarantine bản sao dữ liệu và job đang chạy.
-5. Xác định dữ liệu đã được đọc, export hoặc chuyển tiếp tiếp chưa.
-6. Thông báo owner, security, privacy và vendor theo quy trình.
-7. Xóa hoặc thu hồi bản sao theo legal/retention policy.
-8. Rotate key và kiểm tra encryption/decrypt access.
-9. Khôi phục luồng từ cấu hình và identity đã xác minh.
-10. Đối soát dữ liệu source/destination và kiểm tra integrity.
-11. Cập nhật inventory, policy và alert.
-12. Retest boundary và xác nhận không còn route hoặc credential cũ.
+1. Halt or throttle the flow if possible without destroying evidence.
+2. Revoke related credentials, tokens, or trust relationships.
+3. Block unauthorized destinations or network routes.
+4. Isolate/quarantine data copies and active jobs.
+5. Determine whether data was read, exported, or forwarded further.
+6. Notify owners, security, privacy, and vendors per procedure.
+7. Delete or recall copies per legal/retention policies.
+8. Rotate keys and inspect encryption/decryption access.
+9. Restore the flow from verified configurations and identities.
+10. Reconcile source/destination data and verify integrity.
+11. Update inventories, policies, and alerts.
+12. Retest boundaries and confirm no legacy routes or credentials remain.
 
-### 19.3. Không chỉ dừng transfer
+### 19.3. Do Not Only Stop the Transfer
 
-Dừng một job không xóa bản sao đã được tạo. Cần inventory destination, cache, queue, backup, export và downstream dataset để xác định phạm vi xử lý.
+Stopping a job does not delete copies already created. Inventory destinations, caches, queues, backups, exports, and downstream datasets to scope remediation fully.
 
-## 20. Kiểm thử cross-boundary data flow có phạm vi
+## 20. Scoped Testing of Cross-Boundary Data Flows
 
-Kiểm thử cần xác định flow, source, destination, identity, data class, tenant, region và giới hạn transfer. Dùng dataset thử nghiệm và destination được phê duyệt; không chuyển dữ liệu production sang môi trường ngoài phạm vi.
+Testing must define the flow, source, destination, identity, data class, tenant, region, and transfer limits. Use test datasets and approved destinations; never move production data into out-of-scope environments.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Scenario to Verify | Expected Outcome |
 |---|---|---|
-| Inventory | Thêm destination mới | Flow register và owner được cập nhật |
-| Identity | Caller context bị mất giữa service | Destination từ chối hoặc dùng delegation hợp lệ |
-| Authorization | Principal gửi data ngoài resource scope | Bị từ chối |
-| Tenant | Record tenant A tới destination tenant B | Không cross-tenant nếu chưa được phép |
-| Classification | Confidential data tới destination public | Block hoặc yêu cầu approval |
-| Purpose | Consumer dùng data ngoài purpose | Policy từ chối |
-| Encryption | TLS/certificate/key không hợp lệ | Transfer thất bại an toàn |
-| Integrity | Payload/manifest bị thay đổi | Signature/hash mismatch được phát hiện |
-| Provenance | Metadata source bị giả mạo | Không được coi là trusted |
-| Egress | Destination ngoài allowlist | Network/policy chặn |
-| Region | Transfer sang region không được phép | Bị từ chối |
-| Transformation | Mapping đổi timezone/precision/status | Contract và reconciliation phát hiện |
-| Minimization | Field không cần bị gửi | Projection/masking loại bỏ |
-| Replay | Transfer/event cũ được phát lại | Idempotency hoặc replay control ngăn side effect |
-| Ordering | Event stale đến sau event mới | Version/state check ngăn ghi đè sai |
-| Partial failure | Destination commit nhưng ACK mất | Reconciliation không tạo duplicate |
-| Cache | Quyền bị thu hồi nhưng cache còn dữ liệu | Cache invalidation/policy được áp dụng |
-| Backup | Bản sao backup nằm sai region | Policy phát hiện và chặn |
-| Retention | Flow đã kết thúc nhưng temporary copy còn tồn tại | Cleanup/expiry được xác minh |
-| Audit | Transfer cross-boundary thành công/thất bại | Source, destination, actor và result được ghi |
-| Incident | Destination bị compromise | Có thể dừng flow, revoke trust và truy vết bản sao |
+| Inventory | New destination added | Flow register and owner updated |
+| Identity | Caller context lost between services | Destination rejects or requires valid delegation |
+| Authorization | Principal sends data outside resource scope | Rejected |
+| Tenant | Tenant A records routed to tenant B destination | No cross-tenant transfer unless authorized |
+| Classification | Confidential data sent to public destination | Blocked or requires approval |
+| Purpose | Consumer uses data outside purpose | Policy denies |
+| Encryption | Invalid TLS/certificate/key | Transfer fails safely |
+| Integrity | Tampered payload/manifest | Signature/hash mismatch detected |
+| Provenance | Spoofed source metadata | Not treated as trusted |
+| Egress | Destination outside allowlist | Network/policy blocks |
+| Region | Transfer to disallowed region | Rejected |
+| Transformation | Mapping shifts timezone/precision/status | Contract and reconciliation catch it |
+| Minimization | Unnecessary fields included | Projection/masking strips them |
+| Replay | Old transfer/event replayed | Idempotency or replay control blocks side effects |
+| Ordering | Stale event arrives after newer event | Version/state check prevents invalid overwrite |
+| Partial failure | Destination commits but ACK lost | Reconciliation avoids duplicates |
+| Cache | Access revoked while cache holds data | Cache invalidation/policy enforced |
+| Backup | Backup copy placed in wrong region | Policy detects and blocks |
+| Retention | Flow ended but temporary copy persists | Cleanup/expiry verified |
+| Audit | Cross-boundary transfer succeeds/fails | Source, destination, actor, and result logged |
+| Incident | Destination compromised | Flow halted, trust revoked, copies traced |
 
-### 20.1. Kiểm thử sau thay đổi
+### 20.1. Post-Change Testing
 
-Đánh giá lại khi:
+Re-evaluate whenever:
 
-- Thêm hoặc thay source, intermediary hoặc destination.
-- Thay cloud account, tenant, region hoặc vendor.
-- Thay workload identity, federation hoặc token audience.
-- Thay data classification, purpose hoặc sharing agreement.
-- Thay schema, transformation, masking hoặc tokenization.
-- Thay encryption key, certificate hoặc signature mechanism.
-- Thay network route, proxy, egress hoặc private endpoint.
-- Thay queue, replication, cache hoặc backup.
-- Thay retention, deletion, legal hold hoặc DLP policy.
-- Thay retry, replay, checkpoint hoặc consistency model.
+- Adding or changing sources, intermediaries, or destinations.
+- Changing cloud accounts, tenants, regions, or vendors.
+- Changing workload identities, federation, or token audiences.
+- Changing data classifications, purposes, or sharing agreements.
+- Changing schemas, transformations, masking, or tokenization.
+- Changing encryption keys, certificates, or signing mechanisms.
+- Changing network routes, proxies, egress, or private endpoints.
+- Changing queues, replication, caches, or backups.
+- Changing retention, deletion, legal hold, or DLP policies.
+- Changing retry, replay, checkpoint, or consistency models.
 
-Mỗi finding cần gắn flow ID, boundary, source/destination, principal, data class, policy, evidence và kết quả retest.
+Every finding must cite flow ID, boundary, source/destination, principal, data class, policy, evidence, and retest result.
 
-## 21. Ví dụ: chia sẻ dữ liệu đơn hàng sang analytics account
+## 21. Example: Sharing Order Data to an Analytics Account
 
-Một ứng dụng thương mại điện tử lưu đơn hàng trong production account. Analytics team cần dữ liệu để lập báo cáo trong một cloud account riêng. Một transfer job đọc dữ liệu, loại bỏ một số field nhạy cảm, biến đổi schema và ghi vào data lake.
+An e-commerce application stores orders in a production account. The analytics team needs data for reporting in a separate cloud account. A transfer job reads data, strips sensitive fields, transforms schemas, and writes to a data lake.
 
-### 21.1. Thiết kế có rủi ro
+### 21.1. Risky Design
 
-- Transfer job dùng credential quản trị production database.
-- Analytics bucket cho phép nhiều principal đọc.
-- Job copy toàn bộ record, bao gồm email và payment reference.
-- Tenant ID lấy từ field do producer cung cấp.
-- Encryption key được chia sẻ rộng giữa hai account.
-- Không ghi transformation version hoặc transfer manifest.
-- Destination region không được xác minh.
-- Retry có thể tạo duplicate partition.
-- Temporary export file không có retention.
+- The transfer job uses administrative production database credentials.
+- The analytics bucket grants read access to many principals.
+- The job copies entire records, including emails and payment references.
+- Tenant ID is taken from a producer-supplied field.
+- Encryption keys are broadly shared across both accounts.
+- Neither transformation version nor transfer manifest is recorded.
+- Destination region is unverified.
+- Retries can create duplicate partitions.
+- Temporary export files have no retention limit.
 
-Các vấn đề này có thể gây lộ PII, cross-tenant exposure, access quá rộng và khó xác định bản sao khi cần deletion.
+These flaws can cause PII exposure, cross-tenant leaks, overly broad access, and difficulty locating copies when deletion is required.
 
-### 21.2. Thiết kế an toàn hơn
+### 21.2. Safer Design
 
-1. Data owner phê duyệt purpose, field và destination.
-2. Source identity chỉ có quyền đọc projection cần thiết.
-3. Tenant scope được xác định bằng metadata đáng tin.
-4. Transfer job dùng workload identity riêng và short-lived credential.
-5. Destination account/resource ID và region được xác minh trước khi chạy.
-6. Chỉ export field cần thiết; mask/tokenize identifier nếu phù hợp.
-7. TLS và encryption at rest dùng key policy giới hạn cho transfer principal.
-8. Manifest ghi flow ID, source snapshot, transformation version, record count và hash.
-9. Destination validate schema, provenance và policy trước khi publish dataset.
-10. Idempotency key và partition version ngăn duplicate.
-11. Audit ghi actor, source/destination, data class, key reference và result.
-12. Temporary copy và staging data được expire theo retention.
-13. Có lineage để xác định dataset downstream khi source hoặc policy thay đổi.
+1. The data owner approves purpose, fields, and destination.
+2. Source identity has read-only access restricted to the required field projection.
+3. Tenant scope is determined from trusted metadata.
+4. The transfer job uses a dedicated workload identity and short-lived credentials.
+5. Destination account/resource ID and region are verified before execution.
+6. Export only necessary fields; mask/tokenize identifiers where appropriate.
+7. TLS and encryption at rest use key policies scoped to the transfer principal.
+8. A manifest records flow ID, source snapshot, transformation version, record count, and hash.
+9. The destination validates schema, provenance, and policy before publishing the dataset.
+10. Idempotency keys and partition versions prevent duplicates.
+11. Audits record actor, source/destination, data class, key reference, and result.
+12. Temporary copies and staging data expire per retention policy.
+13. Lineage identifies downstream datasets when sources or policies change.
 
-### 21.3. Data flow tham khảo
+### 21.3. Reference Data Flow
 
 ~~~text
 Production order database
@@ -615,66 +615,65 @@ Schema + provenance + access policy check
 Approved analytics consumers
 ~~~
 
-### 21.4. Kiểm soát theo lớp
+### 21.4. Layered Controls
 
-| Lớp | Kiểm soát |
+| Layer | Controls |
 |---|---|
 | Governance | Purpose, owner, data sharing approval |
-| Source | Read-only projection và tenant scope |
-| Identity | Workload identity, short-lived credential |
-| Transfer | TLS, signature, manifest và egress allowlist |
-| Data | Minimization, masking và classification |
-| Destination | Account/region validation, KMS và RBAC |
-| Reliability | Idempotency, checkpoint và reconciliation |
-| Operations | Audit, lineage, retention và incident response |
+| Source | Read-only projection and tenant scope |
+| Identity | Workload identity, short-lived credentials |
+| Transfer | TLS, signature, manifest, and egress allowlist |
+| Data | Minimization, masking, and classification |
+| Destination | Account/region validation, KMS, and RBAC |
+| Reliability | Idempotency, checkpoints, and reconciliation |
+| Operations | Audit, lineage, retention, and incident response |
 
-## 22. Sai lầm thường gặp
+## 22. Common Mistakes
 
-- **Chỉ vẽ network flow:** bỏ qua identity, tenant, purpose và data classification.
-- **Tin boundary nội bộ:** service trong cùng network vẫn có thể thuộc trust domain khác.
-- **Chỉ authorize ở source:** destination có thể nhận dữ liệu sau khi policy đã thay đổi.
-- **Dùng service identity quá rộng:** tạo confused deputy và tăng blast radius.
-- **Chuyển tiếp access token nguyên bản:** token có thể có audience/scope không phù hợp với downstream.
-- **Coi encryption là đủ:** principal có quyền decrypt vẫn có thể đọc hoặc export dữ liệu.
-- **Không inventory intermediary:** cache, broker, staging và temporary file giữ bản sao ngoài dự kiến.
-- **Hạ classification khi đổi format:** dữ liệu vẫn nhạy cảm sau khi serialize hoặc copy.
-- **Không giới hạn purpose:** dữ liệu được chia sẻ cho một mục đích bị dùng lại cho mục đích khác.
-- **Tin metadata do producer tự khai:** tenant/source field có thể bị giả mạo.
-- **Không kiểm tra region:** replication và backup có thể đưa dữ liệu ra ngoài vùng cho phép.
-- **Giả định exactly-once:** side effect vẫn có thể duplicate khi ACK hoặc checkpoint thất bại.
-- **Không xử lý cache sau revoke:** dữ liệu tiếp tục truy cập được sau khi quyền bị thu hồi.
-- **Chỉ dừng job khi có incident:** bản sao ở destination, backup và downstream vẫn tồn tại.
-- **Không giữ lineage:** không thể xác định ai đã nhận hoặc biến đổi dữ liệu.
-- **Exception không hết hạn:** luồng tạm thời trở thành đường chia sẻ vĩnh viễn.
+- **Mapping only network flows:** overlooks identity, tenant, purpose, and data classification.
+- **Trusting internal boundaries:** services on the same network can still belong to different trust domains.
+- **Authorizing only at the source:** the destination may receive data after policies have changed.
+- **Using overly broad service identities:** creates confused deputies and expands blast radius.
+- **Forwarding raw access tokens:** tokens may carry inappropriate audiences/scopes downstream.
+- **Treating encryption as sufficient:** principals holding decryption rights can still read or export data.
+- **Not inventorying intermediaries:** caches, brokers, staging, and temp files retain unexpected copies.
+- **Downgrading classification on format change:** data remains sensitive after serialization or copying.
+- **Not restricting purpose:** data shared for one purpose gets reused for another.
+- **Trusting self-asserted producer metadata:** tenant/source fields can be spoofed.
+- **Not verifying regions:** replication and backups can move data outside permitted jurisdictions.
+- **Assuming exactly-once delivery:** side effects can still duplicate when ACKs or checkpoints fail.
+- **Not invalidating caches after revocation:** data stays accessible after permissions are revoked.
+- **Only stopping jobs during incidents:** copies in destinations, backups, and downstream stores remain.
+- **Not maintaining lineage:** makes it impossible to tell who received or transformed data.
+- **Non-expiring exceptions:** temporary flows turn into permanent sharing paths.
 
-## 23. Checklist rà soát Cross-boundary data flow
+## 23. Cross-Boundary Data Flow Review Checklist
 
-- [ ] Mỗi data flow có ID, owner, purpose, source, intermediary và destination.
-- [ ] Boundary được phân loại theo service, tenant, network, account, organization, region và data classification.
-- [ ] Producer/consumer identity và delegated context được xác minh.
-- [ ] Authorization áp dụng ở source và destination theo action/resource/tenant.
-- [ ] Confused deputy và token audience/scope được kiểm soát.
-- [ ] Data classification, field sensitivity và purpose đi cùng flow.
-- [ ] Không tự động hạ classification khi copy, transform hoặc aggregate.
-- [ ] Data minimization, masking hoặc tokenization được áp dụng.
-- [ ] TLS, certificate validation và encryption at rest được cấu hình.
-- [ ] Key owner, decrypt permission, rotation và revoke được xác định.
-- [ ] Integrity, signature, checksum và provenance phù hợp với threat model.
-- [ ] Schema, transformation version và semantic mapping được quản lý.
-- [ ] Egress destination, DNS, proxy và network route có allowlist.
-- [ ] Cross-account/tenant/region transfer được phê duyệt và kiểm tra resource ID.
-- [ ] Vendor/partner flow có purpose, retention, onward transfer và deletion terms.
-- [ ] Cache, queue, staging, temporary file, backup và snapshot được inventory.
-- [ ] Replay, duplicate, ordering, partial failure và idempotency có xử lý.
-- [ ] Retention, legal hold, deletion và replica cleanup có owner.
-- [ ] DLP/policy enforcement có decision point và exception expiry.
-- [ ] Audit ghi flow, source, destination, principal, data class và outcome.
-- [ ] Lineage/correlation cho phép truy vết source tới downstream consumer.
-- [ ] Có alert cho destination drift, egress spike, policy mismatch và integrity failure.
-- [ ] Incident response có thể dừng flow, revoke trust và tìm mọi bản sao.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] Every data flow has an ID, owner, purpose, source, intermediaries, and destination.
+- [ ] Boundaries are categorized by service, tenant, network, account, organization, region, and data classification.
+- [ ] Producer/consumer identities and delegated contexts are verified.
+- [ ] Authorization is enforced at source and destination by action/resource/tenant.
+- [ ] Confused deputies and token audiences/scopes are controlled.
+- [ ] Data classification, field sensitivity, and purpose travel with the flow.
+- [ ] Classification is never automatically downgraded on copy, transformation, or aggregation.
+- [ ] Data minimization, masking, or tokenization is applied.
+- [ ] TLS, certificate validation, and encryption at rest are configured.
+- [ ] Key owners, decrypt permissions, rotation, and revocation are defined.
+- [ ] Integrity, signatures, checksums, and provenance fit the threat model.
+- [ ] Schemas, transformation versions, and semantic mappings are managed.
+- [ ] Egress destinations, DNS, proxies, and network routes are allowlisted.
+- [ ] Cross-account/tenant/region transfers are approved and validate resource IDs.
+- [ ] Vendor/partner flows specify purpose, retention, onward transfer, and deletion terms.
+- [ ] Caches, queues, staging, temp files, backups, and snapshots are inventoried.
+- [ ] Replay, duplicates, ordering, partial failures, and idempotency are handled.
+- [ ] Retention, legal hold, deletion, and replica cleanup have owners.
+- [ ] DLP/policy enforcement defines decision points and exception expirations.
+- [ ] Audits log flow, source, destination, principal, data class, and outcome.
+- [ ] Lineage/correlation allows tracing from source to downstream consumers.
+- [ ] Alerts exist for destination drift, egress spikes, policy mismatches, and integrity failures.
+- [ ] Incident response can halt flows, revoke trust, and locate all copies.
+- [ ] Testing is conducted within approved scope and after changes.
 
-## Kết luận
+## Conclusion
 
-Cross-boundary data flow là nơi dữ liệu, identity và policy đi qua những vùng có mức độ tin cậy hoặc trách nhiệm khác nhau. Bảo vệ luồng cần inventory end-to-end, xác định rõ source/intermediary/destination, giữ provenance, truyền đúng identity context và authorize ở cả hai phía. Encryption, integrity, data minimization, purpose limitation, egress control và key management phải phù hợp với classification và boundary thực tế. Cache, queue, staging, backup và downstream copy đều thuộc vòng đời dữ liệu. Khi retry, partial failure, deletion và incident response được thiết kế cùng lineage và audit, tổ chức có thể chia sẻ dữ liệu đúng mục đích mà vẫn giữ được khả năng kiểm soát và truy vết xuyên suốt.
-
+Cross-boundary data flows are where data, identities, and policies cross domains with differing trust levels or responsibilities. Protecting these flows requires an end-to-end inventory, clear source/intermediary/destination definitions, preserved provenance, accurate identity context propagation, and authorization on both sides. Encryption, integrity, data minimization, purpose limitation, egress control, and key management must match actual classification and boundaries. Caches, queues, staging, backups, and downstream copies are all part of the data lifecycle. When retries, partial failures, deletion, and incident response are engineered alongside lineage and auditing, organizations can share data for legitimate purposes while maintaining continuous control and traceability.

@@ -1,110 +1,110 @@
-# Cho phép khoảng trắng trong mật khẩu và passphrase
+# Allowing spaces in passwords and passphrases
 
-> **Chương:** Mật khẩu và passphrase
+> **Chapter:** Passwords and passphrases
 >
-> **Phạm vi:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — thiết kế chính sách mật khẩu giúp người dùng tạo bí mật đủ mạnh, đồng thời lưu và xác minh chúng bằng password hashing an toàn trước dò đoán ngoại tuyến. Bài này tập trung vào quyết định **cho phép khoảng trắng** và hệ quả của quyết định đó đối với giao diện, kiểm tra đầu vào, thuật toán hash và đăng nhập.
+> **Scope:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — designing password policies that help users create sufficiently strong secrets while storing and verifying them with secure password hashing against offline guessing. This lesson focuses on the decision to **allow spaces** and its implications for UI, input validation, hashing algorithms, and login.
 
-## 1. Vì sao một mật khẩu cần được phép có khoảng trắng?
+## 1. Why should passwords be allowed to contain spaces?
 
-Khi nghe từ *mật khẩu*, nhiều người nghĩ tới một chuỗi ký tự ngắn không có dấu cách, chẳng hạn `X7!qP2#v`. Trong thực tế, người dùng cũng có thể chọn một **passphrase** — cụm từ gồm nhiều từ được ngăn cách bởi khoảng trắng, dễ đọc, dễ nhớ và có thể dài hơn:
+Upon hearing the word *password*, many people picture a short string with no spaces, such as `X7!qP2#v`. In practice, users may also choose a **passphrase** — a phrase of multiple words separated by spaces that is easier to read, easier to remember, and potentially longer:
 
 ```text
-Mật khẩu ngắn: X7!qP2#v
+Short password: X7!qP2#v
 Passphrase:     giac mo xanh vuon troi mua
 ```
 
-Hai chuỗi trên chỉ là ví dụ minh họa, không dùng làm mật khẩu thật. Passphrase **không tự động mạnh hơn** chỉ vì có nhiều từ: các câu nổi tiếng, lời bài hát, mẫu quen thuộc hoặc từ ngữ dễ dự đoán vẫn có thể bị đoán bằng từ điển. Tuy nhiên, **cho phép khoảng trắng** giúp người dùng tự do tạo mật khẩu dài và đa dạng mà không phải thay những dấu cách tự nhiên bằng ký tự đặc biệt khó nhớ.
+Both strings above are illustrative examples only, not for use as real passwords. A passphrase is **not automatically stronger** simply for having multiple words: famous sentences, song lyrics, familiar patterns, or predictable phrasing can still be guessed with dictionaries. However, **allowing spaces** gives users freedom to create long, varied passwords without replacing natural spaces with hard-to-remember special characters.
 
-Điều cần hiểu rõ là **khoảng trắng là một phần của mật khẩu**, tương tự chữ cái, chữ số hoặc dấu câu. Hệ thống không được tự ý bỏ khoảng trắng hay gộp nhiều khoảng trắng thành một khi nhận, lưu hash hoặc xác minh mật khẩu.
+What matters is understanding that **a space is part of the password**, just like letters, digits, or punctuation. The system must never arbitrarily strip spaces or collapse consecutive spaces into one when receiving, hashing, or verifying passwords.
 
-### Mục tiêu thiết kế
+### Design goals
 
-- Cho phép ký tự dấu cách thông thường `U+0020` trong mật khẩu, bao gồm **giữa các từ, ở đầu, ở cuối và nhiều dấu cách liên tiếp**.
-- Bảo toàn chính xác giá trị người dùng đã đặt qua các luồng đăng ký, đăng nhập, đổi và đặt lại mật khẩu.
-- Quy định rõ cách xử lý các loại *whitespace* khác như tab, xuống dòng hoặc dấu cách Unicode đặc biệt; không đồng nhất tất cả thành một mà không thông báo.
-- Tiếp tục dùng **Argon2id hoặc thuật toán password hashing chuyên dụng** để lưu mật khẩu; cho phép dấu cách không thay thế salt, chi phí tính toán, giới hạn tốc độ và MFA.
+- Allow the ordinary space character `U+0020` in passwords, including **between words, at the beginning, at the end, and as multiple consecutive spaces**.
+- Preserve the exact value set by the user across registration, login, password change, and password reset flows.
+- Specify clearly how other *whitespace* characters—such as tabs, newlines, or special Unicode spaces—are handled; do not silently normalize them all into one without notice.
+- Continue using **Argon2id or a dedicated password hashing algorithm** to store passwords; allowing spaces does not replace salts, computational cost, rate limiting, or MFA.
 
-## 2. “Khoảng trắng” là ký tự nào?
+## 2. Which characters count as "spaces"?
 
-Trong giao diện, nhiều ký tự nhìn giống khoảng trắng nhưng có mã Unicode khác nhau. Một chính sách dễ triển khai cần phân biệt chúng.
+In user interfaces, many characters look like spaces yet have distinct Unicode code points. An implementable policy must distinguish them.
 
-| Ký tự | Cách biểu diễn | Quy tắc đề xuất | Lý do |
+| Character | Representation | Recommended rule | Reason |
 | --- | --- | --- | --- |
-| Dấu cách thường | `U+0020`, ký tự ` ` | **Chấp nhận** ở mọi vị trí và giữ nguyên số lượng. | Là dấu cách người dùng nhập bằng phím Space, phù hợp với passphrase. |
-| Dấu cách không ngắt dòng | `U+00A0` (NBSP) | Nếu ứng dụng hỗ trợ Unicode, xác định rõ việc chấp nhận và **không âm thầm đổi thành `U+0020`**. | Khi sao chép từ tài liệu/web, hai ký tự trông gần giống nhau nhưng chuỗi byte khác nhau. |
-| Dấu cách Unicode khác | Chẳng hạn `U+2003` (EM SPACE) | Áp dụng chính sách Unicode nhất quán; không tự gộp về một dấu cách thường. | Tránh đăng ký và đăng nhập xử lý khác nhau. |
-| Tab | `U+0009`, `\t` | Không bắt buộc chấp nhận như dấu cách; nếu cấm, cần kiểm tra và báo lỗi rõ. | Là ký tự điều khiển; trình duyệt có thể dùng Tab để chuyển trường nhập. |
-| Xuống dòng | `U+000A`, `\n` và `U+000D`, `\r` | Có thể từ chối theo chính sách đầu vào; không tự cắt/xóa rồi tiếp tục. | Trường mật khẩu HTML thông thường không được thiết kế để nhập nhiều dòng. |
+| Ordinary space | `U+0020`, character ` ` | **Accept** at any position and preserve exact count. | The space entered with the Spacebar, natural for passphrases. |
+| Non-breaking space | `U+00A0` (NBSP) | If the app supports Unicode, define acceptance clearly and **do not silently convert to `U+0020`**. | When copied from documents/web pages, the two look nearly identical yet produce different byte sequences. |
+| Other Unicode spaces | E.g., `U+2003` (EM SPACE) | Apply a consistent Unicode policy; do not auto-collapse to an ordinary space. | Prevents registration and login from behaving differently. |
+| Tab | `U+0009`, `\t` | Not required to be accepted like spaces; if disallowed, validate and report a clear error. | Control character; browsers may use Tab to move focus between fields. |
+| Newlines | `U+000A`, `\n` and `U+000D`, `\r` | May be rejected by input policy; never silently strip/drop and continue. | Standard HTML password fields are not designed for multi-line input. |
 
-**Phạm vi tối thiểu quan trọng nhất:** dấu cách thường `U+0020` phải được phép xuất hiện trong mật khẩu. Điều này không có nghĩa mọi ký tự Unicode được phân loại là *whitespace* đều phải được xem là tương đương nhau.
+**Most important minimum scope:** the ordinary space `U+0020` must be permitted in passwords. This does not mean every Unicode character classified as *whitespace* must be treated as equivalent.
 
-Ví dụ, bốn mật khẩu sau là **bốn chuỗi khác nhau**:
+For example, the following four passwords are **four distinct strings**:
 
 ```text
-"mua tren pho"      # Một dấu cách giữa các từ
-"mua  tren pho"     # Hai dấu cách liên tiếp giữa "mua" và "tren"
-" mua tren pho"     # Có thêm một dấu cách đầu chuỗi
-"mua tren pho "     # Có thêm một dấu cách cuối chuỗi
+"mua tren pho"      # One space between words
+"mua  tren pho"     # Two consecutive spaces between "mua" and "tren"
+" mua tren pho"     # Leading space at start of string
+"mua tren pho "     # Trailing space at end of string
 ```
 
-Nếu hệ thống chấp nhận cả bốn, mỗi chuỗi phải được hash và xác minh theo **đúng giá trị của chính nó**. Không được biến chúng thành cùng chuỗi bằng lệnh `trim()`, `strip()` hoặc thay thế khoảng trắng hàng loạt.
+If the system accepts all four, each string must be hashed and verified using **its exact value**. Never collapse them into the same string with `trim()`, `strip()`, or bulk whitespace replacement.
 
-## 3. Không `trim` mật khẩu: lỗi phổ biến từ giao diện tới máy chủ
+## 3. Do not `trim` passwords: a common bug from UI to server
 
-Với email hoặc tên hiển thị, ứng dụng thường loại bỏ khoảng trắng vô ý ở hai đầu. Thói quen ấy **không phù hợp với trường mật khẩu**: một ký tự bị loại bỏ sẽ thay đổi bí mật mà người dùng đang sử dụng.
+For emails or display names, applications often strip accidental leading or trailing whitespace. That habit is **inappropriate for password fields**: removing a single character changes the secret the user is relying on.
 
 ```javascript
-// SAI: thay đổi bí mật trước khi tạo hash hoặc xác minh.
+// WRONG: alters the secret before hashing or verifying.
 const password = request.body.password.trim();
 
-// SAI: gộp những dấu cách liên tiếp thành một dấu cách.
+// WRONG: collapses consecutive spaces into a single space.
 const password2 = request.body.password.replace(/\s+/g, " ");
 
-// SAI: loại bỏ mọi whitespace, khiến passphrase bị biến dạng.
+// WRONG: strips all whitespace, corrupting passphrases.
 const password3 = request.body.password.replace(/\s/g, "");
 
-// ĐÚNG: kiểm tra kiểu dữ liệu, rồi giữ nguyên chuỗi ký tự.
+// RIGHT: validate data type, then preserve the character string verbatim.
 const rawPassword = request.body.password;
 if (typeof rawPassword !== "string") {
   throw new Error("Password must be a string");
 }
-// Chuyển nguyên rawPassword tới bước kiểm tra chính sách và hash/verify.
+// Pass rawPassword directly to policy validation and hash/verify.
 ```
 
-Lỗi có thể xuất hiện ở nhiều tầng của hệ thống:
+Bugs can surface across multiple system layers:
 
-| Tầng | Sai sót cần tránh | Cách làm đúng |
+| Layer | Mistake to avoid | Correct approach |
 | --- | --- | --- |
-| Form trên web/mobile | Gọi `.trim()` trong `onChange`, `onBlur` hoặc trước khi submit. | Truyền đúng giá trị của input; cho phép nhập và dán dấu cách. |
-| API/request validation | Dùng schema có `.trim()`, `.transform(v => v.trim())`, quy tắc “không có whitespace”. | Kiểm tra **kiểu, độ dài và các ký tự thực sự bị cấm** mà không thay đổi giá trị. |
-| Lớp xác thực | Dùng `password.split(' ').join('')` hoặc chuẩn hóa khác giữa đăng ký và đăng nhập. | Cùng chính sách xử lý đầu vào cho mọi luồng; `verify` nhận nguyên mật khẩu ứng viên. |
-| Di chuyển công nghệ | Chuyển sang thuật toán hash mới rồi tự động gộp khoảng trắng. | Giữ nguyên cách diễn giải chuỗi của các tài khoản cũ; chỉ rehash từ mật khẩu đã xác minh. |
-| Logging/telemetry | Ghi mật khẩu gốc khi điều tra lỗi khoảng trắng. | Dùng mã lỗi và số đo tổng hợp; không ghi mật khẩu, hash hay chuỗi đã che một phần. |
+| Web/mobile forms | Calling `.trim()` in `onChange`, `onBlur`, or before submission. | Pass the exact input value; allow typing and pasting spaces. |
+| API/request validation | Schemas using `.trim()`, `.transform(v => v.trim())`, or "no whitespace" rules. | Validate **type, length, and genuinely disallowed characters** without modifying the value. |
+| Authentication layer | Running `password.split(' ').join('')` or differing normalization between registration and login. | Use the same input handling policy across all flows; `verify` receives the exact candidate password. |
+| Technology migration | Migrating to a new hashing algorithm and auto-collapsing spaces. | Preserve how legacy accounts interpret strings; rehash only from verified passwords. |
+| Logging/telemetry | Logging raw passwords while debugging space-related bugs. | Use error codes and aggregate metrics; never log passwords, hashes, or partially masked strings. |
 
-Việc **từ chối một ký tự đầu vào** theo chính sách công khai khác với việc **âm thầm sửa mật khẩu**. Nếu hệ thống chỉ cho phép một số loại ký tự, hãy trả lỗi để người dùng sửa lúc tạo mật khẩu; đừng lặng lẽ thay bí mật mà sau đó họ phải nhớ.
+**Rejecting an input character** under a published policy differs from **silently modifying a password**. If a system only permits certain character classes, return an error so the user can correct it at creation time; never silently alter the secret they will later have to remember.
 
-## 4. Khoảng trắng và password hashing liên quan thế nào?
+## 4. How do spaces relate to password hashing?
 
-Hàm password hashing chuyên dụng nhận mật khẩu dưới dạng byte (thường là UTF-8) rồi tạo hash với **salt ngẫu nhiên riêng cho từng lần tạo** và các tham số chi phí tính toán. Dấu cách thông thường có giá trị byte `0x20` trong UTF-8, nên việc thêm hoặc bớt dấu cách làm thay đổi dữ liệu đầu vào.
+Dedicated password hashing functions accept the password as bytes (typically UTF-8) and compute a hash using a **unique random salt per creation** and computational cost parameters. An ordinary space has byte value `0x20` in UTF-8, so adding or removing a space changes the input bytes.
 
 ```mermaid
 flowchart TD
-    A["Người dùng đặt passphrase có khoảng trắng"] --> B["Ứng dụng giữ nguyên giá trị đầu vào"]
-    B --> C["Thư viện password hashing: Argon2id + salt ngẫu nhiên"]
-    C --> D["Lưu chuỗi hash và tham số vào CSDL"]
-    E["Người dùng đăng nhập"] --> F["Giữ nguyên mọi dấu cách đã nhập"]
-    F --> G["Verify với chuỗi hash đã lưu"]
+    A["User sets passphrase containing spaces"] --> B["App preserves exact input value"]
+    B --> C["Password hashing library: Argon2id + random salt"]
+    C --> D["Store hash string and parameters in DB"]
+    E["User logs in"] --> F["Preserve every entered space"]
+    F --> G["Verify against stored hash string"]
     D --> G
-    G --> H{"Khớp?"}
-    H -->|Có| I["Tiếp tục MFA/chính sách phiên"]
-    H -->|Không| J["Trả lỗi xác thực chung"]
+    G --> H{"Match?"}
+    H -->|Yes| I["Proceed with MFA/session policy"]
+    H -->|No| J["Return generic authentication error"]
 ```
 
-Salt khác nhau khiến hai lần hash **cùng một mật khẩu** cũng cho kết quả khác nhau; vì vậy không được tự tạo một hash mới rồi so sánh chuỗi hash bằng `===`. Hãy gọi API **verify** của thư viện với mật khẩu ứng viên và chuỗi hash đã lưu. Thư viện sẽ đọc salt và tham số từ hash cũ để xác minh.
+Different salts mean hashing **the same password** twice yields different outputs; therefore never compute a new hash and compare hash strings with `===`. Call the library's **verify** API with the candidate password and stored hash string. The library reads the salt and parameters from the stored hash to verify.
 
-### Ví dụ Python với Argon2id
+### Python example with Argon2id
 
-Ví dụ dưới đây dùng thư viện `argon2-cffi`:
+The example below uses `argon2-cffi`:
 
 ```bash
 pip install argon2-cffi
@@ -116,13 +116,13 @@ from argon2.exceptions import VerifyMismatchError
 
 password_hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB, tương đương 64 MiB
+    memory_cost=65536,  # KiB, equivalent to 64 MiB
     parallelism=1,
 )
 
 
 def make_password_hash(raw_password: str) -> str:
-    # Không gọi .strip(), .lower() hoặc thay thế khoảng trắng.
+    # Do not call .strip(), .lower(), or replace spaces.
     return password_hasher.hash(raw_password)
 
 
@@ -141,53 +141,53 @@ assert not password_matches("bien  xanh va nhung vi sao", stored)
 assert not password_matches("bien xanh va nhung vi sao ", stored)
 ```
 
-Các tham số `memory_cost`, `time_cost`, `parallelism` ở đây phục vụ minh họa, cần đo đạc trên hạ tầng thật để chọn cấu hình thích hợp. Thư viện tự sinh salt; ứng dụng **không** lưu mật khẩu gốc. Đoạn thử nghiệm dùng chuỗi giả lập, tuyệt đối không in hoặc ghi mật khẩu thực của người dùng vào log.
+The `memory_cost`, `time_cost`, and `parallelism` values here are illustrative; benchmark on real infrastructure to select appropriate settings. The library generates salts automatically; the application **never** stores the plaintext password. Tests use synthetic strings—never print or log real user passwords.
 
-**Điểm cần phân biệt:** việc nhận dấu cách làm *nhiều chuỗi mật khẩu hợp lệ hơn*; còn việc chống dò đoán ngoại tuyến phụ thuộc vào chất lượng mật khẩu, thuật toán (ưu tiên Argon2id khi phù hợp), salt và work factor. `bcrypt`, `scrypt` và `PBKDF2` cũng có thể xác minh mật khẩu chứa dấu cách nếu input được bảo toàn, nhưng mỗi thuật toán có giới hạn và cấu hình riêng. Đặc biệt, nhiều triển khai bcrypt chỉ dùng **72 byte đầu** của mật khẩu — cần hiểu giới hạn này khi hỗ trợ passphrase dài hoặc tiếng Việt có dấu.
+**Key distinction:** accepting spaces increases *the variety of valid password strings*; resisting offline cracking still depends on password quality, the algorithm (prefer Argon2id when suitable), salts, and work factors. `bcrypt`, `scrypt`, and `PBKDF2` can also verify passwords with spaces if input is preserved, though each has its own limits and configuration. In particular, many bcrypt implementations process only the **first 72 bytes** of a password — account for this limit when supporting long passphrases or accented Vietnamese text.
 
-## 5. Thiết kế chính sách mật khẩu hỗ trợ passphrase
+## 5. Designing a password policy that supports passphrases
 
-Cho phép dấu cách nên đi cùng chính sách khuyến khích mật khẩu dài, dễ nhập và không gây cản trở vô ích.
+Allowing spaces should go hand in hand with policies encouraging long, easy-to-enter passwords without pointless friction.
 
-| Quyết định | Cách triển khai đề xuất | Vấn đề nếu làm ngược lại |
+| Decision | Recommended implementation | Problem if done the opposite way |
 | --- | --- | --- |
-| Chấp nhận `U+0020` ở bất kỳ vị trí nào | Không dùng regex `^\S+$` hay thông báo “mật khẩu không được có khoảng trắng”. | Chặn passphrase hợp lệ. |
-| Giữ dấu cách đầu/cuối và dấu cách lặp | Hash đúng chuỗi vừa nhập; không `trim`, `collapse`. | Mật khẩu bị sửa âm thầm, xác minh sai hoặc tạo quy tắc khó hiểu. |
-| Ưu tiên chiều dài hơn ép ký tự đặc biệt | Có ngưỡng độ dài tối thiểu phù hợp với mức xác thực; hỗ trợ ít nhất 64 ký tự theo khuyến nghị hiện đại. | Người dùng phải chọn chuỗi ngắn, khó nhớ theo mẫu cố định. |
-| Chấp nhận dán mật khẩu | Hỗ trợ password manager và passphrase dài. | Cản trở người dùng sử dụng bí mật ngẫu nhiên, dài. |
-| Kiểm tra mật khẩu yếu/đã lộ | Đối chiếu với danh sách mật khẩu phổ biến hoặc bị lộ theo phương pháp bảo vệ riêng tư. | Một cụm từ dài nhưng phổ biến vẫn dễ bị đoán. |
-| Tránh giới hạn byte sai cách | Tính trước giới hạn cho thuật toán và tài nguyên; từ chối đầu vào quá dài với thông báo rõ ràng, không cắt bớt. | Dễ dẫn tới cắt mất dữ liệu hoặc gây tiêu tốn CPU/RAM. |
+| Accept `U+0020` at any position | Avoid regex `^\S+$` or "password cannot contain spaces" errors. | Blocks valid passphrases. |
+| Preserve leading/trailing and repeated spaces | Hash the exact entered string; no `trim` or `collapse`. | Silently alters passwords, breaks verification, or creates confusing rules. |
+| Prioritize length over forced special characters | Set a minimum length suited to authentication strength; support at least 64 characters per modern guidance. | Forces users into short, hard-to-remember strings matching rigid templates. |
+| Allow pasting passwords | Support password managers and long passphrases. | Hinders users from adopting long, random secrets. |
+| Check weak/breached passwords | Compare against common or breached lists in a privacy-preserving manner. | A long yet common phrase remains easy to guess. |
+| Avoid mishandling byte limits | Plan limits for algorithm and resources; reject overly long input explicitly rather than truncating. | Risks silent data truncation or CPU/RAM exhaustion. |
 
-Ví dụ kiểm tra chính sách có thể tách khỏi bước hash:
+Example policy validation separated from hashing:
 
 ```javascript
 function validateNewPassword(password) {
   if (typeof password !== "string") {
-    return { ok: false, reason: "Mật khẩu phải là chuỗi" };
+    return { ok: false, reason: "Password must be a string" };
   }
 
-  // 15 code point là ngưỡng ví dụ cho hệ thống xác thực chỉ bằng mật khẩu;
-  // chọn chính sách thực tế theo tiêu chuẩn và phương thức xác thực đang dùng.
+  // 15 code points is an example threshold for password-only authentication;
+  // choose the real policy per applicable standards and authentication methods.
   const codePoints = Array.from(password);
   if (codePoints.length < 15) {
-    return { ok: false, reason: "Mật khẩu cần dài ít nhất 15 ký tự" };
+    return { ok: false, reason: "Password must be at least 15 characters long" };
   }
 
-  // Giới hạn kỹ thuật chống input cực lớn; không thay đổi chuỗi bằng trim.
+  // Technical limit against huge inputs; do not mutate the string with trim.
   const bytes = Buffer.byteLength(password, "utf8");
   if (bytes > 4096) {
-    return { ok: false, reason: "Mật khẩu vượt giới hạn kích thước" };
+    return { ok: false, reason: "Password exceeds size limit" };
   }
 
   return { ok: true, value: password };
 }
 ```
 
-Giới hạn 15 ký tự và 4.096 byte trong ví dụ thể hiện **một lựa chọn chính sách và giới hạn tài nguyên**, không phải thông số bắt buộc cho mọi dịch vụ. Khi đánh giá độ dài, cần phân biệt *code point*, *grapheme* (ký tự người dùng nhìn thấy) và *byte UTF-8*: một chữ tiếng Việt có dấu có thể dùng nhiều byte, thậm chí nhiều code point. Đảm bảo quy tắc đếm được mô tả thống nhất cho người dùng và được thực thi nhất quán trên các nền tảng.
+The 15-character and 4,096-byte bounds in the example reflect **one policy choice and resource cap**, not mandatory settings for every service. When measuring length, distinguish *code points*, *graphemes* (user-perceived characters), and *UTF-8 bytes*: an accented Vietnamese letter can occupy multiple bytes, or even multiple code points. Ensure counting rules are communicated and enforced consistently across platforms.
 
-## 6. Unicode, chuẩn hóa và khoảng trắng nhìn giống nhau
+## 6. Unicode, normalization, and visually similar spaces
 
-Với mật khẩu có tiếng Việt hoặc ký tự Unicode, tồn tại các chuỗi **trông giống nhau** nhưng có mã khác nhau. Ví dụ một ký tự có dấu có thể được biểu diễn bằng ký tự dựng sẵn hoặc chữ cái cộng dấu kết hợp; khoảng trắng thường `U+0020` khác khoảng trắng không ngắt dòng `U+00A0`.
+In passwords containing Vietnamese or Unicode characters, strings can **look alike** yet carry different codes. For example, an accented letter may use a precomposed character or base letter plus combining mark; ordinary space `U+0020` differs from non-breaking space `U+00A0`.
 
 ```python
 ordinary_space = "hoa sen"       # U+0020
@@ -197,19 +197,19 @@ assert ordinary_space != nonbreaking_space
 assert ordinary_space.encode("utf-8") != nonbreaking_space.encode("utf-8")
 ```
 
-Có hai vấn đề riêng:
+There are two separate concerns:
 
-1. **Chuẩn hóa Unicode ký tự tổ hợp:** một số tiêu chuẩn cho phép hoặc khuyến nghị dùng NFC để chuẩn hóa cách biểu diễn ký tự Unicode trước khi hash. Nếu áp dụng, phải làm **nhất quán từ lúc tạo mật khẩu đến mọi lần verify**, ghi rõ chính sách và xử lý tương thích hash đã tồn tại.
-2. **Biến đổi khoảng trắng:** không dùng chuẩn hóa hay quy tắc tùy tiện để tự động gộp các dấu cách thành một. Đặc biệt, các phép biến đổi tương thích như NFKC có thể thay đổi những ký tự nhìn gần giống nhau (bao gồm một số loại dấu cách), nên cần xem xét tác động trước khi triển khai.
+1. **Unicode normalization of combining characters:** some standards permit or recommend NFC normalization for Unicode characters prior to hashing. If applied, it must run **consistently from password creation through every verification**, be documented in policy, and maintain compatibility with existing hashes.
+2. **Whitespace transformations:** do not use normalization or ad-hoc rules to auto-collapse multiple spaces into one. In particular, compatibility normalizations like NFKC can alter visually similar characters (including certain space characters), so evaluate impacts before deploying.
 
-Một hệ thống mới có thể quyết định dùng NFC cho đầu vào Unicode một cách nhất quán, trong khi **vẫn giữ nguyên dấu cách thường ở đầu/cuối và số lần lặp**. Một hệ thống đang hoạt động không nên thay đổi quy tắc chuẩn hóa đột ngột: nếu cách diễn giải mật khẩu thay đổi, nhiều hash cũ có thể không còn xác minh được. Khi chuyển chính sách, cần giữ khả năng xác minh phiên bản cũ và có quy trình nâng cấp/đặt lại mật khẩu rõ ràng.
+A new system might decide to apply NFC consistently to Unicode inputs while **still preserving leading/trailing ordinary spaces and repeated spaces**. An active production system should not change normalization rules abruptly: if password interpretation changes, existing hashes may stop verifying. When migrating policies, keep legacy verification working and provide a clear password upgrade/reset path.
 
-## 7. Hành vi giao diện và API cần kiểm tra
+## 7. UI and API behaviors to verify
 
-### Form tạo mật khẩu
+### Password creation form
 
 ```html
-<label for="password">Mật khẩu hoặc passphrase</label>
+<label for="password">Password or passphrase</label>
 <input
   id="password"
   name="password"
@@ -218,77 +218,77 @@ Một hệ thống mới có thể quyết định dùng NFC cho đầu vào Uni
   aria-describedby="password-help"
 />
 <small id="password-help">
-  Có thể dùng dấu cách, kể cả ở đầu hoặc cuối. Dấu cách là một phần của mật khẩu.
+  Spaces are allowed, including at the start or end. Spaces are part of your password.
 </small>
 ```
 
-Trong giao diện thật, cần thêm nhãn và lỗi thân thiện với công nghệ hỗ trợ, nút hiện/ẩn mật khẩu nếu phù hợp, cùng trường xác nhận khi quy trình yêu cầu. Không nên tự động biến dữ liệu nhập thành chữ thường, tự sửa dấu cách hay cấm paste. Nếu người dùng vô tình thêm dấu cách cuối chuỗi, ứng dụng có thể giúp **quan sát rõ** giá trị trong lúc đặt mật khẩu (ví dụ qua chế độ hiện mật khẩu), nhưng không được tự xóa dấu cách khi gửi đi.
+In a real UI, include labels and errors friendly to assistive technologies, a show/hide password toggle where appropriate, and a confirmation field if the workflow requires it. Avoid auto-lowercasing input, auto-correcting spaces, or disabling paste. If users accidentally enter a trailing space, the app can help them **inspect the value clearly** while setting the password (e.g., via password visibility toggle), but must never strip spaces on submission.
 
-### Luồng API đăng ký, đăng nhập, đổi mật khẩu
+### API flows for registration, login, and password change
 
 ```text
-ĐĂNG KÝ:
-    nhận password như một chuỗi
-    kiểm tra độ dài, danh sách mật khẩu yếu, giới hạn kích thước
-    giữ nguyên dấu cách hợp lệ
-    tạo hash(password) với salt mới; lưu hash, không lưu password
+REGISTRATION:
+    receive password as a string
+    check length, weak-password list, size limits
+    preserve valid spaces
+    compute hash(password) with fresh salt; store hash, never store password
 
-ĐĂNG NHẬP:
-    nhận password như một chuỗi, không trim
-    áp dụng rate limiting và giới hạn tác vụ hash đồng thời
-    lấy hash của tài khoản rồi verify(password, stored_hash)
-    nếu sai: trả lỗi chung, không tiết lộ tên tài khoản có tồn tại hay không
-    nếu đúng: có thể nâng cấp hash cũ bằng chính mật khẩu vừa nhập
-    tiếp tục MFA, chính sách tài khoản và cấp phiên an toàn
+LOGIN:
+    receive password as a string, do not trim
+    apply rate limiting and cap concurrent hashing tasks
+    fetch account hash and run verify(password, stored_hash)
+    if invalid: return generic error without revealing whether account exists
+    if valid: optionally upgrade legacy hash using the entered password
+    continue to MFA, account policy, and secure session issuance
 
-ĐỔI / ĐẶT LẠI MẬT KHẨU:
-    áp dụng cùng quy tắc whitespace và Unicode như đăng ký
-    tạo hash mới với salt mới, không tái sử dụng hash của mật khẩu cũ
-    thu hồi phiên hoặc yêu cầu xác thực lại theo mức rủi ro
+CHANGE / RESET PASSWORD:
+    apply the exact same whitespace and Unicode rules as registration
+    create new hash with fresh salt; do not reuse the old password's hash
+    revoke sessions or require re-authentication based on risk level
 ```
 
-Rate limiting và MFA bảo vệ trước dò đoán **trực tuyến**; password hashing với salt và cost phù hợp giảm tốc độ dò đoán **ngoại tuyến** khi bảng hash bị lộ. Cả hai lớp bảo vệ vẫn cần thiết ngay cả khi mật khẩu chứa nhiều từ và khoảng trắng.
+Rate limiting and MFA defend against **online** guessing; password hashing with salts and proper cost slows **offline** cracking if the hash table leaks. Both defense layers remain essential even when passwords contain multiple words and spaces.
 
-## 8. Kịch bản kiểm thử bắt buộc
+## 8. Required test scenarios
 
-Khi thay đổi chính sách để cho phép dấu cách, nên kiểm thử xuyên suốt từ form đến API và cơ sở dữ liệu, cả trong đăng ký lẫn đăng nhập và đổi mật khẩu.
+When updating a policy to allow spaces, test end-to-end from form to API and database across registration, login, and password change.
 
-| Trường hợp | Mật khẩu được đặt | Giá trị đăng nhập thử | Kết quả mong đợi |
+| Case | Registered password | Login test input | Expected outcome |
 | --- | --- | --- | --- |
-| Dấu cách giữa các từ | `may trang troi xanh` | `may trang troi xanh` | Thành công. |
-| Hai dấu cách liên tiếp | `may  trang troi xanh` | `may  trang troi xanh` | Thành công. |
-| Không đúng số dấu cách | `may  trang troi xanh` | `may trang troi xanh` | Thất bại. |
-| Dấu cách đầu chuỗi | ` may trang troi xanh` | ` may trang troi xanh` | Thành công. |
-| Thiếu dấu cách đầu chuỗi | ` may trang troi xanh` | `may trang troi xanh` | Thất bại. |
-| Dấu cách cuối chuỗi | `may trang troi xanh ` | `may trang troi xanh ` | Thành công. |
-| Thiếu dấu cách cuối chuỗi | `may trang troi xanh ` | `may trang troi xanh` | Thất bại. |
-| Chỉ gồm dấu cách | `                ` | Cùng chuỗi | Được kiểm tra theo **chính sách mật khẩu yếu**; thường phải từ chối lúc đặt mật khẩu, không vì có dấu cách mà xem là mạnh. |
-| NBSP từ sao chép/dán | `may\u00a0trang troi xanh` | `may trang troi xanh` | Tuân theo chính sách Unicode; **không coi hai giá trị là giống nhau** nếu không có quy tắc chuẩn hóa đã công bố. |
+| Spaces between words | `may trang troi xanh` | `may trang troi xanh` | Succeeds. |
+| Two consecutive spaces | `may  trang troi xanh` | `may  trang troi xanh` | Succeeds. |
+| Wrong number of spaces | `may  trang troi xanh` | `may trang troi xanh` | Fails. |
+| Leading space | ` may trang troi xanh` | ` may trang troi xanh` | Succeeds. |
+| Missing leading space | ` may trang troi xanh` | `may trang troi xanh` | Fails. |
+| Trailing space | `may trang troi xanh ` | `may trang troi xanh ` | Succeeds. |
+| Missing trailing space | `may trang troi xanh ` | `may trang troi xanh` | Fails. |
+| Spaces only | `                ` | Same string | Checked against **weak-password policy**; normally rejected at creation rather than treated as strong because of spaces. |
+| NBSP from copy/paste | `may\u00a0trang troi xanh` | `may trang troi xanh` | Follows Unicode policy; **must not treat both values as equal** unless governed by a published normalization rule. |
 
-Các ví dụ trên thể hiện cách xử lý dấu cách; khi chạy test thực tế, dùng các chuỗi đủ dài theo quy định của dịch vụ. Không tái sử dụng những chuỗi minh họa này làm mật khẩu người dùng.
+The examples above illustrate space handling; in actual tests, use strings meeting the service's required length. Never reuse these illustrative strings as user passwords.
 
-### Những lỗi test dễ bỏ sót
+### Commonly missed testing bugs
 
-- **Frontend gửi đúng, backend sửa sai:** UI vẫn hiển thị dấu cách nhưng một middleware hoặc schema validation đã gọi `.trim()`.
-- **Đăng ký và đăng nhập không nhất quán:** đăng ký giữ nguyên `password`, đăng nhập lại chuẩn hóa khoảng trắng, khiến người dùng bị từ chối dù nhập đúng thứ họ đã đặt.
-- **Đăng nhập đúng nhưng đổi mật khẩu sai:** luồng cập nhật mật khẩu có quy tắc validate khác và âm thầm cắt dấu cách cuối.
-- **Kiểm thử chỉ dùng ASCII:** lỗi có thể xuất hiện khi sao chép từ tài liệu có NBSP hoặc khi gõ Unicode theo các bộ nhập liệu khác nhau.
-- **Quá tập trung vào UX mà quên bảo mật:** passphrase dễ nhớ vẫn phải được hash đúng chuẩn; không lưu mật khẩu trong local storage, log, query string hoặc analytics.
+- **Frontend sends accurately, backend alters:** the UI preserves spaces, yet a middleware or validation schema calls `.trim()`.
+- **Registration vs. login mismatch:** registration preserves `password` while login normalizes whitespace, locking users out despite typing what they set.
+- **Login works, password change breaks:** the password update flow uses a different validator and silently strips trailing spaces.
+- **ASCII-only tests:** bugs appear when copying NBSP from documents or typing Unicode across different IMEs.
+- **Over-focusing on UX while forgetting security:** memorable passphrases still require proper hashing; never store passwords in local storage, logs, query strings, or analytics.
 
-## 9. Tình huống thực tế: sửa hệ thống đang cấm dấu cách
+## 9. Real-world scenario: fixing a system that bans spaces
 
-Một trang đăng ký cũ áp dụng regex `^\S+$`, rồi backend dùng `password.trim()` trước khi gọi bcrypt. Nhóm phát triển muốn hỗ trợ passphrase có dấu cách và chuyển dần sang Argon2id.
+A legacy registration page applies regex `^\S+$`, and the backend calls `password.trim()` before invoking bcrypt. The engineering team wants to support passphrases with spaces and gradually migrate to Argon2id.
 
-**Cách xử lý theo thứ tự hợp lý:**
+**Sensible sequence of actions:**
 
-1. Bỏ quy tắc cấm dấu cách `U+0020` trên giao diện và API; giữ kiểm tra kiểu, độ dài, mật khẩu yếu và giới hạn kích thước tài nguyên.
-2. Loại bỏ mọi thao tác `.trim()`/thay thế khoảng trắng trong các luồng tạo, verify và đổi mật khẩu. Viết test xác minh rằng khoảng trắng đầu/cuối/lặp **làm thay đổi mật khẩu**.
-3. Với các hash cũ, giữ thuật toán và hành vi xác minh tương thích để người dùng hiện tại đăng nhập được. Không thể khôi phục những khoảng trắng trước đây đã bị loại bỏ: **chỉ hash giá trị thực sự đã được hệ thống cũ lưu dưới dạng hash**.
-4. Khi người dùng xác minh thành công, cân nhắc rehash mật khẩu vừa được xác minh sang Argon2id với salt và tham số mới, cùng cơ chế cập nhật có điều kiện. Nếu hành vi chuẩn hóa cũ ảnh hưởng việc đăng nhập, phải thiết kế luồng chuyển đổi rõ ràng thay vì tự đoán mật khẩu ban đầu.
-5. Cập nhật hướng dẫn đặt mật khẩu, kiểm thử trên web/mobile và quan sát tỷ lệ lỗi đăng nhập bằng chỉ số tổng hợp **không chứa mật khẩu**.
+1. Remove the rule banning `U+0020` spaces on both UI and API; retain type, length, weak-password, and resource-size checks.
+2. Remove all `.trim()`/whitespace-replacement calls across creation, verification, and password change flows. Write tests proving leading/trailing/repeated spaces **change the password**.
+3. For legacy hashes, preserve compatible algorithm and verification behavior so existing users can still log in. Spaces stripped in the past cannot be recovered: **only hash the exact value the legacy system actually stored as a hash**.
+4. Upon successful user verification, consider rehashing the just-verified password to Argon2id with a fresh salt and new parameters using a conditional update. If legacy normalization behavior affects login, design an explicit migration path instead of guessing the original password.
+5. Update password guidance, test across web/mobile, and monitor login failure rates via aggregate metrics **containing no passwords**.
 
-### Ghi nhớ
+### Remember
 
-Cho phép khoảng trắng nghĩa là **tôn trọng toàn bộ chuỗi mật khẩu người dùng đã chọn**. Đối với dấu cách thường, việc bảo toàn bao gồm dấu cách ở đầu, ở cuối và nhiều dấu cách liên tiếp. Chính sách này giúp hỗ trợ passphrase dài, nhưng an toàn thực tế vẫn đến từ mật khẩu khó đoán, password hashing chuyên dụng với salt và cost hợp lý, cùng cơ chế bảo vệ luồng đăng nhập.
+Allowing spaces means **respecting the entire password string chosen by the user**. For ordinary spaces, preservation covers leading, trailing, and repeated consecutive spaces. This policy enables long passphrases, while real security still relies on unpredictable passwords, dedicated password hashing with salts and appropriate cost, and login flow protections.
 
-**Tài liệu tham khảo:** [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html), [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) và [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). Những tài liệu này hữu ích để đối chiếu quy tắc nhập mật khẩu, xử lý Unicode, giới hạn độ dài và lựa chọn thuật toán khi đưa hệ thống vào vận hành.
+**References:** [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b.html), [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), and [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). These references are useful for cross-checking password input rules, Unicode handling, length limits, and algorithm selection when deploying systems to production.

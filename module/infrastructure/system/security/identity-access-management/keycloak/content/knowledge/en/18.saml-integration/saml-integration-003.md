@@ -1,49 +1,49 @@
-# AuthnRequest, Response và Assertion
+# AuthnRequest, Response, and Assertion
 
-Trong SAML Web Browser SSO, ba cấu trúc thường xuất hiện cùng nhau nhưng có trách nhiệm khác nhau: `AuthnRequest` yêu cầu xác thực, `Response` trả kết quả xử lý giao thức và `Assertion` chứa những khẳng định của bên phát hành về chủ thể. Hiểu đúng ba cấu trúc giúp cấu hình Keycloak, đọc lỗi tích hợp và kiểm tra ranh giới tin cậy mà không nhầm một tài liệu XML hợp lệ về cú pháp với một kết quả đăng nhập đáng tin cậy.
+In SAML Web Browser SSO, three structures frequently appear together yet carry distinct responsibilities: `AuthnRequest` requests authentication, `Response` returns the protocol processing result, and `Assertion` contains the issuer's claims about the subject. Properly understanding these three structures helps configure Keycloak, read integration errors, and verify trust boundaries without mistaking a syntactically valid XML document for a trustworthy login result.
 
-Bài học này dùng mô hình Keycloak là Identity Provider, viết tắt IdP, còn ứng dụng báo cáo là Service Provider, viết tắt SP. Khi Keycloak làm broker tới một IdP SAML bên ngoài, vai trò trên kết nối nguồn đảo lại: Keycloak là SP gửi request và nhận response.
+This lesson uses the model where Keycloak is the Identity Provider, abbreviated IdP, and a reporting application is the Service Provider, abbreviated SP. When Keycloak brokers to an external SAML IdP, roles on the upstream connection reverse: Keycloak is the SP sending requests and receiving responses.
 
-## 1. Một giao dịch đăng nhập nhìn từ ba thông điệp
+## 1. A login transaction seen through three messages
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant S as Ứng dụng SP
+    participant B as Browser
+    participant S as SP Application
     participant K as Keycloak IdP
-    B->>S: Mở trang yêu cầu đăng nhập
-    S->>S: Tạo request ID và lưu giao dịch đang chờ
-    S-->>B: Chuyển hướng với AuthnRequest
-    B->>K: Gửi AuthnRequest
-    K->>K: Kiểm tra request và xác định client
-    K->>B: Xác thực hoặc dùng phiên SSO phù hợp
-    K-->>B: Form chứa SAMLResponse
-    B->>S: POST Response đến ACS
-    S->>S: Xác minh Response và Assertion
-    S->>S: Tiêu thụ giao dịch và tạo phiên ứng dụng
-    S-->>B: Mở tài nguyên được cấp quyền
+    B->>S: Open page requiring login
+    S->>S: Generate request ID and store pending transaction
+    S-->>B: Redirect with AuthnRequest
+    B->>K: Send AuthnRequest
+    K->>K: Validate request and identify client
+    K->>B: Authenticate or use appropriate SSO session
+    K-->>B: Form containing SAMLResponse
+    B->>S: POST Response to ACS
+    S->>S: Verify Response and Assertion
+    S->>S: Consume transaction and create application session
+    S-->>B: Open authorized resource
 ```
 
-Trong luồng điển hình này:
+In this typical flow:
 
-| Cấu trúc | Bên tạo | Bên nhận | Ý nghĩa chính |
+| Structure | Creator | Receiver | Core meaning |
 |---|---|---|---|
-| `AuthnRequest` | SP | IdP | “Hãy xác thực chủ thể theo yêu cầu này và trả kết quả về endpoint đã thỏa thuận” |
-| `Response` | IdP | SP | “Đây là kết quả xử lý request, với trạng thái và dữ liệu trả về” |
-| `Assertion` | IdP | SP | “Tôi khẳng định các thông tin này về chủ thể, trong các điều kiện được chỉ định” |
+| `AuthnRequest` | SP | IdP | "Please authenticate the subject according to this request and return the result to the agreed endpoint" |
+| `Response` | IdP | SP | "Here is the request processing result, with status and returned data" |
+| `Assertion` | IdP | SP | "I assert this information about the subject, under the specified conditions" |
 
-`Assertion` thường nằm bên trong `Response`. Nó không phải một lượt gọi HTTP riêng trong sơ đồ. Một response lỗi có thể không chứa assertion dùng để đăng nhập; một response có `Status=Success` vẫn phải vượt qua mọi kiểm tra tin cậy và ngữ cảnh trước khi tạo phiên.
+`Assertion` typically sits inside `Response`. It is not a separate HTTP call in the diagram. An error response may contain no assertion usable for login; a response with `Status=Success` must still pass all trust and context checks before creating a session.
 
-Trình duyệt làm phương tiện chuyển thông điệp. Không coi dữ liệu đáng tin chỉ vì nó xuất hiện trong một form do trình duyệt gửi về.
+The browser acts as a message carrier. Never consider data trustworthy just because it arrives in a form submitted by the browser.
 
-## 2. Hợp đồng ví dụ giữa SP và Keycloak
+## 2. Example contract between SP and Keycloak
 
-Các giá trị sau dùng xuyên suốt bài:
+The following values are used throughout this lesson:
 
-| Thông tin | Giá trị minh họa |
+| Information | Illustrative value |
 |---|---|
 | SP Entity ID | `https://reports.example.org/saml/metadata` |
-| SP Assertion Consumer Service, viết tắt ACS | `https://reports.example.org/saml/acs` |
+| SP Assertion Consumer Service, abbreviated ACS | `https://reports.example.org/saml/acs` |
 | IdP Entity ID | `https://sso.example.org/realms/workforce` |
 | IdP SSO endpoint | `https://sso.example.org/realms/workforce/protocol/saml` |
 | Request ID | `_req_8c31` |
@@ -51,13 +51,13 @@ Các giá trị sau dùng xuyên suốt bài:
 | Assertion ID | `_assert_71e4` |
 | SessionIndex | `_session_4a72` |
 
-Entity ID là định danh giao thức. Dù có hình thức URL, nó không nhất thiết là endpoint nhận đăng nhập hoặc một địa chỉ phải được tải tại thời điểm xử lý thông điệp. ACS và SSO endpoint mới là các địa chỉ tiếp nhận thông điệp theo binding được thỏa thuận.
+Entity ID is a protocol identifier. Even when formatted like a URL, it is not necessarily a login-receiving endpoint or an address that must be fetched during message processing. The ACS and SSO endpoints are the addresses that receive messages according to the agreed binding.
 
-Trong Keycloak, Client ID của SAML client thường tương ứng với SP Entity ID. Endpoint và issuer thực tế cần lấy từ cấu hình/metadata của triển khai, đặc biệt khi có reverse proxy hoặc đường dẫn gốc tùy chỉnh.
+In Keycloak, the SAML client's Client ID usually corresponds to the SP Entity ID. Actual endpoints and issuer values should be obtained from the deployment's configuration/metadata, especially when reverse proxies or custom root paths exist.
 
-## 3. AuthnRequest: yêu cầu xác thực và ràng buộc kết quả
+## 3. AuthnRequest: authentication request and result constraints
 
-Ví dụ dưới đây chỉ minh họa cấu trúc; không có chữ ký và không dùng như một request sản xuất sẵn gửi:
+The example below illustrates structure only; it is unsigned and not meant as a production-ready request to send:
 
 ```xml
 <samlp:AuthnRequest
@@ -76,40 +76,40 @@ Ví dụ dưới đây chỉ minh họa cấu trúc; không có chữ ký và kh
 </samlp:AuthnRequest>
 ```
 
-### 3.1. Các trường quan trọng
+### 3.1. Important fields
 
-| Trường | Vai trò | Điều cần kiểm tra |
+| Field | Role | What to verify |
 |---|---|---|
-| `ID` | Định danh request | Duy nhất theo yêu cầu giao thức và gắn với giao dịch đang chờ tại SP |
-| `Version` | Phiên bản giao thức | Phù hợp SAML 2.0 |
-| `IssueInstant` | Thời điểm tạo request | Không bị nhầm với thời điểm người dùng đã xác thực |
-| `Destination` | Endpoint IdP nhận request | Khớp endpoint dự kiến |
-| `Issuer` | SP phát yêu cầu | Khớp client/SP đã đăng ký |
-| `AssertionConsumerServiceURL` | Nơi nhận response | Phải nằm trong cấu hình tin cậy của SP tại IdP |
-| `ProtocolBinding` | Binding SP yêu cầu cho response | Không phải mô tả cách request hiện tại đang được truyền |
-| `NameIDPolicy` | Chính sách định dạng chủ thể mà SP yêu cầu | IdP và SP phải cùng hỗ trợ, không tự suy ngữ nghĩa từ tên trường |
+| `ID` | Request identifier | Unique per protocol requirements and tied to a pending transaction at the SP |
+| `Version` | Protocol version | Matches SAML 2.0 |
+| `IssueInstant` | Request creation timestamp | Not confused with the time the user authenticated |
+| `Destination` | IdP endpoint receiving the request | Matches expected endpoint |
+| `Issuer` | SP issuing the request | Matches registered client/SP |
+| `AssertionConsumerServiceURL` | Where to receive response | Must be within the SP's trusted configuration at the IdP |
+| `ProtocolBinding` | Binding SP requests for response | Does not describe how the current request itself is transmitted |
+| `NameIDPolicy` | Subject format policy requested by SP | Both IdP and SP must support it; do not infer semantics from field names |
 
-Một SP cũng có thể chọn ACS thông qua index đã công bố trong metadata theo cấu hình/profile tương ứng. Không nhận một URL tùy ý do trình duyệt gửi rồi coi đó là nơi an toàn để trả assertion.
+An SP can also select an ACS via an index published in metadata per the corresponding configuration/profile. Never accept an arbitrary URL sent by the browser as a safe place to return an assertion.
 
-### 3.2. Các lựa chọn liên quan đến cách xác thực
+### 3.2. Options related to how authentication occurs
 
-Một request có thể có các yêu cầu bổ sung:
+A request can include additional requirements:
 
-- `ForceAuthn` yêu cầu xác thực mới theo ngữ nghĩa SAML thay vì chỉ dựa vào phiên trước đó. Nó không tự có nghĩa bắt buộc MFA.
-- `IsPassive` yêu cầu xử lý mà không tương tác trực tiếp với người dùng. Nếu không đáp ứng được, IdP có thể trả lỗi phù hợp thay vì hiển thị một luồng đăng nhập tương tác.
-- `RequestedAuthnContext` thể hiện ngữ cảnh xác thực mong muốn và cách so sánh theo thỏa thuận giữa hai bên.
+- `ForceAuthn` requests fresh authentication in SAML semantics rather than relying purely on a prior session. It does not automatically mean requiring MFA.
+- `IsPassive` requests processing without direct user interaction. If unachievable, the IdP can return an appropriate error instead of displaying an interactive login flow.
+- `RequestedAuthnContext` expresses the desired authentication context and comparison method as agreed by both parties.
 
-Không giả định rằng chỉ cần đặt một giá trị trong request thì mọi IdP đều thực hiện đúng yêu cầu bảo mật của ứng dụng. Phải kiểm tra khả năng hỗ trợ và kết quả thực tế, nhất là khi Keycloak còn broker qua một nguồn ngoài.
+Do not assume that merely setting a value in the request guarantees every IdP enforces the application's exact security requirement. Support and actual outcomes must be verified, especially when Keycloak brokers to an external source.
 
-### 3.3. Ký AuthnRequest để làm gì?
+### 3.3. Why sign AuthnRequest?
 
-Chữ ký request cho phép IdP xác minh request đến từ SP tin cậy và không bị sửa trên phần được bảo vệ. Việc yêu cầu ký, khóa xác minh và binding phải thống nhất giữa SP và Keycloak.
+Request signatures allow the IdP to verify that the request came from a trusted SP and that the protected parts were not altered. Signature requirements, verification keys, and bindings must be agreed upon between the SP and Keycloak.
 
-Một request có chữ ký vẫn không được tự chọn ACS ngoài phạm vi đã đăng ký hoặc đòi quyền vượt chính sách. Chữ ký chứng minh nguồn và tính toàn vẹn, không thay thế kiểm tra nội dung và quyền của client.
+A signed request still must not be allowed to choose an ACS outside the registered scope or claim privileges beyond policy. A signature proves origin and integrity; it does not replace checking message contents and client permissions.
 
-## 4. Response: phong bì kết quả giao thức
+## 4. Response: the protocol result envelope
 
-Một response thành công có thể chứa một assertion xác thực. Ví dụ sau không có chữ ký, không mã hóa và chỉ dùng để đọc cấu trúc:
+A successful response can contain an authentication assertion. The following example is unsigned, unencrypted, and intended solely for reading structure:
 
 ```xml
 <samlp:Response
@@ -121,7 +121,7 @@ Một response thành công có thể chứa một assertion xác thực. Ví d�
     Destination="https://reports.example.org/saml/acs"
     InResponseTo="_req_8c31">
   <saml:Issuer>https://sso.example.org/realms/workforce</saml:Issuer>
-  <!-- Chữ ký được lược bỏ trong ví dụ minh họa. -->
+  <!-- Signature omitted in this illustrative example. -->
   <samlp:Status>
     <samlp:StatusCode
         Value="urn:oasis:names:tc:SAML:2.0:status:Success"/>
@@ -177,59 +177,59 @@ Một response thành công có thể chứa một assertion xác thực. Ví d�
 </samlp:Response>
 ```
 
-Các mốc thời gian là dữ liệu ví dụ cố định. Không dùng response này để thử đăng nhập; một response có thể sử dụng thật cần đáp ứng chữ ký, thời gian, giao dịch và các chính sách đã cấu hình.
+Timestamps are static example data. Do not use this response to test login; a genuinely usable response must satisfy signatures, timing, transaction state, and configured policies.
 
-### 4.1. Response nói gì ngoài Assertion?
+### 4.1. What does Response convey beyond Assertion?
 
-`Response` có định danh riêng, issuer, địa chỉ đích, thông tin tương quan request và trạng thái xử lý. Đây là lớp giao thức bao quanh dữ liệu trả về.
+`Response` has its own identifier, issuer, destination address, request correlation, and processing status. It is the protocol layer wrapping the returned data.
 
-`InResponseTo="_req_8c31"` giúp SP nhận biết response đang trả lời request nào. SP phải kiểm tra request đó thực sự tồn tại trong giao dịch đang chờ và thuộc ngữ cảnh đăng nhập thích hợp; chỉ so sánh với một chuỗi do chính response đưa ra là không đủ.
+`InResponseTo="_req_8c31"` helps the SP recognize which request the response is answering. The SP must verify that the request genuinely exists in a pending transaction and belongs to an appropriate login context; merely comparing against a string supplied by the response itself is insufficient.
 
-`Destination` là endpoint nhận response. Nó không thay thế `Audience`: một trường ràng buộc nơi nhận thông điệp, trường kia ràng buộc bên được phép sử dụng assertion.
+`Destination` is the endpoint receiving the response. It does not replace `Audience`: one constrains where the message is delivered, while the other constrains who is permitted to consume the assertion.
 
-### 4.2. Trạng thái lỗi không phải Assertion thất bại
+### 4.2. An error status is not a failed Assertion
 
-IdP có thể trả response với mã trạng thái lỗi mà không phát hành assertion xác thực. Các mã cấp trên như `Requester` hoặc `Responder` và mã chi tiết giúp hai bên phân biệt lỗi yêu cầu với lỗi xử lý.
+An IdP can return a response with an error status code without issuing an authentication assertion. Top-level codes such as `Requester` or `Responder` and sub-codes help both sides distinguish request errors from processing errors.
 
-Ví dụ, một yêu cầu passive không thực hiện được có thể dẫn đến trạng thái `NoPassive` theo cấu trúc mã tương ứng. SP phải xử lý lỗi và không tạo phiên chỉ vì đã nhận được một tài liệu XML đúng cú pháp.
+For example, an unachievable passive request can result in a `NoPassive` status under the corresponding code hierarchy. The SP must handle errors and never create a session simply because it received a syntactically valid XML document.
 
-Thông điệp lỗi hiển thị cho người dùng nên vừa đủ để tiếp tục xử lý; chi tiết chẩn đoán có thể nằm trong log được kiểm soát, tránh lộ dữ liệu người dùng hoặc cấu hình nhạy cảm.
+Error messages shown to users should be just sufficient to continue handling; diagnostic details can live in controlled logs, avoiding exposure of user data or sensitive configuration.
 
-## 5. Assertion: ai khẳng định điều gì, trong điều kiện nào?
+## 5. Assertion: who asserts what, and under what conditions?
 
-Một assertion không đơn giản là “user đã đăng nhập”. Nó có issuer, chủ thể, điều kiện sử dụng và các statement. Trong Web Browser SSO, các thành phần thường gặp là:
+An assertion is not simply "user logged in." It has an issuer, subject, usage conditions, and statements. In Web Browser SSO, common components include:
 
-| Thành phần | Nội dung |
+| Component | Content |
 |---|---|
-| `Issuer` | Bên đưa ra khẳng định |
-| `Subject` | Chủ thể và cách xác nhận chủ thể |
-| `Conditions` | Điều kiện thời gian và phạm vi sử dụng |
-| `AuthnStatement` | Thông tin về lần xác thực |
-| `AttributeStatement` | Thuộc tính về chủ thể, như email hoặc role đã thỏa thuận |
+| `Issuer` | Party making the assertion |
+| `Subject` | The subject and how the subject is confirmed |
+| `Conditions` | Time limits and usage scope |
+| `AuthnStatement` | Information about the authentication event |
+| `AttributeStatement` | Attributes about the subject, such as agreed emails or roles |
 
-SAML còn có những loại statement và profile khác. Bài học này không coi mọi assertion trong mọi ngữ cảnh đều là kết quả đăng nhập trình duyệt.
+SAML also has other statement types and profiles. This lesson does not treat every assertion in every context as a browser login result.
 
-### 5.1. Subject và NameID
+### 5.1. Subject and NameID
 
-`NameID` là định danh của chủ thể theo format được thỏa thuận. Nó không mặc nhiên là username, email hay ID nội bộ của Keycloak.
+`NameID` is the subject's identifier in an agreed format. It is not automatically Keycloak's username, email, or internal ID.
 
-- Persistent NameID có mục đích hỗ trợ liên kết ổn định theo phạm vi và chính sách giữa các bên.
-- Transient NameID không nên được dùng như khóa hồ sơ lâu dài nếu giá trị thay đổi theo ngữ cảnh/phiên.
-- Email-format NameID cần được đánh giá về tính duy nhất, khả năng đổi và tái sử dụng email.
+- Persistent NameID aims to support stable linking per the scope and policy between parties.
+- Transient NameID should not be used as a long-term profile key if its value changes per context/session.
+- Email-format NameID must be evaluated for uniqueness, mutability, and email reuse.
 
-SP nên lưu cả ngữ cảnh issuer và định danh phù hợp, thay vì gộp mọi người có cùng chuỗi NameID từ các IdP khác nhau thành một tài khoản.
+The SP should store both the issuer context and an appropriate identifier, rather than merging everyone with the same NameID string from different IdPs into a single account.
 
-### 5.2. SubjectConfirmation và bearer assertion
+### 5.2. SubjectConfirmation and bearer assertions
 
-Với bearer subject confirmation, người cầm assertion không chứng minh sở hữu một khóa riêng gắn với assertion theo cách của một cơ chế proof-of-possession. Vì vậy, ràng buộc recipient, request, thời gian, chống replay và đường truyền đều quan trọng.
+With bearer subject confirmation, the bearer of the assertion does not prove possession of a private key bound to the assertion in the manner of a proof-of-possession mechanism. Therefore, binding recipient, request, timing, replay protection, and transport are all critical.
 
-`Recipient` trong ví dụ là ACS của SP, còn `InResponseTo` liên hệ với request ban đầu. Các kiểm tra này thuộc phần xác nhận chủ thể theo profile, không nên bị bỏ chỉ vì `Conditions` đã có audience.
+`Recipient` in the example is the SP's ACS, and `InResponseTo` ties to the original request. These checks belong to profile-mandated subject confirmation and must not be skipped just because `Conditions` already has an audience.
 
-### 5.3. Conditions và thời gian
+### 5.3. Conditions and timing
 
-`NotBefore` xác định thời điểm sớm nhất assertion có hiệu lực. `NotOnOrAfter` là giới hạn trên theo nghĩa không còn hợp lệ tại hoặc sau thời điểm đó.
+`NotBefore` specifies the earliest time the assertion is valid. `NotOnOrAfter` is the upper bound meaning it is no longer valid at or after that instant.
 
-Trong ví dụ:
+In the example:
 
 ```text
 NotBefore:      02:59:30 UTC
@@ -237,202 +237,202 @@ IssueInstant:   03:00:02 UTC
 NotOnOrAfter:   03:05:00 UTC
 ```
 
-Không dùng `IssueInstant` thay cho điều kiện hiệu lực. Đồng hồ các bên cần được đồng bộ và chỉ cho phép clock skew có giới hạn phù hợp. Tăng độ lệch cho phép lên rất lớn để che lỗi thời gian làm mở rộng cửa sổ sử dụng assertion.
+Do not use `IssueInstant` in place of validity conditions. Clocks across parties must be synchronized, allowing only appropriately bounded clock skew. Raising allowable skew very high to mask timing errors widens the assertion usage window.
 
-Nếu có nhiều điều kiện hoặc nhiều giới hạn, bên nhận phải áp dụng đầy đủ ngữ nghĩa liên quan; không chọn một điều kiện dễ vượt qua rồi bỏ phần còn lại.
+If multiple conditions or limits are present, the receiver must enforce all relevant semantics; never pick one easy condition to pass and ignore the rest.
 
 ### 5.4. AudienceRestriction
 
-Audience trong ví dụ là SP Entity ID:
+Audience in the example is the SP Entity ID:
 
 ```text
 https://reports.example.org/saml/metadata
 ```
 
-Nó không phải URL ACS và cũng không phải tên người dùng. Một assertion được ký hợp lệ nhưng dành cho SP khác không được dùng để tạo phiên cho ứng dụng báo cáo.
+It is neither the ACS URL nor a username. A validly signed assertion intended for another SP must not be used to create a session for the reporting application.
 
 ### 5.5. AuthnStatement
 
-`AuthnInstant` mô tả thời điểm xác thực theo ngữ cảnh được phát hành. Nó có thể khác thời điểm tạo response, đặc biệt khi IdP tái sử dụng một phiên SSO.
+`AuthnInstant` describes the time of authentication for the issued context. It can differ from the response creation time, especially when the IdP reuses an SSO session.
 
-`SessionIndex` liên quan đến phiên được IdP mô tả và có thể được dùng trong luồng logout tương ứng. Nó không phải request ID, không phải assertion ID và không nên được coi như một access token để gọi API.
+`SessionIndex` relates to the session described by the IdP and can be used in corresponding logout flows. It is not a request ID, not an assertion ID, and must not be treated as an access token for calling APIs.
 
-`AuthnContext` mô tả ngữ cảnh xác thực theo thỏa thuận. Giá trị `PasswordProtectedTransport` trong ví dụ không tự chứng minh đã dùng MFA. Một ứng dụng đòi MFA phải có hợp đồng và kiểm chứng tương ứng về ngữ cảnh xác thực.
+`AuthnContext` describes the authentication context per agreement. The value `PasswordProtectedTransport` in the example does not by itself prove MFA was used. An application requiring MFA must have a corresponding contract and verification for the authentication context.
 
 ### 5.6. AttributeStatement
 
-Tên thuộc tính, NameFormat, số lượng giá trị và ngữ nghĩa là hợp đồng giữa hai bên. `email` và `roles` trong ví dụ là lựa chọn minh họa, không phải hai tên bắt buộc mà mọi SP đều hiểu.
+Attribute names, NameFormat, value cardinality, and semantics form a contract between the two parties. `email` and `roles` in the example are illustrative choices, not two mandatory names understood by every SP.
 
-Keycloak dùng mapper của SAML client để phát hành thuộc tính phù hợp. Phía SP vẫn quyết định cách dùng chúng theo chính sách ứng dụng. Nhận một chuỗi `report-view` không đồng nghĩa mọi tài nguyên đều được phép truy cập.
+Keycloak uses SAML client mappers to emit appropriate attributes. The SP still decides how to use them according to application policy. Receiving a `report-view` string does not mean every resource is authorized for access.
 
-Chỉ phát hành dữ liệu cần cho ứng dụng. Assertion có thể chứa dữ liệu cá nhân và không nên được ghi nguyên văn vào log thông thường.
+Only issue data needed by the application. Assertions can contain personal data and should not be logged verbatim into ordinary logs.
 
-## 6. Bốn loại ID không được dùng lẫn nhau
+## 6. Four types of IDs that must not be mixed up
 
-| Giá trị | Đại diện cho | Cách dùng chính |
+| Value | Represents | Primary use |
 |---|---|---|
-| Request ID | Yêu cầu xác thực | Tương quan phản hồi với giao dịch đang chờ |
-| Response ID | Thông điệp kết quả | Nhận diện và xử lý thông điệp theo triển khai |
-| Assertion ID | Khẳng định do IdP phát hành | Nhận diện assertion và hỗ trợ chống sử dụng lại theo profile/chính sách |
-| SessionIndex | Phiên xác thực phía IdP được mô tả | Liên hệ với quản lý phiên/logout phù hợp |
+| Request ID | Authentication request | Correlating a response with a pending transaction |
+| Response ID | Result message | Identifying and processing the message per implementation |
+| Assertion ID | Assertion issued by the IdP | Identifying the assertion and supporting replay protection per profile/policy |
+| SessionIndex | Described IdP-side authentication session | Associating with appropriate session management/logout |
 
-Trong ví dụ, cả `Response.InResponseTo` và `SubjectConfirmationData.InResponseTo` tham chiếu `_req_8c31`. Chúng không tham chiếu `_resp_b192` hay `_session_4a72`.
+In the example, both `Response.InResponseTo` and `SubjectConfirmationData.InResponseTo` reference `_req_8c31`. They do not reference `_resp_b192` or `_session_4a72`.
 
-Trạng thái chờ request cần có thời hạn và phải được tiêu thụ theo quy trình đăng nhập. Với SP triển khai nhiều nút, cơ chế lưu giao dịch và chống replay phải hoạt động nhất quán khi response quay về một nút khác hoặc có request lặp lại.
+Pending request state needs an expiration and must be consumed as part of the login procedure. For multi-node SP deployments, transaction storage and replay protection must work consistently when a response returns to a different node or when a request is replayed.
 
-## 7. Chữ ký Response và chữ ký Assertion có phạm vi khác nhau
+## 7. Response signatures and Assertion signatures have different scopes
 
-Một triển khai có thể ký response, ký assertion hoặc ký cả hai theo hợp đồng giữa IdP và SP. Không nên suy ra “luôn phải có cả hai” hoặc “chỉ cần thấy bất kỳ chữ ký nào là đủ”.
+An implementation may sign the response, sign the assertion, or sign both per the contract between IdP and SP. One should not infer "both must always be present" or "any signature at all is enough."
 
-Điều quan trọng là:
+What matters is:
 
-1. Chính sách của hai bên thống nhất về phần phải được ký.
-2. Chữ ký được xác minh bằng khóa tin cậy của đúng issuer.
-3. Phần dữ liệu dùng để tạo danh tính và quyền chính là phần đã được bảo vệ và xác minh.
-4. Các điều kiện giao thức còn lại vẫn được kiểm tra.
+1. Both parties' policies agree on what must be signed.
+2. Signatures are verified using the trusted key of the right issuer.
+3. The data used to establish identity and permissions is precisely the data that was protected and verified.
+4. Remaining protocol conditions are still checked.
 
-Nếu chỉ assertion được ký, không được mặc nhiên xem mọi trường của response bao ngoài là đã có tính toàn vẹn nhờ chữ ký đó. Nếu response được ký, bên nhận vẫn phải xử lý assertion nằm trong response đúng cách và theo profile được chấp nhận.
+If only the assertion is signed, do not automatically treat all outer response fields as having integrity guaranteed by that signature. If the response is signed, the receiver must still process the assertion inside the response properly and per an accepted profile.
 
-Dùng thư viện hoặc sản phẩm SAML đã được duy trì để xử lý chữ ký, XML canonicalization, lựa chọn phần tử theo ID và kiểm tra profile. Không tự viết logic theo kiểu “tìm thẻ Signature đầu tiên rồi lấy Assertion đầu tiên”. Cách đó có thể dẫn đến sử dụng dữ liệu khác với dữ liệu đã được xác minh.
+Use a maintained SAML library or product to handle signatures, XML canonicalization, ID-based element selection, and profile checks. Never write custom logic like "find the first Signature element and take the first Assertion." That can lead to consuming data different from the data that was verified.
 
-Khóa xác minh phải đến từ cấu hình tin cậy hoặc metadata đã được xác nhận. Một chứng thư do thông điệp tự mang theo không tự làm issuer trở nên đáng tin.
+Verification keys must come from trusted configuration or verified metadata. A certificate carried inside the message itself does not make the issuer trustworthy.
 
-## 8. Mã hóa và Base64 không thay thế chữ ký
+## 8. Encryption and Base64 do not replace signatures
 
-Response có thể chứa `EncryptedAssertion` thay cho assertion đọc được trực tiếp. Bên nhận cần khóa giải mã phù hợp rồi tiếp tục xác minh chữ ký và ngữ cảnh theo chính sách.
+A response may contain an `EncryptedAssertion` instead of a directly readable assertion. The receiver needs the matching decryption key and then continues verifying signatures and context according to policy.
 
-Cần phân biệt:
+Distinguish between:
 
-| Cơ chế | Bảo vệ gì? |
+| Mechanism | What does it protect? |
 |---|---|
-| Chữ ký XML hoặc chữ ký theo binding | Tính toàn vẹn và nguồn phát hành theo phạm vi ký |
-| Mã hóa assertion | Tính bí mật của nội dung đối với bên không có khóa giải mã |
-| TLS | Đường truyền giữa các đầu kết nối |
-| Base64 | Biểu diễn dữ liệu, không phải cơ chế bí mật hay xác thực |
+| XML signature or binding signature | Integrity and origin within the signed scope |
+| Assertion encryption | Confidentiality of contents against parties without the decryption key |
+| TLS | Transport channel between endpoints |
+| Base64 | Data encoding representation, not a confidentiality or authentication mechanism |
 
-Một response Base64 có thể giải mã dễ dàng. Không đưa assertion, thông tin phiên hoặc dữ liệu nhạy cảm vào hệ thống log công khai chỉ vì chúng đang ở dạng Base64.
+A Base64 response can be decoded effortlessly. Do not send assertions, session data, or sensitive fields to public logging systems just because they are Base64-encoded.
 
-## 9. Binding quyết định cách vận chuyển thông điệp
+## 9. Bindings determine how messages are transported
 
-SAML message là nội dung giao thức; binding là cách nó được đưa lên một cơ chế truyền cụ thể.
+A SAML message is the protocol payload; a binding is how it is carried over a specific transport mechanism.
 
 ### HTTP-Redirect
 
-AuthnRequest thường được nén theo cơ chế mà binding quy định, mã hóa Base64 rồi URL-encode trong query parameter `SAMLRequest`. Khi dùng chữ ký của Redirect binding, chữ ký liên quan đến các tham số đã mã hóa theo quy tắc binding, không phải chỉ lấy XML đã giải nén rồi kiểm tra như một chữ ký XML thông thường.
+`AuthnRequest` is usually compressed per the binding's specified format, Base64-encoded, and URL-encoded into the `SAMLRequest` query parameter. When using Redirect binding signatures, the signature covers the encoded parameters per binding rules, not simply decompressing the XML and validating it like an embedded XML signature.
 
-Các tham số như `RelayState`, `SigAlg` và `Signature` cần được thư viện xử lý đúng quy tắc. Tự nối lại query string hoặc đổi encoding qua proxy có thể phá chữ ký.
+Parameters such as `RelayState`, `SigAlg`, and `Signature` must be processed by the library according to the rules. Rebuilding query strings manually or altering encoding across a proxy can break the signature.
 
 ### HTTP-POST
 
-Thông điệp được Base64-encode trong form, thường với trường `SAMLResponse` khi IdP trả kết quả đến ACS. Request cũng có thể được truyền bằng POST khi hai bên hỗ trợ cấu hình tương ứng.
+Messages are Base64-encoded inside a form, typically in the `SAMLResponse` field when the IdP returns results to the ACS. Requests can also be transported via POST when both parties support the corresponding configuration.
 
-Một form trình duyệt tự gửi không có nghĩa response đã được SP xác minh. SP phải kiểm tra toàn bộ sau khi nhận.
+A browser automatically submitting a form does not mean the response has been verified by the SP. The SP must validate everything upon receipt.
 
 ### RelayState
 
-RelayState giúp duy trì trạng thái ngoài XML SAML theo binding và hợp đồng triển khai. Nó không phải định danh chủ thể hoặc bằng chứng xác thực.
+`RelayState` helps maintain state outside the SAML XML per the binding and deployment contract. It is not a subject identifier or authentication proof.
 
-Nếu dùng để nhớ đích điều hướng, cần ràng buộc với giao dịch và kiểm tra đích được phép. Không nhận một URL bất kỳ trong RelayState rồi chuyển người dùng đến đó sau đăng nhập.
+If used to remember a navigation target, bind it to the transaction and validate permitted destinations. Never accept an arbitrary URL in `RelayState` and redirect users there after login.
 
-## 10. Một trình tự kiểm tra ở phía nhận
+## 10. A verification sequence on the receiving side
 
-Trình tự thực thi chi tiết do thư viện/profile quyết định. Về mặt trách nhiệm, bên nhận cần bao phủ các nhóm kiểm tra sau:
+The exact execution order is determined by the library/profile. In terms of responsibilities, the receiver must cover the following check groups:
 
-1. **Tiếp nhận đúng endpoint và binding.** Giới hạn kích thước, xử lý encoding và XML an toàn; không cho việc phân tích XML tạo truy cập tài nguyên ngoài ngoài ý muốn.
-2. **Xác định issuer/cấu hình tin cậy.** Chỉ chấp nhận những IdP hoặc SP đã được đăng ký cho kết nối đang xét.
-3. **Xác minh mật mã theo chính sách.** Kiểm tra đúng chữ ký, khóa và phần tử được bảo vệ; giải mã khi cần.
-4. **Kiểm tra trạng thái và cấu trúc được phép.** Không tự chọn một assertion tùy ý trong một response có cấu trúc bất thường.
-5. **Kiểm tra ngữ cảnh giao dịch.** Request đang chờ, InResponseTo, Destination, Recipient và audience.
-6. **Kiểm tra thời gian và chống replay.** Áp dụng điều kiện hiệu lực và tiêu thụ thông điệp theo quy tắc.
-7. **Diễn giải chủ thể và thuộc tính.** Dùng NameID/issuer đúng hợp đồng, kiểm tra các trường bắt buộc.
-8. **Tạo phiên và quyết định quyền.** Chỉ thực hiện sau khi kết quả được chấp nhận; quyền vẫn theo chính sách ứng dụng.
+1. **Receive on the right endpoint and binding.** Enforce size limits, encoding handling, and safe XML parsing; ensure XML parsing cannot trigger unintended external resource access.
+2. **Identify issuer/trust configuration.** Accept only IdPs or SPs registered for the connection in question.
+3. **Cryptographic verification per policy.** Verify the proper signature, key, and protected elements; decrypt when needed.
+4. **Check status and allowed structure.** Never pick an arbitrary assertion out of a response with abnormal structure.
+5. **Check transaction context.** Pending request, `InResponseTo`, `Destination`, `Recipient`, and audience.
+6. **Check timing and replay protection.** Enforce validity conditions and consume the message per rules.
+7. **Interpret subject and attributes.** Use NameID/issuer per contract, verify required fields.
+8. **Create session and decide permissions.** Perform only after the result is accepted; permissions still follow application policy.
 
-Không triển khai bảng này thành một parser SAML tự viết. Nó là mô hình để đánh giá cấu hình và kết quả của một triển khai SAML phù hợp.
+Do not turn this list into a hand-rolled SAML parser. It is a model for evaluating the configuration and behavior of an appropriate SAML implementation.
 
-## 11. Khi Keycloak làm broker: có hai giao dịch độc lập
+## 11. When Keycloak acts as broker: there are two independent transactions
 
-Giả sử ứng dụng SAML dùng Keycloak, còn Keycloak chuyển người dùng đến IdP doanh nghiệp:
+Suppose a SAML application uses Keycloak, and Keycloak sends users to an enterprise IdP:
 
 ```text
-Giao dịch 1:
-  Ứng dụng SP → AuthnRequest A → Keycloak IdP
-  Ứng dụng SP ← Response A    ← Keycloak IdP
+Transaction 1:
+  Application SP → AuthnRequest A → Keycloak IdP
+  Application SP ← Response A     ← Keycloak IdP
 
-Giao dịch 2:
-  Keycloak SP → AuthnRequest B → IdP doanh nghiệp
-  Keycloak SP ← Response B    ← IdP doanh nghiệp
+Transaction 2:
+  Keycloak SP → AuthnRequest B → Enterprise IdP
+  Keycloak SP ← Response B     ← Enterprise IdP
 ```
 
-Request A và Request B có ID riêng. Audience, issuer, recipient và khóa tin cậy cũng thuộc hai kết nối khác nhau.
+Request A and Request B have separate IDs. Audience, issuer, recipient, and trust keys also belong to two different connections.
 
-Keycloak không lấy Response B rồi gửi nguyên vẹn cho ứng dụng. Nó kiểm tra kết quả nguồn ngoài, xử lý người dùng trong realm và phát hành Response A theo cấu hình client.
+Keycloak does not take Response B and forward it intact to the application. It validates the external source result, processes the user in the realm, and issues Response A per the client configuration.
 
-Nếu ứng dụng dùng OIDC, giao dịch 1 sẽ là luồng OIDC tương ứng. Nội dung SAML nguồn ngoài vẫn không phải access token OIDC của ứng dụng.
+If the application uses OIDC, Transaction 1 is the corresponding OIDC flow. The external SAML content is still not the application's OIDC access token.
 
-## 12. Assertion hết hạn không đồng nghĩa phiên ứng dụng hết hạn
+## 12. Assertion expiration does not equal application session expiration
 
-Assertion được dùng để hoàn tất giao dịch đăng nhập trong một cửa sổ thời gian. Sau khi SP chấp nhận nó, SP thường tạo phiên riêng với chính sách vòng đời của ứng dụng.
+Assertions are used to complete a login transaction within a time window. After the SP accepts it, the SP usually creates its own session with the application's lifecycle policy.
 
-Vì vậy:
+Therefore:
 
 ```text
-Assertion không còn được phép dùng để đăng nhập lại sau 03:05 UTC
+Assertion is no longer allowed to be used to log in again after 03:05 UTC
 ≠
-Phiên ứng dụng chắc chắn tự kết thúc lúc 03:05 UTC
+Application session is guaranteed to terminate automatically at 03:05 UTC
 ```
 
-Các thuộc tính liên quan đến phiên, chính sách của SP, phiên Keycloak và tích hợp logout cần được xem riêng. Đổi mật khẩu hoặc khóa tài khoản tại IdP cũng không tự sửa mọi phiên ứng dụng đã tồn tại.
+Session-related attributes, SP policies, Keycloak sessions, and logout integrations must be evaluated separately. Changing a password or locking an account at the IdP also does not automatically alter every existing application session.
 
-Nếu có yêu cầu thu hồi truy cập nhanh, phải kiểm chứng toàn bộ chuỗi phiên và cơ chế logout/kiểm tra trạng thái thay vì chỉ rút ngắn thời gian hiệu lực assertion.
+If rapid access revocation is required, you must verify the entire session chain and logout/status-checking mechanisms rather than merely shortening assertion validity.
 
-## 13. Đọc lỗi theo trường thay vì thay cấu hình ngẫu nhiên
+## 13. Read errors by field instead of changing settings at random
 
-| Triệu chứng | Vùng cần kiểm tra |
+| Symptom | Areas to inspect |
 |---|---|
-| Không nhận diện được client/SP | Issuer của AuthnRequest và SP Entity ID/Client ID |
-| Bị từ chối ACS | ACS URL/index, binding và URL đã đăng ký |
-| Invalid audience | Audience trong assertion so với Entity ID của SP |
-| Invalid destination/recipient | URL công khai, proxy, ACS và endpoint thực tế |
-| Không tìm thấy request tương ứng | InResponseTo, trạng thái đăng nhập, phiên trình duyệt, nhiều nút SP hoặc request hết hạn |
-| Assertion hết hạn/chưa có hiệu lực | Đồng hồ, NotBefore, NotOnOrAfter, clock skew và độ trễ |
-| Invalid signature | Khóa tin cậy, vị trí chữ ký, binding, thuật toán và thay đổi dữ liệu khi truyền |
-| Đăng nhập thành công nhưng thiếu quyền | Attribute mapper, tên thuộc tính, số giá trị và chính sách SP |
-| Đăng nhập lại không hỏi mật khẩu | Phiên SSO, ForceAuthn và hành vi của các nguồn tham gia |
+| Client/SP not recognized | AuthnRequest Issuer and SP Entity ID/Client ID |
+| ACS rejected | ACS URL/index, binding, and registered URLs |
+| Invalid audience | Audience in assertion vs. SP Entity ID |
+| Invalid destination/recipient | Public URLs, proxy, ACS, and actual endpoint |
+| Matching request not found | InResponseTo, login state, browser session, multiple SP nodes, or expired request |
+| Assertion expired/not yet valid | Clocks, NotBefore, NotOnOrAfter, clock skew, and latency |
+| Invalid signature | Trusted key, signature placement, binding, algorithm, and payload alteration in transit |
+| Login succeeds but permissions missing | Attribute mappers, attribute names, value count, and SP policy |
+| Re-login skips password prompt | SSO session, ForceAuthn, and behavior of participating sources |
 
-Nếu response được POST qua trình duyệt nhưng SP không tìm thấy giao dịch, cũng cần xem cơ chế phiên/cookie và hành vi trình duyệt. Không giải quyết bằng cách bỏ kiểm tra InResponseTo hoặc mở nhận mọi response.
+If a response is POSTed through the browser yet the SP cannot find the transaction, also inspect session/cookie mechanisms and browser behavior. Do not resolve it by disabling `InResponseTo` checks or accepting every unsolicited response.
 
-## 14. Ma trận kiểm chứng cho tích hợp
+## 14. Integration verification matrix
 
-Bảng dưới mô tả các trường hợp nên thử trong môi trường kiểm thử; chưa phải kết quả đã chạy:
+The table below describes test cases to run in a test environment; these are not executed results:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Request và response hợp lệ | Tạo đúng phiên cho đúng người dùng |
-| Response có Success nhưng chữ ký sai | Bị từ chối |
-| Assertion ký hợp lệ nhưng audience là SP khác | Bị từ chối |
-| Recipient hoặc Destination khác endpoint đã thỏa thuận | Bị từ chối theo profile/chính sách |
-| InResponseTo không thuộc giao dịch đang chờ | Không được chấp nhận như một phản hồi SP-initiated hợp lệ |
-| Assertion đã hết hạn | Bị từ chối |
-| Dùng lại kết quả đã tiêu thụ ngoài chính sách | Không tạo thêm phiên trái phép |
-| NameID/thuộc tính có ký tự Unicode | Giữ đúng ý nghĩa và giá trị |
-| Thiếu thuộc tính mà SP bắt buộc | Lỗi rõ ràng, không cấp quyền mặc định rộng hơn |
-| Xoay khóa ký theo kế hoạch | Các bên xác minh bằng đúng khóa trong thời gian chuyển tiếp |
-| Response quay về nút SP khác | Trạng thái request và chống replay vẫn nhất quán |
-| Logout sau đăng nhập | Hành vi phiên đúng hợp đồng, không suy từ việc assertion đã hết hạn |
+| Valid request and response | Creates proper session for the right user |
+| Response has Success but invalid signature | Rejected |
+| Validly signed assertion but audience is another SP | Rejected |
+| Recipient or Destination differs from agreed endpoint | Rejected per profile/policy |
+| InResponseTo does not belong to a pending transaction | Not accepted as a valid SP-initiated response |
+| Expired assertion | Rejected |
+| Reusing an already consumed result outside policy | Does not create an unauthorized extra session |
+| NameID/attributes with Unicode characters | Preserves meaning and values accurately |
+| Attribute required by SP is missing | Clear error, no broader default permissions granted |
+| Planned signing key rotation | Parties verify using the right keys during transition |
+| Response returns to a different SP node | Request state and replay protection remain consistent |
+| Logout after login | Session behavior matches contract, not inferred from assertion expiration |
 
-IdP-initiated login không có cùng ngữ cảnh request đang chờ như SP-initiated login. Nếu cần hỗ trợ, phải cấu hình và kiểm thử riêng thay vì tắt kiểm tra tương quan cho mọi client.
+IdP-initiated login does not share the same pending-request context as SP-initiated login. If it must be supported, configure and test it separately rather than disabling correlation checks for all clients.
 
-## 15. Cách đọc một giao dịch SAML có hệ thống
+## 15. How to read a SAML transaction systematically
 
-Khi xem một bản ghi chẩn đoán, hãy trả lời lần lượt:
+When reviewing a diagnostic record, answer in order:
 
-1. Ai là SP, ai là IdP trên kết nối này?
-2. Request ID là gì và nó còn trong trạng thái chờ không?
-3. Response phát hành bởi ai, gửi tới đâu và trả lời request nào?
-4. Assertion được phát hành cho chủ thể nào, audience nào và cửa sổ thời gian nào?
-5. Phần dữ liệu nào được ký và khóa nào được tin cậy?
-6. Subject confirmation có khớp recipient và giao dịch không?
-7. Thuộc tính nào được dùng để tạo tài khoản hoặc cấp quyền?
-8. Sau khi chấp nhận assertion, hệ thống tạo phiên nào và thu hồi nó bằng cách nào?
+1. Who is the SP and who is the IdP on this connection?
+2. What is the Request ID and is it still in a pending state?
+3. Who issued the Response, where was it sent, and which request is it answering?
+4. For which subject, which audience, and which time window was the Assertion issued?
+5. Which part of the data is signed and which key is trusted?
+6. Does subject confirmation match the recipient and transaction?
+7. Which attributes are used to create the account or grant permissions?
+8. After accepting the assertion, which session is created and how is it revoked?
 
-Ba cấu trúc có trách nhiệm nối tiếp nhau: AuthnRequest mô tả yêu cầu, Response báo kết quả xử lý, Assertion đưa ra khẳng định có điều kiện. Một phiên đăng nhập chỉ nên hình thành khi các phần đó cùng khớp với hợp đồng tin cậy và ngữ cảnh giao dịch đã được thiết lập.
+The three structures carry sequential responsibilities: `AuthnRequest` describes the request, `Response` reports the processing result, and `Assertion` makes conditional claims. A login session should only be formed when all of these match the established trust contract and transaction context.

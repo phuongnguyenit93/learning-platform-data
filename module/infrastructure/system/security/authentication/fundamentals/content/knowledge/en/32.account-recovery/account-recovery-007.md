@@ -1,332 +1,332 @@
-# Recovery notification
+# Recovery Notifications
 
-> **Chương:** Account recovery  
+> **Chapter:** Account recovery  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Thông báo an toàn cho người dùng về các sự kiện khôi phục tài khoản, lựa chọn kênh liên hệ đã xác minh, hạn chế lộ thông tin và cung cấp cách phản ứng khi có yêu cầu khôi phục trái phép.
+> **Focus:** Safely notifying users of account recovery events, selecting previously verified contact channels, minimizing information exposure, and providing a response path for unauthorized recovery requests.
 
-## 1. Recovery notification là gì?
+## 1. What Is a Recovery Notification?
 
-**Recovery notification (thông báo khôi phục tài khoản)** là thông điệp bảo mật được gửi khi có sự kiện quan trọng trong quy trình khôi phục quyền truy cập, chẳng hạn bắt đầu yêu cầu khôi phục, hoàn tất đặt lại credential, thay đổi phương thức khôi phục hoặc thu hồi phiên sau khi khôi phục.
+A **recovery notification** is a security message sent when a significant event occurs during an access recovery workflow—such as initiating a recovery request, completing a credential reset, changing a recovery method, or revoking sessions post-recovery.
 
-Mục tiêu của thông báo là giúp chủ tài khoản nhận biết hoạt động liên quan đến tài khoản, phát hiện yêu cầu không do mình khởi tạo và biết cách phản ứng qua kênh chính thức. Thông báo cũng tạo dấu vết vận hành để hệ thống và đội hỗ trợ điều tra sự cố.
+The goal of notifications is to keep the account owner aware of account activity, help them detect requests they did not initiate, and tell them how to respond via official channels. Notifications also create an operational trail that helps systems and support teams investigate incidents.
 
-Ví dụ, người dùng mất điện thoại và bắt đầu khôi phục tài khoản bằng recovery code. Hệ thống gửi cảnh báo đến địa chỉ email đã xác minh từ trước, thông báo rằng quy trình khôi phục đã bắt đầu và hướng dẫn cách báo cáo nếu họ không thực hiện yêu cầu. Sau khi khôi phục thành công, hệ thống gửi thông báo thứ hai, nêu các thay đổi bảo mật quan trọng và khuyến nghị kiểm tra thiết bị/phiên đang hoạt động.
+For example, a user loses their phone and starts account recovery using a recovery code. The system sends an alert to their previously verified email address stating that recovery has started and explaining how to report if they did not initiate it. Once recovery succeeds, the system sends a second notification summarizing key security changes and advising them to review active devices and sessions.
 
-Thông báo không phải bằng chứng rằng người nhận là chủ tài khoản, cũng không phải một bước phê duyệt khôi phục trừ khi giao thức được thiết kế rõ ràng như vậy. Người có quyền truy cập hộp thư hoặc số điện thoại có thể không phải chủ tài khoản; kênh liên hệ có thể bị chiếm, chuyển tiếp hoặc dùng chung.
+A notification is neither proof that the recipient owns the account nor an approval step for recovery unless a protocol is explicitly designed that way. Someone holding access to an inbox or phone number may not be the rightful owner; contact channels can be compromised, forwarded, or shared.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Xác định các sự kiện recovery cần gửi thông báo.
-- Phân biệt thông báo bắt đầu, đang chờ, hoàn tất, thất bại và thay đổi bảo mật.
-- Chọn kênh đã xác minh trước đó và xử lý trường hợp kênh vừa bị thay đổi.
-- Thiết kế nội dung không tiết lộ quá nhiều dữ liệu hoặc sự tồn tại của tài khoản.
-- Cung cấp đường báo cáo hoạt động trái phép mà không biến email thành credential.
-- Xử lý thông báo bị trễ, gửi trùng, thất bại hoặc đến sai người.
-- Liên kết notification với session revocation, credential replacement và audit.
+- Identify recovery events that require sending notifications.
+- Distinguish notifications for started, pending, completed, failed, and security-change events.
+- Select previously verified channels and handle cases where a channel was just changed.
+- Design message content that neither over-discloses data nor reveals account existence.
+- Provide a reporting path for unauthorized activity without turning emails into credentials.
+- Handle delayed, duplicate, failed, or misdelivered notifications.
+- Connect notifications to session revocation, credential replacement, and auditing.
 
-## 2. Vì sao thông báo là một phần của account recovery?
+## 2. Why Are Notifications Part of Account Recovery?
 
-Khôi phục tài khoản là một thời điểm rủi ro cao. Người dùng có thể đã mất thiết bị, mất credential hoặc không còn truy cập được kênh xác thực chính. Kẻ tấn công cũng có thể lợi dụng quy trình này để chiếm tài khoản bằng social engineering, SIM swap, email compromise hoặc khai thác hỗ trợ khách hàng.
+Account recovery is a high-risk moment. Users may have lost devices, credentials, or access to primary authentication channels. Attackers may also exploit the workflow to take over accounts via social engineering, SIM swapping, email compromise, or support abuse.
 
-Thông báo giúp giảm thời gian phát hiện sự cố. Nếu một yêu cầu khôi phục không do chủ tài khoản thực hiện, họ có thể phản ứng trước khi kẻ tấn công thay credential, thêm phương thức khôi phục hoặc tạo session mới.
+Notifications reduce time-to-detection. If a recovery request was not initiated by the account owner, they can react before an attacker swaps credentials, adds recovery methods, or establishes new sessions.
 
-Một thiết kế tốt phải trả lời:
+A sound design must answer:
 
-- Sự kiện nào cần thông báo và ở thời điểm nào?
-- Gửi tới kênh nào, và kênh đó được xác minh từ khi nào?
-- Thông báo chứa bao nhiêu thông tin để người dùng nhận biết nhưng không giúp attacker?
-- Người nhận có thể báo cáo hoặc yêu cầu trợ giúp bằng cách nào?
-- Nếu thông báo không gửi được thì recovery có tiếp tục không?
-- Làm sao tránh gửi thông báo đến địa chỉ vừa được attacker thêm vào?
+- Which events trigger notifications, and when?
+- Which channel receives them, and when was that channel verified?
+- How much detail should the notification include so the user recognizes it without helping attackers?
+- How can the recipient report unauthorized activity or get help?
+- If a notification fails to deliver, should recovery continue?
+- How do we prevent sending alerts to an address newly added by an attacker?
 
-### Thông báo không thay thế kiểm soát recovery
+### Notifications Do Not Replace Recovery Controls
 
-Email cảnh báo không chứng minh yêu cầu khôi phục là hợp lệ. SMS gửi mã cũng không tự chứng minh người nhận là chủ tài khoản nếu số điện thoại vừa bị chiếm. Quy trình recovery vẫn phải kiểm tra bằng chứng, chính sách và rủi ro; notification là lớp nhận biết và phản ứng bổ sung.
+An alert email does not prove a recovery request is legitimate. Nor does delivering an SMS code prove the recipient is the account owner if the phone number was recently hijacked. The recovery workflow must still enforce evidence checks, policies, and risk evaluation; notifications serve as an awareness and response layer.
 
-## 3. Các sự kiện nên thông báo
+## 3. Events That Should Trigger Notifications
 
-Không phải mọi lần người dùng mở trang recovery đều cần gửi cảnh báo. Hãy chọn sự kiện có ý nghĩa bảo mật, tránh gửi quá nhiều thông báo khiến người dùng bỏ qua cảnh báo thật.
+Not every visit to a recovery page warrants an alert. Choose security-meaningful events to avoid notification fatigue that causes users to ignore real warnings.
 
-| Sự kiện | Thời điểm gửi | Mục tiêu |
+| Event | When to send | Goal |
 |---|---|---|
-| Recovery request được tiếp nhận | Sau khi hệ thống ghi nhận yêu cầu | Báo người dùng có quy trình khôi phục đang diễn ra |
-| Recovery cần thêm bằng chứng | Khi chuyển sang trạng thái chờ | Giải thích rằng chưa có thay đổi credential |
-| Recovery được chấp thuận | Khi quyết định chấp thuận đã được ghi nhận | Báo trước hoặc thông báo việc hoàn tất theo chính sách |
-| Credential được đặt lại | Sau khi cập nhật thành công | Cảnh báo thay đổi phương thức đăng nhập |
-| Recovery method được thêm/thay đổi | Sau khi thay đổi có hiệu lực | Giúp phát hiện thay đổi email/điện thoại hoặc yếu tố dự phòng trái phép |
-| Recovery thất bại hoặc bị từ chối | Khi kết quả có ý nghĩa với chủ tài khoản | Báo có hoạt động đáng chú ý và cung cấp đường hỗ trợ |
-| Session/token bị thu hồi | Sau khi thu hồi hoặc khi quy trình kết thúc | Giải thích vì sao người dùng phải đăng nhập lại |
-| Tài khoản được mở khóa | Sau khi trạng thái thay đổi | Báo tài khoản có thể truy cập lại |
-| Recovery bị hủy | Khi người dùng hoặc hệ thống hủy yêu cầu | Xác nhận trạng thái đã kết thúc |
-| Có yêu cầu recovery lặp bất thường | Khi đạt ngưỡng cảnh báo phù hợp | Báo nguy cơ lạm dụng mà không tiết lộ logic phát hiện |
+| Recovery request received | After the system records the request | Inform the user a recovery workflow is underway |
+| Recovery requires more evidence | When transitioning to pending state | Clarify no credentials have changed yet |
+| Recovery approved | When the approval decision is recorded | Provide advance notice or completion notice per policy |
+| Credential reset | After the update succeeds | Alert on sign-in method changes |
+| Recovery method added/changed | After the change takes effect | Help detect unauthorized email/phone or backup factor edits |
+| Recovery failed or rejected | When the outcome matters to the owner | Flag notable activity and offer a support path |
+| Sessions/tokens revoked | After revocation or workflow completion | Explain why the user must sign in again |
+| Account unlocked | After state transitions | Notify that the account is accessible again |
+| Recovery cancelled | When user or system cancels the request | Confirm the workflow has ended |
+| Repeated anomalous recovery requests | When an alert threshold is crossed | Warn of potential abuse without exposing detection logic |
 
-### Tách các mốc thời gian
+### Separating Timeline Milestones
 
-Một quy trình có thể kéo dài nhiều giờ hoặc nhiều ngày. Không dùng một thông báo duy nhất cho mọi trạng thái. Cần phân biệt:
+A workflow can span hours or days. Never reuse one generic message across every state. Distinguish:
 
-1. **Received:** hệ thống đã nhận yêu cầu.
-2. **Pending:** yêu cầu đang chờ bằng chứng, kiểm tra hoặc thời gian chờ.
-3. **Approved:** yêu cầu đã được chấp thuận theo chính sách.
-4. **Completed:** credential/trạng thái tài khoản đã thực sự thay đổi.
-5. **Rejected/Expired/Cancelled:** yêu cầu không hoàn tất.
+1. **Received:** the system logged the request.
+2. **Pending:** the request is awaiting evidence, review, or a waiting period.
+3. **Approved:** the request was approved per policy.
+4. **Completed:** credentials or account state actually changed.
+5. **Rejected/Expired/Cancelled:** the request did not finish.
 
-Thông báo “đã nhận yêu cầu” không được diễn đạt như “tài khoản đã khôi phục”. Thông báo “đã chấp thuận” cũng không đồng nghĩa credential mới đã được thiết lập thành công.
+A "request received" notification must never read like "account recovered." Likewise, an "approved" notification does not mean new credentials have been successfully enrolled.
 
-## 4. Chọn kênh nhận thông báo
+## 4. Choosing Notification Channels
 
-Kênh nhận notification nên được xác minh trước sự kiện recovery và độc lập hợp lý với kênh đang được dùng để khôi phục. Không nên mặc định gửi cảnh báo tới địa chỉ email hoặc số điện thoại vừa được cung cấp trong chính yêu cầu recovery.
+Notification channels should be verified prior to the recovery event and reasonably independent of the channel being used to recover. Never default to alerting only the email address or phone number freshly supplied inside the recovery request itself.
 
-### Các kênh thường gặp
+### Common Channels
 
-| Kênh | Ưu điểm | Rủi ro/giới hạn |
+| Channel | Advantages | Risks/limitations |
 |---|---|---|
-| Email đã xác minh trước đó | Có thể chứa hướng dẫn và thông tin hỗ trợ | Hộp thư có thể bị chiếm, chuyển tiếp hoặc dùng chung |
-| SMS tới số đã xác minh trước đó | Nhanh, phổ biến | SIM swap, chuyển số, mất điện thoại và độ tin cậy thấp hơn trong một số threat model |
-| Push notification trên ứng dụng đã đăng ký | Có thể gắn với thiết bị/phiên ứng dụng | Push token có thể cũ, thiết bị bị mất hoặc ứng dụng không còn cài |
-| Thông báo trong ứng dụng | Có ngữ cảnh và lịch sử rõ | Chỉ hữu ích nếu người dùng còn truy cập một phiên an toàn |
-| Kênh hỗ trợ đã xác minh | Hữu ích cho quy trình thủ công hoặc rủi ro cao | Có thể bị social engineering hoặc quá tải |
+| Previously verified email | Can carry clear instructions and support info | Mailbox may be compromised, forwarded, or shared |
+| SMS to previously verified number | Fast and widely reachable | SIM swap, port-out, lost phone, and lower reliability in some threat models |
+| Push notification on registered app | Can bind to device/app installation | Push token may be stale, device lost, or app uninstalled |
+| In-app notification | Rich context and clear history | Useful only if the user retains an active safe session |
+| Verified support channel | Helpful for manual or high-risk flows | Vulnerable to social engineering or overload |
 
-### Ưu tiên kênh đã có trước recovery
+### Prioritize Pre-Recovery Channels
 
-Ví dụ, nếu người dùng yêu cầu đổi email khôi phục từ A sang B, thông báo bảo mật nên được gửi tới A đã xác minh trước đó, ít nhất trong giai đoạn chuyển tiếp theo chính sách. Gửi chỉ tới B sẽ cho phép attacker vừa thay kênh vừa kiểm soát thông báo về thay đổi đó.
+For example, if a user requests changing their recovery email from A to B, security notifications should go to previously verified A—at least during the transition window per policy. Notifying only B lets an attacker change the channel and control alerts about that very change.
 
-Nếu mọi kênh cũ đều không còn truy cập được, không tự động tin kênh mới chỉ vì người yêu cầu nhập được địa chỉ hoặc số điện thoại. Cần dùng quy trình xác minh thay thế, thời gian chờ và kiểm soát rủi ro phù hợp.
+If all old channels are unreachable, never trust a new channel solely because the requester typed an address or phone number. Apply alternative verification workflows, waiting periods, and appropriate risk controls.
 
-### Kênh dự phòng và độc lập
+### Backup Channels and Independence
 
-Hai địa chỉ email chuyển tiếp về cùng một hộp thư không phải hai kênh độc lập. SMS và email trên cùng một điện thoại bị chiếm cũng có thể cùng thất bại. Đánh giá sự độc lập theo khả năng một sự cố đơn lẻ làm attacker kiểm soát nhiều kênh.
+Two email addresses forwarding into the same inbox are not independent channels. SMS and email on a single compromised phone can also fail together. Assess independence by whether a single failure lets an attacker control multiple channels.
 
-## 5. Nội dung thông báo an toàn
+## 5. Safe Notification Content
 
-Một recovery notification nên đủ cụ thể để người dùng nhận ra sự kiện, nhưng không tiết lộ bí mật, dữ liệu định danh quá mức hoặc chi tiết giúp attacker điều chỉnh tấn công.
+A recovery notification should be specific enough for the user to recognize the event without leaking secrets, excessive identifying details, or internals that help attackers tune attacks.
 
-Thông tin thường hữu ích:
+Usually helpful information:
 
-- Tên dịch vụ/tổ chức gửi thông báo.
-- Loại sự kiện: yêu cầu recovery, thay đổi credential hoặc hoàn tất khôi phục.
-- Thời điểm gần đúng và múi giờ rõ ràng.
-- Trạng thái hiện tại: đã nhận, đang chờ, hoàn tất hoặc bị hủy.
-- Một phần thông tin ngữ cảnh không nhạy cảm nếu thực sự cần, chẳng hạn loại thiết bị hoặc khu vực gần đúng.
-- Hướng dẫn truy cập ứng dụng/website chính thức để xem chi tiết.
-- Cách báo cáo nếu người nhận không thực hiện yêu cầu.
-- Kênh hỗ trợ chính thức và mã tham chiếu không mang quyền truy cập.
+- Name of the notifying service or organization.
+- Event type: recovery requested, credential changed, or recovery completed.
+- Approximate timestamp with an explicit time zone.
+- Current status: received, pending, completed, or cancelled.
+- Limited non-sensitive context if truly useful, such as general device type or approximate region.
+- Instructions to open the official app or website manually for details.
+- How to report if the recipient did not initiate the request.
+- Official support channels and a non-privileged reference code.
 
-Không nên đưa vào notification:
+Avoid including in notifications:
 
-- Mật khẩu, recovery code, OTP hoặc token.
-- Toàn bộ mã định danh cá nhân, số giấy tờ hoặc dữ liệu proofing.
-- Session ID, access token, refresh token hoặc device marker.
-- Câu trả lời recovery secret hoặc chi tiết bằng chứng đã nộp.
-- URL chứa credential hoặc token có thể dùng để hoàn tất recovery.
-- Thông tin về tài khoản khác hoặc dữ liệu nội bộ không cần thiết.
+- Passwords, recovery codes, OTPs, or tokens.
+- Full personal identifiers, government ID numbers, or proofing records.
+- Session IDs, access tokens, refresh tokens, or device markers.
+- Recovery security answers or details of submitted evidence.
+- URLs embedding credentials or tokens capable of completing recovery.
+- Information about other accounts or unnecessary internal metadata.
 
-### Mã tham chiếu không phải bí mật xác thực
+### Reference Codes Are Not Authentication Secrets
 
-Một mã tham chiếu có thể giúp đội hỗ trợ tìm sự kiện trong audit log. Mã này không được dùng như recovery code, không cấp quyền xem dữ liệu nhạy cảm và không thay thế xác minh người liên hệ.
+A reference code helps support locate an event in audit logs. It must never function as a recovery code, grant access to sensitive data, or replace verifying the person contacting support.
 
-### Thông báo cho đúng đối tượng
+### Targeting the Right Audience
 
-Nếu email có thể được chia sẻ hoặc chuyển tiếp, tránh hiển thị thông tin chi tiết như số tài khoản đầy đủ, địa chỉ nhà hoặc tên pháp lý nếu không cần. Dùng nội dung trung tính và yêu cầu người dùng đăng nhập vào ứng dụng chính thức để xem chi tiết sau khi xác thực.
+Where emails might be shared or forwarded, avoid showing full account numbers, home addresses, or legal names unnecessarily. Keep wording neutral and direct users to sign in to the official app to view details after authentication.
 
-## 6. Mẫu notification
+## 6. Notification Templates
 
-### Khi nhận yêu cầu recovery
+### When a Recovery Request Is Received
 
 ~~~text
-Tiêu đề: Có yêu cầu khôi phục tài khoản
+Subject: Account recovery request received
 
-Chúng tôi đã nhận được yêu cầu khôi phục quyền truy cập tài khoản của bạn
-vào lúc 14:32 ngày 22/11.
+We received a request to recover access to your account
+at 14:32 on 22/11.
 
-Yêu cầu đang được xử lý. Tài khoản và phương thức đăng nhập hiện tại
-chưa được thay đổi chỉ vì thông báo này.
+Your request is being processed. Your account and current sign-in methods
+have not changed as a result of this notice.
 
-Nếu bạn không thực hiện yêu cầu, hãy mở ứng dụng hoặc website chính thức
-bằng cách tự nhập địa chỉ, sau đó chọn mục Bảo mật để báo cáo hoạt động
-không nhận ra. Bạn cũng có thể liên hệ bộ phận hỗ trợ qua kênh được công bố
-trong ứng dụng.
+If you did not make this request, open the official app or website
+by entering the address yourself, then go to Security to report unrecognized
+activity. You can also contact support through the official channel
+listed inside the app.
 
-Chúng tôi sẽ không yêu cầu bạn gửi mật khẩu, OTP hoặc recovery code qua email.
+We will never ask you to send passwords, OTPs, or recovery codes by email.
 ~~~
 
-### Khi recovery hoàn tất
+### When Recovery Completes
 
 ~~~text
-Tiêu đề: Tài khoản đã được khôi phục
+Subject: Your account has been recovered
 
-Quy trình khôi phục tài khoản của bạn đã hoàn tất vào lúc 15:05 ngày 22/11.
-Một phương thức đăng nhập đã được cập nhật theo yêu cầu.
+Your account recovery process completed at 15:05 on 22/11.
+A sign-in method was updated as requested.
 
-Nếu bạn thực hiện thay đổi này, hãy đăng nhập qua ứng dụng chính thức và
-kiểm tra danh sách thiết bị, phiên đang hoạt động cùng các phương thức
-khôi phục đã đăng ký.
+If you made this change, sign in through the official app and
+review your registered devices, active sessions, and recovery
+methods.
 
-Nếu bạn không thực hiện yêu cầu, hãy báo cáo ngay qua kênh hỗ trợ chính thức
-để chúng tôi có thể bảo vệ tài khoản và thu hồi các phiên liên quan.
+If you did not initiate this request, report it immediately via our official
+support channel so we can protect your account and revoke related sessions.
 ~~~
 
-Đây là mẫu minh họa. Thay nội dung trong từng trường hợp theo trạng thái thực tế; không nói credential đã thay đổi nếu thao tác chưa thành công.
+These templates are illustrative. Tailor wording to actual state; never state that credentials changed if the operation has not succeeded.
 
-## 7. Không biến notification thành đường dẫn phishing
+## 7. Do Not Turn Notifications into Phishing Vectors
 
-Email hoặc SMS về recovery là mục tiêu hấp dẫn cho phishing. Kẻ tấn công có thể gửi thông báo giả, chèn link tới website nhái hoặc yêu cầu người dùng trả lời bằng OTP.
+Recovery emails and SMS alerts are prime phishing targets. Attackers send spoofed alerts, insert links to lookalike sites, or ask users to reply with OTPs.
 
-Thiết kế notification của tổ chức nên:
+Organizational notification design should:
 
-- Dùng tên người gửi và domain nhất quán, dễ nhận biết.
-- Không yêu cầu người dùng trả lời email bằng mật khẩu, OTP hoặc recovery code.
-- Ưu tiên hướng dẫn người dùng tự mở ứng dụng/website chính thức.
-- Nếu có link, dùng domain chính thức, HTTPS và tránh URL rút gọn hoặc redirect không kiểm soát.
-- Không đặt token recovery dài hạn trong query string hoặc fragment.
-- Không dùng thông báo khẩn cấp giả tạo để ép người dùng thao tác vội.
-- Nêu rõ tổ chức không yêu cầu gửi secret qua email/SMS.
+- Use a consistent, recognizable sender name and domain.
+- Never ask users to reply to emails with passwords, OTPs, or recovery codes.
+- Prefer instructing users to open the official app/website directly.
+- When links are included, use official domains, HTTPS, and avoid URL shorteners or unvalidated redirects.
+- Never embed long-lived recovery tokens in query strings or fragments.
+- Avoid fabricated urgency designed to rush users into careless clicks.
+- Explicitly remind users the organization never requests secrets over email or SMS.
 
-### Link hành động có thể nguy hiểm
+### Action Links Can Be Dangerous
 
-Một link “Hủy recovery” hoặc “Đây không phải tôi” có thể hữu ích, nhưng nếu link mang bearer token có quyền hủy hoặc thay đổi recovery thì ai có được email cũng có thể thao tác. Cần cân nhắc:
+A "Cancel recovery" or "This wasn't me" link can be useful, yet if the link carries a bearer token authorized to cancel or alter recovery, anyone obtaining the email can trigger it. Consider:
 
-- Đưa người dùng đến trang chính thức rồi yêu cầu xác thực phù hợp.
-- Ràng buộc thao tác với session và CSRF protection.
-- Dùng token một lần, thời hạn ngắn và phạm vi rất hẹp nếu thực sự cần link hành động.
-- Không cho link notification tự động hoàn tất đăng nhập hoặc đổi credential.
-- Có phương án hỗ trợ nếu người dùng đã mất quyền truy cập tất cả kênh cũ.
+- Routing users to an official page that requires appropriate authentication.
+- Binding actions to sessions and CSRF protection.
+- Using short-lived, single-use, tightly scoped tokens if an action link is truly needed.
+- Never letting notification links automatically complete sign-in or change credentials.
+- Offering a support path if the user has lost access to all old channels.
 
-Thông báo có thể mở đường dẫn trợ giúp, nhưng bản thân việc mở email không được xem là xác thực.
+Notifications can guide users to help, but opening an email must never count as authentication.
 
-## 8. Hướng dẫn phản ứng khi người dùng không nhận ra yêu cầu
+## 8. Guiding Users When They Do Not Recognize a Request
 
-Một cảnh báo chỉ hữu ích nếu người nhận biết phải làm gì. Hướng dẫn nên ngắn, nhất quán và có thể thực hiện ngay.
+An alert is only valuable if the recipient knows what to do. Guidance should be concise, consistent, and immediately actionable.
 
-Các bước phản ứng có thể gồm:
+Suggested response steps:
 
-1. Không nhấp vào link lạ hoặc trả lời bằng OTP/recovery code.
-2. Tự mở ứng dụng/website chính thức bằng bookmark hoặc địa chỉ đã biết.
-3. Nếu còn đăng nhập, xem trạng thái recovery và danh sách session/thiết bị.
-4. Báo cáo yêu cầu không nhận ra qua chức năng bảo mật hoặc hỗ trợ chính thức.
-5. Nếu có bằng chứng tài khoản bị chiếm, yêu cầu thu hồi session/token và credential liên quan.
-6. Kiểm tra email/điện thoại khôi phục, passkey, MFA và thiết bị mới được thêm.
-7. Đổi credential hoặc re-proof theo hướng dẫn từ kênh hỗ trợ đã xác minh.
+1. Do not click unfamiliar links or reply with OTPs or recovery codes.
+2. Open the official app or website yourself using a bookmark or known address.
+3. If still signed in, check recovery status and active devices/sessions.
+4. Report unrecognized requests via built-in security settings or official support.
+5. If account compromise is evidenced, request revocation of related sessions, tokens, and credentials.
+6. Check recovery email/phone, passkeys, MFA, and newly added devices.
+7. Rotate credentials or re-proof following guidance from verified support channels.
 
-Không yêu cầu người dùng tự điều tra IP hoặc xác định chính xác vị trí. Những dữ liệu đó có thể không chính xác và dễ gây nhầm lẫn.
+Do not ask users to investigate IP addresses or pinpoint exact locations themselves; those signals can be inaccurate and misleading.
 
-### Nút báo cáo không phải nút phê duyệt
+### Report Buttons Are Not Approval Buttons
 
-Một thao tác “Không phải tôi” có thể gửi tín hiệu để hệ thống đánh giá hoặc tạm giữ recovery. Nó không nên lập tức khóa vĩnh viễn tài khoản chỉ từ một cú nhấp chưa xác minh, vì attacker có thể lạm dụng chức năng để gây từ chối dịch vụ. Hãy xác minh người báo cáo và áp dụng chính sách phản ứng có tỷ lệ.
+A "This wasn't me" action can signal the system to review or pause recovery. It should not permanently lock an account from a single unverified click, as attackers could abuse it for denial of service. Verify the reporter and apply proportionate responses.
 
-## 9. Notification trong các giai đoạn recovery
+## 9. Notifications Across Recovery Stages
 
-### Trước khi thay đổi credential
+### Before Credentials Change
 
-Khi yêu cầu mới được tiếp nhận, thông báo tới kênh đã xác minh trước đó giúp người dùng biết quy trình đã bắt đầu. Nếu recovery có thời gian chờ, nêu trạng thái và thời điểm dự kiến theo chính sách, nhưng không tiết lộ chi tiết kiểm tra chống gian lận.
+When a new request arrives, notifying previously verified channels lets the user know a workflow has started. If a waiting period applies, state the status and expected timeline per policy without disclosing fraud-detection logic.
 
-### Trong thời gian chờ
+### During Waiting Periods
 
-Nếu cần thêm bằng chứng hoặc có cooldown, thông báo nên làm rõ tài khoản chưa được khôi phục và người dùng có thể làm gì tiếp theo. Không gửi nhiều thông báo lặp cho mỗi lần backend retry.
+If extra evidence is required or a cooldown is active, clarify that the account has not been recovered yet and explain what the user can do next. Never emit duplicate alerts on every backend retry.
 
-### Khi recovery hoàn tất
+### When Recovery Completes
 
-Thông báo nên nêu thay đổi đã thực sự có hiệu lực, chẳng hạn credential được đặt lại hoặc phương thức recovery được cập nhật. Nếu một số bước chưa hoàn tất, diễn đạt trạng thái một phần.
+State clearly which change actually took effect—for example, credentials reset or recovery method updated. If some steps remain incomplete, state partial status accurately.
 
-### Sau khi recovery hoàn tất
+### Post-Recovery
 
-Hệ thống có thể:
+The system may:
 
-- Thu hồi các session cũ theo chính sách.
-- Vô hiệu hóa recovery code đã sử dụng.
-- Đánh dấu credential bị mất hoặc bị nghi lộ là revoked.
-- Yêu cầu đăng ký lại MFA/passkey nếu cần.
-- Áp dụng thời gian chờ trước hành động có giá trị cao.
-- Gửi cảnh báo riêng khi thêm kênh recovery hoặc authenticator mới.
+- Revoke old sessions per policy.
+- Invalidate used recovery codes.
+- Mark lost or suspected exposed credentials as revoked.
+- Require re-enrolling MFA/passkeys if needed.
+- Enforce a waiting period before high-value actions.
+- Send separate alerts when new recovery channels or authenticators are added.
 
-Notification cần phản ánh đúng các hành động đã thực hiện. Không tuyên bố mọi session đã bị thu hồi nếu một RP offline hoặc token tự chứa vẫn còn hiệu lực.
+Notifications must accurately mirror executed actions. Never claim all sessions were revoked if an offline RP or self-contained token remains valid.
 
-## 10. Xử lý thay đổi kênh liên hệ
+## 10. Handling Contact Channel Changes
 
-Thay đổi email hoặc số điện thoại là sự kiện nhạy cảm vì các kênh này có thể được dùng cho notification và recovery.
+Changing an email or phone number is sensitive because those channels govern future notifications and recovery.
 
-Một quy trình an toàn có thể:
+A secure workflow can:
 
-1. Xác thực người yêu cầu bằng phương thức hiện có phù hợp.
-2. Xác minh kênh mới theo quy trình riêng.
-3. Thông báo tới kênh cũ đã xác minh trước đó.
-4. Áp dụng cooldown hoặc giới hạn hành động nhạy cảm nếu rủi ro cao.
-5. Cho phép người dùng báo cáo thay đổi không mong muốn.
-6. Chỉ chuyển kênh chính sau khi mọi điều kiện đã đạt.
-7. Ghi audit về thời điểm, nguồn và kết quả.
+1. Authenticate the requester with an appropriate existing factor.
+2. Verify the new channel via a dedicated flow.
+3. Notify the old channel that was previously verified.
+4. Enforce a cooldown or limit sensitive actions if risk is elevated.
+5. Let the user report unwanted changes.
+6. Switch the primary channel only after all conditions pass.
+7. Log timestamp, source, and outcome in audit trails.
 
-Nếu kênh cũ không còn truy cập được, không thể gửi notification tới đó. Khi ấy phải dùng quy trình thay thế có assurance phù hợp và ghi rõ giới hạn. Không để việc thiếu notification tự động làm recovery thất bại trong mọi trường hợp; cũng không dùng kênh mới chưa xác minh làm bằng chứng duy nhất.
+If the old channel is unreachable, notifications cannot go there. Fall back to an alternative workflow with commensurate assurance and document the limitation. Neither fail every recovery automatically merely because an old channel is gone, nor accept an unverified new channel as sole proof.
 
-## 11. Chống lạm dụng và bảo vệ quyền riêng tư
+## 11. Abuse Prevention and Privacy Protection
 
-Notification có thể bị lợi dụng để spam, gây hoảng sợ hoặc dò xem một tài khoản có tồn tại. Kẻ tấn công có thể gửi hàng nghìn yêu cầu recovery để làm ngập email/SMS hoặc đánh lạc hướng chủ tài khoản.
+Notifications can be abused for spam, panic induction, or account enumeration. Attackers can fire thousands of recovery requests to flood a victim's email/SMS or distract them.
 
-### Rate limit và gộp thông báo
+### Rate Limiting and Aggregation
 
-- Giới hạn số yêu cầu recovery theo tài khoản, nguồn và khoảng thời gian.
-- Gộp các sự kiện tương tự trong một cửa sổ ngắn nếu không làm mất thông tin quan trọng.
-- Dùng cooldown và backoff cho việc gửi lại.
-- Phân biệt retry kỹ thuật với yêu cầu recovery mới.
-- Giám sát chi phí SMS/email và dấu hiệu abuse.
-- Không để endpoint notification trở thành dịch vụ gửi tin nhắn tùy ý.
+- Rate-limit recovery requests by account, source, and time window.
+- Coalesce similar events within a short window if no critical information is lost.
+- Apply cooldowns and backoff on resends.
+- Distinguish technical retries from fresh recovery requests.
+- Monitor SMS/email costs and abuse patterns.
+- Prevent notification endpoints from becoming an arbitrary messaging relay.
 
-### Tránh account enumeration
+### Avoiding Account Enumeration
 
-Phản hồi công khai của recovery endpoint nên có nội dung và thời gian xử lý tương đối nhất quán để attacker khó xác định email/số điện thoại có tài khoản hay không. Notification chỉ được gửi sau khi hệ thống đã áp dụng chính sách phù hợp; không tiết lộ cho người khởi tạo rằng địa chỉ đích có phải kênh đã đăng ký hay không.
+Public responses from recovery endpoints should maintain consistent wording and timing so attackers cannot easily tell whether an email or phone number has an account. Notifications should only be dispatched after policy checks; never disclose to the initiator whether a destination matches a registered channel.
 
-Ví dụ, giao diện có thể nói “Nếu thông tin phù hợp với tài khoản, chúng tôi sẽ gửi hướng dẫn qua kênh đã đăng ký” thay vì xác nhận một địa chỉ cụ thể tồn tại trong hệ thống.
+For instance, the UI can say "If this information matches an account, we will send instructions via a registered channel" rather than confirming a specific address exists.
 
-### Nội dung tối thiểu
+### Minimal Content
 
-Không đưa tên đầy đủ, email/số điện thoại hoàn chỉnh, dữ liệu định danh, lịch sử đăng nhập chi tiết hoặc trạng thái tài khoản nhạy cảm vào thông báo nếu không cần. Có thể che một phần kênh nhận, nhưng phải cân nhắc để người dùng vẫn nhận ra đó là kênh của họ.
+Avoid placing full names, complete email/phone numbers, government IDs, detailed login histories, or sensitive account states inside notifications unnecessarily. Partially masking a destination channel can help users recognize it, though care is needed not to leak too much.
 
-### Phân quyền và lưu trữ
+### Access Control and Storage
 
-- Chỉ dịch vụ notification được phép đọc dữ liệu cần thiết để gửi.
-- Không ghi OTP, recovery code hoặc token vào log.
-- Bảo vệ template và cấu hình người gửi khỏi bị sửa bởi người không có quyền.
-- Giới hạn retention của nội dung và metadata gửi nhận.
-- Kiểm soát truy cập vào lịch sử thông báo và audit.
-- Xử lý dữ liệu nhà cung cấp email/SMS theo chính sách và nghĩa vụ áp dụng.
+- Allow only the notification service to read data required for delivery.
+- Never log OTPs, recovery codes, or tokens.
+- Protect templates and sender configurations from unauthorized edits.
+- Limit retention of message payloads and delivery metadata.
+- Control access to notification history and audit logs.
+- Process data through email/SMS providers in line with policies and applicable obligations.
 
-## 12. Độ tin cậy của việc gửi và nhận
+## 12. Delivery and Receipt Reliability
 
-Gửi request tới nhà cung cấp không đồng nghĩa người dùng đã nhận hoặc đọc thông báo. Cần phân biệt các trạng thái:
+Submitting a request to a provider does not mean the user received or read the notification. Distinguish states clearly:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| Queued | Hệ thống đã đưa thông báo vào hàng đợi |
-| Submitted | Đã gửi yêu cầu tới nhà cung cấp |
-| Accepted | Nhà cung cấp chấp nhận xử lý |
-| Delivered | Nhà cung cấp báo đã chuyển tới đích theo khả năng của kênh |
-| Opened/read | Có tín hiệu mở/đọc, nhưng không chứng minh đúng chủ tài khoản đã xem |
-| Bounced/failed | Gửi thất bại hoặc đích không nhận được |
-| Suppressed | Bị chặn bởi chính sách, rate limit hoặc trạng thái kênh |
+| `Queued` | System placed the notification on a queue |
+| `Submitted` | Request sent to the provider |
+| `Accepted` | Provider accepted the message for processing |
+| `Delivered` | Provider reports delivery to destination within channel limits |
+| `Opened/read` | Open/read signal received, but does not prove the rightful owner viewed it |
+| `Bounced/failed` | Delivery failed or destination rejected it |
+| `Suppressed` | Blocked by policy, rate limit, or channel status |
 
-Email open tracking có thể không chính xác do proxy ảnh, privacy protection hoặc hệ thống quét tự động. SMS delivery receipt cũng không chứng minh người nhận hợp pháp đã đọc. Không dùng trạng thái opened làm bằng chứng xác thực hoặc phê duyệt recovery.
+Email open tracking can be inaccurate due to image proxies, privacy protections, or automated scanners. SMS delivery receipts likewise do not prove the rightful owner read the message. Never use `opened` state as authentication evidence or recovery approval.
 
-### Gửi lại và chống trùng
+### Retries and Deduplication
 
-Notification service nên có event ID/idempotency key để retry không tạo nhiều cảnh báo giống nhau. Tuy nhiên, các sự kiện có ý nghĩa khác nhau như “yêu cầu bắt đầu” và “credential đã thay đổi” cần thông báo riêng.
+The notification service should use event IDs or idempotency keys so retries do not send duplicate alerts. Distinct meaningful events such as "request started" and "credentials changed," however, require separate notifications.
 
-Nếu provider timeout, hệ thống có thể không biết thông báo đã được gửi hay chưa. Dùng idempotency và trạng thái delivery để giảm gửi trùng; tránh retry vô hạn.
+If a provider times out, the system may not know whether delivery occurred. Use idempotency and delivery state tracking to reduce duplicates and avoid infinite retries.
 
-### Khi gửi thất bại
+### When Delivery Fails
 
-Quy trình recovery cần có chính sách:
+The recovery workflow needs a clear policy:
 
-- Thử lại có giới hạn qua cùng kênh.
-- Dùng kênh dự phòng đã xác minh nếu được phép.
-- Ghi trạng thái notification failure để hỗ trợ điều tra.
-- Không tiết lộ thông tin qua kênh mới chưa xác minh.
-- Với recovery rủi ro cao, cân nhắc giữ trạng thái pending hoặc yêu cầu bước xác minh khác.
+- Bounded retries on the same channel.
+- Fallback to another verified backup channel if permitted.
+- Record notification failure status for investigation.
+- Never leak information via an unverified new channel.
+- For high-risk recovery, consider keeping the request pending or requiring another verification step.
 
-Không phải mọi notification failure đều phải hủy recovery. Quyết định phụ thuộc mức assurance, khả năng cảnh báo thay thế và hậu quả nếu người dùng không nhận được cảnh báo.
+Not every notification failure must abort recovery. The decision depends on assurance level, alternative alerting options, and the impact if the user misses the warning.
 
-## 13. Thiết kế notification event và audit
+## 13. Designing Notification Events and Auditing
 
-Nên tách sự kiện bảo mật khỏi nội dung gửi đi. Recovery service tạo một event có cấu trúc; notification service chọn template và kênh theo chính sách.
+Separate security events from message rendering. The recovery service emits a structured event; the notification service selects templates and channels per policy.
 
 ~~~mermaid
 flowchart LR
@@ -340,123 +340,123 @@ flowchart LR
     P --> A
 ~~~
 
-### Trường sự kiện minh họa
+### Illustrative Event Fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| **event_id** | Định danh sự kiện để chống xử lý trùng |
-| **account_ref** | Tham chiếu nội bộ đã được bảo vệ |
-| **event_type** | recovery.started, recovery.completed, recovery.cancelled... |
-| **occurred_at** | Thời điểm sự kiện |
-| **correlation_id** | Liên kết các bước trong cùng recovery flow |
-| **channel_ref** | Tham chiếu kênh nhận đã xác minh |
-| **template_version** | Phiên bản nội dung đã dùng |
-| **delivery_state** | Trạng thái gửi/nhận từ provider |
-| **policy_version** | Phiên bản quy tắc notification |
+| **`event_id`** | Event identifier to prevent duplicate processing |
+| **`account_ref`** | Protected internal account reference |
+| **`event_type`** | `recovery.started`, `recovery.completed`, `recovery.cancelled`, etc. |
+| **`occurred_at`** | Event timestamp |
+| **`correlation_id`** | Links steps within the same recovery flow |
+| **`channel_ref`** | Reference to the verified delivery channel |
+| **`template_version`** | Version of the message template used |
+| **`delivery_state`** | Delivery/receipt status from provider |
+| **`policy_version`** | Version of notification policy applied |
 
-Không đưa recovery code, token, mật khẩu, raw email nếu không cần hoặc nội dung bằng chứng proofing vào event. Dùng tham chiếu nội bộ và kiểm soát quyền truy cập.
+Never put recovery codes, tokens, passwords, unnecessary raw emails, or proofing evidence payloads into events. Use internal references and enforce access controls.
 
-### Audit cần trả lời được
+### Questions Auditing Must Answer
 
-- Sự kiện recovery nào đã kích hoạt notification?
-- Chính sách nào chọn kênh và template?
-- Kênh đó đã được xác minh khi nào?
-- Provider đã nhận yêu cầu gửi và trả trạng thái gì?
-- Có retry, suppression hoặc lỗi nào?
-- Người dùng đã báo cáo hoạt động trái phép chưa?
-- Những hành động bảo vệ tài khoản nào được thực hiện tiếp theo?
+- Which recovery event triggered the notification?
+- Which policy chose the channel and template?
+- When was that channel verified?
+- Did the provider accept the delivery request, and what status did it return?
+- Were there any retries, suppressions, or errors?
+- Did the user report unauthorized activity?
+- Which account-protection actions followed?
 
-Audit phải hỗ trợ điều tra nhưng không trở thành kho bí mật xác thực. Không ghi nguyên văn token hoặc mã dùng một lần.
+Audit trails must support investigations without becoming an authentication secret store. Never record raw tokens or single-use codes.
 
-## 14. Tình huống thực hành: recovery request không do chủ tài khoản khởi tạo
+## 14. Practical Scenario: Unauthorized Recovery Request
 
-**Bối cảnh:** Một tài khoản nhân viên có email công việc đã xác minh và số điện thoại dự phòng. Kẻ tấn công biết địa chỉ email và bắt đầu recovery sau khi thử nhiều mật khẩu. Người dùng vẫn còn truy cập email nhưng không thực hiện yêu cầu.
+**Context:** An employee account has a verified work email and a backup phone number. An attacker learns the email address and initiates recovery after several failed password attempts. The employee still has mailbox access and did not initiate the request.
 
-### Thiết kế phản ứng
+### Response Design
 
-1. Recovery service ghi nhận request và áp dụng rate limit theo tài khoản/nguồn.
-2. Hệ thống gửi thông báo bắt đầu tới email đã xác minh trước đó, không gửi chỉ tới địa chỉ mới do request cung cấp.
-3. Nội dung nói rõ yêu cầu đang chờ và credential chưa được thay đổi.
-4. Người dùng tự mở ứng dụng chính thức, báo cáo “không phải tôi”.
-5. Hệ thống xác minh phiên báo cáo và áp dụng chính sách tạm giữ recovery.
-6. Risk engine kiểm tra các sự kiện liên quan; đội hỗ trợ có thể yêu cầu xác minh bổ sung.
-7. Nếu phát hiện compromise, hệ thống thu hồi session/token đáng ngờ, bảo vệ recovery method và yêu cầu xác thực lại.
-8. Notification hoàn tất chỉ được gửi sau khi trạng thái tài khoản thực sự thay đổi.
+1. The recovery service logs the request and applies account/source rate limits.
+2. The system sends a start notification to the previously verified email, never solely to any new address supplied in the request.
+3. The message clarifies the request is pending and credentials have not changed.
+4. The employee manually opens the official app and reports "This wasn't me."
+5. The system verifies the reporting session and enforces a recovery hold policy.
+6. The risk engine inspects related events; support may require additional verification.
+7. If compromise is detected, the system revokes suspicious sessions/tokens, secures recovery methods, and requires reauthentication.
+8. A completion notification is sent only after account state actually changes.
 
-### Nếu email đã bị chiếm
+### What If the Email Was Compromised?
 
-Thông báo tới email cũ có thể bị attacker đọc. Vì vậy email notification không phải lớp kiểm soát duy nhất. Với tài khoản rủi ro cao, cần nhiều tín hiệu/bằng chứng, kênh độc lập phù hợp, cooldown, kiểm tra hành vi và quy trình hỗ trợ có kiểm soát. Không gửi toàn bộ thông tin khôi phục hoặc credential mới qua email.
+Alerts sent to the old email can be read by an attacker. Thus email notification cannot be the sole control layer. High-risk accounts require multi-signal/independent evidence, suitable independent channels, cooldowns, behavioral checks, and controlled support workflows. Never send full recovery details or new credentials over email.
 
-### Bài học
+### Lessons Learned
 
-- Gửi tới kênh đã xác minh trước recovery giúp giảm nguy cơ attacker tự chuyển hướng cảnh báo.
-- Notification bắt đầu và notification hoàn tất là hai sự kiện khác nhau.
-- Nút báo cáo cần được bảo vệ khỏi abuse và không tự động khóa tài khoản vô điều kiện.
-- Session/token revocation và credential replacement phải do recovery/security policy điều phối.
+- Notifying channels verified prior to recovery reduces the risk of attackers redirecting alerts.
+- Start notifications and completion notifications are distinct events.
+- Report buttons must be protected against abuse and must not unconditionally lock accounts.
+- Session/token revocation and credential replacement must be orchestrated by recovery/security policy.
 
-## 15. Kiểm thử recovery notification
+## 15. Testing Recovery Notifications
 
-Kiểm thử trong môi trường được phép với tài khoản, kênh và nhà cung cấp thử nghiệm:
+Test in authorized environments using simulated accounts, channels, and test providers:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Recovery request được tiếp nhận | Gửi thông báo started tới kênh đã xác minh phù hợp |
-| Recovery chỉ đang pending | Không thông báo rằng tài khoản đã khôi phục |
-| Credential được cập nhật thành công | Gửi thông báo completed sau khi thay đổi có hiệu lực |
-| Recovery bị hủy hoặc hết hạn | Thông báo trạng thái đúng nếu chính sách yêu cầu |
-| Kênh mới được nhập trong recovery | Không dùng kênh mới làm đích duy nhất trước khi xác minh |
-| Email cũ và email mới khác nhau | Kênh cũ nhận cảnh báo thay đổi theo chính sách |
-| Người dùng không nhận ra recovery | Có đường báo cáo chính thức và quy trình phản ứng |
-| Notification link bị sửa domain | Người dùng không bị chuyển tới domain ngoài allowlist |
-| Link notification bị mở bởi người khác | Không thể tự hoàn tất recovery hoặc đăng nhập chỉ bằng việc mở link |
-| Email chứa recovery code/token trong log | Kiểm soát redaction phải ngăn lộ secret |
-| Attacker gửi nhiều recovery request | Rate limit, gộp hoặc suppression theo chính sách |
-| Account không tồn tại | Phản hồi công khai không tiết lộ trạng thái tài khoản |
-| Provider timeout | Retry có giới hạn, idempotency và delivery state rõ |
-| Provider gửi callback lặp | Cập nhật delivery status idempotent |
-| Email open tracking báo opened | Không xem đó là bằng chứng người dùng đã đọc |
-| SMS delivery receipt thành công | Không xem đó là bằng chứng chủ tài khoản đã nhận |
-| Kênh cũ không truy cập được | Chuyển quy trình thay thế; không tin kênh mới chỉ từ khai báo |
-| Notification service ngừng hoạt động | Recovery áp dụng fallback theo mức rủi ro, không âm thầm bỏ qua yêu cầu bắt buộc |
-| Người dùng báo cáo request giả | Ghi nhận, xác minh và đánh giá việc giữ/thu hồi recovery |
-| Recovery hoàn tất một phần | Nội dung phản ánh đúng phần đã hoàn tất |
+| Recovery request received | Start notification sent to appropriate verified channel |
+| Recovery only pending | Does not claim the account was recovered |
+| Credential successfully updated | Completion notification sent after change takes effect |
+| Recovery cancelled or expired | Status notification sent accurately if required by policy |
+| New channel entered during recovery | New channel not used as sole destination before verification |
+| Old email and new email differ | Old channel receives change alert per policy |
+| User does not recognize recovery | Official reporting path and response workflow exist |
+| Notification link domain altered | User is not redirected outside allowlisted domains |
+| Notification link opened by someone else | Cannot complete recovery or sign in solely by opening link |
+| Email contains recovery code/token in logs | Redaction controls prevent secret leakage |
+| Attacker sends many recovery requests | Rate-limited, coalesced, or suppressed per policy |
+| Non-existent account | Public response discloses no account state |
+| Provider timeout | Bounded retries, idempotency, and clear delivery state |
+| Provider sends duplicate callbacks | Idempotent delivery status updates |
+| Email open tracking reports opened | Not treated as proof the user read it |
+| SMS delivery receipt succeeds | Not treated as proof the rightful owner received it |
+| Old channel unreachable | Routes to alternative flow; does not trust declared new channel |
+| Notification service outage | Recovery follows risk-based fallback; never silently skips mandatory steps |
+| User reports fraudulent request | Recorded, verified, and evaluated to hold/revoke recovery |
+| Partial recovery completion | Notification accurately reflects what completed |
 
-### Chỉ số vận hành
+### Operational Metrics
 
-- Tỷ lệ notification queued, accepted, delivered, bounced và failed.
-- Độ trễ từ recovery event đến notification submission/delivery.
-- Tỷ lệ gửi trùng và retry.
-- Tỷ lệ người dùng báo cáo recovery không nhận ra.
-- Tỷ lệ recovery bị hủy sau cảnh báo.
-- Tỷ lệ kênh cũ không còn truy cập được.
-- Tỷ lệ account enumeration hoặc notification abuse được phát hiện.
-- Thời gian từ báo cáo trái phép đến thu hồi session/credential.
+- Notification queued, accepted, delivered, bounced, and failed rates.
+- Latency from recovery event to notification submission/delivery.
+- Duplicate delivery and retry rates.
+- Rate of users reporting unrecognized recoveries.
+- Rate of recoveries cancelled after an alert.
+- Rate of unreachable old channels.
+- Rate of detected account enumeration or notification abuse.
+- Time from unauthorized report to session/credential revocation.
 
-Không tối ưu chỉ theo delivery rate. Một thông báo gửi thành công nhưng đến hộp thư attacker hoặc chứa link nguy hiểm vẫn là một thiết kế thất bại.
+Do not optimize solely for delivery rate. A notification delivered successfully to an attacker's inbox or containing a dangerous link is still a design failure.
 
-## 16. Checklist thiết kế recovery notification
+## 16. Recovery Notification Design Checklist
 
-- [ ] Xác định sự kiện nào cần thông báo và thời điểm gửi tương ứng.
-- [ ] Phân biệt received, pending, approved, completed, rejected, expired và cancelled.
-- [ ] Ưu tiên kênh đã xác minh trước khi recovery bắt đầu.
-- [ ] Không gửi chỉ tới email/số điện thoại mới được cung cấp trong yêu cầu.
-- [ ] Đánh giá tính độc lập và trạng thái hiện tại của kênh nhận.
-- [ ] Nội dung đủ nhận biết sự kiện nhưng không tiết lộ dữ liệu nhạy cảm.
-- [ ] Không gửi mật khẩu, OTP, recovery code, session ID hoặc token trong notification.
-- [ ] Không coi notification delivery/opened là xác thực hoặc phê duyệt.
-- [ ] Hướng dẫn người dùng tự mở ứng dụng/website chính thức và báo cáo hoạt động lạ.
-- [ ] Link hành động không tự hoàn tất recovery; domain/redirect được kiểm soát.
-- [ ] Có rate limit, idempotency, retry giới hạn và chống notification spam.
-- [ ] Phản hồi recovery công khai tránh account enumeration.
-- [ ] Có trạng thái delivery và xử lý provider timeout/failure.
-- [ ] Có fallback an toàn nếu kênh cũ hoặc notification service không khả dụng.
-- [ ] Recovery completion gắn với credential/session changes thực sự đã có hiệu lực.
-- [ ] Có quy trình báo cáo, review, session/token revocation và credential replacement.
-- [ ] Audit ghi event, policy, channel reference và delivery state nhưng không chứa secret.
-- [ ] Đo delivery, abuse, false alert và thời gian phản ứng.
+- [ ] Define which events trigger notifications and their exact timing.
+- [ ] Distinguish received, pending, approved, completed, rejected, expired, and cancelled.
+- [ ] Prioritize channels verified before recovery began.
+- [ ] Never notify solely the email/phone newly provided in the request.
+- [ ] Evaluate delivery channel independence and current status.
+- [ ] Keep content recognizable without disclosing sensitive data.
+- [ ] Never send passwords, OTPs, recovery codes, session IDs, or tokens in notifications.
+- [ ] Never treat notification delivery/open events as authentication or approval.
+- [ ] Instruct users to open the official app/website manually and report unfamiliar activity.
+- [ ] Action links do not auto-complete recovery; domains and redirects are strictly controlled.
+- [ ] Enforce rate limits, idempotency, bounded retries, and anti-spam controls.
+- [ ] Public recovery responses prevent account enumeration.
+- [ ] Track delivery status and handle provider timeouts/failures.
+- [ ] Provide safe fallbacks when old channels or notification services are unavailable.
+- [ ] Tie recovery completion notifications to credential/session changes that actually took effect.
+- [ ] Maintain reporting, review, session/token revocation, and credential replacement workflows.
+- [ ] Audit events, policies, channel references, and delivery states without secrets.
+- [ ] Measure delivery, abuse, false alerts, and response time.
 
-## Ghi nhớ
+## Key Takeaways
 
-Recovery notification giúp người dùng nhận biết yêu cầu khôi phục và thay đổi bảo mật, đồng thời tạo cơ hội báo cáo hoạt động không do họ thực hiện. Gửi tới kênh đã xác minh trước recovery, diễn đạt đúng trạng thái và cung cấp đường phản ứng chính thức.
+Recovery notifications keep users informed of recovery requests and security changes, creating an opportunity to report activity they did not initiate. Send alerts to channels verified prior to recovery, reflect actual state accurately, and provide an official response path.
 
-Thông báo không chứng minh người nhận là chủ tài khoản, không thay thế bằng chứng recovery và không phải phê duyệt chỉ vì email/SMS đã được gửi hoặc mở. Không đưa OTP, recovery code hay token vào notification. Kết hợp notification với rate limit, cooldown, audit, session/token revocation và quy trình hỗ trợ an toàn để bảo vệ tài khoản trong suốt vòng đời recovery.
+Notifications do not prove the recipient owns the account, do not replace recovery evidence, and do not constitute approval merely because an email or SMS was delivered or opened. Never put OTPs, recovery codes, or tokens in notifications. Combine notifications with rate limits, cooldowns, auditing, session/token revocation, and safe support workflows to protect accounts throughout the recovery lifecycle.

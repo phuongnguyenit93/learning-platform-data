@@ -1,123 +1,123 @@
-# Sự kiện bắt đầu việc trong Joiner lifecycle
+# Work Start Event in the Joiner Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **sự kiện bắt đầu việc** (work start / employment start event) là gì và phân biệt với quyết định tuyển dụng, ký hợp đồng, tạo hồ sơ ứng viên hoặc tạo tài khoản sớm.
-- Xác định **nguồn có thẩm quyền**, chủ thể, quan hệ làm việc, ngày giờ hiệu lực và dữ liệu tối thiểu để một sự kiện khởi phát **Joiner lifecycle** an toàn.
-- Thiết kế cách nhận sự kiện từ HRIS/hệ thống hợp đồng, đối chiếu danh tính, xác minh điều kiện trước kích hoạt và tạo tài khoản/đăng ký phương thức xác thực tại **IdP**.
-- Giải thích cách sự kiện dẫn tới cấp quyền theo **RBAC/ABAC**, đồng bộ **SCIM/API**, hỗ trợ **SSO** và xác minh quyền thực tế ở hệ thống đích.
-- Phân tích tình huống bắt đầu việc trong tương lai, hủy ngày nhận việc, thay đổi ngày bắt đầu, tái tuyển dụng, nhà thầu, bản ghi trùng và sự kiện đến trễ.
-- Đề xuất cách giám sát, kiểm toán, xử lý lỗi và đo lường thời gian cấp quyền nhằm giảm tài khoản mồ côi, quyền cấp sai và quyền truy cập tồn dư.
+- Explain what a **work start / employment start event** is and distinguish it from a hiring decision, contract signing, candidate profile creation, or early account creation.
+- Identify the **authoritative source**, subject, employment relationship, effective date/time, and minimum data needed for an event to safely initiate the **Joiner lifecycle**.
+- Design how to ingest events from HRIS/contract systems, resolve identity, verify pre-activation conditions, and create accounts/enroll authentication methods in the **IdP**.
+- Explain how the event leads to granting permissions via **RBAC/ABAC**, syncing via **SCIM/API**, supporting **SSO**, and verifying actual permissions on target systems.
+- Analyze scenarios involving future work start, start cancellation, start-date changes, rehires, contractors, duplicate records, and late-arriving events.
+- Propose monitoring, auditing, error handling, and provisioning-time metrics to reduce orphan accounts, misassigned permissions, and residual access.
 
-## 1. Sự kiện bắt đầu việc là gì?
+## 1. What Is a Work Start Event?
 
-Trong quy trình **Joiner–Mover–Leaver (JML)**, sự kiện bắt đầu việc là **thông tin nghiệp vụ từ nguồn được công nhận xác nhận rằng một quan hệ làm việc hoặc hợp tác bắt đầu có hiệu lực vào một thời điểm xác định**. Đó là một tín hiệu quan trọng để IAM quyết định **khi nào** cần kích hoạt danh tính, tài khoản và bộ quyền phục vụ công việc.
+In the **Joiner–Mover–Leaver (JML)** process, a work start event is **business information from a recognized source confirming that an employment or collaboration relationship takes effect at a specified time**. It is a critical signal for IAM to decide **when** to activate the identity, accounts, and permission set needed for work.
 
-Ví dụ, một nhân viên đã nhận thư mời vào ngày 10/11, ký hợp đồng ngày 16/11 và có ngày bắt đầu làm việc là **01/12/2026, 08:00**. Những mốc này liên quan nhưng không đồng nghĩa:
+For example, an employee received an offer letter on 10/11, signed the contract on 16/11, and has a work start date of **01/12/2026, 08:00**. These milestones are related but not synonymous:
 
-| Mốc | Điều nó chứng minh | IAM có thể làm gì? |
-| --- | --- | --- |
-| **Được chọn / nhận offer** | Tổ chức có dự định tuyển dụng | Có thể tạo hồ sơ ứng viên; chưa mặc nhiên cấp quyền ứng dụng nội bộ |
-| **Ký hợp đồng / hồ sơ được phê duyệt** | Có cơ sở nghiệp vụ cho việc gia nhập theo điều kiện cụ thể | Chuẩn bị danh tính, lịch hẹn xác minh, quy trình cấp phát nếu chính sách cho phép |
-| **Sự kiện bắt đầu việc có hiệu lực** | Quan hệ làm việc thực sự bắt đầu theo nguồn có thẩm quyền | Đánh giá các điều kiện và kích hoạt quyền được phê duyệt đúng thời điểm |
-| **Tài khoản/role đã provision** | Một hoặc nhiều hệ thống thực thi cấp phát | Phải kiểm tra kết quả thực tế, không suy diễn từ sự kiện HR |
-| **Người dùng đăng nhập lần đầu** | Chủ thể sử dụng một account đã kích hoạt | Không nhất thiết là ngày bắt đầu việc; không phải điều kiện xác định trạng thái nhân sự |
+| Milestone | What It Proves | What Can IAM Do? |
+|---|---|---|
+| **Selected / offer accepted** | Organization intends to hire | Can create a candidate profile; do not implicitly grant internal app access |
+| **Contract signed / record approved** | Business basis exists for joining under specific conditions | Prepare identity, verification appointments, provisioning pipeline if policy permits |
+| **Effective work start event** | Employment relationship actually begins per authoritative source | Evaluate conditions and activate approved access at the right time |
+| **Account/role provisioned** | One or more systems executed provisioning | Must verify actual results; do not infer from HR event |
+| **User first login** | Subject uses an activated account | Not necessarily the work start date; not a condition for determining HR status |
 
-**Sự kiện bắt đầu việc không đồng nghĩa “bật ngay mọi tài khoản”.** Nó là dữ liệu đầu vào để bộ điều phối IAM thực hiện chính sách dựa trên trạng thái nhân sự, xác minh danh tính, người quản lý, vai trò, ngày có hiệu lực và phê duyệt.
+**A work start event does not mean "turn on all accounts immediately."** It is input data for the IAM orchestrator to enforce policies based on HR status, identity verification, manager, role, effective date, and approvals.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, sự kiện này đặc biệt quan trọng vì quyết định đầu vào khi **Joiner** ảnh hưởng toàn bộ vòng đời: liên kết nhầm chủ thể có thể khiến Mover không gỡ hết quyền hoặc Leaver bỏ sót tài khoản sau này.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, this event is especially important because input decisions during **Joiner** affect the entire lifecycle: misbinding a subject can prevent Mover from removing all old permissions or cause Leaver to miss accounts later.
 
-### 1.1. Khác nhau giữa business event và technical event
+### 1.1. Difference Between Business Event and Technical Event
 
-- **Business event:** nguồn nhân sự xác nhận quan hệ làm việc bắt đầu, được sửa hoặc hủy. Sự kiện thể hiện **ý nghĩa nghiệp vụ**.
-- **IAM lifecycle event:** hệ thống quản trị danh tính suy ra rằng cần thực hiện bước **Joiner** theo chính sách và điều kiện hiện tại.
-- **Provisioning event:** thao tác cụ thể như tạo account IdP, thêm nhóm, gán role hoặc gửi SCIM đến ứng dụng.
-- **Verification event:** hệ thống kiểm tra lại trạng thái tài khoản và quyền thực tế, xác nhận hoàn tất hoặc đưa lỗi vào xử lý.
+- **Business event:** the HR source confirms the employment relationship starts, is modified, or is cancelled. The event expresses **business intent**.
+- **IAM lifecycle event:** the identity governance system infers that a **Joiner** step needs to be executed based on policy and current conditions.
+- **Provisioning event:** specific operations such as creating an IdP account, adding groups, assigning roles, or sending SCIM requests to applications.
+- **Verification event:** the system re-checks actual account and permission state, confirms completion, or routes errors for remediation.
 
-Sự tách biệt này cho phép HRIS chính xác về quan hệ việc làm mà IAM vẫn ghi nhận lỗi cấp phát. Nếu HRIS phát sự kiện thành công nhưng ứng dụng CRM lỗi API, **sự kiện nghiệp vụ không sai**; lỗi nằm ở việc thực thi và đối soát tài nguyên.
+This separation allows HRIS to remain accurate about the employment relationship while IAM still logs provisioning errors. If HRIS emits an event successfully but the CRM application has an API failure, **the business event is not wrong**; the fault lies in resource execution and reconciliation.
 
-## 2. Nguồn nào được quyền phát sinh sự kiện bắt đầu việc?
+## 2. Which Sources Are Authorized to Emit Work Start Events?
 
-Nguồn có thẩm quyền (**authoritative source**) là nơi được tổ chức giao trách nhiệm xác nhận một loại dữ liệu nghiệp vụ nhất định. Không nên để mọi hệ thống đều có thể phát lệnh “người này đã bắt đầu làm” với độ tin cậy như nhau.
+An **authoritative source** is the entity designated by the organization as responsible for confirming a given type of business data. Not every system should be allowed to issue "this person has started work" commands with equal trust.
 
-| Loại chủ thể | Nguồn nghiệp vụ thường có thẩm quyền | Điều cần xác nhận |
-| --- | --- | --- |
-| Nhân viên | HRIS / quy trình tuyển dụng – nhân sự đã được duyệt | Mã người, employment relationship, start date, đơn vị, loại lao động |
-| Thực tập sinh hoặc nhân viên thời vụ | HRIS hoặc hệ thống quản lý lao động theo chính sách | Ngày bắt đầu/kết thúc, sponsor/manager, thời hạn |
-| Nhà thầu và đối tác | Hệ thống quản lý hợp đồng/vendor hoặc nguồn sponsor được công nhận | Hợp đồng còn hiệu lực, người bảo lãnh, ngày hết hạn, phạm vi truy cập |
-| Khách mời dự án | Hệ thống quản lý khách mời có approval | Lý do mời, người chịu trách nhiệm, thời hạn và tài nguyên |
-| Service account / workload | Danh mục dịch vụ, nền tảng hạ tầng hoặc hệ thống đăng ký workload | Workload, owner, môi trường, quyền và vòng đời riêng |
+| Subject Type | Typical Authoritative Business Source | What Must Be Confirmed |
+|---|---|---|
+| Employee | HRIS / approved recruiting–HR workflow | Person ID, employment relationship, start date, unit, worker type |
+| Intern or temporary staff | HRIS or workforce management system per policy | Start/end dates, sponsor/manager, duration |
+| Contractors and partners | Contract/vendor management system or recognized sponsor source | Valid contract, sponsor, expiration date, access scope |
+| Project guests | Guest management system with approval | Invitation reason, accountable owner, duration, and resources |
+| Service account / workload | Service catalog, infrastructure platform, or workload registry | Workload, owner, environment, permissions, and separate lifecycle |
 
-**Không dùng sự kiện nhân sự để kích hoạt tự động tài khoản dịch vụ.** Danh tính phi con người không “bắt đầu đi làm” theo nghĩa HRIS. Khi người quản lý workload bắt đầu hoặc kết thúc việc làm, chỉ cần đánh giá thay đổi ownership và credential/role liên quan theo chính sách.
+**Do not use HR events to automatically activate service accounts.** Non-human identities do not "start work" in the HRIS sense. When a workload's manager starts or ends employment, only ownership changes and related credentials/roles need to be evaluated per policy.
 
-Một hệ thống email, CRM hoặc IdP có thể cho biết tài khoản tồn tại, nhưng thông thường **không phải nguồn quyết định quan hệ lao động đã bắt đầu**. Vì vậy, IAM nên truy nguồn trạng thái nhân sự/hợp đồng và không suy luận Joiner chỉ vì có ai đó đăng nhập lần đầu.
+An email, CRM, or IdP system may show that an account exists, but it is generally **not the authoritative source determining whether an employment relationship has begun**. Therefore, IAM should query the HR/contract status source and not infer Joiner just because someone logged in for the first time.
 
-### 2.1. Bốn nhóm thông tin cần kiểm chứng từ nguồn
+### 2.1. Four Categories of Information to Verify from the Source
 
-1. **Ai bắt đầu:** định danh nguồn của chủ thể và cách liên kết với identityId nội bộ.
-2. **Quan hệ nào bắt đầu:** employee, contractor, internship, loại hợp đồng, pháp nhân hoặc organization.
-3. **Khi nào bắt đầu:** ngày giờ có hiệu lực và múi giờ/điều kiện áp dụng.
-4. **Vì sao và ai chịu trách nhiệm:** quyết định phê duyệt, người quản lý/sponsor, hồ sơ nguồn còn hợp lệ.
+1. **Who is starting:** source identifier of the subject and how it maps to internal `identityId`.
+2. **Which relationship is starting:** employee, contractor, internship, contract type, legal entity, or organization.
+3. **When it starts:** effective date/time and applicable timezone/conditions.
+4. **Why and who is accountable:** approval decision, manager/sponsor, valid source record.
 
-Thông tin “tên người dùng” hoặc “email dự kiến” không đủ làm căn cứ xác định chủ thể. Email có thể thay đổi hoặc được cấp lại; mã quan hệ việc làm và **định danh nội bộ ổn định** cần được ánh xạ rõ ràng.
+"User's name" or "expected email" is not sufficient to identify the subject. Email can change or be reassigned; employment relationship IDs and **stable internal identifiers** must be mapped explicitly.
 
-## 3. Thời gian: yếu tố quyết định ý nghĩa sự kiện
+## 3. Time: The Factor That Determines Event Meaning
 
-Một bản ghi HR có thể được tạo trước ngày đi làm nhiều ngày, bị chỉnh sửa sau đó hoặc truyền tới IAM khi đã quá giờ hiệu lực. Vì vậy cần phân biệt ít nhất các mốc sau:
+An HR record may be created many days before the start date, edited later, or delivered to IAM after the effective hour has passed. Thus, at least the following timestamps must be distinguished:
 
-| Thuộc tính thời gian | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| **recordCreatedAt** | Thời điểm tạo bản ghi HR | 23/11, 09:00 |
-| **eventPublishedAt** | Thời điểm nguồn phát sự kiện | 23/11, 09:10 |
-| **receivedAt** | Thời điểm IAM nhận thông báo | 23/11, 09:11 |
-| **startEffectiveAt** | Khi quan hệ làm việc bắt đầu có hiệu lực | 01/12, 08:00 |
-| **provisionedAt** | Khi tài khoản/nhóm được tạo hoặc thay đổi | Có thể trước hoặc sau startEffectiveAt |
-| **accessActivatedAt** | Khi quyền sử dụng thực sự được phép | Theo chính sách, thường gần startEffectiveAt |
-| **verifiedAt** | Khi IAM xác nhận trạng thái thực tế | Sau khi các hệ thống đích phản hồi |
+| Time Attribute | Meaning | Example |
+|---|---|---|
+| **recordCreatedAt** | When the HR record was created | 23/11, 09:00 |
+| **eventPublishedAt** | When the source emitted the event | 23/11, 09:10 |
+| **receivedAt** | When IAM received the notification | 23/11, 09:11 |
+| **startEffectiveAt** | When the employment relationship takes effect | 01/12, 08:00 |
+| **provisionedAt** | When accounts/groups are created or modified | May be before or after startEffectiveAt |
+| **accessActivatedAt** | When usage permissions are actually enabled | Per policy, typically near startEffectiveAt |
+| **verifiedAt** | When IAM confirms actual target state | After target systems respond |
 
-Các mốc là ví dụ về mô hình dữ liệu. Tên field phụ thuộc từng HRIS và pipeline của doanh nghiệp.
+These timestamps are data model examples. Field names depend on each enterprise's HRIS and pipeline.
 
-**Tạo trước khác kích hoạt trước.** Doanh nghiệp có thể chuẩn bị tài khoản IdP, mailbox hoặc thiết bị trước ngày bắt đầu nhằm giúp onboarding đúng giờ; nhưng **quyền sử dụng dữ liệu và ứng dụng nhạy cảm** vẫn phải tuân theo chính sách và thời điểm có hiệu lực.
+**Creating in advance differs from activating in advance.** Enterprises may prepare IdP accounts, mailboxes, or devices before the start date to ensure timely onboarding; however, **permissions to use sensitive data and applications** must still follow policy and effective timestamps.
 
-### 3.1. Date-only, múi giờ và ranh giới ngày
+### 3.1. Date-Only, Timezones, and Day Boundaries
 
-HRIS có thể chỉ lưu `startDate: 2026-12-01` mà không có thời gian. Không nên mặc định “bắt đầu lúc 00:00 UTC” nếu nghiệp vụ hiểu là **08:00 tại văn phòng**. Tổ chức cần định nghĩa quy tắc quy đổi cụ thể, chẳng hạn:
+HRIS may store only `startDate: 2026-12-01` without a time. Do not default to "starting at 00:00 UTC" if the business understands it as **08:00 at the office**. The organization must define specific conversion rules, such as:
 
-- Sự kiện chỉ có ngày có hiệu lực theo múi giờ của **đơn vị sử dụng lao động** hoặc địa điểm làm việc.
-- Quyền nào được mở từ đầu ngày, quyền nào cần chờ **giờ ca làm**.
-- Người làm việc đa quốc gia hoặc từ xa dùng múi giờ nào.
-- Cách xử lý thay đổi giờ mùa hè, nếu có, tại địa điểm áp dụng.
-- Nếu giờ hiệu lực chưa đủ dữ liệu, hệ thống có cho phép chuẩn bị account nhưng chặn đặc quyền không.
+- Which timezone applies to date-only events—that of the **employing unit** or work location.
+- Which permissions open at start of day and which must wait for **shift start time**.
+- Which timezone applies to multinational or remote workers.
+- How daylight saving time changes, if any, are handled at the applicable location.
+- If effective time data is incomplete, whether the system allows preparing accounts while blocking privileges.
 
-Ví dụ, 08:00 ngày 01/12 tại Việt Nam tương đương 01:00 UTC. Bỏ qua offset có thể khiến account được mở **sớm hoặc trễ nhiều giờ**.
+For example, 08:00 on 01/12 in Vietnam equals 01:00 UTC. Ignoring offsets can cause accounts to open **many hours early or late**.
 
-### 3.2. Sự kiện tương lai, sửa ngày và hủy nhận việc
+### 3.2. Future Events, Date Changes, and Hire Cancellations
 
-Một Joiner có thể chuyển từ dự kiến 01/12 sang 07/12 hoặc bị hủy trước ngày bắt đầu. IAM cần nhận **sự kiện thay thế/hủy** và cập nhật lịch kích hoạt.
+A Joiner may shift from a planned 01/12 start to 07/12, or be cancelled before the start date. IAM must receive **replacement/cancellation events** and update the activation schedule.
 
-Ví dụ:
+Example:
 
 ~~~text
-23/11: HR phát START_SCHEDULED (01/12 08:00)
-25/11: HR phát START_DATE_CHANGED (07/12 08:00)
-28/11: HR phát JOINER_CANCELLED
+23/11: HR emits START_SCHEDULED (01/12 08:00)
+25/11: HR emits START_DATE_CHANGED (07/12 08:00)
+28/11: HR emits JOINER_CANCELLED
 
-Hành vi mong muốn:
-- Không kích hoạt tài khoản ngày 01/12 theo lịch cũ.
-- Hủy lịch ngày 07/12 khi nhận sự kiện hủy.
-- Khóa hoặc gỡ tài khoản/quyền đã chuẩn bị nếu không còn cơ sở nghiệp vụ.
-- Lưu audit cho cả ba sự kiện và kết quả xử lý.
+Desired behavior:
+- Do not activate account on 01/12 per old schedule.
+- Cancel 07/12 schedule upon receiving cancellation event.
+- Lock or remove prepared accounts/permissions if no business basis remains.
+- Retain audit logs for all three events and processing outcomes.
 ~~~
 
-Trường hợp đã cấp sớm quyền hạn chế cho người chuẩn bị nhận việc, khi sự kiện bị hủy phải **thu hồi quyền đó** và kiểm tra các hệ thống đích. Nếu không, tài khoản “chưa từng là nhân viên chính thức” có thể trở thành tài khoản mồ côi.
+If limited permissions were granted early for pre-onboarding, canceling the event must **revoke those permissions** and check target systems. Otherwise, an account for someone who "was never an official employee" can become an orphan account.
 
-## 4. Hợp đồng sự kiện bắt đầu việc
+## 4. Work Start Event Contract
 
-Một hệ thống IAM không nên phải đoán ý nghĩa chỉ từ tên event. Sự kiện nên mang dữ liệu đủ để đối chiếu nguồn và chống xử lý trùng/sai thứ tự.
+An IAM system should not have to guess meaning from event names alone. Events should carry enough data to reconcile against the source and prevent duplicate/out-of-order processing.
 
-### 4.1. Mẫu sự kiện minh họa
+### 4.1. Illustrative Event Sample
 
 ~~~json
 {
@@ -140,179 +140,179 @@ Một hệ thống IAM không nên phải đoán ý nghĩa chỉ từ tên event
 }
 ~~~
 
-Đây là **JSON minh họa do hệ thống thiết kế**, không phải schema tiêu chuẩn do SCIM, OIDC hay HRIS bắt buộc. Tùy nguồn, trường `identityId` có thể **chưa tồn tại** khi sự kiện đến; bộ điều phối cần phân giải danh tính từ hồ sơ nguồn và tạo/link ID đúng trước khi cấp phát.
+This is an **illustrative JSON designed for the system**, not a mandatory standard schema from SCIM, OIDC, or HRIS. Depending on the source, `identityId` might **not exist yet** when the event arrives; the orchestrator must resolve the identity from the source record and create/link the right ID before provisioning.
 
-### 4.2. Các trường quan trọng
+### 4.2. Key Fields
 
-| Nhóm | Field ví dụ | Mục đích |
-| --- | --- | --- |
-| Định danh sự kiện | eventId, correlationId | Nhận diện bản tin, lần xử lý, toàn bộ chuỗi audit |
-| Nguồn | sourceSystem, sourcePersonId | Xác thực hệ thống phát và ánh xạ hồ sơ |
-| Quan hệ | employmentRelationshipId, workerType | Tránh nhầm một người có nhiều quan hệ với tổ chức |
-| Đối tượng nội bộ | identityId (nếu có) | Liên kết danh tính bền vững |
-| Ngữ cảnh vai trò | organizationUnit, positionCode, managerIdentityId | Tính quyền và xác định người phê duyệt |
-| Trạng thái | eventType, employmentStatus | Diễn giải hành động nghiệp vụ |
-| Thời gian | startEffectiveAt, eventPublishedAt | Lập lịch, đối chiếu độ trễ |
-| Phiên bản | sourceRecordVersion | Phát hiện sự kiện cũ đến trễ |
-| Kết thúc | endEffectiveAt (nếu có) | Quản lý hợp đồng có hạn và lên lịch Leaver |
+| Group | Example Fields | Purpose |
+|---|---|---|
+| Event identification | eventId, correlationId | Identifies message, processing run, entire audit chain |
+| Source | sourceSystem, sourcePersonId | Validates emitting system and maps record |
+| Relationship | employmentRelationshipId, workerType | Prevents confusing multiple relationships of one person with the org |
+| Internal subject | identityId (if any) | Links durable identity |
+| Role context | organizationUnit, positionCode, managerIdentityId | Calculates permissions and identifies approvers |
+| Status | eventType, employmentStatus | Interprets business action |
+| Time | startEffectiveAt, eventPublishedAt | Scheduling, measuring latency |
+| Versioning | sourceRecordVersion | Detects late-arriving stale events |
+| End | endEffectiveAt (if any) | Manages fixed-term contracts and schedules Leaver |
 
-**Sự kiện chỉ chứa `email` và `isActive=true` là không đủ an toàn** cho quá trình Joiner tự động: không rõ người nào, nguồn nào, hiệu lực khi nào, hợp đồng nào và có phải bản ghi mới nhất hay không.
+**An event containing only `email` and `isActive=true` is not safe enough** for automated Joiner processing: it leaves unclear who the person is, which source sent it, when it takes effect, which contract it applies to, and whether it is the latest record.
 
-### 4.3. Xác thực và giảm dữ liệu trong sự kiện
+### 4.3. Authentication and Data Minimization in Events
 
-Event bus hoặc webhook nhân sự phải kiểm tra nguồn gửi, cơ chế xác thực/chữ ký nếu áp dụng, phân quyền subscriber và tính toàn vẹn. Payload chỉ nên chứa dữ liệu phục vụ điều phối; không đưa mật khẩu, private key, bản quét giấy tờ định danh hoặc dữ liệu cá nhân không cần thiết vào mọi hàng đợi.
+The event bus or HR webhook must verify the sender source, authentication/signature mechanisms where applicable, subscriber authorization, and integrity. Payloads should contain only data needed for orchestration; do not put passwords, private keys, ID document scans, or unnecessary personal data into every queue.
 
-Event log và dead-letter queue cũng cần quyền truy cập phù hợp và thời hạn lưu. Dữ liệu nhân sự nhạy cảm không nên bị phát tán sang các ứng dụng không có quyền biết.
+Event logs and dead-letter queues also require proper access control and retention limits. Sensitive HR data must not be broadcast to applications that lack authorization to view it.
 
-## 5. Từ sự kiện HR đến quy trình Joiner
+## 5. From HR Event to the Joiner Workflow
 
 ~~~mermaid
 flowchart TD
-  A["HRIS / Nguồn hợp đồng"] --> B["Sự kiện bắt đầu việc"]
-  B --> C{"Nguồn, định danh, phiên bản hợp lệ?"}
-  C -->|"Không"| X["Đưa ngoại lệ / xử lý có owner"]
-  C -->|"Có"| D["Xác minh hoặc liên kết identity"]
-  D --> E{"Ngày có hiệu lực đã đến?"}
-  E -->|"Chưa"| F["Chuẩn bị theo policy + lập lịch"]
+  A["HRIS / Contract Source"] --> B["Work start event"]
+  B --> C{"Source, identifier, version valid?"}
+  C -->|"No"| X["Route to exception / owner handling"]
+  C -->|"Yes"| D["Verify or link identity"]
+  D --> E{"Has effective date arrived?"}
+  E -->|"Not yet"| F["Prepare per policy + schedule"]
   F --> E
-  E -->|"Rồi"| G{"Proofing, approval, điều kiện bảo mật đủ?"}
-  G -->|"Chưa"| Y["Chờ điều kiện / cảnh báo"]
-  G -->|"Đủ"| H["Tính quyền tối thiểu theo role/attributes"]
-  H --> I["IdP, directory, SCIM/API, ứng dụng"]
-  I --> J["Đọc quyền và trạng thái thực tế"]
-  J --> K{"Các hệ thống trong scope đã đúng?"}
-  K -->|"Chưa"| L["Retry, alert, remediation"]
+  E -->|"Yes"| G{"Proofing, approval, security conditions met?"}
+  G -->|"No"| Y["Wait for conditions / alert"]
+  G -->|"Yes"| H["Compute least-privilege access via role/attributes"]
+  H --> I["IdP, directory, SCIM/API, applications"]
+  I --> J["Read back actual permissions and state"]
+  J --> K{"In-scope systems accurate?"}
+  K -->|"No"| L["Retry, alert, remediation"]
   L --> J
-  K -->|"Đã đúng"| M["Đóng workflow + audit"]
+  K -->|"Yes"| M["Close workflow + audit"]
 ~~~
 
-Sơ đồ thể hiện **lô-gic điều phối**, không bắt buộc mọi hệ thống phải provision sau đúng thời điểm hiệu lực. Một số account có thể tạo trước theo chính sách; cần có biện pháp bảo đảm khả năng truy cập được **kích hoạt đúng thời điểm**.
+The diagram illustrates **orchestration logic**, without requiring every system to provision strictly after the effective time. Some accounts may be pre-created per policy; controls must ensure access is **activated at the right time**.
 
-### 5.1. Bước 1 – Tiếp nhận và kiểm tra sự kiện
+### 5.1. Step 1 – Receive and Validate the Event
 
-Kiểm tra nguồn phát, schema, eventId, mã hồ sơ, loại quan hệ và phiên bản. Nếu có hai hệ thống cùng công bố sự kiện “bắt đầu” cho một người, phải xác định **nguồn nào có thẩm quyền cho quan hệ đó**.
+Validate the emitting source, schema, eventId, record ID, relationship type, and version. If two systems both publish a "start" event for one person, determine **which source is authoritative for that relationship**.
 
-Tình huống thiếu eventId, status chưa rõ hoặc nguồn mới thêm mã trạng thái phải được đưa vào luồng xử lý rõ ràng. Không tự mặc định một sự kiện lạ là “hợp lệ để cấp account”.
+Cases with missing eventId, unclear status, or newly added source status codes must go to an explicit handling flow. Do not default an unknown event to "valid for account creation."
 
-### 5.2. Bước 2 – Phân giải và xác minh danh tính
+### 5.2. Step 2 – Resolve and Verify Identity
 
-**Identity resolution** xác định hồ sơ này có tương ứng một danh tính nội bộ đã tồn tại không. **Identity proofing** thiết lập độ tin cậy rằng đúng chủ thể được gắn với hồ sơ. **Authenticator binding** bảo đảm phương thức đăng nhập được đăng ký cho đúng danh tính.
+**Identity resolution** determines whether this record corresponds to an existing internal identity. **Identity proofing** establishes confidence that the right subject is bound to the record. **Authenticator binding** ensures login methods are registered to the right identity.
 
-Ví dụ, khi nhân viên tên An bắt đầu việc, hệ thống phải tránh liên kết account cũ chỉ vì email hiện tại trùng tên đăng nhập cũ. Dùng định danh nguồn, mối quan hệ, lịch sử và quy tắc rehire theo chính sách.
+For example, when an employee named An starts work, the system must avoid linking an old account solely because the current email matches an old login name. Use source identifiers, relationships, history, and policy-defined rehire rules.
 
-Các trường hợp cần chú ý:
+Cases requiring attention:
 
-- Người mới chưa được proofing đủ cho tài nguyên có mức rủi ro yêu cầu.
-- Hai hồ sơ HR tương tự nhưng thuộc **hai người khác nhau**.
-- Một người tái tuyển dụng có identity cũ cần được đối chiếu chặt chẽ.
-- Nhà thầu dùng nguồn hợp đồng khác với HRIS nhân viên.
-- Một người có nhiều employment relationships tại các pháp nhân khác nhau.
+- Newcomer lacks sufficient proofing for resources with required risk levels.
+- Two similar HR records belonging to **two different people**.
+- A rehired person with an old identity requiring strict reconciliation.
+- A contractor using a different contract source than the employee HRIS.
+- One person holding multiple employment relationships across different legal entities.
 
-**Không cấp quyền khi chưa liên kết chắc chắn account với đúng chủ thể**, trừ quy trình ngoại lệ có thẩm quyền và biện pháp giới hạn phù hợp.
+**Do not grant permissions before reliably binding the account to the right subject**, except under an authorized exception workflow with appropriate scoping controls.
 
-### 5.3. Bước 3 – Kiểm tra trạng thái nghiệp vụ và điều kiện kích hoạt
+### 5.3. Step 3 – Check Business Status and Activation Conditions
 
-Sự kiện bắt đầu việc phải được đối chiếu với trạng thái nhân sự **mới nhất có thẩm quyền**. Nếu vừa có một sự kiện hủy trước giờ kích hoạt, không được mở quyền chỉ vì lịch đã được lập từ tuần trước.
+The work start event must be checked against the **latest authoritative HR status**. If a cancellation event just arrived before activation time, do not open access simply because a schedule was set last week.
 
-Ngoài `startEffectiveAt`, IAM có thể kiểm tra:
+Besides `startEffectiveAt`, IAM can check:
 
-- Hồ sơ đã được phê duyệt và xác minh đủ chưa.
-- Người quản lý/sponsor vẫn đang hoạt động và có thẩm quyền chưa.
-- Người lao động có loại hợp đồng và ngày kết thúc phù hợp không.
-- Có lệnh chặn bảo mật hoặc tạm đình chỉ cần ưu tiên không.
-- Có phạm vi truy cập được phê duyệt và điều kiện thiết bị/MFA cần thiết không.
+- Whether the record is approved and sufficiently verified.
+- Whether the manager/sponsor is still active and authorized.
+- Whether the worker has an appropriate contract type and end date.
+- Whether a security block or suspension takes precedence.
+- Whether approved access scope and required device/MFA conditions are met.
 
-**HRIS ACTIVE không tự động xóa mọi chặn bảo mật tại IdP.** Nếu tài khoản bị khóa do nghi ngờ chiếm quyền, sự kiện HR phải qua quy trình mở khóa đúng thẩm quyền, không tự bật lại.
+**HRIS ACTIVE does not automatically clear all security blocks at the IdP.** If an account was locked due to suspected compromise, an HR event must go through an authorized unlock workflow rather than auto-reenabling it.
 
-### 5.4. Bước 4 – Xác định quyền khởi tạo
+### 5.4. Step 4 – Determine Initial Permissions
 
-Quyền cần được tính từ **vai trò, phòng ban, vị trí, nhu cầu công việc và thuộc tính hiện tại**, không chỉ từ sự kiện “đã bắt đầu”.
+Permissions should be calculated from **role, department, position, job needs, and current attributes**, not merely from the "started" event.
 
-Ví dụ nhân viên Finance mới cần:
+For example, a new Finance employee needs:
 
-1. Một danh tính IdP để đăng nhập.
-2. Nhóm nhân viên chung và MFA theo chính sách.
-3. Quyền đọc báo cáo thuộc đơn vị Finance sau approval.
-4. Không có quyền `admin` chỉ vì thuộc nhóm Finance.
-5. Không có quyền truy cập dự án cũ của một người trùng tên hoặc role mẫu rộng quá mức.
+1. An IdP identity to log in.
+2. General employee groups and MFA per policy.
+3. Read access to Finance unit reports after approval.
+4. No `admin` privileges simply because they belong to the Finance group.
+5. No access to old projects of someone with the same name or overly broad template roles.
 
-**RBAC** mô tả quyền theo vai trò; **ABAC** giới hạn theo thuộc tính như đơn vị, địa điểm, phân loại dữ liệu và thời gian. Các quyền ngoại lệ nên có **người phê duyệt, lý do và hạn sử dụng**.
+**RBAC** describes permissions by role; **ABAC** restricts access by attributes such as unit, location, data classification, and time. Exception permissions should have an **approver, reason, and expiration date**.
 
-### 5.5. Bước 5 – Tạo account, đăng ký xác thực và đồng bộ quyền
+### 5.5. Step 5 – Create Accounts, Enroll Authentication, and Sync Permissions
 
-Quá trình có thể gồm:
+This process may include:
 
-- **Identity registry/IGA:** tạo hoặc liên kết danh tính và lưu workflow.
-- **IdP / directory:** cấp tài khoản và liên kết đúng identityId.
-- **Authentication enrollment:** đăng ký MFA/passkey hoặc cơ chế phù hợp, tránh để credential rơi vào tay sai người.
-- **SSO:** thiết lập quan hệ đăng nhập với ứng dụng theo chính sách.
-- **SCIM/API:** tạo tài khoản ứng dụng, thêm nhóm hoặc cập nhật trường có hỗ trợ.
-- **RBAC/ABAC / application entitlement:** cấp quyền theo quyết định đã được phê duyệt.
+- **Identity registry/IGA:** create or link identity and persist workflow state.
+- **IdP / directory:** provision account and bind the right identityId.
+- **Authentication enrollment:** register MFA/passkey or appropriate mechanism, preventing credentials from falling into the wrong hands.
+- **SSO:** establish login relationship with applications per policy.
+- **SCIM/API:** create app accounts, add groups, or update supported fields.
+- **RBAC/ABAC / application entitlement:** grant permissions according to approved decisions.
 
-**SSO chủ yếu giải quyết xác thực**, không tự bảo đảm mỗi ứng dụng đã có đúng role. **SCIM hỗ trợ provisioning**, song phạm vi hỗ trợ khác nhau giữa các ứng dụng; quyền cấp cục bộ, phiên hoặc token có thể cần cơ chế quản lý riêng.
+**SSO primarily handles authentication**, not guaranteeing every app already has the right roles. **SCIM supports provisioning**, though support scope varies across apps; local permissions, sessions, or tokens may require separate management mechanisms.
 
-### 5.6. Bước 6 – Đối soát và hoàn tất
+### 5.6. Step 6 – Reconcile and Complete
 
-Sau khi gửi lệnh, hệ thống cần kiểm tra **observed state** tại hệ thống đích so với **desired state** đã được phê duyệt:
+After sending commands, the system must verify **observed state** at target systems against approved **desired state**:
 
-| Thành phần | Trạng thái mong muốn | Cách xác minh |
-| --- | --- | --- |
-| IdP | Account đúng identity, trạng thái kích hoạt hợp lệ | Đọc tài khoản, ID, trạng thái và điều kiện bảo vệ |
-| Ứng dụng SaaS | Account tồn tại, đúng nhóm/role | Đọc lại user/group/entitlement qua API hoặc báo cáo |
-| VPN / cloud | Chỉ có quyền nằm trong scope | Tra quyền hiệu lực và phiên liên quan |
-| Access review | Những quyền nhạy cảm có owner và approval | Kiểm tra bản ghi phê duyệt và hạn quyền |
-| Nhật ký | Có nguồn HR, policy, actor, request và kết quả | Correlation ID nối các bước |
+| Component | Desired State | Verification Method |
+|---|---|---|
+| IdP | Account tied to right identity, valid activation status | Read account, ID, status, and protection conditions |
+| SaaS applications | Account exists, right groups/roles | Read back users/groups/entitlements via API or reports |
+| VPN / cloud | Only in-scope permissions present | Query effective permissions and related sessions |
+| Access review | Sensitive permissions have owner and approval | Check approval records and permission expiration |
+| Logs | Contains HR source, policy, actor, request, and outcome | Correlation ID linking all steps |
 
-Chỉ đánh dấu Joiner **COMPLETED** khi đáp ứng **tiêu chí hoàn tất** mà tổ chức đặt ra cho các hệ thống thuộc phạm vi sự kiện. Có thể có trạng thái `PARTIAL` hoặc `BLOCKED` khi một ứng dụng lỗi; cần người chịu trách nhiệm và thời hạn xử lý.
+Only mark Joiner **COMPLETED** when **completion criteria** established by the organization are satisfied for in-scope systems. States like `PARTIAL` or `BLOCKED` can apply when an app fails; an accountable owner and resolution deadline are needed.
 
-## 6. Mô hình trạng thái: chuẩn bị, kích hoạt, hoàn tất
+## 6. State Model: Prepare, Activate, Complete
 
-Một workflow Joiner thường được triển khai dưới dạng **máy trạng thái**, giúp giải thích tại sao “có account” khác “được làm việc”.
+A Joiner workflow is often implemented as a **state machine**, clarifying why "having an account" differs from "being permitted to work."
 
 ~~~mermaid
 stateDiagram-v2
-  [*] --> RECEIVED: Có event hợp lệ
-  RECEIVED --> PREPARING: Ngày bắt đầu chưa tới
-  RECEIVED --> VALIDATING: Ngày bắt đầu đã tới
-  PREPARING --> VALIDATING: Đến effectiveAt
-  VALIDATING --> BLOCKED: Thiếu proofing / approval / nguồn sai
-  BLOCKED --> VALIDATING: Điều kiện được bổ sung
-  VALIDATING --> PROVISIONING: Đủ điều kiện
-  PROVISIONING --> VERIFYING: Các thao tác đã gửi
-  VERIFYING --> PARTIAL: Hệ thống đích chưa xác nhận
+  [*] --> RECEIVED: Valid event received
+  RECEIVED --> PREPARING: Start date not yet reached
+  RECEIVED --> VALIDATING: Start date reached
+  PREPARING --> VALIDATING: effectiveAt arrived
+  VALIDATING --> BLOCKED: Missing proofing / approval / bad source
+  BLOCKED --> VALIDATING: Conditions fulfilled
+  VALIDATING --> PROVISIONING: Conditions met
+  PROVISIONING --> VERIFYING: Operations sent
+  VERIFYING --> PARTIAL: Target system unconfirmed
   PARTIAL --> VERIFYING: Retry / remediation
   VERIFYING --> COMPLETED: Desired = observed
-  PREPARING --> CANCELLED: Hủy nhận việc
-  BLOCKED --> CANCELLED: Hủy nhận việc
+  PREPARING --> CANCELLED: Onboarding cancelled
+  BLOCKED --> CANCELLED: Onboarding cancelled
   CANCELLED --> [*]
   COMPLETED --> [*]
 ~~~
 
-Đây là **mô hình trạng thái minh họa**, không phải workflow chuẩn bắt buộc.
+This is an **illustrative state model**, not a mandatory standard workflow.
 
-**Tình huống hủy sau khi đã provision một phần:** không chỉ chuyển cờ `CANCELLED`, mà còn phải thu hồi account/quyền đã tạo, xử lý credential, xác minh kết quả và lưu audit. Nếu không, trạng thái workflow có thể đã “đóng” nhưng quyền truy cập vẫn tồn tại.
+**Cancellation after partial provisioning:** do not merely flip a `CANCELLED` flag; also revoke created accounts/permissions, handle credentials, verify outcomes, and log audits. Otherwise, the workflow state may appear "closed" while access still persists.
 
-Trong môi trường có nhiều hệ thống, nên lưu từng **subtask** theo ứng dụng, gồm request, trạng thái đích, lần thử, lỗi và người phụ trách. Điều này tránh tình trạng một hệ thống thất bại khiến toàn bộ workflow trở nên khó truy vết.
+In multi-system environments, store individual **subtasks** per application, including request, target state, attempts, errors, and owner. This prevents one failing system from making the entire workflow hard to trace.
 
-## 7. Xử lý sự kiện lặp, đến trễ và sai thứ tự
+## 7. Handling Duplicate, Late, and Out-of-Order Events
 
-Tích hợp HRIS–IAM thường không bảo đảm một sự kiện chỉ được giao đúng một lần, hoặc sự kiện đến theo đúng thứ tự nghiệp vụ. Các tình huống:
+HRIS–IAM integrations often cannot guarantee exactly-once delivery or business-order delivery. Scenarios include:
 
-- Worker nhận cùng một event nhiều lần do retry.
-- Event `START_SCHEDULED` đến sau event `JOINER_CANCELLED`.
-- HRIS sửa ngày bắt đầu nhưng job đã được đặt lịch theo ngày cũ.
-- Sau khi Leaver có hiệu lực, một bản tin Joiner cũ đến muộn.
-- Nguồn nhân sự chỉnh sửa hồi tố một ngày đã qua.
+- Worker receives the same event multiple times due to retries.
+- `START_SCHEDULED` arrives after `JOINER_CANCELLED`.
+- HRIS modifies the start date, but a job is already scheduled for the old date.
+- After Leaver takes effect, an old Joiner message arrives late.
+- HR source retroactively edits a past date.
 
 ### 7.1. Idempotency
 
-**Idempotency** nghĩa là xử lý lại cùng yêu cầu không làm sai trạng thái hoặc cấp quyền thừa. Ví dụ: nhận lại sự kiện `hr-start-00721` không được tạo thêm IdP account mới hoặc cấp thêm quyền `admin`.
+**Idempotency** means reprocessing the same request does not corrupt state or grant excessive permissions. For example, receiving `hr-start-00721` again must not create a second IdP account or grant extra `admin` permissions.
 
-Một thiết kế có thể lưu **eventId đã xử lý**, phiên bản hồ sơ, trạng thái hoàn tất từng hệ thống và khóa nghiệp vụ ổn định (`sourceSystem + employmentRelationshipId`). Nếu thao tác cấp phát đã thành công một phần, lần retry phải **tiếp tục các bước còn thiếu** thay vì lặp lại mọi thao tác gây trùng.
+A design may store **processed eventIds**, record versions, per-system completion status, and a stable business key (`sourceSystem + employmentRelationshipId`). If provisioning partially succeeded, a retry must **continue missing steps** instead of repeating all operations and causing duplicates.
 
-### 7.2. Phiên bản và trạng thái nguồn hiện tại
+### 7.2. Versioning and Current Source State
 
-Có thể áp dụng quy tắc:
+The following rule can be applied:
 
 ~~~text
 onStartEvent(event):
@@ -343,86 +343,86 @@ onStartEvent(event):
     return confirmedStatus()
 ~~~
 
-Đây là **mã giả**, không phải API sẵn có. Dòng `event.version` giả định nguồn cung cấp version tăng nhất quán cho từng quan hệ việc làm; nếu không, đội tích hợp phải dùng chiến lược nhận diện bản ghi hiện hành phù hợp, tránh chỉ dựa vào thời điểm nhận sự kiện.
+This is **pseudocode**, not an off-the-shelf API. The `event.version` line assumes the source provides monotonically increasing versions per employment relationship; otherwise, the integration team must adopt an appropriate strategy to identify the current record rather than relying solely on event arrival time.
 
-**Không tự coi sự kiện mới nhận là dữ liệu mới hơn.** Quy tắc phải phân biệt `publishedAt`, `effectiveAt`, version và trạng thái nghiệp vụ mới nhất.
+**Do not assume a newly received event holds newer data.** Rules must distinguish `publishedAt`, `effectiveAt`, version, and the latest business state.
 
-### 7.3. Tác vụ theo lịch phải kiểm tra lại điều kiện
+### 7.3. Scheduled Jobs Must Re-Check Conditions
 
-Khi lịch kích hoạt đến giờ, worker nên **đọc lại trạng thái hiện tại** trước khi mở quyền. Đây là chốt kiểm soát quan trọng để ngăn việc một lịch cũ khôi phục account đã bị hủy hoặc đang bị chặn bảo mật.
+When the activation schedule triggers, the worker should **re-read current state** before opening permissions. This is an essential control preventing an old schedule from restoring an account that was cancelled or security-blocked.
 
-Ngoài ra, tác vụ cần theo dõi **timezone**, retry và cách xử lý downtime. Nếu hệ thống điều phối ngừng chạy trong giờ kích hoạt, khi phục hồi phải quyết định rõ: cấp quyền muộn, gửi cảnh báo và tính độ trễ, hay yêu cầu phê duyệt bổ sung nếu sự kiện đã quá cũ.
+Additionally, jobs need monitoring for **timezones**, retries, and downtime handling. If orchestration goes down during the activation window, recovery must explicitly decide: grant late, alert and measure delay, or require extra approval if the event is too stale.
 
-## 8. Các trường hợp đặc biệt của sự kiện bắt đầu việc
+## 8. Special Cases of Work Start Events
 
-### 8.1. Preboarding và cấp quyền trước ngày đi làm
+### 8.1. Preboarding and Pre-Start-Date Access
 
-**Preboarding** có thể bao gồm chuẩn bị thiết bị, tài khoản, thư chào mừng hoặc cổng thông tin nhập hồ sơ. Rủi ro nảy sinh nếu những tài khoản chuẩn bị trước được cấp quyền xem dữ liệu nội bộ không cần thiết.
+**Preboarding** may include preparing devices, accounts, welcome letters, or profile intake portals. Risk arises when pre-created accounts receive unnecessary access to internal data.
 
-Cách triển khai an toàn thường tách:
+A safe implementation typically separates:
 
-- **Account được tạo:** tồn tại để chuẩn bị nhưng quyền đăng nhập hoặc truy cập dữ liệu được giới hạn.
-- **Quyền preboarding:** chỉ cho những dịch vụ cần thiết, có hạn sử dụng và kiểm soát.
-- **Quyền ngày bắt đầu:** chỉ mở sau khi kiểm tra `effectiveAt`, proofing, approval và trạng thái mới nhất.
-- **Hủy nhận việc:** thu hồi account/quyền đã chuẩn bị, ngăn đăng nhập tiếp theo, kiểm tra quyền tồn dư.
+- **Account created:** exists for preparation while login or data access is restricted.
+- **Preboarding access:** granted only to necessary services, time-bound and controlled.
+- **Start-date access:** enabled only after checking `effectiveAt`, proofing, approvals, and latest state.
+- **Hire cancellation:** revoke prepared accounts/permissions, prevent future logins, check for residual access.
 
-Việc cấp trước một quyền nhất định không tự là sai; mức cấp trước phải được **phê duyệt theo chính sách và có giới hạn**.
+Granting a specific early permission is not inherently wrong; the pre-granted level must be **policy-approved and bounded**.
 
-### 8.2. Nhà thầu thời hạn ngắn
+### 8.2. Short-Term Contractors
 
-Một nhà thầu nhận việc hai tuần cần cả **ngày bắt đầu** và **ngày hết hạn** để IAM lập lịch Joiner lẫn Leaver. Nếu quy trình không có `endEffectiveAt` hoặc người chịu trách nhiệm, account có thể tồn tại vô thời hạn.
+A contractor joining for two weeks needs both a **start date** and an **expiration date** so IAM can schedule both Joiner and Leaver. Without `endEffectiveAt` or an accountable owner, the account may persist indefinitely.
 
-Kiểm soát nên có **sponsor**, hợp đồng đang hiệu lực, quyền chỉ trong phạm vi dự án, cách gia hạn và thu hồi khi hết hạn, kể cả khi hợp đồng kết thúc sớm.
+Controls should include a **sponsor**, active contract, project-scoped access, renewal mechanism, and revocation upon expiration—even if the contract ends early.
 
-### 8.3. Rehire – người cũ quay lại
+### 8.3. Rehire – Returning Personnel
 
-Một người nghỉ việc rồi quay lại có thể giữ cùng định danh nội bộ nếu chính sách và bằng chứng cho phép, nhưng **quan hệ việc làm mới** có ngày hiệu lực, vai trò và phê duyệt mới.
+Someone who left and returns may keep the same internal identifier if policy and evidence allow, but the **new employment relationship** has a new effective date, role, and approvals.
 
-Quy trình cần:
+The workflow must:
 
-1. Kiểm tra hồ sơ cũ có tương ứng đúng chủ thể không.
-2. Xác minh lại danh tính hoặc authenticator khi mức rủi ro yêu cầu.
-3. Đánh giá có thể dùng lại account hay phải tạo account mới theo chính sách.
-4. **Tính mới toàn bộ quyền hợp lệ**, không tự động kích hoạt quyền cũ hoặc credential đã thu hồi.
-5. Kiểm tra các hệ thống đích và ghi rõ liên hệ giữa hai quan hệ làm việc.
+1. Verify whether the old record belongs to the exact same subject.
+2. Re-verify identity or authenticators when required by risk level.
+3. Evaluate whether the old account can be reused or a new account must be created per policy.
+4. **Recompute all valid permissions from scratch**, without auto-enabling old permissions or revoked credentials.
+5. Check target systems and clearly record the linkage between the two employment relationships.
 
-Một lỗi nguy hiểm là dùng `ACTIVE` từ HRIS để bật lại account bị khóa do bảo mật hoặc role quản trị của lần làm việc trước.
+A dangerous mistake is using HRIS `ACTIVE` to re-enable an account locked for security reasons or administrative roles from the previous engagement.
 
-### 8.4. Chuyển pháp nhân hoặc nhiều quan hệ đồng thời
+### 8.4. Legal-Entity Transfer or Concurrent Relationships
 
-Một người có thể chấm dứt quan hệ với công ty A nhưng bắt đầu quan hệ với công ty B trong cùng tập đoàn. Một event `TERMINATED` của A và `WORK_START_EFFECTIVE` của B không nhất thiết nghĩa là **toàn bộ danh tính doanh nghiệp** bị xóa rồi tạo lại.
+A person may end a relationship with Company A while starting one with Company B in the same corporate group. A `TERMINATED` event for A and `WORK_START_EFFECTIVE` for B do not necessarily mean the **entire enterprise identity** should be deleted and recreated.
 
-Cần mô hình hóa **employment relationship** theo pháp nhân/đơn vị, xác định quyền nào thuộc từng quan hệ, và tránh gỡ tài khoản chung mà B còn cần. Ngược lại, không được để quyền thuộc A tồn tại chỉ vì người đó có quan hệ mới với B.
+Model **employment relationships** per legal entity/unit, identify which permissions belong to each relationship, and avoid deleting shared accounts B still needs. Conversely, never let A's permissions persist just because the person has a new relationship with B.
 
-### 8.5. Nhân viên chưa hoàn tất xác minh danh tính
+### 8.5. Employee Has Not Completed Identity Verification
 
-HRIS có thể báo start date đã tới nhưng người lao động chưa hoàn tất proofing hoặc chưa nhận đúng thiết bị xác thực. IAM cần ghi rõ **điều kiện còn thiếu**, luồng hỗ trợ, người phê duyệt và cách cấp quyền tối thiểu/khẩn cấp nếu chính sách có cho phép.
+HRIS may report that the start date has arrived while the worker has not yet finished proofing or received the right authenticator device. IAM must clearly record **missing conditions**, support flows, approvers, and minimal/emergency access procedures if policy allows.
 
-Không bỏ qua bước binding MFA/passkey vào đúng chủ thể bằng cách gửi secret cho một địa chỉ cá nhân chưa được xác nhận.
+Do not bypass binding MFA/passkey to the right subject by sending secrets to an unverified personal address.
 
-### 8.6. Đã bắt đầu việc nhưng thông tin vai trò còn thiếu
+### 8.6. Work Started but Role Information Is Incomplete
 
-Nếu HRIS báo ACTIVE nhưng `department`, `manager` hoặc `positionCode` chưa có, IAM có thể tạo danh tính hoặc account cơ bản theo chính sách, đồng thời **chưa cấp quyền nghiệp vụ nhạy cảm** cho tới khi dữ liệu đủ và phê duyệt rõ.
+If HRIS reports ACTIVE while `department`, `manager`, or `positionCode` is missing, IAM may create the identity or basic account per policy while **withholding sensitive business permissions** until data is complete and approvals are clear.
 
-Điều này giảm rủi ro cấp quyền rộng chỉ để “giúp người mới làm được việc”. Cần có cơ chế cảnh báo và SLA để tránh tình trạng onboarding bị kẹt không có người xử lý.
+This reduces the risk of granting broad permissions just to "help the newcomer work." Alerts and SLAs are needed so onboarding does not get stuck without an owner.
 
-### 8.7. Nhân viên không xuất hiện vào ngày bắt đầu
+### 8.7. Employee No-Show on Start Date
 
-Sự kiện start đã có hiệu lực nhưng người lao động không đến hoặc không xác nhận. Tổ chức cần xác định nguồn nào ghi nhận **no-show**, ai có thẩm quyền hủy/đổi hiệu lực, và cách thu hồi quyền đã cấp. Không suy luận “không đăng nhập ngày đầu” là đã nghỉ; có thể người đó dùng thiết bị khác, bị lỗi mạng hoặc bắt đầu bằng công việc không cần hệ thống.
+The start event has taken effect, yet the worker does not show up or confirm. The organization must define which source records a **no-show**, who is authorized to cancel/change effective dates, and how to revoke granted permissions. Do not infer "did not log in on day one" equals resigned; the person may be using another device, experiencing network issues, or starting with tasks not requiring the system.
 
-## 9. Liên kết IdP, SSO, SCIM, RBAC/ABAC
+## 9. Linking IdP, SSO, SCIM, and RBAC/ABAC
 
-### 9.1. IdP và vòng đời account
+### 9.1. IdP and Account Lifecycle
 
-IdP quản lý tài khoản và phương thức xác thực. Sự kiện bắt đầu việc có thể khiến IAM kích hoạt tài khoản đã chuẩn bị, mở đăng ký passkey/MFA, thêm nhóm hoặc đồng bộ thuộc tính. Tuy nhiên, thay đổi tại IdP là **hành động kỹ thuật** cần ghi kết quả riêng với sự kiện HRIS.
+The IdP manages accounts and authentication methods. A work start event may prompt IAM to activate a staged account, open passkey/MFA enrollment, add groups, or sync attributes. However, IdP changes are **technical actions** whose outcomes must be logged separately from the HRIS event.
 
-### 9.2. SSO không thay thế provisioning
+### 9.2. SSO Does Not Replace Provisioning
 
-SSO qua OIDC/SAML cho phép ứng dụng dựa vào IdP xác thực chủ thể. Một số ứng dụng có **Just-in-Time provisioning** khi người dùng đăng nhập lần đầu; những ứng dụng khác cần SCIM/API trước đó. Cả hai trường hợp phải kiểm soát đúng **account linking** và quyền mặc định, tránh tạo account trái chính sách hoặc cấp nhầm quyền nếu email bị tái sử dụng.
+SSO via OIDC/SAML lets applications rely on the IdP to authenticate subjects. Some applications support **Just-in-Time provisioning** on first login; others require prior SCIM/API calls. In both cases, properly control **account linking** and default permissions to avoid creating out-of-policy accounts or misgranting access if emails are reused.
 
-### 9.3. SCIM và tài khoản ứng dụng
+### 9.3. SCIM and Application Accounts
 
-SCIM thường hỗ trợ tạo, sửa, kích hoạt/vô hiệu hóa user và nhóm theo phạm vi ứng dụng hỗ trợ. Ví dụ:
+SCIM typically supports creating, modifying, and enabling/disabling users and groups within the application's supported scope. Example:
 
 ~~~text
 HRIS START EFFECTIVE
@@ -439,11 +439,11 @@ IAM: verify identity + approvals + start time
 Reconcile: observed user/group/entitlements
 ~~~
 
-**SCIM trả về thành công không chứng minh ứng dụng đã cấu hình mọi quyền nghiệp vụ**, vì có thể còn role trong hệ thống hoặc tài khoản cục bộ được quản lý ngoài SCIM. IAM cần chỉ ra nguồn chịu trách nhiệm đối với từng entitlement.
+**SCIM returning success does not prove the application has configured all business permissions**, because there may be internal roles or local accounts managed outside SCIM. IAM must identify the accountable source for each entitlement.
 
-### 9.4. RBAC và ABAC dựa trên trạng thái hiện hành
+### 9.4. RBAC and ABAC Based on Current State
 
-RBAC gán role có trách nhiệm rõ ràng, còn ABAC bổ sung điều kiện theo thuộc tính và ngữ cảnh. Một ví dụ logic cấp quyền:
+RBAC assigns roles with clear responsibilities, while ABAC adds attribute- and context-based conditions. Example authorization logic:
 
 ~~~text
 ALLOW finance_report.read IF
@@ -455,52 +455,52 @@ ALLOW finance_report.read IF
 ELSE DENY
 ~~~
 
-Mã giả này minh họa các điều kiện; hệ thống thực tế cần xác định **nguồn và độ mới của thuộc tính**, mức bảo đảm xác thực, nghĩa của quan hệ làm việc và yêu cầu của từng tài nguyên. Không nên xem `status == ACTIVE` như điều kiện duy nhất để cho mọi quyền.
+This pseudocode illustrates conditions; real systems must establish **attribute sources and freshness**, authentication assurance levels, employment relationship meaning, and per-resource requirements. Do not treat `status == ACTIVE` as the sole condition for granting every permission.
 
-## 10. Rủi ro và biện pháp kiểm soát
+## 10. Risks and Controls
 
-| Rủi ro | Nguyên nhân thường gặp | Cách giảm thiểu |
-| --- | --- | --- |
-| Cấp quyền trước ngày hiệu lực | Phân biệt không rõ ngày tạo hồ sơ và startEffectiveAt | Tách chuẩn bị với kích hoạt; kiểm tra lịch và nguồn trước khi mở |
-| Hủy nhận việc nhưng account vẫn tồn tại | Không có sự kiện cancel hoặc tác vụ thu hồi | Quy trình hủy, đối soát account đã chuẩn bị và credential |
-| Tạo account cho nhầm người | Match theo email/tên, không proofing | identityId ổn định, xác minh, xử lý trùng và rehire |
-| Sự kiện bị giao lặp tạo account trùng | Không có idempotency | eventId, khóa nghiệp vụ, upsert và kiểm tra đã provision |
-| Sự kiện cũ bật lại quyền sau Leaver | Event đến sai thứ tự, lịch chưa hủy | Version, đọc trạng thái nguồn hiện tại, chặn stale activation |
-| Quyền mẫu quá rộng | RBAC chưa quản trị, thiếu approval | Least privilege, role review, điều kiện ABAC |
-| Lỗi SCIM hoặc ứng dụng đích | Timeout, rate limit, sai mapping | Retry có kiểm soát, dead-letter queue, reconciliation |
-| Thiếu owner hoặc thời hạn nhà thầu | Không liên kết nguồn hợp đồng | Sponsor, endDate, review định kỳ và Leaver có lịch |
-| SSO thành công nhưng không đúng role | Claim/group mapping sai hoặc entitlement riêng | Kiểm tra app authorization và quyền hiệu lực |
-| Account được tạo mà không ai nhận | Người mới no-show, onboarding bị hủy | Phát hiện orphan, xử lý no-show, thu hồi và audit |
-| Quyền khôi phục sai khi tái tuyển dụng | Bật lại account/role cũ | Proofing/reapproval, tính lại desired access |
-| Dữ liệu nhân sự lộ qua event bus | Payload chứa thông tin không cần thiết | Tối thiểu hóa dữ liệu, phân quyền subscriber, retention |
+| Risk | Common Cause | Mitigation |
+|---|---|---|
+| Access granted before effective date | Unclear distinction between record creation date and startEffectiveAt | Separate preparation from activation; check schedule and source before opening |
+| Hire cancelled yet account remains | Missing cancel event or revocation task | Cancellation workflow, reconcile prepared accounts and credentials |
+| Account created for wrong person | Matching by email/name, no proofing | Stable identityId, verification, duplicate and rehire handling |
+| Duplicate event delivery creates duplicate accounts | Lack of idempotency | eventId, business key, upsert, and check if already provisioned |
+| Stale event re-enables access after Leaver | Out-of-order events, uncancelled schedule | Versioning, read current source state, block stale activation |
+| Overly broad template permissions | Ungoverned RBAC, missing approvals | Least privilege, role reviews, ABAC conditions |
+| SCIM or target app failure | Timeouts, rate limits, bad mapping | Controlled retries, dead-letter queue, reconciliation |
+| Missing owner or contractor expiration | Disconnected from contract source | Sponsor, endDate, periodic review, and scheduled Leaver |
+| SSO succeeds but wrong roles | Wrong claim/group mapping or separate entitlements | Check app authorization and effective permissions |
+| Account created with nobody claiming it | No-show newcomer, cancelled onboarding | Orphan detection, no-show handling, revocation, and audit |
+| Wrong permissions restored on rehire | Re-enabling old accounts/roles | Proofing/reapproval, recompute desired access |
+| HR data leaked via event bus | Payload contains unnecessary fields | Data minimization, subscriber authorization, retention |
 
-**Rủi ro nặng nhất thường không nằm ở một lệnh create account**, mà ở việc quá trình tạo/kích hoạt tài khoản không còn tương thích với **trạng thái quan hệ làm việc mới nhất** hoặc cấp quyền vượt nhu cầu.
+**The gravest risk usually does not lie in a single create-account command**, but in account creation/activation becoming out of sync with the **latest employment relationship state** or granting excess permissions beyond need.
 
-### 10.1. Phòng ngừa và phát hiện phải song hành
+### 10.1. Prevention and Detection Must Work Together
 
-- **Phòng ngừa:** kiểm tra nguồn, proofing, phê duyệt, quyền tối thiểu, thiết kế ngày hiệu lực và chặn sự kiện cũ.
-- **Phát hiện:** đối soát account với HRIS/hợp đồng, kiểm tra quyền hiệu lực, cảnh báo thiếu owner, đo độ trễ event.
-- **Ứng phó:** thu hồi account/quyền, hủy token/phiên khi cần, phân công remediation, kiểm tra lại trạng thái đích.
-- **Cải tiến:** phân tích nguyên nhân lỗi onboarding và điều chỉnh mapping, policy, kiểm thử giao thức.
+- **Prevention:** validate sources, proofing, approvals, least privilege, effective-date design, and block stale events.
+- **Detection:** reconcile accounts against HRIS/contracts, inspect effective permissions, alert on missing owners, measure event latency.
+- **Response:** revoke accounts/permissions, terminate tokens/sessions when needed, assign remediation, re-verify target state.
+- **Improvement:** analyze onboarding failure root causes and adjust mappings, policies, and protocol tests.
 
-## 11. Kiểm toán và truy vết sự kiện bắt đầu việc
+## 11. Auditing and Tracing Work Start Events
 
-Một **audit trail** tốt phải cho phép trả lời: *Nguồn nào nói người này bắt đầu? Có hiệu lực lúc nào? Ai xác minh/phê duyệt? IAM quyết định quyền gì? Tài khoản đã được mở từ khi nào? Tại sao ứng dụng X chưa đúng?*
+A good **audit trail** must answer: *Which source stated this person started? When did it take effect? Who verified/approved? What permissions did IAM decide? When was the account opened? Why is app X still wrong?*
 
-Nên ghi:
+Recommended fields to log:
 
 1. **eventId, correlationId, sourceSystem, sourceRecordId**, employmentRelationshipId.
-2. **startEffectiveAt**, thời điểm nhận/phát, phiên bản nguồn và trạng thái workflow.
-3. Kết quả phân giải danh tính/proofing, chủ thể hoặc policy dùng để kiểm tra.
-4. Các **approval** về role, quyền đặc biệt, thời hạn quyền.
-5. Danh sách hệ thống đích trong scope và yêu cầu provisioning riêng.
-6. Kết quả thực thi: appliedAt, userId/accountId, entitlement được cấp/thu hồi, mã lỗi.
-7. **verifiedAt** và bằng chứng desired/observed đã khớp.
-8. Ngoại lệ, lần retry, người xử lý, thời điểm đóng và lý do điều chỉnh.
+2. **startEffectiveAt**, published/received timestamps, source version, and workflow state.
+3. Identity resolution/proofing results, subjects or policies used for verification.
+4. **Approvals** for roles, special permissions, and permission durations.
+5. List of in-scope target systems and specific provisioning requests.
+6. Execution outcomes: appliedAt, userId/accountId, entitlements granted/revoked, error codes.
+7. **verifiedAt** and evidence that desired/observed matched.
+8. Exceptions, retry counts, handler, close timestamp, and adjustment rationale.
 
-Không ghi mật khẩu, mã khôi phục, token hoặc giấy tờ định danh đầy đủ vào log. Bảo vệ phân quyền và tính toàn vẹn của audit; chính sách lưu giữ phải tương xứng mục đích kiểm toán và bảo vệ dữ liệu.
+Do not log passwords, recovery codes, tokens, or full ID documents. Protect log access and integrity; retention policies must balance audit needs and data protection.
 
-### 11.1. Ví dụ truy vấn phát hiện kích hoạt sớm
+### 11.1. Example Query to Detect Early Activation
 
 ~~~sql
 SELECT
@@ -517,89 +517,89 @@ WHERE a.access_activated_at < e.start_effective_at
   AND a.access_scope = 'BUSINESS_APPLICATION';
 ~~~
 
-Đây là truy vấn **minh họa trên schema giả định**. Không phải mọi account kích hoạt trước ngày bắt đầu đều là vi phạm: doanh nghiệp có thể cho phép preboarding, quyền self-service hoặc một số quyền có thời hạn. Kết quả cần so với **policy ngoại lệ được phê duyệt**, loại ứng dụng và quyền thực tế.
+This is an **illustrative query on a hypothetical schema**. Not every account activated before the start date is a violation: an enterprise may allow preboarding, self-service access, or specific time-bound permissions. Results should be evaluated against **approved exception policies**, application type, and actual permissions.
 
-## 12. Các chỉ số vận hành cần đo
+## 12. Operational Metrics to Measure
 
-| Chỉ số | Cách hiểu | Điều giúp phát hiện |
-| --- | --- | --- |
-| **Tỷ lệ Joiner hoàn tất trước giờ bắt đầu** | Tỷ lệ workflow đủ điều kiện và hệ thống đích trong scope đã đúng khi đến giờ | Khả năng sẵn sàng làm việc |
-| **Thời gian từ hiệu lực đến xác minh** | verifiedAt trừ startEffectiveAt, phân theo ứng dụng | Cấp quyền chậm |
-| **Tỷ lệ cấp quyền quá sớm** | Số quyền nghiệp vụ mở trước effectiveAt mà không có approval | Sai chính sách kích hoạt |
-| **Số Joiner bị hủy còn account enabled** | Đối chiếu cancel/no-show với observed account | Account mồ côi và quyền tồn dư |
-| **Tỷ lệ account không liên kết được** | Account không ánh xạ identity/relationship hợp lệ | Lỗi phân giải danh tính |
-| **Tỷ lệ provisioning lỗi/partial** | Workflow có bước không xác minh thành công / tổng workflow | Lỗi SCIM/API hoặc ứng dụng |
-| **Số quyền vượt role khởi tạo** | Observed entitlements ngoài approved desired access | Role template rộng hoặc cấp trực tiếp |
-| **Tỷ lệ event bị lặp/trễ/cũ** | Phân loại từ event pipeline và bản ghi nguồn | Chất lượng vận hành đồng bộ |
-| **Tỷ lệ Joiner thiếu sponsor/manager** | Hồ sơ thiếu owner hợp lệ khi cần duyệt | Ngoại lệ bị bỏ quên |
+| Metric | Meaning | What It Helps Detect |
+|---|---|---|
+| **Joiner completion rate before start hour** | Ratio of eligible workflows with all in-scope targets accurate at start time | Work readiness capability |
+| **Time from effective to verified** | verifiedAt minus startEffectiveAt, broken down by app | Slow provisioning |
+| **Early activation rate** | Number of business permissions opened before effectiveAt without approval | Misconfigured activation policy |
+| **Cancelled Joiners with enabled accounts** | Comparing cancel/no-show against observed accounts | Orphan accounts and residual access |
+| **Unlinked account rate** | Accounts not mapped to a valid identity/relationship | Identity resolution failures |
+| **Failed/partial provisioning rate** | Workflows with unverified steps / total workflows | SCIM/API or application errors |
+| **Permissions exceeding initial role** | Observed entitlements outside approved desired access | Overbroad role templates or direct grants |
+| **Duplicate/late/stale event rate** | Categorized from event pipeline and source records | Synchronization operational quality |
+| **Joiners missing sponsor/manager** | Records lacking valid owner when approval needed | Neglected exceptions |
 
-Cần định nghĩa rõ **mẫu số** khi tính tỷ lệ: một Joiner cần 5 ứng dụng khác một Joiner chỉ cần IdP; các tài khoản chuẩn bị trước cũng khác quyền nghiệp vụ được mở sớm. Đo **trạng thái tại hệ thống đích**, không chỉ kết quả gửi yêu cầu.
+Clearly define the **denominator** when calculating rates: a Joiner needing 5 apps differs from one needing only the IdP; pre-staged accounts also differ from early-opened business access. Measure **target system state**, not just request submission outcomes.
 
-## 13. Tình huống tổng hợp: nhân viên mới, đổi ngày, hủy và tái tuyển dụng
+## 13. Comprehensive Scenario: Newcomer, Date Change, Cancellation, and Rehire
 
-Giả sử **Mai** dự kiến vào bộ phận Finance ngày 01/12/2026. HRIS đã có mã `employment-31024`, người quản lý và tình trạng `PRE_HIRE`. Nhóm IAM có thể chuẩn bị tài khoản IdP trong trạng thái chưa cho phép truy cập dữ liệu nghiệp vụ.
+Suppose **Mai** is scheduled to join Finance on 01/12/2026. HRIS already holds `employment-31024`, manager, and `PRE_HIRE` status. The IAM team may prepare the IdP account in a state that denies access to business data.
 
-### Ngày 23/11: chuẩn bị
+### 23/11: Preparation
 
-- Nhận sự kiện `START_SCHEDULED` với effectiveAt ngày 01/12.
-- Đối chiếu hồ sơ, kiểm tra trùng và đặt lịch proofing phù hợp.
-- Tạo danh tính, xác nhận phê duyệt role FinanceReader nhưng chưa mở ứng dụng nghiệp vụ trái chính sách.
-- Ghi eventId và kết quả chuẩn bị.
+- Receive `START_SCHEDULED` event with effectiveAt 01/12.
+- Reconcile record, check duplicates, and schedule appropriate proofing.
+- Create identity, confirm approval for the FinanceReader role, while keeping business applications closed per policy.
+- Record eventId and preparation results.
 
-### Ngày 25/11: đổi ngày bắt đầu
+### 25/11: Start Date Changed
 
-- HRIS sửa effectiveAt sang ngày **07/12**.
-- IAM đánh dấu phiên bản cũ hết hiệu lực và hủy lịch kích hoạt 01/12.
-- Lịch mới được đặt theo trạng thái nguồn hiện tại; account chuẩn bị vẫn ở trạng thái phù hợp.
+- HRIS updates effectiveAt to **07/12**.
+- IAM marks the old version superseded and cancels the 01/12 activation schedule.
+- A new schedule is set per current source state; prepared account stays in the appropriate state.
 
-### Ngày 28/11: hủy nhận việc
+### 28/11: Hire Cancelled
 
-- HRIS phát sự kiện cancel cho `employment-31024`.
-- IAM hủy lịch 07/12 và thu hồi tài khoản, quyền preboarding hoặc authenticator đã chuẩn bị trong scope.
-- Chạy đối soát để chứng minh không còn quyền truy cập trái chính sách và lưu kết quả.
+- HRIS emits a cancel event for `employment-31024`.
+- IAM cancels the 07/12 schedule and revokes accounts, preboarding permissions, or authenticators prepared within scope.
+- Run reconciliation to prove no out-of-policy access remains and log results.
 
-### Sáu tháng sau: Mai được tuyển lại
+### Six Months Later: Mai Is Rehired
 
-- Nguồn nhân sự tạo quan hệ mới và đưa bằng chứng phù hợp để nhận diện đúng chủ thể.
-- IAM xem xét tái sử dụng identity/account theo chính sách, thực hiện proofing hoặc đăng ký lại authenticator nếu cần.
-- Role được tính lại cho **công việc hiện tại**, không mở lại quyền từ onboarding đã hủy.
-- Các hệ thống đích xác minh quyền cuối và ghi trace của lần Joiner mới.
+- HR creates a new relationship and provides appropriate evidence to identify the right subject.
+- IAM evaluates reusing the identity/account per policy, conducting proofing or re-enrolling authenticators if needed.
+- Roles are recomputed for the **current job**, without reopening permissions from the cancelled onboarding.
+- Target systems verify final access and log the trace of the new Joiner run.
 
-**Bài học:** sự kiện bắt đầu việc phải được quản lý theo **quan hệ làm việc và phiên bản hiện tại**, chứ không phải một yêu cầu tạo account vĩnh viễn. Đổi lịch, hủy và tái gia nhập đều có thể thay đổi quyết định kích hoạt quyền.
+**Lesson:** work start events must be managed by **current employment relationship and version**, rather than a permanent create-account request. Rescheduling, cancellation, and re-entry can all alter access activation decisions.
 
-## 14. Bảng kiểm tra dành cho nhóm tích hợp HRIS–IAM
+## 14. Checklist for HRIS–IAM Integration Teams
 
-| Câu hỏi kiểm tra | Bằng chứng mong đợi |
-| --- | --- |
-| Sự kiện bắt đầu do nguồn nào phát, nguồn có thẩm quyền không? | Source contract, định danh hệ thống, owner dữ liệu |
-| Đã phân biệt offer, ký hợp đồng và ngày bắt đầu hiệu lực chưa? | Event type, startEffectiveAt và quy tắc nghiệp vụ |
-| Có mã hồ sơ và relationship ID ổn định không? | Identity linking không dùng email làm khóa chính |
-| Có xét timezone, lịch tương lai và thay đổi ngày không? | Quy tắc effective date, hủy lịch cũ và đọc lại trạng thái |
-| Có xử lý hủy nhận việc hoặc no-show không? | Event cancel, quyền/account đã được thu hồi, audit |
-| Có proofing và binding authenticator đúng người không? | Kết quả xác minh và liên kết identityId–accountId |
-| Role khởi tạo có được kiểm tra least privilege không? | Approved desired entitlements, RBAC/ABAC, SoD |
-| Có tách account chuẩn bị khỏi quyền dùng ứng dụng không? | Trạng thái account, điều kiện kích hoạt và chính sách |
-| SCIM/API lỗi có được retry, theo dõi và đối soát không? | Queue lỗi, trạng thái từng hệ thống, owner remediation |
-| Có chặn event lặp/cũ làm khôi phục account không? | Idempotency, version, current-state check |
-| Có xử lý nhà thầu, thực tập sinh, rehire và nhiều quan hệ không? | Nguồn hợp đồng, sponsor, policy theo worker type |
-| Có biết khi nào Joiner thực sự hoàn tất không? | observed state, verifiedAt, audit theo correlation ID |
-| Có phân định service account khỏi start event nhân sự không? | Lifecycle workload và quản trị owner riêng |
+| Check Question | Expected Evidence |
+|---|---|
+| Which source emits start events, and is it authoritative? | Source contract, system identifier, data owner |
+| Are offers, contract signing, and effective start dates distinguished? | Event type, startEffectiveAt, and business rules |
+| Are person IDs and relationship IDs stable? | Identity linking not using email as primary key |
+| Are timezones, future schedules, and date changes handled? | Effective date rules, cancelling old schedules, and state readback |
+| Are hire cancellations or no-shows handled? | Cancel events, accounts/permissions revoked, audit |
+| Are proofing and authenticator binding tied to the right person? | Verification outcomes and identityId–accountId links |
+| Are initial roles checked for least privilege? | Approved desired entitlements, RBAC/ABAC, SoD |
+| Are staged accounts separated from business app permissions? | Account status, activation conditions, and policy |
+| Are SCIM/API errors retried, monitored, and reconciled? | Error queues, per-system status, remediation owners |
+| Are duplicate/stale events blocked from restoring accounts? | Idempotency, versioning, current-state check |
+| Are contractors, interns, rehires, and multiple relationships handled? | Contract source, sponsor, policies by worker type |
+| Is it clear when Joiner is genuinely complete? | Observed state, verifiedAt, audit by correlation ID |
+| Are service accounts separated from HR start events? | Workload lifecycle and separate owner governance |
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-Assessment Questions
 
-1. Vì sao việc HRIS tạo hồ sơ tuyển dụng ngày 23/11 không đồng nghĩa phải mở toàn bộ quyền ứng dụng từ ngày đó?
-2. Hai dữ liệu `eventPublishedAt` và `startEffectiveAt` có thể khác nhau ra sao? Hậu quả nếu nhầm hai mốc này?
-3. Một người có hai hợp đồng tại hai đơn vị khác nhau. Vì sao cần `employmentRelationshipId` bên cạnh `identityId`?
-4. Nếu event `START_SCHEDULED` đến sau `JOINER_CANCELLED`, IAM cần áp dụng cơ chế nào để không mở quyền?
-5. Account IdP đã tạo xong nhưng SCIM của ứng dụng CRM thất bại. Workflow Joiner đã hoàn tất chưa?
-6. Một nhân viên được tái tuyển dụng. Có thể bật lại toàn bộ role của lần làm việc cũ không? Vì sao?
-7. Vai trò của proofing khác với approval và quyền RBAC/ABAC như thế nào?
-8. Vì sao việc SSO thành công không chứng minh mọi quyền ứng dụng đã được cấp đúng?
-9. Khi hồ sơ HR ghi ACTIVE nhưng account bị khóa bởi sự cố bảo mật, điều gì cần xảy ra?
-10. Những chỉ số nào chứng minh hệ thống vừa kích hoạt quyền đúng thời điểm vừa không giữ account của người bị hủy nhận việc?
+1. Why does HRIS creating a hiring record on 23/11 not mean all application permissions should open on that date?
+2. How can `eventPublishedAt` and `startEffectiveAt` differ? What happens if these two timestamps are confused?
+3. One person holds two contracts at two different units. Why is `employmentRelationshipId` needed alongside `identityId`?
+4. If `START_SCHEDULED` arrives after `JOINER_CANCELLED`, what mechanism must IAM apply to prevent opening permissions?
+5. The IdP account is created, but SCIM for the CRM application failed. Is the Joiner workflow complete?
+6. An employee is rehired. Can all roles from the previous engagement be re-enabled? Why or why not?
+7. How does the role of proofing differ from approvals and RBAC/ABAC permissions?
+8. Why does SSO success not prove all application permissions have been properly granted?
+9. When an HR record reads ACTIVE while the account is locked due to a security incident, what should happen?
+10. Which metrics demonstrate that the system both activates permissions on time and retains no accounts for cancelled hires?
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Sự kiện bắt đầu việc** là tín hiệu nghiệp vụ có **nguồn có thẩm quyền, chủ thể/quan hệ làm việc được nhận diện và thời điểm hiệu lực rõ ràng**. Nó khởi phát các quyết định trong Joiner lifecycle, nhưng **không thay thế identity proofing, approval, authorization hoặc xác minh kết quả tại ứng dụng**.
+**A work start event** is a business signal with an **authoritative source, identified subject/employment relationship, and clear effective timestamp**. It initiates decisions in the Joiner lifecycle, but **does not replace identity proofing, approvals, authorization, or application-side result verification**.
 
-Để vận hành an toàn, IAM cần tiếp nhận và chuẩn hóa sự kiện, đối chiếu danh tính, xử lý lịch tương lai và các thay đổi/hủy, áp dụng **IdP/SSO, SCIM, RBAC/ABAC** theo nguyên tắc quyền tối thiểu, đối soát **desired access** với **observed access**, và lưu audit đầu cuối. Tài khoản dịch vụ phải theo vòng đời riêng. Một Joiner chỉ có thể được xem là hoàn tất khi các **quyền hợp lệ đã được cấp đúng người, đúng vai trò, đúng thời điểm và được xác minh**; mọi tài khoản hoặc quyền được chuẩn bị nhưng không còn cơ sở cần được thu hồi để tránh truy cập tồn dư.
+To operate safely, IAM must ingest and normalize events, resolve identities, handle future schedules and modifications/cancellations, apply **IdP/SSO, SCIM, RBAC/ABAC** under least privilege, reconcile **desired access** against **observed access**, and preserve end-to-end audits. Service accounts must follow a separate lifecycle. A Joiner can only be considered complete once **valid permissions have been granted to the right person, in the right role, at the right time, and verified**; any prepared accounts or permissions that lose their basis must be revoked to prevent residual access.

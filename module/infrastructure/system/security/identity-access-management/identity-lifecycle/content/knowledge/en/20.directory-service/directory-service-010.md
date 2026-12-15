@@ -1,240 +1,240 @@
-# Directory backup trong IAM: sao lưu, khôi phục và kiểm chứng vòng đời danh tính
+# Directory Backup in IAM: Backing Up, Restoring, and Verifying the Identity Lifecycle
 
-**Directory backup** là quá trình tạo, bảo vệ, lưu giữ và định kỳ kiểm tra các bản sao có thể khôi phục của dữ liệu cùng cấu hình **directory service**. Directory lưu danh tính, thuộc tính người dùng, nhóm, tài khoản máy/dịch vụ và nhiều thông tin cần thiết để **Identity Provider (IdP)**, ứng dụng và hệ thống phân quyền hoạt động đúng. Mất directory hoặc khôi phục sai có thể khiến người dùng không đăng nhập được, người cũ lấy lại quyền, tài khoản dịch vụ ngừng hoạt động hoặc hệ thống mất dấu vết kiểm toán.
+**Directory backup** is the process of creating, protecting, retaining, and periodically testing recoverable copies of **directory service** data and configuration. Directories store identities, user attributes, groups, machine/service accounts, and information essential for **Identity Providers (IdPs)**, applications, and authorization systems to function accurately. Losing a directory or restoring it improperly can lock users out, re-grant rights to departed staff, break service accounts, or erase audit trails.
 
-Bài **“Directory backup”** thuộc chương **Directory service** trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Module tìm hiểu quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**: từ xác minh danh tính, tạo tài khoản và cấp quyền đến rà soát, thay đổi vai trò và thu hồi khi nghỉ việc. Directory backup liên kết với **IdP/SSO, SCIM provisioning, RBAC/ABAC, service account, audit** và mục tiêu giảm **quyền truy cập tồn dư** sau sự cố.
+The **"Directory backup"** lesson belongs to the **Directory service** chapter in the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The module explores **Joiner–Mover–Leaver (JML)** identity lifecycle management: from identity proofing, account creation, and access provisioning to reviews, role transfers, and access revocation upon departure. Directory backup connects to **IdP/SSO, SCIM provisioning, RBAC/ABAC, service accounts, auditing**, and reducing **residual access** after incidents.
 
-**Tình huống dẫn nhập:** Chiều thứ Sáu, một quản trị viên phát hiện hàng nghìn account trong directory bị xóa nhầm bởi connector đồng bộ. Tổ chức có backup từ tối thứ Năm. Nếu khôi phục dữ liệu mà không đối soát những nhân viên đã nghỉ hoặc đổi vai trò trong ngày thứ Sáu, bản backup có thể **phục hồi cả tài khoản và quyền lẽ ra đã thu hồi**. Vì vậy, directory backup không chỉ là “chép dữ liệu rồi restore”; nó là một quy trình **phục hồi có kiểm soát danh tính và quyền truy cập**.
+**Opening scenario:** On Friday afternoon, an administrator discovers that thousands of directory accounts were accidentally deleted by a sync connector. The organization has a backup from Thursday night. If data is restored without reconciling employees who left or changed roles on Friday, the backup could **restore accounts and permissions that ought to have been revoked**. Thus, directory backup is not merely "copy data and restore"; it is a process of **controlled recovery of identities and access permissions**.
 
-## 1. Directory service chứa gì và vì sao phải sao lưu?
+## 1. What Does a Directory Service Contain and Why Back It Up?
 
-Một directory service tổ chức dữ liệu danh tính thành các đối tượng và quan hệ: user, group, computer, organizational unit, policy, service identity, thuộc tính và các đối tượng liên quan. Tùy công nghệ, dữ liệu có thể được lưu trong Active Directory Domain Services (**AD DS**), LDAP directory như OpenLDAP, nền tảng identity/cloud directory hoặc hệ thống lai.
+A directory service organizes identity data into objects and relationships: users, groups, computers, organizational units, policies, service identities, attributes, and related objects. Depending on technology, data may live in Active Directory Domain Services (**AD DS**), an LDAP directory like OpenLDAP, a cloud identity platform, or a hybrid system.
 
-| Nhóm dữ liệu | Ví dụ | Tác động khi mất hoặc khôi phục sai |
+| Data group | Examples | Impact if lost or restored improperly |
 | --- | --- | --- |
-| **Danh tính người dùng** | User object, identifier ổn định, trạng thái account. | Không đăng nhập được, tạo trùng hoặc nối nhầm danh tính. |
-| **Nhóm và quan hệ** | Group membership, nhóm lồng nhau, OU. | Role RBAC bị mất hoặc quyền cũ được khôi phục ngoài ý muốn. |
-| **Thông tin máy/dịch vụ** | Computer account, service identity, khóa/thuộc tính liên quan. | Workload, domain join, Kerberos hoặc tích hợp bị gián đoạn. |
-| **Cấu hình và schema** | Schema, LDAP overlays, replication settings, directory policies. | Dữ liệu được restore nhưng không còn được diễn giải đúng. |
-| **Chính sách và cấu hình phụ trợ** | GPO/SYSVOL, DNS tích hợp AD, trust configuration tùy nền tảng. | Đăng nhập hoặc áp chính sách bảo mật không nhất quán. |
-| **Credential-related data** | Password verifier/hash, key material hoặc tham chiếu khóa tùy công nghệ. | Lộ backup có thể dẫn đến chiếm tài khoản/khả năng giả mạo. |
-| **Liên kết IAM** | ObjectGUID/SID, external identifiers, account mappings. | SCIM/IGA không liên kết được đúng account sau khôi phục. |
-| **Bằng chứng vận hành** | Thời điểm backup, manifest, version/cấu hình. | Không chứng minh được dữ liệu phục hồi có toàn vẹn và đúng thời điểm. |
+| **User identities** | User objects, stable identifiers, account status. | Cannot log in, duplicate accounts, or mis-linked identities. |
+| **Groups and relationships** | Group memberships, nested groups, OUs. | RBAC roles lost or old rights unintentionally restored. |
+| **Machine/service info** | Computer accounts, service identities, related keys/attributes. | Workloads, domain joins, Kerberos, or integrations disrupted. |
+| **Configuration and schema** | Schemas, LDAP overlays, replication settings, directory policies. | Data is restored yet no longer interpreted properly. |
+| **Auxiliary policies and configs** | GPO/SYSVOL, AD-integrated DNS, trust configurations per platform. | Inconsistent logins or security policy enforcement. |
+| **Credential-related data** | Password verifiers/hashes, key material, or key references per technology. | Backup leakage can lead to account takeover/impersonation. |
+| **IAM linkage** | ObjectGUID/SID, external identifiers, account mappings. | SCIM/IGA fail to correlate the right accounts after recovery. |
+| **Operational evidence** | Backup timestamp, manifest, version/configuration. | Cannot prove restored data is intact and from the right point in time. |
 
-**Không phải mọi dữ liệu liên quan IAM đều nằm trong directory.** HRIS, IGA approvals, phiên IdP, OAuth grants, refresh token, nhật ký SIEM, tài khoản SaaS cục bộ, khóa trong vault hoặc dữ liệu chứng chỉ của CA có thể được quản trị riêng. Kế hoạch khôi phục phải kiểm kê và có phương án cho các hệ thống phụ thuộc, thay vì mặc định một file directory backup khôi phục được toàn bộ IAM.
+**Not all IAM-related data resides inside the directory.** HRIS, IGA approvals, IdP sessions, OAuth grants, refresh tokens, SIEM logs, local SaaS accounts, vault keys, or CA certificate databases may be managed separately. Recovery plans must inventory and cover dependent systems rather than assuming a single directory backup file restores all of IAM.
 
-## 2. Backup khác replication, high availability và export
+## 2. Backup vs. Replication, High Availability, and Export
 
-| Cơ chế | Mục tiêu chính | Có giúp chống lỗi/xóa nhầm không? | Giới hạn |
+| Mechanism | Primary objective | Protects against bugs/accidental deletion? | Limitations |
 | --- | --- | --- | --- |
-| **Replication** | Đồng bộ thay đổi giữa các directory replica/domain controller. | Có thể hỗ trợ tính sẵn sàng, nhưng **xóa sai có thể lan sang mọi replica**. | Không phải lịch sử khôi phục độc lập. |
-| **High Availability / failover** | Duy trì dịch vụ khi một node hoặc vùng gặp sự cố. | Giảm downtime do lỗi hạ tầng. | Không nhất thiết có dữ liệu tốt trước sự cố logic. |
-| **Point-in-time backup** | Giữ bản sao dữ liệu ở thời điểm đã xác định. | Có nếu bản sao toàn vẹn, tách biệt và chưa bị phá. | Có mất dữ liệu sau điểm sao lưu (RPO). |
-| **Directory-aware backup** | Sao lưu dữ liệu và trạng thái theo cơ chế ứng dụng hỗ trợ. | Có thể khôi phục dịch vụ và đối tượng theo runbook phù hợp. | Phụ thuộc nền tảng, version và phạm vi được hỗ trợ. |
-| **LDIF export** | Xuất một tập đối tượng/thuộc tính LDAP để kiểm tra hoặc nhập lại. | Hữu ích cho khôi phục từng phần trong một số trường hợp. | Có thể thiếu credential, ACL, schema, replication metadata và trạng thái hệ thống. |
-| **VM snapshot** | Ghi trạng thái máy ảo tại thời điểm chụp. | Hữu ích trong một số workflow được nhà cung cấp hỗ trợ. | Không mặc định là backup directory nhất quán hoặc phương thức restore DC an toàn. |
-| **Audit/event log** | Tái dựng ai đã thay đổi gì và khi nào. | Giúp xác định nguyên nhân và bù thay đổi sau backup. | Không thay thế bản sao dữ liệu có thể restore. |
+| **Replication** | Sync changes across directory replicas/domain controllers. | Aids availability, yet **bad deletions propagate to all replicas**. | Not an independent recovery history. |
+| **High Availability / failover** | Sustain service if a node or region fails. | Reduces infrastructure downtime. | Does not preserve clean pre-incident data from logical failures. |
+| **Point-in-time backup** | Preserve a data copy at a defined point in time. | Yes, if intact, isolated, and untampered. | Data loss after the backup point (RPO). |
+| **Directory-aware backup** | Back up data and state via app-supported mechanisms. | Can restore services and objects per proper runbook. | Depends on platform, version, and supported scope. |
+| **LDIF export** | Export a subset of LDAP objects/attributes to inspect or re-import. | Useful for partial recovery in some cases. | May omit credentials, ACLs, schemas, replication metadata, and system state. |
+| **VM snapshot** | Capture VM state at snapshot time. | Useful in certain vendor-supported workflows. | Not automatically a consistent directory backup or safe DC restore method. |
+| **Audit/event logs** | Reconstruct who changed what and when. | Helps diagnose root cause and replay post-backup changes. | Does not replace restorable data copies. |
 
-**Replication không thay thế backup.** Nếu ransomware mã hóa dữ liệu, admin gỡ nhầm nhóm hoặc hệ thống đồng bộ phát sự kiện Leaver sai, lỗi có thể được nhân bản tới toàn bộ các node khỏe mạnh. Một bản backup có thể phục hồi phải có **phiên bản trước sự cố, khả năng cô lập khỏi hệ thống đang bị chiếm và quy trình restore đã kiểm thử**.
+**Replication does not replace backup.** If ransomware encrypts data, an admin deletes the wrong group, or a sync engine emits erroneous Leavers, the damage replicates across all healthy nodes. A recoverable backup requires **pre-incident versions, isolation from compromised systems, and tested restore procedures**.
 
-### Physical backup, logical export và cấu hình
+### Physical Backup, Logical Export, and Configuration
 
-- **Physical/application-consistent backup** cần tuân thủ phương pháp được directory vendor hỗ trợ để bảo toàn các database và metadata liên quan.
-- **Logical export** như LDIF có thể dùng cho sao lưu cấu trúc/đối tượng, nhưng không nên suy rằng có thể tái dựng hệ thống nguyên vẹn chỉ bằng file export.
-- **Configuration backup** cần xét schema, chính sách, key/certificate, connector settings, trust và các thành phần phụ thuộc. Một số secret/khóa phải bảo vệ hoặc sao lưu qua cơ chế riêng.
+- **Physical/application-consistent backups** must follow directory vendor-supported methods to keep databases and related metadata consistent.
+- **Logical exports** such as LDIF can back up structure/objects, yet do not assume an entire system can be rebuilt intact solely from an export file.
+- **Configuration backups** must cover schemas, policies, keys/certificates, connector settings, trusts, and dependencies. Certain secrets/keys require separate protection or backup mechanisms.
 
-## 3. Xác định nguồn sự thật và ranh giới backup
+## 3. Identifying Source of Truth and Backup Boundaries
 
-Trước khi sao lưu, cần biết **directory đang giữ dữ liệu gốc hay là bản sao được provision từ hệ thống khác**.
+Before backing up, determine **whether the directory holds primary data or copies provisioned from other systems**.
 
 ~~~mermaid
 flowchart TD
-    HR["HRIS / Contractor Registry<br/>Nguồn trạng thái JML"] --> IGA["IGA / IAM<br/>Desired access + approvals"]
+    HR["HRIS / Contractor Registry<br/>JML state source"] --> IGA["IGA / IAM<br/>Desired access + approvals"]
     IGA --> DIR["Directory: AD DS / LDAP<br/>Accounts + Groups"]
     DIR --> IDP["IdP / SSO"]
     IGA --> SCIM["SCIM / Connectors"]
     SCIM --> APP["SaaS / App accounts"]
     DIR --> LDAPAPP["LDAP-dependent Apps"]
     DIR --> BACKUP["Directory-aware backup"]
-    BACKUP --> VAULT["Kho backup bảo vệ / immutable"]
+    BACKUP --> VAULT["Protected / immutable backup vault"]
     VAULT --> LAB["Recovery environment / verification"]
-    HR --> RECON["JML reconciliation sau restore"]
+    HR --> RECON["Post-restore JML reconciliation"]
     IGA --> RECON
     LAB --> RECON
 ~~~
 
-**Ví dụ phân chia trách nhiệm:**
+**Example division of responsibilities:**
 
-| Thuộc tính / đối tượng | Nguồn quản lý có thẩm quyền | Cách sử dụng khi restore |
+| Attribute / object | Authoritative management source | How to handle during restore |
 | --- | --- | --- |
-| Trạng thái nhân sự, ngày nghỉ | HRIS. | Áp lại thay đổi JML sau thời điểm backup. |
-| Phê duyệt role và chính sách SoD | IGA/business owner. | So sánh role thực tế với desired access đã phê duyệt. |
-| Account SID/ObjectGUID, group membership | AD DS hoặc directory tương ứng trong phạm vi của nó. | Khôi phục đúng đối tượng rồi đối chiếu các grant còn hợp lệ. |
-| App User.id và mapping SCIM | IAM connector/app đích. | Không tạo trùng hoặc gỡ nhầm user sau restore. |
-| OAuth grants, sessions/token | AS/IdP hoặc hệ thống session chuyên dụng. | Kiểm tra cơ chế revoke; không suy từ directory restored. |
-| Tài khoản SaaS có local login | Chính SaaS hoặc một nguồn quản trị được phê duyệt. | Cần kiểm tra độc lập, không dựa riêng vào AD disable. |
+| HR status, termination date | HRIS. | Re-apply JML changes occurring after the backup timestamp. |
+| Role approvals and SoD policy | IGA/business owners. | Compare actual roles against approved desired access. |
+| Account SID/ObjectGUID, group memberships | AD DS or respective directory within its scope. | Restore exact objects, then reconcile remaining valid grants. |
+| App User.id and SCIM mappings | IAM connector/target app. | Avoid creating duplicates or wrongly removing users post-restore. |
+| OAuth grants, sessions/tokens | AS/IdP or dedicated session system. | Check revocation mechanisms; never infer from restored directory. |
+| SaaS accounts with local login | The SaaS app itself or an approved admin source. | Must verify independently, not rely solely on AD disable. |
 
-Đối với dữ liệu được đồng bộ từ HRIS, **restore directory về quá khứ không biến dữ liệu HRIS của quá khứ thành nguồn sự thật hiện tại**. Kế hoạch phải xác định cách **replay các thay đổi hợp lệ** và ngăn các connector tự đồng bộ dữ liệu sai trong lúc phục hồi.
+For data synced from HRIS, **restoring a directory to the past does not make past HRIS data the current truth**. Plans must define how to **replay valid changes** and prevent connectors from syncing stale data during recovery.
 
-## 4. Mô hình sao lưu AD DS: System State và phụ thuộc
+## 4. AD DS Backup Model: System State and Dependencies
 
-Với **Active Directory Domain Services**, một phương án được Microsoft hỗ trợ thường sử dụng **System State backup của domain controller** hoặc giải pháp backup directory-aware tương thích. Thành phần System State trên DC có thể bao gồm **AD DS database và metadata liên quan, SYSVOL, registry, system files** cùng những thành phần phụ thuộc theo hệ điều hành/cấu hình; danh mục cụ thể phải đối chiếu phiên bản Windows Server và vai trò đã cài.
+For **Active Directory Domain Services**, a Microsoft-supported approach commonly uses **domain controller System State backups** or compatible directory-aware backup solutions. System State components on a DC may include the **AD DS database and related metadata, SYSVOL, registry, system files**, and OS/role-dependent components; verify the exact list against the Windows Server version and installed roles.
 
-### Những thành phần phải đưa vào kế hoạch
+### Components Required in the Plan
 
-1. **Domain controller:** hệ điều hành, bản vá, vai trò AD DS, thời điểm backup, cơ chế khôi phục được hỗ trợ.
-2. **AD database và transaction logs:** không copy file database đang hoạt động theo kiểu thông thường rồi giả định nhất quán.
-3. **SYSVOL/GPO:** các chính sách và script đi kèm directory, cần được kiểm sau phục hồi.
-4. **AD-integrated DNS:** bản ghi/vùng DNS cần thiết cho DC discovery, Kerberos và truy cập domain.
-5. **Forest/domain topology:** domain/forest, trust, site, replication, FSMO roles và Global Catalog theo thiết kế.
-6. **Khóa/chứng chỉ liên quan:** AD CS/CA database và private keys là phạm vi sao lưu riêng cần kế hoạch đồng bộ, không tự nằm đầy đủ trong mọi System State backup.
-7. **Backup tuổi và tính phù hợp:** phải tuân theo giới hạn và thủ tục khôi phục AD DS được hỗ trợ, bao gồm tác động của tombstone lifetime và replication.
+1. **Domain controllers:** OS, patch level, AD DS role, backup timestamp, supported recovery methods.
+2. **AD database and transaction logs:** never copy live database files via ordinary file copy and assume consistency.
+3. **SYSVOL/GPO:** policies and scripts tied to the directory, which must be verified post-recovery.
+4. **AD-integrated DNS:** DNS records/zones required for DC discovery, Kerberos, and domain access.
+5. **Forest/domain topology:** domains/forests, trusts, sites, replication, FSMO roles, and Global Catalogs per design.
+6. **Related keys/certificates:** AD CS/CA databases and private keys have a separate backup scope needing coordinated planning, as not all are fully captured in every System State backup.
+7. **Backup age and eligibility:** must respect limits and supported AD DS recovery rules, including tombstone lifetime and replication effects.
 
-**Không chỉ backup một DC duy nhất rồi mặc định toàn bộ forest khôi phục được.** Kế hoạch forest recovery cần đảm bảo có backup hợp lệ cho những domain/DC cần thiết và biết vai trò của mỗi bản trong quy trình khôi phục. Phương án cụ thể phụ thuộc forest topology, DNS, SYSVOL và tài liệu hỗ trợ của Microsoft cho phiên bản đang chạy.
+**Never back up just a single DC and assume the entire forest can be restored.** Forest recovery plans require valid backups across needed domains/DCs and clarity on each backup's role in restoration. Exact steps depend on forest topology, DNS, SYSVOL, and Microsoft documentation for the running version.
 
-### Ví dụ lệnh System State backup (minh họa)
+### System State Backup Command Example (Illustrative)
 
 ~~~powershell
-# MINH HỌA trên Windows Server Domain Controller, chỉ chạy
-# theo runbook đã được phê duyệt với backup destination phù hợp.
+# ILLUSTRATIVE on a Windows Server Domain Controller; run only
+# under an approved runbook with a proper backup destination.
 wbadmin start systemstatebackup -backuptarget:E: -quiet
 ~~~
 
-Ví dụ trên **không phải hướng dẫn áp dụng trực tiếp ở production**. Đường dẫn E: chỉ tượng trưng cho đích backup được chuẩn bị và bảo vệ; cú pháp/khả năng đích thực tế còn phụ thuộc version/cấu hình và công cụ được sử dụng. Cần xác minh backup job hoàn tất, catalog, tính toàn vẹn, mã hóa và **khả năng restore** — exit code thành công không thay cho buổi diễn tập.
+This example **is not a production copy-paste instruction**. Drive `E:` merely symbolizes a prepared and protected backup destination; actual syntax and destination support depend on version/configuration and tooling. Verify job completion, catalog, integrity, encryption, and **restorability**—a zero exit code never substitutes for a restore drill.
 
-### VM snapshot: lưu ý đặc biệt với DC
+### VM Snapshots: Special Cautions for DCs
 
-Hoàn nguyên DC về snapshot máy ảo không được xem là phương án backup mặc định. Trên các hệ thống cũ/không hỗ trợ, rollback có thể gây **USN rollback, replication inconsistency và mất tính toàn vẹn directory**. Các nền tảng Windows Server/hypervisor hỗ trợ **VM-Generation ID** có cơ chế giảm một số rủi ro clone/rollback, nhưng **không biến mọi snapshot thành phương pháp disaster recovery đầy đủ**. Hãy dùng quy trình backup/restore AD DS được hỗ trợ và kiểm thử trong môi trường thích hợp.
+Reverting a DC to a VM snapshot is not a default backup strategy. On older or unsupported platforms, rollback can cause **USN rollback, replication inconsistency, and loss of directory integrity**. Windows Server/hypervisor platforms supporting **VM-Generation ID** mitigate some clone/rollback risks, yet **do not turn every snapshot into a complete disaster recovery method**. Use supported AD DS backup/restore procedures tested in appropriate environments.
 
-## 5. Các kiểu khôi phục AD DS và khi nào sử dụng
+## 5. AD DS Recovery Modes and When to Use Them
 
-| Kiểu phục hồi | Khi thích hợp | Cần kiểm soát |
+| Recovery type | When appropriate | Controls needed |
 | --- | --- | --- |
-| **Khôi phục một đối tượng bằng AD Recycle Bin** | Xóa nhầm object, tính năng đã bật và object vẫn trong thời gian giữ. | Thuộc tính/liên kết được khôi phục theo khả năng và trạng thái tính năng, kiểm quyền sau restore. |
-| **Non-authoritative restore** | DC cần được khôi phục rồi nhận thay đổi phù hợp từ các DC khỏe mạnh. | Replication phải nhất quán; không tự phục hồi một object đã bị xóa hợp lệ và replicate. |
-| **Authoritative restore** | Cần phục hồi object/subtree cụ thể để thay đổi phục hồi được ưu tiên trong replication theo quy trình AD DS. | Phải chọn đúng đối tượng, có kế hoạch ảnh hưởng replication và ACL, tránh hồi sinh quyền sai. |
-| **Forest recovery** | Sự cố trên diện rộng, mất/chiếm quyền kiểm soát nhiều DC hoặc forest. | Kế hoạch chuyên biệt, cô lập, thứ tự domain/DC, DNS, SYSVOL, trust, key và kiểm thử bảo mật. |
-| **Rebuild + reconcile** | Môi trường mới hoặc dữ liệu đã không còn đáng tin, theo chiến lược được duyệt. | Không mặc định tái tạo được SID, trust, credential và mọi đường ứng dụng; cần mapping và cutover cẩn thận. |
+| **Single-object recovery via AD Recycle Bin** | Accidental object deletion when enabled and still within retention. | Attributes/links restored per feature state/limits; verify permissions post-restore. |
+| **Non-authoritative restore** | A DC needs restoration and will receive updates from healthy DCs. | Replication must be healthy; does not resurrect validly deleted and replicated objects. |
+| **Authoritative restore** | Specific object/subtree must be restored and take precedence in replication per AD DS workflow. | Select exact targets, plan replication and ACL impact, avoid resurrecting wrong rights. |
+| **Forest recovery** | Widespread outage, loss or compromise of multiple DCs or forest control. | Specialized plan: isolate, domain/DC order, DNS, SYSVOL, trusts, keys, security checks. |
+| **Rebuild + reconcile** | Clean environment or untrusted data per approved strategy. | Does not automatically recreate SIDs, trusts, credentials, or app paths; careful mapping/cutover needed. |
 
-Khôi phục **không phải luôn chọn bản mới nhất**. Nếu sự cố logic hoặc ransomware đã xuất hiện trước thời điểm backup, bản mới nhất có thể chứa dữ liệu bị hỏng hoặc backdoor. Cần xác định **last known good** bằng audit, IOC, timeline và xác minh độc lập.
+Recovery **does not always mean picking the latest backup**. If logic corruption or ransomware entered before a backup ran, the newest backup may hold damaged data or backdoors. Identify the **last known good** point using audits, IOCs, timelines, and independent verification.
 
-**Không cho một domain controller phục hồi từ bản cũ kết nối lại với các replica đang có trạng thái không tương thích** trước khi runbook xác định rõ cách khôi phục. Nguy cơ không chỉ là downtime mà còn replication sai hoặc hồi sinh quyền.
+**Never reconnect a DC restored from an older backup to incompatible active replicas** before the runbook specifies how recovery proceeds. The risk is not just downtime, but broken replication or resurrected permissions.
 
-## 6. Backup directory LDAP/OpenLDAP: data, schema và cấu hình
+## 6. LDAP/OpenLDAP Directory Backup: Data, Schema, and Configuration
 
-Directory dựa trên LDAP có thể dùng backend storage, schema, ACL, overlay và replication khác nhau tùy triển khai. Với **OpenLDAP**, một lựa chọn phổ biến để xuất dữ liệu logic là công cụ **slapcat**; nhưng file LDIF không tự chứa đầy đủ mọi thành phần khôi phục vận hành.
+LDAP-based directories differ in backend storage, schemas, ACLs, overlays, and replication depending on deployment. With **OpenLDAP**, a common logical export tool is **`slapcat`**; however, an LDIF file alone omits many operational recovery elements.
 
-Các nhóm cần có trong kế hoạch:
+Categories needed in the plan:
 
-- **Directory entries** thuộc từng suffix/database; có thể chứa user, group, service identity, thuộc tính nhạy cảm.
-- **Configuration database** (ví dụ \`cn=config\`), schema, ACL, overlay, indexes, module/backend settings.
-- **Replication topology** và metadata liên quan; không tự tin import LDIF là phục hồi đồng bộ replica.
-- **TLS certificate/private key**, credential của replication bind account, SASL/Kerberos integration, policy và secret từ kho liên quan.
-- **Filesystem permissions, service configuration, phiên bản phần mềm** và cách kiểm dữ liệu sau restore.
+- **Directory entries** per suffix/database; may hold users, groups, service identities, and sensitive attributes.
+- **Configuration database** (e.g., `cn=config`), schemas, ACLs, overlays, indexes, module/backend settings.
+- **Replication topology** and metadata; do not assume importing an LDIF restores replica sync cleanly.
+- **TLS certificates/private keys**, replication bind account credentials, SASL/Kerberos integration, policies, and secrets from related vaults.
+- **Filesystem permissions, service configs, software versions**, and post-restore data checks.
 
-Ví dụ **minh họa logical export**, đường dẫn/phương thức thay đổi tùy phân phối:
+**Illustrative logical export** example (paths/methods vary by distribution):
 
 ~~~bash
-# Chỉ thực thi theo runbook LDAP backup được phê duyệt.
-# -n 0 thường biểu diễn configuration database cn=config.
+# Execute only per an approved LDAP backup runbook.
+# -n 0 typically represents the cn=config configuration database.
 slapcat -F /etc/ldap/slapd.d -n 0 -l /secure/backups/slapd-config.ldif
 
-# -n 1 chỉ là ví dụ về database số 1; cần xác minh backend/suffix.
+# -n 1 is an example for database 1; verify backend/suffix.
 slapcat -F /etc/ldap/slapd.d -n 1 -l /secure/backups/directory-data.ldif
 ~~~
 
-**Không giả định mọi backend/phiên bản có cùng quy tắc snapshot khi dịch vụ đang ghi.** Hãy theo tài liệu vận hành của OpenLDAP/nhà cung cấp để đảm bảo consistency. Nếu dùng online export, phải hiểu rõ dữ liệu nào nhất quán ở mốc nào; nếu dùng offline backup, cần kế hoạch ảnh hưởng dịch vụ.
+**Do not assume all backends/versions share identical snapshot safety while writes occur.** Follow OpenLDAP/vendor operational docs to ensure consistency. For online exports, understand what is consistent as of which point; for offline backups, plan for service impact.
 
-### Giới hạn của LDIF
+### Limitations of LDIF
 
-Một LDIF export có thể không chứa tất cả **file bí mật, certificate key, runtime state, replication metadata, external storage và tài nguyên ngoài directory**. Một số thuộc tính nhạy cảm (đặc biệt password verifier) có thể xuất hiện, tùy quyền và cơ chế export. Vì vậy:
+An LDIF export may omit **secret files, certificate keys, runtime state, replication metadata, external storage, and off-directory resources**. Some sensitive attributes (especially password verifiers) may appear depending on permissions and export flags. Therefore:
 
-- Bảo vệ LDIF **như một kho credential nhạy cảm**, không commit Git hoặc đính kèm ticket.
-- Kiểm schema, ACL và tính tương thích phiên bản trước khi import.
-- Thực hiện restore trong môi trường cô lập; tránh chèn dữ liệu cũ vào cluster đang phục vụ.
-- Đối soát user/group/attribute và thử truy cập thực tế; một import thành công chưa chứng minh authentication hoạt động.
+- Protect LDIF files **like a sensitive credential store**; never commit to Git or attach to tickets.
+- Verify schemas, ACLs, and version compatibility before importing.
+- Perform restores in isolated environments; avoid injecting stale data into live serving clusters.
+- Reconcile users/groups/attributes and test real access; a clean import does not prove authentication works.
 
-## 7. Managed/cloud directory: giới hạn của “backup”
+## 7. Managed/Cloud Directories: Limits of "Backup"
 
-Các dịch vụ directory do nhà cung cấp quản lý có thể không cho truy cập database vật lý hoặc System State như một DC tự vận hành. Tùy sản phẩm, người quản trị chỉ có thể dùng **native recovery/soft-delete**, xuất đối tượng qua API, lưu cấu hình bằng Infrastructure as Code hoặc dùng giải pháp backup được nhà cung cấp hỗ trợ.
+Provider-managed directory services may not expose physical databases or System State like self-hosted DCs. Depending on the product, administrators may rely on **native recovery/soft-delete**, API exports, Infrastructure-as-Code configs, or vendor-supported backup solutions.
 
-| Thành phần | Có thể sao lưu hoặc lưu phiên bản bằng cách nào? | Không nên khẳng định |
+| Component | How it can be backed up or versioned | What not to claim |
 | --- | --- | --- |
-| User/group và một số thuộc tính | API/export theo quyền, phương án native hoặc đối tác được hỗ trợ. | Export JSON/CSV khôi phục đầy đủ credential và identifier nội bộ. |
-| App registrations/service principals | Configuration export/IaC, inventory permissions/owners và quy trình tái lập. | Mọi private key và secret có thể đọc lại từ API. |
-| Conditional access/identity policies | Versioned configuration, API hoặc công cụ chuyên dụng theo nền tảng. | Chỉ sao lưu user list là đủ phục hồi chính sách. |
-| Identity governance | Workflow/configuration backup, approval record theo hệ thống nguồn. | Có thể tái dựng phê duyệt chỉ từ bản sao directory. |
-| Audit/sign-in logs | Xuất định kỳ theo khả năng và retention policy. | Nhà cung cấp giữ mọi log vô hạn theo ý muốn doanh nghiệp. |
-| Sessions/tokens | Quản trị bằng revoke/logout/rotation theo API hỗ trợ. | Restore user object đồng nghĩa phục hồi hoặc hủy đúng mọi phiên. |
+| Users/groups and some attributes | Authorized API/exports, native features, or supported partners. | JSON/CSV exports restore full credentials and internal identifiers. |
+| App registrations/service principals | Config exports/IaC, permission/owner inventories, rebuild procedures. | All private keys and secrets can be read back from APIs. |
+| Conditional access/identity policies | Versioned configurations, APIs, or platform tools. | Backing up the user list alone suffices to restore policies. |
+| Identity governance | Workflow/config backups, approval records in source systems. | Approvals can be reconstructed solely from directory copies. |
+| Audit/sign-in logs | Periodic exports per capability and retention policy. | Provider retains all logs indefinitely on customer terms. |
+| Sessions/tokens | Managed via supported revoke/logout/rotation APIs. | Restoring a user object restores or invalidates all sessions properly. |
 
-**Ví dụ với Microsoft Entra ID hoặc nền tảng cloud directory tương tự:** các tính năng xóa mềm/khôi phục đối tượng, export cấu hình và backup của bên thứ ba có **giới hạn và mức hỗ trợ khác nhau theo loại đối tượng, thời gian giữ và dịch vụ**. Cần lập ma trận **“khôi phục được gì, bằng cách nào, mất gì và mất bao lâu”** thay vì gọi mọi bản export là full backup.
+**Example with Microsoft Entra ID or similar cloud directories:** soft-delete/object restore, configuration export, and third-party backups have **varying limits and support across object types, retention windows, and services**. Build a matrix of **"what can be restored, how, what is lost, and how long it takes"** rather than calling every export a full backup.
 
-Đặc biệt, **secret đã tạo nhưng nền tảng chỉ cho xem một lần** có thể không thể xuất lại từ API. Muốn phục hồi một workload, cần quy trình tạo credential mới, cập nhật trust và triển khai an toàn, không hứa “restore nguyên private key” nếu không có bản sao được bảo vệ.
+Notably, **one-time-view secrets** generated by a platform cannot be re-exported via API. Recovering a workload requires generating new credentials, updating trusts, and deploying securely—never promising to "restore the original private key" without a protected copy.
 
-## 8. Threat model: directory backup bị lộ cũng là sự cố IAM
+## 8. Threat Model: Compromised Directory Backups Are IAM Incidents
 
-Directory backup có thể chứa thông tin giúp attacker **mạo danh hoặc mở rộng quyền truy cập**. Với AD DS, backup liên quan database danh tính có thể bao gồm password hashes và dữ liệu mật mã nhạy cảm; với LDAP, LDIF có thể chứa các thuộc tính credential/secret hoặc chính sách. Do đó sao lưu không đơn thuần là bài toán availability.
+Directory backups can hold information enabling attackers to **impersonate users or escalate privileges**. In AD DS, identity database backups may include password hashes and sensitive cryptographic material; in LDAP, LDIFs may contain credential/secret attributes or policies. Thus, backup is never solely an availability concern.
 
-| Nguy cơ | Ví dụ | Kiểm soát |
+| Threat | Example | Control |
 | --- | --- | --- |
-| **Ransomware** | Attacker xóa hoặc mã hóa toàn bộ backup cùng production. | Immutable/offline backup, isolation, backup credentials riêng và restore drill. |
-| **Credential theft** | Bản AD/LDAP backup bị sao chép ra ngoài. | Mã hóa, RBAC, key management, phát hiện export bất thường. |
-| **Backup deletion** | Admin hoặc tài khoản bị chiếm xóa retention/version. | WORM/immutability, separation of duties, MFA và cảnh báo. |
-| **Poisoned backup** | Bản gần nhất đã chứa tài khoản backdoor hoặc group grant sai. | Nhiều điểm phục hồi, integrity/IOC check, chọn last known good. |
-| **Restore sai phạm vi** | Khôi phục domain test vào production hoặc ngược lại. | Phân tách môi trường, kiểm backup ID, approval và recovery plan. |
-| **Restore tràn quyền** | Phục hồi account Leaver hoặc nhóm admin đã thu hồi. | JML reconciliation từ HRIS/IGA trước khi mở truy cập. |
-| **Mất khóa backup** | Dữ liệu còn nhưng không thể giải mã sau thảm họa. | Backup/recovery key procedure riêng, escrow được kiểm soát, test key access. |
-| **Backup không nhất quán** | Copy database lúc đang ghi, file restore không dùng được. | Directory-aware backup, consistency check và kiểm thử restore. |
-| **Lộ dữ liệu riêng tư** | File LDIF chứa email, số điện thoại, thuộc tính nhân sự. | Data minimization, access log, retention và quy định lưu trữ hợp pháp. |
+| **Ransomware** | Attacker deletes or encrypts backups alongside production. | Immutable/offline backups, isolation, separate backup credentials, restore drills. |
+| **Credential theft** | AD/LDAP backup copied off-site. | Encryption, RBAC, key management, anomalous export detection. |
+| **Backup deletion** | Compromised admin or account alters retention/versions. | WORM/immutability, separation of duties, MFA, alerts. |
+| **Poisoned backup** | Latest copy already includes backdoor accounts or bad group grants. | Multiple restore points, integrity/IOC checks, last known good selection. |
+| **Wrong-scope restore** | Restoring a test domain into production or vice versa. | Environment separation, backup ID validation, approvals, recovery plans. |
+| **Over-privileged restore** | Resurrecting Leaver accounts or revoked admin groups. | JML reconciliation from HRIS/IGA before reopening access. |
+| **Lost backup keys** | Data survives, yet cannot be decrypted post-disaster. | Separate backup/recovery key procedures, controlled escrow, key access tests. |
+| **Inconsistent backup** | Copying a live database mid-write produces unusable files. | Directory-aware backups, consistency checks, restore testing. |
+| **Privacy exposure** | LDIF exposes emails, phone numbers, HR attributes. | Data minimization, access logs, retention, legal storage compliance. |
 
-### 3-2-1-1-0 như một mục tiêu vận hành
+### 3-2-1-1-0 as an Operational Target
 
-Một chiến lược thường được tham khảo là **3-2-1-1-0**: ít nhất ba bản sao dữ liệu, trên hai loại phương tiện/lớp lưu trữ, một bản ở vị trí khác, một bản immutable hoặc offline, và **không có lỗi chưa phát hiện trong kiểm chứng backup/restore**. Đây là **nguyên tắc thiết kế**, không phải chứng nhận rằng backup an toàn chỉ vì đạt số lượng.
+A commonly cited strategy is **3-2-1-1-0**: at least three copies of data, on two media/storage tiers, one off-site, one immutable or offline, and **zero undetected errors during backup/restore verification**. This is a **design principle**, not a certification that backups are safe merely by meeting counts.
 
-Khi directory có thông tin credential, phải xét **khả năng attacker dùng cùng tài khoản đặc quyền để truy cập cả production và backup**. Backup admin nên được tách ranh giới tin cậy, giới hạn hành động và có phê duyệt đặc biệt cho restore hoặc thay retention.
+When directories hold credential data, consider **whether an attacker could reuse the same privileged account to access both production and backups**. Backup administrators should sit behind separate trust boundaries, constrained actions, and dedicated approvals for restores or retention changes.
 
-## 9. RPO, RTO và chọn lịch sao lưu
+## 9. RPO, RTO, and Choosing a Backup Schedule
 
-Hai chỉ số cốt lõi của chiến lược phục hồi:
+Two core recovery strategy metrics:
 
-- **Recovery Point Objective (RPO):** lượng dữ liệu/thay đổi tối đa có thể mất, đo theo khoảng thời gian giữa trạng thái bị mất và điểm khôi phục.
-- **Recovery Time Objective (RTO):** thời gian mục tiêu để đưa một dịch vụ/phạm vi phục hồi trở lại trạng thái hoạt động chấp nhận được.
+- **Recovery Point Objective (RPO):** maximum acceptable data/change loss, measured by the time gap between lost state and recovery point.
+- **Recovery Time Objective (RTO):** target time to return a service/recovery scope to acceptable operational status.
 
-Ví dụ một directory có RPO mục tiêu 4 giờ và RTO mục tiêu 2 giờ **không đồng nghĩa backup 4 giờ/lần sẽ chắc chắn đáp ứng**. Cần tính thời gian job chạy, lỗi backup, tính hợp lệ của restore point, thời gian khởi tạo DC/replica, dependency DNS/Kerberos và thời gian **đối soát quyền JML**.
+For example, a directory with a 4-hour RPO target and 2-hour RTO target **does not guarantee a 4-hourly backup meets them**. Account for job runtime, backup failures, restore-point validation, DC/replica rebuild time, DNS/Kerberos dependencies, and **JML permission reconciliation time**.
 
-### Ưu tiên dịch vụ và tình huống
+### Service Prioritization and Scenarios
 
-| Hạng mục | Câu hỏi thiết kế |
+| Item | Design question |
 | --- | --- |
-| Đăng nhập nhân viên | Không có directory thì SSO, VPN, máy trạm và ứng dụng nào ngừng? |
-| Directory change rate | Mỗi giờ có bao nhiêu Joiner, Mover, Leaver, reset password và group updates? |
-| Replication topology | Có DC/LDAP replica ở vùng khác không? Những thay đổi xấu có replicate ngay không? |
-| Ransomware risk | Backup có độc lập với quyền domain admin và mạng đang bị chiếm không? |
-| Phạm vi restore | Khôi phục một object khác forest-wide disaster recovery như thế nào? |
-| Compliance/retention | Thời hạn giữ dữ liệu, nơi lưu và yêu cầu xóa khi hết hạn là gì? |
-| Assurance sau restore | Bao lâu mới xác minh không có account cũ đang truy cập? |
+| Workforce login | Without the directory, which SSO, VPN, workstations, and apps stop? |
+| Directory change rate | How many Joiners, Movers, Leavers, password resets, and group updates occur per hour? |
+| Replication topology | Are there DCs/LDAP replicas in other regions? Do bad changes replicate immediately? |
+| Ransomware risk | Are backups independent of production domain admin rights and compromised networks? |
+| Restore scope | How does single-object recovery differ from forest-wide disaster recovery? |
+| Compliance/retention | What are data retention deadlines, storage locations, and expiration purge requirements? |
+| Post-restore assurance | How quickly can you verify no stale accounts retain access? |
 
-**Lịch backup phải dựa trên dữ liệu thay đổi, tác động nghiệp vụ và kết quả diễn tập**, không dựa vào một con số mẫu áp cho mọi tổ chức. Khi sự kiện JML phát sinh liên tục, cần lưu **event history hoặc nguồn sự thật còn nguyên vẹn** để tái áp thay đổi sau restore point.
+**Backup schedules must be driven by change rates, business impact, and drill results**, not a generic template number applied to every organization. When JML events occur continuously, preserve **event history or intact authoritative sources** to reapply post-backup changes.
 
-## 10. Thiết kế job backup có thể kiểm chứng
+## 10. Designing Verifiable Backup Jobs
 
-Một job “thành công” cần nhiều thông tin hơn sự tồn tại của một file.
+A "successful" job requires more than a file existing on disk.
 
 ~~~mermaid
 flowchart TD
-    A["Lập lịch theo RPO, policy và target"] --> B["Xác minh quyền backup và trạng thái nguồn"]
-    B --> C["Chạy directory-aware backup / supported export"]
-    C --> D["Kiểm manifest, component, size, checksum, backup catalog"]
-    D --> E["Mã hóa + chuyển kho tách biệt/immutable"]
-    E --> F["Kiểm tính toàn vẹn và retention"]
-    F --> G["Định kỳ restore thử trong môi trường cô lập"]
-    G --> H["Kiểm directory, authentication và JML reconciliation"]
-    H --> I{"Đạt RPO/RTO và test?"}
-    I -->|Có| J["Lưu evidence + monitoring"]
-    I -->|Không| K["Alert, investigate, sửa runbook hoặc lịch backup"]
+    A["Schedule per RPO, policy, and target"] --> B["Verify backup permissions and source health"]
+    B --> C["Run directory-aware backup / supported export"]
+    C --> D["Validate manifest, components, size, checksum, catalog"]
+    D --> E["Encrypt + transfer to isolated/immutable vault"]
+    E --> F["Verify integrity and retention"]
+    F --> G["Periodic test restores in isolated lab"]
+    G --> H["Check directory, auth, and JML reconciliation"]
+    H --> I{"Meets RPO/RTO and tests?"}
+    I -->|Yes| J["Store evidence + monitoring"]
+    I -->|No| K["Alert, investigate, fix runbook or schedule"]
 ~~~
 
-Một bản ghi backup có thể gồm:
+A backup record might contain:
 
 ~~~yaml
 backupJobId: directory-backup-prod-20261123-01
@@ -258,132 +258,132 @@ recoveryTest:
 retentionPolicyRef: identity-critical-v3
 ~~~
 
-**Đây là YAML minh họa**, không phải schema của Windows Server Backup, OpenLDAP hoặc một sản phẩm backup. Bản ghi này phân biệt **job backup** với **lần restore test gần nhất**. Mốc ngày và giá trị ở ví dụ chỉ có ý nghĩa giảng giải.
+**This is illustrative YAML**, not a schema from Windows Server Backup, OpenLDAP, or any backup product. It separates the **backup job** from the **latest restore test**. Dates and values are purely instructional.
 
-### Những thông tin không được đưa vào manifest
+### Information That Must Never Enter Manifests
 
-Không lưu **mật khẩu admin, private key giải mã, token truy cập backup vault hoặc nội dung secret directory** trong log/manifest. Chỉ dùng **tham chiếu an toàn, trạng thái kiểm tra, ID và metadata cần thiết** theo chính sách lưu dữ liệu.
+Never store **admin passwords, decryption private keys, backup vault access tokens, or directory secrets** in logs/manifests. Record only **safe references, verification statuses, IDs, and required metadata** per data retention policy.
 
-## 11. Bảo vệ, mã hóa và quản lý truy cập kho backup
+## 11. Protecting, Encrypting, and Controlling Access to Backup Vaults
 
-Directory backup nên được xem là **tài sản có độ nhạy cao**. Chỉ một người có quyền download bản backup có thể tiếp cận dữ liệu mật mã và thông tin danh tính mà tài khoản bình thường không thể xem.
+Directory backups should be treated as **high-sensitivity assets**. Anyone permitted to download a backup could access cryptographic material and identity data inaccessible to ordinary accounts.
 
-Các lớp bảo vệ:
+Layers of protection:
 
-1. **Encrypt in transit:** bảo vệ luồng từ DC/LDAP tới backup proxy, vault và vị trí dự phòng.
-2. **Encrypt at rest:** mã hóa backup bằng khóa được quản lý ngoài dữ liệu backup; phân quyền giải mã độc lập với quyền liệt kê file.
-3. **Key recovery:** có phương án lấy lại khóa sau thảm họa, được escrow/bảo vệ và kiểm tra định kỳ.
-4. **Least privilege:** backup operator chỉ có quyền đọc/backup theo scope; người có quyền delete/restore cần kiểm soát riêng.
-5. **Separation of duties:** người thay retention hoặc khóa immutability không đồng thời đơn phương phê duyệt xóa bằng chứng quan trọng.
-6. **MFA/phishing-resistant authentication** cho console quản trị backup và quyền đặc biệt khi nền tảng hỗ trợ.
-7. **Offline/immutable copy:** backup không dễ bị xóa hoặc mã hóa ngay cả khi domain bị chiếm.
-8. **Audit immutable:** ghi lại create, read, download, restore, delete, đổi policy, thất bại xác thực và truy cập bất thường.
-9. **Data retention và location:** đáp ứng quyền riêng tư, thời hạn pháp lý và quy định khu vực lưu dữ liệu.
-10. **Dọn dữ liệu tạm:** sau restore test, xóa an toàn môi trường thử chứa credential theo quy định; không để snapshot hoặc LDIF trong thư mục dùng chung.
+1. **Encrypt in transit:** protect streams from DCs/LDAP to backup proxies, vaults, and off-site locations.
+2. **Encrypt at rest:** encrypt backups with keys managed outside backup data; separate decryption rights from file-listing rights.
+3. **Key recovery:** maintain disaster key-recovery procedures, escrowed/protected and periodically tested.
+4. **Least privilege:** backup operators get scoped read/backup rights only; delete/restore actions need separate controls.
+5. **Separation of duties:** whoever edits retention or immutability locks cannot unilaterally approve deleting critical evidence.
+6. **MFA/phishing-resistant authentication** for backup management consoles and elevated actions where supported.
+7. **Offline/immutable copies:** backups resist deletion or encryption even if the domain is compromised.
+8. **Immutable auditing:** log creates, reads, downloads, restores, deletes, policy edits, auth failures, and anomalous access.
+9. **Data retention and residency:** satisfy privacy, legal timelines, and regional storage rules.
+10. **Clean temporary artifacts:** after restore drills, securely purge test environments containing credentials per policy; never leave snapshots or LDIFs on shared folders.
 
-**Backup không nên phụ thuộc duy nhất vào tài khoản Domain Admin đang tồn tại ở production.** Khi AD bị xâm nhập toàn diện, quyền dùng để khôi phục cần có ranh giới và phương án truy cập khẩn cấp đủ độc lập để không bị attacker khóa hoặc xóa.
+**Backups must never depend solely on a production Domain Admin account.** In a full AD compromise, recovery access needs an independent boundary and emergency break-glass path that attackers cannot lock or delete.
 
-## 12. Runbook recovery: xác định mục tiêu trước khi restore
+## 12. Recovery Runbook: Define the Goal Before Restoring
 
-Directory có thể gặp các tình huống rất khác nhau: một group bị xóa, một DC bị hỏng, toàn bộ forest bị mã hóa hoặc credential của directory administrator bị lộ. **Không dùng một lệnh restore chung cho mọi sự cố**.
+Directory incidents vary widely: a deleted group, a failed DC, an encrypted forest, or compromised directory admin credentials. **Never use one generic restore command for every incident.**
 
-### Bước 1 — Phân loại sự cố
+### Step 1 — Classify the Incident
 
-| Tình huống | Mục tiêu khôi phục | Hướng xử lý cần cân nhắc |
+| Scenario | Recovery objective | Approaches to consider |
 | --- | --- | --- |
-| Một user/group bị xóa nhầm | Khôi phục đối tượng/quan hệ cần thiết. | Native undelete/Recycle Bin hoặc object-level restore nếu phù hợp. |
-| Một node directory hỏng | Khôi phục tính sẵn sàng mà không làm hỏng replication. | Thay node, khôi phục đúng theo tài liệu vendor; tận dụng replica khỏe nếu phù hợp. |
-| Replication mang thay đổi sai | Phục hồi dữ liệu về trạng thái nghiệp vụ được phép. | Dừng luồng phát sinh lỗi, xác định phạm vi, object-level hoặc authoritative recovery phù hợp. |
-| Ransomware/compromise trên nhiều DC | Khôi phục **môi trường đáng tin**, không chỉ database. | Forest recovery plan, hệ thống cô lập, chọn backup sạch, rotate credential/trust bị ảnh hưởng. |
-| Cloud directory bị xóa/cấu hình sai | Khôi phục qua native feature hoặc API theo phạm vi hỗ trợ. | Xác định dữ liệu có thể khôi phục, backup/export, tái tạo cấu hình và kiểm IAM. |
-| Dữ liệu sai do SCIM/IGA | Ngăn đồng bộ lỗi tiếp tục và đưa quyền về desired state. | Tạm dừng connector nguy hiểm, xác định event/revision, phục hồi và reconcile. |
+| Single user/group deleted by mistake | Restore the specific object/relationships. | Native undelete/Recycle Bin or object-level restore where appropriate. |
+| Single directory node failed | Restore availability without breaking replication. | Replace node, restore per vendor docs; use healthy replicas where suitable. |
+| Replication propagated bad changes | Return data to business-authorized state. | Halt faulty sync stream, scope impact, appropriate object-level or authoritative recovery. |
+| Ransomware/compromise across multiple DCs | Restore a **trustworthy environment**, not just databases. | Forest recovery plan, isolated rebuild, clean backup selection, rotate affected credentials/trusts. |
+| Cloud directory deleted/misconfigured | Recover via native features or APIs within supported scope. | Determine recoverable objects, backups/exports, rebuild configs, check IAM. |
+| Data corrupted by SCIM/IGA | Halt erroneous sync and return rights to desired state. | Pause risky connectors, identify events/revisions, restore, and reconcile. |
 
-### Bước 2 — Xác định phạm vi và mốc thời gian
+### Step 2 — Scope Impact and Timeline
 
-Ghi nhận **incident ID**, phạm vi account/group, thời điểm đầu tiên phát hiện dấu hiệu lỗi, **last known good**, điểm backup an toàn, RPO/RTO và hệ thống phụ thuộc. Nếu nghi bị xâm nhập, việc chọn backup cần đối chiếu log/IOC; bản sao được tạo **sau khi attacker chiếm quyền** có thể chứa object/ACL/secret đã bị thay đổi.
+Record **incident ID**, affected accounts/groups, first anomaly timestamp, **last known good**, clean backup point, RPO/RTO, and dependent systems. If compromise is suspected, correlate backups against logs/IOCs; copies taken **after attacker takeover** may contain altered objects/ACLs/secrets.
 
-### Bước 3 — Cô lập và giữ bằng chứng
+### Step 3 — Isolate and Preserve Evidence
 
-Trong sự cố bảo mật, ưu tiên cô lập các thành phần bị ảnh hưởng theo kế hoạch ứng cứu: không cho replica cũ/connector tự phát lại thay đổi sai, bảo vệ backup khỏi xóa tiếp và giữ log cần thiết. Hành động cô lập có thể làm giảm khả năng đăng nhập, nên cần phối hợp với **Incident Response, IAM, hạ tầng, ứng dụng và business owner**.
+In security incidents, prioritize isolating affected components per incident response plans: prevent old replicas/connectors from replaying bad edits, shield backups from further deletion, and preserve logs. Isolation can disrupt logins, so coordinate with **Incident Response, IAM, infrastructure, app owners, and business owners**.
 
-### Bước 4 — Chọn phương thức restore được vendor hỗ trợ
+### Step 4 — Choose a Vendor-Supported Restore Method
 
-Với AD DS, phân biệt object restore, non-authoritative, authoritative hoặc forest recovery. Với OpenLDAP, kiểm phương thức backend/export/import được hỗ trợ và điều kiện tắt/bật dịch vụ. Với cloud directory, dùng cơ chế native/API đã được đánh giá. Đừng suy rằng restore có thể hoàn tất bằng **copy file thô** hoặc import user CSV.
+For AD DS, distinguish object restore, non-authoritative, authoritative, or forest recovery. For OpenLDAP, verify supported backend/export/import methods and service stop/start rules. For cloud directories, use evaluated native/API mechanisms. Never assume recovery finishes via **raw file copies** or importing a user CSV.
 
-### Bước 5 — Khôi phục trong môi trường đủ kiểm soát
+### Step 5 — Restore Inside a Controlled Environment
 
-Nên thử trên **môi trường cô lập hoặc recovery staging** khi có thể. Đảm bảo DNS, time synchronization, PKI/trust, network, service dependencies và quyền phục hồi được quản lý chặt. Không cho tài khoản vừa restore truy cập Internet hoặc production API ngoài dự kiến trước khi hoàn tất đánh giá quyền.
+Test in an **isolated or recovery staging environment** whenever possible. Ensure DNS, time sync, PKI/trusts, networking, service dependencies, and recovery privileges are tightly governed. Never let freshly restored accounts reach the Internet or production APIs prematurely before access review completes.
 
-### Bước 6 — Kiểm tra và đồng bộ lại trạng thái IAM
+### Step 6 — Verify and Re-Synchronize IAM State
 
-Sau restore kỹ thuật, IAM phải đối chiếu account, group, role với **HRIS/IGA hiện hành**. Những thay đổi phát sinh sau thời điểm backup cần được phân tích và áp lại an toàn; account đã Leaver hoặc quyền đã bị thu hồi **không được tự mở lại**.
+After technical restoration, IAM must reconcile accounts, groups, and roles against **current HRIS/IGA**. Changes occurring after the backup timestamp must be analyzed and safely re-applied; Leaver accounts and revoked permissions **must never automatically reopen**.
 
-### Bước 7 — Kích hoạt dịch vụ từng bước
+### Step 7 — Re-Enable Services Gradually
 
-Chỉ mở traffic hoặc kết nối federation/SCIM trở lại sau khi có bằng chứng: directory đúng cấu trúc, authentication hoạt động, các quyền nhạy cảm đã được soát, connector không gây drift và bảo vệ backup/credential còn nguyên vẹn.
+Reopen traffic or federation/SCIM links only after evidence confirms: directory structure is sound, authentication works, sensitive privileges are reviewed, connectors cause no drift, and backup/credential protections hold intact.
 
-## 13. Khôi phục AD DS: thứ tự và các điểm kiểm soát
+## 13. AD DS Recovery: Ordering and Control Points
 
-**AD DS restore** phải dựa vào runbook cho version Windows Server, cấu trúc forest/domain, cơ chế replication và nguyên nhân sự cố. Trong sự cố diện rộng, tham khảo quy trình **forest recovery** do nhà cung cấp hướng dẫn; không thử lệnh ngẫu nhiên trực tiếp trên DC production.
+**AD DS restore** must follow runbooks tailored to the Windows Server version, forest/domain layout, replication model, and incident cause. For widespread outages, follow vendor **forest recovery** guidance; never run ad-hoc commands directly on production DCs.
 
-### Trước restore
+### Before Restore
 
-1. Kiểm tính hợp lệ của bản **System State** hoặc backup directory-aware: thời điểm, tính đầy đủ, thành phần, catalog và khả năng giải mã.
-2. Xác minh **domain/forest/DC** nguồn, version, backup age và điều kiện supported restore.
-3. Biết domain nào còn replica khỏe, replica nào nhiễm lỗi, và cách cô lập để tránh đồng bộ sai.
-4. Chuẩn bị credential/khóa recovery và quy trình **Directory Services Restore Mode (DSRM)** khi phương pháp khôi phục cần; không để mật khẩu DSRM trong tài liệu công khai.
-5. Xác định tình trạng **DNS, SYSVOL/GPO, SYSVOL replication, FSMO roles, trust và certificate services**.
-6. Nếu có dấu hiệu compromise, đánh giá cần rotate **krbtgt**, mật khẩu tài khoản đặc quyền, service account credentials và trust secrets theo quy trình ứng cứu chuyên biệt.
+1. Validate the **System State** or directory-aware backup: timestamp, completeness, components, catalog, and decryption.
+2. Verify source **domain/forest/DC**, version, backup age, and supported restore prerequisites.
+3. Know which domains have healthy replicas, which are compromised, and how to isolate to avoid bad sync.
+4. Prepare recovery credentials/keys and **Directory Services Restore Mode (DSRM)** procedures when required; never leave DSRM passwords in public docs.
+5. Check **DNS, SYSVOL/GPO, SYSVOL replication, FSMO roles, trusts, and certificate services**.
+6. If compromise is suspected, assess rotating **`krbtgt`**, privileged passwords, service account credentials, and trust secrets under specialized IR procedures.
 
-### Trong và sau restore
+### During and After Restore
 
-| Thành phần kiểm tra | Mục tiêu |
+| Check area | Objective |
 | --- | --- |
-| **AD database integrity** | Dữ liệu directory được khôi phục không hỏng và dịch vụ khởi tạo đúng. |
-| **DNS/DC discovery** | Client và dịch vụ tìm được domain controllers đúng, bản ghi quan trọng hợp lệ. |
-| **Replication health** | Các DC có trạng thái nhất quán, không rollback hoặc replication error tồn dư. |
-| **SYSVOL/GPO** | Policy và script thực tế đúng version mong muốn, không phát lại cấu hình độc hại. |
-| **Kerberos/authentication** | Đăng nhập thử với account được phép thành công; account đã disable bị từ chối. |
-| **SID/object links** | Group membership, ACL, mapping ứng dụng còn liên kết đúng subject. |
-| **High privilege** | Domain Admins, Enterprise Admins, delegated ACL, service accounts được rà soát. |
-| **Time/PKI/trust** | Đồng hồ, chứng chỉ và quan hệ tin cậy phù hợp để hoạt động an toàn. |
+| **AD database integrity** | Restored directory data is uncorrupted and services start cleanly. |
+| **DNS/DC discovery** | Clients and services locate the right DCs with valid key records. |
+| **Replication health** | DCs hold consistent state with no rollbacks or lingering replication errors. |
+| **SYSVOL/GPO** | Policies and scripts match desired versions without replaying malicious configs. |
+| **Kerberos/authentication** | Test logins pass for allowed accounts; disabled accounts are rejected. |
+| **SID/object links** | Group memberships, ACLs, and app mappings still resolve to the right subjects. |
+| **High privilege** | Domain Admins, Enterprise Admins, delegated ACLs, and service accounts are reviewed. |
+| **Time/PKI/trusts** | Clocks, certificates, and trusts are valid for secure operation. |
 
-**Không dùng một lần đăng nhập thành công của admin để kết luận recovery hoàn tất.** Thử cả user thông thường, service principal được phép, account disabled và các chính sách deny quan trọng. Nếu một số ứng dụng cần làm mới session/token, phải xử lý riêng thay vì tin AD đã phục hồi thì mọi SP tự đồng bộ.
+**Never treat one successful admin login as complete recovery.** Test normal users, allowed service principals, disabled accounts, and critical deny policies. If applications require session/token refreshes, handle them explicitly rather than trusting AD recovery to auto-sync every SP.
 
-### Khi restore một đối tượng
+### Restoring a Single Object
 
-Khôi phục một group không nhất thiết khôi phục chính xác **membership, ACL hoặc trạng thái nghiệp vụ hiện tại**. Ví dụ, backup chứa nhóm Sales với một thành viên đã chuyển sang Finance; sau restore phải tái tính membership từ **desired state**, không chỉ “giữ nguyên dữ liệu backup”.
+Restoring a group does not necessarily restore **current memberships, ACLs, or business state**. For example, a backup holds a Sales group with a member who later moved to Finance; post-restore, recalculate membership from **desired state** rather than blindly "keeping backup data."
 
-Nếu dùng AD Recycle Bin, cần biết tính năng đã được bật từ trước và giới hạn retention/thuộc tính theo trạng thái hệ thống. Nếu dùng authoritative restore, phải có phương án kiểm soát replication và xác minh quan hệ liên kết đúng sau khi các DC đồng bộ.
+If using AD Recycle Bin, verify it was enabled beforehand and check retention/attribute limits. If using authoritative restore, control replication and verify linked relationships accurately after DCs converge.
 
-## 14. Khôi phục LDAP/OpenLDAP: tính nhất quán dữ liệu và topology
+## 14. LDAP/OpenLDAP Recovery: Data Consistency and Topology
 
-Khôi phục LDAP từ LDIF hoặc snapshot backend phải xét:
+Restoring LDAP from LDIF or backend snapshots must address:
 
-- **Schema:** các objectClass và attributeType có sẵn và tương thích trước khi nhập.
-- **Config/ACL:** quyền đọc/ghi, password policies, overlays, module, indexes và TLS.
-- **Backend storage:** định dạng database, permissions, quyền sở hữu thư mục và công cụ restore được hỗ trợ.
-- **Replication:** provider/consumer, contextCSN, serverID hoặc thông tin tương đương theo mô hình; không tự kết nối replica cũ vào mạng khi chưa kiểm.
-- **Credential/keys:** secret của bind account, certificate private key, keys/peppers ngoài LDIF cần khôi phục bằng cơ chế riêng.
-- **Application mapping:** DN/suffix, memberOf/member attribute và định danh liên kết ứng dụng phải đúng.
+- **Schema:** matching objectClasses and attributeTypes available before import.
+- **Config/ACLs:** read/write permissions, password policies, overlays, modules, indexes, and TLS.
+- **Backend storage:** database format, filesystem permissions, directory ownership, and supported restore tools.
+- **Replication:** provider/consumer, `contextCSN`, `serverID`, or equivalent model state; never blindly reconnect an old replica to the network unchecked.
+- **Credentials/keys:** bind account secrets, certificate private keys, external keys/peppers omitted from LDIF must be restored separately.
+- **Application mapping:** DN/suffix, `memberOf`/`member` attributes, and app-linking IDs must align.
 
-### Luồng mẫu
+### Sample Flow
 
 ~~~mermaid
 flowchart TD
-    I["Phát hiện lỗi LDAP"] --> S["Cô lập provider/consumer và connector gây lỗi"]
-    S --> B["Chọn backup/LDIF sạch + config/schema phù hợp"]
-    B --> R["Restore bằng quy trình backend được hỗ trợ"]
-    R --> C["Kiểm schema, ACL, TLS, suffix, indexes"]
-    C --> P["Kiểm LDAP bind/search, auth và membership"]
-    P --> J["So desired JML với dữ liệu restore"]
-    J --> D{"Đạt tiêu chí?"}
-    D -->|Không| F["Sửa drift, xác minh lại"]
+    I["Detect LDAP failure"] --> S["Isolate providers/consumers and faulty connectors"]
+    S --> B["Select clean backup/LDIF + matching config/schema"]
+    B --> R["Restore via supported backend procedure"]
+    R --> C["Check schema, ACLs, TLS, suffix, indexes"]
+    C --> P["Test LDAP bind/search, auth, and memberships"]
+    P --> J["Compare desired JML against restored data"]
+    J --> D{"Criteria met?"}
+    D -->|No| F["Remediate drift and re-verify"]
     F --> J
-    D -->|Có| A["Khôi phục replication và ứng dụng từng bước"]
+    D -->|Yes| A["Restore replication and apps step-by-step"]
 ~~~
 
-**Ví dụ kiểm tra logic sau restore:**
+**Illustrative post-restore logical verification:**
 
 ~~~text
 Expected:
@@ -402,53 +402,53 @@ Verify:
   ACL/tenant restrictions on sensitive attributes
 ~~~
 
-Đây là **danh sách kiểm thử minh họa**, không phải kết quả thật. Cần tách **LDAP bind thành công** khỏi **quyền API ở ứng dụng**: nhiều ứng dụng lấy user/group lúc đăng nhập rồi lưu cache, nên sau khôi phục cần kiểm tra cả session, cache và authorization tại ứng dụng.
+This is an **illustrative test checklist**, not real output. Separate **LDAP bind success** from **application API permissions**: many apps cache users/groups at login, so post-recovery checks must include sessions, caches, and application authorization.
 
-## 15. Khôi phục cloud directory và cấu hình liên kết
+## 15. Recovering Cloud Directories and Federated Configurations
 
-Với cloud directory, quy trình phục hồi phụ thuộc **native object restore, soft-delete, API quản trị, backup đối tác hoặc cấu hình phiên bản hóa**. Không thể áp runbook System State của AD DS lên tất cả dịch vụ SaaS.
+For cloud directories, recovery relies on **native object restore, soft-delete, management APIs, partner backups, or versioned configuration**. AD DS System State runbooks cannot be applied across all SaaS services.
 
-Một recovery plan cho cloud identity nên xác định:
+A cloud identity recovery plan should specify:
 
-1. **Khả năng khôi phục từng loại object**: user, group, app registration, service principal, role assignment, policy, device và conditional access.
-2. **Retention và điểm phục hồi** của native recovery; đối tượng đã bị xóa vĩnh viễn có thể không phục hồi được.
-3. **Cấu hình cần tái lập** từ IaC hoặc backup/export đã được kiểm thử.
-4. **Secrets/keys chỉ hiện một lần** cần cấp mới và cập nhật các ứng dụng đích khi không thể restore nguyên secret.
-5. **Admin emergency access** nếu danh tính quản trị thông thường bị khóa; giữ quyền này được kiểm soát/audit.
-6. **Federation trust**: SAML metadata/signing key, OIDC client registration, redirect URI, workload trust và certificate cần được soát sau recovery.
-7. **SCIM connectors**: dừng/resume có kiểm soát, chống duplicate và double-provision.
-8. **Đối soát vòng đời**: nguồn HRIS và IGA approvals quyết định trạng thái account/grant đúng ở thời điểm hiện tại.
+1. **Recoverability per object type**: users, groups, app registrations, service principals, role assignments, policies, devices, and conditional access.
+2. **Native recovery retention and restore points**; permanently purged objects may be unrecoverable.
+3. **Configs to rebuild** from tested IaC or backups/exports.
+4. **One-time secrets/keys** needing regeneration and target app updates when original secrets cannot be restored.
+5. **Admin emergency access** if standard admin identities are locked out; keep strictly controlled and audited.
+6. **Federation trusts**: SAML metadata/signing keys, OIDC client registrations, redirect URIs, workload trusts, and certificates verified post-recovery.
+7. **SCIM connectors**: controlled pause/resume, preventing duplicates and double-provisioning.
+8. **Lifecycle reconciliation**: HRIS and IGA approvals determine current valid account/grant states.
 
-**Cảnh báo về object identifier:** Một user được tạo lại thủ công sau khi mất bản ghi gốc có thể có **ID mới**. Ứng dụng đích đang tham chiếu ID cũ có thể mất mapping; tệ hơn, nếu ghép theo email mà không kiểm nguồn, dữ liệu có thể bị gán sai chủ thể. Phải thiết kế **identity linking** được phê duyệt, lưu old/new references và kiểm quyền trước khi mở truy cập.
+**Warning on object identifiers:** A user recreated manually after losing the original record may get a **new ID**. Target apps referencing the old ID can lose mappings; worse, matching by email without source verification can mis-assign data to the wrong subject. Design approved **identity linking**, preserve old/new references, and verify rights before opening access.
 
-## 16. JML reconciliation sau restore: chặn hồi sinh quyền cũ
+## 16. Post-Restore JML Reconciliation: Preventing Resurrection of Old Access
 
-Đây là bước riêng của IAM, không thể bỏ qua khi backup chứa trạng thái directory **ở thời điểm quá khứ**.
+This step belongs uniquely to IAM and cannot be skipped when a backup holds **past directory state**.
 
-Giả sử:
+Suppose:
 
-- 00:00: Backup được tạo.
-- 09:00: Ngọc chuyển từ Sales sang Finance (**Mover**).
-- 13:00: Hùng nghỉ việc (**Leaver**).
-- 15:00: Connector xóa nhầm một OU.
-- 16:00: Directory được restore từ backup 00:00.
+- 00:00: Backup taken.
+- 09:00: Ngoc transfers from Sales to Finance (**Mover**).
+- 13:00: Hung leaves the company (**Leaver**).
+- 15:00: A connector accidentally deletes an OU.
+- 16:00: Directory is restored from the 00:00 backup.
 
-Trong bản restore, Ngọc có thể vẫn thuộc Sales và Hùng vẫn **ACTIVE**. Nếu mở SSO ngay, hệ thống có nguy cơ trả lại quyền đã không còn hợp lệ.
+In the restored copy, Ngoc may still belong to Sales and Hung remains **ACTIVE**. Reopening SSO immediately risks restoring permissions that are no longer valid.
 
-### Cách đối soát
+### How to Reconcile
 
-| Thao tác | Nguồn có thẩm quyền | Kết quả cần đạt |
+| Action | Authoritative source | Required outcome |
 | --- | --- | --- |
-| Lấy trạng thái nhân sự hiện hành | HRIS/contract registry. | Hùng vẫn là Leaver, Ngọc thuộc Finance. |
-| Lấy approval/desired entitlements | IGA/RBAC/ABAC policy. | Chỉ các role được duyệt còn tồn tại. |
-| Kiểm directory actual state | DC/LDAP/cloud directory đã restore. | Phát hiện account ACTIVE sai, group cũ và ACL dư. |
-| Tính khác biệt | Desired vs actual. | Phân loại **REVOKE / KEEP / GRANT / INVESTIGATE**. |
-| Thu hồi ưu tiên rủi ro | IdP, directory, SCIM/app, credential manager. | Chặn ngay account Leaver và đặc quyền không hợp lệ. |
-| Cấp quyền cần thiết sau khi đã kiểm soát lỗi | IGA/connector. | Mover có quyền mới đúng, không chồng lấn SoD. |
-| Xử lý session/token | IdP, OAuth AS, SP/RS. | Session cũ và token gắn quyền đã bị thu hồi không còn dùng ngoài SLA. |
-| Kiểm chứng cuối đường | Resource Server và ứng dụng đích. | Effective access đúng với ngày hiện tại. |
+| Fetch current workforce status | HRIS/contract registry. | Hung remains Leaver; Ngoc belongs to Finance. |
+| Fetch approvals/desired entitlements | IGA/RBAC/ABAC policies. | Only approved roles survive. |
+| Inspect restored directory actual state | Restored DC/LDAP/cloud directory. | Detect wrongly ACTIVE accounts, old groups, excess ACLs. |
+| Compute differences | Desired vs. actual. | Classify **REVOKE / KEEP / GRANT / INVESTIGATE**. |
+| Risk-prioritized revocation | IdP, directory, SCIM/apps, credential managers. | Immediately block Leaver accounts and invalid privileges. |
+| Grant needed rights post-error containment | IGA/connectors. | Mover gets right new access without SoD overlap. |
+| Handle sessions/tokens | IdP, OAuth AS, SPs/RSs. | Old sessions and tokens carrying revoked rights unusable past SLA. |
+| End-of-path verification | Resource Servers and target apps. | Effective access matches current day. |
 
-Về mặt khái niệm:
+Conceptually:
 
 \[
 \text{RevokeCandidates} = \text{ActualAfterRestore} \setminus \text{DesiredNow}
@@ -458,83 +458,83 @@ Về mặt khái niệm:
 \text{GrantCandidates} = \text{DesiredNow} \setminus \text{ActualAfterRestore}
 \]
 
-Tập quyền thực tế có thể có **nhiều nguồn cấp** (RBAC nhóm, ACL trực tiếp, nested group, ABAC), do đó phép chênh lệch chỉ là khung tư duy. Hành động phải dựa trên **effective permissions** và nguồn có thẩm quyền, không xóa bừa mọi account thuộc một OU.
+Actual permissions can come from **multiple grant sources** (RBAC groups, direct ACLs, nested groups, ABAC), so set difference is a conceptual framework. Actions must rest on **effective permissions** and authoritative sources, rather than blindly deleting every account in an OU.
 
-### Không replay sự kiện tùy tiện
+### Never Replay Events Arbitrarily
 
-Nếu event Mover cũ đến sau event Leaver mới, consumer có thể cấp lại quyền. Vì vậy workflow cần:
+If an old Mover event arrives after a newer Leaver event, consumers could re-grant permissions. Therefore, workflows need:
 
-- **Event ID và revision** để chống trùng/sai thứ tự.
-- **EffectiveAt** với múi giờ được xác định rõ.
-- **Trạng thái hiện hành từ nguồn HRIS**, không chỉ thứ tự message arrival.
-- **Idempotent provisioning/deprovisioning** và mapping đúng target account.
-- Cơ chế **pause/resume connector** cho tới khi desired state được rà soát.
-- Audit các thay đổi đã tái áp và thời điểm xác minh sau recovery.
+- **Event IDs and revisions** to prevent duplicates/out-of-order application.
+- **`EffectiveAt`** with clearly defined timezones.
+- **Current state from HRIS**, not merely message arrival order.
+- **Idempotent provisioning/deprovisioning** and accurate target account mappings.
+- **Pause/resume connector controls** until desired state is reviewed.
+- Audits of re-applied changes and post-recovery verification timestamps.
 
-**Đừng mở lại toàn bộ kết nối SCIM và dynamic group rules ngay sau khi nạp backup** nếu chưa biết chúng sẽ đồng bộ theo hướng nào. Một connector sai có thể tiếp tục xóa hoặc tạo account/role hàng loạt.
+**Never re-enable all SCIM connections and dynamic group rules right after loading a backup** before knowing which direction they will sync. A faulty connector could immediately delete or recreate accounts/roles en masse.
 
-## 17. Session, SSO và token sau khi directory phục hồi
+## 17. Sessions, SSO, and Tokens After Directory Recovery
 
-Khôi phục directory đúng dữ liệu chưa chắc giải quyết **phiên đăng nhập đã được tạo trước hoặc trong sự cố**.
+Restoring accurate directory data does not automatically resolve **login sessions created before or during the incident**.
 
-| Thành phần | Rủi ro sau restore | Hành động cần xác minh |
+| Component | Post-restore risk | Verification action |
 | --- | --- | --- |
-| **IdP session** | Người dùng đã Leaver có session SSO cũ. | Revoke session/disable account theo khả năng IdP; thử login mới bị từ chối. |
-| **SP local session** | SaaS đã tạo cookie cục bộ từ trước. | SLO/session termination nếu hỗ trợ; kiểm API ở SP. |
-| **OAuth refresh token** | Client tiếp tục lấy token mới dù trạng thái user đã đổi. | Revoke grants/refresh tokens; kiểm token endpoint không cấp mới trái policy. |
-| **JWT access token** | Token tự chứa còn hạn được API tin vì signature/exp hợp lệ. | Kiểm quyền hiện hành, denylist/version/introspection hoặc TTL theo yêu cầu. |
-| **Client credentials** | Workload có secret/key dài hạn đã lộ trong backup. | Đánh giá rotate/revoke và kiểm client/grant đang hoạt động. |
-| **Kerberos tickets** | Vé đã cấp trước khi khôi phục có thể còn hiệu lực theo thời hạn và chính sách. | Kết hợp account/credential response, kiểm quyền tài nguyên, và các thủ tục khẩn theo tình huống compromise. |
-| **Cached application roles** | SP giữ nhóm/role cũ trong session hoặc cache. | Xóa cache, buộc re-evaluate authorization, kiểm effective access. |
+| **IdP sessions** | A Leaver user holds an old SSO session. | Revoke sessions/disable account per IdP capability; verify new logins fail. |
+| **SP local sessions** | SaaS already issued a local cookie beforehand. | SLO/session termination if supported; verify APIs at SP. |
+| **OAuth refresh tokens** | Client keeps minting new tokens despite changed user status. | Revoke grants/refresh tokens; confirm token endpoint refuses policy-violating minting. |
+| **JWT access tokens** | Unexpired self-contained tokens trusted by APIs due to valid signature/exp. | Live permission checks, denylist/version/introspection, or TTL per requirements. |
+| **Client credentials** | Workload holds long-lived secret/key exposed in backup. | Evaluate rotate/revoke and inspect active clients/grants. |
+| **Kerberos tickets** | Pre-recovery tickets may stay valid per lifetime and policy. | Combine account/credential response, resource checks, and compromise runbooks. |
+| **Cached application roles** | SP holds old groups/roles in session or cache. | Purge caches, force authorization re-evaluation, verify effective access. |
 
-### Nếu sự cố liên quan credential compromise
+### If the Incident Involves Credential Compromise
 
-Không chỉ restore dữ liệu rồi cho chạy lại. Trong sự cố ảnh hưởng **directory secrets, administrator credentials hoặc khóa ký**, nhóm ứng cứu cần phân tích cần rotate hoặc thu hồi khóa nào. Với AD DS, **krbtgt** là thành phần đặc biệt nhạy cảm đối với Kerberos; kế hoạch reset an toàn sau compromise phải tuân theo hướng dẫn hỗ trợ và kiểm tác động replication/ticket. Không tự xoay các khóa quan trọng theo thao tác tùy hứng.
+Do not simply restore data and resume traffic. In incidents affecting **directory secrets, administrator credentials, or signing keys**, response teams must analyze which keys must rotate or be revoked. In AD DS, **`krbtgt`** is especially sensitive for Kerberos; safe post-compromise resets must follow vendor guidance while checking replication/ticket impact. Never rotate critical keys ad-hoc.
 
-Với OAuth/OIDC hoặc SAML, có thể cần thay **client secret, signing keys, federation trust/certificates** và thu hồi phiên đã cấp khi bị ảnh hưởng. Việc thay khóa một phía không đủ nếu các bên còn tin khóa cũ hoặc token cũ chưa bị chặn.
+For OAuth/OIDC or SAML, compromised **client secrets, signing keys, federation trusts/certificates**, and issued sessions may all require rotation and revocation. Rotating keys on only one side fails if partners still trust old keys or old tokens remain unblocked.
 
-## 18. Kiểm chứng restoration: data, authentication và authorization
+## 18. Verifying Restoration: Data, Authentication, and Authorization
 
-Một buổi **restore drill** đạt yêu cầu cần chứng minh ba lớp:
+A passing **restore drill** must prove three layers:
 
-1. **Data integrity:** directory objects, schema, quan hệ, config và dữ liệu cần thiết có thể khôi phục nhất quán.
-2. **Authentication functionality:** người dùng/dịch vụ hợp lệ xác thực được; account bị disable hoặc credential bị thu hồi bị từ chối.
-3. **Authorization correctness:** group, ACL, role, ABAC và API decisions đúng theo desired state **hiện tại**, không chỉ đúng tại thời điểm backup.
+1. **Data integrity:** directory objects, schemas, relationships, configs, and required data restore consistently.
+2. **Authentication functionality:** valid users/services authenticate; disabled accounts or revoked credentials are denied.
+3. **Authorization correctness:** groups, ACLs, roles, ABAC, and API decisions match **current** desired state, not merely backup-time state.
 
-| Loại test | Ví dụ | Kết quả kỳ vọng |
+| Test type | Example | Expected outcome |
 | --- | --- | --- |
-| Backup catalog/manifest | Có đúng backup point và component mong muốn. | Metadata toàn vẹn, đủ nguồn và giải mã được. |
-| Directory schema/objects | Kiểm OU, user, group, identifier. | Đúng mapping, không tạo trùng. |
-| Search và bind | LDAP bind/search với principal test. | Account hợp lệ làm việc, disabled account bị từ chối. |
-| AD replication/DNS | Kiểm hoạt động giữa DC, SRV records, SYSVOL. | Không lỗi replication/kết nối gây sai login. |
-| Group membership | So nhóm nhạy cảm với desired IGA. | Không có member đã Leaver/Mover ngoài ngoại lệ. |
-| Privileged access | Thử chính sách admin/PAM/vault. | Không tự khôi phục đặc quyền đã bị thu hồi. |
-| IdP/SSO | Login qua OIDC/SAML với account test. | Authentication/assurance đúng, token issuer/audience hợp lệ. |
-| OAuth token lũy kế | Dùng luồng thử đã được phê duyệt với token cũ. | Quyền đã thu hồi bị RS chặn trong SLA. |
-| SCIM/provisioning | Đồng bộ user/group test có kiểm soát. | Không duplicate, không xóa lại object hợp lệ. |
-| Secrets/service identities | Kiểm workload được phép và secret/trust đang dùng. | Dịch vụ hợp lệ hoạt động, credential rủi ro đã xử lý. |
-| Audit trail | Liên kết event HRIS, restore, deprovision. | Có bằng chứng theo mốc thời gian và policy version. |
+| Backup catalog/manifest | Right backup point and expected components exist. | Intact metadata, complete sources, decryptable. |
+| Directory schema/objects | Check OUs, users, groups, identifiers. | Accurate mappings, zero duplicates created. |
+| Search and bind | LDAP bind/search with test principals. | Valid account works; disabled account rejected. |
+| AD replication/DNS | Check DC sync, SRV records, SYSVOL. | No replication/lookup errors breaking logins. |
+| Group memberships | Compare sensitive groups with desired IGA state. | No Leaver/Mover members outside approved exceptions. |
+| Privileged access | Test admin/PAM/vault policies. | Revoked privileges do not resurrect. |
+| IdP/SSO | OIDC/SAML login with test accounts. | Proper auth/assurance; valid token issuer/audience. |
+| Accumulated OAuth tokens | Approved test flow using pre-existing tokens. | Revoked rights blocked by RS within SLA. |
+| SCIM/provisioning | Controlled test user/group sync. | No duplicates; valid objects not deleted. |
+| Secrets/service identities | Check allowed workloads and active secrets/trusts. | Valid services run; at-risk credentials handled. |
+| Audit trail | Link HRIS events, restore, deprovisioning. | Timestamped evidence with policy versions. |
 
-### Negative test phải có positive control
+### Negative Tests Need Positive Controls
 
-Nếu LDAP query thất bại vì DNS hoặc server down, điều đó **không chứng minh** account bị thu hồi đúng chính sách. Cần một **positive control** chứng minh dịch vụ/endpoint đang hoạt động với principal thử hợp lệ, sau đó kiểm hành động bị cấm. Đừng diễn giải HTTP 503 hoặc lỗi mạng như một kết quả authorization deny.
+If an LDAP query fails because DNS or the server is down, that **does not prove** the account was revoked per policy. Include a **positive control** proving the service/endpoint works for a valid test principal, then test the denied action. Never misinterpret HTTP 503 or network errors as authorization denials.
 
-**Kiểm thử phải được cấp phép, an toàn và không phá hoại.** Không dùng tài khoản thật của người nghỉ việc để thử truy cập dữ liệu nhân sự nhạy cảm; hãy dùng test principal/resource hoặc API policy simulator đáng tin khi có thể.
+**Testing must be authorized, safe, and non-destructive.** Never use a real departed employee's account to try reading sensitive HR data; use test principals/resources or reliable policy simulators instead.
 
-## 19. Pseudocode Java: đối soát directory sau khôi phục
+## 19. Java Pseudocode: Post-Recovery Directory Reconciliation
 
-Đây là **mã diễn giải quy trình**, không phải bộ khôi phục AD DS/LDAP hoặc Java API có thể chạy trực tiếp. Các bước restore vật lý phải do runbook và công cụ được nhà cung cấp hỗ trợ thực hiện.
+This is **process-explanatory code**, not a runnable AD DS/LDAP recovery tool or Java API. Physical restore steps must be executed using vendor-supported runbooks and tools.
 
 ~~~java
-// Pseudocode: chạy SAU khi directory restore kỹ thuật hoàn tất,
-// và TRƯỚC khi mở các đường truy cập nhạy cảm theo policy.
+// Pseudocode: runs AFTER technical directory restore finishes,
+// and BEFORE reopening sensitive access paths per policy.
 RecoveryVerificationReport reconcileAfterDirectoryRestore(
         TrustedRecoveryContext recovery) {
 
     recoveryPolicy.requireApprovedIncident(recovery.incidentId());
     recoveryPolicy.requireTrustedBackupManifest(recovery.backupRef());
 
-    // Dữ liệu hiện hành của HRIS/IGA không lấy từ backup directory đã cũ.
+    // Current HRIS/IGA state never comes from the stale directory backup.
     WorkforceSnapshot workforce = hrRepository.currentTrustedSnapshot();
     DesiredEntitlements desired = igaPolicy.calculateDesiredState(workforce);
 
@@ -542,7 +542,7 @@ RecoveryVerificationReport reconcileAfterDirectoryRestore(
     RecoveryVerificationReport report =
         new RecoveryVerificationReport(recovery.incidentId());
 
-    // Chặn trước các quyền có rủi ro cao và tài khoản đã Leaver.
+    // Block high-risk permissions and Leaver accounts first.
     for (RevocationAction action : accessDiff.revocations(actual, desired)) {
         if (action.isHighRiskOrLeaver()) {
             connector(action.target()).revokeIdempotently(action);
@@ -553,14 +553,14 @@ RecoveryVerificationReport reconcileAfterDirectoryRestore(
         }
     }
 
-    // Chỉ cấp quyền mới sau approval/SoD và mốc hiệu lực đã kiểm.
+    // Grant new rights only after approval/SoD and effective time checks.
     for (GrantAction action : accessDiff.grants(actual, desired)) {
         approvalPolicy.assertCurrentlyAllowed(action);
         sodPolicy.assertNoProhibitedOverlap(action);
         connector(action.target()).grantIdempotently(action);
     }
 
-    // Bao gồm accounts tại SP, phiên, token và các quyền nằm ngoài directory.
+    // Cover SP accounts, sessions, tokens, and out-of-directory permissions.
     report.merge(connectedAppsReconciler.verifyTargets(desired));
     report.merge(sessionAndTokenVerifier.verifyLifecycleRestrictions(workforce));
     report.merge(serviceIdentityVerifier.verifyOwnersAndTrust(workforce));
@@ -576,199 +576,199 @@ RecoveryVerificationReport reconcileAfterDirectoryRestore(
 }
 ~~~
 
-Điều kiện để triển khai thực:
+Conditions for real deployment:
 
-- **Không đọc từ bản restore như nguồn HR truth** khi đánh giá nhân viên còn active.
-- **Không cấp quyền mới trước khi gỡ các quyền xung đột** nếu có Separation of Duties.
-- **Idempotency và revision** giúp retry không tạo trùng user/group hoặc hồi sinh quyền cũ.
-- **Readback tại đích** mới chứng minh việc gỡ/khôi phục đã áp; HTTP 200 chỉ là bước trung gian.
-- **Coverage gap không được coi là PASS**: SP không có API kiểm tra quyền phải có phương án chứng minh thay thế và owner xử lý.
-- **Log không chứa credential/secret**, kể cả khi backup đang được xử lý bởi môi trường recovery.
+- **Never read the restored copy as HR truth** when evaluating active employees.
+- **Never grant new permissions before removing conflicting ones** under Separation of Duties.
+- **Idempotency and revisions** ensure retries neither duplicate users/groups nor resurrect old access.
+- **Target readback** proves removals/restores took effect; HTTP 200 is only an intermediate step.
+- **Coverage gaps are never `PASS`**: SPs lacking readback APIs need alternate proof mechanisms and assigned owners.
+- **Logs contain zero credentials/secrets**, even when backups are processed in recovery environments.
 
-## 20. Tình huống thực hành: xóa nhầm OU rồi phục hồi
+## 20. Practical Scenario: Accidental OU Deletion and Recovery
 
-### Bối cảnh
+### Context
 
-Công ty có AD DS phục vụ workstation sign-in và nhóm IAM, IdP làm SSO, SCIM connector đồng bộ user/group sang một ứng dụng CRM. Sáng thứ Hai, connector cấu hình sai xóa nhầm các đối tượng trong một OU. Tối Chủ nhật đã có System State backup hoàn chỉnh và một bản copy immutable đã được kiểm tra gần đây.
+A company runs AD DS for workstation sign-ins and IAM groups, an IdP for SSO, and a SCIM connector syncing users/groups to a CRM app. On Monday morning, a misconfigured connector deletes objects inside an OU. Sunday night had a complete System State backup and a recently tested immutable copy.
 
-Trong khoảng từ backup đến sự cố:
+Between backup and incident:
 
-- **Linh (Joiner)** được kích hoạt tài khoản hợp lệ.
-- **An (Mover)** từ Sales chuyển sang Finance và không còn được xuất dữ liệu CRM.
-- **Bình (Leaver)** đã nghỉ và bị disable trước khi OU bị xóa.
+- **Linh (Joiner)** had their account validly activated.
+- **An (Mover)** moved from Sales to Finance and must no longer export CRM data.
+- **Binh (Leaver)** departed and was disabled before the OU deletion.
 
-### Bước 1 — Khoanh vùng
+### Step 1 — Contain
 
-IAM cô lập connector lỗi theo kế hoạch, thu thập event IDs và xác định object đã bị xóa nhầm. Đội AD xem khả năng phục hồi đối tượng từ **AD Recycle Bin** nếu có và phù hợp; chỉ chuyển sang phương án restore rộng hơn khi cần. Mục tiêu là **không rollback toàn bộ forest** nếu một thao tác object-level đáp ứng yêu cầu và ít rủi ro hơn.
+IAM isolates the faulty connector per plan, gathers event IDs, and identifies mistakenly deleted objects. The AD team checks object recovery from **AD Recycle Bin** if enabled and suitable; only escalating to broader restore if needed. The goal is **avoiding a full forest rollback** when a lower-risk object-level recovery suffices.
 
-### Bước 2 — Chọn bản và cơ chế restore
+### Step 2 — Select Backup and Restore Method
 
-Nhóm recovery xác minh manifest và độ tin cậy của bản sao. Họ đối chiếu backup time, replication health, dữ liệu cần khôi phục và phương pháp được vendor hỗ trợ. Nếu phải dùng backup cũ, họ ghi rõ sự kiện JML sau mốc backup cần tái áp.
+The recovery team verifies manifests and copy trustworthiness. They align backup time, replication health, required objects, and vendor-supported methods. If an older backup is needed, they catalog all post-backup JML events to re-apply.
 
-### Bước 3 — Phục hồi trong môi trường kiểm soát
+### Step 3 — Restore in a Controlled Environment
 
-Đội directory thực hiện quy trình phù hợp, kiểm dữ liệu và replica trước khi mở lại luồng đồng bộ. Connector nguy hiểm vẫn tạm dừng để tránh xóa lần hai. Logs/backup evidence được bảo vệ khỏi sửa hoặc thất lạc.
+The directory team executes the proper workflow, verifying data and replicas before reopening sync streams. The risky connector stays paused to avoid a second deletion. Logs and backup evidence are protected from tampering or loss.
 
-### Bước 4 — Reconcile sự kiện JML
+### Step 4 — Reconcile JML Events
 
-| Nhân sự | Trạng thái trong backup tối Chủ nhật | Trạng thái hiện hành | Hành động bắt buộc |
+| Person | State in Sunday night backup | Current state | Mandatory action |
 | --- | --- | --- | --- |
-| Linh | Chưa có hoặc chưa active. | **Joiner đã được duyệt.** | Tạo/link account đúng ID, cấp quyền cơ sở khi đủ điều kiện. |
-| An | Vẫn thuộc Sales. | **Mover sang Finance.** | Gỡ quyền Sales, cấp Finance đúng phê duyệt; xử lý phiên/role CRM. |
-| Bình | Có thể vẫn active. | **Leaver.** | Disable, revoke session/token, deprovision app và kiểm mọi đường truy cập. |
+| Linh | Missing or inactive. | **Approved Joiner.** | Create/link account with exact ID; grant baseline rights when eligible. |
+| An | Still in Sales. | **Mover to Finance.** | Remove Sales rights, grant approved Finance rights; handle CRM sessions/roles. |
+| Binh | Possibly still active. | **Leaver.** | Disable, revoke sessions/tokens, deprovision apps, check all access paths. |
 
-**Phục hồi dữ liệu directory xong nhưng chưa áp ba thay đổi này thì hệ thống chưa an toàn để mở lại quyền nghiệp vụ.**
+**Restoring directory data without applying these three adjustments leaves the system unsafe to reopen business access.**
 
-### Bước 5 — Kiểm cuối đường
+### Step 5 — End-of-Path Verification
 
-Test account hợp lệ đăng nhập SSO được; account Leaver bị từ chối; An không còn được CRM cho xuất dữ liệu; Linh nhận đúng nhóm đã được duyệt. Đội IAM kiểm các nhóm admin, ACL trực tiếp, app-local permissions, SCIM mappings, service accounts và token còn hạn theo scope recovery plan.
+Valid test accounts succeed at SSO login; the Leaver account is denied; An cannot export CRM data; Linh holds exact approved groups. IAM inspects admin groups, direct ACLs, app-local permissions, SCIM mappings, service accounts, and unexpired tokens per recovery plan scope.
 
-### Bước 6 — Đóng incident và cải tiến
+### Step 6 — Close Incident and Improve
 
-Lưu bản đồ trước/sau, thời điểm restore, kết quả readback, RPO/RTO thực tế và lỗi connector. Sửa cấu hình connector và triển khai test/canary/approval để ngăn xóa hàng loạt lần sau. Chỉ đóng hồ sơ khi **mọi target bắt buộc VERIFIED** hoặc có ngoại lệ đã được phê duyệt, có owner và thời hạn xử lý.
+Archive before/after maps, restore timestamps, readback results, actual RPO/RTO, and connector root causes. Fix connector configuration and deploy tests/canaries/approvals to prevent future bulk deletions. Close the ticket only when **all mandatory targets are `VERIFIED`** or have approved exceptions with owners and deadlines.
 
-## 21. Ma trận kiểm thử directory backup và recovery
+## 21. Directory Backup and Recovery Test Matrix
 
-| ID | Tình huống kiểm thử | Kết quả kỳ vọng |
+| ID | Test scenario | Expected outcome |
 | --- | --- | --- |
-| D01 | Sao lưu khi directory có lưu lượng ghi bình thường. | Backup hoàn tất theo phương pháp consistency được hỗ trợ và manifest đầy đủ. |
-| D02 | Replica đều khỏe nhưng một admin xóa nhầm group. | Replication không bị coi là backup; có điểm phục hồi hoặc undelete phù hợp. |
-| D03 | File backup tồn tại nhưng khóa giải mã đã mất. | Restore drill FAIL; kích hoạt xử lý key recovery. |
-| D04 | Backup chứa credential nhạy cảm, user thường truy cập vault. | Bị từ chối; chỉ actor được phê duyệt có quyền đọc/giải mã. |
-| D05 | Tài khoản Domain Admin bị chiếm cố xóa backup immutable. | Bị chặn theo ranh giới và policy đã thiết kế; tạo alert. |
-| D06 | Khôi phục DC từ snapshot không được hỗ trợ. | Runbook từ chối phương pháp không bảo đảm consistency/replication. |
-| D07 | Backup AD không có SYSVOL/GPO phụ thuộc cần thiết. | Không đánh dấu đủ phạm vi restore; bổ sung kế hoạch backup. |
-| D08 | OpenLDAP LDIF có data nhưng thiếu schema/config. | Báo missing dependency; không kết luận phục hồi đầy đủ. |
-| D09 | Cloud export có Users nhưng thiếu app registrations hoặc secrets. | Ghi rõ coverage gap và phương án tái tạo theo hỗ trợ vendor. |
-| D10 | Restore xong nhưng user Leaver trong backup còn ACTIVE. | Đánh dấu chưa an toàn, disable/revoke theo HRIS hiện hành. |
-| D11 | Mover còn nhóm cũ từ thời điểm backup. | Thu hồi quyền cũ, kiểm SoD và effective access. |
-| D12 | Joiner hợp lệ xuất hiện sau backup. | Tạo/link theo nguồn có thẩm quyền, không gộp nhầm theo email. |
-| D13 | SCIM connector chạy lại event cũ sau recovery. | Chặn stale/duplicate bằng revision và desired state. |
-| D14 | IdP disable đã PASS nhưng CRM session cũ còn gọi API được. | Deprovision chưa VERIFIED; xử lý session/RS theo SLA. |
-| D15 | OAuth JWT còn hạn và chứa role cũ. | RS không cho phép quyền đã thu hồi theo cơ chế kiến trúc được thiết kế. |
-| D16 | Service account vẫn chạy nhưng owner đã Leaver. | Chuyển owner, gỡ quyền cá nhân và đánh giá secret rotation. |
-| D17 | Đăng nhập thử thất bại vì DNS down. | Không kết luận authorization deny; sửa DNS và thử lại với positive control. |
-| D18 | Một AD replica chứa thay đổi xấu chưa được cô lập. | Chưa rejoin/re-enable replication tùy tiện trước khi xác minh. |
-| D19 | Recovery test làm lộ LDIF vào thư mục chia sẻ. | Test không đạt; xử lý lộ dữ liệu và dọn môi trường thử. |
-| D20 | RTO chỉ đo lúc database restore, bỏ qua SCIM/JML reconciliation. | Báo metric chưa đủ; đo đến mức dịch vụ và quyền vận hành chấp nhận được. |
-| D21 | Backup gần nhất có dấu hiệu attacker thêm tài khoản đặc quyền. | Không chọn mặc định; đánh giá last known good và điều tra. |
-| D22 | Một ứng dụng legacy không hỗ trợ readback quyền. | Ghi blocker/coverage gap, yêu cầu owner xác minh thay thế. |
-| D23 | Restore thành công trong lab, nhưng không có lần test gần đây trên version hiện tại. | Không suy tự động production readiness; lập thử nghiệm tương thích. |
-| D24 | Hết retention hợp lệ, backup chứa dữ liệu danh tính nhạy cảm. | Xóa theo cơ chế/policy đã được phê duyệt, giữ bằng chứng cần thiết. |
+| D01 | Back up directory under normal write traffic. | Backup finishes using supported consistency method with complete manifest. |
+| D02 | Replicas are healthy, yet an admin deletes the wrong group. | Replication is not treated as backup; clean restore point or undelete exists. |
+| D03 | Backup file exists, yet decryption key is lost. | Restore drill FAILS; triggers key recovery procedure. |
+| D04 | Backup contains sensitive credentials; ordinary user accesses vault. | Denied; only approved actors have read/decryption rights. |
+| D05 | Compromised Domain Admin tries to delete immutable backup. | Blocked by designed boundaries and policies; triggers alert. |
+| D06 | Restore DC from an unsupported snapshot. | Runbook rejects methods not guaranteeing consistency/replication safety. |
+| D07 | AD backup lacks required dependent SYSVOL/GPO. | Do not mark restore scope complete; fix backup plan. |
+| D08 | OpenLDAP LDIF has data yet lacks schema/config. | Report missing dependencies; do not declare full recovery. |
+| D09 | Cloud export has Users yet lacks app registrations or secrets. | Record coverage gap and vendor-supported rebuild plan. |
+| D10 | Restore finishes, yet a Leaver user in the backup stays ACTIVE. | Flag unsafe, disable/revoke per current HRIS. |
+| D11 | Mover retains old groups from backup timestamp. | Revoke old rights, verify SoD and effective access. |
+| D12 | Valid Joiner appeared after backup. | Create/link via authoritative source; never merge by email alone. |
+| D13 | SCIM connector replays old events post-recovery. | Block stale/duplicate events using revisions and desired state. |
+| D14 | IdP disable PASSED, yet old CRM session still calls APIs. | Deprovisioning not `VERIFIED`; handle sessions/RS within SLA. |
+| D15 | OAuth JWT remains unexpired carrying old roles. | RS rejects revoked permissions per designed architecture. |
+| D16 | Service account still runs while owner is a Leaver. | Transfer owner, strip personal access, evaluate secret rotation. |
+| D17 | Test login fails because DNS is down. | Do not conclude authorization deny; fix DNS and re-test with positive control. |
+| D18 | An AD replica holds bad changes and hasn't been isolated. | Never rejoin/re-enable replication arbitrarily before verifying. |
+| D19 | Recovery test leaks LDIF onto a shared folder. | Test fails; treat as data exposure and clean test environment. |
+| D20 | RTO measured only to database restore, skipping SCIM/JML reconciliation. | Report incomplete metric; measure until services and access operate safely. |
+| D21 | Latest backup shows signs attacker added privileged accounts. | Do not select by default; evaluate last known good and investigate. |
+| D22 | Legacy app lacks permission readback API. | Record blocker/coverage gap; require owner alternate verification. |
+| D23 | Restore succeeded in lab, yet not tested recently on current version. | Never assume production readiness; schedule compatibility drill. |
+| D24 | Valid retention expires on backup holding sensitive identity data. | Purge via approved policy/mechanism while retaining required evidence. |
 
-### Xác minh “khôi phục được” bằng kết quả thực tế
+### Proving "Recoverable" Through Real Outcomes
 
-Mỗi bài kiểm thử cần gắn với **backup ID, thời điểm, version, target, evidence và actor**. Không tính job backup đã hoàn tất như một lần restore test thành công. Để đo khả năng phục hồi thật, cần có định kỳ **tabletop exercise**, **restore drill trong lab** và khi phù hợp, các thử nghiệm cutover được tổ chức chấp thuận.
+Every test case must record **backup ID, timestamp, version, target, evidence, and actor**. Never count a completed backup job as a successful restore test. To measure real recoverability, conduct periodic **tabletop exercises**, **lab restore drills**, and, where appropriate, organization-approved cutover tests.
 
-## 22. Audit, vận hành và chỉ số theo dõi
+## 22. Auditing, Operations, and Tracking Metrics
 
-Một hồ sơ audit có ích cho directory backup cần nối được **cấu hình backup → bản sao → lần thử restore → kết quả JML reconciliation**.
+A useful audit record for directory backups connects **backup configuration → backup copy → restore drill → JML reconciliation outcome**.
 
-| Nhóm bằng chứng | Metadata cần lưu | Câu hỏi kiểm toán |
+| Evidence group | Metadata to retain | Audit question |
 | --- | --- | --- |
-| Backup policy | Policy version, owner, target, RPO/RTO, retention. | Ai chịu trách nhiệm và mục tiêu là gì? |
-| Backup execution | Job ID, timestamp, component, backup point, status, manifest. | Đã tạo bản sao vào lúc nào, từ nguồn nào? |
-| Storage security | Vault reference, encryption/key ref, immutability, access log. | Ai có thể đọc/xóa/restore backup? |
-| Restore rehearsal | Lab environment, software version, method, duration, test cases. | Bản backup có thể dùng để khôi phục không? |
-| Incident recovery | Incident ID, approval, last known good, timeline, actual RPO/RTO. | Tại sao chọn bản/method đó? |
-| Data integrity | Directory objects, schema, replication, GPO/DNS check. | Dữ liệu/điều kiện vận hành có đúng không? |
-| JML reconciliation | HRIS revision, group/role before/after, readback, exceptions. | Tài khoản Leaver và quyền Mover có bị hồi sinh không? |
-| Session/token checks | IdP/SP session refs, result, API access check. | Quyền cũ còn dùng được sau restore không? |
-| Change management | Certificate rotation, connector restart, trusted changes. | Khi nào hệ thống được phép kết nối lại production? |
+| Backup policy | Policy version, owner, targets, RPO/RTO, retention. | Who is accountable and what are the targets? |
+| Backup execution | Job ID, timestamp, components, backup point, status, manifest. | When was the copy taken and from which source? |
+| Storage security | Vault ref, encryption/key ref, immutability, access logs. | Who can read/delete/restore backups? |
+| Restore rehearsal | Lab environment, software versions, method, duration, test cases. | Can this backup actually restore? |
+| Incident recovery | Incident ID, approvals, last known good, timeline, actual RPO/RTO. | Why were that backup and method chosen? |
+| Data integrity | Directory objects, schema, replication, GPO/DNS checks. | Are data and operating conditions sound? |
+| JML reconciliation | HRIS revision, before/after groups/roles, readback, exceptions. | Were Leaver accounts or Mover privileges resurrected? |
+| Session/token checks | IdP/SP session refs, outcomes, API access tests. | Can old permissions still be used post-restore? |
+| Change management | Certificate rotations, connector restarts, trusted edits. | When was the system authorized to reconnect to production? |
 
-Các KPI:
+KPIs:
 
-- **Backup success rate:** tỷ lệ job tạo được artifact đúng policy.
-- **Restore verification success rate:** tỷ lệ bản sao qua được kiểm tra phục hồi thực tế.
-- **RPO/RTO achieved:** so sánh mục tiêu với kết quả đo theo từng loại sự cố.
-- **Age of last verified restore:** thời gian từ lần diễn tập thành công gần nhất.
-- **Immutable/offsite coverage:** tỷ lệ dữ liệu/phạm vi directory có bản sao được bảo vệ độc lập.
-- **Backup credential exposure:** sự kiện truy cập/giải mã/tải backup bất thường.
-- **Post-restore entitlement drift:** số quyền khác desired state sau phục hồi.
-- **Residual access after recovery:** số account/role/session trái chính sách còn sử dụng được.
-- **JML reconciliation latency:** thời gian đưa mọi thay đổi JML hợp lệ về trạng thái đúng sau restore.
-- **Coverage gaps:** hệ thống/thuộc tính/chứng chỉ không thể phục hồi hoặc kiểm chứng bằng giải pháp hiện có.
+- **Backup success rate:** percentage of jobs producing policy-compliant artifacts.
+- **Restore verification success rate:** percentage of copies passing practical recovery checks.
+- **RPO/RTO achieved:** targets vs. measured outcomes per incident category.
+- **Age of last verified restore:** time elapsed since last successful drill.
+- **Immutable/offsite coverage:** proportion of directory data/scope with independently protected copies.
+- **Backup credential exposure:** anomalous backup access/decryption/download events.
+- **Post-restore entitlement drift:** count of permissions diverging from desired state after recovery.
+- **Residual access after recovery:** count of policy-violating accounts/roles/sessions still usable.
+- **JML reconciliation latency:** time to bring all valid JML updates back to accurate state post-restore.
+- **Coverage gaps:** systems/attributes/certificates unrecoverable or unverifiable with current tooling.
 
-**Không tối ưu KPI bằng cách chỉ đếm bản backup.** Có nhiều bản sao nhưng không giải mã được, không khôi phục được DNS/Kerberos hoặc làm sống lại quyền Leaver vẫn là một chiến lược thất bại.
+**Do not optimize KPIs merely by counting backups.** Having many copies you cannot decrypt, that fail to restore DNS/Kerberos, or that resurrect Leaver access is still a failed strategy.
 
-## 23. Sai lầm phổ biến và cách khắc phục
+## 23. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Hướng khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi nhiều DC/replica là đã có backup. | Xóa sai hoặc ransomware lan rộng, không có điểm phục hồi sạch. | Backup độc lập, kiểm restore định kỳ. |
-| Copy raw database đang ghi rồi coi là nhất quán. | Restore lỗi/corrupt. | Phương pháp application-consistent được vendor hỗ trợ. |
-| Coi VM snapshot là chiến lược AD restore chung. | Rủi ro replication inconsistency/rollback. | AD-aware backup và runbook được hỗ trợ. |
-| Chỉ lưu LDIF user/group, bỏ schema/ACL/TLS. | Directory hoạt động sai hoặc không thể tái lập. | Backup cấu hình, khóa, phụ thuộc và test restore. |
-| Không tách backup admin khỏi quyền production. | Attacker chiếm domain rồi xóa cả backup. | Ranh giới riêng, least privilege, immutability. |
-| Backup mã hóa nhưng không thử khôi phục khóa. | Không giải mã được khi thảm họa. | Escrow và test key recovery có phê duyệt. |
-| Restore snapshot cũ rồi mở ngay SSO. | Hồi sinh tài khoản nghỉ việc và role cũ. | JML reconciliation và chặn quyền rủi ro trước cutover. |
-| Chỉ nhìn user count để kết luận đúng. | Group/ACL, ID, policy, trust bị lệch. | Kiểm schema, object mapping, effective permissions. |
-| Khôi phục account bằng email trùng. | Liên kết nhầm identity hoặc cấp dữ liệu sai người. | Stable ID/mapping và kiểm nguồn có thẩm quyền. |
-| Mở SCIM connector ngay sau restore. | Đồng bộ lại thay đổi sai/xóa hàng loạt. | Pause, kiểm event revision, canary và resume kiểm soát. |
-| Quên phiên/token đang lưu hành. | Access cũ vẫn được API/SaaS chấp nhận. | Revoke/reauthorize tại IdP, SP và RS. |
-| Lộ NTDS/LDIF backup vào ticket/log. | Phơi bày dữ liệu credential và thông tin cá nhân. | Secret handling, mã hóa, audit access, incident response. |
-| Chỉ thử restore trên một version từ nhiều năm trước. | Runbook không còn tương thích hạ tầng hiện tại. | Diễn tập định kỳ sau upgrade/topology change. |
-| Chỉ đo thời gian restore database. | RTO không bao gồm DNS, login, connector và IAM policy. | Đo service readiness và effective-access verification. |
+| Treating multiple DCs/replicas as having backup. | Bad deletions or ransomware spread with no clean restore point. | Independent backups and periodic restore drills. |
+| Copying raw live databases and assuming consistency. | Corrupt/broken restores. | Vendor-supported application-consistent methods. |
+| Treating VM snapshots as a universal AD restore strategy. | Replication inconsistency/rollback risks. | AD-aware backups and supported runbooks. |
+| Saving only user/group LDIFs, omitting schema/ACLs/TLS. | Restored directory fails or cannot rebuild. | Back up configs, keys, dependencies, and test restores. |
+| Not separating backup admins from production privileges. | Attacker compromises domain and deletes backups too. | Separate boundaries, least privilege, immutability. |
+| Encrypting backups without testing key recovery. | Unable to decrypt in disaster. | Approved key escrow and recovery tests. |
+| Restoring an old snapshot and immediately opening SSO. | Resurrects departed accounts and old roles. | JML reconciliation and block risky rights before cutover. |
+| Checking only user count to judge accuracy. | Groups/ACLs, IDs, policies, trusts remain broken. | Verify schemas, object mappings, effective permissions. |
+| Recreating accounts by matching email. | Mis-linked identities or exposing data to wrong person. | Stable IDs/mappings and authoritative source verification. |
+| Resuming SCIM connectors immediately after restore. | Re-syncs bad edits/mass deletions. | Pause, inspect event revisions, canary, controlled resume. |
+| Forgetting circulating sessions/tokens. | Old access still accepted by APIs/SaaS. | Revoke/reauthorize at IdP, SPs, and RSs. |
+| Exposing NTDS/LDIF backups in tickets/logs. | Exposes credentials and personal data. | Secret handling, encryption, access audits, incident response. |
+| Only testing restores on a years-old version. | Runbooks incompatible with current infrastructure. | Rehearse periodically after upgrades/topology changes. |
+| Measuring RTO only until database restore finishes. | RTO ignores DNS, logins, connectors, and IAM policies. | Measure service readiness and effective-access verification. |
 
-## 24. Checklist trước khi đánh dấu Directory recovery hoàn tất
+## 24. Pre-Completion Checklist for Directory Recovery
 
-1. **Backup tin cậy:** đúng nguồn, đúng phạm vi, còn hợp lệ, không có chỉ báo bị chỉnh sửa và giải mã được.
-2. **Phương pháp được hỗ trợ:** restore tương thích AD DS/LDAP/cloud directory, version và topology.
-3. **Dữ liệu đầy đủ:** user, group, schema, ACL, policy và các thành phần phụ thuộc đã được kiểm.
-4. **Hạ tầng hoạt động:** DNS, replication, clock, SYSVOL/GPO, TLS/PKI và IdP dependency đúng trạng thái.
-5. **Danh tính ổn định:** mapping ObjectGUID/SID/subjectID/app IDs không sai người hoặc trùng.
-6. **Nguồn JML hiện hành:** HRIS, IGA approvals, event revision được dùng để tính desired state.
-7. **Leaver bị chặn:** account, phiên và token không còn cấp quyền trái chính sách.
-8. **Mover không còn quyền cũ:** group, direct grants, ACL và SoD đã được kiểm chứng.
-9. **Joiner đúng thời điểm:** user mới được cấp account/quyền sau approval, không kích hoạt sớm.
-10. **Workload còn owner và bảo đảm:** service account/trust/secret được rà soát, không giữ quyền của nhân viên cũ.
-11. **Ứng dụng đích đã đối soát:** SCIM/provisioning, SaaS và API đúng quyền sau cutover.
-12. **Bằng chứng và SLA:** readback, test, exception, RPO/RTO và sign-off được lưu an toàn.
+1. **Trusted backup:** right source, right scope, still valid, no tampering indicators, decryptable.
+2. **Supported method:** restore compatible with AD DS/LDAP/cloud directory, version, and topology.
+3. **Complete data:** users, groups, schemas, ACLs, policies, and dependencies verified.
+4. **Operational infrastructure:** DNS, replication, clocks, SYSVOL/GPO, TLS/PKI, and IdP dependencies healthy.
+5. **Stable identities:** ObjectGUID/SID/subjectID/app ID mappings have zero mismatches or duplicates.
+6. **Current JML sources:** HRIS, IGA approvals, and event revisions used to compute desired state.
+7. **Leavers blocked:** accounts, sessions, and tokens no longer grant out-of-policy access.
+8. **Movers stripped of old rights:** groups, direct grants, ACLs, and SoD verified.
+9. **Joiners timely:** new users provisioned after approvals without premature activation.
+10. **Workloads owned and secured:** service accounts/trusts/secrets reviewed, holding zero departed staff rights.
+11. **Target apps reconciled:** SCIM/provisioning, SaaS, and APIs hold accurate rights post-cutover.
+12. **Evidence and SLAs:** readback, tests, exceptions, RPO/RTO, and sign-off securely archived.
 
-Nếu một điều kiện bắt buộc chưa đạt, kết quả nên được ghi là **IN_PROGRESS, BLOCKED hoặc EXCEPTION_APPROVED** theo policy; không tự ghi **VERIFIED** chỉ vì directory service đã khởi động lại.
+If any mandatory condition remains unmet, record status as **`IN_PROGRESS`**, **`BLOCKED`**, or **`EXCEPTION_APPROVED`** per policy; never mark **`VERIFIED`** solely because the directory service restarted.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**Câu 1.** Có ba domain controller đang replication khỏe. Có thể bỏ hẳn directory backup không?
+**Question 1.** Three domain controllers are replicating healthily. Can directory backups be skipped?
 
-**Trả lời:** Không. Replication giúp tăng sẵn sàng nhưng có thể nhân bản thay đổi sai, xóa nhầm hoặc cấu hình độc hại. Cần backup có thể khôi phục từ trước sự cố và được bảo vệ độc lập.
+**Answer:** No. Replication improves availability yet also replicates bad edits, accidental deletions, or malicious configs. Protected, independent pre-incident restorable backups are required.
 
-**Câu 2.** Vì sao một LDIF export thành công chưa chắc đủ để dựng lại OpenLDAP?
+**Question 2.** Why might a successful LDIF export still fail to rebuild OpenLDAP?
 
-**Trả lời:** LDIF có thể không chứa toàn bộ configuration, schema, ACL, TLS private key, backend settings, replication state và các phụ thuộc bên ngoài. Phải kiểm phạm vi và restore thực tế.
+**Answer:** LDIF may omit configuration, schemas, ACLs, TLS private keys, backend settings, replication state, and external dependencies. Verify scope and perform real test restores.
 
-**Câu 3.** Khi khôi phục AD DS, có nên mặc định restore toàn forest nếu chỉ một group bị xóa?
+**Question 3.** In AD DS recovery, should you restore the whole forest by default if only one group was deleted?
 
-**Trả lời:** Không. Cần đánh giá native object recovery/Recycle Bin hoặc object-level restore trước, chọn phương án ít rủi ro phù hợp và được hỗ trợ.
+**Answer:** No. Evaluate native object recovery/Recycle Bin or object-level restore first, choosing the lowest-risk supported option.
 
-**Câu 4.** Điều nguy hiểm nhất khi restore bản backup directory từ hôm qua trong lúc có nhân viên nghỉ việc hôm nay là gì?
+**Question 4.** What is the greatest danger of restoring yesterday's directory backup when employees left today?
 
-**Trả lời:** Bản backup có thể chứa account/role cũ ở trạng thái active, khiến quyền đã thu hồi được hồi sinh. Cần đối soát HRIS/IGA hiện hành và chặn effective access trước khi mở lại hệ thống.
+**Answer:** The backup may hold departed accounts/roles as active, resurrecting revoked rights. Reconcile against current HRIS/IGA and block effective access before reopening systems.
 
-**Câu 5.** Vì sao thay khóa/chặn đăng nhập tại IdP sau restore chưa chứng minh mọi quyền API đã bị thu hồi?
+**Question 5.** Why does rotating keys/blocking IdP login post-restore not prove all API access is revoked?
 
-**Trả lời:** Session ở SP, refresh token, JWT access token còn hạn và API key độc lập có thể còn hoạt động. Cần cơ chế revoke/current-state check và kiểm quyền tại Resource Server.
+**Answer:** SP sessions, refresh tokens, unexpired JWT access tokens, and independent API keys may stay usable. Revocation/current-state checks and permission enforcement at Resource Servers are needed.
 
-**Câu 6.** Directory backup mã hóa có còn rủi ro nếu Domain Admin truy cập được backup vault?
+**Question 6.** Do encrypted directory backups still carry risk if Domain Admins can access the backup vault?
 
-**Trả lời:** Có. Nếu cùng tài khoản hoặc quyền bị chiếm có thể tải/xóa bản sao hoặc lấy khóa giải mã, backup không còn độc lập. Cần ranh giới quản trị, least privilege, immutability và bảo vệ khóa.
+**Answer:** Yes. If the same compromised account or privilege can download/delete copies or retrieve decryption keys, backups lack independence. Separate admin boundaries, least privilege, immutability, and key protection.
 
-**Câu 7.** Chỉ số RTO nên dừng khi dịch vụ LDAP trả lời TCP request chưa?
+**Question 7.** Should the RTO clock stop as soon as the LDAP service answers TCP requests?
 
-**Trả lời:** Chưa chắc. Mục tiêu nghiệp vụ thường cần login, DNS, trust, ứng dụng, nhóm/quyền và JML reconciliation hoạt động chấp nhận được. Cần xác định RTO theo dịch vụ và mức an toàn yêu cầu.
+**Answer:** Not necessarily. Business goals usually require logins, DNS, trusts, apps, groups/rights, and JML reconciliation operating acceptably. Define RTO by service readiness and required security assurance.
 
-**Câu 8.** Một managed cloud directory có export JSON danh sách user. Có thể coi đó là bản sao lưu đầy đủ không?
+**Question 8.** A managed cloud directory exports a JSON list of users. Can that count as a full backup?
 
-**Trả lời:** Không. Export có thể thiếu credentials, group/role relation, policy, service principal keys, sessions, audit và identifier. Cần ma trận khả năng phục hồi theo từng loại đối tượng và khả năng vendor hỗ trợ.
+**Answer:** No. Exports may omit credentials, group/role relationships, policies, service principal keys, sessions, audits, and identifiers. Maintain a recoverability matrix per object type and vendor support.
 
-**Câu 9.** Sau restore, một account đã Leaver bị disabled nhưng vẫn đọc dữ liệu SaaS bằng local session. Có thể đóng recovery chưa?
+**Question 9.** Post-restore, a Leaver account is disabled, yet still reads SaaS data via a local session. Can recovery close?
 
-**Trả lời:** Chưa. Cần xử lý local session, token/permission tại SaaS và kiểm chứng access bị từ chối theo phạm vi/SLA của kế hoạch.
+**Answer:** No. Handle local sessions, SaaS tokens/permissions, and verify access denial within the plan's scope/SLA.
 
-**Câu 10.** Vì sao cần thử cả trường hợp đăng nhập hợp lệ (positive control) và trường hợp bị từ chối (negative test)?
+**Question 10.** Why test both valid logins (positive control) and denied access (negative test)?
 
-**Trả lời:** Một lỗi kết nối/DNS/HTTP 503 có thể trông giống “không truy cập được” nhưng không chứng minh phân quyền từ chối đúng. Positive control giúp xác nhận điểm thực thi đang hoạt động trước khi đánh giá negative test.
+**Answer:** A connectivity/DNS/HTTP 503 failure can look like "access blocked" without proving proper authorization denial. A positive control confirms the enforcement point is operational before evaluating negative tests.
 
 ---
 
-**Ghi nhớ:** **Directory backup là năng lực khôi phục danh tính và quyền truy cập an toàn, không chỉ sao chép dữ liệu.** Replication không thay thế bản backup có thể restore; AD DS, LDAP và cloud directory cần phương pháp phù hợp từng nền tảng. Sau khôi phục, IAM phải **đối soát với HRIS/IGA hiện hành, vô hiệu lại Leaver, gỡ quyền cũ của Mover, kiểm session/token ở IdP/SSO và ứng dụng, kiểm service accounts và ghi audit**. Chỉ khi **dữ liệu nhất quán, xác thực hoạt động và effective access đúng chính sách** mới nên coi recovery đã hoàn tất.
+**Key takeaway:** **Directory backup is the capability to safely recover identities and access permissions, not merely copying data.** Replication never substitutes for restorable backups; AD DS, LDAP, and cloud directories require platform-specific methods. Post-recovery, IAM must **reconcile against current HRIS/IGA, re-disable Leavers, strip old Mover rights, inspect IdP/SSO and app sessions/tokens, audit service accounts, and record evidence**. Only when **data is consistent, authentication works, and effective access matches policy** should recovery be considered complete.

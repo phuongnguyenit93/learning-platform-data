@@ -1,74 +1,74 @@
 # Policy decision point
 
-## 1. Policy decision point là gì?
+## 1. What is a Policy decision point?
 
-**Policy Decision Point — PDP, điểm ra quyết định chính sách** là thành phần đánh giá chính sách truy cập dựa trên chủ thể, hành động, tài nguyên và ngữ cảnh để đưa ra quyết định phân quyền.
+A **Policy Decision Point (PDP)** is the component that evaluates access policies based on subject, action, resource, and context to render an authorization decision.
 
-Ví dụ, API nhận yêu cầu phê duyệt một hóa đơn. Người dùng đã đăng nhập thành công, nhưng hệ thống vẫn cần biết người đó có quyền phê duyệt hóa đơn này hay không. PDP có thể xét vai trò, tenant, hạn mức phê duyệt, người tạo hóa đơn và trạng thái giao dịch trước khi trả kết quả.
+For example, an API receives a request to approve an invoice. The user has logged in successfully, yet the system still must know whether that person is allowed to approve this invoice. The PDP may evaluate roles, tenant, approval limits, invoice creator, and transaction status before returning an outcome.
 
-PDP là một **vai trò logic trong kiến trúc IAM**. Nó có thể được triển khai thành dịch vụ riêng, thành phần chạy cạnh ứng dụng hoặc thư viện bên trong ứng dụng. Việc có PDP không bắt buộc mọi yêu cầu phải đi qua một máy chủ trung tâm duy nhất.
+PDP is a **logical role in IAM architecture**. It can be deployed as a separate service, a sidecar component running alongside an application, or a library inside the application. Having a PDP does not mandate that every request traverse a single central server.
 
-Điểm cốt lõi là tách rõ trách nhiệm đánh giá chính sách với trách nhiệm tiếp nhận và thực hiện hành động trên tài nguyên. Quyết định chỉ có giá trị bảo vệ khi được thành phần thực thi áp dụng đúng.
+The core point is separating policy evaluation responsibility from receiving requests and performing actions on resources. A decision holds protective value only when enforced properly by the enforcement component.
 
-Sau bài học, bạn có thể giải thích trách nhiệm của PDP, phân biệt nó với các thành phần liên quan, thiết kế ngữ cảnh đánh giá đáng tin cậy và nhận ra những rủi ro khi cache, khi có lỗi hoặc khi dữ liệu thay đổi sau quyết định.
+After this lesson, you will be able to explain PDP responsibilities, distinguish it from related components, design trustworthy evaluation contexts, and recognize risks with caching, failures, or data changing after a decision.
 
-## 2. PDP trong mô hình các actor phân quyền
+## 2. PDP in the authorization actors model
 
-Các kiến trúc phân quyền thường sử dụng những tên gọi sau để phân chia trách nhiệm. Một sản phẩm có thể thực hiện nhiều vai trò, nhưng cần giữ rõ ranh giới khi thiết kế và vận hành.
+Authorization architectures commonly use the following names to divide responsibilities. One product may fulfill multiple roles, yet boundaries must stay clear in design and operations.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| Policy Administration Point — PAP | Quản lý việc tạo, sửa, phê duyệt và phát hành chính sách | Công cụ xuất bản phiên bản chính sách phê duyệt hóa đơn |
-| Policy Decision Point — PDP | Đánh giá chính sách với dữ liệu đầu vào để đưa ra quyết định | Xác định người dùng có được phê duyệt hóa đơn cụ thể không |
-| Policy Information Point — PIP | Cung cấp thuộc tính hoặc thông tin phục vụ đánh giá | Nguồn hạn mức phê duyệt, quan hệ tenant và trạng thái tài khoản |
-| Policy Enforcement Point — PEP | Chặn hoặc cho phép thao tác theo quyết định và điều kiện liên quan | Middleware hoặc mã nghiệp vụ trước khi cập nhật hóa đơn |
-| Identity Provider — IdP | Cung cấp kết quả xác thực và thông tin danh tính theo quan hệ tin cậy | Hệ thống đăng nhập và MFA của tổ chức |
-| Tài nguyên hoặc dịch vụ nghiệp vụ | Lưu dữ liệu và thực hiện hành động được bảo vệ | Dịch vụ quản lý hóa đơn |
+| Policy Administration Point — PAP | Manages creating, editing, approving, and publishing policies | Tool publishing invoice approval policy versions |
+| Policy Decision Point — PDP | Evaluates policies against input data to produce a decision | Determines whether a user may approve a specific invoice |
+| Policy Information Point — PIP | Supplies attributes or info serving evaluation | Source of approval limits, tenant relationships, and account status |
+| Policy Enforcement Point — PEP | Blocks or allows operations per decisions and related conditions | Middleware or business code before updating an invoice |
+| Identity Provider — IdP | Supplies authentication results and identity info per trust relationships | Organization’s login and MFA system |
+| Business resource or service | Stores data and executes protected actions | Invoice management service |
 
-### 2.1. PDP khác PEP
+### 2.1. PDP differs from PEP
 
-PDP trả lời câu hỏi “yêu cầu này được phép không?”. PEP chịu trách nhiệm áp dụng câu trả lời vào đường thực thi thực tế.
+The PDP answers the question “is this request permitted?”. The PEP is responsible for applying the answer to the actual execution path.
 
-Nếu PDP trả về từ chối nhưng API vẫn cập nhật cơ sở dữ liệu, chính sách không được bảo vệ. Nếu một endpoint khác truy cập cùng tài nguyên mà không đi qua kiểm tra quyền, endpoint đó có thể tạo đường đi vòng dù PDP hoạt động đúng.
+If the PDP returns deny yet the API still updates the database, the policy is not enforced. If another endpoint accesses the same resource without passing through permission checks, that endpoint can create a bypass path even when the PDP works accurately.
 
-PEP cũng phải cung cấp đúng ngữ cảnh và kiểm tra các điều kiện đi kèm quyết định. Gửi sai tenant hoặc bỏ qua điều kiện giới hạn tài nguyên có thể làm kết quả đánh giá không còn phù hợp với thao tác được thực hiện.
+The PEP must also supply accurate context and enforce conditions accompanying decisions. Sending the wrong tenant or skipping resource-limiting conditions can render the evaluation result mismatched to the executed operation.
 
-### 2.2. PDP khác IdP
+### 2.2. PDP differs from IdP
 
-IdP có thể xác nhận người dùng đã đáp ứng phương thức xác thực. PDP sử dụng danh tính và các dữ liệu liên quan để đánh giá quyền đối với một yêu cầu cụ thể.
+The IdP can confirm a user satisfied authentication methods. The PDP uses identity and related data to evaluate permissions for a specific request.
 
-MFA thành công không tự cho phép xem mọi tài nguyên. Một access token hợp lệ cũng chưa đủ để kết luận mọi hành động nghiệp vụ đều được phép; API vẫn cần kiểm tra phạm vi và chính sách áp dụng.
+Successful MFA does not automatically allow viewing every resource. A valid access token is also insufficient to conclude every business action is permitted; the API must still check scope and applicable policies.
 
-### 2.3. PDP khác PAP và PIP
+### 2.3. PDP differs from PAP and PIP
 
-Quyền sửa chính sách tại PAP có thể thay đổi cách PDP quyết định cho nhiều người dùng. Quyền sửa thuộc tính tại nguồn PIP cũng có thể thay đổi kết quả, dù nội dung chính sách không đổi.
+Permission to edit policies at the PAP can change how the PDP decides for many users. Permission to edit attributes at a PIP source can also alter outcomes, even if policy content does not change.
 
-Ví dụ, một người không được sửa quy tắc phê duyệt nhưng có thể tự nâng hạn mức trong nguồn dữ liệu thì vẫn có đường tăng quyền. Bảo vệ PDP cần đi cùng bảo vệ chính sách và nguồn thuộc tính mà nó tin cậy.
+For example, someone not allowed to edit approval rules yet able to raise their own limit in the data source still has an escalation path. Protecting the PDP must go hand-in-hand with protecting policies and attribute sources it trusts.
 
-## 3. Đầu vào của một quyết định
+## 3. Inputs to a decision
 
-### 3.1. Subject, action, resource và environment
+### 3.1. Subject, action, resource, and environment
 
-Một yêu cầu đánh giá thường có bốn nhóm thông tin chính:
+An evaluation request typically has four primary groups of information:
 
-| Nhóm | Nội dung | Ví dụ |
+| Group | Content | Example |
 |---|---|---|
-| Subject — chủ thể | Danh tính, trạng thái, vai trò hoặc quan hệ của bên cần được đánh giá | Nhân viên `emp_42`, thuộc tenant A, có vai trò phê duyệt |
-| Action — hành động | Thao tác được yêu cầu với ngữ nghĩa rõ ràng | `invoice.approve` |
-| Resource — tài nguyên | Định danh, loại và thuộc tính liên quan của đối tượng | Hóa đơn `inv_108`, tenant A, đang chờ phê duyệt |
-| Environment — ngữ cảnh | Thông tin thời gian, xác thực hoặc điều kiện thực thi | Thời điểm đánh giá, ngữ cảnh xác thực đã kiểm tra |
+| Subject | Identity, status, roles, or relationships of the party to evaluate | Employee `emp_42`, belonging to tenant A, holding approver role |
+| Action | Requested operation with clear semantics | `invoice.approve` |
+| Resource | Identifier, type, and relevant attributes of the target | Invoice `inv_108`, tenant A, pending approval |
+| Environment | Timing, authentication info, or execution conditions | Evaluation timestamp, verified authentication context |
 
-Không nên dùng một hành động mơ hồ như `write` nếu các thao tác sửa nội dung, phê duyệt và xóa có rủi ro khác nhau. Chính sách cần đủ ngữ nghĩa để phân biệt những hành động quan trọng.
+Avoid using an ambiguous action like `write` if editing content, approving, and deleting carry different risks. Policies need sufficient semantics to distinguish critical actions.
 
-### 3.2. Phân biệt người dùng và workload thực thi
+### 3.2. Distinguishing users and executing workloads
 
-Một ứng dụng có thể gọi API thay mặt người dùng. Khi đó, cần phân biệt chủ thể được đại diện với workload đang thực hiện lời gọi.
+An application may call an API on behalf of a user. In that case, the represented subject must be distinguished from the workload executing the call.
 
-Ví dụ, dịch vụ hóa đơn gọi dịch vụ thanh toán thay mặt `emp_42`. Quyết định có thể cần xét cả việc dịch vụ hóa đơn được phép gọi hành động đó và việc `emp_42` có quyền trên giao dịch cụ thể.
+For example, the invoice service calls the payment service on behalf of `emp_42`. The decision may need to check both whether the invoice service is allowed to call that action and whether `emp_42` has permissions on the specific transaction.
 
-Không nên thay mọi yêu cầu bằng danh tính service account có quyền rộng rồi bỏ mất ngữ cảnh người dùng. Ngược lại, một job chạy bằng quyền riêng không nên tự nhận đang đại diện cho một người chỉ vì client gửi trường `user_id`.
+Do not replace every request with a broadly privileged service account identity and drop user context. Conversely, a job running under its own permissions should not claim to represent a person merely because a client sent a `user_id` field.
 
-### 3.3. Ví dụ ngữ cảnh đánh giá
+### 3.3. Example evaluation context
 
 ```json
 {
@@ -106,115 +106,115 @@ Không nên thay mọi yêu cầu bằng danh tính service account có quyền 
 }
 ```
 
-Đây là hợp đồng dữ liệu minh họa, không phải định dạng bắt buộc của một sản phẩm. Trong triển khai thực tế, các trường phải đến từ nguồn đã được kiểm tra. PDP có thể tự lấy một số thuộc tính qua PIP thay vì nhận toàn bộ từ PEP.
+This is an illustrative data contract, not a mandatory format of a product. In actual implementations, fields must come from verified sources. The PDP may fetch some attributes itself via PIPs rather than receiving everything from the PEP.
 
-Việc JSON có trường `status: active` không chứng minh tài khoản đang hoạt động. Điều quyết định là ai xác lập giá trị đó, nguồn được xác thực thế nào và dữ liệu còn đủ mới cho hành động đang xét hay không.
+JSON having `status: active` does not prove the account is active. What decides is who established that value, how the source was authenticated, and whether the data is fresh enough for the action under consideration.
 
-## 4. Độ tin cậy của dữ liệu quan trọng như nội dung chính sách
+## 4. Data trustworthiness matters as much as policy content
 
-### 4.1. Không để client tự quyết định thuộc tính cấp quyền
+### 4.1. Do not let clients decide authorization attributes
 
-Các giá trị như vai trò, tenant, hạn mức hoặc chủ sở hữu tài nguyên không nên được tin chỉ vì xuất hiện trong request của người dùng.
+Values such as roles, tenants, limits, or resource owners should not be trusted merely because they appear in a user’s request.
 
-Ví dụ, nếu API cho client gửi `resource.tenant_id` rồi chuyển nguyên giá trị đó sang PDP, người gọi có thể khai tenant mình được phép truy cập trong khi `resource.id` thực tế thuộc tenant khác. Quyết định đúng trên dữ liệu giả vẫn tạo truy cập sai.
+For example, if an API lets a client send `resource.tenant_id` and forwards that value unchanged to the PDP, the caller can declare a tenant they are permitted to access while `resource.id` actually belongs to another tenant. An accurate decision on forged data still yields improper access.
 
-PEP cần tải hoặc xác nhận thuộc tính tài nguyên từ nguồn có thẩm quyền. Các thuộc tính chủ thể phải được lấy từ ngữ cảnh xác thực và nguồn quản lý quyền phù hợp. Nếu dùng claim từ token, token và ý nghĩa claim phải được kiểm tra theo thiết kế.
+The PEP must load or confirm resource attributes from authoritative sources. Subject attributes must come from verified authentication contexts and appropriate permission-management sources. If using token claims, both the token and claim semantics must be verified per design.
 
-### 4.2. PIP cần có nguồn và yêu cầu về độ mới
+### 4.2. PIPs need authoritative sources and freshness requirements
 
-Mỗi thuộc tính quan trọng nên có nguồn có thẩm quyền. Hệ thống nhân sự có thể quản lý trạng thái làm việc; dịch vụ hóa đơn quản lý số tiền và trạng thái hóa đơn; quy trình cấp quyền quản lý vai trò và hạn mức.
+Each critical attribute should have an authoritative source. HR systems may govern employment status; the invoice service governs invoice amount and status; provisioning workflows govern roles and limits.
 
-Cần xác định dữ liệu có thể cũ đến mức nào. Một bản sao vai trò từ hôm trước có thể không phù hợp với thao tác đặc quyền cần phản ánh thu hồi nhanh.
+It must be defined how stale data is allowed to be. A role copy from the previous day may be unsuitable for privileged operations needing fast revocation reflection.
 
-Nếu thuộc tính bắt buộc bị thiếu hoặc nguồn cung cấp lỗi, PDP phải có cách biểu diễn tình trạng đó. Không nên thay giá trị thiếu bằng một giá trị thuận lợi như “không giới hạn” hoặc “đang hoạt động”.
+If a required attribute is missing or a supplying source fails, the PDP must have a way to represent that condition. Do not substitute missing values with convenient defaults like “unlimited” or “active”.
 
-### 4.3. Bảo vệ cả đường gọi PDP
+### 4.3. Protect the path calling the PDP as well
 
-PDP cần biết bên nào được phép gửi yêu cầu và cung cấp loại dữ liệu nào. Nếu bất kỳ client nào cũng có thể giả làm PEP tin cậy rồi gửi vai trò tùy ý, việc tách dịch vụ không tạo được ranh giới bảo mật mong muốn.
+The PDP needs to know who is allowed to send requests and supply which data types. If any client can impersonate a trusted PEP and send arbitrary roles, separating services fails to establish the desired security boundary.
 
-Cần bảo vệ kênh giao tiếp, xác thực bên gọi và giới hạn phạm vi sử dụng. Phản hồi quyết định cũng phải gắn với đúng yêu cầu và ngữ cảnh mà PEP đang xử lý.
+Communication channels must be protected, callers authenticated, and usage scopes restricted. Decision responses must also bind to the exact request and context the PEP is processing.
 
-PDP thường tiếp cận dữ liệu nhạy cảm để đánh giá. Không nên biến giao diện hỏi quyền thành công cụ cho bên không được phép suy đoán tài khoản, tài nguyên hoặc quan hệ nội bộ.
+The PDP often touches sensitive data during evaluation. Do not turn the permission-query interface into an oracle letting unauthorized parties enumerate accounts, resources, or internal relationships.
 
-## 5. PDP đánh giá chính sách như thế nào?
+## 5. How does the PDP evaluate policies?
 
-### 5.1. Kết hợp vai trò, thuộc tính và quan hệ
+### 5.1. Combining roles, attributes, and relationships
 
-PDP có thể đánh giá chính sách RBAC, ABAC hoặc các quan hệ với tài nguyên, tùy mô hình.
+The PDP may evaluate RBAC, ABAC, or resource-relationship policies, depending on the model.
 
-- **RBAC** tổ chức quyền theo vai trò, chẳng hạn `invoice-approver`.
-- **ABAC** xét thuộc tính và ngữ cảnh, chẳng hạn tenant, hạn mức và trạng thái tài nguyên.
-- **Quan hệ với tài nguyên** giúp xác định người tạo, người sở hữu hoặc thành viên của phạm vi liên quan.
+- **RBAC** organizes permissions by roles, such as `invoice-approver`.
+- **ABAC** evaluates attributes and context, such as tenant, limit, and resource status.
+- **Resource relationships** identify creators, owners, or members of relevant scopes.
 
-Các cách này có thể được kết hợp. Có vai trò phê duyệt là một điều kiện, nhưng vẫn phải xét tenant và việc người đó có đang tự phê duyệt hóa đơn do mình tạo hay không.
+These approaches can be combined. Holding the approver role is one condition, yet tenant and whether the person is self-approving an invoice they created must still be checked.
 
-### 5.2. Ví dụ quy tắc phê duyệt hóa đơn
+### 5.2. Example invoice approval rules
 
-Giả sử ứng dụng có chính sách minh họa:
+Suppose the application has an illustrative policy:
 
-1. Tài khoản phải được phép hoạt động.
-2. Người dùng có vai trò phê duyệt trong đúng tenant của hóa đơn.
-3. Người dùng không được tự phê duyệt hóa đơn mình tạo.
-4. Hóa đơn phải đang chờ phê duyệt.
-5. Số tiền nằm trong hạn mức được cấp, với cách hiểu đơn vị tiền tệ rõ ràng.
-6. Ngữ cảnh xác thực phải đáp ứng yêu cầu của thao tác nếu chính sách đặt ra.
+1. The account must be allowed to operate.
+2. The user holds the approver role in the exact tenant of the invoice.
+3. The user may not self-approve an invoice they created.
+4. The invoice must be pending approval.
+5. The amount lies within the granted limit, with clear currency handling.
+6. Authentication context must meet the operation’s requirements if specified by policy.
 
-Có thể diễn đạt logic ở mức khái niệm:
+The logic can be expressed conceptually:
 
 ```text
-Nếu thiếu dữ liệu bắt buộc hoặc dữ liệu không hợp lệ:
-    Không đưa ra kết quả cho phép
+If required data is missing or invalid:
+    Do not produce an allow result
 
-Nếu tài khoản không hoạt động:
-    Từ chối
+If account is not active:
+    Deny
 
-Nếu không có vai trò phù hợp trong tenant của tài nguyên:
-    Từ chối
+If lacking matching role in the resource’s tenant:
+    Deny
 
-Nếu người phê duyệt cũng là người tạo hóa đơn:
-    Từ chối
+If approver is also the invoice creator:
+    Deny
 
-Nếu trạng thái hóa đơn không còn là pending:
-    Từ chối
+If invoice status is no longer pending:
+    Deny
 
-Nếu số tiền vượt hạn mức hoặc điều kiện tiền tệ không đáp ứng:
-    Từ chối
+If amount exceeds limit or currency condition is not met:
+    Deny
 
-Nếu điều kiện xác thực bắt buộc chưa được đáp ứng:
-    Từ chối hoặc trả kết quả yêu cầu bổ sung theo hợp đồng hệ thống
+If mandatory authentication condition is not met:
+    Deny or return result requiring additional verification per system contract
 
-Nếu tất cả điều kiện cần thiết đều đáp ứng:
-    Cho phép với phạm vi và ràng buộc đã đánh giá
+If all necessary conditions are met:
+    Permit with evaluated scope and constraints
 ```
 
-Đây là giả mã giải thích chính sách, không phải mã có thể triển khai trực tiếp. Hệ thống thực tế cần quy định kiểu dữ liệu, nguồn thuộc tính, cách xử lý lỗi và ngữ nghĩa kết hợp quy tắc.
+This is policy-explaining pseudocode, not directly deployable code. Real systems must define data types, attribute sources, error handling, and rule-combining semantics.
 
-### 5.3. Kết hợp nhiều chính sách phải có quy tắc rõ ràng
+### 5.3. Combining multiple policies requires explicit rules
 
-Một yêu cầu có thể đồng thời chịu chính sách tổ chức, tenant, vai trò và tài nguyên. Cần xác định cách xử lý khi các chính sách cho kết quả khác nhau.
+One request may simultaneously fall under organizational, tenant, role, and resource policies. It must be defined how conflicts are handled when policies produce different results.
 
-Không nên mặc định “chỉ cần một quy tắc cho phép là được” nếu điều đó làm mất ràng buộc cách ly tenant hoặc phân tách nhiệm vụ. Ví dụ, quyền đọc chung không nên vô tình vượt qua một điều kiện cấm truy cập tài nguyên ngoài tenant.
+Do not default to “one allow rule is enough” if that breaks tenant isolation or separation-of-duties constraints. For example, general read permission should not inadvertently override a rule forbidding access to out-of-tenant resources.
 
-Một thiết kế có thể chọn ưu tiên từ chối cho các ràng buộc bắt buộc, hoặc dùng cơ chế kết hợp khác có ngữ nghĩa đã xác định. Điều quan trọng là người viết chính sách và bên thực thi hiểu cùng một cách, kể cả khi không có quy tắc nào áp dụng.
+A design may choose deny-overrides for mandatory constraints, or use another combining mechanism with defined semantics. What matters is that policy authors and enforcers interpret it identically, including when no rule applies.
 
-## 6. Kết quả quyết định và điều kiện thực thi
+## 6. Decision outcomes and enforcement conditions
 
-### 6.1. Không chỉ có một giá trị boolean
+### 6.1. More than a single boolean value
 
-Một số hệ thống chỉ cung cấp cho PEP kết quả cho phép hoặc từ chối. Những mô hình khác phân biệt thêm trường hợp không có chính sách áp dụng và trường hợp không thể đánh giá.
+Some systems provide PEPs only permit or deny results. Other models additionally distinguish cases where no policy applies and cases that cannot be evaluated.
 
-| Kết quả khái niệm | Ý nghĩa | Cách xử lý cần xác định |
+| Conceptual outcome | Meaning | Handling to define |
 |---|---|---|
-| Permit | Chính sách cho phép trong ngữ cảnh đã đánh giá | PEP chỉ thực hiện đúng hành động và ràng buộc được trả về |
-| Deny | Chính sách từ chối | Không thực hiện hành động được yêu cầu |
-| Not applicable | Không có chính sách phù hợp để kết luận cho yêu cầu | Không tự chuyển thành cho phép; áp dụng quy tắc mặc định của hệ thống |
-| Indeterminate | Không thể đánh giá đầy đủ, chẳng hạn thiếu thuộc tính hoặc có lỗi | Không coi là cho phép; xử lý lỗi hoặc chuyển cấp theo thiết kế |
+| Permit | Policy permits within evaluated context | PEP performs only the returned action and constraints |
+| Deny | Policy denies | Do not perform the requested action |
+| Not applicable | No matching policy to conclude for the request | Do not default to permit; apply system default rule |
+| Indeterminate | Cannot evaluate fully, e.g. missing attributes or error | Do not treat as permit; handle error or escalate per design |
 
-Tên gọi và cấu trúc cụ thể phụ thuộc công nghệ. PEP phải hiểu hợp đồng của PDP đang dùng. Nếu không nhận được quyết định cho phép hợp lệ, nó không nên thực hiện hành động được bảo vệ.
+Exact names and structures depend on technology. The PEP must understand the contract of the PDP in use. If no valid permit decision is received, it should not perform the protected action.
 
-### 6.2. Quyết định có thể kèm ràng buộc hoặc nghĩa vụ
+### 6.2. Decisions can include constraints or obligations
 
-Một PDP có thể trả về điều kiện giới hạn phạm vi hoặc nghĩa vụ mà PEP phải thực hiện, chẳng hạn kiểm tra phiên bản tài nguyên hoặc ghi dấu vết theo yêu cầu của thao tác.
+A PDP may return scope-limiting conditions or obligations the PEP must carry out, such as checking resource version or recording trails required by the operation.
 
 ```json
 {
@@ -235,208 +235,208 @@ Một PDP có thể trả về điều kiện giới hạn phạm vi hoặc ngh�
 }
 ```
 
-Phản hồi trên là ví dụ về hợp đồng nội bộ. PEP cần có cơ chế thực thi các trường đó; việc PDP trả ra một ràng buộc không làm cơ sở dữ liệu tự tuân thủ.
+The response above is an example internal contract. The PEP needs mechanisms to enforce those fields; the PDP returning a constraint does not make the database automatically obey it.
 
-Nếu nghĩa vụ là bắt buộc mà PEP không hỗ trợ hoặc không thể thực hiện, không nên bỏ qua rồi tiếp tục như quyết định vô điều kiện. Cách ghi audit trước hoặc cùng giao dịch cần được thiết kế theo yêu cầu của hệ thống.
+If an obligation is mandatory and the PEP does not support or cannot execute it, do not ignore it and proceed as an unconditional permit. Recording audits beforehand or within the transaction must be designed per system requirements.
 
-Với thao tác đọc danh sách, ràng buộc có thể giới hạn tenant, dòng dữ liệu hoặc trường được trả về. PEP phải chuyển những giới hạn đó thành truy vấn và xử lý dữ liệu an toàn. Không thực thi đoạn mã hoặc truy vấn tùy ý chỉ vì nó nằm trong phản hồi chính sách.
+For list-reading operations, constraints may restrict tenants, data rows, or returned fields. The PEP must translate those limits into safe queries and data handling. Do not execute arbitrary code snippets or queries merely because they appear in a policy response.
 
-### 6.3. Quyết định phải gắn với đúng yêu cầu
+### 6.3. Decisions must bind to the right request
 
-Quyết định cho `invoice.approve` trên `inv_108` không được tái sử dụng cho hóa đơn khác hoặc hành động xóa. Nếu chủ thể, actor, tài nguyên, thuộc tính hoặc ngữ cảnh thay đổi, quyết định cũ có thể không còn phù hợp.
+A decision for `invoice.approve` on `inv_108` must not be reused for another invoice or a delete action. If subject, actor, resource, attributes, or context change, the old decision may no longer fit.
 
-`decision_id` chủ yếu hỗ trợ liên kết và kiểm toán trong mô hình này. Nó không tự trở thành một bearer credential cho phép bất kỳ người giữ mã nào thực hiện thao tác.
+`decision_id` primarily supports correlation and auditing in this model. It does not become a bearer credential allowing anyone holding the ID to perform operations.
 
-## 7. Luồng phối hợp giữa PEP, PDP và PIP
+## 7. Coordination flow among PEP, PDP, and PIP
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant API as API và PEP
-    participant PDP as Điểm quyết định chính sách
-    participant PIP as Nguồn thuộc tính tin cậy
-    participant Store as Tài nguyên nghiệp vụ
-    participant Audit as Kiểm toán
-    User->>API: Yêu cầu phê duyệt hóa đơn
-    API->>API: Kiểm tra ngữ cảnh xác thực và xác định hành động
-    API->>Store: Lấy thuộc tính tài nguyên cần thiết
-    Store-->>API: Dữ liệu và phiên bản tài nguyên
-    API->>PDP: Yêu cầu quyết định với ngữ cảnh đã kiểm tra
-    PDP->>PIP: Lấy thuộc tính cần bổ sung
-    PIP-->>PDP: Dữ liệu theo nguồn và phạm vi được phép
-    PDP->>PDP: Đánh giá phiên bản chính sách áp dụng
-    PDP-->>API: Quyết định và ràng buộc liên quan
-    alt Có quyết định cho phép hợp lệ
-        API->>API: Kiểm tra và áp dụng điều kiện thực thi
-        API->>Store: Thực hiện thay đổi có kiểm soát đồng thời
-        Store-->>API: Kết quả giao dịch
-        API->>Audit: Ghi kết quả thực thi gắn với quyết định
-        API-->>User: Trả kết quả thực tế
-    else Từ chối hoặc không thể đánh giá
-        API->>Audit: Ghi nhận kết quả theo chính sách
-        API-->>User: Từ chối hoặc báo lỗi phù hợp
+    actor User as User
+    participant API as API and PEP
+    participant PDP as Policy Decision Point
+    participant PIP as Trusted attribute source
+    participant Store as Business resource
+    participant Audit as Auditing
+    User->>API: Request invoice approval
+    API->>API: Verify authentication context and determine action
+    API->>Store: Fetch required resource attributes
+    Store-->>API: Resource data and version
+    API->>PDP: Request decision with verified context
+    PDP->>PIP: Fetch supplementary attributes
+    PIP-->>PDP: Data per permitted source and scope
+    PDP->>PDP: Evaluate applicable policy version
+    PDP-->>API: Decision and related constraints
+    alt Valid allow decision exists
+        API->>API: Check and apply execution conditions
+        API->>Store: Perform change with concurrency control
+        Store-->>API: Transaction outcome
+        API->>Audit: Record execution outcome linked to decision
+        API-->>User: Return actual outcome
+    else Denied or unable to evaluate
+        API->>Audit: Record outcome per policy
+        API-->>User: Deny or return appropriate error
     end
 ```
 
-Sơ đồ minh họa một khả năng triển khai. PDP có thể đã có thuộc tính cần thiết hoặc dùng cách truy xuất khác. Dù lựa chọn nào, phải biết dữ liệu nào được tin cậy và PEP nào thực thi kết quả.
+The diagram illustrates one possible deployment. The PDP may already possess required attributes or use another retrieval method. Regardless of choice, which data is trusted and which PEP enforces results must be known.
 
-Một gateway có thể kiểm tra quyền ở mức tuyến API, nhưng ứng dụng vẫn có thể cần PEP gần dữ liệu để đánh giá hóa đơn cụ thể. Không nên coi kiểm tra ở gateway là đủ nếu gateway không có ngữ cảnh nghiệp vụ cần thiết.
+A gateway may check permissions at the API route level, yet the application may still need a PEP close to data to evaluate specific invoices. Gateway checks should not be considered sufficient if the gateway lacks necessary business context.
 
-## 8. Khi dữ liệu thay đổi sau quyết định
+## 8. When data changes after a decision
 
-### 8.1. Rủi ro giữa lúc kiểm tra và lúc sử dụng
+### 8.1. Risk between check time and use time
 
-PDP có thể cho phép phê duyệt khi hóa đơn có giá trị 12 triệu đồng và phiên bản 7. Trước khi API ghi thay đổi, một yêu cầu khác sửa số tiền thành 120 triệu đồng. Nếu API vẫn dùng quyết định cũ, hành động thực tế không còn giống ngữ cảnh đã được cho phép.
+The PDP might permit approval when the invoice has a value of 12 million VND and version 7. Before the API writes the change, another request updates the amount to 120 million VND. If the API still uses the old decision, the actual operation no longer matches the permitted context.
 
-Đây là vấn đề **time of check to time of use — TOCTOU**, tức dữ liệu hoặc điều kiện thay đổi giữa lúc kiểm tra và lúc sử dụng kết quả.
+This is the **time of check to time of use (TOCTOU)** problem—where data or conditions change between checking time and using the result.
 
-### 8.2. Gắn quyết định với điều kiện ghi
+### 8.2. Binding decisions to write conditions
 
-Một cách xử lý là thực hiện cập nhật có điều kiện hoặc giao dịch phù hợp, kiểm tra phiên bản và trạng thái tài nguyên tại thời điểm ghi. Nếu tài nguyên thay đổi, thao tác không tiếp tục bằng quyết định cũ mà cần tải lại dữ liệu và đánh giá lại theo thiết kế.
+One approach is performing conditional updates or appropriate transactions, checking resource version and status at write time. If the resource changed, the operation does not proceed with the old decision and instead reloads data and re-evaluates per design.
 
-Phiên bản phải phản ánh những thay đổi có thể ảnh hưởng chính sách. Nếu số tiền thay đổi nhưng phiên bản không đổi, ràng buộc phiên bản sẽ không bảo vệ được trường hợp đó.
+Versions must reflect changes capable of affecting policy. If the amount changes while the version does not, version constraints will not protect that case.
 
-Cơ chế này giải quyết phần thay đổi tài nguyên, nhưng quyền của chủ thể hoặc chính sách có thể thay đổi ở nguồn độc lập. Hệ thống vẫn cần xác định mô hình nhất quán và khoảng thời gian chấp nhận giữa quyết định với thực thi, đặc biệt đối với thao tác rủi ro cao.
+This mechanism addresses resource changes, yet subject permissions or policies can change at independent sources. The system still must define consistency models and acceptable windows between decision and execution, especially for high-risk operations.
 
-### 8.3. Tác vụ bất đồng bộ phải có chính sách riêng
+### 8.3. Asynchronous jobs need their own policy
 
-Một yêu cầu được phép đưa vào hàng đợi không nhất thiết được phép thực hiện nhiều giờ sau với mọi điều kiện mới. Cần quyết định quyền được kiểm tra khi tiếp nhận, khi thực thi hay ở cả hai thời điểm.
+A request permitted to enter a queue is not necessarily permitted to execute hours later under all new conditions. It must be decided whether permissions are checked upon receipt, upon execution, or at both times.
 
-Nếu job thực thi thay mặt người dùng, phải bảo toàn ngữ cảnh ủy quyền đáng tin cậy và giới hạn của nó. Không để một trường người dùng tự khai trong thông điệp trở thành căn cứ cấp quyền cho worker có đặc quyền rộng.
+If a job executes on behalf of a user, trustworthy delegation context and its limits must be preserved. Do not let a self-declared user field in a message become an authorization basis for a broadly privileged worker.
 
-## 9. Triển khai PDP tập trung hoặc phân tán
+## 9. Centralized or distributed PDP deployment
 
-| Cách triển khai | Điểm thuận lợi | Điều phải quản lý |
+| Deployment approach | Advantages | What must be managed |
 |---|---|---|
-| Dịch vụ PDP dùng chung | Có một nơi đánh giá và quan sát nhiều ứng dụng | Độ trễ mạng, tính sẵn sàng, bảo vệ giao diện và cách ly tenant |
-| PDP chạy cạnh ứng dụng | Giảm phụ thuộc mạng cho từng quyết định | Phân phối chính sách, phiên bản và dữ liệu thuộc tính tới từng nơi |
-| PDP nhúng trong ứng dụng | Tích hợp trực tiếp với luồng xử lý | Nâng cấp thư viện, tránh khác biệt cấu hình và bỏ sót điểm thực thi |
+| Shared PDP service | Single place to evaluate and observe many applications | Network latency, availability, interface protection, and tenant isolation |
+| PDP running alongside application | Reduces network dependency per decision | Distributing policies, versions, and attribute data to each location |
+| Embedded PDP inside application | Integrates directly into processing flow | Library upgrades, avoiding config drift, and missed enforcement points |
 
-Quản trị chính sách tập trung có thể đi cùng đánh giá phân tán. Ví dụ, PAP phát hành phiên bản chính sách đã duyệt để nhiều PDP cục bộ sử dụng. Cần kiểm tra nguồn gói chính sách, khả năng cập nhật, quan sát phiên bản và xử lý nơi chưa nhận bản mới.
+Centralized policy administration can pair with distributed evaluation. For example, the PAP publishes approved policy versions for multiple local PDPs to use. Policy bundle origins, update capability, version observability, and handling points that have not received new versions must be checked.
 
-Không nên chọn kiến trúc chỉ dựa trên độ trễ. Một quyết định nhanh nhưng dựa vào dữ liệu quyền quá cũ có thể không đáp ứng yêu cầu thu hồi. Một dịch vụ tập trung đầy đủ nhưng thường xuyên không sẵn sàng cũng có thể gây gián đoạn thao tác hợp lệ.
+Do not pick an architecture based on latency alone. A fast decision relying on overly stale permission data may fail revocation requirements. A full central service that frequently goes unavailable can also disrupt valid operations.
 
-## 10. Cache quyết định và xử lý lỗi
+## 10. Caching decisions and handling failures
 
-### 10.1. Cache phải phản ánh các yếu tố ảnh hưởng quyết định
+### 10.1. Caches must reflect factors affecting decisions
 
-Cache có thể giảm chi phí đánh giá, nhưng khóa chỉ gồm `user_id` và đường dẫn API thường không đủ.
+Caching can reduce evaluation cost, yet a key containing only `user_id` and API path is usually insufficient.
 
-Tùy chính sách, quyết định có thể phụ thuộc vào:
+Depending on policy, decisions can depend on:
 
-- Danh tính và miền của chủ thể.
-- Workload thực thi và quan hệ ủy quyền.
-- Hành động, tài nguyên và tenant.
-- Phiên bản thuộc tính tài nguyên, vai trò hoặc quyền liên quan.
-- Phiên bản chính sách.
-- Ngữ cảnh xác thực và điều kiện thời gian.
+- Subject identity and domain.
+- Executing workload and delegation relationship.
+- Action, resource, and tenant.
+- Version of resource attributes, roles, or related permissions.
+- Policy version.
+- Authentication context and time conditions.
 
-Nếu một yếu tố có thể đổi kết quả mà không được phản ánh trong cách cache hoặc cơ chế vô hiệu hóa, cache có thể trả một quyết định không còn hợp lệ.
+If a factor can change the outcome without being reflected in caching keys or invalidation mechanisms, the cache can return an invalid decision.
 
-Thời hạn cache cần phù hợp với mức chấp nhận dữ liệu cũ. Cache kết quả từ chối cũng có tác động: quyền mới được cấp có thể chưa dùng được cho đến khi cache được cập nhật.
+Cache lifetimes must match tolerance for stale data. Caching deny results also has impact: newly granted permissions may remain unusable until caches update.
 
-Nghĩa vụ theo từng lần truy cập vẫn cần được thực hiện khi tái sử dụng kết quả nếu hợp đồng yêu cầu. Không bỏ ghi nhận một thao tác chỉ vì quyết định cho phép đến từ cache.
+Per-access obligations still must be executed when reusing cached results if the contract requires it. Do not skip recording an operation merely because the permit decision came from cache.
 
-### 10.2. Thu hồi phải xét toàn bộ chuỗi dữ liệu
+### 10.2. Revocation must consider the entire data chain
 
-Trạng thái mới có thể đi qua nguồn danh tính, PIP, cache thuộc tính, PDP và cache tại PEP. Token hoặc phiên cũng có thể mang dữ liệu cũ.
+New state may pass through identity sources, PIPs, attribute caches, PDPs, and PEP caches. Tokens or sessions can also carry stale data.
 
-Khi cần thu hồi, phải biết các lớp nào đang giữ thông tin và khi nào tài nguyên thực sự ngừng chấp nhận truy cập. Thay đổi ở nguồn không tự chứng minh quyết định tại mọi PEP đã thay đổi.
+When revocation is needed, you must know which layers hold info and when resources actually stop accepting access. A change at the source does not prove decisions at every PEP have changed.
 
-### 10.3. Khi PDP hoặc PIP không phản hồi
+### 10.3. When PDP or PIP does not respond
 
-Timeout, dữ liệu thiếu hoặc lỗi đánh giá không phải kết quả cho phép. Với hành động được bảo vệ, PEP cần từ chối hoặc trì hoãn khi không có quyết định hợp lệ đáp ứng chính sách.
+Timeouts, missing data, or evaluation errors are not allow results. For protected actions, the PEP must deny or defer when no valid policy-compliant decision exists.
 
-Một số kiến trúc cho phép dùng chính sách hoặc dữ liệu dự phòng đã được xác nhận trong phạm vi và thời hạn rõ ràng. Đây phải là hành vi đã thiết kế theo rủi ro, không phải cách tự động bỏ qua kiểm tra khi dịch vụ trung tâm lỗi.
+Some architectures allow using confirmed fallback policies or data within explicit scopes and lifetimes. This must be risk-designed behavior, not automatically skipping checks when the central service fails.
 
-Thao tác nhạy cảm có thể cần điều kiện chặt hơn thao tác ít rủi ro. Cần diễn giải rõ trạng thái lỗi cho vận hành nhưng tránh tiết lộ quá nhiều thông tin tài nguyên cho bên không được phép.
+Sensitive operations may need stricter conditions than low-risk ones. Error states must be clearly exposed to operations while avoiding leaking excessive resource info to unauthorized parties.
 
-## 11. Quản trị chính sách và phân tách trách nhiệm
+## 11. Policy governance and separation of responsibilities
 
-Chính sách là thành phần có thể thay đổi quyền truy cập ở quy mô lớn. Cần quản lý người được sửa, người phê duyệt, phiên bản được phát hành và phạm vi áp dụng.
+Policies are components capable of altering access rights at large scale. Who may edit, who approves, which versions are published, and applied scopes must be governed.
 
-Một vòng đời có thể gồm soạn thảo, đánh giá các trường hợp liên quan, phê duyệt, phát hành, theo dõi và thay thế khi cần. Các quy tắc quan trọng như cách ly tenant hoặc cấm tự phê duyệt cần được xem xét khi có thay đổi có thể ảnh hưởng chúng.
+A lifecycle may include drafting, evaluating relevant cases, approving, publishing, monitoring, and superseding as needed. Critical rules such as tenant isolation or prohibiting self-approval must be reviewed whenever changes could affect them.
 
-Việc quay lại phiên bản trước phải xét các thay đổi bảo mật đã có từ đó. Khôi phục một bản chính sách cũ có thể vô tình mở lại quyền đã bị thu hồi hoặc loại bỏ một ràng buộc mới.
+Rolling back to a prior version must consider security changes made since then. Restoring an old policy version can inadvertently reopen revoked permissions or remove a new constraint.
 
-Trách nhiệm thường cần phân biệt:
+Responsibilities commonly needing separation:
 
-| Actor hoặc nhóm | Trách nhiệm |
+| Actor or team | Responsibility |
 |---|---|
-| Chủ sở hữu nghiệp vụ hoặc dữ liệu | Xác định ý nghĩa quyền, phạm vi tài nguyên và ràng buộc nghiệp vụ |
-| Nhóm quản trị chính sách | Biểu diễn, phát hành và quản lý phiên bản chính sách |
-| Nhóm ứng dụng | Cung cấp ngữ cảnh đúng, triển khai PEP và áp dụng ràng buộc |
-| Chủ sở hữu nguồn thuộc tính | Bảo đảm ý nghĩa, quyền sửa và chất lượng dữ liệu |
-| Operator | Vận hành PDP, PIP và đường phân phối trong phạm vi được giao |
-| Nhóm kiểm toán hoặc an ninh | Đánh giá dấu vết, rủi ro và các ngoại lệ theo phân công |
+| Business or data owner | Defines permission semantics, resource scope, and business constraints |
+| Policy administration team | Expresses, publishes, and manages policy versions |
+| Application team | Supplies accurate context, implements PEPs, and enforces constraints |
+| Attribute source owner | Ensures semantics, edit permissions, and data quality |
+| Operator | Operates PDPs, PIPs, and distribution paths within assigned scope |
+| Audit or security team | Reviews trails, risks, and exceptions per assignment |
 
-Operator không nên cần quyền tự sửa mọi chính sách chỉ để xem trạng thái PDP. Tương tự, quyền đọc log không mặc nhiên bao gồm quyền thay dữ liệu thuộc tính hoặc khóa nguồn tin cậy.
+An operator should not need permission to freely edit all policies just to view PDP status. Similarly, read access to logs does not implicitly include permission to alter attribute data or trust-source keys.
 
-## 12. Kiểm toán quyết định và kết quả thực thi
+## 12. Auditing decisions and execution outcomes
 
-PDP có thể ghi rằng một yêu cầu được cho phép, nhưng thao tác nghiệp vụ sau đó vẫn có thể thất bại vì tài nguyên đã thay đổi. Ngược lại, nếu ứng dụng có đường đi vòng, có thể xuất hiện hành động mà không có quyết định tương ứng.
+A PDP may record that a request was permitted, yet the subsequent business operation may still fail because the resource changed. Conversely, if an application has a bypass path, actions may occur without corresponding decisions.
 
-Cần phân biệt hai loại bằng chứng:
+Two types of evidence must be distinguished:
 
-1. **Bằng chứng quyết định:** PDP nào, chính sách nào, ngữ cảnh hoặc tham chiếu thuộc tính nào và kết quả đánh giá ra sao.
-2. **Bằng chứng thực thi:** PEP đã áp dụng điều kiện nào, hành động thực tế thành công hay thất bại và tài nguyên nào bị tác động.
+1. **Decision evidence:** which PDP, which policy, which context or attribute references, and what evaluation outcome.
+2. **Execution evidence:** which conditions the PEP enforced, whether the actual action succeeded or failed, and which resource was affected.
 
-Các định danh như request ID và decision ID giúp nối hai phía. Nếu có workload, cần giữ cả danh tính thực thi và người dùng được đại diện khi phù hợp.
+Identifiers like request ID and decision ID connect both sides. If a workload is involved, both executing identity and represented user must be preserved when appropriate.
 
-Không lưu mật khẩu, toàn bộ token hoặc mọi thuộc tính cá nhân vào log. Có thể sử dụng tham chiếu đến snapshot thuộc tính được bảo vệ hoặc dữ liệu tối thiểu đủ giải thích quyết định. Log cần được bảo vệ khỏi sửa và xóa trái phép.
+Do not store passwords, full tokens, or all personal attributes in logs. References to protected attribute snapshots or minimal data sufficient to explain decisions may be used. Logs must be protected from unauthorized modification and deletion.
 
-Một số tín hiệu vận hành có ích gồm:
+Useful operational signals include:
 
-| Tín hiệu | Ý nghĩa cần xem xét |
+| Signal | Meaning to examine |
 |---|---|
-| Độ trễ đánh giá và timeout | PDP hoặc nguồn thuộc tính có đang làm chậm đường truy cập không? |
-| Tỷ lệ lỗi hoặc không thể đánh giá | Có thiếu dữ liệu, lỗi kiểu hoặc lỗi nguồn không? |
-| Phiên bản chính sách tại các PDP | Có nơi đang đánh giá theo phiên bản ngoài dự kiến không? |
-| Độ mới thuộc tính và cache | Thu hồi hoặc thay đổi quyền có phản ánh đúng yêu cầu không? |
-| Quyết định và kết quả nghiệp vụ | Có sai khác do bỏ điều kiện hoặc dữ liệu thay đổi không? |
-| Phạm vi PEP | Có đường truy cập tài nguyên chưa được bảo vệ phù hợp không? |
+| Evaluation latency and timeouts | Is the PDP or attribute source slowing down access paths? |
+| Error or indeterminate rates | Is there missing data, type errors, or source failures? |
+| Policy versions at PDPs | Are any points evaluating under unexpected versions? |
+| Attribute and cache freshness | Are revocations or permission changes reflected as required? |
+| Decisions vs. business outcomes | Is there drift due to skipped conditions or changed data? |
+| PEP coverage | Are there resource access paths not yet appropriately protected? |
 
-Tỷ lệ từ chối tăng không tự chứng minh PDP đang lỗi. Nó có thể phản ánh chính sách mới hoặc truy cập không hợp lệ. Cần xem nguyên nhân trước khi sửa quy tắc để làm số liệu dễ nhìn hơn.
+An increasing denial rate does not prove the PDP is malfunctioning. It may reflect new policies or invalid access attempts. Root causes must be inspected before modifying rules to make metrics look cleaner.
 
-## 13. Các tình huống cần kiểm tra khi triển khai
+## 13. Scenarios to verify during implementation
 
-| Tình huống | Hành vi mong đợi theo chính sách minh họa |
+| Scenario | Expected behavior under illustrative policy |
 |---|---|
-| Đúng vai trò nhưng hóa đơn thuộc tenant khác | Từ chối |
-| Người tạo hóa đơn đồng thời có vai trò phê duyệt | Từ chối tự phê duyệt |
-| Client tự gửi hạn mức cao hơn dữ liệu nguồn | Không tin giá trị tự khai |
-| Thiếu thuộc tính bắt buộc do PIP lỗi | Không cho phép bằng giá trị mặc định thuận lợi |
-| Số tiền thay đổi sau khi PDP cho phép | Điều kiện ghi phát hiện thay đổi và xử lý lại theo thiết kế |
-| PEP không hiểu nghĩa vụ bắt buộc | Không thực hiện như quyết định cho phép vô điều kiện |
-| Cache có kết quả cho tài nguyên khác | Không tái sử dụng sai phạm vi |
-| Vai trò bị thu hồi nhưng token hoặc cache còn cũ | Phản ánh đúng giới hạn và cơ chế thu hồi đã đặt ra |
-| PDP timeout | Không tự bỏ kiểm tra quyền |
-| Endpoint khác hoặc job truy cập cùng dữ liệu | Vẫn có điểm thực thi và ngữ cảnh phù hợp |
+| Right role yet invoice belongs to another tenant | Deny |
+| Invoice creator also holds approver role | Deny self-approval |
+| Client self-sends higher limit than source data | Do not trust self-declared value |
+| Required attribute missing due to PIP failure | Do not permit using favorable default value |
+| Amount changes after PDP permits | Write condition detects change and re-handles per design |
+| PEP does not understand mandatory obligation | Do not execute as unconditional permit |
+| Cache holds result for another resource | Do not reuse out of scope |
+| Role revoked yet token or cache is stale | Reflect defined limits and revocation mechanism |
+| PDP timeout | Do not automatically drop permission checks |
+| Another endpoint or job accesses same data | Still has enforcement point and appropriate context |
 
-Bảng là hướng dẫn thiết kế và xác minh tích hợp. Các trường hợp thực tế phải bám vào mô hình quyền, hợp đồng PDP–PEP và yêu cầu của hệ thống đang triển khai.
+This table is a design and integration verification guide. Real cases must adhere to the permission model, PDP–PEP contract, and requirements of the system being implemented.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “Có PDP là tài nguyên tự được bảo vệ.” | PEP phải hiện diện trên đường truy cập và áp dụng đúng quyết định. |
-| “PDP chỉ kiểm tra vai trò.” | Nó có thể xét vai trò, thuộc tính, quan hệ và ngữ cảnh. |
-| “Người dùng đã MFA nên PDP phải cho phép.” | MFA là thông tin xác thực; quyền vẫn phụ thuộc hành động và tài nguyên. |
-| “Dữ liệu gửi vào PDP đều đáng tin vì là JSON nội bộ.” | Phải kiểm tra nguồn, quyền cung cấp và độ mới của từng nhóm dữ liệu. |
-| “Permit dùng được cho mọi lần gọi sau.” | Quyết định gắn với ngữ cảnh, phạm vi và điều kiện cụ thể. |
-| “PDP trả ràng buộc thì ứng dụng không cần làm gì thêm.” | PEP phải hiểu và thực thi ràng buộc đó. |
-| “Cache theo user ID là đủ.” | Hành động, tài nguyên, tenant, phiên bản và ngữ cảnh có thể đổi kết quả. |
-| “PDP lỗi thì cho qua để giữ hệ thống hoạt động.” | Khi không có quyết định hợp lệ, phải xử lý theo hành vi an toàn đã thiết kế. |
-| “PDP cho phép nghĩa là giao dịch đã thành công.” | Kết quả đánh giá và kết quả thực thi là hai sự kiện khác nhau. |
-| “Tập trung chính sách bắt buộc đánh giá tập trung.” | Có thể quản trị tập trung và phân phối tới các PDP phân tán. |
+| “Having a PDP means resources are automatically protected.” | A PEP must sit on the access path and apply decisions accurately. |
+| “PDPs only check roles.” | They can evaluate roles, attributes, relationships, and context. |
+| “User completed MFA so the PDP must permit.” | MFA is authentication info; permissions still depend on action and resource. |
+| “Data sent to PDP is trustworthy because it’s internal JSON.” | Source, supplying authority, and freshness of each data group must be checked. |
+| “A Permit works for all subsequent calls.” | Decisions bind to specific context, scope, and conditions. |
+| “PDP returns constraints so the application needs nothing further.” | The PEP must understand and enforce those constraints. |
+| “Caching by user ID is enough.” | Action, resource, tenant, version, and context can alter outcomes. |
+| “If PDP fails, let traffic pass to keep the system running.” | Without a valid decision, handle per designed safe failure behavior. |
+| “PDP permitting means the transaction succeeded.” | Evaluation outcome and execution outcome are two distinct events. |
+| “Centralizing policies requires centralized evaluation.” | Policies can be centrally governed and distributed to distributed PDPs. |
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key takeaways
 
-- PDP đánh giá chính sách; PEP thực thi; PAP quản lý chính sách; PIP cung cấp thông tin phục vụ đánh giá.
-- Quyết định cần dựa trên chủ thể, hành động, tài nguyên và ngữ cảnh có nguồn đáng tin cậy.
-- Xác thực thành công hoặc token hợp lệ không thay thế phân quyền trên tài nguyên.
-- Phải định nghĩa cách kết hợp chính sách, trường hợp không áp dụng và lỗi đánh giá.
-- Quyết định có thể kèm ràng buộc hoặc nghĩa vụ mà PEP phải thực hiện đầy đủ theo hợp đồng.
-- Cache, dữ liệu cũ và thay đổi giữa kiểm tra với thực thi có thể làm quyết định không còn phù hợp.
-- Kiến trúc cần giữ điểm kiểm soát trên mọi đường truy cập liên quan, kể cả tác vụ bất đồng bộ.
-- Kiểm toán phải liên kết được quyết định chính sách với hành động và kết quả thực tế tại tài nguyên.
+- The PDP evaluates policies; the PEP enforces; the PAP manages policies; the PIP supplies information for evaluation.
+- Decisions must rely on subject, action, resource, and context from trustworthy sources.
+- Successful authentication or a valid token does not replace authorization on resources.
+- Policy combination rules, non-applicable cases, and evaluation errors must be defined.
+- Decisions may include constraints or obligations that the PEP must carry out fully per contract.
+- Caches, stale data, and changes between check and execution can invalidate a decision.
+- Architecture must maintain control points across all relevant access paths, including asynchronous tasks.
+- Auditing must link policy decisions with actual actions and outcomes at resources.

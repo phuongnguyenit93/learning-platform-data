@@ -1,33 +1,33 @@
-# Untrusted object graph: Ranh giới tin cậy khi giải tuần tự hóa đồ thị đối tượng
+# Untrusted Object Graph: Trust Boundaries When Deserializing Object Graphs
 
-## 1. Khái niệm và mục tiêu bài học
+## 1. Concept and Learning Objectives
 
-**Untrusted object graph** là một đồ thị đối tượng được tạo, tái tạo hoặc cập nhật từ **dữ liệu chưa đáng tin cậy**. Dữ liệu ấy có thể đến từ HTTP request, file upload, message queue, cache, cơ sở dữ liệu, cookie, session token hoặc một đối tác tích hợp. Đồ thị có thể gồm nhiều đối tượng (*nodes*) kết nối với nhau bằng tham chiếu (*edges*), mang theo kiểu dữ liệu, thuộc tính, danh sách, mối quan hệ và đôi khi cả khả năng kích hoạt hành vi trong thư viện ứng dụng.
+An **untrusted object graph** is an object graph created, reconstructed, or updated from **untrusted data**. That data may originate from an HTTP request, file upload, message queue, cache, database, cookie, session token, or integration partner. The graph can consist of multiple objects (*nodes*) connected by references (*edges*), carrying data types, properties, lists, relationships, and sometimes the ability to trigger behavior inside application libraries.
 
-Trong một số định dạng tuần tự hóa hướng đối tượng, quá trình **deserialization** không chỉ đọc chuỗi rồi trả về các giá trị nguyên thủy. Nó có thể yêu cầu runtime **khôi phục lớp cụ thể, thiết lập tham chiếu, gọi các hook chuyên biệt, tra cứu class/constructor hoặc thực hiện logic trong các thành phần liên quan**. Nếu attacker được điều khiển những lựa chọn này, vấn đề trở thành một ranh giới **dữ liệu → object construction/lifecycle/interpreter**.
+In certain object-oriented serialization formats, **deserialization** does more than read a string and return primitive values. It can instruct the runtime to **restore concrete classes, establish references, invoke specialized hooks, look up classes/constructors, or execute logic in related components**. If an attacker controls these choices, the problem becomes a **data -> object construction/lifecycle/interpreter** boundary.
 
-Bài thuộc chương **Deserialization** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module nghiên cứu injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi, bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+This lesson belongs to the **Deserialization** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module studies injection when untrusted data is interpreted as commands, queries, or executable syntax, covering SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-specific defenses.
 
-**Thông điệp cốt lõi:** Không cho input quyết định tùy ý **kiểu đối tượng, graph shape, tham chiếu, hành vi khởi tạo và quyền nghiệp vụ**; ưu tiên giải mã thành **dữ liệu thuần có schema**, rồi tự xây domain objects từ danh sách kiểu và thao tác do ứng dụng kiểm soát.
+**Core message:** Do not let input arbitrarily decide **object types, graph shape, references, initialization behavior, or business privileges**; prefer decoding into **schema-validated plain data**, then construct domain objects from application-controlled types and operations.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **serialized bytes**, **data tree** và **object graph** có tham chiếu/identity.
-2. Giải thích vì sao một đồ thị có nhiều lớp, hooks và references có bề mặt rủi ro hơn DTO đơn giản.
-3. Nhận diện **gadget chains**, polymorphic type metadata, object injection, property-based abuse và prototype pollution.
-4. Thiết kế **data-only format → schema validation → typed DTO → business authorization**.
-5. Biết khi nào các biện pháp như **type allowlist, deserialization filters, size/depth/alias limits** có ích và giới hạn của chúng.
-6. Phân tích những API phổ biến ở Python, Java, JavaScript, .NET, PHP và YAML.
-7. Kiểm thử **side effects trước validation**, reference cycles, resource exhaustion và quyền của đối tượng được tạo.
-8. Lập checklist review cho API, queue, cache, stored objects và tích hợp hệ thống.
+1. Distinguish **serialized bytes**, **data trees**, and **object graphs** with references/identity.
+2. Explain why a graph with multiple classes, hooks, and references has a larger risk surface than a simple DTO.
+3. Identify **gadget chains**, polymorphic type metadata, object injection, property-based abuse, and prototype pollution.
+4. Design **data-only format -> schema validation -> typed DTO -> business authorization**.
+5. Know when measures like **type allowlists, deserialization filters, and size/depth/alias limits** help and understand their limitations.
+6. Analyze common APIs across Python, Java, JavaScript, .NET, PHP, and YAML.
+7. Test **side effects before validation**, reference cycles, resource exhaustion, and permissions on constructed objects.
+8. Build a review checklist for APIs, queues, caches, stored objects, and system integrations.
 
-## 2. Object graph là gì? Khác gì data tree?
+## 2. What Is an Object Graph? How Does It Differ from a Data Tree?
 
-Một **data tree** đơn giản gồm object/array/primitive values phân cấp, thường thấy khi parse JSON. Một **object graph** rộng hơn có thể chứa **cùng một đối tượng được nhiều nơi tham chiếu**, chu trình, lớp cụ thể với phương thức và trạng thái, hoặc đối tượng chứa các đối tượng khác.
+A simple **data tree** consists of hierarchical objects/arrays/primitive values, commonly seen when parsing JSON. A broader **object graph** can contain **the same object referenced from multiple places**, cycles, concrete classes with methods and state, or objects containing other objects.
 
-Ví dụ tình huống nghiệp vụ:
+Example business scenario:
 
 ~~~text
 Order
@@ -41,69 +41,69 @@ Order
   +-- payment --------> PaymentMethod
 ~~~
 
-Ở đây, `customer` và `approver` có thể trỏ tới **cùng một object instance**. Nếu serializer hỗ trợ identity/reference preservation, dữ liệu có thể mô tả điều đó. Một format chỉ biểu diễn tree có thể lặp lại hai object có nội dung giống nhau nhưng **không nhất thiết biểu đạt chúng là cùng một instance**.
+Here, `customer` and `approver` may point to **the same object instance**. If the serializer supports identity/reference preservation, the data can describe that. A tree-only format can repeat two objects with identical contents, but **does not necessarily express that they are the same instance**.
 
-### 2.1. Nodes, edges, identity và cycles
+### 2.1. Nodes, Edges, Identity, and Cycles
 
-| Thuộc tính | Ý nghĩa | Rủi ro cần xem |
+| Property | Meaning | Risk to Examine |
 | --- | --- | --- |
-| Node | Đối tượng/giá trị trong graph | Node có kiểu hoặc lifecycle hook ngoài dự kiến. |
-| Edge | Tham chiếu từ object A tới B | Liên kết với target không được phép. |
-| Identity | Hai tham chiếu có trỏ cùng instance không? | Logic chia sẻ/copy sai, bị bypass validation. |
-| Cycle | A → B → A, hoặc một self-reference | Recursion/stack/memory exhaustion. |
-| Type | Lớp runtime của từng node | Attacker chọn subtype có behavior mạnh. |
-| Metadata | Type discriminator, reference ID, constructor args | Bị diễn giải như chỉ dẫn tạo object/graph. |
-| Collection size | Độ dài array/map/set và số nodes | DoS dù mỗi field riêng lẻ đều hợp lệ. |
+| Node | Object/value in the graph | Node has an unexpected type or lifecycle hook. |
+| Edge | Reference from object A to B | Linking to an unauthorized target. |
+| Identity | Do two references point to the same instance? | Incorrect sharing/copying logic, validation bypass. |
+| Cycle | A -> B -> A, or a self-reference | Recursion/stack/memory exhaustion. |
+| Type | Runtime class of each node | Attacker chooses a subtype with powerful behavior. |
+| Metadata | Type discriminator, reference ID, constructor args | Interpreted as instructions to create objects/graphs. |
+| Collection size | Length of arrays/maps/sets and node count | DoS even if every individual field is valid. |
 
-**Object identity khác object equality.** Hai objects có cùng fields chưa chắc là cùng reference. Nếu business logic dựa vào `===`/reference identity, hoặc serialization framework có cơ chế `$id`/`$ref` riêng, phải hiểu rõ việc graph được tái tạo.
+**Object identity differs from object equality.** Two objects with the same fields are not necessarily the same reference. If business logic relies on `===`/reference identity, or the serialization framework has its own `$id`/`$ref` mechanism, understand clearly how the graph is reconstructed.
 
-### 2.2. Chu trình không tự là lỗ hổng
+### 2.2. Cycles Are Not Inherently a Vulnerability
 
-Một cây đơn giản không có cycle, nhưng mô hình domain có thể có parent↔child, graph algorithms hoặc cache linked objects hợp lệ. **Vấn đề không phải “mọi cycle đều độc hại”** mà là parser/serializer có phải xử lý cycles từ input chưa tin cậy không, có giới hạn và có business use case hợp lệ không.
+A simple tree has no cycles, yet a domain model may validly have parent<->child links, graph algorithms, or cached linked objects. **The issue is not "every cycle is malicious,"** but whether the parser/serializer must handle cycles from untrusted input, has bounds, and serves a valid business use case.
 
-### 2.3. Graph shape thuộc về hợp đồng bảo mật
+### 2.3. Graph Shape Belongs to the Security Contract
 
-Không đủ chỉ kiểm tra mọi field có đúng kiểu. Cần hỏi:
+Checking that every field has the right type is not enough. Ask:
 
-- Có bao nhiêu nodes/edges được phép?
-- Có được phép **alias** một node từ nhiều chỗ không?
-- Có được tạo chu trình không?
-- Tham chiếu có được trỏ tới ID ngoài request/tenant không?
-- Phần tử nào được phép là object cụ thể hoặc subtype?
-- Có object nào mang authority/capability như file handle, connection, command executor không?
+- How many nodes/edges are permitted?
+- Is **aliasing** a node from multiple places allowed?
+- Are cycles allowed?
+- Can references point to IDs outside the request/tenant?
+- Which elements may be concrete objects or subtypes?
+- Do any objects carry authority/capabilities such as file handles, connections, or command executors?
 
-## 3. Ranh giới từ byte stream đến domain action
+## 3. Boundary from Byte Stream to Domain Action
 
-Một luồng xử lý có thể có dạng:
+A processing flow may take the form:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn: request, file, queue, cache, DB"] --> B["Giới hạn bytes và xác thực provenance"]
+    A["Source: request, file, queue, cache, DB"] --> B["Limit bytes and verify provenance"]
     B --> C["Parser/Deserializer"]
-    C --> D{"Deserializer có chọn runtime class, hook, reference?"}
-    D -->|"Có, dữ liệu điều khiển"| E["Object graph chưa tin cậy"]
-    E --> F["Gadget/hook, side effect hoặc graph DoS có thể xảy ra"]
+    C --> D{"Does deserializer select runtime class, hook, reference?"}
+    D -->|"Yes, data-controlled"| E["Untrusted object graph"]
+    E --> F["Gadget/hook, side effect, or graph DoS may occur"]
     D -->|"Data-only, type allowlist"| G["Primitive tree / typed DTO"]
     G --> H["Schema + depth/count/resource limits"]
-    H --> I["Tạo domain model bằng code cố định"]
+    H --> I["Construct domain model with fixed code"]
     I --> J["Authorization: actor, tenant, target, action"]
-    J --> K["Thao tác được phép và safe downstream API"]
-    F --> L["Không thể sửa side effect trước đó chỉ bằng validation sau parse"]
+    J --> K["Permitted operation and safe downstream API"]
+    F --> L["Cannot fix prior side effects with post-parse validation alone"]
 ~~~
 
-**Đặc biệt quan trọng:** Trong một số unsafe deserializers, hook hoặc gadget có thể chạy **trong quá trình deserialize**, trước khi ứng dụng nhận được object để kiểm tra. Một lệnh `validate(obj)` đặt sau đó **không hồi tố chặn hành vi đã xảy ra**.
+**Crucial point:** In some unsafe deserializers, hooks or gadgets can execute **during deserialization**, before the application receives the object for inspection. A `validate(obj)` call placed afterward **cannot retroactively block behavior that already occurred**.
 
-### 3.1. Những trust boundaries độc lập
+### 3.1. Independent Trust Boundaries
 
-1. **Bytes → parser:** giới hạn input, format, encoding và tính hợp lệ cú pháp.
-2. **Parser → object type:** chỉ ứng dụng được quyết định classes/subtypes có thể tạo.
-3. **Graph → relationships:** số lượng, identity, depth, cycles và external references đúng contract.
-4. **DTO → domain model:** map bằng code cụ thể, không gọi constructors theo tên do client cung cấp.
-5. **Domain → authorization:** actor có quyền tạo/sửa object và liên kết tới resource nào?
-6. **Domain → downstream interpreter:** SQL, HTML, shell, template, XPath vẫn cần phòng vệ riêng.
-7. **Events/logs → observability:** lỗi parse và dữ liệu dump không được tiết lộ secrets.
+1. **Bytes -> parser:** input limits, format, encoding, and syntactic validity.
+2. **Parser -> object type:** only the application may decide which classes/subtypes can be created.
+3. **Graph -> relationships:** counts, identity, depth, cycles, and external references match the contract.
+4. **DTO -> domain model:** map using explicit code; do not invoke constructors by client-provided names.
+5. **Domain -> authorization:** does the actor have permission to create/modify objects and link to which resources?
+6. **Domain -> downstream interpreter:** SQL, HTML, shell, templates, and XPath still require separate defenses.
+7. **Events/logs -> observability:** parse errors and dumped data must not disclose secrets.
 
-### 3.2. Bất biến an toàn
+### 3.2. Security Invariant
 
 ~~~text
 Accepted input
@@ -115,26 +115,26 @@ Accepted input
   => only intended business action is executed
 ~~~
 
-Đây là **mô hình yêu cầu**, không phải một quy tắc tự động được thỏa vì API có tên `deserialize` hay `parse`.
+This is a **requirement model**, not a rule automatically satisfied just because an API is named `deserialize` or `parse`.
 
-## 4. Serialization format không quyết định mọi thứ
+## 4. Serialization Format Does Not Decide Everything
 
-Hai hệ thống cùng nhận JSON vẫn có thể có mô hình tin cậy khác nhau. Sự khác biệt nằm ở **parser, object mapper và cấu hình**.
+Two systems both accepting JSON can still have different trust models. The difference lies in **the parser, object mapper, and configuration**.
 
-| Format/API | Mô hình phổ biến | Rủi ro cần xem |
+| Format/API | Common Model | Risk to Examine |
 | --- | --- | --- |
-| JSON parser thuần | Object/array/string/number/bool/null | Type/size/depth, duplicate keys, business validation; không tự chạy mã native qua JSON grammar. |
-| JSON + polymorphic mapper | JSON → classes/subtypes | Type discriminator do user ảnh hưởng có thể chọn class ngoài ý định. |
-| Python `pickle` | Python-specific object serialization | Tài liệu pickle có khả năng chỉ dẫn callable/object reconstruction; **không dùng với input chưa tin cậy**. |
-| Java native serialization | Object graphs qua `ObjectInputStream` | Classes, deserialization hooks, gadget chains và resource abuse. |
-| YAML với object tags | Tuỳ loader, có thể tạo custom types | Unsafe loader có thể dựng objects; aliases có thể tạo graph phức tạp. |
-| PHP `unserialize` | Khôi phục PHP values/objects | Magic methods và gadget chains có thể bị kích hoạt. |
-| .NET legacy native object serializers | Khôi phục object graphs tùy formatter | Một số API legacy nguy hiểm, cần tránh khi dữ liệu chưa tin cậy. |
-| Protobuf/Avro/schema-first | Typed messages theo schema | Hạn chế arbitrary runtime classes, nhưng vẫn cần limits và authz. |
+| Plain JSON parser | Object/array/string/number/bool/null | Type/size/depth, duplicate keys, business validation; does not run native code via JSON grammar. |
+| JSON + polymorphic mapper | JSON -> classes/subtypes | User-influenced type discriminator can select unintended classes. |
+| Python `pickle` | Python-specific object serialization | Pickle streams can direct callable/object reconstruction; **do not use with untrusted input**. |
+| Java native serialization | Object graphs via `ObjectInputStream` | Classes, deserialization hooks, gadget chains, and resource abuse. |
+| YAML with object tags | Depending on loader, can instantiate custom types | Unsafe loaders can build objects; aliases can create complex graphs. |
+| PHP `unserialize` | Restores PHP values/objects | Magic methods and gadget chains may be triggered. |
+| .NET legacy native object serializers | Restores object graphs depending on formatter | Some legacy APIs are dangerous; avoid when data is untrusted. |
+| Protobuf/Avro/schema-first | Schema-typed messages | Restricts arbitrary runtime classes, but still needs limits and authz. |
 
-**JSON không phải "luôn an toàn" và pickle không phải "luôn dẫn tới RCE".** Chính xác hơn: JSON parser thuần thường chỉ tạo dữ liệu, nhưng code sử dụng dữ liệu có thể có lỗi khác; pickle có **khả năng thực thi các thao tác nguy hiểm trong unpickling**, vì vậy không an toàn để tải dữ liệu từ nguồn chưa tin cậy.
+**JSON is not "always safe" and pickle does not "always lead to RCE."** More accurately: plain JSON parsers typically produce only data, though code consuming the data may have other flaws; pickle has **the capability to execute dangerous operations during unpickling**, making it unsafe for loading data from untrusted sources.
 
-### 4.1. Safe parser không đồng nghĩa safe downstream
+### 4.1. Safe Parser Does Not Equal Safe Downstream
 
 ~~~json
 {
@@ -144,47 +144,47 @@ Hai hệ thống cùng nhận JSON vẫn có thể có mô hình tin cậy khác
 }
 ~~~
 
-JSON hoàn toàn hợp lệ về cú pháp. Nếu actor chỉ sở hữu `acct-a`, một backend không kiểm tra ownership sẽ có **authorization flaw**, dù deserializer không tạo object nguy hiểm.
+The JSON is completely valid syntactically. If the actor only owns `acct-a`, a backend that fails to check ownership has an **authorization flaw**, even though the deserializer created no dangerous objects.
 
-### 4.2. Binary không đồng nghĩa unsafe; text không đồng nghĩa safe
+### 4.2. Binary Does Not Equal Unsafe; Text Does Not Equal Safe
 
-Có những binary protocols schema-first với type system cố định, và những text formats có custom constructors/tags. Đánh giá dựa trên **khả năng của parser/mapper, runtime object graph và cách dùng kết quả**, không dựa vào việc file có đuôi `.json` hay `.bin`.
+There are schema-first binary protocols with fixed type systems, and text formats with custom constructors/tags. Evaluate based on **the capabilities of the parser/mapper, runtime object graph, and how the result is used**, not based on whether a file ends in `.json` or `.bin`.
 
-## 5. Gadget chains và tác động xảy ra trong quá trình khôi phục
+## 5. Gadget Chains and Impacts Occurring During Restoration
 
-**Gadget** là một class/method/hook có sẵn trong ứng dụng hoặc dependency mà khi tham gia một flow deserialization nhất định có thể thực hiện hành vi ngoài ý định. **Gadget chain** là đường kết hợp nhiều thành phần như vậy để biến dữ liệu thành một side effect nguy hiểm.
+A **gadget** is an existing class/method/hook in the application or dependency that, when participating in a given deserialization flow, can perform unintended behavior. A **gadget chain** is a path combining multiple such components to turn data into a dangerous side effect.
 
-Không phải ứng dụng nào cũng có một chain khả thi. Khả năng thành công phụ thuộc **serializer, classes trên classpath, version, filters, graph shape, hooks và môi trường thực thi**.
+Not every application has a viable chain. Feasibility depends on **serializer, classes on the classpath, versions, filters, graph shape, hooks, and execution environment**.
 
-### 5.1. Vì sao không cần “gửi mã nguồn mới”?
+### 5.1. Why Is "Sending New Source Code" Unnecessary?
 
-Attacker có thể không gửi bytecode mới. Một số deserializers cho phép dữ liệu **chọn cách ghép các object đã tồn tại** và khiến logic trong thư viện xử lý chúng theo đường có sẵn. Vì vậy:
+An attacker might not send new bytecode. Some deserializers allow data to **choose how existing objects are assembled** and cause library logic to process them along an existing path. Therefore:
 
-- Chặn literal từ khóa như `exec` bằng regex không giải quyết rủi ro.
-- Chỉ kiểm tra object sau khi deserialize có thể đã quá muộn.
-- "Payload không chứa code" không chứng minh nó không thể gây side effect.
-- Dependencies thay đổi có thể làm bề mặt gadget thay đổi dù endpoint không đổi.
+- Blocking literal keywords like `exec` with regex does not solve the risk.
+- Checking the object only after deserialization may already be too late.
+- "The payload contains no code" does not prove it cannot cause side effects.
+- Dependency changes can alter the gadget surface even when the endpoint is unchanged.
 
-### 5.2. Mô hình hậu quả
+### 5.2. Consequence Model
 
-| Hậu quả | Điều kiện tổng quát |
+| Consequence | General Condition |
 | --- | --- |
-| Thực thi hành vi ngoài ý định | Runtime gọi code từ graph/hook/dispatcher có quyền. |
-| Đọc file hoặc gọi network | Thành phần được dựng có quyền truy cập tài nguyên tương ứng. |
-| Sửa trạng thái | Object setters/hooks hoặc business mapping thực hiện side effect. |
-| DoS | Graph quá sâu/rộng, cycles, hash/comparator behavior, CPU/RAM amplification. |
-| Type confusion | Mapper/backend tin subtype hoặc interface không hợp contract. |
-| Authorization bypass | Graph liên kết tới actor/tenant/resource trái phép. |
+| Unintended behavior execution | Runtime calls code from graph/hook/dispatcher with privileges. |
+| File read or network call | Constructed component has permission to access the corresponding resource. |
+| State modification | Object setters/hooks or business mapping perform side effects. |
+| DoS | Overly deep/wide graph, cycles, hash/comparator behavior, CPU/RAM amplification. |
+| Type confusion | Mapper/backend trusts a subtype or interface violating the contract. |
+| Authorization bypass | Graph links to an unauthorized actor/tenant/resource. |
 
-**Không nên đánh giá rủi ro chỉ bằng câu hỏi “có RCE hay không?”** Một graph không gây RCE vẫn có thể làm lộ dữ liệu, phá integrity hoặc tính sẵn sàng.
+**Risk should not be evaluated solely by asking "Is there RCE?"** A graph that does not cause RCE can still leak data, break integrity, or harm availability.
 
-### 5.3. Phòng vệ ưu tiên
+### 5.3. Primary Defense
 
-**Không deserialize arbitrary objects từ nguồn chưa tin cậy.** Dùng data-only formats và mapped DTO allowlist; giới hạn graph shape và bảo đảm side effects xảy ra **sau** schema/authorization. Filters/sandboxing là lớp bổ sung khi bắt buộc tích hợp định dạng legacy.
+**Do not deserialize arbitrary objects from untrusted sources.** Use data-only formats and a mapped DTO allowlist; bound graph shape and ensure side effects occur **after** schema/authorization. Filters/sandboxing are supplemental layers when legacy format integration is unavoidable.
 
-## 6. Kiểu đa hình (polymorphism) và type metadata không tin cậy
+## 6. Polymorphism and Untrusted Type Metadata
 
-Trong OOP, một field có thể được khai báo là interface/base class nhưng chứa nhiều subtypes. Polymorphic serialization đôi khi gắn metadata vào message để mapper biết sẽ tạo class nào.
+In OOP, a field may be declared as an interface/base class while holding multiple subtypes. Polymorphic serialization sometimes embeds metadata in the message so the mapper knows which class to instantiate.
 
 ~~~json
 {
@@ -195,9 +195,9 @@ Trong OOP, một field có thể được khai báo là interface/base class nh�
 }
 ~~~
 
-**Trường `type` không nguy hiểm tự thân.** Nguy cơ xuất hiện khi mapper coi nội dung đó là **tên lớp runtime bất kỳ** hoặc tự tìm lớp/constructor thông qua reflection mà không có allowlist.
+**The `type` field is not inherently dangerous.** Danger arises when the mapper treats its content as **an arbitrary runtime class name** or automatically resolves classes/constructors through reflection without an allowlist.
 
-### 6.1. Anti-pattern: type string → class lookup
+### 6.1. Anti-Pattern: Type String -> Class Lookup
 
 ~~~text
 input.type
@@ -212,18 +212,18 @@ construct arbitrary subtype
 deserialization hooks / post-processing
 ~~~
 
-Nếu input do user quyết định, đó là **trao quyền chọn runtime type** vượt quá yêu cầu nghiệp vụ.
+If the input is user-controlled, this **grants authority to select runtime types** beyond business requirements.
 
-### 6.2. Thiết kế an toàn: discriminator → variant cố định
+### 6.2. Safe Design: Discriminator -> Fixed Variant
 
 ~~~json
 {
   "kind": "text",
-  "data": {"text": "Xin chào"}
+  "data": {"text": "Hello"}
 }
 ~~~
 
-Ứng dụng có thể định nghĩa:
+The application can define:
 
 ~~~text
 kind = "text"    => TextBlockDto
@@ -232,21 +232,21 @@ kind = "button"  => ButtonBlockDto
 else             => reject
 ~~~
 
-Không map từ `kind` sang tên module/class do user nhập. Mỗi variant có **schema rõ và giới hạn riêng**; ví dụ image block chỉ chấp nhận media asset ID đã được cấp quyền, không tạo network downloader từ URL tự chọn.
+Do not map `kind` to a user-supplied module/class name. Each variant has a **clear schema and specific limits**; for example, an image block accepts only an authorized media asset ID, rather than creating a network downloader from a chosen URL.
 
-### 6.3. Tại sao “loại nào có trên classpath cũng được” là sai?
+### 6.3. Why Is "Any Class on the Classpath Is Fine" Wrong?
 
-Classpath/dependencies thường chứa nhiều classes không phải domain DTO, có logic initialization/deserialization hooks hoặc quyền mạnh. Việc chúng tồn tại là điều bình thường; **chúng không trở thành permitted input types** chỉ vì đang được deploy.
+The classpath/dependencies typically contain many classes that are not domain DTOs and carry initialization logic, deserialization hooks, or strong privileges. Their presence is normal; **they do not become permitted input types** simply because they are deployed.
 
-### 6.4. Phân biệt type validation và permission
+### 6.4. Distinguish Type Validation from Permission
 
-Ngay cả một subtype `AdminReportDto` được phép theo schema cũng không có nghĩa user nào cũng được tạo report đó. Phải kiểm **actor, scope, target và hành động** sau khi DTO đã được kiểm tra.
+Even a schema-permitted `AdminReportDto` subtype does not mean every user is allowed to create that report. **Actor, scope, target, and action** must be checked after the DTO is validated.
 
-## 7. Graph depth, width, alias và cycles: rủi ro về tài nguyên
+## 7. Graph Depth, Width, Aliases, and Cycles: Resource Risks
 
-Một object graph có thể vượt quá ngân sách tài nguyên dù mọi node đều thuộc class được cho phép.
+An object graph can exceed resource budgets even when every node belongs to an allowed class.
 
-### 7.1. Độ sâu (depth)
+### 7.1. Depth
 
 ~~~text
 Node
@@ -256,9 +256,9 @@ Node
                 └── ...
 ~~~
 
-Deserialization, recursive validation, equality, serialization lại hoặc log formatting có thể tiêu thụ stack/CPU với cấu trúc sâu bất thường.
+Deserialization, recursive validation, equality checks, re-serialization, or log formatting can consume stack/CPU on abnormally deep structures.
 
-### 7.2. Độ rộng (width) và cardinality
+### 7.2. Width and Cardinality
 
 ~~~text
 Root
@@ -268,36 +268,36 @@ Root
  └── items[N]
 ~~~
 
-Số items rất lớn có thể làm tốn RAM/CPU, tăng số DB writes hoặc gây cascading work. Giới hạn **bytes của input** là cần thiết nhưng không phải là limit đầy đủ với mọi graph format và transform.
+Very large item counts can exhaust RAM/CPU, increase DB writes, or trigger cascading work. Limiting **input bytes** is necessary but not sufficient across all graph formats and transforms.
 
-### 7.3. Alias/reference amplification
+### 7.3. Alias/Reference Amplification
 
-Một số formats hỗ trợ refs/anchors có thể mô tả việc **nhiều edges cùng trỏ tới một object**. Nếu application tự clone/expand/flatten graph, một input tương đối nhỏ có thể tạo lượng công việc rất lớn.
+Some formats supporting refs/anchors can describe **multiple edges pointing to a single object**. If the application clones/expands/flattens the graph, a relatively small input can generate massive amounts of work.
 
 ### 7.4. Cycles
 
-Nếu input cho phép A → B → A, một traversal không theo dõi các nodes đã thăm có thể không dừng. Không nhất thiết phải cấm mọi cycle ở mức parser; có thể cần **cycle policy, reference count/depth limits và visited-set traversal**.
+If input permits A -> B -> A, a traversal that does not track visited nodes may fail to terminate. It is not always necessary to forbid every cycle at the parser level; **a cycle policy, reference count/depth limits, and visited-set traversal** may be required.
 
-### 7.5. Các loại quota
+### 7.5. Types of Quotas
 
-| Quota | Bảo vệ gì? | Lưu ý |
+| Quota | What Does It Protect? | Notes |
 | --- | --- | --- |
-| Raw bytes | Giảm kích thước input trước parser. | Không tự giới hạn expansion/decompression. |
-| Max depth | Giảm recursion và nested structures. | Phải áp cả ở mapper/validator. |
-| Max nodes | Giới hạn tổng objects được tạo. | Cần đếm đúng alias/refs tùy format. |
-| Max edges/references | Giảm graphs quá liên kết. | Tránh repeated traversal gây amplification. |
-| Collection sizes | Giới hạn arrays/maps/sets. | Đặt theo nghiệp vụ, không chỉ kỹ thuật. |
-| Max string lengths | Giảm bộ nhớ và downstream work. | Đếm theo encoding/normalization contract. |
-| Time/CPU/memory | Containment khi xử lý vẫn đắt. | Thread timeout không nhất thiết hủy deserializer đồng bộ. |
-| Concurrency | Ngăn nhiều jobs cùng bão hòa service. | Áp quotas theo tenant/actor. |
+| Raw bytes | Reduces input size before parser. | Does not inherently limit expansion/decompression. |
+| Max depth | Reduces recursion and nested structures. | Must also be enforced in mapper/validator. |
+| Max nodes | Limits total instantiated objects. | Must count aliases/refs accurately per format. |
+| Max edges/references | Reduces overly connected graphs. | Prevents repeated traversal causing amplification. |
+| Collection sizes | Limits arrays/maps/sets. | Set per business contract, not merely technical defaults. |
+| Max string lengths | Reduces memory and downstream work. | Count according to encoding/normalization contract. |
+| Time/CPU/memory | Containment when processing remains expensive. | Thread timeouts do not necessarily abort synchronous deserializers. |
+| Concurrency | Prevents many jobs from saturating the service together. | Apply per-tenant/actor quotas. |
 
-### 7.6. Kiểm tra tương thích với thư viện thật
+### 7.6. Verify Compatibility with the Real Library
 
-Không phải mọi serializer expose đủ limit hooks. Nếu parser không thể enforce depth/refs/time, lựa chọn là **chuyển parser/format, giới hạn ở tầng khác hoặc cô lập trong process ít quyền**. Đừng ghi trong tài liệu vận hành rằng đã có maxdepth nếu parser chỉ có max-bytes.
+Not every serializer exposes sufficient limit hooks. If a parser cannot enforce depth/refs/time, the options are **switching parsers/formats, limiting at another layer, or isolating in a low-privilege process**. Do not document in operations runbooks that maxdepth is enforced if the parser only enforces max-bytes.
 
-## 8. Bảo mật mối quan hệ nghiệp vụ trong graph
+## 8. Securing Business Relationships in the Graph
 
-Giả sử một JSON document biểu diễn đơn hàng:
+Suppose a JSON document represents an order:
 
 ~~~json
 {
@@ -310,19 +310,19 @@ Giả sử một JSON document biểu diễn đơn hàng:
 }
 ~~~
 
-Mọi field có thể đúng kiểu, nhưng backend vẫn cần xác định:
+Every field may have the right type, yet the backend still needs to determine:
 
-- `customer-42` có thuộc tenant hiện tại?
-- Actor có được phép tạo/sửa `ORD-100`?
-- `customer-99` có quyền làm reviewer?
-- `SKU-1` có được phép giao dịch với customer/tenant đó?
-- Tổng quantity, giá, discount và trạng thái đơn có đáp ứng business rules?
+- Does `customer-42` belong to the current tenant?
+- Is the actor allowed to create/modify `ORD-100`?
+- Does `customer-99` have permission to act as reviewer?
+- Is `SKU-1` permitted for transactions with that customer/tenant?
+- Do total quantity, price, discount, and order status satisfy business rules?
 
-**Schema-valid không đồng nghĩa authorized.** Không cho input trực tiếp tạo graph domain gắn với entities có sẵn rồi "lưu tất cả": user có thể **gắn quan hệ với resource ngoài quyền**.
+**Schema-valid does not mean authorized.** Do not let input directly construct a domain graph linked to existing entities and then "save all": a user can **attach relationships to out-of-scope resources**.
 
-### 8.1. ID references không phải object capabilities
+### 8.1. ID References Are Not Object Capabilities
 
-Thay vì cho client truyền serialized `Customer` object đầy đủ, nhận một **typed identifier** rồi server lookup có kiểm soát:
+Instead of letting the client pass a full serialized `Customer` object, accept a **typed identifier** and have the server perform a controlled lookup:
 
 ~~~text
 client sends customerId
@@ -337,45 +337,45 @@ server queries customer constrained by actor/tenant
 server creates approved order relationship
 ~~~
 
-Nếu client gửi một object có `role="admin"`, field đó không được tự trở thành **quyền của actor** chỉ vì mapper tạo được object.
+If the client sends an object with `role="admin"`, that field must not automatically become **the actor's privilege** just because the mapper constructed the object.
 
-### 8.2. Avoid mass assignment
+### 8.2. Avoid Mass Assignment
 
-Một DTO nhận trực tiếp mọi property do client gửi và copy vào domain entity có thể gây **mass assignment/overposting**: những trường như `ownerId`, `approved`, `isAdmin` hoặc `tenantId` bị ghi trái ý định.
+A DTO that accepts every client-sent property directly and copies it into a domain entity can cause **mass assignment/overposting**: fields like `ownerId`, `approved`, `isAdmin`, or `tenantId` are overwritten unintentionally.
 
-Phòng vệ là **field allowlist theo action**, tách create/update DTO khỏi domain entity, không cho input cập nhật field chỉ server quản lý.
+The defense is a **per-action field allowlist**, separating create/update DTOs from domain entities and preventing input from updating server-managed fields.
 
-## 9. Lifecycle hooks và side effects trước validation
+## 9. Lifecycle Hooks and Side Effects Before Validation
 
-Một số serialization frameworks cho phép thực thi logic khi khôi phục đối tượng, ví dụ:
+Some serialization frameworks allow executing logic during object restoration, for example:
 
-- **Python pickle:** object reconstruction có thể tham chiếu callable; unsafe unpickling không chỉ là đọc cấu trúc.
-- **Java native serialization:** các hooks như `readObject`, `readResolve`, `readExternal` hoặc logic từ collection/comparator có thể xuất hiện trong quá trình đọc graph.
-- **PHP unserialize:** magic methods như `__unserialize`/`__wakeup` và những lifecycle methods sau đó, tùy class/runtime.
-- **.NET legacy formatters:** có thể gắn với object construction/callback/serialization behaviors tùy API.
-- **YAML object loaders:** tùy loader/tags, có thể tạo instance hoặc gọi constructors.
+- **Python pickle:** object reconstruction can reference callables; unsafe unpickling is not merely reading a structure.
+- **Java native serialization:** hooks such as `readObject`, `readResolve`, `readExternal`, or logic from collections/comparators can run while reading the graph.
+- **PHP unserialize:** magic methods such as `__unserialize`/`__wakeup` and subsequent lifecycle methods, depending on class/runtime.
+- **.NET legacy formatters:** may involve object construction/callback/serialization behaviors depending on the API.
+- **YAML object loaders:** depending on loader/tags, can instantiate objects or invoke constructors.
 
-**Không nên nói mọi deserializer đều “gọi constructor” theo cùng cách.** Ví dụ Java Serializable object có lifecycle khôi phục riêng, không đơn giản gọi constructor của mọi serializable class. Phải kiểm tra đúng runtime/API và các hooks thật.
+**Do not claim that every deserializer "calls constructors" the same way.** For instance, Java `Serializable` objects have their own restoration lifecycle and do not simply invoke the constructor of every serializable class. Always verify the exact runtime/API and actual hooks.
 
-### 9.1. Validation sau deserialize có thể quá muộn
+### 9.1. Post-Deserialization Validation Can Be Too Late
 
 ~~~text
 serialized input
   -> deserialize()
      -> framework resolves object type
      -> object-reconstruction callbacks or gadget behavior
-  -> validate(object)            <-- xảy ra sau các bước trên
+  -> validate(object)            <-- occurs after the steps above
 ~~~
 
-Nếu hành vi không mong muốn đã xảy ra ở bước `deserialize()`, `validate()` không chặn được.
+If undesirable behavior already occurred in `deserialize()`, `validate()` cannot block it.
 
-### 9.2. Ranh giới đúng
+### 9.2. Proper Boundary
 
-Với untrusted external data: **chỉ data parser có cấu trúc cố định** rồi map từng field vào DTO. Khi format legacy buộc native serialization, chỉ sử dụng với **nguồn đã kiểm soát, quyền tối thiểu, allowlist/filter và threat model rõ**, không giả định filter là cơ chế loại bỏ mọi gadget.
+For untrusted external data: **only a fixed-structure data parser**, mapping field by field into a DTO. When legacy formats mandate native serialization, use it only with **controlled sources, least privilege, allowlists/filters, and a clear threat model**, without assuming filters eliminate every gadget.
 
-## 10. Chọn data-only format và typed DTO
+## 10. Choosing Data-Only Formats and Typed DTOs
 
-Một thiết kế ưu tiên là:
+A preferred design is:
 
 ~~~text
 Input bytes
@@ -387,9 +387,9 @@ Input bytes
   -> domain objects and side effects
 ~~~
 
-### 10.1. DTO là hợp đồng đầu vào, không phải domain entity
+### 10.1. A DTO Is an Input Contract, Not a Domain Entity
 
-Ví dụ DTO có fields:
+Example DTO with fields:
 
 ~~~json
 {
@@ -400,41 +400,41 @@ Ví dụ DTO có fields:
 }
 ~~~
 
-Server có thể tự thêm `ownerId`, `tenantId`, `status` và `createdAt` từ ngữ cảnh đáng tin. Không nhận các field đó dưới dạng user-provided object properties chỉ vì domain model có chúng.
+The server can add `ownerId`, `tenantId`, `status`, and `createdAt` from trusted context. Do not accept those fields as user-provided object properties simply because the domain model has them.
 
-### 10.2. Từ chối unknown fields nếu hợp đồng không cho extensions
+### 10.2. Reject Unknown Fields If the Contract Does Not Allow Extensions
 
-Nếu endpoint tạo đơn chỉ chấp nhận `customerId` và `items`, một field như `approved` nên bị từ chối hoặc bỏ qua **một cách có chính sách và kiểm thử rõ**, thay vì tự động gán vào entity. Với lệnh nhạy cảm, **reject unknown fields** thường dễ review hơn im lặng bỏ qua.
+If an order-creation endpoint accepts only `customerId` and `items`, a field like `approved` should be rejected or ignored **with a clear, tested policy**, rather than automatically assigned to the entity. For sensitive commands, **rejecting unknown fields** is usually easier to review than silent ignoring.
 
-### 10.3. Discriminator phải có allowlist cố định
+### 10.3. Discriminators Must Have a Fixed Allowlist
 
-Nếu data có `kind`, dùng enum + switch/dictionary do code định nghĩa; không build module path, constructor name hay reflection expression từ value. Đừng biến một **type label** thành khả năng nạp bất kỳ class nào.
+If data has `kind`, use a code-defined enum + switch/dictionary; do not build a module path, constructor name, or reflection expression from the value. Do not turn a **type label** into the ability to load arbitrary classes.
 
-### 10.4. Resource limits trước và sau parse
+### 10.4. Resource Limits Before and After Parsing
 
-Áp **request byte cap** trước khi cấp phát lớn, kiểm schema/cấu trúc sau parse và đặt **max collections/nodes/depth** theo business contract. Với parser có thể tạo object hoặc resolve references trong lúc đọc, cần limits **ngay tại parser**, không chỉ kiểm sau khi tree đã dựng.
+Apply a **request byte cap** before large allocations, check schema/structure after parsing, and set **max collections/nodes/depth** per the business contract. For parsers capable of creating objects or resolving references while reading, enforce limits **directly in the parser**, not only after the tree is built.
 
-## 11. Python: dùng JSON data-only thay vì unpickle input ngoài
+## 11. Python: Use Data-Only JSON Instead of Unpickling External Input
 
-### 11.1. Không dùng pickle cho nguồn chưa tin cậy
+### 11.1. Do Not Use Pickle for Untrusted Sources
 
-Trong Python, `pickle` là định dạng serialization dành cho những môi trường tin cậy nhất định, **không phải định dạng trao đổi dữ liệu an toàn từ người lạ**.
+In Python, `pickle` is a serialization format intended for specific trusted environments, **not a safe data exchange format for strangers**.
 
 ~~~python
 import pickle
 
-# KHÔNG AN TOÀN nếu raw_bytes từ request, file upload,
-# đối tác, queue không được xác thực hoặc dữ liệu stored chưa tin.
+# UNSAFE if raw_bytes comes from requests, file uploads,
+# partners, unauthenticated queues, or untrusted stored data.
 # obj = pickle.loads(raw_bytes)
 ~~~
 
-Không cần trình bày payload khai thác để hiểu vấn đề: cơ chế pickle có khả năng tái dựng objects và tham chiếu callables theo dữ liệu tuần tự hóa; **ngay cả khi không có một gadget cụ thể trong ví dụ**, đó là năng lực không nên trao cho external input.
+You do not need to present an exploit payload to understand the problem: pickle's mechanism can reconstruct objects and reference callables from serialized data; **even without a specific gadget in the example**, that capability should not be handed to external input.
 
-**Không sửa bằng regex chặn tên function hoặc module** bên trong pickle bytes. Không tự tạo một bộ "safe unpickler" đơn giản rồi tuyên bố hết rủi ro; phạm vi loại được nạp và lifecycle behavior cần kiểm chứng đầy đủ. Giải pháp ưu tiên là **không dùng pickle ở trust boundary này**.
+**Do not fix this with a regex blocking function or module names** inside pickle bytes. Do not build a simple "safe unpickler" and declare all risk eliminated; loadable type scope and lifecycle behavior require thorough verification. The preferred solution is **not using pickle at this trust boundary**.
 
-### 11.2. Ví dụ parse JSON với hợp đồng chặt
+### 11.2. Example Parsing JSON with a Strict Contract
 
-Giả sử API cho tạo đơn với dữ liệu:
+Suppose an order-creation API accepts data:
 
 ~~~json
 {
@@ -445,7 +445,7 @@ Giả sử API cho tạo đơn với dữ liệu:
 }
 ~~~
 
-Ví dụ Python nhận JSON bytes, giới hạn input, **từ chối duplicate keys**, từ chối giá trị số không hợp lệ và chỉ tạo dataclasses cố định:
+Python example that reads JSON bytes, bounds input, **rejects duplicate keys**, rejects invalid numeric values, and instantiates only fixed dataclasses:
 
 ~~~python
 from dataclasses import dataclass
@@ -524,53 +524,53 @@ def decode_order(raw: bytes) -> CreateOrderInput:
     )
 ~~~
 
-### 11.3. Giải thích những kiểm soát trong ví dụ
+### 11.3. Explaining the Controls in the Example
 
-- `json.loads` không tự nạp arbitrary Python classes theo type names trong JSON.
-- Chỉ tạo `ItemInput` và `CreateOrderInput` **sau khi** kiểm tra shape và kiểu field.
-- `object_pairs_hook` giúp từ chối duplicate keys tránh sự bất đồng “first wins/last wins” giữa các tầng.
-- `parse_constant` từ chối những hằng số không thuộc JSON chuẩn mà một số parser có thể chấp nhận.
-- `type(qty) is int` từ chối `true`/`false` vì trong Python, `bool` là subclass của `int`.
-- `MAX_ITEMS` và `MAX_BODY_BYTES` ngăn một số trường hợp bơm kích thước.
-- `frozen=True` giảm mutation không chủ đích sau khi tạo DTO, **không tự cấp quyền** hoặc thay persistence validation.
-- Regex nhỏ, không lồng quantifier mơ hồ; trong hệ thống thực vẫn cần input limits và review ReDoS.
+- `json.loads` does not automatically load arbitrary Python classes from type names in JSON.
+- Instantiates `ItemInput` and `CreateOrderInput` only **after** checking shape and field types.
+- `object_pairs_hook` rejects duplicate keys, preventing "first wins/last wins" discrepancies across layers.
+- `parse_constant` rejects non-standard JSON constants that some parsers accept.
+- `type(qty) is int` rejects `true`/`false` because in Python, `bool` is a subclass of `int`.
+- `MAX_ITEMS` and `MAX_BODY_BYTES` prevent certain size-inflation cases.
+- `frozen=True` reduces unintended mutation after DTO creation, **without granting permissions** or replacing persistence validation.
+- Regexes are small without ambiguous nested quantifiers; production systems still need input limits and ReDoS review.
 
-### 11.4. Các giới hạn còn lại
+### 11.4. Remaining Limitations
 
-- Một JSON parser có thể dùng tài nguyên trước khi code kiểm tra `len(entries)`; đặt **body byte cap ở ingress**, có thể cần parser-level depth limits hoặc isolation với input đặc biệt.
-- Xử lý JSON quá sâu cần giới hạn và kiểm tra; ở ví dụ `RecursionError` được đưa thành lỗi từ chối, nhưng không nên coi exception là quota hoàn chỉnh.
-- Dữ liệu khách hàng, SKU hoặc số lượng **đúng schema** vẫn cần kiểm tra ở database theo **actor/tenant/resource**.
-- Đừng log raw request khi parse lỗi nếu nó có thông tin cá nhân.
-- Không cho phép client gửi dataclass/type identifiers rồi dùng `globals()`/`getattr()` để chọn lớp tạo object.
+- A JSON parser can consume resources before code checks `len(entries)`; enforce a **body byte cap at ingress**, and parser-level depth limits or isolation may be needed for special inputs.
+- Deep JSON processing needs limits and testing; in the example `RecursionError` is mapped to a rejection error, but exceptions should not be treated as a complete quota.
+- Customer, SKU, or quantity data that is **schema-valid** still requires database checks against **actor/tenant/resource**.
+- Do not log raw requests on parse failures if they contain personal information.
+- Do not allow clients to send dataclass/type identifiers and use `globals()`/`getattr()` to choose classes for instantiation.
 
-### 11.5. Authorization diễn ra sau DTO validation
+### 11.5. Authorization Happens After DTO Validation
 
 ~~~python
 def create_order(actor, raw_body, customer_repo, order_service):
     dto = decode_order(raw_body)
 
-    # Repository lookup bắt buộc giới hạn theo tenant/actor.
+    # Repository lookup must be scoped by tenant/actor.
     customer = customer_repo.get_for_actor(
         actor=actor, customer_id=dto.customer_id
     )
     if customer is None:
         raise PermissionError("Customer not accessible")
 
-    # Giá, trạng thái, tenant và owner do server quyết định.
+    # Price, status, tenant, and owner are decided by the server.
     return order_service.create_for_customer(
         actor=actor, customer=customer, items=dto.items
     )
 ~~~
 
-Đây là **pseudocode API nghiệp vụ**: các hàm `get_for_actor` và `create_for_customer` phải có implementation xác thực/authorization đúng; chúng không được cung cấp trong bài học. Ý chính là **ID từ DTO không trực tiếp trở thành một relationship có quyền**.
+This is **business API pseudocode**: `get_for_actor` and `create_for_customer` must have proper authentication/authorization implementations; they are not provided in the lesson. The main point is that **an ID from a DTO does not directly become an authorized relationship**.
 
-## 12. YAML: safe loader giảm object construction nhưng graph vẫn cần limits
+## 12. YAML: Safe Loaders Reduce Object Construction, but Graphs Still Need Limits
 
-YAML hỗ trợ mappings, sequences, scalars và **anchors/aliases**. Tùy loader, YAML tags có thể yêu cầu tạo objects thuộc các lớp runtime.
+YAML supports mappings, sequences, scalars, and **anchors/aliases**. Depending on the loader, YAML tags can request creating objects of runtime classes.
 
-### 12.1. Unsafe loader và custom object tags
+### 12.1. Unsafe Loaders and Custom Object Tags
 
-Một số YAML loaders có chế độ nạp tùy ý objects hoặc gọi constructors. Không dùng cấu hình đó cho tài liệu do user/partner gửi. Với **PyYAML**, `yaml.safe_load` giới hạn loại dữ liệu có thể khôi phục so với unsafe loaders.
+Some YAML loaders have modes that load arbitrary objects or invoke constructors. Do not use those configurations for user/partner documents. With **PyYAML**, `yaml.safe_load` restricts recoverable data types compared to unsafe loaders.
 
 ~~~python
 import yaml
@@ -585,19 +585,19 @@ def read_simple_yaml(raw: bytes):
     return data
 ~~~
 
-**Ví dụ trên chưa phải validator đầy đủ**: nó chưa kiểm shape/key/value, graph depth/aliases, số nodes hoặc business authorization. Phải thêm schema cụ thể trước khi dùng kết quả.
+**The example above is not a complete validator**: it does not check shape/keys/values, graph depth/aliases, node count, or business authorization. Specific schema validation must be added before using the result.
 
-### 12.2. Anchors/aliases có thể tạo graph, không chỉ tree
+### 12.2. Anchors/Aliases Can Create Graphs, Not Just Trees
 
-YAML cho phép định nghĩa một node rồi tham chiếu lại. Một loader có thể tạo **shared references** hoặc cycles, tùy cú pháp/implementation. Dù không dựng custom Python classes, đồ thị này vẫn có thể làm code **deep merge, flatten, recursive walk hoặc serialize lại** tốn tài nguyên.
+YAML lets a node be defined and referenced again. A loader can create **shared references** or cycles, depending on syntax/implementation. Even without building custom Python classes, this graph can cause **deep merge, flatten, recursive walk, or re-serialization** code to consume excessive resources.
 
-### 12.3. Tránh traversal vô hạn
+### 12.3. Avoiding Infinite Traversal
 
-Với một graph đã được tạo, nếu cần walk để kiểm tra business invariants, phải **theo dõi object identities đã thăm** hoặc từ chối aliases/cycles khi use case chỉ cho tree.
+For an already created graph, if walking is required to verify business invariants, you must **track visited object identities** or reject aliases/cycles when the use case permits only trees.
 
 ~~~python
 def validate_tree_shape(root, max_nodes=200, max_depth=10):
-    # Kiểm tra sau parse; không thay parser-level limits.
+    # Post-parse check; does not replace parser-level limits.
     stack = [(root, 0)]
     visited = set()
     nodes = 0
@@ -614,7 +614,7 @@ def validate_tree_shape(root, max_nodes=200, max_depth=10):
         if type(value) in (dict, list):
             identity = id(value)
             if identity in visited:
-                # Hợp đồng này không cho phép alias hoặc cycle.
+                # This contract forbids aliases or cycles.
                 raise ValueError("Shared references or cycle")
             visited.add(identity)
 
@@ -628,31 +628,31 @@ def validate_tree_shape(root, max_nodes=200, max_depth=10):
             raise ValueError("Unsupported scalar type")
 ~~~
 
-**Giới hạn:** Mã trên phân bổ danh sách keys/values và chạy sau khi loader đã dựng graph; nó **không thể hồi tố ngăn resource exhaustion ở loader**. Nếu YAML do nguồn không tin cậy gửi và rủi ro cao, cần **parser limits, từ chối unsupported tags/aliases, hoặc isolation**, chứ không chỉ duyệt graph sau parse. Các giá trị như timestamp/binary do safe loader có thể được xử lý theo schema riêng thay vì mặc định tin.
+**Limitation:** The code above allocates key/value lists and runs after the loader has already built the graph; it **cannot retroactively prevent resource exhaustion in the loader**. If YAML is sent by an untrusted source and risk is high, enforce **parser limits, reject unsupported tags/aliases, or isolate**, rather than only traversing the graph post-parse. Values like timestamps/binary produced by a safe loader should be handled per a dedicated schema rather than trusted by default.
 
-### 12.4. Định nghĩa “safe” theo use case
+### 12.4. Defining "Safe" by Use Case
 
-`safe_load` nói về **giảm khả năng arbitrary object construction**, không bảo đảm bất kỳ YAML nào cũng rẻ để parse hoặc business-valid. Nếu sản phẩm chỉ cần một config hẹp, **JSON hoặc typed config schema** đôi khi đơn giản hơn YAML có aliases/tags.
+`safe_load` addresses **reducing arbitrary object construction**, not guaranteeing every YAML document is cheap to parse or business-valid. If the product only needs a narrow config, **JSON or a typed config schema** is often simpler than YAML with aliases/tags.
 
-## 13. Java: native serialization và giới hạn của class filtering
+## 13. Java: Native Serialization and the Limits of Class Filtering
 
-`java.io.ObjectInputStream` có thể khôi phục object graphs theo native Java serialization. Các classes có thể có deserialization hooks và logic đi kèm. **Không đọc untrusted native serialization streams** chỉ vì chúng đến qua một kết nối TLS hoặc queue nội bộ.
+`java.io.ObjectInputStream` can restore object graphs via native Java serialization. Classes can have deserialization hooks and associated logic. **Do not read untrusted native serialization streams** simply because they arrive over a TLS connection or internal queue.
 
-### 13.1. Anti-pattern
+### 13.1. Anti-Pattern
 
 ~~~java
-// KHÔNG AN TOÀN nếu data từ request hoặc nguồn chưa tin.
+// UNSAFE if data is from a request or untrusted source.
 // ObjectInputStream in = new ObjectInputStream(inputStream);
 // Object obj = in.readObject();
 ~~~
 
-Không nên deserialize một graph rồi dùng `instanceof AllowedDto` làm biện pháp duy nhất: các side effects trong quá trình đọc graph có thể xảy ra **trước khi** kiểm tra kiểu của root object.
+Do not deserialize a graph and use `instanceof AllowedDto` as the sole safeguard: side effects during graph reading can occur **before** checking the root object's type.
 
-### 13.2. ObjectInputFilter là lớp giới hạn bổ sung
+### 13.2. ObjectInputFilter Is a Supplemental Restriction Layer
 
-Java cung cấp **serialization filtering** (ví dụ theo JEP 290, các cơ chế được mở rộng ở một số JDKs) để giới hạn loại object/depth/refs/bytes trong khi đọc. Nếu phải xử lý một định dạng native legacy, có thể cấu hình **filter nghiêm ngặt** theo classes cụ thể.
+Java provides **serialization filtering** (e.g., per JEP 290, extended in certain JDKs) to restrict object types/depth/refs/bytes while reading. When a legacy native format must be processed, configure a **strict filter** for concrete classes.
 
-Ví dụ minh họa logic filter:
+Illustrative filter logic example:
 
 ~~~java
 import java.io.ObjectInputFilter;
@@ -667,7 +667,7 @@ ObjectInputFilter filter = info -> {
 
     Class<?> type = info.serialClass();
 
-    // Không phải mọi callback chứa class; vẫn kiểm limits trước.
+    // Not every callback contains a class; still check limits first.
     if (type == null) {
         return ObjectInputFilter.Status.UNDECIDED;
     }
@@ -679,32 +679,32 @@ ObjectInputFilter filter = info -> {
     return ObjectInputFilter.Status.REJECTED;
 };
 
-// Sau khi tạo ObjectInputStream cho một nguồn được kiểm soát:
+// After creating ObjectInputStream for a controlled source:
 // input.setObjectInputFilter(filter);
 // Object result = input.readObject();
 ~~~
 
-**Quan trọng:** Đây chỉ là **mẫu minh họa**. Một graph thực tế có thể chứa arrays, collections, enums, primitive arrays hoặc những types phụ trợ hợp lệ và phải được phân tích đúng. Đừng sao chép filter rồi bỏ qua lỗi khi nó reject graph, cũng đừng mở rộng nó thành `java.*` hoặc `*` một cách tùy tiện. Một allowlisted class vẫn có thể có **side effects hoặc logic bugs**.
+**Important:** This is only an **illustrative pattern**. A real graph may contain arrays, collections, enums, primitive arrays, or legitimate helper types and must be analyzed accurately. Do not copy a filter and ignore errors when it rejects the graph, nor arbitrarily broaden it to `java.*` or `*`. An allowlisted class can still have **side effects or logic bugs**.
 
-### 13.3. Filter không biến unsafe serialization thành data-only
+### 13.3. Filters Do Not Turn Unsafe Serialization into Data-Only
 
-- Filters hoạt động theo cơ chế và callback contracts của JDK tương ứng, không nhất thiết xác minh mọi property value/domain relation.
-- Một class có trong allowlist **không tự an toàn** nếu hooks của nó nguy hiểm.
-- Object graph có thể gây DoS qua những cấu trúc hoặc behavior không được filter bao quát.
-- Classpath/dependency changes có thể thay đổi khả năng xảy ra gadget chains.
-- Những phương thức deserialize khác trong cùng ứng dụng có thể không dùng filter này.
+- Filters operate according to the respective JDK's mechanisms and callback contracts, without necessarily verifying all property values/domain relationships.
+- A class in the allowlist **is not inherently safe** if its hooks are dangerous.
+- An object graph can cause DoS through structures or behaviors not covered by the filter.
+- Classpath/dependency changes can alter gadget chain feasibility.
+- Other deserialization methods in the same application might not use this filter.
 
-**Ưu tiên thay native serialization ở external boundary bằng JSON/Protobuf/Avro với DTO đã thiết kế.**
+**Prefer replacing native serialization at external boundaries with JSON/Protobuf/Avro and well-designed DTOs.**
 
-### 13.4. Java deserialization không phải gọi mọi constructor
+### 13.4. Java Deserialization Does Not Invoke Every Constructor
 
-Với Java Serializable objects, runtime có lifecycle khôi phục đặc biệt; không phải constructor của mọi serializable class đều được gọi theo cách như `new` thông thường. Chính những hooks/deserialization behaviors và logic quanh collections mới cần review. Tránh viết quy tắc bảo mật kiểu “chỉ cần constructor không làm việc gì nguy hiểm”.
+For Java `Serializable` objects, the runtime has a special restoration lifecycle; not every serializable class's constructor is called the way `new` normally works. It is the hooks/deserialization behaviors and collection logic that need review. Avoid writing security rules like "just make sure constructors do nothing dangerous."
 
-## 14. Java/Jackson: ranh giới polymorphic mapping
+## 14. Java/Jackson: Polymorphic Mapping Boundaries
 
-Với JSON mapper như Jackson, việc bind JSON tới **một DTO class cố định** thường có bề mặt khác với bật **polymorphic default typing** cho arbitrary class names.
+With a JSON mapper like Jackson, binding JSON to **a fixed DTO class** typically has a different surface than enabling **polymorphic default typing** for arbitrary class names.
 
-### 14.1. Map tới type cố định
+### 14.1. Map to a Fixed Type
 
 ~~~java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -719,19 +719,19 @@ ObjectMapper mapper = JsonMapper.builder()
     .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
     .build();
 
-// Body đã được HTTP layer giới hạn size.
-// Chỉ bind vào DTO cụ thể, không dùng arbitrary class name từ input.
+// Body has already been size-limited by the HTTP layer.
+// Bind only to a concrete DTO, never use arbitrary class names from input.
 CreateOrderInput dto =
     mapper.readValue(jsonBody, CreateOrderInput.class);
 ~~~
 
-**Sau mapping** phải kiểm tra nulls, collection limits, string constraints, numeric ranges, duplicates nếu contract yêu cầu, và actor/tenant authorization. `FAIL_ON_UNKNOWN_PROPERTIES` giúp giảm overposting qua unknown fields nhưng **không tự làm graph business-valid**; mapper vẫn có thể gọi constructors/setters của **lớp đã chọn**.
+**Post-mapping** checks must verify nulls, collection limits, string constraints, numeric ranges, duplicates if required by contract, and actor/tenant authorization. `FAIL_ON_UNKNOWN_PROPERTIES` helps reduce overposting via unknown fields, but **does not automatically make the graph business-valid**; the mapper can still invoke constructors/setters of **the chosen class**.
 
-### 14.2. Polymorphic type identifiers cần mapping cố định
+### 14.2. Polymorphic Type Identifiers Need Fixed Mapping
 
-Nếu endpoint có nhiều variants, hãy dùng **explicit discriminator** như `kind="text"` hoặc `kind="image"`, rồi ánh xạ đến **một tập DTOs đã audit**. Jackson hỗ trợ nhiều cơ chế type metadata và `PolymorphicTypeValidator` trong các API tương ứng. Cấu hình tùy phiên bản; không tự bật broad default typing để JSON chọn class name tùy ý.
+If an endpoint has multiple variants, use an **explicit discriminator** such as `kind="text"` or `kind="image"`, then map to **an audited set of DTOs**. Jackson supports multiple type metadata mechanisms and `PolymorphicTypeValidator` in corresponding APIs. Configuration depends on version; do not enable broad default typing letting JSON choose arbitrary class names.
 
-Một chính sách ứng dụng đơn giản:
+A simple application policy:
 
 ~~~text
 kind = "text"  -> TextBlockInput
@@ -739,43 +739,43 @@ kind = "image" -> ImageBlockInput
 other          -> reject
 ~~~
 
-Với mỗi subtype, kiểm schema/authorization riêng. **Một allowlist package prefix rộng** có thể vẫn bao gồm classes không intended; hãy ưu tiên danh sách subtypes cụ thể khi có thể.
+For each subtype, check schema/authorization individually. **A broad package-prefix allowlist** may still include unintended classes; prefer a concrete list of subtypes whenever possible.
 
-### 14.3. Không cho input chọn target class bằng reflection
+### 14.3. Do Not Let Input Choose the Target Class via Reflection
 
 ~~~text
-// Anti-pattern concept, không phải Java API khuyến nghị:
+// Anti-pattern concept, not a recommended Java API:
 className = json["class"]
 type = Class.forName(className)
 mapper.readValue(json, type)
 ~~~
 
-Đó là trao cho input năng lực chọn bất kỳ class có mặt trong runtime. Thay bằng **enum → explicit classes**, không suy class name từ chuỗi.
+That grants input the ability to select any class present in the runtime. Replace with **enum -> explicit classes**, without deriving class names from strings.
 
-### 14.4. Từ chối sai khác cấu trúc và duplicate keys
+### 14.4. Reject Structural Discrepancies and Duplicate Keys
 
-Các JSON parsers có thể xử lý duplicate keys khác nhau. Nếu một gateway/WAF và Jackson mapper không thống nhất “first wins/last wins”, một field như `role` hoặc `tenantId` có thể trở nên mơ hồ. Với fields nhạy cảm, cấu hình duplicate-detection hoặc parser-level validation tương ứng; chỉ đặt `FAIL_ON_UNKNOWN_PROPERTIES` không tự giải quyết duplicates.
+JSON parsers can handle duplicate keys differently. If a gateway/WAF and Jackson mapper disagree on "first wins/last wins," a field like `role` or `tenantId` can become ambiguous. For sensitive fields, configure appropriate duplicate-detection or parser-level validation; setting `FAIL_ON_UNKNOWN_PROPERTIES` alone does not resolve duplicates.
 
-## 15. JavaScript/Node.js: JSON.parse không tự gây prototype pollution
+## 15. JavaScript/Node.js: JSON.parse Does Not Cause Prototype Pollution on Its Own
 
-JavaScript `JSON.parse` giải mã JSON thành primitives/arrays/objects. **Bản thân việc parse một chuỗi JSON chứa key `__proto__` không có nghĩa prototype của mọi object đã bị ô nhiễm**. Rủi ro thường xuất hiện khi code hoặc thư viện **deep merge, copy properties, resolve paths hoặc ghi keys động** bằng cách có thể tác động đến prototype chain.
+JavaScript `JSON.parse` decodes JSON into primitives/arrays/objects. **Simply parsing a JSON string containing the `__proto__` key does not mean every object's prototype has been polluted.** Risk usually arises when code or libraries **deep-merge, copy properties, resolve paths, or write dynamic keys** in ways that can affect the prototype chain.
 
-### 15.1. Ví dụ anti-pattern với dynamic property merge
+### 15.1. Anti-Pattern Example with Dynamic Property Merge
 
 ~~~javascript
 const input = JSON.parse(
   '{"__proto__":{"isAdmin":true}}'
 );
 
-// KHÔNG NÊN: copy mọi key user cung cấp vào object có prototype.
-// Tùy API/runtime, __proto__ có thể ảnh hưởng prototype của target.
+// AVOID: copying all user-supplied keys into an object with a prototype.
+// Depending on API/runtime, __proto__ may affect the target's prototype.
 const target = {};
 Object.assign(target, input);
 ~~~
 
-Không khẳng định đoạn này sẽ sửa `Object.prototype` toàn cục trong mọi runtime; vấn đề có thể là **prototype của target object** bị thay đổi qua inherited setter. Những thư viện recursive merge có thể tạo tác động khác, tùy implementation.
+Do not assert this snippet modifies global `Object.prototype` in every runtime; the issue can be **the target object's prototype** being altered via an inherited setter. Recursive merge libraries can produce different effects depending on implementation.
 
-### 15.2. Chọn fields tường minh và kiểm exact shape
+### 15.2. Pick Fields Explicitly and Check Exact Shape
 
 ~~~javascript
 const MAX_ITEMS = 20;
@@ -835,25 +835,25 @@ function parseCreateOrderData(jsonText) {
 }
 ~~~
 
-Đây là **hợp đồng DTO data-only**, không cho dynamic class creation hoặc tùy ý merge keys. `TextEncoder` để đo UTF-8 bytes là minh họa; **giới hạn request bytes tốt nhất vẫn phải áp ở HTTP ingress trước khi nạp toàn bộ body vào RAM**.
+This is a **data-only DTO contract**, allowing no dynamic class creation or arbitrary key merging. Using `TextEncoder` to measure UTF-8 bytes is illustrative; **request byte limits are still best enforced at HTTP ingress before loading the whole body into RAM**.
 
-### 15.3. Hạn chế của ví dụ JavaScript
+### 15.3. Limitations of the JavaScript Example
 
-- `JSON.parse` mặc định có thể chấp nhận duplicate keys với semantics nhất định; nếu ứng dụng có yêu cầu từ chối duplicate, cần parser/validation phù hợp ở ingress, không chỉ `Object.keys` sau parse.
-- `TextEncoder().encode` tạo một bản bytes trong memory; với dữ liệu rất lớn cần cap streaming trước đó.
-- `isRecord` dựa trên prototype của plain JSON objects; nếu nguồn dữ liệu là structured clone, cross-realm hoặc custom objects, cần adapter/contract khác.
-- `Number.isInteger` không đảm bảo an toàn với mọi giá trị lớn; cần kiểm bounds, và nếu cần độ chính xác lớn thì dùng typed decimal/integer handling.
-- Object DTO sau parse vẫn cần **authorization theo tenant/resource**; return object không phải domain entity có quyền.
+- Default `JSON.parse` can accept duplicate keys with specific semantics; if the application requires rejecting duplicates, use an appropriate parser/validation at ingress rather than only `Object.keys` post-parse.
+- `TextEncoder().encode` creates a byte copy in memory; for very large payloads, apply streaming caps beforehand.
+- `isRecord` relies on the prototype of plain JSON objects; if the data source is structured clone, cross-realm, or custom objects, a different adapter/contract is needed.
+- `Number.isInteger` does not guarantee safety for all large values; check bounds, and use typed decimal/integer handling if high precision is needed.
+- Post-parse DTO objects still require **tenant/resource authorization**; the returned object is not an authorized domain entity.
 
-### 15.4. Tên key đặc biệt cần xử lý theo use case
+### 15.4. Special Key Names to Handle by Use Case
 
-Các chuỗi như `__proto__`, `prototype` hoặc `constructor` có thể nguy hiểm với một số dynamic merge/path APIs. Cách tốt hơn là **không cho bất kỳ arbitrary key nào** khi schema chỉ cần `customerId` và `items`. Nếu tính năng thật sự cần map với keys tự do, dùng `Map` hoặc dictionary không prototype với key policy, không truy cập/ghi arbitrary property chains trên những objects chứa quyền.
+Strings such as `__proto__`, `prototype`, or `constructor` can be dangerous with certain dynamic merge/path APIs. A better approach is **disallowing any arbitrary keys** when the schema only needs `customerId` and `items`. If a feature truly needs a free-form key map, use `Map` or a null-prototype dictionary with a key policy, never accessing/writing arbitrary property chains on objects holding privileges.
 
-## 16. .NET: tránh legacy object formatters, ưu tiên typed JSON
+## 16. .NET: Avoid Legacy Object Formatters, Prefer Typed JSON
 
-Các legacy native deserializers như **BinaryFormatter** được xem là không phù hợp với dữ liệu chưa tin cậy và đã bị hạn chế/loại bỏ ở các runtime hiện đại. Với API mới, nên dùng **System.Text.Json** hoặc một data format có schema cố định.
+Legacy native deserializers like **BinaryFormatter** are considered unsuitable for untrusted data and have been restricted or removed in modern runtimes. For new APIs, use **System.Text.Json** or a data format with a fixed schema.
 
-### 16.1. Ví dụ typed DTO dùng System.Text.Json
+### 16.1. Typed DTO Example Using System.Text.Json
 
 ~~~csharp
 using System;
@@ -894,37 +894,37 @@ public static class OrderInputParser
             result.Items.Count > 20)
             throw new ArgumentException("Invalid order");
 
-        // Cần kiểm tiếp SKU, quantity và ID theo hợp đồng.
+        // Still need to validate SKU, quantity, and ID per contract.
         return result;
     }
 }
 ~~~
 
-`JsonUnmappedMemberHandling.Disallow` minh họa API **.NET 8+**; với runtime cũ hơn cần cấu hình/API tương đương hoặc validate fields bằng parser phù hợp. `MaxDepth` giới hạn độ sâu parser, nhưng vẫn cần list/string limits và kiểm tra **actor/tenant authorization**.
+`JsonUnmappedMemberHandling.Disallow` illustrates a **.NET 8+** API; on older runtimes use an equivalent configuration/API or validate fields with an appropriate parser. `MaxDepth` limits parser depth, yet list/string limits and **actor/tenant authorization** checks are still required.
 
-### 16.2. Chú ý với polymorphism và converters
+### 16.2. Notes on Polymorphism and Converters
 
-Một custom `JsonConverter` hoặc cấu hình polymorphism có thể làm nhiều việc hơn primitive parsing. Nếu converter nhận input rồi tự **resolve type, truy cập filesystem/network hoặc gọi service**, nó trở thành một **interpreter hook** cần audit. Ưu tiên converters thuần, bounded, không side effects.
+A custom `JsonConverter` or polymorphism configuration can do more than primitive parsing. If a converter accepts input and **resolves types, accesses the filesystem/network, or calls services**, it becomes an **interpreter hook** requiring audit. Prefer pure, bounded converters without side effects.
 
-### 16.3. Không cho phép mọi class qua binder
+### 16.3. Do Not Allow All Classes via a Binder
 
-Với legacy native serialization, một custom type binder hoặc class resolver quá rộng **không tạo trust boundary an toàn**. Tốt hơn là migrate sang typed DTO; nếu còn phải hỗ trợ định dạng cũ từ nguồn được kiểm soát, dùng strong isolation, dependency review, filters/allowlists theo implementation và kế hoạch loại bỏ.
+With legacy native serialization, an overly broad custom type binder or class resolver **does not establish a safe trust boundary**. It is better to migrate to typed DTOs; if legacy formats from controlled sources must remain supported, use strong isolation, dependency review, implementation-specific filters/allowlists, and a deprecation plan.
 
-## 17. PHP: unserialize và magic methods
+## 17. PHP: Unserialize and Magic Methods
 
-Trong PHP, `unserialize` có thể tái tạo PHP objects theo dữ liệu tuần tự hóa; tùy các classes hiện có, magic methods như `__unserialize`, `__wakeup` hoặc logic sau đó có thể tạo behavior ngoài mong đợi.
+In PHP, `unserialize` can reconstruct PHP objects from serialized data; depending on available classes, magic methods such as `__unserialize`, `__wakeup`, or later logic can produce unexpected behavior.
 
-### 17.1. Không deserialize PHP objects từ request
+### 17.1. Do Not Deserialize PHP Objects from Requests
 
 ~~~php
 <?php
-// KHÔNG NÊN cho dữ liệu từ request/queue chưa tin:
+// AVOID for data from untrusted requests/queues:
 // $value = unserialize($userSuppliedBytes);
 ~~~
 
-Một option như `allowed_classes` có thể **giảm phạm vi classes có thể khôi phục**, nhưng không nên xem là giải pháp thay thế data-only format/schema/authorization hoặc một bảo đảm loại bỏ mọi rủi ro về tài nguyên.
+An option like `allowed_classes` can **reduce the scope of restorable classes**, but should not be viewed as a replacement for data-only formats/schemas/authorization or as a guarantee eliminating all resource risks.
 
-### 17.2. Ưu tiên json_decode và kiểm tra shape
+### 17.2. Prefer json_decode and Shape Validation
 
 ~~~php
 <?php
@@ -980,39 +980,39 @@ function parseOrder(string $raw): array {
 }
 ~~~
 
-**Giới hạn ví dụ:** `json_decode(..., true)` có thể khiến JSON objects và arrays cùng trở thành PHP arrays; `array_is_list` (PHP 8.1+) giúp kiểm tra danh sách nhưng không chứng minh mọi JSON shape hoàn toàn tương đương nhau. Vẫn cần chính sách duplicate keys ở parser, xử lý version/schema và customer/tenant authorization. Không copy nguyên thành API production khi chưa kiểm chứng contract và runtime thật.
+**Example limitations:** `json_decode(..., true)` turns both JSON objects and arrays into PHP arrays; `array_is_list` (PHP 8.1+) helps verify lists but does not prove every JSON shape is completely equivalent. Duplicate-key policies in the parser, versioning/schema handling, and customer/tenant authorization are still required. Do not copy verbatim into a production API without verifying the actual contract and runtime.
 
-## 18. Signed/encrypted payloads và dữ liệu stored: provenance vẫn quan trọng
+## 18. Signed/Encrypted Payloads and Stored Data: Provenance Still Matters
 
-Một hệ thống có thể dựa vào **HMAC, chữ ký số, encryption hoặc TLS** để bảo vệ serialized data. Chúng giúp một số mục tiêu về nguồn/tính toàn vẹn/bảo mật truyền tải, nhưng **không biến arbitrary object deserialization thành một parser data-only**.
+A system may rely on **HMAC, digital signatures, encryption, or TLS** to protect serialized data. They serve certain origin/integrity/transport confidentiality goals, but **they do not turn arbitrary object deserialization into a data-only parser**.
 
-### 18.1. Authentication của bytes có ích ở đâu?
+### 18.1. Where Does Byte Authentication Help?
 
-Nếu một cookie session chứa opaque token/HMAC-protected data, backend có thể phát hiện payload bị sửa bởi client **trước khi xử lý semantic content**. Đó là kiểm soát quan trọng. Tuy nhiên:
+If a session cookie contains an opaque token/HMAC-protected data, the backend can detect client tampering **before processing semantic content**. That is an important control. However:
 
-- Key có thể bị lộ/rotate sai.
-- Kênh/producer nội bộ vẫn có bug hoặc bị compromise.
-- Payload cũ có thể được replay nếu thiếu expiry/nonce/version policy.
-- Format có thể chứa class names/gadgets dù bytes đến từ một nguồn đã xác thực.
-- Việc decode/deserialize trước khi xác minh chữ ký có thể tạo side effects **trước xác thực**.
+- Keys can leak or be rotated improperly.
+- Internal channels/producers can still have bugs or be compromised.
+- Old payloads can be replayed without expiry/nonce/version policies.
+- The format may still contain class names/gadgets even when bytes come from an authenticated source.
+- Decoding/deserializing before verifying the signature can cause side effects **before authentication**.
 
-**Thứ tự nên là:** kiểm size/format giới hạn → xác thực tính toàn vẹn/nguồn với parser tối thiểu nếu protocol yêu cầu → giải mã thành typed data → validate/quyền. Tránh native object deserialization để lấy field cần dùng cho việc xác minh signature.
+**The order should be:** check size/format limits -> verify integrity/origin with minimal parsing if the protocol requires -> decode into typed data -> validate/authorize. Avoid native object deserialization just to extract a field needed for signature verification.
 
-### 18.2. Dữ liệu database/queue không tự đáng tin
+### 18.2. Database/Queue Data Is Not Automatically Trusted
 
-Một payload trong Redis, database hoặc queue có thể xuất phát từ API public trước đó hoặc do một producer ít quyền tạo. **Stored deserialization** là second-order trust boundary: input được lưu hôm nay, một worker đặc quyền hơn đọc ngày mai.
+A payload in Redis, a database, or a queue may originate from a previous public API or a low-privilege producer. **Stored deserialization** is a second-order trust boundary: input saved today is read by a higher-privilege worker tomorrow.
 
-### 18.3. Zero trust đối với graph replay
+### 18.3. Zero Trust Against Graph Replay
 
-Không cho dữ liệu serialized cũ tự khôi phục **capabilities, session objects, file handles hoặc actor privileges** mà không xác thực lại theo ngữ cảnh hiện tại. Ưu tiên lưu **opaque IDs, versioned DTOs và trạng thái dữ liệu**, còn quyền và service dependencies được tạo từ server context ở thời điểm xử lý.
+Do not let old serialized data restore **capabilities, session objects, file handles, or actor privileges** without re-verifying against the current context. Prefer storing **opaque IDs, versioned DTOs, and data state**, while privileges and service dependencies are constructed from server context at processing time.
 
-## 19. Khi cần một graph thật: dùng node IDs và edge list có schema
+## 19. When a Real Graph Is Needed: Use Schema-Validated Node IDs and Edge Lists
 
-Không phải hệ thống nào cũng có thể thay object graph bằng một tree. Workflows, dependency graphs, diagrams hoặc access-control models có thể cần nhiều nodes, shared references và cycles hợp lệ. **Vẫn có thể nhận graph từ client mà không nhận arbitrary runtime object serialization**.
+Not every system can replace an object graph with a tree. Workflows, dependency graphs, diagrams, or access-control models may legitimately require multiple nodes, shared references, and cycles. **You can still accept a graph from the client without accepting arbitrary runtime object serialization.**
 
-### 19.1. Biểu diễn graph như dữ liệu thuần
+### 19.1. Represent the Graph as Plain Data
 
-Ví dụ một workflow:
+Example workflow:
 
 ~~~json
 {
@@ -1029,24 +1029,24 @@ Ví dụ một workflow:
 }
 ~~~
 
-Đây là **danh sách data records**, không yêu cầu client cung cấp tên class Java/Python/PHP, object address, method hoặc constructor. Ứng dụng có thể dùng chính schema để định nghĩa những nodes/edges được phép.
+This is a **list of data records**, requiring no client-supplied Java/Python/PHP class names, object addresses, methods, or constructors. The application can use the schema itself to define allowed nodes/edges.
 
-### 19.2. Validate cấu trúc trước graph construction
+### 19.2. Validate Structure Before Graph Construction
 
-Các điều kiện cần có:
+Required conditions:
 
-1. Root có đúng `version`, `nodes` và `edges`.
-2. `nodes`/`edges` là lists, với size bounded.
-3. Mỗi node ID là string có giới hạn length/charset và **duy nhất**.
-4. `kind` thuộc enum cố định; không map sang arbitrary runtime class.
-5. Mọi edge source/destination **trỏ tới node ID tồn tại trong graph**.
-6. Không có fields ngoài contract như `executeClass` hoặc `runOnLoad`.
-7. Nếu chỉ cho DAG, **cycles bị từ chối bằng graph algorithm có chi phí bounded**.
-8. Nếu cycles được phép, mọi traversal phải có visited-set/budget.
-9. Actor có quyền tạo workflow và gắn những tài nguyên được tham chiếu.
-10. Chỉ sau validation mới tạo business objects và side effects.
+1. Root contains exactly `version`, `nodes`, and `edges`.
+2. `nodes`/`edges` are lists with bounded sizes.
+3. Each node ID is a string with length/charset limits and is **unique**.
+4. `kind` belongs to a fixed enum; never map to arbitrary runtime classes.
+5. Every edge source/destination **points to a node ID that exists in the graph**.
+6. No out-of-contract fields such as `executeClass` or `runOnLoad`.
+7. If only a DAG is allowed, **cycles are rejected using a bounded-cost graph algorithm**.
+8. If cycles are permitted, every traversal must have a visited-set/budget.
+9. The actor has permission to create the workflow and link referenced resources.
+10. Only after validation are business objects and side effects created.
 
-### 19.3. Ví dụ xác thực graph bằng JavaScript data-only
+### 19.3. Data-Only JavaScript Graph Validation Example
 
 ~~~javascript
 const ALLOWED_KINDS = new Set(["start", "review", "finish"]);
@@ -1094,8 +1094,8 @@ function validateWorkflowGraph(input) {
     }
   }
 
-  // Business rules như "một start duy nhất", "finish reachable",
-  // không cycles và authorization phải kiểm tra riêng.
+  // Business rules such as "single start", "finish reachable",
+  // no cycles, and authorization must be checked separately.
   return {
     nodes: input.nodes.map(n => ({id: n.id, kind: n.kind})),
     edges: input.edges.map(e => ({from: e.from, to: e.to}))
@@ -1103,21 +1103,21 @@ function validateWorkflowGraph(input) {
 }
 ~~~
 
-**Giới hạn:** Đây là ví dụ validate đối với **object data-only đã được tạo từ trusted JSON parser**. Cần byte/depth/duplicate-key limits tại ingress, exact root fields, tối đa string lengths và thêm rules của workflow. `isRecord` ở ví dụ chỉ kiểm object không phải array; nếu input có thể là objects với custom prototypes ngoài JSON, cần **type/prototype checks** như phần JavaScript trước đó.
+**Limitations:** This is a validation example for **data-only objects already produced by a trusted JSON parser**. Byte/depth/duplicate-key limits at ingress, exact root fields, maximum string lengths, and additional workflow rules are needed. `isRecord` here only checks that the object is not an array; if inputs could be objects with custom prototypes outside JSON, apply **type/prototype checks** as shown in the earlier JavaScript section.
 
-### 19.4. Nếu graph phải là DAG
+### 19.4. If the Graph Must Be a DAG
 
-Có thể dùng **topological sort/Kahn's algorithm** trên node IDs; nếu không thể xử lý hết nodes thì graph có cycle. Với \(V\) nodes và \(E\) edges, thuật toán có thể chạy O(V+E) khi dùng adjacency list/indegree counters phù hợp. Điều này **dễ budget hơn** recursive traversal không có visited-set.
+**Topological sort / Kahn's algorithm** can be run on node IDs; if all nodes cannot be processed, the graph has a cycle. With \(V\) nodes and \(E\) edges, the algorithm can run in O(V+E) using appropriate adjacency lists/indegree counters. This is **easier to budget** than recursive traversal without a visited set.
 
-### 19.5. Phân biệt graph reference và resource reference
+### 19.5. Distinguish Graph References from Resource References
 
-Một edge `"from":"start","to":"review"` trỏ tới **node ID trong cùng request**. Một field `"targetAccountId":"acct-123"` trỏ tới **domain resource bên ngoài**. Cái thứ hai cần **authorization lookup** theo actor/tenant, không chỉ `ids.has(...)`.
+An edge `"from":"start","to":"review"` points to **a node ID within the same request**. A field `"targetAccountId":"acct-123"` points to **an external domain resource**. The latter requires an **authorization lookup** per actor/tenant, not just `ids.has(...)`.
 
-## 20. Không đưa capabilities vào input graph
+## 20. Do Not Put Capabilities into the Input Graph
 
-Một domain object có thể giữ **service dependencies** như filesystem, repository, HTTP client, payment gateway hoặc command runner. Chúng là những **capabilities** được ứng dụng cấp, không phải data để client tự dựng.
+A domain object may hold **service dependencies** such as a filesystem, repository, HTTP client, payment gateway, or command runner. Those are **capabilities** granted by the application, not data for the client to assemble.
 
-### 20.1. Anti-pattern: hydrate domain object có quyền từ payload
+### 20.1. Anti-Pattern: Hydrate Privileged Domain Objects from Payload
 
 ~~~text
 client data
@@ -1126,9 +1126,9 @@ client data
   -> call onLoad / afterDeserialize / execute
 ~~~
 
-Ngay cả khi một class được audit riêng, việc input có thể **chọn cách nối các services** hoặc trigger behavior vẫn có thể vi phạm trust boundary.
+Even if a class is audited individually, allowing input to **choose how services are wired** or trigger behavior can still violate the trust boundary.
 
-### 20.2. Chuyển từ data sang command do server quyết định
+### 20.2. Translate Data into a Server-Chosen Command
 
 ~~~text
 Client:
@@ -1142,17 +1142,17 @@ Server:
   perform action with idempotency/transaction controls
 ~~~
 
-Input chọn một **business intent** từ allowlist, không chọn class có phương thức `send()` hay một path đến module thực thi.
+Input chooses a **business intent** from an allowlist, not a class with a `send()` method or a path to an executable module.
 
-### 20.3. Tách DTO khỏi dependency injection container
+### 20.3. Separate DTOs from the Dependency Injection Container
 
-Không bind generic input trực tiếp vào một DI container, factory registry hoặc service locator bằng name/type từ input. Các dependencies nên được đưa vào handlers do **server chọn** sau authorization. Việc một field tên `handler` có giá trị string không tự gây RCE; rủi ro là **mã tiêu thụ nó như một class/callable locator**.
+Do not bind generic input directly into a DI container, factory registry, or service locator using a name/type from input. Dependencies should be injected into handlers **chosen by the server** after authorization. A field named `handler` containing a string does not cause RCE by itself; the risk is **code consuming it as a class/callable locator**.
 
-## 21. Object graph consistency: đúng kiểu chưa đủ
+## 21. Object Graph Consistency: Right Types Are Not Enough
 
-Nhiều lỗi business logic xuất hiện khi graph hợp lệ về syntax nhưng **không nhất quán về quan hệ**.
+Many business logic flaws occur when a graph is syntactically valid yet **inconsistent in its relationships**.
 
-### 21.1. Mối liên kết owner/tenant
+### 21.1. Owner/Tenant Relationships
 
 ~~~text
 Order.tenant = Tenant A
@@ -1160,11 +1160,11 @@ Order.customer -> Customer from Tenant B
 Order.items -> SKU only available in Tenant C
 ~~~
 
-Một graph có thể chứa toàn bộ objects với class names/field types hợp lệ nhưng vẫn vi phạm **domain invariants và authorization boundaries**.
+A graph may contain entirely valid class names and field types while still violating **domain invariants and authorization boundaries**.
 
-### 21.2. Cùng một đối tượng xuất hiện hai lần
+### 21.2. The Same Object Appearing Twice
 
-Nếu message chứa cùng `id` nhưng hai bản ghi nội dung khác nhau:
+If a message contains the same `id` with two records of differing content:
 
 ~~~json
 {
@@ -1175,27 +1175,27 @@ Nếu message chứa cùng `id` nhưng hai bản ghi nội dung khác nhau:
 }
 ~~~
 
-Ứng dụng phải **từ chối duplicate IDs**, không để tầng A lấy bản đầu và tầng B lấy bản cuối. Nếu graph format có explicit aliases/references, hãy quy định liệu một reference có được trỏ nhiều lần không và **nó phải trỏ tới cùng bản ghi nào**.
+The application must **reject duplicate IDs**, rather than letting layer A take the first record and layer B take the last. If a graph format has explicit aliases/references, define whether a reference may point multiple times and **which exact record it must point to**.
 
-### 21.3. Cycles và traversal
+### 21.3. Cycles and Traversal
 
-Một workflow có cycle không hợp lệ nếu đặc tả yêu cầu DAG; trong mô hình graph tổng quát, cycle có thể hợp lệ. **Business contract phải quyết định**, không để deserializer tự "fix" bằng cách cắt edges hoặc copy objects mà không ghi nhận.
+A workflow with a cycle is invalid if the specification requires a DAG; in a general graph model, cycles may be valid. **The business contract must decide**, rather than letting a deserializer silently "fix" it by cutting edges or copying objects unrecorded.
 
-### 21.4. Transactional invariants
+### 21.4. Transactional Invariants
 
-Sau khi graph validation, side effects có thể trải qua nhiều DB writes. Cần transaction/idempotency và recheck permissions trong vùng có race condition. Schema validation không giải quyết trường hợp target bị chuyển tenant hoặc đã bị xóa trước khi commit.
+After graph validation, side effects may span multiple DB writes. Use transactions/idempotency and recheck permissions in race-condition windows. Schema validation does not handle cases where a target changes tenants or is deleted before commit.
 
-### 21.5. Không trust graph state flags từ client
+### 21.5. Do Not Trust Client-Supplied Graph State Flags
 
-Fields như `isVerified`, `approvedAt`, `isAdmin`, `ownerId`, `status`, `workflowCompleted` hoặc `lastPaymentId` thường được server quản lý. Đừng nhận chúng trong create/update DTO nếu actor không có capability sửa tương ứng.
+Fields like `isVerified`, `approvedAt`, `isAdmin`, `ownerId`, `status`, `workflowCompleted`, or `lastPaymentId` are typically server-managed. Do not accept them in create/update DTOs if the actor lacks capability to modify them.
 
-## 22. Versioning và migration của serialized data
+## 22. Versioning and Migration of Serialized Data
 
-Serialized data có thể sống lâu hơn phiên bản ứng dụng. Nếu một service lưu **raw native object graph** vào cache/database, khi code/dependencies nâng cấp có thể phát sinh vấn đề compatibility và security.
+Serialized data can outlive an application version. If a service stores **raw native object graphs** in cache/database, upgrading code/dependencies can introduce compatibility and security issues.
 
-### 22.1. Versioned data contract
+### 22.1. Versioned Data Contract
 
-Một message đơn giản:
+A simple message:
 
 ~~~json
 {
@@ -1207,7 +1207,7 @@ Một message đơn giản:
 }
 ~~~
 
-Server map `schemaVersion` tới **một tập schema/DTO đã được deploy**, không dùng version string để tạo arbitrary path, class name, URL hoặc dynamic import.
+The server maps `schemaVersion` to **a deployed set of schemas/DTOs**, never using a version string to construct arbitrary paths, class names, URLs, or dynamic imports.
 
 ~~~text
 version = 1 -> approved OrderV1Decoder -> mapped to current DTO
@@ -1215,27 +1215,27 @@ version = 2 -> approved OrderV2Decoder -> mapped to current DTO
 other       -> reject with unsupported version
 ~~~
 
-### 22.2. Không rehydrate legacy objects chỉ để migrate
+### 22.2. Do Not Rehydrate Legacy Objects Just to Migrate
 
-Nếu migration đọc dữ liệu lịch sử từ database, đừng mặc định nó đáng tin chỉ vì nằm ở hệ thống nội bộ. Nếu data cũ được tạo bởi một API ít quyền hoặc qua thư viện unsafe, **migration worker có quyền cao** có thể tạo cơ hội second-order deserialization vulnerabilities.
+If a migration reads historical data from a database, do not assume it is trusted simply because it resides in an internal system. If legacy data was created by a low-privilege API or via an unsafe library, **a high-privilege migration worker** can create opportunities for second-order deserialization vulnerabilities.
 
-### 22.3. Safe migration strategy
+### 22.3. Safe Migration Strategy
 
-1. Kiểm kê định dạng, producers/consumers và quyền truy cập.
-2. Xác định phiên bản cũ nào thực sự cần hỗ trợ.
-3. Giảm đặc quyền của migration worker; isolate nếu phải đọc legacy format.
-4. Convert sang **data-only typed DTOs**, không chuyển native objects tùy ý.
-5. Kiểm size/depth/types/ids và authorization ngữ cảnh mới.
-6. Ghi dữ liệu mới với version/schema rõ, kiểm hash/integrity khi cần.
-7. Quản lý rollback và deprecation; không mở lại unsafe deserializer vĩnh viễn.
+1. Inventory formats, producers/consumers, and access rights.
+2. Identify which legacy versions genuinely need support.
+3. Reduce privileges of the migration worker; isolate if a legacy format must be read.
+4. Convert to **data-only typed DTOs**, not arbitrary native objects.
+5. Check sizes/depth/types/IDs and authorization in the new context.
+6. Write new data with explicit version/schema, checking hashes/integrity as needed.
+7. Manage rollbacks and deprecation; do not permanently re-enable unsafe deserializers.
 
-### 22.4. Không ghi object graph gồm active services vào session/cache
+### 22.4. Do Not Write Object Graphs Containing Active Services into Sessions/Caches
 
-Session state nên lưu user/session identifiers, scopes/claims đã được xác minh với expiry, và **dữ liệu thuần tối thiểu**. Database connections, service instances hoặc các objects chứa quyền không phù hợp để serialize vào state do client/worker khác có thể đọc/ghi.
+Session state should store user/session identifiers, verified scopes/claims with expiry, and **minimal plain data**. Database connections, service instances, or objects holding capabilities are unsuitable for serialization into state that clients or other workers can read/write.
 
-## 23. Trust boundary trong event bus, queue và cache
+## 23. Trust Boundaries Across Event Buses, Queues, and Caches
 
-Một payload đi từ API vào queue rồi được worker đọc có thể thay đổi **độ đặc quyền** theo hop:
+A payload moving from an API into a queue and read by a worker can change **privilege levels** across hops:
 
 ~~~mermaid
 flowchart TD
@@ -1244,128 +1244,128 @@ flowchart TD
     C --> D["Worker with DB/network capabilities"]
     D --> E["Deserialization + business processing"]
     E --> F["Side effects"]
-    C -. "Persistence không cấp trust" .-> G["Revalidate schema, identity, permissions"]
+    C -. "Persistence does not grant trust" .-> G["Revalidate schema, identity, permissions"]
     G --> E
 ~~~
 
-### 23.1. Cần kiểm tra gì ở worker?
+### 23.1. What Should the Worker Check?
 
-- Event type/version trong allowlist.
-- Producer identity/authentication khi hệ thống có cơ chế tương ứng.
-- Data-only schema và kích thước trước parse.
-- Chỉ có các DTO variants cần thiết, không arbitrary class names.
-- Idempotency key, replay/expiry hoặc event ordering theo workflow.
-- Resource ownership/tenant checks tại thời điểm **worker thực thi**.
-- Failure handling/poison-message queue và retry budget.
+- Event type/version in allowlist.
+- Producer identity/authentication when the system provides corresponding mechanisms.
+- Data-only schema and size before parsing.
+- Only required DTO variants, no arbitrary class names.
+- Idempotency key, replay/expiry, or event ordering per workflow.
+- Resource ownership/tenant checks at the time **the worker executes**.
+- Failure handling/poison-message queue and retry budget.
 
-### 23.2. “Internal only” không phải lý do bỏ validation
+### 23.2. "Internal Only" Is Not a Reason to Skip Validation
 
-Queue có thể nhận dữ liệu từ nhiều services với mức tin cậy khác nhau. A service bị compromise hoặc cấu hình sai có thể gửi events ảnh hưởng đến worker. Không dùng định dạng native arbitrary objects chỉ vì queue nằm trong VPC.
+A queue may receive data from multiple services with varying trust levels. A compromised or misconfigured service can emit events affecting the worker. Do not use arbitrary native object formats just because a queue lives inside a VPC.
 
-### 23.3. Retry loops làm nặng DoS
+### 23.3. Retry Loops Amplify DoS
 
-Một payload khiến deserializer tốn CPU/memory có thể bị queue retry liên tục. Bảo vệ bằng **attempt limit, dead-letter queue, backoff có quota và poison-message handling**, không gửi lại vô hạn cùng một message sau parse failure.
+A payload causing a deserializer to burn CPU/memory may be retried continuously by the queue. Protect using **attempt limits, dead-letter queues, quota-bounded backoff, and poison-message handling**, never infinitely re-queuing the same message after parse failures.
 
-### 23.4. Cache serialization
+### 23.4. Cache Serialization
 
-Một cache key có thể bị nhiều actors tác động, hoặc bị poison qua dữ liệu stored từ user. Nếu đọc cache rồi deserialize native object graph, attacker có thể có đường **second-order** qua cache write path. Cần cache key namespace, provenance, access control và data-only formats.
+A cache key may be influenced by multiple actors or poisoned through stored user data. If reading cache then deserializes a native object graph, an attacker can gain a **second-order** path via the cache write path. Enforce cache key namespacing, provenance, access control, and data-only formats.
 
-## 24. Defense in depth và điều gì không được nhầm với lời giải hoàn chỉnh
+## 24. Defense in Depth and What Must Not Be Mistaken for a Complete Solution
 
-| Lớp | Vai trò | Không thay thế |
+| Layer | Role | Does Not Replace |
 | --- | --- | --- |
-| **Không dùng native unsafe format** | Loại bỏ một nhóm object construction/gadget risks tại boundary. | Không thay business/schema checks. |
-| Data-only parser | Giữ input ở primitives/containers theo format. | Không tự đảm bảo giới hạn tài nguyên. |
-| Typed DTO/schema | Hạn chế fields, types, enums, collection sizes. | Không tự kiểm authorization. |
-| Exact subtype allowlist | Không cho input chọn arbitrary runtime classes. | Không chứng minh mọi allowed class vô hại. |
-| Graph limits | Bounded depth/nodes/edges/refs/aliases. | Không thay type safety hoặc authz. |
-| Object filters | Giảm classes/chi phí trong legacy deserializer. | Không làm unsafe native graph tự thành dữ liệu thuần. |
-| Format integrity | HMAC/chữ ký/producer authentication. | Không sửa unsafe decoder hoặc bug từ producer đáng tin. |
-| Isolation | Giảm quyền của parser worker, file/network limits. | Không thay semantic validation. |
-| Domain validation | Relationship, invariant, ownership checks. | Không hồi tố side effects của unsafe deserialize. |
-| Safe downstream APIs | SQL parameters, output encoding, no code eval. | Không ngăn graph DoS từ parser trước đó. |
-| Observability | Phát hiện anomalies, incident triage. | Không làm payload đang xử lý tự an toàn. |
+| **Avoid unsafe native formats** | Eliminates a class of object construction/gadget risks at the boundary. | Does not replace business/schema checks. |
+| Data-only parser | Keeps input in format primitives/containers. | Does not guarantee resource limits by itself. |
+| Typed DTO/schema | Restricts fields, types, enums, collection sizes. | Does not check authorization by itself. |
+| Exact subtype allowlist | Prevents input from picking arbitrary runtime classes. | Does not prove every allowed class is harmless. |
+| Graph limits | Bounded depth/nodes/edges/refs/aliases. | Does not replace type safety or authz. |
+| Object filters | Reduces classes/cost in legacy deserializers. | Does not make unsafe native graphs plain data. |
+| Format integrity | HMAC/signatures/producer authentication. | Does not fix unsafe decoders or bugs in trusted producers. |
+| Isolation | Reduces parser worker privileges, file/network limits. | Does not replace semantic validation. |
+| Domain validation | Relationship, invariant, ownership checks. | Does not undo side effects of unsafe deserialization. |
+| Safe downstream APIs | SQL parameters, output encoding, no code eval. | Does not prevent graph DoS from an earlier parser. |
+| Observability | Detects anomalies, supports incident triage. | Does not make a currently processed payload safe. |
 
-### 24.1. Phòng vệ theo thứ tự
+### 24.1. Layered Defense Order
 
-**Kiến trúc ưu tiên:** không bao giờ cho input chọn arbitrary runtime class → dùng parser data-only → kiểm schema và ngân sách graph → tạo domain object bằng code tin cậy → kiểm quyền → thực hiện side effects.
+**Preferred architecture:** never allow input to pick arbitrary runtime classes -> use a data-only parser -> enforce schema and graph budgets -> build domain objects with trusted code -> check permissions -> perform side effects.
 
-### 24.2. Không chỉ dùng blacklist của class names
+### 24.2. Do Not Rely Solely on a Class-Name Blacklist
 
-Gadget/unsafe behavior có thể xuất hiện ở các classes mới sau dependency update. Blacklist vài tên class không có tính bao phủ. **Strict allowlist** và quan trọng hơn là **tránh dynamic native object construction**.
+Gadgets/unsafe behavior can appear in new classes after a dependency update. Blacklisting a few class names lacks coverage. Use a **strict allowlist** and, more importantly, **avoid dynamic native object construction**.
 
-### 24.3. Quota input bytes là cần nhưng chưa đủ
+### 24.3. Input Byte Quotas Are Necessary but Not Sufficient
 
-Một payload nhỏ có thể tạo graph có nhiều aliases, khiến deep traversal, lazy computation hoặc reserialization phình to. Phải giới hạn **work thực tế và cấu trúc graph** nơi engine cho phép, kèm isolation khi không chứng minh được bound.
+A small payload can construct a graph with many aliases, causing deep traversal, lazy computation, or re-serialization to blow up. Limit **actual work and graph structure** where the engine permits, paired with isolation when bounds cannot be proven.
 
-## 25. Resource controls và operational containment
+## 25. Resource Controls and Operational Containment
 
-### 25.1. Giới hạn theo đường request
+### 25.1. Limits Along the Request Path
 
-| Điểm | Controls | Bất biến |
+| Point | Controls | Invariant |
 | --- | --- | --- |
-| API gateway | Body bytes, content type, rate limit, timeout | Input vượt limit không vào parser. |
-| Decompress/decode | Max expanded bytes, encoding validity | Không biến một payload nhỏ thành dữ liệu quá lớn. |
-| Parser/deserializer | Depth, refs, collections, class policy | Không tạo object graph ngoài budget. |
-| Mapper/validator | Iterative/visited traversal, max work | Không vô hạn với shared refs/cycles. |
-| Worker/process | CPU, memory, wall-clock, concurrency | Một payload không chiếm hết service. |
-| Database/actions | Transaction, tenant limits, idempotency | Graph không tạo side effects ngoài quyền. |
-| Logging/telemetry | Structured events, redaction, quotas | Không log raw PII/secrets hoặc recursive graph dump. |
+| API gateway | Body bytes, content type, rate limit, timeout | Input exceeding limits never enters the parser. |
+| Decompress/decode | Max expanded bytes, encoding validity | Cannot turn a small payload into oversized data. |
+| Parser/deserializer | Depth, refs, collections, class policy | Cannot construct an out-of-budget object graph. |
+| Mapper/validator | Iterative/visited traversal, max work | Never infinite on shared refs/cycles. |
+| Worker/process | CPU, memory, wall-clock, concurrency | A single payload cannot exhaust the service. |
+| Database/actions | Transactions, tenant limits, idempotency | Graph cannot cause unauthorized side effects. |
+| Logging/telemetry | Structured events, redaction, quotas | Never logs raw PII/secrets or recursive graph dumps. |
 
-### 25.2. Timeout khác với hủy computation
+### 25.2. Timeout Differs from Computation Cancellation
 
-Một HTTP deadline có thể chỉ ngừng chờ response, trong khi deserializer vẫn đang chạy đồng bộ trên worker. Với một format hoặc graph không thể bảo đảm độ phức tạp, có thể cần **process isolation có khả năng terminate**, hạn chế file/network và giới hạn số jobs đồng thời.
+An HTTP deadline may only stop waiting for a response while the deserializer continues running synchronously on the worker. For a format or graph whose complexity cannot be guaranteed, you may need **terminable process isolation**, file/network restrictions, and limits on concurrent jobs.
 
-### 25.3. Serializing object graph để log có thể gây DoS tiếp
+### 25.3. Serializing Object Graphs for Logging Can Cause Further DoS
 
-Khi gặp lỗi deserialize, **không tự động gọi `toString()`/`repr()`/deep JSON serialization cho toàn bộ graph**. Một graph có cycles, getters hoặc recursive methods có thể làm logging chậm, tràn stack hoặc kích hoạt side effects. Log metadata: request ID, schema version, reason code, size và caller identity đã được xác thực.
+On deserialization failure, **do not automatically call `toString()`/`repr()`/deep JSON serialization on the entire graph**. A graph with cycles, getters, or recursive methods can slow down logging, overflow the stack, or trigger side effects. Log metadata: request ID, schema version, reason code, size, and authenticated caller identity.
 
-### 25.4. Memory và garbage collection
+### 25.4. Memory and Garbage Collection
 
-Một graph lớn không chỉ chiếm RAM tại thời điểm parse; nó có thể làm tăng GC pressure, latency và tạo backpressure ở hàng đợi. Monitor **peak allocations, retained memory, GC pauses, parsed objects/request và queue depth**, không chỉ thời gian parse trung bình.
+A large graph does more than occupy RAM at parse time; it can increase GC pressure, latency, and queue backpressure. Monitor **peak allocations, retained memory, GC pauses, parsed objects/request, and queue depth**, not only average parse time.
 
-## 26. Kiểm thử đồ thị không tin cậy: ma trận
+## 26. Testing Untrusted Graphs: Matrix
 
-| Nhóm | Input/tình huống | Kết quả mong đợi |
+| Category | Input/Scenario | Expected Result |
 | --- | --- | --- |
-| Valid DTO | Đúng fields/types/bounds | Parse, validate và map đúng. |
-| Missing field | Thiếu field bắt buộc | Từ chối trước domain action. |
-| Unknown field | Thêm `ownerId`/`isAdmin` | Từ chối hoặc xử lý theo chính sách rõ. |
-| Wrong type | String thay số, object thay string | Từ chối, không ép kiểu mơ hồ. |
-| Duplicate key | JSON/YAML có cùng key hai lần | Parser policy nhất quán, không first/last mismatch. |
-| Polymorphic type | `kind` ngoài enum | Không instantiate class ngoài allowlist. |
-| Class name injection | Field yêu cầu runtime class tùy ý | Không có dynamic class resolution từ input. |
-| Allowed subtype | Subtype DTO được duyệt | Vẫn validate fields/authorization. |
-| Unexpected constructor/hook | Legacy object format có lifecycle behavior | Không gọi hook từ untrusted input; thử trong isolation. |
-| Deep nesting | Hàng trăm cấp nested | Bị parser/max-depth quota từ chối. |
-| Wide collection | Danh sách rất nhiều nodes/items | Bị size/cardinality limit từ chối. |
-| Alias fanout | Nhiều refs trỏ chung node | Có alias policy/visited-set và bounded work. |
-| Cycle | A → B → A | Từ chối nếu contract chỉ cho DAG; không infinite traversal. |
-| Duplicate node IDs | Hai nodes cùng ID, khác content | Từ chối graph không xác định. |
-| Dangling edge | Edge trỏ tới ID không tồn tại | Từ chối trước graph construction. |
-| Cross-tenant reference | Graph trỏ resource tenant khác | Backend authorization từ chối. |
-| Mass assignment | Input gửi `approved`/`tenantId` | Không cập nhật server-owned fields. |
-| Prototype key | `__proto__`/`constructor` trong dynamic key | Không được merge vào objects chứa quyền. |
-| Stored payload | Cache/DB chứa dữ liệu từ user cũ | Consumer vẫn revalidate contract. |
-| Queue retry | Message parse lỗi liên tục | Retry budget/dead-letter policy hoạt động. |
-| Signed payload | Signature fail/replay/expired | Từ chối trước semantic deserialization. |
-| Resource budget | XML/YAML/graph vượt CPU/RAM | Process/worker bị giới hạn, không làm nghẽn service. |
-| Serializer upgrade | Runtime/dependency thay đổi | Contract/security tests chạy lại. |
-| Logging error | Lỗi chứa raw graph/secret | Log không lộ sensitive data và không recurse. |
+| Valid DTO | Correct fields/types/bounds | Parses, validates, and maps correctly. |
+| Missing field | Missing required field | Rejected before domain action. |
+| Unknown field | Added `ownerId`/`isAdmin` | Rejected or handled per explicit policy. |
+| Wrong type | String instead of number, object instead of string | Rejected, no ambiguous coercion. |
+| Duplicate key | JSON/YAML with the same key twice | Consistent parser policy, no first/last mismatch. |
+| Polymorphic type | `kind` outside enum | Does not instantiate out-of-allowlist class. |
+| Class name injection | Field requesting arbitrary runtime class | No dynamic class resolution from input. |
+| Allowed subtype | Approved DTO subtype | Still validates fields/authorization. |
+| Unexpected constructor/hook | Legacy object format with lifecycle behavior | Hooks not called from untrusted input; tested in isolation. |
+| Deep nesting | Hundreds of nested levels | Rejected by parser/max-depth quota. |
+| Wide collection | List with very many nodes/items | Rejected by size/cardinality limit. |
+| Alias fanout | Multiple refs pointing to shared node | Enforces alias policy/visited-set and bounded work. |
+| Cycle | A -> B -> A | Rejected if contract allows only DAGs; no infinite traversal. |
+| Duplicate node IDs | Two nodes with same ID, differing content | Ambiguous graph rejected. |
+| Dangling edge | Edge pointing to non-existent ID | Rejected before graph construction. |
+| Cross-tenant reference | Graph pointing to another tenant's resource | Rejected by backend authorization. |
+| Mass assignment | Input sends `approved`/`tenantId` | Does not update server-owned fields. |
+| Prototype key | `__proto__`/`constructor` in dynamic key | Not merged into privileged objects. |
+| Stored payload | Cache/DB holds data from old user | Consumer still revalidates contract. |
+| Queue retry | Message repeatedly fails parsing | Retry budget/dead-letter policy activates. |
+| Signed payload | Signature failure/replay/expired | Rejected before semantic deserialization. |
+| Resource budget | XML/YAML/graph exceeding CPU/RAM | Process/worker bounded, does not stall service. |
+| Serializer upgrade | Runtime/dependency changed | Contract/security tests re-run. |
+| Logging error | Error containing raw graph/secret | Log leaks no sensitive data and does not recurse. |
 
-### 26.1. Hai thuộc tính phải chứng minh độc lập
+### 26.1. Two Properties to Prove Independently
 
-**Parsing safety:** Không có arbitrary type/hook execution, external resource access hoặc vượt resource budget từ input chưa tin.
+**Parsing safety:** No arbitrary type/hook execution, external resource access, or resource budget violation from untrusted input.
 
-**Business safety:** Một DTO hợp lệ không tự cho phép actor sửa/cấp quyền vào resource ngoài phạm vi. **Không dùng một test "deserialize succeeded" làm bằng chứng cho cả hai**.
+**Business safety:** A valid DTO does not grant an actor permission to modify or access out-of-scope resources. **Do not use a single "deserialize succeeded" test as proof of both**.
 
-### 26.2. Test trên môi trường nào?
+### 26.2. In Which Environment Should Tests Run?
 
-Với nghi vấn gadget hoặc resource exhaustion, kiểm thử chỉ nên diễn ra trên **fixture cô lập có quyền hạn thấp**, không dùng credentials thực hoặc payload lấy từ hệ thống sống. Có thể chứng minh hooks không chạy bằng **test doubles instrumented** thay vì tạo exploit chain. Mục tiêu là xác nhận policy, không phải khai thác.
+When suspecting gadgets or resource exhaustion, testing should occur only against **low-privilege isolated fixtures**, never using real credentials or payloads taken from live systems. You can prove hooks do not execute using **instrumented test doubles** rather than building exploit chains. The goal is verifying policy, not exploitation.
 
-## 27. Ví dụ unit test cho DTO Python
+## 27. Unit Test Example for a Python DTO
 
-Dưới đây là test dùng `decode_order` ở phần 11 để chứng minh **chỉ nhận dữ liệu đúng hợp đồng**, không cần thực thi bất kỳ unsafe deserializer nào.
+Below are tests using `decode_order` from section 11 to demonstrate **accepting only contract-compliant data**, without executing any unsafe deserializer.
 
 ~~~python
 import json
@@ -1430,213 +1430,189 @@ def test_reject_nonstandard_number():
         decode_order(raw)
 ~~~
 
-### 27.1. Vì sao test duplicate fields quan trọng?
+### 27.1. Why Is Testing Duplicate Fields Important?
 
-Một số JSON parsers có behavior **last-wins** cho duplicate keys; tầng khác có thể dùng first-wins hoặc reject. Với field mang quyền như `ownerId` hoặc `role`, sự bất đồng này có thể tạo **parser differential**. Ví dụ Python đã định nghĩa một policy **reject duplicates** tại thời điểm parse.
+Some JSON parsers exhibit **last-wins** behavior for duplicate keys; another layer may use first-wins or reject. For privilege-bearing fields like `ownerId` or `role`, this disagreement can create a **parser differential**. The Python example defines a policy that **rejects duplicates** at parse time.
 
-### 27.2. Test mà không sử dụng exploit payload
+### 27.2. Testing Without Using Exploit Payloads
 
-Để xác minh “không có native object reconstruction”, có thể test **đúng API route/controller đang dùng**: đầu vào được parse bằng JSON/DTO và không có call path tới `pickle.loads`, `ObjectInputStream.readObject` hoặc unsafe loader trên request bytes. Với codebase phức tạp, kết hợp code search, instrumentation và unit tests, không cần chạy gadget chain thật.
+To verify "no native object reconstruction," test **the actual API route/controller in use**: input is parsed via JSON/DTO and there is no call path to `pickle.loads`, `ObjectInputStream.readObject`, or unsafe loaders on request bytes. For complex codebases, combine code search, instrumentation, and unit tests without needing to run real gadget chains.
 
-### 27.3. Test không có side effect khi schema sai
+### 27.3. Testing for Zero Side Effects on Invalid Schema
 
-Thiết kế một mock repository/service đếm số lần gọi. Khi body thiếu field, có duplicate keys hoặc graph references không hợp lệ, phải có **0 side-effect calls**. Với legacy deserialization hooks, một test kiểm sau `deserialize` không đủ; cần đánh giá chính **deserializer factory và class policy** trước khi input được giải mã.
+Design a mock repository/service that counts invocations. When a body is missing a field, has duplicate keys, or contains invalid graph references, there must be **0 side-effect calls**. With legacy deserialization hooks, a check after `deserialize` is insufficient; evaluate the **deserializer factory and class policy** before input is decoded.
 
-## 28. Quy trình code review: từ source đến object construction
+## 28. Code Review Process: From Source to Object Construction
 
-Một review hiệu quả theo các bước:
+An effective review follows these steps:
 
-### Bước 1 — Xác định nguồn bytes
+### Step 1 — Identify the Byte Source
 
-Nguồn có thể là HTTP body, cookie, file, cache, queue, DB, API partner, RPC hoặc state do browser gửi. Nếu được lưu lại, truy nguyên **ai đã có khả năng ghi** vào đó, không chỉ nơi hiện tại đang đọc.
+Sources can be HTTP bodies, cookies, files, caches, queues, DBs, partner APIs, RPCs, or browser-submitted state. If stored, trace **who had the ability to write** to it, not only where it is currently read.
 
-### Bước 2 — Xác định API deserialize thật
+### Step 2 — Identify the Real Deserialization API
 
-Phân biệt `json.loads`/`JSON.parse` data-only và native object deserializers, JSON polymorphic mapping, YAML custom tag constructors, serializers có reference preservation. Ghi rõ **library, version, flags và type resolution policy**.
+Distinguish data-only `json.loads`/`JSON.parse` from native object deserializers, JSON polymorphic mapping, YAML custom tag constructors, and serializers with reference preservation. Record the exact **library, version, flags, and type resolution policy**.
 
-### Bước 3 — Kiểm kiểu được phép tạo
+### Step 3 — Check Allowed Instantiated Types
 
-Ai quyết định runtime class/subtype? Có `className`, `$type`, tag YAML, enum `kind`, default typing hoặc resolver tùy ý không? Nếu có dynamic type selection, chuyển về **exact allowlist** hoặc data-only DTO.
+Who chooses runtime classes/subtypes? Are there `className`, `$type`, YAML tags, `kind` enums, default typing, or custom resolvers? If dynamic type selection exists, switch to an **exact allowlist** or data-only DTO.
 
-### Bước 4 — Tìm hooks và side effects
+### Step 4 — Find Hooks and Side Effects
 
-Review constructors, setters, deserialization callbacks, converters, reflection, callbacks và logic của collections/comparators liên quan. **Không giả định validation sau parse bảo vệ những side effects đã xảy ra trong parser.**
+Review constructors, setters, deserialization callbacks, converters, reflection, callbacks, and logic of related collections/comparators. **Do not assume post-parse validation protects against side effects that occurred inside the parser.**
 
-### Bước 5 — Đánh giá graph shape
+### Step 5 — Evaluate Graph Shape
 
-Có references/aliases/cycles không? Có limits bytes, depth, nodes, edges, array/map sizes, string length, CPU/time và concurrency không? Có recursive traversal không theo dõi visited nodes?
+Are references/aliases/cycles present? Are there limits on bytes, depth, nodes, edges, array/map sizes, string lengths, CPU/time, and concurrency? Is there recursive traversal without tracking visited nodes?
 
-### Bước 6 — Kiểm schema/DTO
+### Step 6 — Check Schema/DTO
 
-Chỉ có fields intended? Duplicate keys bị xử lý nhất quán? Loại số, bool, Unicode/encoding, null, unknown keys và schema versions được kiểm tra đúng không? Dynamic merge có thể gây prototype pollution/overposting không?
+Only intended fields? Are duplicate keys handled consistently? Are numbers, booleans, Unicode/encoding, nulls, unknown keys, and schema versions properly checked? Could dynamic merging cause prototype pollution/overposting?
 
-### Bước 7 — Kiểm authorization
+### Step 7 — Check Authorization
 
-Graph trỏ tới user, tenant, file, account, order hay workflow nào? Các relationships phải được lookup/authorize bằng **actor context thực**, không dùng object instance hoặc role flags từ payload.
+Which user, tenant, file, account, order, or workflow does the graph reference? Relationships must be looked up/authorized using **the real actor context**, not object instances or role flags from the payload.
 
-### Bước 8 — Kiểm side effects và sinks tiếp theo
+### Step 8 — Check Subsequent Side Effects and Sinks
 
-Có SQL, HTML, shell, XPath, template, file path, URL fetch hoặc outbound message từ giá trị trong DTO không? Dùng safe APIs, parameterization và contextual encoding đúng interpreter.
+Are there SQL, HTML, shell, XPath, template, file path, URL fetch, or outbound message operations using DTO values? Use safe APIs, parameterization, and contextual encoding appropriate for each interpreter.
 
-### Bước 9 — Kiểm consumer khác và persistence
+### Step 9 — Check Other Consumers and Persistence
 
-Worker queue, cache reader, migration script, cron job và reporting pipeline có đọc lại định dạng này theo **một deserializer khác** không? Cùng serialized bytes có thể vô hại ở API A nhưng trở thành unsafe ở worker B.
+Do queue workers, cache readers, migration scripts, cron jobs, and reporting pipelines re-read this format using **a different deserializer**? The same serialized bytes might be harmless in API A yet unsafe in worker B.
 
-### Bước 10 — Kiểm observability và fail closed
+### Step 10 — Check Observability and Fail-Closed Behavior
 
-Lỗi parser/validation có tạo raw object dump, stack trace, secrets hoặc retry storm không? Khi feature không được hỗ trợ hoặc graph vượt limit, có **reject/quarantine** thay vì fallback unsafe không?
+Do parser/validation errors cause raw object dumps, stack traces, secret leaks, or retry storms? When an unsupported feature or over-limit graph appears, does the system **reject/quarantine** rather than falling back unsafely?
 
-## 29. Khi phát hiện một endpoint deserialize dữ liệu chưa tin
+## 29. When an Endpoint Deserializing Untrusted Data Is Found
 
-Không phải mọi trường hợp đều có thể suy ra bị khai thác. Cần xác minh **source có thể bị điều khiển không, deserializer có runtime capabilities gì và có side effects/đường lộ dữ liệu nào**.
+Not every finding automatically means it is exploitable. Verify **whether the source is controllable, what runtime capabilities the deserializer has, and what side effects/data leaks exist**.
 
-### 29.1. Khoanh vùng ban đầu
+### 29.1. Initial Triage
 
-1. Xác định endpoint/queue/file reader đang sử dụng deserializer.
-2. Xác định **đúng phiên bản parser/mapper** và cấu hình.
-3. Liệt kê producers/consumers và **ai có quyền ghi payload**.
-4. Nếu nhận native unsafe object format, cân nhắc **tạm ngừng tính năng hoặc chặn nguồn chưa tin** trong khi có giải pháp thay thế.
-5. Giới hạn network/file privileges của worker, body size và concurrency theo khả năng.
-6. Không bật một blacklist thủ công như “giải pháp đã hoàn chỉnh”.
+1. Identify the endpoint/queue/file reader using the deserializer.
+2. Identify the **exact parser/mapper version** and configuration.
+3. List producers/consumers and **who has permission to write payloads**.
+4. If accepting an unsafe native object format, consider **temporarily disabling the feature or blocking untrusted sources** while building a replacement.
+5. Restrict worker network/file privileges, body size, and concurrency where possible.
+6. Do not enable a manual blacklist as a "complete fix."
 
-### 29.2. Đánh giá phạm vi tác động
+### 29.2. Assess Impact Scope
 
-- Runtime có nạp arbitrary classes không?
-- Có deserialization hooks/gadget-like behaviors trên classpath không?
-- Payloads có thể tạo graph sâu/rộng/cyclic không?
-- Worker có quyền đọc filesystem, network nội bộ, database hoặc secrets không?
-- Có dữ liệu đã lưu/cache/queue chờ xử lý bằng path tương tự không?
-- Có actor/tenant/resource relationship bị ghi sai không?
-- Có signature/HMAC/replay checks trước khi semantic deserialize không?
+- Does the runtime load arbitrary classes?
+- Are there deserialization hooks/gadget-like behaviors on the classpath?
+- Can payloads create deep/wide/cyclic graphs?
+- Does the worker have permission to read the filesystem, internal network, database, or secrets?
+- Is there stored/cached/queued data awaiting processing along a similar path?
+- Can actor/tenant/resource relationships be written improperly?
+- Are signature/HMAC/replay checks performed before semantic deserialization?
 
-### 29.3. Sửa và kiểm chứng
+### 29.3. Fix and Verify
 
-Chuyển boundary sang data-only typed DTO khi có thể; nếu còn legacy format, isolate và cấu hình filters/limits đã được kiểm thử. Viết regression tests cho **invalid types, graph limits, unknown properties, authorization và side-effect absence**. Không chỉ kiểm rằng ứng dụng trả mã lỗi; cần quan sát worker có gọi service/ghi DB trước lỗi hay không.
+Migrate the boundary to data-only typed DTOs where possible; if a legacy format remains, isolate and configure tested filters/limits. Write regression tests for **invalid types, graph limits, unknown properties, authorization, and absence of side effects**. Do not check only that the application returns an error code; observe whether the worker calls services or writes to the DB before the error.
 
-### 29.4. Telemetry an toàn
+### 29.4. Safe Telemetry
 
-Log **request ID, schema ID/version, decoder name, decision, reason code, input bytes, worker budget và actor/tenant đã được xác thực**. Không ghi raw serialized payload nếu có thể chứa PII, credentials hoặc gadget object details; nếu cần evidence, áp quy trình bảo quản được phân quyền.
+Log **request ID, schema ID/version, decoder name, decision, reason code, input bytes, worker budget, and authenticated actor/tenant**. Do not log raw serialized payloads if they might contain PII, credentials, or gadget object details; if evidence is needed, apply access-controlled preservation procedures.
 
-## 30. Những ngộ nhận phổ biến
+## 30. Common Misconceptions
 
-**“Deserialize chỉ là đọc dữ liệu vào memory.”** Không đúng với mọi format. Một số deserializers có thể khôi phục classes và gọi hooks/logic trong quá trình đọc.
+**"Using JSON guarantees there is no untrusted object graph issue."** False. JSON can still undergo polymorphic type mapping, mass assignment, prototype/property abuse during merge, deep nesting, or business graph inconsistencies.
 
-**“Root object cuối cùng đúng class là đủ.”** Không. Các objects bên trong hoặc callbacks có thể đã chạy trước khi root được kiểm tra.
+**"Checking `instanceof` after `readObject()` prevents gadgets."** False. Hooks/callbacks can run while reading the graph before `readObject()` returns.
 
-**“Input từ Redis/database/queue nội bộ mặc định đáng tin.”** Không. Dữ liệu có thể do một client ít quyền lưu từ trước hoặc một producer bị compromise gửi.
+**"A type allowlist makes Java/Python native deserialization completely safe."** False. Allowed classes can still have unsafe hooks, resource issues, or business flaws; dependencies also shift.
 
-**“Chỉ cần HTTPS để bảo vệ native deserialization.”** Không. TLS bảo vệ kết nối, không chứng minh payload an toàn về semantics hoặc không có gadget.
+**"Byte limits stop all graph DoS."** False. Compressed data, aliases, references, deep nesting, and large collections can amplify work beyond raw bytes.
 
-**“HMAC-protected serialized data luôn an toàn.”** HMAC xác thực integrity theo key/policy; nó không tự hạn chế runtime classes, graph sizes, replay hoặc hành vi của một producer có quyền ký.
+**"An internal queue or database is trusted, so revalidating is unnecessary."** False. Second-order deserialization occurs when untrusted input is stored first and processed later by a higher-privilege worker.
 
-**“Dùng JSON thì hoàn toàn không có security bug.”** Không. Data-only parse giảm object-construction risks nhưng vẫn còn schema, prototype pollution ở merge, overposting, DoS và authorization.
+**"A schema-valid DTO means the actor has permission to reference that ID."** False. Type/format checks do not replace tenant/resource authorization.
 
-**“JSON.parse với __proto__ là tự động global prototype pollution.”** Không. Rủi ro phụ thuộc cách code/library merge hoặc ghi property sau parse; phải đánh giá sink thực.
+**"Cycle detection is unnecessary because JSON has no references."** False. Formats like YAML or object serializers support aliases/refs, and domain graphs constructed from JSON can still form cycles.
 
-**“Safe YAML loader đảm bảo không có graph phức tạp.”** Không. Anchors/aliases và deeply nested collections có thể tạo chi phí hoặc cycles; cần policy và resource limits.
+**"Migration doesn't need a threat model because it only reads old data."** False. A migration worker may hold higher privileges than the original producer; this is a second-order trust boundary.
 
-**“Chặn từ khóa exec bằng regex sẽ ngăn gadget chains.”** Không. Gadget behaviors phụ thuộc class/hooks; blacklist chuỗi trong bytes không thay type policy.
+## 31. Pre-Merge Checklist
 
-**“Java ObjectInputFilter làm mọi deserialization an toàn.”** Không. Filter là lớp giảm bề mặt và limits, nhưng allowed classes vẫn có thể chứa bugs/hook behaviors, và còn những paths dùng deserializer khác.
+1. **Source:** Where does the payload originate, and who can write to it currently or historically?
+2. **Format:** Is native object serialization truly necessary?
+3. **Parser:** Are the library/version/config and type resolution path clearly identified?
+4. **Data-only:** Can this move to JSON/Protobuf/Avro/schema-first?
+5. **Type choices:** Can input select arbitrary runtime classes or callables?
+6. **Discriminator:** Is `kind`/`type` mapped through a narrow enum/allowlist?
+7. **Hooks:** Do constructors/setters/readObject/readResolve/custom converters have side effects?
+8. **Filter:** If a legacy format is unavoidable, does the class filter fail closed?
+9. **Byte caps:** Are body/file/queue message sizes bounded before parsing?
+10. **Depth/refs:** Does the parser enforce max depth, references, nodes, arrays, and string lengths?
+11. **Cycles:** Are there cycle/alias rules and proper visited-set/graph algorithms?
+12. **Duplicate IDs:** Are graph node IDs unique and edges referentially intact?
+13. **Duplicate keys:** Are JSON/YAML map keys handled under a consistent policy?
+14. **Unknown fields:** Does the DTO reject overposting/server-owned fields?
+15. **Types:** Are null/bool/int/decimal/Unicode validated per contract?
+16. **Versioning:** Does version only select deployed schemas, never dynamically loading files/classes?
+17. **Provenance:** Is signature/producer authentication checked before semantic parsing?
+18. **Replay:** Do events/tokens have appropriate expiry/idempotency/replay controls?
+19. **Authorization:** Are actor, tenant, target resource, and action verified by the server?
+20. **Domain mapping:** Does the server create entities/services and server-owned fields rather than the client?
+21. **No side effects:** Do parse/validation failures perform zero business actions?
+22. **Isolation:** Does the decoder/worker run with low privileges, file/network ACLs, and cancellation?
+23. **Concurrency:** Are there per-tenant quotas, timeouts, and retry/dead-letter policies?
+24. **Logging:** Does error handling avoid deep-serializing graphs or logging raw secrets?
+25. **Downstream:** Do SQL/HTML/shell/XPath/templates use appropriate safe APIs?
+26. **Dependencies:** Do runtime/serializer upgrades have regression coverage?
+27. **Tests:** Are there type, depth, alias, cycle, overposting, cross-tenant, and side-effect tests?
+28. **Rollback:** Is unsafe native deserialization prevented from being restored at external boundaries?
+29. **Documentation:** Are schemas, resource budgets, and object graph contracts clearly documented?
 
-**“Jackson mapper nhận type từ JSON thì luôn là RCE.”** Không tự động. Cần xem cấu hình polymorphism, type allowlists, classes/hook behaviors và đường từ input đến instantiation.
+## 32. Self-Assessment Questions
 
-**“Một class có tên trong package ứng dụng thì được phép nhận từ client.”** Không. Runtime classpath không tương đương danh sách DTOs hợp lệ theo từng endpoint/action.
+**Question 1.** Why does an object graph differ from an ordinary JSON tree?
 
-**“Validation sau deserialize luôn chặn mọi rủi ro.”** Không. Side effects có thể xảy ra trước validation; resource limits cần ở parser boundary.
+**Answer:** A graph can preserve **identity, shared references, cycles, runtime subtypes, and lifecycle behavior**. A plain JSON tree typically represents nested primitives/arrays/maps; an object mapper may introduce additional behaviors when materializing into classes.
 
-**“Chỉ cần giới hạn request 1 MB.”** Không. Graph aliases, depth, collections và work amplification vẫn có thể đáng kể ở input nhỏ hơn.
+**Question 2.** Why is validating the root object after `readObject()` insufficient?
 
-**“Cycles luôn độc hại.”** Không. Nhiều graph nghiệp vụ có cycles hợp lệ; phải định nghĩa graph contract và traversal limits.
+**Answer:** During native deserialization, the runtime may have already processed objects and hook behaviors before returning the root. Checking afterward does not block prior side effects.
 
-**“Một object graph toàn fields đúng type luôn là đúng nghiệp vụ.”** Không. Cross-tenant references, duplicate IDs và relationships ngoài quyền vẫn có thể tồn tại.
+**Question 3.** If a user sends `kind="image"`, should that automatically be considered dangerous?
 
-**“Không có RCE thì không có lỗ hổng deserialization.”** Sai. Có thể DoS, data leakage, integrity errors, SSRF hoặc authorization bypass tùy system.
+**Answer:** Not by itself. It can be an ordinary data discriminator if the server maps it to an approved **ImageDto** and validates fields; it becomes dangerous when turned into an arbitrary class name or out-of-policy capability.
 
-**“Deserialize exception nghĩa là không có side effect.”** Không chắc. Side effect có thể xảy ra trước khi exception được ném.
+**Question 4.** Can a graph containing only allowed classes cause DoS?
 
-**“Đọc graph từ cache để log khi lỗi là vô hại.”** Không. Deep graph formatting có thể recursion, gọi getters/hook-like code hoặc lộ dữ liệu.
+**Answer:** Yes. Depth, width, aliases, references, cycles, and repeated traversals can cause CPU/RAM spikes. Quotas and proper traversal algorithms are required.
 
-**“Migration không cần threat model vì chỉ đọc dữ liệu cũ.”** Sai. Worker migration có thể có quyền cao hơn producer ban đầu; đây là second-order trust boundary.
+**Question 5.** Why is `pickle.loads` unsuitable for HTTP request bodies?
 
-## 31. Checklist trước khi merge
+**Answer:** Pickle permits reconstructing objects/callables with capabilities unsuitable for untrusted input. Using data-only JSON/schemas and typed DTOs is preferable.
 
-1. **Source:** Payload đến từ đâu, ai có thể ghi vào hiện tại hoặc lịch sử?
-2. **Format:** Có thật sự cần native object serialization không?
-3. **Parser:** Library/version/config và type resolution path được xác định rõ?
-4. **Data-only:** Có thể chuyển sang JSON/Protobuf/Avro/schema-first không?
-5. **Type choices:** Input có được chọn runtime class hoặc callable tùy ý không?
-6. **Discriminator:** `kind`/`type` được map qua enum/allowlist hẹp?
-7. **Hooks:** Constructors/setters/readObject/readResolve/custom converters có side effects không?
-8. **Filter:** Nếu bắt buộc dùng legacy format, class filter có fail closed không?
-9. **Byte caps:** Body/file/queue message size giới hạn trước parse?
-10. **Depth/refs:** Parser có max depth, references, nodes, arrays và string lengths?
-11. **Cycles:** Có quy tắc cycles/aliases và visited-set/graph algorithm đúng?
-12. **Duplicate IDs:** Graph node IDs có unique và edges có referential integrity?
-13. **Duplicate keys:** JSON/YAML map keys được xử lý theo policy nhất quán?
-14. **Unknown fields:** DTO có từ chối overposting/server-owned fields?
-15. **Types:** Null/bool/int/decimal/Unicode được kiểm tra theo contract?
-16. **Versioning:** Version chỉ chọn schema đã deploy, không dynamic load file/class?
-17. **Provenance:** Signature/producer authentication có được kiểm trước semantic parse?
-18. **Replay:** Events/tokens có expiry/idempotency/replay controls phù hợp?
-19. **Authorization:** Actor, tenant, target resource và action được server xác nhận?
-20. **Domain mapping:** Server tạo entities/services và server-owned fields, không client?
-21. **No side effects:** Parse/validation failure không thực hiện business action?
-22. **Isolation:** Decoder/worker quyền thấp, file/network ACLs và cancellation?
-23. **Concurrency:** Quotas per tenant, timeout, retries/dead-letter policies?
-24. **Logging:** Không deep serialize graph/raw secrets khi có lỗi?
-25. **Downstream:** SQL/HTML/shell/XPath/templates dùng đúng safe APIs?
-26. **Dependencies:** Runtime/serializer upgrades có regression coverage?
-27. **Tests:** Có type, depth, alias, cycles, overposting, cross-tenant và side-effect tests?
-28. **Rollback:** Không khôi phục unsafe native deserialization ở external boundary?
-29. **Documentation:** Schema, resource budgets và object graph contract được ghi rõ?
+**Question 6.** Does `JSON.parse` automatically cause global prototype pollution when seeing `__proto__`?
 
-## 32. Câu hỏi tự đánh giá
+**Answer:** Not by default. Risk usually comes **after parsing** when code or libraries merge/write properties unsafely. Select only schema fields and avoid dynamic merges into privileged objects.
 
-**Câu 1.** Vì sao object graph khác với JSON tree thông thường?
+**Question 7.** Does an HMAC protecting a serialized token make `unserialize` of arbitrary objects safe?
 
-**Trả lời:** Graph có thể giữ **identity, shared references, cycles, runtime subtypes và lifecycle behavior**. JSON tree thuần thường biểu diễn nested primitives/arrays/maps; object mapper có thể bổ sung behaviors khác khi chuyển thành classes.
+**Answer:** No. HMAC verifies integrity/origin under key policy; it does not replace type restrictions, resource limits, semantic validation, or the trustworthiness of producers themselves.
 
-**Câu 2.** Tại sao validate root object sau `readObject()` chưa đủ?
+**Question 8.** If an object graph has a `customerId` with the right format but belonging to another tenant, should it be accepted?
 
-**Trả lời:** Trong quá trình native deserialization, runtime có thể đã xử lý các objects/hook behaviors trước khi trả root. Kiểm tra sau đó không chặn side effect trước đó.
+**Answer:** No, if the actor lacks permission. Customer lookup must be scoped by actor/tenant and relationships verified before writing.
 
-**Câu 3.** Nếu user gửi `kind="image"`, có được xem đó là nguy hiểm không?
+**Question 9.** How should a business graph that genuinely needs cycles be defended?
 
-**Trả lời:** Không tự thân. Nó có thể là discriminator dữ liệu bình thường nếu server map sang **ImageDto** đã được duyệt và validate fields; nguy hiểm khi nó biến thành arbitrary class name hoặc capability ngoài chính sách.
+**Answer:** Use a data-only representation, quotas, visited-set/graph algorithms, a business contract defining valid cycles, and permission checks on all external references; never instantiate arbitrary classes from the graph.
 
-**Câu 4.** Một graph chỉ có allowed classes có thể gây DoS không?
+**Question 10.** Why must internal queue payloads be revalidated at the worker?
 
-**Trả lời:** Có. Depth, width, aliases, references, cycles và repeated traversal có thể làm CPU/RAM tăng mạnh. Cần quotas và cách traverse đúng.
+**Answer:** Producers may have lower privileges than consumers, data may originate from users or be replayed, and workers often possess strong file/network/DB capabilities. Queues do not automatically grant trust to stored bytes.
 
-**Câu 5.** Vì sao `pickle.loads` không phù hợp cho HTTP request body?
+## 33. Key Takeaways
 
-**Trả lời:** Pickle cho phép tái dựng objects/callables với capabilities không phù hợp untrusted input. Tốt hơn dùng data-only JSON/schema và typed DTO.
+**An untrusted object graph poses a risk when low-trust data can dictate not only field values, but also runtime classes, graph references, lifecycle hooks, identity, and business relationships.** Depending on the parser/mapper, this can lead to gadget-like side effects, type confusion, resource exhaustion, prototype/property abuses, or authorization flaws.
 
-**Câu 6.** JSON.parse có tự làm prototype pollution toàn cục khi thấy `__proto__` không?
+**Primary defenses:** do not accept arbitrary native object serialization at external boundaries; use **data-only formats**, schemas, and typed DTO allowlists; enforce **byte/depth/node/edge/reference quotas**, handle aliases/cycles deliberately, and check domain invariants and **actor/tenant/resource authorization** before any side effects. If legacy deserializers must be maintained, combine **class filters, least privilege, worker isolation, tests, and a deprecation plan**; never treat supplemental layers as absolute proof.
 
-**Trả lời:** Không mặc định. Rủi ro thường do **sau parse** code hoặc thư viện merge/write properties theo cách không an toàn. Chỉ chọn fields từ schema và tránh dynamic merge vào objects có quyền.
-
-**Câu 7.** HMAC bảo vệ một serialized token có làm `unserialize` arbitrary objects an toàn không?
-
-**Trả lời:** Không. HMAC giúp kiểm integrity/source theo key policy; không thay type restrictions, resource limits, semantic validation hoặc tính an toàn của chính producers.
-
-**Câu 8.** Nếu object graph có `customerId` đúng format nhưng thuộc tenant khác, có được chấp nhận không?
-
-**Trả lời:** Không nếu actor thiếu quyền. Cần lookup customer giới hạn theo actor/tenant và xác nhận relationship trước khi ghi.
-
-**Câu 9.** Graph nghiệp vụ thật sự cần cycle thì phòng vệ thế nào?
-
-**Trả lời:** Dùng data-only representation, quotas, visited-set/graph algorithms, business contract xác định cycles hợp lệ và kiểm quyền mọi external references; không tự ý tạo arbitrary classes từ graph.
-
-**Câu 10.** Tại sao queue payload nội bộ cần revalidate ở worker?
-
-**Trả lời:** Producer có thể ít quyền hơn consumer, dữ liệu có thể bắt nguồn từ user hoặc bị replay, và worker có file/network/DB capabilities mạnh. Queue không tự cấp trust cho bytes đã lưu.
-
-## 33. Ghi nhớ
-
-**Untrusted object graph là rủi ro khi dữ liệu ít tin cậy có thể quyết định không chỉ giá trị field, mà cả runtime classes, graph references, lifecycle hooks, identity và các mối quan hệ nghiệp vụ.** Điều đó có thể dẫn tới gadget-like side effects, type confusion, resource exhaustion, prototype/property abuses hoặc authorization flaws tùy parser/mapper.
-
-**Cách phòng vệ ưu tiên:** không nhận arbitrary native object serialization tại external boundary; dùng **data-only format**, schema và typed DTO allowlist; đặt **byte/depth/node/edge/reference quotas**, xử lý aliases/cycles có chủ đích, kiểm tra domain invariants và **actor/tenant/resource authorization** trước mọi side effect. Nếu phải duy trì legacy deserializer, kết hợp **class filters, least privilege, worker isolation, tests và kế hoạch loại bỏ**; không xem những lớp bổ sung là bằng chứng tuyệt đối.
-
-Nguyên tắc chung của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** là **không để dữ liệu chưa được tin cậy tự quyết định cú pháp, kiểu đối tượng, hành vi thực thi hoặc quyền của interpreter**. Deserialization safety, ReDoS/resource safety và authorization cần được bảo vệ **ở đúng ranh giới**, thay vì dựa vào một bước kiểm tra muộn sau khi object graph đã được dựng.
+The overarching principle of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module is **never allowing untrusted data to dictate syntax, object types, execution behavior, or interpreter privileges**. Deserialization safety, ReDoS/resource safety, and authorization must be enforced **at the proper boundaries**, rather than relying on a late check after the object graph has already been constructed.

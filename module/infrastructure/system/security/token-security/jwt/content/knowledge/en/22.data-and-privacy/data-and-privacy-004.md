@@ -1,43 +1,43 @@
-# Định danh ổn định, định danh theo cặp và khả năng liên kết người dùng
+# Stable Identifiers, Pairwise Identifiers, and User Linkability
 
-JWT thường mang claim `sub` để cho biết token đại diện cho chủ thể nào. Nếu mọi ứng dụng nhận cùng một định danh ổn định của người dùng, chúng có thể liên kết hoạt động của người đó qua nhiều dịch vụ, kể cả khi không có nhu cầu nghiệp vụ để chia sẻ danh tính. **Pairwise subject identifier** giảm khả năng liên kết trực tiếp này bằng cách cấp một định danh khác nhau cho từng nhóm client được xác định trước. Tuy vậy, đổi `sub` không tự động bảo vệ quyền riêng tư nếu token vẫn chứa email, số điện thoại, tên, mã khách hàng hoặc các thuộc tính có thể đối chiếu.
+JWTs typically carry a `sub` claim to indicate which subject the token represents. If every application receives the same stable identifier for a user, they can correlate that person's activities across multiple services even when there is no business need to share identity. A **pairwise subject identifier** reduces this direct linkability by issuing a distinct identifier for each predefined group of clients. However, changing `sub` does not automatically protect privacy if the token still contains an email address, phone number, name, customer ID, or other matchable attributes.
 
-Bài này thuộc chương **Dữ liệu và riêng tư** của module **Security - JSON Web Token (JWT)**. Nội dung áp dụng cho thiết kế định danh và bảo vệ dữ liệu trong hệ thống JWT nói chung. Phần pairwise subject trình bày theo OpenID Connect (OIDC); JWT thuần không tự định nghĩa một cơ chế pairwise identifier.
+This lesson belongs to the **Data and Privacy** chapter of the **Security - JSON Web Token (JWT)** module. The content applies to identifier design and data protection in JWT systems generally. The pairwise subject section follows OpenID Connect (OIDC); plain JWT does not itself define a pairwise identifier mechanism.
 
-## 1. Mục tiêu và nguyên tắc
+## 1. Objectives and Principle
 
-Sau bài học, người đọc có thể:
+After studying this lesson, readers will be able to:
 
-1. Giải thích vai trò của `sub` và phạm vi duy nhất của định danh trong một issuer.
-2. Phân biệt public subject identifier, pairwise subject identifier, session ID và token ID.
-3. Mô tả cách OIDC dùng sector identifier để nhóm các client khi tạo pairwise subject.
-4. Đánh giá khả năng liên kết người dùng qua nhiều issuer, client, tenant và dịch vụ.
-5. Thiết kế định danh ổn định, opaque, không phụ thuộc email hoặc username.
-6. Nhận diện các claim khác có thể làm lộ danh tính hoặc vô hiệu hóa lợi ích của pairwise subject.
-7. Thiết kế account linking, migration, rotation và kiểm thử quyền riêng tư.
+1. Explain the role of `sub` and the uniqueness scope of an identifier within an issuer.
+2. Distinguish public subject identifiers, pairwise subject identifiers, session IDs, and token IDs.
+3. Describe how OIDC uses sector identifiers to group clients when generating pairwise subjects.
+4. Assess user linkability across multiple issuers, clients, tenants, and services.
+5. Design stable, opaque identifiers that do not depend on email or username.
+6. Identify other claims that can reveal identity or negate the benefits of pairwise subjects.
+7. Design account linking, migration, rotation, and privacy testing.
 
-**Nguyên tắc:** định danh nên ổn định trong đúng phạm vi cần thiết, nhưng không được chia sẻ rộng hơn nhu cầu nghiệp vụ. Mỗi bên nhận chỉ nên có khả năng nhận diện và liên kết người dùng trong trust boundary được phép.
+**Principle:** An identifier should be stable within the exact scope needed, yet never shared more broadly than the business requirement justifies. Each recipient should only be able to recognize and link users within its authorized trust boundary.
 
-## 2. `sub` trong JWT đại diện cho điều gì?
+## 2. What Does `sub` Represent in a JWT?
 
-Claim `sub` (Subject) xác định chủ thể mà JWT nói đến. Chủ thể có thể là người dùng, service account, workload hoặc một thực thể khác tùy token profile.
+The `sub` (Subject) claim identifies the principal that is the subject of the JWT. The subject may be a user, service account, workload, or another entity depending on the token profile.
 
-Theo RFC 7519:
+According to RFC 7519:
 
-- `sub` là một chuỗi phân biệt chữ hoa/chữ thường.
-- Giá trị này được issuer định nghĩa.
-- Nếu được sử dụng, giá trị phải duy nhất cục bộ trong phạm vi issuer hoặc duy nhất trên toàn cục.
-- Trong hệ thống nhiều issuer, bên nhận thường kết hợp `iss` và `sub` để xác định chủ thể.
+- `sub` is a case-sensitive string.
+- Its value is defined by the issuer.
+- When used, the value must be locally unique within the issuer's context or globally unique.
+- In multi-issuer systems, recipients typically combine `iss` and `sub` to identify the principal.
 
-Vì vậy, định danh nên được hiểu là cặp:
+Therefore, an identifier should be understood as the pair:
 
 ~~~text
 subject_key = (issuer, subject)
 ~~~
 
-Không giả định `sub` là duy nhất trên toàn Internet hoặc giữa mọi identity provider. Hai issuer khác nhau có thể cùng phát hành `sub` bằng `user-123` cho hai người khác nhau.
+Never assume `sub` is unique across the entire Internet or across all identity providers. Two different issuers can both issue `sub` equal to `user-123` for two completely different people.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -47,7 +47,7 @@ Ví dụ:
 }
 ~~~
 
-Và:
+And:
 
 ~~~json
 {
@@ -57,81 +57,81 @@ Và:
 }
 ~~~
 
-Hai token trên không nhất thiết đại diện cho cùng một người. Resource server phải xác minh issuer và áp dụng đúng namespace định danh.
+The two tokens above do not necessarily represent the same person. The resource server must verify the issuer and apply the appropriate identifier namespace.
 
-## 3. Định danh ổn định và định danh có thể thay đổi
+## 3. Stable Identifiers vs. Mutable Identifiers
 
-Một định danh ổn định cho phép các hệ thống nhận biết cùng một chủ thể qua nhiều lần phát hành token. Định danh có thể thay đổi thường được dùng cho thông tin hồ sơ hoặc thông tin liên hệ.
+A stable identifier allows systems to recognize the same subject across multiple token issuances. Mutable identifiers are typically used for profile or contact information.
 
-| Giá trị | Tính ổn định | Có nên dùng làm `sub`? |
+| Value | Stability | Should It Be Used as `sub`? |
 | --- | --- | --- |
-| Email | Có thể đổi, có thể được cấp lại cho người khác | Không nên |
-| Username | Có thể đổi, có thể tái sử dụng | Không nên |
-| Số điện thoại | Có thể đổi hoặc được nhà mạng cấp lại | Không nên |
-| Tên hiển thị | Có thể đổi và không duy nhất | Không |
-| Mã nội bộ ngẫu nhiên, không tái sử dụng | Có thể ổn định | Có thể, nếu scope và quyền riêng tư phù hợp |
-| Pairwise opaque identifier | Ổn định trong một sector | Phù hợp cho OIDC pairwise subject |
-| Session ID | Chỉ ổn định trong một phiên | Không thay cho subject |
-| JWT `jti` | Định danh một token | Không thay cho subject |
+| Email | Can change; can be reassigned to someone else | Not recommended |
+| Username | Can change; can be reused | Not recommended |
+| Phone number | Can change or be recycled by carriers | Not recommended |
+| Display name | Can change and is not unique | No |
+| Random internal ID, never reused | Can be stable | Possible, if scope and privacy fit |
+| Pairwise opaque identifier | Stable within a sector | Suitable for OIDC pairwise subjects |
+| Session ID | Stable only within one session | Do not substitute for subject |
+| JWT `jti` | Identifies a single token | Do not substitute for subject |
 
-Email hoặc username có thể hữu ích cho giao diện và liên hệ, nhưng không nên là khóa định danh chính trong authorization, account linking hoặc dữ liệu lâu dài. Nếu người dùng đổi email, quyền sở hữu tài nguyên không nên bị chuyển sang một chủ thể khác.
+Email or username can be useful for UI display and contact, but should not serve as the primary identifier key in authorization, account linking, or long-lived data. If a user changes their email, resource ownership must not shift to a different subject.
 
-### 3.1. Không tái sử dụng subject đã cấp
+### 3.1. Never Reuse an Issued Subject
 
-Một subject identifier đã được cấp cho một người không nên được tái sử dụng cho người khác sau khi tài khoản bị xóa. Nếu tái sử dụng, dữ liệu lịch sử, audit record, consent hoặc quyền truy cập có thể bị gắn nhầm sang chủ thể mới.
+A subject identifier previously assigned to one person must not be reused for another person after an account is deleted. If reused, historical data, audit records, consent, or access permissions could be erroneously attributed to the new subject.
 
-Với OIDC, `sub` được yêu cầu duy nhất và không được tái cấp cho một End-User khác trong phạm vi issuer. Hệ thống nên duy trì quy tắc này cả sau khi tài khoản bị đóng hoặc ẩn danh hóa.
+With OIDC, `sub` is required to be unique and never reassigned to another End-User within the issuer scope. Systems should maintain this rule even after an account is closed or anonymized.
 
-## 4. Public subject identifier và khả năng liên kết
+## 4. Public Subject Identifiers and Linkability
 
-OIDC định nghĩa hai loại subject identifier phổ biến:
+OIDC defines two common subject identifier types:
 
-- **Public subject identifier:** cùng một người dùng có cùng `sub` khi đăng nhập vào các client của cùng OpenID Provider.
-- **Pairwise subject identifier:** cùng một người dùng có subject khác nhau giữa các sector identifier.
+- **Public subject identifier:** the same user receives the same `sub` when signing in to different clients of the same OpenID Provider.
+- **Pairwise subject identifier:** the same user receives different subjects across different sector identifiers.
 
-### 4.1. Public subject
+### 4.1. Public Subject
 
-Ví dụ:
+Example:
 
-| Client | Subject nhận được |
+| Client | Received Subject |
 | --- | --- |
 | `calendar.example.test` | `u-8f31` |
 | `drive.example.test` | `u-8f31` |
 | `shop.example.test` | `u-8f31` |
 
-Các client có thể nhận ra rằng ba tài khoản tương ứng cùng một người chỉ bằng cách so sánh `sub`, nếu chúng có thể trao đổi dữ liệu.
+These clients can recognize that all three accounts correspond to the same person simply by comparing `sub`, if they can exchange data.
 
-Public subject có thể phù hợp khi:
+Public subjects may be appropriate when:
 
-- Các client thuộc cùng một tổ chức và có nhu cầu nghiệp vụ rõ ràng để nhận diện cùng người dùng.
-- Người dùng mong muốn một hồ sơ thống nhất giữa các dịch vụ.
-- Chính sách và thông báo quyền riêng tư cho phép liên kết dữ liệu đó.
+- Clients belong to the same organization and have a clear business need to recognize the same user.
+- Users expect a unified profile across those services.
+- Privacy policies and notices permit such data linking.
 
-Rủi ro xuất hiện khi các bên độc lập có thể ghép dữ liệu mà người dùng không mong đợi.
+Risk arises when independent parties can correlate data in ways users do not expect.
 
-### 4.2. Pairwise subject
+### 4.2. Pairwise Subject
 
-Pairwise subject cấp một giá trị khác nhau cho từng sector:
+A pairwise subject assigns a distinct value per sector:
 
-| Sector / nhóm client | Subject nhận được |
+| Sector / Client Group | Received Subject |
 | --- | --- |
 | Sector A | `p-2b91` |
 | Sector B | `p-7d04` |
 | Sector C | `p-a631` |
 
-Client trong cùng sector có thể nhận cùng subject để hỗ trợ trải nghiệm thống nhất trong một nhóm ứng dụng. Client ở sector khác không thể liên kết người dùng chỉ bằng cách so sánh `sub`.
+Clients in the same sector can receive the same subject to support a unified experience within a group of applications. Clients in different sectors cannot link the user solely by comparing `sub`.
 
-Pairwise subject là một định danh giả danh (pseudonymous identifier), không phải dữ liệu ẩn danh. Identity Provider vẫn có thể ánh xạ các subject đó về cùng tài khoản nội bộ.
+A pairwise subject is a pseudonymous identifier, not anonymous data. The Identity Provider can still map those subjects back to the same internal account.
 
-## 5. Sector identifier trong OpenID Connect
+## 5. Sector Identifiers in OpenID Connect
 
-Trong OIDC, pairwise subject được tạo theo **Sector Identifier**. Sector xác định nhóm client được phép nhận cùng một pairwise subject của một End-User.
+In OIDC, pairwise subjects are generated per **Sector Identifier**. A sector defines the group of clients permitted to receive the same pairwise subject for an End-User.
 
-Theo OIDC Core, Sector Identifier thường được xác định từ host của các registered redirect URI. Khi client cần gom nhiều redirect URI hoặc nhiều host vào cùng một sector, có thể dùng `sector_identifier_uri` theo quy tắc của đặc tả.
+According to OIDC Core, the Sector Identifier is typically derived from the host of the registered redirect URIs. When clients need to group multiple redirect URIs or multiple hosts into the same sector, `sector_identifier_uri` may be used per the specification's rules.
 
-Một `sector_identifier_uri` trỏ đến tài liệu JSON qua HTTPS, chứa danh sách redirect URI tương ứng. Khi sử dụng, host của URI này xác định Sector Identifier; OpenID Provider kiểm tra các URI đã đăng ký với danh sách trong tài liệu theo OIDC Core.
+A `sector_identifier_uri` points to a JSON document over HTTPS containing the list of corresponding redirect URIs. When used, the host of this URI determines the Sector Identifier; the OpenID Provider validates registered URIs against the list in that document per OIDC Core.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Client A:
@@ -140,107 +140,107 @@ Client A:
 Client B:
   redirect_uri = https://app-b.example.test/callback
 
-Nếu dùng host riêng làm sector:
+If using separate hosts as sectors:
   Sector A = app-a.example.test
   Sector B = app-b.example.test
 
-Nếu hai client được cấu hình cùng sector_identifier_uri hợp lệ:
-  Cả hai có thể thuộc cùng một sector theo policy OIDC.
+If both clients are configured with the same valid sector_identifier_uri:
+  Both can belong to the same sector per OIDC policy.
 ~~~
 
-### 5.1. Sector không đồng nghĩa tenant hoặc origin
+### 5.1. A Sector Is Not a Tenant or an Origin
 
-Sector là khái niệm OIDC để xác định phạm vi pairwise subject. Nó không tự động đồng nghĩa:
+A sector is an OIDC concept defining pairwise subject scope. It does not automatically mean:
 
-- Tenant trong hệ thống SaaS.
-- Origin của mọi API.
-- Một tổ chức pháp lý.
-- Một nhóm người dùng.
-- Một permission boundary.
+- A tenant in a SaaS system.
+- The origin of any API.
+- A legal entity.
+- A user group.
+- A permission boundary.
 
-Tổ chức cần cấu hình sector theo mục đích chia sẻ danh tính. Không gom nhiều client vào cùng sector chỉ vì chúng dùng chung một identity provider hoặc cùng thuộc một sản phẩm.
+Organizations must configure sectors based on identity-sharing purpose. Do not bundle multiple clients into the same sector merely because they share an identity provider or belong to the same product suite.
 
-### 5.2. Khi nào nên dùng chung sector?
+### 5.2. When Should Clients Share a Sector?
 
-Có thể dùng chung sector khi các client:
+Clients may share a sector when they:
 
-- Thuộc cùng một nhóm ứng dụng có lý do nghiệp vụ để nhận diện cùng người dùng.
-- Có chủ thể kiểm soát và quản trị đáng tin cậy.
-- Có chính sách chia sẻ dữ liệu và thông báo cho người dùng phù hợp.
-- Có quy trình xử lý khi client rời nhóm hoặc chuyển quyền sở hữu.
+- Belong to an application group with a legitimate business reason to recognize the same user.
+- Share trusted governance and administrative ownership.
+- Have appropriate data-sharing policies and user notices.
+- Have procedures for when a client leaves the group or changes ownership.
 
-Nếu hai ứng dụng độc lập, không có nhu cầu liên kết, nên dùng sector riêng để giảm khả năng tương quan.
+If two applications are independent with no need to link users, use separate sectors to minimize correlation.
 
-## 6. Cách tạo pairwise identifier
+## 6. How Pairwise Identifiers Are Generated
 
-OIDC yêu cầu OpenID Provider tạo pairwise subject ổn định theo End-User và Sector Identifier. Đặc tả quy định kết quả và cách nhóm client, nhưng không bắt buộc một thuật toán dẫn xuất duy nhất cho mọi provider.
+OIDC requires an OpenID Provider to generate stable pairwise subjects per End-User and Sector Identifier. The specification defines the outcome and client grouping rules, without mandating a single derivation algorithm across all providers.
 
-Một triển khai cần bảo đảm pairwise identifier:
+An implementation must ensure pairwise identifiers are:
 
-- Ổn định cho cùng End-User trong cùng sector theo vòng đời đã cam kết.
-- Khác nhau giữa các sector, với xác suất va chạm không đáng kể.
-- Không để client suy ra trực tiếp internal user ID hoặc email.
-- Không thể đảo ngược bằng cách thử các giá trị phổ biến nếu không có bí mật hoặc bảng ánh xạ.
-- Không bị tái sử dụng cho người dùng khác.
-- Có thể được tìm lại nhất quán sau restart, backup/restore hoặc triển khai nhiều instance.
+- Stable for the same End-User within the same sector across the committed lifecycle.
+- Distinct across sectors, with negligible collision probability.
+- Non-revealing so clients cannot directly infer internal user IDs or emails.
+- Non-reversible by brute-forcing common inputs without the secret or mapping table.
+- Never reused for another user.
+- Consistently retrievable across restarts, backup/restore, or multi-instance deployments.
 
-### 6.1. Mapping table
+### 6.1. Mapping Table
 
-Một cách dễ kiểm soát là lưu ánh xạ:
+An easily controllable approach is storing a mapping:
 
 ~~~text
 (internal_subject_id, sector_id) -> pairwise_subject_id
 ~~~
 
-Ví dụ:
+Example:
 
-| Internal subject | Sector | Pairwise subject |
+| Internal Subject | Sector | Pairwise Subject |
 | --- | --- | --- |
 | `acct-1007` | `sector-a` | `p-2b91` |
 | `acct-1007` | `sector-b` | `p-7d04` |
 | `acct-2044` | `sector-a` | `p-6c20` |
 
-Ưu điểm:
+Advantages:
 
-- Dễ giữ định danh ổn định khi thay đổi thuật toán hoặc secret.
-- Có thể kiểm tra unique constraint và tránh tái sử dụng.
-- Hỗ trợ migration, account linking và audit.
+- Easy to preserve stable identifiers when changing algorithms or secrets.
+- Enforces unique constraints and prevents reuse.
+- Supports migration, account linking, and auditing.
 
-Đổi lại, provider phải bảo vệ mapping store như dữ liệu định danh nhạy cảm vì nó có thể liên kết nhiều pseudonym về một người.
+In return, the provider must protect the mapping store as sensitive identity data because it can correlate multiple pseudonyms to one individual.
 
-### 6.2. Dẫn xuất bằng keyed function
+### 6.2. Keyed Function Derivation
 
-Một hệ thống có thể cân nhắc dẫn xuất pseudonym từ internal subject và sector bằng keyed cryptographic function:
+A system may consider deriving a pseudonym from the internal subject and sector via a keyed cryptographic function:
 
 ~~~text
 pairwise_subject =
     BASE64URL(HMAC-SHA-256(secret, internal_subject || separator || sector_id))
 ~~~
 
-Đây chỉ là mô hình thiết kế minh họa, không phải thuật toán bắt buộc của OIDC. Nếu sử dụng:
+This is merely an illustrative design pattern, not a mandatory OIDC algorithm. If used:
 
-- Secret phải được giữ bí mật và tách khỏi key ký JWT.
-- Input phải có encoding và phân tách không mơ hồ.
-- Có versioning cho secret/algorithm.
-- Có kế hoạch khi secret bị rotate hoặc compromise.
-- Bảo đảm kết quả đủ dài và không bị cắt ngắn gây collision.
-- Không dùng plain hash của email, username hoặc user ID dễ đoán.
+- The secret must remain confidential and separate from JWT signing keys.
+- Inputs must have unambiguous encoding and separation.
+- Include versioning for the secret/algorithm.
+- Maintain a plan for secret rotation or compromise.
+- Ensure output is sufficiently long and not truncated to collision-prone lengths.
+- Never use plain hashes of email, username, or predictable user IDs.
 
-Keyed derivation có thể giảm nhu cầu lưu mapping trực tiếp, nhưng rotation secret có thể làm thay đổi mọi subject. Mapping table hoặc một lớp migration có thể cần thiết để giữ tương thích.
+Keyed derivation can reduce the need to store direct mappings, but secret rotation can alter every subject. A mapping table or migration layer may still be necessary to maintain compatibility.
 
-### 6.3. Không dùng hash email làm pairwise subject
+### 6.3. Do Not Use Email Hashes as Pairwise Subjects
 
-Email có entropy thấp và thường xuất hiện trong nguồn dữ liệu khác. Nếu tạo `sub` bằng SHA-256(email), bên nhận có thể thử từ điển email phổ biến để tìm lại địa chỉ. Thêm salt công khai không loại bỏ hoàn toàn rủi ro đoán nếu đầu vào dễ dự đoán.
+Emails have low entropy and frequently appear in other data sources. If `sub` is computed as SHA-256(email), a recipient can test a dictionary of common emails to recover the address. Adding a public salt does not fully eliminate guessing risks when inputs are predictable.
 
-Pairwise identifier cần được tạo từ internal identifier không công khai và cơ chế bảo vệ phù hợp, hoặc từ mapping ngẫu nhiên do provider quản lý.
+Pairwise identifiers must be generated from non-public internal identifiers with proper cryptographic protection, or from provider-managed random mappings.
 
-## 7. Đưa subject vào ID Token và UserInfo
+## 7. Putting `sub` in ID Tokens and UserInfo
 
-Trong OIDC, ID Token chứa `sub` để client xác định End-User trong phạm vi issuer. UserInfo response cũng trả `sub` và phải khớp với subject trong ID Token theo quy tắc OIDC.
+In OIDC, the ID Token contains `sub` so the client can identify the End-User within the issuer's scope. The UserInfo response also returns `sub` and must match the subject in the ID Token per OIDC rules.
 
-Ví dụ hai client ở hai sector khác nhau:
+Example of two clients in two different sectors:
 
-**Client thuộc sector A**
+**Client in Sector A**
 
 ~~~json
 {
@@ -252,7 +252,7 @@ Ví dụ hai client ở hai sector khác nhau:
 }
 ~~~
 
-**Client thuộc sector B**
+**Client in Sector B**
 
 ~~~json
 {
@@ -264,82 +264,82 @@ Ví dụ hai client ở hai sector khác nhau:
 }
 ~~~
 
-Issuer giống nhau nhưng `sub` khác nhau. Client A không nên có API để tự đổi `pairwise-2b91` thành `pairwise-7d04` nếu không có một quy trình account linking được cho phép.
+The issuer is identical, yet `sub` differs. Client A should not have an API to unilaterally translate `pairwise-2b91` into `pairwise-7d04` without an authorized account-linking workflow.
 
-Không tự giả định mọi JWT trong hệ thống đều phải dùng pairwise subject. Access token, ID Token, service token và token nội bộ có thể có token profile khác nhau. Hãy xác định rõ đối tượng nhận và mục đích sử dụng của từng token.
+Do not assume every JWT in a system must use pairwise subjects. Access tokens, ID Tokens, service tokens, and internal tokens may have distinct token profiles. Clearly define the target recipients and purpose of each token.
 
-## 8. `sub` không phải `jti`, `sid` hay `client_id`
+## 8. `sub` Is Not `jti`, `sid`, or `client_id`
 
-Các identifier trong JWT/OIDC có mục đích khác nhau:
+Identifiers in JWT/OIDC serve distinct purposes:
 
-| Giá trị | Định danh | Phạm vi điển hình |
+| Value | Identifies | Typical Scope |
 | --- | --- | --- |
-| `sub` | Chủ thể được token đại diện | Issuer và subject policy |
-| `jti` | Một JWT cụ thể | Từng token; có thể dùng cho replay detection/denylist |
-| `sid` | Một phiên đăng nhập OIDC | Session theo issuer và logout/session policy |
-| `client_id` / `aud` | Client hoặc resource server nhận token | Client/resource context |
-| `iss` | Bên phát hành token | Namespace của subject và trust |
-| `sector identifier` | Nhóm client dùng chung pairwise subject | OIDC pairwise scope |
+| `sub` | The subject represented by the token | Issuer and subject policy |
+| `jti` | A specific JWT | Per token; usable for replay detection/denylists |
+| `sid` | An OIDC login session | Session per issuer and logout/session policy |
+| `client_id` / `aud` | Client or resource server receiving the token | Client/resource context |
+| `iss` | Token issuer | Subject namespace and trust |
+| `sector identifier` | Client group sharing a pairwise subject | OIDC pairwise scope |
 
-Không dùng `jti` làm định danh người dùng vì mỗi lần cấp token có thể tạo `jti` khác nhau. Không dùng `sid` làm định danh tài khoản lâu dài vì một người có thể có nhiều session. Không dùng `client_id` làm subject.
+Do not use `jti` as a user identifier because every token issuance can generate a different `jti`. Do not use `sid` as a long-term account identifier because one person can have multiple sessions. Do not use `client_id` as a subject.
 
-## 9. Khả năng liên kết người dùng (linkability)
+## 9. User Linkability
 
-Linkability là khả năng xác định hai bản ghi, sự kiện hoặc tài khoản ở các ngữ cảnh khác nhau thuộc cùng một chủ thể.
+Linkability is the ability to determine that two records, events, or accounts in different contexts belong to the same subject.
 
-Liên kết có thể xảy ra:
+Linking can occur:
 
-- Giữa hai ứng dụng của cùng một identity provider.
-- Giữa nhiều tenant trong một SaaS.
-- Giữa token được phát hành ở các thời điểm khác nhau.
-- Giữa dữ liệu đăng nhập và dữ liệu analytics.
-- Giữa nhiều tổ chức thông qua dữ liệu được chia sẻ.
-- Giữa các thiết bị hoặc session của cùng người dùng.
+- Between two applications using the same identity provider.
+- Across multiple tenants in a SaaS platform.
+- Across tokens issued at different times.
+- Between login data and analytics data.
+- Across multiple organizations via shared data.
+- Across devices or sessions of the same user.
 
-Linkability không phải lúc nào cũng xấu. Hệ thống có thể cần liên kết để cung cấp một tài khoản thống nhất, phát hiện gian lận hoặc đáp ứng yêu cầu audit. Rủi ro xuất hiện khi liên kết vượt quá mục đích, sự đồng ý hoặc quyền truy cập được phép.
+Linkability is not inherently bad. Systems may need linking to provide a unified account, detect fraud, or satisfy audit requirements. Risk arises when linking exceeds permitted purpose, consent, or authorized access.
 
-### 9.1. Linkability trực tiếp
+### 9.1. Direct Linkability
 
-Hai bên nhìn thấy cùng một identifier ổn định, chẳng hạn public `sub` hoặc internal customer ID. Chỉ cần so sánh chuỗi là có thể nhận ra cùng chủ thể.
+Two parties observe the same stable identifier, such as a public `sub` or internal customer ID. A simple string comparison suffices to recognize the same subject.
 
-### 9.2. Linkability gián tiếp
+### 9.2. Indirect Linkability
 
-Ngay cả khi `sub` khác nhau, các bên vẫn có thể ghép dữ liệu qua:
+Even when `sub` differs, parties can still correlate records via:
 
-- Email hoặc số điện thoại.
-- Tên, ngày sinh, địa chỉ hoặc thông tin hồ sơ hiếm.
-- Mã khách hàng, mã nhân viên hoặc external account ID.
-- Ảnh đại diện hoặc URL hồ sơ ổn định.
-- Nhóm quyền hoặc thuộc tính tổ chức quá đặc thù.
-- Dấu thời gian đăng nhập, hành vi và mẫu sử dụng.
-- IP, device identifier hoặc browser fingerprint từ hệ thống khác.
+- Email address or phone number.
+- Name, birth date, address, or rare profile attributes.
+- Customer ID, employee ID, or external account ID.
+- Avatar image or stable profile URL.
+- Overly specific permission groups or organizational attributes.
+- Login timestamps, behaviors, and usage patterns.
+- IP addresses, device identifiers, or browser fingerprints from other systems.
 
-Pairwise subject chỉ làm giảm một kênh liên kết trực tiếp. Nó không tạo ra anonymity và không ngăn các bên hợp tác ghép dữ liệu khác.
+Pairwise subjects only reduce one direct linking channel. They do not create anonymity and do not prevent collaborating parties from joining other data.
 
-## 10. Các claim khác có thể làm lộ khả năng liên kết
+## 10. Other Claims That Can Expose Linkability
 
-Khi thiết kế token profile, cần đánh giá toàn bộ claims chứ không chỉ `sub`.
+When designing a token profile, evaluate all claims, not just `sub`.
 
-| Claim/dữ liệu | Rủi ro liên kết | Hướng giảm thiểu |
+| Claim/Data | Linking Risk | Mitigation |
 | --- | --- | --- |
-| `email`, `email_verified` | Email thường là identifier chung giữa nhiều dịch vụ | Chỉ cấp khi client có scope và mục đích phù hợp; cân nhắc email relay/alias |
-| `phone_number` | Số điện thoại thường được dùng trên nhiều nền tảng | Không cấp mặc định; giới hạn theo consent/scope |
-| `name`, `preferred_username` | Có thể đối chiếu giữa các ứng dụng | Chỉ chia sẻ khi cần cho trải nghiệm |
-| `birthdate`, `address` | Thuộc tính kết hợp có thể nhận diện cá nhân | Data minimization và giảm độ chi tiết |
-| `employee_id`, `customer_id` | Mã ổn định có thể nối dữ liệu giữa hệ thống | Dùng identifier riêng theo audience/sector |
-| `groups`, `roles`, `organization` | Có thể tiết lộ quan hệ nội bộ hoặc tổ chức | Chỉ phát hành quyền cần thiết cho resource |
-| `sid` | Có thể liên kết hoạt động trong cùng session | Scope theo client/sector; không dùng như user ID |
-| `jti` | Có thể liên kết cùng token trong log hoặc telemetry | Không tái sử dụng; hạn chế chia sẻ và log |
-| `auth_time`, `acr`, `amr` | Tiết lộ thời điểm/cấp độ xác thực | Chỉ phát hành khi client cần |
-| Custom claims | Có thể chứa mã nội bộ hoặc identifier khác | Review schema và privacy impact trước khi cấp |
+| `email`, `email_verified` | Email is often a shared identifier across many services | Issue only when the client has appropriate scope and purpose; consider email relay/aliases |
+| `phone_number` | Phone numbers are widely reused across platforms | Do not issue by default; restrict by consent/scope |
+| `name`, `preferred_username` | Can be matched across applications | Share only when needed for user experience |
+| `birthdate`, `address` | Combined attributes can uniquely identify individuals | Data minimization and reduced granularity |
+| `employee_id`, `customer_id` | Stable codes can join records across systems | Use separate identifiers per audience/sector |
+| `groups`, `roles`, `organization` | Can reveal internal relationships or org structure | Issue only permissions needed by the resource |
+| `sid` | Can link activities within the same session | Scope per client/sector; do not use as user ID |
+| `jti` | Can correlate the same token across logs or telemetry | Do not reuse; restrict sharing and logging |
+| `auth_time`, `acr`, `amr` | Reveals authentication timing/level | Issue only when the client needs it |
+| Custom claims | May contain internal codes or other identifiers | Review schemas and privacy impact before issuing |
 
-Không nên đưa toàn bộ profile người dùng vào mọi access token. Resource server chỉ cần claims phục vụ authorization và nghiệp vụ cụ thể.
+Do not include a user's full profile in every access token. Resource servers only need claims serving authorization and specific business logic.
 
-## 11. Data minimization trong JWT
+## 11. Data Minimization in JWTs
 
-JWT ký (JWS) thường chỉ bảo vệ tính toàn vẹn và nguồn gốc; payload Base64url không được mã hóa và có thể đọc bởi bên nắm token. Vì vậy, mọi claim được phát hành phải được xem là dữ liệu có thể bị đọc bởi client, resource server, proxy hoặc log có quyền truy cập token.
+Signed JWTs (JWS) generally protect only integrity and origin; the Base64url payload is unencrypted and readable by any token holder. Therefore, every issued claim must be treated as readable by clients, resource servers, proxies, or logs with token access.
 
-Một token tối giản có thể gồm:
+A minimal token might look like:
 
 ~~~json
 {
@@ -351,120 +351,120 @@ Một token tối giản có thể gồm:
 }
 ~~~
 
-Không cần thêm email, ngày sinh, địa chỉ hoặc danh sách mọi nhóm quyền nếu API không sử dụng chúng.
+There is no need to include email, birth date, address, or full group membership lists if the API does not use them.
 
-Nếu cần giữ bí mật nội dung JWT trước người nắm token, có thể cân nhắc JWE hoặc opaque token/introspection theo threat model. Mã hóa không xóa khả năng liên kết ở các bên có quyền giải mã, và không thay thế việc giảm thiểu dữ liệu.
+When JWT contents must remain confidential from token holders, consider JWE or opaque tokens/introspection per threat model. Encryption does not eliminate linkability among parties authorized to decrypt, nor does it replace data minimization.
 
-## 12. Chọn identifier theo audience và purpose
+## 12. Choosing Identifiers by Audience and Purpose
 
-Một identifier nên được tạo cho phạm vi sử dụng cụ thể:
+An identifier should be generated for a specific usage scope:
 
-| Use case | Identifier phù hợp |
+| Use Case | Appropriate Identifier |
 | --- | --- |
-| OIDC client cần nhận diện End-User | Public hoặc pairwise `sub` theo policy |
-| API cần phân biệt user trong issuer | Cặp `(iss, sub)` hoặc mapping nội bộ đã xác thực |
-| Resource server cần định danh workload | Subject/service principal theo workload trust domain |
-| Một token cụ thể cần chống replay | `jti` |
-| Quản lý phiên đăng nhập | Session identifier riêng như `sid` theo profile |
-| Analytics nhiều sản phẩm | Pseudonymous analytics ID riêng, có consent/purpose phù hợp |
-| Data warehouse cần hợp nhất dữ liệu | Mapping qua controlled identity service, có quyền và audit |
+| OIDC client needing to recognize an End-User | Public or pairwise `sub` per policy |
+| API needing to distinguish users within an issuer | `(iss, sub)` pair or verified internal mapping |
+| Resource server needing to identify a workload | Subject/service principal per workload trust domain |
+| Specific token needing replay protection | `jti` |
+| Login session management | Dedicated session identifier such as `sid` per profile |
+| Multi-product analytics | Dedicated pseudonymous analytics ID with proper consent/purpose |
+| Data warehouse needing data consolidation | Mapping through a controlled identity service with authorization and auditing |
 
-Không phát hành một global user ID cho mọi client chỉ vì dễ join database. Nếu có nhu cầu hợp nhất dữ liệu, hãy thực hiện ở một dịch vụ trung gian được kiểm soát thay vì đưa global identifier vào mọi JWT.
+Do not issue one global user ID to every client merely for easy database joins. When data consolidation is required, perform it in a controlled intermediary service rather than embedding a global identifier in every JWT.
 
-## 13. Account linking giữa các pairwise subject
+## 13. Account Linking Across Pairwise Subjects
 
-Người dùng có thể đăng nhập vào hai ứng dụng thuộc hai sector và nhận hai `sub` khác nhau. Nếu tổ chức có nhu cầu liên kết hai tài khoản, cần một quy trình có chủ đích.
+A user may sign in to two applications in two sectors and receive two different `sub` values. If an organization needs to link those two accounts, an explicit, intentional workflow is required.
 
-Không nên:
+Do not:
 
-- Cho client tự gửi hai subject rồi yêu cầu server hợp nhất.
-- Ghép tài khoản chỉ vì email giống nhau.
-- Dùng suy đoán dựa trên tên, số điện thoại hoặc ngày sinh.
-- Cho một client đọc mapping subject của client khác.
-- Tạo API tra cứu global user ID không có authorization và audit.
+- Allow a client to submit two subjects and ask the server to merge them unilaterally.
+- Merge accounts solely because emails match.
+- Rely on heuristics using name, phone number, or birth date.
+- Allow one client to read another client's subject mappings.
+- Expose a global user ID lookup API without authorization and auditing.
 
-Quy trình account linking an toàn nên:
+A secure account-linking workflow should:
 
-1. Xác thực người dùng với cả hai tài khoản hoặc dùng một phương thức xác minh đủ mạnh cho cả hai.
-2. Thông báo rõ tài khoản/dịch vụ nào sẽ được liên kết và mục đích.
-3. Yêu cầu xác nhận phù hợp, đặc biệt khi việc liên kết mở rộng quyền chia sẻ dữ liệu.
-4. Lưu mapping trong identity service có kiểm soát truy cập.
-5. Ghi audit event về ai, lúc nào, theo consent/purpose nào.
-6. Có cách hủy liên kết và xử lý quyền/dữ liệu đã chia sẻ.
+1. Authenticate the user with both accounts or use a sufficiently strong verification method covering both.
+2. Clearly inform the user which accounts/services will be linked and for what purpose.
+3. Require explicit confirmation, especially when linking expands data sharing.
+4. Store mappings in an access-controlled identity service.
+5. Record an audit event detailing who, when, and under what consent/purpose.
+6. Provide a way to unlink and handle shared permissions/data.
 
-Email giống nhau có thể là tín hiệu hỗ trợ, nhưng không phải bằng chứng đủ mạnh để tự động hợp nhất tài khoản. Email có thể chưa được xác minh, được chia sẻ hoặc được cấp lại.
+Matching emails may serve as a supporting signal, not conclusive proof for automatic account merging. An email may be unverified, shared, or reassigned.
 
-## 14. Cross-issuer identity linking
+## 14. Cross-Issuer Identity Linking
 
-Hai issuer có thể phát hành subject khác nhau cho cùng một người. Không có quy tắc chung cho phép resource server tự suy ra hai subject đó tương đương.
+Two issuers may issue different subjects for the same person. No universal rule allows a resource server to automatically infer that those two subjects are equivalent.
 
-Nếu cần federation hoặc account linking:
+When federation or account linking is required:
 
-- Xác minh chữ ký, issuer, audience và token profile của từng issuer.
-- Dùng quy trình liên kết được người dùng hoặc quản trị viên cho phép.
-- Lưu mapping giữa issuer-subject pair trong một trust service.
-- Không dùng raw `sub` làm khóa toàn cục.
-- Xem xét assurance level, xác minh email và phương thức xác thực của từng issuer.
-- Có quy trình khi issuer thay đổi subject hoặc chấm dứt dịch vụ.
+- Verify the signature, issuer, audience, and token profile of each issuer.
+- Use a linking workflow authorized by the user or administrator.
+- Store mappings between issuer-subject pairs in a trust service.
+- Never use raw `sub` as a global key.
+- Evaluate assurance levels, email verification status, and authentication methods of each issuer.
+- Maintain a process for when an issuer changes subjects or discontinues service.
 
-Không tin một issuer chỉ vì tên miền gần giống issuer khác. Trust phải dựa trên cấu hình federation được quản trị.
+Never trust an issuer merely because its domain resembles another issuer's. Trust must be grounded in governed federation configuration.
 
-## 15. Thay đổi sector, client và redirect URI
+## 15. Changing Sectors, Clients, and Redirect URIs
 
-Thay đổi cấu hình sector có thể làm thay đổi pairwise subject mà client nhận được. Đây là thay đổi có tác động đến account mapping và dữ liệu lịch sử.
+Changing sector configuration can alter the pairwise subjects clients receive. This change impacts account mappings and historical data.
 
-Trước khi thay đổi:
+Before making changes:
 
-1. Kiểm kê client đang dùng sector cũ.
-2. Xác định client nào cần tiếp tục chia sẻ subject.
-3. Đánh giá việc chuyển host hoặc `sector_identifier_uri`.
-4. Xác định account mapping có thể bị mất nếu subject thay đổi.
-5. Thông báo cho client theo quy trình thay đổi tương thích.
-6. Thiết kế migration có kiểm soát và thời gian chuyển tiếp.
+1. Inventory clients currently using the old sector.
+2. Identify which clients must continue sharing subjects.
+3. Evaluate changing hosts or `sector_identifier_uri`.
+4. Identify account mappings that could break if subjects change.
+5. Notify clients according to compatibility-change procedures.
+6. Design a controlled migration with a transition window.
 
-Không tự ý gộp hoặc tách sector trong production mà không đánh giá tác động. Nếu client nhận subject mới, backend có thể coi đó là một người dùng mới và tạo tài khoản trùng.
+Do not arbitrarily merge or split sectors in production without impact assessment. If a client receives a new subject, its backend may treat the user as brand new and create duplicate accounts.
 
-## 16. Rotation và migration định danh
+## 16. Identifier Rotation and Migration
 
-Pairwise subject thường cần ổn định lâu dài để client liên kết dữ liệu. Vì vậy, thay đổi thuật toán dẫn xuất, secret hoặc mapping store cần được quản lý như một migration dữ liệu định danh.
+Pairwise subjects typically require long-term stability so clients can associate data. Consequently, changing derivation algorithms, secrets, or mapping stores must be managed as an identity data migration.
 
-Các lựa chọn:
+Options:
 
-### 16.1. Giữ mapping cũ
+### 16.1. Preserve Existing Mappings
 
-Nếu dùng mapping table, giữ pairwise subject đã cấp và chỉ tạo mapping mới cho subject/sector mới. Đây thường là cách giảm gián đoạn cho client.
+If using a mapping table, preserve previously issued pairwise subjects and generate new mappings only for new subject/sector pairs. This typically minimizes client disruption.
 
-### 16.2. Versioned derivation
+### 16.2. Versioned Derivation
 
-Nếu dùng keyed derivation, có thể lưu version của secret/algorithm và hỗ trợ kiểm tra mapping cũ trong thời gian chuyển tiếp. Không đổi secret một cách âm thầm rồi phát hành subject mới cho tất cả người dùng.
+If using keyed derivation, store the secret/algorithm version and support resolving prior mappings during a transition period. Never silently rotate the secret and issue new subjects to all users at once.
 
-### 16.3. Forced re-linking
+### 16.3. Forced Re-Linking
 
-Nếu mapping cũ bị compromise hoặc không thể duy trì, có thể phải yêu cầu người dùng liên kết lại. Quy trình cần xác minh danh tính, thông báo và audit; không tự động gán tài khoản theo email.
+If prior mappings were compromised or cannot be maintained, users may have to re-link accounts. The process requires identity verification, user notification, and auditing; never auto-assign accounts by email.
 
-### 16.4. Xử lý xóa tài khoản
+### 16.4. Account Deletion Handling
 
-Khi xóa tài khoản:
+When deleting an account:
 
-- Ngừng phát hành token mới cho chủ thể.
-- Thu hồi session/grant theo policy.
-- Xóa hoặc giữ mapping theo yêu cầu pháp lý và mục đích lưu trữ.
-- Không tái sử dụng pairwise subject cũ cho người khác.
-- Nếu cần giữ audit record, giảm thiểu hoặc pseudonymize theo policy.
+- Stop issuing new tokens for the subject.
+- Revoke sessions/grants per policy.
+- Delete or retain mappings according to legal requirements and retention purpose.
+- Never reuse the old pairwise subject for another person.
+- If audit records must be retained, minimize or pseudonymize them per policy.
 
-## 17. Pairwise identifier và multi-tenant SaaS
+## 17. Pairwise Identifiers and Multi-Tenant SaaS
 
-Trong SaaS, một người có thể là thành viên của nhiều tenant. Một global `sub` dùng chung ở mọi tenant giúp vận hành đơn giản nhưng có thể làm các tenant liên kết hoạt động của cùng người dùng.
+In SaaS, one person may belong to multiple tenants. A single global `sub` shared across all tenants simplifies operations, but enables tenants to correlate the same user's activities.
 
-Có thể chọn:
+Options include:
 
-- **Tenant-scoped subject:** mỗi tenant có identifier riêng.
-- **Organization-scoped subject:** nhiều ứng dụng trong một tổ chức dùng chung identifier theo mục đích được duyệt.
-- **Global subject:** chỉ dùng khi có lý do nghiệp vụ rõ ràng và quyền liên kết được công bố.
+- **Tenant-scoped subject:** each tenant gets its own identifier.
+- **Organization-scoped subject:** multiple apps within one organization share an identifier under an approved purpose.
+- **Global subject:** used only with clear business justification and disclosed linking rules.
 
-Đừng nhầm tenant-scoped identifier của SaaS với OIDC pairwise subject. Chúng có thể dùng ý tưởng tương tự nhưng cần định nghĩa namespace, lifecycle, issuer và API contract riêng.
+Do not confuse SaaS tenant-scoped identifiers with OIDC pairwise subjects. They share similar ideas, but require separate definitions of namespace, lifecycle, issuer, and API contracts.
 
-Ví dụ một bảng định danh:
+Example identifier table:
 
 ~~~text
 issuer_id | tenant_id | internal_subject | external_subject
@@ -474,123 +474,123 @@ idp-main  | tenant-b  | acct-1007        | tb-p-7d04
 idp-main  | tenant-c  | acct-1007        | tc-p-a631
 ~~~
 
-Mapping này cần được bảo vệ chặt vì nó có thể nối các pseudonym khác nhau về cùng một internal subject.
+This mapping must be tightly protected because it links distinct pseudonyms back to the same internal subject.
 
-## 18. Rủi ro khi dùng định danh ổn định trong analytics và logging
+## 18. Risks of Using Stable Identifiers in Analytics and Logging
 
-Đưa `sub` vào mọi log, trace và analytics event có thể tạo ra một kho dữ liệu liên kết hành vi người dùng xuyên dịch vụ.
+Putting `sub` in every log, trace, and analytics event can create a cross-service behavioral correlation repository.
 
-Hãy phân biệt:
+Distinguish:
 
-- Security audit cần một identifier để điều tra sự kiện.
-- Product analytics cần đo hành vi trong một phạm vi sản phẩm.
-- Billing cần định danh account/contract.
-- Support cần tìm đúng tài khoản khi có yêu cầu.
+- Security auditing needs an identifier to investigate incidents.
+- Product analytics needs to measure behavior within a product scope.
+- Billing needs an account/contract identifier.
+- Support needs to locate the right account upon request.
 
-Không nhất thiết các hệ thống này phải dùng cùng một identifier. Có thể tạo pseudonymous ID riêng theo purpose, quyền truy cập và retention.
+These systems do not necessarily need the same identifier. Separate pseudonymous IDs can be created per purpose, access level, and retention period.
 
-Biện pháp:
+Controls:
 
-- Chỉ log subject khi có mục đích và quyền truy cập rõ.
-- Pseudonymize identifier cho analytics nếu không cần danh tính trực tiếp.
-- Không dùng raw `sub`, email hoặc phone làm metric label.
-- Giới hạn retention và quyền export.
-- Audit việc tra cứu mapping giữa pairwise ID và internal account.
-- Không đưa global ID vào telemetry gửi cho bên thứ ba nếu không cần.
+- Log subjects only with clear purpose and access control.
+- Pseudonymize identifiers for analytics when direct identity is unnecessary.
+- Never use raw `sub`, email, or phone as metric labels.
+- Restrict retention and export permissions.
+- Audit lookups mapping pairwise IDs back to internal accounts.
+- Avoid sending global IDs in third-party telemetry when unnecessary.
 
-Pseudonymization vẫn là xử lý dữ liệu có thể liên kết nếu tổ chức giữ mapping hoặc có thể tái nhận diện bằng dữ liệu khác. Không coi pseudonym là dữ liệu anonymous.
+Pseudonymization still involves linkable data if the organization retains the mapping or can re-identify via other data. Never treat pseudonyms as anonymous data.
 
-## 19. Kiểm thử privacy và linkability
+## 19. Testing Privacy and Linkability
 
-Kiểm thử không chỉ xác nhận token hợp lệ; cần kiểm tra định danh có được cấp đúng phạm vi.
+Testing must verify not only token validity, but also that identifiers are issued within the right scope.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Cùng người dùng, cùng issuer, cùng sector | Pairwise `sub` ổn định qua các lần đăng nhập theo policy. |
-| Cùng người dùng, hai sector khác nhau | `sub` khác nhau. |
-| Hai client cùng sector | Có cùng pairwise `sub` nếu OIDC configuration quy định như vậy. |
-| Hai người dùng khác nhau trong cùng sector | `sub` khác nhau, không collision. |
-| Cùng `sub` nhưng issuer khác nhau | Được xử lý như namespace khác nhau. |
-| Người dùng đổi email | `sub` không đổi chỉ vì email đổi. |
-| Tài khoản bị xóa rồi có người khác đăng ký lại email cũ | Subject cũ không được tái sử dụng cho người mới. |
-| Token chứa pairwise `sub` nhưng kèm email/global ID | Privacy review phát hiện kênh linkability còn lại. |
-| Client thử tra mapping sang sector khác | Bị từ chối nếu không có quyền linking. |
-| Sector/redirect URI thay đổi | Migration được kiểm soát; không tạo tài khoản trùng âm thầm. |
-| Secret dẫn xuất được rotate | Subject stability/migration tuân theo policy; không đổi ngoài dự kiến. |
-| UserInfo trả `sub` khác ID Token | Bị phát hiện và xử lý theo OIDC validation. |
+| Same user, same issuer, same sector | Pairwise `sub` remains stable across logins per policy. |
+| Same user, two different sectors | Different `sub` values. |
+| Two clients in the same sector | Receive the same pairwise `sub` if OIDC config specifies so. |
+| Two different users in the same sector | Different `sub` values, no collisions. |
+| Same `sub` from different issuers | Treated as distinct namespaces. |
+| User changes email | `sub` does not change solely because email changed. |
+| Account deleted, then someone registers with the old email | Old subject is never reused for the new user. |
+| Token has pairwise `sub` alongside email/global ID | Privacy review flags remaining linkability channel. |
+| Client attempts to query mapping for another sector | Rejected without linking authorization. |
+| Sector/redirect URI changes | Controlled migration; no silent duplicate account creation. |
+| Derivation secret rotated | Subject stability/migration follows policy; no unexpected changes. |
+| UserInfo returns a different `sub` than ID Token | Detected and rejected per OIDC validation. |
 
-### 19.1. Kiểm thử linkability thực tế
+### 19.1. Practical Linkability Testing
 
-Tạo hai bộ token cho cùng người dùng ở các client/sector khác nhau, sau đó kiểm tra:
+Generate two sets of tokens for the same user across different clients/sectors, then check:
 
-- Chỉ dùng `iss` và `sub`, hai bên có thể liên kết hay không?
-- Nếu bỏ `sub`, các claims còn lại có đủ nhận diện không?
-- Có custom claim nào chứa cùng internal ID không?
-- Có URL/avatar/device ID ổn định được chia sẻ không?
-- Log hoặc analytics có một khóa join chung không?
-- Client có thể gọi endpoint nào để tìm global account mapping?
+- Using only `iss` and `sub`, can the two parties link the user?
+- If `sub` is removed, are the remaining claims sufficient to identify the user?
+- Does any custom claim carry the same internal ID?
+- Is any stable URL/avatar/device ID shared?
+- Do logs or analytics share a common join key?
+- Can a client call any endpoint to discover global account mappings?
 
-Kết quả nên được đánh giá theo dữ liệu mà từng bên thực sự có thể truy cập, không chỉ theo payload JWT mẫu.
+Results should be evaluated against all data each party can actually access, not solely sample JWT payloads.
 
-## 20. Những anti-pattern cần tránh
+## 20. Anti-Patterns to Avoid
 
-| Anti-pattern | Rủi ro | Cách xử lý |
+| Anti-Pattern | Risk | Mitigation |
 | --- | --- | --- |
-| Dùng email làm `sub` | Email đổi được, có thể tái cấp và dễ liên kết | Dùng opaque immutable subject |
-| Dùng global `sub` cho mọi client | Các client có thể so sánh và liên kết người dùng | Pairwise subject theo sector khi cần giảm linkability |
-| Cho rằng pairwise `sub` tạo anonymity | Claims khác hoặc dữ liệu ngoài token vẫn có thể liên kết | Data minimization và privacy review toàn bộ luồng |
-| Dùng plain hash(email) làm pairwise ID | Có thể bị dò từ điển | Random mapping hoặc keyed derivation an toàn |
-| Dùng `jti` làm user identifier | Mỗi token có thể có ID khác nhau | Phân biệt token ID và subject ID |
-| Dùng `sub` đơn lẻ qua nhiều issuer | Collision hoặc gán nhầm người dùng | Dùng `(iss, sub)` |
-| Gộp sector tùy tiện | Nhiều client có thể liên kết người dùng ngoài mục đích | Quản trị sector theo trust boundary |
-| Tự động account-link theo email | Chiếm đoạt hoặc hợp nhất nhầm tài khoản | Xác thực cả hai bên và yêu cầu xác nhận |
-| Rotate subject âm thầm | Client tạo account trùng hoặc mất lịch sử | Migration và compatibility plan |
-| Log global subject ở mọi hệ thống | Tạo đồ thị hành vi xuyên dịch vụ | Pseudonymous ID theo purpose và access control |
-| Đưa nhiều profile claims vào mọi JWT | Tăng dữ liệu bị lộ và linkability | Phát hành tối thiểu theo audience/scope |
+| Using email as `sub` | Emails change, can be reassigned, and link easily | Use opaque immutable subjects |
+| Using global `sub` for all clients | Clients can compare and correlate users | Use pairwise subjects per sector when linkability must be reduced |
+| Assuming pairwise `sub` creates anonymity | Other claims or external data still link users | Data minimization and end-to-end privacy review |
+| Using plain hash(email) as pairwise ID | Vulnerable to dictionary attacks | Random mappings or secure keyed derivation |
+| Using `jti` as user identifier | Every token can have a different ID | Distinguish token ID from subject ID |
+| Using bare `sub` across multiple issuers | Collisions or wrong-user attribution | Use `(iss, sub)` |
+| Merging sectors arbitrarily | Clients can correlate users beyond purpose | Govern sectors along trust boundaries |
+| Auto-linking accounts by email | Account takeover or erroneous merging | Authenticate both accounts and require confirmation |
+| Rotating subjects silently | Clients create duplicate accounts or lose history | Migration and compatibility plan |
+| Logging global subjects everywhere | Creates cross-service behavioral graphs | Purpose-scoped pseudonymous IDs and access controls |
+| Including extensive profile claims in every JWT | Increases data exposure and linkability | Minimal issuance per audience/scope |
 
-## 21. Checklist thiết kế định danh
+## 21. Identifier Design Checklist
 
 **Subject semantics**
 
-- [ ] Xác định chủ thể của từng token profile.
-- [ ] Dùng `(iss, sub)` làm namespace nhận diện, không dùng `sub` đơn lẻ toàn cục.
-- [ ] Subject ổn định và không phụ thuộc email/username có thể thay đổi.
-- [ ] Không tái sử dụng subject đã cấp cho người khác.
-- [ ] Phân biệt `sub`, `jti`, `sid`, `client_id` và tenant ID.
+- [ ] Define the subject for each token profile.
+- [ ] Use `(iss, sub)` as the recognition namespace, never bare `sub` globally.
+- [ ] Keep subjects stable and independent of mutable emails/usernames.
+- [ ] Never reuse issued subjects for another person.
+- [ ] Distinguish `sub`, `jti`, `sid`, `client_id`, and tenant ID.
 
-**Pairwise subject**
+**Pairwise subjects**
 
-- [ ] Xác định rõ client nào thuộc cùng sector và vì sao.
-- [ ] Dùng pairwise subject khi giảm liên kết giữa client là yêu cầu quyền riêng tư.
-- [ ] Hiểu `sector_identifier_uri` và quy tắc sector theo OIDC Core.
-- [ ] Pairwise ID ổn định trong sector và khác giữa các sector.
-- [ ] Không dùng plain hash của email hoặc identifier dễ đoán.
-- [ ] Mapping/derivation secret được bảo vệ và có migration plan.
+- [ ] Clearly define which clients belong to the same sector and why.
+- [ ] Use pairwise subjects when reducing cross-client linkability is a privacy requirement.
+- [ ] Understand `sector_identifier_uri` and sector rules per OIDC Core.
+- [ ] Keep pairwise IDs stable within a sector and distinct across sectors.
+- [ ] Never use plain hashes of emails or predictable identifiers.
+- [ ] Protect mapping/derivation secrets and maintain a migration plan.
 
-**Data minimization và linking**
+**Data minimization and linking**
 
-- [ ] Chỉ phát hành claims cần thiết cho audience/purpose.
-- [ ] Đánh giá email, phone, name, organization, `sid` và custom claims như kênh liên kết.
-- [ ] Account linking yêu cầu xác thực và quyền rõ ràng.
-- [ ] Cross-issuer mapping nằm trong identity service được kiểm soát.
-- [ ] Có cơ chế unlink, revoke và audit.
+- [ ] Issue only claims needed for the audience/purpose.
+- [ ] Evaluate email, phone, name, organization, `sid`, and custom claims as linking channels.
+- [ ] Account linking requires authentication and explicit authorization.
+- [ ] Cross-issuer mappings reside in a controlled identity service.
+- [ ] Provide mechanisms for unlinking, revocation, and auditing.
 
-**Vận hành và privacy**
+**Operations and privacy**
 
-- [ ] Subject migration/sector change được kiểm thử.
-- [ ] UserInfo `sub` khớp ID Token theo OIDC.
-- [ ] Log/analytics dùng identifier theo purpose và retention.
-- [ ] Mapping giữa pairwise ID và internal ID được bảo vệ.
-- [ ] Có test xác nhận không link được qua các claims không cần thiết.
+- [ ] Subject migrations and sector changes are tested.
+- [ ] UserInfo `sub` matches ID Token per OIDC.
+- [ ] Logs/analytics use purpose-scoped identifiers and retention.
+- [ ] Mappings between pairwise IDs and internal IDs are protected.
+- [ ] Tests verify users cannot be linked via unnecessary claims.
 
-## 22. Tài liệu chuẩn tham khảo
+## 22. Standard References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): semantics của `sub`, `iss`, `aud` và các registered claims.
-- [OpenID Connect Core 1.0 — Subject Identifier Types](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes): public và pairwise subject identifiers.
-- [OpenID Connect Core 1.0 — Sector Identifier](https://openid.net/specs/openid-connect-core-1_0.html#SectorIdentifier): sector identifier và `sector_identifier_uri`.
-- [OpenID Connect Core 1.0 — ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken): yêu cầu và validation của ID Token.
-- [OpenID Connect Core 1.0 — UserInfo](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo): subject consistency giữa ID Token và UserInfo.
-- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): thumbprint của public key; hữu ích khi thiết kế identifier/key reference nhưng không thay thế subject identifier.
-- [NIST Privacy Framework](https://www.nist.gov/privacy-framework): quản trị rủi ro quyền riêng tư và dữ liệu có thể liên kết.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): semantics of `sub`, `iss`, `aud`, and registered claims.
+- [OpenID Connect Core 1.0 — Subject Identifier Types](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes): public and pairwise subject identifiers.
+- [OpenID Connect Core 1.0 — Sector Identifier](https://openid.net/specs/openid-connect-core-1_0.html#SectorIdentifier): sector identifiers and `sector_identifier_uri`.
+- [OpenID Connect Core 1.0 — ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken): ID Token requirements and validation.
+- [OpenID Connect Core 1.0 — UserInfo](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo): subject consistency between ID Token and UserInfo.
+- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): public key thumbprints; useful for identifier/key references, though not a replacement for subject identifiers.
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework): managing privacy risks and linkable data.
 
-**Ghi nhớ:** `sub` là định danh trong namespace của issuer; hãy dùng `(iss, sub)` khi nhận diện chủ thể. Public subject giúp các client trong cùng issuer dễ liên kết; pairwise subject giới hạn liên kết trực tiếp theo sector. Pairwise không tạo anonymity nếu token còn email, phone, global ID hoặc thuộc tính có thể đối chiếu. Thiết kế tốt cần data minimization, account linking có kiểm soát và lifecycle không tái sử dụng định danh.
+**Takeaway:** `sub` is an identifier within the issuer's namespace; use `(iss, sub)` when recognizing principals. Public subjects make cross-client linking straightforward within an issuer; pairwise subjects limit direct linking by sector. Pairwise identifiers do not create anonymity if tokens still carry email, phone, global IDs, or matchable attributes. Sound design requires data minimization, controlled account linking, and a non-reuse identifier lifecycle.

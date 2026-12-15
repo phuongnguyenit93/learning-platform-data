@@ -1,143 +1,143 @@
-# Label trên field: gắn nhãn và thực thi chính sách ở cấp trường dữ liệu
+# Field-level labeling: Labeling and enforcing policies at the data field level
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **field-level data labeling** (gắn nhãn dữ liệu ở cấp trường) và phân biệt nhãn của **field**, **dataset/table**, **record** và **payload**.
-2. Thiết kế bộ nhãn mô tả **loại dữ liệu, độ nhạy, mục đích, tính cần thiết, nguồn, chủ sở hữu, bên nhận và retention** mà không gộp mọi thông tin vào một nhãn mơ hồ.
-3. Áp dụng nhãn cho cột database, thuộc tính DTO, đường dẫn JSON lồng nhau, event, file, biểu mẫu và các trường dữ liệu dẫn xuất.
-4. Xây quy trình phát hiện, gắn nhãn, xác minh, phê duyệt, thay đổi và theo dõi **data lineage** từ nguồn tới đầu ra.
-5. Chuyển nhãn thành kiểm soát kỹ thuật về **field projection, authorization, masking/redaction, API contract, chia sẻ, log, lưu giữ và xóa**.
-6. Đánh giá các trường hợp nhãn không đủ để quyết định bảo vệ: giá trị nhạy cảm theo bản ghi, dữ liệu kết hợp, secret bị nhúng và schema thay đổi.
-7. Viết kiểm thử bảo đảm dữ liệu nhạy cảm không xuất hiện ngoài mục đích hoặc phạm vi quyền được phê duyệt.
+1. Explain **field-level data labeling** and distinguish labels of a **field**, **dataset/table**, **record**, and **payload**.
+2. Design a label set describing **data type, sensitivity, purpose, necessity, source, owner, recipients, and retention** without lumping everything into one vague label.
+3. Apply labels to database columns, DTO properties, nested JSON paths, events, files, forms, and derived fields.
+4. Build workflows to detect, label, verify, approve, update, and track **data lineage** from source to output.
+5. Translate labels into technical controls for **field projection, authorization, masking/redaction, API contracts, sharing, logging, retention, and deletion**.
+6. Evaluate cases where labels alone cannot decide protection: per-record sensitive values, combined data, embedded secrets, and schema changes.
+7. Write tests ensuring sensitive data does not appear outside approved purposes or permission scopes.
 
-> **Nguyên tắc cốt lõi:** Nhãn đặt trên trường dữ liệu giúp trả lời **trường này là gì và cần được đối xử thế nào**. Nhưng nhãn **không tự bảo vệ dữ liệu**: phải có hệ thống sử dụng nhãn để **giới hạn thu thập, truy cập, hiển thị, truyền, lưu và xóa**.
+> **Core principle:** Labels placed on data fields help answer **what this field is and how it must be treated**. Yet labels **do not protect data by themselves**: systems must use labels to **restrict collection, access, display, transmission, storage, and deletion**.
 
-Bài thuộc chương **Label** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Phạm vi học gắn phân loại và tối thiểu hóa dữ liệu với kiểm kê, mức nhạy cảm, mục đích xử lý, masking, giới hạn chia sẻ, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+This lesson belongs to the **Label** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The learning scope connects data classification and minimization with inventory, sensitivity tiers, processing purposes, masking, sharing limits, retention, deletion, and protecting logs, copies, and test data throughout the entire lifecycle.
 
-## 1. Gắn nhãn ở cấp field là gì?
+## 1. What is field-level labeling?
 
-**Field** là đơn vị dữ liệu có ý nghĩa trong một cấu trúc: cột bảng, thuộc tính của object, phần tử trong event, trường biểu mẫu, tham số API hoặc phần tử trong tài liệu có cấu trúc. Field-level labeling gán metadata vào **định danh trường** để mô tả và kiểm soát cách hệ thống có thể sử dụng giá trị nằm trong trường đó.
+A **field** is a meaningful unit of data within a structure: a table column, object attribute, event element, form field, API parameter, or element in a structured document. Field-level labeling attaches metadata to **field identifiers** to describe and control how systems may use values stored in that field.
 
-Ví dụ bảng đơn hàng chứa:
+For example, an orders table contains:
 
-| Field | Loại dữ liệu | Mức nhạy cảm dự kiến | Mục đích thường liên quan |
+| Field | Data category | Expected sensitivity | Commonly related purpose |
 |---|---|---|---|
-| order_id | ORDER_REFERENCE | INTERNAL, tùy khả năng truy xuất | Đối chiếu đơn |
-| product_category | PRODUCT_CATEGORY | INTERNAL hoặc mức khác theo dữ liệu | Xử lý đơn và báo cáo |
-| customer_email | PERSONAL_CONTACT | CONFIDENTIAL theo chính sách minh họa | Xác nhận đơn/liên hệ được phép |
-| shipping_address | PERSONAL_LOCATION | CONFIDENTIAL hoặc cao hơn theo ngữ cảnh | Giao đơn tận nơi |
-| payment_reference | TRANSACTION_REFERENCE | Phụ thuộc khả năng truy vấn/gian lận | Đối chiếu thanh toán |
-| access_token | AUTHENTICATION_SECRET | HIGHLY_SENSITIVE trong taxonomy ví dụ | Không nên nằm ở bảng đơn nếu không cần |
-| support_note | FREE_TEXT_POTENTIALLY_SENSITIVE | Cần đánh giá nội dung và mục đích | Xử lý yêu cầu hỗ trợ |
+| order_id | ORDER_REFERENCE | INTERNAL, depending on lookup capability | Order reconciliation |
+| product_category | PRODUCT_CATEGORY | INTERNAL or other tier per data | Order handling and reporting |
+| customer_email | PERSONAL_CONTACT | CONFIDENTIAL in illustrative policy | Permitted order confirmation/contact |
+| shipping_address | PERSONAL_LOCATION | CONFIDENTIAL or higher per context | Home delivery |
+| payment_reference | TRANSACTION_REFERENCE | Depends on query/fraud risk | Payment reconciliation |
+| access_token | AUTHENTICATION_SECRET | HIGHLY_SENSITIVE in example taxonomy | Should not reside in orders table if unneeded |
+| support_note | FREE_TEXT_POTENTIALLY_SENSITIVE | Requires content and purpose assessment | Handling support requests |
 
-Nếu gắn duy nhất nhãn **CONFIDENTIAL** cho cả bảng, hệ thống khó phân biệt rằng **BI chỉ cần product_category và số đơn**, còn đối tác giao chỉ cần phần **shipping_address** của những đơn được phân công.
+If a single **CONFIDENTIAL** label is attached to the whole table, the system can hardly express that **BI only needs `product_category` and order counts**, while the delivery partner only needs **`shipping_address`** for assigned orders.
 
-Ngược lại, nếu gắn nhãn chi tiết từng field mà ứng dụng vẫn trả **SELECT \*** hoặc serialize toàn bộ object thì lợi ích bảo vệ vẫn rất hạn chế.
+Conversely, if granular field labels are attached while the application still executes **`SELECT *`** or serializes entire objects, the protective benefit remains very limited.
 
-### 1.1. Field label, schema và giá trị khác nhau
+### 1.1. Field labels, schemas, and values differ
 
-Một nhãn có thể mô tả:
+A label can describe:
 
-- **Loại dự kiến của field**, ví dụ customer_email là thông tin liên hệ.
-- **Độ nhạy mặc định**, ví dụ mặc định CONFIDENTIAL.
-- **Chính sách xử lý**, ví dụ phải masking với vai trò hỗ trợ chung.
-- **Mục đích được phép**, ví dụ giao dịch hoặc thông báo đơn.
-- **Trạng thái xác minh**, ví dụ APPROVED hay NEEDS_REVIEW.
+- **Expected category of the field**, e.g., `customer_email` is contact information.
+- **Default sensitivity**, e.g., default CONFIDENTIAL.
+- **Handling policy**, e.g., must be masked for general support roles.
+- **Permitted purposes**, e.g., transactions or order notifications.
+- **Verification status**, e.g., APPROVED or NEEDS_REVIEW.
 
-Nhưng **giá trị thực** đôi khi nhạy cảm hơn nhãn dự kiến của cột. Trường **support_note** có thể chứa địa chỉ, bí mật đăng nhập hoặc thông tin về hoàn cảnh cá nhân do người dùng tự nhập. Vì vậy cần kết hợp **field-level label**, kiểm tra nội dung và quy tắc an toàn theo bản ghi khi thích hợp.
+However, **actual values** are sometimes more sensitive than the column's expected label. A **`support_note`** field may contain addresses, login secrets, or sensitive personal circumstances typed by users. Therefore, combine **field-level labels**, content inspection, and per-record safety rules where appropriate.
 
-### 1.2. Không phải nhãn nào cũng mang ý nghĩa giống nhau
+### 1.2. Not every label carries the same kind of meaning
 
-| Thuộc tính | Trả lời câu hỏi | Ví dụ |
+| Attribute | Question answered | Example |
 |---|---|---|
-| **data_category** | Đây là kiểu thông tin gì? | PERSONAL_CONTACT |
-| **sensitivity** | Nếu xử lý sai, cần mức bảo vệ nào? | CONFIDENTIAL |
-| **purpose_id** | Trường này được sử dụng vì mục đích nào? | ORDER_NOTIFICATION |
-| **necessity** | Trường có cần cho mục đích này không? | CONDITIONAL |
-| **operation** | Có thể làm gì với trường? | READ_FOR_ASSIGNED_ORDER |
-| **recipient_scope** | Hệ thống/người nhận nào được nhận? | APPROVED_DELIVERY_PARTNER |
-| **retention_policy_id** | Dữ liệu giữ theo chính sách nào? | RET_ORDER_CONTACT_V1 |
-| **lineage** | Trường xuất phát và biến đổi từ đâu? | sales.orders.customer_email |
-| **review_state** | Nhãn đã được duyệt và còn hiệu lực? | APPROVED |
+| **data_category** | What type of information is this? | PERSONAL_CONTACT |
+| **sensitivity** | If mishandled, what protection level is needed? | CONFIDENTIAL |
+| **purpose_id** | For which purpose is this field used? | ORDER_NOTIFICATION |
+| **necessity** | Is the field needed for this purpose? | CONDITIONAL |
+| **operation** | What can be done with the field? | READ_FOR_ASSIGNED_ORDER |
+| **recipient_scope** | Which systems/recipients may receive it? | APPROVED_DELIVERY_PARTNER |
+| **retention_policy_id** | Under which policy is the data retained? | RET_ORDER_CONTACT_V1 |
+| **lineage** | Where did the field originate and transform from? | sales.orders.customer_email |
+| **review_state** | Is the label approved and still valid? | APPROVED |
 
-**Phân loại** và **gắn nhãn** không đồng nghĩa: phân loại là quá trình **quyết định mức bảo vệ dựa trên rủi ro**, còn gắn nhãn là **ghi/biểu diễn quyết định và các metadata liên quan** để người và hệ thống có thể sử dụng.
+**Classification** and **labeling** are not synonymous: classification is the process of **deciding protection levels based on risk**, whereas labeling is **recording/representing that decision and related metadata** so people and systems can use it.
 
-## 2. Khi nào cần nhãn ở cấp trường thay vì cấp bảng?
+## 2. When are field-level labels needed instead of table-level?
 
-### 2.1. Nhiều mức nhạy cảm trong một bảng
+### 2.1. Multiple sensitivity tiers in one table
 
-Một bảng có thể chứa mã đơn, trạng thái công khai với khách, địa chỉ, số liên hệ và ghi chú nội bộ. Mỗi trường có tác động khác nhau khi hiển thị hoặc chuyển tiếp.
+A single table can hold order IDs, customer-visible statuses, addresses, contact numbers, and internal notes. Each field has different impact when displayed or forwarded.
 
-Nhãn cấp bảng giúp biết **nơi cần bảo vệ tổng thể**, nhưng nhãn cấp field giúp triển khai **least privilege** và **field-level minimization**.
+Table-level labels show **where overall storage protection is needed**, while field-level labels enable **least privilege** and **field-level minimization**.
 
-### 2.2. Mục đích và người nhận khác nhau
+### 2.2. Different purposes and recipients
 
-Cùng dữ liệu đơn hàng có thể phục vụ:
+The same order data may serve:
 
-- **Giao hàng:** mã đơn, địa điểm giao, kênh liên hệ khi cần.
-- **Thanh toán:** mã tham chiếu và trạng thái thanh toán thích hợp.
-- **Hỗ trợ:** phần thông tin liên quan tới ticket và đơn được phân công.
-- **Báo cáo vận hành:** vùng, ngày và số lượng tổng hợp.
-- **Debug:** mã lỗi, trace ID và metadata kỹ thuật cần thiết.
+- **Delivery:** order ID, delivery location, contact channel when needed.
+- **Payment:** appropriate payment reference and payment status.
+- **Support:** details related to the assigned ticket and order.
+- **Operational reporting:** region, date, and aggregated counts.
+- **Debugging:** error codes, trace IDs, and required technical metadata.
 
-Không thể lấy **mọi field của bảng orders** rồi mặc định chia sẻ cho tất cả các mục đích chỉ vì chúng nằm trong cùng domain.
+You cannot take **every field of the orders table** and share it across all purposes by default simply because they sit in the same domain.
 
-### 2.3. Quy định kiểm soát có tính điều kiện
+### 2.3. Conditional control rules
 
-Một trường có thể:
+A field may be:
 
-- **REQUIRED** cho một trường hợp nghiệp vụ.
-- **CONDITIONAL** khi người dùng chọn chức năng cụ thể.
-- **NOT_NECESSARY** cho báo cáo.
-- **RESTRICTED** nếu một vai trò yêu cầu xem bản rõ.
-- **REDACTED** khi chỉ hiển thị tóm tắt.
+- **REQUIRED** for a business case.
+- **CONDITIONAL** when a user selects a specific feature.
+- **NOT_NECESSARY** for reporting.
+- **RESTRICTED** when a role requests plaintext view.
+- **REDACTED** when showing only summaries.
 
-Do đó nhãn cần kết hợp được với **purpose, actor, operation, context** thay vì một cờ **sensitive=true** đơn giản.
+Thus, labels must combine with **purpose, actor, operation, and context** instead of a simple **`sensitive=true`** flag.
 
-### 2.4. Cần theo dõi dữ liệu dẫn xuất
+### 2.4. Tracking derived data
 
-Field **shipping_address** có thể được biến đổi thành **delivery_zone**; sau đó nhóm thành **weekly_order_count**. Tập dẫn xuất có thể được đánh giá ở mức khác nguồn, nhưng cần giữ **lineage** để biết dữ liệu gốc được dùng ở đâu và nơi nào cần xem lại khi chính sách thay đổi.
+The field **`shipping_address`** may be transformed into **`delivery_zone`**, then grouped into **`weekly_order_count`**. Derived sets may be evaluated at a different level than sources, yet **lineage** must remain to show where original data was used and what needs re-review when policies change.
 
-## 3. Xác định đơn vị gắn nhãn: field, path, column hay element?
+## 3. Defining the labeling unit: field, path, column, or element?
 
-Một hệ thống có thể có nhiều cách biểu diễn cùng một loại dữ liệu.
+A system may represent the same kind of data in several ways.
 
-| Dạng dữ liệu | Định danh gắn nhãn | Ví dụ |
+| Data form | Labeling identifier | Example |
 |---|---|---|
 | **SQL column** | database.schema.table.column | commerce.orders.shipping_address |
 | **API request** | endpoint + request schema + field path | POST /orders → body.customer.email |
 | **API response** | response schema + field path | OrderDetailResponse.customer.contact |
-| **JSON lồng nhau** | JSON path/schema path | customer.address.street |
-| **Array object** | path tới phần tử có cấu trúc | orders[].shipping.contact_phone |
+| **Nested JSON** | JSON path/schema path | customer.address.street |
+| **Array of objects** | path to structured element | orders[].shipping.contact_phone |
 | **Event** | topic/event type + schema version + field | OrderCreated.v2.customer_id |
-| **File CSV** | dataset ID + column name | export.orders.csv.email |
-| **Object/document** | asset ID + trường trích xuất | document.customer_address |
-| **Tập dẫn xuất** | dataset.table.field + lineage | analytics.daily_order_stats.region_code |
+| **CSV file** | dataset ID + column name | export.orders.csv.email |
+| **Object/document** | asset ID + extracted field | document.customer_address |
+| **Derived set** | dataset.table.field + lineage | analytics.daily_order_stats.region_code |
 
-### 3.1. Ưu tiên định danh ổn định hơn tên hiển thị
+### 3.1. Prefer stable identifiers over display names
 
-Tên **phone**, **mobile**, **contactNumber** có thể là cùng một category nhưng ở các hệ thống khác nhau. Một định danh nên đủ rõ để tránh hai trường cùng tên bị nhầm.
+Names **`phone`**, **`mobile`**, **`contactNumber`** may belong to the same category across different systems. An identifier must be specific enough to avoid confusing two fields with the same name.
 
-Ví dụ:
+For example:
 
 - **asset_id:** order_service.orders.shipping_phone
 - **schema_version:** v3
 - **field_path:** recipient.contact.phone
 - **canonical_category:** PERSONAL_CONTACT
 
-Tên đường dẫn thay đổi sau refactor không nhất thiết làm ý nghĩa nghiệp vụ đổi. Nên quản lý liên kết giữa **field ID logic** và **đường dẫn vật lý** để theo dõi việc đổi tên, tách trường hoặc chuyển database.
+A path changing after refactoring does not necessarily alter business meaning. Maintain links between **logical field IDs** and **physical paths** to track renames, field splits, or database migrations.
 
-### 3.2. JSON lồng nhau và array
+### 3.2. Nested JSON and arrays
 
-Ví dụ JSON giả:
+Synthetic JSON example:
 
 ~~~json
 {
   "order_id": "DEMO_ORDER",
   "recipient": {
-    "name": "Người nhận thử",
+    "name": "Test recipient",
     "contact": {
       "phone": "DEMO_PHONE"
     },
@@ -155,216 +155,216 @@ Ví dụ JSON giả:
 }
 ~~~
 
-Nếu chỉ gắn nhãn **recipient=PERSONAL_DATA**, chưa chắc hệ thống biết **recipient.contact.phone** phải masking, còn **recipient.address.area** có thể dùng cho thống kê. Có thể gắn nhãn cho đường dẫn con và xác định **quy tắc kế thừa** từ object cha.
+If you only attach **`recipient=PERSONAL_DATA`**, the system may not know **`recipient.contact.phone`** requires masking while **`recipient.address.area`** can be used for statistics. Labels can be attached to child paths with **inheritance rules** defined from parent objects.
 
-Với array, nhãn thường mô tả **schema của mỗi phần tử**, không gắn nhãn thủ công cho vị trí index 0, 1, 2. Khi dữ liệu thực tế có ngoại lệ theo phần tử, cần cơ chế bổ sung ở cấp bản ghi/nội dung.
+For arrays, labels normally describe **each element's schema**, rather than manually labeling indices 0, 1, 2. When real data has per-element exceptions, supplemental record/content-level mechanisms are needed.
 
-### 3.3. Dữ liệu phi cấu trúc có “field” không?
+### 3.3. Do unstructured data have "fields"?
 
-Một ghi chú tự do, tệp PDF hoặc ảnh không luôn có schema rõ. Có thể:
+Free-text notes, PDFs, or images do not always have explicit schemas. You can:
 
-- Gắn nhãn **toàn tài sản** theo nội dung và nguồn.
-- Trích xuất các thành phần có cấu trúc đã được xác minh.
-- Gắn nhãn cho trường trích xuất hoặc vùng/đoạn khi công cụ hỗ trợ.
-- Duy trì liên kết tới **văn bản/tệp nguồn** và đánh giá rủi ro của phần còn lại.
-- Không giả định nội dung chưa được trích xuất là dữ liệu không nhạy cảm.
+- Label the **entire asset** by content and source.
+- Extract verified structured components.
+- Label extracted fields or regions/spans where tools support it.
+- Maintain links to the **source text/file** and assess risk of the remainder.
+- Never assume un-extracted content is non-sensitive data.
 
-Đối với trường tự do **support_note**, có thể phải dùng giới hạn dữ liệu đầu vào, redaction và kiểm tra nội dung thay vì chỉ tin một nhãn ở schema.
+For free-text **`support_note`**, input limits, redaction, and content checks may be required rather than trusting a schema label alone.
 
-## 4. Thiết kế taxonomy nhãn cấp field
+## 4. Designing a field-level label taxonomy
 
-Một hệ thống nhãn tốt cần **ít loại có ý nghĩa rõ** và có quy tắc bổ sung, thay vì hàng trăm nhãn trùng ý.
+A sound labeling system needs **few clearly defined categories** with supplemental rules, rather than hundreds of overlapping labels.
 
-### 4.1. Nhãn data category
+### 4.1. Data category labels
 
-Ví dụ taxonomy có thể bao gồm:
+Example taxonomy may include:
 
-| Category | Ý nghĩa | Ví dụ field |
+| Category | Meaning | Field example |
 |---|---|---|
-| **PERSONAL_IDENTITY** | Thông tin nhận diện cá nhân | full_name, identity_reference |
-| **PERSONAL_CONTACT** | Kênh liên hệ | email, phone |
-| **PERSONAL_LOCATION** | Địa điểm/vị trí có thể liên kết cá nhân | shipping_address, device_location |
-| **FINANCIAL_TRANSACTION** | Giao dịch tài chính | payment_reference, transaction_status |
-| **AUTHENTICATION_SECRET** | Credential hoặc bí mật xác thực | api_key, refresh_token |
-| **HEALTH_INFORMATION** | Thông tin liên quan tới sức khỏe | medical_note nếu có |
-| **BEHAVIORAL_EVENT** | Dấu hiệu tương tác/hành vi | device_event, browsing_event |
-| **FREE_TEXT** | Văn bản có nội dung mở | support_note |
-| **BUSINESS_OPERATIONAL** | Thông tin vận hành nghiệp vụ | order_status, shipment_state |
-| **AGGREGATED_METRIC** | Chỉ số đã tổng hợp | order_count_by_week |
+| **PERSONAL_IDENTITY** | Personally identifying information | full_name, identity_reference |
+| **PERSONAL_CONTACT** | Contact channels | email, phone |
+| **PERSONAL_LOCATION** | Place/location linkable to an individual | shipping_address, device_location |
+| **FINANCIAL_TRANSACTION** | Financial transactions | payment_reference, transaction_status |
+| **AUTHENTICATION_SECRET** | Credentials or auth secrets | api_key, refresh_token |
+| **HEALTH_INFORMATION** | Health-related information | medical_note if present |
+| **BEHAVIORAL_EVENT** | Interaction/behavioral signals | device_event, browsing_event |
+| **FREE_TEXT** | Open-content text | support_note |
+| **BUSINESS_OPERATIONAL** | Business operational info | order_status, shipment_state |
+| **AGGREGATED_METRIC** | Aggregated metric | order_count_by_week |
 
-Một field có thể có **nhiều category**, ví dụ **support_note** có thể được gắn **FREE_TEXT** và cờ **POTENTIALLY_PERSONAL**. Tổ chức cần quy định quan hệ giữa các nhãn, các cấp và cách xử lý khi có nhiều category.
+One field may hold **multiple categories**—for instance, **`support_note`** can carry **`FREE_TEXT`** plus a **`POTENTIALLY_PERSONAL`** flag. The organization must define relationships among labels, tiers, and how multiple categories are handled.
 
-### 4.2. Nhãn sensitivity
+### 4.2. Sensitivity labels
 
-Ví dụ bốn mức nội bộ:
+Illustrative four internal tiers:
 
-| Mức | Mục tiêu bảo vệ minh họa |
+| Tier | Illustrative protection objective |
 |---|---|
-| **PUBLIC** | Đã được phê duyệt công bố |
-| **INTERNAL** | Chỉ phục vụ phạm vi nội bộ theo nhu cầu |
-| **CONFIDENTIAL** | Truy cập hoặc sử dụng sai có thể gây tổn hại đáng kể |
-| **HIGHLY_SENSITIVE** | Có nguy cơ gây tổn hại đặc biệt nghiêm trọng hoặc yêu cầu hạn chế cao |
+| **PUBLIC** | Approved for public release |
+| **INTERNAL** | Internal scope only on a need basis |
+| **CONFIDENTIAL** | Unauthorized access or misuse may cause significant harm |
+| **HIGHLY_SENSITIVE** | Risk of particularly severe harm or high restriction requirements |
 
-Tên các mức này **không phải hệ phân loại pháp lý thống nhất**. Nếu pháp luật hoặc hợp đồng quy định loại dữ liệu và biện pháp bổ sung, cần quản lý các yêu cầu đó riêng hoặc ánh xạ có kiểm soát, không giả định chỉ nhãn HIGHLY_SENSITIVE đã đáp ứng mọi nghĩa vụ.
+These tier names **are not a unified legal classification system**. Where laws or contracts stipulate data types and extra safeguards, manage those requirements separately or map them under control—do not assume `HIGHLY_SENSITIVE` alone fulfills every obligation.
 
-### 4.3. Nhãn mục đích và tính cần thiết
+### 4.3. Purpose and necessity labels
 
-Một trường có thể có nhiều rule:
+One field can have multiple rules:
 
 | Field | Purpose | Necessity | Reason |
 |---|---|---|---|
-| shipping_address | PHYSICAL_DELIVERY | CONDITIONAL | Cần khi giao tận địa chỉ |
-| shipping_address | ORDER_ANALYTICS | NOT_NECESSARY_AT_OUTPUT | Báo cáo chỉ cần vùng dẫn xuất |
-| customer_email | ORDER_NOTIFICATION | CONDITIONAL | Cần khi chọn thông báo qua email |
-| customer_email | OPERATIONS_REPORT | NOT_NECESSARY | Không cần cho thống kê đơn |
-| product_category | OPERATIONS_REPORT | REQUIRED | Dùng nhóm hàng để tổng hợp |
-| support_note | INCIDENT_DIAGNOSTICS | NOT_NECESSARY | Log chỉ cần dấu vết kỹ thuật |
+| shipping_address | PHYSICAL_DELIVERY | CONDITIONAL | Needed for home delivery |
+| shipping_address | ORDER_ANALYTICS | NOT_NECESSARY_AT_OUTPUT | Reporting only needs derived region |
+| customer_email | ORDER_NOTIFICATION | CONDITIONAL | Needed when email notification selected |
+| customer_email | OPERATIONS_REPORT | NOT_NECESSARY | Not needed for order statistics |
+| product_category | OPERATIONS_REPORT | REQUIRED | Used to group products in aggregates |
+| support_note | INCIDENT_DIAGNOSTICS | NOT_NECESSARY | Logs only need technical traces |
 
-Necessity **không nên là cờ duy nhất gắn cho field ở mọi tình huống**. Nó phải được đánh giá theo **purpose, operation, recipient, condition và độ chi tiết đầu ra**.
+Necessity **should not be a single global flag attached to a field across all contexts**. It must be evaluated by **purpose, operation, recipient, condition, and output granularity**.
 
-### 4.4. Nhãn vòng đời và trách nhiệm
+### 4.4. Lifecycle and accountability labels
 
-Metadata quan trọng khác:
+Other important metadata:
 
-- **data_owner**, **system_owner**, **steward**: ai phụ trách quyết định?
-- **source_asset**, **lineage**: dữ liệu đến từ đâu?
-- **retention_policy_id**: giữ/xóa theo quy định nào?
-- **residency/transfer constraints** khi có yêu cầu áp dụng: kiểm soát vị trí xử lý/chia sẻ.
-- **quality_state**: nhãn được suy luận, chờ review hay đã duyệt?
-- **policy_version**, **effective_at**, **review_due**: quyết định có còn hiệu lực?
-- **handling_policy_id**: hệ thống dùng rule nào để thực thi?
+- **data_owner**, **system_owner**, **steward**: who oversees decisions?
+- **source_asset**, **lineage**: where does data originate?
+- **retention_policy_id**: under which rule is it retained/deleted?
+- **residency/transfer constraints** where applicable: control processing/sharing locations.
+- **quality_state**: inferred, pending review, or approved label?
+- **policy_version**, **effective_at**, **review_due**: is the decision still valid?
+- **handling_policy_id**: which rule does the system use for enforcement?
 
-Không đưa email/địa chỉ thật hoặc giá trị secret vào tên nhãn, ticket hoặc metadata phê duyệt.
+Never place real customer emails/addresses or secret values into label names, tickets, or approval metadata.
 
-## 5. Quản lý quy tắc kế thừa và ghi đè nhãn
+## 5. Managing inheritance and override rules
 
-### 5.1. Từ dataset xuống field
+### 5.1. From dataset down to field
 
-Giả sử dataset **orders** được đánh giá có chứa dữ liệu CONFIDENTIAL. Hệ thống có thể áp **bảo vệ kho dữ liệu** tương ứng, trong khi từng field có nhãn riêng để quyết định projection.
+Suppose dataset **`orders`** is assessed to contain CONFIDENTIAL data. The system can apply corresponding **data-store protections**, while individual fields carry distinct labels to govern projection.
 
-Một field chưa được phân loại **không nên mặc nhiên được xem PUBLIC** chỉ vì nó thiếu nhãn. Có thể dùng trạng thái **UNCLASSIFIED/NEEDS_REVIEW** và policy mặc định an toàn.
+An unclassified field **should not default to PUBLIC** simply because it lacks a label. Use an **`UNCLASSIFIED/NEEDS_REVIEW`** state and safe default policies.
 
-### 5.2. Từ field tới payload
+### 5.2. From field up to payload
 
-Một event chứa ba trường INTERNAL và một trường HIGHLY_SENSITIVE cần chính sách tương ứng với **nội dung nhạy cảm nhất có thể truy cập trong payload**, trừ khi đã có ranh giới tách biệt được kiểm chứng.
+An event containing three INTERNAL fields and one HIGHLY_SENSITIVE field needs a policy matching **the most sensitive accessible content in the payload**, unless verified isolation boundaries exist.
 
-Nhãn của payload có thể được tính từ các trường; nhưng cần ghi cả **danh sách field** để biết trường nào phải loại bỏ khi bên nhận chỉ cần dữ liệu thấp hơn.
+A payload's label can be derived from its fields, yet keep the **field list** as well so you know which fields to strip when a recipient needs lower-tier data only.
 
-### 5.3. Hạ mức và biến đổi
+### 5.3. Downgrades and transformations
 
-Một số phép biến đổi giảm rủi ro, ví dụ:
+Certain transformations reduce risk, for example:
 
-- Tạo **vùng giao** từ địa chỉ chi tiết.
-- Tạo **số đơn theo tuần** từ từng đơn.
-- Thay credential bằng **tham chiếu secret**.
-- Xóa email khỏi tập dữ liệu báo cáo.
+- Deriving **delivery zone** from detailed addresses.
+- Creating **weekly order counts** from individual orders.
+- Replacing credentials with **secret references**.
+- Dropping emails from reporting datasets.
 
-Tuy nhiên, **masking, hashing, mã hóa hoặc aggregation không tự cho phép hạ nhãn**. Cần đánh giá khả năng tái nhận diện, dữ liệu bổ trợ, quyền giải mã và mục đích bên nhận.
+However, **masking, hashing, encryption, or aggregation do not automatically justify downgrading**. Re-identifiability, auxiliary data, decryption rights, and recipient purpose must be evaluated.
 
-### 5.4. Xung đột nhãn
+### 5.4. Label conflicts
 
-Ví dụ:
+Example:
 
-- Catalog ghi **shipping_address=CONFIDENTIAL**.
-- API schema ghi **shipping_address=PUBLIC**.
-- DLP phát hiện nhiều bản ghi có địa chỉ cá nhân.
-- Một pipeline đã export trường đó sang môi trường công khai.
+- Catalog lists **`shipping_address=CONFIDENTIAL`**.
+- API schema lists **`shipping_address=PUBLIC`**.
+- DLP detects many records containing personal addresses.
+- A pipeline already exported the field to a public environment.
 
-Không nên chọn ngẫu nhiên nhãn “cuối cùng ghi đè”. Cần:
+Do not arbitrarily pick "last write wins." Instead:
 
-1. Đánh dấu **CONFLICT/NEEDS_REVIEW**.
-2. Áp mức xử lý tạm thời an toàn theo chính sách.
-3. Xác minh nguồn gốc nhãn, nội dung, mục đích và người duyệt.
-4. Sửa metadata và đường thực thi.
-5. Kiểm tra dữ liệu đã chia sẻ và bản sao nếu có khả năng xử lý sai.
+1. Mark **`CONFLICT/NEEDS_REVIEW`**.
+2. Apply safe interim handling per policy.
+3. Verify label origin, content, purpose, and approvers.
+4. Fix metadata and enforcement paths.
+5. Inspect already-shared data and copies if mishandling was possible.
 
-## 6. Quy trình gắn nhãn field từ kiểm kê tới phê duyệt
+## 6. Field-labeling workflow from inventory to approval
 
 ~~~mermaid
 flowchart TD
-    A["Khám phá asset và schema"] --> B["Tạo field ID, path và owner"]
-    B --> C["Phát hiện category và độ nhạy dự kiến"]
-    C --> D["Liên kết purpose, necessity, recipient, lineage"]
-    D --> E{"Đủ bằng chứng xác minh?"}
-    E -- "Chưa" --> R["NEEDS_REVIEW: giới hạn xử lý an toàn"]
+    A["Discover assets and schemas"] --> B["Create field ID, path, and owner"]
+    B --> C["Detect category and expected sensitivity"]
+    C --> D["Link purpose, necessity, recipient, lineage"]
+    D --> E{"Sufficient verification evidence?"}
+    E -- "Not yet" --> R["NEEDS_REVIEW: restrict to safe handling"]
     R --> C
-    E -- "Có" --> F["Data owner duyệt nhãn và rule"]
-    F --> G["Lưu policy version và nguồn chứng cứ"]
-    G --> H["Áp control ở API, DB, ETL, event, log"]
-    H --> I["Kiểm thử allow/deny, masking, retention"]
-    I --> J{"Schema, purpose hay recipient đổi?"}
-    J -- "Có" --> B
-    J -- "Không" --> K["Giám sát và rà soát định kỳ theo rủi ro"]
+    E -- "Yes" --> F["Data owner approves label and rules"]
+    F --> G["Store policy version and evidence source"]
+    G --> H["Enforce controls at API, DB, ETL, event, log"]
+    H --> I["Test allow/deny, masking, retention"]
+    I --> J{"Schema, purpose, or recipient changed?"}
+    J -- "Yes" --> B
+    J -- "No" --> K["Monitor and periodically review by risk"]
     K --> J
 ~~~
 
-### Bước 1 — Kiểm kê nơi chứa field
+### Step 1 — Inventory where fields live
 
-Nguồn đầu vào có thể gồm:
+Inputs can include:
 
-- Schema database và data catalog.
-- API contract, request/response DTO, OpenAPI.
-- Event schema và data contract cho consumer.
-- File CSV/JSON/Parquet và object storage.
-- Log index, trace attributes và metric dimensions.
-- Dữ liệu test, backup, warehouse và export.
-- Các trường được tạo bởi job ETL/analytics hoặc AI.
+- Database schemas and data catalogs.
+- API contracts, request/response DTOs, OpenAPI.
+- Event schemas and consumer data contracts.
+- CSV/JSON/Parquet files and object storage.
+- Log indexes, trace attributes, and metric dimensions.
+- Test data, backups, warehouses, and exports.
+- Fields generated by ETL/analytics jobs or AI.
 
-Không chỉ xem database nghiệp vụ: cùng một field có thể được truyền sang **log, queue, BI hoặc đối tác**, nơi nhãn và chính sách có nguy cơ bị mất.
+Do not inspect only transactional databases: the same field can flow into **logs, queues, BI, or partners**, where labels and policies risk being lost.
 
-### Bước 2 — Phát hiện category và độ nhạy
+### Step 2 — Detect category and sensitivity
 
-Kết hợp:
+Combine:
 
-- Tên trường và mô tả nghiệp vụ.
-- Data dictionary, schema và hợp đồng API.
-- Quét mẫu dữ liệu có kiểm soát.
-- Quy tắc nhận diện cấu trúc như email, token hoặc ID.
-- Phỏng vấn owner và kiểm tra cách field được sử dụng.
-- Kết quả đánh giá bảo mật, quyền riêng tư và các nghĩa vụ áp dụng.
+- Field names and business descriptions.
+- Data dictionaries, schemas, and API contracts.
+- Controlled sample data scanning.
+- Structural pattern rules such as email, token, or ID.
+- Owner interviews and inspecting how fields are used.
+- Security, privacy, and applicable-obligation assessment results.
 
-**Tên trường là tín hiệu, không phải kết luận.** Cột **id** có thể là mã nội bộ, định danh cá nhân hay khóa cho phép truy xuất hồ sơ. Trường **notes** có thể chứa dữ liệu nhạy cảm không dự đoán được từ schema.
+**Field names are signals, not conclusions.** An **`id`** column may be an internal key, personal identifier, or record-lookup key. A **`notes`** field can hold sensitive data unpredictable from the schema.
 
-### Bước 3 — Gắn mục đích và kiểm tra nhu cầu
+### Step 3 — Attach purpose and check necessity
 
-Cần hỏi cho từng trường:
+Ask for each field:
 
-1. Trường phục vụ kết quả nghiệp vụ nào?
-2. Mục đích xử lý đã được phê duyệt và còn hiệu lực chưa?
-3. Nếu bỏ trường, phần nghiệp vụ nào thất bại?
-4. Có thể dùng kết quả tổng hợp/mã tham chiếu thay bản rõ không?
-5. Trường có chỉ cần trong một điều kiện nhất định không?
-6. Hệ thống nào đọc, sửa, chuyển tiếp hoặc export?
-7. Khi nào trường không còn cần lưu theo mục đích ấy?
+1. Which business outcome does the field serve?
+2. Is the processing purpose approved and still active?
+3. If the field is omitted, which business capability fails?
+4. Can an aggregate result or reference ID replace plaintext?
+5. Is the field needed only under specific conditions?
+6. Which systems read, edit, forward, or export it?
+7. When is the field no longer needed for that purpose?
 
-Nếu một mục đích không cần trường, ghi **NOT_NECESSARY** và thiết kế không thu/truyền trường đó — **không chỉ gắn thêm nhãn CONFIDENTIAL**.
+If a purpose does not need the field, record **`NOT_NECESSARY`** and design not to collect/transmit it—**do not merely attach an extra CONFIDENTIAL label**.
 
-### Bước 4 — Data owner xác nhận
+### Step 4 — Data owner confirmation
 
-Owner phải biết nhãn dựa trên chứng cứ nào và rủi ro gì. Có thể phân biệt:
+Owners must know which evidence and risks support the label. Distinguish:
 
-- **DISCOVERED:** phát hiện field.
-- **INFERRED:** nhãn được hệ thống dự đoán.
-- **NEEDS_REVIEW:** thiếu hoặc mâu thuẫn bằng chứng.
-- **APPROVED:** đã phê duyệt theo policy.
-- **RETIRED:** field không còn dùng; cần xử lý bản sao và lineage.
+- **DISCOVERED:** field discovered.
+- **INFERRED:** system-predicted label.
+- **NEEDS_REVIEW:** missing or conflicting evidence.
+- **APPROVED:** approved per policy.
+- **RETIRED:** field no longer used; handle copies and lineage.
 
-Nhãn tự động có thể được dùng để **đặt giới hạn tạm thời**, nhưng không nên mặc định giá trị INFERRED là quyết định pháp lý hoặc nghiệp vụ đã duyệt.
+Automated labels can set **interim limits**, yet INFERRED values should never be assumed to be approved legal or business decisions.
 
-### Bước 5 — Thực thi và kiểm thử
+### Step 5 — Enforce and test
 
-Kiểm tra xem hệ thống có thực sự:
+Verify whether the system actually:
 
-- Chặn bên nhận không được phép.
-- Chỉ trả field cần cho request.
-- Che field ở view dành cho vai trò hạn chế.
-- Không đưa bản rõ vào log, error, event hoặc export.
-- Cập nhật nhãn và policy cho dataset dẫn xuất.
-- Thực hiện retention và xóa theo policy tương ứng.
+- Blocks unauthorized recipients.
+- Returns only fields required for the request.
+- Masks fields in views for restricted roles.
+- Keeps plaintext out of logs, errors, events, or exports.
+- Updates labels and policies for derived datasets.
+- Executes retention and deletion per corresponding policy.
 
-## 7. Mẫu metadata ở cấp field
+## 7. Field-level metadata template
 
-Ví dụ YAML **minh họa**, không phải chuẩn metadata bắt buộc:
+**Illustrative** YAML example, not a mandatory metadata standard:
 
 ~~~yaml
 field_id: commerce.order.shipping_address
@@ -416,28 +416,28 @@ review:
     - RETENTION_CHANGE
 ~~~
 
-**Đây là ví dụ thiết kế**, không xác nhận một mục đích, điều kiện pháp lý, bên nhận hoặc chính sách lưu giữ đã được phê duyệt trong hệ thống thật. Các ID và state cần dẫn tới hồ sơ thực tế.
+**This is a design example**, not confirmation that a purpose, legal condition, recipient, or retention policy is approved in a real system. IDs and states must link to actual records.
 
-### 7.1. Vì sao tách category, sensitivity và purpose?
+### 7.1. Why separate category, sensitivity, and purpose?
 
-Giả sử email là **PERSONAL_CONTACT**, mức **CONFIDENTIAL**. Tổ chức có thể cho phép dùng email để gửi xác nhận đơn nhưng **không** cho phép xuất sang hệ thống phân tích tổng hợp. Nếu chỉ kiểm tra nhãn CONFIDENTIAL, hệ thống không biết **cách dùng nào hợp lệ**.
+Suppose email is **`PERSONAL_CONTACT`**, tier **`CONFIDENTIAL`**. An organization may allow using email to send order confirmations yet **forbid** exporting it to aggregate analytics. Checking only CONFIDENTIAL cannot tell **which use is valid**.
 
-Nhãn dùng cho bảo vệ cần được đánh giá cùng:
+Labels used for protection must be evaluated alongside:
 
 **(field, purpose, operation, actor, recipient, record scope, environment, time)**.
 
-### 7.2. Không đặt policy trực tiếp thành giá trị cá nhân
+### 7.2. Do not put personal values into policy metadata
 
-Metadata nên chứa **định danh field và rule**, ví dụ **contact_email** hoặc **PERSONAL_CONTACT**. Không ghi email của khách vào nhãn để “dễ quản lý”. Metadata cũng có thể được sao chép tới catalog, tài liệu và công cụ tìm kiếm nên bản thân nó phải được quản trị.
+Metadata should contain **field and rule identifiers**, e.g., **`contact_email`** or **`PERSONAL_CONTACT`**. Never write customer emails into labels "for easier management." Metadata can replicate to catalogs, docs, and search tools, so metadata itself must be governed.
 
-## 8. Gắn nhãn trong database và data catalog
+## 8. Labeling in databases and data catalogs
 
-Một số hệ thống hỗ trợ tag hoặc policy ở mức column, một số cần catalog bên ngoài, và có hệ thống chỉ cho phép comment hoặc metadata tùy biến. **Khả năng thực thi phụ thuộc công nghệ cụ thể**, không mặc định mọi database đều áp quyền động theo nhãn.
+Some systems support column-level tags or policies, some require external catalogs, and others allow only comments or custom metadata. **Enforcement capability depends on the specific technology**—never assume every database dynamically enforces permissions from labels.
 
-### 8.1. Mẫu bảng dữ liệu
+### 8.1. Sample data table
 
 ~~~sql
--- Ví dụ schema, không chứa dữ liệu cá nhân thật.
+-- Example schema, containing no real personal data.
 CREATE TABLE orders (
     order_id VARCHAR(64) PRIMARY KEY,
     product_group VARCHAR(80) NOT NULL,
@@ -448,36 +448,36 @@ CREATE TABLE orders (
 );
 ~~~
 
-Trong catalog, có thể tạo mapping:
+In the catalog, a mapping can be built:
 
-| Column | data_category | sensitivity | Purpose chính | Handling |
+| Column | data_category | sensitivity | Primary purpose | Handling |
 |---|---|---|---|---|
-| orders.order_id | ORDER_REFERENCE | INTERNAL | ORDER_FULFILLMENT | Chỉ các đơn trong scope |
-| orders.product_group | BUSINESS_OPERATIONAL | INTERNAL | ORDER_REPORTING | Có thể tổng hợp |
-| orders.customer_email | PERSONAL_CONTACT | CONFIDENTIAL | ORDER_NOTIFICATION | Masking, hạn chế export |
-| orders.shipping_address | PERSONAL_LOCATION | CONFIDENTIAL | PHYSICAL_DELIVERY | Chỉ bên giao được phân công |
-| orders.order_status | BUSINESS_OPERATIONAL | INTERNAL | ORDER_FULFILLMENT | Truy cập theo nhiệm vụ |
-| orders.created_at | EVENT_TIMESTAMP | Theo bối cảnh | ORDER_OPERATIONS | Không tự dùng để theo dõi hành vi |
+| orders.order_id | ORDER_REFERENCE | INTERNAL | ORDER_FULFILLMENT | Only in-scope orders |
+| orders.product_group | BUSINESS_OPERATIONAL | INTERNAL | ORDER_REPORTING | Can be aggregated |
+| orders.customer_email | PERSONAL_CONTACT | CONFIDENTIAL | ORDER_NOTIFICATION | Masking, export limits |
+| orders.shipping_address | PERSONAL_LOCATION | CONFIDENTIAL | PHYSICAL_DELIVERY | Assigned delivery partner only |
+| orders.order_status | BUSINESS_OPERATIONAL | INTERNAL | ORDER_FULFILLMENT | Task-based access |
+| orders.created_at | EVENT_TIMESTAMP | Contextual | ORDER_OPERATIONS | Do not automatically use for behavioral tracking |
 
-Mức trên chỉ là **giả định để học**. Tình huống thực tế có thể dẫn tới phân loại khác.
+The tiers above are **educational assumptions**. Real situations may yield different classifications.
 
-### 8.2. Nhãn và quyền trong SQL khác nhau
+### 8.2. Labels and permissions in SQL differ
 
-**Tag/column comment** cho biết dữ liệu là gì; chúng **không phải** lệnh phân quyền. Để thực thi, hệ thống có thể dùng:
+**Tags/column comments** indicate what data is; they are **not** authorization statements. For enforcement, systems can use:
 
-- View giới hạn field.
-- Column-level privilege nếu DB hỗ trợ.
-- Row-level security hoặc lọc bản ghi trong lớp truy cập.
-- Data masking policy nếu nền tảng hỗ trợ và cấu hình đúng.
-- Service layer tạo projection trước khi trả dữ liệu.
-- Policy engine bên ngoài kết hợp catalog với IAM.
+- Field-restricting views.
+- Column-level privileges if supported by the DB.
+- Row-level security or record filtering in the access layer.
+- Data masking policies if supported and properly configured.
+- Service-layer projections before returning data.
+- External policy engines combining catalog with IAM.
 
-Cần kiểm tra **trực tiếp SQL, ORM, BI, export và service account** để không tồn tại đường truy cập bỏ qua masking UI.
+Check **direct SQL, ORMs, BI, exports, and service accounts** so no path bypasses UI masking.
 
-### 8.3. Ví dụ view chỉ cho báo cáo
+### 8.3. Example view for reporting only
 
 ~~~sql
--- Minh họa. Quyền của role cần được cấu hình riêng.
+-- Illustrative. Role permissions must be configured separately.
 CREATE VIEW order_reporting_view AS
 SELECT
     product_group,
@@ -487,20 +487,20 @@ FROM orders
 GROUP BY product_group, CAST(created_at AS DATE);
 ~~~
 
-View này không xuất **customer_email** và **shipping_address**, vì đầu ra chỉ cần số đơn theo nhóm/ngày. Nếu báo cáo cần phân tích theo khu vực, nên **suy ra vùng trong boundary có quyền** và đưa vùng đã đánh giá vào bước tổng hợp.
+This view omits **`customer_email`** and **`shipping_address`** because the output only needs order counts by group/day. If reporting needs regional breakdown, **derive regions inside an authorized boundary** and feed assessed regions into aggregation.
 
-**Không suy luận rằng tạo view tự động ngăn người dùng truy cập bảng gốc.** Phải giới hạn quyền vào bảng, kiểm soát các job, quản lý quyền chủ sở hữu và kiểm thử người dùng báo cáo không thể truy vấn trực tiếp các cột nguồn.
+**Do not assume creating a view automatically blocks users from querying the base table.** Restrict base table privileges, control jobs, manage definer rights, and verify reporting users cannot directly query source columns.
 
-## 9. Field label trong API, DTO và schema
+## 9. Field labels in APIs, DTOs, and schemas
 
-Một API có thể có field trong database nhưng **không nên tự động trả tất cả** cho mọi client.
+An API may access database fields yet **must not automatically return all of them** to every client.
 
-### 9.1. Tách DTO theo mục đích
+### 9.1. Separating DTOs by purpose
 
-Ví dụ lớp DTO giả định cho ứng dụng Java/Spring Boot:
+Hypothetical DTO classes for a Java/Spring Boot application:
 
 ~~~java
-// Ví dụ minh họa: các DTO không chứa secret hay dữ liệu người thật.
+// Illustrative example: DTOs contain no secrets or real personal data.
 record OrderSummaryResponse(
     String orderId,
     String orderStatus,
@@ -514,11 +514,11 @@ record AssignedDeliveryView(
 ) {}
 ~~~
 
-**OrderSummaryResponse** không có địa chỉ hoặc email. **AssignedDeliveryView** chỉ dành cho tác vụ giao đơn có quyền. Đây là cách **loại trường ở hợp đồng đầu ra** thay vì serialize nguyên entity rồi hy vọng client không hiển thị phần nhạy cảm.
+**`OrderSummaryResponse`** excludes address and email. **`AssignedDeliveryView`** is solely for authorized delivery tasks. This **drops fields at the output contract** instead of serializing full entities and hoping clients hide sensitive portions.
 
-### 9.2. Ví dụ vendor extension trong OpenAPI
+### 9.2. Example OpenAPI vendor extensions
 
-Một số hệ thống thêm metadata tự định nghĩa để link schema với catalog:
+Some systems add custom metadata to link schemas with catalogs:
 
 ~~~yaml
 components:
@@ -545,36 +545,36 @@ components:
           x-handling-policy-id: ADDRESS_HANDLING_V1
 ~~~
 
-Các khóa bắt đầu bằng **x-** là **vendor extension minh họa**, không phải cơ chế bảo mật có hiệu lực tự động. Cần công cụ sinh/kiểm tra contract và thực thi quyền ở server. Những trường không được phép phải **bị loại trước khi tạo response hoặc phát event**.
+Keys starting with **`x-`** are **illustrative vendor extensions**, not automatically enforced security controls. Generators/contract checkers and server-side enforcement are required. Disallowed fields must be **stripped before building responses or emitting events**.
 
-### 9.3. Không dựa duy nhất vào annotation
+### 9.3. Do not rely solely on annotations
 
-Một nhóm có thể tạo annotation trong Java để mô tả nhãn, chẳng hạn **@DataLabel(...)**. Nhưng:
+A team might create a Java annotation like **`@DataLabel(...)`**. However:
 
-- Annotation chỉ có tác dụng khi hệ thống quét và dùng đúng.
-- Query SQL thuần, batch job, serialization khác có thể bỏ qua nó.
-- Nhãn trên DTO có thể không đồng bộ với cột database.
-- Giá trị nhạy cảm có thể nằm trong **Map**, **String** tự do hoặc object động.
-- Không nên dùng reflection/annotation làm lý do bỏ qua kiểm thử quyền.
+- Annotations only act when scanned and applied properly.
+- Raw SQL queries, batch jobs, and alternate serializers can bypass them.
+- DTO labels can drift out of sync with database columns.
+- Sensitive values can sit inside **`Map`**, free-form **`String`**, or dynamic objects.
+- Never use reflection/annotations as an excuse to skip authorization testing.
 
-Phương án tốt là có **catalog/policy nguồn sự thật**, các adapter liên kết schema, và **contract test** phát hiện sự không nhất quán.
+A better approach uses an **authoritative catalog/policy**, schema-linking adapters, and **contract tests** catching inconsistencies.
 
-## 10. Từ nhãn tới policy: xác thực, phân quyền và projection
+## 10. From labels to policies: authentication, authorization, and projection
 
-**Data label** là đầu vào cho quyết định truy cập, không phải toàn bộ quyết định.
+**Data labels** are inputs to access decisions, not the entire decision.
 
-Một quy tắc có thể xem xét:
+A rule may inspect:
 
-- Field và mức nhạy cảm.
-- Purpose và trạng thái phê duyệt.
-- Danh tính người/workload.
+- Field and sensitivity tier.
+- Purpose and approval status.
+- User/workload identity.
 - Operation: READ, UPDATE, EXPORT, SHARE, DERIVE.
-- Bản ghi được phân công và quan hệ với người có dữ liệu.
+- Assigned records and relationship to the data subject.
 - Environment: production, analytics, staging, external.
-- Độ chi tiết/đầu ra cần thiết.
-- Ngày hiệu lực và policy version.
+- Required output granularity.
+- Effective date and policy version.
 
-### 10.1. Pseudocode enforcement
+### 10.1. Enforcement pseudocode
 
 ~~~text
 function authorizeFieldUse(actor, asset, field, purpose, operation, context):
@@ -606,48 +606,48 @@ function authorizeFieldUse(actor, asset, field, purpose, operation, context):
     return rule.allowedRepresentation  // OMIT, REDACT, MASK, DERIVED, RAW
 ~~~
 
-Đây là giả mã **để diễn đạt quy tắc**, không phải thư viện thực tế. Các giá trị **purpose, actor, assignment** phải được xác minh từ nguồn đáng tin cậy, không chấp nhận request tự khai một chuỗi **ADMIN** hoặc **DELIVERY** rồi cấp quyền.
+This pseudocode **expresses rules**, not a production library. Values for **`purpose`, `actor`, `assignment`** must be verified from trusted sources—never accept a request self-declaring **`ADMIN`** or **`DELIVERY`** and grant access.
 
-### 10.2. Quyết định theo từng field
+### 10.2. Per-field decisions
 
-| Actor/đích | customer_email | shipping_address | product_group |
+| Actor/destination | customer_email | shipping_address | product_group |
 |---|---|---|---|
-| Order confirmation service được duyệt | Có điều kiện để gửi thông báo | Không cần nếu chỉ gửi xác nhận | Có thể cần mô tả đơn |
-| Đối tác giao đúng đơn | Chỉ khi là kênh liên hệ cần thiết | Được xem địa chỉ của đơn được giao | Không mặc định cần |
-| Bộ phận báo cáo | Không xuất bản rõ | Chỉ dùng vùng dẫn xuất nếu cần | Được tổng hợp |
-| Log diagnostics | Không cần bản rõ | Không cần bản rõ | Chỉ metadata kỹ thuật nếu cần |
-| Người dùng đang xem đơn của mình | Theo chức năng và xác thực | Theo chức năng và xác thực | Theo chức năng |
-| Tác nhân không được cấp quyền | Từ chối | Từ chối | Từ chối nếu ngoài scope |
+| Approved order confirmation service | Conditional to send notice | Unneeded if confirmation only | May need order description |
+| Partner delivering specific order | Only when needed contact channel | Allowed address of assigned order | Not needed by default |
+| Reporting unit | No plaintext export | Derived region only if needed | Aggregated |
+| Log diagnostics | No plaintext needed | No plaintext needed | Technical metadata only if needed |
+| User viewing own order | Per feature and auth | Per feature and auth | Per feature |
+| Unauthorized actor | Deny | Deny | Deny if out of scope |
 
-Một field có thể được phép cho một actor, nhưng **không phải mọi bản ghi**. Vì vậy field-level labeling phải phối hợp với **row-level/access scope**, không thay thế nó.
+A field may be permitted for an actor, yet **not for every record**. Thus field-level labeling must work alongside **row-level/access scope**, never replacing it.
 
-### 10.3. Không phân quyền chỉ dựa vào sensitivity
+### 10.3. Do not authorize based on sensitivity alone
 
-Ví dụ hai trường đều CONFIDENTIAL:
+For example, two fields are both CONFIDENTIAL:
 
-- **customer_email** phục vụ thông báo đơn.
-- **payment_reference** phục vụ đối chiếu thanh toán.
+- **`customer_email`** serves order notifications.
+- **`payment_reference`** serves payment reconciliation.
 
-Một service được phép đọc email **không mặc nhiên** được đọc payment_reference. **Loại dữ liệu + purpose + operation** mới xác định phạm vi phù hợp.
+A service allowed to read email is **not automatically** allowed to read `payment_reference`. **Data category + purpose + operation** define the appropriate scope.
 
-## 11. Masking, redaction và biểu diễn đầu ra
+## 11. Masking, redaction, and output representation
 
-### 11.1. Lựa chọn theo nhu cầu
+### 11.1. Choosing by need
 
-| Cách biểu diễn | Ví dụ kết quả | Khi nào phù hợp |
+| Representation | Output example | When appropriate |
 |---|---|---|
-| **OMIT** | Không có field trong response | Bên nhận hoàn toàn không cần |
-| **REDACT** | Giá trị được thay bằng dấu che | Cần báo rằng field tồn tại nhưng không được lộ nội dung |
-| **PARTIAL_MASK** | Một phần kênh liên hệ được che | Xác nhận thông tin mà không cần bản rõ |
-| **DERIVED** | delivery_zone thay địa chỉ | Báo cáo chỉ cần mức vùng |
-| **TOKEN_REFERENCE** | Mã tham chiếu tới kho dữ liệu hạn chế | Bên nhận không cần dữ liệu gốc |
-| **RAW_ALLOWED** | Bản rõ theo tác vụ | Chỉ khi đã xác định nhu cầu và quyền phù hợp |
+| **OMIT** | Field absent from response | Recipient has no need whatsoever |
+| **REDACT** | Value replaced with placeholder mask | Need to indicate field exists without revealing content |
+| **PARTIAL_MASK** | Part of contact channel masked | Confirm info without needing plaintext |
+| **DERIVED** | delivery_zone instead of address | Reporting needs only regional granularity |
+| **TOKEN_REFERENCE** | Reference ID to restricted store | Recipient does not need original data |
+| **RAW_ALLOWED** | Plaintext per task | Only when need and proper permissions are established |
 
-**Ưu tiên OMIT khi dữ liệu không cần.** Masking một field rồi đưa qua nhiều hệ thống vẫn có thể tạo bản sao và phụ thuộc không cần thiết.
+**Prefer OMIT when data is unneeded.** Masking a field and passing it across many systems still creates unnecessary copies and dependencies.
 
-### 11.2. Mẫu phản hồi khác nhau
+### 11.2. Different response patterns
 
-Bản ghi nguồn giả:
+Synthetic source record:
 
 ~~~json
 {
@@ -658,7 +658,7 @@ Bản ghi nguồn giả:
 }
 ~~~
 
-Phản hồi cho báo cáo:
+Response for reporting:
 
 ~~~json
 {
@@ -667,7 +667,7 @@ Phản hồi cho báo cáo:
 }
 ~~~
 
-Phản hồi cho đối tác giao có quyền:
+Response for authorized delivery partner:
 
 ~~~json
 {
@@ -676,23 +676,23 @@ Phản hồi cho đối tác giao có quyền:
 }
 ~~~
 
-Ví dụ chỉ minh họa schema và giá trị giả, không chứng minh các recipient thực tế đã được phê duyệt. Đối tác chỉ được nhận **đơn được phân công**, trong thời gian thực hiện nhiệm vụ và theo hợp đồng/chính sách áp dụng.
+Examples illustrate schemas and mock values only, not proof that real recipients are approved. Partners may receive only **assigned orders**, during task execution, under applicable contracts/policies.
 
-### 11.3. Masking không tự làm dữ liệu vô danh
+### 11.3. Masking does not automatically anonymize data
 
-- Email che một phần có thể vẫn đủ để suy ra người khi kết hợp thông tin khác.
-- Mã token có thể liên kết với bảng ánh xạ.
-- Hashing dữ liệu dễ đoán có thể bị đối chiếu.
-- Aggregation nhóm nhỏ có thể tái nhận diện.
-- Mã hóa cho phép người có khóa đọc bản rõ.
+- Partially masked emails can still deduce individuals when combined with other info.
+- Tokens can link back to mapping tables.
+- Hashing predictable data can be matched.
+- Small-group aggregation can re-identify.
+- Encryption lets key holders read plaintext.
 
-Mức phân loại của bản dẫn xuất phải được **đánh giá lại**, không tự động chuyển thành PUBLIC chỉ vì áp một phép biến đổi.
+Classification of derived copies must be **re-evaluated**, never auto-switched to PUBLIC just because a transformation was applied.
 
-## 12. Field label trong event, queue và pipeline ETL
+## 12. Field labels in events, queues, and ETL pipelines
 
-Event bus và data pipeline thường làm dữ liệu bị nhân ra ngoài ý định ban đầu.
+Event buses and data pipelines frequently multiply data beyond initial intent.
 
-### 12.1. Event không nên chứa cả entity
+### 12.1. Events should not carry entire entities
 
 Anti-pattern:
 
@@ -708,9 +708,9 @@ Anti-pattern:
 }
 ~~~
 
-Nếu consumer chỉ cần biết **order_id** và **order_status**, payload chứa toàn bộ customer object là quá mức, dù event đã được mã hóa trên đường truyền.
+If consumers only need **`order_id`** and **`order_status`**, a payload carrying the whole customer object is excessive, even if encrypted in transit.
 
-Bản tối thiểu hơn:
+More minimal version:
 
 ~~~json
 {
@@ -721,11 +721,11 @@ Bản tối thiểu hơn:
 }
 ~~~
 
-Consumer cần thông tin giao sẽ dùng một contract riêng và được xác thực theo nhiệm vụ, thay vì tất cả consumer nhận sẵn thông tin người mua.
+Consumers needing delivery info use a separate contract authorized by duty, rather than broadcasting buyer info to every consumer.
 
-### 12.2. Nhãn phải theo dữ liệu qua pipeline
+### 12.2. Labels must follow data through pipelines
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
@@ -739,82 +739,82 @@ flowchart LR
     DB --> BK[("Backup: source-level controls")]
 ~~~
 
-Những câu hỏi cần kiểm tra:
+Questions to verify:
 
-1. Field nguồn có ID nào và nhãn gì?
-2. Pipeline có **copy raw**, **rename**, **join**, **hash**, **aggregate** hay **delete** field?
-3. Field đầu ra được phân loại theo rủi ro thực tế chưa?
-4. Data owner nào duyệt việc chia sẻ tới đích?
-5. Bên nhận có được phép dùng dữ liệu cho purpose mới không?
-6. Khi nguồn phải xóa/hạn chế, những tập dẫn xuất nào cần tra soát?
+1. Which IDs and labels do source fields have?
+2. Does the pipeline **raw-copy**, **rename**, **join**, **hash**, **aggregate**, or **delete** fields?
+3. Are output fields classified by real risk?
+4. Which data owner approved sharing to the destination?
+5. Is the recipient allowed to use the data for a new purpose?
+6. When the source must delete/restrict, which derived sets must be traced?
 
-### 12.3. Quy tắc lan truyền nhãn không đơn giản là sao chép
+### 12.3. Label propagation rules are not simple copying
 
-| Biến đổi | Hướng xử lý nhãn |
+| Transformation | Label handling direction |
 |---|---|
-| Đổi tên field | Giữ ý nghĩa/lineage và ánh xạ nhãn cũ tới field mới |
-| Copy raw sang dataset khác | Bảo vệ tương xứng nguồn, kiểm tra purpose và recipient |
-| JOIN với bảng khác | Đánh giá kết quả kết hợp, khả năng nhận diện tăng |
-| Masking một phần | Không tự hạ mức; đánh giá dữ liệu còn lộ |
-| Tổng hợp theo nhóm | Đánh giá nhóm nhỏ, liên kết ngoài và mục đích báo cáo |
-| Hash/tokenization | Xem khóa ánh xạ, khả năng đối chiếu và rủi ro còn lại |
-| Loại hoàn toàn field | Xem có dữ liệu suy ra tương đương trong output không |
-| Sinh embedding/AI feature | Kiểm tra suy luận/tái nhận diện và mục đích xử lý mới |
+| Rename field | Keep meaning/lineage and map old label to new field |
+| Raw copy to another dataset | Protect commensurately with source; verify purpose and recipient |
+| JOIN with another table | Assess combined output; identifiability may rise |
+| Partial masking | Do not auto-downgrade; assess still-exposed data |
+| Group aggregation | Assess small groups, external linkage, and reporting purpose |
+| Hash/tokenization | Inspect mapping keys, matchability, and residual risks |
+| Completely drop field | Check whether equivalent inferable data remains in output |
+| Generate embeddings/AI features | Check inference/re-identification and new processing purpose |
 
-**Tính toàn vẹn lineage** là điều kiện quan trọng để kiểm chứng quy tắc retention và xóa ở các bản sao/dữ liệu dẫn xuất.
+**Lineage integrity** is vital for verifying retention and deletion rules across copies/derived data.
 
-## 13. Gắn nhãn trong log, trace và telemetry
+## 13. Labeling in logs, traces, and telemetry
 
-Log thường dùng key/value tương tự field nhưng **không nhất thiết tuân thủ schema nghiệp vụ**. Giá trị nhạy cảm có thể bị đưa vào:
+Logs use key/value structures similar to fields yet **do not necessarily follow business schemas**. Sensitive values can slip into:
 
-- Request/response body trong middleware.
-- Query parameter và URL.
-- Exception message hoặc stack trace kèm payload.
-- Header chứa token/cookie.
-- Log của thư viện phụ thuộc.
-- Trace attribute, baggage, event log.
-- Build/test log hoặc thông báo lỗi.
-- Dead-letter queue và payload retry.
+- Request/response bodies in middleware.
+- Query parameters and URLs.
+- Exception messages or stack traces with payloads.
+- Headers containing tokens/cookies.
+- Logs from third-party libraries.
+- Trace attributes, baggage, event logs.
+- Build/test logs or error messages.
+- Dead-letter queues and retry payloads.
 
-### 13.1. Thiết kế log schema
+### 13.1. Designing log schemas
 
-Thay vì serialize toàn bộ request, định nghĩa **log field allowlist**:
+Instead of serializing entire requests, define a **log field allowlist**:
 
-| Log field | Mục đích | Yêu cầu |
+| Log field | Purpose | Requirement |
 |---|---|---|
-| trace_id | Đối chiếu luồng yêu cầu | Tránh biến thành định danh cá nhân lưu quá hạn |
-| route_template | Tìm endpoint lỗi | Dùng route chuẩn hóa, không lưu path chứa địa chỉ/ID tùy tiện |
-| response_status | Phân tích lỗi | Không chứa payload |
-| error_code | Phân nhóm sự cố | Không nhúng dữ liệu khách |
-| operation_duration | Hiệu năng | Độ chi tiết phù hợp |
-| safe_actor_reference | Audit khi cần | Quyền xem và retention riêng |
-| raw_request_body | Thường không cần | Không ghi mặc định |
-| authentication_token | Không cần | Cấm ghi bản rõ |
+| trace_id | Correlate request flow | Avoid becoming a long-retained personal identifier |
+| route_template | Locate failing endpoint | Use normalized routes; never store paths with arbitrary addresses/IDs |
+| response_status | Analyze errors | Contains no payloads |
+| error_code | Group incidents | Embeds no customer data |
+| operation_duration | Performance | Appropriate granularity |
+| safe_actor_reference | Audit when needed | Separate view permissions and retention |
+| raw_request_body | Usually unneeded | Do not log by default |
+| authentication_token | Unneeded | Plaintext logging forbidden |
 
-Một field được gắn nhãn **AUTHENTICATION_SECRET** phải kích hoạt quy tắc **không log** hoặc ngăn dữ liệu truyền vào logger. Nếu logger nhận một chuỗi đã được ghép sẵn, việc quét key name có thể không nhận ra secret; cần kiểm thử đường lỗi và thư viện.
+A field labeled **`AUTHENTICATION_SECRET`** must trigger a **do-not-log** rule or block passing into loggers. If a logger receives pre-formatted strings, key-name scanning may miss secrets; test error paths and libraries.
 
-### 13.2. Phân loại log theo nội dung
+### 13.2. Classifying logs by content
 
-Một index có metadata kỹ thuật có thể ít nhạy cảm hơn dữ liệu khách, nhưng nếu chứa PII hoặc token thì phải xử lý theo **nội dung thực tế**. Không coi “log kỹ thuật” là miễn trừ phân loại hoặc retention.
+An index with technical metadata may be less sensitive than customer data, yet if it holds PII or tokens, handle it by **actual content**. Do not treat "technical logs" as exempt from classification or retention.
 
-## 14. Field label, retention và xóa dữ liệu
+## 14. Field labels, retention, and data deletion
 
-Retention không chỉ gắn cho bảng; có thể có nhiều **mục đích và quy tắc lưu giữ** trong cùng một hệ thống.
+Retention does not attach solely to tables; multiple **purposes and retention rules** can coexist in one system.
 
-### 14.1. Một bảng có nhiều vòng đời
+### 14.1. One table with multiple lifecycles
 
-Ví dụ:
+Examples:
 
-- **one_time_code**: cần rất ngắn cho bước xác minh.
-- **shipping_address**: cần giao hàng và có thể còn nghĩa vụ liên quan tới giao dịch.
-- **order_status**: có thể cần để đối chiếu hoặc báo cáo.
-- **derived_zone_aggregate**: có thể có thời hạn riêng sau khi tổng hợp.
+- **`one_time_code`**: needed very briefly for verification.
+- **`shipping_address`**: needed for delivery and potentially transaction-related obligations.
+- **`order_status`**: may be needed for reconciliation or reporting.
+- **`derived_zone_aggregate`**: may have its own duration post-aggregation.
 
-Không thể suy ra mọi field có cùng hạn lưu vì cùng một row. Tuy nhiên, triển khai xóa theo field có thể phức tạp; thiết kế dữ liệu cần cân nhắc **tách bảng, tách dịch vụ, nullification, retention tier hoặc mô hình khác** tùy yêu cầu và khả năng công nghệ.
+You cannot assume all fields share the same expiration just because they share a row. However, per-field deletion can be complex; data design must weigh **splitting tables, splitting services, nullification, retention tiers, or other patterns** depending on needs and technology.
 
-### 14.2. Nhãn retention cần trỏ tới chính sách thực thi
+### 14.2. Retention labels must point to enforced policies
 
-Ví dụ:
+Example:
 
 ~~~yaml
 field_id: auth.temporary_code
@@ -826,42 +826,42 @@ deletion_action: INVALIDATE_AND_REMOVE_WHEN_NO_LONGER_NEEDED
 review_state: APPROVED
 ~~~
 
-Không tự đặt một số giây/ngày cụ thể khi chưa có yêu cầu nghiệp vụ và chính sách. Nhãn **RET_EPHEMERAL_CODE** chỉ có giá trị nếu hệ thống thực thi hết hiệu lực, dọn dữ liệu và có kiểm tra kết quả.
+Do not pick specific seconds/days arbitrarily without business requirements and policy. The **`RET_EPHEMERAL_CODE`** label only has value if the system enforces expiration, purges data, and verifies outcomes.
 
-### 14.3. Các bản sao cần được đưa vào vòng đời
+### 14.3. Copies must be brought into the lifecycle
 
-Một field có thể hiện diện ở:
+A field can appear in:
 
-- Primary database và bản replica.
-- Cache, queue, DLQ và event archive.
-- Log, APM và trace store.
-- Object storage, export CSV, BI, ETL.
-- Notebook, test fixture, staging.
-- Backup, snapshot, archive.
-- Nhà cung cấp hoặc đối tác đã nhận.
-- Prompt, embedding, dataset AI khi có xử lý phù hợp.
+- Primary databases and replicas.
+- Caches, queues, DLQs, and event archives.
+- Logs, APM, and trace stores.
+- Object storage, CSV exports, BI, ETL.
+- Notebooks, test fixtures, staging.
+- Backups, snapshots, archives.
+- Vendors or partners that received it.
+- Prompts, embeddings, AI datasets where processed.
 
-Khi cần xóa hoặc hạn chế theo mục đích, phải xem cả **lineage và những nơi thực sự còn dữ liệu**, không kết luận xóa một cột ở database nguồn là đã xóa mọi bản sao.
+When deleting or restricting by purpose, check **lineage and where data actually remains**—never conclude deleting a column in the primary DB deleted every copy.
 
-### 14.4. Backup và restore
+### 14.4. Backups and restores
 
-Backup thường bảo vệ theo **dataset/hệ thống nguồn** chứ không thể dựa vào một nhãn cấp field để xóa tức thì từng giá trị trong mọi snapshot. Cần:
+Backups usually protect by **source dataset/system**, so a field-level label cannot instantly purge single values inside every snapshot. Needed:
 
-1. Chính sách giữ backup và giới hạn quyền truy cập/restore.
-2. Mã hóa và kiểm soát khóa phù hợp.
-3. Danh sách nguồn và phiên bản backup.
-4. Quy trình áp lại quyết định xóa/hạn chế khi restore.
-5. Bằng chứng kiểm chứng các trường không được tái sử dụng ngoài căn cứ còn hiệu lực.
+1. Backup retention policies and restricted access/restore rights.
+2. Appropriate encryption and key controls.
+3. Inventory of backup sources and versions.
+4. Workflow to re-apply deletion/restriction decisions on restore.
+5. Verification evidence that fields are not reused outside valid bases.
 
-Không hứa xóa tức thì mọi byte của mọi bản backup nếu kiến trúc chưa hỗ trợ và chưa được xác minh.
+Do not promise instant deletion of every byte across all backups if architecture does not support and verify it.
 
-## 15. Trường mới, schema evolution và kiểm soát mặc định
+## 15. New fields, schema evolution, and safe defaults
 
-Một trong các lỗi nguy hiểm nhất là **field mới xuất hiện nhưng policy chưa biết nó tồn tại**.
+One of the most dangerous bugs is **a new field appearing while policy does not yet know it exists**.
 
-### 15.1. Ví dụ thay đổi API
+### 15.1. API change example
 
-Phiên bản v1:
+Version v1:
 
 ~~~json
 {
@@ -870,7 +870,7 @@ Phiên bản v1:
 }
 ~~~
 
-Phiên bản v2:
+Version v2:
 
 ~~~json
 {
@@ -880,28 +880,28 @@ Phiên bản v2:
 }
 ~~~
 
-Nếu event consumer, serializer hoặc logger **tự động chấp nhận mọi field**, recipient_phone có thể bị chuyển sang hệ thống chưa được phê duyệt. Do vậy, khi schema thêm field:
+If event consumers, serializers, or loggers **automatically accept every field**, `recipient_phone` can leak to unapproved systems. Therefore, when schemas add fields:
 
-- Tạo field ID và nhãn dự kiến.
-- Xác định mục đích/necessity và consumer nào cần.
-- Review classification/recipient và policy.
-- Cập nhật contract và migration.
-- Kiểm tra log, export, event và dữ liệu dẫn xuất.
-- **Không tự xuất field mới** chỉ vì backward compatible về schema.
+- Create field ID and expected label.
+- Define purpose/necessity and which consumers need it.
+- Review classification/recipients and policy.
+- Update contracts and migrations.
+- Check logs, exports, events, and derived data.
+- **Do not auto-export new fields** just because schemas are backward compatible.
 
-### 15.2. Fail-safe cho nhãn thiếu
+### 15.2. Fail-safe for missing labels
 
-Một quy tắc khả thi:
+A workable rule set:
 
-- **Không rõ field/category:** đánh dấu NEEDS_REVIEW.
-- **Không có purpose rule được duyệt:** không cho export/sử dụng mới.
-- **Nhãn xung đột:** áp giới hạn tạm thời, chuyển owner review.
-- **Không có lineage ở pipeline quan trọng:** không khẳng định dữ liệu đã được giảm nhạy cảm.
-- **Không có retention mapping:** chuyển review để quyết định nơi lưu và hành động phù hợp.
+- **Unknown field/category:** mark `NEEDS_REVIEW`.
+- **No approved purpose rule:** block new export/usage.
+- **Conflicting labels:** apply interim restrictions, route to owner review.
+- **Missing lineage in critical pipelines:** do not claim data has reduced sensitivity.
+- **Missing retention mapping:** route to review to decide storage and actions.
 
-Cách default thực tế cần cân bằng an toàn và tính sẵn sàng dịch vụ, nhưng **không được mặc định PUBLIC** chỉ vì thiếu metadata.
+Practical defaults must balance safety and service availability, yet **never default to PUBLIC** just because metadata is missing.
 
-### 15.3. Contract test cho schema evolution
+### 15.3. Contract tests for schema evolution
 
 ~~~text
 GIVEN event_schema_v2 adds recipient_phone
@@ -911,11 +911,11 @@ AND   each consumer must have an approved necessity decision
 AND   no unapproved consumer receives the new field
 ~~~
 
-Không chỉ kiểm tra field có nằm trong schema; phải kiểm tra **field có đúng người nhận và mục đích**.
+Do not just check whether a field sits in the schema; verify **the field matches the right recipients and purpose**.
 
-## 16. Kiểm thử chính sách field label
+## 16. Testing field-label policies
 
-### 16.1. Kiểm thử API theo purpose
+### 16.1. Purpose-based API testing
 
 ~~~text
 GIVEN purpose = OPERATIONS_REPORTING
@@ -925,7 +925,7 @@ THEN  result excludes customer_email and raw_shipping_address
 AND   only approved aggregates are returned
 ~~~
 
-### 16.2. Kiểm thử truy cập theo bản ghi
+### 16.2. Record-scoped access testing
 
 ~~~text
 GIVEN purpose = PHYSICAL_DELIVERY
@@ -935,9 +935,9 @@ THEN  access is denied
 AND   a safe audit event is recorded
 ~~~
 
-**Nhãn field không thay thế record-level authorization**: địa chỉ được phép cho giao hàng nhưng chỉ với đơn thuộc phạm vi bên nhận.
+**Field labels do not replace record-level authorization**: address is permitted for delivery, yet only for orders within the recipient's scope.
 
-### 16.3. Kiểm thử masking và đường vòng
+### 16.3. Masking and bypass testing
 
 ~~~text
 GIVEN user_role = GENERAL_SUPPORT
@@ -949,9 +949,9 @@ WHEN  authorization is evaluated
 THEN  the underlying restricted fields remain protected
 ~~~
 
-Kiểm thử cả SQL, BI và file export nếu các đường này tồn tại. Không chấp nhận kết quả **UI đã che** như bằng chứng toàn bộ hệ thống an toàn.
+Test SQL, BI, and file exports too if those paths exist. Never accept **UI masking** as proof the whole system is safe.
 
-### 16.4. Kiểm thử log và dữ liệu thử
+### 16.4. Log and test-data verification
 
 ~~~text
 GIVEN a test request contains controlled fake PII and secret markers
@@ -963,9 +963,9 @@ WHEN  test data provenance is checked
 THEN  no unapproved production personal-data values are included
 ~~~
 
-Dùng marker giả trong môi trường kiểm soát. Không đưa token hoặc dữ liệu khách production thật vào bài test.
+Use synthetic markers in controlled environments. Never put production tokens or real customer data into tests.
 
-### 16.5. Kiểm thử thay đổi purpose hoặc retention
+### 16.5. Testing purpose or retention changes
 
 ~~~text
 GIVEN a field is needed for ORDER_NOTIFICATION
@@ -979,7 +979,7 @@ THEN  cleanup follows the effective policy
 AND   copy/restore handling is checked against the deletion decision
 ~~~
 
-### 16.6. Kiểm thử nhãn chưa được duyệt
+### 16.6. Testing unapproved labels
 
 ~~~text
 GIVEN new field risk_indicator has review_state = INFERRED
@@ -988,95 +988,95 @@ THEN  policy denies export or requires the approved review path
 AND   the exception is traceable
 ~~~
 
-Những ví dụ là yêu cầu kiểm thử, **không có nghĩa hệ thống thực đã triển khai** nếu chưa có kết quả chạy và evidence tương ứng.
+Examples are test requirements, **not proof a real system already implements them** without run results and evidence.
 
-## 17. Ví dụ xuyên suốt: gắn nhãn trong Order Service
+## 17. End-to-end example: labeling in Order Service
 
-Giả sử ứng dụng có các hệ thống:
+Suppose an application has these components:
 
-- Checkout API thu thông tin đơn.
-- Order Service lưu và xử lý.
-- Payment Adapter đối chiếu giao dịch.
-- Delivery Integration gửi địa điểm giao tới đối tác.
-- Analytics tổng hợp doanh thu và số đơn theo vùng.
-- Logging/Monitoring ghi sự kiện kỹ thuật.
-- Backup và Test Environment có các yêu cầu riêng.
+- Checkout API collects order info.
+- Order Service stores and processes it.
+- Payment Adapter reconciles transactions.
+- Delivery Integration sends delivery location to partner.
+- Analytics aggregates revenue and order counts by region.
+- Logging/Monitoring records technical events.
+- Backup and Test Environment have separate requirements.
 
-### 17.1. Ma trận field, mục đích và người nhận
+### 17.1. Field, purpose, and recipient matrix
 
-| Field | Category | Sensitivity dự kiến | Purpose cần | Người nhận/biểu diễn |
+| Field | Category | Expected sensitivity | Needed purpose | Recipient/representation |
 |---|---|---|---|---|
-| order_id | ORDER_REFERENCE | INTERNAL, tùy bối cảnh | ORDER_FULFILLMENT | Chỉ đơn trong scope |
-| customer_email | PERSONAL_CONTACT | CONFIDENTIAL | ORDER_NOTIFICATION | Dịch vụ thông báo, kênh cần thiết |
-| shipping_address | PERSONAL_LOCATION | CONFIDENTIAL hoặc cao hơn | PHYSICAL_DELIVERY | Đối tác được giao, bản rõ khi cần |
-| product_group | BUSINESS_OPERATIONAL | INTERNAL | REPORTING | Có thể tổng hợp |
-| payment_reference | FINANCIAL_TRANSACTION | Theo tác động | PAYMENT_CONFIRMATION | Payment workload được duyệt |
-| support_note | FREE_TEXT | NEEDS_REVIEW | SUPPORT_CASE | Chỉ người xử lý ticket |
-| device_token | AUTHENTICATION_SECRET nếu là credential | HIGHLY_SENSITIVE theo rủi ro | AUTHENTICATION | Không vào report hoặc log |
-| delivery_zone | DERIVED_LOCATION | Theo khả năng liên kết | OPERATIONS_REPORT | Có thể tổng hợp sau review |
+| order_id | ORDER_REFERENCE | INTERNAL, contextual | ORDER_FULFILLMENT | In-scope orders only |
+| customer_email | PERSONAL_CONTACT | CONFIDENTIAL | ORDER_NOTIFICATION | Notification service, needed channel |
+| shipping_address | PERSONAL_LOCATION | CONFIDENTIAL or higher | PHYSICAL_DELIVERY | Assigned partner, plaintext when needed |
+| product_group | BUSINESS_OPERATIONAL | INTERNAL | REPORTING | Can be aggregated |
+| payment_reference | FINANCIAL_TRANSACTION | By impact | PAYMENT_CONFIRMATION | Approved payment workload |
+| support_note | FREE_TEXT | NEEDS_REVIEW | SUPPORT_CASE | Ticket handlers only |
+| device_token | AUTHENTICATION_SECRET if credential | HIGHLY_SENSITIVE by risk | AUTHENTICATION | Never in reports or logs |
+| delivery_zone | DERIVED_LOCATION | By linkability | OPERATIONS_REPORT | Can be aggregated after review |
 
-Bảng là **tình huống giả định**, không phải một bảng mức nhạy cảm bắt buộc. Đặc biệt **device_token** cần phân loại theo chức năng thực sự: không phải mọi token cùng quyền hoặc rủi ro.
+The table is a **hypothetical scenario**, not a mandatory sensitivity schedule. In particular, **`device_token`** must be classified by actual function: not all tokens share equal privileges or risk.
 
-### 17.2. Luồng không nên xảy ra
+### 17.2. Flow to avoid
 
-Một lập trình viên dùng object **OrderEntity** để:
+A developer uses one **`OrderEntity`** object to:
 
-1. Lưu database.
-2. Trả response API.
-3. Phát event OrderCreated.
-4. Ghi request/response vào log.
-5. Tạo báo cáo.
+1. Save to database.
+2. Return API response.
+3. Publish `OrderCreated` event.
+4. Log request/response.
+5. Generate reports.
 
-Điều này dẫn tới nhiều đích nhận các field **không cần**. Field labels không cứu được kiến trúc nếu mỗi đường đều serializes mọi thuộc tính.
+This sends **unneeded** fields to many targets. Field labels cannot rescue an architecture if every path serializes all attributes.
 
-### 17.3. Thiết kế cải thiện
+### 17.3. Improved design
 
-- **Order persistence:** lưu những field có mục đích cụ thể và hạn giữ xác định.
-- **Order summary:** DTO chỉ có mã đơn, trạng thái và trường cần hiển thị.
-- **Delivery view:** DTO tách riêng, quyền theo đơn được giao và field allowlist.
-- **Event:** schema tối thiểu cho từng consumer.
-- **Analytics:** pipeline dẫn xuất vùng/tổng hợp trong ranh giới có quyền; không cấp BI quyền đọc bản rõ không cần.
-- **Log:** schema kỹ thuật được phép, redaction, TTL và quyền.
-- **Test:** synthetic data, không dùng snapshot production mặc định.
-- **Backup:** bảo vệ tương xứng nguồn, kiểm soát restore và các quyết định xóa.
+- **Order persistence:** store fields with specific purposes and defined retention limits.
+- **Order summary:** DTO with only order ID, status, and display-needed fields.
+- **Delivery view:** separate DTO, per-assigned-order authorization, and field allowlist.
+- **Events:** minimal schema per consumer.
+- **Analytics:** pipeline deriving zones/aggregates within authorized boundaries; do not grant BI unnecessary plaintext read access.
+- **Logs:** allowed technical schema, redaction, TTL, and access controls.
+- **Tests:** synthetic data, never production snapshots by default.
+- **Backups:** source-commensurate protection, controlled restores, and deletion tracking.
 
-### 17.4. Câu hỏi review thiết kế
+### 17.4. Design review questions
 
-1. Có field nào thiếu data category hoặc sensitivity?
-2. Có field nào được thu nhưng không có purpose hiện hành?
-3. Có trường nào không cần cho một consumer vẫn nằm trong payload?
-4. Có cách nào khiến BI/SQL đọc được trường ngoài quyền?
-5. Có field nào ghi ở log hoặc đưa sang test?
-6. Nhãn của trường dẫn xuất có được đánh giá?
-7. Retention có áp theo loại dữ liệu và mục đích thực tế?
-8. Nếu thêm field mới, quy trình release có chặn export ngoài review?
-9. Khi một chủ thể yêu cầu xử lý dữ liệu theo chính sách, có truy được lineage và nơi lưu?
-10. Có bằng chứng kiểm thử **mỗi quy tắc quan trọng** chưa?
+1. Is any field missing data category or sensitivity?
+2. Is any field collected without an active purpose?
+3. Does any payload include fields unneeded by a consumer?
+4. Can BI/SQL read fields out of authorization scope?
+5. Is any sensitive field logged or sent to testing?
+6. Are derived-field labels evaluated?
+7. Is retention applied per actual data type and purpose?
+8. If a new field is added, does release gating block unreviewed exports?
+9. When a subject requests policy-based data handling, can lineage and storage locations be traced?
+10. Is there test evidence for **every critical rule**?
 
-## 18. Lỗi phổ biến khi gắn nhãn trên field
+## 18. Common mistakes in field-level labeling
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ gắn nhãn bảng | Không biết field nào cần che hoặc loại khỏi từng mục đích | Gắn nhãn cấp field bên cạnh bảo vệ dataset |
-| Chỉ phân loại theo tên cột | Bỏ sót nội dung tự do, token hoặc định danh gián tiếp | Kết hợp schema, dữ liệu mẫu, owner và ngữ cảnh |
-| Dùng cờ **is_sensitive** cho mọi thứ | Không mô tả category, purpose, recipient và retention | Taxonomy đa chiều, rule theo tác vụ |
-| Gắn PUBLIC cho field không có nhãn | Có thể xuất dữ liệu mới chưa được review | Mặc định an toàn, trạng thái NEEDS_REVIEW |
-| Gán necessity giống nhau ở mọi purpose | Báo cáo nhận địa chỉ/email dù không cần | Rule theo purpose, operation, recipient |
-| Copy nhãn nguồn sang kết quả mà không review | Bỏ sót thay đổi rủi ro khi JOIN hoặc tổng hợp | Đánh giá derived dataset và lineage |
-| Hạ nhãn khi dữ liệu được mã hóa | Bản rõ vẫn có thể được giải mã | Classification theo nội dung và bối cảnh |
-| Masking UI nhưng API trả raw | Bỏ qua kiểm soát qua SQL/export/BI | Enforcement tại server và tầng dữ liệu |
-| Metadata không nối policy | Nhãn đẹp nhưng không bảo vệ | Kiểm thử quyết định từ catalog/policy engine |
-| Tin annotation mà không kiểm tra serializer | Trường nhạy cảm có thể xuất qua đường khác | Contract tests, kiểm soát schema và raw query |
-| Không gắn nhãn JSON nested/array | Bỏ sót trường bên trong object | Dùng schema path, inheritance và review |
-| Không xem trường FREE_TEXT | PII hoặc secret có thể xuất hiện bất ngờ | DLP phù hợp, hạn chế thu và redaction |
-| Không quản lý thay đổi nhãn | Có thể hạ mức trái phép | Phê duyệt, version, audit và trigger |
-| Không kiểm kê log/queue/test | Dữ liệu nhạy cảm vẫn được nhân ra ngoài | Data map vòng đời và chính sách theo đích |
-| Cho rằng nhãn retention tự xóa | Dữ liệu quá hạn vẫn tồn tại | Job, cảnh báo lỗi, bằng chứng và restore policy |
-| Ghi giá trị khách vào metadata | Tạo một bản sao dữ liệu mới | Ghi asset ID và policy reference, không ghi bản rõ |
+| Labeling only tables | Unknown which fields to mask or drop per purpose | Label at field level alongside dataset protection |
+| Classifying solely by column name | Misses free text, tokens, or indirect IDs | Combine schema, sample data, owners, and context |
+| Using a single **`is_sensitive`** flag | Fails to express category, purpose, recipient, retention | Multi-axis taxonomy, task-based rules |
+| Assigning PUBLIC to unlabeled fields | May export unreviewed new data | Safe defaults, `NEEDS_REVIEW` state |
+| Identical necessity across all purposes | Reports receive addresses/emails needlessly | Rules by purpose, operation, recipient |
+| Copying source labels to outputs unreviewed | Misses risk shifts on JOIN or aggregation | Assess derived datasets and lineage |
+| Downgrading when encrypted | Plaintext can still be decrypted | Classify by content and context |
+| UI masking while API returns raw | Bypassed via SQL/export/BI | Enforce at server and data layers |
+| Metadata disconnected from policies | Neat labels that do not protect | Test decisions from catalog/policy engine |
+| Trusting annotations without checking serializers | Sensitive fields leak via other paths | Contract tests, schema and raw-query controls |
+| Not labeling nested JSON/arrays | Nested fields missed | Use schema paths, inheritance, and review |
+| Ignoring `FREE_TEXT` fields | PII or secrets appear unexpectedly | Suitable DLP, input limits, and redaction |
+| Uncontrolled label edits | Unauthorized downgrades possible | Approvals, versioning, audits, and triggers |
+| Ignoring logs/queues/tests | Sensitive data still multiplies outward | Lifecycle data maps and per-destination policies |
+| Assuming retention labels self-delete | Expired data persists | Jobs, failure alerts, evidence, and restore policy |
+| Writing customer values into metadata | Creates a new data copy | Record asset IDs and policy refs, never plaintext |
 
-## 19. Bài tập thực hành: gắn nhãn và kiểm soát field
+## 19. Practical exercise: labeling and controlling fields
 
-Một dịch vụ đặt hàng có schema:
+An order service has this schema:
 
 ~~~text
 orders(
@@ -1092,46 +1092,46 @@ orders(
 )
 ~~~
 
-Có bốn consumer:
+Four consumers exist:
 
-- **Delivery Partner:** giao đơn được phân công.
-- **Reporting Service:** báo cáo số đơn theo sản phẩm/kỳ.
-- **Support Agent:** xử lý ticket thuộc phạm vi được giao.
-- **Logging Service:** nhận sự kiện chẩn đoán.
+- **Delivery Partner:** delivers assigned orders.
+- **Reporting Service:** reports order counts by product/period.
+- **Support Agent:** handles tickets within assigned scope.
+- **Logging Service:** receives diagnostic events.
 
-Nhóm phát triển định gửi **toàn bộ OrderEntity** vào mọi response/event để giảm công viết DTO.
+The dev team plans to send the **entire `OrderEntity`** in every response/event to reduce DTO boilerplate.
 
-### 19.1. Yêu cầu
+### 19.1. Tasks
 
-1. Tạo field inventory và nhãn **data_category, sensitivity, owner, purpose, necessity** cho ít nhất tám trường.
-2. Xác định trường nào mỗi consumer cần theo từng tác vụ; ghi **REQUIRED / CONDITIONAL / NOT_NECESSARY**.
-3. Thiết kế nhãn/kiểm soát cho **support_note**, vì đây là trường nội dung tự do.
-4. Mô tả hai trường hợp mức bảo vệ cần phụ thuộc **record scope** hoặc **nội dung giá trị**.
-5. Viết metadata YAML cho **shipping_address** hoặc **customer_email**.
-6. Tạo hai DTO đầu ra hoặc event contract khác nhau.
-7. Nêu cách ngăn **direct SQL và export** vượt qua masking ở API.
-8. Thiết kế ba test: purpose-based projection, đối tác đọc sai đơn và log chứa dữ liệu nhạy cảm.
-9. Mô tả cách đánh giá lại nhãn khi thêm field **device_location_history**.
-10. Nêu nơi nào có bản sao cần xem khi xóa dữ liệu theo chính sách.
+1. Build a field inventory and label **`data_category`, `sensitivity`, `owner`, `purpose`, `necessity`** for at least eight fields.
+2. Identify which fields each consumer needs per task; mark **`REQUIRED` / `CONDITIONAL` / `NOT_NECESSARY`**.
+3. Design labels/controls for **`support_note`**, since it is free text.
+4. Describe two scenarios where protection level depends on **record scope** or **value content**.
+5. Write YAML metadata for **`shipping_address`** or **`customer_email`**.
+6. Create two distinct output DTOs or event contracts.
+7. Explain how to prevent **direct SQL and exports** from bypassing API masking.
+8. Design three tests: purpose-based projection, partner reading wrong order, and logs containing sensitive data.
+9. Describe how to re-evaluate labels when adding **`device_location_history`**.
+10. List where copies must be checked during policy-driven deletion.
 
-### 19.2. Hướng giải tham khảo
+### 19.2. Reference solution guide
 
-| Consumer | Field có thể cần | Field không nên chuyển theo nhiệm vụ đã nêu |
+| Consumer | Fields likely needed | Fields not to transfer for stated task |
 |---|---|---|
-| Delivery Partner | order_id, shipping_address, kênh liên hệ có điều kiện | payment_reference, support_note, lịch sử đơn |
-| Reporting Service | product_group, kỳ, order_count hoặc các trường tổng hợp cần thiết | customer_email, customer_phone, shipping_address raw |
-| Support Agent | order_id, status, phần thông tin liên quan ticket và quyền | Dữ liệu giao dịch/nhạy cảm không liên quan |
-| Logging Service | route, mã lỗi, thời điểm, trace ID phù hợp | Email, điện thoại, địa chỉ, raw body, token |
+| Delivery Partner | order_id, shipping_address, conditional contact channel | payment_reference, support_note, order history |
+| Reporting Service | product_group, period, order_count, or needed aggregates | customer_email, customer_phone, raw shipping_address |
+| Support Agent | order_id, status, ticket-relevant and authorized details | Unrelated sensitive/transaction data |
+| Logging Service | route, error code, timestamp, appropriate trace ID | Email, phone, address, raw body, token |
 
-**support_note:** gắn **FREE_TEXT/POTENTIALLY_SENSITIVE**, hạn chế người nhập và người đọc, có thể cần redaction/DLP và quy trình xử lý nội dung ngoài dự kiến. Không tự coi chuỗi không được scanner phát hiện là không có dữ liệu cá nhân.
+**`support_note`:** mark **`FREE_TEXT/POTENTIALLY_SENSITIVE`**, restrict inputters and readers, potentially apply redaction/DLP and procedures for unexpected content. Never assume strings missed by scanners contain no personal data.
 
-**Bản ghi:** một đối tác có thể đọc **shipping_address** của đơn A được giao, nhưng phải bị từ chối với đơn B. **Nội dung:** một support_note có thể chỉ là “giao trước 18h” hoặc chứa thông tin nhạy cảm vượt thiết kế; cần kiểm soát phù hợp trường hợp.
+**Record scope:** a partner may read **`shipping_address`** for assigned order A, yet must be denied for order B. **Content:** a `support_note` might simply read "deliver before 6 PM" or hold unexpected sensitive info; apply case-appropriate controls.
 
-**Thêm device_location_history:** đây là thay đổi có thể tăng tác động riêng tư và khả năng suy luận hành vi; phải đánh giá mục đích, necessity, phân loại, thời hạn và người nhận trước khi triển khai. Không mặc định thêm vào event/report.
+**Adding `device_location_history`:** this change can increase privacy impact and behavioral inference; assess purpose, necessity, classification, duration, and recipients prior to deployment. Do not include in events/reports by default.
 
-**Xóa:** kiểm tra database, cache, queue, event, log, BI, export, staging, backup và đối tác có bản sao theo data map.
+**Deletion:** check databases, caches, queues, events, logs, BI, exports, staging, backups, and partner copies per data map.
 
-### 19.3. Kiểm thử mẫu
+### 19.3. Sample tests
 
 ~~~text
 GIVEN purpose = OPERATIONS_REPORTING
@@ -1148,26 +1148,26 @@ WHEN  normal and exception logging runs
 THEN  markers do not appear in allowed log sinks
 ~~~
 
-Bài tập hoàn thành khi học viên chỉ ra **đường thực thi** và **bằng chứng kiểm thử** cho từng nhãn, không chỉ điền một bảng category.
+The exercise is complete when learners demonstrate **enforcement paths** and **test evidence** for each label, not merely filling out a category table.
 
-## 20. Checklist triển khai field-level labeling
+## 20. Field-level labeling implementation checklist
 
-- [ ] Có danh sách field với ID ổn định, schema path, owner và nguồn.
-- [ ] Phân biệt data category, sensitivity, purpose, necessity và retention.
-- [ ] Có chính sách cho field nested, array, content tự do và dữ liệu dẫn xuất.
-- [ ] Nhãn tự động có trạng thái/chứng cứ; thiếu hoặc xung đột nhãn được xử lý an toàn.
-- [ ] Có review theo dữ liệu thực tế và tác động, không dựa duy nhất vào tên cột.
-- [ ] Từng field có rule theo purpose, actor, operation, record scope, recipient và điều kiện.
-- [ ] Data minimization ưu tiên **không thu/không xuất** field không cần.
-- [ ] Masking, redaction và derived representation được lựa chọn theo nhu cầu thực tế.
-- [ ] API, DTO, event schema và BI có projection/allowlist, không serialize entity toàn phần.
-- [ ] SQL, batch, export và tài khoản dịch vụ không được bỏ qua policy.
-- [ ] Log, trace, error response và queue không giữ dữ liệu nhạy cảm ngoài mục đích.
-- [ ] Các bản sao, backup, test và dữ liệu AI được đưa vào data map/lineage.
-- [ ] Nhãn retention dẫn tới chính sách và cơ chế xóa có kiểm chứng.
-- [ ] Có policy version, lịch sử thay đổi và phê duyệt khi hạ nhãn/mở rộng chia sẻ.
-- [ ] Schema evolution kích hoạt review trước khi field mới được xuất.
-- [ ] Có kiểm thử allow/deny, masking, dữ liệu thừa, sai phạm vi bản ghi và đường vòng.
-- [ ] Có bằng chứng triển khai và người chịu trách nhiệm đối với mỗi rule quan trọng.
+- [ ] Field inventory exists with stable IDs, schema paths, owners, and sources.
+- [ ] Separated data category, sensitivity, purpose, necessity, and retention.
+- [ ] Policies cover nested fields, arrays, free text, and derived data.
+- [ ] Automated labels carry status/evidence; missing or conflicting labels handled safely.
+- [ ] Reviews examine actual data and impact, not column names alone.
+- [ ] Every field has rules by purpose, actor, operation, record scope, recipient, and conditions.
+- [ ] Data minimization prioritizes **not collecting/exporting** unneeded fields.
+- [ ] Masking, redaction, and derived representations chosen per actual need.
+- [ ] APIs, DTOs, event schemas, and BI enforce projection/allowlists, never serializing full entities.
+- [ ] SQL, batches, exports, and service accounts cannot bypass policies.
+- [ ] Logs, traces, error responses, and queues do not keep sensitive data out of purpose.
+- [ ] Copies, backups, tests, and AI data are mapped in data maps/lineage.
+- [ ] Retention labels lead to verifiable deletion policies and mechanisms.
+- [ ] Policy versions, change histories, and approvals exist for downgrades/broader sharing.
+- [ ] Schema evolution triggers review before new fields are exported.
+- [ ] Tests cover allow/deny, masking, excess fields, out-of-scope records, and bypass paths.
+- [ ] Implementation evidence and accountable owners exist for every critical rule.
 
-**Ghi nhớ:** **Label trên field** giúp mô tả chính xác **thành phần dữ liệu nào cần bảo vệ, vì sao, với mục đích và người nhận nào**. Hiệu quả thật đến từ việc kết hợp nhãn với **classification, minimization, authorization, masking, data contract, retention, xóa và lineage** xuyên suốt các luồng dữ liệu. Một nhãn không ngăn dữ liệu bị lộ nếu hệ thống vẫn thu, serialize, log hoặc export trường đó ngoài phạm vi đã được phê duyệt.
+**Key takeaway:** **Field-level labeling** accurately describes **which data components need protection, why, for which purposes, and for which recipients**. Real effectiveness comes from combining labels with **classification, minimization, authorization, masking, data contracts, retention, deletion, and lineage** across all data flows. A label does not prevent data exposure if the system still collects, serializes, logs, or exports that field outside approved scope.

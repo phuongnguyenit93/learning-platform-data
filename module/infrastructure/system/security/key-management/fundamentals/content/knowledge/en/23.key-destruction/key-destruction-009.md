@@ -1,583 +1,583 @@
-# Certificate revocation trước destruction — Thu hồi niềm tin trước khi hủy khóa
+# Certificate Revocation Before Destruction — Revoking Trust Before Destroying Keys
 
-## 1. Vì sao phải revocation trước destruction?
+## 1. Why Revocation Before Destruction?
 
-**Certificate revocation** là việc tổ chức phát hành chứng chỉ hoặc cơ chế trust có thẩm quyền tuyên bố một chứng chỉ **không còn được tin cậy trước thời điểm hết hạn ghi trong certificate**. **Key destruction** là quá trình hủy vật liệu khóa bí mật (hoặc loại bỏ khả năng khôi phục vật liệu đó) theo chính sách. Hai hành động này liên quan nhưng không thay thế nhau:
+**Certificate revocation** is when the issuing certificate authority or an authoritative trust mechanism declares a certificate **no longer trusted prior to the expiration date recorded in the certificate**. **Key destruction** is the process of destroying secret key material (or eliminating the ability to recover that material) per policy. These two actions are related but do not replace each other:
 
-- **Revocation thay đổi quyết định tin cậy của relying parties** đối với certificate/public key/identity.
-- **Destruction loại bỏ private key material** tại những nơi tổ chức kiểm soát.
+- **Revocation changes relying parties' trust decisions** regarding the certificate/public key/identity.
+- **Destruction eliminates private key material** in locations controlled by the organization.
 
-Ví dụ: một dịch vụ thanh toán dùng **certificate X.509** để xác thực máy chủ và private key trong HSM để thực hiện TLS handshake. Khi private key bị nghi lộ, tổ chức cần **ngừng dùng key cho handshake mới, thu hồi certificate, phát tán trạng thái thu hồi và thay certificate/key**. Nếu hủy private key trước khi ghi nhận bằng chứng, đối chiếu phụ thuộc và triển khai thay thế, có thể mất khả năng điều tra hoặc gây gián đoạn. Nếu chỉ hủy key mà không cập nhật revocation/trust, relying parties có thể vẫn chấp nhận certificate cũ cho tới expiry hoặc cho tới khi họ tự cập nhật trust.
+For example, a payment service uses an **X.509 certificate** for server authentication and a private key in an HSM for TLS handshakes. When the private key is suspected exposed, the organization must **stop using the key for new handshakes, revoke the certificate, distribute the revocation status, and replace the certificate/key**. Destroying the private key before preserving evidence, reconciling dependencies, and deploying a replacement can lose investigative capability or cause outages. Conversely, merely destroying the key without updating revocation/trust can leave relying parties accepting the old certificate until expiry or until they manually update trust.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài thuộc chương **Key destruction**. Chủ đề kết nối vòng đời khóa, PKI, chữ ký số, KMS/HSM, kiểm soát truy cập, rotation, revocation, backup/recovery và kiểm toán.
+In the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module, this lesson belongs to the **Key destruction** chapter. The topic connects key lifecycle, PKI, digital signatures, KMS/HSM, access control, rotation, revocation, backup/recovery, and auditing.
 
-> **Nguyên tắc:** Trước khi hủy private key gắn với certificate, phải xác định certificate đó còn được ai tin, trạng thái thu hồi được công bố bằng cách nào, relying parties đã áp dụng chưa, và bằng chứng lịch sử nào cần giữ. Với key đã bị compromise đang gây nguy cơ, containment phải diễn ra ngay; không trì hoãn chặn sử dụng chỉ để hoàn thành một trình tự giấy tờ.
+> **Principle:** Before destroying a private key bound to a certificate, determine who still trusts that certificate, how revocation status is published, whether relying parties have enforced it, and what historical evidence must be retained. For compromised keys posing active risk, containment must occur immediately; never delay blocking usage merely to finish paperwork sequences.
 
-### 1.1. Bốn khái niệm cần phân biệt
+### 1.1. Four Concepts to Distinguish
 
-| Khái niệm | Đối tượng | Ý nghĩa |
+| Concept | Target | Meaning |
 | --- | --- | --- |
-| **Certificate expiry** | Certificate | Hết thời gian hiệu lực notAfter; không nhất thiết do sự cố |
-| **Certificate revocation** | Trạng thái tin cậy của certificate | Certificate bị tuyên bố không còn hợp lệ trước expiry |
-| **Key disable/retirement** | Operation của key tại KMS/HSM | Ngừng một hoặc nhiều thao tác như Sign/Decrypt/Agree |
-| **Key destruction** | Private/secret key material | Hủy vật liệu khóa theo quy trình; có thể không thể phục hồi |
+| **Certificate expiry** | Certificate | Validity `notAfter` elapsed; not necessarily due to an incident |
+| **Certificate revocation** | Certificate trust status | Certificate is declared no longer valid before expiry |
+| **Key disable/retirement** | Key operations at KMS/HSM | Halts one or more operations such as Sign/Decrypt/Agree |
+| **Key destruction** | Private/secret key material | Destroys key material per procedure; may be irreversible |
 
-**Certificate không phải private key.** Certificate X.509 thường chứa public key, subject/issuer, validity, key usage, extensions và chữ ký của CA. Hủy private key **không xóa certificate đã phát hành**, không tự cập nhật CRL/OCSP và không khiến tất cả clients biết certificate đã bị thu hồi.
+**A certificate is not a private key.** An X.509 certificate typically contains a public key, subject/issuer, validity, key usage, extensions, and the CA's signature. Destroying a private key **does not delete already-issued certificates**, does not automatically update CRL/OCSP, and does not inform all clients that the certificate was revoked.
 
-### 1.2. Vì sao “hủy key rồi là xong” sai?
+### 1.2. Why "Just Destroy the Key and Be Done" Is Wrong
 
-Giả sử attacker đã sao chép private key trước khi tổ chức hủy nó. Attacker vẫn có thể dùng bản sao để ký hoặc thực hiện các phép toán tương ứng bên ngoài hệ thống. Nếu certificate vẫn được relying parties tin, chữ ký hoặc danh tính giả có thể được chấp nhận.
+Suppose an attacker copied the private key before the organization destroyed it. The attacker can still use their copy to sign or perform corresponding operations outside the system. If relying parties still trust the certificate, forged signatures or identities can be accepted.
 
-Ngược lại, nếu certificate đã bị revoke nhưng private key vẫn còn trong HSM, một ứng dụng có quyền Sign vẫn có thể tạo chữ ký toán học hợp lệ. **Revocation không xóa key, và destruction không tự thu hồi trust.** Cần thực hiện cả hai theo mục tiêu.
+Conversely, if a certificate is revoked while the private key remains in the HSM, an application with Sign permission can still produce mathematically valid signatures. **Revocation does not erase the key, and destruction does not automatically revoke trust.** Both must be executed according to objectives.
 
-## 2. Mối quan hệ giữa certificate, public key và private key
+## 2. Relationship Between Certificate, Public Key, and Private Key
 
-### 2.1. Thành phần của một certificate X.509
+### 2.1. Components of an X.509 Certificate
 
-Một certificate thường chứa:
+A certificate typically contains:
 
-- **Subject:** danh tính hoặc tên chủ thể được chứng nhận.
-- **Subject Public Key Info (SPKI):** public key và thuật toán.
-- **Issuer:** CA phát hành certificate.
-- **Validity:** notBefore và notAfter.
-- **Key Usage / Extended Key Usage:** mục đích sử dụng được phép, ví dụ digitalSignature, keyEncipherment, serverAuth hoặc clientAuth.
-- **Subject Alternative Name (SAN):** DNS name, URI hoặc danh tính khác theo profile.
-- **Serial Number:** số định danh certificate trong phạm vi issuer.
-- **Extensions:** chính sách, CRL distribution points, Authority Information Access/OCSP, constraints và các thông tin khác.
-- **Issuer Signature:** chữ ký của CA bảo vệ nội dung certificate.
+- **Subject:** identity or name of the certified entity.
+- **Subject Public Key Info (SPKI):** public key and algorithm.
+- **Issuer:** CA that issued the certificate.
+- **Validity:** `notBefore` and `notAfter`.
+- **Key Usage / Extended Key Usage:** permitted usages, such as `digitalSignature`, `keyEncipherment`, `serverAuth`, or `clientAuth`.
+- **Subject Alternative Name (SAN):** DNS name, URI, or other identity per profile.
+- **Serial Number:** unique certificate identifier within the issuer's scope.
+- **Extensions:** policies, CRL distribution points, Authority Information Access/OCSP, constraints, and other fields.
+- **Issuer Signature:** CA signature protecting certificate contents.
 
-Certificate công bố public key. Private key tương ứng thường được lưu trong **HSM, KMS, keystore hoặc thiết bị được kiểm soát**. Một certificate có thể được copy đến nhiều verifiers; private key không cần được phân phối cho họ.
+The certificate publishes the public key. The corresponding private key is usually stored in an **HSM, KMS, keystore, or controlled device**. A certificate may be copied to many verifiers; the private key does not need to be distributed to them.
 
-### 2.2. Revocation tác động lên certificate/identity, không xóa public key
+### 2.2. Revocation Affects Certificate/Identity, Not Deleting the Public Key
 
-Sau khi certificate bị revoke:
+After a certificate is revoked:
 
-- Public key vẫn có thể được đọc từ certificate.
-- Phép Verify chữ ký bằng public key vẫn có thể trả về **true**.
-- Relying party phải áp dụng **certificate status/revocation policy** trước khi tin kết quả.
-- Private key có thể vẫn tồn tại ở HSM/backup và phải được xử lý riêng.
-- Certificate và metadata có thể cần lưu để kiểm toán, xác minh chữ ký lịch sử hoặc điều tra.
+- The public key can still be read from the certificate.
+- Signature `Verify` operations using the public key may still return **true**.
+- Relying parties must apply **certificate status/revocation policies** before trusting results.
+- The private key may still exist in HSM/backups and must be handled separately.
+- Certificates and metadata may need retention for auditing, historical signature verification, or investigation.
 
-Do đó, **cryptographic verification** và **trust validation** là hai lớp. Verify chữ ký thành công không tự chứng minh certificate còn được tin.
+Therefore, **cryptographic verification** and **trust validation** are two layers. A successful signature verification alone does not prove the certificate is still trusted.
 
-### 2.3. Certificate revocation khác key revocation
+### 2.3. Certificate Revocation Differs from Key Revocation
 
-Trong vận hành, người ta thường nói “revoke key”, nhưng PKI thường công bố trạng thái **certificate**. Một key pair có thể được gắn với nhiều certificate ở các profiles/issuers khác nhau. Thu hồi một certificate không tự động thu hồi mọi certificate dùng cùng public key.
+In operations, people often say "revoke key," yet PKI typically publishes **certificate** status. One key pair can be bound to multiple certificates across different profiles/issuers. Revoking one certificate does not automatically revoke every certificate using the same public key.
 
-Inventory phải truy vết:
+The inventory must trace:
 
-- Key ID/material version trong KMS/HSM.
+- Key ID/material version in KMS/HSM.
 - Public key fingerprint/SPKI hash.
-- Certificate serial number và issuer.
-- Những certificate khác có cùng public key.
-- Workloads/hosts/clients đang dùng từng certificate.
-- Các aliases, backups và private-key copies.
+- Certificate serial number and issuer.
+- Other certificates sharing the same public key.
+- Workloads/hosts/clients using each certificate.
+- Aliases, backups, and private-key copies.
 
-Nếu cùng một private key được tái sử dụng cho nhiều certificate, phải đánh giá **tất cả các certificate và relying parties**; không chỉ revoke serial number đầu tiên.
+If the same private key was reused across multiple certificates, assess **all certificates and relying parties**; do not revoke only the first serial number.
 
-## 3. Khi nào cần thu hồi certificate?
+## 3. When Is Certificate Revocation Necessary?
 
-Certificate revocation thường cần khi một hoặc nhiều giả định về danh tính, quyền sử dụng hoặc bảo vệ private key không còn đúng.
+Certificate revocation is typically needed when one or more assumptions about identity, authorization, or private key protection no longer hold.
 
-| Nguyên nhân | Ví dụ | Hướng đánh giá |
+| Cause | Example | Assessment direction |
 | --- | --- | --- |
-| **Private key compromise** | Private key xuất hiện trong log/public repository | Thu hồi sớm, thay key/certificate, điều tra phạm vi |
-| **Unauthorized key use** | Sign/TLS authentication bất thường qua HSM | Revoke khi trust không còn đảm bảo; điều tra API abuse |
-| **Identity/subject information sai** | DNS domain hoặc subject không còn thuộc chủ thể | Thu hồi/cấp lại certificate đúng |
-| **Subscriber relationship kết thúc** | Đối tác hoặc nhân sự không còn quyền đại diện | Chấm dứt certificate theo policy/contract |
-| **CA compromise** | Intermediate CA private key bị lộ | Xử lý certificate subtree/trust theo PKI incident plan |
-| **Algorithm/profile không còn phù hợp** | Key size, signature algorithm hoặc extension vi phạm policy mới | Migration, revoke/reissue theo mức rủi ro |
-| **Certificate issued in error** | CA cấp nhầm subject/SAN/EKU | Thu hồi và điều tra issuance workflow |
-| **Device/service decommission** | Host hoặc thiết bị đã bị loại bỏ | Thu hồi nếu certificate không còn cần và policy yêu cầu |
-| **Private key lost** | Không còn kiểm soát key và không thể chứng minh custody | Có thể cần revoke vì không thể bảo đảm quyền sử dụng |
+| **Private key compromise** | Private key appeared in logs/public repository | Revoke promptly, replace key/certificate, investigate scope |
+| **Unauthorized key use** | Abnormal Sign/TLS authentication via HSM | Revoke when trust is no longer assured; investigate API abuse |
+| **Incorrect identity/subject info** | DNS domain or subject no longer belongs to entity | Revoke/reissue accurate certificate |
+| **Subscriber relationship ended** | Partner or personnel no longer authorized to represent | Terminate certificate per policy/contract |
+| **CA compromise** | Intermediate CA private key exposed | Handle certificate subtree/trust per PKI incident plan |
+| **Algorithm/profile no longer compliant** | Key size, signature algorithm, or extension violates new policy | Migrate, revoke/reissue per risk level |
+| **Certificate issued in error** | CA issued wrong subject/SAN/EKU | Revoke and investigate issuance workflow |
+| **Device/service decommissioned** | Host or device removed from service | Revoke if certificate is unneeded and policy requires |
+| **Private key lost** | Lost control of key and unable to prove custody | May require revocation as usage rights cannot be assured |
 
-### 3.1. Compromise và routine retirement
+### 3.1. Compromise vs Routine Retirement
 
-**Compromise** cần ưu tiên ngăn attacker tiếp tục dùng key. **Routine retirement** có thể được lên lịch trước expiry, có overlap cho rollout nếu key vẫn an toàn.
+**Compromise** prioritizes stopping attackers from continuing to use the key. **Routine retirement** can be scheduled ahead of expiry with rollout overlap if the key remains safe.
 
-Không áp dụng grace period cho private key đã xác nhận lộ chỉ vì clients chưa kịp cập nhật. Nếu availability buộc phải duy trì tương thích, cần incident commander phê duyệt biện pháp bù trừ, scope và deadline rõ ràng.
+Never grant a grace period for a confirmed-exposed private key simply because clients haven't updated yet. If availability forces maintaining compatibility, require incident commander approval with explicit compensating controls, scope, and deadline.
 
-### 3.2. Certificate hết hạn không giống bị revoke
+### 3.2. Expired Certificate Is Not the Same as Revoked
 
-Khi validity notAfter đã qua, certificate không còn hiệu lực theo validity checking thông thường. Nhưng:
+Once validity `notAfter` passes, the certificate is no longer valid under normal validity checking. However:
 
-- Certificate có thể bị revoke **trước** ngày hết hạn.
-- Một certificate hết hạn không tự tạo CRL entry.
-- Historical signature validation có thể cần đánh giá certificate status **tại thời điểm ký**, theo policy và bằng chứng thời gian.
-- Không dùng việc chờ expiry như biện pháp xử lý compromise nếu key vẫn đang được tin trong thời gian còn lại.
+- A certificate may be revoked **before** its expiration date.
+- An expired certificate does not automatically generate a CRL entry.
+- Historical signature validation may need to evaluate certificate status **at signing time**, per policy and time evidence.
+- Never rely on waiting for expiry to handle a compromise if the key remains trusted during the remaining period.
 
 ## 4. CRL: Certificate Revocation List
 
-**CRL** là danh sách được CA/CRL issuer ký, công bố các certificate bị thu hồi trong phạm vi và thời kỳ áp dụng. Relying party có thể tải CRL, xác minh chữ ký và kiểm tra serial number của certificate đang xác thực.
+A **CRL** is a list signed by a CA/CRL issuer publishing revoked certificates within an applicable scope and time period. Relying parties can download the CRL, verify its signature, and check the serial number of the certificate being validated.
 
-### 4.1. Cách CRL hoạt động
+### 4.1. How CRL Works
 
-~~~mermaid
+```mermaid
 sequenceDiagram
     participant CA as CA / CRL issuer
     participant DP as CRL Distribution Point
     participant RP as Relying Party
-    CA->>CA: Ghi nhận certificate bị revoke
-    CA->>CA: Tạo CRL mới và ký CRL
+    CA->>CA: Record revoked certificate
+    CA->>CA: Generate new CRL and sign CRL
     CA->>DP: Publish CRL
-    RP->>DP: Fetch CRL theo certificate extension/config
+    RP->>DP: Fetch CRL per certificate extension/config
     DP-->>RP: CRL + issuer/signature metadata
-    RP->>RP: Verify CRL signature, issuer, time và scope
-    RP->>RP: Tra serial number
-    RP-->>RP: Reject hoặc tiếp tục validation theo policy
-~~~
+    RP->>RP: Verify CRL signature, issuer, time, and scope
+    RP->>RP: Look up serial number
+    RP-->>RP: Reject or continue validation per policy
+```
 
-Relying party cần kiểm tra tối thiểu:
+Relying parties must check at minimum:
 
-- CRL được ký bởi **đúng issuer/CRL issuer** và chữ ký hợp lệ.
-- CRL nằm trong đúng **scope**, ví dụ CA, distribution point, certificate type hoặc reason coverage.
-- thisUpdate và nextUpdate phù hợp với thời gian hiện tại.
-- Serial number của certificate có xuất hiện trong danh sách không.
-- Nếu dùng delta CRL, đã kết hợp đúng base CRL và delta CRL theo profile.
-- Cache/refresh behavior đáp ứng freshness policy.
+- The CRL is signed by the **right issuer/CRL issuer** with a valid signature.
+- The CRL matches the right **scope**, such as CA, distribution point, certificate type, or reason coverage.
+- `thisUpdate` and `nextUpdate` match current time.
+- Whether the certificate serial number appears in the list.
+- If using delta CRLs, base CRL and delta CRL were properly combined per profile.
+- Cache/refresh behavior satisfies freshness policy.
 
-### 4.2. CRL có thể không cập nhật tức thì
+### 4.2. CRLs May Not Update Instantly
 
-CA có thể chỉ publish CRL theo lịch hoặc sau một khoảng thời gian. Nếu CRL mới chưa được phát hành, relying party dùng CRL cũ có thể **chưa biết** certificate đã bị revoke.
+A CA may publish CRLs only on a schedule or after an interval. If a new CRL has not been issued yet, relying parties using an old CRL may **not yet know** the certificate was revoked.
 
-Do đó, sau compromise cần xem:
+Therefore, after a compromise, check:
 
-- CA/issuer có thể publish CRL khẩn cấp không?
-- CRL Distribution Point có sẵn sàng ở mọi mạng/vùng không?
-- Client cache CRL bao lâu?
-- Client có kiểm tra nextUpdate và từ chối CRL quá cũ không?
-- Có delta CRL hoặc cơ chế cập nhật trạng thái khác không?
-- Những client offline có cách nhận bản cập nhật khi trở lại không?
+- Can the CA/issuer publish an emergency CRL?
+- Are CRL Distribution Points reachable across all networks/regions?
+- How long do clients cache CRLs?
+- Do clients check `nextUpdate` and reject overly stale CRLs?
+- Are delta CRLs or other status update mechanisms available?
+- Do offline clients have a way to receive updates upon reconnecting?
 
-### 4.3. CRL không phải danh sách private keys bị hủy
+### 4.3. A CRL Is Not a List of Destroyed Private Keys
 
-CRL thường chứa **certificate serial numbers và revocation metadata**, không chứa private keys. Một certificate serial có thể bị revoke trong khi private key vẫn tồn tại. Ngược lại, private key có thể bị hủy vì hết nhu cầu nhưng certificate không nhất thiết được đưa vào CRL nếu lifecycle/policy chọn cách xử lý khác.
+CRLs typically contain **certificate serial numbers and revocation metadata**, not private keys. A certificate serial may be revoked while the private key still exists. Conversely, a private key may be destroyed because it is no longer needed while the certificate is not necessarily placed on a CRL if lifecycle/policy chooses another handling.
 
-### 4.4. CRL và CA hierarchy
+### 4.4. CRLs and the CA Hierarchy
 
-CRL phải được xác minh theo đúng issuer và scope. Với **intermediate CA**, parent CA có thể phát hành CRL thu hồi certificate của intermediate. Với **root CA tự ký**, việc “root tự revoke chính nó” không tự buộc các relying parties xóa trust anchor. Root trust thường được quản lý qua trust-store distribution và governance riêng.
+CRLs must be verified by exact issuer and scope. For an **intermediate CA**, the parent CA can issue a CRL revoking the intermediate's certificate. For a **self-signed root CA**, a "root revoking itself" does not automatically force relying parties to remove the trust anchor. Root trust is normally managed via trust-store distribution and dedicated governance.
 
-Không suy rằng mọi CA revocation đều có thể xử lý bằng cách thêm một serial number vào CRL duy nhất.
+Do not assume every CA revocation can be handled by adding a serial number to a single CRL.
 
 ## 5. OCSP: Online Certificate Status Protocol
 
-**OCSP** cho phép relying party hỏi một responder về trạng thái của certificate, thường theo issuer và serial number. Responder trả lời như **good**, **revoked** hoặc **unknown** trong một response có chữ ký và khoảng hiệu lực.
+**OCSP** allows a relying party to query a responder for a certificate's status, usually by issuer and serial number. The responder replies such as **good**, **revoked**, or **unknown** inside a signed response with a validity interval.
 
-### 5.1. Luồng OCSP cơ bản
+### 5.1. Basic OCSP Flow
 
-~~~mermaid
+```mermaid
 sequenceDiagram
     participant RP as Relying Party
     participant OR as OCSP Responder
     participant CA as Issuer / PKI
     RP->>OR: OCSP request (issuer + serial)
-    OR->>CA: Lấy status từ revocation database/cache
-    CA-->>OR: Certificate status và revocation metadata
+    OR->>CA: Retrieve status from revocation database/cache
+    CA-->>OR: Certificate status and revocation metadata
     OR-->>RP: Signed OCSP response
     RP->>RP: Verify responder authorization/signature
-    RP->>RP: Kiểm tra certID, thisUpdate, nextUpdate
-    RP-->>RP: Áp dụng status và local policy
-~~~
+    RP->>RP: Check certID, thisUpdate, nextUpdate
+    RP-->>RP: Apply status and local policy
+```
 
-### 5.2. Ý nghĩa của các trạng thái
+### 5.2. Meaning of Statuses
 
-| OCSP status | Ý nghĩa khái quát | Quyết định |
+| OCSP status | General meaning | Decision |
 | --- | --- | --- |
-| **good** | Responder không báo certificate đã bị revoke trong phạm vi response | Vẫn cần kiểm tra signature, freshness, issuer và policy |
-| **revoked** | Certificate đã bị thu hồi | Từ chối theo validation policy; xem thời điểm/reason |
-| **unknown** | Responder không biết hoặc không thể cung cấp trạng thái cho certificate | Không diễn giải thành good; áp dụng fail policy |
+| **good** | Responder does not report the certificate revoked within response scope | Still must verify signature, freshness, issuer, and policy |
+| **revoked** | Certificate has been revoked | Reject per validation policy; check timestamp/reason |
+| **unknown** | Responder does not know or cannot supply status for the certificate | Do not interpret as good; apply fail policy |
 
-**OCSP good không phải một chứng thư độc lập khẳng định mọi khía cạnh của certificate đều hợp lệ.** Vẫn phải xác minh chain, validity, name, key usage, algorithm, issuer và những kiểm tra khác.
+**OCSP `good` is not an independent certificate affirming every aspect of a certificate is valid.** Chain, validity, name, key usage, algorithm, issuer, and other checks must still be verified.
 
-### 5.3. OCSP response freshness
+### 5.3. OCSP Response Freshness
 
-Relying party cần kiểm tra:
+Relying parties must verify:
 
-- Response được ký bởi responder được ủy quyền (ví dụ CA hoặc delegated responder).
-- CertID khớp issuer và serial đang kiểm tra.
-- thisUpdate, nextUpdate và producedAt phù hợp policy/clock.
-- Signature và certificate của responder hợp lệ.
-- Response không thuộc một issuer hoặc certificate khác.
+- The response is signed by an authorized responder (e.g., CA or delegated responder).
+- `CertID` matches the issuer and serial under check.
+- `thisUpdate`, `nextUpdate`, and `producedAt` align with policy/clock.
+- Responder's signature and certificate are valid.
+- The response does not belong to another issuer or certificate.
 
-Một response cũ có trạng thái good có thể không phản ánh revocation mới. **Cache TTL** phải cân bằng freshness, availability và privacy; không kéo dài vô hạn để tránh gọi responder.
+A stale `good` response may fail to reflect recent revocations. **Cache TTL** must balance freshness, availability, and privacy; never extend it indefinitely to avoid querying the responder.
 
-### 5.4. OCSP privacy và availability
+### 5.4. OCSP Privacy and Availability
 
-OCSP request có thể tiết lộ cho responder website/service mà client đang truy cập. Nó cũng phụ thuộc network và responder availability. Một số hệ thống dùng **OCSP stapling** để server gửi response đã ký trong TLS handshake, giảm truy vấn trực tiếp từ từng client.
+OCSP requests can reveal to the responder which website/service a client is accessing. They also depend on network and responder availability. Some systems use **OCSP stapling** so the server sends a signed response during the TLS handshake, reducing direct queries from individual clients.
 
-Tuy nhiên, stapling cần freshness và policy kiểm tra phù hợp; một response stapled cũ không tự đảm bảo trạng thái hiện tại.
+However, stapling requires appropriate freshness and validation policies; a stale stapled response does not guarantee current status.
 
-## 6. OCSP stapling và Must-Staple
+## 6. OCSP Stapling and Must-Staple
 
-### 6.1. OCSP stapling
+### 6.1. OCSP Stapling
 
-Trong OCSP stapling, server lấy OCSP response hợp lệ cho certificate và gửi kèm trong TLS handshake. Client kiểm tra response thay vì nhất thiết phải truy vấn OCSP responder trực tiếp.
+In OCSP stapling, the server fetches a valid OCSP response for its certificate and attaches it in the TLS handshake. The client verifies the response instead of necessarily querying the OCSP responder directly.
 
-Lợi ích:
+Benefits:
 
-- Giảm lượng truy vấn OCSP từ clients.
-- Giảm việc client tiết lộ cho responder website đang truy cập.
-- Có thể cải thiện hiệu năng và giảm phụ thuộc trực tiếp vào responder tại thời điểm handshake.
+- Reduces OCSP query volume from clients.
+- Reduces client exposure to the responder regarding visited websites.
+- Can improve performance and reduce direct dependency on the responder at handshake time.
 
-Giới hạn:
+Limitations:
 
-- Server phải cập nhật response trước khi hết hạn.
-- Client phải thực sự kiểm tra signature, issuer và freshness.
-- Nếu client **soft-fail** khi không có stapled response, revocation có thể không được cưỡng chế như kỳ vọng.
-- Không phải mọi TLS stack/client đều hỗ trợ hoặc áp dụng cùng một policy.
+- Server must refresh responses before expiry.
+- Clients must actually verify signature, issuer, and freshness.
+- If clients **soft-fail** when no stapled response is present, revocation may not be enforced as expected.
+- Not all TLS stacks/clients support or apply the same policy.
 
 ### 6.2. Must-Staple
 
-Một số PKI/TLS profiles hỗ trợ extension yêu cầu server cung cấp OCSP response trong handshake (thường được gọi là **TLS Feature/Must-Staple**). Khi client hỗ trợ và thực thi extension, thiếu response phù hợp có thể làm handshake thất bại.
+Some PKI/TLS profiles support an extension requiring servers to supply an OCSP response in the handshake (often called **TLS Feature/Must-Staple**). When clients support and enforce the extension, missing a valid response can cause the handshake to fail.
 
-Must-Staple có thể giảm rủi ro client im lặng bỏ qua revocation status, nhưng tăng yêu cầu availability và vận hành OCSP stapling. Phải kiểm tra **client support, certificate profile và TLS implementation** thực tế.
+Must-Staple can reduce the risk of clients silently ignoring revocation status, but increases availability and operational demands on OCSP stapling. Verify actual **client support, certificate profile, and TLS implementation**.
 
-### 6.3. Không nhầm stapling với certificate replacement
+### 6.3. Do Not Confuse Stapling with Certificate Replacement
 
-Stapling chỉ phân phối **status evidence**. Nó không thay certificate, không xóa private key và không tự chuyển service sang key mới. Sau khi certificate bị revoke, server vẫn cần **ngừng trình certificate/key cũ** và cài certificate mới theo rollout.
+Stapling only distributes **status evidence**. It does not replace certificates, erase private keys, or switch services to a new key. After a certificate is revoked, the server still needs to **stop presenting the old certificate/key** and install a new certificate per rollout.
 
-## 7. Revocation reason và thời điểm thu hồi
+## 7. Revocation Reason and Revocation Time
 
-Certificate revocation không chỉ là một cờ true/false. CRL có thể ghi **reason code**, thời điểm và những extension liên quan để giải thích lý do certificate bị thu hồi.
+Certificate revocation is not just a true/false flag. CRLs can record a **reason code**, timestamps, and related extensions explaining why the certificate was revoked.
 
-### 7.1. Một số reason codes thường gặp
+### 7.1. Common Reason Codes
 
-| Reason | Ý nghĩa khái quát | Tình huống |
+| Reason | General meaning | Scenario |
 | --- | --- | --- |
-| **keyCompromise** | Private key tương ứng bị xâm phạm | Private key xuất hiện ngoài boundary |
-| **cACompromise** | Private key của CA bị xâm phạm | Intermediate/CA signing key bị lộ |
-| **affiliationChanged** | Quan hệ/tổ chức của chủ thể thay đổi | Subject không còn thuộc tổ chức cũ |
-| **superseded** | Certificate bị thay thế | Cấp certificate mới theo rollover |
-| **cessationOfOperation** | Hoạt động được certificate hỗ trợ đã dừng | Service/device ngừng hoạt động |
-| **certificateHold** | Tạm thời đặt certificate vào trạng thái hold theo profile | Đang điều tra, chưa đưa ra quyết định cuối |
-| **privilegeWithdrawn** | Quyền gắn với certificate bị rút | Chủ thể không còn được phép thực hiện hoạt động |
-| **aACompromise** | Attribute authority key bị compromise | Hệ thống dùng attribute certificates |
-| **unspecified** | Không chỉ rõ reason cụ thể | Policy không yêu cầu hoặc không có reason phù hợp |
+| **keyCompromise** | Corresponding private key is compromised | Private key appeared outside boundary |
+| **cACompromise** | CA private key is compromised | Intermediate/CA signing key exposed |
+| **affiliationChanged** | Subject's organizational relationship changed | Subject no longer belongs to old organization |
+| **superseded** | Certificate has been replaced | New certificate issued per rollover |
+| **cessationOfOperation** | Activity supported by certificate ceased | Service/device decommissioned |
+| **certificateHold** | Certificate temporarily placed on hold per profile | Under investigation, final decision pending |
+| **privilegeWithdrawn** | Privileges bound to certificate withdrawn | Subject no longer permitted to perform operation |
+| **aACompromise** | Attribute authority key compromised | System uses attribute certificates |
+| **unspecified** | No specific reason indicated | Policy does not require or no reason fits |
 
-Các reason codes và cách sử dụng phải theo **X.509/PKI profile** của hệ thống. Không chọn **certificateHold** cho một private key đã xác nhận compromise chỉ để có thể “bỏ hold” sau này, nếu policy yêu cầu thu hồi vĩnh viễn.
+Reason codes and usage must follow the system's **X.509/PKI profile**. Never pick **certificateHold** for a confirmed-compromised private key merely to "unhold" it later, if policy mandates permanent revocation.
 
-### 7.2. Revocation date và invalidity date
+### 7.2. Revocation Date and Invalidity Date
 
-Phải phân biệt:
+Distinguish:
 
-- **Revocation date:** Thời điểm được ghi nhận trong revocation information theo quy trình issuer.
-- **Invalidity date:** Extension có thể chỉ ra thời điểm sớm hơn mà certificate/private key được cho là đã mất hiệu lực hoặc bị compromise.
-- **Detection time:** Khi tổ chức phát hiện sự cố.
-- **Publication time:** Khi CRL/OCSP/trust update thực sự được phát hành.
-- **Enforcement time:** Khi relying parties thực tế bắt đầu từ chối certificate theo policy.
+- **Revocation date:** Timestamp recorded in revocation information per issuer workflow.
+- **Invalidity date:** Extension that may indicate an earlier time when the certificate/private key is believed to have become invalid or compromised.
+- **Detection time:** When the organization discovered the incident.
+- **Publication time:** When the CRL/OCSP/trust update was actually issued.
+- **Enforcement time:** When relying parties actually began rejecting the certificate per policy.
 
-Ví dụ, private key có thể bị copy ngày 10-11, được phát hiện ngày 14-11, certificate được CA ghi nhận revoke ngày 14-11, CRL mới được publish ngày 14-11 và một số clients chỉ tải lại CRL ngày 15-11. **Không gộp các mốc này thành một thời điểm duy nhất.**
+For example, a private key might be copied on Nov 10, detected on Nov 14, recorded revoked by the CA on Nov 14, a new CRL published on Nov 14, and some clients only reload the CRL on Nov 15. **Do not collapse these timestamps into a single point in time.**
 
-### 7.3. Vì sao thời điểm compromise quan trọng?
+### 7.3. Why Compromise Time Matters
 
-Với chữ ký lịch sử, thời điểm private key có thể đã bị lộ ảnh hưởng đánh giá liệu chữ ký được tạo trước/sau compromise có đáng tin. Nếu không có trusted timestamp hoặc evidence độc lập, không thể chỉ tin trường signedAt do ứng dụng ghi.
+For historical signatures, the time a private key may have been exposed affects evaluating whether signatures created before/after compromise are trustworthy. Without trusted timestamps or independent evidence, you cannot rely solely on an application-recorded `signedAt` field.
 
-Trong báo cáo incident, hãy ghi **earliest known compromise, earliest observed misuse, detection, revocation publication và consumer enforcement** cùng mức chắc chắn của từng mốc.
+In incident reports, record **earliest known compromise, earliest observed misuse, detection, revocation publication, and consumer enforcement** alongside each milestone's certainty level.
 
-## 8. Quy trình certificate revocation trước key destruction
+## 8. Certificate Revocation Workflow Before Key Destruction
 
-Thứ tự chi tiết phụ thuộc loại key/certificate và tình huống, nhưng cần đảm bảo **trust bị thu hồi và relying parties có thể áp dụng** trước khi kết thúc vòng đời key. Với compromise đang diễn ra, containment phải diễn ra ngay và có thể chạy song song với phát hành revocation.
+Exact ordering depends on key/certificate type and scenario, yet you must ensure **trust is revoked and relying parties can enforce it** before ending the key lifecycle. With ongoing compromises, containment must happen immediately and can run in parallel with issuing revocation.
 
-### 8.1. Planned retirement
+### 8.1. Planned Retirement
 
-1. **Inventory:** Liệt kê key ID/version, certificate serial/issuer, public key fingerprint, hosts, services và relying parties.
-2. **Prepare replacement:** Sinh key mới nếu cần, phát hành certificate mới, cập nhật trust/consumers.
-3. **Cutover:** Dừng dùng certificate/private key cũ cho handshake/signing mới.
-4. **Revoke:** Thu hồi certificate cũ khi policy yêu cầu; publish CRL/OCSP status.
-5. **Propagate:** Xác minh các relying parties, caches, proxies và partner systems đã áp dụng.
-6. **Preserve evidence:** Lưu certificate/public key, chain, serial, status response, timestamps và audit theo retention.
-7. **Disable:** Chặn Sign/Decrypt/Agree bằng private key cũ tại KMS/HSM theo policy.
-8. **Dependency review:** Kiểm tra dữ liệu/chữ ký lịch sử, backups, DR và legal hold.
-9. **Destroy:** Hủy private key material và bản sao được kiểm soát khi đủ điều kiện.
-10. **Verify:** Kiểm tra key không còn sử dụng/khôi phục được trong phạm vi đã định và báo cáo residual copies.
+1. **Inventory:** list key ID/version, certificate serial/issuer, public key fingerprint, hosts, services, and relying parties.
+2. **Prepare replacement:** generate new key if needed, issue new certificate, update trust/consumers.
+3. **Cutover:** stop using old certificate/private key for new handshakes/signing.
+4. **Revoke:** revoke old certificate when policy requires; publish CRL/OCSP status.
+5. **Propagate:** verify relying parties, caches, proxies, and partner systems have applied it.
+6. **Preserve evidence:** store certificate/public key, chain, serial, status responses, timestamps, and audit per retention.
+7. **Disable:** block Sign/Decrypt/Agree with the old private key in KMS/HSM per policy.
+8. **Dependency review:** check historical data/signatures, backups, DR, and legal holds.
+9. **Destroy:** destroy private key material and controlled copies once eligible.
+10. **Verify:** check key is no longer usable/recoverable within defined scope and report residual copies.
 
-### 8.2. Emergency revocation khi compromise
+### 8.2. Emergency Revocation Upon Compromise
 
-~~~mermaid
+```mermaid
 flowchart TD
-    A["Phát hiện key/certificate compromise"] --> B["Contain ngay: chặn Sign/handshake mới,<br/>thu hồi credentials/grants cần thiết"]
-    B --> C["Bảo toàn evidence và xác định<br/>certificate serial + issuer + key version"]
-    C --> D["Yêu cầu CA/issuer revoke certificate"]
-    D --> E["Publish CRL/OCSP hoặc trust update"]
-    E --> F["Phát hành key/certificate thay thế<br/>và cập nhật relying parties"]
-    F --> G["Kiểm tra cache, offline clients,<br/>TLS sessions và consumer acknowledgements"]
-    G --> H["Preserve public cert, chain,<br/>revocation evidence và audit"]
-    H --> I["Dependency, backup/DR,<br/>legal hold và destruction review"]
-    I --> J["Disable/destroy private key cũ<br/>khi đủ điều kiện"]
+    A["Detect key/certificate compromise"] --> B["Contain immediately: block new Sign/handshakes,<br/>revoke needed credentials/grants"]
+    B --> C["Preserve evidence and identify<br/>certificate serial + issuer + key version"]
+    C --> D["Request CA/issuer to revoke certificate"]
+    D --> E["Publish CRL/OCSP or trust update"]
+    E --> F["Issue replacement key/certificate<br/>and update relying parties"]
+    F --> G["Check caches, offline clients,<br/>TLS sessions, and consumer acknowledgements"]
+    G --> H["Preserve public cert, chain,<br/>revocation evidence, and audit"]
+    H --> I["Dependency, backup/DR,<br/>legal hold, and destruction review"]
+    I --> J["Disable/destroy old private key<br/>when eligible"]
     J --> K["Negative tests + residual risk report"]
-~~~
+```
 
-Trong compromise, không đợi publish CRL rồi mới chặn key ở HSM nếu có thể đang bị sử dụng. **Containment ở key-use boundary và revocation tại PKI** là hai luồng phối hợp, không phải hai bước buộc phải tuần tự.
+During a compromise, do not wait to publish a CRL before blocking the key in the HSM if it may be actively abused. **Containment at the key-use boundary and revocation at PKI** are two coordinated streams, not necessarily strictly sequential steps.
 
-### 8.3. Vì sao cần giữ public certificate sau destruction?
+### 8.3. Why Retain the Public Certificate After Destruction?
 
-Private key có thể bị hủy, nhưng public certificate có thể cần lưu để:
+The private key may be destroyed, yet the public certificate may need retention to:
 
-- Xác minh chữ ký lịch sử.
-- Điều tra key usage và certificate issuance.
-- Chứng minh serial/issuer/validity/revocation reason.
-- Hỗ trợ long-term validation hoặc dispute resolution.
-- Đối chiếu truststore, CRL, OCSP và các phiên bản certificate.
+- Verify historical signatures.
+- Investigate key usage and certificate issuance.
+- Prove serial/issuer/validity/revocation reason.
+- Support long-term validation or dispute resolution.
+- Cross-check truststores, CRLs, OCSP, and certificate versions.
 
-**Không xóa certificate/public key khỏi evidence store chỉ vì private key đã bị destroy.** Public material không phải secret; tuy nhiên hồ sơ vẫn có thể chứa metadata nhạy cảm và cần retention/access policy.
+**Do not delete certificates/public keys from the evidence store simply because the private key was destroyed.** Public material is not secret; however, records may still contain sensitive metadata and require retention/access policies.
 
-## 9. Certificate revocation không tự lan truyền tới mọi relying party
+## 9. Certificate Revocation Does Not Automatically Propagate to Every Relying Party
 
-Đưa certificate vào CRL hoặc cập nhật OCSP là **công bố trạng thái**, nhưng việc các client áp dụng phụ thuộc cấu hình, thời gian cache, network và policy.
+Putting a certificate on a CRL or updating OCSP is **publishing status**, yet client enforcement depends on configuration, cache durations, network, and policy.
 
-### 9.1. Các điểm có thể trì hoãn enforcement
+### 9.1. Points That Can Delay Enforcement
 
-- Client không kiểm tra revocation.
-- Client dùng **soft-fail** khi CRL/OCSP unavailable.
-- CRL/OCSP cache chưa hết TTL.
-- OCSP response stapled vẫn còn trong thời hạn được chấp nhận.
-- Client offline hoặc bị chặn truy cập distribution points.
-- TLS connection/session đã được thiết lập trước thời điểm revoke.
-- Application dùng truststore/JWKS cache riêng ngoài PKIX validator.
-- Một region/proxy/partner chưa nhận certificate mới.
+- Client does not check revocation.
+- Client uses **soft-fail** when CRL/OCSP is unavailable.
+- CRL/OCSP cache TTL has not expired.
+- Stapled OCSP response remains within accepted validity.
+- Client is offline or blocked from reaching distribution points.
+- TLS connection/session was established prior to revocation time.
+- Application uses its own truststore/JWKS cache outside the PKIX validator.
+- A region/proxy/partner has not received the new certificate.
 
-### 9.2. Soft-fail và hard-fail
+### 9.2. Soft-Fail vs Hard-Fail
 
-| Policy | Khi không lấy được trạng thái revocation | Đánh đổi |
+| Policy | When revocation status cannot be retrieved | Trade-off |
 | --- | --- | --- |
-| **Soft-fail** | Có thể tiếp tục validation nếu các kiểm tra khác đạt | Tăng availability, nhưng có thể chấp nhận certificate đã revoke khi status service lỗi |
-| **Hard-fail** | Từ chối khi không xác minh được status theo policy | Tăng enforcement, nhưng OCSP/CRL outage có thể làm gián đoạn dịch vụ |
+| **Soft-fail** | May continue validation if other checks pass | Increases availability, yet may accept revoked certificates during status service failures |
+| **Hard-fail** | Rejects when status cannot be verified per policy | Strengthens enforcement, yet OCSP/CRL outages can disrupt service |
 
-Không có lựa chọn duy nhất cho mọi môi trường. Với **high-risk client authentication hoặc CA trust**, policy có thể yêu cầu hard-fail. Với môi trường khác, cần phân tích availability và biện pháp bù trừ. Quyết định phải được ghi rõ, kiểm thử và phê duyệt.
+No single choice fits every environment. For **high-risk client authentication or CA trust**, policy may require hard-fail. For other environments, analyze availability and compensating controls. Decisions must be documented, tested, and approved.
 
-### 9.3. Đóng các kết nối và session hiện hữu
+### 9.3. Closing Existing Connections and Sessions
 
-Revocation check thường diễn ra trong quá trình certificate validation/handshake, không tự động ngắt mọi TLS connection đang mở. Khi certificate bị compromise:
+Revocation checks typically happen during certificate validation/handshake and do not automatically drop open TLS connections. When a certificate is compromised:
 
-- Xem xét **drain/close existing connections**.
-- Vô hiệu hóa session tickets/resumption theo TLS implementation khi cần.
-- Thu hồi application sessions/tokens nếu chúng dựa vào identity bị compromise.
-- Roll out certificate/key mới tới load balancers, proxies, sidecars và backends.
-- Kiểm tra mTLS peer authentication ở cả client và server.
+- Consider **draining/closing existing connections**.
+- Invalidate session tickets/resumption per TLS implementation when needed.
+- Revoke application sessions/tokens if they rely on the compromised identity.
+- Roll out new certificates/keys to load balancers, proxies, sidecars, and backends.
+- Check mTLS peer authentication on both client and server sides.
 
-Không giả định thay file certificate trên disk sẽ tự thay certificate của các **SSLContext/connection pools** đã được tạo trước đó.
+Never assume replacing certificate files on disk automatically updates certificates in already-created **SSLContexts/connection pools**.
 
-### 9.4. Đo revocation propagation
+### 9.4. Measuring Revocation Propagation
 
-Nên có metric:
+Track metrics:
 
-- Thời điểm CA ghi nhận revoke và publish CRL/OCSP.
-- Thời điểm từng region/client tải status mới.
-- Tỷ lệ verifier đã từ chối certificate cũ trong negative tests.
-- Số client offline/unacknowledged.
-- Tỷ lệ handshake vẫn trình certificate serial cũ.
-- Cache age và response freshness.
+- Timestamp CA recorded revocation and published CRL/OCSP.
+- Timestamp each region/client downloaded new status.
+- Ratio of verifiers rejecting the old certificate in negative tests.
+- Number of offline/unacknowledged clients.
+- Ratio of handshakes still presenting the old certificate serial.
+- Cache age and response freshness.
 
-**“CRL đã publish” không tương đương “mọi relying party đã từ chối certificate”.**
+**"CRL published" does not equate to "all relying parties rejected the certificate."**
 
-## 10. CA certificate revocation và trust anchor removal
+## 10. CA Certificate Revocation and Trust Anchor Removal
 
-Revocation của leaf certificate khác revocation của intermediate/root CA certificate vì **CA nằm trong chuỗi phát hành và có thể ảnh hưởng nhiều certificate con**.
+Revocation of a leaf certificate differs from revocation of an intermediate/root CA certificate because **CAs sit inside the issuance chain and can affect many child certificates**.
 
-### 10.1. Leaf certificate
+### 10.1. Leaf Certificate
 
-Leaf certificate thường đại diện cho server, client, user hoặc service. Khi revoke:
+A leaf certificate usually represents a server, client, user, or service. Upon revocation:
 
-- Issuer đưa serial của leaf vào CRL hoặc OCSP status.
-- Relying parties kiểm tra chain và revocation theo policy.
-- Service thay certificate/private key và cập nhật endpoint.
-- Chữ ký hoặc phiên cũ được đánh giá theo policy thời gian/trust.
+- The issuer places the leaf serial in a CRL or OCSP status.
+- Relying parties check chain and revocation per policy.
+- Services replace certificate/private key and update endpoints.
+- Historical signatures or sessions are evaluated per time/trust policy.
 
-### 10.2. Intermediate CA certificate
+### 10.2. Intermediate CA Certificate
 
-Intermediate CA được parent CA cấp certificate và dùng private key để ký certificates khác. Nếu intermediate private key compromise:
+An intermediate CA is issued a certificate by a parent CA and uses its private key to sign other certificates. If an intermediate private key is compromised:
 
-1. Dừng issuance/CA signing bằng key đó.
-2. Parent CA xem xét revoke **intermediate CA certificate**.
-3. Công bố status và hướng dẫn relying parties xử lý chain.
-4. Đánh giá các certificates do intermediate phát hành.
-5. Tạo intermediate/key mới và cập nhật CA hierarchy/trust.
-6. Giữ bằng chứng certificate issuance, CRLs, OCSP và các artifacts lịch sử.
+1. Stop issuance/CA signing with that key.
+2. Parent CA considers revoking the **intermediate CA certificate**.
+3. Publish status and guide relying parties on handling the chain.
+4. Assess certificates issued by the intermediate.
+5. Create a new intermediate/key and update the CA hierarchy/trust.
+6. Retain certificate issuance evidence, CRLs, OCSP, and historical artifacts.
 
-Nếu intermediate key bị compromise, các certificate con có thể đã được attacker phát hành ngoài hệ thống CA. Chỉ revoke certificate của một leaf cụ thể là không đủ nếu chưa đánh giá toàn bộ issuance scope.
+If an intermediate key is compromised, child certificates may have been issued by attackers outside the CA system. Revoking just one specific leaf certificate is insufficient without evaluating the full issuance scope.
 
-### 10.3. Root trust anchor
+### 10.3. Root Trust Anchor
 
-Root CA thường được cấu hình như **trust anchor** ở ngoài đường validation thông thường. Việc root certificate tự xuất hiện trong CRL hoặc tự ký một thông báo revoke **không tự khiến mọi relying party xóa nó khỏi trust store**.
+A root CA is typically configured as a **trust anchor** outside normal path validation. A root certificate appearing on a CRL or self-signing a revocation notice **does not automatically cause relying parties to remove it from trust stores**.
 
-Root key compromise thường đòi:
+Root key compromise usually requires:
 
-- Quyết định PKI governance về việc ngừng tin root.
-- Phân phối trust-store update/removal tới relying parties.
-- Thiết lập root/key mới và certificate hierarchy thay thế.
-- Xử lý intermediate/leaf certificates phụ thuộc.
-- Kiểm tra thiết bị offline, legacy clients và pinned roots.
+- PKI governance decision to stop trusting the root.
+- Distributing trust-store updates/removals to relying parties.
+- Establishing a new root/key and replacement certificate hierarchy.
+- Handling dependent intermediate/leaf certificates.
+- Addressing offline devices, legacy clients, and pinned roots.
 
-### 10.4. CA signing key cần xử lý CRL/OCSP như thế nào?
+### 10.4. How Must CA Signing Keys Handle CRL/OCSP?
 
-Một CA thường dùng signing key để ký certificate và có thể ký CRL; OCSP responder có thể dùng key riêng hoặc delegated responder certificate. Khi CA key compromise:
+A CA normally uses a signing key to sign certificates and possibly CRLs; an OCSP responder may use a separate key or delegated responder certificate. When a CA key is compromised:
 
-- Không tiếp tục tin CRL/OCSP response mới chỉ vì chữ ký mật mã hợp lệ nếu signer đã mất trust.
-- Xác định delegated CRL signer/OCSP responder có bị ảnh hưởng không.
-- Dùng parent CA hoặc trust governance để công bố trạng thái phù hợp.
-- Xử lý certificate chain và trust anchors theo PKI incident plan.
+- Do not keep trusting new CRL/OCSP responses merely because cryptographic signatures are valid if the signer lost trust.
+- Determine whether delegated CRL signers/OCSP responders were affected.
+- Use the parent CA or trust governance to publish appropriate status.
+- Handle certificate chains and trust anchors per the PKI incident plan.
 
-**Không mặc định CA đã revoke là vẫn có thể dùng chính CA key bị compromise để công bố trạng thái thu hồi đáng tin.**
+**Never assume a revoked CA can still use the same compromised CA key to publish trustworthy revocation status.**
 
-## 11. Certificate revocation và historical signature validation
+## 11. Certificate Revocation and Historical Signature Validation
 
-Một chữ ký được tạo trước ngày revoke có thể vẫn cần được kiểm tra nhiều năm sau. Vì vậy, **revocation hiện tại** và **đánh giá chữ ký tại thời điểm ký** là hai câu hỏi khác nhau.
+A signature created before the revocation date may still need verification years later. Hence, **current revocation** and **evaluating a signature at signing time** are two separate questions.
 
-### 11.1. Verify chữ ký khác kiểm tra certificate status
+### 11.1. Signature Verification Differs from Checking Certificate Status
 
-Quy trình xác minh chữ ký số có thể gồm:
+A digital signature verification workflow may include:
 
-1. Kiểm tra chữ ký trên đúng message/document bytes bằng public key.
-2. Xây dựng và xác minh certificate path tới trust anchor được chấp nhận.
-3. Kiểm tra validity, key usage, extended key usage, name constraints và policy.
-4. Kiểm tra revocation status theo yêu cầu.
-5. Nếu xác minh lịch sử, đánh giá certificate/key **ở thời điểm ký** bằng timestamp và evidence phù hợp.
+1. Verify the signature over exact message/document bytes using the public key.
+2. Build and validate the certificate path to an accepted trust anchor.
+3. Check validity, key usage, extended key usage, name constraints, and policies.
+4. Check revocation status as required.
+5. For historical verification, evaluate certificate/key **at signing time** using appropriate timestamps and evidence.
 
-Một phép Verify trả về true chỉ chứng minh phép toán chữ ký phù hợp với public key và bytes được kiểm tra. Nó không chứng minh certificate chưa bị revoke, signer có thẩm quyền nghiệp vụ hoặc chữ ký được tạo trước compromise.
+A `Verify` returning true only proves the signature math matches the public key and tested bytes. It does not prove the certificate wasn't revoked, the signer had business authority, or the signature predates compromise.
 
-### 11.2. Trusted timestamp hỗ trợ điều gì?
+### 11.2. What Does a Trusted Timestamp Support?
 
-Một timestamp token từ **Time-Stamp Authority (TSA)** có thể cung cấp bằng chứng rằng một message imprint/signature đã tồn tại không muộn hơn một thời điểm được TSA xác nhận, theo profile và trust policy áp dụng.
+A timestamp token from a **Time-Stamp Authority (TSA)** can provide evidence that a message imprint/signature existed no later than a time certified by the TSA, per applicable profile and trust policy.
 
-Timestamp có thể hỗ trợ phân biệt chữ ký được tạo trước và sau thời điểm compromise, nhưng:
+Timestamps can help distinguish signatures created before vs after compromise, yet:
 
-- TSA certificate và timestamp token cũng cần validation/revocation.
-- Đồng hồ của ứng dụng hoặc trường signedAt tự khai không thay thế TSA.
-- Timestamp không chứng minh người ký đã được business owner phê duyệt.
-- Nếu key compromise có thể đã xảy ra trước timestamp, vẫn phải đánh giá evidence và policy.
+- The TSA certificate and timestamp token also require validation/revocation checks.
+- Application clocks or self-declared `signedAt` fields do not replace a TSA.
+- Timestamps do not prove the signer had business-owner approval.
+- If key compromise may have occurred before the timestamp, evidence and policy still require evaluation.
 
-### 11.3. Lưu public evidence sau private-key destruction
+### 11.3. Retaining Public Evidence After Private-Key Destruction
 
-Đối với chữ ký cần xác minh lâu dài, cân nhắc lưu:
+For signatures needing long-term verification, consider retaining:
 
-- Original signed bytes và signature.
-- Certificate và chain liên quan, serial/issuer/fingerprint.
-- Public key hoặc trust reference có thể tái dựng.
-- CRL/OCSP response và thời điểm thu thập.
-- Timestamp token, validation data và thuật toán.
-- Audit event về signer principal, key ID/version, request/approval.
-- Revocation reason, revocation date và invalidity date khi có.
+- Original signed bytes and signature.
+- Certificate and related chain, serial/issuer/fingerprint.
+- Public key or reconstructible trust reference.
+- CRL/OCSP responses and collection timestamps.
+- Timestamp tokens, validation data, and algorithms.
+- Audit events regarding signer principal, key ID/version, request/approval.
+- Revocation reason, revocation date, and invalidity date when present.
 
-**Không cần giữ private signing key chỉ để Verify chữ ký lịch sử.** Giữ private key có thể tiếp tục tạo chữ ký mới; public evidence và validation data mới phục vụ việc xác minh.
+**Do not retain a private signing key solely to verify historical signatures.** Keeping the private key enables creating new signatures; public evidence and validation data serve verification.
 
-### 11.4. Revoked certificate vẫn có thể Verify toán học
+### 11.4. Revoked Certificates Can Still Mathematically Verify
 
-Sau revocation, một thư viện có thể vẫn thực hiện phép Verify bằng public key trong certificate và trả true. Ứng dụng phải tách kết quả:
+Post-revocation, a library may still run `Verify` using the public key in the certificate and return true. Applications must separate outcomes:
 
-| Kiểm tra | Kết quả có thể có | Ý nghĩa |
+| Check | Possible outcomes | Meaning |
 | --- | --- | --- |
-| Signature math | Valid | Chữ ký khớp public key/message |
-| Certificate path | Valid/Invalid | Chain có được tin tới trust anchor không |
-| Certificate status | Good/Revoked/Unknown | Status evidence theo issuer và policy |
-| Time validation | Valid/Invalid/Indeterminate | Có đủ căn cứ cho thời điểm kiểm tra/ký không |
-| Business authorization | Allowed/Denied | Người ký/nội dung có được phép không |
+| Signature math | Valid | Signature matches public key/message |
+| Certificate path | Valid/Invalid | Whether chain is trusted to a trust anchor |
+| Certificate status | Good/Revoked/Unknown | Status evidence per issuer and policy |
+| Time validation | Valid/Invalid/Indeterminate | Whether sufficient basis exists for check/signing time |
+| Business authorization | Allowed/Denied | Whether signer/content is authorized |
 
-Không gộp các kết quả thành một boolean tổng quát nếu ứng dụng cần quyết định pháp lý hoặc thanh toán.
+Never collapse these checks into a single generic boolean if the application makes legal or payment decisions.
 
-## 12. KMS/HSM: disable, revoke, delete và destroy
+## 12. KMS/HSM: Disable, Revoke, Delete, and Destroy
 
-KMS/HSM quản lý **key material và quyền thực hiện crypto operations**; PKI quản lý certificate issuance/trust/revocation. Hai control planes phải được phối hợp.
+KMS/HSM manages **key material and permission to run crypto operations**; PKI manages certificate issuance/trust/revocation. Both control planes must be coordinated.
 
-### 12.1. Trạng thái không đồng nghĩa nhau
+### 12.1. States Are Not Synonymous
 
-| Hành động/trạng thái | Ý nghĩa thường gặp | Câu hỏi cần xác minh |
+| Action/state | Common meaning | Questions to verify |
 | --- | --- | --- |
-| **Disable** | Chặn operation qua backend | Sign/Decrypt/Agree nào bị chặn? Có propagation delay? |
-| **Retire** | Ngừng dùng cho operation mới theo policy nội bộ | Có còn quyền Decrypt/Verify/Unwrap lịch sử? |
-| **Certificate revoke** | Issuer công bố certificate không còn được tin | CRL/OCSP/trust update đã được relying parties áp dụng? |
-| **Schedule deletion** | Lập lịch xóa theo cơ chế provider | Có waiting period/cancel window? |
-| **Pending deletion** | Đang chờ xóa | Key material còn có thể khôi phục/disable không? |
-| **Destroy** | Material bị hủy theo semantics provider | Backup, replicas, imports và recovery copies nào còn? |
+| **Disable** | Blocks operations via backend | Which Sign/Decrypt/Agree ops are blocked? Is there propagation delay? |
+| **Retire** | Stops new operations per internal policy | Do historical Decrypt/Verify/Unwrap rights remain? |
+| **Certificate revoke** | Issuer publishes certificate is no longer trusted | Have CRL/OCSP/trust updates been applied by relying parties? |
+| **Schedule deletion** | Schedules deletion per provider mechanism | Is there a waiting period/cancel window? |
+| **Pending deletion** | Awaiting deletion | Can key material still be recovered/disabled? |
+| **Destroy** | Material destroyed per provider semantics | What backups, replicas, imports, and recovery copies remain? |
 
-Không suy từ trạng thái **PendingDeletion** rằng key đã bị xóa vĩnh viễn. Không suy từ trạng thái **Disabled** rằng mọi bản sao raw key bên ngoài cũng vô dụng.
+Do not infer from `PendingDeletion` that the key is permanently deleted. Do not infer from `Disabled` that external raw key copies are useless.
 
-### 12.2. Tách certificate lifecycle khỏi key lifecycle
+### 12.2. Separating Certificate Lifecycle from Key Lifecycle
 
-Một quy trình quản lý nên theo dõi hai chuỗi trạng thái:
+A management workflow should track two state chains:
 
-~~~text
+```text
 CERTIFICATE:
   ISSUED -> ACTIVE -> REVOKED / EXPIRED -> ARCHIVED
 
 PRIVATE KEY:
   GENERATED -> ACTIVE -> DISABLED/RETIRED
            -> DESTROY_PENDING -> DESTROYED
-~~~
+```
 
-Hai chuỗi liên kết bằng **key ID, public key fingerprint, certificate serial/issuer và purpose**. Một private key có thể gắn nhiều certificates; một certificate có thể được thay bằng certificate mới dùng cùng key hoặc key mới. Policy phải ghi rõ tình huống nào được phép.
+Both chains link via **key ID, public key fingerprint, certificate serial/issuer, and purpose**. One private key may bind to multiple certificates; one certificate may be replaced by a new certificate using the same key or a new key. Policy must define which scenarios are permitted.
 
-### 12.3. Không dùng certificate revocation để thay IAM revoke
+### 12.3. Do Not Use Certificate Revocation to Replace IAM Revocation
 
-Nếu attacker có quyền gọi HSM Sign API, revoke certificate có thể làm relying parties từ chối certificate, nhưng **HSM vẫn có thể thực hiện Sign**. Cần thu hồi IAM grant/session, chặn signer workload và disable key operation phù hợp.
+If an attacker holds permission to call the HSM Sign API, revoking the certificate may cause relying parties to reject the certificate, yet **the HSM can still execute Sign**. Revoke IAM grants/sessions, block signer workloads, and disable corresponding key operations.
 
-Ngược lại, revoke IAM principal không tự làm relying parties ngừng tin certificate cũ nếu private key đã bị copy. Cần công bố revocation/trust update.
+Conversely, revoking an IAM principal does not make relying parties stop trusting the old certificate if the private key was copied. Publish revocation/trust updates.
 
-### 12.4. Hủy key và bản sao
+### 12.4. Destroying Keys and Copies
 
-Trước destruction, phải biết:
+Before destruction, know:
 
-- Key material có trong HSM replicas, backup blobs hoặc disaster recovery domains không?
-- Có file export, PKCS#12/PEM, keystore, secret manager version hoặc process dump không?
-- Provider dùng logical key với nhiều material versions hay resource riêng?
-- Delete có propagation và retention period như thế nào?
-- Có recovery key/backup domain nào có thể restore lại material không?
-- Certificate/public evidence nào phải giữ?
+- Does key material exist in HSM replicas, backup blobs, or disaster recovery domains?
+- Are there export files, PKCS#12/PEM, keystores, secret manager versions, or process dumps?
+- Does the provider use a logical key with multiple material versions or separate resources?
+- What are deletion propagation and retention periods?
+- Can a recovery key/backup domain restore the material?
+- Which certificates/public evidence must be retained?
 
-Nếu không thể chứng minh mọi bản copy đã bị hủy, báo cáo phải nêu **phạm vi đã xác minh và residual copies/unknowns**. Không tuyên bố “khóa bị xóa khỏi mọi nơi” dựa trên một API Delete thành công.
+If you cannot prove all copies were destroyed, reports must state **verified scope and residual copies/unknowns**. Never claim "key deleted everywhere" based on one successful Delete API call.
 
-## 13. Destruction readiness: điều kiện trước khi hủy private key
+## 13. Destruction Readiness: Conditions Before Destroying a Private Key
 
-Certificate revocation là một điều kiện quan trọng, nhưng không phải điều kiện duy nhất. Một key chỉ đủ điều kiện destruction khi **trust, dependencies, evidence, backup/DR và retention** đã được xử lý.
+Certificate revocation is an important condition, yet not the sole condition. A key is eligible for destruction only when **trust, dependencies, evidence, backup/DR, and retention** have been addressed.
 
-### 13.1. Checklist trước destruction
+### 13.1. Pre-Destruction Checklist
 
-1. **Identity:** Xác định đúng key ID/version, public key fingerprint và mọi certificate dùng key đó.
-2. **Issuer:** Xác định CA/issuer có thẩm quyền và quy trình revoke tương ứng.
-3. **Revocation request:** Yêu cầu đã được CA tiếp nhận và serial/reason/time đúng?
-4. **Publication:** CRL/OCSP hoặc trust-store update đã được publish?
-5. **Propagation:** Relying parties/regions/partners đã áp dụng hoặc có residual risk được phê duyệt?
-6. **Use containment:** HSM/KMS Sign/handshake/operation mới đã bị chặn theo mục tiêu?
-7. **Replacement:** Certificate/key mới đã được triển khai nếu service cần tiếp tục hoạt động?
-8. **Historical evidence:** Certificate, public key, chain, CRL/OCSP, timestamp và audit đã được giữ?
-9. **Data dependencies:** Các encrypted data, signed records hoặc protocol dependencies có cần private key cũ không?
-10. **Backups:** Snapshot, replicas, HSM backup domain và exported copies đã được kiểm kê?
-11. **Recovery:** Có nhu cầu recovery hợp lệ nào còn tồn tại? Nếu có, đã có phương án an toàn?
-12. **Legal/retention:** Legal hold, contract, regulatory retention và evidence requirements đã được kiểm tra?
-13. **Approval:** Owner, Security/PKI, Data owner và operator đã phê duyệt theo separation of duties?
-14. **Destruction:** Provider operation đã hoàn tất, không còn ở trạng thái pending?
-15. **Verification:** Có evidence key không còn dùng/restore được trong phạm vi kiểm soát và có báo cáo residual copies?
+1. **Identity:** identify exact key ID/version, public key fingerprint, and all certificates using that key.
+2. **Issuer:** identify authoritative CA/issuer and corresponding revocation workflow.
+3. **Revocation request:** has the CA accepted the request with accurate serial/reason/time?
+4. **Publication:** have CRL/OCSP or trust-store updates been published?
+5. **Propagation:** have relying parties/regions/partners applied it or approved residual risk?
+6. **Use containment:** have new HSM/KMS Sign/handshake/operations been blocked per goal?
+7. **Replacement:** has a new certificate/key been deployed if service must continue?
+8. **Historical evidence:** are certificates, public keys, chains, CRL/OCSP, timestamps, and audits preserved?
+9. **Data dependencies:** do encrypted data, signed records, or protocol dependencies need the old private key?
+10. **Backups:** have snapshots, replicas, HSM backup domains, and exported copies been inventoried?
+11. **Recovery:** do any valid recovery needs remain? If so, is a safe plan in place?
+12. **Legal/retention:** have legal holds, contracts, regulatory retention, and evidence needs been checked?
+13. **Approval:** have Owner, Security/PKI, Data owner, and operator approved per separation of duties?
+14. **Destruction:** has the provider operation completed, no longer pending?
+15. **Verification:** does evidence show the key is no longer usable/recoverable in controlled scope, with residual copies reported?
 
-### 13.2. Khi nào có thể cần giữ key cũ lâu hơn?
+### 13.2. When Might an Old Key Need Longer Retention?
 
-Một số **decryption keys** có thể cần giữ để mở dữ liệu lịch sử; một số **CA signing keys** có thể cần để hoàn thành hoạt động CA hoặc phát hành CRL/OCSP trong một kế hoạch chuyển đổi. Với private signing key leaf thông thường, nhu cầu giữ private key chỉ để Verify lịch sử thường không có cơ sở vì public key đủ cho Verify.
+Certain **decryption keys** may need retention to open historical data; certain **CA signing keys** may be needed to finish CA operations or issue CRLs/OCSP during a transition plan. For typical leaf signing private keys, retaining the private key solely for historical Verify is usually unwarranted since the public key suffices for Verify.
 
-Nếu key cũ cần giữ tạm thời cho migration:
+If an old key must be retained temporarily for migration:
 
-- Chỉ cho phép **operation tối thiểu**.
-- Tách quyền người vận hành migration khỏi business signer.
-- Có time limit, approval và audit.
-- Không dùng key bị compromised để tạo chữ ký mới.
-- Giữ key trong HSM boundary và lên kế hoạch destruction rõ.
+- Allow only **minimal operations**.
+- Separate migration operator privileges from business signers.
+- Enforce time limits, approvals, and auditing.
+- Never use a compromised key to generate new signatures.
+- Keep the key inside the HSM boundary with a clear destruction schedule.
 
-### 13.3. Khi nào phải revoke ngay dù chưa thể destroy?
+### 13.3. When to Revoke Immediately Even Before Destruction Is Possible
 
-Nếu private key bị compromise, certificate cần được revoke theo incident policy ngay khi quyết định có thẩm quyền được đưa ra, kể cả khi:
+If a private key is compromised, the certificate must be revoked per incident policy as soon as an authorized decision is made, even if:
 
-- Dữ liệu lịch sử còn cần xử lý.
-- Backup/DR chưa được di chuyển.
-- Evidence collection chưa hoàn tất toàn bộ.
-- Private key vẫn đang ở HSM vì cần containment/migration.
+- Historical data still needs processing.
+- Backups/DR have not yet migrated.
+- Evidence collection is not yet 100% complete.
+- The private key remains in the HSM for containment/migration.
 
-**Revocation không đòi hỏi phải destroy private key trước.** Có thể revoke trust, disable Sign và bảo toàn key trong boundary để điều tra/migration, rồi destroy khi đủ điều kiện.
+**Revocation does not require destroying the private key first.** You can revoke trust, disable Sign, preserve the key inside the boundary for investigation/migration, and then destroy when eligible.
 
-## 14. Java 17: policy gate cho certificate status và destruction
+## 14. Java 17: Policy Gate for Certificate Status and Destruction
 
-Ví dụ sau mô hình hóa hai quyết định riêng:
+The following example models two separate decisions:
 
-- **Certificate acceptance:** relying party có thể chấp nhận certificate status evidence hay không?
-- **Private-key destruction:** key có đủ điều kiện hủy hay không?
+- **Certificate acceptance:** can a relying party accept certificate status evidence?
+- **Private-key destruction:** is the key eligible for destruction?
 
-Nó không tự tải CRL/OCSP, không gọi KMS/HSM và không thay PKIX validation. Mục tiêu là thể hiện **revocation status phải được xử lý trước destruction**, còn destruction cần thêm điều kiện.
+It does not fetch CRL/OCSP itself, call KMS/HSM, or replace PKIX validation. Its goal is to demonstrate **revocation status must be handled before destruction**, while destruction requires additional conditions.
 
 ~~~java
 import java.time.Instant;
@@ -708,7 +708,7 @@ public final class CertificateRevocationDestructionPolicy {
 }
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~text
 Certificate accepted: false
@@ -716,25 +716,25 @@ Destruction allowed: false
 Destruction reason: RELYING_PARTIES_NOT_REVIEWED
 ~~~
 
-### 14.1. Giới hạn của ví dụ
+### 14.1. Limitations of the Example
 
-1. **StatusEvidence** là metadata giả lập; production phải xác minh CRL/OCSP signature, issuer, CertID, freshness và chain bằng PKI library/provider.
-2. Code xử lý **SOFT_FAIL** như một trạng thái cần quyết định riêng, không tự chấp nhận. Đây là lựa chọn có chủ ý để không biến unavailable thành good.
-3. **certificateRevocationRequirementSatisfied** có nghĩa revocation đã được publish khi policy yêu cầu, hoặc có evidence/approval rằng không cần tạo revocation entry; nó không chứng minh mọi clients đã áp dụng.
-4. **keyUseDisabled** phải được xác nhận ở HSM/KMS và workload, không chỉ trong application database.
-5. Các boolean prerequisites phải lấy từ evidence/approval service có thẩm quyền, không nhận trực tiếp từ client.
-6. Code không kiểm tra CA hierarchy, trust anchor removal, certificate path hoặc historical timestamp.
-7. Code không thực hiện Destroy; nó chỉ đưa ra quyết định policy trước một operation được kiểm soát.
+1. **StatusEvidence** is mocked metadata; production must verify CRL/OCSP signatures, issuer, CertID, freshness, and chain using PKI libraries/providers.
+2. Code treats **SOFT_FAIL** as a state needing a separate decision rather than auto-accepting. This is intentional to avoid turning unavailable into good.
+3. **certificateRevocationRequirementSatisfied** means revocation was published when policy required, or evidence/approval confirmed no revocation entry was needed; it does not prove all clients enforced it.
+4. **keyUseDisabled** must be confirmed at HSM/KMS and workloads, not just in an application database.
+5. Boolean prerequisites must come from authoritative evidence/approval services, never directly from clients.
+6. Code does not check CA hierarchy, trust anchor removal, certificate paths, or historical timestamps.
+7. Code does not execute Destroy; it only makes a policy decision prior to a controlled operation.
 
-### 14.2. Khi nào dùng hard-fail?
+### 14.2. When to Use Hard-Fail?
 
-Với certificate dùng để xác thực **high-risk service identity, administrative access hoặc CA relationships**, việc không lấy được status có thể cần từ chối. Với hệ thống khác, soft-fail có thể được cân nhắc nhưng phải có **risk acceptance, cache freshness, outage handling và monitoring**.
+For certificates authenticating **high-risk service identities, administrative access, or CA relationships**, failing to obtain status may require rejection. For other systems, soft-fail may be considered yet requires **risk acceptance, cache freshness, outage handling, and monitoring**.
 
-Không cấu hình soft-fail chỉ để tránh downtime mà không ghi rõ attacker có thể tiếp tục được tin certificate bị revoke trong trường hợp nào.
+Never configure soft-fail solely to avoid downtime without documenting under which conditions an attacker could continue having a revoked certificate trusted.
 
-## 15. Java 17: PKIX revocation checking với CRL
+## 15. Java 17: PKIX Revocation Checking with CRL
 
-Java PKI cung cấp **CertPathValidator** và **PKIXRevocationChecker** để kiểm tra certificate path và revocation status. Ví dụ dưới đây minh họa cấu hình ưu tiên CRL và không fallback sang cơ chế khác.
+Java PKI provides **CertPathValidator** and **PKIXRevocationChecker** to validate certificate paths and revocation status. The example below illustrates configuring CRL preference without fallback to other mechanisms.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -775,377 +775,376 @@ public final class PkixCrlValidation {
 }
 ~~~
 
-### 15.1. Cách đọc ví dụ
+### 15.1. How to Read This Example
 
-- **Trust anchors** phải đến từ trust store được phê duyệt; không lấy trực tiếp từ certificate do peer gửi.
-- **CertPath** cần được xây dựng từ đúng certificate chain; trust anchor thường được cung cấp riêng.
-- **PREFER_CRLS** yêu cầu checker ưu tiên CRL.
-- **NO_FALLBACK** ngăn fallback sang cơ chế revocation khác khi CRL không dùng được.
-- Revocation checker thực tế phụ thuộc **JDK provider, CRL distribution points, cấu hình và nguồn status**.
-- Khi validation thất bại, ứng dụng phải phân biệt **revoked, status unavailable, invalid chain, expired certificate và lỗi cấu hình** trong xử lý/log.
+- **Trust anchors** must come from an approved trust store; never take them directly from peer-sent certificates.
+- **CertPath** must be built from the right certificate chain; the trust anchor is normally supplied separately.
+- **PREFER_CRLS** instructs the checker to prefer CRLs.
+- **NO_FALLBACK** prevents falling back to another revocation mechanism when CRLs are unavailable.
+- Actual revocation checking depends on **JDK provider, CRL distribution points, configuration, and status sources**.
+- When validation fails, applications must distinguish **revoked, status unavailable, invalid chain, expired certificate, and config errors** in handling/logs.
 
-### 15.2. Những điều production phải cấu hình thêm
+### 15.2. Additional Production Configurations Needed
 
-1. Trust store và trust anchor được bảo vệ, cập nhật theo governance.
-2. CRL distribution point có thể truy cập từ môi trường chạy, hoặc CRLs được cung cấp qua nguồn offline được kiểm chứng.
-3. CRL signature, issuer, scope, thisUpdate/nextUpdate được kiểm tra.
-4. Cache/refresh, network timeout và stale status có policy rõ.
-5. Audit không ghi private key, credentials hoặc dữ liệu handshake nhạy cảm.
-6. Unit/integration tests có certificate revoked, certificate good, CRL stale, CRL sai issuer và CRL unavailable.
-7. Nếu dùng OCSP, phải cấu hình và kiểm thử riêng; không suy từ một CRL example rằng OCSP đã được kiểm tra.
+1. Protected trust stores and trust anchors updated per governance.
+2. CRL distribution points reachable from the runtime environment, or CRLs supplied via verified offline sources.
+3. CRL signature, issuer, scope, and `thisUpdate`/`nextUpdate` checked.
+4. Explicit policies for cache/refresh, network timeouts, and stale status.
+5. Audits do not log private keys, credentials, or sensitive handshake data.
+6. Unit/integration tests cover revoked certificates, good certificates, stale CRLs, wrong-issuer CRLs, and unavailable CRLs.
+7. If using OCSP, configure and test separately; never infer from a CRL example that OCSP is verified.
 
-**Không dùng SOFT_FAIL như một cách sửa lỗi kết nối OCSP/CRL** nếu security policy yêu cầu hard-fail. Mọi ngoại lệ soft-fail cần risk acceptance và telemetry.
+**Never use SOFT_FAIL as a workaround for OCSP/CRL connectivity issues** when security policy mandates hard-fail. Any soft-fail exception requires risk acceptance and telemetry.
 
-## 16. Certificate renewal, reissue và rekey trước destruction
+## 16. Certificate Renewal, Reissue, and Rekey Before Destruction
 
-Trước khi hủy private key cũ, cần xác định certificate thay thế có dùng **key material mới** hay chỉ phát hành lại certificate với cùng public key.
+Before destroying an old private key, determine whether the replacement certificate uses **new key material** or merely reissues a certificate with the same public key.
 
-| Hành động | Certificate | Public/private key | Ý nghĩa |
+| Action | Certificate | Public/private key | Meaning |
 | --- | --- | --- | --- |
-| **Renew/reissue với cùng key** | Certificate mới, serial/validity có thể khác | Key pair không đổi | Không đáp ứng policy yêu cầu thay key material |
-| **Rekey** | Certificate mới | Sinh key pair mới | Chuyển identity/certificate sang public key mới |
-| **Replace issuer/CA** | Chain hoặc issuer thay đổi | Có thể thay leaf và/hoặc CA keys | Migration trust hierarchy |
-| **Revoke old certificate** | Old serial bị đánh dấu revoked | Key có thể vẫn tồn tại | Relying parties cần cập nhật status |
-| **Destroy old private key** | Certificate/public evidence vẫn có thể được lưu | Private material bị hủy | Ngăn dùng lại key trong boundary đã kiểm soát |
+| **Renew/reissue with same key** | New certificate; serial/validity may differ | Key pair unchanged | Does not satisfy policies requiring key material replacement |
+| **Rekey** | New certificate | New key pair generated | Transitions identity/certificate to a new public key |
+| **Replace issuer/CA** | Chain or issuer changes | May change leaf and/or CA keys | Trust hierarchy migration |
+| **Revoke old certificate** | Old serial marked revoked | Key may still exist | Relying parties need status updates |
+| **Destroy old private key** | Certificate/public evidence may still be retained | Private material destroyed | Prevents reusing key within controlled boundary |
 
-### 16.1. Rủi ro reissue cùng key sau compromise
+### 16.1. Risk of Reissuing with the Same Key After Compromise
 
-Nếu private key đã bị lộ, việc xin certificate mới với **cùng public key** không khắc phục compromise. Attacker vẫn giữ private key tương ứng và có thể dùng certificate mới nếu issuer cấp lại.
+If a private key was exposed, requesting a new certificate with the **same public key** does not remediate the compromise. The attacker still possesses the corresponding private key and can use the new certificate if the issuer reissues it.
 
-Trong compromise, cần **rekey thật**: sinh key pair mới, phát certificate mới với public key mới, cập nhật clients và thu hồi certificate cũ. Kiểm tra SPKI fingerprint để xác minh key đã thay.
+In a compromise, **truly rekey**: generate a new key pair, issue a new certificate with the new public key, update clients, and revoke the old certificate. Check the SPKI fingerprint to verify the key changed.
 
-### 16.2. Khi nào có thể reissue cùng key?
+### 16.2. When Can You Reissue with the Same Key?
 
-Một số tình huống routine có thể reissue cùng key nếu:
+Some routine situations may reissue with the same key if:
 
-- Private key vẫn được bảo vệ và chưa vượt cryptoperiod.
-- Chỉ cần thay thông tin certificate hoặc validity theo policy.
-- PKI profile/algorithm và risk assessment cho phép.
-- Không có yêu cầu bắt buộc rekey theo thời gian hoặc sự cố.
+- The private key remains protected and within its cryptoperiod.
+- Only certificate attributes or validity need updating per policy.
+- PKI profile/algorithm and risk assessment allow it.
+- No mandatory time-based or incident-based rekey requirement applies.
 
-Không nhầm **certificate renewal** với **key rotation** trong inventory và báo cáo.
+Never confuse **certificate renewal** with **key rotation** in inventories and reports.
 
-### 16.3. Thay key cần kiểm tra downstream
+### 16.3. Changing Keys Requires Downstream Checks
 
-Khi rekey:
+When rekeying:
 
-- Cập nhật certificate trên load balancer, ingress, proxy, sidecar và service.
-- Cập nhật trust/pinning ở clients nếu có.
-- Cập nhật mTLS peer configurations hai chiều.
-- Kiểm tra HSM key alias/version và workload IAM.
-- Drain connection pools hoặc TLS sessions theo yêu cầu.
-- Giữ public certificate cũ để Verify lịch sử khi cần.
+- Update certificates on load balancers, ingress, proxies, sidecars, and services.
+- Update client trust/pinning if present.
+- Update bidirectional mTLS peer configurations.
+- Check HSM key aliases/versions and workload IAM.
+- Drain connection pools or TLS sessions as needed.
+- Retain old public certificates for historical Verify when required.
 
-## 17. Hủy private key theo loại certificate
+## 17. Destroying Private Keys by Certificate Type
 
-### 17.1. TLS server/client authentication key
+### 17.1. TLS Server/Client Authentication Key
 
-Khi leaf certificate bị revoke:
+When a leaf certificate is revoked:
 
-1. Ngừng trình certificate/private key cũ cho handshake mới.
-2. Revoke certificate và publish status.
-3. Triển khai certificate/key mới.
-4. Cập nhật session/cache và kiểm tra mTLS peers.
-5. Giữ certificate chain/status evidence.
-6. Disable/destroy private key cũ sau dependency/backup review.
+1. Stop presenting the old certificate/private key for new handshakes.
+2. Revoke the certificate and publish status.
+3. Deploy the new certificate/key.
+4. Update sessions/caches and verify mTLS peers.
+5. Retain certificate chain/status evidence.
+6. Disable/destroy old private key after dependency/backup review.
 
-TLS traffic keys của những session đã thiết lập là **session-specific keys**, không phải private key của certificate. Xử lý session resumption/connection draining riêng.
+TLS traffic keys of already-established sessions are **session-specific keys**, not the certificate's private key. Handle session resumption/connection draining separately.
 
-### 17.2. Code-signing key
+### 17.2. Code-Signing Key
 
-Code-signing certificate bị revoke có thể ảnh hưởng đến khả năng OS, package manager hoặc deployment pipeline tin artifact đã ký. Cần:
+A revoked code-signing certificate can affect whether OSes, package managers, or deployment pipelines trust signed artifacts. Steps:
 
-- Ngừng ký release mới bằng key/certificate cũ.
-- Revoke certificate và cập nhật trust/status theo nền tảng phân phối.
-- Kiểm kê artifact đã ký, timestamp và release provenance.
-- Tạo signer mới trong HSM/signing service.
-- Xác định cách xử lý artifact cũ: tiếp tục tin, chặn hoặc re-sign theo chính sách phát hành.
-- Destroy private key sau evidence/backup review.
+- Stop signing new releases with the old key/certificate.
+- Revoke the certificate and update trust/status per distribution platform.
+- Inventory signed artifacts, timestamps, and release provenance.
+- Create a new signer in the HSM/signing service.
+- Decide handling for old artifacts: continue trusting, block, or re-sign per release policy.
+- Destroy the private key after evidence/backup review.
 
-**Re-sign artifact cũ** không xóa việc artifact từng được ký bằng key cũ; phải giữ provenance và lịch sử release.
+**Re-signing old artifacts** does not erase the fact they were once signed with the old key; preserve provenance and release history.
 
-### 17.3. Document/electronic signing key
+### 17.3. Document/Electronic Signing Key
 
-Với chữ ký tài liệu, certificate revocation có thể ảnh hưởng đến đánh giá chữ ký ở hiện tại và lịch sử. Cần giữ:
+For document signing, certificate revocation can impact current and historical signature evaluation. Retain:
 
-- Original document và signature container.
+- Original document and signature container.
 - Certificate chain, OCSP/CRL evidence.
-- Trusted timestamp và validation material nếu profile yêu cầu.
-- Quyết định revocation và mốc thời gian.
+- Trusted timestamps and validation material if required by profile.
+- Revocation decisions and timeline milestones.
 
-Không xóa private key trước khi giữ những bằng chứng cần thiết, nhưng cũng **không giữ private signer chỉ để Verify**. Public key đủ cho phép toán xác minh; trust evaluation cần evidence riêng.
+Do not delete the private key before preserving needed evidence, yet also **do not retain the private signer solely for Verify**. The public key suffices for verification math; trust evaluation needs separate evidence.
 
-### 17.4. Intermediate CA signing key
+### 17.4. Intermediate CA Signing Key
 
-Khi intermediate key bị retire/compromise:
+When an intermediate key is retired/compromised:
 
-- Parent CA xử lý certificate của intermediate theo PKI policy.
-- Đánh giá các leaf certificates do intermediate phát hành.
-- Chuyển issuance sang intermediate mới.
-- Đảm bảo CRL/OCSP responder và certificate status còn đáng tin.
-- Giữ CA database, serial allocation, audit và signed artifacts cần thiết.
-- Hủy private key cũ sau khi hoàn tất migration/retention và có approval.
+- Parent CA handles the intermediate's certificate per PKI policy.
+- Assess leaf certificates issued by the intermediate.
+- Switch issuance to a new intermediate.
+- Ensure CRL/OCSP responders and certificate statuses remain trustworthy.
+- Retain CA databases, serial allocations, audits, and needed signed artifacts.
+- Destroy the old private key after migration/retention completion and approval.
 
-### 17.5. Root CA signing key
+### 17.5. Root CA Signing Key
 
-Root key thường offline và có quy trình riêng. Khi retire:
+Root keys are normally offline and follow dedicated procedures. When retiring:
 
-- Tạo root hierarchy mới và phân phối trust anchor qua kênh governance.
-- Lập kế hoạch cross-sign/transition nếu profile cho phép.
-- Thông báo relying parties và xử lý thiết bị không thể cập nhật tự động.
-- Giữ root certificate, policy, ceremony evidence và certificate chain lịch sử.
-- Hủy root private key theo key ceremony và quorum.
+- Create a new root hierarchy and distribute the trust anchor via governance channels.
+- Plan cross-signing/transition if the profile permits.
+- Notify relying parties and address devices unable to update automatically.
+- Retain root certificate, policy, ceremony evidence, and historical certificate chains.
+- Destroy the root private key via key ceremony and quorum.
 
-Nếu root key compromise, **trust anchor removal/replacement** là quyết định governance rộng hơn việc thu hồi một leaf certificate. Không dùng CRL đơn lẻ làm cơ chế duy nhất.
+If a root key is compromised, **trust anchor removal/replacement** is a broader governance decision than revoking a leaf certificate. Never rely on CRL alone as the sole mechanism.
 
-## 18. Case study: thu hồi certificate của Payments API trước khi hủy key
+## 18. Case Study: Revoking a Payments API Certificate Before Key Destruction
 
-Một nền tảng thanh toán Java có **Payments API** dùng certificate X.509 cho mTLS. Private key được giữ trong HSM; certificate do enterprise intermediate CA phát hành. Các đối tác có thể cache chain và OCSP response.
+A Java payments platform runs a **Payments API** using an X.509 certificate for mTLS. The private key stays in an HSM; the certificate was issued by an enterprise intermediate CA. Partners may cache chains and OCSP responses.
 
-### 18.1. Phát hiện
+### 18.1. Detection
 
-Security scanner phát hiện private key đã được export vào một build artifact có quyền truy cập rộng. Chưa có bằng chứng đối tác đã tải artifact, nhưng key đã xuất hiện ngoài boundary được duyệt.
+A security scanner discovers the private key was exported into a build artifact with broad read access. There is no proof partners downloaded the artifact, yet the key appeared outside approved boundaries.
 
-**Kết luận ban đầu:** Private key exposure được xác nhận ở artifact; việc bên ngoài đã đọc hoặc sử dụng key chưa được xác nhận. Certificate cần được đánh giá như compromised theo incident policy.
+**Initial conclusion:** Private key exposure is confirmed in the artifact; external reading or usage is unconfirmed. The certificate must be treated as compromised per incident policy.
 
-### 18.2. Containment và revocation
+### 18.2. Containment and Revocation
 
-1. Chặn build artifact download và giữ bản evidence trong kho được kiểm soát.
-2. Thu hồi credentials/grants của pipeline có liên quan.
-3. Ngừng sử dụng private key/certificate cũ cho handshake mới.
-4. Yêu cầu intermediate CA revoke certificate serial cũ với reason phù hợp.
-5. Publish CRL/OCSP update và xác minh response/CRL signature, issuer, freshness.
-6. Tạo key pair mới trong HSM, xin certificate mới và triển khai tới Payments API.
-7. Thông báo partners, kiểm tra OCSP cache và client adoption.
+1. Block build artifact downloads and preserve evidence in a controlled store.
+2. Revoke credentials/grants of the involved pipeline.
+3. Stop using the old private key/certificate for new handshakes.
+4. Request the intermediate CA revoke the old certificate serial with an appropriate reason.
+5. Publish CRL/OCSP updates and verify response/CRL signatures, issuer, and freshness.
+6. Generate a new key pair in the HSM, obtain a new certificate, and deploy to Payments API.
+7. Notify partners; check OCSP caches and client adoption.
 
-### 18.3. Evidence và destruction
+### 18.3. Evidence and Destruction
 
-Trước khi destroy private key cũ, nhóm kiểm tra:
+Before destroying the old private key, the team verifies:
 
-- Certificate serial, issuer, SPKI fingerprint và tất cả endpoints dùng key.
-- CRL/OCSP đã publish và partners đã xác nhận áp dụng.
-- HSM đã disable Sign/TLS operation bằng key cũ.
-- Connection pools/session tickets được xử lý theo runbook.
-- Artifact/backup copies đã được kiểm kê và hạn chế truy cập.
-- Public certificate, chain, revocation response và timeline được lưu.
-- Không còn dependency hợp lệ cần private key cũ.
-- Destruction được owner/Security/KMS operator phê duyệt.
+- Certificate serial, issuer, SPKI fingerprint, and all endpoints using the key.
+- CRL/OCSP published and partners confirmed adoption.
+- HSM disabled Sign/TLS operations with the old key.
+- Connection pools/session tickets handled per runbook.
+- Artifact/backup copies inventoried and access restricted.
+- Public certificate, chain, revocation response, and timeline stored.
+- No valid dependencies require the old private key.
+- Destruction approved by owner/Security/KMS operator.
 
-Sau đó HSM thực hiện destruction theo semantics provider; audit ghi key reference, thời điểm và kết quả. Báo cáo vẫn ghi **không thể chứng minh mọi bản sao ngoài tổ chức đã bị xóa**, nếu không có evidence.
+Then the HSM executes destruction per provider semantics; audits log key reference, timestamp, and outcome. The report still notes **inability to prove all copies outside the organization were deleted**, lacking evidence.
 
-### 18.4. Điều gì xảy ra nếu chỉ hủy key?
+### 18.4. What Happens If Only the Key Is Destroyed?
 
-Nếu private key bị hủy nhưng certificate không bị revoke, một attacker giữ bản copy vẫn có thể dùng key với certificate cũ trong những clients chưa biết trạng thái thu hồi. Hủy trong HSM chỉ loại bỏ bản material ở boundary đó.
+If the private key is destroyed without revoking the certificate, an attacker holding a copy can still use the key with the old certificate against clients unaware of revocation status. Destroying in the HSM only eliminates material inside that boundary.
 
-### 18.5. Điều gì xảy ra nếu chỉ revoke certificate?
+### 18.5. What Happens If Only the Certificate Is Revoked?
 
-Nếu certificate đã revoke nhưng private key vẫn tồn tại và HSM vẫn cho phép Sign/handshake, service cũ có thể tiếp tục tạo hoạt động mật mã bằng key đó. Relying parties được cấu hình tốt sẽ từ chối certificate, nhưng private-key usage vẫn là một rủi ro vận hành và forensic.
+If the certificate is revoked while the private key persists and the HSM still allows Sign/handshakes, legacy services can continue performing cryptographic operations with that key. Properly configured relying parties will reject the certificate, yet private-key usage remains an operational and forensic risk.
 
-**Phải phối hợp PKI revocation, HSM key-use disable, replacement rollout và destruction có kiểm soát.**
+**PKI revocation, HSM key-use disabling, replacement rollout, and controlled destruction must be coordinated.**
 
-## 19. Khi nào revocation không phải bước bắt buộc?
+## 19. When Is Revocation Not a Mandatory Step?
 
-Tiêu đề bài nhấn mạnh **certificate revocation trước destruction**, nhưng policy phải dựa vào trạng thái và mục đích certificate thực tế. Không phải mọi lần hủy private key đều cần phát hành một revocation event mới.
+The lesson title emphasizes **certificate revocation before destruction**, yet policy must reflect actual certificate status and purpose. Not every private key destruction requires issuing a new revocation event.
 
-### 19.1. Những trường hợp thường cần revoke
+### 19.1. Cases Typically Requiring Revocation
 
-- Certificate vẫn còn trong validity và còn được relying parties tin, nhưng key/identity không còn an toàn.
-- Private key bị compromise hoặc có dấu hiệu mất custody.
-- Certificate cấp sai, chủ thể không còn quyền hoặc key usage không còn được phép.
-- CA/intermediate key có sự cố và trust hierarchy cần cập nhật.
-- Policy/contract yêu cầu revoke khi decommission trước expiry.
+- Certificate remains within validity and is still trusted by relying parties, while key/identity is no longer safe.
+- Private key is compromised or shows signs of custody loss.
+- Certificate issued in error, subject no longer authorized, or key usage no longer permitted.
+- CA/intermediate key incident requiring trust hierarchy updates.
+- Policy/contract mandates revocation upon decommission prior to expiry.
 
-### 19.2. Những trường hợp có thể chỉ cần archive/retire
+### 19.2. Cases Where Archiving/Retiring May Suffice
 
-- Certificate đã hết hạn và không còn được dùng; policy không yêu cầu ghi thêm revocation entry.
-- Certificate test chưa từng được đưa vào trust domain bên ngoài.
-- Key được thay trong một môi trường nội bộ có trust registry riêng, không dùng CRL/OCSP.
-- Certificate chưa từng được phát hành hoặc chưa có relying party nào tin.
+- Certificate already expired and is no longer used; policy does not require adding a revocation entry.
+- Test certificate never introduced into an external trust domain.
+- Key replaced in an internal environment using a dedicated trust registry without CRL/OCSP.
+- Certificate never issued or trusted by any relying party.
 
-Ngay cả khi không tạo revocation entry, vẫn phải **ghi nhận trạng thái lifecycle, dừng sử dụng, giữ evidence cần thiết và xử lý private key**. Với compromise, không dùng expiry trong tương lai làm lý do trì hoãn trust update.
+Even without creating a revocation entry, you must **record lifecycle state, halt usage, retain necessary evidence, and process the private key**. Upon compromise, never use future expiry as an excuse to delay trust updates.
 
-### 19.3. CertificateHold và thu hồi vĩnh viễn
+### 19.3. CertificateHold vs Permanent Revocation
 
-Một số PKI profiles hỗ trợ trạng thái hold tạm thời; trong các điều kiện phù hợp, hold có thể được gỡ bằng quy trình cập nhật CRL. Đây không phải cách mặc định để xử lý private key đã xác nhận compromise. **keyCompromise/cACompromise** thường đòi hỏi quyết định thu hồi nghiêm túc và thay key/certificate; việc phục hồi trust cần đánh giá độc lập.
+Some PKI profiles support a temporary hold state; under appropriate conditions, holds can be lifted via CRL update workflows. This is not the default handling for a confirmed-compromised private key. **keyCompromise/cACompromise** usually mandates decisive revocation and key/certificate replacement; restoring trust requires independent evaluation.
 
-## 20. Kiểm toán và bằng chứng cho revocation/destruction
+## 20. Auditing and Evidence for Revocation/Destruction
 
-Một lần revoke và một lần destroy cần có **bằng chứng khác nhau**. CRL/OCSP chứng minh status được issuer công bố; HSM/KMS audit chứng minh operation key lifecycle đã được thực hiện theo backend.
+A revocation and a destruction require **different evidence**. CRL/OCSP proves status published by the issuer; HSM/KMS audits prove key lifecycle operations executed in the backend.
 
-### 20.1. Revocation evidence
+### 20.1. Revocation Evidence
 
-Nên lưu:
+Store:
 
-- Certificate DER/PEM hoặc reference bất biến, serial number, issuer và fingerprint.
-- Revocation request, người phê duyệt, reason code và thời điểm.
-- CRL đã ký hoặc OCSP response đã ký, kèm thisUpdate/nextUpdate.
-- Certificate của CRL issuer/OCSP responder và chain cần để xác minh response.
-- Bằng chứng distribution point/responder đã publish.
-- Relying-party acknowledgements, cache age và negative-test results.
-- Mốc containment, replacement và effective enforcement.
+- Certificate DER/PEM or immutable reference, serial number, issuer, and fingerprint.
+- Revocation request, approver, reason code, and timestamp.
+- Signed CRL or signed OCSP response with `thisUpdate`/`nextUpdate`.
+- CRL issuer/OCSP responder certificates and chain needed to verify responses.
+- Proof that distribution points/responders published updates.
+- Relying-party acknowledgements, cache age, and negative-test results.
+- Milestones for containment, replacement, and effective enforcement.
 
-### 20.2. Key destruction evidence
+### 20.2. Key Destruction Evidence
 
-Nên lưu:
+Store:
 
 - Key ID/material version, provider, HSM partition/security domain.
-- Key state trước/sau, operation và request/reference ID.
-- Người yêu cầu, approver, operator và witness theo policy.
-- Dependency/backup/replica/retention review.
-- Thời điểm schedule deletion, pending period và destruction completion.
-- Bằng chứng key không còn được dùng hoặc restore trong phạm vi đã kiểm.
-- Residual copies/unknowns và quyết định chấp nhận rủi ro.
+- Pre/post key state, operation, and request/reference ID.
+- Requester, approver, operator, and witness per policy.
+- Dependency/backup/replica/retention reviews.
+- Timestamps for scheduled deletion, pending period, and destruction completion.
+- Evidence key can no longer be used or restored within checked scope.
+- Residual copies/unknowns and risk acceptance decisions.
 
-**Không lưu private key bytes hoặc HSM PIN trong audit record.** Certificate/public key thường có thể được lưu, nhưng vẫn cần phân loại metadata, tenant identity và thông tin hệ thống.
+**Never store private key bytes or HSM PINs in audit records.** Certificates/public keys can generally be stored, though metadata, tenant identities, and system details still need classification.
 
-### 20.3. Không nhầm publish với enforcement
+### 20.3. Do Not Confuse Publishing with Enforcement
 
-Một CRL file có thể được publish nhưng:
+A CRL file may be published, yet:
 
-- Distribution point không truy cập được từ một số clients.
-- Client không refresh hoặc dùng cache quá lâu.
-- Client soft-fail khi status unavailable.
-- TLS session cũ chưa bị đóng.
-- Trust anchor hoặc pinning riêng vẫn cho phép kết nối.
+- Distribution points are unreachable from some clients.
+- Clients do not refresh or cache too long.
+- Clients soft-fail when status is unavailable.
+- Old TLS sessions remain unclosed.
+- Separate trust anchors or pinning still allow connections.
 
-Vì vậy audit phải ghi **publication evidence** và **consumer enforcement evidence** riêng.
+Therefore, audits must record **publication evidence** and **consumer enforcement evidence** separately.
 
-### 20.4. Không nhầm API delete với destruction toàn cục
+### 20.4. Do Not Confuse API Delete with Global Destruction
 
-Một KMS DeleteKey success có thể chứng minh backend đã thực hiện thao tác theo semantics provider. Nó không tự chứng minh:
+A KMS DeleteKey success proves the backend executed the operation per provider semantics. It does not by itself prove:
 
-- Không còn HSM backup blob hoặc replica.
-- Không còn exported private-key files.
-- Không còn bản key trong process dumps hoặc old images.
-- Attacker không giữ raw key.
-- Certificate đã bị revoke ở tất cả relying parties.
+- No HSM backup blobs or replicas remain.
+- No exported private-key files remain.
+- No key copies sit in process dumps or old images.
+- Attackers do not hold raw keys.
+- The certificate was revoked across all relying parties.
 
-Hãy mô tả **phạm vi destruction đã xác minh**, không tuyên bố quá mức.
+Describe the **verified destruction scope** without overclaiming.
 
-## 21. Ma trận kiểm thử revocation trước destruction
+## 21. Test Matrix for Revocation Before Destruction
 
-### 21.1. Certificate status và PKI
+### 21.1. Certificate Status and PKI
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Certificate status good, response signed đúng issuer và còn fresh | Có thể tiếp tục validation nếu các kiểm tra khác đạt |
-| Certificate status revoked | Relying party từ chối theo policy |
-| OCSP status unknown | Không diễn giải thành good |
-| CRL hết hạn/nextUpdate đã qua | Không chấp nhận như status fresh |
-| CRL signature sai | Từ chối CRL |
-| CRL issuer không đúng scope | Từ chối hoặc không dùng response đó |
-| OCSP CertID không khớp issuer/serial | Từ chối response |
-| OCSP response signed bởi responder không được ủy quyền | Từ chối response |
-| OCSP response stale | Áp dụng failure policy, không coi là good |
-| CRL/OCSP endpoint unavailable | Hard/soft-fail theo policy đã phê duyệt |
-| Certificate serial nằm trong CRL | Revoked được nhận diện |
-| CertificateHold được gỡ | Chỉ chấp nhận nếu profile và issuer policy cho phép |
-| Leaf certificate revoked | Chain validation từ chối leaf theo policy |
-| Intermediate CA certificate revoked | Chain phụ thuộc intermediate bị đánh giá lại |
-| Root trust anchor bị compromise | Trust store update/removal, không chỉ CRL lookup |
+| Certificate status good, response signed by right issuer and fresh | Validation may proceed if other checks pass |
+| Certificate status revoked | Relying party rejects per policy |
+| OCSP status unknown | Do not interpret as good |
+| CRL expired/`nextUpdate` passed | Do not accept as fresh status |
+| Wrong CRL signature | Reject CRL |
+| CRL issuer wrong scope | Reject or do not use that response |
+| OCSP CertID mismatches issuer/serial | Reject response |
+| OCSP response signed by unauthorized responder | Reject response |
+| OCSP response stale | Apply failure policy; do not treat as good |
+| CRL/OCSP endpoint unavailable | Hard/soft-fail per approved policy |
+| Certificate serial appears in CRL | Revoked is recognized |
+| CertificateHold removed | Accept only if profile and issuer policy permit |
+| Leaf certificate revoked | Chain validation rejects leaf per policy |
+| Intermediate CA certificate revoked | Chains depending on intermediate are re-evaluated |
+| Root trust anchor compromised | Trust store update/removal, not just CRL lookup |
 
-### 21.2. Key use và destruction
+### 21.2. Key Use and Destruction
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Certificate revoked nhưng HSM Sign vẫn bật | Security control phát hiện; chặn key use theo incident policy |
-| IAM principal bị revoke nhưng raw key copy tồn tại | Không tuyên bố raw copy đã mất; đánh giá replacement/residual risk |
-| Private key bị destroy nhưng CRL chưa cập nhật | Test cho thấy relying party có thể vẫn tin; quy trình phải xử lý trust |
-| CRL đã publish nhưng client cache cũ | Client adoption/negative test phát hiện propagation gap |
-| Key đã disable nhưng backup còn restore được | Không báo destruction complete |
-| Key ở PendingDeletion | Chưa báo destroyed |
-| HSM backup của key đã revoked được restore | Restore workflow từ chối hoặc giữ key inactive theo policy |
-| Certificate renewal dùng cùng SPKI sau compromise | Kiểm tra phát hiện chưa rekey thật |
-| Key-v2 được deploy nhưng một proxy vẫn trình cert-v1 | Telemetry/canary phát hiện old serial |
-| TLS connection đã mở trước revoke | Session/connection policy xử lý theo incident plan |
-| Public certificate cũ cần Verify lịch sử | Verify dùng public evidence mà không cần private key |
-| Legal hold còn hiệu lực | Destruction gate từ chối |
-| Backup/replica chưa kiểm kê | Destruction gate từ chối |
-| Relying parties chưa được xem xét | Destruction gate từ chối hoặc exception có phê duyệt |
-| CA key compromise và CRL ký bằng key đó | Không tự tin response; dùng parent/trust recovery plan |
+| Certificate revoked while HSM Sign still enabled | Security control detects; block key use per incident policy |
+| IAM principal revoked while raw key copy exists | Do not claim raw copy is gone; assess replacement/residual risk |
+| Private key destroyed while CRL not updated | Test shows relying party may still trust; workflow must handle trust |
+| CRL published while client has stale cache | Client adoption/negative test detects propagation gap |
+| Key disabled while backup still restorable | Do not report destruction complete |
+| Key in PendingDeletion | Do not report destroyed |
+| HSM backup of revoked key restored | Restore workflow denies or keeps key inactive per policy |
+| Certificate renewal using same SPKI after compromise | Check detects true rekey did not happen |
+| Key-v2 deployed while a proxy still serves cert-v1 | Telemetry/canary detects old serial |
+| TLS connection opened prior to revocation | Session/connection policy handled per incident plan |
+| Old public certificate needed for historical Verify | Verify uses public evidence without private key |
+| Legal hold still active | Destruction gate denies |
+| Backups/replicas not inventoried | Destruction gate denies |
+| Relying parties not reviewed | Destruction gate denies or requires approved exception |
+| CA key compromised and CRL signed by that key | Do not blindly trust response; use parent/trust recovery plan |
 
-### 21.3. Kiểm thử end-to-end
+### 21.3. End-to-End Testing
 
-Một đợt diễn tập nên đi từ **revoke request → CRL/OCSP publication → relying-party rejection → key-use disable → replacement deployment → public evidence preservation → backup/retention review → destruction**. Mỗi bước phải có correlation ID và người chịu trách nhiệm.
+A drill should run from **revoke request → CRL/OCSP publication → relying-party rejection → key-use disable → replacement deployment → public evidence preservation → backup/retention review → destruction**. Each step needs a correlation ID and an accountable owner.
 
-Không chỉ test API trả thành công. Cần chứng minh **client thực tế từ chối certificate cũ** và **key cũ không còn thực hiện operation mới**.
+Do not merely test API success. Prove **actual clients reject the old certificate** and **the old key can no longer execute new operations**.
 
-## 22. Anti-patterns khi revocation và destruction
+## 22. Anti-Patterns in Revocation and Destruction
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| **Destroy private key rồi mới nghĩ tới revocation** | Attacker giữ bản sao vẫn có thể được tin | Contain, revoke/trust update, rồi destroy theo gate |
-| **Revoke certificate rồi cho HSM tiếp tục Sign** | Service vẫn tạo chữ ký mới bằng key mất trust | Revoke IAM/key-use và disable operation |
-| **Chỉ xóa certificate khỏi server** | Clients có cache/trust riêng vẫn tin cert cũ | CRL/OCSP/trust update và consumer verification |
-| **Đổi certificate nhưng giữ cùng private key đã lộ** | Attacker vẫn có key tương ứng | Sinh key pair mới và xác minh SPKI khác |
-| **Chỉ chờ certificate hết hạn** | Attacker có thể sử dụng trong thời gian còn hiệu lực | Revoke ngay khi risk/policy yêu cầu |
-| **Coi OCSP good là certificate hoàn toàn hợp lệ** | Bỏ qua chain, name, usage, algorithm và validity | Thực hiện đầy đủ PKIX validation |
-| **Coi OCSP unknown là good** | Bỏ qua trạng thái không xác định | Áp dụng hard/soft-fail policy rõ |
-| **Dùng OCSP response cũ vô thời hạn** | Không nhận biết revocation mới | Kiểm tra freshness và cache TTL |
-| **Publish CRL rồi tuyên bố mọi client đã áp dụng** | Bỏ sót offline clients/cache/soft-fail | Đo consumer enforcement |
-| **Tin client nào cũng kiểm tra revocation** | Một số stack bỏ qua hoặc soft-fail | Inventory/test từng relying party |
-| **Không xử lý TLS sessions cũ** | Kết nối đã xác thực có thể tiếp tục | Drain/close/resumption policy khi cần |
-| **Revoke root CA bằng CRL đơn lẻ** | Trust anchor có thể vẫn tồn tại trong stores | Governance và trust-store removal/rollover |
-| **Dùng CA key đã compromise ký CRL mới** | Status response có thể không còn đáng tin | Parent CA/delegated trusted responder plan |
-| **Destroy ngay sau API schedule deletion** | Key có thể vẫn pending/cancelable | Xác nhận provider destruction state |
-| **Xóa public certificate cùng private key** | Mất evidence Verify lịch sử/forensics | Giữ public material và validation evidence |
-| **Giữ private key chỉ để Verify chữ ký cũ** | Duy trì khả năng ký mới không cần thiết | Giữ public key/certificate/evidence |
-| **Không kiểm tra mọi certificate dùng chung key** | Bỏ sót serial/issuer khác | Map SPKI fingerprint tới toàn bộ certificates |
-| **Không kiểm kê HSM backup/replicas** | Key có thể được restore sau destruction | Dependency graph và backup review |
-| **Không phân biệt revoked và expired** | Báo cáo sai trạng thái, xử lý sai historical validation | Theo dõi status và validity riêng |
-| **Coi soft-fail là mặc định an toàn** | Status outage có thể cho cert bị revoke tiếp tục được tin | Risk acceptance, telemetry và hard-fail khi cần |
-| **Chỉ test bằng một Java client** | Bỏ sót proxy, mobile, partner và legacy clients | Consumer matrix và end-to-end tests |
-| **Không ghi revocation publication/enforcement time** | Không biết khoảng trễ thực tế | Ghi từng mốc UTC riêng |
-| **Báo “đã xóa khỏi mọi nơi” sau một Delete API** | Tuyên bố vượt evidence | Ghi phạm vi backend/copies đã kiểm và residual risk |
+| **Destroy private key before thinking of revocation** | Attacker holding a copy may still be trusted | Contain, revoke/trust update, then destroy via gate |
+| **Revoke certificate while letting HSM keep signing** | Service keeps creating new signatures with untrusted key | Revoke IAM/key-use and disable operations |
+| **Delete certificate only from server** | Clients with separate caches/trust still trust old cert | CRL/OCSP/trust update and consumer verification |
+| **Change certificate while keeping exposed private key** | Attacker still holds matching key | Generate new key pair and verify different SPKI |
+| **Merely wait for certificate expiry** | Attacker can use key during remaining validity | Revoke promptly when risk/policy requires |
+| **Treat OCSP `good` as fully valid certificate** | Skips chain, name, usage, algorithm, and validity | Perform complete PKIX validation |
+| **Treat OCSP `unknown` as `good`** | Ignores indeterminate status | Apply explicit hard/soft-fail policy |
+| **Use stale OCSP responses indefinitely** | Misses new revocations | Check freshness and cache TTL |
+| **Publish CRL and claim all clients applied it** | Misses offline clients/caches/soft-fail | Measure consumer enforcement |
+| **Assume every client checks revocation** | Some stacks skip or soft-fail | Inventory/test each relying party |
+| **Neglect old TLS sessions** | Already-authenticated connections can continue | Drain/close/resumption policy as needed |
+| **Revoke root CA via single CRL** | Trust anchor may persist in stores | Governance and trust-store removal/rollover |
+| **Use compromised CA key to sign new CRL** | Status responses may be untrustworthy | Parent CA/delegated trusted responder plan |
+| **Mark destroyed right after schedule-deletion API** | Key may stay pending/cancelable | Confirm provider destruction state |
+| **Delete public certificate alongside private key** | Loses evidence for historical Verify/forensics | Keep public material and validation evidence |
+| **Keep private key solely to verify old signatures** | Retains unnecessary new-signing capability | Keep public key/certificate/evidence |
+| **Fail to check all certificates sharing a key** | Misses other serials/issuers | Map SPKI fingerprint to all certificates |
+| **Fail to inventory HSM backups/replicas** | Key can be restored post-destruction | Dependency graph and backup review |
+| **Fail to distinguish revoked vs expired** | Misreports states, mishandles historical validation | Track status and validity separately |
+| **Treat soft-fail as safe default** | Status outages may keep revoked certs trusted | Risk acceptance, telemetry, and hard-fail when needed |
+| **Test only with one Java client** | Misses proxies, mobile, partners, and legacy clients | Consumer matrix and end-to-end tests |
+| **Fail to record revocation publication/enforcement times** | Unknown actual lag | Record each UTC milestone separately |
+| **Report "deleted everywhere" after one Delete API** | Overclaims beyond evidence | State verified backend/copies and residual risk |
 
-## 23. Checklist vận hành certificate revocation trước destruction
+## 23. Operational Checklist: Certificate Revocation Before Destruction
 
-1. **Certificate identity:** Có serial, issuer, subject/SAN, fingerprint, validity và key usage?
-2. **Key mapping:** Có key ID/version và SPKI fingerprint tương ứng?
-3. **Shared key use:** Có certificate khác dùng cùng public key không?
-4. **Reason:** Revocation reason phù hợp là keyCompromise, cACompromise, superseded, cessationOfOperation hay reason khác?
-5. **Time:** Có revocation date, invalidity date, detection time và publication time riêng?
-6. **Authority:** Đúng CA/issuer có thẩm quyền đã tiếp nhận yêu cầu?
-7. **CRL:** Đúng issuer, scope, signature, thisUpdate/nextUpdate và serial?
-8. **OCSP:** Đúng CertID, responder authorization, signature và freshness?
-9. **Stapling:** Server có response mới; clients có kiểm tra và áp dụng?
-10. **Must-Staple:** Certificate/client support có đúng profile và được test?
-11. **Failure policy:** Soft-fail/hard-fail được phê duyệt cho từng client/risk domain?
-12. **CA hierarchy:** Leaf, intermediate hay root? Có cần parent revoke hoặc trust-anchor removal?
-13. **Trust distribution:** CRL/OCSP/truststore/JWKS/pinning đã được cập nhật?
-14. **Consumer adoption:** Có acknowledgements và negative tests cho partners/offline clients?
-15. **Session handling:** TLS connections, tickets, tokens và application sessions có cần drain/revoke?
-16. **Replacement:** Key pair/certificate mới đã được tạo và triển khai?
-17. **Rekey verification:** Nếu compromise, SPKI fingerprint mới khác key cũ?
-18. **Key use:** HSM/KMS Sign/Agree/Decrypt operations đã bị chặn đúng scope?
-19. **Public evidence:** Certificate, public key, chain, CRL/OCSP, timestamps và audit được lưu?
-20. **Dependencies:** Không còn dữ liệu/protocol/operations hợp lệ cần private key cũ?
-21. **Backups:** HSM backup, replicas, snapshots, keystores, exports và secret versions đã được kiểm kê?
-22. **Recovery:** Key bị revoke không thể được restore và kích hoạt lại từ backup cũ?
-23. **Retention:** Legal hold, contract, audit và historical validation obligations đã được xử lý?
-24. **Approval:** Owner, Security/PKI, Data owner và operator phê duyệt độc lập?
-25. **Destruction:** Backend đã xác nhận destroyed, không chỉ scheduled/pending?
-26. **Copies:** Báo cáo rõ những bản sao đã xác minh và những bản copy ngoài kiểm soát còn unknown?
-27. **Audit:** Có change/incident ID, operation result, approvers, UTC timestamps và provider references?
-28. **Post-check:** Old cert bị từ chối, new cert được chấp nhận, old key không tạo operation mới?
-29. **Historical verification:** Chữ ký cũ còn kiểm tra được bằng public evidence và trust policy phù hợp?
-30. **Closure:** Residual risk, consumer lag và follow-up owners được ghi rõ?
+1. **Certificate identity:** Have serial, issuer, subject/SAN, fingerprint, validity, and key usage?
+2. **Key mapping:** Have matching key ID/version and SPKI fingerprint?
+3. **Shared key use:** Do other certificates share the same public key?
+4. **Reason:** Is revocation reason appropriate (`keyCompromise`, `cACompromise`, `superseded`, `cessationOfOperation`, or other)?
+5. **Times:** Are revocation date, invalidity date, detection time, and publication time recorded separately?
+6. **Authority:** Has the authoritative CA/issuer accepted the request?
+7. **CRL:** Correct issuer, scope, signature, `thisUpdate`/`nextUpdate`, and serial?
+8. **OCSP:** Correct CertID, responder authorization, signature, and freshness?
+9. **Stapling:** Does server hold fresh responses; do clients check and enforce?
+10. **Must-Staple:** Are certificate/client support aligned with profile and tested?
+11. **Failure policy:** Are soft-fail/hard-fail approved per client/risk domain?
+12. **CA hierarchy:** Leaf, intermediate, or root? Need parent revocation or trust-anchor removal?
+13. **Trust distribution:** Have CRL/OCSP/truststore/JWKS/pinning been updated?
+14. **Consumer adoption:** Are there acknowledgements and negative tests for partners/offline clients?
+15. **Session handling:** Do TLS connections, tickets, tokens, and app sessions need draining/revoking?
+16. **Replacement:** Have new key pair/certificate been generated and deployed?
+17. **Rekey verification:** If compromised, does the new SPKI fingerprint differ from the old key?
+18. **Key use:** Have HSM/KMS Sign/Agree/Decrypt operations been blocked within right scope?
+19. **Public evidence:** Are certificate, public key, chain, CRL/OCSP, timestamps, and audits stored?
+20. **Dependencies:** Do no valid data/protocols/operations need the old private key?
+21. **Backups:** Have HSM backups, replicas, snapshots, keystores, exports, and secret versions been inventoried?
+22. **Recovery:** Cannot a revoked key be restored and reactivated from old backups?
+23. **Retention:** Have legal holds, contracts, audits, and historical validation obligations been handled?
+24. **Approval:** Did Owner, Security/PKI, Data owner, and operator approve independently?
+25. **Destruction:** Did backend confirm destroyed, not just scheduled/pending?
+26. **Copies:** Does report distinguish verified copies from unverified external copies?
+27. **Audit:** Are change/incident IDs, operation results, approvers, UTC timestamps, and provider references present?
+28. **Post-check:** Old cert rejected, new cert accepted, old key creates no new operations?
+29. **Historical verification:** Can old signatures still be checked with public evidence and proper trust policy?
+30. **Closure:** Are residual risk, consumer lag, and follow-up owners documented?
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **Certificate revocation và private-key destruction là hai hành động khác nhau.** Revocation thay đổi trust decision; destruction loại bỏ key material trong phạm vi kiểm soát.
-- **Hủy private key không tự thu hồi certificate.** Attacker giữ bản copy vẫn có thể dùng key nếu relying parties tiếp tục tin certificate.
-- **Revoke certificate không tự chặn HSM Sign/Decrypt.** Phải thu hồi IAM/key-use và disable operation tương ứng.
-- **CRL và OCSP là status mechanisms**, có scope, freshness, issuer/responder signature và cache behavior cần kiểm tra.
-- **OCSP good không thay thế toàn bộ PKIX validation.** Unknown/unavailable không tự có nghĩa good; soft-fail/hard-fail phải theo risk policy.
-- **OCSP stapling phân phối status response**, không thay certificate/key và không đảm bảo mọi client kiểm tra.
-- **Revocation publication không đồng nghĩa enforcement toàn cục.** Cache, offline clients, TLS sessions và soft-fail có thể kéo dài khoảng trust.
-- **Leaf, intermediate và root CA có cách xử lý khác nhau.** Root trust anchor thường cần trust-store governance, không chỉ CRL.
-- **Renew/reissue cùng key không phải rekey.** Nếu private key compromise, phải sinh key pair mới và cập nhật public trust.
-- **Chữ ký lịch sử không cần private key để Verify.** Giữ public certificate, chain, CRL/OCSP, timestamp và signed evidence theo retention.
-- **Không destroy key trước dependency, backup/DR, evidence và legal review.** Với compromise đang diễn ra, containment/revocation phải được thực hiện ngay, còn destruction theo gate.
-- **Pending deletion không phải destroyed.** Xác minh semantics provider, replicas, backups và residual copies.
-- **Kết quả cuối cần evidence:** certificate cũ bị relying parties từ chối, key cũ không còn tạo operation mới, replacement hoạt động và public evidence lịch sử được bảo toàn.
+- **Certificate revocation and private-key destruction are two different actions.** Revocation changes trust decisions; destruction eliminates key material within controlled scope.
+- **Destroying a private key does not automatically revoke a certificate.** Attackers holding a copy can still use the key if relying parties continue trusting the certificate.
+- **Revoking a certificate does not automatically block HSM Sign/Decrypt.** Revoke IAM/key-use and disable corresponding operations.
+- **CRL and OCSP are status mechanisms** with scope, freshness, issuer/responder signatures, and cache behaviors requiring verification.
+- **OCSP `good` does not replace full PKIX validation.** Unknown/unavailable does not automatically mean good; soft-fail/hard-fail must follow risk policy.
+- **OCSP stapling distributes status responses**, does not replace certificates/keys, and does not ensure every client checks them.
+- **Revocation publication does not mean global enforcement.** Caches, offline clients, TLS sessions, and soft-fail can prolong trust windows.
+- **Leaf, intermediate, and root CAs require different handling.** Root trust anchors normally require trust-store governance, not just CRLs.
+- **Renewing/reissuing with the same key is not rekeying.** Upon private key compromise, generate a new key pair and update public trust.
+- **Historical signatures do not need the private key to Verify.** Retain public certificates, chains, CRL/OCSP, timestamps, and signed evidence per retention.
+- **Never destroy keys before dependency, backup/DR, evidence, and legal reviews.** For active compromises, execute containment/revocation immediately, while destruction follows the gate.
+- **Pending deletion is not destroyed.** Verify provider semantics, replicas, backups, and residual copies.
+- **Final outcomes need evidence:** old certificate rejected by relying parties, old key creates no new operations, replacement works, and historical public evidence is preserved.
 
-Trước khi hủy private key gắn với certificate, hãy hỏi: **“Ai còn tin certificate này và họ nhận revocation status bằng cách nào?”, “Key cũ đã bị chặn sử dụng và các phụ thuộc/backup đã được xử lý chưa?”, “Bằng chứng nào cho thấy chữ ký lịch sử vẫn có thể được đánh giá mà không cần giữ private key?”** Khi có câu trả lời được xác minh bằng **PKI status, HSM/KMS audit, consumer tests, dependency inventory và destruction evidence**, việc hủy mới hoàn tất mà không để lại một certificate vẫn được tin hoặc làm mất dữ liệu/bằng chứng cần thiết.
-
+Before destroying a private key bound to a certificate, ask: **"Who still trusts this certificate and how do they receive revocation status?", "Has the old key been blocked from use and have dependencies/backups been handled?", "What evidence shows historical signatures can still be evaluated without keeping the private key?"** Once verified answers exist backed by **PKI status, HSM/KMS audits, consumer tests, dependency inventories, and destruction evidence**, destruction is complete without leaving behind a trusted certificate or losing needed data/evidence.

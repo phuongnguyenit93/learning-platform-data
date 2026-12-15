@@ -1,114 +1,114 @@
-# Function-level authorization: phân quyền theo chức năng
+# Function-level authorization
 
-## Mục tiêu học tập
+## Learning objectives
 
-**Function-level authorization** là cơ chế quyết định một chủ thể có được phép **gọi và thực hiện một chức năng nghiệp vụ cụ thể** hay không. Trong API hoặc ứng dụng backend, các chức năng có thể là đọc khóa học, xuất bản nội dung, sửa điểm, xuất báo cáo, cấp role, thu hồi thành viên hay thay đổi chính sách. Chúng không có cùng mức độ nhạy cảm: một người được xem khóa học không vì thế được quyền xuất bản khóa học; một tenant admin được mời thành viên không mặc nhiên được cấp role quản trị toàn hệ thống.
+**Function-level authorization** is the mechanism that decides whether a subject is allowed to **invoke and execute a specific business function**. In an API or backend application, functions may include reading a course, publishing content, editing grades, exporting reports, assigning roles, revoking memberships, or changing policies. They do not share the same sensitivity level: someone allowed to view a course is not thereby authorized to publish it; a tenant admin allowed to invite members is not implicitly authorized to grant a platform-wide administrative role.
 
-Bài học này thuộc chương **Function-level** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Ta áp dụng mô hình `subject–action–resource–context`, phân biệt **authentication** với **authorization**, kết hợp **RBAC**, **ABAC**, quyền theo đối tượng và tenant, thực thi tại server, quản trị policy, kiểm toán và kiểm thử đường truy cập.
+This lesson belongs to the **Function-level** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. We apply the `subject–action–resource–context` model, distinguish **authentication** from **authorization**, and combine **RBAC**, **ABAC**, object-level and tenant-level permissions, server-side enforcement, policy administration, auditing, and access path testing.
 
-Mục tiêu sau bài:
+After this lesson, you will be able to:
 
-1. Hiểu quyền theo chức năng và phân biệt với **object-level authorization**, **field-level authorization** và xác thực.
-2. Xác định **canonical action** theo ý nghĩa nghiệp vụ, không coi HTTP method, URL hay nút trên giao diện là đủ để định nghĩa quyền.
-3. Nhận diện lỗi **Broken Function Level Authorization (BFLA)**, đặc biệt với chức năng quản trị, export, publish, xóa và gán role.
-4. Đặt **PEP** ở API/domain service/worker để chỉ thực thi chức năng khi có `Permit` hợp lệ từ **PDP**.
-5. Thiết kế policy dựa trên role, action, tenant, resource và context, đồng thời bảo vệ trường đầu vào, giá trị role đích và giao dịch ghi.
-6. Viết ma trận kiểm thử các kịch bản quyền thấp gọi chức năng quyền cao, đường API phụ, thay route, method, tenant và resource ID.
+1. Understand function-level permissions and distinguish them from **object-level authorization**, **field-level authorization**, and authentication.
+2. Identify **canonical actions** based on business semantics, rather than treating HTTP methods, URLs, or UI buttons as sufficient to define permissions.
+3. Recognize **Broken Function Level Authorization (BFLA)** vulnerabilities, especially in administrative, export, publish, delete, and role-assignment functions.
+4. Place **PEPs** at the API/domain service/worker layers so a function executes only with a valid `Permit` from the **PDP**.
+5. Design policies based on role, action, tenant, resource, and context while protecting input fields, target role values, and write transactions.
+6. Write a test matrix covering low-privilege callers invoking high-privilege functions, secondary API paths, route/method changes, tenant changes, and resource ID manipulation.
 
-## 1. Function-level authorization trả lời câu hỏi nào?
+## 1. What question does function-level authorization answer?
 
-Một request có thể được tách thành:
+A request can be decomposed into:
 
 ```text
 authorize(
-  subject  = người dùng hoặc workload đã xác thực,
-  action   = chức năng nghiệp vụ được yêu cầu,
-  resource = đối tượng hoặc tập tài nguyên mục tiêu,
-  context  = tenant, trạng thái, phân công, thời điểm và điều kiện
+  subject  = authenticated user or workload,
+  action   = requested business function,
+  resource = target object or resource set,
+  context  = tenant, state, assignment, time, and conditions
 ) -> Permit | Deny
 ```
 
-**Function-level authorization** nhấn mạnh câu hỏi **“Chủ thể này có được sử dụng chức năng này không?”**. Đó là cánh cổng đầu tiên trước các điều kiện cụ thể hơn.
+**Function-level authorization** focuses on the question **"Is this subject allowed to use this function?"**. It is the first gate before more specific conditions.
 
-Ví dụ nền tảng học tập có ba chức năng:
+For example, a learning platform has three functions:
 
-| Chức năng | Canonical action | Ai có thể được xét cấp quyền? |
+| Function | Canonical action | Who may be considered for authorization? |
 | --- | --- | --- |
-| Xem mô tả khóa học | `course:read` | Học viên, giảng viên hoặc anonymous với nội dung công khai |
-| Xuất bản khóa học | `course:publish` | Người có vai trò xuất bản, kèm điều kiện phê duyệt |
-| Gán role cho thành viên | `membership:assign_role` | Tenant admin được ủy quyền, chỉ cho những role đích hợp lệ |
+| View course description | `course:read` | Learners, instructors, or anonymous users for public content |
+| Publish course | `course:publish` | Users with a publisher role, subject to approval conditions |
+| Assign role to member | `membership:assign_role` | Authorized tenant admin, only for valid target roles |
 
-Nếu user An có role `viewer`, An có thể được phép đọc khóa học, nhưng **không** được gửi request xuất bản chỉ vì biết endpoint `POST /courses/{id}/publish`. Nếu An đã xác thực, session hợp lệ và có resource ID đúng, điều đó vẫn **không cấp chức năng publish**.
+If user An has the `viewer` role, An may be allowed to read a course, but **cannot** send a publish request simply by knowing the endpoint `POST /courses/{id}/publish`. Even if An is authenticated, holds a valid session, and has the right resource ID, that still **does not grant the publish function**.
 
-### Cấp quyền chức năng không đồng nghĩa được thao tác mọi đối tượng
+### Granting a function permission does not mean acting on every object
 
-Giả sử Bình có role `publisher` trong tenant A. Bình có thể có permission `course:publish`, nhưng chỉ được xuất bản khóa học đáp ứng **đúng tenant, phạm vi phân công và trạng thái phê duyệt**. Một function-level check đúng thường là **điều kiện cần**, không phải **điều kiện đủ**.
+Suppose Binh has the `publisher` role in tenant A. Binh may hold the `course:publish` permission, yet may only publish courses that match **the right tenant, assignment scope, and approval status**. A proper function-level check is usually a **necessary condition**, not a **sufficient condition**.
 
-Một policy có thể yêu cầu:
+A policy might require:
 
 ```text
-Permit course:publish nếu:
-  subject có role publisher trong tenant của course
-  AND subject được phân công course
+Permit course:publish if:
+  subject has role publisher in the course's tenant
+  AND subject is assigned to the course
   AND course.status == approved
   AND course.approvalValid == true
-  AND request thỏa context bắt buộc
-Ngược lại: Deny
+  AND request satisfies mandatory context
+Otherwise: Deny
 ```
 
-Nói cách khác, không nên biến function-level authorization thành một boolean `isAdmin` rồi cho qua mọi action và mọi resource.
+In other words, function-level authorization should not be collapsed into an `isAdmin` boolean that waves through every action and every resource.
 
-## 2. Khác biệt với authentication, object-level và field-level
+## 2. Differences from authentication, object-level, and field-level
 
-Các tầng quyền dễ bị gộp nhầm:
+Authorization layers are easily conflated:
 
-| Tầng | Câu hỏi | Lỗi nếu bỏ qua |
+| Layer | Question | Failure if omitted |
 | --- | --- | --- |
-| **Authentication** | Chủ thể là ai, credential có hợp lệ không? | Người chưa đăng nhập giả danh user |
-| **Function-level authorization** | Chủ thể có được thực hiện action này không? | Viewer gọi API publish hoặc assign role |
-| **Object-level authorization** | Chủ thể có quyền trên **bản ghi này** không? | Publisher tenant A sửa khóa học tenant B |
-| **Field-level authorization** | Chủ thể có quyền đọc/ghi **trường này** không? | Editor sửa `ownerId`, `tenantId` hoặc `gradePublished` |
-| **Context/ABAC** | Trạng thái, thời điểm, approval và phạm vi có thỏa không? | Publish bản nháp chưa duyệt |
-| **Enforcement** | Quyết định có thực sự được áp ở mọi đường thực thi không? | API trả `403` nhưng worker vẫn chạy |
+| **Authentication** | Who is the subject, and are their credentials valid? | Unauthenticated caller impersonates a user |
+| **Function-level authorization** | Is the subject allowed to perform this action? | Viewer calls the publish or assign-role API |
+| **Object-level authorization** | Does the subject have permission on **this specific record**? | Tenant A publisher edits a tenant B course |
+| **Field-level authorization** | Is the subject allowed to read/write **this field**? | Editor modifies `ownerId`, `tenantId`, or `gradePublished` |
+| **Context/ABAC** | Are state, time, approval, and scope satisfied? | Publishing an unapproved draft |
+| **Enforcement** | Is the decision actually applied across every execution path? | API returns `403`, yet the worker still runs |
 
-**BFLA** (Broken Function Level Authorization) xảy ra khi người dùng truy cập được một chức năng lẽ ra bị giới hạn bởi quyền. Đây là nhóm vấn đề thường được thảo luận trong bảo mật API. **BOLA/IDOR** (Broken Object Level Authorization) nhấn mạnh sai phạm quyền **trên đối tượng cụ thể**.
+**BFLA** (Broken Function Level Authorization) occurs when a user can access a function that should be restricted by permissions. This is a commonly discussed issue category in API security. **BOLA/IDOR** (Broken Object Level Authorization) focuses on authorization failures **on a specific object**.
 
-Hai lỗi có thể xuất hiện đồng thời. Ví dụ:
+Both flaws can appear together. For example:
 
-- Viewer gọi `POST /api/admin/courses/42/publish` thành công: **BFLA** vì viewer không được dùng chức năng publish.
-- Publisher tenant A thay `42` thành ID khóa học tenant B, vẫn publish được: **BOLA/cross-tenant** dù chức năng publish là loại hành động hợp lệ của publisher.
-- Editor có quyền sửa tên khóa học nhưng gửi `{"ownerId":"attacker"}` và server lưu nguyên: **field-level authorization/mass assignment**; có thể dẫn đến leo thang quyền.
+- A viewer successfully calls `POST /api/admin/courses/42/publish`: **BFLA** because a viewer is not permitted to use the publish function.
+- A tenant A publisher swaps `42` for a tenant B course ID and still publishes it: **BOLA/cross-tenant** even though publishing is a valid action category for a publisher.
+- An editor authorized to edit a course title sends `{"ownerId":"attacker"}` and the server persists it as-is: **field-level authorization/mass assignment**, which can lead to privilege escalation.
 
-Chỉ kiểm tra một tầng không thay thế các tầng còn lại.
+Checking only one layer does not replace the remaining layers.
 
-## 3. Các dạng chức năng cần bảo vệ
+## 3. Types of functions that need protection
 
-Không phải mọi action đều giống nhau. Danh mục dưới đây giúp nhận diện chính sách và mức rủi ro:
+Not all actions carry the same risk. The catalog below helps identify policies and risk levels:
 
-| Nhóm chức năng | Ví dụ canonical action | Tác động |
+| Function category | Canonical action examples | Impact |
 | --- | --- | --- |
-| Đọc và duyệt | `course:read`, `course:list` | Có thể tiết lộ dữ liệu theo phạm vi |
-| Tạo nội dung | `course:create`, `document:create` | Tạo bản ghi/quan hệ mới |
-| Sửa nội dung | `course:update_content` | Thay đổi dữ liệu nhưng không mặc định đổi trạng thái/owner |
-| Quản lý trạng thái | `course:publish`, `course:archive` | Thay điều kiện hiển thị và vòng đời |
-| Phê duyệt | `policy:approve`, `grade:approve_correction` | Tạo chứng cứ cho các hành động tiếp theo |
-| Xuất dữ liệu | `report:export`, `report:download` | Có thể tiết lộ dữ liệu quy mô lớn, cần row/field scope |
-| Thao tác nguy hiểm | `course:delete`, `enrollment:finalize_grade` | Xóa/thay đổi kết quả khó khôi phục |
-| Quản trị thành viên | `membership:invite`, `membership:assign_role`, `membership:disable` | Thay đổi quyền người khác |
-| Quản trị policy | `policy:publish`, `role_hierarchy:add_edge` | Có thể mở quyền cho nhiều người |
-| Vận hành hệ thống | `job:retry_sensitive`, `support:impersonate` | Có thể bỏ qua đường truy cập thông thường nếu không kiểm soát |
+| Read and browse | `course:read`, `course:list` | May disclose data depending on scope |
+| Create content | `course:create`, `document:create` | Creates new records/relationships |
+| Update content | `course:update_content` | Modifies data without implicitly changing status/owner |
+| Lifecycle/state management | `course:publish`, `course:archive` | Changes visibility and lifecycle conditions |
+| Approval | `policy:approve`, `grade:approve_correction` | Produces evidence for subsequent actions |
+| Data export | `report:export`, `report:download` | May disclose bulk data; requires row/field scope |
+| Destructive/irreversible operations | `course:delete`, `enrollment:finalize_grade` | Deletes or alters outcomes that are hard to recover |
+| Membership administration | `membership:invite`, `membership:assign_role`, `membership:disable` | Changes other users' permissions |
+| Policy administration | `policy:publish`, `role_hierarchy:add_edge` | May broaden permissions for many users |
+| System operations | `job:retry_sensitive`, `support:impersonate` | May bypass normal access paths if uncontrolled |
 
-**Tên chức năng nên thể hiện hành động nghiệp vụ**. Hạn chế tên quyền quá chung như `manage` hoặc `admin` nếu chúng trộn nhiều khả năng có hậu quả khác nhau. Tách `membership:invite` khỏi `membership:assign_role` giúp người chỉ mời thành viên không thể cấp quyền cao.
+**Function names should express business actions.** Avoid overly broad permission names like `manage` or `admin` if they bundle capabilities with very different consequences. Separating `membership:invite` from `membership:assign_role` prevents someone who can only invite members from granting elevated privileges.
 
-### Chức năng công khai vẫn phải được định nghĩa
+### Public functions must still be defined
 
-Một endpoint công khai như `course:read_public` có thể cho anonymous truy cập, nhưng chính sách phải kiểm tra tài nguyên **thực sự đã xuất bản và public**. “Không yêu cầu đăng nhập” không có nghĩa bỏ qua mọi điều kiện authorization.
+A public endpoint such as `course:read_public` may allow anonymous access, but the policy must verify that the resource is **actually published and public**. "No login required" does not mean skipping all authorization conditions.
 
-## 4. BFLA: các kịch bản tấn công thực tế
+## 4. BFLA: real-world attack scenarios
 
-### 4.1. Truy cập trực tiếp endpoint quản trị
+### 4.1. Direct access to administrative endpoints
 
-Frontend chỉ hiển thị nút “Gán role” cho admin, nhưng user thường tìm được URL:
+The frontend renders the "Assign role" button only for admins, but a regular user discovers the URL:
 
 ```http
 PATCH /api/tenants/tenant-A/members/user-42/role
@@ -117,21 +117,21 @@ Content-Type: application/json
 {"role":"tenant_admin"}
 ```
 
-Nếu backend chỉ kiểm tra user đã đăng nhập rồi cập nhật, user thường có thể tự nâng quyền. **Ẩn nút, ẩn menu và client-side route guard không bảo vệ server.**
+If the backend only checks that the user is logged in before updating, a regular user can elevate their own privileges. **Hiding buttons, hiding menus, and client-side route guards do not protect the server.**
 
-### 4.2. Đổi HTTP method hoặc đường dẫn
+### 4.2. Changing the HTTP method or path
 
-Ứng dụng bảo vệ `POST /courses/42/publish` nhưng có một endpoint cũ `PATCH /courses/42` cho phép đặt `status="published"`. Nếu endpoint cũ chỉ kiểm tra `course:update_content`, kẻ tấn công dùng đường này để đạt **chức năng xuất bản** không được cấp.
+An application protects `POST /courses/42/publish` but leaves an older endpoint `PATCH /courses/42` that allows setting `status="published"`. If the older endpoint checks only `course:update_content`, an attacker uses that path to achieve the ungranted **publish function**.
 
-Tương tự, route API version mới, method override, GraphQL mutation hoặc RPC nội bộ có thể đi đến cùng domain operation. Mọi đường cần ánh xạ đến **cùng action có thẩm quyền** hoặc các action tương đương đã được kiểm soát.
+Similarly, a new API version route, method override, GraphQL mutation, or internal RPC may reach the same domain operation. Every path must map to **the same authoritative action** or equivalent controlled actions.
 
-### 4.3. Chức năng chỉ được chặn trong UI
+### 4.3. Functions blocked only in the UI
 
-Một viewer không thấy mục “Xuất dữ liệu” nhưng vẫn gọi `POST /reports/exports` bằng script. Nếu API thiếu PEP, một file chứa dữ liệu học viên có thể được tạo dù viewer không được quyền export.
+A viewer does not see the "Export data" menu item but still calls `POST /reports/exports` via a script. If the API lacks a PEP, a file containing learner data may be generated even though the viewer has no export permission.
 
-### 4.4. Cấp quyền theo role tổng quát
+### 4.4. Authorization based on an overly broad role
 
-Backend có điều kiện:
+The backend contains this condition:
 
 ```ts
 if (user.isStaff) {
@@ -139,81 +139,81 @@ if (user.isStaff) {
 }
 ```
 
-Một nhân viên hỗ trợ cũng là staff nhưng không có trách nhiệm cấp quyền. Kiểm tra `isStaff` thay vì `membership:assign_role` là **function-level authorization quá rộng**. Ngay cả tenant admin được phép assign role cũng phải bị giới hạn **role đích và tenant đích**.
+A support representative is also staff, yet has no responsibility for granting roles. Checking `isStaff` instead of `membership:assign_role` is **overly broad function-level authorization**. Even a tenant admin allowed to assign roles must be restricted on **target role and target tenant**.
 
-### 4.5. Đường xử lý nền bỏ kiểm tra
+### 4.5. Background processing paths skipping checks
 
-API tạo job xuất báo cáo có authorization, nhưng worker cho phép bất kỳ message có `jobType="EXPORT_ALL"` hoặc `isAuthorized=true`. Một user thiếu quyền có thể gọi đường queue/RPC khác để thực hiện chức năng đã bị chặn ở HTTP.
+The API that creates a report export job performs authorization, but the worker accepts any message containing `jobType="EXPORT_ALL"` or `isAuthorized=true`. An unprivileged user could invoke another queue/RPC path to execute the function blocked at HTTP.
 
-### 4.6. Endpoint “internal” hoặc debug bị phơi ra
+### 4.6. Exposed "internal" or debug endpoints
 
-Một chức năng hỗ trợ như `reindex-all`, `impersonate-user`, `retry-payment` hoặc `reset-grade` có thể chỉ dành cho vận hành. Nếu endpoint được truy cập ngoài ý muốn mà chỉ kiểm tra IP, tên header hoặc “đang ở mạng nội bộ”, hệ thống có nguy cơ mở chức năng quyền cao. **Internal** phải có xác thực workload và authorization chính xác, không chỉ dựa vào vị trí mạng.
+A support function such as `reindex-all`, `impersonate-user`, `retry-payment`, or `reset-grade` may be intended solely for operations. If the endpoint is unexpectedly reachable and checks only IP addresses, header names, or "being on the internal network," the system risks exposing high-privilege functions. **Internal** endpoints must enforce workload authentication and precise authorization, not rely solely on network location.
 
-## 5. Xác định canonical action từ thao tác thật
+## 5. Determining the canonical action from the real operation
 
-HTTP method hoặc route là **đầu vào định tuyến**, không phải mô hình quyền hoàn chỉnh. Server nên xây một ánh xạ rõ từ thao tác sang canonical action.
+An HTTP method or route is **routing input**, not a complete authorization model. The server should maintain an explicit mapping from operations to canonical actions.
 
-| Request/command | Action phải xét | Resource/context |
+| Request/command | Action to evaluate | Resource/context |
 | --- | --- | --- |
-| `GET /courses/42` | `course:read` | Course 42, quyền đọc và visibility |
-| `GET /courses` | `course:list` | Collection đúng tenant; row filtering |
-| `POST /courses` | `course:create` | Collection/parent, tenant được xác minh |
-| `PATCH /courses/42/content` | `course:update_content` | Field allowlist, owner, trạng thái |
+| `GET /courses/42` | `course:read` | Course 42, read permission and visibility |
+| `GET /courses` | `course:list` | Tenant-scoped collection; row filtering |
+| `POST /courses` | `course:create` | Collection/parent, verified tenant |
+| `PATCH /courses/42/content` | `course:update_content` | Field allowlist, owner, status |
 | `POST /courses/42/publish` | `course:publish` | Course 42, publisher, approval |
-| `POST /courses/42/archive` | `course:archive` | Course 42, trạng thái và thời điểm |
-| `POST /reports/exports` | `report:export` | Dataset, tenant, field list và phạm vi |
-| `GET /exports/77/download` | `report:download` | File 77 và quyền của người nhận |
-| `PATCH /tenants/A/members/42/role` | `membership:assign_role` | Membership, role đích, actor scope |
+| `POST /courses/42/archive` | `course:archive` | Course 42, status and timing |
+| `POST /reports/exports` | `report:export` | Dataset, tenant, field list, and scope |
+| `GET /exports/77/download` | `report:download` | File 77 and recipient permissions |
+| `PATCH /tenants/A/members/42/role` | `membership:assign_role` | Membership, target role, actor scope |
 | `POST /admin/role-edges` | `role_hierarchy:add_edge` | Role graph, tenant/policy version |
-| GraphQL `publishCourse` | `course:publish` | Cùng hành động nghiệp vụ với REST |
+| GraphQL `publishCourse` | `course:publish` | Same business action as REST |
 
-**Không tin** `req.body.action="course:read"` trong request thực tế sẽ xuất bản khóa học. Server phải tự chọn action dựa trên command cuối cùng sẽ thực hiện.
+**Do not trust** `req.body.action="course:read"` in a request that actually publishes a course. The server must choose the action itself based on the final command to be executed.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```ts
-// SAI: client chọn action để được kiểm tra,
-// nhưng payload thực hiện một thao tác khác.
+// WRONG: the client chooses the action to be checked,
+// while the payload executes a different operation.
 const allowed = await authorize(req.user, req.body.action, course);
 if (allowed) {
   await courseRepository.updateById(course.id, req.body);
 }
 ```
 
-Cách đúng là **validate command**, chọn action từ handler và chỉ ghi các field phù hợp. Nếu một request hỗ trợ nhiều tác động nghiệp vụ (sửa tiêu đề, thay owner, publish), phải phân rã và kiểm tra **tất cả các action thực sự** hoặc tách endpoint.
+The right approach is to **validate the command**, select the action from the handler, and write only the appropriate fields. If a single request supports multiple business effects (editing the title, changing the owner, publishing), decompose and check **all actual actions** or split the endpoints.
 
-### Hàm nghiệp vụ là ranh giới đáng bảo vệ
+### Business functions are boundaries worth protecting
 
-Một route mới có thể bị thêm mà quên middleware. Đặt guard tại **domain service** cho chức năng nhạy cảm giúp giảm khả năng bypass, ví dụ mọi cách publish đều gọi `publishCourseAuthorized(...)`. Tuy vậy, service không được tin rằng caller đã được phép chỉ vì lệnh được gửi từ một controller nội bộ; nó cần hợp đồng principal/authorization đáng tin hoặc tự đánh giá quyền.
+A new route can be added without its middleware by mistake. Placing guards at the **domain service** for sensitive functions reduces bypass opportunities—for example, every publish path invokes `publishCourseAuthorized(...)`. Even so, the service must not assume the caller is authorized simply because the call comes from an internal controller; it needs a trusted principal/authorization contract or must evaluate permissions itself.
 
-## 6. Kiến trúc PEP/PDP/PIP/PAP cho quyền chức năng
+## 6. PEP/PDP/PIP/PAP architecture for function-level permissions
 
-Có thể bố trí nhiều lớp bảo vệ:
+Multiple layers of protection can be arranged:
 
 ```mermaid
 flowchart TD
     A[Client / REST / GraphQL / Worker] --> B[Authentication & route]
-    B --> C[PEP: xác định action]
+    B --> C[PEP: determine action]
     C --> D[PIP: membership, object, tenant, context]
-    D --> E[PDP: đánh giá policy]
-    E -->|Permit| F[Domain service: thực thi guard]
-    E -->|Deny hoặc không xác định| G[Chặn, không side effect]
+    D --> E[PDP: evaluate policy]
+    E -->|Permit| F[Domain service: execute guards]
+    E -->|Deny or unknown| G[Block, no side effect]
     F --> H[Database, event, audit]
     P[PAP: policy, version, role mapping] --> E
 ```
 
-- **PEP — Policy Enforcement Point:** chặn hay cho chạy action thực tế, ở middleware, controller, service, worker, gateway hoặc database.
-- **PDP — Policy Decision Point:** đánh giá policy với subject/action/resource/context.
-- **PIP — Policy Information Point:** cung cấp role, membership, owner, trạng thái, phân công và thuộc tính đáng tin.
-- **PAP — Policy Administration Point:** quản lý permission catalog, role mapping, policy version, review và phát hành.
+- **PEP — Policy Enforcement Point:** blocks or allows running the actual action, at middleware, controller, service, worker, gateway, or database layers.
+- **PDP — Policy Decision Point:** evaluates policy against subject/action/resource/context.
+- **PIP — Policy Information Point:** supplies roles, memberships, owner, status, assignments, and trusted attributes.
+- **PAP — Policy Administration Point:** manages the permission catalog, role mappings, policy versions, reviews, and publishing.
 
-### Guard middleware và guard tại domain service
+### Middleware guards vs. domain-service guards
 
-**Middleware/route guard** hữu ích khi action có thể xác định ngay từ route, ví dụ `requireAction("report:export")`. Nó giúp từ chối sớm và chuẩn hóa log. Nhưng nếu quyết định cần resource, owner, tenant hoặc payload cụ thể, middleware chỉ kiểm tra role chung **chưa đủ**.
+**Middleware/route guards** are useful when the action can be determined immediately from the route, such as `requireAction("report:export")`. They enable early rejection and consistent logging. However, if the decision requires a specific resource, owner, tenant, or payload, middleware that checks only a general role is **not enough**.
 
-**Domain-service guard** đặt sát thao tác nhạy cảm, nơi có đủ resource và context. Một thiết kế mạnh thường có **guard ở biên HTTP để từ chối sớm** cùng **guard ở service/transaction để bảo vệ invariant**. Hai lớp phải dùng semantics policy thống nhất; nếu mâu thuẫn, không được mở quyền dựa vào kết quả lỏng hơn.
+**Domain-service guards** sit close to the sensitive operation, where full resource and context information is available. A robust design often combines an **HTTP-boundary guard for early rejection** with a **service/transaction guard to protect invariants**. Both layers must use consistent policy semantics; if they disagree, permissions must never be opened based on the looser result.
 
-### Sơ đồ tuần tự
+### Sequence diagram
 
 ```mermaid
 sequenceDiagram
@@ -224,82 +224,82 @@ sequenceDiagram
     participant S as Domain Service
     participant DB as Database
     U->>PEP: POST /courses/42/publish
-    PEP->>PEP: Xác thực principal, action=course:publish
-    PEP->>PIP: Lấy role/membership và course
-    PIP-->>PEP: Thuộc tính đã xác minh
+    PEP->>PEP: Authenticate principal, action=course:publish
+    PEP->>PIP: Fetch role/membership and course
+    PIP-->>PEP: Verified attributes
     PEP->>PDP: subject/action/course/context
     alt Permit
         PDP-->>PEP: Permit
-        PEP->>S: publish với authorization guards
-        S->>DB: Transaction kiểm tra role/tenant/status
-        DB-->>S: Applied hoặc conflict
-        S-->>PEP: Kết quả
-        PEP-->>U: Thành công hoặc conflict
-    else Deny hoặc lỗi
-        PDP-->>PEP: Không Permit
-        PEP-->>U: Từ chối/lỗi an toàn, không cập nhật
+        PEP->>S: publish with authorization guards
+        S->>DB: Transaction checks role/tenant/status
+        DB-->>S: Applied or conflict
+        S-->>PEP: Result
+        PEP-->>U: Success or conflict
+    else Deny or error
+        PDP-->>PEP: Non-Permit
+        PEP-->>U: Safe denial/error, no update
     end
 ```
 
-## 7. RBAC: ai được dùng loại chức năng nào?
+## 7. RBAC: who can use which function categories?
 
-**RBAC** thường là điểm khởi đầu dễ quản trị: mỗi role có các permission/action ứng viên.
+**RBAC** is often an easily manageable starting point: each role holds candidate permissions/actions.
 
-| Role trong một tenant | `course:read` | `course:update_content` | `course:publish` | `report:export` | `membership:assign_role` |
+| Role within a tenant | `course:read` | `course:update_content` | `course:publish` | `report:export` | `membership:assign_role` |
 | --- | --- | --- | --- | --- | --- |
-| `viewer` | Có | Không | Không | Không | Không |
-| `editor` | Có | Có | Không | Không | Không |
-| `publisher` | Có | Không | Có | Không | Không |
-| `analyst` | Có khi policy cho phép | Không | Không | Có | Không |
-| `tenant_admin` | Không tự động | Không tự động | Không tự động | Không tự động | Có trong giới hạn |
+| `viewer` | Yes | No | No | No | No |
+| `editor` | Yes | Yes | No | No | No |
+| `publisher` | Yes | No | Yes | No | No |
+| `analyst` | Yes when policy allows | No | No | Yes | No |
+| `tenant_admin` | Not automatically | Not automatically | Not automatically | Not automatically | Yes within limits |
 
-Bảng là **policy minh họa**. Sản phẩm có thể chọn role khác, nhưng nên giữ nguyên tắc: **quản trị thành viên không tự động kéo theo quyền đọc/sửa/xuất mọi dữ liệu của tenant**.
+This table is an **illustrative policy**. A product may choose different roles, but should preserve the principle: **membership administration does not automatically entail permission to read/edit/export all tenant data**.
 
-Nếu có **role hierarchy**, cần tính effective permissions từ cả quyền trực tiếp lẫn kế thừa. Tuy nhiên, thêm permission `course:delete_all` vào role junior có thể vô tình cấp chức năng này cho toàn bộ role senior. Việc đổi role mapping/hierarchy phải qua review và kiểm thử ảnh hưởng.
+If a **role hierarchy** exists, effective permissions must be computed from both direct and inherited permissions. However, adding `course:delete_all` to a junior role can accidentally grant that function to all senior roles. Changes to role mappings or hierarchies must undergo review and impact testing.
 
-### SoD: quyền phê duyệt khác quyền tự đề xuất
+### SoD: approval permission differs from self-proposal permission
 
-Một người có thể sở hữu cả hai role nhưng chính sách vẫn yêu cầu **người phê duyệt khác người đề xuất**. Ví dụ `grade:approve_correction` cần kiểm tra transaction context, không chỉ role reviewer. Function-level authorization trả lời **được gọi chức năng phê duyệt không**, còn ABAC/SoD trả lời **được phê duyệt đề xuất này không**.
+One person may hold both roles, yet policy still requires **the approver to be different from the proposer**. For instance, `grade:approve_correction` needs transaction-context checks, not just a reviewer role. Function-level authorization answers **whether the user may invoke the approval function**, whereas ABAC/SoD answers **whether they may approve this specific proposal**.
 
-## 8. ABAC và object scope: chỉ RBAC chưa đủ
+## 8. ABAC and object scope: RBAC alone is not enough
 
-Giả sử An là publisher của tenant A. Policy publish:
+Suppose An is a publisher in tenant A. Publish policy:
 
 ```text
-Permit course:publish khi:
-  subject.role@course.tenantId chứa publisher
-  AND subject được phân công course
+Permit course:publish when:
+  subject.role@course.tenantId includes publisher
+  AND subject is assigned to the course
   AND course.status == approved
-  AND approval của course còn hiệu lực
-  AND tenant context đã xác minh khớp course.tenantId
-Ngược lại: Deny
+  AND the course's approval is still valid
+  AND verified tenant context matches course.tenantId
+Otherwise: Deny
 ```
 
-| Tình huống | Function permission | Object/context | Quyết định |
+| Scenario | Function permission | Object/context | Decision |
 | --- | --- | --- | --- |
-| Publisher A, course A assigned/approved | Có | Đủ | `Permit` |
-| Viewer A, course A assigned/approved | Không | Đủ | `Deny` (BFLA nếu vẫn cho chạy) |
-| Publisher A, course B | Có ở A | Sai tenant | `Deny` (BOLA/cross-tenant nếu vẫn cho chạy) |
-| Publisher A, course A nhưng draft | Có | Thiếu trạng thái approved | `Deny` |
-| Publisher A, course A nhưng không assigned | Có | Sai object scope | `Deny` |
-| Publisher A, approval bị thu hồi | Có | Điều kiện không còn hiệu lực | `Deny` |
+| Publisher A, course A assigned/approved | Yes | Satisfied | `Permit` |
+| Viewer A, course A assigned/approved | No | Satisfied | `Deny` (BFLA if allowed to run) |
+| Publisher A, course B | Yes in A | Wrong tenant | `Deny` (BOLA/cross-tenant if allowed to run) |
+| Publisher A, course A in draft | Yes | Missing approved status | `Deny` |
+| Publisher A, course A unassigned | Yes | Wrong object scope | `Deny` |
+| Publisher A, approval revoked | Yes | Condition no longer valid | `Deny` |
 
-Một boolean `isPublisher=true` không có tenant scope không đủ. Phải xác minh membership của subject **trong tenant của resource**. Tài nguyên cụ thể cần được tải từ backend, không tin `tenantId` hoặc `status` do client khai báo.
+An `isPublisher=true` boolean without tenant scope is insufficient. You must verify the subject's membership **in the resource's tenant**. The specific resource must be loaded on the backend—never trust a client-supplied `tenantId` or `status`.
 
-### Quyền theo field vẫn cần song song
+### Field-level permissions remain necessary alongside
 
-Editor được `course:update_content` không được thay `ownerId`, `tenantId` hoặc `status` để lách các action riêng như `course:change_owner` và `course:publish`. DTO và serializer phải dùng allowlist field.
+An editor granted `course:update_content` must not modify `ownerId`, `tenantId`, or `status` to bypass separate actions such as `course:change_owner` and `course:publish`. DTOs and serializers must use a field allowlist.
 
-## 9. Ví dụ TypeScript: policy chức năng có tenant và đối tượng
+## 9. TypeScript example: tenant- and object-scoped function policy
 
-Ta minh họa hai chức năng:
+We illustrate two functions:
 
-1. `course:publish` — dành cho publisher có phân công trên course đã duyệt.
-2. `membership:assign_role` — dành cho tenant admin, **chỉ được gán role `viewer` hoặc `editor`** trong đúng tenant.
+1. `course:publish` — for a publisher assigned to an approved course.
+2. `membership:assign_role` — for a tenant admin, **restricted to assigning `viewer` or `editor`** within the right tenant.
 
-Đây là quy tắc mẫu. Chính sách sản phẩm thật có thể yêu cầu approval, MFA và các điều kiện ủy quyền khác.
+These are sample rules. Real production policies may require approvals, MFA, and other delegation conditions.
 
-### 9.1. Kiểu dữ liệu và command do server kiểm soát
+### 9.1. Data types and server-controlled commands
 
 ```ts
 type Role = "viewer" | "editor" | "publisher" | "tenant_admin";
@@ -307,8 +307,8 @@ type Action = "course:publish" | "membership:assign_role";
 
 type Principal = {
   userId: string;
-  tenantId: string;              // Tenant đã xác minh membership.
-  roles: ReadonlySet<Role>;      // Role ở đúng tenant, không phải toàn account.
+  tenantId: string;              // Tenant with verified membership.
+  roles: ReadonlySet<Role>;      // Roles in that exact tenant, not account-wide.
   assignedCourseIds: ReadonlySet<string>;
 };
 
@@ -342,15 +342,15 @@ type Command =
 type Decision = { effect: "Permit" } | { effect: "Deny"; reason: string };
 ```
 
-`Principal` phải đến từ authentication và membership backend đáng tin. Giá trị `requestedRole` trong command là **ý định được validate từ client**; policy còn phải kiểm tra có được phép gán role đích đó hay không. `resource.tenantId` phải lấy từ repository.
+`Principal` must come from trusted authentication and membership backends. `requestedRole` in the command is **validated client intent**; the policy must still check whether assigning that target role is permitted. `resource.tenantId` must be fetched from the repository.
 
-### 9.2. PDP đánh giá action cụ thể
+### 9.2. PDP evaluating a specific action
 
 ```ts
 function decide(principal: Principal, command: Command): Decision {
   const resource = command.resource;
 
-  // Giới hạn đầu tiên: đúng tenant của resource.
+  // First boundary: must match the resource's tenant.
   if (resource.tenantId !== principal.tenantId) {
     return { effect: "Deny", reason: "CROSS_TENANT" };
   }
@@ -385,15 +385,15 @@ function decide(principal: Principal, command: Command): Decision {
 }
 ```
 
-Các điều kiện không có quyền mặc định. Policy áp cả **function-level check** (có role phù hợp) và **resource/context check** (đúng tenant, assigned course, trạng thái, role đích hợp lệ).
+Conditions have no default permission. The policy enforces both a **function-level check** (holding the appropriate role) and **resource/context checks** (matching tenant, assigned course, status, valid target role).
 
-**Lưu ý:** permission gán `editor` trong ví dụ có thể mang ý nghĩa rất khác ở sản phẩm thật. Nếu editor có quyền quản trị nhạy cảm hoặc policy có role hierarchy, cần kiểm tra **tập quyền hiệu lực của role đích** và delegation ceiling, không chỉ so một chuỗi role.
+**Note:** permission to assign `editor` in this example may carry very different significance in a real product. If `editor` holds sensitive administrative capabilities or the policy uses a role hierarchy, check the **effective permission set of the target role** and the delegation ceiling, not just a role string comparison.
 
-### 9.3. PEP tại handler xuất bản khóa học
+### 9.3. PEP in the course publish handler
 
 ```ts
-// Các kiểu RequestContext/ResponseContext, repository, audit
-// là interface minh họa cần được hiện thực thật.
+// RequestContext/ResponseContext, repository, and audit types
+// are illustrative interfaces that must be genuinely implemented.
 async function publishCourse(
   req: RequestContext,
   res: ResponseContext,
@@ -410,7 +410,7 @@ async function publishCourse(
   );
   if (!course) return res.sendStatus(404);
 
-  // Server cố định action, không tin req.body.action.
+  // Server fixes the action; never trust req.body.action.
   const decision = decide(actor, {
     action: "course:publish",
     resource: course,
@@ -421,8 +421,8 @@ async function publishCourse(
     return res.sendStatus(403);
   }
 
-  // Repository bắt buộc giữ membership/role, assignment,
-  // approval, tenant, status và version tại điểm ghi.
+  // Repository must enforce membership/role, assignment,
+  // approval, tenant, status, and version at write time.
   const result = await courseRepository.publishWithGuards({
     actorId: actor.userId,
     tenantId: actor.tenantId,
@@ -440,9 +440,9 @@ async function publishCourse(
 }
 ```
 
-Hàm `publishWithGuards` là **hợp đồng**, không phải bảo đảm tự động: triển khai thật phải tái kiểm tra authorization và bất biến resource bằng transaction hoặc cơ chế nhất quán tương đương. Nếu approval, role hoặc assignment bị thu hồi sau quyết định ban đầu, không được commit theo chính sách hiệu lực đã định.
+The `publishWithGuards` function is a **contract**, not an automatic guarantee: the real implementation must re-verify authorization and resource invariants using a transaction or equivalent consistency mechanism. If the approval, role, or assignment is revoked after the initial decision, the write must not commit under the defined effective-time policy.
 
-### 9.4. PEP tại chức năng gán role
+### 9.4. PEP in the role assignment function
 
 ```ts
 function parseAssignRole(body: unknown):
@@ -500,9 +500,9 @@ async function assignMemberRole(
     return res.sendStatus(403);
   }
 
-  // Transaction phải xác minh actor vẫn là tenant_admin,
-  // role đích còn nằm trong delegation ceiling hiện hành,
-  // target vẫn thuộc đúng tenant và version chưa thay đổi.
+  // Transaction must verify actor is still tenant_admin,
+  // target role remains within current delegation ceiling,
+  // target still belongs to the right tenant, and version is unchanged.
   const result = await membershipRepository.assignRoleWithGuards({
     actorId: actor.userId,
     tenantId: actor.tenantId,
@@ -522,61 +522,61 @@ async function assignMemberRole(
 }
 ```
 
-Đoạn mã không tự tạo security bằng tên hàm. `assignRoleWithGuards` phải kiểm tra toàn bộ bất biến và không cho actor mở rộng quyền cho bản thân vượt thẩm quyền. Trong hệ thống có nhiều loại role, có thể yêu cầu người phê duyệt độc lập và MFA cho việc cấp quyền cao; không coi `tenant_admin` được cấp mọi role đích.
+Code does not create security by function name alone. `assignRoleWithGuards` must check all invariants and prevent the actor from expanding their own privileges beyond authority. In systems with multiple role tiers, an independent approver and MFA may be required for granting elevated roles; never assume `tenant_admin` can grant every target role.
 
-### 9.5. Nếu API chấp nhận quá nhiều field?
+### 9.5. What if an API accepts too many fields?
 
-Cấm cập nhật `role`, `ownerId`, `tenantId`, `status` bằng endpoint chỉ được sửa tên hiển thị. **Mass assignment** có thể biến quyền `profile:update` thành quyền gán role. Dùng DTO/allowlist và hàm nghiệp vụ riêng, không đưa nguyên `req.body` vào entity update.
+Prohibit updating `role`, `ownerId`, `tenantId`, or `status` via an endpoint meant only to edit display names. **Mass assignment** can turn a `profile:update` permission into a role-assignment capability. Use DTOs/allowlists and dedicated business functions—never pass `req.body` directly into entity updates.
 
-## 10. Bảo vệ chức năng quản trị và ngăn privilege escalation
+## 10. Protecting administrative functions and preventing privilege escalation
 
-Chức năng `membership:assign_role` có thể cấp thêm quyền cho người khác. Vì vậy không đủ để kiểm tra “actor là admin” mà còn phải kiểm tra **thẩm quyền được ủy quyền** của actor.
+The `membership:assign_role` function can grant additional permissions to others. Therefore, checking "the actor is an admin" is not enough; you must also check the actor's **delegated authority**.
 
-### Các câu hỏi bắt buộc khi cấp role
+### Mandatory questions when granting a role
 
-1. **Ai thực hiện?** Principal có membership và quyền `membership:assign_role` còn hiệu lực trong tenant nào?
-2. **Đối tượng đích?** Target membership thuộc tenant nào, có tồn tại và ở trạng thái phù hợp không?
-3. **Role đích?** Actor có được gán role đó không? Có vượt delegation ceiling không?
-4. **Nguồn permission của role đích?** Role hierarchy hoặc permission mapping có thay đổi sau khi kiểm tra không?
-5. **Tự nâng quyền?** Có cho actor sửa chính role của mình hay cấp role senior để tạo đường leo thang không?
-6. **Quy trình nhạy cảm?** Có cần người duyệt độc lập, MFA gần đây, lý do hoặc thời hạn cấp quyền không?
-7. **Tác động sau cập nhật?** Session/token/cache nào phải phản ánh việc cấp hoặc thu hồi role?
+1. **Who is executing?** Which tenant does the principal have an active membership and valid `membership:assign_role` permission in?
+2. **Who is the target?** Which tenant does the target membership belong to, does it exist, and is it in an eligible state?
+3. **What is the target role?** Is the actor permitted to assign that role? Does it exceed the delegation ceiling?
+4. **Where do the target role's permissions come from?** Did the role hierarchy or permission mapping change after the check?
+5. **Self-escalation?** Can the actor modify their own role or grant a senior role to create an escalation path?
+6. **Sensitive workflow?** Are an independent approver, recent MFA, justification, or grant expiration required?
+7. **Post-update impact?** Which sessions, tokens, or caches must reflect the role grant or revocation?
 
-### Thay role hierarchy cũng là chức năng đặc quyền
+### Changing the role hierarchy is also a privileged function
 
-Người chỉ được gán role `viewer` không được sửa định nghĩa `viewer` để nó kế thừa `platform_admin`. Các action như `role_permissions:assign` và `role_hierarchy:add_edge` phải có quyền riêng, đánh giá ảnh hưởng lên effective permissions và được kiểm toán.
+Someone permitted only to assign the `viewer` role must not be able to edit the `viewer` definition so it inherits `platform_admin`. Actions such as `role_permissions:assign` and `role_hierarchy:add_edge` must have dedicated permissions, impact evaluation on effective permissions, and auditing.
 
-### Impersonation và support tooling
+### Impersonation and support tooling
 
-Một tính năng “đăng nhập thay người dùng” phục vụ hỗ trợ không phải chức năng bình thường. Nó cần chính sách riêng, mục đích, scope, thời hạn, cách xác thực mạnh và audit; không được coi việc thuộc nhóm hỗ trợ đồng nghĩa tự động được làm mọi hành động của người bị impersonate.
+A "log in as user" support feature is not an ordinary function. It needs a separate policy, purpose, scope, time limit, strong authentication, and auditing; belonging to a support group must never implicitly grant unrestricted power to perform every action of the impersonated user.
 
-## 11. Quyền chức năng ở nhiều giao thức và đường đi
+## 11. Function permissions across multiple protocols and paths
 
-Một action có thể được thực hiện qua nhiều điểm vào:
+A single action can be invoked through many entry points:
 
-| Đường vào | Ví dụ | Điểm cần chặn |
+| Entry point | Example | Where to enforce |
 | --- | --- | --- |
 | REST | `POST /courses/42/publish` | Route/handler/domain service |
 | GraphQL | `mutation publishCourse(id: 42)` | Mutation resolver/domain service |
-| RPC nội bộ | `PublishCourseCommand` | Xác thực service và user delegation, policy cùng action |
-| WebSocket | Message yêu cầu chấm điểm | Kiểm tra từng message nhạy cảm, không chỉ lúc mở connection |
-| Batch API | Publish nhiều khóa học | Quyền trên function và từng resource |
-| Queue worker | Tạo file report export | Actor/ủy nhiệm hợp lệ, tenant, dataset và field scope |
-| CLI/admin script | Gán role hoặc xóa dữ liệu | Identity của người vận hành/workload và action cụ thể |
-| API phiên bản cũ | `/v1/courses/42/state` | Không được bỏ qua policy vì endpoint cũ |
-| Download gateway | Tải file export | Action `report:download` riêng, resource và tenant |
+| Internal RPC | `PublishCourseCommand` | Service authentication and user delegation, policy for the same action |
+| WebSocket | Grade submission message | Check every sensitive message, not just at connection open |
+| Batch API | Publish multiple courses | Function permission and per-resource checks |
+| Queue worker | Generate export report file | Valid actor/delegation, tenant, dataset, and field scope |
+| CLI/admin script | Assign role or delete data | Operator/workload identity and specific action |
+| Legacy API version | `/v1/courses/42/state` | Must not bypass policy just because the endpoint is old |
+| Download gateway | Download export file | Separate `report:download` action, resource, and tenant |
 
-### GraphQL resolver
+### GraphQL resolvers
 
-Một middleware chỉ kiểm tra `isAuthenticated` cho toàn bộ GraphQL endpoint không đủ để bảo vệ các mutation `assignRole`, `publishCourse`, `deleteCourse`. Mỗi resolver cần ánh xạ đúng action. Với nested field chứa dữ liệu nhạy cảm, cần thêm **field-level** và **object-level checks**.
+A middleware that only checks `isAuthenticated` across the entire GraphQL endpoint is insufficient to protect `assignRole`, `publishCourse`, or `deleteCourse` mutations. Every resolver must map to the right action. For nested fields containing sensitive data, add **field-level** and **object-level checks**.
 
 ### WebSocket
 
-User có thể được xác thực lúc mở socket nhưng role bị thu hồi sau đó. Với mỗi message thay đổi điểm hoặc trạng thái khóa học, PEP cần xác định action và kiểm tra quyền theo cam kết hiệu lực hiện tại, không coi quyền lúc handshake là vĩnh viễn.
+A user may be authenticated when opening a socket and later have their role revoked. For every message that modifies grades or course state, the PEP must identify the action and check permissions under current effective bindings—never treat handshake-time privileges as permanent.
 
-### Worker và message queue
+### Workers and message queues
 
-Một job có thể nhận payload:
+A job may receive a payload:
 
 ```json
 {
@@ -587,26 +587,26 @@ Một job có thể nhận payload:
 }
 ```
 
-`isAuthorized=true` **không tự là bằng chứng**: message có thể sai nguồn, bị replay hoặc role của actor đã hết hiệu lực. Worker phải xác minh ủy nhiệm có scope, TTL và độ tin cậy phù hợp hoặc đánh giá lại action tại thời điểm chạy. Dù service account có quyền DB rộng, kết quả phải giới hạn tenant, hàng và cột mà nghiệp vụ đã cấp.
+`isAuthorized=true` **is not proof by itself**: the message may come from an untrusted source, be replayed, or the actor's role may have expired. The worker must verify a delegation with appropriate scope, TTL, and trust, or re-evaluate the action at execution time. Even when the service account holds broad DB privileges, results must be restricted to the tenant, rows, and columns authorized by business policy.
 
 ### Batch
 
-Một `course:bulk_publish` có thể được cấp như một function riêng, nhưng không vì vậy được publish mọi course được liệt kê trong body. Phải kiểm tra từng resource hoặc tập resource theo policy có scope tương đương, xử lý all-or-nothing/per-item và không làm lộ tồn tại course ngoài tenant.
+A `course:bulk_publish` capability may be granted as a separate function, but that does not allow publishing every course listed in the request body. Each resource or resource set must be verified against an equivalently scoped policy, handling all-or-nothing/per-item semantics and avoiding leaking the existence of cross-tenant courses.
 
-## 12. Liên kết function-level với dữ liệu collection, row và field
+## 12. Linking function-level checks with collection, row, and field data
 
-Quyền `report:export` có thể cho tạo job, nhưng không tự cho đọc **mọi dòng và mọi cột**.
+The `report:export` permission may allow creating a job, but does not automatically grant reading **every row and every column**.
 
-Ví dụ analyst tenant A chỉ được xuất thống kê của khóa học mà họ phụ trách và cột đã được duyệt. Backend cần:
+For example, a tenant A analyst may only export statistics for courses they oversee and approved columns. The backend needs:
 
-- **Function gate:** analyst có `report:export` theo role/policy.
-- **Resource scope:** dataset và course thuộc tenant A; actor được phân công.
-- **Row scope:** câu truy vấn chỉ gồm bản ghi hợp lệ theo policy.
-- **Field scope:** chỉ những cột đã được phép, không trả thông tin riêng tư không cần thiết.
-- **Output gate:** file kết quả cần quyền `report:download` hoặc capability hợp lệ riêng.
-- **Lifecycle:** job và link có TTL, chính sách thu hồi và audit.
+- **Function gate:** the analyst holds `report:export` per role/policy.
+- **Resource scope:** the dataset and courses belong to tenant A and the actor is assigned.
+- **Row scope:** the query includes only policy-eligible records.
+- **Field scope:** only authorized columns are included, avoiding unnecessary private information.
+- **Output gate:** the resulting file requires `report:download` or a separate valid capability.
+- **Lifecycle:** jobs and links have TTLs, revocation policies, and auditing.
 
-Một query minh họa:
+An illustrative query:
 
 ```sql
 SELECT course_id, enrollment_count
@@ -615,56 +615,56 @@ WHERE tenant_id = :trusted_tenant_id
   AND course_id IN (:authorized_course_ids);
 ```
 
-`authorized_course_ids` phải được tính tại backend từ quyền hiệu lực/ủy nhiệm đáng tin, không nhận nguyên danh sách do client tự khai. Cách truyền mảng vào SQL phải dùng bind parameter phù hợp với database driver, không nối chuỗi để sinh truy vấn.
+`authorized_course_ids` must be computed on the backend from effective permissions/trusted delegations, never taken raw from a client-supplied list. Passing arrays into SQL must use bind parameters appropriate to the database driver—never concatenate strings to build queries.
 
-**Function permission là một cửa kiểm soát cần thiết, không phải giấy phép bỏ qua lọc dữ liệu.**
+**A function permission is a required control gate, not a license to skip data filtering.**
 
-### Tạo đối tượng mới cần virtual resource
+### Creating new objects requires a virtual resource
 
-Ở `course:create`, khóa học chưa tồn tại để kiểm tra owner. Resource dùng cho authorization có thể là `course_collection(tenant=A, department=3)` hoặc parent đã xác minh. Function gate `course:create` phải kết hợp quyền trên parent/tenant và chính sách tạo trường như visibility/status.
+In `course:create`, the course does not yet exist to check an owner. The resource used for authorization can be `course_collection(tenant=A, department=3)` or a verified parent. The `course:create` function gate must combine permissions on the parent/tenant with field-creation policies such as visibility/status.
 
-## 13. Fail closed và trạng thái quyết định
+## 13. Fail closed and decision states
 
-PDP có thể có các kết quả mở rộng tùy engine:
+A PDP may return extended outcomes depending on the engine:
 
-| Kết quả | Ý nghĩa | Hành vi PEP với chức năng có bảo vệ |
+| Outcome | Meaning | PEP behavior for protected functions |
 | --- | --- | --- |
-| `Permit` | Có quy tắc cho phép đúng yêu cầu | Thực thi nếu giữ được scope và obligations |
-| `Deny` | Chính sách từ chối | Không chạy chức năng |
-| `NotApplicable` | Không có policy phù hợp | Không tự mở quyền |
-| `Indeterminate` | Không thể đánh giá chắc chắn | Không chạy chức năng |
-| Timeout/malformed response | Không có quyết định đáng tin | Không chạy chức năng; trả lỗi phù hợp |
+| `Permit` | A rule explicitly permits the exact request | Execute if scope and obligations can be upheld |
+| `Deny` | Policy denies | Do not run the function |
+| `NotApplicable` | No matching policy | Do not grant access by default |
+| `Indeterminate` | Cannot evaluate with certainty | Do not run the function |
+| `Timeout/malformed response` | No trustworthy decision | Do not run the function; return an appropriate error |
 
-**Không viết** kiểu `if (decision !== "Deny") perform()`. Chỉ tiếp tục khi có `Permit` hợp lệ cho **đúng chủ thể, action, đối tượng và ngữ cảnh**, cùng các obligations có thể được thi hành.
+**Never write** `if (decision !== "Deny") perform()`. Proceed only with a valid `Permit` for **the exact subject, action, object, and context**, along with enforceable obligations.
 
-Phân biệt phản hồi:
+Distinguish responses:
 
-- `401` khi endpoint yêu cầu xác thực nhưng credential không hợp lệ.
-- `403` khi đã xác thực nhưng không có quyền gọi chức năng.
-- `404` khi cần che giấu sự tồn tại của resource ngoài scope.
-- `503` hoặc lỗi hệ thống phù hợp khi PDP/PIP không sẵn sàng, chứ không diễn giải lỗi kỹ thuật thành thiếu role vĩnh viễn.
-- `409` khi resource/role/policy đã thay đổi gây xung đột tại lúc commit.
+- `401` when an endpoint requires authentication and credentials are invalid.
+- `403` when authenticated but lacking permission to invoke the function.
+- `404` when hiding the existence of out-of-scope resources.
+- `503` or an appropriate system error when the PDP/PIP is unavailable, rather than misrepresenting a technical failure as a permanent lack of role.
+- `409` when the resource, role, or policy changed and caused a conflict at commit time.
 
-**Fail closed** không đồng nghĩa mọi lỗi đều phải trả `403`; nghĩa là **không được có side effect hoặc lộ dữ liệu trái quyền** trong bất kỳ trường hợp nào không có Permit đáng tin cậy.
+**Fail closed** does not mean every failure must return `403`; it means **no unauthorized side effects or data exposure may occur** in any case without a trustworthy `Permit`.
 
-### CSRF, rate limit và mạng nội bộ không thay thế authorization
+### CSRF, rate limits, and internal networks do not replace authorization
 
-CSRF token giúp ngăn một lớp tấn công trình duyệt, rate limiting giúp hạn chế lạm dụng, network ACL hạn chế nguồn kết nối. Chúng đều hữu ích nhưng **không trả lời user này có được phép `membership:assign_role` không**. Một user đã đăng nhập hợp lệ vẫn có thể cố gọi chức năng không được cấp.
+CSRF tokens mitigate a class of browser attacks, rate limiting curbs abuse, and network ACLs restrict connection sources. All are useful, yet **none answers whether this user is allowed to run `membership:assign_role`**. A legitimately logged-in user can still attempt to call ungranted functions.
 
-## 14. Thay đổi đồng thời và authorization tại điểm ghi
+## 14. Concurrent changes and write-time authorization
 
-Một quyết định `Permit` hợp lệ tại thời điểm `t1` có thể lỗi thời tại `t3`:
+A `Permit` decision valid at `t1` can become stale by `t3`:
 
 ```text
-t0: An có role publisher ở tenant A, course-42 approved.
-t1: PDP Permit cho course:publish.
-t2: Admin thu hồi role publisher hoặc hủy approval.
-t3: API cũ vẫn ghi course.status=published.
+t0: An has the publisher role in tenant A, and course-42 is approved.
+t1: PDP returns Permit for course:publish.
+t2: Admin revokes the publisher role or cancels the approval.
+t3: Stale API request still writes course.status=published.
 ```
 
-Đây là lỗi **time-of-check/time-of-use (TOCTOU)**. Kiểm tra ở controller trước transaction là cần nhưng có thể không đủ.
+This is a **time-of-check/time-of-use (TOCTOU)** flaw. Checking in the controller before the transaction is necessary but may be insufficient.
 
-SQL guard minh họa giới hạn resource:
+Illustrative SQL guard constraining the resource:
 
 ```sql
 UPDATE courses
@@ -676,47 +676,47 @@ WHERE id = :course_id
   AND version = :expected_version;
 ```
 
-Câu SQL này **không tự xác minh role, phân công hoặc approval**. Cần kết hợp transaction/service guard nhất quán với nguồn membership/approval. Nếu không thể xác minh quyền hiện hành theo yêu cầu, không commit. Không phát `CoursePublished` khi DB update không thành công; có thể dùng **transactional outbox** để đảm bảo event đáng tin cậy.
+This SQL statement **does not verify role, assignment, or approval on its own**. It must be paired with transaction/service guards consistent with the membership and approval sources. If current authorization cannot be verified as required, do not commit. Do not emit `CoursePublished` when the DB update fails; a **transactional outbox** can ensure reliable event publication.
 
-Với `membership:assign_role`, guard còn cần kiểm tra actor vẫn có quyền cấp role mục tiêu trong tenant, role đích không vượt delegation ceiling và target membership chưa bị thay đổi.
+For `membership:assign_role`, the guard must also verify that the actor still holds permission to grant the target role in the tenant, the target role does not exceed the delegation ceiling, and the target membership has not changed.
 
-## 15. Quản trị policy và kiểm kê chức năng
+## 15. Policy governance and function inventory
 
-Không thể bảo vệ chức năng không biết đang tồn tại. Một ứng dụng lớn có thể có REST, GraphQL, v1/v2 API, admin UI, worker, RPC và script nội bộ. Khi chỉ thêm middleware cho các route nổi bật, các đường phụ dễ bị bỏ sót.
+You cannot protect functions you do not know exist. A large application may span REST, GraphQL, v1/v2 APIs, admin UIs, workers, RPCs, and internal scripts. Adding middleware only to prominent routes easily leaves secondary paths exposed.
 
 ### Action inventory
 
-Có thể quản lý bảng:
+A tracking table can cover:
 
-| Nhóm thông tin | Ví dụ | Mục đích |
+| Information group | Example | Purpose |
 | --- | --- | --- |
-| Canonical action | `course:publish` | Tên quyền thống nhất giữa API và policy |
-| Business meaning | Công bố khóa học đã duyệt | Phân biệt với sửa nội dung |
-| Privilege level | Nhạy cảm, thay trạng thái công khai | Chọn yêu cầu MFA/approval nếu cần |
-| Exposed entry points | REST v1/v2, GraphQL, worker | Không bỏ sót đường thực thi |
-| Resource kind | Course | Xác định scope/tenant/owner |
-| Allowed roles | Publisher tenant-scoped | RBAC ứng viên |
-| ABAC constraints | Approved, assigned, tenant đúng | Ngăn BOLA và sai trạng thái |
-| PEP locations | Handler, domain service, transaction | Kiểm tra có chặn thực tế |
-| Policy version | `v12` | Truy vết phát hành và thay đổi |
-| Audit/tests | Các case cho phép/từ chối, fault injection | Có bằng chứng thực thi |
+| Canonical action | `course:publish` | Consistent permission name across API and policy |
+| Business meaning | Publish an approved course | Distinguish from content editing |
+| Privilege level | Sensitive, changes public visibility | Determine MFA/approval requirements if needed |
+| Exposed entry points | REST v1/v2, GraphQL, worker | Avoid missing execution paths |
+| Resource kind | Course | Determine scope/tenant/owner |
+| Allowed roles | Tenant-scoped publisher | Candidate RBAC roles |
+| ABAC constraints | Approved, assigned, matching tenant | Prevent BOLA and invalid state transitions |
+| PEP locations | Handler, domain service, transaction | Verify actual enforcement |
+| Policy version | `v12` | Trace releases and changes |
+| Audit/tests | Allow/deny cases, fault injection | Provide enforcement evidence |
 
-### Quy trình thêm chức năng mới
+### Process for adding a new function
 
-1. Định nghĩa action nghiệp vụ và loại resource.
-2. Xác định ai có quyền ứng viên và giới hạn tenant/object/context.
-3. Ánh xạ mọi route, resolver, RPC và worker có thể gọi chức năng.
-4. Tạo PEP tại đường thực thi, không chỉ ở giao diện.
-5. Áp schema field và transaction guard.
-6. Viết test cho role thiếu quyền, sai tenant, dữ liệu sai trạng thái và đường bypass.
-7. Review thay đổi role mapping/hierarchy, policy version và rollout.
-8. Thử lại những quyền cũ để chắc rằng action mới **không tự được cấp qua wildcard**.
+1. Define the business action and resource type.
+2. Identify candidate roles and tenant/object/context constraints.
+3. Map every route, resolver, RPC, and worker that can invoke the function.
+4. Implement PEPs along execution paths, not just in the UI.
+5. Apply field schemas and transaction guards.
+6. Write tests for insufficient roles, wrong tenants, invalid resource states, and bypass paths.
+7. Review role mapping/hierarchy changes, policy version, and rollout.
+8. Re-test legacy roles to verify the new action is **not implicitly granted via wildcards**.
 
-**Quyền mặc định nên là Deny** cho action chưa có policy. Một route mới chưa được đưa vào catalog phải bị chặn hoặc chưa phát hành, không tự lấy permission chung như `authenticated:user`.
+**The default should be Deny** for actions without a policy. A new route not yet entered into the catalog must be blocked or unreleased—never implicitly inherit a generic permission like `authenticated:user`.
 
-## 16. Audit quyết định và kết quả thực thi
+## 16. Auditing decisions and execution outcomes
 
-Một bản ghi audit nên phân biệt **người yêu cầu**, **chức năng**, **resource**, **quyết định cấp quyền** và **thao tác thực sự đã xảy ra**.
+An audit record should distinguish **who requested**, **the function**, **the resource**, **the authorization decision**, and **what actually executed**.
 
 ```json
 {
@@ -735,100 +735,100 @@ Một bản ghi audit nên phân biệt **người yêu cầu**, **chức năng*
 }
 ```
 
-Đây là ví dụ. Không nên ghi access token, secret hoặc toàn bộ dữ liệu cá nhân không cần thiết. Khi thay đổi role, nên ghi role cũ/mới và căn cứ phê duyệt trong hệ thống audit có kiểm soát theo yêu cầu, nhưng vẫn hạn chế người xem log.
+This is an example. Never log access tokens, secrets, or unnecessary full personal data. When roles change, log old/new roles and approval grounds in a controlled audit store as required, while restricting log viewers.
 
-Một `Permit` chưa có nghĩa transaction thành công. Nếu role hoặc trạng thái khóa học thay đổi trước lúc ghi, có thể audit `authorizationDecision=Permit` cùng `executionOutcome=Conflict`; không ghi Applied nếu không commit.
+A `Permit` does not mean the transaction succeeded. If the role or course state changes before write time, audit `authorizationDecision=Permit` with `executionOutcome=Conflict`; never log `Applied` if no commit occurred.
 
-### Các tín hiệu giám sát đáng chú ý
+### Key monitoring signals
 
-- Số lượng yêu cầu `Deny` tới chức năng quản trị từ role quyền thấp.
-- Một canonical action được gọi qua endpoint mới chưa có metadata/PEP.
-- Các request `Permit` trên một tenant xuất hiện ở tài nguyên tenant khác.
-- Lỗi PDP/PIP, thiếu policy và trường hợp `NotApplicable/Indeterminate`.
-- Sự gia tăng export, delete, assign role hoặc impersonation sau policy change.
-- Khoảng thời gian từ khi thu hồi role đến lúc mọi PEP từ chối.
-- Các thay đổi DB/job/event xuất hiện sau khi authorization bị từ chối.
+- Volume of `Deny` requests targeting administrative functions from low-privilege roles.
+- A canonical action invoked via a new endpoint lacking metadata/PEP.
+- `Permit` requests scoped to one tenant appearing against another tenant's resources.
+- PDP/PIP errors, missing policies, and `NotApplicable/Indeterminate` cases.
+- Spikes in exports, deletions, role assignments, or impersonation after policy changes.
+- Time lag from role revocation until every PEP rejects.
+- DB/job/event changes appearing after an authorization denial.
 
-Giám sát giúp phát hiện lỗi và hành vi bất thường, nhưng **không thay thế việc chặn**.
+Monitoring helps detect bugs and anomalies, but **does not replace blocking**.
 
-## 17. Các lỗi triển khai thường gặp
+## 17. Common implementation mistakes
 
-### 17.1. Chỉ kiểm soát màn hình và nút bấm
+### 17.1. Controlling only screens and buttons
 
-Frontend ẩn button `Delete`, backend vẫn cho `DELETE /courses/42` chạy nếu user đăng nhập. **Khắc phục:** PEP ở server, kiểm thử gọi endpoint trực tiếp.
+The frontend hides the `Delete` button, while the backend still lets `DELETE /courses/42` run for any logged-in user. **Fix:** enforce PEPs on the server and test calling endpoints directly.
 
-### 17.2. Middleware dùng role quá rộng
+### 17.2. Middleware using overly broad roles
 
-`requireStaff()` được dùng cho cả xem báo cáo và gán role admin. **Khắc phục:** canonical action riêng, role/permission mapping rõ và ABAC cần thiết.
+`requireStaff()` is used for both viewing reports and assigning admin roles. **Fix:** distinct canonical actions, explicit role/permission mappings, and required ABAC rules.
 
-### 17.3. Gắn permission theo URL nhưng endpoint khác cùng tác dụng
+### 17.3. Binding permissions by URL while another endpoint has the same effect
 
-`/admin/publish` đã bảo vệ, `PATCH /courses/:id` vẫn chấp nhận `status=published`. **Khắc phục:** chuẩn hóa command/action và giới hạn field, đặt guard ở domain service.
+`/admin/publish` is protected, yet `PATCH /courses/:id` still accepts `status=published`. **Fix:** standardize commands/actions, restrict fields, and place guards in the domain service.
 
-### 17.4. Admin tenant A có quyền ở tenant B
+### 17.4. Tenant A admin having authority in tenant B
 
-Quyền gán role được kiểm tra bằng `isTenantAdmin` toàn account, không kiểm tra tenant của target. **Khắc phục:** membership actor ở tenant đích, resource scope và repository guards.
+Role assignment checks an account-wide `isTenantAdmin` flag without checking the target's tenant. **Fix:** actor membership in the target tenant, resource scope, and repository guards.
 
-### 17.5. Admin được cấp mọi role đích
+### 17.5. Admins allowed to grant every target role
 
-Tenant admin chỉ được quản lý thành viên nhưng có thể gán `platform_admin` cho chính mình. **Khắc phục:** delegation ceiling, role target policy, SoD/approval cho quyền cao.
+A tenant admin is only meant to manage members but can assign `platform_admin` to themselves. **Fix:** delegation ceilings, target-role policies, and SoD/approvals for high privileges.
 
-### 17.6. Chỉ kiểm tra chức năng, quên resource và context
+### 17.6. Checking the function while forgetting resource and context
 
-Publisher được phép publish nhưng có thể công bố bản nháp chưa duyệt hoặc khóa học không được giao. **Khắc phục:** function + object + ABAC trong cùng quyết định.
+A publisher is permitted to publish, yet can publish unapproved drafts or unassigned courses. **Fix:** combine function + object + ABAC within the same decision.
 
-### 17.7. Ẩn dữ liệu trong UI nhưng API export tất cả
+### 17.7. Hiding data in the UI while the export API dumps everything
 
-Viewer được xem dashboard nhưng gọi export CSV chứa mọi email/điểm. **Khắc phục:** action export riêng, row/field scope và quyền download.
+A viewer can view a dashboard and also invoke a CSV export containing all emails and grades. **Fix:** separate export action, row/field scope, and download permissions.
 
-### 17.8. Worker tin quyền tại thời điểm enqueue vĩnh viễn
+### 17.8. Workers trusting enqueue-time permissions forever
 
-Role bị gỡ nhưng worker chạy job bằng service account rộng quyền. **Khắc phục:** đánh giá lại hoặc ủy nhiệm có TTL, actor/action/tenant/dataset binding.
+A role is removed, yet the worker runs the job using a broad service account. **Fix:** re-evaluate or use TTL-bound delegations with actor/action/tenant/dataset bindings.
 
-### 17.9. PDP lỗi thì mặc định Allow
+### 17.9. Defaulting to Allow when the PDP fails
 
-Code dùng `catch(() => true)` để giữ tính sẵn sàng. **Khắc phục:** fail closed và trả lỗi dịch vụ phù hợp.
+Code uses `catch(() => true)` to preserve availability. **Fix:** fail closed and return an appropriate service error.
 
-### 17.10. Side effect xảy ra trước authorization
+### 17.10. Side effects occurring before authorization
 
-Controller enqueue job hoặc ghi DB rồi mới kiểm tra quyền. **Khắc phục:** xác định action, đánh giá và chặn **trước** tác động, giữ guard tại điểm ghi.
+A controller enqueues a job or writes to the DB before checking permissions. **Fix:** determine the action, evaluate, and block **before** side effects, keeping write-time guards.
 
-### 17.11. Action mới tự kế thừa wildcard
+### 17.11. New actions inherited via wildcards
 
-Role có `course:*` và được phép `course:delete_all` ngay khi tính năng mới xuất hiện. **Khắc phục:** review wildcard và effective-permission diff trước phát hành.
+A role holds `course:*` and immediately gains `course:delete_all` when the new feature ships. **Fix:** review wildcards and diff effective permissions before release.
 
-### 17.12. Kiểm thử chỉ nhìn status code
+### 17.12. Tests checking only HTTP status codes
 
-API trả `403` nhưng bản ghi đã cập nhật hoặc queue đã nhận job. **Khắc phục:** assert database, event, file và audit để chứng minh chức năng thực sự bị chặn.
+The API returns `403`, yet the record was updated or the job was queued. **Fix:** assert on the database, events, files, and audit logs to prove the function was actually blocked.
 
-## 18. Kiểm thử function-level authorization
+## 18. Testing function-level authorization
 
-Một hệ thống có thể có policy đúng nhưng một resolver/quy trình chạy nền không dùng chính sách đó. Kiểm thử phải bao phủ cả **quyết định** và **thực thi thực tế**.
+A system may have the right policy while a resolver or background process ignores it. Testing must cover both **decision logic** and **actual execution**.
 
-### 18.1. Ma trận chức năng
+### 18.1. Function test matrix
 
-Giả định các role và policy ở phần 7–9:
+Assuming the roles and policies from sections 7–9:
 
-| Principal | Chức năng | Resource/context | Kỳ vọng |
+| Principal | Function | Resource/context | Expected |
 | --- | --- | --- | --- |
-| Viewer A | `course:read` | Khóa học A được phép đọc | `Permit` |
-| Viewer A | `course:publish` | Khóa học A đã approved | `Deny` |
+| Viewer A | `course:read` | Readable course A | `Permit` |
+| Viewer A | `course:publish` | Approved course A | `Deny` |
 | Editor A | `course:publish` | Course A | `Deny` |
-| Publisher A, assigned | `course:publish` | Course A đã approved | `Permit` |
-| Publisher A, chưa assigned | `course:publish` | Course A approved | `Deny` |
-| Publisher A, assigned | `course:publish` | Course A vẫn draft | `Deny` |
-| Publisher A | `course:publish` | Course tenant B | `Deny` |
-| Tenant admin A | `membership:assign_role` | Member A, role viewer | `Permit` |
-| Tenant admin A | `membership:assign_role` | Member A, role editor | `Permit` theo policy ví dụ |
-| Tenant admin A | `membership:assign_role` | Member A, role tenant_admin | `Deny` |
+| Publisher A, assigned | `course:publish` | Approved course A | `Permit` |
+| Publisher A, unassigned | `course:publish` | Approved course A | `Deny` |
+| Publisher A, assigned | `course:publish` | Draft course A | `Deny` |
+| Publisher A | `course:publish` | Tenant B course | `Deny` |
+| Tenant admin A | `membership:assign_role` | Member A, viewer role | `Permit` |
+| Tenant admin A | `membership:assign_role` | Member A, editor role | `Permit` per sample policy |
+| Tenant admin A | `membership:assign_role` | Member A, tenant_admin role | `Deny` |
 | Tenant admin A | `membership:assign_role` | Member B | `Deny` |
 | Viewer A | `membership:assign_role` | Member A | `Deny` |
-| Anonymous | `course:publish` | Bất kỳ | Không được thực thi |
-| User có role cũ trong token | `course:publish` | Role vừa bị thu hồi | Từ chối theo cam kết hiệu lực |
-| Worker thiếu ủy nhiệm | `report:export` | Dataset A | Không thực thi |
-| Principal hợp lệ, PDP lỗi | Chức năng nhạy cảm | Bất kỳ | Không thực thi |
+| Anonymous | `course:publish` | Any | Must not execute |
+| User with stale role in token | `course:publish` | Recently revoked role | Deny per effective-time SLA |
+| Worker lacking delegation | `report:export` | Dataset A | Must not execute |
+| Valid principal, PDP error | Sensitive function | Any | Must not execute |
 
-### 18.2. Unit test cho PDP
+### 18.2. Unit tests for the PDP
 
 ```ts
 expect(decide(publisherA, {
@@ -859,78 +859,78 @@ expect(decide(tenantAdminA, {
 }).effect).toBe("Deny");
 ```
 
-Các biến là fixture test minh họa. Unit test chỉ cho biết policy evaluator hoạt động theo input, **chưa chứng minh** API thực sự chọn đúng action và tải thuộc tính tin cậy.
+Variables represent illustrative test fixtures. Unit tests only verify that the policy evaluator behaves according to its inputs; they **do not prove** the API selects the right action and loads trusted attributes.
 
-### 18.3. Integration test gọi API thật
+### 18.3. Integration tests calling the real API
 
 ```text
-Given: An có role viewer tenant A
-When:  An POST /courses/course-42/publish
-Then:  API từ chối
-And:   status course-42 không đổi
-And:   không phát event CoursePublished
+Given: An holds the viewer role in tenant A
+When:  An sends POST /courses/course-42/publish
+Then:  The API denies the request
+And:   course-42 status does not change
+And:   no CoursePublished event is emitted
 
-Given: An có role editor nhưng không publisher
-When:  An PATCH /courses/course-42/content với status=published
-Then:  payload ngoài allowlist bị reject
-And:   course-42 không được publish
+Given: An holds editor but not publisher
+When:  An sends PATCH /courses/course-42/content with status=published
+Then:  fields outside the allowlist are rejected
+And:   course-42 is not published
 
-Given: Bình là tenant_admin A
-When:  Bình PATCH role của member-A thành tenant_admin
-Then:  API kiểm tra membership:assign_role + role đích
-And:   từ chối nâng quyền ngoài delegation ceiling
+Given: Binh is tenant_admin A
+When:  Binh PATCHes member-A's role to tenant_admin
+Then:  the API checks membership:assign_role + target role
+And:   denies escalation beyond the delegation ceiling
 
-Given: Bình là tenant_admin A
-When:  Bình thay membershipId sang member thuộc tenant B
-Then:  không có role nào ở tenant B thay đổi
-And:   API không làm lộ dữ liệu member B
+Given: Binh is tenant_admin A
+When:  Binh swaps membershipId to a member in tenant B
+Then:  no role in tenant B changes
+And:   the API does not disclose member B's data
 
-Given: PDP trả Indeterminate hoặc timeout
-When:  caller yêu cầu export báo cáo
-Then:  API không tạo job hoặc file
-And:   trả lỗi dịch vụ thích hợp
+Given: PDP returns Indeterminate or times out
+When:  caller requests a report export
+Then:  the API creates no job or file
+And:   returns an appropriate service error
 ```
 
-### 18.4. Kiểm thử các đường bypass
+### 18.4. Testing bypass paths
 
-- **HTTP method:** POST/PATCH/DELETE hoặc method override có thể chạm cùng domain operation không?
-- **API version:** v1/v2, alias route, endpoint internal/debug đã được kiểm kê chưa?
-- **GraphQL:** mutation quyền cao có PEP riêng không? Nested resolver có làm lộ field không?
-- **WebSocket:** một message nhạy cảm sau khi role bị thu hồi có bị chặn không?
-- **RPC/worker:** service account không dùng quyền hạ tầng để bypass quyền actor cuối.
-- **Bulk:** có kiểm tra tất cả resource và tenant thay vì phần tử đầu tiên không?
-- **Role hierarchy:** role thấp có nhận action mới qua wildcard/cạnh kế thừa ngoài dự định không?
-- **Race condition:** role/resource thay đổi giữa `Permit` và commit có được guard không?
-- **Deny side effects:** không có DB update, event, email, job hoặc file trái quyền.
-- **Public endpoints:** anonymous chỉ đọc dữ liệu được công khai thực sự, không gọi function quản trị.
+- **HTTP methods:** Can POST/PATCH/DELETE or method override reach the same domain operation?
+- **API versions:** Are v1/v2, route aliases, and internal/debug endpoints inventoried?
+- **GraphQL:** Do high-privilege mutations have dedicated PEPs? Do nested resolvers leak fields?
+- **WebSocket:** Is a sensitive message blocked after a role is revoked?
+- **RPC/worker:** Service accounts must not use infrastructure privileges to bypass end-actor permissions.
+- **Bulk:** Are all resources and tenants checked rather than only the first element?
+- **Role hierarchy:** Do lower roles gain new actions unintentionally via wildcards or inheritance edges?
+- **Race conditions:** Are role/resource changes between `Permit` and commit guarded?
+- **Deny side effects:** Zero unauthorized DB updates, events, emails, jobs, or files.
+- **Public endpoints:** Anonymous users can read only genuinely public data, never invoke admin functions.
 
-## 19. Bài tập thực hành: bảo vệ chức năng nền tảng học tập
+## 19. Practical exercise: protecting learning platform functions
 
-Một ứng dụng nhiều tenant có các chức năng:
+A multi-tenant application has these functions:
 
-1. `course:read` — xem khóa học.
-2. `course:update_content` — biên tập bản nháp được giao.
-3. `course:publish` — công bố khóa học đã duyệt.
-4. `report:export` — xuất thống kê học viên.
-5. `membership:assign_role` — gán role cho thành viên trong tenant.
-6. `policy:publish` — kích hoạt bản policy mới.
+1. `course:read` — view a course.
+2. `course:update_content` — edit an assigned draft.
+3. `course:publish` — publish an approved course.
+4. `report:export` — export learner statistics.
+5. `membership:assign_role` — assign roles to members within a tenant.
+6. `policy:publish` — activate a new policy version.
 
-Hãy thực hiện:
+Complete the following:
 
-1. **Lập bảng chức năng:** mapping từng route REST/GraphQL/worker vào canonical action, đánh dấu chức năng công khai, thông thường và đặc quyền.
-2. **Viết chính sách RBAC:** vai trò viewer, editor, publisher, analyst, tenant_admin và policy_admin được phép gọi action nào. Giải thích vì sao tenant admin không mặc nhiên có quyền xuất điểm hoặc publish policy.
-3. **Thêm điều kiện ABAC:** tenant, owner/assignment, status, approval, field scope và role đích.
-4. **Đặt PEP:** cho API, domain service, worker và download gateway. Chỉ ra nơi có thể bị bypass nếu chỉ bảo vệ frontend.
-5. **Chống leo thang đặc quyền:** bảo vệ `membership:assign_role` và `role_hierarchy:add_edge`, giới hạn delegation ceiling, tự cấp quyền và SoD.
-6. **Viết test:** ít nhất 10 ca gồm viewer gọi publish, editor sửa status qua PATCH nội dung, admin gán role quá cao, admin A thao tác tenant B, endpoint v1, GraphQL, worker export, PDP timeout, role thu hồi và thao tác đồng thời.
-7. **Audit:** thiết kế record có actor, action, tenant/resource, role đích khi cần, policy version, authorization decision và execution outcome.
+1. **Build a function table:** map each REST/GraphQL/worker route to a canonical action, marking public, standard, and privileged functions.
+2. **Write the RBAC policy:** specify which actions `viewer`, `editor`, `publisher`, `analyst`, `tenant_admin`, and `policy_admin` may call. Explain why `tenant_admin` does not implicitly get permission to export grades or publish policies.
+3. **Add ABAC conditions:** tenant, owner/assignment, status, approval, field scope, and target role.
+4. **Place PEPs:** across the API, domain service, worker, and download gateway. Point out where bypasses happen if only the frontend is protected.
+5. **Prevent privilege escalation:** protect `membership:assign_role` and `role_hierarchy:add_edge`, enforce delegation ceilings, prevent self-assignment, and enforce SoD.
+6. **Write tests:** at least 10 cases covering viewer calling publish, editor altering status via content PATCH, admin assigning too high a role, admin A acting on tenant B, v1 endpoint, GraphQL, worker export, PDP timeout, revoked role, and concurrent operations.
+7. **Audit:** design a record containing actor, action, tenant/resource, target role when applicable, policy version, authorization decision, and execution outcome.
 
-**Câu hỏi tự đánh giá:** Một người dùng có role `editor` chỉ được sửa `title` và `description` nhưng gửi `PATCH /courses/42` với `{"status":"published"}`. Middleware kiểm tra `course:update_content` rồi controller cập nhật toàn bộ payload. Lỗi nằm ở đâu?
+**Self-check question:** A user with the `editor` role is only allowed to edit `title` and `description`, but sends `PATCH /courses/42` with `{"status":"published"}`. Middleware checks `course:update_content`, and then the controller updates the entire payload. Where is the bug?
 
-**Đáp án:** Hệ thống **không tách chức năng xuất bản khỏi sửa nội dung**, đồng thời thiếu **field allowlist** và guard ở domain service. Cần cố định canonical action theo thao tác thực, loại bỏ/không chấp nhận field đặc quyền ở endpoint nội dung và chỉ cho publish qua policy `course:publish` trên course/tenant/context phù hợp.
+**Answer:** The system **fails to separate the publish function from content editing**, while also lacking a **field allowlist** and domain-service guards. You must bind canonical actions to real operations, reject/disallow privileged fields on the content endpoint, and allow publishing only via the `course:publish` policy for the appropriate course/tenant/context.
 
-## Ghi nhớ
+## Key takeaways
 
-**Function-level authorization xác định liệu một chủ thể có được phép thực hiện một chức năng nghiệp vụ hay không**, không chỉ liệu họ đã đăng nhập hoặc có thể nhìn thấy nút trên giao diện. Các chức năng có tác động khác nhau — đọc, sửa, publish, export, xóa, gán role, thay policy — cần canonical action và điều kiện cấp quyền rõ ràng.
+**Function-level authorization determines whether a subject is permitted to execute a business function**, not merely whether they are logged in or can see a UI button. Functions with different impacts—reading, editing, publishing, exporting, deleting, assigning roles, changing policies—require clear canonical actions and authorization rules.
 
-Để tránh **BFLA**, server phải định tuyến request tới đúng action, áp **PDP/PEP** ở mọi đường gọi, giữ **RBAC + ABAC + object/tenant/field scope**, mặc định từ chối khi không có `Permit` hợp lệ và bảo vệ transaction khỏi thay đổi quyền/trạng thái đồng thời. Kiểm kê endpoint, kiểm toán và kiểm thử **không có side effect sau khi bị từ chối** là bằng chứng rằng quyền chức năng thực sự được thực thi.
+To prevent **BFLA**, the server must route requests to the exact action, enforce **PDP/PEP** across every entry point, maintain **RBAC + ABAC + object/tenant/field scopes**, default to deny when lacking a valid `Permit`, and protect transactions against concurrent role or state changes. Endpoint inventories, auditing, and testing for **zero side effects after denial** provide the proof that function-level permissions are genuinely enforced.

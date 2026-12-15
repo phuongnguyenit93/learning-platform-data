@@ -1,80 +1,80 @@
-# Thiết kế token validation
+# Designing Token Validation
 
-## 1. Bài toán capstone
+## 1. Capstone Problem
 
-Một access token có chữ ký đúng vẫn có thể bị dùng sai: token dành cho API khác, token của tenant khác, token đã hết hạn hoặc token chỉ dành cho một ứng dụng đăng nhập. Vì vậy, thiết kế token validation phải trả lời đồng thời ba câu hỏi: ai đã cấp thông tin, thông tin có được phép dùng tại đây vào lúc này, và request cụ thể có được thực hiện hay không.
+An access token with a valid signature can still be misused: a token intended for another API, a token of another tenant, an expired token, or a token intended only for a login application. Therefore, token validation design must simultaneously answer three questions: who issued the information, is the information permitted to be used here at this moment, and is the specific request permitted to execute?
 
-Bài thực hành sử dụng hệ thống giả định **Harbor**, một nền tảng quản lý đơn hàng đa tenant. Hệ thống gồm authorization server, ứng dụng web, workload đồng bộ dữ liệu và Orders API. Người học thiết kế bộ kiểm tra token tại Orders API, cùng hợp đồng cấu hình, xử lý lỗi và bộ nghiệm thu.
+The practice lab uses a hypothetical system called **Harbor**, a multi-tenant order management platform. The system consists of an authorization server, web application, data sync workload, and Orders API. Learners design the token validation layer at Orders API, along with configuration contracts, error handling, and an acceptance test suite.
 
-Trong bài này, các tên miền `.example`, thời lượng, endpoint và claim mở rộng là lựa chọn minh họa. Chúng giúp biến yêu cầu IAM thành một thiết kế có thể kiểm chứng, không phải cấu hình mặc định áp dụng cho mọi sản phẩm.
+In this lesson, `.example` domains, durations, endpoints, and extension claims are illustrative choices. They help turn IAM requirements into a verifiable design, not default configurations applicable to every product.
 
-Sản phẩm cần bàn giao là một thiết kế giải thích được tại sao token hợp lệ được chấp nhận, token sai bị chặn ở đâu, và hệ thống xử lý thế nào khi không lấy được dữ liệu cần thiết để kiểm tra.
+Deliverables must explain why valid tokens are accepted, where invalid tokens are blocked, and how the system behaves when required verification data cannot be obtained.
 
-## 2. Chọn đúng loại token và phạm vi tin cậy
+## 2. Selecting the Right Token Type and Trust Scope
 
-### 2.1. Hợp đồng của Harbor
+### 2.1. Harbor's Contract
 
-Orders API chọn JWT access token có chữ ký bất đối xứng theo profile RFC 9068. Token đăng nhập OIDC, refresh token và JWT dùng để xác thực client không được dùng thay cho access token của API.
+Orders API selects asymmetrically signed JWT access tokens following the RFC 9068 profile. OIDC login tokens, refresh tokens, and client-authentication JWTs must not be used in place of API access tokens.
 
-Profile này quy định `typ` là `at+jwt` hoặc `application/at+jwt`; các claim bắt buộc gồm `iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti`. Resource server kiểm tra chữ ký, issuer chính xác, audience phù hợp và thời hạn. Đây là profile riêng cho access token, không phải tập yêu cầu chung của mọi JWT. [RFC 9068, mục 2 và 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
+This profile specifies `typ` as `at+jwt` or `application/at+jwt`; required claims include `iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti`. The resource server verifies signature, exact issuer, matching audience, and expiration. This is a profile specifically for access tokens, not a universal requirement set for all JWTs. [RFC 9068, Sections 2 and 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
 
-Harbor bổ sung `tenant_id` và `actor_kind` vào hợp đồng nội bộ. Claim thứ hai phân biệt người dùng với workload; không đoán loại chủ thể chỉ từ hình thức của `sub`.
+Harbor adds `tenant_id` and `actor_kind` to its internal contract. The second claim distinguishes human users from workloads; never guess principal kind solely from the format of `sub`.
 
-| Đối tượng nhận được | Orders API xử lý |
+| Received Artifact | Orders API Handling |
 |---|---|
-| JWT access token của Orders API | Kiểm tra theo hợp đồng đã cấu hình |
-| JWT access token của Billing API | Từ chối do không dành cho Orders API |
-| ID token của ứng dụng web | Từ chối; có chữ ký đúng chưa đủ |
-| Refresh token | Từ chối tại resource endpoint |
-| Token từ issuer chưa được đăng ký | Từ chối; không tự tạo quan hệ tin cậy |
-| Opaque token | Chỉ hỗ trợ nếu endpoint được cấu hình riêng cho introspection |
+| Orders API JWT access token | Validate per configured contract |
+| Billing API JWT access token | Reject because not intended for Orders API |
+| Web application ID token | Reject; valid signature alone is insufficient |
+| Refresh token | Reject at resource endpoint |
+| Token from unregistered issuer | Reject; do not automatically establish trust |
+| Opaque token | Support only if endpoint is explicitly configured for introspection |
 
-Không chuyển một JWT kiểm tra thất bại sang introspection để “thử thêm”. Nếu cần hỗ trợ nhiều loại token, việc chọn profile phải dựa vào cấu hình của endpoint hoặc registry đã phê duyệt, không dựa vào việc cơ chế trước đó vừa từ chối.
+Do not fall back to introspection to "try again" on a failed JWT check. If supporting multiple token types, selecting a profile must depend on endpoint configuration or an approved registry, not on the previous mechanism having just rejected the token.
 
-### 2.2. Decode chưa tạo ra danh tính
+### 2.2. Decoding Does Not Establish Identity
 
-Giải mã Base64url và đọc JSON chỉ tạo ra dữ liệu do người gửi cung cấp. Trước khi hoàn tất kiểm tra, `sub`, `tenant_id`, `scope` và `roles` đều chưa được dùng để truy vấn dữ liệu nghiệp vụ hay xây dựng principal.
+Base64url decoding and reading JSON only yields sender-supplied data. Before validation completes, `sub`, `tenant_id`, `scope`, and `roles` must never be used to query business data or construct a principal.
 
-Ví dụ, đọc `tenant_id=tenant-b` từ payload rồi chọn cơ sở dữ liệu tenant B trước khi xác minh là đưa dữ liệu chưa tin cậy qua ranh giới bảo mật. Trong Harbor, router xác định tenant đích từ cấu hình route đã biết; token phải chứng minh nó phù hợp với tenant đích đó sau khi được xác minh.
+For example, reading `tenant_id=tenant-b` from the payload and selecting tenant B's database prior to verification carries untrusted data across a security boundary. In Harbor, the router determines the target tenant from known route configuration; the token must prove it matches that target tenant after verification.
 
-## 3. Các bất biến cần giữ
+## 3. Invariants to Uphold
 
-Người học phải thể hiện các điều kiện sau trong thiết kế:
+Learners must reflect the following conditions in their design:
 
-1. Chỉ issuer nằm trong registry tin cậy mới có thể tạo principal.
-2. Mỗi endpoint có audience và profile token rõ ràng.
-3. Thuật toán và nguồn khóa do cấu hình server kiểm soát.
-4. Dữ liệu chưa xác minh không được biến thành vai trò, tenant hoặc quyền.
-5. Token hợp lệ không tự cấp quyền trên mọi đơn hàng trong cùng tenant.
-6. Cache chỉ có hiệu lực trong giới hạn đã công bố; lỗi mạng không kéo dài giới hạn đó.
-7. Không lấy được bằng chứng bắt buộc thì request không đi vào nghiệp vụ.
-8. Mọi node áp dụng cùng phiên bản policy và cùng cách tính thời gian.
-9. Token, header Authorization và bí mật client không xuất hiện trong log hoặc thông báo lỗi.
+1. Only issuers in the trusted registry can produce a principal.
+2. Each endpoint has an explicit audience and token profile.
+3. Algorithms and key sources are controlled by server configuration.
+4. Unverified data must never turn into roles, tenants, or permissions.
+5. A valid token does not automatically grant permissions on all orders within the same tenant.
+6. Caches are valid only within declared bounds; network errors do not extend those bounds.
+7. When mandatory evidence cannot be obtained, requests do not enter business logic.
+8. All nodes apply the same policy version and the same time calculation.
+9. Tokens, Authorization headers, and client secrets never appear in logs or error messages.
 
-Các bất biến này là tiêu chí của capstone. Một sơ đồ có bước “validate JWT” nhưng không chỉ ra nguồn khóa, audience và điều kiện thất bại chưa đáp ứng yêu cầu.
+These invariants are criteria of the capstone. A diagram containing a "validate JWT" step without specifying key source, audience, and failure conditions does not meet requirements.
 
-## 4. Mô hình đe dọa
+## 4. Threat Model
 
-Giả sử kẻ tấn công có thể tự tạo chuỗi token, thay header và payload, gửi request trực tiếp tới service, phát lại token bị lấy cắp và gây nhiều cache miss. Không giả định mọi request đều đi qua giao diện chính thức.
+Assume attackers can craft arbitrary token strings, alter headers and payloads, send requests directly to the service, replay stolen tokens, and trigger many cache misses. Do not assume all requests pass through the official UI.
 
-| Tình huống | Điều có thể sai | Kiểm soát trong thiết kế Harbor |
+| Scenario | What Could Go Wrong | Control in Harbor Design |
 |---|---|---|
-| Sửa payload nhưng giữ chữ ký cũ | Vai trò hoặc tenant bị thay | Chữ ký phải được kiểm tra trước khi tạo principal |
-| Dùng token được ký bởi server của kẻ tấn công | Chữ ký đúng với khóa không đáng tin | Khóa chỉ đến từ issuer đã đăng ký |
-| Đổi thuật toán trong header | Bộ xác minh chọn cơ chế ngoài hợp đồng | Allowlist thuật toán theo issuer |
-| Dùng ID token tại Orders API | Nhầm mục đích token | Profile, type và audience riêng |
-| Gửi token của tenant A tới tenant B | Truy cập chéo tenant | Đối chiếu tenant đích sau xác minh |
-| Gửi nhiều `kid` ngẫu nhiên | Mỗi request gây một lần gọi JWKS | Gộp refresh và giới hạn tải theo issuer |
-| Giữ token sau khi tài khoản bị khóa | Quyền cũ còn dùng được | Hợp đồng thu hồi với giới hạn độ trễ cụ thể |
-| Bỏ qua gateway và gọi thẳng service | Bỏ qua bộ kiểm tra tập trung | Service được bảo vệ bằng trust boundary rõ ràng |
+| Modify payload while keeping old signature | Roles or tenant altered | Signature must be verified before creating principal |
+| Use token signed by attacker's server | Signature valid under untrusted key | Keys come only from registered issuers |
+| Switch algorithm in header | Verifier picks an out-of-contract mechanism | Per-issuer algorithm allowlist |
+| Use ID token at Orders API | Token purpose confusion | Separate profile, type, and audience |
+| Send tenant A token to tenant B | Cross-tenant access | Match target tenant after verification |
+| Send many random `kid` values | Every request triggers a JWKS fetch | Coalesce refreshes and rate-limit per issuer |
+| Keep using token after account lock | Old permissions remain usable | Revocation contract with explicit latency bound |
+| Bypass gateway and call service directly | Bypass centralized validator | Service protected by explicit trust boundary |
 
-Một token bearer bị lấy cắp có thể được dùng lại trong phạm vi còn hợp lệ. Kiểm tra chữ ký và `jti` không tự chứng minh người gửi hiện tại là người ban đầu được cấp token. Nếu capstone cần chống phát lại bằng cơ chế ràng buộc người gửi, phải mở rộng thiết kế bằng profile phù hợp và xác minh bằng chứng tương ứng.
+A stolen bearer token can be replayed within its validity window. Checking signatures and `jti` does not prove the current sender is the party originally issued the token. If the capstone requires replay protection via sender-constrained mechanisms, extend the design with an appropriate profile and verify corresponding proof.
 
-## 5. Registry tin cậy và policy của endpoint
+## 5. Trust Registry and Endpoint Policy
 
-### 5.1. Cấu hình do người vận hành sở hữu
+### 5.1. Operator-Owned Configuration
 
-Ví dụ dưới đây là mô hình cấu hình, không phải schema của một thư viện:
+The example below is a configuration model, not a library schema:
 
 ```yaml
 policyVersion: orders-validation-v1
@@ -93,34 +93,34 @@ trustedIssuers:
     permittedTenants: ["tenant-a", "tenant-b"]
 ```
 
-Trong Harbor, `kid` bắt buộc để việc luân chuyển khóa rõ ràng. Đây là lựa chọn của bài thực hành. Các giới hạn 8 KiB, 60 giây và 600 giây cũng là policy của Harbor; người học phải giải thích ảnh hưởng khi đổi chúng.
+In Harbor, `kid` is mandatory so key rotation is unambiguous. This is a practice lab choice. Limits of 8 KiB, 60 seconds, and 600 seconds are also Harbor policies; learners must explain the impact of changing them.
 
-Registry cần có quyền cập nhật hạn chế, kiểm tra cấu hình trước khi phát hành và một phiên bản để truy vết. Cho phép tenant đăng ký issuer mới là một thay đổi quan hệ tin cậy, không chỉ là thêm một URL tùy ý vào form.
+The registry needs restricted update permissions, pre-publish config validation, and a version for traceability. Letting tenants register new issuers is a trust-relationship change, not merely adding an arbitrary URL into a form.
 
-### 5.2. Discovery không thay thế việc xác định issuer tin cậy
+### 5.2. Discovery Does Not Replace Identifying Trusted Issuers
 
-Metadata có thể cung cấp `jwks_uri`. Khi dùng OAuth authorization server metadata, giá trị issuer trả về phải khớp issuer đã dùng để truy xuất; metadata không khớp không được sử dụng. [RFC 8414, mục 3.3](https://www.rfc-editor.org/rfc/rfc8414.html#section-3.3).
+Metadata can provide `jwks_uri`. When using OAuth authorization server metadata, the returned issuer value must match the issuer used for retrieval; mismatched metadata must not be used. [RFC 8414, Section 3.3](https://www.rfc-editor.org/rfc/rfc8414.html#section-3.3).
 
-Harbor truy xuất metadata từ issuer đã đăng ký trong quá trình nạp cấu hình. Bộ kiểm tra request chỉ dùng snapshot registry đã được chấp nhận. Nó không tạo URL discovery từ bất kỳ `iss` nào do caller gửi tới.
+Harbor fetches metadata from registered issuers during configuration loading. Request validators only use accepted registry snapshots. They never construct discovery URLs from an arbitrary `iss` sent by a caller.
 
-Nếu một endpoint cho phép nhiều issuer, có thể đọc `iss` chưa xác minh để chọn một mục **đã có sẵn trong allowlist cục bộ**. Giá trị này chỉ là gợi ý chọn cấu hình. Sau xác minh, issuer phải tiếp tục khớp chính xác mục đã chọn.
+If an endpoint permits multiple issuers, an unverified `iss` may be read to pick an entry **already present in the local allowlist**. This value is only a hint to select configuration. After verification, the issuer must still exactly match the chosen entry.
 
-Việc truy xuất JWKS có timeout, giới hạn kích thước và kiểm soát đích mạng. Redirect không được âm thầm đưa request ra ngoài các đích đã phê duyệt. Đây cũng là lý do không dùng một HTTP client với credential nghiệp vụ để tải khóa.
+Fetching JWKS has timeouts, size limits, and network destination controls. Redirects must not silently route requests outside approved destinations. This is also why you must not use an HTTP client carrying business credentials to fetch keys.
 
-## 6. Pipeline kiểm tra
+## 6. Validation Pipeline
 
 ```mermaid
 flowchart TD
-    A[Request tới Orders API] --> B[Kiểm tra cách mang token và giới hạn đầu vào]
-    B --> C[Chọn policy endpoint và issuer trong registry]
-    C --> D[Parse JWS theo profile được hỗ trợ]
-    D --> E[Chọn khóa tin cậy và xác minh chữ ký]
-    E --> F[Kiểm tra claim và thời gian]
-    F --> G[Kiểm tra trạng thái nếu endpoint yêu cầu]
-    G --> H[Tạo principal bất biến]
-    H --> I[Kiểm tra scope, tenant và tài nguyên]
-    I --> J[Thực thi nghiệp vụ]
-    B --> X[Từ chối hoặc lỗi phụ thuộc]
+    A[Request to Orders API] --> B[Validate token transport and input limits]
+    B --> C[Select endpoint policy and issuer from registry]
+    C --> D[Parse JWS per supported profile]
+    D --> E[Select trusted key and verify signature]
+    E --> F[Validate claims and timestamps]
+    F --> G[Check authoritative state if endpoint requires]
+    G --> H[Construct immutable principal]
+    H --> I[Check scope, tenant, and resource]
+    I --> J[Execute business logic]
+    B --> X[Deny or dependency failure]
     C --> X
     D --> X
     E --> X
@@ -129,64 +129,64 @@ flowchart TD
     I --> X
 ```
 
-Sơ đồ thể hiện ranh giới tin cậy, không yêu cầu mọi thư viện phải chạy nội bộ theo đúng một thứ tự. Chẳng hạn, bộ kiểm tra có thể loại sớm header sai để giảm tải, nhưng không được coi những dữ liệu còn lại là đã xác minh.
+The diagram illustrates trust boundaries, without requiring every library to execute internally in one exact order. For example, a validator can reject malformed headers early to shed load, yet must never treat remaining data as verified.
 
-### 6.1. Nhận token từ request
+### 6.1. Extracting the Token from the Request
 
-Hợp đồng Harbor sử dụng đúng một bearer credential trong header Authorization qua HTTPS. Server và proxy phải thống nhất cách xử lý header lặp, header bị gộp và kích thước tối đa.
+Harbor's contract uses a single bearer credential in the Authorization header over HTTPS. Servers and proxies must agree on handling duplicate headers, folded headers, and maximum sizes.
 
-Không nhận token từ query string trong thiết kế này vì URL dễ xuất hiện trong nhiều nơi ghi nhận request. Không lấy token từ cookie tùy ý để bù cho header bị thiếu. Một request đưa credential theo nhiều cách không được xử lý bằng cách chọn ngẫu nhiên một giá trị.
+Do not accept tokens from query strings in this design because URLs readily appear in many request logs. Do not fall back to an arbitrary cookie to make up for a missing header. A request supplying credentials in multiple ways must not be handled by picking one value arbitrarily.
 
-Bộ lọc xác thực chạy trước handler nghiệp vụ và trước những tác vụ có tác động. Nếu có reverse proxy kết thúc TLS, đường từ proxy đến service phải được bảo vệ theo hạ tầng đã chọn.
+The authentication filter runs before business handlers and before side-effecting operations. If a reverse proxy terminates TLS, the link from proxy to service must be protected per chosen infrastructure.
 
-### 6.2. Parse cấu trúc được hỗ trợ
+### 6.2. Parsing Supported Structure
 
-Harbor chỉ hỗ trợ compact JWS với ba phần. JWE, nested JWT và các kiểu mở rộng ngoài profile bị từ chối. Điều này là giới hạn của hệ thống mẫu, không phải khẳng định mọi JWT đều có ba phần.
+Harbor supports only three-part compact JWS. JWE, nested JWTs, and extensions outside the profile are rejected. This is a sample system limitation, not an assertion that all JWTs have three parts.
 
-Parser phải giới hạn độ dài và mức lồng JSON, xử lý UTF-8 đúng và không chấp nhận header hay claim trùng tên trong hợp đồng Harbor. Không tự viết parser JWT bằng cách tách chuỗi rồi gọi một hàm giải mã chung.
+Parsers must limit length and JSON nesting depth, handle UTF-8 properly, and reject duplicate header or claim names in Harbor's contract. Never write a custom JWT parser by splitting strings and calling a generic decode function.
 
-Header `crit` có phần mở rộng không được hỗ trợ phải dẫn tới từ chối. Không bỏ qua một yêu cầu xử lý quan trọng chỉ vì vẫn đọc được payload.
+A `crit` header containing unsupported extensions must lead to rejection. Never ignore a critical processing requirement merely because the payload can still be read.
 
-### 6.3. Chọn khóa và kiểm tra chữ ký
+### 6.3. Key Selection and Signature Verification
 
-Trong Harbor, `alg` phải là `RS256`, còn `kid` chỉ dùng để tìm khóa trong snapshot của **đúng issuer**. Khóa được chọn phải phù hợp với thuật toán, loại khóa và mục đích xác minh. Không thử biến public key thành HMAC secret nếu header đổi sang thuật toán khác.
+In Harbor, `alg` must be `RS256`, while `kid` is only used to look up keys in the snapshot of the **exact issuer**. The selected key must match the algorithm, key type, and verification purpose. Never attempt to treat a public key as an HMAC secret if the header switches to a different algorithm.
 
-Khóa cache được định vị ít nhất theo cặp issuer và key ID. Hai issuer cùng sử dụng chuỗi `kid=key-1` không có nghĩa họ chia sẻ một khóa.
+Key caches are keyed at least by issuer and key ID pair. Two issuers both using `kid=key-1` do not mean they share one key.
 
-Không dùng `kid` như đường dẫn file hoặc chuỗi truy vấn ghép trực tiếp. Harbor không lấy khóa từ `jku`, `x5u` hay public key nhúng trong token.
+Never use `kid` as a file path or directly concatenated query string. Harbor does not fetch keys from `jku`, `x5u`, or public keys embedded inside tokens.
 
-Các rủi ro chọn thuật toán, tin header chứa địa chỉ khóa và nhầm loại JWT được phân tích trong JWT Best Current Practices. Việc xác minh dùng thư viện JOSE được duy trì và cấu hình tường minh. [RFC 8725, mục 3](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
+Risks of algorithm selection, trusting key addresses in headers, and JWT type confusion are analyzed in JWT Best Current Practices. Verification uses a maintained and explicitly configured JOSE library. [RFC 8725, Section 3](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
 
-Kết quả xác minh phải bao phủ đúng dữ liệu JWS được gửi. Không parse payload, chuẩn hóa JSON rồi tự ký lại một chuỗi khác để so sánh.
+Verification results must cover the exact transmitted JWS data. Never parse the payload, canonicalize JSON, and re-serialize a different string to compare.
 
-### 6.4. Kiểm tra claim theo hợp đồng
+### 6.4. Validating Claims per Contract
 
-Sau khi xác minh mật mã, Harbor áp dụng các điều kiện nghiệp vụ của profile đã chọn:
+After cryptographic verification, Harbor applies the business conditions of the chosen profile:
 
-| Dữ liệu | Điều kiện tại Orders API |
+| Data | Condition at Orders API |
 |---|---|
-| `iss` | Khớp issuer của cấu hình đã chọn; không dùng so khớp tiền tố |
-| `aud` | Có audience của Orders API; so khớp toàn bộ phần tử |
-| `sub` | Chuỗi không rỗng; định danh được hiểu trong namespace issuer |
-| `client_id` | Client đã được phép dùng profile và route tương ứng |
-| `jti` | Chuỗi không rỗng; có thể dùng trong cơ chế trạng thái đã định nghĩa |
-| `tenant_id` | Thuộc phạm vi issuer và khớp tenant mà request hướng tới |
-| `actor_kind` | Giá trị đã thống nhất, ví dụ `user` hoặc `workload` |
-| `scope` | Đúng kiểu và được phân tích theo tập giá trị, không tìm chuỗi con |
+| `iss` | Matches chosen configuration's issuer; never use prefix matching |
+| `aud` | Contains Orders API audience; match full elements |
+| `sub` | Non-empty string; identifier understood within issuer namespace |
+| `client_id` | Client authorized to use the profile and corresponding route |
+| `jti` | Non-empty string; usable in defined state mechanisms |
+| `tenant_id` | Within issuer scope and matches request's target tenant |
+| `actor_kind` | Agreed value, e.g., `user` or `workload` |
+| `scope` | Valid type and parsed as a set of values, not substring matching |
 
-Nếu audience là mảng, kiểm tra từng phần tử; không tìm `orders` bên trong một chuỗi như `https://not-orders.attacker.example`. Nếu Harbor cho phép nhiều audience, phải giải thích rõ ý nghĩa scope ở từng tài nguyên; bài mẫu ưu tiên cấp token dành riêng cho Orders API.
+If audience is an array, check each element; never search for `orders` inside a string like `https://not-orders.attacker.example`. If Harbor allows multiple audiences, clearly explain scope meaning per resource; the sample lesson prefers issuing tokens dedicated to Orders API.
 
-Định danh chủ thể trong dữ liệu nội bộ là cặp issuer và subject. Không gộp hai người từ hai issuer chỉ vì họ có cùng `sub` hoặc cùng email.
+Subject identity in internal data is the issuer and subject pair. Do not merge two people from two issuers merely because they share the same `sub` or email.
 
-Với workload, một `sub` hợp lệ không tự biến workload thành người dùng. Các route yêu cầu người dùng tương tác phải kiểm tra loại principal theo hợp đồng và policy riêng.
+For workloads, a valid `sub` does not turn a workload into a human user. Interactive-user-only routes must check principal kind per separate contract and policy.
 
-### 6.5. Kiểm tra thời gian với clock có thể điều khiển
+### 6.5. Validating Time with Controllable Clocks
 
-NumericDate của JWT biểu diễn thời gian theo giây kể từ Unix epoch. `exp` là hạn sử dụng, `nbf` là thời điểm sớm nhất được chấp nhận, còn `iat` là thời điểm cấp; chúng có ý nghĩa khác nhau. [RFC 7519, mục 2 và 4.1](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1).
+JWT NumericDate represents time in seconds since the Unix epoch. `exp` is expiration, `nbf` is earliest accepted time, and `iat` is issuance time; they have distinct meanings. [RFC 7519, Sections 2 and 4.1](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1).
 
-Harbor nhận các giá trị thời gian là số nguyên giây trong miền mà thư viện xử lý được. Không ép chuỗi `"2000000000"` thành số hoặc tự đoán timestamp tính theo mili giây. Đây là ràng buộc hẹp hơn của hệ thống mẫu.
+Harbor accepts time values as integer seconds within the range handled by the library. Do not coerce string `"2000000000"` into a number or guess millisecond timestamps. This is a stricter constraint of the sample system.
 
-Gọi thời điểm kiểm tra là `now`, sai lệch được phép là `S=60` giây. Hợp đồng Harbor quy định:
+Let validation time be `now` and allowed skew be `S=60` seconds. Harbor's contract specifies:
 
 ```text
 required: exp, iat
@@ -200,17 +200,17 @@ exp - iat <= 600 seconds
 nbf absent OR nbf <= exp
 ```
 
-Các phép toán phải được thực hiện bằng kiểu thời gian an toàn, có kiểm tra miền giá trị để tránh tràn số. Không cộng tùy ý một số nguyên nhận từ token vào thời gian hiện tại.
+Operations must use safe time types with range checking to avoid integer overflow. Never arbitrarily add an integer received from the token to the current time.
 
-Với công thức trên, token bị từ chối tại đúng `now = exp + 60`. Nếu triển khai thư viện có cách áp dụng leeway khác ở biên, phải cấu hình và kiểm thử để khớp hợp đồng đã công bố.
+Under the formula above, a token is rejected at exactly `now = exp + 60`. If a library implementation applies leeway differently at boundaries, configure and test it to match the published contract.
 
-Giới hạn `exp-iat` là policy về tuổi thọ token do Harbor đặt thêm. Nó không thay kiểm tra hết hạn và không được áp dụng máy móc cho mọi issuer khác.
+The `exp-iat` limit is an additional token-lifetime policy imposed by Harbor. It does not replace expiration checks and should not be mechanically applied to every other issuer.
 
-## 7. Ví dụ một quyết định chấp nhận
+## 7. Example of an Accept Decision
 
-Sử dụng test clock cố định `now=2000000000`. Đây là dữ liệu kiểm thử, không phải token dùng trong môi trường thật.
+Using a fixed test clock `now=2000000000`. This is test data, not a token used in real environments.
 
-Header sau đã được thư viện xác minh bằng khóa công khai tin cậy:
+The following header has been verified by the library using a trusted public key:
 
 ```json
 {
@@ -220,7 +220,7 @@ Header sau đã được thư viện xác minh bằng khóa công khai tin cậy
 }
 ```
 
-Payload minh họa:
+Illustrative payload:
 
 ```json
 {
@@ -238,89 +238,89 @@ Payload minh họa:
 }
 ```
 
-Hai khối JSON trên chỉ mô tả nội dung; chúng không có chữ ký và không phải một credential có thể gửi tới API.
+The two JSON blocks above describe content only; they have no signature and are not a credential sendable to the API.
 
-Request `GET /tenants/tenant-a/orders/order-19` vượt qua token validation khi các kiểm tra còn lại đều đạt. Sau đó, authorization vẫn phải kiểm tra `orders:read`, tenant của đơn hàng và quan hệ của principal với tài nguyên.
+Request `GET /tenants/tenant-a/orders/order-19` passes token validation when all remaining checks succeed. Afterward, authorization must still check `orders:read`, the order's tenant, and the principal's relationship to the resource.
 
-Nếu đổi request sang tenant B, token không cấp quyền ở tenant B. Nếu giữ tenant A nhưng dùng `POST` để sửa đơn hàng, scope đọc không đáp ứng scope ghi. Nếu đơn hàng thuộc một đơn vị mà người dùng không có quyền, token còn hạn cũng không đủ.
+If the request changes to tenant B, the token grants no permissions in tenant B. If keeping tenant A but using `POST` to edit the order, read scope does not satisfy write scope. If the order belongs to a unit the user lacks permission for, an unexpired token is still insufficient.
 
-Không dùng phương thức kiểm tra như `scope.contains("orders:read")` trên chuỗi gốc. Chuỗi `orders:read-all` không tự thỏa điều kiện `orders:read`. Hãy phân tích scope thành tập và kiểm tra phần tử chính xác.
+Never use checks like `scope.contains("orders:read")` on the raw string. The string `orders:read-all` does not satisfy `orders:read`. Parse scopes into a set and check exact elements.
 
-## 8. Khóa, cache và luân chuyển
+## 8. Keys, Caching, and Rotation
 
-### 8.1. Cache có giới hạn rõ ràng
+### 8.1. Explicitly Bounded Caching
 
-Harbor chọn thiết kế minh họa sau:
+Harbor chooses this illustrative design:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 |---|---|
-| Làm mới JWKS chủ động | Theo chu kỳ 60 giây, có jitter |
-| Hiệu lực snapshot khóa | Tối đa 5 phút từ lần tải thành công |
-| Refresh do `kid` chưa biết | Gộp theo issuer; có giới hạn tần suất |
-| Negative cache | Có giới hạn số mục và thời gian ngắn |
-| Lỗi tải JWKS | Giữ nguyên mốc hết hiệu lực, không tự gia hạn |
-| Snapshot mới | Chỉ thay snapshot cũ sau khi kiểm tra thành công |
+| Proactive JWKS refresh | Every 60 seconds, with jitter |
+| Key snapshot validity | At most 5 minutes from last successful fetch |
+| Refresh on unknown `kid` | Coalesced per issuer; rate-limited |
+| Negative cache | Bounded entry count and short duration |
+| JWKS fetch failure | Keep original expiration timestamp, never auto-extend |
+| New snapshot | Replace old snapshot only after successful validation |
 
-Một request dùng key đã có trong snapshot còn hiệu lực có thể tiếp tục được kiểm tra khi endpoint JWKS đang lỗi. Đây là sử dụng bằng chứng còn hiệu lực theo hợp đồng; không phải bỏ xác minh chữ ký.
+A request using a key present in a still-valid snapshot can continue being verified while the JWKS endpoint is down. This is using still-valid evidence per contract; it is not skipping signature verification.
 
-Với `kid` chưa biết, server chỉ được thử làm mới trong giới hạn. Nếu sau lần cập nhật thành công vẫn không có khóa phù hợp thì từ chối token. Nếu không thể lấy bằng chứng vì phụ thuộc lỗi, request vẫn bị chặn và được phân loại là lỗi phụ thuộc.
+For an unknown `kid`, the server may only attempt refreshes within bounds. If after a successful update no matching key exists, reject the token. If evidence cannot be obtained because a dependency fails, the request remains blocked and is classified as a dependency error.
 
-Negative cache không được tăng vô hạn theo số `kid` do attacker tạo. Gộp các request refresh đang diễn ra thành một lần gọi cho cùng issuer để tránh hàng nghìn kết nối đồng thời.
+Negative caches must not grow unboundedly with attacker-generated `kid` values. Coalesce ongoing refresh requests into one call per issuer to avoid thousands of concurrent connections.
 
-### 8.2. Luân chuyển thông thường
+### 8.2. Routine Rotation
 
-Đợt luân chuyển có thể thực hiện theo trình tự:
+Rotation can follow this sequence:
 
-1. Công bố public key mới trước khi bắt đầu ký bằng private key mới.
-2. Cho các resource server thời gian cập nhật và xác minh khả năng nhận khóa.
-3. Bắt đầu cấp token với key ID mới.
-4. Giữ public key cũ trong thời gian cần thiết để token cũ hợp lệ được xác minh.
-5. Ngừng công bố khóa cũ sau thời điểm chấp nhận cuối cùng và các khoảng dự phòng đã tính.
+1. Publish the new public key before starting to sign with the new private key.
+2. Allow resource servers time to update and verify ability to fetch the key.
+3. Begin issuing tokens with the new key ID.
+4. Retain the old public key for the duration needed to verify valid old tokens.
+5. Stop publishing the old key after the final acceptance timestamp and calculated buffers.
 
-Trong policy hiện tại, mốc chấp nhận cuối cùng của token ký bằng khóa cũ phụ thuộc lần cấp cuối, tuổi thọ tối đa 600 giây và leeway 60 giây. Nếu issuer có ngoại lệ cấp token dài hơn, phép tính này không còn đủ.
+Under current policy, the final acceptance timestamp for tokens signed by the old key depends on last issuance, 600-second max lifetime, and 60-second leeway. If the issuer has exceptions minting longer tokens, this calculation is no longer sufficient.
 
-Thay đổi thuật toán cũng cần thay policy đã phê duyệt trước khi cấp token theo thuật toán mới. Không giải quyết bằng cách mở allowlist thành mọi thuật toán thư viện hỗ trợ.
+Algorithm changes also require updating approved policies before issuing tokens under the new algorithm. Never solve it by opening the allowlist to every algorithm the library supports.
 
-### 8.3. Sự cố lộ khóa là một quy trình khác
+### 8.3. Key Compromise Is a Different Process
 
-Khi private key bị lộ, không chờ token cũ hết hạn như một lần luân chuyển thông thường. Harbor cần cơ chế vô hiệu key ID hoặc issuer bị ảnh hưởng, đẩy cấu hình khẩn cấp và làm mất hiệu lực snapshot liên quan.
+When a private key is compromised, do not wait for old tokens to expire like in a routine rotation. Harbor needs a mechanism to invalidate the affected key ID or issuer, push emergency configuration, and invalidate relevant snapshots.
 
-Xóa khóa khỏi JWKS không bảo đảm mọi node ngừng tin khóa ngay lập tức: snapshot đã tải có thể còn hiệu lực. Bài thiết kế phải nêu độ trễ của lệnh vô hiệu khẩn cấp và cách xác nhận từng node đã áp dụng.
+Removing a key from JWKS does not guarantee all nodes immediately stop trusting it: already fetched snapshots may remain valid. The design doc must state emergency invalidation latency and how to verify every node applied it.
 
-Nếu có cache kết quả xác minh token, cache đó cũng phải bị vô hiệu theo sự kiện hoặc phiên bản policy; không chỉ xóa cache JWKS rồi giữ lại principal đã xác thực bằng khóa bị lộ.
+If token validation results are cached, that cache must also be invalidated by event or policy version; never only clear the JWKS cache while keeping principals authenticated by the compromised key.
 
-## 9. Thu hồi và trạng thái tài khoản
+## 9. Revocation and Account Status
 
-### 9.1. Hợp đồng cho JWT xác minh cục bộ
+### 9.1. Contract for Locally Verified JWTs
 
-Chữ ký không tự mang trạng thái mới nhất của tài khoản. Trong luồng chỉ kiểm tra JWT cục bộ, một token chưa hết hạn có thể tiếp tục được chấp nhận sau thao tác khóa tài khoản nếu không có kiểm tra trạng thái bổ sung.
+A signature does not carry the latest account state. In a flow performing only local JWT checks, an unexpired token can continue to be accepted after an account lock unless extra status checks exist.
 
-Harbor công bố hai mức:
+Harbor publishes two tiers:
 
-- Route đọc thông thường: chấp nhận thông tin token tới hạn thời gian theo policy; không hứa thu hồi ngay.
-- Route đặc quyền: sau xác minh JWT, bắt buộc kiểm tra trạng thái authoritative của tài khoản và token trước mỗi request; không dùng kết quả cho phép đã cache.
+- Normal read routes: accept token claims up to policy time limits; do not promise immediate revocation.
+- Privileged routes: after JWT verification, require checking authoritative account and token state before every request; never use cached allow results.
 
-Trong luồng thông thường, độ trễ thu hồi chỉ dựa vào hết hạn có thể xấp xỉ phần thời gian còn lại cộng leeway. Trong luồng đặc quyền, lỗi dịch vụ trạng thái làm request bị chặn. Các mức này phải được lựa chọn chủ động và ghi trong hợp đồng vận hành.
+In the normal tier, revocation latency relying only on expiration approximates remaining lifetime plus leeway. In the privileged tier, status-service errors block requests. These tiers must be actively chosen and documented in the operational contract.
 
-Nếu dùng danh sách thu hồi theo `jti`, khóa trạng thái phải bao gồm issuer. Việc có claim `jti` trong token không tự tạo danh sách thu hồi và cũng không làm bearer token trở thành token dùng một lần.
+If using a `jti`-based revocation list, state keys must include issuer. Having a `jti` claim in a token does not automatically create a revocation list nor make a bearer token single-use.
 
-Khóa tài khoản, đổi mật khẩu, gỡ MFA và thu hồi refresh token là các sự kiện khác nhau. Thiết kế phải mô tả sự kiện nào làm access token hiện tại không được chấp nhận và thành phần nào thực thi điều đó.
+Account lock, password change, MFA removal, and refresh token revocation are distinct events. The design must specify which events render current access tokens unacceptable and which component enforces that.
 
-### 9.2. Biến thể opaque token
+### 9.2. Opaque Token Variant
 
-Với introspection, resource server hỏi authorization server về trạng thái token. Phản hồi `active` là boolean; `active=false` không được tạo principal. Resource server cần được xác thực và được phép gọi endpoint này. [RFC 7662, mục 2](https://www.rfc-editor.org/rfc/rfc7662.html#section-2).
+With introspection, the resource server asks the authorization server about token state. The `active` response field is a boolean; `active=false` must never produce a principal. The resource server must be authenticated and authorized to call this endpoint. [RFC 7662, Section 2](https://www.rfc-editor.org/rfc/rfc7662.html#section-2).
 
-Nếu người học chọn biến thể opaque token, cần định nghĩa thêm audience, tenant, chủ thể và quyền từ dữ liệu introspection theo hợp đồng issuer. `active=true` chưa tự chứng minh token phù hợp với mọi route và mọi tài nguyên.
+If learners choose the opaque token variant, they must additionally define audience, tenant, subject, and permissions from introspection data per the issuer contract. `active=true` does not by itself prove the token fits every route and every resource.
 
-Harbor không coi HTTP 200 là đủ nếu body không hợp lệ. Chuỗi `"true"`, thiếu trường bắt buộc hoặc timeout là các tình huống khác với một phản hồi hợp lệ có `active=true`.
+Harbor does not treat HTTP 200 as sufficient if the body is invalid. The string `"true"`, missing required fields, or timeouts differ from a valid response with `active=true`.
 
-Cache phản hồi cho phép làm tăng khoảng thời gian quyết định cũ còn được dùng. Với một biến thể có cache 30 giây, không được hứa thu hồi tức thì. Thời hạn cache cũng không được vượt hạn token đã biết; nếu response không có hạn, phải có chính sách cục bộ rõ ràng.
+Caching allow responses increases how long stale decisions remain usable. With a 30-second cache variant, instant revocation must not be promised. Cache duration must also never exceed known token expiration; if responses lack expiration, an explicit local policy is required.
 
-Không ghi raw token vào tên metric hoặc khóa cache có thể đọc công khai. Harbor có thể dùng digest có khóa cho định danh nội bộ, đồng thời tách namespace theo issuer, endpoint và phiên bản policy.
+Never write raw tokens into metric names or publicly readable cache keys. Harbor can use keyed digests for internal identifiers while namespacing by issuer, endpoint, and policy version.
 
-## 10. Tạo principal và kiểm tra quyền
+## 10. Principal Construction and Authorization Checking
 
-Pseudocode sau mô tả cách phân chia trách nhiệm; nó không thay thế API của thư viện JOSE:
+The following pseudocode describes responsibility separation; it does not replace a JOSE library API:
 
 ```text
 handle(request):
@@ -346,26 +346,26 @@ handle(request):
     return executeBusinessOperation(principal, request)
 ```
 
-`verifyAndValidate` trong mô hình phải thực hiện đầy đủ các kiểm tra đã mô tả, không chỉ trả payload từ một hàm decode. Khi triển khai, người học cần chỉ ra kiểm tra nào do thư viện thực hiện, kiểm tra nào do adapter của ứng dụng đảm nhiệm.
+`verifyAndValidate` in the model must execute all described checks, not merely return payload from a decode call. During implementation, learners must specify which checks the library handles and which checks the application adapter owns.
 
-Principal chỉ giữ các dữ liệu cần dùng: issuer, subject, client, loại chủ thể, tenant, scope và thông tin thời gian cần thiết. Không chuyển raw token qua mọi lớp xử lý hoặc lưu nó vào đối tượng thường bị serialize ra log.
+The principal retains only needed data: issuer, subject, client, principal kind, tenant, scope, and necessary timing metadata. Never pass raw tokens through every layer or store them on objects frequently serialized to logs.
 
-Trong môi trường có gateway, backend không tin các header như `X-User-Id` do Internet gửi vào. Nếu chọn gateway xác minh thay backend, phải có kênh nội bộ được xác thực, loại bỏ header giả, chặn đường đi vòng và hợp đồng cho danh tính truyền xuống. Với bài mẫu, Orders API trực tiếp thực thi pipeline.
+In environments with a gateway, the backend does not trust headers like `X-User-Id` sent from the Internet. If choosing gateway validation over backend validation, there must be an authenticated internal channel, stripping of forged headers, blocking of bypass paths, and a contract for forwarded identity. In the sample lesson, Orders API executes the pipeline directly.
 
-## 11. Phản hồi lỗi và khả năng quan sát
+## 11. Error Responses and Observability
 
-Lỗi bearer token cần phân biệt request sai, credential không hợp lệ và thiếu scope. RFC 6750 mô tả `invalid_request`, `invalid_token`, `insufficient_scope` và header `WWW-Authenticate`. [RFC 6750, mục 3.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1).
+Bearer token errors need to distinguish malformed requests, invalid credentials, and missing scopes. RFC 6750 defines `invalid_request`, `invalid_token`, `insufficient_scope`, and the `WWW-Authenticate` header. [RFC 6750, Section 3.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1).
 
-| Tình huống | Hành vi trong hợp đồng Harbor |
+| Scenario | Behavior in Harbor Contract |
 |---|---|
-| Không có credential | 401 cùng bearer challenge; không thêm mã lỗi không cần thiết |
-| Credential đưa theo nhiều cách hoặc request sai định dạng | 400, xử lý theo lỗi request |
-| Token hết hạn, chữ ký sai, sai issuer hoặc audience | 401 với `invalid_token` |
-| Principal hợp lệ nhưng thiếu scope | 403 với `insufficient_scope` |
-| Không được phép truy cập đối tượng | 403 hoặc 404 theo policy chống tiết lộ tài nguyên |
-| Không thể kiểm tra vì phụ thuộc bắt buộc đang lỗi | 503 theo hợp đồng vận hành; không thực thi nghiệp vụ |
+| Missing credential | 401 with bearer challenge; do not add unnecessary error codes |
+| Credential supplied multiple ways or malformed request | 400, handle as request error |
+| Expired token, bad signature, wrong issuer or audience | 401 with `invalid_token` |
+| Valid principal but missing scope | 403 with `insufficient_scope` |
+| Unauthorized to access target object | 403 or 404 per anti-resource-disclosure policy |
+| Cannot verify because mandatory dependency failed | 503 per operational contract; do not execute business logic |
 
-Ví dụ phản hồi khi token không hợp lệ:
+Example response when a token is invalid:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -373,71 +373,71 @@ WWW-Authenticate: Bearer realm="orders", error="invalid_token"
 Cache-Control: no-store
 ```
 
-Phản hồi công khai không cần nêu key ID có tồn tại, tên tenant nội bộ hoặc chi tiết stack trace. Nguyên nhân chi tiết có thể được giữ trong log nội bộ đã lọc dữ liệu.
+Public responses need not reveal whether a key ID exists, internal tenant names, or stack trace details. Detailed causes can stay in filtered internal logs.
 
-Harbor ghi mã request, route, phiên bản policy, nhóm nguyên nhân, thời gian kiểm tra và tình trạng phụ thuộc. Chỉ ghi danh tính sau khi có kết quả xác minh phù hợp và có nhu cầu điều tra được xác định.
+Harbor logs request ID, route, policy version, reason category, validation duration, and dependency status. Only log identity after appropriate verification results and when an investigation need is established.
 
-Metric có số lượng nhãn hữu hạn, ví dụ `signature_invalid`, `issuer_unknown`, `audience_mismatch`, `expired`, `key_unavailable`. Không dùng raw `sub`, `jti`, `kid` do caller đưa hoặc token làm nhãn, vì vừa có thể lộ dữ liệu vừa tạo cardinality không giới hạn.
+Metrics have a finite label cardinality, such as `signature_invalid`, `issuer_unknown`, `audience_mismatch`, `expired`, `key_unavailable`. Never use raw `sub`, `jti`, caller-supplied `kid`, or tokens as labels, as that both leaks data and creates unbounded cardinality.
 
-## 12. Bộ nghiệm thu của capstone
+## 12. Capstone Acceptance Suite
 
-### 12.1. Chuẩn bị fixture
+### 12.1. Preparing Fixtures
 
-Tạo issuer và cặp khóa chỉ dùng cho test. Chuẩn bị ít nhất một token hợp lệ của Orders API làm đối chứng. Các ca kiểm tra claim phải được ký hợp lệ bằng khóa test tin cậy, nếu không chúng chỉ chứng minh bước xác minh chữ ký đã chặn request.
+Create test-only issuers and key pairs. Prepare at least one valid Orders API token as a control. Claim test cases must be validly signed by a trusted test key; otherwise they only prove signature verification blocked the request.
 
-Ví dụ, muốn kiểm tra audience sai, hãy tạo một token có chữ ký hợp lệ nhưng audience của Billing API. Nếu chỉ sửa payload của token cũ, kết quả thất bại có thể hoàn toàn do chữ ký sai.
+For example, to test wrong audience, mint a validly signed token with Billing API's audience. Merely editing the payload of an old token could fail entirely due to an invalid signature.
 
-### 12.2. Ma trận kiểm thử
+### 12.2. Test Matrix
 
-| Mã | Dữ liệu hoặc tình huống | Kết quả cần chứng minh |
+| ID | Data or Scenario | What Must Be Proven |
 |---|---|---|
-| V01 | Token hợp lệ và đủ quyền đối với đơn hàng | Request tới nghiệp vụ đúng một lần |
-| V02 | Sửa payload mà không ký lại | Không tạo principal |
-| V03 | Token ký bằng khóa attacker nhưng claim nhìn hợp lệ | Không tin khóa ngoài registry |
-| V04 | Header chọn thuật toán ngoài allowlist hoặc không có chữ ký | Bị từ chối |
-| V05 | ID token được ký bởi issuer tin cậy | Không được dùng làm access token |
-| V06 | Token hợp lệ của Billing API | Không vượt kiểm tra audience |
-| V07 | Audience là mảng có Orders API | Xử lý đúng hợp đồng mảng và policy tài nguyên |
-| V08 | Audience chỉ chứa một chuỗi có tiền tố giống Orders API | Không vượt so khớp chính xác |
-| V09 | Issuer khác chữ hoa, path hoặc dấu gạch cuối so với cấu hình | Không tự chuẩn hóa để tạo quan hệ tin cậy |
-| V10 | Thiếu claim bắt buộc hoặc sai kiểu | Bị chặn trước nghiệp vụ |
-| V11 | `exp` là chuỗi hoặc timestamp vượt miền hỗ trợ | Không ép kiểu hoặc gây tràn số |
-| V12 | `now=exp+59` rồi `now=exp+60` | Lần đầu qua điều kiện hết hạn; lần sau bị chặn |
-| V13 | `nbf=now+61` | Bị chặn theo leeway đã chọn |
-| V14 | `iat` ở tương lai vượt leeway hoặc tuổi thọ trên 600 giây | Bị chặn theo policy Harbor |
-| V15 | Token tenant A gọi route tenant B | Không đọc hoặc ghi dữ liệu tenant B |
-| V16 | Workload gọi route chỉ dành cho người dùng | Bị từ chối theo loại chủ thể |
-| V17 | `orders:read-all` thay cho `orders:read` | Không thỏa điều kiện scope chính xác |
-| V18 | Đủ scope nhưng không có quyền trên đơn hàng | Authorization chặn truy cập đối tượng |
-| V19 | Hai issuer có cùng `kid` | Không chọn chéo khóa |
-| V20 | Khóa mới đã công bố và token dùng `kid` mới | Làm mới có kiểm soát rồi xác minh thành công |
-| V21 | Nhiều request với `kid` ngẫu nhiên | Số lần gọi JWKS và kích thước cache được giới hạn |
-| V22 | JWKS lỗi nhưng snapshot còn hiệu lực và có khóa phù hợp | Xác minh chữ ký bằng snapshot theo policy |
-| V23 | Snapshot hết hiệu lực và JWKS tiếp tục lỗi | Không đi vào nghiệp vụ |
-| V24 | Khóa bị vô hiệu khẩn cấp | Mọi node chặn theo giới hạn lan truyền đã công bố |
-| V25 | Tài khoản bị khóa nhưng JWT còn hạn | Hành vi khớp mức thu hồi của từng route |
-| V26 | Route đặc quyền không gọi được dịch vụ trạng thái | Không dùng kết quả cho phép cũ để thực thi |
-| V27 | Introspection trả `active=false` hoặc sai kiểu | Không tạo principal trong biến thể opaque |
-| V28 | Gọi trực tiếp backend bằng header danh tính giả | Không vượt trust boundary |
-| V29 | Token quá dài, JSON trùng field hoặc extension không hỗ trợ | Bị chặn với tài nguyên xử lý hữu hạn |
-| V30 | Request lỗi được ghi log | Không có raw token, Authorization hoặc secret |
+| V01 | Valid token with sufficient permissions for order | Request reaches business logic exactly once |
+| V02 | Modify payload without re-signing | Principal is not created |
+| V03 | Token signed with attacker key whose claims look valid | Keys outside registry are not trusted |
+| V04 | Header picks out-of-allowlist algorithm or unsigned | Rejected |
+| V05 | ID token signed by trusted issuer | Cannot be used as an access token |
+| V06 | Valid token of Billing API | Fails audience check |
+| V07 | Audience is an array containing Orders API | Handled per array contract and resource policy |
+| V08 | Audience contains only a string sharing prefix with Orders API | Does not pass exact matching |
+| V09 | Issuer differs in case, path, or trailing slash from config | Never auto-normalized to establish trust |
+| V10 | Missing mandatory claim or wrong type | Blocked before business logic |
+| V11 | `exp` is a string or timestamp outside supported range | No type coercion or integer overflow |
+| V12 | `now=exp+59` then `now=exp+60` | First passes expiration condition; second is blocked |
+| V13 | `nbf=now+61` | Blocked per chosen leeway |
+| V14 | `iat` in future beyond leeway or lifetime over 600 seconds | Blocked per Harbor policy |
+| V15 | Tenant A token calls tenant B route | Neither reads nor writes tenant B data |
+| V16 | Workload calls user-only route | Denied by principal kind |
+| V17 | `orders:read-all` instead of `orders:read` | Does not satisfy exact scope condition |
+| V18 | Sufficient scope but no permission on order | Authorization blocks object access |
+| V19 | Two issuers share the same `kid` | Never cross-select keys |
+| V20 | New key published and token uses new `kid` | Controlled refresh then successful verification |
+| V21 | Many requests with random `kid` values | JWKS calls and cache size are bounded |
+| V22 | JWKS fails while snapshot remains valid with matching key | Signature verified via snapshot per policy |
+| V23 | Snapshot expired and JWKS keeps failing | Does not enter business logic |
+| V24 | Key emergency-invalidated | All nodes block within published propagation bound |
+| V25 | Account locked while JWT remains unexpired | Behavior matches each route's revocation tier |
+| V26 | Privileged route cannot reach status service | Does not use stale allow result to execute |
+| V27 | Introspection returns `active=false` or wrong type | No principal created in opaque variant |
+| V28 | Call backend directly with forged identity headers | Does not cross trust boundary |
+| V29 | Oversized token, duplicate JSON field, or unsupported extension | Blocked with bounded processing resources |
+| V30 | Failed request logged | No raw token, Authorization, or secret present |
 
-V12 chỉ nói về điều kiện thời gian; để cả request được chấp nhận, các điều kiện khác vẫn phải đạt. Các ca cache và luân chuyển phải được chạy trên nhiều instance hoặc mô hình tương đương, không chỉ kiểm một biến trong bộ nhớ của một tiến trình.
+V12 speaks only to the timing condition; for the whole request to be accepted, all other conditions must still pass. Cache and rotation cases must be run across multiple instances or an equivalent model, not merely testing an in-memory variable in a single process.
 
-Với bài kiểm tải `kid`, ghi số request đầu vào, số lần gọi JWKS, số tác vụ refresh đồng thời và số mục cache. Chỉ quan sát HTTP 401 chưa chứng minh server chống được việc làm cạn tài nguyên.
+For the `kid` load test, record incoming request count, JWKS call count, concurrent refresh tasks, and cache entry count. Observing HTTP 401 alone does not prove the server resists resource exhaustion.
 
-Đối với sự kiện thu hồi, ghi thời điểm thay đổi trạng thái và thời điểm từng node từ chối lần đầu. Nếu hệ thống cho phép một độ trễ, đo độ trễ đó thay vì chỉ kiểm kết quả sau khi đã đợi rất lâu.
+For revocation events, record when state changed and when each node first denied. If the system allows a latency bound, measure that latency rather than checking only after waiting a long time.
 
-## 13. Sản phẩm bàn giao
+## 13. Deliverables
 
-Người học cần bàn giao:
+Learners need to hand over:
 
-1. Hợp đồng token cho từng endpoint: loại token, issuer, audience, claim và policy thời gian.
-2. Registry tin cậy và quy trình bổ sung hoặc vô hiệu issuer.
-3. Pipeline chỉ rõ ranh giới dữ liệu chưa xác minh, principal và authorization.
-4. Thiết kế khóa, cache, luân chuyển thường lệ và xử lý lộ khóa.
-5. Hợp đồng thu hồi, hành vi khi phụ thuộc lỗi và giới hạn độ trễ.
-6. Ma trận nghiệm thu với fixture hợp lệ, dữ liệu âm và bằng chứng trên nhiều node.
-7. Quy tắc phản hồi, log và metric đủ dùng để điều tra mà không làm lộ credential.
+1. Token contracts per endpoint: token type, issuer, audience, claims, and timing policy.
+2. Trust registry and processes for adding or disabling issuers.
+3. Pipeline specifying boundaries between unverified data, principal, and authorization.
+4. Key, cache, routine rotation, and key-compromise handling design.
+5. Revocation contract, dependency-failure behavior, and latency bounds.
+6. Acceptance matrix with valid fixtures, negative data, and multi-node evidence.
+7. Response, log, and metric rules sufficient for investigation without exposing credentials.
 
-Một thiết kế đạt yêu cầu phải lý giải được một quyết định chấp nhận bằng policy cụ thể. “JWT có chữ ký đúng” chỉ là một phần bằng chứng; quyết định cuối còn phụ thuộc mục đích token, thời gian, trạng thái, tenant và quyền trên tài nguyên đang được yêu cầu.
+A passing design must justify an accept decision using concrete policies. "JWT has a valid signature" is only one piece of evidence; the final decision still depends on token purpose, timing, state, tenant, and permissions on the requested resource.

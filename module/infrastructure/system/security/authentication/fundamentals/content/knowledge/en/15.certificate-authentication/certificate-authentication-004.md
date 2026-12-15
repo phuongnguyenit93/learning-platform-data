@@ -1,374 +1,374 @@
-# Certificate chain — Chuỗi chứng chỉ số
+# Certificate Chain — Digital Certificate Chains
 
-## 1. Certificate chain là gì?
+## 1. What is a certificate chain?
 
-**Certificate chain** (chuỗi chứng chỉ số) là đường liên kết các chứng chỉ X.509 từ chứng chỉ đầu cuối đang được kiểm tra tới một **trust anchor** (điểm neo tin cậy) mà bên xác minh đã cấu hình và chấp nhận. Mỗi chứng chỉ trong đường dẫn thường được CA cấp và ký bằng khóa riêng của CA cấp trên. Bên xác minh dùng khóa công khai tương ứng để kiểm tra chữ ký và các điều kiện của đường dẫn.
+A **certificate chain** (digital certificate chain) is the path linking X.509 certificates from the end-entity certificate being verified to a **trust anchor** configured and accepted by the verifier. Each certificate along the path is typically issued by a CA and signed with the parent CA's private key. The verifier uses the corresponding public key to verify the signature and path conditions.
 
-Chuỗi chứng chỉ thường có dạng:
+A certificate chain typically takes the form:
 
 ```text
 Leaf / End-entity certificate
         |
-        | được Intermediate CA ký
+        | signed by Intermediate CA
         v
 Intermediate CA certificate
         |
-        | được Root CA hoặc CA cấp trên ký
+        | signed by Root CA or higher-level CA
         v
 Root CA / Trust Anchor
 ```
 
-Ví dụ: trình duyệt truy cập https://shop.example.com. Máy chủ gửi chứng chỉ TLS của hostname và các intermediate certificate cần thiết. Trình duyệt xây dựng đường dẫn từ chứng chỉ máy chủ tới một root CA đã nằm trong trust store của hệ điều hành/trình duyệt. Nếu đường dẫn hợp lệ, hostname khớp và các kiểm tra TLS khác đạt yêu cầu, trình duyệt mới có cơ sở tin rằng đầu bên kia đang trình bày chứng chỉ hợp lệ cho tên miền đó.
+For example: a browser visits https://shop.example.com. The server sends the hostname's TLS certificate along with the required intermediate certificates. The browser builds a path from the server certificate to a root CA already in the OS/browser trust store. Only if the path is valid, the hostname matches, and other TLS checks pass does the browser have a basis to trust that the peer is presenting a valid certificate for that domain.
 
-Trong mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**, certificate chain là nền tảng cho xác thực bằng chứng chỉ, TLS và mutual TLS (mTLS), xác thực workload, token và ranh giới tin cậy giữa các dịch vụ. Chứng chỉ chỉ là một phần của bằng chứng: hệ thống còn phải kiểm tra chuỗi, danh tính mong đợi, trạng thái thu hồi và bằng chứng bên giữ khóa riêng thực sự kiểm soát khóa đó.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, certificate chains are foundational to certificate-based authentication, TLS and mutual TLS (mTLS), workload authentication, tokens, and trust boundaries between services. A certificate is only part of the evidence: the system must also verify the chain, expected identity, revocation status, and proof that the private key holder genuinely controls that key.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt leaf certificate, intermediate CA, root CA và trust anchor.
-- Mô tả cách xây dựng và xác minh đường dẫn chứng chỉ X.509.
-- Giải thích vì sao chữ ký CA hợp lệ chưa đủ để tin một chứng chỉ.
-- Phân biệt xác minh certificate chain với xác minh hostname/danh tính và proof-of-possession.
-- Hiểu vai trò của trust store, CA, CRL, OCSP và vòng đời chứng chỉ.
-- Áp dụng certificate chain vào TLS server authentication, client certificate và mTLS.
-- Nhận diện lỗi cấu hình chuỗi, trust anchor, EKU, SAN, thu hồi và quản lý private key.
+- Distinguish leaf certificates, intermediate CAs, root CAs, and trust anchors.
+- Describe how an X.509 certification path is built and validated.
+- Explain why a valid CA signature alone is not enough to trust a certificate.
+- Distinguish certificate chain validation from hostname/identity verification and proof-of-possession.
+- Understand the role of trust stores, CAs, CRLs, OCSP, and certificate lifecycles.
+- Apply certificate chains to TLS server authentication, client certificates, and mTLS.
+- Identify misconfigurations in chains, trust anchors, EKU, SAN, revocation, and private key management.
 
-## 2. Các thành phần trong chuỗi chứng chỉ
+## 2. Components in a certificate chain
 
-### 2.1. Leaf certificate — chứng chỉ đầu cuối
+### 2.1. Leaf certificate — end-entity certificate
 
-Leaf certificate (còn gọi end-entity certificate) thường đại diện cho máy chủ, người dùng, thiết bị hoặc workload cần được xác thực. Nó chứa public key và các thuộc tính được CA ký xác nhận, chẳng hạn:
+The leaf certificate (also called the end-entity certificate) typically represents the server, user, device, or workload to be authenticated. It contains the public key and CA-signed attributes, such as:
 
-- Subject và Subject Alternative Name (SAN).
-- Issuer — CA phát hành chứng chỉ.
+- Subject and Subject Alternative Name (SAN).
+- Issuer — the CA that issued the certificate.
 - Serial number.
-- Thời điểm bắt đầu và kết thúc hiệu lực: notBefore và notAfter.
-- Public key và thuật toán khóa.
-- Key Usage và Extended Key Usage (EKU).
-- Các extension và chính sách chứng chỉ liên quan.
+- Validity start and end times: notBefore and notAfter.
+- Public key and key algorithm.
+- Key Usage and Extended Key Usage (EKU).
+- Relevant extensions and certificate policies.
 
-Leaf certificate **không chứa private key**. Private key được bên sở hữu bảo vệ và dùng để chứng minh quyền kiểm soát trong giao thức như TLS.
+The leaf certificate **does not contain the private key**. The private key is protected by its owner and used to prove control in protocols like TLS.
 
-### 2.2. Intermediate CA — CA trung gian
+### 2.2. Intermediate CA
 
-Intermediate CA là CA được một CA cấp trên ủy quyền phát hành chứng chỉ. Intermediate giúp phân tách hoạt động phát hành: root CA có thể được giữ ngoại tuyến hoặc bảo vệ rất nghiêm ngặt; intermediate CA xử lý việc cấp chứng chỉ thường ngày.
+An intermediate CA is a CA authorized by a higher-level CA to issue certificates. Intermediates help separate issuance operations: the root CA can be kept offline or strictly protected, while intermediate CAs handle day-to-day certificate issuance.
 
-Chứng chỉ CA trung gian cần có các thuộc tính CA phù hợp, ví dụ:
+An intermediate CA certificate needs appropriate CA attributes, for example:
 
-- Basic Constraints cho biết chứng chỉ được phép làm CA (CA:TRUE).
-- Key Usage cho phép ký chứng chỉ (keyCertSign) và có thể ký CRL (cRLSign) khi cần.
-- Các giới hạn pathLenConstraint, Name Constraints hoặc chính sách CA nếu được áp dụng.
+- Basic Constraints indicating the certificate is allowed to act as a CA (CA:TRUE).
+- Key Usage permitting certificate signing (keyCertSign) and CRL signing (cRLSign) when needed.
+- pathLenConstraint, Name Constraints, or CA policies if applied.
 
-Không phải chứng chỉ nào do CA ký cũng được quyền ký chứng chỉ khác. Nếu một leaf certificate bị dùng như CA hoặc intermediate không có quyền phù hợp, đường dẫn phải bị từ chối.
+Not every certificate signed by a CA has the authority to sign other certificates. If a leaf certificate is used as a CA or an intermediate lacks proper authority, the path must be rejected.
 
-### 2.3. Root CA và trust anchor
+### 2.3. Root CA and trust anchor
 
-Root CA thường là CA ở đỉnh của một hệ phân cấp PKI. Chứng chỉ root thường tự ký, nhưng **tự ký không đồng nghĩa đáng tin cậy**. Bên xác minh tin root vì public key/certificate của nó được cài đặt hoặc cấu hình qua một kênh tin cậy: trust store của hệ điều hành, trình duyệt, thiết bị, ứng dụng hoặc tổ chức.
+A root CA is typically the CA at the top of a PKI hierarchy. Root certificates are usually self-signed, yet **self-signed does not mean trustworthy**. A verifier trusts a root because its public key/certificate was installed or configured through a trusted channel: the trust store of the operating system, browser, device, application, or organization.
 
-Trong mô hình PKIX, trust anchor là điểm mà quá trình xác minh đường dẫn kết thúc. Trust anchor có thể được biểu diễn bằng chứng chỉ hoặc thông tin khóa tin cậy theo cách triển khai; không nhất thiết mọi trust anchor phải là một root certificate tự ký theo cùng một định dạng.
+In the PKIX model, a trust anchor is the point where path validation terminates. A trust anchor may be represented as a certificate or trusted key information depending on the implementation; not every trust anchor has to be a self-signed root certificate in the exact same format.
 
-**Quyền kiểm soát trust store là quyền kiểm soát ranh giới tin cậy.** Nếu một root không đáng tin được thêm vào trust store, hệ thống có thể chấp nhận các chứng chỉ do CA đó phát hành.
+**Control over the trust store is control over the trust boundary.** If an untrusted root is added to the trust store, the system may accept certificates issued by that CA.
 
-### So sánh các thành phần
+### Component comparison
 
-| Thành phần | Vai trò | Có được ký chứng chỉ khác không? |
+| Component | Role | Allowed to sign other certificates? |
 |---|---|---|
-| Leaf / end-entity | Đại diện server, client, user, device hoặc workload | Thông thường không |
-| Intermediate CA | Phát hành leaf hoặc CA cấp dưới theo quyền được giao | Có, nếu Basic Constraints và Key Usage cho phép |
-| Root CA | Điểm gốc của hệ phân cấp PKI | Có thể ký intermediate; trust dựa trên việc được cấu hình làm trust anchor |
-| Trust anchor | Điểm tin cậy được bên xác minh cấu hình | Là điểm kết thúc kiểm tra đường dẫn, không nhất thiết là một chứng chỉ tự ký theo nghĩa thông thường |
+| Leaf / end-entity | Represents server, client, user, device, or workload | Normally no |
+| Intermediate CA | Issues leaf or subordinate CA certificates per delegated authority | Yes, if permitted by Basic Constraints and Key Usage |
+| Root CA | Root of a PKI hierarchy | May sign intermediates; trust is based on being configured as a trust anchor |
+| Trust anchor | Trust point configured by the verifier | Termination point of path validation, not necessarily a conventional self-signed certificate |
 
-## 3. Certificate chain được xây dựng như thế nào?
+## 3. How is a certificate chain built?
 
-Khi nhận một leaf certificate, verifier cần tìm issuer phù hợp cho nó, rồi tiếp tục tìm issuer của intermediate cho đến khi gặp trust anchor được chấp nhận. Việc xây dựng đường dẫn có thể dùng thông tin như:
+Upon receiving a leaf certificate, the verifier must find a matching issuer for it, then continue finding the issuer of each intermediate until reaching an accepted trust anchor. Path building can use information such as:
 
-- Issuer và Subject Distinguished Name (DN).
-- Authority Key Identifier (AKI) và Subject Key Identifier (SKI).
-- Chữ ký trên chứng chỉ.
-- Các intermediate certificate được gửi kèm trong TLS handshake.
-- Intermediate có sẵn trong cache hoặc được lấy từ nguồn phân phối được chính sách cho phép.
-- Những đường dẫn thay thế do cross-signing hoặc nhiều CA phát hành.
+- Issuer and Subject Distinguished Name (DN).
+- Authority Key Identifier (AKI) and Subject Key Identifier (SKI).
+- Signatures on the certificates.
+- Intermediate certificates sent in the TLS handshake.
+- Intermediates available in cache or fetched from policy-permitted distribution sources.
+- Alternative paths caused by cross-signing or multiple issuing CAs.
 
-Ví dụ một server gửi chuỗi:
+Example chain sent by a server:
 
 ```text
 1. shop.example.com              (leaf)
 2. Example TLS Issuing CA 02     (intermediate)
-3. [có thể không gửi] Example Root CA (trust anchor)
+3. [may be omitted] Example Root CA (trust anchor)
 ```
 
-Trong TLS, server thường gửi leaf cùng các intermediate cần thiết; root thường được lược bỏ vì client đã phải có trust anchor trong trust store. Việc server gửi một root certificate **không khiến client tự động tin root đó**. Client phải dựa vào trust store/chính sách cục bộ của mình.
+In TLS, the server typically sends the leaf along with required intermediates; the root is usually omitted because the client must already hold the trust anchor in its trust store. A server sending a root certificate **does not cause the client to automatically trust that root**. The client must rely on its local trust store/policy.
 
-### Sơ đồ đường dẫn
+### Path diagram
 
 ```mermaid
 flowchart TD
     L["Leaf certificate: api.example.com"] --> I["Intermediate CA: Example Issuing CA"]
     I --> R["Root CA certificate / Trust Anchor"]
-    R --> T["Trust store đã cấu hình"]
-    L --> V["Verifier kiểm tra đường dẫn và chính sách"]
+    R --> T["Configured trust store"]
+    L --> V["Verifier validates path and policy"]
     I --> V
     R --> V
     T --> V
-    V --> D{"Đường dẫn hợp lệ và danh tính khớp?"}
-    D -->|Có| A["Tiếp tục TLS / xác thực"]
-    D -->|Không| X["Từ chối kết nối"]
+    V --> D{"Path valid and identity matches?"}
+    D -->|Yes| A["Continue TLS / authentication"]
+    D -->|No| X["Reject connection"]
 ```
 
-Sơ đồ là mô hình đơn giản. Trong thực tế, path builder có thể tìm nhiều đường dẫn khác nhau, có nhiều intermediate hoặc cross-signed certificate. Một leaf có thể xây dựng được hơn một path; verifier chọn đường dẫn đáp ứng trust store và chính sách hiện hành.
+The diagram is a simplified model. In practice, a path builder may discover multiple distinct paths involving multiple intermediates or cross-signed certificates. One leaf may yield more than one path; the verifier selects a path that satisfies the trust store and current policy.
 
-### Path building và path validation là hai việc khác nhau
+### Path building and path validation are two distinct tasks
 
-- **Path building:** tìm một chuỗi chứng chỉ có quan hệ issuer/subject và chữ ký phù hợp để nối leaf tới một trust anchor.
-- **Path validation:** kiểm tra đường dẫn được xây dựng có hợp lệ theo các quy tắc PKIX và chính sách của verifier hay không.
+- **Path building:** finding a sequence of certificates with matching issuer/subject relationships and signatures that links the leaf to a trust anchor.
+- **Path validation:** verifying whether the built path is valid under PKIX rules and the verifier's policy.
 
-Tìm thấy chuỗi có chữ ký khớp chưa có nghĩa là chuỗi được chấp nhận. Path validation còn phải xét hạn dùng, CA constraints, key usage, thuật toán, chính sách và thu hồi theo yêu cầu.
+Finding a chain with matching signatures does not mean the chain is accepted. Path validation must also evaluate expiration, CA constraints, key usage, algorithms, policies, and revocation as required.
 
-## 4. Verifier cần kiểm tra những gì?
+## 4. What must the verifier check?
 
-Không nên chỉ kiểm tra “chữ ký leaf được CA ký đúng”. Một quá trình xác minh certificate chain đầy đủ cần xét các nhóm điều kiện sau:
+Never check only that "the leaf signature was validly signed by a CA." Full certificate chain verification must evaluate the following groups of conditions:
 
-### 4.1. Trust anchor và đường dẫn
+### 4.1. Trust anchor and path
 
-- Đường dẫn kết thúc tại trust anchor nằm trong trust store/chính sách được cấu hình.
-- Chữ ký của mỗi chứng chỉ được xác minh bằng public key của issuer tương ứng.
-- Quan hệ issuer/subject và thông tin định danh khóa phù hợp.
-- Intermediate có quyền CA, keyCertSign và các giới hạn path phù hợp.
-- Không có CA trung gian vượt quá pathLenConstraint, Name Constraints hoặc chính sách liên quan.
+- The path terminates at a trust anchor present in the configured trust store/policy.
+- Each certificate's signature is verified using its corresponding issuer's public key.
+- Issuer/subject relationships and key identifiers align.
+- Intermediates have CA authority, keyCertSign, and satisfy path limits.
+- No intermediate CA violates pathLenConstraint, Name Constraints, or related policies.
 
-### 4.2. Thời hạn hiệu lực
+### 4.2. Validity period
 
-Mỗi chứng chỉ trong đường dẫn phải nằm trong khoảng notBefore và notAfter tại thời điểm kiểm tra theo chính sách. Đồng hồ máy chủ/client cần được đồng bộ; sai lệch thời gian có thể khiến chứng chỉ hợp lệ bị xem là chưa có hiệu lực hoặc đã hết hạn.
+Every certificate in the path must fall between notBefore and notAfter at verification time per policy. Server/client clocks must be synchronized; clock skew can cause valid certificates to appear not yet valid or expired.
 
-Không nên chỉ kiểm tra leaf rồi bỏ qua intermediate. Một CA trung gian hết hạn có thể làm path validation thất bại ngay cả khi leaf vẫn còn thời hạn.
+Do not check only the leaf and ignore intermediates. An expired intermediate CA will cause path validation to fail even if the leaf certificate is still within its validity window.
 
-### 4.3. Key Usage và Extended Key Usage
+### 4.3. Key Usage and Extended Key Usage
 
-Chứng chỉ phải được sử dụng đúng mục đích:
+Certificates must be used for their intended purpose:
 
-- TLS server thường cần EKU serverAuth.
-- TLS client certificate thường cần EKU clientAuth.
-- CA certificate cần các cờ/usage phù hợp để ký chứng chỉ khác.
+- TLS servers typically require EKU serverAuth.
+- TLS client certificates typically require EKU clientAuth.
+- CA certificates require appropriate flags/usages to sign other certificates.
 
-Một chứng chỉ hợp lệ cho client authentication không mặc nhiên được chấp nhận làm server certificate. Verifier phải kiểm tra mục đích sử dụng và chính sách ứng dụng.
+A certificate valid for client authentication is not implicitly accepted as a server certificate. The verifier must enforce intended usage and application policy.
 
-### 4.4. Danh tính mong đợi: SAN và hostname
+### 4.4. Expected identity: SAN and hostname
 
-Certificate chain hợp lệ chỉ cho biết chứng chỉ có thể được tin theo PKI đã cấu hình. Khi xác thực TLS server, client còn phải kiểm tra **tên máy chủ mà nó định kết nối** có khớp với danh tính trong SAN hay không.
+A valid certificate chain only indicates that the certificate can be trusted under the configured PKI. When authenticating a TLS server, the client must also verify that **the hostname it intends to connect to** matches an identity in the SAN.
 
-Ví dụ, một chứng chỉ được CA tin cậy cấp cho api.internal.example không chứng minh server đang phục vụ payroll.example.com là đúng. Nếu hostname không khớp, client phải từ chối theo chính sách.
+For example, a certificate issued by a trusted CA for api.internal.example does not prove the server serving payroll.example.com is legitimate. If the hostname mismatches, the client must reject per policy.
 
-Đối với TLS server, kiểm tra hostname hiện đại dựa vào Subject Alternative Name (SAN); không nên dựa vào Common Name (CN) như cách thay thế chung. Với client certificate hoặc workload certificate, hệ thống cần có quy tắc ánh xạ identity rõ ràng từ SAN/URI/DNS name/subject hoặc thuộc tính đã được quản lý sang account/service ID. Không lấy một chuỗi CN tùy ý làm quyền truy cập.
+For TLS servers, modern hostname verification relies on Subject Alternative Name (SAN); do not rely on the legacy Common Name (CN) as a general substitute. For client or workload certificates, the system needs explicit identity mapping rules from SAN/URI/DNS name/subject or managed attributes to an account/service ID. Never use an arbitrary CN string as access privileges.
 
-### 4.5. Thuật toán và độ mạnh mật mã
+### 4.5. Algorithms and cryptographic strength
 
-Verifier cần áp dụng algorithm constraints cho:
+The verifier must enforce algorithm constraints on:
 
-- Chữ ký chứng chỉ (ví dụ loại hash/signature).
-- Kích thước khóa và loại khóa.
-- Thuật toán trao đổi khóa hoặc chữ ký trong TLS handshake.
-- Các thuật toán đã yếu hoặc bị chính sách loại bỏ.
+- Certificate signatures (e.g., hash/signature algorithms).
+- Key sizes and key types.
+- Key exchange or signature algorithms in the TLS handshake.
+- Weak or policy-deprecated algorithms.
 
-Một chuỗi có chữ ký toán học hợp lệ nhưng sử dụng thuật toán đã bị cấm vẫn có thể phải bị từ chối.
+A chain with mathematically valid signatures that uses a prohibited algorithm may still need to be rejected.
 
-### 4.6. Certificate policy và các extension
+### 4.6. Certificate policies and extensions
 
-Trong PKI có yêu cầu cụ thể, verifier có thể phải kiểm tra Certificate Policies, Policy Constraints, Name Constraints, Critical Extensions và các extension liên quan. Extension critical mà verifier không hiểu hoặc không thể xử lý đúng phải khiến chứng chỉ bị từ chối theo quy tắc chuẩn, thay vì bỏ qua.
+In PKIs with specific requirements, the verifier may need to validate Certificate Policies, Policy Constraints, Name Constraints, Critical Extensions, and related extensions. An unrecognized critical extension or one the verifier cannot properly process must cause the certificate to be rejected per standard rules rather than ignored.
 
-### 4.7. Trạng thái thu hồi
+### 4.7. Revocation status
 
-Chứng chỉ có thể bị CA thu hồi trước ngày hết hạn, ví dụ private key bị lộ, chứng chỉ cấp sai hoặc chủ thể không còn được phép sử dụng. Verifier có thể kiểm tra:
+A certificate can be revoked by the CA before expiration—for example, if the private key is compromised, the certificate was mis-issued, or the subject is no longer permitted to use it. The verifier can check:
 
-- **CRL (Certificate Revocation List):** danh sách serial number của chứng chỉ bị thu hồi do CA phát hành.
-- **OCSP (Online Certificate Status Protocol):** truy vấn trạng thái chứng chỉ tới OCSP responder.
-- **OCSP stapling:** server gửi kèm phản hồi OCSP được ký để client không phải tự truy vấn trong một số luồng TLS.
+- **CRL (Certificate Revocation List):** list of revoked certificate serial numbers issued by the CA.
+- **OCSP (Online Certificate Status Protocol):** querying certificate status from an OCSP responder.
+- **OCSP stapling:** server attaches a signed OCSP response so the client does not have to query directly in certain TLS flows.
 
-Phải đánh giá tính mới, chữ ký, thời gian hiệu lực và nguồn của dữ liệu thu hồi. Hệ thống cần quy định rõ cách xử lý khi không thể truy vấn trạng thái: fail closed/hard-fail hay chấp nhận có điều kiện/soft-fail. Lựa chọn phụ thuộc rủi ro, khả năng sẵn sàng và chính sách; soft-fail có thể cải thiện khả năng kết nối nhưng cũng làm giảm khả năng phát hiện chứng chỉ đã bị thu hồi.
+Freshness, signature, validity window, and source of revocation data must be evaluated. The system must explicitly define how to handle unreachable status services: fail closed/hard-fail or conditional acceptance/soft-fail. The choice depends on risk, availability, and policy; soft-fail may improve connectivity but reduces the ability to detect revoked certificates.
 
-### Bảng kiểm tra tổng hợp
+### Summary verification table
 
-| Nhóm kiểm tra | Câu hỏi |
+| Verification group | Question |
 |---|---|
-| Trust | Có nối tới trust anchor được cấu hình không? |
-| Signature | Chữ ký từng chứng chỉ có hợp lệ không? |
-| Path constraints | Intermediate có quyền CA và không vi phạm path/name constraints không? |
-| Time | Mọi chứng chỉ cần thiết còn hiệu lực tại thời điểm xác minh không? |
-| Usage | Key Usage/EKU có cho phép mục đích hiện tại không? |
-| Identity | SAN có khớp hostname hoặc danh tính workload mong đợi không? |
-| Algorithm | Thuật toán và độ dài khóa có đáp ứng chính sách không? |
-| Revocation | Có dữ liệu thu hồi đủ mới và cách xử lý khi responder không khả dụng không? |
-| Proof of possession | Bên kết nối có chứng minh đang giữ private key tương ứng không? |
+| Trust | Does it chain to a configured trust anchor? |
+| Signature | Is every certificate's signature valid? |
+| Path constraints | Do intermediates have CA authority and satisfy path/name constraints? |
+| Time | Are all required certificates valid at verification time? |
+| Usage | Do Key Usage/EKU permit the current purpose? |
+| Identity | Does SAN match the expected hostname or workload identity? |
+| Algorithm | Do algorithms and key lengths comply with policy? |
+| Revocation | Is revocation data sufficiently fresh and is fallback behavior defined when the responder is unavailable? |
+| Proof of possession | Did the connecting party prove holding the corresponding private key? |
 
-## 5. Certificate chain trong TLS server authentication
+## 5. Certificate chains in TLS server authentication
 
-Khi browser kết nối HTTPS, TLS server gửi chứng chỉ và các intermediate cần thiết trong handshake. Client thực hiện các bước khái quát:
+When a browser connects over HTTPS, the TLS server sends its certificate and required intermediates during the handshake. The client generally performs:
 
-1. Nhận certificate list từ server.
-2. Xây dựng path tới trust anchor đã cấu hình.
-3. Xác minh path, chữ ký, thời hạn, usage, extension và trạng thái thu hồi theo chính sách.
-4. Kiểm tra SAN có khớp hostname mà người dùng yêu cầu.
-5. Kiểm tra server chứng minh quyền kiểm soát private key tương ứng trong TLS handshake.
-6. Hoàn tất các kiểm tra TLS khác trước khi bảo vệ dữ liệu ứng dụng.
+1. Receive the certificate list from the server.
+2. Build a path to a configured trust anchor.
+3. Validate the path, signatures, validity periods, usage, extensions, and revocation status per policy.
+4. Check that the SAN matches the hostname requested by the user.
+5. Verify that the server proved control of the corresponding private key in the TLS handshake.
+6. Complete remaining TLS checks before protecting application data.
 
-Ở TLS 1.3, server dùng thông điệp CertificateVerify để ký transcript handshake bằng private key tương ứng với chứng chỉ. Điều này giúp chứng minh server đang kiểm soát khóa riêng và ràng buộc bằng chứng với handshake hiện tại. Chỉ gửi một file certificate không đủ để chứng minh quyền kiểm soát private key.
+In TLS 1.3, the server uses the CertificateVerify message to sign the handshake transcript with the private key corresponding to its certificate. This proves the server controls the private key and binds that proof to the current handshake. Merely sending a certificate file is insufficient to prove control of the private key.
 
-### Chứng chỉ hợp lệ nhưng sai hostname
+### Valid certificate but wrong hostname
 
-Giả sử server gửi certificate chain nối tới một root CA được browser tin cậy, nhưng leaf certificate chỉ có SAN login.example.net trong khi client đang truy cập login.example.com. Path có thể hợp lệ, nhưng danh tính server không khớp. Client phải từ chối kết nối theo kiểm tra hostname.
+Suppose a server sends a certificate chain leading to a browser-trusted root CA, but the leaf certificate only has SAN login.example.net while the client is visiting login.example.com. The path may be valid, yet the server identity does not match. The client must reject the connection on hostname verification.
 
-### Chứng chỉ đúng hostname nhưng chain không tin cậy
+### Matching hostname but untrusted chain
 
-Một certificate có SAN login.example.com và còn hạn nhưng được ký bởi CA riêng chưa được cài vào trust store của client. Nếu ứng dụng không được cấu hình tin CA đó qua kênh quản trị đáng tin cậy, client không có cơ sở chấp nhận chuỗi.
+A certificate has SAN login.example.com and is unexpired, but was signed by a private CA not yet installed in the client's trust store. If the application has not been configured to trust that CA through a trusted administrative channel, the client has no basis to accept the chain.
 
-Hai ví dụ cho thấy **path validation và identity matching là các bước riêng nhưng đều cần thiết**.
+These two examples demonstrate that **path validation and identity matching are separate steps, both of which are necessary**.
 
-## 6. Certificate chain trong client authentication và mTLS
+## 6. Certificate chains in client authentication and mTLS
 
-Trong mutual TLS, cả server và client đều có thể trình bày chứng chỉ:
+In mutual TLS, both server and client can present certificates:
 
-- Server gửi chain để client xác thực server.
-- Server gửi yêu cầu client certificate.
-- Client gửi certificate chain của mình và chứng minh sở hữu private key bằng chữ ký trong handshake.
-- Server xây dựng và xác minh chain của client dựa trên trust store dành cho client authentication.
-- Server kiểm tra EKU clientAuth, trạng thái, SAN/identity mapping và chính sách cấp quyền.
+- Server sends its chain so the client can authenticate the server.
+- Server requests a client certificate.
+- Client sends its certificate chain and proves private key possession via a signature in the handshake.
+- Server builds and validates the client's chain against the trust store dedicated to client authentication.
+- Server checks clientAuth EKU, status, SAN/identity mapping, and authorization policy.
 
 ```mermaid
 sequenceDiagram
     participant C as Client / workload
     participant S as Server / API
     C->>S: ClientHello
-    S-->>C: CertificateRequest (nếu yêu cầu client certificate)
+    S-->>C: CertificateRequest (if client certificate required)
     S-->>C: Server Certificate + intermediate chain
     S-->>C: CertificateVerify + Finished
-    C->>C: Xác minh chain server và hostname
+    C->>C: Verify server chain and hostname
     C->>S: Client Certificate + chain
-    C->>S: CertificateVerify + Finished bằng private key client
-    S->>S: Xác minh chain, EKU, trạng thái và identity client
-    S-->>C: Hoàn tất TLS nếu chính sách đạt
+    C->>S: CertificateVerify + Finished with client private key
+    S->>S: Verify client chain, EKU, status, and identity
+    S-->>C: Complete TLS if policy passes
 ```
 
-Đây là mô tả khái niệm; thứ tự và thông điệp thực tế phụ thuộc phiên bản TLS và handshake. Trong TLS 1.3, client certificate được gửi sau CertificateRequest của server, và client gửi CertificateVerify để chứng minh sở hữu khóa riêng.
+This is a conceptual description; exact order and messages depend on TLS version and handshake. In TLS 1.3, the client certificate is sent after the server's CertificateRequest, and the client sends CertificateVerify to prove private key possession.
 
-### mTLS không tự quyết định quyền nghiệp vụ
+### mTLS does not automatically determine business permissions
 
-Giả sử orders-service có client certificate được cấp cho workload billing-worker. payments-api xác minh chain và nhận ra caller là workload đó. Điều này chưa có nghĩa billing-worker được quyền hoàn tiền mọi giao dịch. API vẫn cần authorization theo service identity, scope, tenant, transaction và hành động.
+Suppose orders-service has a client certificate issued to the billing-worker workload. payments-api validates the chain and recognizes the caller as that workload. This does not mean billing-worker has permission to refund every transaction. The API still requires authorization based on service identity, scope, tenant, transaction, and action.
 
-Client certificate cũng không tự chứng minh người dùng cuối nào đang thao tác. Nếu workload đại diện người dùng, hệ thống phải truyền user context qua token/delegation được xác minh và giữ riêng hai danh tính:
+A client certificate also does not inherently prove which end user is acting. If a workload acts on behalf of a user, the system must pass user context via a verified token/delegation and keep the two identities separate:
 
-- **Workload identity:** service nào đang mở kết nối mTLS?
-- **User identity:** người dùng nào được đại diện, đã xác thực bằng phương thức nào?
+- **Workload identity:** which service opened the mTLS connection?
+- **User identity:** which user is being represented, and how were they authenticated?
 
-### TLS termination tại proxy
+### TLS termination at a proxy
 
-Nếu mTLS kết thúc ở API gateway/reverse proxy, backend không trực tiếp xác minh certificate gốc của client. Backend chỉ có thể tin thông tin identity được proxy chuyển tiếp khi:
+If mTLS terminates at an API gateway/reverse proxy, the backend does not directly verify the client's original certificate. The backend can only trust identity information forwarded by the proxy when:
 
-- Backend chỉ nhận kết nối từ proxy được xác thực và giới hạn ở tầng mạng.
-- Proxy xác minh chain và ánh xạ danh tính đúng chính sách.
-- Proxy loại bỏ header identity do client tự gửi và ghi lại header tin cậy.
-- Kết nối proxy-to-backend được bảo vệ, có thể dùng mTLS riêng.
-- Backend không coi một header đơn lẻ là danh tính nếu không có ranh giới tin cậy và cơ chế bảo vệ tương ứng.
+- The backend accepts connections only from authenticated proxies restricted at the network layer.
+- The proxy validates the chain and maps identity per policy.
+- The proxy strips client-supplied identity headers and sets the trusted header.
+- The proxy-to-backend connection is protected, potentially with dedicated mTLS.
+- The backend does not treat a single header as identity without an appropriate trust boundary and safeguards.
 
-## 7. Trust store và quản trị CA
+## 7. Trust stores and CA governance
 
-Trust store là tập hợp trust anchor mà một ứng dụng hoặc môi trường sử dụng để xác minh certificate chain. Trust store có thể đến từ hệ điều hành, runtime, browser, thiết bị hoặc cấu hình riêng của ứng dụng.
+A trust store is the collection of trust anchors that an application or environment uses to validate certificate chains. Trust stores may come from the operating system, runtime, browser, device, or application-specific configuration.
 
-### Trust store công khai và PKI nội bộ
+### Public trust stores and internal PKI
 
-| Mô hình | Đặc điểm | Rủi ro/quản trị |
+| Model | Characteristics | Risks/governance |
 |---|---|---|
-| Public Web PKI | Browser/OS tin một tập root CA được quản lý theo chương trình root | Phải tuân thủ chính sách cấp phát, audit và yêu cầu của hệ sinh thái |
-| Private PKI | Tổ chức vận hành root/intermediate CA cho domain, thiết bị và workload nội bộ | Phải phân phối trust anchor an toàn, quản lý CA key, issuance, revocation và audit |
-| Application-specific trust store | Ứng dụng chỉ tin một tập CA/anchor riêng | Phạm vi tin cậy hẹp hơn nhưng cần cập nhật, xoay và triển khai nhất quán |
+| Public Web PKI | Browsers/OS trust a set of root CAs governed by root programs | Must comply with issuance policies, audits, and ecosystem requirements |
+| Private PKI | Organization operates root/intermediate CAs for internal domains, devices, and workloads | Must securely distribute trust anchors, manage CA keys, issuance, revocation, and auditing |
+| Application-specific trust store | Application trusts only a dedicated set of CAs/anchors | Narrower trust scope, but requires consistent updates, rotation, and deployment |
 
-Không nên thêm root CA vào trust store chỉ vì một kết nối đang lỗi. Việc cài một root mới có thể cho phép CA đó phát hành chứng chỉ được nhiều ứng dụng chấp nhận. Cần xác minh fingerprint/kênh phân phối, mục đích, phạm vi và owner của CA trước khi tin cậy.
+Never add a root CA to a trust store just because a connection is failing. Installing a new root may allow that CA to issue certificates accepted by many applications. Verify the CA's fingerprint/distribution channel, purpose, scope, and owner before trusting it.
 
-### Bảo vệ CA private key
+### Protecting CA private keys
 
-CA private key có giá trị rất cao: nếu bị chiếm, attacker có thể phát hành certificate giả trong phạm vi CA được tin cậy. Kiểm soát thường gồm:
+CA private keys are extremely high-value assets: if compromised, an attacker can issue fraudulent certificates within the trusted scope of the CA. Typical controls include:
 
-- Giữ root CA offline hoặc trong môi trường/HSM được bảo vệ khi kiến trúc cho phép.
-- Hạn chế quyền phát hành, tách nhiệm vụ và yêu cầu phê duyệt.
-- Dùng audit bất biến hoặc cơ chế ghi nhận phát hành/thu hồi.
-- Bảo vệ backup, quy trình khôi phục và quyền truy cập khóa.
-- Giới hạn intermediate CA theo mục đích, namespace, domain hoặc loại chứng chỉ.
-- Theo dõi hoạt động bất thường và có kế hoạch ứng phó khi CA/key bị xâm phạm.
+- Keeping the root CA offline or inside a protected environment/HSM when architecture permits.
+- Restricting issuance permissions, separating duties, and requiring approvals.
+- Using immutable auditing or issuance/revocation logging mechanisms.
+- Protecting backups, recovery procedures, and key access permissions.
+- Scoping intermediate CAs by purpose, namespace, domain, or certificate type.
+- Monitoring anomalous activity and having an incident response plan for CA/key compromise.
 
-### Cross-signing và nhiều đường dẫn
+### Cross-signing and multiple paths
 
-Một intermediate hoặc root có thể được cross-sign bởi CA khác để hỗ trợ tương thích giữa các hệ sinh thái trust. Vì vậy, cùng một leaf có thể có nhiều đường dẫn tới các trust anchor khác nhau. Client có trust store khác nhau có thể xây dựng path khác nhau và cho kết quả khác nhau.
+An intermediate or root may be cross-signed by another CA to support compatibility across trust ecosystems. Consequently, the same leaf can have multiple paths to different trust anchors. Clients with different trust stores may build different paths and reach different outcomes.
 
-Khi debug lỗi certificate, cần xem **toàn bộ chain server gửi, trust store thực tế của client, đường dẫn được path builder chọn và chính sách xác minh**, không chỉ nhìn leaf certificate.
+When debugging certificate errors, inspect the **entire chain sent by the server, the client's actual trust store, the path selected by the path builder, and the validation policy**, rather than looking only at the leaf certificate.
 
-## 8. CRL, OCSP và chiến lược thu hồi
+## 8. CRL, OCSP, and revocation strategies
 
-Chứng chỉ thường có thời hạn hữu hạn, nhưng một sự kiện bảo mật có thể đòi hỏi thu hồi trước hạn:
+Certificates usually have finite lifetimes, but a security event may require revoking one prior to expiration:
 
-- Private key bị mất hoặc bị sao chép.
-- Certificate cấp nhầm hostname, user hoặc workload.
-- Thiết bị/workload bị loại khỏi tổ chức.
-- Intermediate CA bị xâm phạm hoặc không còn được tin.
-- Quyền của chủ thể thay đổi và certificate không còn phù hợp.
+- Private key lost or copied.
+- Certificate issued with wrong hostname, user, or workload.
+- Device/workload decommissioned from the organization.
+- Intermediate CA compromised or no longer trusted.
+- Subject's privileges changed and the certificate is no longer appropriate.
 
 ### CRL
 
-CA phát hành Certificate Revocation List chứa serial number của chứng chỉ đã thu hồi, cùng thông tin thời gian và chữ ký. Verifier cần xác minh chữ ký CRL, issuer, thời hạn cập nhật và trạng thái của chứng chỉ. CRL lớn hoặc cập nhật chậm có thể tạo vấn đề về hiệu năng và độ mới.
+The CA publishes a Certificate Revocation List containing serial numbers of revoked certificates, along with timestamps and a signature. The verifier must verify the CRL signature, issuer, update window, and certificate status. Large CRLs or slow updates can create performance and freshness issues.
 
 ### OCSP
 
-OCSP cho phép hỏi trạng thái một chứng chỉ cụ thể. Verifier cần xác minh chữ ký response, responder được ủy quyền, serial number và thời điểm response còn hợp lệ. OCSP stapling cho phép server gửi response được ký kèm handshake, giảm truy vấn trực tiếp từ client tới responder.
+OCSP allows querying the status of a specific certificate. The verifier must validate the response signature, authorized responder, serial number, and response validity window. OCSP stapling lets the server send the signed response alongside the handshake, reducing direct client queries to the responder.
 
-### Hard-fail hay soft-fail?
+### Hard-fail or soft-fail?
 
-- **Hard-fail:** không thể xác minh trạng thái thu hồi thì từ chối. Phù hợp một số hệ thống có rủi ro cao, nhưng sự cố responder/mạng có thể làm gián đoạn dịch vụ.
-- **Soft-fail:** không lấy được trạng thái thì tiếp tục theo điều kiện cho phép. Có thể tăng khả năng sẵn sàng nhưng tạo cửa sổ chấp nhận chứng chỉ đã bị thu hồi.
+- **Hard-fail:** reject if revocation status cannot be verified. Appropriate for certain high-risk systems, though responder/network outages can disrupt service availability.
+- **Soft-fail:** proceed under permitted conditions if status cannot be retrieved. Can improve availability, but opens a window where revoked certificates are accepted.
 
-Chính sách cần xác định rõ loại certificate, mức độ rủi ro, khả năng cache, thời gian tối đa chấp nhận dữ liệu cũ và quy trình khi responder không khả dụng. Không nên mặc định soft-fail cho mọi certificate hoặc hard-fail mà không có phương án vận hành.
+Policy must specify certificate types, risk levels, caching capabilities, maximum acceptable staleness, and procedures when responders are unavailable. Do not default to soft-fail for all certificates or hard-fail without an operational plan.
 
-### Thu hồi root/intermediate
+### Revoking roots/intermediates
 
-Nếu CA trung gian bị xâm phạm, chỉ thu hồi leaf certificate đã biết có thể không đủ. Tổ chức có thể cần gỡ intermediate khỏi trust path hoặc cập nhật trust store/policy. Nếu root CA bị xâm phạm, phạm vi ứng phó còn lớn hơn: thay trust anchor, phát hành lại certificate và phối hợp cập nhật mọi client tin root đó.
+If an intermediate CA is compromised, revoking known leaf certificates may not be sufficient. The organization may need to remove the intermediate from the trust path or update trust stores/policies. If a root CA is compromised, the response scope is even larger: replacing trust anchors, reissuing certificates, and coordinating updates across all clients trusting that root.
 
-## 9. Vòng đời certificate
+## 9. Certificate lifecycle
 
-Certificate chain chỉ đáng tin nếu quá trình phát hành và quản lý các certificate trong chain được kiểm soát.
+A certificate chain is only as trustworthy as the processes issuing and managing the certificates within it.
 
 ```mermaid
 flowchart TD
-    A["Tạo key pair và yêu cầu cấp certificate"] --> B["CA xác minh yêu cầu / identity"]
-    B --> C["Phát hành leaf certificate"]
-    C --> D["Phân phối và cài đặt chain"]
-    D --> E["Sử dụng trong TLS / mTLS"]
-    E --> F{"Còn hợp lệ và được tin?"}
-    F -->|Có| E
-    F -->|Sắp hết hạn| G["Renew / rotate key theo policy"]
-    F -->|Bị lộ hoặc cấp sai| H["Revoke và điều tra"]
+    A["Generate key pair and request certificate"] --> B["CA verifies request / identity"]
+    B --> C["Issue leaf certificate"]
+    C --> D["Distribute and install chain"]
+    D --> E["Use in TLS / mTLS"]
+    E --> F{"Still valid and trusted?"}
+    F -->|Yes| E
+    F -->|Expiring soon| G["Renew / rotate key per policy"]
+    F -->|Compromised or mis-issued| H["Revoke and investigate"]
     G --> C
-    H --> I["Cập nhật trust/revocation và thay credential"]
+    H --> I["Update trust/revocation and replace credential"]
 ```
 
-Các giai đoạn:
+Stages:
 
-1. **Key generation:** tạo cặp khóa ở môi trường phù hợp; private key không được gửi cho CA nếu mô hình là client-generated key pair.
-2. **Enrollment/CSR:** bên yêu cầu tạo Certificate Signing Request (CSR) và chứng minh quyền yêu cầu cấp certificate theo chính sách.
-3. **Identity validation:** CA hoặc registration authority kiểm tra domain, workload, user, thiết bị hay tổ chức theo loại certificate.
-4. **Issuance:** CA phát hành certificate với SAN, Key Usage, EKU, thời hạn và extension đúng mục đích.
-5. **Deployment:** cài leaf và intermediate chain, bảo vệ private key, cấu hình server/client.
-6. **Monitoring:** theo dõi expiry, lỗi handshake, thay đổi certificate, revocation và hoạt động CA.
-7. **Renewal/rotation:** cấp certificate mới trước khi hết hạn; thay key theo chu kỳ hoặc khi có sự kiện rủi ro.
-8. **Revocation/retirement:** thu hồi khi bị lộ, cấp sai hoặc không còn sử dụng; xóa khóa và trust configuration theo quy trình.
+1. **Key generation:** create the key pair in a suitable environment; the private key is not sent to the CA in a client-generated key pair model.
+2. **Enrollment/CSR:** requester creates a Certificate Signing Request (CSR) and proves authority to request the certificate per policy.
+3. **Identity validation:** the CA or registration authority verifies the domain, workload, user, device, or organization according to certificate type.
+4. **Issuance:** the CA issues the certificate with appropriate SAN, Key Usage, EKU, validity period, and extensions.
+5. **Deployment:** install the leaf and intermediate chain, protect the private key, and configure server/client.
+6. **Monitoring:** track expiration, handshake errors, certificate changes, revocation, and CA activity.
+7. **Renewal/rotation:** issue a new certificate before expiration; rotate keys periodically or on risk events.
+8. **Revocation/retirement:** revoke upon compromise, mis-issuance, or decommissioning; remove keys and trust configurations per procedure.
 
-### Tự động hóa cấp và gia hạn
+### Automating issuance and renewal
 
-Với TLS server certificate công khai, ACME có thể tự động hóa việc chứng minh quyền kiểm soát domain và gia hạn. Với private PKI, tổ chức có thể dùng workload identity, CA nội bộ hoặc hệ thống cấp certificate tự động. Tự động hóa giúp tránh certificate hết hạn do thao tác thủ công, nhưng cần bảo vệ credential/permission của client ACME hoặc agent cấp phát, giới hạn domain và giám sát thay đổi.
+For public TLS server certificates, ACME can automate proving domain control and renewal. For private PKI, organizations can use workload identities, internal CAs, or automated certificate issuance systems. Automation prevents certificate expirations caused by manual processes, but ACME client or issuance agent credentials/permissions must be protected, domains restricted, and changes monitored.
 
-### Private key phải được bảo vệ riêng
+### Private keys must be protected separately
 
-Certificate thường là dữ liệu công khai; private key mới là bí mật cần bảo vệ. Không commit private key vào repository, container image, ticket hoặc log. Dùng HSM, TPM, keystore hoặc secret manager theo khả năng của workload. Khi key bị lộ, thu hồi certificate đơn thuần chưa đủ nếu attacker vẫn có thể dùng key trong một giao thức không kiểm tra thu hồi; cần thay key và đánh giá mọi hệ thống tin certificate đó.
+Certificates are generally public data; private keys are the secrets requiring protection. Never commit private keys to repositories, container images, tickets, or logs. Use HSMs, TPMs, keystores, or secret managers depending on workload capabilities. When a key is compromised, simply revoking the certificate is insufficient if an attacker can still use the key in a protocol that ignores revocation; the key must be replaced and every system trusting that certificate evaluated.
 
-## 10. Ví dụ cấu hình Java sử dụng trust store
+## 10. Java configuration example using a trust store
 
-Đoạn Java sau minh họa cách cấu hình SSLContext để ứng dụng dùng trust store riêng khi tạo kết nối HTTPS. Trust store phải được phân phối qua kênh quản trị tin cậy và chứa đúng CA/anchor cần thiết:
+The following Java snippet illustrates configuring an SSLContext so an application uses a dedicated trust store for HTTPS connections. The trust store must be distributed via a trusted administrative channel and contain the exact required CAs/anchors:
 
 ```java
 import javax.net.ssl.SSLContext;
@@ -397,108 +397,108 @@ sslContext.init(null, tmf.getTrustManagers(), null);
 HttpsURLConnection connection = (HttpsURLConnection)
     new java.net.URL("https://api.example.com").openConnection();
 connection.setSSLSocketFactory(sslContext.getSocketFactory());
-// Giữ hostname verification mặc định của HttpsURLConnection.
+// Preserve HttpsURLConnection's default hostname verification.
 connection.connect();
 ```
 
-Đây là ví dụ minh họa trust configuration, không phải mã hoàn chỉnh cho mọi ứng dụng:
+This is an illustrative trust configuration example, not complete code for every application:
 
-- Trust store cần chứa trust anchor được phê duyệt và được cập nhật khi CA thay đổi.
-- Không cài TrustManager chấp nhận mọi certificate hoặc bỏ qua lỗi chain.
-- Không cài HostnameVerifier luôn trả về true; hostname verification là bước riêng cần được giữ.
-- Chính sách thu hồi có thể cần cấu hình thêm qua JSSE/PKIX provider và môi trường chạy; không giả định mọi runtime tự kiểm tra CRL/OCSP giống nhau.
-- Trong ứng dụng production, quản lý password trust store qua secret manager, hạn chế quyền file và theo dõi quá trình xoay trust anchor.
+- The trust store must contain approved trust anchors and be updated when CAs change.
+- Never install a TrustManager that accepts all certificates or ignores chain errors.
+- Never install a HostnameVerifier that always returns true; hostname verification is a separate step that must be preserved.
+- Revocation policy may require additional configuration via the JSSE/PKIX provider and runtime environment; do not assume every runtime checks CRL/OCSP identically.
+- In production applications, manage trust store passwords via a secret manager, restrict file permissions, and track trust anchor rotation.
 
-### Khi cần mTLS client certificate
+### When mTLS client certificates are needed
 
-Client còn cần nạp private key cùng certificate chain vào key store và cấu hình KeyManagerFactory cho SSLContext. Server phải yêu cầu client certificate, xác minh chain theo trust store dành cho client và ánh xạ identity sang workload/account. Chỉ nạp một client certificate vào key store không khiến server tự động tin nó; server vẫn phải có CA phù hợp và chính sách kiểm tra.
+The client also needs to load its private key and certificate chain into a key store and configure a KeyManagerFactory for SSLContext. The server must request the client certificate, validate the chain against a client-dedicated trust store, and map the identity to a workload/account. Simply loading a client certificate into a key store does not make the server trust it automatically; the server still requires the appropriate CA and validation policy.
 
-## 11. Các lỗi certificate chain thường gặp
+## 11. Common certificate chain errors
 
-| Lỗi | Nguyên nhân | Hướng xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| unable to get local issuer certificate | Thiếu intermediate hoặc không tìm được issuer | Cài/gửi đúng intermediate; kiểm tra chain và nguồn phân phối |
-| self signed certificate | Chain kết thúc ở chứng chỉ tự ký không được tin | Cấu hình trust anchor đúng qua kênh đáng tin; không tắt validation |
-| certificate has expired | Leaf hoặc intermediate hết hạn, hoặc đồng hồ sai | Kiểm tra toàn chain và đồng bộ thời gian; gia hạn/đổi certificate |
-| hostname mismatch | SAN không khớp hostname client yêu cầu | Cấp lại certificate có SAN đúng; không bỏ hostname verification |
-| unsupported certificate purpose | EKU/Key Usage không phù hợp | Cấp certificate đúng mục đích serverAuth/clientAuth/CA |
-| path length constraint exceeded | Intermediate chain vượt giới hạn CA | Sửa cấu trúc CA và phát hành lại chain đúng |
-| certificate revoked | Serial đã bị CA thu hồi | Điều tra nguyên nhân, thay key/certificate và kiểm tra trạng thái |
-| unknown CA | Client/server không có trust anchor tương ứng | Phân phối trust anchor đúng và kiểm tra issuer/path |
-| bad certificate trong mTLS | Client cert, chain, proof-of-possession hoặc policy không hợp lệ | Kiểm tra trust store phía server, EKU, handshake và private key |
-| Hoạt động ở máy này, lỗi ở máy khác | Trust store, cache, path building hoặc runtime khác nhau | So sánh trust store, chain thực gửi, phiên bản runtime và policy |
+| unable to get local issuer certificate | Missing intermediate or issuer cannot be found | Install/send the proper intermediate; verify chain and distribution sources |
+| self signed certificate | Chain ends in an untrusted self-signed certificate | Configure the trust anchor via a trusted channel; do not disable validation |
+| certificate has expired | Leaf or intermediate expired, or clock skewed | Inspect the full chain and synchronize time; renew/replace certificate |
+| hostname mismatch | SAN does not match the hostname requested by the client | Reissue certificate with the correct SAN; do not skip hostname verification |
+| unsupported certificate purpose | EKU/Key Usage unsuitable | Issue certificate with the proper serverAuth/clientAuth/CA purpose |
+| path length constraint exceeded | Intermediate chain exceeds CA limits | Fix CA hierarchy and reissue the proper chain |
+| certificate revoked | Serial has been revoked by the CA | Investigate cause, replace key/certificate, and check status |
+| unknown CA | Client/server lacks the corresponding trust anchor | Distribute the proper trust anchor and verify issuer/path |
+| bad certificate in mTLS | Invalid client cert, chain, proof-of-possession, or policy | Check server-side trust store, EKU, handshake, and private key |
+| Works on one machine, fails on another | Different trust stores, caches, path building, or runtimes | Compare trust stores, actual sent chains, runtime versions, and policies |
 
-### Đừng “sửa” bằng cách tắt xác minh
+### Do not "fix" by disabling verification
 
-Các workaround như trust-all X509TrustManager, tắt hostname verification hoặc chấp nhận mọi chứng chỉ tự ký có thể biến TLS thành kết nối mã hóa tới đúng kẻ tấn công. Hãy tìm nguyên nhân ở chain, trust store, hostname, thời hạn, EKU hoặc cấu hình CA rồi sửa đúng thành phần.
+Workarounds such as a trust-all X509TrustManager, disabling hostname verification, or accepting all self-signed certificates can turn TLS into an encrypted connection directly to an attacker. Find the root cause in the chain, trust store, hostname, validity period, EKU, or CA configuration and fix the right component.
 
-## 12. Tình huống thực tế
+## 12. Real-world scenarios
 
-### Tình huống A — Server gửi thiếu intermediate
+### Scenario A — Server omits intermediate
 
-Certificate leaf của api.example.com được intermediate CA ký. Trình duyệt của một số người dùng có intermediate trong cache nên kết nối thành công; một client mới không có intermediate thì báo không xây dựng được chain.
+The leaf certificate for api.example.com is signed by an intermediate CA. Some users' browsers have the intermediate cached and connect successfully; a fresh client without the intermediate fails to build the chain.
 
-**Bài học:** server phải gửi các intermediate cần thiết theo cấu hình; không phụ thuộc vào cache hoặc khả năng tải AIA của mọi client.
+**Lesson:** servers must send the required intermediates per configuration; do not rely on caches or every client's ability to fetch AIA.
 
-### Tình huống B — Chain hợp lệ nhưng hostname sai
+### Scenario B — Valid chain but wrong hostname
 
-Một load balancer dùng certificate do CA công khai cấp, chain hoàn toàn hợp lệ nhưng SAN chỉ có staging.example.com. Client truy cập production.example.com và phải nhận lỗi hostname mismatch.
+A load balancer uses a certificate issued by a public CA with a completely valid chain, yet the SAN only contains staging.example.com. A client visits production.example.com and must receive a hostname mismatch error.
 
-**Bài học:** tin CA không có nghĩa tin mọi hostname; identity matching là bước riêng.
+**Lesson:** trusting a CA does not mean trusting every hostname; identity matching is a separate step.
 
-### Tình huống C — mTLS xác thực workload nhưng thiếu authorization
+### Scenario C — mTLS authenticates workload but lacks authorization
 
-report-worker có client certificate được private CA cấp. finance-api xác minh chain và nhận ra workload. Tuy nhiên, worker chỉ được quyền đọc báo cáo của tenant A; nó không được quyền xóa dữ liệu tenant B.
+report-worker has a client certificate issued by a private CA. finance-api validates the chain and recognizes the workload. However, the worker is only permitted to read reports for tenant A; it is not permitted to delete tenant B's data.
 
-**Bài học:** certificate chain xác minh danh tính kết nối; authorization vẫn kiểm tra hành động và tài nguyên.
+**Lesson:** the certificate chain verifies connection identity; authorization still checks actions and resources.
 
-### Tình huống D — Private key bị lộ
+### Scenario D — Compromised private key
 
-Private key của intermediate CA bị sao chép. Attacker có thể tìm cách phát hành certificate giả trong phạm vi CA được phép. Chỉ gia hạn leaf certificate của một server không giải quyết được sự cố.
+An intermediate CA's private key is copied. An attacker can attempt to issue fraudulent certificates within the CA's permitted scope. Simply renewing one server's leaf certificate will not resolve the incident.
 
-**Bài học:** phải ứng phó ở cấp CA: dừng phát hành, thu hồi/loại bỏ intermediate khỏi trust path, thay khóa, cập nhật trust store và điều tra certificate đã phát hành.
+**Lesson:** respond at the CA level: halt issuance, revoke/remove the intermediate from the trust path, rotate keys, update trust stores, and investigate issued certificates.
 
-## 13. Kiểm thử và rà soát certificate chain
+## 13. Testing and reviewing certificate chains
 
-Một bộ kiểm thử nên bao gồm:
+A test suite should cover:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Leaf + intermediate + trust anchor hợp lệ | Chấp nhận nếu hostname/usage/policy cũng đạt |
-| Thiếu intermediate | Từ chối nếu không thể xây dựng path hợp lệ |
-| Root tự ký không có trong trust store | Từ chối |
-| Root trong trust store nhưng leaf sai hostname | Từ chối |
-| Certificate hết hạn hoặc chưa tới notBefore | Từ chối |
-| Intermediate không có CA constraint phù hợp | Từ chối |
-| EKU không phù hợp mục đích | Từ chối |
-| Chữ ký sai hoặc thuật toán bị cấm | Từ chối |
-| Certificate đã bị thu hồi | Xử lý theo chính sách thu hồi, thường từ chối |
-| Client certificate không có proof-of-possession hợp lệ | Từ chối handshake |
-| Chain đi tới CA khác ngoài trust store | Từ chối |
-| Hai chain path khác nhau do cross-signing | Chấp nhận path đáp ứng trust anchor và policy đã cấu hình |
+| Valid leaf + intermediate + trust anchor | Accepted if hostname/usage/policy also pass |
+| Missing intermediate | Rejected if a valid path cannot be built |
+| Self-signed root not in trust store | Rejected |
+| Root in trust store, but leaf has wrong hostname | Rejected |
+| Expired or not-yet-valid certificate | Rejected |
+| Intermediate missing appropriate CA constraints | Rejected |
+| EKU unsuitable for intended purpose | Rejected |
+| Invalid signature or prohibited algorithm | Rejected |
+| Revoked certificate | Handled per revocation policy, typically rejected |
+| Client certificate without valid proof-of-possession | Handshake rejected |
+| Chain leads to another CA outside the trust store | Rejected |
+| Two different chain paths due to cross-signing | Accepts a path satisfying configured trust anchor and policy |
 
-Khi vận hành, giám sát certificate sắp hết hạn, lỗi handshake theo issuer/serial, OCSP/CRL responder, thay đổi trust store, certificate phát hành ngoài dự kiến và lỗi mTLS theo workload. Log có thể ghi issuer, serial, fingerprint, SAN đã chuẩn hóa, kết quả và lý do; không ghi private key hoặc dữ liệu bí mật trong handshake.
+In operations, monitor expiring certificates, handshake errors by issuer/serial, OCSP/CRL responders, trust store changes, unexpected certificate issuance, and mTLS errors by workload. Logs can record issuer, serial, fingerprint, normalized SAN, outcome, and reason; never log private keys or handshake secrets.
 
-## 14. Checklist thiết kế và vận hành
+## 14. Design and operations checklist
 
-- [ ] Trust anchor được phân phối qua kênh quản trị đáng tin cậy và có owner.
-- [ ] Server gửi leaf cùng intermediate chain cần thiết.
-- [ ] Verifier phân biệt path building và path validation.
-- [ ] Kiểm tra chữ ký, thời hạn, CA constraints, Key Usage và EKU.
-- [ ] Kiểm tra SAN/hostname hoặc identity mapping theo đúng mục đích.
-- [ ] Áp dụng thuật toán và độ mạnh khóa được chấp nhận.
-- [ ] Có chính sách CRL/OCSP, cache và hành vi khi responder không khả dụng.
-- [ ] TLS handshake xác minh proof-of-possession của private key.
-- [ ] mTLS giữ riêng workload identity và user identity; authorization thực hiện tại service.
-- [ ] Proxy termination có ranh giới tin cậy và cách chuyển tiếp identity được bảo vệ.
-- [ ] CA private key được bảo vệ; quyền phát hành, backup và audit được kiểm soát.
-- [ ] Có tự động hóa renewal/rotation và cảnh báo hết hạn.
-- [ ] Có quy trình ứng phó khi leaf, intermediate hoặc root key bị lộ.
-- [ ] Kiểm thử hostname mismatch, thiếu intermediate, revoked cert và trust store sai.
-- [ ] Không tắt certificate validation để xử lý lỗi kết nối.
+- [ ] Trust anchors are distributed via trusted administrative channels and have an owner.
+- [ ] Servers send the leaf along with the required intermediate chain.
+- [ ] Verifiers distinguish path building from path validation.
+- [ ] Check signatures, validity periods, CA constraints, Key Usage, and EKU.
+- [ ] Verify SAN/hostname or identity mapping according to purpose.
+- [ ] Enforce accepted algorithms and key strengths.
+- [ ] Maintain policies for CRL/OCSP, caching, and responder unavailability behavior.
+- [ ] TLS handshake verifies proof-of-possession of the private key.
+- [ ] mTLS keeps workload identity and user identity separate; authorization is enforced at the service.
+- [ ] Proxy termination has protected trust boundaries and identity forwarding mechanisms.
+- [ ] CA private keys are protected; issuance permissions, backups, and audits are controlled.
+- [ ] Automated renewal/rotation and expiration alerting are in place.
+- [ ] Incident response procedures exist for compromised leaf, intermediate, or root keys.
+- [ ] Test hostname mismatches, missing intermediates, revoked certs, and misconfigured trust stores.
+- [ ] Never disable certificate validation to resolve connection errors.
 
-## 15. Tổng kết
+## 15. Summary
 
-Certificate chain là đường dẫn tin cậy từ leaf certificate tới trust anchor mà verifier đã cấu hình. Để chấp nhận chứng chỉ, hệ thống phải **xây dựng và xác minh đường dẫn**, kiểm tra trust anchor, chữ ký, thời hạn, CA constraints, usage, thuật toán và thu hồi. Với TLS server, còn phải xác minh hostname; trong handshake, bên kết nối phải chứng minh quyền kiểm soát private key tương ứng.
+A certificate chain is the path of trust from a leaf certificate to a trust anchor configured by the verifier. To accept a certificate, the system must **build and validate the path**, checking the trust anchor, signatures, validity periods, CA constraints, usage, algorithms, and revocation. For TLS servers, hostname must also be verified; during the handshake, the connecting party must prove control of the corresponding private key.
 
-Trong mTLS, certificate chain giúp xác thực workload hoặc client certificate, nhưng không tự cấp quyền nghiệp vụ và không tự chứng minh người dùng cuối. Quản trị trust store, CA private key, vòng đời certificate, revocation và các ranh giới proxy là một phần của cùng mô hình tin cậy. Khi hiểu rõ các bước này, hệ thống có thể dùng chứng chỉ để xác thực dịch vụ và thiết bị một cách có kiểm soát thay vì chỉ dựa vào vị trí mạng hoặc một chữ ký CA đơn lẻ.
+In mTLS, certificate chains help authenticate workloads or client certificates, but do not grant business permissions on their own and do not prove end-user identity. Managing trust stores, CA private keys, certificate lifecycles, revocation, and proxy boundaries are all parts of the same trust model. With a clear grasp of these steps, systems can use certificates to authenticate services and devices in a controlled manner rather than relying solely on network location or a single CA signature.

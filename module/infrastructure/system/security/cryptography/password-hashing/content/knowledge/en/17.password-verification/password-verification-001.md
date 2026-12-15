@@ -1,228 +1,228 @@
-# Password verification: xác minh mật khẩu đúng và an toàn
+# Password verification: verifying passwords correctly and securely
 
-**Password verification (xác minh mật khẩu)** là quá trình kiểm tra xem mật khẩu vừa được người dùng cung cấp có tương ứng với **password hash đã lưu của tài khoản** hay không. Một hệ thống đúng **không giải mã hash để lấy lại mật khẩu gốc** và cũng không cần lưu plaintext password. Thay vào đó, nó dùng thuật toán password hashing chuyên dụng để kiểm tra mật khẩu ứng viên với **salt, work factor và phiên bản thuật toán của bản ghi đã lưu**, rồi trả về kết quả đúng/sai.
+**Password verification** is the process of checking whether a password just provided by a user corresponds to the **account's stored password hash**. A proper system **does not decrypt the hash to recover the original password** and does not need to store plaintext passwords either. Instead, it uses a dedicated password hashing algorithm to check the candidate password against the **salt, work factor, and algorithm version of the stored record**, then returns a true/false result.
 
-Ở góc độ bảo mật, xác minh mật khẩu chỉ là **một bước** của xác thực tài khoản: kết quả hash khớp chưa có nghĩa có thể cấp ngay phiên đăng nhập. Hệ thống còn phải xem xét giới hạn thử đoán, trạng thái tài khoản, MFA, phát hiện rủi ro, chính sách phiên và những thay đổi thông tin xác thực xảy ra đồng thời.
+From a security perspective, password verification is only **one step** of account authentication: a matching hash does not mean a login session can be issued immediately. The system must also consider guessing attempt limits, account status, MFA, risk detection, session policies, and concurrent credential changes.
 
-Bài học thuộc chương **Xác minh mật khẩu** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Mục tiêu là thiết kế luồng xác minh chống dò đoán ngoại tuyến và trực tuyến, phân biệt password hashing với mã hóa thông thường, hiểu cách salt/work factor tham gia vào phép verify, dùng đúng Argon2id, bcrypt, scrypt, PBKDF2 và nâng cấp hash mà không làm gián đoạn tài khoản.
+This lesson belongs to the **Password Verification** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The goal is to design a verification flow resilient against offline and online guessing, distinguish password hashing from general encryption, understand how salt/work factor participate in verification, properly use Argon2id, bcrypt, scrypt, and PBKDF2, and upgrade hashes without disrupting accounts.
 
-## 1. Mô hình xác minh cơ bản
+## 1. Basic verification model
 
-Giả sử người dùng đăng ký bằng mật khẩu `P`. Ứng dụng sinh salt ngẫu nhiên `S`, chọn chính sách KDF `C`, rồi lưu:
+Suppose a user registers with password `P`. The application generates a random salt `S`, chooses a KDF policy `C`, and stores:
 
 ~~~text
 storedHash = PasswordKDF.hash(password=P, salt=S, params=C)
 ~~~
 
-Trong các thư viện hiện đại, giá trị được lưu thường **tự mô tả**, gồm tên thuật toán, phiên bản, tham số chi phí, salt và kết quả dẫn xuất. Ví dụ hình thức của Argon2id:
+In modern libraries, the stored value is usually **self-describing**, containing the algorithm name, version, cost parameters, salt, and derived output. Example format of Argon2id:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=1$<salt_base64>$<digest_base64>
 ~~~
 
-Đây là mẫu cấu trúc, **không phải một hash có thể sử dụng**. Khi đăng nhập, người dùng cung cấp `P_candidate`, ứng dụng gọi:
+This is a structural template, **not a usable hash**. When signing in, the user provides `P_candidate`, and the application calls:
 
 ~~~text
 valid = PasswordKDF.verify(storedHash, P_candidate)
 ~~~
 
-Thư viện nhận biết hoặc được chỉ định thuật toán phù hợp, lấy salt và chi phí **đã lưu**, thực hiện phép dẫn xuất cần thiết rồi so khớp kết quả bằng cơ chế an toàn. Không có bước `decrypt(storedHash)` và **không tạo salt mới trong phép xác minh thông thường**.
+The library detects or is given the appropriate algorithm, extracts the **stored** salt and cost, performs the required derivation, and matches the result using a secure mechanism. There is no `decrypt(storedHash)` step and **no new salt is generated during normal verification**.
 
-### Đăng ký và xác minh khác nhau
+### Differences between registration and verification
 
-| Công đoạn | Đầu vào | Salt và tham số dùng | Đầu ra |
+| Stage | Inputs | Salt and parameters used | Output |
 |---|---|---|---|
-| Tạo mật khẩu lần đầu | Mật khẩu mới | **Salt mới**, chính sách KDF hiện hành | Hash và metadata để lưu |
-| Xác minh đăng nhập | Mật khẩu ứng viên và hash đã lưu | **Salt/chi phí/phiên bản trong bản ghi** | Đúng hoặc sai |
-| Đổi/đặt lại mật khẩu | Mật khẩu mới sau khi xác nhận quyền phù hợp | **Salt mới**, chính sách hiện hành | Hash mới thay thế bản ghi cũ |
-| Nâng cấp hash sau xác minh hợp lệ | Mật khẩu vừa nhập đúng | **Salt mới**, tham số/thuật toán mục tiêu | Hash mạnh hơn với cập nhật có điều kiện |
+| Initial password creation | New password | **New salt**, current KDF policy | Hash and metadata to store |
+| Login verification | Candidate password and stored hash | **Salt/cost/version from the record** | True or false |
+| Password change/reset | New password after confirming appropriate authorization | **New salt**, current policy | New hash replacing the old record |
+| Hash upgrade after valid verification | Password just entered correctly | **New salt**, target parameters/algorithm | Stronger hash with conditional update |
 
-**Một mật khẩu đúng có thể tạo nhiều hash khác nhau** khi dùng các salt khác nhau. Vì vậy không thể gọi `hash(candidate)` với salt mới rồi so chuỗi vừa tạo với chuỗi đã lưu; kết quả thường không trùng dù người dùng nhập đúng.
+**One correct password can produce many different hashes** when different salts are used. Therefore, you cannot call `hash(candidate)` with a new salt and compare the newly generated string against the stored string; the results will usually not match even if the user entered the right password.
 
-## 2. Các thành phần có mặt trong phép verify
+## 2. Components involved in verification
 
-Một bản ghi credential cần cung cấp đủ dữ liệu để xác minh, nhưng không lưu thông tin khiến có thể phục hồi plaintext:
+A credential record needs to provide enough data to verify, without storing information that allows recovering the plaintext:
 
-| Thành phần | Ví dụ | Vai trò khi verify | Có cần bí mật? |
+| Component | Example | Role during verification | Needs to be secret? |
 |---|---|---|---|
-| Định danh thuật toán | Argon2id, bcrypt, scrypt, PBKDF2-HMAC | Chọn bộ xác minh tương thích | Không |
-| Phiên bản/định dạng | Argon2 v=19, bcrypt `$2b$` | Xác định cách diễn giải bản ghi | Không |
-| Salt | Byte ngẫu nhiên của từng hash | Phải dùng đúng giá trị cũ để xác minh | Không |
-| Work factor | Argon2id m/t/p, bcrypt cost, PBKDF2 iterations | Tái hiện chính phép tính ban đầu | Không |
-| Giá trị dẫn xuất | Digest/tag trong chuỗi hash | So với kết quả từ mật khẩu ứng viên | Không phải plaintext; vẫn là dữ liệu nhạy cảm |
-| Encoding/version chính sách | Quy tắc chuyển mật khẩu sang byte | Bảo đảm đăng ký và đăng nhập xử lý cùng byte | Không, nhưng phải xác định rõ |
-| Pepper, nếu được áp dụng | Khóa bí mật do dịch vụ quản lý | Cần cho cách kết hợp pepper đã được thiết kế | **Có** |
+| Algorithm identifier | Argon2id, bcrypt, scrypt, PBKDF2-HMAC | Select compatible verifier | No |
+| Version/format | Argon2 v=19, bcrypt `$2b$` | Determine how to interpret the record | No |
+| Salt | Per-hash random bytes | Exact old value must be used to verify | No |
+| Work factor | Argon2id m/t/p, bcrypt cost, PBKDF2 iterations | Reproduce the exact original computation | No |
+| Derived value | Digest/tag in the hash string | Compare against output from candidate password | Not plaintext; still sensitive data |
+| Policy encoding/version | Rules for converting password to bytes | Ensure registration and login process identical bytes | No, but must be clearly defined |
+| Pepper, if applied | Secret key managed by the service | Required for the designed pepper combination method | **Yes** |
 
-Salt riêng chống việc tái sử dụng trực tiếp phép tính giữa các tài khoản; **work factor** tăng chi phí mỗi phỏng đoán ngoại tuyến; **pepper** tùy chọn tạo lớp phụ thuộc vào bí mật phía máy chủ. Các thành phần này không làm tăng entropy vốn có của mật khẩu mà người dùng đã chọn.
+A unique salt prevents direct reuse of computations across accounts; the **work factor** increases the cost of each offline guess; an optional **pepper** adds a dependency on a server-side secret. These components do not increase the inherent entropy of the password chosen by the user.
 
-Một số chuỗi hash đã chứa thuật toán/salt/chi phí; những cấu trúc tự định nghĩa (đặc biệt PBKDF2) cần schema và mã hóa metadata đủ rõ. Đừng chỉ lưu 32 byte digest rồi kỳ vọng ứng dụng tự suy ra thuật toán, salt hay số vòng lặp sau nhiều năm.
+Some hash strings already embed the algorithm/salt/cost; custom structures (especially PBKDF2) require a sufficiently explicit schema and metadata encoding. Do not simply store a 32-byte digest and expect the application to infer the algorithm, salt, or iteration count years later.
 
-## 3. Luồng xác minh từ HTTP đến phiên đăng nhập
+## 3. Verification flow from HTTP to login session
 
-Một luồng hợp lý nên phân biệt rõ **kiểm tra mật khẩu** và **hoàn tất đăng nhập**:
+A sound flow should clearly separate **password checking** from **completing authentication**:
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant API as API xác thực
-    participant DB as Kho thông tin xác thực
-    participant KDF as Thư viện password hash
-    participant MFA as Kiểm tra bổ sung
+    actor U as User
+    participant API as Auth API
+    participant DB as Credential Store
+    participant KDF as Password Hash Library
+    participant MFA as Additional Checks
 
-    U->>API: POST thông tin đăng nhập qua TLS
-    API->>API: Giới hạn tần suất và kiểm tra đầu vào
-    API->>DB: Tra bản ghi theo định danh đã chuẩn hóa
-    DB-->>API: Hash đã lưu và metadata hoặc không tìm thấy
-    API->>API: Kiểm tra định dạng, thuật toán và giới hạn chi phí
-    API->>KDF: verify(mật khẩu ứng viên, hash tương ứng)
-    KDF-->>API: Đúng hoặc sai
-    alt Sai hoặc tài khoản không hợp lệ
-        API-->>U: Lỗi xác thực chung
-    else Đúng
-        API->>MFA: Kiểm tra MFA, trạng thái và rủi ro
-        MFA-->>API: Kết quả xác thực bổ sung
-        alt Hoàn tất xác thực
-            API->>API: Có thể nâng cấp hash một cách có kiểm soát
-            API->>API: Cấp phiên với quyền phù hợp
-            API-->>U: Đăng nhập thành công
-        else Chưa hoàn tất
-            API-->>U: Tiếp tục bước xác thực cần thiết
+    U->>API: POST credentials over TLS
+    API->>API: Rate limit and validate input
+    API->>DB: Look up record by normalized identifier
+    DB-->>API: Stored hash and metadata or not found
+    API->>API: Validate format, algorithm, and cost bounds
+    API->>KDF: verify(candidate password, corresponding hash)
+    KDF-->>API: True or false
+    alt Invalid or invalid account
+        API-->>U: Generic authentication error
+    else Valid
+        API->>MFA: Check MFA, status, and risk
+        MFA-->>API: Additional verification result
+        alt Authentication complete
+            API->>API: Optionally upgrade hash in a controlled manner
+            API->>API: Issue session with appropriate privileges
+            API-->>U: Login successful
+        else Incomplete
+            API-->>U: Continue required authentication step
         end
     end
 ~~~
 
-Các bước chủ chốt:
+Key steps:
 
-1. **Nhận mật khẩu qua kết nối bảo mật:** dùng HTTPS/TLS, tránh đưa mật khẩu vào URL/query string, log request hoặc công cụ phân tích.
-2. **Kiểm tra giới hạn đầu vào:** số byte request, kiểu dữ liệu, độ dài mật khẩu, định dạng định danh; không để xử lý đầu vào bất thường tiêu tốn vô hạn tài nguyên.
-3. **Áp dụng chống lạm dụng:** rate limit và điều phối số tác vụ KDF trước khi cho phép quá nhiều request kích hoạt phép hash đắt đỏ.
-4. **Tìm credential:** dùng định danh đã chuẩn hóa theo quy tắc của ứng dụng. Không đoán thuật toán chỉ từ độ dài digest nếu schema không quy định.
-5. **Kiểm tra metadata hash:** chỉ cho phép thuật toán/phiên bản hợp lệ; giới hạn cost, kích thước salt/digest để tránh bản ghi hỏng gây quá tải.
-6. **Gọi API verify chuyên dụng:** dùng chính salt, phiên bản, chi phí của bản ghi đã lưu; trả đúng/sai mà không tiết lộ cấu trúc bên trong.
-7. **Hoàn tất điều kiện xác thực:** MFA, trạng thái account, tín hiệu rủi ro, sự kiện bảo mật và cấp phiên an toàn.
-8. **Nâng cấp hash nếu cần:** sau khi xác minh hợp lệ và theo chính sách, tạo hash mới từ mật khẩu vừa nhập, với salt mới và cập nhật có điều kiện.
+1. **Receive password over a secure connection:** use HTTPS/TLS; avoid placing passwords in URLs/query strings, request logs, or analytics tools.
+2. **Validate input limits:** request byte count, data types, password length, identifier format; do not let malformed input processing consume unbounded resources.
+3. **Apply anti-abuse controls:** rate limiting and concurrency throttling for KDF tasks before allowing too many requests to trigger expensive hashing.
+4. **Look up credential:** use an identifier normalized per application rules. Do not guess the algorithm solely from digest length if the schema does not specify it.
+5. **Validate hash metadata:** allow only approved algorithms/versions; bound cost and salt/digest sizes to prevent corrupted records from causing overload.
+6. **Call a dedicated verify API:** use the exact salt, version, and cost of the stored record; return true/false without exposing internal structure.
+7. **Complete authentication conditions:** MFA, account status, risk signals, security events, and secure session issuance.
+8. **Upgrade hash if needed:** after valid verification and according to policy, create a new hash from the just-entered password with a fresh salt and a conditional update.
 
-Không có bước nào cần gửi password hash về client hoặc lưu lại plaintext password. Nếu cần chức năng quên mật khẩu, thực hiện **đặt lại mật khẩu mới qua kênh khôi phục đã xác minh**, không gửi mật khẩu cũ.
+No step needs to send the password hash back to the client or store the plaintext password. If a "forgot password" feature is needed, perform a **new password reset via a verified recovery channel**, never send the old password.
 
-## 4. Hash một chiều không phải mã hóa có thể giải mã
+## 4. A one-way hash is not decryptable encryption
 
-Đây là một hiểu nhầm gây lỗi thiết kế:
+This is a misconception that causes design flaws:
 
-| Cơ chế | Có thể đảo để lấy plaintext bằng khóa giải mã? | Có phù hợp làm cơ chế lưu mật khẩu? |
+| Mechanism | Can it be reversed to plaintext with a decryption key? | Suitable for storing passwords? |
 |---|---|---|
-| Mã hóa đối xứng, ví dụ AES-GCM | Có, nếu có khóa và dữ liệu phù hợp | Không nên dùng làm cơ chế chính; lộ khóa khiến mật khẩu có thể bị khôi phục |
-| SHA-256 trực tiếp trên mật khẩu | Không có thao tác giải mã tương ứng | Không: tính quá nhanh, nguy cơ dò đoán offline |
-| Argon2id/bcrypt/scrypt/PBKDF2-HMAC có salt và chi phí phù hợp | Không có thao tác giải mã | **Có**, nếu chọn thuật toán/tham số và dùng thư viện đúng |
+| Symmetric encryption, e.g., AES-GCM | Yes, with the appropriate key and data | Should not be used as primary mechanism; key compromise allows password recovery |
+| Direct SHA-256 on password | No corresponding decryption operation | No: too fast to compute, vulnerable to offline guessing |
+| Argon2id/bcrypt/scrypt/PBKDF2-HMAC with proper salt and cost | No decryption operation | **Yes**, when algorithm/parameters are chosen and libraries are used properly |
 
-Đối thủ không cần đảo ngược hàm để đoán được mật khẩu: họ có thể thử `123456`, một từ phổ biến hoặc biến thể theo thông tin cá nhân, rồi chạy cùng cơ chế verify. **Tính một chiều** không phải lời cam kết rằng mọi mật khẩu đều khó đoán. Với mật khẩu có entropy thấp, mỗi phép thử phải được làm tốn kém bằng password KDF và hệ thống còn cần hạn chế thử trực tuyến.
+An adversary does not need to invert the function to guess a password: they can try `123456`, a common word, or variations based on personal information, and run the same verification mechanism. **One-wayness** is not a guarantee that every password is hard to guess. For low-entropy passwords, each guess must be made expensive by a password KDF, and the system must also limit online attempts.
 
-## 5. Chọn bộ xác minh: Argon2id, bcrypt, scrypt, PBKDF2
+## 5. Choosing a verifier: Argon2id, bcrypt, scrypt, PBKDF2
 
-| Thuật toán | Thông tin cần có để verify | Điểm vận hành quan trọng |
+| Algorithm | Information needed to verify | Key operational notes |
 |---|---|---|
-| **Argon2id** | Phiên bản, salt, m (KiB), t, p, digest | Đánh giá RAM, CPU, song song và giới hạn tham số trước khi tính |
-| **bcrypt** | Prefix/version, cost, 128-bit salt tích hợp và kết quả | Chi phí CPU tăng theo cost; kiểm tra giới hạn **72 byte** của nhiều triển khai |
-| **scrypt** | Salt, tham số N/r/p, độ dài đầu ra và phiên bản schema | Theo dõi RAM/CPU; không cho bản ghi ép thông số bất thường |
-| **PBKDF2-HMAC** | PRF/HMAC, salt, iterations, dkLen, schema/encoding | Chủ yếu dùng CPU, không có memory hardness lớn; so sánh digest đúng cách |
+| **Argon2id** | Version, salt, m (KiB), t, p, digest | Evaluate RAM, CPU, parallelism, and bound parameters before computing |
+| **bcrypt** | Prefix/version, cost, embedded 128-bit salt, and output | CPU cost scales with cost; check the **72-byte** limit of many implementations |
+| **scrypt** | Salt, N/r/p parameters, output length, and schema version | Monitor RAM/CPU; do not allow records to force abnormal parameters |
+| **PBKDF2-HMAC** | PRF/HMAC, salt, iterations, dkLen, schema/encoding | Primarily CPU-bound without strong memory hardness; compare digests properly |
 
-Đối với ứng dụng mới, Argon2id thường được ưu tiên khi thư viện và yêu cầu môi trường hỗ trợ. bcrypt, scrypt, PBKDF2-HMAC vẫn có thể được dùng trong những hoàn cảnh phù hợp. Không thay đổi hệ thống chỉ bằng cách đổi một chuỗi tên thuật toán: cách verify và định dạng dữ liệu phải thực sự tương thích.
+For new applications, Argon2id is typically preferred when supported by libraries and environment requirements. bcrypt, scrypt, and PBKDF2-HMAC can still be used in appropriate contexts. Do not change a system simply by changing an algorithm name string: the verification method and data format must genuinely be compatible.
 
-### Salt và tham số trong hash tự mô tả
+### Salt and parameters in self-describing hashes
 
-Định dạng bcrypt phổ biến như `$2b$12$...` chứa cost cùng salt được mã hóa. Chuỗi Argon2id kiểu PHC thường chứa m/t/p và salt. Khi verify, thư viện nhận chuỗi **đã lưu** để tự tái hiện phép tính. Đừng tách salt rồi tự ghép lại khi API chuẩn đã xử lý việc này.
+Common bcrypt formats such as `$2b$12$...` contain the cost along with the encoded salt. PHC-style Argon2id strings typically contain m/t/p and the salt. During verification, the library takes the **stored** string to reproduce the computation itself. Do not split out the salt and reassemble it manually when a standard API already handles this.
 
-Nếu ứng dụng dùng PBKDF2 với schema tự định nghĩa, phải lưu tối thiểu PRF, iterations, salt, độ dài kết quả và digest. Không được chọn số vòng lặp hiện hành để verify một bản ghi tạo từ số vòng lặp cũ: kết quả sẽ không trùng.
+If an application uses PBKDF2 with a custom schema, it must store at least the PRF, iterations, salt, output length, and digest. Never pick the current iteration count to verify a record created with an old iteration count: the results will not match.
 
-### Lưu ý về pepper
+### Notes on pepper
 
-Nếu credential được tạo bằng một cơ chế dùng pepper, verify phải thực hiện **đúng cùng cách kết hợp pepper đã phiên bản hóa**. Ví dụ, với một thiết kế đã được kiểm chứng dùng HMAC tiền xử lý:
+If a credential was created using a peppered mechanism, verification must perform the **exact same versioned pepper combination method**. For example, with a vetted design using HMAC preprocessing:
 
 ~~~text
 input = HMAC(pepperKeyByVersion, encodePassword(rawPassword))
 valid = Argon2id.verify(storedArgon2idHash, input)
 ~~~
 
-Đây là biểu thức logic, không phải công thức mặc định bắt buộc. Pepper phải lưu ở kho bí mật tách biệt, không cùng database; thiếu pepper hoặc lỗi kho bí mật phải **fail closed**, không được bỏ pepper để “thử xác minh kiểu khác” hoặc chuyển sang một khóa mặc định.
+This is a logical expression, not a mandatory default formula. The pepper must be stored in a separate secret store, not alongside the database; a missing pepper or secret-store error must **fail closed**, never dropping the pepper to "try another verification mode" or falling back to a default key.
 
-## 6. Dùng API verify thay vì tự xử lý chuỗi hash
+## 6. Use the verify API instead of handling hash strings manually
 
-Sai lầm phổ biến:
+A common mistake:
 
 ~~~text
-# SAI: tạo hash mới với salt mới rồi so sánh chuỗi.
+# WRONG: create a new hash with a new salt and compare strings.
 newHash = passwordHasher.hash(candidate, currentCost)
 isValid = (newHash == storedHash)
 
-# ĐÚNG: thư viện lấy salt và cost từ storedHash.
+# RIGHT: the library extracts salt and cost from storedHash.
 isValid = passwordHasher.verify(storedHash, candidate)
 ~~~
 
-Ví dụ thứ hai mô tả **hợp đồng hành vi**. Thứ tự tham số của hàm `verify` tùy thư viện: có thư viện nhận `verify(hash, password)`, có thư viện nhận `compare(password, hash)`. Không được dựa vào tên hàm chung để bỏ qua tài liệu phiên bản thư viện thực tế.
+The second example describes the **behavioral contract**. Parameter order for `verify` depends on the library: some libraries take `verify(hash, password)`, while others take `compare(password, hash)`. Do not rely on generic function names to skip reading the documentation for the actual library version.
 
-Thư viện đáng tin cậy xử lý định dạng, cost, salt và so khớp nhạy cảm. Tự parse hash bằng substring, tự tính digest và so bằng `==` có thể sinh lỗi tương thích hoặc rò rỉ thời gian. Với PBKDF2 dùng API dẫn xuất mức thấp, sau khi đã kiểm tra độ dài digest hợp lệ, cần dùng **phép so sánh byte an toàn về thời gian** do thư viện mật mã cung cấp; không dùng so sánh chuỗi thông thường.
+Trusted libraries handle formatting, cost, salt, and sensitive comparison. Manually parsing hashes via substrings, computing digests yourself, and comparing with `==` can introduce compatibility bugs or timing leaks. With PBKDF2 using low-level derivation APIs, after validating the digest length, you must use a **constant-time byte comparison** provided by a cryptography library; do not use ordinary string comparison.
 
-### Unicode và cách chuyển mật khẩu thành byte
+### Unicode and converting passwords to bytes
 
-Password KDF xử lý **byte**. Hai chuỗi nhìn tương tự chưa chắc có cùng biểu diễn Unicode. Nếu registration dùng UTF-8 nguyên gốc mà login lại trim, đổi chữ hoa/thường hoặc normalize theo cách khác, cùng thao tác gõ có thể cho byte khác nhau, dẫn tới không xác minh được.
+Password KDFs process **bytes**. Two visually similar strings may not share the same Unicode representation. If registration uses raw UTF-8 while login trims, changes case, or normalizes differently, the exact same typing action can produce different bytes, causing verification to fail.
 
-Quy tắc:
+Rules:
 
-- Chọn và ghi rõ encoding nhất quán cho từng thế hệ hash; thường dùng UTF-8, không tự động sửa mật khẩu người dùng.
-- Không âm thầm loại khoảng trắng đầu/cuối hoặc thay đổi ký tự được nhập.
-- Nếu áp dụng chuẩn hóa Unicode, phải có chính sách nhất quán và kế hoạch tương thích với hash cũ; không đổi quy tắc ở một endpoint đơn lẻ.
-- Với bcrypt truyền thống, một số triển khai chỉ xử lý **72 byte đầu tiên**. 72 byte **không đồng nghĩa 72 ký tự**; không âm thầm chấp nhận việc cắt ngầm.
-- Đặt giới hạn kích thước đầu vào hợp lý để chống lạm dụng CPU/RAM, nhưng tránh giới hạn độ dài vô lý khiến người dùng khó chọn cụm mật khẩu dài.
+- Choose and document a consistent encoding per hash generation; usually UTF-8, without automatically modifying the user's password.
+- Do not silently strip leading/trailing whitespace or alter entered characters.
+- If Unicode normalization is applied, enforce a consistent policy and have a compatibility plan for legacy hashes; do not change rules on a single endpoint.
+- With traditional bcrypt, some implementations only process the **first 72 bytes**. 72 bytes **does not mean 72 characters**; do not silently accept silent truncation.
+- Set reasonable input size limits to prevent CPU/RAM abuse, while avoiding overly restrictive length limits that discourage users from choosing long passphrases.
 
-Một chính sách encoding đổi sau nhiều năm là vấn đề tương thích bảo mật, không chỉ là chi tiết giao diện.
+An encoding policy changed years later is a security compatibility issue, not just a UI detail.
 
-## 7. Timing attack và việc lộ tài khoản có tồn tại hay không
+## 7. Timing attacks and account existence leakage
 
-Đường đăng nhập có thể vô tình cung cấp manh mối dù mật khẩu chưa đúng. Ví dụ:
+A login path can inadvertently provide clues even when the password is wrong. For example:
 
 ~~~text
-Tài khoản không tồn tại:
-  DB trả null -> từ chối ngay (rất nhanh)
+Non-existent account:
+  DB returns null -> reject immediately (very fast)
 
-Tài khoản tồn tại, mật khẩu sai:
-  DB trả bcrypt/Argon2id hash -> chạy KDF -> từ chối (chậm hơn)
+Existing account, wrong password:
+  DB returns bcrypt/Argon2id hash -> run KDF -> reject (slower)
 ~~~
 
-Nếu sự khác biệt đủ ổn định để đo qua nhiều lần, đối thủ có thể suy ra **email/username nào có tài khoản** (*account enumeration*). Rủi ro này tăng trong quá trình di trú khi bản ghi legacy SHA-256 xác minh rất nhanh, bản ghi Argon2id xác minh chậm.
+If the difference is stable enough to measure over multiple attempts, an attacker can infer **which email/username has an account** (*account enumeration*). This risk increases during migration when legacy SHA-256 records verify very quickly while Argon2id records verify slowly.
 
-Các kiểm soát nên phối hợp:
+Controls to combine:
 
-1. **Thông báo lỗi chung:** không trả “tài khoản không tồn tại” cho nhánh unknown và “mật khẩu sai” cho nhánh known trong cùng ngữ cảnh yêu cầu đăng nhập.
-2. **Kiểm soát mã HTTP và metadata phản hồi:** không vô tình để lộ trạng thái qua mã lỗi, redirect, header hoặc thông tin debug.
-3. **Đường xác minh giả có kiểm soát:** khi không có account, có thể chạy verify với một **hash giả hợp lệ** dùng chi phí gần chính sách hiện hành, để giảm khác biệt thời gian.
-4. **Rate limit và giám sát:** hạn chế số lần đo lặp lại, tránh tạo cơ hội đo timing hàng loạt.
-5. **Đo thực tế:** xem p50/p95/p99 cho các nhánh known/unknown, hash cũ/mới và trạng thái tài khoản; không giả định dummy hash xóa hết khác biệt.
+1. **Generic error messages:** do not return "account does not exist" for the unknown branch and "incorrect password" for the known branch in the same login context.
+2. **Control HTTP status codes and response metadata:** do not accidentally leak state through error codes, redirects, headers, or debug info.
+3. **Controlled dummy verification path:** when no account exists, you may run verify against a **valid dummy hash** using a cost close to current policy to reduce timing differences.
+4. **Rate limiting and monitoring:** limit repeated measurements to prevent bulk timing probes.
+5. **Measure in practice:** inspect p50/p95/p99 across known/unknown branches, old/new hashes, and account states; do not assume a dummy hash eliminates all differences.
 
-**Dummy hash không phải biện pháp thần kỳ.** Nó vẫn tiêu tốn CPU/RAM, có thể bị lợi dụng để DoS nếu request không giới hạn. Khác biệt truy cập database, cache, KDF cũ/mới, lock account hoặc đường gửi MFA vẫn có thể làm lộ thông tin. Đừng thực hiện nhiều phép hash vô hạn chỉ nhằm cố ép mọi request có cùng thời gian.
+**A dummy hash is not a silver bullet.** It still consumes CPU/RAM and can be abused for DoS if requests are unbounded. Differences in database access, caches, old/new KDFs, account locks, or MFA delivery paths can still leak information. Do not run unbounded hashing just to force every request to take the exact same time.
 
-### So sánh an toàn về thời gian không giải quyết mọi timing leak
+### Timing-safe comparison does not solve every timing leak
 
-Ngay cả khi so sánh digest cuối cùng theo thời gian tương đối độc lập với dữ liệu bí mật, **tổng latency request** còn phụ thuộc truy vấn dữ liệu, khóa tài khoản, cost cũ, pepper/KMS, retry và bước MFA. Vì thế “dùng constant-time compare” là điều cần thiết ở trường hợp so sánh thủ công, nhưng **không đủ** để chứng minh luồng xác thực không tiết lộ trạng thái tài khoản.
+Even if the final digest comparison runs in time relatively independent of secret data, **total request latency** still depends on database queries, account locks, legacy costs, pepper/KMS calls, retries, and MFA steps. Thus, "using constant-time compare" is necessary when comparing manually, but **insufficient** to prove that an authentication flow does not leak account state.
 
-## 8. Chống dò đoán online và bảo vệ tài nguyên của máy chủ
+## 8. Preventing online guessing and protecting server resources
 
-Password KDF có chi phí cao để làm chậm dò đoán offline sau khi lộ hash. Nhưng ở luồng **online**, chính máy chủ trả chi phí KDF cho mỗi request sai. Nếu endpoint không kiểm soát lưu lượng, đối thủ có thể dùng việc thử mật khẩu để tiêu thụ CPU/RAM.
+Password KDFs are intentionally expensive to slow down offline guessing after hash exposure. However, in the **online** flow, the server itself pays the KDF cost for every failed request. Without traffic controls, an attacker can use password attempts to exhaust CPU/RAM.
 
-| Biện pháp | Mục tiêu | Lưu ý |
+| Measure | Objective | Notes |
 |---|---|---|
-| Rate limit theo tài khoản và tín hiệu nguồn | Hạn chế đoán nhiều mật khẩu qua API | Tránh chỉ dựa IP, vì NAT/VPN và nhiều nguồn tấn công |
-| Progressive delay/challenge theo rủi ro | Giảm tốc độ bot mà không khóa cứng tất cả tài khoản | Không tạo cơ chế khóa dễ bị dùng để làm gián đoạn nạn nhân |
-| Giới hạn số phép KDF đồng thời | Bảo vệ CPU/RAM của cụm xác thực | Đăng ký, đăng nhập, đổi/reset mật khẩu có thể dùng chung tài nguyên |
-| Hàng đợi hữu hạn và admission control | Tránh số request chờ tăng vô hạn | Không ghi plaintext password vào hàng đợi bền vững hoặc log |
-| MFA, ưu tiên phishing-resistant khi phù hợp | Giảm rủi ro chiếm quyền sau khi biết mật khẩu | Chỉ cấp phiên sau khi hoàn tất các yếu tố bắt buộc |
-| Giám sát/auth analytics an toàn | Phát hiện tấn công hoặc lỗi hiệu năng | Không ghi mật khẩu, pepper, token hoặc full hash vào telemetry |
+| Rate limiting by account and source signals | Limit password guessing via API | Avoid relying solely on IP, due to NAT/VPN and distributed attack sources |
+| Risk-based progressive delays/challenges | Slow down bots without hard-locking all accounts | Do not create a lockout mechanism easily abused to disrupt victims |
+| Limit concurrent KDF operations | Protect CPU/RAM of the auth cluster | Registration, login, and password change/reset may share resources |
+| Bounded queues and admission control | Prevent queued requests from growing without bound | Do not write plaintext passwords into durable queues or logs |
+| MFA, preferring phishing-resistant when suitable | Reduce takeover risk after password compromise | Only issue a session after all required factors complete |
+| Secure monitoring/auth analytics | Detect attacks or performance issues | Do not log passwords, peppers, tokens, or full hashes in telemetry |
 
-Đừng giảm cost Argon2id/bcrypt/PBKDF2 theo từng request chỉ vì CPU cao. Đối thủ có thể cố tình tạo tải để ép server tạo hash yếu trong luồng đăng ký hoặc rehash. Thay vào đó, giới hạn tải và thay đổi chính sách qua quy trình có kiểm chứng.
+Do not lower Argon2id/bcrypt/PBKDF2 cost per request just because CPU usage is high. Attackers can deliberately generate load to force the server into creating weak hashes during registration or rehashing. Instead, shed/limit load and update policies through a verified change process.
 
-**Tấn công ngoại tuyến vẫn cần password KDF mạnh, salt riêng và mật khẩu khó đoán.** Rate limit/MFA không trực tiếp giới hạn các phép thử trên bản sao bảng hash đã bị lấy cắp.
+**Offline attacks still require a strong password KDF, per-record salt, and hard-to-guess passwords.** Rate limits and MFA do not directly restrict guesses against a stolen copy of the hash table.
 
-## 9. Mã giả triển khai quy trình verify an toàn
+## 9. Pseudocode for a secure verification workflow
 
-Đây là mã giả độc lập ngôn ngữ, **không phải API để copy nguyên vào production**. Ví dụ giả định ứng dụng có một `passwordHasher` kiểm tra phiên bản/thuật toán và chính sách quản lý credential rõ ràng.
+This is language-agnostic pseudocode, **not an API to copy verbatim into production**. The example assumes the application has a `passwordHasher` that enforces algorithm/version checks and an explicit credential management policy.
 
 ~~~text
 function signIn(identifier, submittedPassword, requestContext):
@@ -232,7 +232,7 @@ function signIn(identifier, submittedPassword, requestContext):
 
     account = findAccount(normalizedIdentifier)
 
-    # Chọn hash hợp lệ cho nhánh xác minh, kể cả khi không có account.
+    # Select a valid hash for the verify path, even if the account does not exist.
     if account exists:
         credential = account.passwordCredential
         requireAllowedAlgorithmVersionAndCost(credential)
@@ -257,7 +257,7 @@ function signIn(identifier, submittedPassword, requestContext):
         registerFailedAttemptAndRiskSignal()
         return genericAuthenticationFailure()
 
-    # Hash đúng mới chỉ xác nhận bước mật khẩu.
+    # A valid hash only confirms the password step.
     if not account.isAllowedToSignIn():
         return safeAccountStatusResponse()
 
@@ -265,36 +265,36 @@ function signIn(identifier, submittedPassword, requestContext):
     if not result.completed:
         return continueOrRejectAuthenticationSafely()
 
-    # Có thể làm sau xác thực đầy đủ để tránh rehash do yêu cầu chưa qua MFA.
+    # Can be done after full auth to avoid rehashing on requests that fail MFA.
     if credentialNeedsUpgrade(credential, currentHashPolicy):
         withBoundedKdfPermit():
             replacement = passwordHasher.hash(
                 encodePasswordWithCurrentPolicy(submittedPassword),
                 currentHashPolicy
-            )  # Salt mới, cost và định dạng hiện hành.
+            )  # Fresh salt, current cost and format.
         replaceCredentialOnlyIfUnchanged(account.id, credential, replacement)
 
     recordSuccessfulAuthenticationWithoutSecrets()
     return issueLeastPrivilegeSessionAfterAllChecks(account)
 ~~~
 
-Giải thích một số lựa chọn:
+Explanation of key choices:
 
-- **Hash giả:** dùng đúng một bản ghi phù hợp với thuật toán và chi phí được phê duyệt nhằm giảm enumeration. Khi hệ thống có nhiều phiên bản KDF, cần đánh giá cả chênh lệch timing; không lấy mọi hash ngẫu nhiên của client để chạy.
-- **Catch lỗi có giới hạn:** hash bị hỏng, phiên bản lạ hay KMS lỗi phải không dẫn tới xác thực thành công. Một lỗi hạ tầng cần được phân loại là lỗi vận hành khi thích hợp, không nhất thiết âm thầm đổi thành “sai mật khẩu” trong toàn bộ log giám sát.
-- **Rehash sau khi qua MFA:** ví dụ minh họa lựa chọn thận trọng để tránh tốn thêm phép KDF chỉ với một mật khẩu đã biết nhưng chưa hoàn tất yếu tố thứ hai. Nếu sản phẩm rehash ngay sau bước password, phải có đánh giá rủi ro/lưu lượng và bảo đảm tính nhất quán.
-- **Không giữ plaintext lâu hơn cần thiết:** quá trình xác minh và rehash cần mật khẩu hiện có trong request. Không đưa plaintext vào job queue bền vững, log, analytics hay cơ sở dữ liệu để xử lý về sau.
-- **Tài khoản không tồn tại và locked account:** phản hồi khách hàng phải được thiết kế tránh enumeration, trong khi số liệu nội bộ vẫn đủ phân tích sự cố.
+- **Dummy hash:** use a single valid record matching an approved algorithm and cost to reduce enumeration. When the system has multiple KDF versions, also evaluate timing discrepancies; do not accept arbitrary hashes from the client to execute.
+- **Bounded error catching:** corrupted hashes, unknown versions, or KMS errors must never result in successful authentication. Infrastructure errors should be classified as operational errors where appropriate, rather than silently turned into "wrong password" across all monitoring logs.
+- **Rehash after MFA:** the example illustrates the conservative choice of avoiding extra KDF work for a known password that has not completed the second factor. If a product rehashes immediately after the password step, it must assess risk/traffic and ensure consistency.
+- **Do not keep plaintext longer than needed:** verification and rehashing need the password currently present in the request. Never put plaintext into durable job queues, logs, analytics, or databases for deferred processing.
+- **Non-existent accounts and locked accounts:** client responses must be designed to prevent enumeration, while internal metrics remain sufficient for incident analysis.
 
-### Lưu ý về account status
+### Note on account status
 
-Nếu một tài khoản bị vô hiệu hóa hoặc chưa xác nhận email, không được dùng riêng thông báo, thời gian xử lý hoặc mã HTTP cho phép đoán sự tồn tại tài khoản một cách dễ dàng. Tuy vậy, không nhất thiết phải cho mọi tài khoản khóa chạy KDF vô hạn: thiết kế phải cân bằng **độ kín trạng thái** và **khả năng chịu tải**.
+If an account is disabled or has an unconfirmed email, do not rely solely on error messages, processing time, or HTTP codes that make account existence easy to guess. However, you do not have to run unbounded KDFs for every locked account: the design must balance **status confidentiality** and **load resilience**.
 
-## 10. Chống ghi đè đồng thời khi nâng cấp hash
+## 10. Preventing concurrent overwrites during hash upgrades
 
-Một người dùng có thể đổi mật khẩu tại thiết bị A, trong khi request đăng nhập ở thiết bị B đang xác minh hash cũ và muốn nâng cấp tham số. Nếu B ghi hash mới mà không kiểm tra bản ghi hiện tại, B có thể **ghi đè mật khẩu vừa đổi** tại A.
+A user might change their password on device A while a login request on device B verifies the old hash and attempts to upgrade its parameters. If B writes the new hash without checking the current record, B can **overwrite the password just changed** on A.
 
-Giải pháp phổ biến là **optimistic concurrency control / compare-and-swap**:
+A common solution is **optimistic concurrency control / compare-and-swap**:
 
 ~~~text
 oldCredential = credential used for successful verification
@@ -307,132 +307,132 @@ WHERE account_id = accountId
   AND credential_version = oldCredential.version;
 
 if affectedRows == 0:
-    # Hash đã đổi: không ghi đè, đánh giá xem có cần chạy lại xử lý không.
+    # Hash changed: do not overwrite; evaluate whether processing must rerun.
     discard newCredential
 ~~~
 
-Đây là mã giả SQL: cần thiết kế transaction và trường `credential_version` sao cho mỗi thao tác đổi credential đều tăng version một cách nhất quán. Đừng dùng `password_hash_version` vừa làm version của thuật toán vừa làm bộ đếm cạnh tranh; **phiên bản thuật toán** và **phiên bản bản ghi** là hai loại metadata khác nhau.
+This is SQL pseudocode: design transactions and the `credential_version` field so that every credential change consistently increments the version. Do not overload `password_hash_version` as both the algorithm version and the concurrency counter; **algorithm version** and **record version** are two different kinds of metadata.
 
-Khi đổi mật khẩu hoặc reset, hệ thống có thể tăng `credential_version`, thu hồi phiên theo chính sách và ghi sự kiện audit. Nếu cập nhật rehash thất bại do bản ghi đã thay đổi, **không tiếp tục xác thực dựa trên mật khẩu cũ mà bỏ qua thay đổi quan trọng**: chính sách phiên cần xem xét tính mới của credential và trạng thái tài khoản trước khi cấp phiên.
+When changing or resetting a password, the system can increment `credential_version`, revoke sessions per policy, and record an audit event. If a rehash update fails because the record changed, **do not continue authenticating based on the old password while ignoring a critical change**: the session policy must verify credential freshness and account status before issuing a session.
 
-## 11. Migrate hash cũ và điều chỉnh work factor
+## 11. Migrating old hashes and adjusting work factors
 
-Trong cơ sở dữ liệu lâu năm có thể tồn tại nhiều loại bản ghi:
+A long-lived database may contain multiple record types:
 
 ~~~text
-account_A -> bcrypt cost=10, salt riêng
+account_A -> bcrypt cost=10, per-record salt
 account_B -> argon2id m=65536,t=3,p=1
 account_C -> pbkdf2-hmac-sha256, iterations=...
-account_D -> legacy SHA256(password) không salt
+account_D -> legacy unsalted SHA256(password)
 ~~~
 
-Việc xác minh nên dựa vào **định dạng/metadata đáng tin** của từng bản ghi, không suy đoán chỉ từ độ dài chuỗi:
+Verification should rely on **trusted format/metadata** of each record, not guesswork based only on string length:
 
-1. Với hash hiện hành: verify theo salt/chi phí đã lưu.
-2. Với hash cũ còn được phép hỗ trợ: verify bằng bộ tương thích đã giới hạn, rồi nếu thành công thì tạo hash mới bằng chính mật khẩu vừa nhập.
-3. Với bản ghi không rõ thuật toán hoặc có lỗi: không thử hàng loạt công thức tùy tiện; dùng quy trình xử lý an toàn hoặc yêu cầu đặt lại mật khẩu.
-4. Với tài khoản không đăng nhập nhiều năm: có thể giữ đường legacy có thời hạn hoặc chuyển sang reset theo mức rủi ro.
+1. For current hashes: verify using the stored salt/cost.
+2. For older hashes still permitted for support: verify using a constrained compatibility verifier, and if successful, create a new hash from the just-entered password.
+3. For records with unknown algorithms or errors: do not brute-force arbitrary formulas; use a safe handling procedure or require a password reset.
+4. For accounts that have not logged in for years: either maintain a time-bound legacy path or transition to reset based on risk level.
 
-### Vì sao không thể nâng cấp toàn bộ bằng script database?
+### Why can't all hashes be upgraded via a database script?
 
-Password hash là **một chiều**. Chạy `Argon2id(oldBcryptHash)` không tương đương `Argon2id(password)`; đó là một giao thức khác, có rủi ro tương thích và không khắc phục được bản sao hash yếu đã bị lộ trước đó. Muốn tạo hash chuẩn từ mật khẩu, hệ thống cần **mật khẩu do người dùng cung cấp đúng tại thời điểm xác minh** hoặc **mật khẩu mới được đặt qua luồng khôi phục**.
+Password hashes are **one-way**. Running `Argon2id(oldBcryptHash)` is not equivalent to `Argon2id(password)`; it is a different protocol, carries compatibility risks, and does not remediate previously leaked copies of the weak hash. To generate a standard hash from the password, the system needs either **the password correctly provided by the user at verification time** or **a new password set through a recovery flow**.
 
-### Tăng cost không có nghĩa đổi salt lúc verify
+### Increasing cost does not mean changing the salt during verification
 
-Giả sử hash bcrypt cũ dùng cost=10, chính sách mới là cost=12. Lần đăng nhập đầu tiên vẫn phải xác minh với **cost=10 và salt cũ được mã hóa trong bản ghi**. Khi xác minh thành công, tạo một hash **mới** bằng cost=12 và salt mới. Nếu cố verify bản ghi cũ bằng cost=12 ngay từ đầu, mật khẩu đúng sẽ không khớp.
+Suppose an old bcrypt hash uses cost=10, and the new policy requires cost=12. The first login must still verify with **cost=10 and the old salt encoded in the record**. Upon successful verification, create a **new** hash with cost=12 and a fresh salt. Trying to verify the old record with cost=12 right away will cause the correct password to fail.
 
-Tương tự, PBKDF2 HMAC và iterations phải được lấy từ bản ghi đang xác minh, còn Argon2id sử dụng m/t/p tương ứng. Không được chấp nhận cost khổng lồ hoặc thuật toán không được phép chỉ vì nó xuất hiện trong bản ghi đã lưu.
+Similarly, PBKDF2 HMAC and iterations must come from the record being verified, and Argon2id uses its corresponding m/t/p. Do not accept exorbitant costs or disallowed algorithms simply because they appear in a stored record.
 
-## 12. Các lỗi thiết kế dễ bỏ sót
+## 12. Easily overlooked design mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Hash lại mật khẩu với salt mới rồi so sánh hai chuỗi | Mật khẩu đúng thường bị từ chối | Gọi thư viện `verify` với hash đã lưu |
-| Dùng SHA-256 trực tiếp và cho rằng “không giải mã được nên an toàn” | Dò đoán offline rất nhanh | Dùng KDF chuyên dụng với salt và work factor |
-| Chọn tham số hiện hành để verify bản ghi cũ | Hash không khớp dù mật khẩu đúng | Verify theo metadata cũ; rehash sau khi xác minh hợp lệ |
-| Trả “không tồn tại tài khoản” khác “sai mật khẩu” | Hỗ trợ account enumeration | Phản hồi trung tính, đánh giá timing và hạn mức |
-| So sánh digest PBKDF2 tự viết bằng `==` | Có thể tạo kênh rò rỉ thời gian | Dùng API verify hoặc constant-time compare đúng cách |
-| Không giới hạn cost/memory từ hash lưu | Bản ghi bị sửa có thể gây quá tải CPU/RAM | Allowlist thuật toán, tham số và kiểm soát đồng thời |
-| Bỏ qua giới hạn 72 byte của bcrypt | Các mật khẩu khác nhau sau byte 72 có thể cùng được chấp nhận | Chính sách đầu vào/encoding rõ ràng, kiểm thử thư viện |
-| Bỏ pepper khi kho bí mật gặp lỗi | Đường xác minh yếu hoặc sai cơ chế | Fail closed; có quy trình phục hồi khóa |
-| Cấp phiên ngay khi mật khẩu đúng, bỏ qua MFA | Bỏ qua yếu tố xác thực bắt buộc | Chỉ cấp phiên sau xác thực đầy đủ |
-| Rehash không kiểm tra đồng thời | Ghi đè mật khẩu mới hơn | CAS/transaction với credential version |
-| Rehash bằng mật khẩu plaintext trong job queue | Tăng rủi ro lộ plaintext và xử lý sai vòng đời | Rehash trong ngữ cảnh xác minh được bảo vệ, không lưu plaintext |
-| Hạ cost mỗi khi CPU cao | Kẻ tấn công có thể kích hoạt tạo hash yếu | Giới hạn tải và thay đổi policy qua quy trình được phê duyệt |
+| Re-hashing password with a new salt and comparing strings | Valid passwords are usually rejected | Call the library `verify` with the stored hash |
+| Using SHA-256 directly assuming "non-decryptable means secure" | Very fast offline guessing | Use a dedicated KDF with salt and work factor |
+| Using current parameters to verify legacy records | Hash mismatches even for the right password | Verify using old metadata; rehash after valid verification |
+| Returning "account not found" vs "wrong password" differently | Facilitates account enumeration | Neutral responses, timing evaluation, and rate limits |
+| Comparing custom PBKDF2 digests with `==` | May create a timing leak channel | Use verify API or proper constant-time comparison |
+| Not bounding cost/memory from stored hashes | Tampered records can exhaust CPU/RAM | Allowlist algorithms, parameters, and concurrency controls |
+| Ignoring bcrypt's 72-byte limit | Passwords differing past byte 72 may both be accepted | Clear input/encoding policy, test library behavior |
+| Dropping pepper when the secret store fails | Weak verification path or broken mechanism | Fail closed; maintain a key recovery procedure |
+| Issuing a session immediately on password match, skipping MFA | Bypasses required authentication factors | Issue session only after full authentication |
+| Rehashing without concurrency checks | Overwrites a newer password | CAS/transaction with credential version |
+| Rehashing via plaintext passwords in a job queue | Increases plaintext exposure risk and lifecycle bugs | Rehash within protected verification context, never persist plaintext |
+| Lowering cost whenever CPU is high | Attackers can trigger weak hash creation | Shed/limit load and change policy via approved process |
 
-## 13. Tình huống thực hành
+## 13. Practical scenarios
 
-### Tình huống A — Salt thay đổi trong lúc đăng nhập
+### Scenario A — Salt changes during login
 
-Ứng dụng gọi `bcrypt.hash(inputPassword, cost=12)` rồi so chuỗi này với bcrypt hash đã lưu, thay vì `bcrypt.compare(inputPassword, storedHash)`.
+An application calls `bcrypt.hash(inputPassword, cost=12)` and compares the string to the stored bcrypt hash instead of calling `bcrypt.compare(inputPassword, storedHash)`.
 
-**Phân tích:** Mỗi lần `hash` sinh salt mới, dẫn tới hash thường khác nhau dù mật khẩu đúng. Cần dùng API compare/verify nhận **toàn bộ hash đã lưu**, vốn bao gồm salt và cost của lần tạo trước.
+**Analysis:** Each `hash` call generates a new salt, producing a different hash even when the password is correct. Use the compare/verify API taking the **entire stored hash**, which already includes the salt and cost from creation.
 
-### Tình huống B — Tài khoản không tồn tại bị từ chối quá nhanh
+### Scenario B — Non-existent account rejected too quickly
 
-Hệ thống trả lỗi trong vài millisecond khi không tìm được email, nhưng cần nhiều thời gian chạy Argon2id đối với email hợp lệ có mật khẩu sai.
+The system returns an error within a few milliseconds when an email is not found, but takes noticeable time running Argon2id for a valid email with an incorrect password.
 
-**Phân tích:** Đây là dấu hiệu có thể dẫn tới enumeration. Cần phản hồi chung, bảo vệ rate limit và cân nhắc một bản ghi hash giả hợp lệ cho nhánh tài khoản không tồn tại. Sau đó benchmark nhiều nhánh thực tế. Không dùng dummy hash như lý do bỏ qua chống DoS.
+**Analysis:** This is a signal that can lead to enumeration. Return a generic response, protect with rate limits, and consider a valid dummy hash record for the non-existent account branch. Then benchmark realistic branches. Do not use dummy hashes as an excuse to skip DoS protections.
 
-### Tình huống C — Hash cũ có cost thấp
+### Scenario C — Legacy hash has low cost
 
-Người dùng đăng nhập với bcrypt cost=9, trong khi policy hiện tại yêu cầu cấu hình mạnh hơn.
+A user logs in with bcrypt cost=9, while current policy mandates a stronger configuration.
 
-**Phân tích:** Xác minh trước với cost=9 và salt của bản ghi cũ. Sau xác thực hợp lệ, dùng mật khẩu vừa nhập để tạo hash mới theo policy được benchmark, salt mới và cập nhật có điều kiện. Không sửa số cost trực tiếp trong chuỗi hash và không cố giải mã mật khẩu cũ.
+**Analysis:** Verify first with cost=9 and the old record's salt. After valid authentication, use the just-entered password to create a new hash under the benchmarked policy with a fresh salt and conditional update. Do not edit the cost number directly in the hash string and do not try to decrypt the old password.
 
-### Tình huống D — Đăng nhập thành công nhưng chưa qua MFA
+### Scenario D — Password succeeded but MFA incomplete
 
-Một tài khoản dùng MFA. Sau khi mật khẩu đúng, backend lập tức tạo access token có đầy đủ quyền mà không đợi OTP/passkey.
+An account uses MFA. Once the password matches, the backend immediately issues a full-privilege access token without waiting for OTP/passkey.
 
-**Phân tích:** Password verification đã đúng về mặt thuật toán nhưng **quy trình xác thực tài khoản thất bại**. Trạng thái sau mật khẩu chỉ nên cho phép tiếp tục bước cần thiết, không cấp phiên đã hoàn tất xác thực. Nếu dùng challenge/session tạm cho MFA, phải giới hạn quyền, thời hạn và liên kết với đúng luồng.
+**Analysis:** Password verification succeeded algorithmically, but the **account authentication workflow failed**. Post-password state should only allow proceeding to the required step, never issuing an authenticated session. If a temporary challenge/session is used for MFA, restrict its scope, lifetime, and binding to the specific flow.
 
-### Tình huống E — Đổi mật khẩu và rehash cùng lúc
+### Scenario E — Concurrent password change and rehash
 
-Thiết bị A đổi mật khẩu mới, thiết bị B vừa verify hash cũ và chuẩn bị rehash với cost cao hơn.
+Device A changes to a new password while device B just verified the old hash and is about to rehash with a higher cost.
 
-**Phân tích:** Nếu B ghi đè không điều kiện, hệ thống có thể khôi phục hash của mật khẩu cũ. Cần CAS dựa trên version của credential và đánh giá lại tính hợp lệ của phiên trước khi cấp quyền khi thông tin xác thực đã thay đổi.
+**Analysis:** If B overwrites unconditionally, the system could restore the old password's hash. Use CAS based on credential version and re-evaluate session validity before granting access when credentials have changed.
 
-### Tình huống F — PBKDF2 có DK dài 64 byte
+### Scenario F — PBKDF2 with 64-byte DK
 
-Ứng dụng cho rằng vì `dkLen=64`, mật khẩu có 512 bit entropy và không cần rate limit.
+An application assumes that because `dkLen=64`, the password has 512 bits of entropy and needs no rate limit.
 
-**Phân tích:** Độ dài kết quả KDF không làm đầu vào do con người chọn có entropy cao hơn. PBKDF2 tăng chi phí thử, nhưng đối thủ vẫn có thể đoán các mật khẩu phổ biến. Luồng online vẫn cần hạn mức, MFA và quản lý phiên.
+**Analysis:** KDF output length does not give human-chosen input higher entropy. PBKDF2 raises guessing cost, yet attackers can still guess common passwords. Online flows still need rate limits, MFA, and session management.
 
-## 14. Bộ kiểm thử nghiệm thu password verification
+## 14. Password verification acceptance test suite
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Mật khẩu đúng, hash hiện hành | Verify đúng; chỉ cấp phiên sau trạng thái/MFA đầy đủ |
-| Mật khẩu sai | Verify sai, không cấp quyền, không tiết lộ thông tin kỹ thuật |
-| Hai hash cùng mật khẩu nhưng salt khác | Cả hai verify đúng với cùng mật khẩu dù chuỗi hash khác nhau |
-| Tài khoản không tồn tại | Phản hồi không dễ liệt kê tài khoản; có rate limit và xử lý timing phù hợp |
-| Hash cũ với tham số thấp | Verify với chính tham số cũ, rehash theo policy mới sau khi xác thực hợp lệ |
-| Hash bị cắt, hỏng hoặc phiên bản lạ | Fail closed, không crash vô kiểm soát hoặc cho client lựa chọn thuật toán |
-| Chi phí KDF bị sửa thành giá trị rất lớn | Bị chặn bởi chính sách tài nguyên trước khi cấp phát CPU/RAM vượt mức |
-| Tài khoản locked, disabled, pending hoặc cần MFA | Không cấp phiên có đầy đủ quyền chỉ vì mật khẩu khớp |
-| Mật khẩu Unicode, khoảng trắng, byte nhiều hơn giới hạn bcrypt | Tương thích theo encoding và chính sách phiên bản; không cắt âm thầm |
-| Mất pepper/KMS nếu đang dùng | Không fallback bỏ pepper; xử lý lỗi an toàn |
-| Rate limit và tải KDF đồng thời cao | Hàng đợi hữu hạn, CPU/RAM nằm trong ngân sách, không tự hạ cost |
-| Hai request rehash/đổi mật khẩu đồng thời | Không ghi đè credential mới; cập nhật CAS đúng |
-| Kiểm thử đầu vào với dữ liệu dài, kiểu sai, payload hỏng | Không tạo lỗi memory/CPU ngoài kiểm soát, không lộ dữ liệu |
-| Kiểm tra log, telemetry, backup và audit | Không có plaintext password hoặc pepper; chỉ ghi metadata an toàn cần thiết |
-| Di trú Argon2id/bcrypt/scrypt/PBKDF2 hoặc legacy | Verify đúng theo từng phiên bản, có lộ trình loại bỏ legacy |
+| Correct password, current hash | Verifies true; issues session only after full status/MFA checks |
+| Wrong password | Verifies false, no privileges granted, no technical details leaked |
+| Two hashes for same password with different salts | Both verify true for the same password despite differing hash strings |
+| Non-existent account | Response does not easily enumerate accounts; rate limited with appropriate timing handling |
+| Legacy hash with lower parameters | Verifies with exact old parameters, rehashes to new policy after valid authentication |
+| Truncated, corrupted, or unknown-version hash | Fails closed, no unhandled crash or client-chosen algorithm |
+| KDF cost tampered to huge value | Blocked by resource policy before allocating excessive CPU/RAM |
+| Account locked, disabled, pending, or requiring MFA | Never issues full-privilege session solely on password match |
+| Unicode passwords, whitespace, bytes exceeding bcrypt limit | Compatible with versioned encoding policy; no silent truncation |
+| Missing pepper/KMS if used | Does not fall back to dropping pepper; handles failure safely |
+| High rate limits and concurrent KDF load | Bounded queues, CPU/RAM within budget, no automatic cost reduction |
+| Concurrent rehash and password change requests | Does not overwrite new credential; CAS updates properly |
+| Input fuzzing with long data, wrong types, malformed payloads | No uncontrolled memory/CPU errors, no data leakage |
+| Log, telemetry, backup, and audit inspection | No plaintext passwords or peppers; only necessary safe metadata logged |
+| Migration across Argon2id/bcrypt/scrypt/PBKDF2 or legacy | Verifies accurately per version with a legacy deprecation path |
 
-Nên chạy cả **unit test** cho API verify và **integration/load test** qua endpoint thật. Test chỉ so kết quả `true/false` chưa đủ để phát hiện account enumeration, lỗi cấp phiên trước MFA, tài nguyên bị lạm dụng hoặc race condition khi rehash.
+Run both **unit tests** for the verify API and **integration/load tests** against the real endpoint. Tests checking only `true/false` are insufficient to catch account enumeration, pre-MFA session issuance bugs, resource abuse, or rehash race conditions.
 
-## 15. Checklist trước khi đưa luồng xác minh vào production
+## 15. Pre-production checklist for verification flows
 
-- [ ] Hash mật khẩu dùng Argon2id/bcrypt/scrypt/PBKDF2-HMAC với salt riêng, chi phí được benchmark, không dùng SHA-256 trực tiếp.
-- [ ] Bản ghi lưu đủ thuật toán, phiên bản, salt, work factor và định dạng đầu vào; không lưu plaintext hoặc bản mã giải mã được.
-- [ ] Verify qua API chuyên dụng với **hash đã lưu**, không sinh salt mới ở bước kiểm tra và không tự so sánh hai chuỗi hash mới.
-- [ ] Đã xác định quy tắc byte/Unicode, giới hạn kích thước đầu vào và tương thích bcrypt 72 byte nếu dùng.
-- [ ] Đã kiểm tra allowlist thuật toán, giới hạn work factor và định dạng bản ghi trước khi chạy KDF.
-- [ ] Có rate limit, giới hạn số phép KDF đồng thời và chống lạm dụng đăng ký/đăng nhập.
-- [ ] Phản hồi lỗi không tạo lỗ hổng account enumeration dễ dàng; đã kiểm tra chênh lệch timing, cả nhánh tài khoản không tồn tại và legacy.
-- [ ] Chỉ cấp phiên sau khi hoàn tất các yếu tố xác thực, trạng thái tài khoản và kiểm tra rủi ro bắt buộc.
-- [ ] Có kế hoạch rehash từ mật khẩu đã xác minh, salt mới, cập nhật CAS và xử lý tài khoản cũ không còn được hỗ trợ.
-- [ ] Không hạ cost âm thầm khi quá tải; có giám sát KDF latency, CPU/RAM và tỷ lệ lỗi theo chính sách.
-- [ ] Không log hoặc đưa vào hàng đợi bền vững plaintext password, pepper, token, dữ liệu nhạy cảm của credential.
-- [ ] Đã kiểm thử tình huống lỗi KMS, hash hỏng, Unicode, account status, race condition, migration và MFA.
+- [ ] Password hashing uses Argon2id/bcrypt/scrypt/PBKDF2-HMAC with per-record salt and benchmarked cost, never raw SHA-256.
+- [ ] Records store sufficient algorithm, version, salt, work factor, and input format info; never store plaintext or decryptable ciphertext.
+- [ ] Verification uses a dedicated API with the **stored hash**, never generating a new salt at check time or comparing two newly hashed strings.
+- [ ] Byte/Unicode rules, input size limits, and bcrypt 72-byte compatibility (if used) are defined.
+- [ ] Algorithm allowlists, work factor bounds, and record format checks run before executing KDFs.
+- [ ] Rate limits, concurrent KDF limits, and signup/login abuse controls are in place.
+- [ ] Error responses avoid easy account enumeration; timing differences checked, including non-existent account and legacy branches.
+- [ ] Sessions are issued only after all required authentication factors, account status checks, and risk checks complete.
+- [ ] A rehash plan exists using verified passwords, fresh salts, CAS updates, and handling for unsupported legacy accounts.
+- [ ] Costs are never silently lowered under overload; KDF latency, CPU/RAM, and policy-classified error rates are monitored.
+- [ ] Plaintext passwords, peppers, tokens, and sensitive credential data are never logged or placed in durable queues.
+- [ ] KMS failure, corrupted hashes, Unicode, account status, race conditions, migration, and MFA scenarios have been tested.
 
-**Kết luận:** Password verification đúng nghĩa là **kiểm tra mật khẩu ứng viên với password hash đã lưu bằng đúng salt, thuật toán và work factor của bản ghi**, chứ không phải giải mã hash hoặc tạo một hash mới với salt ngẫu nhiên rồi so chuỗi. Một hệ thống an toàn còn phải chống đoán trực tuyến, giới hạn chi phí CPU/RAM, giảm rò rỉ danh tính tài khoản, tôn trọng MFA và trạng thái tài khoản, cũng như nâng cấp hash từ mật khẩu đã được xác minh với salt mới. **KDF mạnh bảo vệ dữ liệu bị lộ; quy trình xác thực đúng bảo vệ việc đăng nhập đang diễn ra** — cả hai đều cần thiết.
+**Conclusion:** True password verification means **checking a candidate password against a stored password hash using the exact salt, algorithm, and work factor of the record**, not decrypting the hash or generating a new hash with a random salt for string comparison. A secure system must also defend against online guessing, bound CPU/RAM costs, minimize account identity leakage, enforce MFA and account status, and upgrade hashes from verified passwords with fresh salts. **Strong KDFs protect leaked data; sound authentication workflows protect active logins** — both are essential.

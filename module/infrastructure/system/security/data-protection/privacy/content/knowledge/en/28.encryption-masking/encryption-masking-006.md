@@ -1,123 +1,123 @@
-# Masking trong giao diện
+# UI Masking
 
-## 1. Vì sao giao diện cần che giấu dữ liệu?
+## 1. Why Does the UI Need Data Masking?
 
-Một màn hình chăm sóc khách hàng có thể chỉ cần hiển thị tên và bốn chữ số cuối của số điện thoại để nhân viên nhận biết đúng hồ sơ. Nếu API trả về toàn bộ số điện thoại, rồi giao diện chỉ thay các ký tự bằng dấu sao, dữ liệu gốc vẫn có thể xuất hiện trong phản hồi mạng, trạng thái ứng dụng, công cụ gỡ lỗi hoặc bản ghi lỗi. Đó là lý do **masking trong giao diện phải được thiết kế từ đường đi của dữ liệu, không chỉ từ cách vẽ chữ trên màn hình**.
+A customer support screen might only need to display a name and the last four digits of a phone number so an agent can identify the right profile. If the API returns the full phone number and the UI merely replaces characters with asterisks, the original data can still appear in network responses, application state, debugging tools, or error logs. That is why **UI masking must be designed from the data path, not merely from how text is drawn on screen**.
 
-**Masking (che giấu dữ liệu khi hiển thị)** là kỹ thuật thay thế hoặc ẩn một phần giá trị thật theo ngữ cảnh sử dụng. Ví dụ, số điện thoại 0912 345 678 được trình bày thành •••• 5678. Mục đích là giảm khả năng người không cần biết nhìn thấy, chụp lại hoặc vô tình tiết lộ dữ liệu cá nhân.
+**Masking (data masking on display)** is a technique that replaces or hides part of a real value depending on the usage context. For example, phone number `0912 345 678` is presented as `•••• 5678`. The goal is to reduce the chance that people without a need to know see, capture, or accidentally disclose personal data.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, masking hỗ trợ bảo vệ quyền riêng tư trên toàn bộ vòng đời dữ liệu: xác định mục đích sử dụng, tối thiểu hóa dữ liệu thu thập và chia sẻ, kiểm soát quyền truy cập, thông báo minh bạch, giới hạn thời gian lưu giữ và xử lý yêu cầu của chủ thể dữ liệu. Nó là một biện pháp thuộc **Privacy by Design**, cần phối hợp với xác thực, phân quyền, mã hóa, kiểm soát nhật ký và chính sách lưu giữ.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, masking supports privacy protection across the entire data lifecycle: purpose specification, collection and sharing minimization, access control, transparent notice, retention limits, and handling data subject requests. It is a measure under **Privacy by Design** that must be coordinated with authentication, authorization, encryption, log controls, and retention policies.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt masking với mã hóa, ẩn phần tử giao diện và xóa dữ liệu.
-- Chọn mức che giấu phù hợp với từng trường dữ liệu, vai trò và mục đích sử dụng.
-- Thiết kế API chỉ trả về dữ liệu cần hiển thị; cấp quyền xem đầy đủ bằng yêu cầu riêng khi thực sự cần.
-- Xử lý các điểm dễ rò rỉ như DOM, API, thông báo, clipboard, nhật ký, ảnh chụp màn hình và khả năng truy cập.
-- Xây dựng tiêu chí kiểm thử cho cả quyền riêng tư lẫn trải nghiệm người dùng.
+- Distinguish masking from encryption, hiding UI elements, and deleting data.
+- Select appropriate masking levels for each data field, role, and usage purpose.
+- Design APIs that return only display-necessary data; grant full viewing rights via a separate request when genuinely needed.
+- Address common leak points such as DOM, APIs, notifications, clipboard, logs, screenshots, and accessibility.
+- Establish testing criteria for both privacy and user experience.
 
-## 2. Hiểu đúng phạm vi bảo vệ
+## 2. Understanding the Protection Scope Correctly
 
-| Biện pháp | Tác dụng chính | Giới hạn cần nhớ |
+| Measure | Primary effect | Limitations to remember |
 | --- | --- | --- |
-| **Masking khi hiển thị** | Giảm lượng thông tin người xem tiếp xúc, ví dụ •••• 5678 | Giá trị gốc vẫn tồn tại ở nơi được phép lưu và xử lý; masking đơn thuần không bảo đảm an toàn dữ liệu phía máy chủ |
-| **Mã hóa (encryption)** | Bảo vệ tính bí mật của dữ liệu khi lưu hoặc truyền, với khóa phù hợp | Sau giải mã, ứng dụng vẫn có thể hiển thị hoặc ghi log dữ liệu nhạy cảm |
-| **Phân quyền (authorization)** | Quyết định ai được xem trường nào, trong hoàn cảnh nào | Người đã được cấp quyền vẫn có thể vô tình làm lộ dữ liệu nếu mặc định giao diện luôn hiển thị đầy đủ |
-| **Biên tập/xóa khỏi bản xuất (redaction)** | Loại bỏ thông tin khỏi tài liệu hoặc bản dữ liệu được phát hành | Cần chắc chắn bản xuất không còn lớp văn bản, metadata hay nội dung gốc có thể khôi phục |
-| **Ẩn bằng CSS, dấu chấm ở ô mật khẩu** | Giảm quan sát trực tiếp tại chỗ | Dữ liệu vẫn có thể nằm trong DOM, bộ nhớ trình duyệt hoặc phản hồi API |
-| **Ẩn danh hóa thực sự** | Làm cho dữ liệu không còn liên kết được với một cá nhân theo ngữ cảnh và phương pháp phù hợp | Một chuỗi đã che vài ký tự vẫn có thể nhận diện được người, vì vậy không mặc nhiên là dữ liệu đã ẩn danh |
+| **Display masking** | Reduces the amount of information the viewer sees, e.g., •••• 5678 | The original value still exists wherever storage and processing are permitted; masking alone does not ensure server-side data security |
+| **Encryption** | Protects data confidentiality at rest or in transit with appropriate keys | After decryption, the application can still display or log sensitive data |
+| **Authorization** | Decides who can view which field, under what conditions | Authorized users can still accidentally expose data if the UI displays everything in full by default |
+| **Redaction** | Removes information from a published document or dataset | Must ensure the export contains no text layers, metadata, or recoverable underlying content |
+| **Hiding with CSS, dots in password fields** | Reduces direct over-the-shoulder observation | Data may still reside in the DOM, browser memory, or API responses |
+| **True anonymization** | Makes data no longer linkable to an individual per appropriate context and methods | A string with a few masked characters can still identify a person, so it is not anonymous by default |
 
-**Quy tắc cốt lõi:** masking chỉ là một lớp giảm phơi lộ. Không dùng trạng thái che trên giao diện để thay thế việc kiểm tra quyền ở máy chủ. Cũng không đồng nhất một giá trị đã che với dữ liệu vô hại: bốn chữ số cuối, tên miền email, địa điểm hoặc tổ hợp nhiều trường vẫn có thể giúp nhận diện một người.
+**Core rule:** masking is only a layer to reduce exposure. Never use masked UI state to replace server-side authorization checks. Also never equate a masked value with harmless data: the last four digits, email domain, location, or a combination of fields can still identify someone.
 
-## 3. Quyết định che trường nào, che bao nhiêu?
+## 3. Deciding Which Fields to Mask and How Much
 
-Trước khi chọn mẫu hiển thị, trả lời bốn câu hỏi: **Ai** đang sử dụng? **Để thực hiện việc gì**? **Mức thông tin tối thiểu** nào đủ cho thao tác? **Khi nào** được hiển thị đầy đủ và cần ghi nhận việc đó ra sao?
+Before choosing a display pattern, answer four questions: **Who** is using it? **To perform what task**? What **minimum level of information** suffices for the operation? **When** may the full value be displayed and how should that be logged?
 
-| Trường / ngữ cảnh | Cách hiển thị gợi ý | Khi nào cần xem đầy đủ? | Điểm cần cân nhắc |
+| Field / context | Suggested display | When is full view needed? | Considerations |
 | --- | --- | --- | --- |
-| Số điện thoại trong danh sách khách hàng | •••• 5678 | Nhân viên phụ trách xác minh liên hệ trong một yêu cầu hợp lệ | Tránh trả về số đầy đủ cho toàn bộ danh sách |
-| Email trong danh sách | n•••@example.com, hoặc ẩn cả tên miền nếu không cần | Gửi thư, xác minh địa chỉ theo quy trình | Tên miền và vài ký tự đầu có thể vẫn làm lộ danh tính; không áp dụng một mẫu cho mọi trường hợp |
-| Số tài khoản, thẻ thanh toán | Chỉ bốn chữ số cuối nếu nghiệp vụ cho phép | Quy trình chuyên biệt, quyền rất hạn chế | Không hiển thị mã bảo mật thẻ; tuân thủ yêu cầu áp dụng của hệ thống thanh toán |
-| Mã định danh cá nhân / giấy tờ | Mã đã che hoặc trạng thái “Đã xác minh” | Tác vụ được cấp phép và có căn cứ phù hợp | Nếu chỉ cần biết đã xác minh, không cần hiển thị một phần mã |
-| Ngày sinh | Năm sinh hoặc nhóm tuổi nếu đủ mục đích | Đối chiếu danh tính có kiểm soát | Kết hợp ngày sinh với dữ liệu khác có thể dẫn đến nhận diện |
-| Địa chỉ | Quận/thành phố hoặc thông tin giao hàng được rút gọn | Giao hàng, hỗ trợ xử lý địa chỉ cụ thể | Không để địa chỉ chi tiết xuất hiện trong màn hình chia sẻ hoặc thông báo |
-| Hồ sơ sức khỏe, dữ liệu đặc biệt nhạy cảm | Trạng thái khái quát hoặc không hiển thị | Chỉ trong quy trình chuyên môn có quyền rõ ràng | Không mặc định để lộ vài ký tự rồi cho rằng đã an toàn |
+| Phone number in customer list | •••• 5678 | Assigned agent verifying contact in a valid request | Avoid returning full numbers for the entire list |
+| Email in list | n•••@example.com, or hide domain too if unnecessary | Sending mail, verifying address per procedure | Domain and initial characters can still reveal identity; do not use one pattern for every case |
+| Account number, payment card | Last four digits only if business requires | Specialized workflow, very restricted permission | Never display card security codes; comply with applicable payment system requirements |
+| Personal identifier / ID document | Masked code or "Verified" status | Authorized task with valid basis | If only verification status is needed, do not show partial numbers |
+| Date of birth | Birth year or age group if sufficient for purpose | Controlled identity verification | Combining date of birth with other data can lead to identification |
+| Address | District/city or shortened delivery info | Delivery, assisting with specific address handling | Prevent detailed addresses from appearing in shared screens or notifications |
+| Health records, particularly sensitive data | High-level status or hidden | Only in specialized workflows with explicit permission | Never expose a few characters by default and assume it is safe |
 
-Các chuỗi trong bảng là **ví dụ thiết kế**, không phải chuẩn bắt buộc cho mọi loại dữ liệu. Mức che giấu phải được quyết định từ đánh giá mục đích, rủi ro tái nhận diện và quy định áp dụng. Không giữ lại số ký tự cố định chỉ vì giao diện “trông đẹp”; nếu nghiệp vụ không cần bốn số cuối thì nên ẩn toàn bộ.
+Strings in the table are **design examples**, not mandatory standards for every data type. Masking levels must be decided from purpose assessment, re-identification risk, and applicable regulations. Never retain a fixed number of characters merely so the UI "looks nice"; if the business does not need the last four digits, hide all of them.
 
-Một chính sách hiển thị có thể mô tả bằng các điều kiện:
+A display policy can be described by conditions:
 
-1. Người dùng có quyền xem **bản ghi** hay không?
-2. Người dùng có cần biết **sự tồn tại hoặc trạng thái** của trường này hay không?
-3. Nếu cần nhận biết, chỉ hiển thị **giá trị đã che** có đủ không?
-4. Nếu phải xem đầy đủ, có **mục đích hợp lệ, quyền theo trường, thời hạn và dấu vết kiểm toán** không?
+1. Does the user have permission to view the **record**?
+2. Does the user need to know the **existence or status** of this field?
+3. If recognition is needed, is displaying only a **masked value** sufficient?
+4. If full viewing is required, are there a **valid purpose, field-level permission, time limit, and audit trail**?
 
-Ví dụ, nhân viên tổng đài có thể thấy số cuối của số điện thoại để phân biệt hai hồ sơ trùng tên. Người phụ trách một yêu cầu hỗ trợ cụ thể có thể được cấp khả năng xem đầy đủ trong phiên làm việc đó. Người quản trị hệ thống không mặc nhiên cần quyền xem dữ liệu khách hàng chỉ vì có quyền quản lý hạ tầng.
+For instance, a call-center agent might see the last digits of a phone number to distinguish two profiles with the same name. An agent assigned to a specific support ticket might be granted full-view capability during that work session. A system administrator does not inherently need permission to view customer data simply because they manage infrastructure.
 
-## 4. Thiết kế tương tác trong giao diện
+## 4. Designing UI Interactions
 
-### 4.1. Hiển thị mặc định ở mức tối thiểu
+### 4.1. Default to Minimal Display
 
-Ở trang danh sách, bảng tìm kiếm, kết quả xuất nhanh, bảng quản trị và hộp thông báo, ưu tiên giá trị đã che hoặc trạng thái tổng quát. Với dữ liệu rất nhạy cảm, ưu tiên “Có thông tin”, “Đã xác minh” hoặc không hiển thị gì nếu điều đó đủ cho thao tác.
+In list views, search tables, quick exports, admin panels, and notification boxes, prefer masked values or high-level statuses. For highly sensitive data, prefer "On file," "Verified," or displaying nothing if that suffices for the task.
 
-Không đưa giá trị thật vào thuộc tính HTML ẩn, phần tử ngoài màn hình, tooltip, nhãn truy cập, thuộc tính data-* hay nội dung được che bằng CSS. Một phần tử hiển thị •••• 5678 nhưng có thuộc tính chứa số thật vẫn là một cách phơi lộ dữ liệu.
+Never place real values in hidden HTML attributes, off-screen elements, tooltips, accessibility labels, `data-*` attributes, or CSS-obscured content. An element displaying `•••• 5678` whose attribute holds the real number is still a data leak.
 
-### 4.2. “Xem” phải là hành động có kiểm soát
+### 4.2. "Reveal" Must Be a Controlled Action
 
-Nếu thực sự cần xem dữ liệu đầy đủ:
+If viewing full data is genuinely required:
 
-- Nút **Xem số đầy đủ** chỉ xuất hiện hoặc khả dụng khi máy chủ xác nhận vai trò có quyền yêu cầu. Việc hiện nút không thay thế kiểm tra quyền của API.
-- Khi nhấn, ứng dụng gửi một yêu cầu riêng tới máy chủ; máy chủ kiểm tra quyền, phạm vi bản ghi, mục đích sử dụng và điều kiện nghiệp vụ tại thời điểm đó.
-- Khi được chấp thuận, giá trị có thể hiện trong thời gian ngắn, ví dụ 15 giây theo chính sách; có nút **Ẩn ngay** và tự ẩn khi rời bản ghi hoặc hết phiên.
-- Ghi nhận sự kiện truy cập theo mức tối thiểu cần thiết: ai, khi nào, đối tượng nào, hành động và mã mục đích. **Không ghi giá trị gốc** vào nhật ký kiểm toán.
-- Quy trình từ chối phải rõ ràng, không vô tình trả về dữ liệu thật trong thông báo lỗi.
+- The **Show full number** button appears or is enabled only when the server confirms the role has permission to request it. Showing the button does not replace API permission checks.
+- When clicked, the application sends a separate request to the server; the server checks permissions, record scope, usage purpose, and business conditions at that moment.
+- Once approved, the value can be shown briefly, e.g., 15 seconds per policy; provide a **Hide now** button and auto-hide when navigating away or when the session ends.
+- Log the access event with the minimum needed: who, when, which subject, action, and purpose code. **Never log the original value** in the audit log.
+- Denial handling must be clear and never inadvertently return real data in error messages.
 
-Tự ẩn sau vài giây chỉ giảm rủi ro người khác nhìn thấy về sau. Nó không thể thu hồi ảnh chụp, dữ liệu đã sao chép, tiện ích mở rộng trình duyệt hoặc dữ liệu đã truy cập trước đó. Vì vậy, chức năng xem đầy đủ chỉ nên tồn tại khi có nhu cầu nghiệp vụ thực tế.
+Auto-hiding after a few seconds only reduces the risk of someone else seeing it later. It cannot retract screenshots, copied data, browser extensions, or previously accessed data. Therefore, full-reveal features should exist only when there is a real business need.
 
-### 4.3. Tính nhất quán, minh bạch và khả năng truy cập
+### 4.3. Consistency, Transparency, and Accessibility
 
-Người dùng cần phân biệt được “không có dữ liệu”, “không có quyền” và “dữ liệu đang được che”, nhưng không được nhận thêm thông tin vượt quyền. Dùng nhãn rõ ràng như **Số điện thoại (đã che)**, thay vì chỉ một chuỗi dấu sao gây khó hiểu.
+Users need to distinguish "no data," "no permission," and "data is masked," without receiving information beyond their privileges. Use clear labels like **Phone number (masked)** rather than a confusing string of asterisks alone.
 
-Với người dùng trình đọc màn hình, nhãn nên thông báo “Số điện thoại đã che, kết thúc bằng năm sáu bảy tám” nếu việc đọc bốn số cuối là cần thiết. Đừng đặt nguyên số thật vào aria-label để “giúp đọc dễ hơn”. Nút Xem/Ẩn phải dùng phần tử button có thể thao tác bằng bàn phím và thông báo trạng thái phù hợp, tránh thay đổi bất ngờ làm người dùng mất ngữ cảnh.
+For screen reader users, labels should announce "Phone number masked, ending in five six seven eight" if reading the last four digits is necessary. Never put the full real number into `aria-label` to "make reading easier." Show/Hide buttons must use keyboard-operable `button` elements with appropriate status announcements, avoiding abrupt changes that disorient users.
 
-Các thông báo giải thích việc xử lý dữ liệu nên giúp chủ thể dữ liệu hiểu dữ liệu nào được dùng, vì mục đích gì, được chia sẻ cho ai, thời hạn lưu giữ và cách thực hiện quyền của mình theo chính sách áp dụng. Masking trong UI là một biện pháp bảo vệ hỗ trợ các nguyên tắc đó, chứ không thay thế thông báo quyền riêng tư.
+Notices explaining data processing should help data subjects understand what data is used, for what purpose, with whom it is shared, retention periods, and how to exercise their rights under applicable policies. UI masking is a safeguard supporting those principles, not a substitute for a privacy notice.
 
-## 5. Kiến trúc đề xuất: che từ API, mở theo yêu cầu
+## 5. Recommended Architecture: Mask at the API, Reveal on Demand
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng mở danh sách] --> B[API kiểm tra quyền xem bản ghi]
-    B --> C[Trả trường đã che hoặc trạng thái tối thiểu]
-    C --> D[UI hiển thị mặc định ở dạng che]
-    D --> E{Có yêu cầu xem đầy đủ?}
-    E -->|Không| F[Giữ nguyên dữ liệu đã che]
-    E -->|Có| G[Endpoint riêng kiểm tra lại quyền và mục đích]
-    G -->|Từ chối| H[Thông báo không được phép]
-    G -->|Cho phép| I[Ghi sự kiện kiểm toán không chứa giá trị gốc]
-    I --> J[Trả dữ liệu cần thiết với no-store]
-    J --> K[UI hiển thị tạm thời rồi tự ẩn]
+    A[User opens list] --> B[API checks record view permission]
+    B --> C[Returns masked field or minimal status]
+    C --> D[UI displays masked form by default]
+    D --> E{Full view requested?}
+    E -->|No| F[Keep masked data]
+    E -->|Yes| G[Separate endpoint re-checks permission and purpose]
+    G -->|Denied| H[Display unauthorized message]
+    G -->|Allowed| I[Write audit event without original value]
+    I --> J[Return needed data with no-store]
+    J --> K[UI displays temporarily then auto-hides]
 ~~~
 
-**Hợp đồng dữ liệu của API danh sách** có thể như sau:
+**List API data contract** could look like:
 
 ~~~json
 {
   "id": "customer-42",
-  "displayName": "Nguyễn A",
+  "displayName": "Nguyen A",
   "maskedPhone": "•••• 5678",
   "canRequestPhoneReveal": true
 }
 ~~~
 
-Không kèm thêm trường phone, rawPhone hoặc profileFull trong phản hồi chỉ để giao diện tự che. Cờ canRequestPhoneReveal là một gợi ý cho UI, không phải bằng chứng đã được cấp quyền: endpoint mở dữ liệu **luôn** kiểm tra lại.
+Do not include `phone`, `rawPhone`, or `profileFull` fields in the response just for the UI to mask locally. The `canRequestPhoneReveal` flag is a UI hint, not proof of authorization: the reveal endpoint **always** re-checks permissions.
 
-Endpoint xem đầy đủ nên tách khỏi endpoint danh sách. Ví dụ một yêu cầu POST tới đường dẫn /api/customers/:id/reveal-phone kèm mã mục đích công việc trong phần thân. Máy chủ phải kiểm soát xác thực, phân quyền theo bản ghi và trường, giới hạn tần suất, chống giả mạo yêu cầu khi dùng cookie phiên, thiết lập Cache-Control: no-store và xử lý ghi log an toàn. Không chuyển mục đích hoặc dữ liệu nhạy cảm vào URL nếu chúng có thể bị thu thập bởi access log và hệ thống theo dõi.
+The full-view endpoint should be separated from the list endpoint. For example, a `POST` request to `/api/customers/:id/reveal-phone` carrying the business purpose code in the body. The server must enforce authentication, record- and field-level authorization, rate limiting, CSRF protection when using session cookies, `Cache-Control: no-store`, and safe logging. Do not pass purpose codes or sensitive data in URLs if they might be captured by access logs and monitoring systems.
 
-### 5.1. Ví dụ TypeScript ở máy chủ
+### 5.1. Server-Side TypeScript Example
 
-Đoạn mã minh họa ranh giới trách nhiệm; customerRepository, policy và auditLog là các dịch vụ phải được triển khai tương ứng trong hệ thống thực tế.
+The snippet illustrates responsibility boundaries; `customerRepository`, `policy`, and `auditLog` are services to be implemented correspondingly in a real system.
 
 ~~~ts
 type Customer = { id: string; phone: string; displayName: string };
@@ -162,25 +162,25 @@ async function revealCustomerPhone(
     actorId: actor.id,
     subjectId: customer.id,
     purposeCode
-    // Không ghi số điện thoại thật.
+    // Do not log the real phone number.
   });
 
-  // Controller trả response với Cache-Control: no-store,
-  // chỉ trả dữ liệu thật sau khi toàn bộ kiểm tra đã thành công.
+  // Controller returns response with Cache-Control: no-store,
+  // returning real data only after all checks succeed.
   return { phone: customer.phone };
 }
 ~~~
 
-Một vài chi tiết thiết kế quan trọng:
+A few important design details:
 
-- Hàm maskPhone dùng định dạng cố định và bốn chữ số cuối để minh họa. Với số quá ngắn, nó che toàn bộ; quy tắc thực tế cần xét dữ liệu quốc tế, số máy nhánh, trường hợp không hợp lệ và nguy cơ trùng lặp.
-- Phân quyền xem bản ghi và quyền mở một **trường** là hai quyết định khác nhau. Kiểm tra tại API là nguồn quyết định cuối cùng.
-- Mọi đường trả dữ liệu khác như GraphQL, xuất CSV, in PDF, push notification, báo cáo và bộ nhớ đệm đều cần tuân thủ cùng chính sách tối thiểu hóa.
-- Với quyền vừa bị thu hồi hoặc phiên hết hạn, yêu cầu xem mới phải bị chặn; màn hình đang mở cũng cần xử lý ẩn lại khi có tín hiệu phù hợp.
+- The `maskPhone` function uses a fixed format and last four digits for illustration. For overly short numbers, it masks everything; real rules must account for international data, extension numbers, invalid cases, and collision risks.
+- Permission to view a record and permission to reveal a **field** are two distinct decisions. Server-side API checks are the final source of truth.
+- Every other data output path such as GraphQL, CSV exports, PDF printing, push notifications, reports, and caches must comply with the same minimization policy.
+- For recently revoked permissions or expired sessions, new reveal requests must be blocked; already open screens should also handle re-hiding upon appropriate signals.
 
-### 5.2. Ví dụ React: hiển thị tạm thời
+### 5.2. React Example: Temporary Reveal
 
-Ở phía giao diện, thành phần dưới đây bắt đầu từ maskedPhone do máy chủ trả về; chỉ lấy số đầy đủ khi người dùng chủ động nhấn Xem. Ví dụ dùng thời hạn hiển thị 15 giây, không lưu vào localStorage hay sessionStorage.
+On the UI side, the component below starts from `maskedPhone` returned by the server; it fetches the full number only when the user explicitly clicks Show. The example uses a 15-second display timeout and stores nothing in `localStorage` or `sessionStorage`.
 
 ~~~tsx
 import { useEffect, useRef, useState } from "react";
@@ -242,14 +242,14 @@ export function PhoneDisplay(props: Props) {
           signal: controller.signal
         }
       );
-      if (!response.ok) throw new Error("Không thể xem dữ liệu");
+      if (!response.ok) throw new Error("Unable to view data");
       const body: { phone: string } = await response.json();
       if (controller.signal.aborted) return;
       setRevealed({ customerId: props.customerId, phone: body.phone });
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => setRevealed(null), 15000);
     } catch {
-      if (!controller.signal.aborted) setError("Không thể xem số điện thoại.");
+      if (!controller.signal.aborted) setError("Unable to view phone number.");
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
@@ -258,17 +258,17 @@ export function PhoneDisplay(props: Props) {
   return (
     <div>
       <span aria-live="polite">
-        Số điện thoại: {visiblePhone ?? props.maskedPhone}
+        Phone number: {visiblePhone ?? props.maskedPhone}
       </span>
       {visiblePhone !== null ? (
-        <button type="button" onClick={hide}>Ẩn ngay</button>
+        <button type="button" onClick={hide}>Hide now</button>
       ) : (
         <button
           type="button"
           onClick={show}
           disabled={!props.canRequestPhoneReveal || loading}
         >
-          {loading ? "Đang kiểm tra…" : "Xem số đầy đủ"}
+          {loading ? "Checking…" : "Show full number"}
         </button>
       )}
       {error && <p role="alert">{error}</p>}
@@ -277,78 +277,78 @@ export function PhoneDisplay(props: Props) {
 }
 ~~~
 
-**Lưu ý triển khai:** ứng dụng thực tế cần tích hợp cơ chế CSRF tương thích với cách xác thực của hệ thống, kiểm thử việc chuyển bản ghi/đổi người dùng/hết phiên trong lúc yêu cầu đang chạy, và tránh để component giữ dữ liệu đầy đủ lâu hơn chính sách. Khi nút Xem bị từ chối, UI không nên tiết lộ chi tiết tài khoản hay vai trò ngoài mức được phép.
+**Implementation notes:** real applications must integrate CSRF protection compatible with the system's authentication, test switching records/changing users/session expiration while a request is in flight, and prevent the component from retaining full data longer than policy allows. When Show is denied, the UI should not leak account or role details beyond permitted levels.
 
-## 6. Các bề mặt rò rỉ thường bị bỏ sót
+## 6. Commonly Overlooked Leak Surfaces
 
-| Bề mặt | Tình huống lỗi | Biện pháp thiết kế |
+| Surface | Failure scenario | Design control |
 | --- | --- | --- |
-| API / Network | Danh sách trả số đầy đủ rồi React che bằng dấu sao | Server chỉ trả giá trị đã che; yêu cầu riêng cho dữ liệu đầy đủ |
-| DOM, thuộc tính HTML, state | Dữ liệu thật nằm trong input ẩn, data attribute, store toàn cục | Không đưa dữ liệu thật xuống trình duyệt trước thời điểm cần; hạn chế thời gian lưu trong state |
-| Log, analytics, công cụ theo dõi lỗi | Ghi request/response, biến state, giá trị form hoặc sự kiện mở dữ liệu | Lọc trường nhạy cảm; ghi mã trường và mã mục đích thay vì giá trị |
-| Thông báo, email, push | Gửi kèm số điện thoại/địa chỉ đầy đủ tới thiết bị khóa màn hình | Thông báo tối thiểu, không sao chép nguyên văn dữ liệu nhạy cảm |
-| Clipboard, xuất file, in | Nút Sao chép/Xuất tải lấy giá trị gốc dù trên màn hình đã che | Mặc định xuất giá trị đã che; yêu cầu quyền riêng cho bản xuất đầy đủ |
-| Cache, lịch sử và lưu cục bộ | Phản hồi đầy đủ bị lưu trong browser cache, service worker hoặc storage | Thiết lập no-store, kiểm soát cache tầng trung gian, không lưu bí mật dài hạn tại trình duyệt |
-| Ảnh chụp và chia sẻ màn hình | Thông tin thật xuất hiện khi họp hoặc trình chiếu | Che mặc định, tự ẩn, chế độ chia sẻ màn hình khi phù hợp, hướng dẫn thao tác an toàn |
-| Tìm kiếm và bộ lọc | Kết quả hoặc autocomplete làm lộ các trường người dùng chưa được quyền xem | Áp quyền trước khi tra cứu và trả kết quả, tránh gợi ý tiết lộ từng ký tự |
-| Giao diện di động / responsive | Cột bị ẩn trên desktop nhưng lộ ở modal/tooltip mobile | Kiểm thử cùng chính sách trên mọi breakpoint, trạng thái và thiết bị |
+| API / Network | List returns full number then React masks with asterisks | Server returns masked values only; separate request for full data |
+| DOM, HTML attributes, state | Real data sits in hidden inputs, data attributes, global stores | Never send real data to browser before needed; limit lifetime in state |
+| Logs, analytics, error trackers | Recording request/response, state variables, form values, or reveal events | Filter sensitive fields; log field codes and purpose codes instead of values |
+| Notifications, email, push | Sending full phone number/address to lock-screen devices | Minimal notifications, never copy sensitive data verbatim |
+| Clipboard, exports, printing | Copy/Export buttons grab raw values despite screen masking | Export masked values by default; require separate permission for full exports |
+| Cache, history, local storage | Full responses stored in browser cache, service worker, or storage | Set `no-store`, control intermediate caches, never store long-lived secrets in the browser |
+| Screenshots and screen sharing | Real info appears during meetings or presentations | Mask by default, auto-hide, screen-sharing modes when suitable, safe handling guidance |
+| Search and filters | Results or autocomplete expose fields the user lacks permission to see | Enforce permissions before lookup and returning results; avoid character-by-character hints |
+| Mobile / responsive UI | Column hidden on desktop but exposed in mobile modal/tooltip | Test the same policy across all breakpoints, states, and devices |
 
-**Không coi masking là phòng vệ trước người đã kiểm soát thiết bị đầu cuối**. Nếu người xem có quyền truy cập giá trị đầy đủ, họ có thể ghi chép hoặc chụp lại nó. Mục tiêu khả thi là giảm cơ hội truy cập không cần thiết, giảm lộ lọt vô ý và hỗ trợ truy vết các lần xem dữ liệu có kiểm soát.
+**Never treat masking as a defense against someone who controls the endpoint device.** If a viewer has permission to access the full value, they can write it down or photograph it. A realistic goal is reducing unnecessary access opportunities, reducing accidental exposure, and supporting traceability for controlled data views.
 
-## 7. Thiết kế Privacy by Design cho toàn bộ vòng đời
+## 7. Designing Privacy by Design Across the Entire Lifecycle
 
-Masking là quyết định ở bước **sử dụng và trình bày**, nhưng hiệu quả phụ thuộc những quyết định trước và sau bước này.
+Masking is a decision at the **use and presentation** step, yet its effectiveness depends on decisions made before and after that step.
 
-1. **Xác định mục đích trước khi thu thập.** Không thu thập ngày sinh đầy đủ nếu chỉ cần xác nhận người dùng đủ tuổi; không thu thập mã giấy tờ chỉ để hiển thị trạng thái “đã xác minh”.
-2. **Tối thiểu hóa truy vấn và API.** Trả trường đã che hoặc trạng thái cần thiết. Tránh tải trước toàn bộ hồ sơ chỉ vì giao diện có thể có nút Xem.
-3. **Bảo vệ lưu trữ và truyền tải.** Áp dụng mã hóa, quyền truy cập, quản lý khóa và chính sách dữ liệu phù hợp. Masking trên màn hình không bảo vệ dữ liệu trong cơ sở dữ liệu.
-4. **Kiểm soát chia sẻ.** Xác định rõ các vai trò, nhà cung cấp dịch vụ, tích hợp và bản xuất được phép nhận mức dữ liệu nào. Bản sao phục vụ kiểm thử/báo cáo cần quy tắc che, giả lập hoặc biên tập phù hợp.
-5. **Giới hạn lưu giữ và xử lý yêu cầu.** Khi hết mục đích lưu giữ hoặc có yêu cầu thực hiện quyền hợp lệ, cần xử lý tại hệ thống nguồn, bản sao, bản xuất và quy trình liên quan theo chính sách; thay số bằng dấu sao trên UI không đồng nghĩa dữ liệu đã được xóa.
-6. **Đánh giá tác động quyền riêng tư khi rủi ro cao.** Xem xét khả năng tái nhận diện từ các trường còn lộ, số lượng người có thể sử dụng nút Xem, đường dữ liệu qua dịch vụ bên thứ ba và hậu quả khi ảnh chụp hoặc bản xuất bị lộ.
+1. **Define purpose before collection.** Do not collect full date of birth if only age verification is needed; do not collect ID numbers merely to display a "verified" status.
+2. **Minimize queries and APIs.** Return masked fields or necessary statuses. Avoid pre-fetching entire profiles just because the UI might have a Reveal button.
+3. **Protect storage and transmission.** Apply encryption, access controls, key management, and appropriate data policies. On-screen masking does not protect data in the database.
+4. **Control sharing.** Clearly specify which roles, service providers, integrations, and exports may receive which data level. Copies for testing/reporting require appropriate masking, synthetic generation, or redaction rules.
+5. **Limit retention and handle requests.** When retention ends or a valid rights request arrives, handle source systems, copies, exports, and related workflows per policy; replacing digits with asterisks in the UI does not mean data has been deleted.
+6. **Conduct privacy impact assessments for high risk.** Examine re-identification potential from unmasked fields, how many users can use Reveal, data paths through third-party services, and consequences if screenshots or exports leak.
 
-Một thiết kế tốt nên có tài liệu quyết định hiển thị: tên trường, mục đích, người được xem, mẫu che, trường hợp mở đầy đủ, thời gian hiển thị, kênh xuất, chính sách log, thời hạn lưu và người chịu trách nhiệm phê duyệt thay đổi.
+A solid design should document display decisions: field name, purpose, authorized viewers, masking pattern, full-reveal conditions, display duration, export channels, logging policy, retention limits, and the owner approving changes.
 
-## 8. Tình huống thực hành
+## 8. Practical Scenario
 
-**Bối cảnh:** trang hỗ trợ khách hàng hiển thị 50 kết quả tìm kiếm. Mỗi hàng gồm tên, email, điện thoại và trạng thái yêu cầu. Nhân viên chỉ cần xác định đúng khách hàng trước khi mở một phiếu hỗ trợ.
+**Context:** a customer support page displays 50 search results. Each row includes name, email, phone, and ticket status. Agents only need to identify the right customer before opening a support ticket.
 
-**Thiết kế ban đầu:**
+**Initial design:**
 
-- Endpoint tìm kiếm trả về cả email và số điện thoại đầy đủ cho 50 hồ sơ.
-- React che một phần các chuỗi, nhưng dữ liệu đầy đủ vẫn có trong tab Network và store.
-- Khi xuất CSV, hệ thống xuất mọi trường gốc.
-- Mỗi lần mở trang có log chứa toàn bộ response để tiện gỡ lỗi.
+- Search endpoint returns both full email and full phone number for all 50 profiles.
+- React partially masks strings, but full data remains in the Network tab and store.
+- When exporting CSV, the system exports every raw field.
+- Every page open writes a log containing the full response for easy debugging.
 
-**Thiết kế cải tiến:**
+**Improved design:**
 
-1. Endpoint danh sách chỉ trả các định danh nghiệp vụ cần thiết, email/số điện thoại đã che và trạng thái yêu cầu; truy vấn phải tôn trọng quyền xem bản ghi.
-2. Nút Xem số đầy đủ chỉ dành cho người được giao phiếu phù hợp; API riêng kiểm tra quyền và mục đích tại thời điểm yêu cầu.
-3. Dữ liệu hiển thị đầy đủ tự ẩn và không đi vào analytics, storage hoặc log. Thông báo lỗi không in dữ liệu gốc.
-4. Xuất CSV mặc định dùng giá trị đã che; tác vụ xuất đầy đủ có quyền riêng, phạm vi rõ và kiểm toán.
-5. Kiểm tra lại mẫu che: nếu email ở công ty nhỏ có thể chỉ ra cá nhân thì giảm số ký tự lộ hoặc ẩn toàn bộ.
+1. List endpoint returns only necessary business identifiers, masked email/phone, and ticket status; queries must respect record-view permissions.
+2. Show full number button is available only to the agent assigned to the relevant ticket; a dedicated API verifies permissions and purpose at request time.
+3. Full displayed data auto-hides and never enters analytics, storage, or logs. Error messages never print raw data.
+4. CSV exports use masked values by default; full export jobs require separate permissions, clear scope, and auditing.
+5. Re-check masking patterns: if an email at a small company could pinpoint an individual, reduce exposed characters or mask completely.
 
-**Câu hỏi tự suy ngẫm:** nếu hai khách hàng cùng có bốn số cuối điện thoại 5678, liệu UI còn đủ thông tin để phân biệt mà không phải mở cả hai số đầy đủ? Có thể thêm mã hồ sơ không nhạy cảm, thời điểm tạo yêu cầu hoặc trạng thái xử lý thay vì làm lộ thêm dữ liệu cá nhân.
+**Self-reflection question:** if two customers share the same last four phone digits `5678`, does the UI still provide enough information to distinguish them without revealing both full numbers? Non-sensitive case IDs, request creation timestamps, or processing statuses can be added instead of exposing more personal data.
 
-## 9. Checklist kiểm thử trước khi phát hành
+## 9. Pre-Release Testing Checklist
 
-| Nhóm kiểm thử | Điều kiện đạt |
+| Test category | Pass condition |
 | --- | --- |
-| Mặc định | Người chỉ có quyền xem danh sách không nhận được giá trị đầy đủ trong JSON, HTML, DOM, state khởi tạo hoặc bản xuất |
-| Phân quyền | Gọi trực tiếp endpoint xem đầy đủ khi không có quyền hoặc sai đối tượng bị từ chối tại server, kể cả tự sửa id và purposeCode |
-| Mục đích | Yêu cầu xem không có mục đích hợp lệ bị từ chối; những điều kiện nghiệp vụ cần thiết được kiểm tra ở server |
-| Thời gian | Sau khi ẩn, chuyển hồ sơ, hết phiên hoặc hết thời hạn, UI không còn hiển thị giá trị đã mở |
-| Nhật ký | Log HTTP, analytics, lỗi, audit, console và hệ thống giám sát không ghi dữ liệu gốc |
-| Kênh phụ | CSV, PDF, in, thông báo, tooltip, mobile và trợ năng tuân thủ cùng nguyên tắc hiển thị |
-| Định dạng | Chuỗi rỗng, quá ngắn, có dấu phân cách, số quốc tế, ký tự Unicode và dữ liệu sai định dạng không làm lộ thêm thông tin |
-| Tái nhận diện | Kiểm tra khả năng kết hợp phần còn lộ với các cột khác để suy ra danh tính |
-| Minh bạch | Nhãn và hướng dẫn giúp người dùng hiểu trường đang được che và vì sao cần thao tác xem đầy đủ |
+| Default | Users with list-only permissions never receive full values in JSON, HTML, DOM, initial state, or exports |
+| Authorization | Calling the full-reveal endpoint directly without permission or for the wrong object is rejected by the server, even when modifying `id` and `purposeCode` |
+| Purpose | Reveal requests without a valid purpose are denied; required business conditions are verified server-side |
+| Timing | After hiding, switching profiles, session expiration, or timeout, the UI no longer displays revealed values |
+| Logs | HTTP logs, analytics, error trackers, audit logs, console, and monitoring systems do not log raw data |
+| Side channels | CSV, PDF, printing, notifications, tooltips, mobile, and accessibility follow the same display policy |
+| Formatting | Empty strings, overly short values, separators, international numbers, Unicode characters, and malformed data do not leak extra info |
+| Re-identification | Test whether combining exposed parts with other columns can deduce identity |
+| Transparency | Labels and guidance help users understand a field is masked and why a full-reveal action is needed |
 
-Một kiểm thử quan trọng là dùng tài khoản chỉ có quyền xem danh sách, mở Developer Tools, xem phản hồi Network và thử gọi endpoint xem đầy đủ trực tiếp. Nếu dữ liệu thật đã nằm trong phản hồi danh sách, việc các ký tự trên màn hình trông như đã được che không đủ để kết luận thiết kế an toàn.
+An essential test is using a list-only account, opening Developer Tools, inspecting Network responses, and trying to invoke the full-reveal endpoint directly. If real data already sits in the list response, characters looking masked on screen are insufficient to conclude the design is secure.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- **Che ở nguồn trả dữ liệu:** ưu tiên API cung cấp giá trị đã che theo mục đích và quyền; đừng chỉ dùng CSS hoặc xử lý chuỗi sau khi dữ liệu thật đã xuống browser.
-- **Mở dữ liệu có chủ đích:** yêu cầu riêng, kiểm tra quyền phía server, hiển thị ngắn hạn và kiểm toán không chứa giá trị nhạy cảm.
-- **Masking không tương đương mã hóa, ẩn danh hóa hay xóa:** từng biện pháp giải quyết một rủi ro khác nhau và cần phối hợp.
-- **Tính đến toàn bộ vòng đời:** thu thập tối thiểu, sử dụng minh bạch, chia sẻ có kiểm soát, lưu giữ có giới hạn và xử lý quyền của chủ thể dữ liệu.
-- **Đánh giá cả trải nghiệm và rủi ro:** che quá ít gây lộ dữ liệu, che quá nhiều có thể khiến người dùng tìm đường vòng; thiết kế đúng giúp hoàn thành công việc với lượng dữ liệu cá nhân ít nhất.
+- **Mask at the data source:** prefer APIs delivering masked values based on purpose and permissions; do not rely solely on CSS or string manipulation after real data reaches the browser.
+- **Reveal deliberately:** separate request, server-side permission checks, short-lived display, and auditing free of sensitive values.
+- **Masking does not equal encryption, anonymization, or deletion:** each measure addresses a different risk and must work together.
+- **Account for the full lifecycle:** minimal collection, transparent use, controlled sharing, bounded retention, and handling data subject rights.
+- **Evaluate both usability and risk:** masking too little leaks data, while masking too much pushes users to find workarounds; proper design lets users finish work with the least personal data possible.

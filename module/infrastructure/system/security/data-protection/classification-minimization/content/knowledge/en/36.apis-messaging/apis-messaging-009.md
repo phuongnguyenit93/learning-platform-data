@@ -1,94 +1,94 @@
-# PII trong queue: Giảm thiểu và bảo vệ dữ liệu cá nhân trong hệ thống messaging
+# PII in queues: Minimizing and protecting personal data in messaging systems
 
-Một hệ thống đặt lịch dùng Spring Boot gửi sự kiện `AppointmentConfirmed` lên message broker để các dịch vụ thông báo, phân tích và hỗ trợ khách hàng xử lý bất đồng bộ. Để “phòng khi cần”, producer gửi nguyên `CustomerDTO` gồm họ tên, email, số điện thoại, địa chỉ, ghi chú hỗ trợ, mã định danh và các trường khác. Message được lưu ở topic có retention dài; consumer lỗi khiến payload bị chuyển sang **dead-letter queue (DLQ)**, APM chụp một bản request trong error log, còn một đối tác BI đồng bộ tất cả sự kiện sang warehouse. Sau đó khách hàng đổi email hoặc yêu cầu xóa một trường dữ liệu, nhưng bản cũ vẫn xuất hiện khi đội vận hành replay các message thất bại.
+A scheduling system built with Spring Boot publishes an `AppointmentConfirmed` event to a message broker so notification, analytics, and customer support services can process it asynchronously. “Just in case,” the producer serializes the entire `CustomerDTO` including full name, email, phone number, address, support notes, identifiers, and other fields. Messages persist on a long-retention topic; consumer failures push payloads into a **dead-letter queue (DLQ)**, APM captures a request sample in error logs, and a BI pipeline syncs all events into a warehouse. Later, the customer updates their email or requests deletion of a field, yet stale values reappear when operators replay failed messages.
 
-Lỗi gốc không phải cứ dùng message broker là sai. Lỗi là **đưa dữ liệu cá nhân vượt mục đích vào một cơ chế lưu, phát lại và nhân bản**, rồi chỉ quản lý quyền ở producer mà quên payload, metadata, consumers, retry, DLQ, logs, snapshots và downstream copies.
+The root flaw is not using a message broker. The flaw is **feeding out-of-purpose personal data into a mechanism built for storage, replay, and replication**, while governing permissions only at the producer and forgetting payloads, metadata, consumers, retries, DLQs, logs, snapshots, and downstream copies.
 
-**PII trong queue** là chủ đề nhận diện, tối thiểu hóa và bảo vệ **thông tin cá nhân/định danh và dữ liệu có thể liên kết đến cá nhân** khi được đưa vào hệ thống hàng đợi, event bus, topic, stream và các thành phần liên quan. Rủi ro tồn tại không chỉ ở body: message key, headers, partition key, correlation ID, error details, trace baggage, retry payload, offset logs và môi trường thử nghiệm cũng có thể chứa PII.
+**PII in queues** addresses identifying, minimizing, and protecting **personal/identifying information and individual-linkable data** passing through queues, event buses, topics, streams, and surrounding components. Risk lives beyond the body: message keys, headers, partition keys, correlation IDs, error details, trace baggage, retry payloads, offset logs, and test environments can all hold PII.
 
-Bài thuộc chương **API và message** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, với mục tiêu kiểm kê, phân loại dữ liệu, gắn nhãn nhạy cảm, giới hạn mục đích/phạm vi chia sẻ, masking, retention, xóa, bảo vệ log, bản sao và dữ liệu kiểm thử xuyên suốt vòng đời. Nội dung áp dụng cho event-driven systems và message brokers phổ biến; những ví dụ Kafka, RabbitMQ, SQS và Spring Boot chỉ minh họa, cần đối chiếu cấu hình thực tế. Không có yêu cầu học thuật bổ sung trong SPECIAL_NOTE.
+This lesson belongs to the **APIs and messaging** chapter of module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, targeting inventory, data classification, sensitivity labeling, purpose/sharing limits, masking, retention, deletion, log protection, copies, and test data protection across the full lifecycle. Concepts apply across event-driven systems and major message brokers; Kafka, RabbitMQ, SQS, and Spring Boot examples are illustrative and must be verified against real runtime configurations. No extra academic constraints appear in `SPECIAL_NOTE`.
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-- Xác định PII trong **value/payload, message key, headers, attributes, trace context và error/DLQ envelopes**.
-- Phân biệt **event notification, event-carried state transfer, command, task/work item, CDC/changelog** và mục đích chuyển dữ liệu.
-- Thiết kế message contract tối thiểu theo **purpose, classification, field allowlist, tenant/record scope, recipient và retention**.
-- Phân tích đánh đổi giữa **gửi ID rồi tra cứu theo quyền hiện hành** và **gửi dữ liệu tối thiểu để xử lý không phụ thuộc nguồn**.
-- Hiểu giới hạn của **Kafka retention/compaction/tombstone, RabbitMQ ack/TTL/DLX, SQS visibility/retention/DLQ và broker replicas/backups**.
-- Quản **retry, poison messages, DLQ, replay, consumer lag, stale PII, consent/purpose changes và deletion propagation**.
-- Phân tách **transport confidentiality, field-level encryption, pseudonymization, hashing, anonymization và deletion evidence**.
-- Thiết kế **schema governance, broker ACLs, least privilege, tenant isolation, observability tối thiểu và vendor/region review**.
-- Triển khai ví dụ **JSON schemas, SQL outbox/inbox, Spring Boot Java, YAML policy và Mermaid**.
-- Xây **threat model, ma trận kiểm thử 100 tình huống, incident runbook, KPI, bài tập và checklist nghiệm thu**.
+- Locate PII across **values/payloads, message keys, headers, attributes, trace context, and error/DLQ envelopes**.
+- Distinguish **event notifications, event-carried state transfer, commands, tasks/work items, and CDC/changelogs** along with data transfer purposes.
+- Design minimal message contracts keyed by **purpose, classification, field allowlist, tenant/record scope, recipient, and retention**.
+- Weigh **sending IDs for current-permission lookups** against **sending minimal self-contained state for decoupled processing**.
+- Understand limits of **Kafka retention/compaction/tombstones, RabbitMQ ACKs/TTLs/DLX, SQS visibility/retention/DLQs, and broker replicas/backups**.
+- Govern **retries, poison messages, DLQs, replays, consumer lag, stale PII, consent/purpose changes, and deletion propagation**.
+- Separate **transport confidentiality, field-level encryption, pseudonymization, hashing, anonymization, and deletion evidence**.
+- Design **schema governance, broker ACLs, least privilege, tenant isolation, minimal observability, and vendor/region reviews**.
+- Build examples in **JSON schemas, SQL outbox/inbox, Spring Boot Java, YAML policies, and Mermaid**.
+- Produce **threat models, a 100-scenario test matrix, incident runbooks, KPIs, exercises, and sign-off checklists**.
 
-> **Giới hạn:** “PII” là cách gọi kỹ thuật thường gặp; phạm vi dữ liệu cá nhân/nhạy cảm và nghĩa vụ xóa/giữ/chia sẻ được quyết định theo luật, hợp đồng và chính sách áp dụng. Không có một TTL, cơ chế mã hóa hay cách xóa áp dụng đúng cho mọi queue. Các định danh, địa chỉ, policy và dữ liệu trong ví dụ đều giả lập.
+> **Scope note:** “PII” is a common engineering shorthand; exact scopes of personal/sensitive data and obligations for deletion, retention, or sharing depend on applicable laws, contracts, and policies. No single TTL, encryption scheme, or deletion mechanism fits every queue. Identifiers, addresses, policies, and records in examples are synthetic.
 
-## 1. Queue không chỉ là đường truyền: nó còn là nơi lưu dữ liệu
+## 1. A queue is not merely a pipe: it is also a data store
 
-Nhiều kiến trúc sư hình dung message như gói tin “đi qua rồi biến mất”. Trên thực tế, broker có thể:
+Many architects picture messages as transient packets that “pass through and vanish.” In reality, a broker may:
 
-- Lưu payload vào disk/memory/segment hoặc storage dịch vụ quản lý.
-- Nhân dữ liệu tới replicas và availability zones/regions.
-- Cho nhiều consumer groups đọc độc lập.
-- Giữ message để replay hoặc xử lý chậm.
-- Tạo retry topics, delay queues, DLQs hoặc parking-lot queues.
-- Giữ metadata trong logs, tracing, metrics, dashboards.
-- Sao chép qua mirror/connector/CDC vào analytics, search hoặc SaaS.
-- Tạo snapshots, backups, archive hoặc export test fixtures.
+- Persist payloads to disk, memory, segments, or managed service storage.
+- Replicate data across replicas and availability zones/regions.
+- Serve multiple independent consumer groups.
+- Retain messages for replays or lagging consumers.
+- Spawn retry topics, delay queues, DLQs, or parking-lot queues.
+- Retain metadata in logs, traces, metrics, and dashboards.
+- Copy streams via mirrors/connectors/CDC into analytics, search, or SaaS.
+- Create snapshots, backups, archives, or exported test fixtures.
 
-Do đó, khi producer đưa email vào topic, câu hỏi không chỉ là “consumer nào hiện đang đọc?”, mà còn **ai có thể đọc trong tương lai và nội dung còn tồn ở đâu**.
+Thus, when a producer puts an email onto a topic, the question is not just “which consumer reads it today?”, but also **who might read it tomorrow and where copies persist**.
 
-### 1.1. Nhầm lẫn thường gặp
+### 1.1. Common misconceptions
 
-| Nhận định | Thực tế cần hiểu |
+| Claim | Reality to understand |
 |---|---|
-| “Consumer đã ACK nên dữ liệu bị xóa” | ACK/offset chỉ nói việc xử lý hoặc tiến độ theo broker; không chứng minh mọi bản đã được xóa |
-| “Queue là memory-only” | Tùy broker và cấu hình; có thể persistent, replicated, archived |
-| “Message đã mã hóa, nên cứ gửi full DTO” | Mã hóa không giải quyết purpose/field minimization và quyền của consumers |
-| “Không có tên/email trong body nên anonymous” | Key/headers/quasi-identifiers có thể liên kết tới cá nhân |
-| “TTL 24 giờ chắc chắn xóa ngay sau 24 giờ” | TTL/retention có điều kiện, độ trễ cleanup, replica/backup khác nhau |
-| “DLQ dành cho debug, không cần policy” | DLQ thường giữ nguyên hoặc nhiều PII hơn bản gốc |
-| “Read-only consumer không gây rò” | Consumer có thể copy toàn bộ message ra file hoặc vendor |
-| “Xóa database row là xóa message cũ” | Broker/history/consumers có lifecycle riêng |
-| “Tombstone là secure erasure” | Tombstone có semantics logic/compaction; không bảo đảm mọi bản vật lý đã biến mất |
+| “Consumer ACKed so the data is deleted” | ACKs/offsets reflect processing or broker progress; they do not prove all copies are erased |
+| “Queues are memory-only” | Depends on broker and config; often persistent, replicated, and archived |
+| “Message is encrypted so send the full DTO” | Encryption does not solve purpose/field minimization or consumer access rights |
+| “No name/email in body means anonymous” | Keys, headers, and quasi-identifiers still link back to individuals |
+| “24-hour TTL guarantees immediate deletion at 24h” | TTLs/retention have conditions, cleanup lag, and separate replicas/backups |
+| “DLQs are for debugging so no policy needed” | DLQs often hold the same or more PII than the original message |
+| “Read-only consumers cannot leak” | Consumers can export entire messages to files or external vendors |
+| “Deleting the DB row deletes old messages” | Brokers, histories, and consumers follow independent lifecycles |
+| “Tombstones equal secure erasure” | Tombstones follow logical/compaction semantics; physical bytes may remain |
 
-### 1.2. Data minimization bắt đầu trước lệnh publish
+### 1.2. Data minimization starts before calling publish
 
-Nếu notification chỉ cần thông tin rằng **appointment có thay đổi**, có thể gửi một event có scoped reference và version; consumer có quyền sẽ đọc trạng thái hiện hành từ hệ nguồn. Nếu cần gửi ngay email và template để thực thi notification, phải chứng minh **từng field** được sử dụng cho mục đích, thời điểm và recipient đó, không lấy nguyên customer object.
+If notifications only need to know that **an appointment changed**, emit an event carrying a scoped reference and version; authorized consumers then read current state from the source. When an email and template must accompany dispatch immediately, justify **every field** for that specific purpose, timing, and recipient rather than serializing the full customer object.
 
-## 2. Phân loại loại message và nhu cầu dữ liệu
+## 2. Classifying message types and data requirements
 
-| Message type | Ý nghĩa | Rủi ro về PII |
+| Message type | Meaning | PII risks |
 |---|---|---|
-| **Domain event / notification** | Thông báo sự kiện đã xảy ra | Dễ gửi snapshot đầy đủ dù consumer chỉ cần biết có thay đổi |
-| **Event-carried state transfer** | Gửi dữ liệu để downstream duy trì state | PII lan rộng, correction/deletion khó propagate |
-| **Command** | Yêu cầu một hành động có quyền | Payload có thể chứa contact/secret ngoài nhu cầu |
-| **Work item/job** | Việc cần xử lý sau | Retry/DLQ giữ dữ liệu khi job fail |
-| **CDC/changelog** | Chuyển thay đổi từ database | Before/after images, row keys, tombstones, snapshots |
-| **Integration/webhook** | Gửi sự kiện sang bên thứ ba | Recipient, region, subprocessor, contract và replay |
-| **Audit/security event** | Ghi nhận hành vi | Có thể chứa identifiers, actor metadata, raw error |
-| **Analytics event** | Đo lường hoạt động | Cross-context tracking và high-cardinality IDs |
-| **AI/RAG processing job** | OCR, embedding, infer | Raw notes, files, prompts, model/provider copies |
+| **Domain event / notification** | Signals a domain occurrence | Tempting to ship full snapshots when consumers only need a change signal |
+| **Event-carried state transfer** | Ships data so downstream maintains state | PII spreads widely; corrections/deletions are hard to propagate |
+| **Command** | Requests an authorized action | Payloads may include unneeded contacts or secrets |
+| **Work item/job** | Deferred background task | Retries/DLQs retain data whenever jobs fail |
+| **CDC/changelog** | Streams database mutations | Before/after images, row keys, tombstones, snapshots |
+| **Integration/webhook** | Sends events to third parties | Recipients, regions, subprocessors, contracts, replays |
+| **Audit/security event** | Records security actions | May expose identifiers, actor metadata, raw errors |
+| **Analytics event** | Measures activity | Cross-context tracking and high-cardinality IDs |
+| **AI/RAG processing job** | OCR, embeddings, inference | Raw notes, files, prompts, model/provider copies |
 
-### 2.1. Event notification và state transfer là hai lựa chọn có đánh đổi
+### 2.1. Event notification vs. state transfer trade-offs
 
-**Notification:** Gửi `appointmentRef`, `eventType`, `version`. Consumer tra source hiện hành, được kiểm tra quyền và có thể không lấy dữ liệu cũ khi policy đổi. Nhưng cách này cần source lookup, xử lý latency/availability và source state có thể đã thay, không phù hợp cho tất cả nghiệp vụ lịch sử/audit.
+**Notification:** Sends `appointmentRef`, `eventType`, `version`. Consumers query the current source, undergo permission checks, and skip stale data when policies change. Trade-off: requires source lookups, introduces latency/availability coupling, and current state may differ from event time, making it unsuitable for all historical audit workflows.
 
-**State transfer:** Gửi đủ dữ liệu tối thiểu cho consumer xử lý độc lập hoặc xây projection. Tuy nhiên dữ liệu đã phát là một bản sao phải có classification, version, recipient, retention, sửa/xóa và evidence riêng.
+**State transfer:** Ships minimal data so consumers operate autonomously or maintain projections. However, emitted data forms a governed copy requiring its own classification, version, recipients, retention, correction/deletion handling, and evidence.
 
-Không có quy tắc “luôn chỉ gửi ID” cho mọi hệ thống. **Quyết định dựa trên mục đích, consistency, autonomy, data sensitivity và khả năng kiểm soát bản sao**.
+There is no universal “ID-only everywhere” rule. **Decide based on purpose, consistency, autonomy, sensitivity, and ability to control copies**.
 
-### 2.2. Command cần quyền hiện hành
+### 2.2. Commands require current authorization
 
-Một `SendReminderCommand` không nên chỉ chứa `email` và `sendNow=true` từ nguồn không đáng tin, khiến consumer không biết ai phê duyệt việc gửi. Command cần workflow identity/purpose/permission refs; consumer recheck các điều kiện hiện hành khi có khả năng thay đổi.
+A `SendReminderCommand` should never carry just `email` and `sendNow=true` from an untrusted source, leaving consumers blind to who approved dispatch. Commands require workflow identity, purpose, and permission references; consumers recheck current conditions whenever state may have shifted.
 
-### 2.3. CDC không tự là sự cho phép sử dụng dữ liệu
+### 2.3. CDC access is not blanket license to use data
 
-Có quyền truy cập CDC của database không có nghĩa mọi subscriber được phép nhận before/after toàn bộ customer data. CDC connector, publication/filter, schema registry, topic ACL và recipient contracts vẫn phải ràng buộc mục đích.
+Access to database CDC streams does not authorize every subscriber to consume full before/after customer records. CDC connectors, publications/filters, schema registries, topic ACLs, and recipient contracts must still enforce purpose boundaries.
 
-## 3. PII có thể nằm ở đâu trong một message?
+## 3. Where can PII hide in a message?
 
-Một message thực tế có các phần:
+An actual message spans multiple parts:
 
 ~~~text
 topic/queue name
@@ -103,72 +103,72 @@ audit, logs, backups, metrics, exports
 
 ### 3.1. Payload
 
-Body có thể chứa tên, email, điện thoại, địa chỉ, tài khoản, notes, tệp đính kèm, dữ liệu tài chính, thuộc tính nhạy cảm hoặc dữ liệu suy luận. Với nested JSON, policy phải kiểm soát **từng path**, không chỉ những fields top-level.
+Bodies can contain names, emails, phones, addresses, accounts, notes, attachments, financial details, sensitive attributes, or inferred traits. With nested JSON, policies must inspect **every path**, not solely top-level keys.
 
-### 3.2. Message key và partition key
+### 3.2. Message keys and partition keys
 
-Một key dùng email hoặc số điện thoại có thể tồn trong log, partition metadata và topic ngay cả khi payload được mask. Dùng **opaque internal reference có kiểm soát** khi thật sự cần partition ordering; reference có thể vẫn là dữ liệu cá nhân có khả năng liên kết, không tự được gọi anonymous.
+Keys containing emails or phone numbers linger in logs, partition metadata, and topics even when bodies are masked. Use **controlled opaque internal references** when partition ordering is genuinely needed; recognize such references remain linkable personal data, not anonymous.
 
-### 3.3. Headers/attributes
+### 3.3. Headers and attributes
 
-Headers có thể mang `tenantId`, `userId`, `Authorization`, cookie, session token, trace ID, request path hoặc original destination. Không gửi secret hoặc raw identity fields trong headers chỉ để debug. Message attributes cũng có thể được broker/log/monitor lưu hoặc forward.
+Headers can carry `tenantId`, `userId`, `Authorization`, cookies, session tokens, trace IDs, request paths, or original destinations. Never place secrets or raw identities into headers just for debugging. Message attributes can also be persisted or forwarded by brokers, logs, and monitors.
 
-### 3.4. Trace context và baggage
+### 3.4. Trace context and baggage
 
-Các standard trace IDs thường được dùng để correlate, nhưng **baggage** do ứng dụng gắn có thể chứa email/account ID và được tự động truyền sang nhiều systems. Tracing không có nghĩa được phép lan truyền mọi business attribute.
+Standard trace IDs support correlation, yet application-attached **`baggage`** often carries emails or account IDs and propagates automatically across many services. Tracing never justifies broadcasting business attributes everywhere.
 
-### 3.5. Error envelope và DLQ metadata
+### 3.5. Error envelopes and DLQ metadata
 
-Một exception có thể chứa toàn bộ JSON malformed, raw customer row hoặc API response. DLQ có thể chứa **original message + stack trace + raw payload copy**, nên nhạy cảm hơn message gốc. Cần safe error code, metadata refs, controls và retention.
+Exceptions can capture whole malformed JSON payloads, raw customer rows, or API responses. DLQs frequently store **original message + stack trace + raw payload copy**, making them more sensitive than the main topic. Enforce safe error codes, metadata refs, access controls, and retention.
 
-### 3.6. Topic/queue names và resource labels
+### 3.6. Topic/queue names and resource labels
 
-Tên topic như `contact-email-jane...` hoặc cloud object path chứa user ID làm lộ identity qua control plane. Tên resources nên theo service/domain, không theo subject cụ thể; ACL và audit metadata vẫn cần bảo vệ.
+Topic names like `contact-email-jane...` or cloud paths embedding user IDs leak identities via the control plane. Name resources by service/domain rather than individual subjects, and protect ACLs and audit metadata.
 
-## 4. Quy trình quyết định message payload tối thiểu
+## 4. Decision process for minimal message payloads
 
-Trước khi định nghĩa một event, hỏi:
+Before defining an event, ask:
 
-1. **Purpose:** Tác vụ nghiệp vụ nào cần message này?
-2. **Owner:** Ai chịu trách nhiệm source, producer, broker, consumer và recipient?
-3. **Recipient:** Những consumer groups/tenants/vendors nào được đọc?
-4. **Data categories:** Payload có PII trực tiếp, quasi-identifiers, text tự do, secret hoặc inferred data không?
-5. **Field necessity:** Từng field có được consumer sử dụng thật không?
-6. **Timing:** Consumer cần snapshot tại event-time hay giá trị mới nhất?
-7. **Authorization:** Quyền/purpose có thể bị thu hồi trước khi xử lý không?
-8. **Retention:** Message, retry, DLQ, archive, replay và downstream copies giữ bao lâu?
-9. **Deletion/correction:** Dữ liệu thay đổi thì message cũ được hạn chế/xử lý ra sao?
-10. **Alternative:** Có thể gửi reference, safe category hoặc aggregate thay raw values không?
-11. **Failure handling:** Nếu source unavailable, job lỗi, replay hay vendor timeout thì điều gì xảy ra?
-12. **Evidence:** Làm sao chứng minh field/recipient/retention đúng ở actual broker và downstream?
+1. **Purpose:** Which business workflow requires this message?
+2. **Owner:** Who owns the source, producer, broker, consumer, and recipient?
+3. **Recipients:** Which consumer groups, tenants, or vendors may read it?
+4. **Data categories:** Does the payload contain direct PII, quasi-identifiers, free text, secrets, or inferred data?
+5. **Field necessity:** Does each consumer genuinely use every field?
+6. **Timing:** Does the consumer need an event-time snapshot or the latest state?
+7. **Authorization:** Could permissions or purpose be revoked prior to processing?
+8. **Retention:** How long are messages, retries, DLQs, archives, replays, and downstream copies retained?
+9. **Deletion/correction:** How are older messages constrained or reconciled when data changes?
+10. **Alternatives:** Can references, safe categories, or aggregates replace raw values?
+11. **Failure handling:** What happens on source outages, job failures, replays, or vendor timeouts?
+12. **Evidence:** How do you verify fields, recipients, and retention at actual brokers and downstream sinks?
 
-### 4.1. Một message contract theo mục đích
+### 4.1. Purpose-driven message contract
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| event_ref/version | Loại event và phiên bản schema |
-| purpose_ref | Mục đích đã được phê duyệt |
-| producer_ref | Identity producer |
-| allowed_consumers | Danh sách consumer groups/workloads |
-| source_asset_refs | Data lineage |
-| payload_field_allowlist | Paths được phép gửi |
-| key/header_allowlist | Metadata được phép |
-| classification | Mức nhạy cảm sau transformation |
-| tenant/record scope | Phạm vi truy cập |
-| event_time + source_version | Semantics thời gian |
-| retention_policy_refs | Topic/retry/DLQ/backup |
-| correction/delete behavior | Propagation và replay guard |
-| external_recipient_refs | Vendor/region/contract |
-| approval/version | Governance |
-| audit_evidence_ref | Bằng chứng tối thiểu |
+| `event_ref`/version | Event type and schema version |
+| `purpose_ref` | Approved processing purpose |
+| `producer_ref` | Producer workload identity |
+| `allowed_consumers` | Approved consumer groups/workloads |
+| `source_asset_refs` | Data lineage |
+| `payload_field_allowlist` | Permitted JSON/schema paths |
+| `key`/`header_allowlist` | Permitted metadata |
+| `classification` | Sensitivity tier post-transformation |
+| `tenant`/record scope | Access scope |
+| `event_time` + `source_version` | Temporal/version semantics |
+| `retention_policy_refs` | Topic/retry/DLQ/backup lifespans |
+| `correction`/`delete` behavior | Propagation and replay guards |
+| `external_recipient_refs` | Vendors, regions, contracts |
+| `approval`/version | Governance sign-off |
+| `audit_evidence_ref` | Minimal evidence handle |
 
-### 4.2. Consumer mới không tự có quyền đọc topic cũ
+### 4.2. New consumers do not inherit access to old topics
 
-Một topic được tạo cho notification không mặc nhiên phù hợp dùng cho marketing hoặc AI training. **Consumer subscription là một quyết định chia sẻ dữ liệu**: đánh giá purpose, field classes, retention và vùng xử lý trước khi cấp ACL.
+A topic built for notifications is not automatically valid for marketing or AI training. **Granting a consumer subscription is a data-sharing decision**: review purpose, field categories, retention, and processing regions before issuing ACLs.
 
-## 5. Thiết kế payload: raw DTO so với minimal event
+## 5. Payload design: raw DTO vs. minimal event
 
-### 5.1. Phản ví dụ: toàn bộ thông tin khách hàng
+### 5.1. Counterexample: full customer profile
 
 ~~~json
 {
@@ -176,7 +176,7 @@ Một topic được tạo cho notification không mặc nhiên phù hợp dùng
   "tenantId": "tenant-demo-a",
   "customer": {
     "customerRef": "customer-demo-11",
-    "fullName": "Khách hàng giả lập",
+    "fullName": "Synthetic Customer",
     "email": "contact.demo@example.test",
     "phone": "000-000-0000",
     "postalAddress": "fictional-test-address",
@@ -191,9 +191,9 @@ Một topic được tạo cho notification không mặc nhiên phù hợp dùng
 }
 ~~~
 
-Nếu consumer chỉ cần bật cờ reminder job, nhiều trường trên không có necessity. Chúng vẫn bị broker, DLQ, consumer logging hoặc connector giữ lại.
+If a consumer only triggers a reminder job, most fields above lack necessity. Yet brokers, DLQs, consumer logs, and connectors retain them all.
 
-### 5.2. Lựa chọn A: event thông báo tối thiểu
+### 5.2. Option A: minimal notification event
 
 ~~~json
 {
@@ -206,11 +206,11 @@ Nếu consumer chỉ cần bật cờ reminder job, nhiều trường trên khô
 }
 ~~~
 
-`appointmentRef` là internal reference **vẫn cần bảo vệ**; consumer phải dùng trusted identity/tenant scope để fetch source và recheck quyền/purpose. Không tự coi message anonymous.
+`appointmentRef` remains an internal identifier **needing protection**; consumers use trusted identities and tenant scopes to fetch source data and recheck rights/purpose. Never treat this message as anonymous.
 
-### 5.3. Lựa chọn B: command có tối thiểu thông tin thực thi
+### 5.3. Option B: command with strictly minimal execution context
 
-Trong một số workflow, notification worker phải nhận contact address đã được phép tại thời điểm xử lý và không thể tra source. Có thể cần message riêng của **delivery purpose**, mã hóa/giới hạn retention/access cụ thể và recheck về quyền gửi. Không biến message đó thành public domain event.
+In some workflows, a notification worker must resolve an approved contact handle at dispatch time without full source access. Use a dedicated **delivery-purpose** message with explicit encryption, access/retention bounds, and permission rechecks—never promote it to a broad public domain event.
 
 ~~~json
 {
@@ -224,51 +224,51 @@ Trong một số workflow, notification worker phải nhận contact address đ�
 }
 ~~~
 
-Handle có thể resolve qua vault/service có thẩm quyền và có expiry; **không phải phép màu xóa dữ liệu**, vì handle, lookup và delivery logs đều là các bản sao/đường truy cập cần kiểm soát.
+The handle resolves through an authorized vault/service with expiry; **it is not a magic deletion trick**, because handles, lookups, and delivery logs are still copies/access paths requiring governance.
 
-### 5.4. Chọn phương án phù hợp
+### 5.4. Choosing the right option
 
-| Tiêu chí | Reference-only | State trong message |
+| Criterion | Reference-only | State inside message |
 |---|---|---|
-| PII trên broker | Có thể giảm đáng kể | Tăng theo fields |
-| Source lookup | Thường cần | Có thể không cần |
-| Historical snapshot correctness | Phụ thuộc source/version handling | Có thể tự đủ nhưng chứa PII cũ |
-| Revocation/correction trước xử lý | Dễ recheck current state | Cần replay guard/revalidation |
-| Offline consumer autonomy | Hạn chế hơn | Có thể cao hơn |
-| Retention/deletion burden | Ít payload, vẫn có refs/logs | Nhiều nơi phải dọn dữ liệu cụ thể |
-| Recipient sharing | Vẫn phải xét | Càng cần hạn consumer ACL |
-| Data residency | Topic metadata vẫn được xử lý | Raw fields có thể ra thêm region |
+| PII on broker | Significantly reduced | Scales with emitted fields |
+| Source lookup | Usually needed | May be avoided |
+| Historical snapshot accuracy | Depends on source/version handling | Self-contained, yet retains stale PII |
+| Pre-processing revocation/correction | Easy current-state rechecks | Requires replay guards and revalidation |
+| Offline consumer autonomy | More constrained | Potentially higher |
+| Retention/deletion burden | Less payload, still refs/logs | More stores requiring targeted cleanup |
+| Recipient sharing | Still must evaluate | Demands tighter consumer ACLs |
+| Data residency | Topic metadata still processed | Raw fields may cross extra regions |
 
-## 6. Data classification và derived/correlated identifiers
+## 6. Data classification and derived/correlated identifiers
 
-Thông tin định danh không chỉ là email hay số giấy tờ. Trong queue có thể có:
+Identifying data extends beyond emails and national IDs. Queues frequently hold:
 
-- Direct identifiers: email, phone, name, account identifier.
-- Stable pseudonyms: hashed customer ID, UUID map được về cá nhân.
-- Quasi-identifiers: exact timestamp, geo, rare device, location.
-- Sensitive content: free-text support notes, uploaded files, medical/payment details khi tồn tại.
-- Inferred labels: scoring, preferences, segmentation hoặc risk flags.
-- Secret/auth credentials: tokens, session values, API keys.
-- Metadata: message keys, partitioning, correlation, routing và trace.
-- Aggregates: group nhỏ hoặc combinations gây re-identification.
+- Direct identifiers: emails, phone numbers, names, account IDs.
+- Stable pseudonyms: hashed customer IDs, UUIDs mappable back to individuals.
+- Quasi-identifiers: exact timestamps, coordinates, rare devices, locations.
+- Sensitive content: free-text support notes, uploaded files, health/payment details when present.
+- Inferred labels: scores, preferences, segments, risk flags.
+- Secrets/credentials: tokens, session IDs, API keys.
+- Metadata: message keys, partitioning, correlation, routing, and traces.
+- Aggregates: small groups or combinations enabling re-identification.
 
-### 6.1. Hashing không tự anonymous
+### 6.1. Hashing does not make data anonymous
 
-Hash email không key/salt đúng thiết kế có thể bị dictionary attack. Hash ID ổn định còn tạo cross-topic linkage. Nếu dùng pseudonymization, cần **mapping/key controls, allowed joins, purpose và deletion**; đánh giá tính anonymous cần threat model ngữ cảnh.
+Unsalted/unkeyed email hashes fall easily to dictionary attacks. Stable hashed IDs enable cross-topic linkage. When using pseudonymization, govern **mapping/key access, permitted joins, purposes, and deletion**; assess anonymity against real threat models.
 
-### 6.2. Có thể giảm độ chính xác nhưng vẫn còn PII
+### 6.2. Lowering precision can still leave PII behind
 
-Thay timestamp giây thành date bucket, bỏ IP chi tiết, chỉ dùng error codes hoặc capped counts có thể giảm rủi ro. Nhưng nếu message key giữ customerRef bền vững, một số output vẫn liên kết được. Mức nhãn sau transform phải được đánh giá, không auto hạ.
+Replacing per-second timestamps with date buckets, dropping fine IPs, or capping counts reduces exposure. Yet if message keys retain durable `customerRef`s, outputs remain linkable. Re-assess classification after transforms rather than auto-downgrading.
 
 ### 6.3. Classification propagation
 
-Nếu source là CONFIDENTIAL_PERSONAL, một event chứa cùng raw fields không được tự gắn INTERNAL chỉ vì đưa qua broker. Các transforms tạo derived fields hoặc embeddings cũng cần classification theo content và inference risk.
+If a source is `CONFIDENTIAL_PERSONAL`, emitting its raw fields onto a broker never makes it `INTERNAL`. Transforms producing derived fields or embeddings also need content and inference classification.
 
-### 6.4. Một topic hỗn hợp làm mở rộng quyền đọc
+### 6.4. Mixed topics widen read access
 
-Một topic chứa cả public operational events và message chứa sensitive support notes khiến consumer muốn đọc public events phải có quyền tới channel có PII. **Phân tách topic theo data class, purpose và recipient scope** khi thích hợp để tránh grant rộng. Không phân topic per-person/PII trong tên làm lộ identity.
+Mixing public operational events with sensitive support notes on one topic forces consumers needing only public events to hold access to a PII-bearing channel. **Split topics by data class, purpose, and recipient scope** where fitting to avoid broad grants—without naming topics after individuals.
 
-## 7. Luồng dữ liệu và các bản sao của queue
+## 7. Queue data flows and copies
 
 ~~~mermaid
 flowchart TD
@@ -296,160 +296,160 @@ flowchart TD
     R --> K
 ~~~
 
-### 7.1. Source → outbox cũng là bản sao
+### 7.1. Source → outbox is already a copy
 
-Transactional outbox có thể giúp nhất quán giữa database và publish event, nhưng outbox table lưu payload/metadata. Nếu nguyên customer DTO nằm trong outbox, dữ liệu thừa tồn ở database trước khi vào broker. **Outbox cũng cần field minimization và retention/cleanup**.
+A transactional outbox coordinates DB writes with event publishing, yet the outbox table stores payloads and metadata. Placing full `CustomerDTO` JSON in an outbox leaves excess data sitting in the DB before reaching the broker. **Outboxes also need field minimization and retention/cleanup**.
 
-### 7.2. Producer retry buffer
+### 7.2. Producer retry buffers
 
-SDK/client producer có thể buffer messages trong memory/disk trong thời gian retry. Nếu ứng dụng crash, có thể có diagnostic dump. Cần xem behavior thực tế và không log nguyên message khi send fail.
+Producer SDKs buffer messages in memory or local disk during retries. Process crashes can emit diagnostic dumps. Inspect real SDK behavior and avoid logging raw messages on send failures.
 
-### 7.3. Replication và broker persistence
+### 7.3. Replication and broker persistence
 
-Khi replication factor lớn hơn một hoặc dịch vụ queue giữ nhiều copies, **một publish có thể tạo nhiều bản vật lý**. Chỉ xóa record từ view một consumer chưa chứng minh các copies đã xóa.
+With replication factor > 1 or multi-copy managed queues, **one publish creates multiple physical copies**. Deleting a record from one consumer's view never proves replicas are gone.
 
-### 7.4. Replay mở lại khả năng đọc lịch sử
+### 7.4. Replays reopen historical reads
 
-Một consumer group có thể reset offset để đọc từ trước, hoặc một backup phục hồi topic. Access grant mới cho một group có thể mở quyền đọc **message lịch sử**, không chỉ message sinh sau approval. Quyết định chia sẻ phải tính backlog và historical data class.
+Consumer groups resetting offsets or restored topics expose old events. Granting a new consumer group topic access can expose **historical backlogs**, not solely future messages. Sharing reviews must include backlog and historical data sensitivity.
 
-## 8. Tenant isolation và consumer authorization
+## 8. Tenant isolation and consumer authorization
 
-### 8.1. Producer phải xác minh scope trước khi gửi
+### 8.1. Producers must verify scope before emitting
 
-Một API nhận `tenantId` và `customerRef` do client nhập không được dùng trực tiếp để publish record của tenant khác. Backend phải xác thực actor, tenant/record, purpose và consumer destination, rồi dựng message từ verified source.
+An API accepting client-provided `tenantId` and `customerRef` must never use them directly to publish another tenant's records. Backends authenticate actor, tenant/record ownership, purpose, and consumer destination, building messages solely from verified sources.
 
-### 8.2. Topic ACL không luôn đủ cho từng tenant
+### 8.2. Topic ACLs rarely isolate per tenant
 
-Broker thường quản quyền ở cluster/topic/queue/group/account hoặc resource; **không tự biết user trong payload thuộc tenant nào**. Nếu nhiều tenants dùng chung topic, cần trust-boundary rõ và consumer enforce tenant scope. Khi rủi ro cao, cân nhắc tách channel/account và giảm data class theo recipient. Không mặc định tách topic là đủ nếu credentials rộng.
+Brokers enforce permissions per cluster, topic, queue, or consumer group—they **cannot inspect which tenant owns a record inside the payload**. When multiple tenants share a topic, define clear trust boundaries and consumer tenant enforcement. For high-risk workloads, split channels/accounts and lower data classes per recipient rather than trusting overly broad credentials.
 
-### 8.3. Message tenantRef vẫn có thể bị giả
+### 8.3. Message `tenantRef`s can still be forged
 
-Nếu consumer tin header `tenantId` như bằng chứng quyền, một producer không đáng tin có thể tạo cross-tenant command. Consumers phải xác thực producer identity và tính toàn vẹn, đối chiếu record source/tenant/version theo workflow đáng tin. **Metadata trong message không tự là authorization**.
+If consumers treat header `tenantId` as authority, untrusted producers can trigger cross-tenant commands. Consumers must authenticate producer identities and integrity, reconciling source, tenant, and version via trusted workflows. **Message metadata never substitutes for authorization**.
 
-### 8.4. Consumer group access và replay
+### 8.4. Consumer group access and replays
 
-Một user có quyền xem consumer lag metrics không nên mặc định có quyền browse payload DLQ. Một engineer có quyền restart consumer không tự có quyền export PII. Phân tách **operate, inspect metadata, inspect payload by approval, replay, delete, audit**.
+Engineers authorized to view consumer lag metrics should not automatically gain DLQ payload browsing rights. Operators restarting consumers should not gain bulk PII export rights. Separate **operate, view metadata, approved payload inspection, replay, delete, and audit**.
 
-### 8.5. Shared DLQ là điểm vượt tenant
+### 8.5. Shared DLQs cross tenant boundaries
 
-Nếu nhiều tenants hoặc security classes dùng chung DLQ, support tool có thể hiện raw message của tenant khác. Hạn quyền theo queue/purpose, scrub UI, segregate khi cần và kiểm tra lineage/backlog trước khi cấp quyền.
+When multiple tenants or sensitivity tiers share one DLQ, support consoles can expose tenant A's raw message to tenant B's operator. Scope queue access by purpose, sanitize UI views, segregate DLQs where needed, and audit backlog lineage before granting access.
 
-## 9. Broker authorization, network và secret handling
+## 9. Broker authorization, networking, and secret handling
 
-Các lớp kỹ thuật cần kết hợp:
+Combine technical layers:
 
-| Lớp | Mục tiêu | Giới hạn |
+| Layer | Objective | Limitation |
 |---|---|---|
-| Broker identity | Phân biệt producer/consumer/admin | Identity không quyết định business purpose |
-| ACL/IAM | Restrict topic/queue/group/operations | Có thể rộng hơn record/field scope |
-| Network segmentation | Hạn endpoint có thể kết nối | Không chặn authorized mass export |
-| TLS và peer verification | Bảo vệ transport | Không ngăn consumer plaintext logging |
-| At-rest encryption | Hạn một số rủi ro storage | Không thay minimization |
-| Producer/schema policy gate | Chặn fields ngoài scope trước publish | Cần runtime enforcement/coverage |
-| Consumer current-state checks | Chặn sử dụng data cũ/trái quyền | Cần availability/freshness thiết kế |
-| DLP/content validation | Phát hiện payload nhạy cảm | Có false positives/negatives |
-| Audit | Truy vết quyền/action | Không ghi raw PII/secret |
-| Retention/DLQ policy | Quản vòng đời bản sao | Không xóa tự động mọi downstream copy |
+| Broker identity | Separate producers, consumers, admins | Identity does not verify business purpose |
+| ACLs/IAM | Restrict topics, queues, groups, ops | Often broader than record/field scopes |
+| Network segmentation | Limit reachable endpoints | Cannot stop authorized bulk exports |
+| TLS and peer verification | Protect data in transit | Does not stop plaintext logging at consumers |
+| At-rest encryption | Mitigate storage exposure | Does not replace payload minimization |
+| Producer/schema policy gate | Block out-of-scope fields pre-publish | Requires runtime enforcement/coverage |
+| Consumer current-state checks | Block stale/unauthorized usage | Demands availability/freshness design |
+| DLP/content validation | Spot sensitive payloads | Suffers false positives/negatives |
+| Auditing | Trace principals and actions | Must exclude raw PII/secrets |
+| Retention/DLQ policies | Govern copy lifespans | Does not auto-delete downstream copies |
 
 ### 9.1. Per-workload credentials
 
-Đừng để all services dùng một `broker-admin` credential. Producer chỉ cần publish approved topics; consumer chỉ cần đọc subscription được duyệt; monitoring có thể xem metadata mà không đọc messages; ops replay cần quyền tách biệt và approval theo risk.
+Never let every service share a `broker-admin` account. Producers publish solely to approved topics; consumers read only approved subscriptions; monitors view metadata without payload reads; ops replays sit behind scoped grants and risk-based approvals.
 
-### 9.2. Không đặt secret trong headers
+### 9.2. Keep secrets out of headers
 
-Header `Authorization: Bearer ...` hoặc cookie phiên làm một message có thể trở thành credential leak. Nếu consumer cần gọi API, dùng **workload identity hoặc token scoped/short-lived được cấp tại thời điểm call**, không mang client credentials trong queue.
+Putting `Authorization: Bearer ...` or session cookies into messages turns queues into credential leak vectors. When consumers must call downstream APIs, use **workload identities or short-lived scoped tokens obtained at call time**, never carrying client credentials through queues.
 
-### 9.3. Mã hóa payload có giới hạn
+### 9.3. Limits of payload encryption
 
-Field/payload encryption có thể phù hợp khi broker/ops không cần đọc plaintext; phải quản keys, rotation, decrypt permissions, recipients và error handling. **Không coi encrypted PII là anonymous hoặc được phép chia sẻ tới mọi tenant/vendor**.
+Field/payload encryption helps when brokers or ops should not see plaintext, yet demands key management, rotation, decrypt scopes, recipient controls, and safe error handling. **Never treat encrypted PII as anonymous or shareable with arbitrary tenants/vendors**.
 
-### 9.4. Producer/consumer plugin và middleware
+### 9.4. Producer/consumer plugins and middleware
 
-Framework serializers, interceptors, schema registry clients, exception handlers và observability agents có thể tự copy headers/body. Khi thêm middleware/SDK, review actual payload/retention/egress, không chỉ code business producer.
+Framework serializers, interceptors, schema registry clients, exception handlers, and telemetry agents can silently copy headers or bodies. When introducing middleware or SDKs, verify actual wire payloads, retention, and egress rather than reading producer code alone.
 
-## 10. Kafka: retention, compaction, consumer offsets và PII
+## 10. Kafka: retention, compaction, consumer offsets, and PII
 
-Apache Kafka là distributed log; records có thể tồn sau khi một consumer đọc xong. Kafka topic retention là cơ chế **quản log**, không đồng nghĩa business event acknowledgement hoặc per-person deletion guarantee.
+Apache Kafka is a distributed log; records persist after consumers read them. Topic retention is a **log management control**, not business event acknowledgment or per-subject erasure.
 
-### 10.1. Retention theo thời gian/dung lượng
+### 10.1. Time and size retention
 
-Kafka có thể cấu hình retention time/size, cleanup policy và segment behavior. Việc xóa thường diễn ra theo segment/async housekeeping; **không bảo đảm một record biến mất đúng thời điểm expiry hay khỏi mọi backup/mirror**.
+Kafka configures time/bytes retention, cleanup policies, and segments. Deletion runs asynchronously per segment; **it never guarantees a record vanishes at the exact expiry millisecond or from mirrors/backups**.
 
-### 10.2. Consumer offset không xóa record
+### 10.2. Consumer offsets do not delete records
 
-Commit offset nghĩa là consumer group đã ghi tiến độ theo semantics ứng dụng; record vẫn có thể được consumer group khác đọc hoặc replay trong retention window. Không đánh đồng “đã xử lý” với “đã purge PII”.
+Committing an offset records consumer group progress; other consumer groups can still read or replay the record inside the retention window. Never equate “processed” with “PII purged.”
 
-### 10.3. Log compaction không phải xóa bảo mật tức thì
+### 10.3. Log compaction is not instant secure erasure
 
-Compacted topic có thể giữ record cuối cho từng key, các bản cũ có thể tồn cho tới khi compactor chạy. **Tombstone** giúp mô tả logical deletion theo key và có cơ chế retention/compaction riêng; các record trước đó, backups, caches và downstream stores có thể vẫn còn. Không dùng tombstone như bằng chứng mọi raw bytes đã xóa.
+Compacted topics keep the latest record per key, while older versions persist until compaction runs. **Tombstones** express logical key deletion with dedicated retention/compaction rules, yet older records, backups, caches, and downstream stores may survive. Never cite tombstones as proof all raw bytes are gone.
 
-### 10.4. Record keys có thể là dữ liệu cá nhân
+### 10.4. Record keys can be personal data
 
-Nếu key là email hoặc stable customer identifier, compaction và partition ordering làm key xuất hiện xuyên nhiều records. Cân nhắc opaque per-purpose key, nhưng cũng quản linkability và xóa/mapping lifecycle.
+Using emails or stable customer IDs as keys spreads them across partitions and compacted histories. Consider opaque per-purpose keys while managing linkability and mapping/deletion lifecycles.
 
-### 10.5. Topic partitions, replicas và mirroring
+### 10.5. Topic partitions, replicas, and mirroring
 
-Cùng một record có thể nằm trên các broker replicas và được replicate cross-cluster hoặc mirror sang region/vendor. Từng topology component cần inventory, ACL/retention, region approval, restore và deletion evidence.
+Records live on broker replicas and may mirror cross-cluster or cross-region/vendor. Every topology hop requires inventory, ACLs/retention, region approval, restore controls, and deletion evidence.
 
-### 10.6. Retention policy theo topic, không theo người
+### 10.6. Retention is per topic, not per individual
 
-Với log topic shared nhiều customers, không có thao tác đơn giản “xóa ngay mọi message của một khách” tương đương DELETE SQL row mà vẫn giữ semantics cho người khác. Thiết kế **ngay từ đầu** giảm PII, chia topic theo purpose/risk, versioned lookup hoặc short-lived delivery channel. Nếu cần per-subject deletion, phải có architecture/workflow phù hợp và giới hạn của broker.
+In multi-customer shared topics, there is no simple equivalent to deleting one SQL row while preserving everyone else's semantics. **Design minimization upfront**: strip PII, split topics by purpose/risk, use versioned lookups, or run short-lived channels. Strict per-subject deletion demands tailored architectures acknowledging broker limits.
 
-### 10.7. Exactly-once không giải quyết privacy
+### 10.7. Exactly-once does not solve privacy
 
-Kafka transactions/idempotence có thể hỗ trợ các bảo đảm xử lý trong một scope nhất định; không tự loại dữ liệu thừa, ngăn raw log, hoặc làm action bên ngoài (email/vendor/API) exactly once trên toàn hệ thống. Data retention và privacy compliance là vấn đề độc lập.
+Kafka transactions and idempotence deliver processing guarantees within scoped boundaries; they never strip excess fields, prevent raw logs, or make external API/email actions globally exactly-once. Retention and privacy compliance remain separate problems.
 
-## 11. RabbitMQ: ACK/NACK, TTL và dead-letter
+## 11. RabbitMQ: ACK/NACK, TTL, and dead-lettering
 
-RabbitMQ thường dùng queues/exchanges/bindings và consumer acknowledgments. Cách lưu và expire tùy queue type, durability/persistence và cấu hình cụ thể.
+RabbitMQ relies on queues, exchanges, bindings, and consumer acknowledgments. Storage and expiration vary with queue types, durability/persistence, and policies.
 
-### 11.1. ACK chỉ xác nhận xử lý queue
+### 11.1. ACKs only confirm queue processing
 
-Khi message được ACK, nó thường không còn là message chờ xử lý trong queue đó theo broker semantics, nhưng điều này không chứng minh message không tồn ở **quorum replicas, backup, retry, DLQ, logs hoặc consumer state**. Không đưa ra claim physical erasure từ một ACK.
+Once ACKed, a message normally leaves the pending queue per broker semantics, yet copies can remain across **quorum replicas, backups, retries, DLQs, logs, and consumer databases**. Never claim physical erasure from an ACK.
 
-### 11.2. TTL/expiry khác disposal của mọi bản
+### 11.2. TTL/expiry differs from full copy disposal
 
-Message TTL, queue TTL, dead-letter exchange (DLX) và policies có thể điều khiển vòng đời. Message expired có thể được discard hoặc dead-letter theo cấu hình; một số đường cleanup có timing phụ thuộc queue type/position. **Chuyển sang DLQ không có nghĩa đã loại PII**.
+Message TTLs, queue TTLs, and dead-letter exchanges (DLXs) steer lifecycles. Expired messages are discarded or dead-lettered per config, with cleanup timing varying by queue type and position. **Moving to a DLQ does not remove PII**.
 
-### 11.3. NACK/requeue và vòng lặp vô hạn
+### 11.3. NACK/requeue infinite loops
 
-Một poison message chứa PII có thể bị requeue liên tục, gây CPU churn và kéo dài thời gian tồn. Thiết kế retry count, backoff, poison handling và per-stage retention/owner; không log raw payload ở mỗi retry.
+Poison messages holding PII can spin in requeue loops, burning CPU and extending exposure. Configure retry budgets, backoff, poison handling, and per-stage retention/owners—never log raw payloads on every retry.
 
-### 11.4. Delivery payload với thông tin liên hệ
+### 11.4. Delivery payloads with contact info
 
-Nếu chỉ một notification worker cần email, đừng route full contact events tới fanout exchange mà nhiều analytics/support queues đều nhận. Routing topology phải phản ánh **approved recipients và data classes**.
+If only one notification worker needs email, never route full contact events through a fanout exchange feeding analytics and support queues. Routing topologies must mirror **approved recipients and data classes**.
 
-### 11.5. Quorum queues/replication cũng là data copies
+### 11.5. Quorum replicas are data copies too
 
-Queue có nhiều replicas nâng availability nhưng tăng storage locations. Quản ACL, node disks, backup, disposal, cluster region và keys theo data classification; read-only ops tools không tự an toàn.
+Replicated queues boost availability while multiplying storage locations. Enforce ACLs, disk encryption, backups, disposal, region controls, and keys aligned with classification; read-only ops tools are not harmless.
 
-## 12. SQS và cloud-managed queue: visibility, retention, DLQ
+## 12. SQS and cloud-managed queues: visibility, retention, DLQs
 
-Cloud-managed queues như Amazon SQS có semantics khác Kafka hoặc RabbitMQ, nhưng rủi ro privacy tương tự.
+Managed queues like Amazon SQS differ operationally from Kafka and RabbitMQ yet carry parallel privacy risks.
 
-### 12.1. Visibility timeout không xóa message
+### 12.1. Visibility timeout does not delete messages
 
-Khi consumer nhận message, message có thể trở nên tạm thời invisible với consumer khác. Nếu xử lý thất bại hoặc không delete theo API, message có thể được giao lại sau visibility timeout. **Receive != delete**.
+Receiving a message hides it temporarily from other consumers. On failure or missing delete calls, the message reappears once visibility expires. **Receive != delete**.
 
-### 12.2. Xóa message thành công vẫn cần scope
+### 12.2. Delete API success still needs scoping
 
-Delete operation có thể loại message khỏi active queue theo semantics provider, nhưng không chứng minh mọi backups, debug copies, downstream consumers và vendor logs đã xóa. Đừng báo “PII erased globally” chỉ vì delete API success.
+Calling delete removes the message from the active queue per provider semantics, without proving backups, debug logs, downstream stores, or vendor copies are gone. Never claim “PII erased globally” just because `DeleteMessage` succeeded.
 
-### 12.3. DLQ có vòng đời riêng
+### 12.3. DLQs follow independent lifecycles
 
-SQS DLQ có retention, access và redrive controls riêng; khi chuyển từ source sang DLQ, thời gian/tuổi message có semantics khác theo queue type và dịch vụ. Phải **kiểm tra tài liệu/cấu hình hiện hành của loại queue**, không giả định tất cả loại queue reset expiry giống nhau.
+SQS DLQs govern separate retention, access, and redrive controls; message age/expiration behaviors vary by queue type when moved from source queues. **Verify exact provider docs/configs per queue type** rather than assuming uniform expiry resets.
 
-### 12.4. Queue policy/IAM theo resource
+### 12.4. Resource-level IAM/queue policies
 
-Cloud IAM thường kiểm soát send/receive/delete/redrive/attribute read. Không tự enforce field-level record authorization, nên producer và consumer phải đảm bảo business-purpose scope. Hạn `PurgeQueue` và DLQ redrive quyền riêng, không trao cho mọi người chỉ cần xem metrics.
+Cloud IAM controls send, receive, delete, redrive, and attribute reads, not per-field record authorization inside payloads. Producers and consumers must enforce business-purpose scopes. Restrict `PurgeQueue` and DLQ redrive strictly away from metrics-only roles.
 
-### 12.5. Cross-account/region DLQ
+### 12.5. Cross-account and cross-region DLQs
 
-Dead-letter channel có thể nằm ở account/region khác tùy cấu hình. Đây là **data sharing/location change** cần owner, recipient, encryption, retention và review. Không coi vendor-managed queue tự đạt mọi nghĩa vụ chỉ vì là cloud service.
+Dead-letter queues may sit in separate accounts or regions. This constitutes a **data sharing/location boundary** requiring owners, recipient checks, encryption, retention, and reviews—never assume managed cloud queues handle compliance automatically.
 
-## 13. Retry, delay queue, DLQ và parking-lot: nơi PII dễ bị quên
+## 13. Retries, delay queues, DLQs, and parking lots: forgotten PII stores
 
-Một workflow có thể tạo nhiều lớp dữ liệu từ một message duy nhất:
+One message workflow spawns multiple tiers of copies:
 
 ~~~mermaid
 flowchart TD
@@ -470,73 +470,73 @@ flowchart TD
     G --> N["DLQ copies/logs"]
 ~~~
 
-### 13.1. DLQ phải có classification không thấp hơn source
+### 13.1. DLQs must never have lower classification than sources
 
-Khi serialize error, DLQ có thể chứa nguyên payload cộng stack trace hoặc raw request làm **mức nhạy cảm tăng**. Hãy áp allowlist ở error envelope, hạn quyền browse/redrive, riêng retention và audit, không gán DLQ là INTERNAL mặc định.
+On serialization errors, DLQs often hold the original payload plus stack traces or raw requests, **raising sensitivity**. Enforce allowlisted error envelopes, restrict browse/redrive grants, and define dedicated retention and audits—never mark DLQs INTERNAL by default.
 
-### 13.2. Bản gốc và bản retry có thể cùng tồn
+### 13.2. Originals and retries can coexist
 
-Tùy broker/framework, retry có thể được publish sang topic khác trước khi offset nguồn commit, hoặc giữ một bản trong broker cùng lúc. Đếm số message đã ACK không đo được tổng số copies.
+Depending on brokers and frameworks, retries publish to retry topics before committing source offsets or retain parallel copies. Counting ACKed messages misses concurrent copies.
 
-### 13.3. Retry không nên log nội dung mỗi lần lỗi
+### 13.3. Never log payloads on every retry failure
 
-Một message lỗi 100 lần có thể tạo 100 bản payload trong APM logs nếu exception handler in `record.value()`. Thay bằng **safe eventRef, schemaVersion, errorCode, attemptCount và consumerRef**, có log retention.
+A message failing 100 times creates 100 payload copies in APM if exception handlers print `record.value()`. Log **safe `eventRef`, `schemaVersion`, `errorCode`, `attemptCount`, and `consumerRef`** with bounded retention.
 
-### 13.4. Retry policy theo mục đích và chi phí rủi ro
+### 13.4. Retry policies bounded by purpose and risk
 
-Transient lỗi mạng có thể retry theo policy. Nhưng một message đã hết purpose hoặc recipient bị revoke thì việc retry **không còn hợp lệ chỉ vì còn trong queue**. Re-evaluate authorization, retention và sourceVersion trước action; không kéo dài PII vô hạn bằng exponential backoff.
+Transient network blips justify retries. Yet once a message's purpose expires or recipient access is revoked, retrying **becomes invalid even while sitting in a queue**. Re-check authorization, retention, and `sourceVersion` before execution; never stretch PII lifespan via infinite exponential backoff.
 
-### 13.5. Poison message và manual inspection
+### 13.5. Poison messages and manual inspection
 
-Nếu payload malformed chứa PII, đừng gắn raw JSON trong Slack ticket để debug. Ops UI có thể hiển thị metadata/minimized preview; truy cập raw có thể yêu cầu break-glass approval, hạn thời gian, audit và secured workspace.
+If malformed payloads hold PII, never paste raw JSON into Slack or tickets. Ops UIs should present metadata or minimized previews; raw inspection requires break-glass approval, time limits, audits, and isolated workspaces.
 
-### 13.6. DLQ không phải archive mặc định
+### 13.6. DLQs are not default archives
 
-DLQ là công cụ hỗ trợ xử lý lỗi, không phải nơi giữ bản sao vĩnh viễn cho mục đích “phòng khi cần”. Mỗi DLQ cần owner, maximum retention từ policy, triage cadence, disposition, delete/hold semantics và closed-loop monitoring.
+DLQs assist failure triage, not indefinite storage “just in case.” Every DLQ needs an owner, policy-backed max retention, triage cadence, disposition rules, hold semantics, and closed-loop monitoring.
 
-## 14. Replay: phát lại lịch sử mà không tái lộ thông tin cũ
+## 14. Replay: restoring history without re-exposing stale PII
 
-Replay có thể cần để phục hồi consumer, tái dựng projection hoặc sửa lỗi dữ liệu. Nhưng event lịch sử có thể mang:
+Replays support consumer recovery, projection rebuilds, and bug fixes. Historical events, however, may carry:
 
-- Email/phone trước khi được cập nhật.
-- Identity của người đã bị xóa hoặc hạn chế xử lý.
-- Processing purpose đã kết thúc.
-- Consent/notification preference cũ.
-- Tenant ownership hoặc account authorization đã đổi.
-- Schema/classification cũ không còn được phép.
-- Vendor endpoint cũ hoặc credential đã revoke.
+- Emails or phone numbers prior to updates.
+- Identities of deleted or restricted individuals.
+- Expired processing purposes.
+- Outdated consent or notification preferences.
+- Reassigned tenant ownership or revoked account permissions.
+- Superseded schemas/classifications no longer permitted.
+- Decommissioned vendor endpoints or revoked credentials.
 
-### 14.1. Event-time khác processing-time
+### 14.1. Event time vs. processing time
 
-Một event được tạo vào ngày A nhưng replay vào ngày B. Quyết định sử dụng PII phải xét **event facts có ý nghĩa lịch sử** và **current purpose/authorization**. Hệ thống dựng sổ cái pháp lý có thể cần xử lý một trạng thái lịch sử có căn cứ; marketing replay hoặc gửi lại email cũ thường không thể tự coi hợp lệ. Phải có policy theo use case, không áp một hướng cho tất cả.
+Events created on day A are replayed on day B. Decisions on using PII must balance **historically meaningful facts** against **current purpose and authorization**. Legal ledger rebuilds may legitimately process anchored history; replaying marketing blasts or stale customer emails rarely qualifies. Set per-use-case policies rather than one global rule.
 
-### 14.2. Idempotency không đồng nghĩa permission
+### 14.2. Idempotency does not equal permission
 
-Một consumer loại duplicate bằng eventRef tránh gửi hai email; nhưng nếu event không còn đúng recipient/purpose, một lần gửi vẫn sai. **Check current-state trước side effect**, rồi áp idempotency để tránh duplicate.
+Deduplicating via `eventRef` avoids sending two emails; yet if purpose or recipient changed, even one email is wrong. **Verify current state before firing side effects**, then apply idempotency to block duplicates.
 
-### 14.3. Replay phải có phạm vi
+### 14.3. Scope every replay
 
-Operator không được tùy ý reset offset của sensitive topic và cho mọi service đọc lại từ đầu. Replay request nên có:
+Operators must not arbitrarily reset offsets on sensitive topics for every service to re-consume. Replay requests need:
 
-- Business/incident purpose và approver.
-- Source topic, partitions, offset/time range, sourceVersion.
-- Consumer identity, tenant/cohort/field scope.
-- Destination, region, deadline và quotas.
-- Current deletion/revocation policy gate.
+- Business/incident purpose and approver.
+- Source topic, partitions, offset/time bounds, and `sourceVersion`.
+- Target consumer identity, tenant/cohort/field scope.
+- Destination, region, deadline, and quotas.
+- Current deletion/revocation policy gates.
 - Output/audit minimization.
-- Owner và bằng chứng closure.
+- Owner and closure evidence.
 
-### 14.4. Restore từ backup cần chặn recontamination
+### 14.4. Restores from backups must prevent recontamination
 
-Sau restore broker/database, old events có thể trở lại. Trước mở consumers, cần reapply current deletion/retention/recipient policies và xác định events không được replay. Không dùng sự kiện cũ để tái tạo bản ghi đã xóa trong warehouse, cache, AI index hoặc SaaS.
+Broker or DB restores reintroduce legacy events. Before opening consumers, reapply current deletion, retention, and recipient rules and block disallowed events. Never let historical replays recreate deleted records in warehouses, caches, AI indexes, or SaaS tools.
 
-### 14.5. Không tin event headers như authorization authority
+### 14.5. Never trust event headers as replay authorization
 
-Một `policyApproved=true` trong message cũ không chứng minh quyền xử lý lúc replay còn hiệu lực. Dùng trusted current policy registry và kiểm tra signature/source authenticity khi phù hợp, không cho data payload tự mở quyền.
+An old `policyApproved=true` flag inside a legacy message does not prove current processing permission. Consult trusted current policy registries and verify signatures/provenance where needed—never let payloads self-authorize.
 
-## 15. Transactional outbox và dữ liệu cá nhân
+## 15. Transactional outbox and personal data
 
-Transactional outbox giải quyết một phần vấn đề **database update thành công nhưng message publish thất bại** bằng cách ghi business change và outbox event trong cùng database transaction, rồi relay publish ra broker.
+Transactional outboxes prevent **DB commit succeeding while message publish fails** by recording domain mutations and outbox rows in one DB transaction before a relay publishes them.
 
 ~~~mermaid
 sequenceDiagram
@@ -556,58 +556,58 @@ sequenceDiagram
     Consumer->>Consumer: Current authorization + version + idempotency
 ~~~
 
-### 15.1. Outbox không tự là mô hình riêng tư
+### 15.1. Outboxes are not automatically privacy-safe
 
-Một row outbox chứa full CustomerDTO là bản copy PII. Outbox tables, indexes, CDC streams, audit logs và backups phải có classification, owner, TTL/retention, ACL và cleanup. Chọn **minimal event ngay từ transaction**.
+An outbox row holding full `CustomerDTO` is still a PII copy. Outbox tables, indexes, CDC feeds, audit logs, and backups require classification, owners, TTLs/retention, ACLs, and cleanup. Build **minimal events inside the initial transaction**.
 
-### 15.2. Không xóa outbox quá sớm
+### 15.2. Do not delete outboxes prematurely or retain infinitely
 
-Xóa khi publisher chưa xác nhận delivery có thể làm mất event cần thiết. Giữ lâu vô hạn lại làm tồn PII thừa. Quản **delivery state, idempotency, retry policy, source version và retention** theo purpose; tránh đánh dấu SENT chỉ vì gọi API.
+Deleting rows before confirmed delivery drops critical events; keeping them forever leaves excess PII behind. Govern **delivery states, idempotency, retries, `sourceVersion`, and retention** per purpose—never mark `SENT` solely upon firing an async API call.
 
-### 15.3. Transactional outbox thường là at-least-once
+### 15.3. Transactional outboxes are normally at-least-once
 
-Sau khi broker đã nhận event nhưng relay crash trước khi đánh dấu SENT, relay có thể gửi trùng. Consumer cần idempotency/dedup trong phạm vi rõ, và side effects như email/payment/vendor cần cơ chế riêng. **Không quảng cáo end-to-end exactly-once** khi chưa chứng minh ranh giới.
+If a relay crashes after broker acknowledgment yet before marking `SENT`, it re-emits duplicates. Consumers need scoped idempotency/dedup, while email/payment/vendor calls need external reconciliation. **Never claim end-to-end exactly-once** across unproven boundaries.
 
-### 15.4. Message chứa reference có thể thay đổi ý nghĩa
+### 15.4. Reference-only messages can shift meaning over time
 
-Producer commit state tại sourceVersion 19, nhưng consumer đọc sourceVersion 21; current state có thể khác historical event. Định nghĩa business semantics: consumer cần **latest authorized state**, **state as-of version** hay **immutable historical fact**? Việc lookup theo ID chỉ giảm payload, không tự giải quyết ordering/correctness.
+A producer commits at `sourceVersion` 19, while the consumer reads `sourceVersion` 21; live state differs from event time. Define explicit semantics: does the consumer need **latest authorized state**, **state as-of version**, or **immutable historical fact**? ID lookups shrink payloads without solving ordering or correctness alone.
 
-## 16. CDC/change data capture: before/after images và tombstone
+## 16. CDC / Change Data Capture: before/after images and tombstones
 
-CDC producer có thể gửi dữ liệu raw từ database logs, bao gồm old/new values và metadata phục vụ replication.
+CDC producers stream raw database logs carrying old/new row images and replication metadata.
 
-### 16.1. Những trường có thể gây lộ
+### 16.1. Exposure vectors
 
-- Before image chứa email cũ đã được sửa.
-- After image chứa trường mới thêm trong schema.
-- Primary key chứa customer/account identifier.
-- Schema/DDL metadata tiết lộ internal names.
-- Snapshot bootstrap copy toàn bộ source table.
-- CDC connector retry/DLQ giữ raw change records.
-- Kafka compacted topic giữ latest row state.
-- Warehouse consumer dùng CDC cho mục đích ngoài scope.
+- `before` images carrying old updated emails.
+- `after` images automatically exporting newly added schema columns.
+- Primary keys containing customer or account identifiers.
+- Schema/DDL metadata exposing internal names.
+- Bootstrap snapshots dumping entire source tables.
+- CDC connector retries/DLQs holding raw change records.
+- Compacted Kafka topics persisting latest row state.
+- Warehouse consumers reading CDC outside approved scopes.
 
-### 16.2. Field filtering phải đúng tầng
+### 16.2. Filter fields at the right layer
 
-Khi thiết kế topic analytics chỉ cần `status`, `monthBucket`, `count`, ưu tiên **projection được phê duyệt trước khi publish tới channel tiếp cận rộng**. Một SMT/transform ở downstream không bảo đảm raw CDC payload chưa đi qua broker, connector buffer hoặc logs. Xác minh điểm chính xác việc lọc diễn ra.
+If analytics only needs `status`, `monthBucket`, and `count`, build an **approved projection before publishing to broad channels**. Downstream SMT transforms do not keep raw CDC out of upstream brokers, connector buffers, or logs. Verify the exact filtering boundary.
 
-### 16.3. DELETE/tombstone không đủ cho mọi sink
+### 16.3. DELETE/tombstone is insufficient for every sink
 
-Một record bị xóa tại source có thể cần tombstone để downstream loại key, nhưng các hệ thống có thể giữ retry backlog, snapshots, old versions hoặc model artifacts. Cần lineage, policy và deletion coordinator. Không tự dùng tombstone làm claim physical erase.
+Source deletes emit tombstones so downstream drops keys, yet systems retain retry backlogs, snapshots, historical versions, or ML artifacts. Coordinate lineage, policy, and deletion workflows—never equate tombstones with physical erasure.
 
-### 16.4. Snapshot và incremental stream phải phối hợp
+### 16.4. Coordinate snapshots and incremental streams
 
-CDC bootstrap snapshot có thể đọc record trước khi quyền/retention thay đổi; incremental changes cần được ghép đúng thứ tự/version. Tránh source correction/delete bị mất giữa snapshot và streaming handoff, và không mở raw snapshot cho consumer không có quyền.
+Bootstrap snapshots may read records before permission/retention changes; incremental updates must align cleanly by order/version. Prevent corrections or deletes from slipping between snapshots and streams, and keep raw snapshots away from unauthorized consumers.
 
-### 16.5. PII trong database replication log
+### 16.5. PII in database replication logs
 
-Ngay cả khi event được lọc ở output, database WAL/changelog vẫn có thể chứa dữ liệu nguồn. Nếu data residency/prohibition yêu cầu raw không được vào vùng đích, phải xem **connector location/source transport**, không chỉ topic payload sau transform.
+Even when output topics filter fields, DB WALs/changelogs hold raw source data. Where residency or restrictions bar raw data from target zones, inspect **connector placement and source transport**, not just post-transform payloads.
 
-## 17. Ordering, duplicate, stale event và identity changes
+## 17. Ordering, duplicates, stale events, and identity changes
 
-Messaging thường có at-least-once delivery và phân vùng. Ordering guarantee có thể chỉ nằm trong partition/message group, không phải toàn bộ system.
+Messaging commonly delivers at-least-once with partitioned ordering. Ordering holds per partition or message group, not system-wide.
 
-### 17.1. Out-of-order cập nhật liên hệ
+### 17.1. Out-of-order contact updates
 
 ~~~text
 event-18: contact changed to A (sourceVersion 18)
@@ -616,139 +616,139 @@ consumer receives event-19 first
 consumer receives event-18 afterward
 ~~~
 
-Nếu consumer ghi A sau B, sẽ phục hồi thông tin cũ. **Version compare hoặc authoritative lookup** cần ngăn stale updates; không dựa hoàn toàn vào event timestamp do client gửi.
+Overwriting B with A resurrects stale contact info. **Version checks or authoritative lookups** prevent stale regressions; never rely solely on client-supplied timestamps.
 
-### 17.2. Deletion state phải thắng stale upsert khi thích hợp
+### 17.2. Deletion state must beat stale upserts
 
-Một delete/tombstone có sourceVersion 21 không được bị upsert version 19 đến muộn làm sống lại dữ liệu. Consumer có thể giữ **minimal deletion/version ledger** để từ chối stale events, với retention và bảo vệ ledger riêng.
+A `sourceVersion` 21 delete/tombstone must not be resurrected by a late version 19 upsert. Consumers can keep a **minimal deletion/version ledger** to reject stale writes, applying dedicated retention and access controls to the ledger itself.
 
-### 17.3. Idempotency key không chứa raw identity
+### 17.3. Keep raw identities out of idempotency keys
 
-Có thể dùng eventRef/jobRef ngẫu nhiên được server phát. Nếu idempotency key là `email+timestamp`, PII đi vào cache, logs và DLQ. Dù là opaque key, nó vẫn có thể link tới record nên cần access và expiry.
+Use server-issued random `eventRef`/`jobRef`s. Using `email+timestamp` leaks PII into caches, logs, and DLQs. Even opaque keys remain linkable to records and need access and expiry controls.
 
-### 17.4. Sequence/ordering không tạo quyền dùng
+### 17.4. Sequence ordering never creates usage rights
 
-Một event mới hơn nhưng gửi đến wrong tenant hoặc consumer chưa approved vẫn phải bị chặn. **Version correctness** và **authorization correctness** là hai điều kiện độc lập.
+A newer event routed to the wrong tenant or an unapproved consumer must still be blocked. **Version validity** and **authorization validity** are independent gates.
 
-### 17.5. Policy data có thể thay giữa processing
+### 17.5. Policies can change mid-processing
 
-Consumer bắt đầu với approved scope, nhưng job kéo dài và business permission bị revoke. Các side effects nhạy cảm cần xác định recheck point; không để acknowledgment của broker thay business authorization.
+A job starts under valid permissions, runs long, and permissions are revoked mid-flight. Recheck current permissions right before sensitive side effects rather than letting a broker ACK substitute for business authorization.
 
-## 18. Retention của topic, retry, DLQ, logs và backup
+## 18. Retention across topics, retries, DLQs, logs, and backups
 
-Cần tách lifecycle của từng bản:
+Separate lifecycles per copy:
 
-| Copy/location | Purpose | End trigger và evidence cần xem |
+| Copy/location | Purpose | End trigger & evidence to check |
 |---|---|---|
-| Source business row | Nghiệp vụ gốc | Business retention/correction/delete policy |
+| Source business row | Primary business operations | Business retention/correction/delete policy |
 | Outbox row | Reliable publication | Publish/dedup + outbox retention |
-| Main topic/queue | Định tuyến và xử lý | Broker policy, segment/queue cleanup |
-| Retry topic | Chờ xử lý transient failure | Attempt limit, deadline/expiry |
-| DLQ/parking lot | Triage lỗi có hạn | Owner resolution, approved disposal |
-| Consumer cache/state | Business projection | Source-version guard, expiry |
-| Analytics/warehouse | Reporting được duyệt | Dataset-specific retention |
-| Search/AI/embedding | Retrieval/inference | Source ACL, lineage, deletion |
-| Application logs/APM | Debug/monitor | Metadata minimization, retention |
-| Broker snapshots/backups | Recovery | Restore policy/versions |
-| Vendor/SaaS copy | External processing | Data agreement/attestation |
-| Test fixtures | QA | Synthetic source, CI artifact lifecycle |
+| Main topic/queue | Routing & delivery | Broker policy, segment/queue cleanup |
+| Retry topic | Transient failure backoff | Attempt cap, deadline/expiry |
+| DLQ/parking lot | Bounded error triage | Owner resolution, approved disposal |
+| Consumer cache/state | Business projection | Source-version guards, expiry |
+| Analytics/warehouse | Approved reporting | Dataset-specific retention |
+| Search/AI/embeddings | Retrieval/inference | Source ACLs, lineage, deletion |
+| Application logs/APM | Debugging/monitoring | Metadata minimization, retention |
+| Broker snapshots/backups | Recovery | Restore policies/versions |
+| Vendor/SaaS copies | External processing | Data agreements/attestations |
+| Test fixtures | QA | Synthetic origins, CI artifact lifecycles |
 
-### 18.1. Đừng đặt một TTL cứng cho toàn bộ luồng
+### 18.1. Avoid one rigid TTL across the entire pipeline
 
-Main topic, retry, DLQ và backup có những mục đích/vòng đời khác nhau. Thời hạn phải do **purpose, risk, processing requirements, contract, nghĩa vụ giữ và khả năng phục hồi** xác định. Không tự cho 24 giờ hoặc 7 ngày là chuẩn pháp lý.
+Main topics, retries, DLQs, and backups serve different purposes and lifespans. Base retention on **purpose, risk, operational needs, contracts, hold obligations, and recoverability**—never treat 24 hours or 7 days as universal law.
 
-### 18.2. Broker TTL không thay deletion policy của người dùng
+### 18.2. Broker TTL does not replace user deletion workflows
 
-Một user có yêu cầu xóa/correction hợp lệ có thể đòi hạn chế xử lý trước khi broker segment hết hạn. Thay vì chỉ hứa “đợi retention tự xóa”, cần **read/replay suppression, downstream propagation và evidence** theo policy.
+Valid deletion or correction requests may require stopping processing long before broker segments age out. Pair waiting on retention with **read/replay suppression, downstream propagation, and evidence**.
 
-### 18.3. Backup và immutable storage
+### 18.3. Backups and immutable storage
 
-Backup có thể không hỗ trợ immediate per-message deletion. Cần xác định backup retention, access, restore safeguards và limitation; không phá dữ liệu đang chịu hold/nghĩa vụ có thẩm quyền. Không tuyên bố đã xóa vật lý mọi bản chỉ vì queue Purge success.
+Backups rarely support instant per-message deletion. Document backup retention, access controls, restore guards, and constraints; never break active legal holds, and never claim physical erasure across backups simply from a queue purge.
 
-### 18.4. DLQ có thể sống lâu hơn source event
+### 18.4. DLQs can outlive source events
 
-Nếu retry hoặc DLQ có policy dài hơn main topic, dữ liệu cá nhân có thể tồn lâu hơn dự định. Governance review phải xét **tổng vòng đời dài nhất của các bản** và dữ liệu còn tại vendor/analytics, không chỉ main topic retention.
+If retries or DLQs have longer retention than the main topic, personal data persists longer than intended. Reviews must evaluate the **longest-lived copy**, including vendor and analytics copies, not just main topic retention.
 
-### 18.5. Expiry không đồng nghĩa toàn bộ bytes đã bị xóa
+### 18.5. Expiry does not equal immediate byte destruction
 
-Broker có thể delete theo segment/async housekeeping, replicas/storage snapshots còn tồn. Ghi **disposal method, verification scope và uncertainty**; không đưa ra guarantee ngoài khả năng xác minh.
+Brokers delete asynchronously by segments while replicas and storage snapshots persist. Report **disposal method, verification scope, and uncertainty**—never promise beyond what you can verify.
 
-## 19. Xóa, sửa và hạn chế xử lý PII khi message vẫn còn
+## 19. Deleting, correcting, and restricting PII while messages remain
 
-Một action ở source có thể là:
+Source actions may include:
 
-- Sửa email/số điện thoại.
-- Xóa record/field hết purpose.
-- Chặn dùng contact cho notification.
-- Thu hồi quyền subscription/consent trong bối cảnh áp dụng.
-- Chuyển dữ liệu sang retention-only/hold.
-- Hạn chế chia sẻ với external consumer.
-- Xóa cache/index/analytics derivative.
+- Updating an email or phone number.
+- Deleting records/fields past their purpose.
+- Blocking contact use for notifications.
+- Revoking subscriptions or consent where applicable.
+- Moving records to retention-only/legal hold.
+- Restricting sharing with external consumers.
+- Purging caches, indexes, and analytics derivatives.
 
-### 19.1. Trước khi xử lý message nhạy cảm
+### 19.1. Before processing sensitive messages
 
-Consumer nên xác định, theo policy:
+Consumers should verify per policy:
 
-1. Producer/event có đáng tin và đúng schema?
-2. Actor/workload/consumer có quyền với purpose này?
-3. Tenant và record scope có đúng không?
-4. SourceVersion có còn hợp lệ không?
-5. Current deletion/notification preference/hold state có cấm action không?
-6. Message có còn trong approved processing window không?
-7. Output có chỉ chứa field cần thiết không?
-8. Side effect có idempotent và destination được phép không?
+1. Are producer and event trusted and schema-valid?
+2. Do actor, workload, and consumer hold rights for this purpose?
+3. Do tenant and record scopes match?
+4. Is `sourceVersion` still valid?
+5. Do current deletions, preferences, or holds block the action?
+6. Is the message within the approved processing window?
+7. Does output contain only strictly needed fields?
+8. Are side effects idempotent and destinations approved?
 
-**Không** lấy `allowed=true` từ body làm bằng chứng duy nhất.
+**Never** accept `allowed=true` in the payload as sufficient proof.
 
 ### 19.2. Data deletion ledger
 
-Một minimal ledger có thể lưu `recordRef`, `policyDecisionVersion`, `effectiveAt`, `scopedDisposition` và evidence để chặn stale replays. Bản thân ledger vẫn có thể liên kết tới cá nhân và phải được phân loại, cấp quyền, retention phù hợp. Nó không phải nơi lưu raw deleted record.
+A minimal ledger stores `recordRef`, `policyDecisionVersion`, `effectiveAt`, `scopedDisposition`, and evidence to block stale replays. Because the ledger remains linkable to individuals, classify, restrict, and expire it properly—never store raw deleted records inside it.
 
-### 19.3. Khi cần xử lý historical fact theo nghĩa vụ
+### 19.3. Preserving historical facts under legal obligations
 
-Một audit/legal workflow có thể cần giữ một số event lịch sử dưới scope được duyệt. Điều đó **không tự cho phép** mọi consumer chạy marketing/analytics từ các event cũ. Tách preservation store/consumer permissions và hạn chế xử lý ngoài mục đích.
+Audit or legal workflows may require retaining certain historical events under scoped controls. That **never authorizes** marketing or analytics consumers to reuse old events. Separate preservation stores, permissions, and out-of-purpose restrictions.
 
-### 19.4. Khó xóa từng message trong shared log
+### 19.4. Per-message erasure is hard in shared append-only logs
 
-Nhiều log-based brokers không hỗ trợ chọn arbitrary record để secure-delete ngay mọi copies. Vì vậy **minimize payload từ thiết kế**, dùng short-lived domain channels và approved access control, hạn replay; nếu yêu cầu per-subject deletion nghiêm ngặt, cần chọn kiến trúc khác hoặc cơ chế được chứng minh theo risk.
+Log-based brokers generally cannot surgically wipe arbitrary messages across all copies immediately. **Minimize payloads from day one**, use short-lived domain channels, enforce tight ACLs, and guard replays; where strict per-subject erasure is required, pick architectures designed within broker constraints.
 
-### 19.5. Không nhầm suppress với erase
+### 19.5. Distinguish suppression from erasure
 
-Chặn consumer xử lý message chứa PII cũ có thể đáp ứng một phần mục tiêu **không sử dụng sai nữa**, nhưng raw bytes vẫn có thể tồn tới retention/disposal. Báo tách các chiều: **USE_RESTRICTED**, **SOURCE_DELETED**, **BROKER_COPY_DISPOSAL_PENDING**, **DOWNSTREAM_PARTIAL**.
+Blocking consumers from acting on stale PII meets part of **stopping misuse**, yet raw bytes may remain until retention/disposal finishes. Report states independently: **`USE_RESTRICTED`**, **`SOURCE_DELETED`**, **`BROKER_COPY_DISPOSAL_PENDING`**, **`DOWNSTREAM_PARTIAL`**.
 
-## 20. Data residency và SaaS/vendor messaging
+## 20. Data residency and SaaS/vendor messaging
 
-Một message thường đi qua:
+Messages often traverse:
 
-- Producer trong region A.
-- Broker cluster hoặc managed queue ở region B.
-- Mirror/replica ở region C.
-- Consumer microservice ở region D.
-- Vendor notification/analytics/SaaS.
-- Support dashboards trong region khác.
-- Backups/archives và model training data copies.
+- Producers in region A.
+- Broker clusters or managed queues in region B.
+- Mirrors/replicas in region C.
+- Consumer microservices in region D.
+- Vendor notification/analytics/SaaS services.
+- Support dashboards in another region.
+- Backups, archives, and model training datasets.
 
-### 20.1. Broker region không bao trùm mọi đường đi
+### 20.1. Broker region does not bound the full path
 
-Một topic ở region A nhưng producer sends payload to observability SaaS ở region B; hoặc DLQ nằm trong account/region C. Bản đồ dữ liệu phải bao gồm **client/broker/logging/backup/vendor**.
+A topic may reside in region A while producers ship payloads to observability SaaS in region B or DLQs sit in account/region C. Map **clients, brokers, logs, backups, and vendors**.
 
-### 20.2. Subprocessors và external consumers
+### 20.2. Subprocessors and external consumers
 
-Cấp consumer credentials cho đối tác hoặc mirror topic sang cluster khác là một hành động chia sẻ dữ liệu; cần **purpose, data categories, processors/subprocessors, destination, encryption, retention, incident handling, return/delete và evidence**.
+Issuing consumer credentials to partners or mirroring topics cross-cluster constitutes data sharing requiring **purpose, data categories, processors/subprocessors, destination, encryption, retention, incident duties, return/deletion, and evidence**.
 
-### 20.3. Region change trigger approval
+### 20.3. Region changes trigger reviews
 
-Nếu managed queue chuyển vùng hoặc kiến trúc thêm cross-region mirror, đánh giá data transfer/contract và security review trước khi mở PII topics. Không mặc định mọi transfer ngoài quốc gia đều bị cấm hoặc hợp lệ; nghĩa vụ cụ thể cần cơ quan phụ trách pháp lý/chính sách.
+Before moving managed queues or adding cross-region mirrors for PII topics, run data transfer, contract, and security reviews. Never assume cross-border flows are universally permitted or banned—consult legal/policy owners for concrete obligations.
 
-### 20.4. Vendor đã nhận message không thể thu hồi bằng local ACK
+### 20.4. Vendors cannot undo receipt via local broker ACKs
 
-Một email vendor hoặc AI provider đã nhận payload có thể lưu riêng theo contract. Kafka offset commit, RabbitMQ ACK hay SQS DeleteMessage không xóa bản copy bên thứ ba. Cần recipient process và assurance riêng.
+An email or AI vendor that received a payload retains copies under its own contracts. Kafka commits, RabbitMQ ACKs, and SQS `DeleteMessage` never delete third-party copies. Manage recipient processes and attestations independently.
 
-## 21. Observability và error handling không làm lộ body
+## 21. Observability and error handling without leaking bodies
 
-### 21.1. Log metadata thay raw content
+### 21.1. Log metadata instead of raw content
 
-Một event log có thể gồm:
+Safe audit/error log example:
 
 ~~~json
 {
@@ -768,58 +768,58 @@ Một event log có thể gồm:
 }
 ~~~
 
-`messageRef`, `tenantScopeRef` vẫn là references có thể liên kết, không phải public data. Audit có owner/ACL/retention riêng.
+`messageRef` and `tenantScopeRef` stay linkable, not public. Audit logs require their own owners, ACLs, and retention.
 
-### 21.2. Những điều phải tránh
+### 21.2. Practices to avoid
 
-- Log `ConsumerRecord.toString()` hoặc raw `record.value()`.
-- Dump `Message<?> payload` trong exception handler.
-- Ghi email/phone vào MDC, OpenTelemetry baggage hoặc span attributes.
-- Cho APM ingest body và headers mặc định.
-- Ghi `Authorization`, cookie, webhook secret vào error envelope.
-- Sử dụng customer email làm correlation/idempotency key.
-- Paste raw DLQ message vào issue tracker/chat.
-- Đẩy request/response samples chứa PII sang monitoring vendor không duyệt.
+- Logging `ConsumerRecord.toString()` or raw `record.value()`.
+- Dumping `Message<?> payload` inside exception handlers.
+- Writing emails/phones to MDC, OpenTelemetry `baggage`, or span attributes.
+- Letting APM auto-ingest request/message bodies and headers.
+- Writing `Authorization`, cookies, or webhook secrets into error envelopes.
+- Using customer emails as correlation or idempotency keys.
+- Pasting raw DLQ messages into issue trackers or chat.
+- Shipping PII-laden request/response samples to unapproved monitoring vendors.
 
-### 21.3. Structured errors có thể đủ để debug
+### 21.3. Structured errors suffice for debugging
 
-Ghi error category, stack/frame an toàn, topic/partition/offset khi cần, schema/policy versions, retry count, broker location, app version và safe eventRef. Khi phải inspect raw để giải quyết sự cố, sử dụng **case-scoped break-glass approval và workspace hạn quyền**.
+Log error categories, safe stack frames, topic/partition/offset where needed, schema/policy versions, retry counts, broker locations, app versions, and safe `eventRef`s. When raw inspection is mandatory for incident resolution, use **case-scoped break-glass approvals and restricted workspaces**.
 
-### 21.4. Mã hóa APM logs không thay minimization
+### 21.4. Encrypting APM logs does not replace minimization
 
-Một logging service mã hóa dữ liệu vẫn có thể cho quá nhiều nhân viên hoặc vendor truy cập. Cần data labels, field masking, sampling policy, retention, access review và output redaction.
+Encrypted log platforms can still be readable by wide staff groups or vendors. Apply data labels, field masking, sampling limits, retention, access reviews, and output redaction.
 
-### 21.5. Metrics cardinality và privacy
+### 21.5. Metric cardinality and privacy
 
-Không dùng email/customer ID làm label metrics; vừa gây cardinality explosion vừa đưa PII vào TSDB. Dùng service, topic, schema, disposition, error class hoặc cohort hợp lệ.
+Never use emails or customer IDs as metric labels; it causes cardinality explosions and injects PII into time-series DBs. Use service, topic, schema, disposition, error class, or approved cohorts.
 
-## 22. Schema evolution: không để trường PII mới tự lan ra consumer
+## 22. Schema evolution: prevent new PII fields from leaking to consumers
 
-Message schemas cần được version/validate như API contracts. Một phiên bản mới có thể thêm `customerEmail`, `supportNote` hoặc nested fields mà consumer không cần.
+Message schemas need versioning and validation like API contracts. Newer versions may introduce `customerEmail`, `supportNote`, or nested objects that consumers do not need.
 
-### 22.1. Kiểm tra allowlist tại producer boundary
+### 22.1. Enforce allowlists at producer boundaries
 
-Serializer không nên nhận raw domain entity và tự serialize toàn bộ properties. Dùng explicit event DTO, nested field allowlist và test **unknown fields rejected/quarantined**, không chỉ “consumer ignore extra fields”.
+Serializers must never take raw domain entities and emit all properties automatically. Use explicit event DTOs, nested field allowlists, and test **rejection/quarantine of unknown fields**—do not settle for “consumers ignore extra fields.”
 
-### 22.2. Backward/forward compatibility khác privacy compatibility
+### 22.2. Backward/forward compatibility differs from privacy compatibility
 
-Một Avro/JSON/Protobuf schema có thể backward-compatible về cấu trúc mà vẫn **thêm dữ liệu cá nhân ngoài purpose**. Schema registry compatibility checks không thay data owner approval và field classification.
+Avro, JSON, or Protobuf schemas can stay structurally backward-compatible while **injecting out-of-purpose personal data**. Schema registry compatibility checks never replace data owner approvals and field classification.
 
-### 22.3. Sensitive schema fields cần metadata riêng
+### 22.3. Sensitive schema fields require dedicated metadata
 
-Một data contract nên có annotation/registry mapping cho data class, purpose, consumer allowlist, retention, masking, source lineage và change approval. Không dựa vào tên field có chữ `email` để phát hiện mọi PII; free text, nested JSON và inferred data cũng có risk.
+Data contracts should attach annotations/registry entries tracking data class, purpose, consumer allowlists, retention, masking, source lineage, and change approval. Never scan only for field names containing `email`; free text, nested JSON, and inferred traits carry risks too.
 
-### 22.4. Enum/category có thể tiết lộ nhạy cảm
+### 22.4. Enums and categories can disclose sensitive traits
 
-Một enum như `supportReason` có thể chứa các tình huống hiếm hoặc loại vấn đề riêng tư. Không coi mọi numeric/enum field là an toàn; review khả năng liên kết, inference và consumer purpose.
+An enum like `supportReason` may reveal rare or sensitive personal issues. Never assume numbers or enums are automatically safe; check linkage, inference, and consumer purpose.
 
-### 22.5. Contract testing phải theo actual serialized bytes
+### 22.5. Contract tests must inspect actual serialized bytes
 
-Một Java DTO có 3 trường nhưng framework tự thêm `traceBaggage`, object serializer hoặc envelope từ middleware có PII thì payload cuối vẫn có thể sai. Kiểm tra **value, key, headers và DLQ handler output** trên broker integration test, không chỉ unit test mapper.
+A clean 3-field Java DTO can still ship PII if framework middleware injects `traceBaggage` or extra envelope fields. Test **value, key, headers, and DLT output** in broker integration tests rather than unit-testing mappers alone.
 
-## 23. Kiến trúc: enforce trước publish và trước side effect
+## 23. Architecture: enforce before publishing and before side effects
 
-Một kiến trúc giảm PII trong queue cần nhiều cổng kiểm soát, không chỉ producer mapper.
+Reducing PII in queues requires layered enforcement gates beyond producer mappers.
 
 ~~~mermaid
 flowchart TD
@@ -851,47 +851,47 @@ flowchart TD
 
 ### 23.1. Producer gate
 
-- Đúng workload identity và source record authorization.
-- Purpose được duyệt và consumer recipient đã đăng ký.
-- Payload fields/nested paths đúng allowlist.
-- Message key/headers không chứa secret hoặc direct identifiers không cần.
-- Data classification và source version được quản bằng metadata tin cậy.
-- Schema/policy version hợp lệ, không có raw business DTO.
-- Không tạo full DTO trong outbox rồi mới strip ở consumer.
+- Verified workload identity and source record authorization.
+- Approved purpose and registered consumer recipients.
+- Payload fields/nested paths match allowlists.
+- Message keys/headers exclude unneeded secrets or direct identifiers.
+- Data classification and `sourceVersion` tracked via trusted metadata.
+- Valid schema/policy versions; zero raw business DTOs.
+- Never write full DTOs to the outbox planning to strip fields at consumers.
 
 ### 23.2. Broker gate
 
-- Per-workload account chỉ produce/consume topics được phép.
-- Không mở anonymous/public read/list/export.
-- Network, TLS, authentication và storage encryption theo risk.
-- Retention/retry/DLQ/replication/archive đã inventory.
-- Consumer groups và mirror destinations có owners.
-- Quota, query/egress anomalies và access logging an toàn.
-- Control plane operations (create/delete/purge/redrive) tách quyền.
+- Per-workload credentials limited to approved publish/consume topics.
+- Zero anonymous/public read/list/export access.
+- Network segmentation, TLS, authentication, and storage encryption matched to risk.
+- Retention, retries, DLQs, replication, and archives inventoried.
+- Consumer groups and mirror destinations have clear owners.
+- Quotas, egress anomaly detection, and safe access logs active.
+- Control-plane operations (create/delete/purge/redrive) separated under tighter privileges.
 
 ### 23.3. Consumer gate
 
-- Xác minh origin/schema và current purpose.
-- Tenant/record scope không suy từ header không đáng tin.
-- SourceVersion và current deletion/correction state được kiểm tra.
-- Chỉ fetch fields đủ để hoàn thành action.
-- Ngăn duplicate/stale side effects.
-- Không log raw payload trong lỗi.
-- Không forward original event đến broad DLQ/vendor ngoài scope.
+- Verify origin/schema and current purpose.
+- Never derive tenant/record scope from untrusted headers.
+- Check `sourceVersion` and current deletion/correction state.
+- Fetch only fields needed to execute the action.
+- Block duplicate and stale side effects.
+- Exclude raw payloads from error logs.
+- Never forward original events to broad DLQs or out-of-scope vendors.
 
-### 23.4. Evidence phải tách các chiều
+### 23.4. Evidence must separate distinct dimensions
 
-Một message có thể **PUBLISHED**, **CONSUMER_ACKED**, **BROKER_DISPOSAL_PENDING**, **DLQ_COPY_PRESENT** và **VENDOR_COPY_UNKNOWN** cùng lúc. Không gộp thành một cờ success rồi suy ra dữ liệu đã bị xóa.
+A single message may simultaneously be **`PUBLISHED`**, **`CONSUMER_ACKED`**, **`BROKER_DISPOSAL_PENDING`**, **`DLQ_COPY_PRESENT`**, and **`VENDOR_COPY_UNKNOWN`**. Never collapse these into one `success` boolean claiming erasure.
 
-## 24. YAML policy: PII trong queue
+## 24. YAML policy: PII in queues
 
-Schema dưới đây **minh họa cho tài liệu học**, không phải cấu hình có sẵn của Spring Kafka, RabbitMQ, SQS hay bất kỳ policy engine. Các references/version chỉ là ví dụ, không phải approval thực.
+The schema below is **illustrative for learning**, not out-of-the-box config for Spring Kafka, RabbitMQ, SQS, or any specific engine. References and versions are examples, not live approvals.
 
 ~~~yaml
 policy_id: BOOKING_QUEUE_PII_MINIMIZATION_V1
 module: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: API và message
-topic: PII trong queue
+chapter: APIs and messaging
+topic: PII in queues
 policy_version: 1
 state: APPROVED_EXAMPLE
 
@@ -1026,19 +1026,19 @@ review_triggers:
   - high_volume_replay_or_redrive
 ~~~
 
-### 24.1. YAML không thay enforcement
+### 24.1. YAML never replaces enforcement
 
-Một cờ raw_message_logging=false không ngăn exception handler của framework in full payload. Phải kiểm thử **serialized bytes, headers, broker ACL, log sink, DLQ output và external delivery**.
+A `raw_message_logging=false` flag does not prevent framework exception handlers from printing payloads. Verify **actual serialized bytes, headers, broker ACLs, log sinks, DLQ outputs, and external deliveries**.
 
-### 24.2. Không gắn TTL tùy ý
+### 24.2. Avoid arbitrary TTLs
 
-Các retention references phải liên kết policy thật theo mục đích/nghĩa vụ. Time/size settings, cleanup và backups có semantics riêng. Không tự cho 24 giờ, 7 ngày là thời hạn pháp lý mặc định.
+Retention refs must link real purpose- and obligation-backed policies. Broker time/size cleanup and backups follow separate semantics—never treat 24h or 7d as default legal requirements.
 
-### 24.3. Không lạm dụng exception
+### 24.3. Avoid abusing exceptions
 
-Ngoại lệ gửi raw PII cho support/debug cần purpose, owner, recipient, duration, approval và audit cụ thể. “Temporary exception” không expiry làm hỏng toàn bộ chính sách.
+Temporary exceptions sending raw PII for debugging need concrete purpose, owner, recipients, duration, approvals, and audits. Unexpiring “temporary exceptions” undo the entire policy.
 
-## 25. JSON: event contract và DLQ metadata
+## 25. JSON: event contracts and DLQ metadata
 
 ### 25.1. Event contract registry
 
@@ -1098,15 +1098,15 @@ Ngoại lệ gửi raw PII cho support/debug cần purpose, owner, recipient, du
 }
 ~~~
 
-**Quan trọng:** Nhiều DLQ của broker/framework mặc định **chứa nguyên original message**; JSON này chỉ đại diện **safe metadata projection** của thiết kế do ứng dụng kiểm soát. Không coi error record metadata là bằng chứng đã loại PII khỏi DLQ thật nếu original payload còn.
+**Important:** Many broker/framework DLQs **preserve the full original message** by default; this JSON shows only an **application-controlled safe metadata projection**. Never cite clean error metadata as proof PII is absent from the actual DLQ if the original payload remains.
 
-### 25.3. EventRef vẫn cần phân quyền
+### 25.3. `eventRef` still requires access control
 
-Một eventRef có thể liên kết tới booking/customer qua registry nội bộ. Opaque reference giảm lộ trực tiếp nhưng vẫn cần ACL, consumer scope và retention.
+An `eventRef` links back to a booking/customer via internal registries. Opaque IDs avoid direct disclosure yet still require ACLs, consumer scoping, and retention.
 
-## 26. SQL: outbox tối thiểu và consumer inbox
+## 26. SQL: minimal outboxes and consumer inboxes
 
-Ví dụ PostgreSQL quản message metadata và payload đã được phê duyệt.
+PostgreSQL example managing approved message metadata and payloads.
 
 ~~~sql
 CREATE TABLE messaging_outbox (
@@ -1144,12 +1144,12 @@ CREATE TABLE messaging_lifecycle_barrier (
 );
 ~~~
 
-Schema **giáo dục**, chưa có đầy đủ indexes, partitioning, tenant RLS, relay lease, retention/holds và secure identity. Các refs còn khả năng liên kết người dùng; tables cần bảo vệ theo classification.
+**Educational schema** omitting full indexes, partitioning, tenant RLS, relay leases, retention/holds, and identity binding. References remain individual-linkable and require classification-appropriate protection.
 
-### 26.1. Ghi outbox trong cùng business transaction
+### 26.1. Writing outbox rows inside the business transaction
 
 ~~~sql
--- Giả định app đã xác minh identity, tenant và record scope.
+-- Assumes application already verified identity, tenant, and record scope.
 BEGIN;
 
 UPDATE appointments
@@ -1159,8 +1159,8 @@ WHERE appointment_id = :verified_appointment_ref
   AND tenant_id = :verified_tenant_id
   AND status = 'PENDING';
 
--- App phải xác minh UPDATE thành công và lấy version mới
--- trong cùng transaction trước khi INSERT outbox.
+-- App must verify UPDATE affected 1 row and fetch the new version
+-- within the same transaction before INSERTing outbox.
 INSERT INTO messaging_outbox (
     event_ref, event_type, schema_version,
     source_asset_ref, source_version, scope_ref,
@@ -1177,7 +1177,7 @@ INSERT INTO messaging_outbox (
 COMMIT;
 ~~~
 
-Ví dụ không tự bảo đảm tính nhất quán nếu UPDATE ảnh hưởng 0 rows, app lấy sourceVersion sai hoặc concurrently retry. Production cần affected-row checks, locking/concurrency control và idempotency.
+This snippet alone does not guarantee consistency if `UPDATE` hits 0 rows, versions drift, or concurrent retries run. Production needs row-count checks, locking/concurrency controls, and idempotency.
 
 ### 26.2. Relay worklist
 
@@ -1195,9 +1195,9 @@ ORDER BY created_at
 LIMIT :approved_batch_size;
 ~~~
 
-Đây **chưa phải queue worker production**: nhiều relay cần coordination/locking (ví dụ FOR UPDATE SKIP LOCKED trong transaction phù hợp), lease, retry/backoff, poison handling và publish confirmation. Không mark SENT trước broker ack theo semantics đã kiểm tra.
+**Not production-ready queue polling:** multi-worker relays need coordination/locking (e.g., `FOR UPDATE SKIP LOCKED` within transactions), leases, backoff retries, poison handling, and publish confirmation. Never mark `SENT` before verified broker acknowledgment.
 
-### 26.3. Audit outbox chỉ dùng metadata
+### 26.3. Metadata-only outbox audit
 
 ~~~sql
 SELECT
@@ -1213,19 +1213,19 @@ WHERE state IN ('FAILED', 'RETRYABLE', 'PENDING')
 ORDER BY created_at;
 ~~~
 
-Không in payload_minimal vào common dashboards. Dù tối giản, payload vẫn có thể chứa linkable identifiers.
+Never print `payload_minimal` on general dashboards—even minimal payloads can carry linkable IDs.
 
-### 26.4. Inbox không tự cho end-to-end exactly once
+### 26.4. Inboxes alone do not provide end-to-end exactly-once
 
-Inbox giúp dedup eventRef theo consumer nhưng phải xử lý business state trong transaction phù hợp và external side effects có idempotency/reconciliation riêng. Nếu gửi email trước khi ghi inbox rồi crash có thể gửi lại; nếu ghi trước rồi provider fail có thể mất action.
+Inboxes deduplicate `eventRef`s per consumer, yet domain state must commit cleanly alongside separate idempotency/reconciliation for external side effects. Sending email before recording inbox risks duplicates on crash; recording inbox first risks silent drops if the provider fails.
 
-### 26.5. Lifecycle barrier cần retention riêng
+### 26.5. Lifecycle barriers need their own retention
 
-Ledger/version guard ngăn stale replay; bản thân scoped_record_ref vẫn có thể liên kết đến cá nhân. Data owner phải xác định thời hạn, giới hạn quyền và deletion workflow cho ledger, không giữ vô hạn chỉ vì cần chống replay.
+Ledgers/version guards stop stale replays, while `scoped_record_ref` stays linkable to individuals. Data owners must define retention limits, restricted access, and eventual cleanup rather than hoarding ledgers indefinitely.
 
-## 27. Spring Boot producer: định nghĩa DTO thay vì publish Customer
+## 27. Spring Boot producer: define DTOs instead of publishing `Customer`
 
-Đây là **Java skeleton cho Spring Boot**, không phải ứng dụng chạy độc lập; các interfaces domain giả định phải triển khai và test thật.
+**Java skeleton for Spring Boot**, not a standalone runnable app; domain interfaces must be implemented and integration-tested.
 
 ~~~java
 public record AppointmentConfirmedEvent(
@@ -1282,12 +1282,12 @@ public final class BookingEventService {
                         changed.committedEventTime()
                 );
 
-        // Contract kiểm tra fields, schema, purpose,
-        // key/header policy và data classification.
+        // Contract verifies fields, schema, purpose,
+        // key/header policies, and data classification.
         messageContract.requireApproved(event, scope);
 
-        // Không ghi CustomerDTO/email/phone/notes vào outbox.
-        // Business mutation và outbox dùng cùng transaction.
+        // Never write CustomerDTO/email/phone/notes into outbox.
+        // Business mutation and outbox share one transaction.
         outbox.appendMinimal(event, scope.safeScopeRef());
 
         return event.eventRef();
@@ -1295,30 +1295,30 @@ public final class BookingEventService {
 }
 ~~~
 
-### 27.1. Các thành phần bắt buộc phải triển khai
+### 27.1. Mandatory components to implement
 
-- Authentication/authorization và tenant/record scope đáng tin.
-- Data owner purpose/consumer approval.
-- Database transaction thật cho business row và outbox.
-- Unique eventRef/version và concurrency/idempotency.
-- Contract/serializer test actual message value, key và headers.
-- Outbox ACL/retention và trusted relay.
-- Secure broker identity, topic/queue permissions, network/TLS.
-- No raw payload logging và downstream copy inventory.
+- Trusted authentication/authorization and tenant/record scoping.
+- Data owner approval of purpose and consumers.
+- Real DB transactions spanning business rows and outbox writes.
+- Unique `eventRef`/versions with concurrency and idempotency handling.
+- Contract/serializer tests inspecting real message values, keys, and headers.
+- Outbox ACLs/retention and trusted relays.
+- Scoped broker identities, topic/queue permissions, and network/TLS security.
+- Zero raw payload logging and complete downstream copy inventories.
 
-Một annotation `@Transactional` không làm broker publish atomically trong ví dụ: publish diễn ra **sau** qua relay riêng.
+`@Transactional` here does not make broker publishing atomic: publishing happens **afterwards** via a separate relay.
 
-### 27.2. Không serialize raw business DTO
+### 27.2. Never serialize raw business DTOs
 
-Một class `CustomerDTO` có thể thêm `secondaryEmail` về sau. Nếu KafkaTemplate gửi nguyên object, một serializer có thể tự mở rộng payload. Explicit event record + strict output contract giúp tránh bất ngờ từ schema drift.
+A `CustomerDTO` might gain `secondaryEmail` later. Sending the entity straight via `KafkaTemplate` lets serializers silently widen the payload. Explicit event records + strict output contracts prevent schema-drift surprises.
 
-### 27.3. Tenant/record scope không đến từ header do client gán
+### 27.3. Tenant/record scope never comes from client headers
 
-Producer tạo event sau khi `BookingAuthority` đã xác minh actor, record và purpose. Consumer vẫn cần kiểm current state, không mặc định message từ broker là chứng cứ business authorization đầy đủ.
+Producers emit events only after `BookingAuthority` validates actor, record, and purpose. Consumers must still recheck live state rather than treating broker arrival as complete business authorization.
 
-## 28. Spring Boot consumer: xác minh trước side effect
+## 28. Spring Boot consumer: verify prior to side effects
 
-Consumer dùng reference-only event, query current source/policy và hạn chế logging.
+Consumer accepts reference-only events, checks live source/policy state, and minimizes logging.
 
 ~~~java
 @Component
@@ -1346,7 +1346,7 @@ public final class ReminderEventConsumer {
     )
     public void onEvent(AppointmentConfirmedEvent event) {
 
-        // Schema/error handlers phải chặn fields ngoài contract.
+        // Schema/error handlers must reject out-of-contract fields.
         policy.requireTrustedContract(event);
 
         CurrentReminderDecision decision =
@@ -1370,8 +1370,8 @@ public final class ReminderEventConsumer {
             return;
         }
 
-        // Dispatcher kiểm soát recipient/purpose và có
-        // idempotency/reconciliation riêng với provider.
+        // Dispatcher governs recipient/purpose and handles
+        // provider-level idempotency/reconciliation.
         dispatcher.sendApprovedReminder(decision);
 
         idempotency.recordCompletion(
@@ -1385,27 +1385,27 @@ public final class ReminderEventConsumer {
 }
 ~~~
 
-### 28.1. Ví dụ chưa bảo đảm exactly-once external delivery
+### 28.1. Does not yet guarantee exactly-once external delivery
 
-Giữa `sendApprovedReminder` và `recordCompletion` có crash window. Khi retry, email có thể gửi trùng; ghi completion trước send lại có rủi ro mất action. Production cần state machine, provider idempotency nếu hỗ trợ, bounded retry, reconciliation và business policy cho duplicates/unknown.
+A crash window exists between `sendApprovedReminder` and `recordCompletion`. Retries risk duplicate emails; marking completion early risks silent missed sends. Production needs state machines, provider idempotency where available, bounded retries, reconciliation, and explicit policies for duplicates/unknowns.
 
-### 28.2. ACK/offset phụ thuộc container config
+### 28.2. ACKs/offsets depend on container config
 
-Ví dụ không tự quản manual acknowledgment. Spring Kafka acknowledgment/commit behavior phụ thuộc listener container, error handler, transaction và config. Cần integration test lúc throw/suppress/timeout/restart, không tự suy return là broker erased.
+This example omits manual ack handling. Spring Kafka commit/ack behavior depends on listener containers, error handlers, transactions, and configs. Run integration tests covering exceptions, suppressions, timeouts, and restarts—never assume returning from the method erases broker records.
 
-### 28.3. Dead letter handler có thể copy original payload
+### 28.3. Dead-letter handlers often clone original payloads
 
-Một số framework tạo DLT record với original key/value/headers và thêm error metadata. Kiểm tra `DeadLetterPublishingRecoverer`, serializer và header behavior theo phiên bản; DLQ có classification/ACL/retention riêng. Nếu yêu cầu metadata-only DLQ, phải thiết kế/kiểm thử **actual transformation**, không chỉ log errorCode.
+Frameworks frequently write DLT records with original keys, values, and headers alongside error metadata. Test `DeadLetterPublishingRecoverer`, serializers, and header handling per version; DLQs need distinct classifications, ACLs, and retention. If a metadata-only DLQ is required, test the **actual transformation** rather than merely logging `errorCode`.
 
-### 28.4. Stale version và current authorization
+### 28.4. Stale versions and current authorization
 
-Nếu event sourceVersion 19 nhưng source hiện version 22, action có thể phải suppress, coalesce hoặc lấy authorized current state tùy purpose. Không lấy email cũ từ replay rồi gửi vì event từng hợp lệ khi publish.
+If an event carries `sourceVersion` 19 while source is at 22, suppress, coalesce, or read current authorized state per purpose. Never use an old email from a replayed event merely because it was valid at publish time.
 
-### 28.5. DLQ content là untrusted data
+### 28.5. Treat DLQ content as untrusted data
 
-Poison message có thể chứa cấu trúc bất thường, untrusted fields hoặc payload cố lừa workflow. Redrive phải kiểm origin/schema/tenant/version/current rights; không thực thi mệnh lệnh từ string trong message.
+Poison messages may hold malformed structures, untrusted fields, or crafted payloads trying to hijack workflows. Redrives must verify origin, schema, tenant, version, and current permissions—never execute directives straight from message strings.
 
-## 29. Pseudocode: publish, retry, redrive và deletion
+## 29. Pseudocode: publish, retry, redrive, and deletion
 
 ~~~text
 publishMinimalEvent(actor, recordRef, purpose):
@@ -1478,79 +1478,79 @@ onCorrectionOrDeletion(recordRef, changeVersion):
     recordScopedVerificationAndUnknowns()
 ~~~
 
-### 29.1. Hai quyền độc lập
+### 29.1. Two independent permission gates
 
-Producer quyết định **fields được phép phát**, consumer quyết định **action còn được phép thực hiện**. Broker ACL không quyết định đầy đủ business purpose.
+Producers govern **which fields may be emitted**; consumers govern **which actions remain permitted**. Broker ACLs never capture full business purpose.
 
-### 29.2. Không biến DLQ thành API lấy raw data
+### 29.2. Never turn DLQs into raw-data retrieval APIs
 
-`loadBySafeReference` phải hạn quyền và audit. Operator thông thường chỉ cần metadata. Raw inspection có thể phải qua case approval và môi trường hạn chế.
+Restrict and audit `loadBySafeReference`. Normal operators need only metadata; raw inspection requires case approvals and restricted workspaces.
 
-### 29.3. Broker log chưa xóa vẫn cần suppression
+### 29.3. Unpurged broker logs still require suppression
 
-Khi PII vẫn còn trong log theo retention, consumer có thể bị chặn tiếp tục sử dụng sai. Đó là **USE_RESTRICTED** chứ không phải **ERASED**; báo riêng những bản chờ disposal.
+While PII remains in logs within retention windows, block consumers from misusing it. Report **`USE_RESTRICTED`** rather than **`ERASED`**, tracking copies awaiting disposal separately.
 
-## 30. Broker-specific checklist và giới hạn cấu hình
+## 30. Broker-specific checklists and configuration limits
 
 ### 30.1. Kafka
 
-- Topic classification, consumer groups và ACL.
-- Keys/headers không chứa unnecessary direct PII.
-- Topic retention time/size, segment cleanup.
-- Cleanup policy `delete`, `compact` hoặc kết hợp đúng thiết kế.
-- Tombstone, compaction delay và historic records.
-- Producer retry/transaction/consumer offset và replays.
-- Replication factor, mirroring, cross-region.
-- DLT/retry topics và error serializer.
-- CDC/Connect tasks, bootstrap snapshots.
-- Backup/archive, metadata-only log, schema versions.
+- Topic classifications, consumer groups, and ACLs.
+- Keys/headers free of unneeded direct PII.
+- Topic time/size retention and segment cleanup.
+- Cleanup policies (`delete`, `compact`, or combined) aligned with design.
+- Tombstones, compaction delays, and historical records.
+- Producer retries, transactions, consumer offsets, and replays.
+- Replication factors, mirroring, and cross-region policies.
+- DLT/retry topics and error serializers.
+- CDC/Connect tasks and bootstrap snapshots.
+- Backups/archives, metadata-only logs, and schema versions.
 
 ### 30.2. RabbitMQ
 
-- Exchanges/queue bindings/consumer identities.
-- Durable queue, persistent message và queue-type behavior.
-- ACK/NACK/requeue.
-- Message/queue TTL, dead-letter policies và expiration.
-- Quorum replicas, disk persistence, backups.
-- Retry loops và poison handling.
-- Monitoring/admin UI privileges vs raw message browse.
+- Exchanges, queue bindings, and consumer identities.
+- Durable queues, persistent messages, and queue-type semantics.
+- ACK/NACK/requeue behaviors.
+- Message/queue TTLs, dead-letter policies, and expiration.
+- Quorum replicas, disk persistence, and backups.
+- Retry loops and poison handling.
+- Monitoring/admin UI access vs. raw message browsing.
 
-### 30.3. SQS và managed queues
+### 30.3. SQS and managed queues
 
-- IAM send/receive/delete/purge/redrive scoped roles.
-- Queue encryption, KMS access và TLS.
-- Body/attributes/group/deduplication IDs.
-- Visibility timeout, redelivery và DeleteMessage.
-- DLQ redrive, age/retention semantics theo queue type.
-- Account/region/cross-region policy và vendor logging.
-- Retention/disposal claims theo evidence/provider semantics.
+- Scoped IAM roles for send, receive, delete, purge, and redrive.
+- Queue encryption, KMS access, and TLS.
+- Bodies, attributes, message group IDs, and deduplication IDs.
+- Visibility timeouts, redelivery, and `DeleteMessage`.
+- DLQ redrive and age/retention semantics per queue type.
+- Account/region/cross-region policies and vendor logging.
+- Retention/disposal claims aligned with real evidence and provider docs.
 
-### 30.4. Không chép config giữa các brokers
+### 30.4. Never copy configs blindly across brokers
 
-Kafka consumer commit, RabbitMQ ACK và SQS DeleteMessage có ngữ nghĩa khác nhau. TTL, payload visibility, replay và backup khác nhau. Chỉ nhận bảo đảm từ **đúng broker/version/config và integration tests**.
+Kafka offset commits, RabbitMQ ACKs, and SQS `DeleteMessage` carry distinct semantics, as do TTLs, payload visibility, replays, and backups. Derive guarantees solely from **your exact broker, version, configuration, and integration tests**.
 
-### 30.5. Managed service default không tự là retention hợp lệ
+### 30.5. Managed service defaults are not valid retention policies
 
-Owner cần biết current config và giới hạn, các alternatives, backup policy, admin access và thời gian xóa có thể xác minh. Không dùng giá trị mặc định do cloud vendor đặt làm quy định tổ chức.
+Owners must know live settings, limits, alternatives, backup rules, admin access, and verifiable deletion windows—never treat cloud vendor defaults as organizational policy.
 
-## 31. Evidence: đã dọn tới đâu và còn bản sao ở đâu?
+## 31. Evidence: what is clean and where do copies linger?
 
-| Vị trí | Evidence có thể dùng | Không suy ra |
+| Location | Valid evidence | Cannot infer |
 |---|---|---|
-| Producer payload | Serialized contract test | Consumers không log payload |
-| Outbox | Scoped row cleanup/status | WAL/backups đã erased |
-| Kafka topic | Segment/retention evidence trong scope | ACK = delete |
-| Compacted topic | Tombstone/compaction progress | Secure erase tức thời |
-| RabbitMQ queue | Queue/ACK/disposal semantics | Không có backup/log copy |
-| SQS queue | API/disposition evidence | Toàn downstream đã xóa |
-| Retry/DLQ | Per-message disposition/retention | Main expiry dọn DLQ |
-| Consumer cache | Purge/version verification | Broker data cũng hết |
-| Analytics/search | Dataset/index verification | Model weights tự quên |
-| Vendor | Contractual attestation | ACK request là verify erase |
-| Backup/snapshot | Policy/restore guard tests | Per-record immediate deletion |
-| Audit/APM | Metadata-only inspection/expiry | Encryption cho phép log raw PII |
+| Producer payload | Serialized contract tests | That consumers don't log payloads |
+| Outbox | Scoped row cleanup/status | That WALs/backups are erased |
+| Kafka topic | Scoped segment/retention evidence | ACK = deleted |
+| Compacted topic | Tombstone/compaction progress | Instant secure erasure |
+| RabbitMQ queue | Queue/ACK/disposal mechanics | Zero backup/log copies |
+| SQS queue | API/disposition evidence | All downstream erased |
+| Retry/DLQ | Per-message disposition/retention | Main topic expiry clears DLQ |
+| Consumer cache | Purge/version verification | Broker data is gone too |
+| Analytics/search | Dataset/index verification | ML model weights forgot data |
+| Vendor | Contractual attestation | Request ACK equals verified erase |
+| Backups/snapshots | Policy/restore guard tests | Immediate per-record deletion |
+| Audits/APM | Metadata-only checks/expiry | Encryption permits logging raw PII |
 
-### 31.1. Status đa chiều
+### 31.1. Multi-dimensional status
 
 ~~~json
 {
@@ -1567,195 +1567,195 @@ Owner cần biết current config và giới hạn, các alternatives, backup po
 }
 ~~~
 
-### 31.2. Không dùng “empty queue” làm bằng chứng toàn hệ
+### 31.2. Never use “empty queue” as system-wide proof
 
-Queue count 0 có thể do message invisible/inflight, consumer chuyển nó sang nơi khác hoặc quyền quan sát thiếu. Một DLQ trống không chứng minh backup/replica/vendor copies biến mất; verification method phải nêu actor, scope và thời điểm.
+A zero queue depth may mean messages are in-flight/invisible, routed elsewhere, or unobservable due to permissions. An empty DLQ never proves replicas, backups, or vendor copies vanished; state actor, scope, and timestamp in verification records.
 
-### 31.3. Record disposal và quyền sử dụng là độc lập
+### 31.3. Record disposal and usage rights are independent
 
-Một Kafka message còn trong segment do retention nhưng consumer bị policy gate chặn là **không còn được dùng sai**; kiểm soát hữu ích đó không chứng minh raw bytes đã erased.
+A Kafka message still sitting in an un-expired segment while blocked by consumer policy gates is **protected from misuse**, yet that valuable control does not prove raw bytes are erased.
 
-### 31.4. Evidence không được sao chép payload
+### 31.4. Evidence must never copy payloads
 
-Audit nên giữ event/policy/consumer/verification references, error categories và outcomes, không export full raw DLQ để minh họa. Khi raw inspection bắt buộc có case-scoped controls và approved disposal.
+Store event/policy/consumer/verification references, error classes, and outcomes—never attach raw DLQ dumps as proof. Where raw inspection is strictly needed, enforce case-scoped controls and approved disposal.
 
-## 32. Threat model: PII trong queue bị lộ bằng những cách nào?
+## 32. Threat model: how can PII in queues leak?
 
-Threat model cần ghi **asset, actor, trust boundary, data flow, purpose, threat/accidental failure, controls và residual risk**. Không chỉ tìm kẻ xấu: một retry handler vô tình log body cũng tạo exposure.
+Threat models must document **assets, actors, trust boundaries, data flows, purposes, threats/accidental failures, controls, and residual risks**. Look beyond attackers: an exception handler accidentally logging bodies causes exposure too.
 
-| Kịch bản | Nguyên nhân | Tác động | Kiểm soát |
+| Scenario | Root cause | Impact | Control |
 |---|---|---|---|
-| Full CustomerDTO vào domain event | Serialize nguyên entity | Nhiều services nhận PII thừa | Explicit minimal DTO |
-| Email trong Kafka key | Partition theo address | Stable cross-topic identity | Opaque scoped routing key |
-| Token trong message header | Forward HTTP headers | Credential leak | Strict header allowlist |
-| PII trong trace baggage | Automatic propagation | Lan sang APM/vendor | Safe trace context |
-| Wrong tenant message | Untrusted tenantId | Cross-tenant side effects | Current trusted scope |
-| Broad consumer ACL | Shared read-all role | Bulk topic export | Least privilege |
-| New consumer được cấp toàn topic | Không review backlog | Historical PII sharing | Consumer purpose approval |
-| Topic mirror sang vùng khác | DR configuration | Unreviewed transfer | Region/vendor registry |
-| Broker backup public | Storage ACL sai | Full data copy exposed | Backup access/security |
-| DLQ chứa original raw JSON | Default error handler | PII tồn lâu | Restricted DLT/metadata policy |
-| Exception message chứa raw note | Debug pattern | Log/issue leak | Safe error codes |
-| Infinite retry | No bounded policy | Long PII lifetime | Deadline/owner/quarantine |
-| Replay event sau delete | Offset reset | Reappearance/wrong email | Deletion ledger/version gate |
-| Old event overrides new data | Out-of-order processing | Stale PII restored | SourceVersion monotonic guard |
-| CDC before image | Changelog default | Old email disclosed | Producer-side filtering |
-| CDC bootstrap snapshot | Full table transfer | Mass exposure | Snapshot/source scope review |
-| Hash stable customer ID | Pseudonym misunderstood | Linkage attacks | Key/purpose scope |
-| Metrics label dùng email | Debug convenience | PII in TSDB | Low-cardinality safe labels |
-| Outbox stores raw entity | “Reliable publish” shortcut | Database copy ngoài scope | Minimal outbox payload |
-| DLT operator UI mở raw | Over-privileged ops | Insider/accidental read | JIT break-glass access |
-| Consumer ignores unknown field | Forward serializer rộng | Schema drift exposure | Strict producer contract |
-| Topic compaction mistaken for delete | Async compaction | False deletion evidence | Scope-limited verification |
-| Consumer commit mistaken for purge | Offset semantics sai | Old data retrievable | Broker lifecycle awareness |
-| SQS visibility mistaken for delete | Redelivery semantics | Duplicate processing/PII | Correct ack/delete workflow |
-| RabbitMQ requeue loop | Poison message | Long-lived copies/log spam | Bounded retries |
-| Broker encryption considered enough | Focus on transport | Authorized over-sharing | Purpose/minimization |
-| Source revoke during retry | Stale approval | Unauthorized action | Re-evaluation before effect |
-| Provider timeout after send | Missing outcome | Repeated external sends | Idempotency/reconciliation |
-| Backup restore replays tombstone-old data | Stale snapshot | Deleted PII revived | Restore current policy ledger |
-| AI provider receives support raw | Purpose creep | Inferred sensitive exposure | Pre-ingest projection |
-| Log retention longer than source | Blind observability | Unneeded PII copies | Metadata-only logging |
-| Topic type change | New broker semantics | TTL/cleanup assumptions wrong | Config regression tests |
-| Legal hold ignored by purge | Bulk operations | Evidence destroyed | Hold-aware disposal |
-| Secret in DLQ original payload | Default exception path | Credential exposure | Safe DLQ plus rotation incident |
-| Vendor ACK used as proof deleted | Unsupported claim | Compliance evidence wrong | Per-recipient attestation |
-| Partition key leaks identity | User-driven routing | Metadata disclosure | Stable opaque names with lifecycle |
-| Queue export to test environment | Production fixture reuse | PII at CI/dev | Synthetic data controls |
-| Unowned broker mirror | Missing inventory | Unknown copy | Discovery/owner workflow |
+| Full `CustomerDTO` in domain event | Whole-entity serialization | Multiple services receive unneeded PII | Explicit minimal DTOs |
+| Email in Kafka key | Address-based partitioning | Stable cross-topic identity | Opaque scoped routing keys |
+| Token in message headers | Copied HTTP headers | Credential leak | Strict header allowlists |
+| PII in trace baggage | Auto-propagation | Spreads to APM and vendors | Safe trace contexts |
+| Cross-tenant message | Untrusted `tenantId` | Cross-tenant side effects | Trusted current scoping |
+| Overbroad consumer ACL | Shared read-all credentials | Bulk topic exports | Least privilege |
+| New consumer granted whole topic | Unreviewed backlog | Historical PII sharing | Consumer purpose approvals |
+| Cross-region topic mirror | Unchecked DR setup | Unreviewed transfers | Region/vendor registries |
+| Public broker backup | Misconfigured storage ACL | Full data copy exposure | Backup access/security |
+| DLQ holding raw JSON | Default error handler | Extended PII lifespan | Restricted DLT/metadata policy |
+| Exception message holds raw note | Debug formatting | Log/ticket leaks | Safe error codes |
+| Infinite retries | Unbounded retry loops | Prolonged PII lifespan | Deadlines, owners, quarantine |
+| Replay after deletion | Unchecked offset reset | Reappearance / wrong emails | Deletion ledger / version gates |
+| Stale event overrides live data | Out-of-order delivery | Stale PII restored | Monotonic `sourceVersion` guards |
+| CDC before-images | Default changelog mode | Discloses prior emails | Producer-side filtering |
+| CDC bootstrap snapshot | Full-table dump | Mass exposure | Snapshot/source scope reviews |
+| Stable hashed customer ID | Misunderstood pseudonym | Linkage attacks | Key/purpose scoping |
+| Email in metric labels | Debug convenience | PII inside TSDB | Low-cardinality safe labels |
+| Outbox stores raw entity | “Reliable publish” shortcut | Out-of-scope DB copy | Minimal outbox payloads |
+| Ops UI exposes raw DLT | Over-privileged ops | Insider/accidental reads | JIT break-glass access |
+| Consumer ignores unknown fields | Wide forward serializer | Schema drift leaks | Strict producer contracts |
+| Compaction mistaken for deletion | Async compaction | False erasure claims | Scope-limited verification |
+| Offset commit mistaken for purge | Misread offset semantics | Old data stays readable | Broker lifecycle awareness |
+| SQS visibility mistaken for delete | Redelivery semantics | Duplicate processing/PII | Proper ACK/delete flows |
+| RabbitMQ requeue loops | Poison messages | Long-lived copies/log spam | Bounded retries |
+| Treating broker encryption as enough | Transport/disk focus | Authorized oversharing | Purpose and minimization |
+| Source revoked mid-retry | Stale approval | Unauthorized actions | Pre-effect re-evaluation |
+| Provider timeout post-send | Ambiguous outcome | Duplicate external dispatches | Idempotency/reconciliation |
+| Restore replays pre-tombstone backup | Stale snapshot | Deleted PII resurrects | Reapply current policy ledgers |
+| AI provider gets raw support notes | Purpose creep | Inferred sensitive leaks | Pre-ingest projections |
+| Log retention outlives sources | Unbounded observability | Extra PII copies | Metadata-only logging |
+| Queue/topic type change | Altered broker semantics | Wrong TTL/cleanup beliefs | Config regression tests |
+| Purge ignores legal holds | Blanket purge jobs | Evidence destroyed | Hold-aware disposal |
+| Secrets in raw DLQ payload | Default exception handling | Credential compromise | Safe DLQs + rotation runbook |
+| Vendor ACK taken as deletion proof | Unverified claim | Faulty compliance evidence | Per-recipient attestations |
+| Identity leaks in partition keys | User-driven routing | Metadata disclosure | Scoped opaque keys + lifecycle |
+| Queue exported to test envs | Reusing production fixtures | PII in CI/dev | Synthetic test data controls |
+| Unowned broker mirrors | Missing inventory | Shadow copies | Discovery/ownership workflows |
 
-### 32.1. Rủi ro theo mỗi trường và toàn envelope
+### 32.1. Risk spans each field and the entire envelope
 
-Một value chỉ có `appointmentRef` có thể ít trực tiếp hơn email, nhưng nếu key, baggage hoặc error envelope vẫn chứa email, **message thực tế không tối thiểu**. Kiểm tra toàn envelope và các biến thể retry/DLT.
+A payload holding only `appointmentRef` reduces direct risk, yet if keys, baggage, or error envelopes carry emails, **the message is not minimized**. Inspect full envelopes plus retry/DLT variants.
 
-### 32.2. Không tự suy sự cố từ khả năng đọc
+### 32.2. Distinguish read capability from confirmed breach
 
-Một ACL cấp quyền rộng là exposure risk; có thật sự bị đọc ngoài scope hay không cần log/audit/network evidence. Không tự báo toàn bộ khách đã bị lộ, và cũng không khẳng định không lộ nếu logging thiếu.
+An overly broad ACL is an exposure risk; confirming actual unauthorized reads requires log/audit/network evidence. Never claim every customer was breached—nor claim zero exposure—if logging is absent.
 
-### 32.3. Redrive và restore là hành động rủi ro cao
+### 32.3. Redrives and restores are high-risk actions
 
-Operator có thể phục hồi hàng triệu records vào một hệ consumer mới. Replay phải có purpose, scope, owner, limit, current policy check và downstream monitoring; không coi “chỉ chạy lại messages” là hoạt động không có data transfer.
+Operators can pump millions of records into a new consumer. Replays require purpose, scope, owner, limits, current policy checks, and downstream monitoring—never treat “just re-running messages” as non-transfer activity.
 
-## 33. Bộ kiểm thử PII trong queue — 100 tình huống
+## 33. PII in queues test suite — 100 scenarios
 
-Test bằng **dữ liệu synthetic, tenant giả, broker/test topics và provider giả được phê duyệt**. Không dump raw production payload vào CI. Mỗi PASS cần nêu môi trường và phạm vi, tránh suy từ sandbox sang production.
+Test using **synthetic data, fake tenants, approved test brokers/topics, and mock providers**. Never inject raw production payloads into CI. Every PASS must specify environment and scope—avoid extrapolating sandbox results blindly to production.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| T01 | Producer chưa xác thực | Không publish |
-| T02 | Actor không có purpose tương ứng | DENY |
-| T03 | Tenant A gửi record tenant B | DENY |
-| T04 | Client tự khai tenantId | Không tạo quyền |
-| T05 | Consumer mới không approved purpose | Không được cấp ACL |
-| T06 | Service account dùng read-all topics | Least privilege fail |
-| T07 | Monitoring account browse raw payload | DENY |
-| T08 | Operator có quyền restart nhưng đòi raw DLQ | Need separate approval |
-| T09 | Topic bị tạo trong region chưa duyệt | Policy gate block |
-| T10 | Kafka mirror mới không có recipient registry | Review |
-| T11 | Producer gửi full CustomerDTO | Contract fail |
-| T12 | Value event chứa contact_email ngoài allowlist | Reject |
-| T13 | Payload chứa phone trong nested JSON | Reject |
-| T14 | Message key là email | Reject |
-| T15 | Partition key dùng stable advertising ID | Linkability review |
-| T16 | Header chứa access token | Reject/incident |
-| T17 | Header chứa raw customer name | Reject |
-| T18 | Trace baggage có email | Safe tracing test fail |
-| T19 | Topic name chứa user email | Resource naming policy fail |
-| T20 | EventRef có thể truy user qua registry | Treat as linkable ref |
-| T21 | Hashed email được gọi anonymous | Claim rejected |
-| T22 | Free-text note chứa PII không rõ schema | Restrict/review |
-| T23 | Producer thêm secondaryEmail sau schema change | Unknown field rejected |
-| T24 | Consumer ignores unknown fields nhưng raw broker payload chứa PII | Producer gate fail |
-| T25 | Serializer tự gắn request metadata | Actual envelope test fails |
-| T26 | Old event schema không còn được approved | Review/restrict old version |
-| T27 | Before-image CDC chứa old email | Filtering/privacy review |
-| T28 | CDC source thêm nhạy cảm field | Connector schema drift alert |
-| T29 | CDC snapshot toàn customers không cần | Scope/minimization fail |
-| T30 | Logical tombstone vẫn giữ raw key | Key classification test |
-| T31 | Outbox full raw customer JSON | Fail |
-| T32 | Outbox minimal nhưng logging raw payload | Logging fail |
-| T33 | Outbox row publish rồi relay crash | Duplicate handled safely |
-| T34 | Relay ACK broker trước khi mark published | Idempotent retry |
-| T35 | Relay mark published trước broker receive | Reliability test fail |
-| T36 | Consumer nhận duplicate eventRef | Idempotent business effect |
-| T37 | External email send thành công nhưng client timeout | UNKNOWN/reconcile, no blind repeat |
-| T38 | Inbox record được ghi trước khi provider fail | No permanent lost action by design |
-| T39 | Provider không hỗ trợ idempotency | Bounded/reconciled delivery |
-| T40 | Event v19 tới sau v21 | Stale event suppressed |
-| T41 | Source delete v22 nhưng upsert v20 tới sau | No reappearance |
-| T42 | Producer eventTime từ client giả | Trusted version/time semantics |
-| T43 | Consumer chỉ tin header policyApproved | Current authority required |
-| T44 | Notification preference vừa bị revoke | No stale reminder action |
-| T45 | Contact email vừa sửa, event cũ còn trong broker | Current authorized recipient |
-| T46 | Consumer source lookup gặp outage | Fail safely/retry within purpose |
-| T47 | Consumer dùng arbitrary SQL không tenant scope | DENY/test fail |
-| T48 | Cùng topic nhiều tenants, consumer credentials rộng | Partition/ACL review |
-| T49 | DLQ đa tenant có raw browse UI | Segregation/authorization fail |
-| T50 | Business event có embedded credentials | Reject + secret incident handling |
-| T51 | Kafka consumer offset committed | Không gọi payload deleted |
-| T52 | Kafka topic log retention hết nhưng segment còn | Scoped disposal pending |
-| T53 | Kafka compacted topic còn old record | Do not claim immediate erase |
-| T54 | Tombstone được gửi nhưng backup còn raw | Deletion PARTIAL |
-| T55 | Key bị compaction nhưng analytics cache vẫn giữ | Downstream review |
-| T56 | Kafka partition replica khác vùng | Region/retention review |
-| T57 | RabbitMQ ACK success | Không claim all copies erased |
-| T58 | RabbitMQ NACK requeue loop | Bounded retry/poison policy |
-| T59 | RabbitMQ DLX forward raw body | DLQ is sensitive |
-| T60 | RabbitMQ TTL expired nhưng DLQ nhận original | Separate retention check |
-| T61 | SQS ReceiveMessage không DeleteMessage | Message may redeliver |
-| T62 | SQS visibility timeout hết khi job đang chạy | Duplicates handled |
-| T63 | SQS DeleteMessage thành công | Do not claim vendor/log erase |
-| T64 | SQS DLQ retention assumptions sai theo queue type | Config-specific tests |
-| T65 | SQS redrive role quá rộng | IAM deny/review |
-| T66 | SQS queue attributes có raw email | Metadata minimization |
-| T67 | Message lỗi vào retry topic không có owner | Restrict/escalate |
-| T68 | DLQ giữ PII lâu hơn policy | Retention review |
-| T69 | Exception handler lưu raw payload trong stack trace | Logging fail |
-| T70 | Retry handler ghi record.value trong logs | Logging fail |
-| T71 | Error envelope chứa original Authorization header | Reject/rotate as needed |
-| T72 | DLT serializer sao chép raw headers | Restricted/dedicated controls |
-| T73 | Operator paste raw DLQ vào ticket | Incident containment/training |
-| T74 | Poison message được redrive chưa approval | Deny |
-| T75 | Replay offset toàn topic sau consent revoke | Current policy suppress |
-| T76 | Replay historical event qua consumer mới | Consumer purpose review |
-| T77 | Restore Kafka topic từ backup cũ | Deletion/version policy reapply |
-| T78 | Broker archive chứa old deleted email | Evidence PARTIAL |
-| T79 | Consumer cache vẫn dùng stale contact | Version/invalidation fail |
-| T80 | BI warehouse re-import deleted records | Ledger guard |
-| T81 | AI/RAG index giữ chunk từ old support note | Downstream deletion review |
-| T82 | Embedding được coi anonymous | Classification challenge |
-| T83 | Vendor nhận raw event ngoài data schedule | Transfer policy fail |
-| T84 | Cloud DLP scanner giữ original message sample | New processor lifecycle |
-| T85 | Broker cluster endpoint public | Network policy fail |
-| T86 | Broker TLS thiếu peer verification | Connection test fail |
-| T87 | Consumer workload dùng broker admin credential | Least privilege fail |
-| T88 | KMS rotation được gọi secure deletion | False-claim test |
-| T89 | Unapproved broker snapshot shared account | Storage access incident |
-| T90 | Backup restore consumer DLQ redrives mọi event | Policy/approval gate |
-| T91 | Audit dùng email làm metric label | Privacy/cardinality fail |
-| T92 | Tracing captures customer IDs in baggage | Sanitization fail |
-| T93 | Debug sampling log full request/response | Logging policy fail |
-| T94 | Empty DLQ được coi mọi copies gone | Reject ungrounded claim |
-| T95 | Verifier không quyền xem protected broker topic | UNKNOWN not VERIFIED |
-| T96 | Legal hold active nhưng janitor purge | Hold-aware block |
-| T97 | Data retention-only bị AI consumer xử lý | Purpose gate denies |
-| T98 | Test chỉ kiểm Kafka main topic, bỏ retry/DLQ | Coverage PARTIAL |
-| T99 | Test dùng production PII fixtures trong CI | Synthetic policy fail |
-| T100 | Consumer ACK, broker archive, vendor copy vẫn tồn | Multi-dimensional status PARTIAL |
+| T01 | Unauthenticated producer | Publish blocked |
+| T02 | Actor lacks matching purpose | DENY |
+| T03 | Tenant A emits tenant B record | DENY |
+| T04 | Client self-asserts `tenantId` | Grants zero authority |
+| T05 | New consumer lacks approved purpose | ACL denied |
+| T06 | Service account uses read-all topics | Least-privilege check fails |
+| T07 | Monitoring account browses raw payloads | DENY |
+| T08 | Operator with restart rights requests raw DLQ | Separate approval required |
+| T09 | Topic created in unapproved region | Policy gate blocks |
+| T10 | New Kafka mirror missing recipient registry | Review triggered |
+| T11 | Producer sends full `CustomerDTO` | Contract fails |
+| T12 | Event value includes out-of-allowlist `contact_email` | Rejected |
+| T13 | Payload hides phone inside nested JSON | Rejected |
+| T14 | Message key is an email | Rejected |
+| T15 | Partition key uses durable advertising ID | Linkability review |
+| T16 | Header carries access token | Rejected / incident triggered |
+| T17 | Header carries raw customer name | Rejected |
+| T18 | Trace `baggage` holds email | Safe-tracing test fails |
+| T19 | Topic name contains user email | Naming policy fails |
+| T20 | `eventRef` resolves user via registry | Governed as linkable ref |
+| T21 | Hashed email labeled anonymous | Claim rejected |
+| T22 | Free-text note contains schema-unclassified PII | Restricted/reviewed |
+| T23 | Producer adds `secondaryEmail` in schema change | Unknown field rejected |
+| T24 | Consumer ignores unknown fields while broker stores PII | Producer gate fails |
+| T25 | Serializer auto-attaches request metadata | Actual-envelope test fails |
+| T26 | Legacy event schema no longer approved | Old version reviewed/restricted |
+| T27 | CDC before-image carries old email | Filtering/privacy review |
+| T28 | CDC source adds sensitive column | Connector schema drift alert |
+| T29 | Unneeded full-customer CDC snapshot | Scope/minimization fails |
+| T30 | Logical tombstone retains raw key | Key classification test catches |
+| T31 | Outbox holds raw customer JSON | Fails |
+| T32 | Outbox minimal while logger dumps raw payload | Logging check fails |
+| T33 | Relay crashes right after publishing outbox row | Duplicates handled safely |
+| T34 | Relay awaits broker ACK before marking published | Idempotent retry succeeds |
+| T35 | Relay marks published before broker receives | Reliability test fails |
+| T36 | Consumer receives duplicate `eventRef` | Idempotent business effect |
+| T37 | External email succeeds yet client times out | UNKNOWN/reconcile; no blind resend |
+| T38 | Inbox written before provider fails | Design prevents silent lost actions |
+| T39 | Provider lacks idempotency | Bounded/reconciled delivery |
+| T40 | Event v19 arrives after v21 | Stale event suppressed |
+| T41 | Source delete v22 followed by stale upsert v20 | Zero resurrection |
+| T42 | Producer `eventTime` forged by client | Trusted version/time rules enforce |
+| T43 | Consumer trusts `policyApproved` header alone | Live authority check required |
+| T44 | Notification preference just revoked | Zero stale reminder sent |
+| T45 | Contact email updated while v19 remains on broker | Current authorized recipient used |
+| T46 | Consumer source lookup hits outage | Fails safe / retries within purpose |
+| T47 | Consumer runs untenant-scoped SQL | DENY / test fails |
+| T48 | Multi-tenant topic with broad consumer creds | Partition/ACL review |
+| T49 | Multi-tenant DLQ offers raw browse UI | Segregation/auth fails |
+| T50 | Business event embeds credentials | Rejected + secret incident workflow |
+| T51 | Kafka consumer offset committed | Payload never claimed deleted |
+| T52 | Kafka topic retention passed while segments remain | Scoped disposal pending |
+| T53 | Compacted Kafka topic still holds old record | Never claim instant erasure |
+| T54 | Tombstone emitted while backups retain raw | Deletion marked PARTIAL |
+| T55 | Key compacted yet analytics cache retains it | Downstream review |
+| T56 | Kafka partition replicas span regions | Region/retention review |
+| T57 | RabbitMQ ACK succeeds | Never claim all copies erased |
+| T58 | RabbitMQ NACK requeue loop | Bounded retries/poison policy |
+| T59 | RabbitMQ DLX forwards raw body | DLQ treated as sensitive |
+| T60 | RabbitMQ TTL expires into DLQ keeping original | Separate retention verified |
+| T61 | SQS `ReceiveMessage` without `DeleteMessage` | Message redeliverable |
+| T62 | SQS visibility timeout expires mid-job | Duplicates handled cleanly |
+| T63 | SQS `DeleteMessage` succeeds | Never claim vendor/log erasure |
+| T64 | Wrong SQS DLQ retention assumed across queue types | Config-specific tests catch |
+| T65 | Overbroad SQS redrive role | IAM denied/reviewed |
+| T66 | SQS queue attributes hold raw email | Metadata minimization fails |
+| T67 | Failed messages enter unowned retry topic | Restricted/escalated |
+| T68 | DLQ retains PII past policy | Retention review |
+| T69 | Exception handler logs raw payload in stack trace | Logging check fails |
+| T70 | Retry handler logs `record.value` | Logging check fails |
+| T71 | Error envelope holds original `Authorization` header | Rejected + credential rotation |
+| T72 | DLT serializer clones raw headers | Restricted/dedicated controls |
+| T73 | Operator pastes raw DLQ into ticket | Incident containment/training |
+| T74 | Unapproved redrive of poison message | Denied |
+| T75 | Full-topic offset replay post-consent revocation | Current policy suppresses |
+| T76 | Historical event replayed to new consumer | Consumer purpose review |
+| T77 | Kafka topic restored from legacy backup | Deletion/version policies reapplied |
+| T78 | Broker archive retains deleted email | Evidence marked PARTIAL |
+| T79 | Consumer cache serves stale contact | Versioning/invalidation fails |
+| T80 | BI warehouse re-imports deleted records | Ledger guard blocks |
+| T81 | AI/RAG index keeps chunk from old support note | Downstream deletion review |
+| T82 | Embeddings assumed anonymous | Classification challenge |
+| T83 | Vendor receives raw event outside schedule | Transfer policy fails |
+| T84 | Cloud DLP scanner retains sample message | New processor lifecycle tracked |
+| T85 | Public broker cluster endpoint | Network policy fails |
+| T86 | Broker TLS lacks peer verification | Connection test fails |
+| T87 | Consumer workload runs broker-admin creds | Least-privilege check fails |
+| T88 | KMS key rotation claimed as secure erasure | False-claim test rejects |
+| T89 | Unapproved broker snapshot shared across accounts | Storage access incident |
+| T90 | Backup restore DLQ redrives every event | Policy/approval gate blocks |
+| T91 | Audit uses email as metric label | Privacy/cardinality check fails |
+| T92 | Tracing puts customer IDs in `baggage` | Sanitization fails |
+| T93 | Debug sampling logs full request/response | Logging policy fails |
+| T94 | Empty DLQ cited as proof all copies gone | Ungrounded claim rejected |
+| T95 | Verifier lacks read access to protected topic | Reported UNKNOWN, not VERIFIED |
+| T96 | Janitor purges during active legal hold | Hold-aware block stops purge |
+| T97 | Retention-only data fed to AI consumer | Purpose gate denies |
+| T98 | Tests check main Kafka topic only, skipping retries/DLQ | Coverage marked PARTIAL |
+| T99 | CI tests use production PII fixtures | Synthetic policy fails |
+| T100 | Consumer ACKed, archive & vendor copies remain | Multi-dimensional status PARTIAL |
 
-### 33.1. Phân lớp tests
+### 33.1. Test layering
 
-**Policy tests:** purpose, classification, actor, consumer, tenant, allowed field/key/header, retention và recipient.
+**Policy tests:** purpose, classification, actors, consumers, tenants, field/key/header allowlists, retention, and recipients.
 
-**Serializer/schema tests:** actual bytes, nested JSON, new fields, trace headers, error envelope và DLT serialization.
+**Serializer/schema tests:** real bytes, nested JSON, new fields, trace headers, error envelopes, and DLT serialization.
 
-**Broker integration tests:** ACL/TLS, Kafka retention/compaction/offset, RabbitMQ ACK/NACK/TTL/DLX, SQS visibility/delete/redrive.
+**Broker integration tests:** ACLs/TLS, Kafka retention/compaction/offsets, RabbitMQ ACKs/NACKs/TTLs/DLX, SQS visibility/deletes/redrives.
 
-**Workflow tests:** outbox/relay crash, consumer duplicate, ordering, sourceVersion, consent/correction/delete, provider timeout, idempotency.
+**Workflow tests:** outbox/relay crashes, consumer duplicates, ordering, `sourceVersion`, consent/correction/deletion, provider timeouts, and idempotency.
 
-**Lifecycle tests:** DLQ/retry, backups/archive, vendor copies, restore, replay, holds và data lineage.
+**Lifecycle tests:** DLQs/retries, backups/archives, vendor copies, restores, replays, holds, and data lineage.
 
-### 33.2. Bằng chứng của một test có giới hạn
+### 33.2. Scoped test evidence example
 
 ~~~text
 TEST_ID: T45
@@ -1769,131 +1769,131 @@ RESULT: PASS_FOR_STAGED_CONSUMER_VERSION_GATE
 LIMITATIONS: production provider, broker archives and backups not inspected
 ~~~
 
-Không gọi một test consumer PASS là bằng chứng toàn bộ PII đã được xóa vật lý khỏi topic, DLQ, log và vendor.
+Never treat a passing consumer test as proof all PII was physically wiped from topics, DLQs, logs, and vendors.
 
-### 33.3. Negative tests cần nhiều actors
+### 33.3. Negative tests need diverse actors
 
-Thử với producer không phép, consumer role read-all, tenant sai, operator chỉ có monitoring permission, DLQ redrive actor chưa approved và workflow khi provider timeout. Không tự gửi message chứa PII thật để “chứng minh người không phép có thể đọc”.
+Test unauthorized producers, read-all consumer roles, wrong tenants, monitoring-only operators, unapproved DLQ redrive actors, and provider timeouts. Never inject real customer PII just to “prove an unauthorized user can read it.”
 
-### 33.4. Synthetic data có thể kiểm tra PII leak
+### 33.4. Synthetic data catches PII leaks safely
 
-Dùng email ở miền .test, số điện thoại/ID giả, free-text giả có mẫu nhạy cảm, event v19/v22 và nhiều tenant giả. CI/log outputs vẫn cần retention; dữ liệu giả không làm cho secret credentials thực trở nên an toàn để đưa vào test.
+Use `.test` domain emails, fake phones/IDs, synthetic sensitive free-text patterns, v19/v22 events, and multiple synthetic tenants. Still apply retention to CI/log outputs—and never embed real secret credentials in tests.
 
-## 34. Incident runbook: khi PII bị đưa sai vào queue
+## 34. Incident runbook: when PII lands improperly in queues
 
-### 34.1. Sự cố A — Producer gửi CustomerDTO đầy đủ thay vì minimal event
+### 34.1. Incident A — Producer emits full `CustomerDTO` instead of minimal event
 
-**Tình huống:** Bản release mới thay `AppointmentConfirmedEvent` bằng serialize nguyên `CustomerDTO`; message chứa email, phone và ghi chú, trong khi các consumers chỉ cần appointment reference.
+**Scenario:** A new release swaps `AppointmentConfirmedEvent` for serialized `CustomerDTO`; messages include emails, phones, and notes while consumers only need appointment refs.
 
 **Containment**
 
-1. Chặn/rollback producer path gây over-sharing theo thẩm quyền và risk.
-2. Không tự xóa toàn bộ topic hoặc DLQ nếu có message/hold cần bảo toàn.
-3. Hạn cấp consumer credentials mới và kiểm tra các consumers đã đọc.
-4. Tránh paste raw event vào issue tracker hoặc chat.
-5. Bảo toàn metadata eventRef, schema version, topic, offset/range, deployment, policy và access history phù hợp.
+1. Halt or roll back the oversharing producer path per authority and risk.
+2. Never blindly wipe whole topics or DLQs if legitimate events or legal holds exist.
+3. Freeze new consumer credentials and audit existing readers.
+4. Keep raw events out of issue trackers and chat.
+5. Preserve metadata: `eventRef`, schema version, topic, offset/range, deployments, policies, and access logs.
 
-**Scope và impact**
+**Scope and impact**
 
-1. Xác định các field nhạy cảm đã thực sự được serialize trong **value, key, headers và middleware envelopes**.
-2. Xác định thời điểm bắt đầu/kết thúc, topics, partitions, replicas và broker mirrors.
-3. Kiểm tra retry/DLQ, outbox, APM, audit, ETL, BI, analytics và vendor recipients.
-4. Xác định tenants/records và những data classes bị ảnh hưởng bằng phương pháp có quyền, không dump data thêm.
-5. Security/privacy/legal/data owner đánh giá nghĩa vụ và mức độ exposure theo thông tin thực.
+1. Identify which sensitive fields serialized across **values, keys, headers, and middleware envelopes**.
+2. Determine start/end timestamps, topics, partitions, replicas, and broker mirrors.
+3. Check retries/DLQs, outboxes, APM, audits, ETL, BI, analytics, and vendor sinks.
+4. Scope affected tenants, records, and data categories via authorized queries without making extra dumps.
+5. Security, privacy, legal, and data owners evaluate obligations and real exposure.
 
 **Remediation**
 
-1. Trở lại explicit approved event schema, source-side projection.
-2. Reconcile consumers, topic/segment retention và các bản sao theo policy, hold và broker constraints.
-3. Nếu có secret trong payload, kích hoạt secret rotation/incident workflow thích hợp.
-4. Hạn/correct downstream copies và yêu cầu vendor xử lý theo contract.
-5. Thêm actual serialized bytes test, schema drift gate và strict allowed consumers.
-6. Ghi per-sink VERIFIED_FOR_SCOPE/PARTIAL/UNKNOWN, owner và next action.
+1. Restore explicit approved event schemas and source-side projections.
+2. Reconcile consumers, topic/segment retention, and copies under policy, holds, and broker constraints.
+3. If payloads held secrets, trigger secret rotation/incident workflows.
+4. Restrict/correct downstream copies and instruct vendors per contracts.
+5. Add actual serialized byte tests, schema drift gates, and strict allowed-consumer checks.
+6. Record `VERIFIED_FOR_SCOPE`/`PARTIAL`/`UNKNOWN`, owners, and next actions per sink.
 
-### 34.2. Sự cố B — DLQ chứa PII trong stack trace và error headers
+### 34.2. Incident B — DLQ holds PII inside stack traces and error headers
 
-1. Hạn quyền browse/redrive DLQ, kiểm tra reader roles và shared dashboards.
-2. Ngăn exception handler tiếp tục tạo bản raw nếu có thẩm quyền.
-3. Không xóa message hàng loạt trước khi xét obligations/hold và recovery requirements.
-4. Inventory original payload, headers, broker replicas, logs, screenshots, incident tickets.
-5. Thay error envelope bằng safe code/metadata; đánh giá có cần hạn redrive.
-6. Thiết kế DLQ retention và disposal có owner, hạn thời gian theo policy.
-7. Test poison message, nested JSON, serializer behavior và instrumentation.
-8. Báo cleanup đúng scope, không gọi “DLQ trống” là đã xóa toàn bộ copies.
+1. Restrict DLQ browse/redrive grants; review reader roles and shared dashboards.
+2. Stop exception handlers from emitting further raw copies where authorized.
+3. Avoid mass deletion before checking holds and recovery requirements.
+4. Inventory original payloads, headers, broker replicas, logs, screenshots, and incident tickets.
+5. Replace error envelopes with safe codes/metadata; decide whether to block redrives.
+6. Set DLQ retention and disposal with assigned owners and policy deadlines.
+7. Test poison messages, nested JSON, serializer behavior, and instrumentation.
+8. Report cleanup accurately in scope—never equate “empty DLQ” with erasing all copies.
 
-### 34.3. Sự cố C — Replay gửi reminder tới email cũ sau correction
+### 34.3. Incident C — Replay sends reminders to old email post-correction
 
-1. Hạn replay/redrive hoặc notification dispatch bị ảnh hưởng.
-2. Xác minh source correction time/version và những message versions đã xử lý.
-3. Kiểm tra current authorization/notification preference và record scope.
-4. Xác định provider side effects và người nhận thực tế theo evidence, không đoán từ Kafka ACK.
-5. Thiết kế source-version/current-state gate và idempotency; không dùng cố định sleep.
-6. Kiểm thử out-of-order updates, duplicate/retry và failover.
-7. Nếu data đã gửi sai recipient, phối hợp security/privacy/incident owner theo nghĩa vụ áp dụng.
-8. Giữ logs/evidence metadata tối thiểu, không phổ biến old/new email.
+1. Pause affected replays, redrives, or notification dispatches.
+2. Check source correction timestamp/version and processed message versions.
+3. Verify current authorization, notification preferences, and record scope.
+4. Trace actual provider side effects and real recipients from evidence, not Kafka ACKs.
+5. Implement `sourceVersion`/current-state gates and idempotency—never fixed `sleep` delays.
+6. Test out-of-order updates, duplicates/retries, and failovers.
+7. If data went to wrong recipients, engage security/privacy/incident owners per obligations.
+8. Keep audit logs metadata-only rather than circulating old/new emails.
 
-### 34.4. Sự cố D — Kafka topic đã hết retention nhưng mirror/vendor vẫn giữ message
+### 34.4. Incident D — Kafka retention expired while mirrors/vendors still hold messages
 
-1. Inventory source topic, mirrors, replicas, Connect jobs, analytics sinks và backups.
-2. Đối chiếu broker cleanup semantics với từng copy; phân biệt segment delete và downstream records.
-3. Kiểm tra region/subprocessor/contract và người có quyền.
-4. Hạn access hoặc pause external sync nếu data use ngoài policy.
-5. Tạo scoped cleanup request cho từng sink đúng retention/hold.
-6. Nếu không hỗ trợ per-record erase, xác định alternate controls và limitations.
-7. Verification theo actual method, không dựa vào main topic offset.
-8. Ghi PARTIAL khi vendor/backup chưa đủ evidence.
+1. Inventory source topics, mirrors, replicas, Connect jobs, analytics sinks, and backups.
+2. Map broker cleanup semantics per copy; separate segment deletion from downstream records.
+3. Review regions, subprocessors, contracts, and authorized contacts.
+4. Restrict access or pause external syncs if usage violates policy.
+5. Submit scoped cleanup requests per sink matching retention and holds.
+6. Where per-record erasure is unsupported, document compensating controls and limits.
+7. Verify using target-specific methods rather than main topic offsets.
+8. Mark PARTIAL while vendor or backup evidence remains incomplete.
 
-### 34.5. Sự cố E — Consumer dùng credentials read-all và đọc sai tenant
+### 34.5. Incident E — Consumer uses read-all credentials across tenants
 
-1. Chặn hoặc thu hồi compromised/broad consumer credential theo change plan.
-2. Xác định consumers, topics, read history và potential exports.
-3. Kiểm tra producer tenant scope, consumer identity/purpose, broker ACL và query path.
-4. Hạn cross-tenant access bằng per-workload/topic ACL hoặc topology phù hợp, cùng current-state authorization.
-5. Điều tra external destinations/warehouse/BI nếu có.
-6. Test actor tenant A/B, forged header, shared DLQ, replay historical messages.
-7. Rotate secrets và tăng detection cho unusual reads.
-8. Công bố đúng exposure risk và evidence; không khẳng định đã bị đọc hết hoặc không có sự cố nếu logs thiếu.
+1. Restrict or revoke compromised/overbroad consumer credentials per change process.
+2. Identify consumers, topics, read histories, and potential exports.
+3. Audit producer tenant scopes, consumer identities/purposes, broker ACLs, and query paths.
+4. Enforce cross-tenant isolation via per-workload/topic ACLs or topology splits plus current-state auth.
+5. Investigate external destinations, warehouses, and BI exports if any.
+6. Test tenant A/B actors, forged headers, shared DLQs, and historical replays.
+7. Rotate secrets and add detections for anomalous reads.
+8. Communicate exposure risks and evidence accurately—avoid claiming either total breach or zero exposure if logs are missing.
 
-### 34.6. Sự cố F — Broker restore hồi sinh PII đã xóa
+### 34.6. Incident F — Broker restore resurrects deleted PII
 
-1. Cách ly restore environment và tạm dừng consumers/CDC replays.
-2. Đọc current correction/deletion/retention/hold ledger từ nguồn đáng tin.
-3. Xác định snapshot time, topics/partitions, subscribers và outstanding retries.
-4. Chặn events cũ tái tạo source records, cache, index hoặc gửi email.
-5. Áp version barriers, scoped suppression và lifecycle cleanup được phê duyệt.
-6. Test bằng synthetic old-upsert + new-delete sequence.
-7. Verify per-topic, DLQ và downstream stores với phương pháp có quyền.
-8. Chỉ resume sau khi đủ security/data owner signoff và ghi rõ unknown copies.
+1. Isolate the restored environment and pause consumers/CDC replays.
+2. Load current correction, deletion, retention, and hold ledgers from trusted sources.
+3. Identify snapshot timestamps, topics/partitions, subscribers, and pending retries.
+4. Block old events from recreating source rows, caches, indexes, or outbound emails.
+5. Apply version barriers, scoped suppression, and approved lifecycle cleanups.
+6. Test using synthetic old-upsert + new-delete sequences.
+7. Verify per-topic, DLQ, and downstream stores with authorized checks.
+8. Resume only after security/data owner sign-off, documenting remaining unknown copies.
 
-### 34.7. Sự cố G — SQS DLQ redrive dẫn đến gửi duplicate ra vendor
+### 34.7. Incident G — SQS DLQ redrive triggers duplicate vendor dispatches
 
-1. Pause redrive/side effect path đang tạo duplicate nếu có thẩm quyền.
-2. Xác định message/group/deduplication refs và provider request IDs.
-3. Đánh giá visibility timeouts, consumer acknowledgment và current policy.
-4. Xem provider có nhận và xử lý lần nào; timeout không chứng minh thất bại.
-5. Thêm provider-side idempotency khi hỗ trợ, hoặc reconciliation/bounded retry.
-6. Hạn raw recipient information trong DLQ và tracing.
-7. Kiểm thử crash windows, redrive nhiều lần và old recipient correction.
-8. Báo kết quả khác nhau: queue disposition, external action outcome và PII copy handling.
+1. Pause duplicate-causing redrive or dispatch paths where authorized.
+2. Correlate message/group/deduplication refs and provider request IDs.
+3. Review visibility timeouts, consumer ACKs, and current policy.
+4. Determine whether providers already processed calls; timeouts do not prove failure.
+5. Add provider-side idempotency where supported, alongside reconciliation and bounded retries.
+6. Strip raw recipient data from DLQs and tracing.
+7. Test crash windows, repeated redrives, and updated recipients.
+8. Report distinct statuses: queue disposition, external action outcomes, and PII copy handling.
 
-### 34.8. Sự cố H — PII tràn vào OpenTelemetry/APM
+### 34.8. Incident H — PII spills into OpenTelemetry/APM
 
-1. Xác định field nào trong span attributes, baggage, exception logs, sampling/exporter.
-2. Vô hiệu hoặc sửa injection path, không chặn toàn quan sát một cách không cần thiết.
-3. Inventory affected log stores, provider regions, exports và user access.
-4. Xử lý bản đã lưu theo retention/privacy/incident policy và vendor contract.
-5. Thay bằng safe eventRef, topic, schema, errorCode, retry status.
-6. Cấm email/customer ID làm metrics labels.
-7. Thêm tests auto instrumentation, exception handling, MDC propagation.
-8. Ghi scope/evidence và limitations khi provider không cho per-record purge.
+1. Identify affected fields across span attributes, `baggage`, exception logs, and sampling/exporters.
+2. Disable or fix injection paths without unnecessarily blinding all telemetry.
+3. Inventory impacted log stores, provider regions, exports, and user access.
+4. Handle stored copies per retention, privacy, incident policies, and vendor contracts.
+5. Switch to safe `eventRef`, topic, schema, `errorCode`, and retry status.
+6. Prohibit emails/customer IDs in metric labels.
+7. Add tests covering auto-instrumentation, exception paths, and MDC propagation.
+8. Document scope, evidence, and limits when providers lack per-record purge.
 
-### 34.9. Closure note mẫu
+### 34.9. Sample closure note
 
-> Hệ thống đã thay producer bằng approved minimal event; broker ACL và DLQ access được giới hạn. Đã xác minh staging topic và restricted DLQ trong declared scope, nhưng APM vendor logs, broker backups và các message đã chuyển sang BI còn đang được kiểm tra. **Incident status: PARTIAL_WITH_OWNER_AND_REVIEW.** Chưa thể kết luận mọi bản đã bị xóa vật lý.
+> Replaced producer with the approved minimal event; tightened broker ACLs and DLQ access. Verified staging topics and restricted DLQ within declared scope, while APM vendor logs, broker backups, and events synced to BI remain under inspection. **Incident status: PARTIAL_WITH_OWNER_AND_REVIEW.** Physical erasure across all copies cannot yet be concluded.
 
-## 35. Case study: nền tảng đặt lịch đa tenant với Kafka và notification vendor
+## 35. Case study: multi-tenant booking platform with Kafka and notification vendor
 
-**Kiến trúc giả định:** Spring Boot booking API, PostgreSQL, transactional outbox, Kafka, RabbitMQ cho một số tác vụ nội bộ, SQS ở tích hợp cloud, Redis, notification provider, data warehouse/BI và RAG/search. Hệ thống đa tenant có dữ liệu:
+**Hypothetical architecture:** Spring Boot booking API, PostgreSQL, transactional outbox, Kafka, RabbitMQ for internal jobs, SQS for cloud vendor integration, Redis, notification provider, BI data warehouse, and RAG/search. Multi-tenant schema:
 
 ~~~text
 appointments(
@@ -1925,35 +1925,35 @@ messaging_outbox(
 )
 ~~~
 
-### 35.1. Thiết kế ban đầu có điểm yếu
+### 35.1. Weaknesses in initial design
 
-- Booking API publish `AppointmentConfirmed` kèm full `CustomerDTO`.
-- Kafka key dùng `email`, topic gồm nhiều tenants.
-- Service account BI có read access toàn `booking.events`.
-- Retry handler chuyển raw record + stack trace tới DLQ có retention dài.
-- Log error in `record.value()` và trace baggage chứa `customerRef`.
-- Notification worker dùng contact address từ event cũ.
-- Kafka Connect mirror raw events sang analytics cluster khác region.
-- Consumer rebuild từ backup replays events trước correction/deletion.
-- Test team tải production DLQ về laptop để debug.
-- Không có owner cho mirror, DLQ, APM vendor và CDC topic.
+- Booking API emits `AppointmentConfirmed` carrying full `CustomerDTO`.
+- Kafka keys hold `email` across multi-tenant topics.
+- BI service account holds read access over all `booking.events`.
+- Retry handlers route raw records + stack traces into long-retention DLQs.
+- Error logs print `record.value()` while trace baggage holds `customerRef`.
+- Notification worker reads contact addresses from old cached event payloads.
+- Kafka Connect mirrors raw events to an analytics cluster in another region.
+- Consumer rebuilds from backups replay pre-correction/pre-deletion events.
+- QA downloads production DLQs to laptops to debug failures.
+- No owners exist for mirrors, DLQs, APM vendors, or CDC topics.
 
-### 35.2. Business purposes phải tách
+### 35.2. Business purposes to separate
 
-| Consumer/purpose | Dữ liệu thực sự cần | Không cần |
+| Consumer/purpose | Strictly needed data | Unneeded |
 |---|---|---|
-| Booking confirmation | EventRef, appointmentRef, version | Full customer profile |
+| Booking confirmation | `eventRef`, `appointmentRef`, version | Full customer profile |
 | Reminder scheduler | Authorized appointment summary, approved reminder preference | Marketing data, raw support notes |
-| Notification delivery | Contact được xác minh tại thời điểm gửi | Full history hoặc identity document |
-| Reporting BI | Aggregate status/time bucket | Raw email và phone |
+| Notification delivery | Contact verified at dispatch time | Full history or ID documents |
+| BI reporting | Aggregate status/time buckets | Raw emails and phones |
 | Support case workflow | Case-specific technical fields | All customers, unrelated notes |
-| AI/RAG support | Approved textual context sau kiểm tra ACL | Raw all-ticket CDC stream |
-| Messaging monitor | Topic, consumer lag, safe error classes | Entire payload |
+| AI/RAG support | Approved text context post-ACL checks | Raw all-ticket CDC streams |
+| Messaging monitoring | Topic, consumer lag, safe error classes | Full payloads |
 | Privacy lifecycle coordinator | Record/version/decision refs | Raw deleted personal data |
 
-### 35.3. Payload mới và phạm vi xử lý
+### 35.3. New payload and processing scope
 
-Producer chuyển sang reference-only event:
+Producers switch to reference-only events:
 
 ~~~json
 {
@@ -1966,24 +1966,24 @@ Producer chuyển sang reference-only event:
 }
 ~~~
 
-Broker topic chỉ mở cho approved consumers. Reminder worker có permission để lookup **contact và reminderAllowed hiện hành**, nhưng không forward email qua public domain topic. BI subscriber nhận curated aggregate khác; không được subscribe trực tiếp vào raw booking state.
+Broker topics allow only approved consumers. The reminder worker holds permission to look up **current `contact` and `reminderAllowed`**, without forwarding emails across public domain topics. BI subscribers consume separate curated aggregates rather than raw booking streams.
 
-### 35.4. Chuyển dữ liệu liên hệ tại delivery boundary
+### 35.4. Contact handling at the delivery boundary
 
-Tại thời điểm gửi reminder:
+At dispatch time:
 
-1. Worker xác thực service identity.
-2. Resolve appointmentRef, tenant/record current scope.
-3. Đọc authorized contact và preference theo policy.
-4. So sánh sourceVersion và event state; suppress stale action khi cần.
-5. Gọi approved notification provider với **fields tối thiểu cần thực sự gửi**.
-6. Dùng idempotency/reconciliation cho external action.
-7. Audit safe eventRef, provider request reference, outcome và policy version.
-8. Không log raw email/phone hoặc full provider response.
+1. Worker authenticates its service identity.
+2. Resolves `appointmentRef` and current tenant/record scope.
+3. Reads authorized contact and preference per policy.
+4. Compares `sourceVersion` against event state; suppresses stale sends when warranted.
+5. Calls the approved notification provider with **strictly minimal dispatch fields**.
+6. Applies idempotency/reconciliation to external dispatches.
+7. Logs metadata audit: safe `eventRef`, provider request reference, outcome, and policy version.
+8. Never logs raw emails/phones or full provider responses.
 
-Email vẫn có thể cần cho **delivery purpose**, nhưng không vì vậy được phát tán vào mọi queue hoặc BI/AI pipeline.
+Email remains necessary for the **delivery purpose**, without spreading across every queue or BI/AI pipeline.
 
-### 35.5. Một message đi qua retry và DLQ
+### 35.5. Message lifecycle through retries and DLQ
 
 ~~~mermaid
 sequenceDiagram
@@ -2016,34 +2016,34 @@ sequenceDiagram
     W-->>K: Commit offset per container semantics
 ~~~
 
-**Sơ đồ này không khẳng định atomic exactly-once giữa Kafka và notification provider.** Kết quả external call có thể UNKNOWN khi timeout.
+**This diagram does not claim atomic exactly-once across Kafka and notification providers.** External timeouts yield UNKNOWN outcomes.
 
-### 35.6. Khi khách hàng đổi email sau khi producer publish
+### 35.6. When a customer updates email after publish
 
-Giả sử event version 19 còn trong Kafka; source current version 22 đã cập nhật contact. Consumer không dùng email cũ nằm trong payload (vì không có), mà lấy contact hiện hành theo quyền và xác định reminder có còn phù hợp. Nếu source cấm action, suppress. Nếu workflow cần historical snapshot vì một nghĩa vụ khác, đó là purpose/consumer riêng với review và retention riêng.
+Suppose version 19 sits in Kafka while live source version 22 holds an updated email. The consumer has no old email in the payload; it looks up current authorized contact and verifies whether the reminder still applies. If suppressed, it skips. Where legal workflows require historical snapshots, handle them through separate reviewed purposes and retention.
 
-### 35.7. Khi user muốn xóa một số thông tin
+### 35.7. When a user requests deletion of certain data
 
 Lifecycle coordinator:
 
-1. Xác định current purpose/retention/legal hold.
-2. Commit source change và trusted lifecycle version.
-3. Chặn consumers dùng stale PII vượt quyền.
-4. Rà outbox, main topic, retry/DLQ và backup constraints.
-5. Rà Redis/BI/feature store/search/RAG/vendor copies theo lineage.
-6. Thực hiện approved cleanup/restriction và ghi per-sink evidence.
-7. Kiểm tra replay/restore không tái tạo record cũ.
-8. Giữ PARTIAL/UNKNOWN khi broker backup hoặc provider chưa đủ evidence.
+1. Checks current purpose, retention, and legal holds.
+2. Commits source change and trusted lifecycle version.
+3. Blocks consumers from using stale PII out of scope.
+4. Audits outboxes, main topics, retries/DLQs, and backup constraints.
+5. Audits Redis, BI, feature stores, search, RAG, and vendor copies per lineage.
+6. Executes approved cleanup/restrictions and logs per-sink evidence.
+7. Verifies replays/restores cannot resurrect legacy records.
+8. Keeps PARTIAL/UNKNOWN where broker backups or vendors lack full evidence.
 
-### 35.8. Ba quyết định kiến trúc cần cân nhắc
+### 35.8. Three architectural decisions to weigh
 
-**Một:** Nếu chỉ cần notify event, reference-only payload giảm bản sao hơn full state.
+**One:** When only event notification is needed, reference-only payloads eliminate far more copies than full state transfer.
 
-**Hai:** Nếu consumer ngoại tuyến thực sự cần một snapshot, dùng purpose-specific, minimal schema, restricted topic và lifecycle; không tự chuyển full CustomerDTO sang mọi group.
+**Two:** When offline consumers genuinely need snapshots, enforce purpose-specific minimal schemas, restricted topics, and tight lifecycles—never broadcast `CustomerDTO` to every group.
 
-**Ba:** Nếu điều kiện xóa từng người yêu cầu khả năng kiểm soát dữ liệu nghiêm, đừng mặc định một shared append-only log chứa raw PII là kiến trúc phù hợp. Xem xét source lookup, scoped transient channel, curated projections và phương án dữ liệu ít nhạy cảm hơn.
+**Three:** Where strict per-individual deletion rules apply, never assume a shared append-only log holding raw PII fits cleanly. Favor source lookups, scoped ephemeral channels, curated projections, and lower-sensitivity designs.
 
-### 35.9. Kết quả báo cáo trung thực
+### 35.9. Honest outcome report example
 
 ~~~json
 {
@@ -2063,291 +2063,291 @@ Lifecycle coordinator:
 }
 ~~~
 
-## 36. KPI, SLO và trách nhiệm vận hành
+## 36. KPIs, SLOs, and operational accountability
 
-| Chỉ số | Điều cần biết | Cảnh báo diễn giải |
+| Metric | What to learn | Interpretation warning |
 |---|---|---|
-| Minimal contract coverage | Events có approved schema/field allowlist | Contract tồn tại chưa bảo đảm serializer đúng |
-| Direct PII publication count | Email/phone/notes có lọt broker | Detector có false negatives |
-| Sensitive key/header incidence | PII trong key, baggage, attributes | Body sạch chưa đủ |
-| Unknown classification events | Message thiếu nhãn/owner | Zero có thể do thiếu scanning |
-| New consumer approval coverage | Consumer groups đúng purpose | Approval không thay ACL |
-| Cross-tenant negative test pass | Có chặn sai scope không | Test một path không đủ |
-| Broker ACL drift alerts | Grants mới/broad accounts | Không tự quy kết malicious intent |
-| Unexpected topic mirroring | New data region/recipient | Có thể còn hidden provider copies |
-| Retry backlog size/age | Messages chậm và kéo dài exposure | Không chỉ nhìn main topic |
-| DLQ age/owner coverage | Failure copies có lifecycle | Một DLQ trống chưa chứng minh purge |
-| Poison replay incidents | Redrive gây repeated failures | Không dùng raw payload để debug |
-| Stale event suppression rate | Current-state gate chặn action cũ | Không đồng nghĩa broker đã xóa |
-| Out-of-order correction incidents | Version handling hiệu quả? | Cần domain-specific behavior |
-| Duplicate external action rate | Idempotency/reconciliation | ACK không giải quyết external timeout |
-| CDC before-image exposure | Raw old values có ra downstream | Cần kiểm bootstrap snapshot |
-| Schema drift policy violations | Fields mới ngoài purpose | Compatibility pass không bảo đảm privacy |
-| Audit/APM raw PII rate | Logs có nhân sensitive data | Audit metadata cũng có scope |
-| Broker retention evidence | Main/retry/DLQ/backup lifecycle | Không khẳng định per-record physical wipe |
-| Deletion propagation coverage | Downstream copies xử lý được | Dữ liệu đã train trong model có giới hạn |
-| Restore reappearance test pass | Old data có bị replay trái quyền? | Test production coverage riêng |
-| Vendor attestation backlog | Provider copies chưa clear | ACK không phải verified erase |
-| Unknown copy backlog | Data inventory gaps | 0 unknown có thể vì monitoring thiếu |
-| Safe notification success | Business workflow vẫn đúng | Hiệu quả không cho phép over-sharing |
-| Topic data volume reduction | Minimalization hiệu quả? | Volume nhỏ vẫn có thể chứa secret |
-| Cost/latency benefit | Vận hành tối ưu? | Không thay mục đích hợp lệ |
+| Minimal contract coverage | Events with approved schemas/allowlists | Existing contracts don't prove serializer compliance |
+| Direct PII publication count | Emails/phones/notes reaching brokers | Detectors suffer false negatives |
+| Sensitive key/header incidence | PII in keys, baggage, attributes | Clean bodies alone aren't enough |
+| Unknown classification events | Messages missing labels/owners | Zero may just mean missing scans |
+| New consumer approval coverage | Consumer groups matching purpose | Approval doesn't replace ACLs |
+| Cross-tenant negative test pass | Out-of-scope isolation enforced | Testing one path isn't enough |
+| Broker ACL drift alerts | New grants / broad accounts | Do not auto-assume malicious intent |
+| Unexpected topic mirroring | New regions/recipients | Hidden provider copies may remain |
+| Retry backlog size/age | Delayed messages extending exposure | Look beyond main topics |
+| DLQ age/owner coverage | Failure copies have lifecycles | Empty DLQ doesn't prove full purge |
+| Poison replay incidents | Redrives triggering repeat failures | Never debug via raw payloads |
+| Stale event suppression rate | Current-state gates blocking old actions | Does not mean broker erased bytes |
+| Out-of-order correction incidents | Version handling effectiveness | Needs domain-specific semantics |
+| Duplicate external action rate | Idempotency/reconciliation health | Broker ACKs don't solve timeouts |
+| CDC before-image exposure | Old raw values leaking downstream | Check bootstrap snapshots too |
+| Schema drift policy violations | Out-of-purpose new fields | Wire compatibility != privacy pass |
+| Audit/APM raw PII rate | Logs cloning sensitive payloads | Audit metadata needs scoping too |
+| Broker retention evidence | Main/retry/DLQ/backup lifecycles | Never claim per-record physical wipes |
+| Deletion propagation coverage | Downstream copies addressed | Data inside trained ML models has limits |
+| Restore reappearance pass | Legacy data blocked on unauthorized replay | Test production coverage separately |
+| Vendor attestation backlog | Uncleared provider copies | ACK != verified erasure |
+| Unknown copy backlog | Inventory blind spots | 0 unknown may reflect blind monitoring |
+| Safe notification success | Workflows continue working | High delivery never excuses oversharing |
+| Topic data volume reduction | Effectiveness of minimization | Tiny payloads can still hide secrets |
+| Cost/latency gains | Operational efficiency | Never overrides valid purpose limits |
 
-### 36.1. SLO phải tách nghiệp vụ và privacy
+### 36.1. Separate operational SLOs from privacy SLOs
 
-**Message delivery SLO** có thể đo event đến consumer đúng hạn; **current-policy gate SLO** đo chặn stale action; **DLQ review SLO** đo giải quyết failure copies; **cleanup evidence** đo disposal theo scope. Không lấy throughput nhanh làm lý do bỏ authorization hoặc lưu full PII ở broker.
+**Message delivery SLOs** track timely delivery; **current-policy gate SLOs** track blocking stale actions; **DLQ review SLOs** track resolving failure copies; and **cleanup evidence** tracks scoped disposal. Never drop authorization or hoard raw PII on brokers just to chase faster throughput.
 
-### 36.2. Bảng phân công
+### 36.2. Responsibility matrix
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| Data owner | Classification, purpose, field necessity và lifecycle |
-| Producer team | Minimal DTO, source authorization, outbox |
-| Broker/platform | ACL/network/TLS, replication, retention, DLQ |
-| Consumer owner | Current-state gate, tenant, idempotency, side effects |
-| SRE | Backlog/lag, restore, retry, operator access |
-| Security | Access drift, threat model, DLP, incident |
-| Privacy/legal/records | Data processing, hold, vendor/lifecycle reviews |
+| Data owner | Classification, purpose, field necessity, lifecycle |
+| Producer team | Minimal DTOs, source auth, outboxes |
+| Broker/platform | ACLs/network/TLS, replication, retention, DLQs |
+| Consumer owner | Current-state gates, tenant scoping, idempotency, side effects |
+| SRE | Backlog/lag, restores, retries, operator access |
+| Security | Access drift, threat models, DLP, incidents |
+| Privacy/legal/records | Data processing grounds, holds, vendor/lifecycle reviews |
 | Analytics/BI team | Data contracts, derived copies, exports |
 | AI/RAG team | Text/embedding/prompt minimization, deletion |
-| Vendor/integration owner | Data schedule, external recipients, attestations |
-| QA | Negative tests, chaos, source-change/replay tests |
-| Auditor | Evidence interpretation đúng phạm vi |
+| Vendor/integration owner | Data schedules, external recipients, attestations |
+| QA | Negative tests, chaos, source-change/replay testing |
+| Auditor | Accurate, scoped evidence interpretation |
 
-### 36.3. Trigger phải review lại
+### 36.3. Review triggers
 
-Thêm event field, consumer, DLQ/retry topic, CDC connector, schema registry policy, Kafka cluster mirror, SQS account, RabbitMQ queue type, external provider, log exporter, retention policy hoặc source PII category đều là lý do review. Không coi approved schema v1 còn hợp lệ vĩnh viễn.
+Adding event fields, consumers, DLQ/retry topics, CDC connectors, schema registry policies, Kafka mirrors, SQS accounts, RabbitMQ queue types, external providers, log exporters, retention changes, or source PII classifications all require review. Never treat an approved v1 schema as perpetually valid.
 
-## 37. Những sai lầm phổ biến
+## 37. Common pitfalls
 
-1. **Serialize toàn bộ CustomerDTO vì sẽ có consumer cần sau.**
-2. **Cho rằng queue chỉ truyền nên không giữ dữ liệu.**
-3. **Cho rằng message ACK/offset commit xóa khỏi broker.**
-4. **Cho rằng Kafka compaction/tombstone là immediate secure wipe.**
-5. **Đặt raw email làm Kafka key/partition key.**
-6. **Đưa token/cookie vào message headers.**
-7. **Gắn email/customer ID vào trace baggage.**
-8. **Không kiểm payload nested fields và free text.**
-9. **Đổi email thành hash rồi gọi anonymous.**
-10. **Hạ classification vì message chỉ là event.**
-11. **Một topic mixed security classes cho mọi consumer.**
-12. **Cấp read-all topic permission cho monitor hoặc BI.**
-13. **Tin tenantId từ message header là quyền hợp lệ.**
-14. **Không test cross-tenant producer/consumer và replay.**
-15. **Không review consumer mới đọc historical backlog.**
-16. **Dùng account broker admin trong app consumer.**
-17. **Chỉ mã hóa storage mà không giảm payload.**
-18. **Sao chép broker sang region khác mà không review.**
-19. **Không inventory producer buffers, outbox, retries và DLQ.**
-20. **Outbox lưu raw entity trước khi publish minimal.**
-21. **Không xử lý relay crash sau broker ack.**
-22. **Quảng cáo exactly-once end-to-end dù gọi external vendor.**
-23. **Dùng eventRef/email làm idempotency key không có expiry/scope.**
-24. **Ghi duplicate marker trước external action rồi mất message.**
-25. **Không xử lý sourceVersion và events out of order.**
-26. **Replay old event làm hồi sinh record đã xóa.**
-27. **Tiếp tục gửi email dù notification permission đã revoke.**
-28. **Đọc contact cũ trong payload thay authoritative current state.**
-29. **Không phân biệt historical facts hợp lệ với action ngoài purpose.**
-30. **Cấp redrive DLQ tùy ý cho developer account.**
-31. **Cho DLQ retention vô hạn để debug.**
-32. **Ghi raw exception/stack trace chứa payload trong DLT.**
-33. **Log full record mỗi retry làm nhân PII.**
-34. **Quên APM/exporter/metrics cũng là data recipients.**
-35. **Dùng email làm high-cardinality metrics label.**
-36. **Chỉ test DTO, không test serialized key/header/actual broker.**
-37. **Schema backward-compatible được coi privacy-compliant.**
-38. **CDC before image chứa old email không được review.**
-39. **CDC bootstrap snapshot full source đi vào analytics.**
-40. **Không truyền deletion/tombstone/retention decisions tới sinks.**
-41. **Dùng broker TTL như cam kết xóa per-person ngay tức thì.**
-42. **Không kiểm DLQ/backup/mirror khi báo đã xóa.**
-43. **Tin RabbitMQ requeue loop tự ngừng.**
-44. **Tin SQS visibility timeout xóa message.**
-45. **Dùng SQS DeleteMessage success làm bằng chứng vendor erase.**
-46. **Không xử lý legal hold trước purge/redrive cleanup.**
-47. **Đưa production DLQ vào CI/test như sample data.**
-48. **Không đánh giá provider quyền/retention/subprocessors.**
-49. **Ẩn trạng thái UNKNOWN/PARTIAL để báo compliance xanh.**
-50. **Tối ưu throughput bằng cách bỏ current permission check.**
+1. **Serializing full `CustomerDTO` “in case future consumers need it.”**
+2. **Assuming queues merely transmit and never store data.**
+3. **Equating message ACKs or offset commits with broker deletion.**
+4. **Treating Kafka compaction/tombstones as immediate secure wipes.**
+5. **Using raw emails as Kafka keys/partition keys.**
+6. **Storing tokens or cookies in message headers.**
+7. **Injecting emails or customer IDs into trace `baggage`.**
+8. **Skipping checks on nested payload fields and free text.**
+9. **Hashing emails and declaring data anonymous.**
+10. **Downgrading classification simply because data is inside an event.**
+11. **Mixing multiple security tiers on one shared topic.**
+12. **Granting read-all topic permissions to monitoring or BI.**
+13. **Trusting `tenantId` in message headers as authority.**
+14. **Skipping cross-tenant producer/consumer and replay tests.**
+15. **Letting new consumers read historical backlogs unreviewed.**
+16. **Running consumer apps with broker-admin accounts.**
+17. **Encrypting storage without minimizing payloads.**
+18. **Mirroring brokers across regions without reviews.**
+19. **Ignoring producer buffers, outboxes, retries, and DLQs in inventories.**
+20. **Storing raw entities in outboxes before minimal publishing.**
+21. **Failing to handle relay crashes right after broker ACKs.**
+22. **Claiming end-to-end exactly-once across external vendors.**
+23. **Using `eventRef`/emails as unscoped, unexpiring idempotency keys.**
+24. **Recording deduplication markers before external sends, losing messages.**
+25. **Ignoring `sourceVersion` and out-of-order events.**
+26. **Replaying old events and resurrecting deleted records.**
+27. **Dispatching emails after notification preferences were revoked.**
+28. **Reading stale contacts from payloads instead of live authoritative state.**
+29. **Confusing legitimate historical facts with out-of-purpose side effects.**
+30. **Granting unrestricted DLQ redrive rights to developer accounts.**
+31. **Leaving DLQ retention infinite for debugging convenience.**
+32. **Writing raw exceptions/stack traces with payloads into DLT records.**
+33. **Logging full records on every retry, multiplying PII.**
+34. **Forgetting APM, exporters, and metrics are data recipients.**
+35. **Using emails as high-cardinality metric labels.**
+36. **Testing DTOs alone instead of serialized keys, headers, and real brokers.**
+37. **Equating backward schema compatibility with privacy compliance.**
+38. **Leaving CDC before-images holding old emails unreviewed.**
+39. **Letting full-table CDC bootstrap snapshots flow to analytics.**
+40. **Failing to propagate deletions, tombstones, and retention downstream.**
+41. **Treating broker TTLs as instant per-person erasure guarantees.**
+42. **Ignoring DLQs, backups, and mirrors when claiming deletion.**
+43. **Assuming RabbitMQ requeue loops terminate automatically.**
+44. **Assuming SQS visibility timeouts delete messages.**
+45. **Using SQS `DeleteMessage` success as proof vendors erased data.**
+46. **Running purge/redrive cleanups across active legal holds.**
+47. **Copying production DLQs into CI/test fixtures.**
+48. **Skipping reviews of provider permissions, retention, and subprocessors.**
+49. **Hiding UNKNOWN/PARTIAL states to report fake green compliance.**
+50. **Dropping current-permission checks to optimize throughput.**
 
-## 38. Bài tập thực hành: bảo vệ PII trong queue
+## 38. Practice exercise: protecting PII in queues
 
-**Bối cảnh:** Ứng dụng Spring Boot đa tenant dùng PostgreSQL, Kafka cho booking events, RabbitMQ cho jobs hỗ trợ, SQS để giao tiếp cloud vendor, Redis, BI/warehouse, email provider và AI/RAG. Producer hiện gửi full customer data; nhiều consumers dùng chung broker credential, DLQ chứa raw JSON và error stack traces; replay đôi khi gửi email cũ sau khi customer đã sửa/xóa dữ liệu.
+**Scenario:** A multi-tenant Spring Boot app uses PostgreSQL, Kafka for booking events, RabbitMQ for support jobs, SQS for cloud vendors, Redis, BI/warehousing, an email provider, and AI/RAG. Producers currently emit full customer data; multiple consumers share one broker credential; DLQs retain raw JSON and exception stacks; and replays occasionally email stale addresses after customer updates or deletions.
 
-### Nhiệm vụ 1 — Message data map
+### Task 1 — Message data map
 
-Lập sơ đồ source → outbox → Kafka → consumers → retries/DLQ → vendor/BI/RAG → snapshots/logs. Nêu source, owner, classification, tenant scope, purpose, retention và method cleanup cho mỗi bản.
+Map source → outbox → Kafka → consumers → retries/DLQ → vendor/BI/RAG → snapshots/logs. Document source, owner, classification, tenant scope, purpose, retention, and cleanup methods per copy.
 
-### Nhiệm vụ 2 — Phân loại PII trong envelope
+### Task 2 — Classify PII across envelopes
 
-Lập bảng body/key/headers/correlation/tracing/error. Cho ví dụ trực tiếp, quasi-identifiers, token, free-text, inferred data và những trường tưởng vô hại nhưng linkable.
+Build a table covering bodies, keys, headers, correlation IDs, tracing, and errors. Include examples of direct PII, quasi-identifiers, tokens, free text, inferred traits, and seemingly harmless yet linkable fields.
 
-### Nhiệm vụ 3 — Chọn kiểu event
+### Task 3 — Choose event patterns
 
-So sánh reference-only notification với event-carried state transfer và command. Trình bày trade-off source lookup, consistency, replay, autonomy, privacy và data deletion.
+Compare reference-only notifications with event-carried state transfer and commands. Analyze trade-offs across source lookups, consistency, replays, autonomy, privacy, and data deletion.
 
-### Nhiệm vụ 4 — Minimal JSON event
+### Task 4 — Minimal JSON event
 
-Thiết kế AppointmentConfirmed schema chỉ gồm approved eventRef, appointmentRef, version và occurredAt. Cần giải thích vì sao refs vẫn không tự anonymous.
+Design an `AppointmentConfirmed` schema containing only approved `eventRef`, `appointmentRef`, version, and `occurredAt`. Explain why opaque refs still are not automatically anonymous.
 
-### Nhiệm vụ 5 — Producer contract
+### Task 5 — Producer contract
 
-Xây allowlist payload, headers/key policy, permitted consumers, classification, source version, schema evolution rule và reject unknown fields. Viết negative test khi thêm secondaryEmail vào CustomerDTO.
+Define payload allowlists, key/header rules, permitted consumers, classifications, `sourceVersion`, schema evolution rules, and unknown-field rejection. Write a negative test catching `secondaryEmail` added to `CustomerDTO`.
 
-### Nhiệm vụ 6 — Tenant isolation
+### Task 6 — Tenant isolation
 
-Thiết kế trusted producer authorization và current consumer tenant/record check. Test forged tenant header, same shared topic và DLQ operator từ tenant khác.
+Design trusted producer authorization and live consumer tenant/record checks. Test forged tenant headers, shared topics, and cross-tenant DLQ operators.
 
-### Nhiệm vụ 7 — Kafka retention/compaction
+### Task 7 — Kafka retention and compaction
 
-Phân biệt consumer offset commit, time-based delete, log compaction và tombstones. Giải thích vì sao không thể dùng một thao tác như evidence mọi replicas/backups đã erasure.
+Distinguish consumer offset commits, time-based deletes, log compaction, and tombstones. Explain why none single-handedly prove replicas/backups are erased.
 
-### Nhiệm vụ 8 — RabbitMQ workflow
+### Task 8 — RabbitMQ workflow
 
-Thiết kế queue/exchange routing theo approved recipients, ACK/NACK, TTL, DLX, retry count, poison disposition và quyền browse DLQ.
+Design exchange/queue routing per approved recipient, ACKs/NACKs, TTLs, DLX rules, retry limits, poison handling, and DLQ browsing privileges.
 
-### Nhiệm vụ 9 — SQS workflow
+### Task 9 — SQS workflow
 
-So sánh visibility timeout, DeleteMessage, DLQ/redrive và retention theo queue type. Viết case xử lý message duplicate khi consumer xử lý lâu.
+Compare visibility timeouts, `DeleteMessage`, DLQs/redrives, and retention by queue type. Design duplicate handling for slow consumers.
 
-### Nhiệm vụ 10 — Outbox và inbox
+### Task 10 — Outboxes and inboxes
 
-Viết SQL/pseudocode business transaction + minimal outbox, relay retry/idempotency và consumer inbox. Nêu crash windows gây duplicate/loss khi có external email provider.
+Write SQL/pseudocode for atomic business writes + minimal outbox, relay retries/idempotency, and consumer inboxes. Highlight crash windows risking duplicates or drops with external email vendors.
 
-### Nhiệm vụ 11 — Source correction
+### Task 11 — Source corrections
 
-Một khách sửa email ở sourceVersion 22, còn event v19 trong topic. Thiết kế authoritative lookup, version gate, suppression hoặc current recipient resolution; không log old/new email.
+A customer updates email at `sourceVersion` 22 while v19 sits on the topic. Design authoritative lookups, version gates, suppression, or live recipient resolution without logging old or new emails.
 
-### Nhiệm vụ 12 — Deletion và retention-only
+### Task 12 — Deletion and retention-only states
 
-Thiết kế policy cho record bị xóa, consumer purpose hết hiệu lực hoặc legal hold. Phân biệt `USE_RESTRICTED`, broker retention pending, source deletion và physical erasure chưa verified.
+Design policies for deleted records, expired consumer purposes, and legal holds. Distinguish `USE_RESTRICTED`, broker retention pending, source deletion, and unverified physical erasure.
 
-### Nhiệm vụ 13 — DLQ runbook
+### Task 13 — DLQ runbook
 
-Một malformed payload chứa secret và email bị đưa vào DLQ cùng stack trace. Mô tả containment, authorized inspection, secret rotation theo risk, cleanup/retention, vendor logs và test prevention.
+A malformed payload carrying secrets and emails lands in the DLQ with stack traces. Outline containment, authorized inspection, risk-based secret rotation, cleanup/retention, vendor logs, and preventive tests.
 
-### Nhiệm vụ 14 — CDC filtering
+### Task 14 — CDC filtering
 
-Thiết kế pipeline chỉ phát approved fields thay vì before/after toàn database. Kiểm tra initial snapshot, schema drift, delete/tombstones, out-of-order và mirror region.
+Design pipelines emitting only approved fields instead of full DB before/after images. Check initial snapshots, schema drift, deletes/tombstones, out-of-order events, and cross-region mirrors.
 
-### Nhiệm vụ 15 — Spring Boot consumer
+### Task 15 — Spring Boot consumer
 
-Viết consumer chỉ nhận minimal DTO, kiểm current purpose, tenant/record scope, source version và idempotency trước dispatch. Giải thích vì sao @KafkaListener không tự xác định ACK/exactly-once.
+Implement a consumer receiving minimal DTOs and verifying current purpose, tenant/record scope, `sourceVersion`, and idempotency before dispatch. Explain why `@KafkaListener` does not automatically guarantee ACKs or exactly-once delivery.
 
-### Nhiệm vụ 16 — Broker ACL và secrets
+### Task 16 — Broker ACLs and secrets
 
-Phân role producer/consumer/monitor/ops/redrive/cluster-admin; đặt TLS, storage encryption, secret rotation, key/headers policy và audit.
+Separate producer, consumer, monitor, ops, redrive, and cluster-admin roles; enforce TLS, storage encryption, secret rotation, key/header rules, and audits.
 
-### Nhiệm vụ 17 — Metrics không lộ PII
+### Task 17 — Privacy-safe metrics
 
-Chọn metrics lag, retry age, DLQ backlog, stale suppression, schema violations, unauthorized consumers và vendor unknown. Tránh customer email trong labels.
+Select metrics for lag, retry age, DLQ backlogs, stale suppression, schema violations, unauthorized consumers, and vendor unknowns while keeping customer emails out of labels.
 
-### Nhiệm vụ 18 — Vendor/subprocessor
+### Task 18 — Vendors and subprocessors
 
-Lập data schedule cho notification provider: approved fields, purpose, region, retention, training restrictions, subprocessors, incident/deletion handling và assurance levels.
+Draft a data schedule for the notification provider covering approved fields, purpose, region, retention, ML training bans, subprocessors, incident/deletion duties, and assurance levels.
 
-### Nhiệm vụ 19 — Test suite
+### Task 19 — Test suite
 
-Chọn ít nhất 25 tests trong bảng 100 tình huống, bắt buộc cross-tenant, raw payload/headers, schema drift, Kafka compaction, RabbitMQ ACK, SQS visibility, DLQ original copy, stale replay, outbox crash, provider timeout, legal hold và restore.
+Select at least 25 scenarios from the 100-scenario suite, ensuring coverage of cross-tenant isolation, raw payloads/headers, schema drift, Kafka compaction, RabbitMQ ACKs, SQS visibility, DLQ copies, stale replays, outbox crashes, provider timeouts, legal holds, and restores.
 
-### Nhiệm vụ 20 — Một phương án không gửi PII
+### Task 20 — Zero-PII alternative
 
-Đề xuất để BI chỉ nhận daily status counts thay vì raw booking events và notification worker chỉ nhận reference. Tính các bản sao được tránh tạo và cost/utility/consistency trade-offs.
+Propose feeding BI only daily status counts instead of raw booking events, and passing only references to reminder workers. Calculate avoided copies alongside cost, utility, and consistency trade-offs.
 
-### Nhiệm vụ 21 — Báo cáo có phạm vi
+### Task 21 — Scoped closure report
 
-Viết closure report gồm topic/schema/policy version, dữ liệu đã giảm, consumers đã review, DLQ/provider/backup outcomes, test coverage, unknown copies, owner và next actions. Không tuyên bố mọi bản đã xóa nếu còn vùng chưa kiểm chứng.
+Write a closure report listing topic/schema/policy versions, minimized fields, reviewed consumers, DLQ/provider/backup outcomes, test coverage, unknown copies, owners, and next actions. Never claim universal erasure while unverified areas remain.
 
-### Gợi ý hướng giải
+### Solution hints
 
-- **Purpose trước, payload sau**: chỉ chuyển field đủ dùng cho consumer được phép.
-- **Value + key + headers** cùng chịu classification và allowlist.
-- Reference-only có lợi nhưng vẫn cần authorization, source availability và version semantics.
-- ACK, offset commit và consumer processing không tự xóa historical broker record.
-- Retry, DLQ, CDC, APM, backup và vendor có lifecycle riêng.
-- **Current-state guard** ngăn replay dữ liệu/permission cũ gây side effect.
-- **PARTIAL/UNKNOWN là trạng thái hợp lệ** khi evidence chưa đủ.
+- **Purpose first, payload second:** transmit only fields needed by authorized consumers.
+- **Values + keys + headers** all undergo classification and allowlisting.
+- Reference-only flows cut copies yet demand authorization, source availability, and version rules.
+- ACKs, offset commits, and consumption never erase historical broker logs.
+- Retries, DLQs, CDC, APM, backups, and vendors each have distinct lifecycles.
+- **Current-state guards** stop stale replayed data or revoked permissions from firing side effects.
+- **PARTIAL/UNKNOWN are honest, valid statuses** whenever evidence is incomplete.
 
-## 39. Checklist nghiệm thu PII trong queue
+## 39. Acceptance checklist for PII in queues
 
-### 39.1. Data inventory, purpose và scope
+### 39.1. Data inventory, purpose, and scope
 
-- [ ] Mọi topics/queues/streams/retry/DLQ có owner và approved purpose.
-- [ ] Data classes gồm direct PII, quasi-identifiers, inferred data, secrets.
-- [ ] Phân loại payload, message key, headers, attributes và trace baggage.
-- [ ] Event consumer/recipient registry được cập nhật.
-- [ ] Producer xác thực tenant/record/purpose từ nguồn đáng tin.
-- [ ] Không có arbitrary consumer mới đọc sensitive backlog không review.
-- [ ] Mỗi data sharing/vendor/mirror có recipient/region/contract approval.
-- [ ] Không mặc định encrypted/hash data là anonymous.
+- [ ] Every topic, queue, stream, retry queue, and DLQ has an owner and approved purpose.
+- [ ] Data classes cover direct PII, quasi-identifiers, inferred traits, and secrets.
+- [ ] Payloads, message keys, headers, attributes, and trace baggage are classified.
+- [ ] Event consumer/recipient registries are up to date.
+- [ ] Producers verify tenant, record, and purpose from trusted origins.
+- [ ] No new consumer subscribes to sensitive backlogs without review.
+- [ ] Every sharing flow, vendor, and mirror holds recipient, region, and contract approval.
+- [ ] Encrypted or hashed values are never assumed anonymous.
 
-### 39.2. Producer, broker và message contract
+### 39.2. Producers, brokers, and message contracts
 
-- [ ] Explicit approved DTO thay vì full business object serialization.
-- [ ] Source-side field projection diễn ra trước outbox/publish.
-- [ ] Nested payload schema paths được kiểm tra.
-- [ ] Message keys không dùng direct identifiers không cần.
-- [ ] Headers/attributes không mang access tokens, cookies hoặc raw PII thừa.
-- [ ] Trace baggage đã được kiểm soát.
-- [ ] Unknown/new fields bị reject/review, không auto-forward.
-- [ ] Payload, key, headers và DLT output có actual serialized tests.
-- [ ] Broker per-workload identities và least privilege ACL/IAM.
-- [ ] Monitor role không tự được browse messages.
-- [ ] Network, TLS, identity verification và at-rest encryption theo risk.
-- [ ] Topic/queue mixed data classifications được review.
-- [ ] Broker regions, replicas, mirrors, archives và backups được inventory.
-- [ ] Không đặt user email/phone trong topic/queue resource name.
+- [ ] Explicit approved DTOs replace full business object serialization.
+- [ ] Source-side field projection runs prior to outbox writes or publishing.
+- [ ] Nested payload schema paths undergo inspection.
+- [ ] Message keys exclude unneeded direct identifiers.
+- [ ] Headers/attributes exclude access tokens, cookies, and excess raw PII.
+- [ ] Trace baggage is strictly bounded and controlled.
+- [ ] Unknown or newly added fields are rejected/reviewed rather than auto-forwarded.
+- [ ] Payloads, keys, headers, and DLT outputs have actual serialized tests.
+- [ ] Brokers enforce per-workload identities and least-privilege ACLs/IAM.
+- [ ] Monitoring roles cannot browse raw message payloads.
+- [ ] Networking, TLS, identity verification, and at-rest encryption match risk.
+- [ ] Mixed-classification topics/queues undergo security review.
+- [ ] Broker regions, replicas, mirrors, archives, and backups are inventoried.
+- [ ] Topic/queue resource names never contain user emails or phone numbers.
 
-### 39.3. Reliability, retry, replay và DLQ
+### 39.3. Reliability, retries, replays, and DLQs
 
-- [ ] Outbox payload đã được minimization và có ACL/retention.
-- [ ] Business transaction/outbox consistency có test.
-- [ ] Relay retry/idempotency và broker ack semantics rõ.
-- [ ] Consumer duplicate/out-of-order event handling được kiểm tra.
-- [ ] External side effects có idempotency/reconciliation riêng.
-- [ ] Không tuyên bố exactly-once end-to-end khi không có bằng chứng.
-- [ ] Retry có attempt/deadline/backoff và purpose recheck.
-- [ ] DLQ chứa original payload được coi là sensitive nếu còn.
-- [ ] DLQ có owner, hạn quyền, retention, triage và disposition.
-- [ ] Redrive/replay cần authorization và recheck current source/purpose.
-- [ ] Poison message không gây infinite requeue/log copies.
-- [ ] Kafka offsets/compaction/tombstone semantics được hiểu.
-- [ ] RabbitMQ ACK/NACK/TTL/DLX behavior được test theo queue type.
-- [ ] SQS visibility/delete/redrive được test theo queue type.
-- [ ] Provider timeout không bị tự coi là chưa nhận dữ liệu.
-- [ ] No raw payload/stack trace in exception logs hoặc issue trackers.
+- [ ] Outbox payloads are minimized and protected by ACLs and retention.
+- [ ] Consistency between business transactions and outboxes is tested.
+- [ ] Relay retries, idempotency, and broker ACK semantics are clear.
+- [ ] Duplicate and out-of-order consumer handling is tested.
+- [ ] External side effects have dedicated idempotency and reconciliation.
+- [ ] Exactly-once end-to-end is never claimed without proof.
+- [ ] Retries enforce attempt caps, deadlines, backoff, and purpose rechecks.
+- [ ] DLQs holding original payloads remain classified as sensitive.
+- [ ] DLQs define owners, restricted permissions, retention, triage, and disposition.
+- [ ] Redrives/replays require authorization and live source/purpose rechecks.
+- [ ] Poison messages cannot trigger infinite requeue or log-copy storms.
+- [ ] Kafka offsets, compaction, and tombstone semantics are accurately applied.
+- [ ] RabbitMQ ACK/NACK/TTL/DLX behavior is tested per queue type.
+- [ ] SQS visibility/delete/redrive behavior is tested per queue type.
+- [ ] Provider timeouts are never treated as confirmed non-delivery.
+- [ ] Raw payloads and stack traces stay out of exception logs and issue trackers.
 
-### 39.4. Correctness và privacy lifecycle
+### 39.4. Correctness and privacy lifecycle
 
-- [ ] SourceVersion/ordering semantics được định nghĩa.
-- [ ] Current authorization, tenant và purpose được recheck trước action nhạy cảm.
-- [ ] Contact correction không bị event cũ ghi đè hoặc gửi sai recipient.
-- [ ] Consent/preference changes được áp theo workflow có thẩm quyền.
-- [ ] Delete/tombstone/retention decisions có downstream propagation.
-- [ ] Retention-only/hold không bị purge trái thẩm quyền.
-- [ ] Main topic, retry, DLQ, outbox, logs, backup có policy riêng.
-- [ ] Broker disposal không bị diễn giải là physical erasure mọi copies.
-- [ ] Cache, BI, AI/RAG, vendor và local exports có lineage/owner.
-- [ ] Restore không tự replay dữ liệu đã hết quyền xử lý.
-- [ ] Per-sink evidence ghi VERIFIED_FOR_SCOPE/PARTIAL/UNKNOWN.
-- [ ] Không coi queue empty, offset committed hay ACK là “all deleted”.
+- [ ] `sourceVersion` and ordering semantics are explicitly defined.
+- [ ] Current authorization, tenant, and purpose recheck right before sensitive actions.
+- [ ] Contact updates cannot be overwritten by stale events or routed to old addresses.
+- [ ] Consent and preference changes apply via authoritative workflows.
+- [ ] Deletes, tombstones, and retention rules propagate downstream.
+- [ ] Retention-only and held records are protected from unauthorized purges.
+- [ ] Main topics, retries, DLQs, outboxes, logs, and backups maintain separate policies.
+- [ ] Broker disposal is never cited as physical erasure of every copy.
+- [ ] Caches, BI, AI/RAG, vendors, and local exports track lineage and owners.
+- [ ] Restores cannot auto-replay expired or unauthorized records.
+- [ ] Per-sink evidence clearly records `VERIFIED_FOR_SCOPE`/`PARTIAL`/`UNKNOWN`.
+- [ ] Empty queues, committed offsets, and ACKs are never equated with “all deleted.”
 
-### 39.5. Observability, security testing và governance
+### 39.5. Observability, security testing, and governance
 
-- [ ] Logs dùng safe eventRef/topic/schema/errorCode/status.
-- [ ] Không log raw body, secret, contact hay message dumps mặc định.
-- [ ] Tracing/APM và broker monitoring không nhân PII ngoài purpose.
-- [ ] Metrics không dùng email/customer ID làm high-cardinality labels.
-- [ ] Test synthetic multi-tenant data, không dùng production messages trong CI.
-- [ ] Negative tests cho unauthorized producer/consumer và redrive.
-- [ ] Schema evolution tests cho new PII fields/nested data.
-- [ ] Integration tests kiểm actual broker/DLQ behavior.
-- [ ] Chaos tests cho outbox crash, provider timeout, consumer restart.
-- [ ] Retention/backup/restore tests theo platform/version.
-- [ ] Vendor/copied data evidence có owner và review deadline.
-- [ ] KPI phản ánh minimization, stale actions, retry backlog và unknown copies.
-- [ ] Review triggers gồm consumer, schema, broker region, CDC, DLT và vendor changes.
-- [ ] QA chuyên môn và điều kiện pháp lý/hợp đồng cụ thể được thực hiện ở vòng review riêng.
+- [ ] Logs emit only safe `eventRef`, topic, schema, `errorCode`, and status.
+- [ ] Raw bodies, secrets, contacts, and message dumps stay out of default logs.
+- [ ] Tracing/APM and broker monitors do not copy out-of-purpose PII.
+- [ ] Metrics avoid emails/customer IDs as high-cardinality labels.
+- [ ] Synthetic multi-tenant test data is used; zero production messages enter CI.
+- [ ] Negative tests cover unauthorized producers/consumers and redrives.
+- [ ] Schema evolution tests catch newly added PII or nested data.
+- [ ] Integration tests verify real broker and DLQ behavior.
+- [ ] Chaos tests cover outbox crashes, provider timeouts, and consumer restarts.
+- [ ] Retention, backup, and restore tests reflect real platform versions.
+- [ ] Vendor and copied-data evidence tracks owners and review deadlines.
+- [ ] KPIs measure minimization, stale suppressions, retry backlogs, and unknown copies.
+- [ ] Review triggers cover consumer, schema, broker region, CDC, DLT, and vendor changes.
+- [ ] Dedicated QA and legal/contractual compliance reviews occur separately.
 
-**Ghi nhớ:** *PII trong queue* không chỉ là email trong JSON body. **Message keys, headers, trace baggage, outbox, retries, DLQ, replay, broker replicas, backups, logs, connectors và external consumers** đều có thể lưu dữ liệu định danh hoặc dữ liệu có thể liên kết. Thiết kế tốt bắt đầu bằng **mục đích được phê duyệt, field/recipient minimization, explicit message contracts và trusted tenant/record authorization trước publish**, tiếp tục với **current-state/version checks, idempotency và kiểm soát data sharing trước side effect**. Kafka offset commit, RabbitMQ ACK, SQS DeleteMessage, Kafka compaction hay tombstone đều có **ngữ nghĩa riêng**, không phải cam kết đã xóa mọi bản vật lý. Chỉ kết luận **VERIFIED_FOR_SCOPE** khi có evidence đúng nơi, đúng phương pháp; nếu DLQ, provider, mirror hoặc backup chưa được xác minh, ghi **PARTIAL/UNKNOWN** kèm owner và kế hoạch xử lý.
+**Remember:** *PII in queues* goes far beyond emails in JSON bodies. **Message keys, headers, trace baggage, outboxes, retries, DLQs, replays, broker replicas, backups, logs, connectors, and external consumers** all retain identifying or linkable data. Sound engineering starts with **approved purposes, field/recipient minimization, explicit message contracts, and trusted tenant/record authorization before publishing**, continuing with **current-state/version checks, idempotency, and data-sharing gates prior to side effects**. Kafka offset commits, RabbitMQ ACKs, SQS `DeleteMessage`, Kafka compaction, and tombstones each have **narrow semantics**, never guaranteeing physical erasure across every copy. Conclude **`VERIFIED_FOR_SCOPE`** only with targeted, methodical evidence; wherever DLQs, providers, mirrors, or backups remain unverified, report **`PARTIAL`/`UNKNOWN`** with owners and next steps.

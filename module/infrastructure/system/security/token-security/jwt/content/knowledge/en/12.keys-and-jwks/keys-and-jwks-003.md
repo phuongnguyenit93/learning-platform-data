@@ -1,76 +1,76 @@
-# Tham số khóa công khai, khóa riêng và khóa đối xứng trong JWK
+# Public, Private, and Symmetric Key Parameters in JWK
 
-JSON Web Key (JWK) là định dạng JSON chuẩn hóa để biểu diễn vật liệu khóa mật mã và một số metadata liên quan. Trong hệ thống **Security - JSON Web Token (JWT)**, JWK giúp bên phát hành và bên xác minh trao đổi khóa theo cách độc lập với ngôn ngữ lập trình, nền tảng hoặc framework. Để sử dụng an toàn, cần hiểu rõ từng kiểu khóa có những tham số nào, tham số nào được công bố, tham số nào phải giữ bí mật và cách biểu diễn các giá trị nhị phân.
+JSON Web Key (JWK) is a standardized JSON format for representing cryptographic key material and related metadata. In **Security - JSON Web Token (JWT)** systems, JWK enables issuers and verifiers to exchange keys independently of programming language, platform, or framework. To use JWKs safely, you must understand which parameters belong to each key type, which may be published, which must remain secret, and how binary values are encoded.
 
-Bài này thuộc chương **Khóa và JWKS** của module **SECURITY_TOKEN_SECURITY_JWT**. Nội dung tập trung vào cấu trúc vật liệu khóa trong JWK gồm RSA, EC, OKP và khóa đối xứng `oct`, đồng thời làm rõ sự khác nhau giữa JWK công khai, JWK riêng và dữ liệu khóa được phân phối qua JWKS. Phạm vi áp dụng cho bảo mật JWT nói chung, không phụ thuộc Java hay Spring.
+This lesson belongs to the **Keys and JWKS** chapter of the **SECURITY_TOKEN_SECURITY_JWT** module. It focuses on JWK key material structures—including RSA, EC, OKP, and symmetric `oct` keys—and clarifies the differences among public JWKs, private JWKs, and keys distributed via JWKS. Its scope covers JWT security in general, independent of Java or Spring.
 
-## 1. JWK biểu diễn vật liệu khóa như thế nào?
+## 1. How Does JWK Represent Key Material?
 
-Một JWK là một đối tượng JSON. Trường `kty` xác định họ khóa; các trường còn lại phụ thuộc vào họ đó.
+A JWK is a JSON object. The `kty` field identifies the key family; remaining fields depend on that family.
 
-| Họ khóa (`kty`) | Dạng khóa | Tham số công khai điển hình | Tham số bí mật điển hình |
+| Key Family (`kty`) | Key Form | Typical Public Parameters | Typical Secret Parameters |
 | --- | --- | --- | --- |
-| `RSA` | Cặp khóa RSA | `n`, `e` | `d`, `p`, `q`, `dp`, `dq`, `qi`, `oth` |
-| `EC` | Cặp khóa đường cong elliptic | `crv`, `x`, `y` | `d` |
-| `OKP` | Cặp khóa dạng octet key pair | `crv`, `x` | `d` |
-| `oct` | Khóa đối xứng | Không có phần public riêng | `k` |
+| `RSA` | RSA key pair | `n`, `e` | `d`, `p`, `q`, `dp`, `dq`, `qi`, `oth` |
+| `EC` | Elliptic curve key pair | `crv`, `x`, `y` | `d` |
+| `OKP` | Octet key pair | `crv`, `x` | `d` |
+| `oct` | Symmetric key | No separate public part | `k` |
 
-Các member `kty`, `n`, `e`, `crv`, `x`, `y`, `d`, `k` mô tả **vật liệu khóa**. Các member như `kid`, `use`, `key_ops`, `alg` mô tả định danh hoặc ý định sử dụng. Hai nhóm này có liên quan nhưng không thay thế nhau: khai báo `use: "sig"` không biến một khóa mã hóa thành khóa ký, và `alg: "RS256"` không thể sửa một bộ tham số RSA không hợp lệ.
+Members such as `kty`, `n`, `e`, `crv`, `x`, `y`, `d`, and `k` describe **key material**. Members such as `kid`, `use`, `key_ops`, and `alg` describe identifiers or intended usage. These two groups are related but do not substitute for each other: declaring `use: "sig"` does not turn an encryption key into a signing key, and `alg: "RS256"` cannot fix invalid RSA parameters.
 
-Một JWK có thể chứa cả phần public và private của cùng một cặp khóa. Ví dụ, private JWK RSA thường chứa `n`, `e` cùng `d` và có thể có các tham số CRT. Khi xuất bản public JWK, chỉ giữ lại các thành phần public cần thiết.
+A single JWK can hold both the public and private parts of the same key pair. For instance, an RSA private JWK usually contains `n` and `e` alongside `d` and optionally CRT parameters. When publishing a public JWK, retain only the required public components.
 
-## 2. Quy tắc mã hóa giá trị trong JWK
+## 2. Value Encoding Rules in JWK
 
-Các giá trị khóa trong JWK không được đưa vào JSON dưới dạng số thập phân tùy ý hay chuỗi văn bản tùy tiện. JOSE sử dụng **Base64url** để biểu diễn các octet (byte).
+Key values in a JWK are not placed in JSON as arbitrary decimal numbers or plain text strings. JOSE uses **Base64url** to represent octets (bytes).
 
-Base64url dùng bảng ký tự URL-safe:
+Base64url uses a URL-safe alphabet:
 
-- Chữ cái `A-Z`, `a-z`, chữ số `0-9`.
-- Hai ký tự thay thế là `-` và `_`.
-- Trong biểu diễn JWK chuẩn, không thêm dấu đệm `=` ở cuối.
+- Letters `A-Z`, `a-z`, and digits `0-9`.
+- Two replacement characters: `-` and `_`.
+- In standard JWK representation, no trailing `=` padding is added.
 
-Ví dụ `AQAB` là Base64url của dãy byte `01 00 01`, thường dùng để biểu diễn số mũ RSA 65537. Đây là ví dụ về cách mã hóa một giá trị, không phải một khóa RSA hoàn chỉnh.
+For example, `AQAB` is the Base64url encoding of the byte sequence `01 00 01`, commonly used to represent the RSA exponent 65537. This illustrates how a value is encoded, not a complete RSA key.
 
-### 2.1. Số nguyên không dấu và chuỗi byte
+### 2.1. Unsigned Integers vs. Byte Strings
 
-Không phải mọi tham số JWK đều có cùng quy tắc biểu diễn:
+Not all JWK parameters follow the same encoding rule:
 
-| Dạng dữ liệu | Quy tắc cần nhớ | Ví dụ áp dụng |
+| Data Form | Rule to Remember | Applicable Examples |
 | --- | --- | --- |
-| `Base64urlUInt` | Số nguyên không dấu được chuyển thành octet theo thứ tự big-endian, bỏ các octet `00` ở đầu theo biểu diễn tối thiểu, rồi mã hóa Base64url. | Các thành phần số nguyên RSA như `n`, `e`, `d`, `p`, `q`, `dp`, `dq`, `qi` và các giá trị `r`, `d`, `t` trong `oth`. |
-| Octet string có độ dài xác định | Mã hóa đúng dãy byte theo thứ tự được định nghĩa; độ dài là một phần của biểu diễn và có thể cần giữ byte `00` ở đầu. | Tọa độ EC `x`, `y`; public key OKP `x`; khóa đối xứng `k`. |
+| `Base64urlUInt` | Unsigned integer converted to big-endian octets, stripping leading `00` octets for minimal representation, then Base64url-encoded. | RSA integer components such as `n`, `e`, `d`, `p`, `q`, `dp`, `dq`, `qi` and `r`, `d`, `t` inside `oth`. |
+| Fixed-length octet string | Exact byte sequence encoded in the defined order; length is significant and leading `00` bytes may need to be preserved. | EC coordinates `x`, `y`; OKP public key `x`; symmetric key `k`. |
 
-Vì vậy, không được áp dụng quy tắc bỏ byte `00` ở đầu cho mọi trường. Với tọa độ EC, độ dài phải tương ứng đầy đủ với kích thước tọa độ của đường cong. Với khóa đối xứng, từng byte là một phần của bí mật và không được tự ý rút gọn.
+Therefore, do not strip leading `00` bytes from every field. For EC coordinates, the byte length must match the full coordinate size of the curve. For symmetric keys, every byte is part of the secret and must never be truncated.
 
-### 2.2. Tránh mã hóa hai lần
+### 2.2. Avoiding Double Encoding
 
-Giả sử hệ thống sinh 32 byte ngẫu nhiên làm HMAC secret. JWK `k` phải là Base64url của **32 byte đó**. Nếu một hệ thống đã có chuỗi Base64url biểu diễn 32 byte mà lại mã hóa chuỗi ký tự ấy thêm lần nữa, kết quả sẽ là một khóa khác với khóa dự định.
+Suppose a system generates 32 random bytes as an HMAC secret. JWK `k` must be the Base64url encoding of **those 32 bytes**. If a system takes an already Base64url-encoded string representing 32 bytes and encodes that string a second time, the result is a different key than intended.
 
-Tương tự, không lấy một mật khẩu hoặc chuỗi cấu hình dễ đoán rồi xem chuỗi UTF-8 đó là khóa mật mã đủ mạnh. Vật liệu khóa phải được sinh hoặc dẫn xuất theo cơ chế mật mã phù hợp với thuật toán và chính sách.
+Similarly, never take a password or guessable configuration string and treat its UTF-8 bytes as a strong cryptographic key. Key material must be generated or derived via cryptographic mechanisms suitable for the algorithm and policy.
 
-## 3. Khóa RSA — `n`, `e` và các tham số private
+## 3. RSA Keys — `n`, `e`, and Private Parameters
 
-Với `kty: "RSA"`, JWK mô tả một khóa RSA. Public key cần mô-đun và số mũ công khai; private key có thêm số mũ bí mật và có thể có các thành phần phục vụ phép tính CRT.
+With `kty: "RSA"`, a JWK represents an RSA key. The public key requires the modulus and public exponent; the private key adds the private exponent and optionally CRT components.
 
-### 3.1. Các tham số RSA
+### 3.1. RSA Parameters
 
-| Member | Tên | Ý nghĩa | Công khai hay bí mật? |
+| Member | Name | Meaning | Public or Secret? |
 | --- | --- | --- | --- |
-| `n` | Modulus | Tích của các thừa số nguyên tố RSA; là thành phần chính của public key. | Công khai |
-| `e` | Public exponent | Số mũ công khai dùng cùng `n`. Giá trị phổ biến là 65537. | Công khai |
-| `d` | Private exponent | Số mũ riêng tương ứng với `n` và `e`; cần cho thao tác ký hoặc giải mã phù hợp. | Bí mật |
-| `p` | Prime factor 1 | Một thừa số nguyên tố của `n`. | Bí mật |
-| `q` | Prime factor 2 | Thừa số nguyên tố còn lại của RSA hai thừa số. | Bí mật |
-| `dp` | First factor CRT exponent | Thành phần số mũ dùng trong tối ưu CRT. | Bí mật |
-| `dq` | Second factor CRT exponent | Thành phần số mũ dùng trong tối ưu CRT. | Bí mật |
-| `qi` | First CRT coefficient | Hệ số CRT liên quan đến `q` và `p`. | Bí mật |
-| `oth` | Other primes info | Thông tin các thừa số bổ sung khi dùng RSA nhiều hơn hai thừa số nguyên tố. | Bí mật |
+| `n` | Modulus | Product of the RSA prime factors; primary component of the public key. | Public |
+| `e` | Public exponent | Public exponent paired with `n`. A common value is 65537. | Public |
+| `d` | Private exponent | Private exponent corresponding to `n` and `e`; required for signing or decryption operations. | Secret |
+| `p` | Prime factor 1 | First prime factor of `n`. | Secret |
+| `q` | Prime factor 2 | Second prime factor in two-prime RSA. | Secret |
+| `dp` | First factor CRT exponent | Exponent component used in CRT optimization. | Secret |
+| `dq` | Second factor CRT exponent | Exponent component used in CRT optimization. | Secret |
+| `qi` | First CRT coefficient | CRT coefficient relating `q` and `p`. | Secret |
+| `oth` | Other primes info | Information for additional prime factors in multi-prime RSA (>2 primes). | Secret |
 
-`n` và `e` là đủ để biểu diễn public key RSA. Không cần biết `d`, `p`, `q` để xác minh chữ ký RSA. Ngược lại, việc có `n` và `e` không cho phép bên nhận tạo chữ ký nếu không có private key.
+`n` and `e` suffice to represent an RSA public key. Knowing `d`, `p`, or `q` is not required to verify an RSA signature. Conversely, possessing `n` and `e` does not enable a recipient to sign without the private key.
 
-Khi JWK biểu diễn **private RSA key**, member `d` phải có. Các tham số CRT như `p`, `q`, `dp`, `dq`, `qi` có thể được đưa vào để hỗ trợ phép tính hiệu quả; nếu có, chúng phải nhất quán với cùng một khóa RSA. Không coi việc chỉ có một vài trường CRT rời rạc là một private key hoàn chỉnh.
+When a JWK represents an **RSA private key**, `d` must be present. CRT parameters such as `p`, `q`, `dp`, `dq`, and `qi` may be included to optimize computation; if present, they must be consistent with the same RSA key. Never treat a few isolated CRT fields alone as a complete private key.
 
-### 3.2. Ví dụ RSA public JWK
+### 3.2. Example RSA Public JWK
 
 ~~~json
 {
@@ -83,9 +83,9 @@ Khi JWK biểu diễn **private RSA key**, member `d` phải có. Các tham số
 }
 ~~~
 
-Đây là ví dụ cấu trúc. `n` là placeholder, không phải modulus thật. JWK này chỉ biểu diễn public key, có thể được phân phối trong JWKS để các bên xác minh token ký bằng private key tương ứng.
+This is a structural example. `n` is a placeholder, not a real modulus. This JWK represents only the public key and may be distributed in a JWKS so parties can verify tokens signed with the corresponding private key.
 
-### 3.3. Ví dụ RSA private JWK
+### 3.3. Example RSA Private JWK
 
 ~~~json
 {
@@ -104,35 +104,35 @@ Khi JWK biểu diễn **private RSA key**, member `d` phải có. Các tham số
 }
 ~~~
 
-Ví dụ này minh họa các trường private và **không chứa khóa dùng được**. Tùy dạng khóa RSA và cách biểu diễn, các tham số CRT có thể được cung cấp để tối ưu phép tính. Với RSA nhiều hơn hai thừa số nguyên tố, `oth` chứa các đối tượng thông tin thừa số bổ sung; mỗi đối tượng dùng các member `r`, `d`, `t` theo định nghĩa JWA. Phần lớn triển khai thông thường dùng RSA hai thừa số nên không có `oth`.
+This example illustrates the private fields and **contains no usable key**. Depending on RSA key form and representation, CRT parameters may be provided to optimize math operations. For multi-prime RSA (>2 primes), `oth` holds an array of objects with additional prime info; each object uses `r`, `d`, and `t` as defined by JWA. Most standard deployments use two-prime RSA and omit `oth`.
 
-**Quy tắc bảo mật:** private JWK RSA phải được bảo vệ như private key. Chỉ xóa `d` mà vẫn để lộ `p`, `q`, `dp`, `dq` hoặc `qi` cũng làm lộ thông tin private và có thể phá vỡ an toàn của khóa. Khi tạo public JWK, chỉ giữ `kty`, `n`, `e` và metadata công khai phù hợp.
+**Security rule:** an RSA private JWK must be protected like a private key. Removing `d` while still exposing `p`, `q`, `dp`, `dq`, or `qi` leaks private information and can compromise the key. When deriving a public JWK, retain only `kty`, `n`, `e`, and appropriate public metadata.
 
-### 3.4. Kiểm tra RSA key
+### 3.4. Validating an RSA Key
 
-Khi nhập hoặc tiêu thụ RSA JWK, cần kiểm tra:
+When importing or consuming an RSA JWK, verify:
 
-1. `kty` đúng là `RSA`; các trường bắt buộc cho public key là `n` và `e`.
-2. `n` và `e` giải mã Base64url thành biểu diễn số nguyên hợp lệ; không có giá trị rỗng hoặc biểu diễn không hợp lệ.
-3. Kích thước modulus phù hợp chính sách mật mã. Với chữ ký RSA hiện đại theo JWA, không dùng modulus yếu; mức tối thiểu 2048 bit thường được yêu cầu.
-4. `e` hợp lệ theo yêu cầu của thư viện và chính sách; không tự giả định mọi giá trị đều an toàn.
-5. Nếu có private material, các tham số phải nhất quán về mặt toán học. Không tự ghép `d` từ một khóa với `n`/`e` của khóa khác.
-6. Thuật toán được phép phải tương thích với khóa và policy của verifier. RSA không có nghĩa là tự động chấp nhận mọi thuật toán RSA.
+1. `kty` equals `RSA`; required public fields `n` and `e` are present.
+2. `n` and `e` Base64url-decode into valid integer representations; no empty or malformed values.
+3. Modulus size complies with cryptographic policy. For modern JWA RSA signatures, avoid weak moduli; a minimum of 2048 bits is commonly required.
+4. `e` is valid under library and policy requirements; do not assume all values are safe.
+5. If private material is present, parameters are mathematically consistent. Never combine `d` from one key with `n`/`e` from another.
+6. The permitted algorithm is compatible with the key and verifier policy. Being RSA does not imply all RSA algorithms are automatically accepted.
 
-## 4. Khóa EC — `crv`, `x`, `y` và `d`
+## 4. EC Keys — `crv`, `x`, `y`, and `d`
 
-Với `kty: "EC"`, JWK biểu diễn khóa trên một đường cong elliptic được hỗ trợ. Public key là một điểm trên đường cong; private key là một giá trị vô hướng tương ứng.
+With `kty: "EC"`, a JWK represents a key on a supported elliptic curve. The public key is a point on the curve; the private key is the corresponding scalar value.
 
-| Member | Ý nghĩa | Công khai hay bí mật? |
+| Member | Meaning | Public or Secret? |
 | --- | --- | --- |
-| `crv` | Tên đường cong, ví dụ `P-256`, `P-384`, `P-521`. | Công khai |
-| `x` | Tọa độ X của public point. | Công khai |
-| `y` | Tọa độ Y của public point. | Công khai |
-| `d` | Giá trị private scalar của khóa EC. | Bí mật |
+| `crv` | Curve name, e.g., `P-256`, `P-384`, `P-521`. | Public |
+| `x` | X coordinate of the public point. | Public |
+| `y` | Y coordinate of the public point. | Public |
+| `d` | Private scalar value of the EC key. | Secret |
 
-Với private EC JWK, `d` là thành phần private cần có; `x` và `y` vẫn biểu diễn public point tương ứng. Các byte của tọa độ phải giữ độ dài đầy đủ theo curve, còn private scalar được mã hóa theo quy tắc octet của SEC1/JWA.
+For a private EC JWK, `d` is the required private component; `x` and `y` still represent the corresponding public point. Coordinate bytes must retain their full curve-defined length, while the private scalar follows SEC1/JWA octet encoding rules.
 
-### 4.1. Ví dụ EC public JWK
+### 4.1. Example EC Public JWK
 
 ~~~json
 {
@@ -146,11 +146,11 @@ Với private EC JWK, `d` là thành phần private cần có; `x` và `y` vẫn
 }
 ~~~
 
-`crv` xác định đường cong. `x` và `y` cùng xác định public point. Với `ES256`, khóa thường dùng đường cong `P-256`; với `ES384`, dùng `P-384`; với `ES512`, dùng `P-521` theo các định nghĩa thuật toán JOSE.
+`crv` identifies the curve. `x` and `y` together specify the public point. For `ES256`, keys typically use `P-256`; for `ES384`, `P-384`; and for `ES512`, `P-521`, per JOSE algorithm definitions.
 
-Tọa độ được mã hóa thành octet string có độ dài đầy đủ theo kích thước của đường cong. Ví dụ, `P-256` có tọa độ dài 32 byte; `P-384` là 48 byte; `P-521` là 66 byte. Không được bỏ các byte `00` đầu tọa độ chỉ vì muốn chuỗi ngắn hơn.
+Coordinates are encoded as octet strings of the curve's full byte length. For instance, `P-256` coordinates are 32 bytes; `P-384` are 48 bytes; and `P-521` are 66 bytes. Never strip leading `00` bytes from coordinates just to shorten the string.
 
-### 4.2. Ví dụ EC private JWK
+### 4.2. Example EC Private JWK
 
 ~~~json
 {
@@ -165,31 +165,31 @@ Tọa độ được mã hóa thành octet string có độ dài đầy đủ th
 }
 ~~~
 
-Private JWK chứa `d` cùng public point `x`, `y`. Các thành phần này phải thuộc cùng một cặp khóa: public point phải tương ứng với private scalar trên đúng đường cong. Nếu chỉ công bố public JWK, loại bỏ `d`.
+The private JWK contains `d` alongside public point `x`, `y`. These components must belong to the same key pair: the public point must correspond to the private scalar on the specified curve. When publishing only a public JWK, omit `d`.
 
-### 4.3. Kiểm tra EC key
+### 4.3. Validating an EC Key
 
-- Chỉ chấp nhận curve có trong danh sách hỗ trợ và được policy cho phép.
-- `x` và `y` phải đúng độ dài, giải mã hợp lệ và tạo thành một điểm hợp lệ trên đường cong đã khai báo.
-- Từ chối điểm không hợp lệ hoặc điểm ở vô cực; không chỉ kiểm tra rằng JSON có hai chuỗi `x`, `y`.
-- `d` phải là private scalar hợp lệ trong miền giá trị của đường cong; public point tính từ `d` phải khớp với `x`, `y`.
-- Kiểm tra cặp `crv` và `alg`. Chẳng hạn `P-384` không thể được dùng như khóa `ES256` chỉ vì cả hai đều thuộc `EC`.
+- Accept only curves in the supported and policy-permitted list.
+- `x` and `y` must have the exact expected length, decode cleanly, and form a valid point on the declared curve.
+- Reject invalid points or the point at infinity; do not merely check that the JSON contains two strings `x` and `y`.
+- `d` must be a valid private scalar within the curve's domain; the public point computed from `d` must match `x`, `y`.
+- Validate the `(crv, alg)` pairing. For example, `P-384` cannot be used as an `ES256` key simply because both belong to `EC`.
 
-EC có thể được sử dụng cho chữ ký như ECDSA hoặc cho thỏa thuận khóa như ECDH tùy đường cong, thuật toán và profile. Không suy ra mục đích từ `kty: "EC"` đơn lẻ.
+EC keys may be used for signatures such as ECDSA or key agreement such as ECDH depending on curve, algorithm, and profile. Never infer purpose from `kty: "EC"` alone.
 
-## 5. Khóa OKP — `crv`, `x` và `d`
+## 5. OKP Keys — `crv`, `x`, and `d`
 
-`OKP` (*Octet Key Pair*) biểu diễn một số loại khóa đường cong có vật liệu khóa dạng octet. Dù có chữ “curve”, dạng JWK này khác `EC`: public key thường được biểu diễn bằng một trường `x`, không có cặp tọa độ `x`/`y`.
+`OKP` (*Octet Key Pair*) represents certain curve key types whose key material takes octet form. Despite involving curves, this JWK format differs from `EC`: the public key is represented by a single `x` field, without an `x`/`y` coordinate pair.
 
-| Member | Ý nghĩa | Công khai hay bí mật? |
+| Member | Meaning | Public or Secret? |
 | --- | --- | --- |
-| `crv` | Loại đường cong/nhóm, ví dụ `Ed25519`, `Ed448`, `X25519`, `X448`. | Công khai |
-| `x` | Dãy byte của public key. | Công khai |
-| `d` | Dãy byte của private key. | Bí mật |
+| `crv` | Curve/group subtype, e.g., `Ed25519`, `Ed448`, `X25519`, `X448`. | Public |
+| `x` | Byte sequence of the public key. | Public |
+| `d` | Byte sequence of the private key. | Secret |
 
-Với private OKP JWK, `d` chứa private key theo định dạng octet được quy định cho curve; `x` là public key tương ứng. Không áp dụng cách diễn giải `x`/`y` của EC cho OKP.
+For a private OKP JWK, `d` contains the private key in the curve's specified octet format; `x` is the corresponding public key. Do not apply EC `x`/`y` interpretation to OKP.
 
-### 5.1. Ví dụ Ed25519 public JWK
+### 5.1. Example Ed25519 Public JWK
 
 ~~~json
 {
@@ -202,9 +202,9 @@ Với private OKP JWK, `d` chứa private key theo định dạng octet được
 }
 ~~~
 
-`Ed25519` là khóa chữ ký; trong JOSE, thuật toán `EdDSA` được dùng cho các đường cong Edwards được hỗ trợ. `X25519` và `X448` phục vụ thỏa thuận khóa, không phải thay thế trực tiếp cho khóa chữ ký Ed25519.
+`Ed25519` is a signing key; in JOSE, the `EdDSA` algorithm is used for supported Edwards curves. `X25519` and `X448` serve key agreement and are not drop-in substitutes for Ed25519 signing keys.
 
-### 5.2. Ví dụ OKP private JWK
+### 5.2. Example OKP Private JWK
 
 ~~~json
 {
@@ -218,19 +218,19 @@ Với private OKP JWK, `d` chứa private key theo định dạng octet được
 }
 ~~~
 
-Các giá trị `x` và `d` là placeholder. Không lấy một chuỗi seed hoặc private key ở dạng văn bản bất kỳ rồi gán vào `d`; phải tuân theo định dạng octet và quy tắc chuyển đổi của thuật toán.
+The values for `x` and `d` are placeholders. Never take an arbitrary text seed or private key string and assign it to `d`; you must follow the algorithm's octet format and conversion rules.
 
-### 5.3. Kiểm tra OKP key
+### 5.3. Validating an OKP Key
 
-1. `kty` phải là `OKP` và `crv` phải thuộc tập curve được hỗ trợ.
-2. `x` phải có đúng kích thước và cấu trúc byte theo curve.
-3. Nếu có `d`, xác minh private material hợp lệ và public key tương ứng phải khớp với `x`.
-4. Không dùng `Ed25519` thay cho `X25519`, hoặc ngược lại, chỉ vì cả hai có tên gần giống nhau và cùng họ 25519.
-5. Kiểm tra thuật toán: `EdDSA` phục vụ chữ ký; các curve XDH phục vụ thỏa thuận khóa theo cơ chế phù hợp.
+1. `kty` must be `OKP` and `crv` must belong to the supported curve set.
+2. `x` must match the curve's exact byte size and structure.
+3. If `d` is present, verify the private material is valid and its derived public key matches `x`.
+4. Never substitute `Ed25519` for `X25519`, or vice versa, merely because their names look similar and share the 25519 family.
+5. Validate the algorithm: `EdDSA` serves signatures; XDH curves serve key agreement via appropriate mechanisms.
 
-## 6. Khóa đối xứng — `kty: "oct"` và member `k`
+## 6. Symmetric Keys — `kty: "oct"` and Member `k`
 
-Khác RSA, EC và OKP, khóa đối xứng chỉ có **một bí mật dùng chung**. Trong JWK, loại khóa này có `kty: "oct"` và member `k` chứa các byte của khóa sau khi mã hóa Base64url.
+Unlike RSA, EC, and OKP, a symmetric key has only **a single shared secret**. In JWK, this key type uses `kty: "oct"` with member `k` holding the Base64url-encoded key bytes.
 
 ~~~json
 {
@@ -242,58 +242,58 @@ Khác RSA, EC và OKP, khóa đối xứng chỉ có **một bí mật dùng chu
 }
 ~~~
 
-`k` không phải public key. Bất kỳ bên nào lấy được giá trị này đều có thể tạo MAC hợp lệ và xác minh MAC. Do đó:
+`k` is not a public key. Anyone who obtains this value can both generate valid MACs and verify MACs. Therefore:
 
-- Không công bố JWK `oct` có chứa `k` tại endpoint JWKS công khai.
-- Không đưa `k` vào mã nguồn, log, telemetry, ticket, file cấu hình được chia sẻ hoặc artifact build.
-- Phân phối secret qua hệ thống quản lý bí mật có kiểm soát truy cập và kênh bảo mật.
-- Sinh secret bằng CSPRNG; không dùng mật khẩu, tên ứng dụng, chuỗi dễ nhớ hay dữ liệu có thể dự đoán.
-- Hạn chế số bên được cấp secret. Mỗi verifier có secret cũng có khả năng ký, nên chia sẻ HMAC secret rộng làm tăng phạm vi tin cậy.
+- Never expose an `oct` JWK containing `k` on a public JWKS endpoint.
+- Never place `k` in source code, logs, telemetry, tickets, shared configuration files, or build artifacts.
+- Distribute secrets via an access-controlled secrets management system over a secure channel.
+- Generate secrets using a CSPRNG; never use passwords, application names, memorable strings, or predictable data.
+- Minimize the number of parties provisioned with the secret. Every verifier holding the secret can also sign, so sharing an HMAC secret broadly widens the trust boundary.
 
-### 6.1. Kích thước khóa HMAC
+### 6.1. HMAC Key Sizes
 
-JWA yêu cầu kích thước khóa HMAC tối thiểu bằng kích thước đầu ra của hàm băm tương ứng:
+JWA requires the minimum HMAC key size to match the output size of the corresponding hash function:
 
-| Thuật toán | Hàm băm | Kích thước khóa tối thiểu |
+| Algorithm | Hash Function | Minimum Key Size |
 | --- | --- | --- |
-| `HS256` | SHA-256 | 256 bit (32 byte) |
-| `HS384` | SHA-384 | 384 bit (48 byte) |
-| `HS512` | SHA-512 | 512 bit (64 byte) |
+| `HS256` | SHA-256 | 256 bits (32 bytes) |
+| `HS384` | SHA-384 | 384 bits (48 bytes) |
+| `HS512` | SHA-512 | 512 bits (64 bytes) |
 
-Độ dài chuỗi Base64url nhìn thấy không phải số bit của khóa. Phải giải mã `k` để kiểm tra số byte thực tế. Không dùng chuỗi ký tự dài nhưng entropy thấp làm secret.
+The visible length of the Base64url string is not the key's bit length. You must decode `k` to verify the actual byte count. Never use a long but low-entropy character string as a secret.
 
-### 6.2. Khóa đối xứng cho mã hóa
+### 6.2. Symmetric Keys for Encryption
 
-JWK `oct` cũng có thể biểu diễn khóa cho thuật toán mã hóa hoặc quản lý khóa, ví dụ một số thuật toán AES. Kích thước cần khớp chính xác thuật toán: chẳng hạn các thuật toán AES-128, AES-192, AES-256 đòi hỏi khóa tương ứng 128, 192, 256 bit. Không lấy yêu cầu độ dài của HMAC áp dụng cho AES hoặc ngược lại.
+An `oct` JWK can also represent keys for encryption or key-management algorithms, such as certain AES algorithms. Key size must match the algorithm strictly: for example, AES-128, AES-192, and AES-256 require 128-, 192-, and 256-bit keys respectively. Do not apply HMAC length rules to AES or vice versa.
 
-## 7. Bảng so sánh public material và private material
+## 7. Comparison of Public Material and Private Material
 
-| `kty` | Phần public cần để xác minh/nhận diện khóa | Phần private phải bảo vệ | Có thể công bố trong JWKS công khai? |
+| `kty` | Public Portion Needed to Verify/Identify Key | Private Portion to Protect | Publishable in Public JWKS? |
 | --- | --- | --- | --- |
-| `RSA` | `n`, `e` | `d`, `p`, `q`, `dp`, `dq`, `qi`, `oth` | Có, chỉ với public material |
-| `EC` | `crv`, `x`, `y` | `d` | Có, chỉ với public material |
-| `OKP` | `crv`, `x` | `d` | Có, chỉ với public material |
-| `oct` | Không có public counterpart | `k` | Không công bố secret |
+| `RSA` | `n`, `e` | `d`, `p`, `q`, `dp`, `dq`, `qi`, `oth` | Yes, public material only |
+| `EC` | `crv`, `x`, `y` | `d` | Yes, public material only |
+| `OKP` | `crv`, `x` | `d` | Yes, public material only |
+| `oct` | No public counterpart | `k` | Never publish secrets |
 
-### 7.1. Vì sao public key có thể phân phối rộng?
+### 7.1. Why Can Public Keys Be Distributed Widely?
 
-Với chữ ký bất đối xứng, private key tạo chữ ký còn public key xác minh chữ ký. Bên xác minh có thể biết public key mà không có khả năng tính ra private key một cách khả thi nếu thuật toán và kích thước khóa được chọn đúng. Điều này cho phép nhiều API xác minh token mà không cần giữ bí mật có khả năng phát hành token.
+With asymmetric signatures, the private key creates signatures and the public key verifies them. A verifier can know the public key without being computationally able to derive the private key when the algorithm and key size are chosen properly. This enables many APIs to verify tokens without holding secrets capable of minting tokens.
 
-### 7.2. Vì sao khóa đối xứng cần ranh giới tin cậy chặt hơn?
+### 7.2. Why Do Symmetric Keys Require Tighter Trust Boundaries?
 
-Với HMAC, cùng một secret được dùng để tạo và kiểm tra MAC. Mỗi hệ thống cần xác minh đều phải có bí mật đó, do vậy cũng có khả năng ký. Nếu một verifier bị xâm nhập, attacker có thể lấy secret để giả mạo token trong phạm vi issuer và thuật toán liên quan. Đây là khác biệt kiến trúc quan trọng giữa HMAC và chữ ký bất đối xứng.
+With HMAC, the same secret both computes and verifies the MAC. Every system that must verify needs that secret and thus also gains signing capability. If a single verifier is compromised, an attacker can extract the secret to forge tokens across that issuer and algorithm scope. This is a critical architectural distinction between HMAC and asymmetric signatures.
 
-### 7.3. Public JWK không phải lúc nào cũng đồng nghĩa “an toàn để tin”
+### 7.3. A Public JWK Is Not Automatically "Safe to Trust"
 
-Public key không phải bí mật, nhưng nguồn gốc của nó vẫn cần được xác thực. Attacker có thể tạo cặp khóa riêng và công khai public key của mình. Nếu verifier lấy public key đó từ nguồn không đáng tin, token giả có thể được xác minh thành công về mặt mật mã.
+A public key is not secret, yet its origin still requires authentication. An attacker can generate their own key pair and publish their public key. If a verifier fetches that public key from an untrusted source, forged tokens will pass cryptographic verification.
 
-Vì vậy, verifier phải lấy JWK từ JWKS/metadata của issuer đã được cấu hình tin cậy, xác thực HTTPS và kiểm tra chính sách issuer. `kid`, `alg`, `x5c` hoặc một URL trong JWT không tự tạo ra niềm tin.
+Accordingly, verifiers must fetch JWKs from the JWKS/metadata of a configured trusted issuer, validate HTTPS, and enforce issuer policy. `kid`, `alg`, `x5c`, or an in-token URL cannot establish trust on their own.
 
-## 8. JWK công khai, private JWK và JWKS
+## 8. Public JWK, Private JWK, and JWKS
 
 ### 8.1. Public JWK
 
-Public JWK chỉ chứa tham số công khai cần cho thao tác của bên nhận. Ví dụ:
+A public JWK contains only the public parameters required by the recipient's operations. Example:
 
 ~~~json
 {
@@ -307,17 +307,17 @@ Public JWK chỉ chứa tham số công khai cần cho thao tác của bên nh�
 }
 ~~~
 
-Đây là dạng phù hợp để đưa vào JWKS phục vụ xác minh chữ ký. Không có `d`.
+This form is suitable for inclusion in a JWKS for signature verification. `d` is absent.
 
 ### 8.2. Private JWK
 
-Private JWK chứa cả phần public và private của khóa bất đối xứng, hoặc chứa secret `k` của khóa đối xứng. JSON JWK **không tự mã hóa hay bảo vệ** các member bí mật. Việc chuyển private JWK qua mạng, ghi vào file hoặc lưu trong database phải có cơ chế bảo vệ riêng.
+A private JWK holds both the public and private portions of an asymmetric key, or the secret `k` of a symmetric key. JWK JSON **does not encrypt or protect** secret members by itself. Transmitting private JWKs over a network, writing them to files, or storing them in a database requires external protection.
 
-Nếu hệ thống dùng HSM/KMS hoặc dịch vụ quản lý khóa, private key có thể không xuất được dưới dạng JWK. Ứng dụng chỉ được cấp quyền gọi thao tác ký; public JWK có thể được xuất để các bên khác xác minh. Không nên buộc phải xuất private key chỉ để đáp ứng định dạng trao đổi.
+If a system uses an HSM/KMS or key management service, the private key may be non-exportable as a JWK. The application is granted permission solely to invoke signing operations; the public JWK can be exported for external verification. Do not force private key export merely to satisfy an interchange format.
 
-### 8.3. JWKS công khai
+### 8.3. Public JWKS
 
-JWKS là một JSON object chứa mảng `keys`. Ví dụ:
+A JWKS is a JSON object containing a `keys` array. Example:
 
 ~~~json
 {
@@ -343,125 +343,125 @@ JWKS là một JSON object chứa mảng `keys`. Ví dụ:
 }
 ~~~
 
-JWKS công khai có thể chứa nhiều public key để hỗ trợ rotation, nhiều thuật toán hoặc nhiều nhóm token. Khi phân phối JWKS:
+A public JWKS may contain multiple public keys to support rotation, multiple algorithms, or multiple token classes. When distributing a JWKS:
 
-- Chỉ đưa public material của khóa bất đối xứng.
-- Không đưa `d`, `p`, `q`, `dp`, `dq`, `qi`, `oth` hoặc `k` bí mật.
-- Không công bố JWK `oct` chứa secret.
-- Phân phối qua HTTPS và gắn endpoint với issuer đã được cấu hình.
-- Có thể giữ public key cũ trong giai đoạn chuyển tiếp để xác minh token còn hiệu lực, nhưng phải quản lý thời điểm ngừng tin cậy.
-- Dùng cache/TTL và cơ chế làm mới hợp lý; khi khóa bị lộ phải có đường thu hồi khẩn cấp cho verifier.
+- Include only public material of asymmetric keys.
+- Never include `d`, `p`, `q`, `dp`, `dq`, `qi`, `oth`, or secret `k`.
+- Never publish `oct` JWKs containing secrets.
+- Distribute over HTTPS and bind the endpoint to a configured issuer.
+- Old public keys may be retained during transition periods to verify valid tokens, but untrust timestamps must be actively managed.
+- Use appropriate caching/TTL and refresh mechanisms; when a key is compromised, ensure an emergency revocation path exists for verifiers.
 
-## 9. Quan hệ giữa tham số vật liệu khóa và thuật toán
+## 9. Relationship Between Key Material Parameters and Algorithms
 
-Một kiểu khóa có thể hỗ trợ nhiều thuật toán, nhưng không phải mọi thuật toán đều tương thích với mọi tham số.
+One key type may support several algorithms, but not every algorithm is compatible with every set of parameters.
 
-| Thuật toán | Kiểu khóa | Các tham số cần chú ý |
+| Algorithm | Key Type | Parameters to Check |
 | --- | --- | --- |
-| `HS256`, `HS384`, `HS512` | `oct` | `k` có đủ độ dài và entropy theo yêu cầu. |
-| `RS256`, `RS384`, `RS512` | `RSA` | `n`, `e`; private key tương ứng để ký. |
-| `PS256`, `PS384`, `PS512` | `RSA` | `n`, `e`; kiểm tra policy cho RSA-PSS. |
+| `HS256`, `HS384`, `HS512` | `oct` | `k` meets required length and entropy. |
+| `RS256`, `RS384`, `RS512` | `RSA` | `n`, `e`; corresponding private key for signing. |
+| `PS256`, `PS384`, `PS512` | `RSA` | `n`, `e`; verify policy for RSA-PSS. |
 | `ES256` | `EC` | `crv: "P-256"`, `x`, `y`. |
 | `ES384` | `EC` | `crv: "P-384"`, `x`, `y`. |
 | `ES512` | `EC` | `crv: "P-521"`, `x`, `y`. |
-| `EdDSA` | `OKP` | Curve Edwards được hỗ trợ, ví dụ `Ed25519` hoặc `Ed448`. |
+| `EdDSA` | `OKP` | Supported Edwards curve, e.g., `Ed25519` or `Ed448`. |
 
-Các thuật toán JWE có thể dùng khóa theo vai trò khác như key wrapping, key agreement hoặc content encryption. Không dùng bảng JWS trên để suy ra cấu hình cho JWE.
+JWE algorithms may use keys for different roles such as key wrapping, key agreement, or content encryption. Do not use the JWS table above to infer JWE configurations.
 
-Verifier phải có allowlist thuật toán từ cấu hình tin cậy. Không để `alg` trong JWT tự quyết định cách diễn giải cùng một chuỗi byte khóa. Một public RSA key không được biến thành HMAC secret chỉ vì token khai báo `HS256`; một khóa EC trên `P-384` không tự phù hợp với `ES256`.
+The verifier must maintain an algorithm allowlist from trusted configuration. Never let `alg` inside a JWT dictate how the same key byte string is interpreted. An RSA public key must never be turned into an HMAC secret simply because a token declares `HS256`; an EC key on `P-384` does not become valid for `ES256`.
 
-## 10. Nguồn khóa và chuyển đổi từ định dạng khác
+## 10. Key Origins and Conversion from Other Formats
 
-Trong thực tế, khóa có thể được sinh trong HSM/KMS, được nhập từ hệ thống quản lý khóa, hoặc được chuyển đổi từ định dạng PEM/DER. JWK là **định dạng biểu diễn**, không phải thuật toán sinh khóa và cũng không phải cơ chế bảo vệ private key.
+In practice, keys may be generated in an HSM/KMS, imported from a key management system, or converted from PEM/DER formats. JWK is a **representation format**, not a key-generation algorithm and not a private-key protection mechanism.
 
-Khi chuyển đổi:
+When converting:
 
-1. Xác định chính xác loại khóa và thuật toán nguồn.
-2. Dùng thư viện mật mã/JOSE đáng tin để parse PEM/DER hoặc giao diện KMS.
-3. Chuyển từng thành phần theo quy tắc của `kty`; không tự cắt chuỗi PEM hoặc chuyển byte bằng thao tác chuỗi văn bản.
-4. Xác minh public parameters tạo ra giống public key nguồn; nếu có private material, kiểm tra cặp khóa.
-5. Xóa hoặc bảo vệ bản trung gian chứa private material sau chuyển đổi.
-6. Nếu chỉ cần xác minh, chỉ xuất public JWK; không chuyển private key ra khỏi HSM/KMS.
+1. Accurately identify the source key type and algorithm.
+2. Use a trusted cryptographic/JOSE library to parse PEM/DER or KMS interfaces.
+3. Convert each component per the rules for `kty`; never slice PEM strings manually or convert bytes via ad-hoc string manipulation.
+4. Verify the generated public parameters match the source public key; if private material is included, validate the key pair.
+5. Delete or protect intermediate artifacts containing private material after conversion.
+6. If only verification is needed, export solely the public JWK; never move private keys out of an HSM/KMS.
 
-Đối với khóa không thể export, dịch vụ ký có thể giữ khóa trong HSM/KMS và chỉ cung cấp public JWK. Bên xác minh không cần private JWK để kiểm tra chữ ký.
+For non-exportable keys, the signing service can retain the key inside the HSM/KMS and expose only the public JWK. Verifiers do not need a private JWK to validate signatures.
 
-## 11. Kiểm tra tính hợp lệ của JWK trước khi sử dụng
+## 11. Validating a JWK Before Use
 
-Không nên chỉ parse JSON thành công rồi xem khóa là hợp lệ. Quy trình kiểm tra cần có nhiều lớp:
+Successful JSON parsing alone does not mean a key is valid. Validation should proceed in layers:
 
-### Lớp 1 — Cấu trúc và kiểu dữ liệu
+### Layer 1 — Structure and Data Types
 
-- JSON hợp lệ, không có member trùng tên gây khác biệt giữa parser.
-- `kty` tồn tại và thuộc loại được hỗ trợ.
-- Các member bắt buộc của kiểu khóa có mặt và có kiểu dữ liệu đúng.
-- Chuỗi Base64url được giải mã đúng, không có ký tự lạ hoặc dữ liệu rỗng bất thường.
+- Valid JSON, with no duplicate member names causing parser discrepancies.
+- `kty` exists and is a supported type.
+- Required members for the key type are present with the correct data types.
+- Base64url strings decode cleanly without invalid characters or unexpected empty data.
 
-### Lớp 2 — Tham số theo từng họ khóa
+### Layer 2 — Key-Family Parameters
 
-- **RSA:** `n`, `e` hợp lệ; kích thước modulus đáp ứng chính sách; private parameters nhất quán nếu có.
-- **EC:** `crv` được phép; tọa độ đúng độ dài và tạo thành public point hợp lệ; private scalar tương ứng với public point.
-- **OKP:** `crv` đúng; `x`/`d` có kích thước và định dạng đúng; cặp public/private khớp nhau.
-- **oct:** `k` có độ dài và entropy đáp ứng thuật toán; chỉ được xử lý trong vùng bí mật.
+- **RSA:** `n` and `e` are valid; modulus size meets policy; private parameters are consistent if present.
+- **EC:** `crv` is permitted; coordinates have the exact expected length and form a valid public point; private scalar corresponds to the public point.
+- **OKP:** `crv` is valid; `x`/`d` have proper size and format; public/private pair matches.
+- **oct:** `k` meets algorithm length and entropy requirements; handled strictly within a secret boundary.
 
-### Lớp 3 — Chính sách sử dụng
+### Layer 3 — Usage Policy
 
-- `use`, `key_ops`, `alg` nếu xuất hiện phải nhất quán và tương thích.
-- Thuật toán nằm trong allowlist; kiểu khóa và curve phù hợp.
-- Khóa đúng mục đích: ký/xác minh hay mã hóa/thỏa thuận khóa.
-- Không sử dụng khóa hết hạn tin cậy, bị thu hồi hoặc thuộc môi trường/issuer khác.
+- `use`, `key_ops`, and `alg`, if present, are consistent and compatible.
+- Algorithm is in the allowlist; key type and curve match.
+- Key matches intended purpose: signing/verifying vs. encryption/key agreement.
+- Do not use keys whose trust has expired, that are revoked, or that belong to a different environment/issuer.
 
-### Lớp 4 — Nguồn gốc và vòng đời
+### Layer 4 — Origin and Lifecycle
 
-- JWK đến từ issuer/JWKS đã được cấu hình tin cậy.
-- Endpoint được bảo vệ bằng HTTPS và không bị thay đổi ngoài quy trình.
-- `kid` được tìm trong phạm vi issuer tương ứng; không trùng lặp gây mơ hồ.
-- Cache được cập nhật theo chính sách rotation; có thể chặn khóa khẩn cấp.
+- The JWK originates from an issuer/JWKS configured as trusted.
+- The endpoint is protected by HTTPS and free from unauthorized modification.
+- `kid` is looked up strictly within the corresponding issuer's scope; no ambiguous duplicates.
+- Caches update per rotation policy; emergency key blocking is supported.
 
-Một khóa có tham số toán học hợp lệ vẫn có thể không được tin cậy nếu nguồn gốc không đáng tin. Ngược lại, khóa từ endpoint đúng cũng cần kiểm tra định dạng, thuật toán và trạng thái trước khi dùng.
+A key with mathematically valid parameters may still be untrusted if its origin is untrusted. Conversely, a key from the right endpoint still requires format, algorithm, and state validation before use.
 
-## 12. Lưu trữ và bảo vệ private material
+## 12. Storing and Protecting Private Material
 
-Private key và secret đối xứng phải được bảo vệ xuyên suốt quá trình sinh, lưu trữ, sử dụng, sao lưu, luân chuyển và hủy.
+Private keys and symmetric secrets must be protected throughout generation, storage, usage, backup, rotation, and destruction.
 
-- Ưu tiên HSM/KMS hoặc secret manager có kiểm soát truy cập. Hạn chế xuất private material ở dạng thô.
-- Phân quyền theo nguyên tắc tối thiểu: dịch vụ xác minh bất đối xứng chỉ cần public key; dịch vụ ký chỉ được quyền dùng khóa cần thiết.
-- Mã hóa dữ liệu lưu trữ và bản sao lưu; kiểm soát ai có thể khôi phục hoặc export khóa.
-- Không ghi private JWK, `d`, `p`, `q`, `k` hoặc token nhạy cảm vào log.
-- Kiểm toán thao tác tạo, export, rotate, cấp quyền ký, thu hồi và hủy.
-- Xác định cách xử lý bản sao, snapshot, backup và môi trường dự phòng khi hủy khóa.
-- Khi private key bị lộ, thu hồi khả năng ký và ngừng tin cậy public key tương ứng ở các verifier; chỉ xóa file private key khỏi một máy là chưa đủ.
+- Prefer an HSM/KMS or access-controlled secrets manager. Restrict exporting raw private material.
+- Apply least privilege: asymmetric verifying services need only public keys; signing services get access only to required keys.
+- Encrypt stored keys and backups; control who may restore or export keys.
+- Never log private JWKs, `d`, `p`, `q`, `k`, or sensitive tokens.
+- Audit key creation, export, rotation, signing-access grants, revocation, and destruction.
+- Define how replicas, snapshots, backups, and standby environments are handled upon key destruction.
+- When a private key is compromised, revoke signing capability and untrust the corresponding public key at verifiers; deleting a private key file from one host alone is insufficient.
 
-**Private JWK không phải một container được mã hóa.** Nếu lưu JSON có các member bí mật trên đĩa hoặc truyền qua mạng, phải bảo vệ bằng cơ chế bên ngoài như mã hóa, kiểm soát truy cập và kênh truyền an toàn.
+**A private JWK is not an encrypted container.** If storing JSON containing secret members on disk or transmitting it over a network, protect it externally with encryption, access controls, and secure transport.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Vì sao nguy hiểm hoặc sai | Cách xử lý |
+| Mistake | Why It Is Dangerous or Wrong | Remediation |
 | --- | --- | --- |
-| Đưa RSA `d` hoặc tham số CRT vào JWKS công khai | Làm lộ private key, cho phép tạo chữ ký hoặc giải mã trái phép. | Chỉ xuất `n`, `e` và metadata public phù hợp. |
-| Đưa EC `d` vào public JWK | Lộ private scalar của cặp khóa EC. | Loại bỏ `d` khỏi public JWK. |
-| Đưa OKP `d` vào JWKS | Lộ private key EdDSA/XDH. | Chỉ công bố `crv`, `x` và metadata public. |
-| Đưa `oct.k` lên endpoint công khai | Bên nhận có thể tạo MAC hợp lệ. | Phân phối secret qua secret manager/kênh bảo mật riêng. |
-| Coi Base64url là mã hóa bảo mật | Base64url chỉ là biểu diễn, ai cũng có thể giải mã. | Bảo vệ private material bằng cơ chế mã hóa và phân quyền. |
-| Mã hóa chuỗi Base64url thêm một lần | Tạo vật liệu khóa khác với byte ban đầu. | Base64url đúng một lần từ octet gốc. |
-| Cắt byte `00` đầu của EC coordinate | Làm sai độ dài và thay đổi biểu diễn điểm. | Giữ độ dài cố định theo curve. |
-| Dùng `x` của OKP như tọa độ EC | Nhầm hai cấu trúc JWK khác nhau. | Diễn giải theo `kty` và `crv`. |
-| Dùng `Ed25519` thay `X25519` | Nhầm khóa chữ ký với khóa thỏa thuận. | Kiểm tra đúng curve và mục đích thuật toán. |
-| Dùng một `kid` cho khóa mới và cũ | Cache/consumer có thể chọn nhầm hoặc dữ liệu trở nên mơ hồ. | Gán `kid` mới cho vật liệu khóa mới. |
-| Tin public key chỉ vì nó nằm trong JWK | JWK không chứng minh nguồn gốc khóa. | Gắn với issuer và JWKS đã tin cậy. |
-| Dùng RSA public key như HMAC secret | Tạo lỗ hổng algorithm/key confusion. | Allowlist thuật toán và ràng buộc `alg` với `kty`. |
+| Putting RSA `d` or CRT parameters into a public JWKS | Leaks the private key, enabling unauthorized signing or decryption. | Export only `n`, `e`, and appropriate public metadata. |
+| Putting EC `d` into a public JWK | Leaks the EC key pair's private scalar. | Remove `d` from public JWKs. |
+| Putting OKP `d` into a JWKS | Leaks the EdDSA/XDH private key. | Publish only `crv`, `x`, and public metadata. |
+| Exposing `oct.k` on a public endpoint | Recipients can forge valid MACs. | Distribute secrets via secrets manager / private secure channel. |
+| Treating Base64url as encryption | Base64url is merely encoding; anyone can decode it. | Protect private material with encryption and access control. |
+| Encoding a Base64url string a second time | Produces key material differing from the original bytes. | Base64url-encode raw octets exactly once. |
+| Stripping leading `00` bytes from EC coordinates | Breaks expected byte length and alters point representation. | Preserve fixed curve-defined byte length. |
+| Using OKP `x` as an EC coordinate | Conflates two distinct JWK structures. | Interpret strictly by `kty` and `crv`. |
+| Using `Ed25519` instead of `X25519` | Confuses a signing key with a key-agreement key. | Verify exact curve and algorithm purpose. |
+| Reusing one `kid` for old and new keys | Caches/consumers may select the wrong key or cause ambiguity. | Assign a new `kid` for new key material. |
+| Trusting a public key just because it appears in a JWK | A JWK does not prove key origin. | Bind to trusted issuer and JWKS. |
+| Using an RSA public key as an HMAC secret | Creates an algorithm/key confusion vulnerability. | Allowlist algorithms and bind `alg` to `kty`. |
 
-## 14. Ví dụ tổng hợp: phát hành JWT và xác minh
+## 14. Combined Example: JWT Issuance and Verification
 
-Giả sử một issuer phát hành access token bằng `RS256`.
+Suppose an issuer issues `RS256` access tokens.
 
-**Phía issuer:**
+**Issuer side:**
 
-1. Sinh cặp khóa RSA theo chính sách.
-2. Lưu private material (`d` và các tham số private liên quan) trong HSM/KMS hoặc kho khóa được bảo vệ.
-3. Dùng private key để ký JWT.
-4. Công bố public JWK chỉ chứa `kty`, `n`, `e`, `kid` và metadata cần thiết.
+1. Generate an RSA key pair per policy.
+2. Store private material (`d` and related private parameters) in an HSM/KMS or protected keystore.
+3. Use the private key to sign JWTs.
+4. Publish a public JWK containing only `kty`, `n`, `e`, `kid`, and required metadata.
 
-**JWKS công khai:**
+**Public JWKS:**
 
 ~~~json
 {
@@ -478,7 +478,7 @@ Giả sử một issuer phát hành access token bằng `RS256`.
 }
 ~~~
 
-**JWT header minh họa:**
+**Illustrative JWT header:**
 
 ~~~json
 {
@@ -488,47 +488,47 @@ Giả sử một issuer phát hành access token bằng `RS256`.
 }
 ~~~
 
-**Phía API xác minh:**
+**Verifying API side:**
 
-1. Chọn issuer từ cấu hình đã tin cậy và lấy JWKS tương ứng.
-2. Tìm public JWK theo `kid` trong tập khóa của issuer đó.
-3. Kiểm tra `kty=RSA`, tham số `n`/`e`, mục đích và thuật toán được phép.
-4. Xác minh chữ ký bằng public key.
-5. Sau khi chữ ký hợp lệ, kiểm tra `iss`, `aud`, `exp`, `nbf`, loại token và quyền truy cập.
+1. Select the issuer from trusted configuration and fetch the corresponding JWKS.
+2. Locate the public JWK by `kid` within that issuer's key set.
+3. Verify `kty=RSA`, parameters `n`/`e`, key purpose, and permitted algorithm.
+4. Verify the signature using the public key.
+5. Once the signature is valid, validate `iss`, `aud`, `exp`, `nbf`, token type, and access permissions.
 
-API không cần nhận `d`, `p`, `q` hoặc bất kỳ private parameter nào. Nếu một JWK public trong JWKS lại chứa các trường này, cần xem đó là sự cố công bố vật liệu bí mật.
+The API never needs `d`, `p`, `q`, or any private parameter. If a public JWK inside a JWKS contains any of these fields, treat it as a secret material exposure incident.
 
-## 15. Checklist khi thiết kế hoặc review JWK
+## 15. Checklist When Designing or Reviewing a JWK
 
-**Cấu trúc khóa**
+**Key structure**
 
-- [ ] `kty` được hỗ trợ và đúng với loại vật liệu khóa.
-- [ ] Các member bắt buộc có mặt, đúng kiểu dữ liệu và giải mã Base64url hợp lệ.
-- [ ] RSA có `n`/`e`; EC có `crv`/`x`/`y`; OKP có `crv`/`x`; `oct` có `k`.
-- [ ] Tham số private tương ứng với public material và đúng cùng một cặp khóa.
-- [ ] Kích thước khóa, curve và độ dài secret phù hợp chính sách.
+- [ ] `kty` is supported and matches the key material type.
+- [ ] Required members are present, correctly typed, and Base64url-decode cleanly.
+- [ ] RSA has `n`/`e`; EC has `crv`/`x`/`y`; OKP has `crv`/`x`; `oct` has `k`.
+- [ ] Private parameters correspond to the public material and belong to the same key pair.
+- [ ] Key size, curve, and secret length comply with policy.
 
-**Công bố**
+**Publication**
 
-- [ ] Public JWKS chỉ chứa public material của khóa bất đối xứng.
-- [ ] Không có RSA private parameters, EC/OKP `d` hoặc `oct.k` trong JWKS công khai.
-- [ ] Private JWK được bảo vệ vì JSON không tự mã hóa nội dung.
-- [ ] Secret đối xứng được phân phối riêng qua kênh quản lý bí mật.
+- [ ] Public JWKS contains only public material of asymmetric keys.
+- [ ] No RSA private parameters, EC/OKP `d`, or `oct.k` appear in public JWKS.
+- [ ] Private JWKs are externally protected because JSON does not encrypt contents.
+- [ ] Symmetric secrets are distributed separately via a secrets management channel.
 
-**Sử dụng**
+**Usage**
 
-- [ ] `alg`, `use`, `key_ops` nhất quán với kiểu khóa và policy.
-- [ ] `kid` duy nhất trong phạm vi issuer và được dùng để tra cứu đúng JWKS.
-- [ ] Nguồn khóa đã được tin cậy; khóa chưa bị thu hồi.
-- [ ] Có kế hoạch rotation, cache refresh, thu hồi khẩn cấp và hủy khóa.
+- [ ] `alg`, `use`, and `key_ops` are consistent with key type and policy.
+- [ ] `kid` is unique within the issuer scope and used to look up the right JWKS.
+- [ ] Key source is trusted; key has not been revoked.
+- [ ] Plans exist for rotation, cache refresh, emergency revocation, and destruction.
 
-## 16. Tài liệu chuẩn tham khảo
+## 16. Reference Standards
 
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): cấu trúc JWK/JWKS và các member chung.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): tham số khóa RSA, EC, oct và thuật toán JOSE.
-- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037): khóa OKP và thuật toán EdDSA/XDH trong JOSE.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cách sử dụng khóa trong chữ ký JWS.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành xác minh JWT an toàn và phòng tránh nhầm lẫn thuật toán.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS structures and common members.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): RSA, EC, and oct key parameters and JOSE algorithms.
+- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037): OKP keys and EdDSA/XDH algorithms in JOSE.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): key usage in JWS signatures.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): secure JWT verification practices and preventing algorithm confusion.
 
-**Ghi nhớ:** `RSA` công bố `n`/`e` và giữ bí mật các thành phần private; `EC` công bố `crv`/`x`/`y` và giữ `d`; `OKP` công bố `crv`/`x` và giữ `d`; `oct` giữ bí mật `k` vì không có public counterpart. Base64url chỉ biểu diễn byte, không bảo vệ bí mật. Chỉ phân phối public material qua nguồn JWKS đã được tin cậy và quản lý private material trong toàn bộ vòng đời khóa.
+**Remember:** `RSA` publishes `n`/`e` and keeps private components secret; `EC` publishes `crv`/`x`/`y` and keeps `d`; `OKP` publishes `crv`/`x` and keeps `d`; `oct` keeps `k` secret because it has no public counterpart. Base64url only encodes bytes—it does not protect secrets. Distribute only public material through a trusted JWKS source and manage private material across the entire key lifecycle.

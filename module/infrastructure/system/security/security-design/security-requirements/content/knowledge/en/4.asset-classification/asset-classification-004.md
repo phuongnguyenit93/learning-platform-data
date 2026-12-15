@@ -1,88 +1,88 @@
-# Tài sản tiền và giao dịch
+# Money and Transaction Assets
 
-## 1. Vì sao tiền và giao dịch cần được nhận diện thành tài sản riêng?
+## 1. Why Must Money and Transactions Be Identified as Dedicated Assets?
 
-Trong một ứng dụng thu học phí, một con số trong cơ sở dữ liệu có thể quyết định người học đã thanh toán hay chưa, được mở khóa học hay không và có thể nhận lại bao nhiêu tiền. Một thay đổi nhỏ về số tiền, đồng tiền, người nhận hoặc trạng thái có thể tạo hậu quả nghiệp vụ lớn dù hệ thống vẫn hoạt động bình thường về mặt kỹ thuật.
+In a tuition payment application, a single number in a database can determine whether a learner has paid, whether a course is unlocked, and how much money can be refunded. A small change in amount, currency, recipient, or status can cause major business consequences even while the system runs normally from a technical standpoint.
 
-**Tài sản tiền và giao dịch** gồm giá trị có thể bị chiếm đoạt hoặc sử dụng sai, các bản ghi mô tả quyền và nghĩa vụ liên quan đến giá trị đó, chức năng có thể làm dịch chuyển giá trị và bằng chứng dùng để xác nhận, đối soát, điều tra, phục hồi.
+**Money and transaction assets** include value that can be misappropriated or misused, records describing rights and obligations tied to that value, functions capable of moving value, and evidence used for confirmation, reconciliation, investigation, and recovery.
 
-Nhận diện đúng nhóm tài sản này giúp chuyển những mục tiêu như “không mất tiền”, “không hoàn tiền sai” hoặc “không thanh toán hai lần” thành yêu cầu cụ thể. Cần biết đối tượng nào là căn cứ ghi nhận, ai được tạo hoặc thay đổi giao dịch, điểm nào nhận kết quả từ bên ngoài và bằng chứng nào xác định giao dịch đã được xử lý.
+Properly identifying this asset group turns goals like "no lost funds," "no improper refunds," or "no double charges" into concrete requirements. You must know which object is the authoritative basis for recording, who may create or alter transactions, where external results are received, and what evidence confirms a transaction was processed.
 
-Bài này dùng ví dụ một nền tảng bán khóa học: người học tạo đơn, thanh toán qua nhà cung cấp bên ngoài, hệ thống mở quyền học sau khi xác nhận và nhân viên được phép xử lý hoàn tiền. Các quy tắc và số liệu dưới đây là giả định minh họa cho thiết kế bảo mật, không phải quy trình mặc định của mọi nhà cung cấp thanh toán.
+This lesson uses a course-selling platform as an example: learners place orders, pay via an external provider, the system unlocks learning access after confirmation, and authorized staff process refunds. The rules and figures below are illustrative assumptions for security design, not the default workflow of every payment provider.
 
-## 2. Tài sản không chỉ là số dư hoặc bảng giao dịch
+## 2. Assets Are Not Just Balances or a Transactions Table
 
-### 2.1. Bốn nhóm cần nhìn cùng nhau
+### 2.1. Four Groups to Examine Together
 
-| Nhóm | Ví dụ | Vì sao có giá trị |
+| Group | Examples | Why It Has Value |
 | --- | --- | --- |
-| Giá trị và quyền hưởng giá trị | Số dư khả dụng, học phí đã thu, khoản có thể hoàn, tín dụng dùng mua khóa học | Có thể bị sử dụng, chiếm đoạt hoặc phân bổ sai. |
-| Bản ghi nghiệp vụ | Đơn hàng, lệnh thanh toán, sổ giao dịch, bản ghi hoàn tiền, trạng thái xử lý | Quyết định hệ thống hiểu nghĩa vụ và kết quả tài chính như thế nào. |
-| Khả năng gây dịch chuyển giá trị | API thanh toán, phê duyệt hoàn tiền, thay người nhận, cấu hình tài khoản nhận tiền | Người kiểm soát chức năng có thể gây tác động mà không trực tiếp sửa số dư. |
-| Bằng chứng và công cụ kiểm soát | Kết quả từ nhà cung cấp, báo cáo đối soát, audit, khóa tích hợp, bản sao phục hồi | Cần để xác minh nguồn, phát hiện sai lệch và khôi phục trạng thái đáng tin. |
+| Value and entitlement to value | Available balance, collected tuition, refundable amount, credits for purchasing courses | Can be used, misappropriated, or misallocated. |
+| Business records | Orders, payment intents, transaction ledger, refund records, processing states | Determine how the system interprets obligations and financial outcomes. |
+| Value-movement capabilities | Payment APIs, refund approvals, recipient changes, payout account configuration | Anyone controlling the function can cause impact without directly editing balances. |
+| Evidence and control tools | Provider results, reconciliation reports, audits, integration keys, recovery copies | Needed to verify sources, detect discrepancies, and restore trustworthy states. |
 
-Một hệ thống không giữ tiền trực tiếp vẫn xử lý tài sản quan trọng. Ví dụ, trạng thái “đã thanh toán” có thể mở quyền học, còn lệnh hoàn tiền có thể khiến nhà cung cấp chuyển tiền ra ngoài. Việc tiền nằm ở tổ chức khác không loại bỏ trách nhiệm bảo vệ các quyết định và thông điệp của ứng dụng.
+A system that does not hold money directly still processes critical assets. For instance, a "paid" status can unlock course access, while a refund command can cause a provider to transfer money outward. Having funds reside at another institution does not remove responsibility for protecting the application's decisions and messages.
 
-### 2.2. Nhận diện các biểu diễn khác nhau của cùng một giá trị
+### 2.2. Identifying Different Representations of the Same Value
 
-Một giao dịch có thể xuất hiện dưới nhiều dạng: yêu cầu của người dùng, đơn hàng trong ứng dụng, yêu cầu gửi nhà cung cấp, thông báo kết quả, bản ghi sổ, báo cáo đối soát và dữ liệu trong bản sao lưu.
+A transaction can appear in many forms: user request, application order, outbound provider request, result notification, ledger entry, reconciliation report, and backup data.
 
-Các biểu diễn này không nhất thiết có cùng thời điểm cập nhật hoặc cùng mức thẩm quyền. Phản hồi trên trình duyệt không tự chứng minh nhà cung cấp đã thu tiền. Trạng thái cục bộ cũng có thể tạm thời chưa phản ánh kết quả bên ngoài nếu thông báo đến chậm hoặc bị mất.
+These representations do not necessarily share the same update timing or authority level. A browser response does not prove the provider collected money. Local status may also temporarily fail to reflect external outcomes if notifications arrive late or are lost.
 
-Vì vậy, kiểm kê tài sản phải ghi rõ **dữ liệu nào là căn cứ cho quyết định nào**, thay vì gán một nhãn “nguồn sự thật duy nhất” cho toàn bộ hệ thống mà không phân biệt phạm vi.
+Therefore, asset inventorying must state **which data is authoritative for which decision**, rather than applying a single "single source of truth" label to the whole system without distinguishing scope.
 
-## 3. Danh mục tài sản minh họa
+## 3. Illustrative Asset Inventory
 
-| Mã | Tài sản | Nội dung cần nhận diện | Hậu quả khi bị xâm hại |
+| ID | Asset | What Needs Identification | Consequence When Compromised |
 | --- | --- | --- | --- |
-| A-MONEY-01 | Giá trị đơn hàng phải thu | Mặt hàng, giá đã xác nhận, điều chỉnh hợp lệ, số tiền, đồng tiền, người mua | Trả thiếu nhưng được ghi nhận đủ; thu sai số tiền hoặc sai đơn. |
-| A-MONEY-02 | Giao dịch thu và căn cứ đã thu | Mã giao dịch nội bộ, mã nhà cung cấp, kết quả, số tiền, đồng tiền, tài khoản nhận | Ghi nhận thu giả, ghi trùng hoặc gắn tiền vào sai đơn. |
-| A-MONEY-03 | Khoản có thể hoàn và lệnh hoàn | Số đã thu đủ điều kiện, hoàn đã xác nhận, phần đang chờ, người nhận, người phê duyệt | Hoàn vượt mức, hoàn nhiều lần hoặc chuyển cho sai người. |
-| A-MONEY-04 | Sổ ghi nhận biến động | Các bút toán hoặc sự kiện được thiết kế làm căn cứ, liên kết và điều chỉnh | Mất lịch sử, sai số dư, không giải thích được chênh lệch. |
-| A-MONEY-05 | Quyền và cấu hình dòng tiền | Quyền tạo, phê duyệt, thực thi; tài khoản nhận; ánh xạ đơn vị kinh doanh | Chiếm quyền để đổi hướng tiền hoặc tự phê duyệt thao tác. |
-| A-MONEY-06 | Thông tin tích hợp | Danh tính dịch vụ, khóa, token và cấu hình xác minh nguồn | Giả mạo yêu cầu, đọc dữ liệu hoặc gửi lệnh với quyền của nền tảng. |
-| A-MONEY-07 | Bằng chứng đối soát và audit | Kết quả đã kiểm tra nguồn, báo cáo, dấu vết người thực hiện, mã liên kết | Không phát hiện sai lệch, không truy vết được thay đổi hoặc kết luận sai. |
-| A-MONEY-08 | Dữ liệu phục hồi | Bản sao giao dịch, sổ, trạng thái xử lý, thông tin chống trùng và phụ thuộc | Phát lại giao dịch, mất trạng thái đã cam kết hoặc phục hồi sai quan hệ. |
+| A-MONEY-01 | Order receivable amount | Items, confirmed price, valid adjustments, amount, currency, buyer | Underpaid yet recorded as paid; wrong amount or wrong order charged. |
+| A-MONEY-02 | Collection transaction and proof of collection | Internal transaction ID, provider ID, outcome, amount, currency, receiving account | Forged collection record, duplicate recording, or crediting the wrong order. |
+| A-MONEY-03 | Refundable amount and refund orders | Eligible collected amount, confirmed refunds, pending holds, recipient, approver | Over-refunding, duplicate refunds, or transferring to the wrong person. |
+| A-MONEY-04 | Movement ledger | Entries or events designed as basis, links, and adjustments | Lost history, wrong balances, inability to explain discrepancies. |
+| A-MONEY-05 | Cash-flow permissions and configuration | Create, approve, execute permissions; receiving accounts; business-unit mappings | Privilege takeover to redirect funds or self-approve actions. |
+| A-MONEY-06 | Integration credentials | Service identities, keys, tokens, and source-verification settings | Request forgery, reading data, or issuing commands with platform privileges. |
+| A-MONEY-07 | Reconciliation evidence and audits | Source-verified results, reports, actor trails, correlation IDs | Failure to detect discrepancies, inability to trace changes, or wrong conclusions. |
+| A-MONEY-08 | Recovery data | Transaction copies, ledger, processing states, deduplication info, and dependencies | Replaying transactions, losing committed states, or restoring broken relationships. |
 
-Tín dụng nội bộ, phiếu có giá trị sử dụng hoặc quyền truy cập đã mua cũng có thể cần kiểm kê. Giá trị, khả năng chuyển đổi và hậu quả lạm dụng của chúng phải được xác định theo nghiệp vụ, không mặc định giống tiền thu qua nhà cung cấp bên ngoài.
+Internal credits, redeemable vouchers, or purchased access rights may also require inventorying. Their value, convertibility, and abuse consequences must be defined per business logic rather than assuming they behave identically to funds collected via an external provider.
 
-Thông tin thanh toán có thể chứa dữ liệu cá nhân và bí mật kỹ thuật. Không cần đưa thông tin thanh toán thật, số tài khoản thật hay khóa tích hợp vào tài liệu phân loại để chứng minh đã nhận diện được tài sản. Hãy mô tả loại dữ liệu, quan hệ và phạm vi bằng dữ liệu minh họa.
+Payment data can contain personal data and technical secrets. Real payment details, real account numbers, or integration keys need not be placed in classification documents to prove assets were identified. Describe data types, relationships, and scopes using illustrative data.
 
-## 4. Thuộc tính quan trọng khi phân loại
+## 4. Key Attributes During Classification
 
-### 4.1. Toàn vẹn của giá trị và quan hệ
+### 4.1. Integrity of Values and Relationships
 
-Với tiền và giao dịch, không chỉ giá trị số học cần đúng. Quan hệ giữa số tiền, đồng tiền, đơn hàng, chủ thể và người nhận cũng phải được bảo vệ.
+For money and transactions, not only arithmetic values must be accurate. Relationships among amount, currency, order, subject, and recipient must also be protected.
 
-Một thông điệp có số tiền đúng nhưng gắn với đơn khác vẫn có thể gây thiệt hại. Tương tự, tổng số tiền không đổi chưa chứng minh không có chuyển sai người hoặc ghi nhận sai thời điểm.
+A message with the right amount attached to another order still causes damage. Likewise, an unchanged total amount does not prove there were no transfers to the wrong recipient or mis-timed entries.
 
-Các câu hỏi cần đặt là:
+Questions to ask:
 
-- Ai quyết định giá phải thu và điều chỉnh hợp lệ?
-- Ai được thay đổi người nhận hoặc cấu hình tài khoản nhận?
-- Trạng thái nào cho phép mở quyền học hoặc tạo lệnh hoàn?
-- Quan hệ nào phải giữ đúng khi cập nhật, đối soát và phục hồi?
-- Có đường quản trị nào sửa trực tiếp dữ liệu mà không qua quy tắc nghiệp vụ không?
+- Who decides the amount due and valid adjustments?
+- Who is allowed to change recipients or receiving account configurations?
+- Which state permits unlocking course access or creating a refund order?
+- Which relationships must hold across updates, reconciliation, and recovery?
+- Is there any administrative path that edits data directly bypassing business rules?
 
-### 4.2. Bí mật và tính xác thực
+### 4.2. Confidentiality and Authenticity
 
-Dữ liệu giao dịch có thể tiết lộ người mua, khóa học, số tiền, lịch sử và thông tin liên hệ. Token hoặc khóa tích hợp có thể trao khả năng gửi lệnh, nên hậu quả lộ bí mật không chỉ là bị đọc dữ liệu.
+Transaction data can reveal buyers, courses, amounts, history, and contact info. Integration tokens or keys can grant the ability to issue commands, so secret disclosure goes beyond mere data reading.
 
-**Tính xác thực** yêu cầu có căn cứ về danh tính hoặc nguồn. API nhận kết quả phải biết kết quả đến từ nguồn nào theo cơ chế tích hợp đã chấp nhận. Giá trị `status: success` do trình duyệt gửi lên hoặc một yêu cầu tự nhận tên nhà cung cấp không phải bằng chứng đủ để ghi nhận đã thu tiền.
+**Authenticity** requires evidence of identity or origin. An API receiving results must know which source produced the result under the accepted integration mechanism. A `status: success` value sent from a browser or a request self-declaring a provider name is not sufficient proof to record payment collected.
 
-Nguồn đúng vẫn chưa đủ. Cần đối chiếu kết quả với đúng tài khoản tích hợp, đơn hàng, giao dịch, số tiền và đồng tiền theo các bước được giao thức hỗ trợ và nghiệp vụ yêu cầu.
+A legitimate source is still not enough. Match results against the proper integration account, order, transaction, amount, and currency per protocol-supported steps and business needs.
 
-### 4.3. Sẵn sàng, truy vết và phục hồi
+### 4.3. Availability, Traceability, and Recovery
 
-Nếu nhà cung cấp đã xử lý nhưng ứng dụng mất phản hồi, yêu cầu có thể ở trạng thái chưa biết kết quả. Hệ thống phải có cách tìm lại kết quả và xử lý chênh lệch, thay vì mặc định giao dịch thất bại rồi tạo một giao dịch mới.
+If the provider processed a request yet the application lost the response, the request may be in an unknown-outcome state. The system must have a way to retrieve the outcome and handle discrepancies instead of assuming the transaction failed and creating a new transaction.
 
-Truy vết cần liên kết người yêu cầu, người phê duyệt, thành phần thực thi, mã giao dịch và kết quả. Bằng chứng phải đủ để giải thích dòng xử lý nhưng không tạo thêm nơi chứa khóa, token hoặc nội dung nhạy cảm không cần thiết.
+Traceability must link requester, approver, executing component, transaction ID, and outcome. Evidence must suffice to explain the processing flow without creating extra places holding keys, tokens, or unnecessary sensitive content.
 
-Phục hồi không chỉ là đưa bảng dữ liệu lên lại. Cần kiểm tra sự nhất quán giữa dữ liệu cục bộ, nhà cung cấp và trạng thái chống xử lý trùng trước khi tiếp tục tạo tác động tiền mới.
+Recovery is not just bringing database tables back online. Check consistency between local data, the provider, and deduplication state before resuming new financial actions.
 
-## 5. Những trường cần bảo vệ trong một giao dịch
+## 5. Fields Needing Protection in a Transaction
 
-Một cấu trúc minh họa cho yêu cầu thanh toán do máy chủ đã tạo:
+An illustrative structure for a server-created payment request:
 
 ```json
 {
@@ -97,287 +97,287 @@ Một cấu trúc minh họa cho yêu cầu thanh toán do máy chủ đã tạo
 }
 ```
 
-Ý nghĩa bảo mật của các trường:
+Security significance of the fields:
 
-| Trường | Điểm cần làm rõ |
+| Field | Point to Clarify |
 | --- | --- |
-| `paymentId`, `orderId` | Định danh phải liên kết đúng; không được dùng thay bằng chứng quyền. |
-| `customerId`, `businessUnitId` | Xác định chủ thể và phạm vi dữ liệu; không tin chỉ vì xuất hiện trong đầu vào. |
-| `amountMinor`, `currency` | Phải được tính và kiểm tra theo quy tắc đã xác nhận; không tách số tiền khỏi đồng tiền. |
-| `payeeConfigId` | Tham chiếu cấu hình người nhận đã được cho phép, không để bên gọi tự chọn ngoài quyền. |
-| `status` | Chỉ chuyển theo các điều kiện nghiệp vụ và bằng chứng phù hợp. |
+| `paymentId`, `orderId` | Identifiers must link accurately; must not substitute for proof of permission. |
+| `customerId`, `businessUnitId` | Identify principal and data scope; do not trust solely because they appear in input. |
+| `amountMinor`, `currency` | Must be calculated and verified per confirmed rules; never separate amount from currency. |
+| `payeeConfigId` | References an authorized recipient configuration; callers must not choose outside their permissions. |
+| `status` | Transitions only under appropriate business conditions and evidence. |
 
-Với tiền, cần một biểu diễn số chính xác theo mô hình đã chọn, chẳng hạn số nguyên ở đơn vị nhỏ nhất được định nghĩa cho đồng tiền hoặc kiểu thập phân có độ chính xác phù hợp. Không nên dùng số thực nhị phân rồi kỳ vọng mọi phép tính và làm tròn đều giữ đúng giá trị nghiệp vụ.
+For money, use an exact numeric representation per the chosen model, such as integers in the smallest currency unit defined for that currency or a decimal type with appropriate precision. Do not use binary floating-point numbers and expect all arithmetic and rounding to preserve exact business values.
 
-Đơn vị lưu trữ và quy tắc làm tròn phải được định nghĩa theo từng đồng tiền và giao thức; không mặc định tất cả đồng tiền có hai chữ số thập phân. Cũng cần kiểm tra giới hạn, tràn số, dấu âm và sự nhất quán giữa các bước tính. Ví dụ JSON chỉ minh họa trường cần phân tích, không cung cấp đầy đủ mô hình tiền hoặc giao thức thanh toán.
+Storage units and rounding rules must be defined per currency and protocol; do not assume all currencies have two decimal places. Also check bounds, overflow, negative signs, and consistency across calculation steps. The JSON example illustrates only fields to analyze, not a complete monetary model or payment protocol.
 
-## 6. Xác định vòng đời và nguồn kết quả có thẩm quyền
+## 6. Defining Lifecycle and Authoritative Result Sources
 
-### 6.1. Phân biệt yêu cầu, lần gửi và kết quả nghiệp vụ
+### 6.1. Distinguishing Request, Attempt, and Business Outcome
 
-Một yêu cầu thanh toán có thể được gửi lại do người dùng bấm nhiều lần, mạng lỗi hoặc tác vụ nền thử lại. Nhiều lần gửi không nhất thiết là nhiều giao dịch nghiệp vụ; ngược lại, hai giao dịch độc lập có thể có cùng số tiền.
+A payment request may be resent due to double clicks, network errors, or background retries. Multiple submissions are not necessarily multiple business transactions; conversely, two independent transactions can have the same amount.
 
-Cần phân biệt:
+Distinguish:
 
-- **Giao dịch nghiệp vụ:** hành động thu hoặc hoàn cụ thể mà hệ thống muốn thực hiện.
-- **Lần thử xử lý:** một lần gọi hoặc nhận thông điệp trong quá trình thực hiện hành động đó.
-- **Kết quả từ bên ngoài:** điều nhà cung cấp đã thực hiện, theo bằng chứng được kiểm tra.
-- **Tác động cục bộ:** ghi sổ, cập nhật trạng thái, mở quyền học hoặc trừ phần có thể hoàn.
+- **Business transaction:** the specific collection or refund action the system intends to execute.
+- **Processing attempt:** an individual call or message exchange while executing that action.
+- **External outcome:** what the provider actually performed, per verified evidence.
+- **Local effect:** ledger entry, status update, unlocking learning access, or deducting refundable balance.
 
-Nếu gộp các khái niệm này, mỗi lần thử lại có thể bị xem như một giao dịch mới, hoặc một phản hồi trùng có thể tạo thêm một lần ghi nhận.
+If these concepts are conflated, each retry might be treated as a new transaction, or duplicate callbacks might create extra ledger entries.
 
-### 6.2. Trạng thái chưa biết kết quả là một tình huống thực tế
+### 6.2. Unknown Outcome Is a Real-World State
 
-Xét luồng khái niệm:
+Consider the conceptual flow:
 
 ```mermaid
 flowchart TD
-    ORDER[Đơn có giá và phạm vi đã xác nhận] --> REQUEST[Tạo giao dịch thanh toán nội bộ]
-    REQUEST --> SEND[Gửi yêu cầu theo giao thức tích hợp]
-    SEND --> RESULT{Có kết quả đủ căn cứ?}
-    RESULT -->|Chưa rõ hoặc hết thời gian chờ| UNKNOWN[Chưa biết kết quả]
-    UNKNOWN --> CHECK[Tra cứu, nhận thông báo hoặc đối soát]
+    ORDER[Order with confirmed price and scope] --> REQUEST[Create internal payment transaction]
+    REQUEST --> SEND[Send request per integration protocol]
+    SEND --> RESULT{Outcome sufficiently substantiated?}
+    RESULT -->|Unclear or timed out| UNKNOWN[Unknown outcome]
+    UNKNOWN --> CHECK[Query, receive webhook, or reconcile]
     CHECK --> RESULT
-    RESULT -->|Đã thu theo trạng thái được chấp nhận| CONFIRM[Ghi nhận kết quả và tác động cục bộ một lần]
-    RESULT -->|Kết luận chưa hoàn tất theo giao thức| NOEFFECT[Ghi trạng thái phù hợp, không tự ghi nhận đã thu]
-    CONFIRM --> AUDIT[Bằng chứng liên kết và đối soát]
+    RESULT -->|Collected per accepted status| CONFIRM[Record outcome and apply local effect once]
+    RESULT -->|Concluded incomplete per protocol| NOEFFECT[Record appropriate status, do not mark collected]
+    CONFIRM --> AUDIT[Linked evidence and reconciliation]
 ```
 
-Sơ đồ không đại diện cho một nhà cung cấp cụ thể. Trong thiết kế thực tế, phải phân biệt các trạng thái như tiếp nhận, cho phép, đã thu hoặc các giai đoạn tương ứng mà nhà cung cấp cung cấp. Không được hiểu mọi phản hồi “thành công” ở mức giao thức là tiền đã được thu đủ điều kiện nghiệp vụ.
+The diagram does not represent a specific provider. In real designs, distinguish states such as accepted, authorized, captured, or corresponding stages provided by the vendor. Do not interpret every protocol-level "success" response as funds having been collected under business conditions.
 
-Hết thời gian chờ chỉ cho biết ứng dụng chưa nhận được kết quả trong thời hạn đó. Nó không tự chứng minh bên ngoài chưa thực hiện. Trước khi tạo một thao tác tiền mới, hệ thống cần quy tắc tra cứu, gửi lại và xác định giao dịch theo khả năng của tích hợp.
+A timeout only indicates the application did not receive a result within that window. It does not prove the external party did not execute. Before creating a new monetary action, the system needs query, retry, and transaction-resolution rules suited to the integration's capabilities.
 
-### 6.3. Nêu nguồn căn cứ cho từng thuộc tính
+### 6.3. Stating the Authoritative Basis per Attribute
 
-| Thuộc tính hoặc quyết định | Căn cứ trong ví dụ | Điều không được mặc định |
+| Attribute or Decision | Basis in Example | What Must Not Be Assumed |
 | --- | --- | --- |
-| Giá phải thu | Đơn hàng và quy tắc giá đã được máy chủ xác nhận | Giá gửi từ trình duyệt là giá được chấp nhận. |
-| Người gọi và quyền thao tác | Ngữ cảnh xác thực và quan hệ quyền phía máy chủ | Mã người dùng trong nội dung yêu cầu chứng minh danh tính. |
-| Kết quả thực hiện bên ngoài | Kết quả nhận hoặc tra cứu theo giao thức, đã xác minh nguồn và đối chiếu | Người dùng quay lại trang thành công chứng minh đã thu tiền. |
-| Tác động cục bộ | Bản ghi xử lý và sổ được thiết kế làm căn cứ | Chỉ cập nhật một cờ trạng thái là đủ giải thích toàn bộ biến động. |
-| Sai lệch giữa hai bên | Đối soát dữ liệu có quan hệ giao dịch rõ ràng | Hai tổng số bằng nhau chứng minh từng giao dịch đều đúng. |
+| Amount due | Server-confirmed order and pricing rules | That price sent from the browser is acceptable. |
+| Caller and action permissions | Server-side authentication context and permission links | That user ID inside the request body proves identity. |
+| External execution result | Protocol-received or queried outcome, source-verified and matched | That user returning to a success page proves payment was collected. |
+| Local effect | Processing records and ledger designed as authoritative basis | That updating a single status flag explains all movements. |
+| Discrepancy between sides | Reconciling data with clear transaction links | That two equal totals prove every individual transaction is right. |
 
-Nguồn dữ liệu có thẩm quyền cũng có thể cung cấp thông tin chậm, sai định dạng hoặc bị lỗi tích hợp. Vì thế, việc chấp nhận phải kiểm tra cả nguồn, quan hệ, giá trị và trạng thái; không chỉ kiểm tra tên bên gửi.
+Even an authoritative data source can deliver late, malformed, or integration-faulted data. Therefore, acceptance must verify source, relationships, values, and states—not merely the sender's name.
 
-## 7. Những bất biến cần đưa vào phân tích tài sản
+## 7. Invariants to Include in Asset Analysis
 
-**Bất biến nghiệp vụ** là điều kiện phải luôn được giữ trong phạm vi các trạng thái và thao tác đã xác định. Chúng giúp chuyển giá trị cần bảo vệ thành yêu cầu kiểm tra được.
+**Business invariants** are conditions that must always hold across defined states and operations. They help translate protected values into testable requirements.
 
-### 7.1. Không thay số tiền hoặc người nhận bằng dữ liệu ngoài quyền
+### 7.1. Amount or Recipient Cannot Be Changed by Out-of-Scope Data
 
-Trong ví dụ, số tiền phải thu lấy từ đơn hàng đã xác nhận. Người dùng có thể chọn phương thức được cho phép nhưng không được tự sửa giá phải thu, đồng tiền hoặc tài khoản nhận tiền ngoài quy tắc nghiệp vụ.
+In the example, the amount due comes from the confirmed order. Users may choose permitted payment methods, but cannot alter the amount due, currency, or receiving account outside business rules.
 
-Cấu hình tài khoản nhận là một tài sản đặc quyền. Nếu kẻ tấn công đổi được cấu hình này, giao dịch có thể vẫn hợp lệ về định dạng và vẫn có kết quả thật nhưng tiền đi sai nơi. Do đó, quyền thay đổi, phê duyệt, thời điểm hiệu lực và audit cấu hình phải được nhận diện riêng.
+Receiving account configuration is a privileged asset. If an attacker can alter this configuration, transactions may remain valid in format and produce real provider outcomes while funds go to the wrong place. Therefore, modification permissions, approvals, effective timestamps, and configuration audits must be identified separately.
 
-### 7.2. Một kết quả không tạo tác động nhiều lần
+### 7.2. One Outcome Does Not Create Multiple Effects
 
-**Idempotency — tính lũy đẳng trong xử lý yêu cầu —** được dùng để giữ cùng một thao tác logic không tạo thêm tác động chỉ vì bị gửi lại, theo phạm vi và quy tắc đã xác định.
+**Idempotency** in request handling is used to ensure the same logical operation creates no extra effects merely by being resent, within defined scope and rules.
 
-Có thể đặc tả:
+It can be specified as:
 
-> Trong cùng phạm vi chủ thể và loại thao tác, một khóa chống trùng với cùng nội dung nghiệp vụ phải tham chiếu cùng bản ghi thao tác. Nếu dùng lại khóa đó với số tiền, đồng tiền hoặc đối tượng khác, hệ thống phải từ chối thay vì diễn giải thành yêu cầu mới.
+> Within the same subject scope and operation type, an idempotency key with the same business payload must reference the same operation record. Reusing that key with a different amount, currency, or target must be rejected rather than interpreted as a new request.
 
-Khóa chống trùng không tự chứng minh người gọi có quyền. Phải kiểm tra quyền đối với thao tác và tài nguyên ngay cả khi tìm thấy bản ghi cũ. Phạm vi khóa cũng cần rõ để không trả thông tin giao dịch của người khác khi trùng giá trị khóa.
+An idempotency key does not prove the caller has permission. Check permissions on the operation and resource even when an existing record is found. Key scoping must also be clear so colliding key values do not leak another user's transaction info.
 
-Đối với thông báo từ nhà cung cấp, cần liên kết định danh sự kiện và định danh giao dịch với tác động cục bộ. Kiểm tra trùng và ghi tác động phải được phối hợp để hai lần xử lý đồng thời không cùng tạo thêm ghi nhận.
+For provider notifications, link event ID and transaction ID to local effects. Duplicate checks and effect recording must coordinate so concurrent processing does not create multiple entries.
 
-Nếu nhà cung cấp có cơ chế chống trùng, ứng dụng cần dùng theo hợp đồng tích hợp và hiểu giới hạn của nó. Chống trùng cục bộ không tự bảo đảm một lệnh gửi ra ngoài chưa từng được thực hiện. Không thể suy ra bảo đảm “đúng một lần” cho toàn bộ hệ phân tán chỉ từ một khóa hoặc một giao dịch cơ sở dữ liệu cục bộ.
+If the provider offers an idempotency mechanism, the application should use it per the integration contract and understand its limits. Local deduplication does not guarantee an outbound command was never executed. Exactly-once guarantees across an entire distributed system cannot be inferred solely from one key or one local database transaction.
 
-### 7.3. Tổng hoàn không vượt phần được phép
+### 7.3. Total Refunds Do Not Exceed Eligible Portion
 
-Giả sử nghiệp vụ xác định một khoản đã thu đủ điều kiện hoàn. Với cùng giao dịch gốc và đồng tiền, có thể dùng điều kiện minh họa:
-
-```text
-đã hoàn xác nhận + đang giữ chỗ cho hoàn chưa rõ kết quả + hoàn mới
-    <= số tiền đủ điều kiện hoàn theo quy tắc nghiệp vụ
-```
-
-Phần đủ điều kiện hoàn phải được định nghĩa, gồm các điều chỉnh liên quan nếu nghiệp vụ có yêu cầu; không mặc định mọi số tiền đã ghi trên đơn đều hoàn được.
-
-Nếu hai yêu cầu cùng kiểm tra số còn lại rồi cùng tạo lệnh, mỗi yêu cầu riêng lẻ có vẻ hợp lệ nhưng tổng có thể vượt giới hạn. Kiểm tra và giữ chỗ cho phần hoàn cần bảo toàn điều kiện khi xử lý đồng thời.
-
-Một lần hoàn đang chưa biết kết quả không được tự giải phóng phần giữ chỗ chỉ vì ứng dụng hết thời gian chờ. Kết quả có thể đã xảy ra ở bên ngoài. Cần quy tắc tra cứu, đối soát và xác định khi nào được giải phóng theo bằng chứng chấp nhận được.
-
-### 7.4. Lịch sử ghi nhận không bị sửa âm thầm
-
-Nếu sổ hoặc sự kiện đã xác nhận được chọn làm căn cứ, phải quy định ai được tạo, ai được xem và cách sửa sai. Một thiết kế có thể yêu cầu điều chỉnh bằng bản ghi liên kết thay vì sửa hoặc xóa lịch sử đã xác nhận.
-
-Điều này không có nghĩa mọi bảng trong hệ thống đều chỉ được thêm mới. Bản chiếu, cache hoặc trạng thái xử lý có thể được cập nhật theo thiết kế. Cần chỉ rõ bản ghi nào là căn cứ, bản ghi nào là dữ liệu dẫn xuất và cách tái tạo, đối chiếu khi có sai lệch.
-
-## 8. Phân loại theo tác động, phạm vi và khả năng khắc phục
-
-### 8.1. Không đánh giá chỉ bằng số tiền của một giao dịch
-
-Một giao dịch nhỏ nhưng được tự động lặp hàng nghìn lần có thể tạo thiệt hại lớn. Một cấu hình người nhận không chứa số tiền nào nhưng có thể ảnh hưởng mọi giao dịch tiếp theo. Một khóa tích hợp có thể trao quyền trên nhiều đơn vị kinh doanh.
-
-Khi phân loại, cần xét:
-
-| Chiều đánh giá | Câu hỏi |
-| --- | --- |
-| Tác động trực tiếp | Có thể thu, hoàn, sử dụng hoặc phân bổ sai giá trị bao nhiêu trong phạm vi được xét? |
-| Phạm vi ảnh hưởng | Một giao dịch, một người dùng, một đơn vị hay toàn nền tảng? |
-| Khả năng lặp và tự động hóa | Có thể tạo tác động liên tiếp hoặc đồng thời không? |
-| Độ trễ phát hiện | Sai lệch có được nhận biết trước khi tạo tác động tiếp theo không? |
-| Khả năng khắc phục | Có thể đảo, bù, tra cứu hoặc phục hồi phần nào; phần nào cần xử lý bên ngoài? |
-| Phụ thuộc | Khóa, quyền, cấu hình hoặc báo cáo nào có thể gây ảnh hưởng nhiều tài sản? |
-
-Phân loại tài sản mô tả mức quan trọng và nhu cầu bảo vệ. Đánh giá rủi ro còn cần kịch bản đe dọa, điểm yếu và khả năng xảy ra. Không nên dùng nhãn “rất quan trọng” để thay thế phân tích rủi ro cụ thể.
-
-### 8.2. Bản ghi kiểm kê cho lệnh hoàn tiền
+Suppose business rules determine a collected amount eligible for refund. For the same original transaction and currency, an illustrative condition is:
 
 ```text
-Tài sản: Lệnh hoàn tiền và phần tiền đang giữ chỗ
-
-Mục đích:
-Thực hiện khoản hoàn được phép cho giao dịch gốc đã xác định.
-
-Bên chịu trách nhiệm nghiệp vụ:
-Bộ phận được giao quyết định quy tắc hoàn và xử lý sai lệch.
-
-Dữ liệu trọng yếu:
-Giao dịch gốc, số tiền, đồng tiền, người nhận theo chính sách,
-người yêu cầu, người phê duyệt nếu cần, khóa chống trùng,
-trạng thái cục bộ và định danh giao dịch bên ngoài.
-
-Nguồn và nơi xuất hiện:
-API hoàn, dữ liệu giao dịch gốc, hàng đợi thực thi,
-nhà cung cấp, sổ ghi nhận, audit và báo cáo đối soát.
-
-Hành vi được phép:
-Tạo trong giới hạn, phê duyệt theo quy tắc và theo dõi kết quả.
-
-Hành vi phải ngăn:
-Hoàn vượt mức; tự đổi người nhận ngoài quyền; xử lý trùng;
-tự phê duyệt trong loại giao dịch yêu cầu tách trách nhiệm;
-giải phóng giữ chỗ khi kết quả bên ngoài vẫn chưa rõ.
-
-Phục hồi:
-Giữ hoặc khôi phục được quan hệ giao dịch, phần giữ chỗ
-và bằng chứng kết quả trước khi cho thực thi tiếp.
+confirmed refunds + held for unknown-outcome refunds + new refund
+    <= refundable eligible amount per business rules
 ```
 
-Bên quyết định nghiệp vụ không nhất thiết là người vận hành cơ sở dữ liệu. Quyền kỹ thuật sửa dữ liệu cũng không tự tạo thẩm quyền phê duyệt hoàn tiền. Sự phân biệt này cần được thể hiện trong phân quyền và quy trình quản trị.
+The refundable eligible portion must be defined, including relevant adjustments if business rules require; do not assume every amount shown on an order is refundable.
 
-## 9. Từ tài sản và rủi ro đến yêu cầu bảo mật
+If two requests check the remaining amount concurrently and both create orders, each request alone may appear valid while their sum exceeds the limit. Checking and reserving the refund portion must preserve the condition under concurrency.
 
-Một mẫu diễn đạt hữu ích là:
+A refund with an unknown outcome must not automatically release its reservation merely because the application timed out. The outcome may already have happened externally. Define query, reconciliation, and release rules based on acceptable evidence.
 
-> Đối với **[tài sản và thao tác]**, hệ thống phải bảo đảm **[điều kiện về quyền, giá trị, quan hệ hoặc trạng thái]** trước khi **[tác động nghiệp vụ]**. Nếu không đủ căn cứ, hệ thống phải **[hành vi cụ thể]** và lưu **[bằng chứng cần thiết]**.
+### 7.4. Recorded History Is Not Silently Modified
 
-Bảng dưới minh họa cách liên kết phân loại tài sản với thiết kế và kiểm thử. Đây là một phần danh mục yêu cầu của ví dụ, không phải bộ đặc tả thanh toán hoàn chỉnh.
+If the ledger or confirmed events are chosen as the authoritative basis, specify who may create, view, and correct errors. A design may require adjustments via linked entries rather than editing or deleting confirmed history.
 
-| Mã | Tài sản và yêu cầu minh họa | Điểm thực hiện | Bằng chứng xác minh |
-| --- | --- | --- | --- |
-| SR-PRICE-01 | Với A-MONEY-01, API tạo thanh toán phải sử dụng số tiền, đồng tiền và cấu hình người nhận từ đơn cùng quy tắc đã được máy chủ xác nhận; giá trị tự sửa trong yêu cầu không được thay căn cứ đó. | Xử lý đơn và tạo giao dịch. | Thay giá, đồng tiền hoặc mã người nhận ở yêu cầu; kiểm tra không tạo lệnh theo giá trị ngoài quyền. |
-| SR-REFUND-AUTHZ-01 | Với A-MONEY-03 và A-MONEY-05, mỗi yêu cầu hoàn phải kiểm tra quyền đối với giao dịch gốc trong đúng đơn vị kinh doanh; thiếu quyền thì không tạo lệnh hoặc giữ chỗ tiền. | API và đường quản trị hoàn. | Người có quyền trong đơn vị A thử hoàn giao dịch đơn vị B; kiểm tra dữ liệu và lệnh gửi ra. |
-| SR-APPROVAL-01 | Với loại hoàn yêu cầu tách trách nhiệm trong chính sách ví dụ, người tạo lệnh không được tự phê duyệt; lệnh chưa đủ phê duyệt không được thực thi. | Quy trình phê duyệt và thực thi. | Một principal thử tạo rồi phê duyệt; thử thực thi trước khi có phê duyệt hợp lệ. |
-| SR-PAYMENT-RESULT-01 | Với A-MONEY-02, chỉ ghi nhận đã thu khi kết quả được kiểm tra nguồn, gắn với đúng tích hợp, giao dịch, đơn, số tiền, đồng tiền và trạng thái nghiệp vụ được chấp nhận. | Điểm nhận kết quả, tra cứu và xử lý trạng thái. | Giả thông báo; dùng kết quả thật nhưng sai đơn, sai số tiền hoặc sai đồng tiền; không được ghi nhận đã thu. |
-| SR-IDEMPOTENCY-01 | Với A-MONEY-02 và A-MONEY-03, cùng khóa chống trùng trong phạm vi đã định với cùng nội dung chỉ tham chiếu một thao tác logic; dùng lại khóa với nội dung khác phải bị từ chối. | Tiếp nhận, lưu thao tác và phối hợp gửi yêu cầu. | Gửi lại, gửi đồng thời và đổi số tiền dưới cùng khóa; kiểm tra không tạo thêm thao tác logic. |
-| SR-REFUND-LIMIT-01 | Với A-MONEY-03, việc nhận hoàn mới và giữ chỗ phải bảo đảm tổng đã hoàn xác nhận, phần đang giữ chỗ và hoàn mới không vượt phần đủ điều kiện, kể cả khi xử lý đồng thời. | Quy tắc hoàn, quản lý trạng thái và cập nhật có bảo đảm nhất quán. | Hai lệnh riêng lẻ hợp lệ nhưng tổng vượt mức; xác nhận chỉ phần được phép được giữ chỗ và thực thi. |
-| SR-AUDIT-01 | Với A-MONEY-05 và A-MONEY-07, tạo, phê duyệt, thực thi và điều chỉnh phải có dấu vết liên kết chủ thể, thao tác, giao dịch, số tiền, đồng tiền, thời điểm và kết quả theo quyền đọc đã định; không ghi khóa hoặc token nguyên giá trị. | Thành phần nghiệp vụ và kho audit. | Đối chiếu chuỗi xử lý; kiểm tra quyền và đầu ra log ở nhánh thành công, lỗi, từ chối. |
-| SR-RECONCILE-01 | Với A-MONEY-02 và A-MONEY-07, đối soát phải so sánh các giao dịch theo định danh, giá trị, đồng tiền và trạng thái đã ánh xạ; thiếu, thừa hoặc khác biệt phải được ghi nhận thành sai lệch có người xử lý. | Nhập báo cáo hoặc tra cứu, đối chiếu và quản lý sai lệch. | Tạo dữ liệu thử có thiếu giao dịch, trùng, sai số tiền và sai trạng thái dù tổng vẫn có thể bằng nhau. |
-| SR-RESTORE-01 | Với A-MONEY-08, trước khi tiếp tục gửi lệnh tiền sau phục hồi, phải đối chiếu các thao tác chưa rõ kết quả và khôi phục căn cứ chống trùng, giữ chỗ cần thiết theo quy trình đã xác định. | Khôi phục dữ liệu và mở lại khả năng thực thi. | Diễn tập mất trạng thái sau khi bên ngoài đã xử lý; kiểm tra không tự phát sinh lệnh mới trùng tác động. |
+This does not mean every table in the system must be append-only. Projections, caches, or processing states may be updated by design. Clearly state which records are authoritative, which are derived data, and how to rebuild and reconcile when discrepancies arise.
 
-### 9.1. Xác thực và phân quyền phải nối được với dòng tiền
+## 8. Classifying by Impact, Scope, and Recoverability
 
-Xác thực trả lời principal nào đang thao tác. Phân quyền trả lời principal đó có được tạo, phê duyệt, thực thi hoặc xem giao dịch cụ thể không. Cả hai phải áp dụng ở các đường có khả năng gây tác động, gồm API, tác vụ nền và giao diện vận hành.
+### 8.1. Do Not Assess Using Only One Transaction's Amount
 
-Nếu một lệnh đã được phê duyệt với số tiền và người nhận cụ thể, thay đổi các dữ liệu trọng yếu sau phê duyệt không được mặc nhiên giữ nguyên hiệu lực phê duyệt. Thiết kế cần ràng buộc phê duyệt với nội dung được duyệt hoặc yêu cầu duyệt lại theo chính sách.
+A small transaction repeated automatically thousands of times can cause major damage. A recipient configuration holds no monetary amount itself yet can affect every subsequent transaction. An integration key can grant authority across multiple business units.
 
-Tài khoản kỹ thuật thực thi cần quyền theo nhiệm vụ. Việc nó gửi lệnh thay người dùng không có nghĩa bỏ mất người khởi tạo hoặc có quyền vượt mọi đơn vị kinh doanh. Audit cần phân biệt người yêu cầu, người phê duyệt và thành phần thực thi khi các chủ thể này khác nhau.
+When classifying, evaluate:
 
-### 9.2. Logging phải bảo vệ cả bằng chứng lẫn dữ liệu
-
-Log không nên chứa nguyên thông tin xác thực tích hợp hoặc toàn bộ nội dung trao đổi chỉ để thuận tiện điều tra. Có thể giữ mã giao dịch, mã lần gửi, loại hành động và mã lỗi cần thiết, rồi liên kết đến bản ghi bằng chứng có quyền truy cập phù hợp.
-
-Ngược lại, việc loại bỏ mọi định danh có thể làm mất khả năng đối soát. Phải xác định tập trường đủ cho mục đích, ai được đọc, ai được quản trị, lưu bao lâu và cách nhận biết bản ghi thiếu hoặc bị thay đổi.
-
-Cần phân biệt giá trị tự khai với giá trị đã được xác minh. Một thông báo chưa kiểm tra nguồn không được ghi vào audit như thể nhà cung cấp đã xác nhận thu tiền. Dữ liệu đầu vào có thể được lưu ở vùng bằng chứng riêng nếu cần, với nhãn trạng thái kiểm chứng và giới hạn truy cập rõ ràng.
-
-## 10. Kiểm chứng những tình huống dễ tạo thiệt hại
-
-### 10.1. Kiểm tra các đường thành công, từ chối và chưa rõ kết quả
-
-| Tình huống | Kết quả cần quan sát |
+| Dimension | Question |
 | --- | --- |
-| Thanh toán hợp lệ, kết quả đủ căn cứ | Ghi nhận đúng đơn, số tiền và đồng tiền; tác động cục bộ theo thiết kế chỉ xảy ra một lần. |
-| Người dùng gửi số tiền nhỏ hơn giá đã xác nhận | Không tạo hoặc chấp nhận thanh toán theo số tiền tự sửa ngoài quy tắc. |
-| Trang trả về báo thành công nhưng chưa có bằng chứng được chấp nhận | Không tự coi cờ từ trình duyệt là căn cứ đã thu tiền. |
-| Thông báo thật bị gửi lại nhiều lần | Không tạo thêm ghi nhận hoặc quyền hưởng giá trị ngoài quy tắc. |
-| Nhà cung cấp đã xử lý nhưng phản hồi bị mất | Giữ trạng thái chưa rõ và tìm kết quả theo định danh, không mặc định tạo một thao tác tiền mới. |
-| Hai lệnh hoàn cùng tranh phần còn lại | Điều kiện tổng hoàn và giữ chỗ vẫn được bảo toàn. |
-| Số tiền hoặc người nhận đổi sau phê duyệt | Không thực thi dựa trên phê duyệt dành cho nội dung cũ ngoài chính sách. |
-| Đối soát có hai sai lệch triệt tiêu nhau về tổng | Vẫn phát hiện được sai lệch ở từng giao dịch. |
-| Khôi phục từ bản sao cũ hơn kết quả bên ngoài | Không phát lại lệnh chỉ vì bản ghi cục bộ chưa có; đối chiếu trước khi mở lại thực thi. |
+| Direct impact | How much value can be collected, refunded, used, or misallocated within the evaluated scope? |
+| Blast radius | One transaction, one user, one unit, or the entire platform? |
+| Repeatability and automation | Can consecutive or concurrent effects be triggered? |
+| Detection latency | Are discrepancies noticed before causing further impact? |
+| Recoverability | What can be reversed, compensated, queried, or restored; what requires external handling? |
+| Dependencies | Which keys, permissions, configs, or reports can affect multiple assets? |
 
-Các tình huống trên cần dữ liệu thử và môi trường tích hợp phù hợp. Việc mô tả chúng trong yêu cầu không có nghĩa tự gửi lệnh tiền thật để kiểm tra.
+Asset classification describes importance and protection needs. Risk assessment additionally requires threat scenarios, weaknesses, and likelihood. Do not use a "very critical" label as a substitute for concrete risk analysis.
 
-### 10.2. Ví dụ về hai yêu cầu hoàn đồng thời
+### 8.2. Inventory Record for Refund Orders
 
-Giả sử giao dịch gốc có 1.000.000 đơn vị tiền đủ điều kiện hoàn, đã hoàn 600.000 và chưa có phần giữ chỗ. Hai yêu cầu cùng xin hoàn 300.000. Mỗi yêu cầu nhìn riêng đều nhỏ hơn 400.000 còn lại, nhưng không thể chấp nhận cả hai theo bất biến đã nêu.
+```text
+Asset: Refund orders and reserved funds
+
+Purpose:
+Execute permitted refunds for a specified original transaction.
+
+Business owner:
+Unit assigned to decide refund rules and handle discrepancies.
+
+Critical data:
+Original transaction, amount, currency, policy-defined recipient,
+requester, approver if required, idempotency key,
+local status, and external transaction identifier.
+
+Sources and locations:
+Refund API, original transaction data, execution queue,
+provider, ledger, audit logs, and reconciliation reports.
+
+Permitted actions:
+Create within limits, approve per rules, and track outcomes.
+
+Prohibited actions:
+Over-refund; arbitrarily change recipient; duplicate processing;
+self-approve in transaction types requiring separation of duties;
+release holds while external outcome remains unclear.
+
+Recovery:
+Preserve or restore transaction links, holds,
+and outcome evidence before allowing further execution.
+```
+
+The business decision-maker is not necessarily the database operator. Technical permission to edit data also does not grant authority to approve refunds. This distinction must appear in authorization and governance workflows.
+
+## 9. From Assets and Risks to Security Requirements
+
+A useful phrasing template is:
+
+> For **[asset and operation]**, the system must ensure **[conditions on permissions, values, relationships, or states]** before **[business effect]**. If evidence is insufficient, the system must **[specific behavior]** and record **[required evidence]**.
+
+The table below illustrates linking asset classification to design and testing. This is part of the example's requirements catalog, not a complete payment specification.
+
+| ID | Asset and Illustrative Requirement | Enforcement Point | Verification Evidence |
+|---|---|---|---|
+| SR-PRICE-01 | For A-MONEY-01, the payment-creation API must use amount, currency, and recipient configuration from the server-confirmed order and rules; altered values in requests must not replace that basis. | Order processing and transaction creation. | Alter price, currency, or recipient ID in request; verify no command is created with out-of-scope values. |
+| SR-REFUND-AUTHZ-01 | For A-MONEY-03 and A-MONEY-05, every refund request must check permission on the original transaction within the proper business unit; without permission, neither order nor hold is created. | Refund API and admin paths. | User with permissions in unit A attempts refund on unit B transaction; inspect data and outbound commands. |
+| SR-APPROVAL-01 | For refund types requiring separation of duties in the example policy, the order creator must not self-approve; orders lacking required approvals must not execute. | Approval and execution workflows. | One principal tries creating then approving; tries executing before valid approval. |
+| SR-PAYMENT-RESULT-01 | For A-MONEY-02, record payment collected only when outcome is source-verified and bound to the right integration, transaction, order, amount, currency, and accepted business status. | Result-receiving endpoint, lookup, and status handling. | Spoof notification; reuse valid outcome with wrong order, amount, or currency; must not mark collected. |
+| SR-IDEMPOTENCY-01 | For A-MONEY-02 and A-MONEY-03, the same idempotency key within defined scope with the same payload references one logical operation; reusing the key with different payload must be rejected. | Ingestion, operation storage, and outbound request coordination. | Resend, send concurrently, and alter amount under same key; verify no extra logical operation created. |
+| SR-REFUND-LIMIT-01 | For A-MONEY-03, accepting new refunds and holds must ensure confirmed refunds, active holds, and new refund do not exceed eligible amount, even under concurrency. | Refund rules, state management, and consistency-guaranteed updates. | Two individually valid requests whose sum exceeds limit; confirm only permitted portion is held and executed. |
+| SR-AUDIT-01 | For A-MONEY-05 and A-MONEY-07, creation, approval, execution, and adjustment must emit trails linking subject, action, transaction, amount, currency, timestamp, and outcome under defined read permissions; do not log raw keys or tokens. | Business components and audit store. | Trace processing chain; check permissions and log outputs across success, error, and rejection paths. |
+| SR-RECONCILE-01 | For A-MONEY-02 and A-MONEY-07, reconciliation must compare transactions by identifier, value, currency, and mapped status; missing, extra, or differing items must be logged as discrepancies with assigned handlers. | Report ingestion or lookup, matching, and discrepancy management. | Create test data with missing, duplicate, wrong-amount, and wrong-status items even if totals match. |
+| SR-RESTORE-01 | For A-MONEY-08, before resuming outbound monetary commands after recovery, reconcile unknown-outcome operations and restore needed deduplication and hold bases per defined workflow. | Data recovery and reopening execution capability. | Drill losing state after external party already processed; verify no duplicate-effect commands are auto-spawned. |
+
+### 9.1. Authentication and Authorization Must Connect to Cash Flow
+
+Authentication answers which principal is acting. Authorization answers whether that principal may create, approve, execute, or view a specific transaction. Both must apply on all impact-capable paths, including APIs, background jobs, and operational UIs.
+
+If an order was approved for a specific amount and recipient, changing critical fields after approval must not automatically preserve approval validity. Design must bind approvals to approved content or require re-approval per policy.
+
+Executing technical accounts need task-scoped permissions. Sending commands on behalf of a user does not mean discarding the initiator or granting access across all business units. Audits must distinguish requester, approver, and executing component when those principals differ.
+
+### 9.2. Logging Must Protect Both Evidence and Data
+
+Logs should not contain raw integration credentials or entire message exchanges solely for troubleshooting convenience. Retain transaction ID, attempt ID, action type, and necessary error codes, linking to an evidence record with appropriate access permissions.
+
+Conversely, stripping all identifiers can destroy reconciliation capability. Define the sufficient field set for the purpose, who may read, who administers, retention duration, and how missing or altered records are detected.
+
+Distinguish self-asserted values from verified values. An unverified incoming notification must not be written into audit as if the provider confirmed collection. Raw input may be stored in a separate evidence zone if needed, with clear verification-status labels and access limits.
+
+## 10. Verifying High-Loss Scenarios
+
+### 10.1. Testing Success, Rejection, and Unknown-Outcome Paths
+
+| Scenario | Outcome to Observe |
+| --- | --- |
+| Valid payment, substantiated outcome | Recorded against right order, amount, and currency; local effect per design occurs once. |
+| User submits amount smaller than confirmed price | Does not create or accept payment using rule-violating self-modified amount. |
+| Return page indicates success without accepted evidence | Does not treat browser flag as proof of collection. |
+| Real notification delivered multiple times | Does not create extra entries or value entitlements outside rules. |
+| Provider processed yet response lost | Maintains unknown state and looks up outcome by ID; does not default to creating a new monetary action. |
+| Two refund orders competing for remaining balance | Total refund and hold condition remains preserved. |
+| Amount or recipient changed after approval | Does not execute based on approval for old out-of-policy content. |
+| Reconciliation has two offsetting discrepancies in totals | Still detects discrepancy on each individual transaction. |
+| Restoring from backup older than external outcomes | Does not replay commands merely because local records are absent; reconciles before reopening execution. |
+
+These scenarios require test data and suitable integration environments. Describing them in requirements does not mean sending real monetary commands for testing.
+
+### 10.2. Example of Two Concurrent Refund Requests
+
+Suppose the original transaction has 1,000,000 currency units eligible for refund, 600,000 already refunded, and zero currently held. Two requests concurrently ask to refund 300,000. Each request viewed alone is less than the remaining 400,000, yet both cannot be accepted under the stated invariant.
 
 ```gherkin
-Feature: Giữ giới hạn hoàn khi xử lý đồng thời
+Feature: Maintain refund limit under concurrent processing
 
-  Scenario: Hai lệnh tranh cùng phần tiền còn lại
-    Given giao dịch gốc có 1000000 đơn vị tiền đủ điều kiện hoàn
-    And đã hoàn xác nhận 600000 và chưa có phần đang giữ chỗ
-    When hai yêu cầu hoàn 300000 được xử lý đồng thời
-    Then tổng đã hoàn xác nhận và phần giữ chỗ không vượt 1000000
-    And hệ thống không thực thi cả hai lệnh 300000 như hai khoản đều được phép
-    And mỗi yêu cầu có kết quả và bằng chứng liên kết rõ ràng
+  Scenario: Two orders compete for the same remaining funds
+    Given an original transaction with 1000000 currency units eligible for refund
+    And confirmed refunds of 600000 with zero currently held
+    When two 300000 refund requests are processed concurrently
+    Then total confirmed refunds and holds do not exceed 1000000
+    And the system does not execute both 300000 orders as both permitted
+    And each request has a clear outcome and linked evidence
 ```
 
-Đây là mô tả hành vi, chưa phải bộ kiểm thử chạy được. Khi triển khai cần kiểm soát thời điểm xử lý, quan sát phần giữ chỗ, thao tác bên ngoài và trạng thái sau đối soát. Không đủ nếu chỉ kiểm tra hai phản hồi HTTP mà không xem tác động thực sự.
+This is a behavioral description, not yet an executable test suite. When implementing, control execution timing, observe holds, external actions, and post-reconciliation states. Checking only two HTTP responses without inspecting actual effects is insufficient.
 
-### 10.3. Kiểm tra gửi lại khác với kiểm tra quyền
+### 10.3. Retry Checks Differ from Permission Checks
 
-Một phản hồi “đã xử lý trước đó” vẫn có thể làm lộ thông tin giao dịch nếu không kiểm tra người gọi. Tương tự, một khóa chống trùng đúng định dạng không được dùng để bỏ qua kiểm tra giá, đồng tiền hoặc quyền trên giao dịch.
+An "already processed previously" response can still disclose transaction info if the caller is not checked. Likewise, a well-formed idempotency key must not be used to bypass price, currency, or permission checks on the transaction.
 
-Bằng chứng cần bao phủ cả phạm vi khóa, nội dung gắn với khóa, thời gian giữ căn cứ và hành vi khi nhận lại sau lỗi. Nếu một thao tác đã chuyển ra bên ngoài, việc kết luận có thể thử lại phải dựa trên giao thức và trạng thái liên quan, không chỉ trạng thái của kết nối mạng.
+Evidence must cover key scope, payload bound to the key, retention of deduplication state, and behavior on retry after error. Once an operation has been sent externally, concluding whether it can be retried must depend on protocol and state, not merely network connection status.
 
-## 11. Phục hồi và đối soát là một phần của bảo vệ tài sản
+## 11. Recovery and Reconciliation Are Part of Asset Protection
 
-Bản sao lưu hỗ trợ phục hồi dữ liệu, nhưng giao dịch bên ngoài có thể tiếp tục tồn tại dù ứng dụng quay về trạng thái cũ. Một bản sao “khôi phục thành công” về kỹ thuật chưa chứng minh số tiền, phần giữ chỗ và giao dịch đang chờ đã đúng.
+Backups support data recovery, yet external transactions may continue existing even if the application reverts to an older state. A backup that "restored successfully" technically does not prove amounts, holds, and pending transactions are accurate.
 
-Khi thiết kế phục hồi, cần xác định:
+When designing recovery, identify:
 
-- Những bản ghi và quan hệ phải được khôi phục cùng nhau.
-- Cách bảo vệ, phục hồi hoặc tái lập căn cứ chống xử lý trùng.
-- Các thao tác đã gửi nhưng chưa có kết quả chắc chắn.
-- Cách đối chiếu với nhà cung cấp và căn cứ sổ được chọn.
-- Điều kiện cho phép tiếp tục gửi lệnh hoặc mở quyền sử dụng nghiệp vụ.
-- Người có thẩm quyền kết luận và xử lý sai lệch còn lại.
+- Which records and relationships must be restored together.
+- How deduplication evidence is protected, restored, or re-established.
+- Operations already sent without certain outcomes.
+- How to reconcile with the provider and selected authoritative ledger.
+- Conditions permitting resuming outbound commands or reopening business access.
+- Who has authority to conclude and resolve remaining discrepancies.
 
-**RPO — Recovery Point Objective —** là mục tiêu giới hạn mức mất dữ liệu xét theo thời gian. **RTO — Recovery Time Objective —** là mục tiêu thời gian khôi phục theo mốc đo đã thống nhất. Với giao dịch đã được xác nhận cho người dùng, còn cần làm rõ cam kết về khả năng khôi phục từng loại bản ghi và căn cứ bên ngoài, không chỉ một con số chung cho toàn cơ sở dữ liệu.
+**RPO — Recovery Point Objective** is the target limiting time-based data loss. **RTO — Recovery Time Objective** is the target recovery time under an agreed measurement window. For transactions already confirmed to users, also clarify recoverability commitments per record type and external basis, rather than one generic number for the entire database.
 
-Không nên hứa khả năng không mất bản ghi chỉ vì có nhiều bản sao. Cần biết bản ghi đã được lưu ở đâu tại thời điểm xác nhận, bản sao có độ trễ nào và điều gì xảy ra khi phục hồi. Mục tiêu phải đi cùng kiến trúc và bằng chứng diễn tập tương ứng.
+Do not promise zero record loss solely because multiple replicas exist. Know where records were persisted at confirmation time, what replication lag exists, and what happens during recovery. Targets must match architecture and corresponding drill evidence.
 
-Đối soát không chỉ là công việc cuối kỳ. Nó còn là cơ chế phát hiện giao dịch thiếu thông báo, kết quả đến chậm, xử lý trùng và sai lệch do sự cố. Tần suất, thời hạn xử lý và mức ưu tiên cần được xác định theo tác động và năng lực vận hành của hệ thống.
+Reconciliation is not merely an end-of-period task. It is also a mechanism for detecting missing notifications, late outcomes, duplicate processing, and incident-induced discrepancies. Frequency, handling SLAs, and priorities must reflect impact and operational capacity.
 
-## 12. Các nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Rủi ro bị bỏ sót | Cách làm rõ |
+| Misconception | Missed Risk | Clarification |
 | --- | --- | --- |
-| “Tiền nằm ở nhà cung cấp nên ứng dụng không có tài sản tiền.” | Lệnh, trạng thái và cấu hình của ứng dụng vẫn có thể gây chuyển giá trị sai. | Kiểm kê cả quyền, quyết định và thông điệp gây tác động. |
-| “Chỉ cần bảo vệ số dư.” | Có thể đổi người nhận, đồng tiền, quan hệ đơn hoặc lịch sử. | Bảo vệ giá trị cùng định danh, quan hệ và trạng thái. |
-| “Có chữ ký thông báo là đủ.” | Nguồn đúng nhưng sai đơn, sai tài khoản tích hợp hoặc sai số tiền vẫn có thể bị chấp nhận. | Kiểm tra nguồn cùng ngữ cảnh và giá trị nghiệp vụ. |
-| “Timeout nghĩa là chưa trừ hoặc chưa hoàn.” | Bên ngoài có thể đã thực hiện. | Giữ trạng thái chưa rõ và tra cứu, đối soát theo định danh. |
-| “Có khóa chống trùng là bảo đảm đúng một lần ở mọi nơi.” | Phạm vi, thời gian hiệu lực và trạng thái bên ngoài có thể khác nhau. | Đặc tả riêng thao tác logic, lần gửi, tác động cục bộ và tích hợp. |
-| “Mỗi lệnh riêng lẻ không vượt mức nên tổng cũng an toàn.” | Hai lệnh đồng thời có thể cùng sử dụng một phần tiền. | Bảo toàn giới hạn tổng và phần giữ chỗ khi cập nhật. |
-| “Tổng báo cáo khớp là không có sai lệch.” | Các sai lệch ở từng giao dịch có thể triệt tiêu nhau. | Đối chiếu định danh, giá trị, đồng tiền và trạng thái từng giao dịch. |
-| “Khôi phục database xong là được gửi lại mọi lệnh thiếu.” | Có thể tạo tác động trùng với giao dịch bên ngoài đã hoàn tất. | Đối chiếu và tái lập căn cứ trước khi tiếp tục thực thi. |
+| "Money sits at the provider so the app has no monetary assets." | App commands, states, and configs can still cause improper value movement. | Inventory permissions, decisions, and impact-causing messages too. |
+| "Only balances need protection." | Recipients, currencies, order links, or history can be altered. | Protect value along with identifiers, relationships, and states. |
+| "A signed webhook is enough." | Valid source yet wrong order, wrong integration account, or wrong amount may still be accepted. | Verify source along with context and business values. |
+| "Timeout means not charged or not refunded." | External party may have already executed. | Keep unknown state and query, reconcile by identifier. |
+| "An idempotency key guarantees exactly-once everywhere." | Scopes, lifetimes, and external states can differ. | Specify logical operation, attempt, local effect, and integration separately. |
+| "Each individual order is within limit so the total is safe." | Two concurrent orders can consume the same funds. | Preserve total limit and holds during updates. |
+| "Matching report totals means no discrepancies." | Discrepancies on individual transactions can cancel out. | Match identifiers, values, currencies, and statuses per transaction. |
+| "Once the database is restored, resend all missing commands." | Can create duplicate effects on already completed external transactions. | Reconcile and re-establish basis before resuming execution. |
 
-## 13. Kết quả cần đạt khi phân loại
+## 13. Expected Outcomes of Classification
 
-Một bản phân loại có thể làm đầu vào cho yêu cầu bảo mật khi nhóm biết:
+A classification can serve as input to security requirements when the team knows:
 
-1. Giá trị nào có thể bị sử dụng hoặc dịch chuyển, qua chức năng nào.
-2. Bản ghi nào là căn cứ cho giá, trạng thái, quyền và kết quả bên ngoài.
-3. Những trường, quan hệ và bất biến nào phải được giữ đúng.
-4. Ai được tạo, phê duyệt, thực thi, xem, điều chỉnh và phục hồi.
-5. Dữ liệu và bí mật xuất hiện ở API, hàng đợi, log, nhà cung cấp và bản sao nào.
-6. Hậu quả, phạm vi, khả năng lặp, độ trễ phát hiện và giới hạn khắc phục.
-7. Yêu cầu nào xử lý rủi ro và bằng chứng nào xác minh được yêu cầu đó.
+1. Which values can be used or moved, and through which functions.
+2. Which records are authoritative for prices, states, permissions, and external outcomes.
+3. Which fields, relationships, and invariants must remain accurate.
+4. Who can create, approve, execute, view, adjust, and recover.
+5. Which APIs, queues, logs, providers, and copies contain data and secrets.
+6. Consequences, scope, repeatability, detection latency, and remediation limits.
+7. Which requirements address risks and what evidence verifies those requirements.
 
-Tài sản tiền và giao dịch cần được nhìn như một chuỗi **giá trị → quyền quyết định → bản ghi → tác động bên ngoài → bằng chứng → đối soát và phục hồi**. Cách nhìn này giúp biến mục tiêu bảo vệ thành yêu cầu xác thực, phân quyền, toàn vẹn dữ liệu, logging và phục hồi có thể kiểm chứng trong vòng đời phát triển.
+Money and transaction assets should be viewed as a chain: **value → decision authority → records → external effect → evidence → reconciliation and recovery**. This perspective turns protection goals into verifiable requirements for authentication, authorization, data integrity, logging, and recovery across the development lifecycle.

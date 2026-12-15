@@ -1,87 +1,87 @@
-# Service mesh
+# Service Mesh
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của service mesh trong giao tiếp service-to-service và xác định các thành phần thuộc attack surface.
-- Phân biệt control plane, data plane, workload identity, service discovery và traffic management.
-- Mô tả cách mTLS bảo vệ kết nối giữa workload và những giới hạn của nó.
-- Thiết kế vòng đời certificate, trust domain, policy xác thực và authorization giữa các service.
-- Nhận diện rủi ro từ sidecar/ambient proxy, control plane API, cấu hình route, ingress/egress và đường bypass mesh.
-- Đánh giá failure mode, quyền quản trị, multi-cluster trust, telemetry và supply chain của mesh.
-- Kiểm thử cấu hình mesh, identity, policy và khả năng cô lập trong phạm vi được phê duyệt.
+- Explain the role of a service mesh in service-to-service communication and identify its attack surface components.
+- Distinguish the control plane, data plane, workload identity, service discovery, and traffic management.
+- Describe how mTLS protects inter-workload connections and recognize its limitations.
+- Design certificate lifecycles, trust domains, authentication policies, and inter-service authorization.
+- Identify risks from sidecar/ambient proxies, control plane APIs, route configurations, ingress/egress, and mesh bypass paths.
+- Evaluate failure modes, administrative privileges, multi-cluster trust, telemetry, and mesh supply chains.
+- Test mesh configurations, identities, policies, and isolation capabilities within approved scope.
 
-## 1. Service mesh là gì?
+## 1. What is a service mesh?
 
-**Service mesh** là một lớp hạ tầng dùng để quản lý và bảo vệ giao tiếp mạng giữa các service trong một hệ thống phân tán. Mesh thường cung cấp các khả năng như service discovery, mã hóa kết nối, xác thực workload, authorization theo service identity, traffic routing, retry, timeout, circuit breaking và telemetry.
+A **service mesh** is an infrastructure layer used to manage and protect network communication between services in a distributed system. A mesh typically provides service discovery, connection encryption, workload authentication, service-identity-based authorization, traffic routing, retries, timeouts, circuit breaking, and telemetry.
 
-Trong kiến trúc phổ biến, ứng dụng gửi request qua một proxy nằm cạnh workload hoặc trên đường truyền của workload. Proxy xử lý các chính sách giao tiếp và chuyển request tới proxy/service đích. Control plane quản lý cấu hình, identity và phân phối policy cho data plane.
+In a common architecture, applications send requests through a proxy running alongside the workload or along the workload's network path. The proxy enforces communication policies and forwards requests to the target proxy/service. The control plane manages configuration, identity, and policy distribution for the data plane.
 
-Service mesh giúp áp dụng chính sách giao tiếp nhất quán khi số lượng service tăng lên. Tuy nhiên, nó cũng tạo ra một lớp hạ tầng có quyền quan sát và điều khiển lưu lượng giữa các workload. Nếu control plane, certificate authority, proxy hoặc policy bị cấu hình sai, ảnh hưởng có thể lan rộng tới nhiều service.
+A service mesh helps apply uniform communication policies as service counts grow. However, it also introduces an infrastructure layer with privileges to observe and control inter-workload traffic. Misconfiguring the control plane, certificate authority, proxies, or policies can impact many services simultaneously.
 
-**Service mesh là một phần của network attack surface**, bao gồm control plane, data plane, proxy, certificate, service identity, discovery, policy, ingress/egress, telemetry, upgrade pipeline và các đường giao tiếp có thể bypass mesh.
+**The service mesh is part of the network attack surface**, encompassing the control plane, data plane, proxies, certificates, service identities, discovery, policies, ingress/egress, telemetry, upgrade pipelines, and communication paths that bypass the mesh.
 
-### 1.1. Vì sao mesh cần được bảo vệ?
+### 1.1. Why must the mesh be protected?
 
-Mesh có thể:
+A mesh can:
 
-- Quan sát hoặc xử lý phần lớn traffic east-west giữa các service.
-- Phát hành hoặc phân phối credential nhận diện workload.
-- Quyết định workload nào được kết nối tới service nào.
-- Chuyển hướng traffic giữa phiên bản, cluster hoặc vùng mạng.
-- Cung cấp metadata và telemetry có thể chứa dữ liệu nhạy cảm.
-- Tạo đường truy cập qua ingress, egress gateway hoặc proxy trung gian.
+- Observe or process the majority of east-west traffic between services.
+- Issue or distribute credentials representing workload identities.
+- Decide which workloads can connect to which services.
+- Redirect traffic across versions, clusters, or network zones.
+- Emit metadata and telemetry that may contain sensitive data.
+- Create access paths through ingress gateways, egress gateways, or intermediary proxies.
 
-Một lỗi trong ứng dụng thường ảnh hưởng tới một service hoặc một nhóm tài nguyên. Một lỗi ở trust domain, CA, control plane hoặc policy toàn mesh có thể ảnh hưởng nhiều workload cùng lúc.
+An application bug typically affects a single service or resource group. A flaw in the trust domain, CA, control plane, or mesh-wide policy can affect many workloads simultaneously.
 
-### 1.2. Service mesh không thay thế mọi lớp bảo mật
+### 1.2. A service mesh does not replace all security layers
 
-Mesh có thể xác thực workload và kiểm soát kết nối service-to-service. Nó không tự động thay thế:
+A mesh can authenticate workloads and govern service-to-service connections. It does not automatically replace:
 
-- Authentication người dùng cuối.
-- Authorization nghiệp vụ ở API và object.
-- Network segmentation của hạ tầng.
-- Bảo vệ application runtime và dữ liệu.
-- Quản lý secret của ứng dụng.
-- Kiểm soát truy cập quản trị và CI/CD.
+- End-user authentication.
+- Business authorization at APIs and objects.
+- Infrastructure network segmentation.
+- Application runtime and data protection.
+- Application secret management.
+- Administrative and CI/CD access controls.
 
-mTLS giữa hai workload chứng minh danh tính workload theo trust đã cấu hình; nó không chứng minh người dùng cuối có quyền đọc một bản ghi cụ thể.
+mTLS between two workloads proves workload identity per configured trust; it does not prove an end user is authorized to read a specific record.
 
-## 2. Kiến trúc control plane và data plane
+## 2. Control plane and data plane architecture
 
-Service mesh thường được mô tả bằng hai nhóm thành phần.
+A service mesh is typically described in terms of two component groups.
 
 ### 2.1. Control plane
 
-Control plane quản lý cấu hình và trạng thái mesh. Tùy sản phẩm, nó có thể đảm nhiệm:
+The control plane manages mesh configuration and state. Depending on the product, it may handle:
 
-- Cấp phát hoặc tích hợp với hệ thống cấp certificate.
-- Quản lý workload identity và trust domain.
-- Phân phối cấu hình proxy.
-- Quản lý service discovery và endpoint.
-- Áp dụng policy xác thực, authorization và traffic.
-- Theo dõi trạng thái proxy và phiên bản cấu hình.
-- Cung cấp API hoặc giao diện quản trị.
+- Issuing or integrating with a certificate issuance system.
+- Managing workload identities and trust domains.
+- Distributing proxy configurations.
+- Managing service discovery and endpoints.
+- Applying authentication, authorization, and traffic policies.
+- Tracking proxy status and configuration versions.
+- Providing administrative APIs or interfaces.
 
-Control plane thường có quyền cao vì có thể thay đổi cách các service giao tiếp. API quản trị, service account, admission webhook, controller và certificate authority cần được bảo vệ như hạ tầng đặc quyền.
+The control plane generally holds high privileges because it can alter how services communicate. Management APIs, service accounts, admission webhooks, controllers, and certificate authorities must be protected as privileged infrastructure.
 
 ### 2.2. Data plane
 
-Data plane là phần trực tiếp xử lý traffic. Trong kiến trúc sidecar, mỗi workload có thể chạy một proxy cạnh container ứng dụng. Một số mesh dùng proxy node-level hoặc mô hình ambient/sidecarless với thành phần trung gian và waypoint proxy.
+The data plane directly processes traffic. In sidecar architectures, each workload runs a proxy alongside the application container. Some meshes use node-level proxies or an ambient/sidecarless model with node-level components and waypoint proxies.
 
-Data plane có thể:
+The data plane can:
 
-- Kết thúc và thiết lập kết nối TLS.
-- Xác minh peer certificate.
-- Thực thi authorization policy.
-- Route request tới endpoint.
-- Áp dụng timeout, retry và circuit breaker.
-- Ghi access log, metric và trace.
+- Terminate and initiate TLS connections.
+- Verify peer certificates.
+- Enforce authorization policies.
+- Route requests to endpoints.
+- Apply timeouts, retries, and circuit breakers.
+- Record access logs, metrics, and traces.
 
-Proxy thường nhìn thấy metadata request và có thể nhìn thấy nội dung sau khi kết thúc TLS ở lớp mesh. Vì vậy, cấu hình proxy, log và quyền truy cập của nó cần được giới hạn.
+Proxies observe request metadata and may see plaintext contents after terminating mesh-layer TLS. Therefore, proxy configurations, logs, and access privileges must be restricted.
 
-### 2.3. Luồng điều khiển và luồng dữ liệu
+### 2.3. Control flow and data flow
 
 ~~~text
              Mesh administrator / CI
@@ -106,556 +106,555 @@ Proxy thường nhìn thấy metadata request và có thể nhìn thấy nội d
              Metrics / logs / traces
 ~~~
 
-Control plane điều khiển cấu hình; data plane thực thi trên traffic. Hai mặt phẳng có trust boundary riêng. Không nên để workload thông thường có thể truy cập API quản trị control plane.
+The control plane governs configuration; the data plane enforces policies on traffic. The two planes maintain distinct trust boundaries. Ordinary workloads should never reach control plane management APIs.
 
-### 2.4. Các biến thể triển khai
+### 2.4. Deployment variants
 
-- **Sidecar:** proxy chạy cùng pod hoặc workload và xử lý traffic vào/ra.
-- **Node-level proxy:** một proxy trên node phục vụ nhiều workload theo cơ chế của nền tảng.
-- **Ambient/sidecarless:** traffic được chuyển qua lớp node-level và có thể qua proxy chuyên xử lý L7 khi cần.
-- **Gateway-based:** một số traffic đi qua ingress/egress gateway tập trung.
+- **Sidecar:** a proxy runs alongside each pod or workload, handling inbound/outbound traffic.
+- **Node-level proxy:** a single proxy per node serves multiple workloads per platform design.
+- **Ambient/sidecarless:** traffic passes through a node-level layer and optionally through dedicated L7 waypoint proxies when needed.
+- **Gateway-based:** specific traffic flows through centralized ingress/egress gateways.
 
-Mỗi mô hình có đường dữ liệu, điểm thực thi policy và khả năng bypass khác nhau. Inventory phải dựa trên triển khai thực tế, không giả định mọi mesh đều có sidecar.
+Each model carries different data paths, policy enforcement points, and bypass risks. Inventories must reflect the actual deployment rather than assuming every mesh uses sidecars.
 
-## 3. Service identity và workload identity
+## 3. Service identity and workload identity
 
-Service mesh cần nhận diện workload để áp dụng mTLS và authorization. Identity có thể được biểu diễn bằng URI SAN, SPIFFE ID hoặc định dạng tương đương theo nền tảng.
+A service mesh must identify workloads to enforce mTLS and authorization. Identities can be represented using URI SANs, SPIFFE IDs, or platform-equivalent formats.
 
-### 3.1. Identity khác với địa chỉ mạng
+### 3.1. Identity differs from network address
 
-IP address, pod name hoặc DNS name không phải bằng chứng đầy đủ về danh tính. Workload có thể được reschedule, IP thay đổi hoặc nhiều service dùng chung node.
+IP addresses, pod names, or DNS names are insufficient proof of identity. Workloads can be rescheduled, IPs change, or multiple services can share a node.
 
-Workload identity nên gắn với các thuộc tính được quản lý như:
+Workload identities should bind to managed attributes such as:
 
-- Service account hoặc workload principal.
-- Namespace, cluster hoặc environment.
+- Service account or workload principal.
+- Namespace, cluster, or environment.
 - Trust domain.
-- Service name và workload role.
-- Audience hoặc mục đích sử dụng credential nếu hệ thống hỗ trợ.
+- Service name and workload role.
+- Audience or credential usage scope if supported.
 
-Không dùng label do workload tự khai báo như bằng chứng danh tính nếu control plane chưa xác minh nguồn của label đó.
+Never treat self-declared workload labels as proof of identity unless the control plane verifies the authoritative source of those labels.
 
-### 3.2. Trust domain
+### 3.2. Trust domains
 
-Trust domain xác định miền danh tính được tin cậy. Trong hệ thống nhiều cluster hoặc nhiều tổ chức, cần định nghĩa rõ identity nào thuộc miền nào và quan hệ trust giữa chúng.
+A trust domain defines the trusted identity realm. In multi-cluster or cross-organization systems, explicitly define which identities belong to which domains and the trust relationships between them.
 
-Không tự động tin mọi identity có định dạng hợp lệ. Authorization policy phải kiểm tra principal cụ thể hoặc nhóm principal được phép.
+Do not automatically trust every identity matching a valid format. Authorization policies must check specific principals or permitted principal groups.
 
 ### 3.3. Workload identity lifecycle
 
-- Cấp identity khi workload được tạo từ nguồn đã xác thực.
-- Ràng buộc identity với service account và namespace phù hợp.
-- Không tái sử dụng identity của workload khác.
-- Thu hồi identity khi workload bị xóa hoặc bị nghi ngờ xâm nhập.
-- Theo dõi workload identity được cấp nhưng không còn workload sử dụng.
-- Kiểm soát quyền tạo service account và gán identity.
+- Issue identities when workloads are created from authenticated sources.
+- Bind identities to appropriate service accounts and namespaces.
+- Never reuse another workload's identity.
+- Revoke identities when workloads are deleted or suspected of compromise.
+- Monitor issued workload identities no longer backed by active workloads.
+- Control permissions to create service accounts and assign identities.
 
-Identity quá rộng hoặc được chia sẻ giữa nhiều service làm giảm khả năng phân biệt và tăng blast radius.
+Overly broad or shared identities across services reduce accountability and widen blast radius.
 
-## 4. Mutual TLS trong service mesh
+## 4. Mutual TLS in a service mesh
 
-Mutual TLS (mTLS) yêu cầu cả hai phía xác thực bằng certificate trong TLS handshake. Trong mesh, proxy thường đại diện cho workload để thiết lập kết nối bảo mật với proxy hoặc endpoint đích.
+Mutual TLS (mTLS) requires both peers to authenticate with certificates during the TLS handshake. Inside a mesh, proxies typically act on behalf of workloads to establish secure connections with peer proxies or target endpoints.
 
-### 4.1. mTLS cung cấp điều gì?
+### 4.1. What mTLS provides
 
-mTLS có thể cung cấp:
+mTLS can provide:
 
-- Mã hóa traffic trên đường truyền giữa các peer.
-- Xác thực danh tính workload dựa trên certificate.
-- Bảo vệ tính toàn vẹn của dữ liệu trong phiên TLS.
-- Cơ sở để áp dụng authorization theo principal đã xác minh.
+- Traffic encryption in transit between peers.
+- Certificate-based workload identity authentication.
+- Data integrity protection across the TLS session.
+- A foundation for enforcing authorization by verified principal.
 
-mTLS không tự quyết định workload được phép gọi API nào hoặc người dùng được phép thực hiện hành động nào. Authorization cần được cấu hình riêng.
+mTLS does not by itself determine which APIs a workload can call or which actions an end user may perform. Authorization must be configured separately.
 
-### 4.2. Strict và permissive mode
+### 4.2. Strict and permissive modes
 
-Một số mesh có chế độ yêu cầu mTLS nghiêm ngặt và chế độ tương thích cho phép cả traffic có và không có mTLS. Chế độ permissive có thể hữu ích trong quá trình migration, nhưng nếu để lâu hoặc áp dụng rộng, nó tạo đường giao tiếp không được xác thực bằng workload certificate.
+Some meshes offer strict mode (requiring mTLS) and a permissive compatibility mode allowing both mTLS and plaintext traffic. Permissive mode helps during migrations, but leaving it enabled long-term or broadly preserves unauthenticated communication paths lacking workload certificates.
 
-- Dùng strict mode cho phạm vi đã sẵn sàng.
-- Giới hạn permissive theo namespace hoặc workload cần migration.
-- Theo dõi workload chưa hỗ trợ mTLS.
-- Đặt thời hạn và owner cho ngoại lệ.
-- Kiểm tra cả đường truy cập trực tiếp bỏ qua proxy.
+- Enforce strict mode wherever readiness is met.
+- Scope permissive mode strictly to namespaces or workloads undergoing migration.
+- Track workloads not yet supporting mTLS.
+- Assign expiration dates and owners to exceptions.
+- Check direct paths that bypass proxies.
 
 ### 4.3. Certificate validation
 
-Peer certificate cần được kiểm tra theo trust bundle, thời hạn, chain, identity và policy. Không chỉ kiểm tra certificate được ký bởi CA nào; cần xác minh principal có đúng workload mà policy cho phép không.
+Peer certificates must be checked against trust bundles, validity periods, chains, identities, and policies. Checking only which CA signed the certificate is insufficient; verify the principal matches the specific workload authorized by policy.
 
-### 4.4. mTLS không bảo vệ mọi hop
+### 4.4. mTLS does not protect every hop
 
-Nếu traffic đi qua ingress gateway, egress gateway, load balancer hoặc service bên ngoài, xác định từng hop có TLS/mTLS hay không. TLS giữa proxy A và proxy B không chứng minh traffic được mã hóa từ client tới ingress hoặc từ egress gateway tới external destination.
+When traffic traverses ingress gateways, egress gateways, load balancers, or external services, check whether each hop uses TLS/mTLS. TLS between proxy A and proxy B does not prove traffic is encrypted from the client to the ingress or from the egress gateway to an external destination.
 
-Lập sơ đồ TLS termination và re-encryption cho toàn đường đi.
+Map TLS termination and re-encryption across the full path.
 
-## 5. Certificate authority và vòng đời certificate
+## 5. Certificate authority and certificate lifecycle
 
-Certificate là credential của workload và trust anchor của mesh. CA hoặc hệ thống phát hành certificate là thành phần có giá trị cao.
+Certificates serve as workload credentials and mesh trust anchors. The CA or certificate-issuing system is a high-value component.
 
-### 5.1. Thành phần cần bảo vệ
+### 5.1. Components to protect
 
-- Root CA và intermediate CA.
-- Signing key và workload certificate.
-- CSR approval hoặc identity issuance API.
-- Trust bundle và certificate distribution.
-- Rotation controller và secret store.
-- Quy trình bootstrap control plane và data plane.
+- Root CAs and intermediate CAs.
+- Signing keys and workload certificates.
+- CSR approval or identity issuance APIs.
+- Trust bundles and certificate distribution.
+- Rotation controllers and secret stores.
+- Control plane and data plane bootstrap processes.
 
-Root signing key cần được bảo vệ nghiêm ngặt, có thể dùng HSM hoặc dịch vụ quản lý khóa phù hợp. Không mount private key của root CA vào mọi proxy hoặc workload.
+Root signing keys require strict protection, such as HSMs or dedicated key management services. Never mount root CA private keys into proxies or workloads.
 
 ### 5.2. Certificate lifetime
 
-Certificate ngắn hạn giúp giảm cửa sổ sử dụng credential bị lộ nhưng làm tăng nhu cầu cấp mới và phụ thuộc vào control plane/CA. Chọn lifetime dựa trên khả năng rotation, độ sẵn sàng và yêu cầu bảo mật.
+Short-lived certificates narrow the window for abusing compromised credentials but increase issuance load and reliance on the control plane/CA. Select lifetimes based on rotation capability, availability, and security needs.
 
-Không kéo dài lifetime vô hạn chỉ để tránh lỗi cấp phát. Cần monitor certificate expiry, renewal failure và thời gian còn lại.
+Do not extend lifetimes indefinitely merely to avoid issuance errors. Monitor certificate expiry, renewal failures, and remaining validity.
 
-### 5.3. Rotation và revocation
+### 5.3. Rotation and revocation
 
-- Tự động rotation với quy trình được kiểm thử.
-- Cho phép chuyển tiếp khóa/certificate có kiểm soát.
-- Thu hồi hoặc ngừng tin credential bị lộ.
-- Cập nhật trust bundle đồng bộ.
-- Xác minh proxy đã nhận certificate mới.
-- Xử lý certificate cũ hết hiệu lực và cleanup.
+- Automate rotation with tested procedures.
+- Enable controlled key/certificate transition overlap.
+- Revoke or distrust compromised credentials.
+- Update trust bundles consistently.
+- Verify proxies receive new certificates.
+- Retire expired certificates and clean up cleanly.
 
-Trong mesh dùng certificate lifetime ngắn, việc thu hồi có thể dựa nhiều vào thời hạn ngắn và loại bỏ workload identity. Tuy vậy, khi CA hoặc key bị compromise, cần quy trình incident riêng để thay trust anchor và phát hành lại credential.
+In meshes with short-lived certificates, revocation may rely heavily on short TTLs and removing workload identities. Nonetheless, if a CA or signing key is compromised, maintain dedicated incident procedures to rotate trust anchors and reissue credentials.
 
 ### 5.4. Bootstrap trust
 
-Bootstrap là lúc proxy hoặc control plane lần đầu nhận cấu hình và trust material. Nếu bootstrap token, join token hoặc credential ban đầu bị lộ, attacker có thể cố đăng ký workload hoặc control plane giả.
+Bootstrapping is when a proxy or control plane first receives configurations and trust material. If bootstrap tokens, join tokens, or initial credentials leak, attackers may attempt to register rogue workloads or control planes.
 
-Giới hạn quyền bootstrap, thời hạn, audience và nơi sử dụng; không dùng một bootstrap secret chung cho toàn bộ môi trường.
+Restrict bootstrap permissions, lifetimes, audiences, and usage scopes; never share a single bootstrap secret across all environments.
 
-## 6. Authorization policy giữa các service
+## 6. Service-to-service authorization policies
 
-mTLS xác thực peer; authorization policy quyết định peer được phép làm gì.
+mTLS authenticates the peer; authorization policies determine what the peer is allowed to do.
 
 ### 6.1. Default deny
 
-Với workload và namespace nhạy cảm, ưu tiên mô hình mặc định từ chối rồi mở quyền theo nhu cầu. Policy cần nêu rõ:
+For sensitive workloads and namespaces, prefer default-deny models that open access strictly as needed. Policies should specify:
 
 - Source principal.
 - Destination service.
-- Namespace hoặc trust domain.
-- Port và protocol.
-- Method, path hoặc operation nếu L7 policy được hỗ trợ.
-- Điều kiện bổ sung và ngoại lệ.
+- Namespace or trust domain.
+- Port and protocol.
+- Method, path, or operation when L7 policies are supported.
+- Additional conditions and exceptions.
 
-Không tạo policy allow rộng cho toàn bộ namespace chỉ để giải quyết một kết nối bị lỗi.
+Do not create namespace-wide allow policies merely to resolve a single failing connection.
 
 ### 6.2. Least privilege
 
-Ví dụ, service báo cáo chỉ cần gọi endpoint đọc dữ liệu của service đơn hàng. Policy nên giới hạn đúng principal, destination và operation cần thiết. Không cấp quyền truy cập toàn bộ service chỉ vì hai workload cùng cluster.
+For example, a reporting service only needs to call a read endpoint on the orders service. Policies should restrict to that exact principal, destination, and operation. Never grant full-service access merely because two workloads share a cluster.
 
-### 6.3. Authentication policy và authorization policy
+### 6.3. Authentication policies vs. authorization policies
 
-Phân biệt:
+Distinguish:
 
-- Authentication policy: yêu cầu peer có danh tính/certificate hợp lệ.
-- Authorization policy: quyết định danh tính đó được phép truy cập.
-- Application authorization: kiểm tra quyền user, object, tenant và nghiệp vụ bên trong API.
+- Authentication policy: requires peers to present a valid identity/certificate.
+- Authorization policy: decides whether that identity is allowed access.
+- Application authorization: checks user, object, tenant, and business permissions inside the API.
 
-Một request có thể vượt qua mTLS nhưng vẫn phải bị từ chối vì không có quyền ở tầng service hoặc application.
+A request can pass mTLS yet still be rejected for lacking service-level or application-level authorization.
 
-### 6.4. L7 policy và nội dung mã hóa
+### 6.4. L7 policies and encrypted content
 
-L7 policy có thể dựa vào HTTP method, path hoặc header. Cần xác định proxy nào kết thúc TLS và nhìn thấy nội dung. Không giả định mọi traffic đều có metadata L7; protocol opaque hoặc TLS passthrough có giới hạn kiểm tra khác.
+L7 policies can inspect HTTP methods, paths, or headers. Identify which proxy terminates TLS and sees the contents. Do not assume all traffic carries L7 metadata; opaque protocols or TLS passthrough have different inspection limits.
 
-Không log toàn bộ header/body chỉ để hỗ trợ policy. Chỉ thu thập metadata cần thiết và bảo vệ dữ liệu nhạy cảm.
+Do not log full headers/bodies simply to support policy evaluation. Collect only necessary metadata and protect sensitive data.
 
-## 7. Service discovery và endpoint management
+## 7. Service discovery and endpoint management
 
-Service discovery ánh xạ tên service tới endpoint thực tế. Nguồn discovery có thể là Kubernetes API, registry hoặc control plane riêng.
+Service discovery maps service names to live endpoints. Discovery sources include the Kubernetes API, registries, or dedicated control planes.
 
-### 7.1. Rủi ro discovery
+### 7.1. Discovery risks
 
-- Workload không được phép đăng ký service hoặc endpoint.
-- DNS hoặc registry bị thay đổi trái phép.
-- Service label hoặc selector quá rộng.
-- Endpoint cũ tiếp tục được giữ trong cache.
-- Một service giả mạo tên gần giống service thật.
-- Proxy nhận endpoint từ nguồn không xác thực.
+- Unauthorized workloads registering services or endpoints.
+- Unauthorized edits to DNS or registries.
+- Overly broad service labels or selectors.
+- Stale endpoints lingering in caches.
+- Rogue services impersonating names similar to legitimate services.
+- Proxies receiving endpoints from unauthenticated sources.
 
-### 7.2. Kiểm soát
+### 7.2. Controls
 
-- Giới hạn quyền tạo/sửa Service, Endpoint, label và service account.
-- Bảo vệ Kubernetes API hoặc registry.
-- Dùng namespace và naming convention rõ.
-- Theo dõi thay đổi endpoint và selector.
-- Xác minh workload identity độc lập với DNS/IP.
-- Xóa endpoint cũ khi workload bị thu hồi.
-- Kiểm thử cập nhật discovery khi rollout và failover.
+- Restrict permissions to create/edit Services, Endpoints, labels, and service accounts.
+- Harden the Kubernetes API or service registry.
+- Enforce clear namespaces and naming conventions.
+- Monitor endpoint and selector modifications.
+- Verify workload identities independently of DNS/IP.
+- Remove stale endpoints when workloads are revoked.
+- Test discovery updates during rollouts and failovers.
 
-Tên service không phải bằng chứng danh tính. mTLS và authorization vẫn cần xác minh peer sau khi discovery chọn endpoint.
+A service name is not proof of identity. mTLS and authorization must still verify the peer after discovery selects an endpoint.
 
-## 8. Ingress, egress và gateway
+## 8. Ingress, egress, and gateways
 
-Ingress là traffic đi vào mesh từ bên ngoài hoặc từ mạng khác. Egress là traffic rời mesh tới dịch vụ ngoài hoặc mạng khác.
+Ingress is traffic entering the mesh from outside or other networks. Egress is traffic leaving the mesh to external services or other networks.
 
 ### 8.1. Ingress gateway
 
-Ingress gateway là điểm vào tập trung, có thể xử lý TLS termination, routing, authentication integration và rate limit. Cần:
+An ingress gateway acts as a centralized entry point handling TLS termination, routing, authentication integration, and rate limiting. Ensure:
 
-- Hạn chế listener, hostname và port.
-- Quản lý certificate và TLS policy.
-- Xác minh header do proxy ngoài chuyển tiếp.
-- Không tin X-Forwarded-For hoặc identity header từ nguồn không xác thực.
-- Áp dụng authorization trước khi route tới backend.
-- Tách gateway public và internal khi cần.
-- Theo dõi route và host mới được thêm.
+- Listeners, hostnames, and ports are restricted.
+- Certificates and TLS policies are managed.
+- Headers forwarded by external proxies are verified.
+- `X-Forwarded-For` or identity headers from unauthenticated sources are never trusted.
+- Authorization is enforced before routing to backends.
+- Public and internal gateways are separated as needed.
+- Newly added routes and hosts are monitored.
 
 ### 8.2. Egress gateway
 
-Egress gateway có thể tập trung kiểm soát kết nối ra ngoài. Dùng policy để giới hạn host, port và protocol cần thiết; chặn destination không được phê duyệt.
+An egress gateway centralizes control over outbound connections. Use policies to restrict hosts, ports, and protocols to those required, blocking unapproved destinations.
 
-Không cho workload có thể bỏ qua egress gateway bằng cách kết nối trực tiếp nếu kiến trúc yêu cầu mọi traffic phải qua điểm kiểm soát. Network policy hoặc firewall cần hỗ trợ enforcement đó.
+Prevent workloads from bypassing the egress gateway via direct connections if architecture mandates all traffic traverse the control point. Network policies or firewalls must back up that enforcement.
 
-### 8.3. DNS và external service
+### 8.3. DNS and external services
 
-Nếu workload gọi external service theo DNS, xác định cách xử lý DNS change, IP private/reserved, redirect và TLS hostname validation. Tránh allowlist chỉ theo IP tĩnh nếu dịch vụ dùng CDN hoặc thay đổi IP; ngược lại, allowlist domain quá rộng cũng có thể nguy hiểm.
+When workloads call external services by DNS, define handling for DNS changes, private/reserved IPs, redirects, and TLS hostname validation. Avoid static IP allowlists when services use CDNs or dynamic IPs; conversely, overly broad domain allowlists can also introduce risk.
 
-### 8.4. Mesh và API gateway
+### 8.4. Mesh vs. API gateway
 
-API gateway thường quản lý north-south traffic, API consumer, rate limit và policy API. Service mesh thường quản lý east-west traffic và workload-to-workload communication. Ranh giới có thể chồng lấn nhưng cần phân định owner và policy để không bỏ sót hoặc kiểm soát mâu thuẫn.
+API gateways typically govern north-south traffic, API consumers, rate limits, and API policies. Service meshes typically govern east-west traffic and workload-to-workload communications. Boundaries may overlap, so delineate owners and policies clearly to avoid gaps or conflicting controls.
 
-## 9. Sidecar và đường bypass mesh
+## 9. Sidecars and mesh bypass paths
 
-Nếu traffic có thể đi trực tiếp tới service mà không qua proxy, policy mesh có thể không được thực thi.
+If traffic can reach services directly without traversing proxies, mesh policies may go unenforced.
 
-### 9.1. Các đường bypass thường gặp
+### 9.1. Common bypass paths
 
-- Pod hoặc container không được inject proxy.
-- Port bị exclude khỏi interception.
-- HostNetwork hoặc host-level process giao tiếp trực tiếp.
-- Workload dùng IP/port trực tiếp thay vì service discovery.
-- Proxy bị cấu hình sai hoặc bị tắt.
-- Node-level/ambient capture không áp dụng cho workload.
-- Traffic đi qua gateway hoặc load balancer ngoài mesh.
-- Debug container hoặc privileged workload mở đường truy cập.
+- Pods or containers lacking proxy injection.
+- Ports excluded from interception.
+- `hostNetwork` or host-level processes communicating directly.
+- Workloads connecting directly via IP/port rather than service discovery.
+- Misconfigured or disabled proxies.
+- Node-level/ambient capture not covering a workload.
+- Traffic entering through gateways or load balancers outside the mesh.
+- Debug containers or privileged workloads opening direct access paths.
 
-### 9.2. Kiểm soát
+### 9.2. Controls
 
-- Kiểm kê workload có và không có proxy.
-- Bảo vệ admission policy và injection configuration.
-- Hạn chế quyền sửa annotation/label liên quan tới mesh.
-- Dùng network policy để ngăn kết nối trực tiếp khi cần.
-- Theo dõi port exclusion và workload exception.
-- Kiểm tra traffic path thực tế bằng telemetry và test.
-- Có owner, thời hạn và lý do cho từng workload bypass.
+- Inventory workloads with and without proxies.
+- Protect admission policies and injection configurations.
+- Restrict permissions to modify mesh-related annotations/labels.
+- Enforce network policies blocking direct connections where needed.
+- Track port exclusions and workload exceptions.
+- Verify actual traffic paths using telemetry and tests.
+- Assign an owner, expiration, and justification to every workload bypass.
 
-Không chỉ nhìn trạng thái proxy Ready; cần xác minh request thực tế đi qua enforcement point.
+Do not rely solely on a proxy's Ready status; verify that actual requests pass through enforcement points.
 
 ## 10. Control plane security
 
-Control plane có thể phân phối cấu hình và identity tới toàn mesh. Đây là vùng có mức độ đặc quyền cao.
+The control plane distributes configuration and identity across the entire mesh. This is a highly privileged zone.
 
-### 10.1. Quản trị và API
+### 10.1. Administration and APIs
 
-- Hạn chế quyền truy cập control plane API.
-- Dùng RBAC theo namespace, resource và action.
-- Bật MFA hoặc cơ chế strong authentication cho người quản trị.
-- Tách quyền xem telemetry khỏi quyền sửa policy.
-- Ghi audit cho thay đổi certificate, route và authorization.
-- Không expose dashboard hoặc admin endpoint ra Internet.
-- Bảo vệ admission webhook và controller service account.
+- Restrict access to control plane APIs.
+- Enforce RBAC by namespace, resource, and action.
+- Enable MFA or strong authentication for administrators.
+- Separate read-only telemetry permissions from policy-modification permissions.
+- Audit changes to certificates, routes, and authorization.
+- Never expose dashboards or admin endpoints to the Internet.
+- Protect admission webhooks and controller service accounts.
 
 ### 10.2. Configuration integrity
 
-Cấu hình mesh có thể thay đổi route, trust, authorization hoặc egress. Quản lý policy như code:
+Mesh configs can alter routing, trust, authorization, or egress. Manage policies as code:
 
-- Lưu trong repository được bảo vệ.
-- Review thay đổi bởi owner phù hợp.
-- Dùng CI để kiểm tra schema và policy conflict.
-- Phê duyệt thay đổi đặc quyền.
-- Theo dõi drift giữa repository và cluster.
-- Có rollback và lịch sử phiên bản.
+- Store in protected repositories.
+- Require reviews by appropriate owners.
+- Validate schemas and policy conflicts in CI.
+- Require approvals for privileged changes.
+- Detect drift between repositories and clusters.
+- Maintain rollbacks and version history.
 
-### 10.3. Control plane to proxy channel
+### 10.3. Control-plane-to-proxy channel
 
-Kênh phân phối cấu hình và certificate cần xác thực hai chiều hoặc cơ chế trust tương đương. Proxy chỉ nhận cấu hình từ control plane được tin cậy. Hạn chế khả năng workload giả mạo control plane hoặc đăng ký thành proxy hợp lệ.
+The channel distributing configurations and certificates requires bidirectional authentication or equivalent trust. Proxies must accept configs only from trusted control planes. Prevent workloads from spoofing the control plane or registering as legitimate proxies.
 
 ### 10.4. Availability
 
-Control plane lỗi có thể ảnh hưởng tới discovery, policy update, certificate renewal hoặc rollout. Xác định hành vi của data plane khi mất kết nối control plane, khả năng giữ cấu hình cuối cùng và giới hạn thời gian hoạt động offline.
+Control plane outages can impact discovery, policy updates, certificate renewals, or rollouts. Define data plane behavior when disconnected from the control plane, how long cached configs remain active, and offline limits.
 
-Không tự động fail-open khi control plane không khả dụng nếu điều đó làm mất enforcement. Cần xác định rõ trade-off và test failure mode.
+Never automatically fail open when the control plane is unreachable if doing so disables enforcement. Explicitly analyze trade-offs and test failure modes.
 
-## 11. Data plane proxy và cấu hình an toàn
+## 11. Data plane proxies and secure configuration
 
-Proxy xử lý traffic thực tế và có thể chạy với quyền hoặc network capability đáng kể.
+Proxies process live traffic and may run with elevated privileges or network capabilities.
 
-### 11.1. Hardening proxy
+### 11.1. Hardening proxies
 
-- Dùng image từ registry được phê duyệt.
-- Pin version và kiểm soát digest.
-- Chạy non-root khi có thể.
-- Drop Linux capabilities không cần.
-- Giới hạn filesystem và writable path.
-- Giới hạn admin/debug interface.
-- Không expose stats hoặc admin port ra network không tin cậy.
-- Theo dõi CVE của proxy và thư viện native.
-- Tách quyền proxy khỏi ứng dụng khi kiến trúc hỗ trợ.
+- Pull images only from approved registries.
+- Pin versions and verify digests.
+- Run non-root whenever possible.
+- Drop unnecessary Linux capabilities.
+- Restrict filesystems and writable paths.
+- Restrict admin/debug interfaces.
+- Never expose stats or admin ports to untrusted networks.
+- Monitor CVEs affecting proxies and native libraries.
+- Isolate proxy privileges from application containers where supported.
 
-### 11.2. Admin interface và debug endpoint
+### 11.2. Admin interfaces and debug endpoints
 
-Proxy có thể có admin API để xem config, stats hoặc thay đổi trạng thái. Những endpoint này có thể tiết lộ topology, certificate metadata, cluster endpoint hoặc cho phép hành động đặc quyền.
+Proxies may expose admin APIs for viewing configs, stats, or modifying state. These endpoints can disclose topologies, certificate metadata, cluster endpoints, or permit privileged actions.
 
-Bind admin interface vào loopback hoặc kênh quản trị riêng; kiểm soát RBAC và network access. Không expose endpoint debug công khai.
+Bind admin interfaces to loopback or dedicated management channels; enforce RBAC and network restrictions. Never expose debug endpoints publicly.
 
-### 11.3. Listener, cluster và route
+### 11.3. Listeners, clusters, and routes
 
-Review listener, cluster, route và filter được cấu hình. Tắt protocol hoặc filter không cần thiết. Hạn chế route wildcard, redirect và upstream không xác định. Kiểm tra TLS validation tới upstream và hostname/SNI theo policy.
+Review configured listeners, clusters, routes, and filters. Disable unneeded protocols or filters. Restrict wildcard routes, redirects, and unspecified upstreams. Verify upstream TLS validation and hostname/SNI policies.
 
 ### 11.4. Resource limits
 
-Proxy có thể bị lạm dụng qua connection count, header lớn, request body lớn, stream lâu hoặc retry storm. Đặt connection limit, request timeout, header/body size, circuit breaker và concurrency theo nhu cầu. Tránh retry không giới hạn hoặc retry đồng thời gây khuếch đại tải.
+Proxies can be abused via connection floods, oversized headers, large request bodies, long-lived streams, or retry storms. Configure connection limits, request timeouts, header/body limits, circuit breakers, and concurrency caps based on requirements. Avoid unbounded retries or synchronized retries that amplify load.
 
-## 12. Multi-cluster và cross-trust boundary
+## 12. Multi-cluster and cross-trust boundaries
 
-Mesh có thể trải rộng nhiều cluster, region hoặc môi trường. Kết nối giữa các miền cần trust rõ ràng.
+Meshes can span multiple clusters, regions, or environments. Inter-domain connections require explicit trust models.
 
-### 12.1. Trust giữa cluster
+### 12.1. Cross-cluster trust
 
-Xác định:
+Determine:
 
-- Cluster nào thuộc cùng trust domain.
-- Có dùng chung CA hoặc trust bundle không.
-- Workload identity được ánh xạ giữa cluster thế nào.
-- Service nào được export/import.
-- Gateway hoặc east-west gateway nào được phép.
-- Cách thu hồi trust khi cluster bị xâm nhập.
+- Which clusters belong to the same trust domain.
+- Whether they share a CA or trust bundle.
+- How workload identities map across clusters.
+- Which services are exported/imported.
+- Which gateways or east-west gateways are authorized.
+- How trust is revoked if a cluster is compromised.
 
-Không cho phép mọi workload từ cluster đối tác truy cập mọi service trong cluster nội bộ chỉ vì certificate hợp lệ.
+Never let all workloads in a partner cluster access every service in an internal cluster solely because certificates are valid.
 
-### 12.2. Tách môi trường
+### 12.2. Environment isolation
 
-Production, staging, development và test nên có trust boundary phù hợp. Tránh dùng chung signing key hoặc credential bootstrap cho mọi môi trường. Không để workload staging có quyền gọi production service trừ khi use case và policy cho phép.
+Production, staging, development, and test should maintain appropriate trust boundaries. Avoid sharing signing keys or bootstrap credentials across environments. Never allow staging workloads to call production services unless explicitly justified and approved by policy.
 
-### 12.3. Failover và federation
+### 12.3. Failover and federation
 
-Khi failover hoặc federation, kiểm tra service identity, DNS, route và policy có còn đúng. Một endpoint dự phòng không được tự động tin nếu nó nằm ngoài trust đã cấu hình.
+During failover or federation, verify service identities, DNS, routes, and policies remain accurate. A standby endpoint must not be implicitly trusted if it resides outside configured trust boundaries.
 
-## 13. Telemetry, logging và dữ liệu nhạy cảm
+## 13. Telemetry, logging, and sensitive data
 
-Mesh thường thu thập access log, metric và distributed trace. Metadata có thể chứa service identity, URL, header, tenant hoặc dữ liệu người dùng.
+Meshes typically collect access logs, metrics, and distributed traces. Metadata may contain service identities, URLs, headers, tenants, or user data.
 
-### 13.1. Dữ liệu cần bảo vệ
+### 13.1. Data to protect
 
-- Authorization header, cookie và token.
-- Query parameter có secret hoặc PII.
-- Request/response body.
-- Internal hostname, topology và IP.
-- Service identity và trust metadata.
-- Certificate metadata và control plane configuration.
+- `Authorization` headers, cookies, and tokens.
+- Query parameters containing secrets or PII.
+- Request/response bodies.
+- Internal hostnames, topologies, and IPs.
+- Service identities and trust metadata.
+- Certificate metadata and control plane configurations.
 
-Không bật log body toàn cục chỉ để debug. Redact hoặc loại bỏ header nhạy cảm, đặt retention và quyền truy cập phù hợp.
+Never enable global body logging just for debugging. Redact or strip sensitive headers and enforce proper retention and access controls.
 
 ### 13.2. Monitoring
 
-Theo dõi:
+Track:
 
-- mTLS handshake failure và certificate renewal failure.
-- Authorization deny/allow bất thường.
-- Workload identity mới hoặc thay đổi.
+- mTLS handshake failures and certificate renewal failures.
+- Unusual authorization denials/allows.
+- New or modified workload identities.
 - Proxy version/config drift.
-- Direct connection hoặc bypass traffic.
-- Route/cluster/endpoint mới.
-- Egress tới destination ngoài baseline.
-- Control plane availability và config propagation delay.
-- Retry, timeout, connection reset và traffic spike.
+- Direct connections or bypass traffic.
+- New routes/clusters/endpoints.
+- Egress to destinations outside baseline.
+- Control plane availability and config propagation delays.
+- Retries, timeouts, connection resets, and traffic spikes.
 
-### 13.3. Audit trail
+### 13.3. Audit trails
 
-Lưu ai thay đổi policy, route, trust bundle, CA, gateway và proxy configuration. Gắn change với ticket hoặc pipeline, actor, thời điểm và kết quả rollout.
+Record who modifies policies, routes, trust bundles, CAs, gateways, and proxy configs. Link changes to tickets or pipelines, actors, timestamps, and rollout outcomes.
 
-## 14. Failure mode và resilience
+## 14. Failure modes and resilience
 
-Mesh thêm thành phần vào đường truyền. Cần hiểu hành vi khi từng thành phần lỗi.
+A mesh adds components to the communication path. Understand how the system behaves when individual components fail.
 
 ### 14.1. Control plane outage
 
-Data plane có thể tiếp tục dùng cấu hình gần nhất, nhưng không nhận policy mới hoặc certificate renewal. Xác định giới hạn offline, certificate expiry và cách khôi phục.
+The data plane may continue operating on its last known configuration, but cannot receive policy updates or certificate renewals. Define offline limits, certificate expirations, and recovery steps.
 
-### 14.2. CA hoặc certificate service outage
+### 14.2. CA or certificate service outage
 
-Workload mới có thể không nhận identity; workload hiện tại có thể không renew được certificate. Monitor lỗi issuance, backlog và expiry. Có kế hoạch khôi phục CA mà không mở trust rộng tạm thời.
+New workloads may fail to obtain identities; existing workloads may fail to renew certificates. Monitor issuance errors, backlogs, and expirations. Maintain CA recovery plans that do not temporarily widen trust.
 
-### 14.3. Proxy crash hoặc restart
+### 14.3. Proxy crash or restart
 
-Proxy restart có thể làm gián đoạn connection, reset request hoặc làm traffic đi theo đường khác tùy nền tảng. Đảm bảo readiness/liveness và rollout không tạo khoảng thời gian bỏ qua enforcement.
+Proxy restarts can drop connections, reset requests, or divert traffic depending on the platform. Ensure readiness/liveness probes and rollouts do not open windows that bypass enforcement.
 
-### 14.4. Fail-open và fail-closed
+### 14.4. Fail-open and fail-closed
 
-Xác định rõ hành vi khi không xác minh được peer hoặc không lấy được policy. Fail-open có thể duy trì availability nhưng cho phép traffic không được kiểm soát. Fail-closed bảo vệ trust nhưng có thể làm dịch vụ không khả dụng.
+Explicitly define behavior when peers cannot be verified or policies cannot be fetched. Fail-open maintains availability at the cost of unverified traffic; fail-closed preserves trust at the cost of service unavailability.
 
-Chính sách cần dựa trên độ nhạy cảm của service, không dùng một mặc định cho mọi workload. Kiểm thử lỗi control plane, CA, proxy và discovery trong môi trường phù hợp.
+Decisions should align with service sensitivity rather than using one default for all workloads. Test control plane, CA, proxy, and discovery failures in appropriate environments.
 
-## 15. Supply chain và nâng cấp service mesh
+## 15. Supply chain and service mesh upgrades
 
-Mesh gồm nhiều thành phần: control plane, proxy, init container, CNI plugin, webhook, operator, chart, CRD, image và native library.
+A mesh comprises many parts: control plane, proxies, init containers, CNI plugins, webhooks, operators, charts, CRDs, images, and native libraries.
 
-### 15.1. Inventory thành phần
+### 15.1. Component inventory
 
-Ghi nhận:
+Document:
 
-- Mesh product và version.
+- Mesh product and version.
 - Control plane components.
-- Proxy image và digest.
-- CNI/plugin/agent.
-- Admission webhook và operator.
-- CRD và API version.
-- Certificate provider và integration.
-- Helm chart/manifests và source.
-- Native dependencies và SBOM nếu có.
+- Proxy images and digests.
+- CNIs/plugins/agents.
+- Admission webhooks and operators.
+- CRDs and API versions.
+- Certificate providers and integrations.
+- Helm charts/manifests and sources.
+- Native dependencies and SBOMs if available.
 
-### 15.2. Image và artifact integrity
+### 15.2. Image and artifact integrity
 
-- Dùng registry được phê duyệt.
-- Xác minh digest và chữ ký nếu có.
-- Pin version, tránh tag mutable trong production.
-- Quét image và dependency.
-- Bảo vệ pipeline build/deploy.
-- Review quyền pull/push và secret registry.
+- Use approved registries.
+- Verify digests and signatures where available.
+- Pin versions and avoid mutable tags in production.
+- Scan images and dependencies.
+- Protect build/deploy pipelines.
+- Audit pull/push permissions and registry secrets.
 
-### 15.3. Upgrade và compatibility
+### 15.3. Upgrades and compatibility
 
-Nâng cấp control plane và proxy cần theo compatibility matrix của nhà cung cấp. Kiểm tra CRD, xDS/API version, certificate format, policy semantics và gateway behavior.
+Control plane and proxy upgrades must follow vendor compatibility matrices. Verify CRDs, xDS/API versions, certificate formats, policy semantics, and gateway behavior.
 
-Thực hiện canary hoặc rollout theo giai đoạn, theo dõi handshake, authorization, latency và error. Có rollback plan và xác minh proxy cũ không tiếp tục chạy ngoài dự kiến.
+Use canary or phased rollouts, monitoring handshakes, authorization, latency, and errors. Maintain rollback plans and ensure legacy proxies do not remain running unexpectedly.
 
 ### 15.4. Vulnerability response
 
-Khi có advisory:
+When an advisory arrives:
 
-1. Xác định component và version bị ảnh hưởng.
-2. Xác định deployment và workload exposure.
-3. Đọc advisory và điều kiện khai thác.
-4. Xác định bản vá hoặc mitigation được nhà cung cấp xác nhận.
-5. Test tương thích và policy.
-6. Deploy có kiểm soát.
-7. Xác minh toàn bộ control plane/proxy đã cập nhật.
-8. Cập nhật inventory và SBOM.
+1. Identify affected components and versions.
+2. Determine deployment and workload exposure.
+3. Read the advisory and exploitation prerequisites.
+4. Identify vendor-verified patches or mitigations.
+5. Test compatibility and policies.
+6. Deploy in a controlled rollout.
+7. Verify all control planes/proxies are updated.
+8. Update inventories and SBOMs.
 
-## 16. Kiểm thử service mesh có phạm vi
+## 16. Scoped service mesh testing
 
-Kiểm thử cần xác định cluster, namespace, workload, gateway, trust domain, control plane và môi trường. Không thử bypass hoặc gây gián đoạn trên production ngoài kế hoạch được phê duyệt.
+Testing must specify clusters, namespaces, workloads, gateways, trust domains, control planes, and environments. Never attempt bypasses or cause disruptions in production outside approved plans.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Scenarios to verify | Expected outcome |
 |---|---|---|
-| Workload identity | Workload không có identity hoặc identity sai | Không được xác thực như principal hợp lệ |
-| mTLS | Peer certificate thiếu, hết hạn hoặc không tin cậy | Kết nối bị từ chối theo policy |
-| Authorization | Workload hợp lệ gọi service/operation ngoài quyền | Bị từ chối |
-| Default deny | Workload mới không có policy allow | Không tự động được truy cập service nhạy cảm |
-| Certificate lifecycle | Rotation, renewal và trust bundle update | Không tạo khoảng trust không kiểm soát |
-| Discovery | Endpoint hoặc service giả/ngoài namespace | Không được tin chỉ dựa trên tên/IP |
-| Ingress | Host, route hoặc forwarded header ngoài policy | Bị chặn hoặc xử lý theo policy |
-| Egress | Workload gọi destination không được phép | Bị chặn ở enforcement point |
-| Bypass | Workload không inject hoặc direct pod IP | Không vượt qua policy mạng |
-| Control plane | User/service account không có quyền sửa policy | Bị từ chối và có audit |
-| Proxy admin | Debug/admin endpoint từ network không tin cậy | Không truy cập được |
-| Multi-cluster | Principal từ trust domain/cluster ngoài allowlist | Bị từ chối |
-| Failure mode | Control plane/CA/proxy gián đoạn | Hành vi đúng fail policy đã định |
-| Telemetry | Header/token/PII trong log | Được redact theo policy |
-| Upgrade | Control plane/proxy version không tương thích | Rollout bị chặn hoặc rollback an toàn |
-| Resource limits | Retry storm hoặc connection spike | Bị giới hạn, không làm cạn toàn mesh |
+| Workload identity | Workload lacking identity or holding wrong identity | Not authenticated as a valid principal |
+| mTLS | Missing, expired, or untrusted peer certificate | Connection rejected per policy |
+| Authorization | Valid workload calling out-of-scope service/operation | Rejected |
+| Default deny | New workload without allow policies | Cannot automatically reach sensitive services |
+| Certificate lifecycle | Rotation, renewal, and trust bundle updates | Leaves no uncontrolled trust gaps |
+| Discovery | Rogue/cross-namespace endpoints or services | Not trusted solely on name/IP |
+| Ingress | Out-of-policy host, route, or forwarded header | Blocked or handled per policy |
+| Egress | Workload calling unpermitted destination | Blocked at enforcement point |
+| Bypass | Uninjected workload or direct pod IP | Cannot bypass network policies |
+| Control plane | Unprivileged user/service account editing policy | Rejected and audited |
+| Proxy admin | Debug/admin endpoint from untrusted network | Unreachable |
+| Multi-cluster | Principal from out-of-allowlist trust domain/cluster | Rejected |
+| Failure modes | Control plane/CA/proxy disruption | Follows defined fail policy |
+| Telemetry | Headers/tokens/PII in logs | Redacted per policy |
+| Upgrades | Incompatible control plane/proxy versions | Rollout blocked or safely rolled back |
+| Resource limits | Retry storms or connection spikes | Rate-limited without exhausting mesh |
 
-### 16.1. Kiểm thử sau thay đổi
+### 16.1. Post-change retesting
 
-Đánh giá lại khi:
+Re-evaluate whenever:
 
-- Thêm cluster, namespace hoặc trust domain.
-- Thay CA, certificate lifetime hoặc trust bundle.
-- Thay mTLS mode hoặc authorization policy.
-- Thêm ingress/egress gateway hoặc external service.
-- Thay proxy version, CNI, injection hoặc ambient mode.
-- Thay control plane RBAC, admission webhook hoặc CRD.
-- Thay telemetry, log field hoặc retention.
-- Thay network policy hoặc đường traffic bypass.
+- Adding clusters, namespaces, or trust domains.
+- Changing CAs, certificate lifetimes, or trust bundles.
+- Changing mTLS modes or authorization policies.
+- Adding ingress/egress gateways or external services.
+- Changing proxy versions, CNIs, injection, or ambient modes.
+- Changing control plane RBAC, admission webhooks, or CRDs.
+- Changing telemetry, log fields, or retention.
+- Changing network policies or traffic bypass paths.
 
-Mỗi phát hiện cần liên kết workload identity, source/destination, policy, cluster, version, bằng chứng và kết quả xác minh lại.
+Link every finding to workload identity, source/destination, policy, cluster, version, evidence, and retest results.
 
-## 17. Ví dụ: bảo vệ giao tiếp giữa order service và payment service
+## 17. Example: securing communication between order service and payment service
 
-Giả sử một hệ thống thương mại điện tử có order service gọi payment service trong cùng cluster.
+Suppose an e-commerce platform runs an order service calling a payment service inside the same cluster.
 
-### 17.1. Identity và kết nối
+### 17.1. Identity and connectivity
 
-- Mỗi workload dùng service account riêng.
-- Mesh cấp workload certificate gắn với principal cụ thể.
-- Proxy của order service thiết lập mTLS tới proxy của payment service.
-- Payment service xác minh peer certificate và trust domain.
-- Không dùng IP hoặc namespace đơn thuần làm danh tính.
+- Each workload uses a dedicated service account.
+- The mesh issues workload certificates bound to specific principals.
+- The order service proxy establishes mTLS to the payment service proxy.
+- The payment service verifies the peer certificate and trust domain.
+- Neither IP nor namespace alone is treated as identity.
 
 ### 17.2. Authorization
 
-- Chỉ principal của order service được gọi endpoint tạo payment intent.
-- Reporting service chỉ được đọc trạng thái đã công bố.
-- Workload khác mặc định bị từ chối.
-- Payment service vẫn xác thực người dùng hoặc transaction context theo kiến trúc và kiểm tra quyền nghiệp vụ riêng.
-- Không coi mTLS là bằng chứng người dùng đã đồng ý thanh toán.
+- Only the order service principal can call the create-payment-intent endpoint.
+- The reporting service can only read published statuses.
+- Other workloads are denied by default.
+- The payment service still authenticates end-user or transaction context per architecture and enforces business permissions separately.
+- Never treat mTLS as proof that a user consented to a payment.
 
-### 17.3. Egress và vận hành
+### 17.3. Egress and operations
 
-- Payment service chỉ gọi payment provider qua egress gateway được kiểm soát.
-- Proxy không ghi Authorization header hoặc dữ liệu thanh toán vào access log.
-- Certificate được rotation tự động và có cảnh báo renewal failure.
-- Policy được quản lý bằng code review và có rollback.
-- Kiểm thử direct connection, workload identity sai và destination ngoài allowlist.
+- The payment service calls external payment providers strictly via a controlled egress gateway.
+- Proxies never log `Authorization` headers or payment data in access logs.
+- Certificates rotate automatically with alerts on renewal failures.
+- Policies are code-reviewed and have rollbacks.
+- Direct connections, wrong workload identities, and out-of-allowlist destinations are tested.
 
-### 17.4. Kiểm soát theo lớp
+### 17.4. Layered controls
 
-| Lớp | Kiểm soát |
+| Layer | Control |
 |---|---|
-| Workload | Service account riêng và least privilege |
-| Identity | Certificate và principal được xác minh |
-| Transport | mTLS giữa proxy/workload theo topology |
-| Authorization | Source/destination/operation allowlist |
-| Application | User, order và transaction authorization |
-| Egress | Gateway và destination policy |
-| Operations | Certificate rotation, audit, telemetry và incident response |
+| Workload | Dedicated service accounts and least privilege |
+| Identity | Verified certificates and principals |
+| Transport | mTLS between proxies/workloads per topology |
+| Authorization | Source/destination/operation allowlists |
+| Application | User, order, and transaction authorization |
+| Egress | Gateways and destination policies |
+| Operations | Certificate rotation, auditing, telemetry, and incident response |
 
-## 18. Sai lầm thường gặp
+## 18. Common mistakes
 
-- **Coi bật mTLS là đã bảo mật mesh:** mTLS không thay authorization và application security.
-- **Dùng identity quá rộng:** nhiều service chia sẻ principal khiến khó phân biệt và thu hồi.
-- **Để permissive mode vô thời hạn:** traffic không mTLS vẫn có thể được chấp nhận.
-- **Tin namespace hoặc IP là danh tính:** địa chỉ mạng có thể thay đổi hoặc bị giả lập.
-- **Mở allow policy cho toàn namespace:** workload mới tự động có quyền rộng.
-- **Bỏ qua đường bypass:** direct pod IP, hostNetwork hoặc proxy exclusion có thể bỏ qua enforcement.
-- **Expose control plane/admin endpoint:** attacker có thể sửa route, trust hoặc policy.
-- **Không quản lý CA:** compromise CA có thể ảnh hưởng toàn trust domain.
-- **Không theo dõi certificate renewal:** workload có thể mất kết nối hoặc bị chuyển sang chế độ yếu.
-- **Tin service discovery:** tên service không thay thế workload identity.
-- **Egress không giới hạn:** workload bị xâm nhập có thể kết nối ra ngoài hoặc gọi dịch vụ nội bộ.
-- **Log quá nhiều:** telemetry có thể chứa token, PII và topology.
-- **Không test control plane outage:** hành vi fail-open/closed có thể khác dự kiến.
-- **Upgrade proxy không đồng bộ:** phiên bản cũ còn tồn tại và policy không nhất quán.
-- **Coi mesh thay API gateway hoặc authorization nghiệp vụ:** bỏ sót kiểm soát north-south và object-level.
+- **Equating enabled mTLS with a secure mesh:** mTLS does not replace authorization and application security.
+- **Overbroad identities:** sharing principals across services prevents distinction and clean revocation.
+- **Leaving permissive mode indefinitely:** non-mTLS traffic remains accepted.
+- **Trusting namespaces or IPs as identity:** network addresses change or can be spoofed.
+- **Namespace-wide allow policies:** new workloads automatically inherit broad permissions.
+- **Ignoring bypass paths:** direct pod IPs, `hostNetwork`, or proxy exclusions evade enforcement.
+- **Exposing control plane/admin endpoints:** attackers can alter routes, trust, or policies.
+- **Neglecting CA governance:** CA compromise can affect the entire trust domain.
+- **Failing to monitor certificate renewals:** workloads can lose connectivity or fall back to weaker modes.
+- **Trusting service discovery:** service names do not substitute for workload identity.
+- **Unrestricted egress:** compromised workloads can connect externally or reach internal services.
+- **Excessive logging:** telemetry can leak tokens, PII, and topologies.
+- **Not testing control plane outages:** fail-open/closed behavior may differ from assumptions.
+- **Asymmetric proxy upgrades:** old versions linger and cause policy inconsistencies.
+- **Treating the mesh as a substitute for API gateways or business authorization:** misses north-south and object-level controls.
 
-## 19. Checklist rà soát Service mesh
+## 19. Service mesh review checklist
 
-- [ ] Kiến trúc control plane/data plane và topology sidecar/ambient được lập inventory.
-- [ ] Workload identity riêng, có owner và vòng đời rõ.
-- [ ] Trust domain và quan hệ federation giữa cluster được xác định.
-- [ ] Control plane API, dashboard, webhook và controller được bảo vệ bằng RBAC.
-- [ ] Bootstrap credential và CA signing key được bảo vệ.
-- [ ] mTLS được bật theo policy; ngoại lệ permissive có owner và thời hạn.
-- [ ] Certificate lifetime, rotation, renewal và incident revocation được kiểm thử.
-- [ ] Authorization policy dùng default deny cho service nhạy cảm và least privilege.
-- [ ] Workload identity được kiểm tra độc lập với IP/DNS/namespace.
-- [ ] Service discovery, endpoint và selector chỉ được principal có quyền thay đổi.
-- [ ] Ingress gateway có TLS, hostname, route và forwarded header policy rõ.
-- [ ] Egress được giới hạn; direct network bypass được kiểm soát.
-- [ ] Workload không thể bypass mesh qua port exclusion hoặc cấu hình đặc quyền ngoài policy.
-- [ ] Proxy image, admin interface, listener, route và resource limit được harden.
-- [ ] Telemetry redact token, cookie, PII và dữ liệu nhạy cảm.
-- [ ] Multi-cluster trust không tự động mở quyền cho toàn bộ workload.
-- [ ] Control plane/CA outage và fail-open/fail-closed có hành vi được định nghĩa.
-- [ ] Thành phần mesh, proxy, CNI, webhook và dependency có inventory/SBOM.
-- [ ] Image provenance, version pinning, patch và rollback được quản lý.
-- [ ] Kiểm thử identity, mTLS, authorization, egress, bypass và failure mode được thực hiện trong phạm vi.
-- [ ] Có alert cho policy drift, certificate failure, workload mới và traffic bất thường.
+- [ ] Control plane/data plane architecture and sidecar/ambient topology are inventoried.
+- [ ] Workload identities are distinct with clear owners and lifecycles.
+- [ ] Trust domains and cross-cluster federation relationships are defined.
+- [ ] Control plane APIs, dashboards, webhooks, and controllers are protected with RBAC.
+- [ ] Bootstrap credentials and CA signing keys are protected.
+- [ ] mTLS is enforced per policy; permissive exceptions have owners and expirations.
+- [ ] Certificate lifetimes, rotation, renewals, and incident revocations are tested.
+- [ ] Authorization policies enforce default deny on sensitive services and least privilege.
+- [ ] Workload identities are verified independently of IP/DNS/namespace.
+- [ ] Service discovery, endpoints, and selectors can be modified only by authorized principals.
+- [ ] Ingress gateways enforce explicit TLS, hostname, route, and forwarded header policies.
+- [ ] Egress is restricted; direct network bypasses are controlled.
+- [ ] Workloads cannot bypass the mesh via port exclusions or unauthorized privileged settings.
+- [ ] Proxy images, admin interfaces, listeners, routes, and resource limits are hardened.
+- [ ] Telemetry redacts tokens, cookies, PII, and sensitive data.
+- [ ] Multi-cluster trust does not automatically grant access to all workloads.
+- [ ] Control plane/CA outages and fail-open/fail-closed behaviors are explicitly defined.
+- [ ] Mesh components, proxies, CNIs, webhooks, and dependencies have inventories/SBOMs.
+- [ ] Image provenance, version pinning, patching, and rollbacks are managed.
+- [ ] Testing of identity, mTLS, authorization, egress, bypass, and failure modes is performed within scope.
+- [ ] Alerts exist for policy drift, certificate failures, new workloads, and anomalous traffic.
 
-## Kết luận
+## Conclusion
 
-Service mesh tạo một lớp kiểm soát giao tiếp giữa các workload nhưng đồng thời mở rộng attack surface sang control plane, data plane, proxy, identity, certificate, discovery, policy và gateway. Bảo vệ mesh cần workload identity riêng, mTLS có vòng đời certificate rõ, authorization theo least privilege, kiểm soát ingress/egress và ngăn đường bypass. Control plane, proxy image, telemetry và multi-cluster trust phải được quản lý như hạ tầng đặc quyền. Khi policy được review, version được kiểm soát và failure mode được kiểm thử, mesh có thể hỗ trợ giảm rủi ro giao tiếp service-to-service mà không thay thế authorization và bảo vệ ở tầng ứng dụng.
-
+A service mesh establishes a communication control layer between workloads while simultaneously expanding the attack surface across control planes, data planes, proxies, identities, certificates, discovery, policies, and gateways. Securing a mesh requires distinct workload identities, mTLS with clear certificate lifecycles, least-privilege authorization, ingress/egress controls, and blocking bypass paths. Control planes, proxy images, telemetry, and multi-cluster trust must be governed as privileged infrastructure. When policies are reviewed, versions controlled, and failure modes tested, a mesh reduces service-to-service communication risk without replacing application-layer authorization and defenses.

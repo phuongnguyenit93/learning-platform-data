@@ -1,12 +1,12 @@
-# Domain object authorization trong Spring Security Method Security
+# Domain object authorization in Spring Security Method Security
 
-## 1. Domain object authorization là gì?
+## 1. What is domain object authorization?
 
-**Domain object authorization** (phân quyền trên đối tượng nghiệp vụ) là việc kiểm tra **một chủ thể có được thực hiện một hành động cụ thể trên một đối tượng dữ liệu cụ thể hay không**. Ví dụ: người dùng có được đọc đơn hàng số 42, phê duyệt hóa đơn 77, tải tài liệu của dự án A hoặc sửa một bản ghi thuộc tenant khác hay không.
+**Domain object authorization** is checking **whether a subject is allowed to perform a specific action on a specific data object**. For example: whether a user is allowed to read order 42, approve invoice 77, download a document in project A, or edit a record belonging to another tenant.
 
-Trong hệ thống OAuth 2.0/OIDC, **access token** có thể chứng minh client được cấp scope **orders.read**, và Spring Security có thể ánh xạ scope thành **SCOPE_orders.read**. Tuy nhiên, scope này chỉ trả lời một phần câu hỏi: **được phép gọi loại chức năng nào**. Nó không tự trả lời **được phép đọc đơn hàng nào**.
+In an OAuth 2.0/OIDC system, an **access token** may prove the client was granted the **orders.read** scope, and Spring Security may map that scope to **SCOPE_orders.read**. However, this scope only answers part of the question: **which category of operation the caller may invoke**. It does not by itself answer **which orders they are permitted to read**.
 
-Ví dụ:
+For example:
 
 ~~~http
 GET /api/orders/42 HTTP/1.1
@@ -14,55 +14,55 @@ Host: orders.example.test
 Authorization: Bearer <VALID_ACCESS_TOKEN>
 ~~~
 
-Giả sử token hợp lệ, có **SCOPE_orders.read**, nhưng đơn hàng 42 thuộc người dùng hoặc tổ chức khác. API vẫn phải **từ chối truy cập**, dù token đã được xác thực và scope hợp lệ.
+Suppose the token is valid and carries **SCOPE_orders.read**, yet order 42 belongs to another user or organization. The API must still **deny access**, even though the token is authenticated and the scope is valid.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-- Phân biệt **authentication, scope/role authorization và domain object authorization**.
-- Hiểu lỗi **Broken Object Level Authorization (BOLA)**, thường gắn với **Insecure Direct Object Reference (IDOR)**.
-- Thiết kế policy dựa trên **principal, hành động, tài nguyên, tenant và quan hệ nghiệp vụ**.
-- Thực thi policy trong **Spring Security Method Security**, bao gồm **@PreAuthorize**, **@PostAuthorize**, **@PreFilter**, **@PostFilter** và **hasPermission**.
-- Sử dụng **query scoping** và **transaction** để tránh đọc quá nhiều dữ liệu, lộ danh sách hay lỗi tranh chấp trạng thái.
-- Liên kết phân quyền với **JWT/opaque access token, issuer, audience, scope, thu hồi và phòng chống token bị đánh cắp**.
-- Xây dựng kiểm thử cho cả **HTTP, service method, repository, multi-tenant và concurrency**.
+- Distinguish **authentication, scope/role authorization, and domain object authorization**.
+- Understand **Broken Object Level Authorization (BOLA)**, often associated with **Insecure Direct Object Reference (IDOR)**.
+- Design policies based on **principal, action, resource, tenant, and business relationships**.
+- Enforce policies in **Spring Security Method Security**, including **@PreAuthorize**, **@PostAuthorize**, **@PreFilter**, **@PostFilter**, and **hasPermission**.
+- Use **query scoping** and **transactions** to avoid over-fetching data, leaking listings, or state race conditions.
+- Connect authorization to **JWT/opaque access tokens, issuer, audience, scope, revocation, and stolen-token defenses**.
+- Build tests covering **HTTP, service methods, repositories, multi-tenancy, and concurrency**.
 
-> Nguyên tắc trọng tâm: **Quyền gọi một endpoint không đồng nghĩa quyền thao tác trên mọi đối tượng mà endpoint có thể nhận diện.**
+> Core principle: **Permission to call an endpoint is not synonymous with permission to operate on every object the endpoint can identify.**
 
-## 2. Các tầng kiểm tra bảo mật cần đi cùng nhau
+## 2. Security check layers that must work together
 
-Một API thường có ít nhất bốn tầng:
+An API typically has at least four layers:
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| **Authentication** | Ai hoặc client nào đang gọi? Credential có hợp lệ? | JWT ký đúng, issuer tin cậy, chưa hết hạn |
-| **Token-level authorization** | Token được phát hành cho API và quyền nào? | aud=orders-api, scope=orders.read |
-| **Function-level authorization** | Chủ thể được gọi hành động này không? | Có SCOPE_orders.approve hoặc vai trò approver |
-| **Object-level authorization** | Đối tượng cụ thể có nằm trong phạm vi chủ thể được phép? | Order 42 thuộc tenant A và người gọi có quyền duyệt order 42 |
+| **Authentication** | Which user or client is calling? Is the credential valid? | Properly signed JWT, trusted issuer, unexpired |
+| **Token-level authorization** | Which API and permissions was the token issued for? | aud=orders-api, scope=orders.read |
+| **Function-level authorization** | Is the subject allowed to invoke this action? | Has SCOPE_orders.approve or approver role |
+| **Object-level authorization** | Is the specific object within the scope permitted to the subject? | Order 42 belongs to tenant A and caller is allowed to approve order 42 |
 
-Ngoài ra còn **business invariants**: order đã giao thì không được hủy; hóa đơn quá hạn phê duyệt phải qua quy trình đặc biệt. Những điều kiện này có thể nằm chung trong một domain policy nhưng cần được phân biệt rõ với xác thực danh tính.
+In addition, there are **business invariants**: a shipped order cannot be canceled; an overdue invoice approval must go through a special workflow. These conditions may live inside the same domain policy, but must be clearly distinguished from identity authentication.
 
 ~~~mermaid
 flowchart TD
-    A[HTTP request + access token] --> B{Token hợp lệ về chữ ký hoặc introspection?}
-    B -- Không --> X[401 Unauthorized]
-    B -- Có --> C{Đúng issuer, audience, token type, thời hạn?}
-    C -- Không --> X
-    C -- Có --> D[Chuyển claims thành Authentication/authorities]
-    D --> E{Được gọi hành động này?}
-    E -- Không --> Y[403 Forbidden]
-    E -- Có --> F[Tra đối tượng trong đúng tenant/phạm vi]
-    F --> G{Có quan hệ/quyền trên đối tượng?}
-    G -- Không --> Z[Từ chối hoặc trả 404 theo chính sách]
-    G -- Có --> H{Trạng thái nghiệp vụ cho phép?}
-    H -- Không --> I[Trả lỗi nghiệp vụ phù hợp]
-    H -- Có --> J[Thực hiện thao tác và ghi audit]
+    A[HTTP request + access token] --> B{Token valid by signature or introspection?}
+    B -- No --> X[401 Unauthorized]
+    B -- Yes --> C{Valid issuer, audience, token type, lifetime?}
+    C -- No --> X
+    C -- Yes --> D[Map claims to Authentication/authorities]
+    D --> E{Allowed to invoke this action?}
+    E -- No --> Y[403 Forbidden]
+    E -- Yes --> F[Look up object within right tenant/scope]
+    F --> G{Has relationship/permission on object?}
+    G -- No --> Z[Deny or return 404 per policy]
+    G -- Yes --> H{Business state permits?}
+    H -- No --> I[Return appropriate business error]
+    H -- Yes --> J[Perform operation and record audit]
 ~~~
 
-**Spring Security Method Security** phù hợp để thực thi những quy tắc gần service/domain, tránh chỉ đặt logic ở controller. Tuy nhiên, annotation không tự bảo vệ mọi truy vấn SQL hoặc mọi luồng gọi nội bộ: code cần bảo đảm **mọi đường truy cập dữ liệu** tuân theo policy.
+**Spring Security Method Security** is well suited to enforcing rules near the service/domain layer, avoiding placing logic solely in controllers. However, annotations do not automatically protect every SQL query or internal call path: the code must ensure **all data-access paths** obey the policy.
 
-## 3. BOLA/IDOR: vì sao kiểm tra scope vẫn có thể thất bại?
+## 3. BOLA/IDOR: why scope checks alone can still fail
 
-Một mẫu lỗi phổ biến:
+A common flawed pattern:
 
 ~~~java
 @RestController
@@ -77,40 +77,40 @@ class OrderController {
 }
 ~~~
 
-Đoạn code là ví dụ **cố ý thiếu bảo vệ**, không được sử dụng trong production. Nó chỉ kiểm tra caller có scope **orders.read**, rồi lấy order theo ID bất kỳ. Nếu người dùng A thay ID của đơn hàng mình bằng ID thuộc người dùng B, API có thể trả về dữ liệu của B.
+This snippet is an **intentionally under-protected example** and must not be used in production. It only checks whether the caller has **orders.read** scope, then loads any order by ID. If User A replaces their order ID with an ID belonging to User B, the API can return B's data.
 
 ~~~text
-Người dùng A:
+User A:
   tenant = tenant-a
   subject = user-a
   scope = orders.read
 
 Order 100:
   tenant = tenant-a
-  owner  = user-a       -> Có thể đọc
+  owner  = user-a       -> Readable
 
 Order 101:
   tenant = tenant-a
-  owner  = user-b       -> Không nhất thiết được đọc
+  owner  = user-b       -> Not necessarily readable
 
 Order 200:
   tenant = tenant-b
-  owner  = user-c       -> Không được đọc nếu không có ủy quyền rõ ràng
+  owner  = user-c       -> Unreadable without explicit authorization
 ~~~
 
-**BOLA** xuất hiện khi API không kiểm tra quyền ở mức từng đối tượng. **IDOR** mô tả tình huống API để caller tham chiếu trực tiếp đến một đối tượng (bằng ID, path, document key...) nhưng không thực thi đúng kiểm soát truy cập. Hai thuật ngữ liên quan chặt chẽ, dù phạm vi phân loại không hoàn toàn giống nhau.
+**BOLA** occurs when an API fails to enforce permissions at the individual object level. **IDOR** describes situations where an API lets callers directly reference an object (by ID, path, document key, etc.) without enforcing proper access controls. The two terms are closely related, though their classification scopes are not identical.
 
-Điều cần hiểu đúng:
+Important truths to understand:
 
-- **UUID không đoán được không phải phân quyền.** ID có thể lộ qua URL, log, tài liệu, lịch sử trình duyệt hoặc liên kết được chia sẻ.
-- **JWT hợp lệ không chứng minh quyền sở hữu object.**
-- **Có ROLE_ADMIN ở một ứng dụng khác không cho phép làm admin tại API hiện tại.**
-- **Ẩn nút trong giao diện không bảo vệ API**; caller có thể gửi HTTP request trực tiếp.
-- **Kiểm tra quyền chỉ khi GET** là thiếu; PATCH, DELETE, export, download, bulk update và các luồng job cũng phải được kiểm soát.
+- **Unguessable UUIDs are not authorization.** IDs can leak via URLs, logs, documents, browser history, or shared links.
+- **A valid JWT does not prove object ownership.**
+- **Having ROLE_ADMIN in another application does not make you an admin in the current API.**
+- **Hiding buttons in the UI does not protect the API**; callers can send HTTP requests directly.
+- **Checking permissions only on GET** is incomplete; PATCH, DELETE, export, download, bulk update, and job flows must also be controlled.
 
-## 4. Mô hình policy: ai, làm gì, đối tượng nào, trong điều kiện nào?
+## 4. Policy model: who, doing what, on which object, under what conditions?
 
-Một domain authorization decision có thể được biểu diễn:
+A domain authorization decision can be expressed as:
 
 ~~~text
 decision = permit(
@@ -122,27 +122,27 @@ decision = permit(
 )
 ~~~
 
-### 4.1. Subject: người gọi đã xác thực
+### 4.1. Subject: the authenticated caller
 
-Subject có thể là:
+A subject can be:
 
-- Người dùng đăng nhập qua OAuth/OIDC với **iss**, **sub**, tenant và các authorities.
-- Service account dùng **client_credentials** grant; thường không có “người dùng sở hữu đơn” theo nghĩa thông thường.
-- Một hệ thống tự động thực hiện tác vụ được ủy quyền, mang danh tính dịch vụ và ngữ cảnh delegation rõ ràng.
-- Một admin đang thực hiện chức năng quản trị có kiểm soát, được giám sát bằng audit.
+- A user signed in via OAuth/OIDC with **iss**, **sub**, tenant, and authorities.
+- A service account using the **client_credentials** grant; typically has no "order-owning user" in the usual sense.
+- An automated system performing a delegated task, carrying a service identity and an explicit delegation context.
+- An admin executing a controlled administrative action monitored by audit logs.
 
-Không lấy subject từ tham số do caller tự khai:
+Never take the subject from a caller-supplied parameter:
 
 ~~~http
 GET /api/orders/42?userId=owner-of-order-42
 Authorization: Bearer <TOKEN_OF_SOMEONE_ELSE>
 ~~~
 
-Giá trị **userId** trong query có thể là tham số lọc hay dữ liệu nghiệp vụ, nhưng **không được tự động thay danh tính đã xác thực**. Principal phải được dẫn xuất từ SecurityContext và claims/metadata đã xác minh hoặc từ một cơ chế delegation tin cậy.
+The **userId** value in the query may be a filter parameter or business field, but **must never automatically replace the authenticated identity**. The principal must be derived from SecurityContext and verified claims/metadata, or from a trusted delegation mechanism.
 
-### 4.2. Action: hoạt động được phép
+### 4.2. Action: permitted operations
 
-Một policy nên dùng hành động rõ ràng:
+A policy should use explicit action names:
 
 ~~~text
 order:read
@@ -154,13 +154,13 @@ order:export
 order:delete
 ~~~
 
-**Scope** có thể giới hạn client được phép gọi hành động; **role/permission** có thể mô tả chức trách người dùng; **object policy** quyết định hành động với đối tượng cụ thể.
+**Scope** can restrict which actions a client is permitted to call; **role/permission** can describe user responsibilities; **object policy** decides actions on a specific object.
 
-Ví dụ: người gọi có **SCOPE_orders.approve** và **ROLE_FINANCE_APPROVER** nhưng hóa đơn thuộc tenant khác vẫn phải bị từ chối, trừ khi có delegation được xác minh.
+For example, a caller with **SCOPE_orders.approve** and **ROLE_FINANCE_APPROVER** must still be denied if the invoice belongs to another tenant, unless a verified delegation exists.
 
-### 4.3. Resource: đối tượng và thuộc tính đáng tin cậy
+### 4.3. Resource: the object and trusted attributes
 
-Resource có thể có:
+A resource may carry:
 
 ~~~text
 Order {
@@ -173,36 +173,36 @@ Order {
 }
 ~~~
 
-Những thuộc tính dùng cho phân quyền phải được lấy từ **nguồn dữ liệu authoritative**. Không tin bản sao object do client gửi nếu client có thể thay **tenantId, ownerId, projectId**.
+Attributes used for authorization must come from an **authoritative data source**. Never trust an object copy sent by the client if the client can alter **tenantId, ownerId, projectId**.
 
-### 4.4. Environment: điều kiện ngữ cảnh
+### 4.4. Environment: contextual conditions
 
-Có thể bao gồm:
+These can include:
 
-- Thời gian hiệu lực delegation hoặc quyền chia sẻ.
-- Trạng thái tài khoản, tình trạng khóa hoặc nghỉ việc.
-- Mức xác thực hiện tại, yêu cầu step-up/MFA cho tác vụ nhạy cảm.
-- Phạm vi môi trường production/staging.
-- Trạng thái nghiệp vụ của order/document.
+- Validity window of a delegation or sharing grant.
+- Account status, lockout, or offboarding state.
+- Current authentication assurance level, step-up/MFA requirement for sensitive actions.
+- Production/staging environment scope.
+- Business state of the order/document.
 
-IP address, User-Agent hoặc vị trí mạng có thể hỗ trợ risk scoring nhưng không nên được xem là bằng chứng sở hữu object duy nhất.
+IP address, User-Agent, or network location can inform risk scoring but should not be treated as sole proof of object ownership.
 
-### 4.5. RBAC, ABAC và ReBAC
+### 4.5. RBAC, ABAC, and ReBAC
 
-| Mô hình | Điều kiện chính | Khi phù hợp |
+| Model | Primary basis | When suitable |
 |---|---|---|
-| **RBAC** | Role của subject | Các chức năng có quyền tương đối cố định |
-| **ABAC** | Thuộc tính subject, object, action và environment | Multi-tenant, điều kiện amount/status/department |
-| **ReBAC** | Quan hệ giữa subject và object hoặc nhóm/tổ chức | Chia sẻ tài liệu, membership dự án, cấp quyền qua tổ chức |
-| **ACL** | Danh sách subject/group có quyền với object | Chia sẻ object cụ thể hoặc quyền ngoại lệ |
+| **RBAC** | Subject's role | Functions with relatively fixed permissions |
+| **ABAC** | Attributes of subject, object, action, and environment | Multi-tenancy, amount/status/department conditions |
+| **ReBAC** | Relationships between subject and object or group/organization | Document sharing, project membership, org-inherited permissions |
+| **ACL** | List of subjects/groups with permissions on an object | Per-object sharing or exception permissions |
 
-Một hệ thống có thể dùng nhiều mô hình. Ví dụ policy “được sửa tài liệu nếu có scope documents.write, người dùng là owner **hoặc** có membership EDITOR trong workspace, tài liệu chưa bị khóa” là sự phối hợp role, quan hệ và thuộc tính.
+A system can combine models. For instance, a policy "can edit document if token has scope documents.write, user is owner **or** holds EDITOR membership in the workspace, and document is unlocked" combines roles, relationships, and attributes.
 
-## 5. Nguồn danh tính tin cậy từ JWT và opaque token
+## 5. Trusted identity sources from JWT and opaque tokens
 
-### 5.1. JWT access token
+### 5.1. JWT access tokens
 
-Resource server có thể nhận JWT như:
+A resource server may receive a JWT such as:
 
 ~~~json
 {
@@ -217,36 +217,36 @@ Resource server có thể nhận JWT như:
 }
 ~~~
 
-Chỉ sau khi **JwtDecoder** xác minh chữ ký, **issuer**, **audience**, exp/nbf, loại token và chính sách khác, ứng dụng mới nên diễn giải claims thành danh tính/quyền.
+Only after **JwtDecoder** verifies the signature, **issuer**, **audience**, exp/nbf, token type, and other policies should the application interpret claims as identity/permissions.
 
-Trong Spring Security, scope thường được ánh xạ thành các **GrantedAuthority** có tiền tố **SCOPE_**, ví dụ **SCOPE_orders.read**.
+In Spring Security, scopes are typically mapped to **GrantedAuthority** instances prefixed with **SCOPE_**, such as **SCOPE_orders.read**.
 
-**Quan trọng:** **sub** có phạm vi theo **issuer**; nếu nhận token từ nhiều AS, hai giá trị sub giống nhau không chắc là cùng người. Khóa ánh xạ tài khoản ngoài hệ thống nên xét cặp **(iss, sub)** hoặc một internal ID đã liên kết an toàn.
+**Important:** **sub** is scoped to **issuer**; if accepting tokens from multiple ASes, two identical sub values do not necessarily denote the same person. External account mapping keys should consider the **(iss, sub)** pair or a securely linked internal ID.
 
-Claim **tenant_id** chỉ đáng tin nếu **AS tin cậy cấp nó theo chính sách được kiểm soát**. Đừng coi mọi custom claim đều có cùng mức đảm bảo; một claim do người dùng tự sửa trong profile không nên được phép tạo quyền quản trị.
+The **tenant_id** claim is trustworthy only if a **trusted AS issues it under controlled policy**. Do not treat every custom claim as having the same level of assurance; a user-editable profile claim must never grant administrative privileges.
 
-### 5.2. Opaque access token
+### 5.2. Opaque access tokens
 
-Với opaque access token, API thường gọi **introspection endpoint** đáng tin cậy. Phản hồi có thể chứa **active**, subject, scope và các metadata khác. Tuy nhiên **active=true chưa đồng nghĩa** quyền thao tác với order cụ thể.
+With opaque access tokens, the API typically calls a trusted **introspection endpoint**. The response may include **active**, subject, scope, and other metadata. However, **active=true does not automatically mean** permission to operate on a specific order.
 
-RS vẫn cần:
+The RS must still:
 
-1. Chắc chắn hỏi **đúng AS** và sử dụng kênh/xác thực introspection phù hợp.
-2. Kiểm tra token dành cho API/resource hiện tại bằng audience/resource binding phù hợp.
-3. Xác định subject/client và authorities theo chính sách.
-4. Áp dụng domain object authorization từ database/quan hệ nghiệp vụ.
+1. Ensure it queries the **right AS** and uses appropriate introspection channel/authentication.
+2. Verify the token is intended for the current API/resource via proper audience/resource binding.
+3. Resolve subject/client and authorities per policy.
+4. Enforce domain object authorization against the database/business relationships.
 
-Nếu introspection cache kết quả active, quyền bị thu hồi có thể chưa phản ánh tới API trước khi TTL cache hết hạn. Điều này cần được tính đến khi quản lý quyền nhạy cảm.
+If introspection caches active results, revoked permissions may not take effect at the API until the cache TTL expires. Account for this when managing sensitive permissions.
 
-### 5.3. ID token và refresh token không dùng để gọi API
+### 5.3. ID tokens and refresh tokens are not for calling APIs
 
-**OIDC ID token** dành cho OIDC client xác minh sự kiện đăng nhập; **refresh token** dành cho token endpoint để xin token mới. Resource server phải đòi **access token** đúng issuer/audience/type. Không được nhận ID token có trường email và roles rồi cho truy cập order chỉ vì JWT hợp lệ.
+**OIDC ID tokens** are meant for OIDC clients to verify a login event; **refresh tokens** are meant for the token endpoint to obtain new tokens. Resource servers must require an **access token** with the right issuer/audience/type. Never accept an ID token containing email and roles to grant order access just because its JWT signature is valid.
 
-**Sender-constrained access token** như DPoP/mTLS vẫn cần các kiểm tra bằng chứng sở hữu khóa/chứng chỉ ngoài chữ ký JWT; domain authorization diễn ra **sau** các kiểm tra xác thực token đó. Nó không thay thế kiểm soát theo tenant, object và quan hệ.
+**Sender-constrained access tokens** such as DPoP/mTLS still require key/certificate possession checks beyond the JWT signature; domain authorization runs **after** those token authentication checks. They do not replace tenant, object, and relationship controls.
 
-## 6. Spring Method Security hoạt động như thế nào?
+## 6. How does Spring Method Security work?
 
-Spring Security hỗ trợ thực thi policy ở mức phương thức, thường qua **AOP interception/proxy**. Có thể kích hoạt bằng:
+Spring Security enforces method-level policies, typically via **AOP interception/proxies**. It can be enabled with:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -258,9 +258,9 @@ public class MethodSecurityConfig {
 }
 ~~~
 
-Với cấu hình Spring Security hiện đại, **@EnableMethodSecurity** hỗ trợ **@PreAuthorize**, **@PostAuthorize**, **@PreFilter**, **@PostFilter** theo cấu hình pre/post được bật. Nên kiểm tra tài liệu phiên bản đang chạy nếu tổ chức sử dụng cấu hình tùy biến.
+In modern Spring Security configuration, **@EnableMethodSecurity** supports **@PreAuthorize**, **@PostAuthorize**, **@PreFilter**, and **@PostFilter** according to enabled pre/post settings. Check the documentation for your running version if your organization uses custom configuration.
 
-**@PreAuthorize** đánh giá biểu thức trước khi phương thức thực thi. Ví dụ:
+**@PreAuthorize** evaluates an expression before the method executes. For example:
 
 ~~~java
 @PreAuthorize("hasAuthority('SCOPE_orders.read')")
@@ -269,23 +269,23 @@ public OrderDto getOrder(UUID orderId) {
 }
 ~~~
 
-Điều này bảo vệ **loại hành động**, nhưng chưa kiểm tra owner/tenant của **orderId**. Cần thêm domain guard ở service hoặc query scoping.
+This protects the **action type**, but does not yet verify the owner/tenant of **orderId**. You must add a domain guard in the service or query scoping.
 
-### 6.1. Proxy, lời gọi nội bộ và các lối đi vòng
+### 6.1. Proxies, internal calls, and bypass paths
 
-Method Security dựa trên proxy trong cấu hình phổ biến. Vì vậy:
+Method Security relies on proxies in common configurations. Therefore:
 
-- Gọi một public method được bảo vệ **qua Spring proxy** thì interceptor có cơ hội chạy.
-- **Self-invocation**: một method trong cùng object gọi trực tiếp method được annotate có thể **bỏ qua proxy**, khiến annotation không được áp dụng.
-- Một object tự tạo bằng **new** ngoài Spring container có thể không được intercept.
-- Private/final methods và kiểu proxy có thể làm annotation không được áp dụng như mong đợi; cần kiểm tra tương thích proxy, visibility và phiên bản.
-- Một đường truy cập khác như batch job, message consumer hay scheduled task có thể gọi repository/domain mà **không đi qua service method đã bảo vệ**.
+- Calling a protected public method **through a Spring proxy** gives the interceptor an opportunity to run.
+- **Self-invocation**: a method in the same object directly calling an annotated method can **bypass the proxy**, causing the annotation not to be applied.
+- An object manually instantiated with **new** outside the Spring container will not be intercepted.
+- Private/final methods and proxy modes can prevent annotations from applying as expected; check proxy compatibility, visibility, and version.
+- Alternative access paths such as batch jobs, message consumers, or scheduled tasks may invoke repositories/domains **without going through protected service methods**.
 
-Giải pháp là đặt policy ở ranh giới domain/service rõ ràng, tổ chức bean gọi qua proxy khi dựa vào Method Security và **kiểm thử đường đi thực tế**. Không coi annotation là thay thế cho toàn bộ thiết kế truy cập dữ liệu.
+The solution is to place policies at clear domain/service boundaries, structure beans to call via proxies when relying on Method Security, and **test the real paths**. Never treat annotations as a substitute for overall data-access design.
 
-### 6.2. Cách lấy parameter trong SpEL
+### 6.2. Resolving parameters in SpEL
 
-Một biểu thức dùng **#orderId** phụ thuộc vào việc Spring có thể xác định tên tham số từ metadata/biên dịch hay annotation phù hợp:
+An expression using **#orderId** depends on Spring being able to resolve the parameter name from compiler/metadata or a suitable annotation:
 
 ~~~java
 @PreAuthorize("@orderAccess.canRead(authentication, #orderId)")
@@ -294,11 +294,11 @@ public OrderDto getOrder(UUID orderId) {
 }
 ~~~
 
-Nếu runtime không có thông tin tên tham số, expression có thể không nhận được **#orderId**. Với Java, cần biên dịch có parameter metadata phù hợp hoặc dùng annotation tham số mà Method Security hỗ trợ, và **kiểm thử chính xác biểu thức**. Đừng xử lý lỗi parameter binding bằng cách thay thế kiểm tra owner/tenant bằng điều kiện luôn đúng.
+If runtime lacks parameter name metadata, the expression may fail to resolve **#orderId**. With Java, compile with appropriate parameter metadata or use the parameter annotation supported by Method Security, and **test the exact expression**. Never fix parameter binding errors by replacing owner/tenant checks with an always-true condition.
 
-## 7. Cách 1: policy bean được gọi từ @PreAuthorize
+## 7. Approach 1: policy bean invoked from @PreAuthorize
 
-Spring Security cho phép gọi một Spring bean trong expression. Ví dụ áp dụng policy cho method đọc order:
+Spring Security allows invoking a Spring bean inside expressions. Example applying a policy to an order-reading method:
 
 ~~~java
 @Service
@@ -349,35 +349,35 @@ public class OrderAccess {
 }
 ~~~
 
-Các kiểu **ActorResolver**, **Actor**, **OrderRepository** và **OrderDto** ở trên là **domain abstractions minh họa**, không phải classes mặc định của Spring. Chúng cần được triển khai theo database và hợp đồng danh tính thực tế. Hàm **existsReadableById** phải tính đủ owner, delegation và quan hệ membership theo policy.
+**ActorResolver**, **Actor**, **OrderRepository**, and **OrderDto** above are **illustrative domain abstractions**, not default Spring classes. They must be implemented according to your actual database and identity contract. **existsReadableById** must account for owner, delegation, and membership relationships per policy.
 
-Ý nghĩa:
+Meaning:
 
-1. **hasAuthority** đòi scope cấp chức năng đọc.
-2. **orderAccess.canRead** xác định subject có quyền đọc **orderId cụ thể**.
-3. Method được gọi chỉ nếu cả hai điều kiện đúng.
+1. **hasAuthority** requires the functional read scope.
+2. **orderAccess.canRead** determines whether the subject has permission to read **this specific orderId**.
+3. The method executes only if both conditions are true.
 
-### 7.1. Điểm yếu của cách kiểm tra trước rồi đọc lại
+### 7.1. Weakness of checking upfront and reading again
 
-Mẫu trên có thể **truy vấn hai lần**:
+The pattern above can **query twice**:
 
 ~~~text
 T1: existsReadableById(orderId, tenant, actor) -> true
-T2: quyền chia sẻ hoặc owner thay đổi
-T3: findById(orderId) -> trả object theo trạng thái mới
+T2: sharing permission or owner changes
+T3: findById(orderId) -> returns object under new state
 ~~~
 
-Đây là rủi ro **time-of-check/time-of-use (TOCTOU)**: kiểm tra quyền và thực hiện thao tác có thể dựa trên hai snapshot khác nhau. Với dữ liệu nhạy cảm hoặc cập nhật trạng thái, nên ưu tiên **query scoping trong cùng giao dịch**, điều kiện cập nhật atomically, hoặc locking/consistency mechanism phù hợp.
+This is a **time-of-check/time-of-use (TOCTOU)** risk: the permission check and the operation may observe two different snapshots. For sensitive data or state updates, prefer **query scoping inside the same transaction**, atomic conditional updates, or suitable locking/consistency mechanisms.
 
-Ngoài ra, method bên trong đang dùng **findById không có tenant filter**, nên nếu có logic khác vô tình bỏ annotation, dữ liệu có thể lộ. Phương án an toàn hơn là **truy xuất object trong phạm vi đã được phép ngay từ repository**, như phần tiếp theo.
+Additionally, the inner method calls **findById without a tenant filter**, so if another code path accidentally omits the annotation, data can leak. A safer approach is **fetching the object already scoped to permitted access in the repository**, as shown next.
 
-## 8. Cách 2: query scoping và domain policy trong transaction
+## 8. Approach 2: query scoping and domain policy inside a transaction
 
-Đối với domain object authorization, cách mạnh hơn là **không truy xuất object ngoài phạm vi được phép** ngay từ truy vấn.
+For domain object authorization, a stronger approach is **never fetching objects outside the permitted scope** in the query itself.
 
-### 8.1. Truy xuất một order được phép đọc
+### 8.1. Fetching a readable order
 
-Pseudocode Java/Spring:
+Java/Spring pseudocode:
 
 ~~~java
 @Service
@@ -405,9 +405,9 @@ public class OrderService {
 }
 ~~~
 
-Trong ví dụ này, **query scoping** nằm trong **findReadableById**. Repository phải bảo đảm trả dữ liệu chỉ khi subject có quyền, không chỉ so khớp tenant một cách hình thức.
+In this example, **query scoping** lives inside **findReadableById**. The repository must ensure data is returned only when the subject has permission, not merely by nominally matching the tenant.
 
-SQL minh họa cho policy “owner hoặc thành viên có quyền đọc dự án”:
+Illustrative SQL for the policy "owner or project member with order-read permission":
 
 ~~~sql
 SELECT o.*
@@ -428,60 +428,60 @@ WHERE o.id = :order_id
   );
 ~~~
 
-Đây là SQL **mô hình hóa policy**, cần điều chỉnh schema/DB engine, group membership, expiry, trạng thái tài khoản và authorization của sản phẩm. Hai tham số **trusted_tenant_id** và **trusted_subject_id** phải lấy từ principal đã xác thực hoặc internal mapping, **không** từ query parameter do caller tự quyết.
+This SQL **models the policy** and must be adapted to your schema/DB engine, group memberships, expiry, account status, and product authorization rules. The two parameters **trusted_tenant_id** and **trusted_subject_id** must come from the verified principal or internal mapping—**never** from caller-supplied query parameters.
 
-Lợi ích:
+Benefits:
 
-- Object trái quyền **không được trả về từ repository**.
-- Hạn chế lộ dữ liệu do các bước DTO mapping/serialization/cache được gọi trước khi check.
-- Dễ áp dụng cho danh sách có phân trang bằng cùng điều kiện truy vấn.
-- Có thể dùng transaction/locking để gắn kiểm tra với thao tác dữ liệu.
+- Unauthorized objects **are never returned from the repository**.
+- Reduces leaks caused by DTO mapping/serialization/caching running before checks.
+- Easily extends to paginated lists using the same query conditions.
+- Can use transactions/locking to bind checks to data operations.
 
-### 8.2. Vì sao đôi khi trả 404 thay vì 403?
+### 8.2. Why return 404 instead of 403 sometimes?
 
-Với object không thuộc phạm vi của caller, API có thể chọn **404 Not Found** để không tiết lộ object có tồn tại trong tenant khác. Đây là quyết định **thiết kế giao thức/kinh doanh**, không phải một “mẹo” thay authorization.
+For objects outside the caller's scope, an API may choose **404 Not Found** to avoid disclosing whether the object exists in another tenant. This is a **protocol/business design decision**, not a "trick" replacing authorization.
 
-- **401:** token thiếu hoặc không hợp lệ cho endpoint protected.
-- **403:** principal đã xác thực nhưng bị từ chối vì không có quyền.
-- **404:** có thể dùng để tránh tiết lộ sự tồn tại của object mà caller không được phép xem, áp dụng nhất quán.
+- **401:** missing or invalid token on a protected endpoint.
+- **403:** authenticated principal denied due to lack of permission.
+- **404:** may be used to avoid revealing the existence of objects the caller may not view, applied consistently.
 
-Dù trả 403 hay 404, **không được truy xuất/trả body nhạy cảm** trước khi quyết định. Nên tránh phân biệt object không tồn tại với object không được phép qua response time/error details một cách không cần thiết; vẫn cần audit đầy đủ ở phía server.
+Whether returning 403 or 404, **never fetch/return sensitive bodies** before deciding. Avoid unnecessarily distinguishing non-existent objects from unauthorized objects via response times or error details; maintain full server-side auditing.
 
-### 8.3. Vì sao repository filter không thay toàn bộ policy?
+### 8.3. Why repository filters do not replace the entire policy
 
-Repository filter tốt cho những điều kiện có thể biểu diễn bằng SQL (tenant, owner, membership, status). Nhưng một số policy cần:
+Repository filters work well for conditions expressible in SQL (tenant, owner, membership, status). However, some policies require:
 
-- Thời hạn delegation hoặc role cấp qua service khác.
-- Quy tắc phân tách nhiệm vụ (người tạo không được phê duyệt chính mình).
-- Đòi hỏi MFA gần đây hoặc step-up authentication.
-- Ràng buộc nghiệp vụ phức tạp sau khi tải aggregate.
+- Delegation expiry or roles granted via another service.
+- Separation-of-duties rules (the creator cannot approve their own request).
+- Requiring recent MFA or step-up authentication.
+- Complex business constraints evaluated after loading an aggregate.
 
-Các điều kiện đó cần kiểm tra bổ sung ở domain/service **trong ranh giới transaction thích hợp**, không chỉ dựa vào WHERE tenant_id.
+Those conditions require additional checks in the domain/service **within an appropriate transaction boundary**, not merely `WHERE tenant_id`.
 
-## 9. Bảo vệ thao tác thay đổi dữ liệu (write authorization)
+## 9. Protecting data-modifying operations (write authorization)
 
-Mẫu chỉ kiểm tra ở controller hoặc chỉ lọc GET thường bỏ sót những đường **UPDATE/DELETE/APPROVE**.
+Patterns that check only at the controller or only filter GETs often miss **UPDATE/DELETE/APPROVE** paths.
 
-Một thao tác phê duyệt order có thể cần:
+An order approval operation may require:
 
-- Access token có **SCOPE_orders.approve**.
-- Principal có role/permission approver được AS/identity system tin cậy cấp.
-- Order thuộc tenant được phép.
-- Caller có quan hệ approver với project hoặc bộ phận.
-- Caller không phải người đã tạo order (separation of duties).
-- Order đang ở trạng thái **PENDING**.
-- Giá trị đơn hàng không vượt hạn mức phê duyệt của caller.
+- Access token with **SCOPE_orders.approve**.
+- Principal holds an approver role/permission granted by a trusted AS/identity system.
+- Order belongs to a permitted tenant.
+- Caller has an approver relationship to the project or department.
+- Caller is not the order creator (separation of duties).
+- Order is currently in **PENDING** state.
+- Order amount does not exceed the caller's approval limit.
 
 ~~~mermaid
 flowchart TD
-    A[Approve order ID] --> B{Đủ scope và permission chức năng?}
-    B -- Không --> X[403]
-    B -- Có --> C[Load order trong đúng tenant có lock/transaction]
-    C --> D{Được phép với đối tượng?}
-    D -- Không --> X
-    D -- Có --> E{Trạng thái và hạn mức hợp lệ?}
-    E -- Không --> Y[Lỗi nghiệp vụ phù hợp]
-    E -- Có --> F[Chuyển trạng thái và lưu cùng transaction]
+    A[Approve order ID] --> B{Sufficient scope and functional permission?}
+    B -- No --> X[403]
+    B -- Yes --> C[Load order in right tenant with lock/transaction]
+    C --> D{Permitted on object?}
+    D -- No --> X
+    D -- Yes --> E{Valid state and limit?}
+    E -- No --> Y[Appropriate business error]
+    E -- Yes --> F[Transition state and save in same transaction]
 ~~~
 
 Pseudocode:
@@ -519,21 +519,21 @@ public class OrderApprovalService {
 }
 ~~~
 
-Đây là **pseudocode định hướng**, còn thiếu imports, constructors và domain classes. Hàm **findForUpdateByIdAndTenantId** hàm ý thao tác đọc có locking/consistency phù hợp với database, không phải method chuẩn của Spring Data có sẵn. Nếu policy cần kiểm tra membership từ bảng khác, cần bảo đảm chính các trạng thái liên quan có tính nhất quán thích hợp, không chỉ lock hàng order.
+This is **illustrative pseudocode**, omitting imports, constructors, and domain classes. **findForUpdateByIdAndTenantId** implies a read operation with database-appropriate locking/consistency, not a built-in Spring Data method. If the policy also inspects memberships from another table, ensure related state has appropriate consistency rather than locking only the order row.
 
-### 9.1. Chống TOCTOU khi permission thay đổi
+### 9.1. Preventing TOCTOU when permissions change
 
-Ngay cả transaction cũng không tự bảo đảm toàn bộ quan hệ membership không đổi nếu dữ liệu quyền nằm ở bảng/service khác, hoặc transaction isolation không phù hợp. Có thể cần:
+Even a transaction does not automatically guarantee all membership relationships remain unchanged if entitlement data lives in another table/service or transaction isolation is insufficient. You may need:
 
-- Khóa hoặc version của object và những quan hệ quyền liên quan.
-- Optimistic locking cho bản ghi trạng thái quan trọng.
-- Conditional update theo tenant, owner, status và version.
-- Thiết kế quyết định quyền ở một policy/authorization service có tính nhất quán rõ ràng.
-- Kiểm soát external authorization service failure: **không mặc định cho phép** khi không xác minh được quyền.
+- Locks or versions on the object and related permission records.
+- Optimistic locking on critical state records.
+- Conditional updates scoped by tenant, owner, status, and version.
+- Evaluating authorization decisions in a policy/authorization service with clear consistency guarantees.
+- Handling external authorization service failures: **never allow by default** when permissions cannot be verified.
 
-### 9.2. Không tin ownerId/tenantId khi tạo hoặc sửa object
+### 9.2. Do not trust ownerId/tenantId when creating or editing objects
 
-Request như:
+A request like:
 
 ~~~json
 {
@@ -543,13 +543,13 @@ Request như:
 }
 ~~~
 
-không được khiến server tạo record thuộc tenant B chỉ vì JSON chứa chuỗi đó. Nếu subject chỉ được phép tạo trong tenant A, server phải xác định owner/tenant từ **trusted principal + policy**, hoặc kiểm tra rõ delegation hợp lệ khi client yêu cầu thay người khác.
+must not cause the server to create a record in tenant B just because the JSON contains that string. If the subject is only allowed to create in tenant A, the server must determine owner/tenant from the **trusted principal + policy**, or explicitly verify valid delegation when a client acts on behalf of someone else.
 
-Đối với PATCH/PUT, không cho phép caller sửa **ownerId, tenantId, approvalStatus, accessControlList** ngoài các workflow phân quyền đã định. Mass assignment của trường quyền có thể là đường đi vòng domain object authorization.
+For PATCH/PUT, prevent callers from modifying **ownerId, tenantId, approvalStatus, accessControlList** outside defined authorization workflows. Mass assignment of authorization fields can bypass domain object authorization.
 
-## 10. @PostAuthorize: kiểm tra object sau khi phương thức trả về
+## 10. @PostAuthorize: checking the object after a method returns
 
-**@PostAuthorize** cho phép kiểm tra đối tượng kết quả của phương thức qua biến **returnObject** trong Spring Expression Language. Ví dụ về một phương thức **chỉ đọc**:
+**@PostAuthorize** allows inspecting a method's return object via the **returnObject** variable in Spring Expression Language. Example for a **read-only** method:
 
 ~~~java
 @PostAuthorize(
@@ -563,51 +563,51 @@ public DocumentDto readDocument(UUID documentId) {
 }
 ~~~
 
-**@documentPolicy** là bean tự xây dựng và phải đánh giá đúng issuer/subject/tenant, owner, membership, thời hạn sharing và chính sách domain. Đoạn code không phải giải pháp hoàn chỉnh; ví dụ trả null chỉ minh họa biểu thức returnObject, còn production nên có chiến lược xử lý not found và denied rõ ràng.
+**@documentPolicy** is a custom bean and must accurately evaluate issuer/subject/tenant, owner, membership, sharing expiry, and domain policies. The snippet is not a complete solution; returning null only illustrates the returnObject expression, whereas production should have explicit not-found and denied handling.
 
-Quá trình logic:
+Logical flow:
 
 ~~~text
 Caller
-  -> Method được chạy, trả object
-  -> Method Security kiểm tra returnObject
-  -> Nếu không được phép: ném AccessDeniedException
-  -> Nếu được phép: trả object cho caller
+  -> Method runs, returns object
+  -> Method Security inspects returnObject
+  -> If unauthorized: throws AccessDeniedException
+  -> If authorized: returns object to caller
 ~~~
 
-### 10.1. Giới hạn của @PostAuthorize
+### 10.1. Limitations of @PostAuthorize
 
-- **Phương thức đã chạy trước khi policy được kiểm tra**. Nó có thể đã gọi DB, service khác hoặc tạo log chứa dữ liệu.
-- Không dùng **@PostAuthorize làm biện pháp duy nhất cho thao tác ghi** như chuyển tiền, phê duyệt, gửi email, xóa tệp: tác dụng phụ có thể đã xảy ra trước khi bị từ chối.
-- Nếu đối tượng được cache, publish event, gửi đến hệ thống khác hoặc log trước khi expression đánh giá, đã có nguy cơ lộ dữ liệu.
-- Nếu method trả dữ liệu rất lớn, toàn bộ object có thể đã được tải/serialize nội bộ gây chi phí và tăng bề mặt lộ dữ liệu.
-- Nếu policy phụ thuộc vào trạng thái DB, trạng thái có thể đổi giữa lúc load và lúc check.
+- **The method has already run before the policy is checked.** It may have queried the DB, called other services, or produced logs containing data.
+- Never use **@PostAuthorize as the sole safeguard for write operations** such as transferring funds, approving, sending emails, or deleting files: side effects may have already occurred before denial.
+- If the object was cached, published as an event, sent to another system, or logged before the expression ran, a data leak risk already exists.
+- If the method returns very large data, the entire object may already have been loaded/internally serialized, wasting resources and enlarging the leak surface.
+- If the policy depends on DB state, that state may change between load and check.
 
-**Ưu tiên:** kiểm tra phân quyền trước hoặc **thực hiện truy vấn có scope ngay từ repository**. Dùng @PostAuthorize chủ yếu như lớp bảo vệ bổ sung cho **read-only method** có đầu ra nhỏ, khi mô hình và performance cho phép.
+**Preference:** check authorization upfront or **perform scoped queries directly in the repository**. Use @PostAuthorize primarily as an additional defensive layer for **read-only methods** with small outputs when the model and performance permit.
 
-### 10.2. Khi nào nên kiểm tra bằng object thay vì ID?
+### 10.2. When to check using the object instead of the ID?
 
-Một policy có thể yêu cầu nhiều thuộc tính của object, ví dụ **classification**, **owner**, **project**, **status**, **document ACL**. Việc đưa object thật đã được load vào policy giúp kiểm tra đầy đủ hơn việc chỉ so ID.
+A policy may require multiple attributes of the object, such as **classification**, **owner**, **project**, **status**, **document ACL**. Passing the real loaded object into the policy allows richer checks than comparing an ID alone.
 
-Nhưng logic vẫn phải được đặt trong ranh giới tin cậy: object được tải từ database authoritative, không phải object do client tự gửi; các thay đổi stateful cần thực thi cùng transaction/lock phù hợp.
+Still, logic must remain inside trusted boundaries: the object must be loaded from an authoritative database, never supplied directly by the client; stateful changes must execute under appropriate transactions/locks.
 
-## 11. @PreFilter, @PostFilter và vấn đề danh sách
+## 11. @PreFilter, @PostFilter, and collection issues
 
-Spring Security Method Security có **@PreFilter** và **@PostFilter** để lọc các phần tử của collection phù hợp chính sách.
+Spring Security Method Security offers **@PreFilter** and **@PostFilter** to filter elements of a collection according to a policy.
 
-Ví dụ đọc một tập tài liệu nhỏ:
+Example reading a small set of documents:
 
 ~~~java
 @PostFilter("@documentPolicy.canRead(authentication, filterObject)")
 public List<DocumentDto> recentDocuments() {
-    // Chỉ minh họa một tập nhỏ đã được tải từ nguồn tin cậy.
+    // Illustrates only a small set loaded from a trusted source.
     return repository.findRecentDocuments();
 }
 ~~~
 
-**filterObject** là biến expression đại diện cho từng phần tử đang được lọc. Cú pháp và loại collection được hỗ trợ phụ thuộc vào API/phiên bản; hãy kiểm thử với chính kiểu trả về của method.
+**filterObject** is the expression variable representing each element being filtered. Exact syntax and supported collection types depend on the API/version; test against your method's actual return type.
 
-Đối với input collection:
+For an input collection:
 
 ~~~java
 @PreFilter(
@@ -615,36 +615,36 @@ public List<DocumentDto> recentDocuments() {
     filterTarget = "documents"
 )
 public void updateMany(List<Document> documents) {
-    // Chỉ phù hợp nếu policy chủ đích bỏ qua object không được phép.
+    // Appropriate only if policy intentionally skips unauthorized objects.
 }
 ~~~
 
-### 11.1. Vì sao không nên dùng @PostFilter cho mọi danh sách?
+### 11.1. Why not use @PostFilter for every list?
 
-Giả sử API trả về 10.000 hóa đơn của toàn hệ thống rồi PostFilter giữ lại 12 hóa đơn thuộc caller:
+Suppose an API fetches 10,000 invoices across the entire system and PostFilter keeps 12 invoices belonging to the caller:
 
-- Dữ liệu trái quyền vẫn đã được **đọc vào bộ nhớ**.
-- Truy vấn có thể tiêu tốn CPU/RAM lớn dù caller chỉ được xem rất ít.
-- **Pagination sai:** lọc sau phân trang có thể khiến trang trả ít phần tử, total count hoặc thứ tự chứa thông tin từ tenant khác.
-- Thống kê, export hoặc aggregation có thể bị tính từ dữ liệu chưa được lọc.
-- Rủi ro log/cache/serialization dữ liệu trung gian ngoài chủ đích.
+- Unauthorized data was still **loaded into memory**.
+- Queries can consume significant CPU/RAM even though the caller sees very few items.
+- **Broken pagination:** filtering after pagination can yield fewer items per page, incorrect total counts, or ordering influenced by another tenant's data.
+- Statistics, exports, or aggregations may be computed from unfiltered data.
+- Risk of unintended intermediate data logging/caching/serialization.
 
-Do đó với danh sách lớn, **lọc trong truy vấn** là lựa chọn chính. @PostFilter chỉ thích hợp cho tập nhỏ hoặc một lớp phòng vệ phụ đã được cân nhắc rõ.
+Therefore, for large lists, **filtering inside the query** is the primary choice. @PostFilter is suitable only for small sets or a carefully evaluated secondary defensive layer.
 
-### 11.2. Khi nào @PreFilter có thể nguy hiểm?
+### 11.2. When can @PreFilter be dangerous?
 
-Nếu phương thức dự kiến **từ chối toàn bộ batch** khi có một phần tử không đủ quyền, nhưng @PreFilter chỉ loại bớt phần tử rồi xử lý phần còn lại, caller có thể nhận thành công một phần ngoài hợp đồng nghiệp vụ. Ví dụ thanh toán batch có thể yêu cầu **all-or-nothing**.
+If a method is expected to **reject the entire batch** when one element lacks permission, yet @PreFilter strips that element and processes the remainder, the caller may receive partial success violating the business contract. For example, batch payments may require **all-or-nothing** semantics.
 
-Cần xác định rõ policy:
+Define the policy explicitly:
 
-- **All-or-nothing:** kiểm tra mọi phần tử và từ chối toàn bộ nếu có một phần tử không được phép.
-- **Partial processing:** chỉ xử lý phần tử hợp lệ, nhưng API phải trả rõ phần nào thành công/thất bại và không làm lộ thông tin phần tử không được phép.
+- **All-or-nothing:** check every element and reject the whole batch if any element is unauthorized.
+- **Partial processing:** process only valid elements, while the API clearly reports which succeeded/failed without leaking unauthorized item details.
 
-Không dùng lọc collection như một cách “lặng lẽ bỏ qua lỗi” khi hệ thống tài chính yêu cầu atomicity.
+Do not use collection filtering as a way to "silently ignore errors" when financial systems require atomicity.
 
-## 12. hasPermission và PermissionEvaluator
+## 12. hasPermission and PermissionEvaluator
 
-Spring Security hỗ trợ biểu thức **hasPermission** nếu cấu hình **PermissionEvaluator** phù hợp. Nó cho phép biểu diễn policy theo **object + permission**:
+Spring Security supports the **hasPermission** expression when an appropriate **PermissionEvaluator** is configured. It expresses policies in terms of **object + permission**:
 
 ~~~java
 @PreAuthorize("hasPermission(#orderId, 'Order', 'read')")
@@ -653,14 +653,14 @@ public OrderDto readOrder(UUID orderId) {
 }
 ~~~
 
-Có hai cách kiểm tra thường gặp:
+Two common invocation forms exist:
 
-1. Truyền **object** đã có: hasPermission(object, 'read').
-2. Truyền **object ID và type**: hasPermission(id, 'Order', 'read').
+1. Passing an existing **object**: hasPermission(object, 'read').
+2. Passing an **object ID and type**: hasPermission(id, 'Order', 'read').
 
-**Default PermissionEvaluator không tự biết ownership hoặc ACL của hệ thống.** Cần tự triển khai đúng policy, repository và quản lý principal.
+**The default PermissionEvaluator does not automatically understand your system's ownership or ACLs.** You must implement the policy, repository, and principal handling yourself.
 
-### 12.1. Ví dụ lớp triển khai PermissionEvaluator
+### 12.1. Example PermissionEvaluator implementation
 
 ~~~java
 import java.io.Serializable;
@@ -731,17 +731,17 @@ public final class OrderPermissionEvaluator
     }
 
     private boolean canApprove(Actor actor, Order order) {
-        // Đây mới là ví dụ đơn giản, cần policy thực tế.
+        // Simplified example only; production policies differ.
         return canRead(actor, order) && order.isPending();
     }
 }
 ~~~
 
-**Lưu ý:** Các class **OrderRepository**, **Actor**, **ActorResolver**, **Order** là mô hình ứng dụng giả định. Cần import **UUID**, tự triển khai constructor/domain classes và cấu hình expression handler. **canApprove** được minh họa đơn giản; trong nhiều nghiệp vụ người tạo đơn **không được tự phê duyệt**, vì vậy production cần rule khác.
+**Note:** **OrderRepository**, **Actor**, **ActorResolver**, and **Order** are hypothetical application models. You must import **UUID**, implement constructors/domain classes, and configure the expression handler. **canApprove** is simplified for illustration; in many domains the order creator **cannot self-approve**, so production requires additional rules.
 
-### 12.2. Gắn PermissionEvaluator vào Method Security
+### 12.2. Wiring PermissionEvaluator into Method Security
 
-Một cách cấu hình cho Spring Security hỗ trợ **MethodSecurityExpressionHandler**:
+One way to configure Spring Security to support **MethodSecurityExpressionHandler**:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -768,24 +768,24 @@ class MethodSecurityConfiguration {
 }
 ~~~
 
-Đoạn cấu hình thể hiện cách đăng ký expression handler và giả định có bean **PermissionEvaluator** do ứng dụng cung cấp. Tùy phiên bản Spring Security, lifecycle tạo handler và điểm mở rộng có thể khác; cần kiểm tra tài liệu ứng với phiên bản hiện dùng. Với policy đơn giản, dùng **@policyBean.method(authentication, id)** thường dễ đọc, debug và test hơn.
+This snippet shows how to register the expression handler and assumes the application provides a **PermissionEvaluator** bean. Depending on Spring Security version, handler lifecycle and extension points may vary; consult documentation for your version. For straightforward policies, **@policyBean.method(authentication, id)** is often easier to read, debug, and test.
 
-### 12.3. Những giới hạn của PermissionEvaluator
+### 12.3. Limitations of PermissionEvaluator
 
-- Một lời gọi hasPermission có thể tạo **một truy vấn DB**. Với danh sách nhiều phần tử, dễ tạo lỗi **N+1 queries**.
-- Policy có thể bị gọi ngoài transaction mong muốn.
-- Trả về true/false không tự thực hiện **query scoping** cho danh sách.
-- Nếu nhận **Object** từ dữ liệu client gửi, cần xác định object có nguồn tin cậy trước khi dùng thuộc tính của nó.
-- Việc dùng hasPermission với ID vẫn phải xử lý **concurrency và TOCTOU** khi method sau đó đọc/ghi object.
-- **Exception hoặc policy service unavailable** không nên mặc định biến thành allow.
+- A single hasPermission call may execute **a DB query**. Over large lists, this easily causes **N+1 queries**.
+- The policy may be invoked outside the intended transaction.
+- Returning true/false does not automatically perform **query scoping** for lists.
+- If accepting an **Object** from client input, verify the object comes from a trusted source before using its attributes.
+- Using hasPermission with an ID still requires handling **concurrency and TOCTOU** when the method later reads/writes the object.
+- **Exceptions or policy service unavailability** must never default to allow.
 
-## 13. Truy vấn danh sách, phân trang, tìm kiếm và export
+## 13. List queries, pagination, search, and exports
 
-**BOLA không chỉ xảy ra với /{id}.** Danh sách và tìm kiếm cũng có thể lộ dữ liệu ngoài phạm vi người dùng.
+**BOLA does not happen only on /{id}.** Listings and searches can also expose data outside the user's scope.
 
-### 13.1. Query scoping cho danh sách
+### 13.1. Query scoping for lists
 
-Ví dụ SQL:
+SQL example:
 
 ~~~sql
 SELECT o.*
@@ -807,30 +807,30 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT :page_size OFFSET :offset;
 ~~~
 
-Cùng **điều kiện authorization** phải được áp dụng cho:
+The same **authorization predicates** must apply to:
 
-- Query nội dung từng trang.
-- Query **COUNT(*)** dùng tính total elements/pages.
-- Query **sort/filter/search**.
-- Query **aggregate** như tổng số đơn, tổng giá trị và báo cáo.
-- Export CSV/PDF, background jobs, email report và search index.
-- Truy vấn join sang tài nguyên phụ; không chỉ bảo vệ bảng chính.
+- Page-content queries.
+- **COUNT(*)** queries computing total elements/pages.
+- **Sort/filter/search** queries.
+- **Aggregate** queries such as order counts, total amounts, and reports.
+- CSV/PDF exports, background jobs, email reports, and search indexes.
+- Queries joining to secondary resources; do not guard only the primary table.
 
-Nếu query trang có tenant filter nhưng query count không có, response vẫn có thể **lộ số lượng object của tenant khác**. Nếu filter ở Java sau phân trang, kết quả có thể ít phần tử, bỏ sót bản ghi hợp lệ và gây metadata sai.
+If the page query filters by tenant but the count query does not, the response can still **leak the number of objects in another tenant**. Filtering in Java after pagination can yield partial pages, omit valid records, and corrupt metadata.
 
-### 13.2. Search index và cache
+### 13.2. Search indexes and caches
 
-Khi tìm kiếm qua Elasticsearch/OpenSearch hoặc cache kết quả:
+When searching via Elasticsearch/OpenSearch or caching results:
 
-- Truy vấn index phải mang điều kiện tenant/ACL hoặc filter phía service bảo đảm không xuất object không được phép.
-- Kiểm tra quyền ở thời điểm **trả kết quả**, không chỉ lúc indexing vì ACL có thể thay đổi.
-- Cache một list hoặc object cần key chứa **ngữ cảnh principal/tenant/policy** phù hợp; không cache kết quả của tenant A rồi phục vụ cho B.
-- Dữ liệu được chia sẻ theo thời hạn cần có cơ chế invalidation khi revoke.
-- Không gửi raw query đã chứa credential hoặc claims nhạy cảm vào search telemetry.
+- Index queries must carry tenant/ACL predicates or service-side filters ensuring unauthorized objects are never emitted.
+- Check permissions at **query response time**, not just at indexing time, because ACLs can change.
+- Caching a list or object requires keys containing the appropriate **principal/tenant/policy context**; never cache tenant A's results and serve them to B.
+- Time-limited shared data needs invalidation mechanisms upon revocation.
+- Never send raw queries containing credentials or sensitive claims to search telemetry.
 
 ### 13.3. Bulk operations
 
-Với API như:
+For APIs like:
 
 ~~~http
 POST /api/orders/bulk-cancel
@@ -840,32 +840,32 @@ Authorization: Bearer <ACCESS_TOKEN>
 {"ids": ["id-1", "id-2", "id-3"]}
 ~~~
 
-Server không chỉ đòi **SCOPE_orders.cancel**, mà còn phải kiểm tra **quyền trên từng order ID**, trạng thái, hạn mức và ràng buộc batch. Không cho phép “một trong ba đơn hợp lệ” làm điều kiện để hủy toàn bộ ba đơn. Quyết định all-or-nothing hay partial phải được đặc tả và kiểm thử.
+The server must not merely require **SCOPE_orders.cancel**, but must verify **permissions on each individual order ID**, state, limits, and batch constraints. Never let "one of the three orders is valid" allow canceling all three. All-or-nothing vs. partial semantics must be specified and tested.
 
-## 14. Multi-tenant, tổ chức và các quan hệ chia sẻ
+## 14. Multi-tenancy, organizations, and sharing relationships
 
-### 14.1. Tenant isolation là điều kiện cần nhưng chưa đủ
+### 14.1. Tenant isolation is necessary but insufficient
 
-Nếu subject thuộc **tenant A**, query **WHERE tenant_id=A** ngăn truy cập tenant B. Tuy nhiên hai người cùng tenant A vẫn có thể có quyền khác nhau theo owner/project/department.
+If a subject belongs to **tenant A**, `WHERE tenant_id=A` prevents accessing tenant B. However, two people in the same tenant A may still have different permissions by owner/project/department.
 
 ~~~text
 Tenant A:
   user-1: MEMBER project-X
   user-2: ADMIN project-Y
-  Order-X: thuộc project-X
-  Order-Y: thuộc project-Y
+  Order-X: belongs to project-X
+  Order-Y: belongs to project-Y
 ~~~
 
-Một policy “cùng tenant là xem được tất cả” có thể quá rộng. Tùy sản phẩm, chỉ project members hoặc người nhận delegation mới được xem.
+A policy "same tenant can view everything" may be overly permissive. Depending on the product, only project members or explicit delegates may view items.
 
-### 14.2. Quan hệ chia sẻ cần được biểu diễn rõ
+### 14.2. Sharing relationships must be modeled explicitly
 
-Ví dụ ReBAC:
+ReBAC example:
 
 ~~~text
 User u-42
    |
-   +-- member of project P với role EDITOR
+   +-- member of project P with role EDITOR
           |
           +-- project P owns Document D
                     |
@@ -873,119 +873,120 @@ User u-42
                     +-- denied: delete unless OWNER
 ~~~
 
-Dữ liệu quan hệ có thể lưu trong bảng **project_memberships**, **document_permissions**, hoặc một graph authorization service. Cần kiểm tra:
+Relationship data can live in **project_memberships**, **document_permissions**, or a graph authorization service. Verify:
 
-- Membership có còn active?
-- Quyền cho chính object hay được kế thừa từ parent?
-- Delegation có thời hạn và chỉ dành cho một action?
-- Một principal có thể đồng thời thuộc nhiều tenant không?
-- Khi chuyển tenant trong UI, token/session có được phép chuyển ngữ cảnh hay phải xác thực lại?
-- Các quyền chia sẻ từ bên ngoài tổ chức có được đánh dấu và kiểm toán không?
+- Is the membership still active?
+- Is the permission direct to the object or inherited from a parent?
+- Does the delegation expire or apply to only a single action?
+- Can one principal belong to multiple tenants simultaneously?
+- When switching tenants in the UI, is the token/session permitted to switch context or must it re-authenticate?
+- Are external cross-organization shares marked and audited?
 
-### 14.3. Nhiều issuer và account linking
+### 14.3. Multiple issuers and account linking
 
-Giả sử:
+Suppose:
 
 ~~~text
 Issuer A: sub = 123
 Issuer B: sub = 123
 ~~~
 
-Hai subject này **không mặc nhiên là cùng một người**. Trong database, nếu dùng chỉ **sub=123** làm key ownership, một token từ issuer B có thể bị ánh xạ nhầm sang dữ liệu của issuer A.
+These two subjects **are not inherently the same person**. In the database, using only **sub=123** as an ownership key allows a token from issuer B to be mis-mapped to issuer A's data.
 
-Nên gắn danh tính ngoài hệ thống với cặp **(issuer, subject)** hoặc một internal account ID được tạo qua **account linking đáng tin cậy**. Không nối tài khoản chỉ theo email trùng nhau nếu chưa có xác thực/đồng ý và quy tắc tin cậy phù hợp.
+Bind external identities to the **(issuer, subject)** pair or an internal account ID created through **trusted account linking**. Never merge accounts purely on matching email without proper verification, consent, and trust rules.
 
-### 14.4. Service account và delegated access
+### 14.4. Service accounts and delegated access
 
-Với grant **client_credentials**, access token thường đại diện cho **client** chứ không phải người dùng. Policy “order.ownerId == token.sub” có thể vô nghĩa.
+With the **client_credentials** grant, the access token typically represents a **client** rather than a human user. A policy like `order.ownerId == token.sub` may be meaningless.
 
-Đối với service account:
+For service accounts:
 
-- Xác định client identity và những tenant/resource mà client được phép phục vụ.
-- Dùng scope/audience cho service, kèm danh sách delegation hoặc tenant allowlist đáng tin cậy.
-- Không cho phép service tự khai **on_behalf_of=user-admin** trong body rồi lấy quyền người dùng nếu không có protocol delegation được bảo vệ.
-- Khi gọi downstream service, bảo đảm không biến một access token có audience cho API A thành credential hợp lệ tại API B.
+- Identify the client identity and the tenants/resources the client is authorized to serve.
+- Use service-appropriate scopes/audiences paired with trusted delegation lists or tenant allowlists.
+- Never allow a service to self-assert **on_behalf_of=user-admin** in the request body and assume user privileges without a secured delegation protocol.
+- When calling downstream services, ensure an access token whose audience is API A is never reused as a valid credential at API B.
 
-Đây là rủi ro **confused deputy**: một service có quyền mạnh bị caller ít quyền lợi dụng để truy cập đối tượng mà caller không được phép.
+This is the **confused deputy** risk: a privileged service is tricked by a less-privileged caller into accessing objects the caller is not permitted to reach.
 
-## 15. Các luồng ngoài HTTP vẫn cần domain authorization
+## 15. Non-HTTP flows still require domain authorization
 
-Method security có thể giúp bảo vệ public service methods, nhưng policy cần bao phủ mọi đường xử lý object:
+Method security helps protect public service methods, yet policies must cover all object-processing paths:
 
 - REST controllers, GraphQL resolvers, gRPC handlers.
-- Background jobs, scheduled tasks và message consumers.
-- Export/import pipelines và báo cáo.
-- Administrative consoles, support tools và batch migrations.
-- Các API nội bộ nhận requests từ service khác.
-- WebSocket hoặc long-lived connections nếu có.
+- Background jobs, scheduled tasks, and message consumers.
+- Export/import pipelines and reporting.
+- Administrative consoles, support tools, and batch migrations.
+- Internal APIs receiving requests from other services.
+- WebSockets or long-lived connections if present.
 
-Không phải mọi luồng có một **SecurityContext** của người dùng như request HTTP. Trong async processing, ThreadLocal SecurityContext có thể **không tự truyền sang thread khác**. Nếu job làm việc theo danh tính được ủy quyền:
+Not every flow has a user **SecurityContext** like an HTTP request. In async processing, ThreadLocal SecurityContext may **not propagate automatically to another thread**. If a job works under a delegated identity:
 
-1. Xác định rõ **actor/service principal** và phạm vi quyền tại thời điểm lập lịch.
-2. Truyền **authorization context tối thiểu** qua kênh tin cậy hoặc tái xác minh ở lúc thực thi.
-3. Xác thực lại những quyền có thể bị thu hồi trước khi thao tác nhạy cảm.
-4. Ghi audit actor gốc và service thực thi.
-5. Không tự giả mạo SecurityContext như ROLE_ADMIN để bỏ qua policy.
+1. Explicitly establish the **actor/service principal** and permission scope when scheduling.
+2. Pass **minimal authorization context** over a trusted channel or re-verify at execution time.
+3. Re-validate permissions that could have been revoked before sensitive operations.
+4. Audit both the original actor and the executing service.
+5. Never forge a SecurityContext such as ROLE_ADMIN to bypass policies.
 
-Với Spring, có các cơ chế truyền SecurityContext cho tác vụ được quản lý, nhưng dùng chúng không thay việc đánh giá quyền tại thời điểm xử lý và không biến một worker job thành actor có toàn quyền.
+Spring provides mechanisms to propagate SecurityContext for managed tasks, yet using them does not replace evaluating permissions at execution time and does not turn a worker job into an all-powerful actor.
 
-## 16. Token bị đánh cắp, replay và thu hồi ảnh hưởng object policy ra sao?
+## 16. How do stolen tokens, replay, and revocation affect object policies?
 
-Một **bearer access token** hợp lệ có thể bị bên khác sử dụng lại khi bị đánh cắp. Domain object authorization **giới hạn phạm vi những object có thể bị truy cập**, nhưng không tự chứng minh request đến từ đúng chủ sở hữu token.
+A valid **bearer access token** can be reused by another party if stolen. Domain object authorization **limits which objects can be accessed**, but does not by itself prove the request came from the legitimate token owner.
 
-Ví dụ token có scope **orders.read** của user-42 bị lộ:
+For example, if user-42's token with **orders.read** scope leaks:
 
-- Nếu API có object policy, attacker có thể chỉ đọc những order user-42 được phép đọc.
-- Nếu API thiếu object policy, attacker có thể đọc thêm nhiều order không thuộc user-42.
-- Nhưng dù có object policy hoàn chỉnh, attacker vẫn có thể **đọc order hợp lệ của user-42** bằng token bị đánh cắp.
+- With object policies, an attacker can only read orders user-42 is allowed to read.
+- Without object policies, an attacker can read many more orders not belonging to user-42.
+- Yet even with a complete object policy, the attacker can still **read user-42's legitimate orders** using the stolen token.
 
-Vì vậy vẫn cần các lớp khác:
+Therefore, additional layers are still required:
 
-| Lớp bảo vệ | Vấn đề giải quyết |
+| Defensive layer | Problem addressed |
 |---|---|
-| TLS/HTTPS | Giảm rủi ro token bị chặn trên đường truyền |
-| Access token lifetime ngắn | Giảm thời gian token bị lộ còn sử dụng được |
-| Audience và scope tối thiểu | Giới hạn API và chức năng có thể gọi |
-| Domain object authorization | Giới hạn object theo principal/tenant/quan hệ |
-| Revocation/denylist/introspection | Có thể chặn token sớm theo khả năng triển khai |
-| DPoP hoặc mTLS binding | Giảm khả năng sử dụng token bị lộ nếu không có khóa/chứng chỉ |
-| Refresh token rotation/sender-constraining | Hạn chế reuse credential dùng để xin token mới |
-| Audit và anomaly detection | Hỗ trợ phát hiện/điều tra và thu hồi |
+| TLS/HTTPS | Reduces risk of token interception in transit |
+| Short access token lifetime | Limits the window during which a leaked token remains usable |
+| Minimal audience and scope | Restricts reachable APIs and functions |
+| Domain object authorization | Limits objects by principal/tenant/relationships |
+| Revocation/denylist/introspection | Can block tokens early depending on implementation |
+| DPoP or mTLS binding | Reduces usability of leaked tokens without the key/certificate |
+| Refresh token rotation/sender-constraining | Limits reuse of credentials used to obtain new tokens |
+| Audit and anomaly detection | Supports detection, investigation, and revocation |
 
-**DPoP/mTLS không thay domain policy**: chứng minh quyền giữ khóa cũng không cho phép client đọc object trái quyền. Ngược lại, domain policy không thay xác minh DPoP proof (htm, htu, iat, jti, ath, binding) hay chứng chỉ mTLS khi hệ thống phát hành sender-constrained token.
+**DPoP/mTLS does not replace domain policy**: proving key possession does not grant a client permission to read unauthorized objects. Conversely, domain policy does not replace verifying DPoP proofs (htm, htu, iat, jti, ath, binding) or mTLS certificates when the system issues sender-constrained tokens.
 
-### 16.1. Role/ACL thay đổi trong khi JWT còn hạn
+### 16.1. Roles/ACLs changing while a JWT is still valid
 
-Một JWT có thể chứa roles được xác nhận tại thời điểm phát hành. Nếu quyền bị thu hồi sau đó nhưng JWT chưa hết hạn, resource server kiểm tra offline có thể tiếp tục tin roles cũ.
+A JWT may carry roles confirmed at issuance time. If permissions are revoked afterward while the JWT remains unexpired, an offline-verifying resource server may continue trusting the old roles.
 
-Đối với quyền object nhạy cảm:
+For sensitive object permissions:
 
-- Cân nhắc lưu và kiểm tra **membership/ACL hiện hành ở database** tại thời điểm request.
-- Giới hạn thời gian sống access token.
-- Khi cần phản ứng nhanh, dùng revocation/denylist hoặc tham vấn policy service.
-- Không cache kết quả authorize quá lâu sau khi quyền bị thay đổi.
-- Với tác vụ có tác động cao, yêu cầu step-up/re-authentication và quyết định quyền dựa trên trạng thái mới.
+- Consider storing and checking **current memberships/ACLs in the database** at request time.
+- Limit access token lifetimes.
+- When rapid reaction is needed, use revocation/denylists or consult a policy service.
+- Do not cache authorization outcomes for too long after permission changes.
+- For high-impact actions, require step-up/re-authentication and decide permissions against current state.
 
-Cần định nghĩa mục tiêu nhất quán cho sản phẩm: một số nội dung công khai có thể chấp nhận TTL cache, còn phê duyệt thanh toán không nên dựa vào quyền cũ nhiều phút sau khi đã bị thu hồi.
+Define consistency targets for your product: some public content may tolerate cache TTLs, whereas payment approvals should not rely on stale permissions minutes after revocation.
 
-### 16.2. Trường hợp policy service không khả dụng
+### 16.2. When the policy service is unavailable
 
-Nếu một request cần kiểm tra quyền tại ACL service mà service này timeout, ứng dụng **không được mặc định cho phép** vì “cần duy trì availability”. Nó có thể từ chối an toàn hoặc trả lỗi dịch vụ, có retry và cảnh báo phù hợp. Không nên biến tình huống không xác minh được quyền thành **200 OK**.
-## 17. Quy tắc xử lý lỗi, che giấu dữ liệu và audit
+If a request requires checking permissions at an ACL service and that service times out, the application **must never allow by default** to "preserve availability." It should fail closed or return a service error with appropriate retries and alerts. Never turn an inability to verify permissions into **200 OK**.
 
-Đối với một API nhận access token, nên tách lỗi xác thực với lỗi phân quyền:
+## 17. Error handling, data hiding, and auditing rules
 
-| Tình huống | Phản hồi điển hình | Ghi chú |
+For an API accepting access tokens, separate authentication errors from authorization errors:
+
+| Scenario | Typical response | Notes |
 |---|---|---|
-| Không có access token ở endpoint protected | **401 Unauthorized** | Có thể kèm WWW-Authenticate: Bearer |
-| Token sai chữ ký/issuer/audience hoặc hết hạn | **401**, thường invalid_token | Không chuyển token không hợp lệ vào object policy |
-| Token hợp lệ nhưng thiếu scope để gọi chức năng | **403 Forbidden** | Có thể là insufficient_scope |
-| Có scope nhưng không có quyền trên object | **403** hoặc **404** theo chính sách | Không tiết lộ dữ liệu/quan hệ trái quyền |
-| Object không tồn tại | **404 Not Found** | Có thể dùng cùng cách phản hồi với object không được phép |
-| Actor có quyền nhưng object ở trạng thái không cho phép hành động | Lỗi nghiệp vụ phù hợp, ví dụ **409 Conflict** | Không nên mặc định coi mọi lỗi trạng thái là 403 |
-| ACL service không khả dụng | Lỗi vận hành phù hợp, fail closed | Không được “cho qua” vì timeout |
+| Missing access token on a protected endpoint | **401 Unauthorized** | May include WWW-Authenticate: Bearer |
+| Token with invalid signature/issuer/audience or expired | **401**, often invalid_token | Do not pass invalid tokens into object policies |
+| Valid token lacking functional scope | **403 Forbidden** | May be insufficient_scope |
+| Has scope but lacks permission on the object | **403** or **404** per policy | Do not disclose unauthorized data/relationships |
+| Object does not exist | **404 Not Found** | May use the same response as unauthorized objects |
+| Actor has permission, but object state forbids the action | Appropriate business error, e.g., **409 Conflict** | Do not treat every state error as 403 by default |
+| ACL service unavailable | Appropriate operational error, fail closed | Never "allow through" on timeout |
 
-Không nên cung cấp cho caller trái quyền các thông báo như:
+Do not return messages like this to unauthorized callers:
 
 ~~~json
 {
@@ -995,11 +996,11 @@ Không nên cung cấp cho caller trái quyền các thông báo như:
 }
 ~~~
 
-Phản hồi trên làm lộ thông tin ngay cả khi HTTP status là 403. Thay vào đó, dùng thông báo chung phù hợp chính sách, còn log nội bộ chứa đủ **mã sự kiện** để hỗ trợ điều tra.
+That response leaks information even with HTTP status 403. Instead, return a generic policy-compliant message while keeping internal **event codes** in protected logs for investigation.
 
-### 17.1. Audit decision mà không lộ token
+### 17.1. Auditing decisions without leaking tokens
 
-Một audit event hữu ích có thể chứa:
+A useful audit event might contain:
 
 ~~~json
 {
@@ -1015,60 +1016,60 @@ Một audit event hữu ích có thể chứa:
 }
 ~~~
 
-Đây là **ví dụ cấu trúc log**, không phải chuẩn bắt buộc. Trường dữ liệu cần tuân thủ chính sách bảo vệ thông tin của hệ thống. Nếu raw object ID hoặc actor ID nhạy cảm, dùng định danh nội bộ/pseudonym phù hợp và hạn chế người có quyền xem log.
+This is an **illustrative log structure**, not a mandatory standard. Fields must comply with your system's data protection policy. If raw object IDs or actor IDs are sensitive, use internal identifiers/pseudonyms and restrict log access.
 
-**Không ghi raw JWT, opaque access token, refresh token, Authorization header, private key, PKCE verifier hoặc toàn bộ claims chưa được lọc** vào log. Nếu log một giá trị từ token chưa xác thực, phải giới hạn độ dài/ký tự để tránh log injection.
+**Never log raw JWTs, opaque access tokens, refresh tokens, Authorization headers, private keys, PKCE verifiers, or full unfiltered claims.** If logging a value from an unverified token, bound its length/characters to prevent log injection.
 
-Các sự kiện cần phân biệt:
+Events to distinguish:
 
-- **authentication_failed**: credential không hợp lệ.
-- **function_scope_denied**: thiếu scope hoặc authority.
-- **domain_object_denied**: đã xác thực, có thể có scope nhưng bị policy từ chối.
-- **cross_tenant_access_attempt**: đối tượng thuộc tenant ngoài phạm vi.
-- **delegation_expired** hoặc **acl_revoked**: quan hệ quyền không còn active.
-- **policy_store_unavailable**: không thể xác minh quyền.
-- **domain_action_completed**: thao tác được phép và đã hoàn tất.
+- **authentication_failed**: invalid credential.
+- **function_scope_denied**: missing scope or authority.
+- **domain_object_denied**: authenticated, may have scope, but denied by policy.
+- **cross_tenant_access_attempt**: object belongs to an out-of-scope tenant.
+- **delegation_expired** or **acl_revoked**: permission relationship is no longer active.
+- **policy_store_unavailable**: unable to verify permissions.
+- **domain_action_completed**: permitted operation completed.
 
-Đừng coi mọi lần 404 là tấn công. Một người dùng có thể nhấn liên kết cũ hoặc dùng object đã xóa. Phát hiện bất thường cần tính đến tần suất, mẫu request và bối cảnh.
+Do not treat every 404 as an attack. A user may follow an old link or reference a deleted object. Anomaly detection must consider frequency, request patterns, and context.
 
-## 18. Kiểm thử domain object authorization
+## 18. Testing domain object authorization
 
-**Điểm quan trọng nhất:** test không chỉ kiểm tra quyền của người dùng trên **object của chính họ**, mà phải có **negative cases với object nằm ngoài quyền**, trong khi access token và scope vẫn hoàn toàn hợp lệ. Chính những trường hợp đó phát hiện BOLA.
+**Most important point:** tests must verify not only that users can access **their own objects**, but also include **negative cases targeting out-of-scope objects** while access tokens and scopes remain completely valid. Those cases are what catch BOLA.
 
-### 18.1. Ma trận end-to-end
+### 18.1. End-to-end matrix
 
-| Chủ thể/token | Đối tượng/thao tác | Kỳ vọng |
+| Subject/token | Object/action | Expectation |
 |---|---|---|
-| User A, token hợp lệ, orders.read | Đọc order do A sở hữu | Cho phép |
-| User A, token hợp lệ, orders.read | Đọc order của user B cùng tenant | Từ chối nếu policy không có delegation |
-| User A, token hợp lệ, orders.read | Đọc order của tenant khác | Từ chối |
-| User A, token hợp lệ, thiếu orders.read | Đọc order chính mình | 403 vì thiếu function scope |
-| JWT sai chữ ký | Đọc bất kỳ order | 401 trước domain policy |
-| JWT đúng chữ ký nhưng sai audience | Đọc order | 401 |
-| JWT sai issuer | Đọc order | 401 |
-| OIDC ID token thay access token | Đọc order | Bị từ chối theo token type/audience |
-| Token hết hạn | Đọc order | 401 |
-| User A có project membership READ | Đọc order của project được chia sẻ | Cho phép |
-| User A có membership hết hạn | Đọc order cũ từng được chia sẻ | Từ chối |
-| User A chỉ có quyền đọc | Cập nhật/xóa order | Từ chối |
-| Approver khác người tạo, đủ scope | Duyệt order PENDING đúng tenant và hạn mức | Cho phép |
-| Người tạo order | Tự duyệt khi policy cấm self-approval | Từ chối |
-| Approver vượt hạn mức | Duyệt order lớn | Từ chối |
-| Order đã APPROVED | Duyệt lại | Từ chối theo trạng thái nghiệp vụ |
-| Client credentials token | Truy cập object ngoài tenant được ủy quyền | Từ chối |
-| Token từ issuer B, cùng sub với issuer A | Đọc order của A | Từ chối, không trộn danh tính |
-| User A | GET danh sách phân trang | Chỉ chứa object được phép; total count cũng được lọc |
-| User A | Export CSV/báo cáo | Không chứa dữ liệu tenant/user khác |
-| User A | Bulk update có một ID trái quyền | Xử lý theo policy all-or-nothing/partial đã thiết kế |
-| Quyền chia sẻ bị thu hồi | Sử dụng object ngay sau revoke | Theo mục tiêu nhất quán/thu hồi đã thiết kế |
-| ACL service bị timeout | Đọc object được bảo vệ | Không tự cấp quyền |
-| Hai requests đồng thời update quyền/object | Quyết định nhất quán, không TOCTOU bypass |
-| Gọi service được annotate từ method cùng bean | Đường gọi thực tế không bỏ qua policy |
-| Job hoặc event consumer gọi repository | Vẫn kiểm tra actor/delegation phù hợp |
+| User A, valid token, orders.read | Read order owned by A | Allow |
+| User A, valid token, orders.read | Read order owned by B in same tenant | Deny if policy has no delegation |
+| User A, valid token, orders.read | Read order in another tenant | Deny |
+| User A, valid token, missing orders.read | Read own order | 403 due to missing function scope |
+| JWT with invalid signature | Read any order | 401 before domain policy |
+| JWT with valid signature, wrong audience | Read order | 401 |
+| JWT with wrong issuer | Read order | 401 |
+| OIDC ID token used as access token | Read order | Rejected by token type/audience |
+| Expired token | Read order | 401 |
+| User A with project READ membership | Read shared project order | Allow |
+| User A with expired membership | Read previously shared order | Deny |
+| User A with read-only permission | Update/delete order | Deny |
+| Approver != creator, sufficient scope | Approve PENDING order in right tenant and limit | Allow |
+| Order creator | Self-approve when policy forbids self-approval | Deny |
+| Approver exceeding limit | Approve large order | Deny |
+| Order already APPROVED | Re-approve | Deny per business state |
+| Client credentials token | Access object outside delegated tenant | Deny |
+| Token from issuer B, same sub as issuer A | Read A's order | Deny; do not mix identities |
+| User A | GET paginated list | Contains only permitted objects; total count also filtered |
+| User A | Export CSV/report | Contains no data from other tenants/users |
+| User A | Bulk update containing one unauthorized ID | Handled per designed all-or-nothing/partial policy |
+| Sharing permission revoked | Use object immediately after revocation | Meets designed consistency/revocation target |
+| ACL service times out | Read protected object | Never grants access |
+| Two concurrent requests updating permission/object | Consistent decision, no TOCTOU bypass |
+| Annotated service called from same-bean method | Real call path does not bypass policy |
+| Job or event consumer calls repository | Still enforces appropriate actor/delegation checks |
 
-### 18.2. Unit test policy thuần nghiệp vụ
+### 18.2. Unit testing pure business policies
 
-Một domain policy có thể được viết tách khỏi Spring Security, chỉ nhận những đối tượng đáng tin cậy:
+A domain policy can be written independently of Spring Security, accepting only trusted objects:
 
 ~~~java
 class OrderPolicy {
@@ -1087,9 +1088,9 @@ class OrderPolicy {
 }
 ~~~
 
-Đây là ví dụ giản lược: **canReadProject** không nên dựa vào danh sách role do client gửi nếu dữ liệu đó không đáng tin cậy; quan hệ phải lấy từ nguồn đã xác minh hoặc DB/policy service.
+This is a simplified example: **canReadProject** must not rely on a client-sent role list if that data is untrusted; relationships must come from a verified source or DB/policy service.
 
-JUnit test ý tưởng:
+Conceptual JUnit tests:
 
 ~~~java
 @Test
@@ -1113,36 +1114,36 @@ void membershipExpiredIsNotReadPermission() {
 }
 ~~~
 
-Cần tạo fixtures đầy đủ và test thực tế cho các lớp domain. Ưu điểm là policy thuần nghiệp vụ dễ kiểm thử nhiều trạng thái và ít phụ thuộc vào HTTP framework.
+Build complete fixtures and real tests for domain classes. The advantage is that pure business policies are easy to test across many states with minimal HTTP framework coupling.
 
-### 18.3. Test Method Security thực sự được kích hoạt
+### 18.3. Testing that Method Security is actually active
 
-Nếu một test tự gọi object khởi tạo bằng **new**, nó có thể **không đi qua Spring proxy**, nên @PreAuthorize không chạy. Để kiểm tra AOP:
+If a test directly instantiates an object with **new**, it may **not pass through the Spring proxy**, so @PreAuthorize will not run. To test AOP:
 
-1. Khởi tạo Spring test context có **@EnableMethodSecurity**.
-2. Lấy bean service từ context thay vì tự khởi tạo nếu mục tiêu là test interception.
-3. Cung cấp Authentication/authorities qua cơ chế test phù hợp.
-4. Gọi method được bảo vệ qua bean/proxy, kiểm tra cho phép và **AccessDeniedException** khi thiếu quyền.
-5. Thử đường **self-invocation**, controller, async consumer hoặc job nếu những đường đó tồn tại trong sản phẩm.
+1. Boot a Spring test context with **@EnableMethodSecurity**.
+2. Obtain the service bean from the context rather than instantiating manually when testing interception.
+3. Supply Authentication/authorities via an appropriate test mechanism.
+4. Invoke the protected method through the bean/proxy, checking both allow and **AccessDeniedException** when permissions are lacking.
+5. Exercise **self-invocation**, controller, async consumer, or job paths if they exist in the product.
 
-Một controller test dùng MockMvc và **jwt()** test post-processor có thể xác minh rằng rule **SCOPE_orders.read** hoạt động với Authentication giả lập, nhưng **không chứng minh JwtDecoder thật đã xác minh chữ ký, issuer, audience và token type**. Cần có integration test riêng gửi **JWT được ký bởi khóa thử nghiệm** qua resource server filter chain thực tế.
+A controller test using MockMvc and the **jwt()** test post-processor can verify that the **SCOPE_orders.read** rule works with a mock Authentication, but **does not prove the real JwtDecoder verified signature, issuer, audience, and token type**. Write separate integration tests sending **JWTs signed with test keys** through the real resource server filter chain.
 
-### 18.4. Integration test SQL/query scoping
+### 18.4. SQL/query scoping integration tests
 
-Các ca nên chạy với schema/DB engine gần production:
+Cases to run against a production-like schema/DB engine:
 
-- Query **findReadableById** không trả order của tenant khác, dù ID tồn tại.
-- Khi cùng tenant có hai owner, chỉ trả order được phép.
-- Membership được cấp/revoke trong DB làm thay đổi kết quả đúng theo chính sách.
-- Query **COUNT(*)**, aggregate, sort và pagination dùng cùng scope.
-- Khi quan hệ chia sẻ bị xóa, cache/search index không trả object đã mất quyền quá TTL policy cho phép.
-- Khóa optimistic/pessimistic hoặc update có điều kiện ngăn thay đổi trạng thái khi quyền bị sửa đồng thời.
+- **findReadableById** does not return another tenant's order, even if the ID exists.
+- With two owners in the same tenant, only permitted orders are returned.
+- Granting/revoking membership in the DB changes results per policy.
+- **COUNT(*)**, aggregate, sort, and pagination queries apply the same scoping.
+- When sharing is removed, caches/search indexes do not return revoked objects beyond policy TTL.
+- Optimistic/pessimistic locking or conditional updates prevent state changes when permissions change concurrently.
 
-Nên có **test concurrency** hoặc kiểm tra isolation cho những thao tác giá trị cao, không chỉ test tuần tự.
+Include **concurrency tests** or isolation checks for high-value operations, not only sequential tests.
 
-## 19. Case study: API phê duyệt hóa đơn đa tenant
+## 19. Case study: multi-tenant invoice approval API
 
-Một công ty cung cấp SaaS xử lý hóa đơn cho hai tenant:
+A SaaS company processes invoices for two tenants:
 
 ~~~text
 Tenant A:
@@ -1160,30 +1161,30 @@ Tenant B:
     status = PENDING
 ~~~
 
-Chính sách:
+Policy:
 
-1. Caller phải có access token hợp lệ, issuer tin cậy, audience **invoices-api**.
-2. Token phải có **SCOPE_invoices.approve**.
-3. Principal phải có permission **invoices.approve** hoặc membership approver đáng tin cậy.
-4. Invoice phải thuộc tenant của principal hoặc có delegation xuyên tenant được phê duyệt.
-5. Người phê duyệt **không được là người tạo invoice**.
-6. Mức tiền không vượt **approvalLimit**.
-7. Invoice phải ở trạng thái **PENDING**.
-8. Quyết định và cập nhật phải nhất quán, ghi audit.
+1. Caller must have a valid access token, trusted issuer, audience **invoices-api**.
+2. Token must carry **SCOPE_invoices.approve**.
+3. Principal must hold **invoices.approve** permission or trusted approver membership.
+4. Invoice must belong to the principal's tenant or have an approved cross-tenant delegation.
+5. The approver **must not be the invoice creator**.
+6. Amount must not exceed **approvalLimit**.
+7. Invoice must be in **PENDING** status.
+8. Decision and update must be consistent and audited.
 
-### 19.1. Quyết định cho từng request
+### 19.1. Decision for each request
 
-| Request | Kết quả |
+| Request | Outcome |
 |---|---|
-| Bình duyệt INV-A-101, đủ scope, hạn mức trên 8 triệu | Có thể cho phép nếu mọi điều kiện khác hợp lệ |
-| Alice tự duyệt INV-A-101 | Từ chối do separation of duties |
-| Chi duyệt INV-A-101 | Từ chối do khác tenant |
-| Bình có scope đọc nhưng không có scope duyệt | 403 ở function-level |
-| Bình duyệt invoice đã APPROVED | Từ chối theo business state |
-| JWT của issuer không tin cậy khai vai trò approver | 401 trước domain policy |
-| Client_credentials không có delegation tenant A | Từ chối dù client có scope chức năng |
+| Bình approves INV-A-101, valid scope, limit above 8 million | May be permitted if all other conditions hold |
+| Alice approves her own INV-A-101 | Denied due to separation of duties |
+| Chi approves INV-A-101 | Denied due to different tenant |
+| Bình has read scope only, lacks approve scope | 403 at function level |
+| Bình approves an already APPROVED invoice | Denied per business state |
+| Untrusted-issuer JWT asserts approver role | 401 before domain policy |
+| Client_credentials without tenant A delegation | Denied even if client has functional scope |
 
-### 19.2. Thiết kế service
+### 19.2. Service design
 
 ~~~java
 @PreAuthorize(
@@ -1209,94 +1210,89 @@ public void approveInvoice(
 }
 ~~~
 
-Đây là **pseudocode nghiệp vụ** cần chỉnh theo database và framework của ứng dụng. Quyết định permission có thể được xác minh trong transaction; nếu **audit** là yêu cầu không thể mất, cần thiết kế outbox/event transaction phù hợp để không ghi nhận nhầm một hành động bị rollback.
+This is **business pseudocode** to adapt to your application's database and framework. Permission decisions can be verified inside the transaction; if **audit** cannot be lost, design an appropriate outbox/event transaction so rolled-back actions are not misrecorded.
 
-**Vì sao tốt hơn kiểm tra ở frontend?** Bất kỳ client nào gọi service đều đi qua các điều kiện function-level và object-level. **Vì sao chưa tuyệt đối?** Còn phải bảo đảm method được gọi qua proxy, mọi đường ghi khác cũng có policy, transaction nhất quán và dữ liệu actor đến từ nguồn xác thực đúng.
+**Why is this better than frontend checks?** Any client calling the service goes through function-level and object-level checks. **Why is it not absolute on its own?** You must still ensure methods are called via proxies, all other write paths enforce policies, transactions are consistent, and actor data comes from proper authentication.
 
-## 20. Checklist thiết kế trước khi đưa vào production
+## 20. Pre-production design checklist
 
-1. **Credential:** Resource server chỉ chấp nhận **access token** phù hợp, không nhầm ID token/refresh token.
-2. **Token validation:** Chữ ký/introspection, iss, aud, exp/nbf, token type và sender binding nếu áp dụng đều được kiểm tra.
-3. **Actor:** Subject, issuer, tenant, client/delegation được xây từ nguồn tin cậy; không từ query/body người gọi.
-4. **Action:** Scope/role/permission phân biệt rõ và áp dụng **least privilege**.
-5. **Object:** Owner, tenant, project, ACL và trạng thái được đọc từ database/policy authoritative.
-6. **Default deny:** Thiếu claim, thiếu membership, object không tìm thấy hoặc policy service lỗi không cấp quyền.
-7. **Method interception:** @EnableMethodSecurity có hiệu lực; không bỏ qua qua self-invocation hoặc đường gọi ngoài proxy.
-8. **Query scope:** GET one, list, count, search, export, aggregate và batch đều lọc cùng policy.
-9. **Writes:** Kiểm tra quyền/trạng thái gần thao tác ghi trong transaction nhất quán; dùng locking/version nếu cần.
-10. **Cache:** Cache key và invalidation gắn actor, issuer, tenant, object, quyền, phiên bản policy và TTL theo mô hình.
-11. **Multi-tenant:** Không cho token tenant A sử dụng object tenant B, trừ delegation rõ ràng.
-12. **Errors:** 401/403/404 được dùng nhất quán, không lộ sự tồn tại hoặc metadata nhạy cảm của object trái quyền.
-13. **Audit:** Có sự kiện cho phép/từ chối quan trọng mà không ghi raw token/secret.
-14. **Tests:** Bao phủ cross-user, cross-tenant, wrong issuer/aud, token type, scope thiếu, revoke, concurrent update và pagination.
-15. **Operations:** Có khả năng phản ứng khi quyền bị thu hồi, token lộ hoặc ACL service gián đoạn.
+1. **Credential:** The resource server accepts only appropriate **access tokens**, never confusing ID tokens or refresh tokens.
+2. **Token validation:** Signature/introspection, iss, aud, exp/nbf, token type, and sender binding (if applicable) are all verified.
+3. **Actor:** Subject, issuer, tenant, and client/delegation are built from trusted sources, never from caller query/body parameters.
+4. **Action:** Scopes/roles/permissions are clearly separated and follow **least privilege**.
+5. **Object:** Owner, tenant, project, ACL, and state are read from authoritative databases/policy stores.
+6. **Default deny:** Missing claims, missing memberships, missing objects, or policy service failures never grant access.
+7. **Method interception:** @EnableMethodSecurity is active; not bypassed via self-invocation or non-proxied call paths.
+8. **Query scope:** GET one, list, count, search, export, aggregate, and batch all filter with the same policy.
+9. **Writes:** Check permissions/state close to the write inside a consistent transaction; use locking/versioning where needed.
+10. **Cache:** Cache keys and invalidation bind actor, issuer, tenant, object, permissions, policy version, and TTL per model.
+11. **Multi-tenant:** Prevent tenant A tokens from using tenant B objects unless explicitly delegated.
+12. **Errors:** 401/403/404 used consistently without leaking existence or sensitive metadata of unauthorized objects.
+13. **Audit:** Record key permit/deny events without logging raw tokens/secrets.
+14. **Tests:** Cover cross-user, cross-tenant, wrong issuer/aud, token type, missing scope, revocation, concurrent updates, and pagination.
+15. **Operations:** Ability to respond when permissions are revoked, tokens leak, or the ACL service is disrupted.
 
-Không nên xem checklist là một “cấu hình bật một lần rồi xong”; policy cần được kiểm soát khi thay đổi schema, roles, tenant structure, features và nguồn token.
+Do not treat the checklist as a "configure once and forget" setup; policies must be reviewed whenever schemas, roles, tenant structures, features, or token issuers change.
 
-## 21. Những ngộ nhận thường gặp
+## 21. Common misconceptions
 
-**“Có @PreAuthorize(hasAuthority) là không còn BOLA.”** Sai. Scope/role ở mức chức năng không tự kiểm tra quyền trên object.
+**"Having @PreAuthorize(hasAuthority) eliminates BOLA."** False. Function-level scopes/roles do not check per-object permissions.
 
-**“UUID dài và không đoán được đủ để bảo vệ dữ liệu.”** Sai. UUID giúp giảm khả năng đoán, không thay authorization.
+**"Long, unguessable UUIDs are enough to protect data."** False. UUIDs reduce guessability; they do not replace authorization.
 
-**“Backend chỉ cần kiểm tra tenant_id.”** Không luôn đúng. Trong cùng tenant, owner/project/ACL vẫn có thể giới hạn quyền.
+**"The backend only needs to check tenant_id."** Not always. Within the same tenant, owner/project/ACL rules may still restrict access.
 
-**“@PostAuthorize sau method là đủ cho cả thao tác ghi.”** Sai. Side effects có thể đã xảy ra trước khi kiểm tra kết quả.
+**"@PostAuthorize after a method is sufficient even for write operations."** False. Side effects may already have occurred before the return check runs.
 
-**“@PostFilter mọi danh sách sẽ an toàn và nhanh.”** Sai. Filter sau khi tải có thể gây lộ dữ liệu trung gian, sai pagination và N+1 queries.
+**"@PostFilter on every list is safe and fast."** False. Post-load filtering can leak intermediate data, break pagination, and trigger N+1 queries.
 
-**“Một method gọi method có @PreAuthorize trong cùng bean luôn được kiểm soát.”** Không đảm bảo ở proxy-based AOP; self-invocation có thể bỏ qua interceptor.
+**"One method calling an @PreAuthorize method in the same bean is always guarded."** Not guaranteed in proxy-based AOP; self-invocation can bypass the interceptor.
 
-**“JWT do issuer tin cậy ký nghĩa mọi claim roles đều đáng tin cho mọi API.”** Sai. Cần kiểm tra audience, claim provenance, issuer-specific mapping và tenant context.
+**"A JWT signed by a trusted issuer means all role claims are trustworthy for every API."** False. You must check audience, claim provenance, issuer-specific mapping, and tenant context.
 
-**“Người dùng đã đăng nhập nên có quyền truy cập bất kỳ object nào họ biết ID.”** Sai. Authentication không đồng nghĩa ownership.
+**"A logged-in user should be allowed to access any object whose ID they know."** False. Authentication does not equal ownership.
 
-**“Transaction luôn loại bỏ mọi TOCTOU.”** Không tự động nếu policy phụ thuộc bản ghi/nguồn khác và isolation không phù hợp.
+**"Transactions always eliminate all TOCTOU issues."** Not automatically if policies depend on external records/sources and isolation levels are inadequate.
 
-**“Không có access token hợp lệ vẫn có thể trả 403 để đỡ tiết lộ.”** Không nên trộn lỗi authentication với domain authorization. Hãy xác định token hợp lệ trước khi xét object.
+**"Without a valid access token we can still return 403 to reveal less."** Do not conflate authentication errors with domain authorization. Validate the token before evaluating object rules.
 
-**“Đã có object policy thì bearer token bị đánh cắp vô hại.”** Sai. Kẻ giữ token vẫn có thể thực hiện những hành động mà principal hợp pháp được phép trong thời gian token còn active.
+**"With object policies in place, a stolen bearer token is harmless."** False. The token holder can still perform whatever actions the legitimate principal is allowed while the token remains active.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Domain object authorization khác function-level authorization như thế nào? Hãy dùng **SCOPE_orders.read** và order của người khác để giải thích.
-2. BOLA/IDOR thường xảy ra ở đâu? Vì sao UUID không thay thế permission check?
-3. Khi nào nên dùng **@PreAuthorize**, **@PostAuthorize** và **@PostFilter**? Nêu giới hạn của từng cơ chế.
-4. Vì sao một policy bean kiểm tra existsReadableById rồi service gọi findById có thể gặp TOCTOU?
-5. Query scoping cần được áp dụng ở những truy vấn nào ngoài GET /{id}?
-6. Trong Spring proxy-based method security, self-invocation có nguy cơ gì?
-7. Tại sao cần kiểm tra **issuer, audience, token type** trước khi biến claims thành Actor hoặc GrantedAuthority?
-8. Khi có hai issuer cùng sub, làm sao tránh ánh xạ nhầm danh tính?
-9. **PermissionEvaluator** có những overload nào và vì sao nó không thay thế truy vấn có scope?
-10. Khi caller gửi một batch chứa object hợp lệ và trái quyền, API cần quyết định chính sách all-or-nothing ra sao?
-11. Khi membership bị thu hồi nhưng JWT còn hạn, policy có thể cập nhật quyền kịp thời bằng cách nào?
-12. Một service account dùng client_credentials khác gì với người dùng thông thường khi kiểm tra owner?
-13. Với invoice approval, tại sao đủ scope nhưng tự duyệt hóa đơn của mình vẫn cần bị từ chối?
-14. Vì sao Method Security test tạo service bằng **new** có thể không thực sự kiểm tra @PreAuthorize?
-15. Làm sao chứng minh endpoint list và count không tiết lộ dữ liệu tenant khác?
-16. Sender-constrained access token giúp chống vấn đề nào, và vì sao nó không tự cấp quyền trên object?
-17. Khi policy service timeout, phản hồi an toàn phải bảo đảm điều gì?
-18. Hãy đề xuất một integration test có hai request đồng thời làm thay đổi ACL và object để phát hiện race condition.
+1. How does domain object authorization differ from function-level authorization? Explain using **SCOPE_orders.read** and someone else's order.
+2. Where does BOLA/IDOR commonly occur? Why don't UUIDs replace permission checks?
+3. When should **@PreAuthorize**, **@PostAuthorize**, and **@PostFilter** be used? State each mechanism's limitations.
+4. Why can a policy bean checking existsReadableById followed by the service calling findById suffer from TOCTOU?
+5. Which queries beyond GET /{id} need query scoping?
+6. In Spring proxy-based method security, what risk does self-invocation pose?
+7. Why must **issuer, audience, and token type** be verified before turning claims into an Actor or GrantedAuthority?
+8. When two issuers share the same sub, how do you avoid colliding identities?
+9. What overloads does **PermissionEvaluator** have, and why does it not replace scoped queries?
+10. When a caller submits a batch containing both valid and unauthorized objects, how must the API decide its all-or-nothing policy?
+11. When membership is revoked while a JWT is still unexpired, how can a policy enforce updated permissions promptly?
+12. How does a service account using client_credentials differ from an ordinary user when checking ownership?
+13. In invoice approval, why must self-approving one's own invoice still be denied despite having the scope?
+14. Why can a Method Security test instantiating a service with **new** fail to actually test @PreAuthorize?
+15. How can you prove list and count endpoints do not disclose another tenant's data?
+16. What problem do sender-constrained access tokens address, and why don't they automatically grant object permissions?
+17. When a policy service times out, what must a safe response guarantee?
+18. Propose an integration test with two concurrent requests mutating ACL and object state to catch a race condition.
 
-**Ghi nhớ:** **Domain object authorization** là kiểm tra **principal có quyền thực hiện action với resource cụ thể trong ngữ cảnh tenant, owner, membership, ACL và trạng thái nghiệp vụ hay không**. Trong Spring Security, dùng **Method Security** như một lớp thực thi rõ ràng, nhưng kết hợp với **query scoping, domain policy, transaction, khóa/phiên bản dữ liệu và kiểm thử negative cases**. Không quên các ranh giới token: **issuer, audience, JWT/opaque access token, scope, revocation và chống token bị đánh cắp/phát lại**.
+**Key takeaway:** **Domain object authorization** verifies **whether a principal is allowed to perform an action on a specific resource given tenant, owner, membership, ACL, and business state**. In Spring Security, use **Method Security** as an explicit enforcement layer, combined with **query scoping, domain policies, transactions, data locking/versioning, and negative-case tests**. Never forget token boundaries: **issuer, audience, JWT/opaque access tokens, scopes, revocation, and stolen/replayed token defenses**.
 
-## Tài liệu tham khảo
+## References
 
-- **Spring Security Reference — Method Security:** @EnableMethodSecurity, @PreAuthorize, @PostAuthorize, @PreFilter, @PostFilter, hasPermission và interception.
-- **Spring Security API — PermissionEvaluator và MethodSecurityExpressionHandler:** điểm mở rộng để xây permission checks.
-- **Spring Security Reference — OAuth 2.0 Resource Server (JWT/Opaque):** Authentication, GrantedAuthority, issuer và token introspection.
-- **OWASP API Security Top 10 (2023) — API1: Broken Object Level Authorization:** mẫu lỗi truy cập trái quyền vào đối tượng API.
-- **OWASP API Security Top 10 (2023) — API5: Broken Function Level Authorization:** khác biệt giữa quyền gọi chức năng và quyền trên từng object.
-- **OWASP Authorization Cheat Sheet:** least privilege, deny-by-default, kiểm tra quyền trên mọi request và test phân quyền.
-- **CWE-639 — Authorization Bypass Through User-Controlled Key:** phân loại lỗi object reference do caller kiểm soát.
-- **NIST SP 800-162 — Guide to Attribute Based Access Control (ABAC):** mô hình subject, object, action, environment và policy.
-- **RFC 7519 — JSON Web Token (JWT):** iss, sub, aud và claims JWT.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** kiểm tra trạng thái opaque token.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** giới hạn issuer, audience và loại token dành cho API.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** biện pháp bảo vệ access/refresh token và chống replay.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** giới hạn dùng lại access token khi bị lộ.
-
-
-
-
-
+- **Spring Security Reference — Method Security:** @EnableMethodSecurity, @PreAuthorize, @PostAuthorize, @PreFilter, @PostFilter, hasPermission, and interception.
+- **Spring Security API — PermissionEvaluator and MethodSecurityExpressionHandler:** extension points for building permission checks.
+- **Spring Security Reference — OAuth 2.0 Resource Server (JWT/Opaque):** Authentication, GrantedAuthority, issuer, and token introspection.
+- **OWASP API Security Top 10 (2023) — API1: Broken Object Level Authorization:** unauthorized access patterns on API objects.
+- **OWASP API Security Top 10 (2023) — API5: Broken Function Level Authorization:** distinction between functional invocation rights and per-object rights.
+- **OWASP Authorization Cheat Sheet:** least privilege, deny-by-default, checking permissions on every request, and authorization testing.
+- **CWE-639 — Authorization Bypass Through User-Controlled Key:** classification of caller-controlled object reference flaws.
+- **NIST SP 800-162 — Guide to Attribute Based Access Control (ABAC):** subject, object, action, environment, and policy model.
+- **RFC 7519 — JSON Web Token (JWT):** iss, sub, aud, and JWT claims.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** verifying opaque token status.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** restricting issuer, audience, and API token types.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** protecting access/refresh tokens and preventing replay.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** limiting reuse of leaked access tokens.

@@ -1,49 +1,49 @@
-# Recursive và authoritative DNS: vai trò, luồng phân giải và an toàn mạng
+# Recursive and Authoritative DNS: Roles, Resolution Flow, and Network Security
 
-Trong chương **DNS security** thuộc module **SECURITY_NETWORK_SECURITY**, việc phân biệt **recursive DNS resolver** (máy chủ phân giải đệ quy) và **authoritative DNS server** (máy chủ DNS có thẩm quyền) là nền tảng để thiết kế bảo vệ DNS, phân tích lưu lượng, đặt firewall rule, theo dõi xâm nhập và xử lý sự cố truy cập dịch vụ. Cả hai đều sử dụng hệ thống tên miền DNS, nhưng có **trách nhiệm, dữ liệu, quan hệ tin cậy và bề mặt tấn công khác nhau**.
+In the **DNS security** chapter of the **SECURITY_NETWORK_SECURITY** module, distinguishing between a **recursive DNS resolver** and an **authoritative DNS server** is foundational for designing DNS protection, analyzing traffic, writing firewall rules, monitoring intrusions, and troubleshooting service access issues. Both use the Domain Name System, yet they have **different responsibilities, data, trust relationships, and attack surfaces**.
 
-Khi một người dùng mở trang web, trình duyệt cần biết địa chỉ IP của tên miền. Recursive resolver thay người dùng **tìm câu trả lời**, có thể sử dụng cache và hỏi nhiều máy chủ DNS khác. Authoritative server **công bố câu trả lời có thẩm quyền cho vùng DNS (zone) mà mình phụ trách**. Nhầm hai vai trò dễ dẫn đến việc mở dịch vụ recursion ra Internet, cấp quyền chuyển vùng DNS quá rộng, hoặc đưa ra kết luận sai từ DNS log.
+When a user opens a web page, the browser needs to know the domain's IP address. A recursive resolver **finds the answer** on the user's behalf, potentially using its cache and querying multiple other DNS servers. An authoritative server **publishes authoritative answers for the DNS zones it is responsible for**. Confusing the two roles easily leads to exposing recursion to the Internet, granting overly broad DNS zone transfer permissions, or drawing false conclusions from DNS logs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **stub resolver, recursive resolver, root/TLD server và authoritative server** trong quá trình phân giải DNS.
-- Mô tả cơ chế iterative query, delegation, referral, NS/glue, bản ghi SOA và vòng đời cache.
-- Đọc các trường quan trọng của DNS query/response, phân biệt kết quả authoritative, recursive và lỗi phân giải.
-- Giải thích vì sao **DNSSEC** bảo vệ tính xác thực/toàn vẹn dữ liệu DNS, còn **DoT/DoH** bảo vệ kênh truyền trên từng chặng được hỗ trợ.
-- Lựa chọn các control cho DNS recursion, DNS authoritative, zone transfer, chống cache poisoning và DNS amplification.
-- Kiểm tra luồng phân giải, cấu hình mạng và triệu chứng lỗi bằng lệnh DNS thông dụng và log có quyền truy cập.
+- Distinguish **stub resolvers, recursive resolvers, root/TLD servers, and authoritative servers** in the DNS resolution process.
+- Describe iterative queries, delegation, referrals, NS/glue records, SOA records, and cache lifecycles.
+- Read key fields of DNS queries/responses and distinguish authoritative results, recursive results, and resolution errors.
+- Explain why **DNSSEC** protects DNS data authenticity/integrity, whereas **DoT/DoH** protects the transport channel on supported hops.
+- Select controls for DNS recursion, authoritative DNS, zone transfers, cache poisoning prevention, and DNS amplification mitigation.
+- Inspect resolution paths, network configuration, and failure symptoms using common DNS commands and authorized logs.
 
-## 1. Bức tranh tổng thể: hai vai trò không thể thay thế cho nhau
+## 1. The Big Picture: Two Irreplaceable Roles
 
-DNS là hệ thống phân cấp, phân tán, ánh xạ tên như **www.example.test** sang một hoặc nhiều dữ liệu DNS, chẳng hạn bản ghi **A**, **AAAA**, **MX**, **TXT**, **NS**. Tên **example.test** và các địa chỉ trong ví dụ được dùng để học tập, không ngụ ý là dịch vụ thật.
+DNS is a hierarchical, distributed system that maps names such as **www.example.test** to one or more DNS records, such as **A**, **AAAA**, **MX**, **TXT**, or **NS**. The name **example.test** and the example addresses are used for learning and do not imply live services.
 
-| Tiêu chí | Recursive resolver | Authoritative DNS server |
+| Criterion | Recursive Resolver | Authoritative DNS Server |
 | --- | --- | --- |
-| **Khách hàng chính** | Máy người dùng, ứng dụng, DNS forwarder hoặc một resolver khác | Recursive resolver và các bên cần hỏi dữ liệu thuộc zone |
-| **Nhiệm vụ** | Nhận yêu cầu, tìm lời giải đầy đủ theo chính sách, trả kết quả cho client | Trả lời từ dữ liệu zone được quản lý hoặc chỉ ra delegation |
-| **Nguồn dữ liệu** | Cache, truy vấn tới DNS khác, local policy, forwarder nếu được cấu hình | Zone file/database và các bản ghi/metadata được quản trị |
-| **Cache** | Thiết yếu để giảm độ trễ, số truy vấn và tải lên hạ tầng DNS | Không phụ thuộc cache đệ quy để công bố bản ghi thuộc zone |
-| **Recursion** | Có thể thực hiện recursion cho client đã được phép | Thông thường không cung cấp recursion cho Internet |
-| **Cờ DNS thường gặp** | Có thể đặt **RA=1** khi hỗ trợ recursion; câu trả lời từ cache thường **AA=0** | Trả lời authoritative có thể mang **AA=1** cho tên thuộc quyền quản lý |
-| **Rủi ro nổi bật** | Open resolver, cache poisoning, lạm dụng truy vấn, quyền riêng tư của DNS logs | Zone manipulation, lộ AXFR, tấn công DDoS, cấu hình delegation/DNSSEC sai |
-| **Control trọng tâm** | ACL recursion, validation DNSSEC, cache protection, egress policy, monitoring | Tách recursion, bảo vệ cập nhật zone, giới hạn AXFR, DNSSEC signing, HA/anycast |
+| **Primary clients** | End-user devices, applications, DNS forwarders, or another resolver | Recursive resolvers and parties querying data within a zone |
+| **Responsibility** | Receives requests, finds complete answers per policy, returns results to clients | Answers from managed zone data or returns delegations |
+| **Data sources** | Cache, queries to other DNS servers, local policy, forwarders if configured | Zone files/databases and administered records/metadata |
+| **Caching** | Essential to reduce latency, query volume, and load on DNS infrastructure | Does not depend on recursive caching to publish zone records |
+| **Recursion** | Can perform recursion for authorized clients | Normally does not provide recursion to the Internet |
+| **Common DNS flags** | May set **RA=1** when recursion is supported; cached answers usually have **AA=0** | Authoritative answers may carry **AA=1** for managed names |
+| **Key risks** | Open resolver, cache poisoning, query abuse, privacy of DNS logs | Zone manipulation, AXFR exposure, DDoS attacks, delegation/DNSSEC misconfiguration |
+| **Core controls** | Recursion ACLs, DNSSEC validation, cache protection, egress policy, monitoring | Recursion separation, zone update protection, AXFR restriction, DNSSEC signing, HA/anycast |
 
-**Hai vai trò có thể chạy trên cùng phần mềm hoặc máy chủ**, nhưng nên tách chức năng, quyền truy cập và cấu hình theo yêu cầu bảo mật. Một authoritative server public không nên tự động chấp nhận truy vấn recursion từ bất kỳ client Internet nào. Ngược lại, một recursive resolver nội bộ chỉ nên cho các mạng/danh tính được cấp phép sử dụng.
+**Both roles can run on the same software or host**, but functions, access permissions, and configuration should be separated according to security requirements. A public authoritative server should not automatically accept recursive queries from arbitrary Internet clients. Conversely, an internal recursive resolver should only serve authorized networks/identities.
 
-### 1.1. Các thành phần tham gia phân giải tên
+### 1.1. Components Participating in Name Resolution
 
-1. **Ứng dụng:** trình duyệt hoặc service cần phân giải một tên miền.
-2. **Stub resolver:** thành phần của hệ điều hành hoặc runtime nhận yêu cầu ứng dụng, gửi DNS query tới resolver đã cấu hình; thường không tự đi hỏi root/TLD/authoritative.
-3. **Recursive resolver:** thực hiện việc tìm và trả lời; có thể cache bản ghi, kiểm tra DNSSEC và áp policy.
-4. **Root DNS:** authoritative cho root zone **.**; chủ yếu hướng dẫn resolver đến máy chủ TLD thích hợp.
-5. **TLD authoritative:** authoritative cho vùng như **.com**, **.org** hoặc **.test** tùy trường hợp; trả referral đến zone cấp dưới.
-6. **Authoritative của domain:** phục vụ zone cụ thể và trả dữ liệu cuối cùng hoặc referral đến zone được ủy quyền sâu hơn.
+1. **Application:** a browser or service that needs to resolve a domain name.
+2. **Stub resolver:** an OS or runtime component that receives the application's request and sends DNS queries to a configured resolver; it usually does not query root/TLD/authoritative servers directly.
+3. **Recursive resolver:** performs lookup and responds; may cache records, validate DNSSEC, and apply policies.
+4. **Root DNS:** authoritative for the root zone **.**; primarily directs resolvers to appropriate TLD servers.
+5. **TLD authoritative:** authoritative for zones such as **.com**, **.org**, or **.test** as applicable; returns referrals to lower-level zones.
+6. **Domain authoritative:** serves a specific zone and returns final data or referrals to further delegated zones.
 
-Một DNS server nhận query không nhất thiết chỉ thực hiện một trong hai vai trò: thiết bị DNS forwarder có thể chuyển tiếp, cache một phần; resolver nội bộ có thể đồng thời phục vụ zone riêng. Cần xác định **cấu hình và chính sách cho từng view/client** thay vì gán vai trò chỉ từ tên phần mềm.
+A DNS server receiving a query does not necessarily perform only one of these two roles: a DNS forwarder can forward and partially cache; an internal resolver can simultaneously serve private zones. Always check **configuration and policies per view/client** rather than inferring role from software name alone.
 
-## 2. Luồng phân giải: client hỏi một lần, recursive hỏi nhiều nơi
+## 2. Resolution Flow: Client Asks Once, Recursive Queries Many
 
-Giả sử client muốn tìm bản ghi **A** cho **www.example.test** và recursive resolver không có cache phù hợp. Trong một môi trường DNS chuẩn có delegation tương ứng, luồng khái niệm là:
+Suppose a client wants the **A** record for **www.example.test** and the recursive resolver has no matching cache entry. In a standard DNS environment with corresponding delegation, the conceptual flow is:
 
 ~~~mermaid
 sequenceDiagram
@@ -54,383 +54,383 @@ sequenceDiagram
     participant Auth as Authoritative example.test
     C->>R: Q: www.example.test A (RD=1)
     R->>Root: Q: www.example.test A (iterative)
-    Root-->>R: Referral tới máy chủ TLD
+    Root-->>R: Referral to TLD servers
     R->>TLD: Q: www.example.test A (iterative)
-    TLD-->>R: Referral tới NS của example.test
+    TLD-->>R: Referral to example.test NS
     R->>Auth: Q: www.example.test A
-    Auth-->>R: Answer A + TTL (nếu có)
-    R->>R: Kiểm tra và lưu cache theo policy/TTL
-    R-->>C: Answer A, hoặc trạng thái lỗi
+    Auth-->>R: Answer A + TTL (if present)
+    R->>R: Validate and cache per policy/TTL
+    R-->>C: Answer A, or error status
 ~~~
 
-Đây là **mô hình chuẩn hóa để học**; truy vấn thực có thể khác do cache, DNSSEC, QNAME minimization, forwarder, CNAME, delegation nhiều tầng hoặc tối ưu của resolver. TLD **.test** là tên miền dành riêng cho thử nghiệm, do đó sơ đồ ví dụ không yêu cầu cơ sở hạ tầng Internet công cộng thực sự có bản ghi cho **example.test**.
+This is a **normalized learning model**; real-world queries may differ due to caching, DNSSEC, QNAME minimization, forwarders, CNAMEs, multi-level delegations, or resolver optimizations. The **.test** TLD is reserved for testing, so this example diagram does not require public Internet infrastructure to hold live records for **example.test**.
 
-### 2.1. Hai kiểu truy vấn: recursive và iterative
+### 2.1. Two Query Types: Recursive and Iterative
 
-**Recursive query:** client yêu cầu resolver cung cấp câu trả lời cuối cùng hoặc báo lỗi theo khả năng và policy của resolver. Trong DNS header, bit **RD (Recursion Desired)** thể hiện mong muốn này. Resolver có thể trả lời ngay từ cache hoặc cần truy vấn thêm.
+**Recursive query:** the client asks the resolver to supply the final answer or report an error according to the resolver's capabilities and policies. In the DNS header, the **RD (Recursion Desired)** bit expresses this request. The resolver may answer immediately from cache or perform further queries.
 
-**Iterative query:** resolver hỏi một nameserver và chấp nhận câu trả lời hoặc **referral** đến nameserver gần hơn trong cây DNS. Root/TLD không cần thay mặt client đi tìm đến cuối tên miền.
+**Iterative query:** the resolver queries a nameserver and accepts either an answer or a **referral** to a nameserver closer in the DNS tree. Root/TLD servers do not need to walk down to the end of the domain on behalf of the client.
 
-Điểm quan trọng:
+Key points:
 
-- **RD=1** là yêu cầu muốn recursion, không phải bằng chứng server chắc chắn đã hoặc sẽ thực hiện recursion.
-- **RA=1** trong phản hồi cho biết server báo rằng tính năng recursion khả dụng; việc client cụ thể được sử dụng vẫn chịu ACL/policy.
-- **AA=1** trong phản hồi cho biết server coi câu trả lời là authoritative trong ngữ cảnh được trả lời; **AA không phải chứng thực bằng mật mã**.
-- Resolver có thể lấy dữ liệu từ cache, do đó client không thấy toàn bộ các truy vấn iterative phía sau.
+- **RD=1** is a request for recursion, not proof that the server performed or will perform recursion.
+- **RA=1** in a response indicates the server advertises recursion availability; whether a specific client can use it still depends on ACLs/policies.
+- **AA=1** in a response indicates the server considers the answer authoritative in the answered context; **AA is not cryptographic authentication**.
+- Resolvers may serve cached data, so clients do not observe all upstream iterative queries.
 
-### 2.2. Khi recursive đã có cache
+### 2.2. When the Recursive Resolver Has a Cached Entry
 
 ~~~text
 Client A -> Resolver: www.example.test A ?
-Resolver -> Cache: còn bản ghi hợp lệ, TTL chưa hết
-Resolver -> Client A: trả lời ngay, không cần hỏi authoritative
+Resolver -> Cache: valid record present, TTL not expired
+Resolver -> Client A: respond immediately without querying authoritative
 
 Client B -> Resolver: www.example.test A ?
-Resolver -> Cache: dùng lại dữ liệu nếu còn hợp lệ
-Resolver -> Client B: trả lời
+Resolver -> Cache: reuse data if still valid
+Resolver -> Client B: respond
 ~~~
 
-Cache cải thiện độ trễ và giảm số request đến authoritative server. Tuy nhiên, việc sửa bản ghi tại authoritative **không lập tức xóa** các bản sao đang được cache ở mọi recursive resolver. Đó là lý do kế hoạch đổi IP dịch vụ cần quan tâm TTL và thời gian triển khai.
+Caching improves latency and reduces request volume to authoritative servers. However, editing a record on the authoritative server **does not immediately purge** cached copies across all recursive resolvers. That is why service IP migration plans must account for TTLs and rollout timing.
 
-## 3. DNS zone, delegation, referral và glue
+## 3. DNS Zones, Delegation, Referrals, and Glue
 
-### 3.1. Domain khác zone
+### 3.1. Domain vs. Zone
 
-**Domain name** mô tả vị trí trong cây tên DNS. **Zone** là phần dữ liệu DNS mà một tập authoritative server được giao quản lý. Ranh giới zone có thể được tách khi ủy quyền một subdomain.
+**Domain name** describes a position in the DNS naming tree. **Zone** is the portion of DNS data delegated to a set of authoritative servers to manage. Zone boundaries can be split when delegating a subdomain.
 
-Ví dụ:
+Example:
 
 ~~~text
 .
 └── test
-    └── example.test       [zone do một nhóm authoritative quản lý]
+    └── example.test       [zone managed by one authoritative group]
         ├── www.example.test
         ├── api.example.test
         └── research.example.test
             └── app.research.example.test
 ~~~
 
-Nếu **research.example.test** được delegation tới nameserver riêng, nó có thể trở thành **zone độc lập**. Authoritative của **example.test** sẽ công bố delegation (NS) cho zone con thay vì giữ quyền quản lý trực tiếp mọi bản ghi phía dưới.
+If **research.example.test** is delegated to separate nameservers, it can become an **independent zone**. The **example.test** authoritative servers will publish the delegation (NS) for the child zone instead of directly managing all records beneath it.
 
-### 3.2. NS, SOA và referral
+### 3.2. NS, SOA, and Referrals
 
-| Bản ghi / khái niệm | Vai trò | Điều cần nhớ về bảo mật |
+| Record / Concept | Role | Security Takeaway |
 | --- | --- | --- |
-| **NS** | Chỉ định nameserver phục vụ một zone hoặc delegation | Sửa NS sai có thể dẫn truy vấn tới hạ tầng không đúng |
-| **SOA** | Chứa metadata zone như primary nameserver, mailbox quản trị dạng DNS, serial và các thông số thời gian | Serial hỗ trợ cơ chế theo dõi cập nhật zone; trường minimum tham gia negative caching theo quy tắc hiện hành |
-| **A / AAAA** | Ánh xạ tên tới địa chỉ IPv4/IPv6 | Dữ liệu bị sửa sai có thể dẫn client đến endpoint giả mạo |
-| **CNAME** | Alias tên tới một tên khác, yêu cầu resolver tiếp tục phân giải tên đích | CNAME có thể dẫn tới zone khác; alias không tự bảo đảm cùng chủ sở hữu |
-| **MX** | Chỉ định mail exchanger cho domain | Sai cấu hình có thể ảnh hưởng định tuyến email |
-| **DS / DNSKEY / RRSIG** | Thành phần của xác thực DNSSEC | Phải quản lý đúng chuỗi tin cậy và vòng đời khóa |
+| **NS** | Specifies nameservers serving a zone or delegation | Maliciously modifying NS can steer queries to improper infrastructure |
+| **SOA** | Contains zone metadata such as primary nameserver, admin mailbox in DNS format, serial, and timing parameters | Serial supports zone update tracking; the minimum field participates in negative caching per current rules |
+| **A / AAAA** | Maps names to IPv4/IPv6 addresses | Tampered data can direct clients to rogue endpoints |
+| **CNAME** | Aliases a name to another name, requiring the resolver to resolve the target | CNAME can cross into another zone; an alias does not guarantee same ownership |
+| **MX** | Specifies mail exchangers for a domain | Misconfiguration can disrupt or misroute email |
+| **DS / DNSKEY / RRSIG** | Components of DNSSEC authentication | Trust chains and key lifecycles must be managed properly |
 
-**Referral** thông thường chứa NS của zone con trong **Authority section**. Có thể đi kèm địa chỉ **glue** trong **Additional section** khi cần. Referrals không đồng nghĩa authoritative trả lời bản ghi A/AAAA cuối cùng của tên đang hỏi.
+A **referral** normally contains the child zone's NS records in the **Authority section**. It may include **glue** addresses in the **Additional section** when required. Referrals do not mean the authoritative server returned the final A/AAAA record for the queried name.
 
-### 3.3. Vì sao có glue?
+### 3.3. Why Glue Exists
 
-Giả sử zone **example.test** giao cho **ns1.example.test**. Để hỏi authoritative, resolver phải biết địa chỉ IP của **ns1.example.test**, nhưng tên nameserver này lại nằm ngay trong zone cần truy vấn. Parent zone có thể cung cấp **glue A/AAAA** để tránh phụ thuộc vòng:
+Suppose the **example.test** zone is delegated to **ns1.example.test**. To query the authoritative server, a resolver must know the IP address of **ns1.example.test**, yet that nameserver name sits inside the very zone being queried. The parent zone can provide **A/AAAA glue** to avoid circular dependency:
 
 ~~~text
 Parent zone:
   example.test.      NS   ns1.example.test.
-  ns1.example.test.  A    192.0.2.53       # Glue minh họa
+  ns1.example.test.  A    192.0.2.53       # Illustrative glue
 
 Child zone:
   example.test.      NS   ns1.example.test.
-  ns1.example.test.  A    192.0.2.53       # Bản ghi trong zone
+  ns1.example.test.  A    192.0.2.53       # In-zone record
 ~~~
 
-Glue là **thông tin hỗ trợ tìm nameserver**, không phải mặc nhiên là nguồn đáng tin cuối cùng cho mọi truy vấn tới tên đó. Resolver cần áp quy tắc chấp nhận dữ liệu đúng phạm vi (bailiwick) và tránh cho dữ liệu bên ngoài phạm vi thích hợp làm nhiễm cache.
+Glue is **helper information to locate nameservers**, not automatically the final authoritative source for all queries to that name. Resolvers must enforce proper scope rules (bailiwick) and prevent out-of-bailiwick data from polluting caches.
 
-Đối với hệ thống production, cần kiểm tra **NS tại parent và child**, địa chỉ glue (nếu cần), khả năng truy cập nameserver và tính nhất quán của zone. Sai delegation có thể gây lỗi truy vấn diện rộng dù máy chủ ứng dụng vẫn hoạt động.
+For production systems, verify **NS at parent and child**, glue addresses (where needed), nameserver reachability, and zone consistency. Broken delegation can cause widespread query failures even when application servers are healthy.
 
-## 4. Đọc gói DNS và ý nghĩa các trường thường gặp
+## 4. Reading DNS Packets and Common Field Meanings
 
-DNS message cơ bản có **Header, Question, Answer, Authority, Additional**. Giao thức có thể được truyền qua nhiều transport và có extension, nhưng những trường sau rất quan trọng khi phân tích:
+A basic DNS message has **Header, Question, Answer, Authority, Additional**. The protocol can run over multiple transports and include extensions, but the following fields are vital during analysis:
 
-| Trường | Chức năng | Cách đọc trong điều tra |
+| Field | Function | How to Read in Investigations |
 | --- | --- | --- |
-| **Transaction ID** | Ghép query với response theo phạm vi giao tiếp | Cần phối hợp tuple và thời gian; không phải chứng thực nguồn |
-| **QR** | Phân biệt query (0) và response (1) | Dùng để xác định hướng trao đổi |
-| **OPCODE** | Loại hoạt động DNS | Query thông thường hoặc thao tác khác theo chuẩn |
-| **RD** | Recursion Desired | Client mong muốn resolver làm recursion |
-| **RA** | Recursion Available | Server quảng bá recursion khả dụng |
-| **AA** | Authoritative Answer | Server coi response authoritative trong ngữ cảnh hiện tại |
-| **TC** | Truncated | Dữ liệu bị cắt ngắn; client/resolver có thể cần retry bằng TCP hoặc transport khác theo cơ chế hỗ trợ |
-| **AD / CD** | Các bit liên quan xác thực DNSSEC | AD phản ánh dữ liệu đã được xác thực theo ngữ cảnh resolver; CD yêu cầu không chặn dữ liệu vì việc kiểm tra DNSSEC nếu được hỗ trợ |
-| **RCODE** | Trạng thái phản hồi | NOERROR, NXDOMAIN, SERVFAIL, REFUSED... |
-| **QNAME / QTYPE / QCLASS** | Tên, loại và lớp dữ liệu được hỏi | Ví dụ hỏi A hoặc AAAA cho một hostname |
-| **TTL** | Thời gian dữ liệu RR có thể được cache theo quy tắc | Hết TTL cần xem xét truy vấn mới; resolver có thể có chính sách riêng |
-| **Answer / Authority / Additional** | Các nhóm bản ghi trong message | Referral NS và glue khác với answer trực tiếp |
+| **Transaction ID** | Matches queries with responses within a communication exchange | Must be paired with network tuple and timing; not source authentication |
+| **QR** | Distinguishes query (0) from response (1) | Identifies exchange direction |
+| **OPCODE** | DNS operation type | Standard query or other standardized operations |
+| **RD** | Recursion Desired | Client requests the resolver to perform recursion |
+| **RA** | Recursion Available | Server advertises that recursion is available |
+| **AA** | Authoritative Answer | Server treats response as authoritative in current context |
+| **TC** | Truncated | Data was truncated; client/resolver may need to retry via TCP or another supported transport |
+| **AD / CD** | Bits related to DNSSEC validation | AD reflects data validated in the resolver's context; CD requests bypassing DNSSEC checks if supported |
+| **RCODE** | Response status | NOERROR, NXDOMAIN, SERVFAIL, REFUSED... |
+| **QNAME / QTYPE / QCLASS** | Queried name, type, and class | E.g., querying A or AAAA for a hostname |
+| **TTL** | Duration an RR may be cached per rules | Expired TTL warrants re-query; resolvers may apply local policies |
+| **Answer / Authority / Additional** | Record sections in the message | NS referrals and glue differ from direct answers |
 
-**AD=1** từ resolver mà client thực sự tin cậy có thể cho thấy kết quả đã được DNSSEC-validated theo policy. Nhưng một bit AD trong gói UDP không được bảo vệ khỏi giả mạo **không tự chứng minh** kết quả an toàn; cần bảo vệ và xác thực kênh tới resolver khi phù hợp.
+**AD=1** from a resolver the client genuinely trusts can indicate DNSSEC-validated results per policy. However, an AD bit in an unprotected UDP packet **does not prove** the result is safe; secure and authenticate the channel to the resolver where appropriate.
 
-### 4.1. Những mã trạng thái quan trọng
+### 4.1. Key Status Codes
 
-| RCODE | Ý nghĩa cơ bản | Gợi ý phân tích |
+| RCODE | Basic Meaning | Analysis Hint |
 | --- | --- | --- |
-| **NOERROR** | Truy vấn không lỗi ở mức DNS | Có thể có answer, hoặc **NODATA**: tên tồn tại nhưng không có loại bản ghi được hỏi |
-| **NXDOMAIN** | Tên miền được hỏi không tồn tại trong ngữ cảnh phản hồi | Đối chiếu domain, delegation, negative cache và DNSSEC |
-| **SERVFAIL** | Server không hoàn tất được xử lý truy vấn | Có thể do authoritative lỗi, timeout, DNSSEC validation fail, cấu hình forwarder hoặc lỗi khác |
-| **REFUSED** | Server từ chối xử lý theo policy | Có thể do recursion ACL, policy zone hoặc server không phục vụ loại yêu cầu đó |
-| **FORMERR** | Message không đúng định dạng mong đợi | Xem extension/EDNS, dữ liệu packet và tương thích |
+| **NOERROR** | Query had no DNS-level error | May include an answer, or **NODATA**: the name exists but lacks the queried record type |
+| **NXDOMAIN** | Queried domain name does not exist in the response context | Cross-check domain, delegation, negative cache, and DNSSEC |
+| **SERVFAIL** | Server failed to complete query processing | Could be authoritative failure, timeout, DNSSEC validation failure, forwarder misconfig, or other errors |
+| **REFUSED** | Server refused to process per policy | Could be recursion ACL, zone policy, or server not serving that request type |
+| **FORMERR** | Message not formatted as expected | Check extensions/EDNS, packet bytes, and compatibility |
 
-**NOERROR với Answer rỗng** không đồng nghĩa NXDOMAIN. **SERVFAIL** cũng không tự xác nhận DNSSEC sai; phải xem log validation, chuỗi delegation và trạng thái liên lạc với authoritative.
+**NOERROR with an empty Answer** is not synonymous with NXDOMAIN. **SERVFAIL** also does not automatically confirm broken DNSSEC; inspect validation logs, delegation chains, and reachability to authoritative servers.
 
-## 5. Cache, TTL và negative caching
+## 5. Caching, TTL, and Negative Caching
 
-### 5.1. Cache làm thay đổi kết quả quan sát
+### 5.1. Caching Changes What You Observe
 
-Recursive resolver có thể cache các RRset và kết quả âm tính theo quy tắc. TTL do authoritative công bố ảnh hưởng vòng đời của thông tin trong cache; thời gian còn lại thường giảm dần khi client truy vấn.
+Recursive resolvers can cache RRsets and negative results per protocol rules. The TTL advertised by the authoritative server influences cache lifetime; the remaining TTL typically counts down as clients query.
 
-Ví dụ triển khai chuyển IP:
+IP migration example:
 
 ~~~text
-09:00  Authoritative công bố A = 192.0.2.10, TTL 3600s
-09:30  Recursive R đã cache kết quả trên từ trước
-09:45  Quản trị đổi authoritative A = 192.0.2.20
-09:46  Client hỏi R, R vẫn có thể trả IP cũ khi TTL cache chưa hết
-10:00+ Client có thể thấy IP mới sau khi cache hết hạn và được truy vấn lại
+09:00  Authoritative publishes A = 192.0.2.10, TTL 3600s
+09:30  Recursive R already cached the above result earlier
+09:45  Admin updates authoritative A = 192.0.2.20
+09:46  Client queries R; R may still return old IP while cache TTL remains
+10:00+ Client may see new IP after cache expires and is re-queried
 ~~~
 
-Các mốc chỉ để minh họa; TTL thực tế còn phụ thuộc thời điểm truy vấn, local cache, policy giới hạn TTL và trường hợp serve-stale. Thay đổi TTL sát giờ chuyển dịch vụ **không bảo đảm** những bản ghi đã cache với TTL lớn trước đó được cập nhật ngay.
+Timestamps are illustrative; actual TTL behavior depends on query timing, local caches, TTL cap policies, and serve-stale settings. Lowering TTL right before a cutover **does not force** records previously cached under a long TTL to update immediately.
 
-### 5.2. NXDOMAIN và NODATA cũng có thể được cache
+### 5.2. NXDOMAIN and NODATA Can Also Be Cached
 
-**Negative caching** cho phép resolver lưu kết quả tên không tồn tại (NXDOMAIN) hoặc không có loại RR được hỏi (NODATA) trong một khoảng phù hợp dựa trên thông tin SOA và quy tắc DNS. Điều này giảm tải lên authoritative khi cùng một tên không tồn tại được hỏi lặp lại.
+**Negative caching** lets resolvers store non-existent name (`NXDOMAIN`) or missing RR type (`NODATA`) results for an appropriate duration based on SOA data and DNS rules. This reduces load on authoritative servers when the same non-existent name is queried repeatedly.
 
-Hệ quả: vừa thêm một bản ghi mới nhưng client vẫn thấy **NXDOMAIN** có thể là vì resolver còn negative cache. Khi chẩn đoán, đối chiếu authoritative trực tiếp, recursive cache và TTL âm; không chỉ xóa cache trên một máy rồi kết luận toàn mạng đã cập nhật.
+Consequence: after adding a brand-new record, clients may still observe **NXDOMAIN** because a resolver still holds a negative cache entry. When diagnosing, compare the authoritative server directly, recursive caches, and negative TTL; do not flush cache on a single workstation and assume the entire network has updated.
 
-Một số validating resolver còn hỗ trợ **aggressive use of DNSSEC-validated cache** để suy ra câu trả lời phủ định từ NSEC/NSEC3 khi hợp lệ. Đây là tối ưu có điều kiện và cần hiểu khi phân tích log truy vấn không đi tới authoritative.
+Some validating resolvers also support **aggressive use of DNSSEC-validated cache** to synthesize negative answers from valid NSEC/NSEC3 records. This is a conditional optimization worth understanding when logs show queries not reaching authoritative servers.
 
-### 5.3. Caching và nguy cơ cache poisoning
+### 5.3. Caching and Cache Poisoning Risks
 
-**DNS cache poisoning** xảy ra khi dữ liệu sai hoặc không đáng tin được đưa vào cache resolver, có thể khiến các client dùng chung resolver nhận địa chỉ sai. Các lớp phòng vệ gồm:
+**DNS cache poisoning** occurs when false or untrusted data enters a resolver's cache, causing clients sharing that resolver to receive incorrect addresses. Defensive layers include:
 
-- Kiểm tra response thuộc query đang chờ, kiểm tra nguồn/đích và tính hợp lệ của dữ liệu, tránh chấp nhận additional data ngoài phạm vi.
-- Tăng độ khó đoán bằng **random source port, transaction ID** và các biện pháp hardened resolver; những cơ chế này giảm khả năng giả mạo nhưng không thay thế xác thực bằng mật mã.
-- **DNSSEC validation** với zone có chữ ký và chuỗi tin cậy hợp lệ.
-- Vá phần mềm resolver, giới hạn ai được gửi truy vấn/nhận recursion và giám sát sai lệch đáng ngờ.
-- Bảo vệ kênh stub → recursive nếu threat model có nguy cơ giả mạo hoặc nghe lén trên đoạn này.
+- Validating that responses match pending queries, checking source/destination and data validity, and rejecting out-of-bailiwick additional data.
+- Increasing unpredictability via **source port randomization, transaction IDs**, and resolver hardening; these reduce spoofing probability but do not replace cryptographic authentication.
+- **DNSSEC validation** for signed zones with valid trust chains.
+- Patching resolver software, restricting who can send queries/use recursion, and monitoring suspicious discrepancies.
+- Protecting the stub → recursive channel when the threat model includes tampering or eavesdropping on that segment.
 
-**DNSSEC xác thực dữ liệu DNS của zone được ký**, nhưng không thay thế bảo vệ endpoint/app, không chứng minh website có quyền truy cập chính xác và không ngăn thay đổi độc hại do người có quyền quản trị zone thực hiện.
+**DNSSEC authenticates DNS data for signed zones**, but does not replace endpoint/application protection, prove a website is safe to access, or prevent malicious edits made by authorized zone administrators.
 
-## 6. Vận chuyển DNS: UDP, TCP, EDNS và mã hóa
+## 6. DNS Transport: UDP, TCP, EDNS, and Encryption
 
-### 6.1. UDP/53 và TCP/53
+### 6.1. UDP/53 and TCP/53
 
-DNS truyền thống thường gửi query nhỏ qua **UDP cổng 53**. Khi response lớn, mất gói, có yêu cầu cụ thể hoặc cần truyền dữ liệu zone, **TCP cổng 53** cũng rất quan trọng. Các recursive và authoritative server hiện đại cần hỗ trợ TCP theo chuẩn giao thức DNS tương ứng; cấu hình chỉ cho UDP/53 có thể gây lỗi với DNSSEC và phản hồi lớn.
+Traditional DNS normally sends small queries over **UDP port 53**. When responses are large, packets are lost, specific requirements apply, or zone transfers occur, **TCP port 53** is equally vital. Modern recursive and authoritative servers must support TCP per DNS standards; configurations allowing only UDP/53 can break DNSSEC and large responses.
 
-**EDNS(0)** mở rộng cách truyền tham số DNS, chẳng hạn kích thước payload UDP mà client có thể nhận. Đặt UDP payload quá lớn có thể dẫn tới IP fragmentation và vấn đề qua firewall/đường truyền; quá nhỏ có thể tăng số lần fallback TCP. Cần chọn cấu hình phù hợp nền tảng và theo dõi tỷ lệ truncated response, fragmentation và timeout.
+**EDNS(0)** extends how DNS parameters are communicated, such as the UDP payload size a client can accept. Setting UDP payload size too high can cause IP fragmentation and firewall/path issues; setting it too low can increase TCP fallbacks. Choose platform-appropriate settings and monitor truncated responses, fragmentation, and timeouts.
 
 ~~~text
 Client ---- UDP/53 query ----> Resolver
 Client <--- UDP/53 response -- Resolver
 
-Nếu response bị cắt (TC=1), hoặc chính sách/transport yêu cầu:
+If response is truncated (TC=1), or policy/transport requires:
 Client ---- TCP/53 query ----> Resolver
 Client <--- TCP/53 response -- Resolver
 ~~~
 
-Đây là luồng khái niệm; DNS có thể hoạt động qua DoT, DoH hoặc các cơ chế khác, và việc retry cụ thể phụ thuộc resolver/client.
+This is a conceptual flow; DNS can also run over DoT, DoH, or other mechanisms, and exact retry behavior depends on the resolver/client.
 
-### 6.2. DoT, DoH và DoQ bảo vệ chặng nào?
+### 6.2. Which Hop Do DoT, DoH, and DoQ Protect?
 
-| Cơ chế | Transport phổ biến | Bảo vệ | Giới hạn |
+| Mechanism | Common Transport | Protection | Limitations |
 | --- | --- | --- | --- |
-| **DNS cổ điển** | UDP/53 và TCP/53 | Cung cấp dịch vụ phân giải tên | Không tự mã hóa hay xác thực nội dung trên đường truyền |
-| **DNS over TLS (DoT)** | TLS trên TCP, thường cổng **853** | Mã hóa và có thể xác thực kênh client ↔ DNS server khi cấu hình đúng | Không tự bảo đảm bản ghi authoritative đúng nếu không xác thực DNSSEC |
-| **DNS over HTTPS (DoH)** | HTTPS, thường cổng **443** | Mã hóa truy vấn DNS trong HTTPS tới resolver được chọn | Có thể đi ngoài đường chính sách DNS nội bộ nếu tổ chức không quản lý endpoint |
-| **DNS over QUIC (DoQ)** | QUIC trên UDP, thường cổng **853** | Kênh DNS mã hóa và có đặc tính QUIC | Đòi hỏi hỗ trợ ở client/server và chính sách mạng tương ứng |
-| **DNSSEC** | Chữ ký ở lớp dữ liệu DNS, độc lập kênh vận chuyển | Xác thực nguồn gốc dữ liệu zone và tính toàn vẹn RRset có chữ ký theo chain of trust | Không mã hóa truy vấn; không che tên miền client hỏi |
+| **Classic DNS** | UDP/53 and TCP/53 | Provides name resolution service | Does not encrypt or authenticate content in transit |
+| **DNS over TLS (DoT)** | TLS over TCP, usually port **853** | Encrypts and can authenticate the client ↔ DNS server channel when properly configured | Does not verify authoritative record correctness without DNSSEC validation |
+| **DNS over HTTPS (DoH)** | HTTPS, usually port **443** | Encrypts DNS queries inside HTTPS to the selected resolver | Can bypass internal DNS policies if endpoints are unmanaged |
+| **DNS over QUIC (DoQ)** | QUIC over UDP, usually port **853** | Encrypted DNS channel with QUIC properties | Requires client/server support and matching network policy |
+| **DNSSEC** | Signatures at the DNS data layer, transport-independent | Authenticates zone data origin and integrity of signed RRsets along chain of trust | Does not encrypt queries; does not hide queried domain names |
 
-Ví dụ, client dùng DoH tới recursive resolver có kết nối mã hóa **trên đoạn client–resolver**. Recursive resolver vẫn có thể hỏi root/TLD/authoritative bằng DNS truyền thống; các truy vấn phía sau không tự được mã hóa chỉ vì client ban đầu dùng DoH.
+For example, a client using DoH to a recursive resolver has an encrypted connection **on the client–resolver hop**. The recursive resolver may still query root/TLD/authoritative servers using traditional DNS; downstream queries are not automatically encrypted simply because the client started with DoH.
 
-DoT/DoH có thể cải thiện riêng tư và chống can thiệp trên một số chặng, nhưng đối với mạng doanh nghiệp cũng cần cân nhắc **DNS policy enforcement, logging tối thiểu cần thiết, resolver identity và split DNS**. Không nên mặc định chặn toàn bộ 443 để cấm DoH, bởi nhiều dịch vụ hợp lệ cũng dùng 443; chính sách cần dựa trên kiến trúc, danh tính thiết bị và các điểm kiểm soát hỗ trợ.
+DoT/DoH can improve privacy and anti-tampering on certain hops, but enterprise networks must also consider **DNS policy enforcement, minimal necessary logging, resolver identity, and split DNS**. Do not blindly block all port 443 to forbid DoH, since many legitimate services use 443; policies should rely on architecture, device identity, and supported control points.
 
-## 7. DNSSEC: authoritative ký dữ liệu, recursive xác minh
+## 7. DNSSEC: Authoritative Signs Data, Recursive Validates
 
-DNSSEC là cơ chế xác thực dữ liệu DNS dựa trên chữ ký số và chuỗi tin cậy. Trách nhiệm thường phân chia:
+DNSSEC is a DNS data authentication mechanism built on digital signatures and a chain of trust. Responsibilities are typically divided as follows:
 
-- **Authoritative của zone được ký** công bố **DNSKEY**, các chữ ký **RRSIG** cho RRset và dữ liệu chứng minh không tồn tại phù hợp như **NSEC/NSEC3**.
-- **Parent zone** có thể công bố **DS** trỏ tới khóa DNSSEC của child zone, tạo liên kết của *chain of trust*.
-- **Validating recursive resolver** dùng trust anchor và chuỗi DS/DNSKEY/RRSIG để đánh giá dữ liệu là **secure**, **insecure** (không có chuỗi ký hợp lệ theo mô hình) hoặc **bogus** (dự kiến được bảo vệ nhưng validation thất bại), tùy kết quả và tình huống.
+- **Signed zone authoritative servers** publish **DNSKEY**, **RRSIG** signatures for RRsets, and appropriate proof-of-non-existence records such as **NSEC/NSEC3**.
+- **Parent zones** publish **DS** records pointing to the child zone's DNSKEY, forming the *chain of trust* link.
+- **Validating recursive resolvers** use trust anchors and the DS/DNSKEY/RRSIG chain to classify data as **secure**, **insecure** (no valid signing chain per model), or **bogus** (expected to be protected but validation failed), depending on outcome and context.
 
 ~~~mermaid
 flowchart TD
-    TA["Trust anchor của root"] --> RK["Root DNSKEY được xác minh"]
-    RK --> DS1["DS cho TLD ở parent"]
-    DS1 --> TK["TLD DNSKEY được xác minh"]
-    TK --> DS2["DS cho example.test ở TLD"]
-    DS2 --> CK["DNSKEY của example.test"]
-    CK --> S["RRSIG xác minh RRset A/AAAA/..."]
-    S --> V["Recursive trả lời dữ liệu validated"]
+    TA["Root trust anchor"] --> RK["Verified Root DNSKEY"]
+    RK --> DS1["DS for TLD at parent"]
+    DS1 --> TK["Verified TLD DNSKEY"]
+    TK --> DS2["DS for example.test at TLD"]
+    DS2 --> CK["DNSKEY of example.test"]
+    CK --> S["RRSIG verifies A/AAAA/... RRset"]
+    S --> V["Recursive returns validated data"]
 ~~~
 
-Sơ đồ chỉ minh họa **trường hợp zone được ký và delegation có chuỗi DS hợp lệ**. Một domain không được DNSSEC ký đúng cách có thể là **insecure** chứ không mặc nhiên là **bogus**; DNSSEC validator phải phân biệt các trạng thái theo chuẩn.
+The diagram illustrates **the case of a signed zone with a valid DS chain**. A domain that is legitimately unsigned is **insecure**, not automatically **bogus**; DNSSEC validators must distinguish these states per standard.
 
-### 7.1. Lỗi DNSSEC có thể gây SERVFAIL
+### 7.1. DNSSEC Failures Can Cause SERVFAIL
 
-Những nguyên nhân thường gặp:
+Common causes:
 
-- DS ở parent **không khớp** DNSKEY của child sau khi đổi khóa.
-- RRSIG **hết hạn** hoặc chưa có hiệu lực theo thời gian hệ thống.
-- Chỉ một phần authoritative được cập nhật zone, khiến kết quả thiếu nhất quán.
-- Dữ liệu liên quan đến delegation hoặc NSEC/NSEC3 không phù hợp.
-- Resolver không thể liên lạc để lấy bản ghi cần validation, hoặc đồng hồ hệ thống sai.
+- Parent DS **does not match** child DNSKEY after a key change.
+- RRSIG **expired** or not yet valid according to system clocks.
+- Only part of the authoritative servers updated the zone, yielding inconsistent responses.
+- Delegation or NSEC/NSEC3 data is inconsistent.
+- Resolver cannot reach servers to fetch validation records, or system time is skewed.
 
-Nếu DNSSEC validation thất bại với dữ liệu cần ký, một validating resolver thường trả **SERVFAIL** thay vì đưa dữ liệu bogus cho client. **Đừng tắt toàn bộ DNSSEC validation như cách sửa nhanh**. Cần kiểm tra DS/DNSKEY/RRSIG, trạng thái zone và thời gian, rồi sửa nguyên nhân hoặc dùng quy trình thay khóa an toàn.
+When DNSSEC validation fails on data expected to be signed, a validating resolver typically returns **SERVFAIL** instead of serving bogus data to the client. **Do not disable DNSSEC validation across the board as a quick fix**. Inspect DS/DNSKEY/RRSIG, zone status, and clocks, then fix the root cause or follow safe key rollover procedures.
 
-### 7.2. DNSSEC không làm những việc gì?
+### 7.2. What Does DNSSEC Not Do?
 
-DNSSEC **không**:
+DNSSEC **does not**:
 
-- Mã hóa QNAME hoặc giấu IP của client khỏi resolver đang dùng.
-- Chứng nhận rằng endpoint HTTP/HTTPS không chứa mã độc hoặc người quản trị domain là bên đáng tin.
-- Thay thế **TLS, xác thực dịch vụ, quản lý certificate** hoặc chính sách truy cập mạng.
-- Chặn volumetric DNS DDoS hoặc ngăn một authoritative được quản trị hợp lệ công bố địa chỉ sai.
+- Encrypt QNAMEs or hide client IPs from the resolver being used.
+- Certify that an HTTP/HTTPS endpoint is free of malware or that the domain owner is trustworthy.
+- Replace **TLS, service authentication, certificate management**, or network access policies.
+- Block volumetric DNS DDoS attacks or stop an authorized zone administrator from publishing a wrong IP.
 
-DNSSEC có thể tăng kích thước response, do đó cần kết hợp thiết kế **EDNS, TCP fallback, chống amplification và monitoring**.
+DNSSEC can increase response sizes, so pair it with proper **EDNS, TCP fallback, anti-amplification, and monitoring**.
 
-## 8. Threat model riêng cho recursive và authoritative DNS
+## 8. Threat Models Specific to Recursive and Authoritative DNS
 
-Hai vai trò có các nguy cơ khác nhau; một số attack path có thể ảnh hưởng cả hai.
+The two roles face different risks; some attack paths affect both.
 
-| Threat / tình huống | Điểm yếu liên quan | Control phù hợp |
+| Threat / Scenario | Related Weakness | Appropriate Controls |
 | --- | --- | --- |
-| **Open recursive resolver bị lạm dụng** | Recursion mở cho Internet, cho phép nguồn không được quản lý sử dụng | Chỉ cấp recursion cho client/subnet/VPN được phép; firewall ingress; giám sát qps |
-| **DNS reflection/amplification** | UDP có thể bị giả mạo IP nguồn; response lớn và resolver/authoritative mở public | BCP38/ingress anti-spoofing ở mạng nguồn, response rate limiting (RRL) ở authoritative khi phù hợp, hạn chế open recursion, chống DDoS upstream |
-| **Cache poisoning** | Resolver chấp nhận response hoặc dữ liệu additional không hợp lệ | Resolver hardening, bailiwick checks, randomization, DNSSEC validation, cập nhật phần mềm |
-| **Zone tampering/hijack** | Quyền registrar/DNS provider/API quá rộng, quản trị không MFA | MFA chống phishing khi có thể, quyền tối thiểu, audit log, change approval, domain/registrar lock phù hợp |
-| **Lộ zone transfer** | AXFR được cấp quyền cho host không cần thiết | ACL AXFR/IXFR theo secondary DNS, TSIG khi phù hợp, giới hạn cổng và kiểm toán |
-| **DNSSEC chain break** | DS/DNSKEY không đồng bộ, RRSIG hết hạn, đồng hồ sai | Quy trình key rollover, monitoring chữ ký và DS, kiểm tra từ validating resolver |
-| **DNS tunneling / data exfiltration** | Client được phép gửi DNS tới resolver tùy ý, log/giám sát thiếu | Managed resolver, egress policy cho DNS/DoH/DoT theo mô hình, DNS analytics, EDR/DLP theo nhu cầu |
-| **Rogue DHCP/DNS resolver** | Thiết bị chuyển DNS client sang máy chủ lạ | DHCP snooping/RA Guard ở mạng hỗ trợ, cấu hình resolver qua quản lý thiết bị, bảo vệ mạng Wi-Fi |
-| **DDoS vào authoritative** | Domain phụ thuộc ít nameserver/đường mạng, thiếu phân tán | Nhiều authoritative độc lập, anycast khi phù hợp, upstream mitigation, giám sát availability |
-| **Split DNS sai view** | Internal record bị lộ ra public hoặc resolver nội bộ không trả đúng | Tách public/private zone và quyền update, kiểm thử từng view/client, policy routing/DNS forwarding |
+| **Open recursive resolver abuse** | Recursion open to the Internet, usable by unmanaged sources | Permit recursion only for authorized clients/subnets/VPN; ingress firewall; QPS monitoring |
+| **DNS reflection/amplification** | UDP allows source IP spoofing; large responses and public resolvers/authoritatives | BCP38/ingress anti-spoofing at source networks, authoritative RRL where appropriate, restrict open recursion, upstream DDoS protection |
+| **Cache poisoning** | Resolver accepts forged responses or invalid additional data | Resolver hardening, bailiwick checks, randomization, DNSSEC validation, software patching |
+| **Zone tampering/hijack** | Overly broad registrar/DNS provider/API permissions, admins without MFA | Phishing-resistant MFA where possible, least privilege, audit logs, change approval, domain/registrar locks |
+| **Zone transfer exposure** | AXFR permitted to unnecessary hosts | AXFR/IXFR ACLs to secondary DNS, TSIG where appropriate, port restriction, auditing |
+| **DNSSEC chain break** | Out-of-sync DS/DNSKEY, expired RRSIG, skewed clocks | Key rollover procedures, signature and DS monitoring, checks from validating resolvers |
+| **DNS tunneling / data exfiltration** | Clients allowed to query arbitrary resolvers, lacking logs/monitoring | Managed resolvers, DNS/DoH/DoT egress policies per model, DNS analytics, EDR/DLP as needed |
+| **Rogue DHCP/DNS resolver** | Device steers client DNS to an unauthorized server | DHCP snooping/RA Guard on supported networks, managed resolver config, Wi-Fi protection |
+| **DDoS against authoritative** | Domain relies on few nameservers/links, lacking distribution | Multiple independent authoritatives, anycast where appropriate, upstream mitigation, availability monitoring |
+| **Wrong split-DNS view** | Internal records leak publicly or internal resolver returns wrong data | Separate public/private zones and update permissions, per-view/client testing, policy routing/DNS forwarding |
 
-**Rate limiting không giải quyết được mọi threat DNS.** Nó có thể giảm bùng nổ truy vấn hoặc phản hồi nhưng không xác thực nội dung; DNSSEC và quản trị zone cũng không cứu được một liên kết Internet đã nghẽn bởi DDoS. Cần chọn control theo **đường tấn công cụ thể**.
+**Rate limiting does not solve every DNS threat.** It can curb query or response bursts, but does not authenticate content; similarly, DNSSEC and zone governance cannot save an Internet link saturated by volumetric DDoS. Choose controls matched to **the specific attack path**.
 
-### 8.1. Vì sao open resolver nguy hiểm?
+### 8.1. Why Are Open Resolvers Dangerous?
 
-Một recursive resolver public không có chủ đích cho phép bất kỳ ai gửi truy vấn. Kẻ tấn công có thể lợi dụng tài nguyên xử lý/cache, dùng server như nguồn phản hồi UDP trong các kịch bản **reflection/amplification**, và tạo lượng truy vấn lớn tới authoritative hạ nguồn.
+An unintentional public recursive resolver allows anyone to submit queries. Attackers can exhaust processing/cache resources, leverage the server as a UDP reflection/amplification source, and generate heavy query loads against downstream authoritative servers.
 
-Phòng vệ nên bao gồm:
+Defenses should include:
 
-1. **Recursion ACL:** chỉ cho các dải mạng/nguồn được quản lý sử dụng; authoritative public không bật recursion rộng.
-2. **Network control:** hạn chế client ngoài phạm vi kết nối tới resolver nội bộ bằng firewall, segmentation và chính sách VPN.
-3. **Rate/abuse monitoring:** theo dõi số truy vấn theo nguồn, QTYPE, RCODE, NXDOMAIN và đột biến.
-4. **Host protection:** vá resolver, giới hạn tài nguyên, giám sát bất thường và backup cấu hình.
-5. **Test ngoài vùng được phép:** xác nhận client Internet không thể sử dụng recursion khi policy không cho phép.
+1. **Recursion ACLs:** restrict usage to managed subnets/sources; public authoritatives must not enable broad recursion.
+2. **Network controls:** prevent out-of-scope clients from reaching internal resolvers using firewalls, segmentation, and VPN policies.
+3. **Rate/abuse monitoring:** track query counts by source, QTYPE, RCODE, NXDOMAIN, and spikes.
+4. **Host protection:** patch resolvers, apply resource limits, monitor anomalies, and back up configurations.
+5. **External boundary tests:** confirm Internet clients cannot perform recursion when policy forbids it.
 
-Với mạng doanh nghiệp, việc mở UDP/TCP 53 trên authoritative public để phục vụ zone là chuyện bình thường, **không đồng nghĩa** được phép cung cấp recursion cho mọi người. Cần kiểm tra **RD/RA và hành vi server**, không chỉ kiểm tra cổng 53 có mở.
+For enterprise networks, opening UDP/TCP 53 on a public authoritative server to serve its zones is normal and **does not mean** providing recursion to everyone. Test **RD/RA and actual server behavior**, not merely whether port 53 is open.
 
-### 8.2. AXFR/IXFR không phải truy vấn bình thường
+### 8.2. AXFR/IXFR Are Not Normal Queries
 
-**AXFR** là cơ chế chuyển toàn bộ zone giữa những DNS server được cấp phép, thường qua TCP. **IXFR** phục vụ chuyển thay đổi tương đối khi có hỗ trợ. Dữ liệu zone có thể chứa danh sách host, cấu trúc dịch vụ và thông tin nhạy cảm trong hệ thống nội bộ.
+**AXFR** is the full zone transfer mechanism between authorized DNS servers, typically over TCP. **IXFR** handles incremental changes where supported. Zone data can reveal host inventories, service layouts, and sensitive internal details.
 
-- Cấp phép secondary DNS **cụ thể** thay vì mở chuyển zone cho mọi client.
-- Có thể dùng **TSIG** để xác thực và bảo vệ tính toàn vẹn thông điệp giữa các server theo khả năng hỗ trợ, quản lý và luân chuyển secret đúng cách.
-- **TSIG không mã hóa nội dung zone transfer**. Nếu yêu cầu bảo mật đường truyền, cần tunnel/kênh mã hóa phù hợp như VPN hoặc cơ chế được sản phẩm hỗ trợ.
-- Theo dõi cập nhật serial, thất bại đồng bộ và sự khác nhau giữa các authoritative.
+- Authorize **specific** secondary DNS servers rather than permitting zone transfers to any client.
+- Use **TSIG** to authenticate and protect message integrity between servers where supported, managing and rotating secrets properly.
+- **TSIG does not encrypt zone transfer contents.** If transit confidentiality is required, use a suitable encrypted tunnel/channel such as VPN or vendor-supported encryption.
+- Monitor serial updates, synchronization failures, and discrepancies among authoritative servers.
 
-Zone transfer bị từ chối với client không được phép là một **kết quả bảo mật mong muốn**; không nên coi mọi REFUSED/transfer failure là lỗi dịch vụ công khai.
+Refusing a zone transfer from an unauthorized client is an **intended security outcome**; do not treat every REFUSED/transfer denial as a public service outage.
 
-## 9. Thiết kế kiến trúc DNS an toàn cho mạng doanh nghiệp và cloud
+## 9. Designing Secure DNS Architecture for Enterprise and Cloud Networks
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ~~~mermaid
 flowchart LR
-    C["Client nội bộ / Wi-Fi quản lý"] -->|DNS theo policy| R["Recursive resolver nội bộ"]
-    V["Client VPN đã xác thực"] -->|DNS qua tunnel| R
-    R -->|Iterative DNS / forwarder hợp lệ| I["Internet DNS hierarchy"]
+    C["Internal clients / managed Wi-Fi"] -->|Policy-controlled DNS| R["Internal recursive resolver"]
+    V["Authenticated VPN clients"] -->|DNS via tunnel| R
+    R -->|Iterative DNS / approved forwarder| I["Internet DNS hierarchy"]
     I --> P["Public authoritative DNS"]
-    P --> A["Public zone của tổ chức"]
-    R --> Z["Authoritative zone private nếu cần"]
-    B["DNS admin / CI được cấp quyền"] -->|Thay đổi có kiểm toán| A
-    B -->|Thay đổi có kiểm toán| Z
-    R -. "Query/Rcode/validation metrics" .-> S["SOC / SIEM / DNS monitoring"]
+    P --> A["Organization public zones"]
+    R --> Z["Private authoritative zones if needed"]
+    B["Authorized DNS admin / CI"] -->|Audited changes| A
+    B -->|Audited changes| Z
+    R -. "Query/RCODE/validation metrics" .-> S["SOC / SIEM / DNS monitoring"]
     P -. "Availability + zone health" .-> S
 ~~~
 
-Trong triển khai thực tế, recursive resolver có thể **forward** một số tên tới authoritative nội bộ hoặc cloud private DNS, thay vì gửi iterative query tới root/TLD cho mọi tên. Cần nêu rõ luồng nào **public**, luồng nào **private** và đường VPN/hybrid nào mang các truy vấn đó.
+In real deployments, an internal recursive resolver may **forward** specific names to internal authoritatives or cloud private DNS rather than sending iterative queries to root/TLD for every name. Clearly document which flows are **public**, which are **private**, and which VPN/hybrid paths carry those queries.
 
-### 9.1. Nguyên tắc thiết kế recursive
+### 9.1. Recursive Design Principles
 
-- **Managed resolvers:** cấp danh sách resolver tin cậy qua DHCP, MDM, VPN profile hoặc cấu hình máy chủ; hạn chế client dùng resolver ngoài policy theo nhu cầu và quyền.
-- **Recursion ACL:** tách nhóm người dùng/tenant và vùng mạng, không dùng resolver nội bộ như một open resolver.
-- **DNSSEC validation:** triển khai validating resolver, theo dõi SERVFAIL/bogus và quy trình xử lý khi chữ ký/DS lỗi.
-- **Privacy:** chỉ log QNAME/IP/user khi thật sự cần cho mục tiêu vận hành, giới hạn quyền, thời gian lưu và thực hiện ẩn danh ở mức phù hợp.
-- **Response policy:** có thể dùng DNS firewall/RPZ/sinkhole cho tên được xác nhận độc hại, nhưng phải có exception chặt, kiểm thử và cơ chế xử lý false positive.
-- **Resilience:** nhiều resolver đủ độc lập, cấu hình timeout/failover phù hợp, giám sát latency, cache hit ratio, QPS và sức khỏe upstream.
-- **Egress rules:** kiểm soát DNS qua UDP/TCP 53, DoT/DoH theo chính sách; không phá khả năng phân giải thiết yếu hoặc giả định mọi DNS mã hóa đều xấu.
+- **Managed resolvers:** distribute trusted resolver lists via DHCP, MDM, VPN profiles, or server configuration; restrict clients from using out-of-policy resolvers as needed and authorized.
+- **Recursion ACLs:** separate user/tenant groups and network zones; never operate internal resolvers as open resolvers.
+- **DNSSEC validation:** deploy validating resolvers, monitor SERVFAIL/bogus counts, and maintain runbooks for signature/DS errors.
+- **Privacy:** log QNAME/IP/user only when genuinely required for operational goals, limit access and retention, and apply appropriate anonymization.
+- **Response policy:** DNS firewalls/RPZ/sinkholes can handle confirmed malicious names, backed by strict exception control, testing, and false-positive workflows.
+- **Resilience:** deploy independent redundant resolvers with proper timeouts/failover, monitoring latency, cache hit ratio, QPS, and upstream health.
+- **Egress rules:** govern DNS over UDP/TCP 53 and DoT/DoH per policy without breaking essential resolution or assuming all encrypted DNS is malicious.
 
-Một resolver private có thể cần hỏi authoritative public qua Internet. **Chặn toàn bộ UDP/TCP 53 outbound của chính resolver** sẽ làm hỏng kiến trúc iterative, trừ khi có forwarder/thay thế được cấu hình phù hợp. Vì vậy rule cần phân biệt **client → resolver nội bộ** với **resolver → upstream/authoritative**.
+A private resolver may need to query public authoritative servers over the Internet. **Blocking all outbound UDP/TCP 53 from the resolver itself** breaks iterative resolution unless an appropriate forwarder or alternative is configured. Therefore, rules must distinguish **client → internal resolver** from **resolver → upstream/authoritative**.
 
-### 9.2. Nguyên tắc thiết kế authoritative
+### 9.2. Authoritative Design Principles
 
-- **Public authoritative:** phục vụ zone công khai và có thể nhận query từ Internet; recursion phải được tắt hoặc hạn chế theo chính sách.
-- **Tách quản trị zone:** chỉ các chủ thể được cấp quyền thay bản ghi, NS, DS và cấu hình server; bật MFA, audit và phê duyệt thay đổi phù hợp.
-- **DNSSEC signing:** giữ an toàn khóa ký, lập kế hoạch rollover và kiểm tra chain of trust tại parent.
-- **Availability:** triển khai nhiều nameserver ở hạ tầng/đường mạng độc lập; sử dụng anycast khi phù hợp nhưng vẫn cần bảo vệ control plane.
-- **Zone transfer:** giới hạn AXFR/IXFR, xác thực secondary và bảo vệ đường truyền khi yêu cầu.
-- **Đồng nhất dữ liệu:** theo dõi SOA serial, độ trễ đồng bộ secondary, trả lời giữa các authoritative và delegation/glue.
-- **Chống lạm dụng:** RRL, chống DDoS ở upstream và giám sát băng thông; xác minh không chặn nhầm resolver hợp lệ.
+- **Public authoritative:** serves public zones and may receive Internet queries; recursion must be disabled or strictly restricted by policy.
+- **Zone administration separation:** only authorized principals may modify records, NS, DS, and server settings; enforce MFA, auditing, and change approval.
+- **DNSSEC signing:** safeguard signing keys, plan rollovers, and verify the chain of trust at the parent.
+- **Availability:** deploy multiple nameservers across independent infrastructure and network paths; use anycast where suitable while still protecting the control plane.
+- **Zone transfers:** restrict AXFR/IXFR, authenticate secondaries, and encrypt transit when required.
+- **Data consistency:** monitor SOA serials, secondary sync lag, consistency across authoritatives, and delegation/glue.
+- **Abuse mitigation:** RRL, upstream DDoS protection, and bandwidth monitoring; verify legitimate resolvers are not mistakenly blocked.
 
-### 9.3. Split-horizon DNS và hệ thống cloud/hybrid
+### 9.3. Split-Horizon DNS and Cloud/Hybrid Systems
 
-Một tên có thể được trả lời khác nhau tùy **network view**:
+A name can be answered differently depending on the **network view**:
 
 ~~~text
-API public: api.example.test   -> 203.0.113.20  (minh họa)
-API private: api.example.test  -> 10.20.10.20   (minh họa)
+Public API:  api.example.test -> 203.0.113.20 (illustrative)
+Private API: api.example.test -> 10.20.10.20  (illustrative)
 ~~~
 
-Nếu thiết kế split DNS, cần kiểm tra:
+When designing split DNS, verify:
 
-- Client công khai có nhìn thấy bản ghi private ngoài ý muốn không?
-- Client VPN có dùng **đúng resolver nội bộ** và search domain có gây trùng tên không?
-- VPC/VNet peering, private endpoint và hybrid forwarder có route hai chiều đúng không?
-- DNSSEC validation cho private zone được thực hiện theo cách nào; zone private có trust anchor/signing phù hợp hay được quản lý bằng chính sách nội bộ?
-- Khi cloud resolver hoặc VPN gặp sự cố, fallback có vô tình gửi tên internal tới public resolver không?
+- Can public clients unintentionally see private records?
+- Do VPN clients use the **correct internal resolver**, and could search domains cause name collisions?
+- Do VPC/VNet peering, private endpoints, and hybrid forwarders have proper bidirectional routing?
+- How is DNSSEC validation handled for private zones—do private zones have suitable trust anchors/signing or are they managed under internal policy?
+- When cloud resolvers or VPN fail, can fallback inadvertently send internal names to public resolvers?
 
-**DNS trả về IP private không tự tạo quyền truy cập**: routing, security group, firewall, xác thực service và TLS phải được thiết kế riêng. DNS chỉ giúp client xác định đích; một tên được phân giải thành công không chứng minh cổng ứng dụng mở.
+**DNS returning a private IP does not grant access**: routing, security groups, firewalls, service authentication, and TLS must be designed separately. DNS only helps clients identify a target; successful name resolution does not prove an application port is open.
 
-## 10. Phân tích lưu lượng và kiểm tra DNS bằng công cụ
+## 10. Traffic Analysis and DNS Inspection Tools
 
-Các ví dụ sau chỉ chạy trong **mạng hoặc máy chủ được phép quản trị/kiểm tra**. Các IP 192.0.2.0/24, 198.51.100.0/24 và 203.0.113.0/24 là dải dành cho tài liệu; lệnh dùng IP minh họa sẽ **không có nghĩa là truy vấn được một dịch vụ DNS thật**.
+Run the following examples only on **authorized networks or servers**. `192.0.2.0/24`, `198.51.100.0/24`, and `203.0.113.0/24` are documentation ranges; commands using illustrative IPs **do not imply querying a live DNS service**.
 
-### 10.1. Lệnh kiểm tra với dig
+### 10.1. Testing Commands with dig
 
 ~~~bash
-# Hỏi resolver mặc định đang cấu hình trên máy.
+# Query the machine's default configured resolver.
 dig www.example.com A
 
-# Kiểm tra các trường ANSWER, flags và TTL của phản hồi.
+# Inspect ANSWER, flags, and TTL in the response.
 dig www.example.com AAAA
 
-# Hỏi nameserver cụ thể; thay 192.0.2.53 bằng IP resolver được cấp quyền.
+# Query a specific nameserver; replace 192.0.2.53 with an authorized resolver IP.
 dig @192.0.2.53 www.example.com A
 
-# Yêu cầu KHÔNG recursion; hữu ích khi kiểm tra authoritative phù hợp.
+# Request NO recursion; useful when testing an appropriate authoritative server.
 dig @192.0.2.53 www.example.com NS +norecurse
 
-# Yêu cầu bản ghi DNSSEC nếu phía trả lời hỗ trợ.
+# Request DNSSEC records if supported by the responder.
 dig www.example.com A +dnssec
 
-# Xem đường đi delegation/truy vấn gần với iterative resolution;
-# chỉ dùng cho các tên và mạng có quyền kiểm tra.
+# Trace delegation/resolution path approximating iterative resolution;
+# use only for authorized names and networks.
 dig +trace www.example.com A
 
-# Thử DNS qua TCP/53 theo khả năng server và network policy.
+# Test DNS over TCP/53 per server capability and network policy.
 dig +tcp www.example.com A
 ~~~
 
-Các lệnh là ví dụ thao tác quan sát; domain **example.com** được dùng làm tên minh họa phổ biến. Để kiểm tra private DNS, thay bằng tên zone nội bộ và địa chỉ resolver/authoritative thực sự trong môi trường được phép. Cần đọc **SERVER**, **flags**, **ANSWER**, **AUTHORITY**, **ADDITIONAL**, **status**, **TTL** và thời gian truy vấn thay vì chỉ đọc một địa chỉ IP.
+These commands demonstrate observational operations; **example.com** is a standard illustrative domain. To test private DNS, substitute your internal zone name and actual authorized resolver/authoritative IP. Read **SERVER**, **flags**, **ANSWER**, **AUTHORITY**, **ADDITIONAL**, **status**, **TTL**, and query time rather than looking only at one IP address.
 
-**Cẩn trọng với dig +trace:** cách truy vấn, các server được hỏi và địa chỉ nguồn phụ thuộc triển khai; trong mạng bị hạn chế egress hoặc dùng split DNS, kết quả không nhất thiết giống với đường phân giải bình thường qua recursive resolver doanh nghiệp. Không dùng +trace để khẳng định dữ liệu private DNS phải có trên Internet.
+**Caution with dig +trace:** query behavior, contacted servers, and source addresses depend on implementation; in egress-restricted or split-DNS networks, results may not match the normal path through the enterprise recursive resolver. Never use +trace to claim private DNS data must appear on the public Internet.
 
-### 10.2. Đọc một response minh họa
+### 10.2. Reading a Sample Response
 
 ~~~text
 ;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 30125
@@ -441,27 +441,27 @@ Các lệnh là ví dụ thao tác quan sát; domain **example.com** được d�
 www.example.test.      120   IN  A    192.0.2.10
 ~~~
 
-Phân tích:
+Analysis:
 
-- **qr** cho biết đây là response.
-- **rd** cho biết yêu cầu recursion được phản ánh trong response.
-- **ra** cho biết máy trả lời quảng bá khả năng recursion.
-- Không có **aa**, nên đây **không được trình bày** như câu trả lời authoritative.
-- **120** là TTL được hiển thị tại thời điểm response, không nhất thiết là TTL ban đầu của zone.
-- Kết quả trả về một A record không chứng minh TLS/HTTP tới IP tương ứng an toàn.
+- **qr** indicates this is a response.
+- **rd** indicates the recursion request is echoed in the response.
+- **ra** indicates the responding server advertises recursion capability.
+- **aa** is absent, so this is **not presented** as an authoritative answer.
+- **120** is the TTL reported at response time, not necessarily the zone's original TTL.
+- Returning an A record does not prove TLS/HTTP to that IP is secure.
 
-### 10.3. Quan sát packet DNS có kiểm soát
+### 10.3. Controlled DNS Packet Observation
 
 ~~~bash
-# Quan sát tối đa 30 gói DNS truyền thống trên máy hoặc interface được cấp quyền.
+# Observe up to 30 classic DNS packets on an authorized host or interface.
 sudo tcpdump -ni any -c 30 '(udp port 53 or tcp port 53)'
 
-# Capture thời lượng/lượng dữ liệu giới hạn để phân tích offline.
-# Chỉ chạy trên môi trường được phép; tập tin có thể chứa tên miền nhạy cảm.
+# Bounded duration/volume capture for offline analysis.
+# Run only in authorized environments; captures may contain sensitive domain names.
 sudo tcpdump -ni eth0 -c 100 -w dns-observation.pcap '(udp port 53 or tcp port 53)'
 ~~~
 
-Trong Wireshark, display filter có thể giúp phân loại:
+In Wireshark, display filters help classify packets:
 
 ~~~text
 dns
@@ -472,140 +472,140 @@ dns.qry.type == 1
 tcp.port == 53
 ~~~
 
-Filter **dns** chỉ bắt được các gói được Wireshark nhận diện/lý giải là DNS trong capture. Truy vấn DoH/DoT/DoQ đã mã hóa có thể chỉ nhìn thấy kênh TLS/HTTPS/QUIC và metadata, nên **không có QNAME rõ** trong packet capture thông thường.
+The **dns** filter captures only packets recognized/dissected as DNS by Wireshark. Encrypted DoH/DoT/DoQ queries may show only TLS/HTTPS/QUIC channels and metadata, meaning **no cleartext QNAME** appears in standard packet captures.
 
-### 10.4. Phân biệt lỗi theo vị trí
+### 10.4. Isolating Errors by Location
 
-| Quan sát | Khả năng cần kiểm tra | Bằng chứng tiếp theo |
+| Observation | Possibilities to Check | Next Evidence |
 | --- | --- | --- |
-| Một client không phân giải được, client khác bình thường | DNS cấu hình trên client, mạng cục bộ, VPN, local cache, split view | Resolver list, route, query trực tiếp tới resolver được cấp phép |
-| Tất cả client cùng resolver gặp SERVFAIL | Upstream không đáp ứng, DNSSEC validation, forwarder lỗi, resolver quá tải | Resolver log/metrics, query authoritative, DNSSEC chain |
-| Resolver trả IP cũ, authoritative đã có IP mới | Positive cache/TTL, stale answer, khác biệt view | So TTL và truy vấn từng lớp; kiểm tra cache policy |
-| Một số recursive trả NXDOMAIN, số khác trả A | Negative cache, delegation không đồng bộ, split DNS | SOA/NS, từng resolver, TTL và log zone update |
-| UDP trả lời lỗi còn TCP hoạt động | Kích thước/EDNS, fragmentation, ACL UDP, packet loss | TC flag, tcpdump hai phía, firewall, đường đi |
-| UDP hoạt động nhưng TCP/53 bị chặn | Firewall chỉ cho UDP, DNS server không lắng nghe TCP, policy network | TCP test, listener, firewall/session log |
-| Chỉ validating resolver bị SERVFAIL | Có thể DNSSEC chain/record/signature lỗi | DS/DNSKEY/RRSIG, time sync, validator log |
-| Public domain hoạt động, private zone lỗi qua VPN | Forwarding, resolver selection, policy, route tới authoritative private | VPN DNS config, forwarding rule, firewall nội bộ |
+| One client fails to resolve, others work | Client DNS config, local network, VPN, local cache, split view | Resolver list, routes, direct query to authorized resolver |
+| All clients on the same resolver get SERVFAIL | Unreachable upstream, DNSSEC validation, broken forwarder, overloaded resolver | Resolver logs/metrics, authoritative queries, DNSSEC chain |
+| Resolver returns old IP, authoritative has new IP | Positive cache/TTL, stale answer, view mismatch | Compare TTL and query each layer; check cache policy |
+| Some recursives return NXDOMAIN, others return A | Negative cache, out-of-sync delegation, split DNS | SOA/NS, each resolver, TTL and zone update logs |
+| UDP fails while TCP works | Response size/EDNS, fragmentation, UDP ACL, packet loss | TC flag, tcpdump on both sides, firewall, path |
+| UDP works but TCP/53 is blocked | Firewall permits UDP only, DNS server not listening on TCP, network policy | TCP test, listeners, firewall/session logs |
+| Only validating resolvers return SERVFAIL | Possible DNSSEC chain/record/signature error | DS/DNSKEY/RRSIG, time sync, validator logs |
+| Public domains work, private zone fails over VPN | Forwarding, resolver selection, policy, route to private authoritative | VPN DNS config, forwarding rules, internal firewall |
 
-Không thể xác định nguyên nhân chỉ từ **một dòng lỗi trên client**. Cần so sánh cùng tên/QTYPE ở **client, recursive và authoritative**, biết chính xác resolver nào đang được dùng và ghi lại timestamps.
+You cannot determine root cause from **a single error line on a client**. Compare the same name/QTYPE across **client, recursive, and authoritative**, verify which resolver is actually being used, and record timestamps.
 
-## 11. Tình huống thực hành: đổi IP dịch vụ nhưng một số người vẫn vào server cũ
+## 11. Practical Scenario: Service IP Changed, Yet Some Users Still Hit the Old Server
 
-### 11.1. Bối cảnh
+### 11.1. Context
 
-Một đội vận hành đổi A record **api.example.test** từ **192.0.2.10** sang **192.0.2.20**. Authoritative đã trả địa chỉ mới, nhưng một số client qua VPN vẫn truy cập dịch vụ cũ; các client Internet khác hoạt động bình thường.
+An operations team updates the A record for **api.example.test** from **192.0.2.10** to **192.0.2.20**. The authoritative server already returns the new address, yet some VPN clients still reach the old service while Internet clients work normally.
 
-Một sơ đồ suy luận:
+Reasoning map:
 
 ~~~text
-Client VPN -> Recursive nội bộ -> cache? -> Authoritative public/private?
-                               -> forwarder? -> resolver bên thứ ba?
-Client Internet -> Public recursive -> Public authoritative
+VPN Client -> Internal recursive -> cache? -> Public/private authoritative?
+                                 -> forwarder? -> third-party resolver?
+Internet Client -> Public recursive -> Public authoritative
 ~~~
 
-### 11.2. Các giả thuyết nên kiểm tra theo thứ tự
+### 11.2. Hypotheses to Test in Order
 
-1. **Cùng tên hay khác view?** Private DNS có công bố IP khác public DNS hay không?
-2. **Client sử dụng resolver nào?** VPN có đẩy resolver/search domain đúng và có đang split-tunnel không?
-3. **Recursive có cache cũ?** TTL còn lại bao nhiêu, server có đang serve-stale hay có cache phụ?
-4. **Authoritative có đồng nhất không?** Tất cả nameserver của zone trả cùng dữ liệu/SOA serial chưa?
-5. **Delegation đúng chưa?** Parent NS/glue có hướng tới máy chủ đúng không?
-6. **DNSSEC có lỗi không?** Nếu kết quả là SERVFAIL, so trạng thái validation và DS/DNSKEY/RRSIG.
-7. **Ứng dụng có cache riêng không?** Browser, hệ điều hành, runtime hoặc service discovery có thể giữ kết quả theo quy tắc khác nhau.
+1. **Same name or different view?** Does private DNS publish a different IP than public DNS?
+2. **Which resolver does the client use?** Does the VPN push the proper resolver/search domain, and is split-tunneling active?
+3. **Does the recursive hold stale cache?** How much TTL remains, is serve-stale active, or is there a secondary cache?
+4. **Are authoritatives consistent?** Do all zone nameservers return the same data/SOA serial?
+5. **Is delegation correct?** Do parent NS/glue records point to the right servers?
+6. **Is there a DNSSEC error?** If SERVFAIL occurs, inspect validation status and DS/DNSKEY/RRSIG.
+7. **Does the application have its own cache?** Browsers, OSes, runtimes, or service discovery may retain results under different rules.
 
-### 11.3. Kế hoạch kiểm chứng
+### 11.3. Verification Plan
 
-| Điểm kiểm tra | Cách làm | Điều muốn xác nhận |
+| Check Point | Method | What to Confirm |
 | --- | --- | --- |
-| Client VPN | Kiểm tra DNS server thực đang dùng, hỏi A/AAAA bằng công cụ phù hợp | Đúng resolver và đúng địa chỉ |
-| Recursive nội bộ | Hỏi trực tiếp cùng QNAME/QTYPE, xem TTL, cache log | Có còn dữ liệu cũ/negative cache không |
-| Public recursive | Hỏi từ môi trường được phép, đối chiếu kết quả | View công khai có khác private không |
-| Authoritative trong zone | Query tới từng server có thẩm quyền theo policy | Tất cả đã trả dữ liệu/serial mới chưa |
-| DNSSEC | Kiểm tra validation và chữ ký nếu dùng | Không còn lỗi DS/key/expiration |
-| Ứng dụng | Kiểm tra log kết nối/tên/IP tới endpoint cuối | Không nhầm lỗi DNS với lỗi mạng/TLS/ứng dụng |
+| VPN client | Inspect effective DNS server, query A/AAAA with appropriate tool | Right resolver and right address |
+| Internal recursive | Query same QNAME/QTYPE directly, check TTL and cache logs | Whether stale data or negative cache remains |
+| Public recursive | Query from an authorized environment, compare results | Whether public view differs from private |
+| Zone authoritatives | Query each authoritative server per policy | Whether all return the new data/serial |
+| DNSSEC | Check validation and signatures if enabled | No DS/key/expiration errors remain |
+| Application | Check connection/hostname/IP logs to final endpoint | Do not confuse DNS failure with network/TLS/app errors |
 
-**Hành động an toàn:** xác định lớp còn trả dữ liệu cũ trước khi xóa cache hoặc sửa zone; nếu muốn giảm TTL cho lần chuyển dịch vụ tiếp theo, cần thực hiện đủ sớm để những bản ghi đã cache với TTL cao tự hết hạn. Không giảm bảo vệ DNSSEC hay mở firewall toàn mạng chỉ để làm mất triệu chứng.
+**Safe action:** identify which layer still serves stale data before flushing caches or modifying the zone; if lowering TTL for future service migrations, do so early enough for previously cached high-TTL records to expire naturally. Never weaken DNSSEC protections or open network-wide firewalls just to hide symptoms.
 
-## 12. Giám sát và đo lường chất lượng DNS security
+## 12. Monitoring and Measuring DNS Security Quality
 
-Monitoring cần đo riêng **trải nghiệm resolver** và **sức khỏe authoritative**, bởi một phía hoạt động tốt không đảm bảo phía kia không lỗi.
+Monitoring must track **resolver experience** and **authoritative health** separately, because one side working well does not guarantee the other is fault-free.
 
-| Nhóm | Metric / tín hiệu | Cách sử dụng |
+| Group | Metric / Signal | Usage |
 | --- | --- | --- |
-| **Recursive availability** | Success/error rate, request latency, timeout tới upstream | Phát hiện chậm hoặc không phân giải được |
-| **Recursive cache** | Cache hit/miss ratio, TTL behavior, eviction, memory | Hiểu tải và sai lệch kết quả khi đổi zone |
-| **DNSSEC validation** | Bogus/SERVFAIL do validation, trust-anchor state | Tìm lỗi chữ ký/chuỗi tin cậy, phân biệt với mạng lỗi |
-| **Query behavior** | QPS theo client group, QTYPE, NXDOMAIN rate, query length, subdomain entropy | Phát hiện bùng nổ truy vấn hoặc mẫu tunneling đáng xem xét |
-| **Amplification/abuse** | UDP response bytes, queries by untrusted sources, RRL hits | Theo dõi nguy cơ phản xạ và tác động rate limiting |
-| **Authoritative availability** | Truy vấn thành công từ nhiều vantage point, response time, packet loss | Đánh giá khả năng truy cập zone |
-| **Delegation correctness** | NS parent/child, glue, SOA serial giữa server | Phát hiện NS/glue sai hoặc secondary chậm |
-| **DNSSEC zone health** | RRSIG gần hết hạn, DS mismatch, rollover state | Tránh outage do ký DNSSEC lỗi |
-| **Zone administration** | Ai thêm/sửa/xóa bản ghi, thay NS/DS, cập nhật API | Phát hiện thay đổi không được phê duyệt |
-| **Privacy/retention** | Quyền truy cập query log, thời hạn lưu và trường nhạy cảm | Giảm rủi ro từ dữ liệu giám sát |
+| **Recursive availability** | Success/error rate, request latency, upstream timeouts | Detect slowness or resolution failures |
+| **Recursive cache** | Cache hit/miss ratio, TTL behavior, evictions, memory | Understand load and stale results during zone changes |
+| **DNSSEC validation** | Bogus/SERVFAIL due to validation, trust-anchor state | Spot signature/trust-chain errors vs. network failures |
+| **Query behavior** | QPS by client group, QTYPE, NXDOMAIN rate, query length, subdomain entropy | Spot query spikes or tunneling patterns worth reviewing |
+| **Amplification/abuse** | UDP response bytes, queries from untrusted sources, RRL hits | Monitor reflection risks and rate-limiting effects |
+| **Authoritative availability** | Successful queries from multiple vantage points, response time, packet loss | Assess zone reachability |
+| **Delegation correctness** | Parent/child NS, glue, SOA serials across servers | Detect wrong NS/glue or lagging secondaries |
+| **DNSSEC zone health** | Expiring RRSIGs, DS mismatches, rollover state | Prevent outages from broken DNSSEC signing |
+| **Zone administration** | Who added/edited/deleted records, changed NS/DS, API updates | Detect unauthorized changes |
+| **Privacy/retention** | Query log access controls, retention duration, sensitive fields | Reduce risk from monitoring data itself |
 
-### 12.1. Giảm false positive trong DNS analytics
+### 12.1. Reducing False Positives in DNS Analytics
 
-Một tỷ lệ **NXDOMAIN cao** có thể xuất phát từ DGA/mã độc, nhưng cũng có thể do cấu hình sai, search suffix của máy trạm, ứng dụng thử nhiều hostname, hoặc kiểm tra availability hợp lệ. Truy vấn nhiều subdomain ngẫu nhiên có thể là tunneling, nhưng cũng có thể liên quan telemetry, CDN hoặc tracking.
+A high **NXDOMAIN** rate can come from DGA/malware, or from misconfiguration, workstation search suffixes, applications probing hostnames, or legitimate availability checks. Queries to many random-looking subdomains can indicate tunneling, or relate to telemetry, CDNs, or tracking.
 
-Khi SOC điều tra, cần đối chiếu **nguồn, thời gian, loại truy vấn, tên miền, volume, policy, endpoint/process**, log web/proxy và dữ liệu môi trường. DNS analytics nên dùng để **ưu tiên điều tra**, không tự chứng minh endpoint nhiễm mã độc chỉ từ một chỉ số đơn lẻ.
+When SOC investigates, correlate **source, time, query type, domain, volume, policy, endpoint/process**, web/proxy logs, and environmental context. DNS analytics should **prioritize investigations**, not declare an endpoint compromised from a single metric alone.
 
-## 13. Các nhầm lẫn cần tránh
+## 13. Misconceptions to Avoid
 
-1. **“Authoritative server sẽ đi hỏi thay client.”** Nhiệm vụ chính của authoritative là trả dữ liệu zone hoặc referral; recursion thường do recursive resolver thực hiện.
-2. **“Một máy chủ vừa trả AA vừa nhận recursion thì hai khái niệm giống nhau.”** Có thể chung phần mềm, nhưng chức năng và quyền sử dụng khác nhau; phải xét view/response cụ thể.
-3. **“RD=1 nghĩa là resolver đã phân giải đệ quy.”** RD chỉ biểu thị mong muốn từ client, còn kết quả chịu RA, policy và khả năng server.
-4. **“Tên miền phân giải được chứng minh dịch vụ an toàn.”** DNS có thể dẫn tới IP hợp lệ hoặc độc hại; cần TLS, chứng chỉ, auth và các lớp bảo vệ khác.
-5. **“DNSSEC mã hóa truy vấn DNS.”** DNSSEC xác thực dữ liệu DNS; DoT/DoH/DoQ mã hóa kênh tương ứng.
-6. **“Bật DoH nghĩa mọi chặng tới authoritative đều được mã hóa.”** DoH chỉ bảo vệ chặng triển khai HTTPS, không tự thay đổi cách resolver hỏi upstream.
-7. **“Đổi record trên authoritative là mọi máy thấy ngay.”** Cache tích cực/tiêu cực, TTL và nhiều view có thể trì hoãn.
-8. **“SERVFAIL luôn do firewall.”** Có thể là validation DNSSEC, nameserver không phản hồi, cấu hình resolver hoặc nhiều nguyên nhân khác.
-9. **“Chỉ cần mở UDP/53 cho DNS.”** TCP/53 cần cho nhiều trường hợp hợp lệ, đặc biệt response lớn và zone transfer.
-10. **“Mở port 53 public tương đương open resolver.”** Authoritative public cần có thể trả lời query, nhưng phải hạn chế recursion riêng.
-11. **“TSIG mã hóa AXFR.”** TSIG xác thực/bảo vệ tính toàn vẹn thông điệp, không mã hóa nội dung zone transfer.
-12. **“Không thấy DNS query ở authoritative nghĩa client không hỏi.”** Cache, forwarder, split DNS và negative caching có thể làm giảm upstream queries.
-13. **“DNS trả địa chỉ private thì đã bảo vệ được dịch vụ.”** Quyền truy cập còn phụ thuộc route, firewall, service identity và ứng dụng.
-14. **“Không có log DNS là không có hoạt động DNS.”** DoT/DoH, cache cục bộ, resolver khác, sampling hoặc sai điểm giám sát đều có thể gây thiếu bằng chứng.
+1. **"An authoritative server will query upstream on behalf of the client."** An authoritative's primary job is returning zone data or referrals; recursion is typically performed by a recursive resolver.
+2. **"If one server both returns AA and accepts recursion, the two concepts are identical."** They may share software, but their functions and permissions differ; evaluate the specific view/response.
+3. **"RD=1 means the resolver performed recursive resolution."** RD only indicates the client's desire; the outcome depends on RA, policy, and server capability.
+4. **"A resolving domain name proves the service is safe."** DNS can point to legitimate or malicious IPs; TLS, certificates, authentication, and other layers are still required.
+5. **"DNSSEC encrypts DNS queries."** DNSSEC authenticates DNS data; DoT/DoH/DoQ encrypt the corresponding transport channel.
+6. **"Enabling DoH means every hop to authoritative is encrypted."** DoH only protects the HTTPS hop, without automatically altering how the resolver queries upstream.
+7. **"Changing a record on authoritative makes every host see it immediately."** Positive/negative caching, TTLs, and multiple views can delay visibility.
+8. **"SERVFAIL is always caused by a firewall."** It could be DNSSEC validation, unresponsive nameservers, resolver misconfiguration, or other causes.
+9. **"DNS only needs UDP/53 open."** TCP/53 is needed for many legitimate cases, notably large responses and zone transfers.
+10. **"Opening port 53 publicly equals an open resolver."** Public authoritatives must answer zone queries, while restricting recursion separately.
+11. **"TSIG encrypts AXFR."** TSIG authenticates and protects message integrity; it does not encrypt zone transfer contents.
+12. **"Seeing no DNS queries at authoritative means clients aren't querying."** Caching, forwarders, split DNS, and negative caching reduce upstream queries.
+13. **"DNS returning a private IP protects the service."** Access still depends on routing, firewalls, service identity, and application controls.
+14. **"No DNS logs means no DNS activity."** DoT/DoH, local caches, alternate resolvers, sampling, or wrong monitoring placement can all create missing visibility.
 
-## 14. Bài tập vận dụng và gợi ý
+## 14. Applied Exercises and Hints
 
-### Bài 1 — Phân biệt vai trò từ log
+### Exercise 1 — Distinguishing Role from Logs
 
-Một client hỏi **www.example.test A** với RD=1. Server trả phản hồi NOERROR, RA=1, AA=0 và một A record có TTL còn lại 75 giây. Đó có phải dấu hiệu server trả từ cache không?
+A client queries **www.example.test A** with RD=1. The server responds NOERROR, RA=1, AA=0, and an A record with 75 seconds remaining TTL. Is this proof the server answered from cache?
 
-**Gợi ý:** rất phù hợp với một recursive resolver trả lời không-authoritative và có thể từ cache, nhưng **chưa đủ chứng minh** chỉ từ các bit/TTL đó. Cần cache statistics/log hoặc đối chiếu upstream. RA=1 không tự xác nhận cách xử lý nội bộ.
+**Hint:** It strongly matches a recursive resolver returning a non-authoritative answer likely from cache, yet **those bits/TTL alone are not conclusive proof**. Check cache statistics/logs or compare upstream. RA=1 does not confirm internal processing details.
 
-### Bài 2 — Open recursion và authoritative public
+### Exercise 2 — Open Recursion vs. Public Authoritative
 
-Một authoritative public phục vụ zone tổ chức trên UDP/TCP 53. Đội quản trị dự định chặn mọi DNS query từ Internet để ngăn amplification. Điều gì sẽ xảy ra? Nên bảo vệ thế nào?
+A public authoritative server serves the organization's zone over UDP/TCP 53. Admins plan to block all Internet DNS queries to stop amplification. What happens, and how should it be protected instead?
 
-**Gợi ý:** chặn toàn bộ query công khai sẽ làm domain không phân giải được qua hệ thống này. Nên duy trì authoritative service công khai, **tắt/giới hạn recursion**, cấu hình RRL phù hợp, DDoS protection và redundancy; anti-spoofing ở mạng nguồn là lớp phòng ngừa quan trọng với reflection.
+**Hint:** blocking all public queries breaks domain resolution through this system. Keep public authoritative service running, **disable/restrict recursion**, configure appropriate RRL, DDoS protection, and redundancy; source-network anti-spoofing is a vital preventive layer against reflection.
 
-### Bài 3 — Lỗi DNSSEC sau khi chuyển nhà cung cấp
+### Exercise 3 — DNSSEC Failure After Provider Migration
 
-Sau khi chuyển authoritative sang nhà cung cấp mới, một số validating resolver trả SERVFAIL trong khi non-validating resolver vẫn trả A record. Cần kiểm tra ba nhóm dữ liệu nào?
+After moving authoritative hosting to a new provider, some validating resolvers return SERVFAIL while non-validating resolvers still return the A record. Which three data groups should be checked?
 
-**Gợi ý:** (1) DS tại parent, (2) DNSKEY/RRSIG và thời hạn chữ ký của child, (3) trạng thái đồng bộ zone, delegation/NS và thời gian hệ thống. Việc DS cũ còn trỏ tới khóa không có ở nhà cung cấp mới là một khả năng.
+**Hint:** (1) DS at the parent, (2) child DNSKEY/RRSIG and signature validity windows, (3) zone sync status, delegation/NS, and system clocks. An old DS still pointing to a key absent at the new provider is a prime suspect.
 
-### Bài 4 — Client VPN không đọc được private zone
+### Exercise 4 — VPN Client Cannot Read Private Zone
 
-Client VPN phân giải được public domain nhưng truy vấn **db.corp.example.test** bị NXDOMAIN. Bạn sẽ kiểm tra ở những đâu trước khi mở firewall?
+A VPN client resolves public domains, but querying **db.corp.example.test** returns NXDOMAIN. Where should you check before opening firewall rules?
 
-**Gợi ý:** resolver client đang dùng, VPN DNS configuration, split DNS/forwarder, zone authoritative private, query log theo view, negative caching, sau đó mới xét route/ACL có liên quan. Có thể đang hỏi nhầm public resolver chứ không phải bị firewall chặn.
+**Hint:** the client's active resolver, VPN DNS configuration, split DNS/forwarders, private authoritative zone, view-specific query logs, negative caching, and only then related routes/ACLs. The client may simply be querying a public resolver rather than hitting a firewall block.
 
-### Bài 5 — Thiết kế DNS security policy
+### Exercise 5 — Designing a DNS Security Policy
 
-Cho mạng có ba vùng **GUEST**, **USER** và **SERVER**, một recursive resolver nội bộ cùng authoritative public. Hãy viết các yêu cầu:
+Given a network with three zones **GUEST**, **USER**, and **SERVER**, an internal recursive resolver, and a public authoritative server, specify the requirements:
 
-- Ai được dùng recursion?
-- Client được gửi DNS trực tiếp tới Internet hay phải qua managed resolver?
-- Resolver nào có quyền hỏi upstream/root/authoritative?
-- Zone transfer được cấp cho secondary DNS nào và bảo vệ bằng cách nào?
-- Metrics, log và positive/negative test nào chứng minh chính sách được thi hành?
+- Who may use recursion?
+- May clients send DNS directly to the Internet or must they go through managed resolvers?
+- Which resolvers are allowed to query upstream/root/authoritative servers?
+- Which secondary DNS servers are permitted zone transfers, and how are transfers protected?
+- Which metrics, logs, and positive/negative tests prove the policy is enforced?
 
-**Gợi ý:** người dùng hợp lệ phải phân giải được cả domain public và zone private theo quyền; client không được cấp recursion phải bị từ chối đúng policy; authoritative public vẫn trả lời zone công khai và không cấp recursion rộng; AXFR chỉ cho secondary được phê duyệt.
+**Hint:** authorized users must resolve both public domains and permitted private zones; clients denied recursion must be rejected per policy; the public authoritative still answers public zones without broad recursion; AXFR is restricted to approved secondaries.
 
-## 15. Ghi nhớ và áp dụng vào thiết kế mạng an toàn
+## 15. Summary and Application to Secure Network Design
 
-**Recursive resolver** tìm và có thể cache câu trả lời thay client; **authoritative DNS** công bố dữ liệu có thẩm quyền cho zone và chỉ dẫn delegation. **Root/TLD**, NS/glue, SOA, TTL và negative cache tạo nên cách một tên được tìm ra và được sử dụng lại. Khi điều tra, phải tách **query từ client đến recursive** với **query từ recursive tới authoritative**, cũng như phân biệt thông tin trong response và mức độ đáng tin của nó.
+A **recursive resolver** finds and can cache answers on behalf of clients; **authoritative DNS** publishes authoritative zone data and delegation pointers. **Root/TLD**, NS/glue, SOA, TTL, and negative caching shape how a name is located and reused. During investigations, separate **client-to-recursive queries** from **recursive-to-authoritative queries**, and distinguish fields inside a response from its actual trustworthiness.
 
-Trong kiến trúc **SECURITY_NETWORK_SECURITY**, bảo vệ DNS cần thực hiện ở **đúng trust boundary**: giới hạn recursion, bảo vệ cập nhật zone/AXFR, triển khai DNSSEC validation/signing khi phù hợp, mã hóa đoạn client–resolver theo threat model, kiểm soát DNS egress, giám sát truy vấn bất thường và duy trì authoritative có khả năng chống DDoS. Các bằng chứng từ resolver, authoritative, firewall, VPN, DNSSEC validator và ứng dụng phải được đối chiếu để nhận diện lỗi hoặc tấn công mà vẫn giữ cho các kết nối hợp lệ hoạt động.
+In **SECURITY_NETWORK_SECURITY** architectures, DNS protection must be placed at the **right trust boundaries**: restrict recursion, safeguard zone updates and AXFR, deploy DNSSEC validation/signing where suitable, encrypt the client–resolver hop per threat model, enforce DNS egress controls, monitor anomalous queries, and maintain DDoS-resilient authoritative servers. Correlate evidence across resolvers, authoritatives, firewalls, VPNs, DNSSEC validators, and applications to spot errors or attacks while keeping legitimate connections working.

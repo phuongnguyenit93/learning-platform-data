@@ -1,31 +1,31 @@
-# Phân tích DNS packet: giải mã bản tin và điều tra lưu lượng mạng
+# Analyzing DNS Packets: Decoding Messages and Investigating Network Traffic
 
-**Phân tích DNS packet** là quá trình quan sát và giải mã các bản tin Domain Name System (DNS) để biết client hỏi tên gì, resolver hoặc authoritative server trả lời thế nào, độ trễ bao nhiêu, lỗi phát sinh ở đâu và tín hiệu nào cần điều tra thêm. Vì DNS thường diễn ra trước khi ứng dụng kết nối API, CDN, SaaS và dịch vụ nội bộ, lỗi DNS có thể trông giống lỗi firewall, VPN, TLS hoặc ứng dụng; lưu lượng DNS lạ có thể là tín hiệu liên quan C2, reconnaissance hoặc thất thoát dữ liệu.
+**DNS packet analysis** is the process of observing and decoding Domain Name System (DNS) messages to determine what name a client queried, how a resolver or authoritative server responded, what latency occurred, where failures arose, and which signals warrant further investigation. Because DNS typically precedes application connections to APIs, CDNs, SaaS, and internal services, DNS failures can masquerade as firewall, VPN, TLS, or application failures; anomalous DNS traffic can also signal C2, reconnaissance, or data exfiltration.
 
-Bài thuộc chương **Packet capture và phân tích lưu lượng**, module **SECURITY_NETWORK_SECURITY**. Kiến thức góp phần vào khả năng phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, hạ tầng cloud và xây dựng kiến trúc mạng an toàn theo hướng **quan sát được và kiểm chứng được**.
+This lesson belongs to the **Packet Capture and Traffic Analysis** chapter of the **SECURITY_NETWORK_SECURITY** module. This knowledge supports network segmentation, firewalls, VPNs, IDS/IPS, connection validation, DNS protection, cloud infrastructure, and building **observable and verifiable** secure network architectures.
 
-**Giới hạn:** DNS packet không nói toàn bộ nội dung phiên TLS, không tự chứng minh một domain được kết nối sau khi phân giải, và không luôn nhìn thấy hoạt động DNS khi client sử dụng cache hay DNS mã hóa. Các tên thuộc miền .example và địa chỉ thuộc dải tài liệu chỉ minh họa, không phải kết quả đo thật. Chỉ thực hành trên PCAP hoặc mạng lab được cấp phép; không thu lưu lượng của người khác và không chia sẻ PCAP chứa dữ liệu nhạy cảm.
+**Limitations:** DNS packets do not reveal TLS session contents, do not prove a domain was actually contacted after resolution, and are not always visible when clients use caching or encrypted DNS. `.example` domains and documentation address ranges are illustrative only, not real measurements. Practice solely on authorized PCAPs or lab networks; never capture others' traffic and never share PCAPs containing sensitive data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt client stub, recursive resolver, authoritative server, cache, query và response.
-2. Xác định DNS payload trong Ethernet/IPv4/IPv6/UDP/TCP và biết khi nào dữ liệu bị mã hóa.
-3. Đọc **DNS header 12 byte**, transaction ID, flags và section counts.
-4. Hiểu Question, Answer, Authority, Additional; QNAME/QTYPE/QCLASS; RR NAME/TYPE/CLASS/TTL/RDLENGTH/RDATA.
-5. Nhận dạng name compression pointers, A/AAAA, CNAME, NS, SOA, MX, TXT, PTR, SRV, SVCB/HTTPS và record DNSSEC.
-6. Ghép query/response, tính thời gian quan sát, phân biệt retry, timeout, NXDOMAIN, NOERROR/NODATA và SERVFAIL.
-7. Phân tích EDNS(0), OPT pseudo-RR, UDP size, TC bit/TCP fallback và fragment.
-8. Hiểu điều DNSSEC flags/records có thể chứng minh và không chứng minh.
-9. Sử dụng Wireshark, tcpdump và TShark trong phạm vi lab, phân biệt capture filter với display filter.
-10. Xác định giới hạn quan sát đối với DNS-over-TLS (DoT), DNS-over-HTTPS (DoH), DNS-over-QUIC (DoQ).
-11. Correlate DNS với flow logs, firewall, IDS/IPS, proxy, endpoint và cloud audit theo provenance.
-12. Xây ma trận kiểm thử, dashboard, checklist và runbook điều tra sự cố DNS.
+1. Distinguish stub clients, recursive resolvers, authoritative servers, caches, queries, and responses.
+2. Locate DNS payloads within Ethernet/IPv4/IPv6/UDP/TCP and recognize when payloads are encrypted.
+3. Read the **12-byte DNS header**, transaction ID, flags, and section counts.
+4. Understand Question, Answer, Authority, Additional; QNAME/QTYPE/QCLASS; and RR NAME/TYPE/CLASS/TTL/RDLENGTH/RDATA.
+5. Identify name compression pointers and A/AAAA, CNAME, NS, SOA, MX, TXT, PTR, SRV, SVCB/HTTPS, and DNSSEC records.
+6. Match queries/responses, calculate observed latency, and distinguish retries, timeouts, NXDOMAIN, NOERROR/NODATA, and SERVFAIL.
+7. Analyze EDNS(0), OPT pseudo-RRs, UDP payload size, TC bit/TCP fallback, and fragmentation.
+8. Understand what DNSSEC flags/records can and cannot prove.
+9. Use Wireshark, tcpdump, and TShark within lab scope, distinguishing capture filters from display filters.
+10. Identify visibility limits for DNS-over-TLS (DoT), DNS-over-HTTPS (DoH), and DNS-over-QUIC (DoQ).
+11. Correlate DNS with flow logs, firewalls, IDS/IPS, proxies, endpoints, and cloud audits with proper provenance.
+12. Build test matrices, dashboards, checklists, and DNS incident investigation runbooks.
 
-## 2. DNS hoạt động trên những điểm nào?
+## 2. Where Does DNS Operate?
 
-Trong tình huống ứng dụng truy cập api.orders.example, nó có thể hỏi bản ghi A/AAAA, nhận nhiều IP, alias CNAME hoặc một lỗi. Resolver có thể dùng cache, hỏi forwarder hoặc thực hiện iterative resolution qua hệ thống phân cấp DNS.
+When an application accesses `api.orders.example`, it may query A/AAAA records and receive multiple IPs, CNAME aliases, or an error. A resolver may answer from cache, query a forwarder, or perform iterative resolution across the DNS hierarchy.
 
 ~~~mermaid
 sequenceDiagram
@@ -35,38 +35,38 @@ sequenceDiagram
     participant NS as Authoritative DNS
     A->>R: Query A api.orders.example
     R->>C: Lookup cache
-    alt Cache hit hợp lệ
-      C-->>R: RRset còn hạn
+    alt Valid cache hit
+      C-->>R: Unexpired RRset
     else Cache miss
-      R->>NS: Resolution steps (được giản lược)
+      R->>NS: Resolution steps (simplified)
       NS-->>R: Answer / negative / referral
-      R->>C: Cache theo policy
+      R->>C: Cache per policy
     end
     R-->>A: DNS response
-    A->>A: Thực hiện kết nối riêng nếu hợp lệ
+    A->>A: Open separate connection if valid
 ~~~
 
-**Capture tại client→resolver không mặc định nhìn thấy các truy vấn resolver→authoritative.** Ngược lại, packet ở đường upstream có thể cho thấy IP của forwarder chứ không phải ứng dụng gốc. Một response trả DNS success không bảo đảm TCP/TLS kết nối tới địa chỉ sau đó sẽ thành công.
+**Capturing on client→resolver does not by default capture resolver→authoritative queries.** Conversely, upstream captures may show the forwarder's IP rather than the original application. A DNS response returning success does not guarantee subsequent TCP/TLS connections to that address will succeed.
 
-### 2.1. Bảng bằng chứng
+### 2.1. Evidence Table
 
-| Câu hỏi | DNS packet có thể cho biết | Chưa thể kết luận |
+| Question | What DNS Packets Can Tell You | What Cannot Yet Be Concluded |
 |---|---|---|
-| Client hỏi tên gì? | QNAME/QTYPE khi plaintext | Ai là end-user khi có NAT/cache |
-| Server trả gì? | Answer RRs, RCODE, TTL | Ứng dụng đã dùng record nào |
-| Phản hồi chậm? | Query–response time delta tại sensor | Toàn bộ ứng dụng chậm do DNS |
-| Domain có đáng tin? | DNSSEC data/flags hiện diện | Đã được validate nếu chưa có trust evidence |
-| Không thấy query? | Không có packet trong capture | Không có DNS vì cache/DoH/đường khác |
-| Có NXDOMAIN? | RCODE=3 tại observation point | Tên không tồn tại ở mọi split-horizon view |
+| What name did the client query? | QNAME/QTYPE when plaintext | End-user identity behind NAT/cache |
+| What did the server answer? | Answer RRs, RCODE, TTL | Which record the application actually used |
+| Was the response slow? | Query–response time delta at sensor | That the entire app slowdown is DNS |
+| Is the domain trustworthy? | Presence of DNSSEC data/flags | Validated unless trust evidence exists |
+| No query seen? | No packet in capture | That DNS wasn't used (cache/DoH/other path) |
+| Saw NXDOMAIN? | RCODE=3 at observation point | That name doesn't exist in every split-horizon view |
 
-## 3. DNS trong các lớp giao vận
+## 3. DNS Across Transport Layers
 
-DNS truyền thống thường chạy **UDP/53**, đồng thời sử dụng **TCP/53** trong các trường hợp phù hợp. Port không tự là bằng chứng packet hợp lệ hoặc chỉ có DNS.
+Traditional DNS typically runs over **UDP/53**, while also using **TCP/53** where appropriate. Port numbers alone do not prove a packet is valid or strictly DNS.
 
-### 3.1. DNS qua UDP
+### 3.1. DNS Over UDP
 
 ~~~text
-Link-layer header (Ethernet/VLAN hoặc kiểu link khác)
+Link-layer header (Ethernet/VLAN or other link type)
   -> IPv4/IPv6 header
   -> UDP header (source/destination port, length, checksum)
   -> DNS message:
@@ -77,46 +77,46 @@ Link-layer header (Ethernet/VLAN hoặc kiểu link khác)
        Additional section
 ~~~
 
-Tại container veth, loopback, VPN tunnel hoặc cloud capture, dữ liệu link-layer có thể khác Ethernet. IPv4 options, IPv6 extension headers và VLAN tags thay đổi offset; **không tính offset cố định từ đầu frame** để giải mã DNS.
+On container veths, loopbacks, VPN tunnels, or cloud captures, link-layer headers may differ from Ethernet. IPv4 options, IPv6 extension headers, and VLAN tags shift offsets; **never use fixed offsets from frame start** to decode DNS.
 
-### 3.2. DNS qua TCP
+### 3.2. DNS Over TCP
 
 ~~~text
 TCP byte stream:
     [2-byte DNS message length, network order]
-    [DNS message có đúng số byte được khai báo]
-    [có thể tiếp nối một length-prefixed DNS message khác]
+    [DNS message of exact declared byte length]
+    [optionally followed by another length-prefixed DNS message]
 ~~~
 
-**TCP có thể chia nhỏ một DNS message qua nhiều segments** hoặc chứa nhiều messages trong một stream. Wireshark/TShark cần stream reassembly phù hợp; một TCP packet không nhất thiết là một DNS message hoàn chỉnh.
+**TCP can split one DNS message across multiple segments** or carry multiple messages in one stream. Wireshark/TShark require proper stream reassembly; one TCP packet does not equal one complete DNS message.
 
-### 3.3. Những cổng thường gặp
+### 3.3. Common Ports
 
-| Giao vận | Cổng thông dụng | Khả năng nhìn plaintext DNS |
+| Transport | Common Port | Plaintext DNS Visibility |
 |---|---|---|
-| DNS over UDP | UDP/53 | Có nếu capture nhìn payload và message không mã hóa |
-| DNS over TCP | TCP/53 | Có, khi reassembly đủ |
-| DNS over TLS (DoT) | TCP/853 | Không nếu không có giải mã hợp lệ |
-| DNS over HTTPS (DoH) | HTTPS thường TCP/443, có thể HTTP/3 | Không nếu chỉ thấy TLS/QUIC encrypted packets |
-| DNS over QUIC (DoQ) | UDP/853 theo thiết kế DoQ | Không nếu không có giải mã hợp lệ |
-| DNS trong tunnel/VPN | Phụ thuộc tunnel | Tại outer tap thường không thấy inner payload |
+| DNS over UDP | UDP/53 | Yes, if capture sees payload and message is unencrypted |
+| DNS over TCP | TCP/53 | Yes, with proper reassembly |
+| DNS over TLS (DoT) | TCP/853 | No, without authorized decryption |
+| DNS over HTTPS (DoH) | HTTPS usually TCP/443, optionally HTTP/3 | No, if only TLS/QUIC encrypted packets are visible |
+| DNS over QUIC (DoQ) | UDP/853 per DoQ design | No, without authorized decryption |
+| DNS inside tunnel/VPN | Tunnel-dependent | Outer taps usually hide inner payload |
 
-**Nonstandard ports và DNS relay/proxy có thể tồn tại.** Dùng protocol decode/metadata/endpoint config thay vì chỉ nhìn số port.
+**Nonstandard ports and DNS relays/proxies can exist.** Use protocol decoding, metadata, and endpoint configs rather than relying solely on port numbers.
 
-## 4. DNS wire format: 12-byte header
+## 4. DNS Wire Format: 12-Byte Header
 
-| Offset từ đầu DNS message | Dài | Trường | Ý nghĩa |
+| Offset from DNS Message Start | Length | Field | Meaning |
 |---|---:|---|---|
-| 0–1 | 2 byte | ID | Transaction identifier 16 bit |
-| 2–3 | 2 byte | Flags | QR/opcode/AA/TC/RD/RA/Z/AD/CD/RCODE |
-| 4–5 | 2 byte | QDCOUNT | Số questions |
-| 6–7 | 2 byte | ANCOUNT | Số answer records |
-| 8–9 | 2 byte | NSCOUNT | Số authority records |
-| 10–11 | 2 byte | ARCOUNT | Số additional records |
+| 0–1 | 2 bytes | ID | 16-bit transaction identifier |
+| 2–3 | 2 bytes | Flags | QR/opcode/AA/TC/RD/RA/Z/AD/CD/RCODE |
+| 4–5 | 2 bytes | QDCOUNT | Number of questions |
+| 6–7 | 2 bytes | ANCOUNT | Number of answer records |
+| 8–9 | 2 bytes | NSCOUNT | Number of authority records |
+| 10–11 | 2 bytes | ARCOUNT | Number of additional records |
 
-Các trường nhiều byte của DNS header cơ bản dùng **network byte order (big-endian)**. IP nguồn/đích và cổng thuộc outer IP/transport headers, không nằm trong DNS header.
+Multi-byte fields in the basic DNS header use **network byte order (big-endian)**. Source/destination IPs and ports reside in outer IP/transport headers, not in the DNS header.
 
-### 4.1. Bit layout của flags
+### 4.1. Flags Bit Layout
 
 ~~~text
 Bits in DNS 16-bit flags:
@@ -128,80 +128,80 @@ Bits in DNS 16-bit flags:
  15  14 ... 11   10  9  8  7  6  5  4    3 ... 0
 ~~~
 
-Bit **AD/CD** được định nghĩa bởi DNSSEC extensions; không xem toàn bộ 3 bits sau RA là reserved trong mọi chuẩn hiện hành. Các extended response codes có thể dùng EDNS OPT để bổ sung phần cao.
+Bits **AD/CD** are defined by DNSSEC extensions; do not treat all 3 bits after RA as reserved under current standards. Extended response codes can use EDNS OPT for upper bits.
 
-### 4.2. Ví dụ query
+### 4.2. Query Example
 
-Một standard query thường:
-- ID: giá trị 16-bit để correlate trong transaction context.
+A standard query typically has:
+- ID: 16-bit value for transaction correlation.
 - QR=0, opcode=0.
-- RD=1 khi client muốn resolver thực hiện recursion.
+- RD=1 when the client wants the resolver to perform recursion.
 - QDCOUNT=1.
 - ANCOUNT=NSCOUNT=0.
-- ARCOUNT=0 hoặc >0 nếu có EDNS OPT và option khác.
+- ARCOUNT=0 or >0 if EDNS OPT and other options are present.
 
-Đó là **mẫu phổ biến**, không phải tất cả message đều có cùng dạng: DNS còn UPDATE, NOTIFY, AXFR và các extensions.
+This is a **common pattern**, not universal for all messages: DNS also has UPDATE, NOTIFY, AXFR, and extensions.
 
-## 5. Giải nghĩa flags và response codes
+## 5. Interpreting Flags and Response Codes
 
-| Trường/cờ | Ý nghĩa | Tránh hiểu nhầm |
+| Field/Flag | Meaning | Pitfall to Avoid |
 |---|---|---|
-| **QR** | 0=query, 1=response | Không chứng minh network packet đã đến app |
-| **OPCODE** | Loại thao tác, 0=QUERY | Không phải QTYPE |
-| **AA** | Server trả authoritative answer theo semantics | Không là DNSSEC validation |
-| **TC** | Truncated message | Có thể kích hoạt TCP fallback |
-| **RD** | Recursion Desired | Không chứng minh cache miss |
-| **RA** | Recursion Available | Không chứng minh response do iterative lookup |
-| **Z** | Reserved bit theo layout hiện hành | Không gộp với AD/CD |
-| **AD** | Authenticated Data theo validator semantics | Không tự là bằng chứng đáng tin trên insecure stub path |
-| **CD** | Checking Disabled request semantics | Không có nghĩa transport được bảo vệ |
-| **RCODE** | Response Code | 0 không chứng minh có record mong muốn |
+| **QR** | 0=query, 1=response | Does not prove the network packet reached the app |
+| **OPCODE** | Operation type, 0=QUERY | Not QTYPE |
+| **AA** | Server returns authoritative answer per semantics | Not DNSSEC validation |
+| **TC** | Truncated message | May trigger TCP fallback |
+| **RD** | Recursion Desired | Does not prove a cache miss |
+| **RA** | Recursion Available | Does not prove response came from iterative lookup |
+| **Z** | Reserved bit in current layout | Do not lump together with AD/CD |
+| **AD** | Authenticated Data per validator semantics | Not trustworthy alone over insecure stub paths |
+| **CD** | Checking Disabled request semantics | Does not mean transport is protected |
+| **RCODE** | Response Code | 0 does not prove desired record exists |
 
-### 5.1. Một số RCODE
+### 5.1. Common RCODEs
 
-| Code | Tên | Diễn giải |
+| Code | Name | Interpretation |
 |---:|---|---|
-| 0 | NOERROR | Không có lỗi DNS theo header, có thể có Answer hoặc NODATA |
-| 1 | FORMERR | Lỗi định dạng message |
-| 2 | SERVFAIL | Server thất bại khi xử lý; có thể upstream/validation/policy |
-| 3 | NXDOMAIN | Tên được hỏi không tồn tại trong context/view tương ứng |
-| 4 | NOTIMP | Thao tác không được triển khai |
-| 5 | REFUSED | Server từ chối theo policy |
-| 16 | BADVERS (EDNS) | EDNS version không hỗ trợ theo extended RCODE |
-| Khác | Extended RCODE | Cần xem EDNS OPT và chuẩn tương ứng |
+| 0 | NOERROR | No DNS error in header; may contain Answer or NODATA |
+| 1 | FORMERR | Message format error |
+| 2 | SERVFAIL | Server failed to process; could be upstream/validation/policy |
+| 3 | NXDOMAIN | Queried name does not exist in corresponding context/view |
+| 4 | NOTIMP | Operation not implemented |
+| 5 | REFUSED | Server refused by policy |
+| 16 | BADVERS (EDNS) | Unsupported EDNS version per extended RCODE |
+| Other | Extended RCODE | Inspect EDNS OPT and relevant spec |
 
-**Không quy SERVFAIL tự động thành DNSSEC lỗi.** Có thể là timeout upstream, resolver overload, forwarding failure, validation hoặc server-side problems. Muốn phân biệt cần thêm resolver logs/counters và query context.
+**Never automatically blame SERVFAIL on DNSSEC errors.** Causes include upstream timeouts, resolver overload, forwarding failures, validation, or server-side bugs. Separating them requires resolver logs/counters and query context.
 
-## 6. Bốn sections của DNS message
+## 6. Four Sections of a DNS Message
 
-| Section | Đếm bởi | Thường chứa |
+| Section | Counted By | Usually Contains |
 |---|---|---|
 | Question | QDCOUNT | QNAME, QTYPE, QCLASS |
-| Answer | ANCOUNT | Các RR trực tiếp trong câu trả lời, có thể có CNAME |
-| Authority | NSCOUNT | NS referrals, SOA trong negative response, DNSSEC metadata |
-| Additional | ARCOUNT | Glue records, OPT pseudo-RR và thông tin bổ trợ |
+| Answer | ANCOUNT | Direct answer RRs, possibly CNAMEs |
+| Authority | NSCOUNT | NS referrals, SOA in negative responses, DNSSEC metadata |
+| Additional | ARCOUNT | Glue records, OPT pseudo-RR, and auxiliary info |
 
-**OPT không phải bản ghi zone thông thường** và không dùng TTL như ordinary RR. ANCOUNT=3 không đồng nghĩa có ba địa chỉ IP: phải đọc **TYPE của từng RR**.
+**OPT is not an ordinary zone record** and does not use TTL as a standard RR. `ANCOUNT=3` does not mean three IP addresses: inspect the **TYPE of each RR**.
 
-### 6.1. Referrals và glue
+### 6.1. Referrals and Glue
 
-Một recursive resolver hỏi parent zone có thể nhận NS records trong Authority và glue A/AAAA trong Additional để tìm nameservers được ủy quyền. Referral **không phải** câu trả lời cuối cùng cho tên ứng dụng.
+A recursive resolver querying a parent zone may receive NS records in Authority and glue A/AAAA in Additional to locate delegated nameservers. A referral is **not** the final answer for an application name.
 
-### 6.2. Dấu hiệu parse lỗi
+### 6.2. Signs of Parsing Errors
 
-Nếu header khai báo ANCOUNT=2 nhưng chỉ giải mã được 1 record:
-- Packet bị cắt ở capture snaplen?
-- DNS message thật bị truncated/malformed?
-- Có pointer compression không hợp lệ?
-- TCP reassembly thiếu segments?
-- Decoder thiếu hỗ trợ RR type/EDNS?
-- Có link-layer offset sai do VLAN/tunnel?
+If the header declares `ANCOUNT=2` yet only 1 record decodes:
+- Was the packet cut by capture snaplen?
+- Is the DNS message genuinely truncated/malformed?
+- Is there an invalid compression pointer?
+- Is TCP reassembly missing segments?
+- Does the decoder lack support for an RR type/EDNS?
+- Is the link-layer offset wrong due to VLAN/tunnel?
 
-Không sửa bytes nhằm ép parse PASS; giữ raw evidence và báo record incomplete/malformed.
+Never alter bytes to force a parse to PASS; preserve raw evidence and report incomplete/malformed records.
 
-## 7. QNAME, QTYPE và QCLASS
+## 7. QNAME, QTYPE, and QCLASS
 
-**Question** gồm tên ở dạng label length, QTYPE 16-bit và QCLASS 16-bit. Ví dụ tên api.example. trên wire:
+**Question** contains the length-prefixed label name, 16-bit QTYPE, and 16-bit QCLASS. Example wire encoding of `api.example.`:
 
 ~~~text
 03 61 70 69 07 65 78 61 6d 70 6c 65 00
@@ -209,11 +209,11 @@ Không sửa bytes nhằm ép parse PASS; giữ raw evidence và báo record inc
 3-byte label  7-byte label               zero-length label
 ~~~
 
-Tên được mã hóa với **độ dài từng label**, không đặt dấu chấm literal giữa các labels. Một ordinary label tối đa 63 octets; giới hạn wire-format name gồm labels và terminal root là 255 octets theo chuẩn DNS.
+Names are encoded with **each label's length**, without literal dots between labels. An ordinary label is at most 63 octets; total wire-format name length including labels and terminal root is 255 octets per DNS standards.
 
-### 7.1. Những QTYPE thường gặp
+### 7.1. Common QTYPEs
 
-| QTYPE/RR TYPE | Số | Vai trò |
+| QTYPE/RR TYPE | Number | Role |
 |---|---:|---|
 | A | 1 | IPv4 |
 | NS | 2 | Name server |
@@ -224,7 +224,7 @@ Tên được mã hóa với **độ dài từng label**, không đặt dấu ch
 | TXT | 16 | Text data |
 | AAAA | 28 | IPv6 |
 | SRV | 33 | Service priority/weight/port/target |
-| OPT | 41 | EDNS pseudo-RR, không phải ordinary zone record |
+| OPT | 41 | EDNS pseudo-RR, not an ordinary zone record |
 | DS | 43 | DNSSEC delegation signer |
 | RRSIG | 46 | DNSSEC signature |
 | NSEC | 47 | DNSSEC denial proof |
@@ -233,19 +233,19 @@ Tên được mã hóa với **độ dài từng label**, không đặt dấu ch
 | SVCB | 64 | Service binding |
 | HTTPS | 65 | HTTPS service binding parameters |
 
-**QTYPE=ANY (255)** không bảo đảm server trả mọi record của tên; response và policy tùy server/chuẩn áp dụng.
+**`QTYPE=ANY` (255)** does not guarantee the server returns every record for a name; response and policy depend on server/standard.
 
 ### 7.2. QCLASS
 
-Đa số Internet DNS sử dụng **IN (1)**. Không nhầm CLASS với TYPE. Một số message/phương thức có cách dùng đặc thù; phải dựa vào decoder và protocol spec tương ứng.
+Most Internet DNS uses **IN (1)**. Never confuse CLASS with TYPE. Certain messages/methods have specialized uses; rely on decoders and protocol specs.
 
-### 7.3. Chữ hoa/thường và 0x20 randomization
+### 7.3. Case Sensitivity and 0x20 Randomization
 
-DNS name matching thường case-insensitive; một số resolvers randomize case của QNAME như lớp phòng vệ bổ sung khi so response. Khác case không mặc định là domain khác. Nhưng raw QNAME có thể hỗ trợ kiểm tra transaction consistency. Không xem biện pháp này thay DNSSEC, randomized source ports hoặc authenticated transport.
+DNS name matching is normally case-insensitive; some resolvers randomize QNAME case as an extra defense when matching responses. Differing letter case does not mean a different domain. However, raw QNAME helps verify transaction consistency. Never treat this as a replacement for DNSSEC, randomized source ports, or authenticated transport.
 
-## 8. Name compression và compression pointers
+## 8. Name Compression and Compression Pointers
 
-Các tên lặp lại trong Answer/Authority có thể được **nén bằng pointer**, tiết kiệm kích thước DNS message.
+Repeated names in Answer/Authority can be **compressed via pointers** to save message space.
 
 ~~~text
 c0 0c
@@ -254,22 +254,22 @@ High bits 11 indicate pointer; low 14 bits give offset 12
 Offset is from start of DNS message, not Ethernet frame
 ~~~
 
-Pointer C0 0C thường trỏ tới QNAME ngay sau header 12 byte khi layout đúng. Nó không phải label dài 192 byte.
+Pointer `C0 0C` usually points to QNAME immediately following the 12-byte header in standard layout. It is not a 192-byte label.
 
-### 8.1. Tại sao pointer dễ gây parser bugs?
+### 8.1. Why Do Pointers Cause Parser Bugs?
 
-- Offset vượt message/capture.
-- Pointer tự trỏ hoặc tạo vòng lặp.
-- Không phân biệt độ dài phần encoded và tên decompress.
-- Dùng offset tính từ TCP length prefix thay vì đầu DNS message.
-- Bỏ qua RDLENGTH khi RDATA chứa nhiều fields.
-- Giả định mọi record type cho phép name compression ở mọi vị trí.
+- Offset exceeds message/capture bounds.
+- Self-referential pointer or pointer loop.
+- Confusing encoded length with decompressed name length.
+- Computing offset from the TCP length prefix instead of the start of the DNS message.
+- Ignoring RDLENGTH when RDATA contains multiple fields.
+- Assuming every record type permits name compression in every field.
 
-Một decoder an toàn cần **bounds checks, cycle detection, giới hạn expansion depth/name length và chính xác record-specific parsing**.
+A safe decoder requires **bounds checks, cycle detection, expansion depth/name length limits, and exact record-specific parsing**.
 
-## 9. Resource Record (RR) và TTL
+## 9. Resource Records (RRs) and TTL
 
-Một RR thông thường gồm:
+A typical RR consists of:
 
 ~~~text
 NAME
@@ -277,21 +277,21 @@ TYPE       16 bits
 CLASS      16 bits
 TTL        32 bits
 RDLENGTH   16 bits
-RDATA      RDLENGTH octets, format phụ thuộc TYPE
+RDATA      RDLENGTH octets, format depends on TYPE
 ~~~
 
-Ví dụ A có RDATA 4 byte; AAAA 16 byte; CNAME trỏ tới domain name; MX có preference + exchanger; TXT có các text strings theo encoding riêng; SVCB/HTTPS có structured parameters.
+For instance, A has 4-byte RDATA; AAAA has 16 bytes; CNAME points to a domain name; MX has preference + exchanger; TXT holds length-prefixed text strings; SVCB/HTTPS hold structured parameters.
 
-### 9.1. TTL nói gì?
+### 9.1. What Does TTL Tell You?
 
-- TTL đo bằng giây theo semantics caching.
-- Cached response có thể trả TTL thấp hơn original.
-- TTL=0 yêu cầu không giữ dữ liệu trong cache theo nguyên tắc tương ứng.
-- TTL khác nhau giữa các RR không mặc định là bất thường.
-- TTL cao **không chứng minh trustworthy**, TTL thấp không tự là dấu hiệu malicious.
-- Application/OS/cache có thể áp TTL handling riêng; không suy từ packet ra toàn bộ lifetime trên client.
+- TTL is measured in seconds per caching semantics.
+- Cached responses may return a lower TTL than original.
+- `TTL=0` requests no caching under applicable rules.
+- Differing TTLs across RRs are not inherently abnormal.
+- High TTL **does not prove trustworthiness**, and low TTL does not automatically mean malicious.
+- Applications/OS/caches may enforce custom TTL handling; never infer full client lifetime from a single packet.
 
-### 9.2. Ví dụ response sau decode
+### 9.2. Decoded Response Example
 
 ~~~text
 Question: api.orders.example. IN A
@@ -303,37 +303,37 @@ Answer:
 ANCOUNT: 3
 ~~~
 
-Tên/IP thuộc dải tài liệu. Ba answer records ở đây gồm **một alias và hai IP**, không phải ba IP.
+Names/IPs belong to documentation ranges. The three answer records here comprise **one alias and two IPs**, not three IPs.
 
-## 10. Các kiểu RR và ý nghĩa điều tra
+## 10. RR Types and Investigative Meaning
 
-| RR TYPE | Có thể thấy | Không nên suy ra |
+| RR TYPE | What Can Be Seen | What Should Not Be Inferred |
 |---|---|---|
-| A/AAAA | Địa chỉ trả về và TTL | Client chắc chắn mở kết nối tới từng IP |
+| A/AAAA | Returned addresses and TTL | Client definitely connected to each IP |
 | CNAME | Alias chain | HTTP redirect |
-| NS | Delegation/referral | Lookup đã hoàn tất |
-| SOA | Zone metadata/negative caching | Có mọi domain trong zone |
-| TXT | Policy/verification/text strings | TXT dài chắc chắn exfil |
-| PTR | Reverse name | Identity host được xác minh |
-| MX | Mail destination candidates | Email thật đã được gửi |
-| SRV | Target/port/priority/weight | App thật đã gọi endpoint |
-| CAA | CA issuance policy | Certificate đang dùng hợp lệ |
-| SVCB/HTTPS | Service/protocol hints/parameters | Kết nối TLS đã thành công |
-| DNSKEY/DS/RRSIG | Dữ liệu cần cho DNSSEC | Validation đã PASS |
-| NSEC/NSEC3 | Authenticated denial proof nếu validate | Tên không tồn tại ở mọi DNS view |
-| OPT | EDNS negotiation/extended metadata | Một ordinary Answer RR có TTL cache |
+| NS | Delegation/referral | Lookup finished |
+| SOA | Zone metadata/negative caching | Enumerates all domains in zone |
+| TXT | Policy/verification/text strings | Long TXT definitely means exfiltration |
+| PTR | Reverse name | Verified host identity |
+| MX | Mail destination candidates | Email was actually sent |
+| SRV | Target/port/priority/weight | App actually called the endpoint |
+| CAA | CA issuance policy | Active certificate is valid |
+| SVCB/HTTPS | Service/protocol hints/parameters | TLS connection succeeded |
+| DNSKEY/DS/RRSIG | Data required for DNSSEC | Validation passed |
+| NSEC/NSEC3 | Authenticated denial proof if validated | Name absent in all DNS views |
+| OPT | EDNS negotiation/extended metadata | Ordinary Answer RR with cache TTL |
 
-### 10.1. CNAME và DNAME
+### 10.1. CNAME and DNAME
 
-CNAME tạo alias cho owner name, còn DNAME có semantics redirect cho một subtree. Một resolver có thể tổng hợp CNAME theo cơ chế DNAME. Khi phân tích cần đọc **TYPE**, không coi mọi trường hợp alias là một CNAME record gốc.
+CNAME aliases an owner name, whereas DNAME provides redirection semantics for an entire subtree. Resolvers may synthesize CNAMEs from DNAME. When analyzing, check **TYPE** rather than assuming every alias stems from an explicit CNAME record.
 
-### 10.2. A/AAAA song song
+### 10.2. Parallel A/AAAA Queries
 
-Một dual-stack client có thể hỏi A và AAAA gần cùng thời điểm. Hai QTYPE khác nhau không mặc định là retries. DNS packet cũng không cho biết chính xác sau đó client chọn IPv4 hay IPv6; cần flow/TCP/TLS packet correlation.
+A dual-stack client may query A and AAAA almost simultaneously. Two different QTYPEs are not retries by default. DNS packets also do not show whether the client subsequently chose IPv4 or IPv6; correlate with flow/TCP/TLS packets.
 
-## 11. Ghép query–response và đo RTT
+## 11. Correlating Query–Response Pairs and Measuring RTT
 
-Phải correlate theo **DNS ID + outer tuple + QNAME/QTYPE/QCLASS + time window + observation point**. ID chỉ 16 bit và có thể được dùng lại; không dùng ID đơn độc.
+Correlate by **DNS ID + outer tuple + QNAME/QTYPE/QCLASS + time window + observation point**. The ID is only 16 bits and can repeat; never correlate by ID alone.
 
 ~~~text
 08:00:00.100 10.24.8.15:53021 -> 10.24.0.53:53
@@ -345,36 +345,36 @@ Phải correlate theo **DNS ID + outer tuple + QNAME/QTYPE/QCLASS + time window 
 Observed delta = 29 ms
 ~~~
 
-**29 ms là elapsed time tại điểm capture**, có thể chứa network, cache và resolver work; không đồng nghĩa thời gian authoritative query. Đồng hồ sensor, direction, NIC offloads và packet duplication ảnh hưởng tính chính xác.
+**29 ms is elapsed time at the capture point**, potentially including network, cache, and resolver work; it does not equal authoritative query latency. Sensor clocks, direction, NIC offloads, and packet duplication affect accuracy.
 
-### 11.1. Retry
+### 11.1. Retries
 
-- Client có thể retry cùng resolver với cùng/different ID/port.
-- Client có thể chuyển resolver khác sau timeout.
-- DNS response có thể tới sau khi đã retry.
-- TCP fallback sau TC=1 là logical continuation, không phải nhất thiết một name mới.
-- Resolver cache refresh/prefetch có thể tạo upstream queries khác nhịp client.
-- NAT/proxy có thể thay source port và transaction ID.
+- Client may retry the same resolver with same/different ID/port.
+- Client may fail over to another resolver after timeout.
+- A DNS response may arrive after a retry was sent.
+- TCP fallback after TC=1 is a logical continuation, not necessarily a new name lookup.
+- Resolver cache refresh/prefetch can generate upstream queries on a different cadence from clients.
+- NAT/proxies may rewrite source ports and transaction IDs.
 
-Không gắn nhãn một duplicate query là tấn công ngay; phân biệt **network loss, retransmission, application retry và transaction collision**.
+Never immediately label a duplicate query an attack; distinguish **network loss, retransmission, application retry, and transaction collision**.
 
-### 11.2. Unmatched responses
+### 11.2. Unmatched Responses
 
-Một response không có query tương ứng trong file có thể do query xảy ra trước khi bắt đầu capture, pcap bị cắt, filter thiếu chiều, UDP loss, asymmetric routing, NAT hoặc traffic bất thường. Ghi **unmatched** trước khi suy về spoofing/cache poisoning.
+A response lacking a matching query in the file can result from the query preceding capture start, truncated pcap, one-way filter, UDP loss, asymmetric routing, NAT, or anomalous traffic. Record **unmatched** before assuming spoofing/cache poisoning.
 
-## 12. Recursion, forwarding, cache và split-horizon
+## 12. Recursion, Forwarding, Caching, and Split-Horizon
 
-**Stub resolver** thường hỏi configured recursive resolver. Recursive resolver có thể trả từ cache, forward lên resolver khác hoặc thực hiện iterative resolution qua root/TLD/authoritative servers.
+A **stub resolver** normally queries a configured recursive resolver. The recursive resolver can answer from cache, forward upstream, or perform iterative resolution across root/TLD/authoritative servers.
 
-### 12.1. RD và RA
+### 12.1. RD and RA
 
-- RD=1: client yêu cầu recursion.
-- RA=1: server thông báo có recursion capability.
-- Response có RA=1 không chứng minh cache miss.
-- AA=1 có thể xuất hiện ở authoritative reply; AA không bằng DNSSEC authentic data.
-- Cache hit không nhất thiết tạo query tới root/TLD trong cùng time window.
+- `RD=1`: client requests recursion.
+- `RA=1`: server announces recursion capability.
+- A response with `RA=1` does not prove a cache miss.
+- `AA=1` appears in authoritative replies; AA does not equal DNSSEC authentic data.
+- Cache hits need not generate root/TLD queries in the same time window.
 
-### 12.2. Referral và glue
+### 12.2. Referrals and Glue
 
 ~~~mermaid
 flowchart TD
@@ -387,64 +387,64 @@ flowchart TD
     R --> S
 ~~~
 
-Một referral có NS records và có thể chứa **glue** trong Additional. Glue giúp tìm name server theo delegation, không thay mọi authoritative answer. DNS delegation có nhiều trường hợp và bailiwick rules, nên không kết luận glue address đáng tin chỉ vì nó ở Additional.
+A referral holds NS records and may include **glue** in Additional. Glue helps locate nameservers during delegation, without replacing authoritative answers. DNS delegation involves complex bailiwick rules, so never assume a glue address is trustworthy just because it sits in Additional.
 
-### 12.3. Split-horizon DNS
+### 12.3. Split-Horizon DNS
 
-Một hostname có thể trả private address cho corporate/VPN resolver và public address cho Internet resolver. So packet phải xét **client location, resolver, DNS zone/view, VPN và thời điểm**; khác answer không tự chứng minh DNS hijack.
+One hostname can return private addresses to corporate/VPN resolvers and public addresses to Internet resolvers. Comparing packets requires **client location, resolver, DNS zone/view, VPN state, and timestamp**; differing answers alone do not prove DNS hijacking.
 
-### 12.4. Nhiều cache layers
+### 12.4. Multiple Cache Layers
 
-Ứng dụng, OS stub, node local DNS, CoreDNS, DNS forwarder và recursive server có thể cache. Capture ở Pod chỉ thấy query tới local resolver; capture ở upstream có thể thấy source IP của forwarder. Attribution tới Pod/user cần logs/mapping bổ sung, không dựa IP upstream thuần túy.
+Applications, OS stubs, node-local DNS, CoreDNS, DNS forwarders, and recursive servers all cache. Captures inside a Pod see queries to local resolvers; upstream captures see the forwarder's source IP. Attributing to a Pod/user requires supplementary logs/mappings, not raw upstream IPs.
 
-## 13. NXDOMAIN, NOERROR/NODATA, SERVFAIL và negative caching
+## 13. NXDOMAIN, NOERROR/NODATA, SERVFAIL, and Negative Caching
 
-Một trong những nguyên nhân khiến điều tra DNS sai hướng là **đồng nhất mọi response không có A/AAAA với NXDOMAIN**.
+A frequent cause of misdirected DNS investigations is **conflating every response without A/AAAA with NXDOMAIN**.
 
-### 13.1. Phân biệt ba trạng thái
+### 13.1. Distinguishing States
 
-| Kết quả | Packet có thể trông thế nào | Diễn giải đúng |
+| Outcome | How Packet May Look | Proper Interpretation |
 |---|---|---|
-| **NOERROR + A/AAAA** | RCODE=0, có Answer record đúng loại | Có RR đáp ứng query tại observation point |
-| **NOERROR / NODATA** | RCODE=0 nhưng không có RR requested type trong answer, authority có thể có SOA | Tên tồn tại theo view nhưng không có requested type, hoặc cơ chế tương đương |
-| **NXDOMAIN** | RCODE=3, Authority có thể có SOA/NSEC(3) | Tên được hỏi không tồn tại theo response/context |
-| **SERVFAIL** | RCODE=2 | Resolver/server không xử lý thành công; chưa biết nguyên nhân |
-| **REFUSED** | RCODE=5 | Server từ chối theo policy hoặc điều kiện tương ứng |
-| **FORMERR** | RCODE=1 | DNS message bị coi là sai format |
-| **Timeout/no response** | Chỉ thấy query, hoặc pcap thiếu reply | Không phải một RCODE; cần kiểm tra path/capture |
+| **NOERROR + A/AAAA** | RCODE=0, Answer has requested record type | RR satisfies query at observation point |
+| **NOERROR / NODATA** | RCODE=0, Answer lacks requested type, Authority may carry SOA | Name exists in this view but lacks requested type (or equivalent) |
+| **NXDOMAIN** | RCODE=3, Authority may carry SOA/NSEC(3) | Queried name does not exist per response/context |
+| **SERVFAIL** | RCODE=2 | Resolver/server failed processing; root cause unknown |
+| **REFUSED** | RCODE=5 | Server refused per policy or condition |
+| **FORMERR** | RCODE=1 | DNS message deemed malformed |
+| **Timeout/no response** | Only query seen, or pcap lacks reply | Not an RCODE; inspect path/capture |
 
-### 13.2. Negative caching
+### 13.2. Negative Caching
 
-Resolvers có thể cache negative responses theo cơ chế DNS negative caching; SOA/TTL liên quan tới **thời hạn cache** theo chuẩn và policy. Không suy rằng negative answer bị giữ mãi hoặc client luôn hỏi lại ngay. Với RFC 2308, TTL negative caching có liên hệ **minimum giữa SOA.MINIMUM và SOA TTL** theo semantics của negative response; thực tế có giới hạn và tối ưu từ resolver implementation.
+Resolvers cache negative answers per DNS negative caching rules; SOA/TTL govern **cache duration** per standards and policy. Never assume negative answers persist forever or that clients always re-query immediately. Per RFC 2308, negative caching TTL relates to the **minimum of SOA.MINIMUM and SOA TTL** under negative response semantics; implementations apply caps and tuning.
 
-### 13.3. SOA không phải câu trả lời A
+### 13.3. SOA Is Not an A Answer
 
-Khi hỏi A nhưng nhận Authority SOA với RCODE=0 và không có A RR, đó có thể là **NODATA**. Không lấy việc thấy SOA rồi suy zone chưa tồn tại. Khi có DNSSEC, NSEC/NSEC3 có thể được dùng làm bằng chứng phủ định dưới quá trình validation.
+Querying A and receiving Authority SOA with RCODE=0 and no A RR typically indicates **NODATA**. Do not treat seeing SOA as proof the zone does not exist. With DNSSEC, NSEC/NSEC3 provide verifiable denial proofs during validation.
 
-### 13.4. Những câu hỏi tiếp theo
+### 13.4. Follow-Up Questions
 
-- Tên sai/chưa publish hay type AAAA chưa có?
-- Query đang đi tới resolver đúng split-horizon view?
-- Negative cache đã được làm mới sau thay đổi zone chưa?
-- Có resolver policy block trả NXDOMAIN, REFUSED hoặc address sinkhole không?
-- Có DNSSEC validation failure tạo SERVFAIL?
-- Response ở authoritative, forwarder hay local cache?
+- Is the name wrong/unpublished or is AAAA simply absent?
+- Did the query reach the resolver for the right split-horizon view?
+- Has the negative cache expired since the zone update?
+- Is a resolver policy returning NXDOMAIN, REFUSED, or a sinkhole address?
+- Did a DNSSEC validation failure cause SERVFAIL?
+- Was the response from authoritative, forwarder, or local cache?
 
-**Nên ghi timestamp, resolver, QNAME, QTYPE, RCODE, Authority SOA và TTL**, không chỉ chép một ảnh dòng Wireshark.
+**Record timestamp, resolver, QNAME, QTYPE, RCODE, Authority SOA, and TTL**, rather than pasting a single Wireshark summary screenshot.
 
-## 14. UDP, TCP fallback và kích thước DNS response
+## 14. UDP, TCP Fallback, and DNS Response Size
 
-DNS dùng UDP hiệu quả cho nhiều truy vấn nhỏ, nhưng **TCP/53 là thành phần bình thường và cần được hỗ trợ** trong hệ sinh thái DNS hiện đại. Không chặn TCP/53 theo giả định rằng DNS “chỉ dùng UDP”.
+DNS uses UDP efficiently for small queries, yet **TCP/53 is a normal, mandatory part** of modern DNS ecosystems. Never block TCP/53 assuming DNS is "UDP only."
 
-### 14.1. Khi nào TCP hữu ích?
+### 14.1. When Is TCP Needed?
 
-- Response bị truncated với **TC=1**, client/resolver cần retry phù hợp.
-- Câu trả lời lớn như một số DNSSEC RRsets.
-- Zone transfer AXFR thường chạy trên TCP, hoặc các nhu cầu truyền tin theo chuẩn.
-- Resolver/client lựa chọn TCP để bảo đảm message delivery hoặc theo policy.
-- DNS message vượt kích thước UDP khả dụng/không nên fragment.
+- Response truncated with **TC=1**, prompting client/resolver retry.
+- Large replies such as certain DNSSEC RRsets.
+- Zone transfers (AXFR) over TCP or standard protocol needs.
+- Client/resolver choosing TCP for reliable message delivery or policy.
+- DNS messages exceeding usable UDP sizes / avoiding fragmentation.
 
-### 14.2. Dòng fallback tiêu biểu
+### 14.2. Typical Fallback Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -457,98 +457,98 @@ sequenceDiagram
     S-->>C: TCP/53 full DNS response
 ~~~
 
-Đây là **hành vi minh họa**, không bảo đảm mọi client tự thực hiện đúng hoặc luôn dùng cùng transaction ID/ports. Cần kiểm tra TCP firewall, stateful ACL, SYN/ACK/connection resets và stream reassembly nếu fallback thất bại.
+This is **illustrative behavior**, without guaranteeing every client implements it identically or reuses transaction IDs/ports. Inspect TCP firewalls, stateful ACLs, SYN/ACK/resets, and stream reassembly when fallback fails.
 
-### 14.3. TCP length prefix
+### 14.3. TCP Length Prefix
 
-Nếu DNS message qua TCP có đúng 45 bytes, 2-byte prefix có thể là **00 2d** (45 thập phân), sau đó mới đến **DNS ID**. Khi phân tích hex, không nhầm length prefix với 2 byte ID. Một DNS TCP stream có thể chứa nhiều messages và có pipelining tùy implementation.
+If a DNS-over-TCP message is 45 bytes long, the 2-byte prefix is **`00 2d`** (45 decimal), followed by **DNS ID**. When reading hex, never confuse the length prefix with the 2-byte ID. One DNS TCP stream can carry multiple messages and pipelining depending on implementation.
 
-### 14.4. Không đồng nhất truncated capture với TC bit
+### 14.4. Do Not Confuse Capture Truncation with the TC Bit
 
-- **TC=1:** cờ trong DNS header, được server đặt theo semantics.
-- **Capture truncated:** sensor đã ghi thiếu bytes vì snaplen/file corruption.
-- **IP fragmented:** packets chia thành fragments trên mạng.
-- **TCP segmented:** một DNS message nằm trong nhiều TCP segments.
+- **TC=1:** flag in the DNS header set by the server per protocol semantics.
+- **Capture truncated:** sensor recorded fewer bytes due to snaplen/file corruption.
+- **IP fragmented:** packet split into fragments on the network.
+- **TCP segmented:** one DNS message split across multiple TCP segments.
 
-Bốn hiện tượng khác nhau, có cách chẩn đoán khác nhau.
+These are four separate phenomena with distinct diagnostics.
 
-## 15. EDNS(0) và OPT pseudo-resource record
+## 15. EDNS(0) and the OPT Pseudo-Resource Record
 
-**Extension Mechanisms for DNS (EDNS)** mở rộng một số giới hạn và trường điều khiển của DNS truyền thống. EDNS(0) thường được biểu diễn bởi **OPT pseudo-RR TYPE=41 trong Additional**.
+**Extension Mechanisms for DNS (EDNS)** extends traditional DNS limits and control fields. EDNS(0) is normally represented by an **OPT pseudo-RR TYPE=41 in Additional**.
 
-### 15.1. OPT có gì đặc biệt?
+### 15.1. What Is Special About OPT?
 
-| Field theo OPT wire format | Diễn giải |
+| OPT Wire-Format Field | Interpretation |
 |---|---|
 | NAME | Root name (zero-length) |
 | TYPE | 41 (OPT) |
-| CLASS | UDP payload size mà sender quảng bá theo semantics EDNS |
-| TTL, phần cao | Extended RCODE, EDNS version, flags (gồm DO) |
-| RDLEN | Độ dài vùng options data |
-| RDATA | Danh sách EDNS options dạng code/length/value |
+| CLASS | UDP payload size advertised by sender per EDNS semantics |
+| TTL, upper bytes | Extended RCODE, EDNS version, flags (including DO) |
+| RDLEN | Length of options data area |
+| RDATA | List of EDNS options as code/length/value |
 
-Một số công cụ trình bày các trường OPT TTL thành **Extended RCODE, Version, Flags**; không coi chúng là TTL cache của zone RR.
+Tools display OPT TTL subfields as **Extended RCODE, Version, Flags**; do not treat them as a zone RR cache TTL.
 
-### 15.2. UDP payload size
+### 15.2. UDP Payload Size
 
-Phần lớn ứng dụng dùng EDNS để cho biết UDP response size có thể nhận. Các con số như **1232 bytes** thường được chọn trong nhiều triển khai để giảm nguy cơ fragmentation trên đường IPv6 tối thiểu MTU theo những giả định cụ thể, nhưng **không là kích thước bắt buộc cho mọi môi trường/đường truyền**. Kiểm tra phiên bản resolver, device MTU và policy; EDNS không miễn trừ khỏi packet loss.
+Most applications use EDNS to advertise receivable UDP response sizes. Values like **1232 bytes** are widely chosen to reduce fragmentation risk over minimum IPv6 path MTUs under specific assumptions, yet **it is not mandatory for every environment/path**. Check resolver versions, device MTU, and policies; EDNS does not immunize against packet loss.
 
-### 15.3. DO bit
+### 15.3. The DO Bit
 
-**DO (DNSSEC OK)** trong EDNS flags biểu thị client muốn nhận DNSSEC-related records theo semantics; **DO=1 không có nghĩa response đã được cryptographically validated**. Validation phụ thuộc resolver/client và chain of trust. Để biết một query có dùng DNSSEC, phải phân biệt DO (khả năng/nội dung) với AD/CD (tín hiệu/ý định) và bằng chứng xác thực.
+**DO (DNSSEC OK)** in EDNS flags indicates the client wants DNSSEC-related records per semantics; **`DO=1` does not mean the response was cryptographically validated**. Validation depends on the resolver/client and chain of trust. Determining DNSSEC usage requires separating DO (capability/request) from AD/CD (signals/intent) and cryptographic validation evidence.
 
 ### 15.4. Extended RCODE
 
-4 bit RCODE thấp trong header có thể kết hợp phần extended trong OPT để biểu diễn RCODE lớn hơn, ví dụ EDNS BADVERS. Nếu chỉ đọc 4 bit thấp, analyst có thể gán sai một lỗi EDNS thành NOERROR. Wireshark thường trình bày combined response code; khi decode thủ công phải xét OPT.
+The lower 4 RCODE bits in the header combine with the extended portion in OPT to represent higher RCODEs, such as EDNS BADVERS. Reading only the lower 4 bits can misclassify an EDNS error as NOERROR. Wireshark normally shows the combined response code; manual decoding must inspect OPT.
 
-### 15.5. Một số EDNS options
+### 15.5. Common EDNS Options
 
-- **DNS Cookies:** hỗ trợ kiểm chứng ngữ cảnh client/server và giảm một số kiểu spoofing/amplification trong điều kiện hỗ trợ; không thay DNSSEC/mTLS.
-- **EDNS Client Subnet (ECS):** có thể cung cấp prefix địa chỉ để quyết định routing/CDN; đồng thời có hệ quả privacy và cache partitioning.
-- **EDNS Padding:** che phần kích thước message ở những triển khai phù hợp, thường hữu ích khi DNS transport mã hóa.
-- **NSID:** có thể cung cấp server identifier cho chẩn đoán.
-- Các options khác tùy chuẩn/vendor và version.
+- **DNS Cookies:** help verify client/server context and mitigate certain spoofing/amplification vectors where supported; do not replace DNSSEC/mTLS.
+- **EDNS Client Subnet (ECS):** supplies an address prefix for routing/CDN decisions; introduces privacy and cache-partitioning trade-offs.
+- **EDNS Padding:** pads message sizes where supported, useful over encrypted DNS transports.
+- **NSID:** supplies a server identifier for diagnostics.
+- Other options per standards/vendors and versions.
 
-**Không coi mọi unknown EDNS option là tấn công**; cần tra code registry/implementation và kiểm tra RDLEN/option length.
+**Do not treat every unknown EDNS option as an attack**; check registries/implementations and validate RDLEN/option lengths.
 
-## 16. MTU, fragmentation và “DNS chỉ thất bại với câu trả lời lớn”
+## 16. MTU, Fragmentation, and "DNS Fails Only on Large Answers"
 
-Một số DNSSEC responses lớn hơn query thông thường. Nếu network path có fragment loss, firewall/drop policy hoặc EDNS size không phù hợp, client có thể gặp **query A nhỏ chạy nhưng DNSSEC/HTTPS/TXT response lớn timeout**.
+Some DNSSEC responses are larger than typical queries. When a path suffers fragment loss, firewall drop policies, or mismatched EDNS sizes, clients experience **small A queries working while large DNSSEC/HTTPS/TXT responses time out**.
 
-### 16.1. Cách nhận diện theo packet
+### 16.1. Packet-Level Identification
 
-1. Xem query có **EDNS OPT** và UDP payload size gì.
-2. Xem response length, TC flag và transport.
-3. Xem IP fragmentation fields (IPv4 MF/fragment offset hoặc IPv6 Fragment Header khi có).
-4. Xem có **fragments bị thiếu** trong capture hay IP reassembly warning không.
-5. Xem TCP fallback có diễn ra sau TC=1 không.
-6. Đối chiếu firewall, VPN/tunnel MTU, PMTUD và ICMP errors.
-7. Kiểm tra whether capture điểm trước/sau fragment/drop.
-8. Tránh kết luận từ một packet nếu đang nhìn fragments thiếu.
+1. Check whether the query includes **EDNS OPT** and its advertised UDP payload size.
+2. Check response length, TC flag, and transport.
+3. Check IP fragmentation fields (IPv4 MF/fragment offset or IPv6 Fragment Header).
+4. Check for **missing fragments** or IP reassembly warnings in the capture.
+5. Check whether TCP fallback occurs after TC=1.
+6. Correlate firewalls, VPN/tunnel MTU, PMTUD, and ICMP errors.
+7. Check whether the capture point sits before or after fragmentation/drops.
+8. Avoid concluding from a single packet when viewing incomplete fragments.
 
-### 16.2. MTU và giao thức mã hóa
+### 16.2. MTU and Encrypted Protocols
 
-DNS-over-HTTPS/QUIC có framing và encryption khác UDP DNS; lỗi MTU/fragment hoặc QUIC path không hiển thị như một DNS TC bit. Phải phân tích đúng layer và transport. Không đơn giản hóa bằng cách “tăng buffer 65535 cho mọi resolver” mà không xem đường đi.
+DNS-over-HTTPS/QUIC use different framing and encryption from UDP DNS; MTU/fragmentation or QUIC path faults will not surface as a DNS TC bit. Analyze at the proper layer and transport. Never simplify into "set buffer to 65535 on every resolver" without checking the path.
 
-### 16.3. Những thay đổi phải có kiểm thử
+### 16.3. Changes Require Testing
 
-Giảm advertised EDNS UDP size, bật TCP fallback hoặc thay firewall có thể khắc phục một số sự cố, nhưng phải đo **latency, CPU, network path, TLS/HTTP3 compatibility và security policy**. Thay đổi nên có config owner, test và rollback.
+Lowering advertised EDNS UDP size, enabling TCP fallback, or updating firewall rules can fix issues, yet must be measured for **latency, CPU, path behavior, TLS/HTTP3 compatibility, and security policy**. Changes need a config owner, testing, and rollback.
 
-## 17. DNSSEC: DNS packet nào là bằng chứng?
+## 17. DNSSEC: Which DNS Packets Serve as Evidence?
 
-**DNSSEC** dùng chữ ký số và chain of trust để xác thực nguồn gốc/tính toàn vẹn dữ liệu DNS trong phạm vi những RRsets được ký và được validate. DNSSEC **không mã hóa tên miền** và **không cấp quyền ứng dụng**.
+**DNSSEC** uses digital signatures and a chain of trust to authenticate the origin/integrity of signed and validated DNS RRsets. DNSSEC **does not encrypt domain names** and **does not grant application authorization**.
 
-### 17.1. Những records quan trọng
+### 17.1. Key Records
 
-| Record | Vai trò |
+| Record | Role |
 |---|---|
-| **DNSKEY** | Public keys của zone |
-| **DS** | Băm/định danh liên kết delegation tới DNSKEY của child zone |
-| **RRSIG** | Chữ ký trên RRset cùng metadata thời hạn/algorithm |
-| **NSEC/NSEC3** | Bằng chứng có thể validate cho negative answers theo cơ chế |
-| **CDS/CDNSKEY** | Hỗ trợ một số quy trình cập nhật chain of trust khi được dùng |
+| **DNSKEY** | Zone public keys |
+| **DS** | Hash/identifier linking delegation to child zone's DNSKEY |
+| **RRSIG** | Signature over an RRset with validity/algorithm metadata |
+| **NSEC/NSEC3** | Verifiable proof of non-existence per mechanism |
+| **CDS/CDNSKEY** | Supports certain trust-chain automation workflows when used |
 
-### 17.2. Luồng validation khái quát
+### 17.2. Conceptual Validation Flow
 
 ~~~mermaid
 flowchart TD
@@ -561,98 +561,98 @@ flowchart TD
     RES -->|No chain or unsupported case| INDET[Insecure / indeterminate as applicable]
 ~~~
 
-Tên các trạng thái Secure/Insecure/Bogus/Indeterminate có semantics theo validator. **Trong packet đơn lẻ**, nhìn thấy RRSIG hoặc DS **không tự chứng minh validation PASS**; phải có chain of trust, đúng thời gian và cryptographic verification từ validator đáng tin.
+Secure/Insecure/Bogus/Indeterminate carry validator-defined semantics. **In a single packet**, seeing RRSIG or DS **does not prove validation PASSED**; it requires a valid chain of trust, accurate clocks, and cryptographic verification by a trusted validator.
 
-### 17.3. AD và CD trong điều tra
+### 17.3. AD and CD in Investigations
 
-- **AD=1:** một resolver báo Authenticated Data theo semantics; nên chỉ tin tín hiệu qua đường/trust setup được bảo vệ phù hợp.
-- **CD=1:** client yêu cầu checking disabled theo cách được chuẩn hóa; phản hồi có thể khác khi validator kiểm tra thất bại.
-- **SERVFAIL:** một số DNSSEC validation failures có thể dẫn đến SERVFAIL, nhưng **SERVFAIL còn nhiều nguyên nhân khác**.
-- **DO=1:** muốn dữ liệu DNSSEC, không đồng nghĩa validator đã PASS.
+- **AD=1:** a resolver signals Authenticated Data per semantics; trust this signal only across properly protected paths/trust boundaries.
+- **CD=1:** client requests checking disabled per standard; responses may differ when validation fails.
+- **SERVFAIL:** some DNSSEC validation failures yield SERVFAIL, yet **SERVFAIL has many other causes**.
+- **DO=1:** requests DNSSEC data; does not mean validation PASSED.
 
-### 17.4. DNSSEC không bảo đảm tất cả
+### 17.4. What DNSSEC Does Not Guarantee
 
-DNSSEC không:
-- Mã hóa DNS queries.
-- Ngăn một signed domain phục vụ IP độc hại do zone operator/credential compromise.
-- Xác thực người dùng cuối hoặc quyền truy cập API.
-- Thay TLS server certificate verification.
-- Bảo đảm mọi resolver/client đã validate đúng.
+DNSSEC does not:
+- Encrypt DNS queries.
+- Stop a signed domain from serving malicious IPs if the zone operator/credentials are compromised.
+- Authenticate end users or API permissions.
+- Replace TLS server certificate verification.
+- Guarantee every resolver/client validates properly.
 
-## 18. DNS mã hóa: DoT, DoH và DoQ
+## 18. Encrypted DNS: DoT, DoH, and DoQ
 
-Không phải mọi DNS packet có thể đọc QNAME trực tiếp bằng network capture.
+Not every DNS query's QNAME is directly readable from network captures.
 
-| Kiểu DNS | Giao vận thông dụng | Sensor thụ động thường nhìn thấy | Không nhìn thấy khi mã hóa |
+| DNS Type | Common Transport | Passive Sensor Typically Sees | Hidden When Encrypted |
 |---|---|---|---|
-| **Plain UDP/TCP DNS** | UDP/TCP 53 | DNS header, QNAME, RCODE, RRs nếu payload đầy đủ | Không áp dụng cho plaintext DNS |
-| **DoT** | TLS qua TCP/853 | IP/port, timing, TLS metadata khi có | DNS message bên trong TLS |
-| **DoH** | HTTPS thường TCP/443 hoặc HTTP/3 | IP/port, TLS/QUIC metadata theo visibility | HTTP DNS request/response bodies, QNAME |
-| **DoQ** | QUIC qua UDP/853 theo chuẩn DoQ | IP/UDP/QUIC metadata hạn chế | DNS message bên trong QUIC encryption |
-| **VPN tunnel** | IPsec/WireGuard/other | Outer endpoints, bytes, timing | Inner DNS traffic tại outer sensor |
+| **Plain UDP/TCP DNS** | UDP/TCP 53 | DNS header, QNAME, RCODE, RRs if payload intact | Not applicable for plaintext DNS |
+| **DoT** | TLS over TCP/853 | IP/port, timing, TLS metadata when visible | DNS message inside TLS |
+| **DoH** | HTTPS usually TCP/443 or HTTP/3 | IP/port, TLS/QUIC metadata per visibility | HTTP DNS request/response bodies, QNAME |
+| **DoQ** | QUIC over UDP/853 per DoQ spec | Limited IP/UDP/QUIC metadata | DNS message inside QUIC encryption |
+| **VPN tunnel** | IPsec/WireGuard/other | Outer endpoints, bytes, timing | Inner DNS traffic at outer sensor |
 
-### 18.1. DNS mã hóa không mặc định là hành vi xấu
+### 18.1. Encrypted DNS Is Not Malicious by Default
 
-DoT/DoH/DoQ có thể bảo vệ quyền riêng tư và giảm nghe lén trên mạng không tin cậy. Vấn đề bảo mật là **resolver có được phê duyệt, policy được thực thi ở đâu và endpoint telemetry có đủ hay không**, không phải “mọi DNS encrypted là độc hại”.
+DoT/DoH/DoQ protect privacy and reduce eavesdropping on untrusted networks. The security question is whether **the resolver is approved, where policy is enforced, and whether endpoint telemetry suffices**, not "all encrypted DNS is malicious."
 
-### 18.2. Cách phân tích khi không có plaintext payload
+### 18.2. How to Analyze Without Plaintext Payloads
 
-- Xem endpoint resolver, network policy và flow logs.
-- Thu telemetry từ **approved resolver** hoặc application/endpoint ở vị trí giải mã hợp lệ.
-- Dùng DNS query logs được cấp phép, private endpoint hoặc proxy auth metadata.
-- Không suy QNAME từ một IP shared CDN hoặc visible SNI nếu dữ liệu không đủ.
-- Không yêu cầu tắt TLS verification hoặc đánh cắp secrets chỉ để đọc plaintext.
-- Với HTTP/3 DoH, nhớ request đi qua QUIC, không phải mọi kết nối 443 đều TCP.
+- Check endpoint resolver settings, network policies, and flow logs.
+- Collect telemetry from **approved resolvers** or applications/endpoints at authorized decryption points.
+- Use authorized DNS query logs, private endpoints, or proxy auth metadata.
+- Never guess QNAME from a shared CDN IP or visible SNI when evidence is insufficient.
+- Never demand disabling TLS verification or stealing secrets just to read plaintext.
+- For HTTP/3 DoH, remember requests traverse QUIC—not all port 443 traffic is TCP.
 
-### 18.3. SNI và HTTPS hostnames
+### 18.3. SNI and HTTPS Hostnames
 
-Quan sát SNI trong TLS (khi có/nhìn được) không đồng nghĩa xác định **domain được hỏi trong DoH**: DoH server hostname là resolver endpoint, còn DNS QNAME nằm trong encrypted HTTP request. **ECH** có thể giảm visibility của một số TLS metadata. Phân biệt **resolver address** và **queried name**.
+Seeing TLS SNI (when present/visible) does not identify **the domain queried inside DoH**: the DoH server hostname is the resolver endpoint, while the DNS QNAME sits inside the encrypted HTTP request. **ECH** can further reduce TLS metadata visibility. Distinguish **resolver address** from **queried name**.
 
-## 19. Chọn vị trí bắt gói: vị trí quyết định câu chuyện
+## 19. Choosing Capture Points: Location Shapes the Story
 
-Một PCAP có thể chính xác nhưng **không đại diện cho đường đi mình đang phân tích**.
+A PCAP may be accurate yet **unrepresentative of the path you are investigating**.
 
-| Điểm capture | Có thể thấy | Giới hạn |
+| Capture Point | What May Be Seen | Limitations |
 |---|---|---|
-| Ứng dụng/stub resolver | Query từ app khi ra socket | Cache trong app có thể không tạo packet |
-| Pod veth/CNI | DNS traffic của Pod nếu đi qua hook | Pod IP reuse, NAT, overlay, hostNetwork |
-| Node DNS cache | Queries/answers trên node | Source ở upstream có thể là node IP |
-| CoreDNS/recursive server | Client queries và upstream traffic theo interface | Không biết mọi user sau forwarder/NAT |
-| DNS forwarder edge | Northbound queries | Local cache hit không có upstream query |
-| Firewall/VPN gateway | DNS flows ở boundary | Nếu encrypted tunnel, chỉ outer traffic |
-| Authoritative server | Queries server nhận | Không thấy cache-hit requests của clients |
-| Endpoint DoH client logs | DNS outcome khi instrument hợp lệ | Quyền riêng tư, API/SDK-specific |
+| Application/stub resolver | Queries leaving the app socket | In-app cache may prevent packets |
+| Pod veth/CNI | Pod DNS traffic if traversing hook | Pod IP reuse, NAT, overlay, hostNetwork |
+| Node DNS cache | Queries/answers on node | Upstream source may be node IP |
+| CoreDNS/recursive server | Client queries and upstream per interface | Loses original user behind forwarders/NAT |
+| DNS forwarder edge | Northbound queries | Local cache hits generate no upstream queries |
+| Firewall/VPN gateway | DNS flows at boundary | Encrypted tunnels expose outer traffic only |
+| Authoritative server | Queries reaching server | Blind to client cache hits |
+| Endpoint DoH client logs | DNS outcomes when properly instrumented | Privacy, API/SDK-specific |
 
-### 19.1. Đường đi bị đảo hướng hoặc NAT
+### 19.1. Reversed Paths or NAT
 
-Một DNS response được ghi ở after-SNAT không nhất thiết giữ source/destination tuple giống ở before-NAT. Không kết luận giả mạo chỉ do tuple đổi nếu bạn đang so hai observation points. Cần firewall/NAT logs và timestamp mapping.
+A DNS response recorded post-SNAT will not share the same source/destination tuple seen pre-NAT. Never conclude spoofing merely because tuples changed when comparing two observation points. Correlate firewall/NAT logs and timestamps.
 
-### 19.2. Mirror/SPAN, TAP và packet drop
+### 19.2. Mirror/SPAN, TAP, and Packet Drops
 
-- **SPAN/mirror** có thể bỏ packets khi overloaded; đôi khi một hướng chưa được mirror.
-- **Network TAP** có đặc tính thu khác, vẫn cần capture appliance đủ khả năng.
-- **Host capture** chịu ảnh hưởng CPU, kernel ring buffers, NIC offload, VLAN stripping.
-- **PCAP snapshot length (snaplen)** có thể làm DNS response/trường bị cắt.
-- **Timestamp accuracy** phụ thuộc NIC/driver/clock synchronization.
+- **SPAN/mirror** can drop packets under overload; sometimes one direction is unmirrored.
+- **Network TAPs** have different collection traits, still needing adequate capture appliances.
+- **Host captures** are affected by CPU, kernel ring buffers, NIC offloads, and VLAN stripping.
+- **PCAP snapshot length (snaplen)** can truncate DNS responses/fields.
+- **Timestamp accuracy** depends on NIC/driver/clock synchronization.
 
-Phải ghi metadata sensor, interface, directions, capture filter, snaplen, sampling/drop counters và thời gian UTC. **PCAP thiếu một chiều không chứng minh resolver không phản hồi.**
+Record sensor metadata, interface, directions, capture filter, snaplen, sampling/drop counters, and UTC time. **A one-way PCAP missing replies does not prove the resolver failed to respond.**
 
-## 20. Wireshark: đọc DNS packet theo từng lớp
+## 20. Wireshark: Reading DNS Packets Layer by Layer
 
-Quy trình nên bắt đầu với PCAP **được cấp quyền hoặc synthetic**, chưa cần live capture.
+Start with **authorized or synthetic** PCAPs before live captures.
 
-### 20.1. Mở và xác định giao thức
+### 20.1. Open and Identify Protocols
 
-1. Mở file PCAP/PCAPNG trong Wireshark.
-2. Kiểm tra timestamps và time zone hiển thị.
-3. Chọn một packet DNS plaintext.
-4. Mở lần lượt **Frame → Link layer → IP → UDP/TCP → Domain Name System**.
-5. Đối chiếu **DNS ID, QR, flags, counts, QNAME/QTYPE, answer TTL và RCODE**.
-6. Nếu TCP, kiểm tra length prefix và reassembled stream.
-7. Nếu thấy OPT, mở EDNS details/DO bit/UDP payload size.
-8. Dùng follow packet/stream có kiểm soát theo nhu cầu; không xuất raw sensitive data tùy tiện.
+1. Open the PCAP/PCAPNG file in Wireshark.
+2. Check timestamps and display timezone.
+3. Select a plaintext DNS packet.
+4. Expand **Frame → Link layer → IP → UDP/TCP → Domain Name System**.
+5. Check **DNS ID, QR, flags, counts, QNAME/QTYPE, answer TTL, and RCODE**.
+6. If TCP, verify length prefix and reassembled stream.
+7. If OPT is present, expand EDNS details/DO bit/UDP payload size.
+8. Follow packets/streams in a controlled manner; never export raw sensitive data indiscriminately.
 
-### 20.2. Một số display filters thường gặp
+### 20.2. Common Display Filters
 
 ~~~text
 dns
@@ -667,77 +667,77 @@ udp.port == 53 || tcp.port == 53
 ip.addr == 10.24.0.53
 ~~~
 
-Các dòng trên là **Wireshark display filter expressions**, dùng riêng từng dòng trong filter box, không paste cả block như một filter. Field names khả dụng phụ thuộc dissector/version; có thể dùng **right-click field → Apply as Filter** hoặc kiểm tra Field Reference của bản Wireshark đang dùng.
+These lines are **Wireshark display filter expressions**, used one line at a time in the filter bar—do not paste the entire block as one filter. Available field names depend on dissector/version; use **right-click field → Apply as Filter** or check your version's Field Reference.
 
-### 20.3. Phân biệt capture filter với display filter
+### 20.3. Capture Filter vs. Display Filter
 
-| Loại | Cú pháp ví dụ | Được áp khi nào |
+| Type | Example Syntax | When Applied |
 |---|---|---|
-| **Capture filter (BPF)** | udp port 53 or tcp port 53 | Khi live capture, quyết định packets được lưu |
-| **Display filter** | dns.flags.response == 1 | Sau khi có packets, quyết định rows hiển thị |
+| **Capture filter (BPF)** | `udp port 53 or tcp port 53` | During live capture, decides saved packets |
+| **Display filter** | `dns.flags.response == 1` | Post-capture, decides displayed rows |
 
-Không dùng cú pháp Wireshark display filter trong tcpdump capture filter. Một capture filter chỉ lấy port 53 có thể **bỏ mất DoH/DoT/DoQ**; không khẳng định DNS traffic không tồn tại.
+Never use Wireshark display filter syntax as a tcpdump capture filter. Capturing only port 53 can **miss DoH/DoT/DoQ**; never assert DNS traffic does not exist.
 
-### 20.4. Wireshark tự correlate?
+### 20.4. Does Wireshark Correlate Automatically?
 
-Wireshark có thể thể hiện request/response relation hoặc response time khi đủ data và dissector hỗ trợ. Nhưng phải tự kiểm tra **ID reuse, NAT, retransmissions, capture gap, TCP reassembly** thay vì tin một field tự động như bằng chứng đầy đủ. Một kết quả expert-info “Malformed Packet” có thể do sensor cắt packet, không nhất thiết server gửi malformed bytes.
+Wireshark can link request/response pairs or compute response times when data and dissectors allow. Still verify **ID reuse, NAT, retransmissions, capture gaps, and TCP reassembly** rather than treating an auto-calculated field as complete proof. An expert-info "Malformed Packet" warning may stem from sensor truncation, not necessarily malformed server bytes.
 
-## 21. tcpdump và TShark: thực hành offline chỉ đọc
+## 21. tcpdump and TShark: Read-Only Offline Practice
 
-Dùng các lệnh dưới đây với PCAP synthetic **đã có**, không thay đổi firewall/route và không thực hiện live capture ngoài quyền.
+Use these commands on **existing** synthetic PCAPs without modifying firewalls/routes or running unauthorized live captures.
 
-### 21.1. Lọc DNS truyền thống với tcpdump
+### 21.1. Filtering Traditional DNS with tcpdump
 
 ~~~bash
-# Đọc file offline, không bắt traffic mới
+# Read offline file, no new traffic captured
 tcpdump -nn -r dns-lab.pcap \
   'udp port 53 or tcp port 53'
 
-# Hiển thị chi tiết decode với packet đã có
+# Verbose decode of existing packets
 tcpdump -nn -vv -r dns-lab.pcap \
   'udp port 53 or tcp port 53'
 ~~~
 
-**tcpdump BPF filter** chọn packets theo outer protocol/ports; nếu DNS qua tunnel/DoH hoặc port tùy biến, filter không cung cấp toàn bộ visibility. tcpdump có thể hiển thị DNS summary nhưng không phải trình kiểm chứng DNSSEC signatures.
+**tcpdump BPF filters** select packets by outer protocol/ports; if DNS traverses tunnels/DoH or custom ports, filters lack full visibility. tcpdump prints DNS summaries but is not a DNSSEC signature verifier.
 
-### 21.2. TShark đọc DNS fields
+### 21.2. Reading DNS Fields with TShark
 
 ~~~bash
-# Các field được TShark hỗ trợ tùy version/dissector
+# Supported fields depend on TShark version/dissector
 tshark -r dns-lab.pcap -Y 'dns' -T fields \
   -e frame.time_epoch -e ip.src -e ip.dst \
   -e dns.id -e dns.flags.response \
   -e dns.qry.name -e dns.qry.type \
   -e dns.flags.rcode
 
-# Chỉ những DNS responses có RCODE=3
+# Only DNS responses with RCODE=3
 tshark -r dns-lab.pcap -Y 'dns.flags.rcode == 3' \
   -T fields -e frame.time_epoch -e dns.id -e dns.qry.name
 ~~~
 
-Dùng **IPv6 source/destination fields** khi packet dùng IPv6. TShark có thể có fields response-time và response links tùy version. Không tự tuyên bố truy vấn tên nào là exfil chỉ dựa trên một dòng xuất CSV.
+Use **IPv6 source/destination fields** for IPv6 packets. TShark may expose response-time and response-linking fields depending on version. Never declare a queried domain to be exfiltration solely from one CSV row.
 
-### 21.3. Kiểm tra field names theo bản TShark
+### 21.3. Checking Field Names in Your TShark Version
 
 ~~~bash
-# Liệt kê fields của dissectors được cài; output có thể rất dài
+# List installed dissector fields; output can be very long
 tshark -G fields
 ~~~
 
-Lệnh đọc metadata của bản cài, không thay đổi PCAP. Khi field code khác, tra được tên phù hợp trong output hoặc Wireshark GUI; không tự bịa field code để lệnh có vẻ chính xác.
+This reads installed metadata without modifying PCAPs. When field names vary, inspect this output or the Wireshark GUI; never invent field names to make commands look plausible.
 
-### 21.4. Quyền riêng tư và xuất dữ liệu
+### 21.4. Privacy and Data Exports
 
-Nếu export CSV/JSON:
-- Chọn chỉ fields cần thiết, không xuất toàn DNS payload mặc định.
-- Redact các internal hostnames, user IDs, partner identifiers khi chia sẻ.
-- Giữ PCAP nguyên gốc trong kho approved/immutable nếu dùng làm evidence.
-- Ghi tool version, filename/checksum và filtering assumptions.
-- Đừng upload PCAP nhạy cảm lên public packet analyzer.
+When exporting CSV/JSON:
+- Export only needed fields, never full DNS payloads by default.
+- Redact internal hostnames, user IDs, and partner identifiers before sharing.
+- Keep original PCAPs in approved/immutable storage when used as evidence.
+- Document tool version, filename/checksum, and filtering assumptions.
+- Never upload sensitive PCAPs to public packet analyzers.
 
-## 22. Ví dụ giải mã một DNS packet ở mức hex
+## 22. Hex-Level DNS Packet Decoding Example
 
-Một DNS query A cho **api.example.** (không có EDNS) có thể có DNS payload:
+A DNS A query for **`api.example.`** (without EDNS) can have this DNS payload:
 
 ~~~text
 Offset  Hex bytes                                 Interpretation
@@ -752,9 +752,9 @@ Offset  Hex bytes                                 Interpretation
 27      00 01                                     QCLASS=IN
 ~~~
 
-Độ dài **DNS message này là 29 bytes**, chưa tính IP/UDP headers. QNAME 13 bytes ở offsets 12–24, QTYPE offsets 25–26 và QCLASS offsets 27–28.
+This **DNS message is 29 bytes long**, excluding IP/UDP headers. QNAME spans 13 bytes at offsets 12–24, QTYPE at offsets 25–26, and QCLASS at offsets 27–28.
 
-Một DNS response minh họa cho **api.example. A 198.51.100.25, TTL=60**:
+An illustrative DNS response for **`api.example. A 198.51.100.25, TTL=60`**:
 
 ~~~text
 DNS HEADER
@@ -774,124 +774,124 @@ ANSWER
   c6 33 64 19            RDATA=198.51.100.25
 ~~~
 
-Response DNS payload dài **45 bytes** (12 header + 17 question + 16 answer). Có thể kiểm tra: pointer C0 0C trỏ tới QNAME offset 12. Không có EDNS/OPT, DNSSEC, TCP prefix hoặc Ethernet/IP/UDP outer headers trong ví dụ.
+The response DNS payload is **45 bytes** (12 header + 17 question + 16 answer). Note pointer `C0 0C` pointing to QNAME at offset 12. No EDNS/OPT, DNSSEC, TCP prefix, or Ethernet/IP/UDP outer headers are shown here.
 
-### 22.1. Tự hỏi khi đọc hex
+### 22.1. Questions to Ask When Reading Hex
 
-- DNS message bắt đầu ở offset nào trong packet?
-- Flags=0x8180 có những bit gì?
-- Header counts có khớp sections thật?
-- QNAME có dùng byte đếm labels đúng?
-- Answer pointer có trỏ đúng offset 12?
-- TTL 00 00 00 3c nghĩa gì?
-- RDLENGTH=4 có đúng cho TYPE=A?
-- C6 33 64 19 là địa chỉ nào?
-- Source IP/port của response có khớp query trong cùng transaction context không?
+- At what offset in the packet does the DNS message begin?
+- Which bits are set in `Flags=0x8180`?
+- Do header counts match actual sections?
+- Does QNAME use proper label length bytes?
+- Does the answer pointer correctly target offset 12?
+- What does TTL `00 00 00 3c` mean?
+- Is `RDLENGTH=4` valid for `TYPE=A`?
+- Which address is `c6 33 64 19`?
+- Do the response's source IP/port match the query in the same transaction context?
 
-## 23. Tính latency, failure rate và coverage từ PCAP
+## 23. Computing Latency, Failure Rates, and Coverage from PCAP
 
-### 23.1. DNS observed RTT
+### 23.1. DNS Observed RTT
 
 \[
 t_{\text{DNS observed}} = t_{\text{response seen}} - t_{\text{query seen}}
 \]
 
-Chỉ có nghĩa khi correlate đúng transaction và sensor thấy cả hai chiều. Với TCP, cần phân biệt **connection setup** với thời gian DNS message; với DoH phải dùng instrumentation tại endpoint được cấp phép để biết DNS operation latency bên trong HTTPS.
+Valid only when transactions are properly correlated and the sensor sees both directions. For TCP, separate **connection setup** from DNS message exchange; for DoH, use authorized endpoint instrumentation to measure DNS latency inside HTTPS.
 
-### 23.2. Error ratio
+### 23.2. Error Ratio
 
-Giả sử trong một cửa sổ capture đầy đủ có 10.000 matched DNS transactions, trong đó 150 responses RCODE=2:
+Suppose a complete capture window contains 10,000 matched DNS transactions, of which 150 responses have `RCODE=2`:
 
 \[
 \text{Observed SERVFAIL share} = \frac{150}{10000}\times100\%=1.5\%
 \]
 
-Đây là share của matched transactions trong scope đã chọn, **không** là tỷ lệ lỗi người dùng trên mọi DNS calls nếu có packet drops, cache hits, sampling, multiple retries, DNS-over-HTTPS hoặc scope thiếu.
+This is the share of matched transactions within the selected scope, **not** the user error rate across all DNS calls if packet drops, cache hits, sampling, retries, DNS-over-HTTPS, or coverage gaps exist.
 
-### 23.3. Một số chỉ số nên theo dõi
+### 23.3. Key Metrics to Monitor
 
-| Chỉ số | Nguồn | Giới hạn |
+| Metric | Source | Limitations |
 |---|---|---|
-| Queries/s theo resolver | DNS plaintext packets / resolver metrics | Cache/DoH và sensor coverage |
-| Response RCODE distribution | DNS headers | Cần phân biệt policy-manipulated responses |
-| p50/p95 observed RTT | Matched queries/responses | Không đồng nhất total app DNS latency |
-| NXDOMAIN/NODATA/SERVFAIL shares | QTYPE + RCODE + answer context | Negative caching và split-horizon |
-| TCP fallback ratio | TC responses và correlated TCP queries | Pcap có thể thiếu packets |
-| EDNS usage/payload sizes | OPT fields | Không bảo đảm path MTU thực |
-| DNSSEC flags usage | DO/AD/CD/RRs | Không chứng minh validation thành công |
+| Queries/s per resolver | Plaintext DNS packets / resolver metrics | Caches/DoH and sensor coverage |
+| Response RCODE distribution | DNS headers | Must distinguish policy-manipulated responses |
+| p50/p95 observed RTT | Matched queries/responses | Not equal to total app DNS latency |
+| NXDOMAIN/NODATA/SERVFAIL shares | QTYPE + RCODE + answer context | Negative caching and split-horizon |
+| TCP fallback ratio | TC responses and correlated TCP queries | Pcap may miss packets |
+| EDNS usage/payload sizes | OPT fields | Does not guarantee real path MTU |
+| DNSSEC flags usage | DO/AD/CD/RRs | Does not prove validation succeeded |
 | Unmatched queries/responses | Correlation engine | Packet loss, NAT, retries, ambiguous IDs |
-| Capture drop rate | Capture tooling/agent stats | Không suy từ PCAP thiếu |
-| Query size/name length | Packet/decoded name | Không chứng minh tunneling hoặc DGA |
-| Resolver destination mix | IP/port/identity | Resolver approval cần policy/inventory |
-| Encrypted DNS egress | Network/endpoint signals | Không tự biết QNAME |
+| Capture drop rate | Capture tooling/agent stats | Cannot infer from incomplete PCAP |
+| Query size/name length | Packet/decoded name | Does not prove tunneling or DGA |
+| Resolver destination mix | IP/port/identity | Resolver approval needs policy/inventory |
+| Encrypted DNS egress | Network/endpoint signals | Does not reveal QNAME alone |
 
-### 23.4. Một báo cáo có thể tái lập
+### 23.4. A Reproducible Report
 
-Một kết quả phân tích nên ghi:
-- Capture start/end UTC, sensor location/interface và direction.
+An analysis report should record:
+- Capture start/end UTC, sensor location/interface, and direction.
 - File hash, file format, snaplen, tool version.
-- Capture/display filters, DNS protocol/transport scope.
+- Capture/display filters and DNS protocol/transport scope.
 - Counts of queries/responses/matched/orphaned packets.
-- Rules for retransmissions, TCP reassembly, NAT và dedup.
-- Coverage exceptions: cache, DoH/DoT/DoQ, IPv6, tunnels, SPAN drops.
-- Statistical windows, sample sizes và uncertainty.
-- Evidence IDs và kết luận giới hạn theo dữ liệu.
+- Rules for retransmissions, TCP reassembly, NAT, and deduplication.
+- Coverage exceptions: caches, DoH/DoT/DoQ, IPv6, tunnels, SPAN drops.
+- Statistical windows, sample sizes, and uncertainty.
+- Evidence IDs and data-bounded conclusions.
 
-## 24. Threat model khi phân tích DNS packet
+## 24. Threat Model When Analyzing DNS Packets
 
-DNS có mặt trong nhiều luồng nghiệp vụ bình thường nên cũng là điểm quan sát có ích với những hành vi bất thường. Nhưng **query tới tên lạ không đồng nghĩa máy đã nhiễm malware**; một response có vẻ bất thường không tự chứng minh spoofing. Mô hình đe dọa cần nêu rõ **tài sản, trust boundary, khả năng đối tượng tấn công, điểm đo và độ tin cậy dữ liệu**.
+DNS participates in nearly every normal workflow, making it useful for spotting anomalies. Yet **a query to an unfamiliar name does not mean a host is malware-infected**; an unusual response does not automatically prove spoofing. A threat model must clarify **assets, trust boundaries, adversary capabilities, measurement points, and data reliability**.
 
-### 24.1. Tài sản và quyền hạn
+### 24.1. Assets and Authorities
 
-- Dữ liệu truy vấn DNS từ client, resolver, authoritative servers.
-- Resolver caches, forwarder rules, conditional zones, DNSSEC trust anchors.
-- DNS zone records, registrar và quyền thay đổi DNS.
-- Service identities, endpoints, client devices và IP allocation history.
-- DNS query logs, PCAP, IDS/IPS alerts, firewall decisions.
-- Các API/ứng dụng phụ thuộc DNS để phân giải, kiểm tra certificate và định tuyến.
-- Hệ thống telemetry và người có quyền đọc dữ liệu DNS.
+- DNS query data from clients, resolvers, and authoritative servers.
+- Resolver caches, forwarder rules, conditional zones, and DNSSEC trust anchors.
+- DNS zone records, registrars, and DNS change privileges.
+- Service identities, endpoints, client devices, and IP allocation history.
+- DNS query logs, PCAPs, IDS/IPS alerts, and firewall decisions.
+- APIs/applications relying on DNS for resolution, certificate checks, and routing.
+- Telemetry systems and personnel authorized to read DNS data.
 
-### 24.2. Kịch bản và bằng chứng
+### 24.2. Scenarios and Evidence
 
-| Kịch bản | Dấu hiệu DNS có thể thấy | Cần xác minh bằng |
+| Scenario | Observable DNS Signals | Must Verify With |
 |---|---|---|
-| Resolver configuration drift | Query đi tới resolver mới ngoài inventory | DHCP/VPN/endpoint config và change record |
-| Lateral movement discovery | Nhiều PTR/SRV/internal queries khác baseline | Endpoint/process activity và authorized change |
-| DGA-related behavior | Số lượng domains lạ, nhiều NXDOMAIN, biến động tên | Domain reputation, endpoint telemetry, business baseline |
-| DNS tunneling nghi vấn | QNAME dài/khác thường, TXT/subdomain pattern, query volume | Resolver logs, endpoint process, DLP, classification |
-| Cache poisoning/spoofing | Conflicting replies, source mismatch, bất thường về ID/timing | Trustworthy resolver logs, path, DNSSEC validation |
-| DNS amplification | Response lớn, nhiều UDP queries, traffic bất đối xứng | Interface counters, firewall, upstream provider |
-| DNS rebinding | Tên ban đầu trả public IP rồi private/link-local IP | Application SSRF controls và actual connected IP |
-| DNSSEC validation failure | SERVFAIL cùng validator diagnostic | DNSSEC chain, clock, resolver policy |
-| Exfil qua allowed DNS | Nhiều tên dưới domain đã có permission | App/data audit, DNS content handling |
-| DNS outage/packet loss | Retry/timeouts, thiếu response tại sensor | Network path, resolver health, capture drop stats |
+| Resolver configuration drift | Queries sent to uninventoried resolvers | DHCP/VPN/endpoint configs and change records |
+| Lateral movement discovery | Spike in PTR/SRV/internal queries vs. baseline | Endpoint/process activity and authorized changes |
+| DGA-related behavior | High unknown domain count, many NXDOMAINs, name churn | Domain reputation, endpoint telemetry, business baseline |
+| Suspected DNS tunneling | Unusually long QNAMEs, TXT/subdomain patterns, query volume | Resolver logs, endpoint processes, DLP, classification |
+| Cache poisoning/spoofing | Conflicting replies, source mismatch, ID/timing anomalies | Trustworthy resolver logs, path, DNSSEC validation |
+| DNS amplification | Large responses, high UDP query rate, asymmetric traffic | Interface counters, firewalls, upstream providers |
+| DNS rebinding | Name returns public IP first, then private/link-local IP | App SSRF controls and actual connected IP |
+| DNSSEC validation failure | SERVFAIL with validator diagnostics | DNSSEC chain, clocks, resolver policy |
+| Exfil over allowed DNS | Many names under an allowed domain | App/data audit, DNS content handling |
+| DNS outage/packet loss | Retries/timeouts, missing responses at sensor | Network path, resolver health, capture drop stats |
 
-### 24.3. Bốn câu hỏi điều tra
+### 24.3. Four Investigative Questions
 
-1. **Điều gì thực sự được quan sát?** Query, response, record type, timestamp, flow, packet hay derived enrichment?
-2. **Điều gì chỉ là suy luận?** Hostname ownership, end-user identity, mục đích, dữ liệu trong TLS, attack attribution?
-3. **Có thể thiếu gì?** Cache, DoH, IPv6, packets dropped, asymmetric routing, NAT, resolver split view?
-4. **Làm sao kiểm chứng độc lập?** Resolver logs, endpoint/EDR, CNI/firewall, cloud audit, application log và DNSSEC validator state?
+1. **What was actually observed?** Query, response, record type, timestamp, flow, packet, or derived enrichment?
+2. **What is merely inference?** Hostname ownership, end-user identity, intent, contents inside TLS, attack attribution?
+3. **What might be missing?** Caches, DoH, IPv6, dropped packets, asymmetric routing, NAT, split-view resolvers?
+4. **How can it be verified independently?** Resolver logs, endpoint/EDR, CNI/firewall, cloud audits, application logs, and DNSSEC validator state?
 
-## 25. DGA, NXDOMAIN spikes và tên miền entropy cao
+## 25. DGA, NXDOMAIN Spikes, and High-Entropy Domain Names
 
-**Domain Generation Algorithm (DGA)** là một khái niệm liên quan tới việc tạo nhiều tên miền theo quy luật; DNS telemetry có thể cung cấp dấu hiệu, nhưng **tên trông ngẫu nhiên không phải bằng chứng chắc chắn**.
+**Domain Generation Algorithm (DGA)** refers to generating numerous domain names algorithmically; DNS telemetry provides clues, yet **random-looking names are not conclusive proof**.
 
-### 25.1. Tín hiệu hữu ích
+### 25.1. Useful Signals
 
-- Tăng số **unique QNAME** từ một thiết bị.
-- NXDOMAIN ratio cao bất thường sau khi đã loại tests/typos.
-- Nhiều labels dài với tập ký tự phân bố khác thường.
-- Các domains mới xuất hiện ngoài bộ SaaS/business allowlist.
-- Tần suất, phiên theo thời điểm và domain patterns giống nhau trên nhiều hosts.
-- Queries diễn ra gần thời gian endpoint detection hoặc process execution lạ.
-- Thay đổi resolver destination, query types, TTL patterns.
+- Surge in **unique QNAMEs** from one device.
+- Unusually high NXDOMAIN ratio after filtering typos/tests.
+- Many long labels with atypical character distributions.
+- Newly seen domains outside SaaS/business allowlists.
+- Cadence, time-of-day patterns, and matching domain patterns across hosts.
+- Queries occurring near endpoint detections or unusual process executions.
+- Changes in resolver destination, query types, or TTL patterns.
 
-### 25.2. Entropy không phải chứng cứ cuối
+### 25.2. Entropy Is Not Final Proof
 
-Một công cụ có thể tính Shannon entropy trên labels, nhưng CDN cache keys, content-addressed names, tracking/verification records, anti-abuse tokens và build systems hợp lệ cũng tạo chuỗi dài khó đọc. Không dùng một ngưỡng entropy đơn độc để chặn domain production.
+Tools can compute Shannon entropy on labels, yet CDN cache keys, content-addressed names, tracking/verification records, anti-abuse tokens, and legitimate build systems also produce long, unreadable strings. Never block production domains solely on an entropy threshold.
 
-### 25.3. Ví dụ dữ liệu tổng hợp
+### 25.3. Aggregated Data Example
 
 ~~~text
 Source A (build runner)
@@ -907,111 +907,111 @@ Source B (user laptop)
   Interpretation: investigate, not yet classify malware
 ~~~
 
-Các giá trị là **giả định để luyện reasoning**. Phải đối chiếu policy, historical baseline, authorized scanners và endpoint/process logs.
+Values are **hypothetical for reasoning practice**. Always check policies, historical baselines, authorized scanners, and endpoint/process logs.
 
-### 25.4. Chú ý negative caching
+### 25.4. Watch Out for Negative Caching
 
-Vì NXDOMAIN/NODATA có thể được cache, capture ở client side và upstream resolver có **tỷ lệ NXDOMAIN khác nhau**. Không so hai lớp như cùng một mẫu thống kê.
+Because NXDOMAIN/NODATA can be cached, client-side captures and upstream resolvers observe **different NXDOMAIN rates**. Do not compare both layers as identical statistical samples.
 
-## 26. DNS tunneling và nghi vấn thất thoát dữ liệu
+## 26. DNS Tunneling and Suspected Data Exfiltration
 
-DNS tunneling có thể dùng DNS labels/records để chuyển metadata hoặc dữ liệu theo những cơ chế khác nhau. Phân tích phòng vệ nhằm tìm **sự lệch chuẩn trong query structure, volume, source identity và quan hệ với dữ liệu nhạy cảm**.
+DNS tunneling uses DNS labels/records to transport metadata or payloads through various techniques. Defensive analysis looks for **deviations in query structure, volume, source identity, and access to sensitive data**.
 
-### 26.1. Các tín hiệu mang tính chỉ báo
+### 26.1. Indicative Signals
 
-| Feature | Ý nghĩa có thể | Nguồn false positive |
+| Feature | Possible Meaning | Sources of False Positives |
 |---|---|---|
-| QNAME dài gần giới hạn hoặc labels lạ | Có thể đang mã hóa dữ liệu trong tên | Tracking IDs, service discovery, DNSSEC-related names |
-| Một parent domain chứa nhiều subdomains độc nhất | Có thể là kênh trao đổi dữ liệu | CDN, sharded services, verification automation |
-| TXT queries/responses nhiều | Có thể trao đổi thông tin không thông thường | SPF/DKIM, domain verification, config/service discovery |
-| QTYPE mix đổi đột ngột | Tác vụ mới hoặc traffic lạ | Migration, security tooling |
-| Query rate và byte volume cao | Có thể gửi metadata nhiều lần | Monitoring agents, CI, service orchestration |
-| Queries với response nhỏ/thất bại nhiều | Có thể query-driven channel hoặc scan | DNS misconfiguration, DGA, offline service |
-| Một resolver ngoài corporate baseline | Có thể policy bypass | DoH client hợp lệ theo policy hoặc VPN khác |
+| QNAMEs near length limit or unusual labels | Data potentially encoded in names | Tracking IDs, service discovery, DNSSEC-related names |
+| Single parent domain with many unique subdomains | Possible data exchange channel | CDNs, sharded services, verification automation |
+| High TXT queries/responses | Non-standard data exchange | SPF/DKIM, domain verification, config/service discovery |
+| Sudden shift in QTYPE mix | New task or unfamiliar traffic | Migrations, security tooling |
+| High query rate and byte volume | Repeated metadata transmission | Monitoring agents, CI, service orchestration |
+| Queries with small/failing responses | Query-driven channel or scan | DNS misconfiguration, DGA, offline services |
+| Resolver outside corporate baseline | Potential policy bypass | Policy-permitted DoH clients or alternate VPNs |
 
-### 26.2. Nên làm gì khi thấy tín hiệu?
+### 26.2. What to Do When Signals Appear
 
-1. Xác nhận DNS packets có plaintext hay DNS đã được mã hóa.
-2. Xác định source workload/endpoint theo time-based mappings.
-3. Nhóm QNAME theo registrable domain, nhưng tính đến public suffix/zone ownership.
-4. Phân tích length distribution, labels, query types, RCODE, bytes/time.
-5. Xác minh vendor SaaS, build system hoặc telemetry agent có thể tạo patterns đó.
-6. Correlate DNS resolver logs, network flow, EDR/process tree và DLP/data access audit.
-7. Nếu policy yêu cầu, dùng incident-approved containment theo đúng source, không block cả DNS resolver.
-8. Lưu evidence có redaction và nêu uncertainty.
+1. Confirm whether DNS packets are plaintext or encrypted.
+2. Identify source workload/endpoint via time-based mappings.
+3. Group QNAMEs by registrable domain, accounting for public suffixes/zone ownership.
+4. Analyze length distribution, labels, query types, RCODEs, and bytes/time.
+5. Check whether SaaS vendors, build systems, or telemetry agents generate those patterns.
+6. Correlate DNS resolver logs, network flows, EDR/process trees, and DLP/data access audits.
+7. If policy requires, apply incident-approved containment per source rather than blocking an entire DNS resolver.
+8. Preserve redacted evidence and state uncertainty.
 
-### 26.3. Vì sao một QNAME dài không đủ?
+### 26.3. Why a Single Long QNAME Is Insufficient
 
-Một DNS TXT record có thể dài do SPF/DKIM/domain verification hợp pháp. Một service discovery system có thể tạo những tên kỹ thuật dài. Ngược lại, đối tượng tấn công có thể dùng truy vấn ngắn hơn và rate thấp. **Bất thường thống kê là tín hiệu để điều tra, không phải kết luận tuyệt đối.**
+Legitimate SPF/DKIM/domain verification TXT records can be long. Service discovery systems create long technical names. Conversely, an adversary may use shorter queries at low rates. **Statistical anomalies are investigative leads, not absolute verdicts.**
 
-### 26.4. Encrypted DNS và visibility
+### 26.4. Encrypted DNS and Visibility
 
-Nếu client dùng DoH/DoT/DoQ, middlebox không thấy QNAME trong encrypted messages. Có thể dùng **endpoint-approved DNS telemetry, managed resolver logs hoặc EDR** thay vì cố suy payload từ TCP/443. Dữ liệu DNS nhạy cảm cần policy truy cập nghiêm ngặt.
+When clients use DoH/DoT/DoQ, middleboxes cannot see QNAMEs inside encrypted messages. Use **endpoint-approved DNS telemetry, managed resolver logs, or EDR** instead of trying to guess payloads from TCP/443. Sensitive DNS data requires strict access policies.
 
-## 27. DNS spoofing, cache poisoning và transaction consistency
+## 27. DNS Spoofing, Cache Poisoning, and Transaction Consistency
 
-DNS truyền thống qua UDP không tự xác thực cryptographically từng response. Một đối tượng có khả năng gửi packet giả hoặc tác động path có thể cố tạo response sai. **Phân tích phòng vệ cần kiểm tra consistency và DNSSEC/trust evidence**, không cung cấp hướng dẫn tấn công các resolver ngoài quyền.
+Traditional DNS over UDP does not cryptographically authenticate individual responses. An actor able to inject forged packets or manipulate the path may try to supply false replies. **Defensive analysis checks consistency and DNSSEC/trust evidence**, without providing attack instructions against unauthorized resolvers.
 
-### 27.1. Các chỉ báo cần điều tra
+### 27.1. Indicators to Investigate
 
-- Nhiều responses cho cùng query ID/tuple/time nhưng nội dung khác bất thường.
-- Response từ IP/port không nằm trong resolver inventory được duyệt.
-- Transaction ID/port/QNAME/QTYPE không tương quan query.
-- Domain trả IP thay đổi sang private/unknown destination ngoài business plan.
-- TTL hoặc answer chain khác baseline cùng resolver/zone view.
-- DNSSEC validation failures, RRSIG/DS/DNSKEY changes theo thời điểm.
-- Resolver config, DHCP DNS option hoặc VPN settings bị thay ngoài change window.
+- Multiple responses for the same query ID/tuple/time with conflicting contents.
+- Responses from IP/port outside the approved resolver inventory.
+- Transaction ID/port/QNAME/QTYPE failing to match any query.
+- Domain returning IPs shifted to unexpected private/unknown destinations outside plans.
+- TTL or answer chain deviating from baseline for the same resolver/zone view.
+- DNSSEC validation failures or unexpected RRSIG/DS/DNSKEY changes.
+- Resolver config, DHCP DNS options, or VPN settings changed outside change windows.
 
-### 27.2. Phải loại trừ nguyên nhân hợp lệ
+### 27.2. Legitimate Causes to Rule Out
 
-- CDN/load balancing trả nhiều IP theo resolver/region/EDNS ECS.
-- Anycast resolver dùng nhiều backend.
-- Split-horizon và geo-aware responses.
-- Responses trễ sau client retry.
+- CDN/load balancing returning varying IPs by resolver/region/EDNS ECS.
+- Anycast resolvers backed by multiple instances.
+- Split-horizon and geo-aware responses.
+- Delayed responses arriving after client retries.
 - UDP packet duplication/reordering.
-- Resolver cache và TTL expiry.
+- Resolver cache and TTL expiration.
 - QNAME case randomization.
-- NAT/proxy hoặc capture hai điểm khác nhau.
+- NAT/proxies or captures at two different points.
 
-**Conflicting answers không tự bằng poisoning**. Muốn khẳng định compromise cần evidence từ trusted resolver logs, zone ownership/control-plane audit, DNSSEC verification, packet path và endpoint behavior.
+**Conflicting answers do not equal poisoning.** Confirming compromise requires evidence from trusted resolver logs, zone ownership/control-plane audits, DNSSEC verification, packet paths, and endpoint behavior.
 
-### 27.3. DNSSEC giúp được gì?
+### 27.3. How Does DNSSEC Help?
 
-DNSSEC validation có thể phát hiện dữ liệu DNS bị sửa trái với chain of trust phù hợp, nhưng không thay trust vào **zone operator**. Một signed zone đã được attacker kiểm soát hợp lệ ở level zone vẫn có thể phục vụ records không mong muốn. Kết hợp registrar MFA, DNS management RBAC, audit và certificate monitoring.
+DNSSEC validation detects tampered DNS data violating a valid chain of trust, yet does not replace trust in the **zone operator**. A signed zone compromised at the zone-management level can still serve unwanted records. Combine registrar MFA, DNS management RBAC, audits, and certificate monitoring.
 
-## 28. DNS amplification/reflection và open resolver risks
+## 28. DNS Amplification/Reflection and Open Resolver Risks
 
-Trong một số kiểu DDoS, attacker có thể lạm dụng **DNS UDP reflection/amplification** nếu có thể giả mạo nguồn hoặc tận dụng resolver mở sai chính sách. Phân tích DNS packets giúp tìm bất đối xứng traffic và tính chất phản hồi lớn.
+In certain DDoS patterns, attackers abuse **DNS UDP reflection/amplification** when able to spoof sources or leverage misconfigured open resolvers. Analyzing DNS packets helps spot traffic asymmetry and oversized replies.
 
-### 28.1. Góc nhìn phòng vệ
+### 28.1. Defensive Perspective
 
-- Số DNS responses lớn hơn nhiều requests thấy được tại sensor.
-- Băng thông UDP/53 đến một victim tăng đột biến.
-- Nhiều source resolver addresses và patterns cùng destination.
-- Trả lời lớn có EDNS/DNSSEC-related records.
-- TCP/53 pattern khác, không tự được xem cùng UDP reflection.
-- Interface counters tăng trong khi capture bị drop do quá tải.
+- DNS responses far outnumbering queries observed at the sensor.
+- Sudden surge in UDP/53 bandwidth toward a victim.
+- Many source resolver addresses targeting one destination.
+- Large answers containing EDNS/DNSSEC-related records.
+- Distinct TCP/53 patterns not directly lumped into UDP reflection.
+- Rising interface counters while captures drop due to overload.
 
-### 28.2. Không diễn giải ratio đơn giản thành amplification chính xác
+### 28.2. Do Not Equate Simple Payload Ratio with Exact Amplification
 
-Nếu request payload 60 bytes và response 600 bytes, tỷ lệ payload minh họa là 10:1. **Tỷ lệ wire-level** còn phụ thuộc UDP/IP/L2 overhead và packet/fragment behavior. Một PCAP có thể không thấy query nếu sensor chỉ nằm phía victim; không tự khẳng định địa chỉ nguồn giả mạo chỉ từ absence of query.
+If a request payload is 60 bytes and the response is 600 bytes, the illustrative payload ratio is 10:1. **Wire-level ratios** also depend on UDP/IP/L2 overhead and fragmentation. A victim-side PCAP may see zero queries; never assert source spoofing solely from query absence.
 
-### 28.3. Kiến trúc phòng ngừa
+### 28.3. Preventive Architecture
 
-- Hạn chế recursion cho clients được ủy quyền.
-- Tránh public open resolver khi không có business purpose.
-- Rate limiting và source validation theo capability thiết bị.
-- BCP 38/source address validation ở mạng có thẩm quyền.
-- Theo dõi response size distributions, QTYPE mix, allowed clients và device drops.
-- Hợp tác upstream ISP/CDN/DDoS provider theo incident playbook nếu có volumetric attack.
+- Restrict recursion to authorized clients.
+- Avoid public open resolvers without a clear business purpose.
+- Apply rate limiting and source validation per device capability.
+- Implement BCP 38/source address validation on authorized networks.
+- Monitor response size distributions, QTYPE mix, allowed clients, and device drops.
+- Coordinate with upstream ISPs/CDNs/DDoS providers per incident playbook during volumetric attacks.
 
-Không thử tạo reflection traffic lên host bên thứ ba; với lab, dùng **synthetic traffic nhỏ và isolated** để kiểm tra logic detection.
+Never generate reflection traffic toward third-party hosts; in labs, use **small, isolated synthetic traffic** to test detection logic.
 
-## 29. DNS rebinding, SSRF và bảo vệ private endpoints
+## 29. DNS Rebinding, SSRF, and Protecting Private Endpoints
 
-**DNS rebinding** mô tả tình huống tên miền được resolve tới địa chỉ khác ở thời điểm khác nhằm khai thác trust boundary, thường đáng chú ý đối với application fetch URL, webhook callbacks hoặc browser-to-local interfaces.
+**DNS rebinding** describes a domain resolving to different addresses over time to cross trust boundaries, particularly relevant to URL fetchers, webhook callbacks, or browser-to-local interfaces.
 
-### 29.1. Một đường đi khái niệm
+### 29.1. Conceptual Path
 
 ~~~mermaid
 flowchart TD
@@ -1024,127 +1024,127 @@ flowchart TD
     RES -.Risk if actual address unchecked.-> PRIVATE[Private/admin/metadata endpoint]
 ~~~
 
-### 29.2. Tại sao packet DNS đơn độc chưa đủ?
+### 29.2. Why DNS Packets Alone Are Insufficient
 
-Một DNS response có thể đưa ra public IP ở lần đầu và private IP ở lần sau. Nhưng để kết luận SSRF thành công, phải thấy **application actually connected** tới endpoint bị hạn chế, và xác định browser/URL fetcher behavior, redirect và network policy. DNS packet không chứa HTTP path hoặc authorization.
+A DNS response might return a public IP first and a private IP next. Proving successful SSRF requires showing **the application actually connected** to the restricted endpoint, along with browser/URL-fetcher behavior, redirects, and network policy. DNS packets lack HTTP paths or authorization context.
 
-### 29.3. Phòng vệ nhiều lớp
+### 29.3. Defense in Depth
 
-- Parse URL bằng thư viện chuẩn, normalize hostname và port.
-- Giới hạn scheme/protocol được phép.
-- Kiểm tra resolved IP **thực sự được dùng khi connect**, chống TOCTOU.
-- Chặn loopback/link-local/private/metadata ranges ngoài quyền.
-- Revalidate sau redirects, IDN/punycode và IPv4/IPv6 literals.
-- Giữ TLS hostname/certificate verification.
-- Egress proxy/NetworkPolicy/cloud firewall enforce không chỉ app validation.
-- Audit theo source workload và data access, không chứa secrets trong log.
+- Parse URLs with standard libraries, normalizing hostnames and ports.
+- Restrict allowed schemes/protocols.
+- Validate the resolved IP **actually used at connect time** to prevent TOCTOU.
+- Block loopback/link-local/private/metadata ranges outside authorized scope.
+- Revalidate across redirects, IDN/punycode, and IPv4/IPv6 literals.
+- Enforce TLS hostname/certificate verification.
+- Enforce egress proxies/NetworkPolicy/cloud firewalls rather than relying solely on app validation.
+- Audit by source workload and data access without logging secrets.
 
-## 30. DNS anomaly timeline: phân biệt nguyên nhân ứng dụng, DNS hay mạng
+## 30. DNS Anomaly Timeline: Separating Application, DNS, and Network Causes
 
-Một số sự cố điển hình:
-- DNS query được gửi nhưng không có response.
-- Response tới chậm hoặc chỉ ở resolver dự phòng.
-- NODATA cho AAAA nhưng A vẫn thành công.
-- SERVFAIL chỉ ở validating resolvers.
-- Query trả IP khác zone view.
-- TCP fallback bị firewall chặn.
-- DoH ứng dụng thành công, UDP/53 tới corporate resolver thất bại.
-- DNS query thành công nhưng HTTPS sau đó failed.
+Typical scenarios:
+- DNS query sent with no response.
+- Slow response or only backup resolver answers.
+- NODATA for AAAA while A succeeds.
+- SERVFAIL only on validating resolvers.
+- Query returns an IP from the wrong zone view.
+- TCP fallback blocked by firewall.
+- App DoH succeeds while UDP/53 to corporate resolver fails.
+- DNS query succeeds yet HTTPS fails afterward.
 
-### 30.1. Decision tree
+### 30.1. Decision Tree
 
 ~~~mermaid
 flowchart TD
-    START[Ứng dụng báo không truy cập được tên] --> CAP{Có thể thấy DNS transaction?}
-    CAP -->|Không| COV[Kiểm tra cache/DoH/điểm capture/drop]
-    CAP -->|Có query, không response| PATH[Check route/ACL/resolver/log/timestamp]
-    CAP -->|Có response| RC{RCODE/Answer}
+    START[Application reports name unreachable] --> CAP{DNS transaction visible?}
+    CAP -->|No| COV[Check cache/DoH/capture point/drops]
+    CAP -->|Query seen, no response| PATH[Check route/ACL/resolver/log/timestamp]
+    CAP -->|Response seen| RC{RCODE/Answer}
     RC -->|NXDOMAIN/NODATA| ZONE[Check QTYPE/zone/view/cache/SOA]
     RC -->|SERVFAIL/REFUSED| R[Check resolver policy/upstream/DNSSEC]
     RC -->|NOERROR + expected answer| NEXT[Check TCP/TLS/HTTP/app separately]
     RC -->|TC=1| T[Check TCP fallback + MTU]
 ~~~
 
-### 30.2. Không sửa DNS khi thực tế lỗi là lớp sau
+### 30.2. Do Not Fix DNS When the Fault Is Higher Up
 
-Nếu packet cho thấy NOERROR + địa chỉ mong đợi, nhưng HTTPS thất bại do certificate/route/authorization, thay DNS record chưa chắc giải quyết được gì. Correlate:
-- Client IP/port và DNS resolver.
-- QNAME/QTYPE, response A/AAAA/CNAME/TTL.
-- Destination IP thực của kết nối TCP/QUIC.
-- TLS SNI/server identity nếu có, proxy status và application logs.
-- Firewall/CNI allowed/denied flow.
-- Cloud endpoint/IAM và deployment change.
+If packets show NOERROR + expected address, yet HTTPS fails on certificate/route/authorization, changing DNS records won't solve it. Correlate:
+- Client IP/port and DNS resolver.
+- QNAME/QTYPE and response A/AAAA/CNAME/TTL.
+- Actual destination IP of the TCP/QUIC connection.
+- TLS SNI/server identity if visible, proxy status, and application logs.
+- Firewall/CNI allowed/denied flows.
+- Cloud endpoints/IAM and deployment changes.
 
-### 30.3. Latency waterfall
+### 30.3. Latency Waterfall
 
-Một request có thể gồm:
+A request may span:
 1. Stub cache lookup.
-2. DNS lookup tới recursive resolver.
-3. TCP/TLS handshake hoặc QUIC setup.
+2. DNS lookup to recursive resolver.
+3. TCP/TLS handshake or QUIC setup.
 4. HTTP/gRPC request processing.
 5. Database/other downstream calls.
 
-**DNS response latency nhỏ không bảo đảm toàn request latency nhỏ**; DNS là một phần của waterfall, cần trace/app instrumentation để nhìn đầy đủ.
+**Low DNS response latency does not guarantee low total request latency**; DNS is one stage in the waterfall requiring traces/app instrumentation for the whole picture.
 
-## 31. DNS trong Kubernetes, container và cloud
+## 31. DNS in Kubernetes, Containers, and Cloud
 
-### 31.1. Kubernetes DNS thường có nhiều điểm trung gian
+### 31.1. Kubernetes DNS Involves Multiple Intermediaries
 
-Một Pod thường dùng resolver config trong /etc/resolv.conf, truy vấn dịch vụ cluster DNS, có thể dùng CoreDNS/kube-dns, NodeLocal DNSCache và upstream forwarders. Service discovery có thể sinh queries cho:
-- service.namespace.svc.cluster-domain.
-- Pod/Service name với search suffixes.
-- External domains theo policy.
-- A/AAAA và đôi khi SRV queries.
-- Retry khi CoreDNS/Nodelocal cache bị quá tải.
+A Pod normally uses `/etc/resolv.conf` to query cluster DNS, involving CoreDNS/kube-dns, NodeLocal DNSCache, and upstream forwarders. Service discovery generates queries for:
+- `service.namespace.svc.cluster-domain`.
+- Pod/Service names with search suffixes.
+- External domains per policy.
+- A/AAAA and sometimes SRV queries.
+- Retries when CoreDNS/NodeLocal cache is overloaded.
 
-**Tên miền cluster và cấu hình DNS có thể tùy biến**; không mặc định mọi cluster sử dụng một domain cố định hoặc cùng cổng/hook.
+**Cluster domains and DNS configs can be customized**; never assume every cluster uses one fixed domain or identical ports/hooks.
 
-### 31.2. Search paths và ndots
+### 31.2. Search Paths and `ndots`
 
-Khi ứng dụng hỏi một tên chưa kết thúc bằng dấu chấm root hoặc có độ dài khác, stub resolver có thể thêm **search suffixes** theo cấu hình, tạo nhiều DNS queries hơn tưởng tượng. Ví dụ nó có thể thử tên nội bộ rồi tên ngoài. Điều này có thể ảnh hưởng latency, RCODE distribution và NXDOMAIN spikes mà không có tấn công.
+When an app queries a name lacking a trailing root dot or below the threshold, the stub resolver appends **search suffixes** per config, issuing more DNS queries than expected—trying internal suffixes before external names. This impacts latency, RCODE distribution, and NXDOMAIN spikes without an attack.
 
-Một DNS packet capture tại Pod có thể giải thích vì sao có rất nhiều queries tên tương tự sau thay đổi resolver config. Cần so **/etc/resolv.conf, ứng dụng, ndots policy và cache**.
+A DNS packet capture inside the Pod can explain why so many similar queries appear after a resolver config change. Compare **`/etc/resolv.conf`, app behavior, `ndots` policy, and caches**.
 
-### 31.3. Cloud managed DNS
+### 31.3. Cloud-Managed DNS
 
-Cloud private zones, VPC resolver, conditional forwarding và private endpoints có thể tạo **split-horizon answers**. Flow logs có thể không chứa QNAME; managed resolver logs có thể chứa QNAME nhưng có quyền/retention riêng. DNS query thành công không chứng minh IAM/resource access được cấp.
+Cloud private zones, VPC resolvers, conditional forwarding, and private endpoints create **split-horizon answers**. Flow logs may omit QNAMEs; managed resolver logs hold QNAMEs under separate permissions/retention. DNS query success does not prove IAM/resource access is granted.
 
-### 31.4. Pod IP vs node IP
+### 31.4. Pod IP vs. Node IP
 
-NAT, NodeLocal DNSCache hoặc overlay có thể làm upstream resolver thấy source IP của node, không phải Pod. Muốn attribution cần capture tại Pod/CNI, resolver logs và Pod UID/IP allocation timeline. **Không gán danh tính user cho một source IP dùng chung**.
+NAT, NodeLocal DNSCache, or overlays can cause upstream resolvers to see the node's IP rather than the Pod's. Attribution requires Pod/CNI captures, resolver logs, and historical Pod UID/IP mappings. **Never assign user identity to a shared source IP.**
 
-### 31.5. Các lệnh kiểm tra chỉ đọc trong Pod được cấp quyền
+### 31.5. Read-Only Inspection Commands in an Authorized Pod
 
 ~~~bash
-# Lệnh minh họa trên Pod lab, không thay đổi cấu hình
+# Illustrative commands on a lab Pod, making no configuration changes
 kubectl get pods -n orders-lab -o wide
 kubectl exec -n orders-lab orders-api-lab-0 -- cat /etc/resolv.conf
 
-# Chỉ nếu container lab có nslookup
+# Only if the lab container has nslookup
 kubectl exec -n orders-lab orders-api-lab-0 -- \
   nslookup api.orders.example
 ~~~
 
-Không tự cài phần mềm vào production image hoặc bật privileged packet capture chỉ để nhìn DNS. Trong môi trường được quản trị, có thể dùng **approved CNI/observability sensor** hoặc synthetic PCAP.
+Never install tools into production images or enable privileged packet capture just to see DNS. In managed environments, use **approved CNI/observability sensors** or synthetic PCAPs.
 
-## 32. Tương quan DNS với network telemetry và security controls
+## 32. Correlating DNS with Network Telemetry and Security Controls
 
-DNS packet analysis có giá trị cao hơn khi được liên kết với **NetFlow/IPFIX/sFlow, firewall, proxy, endpoint, IDS/IPS, service mesh và application logs**.
+DNS packet analysis gains far greater value when linked with **NetFlow/IPFIX/sFlow, firewall, proxy, endpoint, IDS/IPS, service mesh, and application logs**.
 
-| Nguồn | Có thể làm sáng tỏ | Giới hạn |
+| Source | What It Clarifies | Limitations |
 |---|---|---|
-| DNS packet | QNAME/QTYPE/RCODE/RR/TTL/EDNS khi plaintext | Không thấy user/payload HTTPS |
-| Resolver logs | Cache/upstream/validation/policy decisions | Có thể mất original client sau forwarder |
-| NetFlow/IPFIX/sFlow | IP/port/bytes/timing/network behavior | Không tự biết domain trên shared IP |
-| Firewall/CNI logs | Denied/allowed flow, policy and NAT context | Không tự hiểu DNS QNAME |
-| HTTP proxy | Destination host, auth identity, request operation nếu L7 | Không thấy plaintext nếu tunnel không decrypt |
-| Endpoint/EDR | Process responsible, DNS client API use | Quyền và coverage của agent |
-| Service mesh logs | Verified workload identities, L7 request outcomes khi qua datapath | Không bao phủ mọi traffic ngoài mesh |
-| Cloud DNS/API audit | Zone/policy changes, private resolver use | Không thay packet-level correlation |
-| Application trace/log | Business operation, downstream latency | Không tự biết một packet bị drop |
-| IDS/IPS/NDR | Signature/anomaly alerts theo sensor | Có thể có false positives và gaps |
+| DNS packet | QNAME/QTYPE/RCODE/RR/TTL/EDNS when plaintext | Blind to HTTPS user/payload |
+| Resolver logs | Cache/upstream/validation/policy decisions | May lose original client behind forwarder |
+| NetFlow/IPFIX/sFlow | IP/port/bytes/timing/network behavior | Doesn't identify domains on shared IPs |
+| Firewall/CNI logs | Denied/allowed flows, policy, and NAT context | Doesn't interpret DNS QNAMEs |
+| HTTP proxy | Destination host, auth identity, request operation if L7 | Blind inside un-decrypted tunnels |
+| Endpoint/EDR | Responsible process, DNS client API usage | Agent permissions and coverage |
+| Service mesh logs | Verified workload identities, L7 outcomes in datapath | Excludes out-of-mesh traffic |
+| Cloud DNS/API audit | Zone/policy changes, private resolver usage | Does not replace packet-level correlation |
+| Application trace/log | Business operation, downstream latency | Doesn't directly show dropped packets |
+| IDS/IPS/NDR | Sensor signature/anomaly alerts | Potential false positives and blind spots |
 
-### 32.1. Ghép DNS với kết nối
+### 32.1. Linking DNS to Connections
 
 ~~~mermaid
 sequenceDiagram
@@ -1160,588 +1160,588 @@ sequenceDiagram
     Note over A,F: DNS answer alone not proof of successful TCP/TLS
 ~~~
 
-### 32.2. Không ghép QNAME bằng “DNS answer gần nhất của IP”
+### 32.2. Do Not Attribute QNAME by "Most Recent DNS Answer for IP"
 
-Một CDN IP có thể phục vụ nhiều domains. Client có thể dùng cache hoặc DNS answer trước capture. Reverse DNS cũng không phải lời khai thật của HTTP Host/SNI. Nếu correlation không có explicit request IDs, authenticated identity hoặc endpoint process evidence, ghi **confidence** và chỉ coi domain association là suy luận.
+A single CDN IP can host many domains. Clients may use cached answers or resolutions prior to capture. Reverse DNS is also not authoritative proof of HTTP Host/SNI. Without explicit request IDs, authenticated identity, or endpoint process evidence, record **confidence** and treat domain association as inferred.
 
-### 32.3. Tách allow/deny
+### 32.3. Separate Allow/Deny Decisions
 
-DNS query bị resolver trả REFUSED khác với firewall chặn UDP/53 (không có DNS response). Một HTTP 403 sau DNS success là lỗi lớp HTTP/app/authZ, không phải DNS RCODE. **Phải phân tích từng enforcement point riêng**.
+A DNS query answered with REFUSED by a resolver differs from a firewall blocking UDP/53 (no DNS response). An HTTP 403 after DNS success is an HTTP/app/authZ failure, not a DNS RCODE. **Analyze each enforcement point independently.**
 
-## 33. Quyền riêng tư, lưu trữ PCAP và chuỗi bằng chứng
+## 33. Privacy, PCAP Storage, and Chain of Custody
 
-DNS query names có thể tiết lộ:
-- Internal hostnames, usernames trong service naming, môi trường Dev/Prod.
-- Domain bệnh viện/tài chính, hoạt động duyệt web hoặc SaaS sử dụng.
-- API partner, product codenames và hệ thống quản trị nội bộ.
-- TXT tokens/verification strings nếu ứng dụng hoặc zone cấu hình sai.
-- Một phần nội dung truy cập qua sampled payload/capture ở layer khác.
+DNS query names can reveal:
+- Internal hostnames, usernames in service names, Dev/Prod environments.
+- Healthcare/financial domains, browsing habits, or SaaS usage.
+- Partner APIs, product codenames, and internal admin tools.
+- TXT tokens/verification strings if apps or zones are misconfigured.
+- Partial accessed contents via sampled payloads/captures at other layers.
 
-### 33.1. Data minimization
+### 33.1. Data Minimization
 
-- Chỉ capture đúng host/interface/time window cần điều tra.
-- Dùng BPF filter phù hợp, nhưng không quên encrypted DNS/tunnels có thể nằm ngoài filter.
-- Nếu cần raw PCAP, mã hóa lưu trữ và hạn chế quyền đọc.
-- Xuất báo cáo chỉ chứa QTYPE/RCODE/latency/aggregates nếu mục đích cho phép.
-- Redact QNAME nội bộ và địa chỉ khi chia sẻ cho đội ngoài scope.
-- Phân biệt sample/dữ liệu giả với incident evidence.
-- Có retention, data residency và quy trình xóa theo chính sách của tổ chức.
+- Capture only the host/interface/time window needed.
+- Use appropriate BPF filters, keeping in mind encrypted DNS/tunnels may fall outside them.
+- If raw PCAPs are needed, encrypt at rest and restrict read access.
+- Export reports with QTYPE/RCODE/latency/aggregates only when sufficient.
+- Redact internal QNAMEs and addresses before sharing outside scope.
+- Separate synthetic samples from real incident evidence.
+- Enforce retention, data residency, and secure deletion per organizational policy.
 
-### 33.2. Chuỗi bằng chứng
+### 33.2. Chain of Custody
 
-Khi phân tích phục vụ incident:
-1. Ghi nguồn file, device/sensor và người thu.
-2. Ghi capture UTC start/end, interface, link-layer type, filter, snaplen.
-3. Tính/check file checksum bằng quy trình được duyệt (không sửa file gốc).
-4. Lưu bản gốc read-only trong kho có kiểm soát.
-5. Thực hiện phân tích trên bản sao, ghi tool version/filter.
-6. Ghi nhận packet loss, capture gaps và timestamp uncertainty.
-7. Lưu kết luận gắn packet numbers/flows/time windows.
-8. Đảm bảo quyền truy cập và audit xem/đưa dữ liệu ra ngoài.
+During incident investigations:
+1. Record file source, device/sensor, and collector.
+2. Record capture UTC start/end, interface, link-layer type, filter, and snaplen.
+3. Compute/verify file checksum using approved procedures (without altering original).
+4. Store original read-only in controlled storage.
+5. Perform analysis on working copies, recording tool versions/filters.
+6. Document packet loss, capture gaps, and timestamp uncertainty.
+7. Tie conclusions to packet numbers/flows/time windows.
+8. Enforce access controls and audit viewing/exporting.
 
-### 33.3. Sampled payload khác flow metadata
+### 33.3. Sampled Payloads Differ from Flow Metadata
 
-Nếu capture có packet đầy đủ, nó có thể chứa nhiều dữ liệu ngoài DNS; một PCAP lọc port 53 vẫn có thể chứa TXT payload hoặc thông tin nhạy cảm. Không chia sẻ raw file qua kênh công khai với lý do “chỉ là packet header”.
+Full packet captures can hold extensive non-DNS data; even a port-53 PCAP can hold TXT payloads or sensitive names. Never share raw files over public channels claiming "it's just packet headers."
 
-## 34. Đảm bảo chất lượng capture và tránh false negatives
+## 34. Ensuring Capture Quality and Avoiding False Negatives
 
-### 34.1. Những cách mất dữ liệu
+### 34.1. Ways Data Gets Lost
 
-| Nguyên nhân | Tác động | Kiểm tra |
+| Cause | Impact | Verification |
 |---|---|---|
-| Mirror/SPAN overload | Bỏ một số packets/hướng | Capture drop counters/switch telemetry |
-| Snaplen quá ngắn | DNS payload/RR bị cắt | Frame captured length vs original length |
-| Capture filter quá hẹp | Chỉ UDP/53, bỏ TCP/DoH/IPv6 | Filter inventory/protocol paths |
-| NIC offload/virtual interfaces | Packet shape/checksum khác wire | Host capture context/driver settings |
-| Asymmetric routing | Chỉ một chiều DNS transaction | Route map/sensors khác |
-| Resolver cache | Không có upstream query | Cache metrics/stub-side observation |
-| DNS encrypted | Không thấy QNAME ở middlebox | Endpoint/resolver logs |
-| NAT/forwarding | Không thấy original client IP | NAT/DHCP/Pod UID time mapping |
-| Packet timestamp skew | RTT âm/phi lý | Clock sync/timestamp source |
-| PCAP corruption/truncation | Decode malformed/missing records | File integrity và parser diagnostics |
-| Capture process overloaded | Kernel/agent drop packets | Capture tool performance counters |
-| Clock/timezone confusion | Sai correlation với logs | UTC normalization |
+| Mirror/SPAN overload | Drops packets/directions | Capture drop counters/switch telemetry |
+| Snaplen too short | Truncates DNS payloads/RRs | Captured length vs. original length |
+| Overly narrow capture filter | UDP/53 only misses TCP/DoH/IPv6 | Filter inventory/protocol paths |
+| NIC offloads/virtual interfaces | Packet shapes/checksums differ from wire | Host capture context/driver settings |
+| Asymmetric routing | Only one direction of DNS transaction | Route maps/other sensors |
+| Resolver cache | No upstream queries visible | Cache metrics/stub-side observation |
+| Encrypted DNS | QNAME invisible at middlebox | Endpoint/resolver logs |
+| NAT/forwarding | Original client IP hidden | NAT/DHCP/Pod UID time mapping |
+| Packet timestamp skew | Negative/absurd RTTs | Clock sync/timestamp source |
+| PCAP corruption/truncation | Malformed decode/missing records | File integrity and parser diagnostics |
+| Overloaded capture process | Kernel/agent drops packets | Capture tool performance counters |
+| Clock/timezone confusion | Wrong log correlation | UTC normalization |
 
-### 34.2. Đừng đánh đồng “checksum incorrect” với tấn công
+### 34.2. Do Not Equate "Checksum Incorrect" with an Attack
 
-Host captures trước khi NIC xử lý checksum offload có thể báo checksum không đúng trên packet được quan sát ở software path. Phải xem **điểm capture/offload settings và evidence từ wire/TAP** trước khi kết luận packet bị giả mạo hoặc hỏng thực tế.
+Host captures taken prior to NIC checksum offloading can report invalid checksums in software paths. Check **capture point/offload settings and wire/TAP evidence** before concluding packets were tampered with or genuinely corrupted.
 
-### 34.3. Packet duplication
+### 34.3. Packet Duplication
 
-SPAN hoặc capture tại nhiều interfaces có thể tạo duplicate packets, làm count queries và RTT matches sai. Cần xác định source/direction, packet hash với time window khi cần và giữ provenance; không xóa mọi duplicate theo DNS ID vì legitimate DNS retries cũng có thể giống nội dung.
+SPAN or multi-interface captures can produce duplicate packets, skewing query counts and RTT matching. Verify source/direction, packet hashes within a time window where needed, and preserve provenance; never blindly strip all duplicates by DNS ID, as legitimate DNS retries can share content.
 
-## 35. Quy trình thực hành lab với DNS packet
+## 35. Lab Workflow for Practicing with DNS Packets
 
-Bài lab an toàn nên dùng **mạng giả lập và PCAP synthetic hoặc đã được cấp quyền**; các mốc dưới đây là **kịch bản kiểm thử, không phải xác nhận đã chạy**.
+Safe labs should use **simulated networks and synthetic or authorized PCAPs**; the milestones below are **test scenarios, not claims of execution**.
 
-### 35.1. Chuẩn bị
+### 35.1. Preparation
 
-1. Có client lab, recursive resolver lab và (nếu cần) authoritative server lab.
-2. Có DNS test zone thuộc quyền sở hữu/được cấp phép, tránh ảnh hưởng public DNS.
-3. Có clock đồng bộ và capture tại client/recursive resolver.
-4. Có ứng dụng đọc PCAP (Wireshark/TShark) đúng version.
-5. Có network path policy (UDP/53 và TCP/53), không chạy trên production ngoài change window.
-6. Có mock domain trong .example hoặc DNS zone tự quản lý, dữ liệu giả và không có real tokens.
-7. Có bản ghi expected QNAME/QTYPE/RCODE, TTL và request timing.
-8. Có storage cho PCAP, quyền truy cập, retention và redaction.
+1. Lab client, lab recursive resolver, and (if needed) lab authoritative server.
+2. Owned/authorized DNS test zone to avoid impacting public DNS.
+3. Synchronized clocks and captures at client/recursive resolver.
+4. Matching versions of PCAP readers (Wireshark/TShark).
+5. Network path policies (UDP/53 and TCP/53); never run on production outside change windows.
+6. Mock `.example` domains or self-managed zones using dummy data and zero real tokens.
+7. Baseline expected QNAME/QTYPE/RCODE, TTL, and timing.
+8. PCAP storage, access control, retention, and redaction.
 
-### 35.2. Bài tập từ dễ đến khó
+### 35.2. Progressive Exercises
 
-| Bước | Nhiệm vụ | Kỹ năng |
+| Step | Task | Skill |
 |---|---|---|
-| L1 | Mở synthetic PCAP, phân biệt query/response | QR, ID, tuple |
-| L2 | Decode A/AAAA answers và TTL | QTYPE, RDATA |
-| L3 | Decode CNAME chain, NS referral và glue | Sections |
-| L4 | Phân tích NXDOMAIN vs NODATA | RCODE, Authority SOA |
-| L5 | Xem EDNS OPT và DO bit | EDNS0 |
-| L6 | Đọc TC response và TCP fallback | UDP/TCP |
-| L7 | Phân tích DNSSEC records/flags | Không nhầm validation |
-| L8 | Ghép transactions/retry và RTT | Correlation/time windows |
-| L9 | Đối chiếu capture trước/sau NAT | Source attribution |
-| L10 | Phân biệt normal DNS và DoH/DoT flow visibility | Encryption boundary |
-| L11 | Phân tích DNS query burst/length distribution | Detection vs false positives |
-| L12 | Viết báo cáo evidence, uncertainty và privacy | Incident discipline |
+| L1 | Open synthetic PCAP, separate queries/responses | QR, ID, tuple |
+| L2 | Decode A/AAAA answers and TTL | QTYPE, RDATA |
+| L3 | Decode CNAME chains, NS referrals, and glue | Sections |
+| L4 | Analyze NXDOMAIN vs. NODATA | RCODE, Authority SOA |
+| L5 | Inspect EDNS OPT and DO bit | EDNS0 |
+| L6 | Read TC responses and TCP fallback | UDP/TCP |
+| L7 | Analyze DNSSEC records/flags | Avoid assuming validation |
+| L8 | Match transactions/retries and RTT | Correlation/time windows |
+| L9 | Correlate pre/post-NAT captures | Source attribution |
+| L10 | Separate normal DNS from DoH/DoT flow visibility | Encryption boundary |
+| L11 | Analyze DNS query burst/length distributions | Detection vs. false positives |
+| L12 | Write report with evidence, uncertainty, and privacy | Incident discipline |
 
-### 35.3. Tiêu chí nghiệm thu lab
+### 35.3. Lab Acceptance Criteria
 
-- Tất cả kết luận có packet number/time/rule rõ.
-- Không dùng DNS ID một mình làm authentication.
-- Có phân biệt IP/TCP/UDP/DNS message và TCP prefix.
-- Không báo DNSSEC secure chỉ do AD=1 ngoài trust context.
-- Không gọi NXDOMAIN khi thực tế NOERROR/NODATA.
-- Có kiểm tra sampling/capture drops/DoH coverage.
-- Đã redaction QNAME và hostnames nhạy cảm.
-- Có ít nhất một **positive** và một **negative** test đối với policy DNS ở lab.
-- Có ghi rõ **NOT_RUN** cho bất kỳ test nào chưa thực hiện.
+- All conclusions cite explicit packet numbers/times/rules.
+- DNS ID is never used alone as authentication.
+- Distinguishes IP/TCP/UDP/DNS messages and TCP length prefix.
+- Never declares DNSSEC secure solely from `AD=1` outside trust context.
+- Never calls NOERROR/NODATA an NXDOMAIN.
+- Verifies sampling/capture drops/DoH coverage.
+- Redacts sensitive QNAMEs and hostnames.
+- Includes at least one **positive** and one **negative** test against lab DNS policy.
+- Marks **NOT_RUN** explicitly for any unexecuted test.
 
-## 36. Ma trận kiểm thử giải mã DNS packet và quan sát mạng
+## 36. Test Matrix for DNS Packet Decoding and Network Observation
 
-Các dòng dưới đây là **kế hoạch nghiệm thu**, không phải tuyên bố các phép thử đã được thực thi. Mỗi case cần ghi **environment, source, destination, PCAP timestamp, capture point, protocol, DNS ID/tuple, expected vs actual, evidence reference, status PASS/FAIL/NOT_RUN/BLOCKED**. Tests can thiệp firewall/zone/resolver chỉ thực hiện trong lab cô lập hoặc change window được duyệt.
+The rows below represent an **acceptance test plan**, not executed tests. Each case must record **environment, source, destination, PCAP timestamp, capture point, protocol, DNS ID/tuple, expected vs. actual, evidence reference, and status PASS/FAIL/NOT_RUN/BLOCKED**. Tests modifying firewalls/zones/resolvers run only in isolated labs or approved change windows.
 
-| ID | Kịch bản | Kỳ vọng | Bằng chứng |
+| ID | Scenario | Expectation | Evidence |
 |---|---|---|---|
-| D01 | Plain DNS A query qua UDP/53 | Decode header và QTYPE=A | QNAME/ID/tuple |
-| D02 | Plain DNS AAAA query | Thấy IPv6 RR hoặc negative response đúng type | QTYPE/Answer |
-| D03 | Query và response cùng ID | Ghép đúng tuple/time/question | Transaction record |
-| D04 | Hai queries đồng thời dùng lại ID | Không ghép nhầm theo ID trần | Five-tuple/QNAME |
-| D05 | Response tới sau retry | Không tính response như request mới | Timing/retry evidence |
-| D06 | Captured response thiếu request | Đánh dấu unmatched, không tự kết luận spoofing | Capture window/route |
+| D01 | Plain DNS A query over UDP/53 | Decode header and QTYPE=A | QNAME/ID/tuple |
+| D02 | Plain DNS AAAA query | See IPv6 RR or type-matching negative answer | QTYPE/Answer |
+| D03 | Query and response with same ID | Correlate accurately by tuple/time/question | Transaction record |
+| D04 | Two concurrent queries reusing ID | Avoid conflating solely by raw ID | Five-tuple/QNAME |
+| D05 | Response arrives after retry | Do not count response as a new request | Timing/retry evidence |
+| D06 | Captured response missing request | Mark unmatched; do not assume spoofing | Capture window/route |
 | D07 | DNS query QDCOUNT=1 | Decode QNAME/QTYPE/QCLASS | Header/Question |
-| D08 | Answer có CNAME và A records | Đếm đúng loại RR, không nhầm ANCOUNT thành số IP | Answer list |
-| D09 | Authority NS referral | Phân biệt delegation với final answer | Authority/Additional |
-| D10 | Additional glue A/AAAA | Không coi glue là validated application destination | RR names/types |
-| D11 | Compression pointer C0 0C hợp lệ | Decode đúng offset 12 từ DNS start | Raw hex/decoded name |
-| D12 | Compression pointer malformed synthetic | Parser báo lỗi an toàn, không đọc ngoài bounds | Decoder diagnostics |
-| D13 | TTL=60 trên A RR | Đơn vị giây được hiển thị | RR TTL |
-| D14 | Negative cached response | Hiểu TTL/context, không nhầm name existence | SOA/TTL |
-| D15 | RCODE=NOERROR, Answer trống cho requested type | Phân loại NODATA đúng điều kiện | RCODE/Authority/QTYPE |
-| D16 | RCODE=NXDOMAIN | Không tự coi như SERVFAIL hoặc NODATA | Header RCODE |
-| D17 | RCODE=SERVFAIL | Xác định failure, chưa gán root cause | RCODE/upstream logs |
+| D08 | Answer has CNAME and A records | Count RR types accurately; don't mistake ANCOUNT for IP count | Answer list |
+| D09 | Authority NS referral | Separate delegation from final answer | Authority/Additional |
+| D10 | Additional glue A/AAAA | Do not treat glue as validated app destination | RR names/types |
+| D11 | Valid `C0 0C` compression pointer | Decode offset 12 from DNS start properly | Raw hex/decoded name |
+| D12 | Synthetic malformed compression pointer | Parser errors safely without out-of-bounds read | Decoder diagnostics |
+| D13 | TTL=60 on A RR | Displayed in seconds | RR TTL |
+| D14 | Negative cached response | Understand TTL/context; don't misread name existence | SOA/TTL |
+| D15 | RCODE=NOERROR, Answer empty for queried type | Classify NODATA accurately | RCODE/Authority/QTYPE |
+| D16 | RCODE=NXDOMAIN | Do not equate with SERVFAIL or NODATA | Header RCODE |
+| D17 | RCODE=SERVFAIL | Identify failure without guessing root cause | RCODE/upstream logs |
 | D18 | RCODE=REFUSED | Correlate resolver policy | RCODE/resolver audit |
-| D19 | Query A rồi AAAA | Không mặc định AAAA là retry của A | QTYPE/time |
-| D20 | RD=1 và RA=1 | Không suy cache miss/lookup upstream | Flags/cache info |
-| D21 | AA=1 ở authoritative reply | Không tự gán DNSSEC secure | Flags/trust context |
-| D22 | EDNS OPT trong Additional | Decode TYPE=41/UDP size/version | Additional OPT |
-| D23 | EDNS DO=1 | Không tự gắn AD=1 hoặc validated | OPT flags |
-| D24 | EDNS extended RCODE (synthetic) | Decode kết hợp header + OPT | EDNS/RCODE |
-| D25 | EDNS option unknown hợp lệ | Không làm crash decoder; giữ provenance | Option code/length |
-| D26 | Response TC=1 | Thấy truncation DNS flag | Header TC |
-| D27 | TCP fallback sau TC=1 | Thấy TCP/53 và DNS length prefix | TCP stream |
-| D28 | DNS TCP message qua nhiều segments | TCP reassembly đủ trước decode | Reassembly events |
-| D29 | TCP message chứa nhiều DNS messages | Parser phân biệt từng prefix/message | Stream boundaries |
-| D30 | Snaplen cắt DNS response | Đánh dấu capture-truncated, không gán TC | Captured/original lengths |
-| D31 | UDP IP fragments hợp lệ | Reassemble hoặc ghi rõ thiếu fragments | Fragment metadata |
-| D32 | UDP response lớn thất bại theo MTU trong lab | Kiểm tra fragment loss/TCP fallback | IP/ICMP/firewall |
-| D33 | DNSSEC RRSIG/DNSKEY/DS present | Ghi nhận records, không tự xác nhận chữ ký | RR types |
-| D34 | Validator DNSSEC báo failure | Correlate SERVFAIL với validated diagnostics | Resolver validation logs |
-| D35 | AD=1 qua stub path thiếu trusted transport | Không tự suy client đã xác thực end-to-end | Trust path |
-| D36 | DoT TCP/853 | Ghi nhận encrypted DNS transport, không đọc QNAME | TLS/flow evidence |
-| D37 | DoH HTTPS/443 | Không suy queried domain từ resolver hostname | Endpoint/resolver logs |
-| D38 | DoQ UDP/853 | Phân biệt QUIC từ UDP DNS plaintext | QUIC/flow metadata |
-| D39 | 0x20 case randomization | Compare names không nhầm domain khác | Raw QNAME/transaction |
-| D40 | Split-horizon A response khác nhau | Nêu resolver/view thay vì poisoning | Resolver/VPN context |
-| D41 | Client stub/cache hit | Thiếu packet upstream không bị coi là outage | Cache/endpoint logs |
-| D42 | NodeLocal DNSCache trong Kubernetes | Map source Pod→node cache→CoreDNS đúng | Pod UID/flow |
-| D43 | /etc/resolv.conf search suffix/ndots | Giải thích chuỗi queries cùng tên gần giống | Stub config/PCAP |
-| D44 | IPv6 packet carrying DNS UDP/53 | Bắt đủ IPv6 addresses/flow | IPv6 packet details |
-| D45 | NAT thay source port DNS query | Correlate bằng mapping/time | NAT logs/two captures |
-| D46 | Asymmetric DNS return path | Không kết luận không response nếu sensor chỉ một chiều | Routing/sensor coverage |
-| D47 | Wireshark display filter query | Chỉ hiển thị packet thích hợp | Field-filter result |
-| D48 | tcpdump BPF port-53 filter | Không coi kết quả là toàn bộ encrypted DNS | Filter scope |
-| D49 | TShark export timestamp/ID/QNAME/RCODE | Fields đúng parser/version | Structured output |
-| D50 | Synthetic DNS NXDOMAIN burst | Detector phân biệt test/misconfig/DGA hypothesis | Endpoint/app changes |
-| D51 | Synthetic long QNAME burst | Báo anomaly, không tự gán exfil confirmed | Name lengths/process audit |
-| D52 | Resolver response source mismatch | Kiểm tra spoofing hypothesis có loại trừ NAT | Tuple/resolver inventory |
-| D53 | Approved DNS resolver bị mất kết nối | Quan sát timeout/retry/secondary behavior | Query timeline |
-| D54 | Firewall deny UDP/53 nhưng TCP/53 được phép trong lab | Phân biệt transport path | Firewall/packet captures |
-| D55 | Capture agent dropped packets | Có coverage warning, không overclaim completeness | Capture stats |
-| D56 | PCAP chứa sensitive names | Redaction/quyền truy cập đúng trước chia sẻ | Security data review |
+| D19 | Query A then AAAA | Do not assume AAAA is a retry of A | QTYPE/time |
+| D20 | RD=1 and RA=1 | Do not infer cache miss/upstream lookup | Flags/cache info |
+| D21 | AA=1 in authoritative reply | Do not label DNSSEC secure | Flags/trust context |
+| D22 | EDNS OPT in Additional | Decode TYPE=41/UDP size/version | Additional OPT |
+| D23 | EDNS DO=1 | Do not infer AD=1 or validated | OPT flags |
+| D24 | EDNS extended RCODE (synthetic) | Decode combined header + OPT | EDNS/RCODE |
+| D25 | Valid unknown EDNS option | Decoder does not crash; preserves provenance | Option code/length |
+| D26 | Response TC=1 | Observe DNS truncation flag | Header TC |
+| D27 | TCP fallback after TC=1 | Observe TCP/53 and DNS length prefix | TCP stream |
+| D28 | DNS TCP message across multiple segments | Proper TCP reassembly before decoding | Reassembly events |
+| D29 | TCP stream containing multiple DNS messages | Parser separates each prefix/message | Stream boundaries |
+| D30 | Snaplen truncates DNS response | Mark capture-truncated; don't blame TC | Captured/original lengths |
+| D31 | Valid UDP IP fragments | Reassemble or explicitly note missing fragments | Fragment metadata |
+| D32 | Large UDP response fails on MTU in lab | Check fragment loss/TCP fallback | IP/ICMP/firewall |
+| D33 | DNSSEC RRSIG/DNSKEY/DS present | Record presence without asserting valid signatures | RR types |
+| D34 | DNSSEC validator reports failure | Correlate SERVFAIL with validation diagnostics | Resolver validation logs |
+| D35 | AD=1 over untrusted stub path | Do not assume client validated end-to-end | Trust path |
+| D36 | DoT TCP/853 | Record encrypted DNS transport; don't read QNAME | TLS/flow evidence |
+| D37 | DoH HTTPS/443 | Do not infer queried domain from resolver hostname | Endpoint/resolver logs |
+| D38 | DoQ UDP/853 | Distinguish QUIC from plaintext UDP DNS | QUIC/flow metadata |
+| D39 | 0x20 case randomization | Compare names without treating as different domains | Raw QNAME/transaction |
+| D40 | Differing split-horizon A responses | Cite resolver/view rather than poisoning | Resolver/VPN context |
+| D41 | Client stub/cache hit | Missing upstream packet not treated as outage | Cache/endpoint logs |
+| D42 | NodeLocal DNSCache in Kubernetes | Map Pod→node cache→CoreDNS accurately | Pod UID/flow |
+| D43 | `/etc/resolv.conf` search suffixes/`ndots` | Explain burst of similar name queries | Stub config/PCAP |
+| D44 | IPv6 packet carrying UDP/53 DNS | Capture full IPv6 addresses/flows | IPv6 packet details |
+| D45 | NAT changes DNS query source port | Correlate via mapping/time | NAT logs/two captures |
+| D46 | Asymmetric DNS return path | Avoid concluding no response from one-way sensor | Routing/sensor coverage |
+| D47 | Wireshark query display filter | Displays only matching packets | Field-filter result |
+| D48 | tcpdump BPF port-53 filter | Do not treat results as capturing encrypted DNS | Filter scope |
+| D49 | TShark export of timestamp/ID/QNAME/RCODE | Fields match parser/version | Structured output |
+| D50 | Synthetic DNS NXDOMAIN burst | Detector separates test/misconfig/DGA hypotheses | Endpoint/app changes |
+| D51 | Synthetic long QNAME burst | Flag anomaly without claiming confirmed exfil | Name lengths/process audit |
+| D52 | Resolver response source mismatch | Test spoofing hypothesis ruling out NAT | Tuple/resolver inventory |
+| D53 | Approved DNS resolver disconnected | Observe timeout/retry/secondary behavior | Query timeline |
+| D54 | Firewall denies UDP/53 yet allows TCP/53 in lab | Separate transport paths | Firewall/packet captures |
+| D55 | Capture agent dropped packets | Include coverage warning; avoid overclaiming | Capture stats |
+| D56 | PCAP contains sensitive names | Redaction/access control verified before sharing | Security data review |
 
-### 36.1. PASS là gì?
+### 36.1. What Counts as PASS?
 
-Không đánh dấu PASS chỉ vì:
-- DNS ID trùng nhưng tuple/time/QTYPE khác.
-- Packet được nhận mà header/sections decode lỗi.
-- Query không thấy response nhưng sensor thiếu chiều.
-- Không thấy plaintext DNS vì tất cả queries chuyển DoH.
-- TC=1 nhưng TCP fallback bị firewall chặn.
-- DNSSEC RRSIG có mặt nhưng validator báo bogus.
-- Chỉ nhìn một DNS response mà không kiểm tra split-horizon resolver.
-- Dữ liệu đã được redact ở dashboard nhưng PCAP gốc vẫn mở public.
-- Một alert phát hiện long QNAME nhưng chưa kiểm tra false positives.
-- Không có packet drop counter hoặc capture metadata.
+Never mark PASS if:
+- DNS ID matches while tuple/time/QTYPE differ.
+- Packet received yet header/section decoding fails.
+- Query lacks visible response simply because sensor missed one direction.
+- No plaintext DNS seen because all queries switched to DoH.
+- TC=1 occurred yet TCP fallback was blocked by firewall.
+- DNSSEC RRSIG is present yet validator marks bogus.
+- Only one DNS response viewed without checking split-horizon resolvers.
+- Dashboard redacts data while raw PCAP stays public.
+- Alert detects long QNAME without checking false positives.
+- Packet drop counters or capture metadata are missing.
 
-**Kết quả phù hợp cần có cả protocol accuracy, visibility scope và evidence quality.**
+**Valid results require protocol accuracy, visibility scope, and evidence quality.**
 
-## 37. Mười tám tình huống phân tích
+## 37. Eighteen Analysis Scenarios
 
-### Tình huống A — DNS query A thành công, HTTPS vẫn thất bại
+### Scenario A — DNS A Query Succeeds, HTTPS Still Fails
 
-PCAP thấy NOERROR với địa chỉ mong đợi; app nhận TLS certificate validation error.
+PCAP shows NOERROR with the expected address; app hits a TLS certificate validation error.
 
-**Phân tích:** DNS resolution thành công nhưng tầng TLS không đạt. Kiểm tra SNI/server certificate/trust chain, proxy và destination IP, không đổi DNS record bừa.
+**Analysis:** DNS resolution succeeded, while the TLS layer failed. Check SNI/server certificate/trust chain, proxy, and destination IP rather than blindly changing DNS records.
 
-### Tình huống B — Cùng hostname trả IP private và public
+### Scenario B — Same Hostname Returns Private and Public IPs
 
-Một client trong VPN nhận địa chỉ private; client ngoài Internet nhận public.
+A VPN client receives a private address; an external client receives a public one.
 
-**Phân tích:** split-horizon DNS hoặc conditional forwarding có thể là thiết kế. So resolvers, VPN state, zone view và policy trước khi quy kết DNS hijack.
+**Analysis:** split-horizon DNS or conditional forwarding may be intentional. Compare resolvers, VPN state, zone views, and policies before alleging DNS hijacking.
 
-### Tình huống C — QTYPE AAAA không có Answer
+### Scenario C — QTYPE AAAA Has No Answer
 
-Một resolver trả NOERROR, ANCOUNT=0 với Authority SOA cho AAAA, nhưng A vẫn có.
+A resolver returns NOERROR, ANCOUNT=0 with Authority SOA for AAAA, while A still resolves.
 
-**Phân tích:** thường là NODATA cho AAAA, không phải NXDOMAIN. Cần QTYPE và các section/negative caching.
+**Analysis:** typically NODATA for AAAA, not NXDOMAIN. Inspect QTYPE and sections/negative caching.
 
-### Tình huống D — SERVFAIL chỉ tại một validating resolver
+### Scenario D — SERVFAIL Only on a Validating Resolver
 
-Cùng domain dùng nonvalidating resolver thành công; validating resolver trả SERVFAIL.
+The same domain works via a non-validating resolver; the validating resolver returns SERVFAIL.
 
-**Phân tích:** cần kiểm tra DNSSEC validation errors, chain of trust, clock và resolver upstream; không khẳng định DNSSEC là lỗi khi chưa có validator diagnostics.
+**Analysis:** investigate DNSSEC validation errors, chain of trust, clocks, and upstream reachability; do not declare DNSSEC broken without validator diagnostics.
 
-### Tình huống E — Câu trả lời lớn bị TC=1
+### Scenario E — Large Answer Sets TC=1
 
-UDP DNS response bật TC; client không thử TCP do firewall chặn.
+UDP DNS response has TC set; client fails to try TCP due to firewall block.
 
-**Phân tích:** DNS hoạt động một phần, app có thể timeout. Kiểm tra TCP/53 policy, EDNS buffer, fragmentation và path MTU.
+**Analysis:** DNS works partially while apps may time out. Check TCP/53 policy, EDNS buffer, fragmentation, and path MTU.
 
-### Tình huống F — Wireshark báo malformed response
+### Scenario F — Wireshark Reports Malformed Response
 
-PCAP có captured length nhỏ hơn original length vì snaplen 96 bytes.
+PCAP captured length is shorter than original length due to a 96-byte snaplen.
 
-**Phân tích:** khả năng capture truncation, không mặc định server tạo malformed bytes. Bảo toàn evidence và tạo capture đúng scope/snaplen trong lab.
+**Analysis:** likely capture truncation rather than server sending malformed bytes. Preserve evidence and take a properly scoped/snaplen-sized lab capture.
 
-### Tình huống G — DNS header bắt đầu bằng số lạ
+### Scenario G — DNS Header Begins with Strange Numbers
 
-Một analyst giải mã DNS-over-TCP lấy 2-byte length prefix làm ID.
+An analyst decoding DNS-over-TCP mistakes the 2-byte length prefix for the ID.
 
-**Phân tích:** bỏ qua TCP length prefix sau khi stream reassembly, rồi mới đọc DNS header 12 byte. Kiểm tra message boundaries.
+**Analysis:** skip the TCP length prefix after stream reassembly, then parse the 12-byte DNS header. Verify message boundaries.
 
-### Tình huống H — Pointer C0 0C được đọc thành tên lỗi
+### Scenario H — Pointer C0 0C Read as Corrupted Name
 
-DNS response có compressed NAME C0 0C, decoder thủ công coi octet C0 là label length.
+A DNS response uses compressed NAME `C0 0C`; a manual decoder treats octet `C0` as a label length.
 
-**Phân tích:** high bits 11 là pointer, low 14 bits là offset từ đầu DNS message. Có bounds/cycle checks.
+**Analysis:** high bits `11` mark a pointer, low 14 bits give offset from DNS message start. Enforce bounds/cycle checks.
 
-### Tình huống I — Query DNS đến từ node thay vì Pod
+### Scenario I — DNS Query Arrives from Node Rather Than Pod
 
-CoreDNS upstream capture thấy source IP node; Pod thực sự hỏi local cache.
+CoreDNS upstream capture shows node source IP; the Pod actually queried a local cache.
 
-**Phân tích:** NodeLocal DNSCache hoặc forwarder có thể thay source. Dùng Pod UID, CoreDNS logs, CNI records đúng thời điểm; không gán node IP là toàn bộ client identity.
+**Analysis:** NodeLocal DNSCache or forwarders rewrite source. Use Pod UID, CoreDNS logs, and time-aligned CNI records rather than equating node IP with client identity.
 
-### Tình huống J — Laptop hỏi nhiều subdomains khó đọc
+### Scenario J — Laptop Queries Many Unreadable Subdomains
 
-Laptop sau bản cập nhật browser hỏi các tên kỹ thuật dài; detector báo DGA.
+After a browser update, a laptop queries long technical names; detector flags DGA.
 
-**Phân tích:** domain labels và NXDOMAIN rate là chỉ báo cần review, không kết luận. Đối chiếu application process, approved vendors, historical baseline.
+**Analysis:** domain labels and NXDOMAIN rates are review indicators, not proof. Correlate application processes, approved vendors, and historical baselines.
 
-### Tình huống K — TXT queries tăng bất thường
+### Scenario K — TXT Queries Spike Unexpectedly
 
-Một CI runner hỏi TXT records khi thực hiện domain verification cho release.
+A CI runner queries TXT records during release domain verification.
 
-**Phân tích:** xác minh change ticket và job logs; không gắn mọi TXT traffic là tunneling. Nếu sai policy, điều tra data access/resolver logs.
+**Analysis:** verify change tickets and job logs; never label all TXT traffic as tunneling. If violating policy, check data access/resolver logs.
 
-### Tình huống L — DNSSEC AD=1 trong response
+### Scenario L — DNSSEC AD=1 in Response
 
-Một resolver trả AD=1 qua plaintext UDP và analyst kết luận đường client→resolver đã an toàn.
+A resolver returns `AD=1` over plaintext UDP and an analyst concludes the client→resolver path is secure.
 
-**Phân tích:** AD là signaling từ resolver theo semantics, không tự bảo vệ transport. Cần trust boundary và local DNSSEC validation nếu cần bằng chứng độc lập.
+**Analysis:** AD is a semantic signal from the resolver, not transport security. Require protected trust boundaries or local DNSSEC validation for independent proof.
 
-### Tình huống M — UDP/53 không còn packet sau đổi browser config
+### Scenario M — UDP/53 Packets Vanish After Browser Config Change
 
-Browser dùng DoH tới resolver được cấu hình; Wireshark port-53 filter không thấy gì.
+Browser switches to DoH against a configured resolver; Wireshark port-53 filter sees nothing.
 
-**Phân tích:** không suy DNS đã ngừng hoạt động. Xem endpoint/resolver policy, DoH endpoint flows và approved logs.
+**Analysis:** do not assume DNS stopped working. Inspect endpoint/resolver policy, DoH endpoint flows, and approved logs.
 
-### Tình huống N — Một transaction có hai responses khác nhau
+### Scenario N — One Transaction Sees Two Different Responses
 
-Capture thấy hai responses cùng ID ở hai thời điểm, một từ resolver chính, một từ resolver khác.
+Capture shows two replies with identical ID at different times—one from primary resolver, one from another.
 
-**Phân tích:** kiểm tra query retries, source/destination tuple, NAT, alternative resolvers, timing và DNSSEC/trust evidence. Không coi cùng ID là proof of poisoning.
+**Analysis:** check query retries, source/destination tuples, NAT, alternate resolvers, timing, and DNSSEC/trust evidence. Never treat matching IDs alone as proof of poisoning.
 
-### Tình huống O — DNS request success nhưng không thấy TCP SYN
+### Scenario O — DNS Request Succeeds, No TCP SYN Seen
 
-Ứng dụng hỏi DNS rồi hủy request trước khi kết nối.
+Application queries DNS and cancels before connecting.
 
-**Phân tích:** DNS lookup không đảm bảo service đã được truy cập. Correlate app trace, socket/flow logs, cache và user cancellation.
+**Analysis:** DNS lookup does not guarantee the service was contacted. Correlate app traces, socket/flow logs, caches, and user cancellations.
 
-### Tình huống P — NXDOMAIN spike sau thay ndots
+### Scenario P — NXDOMAIN Spike After Changing `ndots`
 
-Sau nâng cấp Kubernetes Pod resolver configuration, một short hostname sinh nhiều search-suffix queries thất bại.
+After updating Kubernetes Pod resolver configs, a short hostname spawns many failing search-suffix queries.
 
-**Phân tích:** nguyên nhân có thể là search domains/ndots và cache, không mặc định DGA. So /etc/resolv.conf và actual QNAME sequence.
+**Analysis:** search domains/`ndots` and caching are likely culprits, not DGA. Compare `/etc/resolv.conf` and actual QNAME sequence.
 
-### Tình huống Q — Cloud flow logs thấy DNS nhưng PCAP không thấy query
+### Scenario Q — Cloud Flow Logs Show DNS, PCAP Shows No Query
 
-Cloud VPC logs có UDP/53 flow trong region khác; capture chỉ ở một node.
+Cloud VPC logs show UDP/53 flows in another region; capture ran on only one node.
 
-**Phân tích:** thiếu coverage/điểm quan sát và network route. Flow logs không chứa DNS QNAME; cần capture/resolver logs ở đúng điểm được cấp quyền.
+**Analysis:** missing coverage/observation point and network route. Flow logs lack DNS QNAMEs; use captures/resolver logs at authorized locations.
 
-### Tình huống R — Bắt DNS từ SPAN khi mạng nghẽn
+### Scenario R — Capturing DNS via SPAN During Congestion
 
-PCAP chỉ có responses rời rạc, SPAN port báo drops khi traffic tăng.
+PCAP holds scattered replies only; SPAN port reports drops as traffic climbs.
 
-**Phân tích:** dữ liệu thiếu; không tính server responsiveness dựa unmatched response count. Dùng switch drop counters, resolver metrics và capture được thiết kế lại.
+**Analysis:** incomplete data; do not measure server responsiveness from unmatched reply counts. Use switch drop counters, resolver metrics, and a redesigned capture.
 
-## 38. Troubleshooting: đọc packet theo triệu chứng
+## 38. Troubleshooting: Reading Packets by Symptom
 
-### 38.1. Không thấy DNS query
+### 38.1. No DNS Query Seen
 
-**Có thể do:** app cache, system cache, DoH/DoT/DoQ, packet nằm ở interface khác, capture filter quá hẹp, VPN/tunnel, IPv6 hoặc source chưa thực sự gọi DNS.
+**Possible causes:** app cache, system cache, DoH/DoT/DoQ, packets on another interface, overly narrow capture filter, VPN/tunnel, IPv6, or source never called DNS.
 
-**Kiểm tra:** app resolver config, endpoint DNS logs, protocol paths, PCAP metadata, CNI/firewall flows. Không mở privileged capture ngoài quyền để “thấy hết”.
+**Check:** app resolver config, endpoint DNS logs, protocol paths, PCAP metadata, and CNI/firewall flows. Never launch unauthorized privileged captures just to "see everything."
 
-### 38.2. Thấy query nhưng không có response
+### 38.2. Query Seen, No Response
 
-**Có thể do:** resolver down/timeout, UDP/53 blocked, packet loss, asymmetric route, capture drop hoặc response ở interface khác.
+**Possible causes:** resolver down/timed out, UDP/53 blocked, packet loss, asymmetric route, capture drop, or reply on another interface.
 
-**Kiểm tra:** resolver health, firewall allow/deny, routes, capture drops, retry timeline và secondary resolvers. Không gọi đây là NXDOMAIN vì **NXDOMAIN là một response có RCODE=3**.
+**Check:** resolver health, firewall allow/deny, routes, capture drops, retry timeline, and secondary resolvers. Never call this NXDOMAIN because **NXDOMAIN is a response with RCODE=3**.
 
-### 38.3. Thấy response nhưng không ghép được query
+### 38.3. Response Seen Without Matching Query
 
-**Có thể do:** capture bắt đầu giữa transaction, NAT, source port rewrite, ID reused, retry, SPAN thiếu chiều, TCP stream từ trước.
+**Possible causes:** capture started mid-transaction, NAT, source port rewrite, ID reuse, retries, one-way SPAN, or pre-existing TCP stream.
 
-**Kiểm tra:** full tuple/time/QNAME, sensor location, NAT logs, capture window và protocol decoder.
+**Check:** full tuple/time/QNAME, sensor location, NAT logs, capture window, and protocol decoder.
 
-### 38.4. Response NOERROR nhưng không có A
+### 38.4. NOERROR Response Without A Record
 
-**Có thể do:** NODATA, CNAME chain cần truy vấn tiếp, query loại khác, policy, Additional/Authority chứa metadata.
+**Possible causes:** NODATA, CNAME chain needing further queries, different query type, policy, or metadata in Additional/Authority.
 
-**Kiểm tra:** QTYPE, Answer TYPE, Authority SOA, CNAME resolution, application dual-stack behavior.
+**Check:** QTYPE, Answer TYPE, Authority SOA, CNAME chain, and dual-stack app behavior.
 
-### 38.5. NXDOMAIN chỉ ở một resolver
+### 38.5. NXDOMAIN Only on One Resolver
 
-**Có thể do:** split DNS, negative cache, stale forwarder, blocking policy hoặc zone config.
+**Possible causes:** split DNS, negative cache, stale forwarder, blocking policy, or zone config.
 
-**Kiểm tra:** resolver identity, zone view, TTL, client VPN/network, approved change ticket. Không flush caches toàn doanh nghiệp nếu chưa có owner/rollback.
+**Check:** resolver identity, zone view, TTL, client VPN/network, and approved change tickets. Never flush enterprise-wide caches without owner/rollback.
 
-### 38.6. SERVFAIL tăng sau DNSSEC change
+### 38.6. SERVFAIL Spikes After DNSSEC Change
 
-**Có thể do:** DS/DNSKEY/RRSIG chain, signature validity dates, clock skew, resolver DNSSEC policy, network upstream hoặc unrelated resolver outage.
+**Possible causes:** DS/DNSKEY/RRSIG chain, signature validity dates, clock skew, resolver DNSSEC policy, upstream path, or unrelated resolver outage.
 
-**Kiểm tra:** validator error logs, DNSSEC trust chain, time sync, authoritative reachability, EDNS/TCP. Không vô hiệu hóa DNSSEC validation toàn bộ như cách sửa đầu tiên.
+**Check:** validator error logs, DNSSEC trust chain, time sync, authoritative reachability, and EDNS/TCP. Never disable DNSSEC validation globally as a first fix.
 
-### 38.7. Query lớn chỉ lỗi qua VPN
+### 38.7. Large Queries Fail Only Over VPN
 
-**Có thể do:** MTU/tunnel overhead, IP fragmentation loss, EDNS UDP buffer hoặc TCP fallback bị chặn.
+**Possible causes:** MTU/tunnel overhead, IP fragmentation loss, EDNS UDP buffer, or blocked TCP fallback.
 
-**Kiểm tra:** TC, OPT UDP size, fragments, ICMP/PMTUD, TCP/53 handshake và VPN route. Thay đổi phải được test trên lab hoặc change window.
+**Check:** TC, OPT UDP size, fragments, ICMP/PMTUD, TCP/53 handshake, and VPN routes. Test changes in a lab or change window.
 
-### 38.8. Wireshark báo malformed EDNS
+### 38.8. Wireshark Reports Malformed EDNS
 
-**Có thể do:** OPT option length không hợp lệ, packet thật malformed, capture snaplen, dissector cũ hoặc TCP reassembly thiếu.
+**Possible causes:** invalid OPT option length, genuinely malformed packet, capture snaplen, outdated dissector, or incomplete TCP reassembly.
 
-**Kiểm tra:** raw OPT TYPE/CLASS/TTL/RDLEN, option boundaries, capture length, Wireshark version. Không đổi binary bytes để “sửa” evidence.
+**Check:** raw OPT TYPE/CLASS/TTL/RDLEN, option boundaries, captured length, and Wireshark version. Never edit binary bytes to "fix" evidence.
 
-### 38.9. DNS traffic xuất hiện trên TCP/443
+### 38.9. DNS Traffic Appears on TCP/443
 
-**Có thể là:** DoH trong HTTPS, proxy API request hoặc HTTPS thông thường, không thể xác định chỉ từ port/5-tuple.
+**Could be:** DoH inside HTTPS, proxy API request, or ordinary HTTPS—indistinguishable from port/5-tuple alone.
 
-**Kiểm tra:** endpoint/resolver app config, approved proxy logs, DNS client instrumentation. Không tự công bố QNAME suy luận từ IP CDN.
+**Check:** endpoint/resolver app configs, approved proxy logs, and DNS client instrumentation. Never publish QNAMEs guessed from CDN IPs.
 
-### 38.10. DNS query count tăng sau thêm CoreDNS cache
+### 38.10. DNS Query Count Rises After Adding CoreDNS Cache
 
-**Có thể do:** thay cache TTL, search suffix, app retry, cache miss, upstream resolver behavior hoặc pipeline đếm trùng giữa node/forwarder.
+**Possible causes:** cache TTL differences, search suffixes, app retries, cache misses, upstream behavior, or double-counting across node/forwarder pipelines.
 
-**Kiểm tra:** source layer, DNS cache hit/miss, per-Pod query counts, dashboards union/sampling và version change.
+**Check:** source layer, DNS cache hit/miss, per-Pod query counts, dashboard aggregation/sampling, and version changes.
 
-### 38.11. TShark filter không tìm ra DNS response
+### 38.11. TShark Filter Finds No DNS Responses
 
-**Có thể do:** sai field name/version, display filter áp QTYPE không khớp, TCP reassembly chưa có hoặc file chỉ lưu partial capture.
+**Possible causes:** wrong field name/version, mismatched QTYPE in display filter, missing TCP reassembly, or partial capture file.
 
-**Kiểm tra:** thử filter rộng dns, xác minh dissector, kiểm tra packet details/QTYPE, version và capture metadata.
+**Check:** try a broad `dns` filter, verify dissector, inspect packet details/QTYPE, version, and capture metadata.
 
-### 38.12. Response latency âm hoặc quá lớn
+### 38.12. Negative or Excessively High Response Latency
 
-**Có thể do:** clock skew, timestamps từ sensors khác nhau, query/response ghép sai ID, duplicated packets hoặc response tới sau timeout/retry.
+**Possible causes:** clock skew, timestamps across different sensors, mismatched query/response IDs, duplicate packets, or delayed replies arriving after retries.
 
-**Kiểm tra:** một sensor/same clock domain, full tuple, time normalization và retry chains. Không xuất p95/RTT trước khi loại ambiguous transactions.
+**Check:** single sensor/same clock domain, full tuples, time normalization, and retry chains. Never publish p95/RTT before pruning ambiguous transactions.
 
-## 39. Runbook điều tra sự cố DNS theo từng giai đoạn
+## 39. Phased DNS Incident Investigation Runbook
 
-### Giai đoạn A — Xác định mục tiêu và nguồn bằng chứng
+### Phase A — Define Objective and Evidence Sources
 
-1. Ghi **thời điểm UTC, incident ticket, source client/Pod/namespace, target domain và owner**.
-2. Xác định ứng dụng báo **resolution failure**, latency hay error lớp TCP/TLS/HTTP sau DNS.
-3. Chọn observation point gần source và resolver, tránh suy từ một sensor sai tầng.
-4. Xem quyền thu thập và data classification trước khi đọc PCAP.
-5. Kiểm tra PCAP integrity, start/end, filters, snaplen và dropped packet count.
-6. Ghi tool versions, protocol dissector và timezone.
-7. Giữ bản gốc read-only; phân tích bản sao.
+1. Record **UTC time, incident ticket, source client/Pod/namespace, target domain, and owner**.
+2. Clarify whether the app reports **resolution failure**, latency, or post-DNS TCP/TLS/HTTP errors.
+3. Place observation points near source and resolver, avoiding single-sensor cross-layer guesses.
+4. Review collection authorization and data classification before reading PCAPs.
+5. Verify PCAP integrity, start/end, filters, snaplen, and dropped packet counts.
+6. Record tool versions, protocol dissectors, and timezone.
+7. Keep originals read-only; analyze copies.
 
-### Giai đoạn B — Giải mã transaction
+### Phase B — Decode Transactions
 
-1. Xác định outer IP/port/protocol/IPv4-IPv6 và NAT nếu có.
-2. Đọc DNS ID, QR, opcode, RD/RA/AA/TC/AD/CD, RCODE.
-3. Đọc QNAME/QTYPE/QCLASS và toàn bộ RR types/TTLs.
-4. Kiểm tra EDNS OPT, advertised UDP size, DO và extended RCODE khi có.
-5. Correlate query/response theo full tuple/time/question.
-6. Phân biệt retry, TCP fallback, fragments và capture truncation.
-7. Tính elapsed time chỉ cho matched transactions có quality đủ.
-8. Nếu DNS mã hóa, dùng nguồn endpoint/resolver logs được phê duyệt.
-9. Phân loại response NOERROR+Answer, NODATA, NXDOMAIN, SERVFAIL, REFUSED hoặc no response.
+1. Identify outer IP/port/protocol/IPv4-IPv6 and NAT if present.
+2. Read DNS ID, QR, opcode, RD/RA/AA/TC/AD/CD, RCODE.
+3. Read QNAME/QTYPE/QCLASS and all RR types/TTLs.
+4. Inspect EDNS OPT, advertised UDP size, DO, and extended RCODE when present.
+5. Correlate query/response by full tuple/time/question.
+6. Separate retries, TCP fallback, fragments, and capture truncation.
+7. Compute elapsed time only for matched transactions meeting quality checks.
+8. For encrypted DNS, use authorized endpoint/resolver logs.
+9. Classify outcomes: NOERROR+Answer, NODATA, NXDOMAIN, SERVFAIL, REFUSED, or no response.
 
-### Giai đoạn C — Đối chiếu nguyên nhân
+### Phase C — Correlate Causes
 
 - **No response:** firewall/route/resolver/capture loss.
 - **NXDOMAIN/NODATA:** zone, QTYPE, cache, split-horizon, search suffix.
-- **SERVFAIL:** resolver health, forwarding, DNSSEC validator/clock.
+- **SERVFAIL:** resolver health, forwarding, DNSSEC validator/clocks.
 - **TC/fragment:** EDNS buffer, MTU, TCP fallback/ACL.
 - **Conflicting answers:** resolver identity, geo/load balancing, DNSSEC, zone changes.
-- **Suspicious QNAME:** app baseline, endpoint/EDR, DNS logs và DLP.
-- **DNS success nhưng app fail:** TCP/TLS/HTTP/authZ và cloud/mesh logs.
-- **Coverage gap:** DoH/DoT/DoQ, cache, IPv6, VPN, SPAN drops.
+- **Suspicious QNAME:** app baseline, endpoint/EDR, DNS logs, and DLP.
+- **DNS success yet app fails:** TCP/TLS/HTTP/authZ and cloud/mesh logs.
+- **Coverage gap:** DoH/DoT/DoQ, caches, IPv6, VPN, SPAN drops.
 
-### Giai đoạn D — Khắc phục có kiểm soát
+### Phase D — Controlled Remediation
 
-1. Chuẩn bị fix theo **lớp gây lỗi thực tế**, không mở firewall DNS toàn Internet tùy tiện.
-2. Với zone/cache changes, có owner và rollback.
-3. Với MTU/TCP fallback, xác minh app/network security impact.
-4. Với DNSSEC failure, xử lý chain/clock/authoritative issue; không tắt validation toàn cục.
-5. Với resolver compromise nghi vấn, làm theo incident response approval, không sửa bỏ chứng cứ.
-6. Với DNS abuse, giới hạn policy theo source/workload thay vì chặn toàn resolver nếu không cần.
-7. Theo dõi legitimate traffic, RCODE rates, RTT và service SLO sau thay đổi.
+1. Target fixes at the **actual failing layer**, never opening DNS firewalls to the entire Internet carelessly.
+2. For zone/cache changes, assign an owner and rollback plan.
+3. For MTU/TCP fallback, verify app and network security impact.
+4. For DNSSEC failures, fix chain/clocks/authoritative issues; never disable validation globally.
+5. For suspected resolver compromise, follow incident response approvals without altering evidence.
+6. For DNS abuse, scope policy to the source/workload rather than blocking an entire resolver unnecessarily.
+7. Monitor legitimate traffic, RCODE rates, RTT, and service SLOs post-change.
 
-### Giai đoạn E — Xác minh và hậu kiểm
+### Phase E — Verification and Post-Check
 
-- Chạy positive tests cho tên/record types cần thiết.
-- Chạy negative tests cho zone/policy/SSRF boundaries.
-- Xác minh UDP/TCP, IPv4/IPv6, EDNS và encrypted DNS paths theo scope.
-- Xem capture coverage, DNSSEC validator status và resolver cache behavior.
-- So timestamps/metrics với application error rates.
-- Redact incident artifacts và lưu evidence access logs.
-- Ghi root cause, missed signals, owner, deadline và regression tests.
+- Run positive tests for required names/record types.
+- Run negative tests for zone/policy/SSRF boundaries.
+- Verify UDP/TCP, IPv4/IPv6, EDNS, and encrypted DNS paths per scope.
+- Check capture coverage, DNSSEC validator status, and resolver caching.
+- Compare timestamps/metrics with application error rates.
+- Redact incident artifacts and store evidence access logs.
+- Document root cause, missed signals, owner, deadline, and regression tests.
 
-**Không đóng incident chỉ vì một lệnh nslookup chạy thành công** nếu user-facing HTTPS vẫn lỗi hoặc security boundary còn bị bypass.
+**Never close an incident solely because `nslookup` succeeded** while user-facing HTTPS still fails or security boundaries remain bypassed.
 
-## 40. Các sai lầm thường gặp khi phân tích DNS packet
+## 40. Common Mistakes When Analyzing DNS Packets
 
-1. **Coi DNS packet chứa mọi dữ liệu ứng dụng.** DNS chỉ là một phần của hệ thống.
-2. **Đọc UDP port 53 là DNS hợp lệ không cần decode.** Port không đủ.
-3. **Bỏ DNS trên TCP/53.** Không có TCP fallback thì lookup lớn có thể lỗi.
-4. **Nhầm TCP 2-byte length prefix thành DNS ID.** Sai offset.
-5. **Giả định một TCP packet chứa trọn DNS message.** Có segmentation.
-6. **Giả định Ethernet header luôn dài 14 bytes.** VLAN/tunnel/link type khác.
-7. **Không đọc IPv6.** Bỏ DNS dual-stack hoặc AAAA queries.
-8. **Ghép query/response chỉ theo 16-bit ID.** Có collision/reuse.
-9. **Coi A và AAAA cùng tên là retry.** Hai câu hỏi khác nhau.
-10. **Coi một response không ghép được là poisoning.** Capture có thể thiếu.
-11. **Coi DNS response success là HTTP connection success.** Lớp khác.
-12. **Coi RCODE=0 luôn có địa chỉ A.** Có NODATA/CNAME/other RRs.
-13. **Coi NXDOMAIN và SERVFAIL là một.** Bản chất khác.
-14. **Coi packet timeout là NXDOMAIN.** NXDOMAIN là response code.
-15. **Không đọc Authority SOA khi gặp negative response.** Bỏ negative caching.
-16. **Coi TTL cao nghĩa domain an toàn.** TTL chỉ về cache semantics.
-17. **Coi CNAME như HTTP redirect.** Khác layer.
-18. **Coi ANCOUNT là số IP.** Answer có nhiều TYPE.
-19. **Coi OPT là ordinary zone RR.** Đây là EDNS pseudo-RR.
-20. **Coi OPT TTL là TTL cache.** Có extended RCODE/version/flags.
-21. **Coi DO=1 là DNSSEC validated.** Chỉ request DNSSEC-related content.
-22. **Coi AD=1 đáng tin trên mọi untrusted path.** Cần trust context.
-23. **Coi RRSIG presence chứng minh chữ ký hợp lệ.** Cần validation.
-24. **Đọc C0 0C như label dài 192.** Là compression pointer.
-25. **Bỏ pointer bounds/cycle checks.** Parser có thể lỗi.
-26. **Nhầm DNS TC=1 với PCAP snaplen truncation.** Hai hiện tượng khác.
-27. **Coi IP fragments là DNS packets độc lập.** Cần reassembly.
-28. **Bỏ qua EDNS UDP payload size khi response lớn lỗi.** Có MTU risk.
-29. **Coi DNS chỉ dùng UDP.** TCP quan trọng.
-30. **Coi DoH/DoT/DoQ plaintext trên wire.** Payload được mã hóa.
-31. **Suy queried domain từ SNI của DoH resolver.** SNI là resolver host.
-32. **Coi mọi encrypted DNS là tấn công.** Còn quyền riêng tư/chính sách.
-33. **Coi Wireshark display filter là tcpdump BPF syntax.** Khác ngôn ngữ.
-34. **Dùng live capture trái quyền để debug.** Vi phạm bảo mật/privacy.
-35. **Coi PCAP thiếu query là không có cache hit hoặc DoH.** Visibility gap.
-36. **Coi SPAN capture 100% đầy đủ.** Có drops.
-37. **Không ghi timestamp/timezone/filter/snaplen.** Khó tái lập.
-38. **So RTT từ hai sensors chưa đồng bộ.** Có clock skew.
-39. **Không kiểm tra NIC checksum offload.** False checksum errors.
-40. **Coi domain dài là DNS tunneling confirmed.** Có false positives.
-41. **Coi NXDOMAIN spike là DGA confirmed.** Có search suffix/misconfiguration.
-42. **Coi TXT queries tự động là exfil.** Có SPF/DKIM/verification.
-43. **Coi DNS response không có reverse query là attack.** Path capture thiếu.
-44. **Tin reverse DNS tên là identity host.** PTR không là authentication.
-45. **Gắn QNAME theo CDN IP từ DNS gần nhất.** Shared IP/TTL.
-46. **Không xét NAT/NodeLocal DNSCache.** Gán source sai.
-47. **Coi flow DNS trong NetFlow bằng nội dung QNAME.** Flow metadata không tự chứa DNS payload.
-48. **Không phân biệt spoofing với split-horizon/CDN.** Có lý do hợp lệ.
-49. **Mở mọi TCP/UDP 53 để chữa một resolver fail.** Mở rộng attack surface.
-50. **Chia sẻ PCAP raw cho mọi người.** Có thể lộ internal names và identifiers.
+1. **Assuming DNS packets hold all application context.** DNS is just one subsystem.
+2. **Assuming UDP port 53 is valid DNS without decoding.** Port alone is insufficient.
+3. **Ignoring DNS over TCP/53.** Large answers fail without TCP fallback.
+4. **Mistaking the 2-byte TCP length prefix for DNS ID.** Wrong offset.
+5. **Assuming one TCP packet holds an entire DNS message.** Segmentation occurs.
+6. **Assuming Ethernet headers are always 14 bytes.** VLANs/tunnels/link types vary.
+7. **Skipping IPv6.** Misses dual-stack DNS or AAAA queries.
+8. **Matching query/response solely by 16-bit ID.** Collisions/reuse occur.
+9. **Treating A and AAAA for the same name as retries.** Two distinct questions.
+10. **Treating an unmatched response as poisoning.** Capture may simply lack the query.
+11. **Treating DNS response success as HTTP connection success.** Different layers.
+12. **Assuming RCODE=0 always contains an A address.** NODATA/CNAME/other RRs exist.
+13. **Equating NXDOMAIN and SERVFAIL.** Different semantics.
+14. **Calling a packet timeout NXDOMAIN.** NXDOMAIN is an explicit response code.
+15. **Ignoring Authority SOA on negative responses.** Misses negative caching.
+16. **Assuming high TTL means domain safety.** TTL governs caching only.
+17. **Treating CNAME like an HTTP redirect.** Different layer.
+18. **Treating ANCOUNT as IP count.** Answers carry mixed RR types.
+19. **Treating OPT as an ordinary zone RR.** It is an EDNS pseudo-RR.
+20. **Reading OPT TTL as cache TTL.** It encodes extended RCODE/version/flags.
+21. **Equating `DO=1` with DNSSEC validated.** It only requests DNSSEC records.
+22. **Trusting `AD=1` over untrusted paths.** Requires trust boundaries.
+23. **Treating RRSIG presence as valid signature.** Requires validation.
+24. **Reading `C0 0C` as a 192-byte label.** It is a compression pointer.
+25. **Omitting pointer bounds/cycle checks.** Parsers break or hang.
+26. **Confusing DNS `TC=1` with PCAP snaplen truncation.** Distinct causes.
+27. **Treating IP fragments as independent DNS packets.** Require reassembly.
+28. **Ignoring EDNS UDP payload size when large replies fail.** MTU risks exist.
+29. **Assuming DNS uses UDP only.** TCP is essential.
+30. **Assuming DoH/DoT/DoQ are plaintext on the wire.** Payloads are encrypted.
+31. **Inferring queried domain from DoH resolver SNI.** SNI names the resolver host.
+32. **Labeling all encrypted DNS an attack.** Privacy and policy exist.
+33. **Using Wireshark display filter syntax in tcpdump BPF.** Different languages.
+34. **Running unauthorized live captures to debug.** Security/privacy violation.
+35. **Treating absent queries in PCAP as zero cache hits or no DoH.** Visibility gap.
+36. **Assuming SPAN captures are 100% lossless.** Drops happen.
+37. **Omitting timestamps/timezones/filters/snaplens.** Breaks reproducibility.
+38. **Comparing RTT across unsynchronized sensors.** Clock skew distorts results.
+39. **Ignoring NIC checksum offloading.** False checksum errors.
+40. **Calling long domains confirmed DNS tunneling.** False positives exist.
+41. **Calling NXDOMAIN spikes confirmed DGA.** Search suffixes/misconfigs exist.
+42. **Automatically calling TXT queries exfil.** SPF/DKIM/verification exist.
+43. **Calling DNS responses without visible queries an attack.** Missing path capture.
+44. **Trusting reverse DNS names as verified host identities.** PTR is not authentication.
+45. **Binding QNAME to shared CDN IPs via recent DNS lookup.** Shared IPs/TTLs mislead.
+46. **Ignoring NAT/NodeLocal DNSCache.** Misattributes source.
+47. **Equating NetFlow DNS flows with QNAME contents.** Flow metadata lacks DNS payload.
+48. **Failing to separate spoofing from split-horizon/CDN.** Legitimate causes exist.
+49. **Opening all TCP/UDP 53 to fix one failing resolver.** Expands attack surface.
+50. **Sharing raw PCAPs publicly.** Exposes internal names and identifiers.
 
-## 41. Checklist phân tích DNS packet
+## 41. DNS Packet Analysis Checklist
 
-- [ ] Có mục tiêu điều tra, owner và phạm vi capture được cấp quyền.
-- [ ] Chọn đúng observation point, direction và network namespace.
-- [ ] Xác định capture file loại PCAP/PCAPNG và link-layer type.
-- [ ] Ghi start/end UTC, tool version, snaplen, filters và packet drops.
-- [ ] Bảo quản file gốc và dùng bản sao để phân tích.
-- [ ] Có quyền xử lý dữ liệu DNS nhạy cảm và retention policy.
-- [ ] Không chỉ lọc UDP/53 nếu cần TCP hoặc encrypted DNS.
-- [ ] Phân biệt UDP/TCP DNS, DoH, DoT, DoQ và tunnel visibility.
-- [ ] Với TCP, đã xử lý length prefix và stream reassembly.
-- [ ] Đọc đúng DNS header 12 byte và network byte order.
-- [ ] Correlate ID cùng tuple, QNAME/QTYPE, time window.
-- [ ] Phân biệt query/response bằng QR.
-- [ ] Đọc RD/RA/AA/TC/AD/CD với đúng semantics.
-- [ ] Đọc RCODE và extended RCODE nếu có EDNS.
-- [ ] Phân biệt NOERROR/NODATA, NXDOMAIN, SERVFAIL, REFUSED.
-- [ ] Đọc QNAME length labels và pointer compression an toàn.
-- [ ] Đọc TYPE/CLASS/TTL/RDLENGTH/RDATA theo loại RR.
-- [ ] Không coi ANCOUNT là số IP.
-- [ ] Phân biệt referrals, glue và authoritative answer.
-- [ ] Cân nhắc caches, TTL, forwarders và split-horizon.
-- [ ] Cân nhắc search suffix/ndots và A/AAAA song song.
-- [ ] Đọc EDNS OPT pseudo-RR, UDP size, DO bit và options.
-- [ ] Phân biệt TC bit với capture truncation và IP fragmentation.
-- [ ] Kiểm tra TCP fallback khi có truncated UDP response.
-- [ ] Không kết luận DNSSEC validated chỉ từ RRSIG/AD/DO.
-- [ ] Có DNSSEC validator logs nếu nghi chain-of-trust error.
-- [ ] Đã kiểm tra IPv6 packets, routes và DNS records.
-- [ ] Cân nhắc NAT, proxy, CNI, CoreDNS/NodeLocal DNSCache.
-- [ ] Thời gian query/response được tính trên cùng clock domain.
-- [ ] Chỉ đo RTT với matched transactions có quality đủ.
-- [ ] Có đánh dấu orphan query/response và retries.
-- [ ] Kiểm tra capture drop counters và asymmetric paths.
-- [ ] Với encrypted DNS, dùng approved endpoint/resolver logs.
-- [ ] Không quy kết QNAME theo shared CDN IP chỉ bằng DNS lookup.
-- [ ] Detection NXDOMAIN/DGA/tunneling có baseline và false-positive review.
-- [ ] Có correlate firewall/flow/EDR/IDS/IPS/app audit.
-- [ ] Không gắn kết luận “exfil/C2 confirmed” chỉ từ một packet.
-- [ ] Có positive và negative tests trong môi trường lab.
-- [ ] Không thực hiện thử nghiệm volumetric/reflection trên bên thứ ba.
-- [ ] Báo cáo có packet numbers/timestamps/filters và limitations.
-- [ ] Báo cáo đã redaction hostnames/identifiers nhạy cảm khi chia sẻ.
-- [ ] Đã phân biệt DNS thành công với TCP/TLS/HTTP success.
-- [ ] Có root cause, remediation owner, rollback và regression plan.
+- [ ] Have investigation goal, owner, and authorized capture scope.
+- [ ] Selected the right observation point, direction, and network namespace.
+- [ ] Identified capture format (PCAP/PCAPNG) and link-layer type.
+- [ ] Recorded UTC start/end, tool version, snaplen, filters, and packet drops.
+- [ ] Preserved original file and performed analysis on working copies.
+- [ ] Have authorization to handle sensitive DNS data plus a retention policy.
+- [ ] Did not filter solely UDP/53 when TCP or encrypted DNS is relevant.
+- [ ] Separated UDP/TCP DNS, DoH, DoT, DoQ, and tunnel visibility.
+- [ ] Handled 2-byte length prefixes and stream reassembly for TCP.
+- [ ] Read the 12-byte DNS header and network byte order properly.
+- [ ] Correlated ID alongside tuple, QNAME/QTYPE, and time window.
+- [ ] Distinguished query/response via QR.
+- [ ] Interpreted RD/RA/AA/TC/AD/CD with exact semantics.
+- [ ] Read RCODE and extended RCODE when EDNS is present.
+- [ ] Separated NOERROR/NODATA, NXDOMAIN, SERVFAIL, and REFUSED.
+- [ ] Decoded QNAME label lengths and compression pointers safely.
+- [ ] Read TYPE/CLASS/TTL/RDLENGTH/RDATA per RR type.
+- [ ] Avoided equating ANCOUNT with IP count.
+- [ ] Distinguished referrals, glue, and authoritative answers.
+- [ ] Accounted for caches, TTLs, forwarders, and split-horizon views.
+- [ ] Accounted for search suffixes/`ndots` and parallel A/AAAA queries.
+- [ ] Read EDNS OPT pseudo-RR, UDP size, DO bit, and options.
+- [ ] Distinguished TC bit from capture truncation and IP fragmentation.
+- [ ] Verified TCP fallback upon truncated UDP replies.
+- [ ] Avoided claiming DNSSEC validated solely from RRSIG/AD/DO.
+- [ ] Obtained DNSSEC validator logs when suspecting chain-of-trust errors.
+- [ ] Checked IPv6 packets, routes, and DNS records.
+- [ ] Accounted for NAT, proxies, CNI, CoreDNS/NodeLocal DNSCache.
+- [ ] Computed query/response deltas within the same clock domain.
+- [ ] Measured RTT only on quality-verified matched transactions.
+- [ ] Flagged orphan queries/responses and retries.
+- [ ] Checked capture drop counters and asymmetric paths.
+- [ ] Used approved endpoint/resolver logs for encrypted DNS.
+- [ ] Avoided attributing QNAME to shared CDN IPs solely by recent DNS lookups.
+- [ ] Reviewed NXDOMAIN/DGA/tunneling detections against baselines and false positives.
+- [ ] Correlated firewall/flow/EDR/IDS/IPS/app audits.
+- [ ] Avoided declaring "exfil/C2 confirmed" from a single packet.
+- [ ] Executed positive and negative tests in lab environments.
+- [ ] Avoided running volumetric/reflection tests against third parties.
+- [ ] Cited packet numbers/timestamps/filters and limitations in reports.
+- [ ] Redacted sensitive hostnames/identifiers prior to sharing.
+- [ ] Separated DNS success from TCP/TLS/HTTP success.
+- [ ] Documented root cause, remediation owner, rollback, and regression plan.
 
-## 42. Bảng thuật ngữ
+## 42. Glossary
 
-| Thuật ngữ | Giải thích |
+| Term | Explanation |
 |---|---|
-| **DNS packet/message** | Dữ liệu DNS mang trong UDP/TCP hoặc giao vận khác |
-| **QNAME/QTYPE/QCLASS** | Tên, loại và lớp của câu hỏi |
-| **RR/RRset** | Resource record / tập records cùng tên, loại, lớp theo semantics |
-| **ID (TXID)** | Transaction identifier 16 bit của DNS message |
+| **DNS packet/message** | DNS payload carried inside UDP/TCP or another transport |
+| **QNAME/QTYPE/QCLASS** | Question name, record type, and class |
+| **RR/RRset** | Resource Record / set of records sharing name, type, and class per semantics |
+| **ID (TXID)** | 16-bit transaction identifier of a DNS message |
 | **QR** | Query/Response bit |
-| **RD/RA** | Recursion Desired/Available |
+| **RD/RA** | Recursion Desired / Recursion Available |
 | **AA** | Authoritative Answer |
 | **TC** | Truncated response flag |
-| **AD/CD** | Authenticated Data/Checking Disabled |
+| **AD/CD** | Authenticated Data / Checking Disabled |
 | **RCODE** | DNS response code |
-| **NODATA** | NOERROR nhưng không có RR thuộc requested type trong ngữ cảnh thích hợp |
-| **NXDOMAIN** | Name Error, tên không tồn tại theo response/view |
+| **NODATA** | NOERROR lacking any RR of the requested type in context |
+| **NXDOMAIN** | Name Error; queried name does not exist per response/view |
 | **SERVFAIL** | Server processing failure |
-| **SOA** | Zone authority data, dùng trong negative response context |
-| **TTL** | Time to Live của RR caching |
-| **EDNS(0)** | Extension Mechanisms for DNS phiên bản 0 |
+| **SOA** | Zone authority metadata, used in negative response contexts |
+| **TTL** | Time to Live for RR caching |
+| **EDNS(0)** | Extension Mechanisms for DNS version 0 |
 | **OPT** | EDNS pseudo-resource record TYPE 41 |
-| **DO** | DNSSEC OK flag trong EDNS OPT |
-| **DNSSEC** | DNS cryptographic data integrity/authentication validation |
-| **DNSKEY/DS/RRSIG** | DNSSEC key/delegation/signature records |
-| **NSEC/NSEC3** | DNSSEC authenticated denial mechanisms |
-| **Compression pointer** | Byte sequence high bits 11, offset tới tên DNS message |
-| **Recursive resolver** | Server có thể tìm/cache câu trả lời hộ client |
-| **Authoritative server** | Server có thẩm quyền với zone dữ liệu |
-| **Stub resolver** | Thành phần phía client hỏi resolver |
-| **Referral/glue** | Delegation records và address help cho name servers |
-| **Negative caching** | Cache câu trả lời phủ định theo quy định |
-| **DoT/DoH/DoQ** | DNS over TLS/HTTPS/QUIC |
-| **PCAP/PCAPNG** | Định dạng lưu packet captures |
-| **Snaplen** | Số bytes tối đa ghi lại của mỗi packet khi capture |
-| **BPF capture filter** | Filter giới hạn packets được thu trong capture theo cú pháp |
-| **Wireshark display filter** | Filter packets hiển thị sau khi capture |
-| **RTT** | Round-trip time ước tính theo observation point |
-| **SPAN/TAP** | Cơ chế lấy bản sao traffic từ mạng |
-| **NAT/NodeLocal DNSCache** | Những thành phần có thể đổi identity/đường đi DNS |
-| **DNS rebinding** | Thay đổi DNS resolution để vượt ranh giới trust theo kịch bản |
-| **DNS tunneling** | Chuyển dữ liệu trong DNS traffic theo kỹ thuật sử dụng DNS |
-| **DGA** | Thuật toán tạo domain names theo quy luật |
-| **DNS amplification** | Trường hợp UDP DNS response lớn hơn request, liên quan rủi ro DDoS |
-| **False positive** | Tín hiệu cảnh báo nhưng hoạt động không vi phạm như giả thuyết |
+| **DO** | DNSSEC OK flag inside EDNS OPT |
+| **DNSSEC** | Cryptographic DNS data integrity/authentication validation |
+| **DNSKEY/DS/RRSIG** | DNSSEC key, delegation, and signature records |
+| **NSEC/NSEC3** | DNSSEC authenticated denial-of-existence mechanisms |
+| **Compression pointer** | Byte sequence with high bits 11 pointing to a DNS message offset |
+| **Recursive resolver** | Server resolving/caching answers on behalf of clients |
+| **Authoritative server** | Server authoritative for zone data |
+| **Stub resolver** | Client-side component querying a resolver |
+| **Referral/glue** | Delegation records and helper addresses for nameservers |
+| **Negative caching** | Caching negative replies per rules |
+| **DoT/DoH/DoQ** | DNS over TLS / HTTPS / QUIC |
+| **PCAP/PCAPNG** | Packet capture storage formats |
+| **Snaplen** | Maximum bytes recorded per packet during capture |
+| **BPF capture filter** | Syntax-driven filter restricting packets saved during capture |
+| **Wireshark display filter** | Post-capture filter restricting displayed packets |
+| **RTT** | Round-trip time estimated at observation point |
+| **SPAN/TAP** | Mechanisms for obtaining copies of network traffic |
+| **NAT/NodeLocal DNSCache** | Components that can alter DNS source identity/path |
+| **DNS rebinding** | Changing DNS resolution across queries to bypass trust boundaries |
+| **DNS tunneling** | Carrying non-DNS data inside DNS traffic |
+| **DGA** | Algorithm generating domain names systematically |
+| **DNS amplification** | UDP DNS responses exceeding request sizes, tied to DDoS risks |
+| **False positive** | Alert triggered by benign activity rather than the hypothesized violation |
 
-## 43. Tổng kết
+## 43. Summary
 
-**Phân tích DNS packet** bắt đầu từ việc đọc đúng **DNS header 12 byte, các cờ QR/RD/RA/AA/TC/AD/CD/RCODE, Question, Answer, Authority, Additional, QNAME/QTYPE/QCLASS, resource records và TTL**. Sau đó cần ghép query/response trong đúng ngữ cảnh **source/destination ports, IP, thời gian và điểm capture**. Với TCP phải chú ý **length prefix/reassembly**; với EDNS và DNSSEC phải hiểu **OPT/DO/AD/CD/extended RCODE và giới hạn của chứng cứ xác thực**.
+**DNS packet analysis** starts with accurately reading the **12-byte DNS header, QR/RD/RA/AA/TC/AD/CD/RCODE flags, Question, Answer, Authority, Additional sections, QNAME/QTYPE/QCLASS, resource records, and TTLs**. Next, correlate queries and responses using **source/destination ports, IPs, timing, and capture point**. For TCP, handle **length prefixes and reassembly**; for EDNS and DNSSEC, understand **OPT/DO/AD/CD/extended RCODEs and the boundaries of validation evidence**.
 
-Một DNS packet phân giải thành công không chứng minh ứng dụng đã kết nối, một NXDOMAIN không giống SERVFAIL, một NODATA không phải NXDOMAIN, một QNAME dài không tự là DNS tunneling, và **không thấy DNS plaintext không chứng minh client không sử dụng DNS** khi có caches, split resolvers và DoH/DoT/DoQ. Muốn điều tra chính xác phải đặt packet trong bối cảnh **topology, NAT, firewall, CNI, DNS logs, endpoint telemetry, cloud/service identity, IDS/IPS và ứng dụng**.
+A resolved DNS packet does not prove the application connected, NXDOMAIN is not SERVFAIL, NODATA is not NXDOMAIN, a long QNAME is not automatically DNS tunneling, and **no visible plaintext DNS does not prove a client skipped DNS** given caches, split resolvers, and DoH/DoT/DoQ. Accurate investigations place packets in the context of **topology, NAT, firewalls, CNI, DNS logs, endpoint telemetry, cloud/service identities, IDS/IPS, and applications**.
 
-Trong module **SECURITY_NETWORK_SECURITY**, một quy trình tốt là **capture có quyền, bảo toàn evidence, decode đúng protocol, kiểm tra coverage, diễn giải có uncertainty, đối chiếu nhiều lớp và chạy positive/negative tests**. Những thực hành này giúp phát hiện nhanh lỗi DNS, hiểu sự cố mạng liên quan resolution và nhận diện các tín hiệu bất thường một cách có trách nhiệm, thay vì biến một packet đơn lẻ thành kết luận bảo mật không có đủ bằng chứng.
+Within **SECURITY_NETWORK_SECURITY**, sound practice means **authorized capture, evidence preservation, accurate protocol decoding, coverage verification, uncertainty-aware interpretation, multi-layer correlation, and positive/negative testing**. These habits help diagnose DNS outages swiftly, resolve resolution-related connectivity faults, and investigate anomalous DNS signals responsibly instead of turning a single packet into an unsubstantiated security verdict.

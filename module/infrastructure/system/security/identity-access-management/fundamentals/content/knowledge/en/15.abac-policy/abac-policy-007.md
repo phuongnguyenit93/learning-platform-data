@@ -1,84 +1,84 @@
-# Policy combination
+# Policy Combination
 
-## 1. Nhiều policy áp dụng thì ai quyết định kết quả cuối?
+## 1. When Multiple Policies Apply, Who Decides the Final Outcome?
 
-Một ứng dụng tài liệu có ba quy định:
+A document application has three rules:
 
-- Chủ sở hữu được đọc tài liệu của mình.
-- Thành viên dự án được đọc tài liệu thuộc dự án.
-- Người dùng không được truy cập tài liệu của tenant khác, trừ một cơ chế xuyên tenant được thiết kế riêng.
+- Owners may read their own documents.
+- Project members may read documents belonging to the project.
+- Users may not access documents of another tenant, except through a specifically designed cross-tenant mechanism.
 
-An là chủ sở hữu một tài liệu nhưng tài liệu đã được chuyển sang tenant mà An không còn thuộc về. Policy chủ sở hữu có thể tạo ra một căn cứ cho phép, trong khi ràng buộc tenant không đạt. Nếu hệ thống chỉ hỏi “có policy nào cho phép không?”, nó có thể bỏ qua ranh giới tenant.
+An is the owner of a document, but the document has been transferred to a tenant An no longer belongs to. The owner policy might produce a permit basis, while the tenant constraint fails. If the system only asks "does any policy allow this?", it can bypass the tenant boundary.
 
-**Policy combination** là việc kết hợp các kết quả hoặc điều kiện của nhiều rule, policy hay nhóm policy thành một quyết định authorization cuối cùng. Việc này bao gồm xác định policy nào liên quan, cách xử lý xung đột, thứ tự nếu có, hành vi khi thiếu policy hoặc lỗi đánh giá, cùng các giới hạn phải thực thi.
+**Policy combination** is combining the results or conditions of multiple rules, policies, or policy groups into one final authorization decision. This involves identifying relevant policies, handling conflicts, ordering if applicable, behavior when policies are missing or evaluation errors occur, and constraints that must be enforced.
 
-Chỉ viết đúng từng policy chưa đủ. Cách ghép các policy có thể tạo ra một hệ thống quyền khác với điều người thiết kế mong muốn.
+Writing each policy correctly in isolation is not enough. How policies are combined can produce a permission system different from what the designer intended.
 
-## 2. Trước khi kết hợp, phải hiểu kết quả của từng thành phần
+## 2. Before Combining, Understand Each Component's Outcome
 
-Trong mô hình giảng dạy của bài này, một thành phần trả một trong bốn trạng thái:
+In this lesson's teaching model, a component returns one of four states:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| `PERMIT` | Có căn cứ cho phép trong phạm vi mà thành phần đánh giá |
-| `DENY` | Có quyết định từ chối rõ theo hợp đồng của thành phần |
-| `NOT_APPLICABLE` | Thành phần không đưa ra quyết định cho yêu cầu này |
-| `INDETERMINATE` | Không đánh giá được đáng tin cậy do thiếu dữ liệu hoặc lỗi |
+| `PERMIT` | Basis to permit exists within the scope evaluated by the component |
+| `DENY` | Explicit deny decision per the component's contract |
+| `NOT_APPLICABLE` | Component issues no decision for this request |
+| `INDETERMINATE` | Unable to evaluate reliably due to missing data or error |
 
-Không nên gộp cả bốn thành một boolean ngay từ đầu. Nếu mọi kết quả khác `PERMIT` đều bị biến thành `false`, tầng tổng hợp sẽ không biết đâu là một lệnh cấm, đâu là policy không liên quan và đâu là lỗi.
+Do not collapse all four into a boolean right at the start. If everything other than `PERMIT` turns into `false`, the aggregation layer cannot distinguish an explicit prohibition, an irrelevant policy, and an error.
 
-### 2.1. Không cấp quyền khác với cấm rõ
+### 2.1. Not Granting Differs from Explicit Denying
 
-Xét một rule cấp quyền:
-
-```text
-Cho phép đọc khi người gọi là chủ sở hữu tài liệu.
-```
-
-Nếu người gọi không phải chủ sở hữu, rule này có thể trả `NOT_APPLICABLE` theo hợp đồng của nhóm rule cấp quyền. Nó không nhất thiết tạo một lệnh cấm toàn cục, vì người đó vẫn có thể được cấp quyền qua một cơ chế ủy quyền khác.
-
-Ngược lại:
+Consider a granting rule:
 
 ```text
-Cấm đọc tài liệu khi tài khoản đã bị đình chỉ.
+Permit read when the caller is the document owner.
 ```
 
-Khi tài khoản bị đình chỉ, đây là căn cứ từ chối rõ. Nếu quy định đình chỉ là bắt buộc, một rule cho phép đọc của dự án không được làm nó mất tác dụng.
+If the caller is not the owner, this rule may return `NOT_APPLICABLE` under the granting-rule group's contract. It does not necessarily create a global prohibition, because the caller might still receive permission through another delegation mechanism.
 
-Việc một điều kiện sai được biểu diễn bằng `DENY` hay `NOT_APPLICABLE` phụ thuộc hợp đồng rule và engine. Phải định nghĩa trước khi chọn combiner. Không tự chuyển kết quả của một thư viện thành ngữ nghĩa khác chỉ vì tên enum trông giống nhau.
-
-### 2.2. Không áp dụng khác với không biết có áp dụng không
-
-Nếu policy chỉ dành cho `document:export`, một request `document:read` có thể không thuộc phạm vi của policy đó.
-
-Nếu hệ thống không tải được tenant của tài liệu để xác định policy liên quan, nó chưa chứng minh policy không áp dụng. Bỏ qua policy trong trường hợp này có thể làm mất một ràng buộc bảo vệ.
-
-Một lỗi ở bước chọn policy cũng cần được xử lý. Đánh giá chính xác một tập policy bị thiếu vẫn có thể cho ra kết quả quyền sai.
-
-## 3. Phân biệt ràng buộc bắt buộc và các đường cấp quyền thay thế
-
-Trong ứng dụng tài liệu, có thể tổ chức thành hai nhóm trách nhiệm:
+Conversely:
 
 ```text
-Ràng buộc bắt buộc:
-    tài khoản hoạt động
-    AND ranh giới tenant hợp lệ
-    AND điều kiện dữ liệu bắt buộc được đáp ứng
-
-Các căn cứ cấp quyền thay thế:
-    là chủ sở hữu
-    OR có quyền được ủy quyền
-    OR có vai trò nghiệp vụ phù hợp
+Deny reading documents when the account is suspended.
 ```
 
-Quyết định cho phép được mô tả bằng:
+When the account is suspended, this is an explicit basis for denial. If the suspension rule is mandatory, a project read-permit rule must not nullify it.
+
+Whether a false condition is represented as `DENY` or `NOT_APPLICABLE` depends on the rule contract and engine. Define this before choosing a combiner. Do not convert a library's result to different semantics just because enum names look similar.
+
+### 2.2. Not Applicable Differs from Unknown Applicability
+
+If a policy applies only to `document:export`, a `document:read` request may fall outside that policy's scope.
+
+If the system fails to load the document's tenant to determine relevant policies, it has not proven the policy is inapplicable. Skipping the policy in that case can drop a protective constraint.
+
+An error in the policy-selection step must also be handled. Accurately evaluating an incomplete set of policies can still yield wrong permission outcomes.
+
+## 3. Distinguishing Mandatory Constraints from Alternative Grant Paths
+
+In the document application, responsibilities can be organized into two groups:
 
 ```text
-Mọi ràng buộc bắt buộc đều đạt
-AND ít nhất một căn cứ cấp quyền hợp lệ tồn tại
+Mandatory constraints:
+    active account
+    AND valid tenant boundary
+    AND required data conditions met
+
+Alternative grant bases:
+    is owner
+    OR holds delegated permission
+    OR holds appropriate business role
 ```
 
-Ví dụ:
+A permit decision is described by:
+
+```text
+All mandatory constraints are met
+AND at least one valid grant basis exists
+```
+
+Example:
 
 ```text
 accountActive
@@ -86,7 +86,7 @@ AND tenantAllowed
 AND (ownerGrant OR delegatedGrant OR projectRoleGrant)
 ```
 
-Cách viết sau có ý nghĩa khác:
+The following expression has a different meaning:
 
 ```text
 (accountActive AND tenantAllowed AND ownerGrant)
@@ -94,28 +94,28 @@ OR delegatedGrant
 OR projectRoleGrant
 ```
 
-Hai nhánh cuối ở biểu thức thứ hai có thể bỏ qua cả trạng thái tài khoản lẫn tenant. Đây là lỗi cấu trúc kết hợp, ngay cả khi từng biến đều lấy từ nguồn đáng tin cậy.
+The last two branches in the second expression can bypass both account status and tenant. This is a combination-structure bug, even when every variable comes from a trustworthy source.
 
-Ngược lại, dùng `AND` cho tất cả căn cứ cấp quyền cũng có thể sai. Một người được ủy quyền đọc tài liệu không nhất thiết phải đồng thời là chủ sở hữu. Cần phân biệt “tất cả điều kiện phải đạt” với “chỉ cần một đường cấp quyền được chấp nhận”.
+Conversely, using `AND` across all grant bases can also be wrong. Someone delegated to read a document does not necessarily also have to be the owner. Distinguish "all conditions must hold" from "only one accepted grant path is needed."
 
-## 4. Các cách kết hợp thường gặp
+## 4. Common Combining Approaches
 
-Một số tên thường xuất hiện trong các engine hỗ trợ XACML:
+Several names appear commonly in XACML-supporting engines:
 
-| Cách kết hợp | Ý chính trong trường hợp không có lỗi đánh giá |
+| Combining approach | Main idea when no evaluation error occurs |
 | --- | --- |
-| Deny-overrides | Có `DENY` thì ưu tiên từ chối |
-| Permit-overrides | Có `PERMIT` thì ưu tiên cho phép |
-| First-applicable | Dùng kết quả áp dụng đầu tiên theo thứ tự |
-| Ordered variants | Bảo đảm thứ tự đánh giá cho biến thể tương ứng |
+| Deny-overrides | If `DENY` exists, deny takes precedence |
+| Permit-overrides | If `PERMIT` exists, permit takes precedence |
+| First-applicable | Uses the first applicable result in order |
+| Ordered variants | Guarantees evaluation order for corresponding variants |
 
-WSO2 mô tả các lựa chọn này trong bộ tài liệu policy của Identity Server. Tên tương tự không bảo đảm hai sản phẩm có cùng hợp đồng lỗi và đầu ra. [WSO2 Identity Server 6.1 — Create a new policy](https://is.docs.wso2.com/en/6.1.0/guides/authorization/create-a-policy/).
+WSO2 describes these options in its Identity Server policy documentation. Similar names do not guarantee two products share identical error and output contracts. [WSO2 Identity Server 6.1 — Create a new policy](https://is.docs.wso2.com/en/6.1.0/guides/authorization/create-a-policy/).
 
-Trong XACML 3.0, `only-one-applicable` chọn theo target của policy hoặc policy set: không target nào khớp thì `NotApplicable`, nhiều target khớp thì `Indeterminate`. Nó không đếm số kết quả `Permit`. Chuẩn còn có `deny-unless-permit`: có `Permit` thì cho phép, còn lại từ chối; và `permit-unless-deny`: có `Deny` thì từ chối, còn lại cho phép. Một số thuật toán phân biệt `Indeterminate{P}`, `{D}`, `{DP}` để giữ thông tin về tác dụng có thể có khi lỗi không xảy ra. [OASIS XACML 3.0 — Phụ lục C](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
+In XACML 3.0, `only-one-applicable` selects by policy or policy-set target: if no target matches, `NotApplicable`; if multiple targets match, `Indeterminate`. It does not count `Permit` outcomes. The standard also includes `deny-unless-permit`: if `Permit` exists then permit, otherwise deny; and `permit-unless-deny`: if `Deny` exists then deny, otherwise permit. Some algorithms distinguish `Indeterminate{P}`, `{D}`, `{DP}` to preserve information about potential effect had an error not occurred. [OASIS XACML 3.0 — Appendix C](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
 
-Bảng dưới dùng các quyết định đã xác định hoàn toàn, không có lỗi, không có obligation, để minh họa sự khác biệt giữa ba chiến lược đầu:
+The table below uses fully determined decisions, without errors or obligations, to illustrate differences among the first three strategies:
 
-| Kết quả theo thứ tự | Deny-overrides | Permit-overrides | First-applicable |
+| Ordered outcomes | Deny-overrides | Permit-overrides | First-applicable |
 | --- | --- | --- | --- |
 | `PERMIT, DENY` | `DENY` | `PERMIT` | `PERMIT` |
 | `DENY, PERMIT` | `DENY` | `PERMIT` | `DENY` |
@@ -123,108 +123,108 @@ Bảng dưới dùng các quyết định đã xác định hoàn toàn, không 
 | `NOT_APPLICABLE, DENY` | `DENY` | `DENY` | `DENY` |
 | `NOT_APPLICABLE, NOT_APPLICABLE` | `NOT_APPLICABLE` | `NOT_APPLICABLE` | `NOT_APPLICABLE` |
 
-Bảng không thay thế đặc tả đầy đủ của engine. Đặc biệt, không được thêm một hàng `INDETERMINATE` rồi tự đoán kết quả chỉ từ tên “deny” hoặc “permit”.
+The table does not replace the engine's full specification. In particular, never add an `INDETERMINATE` row and guess the result solely from the word "deny" or "permit."
 
-### 4.1. Chọn chiến lược theo ý nghĩa nghiệp vụ
+### 4.1. Choose Strategy by Business Intent
 
-Nếu quy định tenant là ranh giới bắt buộc, không nên đặt nó trong một nhóm mà một grant bất kỳ được phép ghi đè. Nếu các căn cứ chủ sở hữu và ủy quyền là hai lựa chọn thay thế, không nên bắt người dùng đồng thời đạt cả hai.
+If tenant rules are mandatory boundaries, do not place them inside a group where any grant may override them. If owner and delegation bases are alternatives, do not force users to satisfy both simultaneously.
 
-Một thuật toán không tự biết rule nào là ranh giới tenant và rule nào là ngoại lệ nghiệp vụ. Ý nghĩa đó phải được thể hiện bằng cấu trúc policy, phạm vi quản trị và hợp đồng tổng hợp.
+An algorithm does not automatically know which rule is a tenant boundary and which is a business exception. That meaning must be expressed through policy structure, administrative scope, and the combining contract.
 
-### 4.2. Mặc định từ chối và ưu tiên deny là hai lựa chọn khác nhau
+### 4.2. Deny-by-Default and Deny-Overrides Are Different Choices
 
-Với tập quyết định `PERMIT, DENY`, chiến lược “chỉ cần một permit, nếu không có permit thì từ chối” vẫn có thể cho phép. Tên gọi liên quan đến mặc định từ chối không tự chứng minh một lệnh cấm cụ thể sẽ luôn thắng.
+Given the outcome set `PERMIT, DENY`, a strategy of "just one permit, if no permit then deny" can still permit. A name mentioning deny-by-default does not prove a specific prohibition will always win.
 
-Ngược lại, chiến lược ưu tiên deny vẫn cần hành vi rõ khi không có thành phần nào quyết định. Giữ `NOT_APPLICABLE` ở tầng nội bộ giúp phân biệt thiếu căn cứ cấp quyền; PEP sau đó chỉ cho thực thi khi kết quả cuối là `PERMIT` hợp lệ.
+Conversely, a deny-overrides strategy still needs clear behavior when no component issues a decision. Keeping `NOT_APPLICABLE` internally helps identify missing grant bases; the PEP then allows execution only when the final decision is a valid `PERMIT`.
 
-### 4.3. Trường hợp chỉ được có một miền policy phù hợp
+### 4.3. When Only One Policy Domain Should Match
 
-Giả sử ứng dụng phân tài nguyên thành các miền được quản trị độc lập và yêu cầu mỗi request chỉ thuộc một miền. Khi hai miền cùng nhận mình chịu trách nhiệm cho một tài nguyên, vấn đề cần phát hiện là sự chồng lấn phạm vi quản trị, chứ không phải tìm xem bên nào trả permit sớm hơn.
+Suppose an application divides resources into independently administered domains and requires each request to belong to only one domain. When two domains both claim responsibility for a resource, the problem to detect is overlapping administrative scope, not checking which returned permit faster.
 
-Trong mô hình tự thiết kế, có thể kiểm tra tính duy nhất của miền trước khi đánh giá policy nghiệp vụ. Không thay việc kiểm tra miền bằng cách đếm số rule cho phép; một miền có thể chứa nhiều rule cấp quyền hợp lệ.
+In a custom-designed model, domain uniqueness can be verified before evaluating business policies. Do not replace domain checks with counting permit rules; one domain may contain multiple valid permitting rules.
 
-## 5. Thứ tự đánh giá có thể làm thay đổi quyền
+## 5. Evaluation Order Can Change Permissions
 
-Xét danh sách được xử lý theo cách dùng kết quả áp dụng đầu tiên:
-
-```text
-1. Nếu có role PROJECT_READER thì PERMIT.
-2. Nếu tài khoản bị đình chỉ thì DENY.
-```
-
-Một người bị đình chỉ nhưng còn role `PROJECT_READER` có thể được cho phép trước khi quy định đình chỉ được xét. Đổi thứ tự hai mục sẽ thay đổi kết quả.
-
-Nếu trạng thái tài khoản là điều kiện bắt buộc, cách thiết kế dễ kiểm tra hơn là đặt nó ở tầng ràng buộc riêng thay vì phụ thuộc vào vị trí của một rule trong danh sách grant.
-
-Nếu hệ thống thật sự dùng thứ tự như một phần nghiệp vụ, thứ tự phải được quản lý như dữ liệu policy có phiên bản. Không lấy thứ tự từ `HashMap`, kết quả truy vấn thiếu `ORDER BY` hoặc thứ tự response của các lời gọi song song.
-
-Một triển khai được phép dừng sớm chỉ khi việc dừng không đổi hợp đồng kết quả. Dừng vì một grant xuất hiện đầu tiên trong thời gian thực không tương đương ưu tiên theo danh sách policy được thiết kế.
-
-## 6. Hợp, giao và cây policy
-
-Có thể dùng phép toán tập hợp để trao đổi về quyền trong những trường hợp đã xác định rõ phạm vi:
+Consider a list processed by first-applicable:
 
 ```text
-Hợp các nguồn grant:    G1 ∪ G2
-Giao các giới hạn:      G ∩ B1 ∩ B2
-Loại phần bị cấm:      G \ D
+1. If role PROJECT_READER is present then PERMIT.
+2. If account is suspended then DENY.
 ```
 
-Đây là cách mô tả quyền hiệu lực cho mô hình đang xét, không phải cách thay thế mọi quyết định đa trạng thái bằng phép toán tập hợp đơn giản.
+A suspended user who still holds `PROJECT_READER` could be permitted before the suspension rule is checked. Swapping the two items changes the outcome.
 
-Một cây kết hợp có thể có cấu trúc:
+If account status is a mandatory condition, an easier-to-verify design places it in a separate constraint layer rather than depending on a rule's position in a grant list.
+
+If the system genuinely uses order as part of business logic, ordering must be governed as versioned policy data. Do not take order from a `HashMap`, a query lacking `ORDER BY`, or the response arrival order of parallel calls.
+
+An implementation may stop early only when stopping does not alter the outcome contract. Stopping because one grant finished first in wall-clock time is not equivalent to precedence in a designed policy list.
+
+## 6. Union, Intersection, and Policy Trees
+
+Set operations can help discuss permissions in well-scoped cases:
+
+```text
+Union of grant sources:    G1 ∪ G2
+Intersection of limits:    G ∩ B1 ∩ B2
+Subtract denied parts:     G \ D
+```
+
+This describes effective permissions for the model under discussion, not a way to replace every multi-state decision with simple set operations.
+
+A combining tree might have this structure:
 
 ```mermaid
 flowchart TD
-    A[Quyết định cuối] --> B[Mọi ràng buộc bắt buộc đều đạt]
-    A --> C[Nhóm căn cứ cấp quyền]
-    B --> D[Tài khoản hoạt động]
-    B --> E[Tenant hợp lệ]
-    B --> F[Giới hạn dữ liệu]
-    C --> G[Chủ sở hữu]
-    C --> H[Được ủy quyền]
-    C --> I[Role nghiệp vụ]
+    A[Final decision] --> B[All mandatory constraints met]
+    A --> C[Grant basis group]
+    B --> D[Active account]
+    B --> E[Valid tenant]
+    B --> F[Data limits]
+    C --> G[Owner]
+    C --> H[Delegated]
+    C --> I[Business role]
 ```
 
-Trong cây ví dụ, các ràng buộc được kết hợp theo giao; nhóm grant cần ít nhất một căn cứ được chấp nhận. Làm phẳng toàn bộ các nút rồi áp dụng một phép `OR` sẽ thay đổi ngữ nghĩa.
+In the example tree, constraints combine via intersection; the grant group needs at least one accepted basis. Flattening all nodes and applying a single `OR` changes semantics.
 
-Một ví dụ sản phẩm là AWS IAM: tài liệu evaluation logic phân biệt việc kết hợp một số nguồn quyền bằng hợp với việc giới hạn quyền bằng permissions boundary hoặc các policy tổ chức trong những bối cảnh được mô tả. Explicit deny còn có vai trò riêng. Chi tiết phụ thuộc loại policy, principal và bối cảnh truy cập; không thể dùng công thức một dòng cho mọi request AWS. [AWS IAM — Policy evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html).
+A product example is AWS IAM: its evaluation logic documentation distinguishes combining some permission sources via union from restricting permissions with permissions boundaries or organization policies in described contexts. Explicit deny also plays a specific role. Details depend on policy type, principal, and access context; a single-line formula cannot cover every AWS request. [AWS IAM — Policy evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html).
 
-Không nên suy ra rằng policy ở tenant con tự động được ghi đè mọi policy cấp tổ chức, hoặc ngược lại. Quan hệ cấp quản trị và quan hệ ưu tiên phải được thiết kế hoặc đọc đúng từ nền tảng đang sử dụng.
+Do not infer that child-tenant policies automatically override every organization-level policy, or vice versa. Governance hierarchy and precedence relationships must be designed or read accurately from the platform in use.
 
-## 7. Lỗi đánh giá phải có hợp đồng riêng
+## 7. Evaluation Errors Need Their Own Contract
 
-### 7.1. Không biến lỗi thành không liên quan
+### 7.1. Do Not Turn Errors into Not Applicable
 
-Giả sử một grant đọc tài liệu trả `PERMIT`, nhưng policy kiểm tra tài khoản đình chỉ không tải được dữ liệu. Nếu adapter chuyển lỗi thành `NOT_APPLICABLE`, nhóm tổng hợp có thể tiếp tục cho phép.
+Suppose a document read grant returns `PERMIT`, while the suspended-account policy fails to load data. If an adapter turns the error into `NOT_APPLICABLE`, the aggregation layer might continue permitting.
 
-Khi một ràng buộc là bắt buộc, hệ thống phải chứng minh ràng buộc đó đã được kiểm tra và đạt. Không nhận được kết quả, thiếu dữ liệu và không có policy bảo vệ không phải ba cách khác nhau để nói “đã đạt”.
+When a constraint is mandatory, the system must prove that constraint was checked and passed. Receiving no result, missing data, and having no protective policy are not three ways to say "passed."
 
-Trong mô hình thận trọng của bài này, lỗi ở một thành phần liên quan chưa được giải quyết sẽ không tạo ra `PERMIT`. Đây là lựa chọn thiết kế ứng dụng, không phải hành vi mặc định của mọi engine.
+In this lesson's conservative model, an unresolved error in a relevant component will not produce `PERMIT`. This is an application design choice, not the default behavior of every engine.
 
-### 7.2. Một engine có thể xử lý lỗi khác mô hình ứng dụng
+### 7.2. An Engine May Handle Errors Differently from the Application Model
 
-Cedar dùng mặc định từ chối và cho `forbid` thỏa điều kiện ưu tiên hơn `permit`. Đồng thời, policy gặp lỗi bị bỏ khỏi phép kết hợp, còn lỗi được đưa vào diagnostics. Ứng dụng có thể xem diagnostics và áp dụng quyết định thận trọng hơn nếu hợp đồng của mình yêu cầu. [Cedar — How authorization works](https://docs.cedarpolicy.com/auth/authorization.html).
+Cedar uses deny-by-default and lets a satisfied `forbid` take precedence over `permit`. At the same time, a policy encountering an error is skipped from combination, while the error is placed in diagnostics. Applications can inspect diagnostics and apply a more conservative decision if their contract requires it. [Cedar — How authorization works](https://docs.cedarpolicy.com/auth/authorization.html).
 
-Do đó, yêu cầu “lỗi của ràng buộc bắt buộc phải chặn truy cập” phải được triển khai phù hợp với engine thực tế. Không thể chỉ nhìn một nhãn thuật toán hoặc một kết quả allow cuối rồi cho rằng mọi kiểm tra bảo vệ đã thành công.
+Consequently, a requirement that "mandatory constraint errors must block access" must be implemented to fit the actual engine. One cannot look at an algorithm label or a final allow result and assume all protective checks succeeded.
 
-### 7.3. Phân biệt quyết định và lý do vận hành
+### 7.3. Distinguishing Decisions from Operational Reasons
 
-Một tài khoản đã bị xác định là không có quyền và một request không được thực hiện do policy store lỗi đều bị chặn, nhưng cách xử lý vận hành khác nhau.
+An account determined to lack permission and a request blocked due to a policy store error are both blocked, yet operational remediation differs.
 
-Hệ thống nên giữ thông tin về policy lỗi, loại dữ liệu thiếu, phiên bản và request liên quan. Không chữa lỗi hạ tầng bằng cách thêm grant rộng hoặc bỏ ràng buộc khỏi tập policy.
+The system should retain info on the failing policy, missing data type, versions, and related request. Do not fix infrastructure errors by adding broad grants or removing constraints from the policy set.
 
-## 8. Ví dụ Java: kết hợp ràng buộc bắt buộc và nhóm grant
+## 8. Java Example: Combining Mandatory Constraints and Grant Groups
 
-Ví dụ Java 17 dưới đây cố ý định nghĩa một hợp đồng riêng:
+The Java 17 example below intentionally defines a custom contract:
 
-1. Có manifest các ID ràng buộc bắt buộc do cấu hình server quản lý.
-2. Tập kết quả ràng buộc phải khớp manifest; thiếu hoặc thừa ID là lỗi cấu hình, dữ liệu.
-3. Mọi ràng buộc phải trả `PERMIT`; `NOT_APPLICABLE` ở đây không đủ để đi tiếp.
-4. Nhóm grant ưu tiên `DENY`, sau đó lỗi, rồi mới `PERMIT`; nếu không có căn cứ nào thì `NOT_APPLICABLE`.
-5. PEP chỉ thực thi khi kết quả cuối chính xác là `PERMIT`.
+1. There is a manifest of mandatory constraint IDs managed by server configuration.
+2. The constraint results set must match the manifest; missing or extra IDs are configuration/data errors.
+3. Every constraint must return `PERMIT`; `NOT_APPLICABLE` here is insufficient to proceed.
+4. The grant group prioritizes `DENY`, then error, then `PERMIT`; if no basis applies, `NOT_APPLICABLE`.
+5. The PEP executes only when the final decision is strictly `PERMIT`.
 
-Code chỉ tổng hợp các kết quả đã đánh giá trên cùng request và snapshot thích hợp. Nó không triển khai XACML, không tải policy, không xử lý obligation và không xác thực nguồn thuộc tính.
+The code only aggregates already-evaluated results for the same request and appropriate snapshot. It does not implement XACML, load policies, handle obligations, or verify attribute sources.
 
 ```java
 import java.util.List;
@@ -325,7 +325,7 @@ public final class PolicyCombinationDemo {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 PERMIT
@@ -335,19 +335,19 @@ INDETERMINATE
 NOT_APPLICABLE
 ```
 
-Trường hợp thứ ba thiếu kết quả `tenant-boundary`. Nếu code chỉ lặp qua các kết quả có sẵn và thấy tất cả đều permit, nó có thể cho qua một kiểm tra bị bỏ sót. Đối chiếu với manifest giúp phát hiện lỗi đó.
+The third case is missing the `tenant-boundary` result. If the code merely looped over available results and saw all were permit, it would let a skipped check pass. Checking against the manifest catches that flaw.
 
-Manifest phải đến từ cấu hình có thẩm quyền, không phải danh sách do client chọn. Với ràng buộc có điều kiện, server phải tính đúng tập ID cần có cho action và tài nguyên hiện tại trước khi gọi combiner. Dữ liệu đánh giá cũng nên là snapshot bất biến để tránh thay đổi trong lúc tổng hợp.
+The manifest must come from authoritative configuration, not a list chosen by the client. For conditional constraints, the server must compute the exact set of IDs required for the current action and resource before calling the combiner. Evaluation data should also be an immutable snapshot to avoid changes during aggregation.
 
-Một grant không phù hợp phải trả `NOT_APPLICABLE` theo hợp đồng của ví dụ, thay vì trả `DENY` chỉ vì không cấp quyền. Một `DENY` thực sự trong nhóm grant sẽ chặn các grant khác. Đây là quyết định ngữ nghĩa cần được duy trì ở mọi adapter.
+An unmatched grant must return `NOT_APPLICABLE` under the example's contract, rather than returning `DENY` simply because it does not grant permission. A genuine `DENY` in the grant group blocks other grants. This is a semantic choice that must be maintained across all adapters.
 
-`INDETERMINATE` trong code không giữ các biến thể lỗi có tác dụng tiềm năng khác nhau. Vì vậy, không dùng hàm này như một bản thay thế cho thuật toán chuẩn của một engine XACML.
+`INDETERMINATE` in this code does not track error variants with differing potential effects. Therefore, do not use this function as a substitute for an XACML engine's standard algorithm.
 
-## 9. Cùng policy có thể bị kết hợp sai trong ngôn ngữ triển khai
+## 9. The Same Policy Can Be Combined Incorrectly in Implementation Languages
 
-Trong một ngôn ngữ khai báo, nhiều định nghĩa cùng tên có thể là các đường thay thế, còn nhiều điều kiện trong một thân rule là điều kiện đồng thời. Phải hiểu đúng ngữ nghĩa của ngôn ngữ, không chỉ đọc bố cục file.
+In a declarative language, multiple definitions with the same name may act as alternative paths, while multiple conditions inside one rule body act conjunctively. Understand the language's exact semantics, not merely file layout.
 
-Ví dụ Rego theo cú pháp dùng `if`:
+Rego example using the `if` syntax:
 
 ```rego
 package example.combination
@@ -365,66 +365,66 @@ allow if {
 }
 ```
 
-Trong ví dụ, cả hai đường cấp quyền đều yêu cầu `guardrails_ok`. Thêm một định nghĩa `allow` mới chỉ kiểm tra `delegated_grant` sẽ tạo một đường khác bỏ qua ràng buộc đó.
+In the example, both grant paths require `guardrails_ok`. Adding a new `allow` definition that checks only `delegated_grant` creates another path bypassing that constraint.
 
-Các giá trị đầu vào ở đây phải do server tính và xác minh; không cho client tự khẳng định `guardrails_ok=true`. Đây là ví dụ biểu diễn logic, chưa phải tích hợp production hoặc mô hình lỗi nhiều trạng thái. [OPA — Policy Language](https://www.openpolicyagent.org/docs/policy-language).
+Input values here must be computed and verified by the server; do not let the client self-assert `guardrails_ok=true`. This is a logic representation example, not a production integration or multi-state error model. [OPA — Policy Language](https://www.openpolicyagent.org/docs/policy-language).
 
-Việc tách ràng buộc thành helper dùng chung có thể giúp giảm sao chép, nhưng vẫn cần kiểm tra mọi đường cấp quyền có đi qua helper đó hay không. Đổi tên file hoặc chuyển rule sang một module khác không tự làm tăng ưu tiên của nó.
+Extracting constraints into a shared helper can reduce duplication, yet you still must verify every grant path goes through that helper. Renaming files or moving rules to another module does not automatically raise their priority.
 
-## 10. Kết hợp quyết định còn phải giữ các giới hạn đi kèm
+## 10. Combining Decisions Must Also Preserve Attached Constraints
 
-Một policy có thể cho phép đọc với yêu cầu che trường dữ liệu. Policy khác có thể giới hạn thời điểm hoặc tập bản ghi. Nếu chỉ lấy boolean `allow=true` và bỏ các giới hạn này, quyết định thực thi có thể rộng hơn quyết định đã đánh giá.
+One policy may permit reading with a requirement to mask fields. Another policy may restrict time or record sets. Taking only a boolean `allow=true` and dropping those limits can make effective execution broader than the evaluated decision.
 
-Một thiết kế cần xác định:
+A design must determine:
 
-- Các yêu cầu bắt buộc toàn cục được áp dụng ở đâu?
-- Những điều kiện nào gắn với một đường grant cụ thể?
-- Khi có nhiều grant hợp lệ, hệ thống chọn đường nào hoặc kết hợp điều kiện theo cách nào?
-- Nếu hai yêu cầu không tương thích, kết quả là gì?
-- Nếu PEP không thực hiện được yêu cầu bắt buộc, thao tác có bị dừng không?
+- Where are global mandatory requirements applied?
+- Which conditions are attached to a specific grant path?
+- When multiple valid grants exist, which path does the system pick or how are conditions combined?
+- If two requirements are incompatible, what is the result?
+- If the PEP cannot fulfill a mandatory requirement, is the operation halted?
 
-Không có quy tắc chung rằng cứ nối mọi obligation của mọi policy là đúng. Ví dụ, một grant cho chủ sở hữu xem đầy đủ và một grant ủy quyền chỉ xem bản đã che cần một hợp đồng rõ về đường quyền được sử dụng. Ngược lại, một hạn chế dữ liệu bắt buộc toàn tổ chức không được mất tác dụng vì chọn đường grant khác.
+There is no universal rule that simply concatenating every obligation of every policy is right. For example, an owner grant allowing full viewing and a delegated grant allowing only masked viewing need an explicit contract on which permission path is used. Conversely, an organization-wide mandatory data restriction must not lose effect because another grant path was chosen.
 
-Trong mô hình ứng dụng tự thiết kế, có thể quy định mọi giới hạn bắt buộc phải được giữ lại và nếu không thực thi được thì chặn. Nếu dùng engine có cơ chế obligation riêng, cần tuân thủ cơ chế đó thay vì tự ghép đầu ra theo trực giác.
+In a custom-designed application model, you can require all mandatory constraints to be retained and block if unfulfilled. If using an engine with its own obligation mechanism, follow that mechanism instead of stitching outputs together by intuition.
 
-## 11. Ngoại lệ phải có phạm vi và thẩm quyền
+## 11. Exceptions Must Have Scope and Authority
 
-Một rule đặc biệt như `if admin then PERMIT` đặt ở cấp cao có thể vô tình vượt mọi ràng buộc. Nếu quản trị viên chỉ được hỗ trợ trong một tenant, rule này đã mở rộng quyền ngoài nhiệm vụ.
+A special rule like `if admin then PERMIT` placed at a high level can accidentally override every constraint. If an admin is only supposed to provide support within one tenant, that rule expands permissions beyond their duty.
 
-Khi thực sự cần ngoại lệ, nên mô tả rõ:
+When an exception is genuinely needed, describe clearly:
 
 ```text
-Ngoại lệ dành cho hành động nào?
-Áp dụng với loại tài nguyên và scope nào?
-Ai được yêu cầu và ai được phê duyệt?
-Có thời hạn và điều kiện kích hoạt nào?
-Ràng buộc nào vẫn bắt buộc?
-Những điều kiện nào được phép thay thế một cách có chủ đích?
+Which action is the exception for?
+Which resource types and scopes does it apply to?
+Who may request it and who may approve it?
+What expiration and activation conditions apply?
+Which constraints remain mandatory?
+Which conditions may be intentionally overridden?
 ```
 
-Ví dụ, cơ chế hỗ trợ xuyên tenant có thể là một đường ủy quyền riêng với tenant đích, mục đích và thời hạn cụ thể. Nó không nên xuất hiện ngẫu nhiên như nhánh `OR admin` trong mọi policy tài liệu.
+For example, cross-tenant support can be a dedicated delegation path with target tenant, purpose, and specific expiration. It should not appear haphazardly as an `OR admin` branch inside every document policy.
 
-Người có quyền tạo policy cấp ứng dụng hoặc tenant cũng không nên tự quyết định được thứ tự hoặc thuật toán tổng hợp ở tầng tổ chức nếu đó nằm ngoài thẩm quyền của họ. Quản lý combiner là một năng lực quản trị quyền.
+Users permitted to author application- or tenant-level policies should also not be able to override organization-level combining order or algorithms if that lies outside their authority. Managing combiners is a permission-administration capability.
 
-## 12. Tính nhất quán, cache và dấu vết quyết định
+## 12. Consistency, Caching, and Decision Traces
 
-### 12.1. Các kết quả phải nói về cùng một request
+### 12.1. Outcomes Must Refer to the Same Request
 
-Không kết hợp một permit cho `document:read` với một kết quả kiểm tra tenant của tài liệu khác rồi dùng cho export. Các kết quả cần gắn với cùng chủ thể, action, tài nguyên và ngữ cảnh có liên quan.
+Do not combine a permit for `document:read` with a tenant check for a different document and use it for export. Outcomes must bind to the exact subject, action, resource, and relevant context.
 
-Nếu policy và thuộc tính thay đổi trong lúc đánh giá, cần có hợp đồng về snapshot hoặc version để tránh trộn những trạng thái không nhất quán. Một policy chỉ cho phép tài liệu nháp không nên được kết hợp với metadata đã đổi sang trạng thái duyệt mà không được xử lý phù hợp.
+If policies and attributes change mid-evaluation, a snapshot or version contract is needed to avoid mixing inconsistent states. A policy permitting only draft documents must not combine with metadata that already transitioned to approved without proper handling.
 
-### 12.2. Tập policy là một phần của khóa và hiệu lực cache
+### 12.2. The Policy Set Is Part of Cache Keys and Validity
 
-Cache kết quả cuối có thể trở nên sai khi thêm một deny mới, thay thuật toán, đổi thứ tự hoặc thay manifest ràng buộc, dù danh tính người dùng không đổi.
+Cached final results can become wrong when a new deny is added, the algorithm changes, ordering changes, or the constraint manifest changes, even though user identity stays unchanged.
 
-Cần tính tới phiên bản policy set, cấu trúc kết hợp, dữ liệu thuộc tính liên quan và yêu cầu thu hồi. Không chỉ dùng `subjectId` làm khóa cho mọi quyết định.
+Account for policy set version, combining structure, relevant attribute data, and revocation requirements. Do not use `subjectId` alone as the key for all decisions.
 
-Việc dùng policy cũ khi không lấy được policy mới phải tuân thủ hợp đồng hiệu lực và độ mới đã thiết kế. Không âm thầm bỏ những policy không tải được rồi coi tập còn lại là đầy đủ.
+Using old policies when new policies cannot be fetched must follow designed validity and freshness contracts. Never silently drop unfetchable policies and treat the remaining subset as complete.
 
-### 12.3. Log phải giải thích được cách tổng hợp
+### 12.3. Logs Must Explain How Combination Occurred
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```json
 {
@@ -447,66 +447,66 @@ Một sự kiện minh họa:
 }
 ```
 
-Tên combiner trong ví dụ là hợp đồng tự thiết kế của ứng dụng. Giữ được kết quả thành phần giúp giải thích vì sao một grant tồn tại mà request vẫn bị chặn.
+The combiner name in the example is an application-designed contract. Preserving component outcomes helps explain why a grant existed while the request was still blocked.
 
-Không cần ghi toàn bộ token hoặc dữ liệu thuộc tính nhạy cảm vào log. Nơi tổng hợp có thể dừng sớm để quyết định, nhưng nếu yêu cầu kiểm toán cần diagnostics đầy đủ thì cơ chế thu thập phải được thiết kế tương ứng, không trông chờ các policy chưa chạy sẽ tự tạo log.
+Full tokens or sensitive attribute data do not need to be logged. Aggregators may short-circuit for decisions, but if auditing requires full diagnostics, collection mechanisms must be designed accordingly rather than expecting unexecuted policies to log themselves.
 
-## 13. Kiểm thử thuật toán và cấu trúc policy
+## 13. Testing Algorithms and Policy Structure
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Có permit và deny trong cùng nhóm | Kết quả đúng chiến lược đã chọn |
-| Mọi thành phần đều không áp dụng | Không có quyền mới xuất hiện ở PEP |
-| Tất cả ràng buộc đạt nhưng không có grant | Không thực hiện thao tác |
-| Có grant nhưng thiếu một ràng buộc bắt buộc | Không cho qua do tập kết quả bị thiếu |
-| Có grant nhưng ràng buộc lỗi | Xử lý đúng hợp đồng lỗi |
-| Một grant không phù hợp | Không bị diễn giải nhầm thành lệnh cấm toàn cục |
-| Thêm đường grant mới | Không bỏ qua ràng buộc bắt buộc |
-| Đổi thứ tự danh sách | Chỉ đổi kết quả khi thuật toán có ngữ nghĩa phụ thuộc thứ tự |
-| Hai miền quản trị chồng target | Phát hiện theo quy tắc miền đã thiết kế |
-| Đổi combiner nhưng giữ nguyên policy | Kiểm tra tác động tới các request trước đây |
-| Policy hoặc kết quả thành phần bị thiếu | Không mặc nhiên coi tập còn lại là đầy đủ |
-| Obligation bắt buộc không thực thi được | Không trả dữ liệu rộng hơn quyền đã đánh giá |
-| Cache còn kết quả trước khi thêm hạn chế | Đáp ứng hợp đồng cập nhật, thu hồi |
-| Các thành phần trả kết quả cho action hoặc tài nguyên khác nhau | Không kết hợp chúng thành một permit hợp lệ |
+| Both permit and deny in the same group | Outcome matches chosen strategy |
+| All components not applicable | No new permissions appear at PEP |
+| All constraints pass, but no grant | Operation not executed |
+| Grant exists, but a mandatory constraint is missing | Not passed through due to incomplete result set |
+| Grant exists, but constraint errors | Handled per exact error contract |
+| One non-matching grant | Not misinterpreted as a global prohibition |
+| Add new grant path | Does not bypass mandatory constraints |
+| Change list order | Changes result only when algorithm semantics depend on order |
+| Two governance domains overlap target | Detected per designed domain rules |
+| Change combiner while keeping policies | Verify impact on prior requests |
+| Missing policy or component outcome | Remaining subset not assumed complete |
+| Mandatory obligation cannot be executed | Does not return data broader than evaluated permission |
+| Cache holds result from before adding restriction | Meets update and revocation contract |
+| Components return outcomes for different actions or resources | Not combined into one valid permit |
 
-Với combiner tự thiết kế ở mục 8, có thể xác định các bất biến:
+For the custom combiner in Section 8, invariants can be defined:
 
-- Thêm một `DENY` vào nhóm grant không làm kết quả trở thành `PERMIT`.
-- Một ràng buộc bắt buộc không trả `PERMIT` không thể được bù bằng thêm grant.
-- Hoán vị kết quả trong nhóm grant không làm đổi quyết định cuối.
-- Tập ràng buộc thiếu ID không được xem là đã kiểm tra đầy đủ.
-- Tập grant rỗng không tự sinh quyền.
+- Adding a `DENY` to the grant group cannot turn the outcome into `PERMIT`.
+- A mandatory constraint not returning `PERMIT` cannot be compensated by adding grants.
+- Permuting outcomes within the grant group does not alter the final decision.
+- A constraint set missing an ID is never treated as fully checked.
+- An empty grant set never generates permission.
 
-Đây là bất biến của hợp đồng ví dụ, không phải thuộc tính mặc định của mọi engine. Với một combiner dựa vào thứ tự, kiểm thử phải chứng minh thứ tự được bảo toàn và các rule ưu tiên thực sự được đặt đúng vị trí.
+These are invariants of the example contract, not default properties of every engine. For an order-dependent combiner, tests must prove order is preserved and precedence rules actually sit in the right positions.
 
-Ngoài kiểm thử combiner, cần kiểm thử nơi chọn policy và PEP. Một hàm tổng hợp đúng không bảo vệ được endpoint đã bỏ qua authorization hoặc chỉ chọn các policy cấp quyền mà bỏ policy hạn chế.
+Beyond testing the combiner, test policy selection and the PEP. A correct combining function cannot protect an endpoint that bypassed authorization or selected only permitting policies while omitting restrictive ones.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercise
 
-Một nhóm phát triển có hai policy độc lập:
+A development team has two independent policies:
 
 ```text
-Policy A: chủ sở hữu được đọc tài liệu.
-Policy B: tài khoản bị đình chỉ không được đọc tài liệu.
+Policy A: owners may read documents.
+Policy B: suspended accounts may not read documents.
 ```
 
-Đội ban đầu kiểm tra B trước A bằng một danh sách có thứ tự. Khi tối ưu hiệu năng, họ chạy hai policy song song và trả kết quả đầu tiên hoàn thành. Policy A thường nhanh hơn vì chỉ cần so sánh ID; policy B phải tra trạng thái tài khoản.
+Originally, the team checked B before A using an ordered list. While optimizing performance, they ran both policies in parallel and returned whichever result finished first. Policy A is usually faster because it only compares IDs; policy B has to look up account status.
 
-Hãy xác định vì sao thay đổi này có thể làm sai quyền và cần điều chỉnh ở đâu.
+Identify why this change can cause wrong permissions and where adjustments are needed.
 
-### Gợi ý phân tích
+### Analysis Hints
 
-Kết quả hoàn thành đầu tiên là thứ tự thời gian của thực thi, không phải thứ tự ưu tiên của policy. Nếu A trả permit trước khi B xác định tài khoản bị đình chỉ, hệ thống có thể mở quyền mà chưa đánh giá xong một ràng buộc bắt buộc.
+The first result to finish is execution-time order, not policy precedence order. If A returns permit before B determines the account is suspended, the system can open access without finishing evaluation of a mandatory constraint.
 
-Cần xác định hợp đồng nghiệp vụ: trạng thái tài khoản là điều kiện phải đạt, còn chủ sở hữu là một căn cứ cấp quyền. Có thể đánh giá song song nếu tầng tổng hợp vẫn đợi đủ bằng chứng cần thiết và quyết định theo hợp đồng đó. Tối ưu thực thi không được đổi ngữ nghĩa kết hợp.
+Define the business contract: account status is a required condition, while ownership is a grant basis. Parallel evaluation is fine if the aggregation layer still waits for sufficient required evidence and decides per that contract. Execution optimizations must not change combining semantics.
 
-Nếu không lấy được trạng thái tài khoản, hệ thống phải xử lý theo hợp đồng lỗi đã chọn, giữ lý do vận hành và không tự coi B là không liên quan. Kiểm thử cần quan sát cả kết quả cuối lẫn việc dữ liệu có được trả ra trước khi quyết định hoàn tất hay không.
+If account status cannot be retrieved, the system must handle it per the chosen error contract, preserve operational reasons, and never treat B as irrelevant. Tests must observe both the final decision and whether data is returned before the decision completes.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [OASIS XACML 3.0 Core Specification](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html): định nghĩa chuẩn về thuật toán kết hợp và trạng thái lỗi mở rộng.
-- [WSO2 Identity Server 6.1 — Create a new policy](https://is.docs.wso2.com/en/6.1.0/guides/authorization/create-a-policy/): ví dụ các lựa chọn kết hợp trong một sản phẩm triển khai policy.
-- [AWS IAM — Policy evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html): ví dụ phân biệt cách kết hợp nhiều loại policy trong nền tảng IAM.
-- [Cedar — How authorization works](https://docs.cedarpolicy.com/auth/authorization.html): quy tắc kết hợp và cách xử lý lỗi của Cedar.
-- [Open Policy Agent — Policy Language](https://www.openpolicyagent.org/docs/policy-language): ngữ nghĩa rule, giá trị mặc định và các biểu thức Rego.
+- [OASIS XACML 3.0 Core Specification](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html): standard definitions of combining algorithms and extended error states.
+- [WSO2 Identity Server 6.1 — Create a new policy](https://is.docs.wso2.com/en/6.1.0/guides/authorization/create-a-policy/): examples of combining options in a policy-implementing product.
+- [AWS IAM — Policy evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html): example distinguishing how multiple policy types combine in an IAM platform.
+- [Cedar — How authorization works](https://docs.cedarpolicy.com/auth/authorization.html): Cedar's combining rules and error handling.
+- [Open Policy Agent — Policy Language](https://www.openpolicyagent.org/docs/policy-language): rule semantics, defaults, and Rego expressions.

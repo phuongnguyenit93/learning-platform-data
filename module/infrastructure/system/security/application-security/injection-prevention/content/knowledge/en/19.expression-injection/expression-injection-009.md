@@ -1,28 +1,28 @@
-# Không eval input: giữ dữ liệu ngoài ngôn ngữ biểu thức để ngăn expression injection
+# Do not eval input: keeping data outside expression languages to prevent expression injection
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **expression source** (chuỗi được parser/engine diễn giải) với **giá trị đầu vào** (dữ liệu được so sánh, tính toán hoặc lọc), và giải thích vì sao không được gọi `eval` trên input không tin cậy.
-2. Nhận diện **expression injection** qua Spring Expression Language (SpEL), JSP/Unified EL, OGNL, MVEL, JEXL, JavaScript, Python và các biểu thức lọc/rule động.
-3. Giải thích vì sao `parseExpression`, `compile`, kiểm tra regex, blacklist từ khóa hoặc đổi sang một evaluation context hạn chế **không tự biến source từ người dùng thành an toàn**.
-4. Thay thế việc nhận expression text bằng **typed domain API, enum, rule JSON có schema hoặc DSL/AST allowlist** đúng với yêu cầu nghiệp vụ.
-5. Trong trường hợp source **do ứng dụng kiểm soát**, truyền giá trị qua **variables/bindings** và context tối thiểu, không nội suy vào source.
-6. Kiểm tra **property access, method calls, type/constructor/bean access, side effects, secrets, tenant authorization, resource exhaustion** và xử lý trạng thái của expression engine.
-7. Viết test chứng minh **giá trị không trở thành cú pháp**, input ngoài hợp đồng bị từ chối, expression không đọc/sửa tài nguyên ngoài quyền, và không có **second-order injection**.
+1. Distinguish **expression source** (the string interpreted by a parser/engine) from **input values** (data being compared, calculated, or filtered), and explain why `eval` must never be called on untrusted input.
+2. Identify **expression injection** across Spring Expression Language (SpEL), JSP/Unified EL, OGNL, MVEL, JEXL, JavaScript, Python, and dynamic filter/rule expressions.
+3. Explain why `parseExpression`, `compile`, regex checks, keyword blacklists, or switching to a restricted evaluation context **do not automatically make user-supplied source safe**.
+4. Replace accepting expression text with **typed domain APIs, enums, schema-backed JSON rules, or DSL/AST allowlists** matching business requirements.
+5. Where source is **application-controlled**, pass values via **variables/bindings** and minimal contexts rather than interpolating into source.
+6. Verify **property access, method calls, type/constructor/bean access, side effects, secrets, tenant authorization, resource exhaustion**, and state handling in expression engines.
+7. Write tests proving **values never become syntax**, out-of-contract inputs are rejected, expressions cannot read/modify unauthorized resources, and **second-order injection** does not occur.
 
-## 1. Expression injection là gì?
+## 1. What is expression injection?
 
-**Expression engine** là thành phần phân tích và đánh giá biểu thức như phép so sánh, phép toán, truy cập thuộc tính hoặc gọi hàm. Nó thường nằm trong hệ thống rule, cấu hình giao diện, template, workflow, phân quyền, công thức giá và bộ lọc dữ liệu. Một số engine còn cho phép tạo đối tượng, gọi method, truy cập Java class, bean, module hoặc những khả năng gần với một ngôn ngữ lập trình đầy đủ.
+An **expression engine** is a component that parses and evaluates expressions such as comparisons, arithmetic, property reads, or function calls. It commonly appears in rule systems, UI configurations, templates, workflows, authorization, pricing formulas, and data filters. Some engines also allow instantiating objects, invoking methods, accessing Java classes, beans, modules, or capabilities close to a full programming language.
 
-Một biểu thức đơn giản do developer định nghĩa:
+A simple developer-defined expression:
 
 ```text
 amountCents >= minimumCents
 ```
 
-Được đánh giá với dữ liệu:
+Evaluated with data:
 
 ```json
 {
@@ -31,70 +31,70 @@ amountCents >= minimumCents
 }
 ```
 
-Nếu **biểu thức** do ứng dụng tin cậy quyết định, còn hai số đến từ dữ liệu có kiểm tra kiểu, quá trình đánh giá có thể phục vụ nghiệp vụ hợp lệ.
+If **the expression** is decided by the trusted application and both numbers come from type-checked data, evaluation serves legitimate business logic.
 
-Nhưng nếu ứng dụng tạo source:
+However, if the application builds source like:
 
 ```text
 "amountCents >= " + clientInput
 ```
 
-rồi đưa cả chuỗi vào parser, phần `clientInput` không còn là một giá trị số đơn thuần. Nó được **diễn giải như đoạn mã của ngôn ngữ biểu thức** và có thể tác động tới điều kiện, phép toán hoặc lời gọi mà engine cho phép.
+and feeds the resulting string to a parser, `clientInput` is no longer just a numeric value. It is **interpreted as code in the expression language** and can alter conditions, operations, or calls permitted by the engine.
 
-**Expression injection** xảy ra khi dữ liệu không tin cậy vượt ranh giới từ **data** sang **expression syntax/code** và được engine diễn giải ngoài quyền người gửi. Mức tác động phụ thuộc khả năng của engine và quyền của evaluation context. Có nơi chỉ làm sai điều kiện boolean; có nơi có thể truy cập object/method/host API với ảnh hưởng nghiêm trọng hơn.
+**Expression injection** occurs when untrusted data crosses the boundary from **data** to **expression syntax/code** and is interpreted by an engine beyond the sender's privileges. Impact depends on engine capabilities and evaluation context permissions. In some cases it only flips boolean conditions; in others it can access objects/methods/host APIs with far greater consequences.
 
-> Nguyên tắc cốt lõi của bài: **Không eval input**. Hợp đồng chỉ cần một giá trị thì tuyệt đối không biến giá trị đó thành source expression để thực thi.
+> Core principle of this lesson: **Do not eval input**. When the contract only requires a value, never turn that value into an executable expression source.
 
-## 2. Ba vai trò khác nhau: source, value và capability
+## 2. Three distinct roles: source, value, and capability
 
-Mọi lời gọi expression engine nên được phân tích theo ba câu hỏi.
+Every expression engine invocation should be analyzed along three questions.
 
-| Vai trò | Ví dụ | Phải kiểm soát |
+| Role | Example | What must be controlled? |
 | --- | --- | --- |
-| **Expression source** | `"#total >= #minimum"` | Ai được viết/đổi cú pháp? |
-| **Bound value / variable** | `total=150000`, `minimum=100000` | Kiểu, phạm vi, nguồn và quyền trên dữ liệu |
-| **Evaluation capability** | Object model, method, class, bean, file, network | Engine có thể truy cập tài nguyên nào khi đánh giá? |
+| **Expression source** | `"#total >= #minimum"` | Who may write/change syntax? |
+| **Bound value / variable** | `total=150000`, `minimum=100000` | Type, range, provenance, and permissions on data |
+| **Evaluation capability** | Object model, methods, classes, beans, files, network | Which resources can the engine reach during evaluation? |
 
-Một expression an toàn về **cú pháp** chưa chắc đúng về **quyền**: người dùng có thể truyền `tenantId` của tổ chức khác vào biến đã bind, rồi query trả dữ liệu ngoài phạm vi. Ngược lại, một service kiểm tra tenant đúng vẫn có thể bị injection nếu nối input làm source expression.
+An expression safe in **syntax** is not necessarily right in **authorization**: a user might pass another organization's `tenantId` into a bound variable, causing queries to return out-of-scope data. Conversely, a service enforcing tenant checks properly can still suffer injection if input is concatenated into expression source.
 
 ```mermaid
 flowchart TD
     A["HTTP / mobile / file / DB / queue"] --> B["Parse + validation"]
     B --> C["Authentication + authorization"]
-    C --> D{"Input đi vào đâu?"}
-    D -- "Expression source string" --> E["Parser diễn giải cú pháp do input chi phối"]
-    D -- "Bound value" --> F["Expression/logic cố định"]
-    E --> G["Nguy cơ đổi điều kiện/call/quyền truy cập"]
-    F --> H["Chỉ so sánh/tính toán dữ liệu đã kiểm tra"]
+    C --> D{"Where does input go?"}
+    D -- "Expression source string" --> E["Parser interprets input-influenced syntax"]
+    D -- "Bound value" --> F["Fixed expression/logic"]
+    E --> G["Risk of altered condition/call/access rights"]
+    F --> H["Compare/compute validated data only"]
     G --> I["Host objects / DB / filesystem / network"]
-    H --> J["Kết quả nghiệp vụ có kiểm tra"]
+    H --> J["Verified business result"]
 ```
 
-**Điểm kiểm toán bắt buộc:** theo luồng dữ liệu cho đến **lời gọi thực thi cuối** như `parseExpression(...).getValue(...)`, `evaluate(...)`, `eval(...)`, `execute(...)`. Một chuỗi đã được lưu qua prepared statement hoặc gửi qua API nội bộ vẫn là input không tin cậy nếu nguồn gốc của nó là user.
+**Mandatory audit point:** trace data flow all the way to the **final execution call** such as `parseExpression(...).getValue(...)`, `evaluate(...)`, `eval(...)`, or `execute(...)`. A string already saved via prepared statements or passed over internal APIs remains untrusted input if it originated from a user.
 
-## 3. Expression injection khác SQL injection, SSTI và code injection như thế nào?
+## 3. How does expression injection differ from SQL injection, SSTI, and code injection?
 
-Các loại injection cùng có lỗi chung **dữ liệu bị diễn giải thành cú pháp**, nhưng ngôn ngữ và quyền thực thi khác nhau:
+These injection classes share the flaw of **data being interpreted as syntax**, yet their languages and execution privileges differ:
 
-| Loại | Nơi dữ liệu bị diễn giải | Biện pháp chủ đạo |
+| Type | Where data is interpreted | Primary defense |
 | --- | --- | --- |
-| SQL/HQL injection | SQL query text | Parameter binding, SQL template cố định |
-| NoSQL injection | Query operator/CQL source | Typed binding, query builder đáng tin |
-| XPath injection | XPath predicate/path | XPath variables và expression cố định |
-| LDAP injection | Search filter/DN | Filter/RDN API đúng ngữ cảnh |
-| OS argument injection | CLI option/operand | argv đúng, `--` khi hỗ trợ, allowlist |
-| **Expression injection** | SpEL/OGNL/MVEL/JEXL/EL hay rule expression | **Không eval input**; typed API, DSL/AST giới hạn, bindings |
-| Template injection (SSTI) | Template source/expression | Template cố định, data context, sandbox/isolated rendering |
-| Code injection | Source chương trình được chạy | Không chạy source do client tạo, worker isolation nếu cần |
-| XSS | HTML/DOM/JavaScript trong browser | Output encoding và DOM API an toàn |
+| SQL/HQL injection | SQL query text | Parameter binding, fixed SQL templates |
+| NoSQL injection | Query operators/CQL source | Typed binding, trusted query builders |
+| XPath injection | XPath predicates/paths | XPath variables and fixed expressions |
+| LDAP injection | Search filters/DNs | Context-appropriate filter/RDN APIs |
+| OS argument injection | CLI options/operands | Proper argv, `--` when supported, allowlists |
+| **Expression injection** | SpEL/OGNL/MVEL/JEXL/EL or rule expressions | **Do not eval input**; typed APIs, bounded DSLs/ASTs, bindings |
+| Template injection (SSTI) | Template source/expressions | Fixed templates, data context, sandbox/isolated rendering |
+| Code injection | Executed program source | Never run client-created source; worker isolation if required |
+| XSS | HTML/DOM/JavaScript in browser | Output encoding and safe DOM APIs |
 
-Expression injection có thể là một **trường hợp của code injection**, nhất là engine cho phép gọi method hoặc tạo object. Nếu biểu thức nằm bên trong template, cùng lỗi có thể được phân loại là **SSTI**. Cách gọi tên không quan trọng bằng việc xác định **sink cụ thể, ngữ pháp của engine và capabilities đã cấp**.
+Expression injection can be a **form of code injection**, especially when the engine allows method invocation or object creation. When an expression sits inside a template, the same flaw may be classified as **SSTI**. Naming matters less than identifying the **exact sink, engine grammar, and granted capabilities**.
 
-Ví dụ `"price > 100"` trong một DSL chỉ cho phép ba phép so sánh khác rất xa `"price > 100"` được chuyển vào một Java expression engine có bean resolver. Đừng suy luận mức độ rủi ro chỉ từ chuỗi trông có vẻ đơn giản.
+For example, `"price > 100"` in a DSL allowing only three comparisons is vastly different from `"price > 100"` passed into a Java expression engine with a bean resolver. Never infer severity solely from an innocent-looking string.
 
-## 4. Anti-pattern: ghép input vào biểu thức rồi parse
+## 4. Anti-pattern: concatenating input into an expression and parsing
 
-Một backend Java sử dụng Spring Expression Language (SpEL) để xác định đơn hàng có đạt ngưỡng giá trị hay không:
+A Java backend uses Spring Expression Language (SpEL) to determine whether an order meets a value threshold:
 
 ```java
 import org.springframework.expression.Expression;
@@ -102,7 +102,7 @@ import org.springframework.expression.spel.standard.SpelExpressionParser;
 
 SpelExpressionParser parser = new SpelExpressionParser();
 
-// KHÔNG AN TOÀN: minCentsText là request parameter dạng chuỗi.
+// UNSAFE: minCentsText is a string request parameter.
 String minCentsText = request.getParameter("minimum");
 String expressionSource = "order.totalCents >= " + minCentsText;
 
@@ -112,35 +112,35 @@ boolean eligible = Boolean.TRUE.equals(
 );
 ```
 
-Nếu client chỉ cần chọn **ngưỡng số**, cách làm trên đã trao quyền thay đổi một đoạn **source biểu thức**. Một input có phép toán hoặc toán tử boolean có thể thay đổi điều kiện thay vì chỉ cung cấp ngưỡng. Một ví dụ diễn giải logic là:
+When the client only needs to pick a **numeric threshold**, this approach grants power to alter a slice of **expression source**. Input containing arithmetic or boolean operators can change the condition rather than just supplying a threshold. A logic-interpretation example is:
 
 ```text
-Input dự kiến:       100000
-Expression tạo ra:  order.totalCents >= 100000
+Expected input:       100000
+Generated expression: order.totalCents >= 100000
 
-Input ngoài hợp đồng: 0 or true
-Expression tạo ra:  order.totalCents >= 0 or true
+Out-of-contract input: 0 or true
+Generated expression:  order.totalCents >= 0 or true
 ```
 
-Biểu thức thứ hai có thể cho kết quả khác hoàn toàn ý định vì chứa nhánh `or true`. Đây là ví dụ **logic bypass**, không phải tuyên bố rằng một chuỗi cụ thể khai thác được mọi SpEL engine hoặc mọi phiên bản.
+The second expression can evaluate entirely differently than intended because it introduces an `or true` branch. This illustrates **logic bypass**, not a claim that one specific string exploits every SpEL engine or version.
 
-Thay `parseExpression` bằng một API `compileExpression` hoặc cache compiled expression **không giải quyết lỗi** nếu đầu vào của compiler vẫn là source bị ghép từ request.
+Replacing `parseExpression` with `compileExpression` or caching compiled expressions **does not fix the flaw** if the compiler input is still source concatenated from the request.
 
-Cũng không đủ khi dùng:
+Nor is it sufficient to do:
 
 ```java
-// VẪN SAI: "escape" bằng một số phép thay chuỗi không thay code/data boundary.
+// STILL WRONG: "escaping" via string replacement does not fix the code/data boundary.
 String sanitized = minCentsText.replace("'", "");
 Expression expression = parser.parseExpression(
     "order.totalCents >= " + sanitized
 );
 ```
 
-Biểu thức có nhiều cú pháp hơn dấu nháy: toán tử, tên thuộc tính, method, function, ký tự Unicode, số, constructor/type reference và các đặc tính phụ thuộc engine. **Blacklisting ký tự** là phương án mong manh; nó còn có thể làm sai dữ liệu hợp lệ.
+Expressions have much more syntax than quotes: operators, property names, methods, functions, Unicode characters, numbers, constructor/type references, and engine-specific features. **Character blacklisting** is brittle and can also corrupt legitimate data.
 
-## 5. Sửa ưu tiên: kiểm tra kiểu rồi tính bằng code thông thường
+## 5. Preferred fix: validate types then compute with ordinary code
 
-Với phép so sánh số tiền, không cần SpEL hay một engine động:
+For comparing monetary thresholds, SpEL or dynamic engines are unnecessary:
 
 ```java
 import java.math.BigDecimal;
@@ -157,16 +157,16 @@ public final class EligibilityRules {
 
         if (requestedThreshold.signum() < 0
                 || requestedThreshold.compareTo(MAX_THRESHOLD) > 0) {
-            throw new IllegalArgumentException("Ngưỡng ngoài phạm vi");
+            throw new IllegalArgumentException("Threshold out of range");
         }
         return orderTotal.compareTo(requestedThreshold) >= 0;
     }
 }
 ```
 
-Ở lớp HTTP, phải parse `minimum` thành `BigDecimal` theo contract (độ dài, định dạng, scale, đơn vị tiền) và xử lý lỗi; không đưa raw string vào interpreter. Khi dùng tiền tệ thực, còn cần quy tắc làm tròn và conversion theo domain. Ví dụ chỉ tập trung vào việc **không eval input**.
+At the HTTP layer, parse `minimum` into a `BigDecimal` per contract (length, format, scale, currency unit) and handle errors; never feed raw strings to an interpreter. For real currencies, rounding and domain conversion rules are also needed. The example focuses purely on **not eval-ing input**.
 
-Nếu ý định là lọc trạng thái, dùng enum/typed condition:
+If the intent is filtering status, use an enum/typed condition:
 
 ```java
 enum OrderFilter {
@@ -184,11 +184,11 @@ boolean matchesStatus(Order order, OrderFilter filter) {
 }
 ```
 
-**Ưu điểm:** input chỉ chọn một hành động đã định nghĩa trong code, không được trở thành một expression có thể mở rộng logic. Nếu API cho client chọn một danh sách filter, kiểm tra quyền trên trường, operator và số lượng điều kiện thay vì nhận `whereExpression` hoặc `predicate` tùy ý.
+**Advantage:** input only chooses one code-defined behavior and cannot become an expression extending logic. If the API lets clients pick a list of filters, enforce permissions on fields, operators, and clause counts rather than accepting arbitrary `whereExpression` or `predicate` strings.
 
-## 6. SpEL: source đáng tin và variables/bindings riêng
+## 6. SpEL: trusted source and separate variables/bindings
 
-Có trường hợp hệ thống thật sự cần SpEL do một rule **được developer định nghĩa**. Khi đó, có thể giữ biểu thức cố định và cung cấp **giá trị qua biến**, thay vì nối dữ liệu vào source:
+Sometimes a system genuinely needs SpEL for a **developer-defined** rule. In that case, keep the expression fixed and supply **values via variables** rather than interpolating data into source:
 
 ```java
 import org.springframework.expression.Expression;
@@ -205,7 +205,7 @@ public final class FixedSpelRule {
         if (totalCents < 0
                 || minimumCents < 0
                 || minimumCents > 100_000_000L) {
-            throw new IllegalArgumentException("Số tiền không hợp lệ");
+            throw new IllegalArgumentException("Invalid amount");
         }
 
         StandardEvaluationContext context = new StandardEvaluationContext();
@@ -219,63 +219,63 @@ public final class FixedSpelRule {
 }
 ```
 
-Phân tích ranh giới:
+Boundary analysis:
 
-1. `"#totalCents >= #minimumCents"` là **source hằng** của ứng dụng.
-2. Dữ liệu động được truyền vào bằng `context.setVariable(...)`, không được chèn vào chuỗi expression.
-3. `StandardEvaluationContext` được tạo mới cho từng lần đánh giá, không giữ trạng thái request trước.
-4. Nếu biểu thức đã là hằng do developer chọn, việc dùng `StandardEvaluationContext` trong ví dụ không trao quyền soạn expression cho user.
-5. **StandardEvaluationContext có nhiều capability**, nên không được xem là sandbox cho source không tin cậy. Trong trường hợp chỉ cần phép so sánh, code Java thông thường ở mục 5 vẫn là phương án đơn giản hơn.
+1. `"#totalCents >= #minimumCents"` is a **constant source** owned by the application.
+2. Dynamic data is passed via `context.setVariable(...)`, never inserted into the expression string.
+3. `StandardEvaluationContext` is instantiated fresh per evaluation, retaining no state from prior requests.
+4. Since the expression is a developer-chosen constant, using `StandardEvaluationContext` in this example does not grant expression-authoring rights to users.
+5. **`StandardEvaluationContext` holds broad capabilities**, so it must never be treated as a sandbox for untrusted sources. Where simple comparisons suffice, plain Java code as in section 5 remains simpler.
 
-### SimpleEvaluationContext có thay thế việc kiểm soát source không?
+### Does SimpleEvaluationContext replace controlling the source?
 
-Spring cung cấp `SimpleEvaluationContext` để hỗ trợ các tình huống truy cập thuộc tính và data binding hạn chế hơn `StandardEvaluationContext`. Nó loại bỏ hoặc giới hạn một số khả năng như tham chiếu kiểu và cấu trúc không cần thiết, tùy cấu hình.
+Spring provides `SimpleEvaluationContext` to support more restricted property access and data binding scenarios than `StandardEvaluationContext`. It removes or limits features such as type references and unneeded constructs, depending on configuration.
 
-Tuy nhiên, không suy luận rằng:
+However, never infer that:
 
 ```text
 SimpleEvaluationContext
-= mọi expression do người dùng viết đều an toàn
+= every user-written expression is safe
 ```
 
-Dù một context không cho gọi nhiều API nguy hiểm, expression vẫn có thể lọc sai, đọc dữ liệu vượt quyền trong root/context, tốn CPU/RAM hoặc kích hoạt một đường truy cập/property resolver được cung cấp. Hãy xác định rõ **các phép truy cập được phép**, cung cấp DTO tối thiểu và kiểm thử đúng phiên bản Spring/SpEL.
+Even when a context blocks many dangerous APIs, an expression can still filter wrongly, read unauthorized data in root/context, consume CPU/RAM, or activate an exposed property resolver/path. Explicitly define **permitted accesses**, supply minimal DTOs, and test on the exact Spring/SpEL version.
 
-**Quan trọng:** binding không thay authorization. Nếu client cung cấp `tenantId` của người khác rồi code truyền nó qua `setVariable`, đó vẫn có thể là BOLA nếu không kiểm tra membership/ownership.
+**Important:** binding does not replace authorization. If a client supplies someone else's `tenantId` and code passes it via `setVariable`, that can still cause BOLA unless membership/ownership is verified.
 
-## 7. OGNL, MVEL, JEXL, JSP EL và các engine khác
+## 7. OGNL, MVEL, JEXL, JSP EL, and other engines
 
-Không có một API thống nhất tên `eval` cho mọi biểu thức. Trong Java và JVM, những thư viện/khung khác nhau có khả năng và ngữ nghĩa riêng:
+There is no single unified `eval` API for all expressions. Across Java and the JVM, different libraries/frameworks have distinct capabilities and semantics:
 
-| Engine/hệ sinh thái | Tình huống thường gặp | Điều cần kiểm tra |
+| Engine/ecosystem | Common use cases | What to inspect |
 | --- | --- | --- |
-| **Spring SpEL** | Điều kiện rule, integration, property binding | Standard/Simple context, type/bean/method access, root object |
-| **OGNL** | Property/method expression trong một số MVC/framework | Member access, class/method invocation, context và phiên bản |
-| **MVEL** | Rule/BI, expression và script | Khả năng gọi method, imports, parser context, variables |
-| **Apache Commons JEXL** | Điều kiện/công thức động | Sandbox/permissions, namespaces, methods/constructors, script context |
-| **JSP/Unified EL** | Biểu thức trong view/component | Method/property resolution, beans, template/view source |
-| **Thymeleaf expression** | View model/attribute trong template | Source template, model, integration với SpEL, output encoding |
-| **JavaScript `eval`/`Function`** | Biểu thức filter hoặc tính toán tự phát | Chạy JavaScript source với quyền runtime |
-| **Python `eval`/`exec`** | Rule/config/filter được viết bằng chuỗi | Đánh giá Python code, không phải JSON data |
+| **Spring SpEL** | Rule conditions, integration, property binding | Standard/Simple context, type/bean/method access, root object |
+| **OGNL** | Property/method expressions in some MVC/frameworks | Member access, class/method invocation, context, and version |
+| **MVEL** | Rules/BI, expressions, and scripts | Method calls, imports, parser context, variables |
+| **Apache Commons JEXL** | Dynamic conditions/formulas | Sandbox/permissions, namespaces, methods/constructors, script context |
+| **JSP/Unified EL** | View/component expressions | Method/property resolution, beans, template/view source |
+| **Thymeleaf expressions** | View model/attributes in templates | Template source, model, SpEL integration, output encoding |
+| **JavaScript `eval`/`Function`** | Ad-hoc filter or calculation expressions | Runs JavaScript source with runtime privileges |
+| **Python `eval`/`exec`** | String-written rules/configs/filters | Evaluates Python code, not JSON data |
 
-Một số engine hỗ trợ **sandbox, permissions hoặc restricted context**. Mức bảo vệ thực tế phụ thuộc **phiên bản, API gọi, extension, object được expose và host runtime**. Không lấy ví dụ từ một engine rồi khẳng định engine khác hiểu cùng syntax hoặc hỗ trợ cùng API.
+Some engines offer **sandboxes, permissions, or restricted contexts**. Actual protection depends on **version, invoked API, extensions, exposed objects, and host runtime**. Never take an example from one engine and assume another shares the same syntax or APIs.
 
-### Các câu hỏi audit trọng tâm
+### Core audit questions
 
-- Expression được tạo từ **input raw**, string ở database hay file cấu hình do user có quyền sửa không?
-- Context có chứa Java bean, Spring bean resolver, service, file handle, database session, request, token hoặc object có method với side effect không?
-- Có cho phép gọi constructor, tham chiếu type/class, method, field hoặc function ngoài allowlist không?
-- Có custom property/method resolver, namespace, extension, filter hoặc helper do ứng dụng đăng ký không?
-- Expression có thể dùng toán tử để bỏ qua điều kiện trạng thái, quyền hoặc tenant không?
-- Có giới hạn kích thước expression, số lần đánh giá, thời gian và số record mà một rule có thể kiểm tra không?
+- Is the expression built from **raw input**, a database string, or a user-editable config file?
+- Does the context contain Java beans, Spring bean resolvers, services, file handles, database sessions, requests, tokens, or objects with side-effecting methods?
+- Are constructors, type/class references, methods, fields, or functions permitted outside an allowlist?
+- Are there application-registered custom property/method resolvers, namespaces, extensions, filters, or helpers?
+- Can an expression use operators to bypass status, permission, or tenant conditions?
+- Are expression size, evaluation count, duration, and inspected record count bounded?
 
-**Kết luận thực dụng:** nếu API không có yêu cầu cho user soạn source expression, **đừng cấp khả năng đó**, bất kể engine tự quảng bá mức sandbox như thế nào.
+**Pragmatic conclusion:** if the API has no requirement for users to author expression source, **never grant that capability**, regardless of how strongly an engine advertises its sandbox.
 
-## 8. Không dùng JavaScript eval hoặc new Function cho điều kiện từ client
+## 8. Do not use JavaScript eval or new Function for client conditions
 
-Một API JavaScript có thể cám dỗ developer viết:
+A JavaScript API may tempt developers to write:
 
 ```javascript
-// KHÔNG AN TOÀN: filterExpression do HTTP request điều khiển.
+// UNSAFE: filterExpression is controlled by the HTTP request.
 function filterInvoices(invoices, filterExpression) {
   return invoices.filter((invoice) => {
     return new Function(
@@ -286,9 +286,9 @@ function filterInvoices(invoices, filterExpression) {
 }
 ```
 
-`new Function` vẫn **biên dịch source**. Thay `eval` bằng `Function` không tạo ranh giới dữ liệu an toàn. Một expression được đưa vào ngôn ngữ JavaScript có thể làm nhiều việc hơn phép so sánh dự định, tùy runtime và những object nó thấy.
+`new Function` still **compiles source**. Swapping `eval` for `Function` does not create a safe data boundary. An expression injected into JavaScript can do far more than the intended comparison, depending on runtime and visible objects.
 
-Thay bằng một **typed filter contract**:
+Replace with a **typed filter contract**:
 
 ```javascript
 const ALLOWED_STATUS = new Set(["paid", "pending", "failed"]);
@@ -296,13 +296,13 @@ const ALLOWED_STATUS = new Set(["paid", "pending", "failed"]);
 function filterInvoices(invoices, filter) {
   if (typeof filter !== "object" || filter === null
       || Array.isArray(filter)) {
-    throw new TypeError("filter sai kiểu");
+    throw new TypeError("Invalid filter type");
   }
   if (Object.keys(filter).some((key) => key !== "status")) {
-    throw new Error("field không được hỗ trợ");
+    throw new Error("Unsupported field");
   }
   if (!ALLOWED_STATUS.has(filter.status)) {
-    throw new Error("status không hợp lệ");
+    throw new Error("Invalid status");
   }
   return invoices.filter((invoice) =>
     invoice.status === filter.status
@@ -310,24 +310,24 @@ function filterInvoices(invoices, filter) {
 }
 ```
 
-Trong hệ thống thực tế, danh sách invoice đưa vào filter phải **đã được giới hạn theo tenant và quyền đọc**, hoặc truy vấn lấy dữ liệu phải áp predicate authorization trước khi lọc. Nếu backend tải toàn bộ invoice của mọi tenant rồi lọc bằng JavaScript, đó vẫn là một thiết kế có rủi ro dữ liệu/quyền dù không có code injection.
+In real systems, the invoice list fed to the filter must **already be scoped by tenant and read permissions**, or the data query itself must apply authorization predicates prior to filtering. If the backend loads every tenant's invoices and filters in JavaScript, that remains a data/authorization flaw even without code injection.
 
-Node.js có module `node:vm` cho một số tình huống thực thi JavaScript trong context, nhưng **không được coi là cơ chế bảo mật để chạy mã không tin cậy**. Nếu business thật sự cần chạy source tùy ý, phải có hệ thống isolated execution với quyền OS/network/file và quota rõ ràng, không chỉ tạo context mới trong cùng process.
+Node.js has the `node:vm` module for certain isolated JS execution cases, yet **it must not be treated as a security boundary for running untrusted code**. If business logic genuinely requires executing arbitrary source, you need an isolated execution system with explicit OS/network/file privileges and quotas, not merely a fresh context in the same process.
 
-## 9. Python eval/exec và cách thay thế bằng dữ liệu có cấu trúc
+## 9. Python eval/exec and replacing them with structured data
 
-Ví dụ một API nhận `discountExpression` từ client:
+Example of an API accepting `discountExpression` from clients:
 
 ```python
-# KHÔNG AN TOÀN: request text trở thành Python source.
+# UNSAFE: request text becomes Python source.
 expression = request_json["discountExpression"]
 discount = eval(expression)
 ```
 
-Một số code cố sửa bằng cách:
+Some code attempts to patch it via:
 
 ```python
-# KHÔNG PHẢI SANDBOX AN TOÀN cho expression không tin cậy.
+# NOT A SAFE SANDBOX for untrusted expressions.
 discount = eval(
     expression,
     {"__builtins__": {}},
@@ -335,9 +335,9 @@ discount = eval(
 )
 ```
 
-Giới hạn `__builtins__` có thể đổi môi trường lookup nhưng **không cấp một ranh giới bảo mật đủ** cho untrusted Python expressions. Python object model, introspection và nhiều khả năng gián tiếp đòi hỏi đánh giá sâu hơn; đừng tự phát triển sandbox bằng vài phép thay chuỗi.
+Restricting `__builtins__` alters the lookup environment yet **does not provide an adequate security boundary** for untrusted Python expressions. Python's object model, introspection, and indirect mechanisms demand deeper scrutiny; never build a homegrown sandbox with a few string replacements.
 
-Thay bằng một rule dữ liệu:
+Replace with a data rule:
 
 ```json
 {
@@ -347,43 +347,43 @@ Thay bằng một rule dữ liệu:
 }
 ```
 
-Và evaluator chuyên dụng:
+And a dedicated evaluator:
 
 ```python
 def calculate_discount(total_cents: int, rule: dict) -> int:
     if type(total_cents) is not int or not (0 <= total_cents <= 10**9):
-        raise ValueError("total_cents không hợp lệ")
+        raise ValueError("Invalid total_cents")
     if type(rule) is not dict:
-        raise ValueError("rule sai kiểu")
+        raise ValueError("Invalid rule type")
     if set(rule) != {"kind", "basisPoints", "maxDiscountCents"}:
-        raise ValueError("rule sai schema")
+        raise ValueError("Invalid rule schema")
     if rule["kind"] != "percentage":
-        raise ValueError("kind không hỗ trợ")
+        raise ValueError("Unsupported kind")
 
     bp = rule["basisPoints"]
     cap = rule["maxDiscountCents"]
     if type(bp) is not int or not (0 <= bp <= 10_000):
-        raise ValueError("basisPoints không hợp lệ")
+        raise ValueError("Invalid basisPoints")
     if type(cap) is not int or not (0 <= cap <= 100_000):
-        raise ValueError("maxDiscountCents không hợp lệ")
+        raise ValueError("Invalid maxDiscountCents")
 
     result = (total_cents * bp) // 10_000
     return min(result, cap, total_cents)
 ```
 
-`type(...) is int` được dùng để không vô tình chấp nhận boolean như integer theo đặc tính kế thừa `bool` của Python. Chính sách tài chính thực tế cần xác định thêm tiền tệ, làm tròn, ngưỡng và quyền áp dụng rule.
+`type(...) is int` is used to avoid accidentally accepting booleans as integers due to `bool` inheriting from `int` in Python. Real financial policies must also define currency, rounding, thresholds, and permissions to apply rules.
 
-`ast.literal_eval` **không** phải API thực thi expression an toàn: nó chỉ hỗ trợ một số literal Python và không giải quyết yêu cầu dùng biểu thức tùy ý. Nó vẫn cần giới hạn đầu vào để tránh lạm dụng tài nguyên. Với API JSON, ưu tiên JSON parser, schema validation và evaluator nghiệp vụ thay vì nhận Python syntax.
+`ast.literal_eval` is **not** a safe API for evaluating expressions: it supports only a subset of Python literals and does not solve arbitrary-expression needs. It still requires input bounds to prevent resource abuse. For JSON APIs, prefer JSON parsers, schema validation, and business evaluators over accepting Python syntax.
 
-## 10. DSL/AST allowlist: khi thực sự cần bộ lọc có nhiều điều kiện
+## 10. DSL/AST allowlist: when multi-condition filters are genuinely needed
 
-Nếu sản phẩm cần điều kiện AND/OR phức tạp, có thể cho client gửi **cây điều kiện có cấu trúc** thay vì một chuỗi như:
+If a product requires complex AND/OR conditions, let clients send a **structured condition tree** instead of a string such as:
 
 ```text
 amount > 1000 and status == "paid" and ...
 ```
 
-Ví dụ DSL JSON:
+JSON DSL example:
 
 ```json
 {
@@ -395,89 +395,89 @@ Ví dụ DSL JSON:
 }
 ```
 
-Để không trở thành “một ngôn ngữ lập trình mới mở rộng không kiểm soát”, thiết kế phải quy định:
+To keep this from turning into "an uncontrolled new programming language," the design must enforce:
 
-1. **Cấu trúc AST được phép:** node `all`, `any` và một số phép so sánh; không có eval, call, import, type reference hoặc raw expression.
-2. **Field allowlist:** ví dụ `status` và `totalCents`, không truy cập trực tiếp `user.passwordHash`, `invoice.owner.secret` hay tên thuộc tính bất kỳ.
-3. **Operator allowlist:** `eq`, `gte`, `lte` tùy kiểu trường, không nhận tên hàm hoặc operator do client tạo.
-4. **Typed values:** status thuộc enum, totalCents là số nguyên trong miền hợp lệ.
-5. **Quotas:** số node, độ sâu cây, kích thước JSON, số phần tử list, chi phí đánh giá và thời gian.
-6. **Authorization:** người gọi có quyền xem field được lọc và dữ liệu được truy vấn không?
-7. **Compiler an toàn:** nếu AST được chuyển thành SQL/CQL, sử dụng query builder và **bind value**; field/operator vẫn từ allowlist cố định.
-8. **Fail closed:** không nhận node/operator lạ, không silently fallback sang chạy raw expression.
+1. **Permitted AST structure:** `all`, `any` nodes and select comparisons; no eval, call, import, type reference, or raw expressions.
+2. **Field allowlist:** e.g., `status` and `totalCents`, no direct access to `user.passwordHash`, `invoice.owner.secret`, or arbitrary attribute names.
+3. **Operator allowlist:** `eq`, `gte`, `lte` per field type, never accepting client-created function or operator names.
+4. **Typed values:** status from enum, totalCents as integer within valid bounds.
+5. **Quotas:** node count, tree depth, JSON size, list length, evaluation cost, and timeout.
+6. **Authorization:** is the caller authorized to inspect the filtered field and queried data?
+7. **Safe compiler:** if the AST translates to SQL/CQL, use a query builder and **bind values**; fields/operators still come from fixed allowlists.
+8. **Fail closed:** reject unknown nodes/operators, never silently falling back to running raw expressions.
 
-### Ví dụ evaluator nhỏ, không cần eval
+### Small evaluator example without eval
 
-Giả sử contract cho phép đúng hai loại điều kiện đơn: `status eq` và `totalCents gte`:
+Suppose the contract allows strictly two simple condition types: `status eq` and `totalCents gte`:
 
 ```python
 ALLOWED_STATUSES = {"paid", "pending", "failed"}
 
 def matches_order(order: dict, rule: dict) -> bool:
     if type(rule) is not dict or set(rule) != {"field", "cmp", "value"}:
-        raise ValueError("Rule sai schema")
+        raise ValueError("Invalid rule schema")
 
     field, op, value = rule["field"], rule["cmp"], rule["value"]
 
     if field == "status" and op == "eq":
         if type(value) is not str or value not in ALLOWED_STATUSES:
-            raise ValueError("Status không hợp lệ")
+            raise ValueError("Invalid status")
         return order["status"] == value
 
     if field == "totalCents" and op == "gte":
         if type(value) is not int or not (0 <= value <= 10**9):
-            raise ValueError("Ngưỡng không hợp lệ")
+            raise ValueError("Invalid threshold")
         return order["totalCents"] >= value
 
-    raise ValueError("Field/operator không hỗ trợ")
+    raise ValueError("Unsupported field/operator")
 ```
 
-Đây là evaluator cho **một node**, chưa phải phiên bản đầy đủ của cây `all/rules`. Khi mở rộng, cần một parser AST riêng có giới hạn node/depth và một trình biên dịch tường minh; không “tái sử dụng” `eval(json_to_expression(node))` ở bước sau.
+This is a **single-node** evaluator, not yet the full `all/rules` tree version. When extending it, use a dedicated AST parser with node/depth bounds and an explicit compiler; never "reuse" `eval(json_to_expression(node))` downstream.
 
-**Không nhầm an toàn cú pháp với hiệu năng:** một DSL chỉ cho điều kiện hợp lệ vẫn có thể tạo truy vấn scan toàn bộ bảng hoặc lọc danh sách hàng triệu record. Phải giới hạn access pattern, dữ liệu đầu vào và chi phí thực thi.
+**Do not confuse syntax safety with performance:** a DSL permitting only valid conditions can still cause full-table scans or filter lists of millions of records. Constrain access patterns, input sizes, and execution costs.
 
-## 11. Validation, allowlist và encoding phải đặt đúng vị trí
+## 11. Place validation, allowlists, and encoding in the right positions
 
-Để tránh hiểu lầm, tách ba nhóm kiểm soát:
+To avoid confusion, separate the control groups:
 
-| Biện pháp | Bảo vệ tốt | Không thể thay |
+| Control | Protects well against | Cannot replace |
 | --- | --- | --- |
-| **Runtime validation** | Kiểu, enum, độ dài, phạm vi, cấu trúc JSON | Code/data separation, authorization |
-| **Allowlist field/operator** | Giới hạn khả năng biểu đạt của DSL | Quyền đọc dữ liệu và query binding |
-| **Variables/bindings** | Tách dữ liệu khỏi source biểu thức đã tin cậy | Ngăn source không tin cậy chạy, hạn chế host API |
-| **HTML output encoding** | Dữ liệu render ra browser theo context | Chống SpEL/OGNL expression injection |
-| **Sandbox/context hạn chế** | Giảm một số capability của engine | Chứng minh mọi user-authored source an toàn tuyệt đối |
-| **Worker isolation** | Hạn chế quyền OS/network/CPU của code không tin cậy | Đảm bảo predicate nghiệp vụ và tenant đúng |
-| **Authorization** | Quyền trên rule, object, tenant và hành động | Chống input thành source biểu thức |
+| **Runtime validation** | Types, enums, lengths, ranges, JSON structure | Code/data separation, authorization |
+| **Field/operator allowlist** | Constraining DSL expressiveness | Data read permissions and query binding |
+| **Variables/bindings** | Separating data from trusted expression source | Stopping untrusted source execution, limiting host APIs |
+| **HTML output encoding** | Data rendered to browser per context | Preventing SpEL/OGNL expression injection |
+| **Sandbox/restricted context** | Reducing certain engine capabilities | Proving any user-authored source is completely safe |
+| **Worker isolation** | Limiting OS/network/CPU rights of untrusted code | Ensuring business predicates and tenants are right |
+| **Authorization** | Permissions over rules, objects, tenants, and actions | Stopping input from becoming expression source |
 
-**Ví dụ sai về thứ tự kiểm soát:**
+**Example of wrong control ordering:**
 
 ```text
-Input nhận từ API
-  -> “sanitize” bằng cách xóa ký tự nguy hiểm
-  -> ghép thành expression
+Input received from API
+  -> "sanitize" by stripping dangerous characters
+  -> concatenate into expression
   -> eval
 ```
 
-**Cách tốt hơn:**
+**Better flow:**
 
 ```text
-Input nhận từ API
-  -> parse kiểu và schema
+Input received from API
+  -> parse types and schema
   -> authenticate + authorize
-  -> chọn domain operation hoặc trusted expression
-  -> truyền typed values qua binding
-  -> kiểm tra kết quả, scope và output
+  -> select domain operation or trusted expression
+  -> pass typed values via bindings
+  -> verify result, scope, and output
 ```
 
-Nếu một sản phẩm thực sự yêu cầu user-authored expression, phải đổi yêu cầu an ninh sang **untrusted expression execution** với grammar rất hạn chế hoặc worker isolation, chứ không chỉ thêm regex vào trước `eval`.
+If a product truly demands user-authored expressions, shift the security requirement to **untrusted expression execution** with a tightly restricted grammar or worker isolation, rather than placing a regex before `eval`.
 
-## 12. Method/property access và host objects làm tăng tác động
+## 12. Method/property access and host objects amplify impact
 
-Các expression engine trong môi trường ứng dụng có thể được cung cấp object như:
+Expression engines inside application environments may be supplied with objects such as:
 
 ```java
-// RỦI RO nếu untrusted expression được phép nhìn thấy các object này:
+// RISKY if untrusted expressions can see these objects:
 context.setVariable("request", httpRequest);
 context.setVariable("session", httpSession);
 context.setVariable("database", dataSource);
@@ -485,161 +485,161 @@ context.setVariable("billingService", billingService);
 context.setVariable("config", applicationConfig);
 ```
 
-Dù code gốc chỉ muốn một điều kiện boolean, expression engine có thể có **property access, method call, type reference, constructor, bean lookup hoặc extension functions**. Một object “read-only” ở bề mặt cũng có thể trả về object khác hoặc kích hoạt lazy-load dữ liệu.
+Even when original code only wants a boolean condition, an expression engine may support **property access, method calls, type references, constructors, bean lookups, or extension functions**. An object appearing "read-only" on the surface can still return other objects or trigger lazy-loaded data.
 
-Với source tin cậy nhưng input từ request, chỉ truyền **scalar và DTO tối thiểu**; với source không tin cậy, còn phải có hạn chế engine/OS phù hợp. Đánh giá cả:
+For trusted source with request inputs, pass only **scalars and minimal DTOs**; for untrusted source, also enforce appropriate engine/OS restrictions. Audit:
 
-- Root object và mọi property resolver;
+- Root object and all property resolvers;
 - Method/constructor/type access;
-- Bean resolver, namespace/function registry;
-- Getters có side effects, lazy DB queries hoặc network call;
-- Map/list chứa object có method phức tạp;
-- Extension hoặc custom function do ứng dụng tự đăng ký;
-- Global engine state và classloader/module/plugin;
-- Script/context reuse giữa tenant A và tenant B.
+- Bean resolvers, namespaces/function registries;
+- Getters with side effects, lazy DB queries, or network calls;
+- Maps/lists containing objects with complex methods;
+- Application-registered extensions or custom functions;
+- Global engine state and classloaders/modules/plugins;
+- Script/context reuse between tenant A and tenant B.
 
-Đừng cấp database session, token hoặc service account secret cho một bộ lọc chỉ cần `status` và `amount`.
+Never grant a database session, token, or service account secret to a filter needing only `status` and `amount`.
 
-## 13. Authentication, authorization và expression dùng làm quyết định quyền
+## 13. Authentication, authorization, and expressions used for permission decisions
 
-Một công thức như:
+A formula such as:
 
 ```text
 user.role == "admin"
 ```
 
-trông giống điều kiện quyền, nhưng một expression chỉ hữu ích nếu **`user` là principal đã được xác thực** và role được lấy từ nguồn đáng tin. Nếu code truyền một object user được xây từ JSON request vào context, attacker có thể tự điền `role=admin` dù không cần injection.
+looks like an authorization condition, yet an expression is only meaningful if **`user` is an authenticated principal** and roles come from a trusted source. If code builds a user object from JSON requests and places it into context, attackers can self-assert `role=admin` without needing injection.
 
-Khi expression được dùng để cấp quyền:
+When expressions are used to grant access:
 
-1. Lấy **principal** từ authentication context đã xác minh.
-2. Chỉ dùng tenant/role/ownership đã được server kiểm tra, không tin `X-Role` hoặc `X-Tenant-Id` tự khai.
-3. Không cho client tự thay **source biểu thức authorization**.
-4. Đánh giá theo **hành động cụ thể và object cụ thể**, không chỉ role tổng quát.
-5. Đặt deny-by-default nếu engine lỗi, rule không tồn tại, source không hợp lệ hoặc dữ liệu quyền không đủ.
-6. Ghi rõ version và nguồn rule đang quyết định quyền; đổi rule phải qua review và quản trị thay đổi.
-7. Khi policy có side effects hoặc phụ thuộc trạng thái thay đổi, cân nhắc transaction, consistency và race condition.
+1. Derive **principal** from a verified authentication context.
+2. Use only server-verified tenant/role/ownership, never trusting self-declared `X-Role` or `X-Tenant-Id`.
+3. Never let clients alter the **authorization expression source**.
+4. Evaluate against **specific actions and specific objects**, not broad roles alone.
+5. Enforce deny-by-default if the engine errors, rule is missing, source is invalid, or permission data is insufficient.
+6. Record the version and source of the rule deciding access; rule changes must go through review and change control.
+7. When policies carry side effects or depend on mutable state, account for transactions, consistency, and race conditions.
 
-**Đặc biệt:** một expression đã được bind an toàn về cú pháp vẫn có thể bị lạm dụng nếu client tự chọn `invoiceId`/`tenantId` khác quyền. BOLA/IDOR và expression injection là **hai lớp kiểm soát độc lập**.
+**Notably:** a syntactically safely bound expression can still be abused if clients supply another user's `invoiceId`/`tenantId`. BOLA/IDOR and expression injection are **two independent control layers**.
 
-## 14. Second-order expression injection: biểu thức đã lưu từ trước
+## 14. Second-order expression injection: pre-stored expressions
 
-Giả sử một hệ thống cho admin của tenant tùy chỉnh tên chiến dịch và bộ lọc người nhận. Lúc lưu, backend dùng parameterized SQL:
+Suppose a system lets tenant admins customize campaign names and recipient filters. On save, the backend uses parameterized SQL:
 
 ```text
-Lúc ghi:
+On write:
   INSERT INTO saved_filters(name, filter_text) VALUES (?, ?)
-  -> giá trị được lưu như dữ liệu, không gây SQL injection.
+  -> value stored as data, no SQL injection.
 
-Lúc chạy:
+On run:
   expression = row.filter_text
   parser.parseExpression(expression).getValue(privilegedContext)
-  -> dữ liệu đã lưu trở thành expression source.
+  -> stored data becomes expression source.
 ```
 
-Đây là **second-order expression injection**: nguy cơ không xảy ra ở điểm nhận/lưu dữ liệu ban đầu mà xuất hiện khi job nền hoặc dịch vụ khác **diễn giải lại** chuỗi đó thành biểu thức.
+This is **second-order expression injection**: the risk arises not at initial ingestion/storage, but when a background job or another service **re-interprets** that string as an expression.
 
-Những nguồn “gián tiếp” cần kiểm toán:
+"Indirect" sources to audit:
 
-- Rule text trong database hoặc distributed cache;
-- File YAML/JSON config do tenant admin thay đổi;
-- Workflow condition import từ bảng tính;
-- Biểu thức trong template, email, CMS, product catalog;
-- Kết quả từ LLM hoặc hệ thống đề xuất rule;
-- Message queue/event payload được job xử lý;
-- Metadata từ API đối tác hoặc webhook;
-- Cấu hình “advanced filtering” chỉ hiện cho admin UI nhưng endpoint vẫn truy cập được.
+- Rule text in databases or distributed caches;
+- YAML/JSON config files edited by tenant admins;
+- Workflow conditions imported from spreadsheets;
+- Expressions in templates, emails, CMS, product catalogs;
+- Output from LLMs or rule-recommendation systems;
+- Message queue/event payloads processed by jobs;
+- Metadata from partner APIs or webhooks;
+- "Advanced filtering" settings shown only in admin UIs yet exposed via reachable endpoints.
 
-**Truy vết quyền chỉnh sửa source**, không chỉ nguồn file hiện tại. Một giá trị nằm trong bảng nội bộ nhưng từng do khách hàng nhập vẫn không trở thành trusted code.
+**Trace who can edit the source**, not just which file or table holds it today. A value sitting in an internal table yet originally entered by customers does not become trusted code.
 
-## 15. Rule registry, versioning và quyền thay đổi biểu thức
+## 15. Rule registry, versioning, and expression modification rights
 
-Nếu doanh nghiệp có lý do chính đáng cho việc lưu rule, hệ thống cần quản lý **vòng đời và quyền**. Một quy trình tham khảo:
+If the business has a legitimate reason to store rules, the system must manage their **lifecycle and permissions**. A reference workflow:
 
 ```text
 Draft -> Validated -> Reviewed -> Approved -> Published -> Revoked
 ```
 
-Mỗi bước cần quyền tương ứng:
+Each step requires matching authorization:
 
-| Hành động | Kiểm soát |
+| Action | Control |
 | --- | --- |
-| Tạo rule draft | `rules.create` trong tenant |
-| Chỉnh sửa điều kiện | `rules.update` với owner/tenant |
-| Xem trước kết quả | Quyền đọc dữ liệu preview, giới hạn record |
-| Phê duyệt/publish | Vai trò chuyên biệt, dấu vết người duyệt |
-| Thực thi rule | `rules.execute` trên version hợp lệ |
-| Sửa policy authorization | Quy trình phê duyệt/đặc quyền cao hơn rule thông thường |
-| Đọc output/log | Quyền với job và tenant |
-| Thu hồi rule | Có cơ chế không chạy lại version bị revoke |
+| Create draft rule | `rules.create` within tenant |
+| Edit condition | `rules.update` with owner/tenant checks |
+| Preview results | Read access to preview data, capped records |
+| Approve/publish | Dedicated role, approver audit trail |
+| Execute rule | `rules.execute` on valid version |
+| Edit authorization policy | Higher-privilege approval workflow than ordinary rules |
+| Read output/logs | Job and tenant permissions |
+| Revoke rule | Mechanism preventing revoked versions from re-running |
 
-Đối với **structured DSL**, versioning giúp kiểm tra schema/parser thay đổi theo thời gian. Đối với **trusted expression source**, phải khóa artifact nguồn và chỉ cho những người được phê duyệt thay đổi. Không chấp nhận cờ JSON `"approved": true` do client tự khai.
+For **structured DSLs**, versioning helps track schema/parser evolution over time. For **trusted expression sources**, lock source artifacts and allow only approved parties to modify them. Never accept a client-supplied JSON `"approved": true` flag.
 
-Có thể lưu **content hash, parser version, engine version, author, approver, tenant, timestamp và policy version**. Job nền nên trỏ tới rule version bất biến thay vì tải “latest” mà người khác có thể đổi giữa lúc duyệt và lúc chạy.
+You can store **content hash, parser version, engine version, author, approver, tenant, timestamp, and policy version**. Background jobs should reference immutable rule versions rather than loading "latest" where someone could swap it between approval and execution.
 
-## 16. Tài nguyên và tính quyết định: không eval input cũng cần giới hạn
+## 16. Resources and determinism: avoiding eval still requires bounds
 
-Việc không chạy source từ client loại bỏ một lớp nguy cơ lớn, nhưng rule evaluator và dữ liệu vẫn có thể bị lạm dụng:
+Avoiding client-submitted source removes a major class of hazards, yet rule evaluators and data can still be abused:
 
-- Một DSL có hàng nghìn node điều kiện tiêu thụ CPU/RAM.
-- Một predicate hợp lệ tạo truy vấn database thiếu index và scan quá nhiều hàng.
-- Một property getter hợp lệ kích hoạt DB lazy-loading hàng loạt.
-- Một biểu thức trusted gọi network service bị treo.
-- Một danh sách input cực lớn khiến bộ lọc chạy trong thời gian dài.
-- Một số engine cache compiled expressions hoặc giữ state, tạo rò rỉ giữa request/tenant.
-- Một lỗi evaluation được xử lý bằng cách bỏ qua filter có thể mở rộng kết quả ngoài quyền.
+- A DSL with thousands of condition nodes consumes CPU/RAM.
+- A valid predicate causes unindexed database queries scanning too many rows.
+- A valid property getter triggers massive DB lazy loading.
+- A trusted expression calls a hanging network service.
+- An enormous input list keeps a filter running for a long time.
+- Some engines cache compiled expressions or retain state, causing leaks across requests/tenants.
+- An evaluation error handled by skipping the filter can widen results beyond permissions.
 
-Đặt **resource budget**:
+Set a **resource budget**:
 
-| Tài nguyên | Kiểm soát gợi ý |
+| Resource | Suggested control |
 | --- | --- |
-| Input bytes | Giới hạn kích thước JSON/rule/value trước parse |
-| Node/depth AST | Cho phép tối đa số điều kiện và độ sâu hợp lý |
-| Kiểu số và string | Giới hạn độ dài, range, precision/scale |
-| Record được xét | Tenant-scoped query, paging, limit, index thích hợp |
-| Execution time | Timeout ở service/query; worker isolation nếu chạy code |
-| CPU/RAM | Hạn mức worker/process khi cần |
-| Output | Giới hạn số record, kích thước kết quả, DTO field allowlist |
-| Retry | Giới hạn retry, idempotency cho side effects |
-| Cache | Key theo tenant, rule ID/version và engine/policy version khi cần |
+| Input bytes | Cap JSON/rule/value sizes prior to parsing |
+| AST nodes/depth | Allow reasonable max condition count and nesting depth |
+| Numbers and strings | Cap lengths, ranges, precision/scale |
+| Inspected records | Tenant-scoped queries, paging, limits, proper indexes |
+| Execution time | Service/query timeouts; worker isolation if executing code |
+| CPU/RAM | Worker/process quotas where required |
+| Output | Cap record count, result size, DTO field allowlists |
+| Retries | Cap retries, enforce idempotency for side effects |
+| Cache | Key by tenant, rule ID/version, and engine/policy version as needed |
 
-**Timeout ở HTTP layer** có thể chỉ ngừng chờ, không dừng một engine đang chạy vòng lặp bên trong process. Nếu business cố ý hỗ trợ chạy expression/code không tin cậy, cần kiến trúc worker riêng và giới hạn OS; không mặc định thread cancellation tạo sandbox.
+**HTTP-layer timeouts** may merely stop waiting rather than halting an engine looping inside the process. If business logic intentionally supports running untrusted expressions/code, dedicated worker architecture and OS limits are needed; never assume thread cancellation creates a sandbox.
 
-## 17. Khi bắt buộc nhận user-authored expression
+## 17. When accepting user-authored expressions is mandatory
 
-Một số hệ thống như BI builder hoặc automation platform muốn cho người dùng tự viết “biểu thức nâng cao”. Khi đó có ba hướng, với mức độ quyền tăng dần:
+Some systems like BI builders or automation platforms want users to write "advanced expressions." There are three paths, with increasing privilege levels:
 
-1. **Structured DSL/AST allowlist:** phù hợp nhất cho filter, giá, điều kiện, workflow; không hỗ trợ execution tùy ý. Đây là hướng ưu tiên.
-2. **Ngôn ngữ expression giới hạn bởi engine + policy:** chỉ cho phép những operator, field và function đã định nghĩa; không có host API, file, network hoặc side effects; vẫn phải test bypass/DoS theo từng engine/version.
-3. **Untrusted-code execution trong worker cô lập:** chỉ khi thật sự cần khả năng lập trình rộng; worker phải có OS identity, filesystem, network và resource limits, không giữ secrets của API.
+1. **Structured DSL/AST allowlist:** best suited for filters, pricing, conditions, workflows; supports no arbitrary execution. This is the preferred path.
+2. **Engine + policy restricted expression language:** permits only defined operators, fields, and functions; zero host APIs, files, networks, or side effects; still requires bypass/DoS testing per engine/version.
+3. **Untrusted-code execution in isolated workers:** only when broad programmability is genuinely required; workers must enforce OS identity, filesystem, network, and resource limits, holding no API secrets.
 
-Kiến trúc tham khảo:
+Reference architecture:
 
 ```mermaid
 flowchart LR
     A["API: principal, quota, scope"] --> B["Rule validator / registry"]
     B --> C["Approved artifact version + typed input"]
-    C --> D["Limited DSL evaluator hoặc isolated worker"]
+    C --> D["Limited DSL evaluator or isolated worker"]
     D --> E["Bounded output + audit"]
     E --> F["Authorized recipient / tenant storage"]
 ```
 
-Nếu buộc phải dùng sandbox:
+If sandboxing is unavoidable:
 
-- Không chạy source user trực tiếp trong web request process có quyền rộng.
-- Không truyền database session, session token, cloud credential hoặc host service có side effects.
-- Giới hạn thư mục filesystem, network egress, RAM, CPU, thời gian, process count và kích thước output.
-- Pin/cập nhật engine/version, kiểm thử các capability bị cấm và regression khi nâng cấp.
-- Tách state giữa job/tenant, làm sạch file tạm, kiểm tra log/trace không lộ dữ liệu.
-- Không “fail open” bằng cách chạy lại expression với unrestricted context sau khi sandbox báo lỗi.
+- Never run user source directly inside a high-privilege web request process.
+- Never pass database sessions, session tokens, cloud credentials, or side-effecting host services.
+- Constrain filesystem directories, network egress, RAM, CPU, duration, process count, and output size.
+- Pin/update engine/version, test disallowed capabilities, and run regressions on upgrades.
+- Isolate state between jobs/tenants, clean temp files, verify logs/traces leak no data.
+- Never "fail open" by re-running the expression in an unrestricted context after a sandbox error.
 
-Container, restricted evaluation context hoặc bytecode validation **không tự là bảo đảm tuyệt đối**. Mức độ cô lập phải phù hợp threat model và được xác minh ở môi trường triển khai.
+Containers, restricted evaluation contexts, or bytecode validation **are not absolute guarantees**. Isolation strength must match the threat model and be verified in the deployed environment.
 
-## 18. Logging, lỗi và output: không lộ nội dung hoặc cấp quyền ngoài ý định
+## 18. Logging, errors, and output: do not leak contents or grant unintended access
 
-Khi engine từ chối input, thông báo lỗi không nên trở thành kênh lộ expression source đặc quyền, biến nội bộ, classpath, database schema hoặc stack trace.
+When the engine rejects input, error messages must not become a channel leaking privileged expression source, internal variables, classpaths, database schemas, or stack traces.
 
-Audit event có thể ghi:
+Audit events can record:
 
 ```json
 {
@@ -653,97 +653,97 @@ Audit event có thể ghi:
 }
 ```
 
-Các trường về tenant và outcome phải do **service xác minh/xác định**, không tin metadata do request gửi. Khi debug, có thể lưu AST summary hoặc content hash/version trong hệ thống riêng có quyền truy cập hạn chế; không in toàn bộ context (thường chứa dữ liệu cá nhân/secret).
+Tenant and outcome fields must be **verified/determined by the service**, never trusting request-supplied metadata. For debugging, store AST summaries or content hashes/versions in an access-restricted system; never dump the entire context (often holding PII/secrets).
 
-Một biểu thức được đánh giá đúng vẫn có thể tạo output chứa text không tin cậy. Khi output được đưa vào:
+A properly evaluated expression can still produce output containing untrusted text. When output flows into:
 
-- **HTML/DOM:** dùng output encoding đúng context, tránh `innerHTML` cho text user.
-- **SQL/LDAP/XPath:** tiếp tục dùng bind/builder đúng ngôn ngữ; không cho kết quả rule trở thành source.
-- **CLI:** argv và option/path validation.
-- **Template:** truyền dưới dạng data, tránh second rendering.
-- **Log:** dùng structured logging, hạn chế CRLF/log forging và bí mật.
+- **HTML/DOM:** use context-appropriate output encoding, avoiding `innerHTML` for user text.
+- **SQL/LDAP/XPath:** continue using language-appropriate bindings/builders; never let rule results become source.
+- **CLI:** argv and option/path validation.
+- **Templates:** pass as data, avoiding second rendering.
+- **Logs:** use structured logging, curbing CRLF/log forging and secrets.
 
-**Dữ liệu không trở thành trusted code chỉ vì nó đã qua một bước đánh giá.** Luồng source/data phải được bảo vệ ở **mọi sink**.
+**Data does not become trusted code merely because it passed an evaluation step.** Source/data flows must be protected at **every sink**.
 
-## 19. Checklist code review: phát hiện nơi eval input
+## 19. Code review checklist: spotting where input is eval-ed
 
-Khi rà soát code, kiểm tra lần lượt:
+During code review, inspect sequentially:
 
-1. Có API nhận các field tên `expression`, `condition`, `formula`, `rule`, `filter`, `predicate`, `script` hoặc `template` không?
-2. Có lời gọi `eval`, `exec`, `Function`, `parseExpression`, `evaluate`, `compile`, `execute` hoặc engine expression tương tự không?
-3. **Nguồn source** là literal/immutable artifact hay request, database row, file cấu hình hoặc queue payload?
-4. Có nối string, format, template literal hoặc `replace` input vào expression source trước khi parse không?
-5. Nếu dùng bindings, giá trị có được bind thật sự hay bị thay thế bằng cách nối chuỗi?
-6. Một source trusted có thể include/import nguồn khác không tin cậy không?
-7. Có thể **bỏ expression engine** để thay bằng enum, typed condition, domain function hoặc structured DSL không?
-8. DSL có giới hạn node/field/operator/type/function rõ ràng, fail closed với thành phần lạ không?
-9. Evaluation context có chứa bean, service, database handle, request, token, class loader hoặc host function không?
-10. Policy/sandbox của engine đã kiểm chứng đúng phiên bản/extension chưa, hay chỉ là một flag “safe”?
-11. Có kiểm tra **authorization** trên principal, tenant, object, field và action không?
-12. Có giới hạn input size, AST depth, number of clauses, evaluation time và output size không?
-13. Rule source có được version/phê duyệt và kiểm soát quyền update/publish/revoke không?
-14. Context/caches có được cô lập giữa tenant và request không?
-15. Nếu expression lỗi, code có vô tình **bỏ qua filter hoặc cấp quyền mặc định** không?
-16. Có đường **second-order** từ dữ liệu lưu/LLM/queue trở thành expression source không?
-17. Output có được escape/bind theo sink tiếp theo không?
-18. Test có chứng minh source không đổi và quyền không mở rộng, thay vì chỉ kiểm tra HTTP status code không?
+1. Do APIs accept fields named `expression`, `condition`, `formula`, `rule`, `filter`, `predicate`, `script`, or `template`?
+2. Are there calls to `eval`, `exec`, `Function`, `parseExpression`, `evaluate`, `compile`, `execute`, or similar expression engines?
+3. Is the **source origin** a literal/immutable artifact, or a request, database row, config file, or queue payload?
+4. Is string concatenation, formatting, template literals, or `replace` putting input into expression source prior to parsing?
+5. When bindings are used, are values truly bound rather than substituted via string concatenation?
+6. Can a trusted source include/import another untrusted source?
+7. Can the **expression engine be removed** in favor of enums, typed conditions, domain functions, or a structured DSL?
+8. Does the DSL explicitly constrain nodes/fields/operators/types/functions and fail closed on unknown elements?
+9. Does the evaluation context contain beans, services, database handles, requests, tokens, class loaders, or host functions?
+10. Has the engine's policy/sandbox been verified on the real version/extensions, or is it just a "safe" flag?
+11. Is **authorization** checked on principal, tenant, object, field, and action?
+12. Are input size, AST depth, clause count, evaluation time, and output size bounded?
+13. Are rule sources versioned/approved with controlled update/publish/revoke rights?
+14. Are contexts/caches isolated across tenants and requests?
+15. If an expression errors, does code accidentally **skip the filter or grant default access**?
+16. Is there any **second-order** path from stored/LLM/queue data becoming expression source?
+17. Is output escaped/bound for the next sink?
+18. Do tests prove source cannot change and privileges cannot expand, rather than checking HTTP status codes alone?
 
-Tìm pattern bằng static analysis là bước khởi đầu; một `parseExpression("field == 1")` literal không nhất thiết có injection, còn một API tên `applyRule` có thể bọc cả engine. **Phải xác minh dataflow đến sink và capability thực tế.**
+Pattern matching with static analysis is a starting point; a literal `parseExpression("field == 1")` is not necessarily injection, while an API named `applyRule` may wrap an entire engine. **Verify actual dataflow to the sink and real capabilities.**
 
-## 20. Ma trận kiểm thử expression injection
+## 20. Expression injection test matrix
 
-Thiết lập dữ liệu giả với ít nhất hai tenant, nhiều record và một principal ít quyền. Không chạy thử những biểu thức ngoài quyền trên production. Đối với rule engine có host API, dùng sandbox/test worker không có secret thật.
+Set up synthetic fixtures with at least two tenants, multiple records, and a low-privilege principal. Never test out-of-scope expressions on production. For rule engines with host APIs, use a sandbox/test worker holding no real secrets.
 
-| Ca kiểm thử | Input/hành vi | Kết quả mong đợi |
+| Test case | Input/behavior | Expected outcome |
 | --- | --- | --- |
-| Số ngưỡng hợp lệ | `minimum=100000` | Parse thành số và tính đúng |
-| Số sai kiểu | Object/list/null thay integer | Validation từ chối, không eval |
-| Boolean thay number | `true` ở trường số | Từ chối theo kiểu contract |
-| Chuỗi giống expression | `0 or true` | Không trở thành source, bị từ chối hoặc data theo contract |
-| Dấu nháy/ngoặc | `"`, `'`, `(`, `)` | Không đổi AST/source của code trusted |
-| Tên property không hợp lệ | `field=internalPassword` | Bị từ chối ngoài allowlist |
-| Operator ngoài allowlist | `cmp=call`, `op=import` | Không được thực thi |
-| JSON thêm field | `{"field":"status","value":"paid","extra":1}` | Schema từ chối nếu không hỗ trợ |
-| Decimal rất lớn | Số vượt precision/scale | Bị giới hạn hoặc lỗi rõ ràng |
-| AST lồng sâu | Hàng nghìn điều kiện nested | Quota depth/node được áp dụng |
-| Rule thứ hai có trạng thái khác | `status=failed` | Không dùng cache kết quả rule trước |
-| Tenant khác | A gửi invoice/tenant của B | Bị từ chối theo object authorization |
-| Khác quyền field | User thường lọc theo thuộc tính admin | Bị từ chối dù expression hợp lệ |
-| Host object | Thử gọi method test được đánh dấu cấm | Không được đăng ký hoặc bị policy từ chối |
-| Source trong database | Job nạp string do user lưu | Không eval text ngoài policy |
-| Rule đã thu hồi | Job gọi version revoked | Không chạy |
-| Engine exception | Rule trusted lỗi | Không lộ secret và không fail open |
-| Expression tốn CPU | Giới hạn trong worker thử nghiệm | Timeout/quota ngăn DoS |
-| Output nhiều record | Filter có kết quả lớn | Paging/limit theo policy |
-| Cache giữa A và B | Chạy xen kẽ tenant | Không lộ data/context/cached compiled artifact |
-| Log có fake secret | Biến test chứa secret giả | Không xuất hiện trong log/response |
-| Output tới HTML | Text giống markup | Output encoding đúng context |
-| Output đi sang SQL/CLI | Kết quả rule được dùng làm input tiếp | Tiếp tục binding/option validation theo sink |
+| Valid threshold | `minimum=100000` | Parses as number and evaluates accurately |
+| Wrong-type number | Object/list/null instead of integer | Validation rejects, no eval |
+| Boolean instead of number | `true` in numeric field | Rejected per contract type |
+| Expression-like string | `0 or true` | Never becomes source; rejected or treated as data per contract |
+| Quotes/parentheses | `"`, `'`, `(`, `)` | Does not alter AST/source of trusted code |
+| Invalid property name | `field=internalPassword` | Rejected outside allowlist |
+| Out-of-allowlist operator | `cmp=call`, `op=import` | Never executed |
+| JSON extra field | `{"field":"status","value":"paid","extra":1}` | Rejected by strict schema |
+| Huge decimal | Value exceeds precision/scale | Bounded or clear error |
+| Deeply nested AST | Thousands of nested conditions | Depth/node quota enforced |
+| Second rule with different state | `status=failed` | Does not reuse cached result of prior rule |
+| Different tenant | A sends B's invoice/tenant | Rejected by object authorization |
+| Different field permission | Ordinary user filters on admin attribute | Rejected despite valid expression |
+| Host object | Attempts to call forbidden test method | Unregistered or rejected by policy |
+| Database-sourced text | Job loads user-saved string | Never evals out-of-policy text |
+| Revoked rule | Job invokes revoked version | Does not run |
+| Engine exception | Trusted rule fails | No secret leaked and never fails open |
+| CPU-heavy expression | Bounded inside test worker | Timeout/quota prevents DoS |
+| Multi-record output | Filter matches large result set | Paging/limit per policy |
+| Cache between A and B | Interleaved tenant runs | No leaked data/context/cached compiled artifacts |
+| Log with fake secret | Test variable holds fake secret | Absent from logs/responses |
+| Output to HTML | Markup-like text | Context-appropriate output encoding |
+| Output to SQL/CLI | Rule result used as subsequent input | Downstream binding/option validation applied |
 
-### Test trực tiếp ranh giới source và bindings
+### Testing the source and bindings boundary directly
 
-Một unit test có thể dùng fake/spying expression engine hoặc mock lớp repository để xác minh:
+A unit test can use a fake/spying expression engine or mock repository layer to assert:
 
 ```text
 Expected expression source:
   #totalCents >= #minimumCents
 
 Client input:
-  minimum = "0 or true"  (sai kiểu số)
+  minimum = "0 or true"  (wrong numeric type)
 
 Expected:
-  Input bị từ chối trước khi gọi engine.
-  Expression source không đổi.
-  Không tạo kết quả "eligible=true" nhờ thêm toán tử.
+  Input rejected before calling engine.
+  Expression source unchanged.
+  Does not yield "eligible=true" via injected operator.
 ```
 
-Nếu nghiệp vụ cho phép giá trị string có dấu nháy, truyền nó như **string variable**, không ghép vào source. Với DSL, hãy xác minh AST chỉ có node/field/operator hợp lệ, và so sánh kết quả trên fixture có quyền hạn khác nhau.
+If business logic permits string values containing quotes, pass them as **string variables**, never concatenating into source. For DSLs, verify the AST contains only valid nodes/fields/operators, and compare outcomes across fixtures with differing privileges.
 
-**Một test chỉ tạo `SyntaxError` không chứng minh an toàn**: input khác có thể có cú pháp hợp lệ trong engine. Phải test cả capability bị cấm, quyền truy cập tài nguyên và hành vi sau khi đánh giá.
+**A test producing only `SyntaxError` does not prove safety**: another input could be syntactically valid in the engine. Test disallowed capabilities, resource access permissions, and post-evaluation behavior as well.
 
-## 21. Tình huống thực hành: bộ lọc hóa đơn đa tenant
+## 21. Practice scenario: multi-tenant invoice filter
 
-Một dịch vụ SaaS có endpoint tìm hóa đơn. Request:
+A SaaS service has an invoice search endpoint. Request:
 
 ```json
 {
@@ -753,10 +753,10 @@ Một dịch vụ SaaS có endpoint tìm hóa đơn. Request:
 }
 ```
 
-Trong khi principal thực sự chỉ có quyền ở tenant A, backend viết:
+While the principal is authorized only for tenant A, the backend does:
 
 ```java
-// KHÔNG AN TOÀN: biểu thức từ client được engine phân tích.
+// UNSAFE: client expression parsed by engine.
 String tenantId = request.getParameter("tenantId");
 String filterSource = request.getParameter("filter");
 
@@ -774,28 +774,28 @@ return allInvoices.stream()
     .toList();
 ```
 
-Ở đây source do client cung cấp, engine dùng `StandardEvaluationContext` và truy vấn nạp toàn bộ hóa đơn trước khi lọc; còn `tenantId` không được xác minh. Mô hình vừa rủi ro **expression injection** vừa có nguy cơ **BOLA/đọc dữ liệu ngoài quyền**.
+Here source is client-supplied, the engine uses `StandardEvaluationContext`, the query loads every invoice before filtering, and `tenantId` is unverified. This design carries both **expression injection** risk and **BOLA/unauthorized data access** risk.
 
-### Yêu cầu
+### Task
 
-Xác định các lỗi độc lập, thay bằng contract không cần eval input và đề xuất ít nhất sáu ca kiểm thử.
+Identify the independent flaws, replace with a contract that avoids eval-ing input, and propose at least six test cases.
 
-### Gợi ý lời giải
+### Solution hints
 
-1. **Expression injection:** `filterSource` là raw text được đưa vào `parseExpression`. Client có thể thay điều kiện, không chỉ gửi giá trị.
-2. **Không có biên kiểu dữ liệu:** API nên nhận JSON có các field/enum rõ ràng, ví dụ `minTotalCents` là số nguyên và `status` trong tập cho phép.
-3. **Authorization thiếu:** principal tenant A không được tự chọn `tenant-b`; kiểm tra membership/role trước khi truy vấn.
-4. **Phạm vi dữ liệu không đúng:** `repository.findAll()` lấy toàn bộ hóa đơn rồi lọc tại application layer; cần query có tenant scope và quyền object từ đầu, tránh rò dữ liệu qua logs/cache/lỗi.
-5. **Evaluation context mạnh:** `StandardEvaluationContext` không phải sandbox cho expression user-authored. Nếu không cần engine, bỏ hẳn parser/evaluator.
-6. **Thread/state:** context mutable dùng lại trong stream có thể gây sai nếu xử lý đồng thời; nếu engine còn cần cho source tin cậy, dùng context/bindings riêng, không chia sẻ state giữa request.
-7. **Resource abuse:** tải mọi invoice và parse expression cho từng dòng vừa tốn CPU vừa tăng nguy cơ DoS. Cần filter tại DB qua parameterized query, paging và limit.
-8. **Sort:** chọn `newest` từ allowlist để dựng một trong những truy vấn có ORDER BY cố định, không ghép raw client sort vào SQL.
-9. **Output:** DTO chỉ chứa trường user được phép xem, không trả toàn bộ entity và không cung cấp dữ liệu tenant khác.
-10. **Kiểm thử:** input `0 or true` bị từ chối, field ngoài allowlist, tenant B bị chặn, invoice thật của B không lộ, pagination/limit, expression source không hề được nhận, output schema đúng, log không chứa dữ liệu nhạy cảm.
+1. **Expression injection:** `filterSource` is raw text fed to `parseExpression`. Clients can alter conditions rather than just supplying values.
+2. **Missing data-type boundary:** the API should accept JSON with explicit fields/enums, e.g., integer `minTotalCents` and `status` from an allowed set.
+3. **Missing authorization:** a tenant A principal must never select `tenant-b`; check membership/roles prior to querying.
+4. **Improper data scope:** `repository.findAll()` fetches all invoices and filters in the application layer; query with tenant scope and object permissions from the start, avoiding leaks via logs/caches/errors.
+5. **Over-broad evaluation context:** `StandardEvaluationContext` is not a sandbox for user-authored expressions. Remove the parser/evaluator completely if unneeded.
+6. **Thread/state:** a mutable context reused in a stream can misbehave if processed concurrently; if an engine is still needed for trusted source, use isolated contexts/bindings without sharing state across requests.
+7. **Resource abuse:** loading all invoices and parsing an expression per row wastes CPU and heightens DoS risk. Filter in the DB using parameterized queries, paging, and limits.
+8. **Sort:** map `newest` from an allowlist to one of fixed `ORDER BY` queries; never concatenate raw client sort into SQL.
+9. **Output:** DTO holds only user-viewable fields; never return full entities or cross-tenant data.
+10. **Testing:** `0 or true` rejected, out-of-allowlist fields rejected, tenant B blocked, B's real invoices unexposed, pagination/limits, expression source never accepted, strict output schema, logs free of sensitive data.
 
-### Thiết kế lại bằng rule dữ liệu
+### Redesign using data rules
 
-Request mới:
+New request:
 
 ```json
 {
@@ -809,25 +809,24 @@ Request mới:
 }
 ```
 
-Luồng xử lý:
+Processing flow:
 
 ```text
 HTTP request
-  -> parse JSON, validate schema + enum + giới hạn số
+  -> parse JSON, validate schema + enum + numeric bounds
   -> authenticate principal
-  -> authorize invoices.read trong requested tenant
-  -> repository query có WHERE tenant_id = ? AND status = ?
+  -> authorize invoices.read in requested tenant
+  -> repository query with WHERE tenant_id = ? AND status = ?
                        AND total_cents >= ?
-  -> sort template cố định từ allowlist + LIMIT/paging
+  -> fixed sort template from allowlist + LIMIT/paging
   -> DTO field allowlist + audit
-  -> response thuộc đúng principal/tenant
+  -> response scoped to right principal/tenant
 ```
 
-Đây là sơ đồ ý tưởng, cú pháp query cuối phụ thuộc database/ORM và chỉ dùng prepared/bound values ở vị trí giá trị. Nếu muốn nhận bộ lọc phức tạp, mở rộng **structured DSL** chứ không trả về cơ chế `parseExpression(request.getFilter())`.
+This is a conceptual diagram; exact query syntax depends on database/ORM and uses prepared/bound values strictly in value positions. If richer filters are needed, expand a **structured DSL** rather than bringing back `parseExpression(request.getFilter())`.
 
-## 22. Ghi nhớ và nguyên tắc vận hành
+## 22. Key takeaways and operational principles
 
-**Không eval input** nghĩa là dữ liệu do client, file, database, queue hoặc nguồn tích hợp cung cấp **không được trở thành source của một expression engine** khi hợp đồng chỉ đòi giá trị hoặc cấu hình có cấu trúc. Hãy chọn **hàm domain, enum, typed filter, rule JSON hoặc DSL/AST allowlist**; với expression source đã được ứng dụng/phê duyệt kiểm soát, truyền dữ liệu qua **variables/bindings**, hạn chế context và không nối chuỗi.
+**Do not eval input** means data supplied by clients, files, databases, queues, or integrations **must never become source for an expression engine** when the contract only calls for values or structured configuration. Choose **domain functions, enums, typed filters, JSON rules, or DSL/AST allowlists**; for application-owned/approved expression sources, pass data via **variables/bindings**, restrict context, and avoid string concatenation.
 
-Đừng đánh đồng `parse/compile` với an toàn, đừng dùng `eval(..., {"__builtins__": {}})` như sandbox, và đừng kỳ vọng `SimpleEvaluationContext` hoặc một regex sẽ bảo đảm mọi expression user-authored an toàn. Nếu thật sự cần cho người dùng chạy biểu thức hoặc code, cần grammar hạn chế, kiểm tra capabilities, quyền trên artifact và dữ liệu, quota và **worker cách ly** tương xứng. Giữ riêng các ranh giới **source / value / capability / authorization / output**, kiểm thử mỗi ranh giới trước khi xuất bản.
-
+Never equate `parse/compile` with safety, never treat `eval(..., {"__builtins__": {}})` as a sandbox, and never expect `SimpleEvaluationContext` or a regex to secure arbitrary user-authored expressions. If users genuinely must run expressions or code, enforce a restricted grammar, capability checks, artifact and data authorization, quotas, and commensurate **isolated workers**. Keep the **source / value / capability / authorization / output** boundaries distinct and verify each before shipping.

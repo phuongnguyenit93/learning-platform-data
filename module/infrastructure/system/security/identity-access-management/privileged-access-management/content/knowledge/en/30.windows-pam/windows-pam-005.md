@@ -1,140 +1,140 @@
 # PowerShell transcription
 
-## 1. Mục tiêu và bối cảnh Windows PAM
+## 1. Objectives and Windows PAM context
 
-Trong Windows PAM, việc cấp quyền quản trị có thời hạn mới trả lời câu hỏi **ai được phép làm gì**. Khi phiên đã kết thúc, tổ chức còn cần xác định người vận hành đã thực hiện thao tác nào, kết quả nhìn thấy ra sao và bằng chứng đang được bảo vệ ở đâu. PowerShell transcription bổ sung một bản ghi văn bản để phục vụ nhu cầu đó.
+In Windows PAM, granting time-bound administrative privileges only answers **who is allowed to do what**. Once a session ends, the organization also needs to determine which actions the operator ran, what output appeared, and where the evidence is protected. PowerShell transcription adds a text record to serve that need.
 
-Ví dụ, kỹ sư được PAM cấp quyền vào máy `APP-WIN-12` trong 20 phút để kiểm tra một dịch vụ. Ticket ghi “chẩn đoán trạng thái dịch vụ”, nhưng chỉ có thời điểm đăng nhập và đăng xuất thì chưa đủ để đánh giá nội dung công việc. Transcript có thể cung cấp ngữ cảnh lệnh và kết quả, sau đó được nối với phiên PAM, danh tính cá nhân và log trên máy đích.
+For example, an engineer is granted PAM access to `APP-WIN-12` for 20 minutes to inspect a service. The ticket states "diagnose service status," yet logon and logoff timestamps alone are not enough to evaluate the work performed. A transcript can provide command and output context, which is then linked to the PAM session, individual identity, and target machine logs.
 
-Sau bài học, bạn cần làm được các việc sau:
+After this lesson, you should be able to:
 
-- Giải thích transcript cung cấp loại bằng chứng nào và những khoảng trống nào vẫn còn.
-- Phân biệt ghi phiên chủ động bằng cmdlet với cấu hình ghi phiên qua chính sách.
-- Thiết kế nơi lưu, quyền truy cập, thu gom và kiểm tra tính toàn vẹn của transcript.
-- Gắn bản ghi với tài khoản quản trị, phiên PAM, ticket và phạm vi JIT/JEA.
-- Kiểm thử được trường hợp thiếu output, mất kết nối, không ghi được file và lộ dữ liệu nhạy cảm.
+- Explain what kind of evidence transcripts provide and which gaps still remain.
+- Distinguish proactive cmdlet-based recording from policy-based transcription configuration.
+- Design storage location, access permissions, collection, and integrity checking for transcripts.
+- Tie records to administrative accounts, PAM sessions, tickets, and JIT/JEA scope.
+- Test scenarios involving missing output, connection loss, inability to write files, and sensitive data exposure.
 
-Phạm vi của bài là ghi nhận hoạt động PowerShell trong quản trị Windows. Các ví dụ thực hành chỉ đọc thông tin hệ thống; không thay đổi dịch vụ, tài khoản hay chính sách bảo mật trên máy đang học.
+This lesson covers recording PowerShell activity in Windows administration. Practice examples only read system information; they do not alter services, accounts, or security policies on the learning machine.
 
-## 2. Transcript là gì?
+## 2. What is a transcript?
 
-`Start-Transcript` tạo bản ghi văn bản cho một phần hoặc toàn bộ phiên PowerShell. Các lệnh nhập tương tác và output được host thể hiện là dữ liệu quan trọng của bản ghi. `Stop-Transcript` kết thúc lần ghi đã bắt đầu. Tham số `-IncludeInvocationHeader` bổ sung thông tin thời gian gọi lệnh; `-NoClobber` giúp tránh ghi đè một file đã tồn tại. Đây là các khả năng được mô tả trong [tài liệu Start-Transcript của Microsoft](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.host/start-transcript?view=powershell-7.5).
+`Start-Transcript` creates a text record for part or all of a PowerShell session. Interactive commands entered and output rendered by the host are the key contents of the record. `Stop-Transcript` ends recording that was started. `-IncludeInvocationHeader` adds command-invocation timestamps; `-NoClobber` avoids overwriting an existing file. These capabilities are described in [Microsoft's Start-Transcript documentation](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.host/start-transcript?view=powershell-7.5).
 
-Có thể hình dung transcript là nhật ký văn bản của đường thực thi PowerShell đang được theo dõi. Nó hữu ích khi cần đọc lại diễn biến công việc, nhưng không phải video màn hình, bản sao toàn bộ bộ nhớ tiến trình hay bộ ghi mọi hành động trên Windows.
+Think of a transcript as a text log of the monitored PowerShell execution path. It is useful for reviewing session flow, yet it is not a screen video, a full process memory dump, or a recorder of every action on Windows.
 
-Một bản ghi thường có phần đầu phiên, nội dung công việc và phần kết thúc. Mẫu dưới đây chỉ minh họa ý nghĩa các trường, không phải định dạng cố định cho mọi phiên bản và host:
+A record typically has a session header, work body, and footer. The sample below only illustrates field meanings, not a fixed format across all versions and hosts:
 
 ```text
 PowerShell transcript start
-Start time: <thời điểm bắt đầu>
-Username: <danh tính của phiên>
-RunAs User: <danh tính thực thi nếu có>
-Machine: <máy chạy PowerShell>
-Host Application: <host và tham số khởi chạy>
-Process ID: <PID trong thời gian tồn tại tiến trình>
-PSVersion: <phiên bản engine>
+Start time: <start timestamp>
+Username: <session identity>
+RunAs User: <execution identity if applicable>
+Machine: <machine running PowerShell>
+Host Application: <host and launch arguments>
+Process ID: <PID for process lifetime>
+PSVersion: <engine version>
 ...
 PAM_META {"pamSessionId":"PAM-LAB-0042","ticketId":"CHG-LAB-0027"}
 ...
 PowerShell transcript end
-End time: <thời điểm kết thúc>
+End time: <end timestamp>
 ```
 
-Không viết bộ phân tích production chỉ bằng cách giả định mọi bản ghi đều có đầy đủ chính xác các dòng trên. Cần kiểm thử định dạng trên từng engine, host, ngôn ngữ và kiểu phiên thực tế. Transcript có thể bị gián đoạn trước khi có phần kết thúc.
+Do not write production parsers assuming every record contains these exact lines verbatim. Format must be tested across actual engines, hosts, locales, and session types. A transcript can also be interrupted before writing a footer.
 
-### 2.1. Những kết luận có thể và không thể rút ra
+### 2.1. Conclusions you can and cannot draw
 
-Nếu một transcript có output `Status = Running`, bạn có bằng chứng rằng phiên đã ghi nhận một kết quả như vậy tại thời điểm đó. Bạn chưa có bằng chứng độc lập rằng dịch vụ tiếp tục chạy sau phiên hoặc người vận hành không thực hiện hành động qua kênh khác.
+If a transcript shows `Status = Running`, you have evidence that the session recorded such output at that time. You do not yet have independent proof that the service continued running after the session or that the operator did not act through another channel.
 
-Nếu transcript không có một lệnh thay đổi cấu hình, cũng chưa thể kết luận lệnh đó không xảy ra. Cần xem độ bao phủ ghi log, các engine khác, remoting, công cụ native và tình trạng thu gom.
+If a transcript lacks a configuration-change command, you likewise cannot conclude the command did not occur. You must check logging coverage, other engines, remoting, native tools, and collection status.
 
-Trong PAM, kết luận điều tra phải dựa trên **nhiều nguồn bằng chứng phù hợp với hành động cần chứng minh**, không dựa riêng vào việc có một file văn bản.
+In PAM, investigative conclusions must rely on **multiple evidence sources matched to the action to be proven**, not solely on the presence of a text file.
 
-## 3. Vị trí của transcription trong hệ thống bằng chứng
+## 3. Role of transcription in the evidence system
 
-Các nguồn sau trả lời những câu hỏi khác nhau:
+These sources answer different questions:
 
-| Nguồn dữ liệu | Câu hỏi thường hỗ trợ | Điều cần kiểm tra thêm |
+| Data source | Questions usually supported | Additional checks needed |
 | --- | --- | --- |
-| Transcript PowerShell | Phiên đã ghi nhận diễn biến và kết quả văn bản nào? | Độ bao phủ host, output bị thiếu, tính toàn vẹn file |
-| Script Block Logging | Engine đã xử lý nội dung script nào? | Chính sách, engine, nơi nhận sự kiện và dữ liệu nhạy cảm |
-| Module Logging | Hoạt động pipeline của module được chọn là gì? | Danh sách module và mức độ chi tiết thực tế |
-| Nhật ký PAM | Ai yêu cầu, ai phê duyệt, được cấp quyền gì và trong bao lâu? | Liên kết từ danh tính cá nhân đến tài khoản thực thi |
-| Nhật ký Windows hoặc ứng dụng đích | Hành động có tạo ra thay đổi hoặc sự kiện tương ứng không? | Chính sách audit của đối tượng và độ trễ thu gom |
-| Session recording của PAM | Người vận hành tương tác qua đường truy cập được ghi như thế nào? | Kênh ngoài phiên, khả năng tìm kiếm và quyền xem recording |
+| PowerShell Transcript | What sequence and text output did the session record? | Host coverage, missing output, file integrity |
+| Script Block Logging | Which script content did the engine process? | Policy, engine, event destination, and sensitive data |
+| Module Logging | What was the pipeline activity of selected modules? | Module list and actual detail level |
+| PAM logs | Who requested, who approved, what privilege, and for how long? | Mapping from individual identity to execution account |
+| Windows or target app logs | Did the action produce corresponding changes or events? | Object audit policy and collection delay |
+| PAM session recording | How was operator interaction over the access path recorded? | Out-of-session channels, searchability, viewing permissions |
 
-Tên “invocation header” của transcript không đồng nghĩa với việc bật Script Block Invocation Logging. Đây là hai cơ chế khác nhau; khi lập baseline phải ghi rõ đang cấu hình thành phần nào.
+The transcript "invocation header" name is not synonymous with enabling Script Block Invocation Logging. Those are two separate mechanisms; baselines must clearly state which component is configured.
 
-Một kiến trúc tham khảo cho hệ thống có jump host và máy đích:
+A reference architecture for a system with a jump host and target machine:
 
 ```mermaid
 flowchart LR
-    U[Danh tính cá nhân] --> P[PAM: phê duyệt và cấp quyền JIT]
-    P --> J[Jump host hoặc phiên truy cập]
-    J --> W[PowerShell trên máy Windows đích]
-    W --> T[Transcript tại điểm thực thi]
-    W --> E[Nhật ký engine và hệ điều hành]
-    T --> C[Dịch vụ thu gom]
-    C --> A[Kho bằng chứng được bảo vệ]
-    P --> I[Chỉ mục tương quan]
+    U[Individual identity] --> P[PAM: approval and JIT grant]
+    P --> J[Jump host or access session]
+    J --> W[PowerShell on target Windows machine]
+    W --> T[Transcript at execution point]
+    W --> E[Engine and OS logs]
+    T --> C[Collector service]
+    C --> A[Protected evidence store]
+    P --> I[Correlation index]
     E --> I
     A --> I
-    I --> R[Kiểm toán và điều tra]
+    I --> R[Audit and investigation]
 ```
 
-Sơ đồ là đề xuất thiết kế, không có nghĩa PowerShell tự kết nối các thành phần này. Cần triển khai riêng việc thu gom, kiểm tra giao nhận và tương quan định danh.
+The diagram is a design proposal and does not imply PowerShell automatically connects these components. Collection, delivery verification, and identity correlation must be implemented separately.
 
-## 4. Ba cách đưa transcription vào vận hành
+## 4. Three ways to operationalize transcription
 
-### 4.1. Bắt đầu chủ động trong một phiên hoặc script
+### 4.1. Starting proactively inside a session or script
 
-Người vận hành hoặc script gọi `Start-Transcript`, thực hiện công việc rồi gọi `Stop-Transcript`. Cách này phù hợp để học cơ chế và bổ sung khả năng chẩn đoán cho một workflow cụ thể.
+The operator or script calls `Start-Transcript`, performs the work, and calls `Stop-Transcript`. This fits learning the mechanism and adding diagnostics to a specific workflow.
 
-Tuy nhiên, thao tác tự nguyện không đủ làm baseline duy nhất cho tài khoản đặc quyền. Người dùng có thể quên bắt đầu, chọn nhầm nơi lưu hoặc mở một phiên khác. File profile cũng chỉ hữu ích trong các đường khởi chạy thực sự nạp profile đó; nó không chứng minh mọi phiên đã được ghi.
+However, voluntary invocation is insufficient as the sole baseline for privileged accounts. Users can forget to start it, choose the wrong save location, or open a different session. Profile files also help only in launch paths that actually load that profile; they do not prove every session was recorded.
 
-### 4.2. Bật qua chính sách quản trị tập trung
+### 4.2. Enabling via centralized administrative policy
 
-Chính sách **Turn on PowerShell Transcription** cung cấp cơ chế cấu hình transcription cho các phiên thuộc phạm vi chính sách. Với PowerShell 7, Microsoft cung cấp Administrative Templates riêng dưới nhánh `PowerShell Core`; có tùy chọn sử dụng giá trị chính sách Windows PowerShell tương ứng. Vì vậy cần kiểm tra engine thực tế thay vì mặc định một GPO bao phủ cả `powershell.exe` và `pwsh.exe`. Tham khảo [Group Policy settings cho PowerShell](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_group_policy_settings?view=powershell-7.5).
+The **Turn on PowerShell Transcription** policy provides a mechanism to configure transcription for sessions within policy scope. For PowerShell 7, Microsoft provides separate Administrative Templates under `PowerShell Core`, with an option to use corresponding Windows PowerShell policy values. Therefore, check the actual engine rather than assuming one GPO covers both `powershell.exe` and `pwsh.exe`. Refer to [Group Policy settings for PowerShell](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_group_policy_settings?view=powershell-7.5).
 
-Một quy trình triển khai nên có các bước:
+A deployment workflow should include:
 
-1. Kiểm kê Windows PowerShell 5.1, PowerShell 7 và host nhúng engine đang được sử dụng.
-2. Xác định nhóm máy quản trị, máy đích, tài khoản và endpoint cần ghi.
-3. Cấu hình chính sách transcription, invocation header nếu cần và thư mục đầu ra.
-4. Áp dụng thử trên nhóm pilot đại diện cho những kiểu phiên khác nhau.
-5. Mở phiên mới sau khi chính sách đã có hiệu lực, rồi tạo hoạt động kiểm thử vô hại.
-6. Kiểm tra file được sinh và bản sao đã đến kho tập trung.
-7. Chỉ mở rộng khi có bằng chứng về độ bao phủ và cảnh báo sự cố ghi log.
+1. Inventory Windows PowerShell 5.1, PowerShell 7, and engine-embedding hosts in use.
+2. Identify administrative machines, target machines, accounts, and endpoints requiring recording.
+3. Configure transcription policy, invocation headers if needed, and output directory.
+4. Pilot on a group representative of the different session types.
+5. Open a new session after policy takes effect, then generate harmless test activity.
+6. Verify files are generated and copies reach the central store.
+7. Expand only with evidence of coverage and logging-failure alerts.
 
-Trên Windows PowerShell, giao diện Group Policy thường đặt các thiết lập liên quan trong nhánh `Administrative Templates > Windows Components > Windows PowerShell`. Với PowerShell 7 cần xem template và tùy chọn tương ứng của bản cài đặt. Không dùng ảnh chụp GPO từ một máy làm bằng chứng rằng mọi máy đã nhận cấu hình đúng.
+On Windows PowerShell, Group Policy UI typically places related settings under `Administrative Templates > Windows Components > Windows PowerShell`. For PowerShell 7, inspect templates and options for the installed build. Do not use a GPO screenshot from one machine as proof that every machine received the right configuration.
 
-### 4.3. Ghi transcript tại endpoint JEA
+### 4.3. Recording transcripts at a JEA endpoint
 
-JEA có thể cấu hình thư mục transcript trong session configuration bằng `TranscriptDirectory`. Tài liệu Microsoft giải thích transcript của JEA giúp nối người kết nối với danh tính run-as và lệnh thực hiện; điều này đặc biệt hữu ích khi nhiều người sử dụng cùng một danh tính thực thi. Xem [JEA session configurations](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/session-configurations?view=powershell-7.5).
+JEA can configure a transcript directory in the session configuration using `TranscriptDirectory`. Microsoft documentation explains that JEA transcripts help link the connecting user to the run-as identity and executed commands; this is especially useful when multiple people share one execution identity. See [JEA session configurations](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/session-configurations?view=powershell-7.5).
 
-Ví dụ một đoạn cấu hình minh họa:
+Illustrative configuration snippet:
 
 ```powershell
 @{
     SessionType = 'RestrictedRemoteServer'
     TranscriptDirectory = 'C:\ProgramData\PAM\JEA-Transcripts'
-    # Các role, danh tính run-as và quyền truy cập được thiết kế riêng.
+    # Roles, run-as identities, and access rights are designed separately.
 }
 ```
 
-Đoạn trên không phải endpoint JEA hoàn chỉnh. Trước khi đăng ký endpoint, cần thiết kế role capability, danh tính thực thi, quyền truy cập và ACL thư mục. Bật transcript không làm một endpoint quyền rộng trở thành endpoint least privilege.
+This snippet is not a complete JEA endpoint. Before registering the endpoint, design role capabilities, execution identity, access permissions, and directory ACLs. Enabling transcripts does not turn a broad-privilege endpoint into a least-privilege endpoint.
 
-## 5. Thực hành ghi một phiên an toàn
+## 5. Safely practicing recording a session
 
-### 5.1. Điều kiện thực hành
+### 5.1. Practice prerequisites
 
-Thực hiện trong một phiên PowerShell dành riêng cho bài lab, bằng tài khoản thông thường nếu đủ quyền đọc thông tin. Nếu phiên đang được transcription tự động quản lý, dùng phiên lab hoặc quy trình được quản trị viên quy định; không cố dừng cơ chế ghi phiên của tổ chức.
+Run inside a PowerShell session dedicated to the lab, using a regular account if it has enough read permissions. If the session is already managed by automatic transcription, use a lab session or administrator-specified procedure; do not attempt to disable organizational recording mechanisms.
 
-Thư mục dưới `$env:TEMP` chỉ dùng cho bài học. Nó không đại diện cho kho bằng chứng production vì người dùng có thể sửa hoặc xóa dữ liệu tại đó.
+Directories under `$env:TEMP` are only for the exercise. They do not represent a production evidence store because users can edit or delete data there.
 
-### 5.2. Mẫu script chỉ đọc
+### 5.2. Read-only script template
 
-Script tạo tên file riêng cho mỗi lần chạy, ghi metadata giả lập, đọc phiên bản engine, tiến trình hiện tại và dịch vụ Windows Event Log. Các biến ticket và session chỉ là mã lab, không phải thông tin được PAM xác thực.
+The script creates a unique filename per run, writes mock metadata, reads engine version, current process, and the Windows Event Log service. Ticket and session variables are lab IDs only, not PAM-authenticated data.
 
 ```powershell
 $pamLabRoot = Join-Path -Path $env:TEMP -ChildPath 'PamTranscriptLab'
@@ -185,20 +185,20 @@ Get-Item -LiteralPath $pamTranscriptPath |
 Get-FileHash -LiteralPath $pamTranscriptPath -Algorithm SHA256
 ```
 
-Các điểm thiết kế cần hiểu:
+Design points to understand:
 
-- Một GUID cho mỗi lần chạy giảm nguy cơ trùng tên giữa các phiên đồng thời.
-- `-ErrorAction Stop` làm lỗi khởi tạo transcript trở thành lỗi dừng của đoạn lab, trước khi phần công việc được thực hiện.
-- Biến cờ chỉ yêu cầu dừng transcript sau khi lần bắt đầu của script thành công.
-- `finally` giúp đóng file khi luồng chạy thoát bình thường hoặc gặp lỗi có thể xử lý; không bảo đảm được chạy khi tiến trình bị kết thúc cưỡng bức hoặc máy mất điện.
-- `Out-Default` buộc luồng kết quả của khối công việc đi qua bước hiển thị trước khi đóng transcript. Đây là xử lý cho đường output trong ví dụ, không phải bảo đảm thu được mọi byte của mọi ứng dụng.
-- Hash được tính sau khi transcript đã đóng. Hash tính trên file còn đang ghi sẽ không đại diện cho nội dung cuối cùng.
+- A GUID per run reduces filename collision risk across concurrent sessions.
+- `-ErrorAction Stop` turns transcript initialization failure into a terminating error for the lab block before work executes.
+- The flag variable requests stopping the transcript only after the script's start call succeeded.
+- `finally` helps close the file on normal exit or handleable errors; it is not guaranteed to run on forced process termination or power loss.
+- `Out-Default` forces the work block's output stream through host formatting before stopping the transcript. This handles the output path in the example, not a guarantee of capturing every byte of every application.
+- The hash is computed after the transcript is closed. A hash computed while a file is still being written does not represent final contents.
 
-Mẫu này phục vụ quan sát bằng văn bản nên đưa kết quả ra host. Nếu script production còn phải trả object cho chương trình gọi, cần thiết kế riêng đường kết quả có cấu trúc và đường bằng chứng; không thay toàn bộ output bằng `Out-Default` rồi làm hỏng giao diện của script.
+This sample serves text observation by sending results to the host. If a production script must also return objects to a caller, design the structured output stream and the evidence stream separately; do not replace all output with `Out-Default` and break the script's interface.
 
-### 5.3. Đọc lại và kiểm chứng
+### 5.3. Reading back and verifying
 
-Trong cùng phiên lab, sau khi script hoàn tất:
+In the same lab session, after the script finishes:
 
 ```powershell
 Get-Content -LiteralPath $pamTranscriptPath
@@ -206,249 +206,249 @@ Select-String -LiteralPath $pamTranscriptPath `
     -Pattern 'PAM_META', 'PAM_LAB_RESULT', 'EventLog'
 ```
 
-Đối chiếu rằng mã `runId` khớp, metadata xuất hiện, output công việc có trong file và file có phần kết thúc phù hợp. Nếu script gặp lỗi trước khi hoàn thành, không đòi hỏi marker thành công; phải phân loại lần chạy là lỗi hoặc chưa đủ bằng chứng.
+Verify that `runId` matches, metadata appears, work output is in the file, and the file has an appropriate footer. If the script errored before completion, do not require the success marker; classify the run as failed or insufficient evidence.
 
-Việc tìm thấy một chuỗi chỉ chứng minh chuỗi đó nằm trong file. Nó không chứng minh toàn bộ công việc thành công, tất cả lệnh đã được ghi hoặc nội dung chưa từng bị chỉnh sửa.
+Finding a string only proves that string resides in the file. It does not prove the entire job succeeded, all commands were recorded, or the contents were never modified.
 
-## 6. Vì sao output có thể bị thiếu?
+## 6. Why can output be missing?
 
-PowerShell xử lý object trong pipeline trước khi chuyển chúng thành nội dung hiển thị. Một script có thể phát object nhưng kết thúc transcription trước khi formatter thực sự đưa chúng ra host. Microsoft mô tả tình huống này và cách gọi `Out-Default` trước khi dừng ghi trong [Limitations of PowerShell transcripts](https://learn.microsoft.com/en-us/powershell/scripting/learn/deep-dives/output-missing-from-transcript).
+PowerShell processes objects in the pipeline before converting them into display content. A script can emit objects yet end transcription before the formatter actually writes them to the host. Microsoft describes this scenario and calling `Out-Default` before stopping recording in [Limitations of PowerShell transcripts](https://learn.microsoft.com/en-us/powershell/scripting/learn/deep-dives/output-missing-from-transcript).
 
-Ví dụ dễ tạo kỳ vọng sai:
+An example prone to false expectations:
 
 ```powershell
-# Chỉ minh họa vấn đề thứ tự hiển thị, không phải mẫu vận hành.
+# Illustrates display ordering issue only, not an operational template.
 Start-Transcript -Path $pamTranscriptPath -NoClobber
 Get-Process -Id $PID | Select-Object Id, ProcessName
 Stop-Transcript
 ```
 
-Trong một số đường chạy, người học thấy object trên màn hình sau khi script kết thúc và cho rằng transcript cũng chứa nó. Cần mở file để kiểm tra, không suy luận từ những gì vừa thấy trên console.
+In some execution paths, learners see objects on screen after the script finishes and assume the transcript contains them too. Open the file to inspect rather than inferring from what just appeared on the console.
 
-Các khoảng trống khác phải đưa vào kế hoạch kiểm thử:
+Other gaps to include in the test plan:
 
-| Tình huống | Vì sao cần lưu ý | Hướng kiểm chứng |
+| Scenario | Why it matters | Verification approach |
 | --- | --- | --- |
-| Output chuyển thẳng vào file | Nội dung không đi qua đường hiển thị đang quan sát | Kiểm tra artifact riêng và log ứng dụng |
-| Tiến trình con hoặc cửa sổ khác | Có thể không thuộc host đang ghi | Kiểm tra phiên mới và telemetry tiến trình |
-| Background job hoặc tác vụ bất đồng bộ | Kết quả có thể chỉ được nhận sau khi transcript đóng | Nhận output trong khoảng ghi hoặc lưu kết quả riêng |
-| Remoting | Client và server có danh tính, host và phạm vi log khác nhau | Thử từng endpoint và thu thập phía thực thi |
-| Host nhúng engine | Hành vi hiển thị và hỗ trợ ghi phiên cần được xác nhận | Kiểm thử chính ứng dụng được triển khai |
-| Output rất dài, lỗi, ký tự Unicode | Có thể khó phân tích hoặc bị cắt ở một thành phần downstream | So sánh mẫu đầu cuối và giới hạn collector |
-| Tiến trình dừng đột ngột | File có thể chưa kết thúc hoặc chưa được thu gom | Đánh dấu bản ghi chưa hoàn tất và đối chiếu nguồn khác |
+| Output redirected straight to file | Content bypasses observed display stream | Inspect separate artifacts and application logs |
+| Child processes or separate windows | May not belong to the recorded host | Inspect new sessions and process telemetry |
+| Background jobs or async tasks | Results may arrive only after transcript closes | Receive output inside recording window or log separately |
+| Remoting | Client and server have different identities, hosts, and log scopes | Test each endpoint and collect on execution side |
+| Engine-embedding host | Display behavior and recording support need confirmation | Test the exact deployed application |
+| Very large outputs, errors, Unicode | Hard to parse or truncated by downstream components | Compare end-to-end samples and collector limits |
+| Abrupt process termination | File may lack footer or remain uncollected | Flag incomplete records and correlate other sources |
 
-Từ các tình huống này có thể suy ra yêu cầu vận hành: chính sách bao phủ phải dựa trên kiểm thử các đường sử dụng, không dựa riêng vào tên sản phẩm hoặc trạng thái “Enabled”.
+From these scenarios comes an operational requirement: coverage policy must be based on testing actual usage paths, not solely on product names or an "Enabled" status.
 
-## 7. Thiết kế lưu trữ cho môi trường đặc quyền
+## 7. Storage design for privileged environments
 
-### 7.1. Ghi trực tiếp lên share hay dùng vùng đệm cục bộ?
+### 7.1. Write directly to a share or buffer locally?
 
-Hai phương án phổ biến đều có đánh đổi:
+Both common options carry trade-offs:
 
-| Tiêu chí | Ghi trực tiếp vào share tập trung | Ghi cục bộ rồi thu gom |
+| Criterion | Write directly to central share | Write locally then collect |
 | --- | --- | --- |
-| Phụ thuộc mạng lúc tạo log | Cao hơn | Có thể tiếp tục khi collector tạm gián đoạn nếu còn dung lượng |
-| Thời gian trước khi có bản sao ngoài máy | Có thể ngắn | Phụ thuộc chu kỳ và độ tin cậy thu gom |
-| Yêu cầu danh tính ghi | Cần xác thực phù hợp tới share | Cần tài khoản collector và quyền tại hai đầu |
-| Nguy cơ tại máy đặc quyền | Vẫn cần đánh giá tài khoản và quá trình ghi | Bản cục bộ có thể bị tác động trước khi chuyển đi |
-| Tình huống cần thử | Mất share, lỗi xác thực, sai ACL | Đầy đĩa, collector dừng, file chưa đóng, hàng đợi tăng |
+| Network dependency at log creation | Higher | Can continue during temporary collector outage if disk space remains |
+| Time before off-host copy exists | Can be short | Depends on collection interval and reliability |
+| Write-identity requirements | Needs appropriate authentication to share | Needs collector account and permissions at both ends |
+| Risk on privileged machine | Still need to assess account and write process | Local copy can be tampered with before transfer |
+| Scenarios to test | Share loss, auth error, wrong ACL | Disk full, collector stopped, open files, queue growth |
 
-Không có lựa chọn mặc định đúng cho mọi tier quản trị. Một hệ thống có thể ghi cục bộ để giảm phụ thuộc mạng rồi đẩy sớm sang kho được quản lý bằng danh tính riêng. Hệ thống khác có đường mạng quản trị ổn định và yêu cầu giao nhận trực tiếp.
+There is no single default right choice for all administrative tiers. One system may write locally to reduce network dependency and push promptly to a store managed under a separate identity. Another system has a stable management network path and requires direct delivery.
 
-Với remoting, không mặc định danh tính phiên từ xa được phép truy cập một share thứ hai. Cần kiểm chứng đường xác thực và quyền của từng hop; không bật cơ chế delegation rộng chỉ để làm cho transcript ghi được.
+With remoting, do not assume a remote session identity is permitted to access a second share. Verify the authentication path and permissions for each hop; do not enable broad delegation just to make transcripts write.
 
-### 7.2. Phân chia quyền theo trách nhiệm
+### 7.2. Separating permissions by responsibility
 
-Đề xuất phân quyền cần được kiểm thử trên ACL thực tế, kể cả quyền kế thừa và chủ sở hữu file:
+Proposed permission separation must be tested on actual ACLs, including inheritance and file ownership:
 
-| Vai trò | Quyền phục vụ công việc | Quyền cần hạn chế |
+| Role | Permissions serving work | Permissions to restrict |
 | --- | --- | --- |
-| Thành phần sinh transcript | Tạo và ghi bản ghi của phiên theo thiết kế | Xem, sửa hoặc xóa bản ghi của các phiên khác |
-| Collector | Đọc nguồn cần thu gom và chuyển vào vùng tiếp nhận | Quản trị toàn bộ tài khoản hoặc thay đổi chính sách PAM |
-| Thành phần ingest | Tiếp nhận, xác nhận, lập chỉ mục và tạo metadata tin cậy | Sửa âm thầm bản gốc đã được chấp nhận |
-| Nhóm điều tra | Đọc bản ghi liên quan đến vụ việc được giao | Truy cập vô hạn mọi transcript hoặc thay đổi retention |
-| Quản trị kho | Quản lý hạ tầng lưu trữ theo phân công | Vừa sửa bằng chứng vừa tự phê duyệt không có dấu vết |
+| Transcript producer | Create and write session records per design | View, modify, or delete other sessions' records |
+| Collector | Read sources to collect and transfer to staging | Administer all accounts or change PAM policies |
+| Ingestion component | Receive, validate, index, and create trusted metadata | Silently modify accepted originals |
+| Investigation team | Read records related to assigned cases | Unlimited access to all transcripts or altering retention |
+| Store administrator | Manage storage infrastructure per assignment | Edit evidence while self-approving without trace |
 
-Share “chỉ ghi” không tự hình thành bằng cách đặt tên thư mục là `DropBox`. Quyền share, NTFS, quyền xóa trên thư mục cha, `CREATOR OWNER`, quyền thay đổi DACL và quyền sở hữu có thể làm kết quả khác với mong muốn. Phải thử bằng đúng tài khoản vận hành: tạo file, mở file của người khác, sửa file cũ, đổi tên và xóa.
+A "write-only" share does not materialize just by naming a folder `DropBox`. Share permissions, NTFS permissions, parent-folder delete rights, `CREATOR OWNER`, change-DACL rights, and ownership rights can produce unexpected results. Test using the actual operational account: create a file, open someone else's file, modify an old file, rename, and delete.
 
-Người có quyền quản trị cao trên máy nguồn vẫn có thể tác động đến cơ chế log cục bộ. Vì vậy việc chuyển bằng chứng ra ngoài máy và bảo vệ mặt quản trị kho có giá trị riêng, dù ACL thư mục nguồn đã được cấu hình.
+Someone with high administrative privileges on the source machine can still affect local logging mechanisms. Therefore, moving evidence off-machine and protecting the store's management plane have independent value, even when source folder ACLs are configured.
 
-### 7.3. Hash và bằng chứng giao nhận
+### 7.3. Hashes and delivery evidence
 
-Một quy trình gợi ý cho collector:
+A suggested workflow for the collector:
 
-1. Phân biệt file đang ghi với file đã đóng bằng cơ chế được kiểm thử; không coi “vài giây không đổi kích thước” là bằng chứng tuyệt đối.
-2. Thu gom cả bản ghi bị gián đoạn, nhưng gắn trạng thái chưa hoàn tất.
-3. Chuyển file qua kênh được bảo vệ và ghi nhận danh tính gửi.
-4. Tính hash tại phía tiếp nhận sau khi nhận đủ file, ghi kích thước và thời gian ingest theo UTC.
-5. Lưu bản gốc và metadata giao nhận trong kho được kiểm soát truy cập, retention và lịch sử thao tác.
-6. Chỉ dọn vùng đệm theo chính sách sau khi đã xác nhận tiếp nhận thành công.
+1. Distinguish files currently being written from closed files using a tested mechanism; do not treat "a few seconds without size change" as absolute proof.
+2. Collect interrupted records as well, marking them with an incomplete status.
+3. Transfer files over a protected channel and record sender identity.
+4. Compute hash on the receiving side after full receipt; record size and ingest timestamp in UTC.
+5. Store the original and delivery metadata in a repository with controlled access, retention, and operation history.
+6. Purge local buffers per policy only after confirming successful ingestion.
 
-SHA-256 giúp phát hiện hai bản nội dung khác nhau khi đối chiếu với một giá trị tham chiếu đáng tin cậy. Nếu kẻ sửa file cũng sửa được file chứa hash, phép đối chiếu không còn bảo đảm độc lập. Tương tự, hash của dữ liệu đã bị sửa trước khi ingest không thể tái tạo sự thật ban đầu.
+SHA-256 helps detect differences between two copies when compared against a trustworthy reference value. If an attacker who alters the file can also alter the file holding the hash, the comparison no longer provides independent assurance. Likewise, hashing data already altered before ingestion cannot reconstruct the original truth.
 
-Nếu sử dụng chữ ký số, cần xác định ai ký, khóa ký ở đâu và ký vào thời điểm nào. Chữ ký của dịch vụ tiếp nhận xác nhận nội dung mà dịch vụ đã nhận; không tự chứng minh mọi hành động nguồn đều đã được ghi đầy đủ.
+If digital signatures are used, define who signs, where signing keys reside, and when signing occurs. An ingestion service signature attests to the content that service received; it does not by itself prove all source actions were completely recorded.
 
-## 8. Không biến transcript thành kho bí mật
+## 8. Do not turn transcripts into a secret store
 
-PAM thường xử lý tài khoản có quyền cao, nên transcript cũng có thể trở thành dữ liệu có độ nhạy cảm cao. Các dòng lệnh, tham số và output có thể chứa credential, token, chuỗi kết nối, dữ liệu khách hàng hoặc thông tin cấu hình nội bộ.
+PAM often handles high-privilege accounts, so transcripts can themselves become highly sensitive data. Command lines, parameters, and output can contain credentials, tokens, connection strings, customer data, or internal configuration details.
 
-Các quy tắc thiết kế thực tế:
+Practical design rules:
 
-- Không dán mật khẩu hoặc bearer token trực tiếp vào dòng lệnh để “tiện thao tác”.
-- Không xuất toàn bộ object credential, cấu hình hay response API chỉ để chẩn đoán một trường.
-- Tránh dùng các lệnh dump biến hoặc dump môi trường khi không cần thiết.
-- Với workflow lấy secret từ vault, chỉ xuất mã tham chiếu và kết quả thao tác cần thiết; không xuất giá trị secret.
-- Cấp quyền tìm kiếm và tải transcript theo vụ việc hoặc phạm vi máy, thay vì cho toàn bộ nhóm vận hành quyền đọc mọi thứ.
-- Rà soát cả bản sao gửi sang hệ thống tìm kiếm, email cảnh báo và công cụ hỗ trợ bên ngoài.
+- Do not paste passwords or bearer tokens directly onto the command line for "convenience."
+- Do not print entire credential objects, configs, or API responses just to inspect one field.
+- Avoid dumping variables or environments unnecessarily.
+- In workflows fetching secrets from a vault, log only reference IDs and needed operation outcomes; do not print secret values.
+- Grant transcript search and download rights per case or machine scope rather than giving the entire operations group read access to everything.
+- Review copies sent to search systems, alert emails, and external support tools.
 
-`SecureString`, credential object hoặc mã hóa lưu trữ không bảo đảm rằng secret sẽ không xuất hiện ở một bước khác. Nếu script chuyển secret thành plaintext hoặc chương trình đích in secret ra output, bản ghi có thể chứa giá trị đó. Không giả định transcription tự nhận diện và che dữ liệu nhạy cảm.
+`SecureString`, credential objects, or storage encryption do not guarantee secrets will not appear at another step. If a script converts a secret to plaintext or a target program prints secrets to output, the record can capture that value. Do not assume transcription automatically detects and masks sensitive data.
 
-Nếu phát hiện secret trong transcript, quy trình ứng phó nên gồm: hạn chế truy cập bản ghi liên quan, xác định những nơi đã sao chép dữ liệu, thu hồi hoặc luân chuyển credential bị lộ, và lưu bằng chứng theo quy định xử lý sự cố. Nếu cần bản đã che dữ liệu để chia sẻ, tạo bản dẫn xuất có dấu vết; không âm thầm sửa bản gốc làm mất tính toàn vẹn của chuỗi bằng chứng.
+If a secret is discovered in a transcript, response procedures should include: restricting access to the affected record, identifying where data was copied, revoking or rotating the exposed credential, and preserving evidence per incident handling rules. If a redacted copy is needed for sharing, produce a tracked derivative; do not silently edit the original and compromise chain-of-custody integrity.
 
-## 9. Nối transcript với danh tính và phiên PAM
+## 9. Linking transcripts to identities and PAM sessions
 
-### 9.1. Dùng nhiều khóa tương quan
+### 9.1. Using multiple correlation keys
 
-Một tên máy hoặc một tài khoản quản trị dùng chung không đủ phân biệt mọi phiên. PID cũng có thể được tái sử dụng theo thời gian. Có thể lập chỉ mục các trường sau:
+A machine name or shared administrative account is insufficient to distinguish all sessions. PIDs can also be reused over time. Index fields such as:
 
-| Trường | Nguồn ưu tiên | Vai trò |
+| Field | Preferred source | Role |
 | --- | --- | --- |
-| `pamSessionId` | PAM hoặc cổng truy cập được quản lý | Nối yêu cầu truy cập với bằng chứng |
-| `requesterId` | Hệ thống định danh/PAM | Xác định người chịu trách nhiệm |
-| `effectiveAccount` | Máy đích và log xác thực | Tài khoản thực sự dùng để thi hành |
-| `targetHost` | Máy đích và kiểm kê tài sản | Xác định đúng đối tượng quản trị |
-| `startedAtUtc`, `endedAtUtc` | Nguồn có đồng bộ thời gian | Đối chiếu khoảng hoạt động |
-| `engineVersion`, `hostProcessId` | Phiên và telemetry máy đích | Phân biệt đường thực thi |
-| `ticketId` | Hệ thống quản lý thay đổi | Đánh giá mục đích và phạm vi được duyệt |
-| `ingestId`, `sha256` | Kho bằng chứng | Truy nguyên bản đã tiếp nhận |
+| `pamSessionId` | PAM or managed access gateway | Links access request to evidence |
+| `requesterId` | Identity/PAM system | Identifies accountable person |
+| `effectiveAccount` | Target machine and auth logs | Account actually used to execute |
+| `targetHost` | Target machine and asset inventory | Identifies exact administered object |
+| `startedAtUtc`, `endedAtUtc` | Time-synchronized sources | Reconciles activity window |
+| `engineVersion`, `hostProcessId` | Target session and telemetry | Distinguishes execution path |
+| `ticketId` | Change management system | Evaluates approved purpose and scope |
+| `ingestId`, `sha256` | Evidence store | Traces back to ingested copy |
 
-Metadata do người dùng tự ghi trong console là dữ liệu do người dùng khai báo. Ví dụ `PAM_META` trong lab không được dùng một mình để chứng minh ticket hợp lệ. Trong production nên đối chiếu hoặc bổ sung metadata qua PAM gateway, collector hoặc hệ thống ingest được bảo vệ.
+User-printed metadata in the console is self-asserted data. Lab examples like `PAM_META` must not be used alone to prove a valid ticket. In production, reconcile or enrich metadata via protected PAM gateways, collectors, or ingestion systems.
 
-### 9.2. Kiểm tra cửa sổ JIT và phạm vi hành động
+### 9.2. Checking JIT windows and action scope
 
-Giả sử quyền JIT có hiệu lực từ 09:00 đến 09:20 UTC. Transcript bắt đầu lúc 09:03 và có thao tác lúc 09:24. Đây là tín hiệu cần điều tra, nhưng không thể kết luận chỉ từ timestamp: cần kiểm tra đồng hồ, cách PAM thu hồi phiên đang mở và quyền thực tế tại thời điểm hành động.
+Suppose JIT privilege is valid from 09:00 to 09:20 UTC. A transcript starts at 09:03 and shows an operation at 09:24. That is a signal to investigate, yet conclusions cannot rely on timestamps alone: verify clocks, how PAM revokes open sessions, and effective permissions at the moment of the action.
 
-Ngược lại, transcript kết thúc lúc 09:18 không chứng minh quyền đã bị thu hồi lúc đó. Thu hồi quyền là hành động riêng cần bằng chứng từ PAM và hệ thống đích.
+Conversely, a transcript ending at 09:18 does not prove privileges were revoked then. Privilege revocation is a separate action requiring evidence from PAM and the target system.
 
-Với JEA dùng danh tính run-as, cần giữ được liên kết người kết nối đến phiên endpoint. Tìm kiếm theo riêng tên tài khoản run-as có thể gộp nhiều người vào một nhóm kết quả, khiến việc quy trách nhiệm sai lệch.
+With JEA using a run-as identity, retain the link from the connecting user to the endpoint session. Searching solely by the run-as account name can merge multiple people into one result set, distorting accountability.
 
-## 10. Giám sát sức khỏe của đường ghi log
+## 10. Monitoring health of the logging pipeline
 
-Một file transcript đã tồn tại không đủ chứng minh pipeline luôn hoạt động. Nên giám sát riêng ba trạng thái:
+A transcript file existing is insufficient to prove the pipeline is always healthy. Monitor three states separately:
 
 ```text
-Được yêu cầu ghi
-    -> Đã tạo và đang ghi tại nguồn
-        -> Đã tiếp nhận và kiểm chứng tại kho
+Recording requested
+    -> Created and writing at source
+        -> Ingested and verified at store
 ```
 
-Mỗi lần chuyển trạng thái phải có dấu vết hoặc phép kiểm chứng tương ứng. Ví dụ, PAM biết có 50 phiên PowerShell thuộc phạm vi ghi nhưng kho chỉ nhận 42 bản ghi, hệ thống cần giải thích được 8 trường hợp còn lại: phiên không chạy lệnh, bản ghi đang mở, đường thực thi chưa bao phủ hay lỗi thật sự.
+Each state transition must have a corresponding trace or verification check. For example, if PAM knows 50 in-scope PowerShell sessions occurred yet the store received only 42 records, the system must explain the remaining 8: sessions that ran no commands, still-open records, uncovered execution paths, or genuine errors.
 
-Các chỉ số gợi ý:
+Suggested metrics:
 
-- Tỷ lệ phiên thuộc phạm vi có bằng chứng được tiếp nhận, tính theo nhóm engine và endpoint.
-- Độ trễ từ lúc đóng file đến lúc ingest thành công, gồm cả các phiên chưa bao giờ đến đích.
-- Dung lượng vùng đệm, số file chờ và tuổi của file chờ lâu nhất.
-- Số lỗi ghi, lỗi quyền, lỗi xác thực share và lỗi collector.
-- Tỷ lệ transcript bị gián đoạn hoặc không phân tích được phần đầu/cuối.
-- Thay đổi bất thường về số phiên có log so với mức hoạt động quản trị.
+- Percentage of in-scope sessions with ingested evidence, broken down by engine and endpoint group.
+- Latency from file close to successful ingest, including sessions that never arrive.
+- Buffer volume, queued file count, and age of oldest queued file.
+- Counts of write errors, permission errors, share auth errors, and collector errors.
+- Percentage of interrupted transcripts or ones failing header/footer parsing.
+- Unusual changes in logged session volume relative to administrative activity levels.
 
-Không đặt một ngưỡng byte tối thiểu để tự kết luận bản ghi đầy đủ. Phiên rất ngắn có thể hợp lệ, còn file rất lớn vẫn có thể thiếu phần quan trọng. Tương tự, cảnh báo bằng từ khóa trong transcript chỉ là tín hiệu; cần gắn với danh tính, phạm vi được duyệt và kết quả trên máy đích.
+Do not set a minimum byte threshold to automatically declare a record complete. Very short sessions can be valid, while very large files can still miss critical parts. Likewise, keyword alerts inside transcripts are only signals; tie them to identity, approved scope, and target-machine results.
 
-### 10.1. Ước lượng dung lượng
+### 10.1. Capacity estimation
 
-Có thể bắt đầu bằng công thức:
+Start with the formulas:
 
 ```text
-dung lượng/ngày ≈ số phiên/ngày × kích thước transcript trung bình
-dung lượng giữ lại ≈ dung lượng/ngày × số ngày giữ × hệ số dự phòng
+daily volume ≈ sessions/day × average transcript size
+retained volume ≈ daily volume × retention days × safety factor
 ```
 
-Ví dụ giả định 1.000 phiên mỗi ngày, trung bình 200 KiB mỗi phiên, thì riêng văn bản thô khoảng 195 MiB mỗi ngày. Giữ 90 ngày tương đương khoảng 17,2 GiB trước khi tính chỉ mục, bản sao và dự phòng. Đây chỉ là bài toán minh họa; các tác vụ in danh sách lớn có thể làm phân bố kích thước lệch mạnh.
+For example, assuming 1,000 sessions per day averaging 200 KiB each, raw text alone is roughly 195 MiB per day. Retaining 90 days equals roughly 17.2 GiB before indexes, replicas, and overhead. This is only an illustrative calculation; tasks printing large lists can heavily skew the size distribution.
 
-Đo dữ liệu pilot theo nhóm công việc, tránh chỉ dùng trung bình. Thời hạn lưu phải do chính sách tổ chức và nhu cầu điều tra quyết định; bài học không mặc định một số ngày là yêu cầu pháp lý.
+Measure pilot data by workload group rather than relying only on averages. Retention duration must be driven by organizational policy and investigative needs; the lesson does not prescribe a fixed number of days as a legal mandate.
 
-## 11. Ma trận kiểm thử trước khi mở rộng
+## 11. Verification matrix before expansion
 
-Độ bao phủ được chấp nhận phải gắn với kết quả thực tế của từng đường sử dụng:
+Acceptable coverage must tie to actual test outcomes per usage path:
 
-| Ca kiểm thử | Thao tác vô hại | Kỳ vọng cần chứng minh |
+| Test case | Harmless action | Expectation to prove |
 | --- | --- | --- |
-| Windows PowerShell tương tác | In một marker riêng và đọc thời gian | Có bản ghi đúng máy, danh tính và marker |
-| PowerShell 7 tương tác | Lặp lại trên `pwsh.exe` nếu được triển khai | Chính sách tương ứng thực sự có hiệu lực |
-| Script chạy không tương tác | Đọc PID và tên tiến trình | Output cần thiết được ghi trước khi đóng phiên |
-| WinRM/remoting | Đọc tên máy ở endpoint thử nghiệm | Có bằng chứng đúng phía thực thi và liên kết client/server |
-| JEA | Gọi một lệnh đã được role cho phép | Có dữ liệu nối người kết nối với hành động |
-| Mất kết nối tới kho | Tạo một phiên lab được kiểm soát | Cơ chế báo lỗi, hàng đợi và khôi phục hoạt động đúng thiết kế |
-| Không ghi được thư mục | Dùng thư mục kiểm thử đã hạn chế quyền | Phát hiện lỗi và không báo nhầm hoàn thành bằng chứng |
-| Tiến trình dừng đột ngột | Kết thúc phiên lab theo kịch bản thử nghiệm | Bản ghi được phân loại chưa hoàn tất, không bị bỏ qua |
-| Output Unicode và object | In chuỗi tiếng Việt, object và kết quả dài | Nội dung đọc được, phần quan trọng không bị mất |
-| Phân quyền kho | Thử bằng các tài khoản có vai trò khác nhau | Người ghi không đọc/sửa tùy ý bằng chứng của người khác |
+| Interactive Windows PowerShell | Print a distinct marker and read time | Record exists with right machine, identity, and marker |
+| Interactive PowerShell 7 | Repeat on `pwsh.exe` if deployed | Corresponding policy actually takes effect |
+| Non-interactive script | Read PID and process name | Required output written before session closes |
+| WinRM/remoting | Read machine name on test endpoint | Evidence on execution side and client/server linkage |
+| JEA | Invoke a role-allowed command | Data links connecting user to action |
+| Loss of store connectivity | Create a controlled lab session | Error reporting, queueing, and recovery work as designed |
+| Unwritable directory | Use permission-restricted test folder | Error detected; evidence not falsely reported complete |
+| Abrupt process termination | End lab session per test scenario | Record classified incomplete, not discarded |
+| Unicode and object output | Print Vietnamese strings, objects, and long output | Readable content; key parts not lost |
+| Store authorization | Test using accounts with different roles | Writers cannot arbitrarily read/edit others' evidence |
 
-Thử lỗi chỉ thực hiện trong môi trường kiểm thử theo phạm vi đã được phép. Không làm đầy đĩa hoặc ngắt mạng của hệ thống production để kiểm tra transcription.
+Failure testing is performed only in authorized test environments within scope. Do not fill disks or cut network links on production systems to test transcription.
 
-Tổ chức cần quyết định trước hành vi khi bằng chứng không thể ghi: chặn phiên quản trị thông thường, cho phép một số tác vụ chẩn đoán giới hạn, hay kích hoạt quy trình khẩn cấp. Đây là quyết định của workflow PAM và vận hành; việc bật transcription không tự tạo ra một cơ chế fail-closed đầu cuối.
+Organizations must decide upfront how to behave when evidence cannot be written: block normal admin sessions, permit limited diagnostics, or trigger emergency procedures. That is a PAM workflow and operational decision; enabling transcription does not automatically create an end-to-end fail-closed mechanism.
 
-## 12. Tình huống thực tế: có transcript nhưng thiếu bằng chứng thay đổi
+## 12. Real-world scenario: transcript exists but change evidence is missing
 
-Một nhóm vận hành xử lý sự cố ứng dụng bằng PowerShell từ jump host. Ticket được duyệt cho việc kiểm tra dịch vụ trên `APP-WIN-12`. Sau phiên, kiểm toán thấy transcript trên jump host có lệnh gọi remoting nhưng không thấy output chi tiết trên máy đích.
+An operations team troubleshoots an application issue using PowerShell from a jump host. A ticket was approved to inspect a service on `APP-WIN-12`. After the session, auditors see the jump host transcript contains remoting calls but lacks detailed output on the target machine.
 
-Không nên lập tức kết luận người vận hành đã xóa log. Có ít nhất các giả thuyết cần kiểm chứng:
+Do not immediately conclude the operator deleted logs. At least five hypotheses must be tested:
 
-1. Chỉ jump host được cấu hình ghi; endpoint đích chưa nằm trong phạm vi triển khai.
-2. Kết quả được trả dưới dạng object nhưng hiển thị sau khi đoạn ghi chủ động đã kết thúc.
-3. Collector chưa chuyển file đích do tài khoản dịch vụ thiếu quyền hoặc hàng đợi bị kẹt.
-4. Công việc được thực hiện bằng engine khác với engine đã nhận chính sách.
-5. Bản ghi bị gián đoạn trước khi hoàn tất, trong khi hệ thống ingest chỉ nhận file có phần kết thúc.
+1. Only the jump host was configured to record; the target endpoint was not yet in deployment scope.
+2. Results were returned as objects and displayed after proactive recording had already stopped.
+3. The collector had not transferred the target file due to missing service account rights or a stuck queue.
+4. Work ran under a different engine than the one that received the policy.
+5. The record was interrupted before completion while ingestion accepts only files with footers.
 
-Cách xử lý là giữ nguyên bản đang có, thu thập log PAM và log máy đích, xác định engine/endpoint, rồi kiểm tra đường thu gom. Khi đã tìm nguyên nhân, chạy lại một bài kiểm tra chỉ đọc trên môi trường phù hợp để xác nhận độ bao phủ được khôi phục. Không sửa transcript cũ để làm cho hồ sơ trông đầy đủ.
+The response is to preserve existing artifacts, collect PAM and target-machine logs, identify the engine/endpoint, and inspect the collection path. Once root cause is found, re-run a read-only test in an appropriate environment to confirm coverage is restored. Do not edit old transcripts to make records look complete.
 
-Ví dụ kết quả điều tra cho thấy chính sách chỉ được áp dụng ở jump host và collector bỏ qua file chưa hoàn tất. Biện pháp khắc phục cần xử lý cả hai: mở rộng baseline tới endpoint phù hợp và thay đổi quy trình tiếp nhận để nhận cả bản ghi gián đoạn với trạng thái rõ ràng. Chỉ tăng thời hạn retention sẽ không sửa được hai khoảng trống này.
+For instance, suppose investigation shows policy was applied only on the jump host and the collector skipped incomplete files. Remediation must address both: extend the baseline to appropriate endpoints and update ingestion to accept interrupted records with clear status. Simply increasing retention duration will not fix either gap.
 
-## 13. Lỗi thường gặp và cách sửa
+## 13. Common errors and fixes
 
-| Lỗi | Hệ quả | Cách sửa phù hợp |
+| Error | Consequence | Appropriate fix |
 | --- | --- | --- |
-| Chỉ thêm `Start-Transcript` vào profile | Một số đường khởi chạy không được bao phủ | Dùng baseline quản lý tập trung và kiểm thử host thực tế |
-| Cho rằng file văn bản tự chống sửa | Bằng chứng có thể bị thay đổi mà không phát hiện | Đưa ra kho riêng, bảo vệ metadata ingest và kiểm tra toàn vẹn |
-| Dùng một tên file cố định cho mọi phiên | Đụng tên, ghi đè hoặc khó phân biệt phiên | Tên riêng, tương quan phiên và kiểm thử chạy đồng thời |
-| Bật log trên client rồi coi là đủ | Thiếu ngữ cảnh nơi thực thi đặc quyền | Xác định và kiểm thử log phía máy đích/endpoint |
-| Tin mọi mã ticket do người dùng in ra | Gán nhầm hành động vào yêu cầu được duyệt | Đối chiếu metadata từ PAM và hệ thống ticket |
-| Cấp đọc transcript cho toàn bộ quản trị viên | Lộ dữ liệu nhạy cảm và mở rộng phạm vi sự cố | Phân quyền theo nhiệm vụ, theo vụ việc, ghi nhận lần truy cập |
-| Đóng transcript trước khi xử lý output | Thiếu kết quả cần kiểm toán | Hoàn tất đường hiển thị trong khoảng ghi và kiểm tra file |
-| Thấy hash khớp rồi kết luận mọi hành động được ghi | Nhầm toàn vẹn với đầy đủ | Đánh giá riêng độ bao phủ, giao nhận và tính toàn vẹn |
-| Xóa file nguồn ngay sau khi gửi | Mất bằng chứng khi phía nhận chưa lưu thành công | Chờ xác nhận tiếp nhận theo giao thức đã kiểm thử |
-| Dùng transcript thay cho thu hồi quyền JIT | Quyền vẫn có thể tồn tại sau công việc | Kiểm tra thu hồi quyền và trạng thái phiên bằng nguồn riêng |
+| Adding `Start-Transcript` only to profiles | Some launch paths remain uncovered | Use centrally managed baseline and test actual hosts |
+| Assuming text files are tamper-proof | Evidence can be altered undetected | Offload to separate store, protect ingest metadata, verify integrity |
+| Using one fixed filename for all sessions | Collisions, overwrites, or session confusion | Unique names, session correlation, and concurrency testing |
+| Enabling logs on client and calling it enough | Missing context where privileges execute | Identify and test endpoint/target-side logging |
+| Trusting every user-printed ticket ID | Misattributes actions to approved requests | Reconcile metadata from PAM and ticketing systems |
+| Granting transcript read to all admins | Sensitive data exposure and widened incident scope | Scope access by task and case; log reads |
+| Closing transcript before output renders | Missing auditable results | Complete formatting inside recording window and inspect file |
+| Seeing matching hash and concluding complete capture | Confuses integrity with completeness | Assess coverage, delivery, and integrity separately |
+| Deleting source file immediately after send | Evidence loss if receiver failed to commit | Wait for ingest confirmation per tested protocol |
+| Using transcripts instead of JIT revocation | Privileges may persist after work | Verify privilege revocation and session state via separate sources |
 
-## 14. Bài tập áp dụng
+## 14. Applied exercises
 
-### Bài tập 1: kiểm chứng một bản ghi
+### Exercise 1: verifying a record
 
-Chạy mẫu lab trong một phiên được phép, rồi ghi lại mã run, engine, danh tính, kích thước và hash. Mở file để xác định marker, output của `Get-Process`, trạng thái `EventLog` và phần kết thúc. Nếu có khác biệt với dự kiến, giải thích dựa trên đường thực thi thay vì sửa file.
+Run the lab template in an authorized session, then record run ID, engine, identity, size, and hash. Open the file to locate the marker, `Get-Process` output, `EventLog` status, and footer. If expectations differ, explain based on execution path rather than editing the file.
 
-Kết quả đạt yêu cầu là một bản ghi đọc được và bảng đối chiếu giữa thao tác đã chạy với nội dung thực sự có trong file. Không cần cấp quyền quản trị để “làm cho bài lab giống production” khi các lệnh chỉ đọc đã chạy được.
+A passing result is a readable record and a reconciliation table comparing executed steps against actual file contents. Do not grant administrative rights just to "make the lab look like production" when read-only commands already run.
 
-### Bài tập 2: thiết kế pipeline cho ba kiểu phiên
+### Exercise 2: designing pipelines for three session types
 
-Vẽ đường đi của bằng chứng cho phiên local, phiên remoting và phiên JEA. Với mỗi đường, chỉ rõ nơi PowerShell thực thi, danh tính ghi file, nơi thu gom, metadata tương quan và cách phát hiện không có bản ghi.
+Diagram the evidence flow for local, remoting, and JEA sessions. For each path, identify where PowerShell executes, the writing identity, collection point, correlation metadata, and how missing records are detected.
 
-Kết quả đạt yêu cầu phải giải thích được một phiên PAM có thể tạo nhiều transcript, cũng như trường hợp một transcript chưa đủ nối về người yêu cầu nếu chỉ dựa vào tài khoản run-as.
+A passing result must explain how one PAM session can generate multiple transcripts, as well as how one transcript is insufficient to trace back to the requester if relying solely on a run-as account.
 
-### Bài tập 3: xử lý sự cố lộ secret
+### Exercise 3: handling a secret-exposure incident
 
-Giả định một script chẩn đoán đã in một token vào transcript và bản ghi đã đến hệ thống tìm kiếm. Viết các hành động xử lý: giới hạn truy cập, xác định bản sao, thu hồi token, bảo toàn bản gốc và tạo bản chia sẻ đã che dữ liệu nếu cần.
+Assume a diagnostic script printed a token into a transcript and the record reached the search system. Write the response actions: restrict access, locate copies, revoke the token, preserve the original, and create a redacted derivative if needed.
 
-Kết quả đạt yêu cầu phải xử lý credential bị lộ và đường phát tán dữ liệu, đồng thời giữ được lịch sử xử lý bằng chứng. Chỉ xóa một dòng trong file nguồn không giải quyết được tình huống.
+A passing result must address the exposed credential and data-propagation paths while preserving evidence-handling history. Merely deleting a line in the source file does not resolve the situation.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge self-check
 
-1. Vì sao một transcript có phần kết thúc vẫn chưa chứng minh mọi hành động quản trị đều đã được ghi?
-2. Tại sao phải kiểm tra riêng Windows PowerShell và PowerShell 7 khi triển khai policy?
-3. Hash do chính người vận hành tạo giúp gì, và chưa giải quyết được điều gì?
-4. Khi dùng JEA với tài khoản run-as dùng chung, cần dữ liệu nào để truy nguyên người kết nối?
-5. Vì sao output object trên màn hình có thể không nằm trong file transcript?
-6. Nếu share tập trung không truy cập được, thành phần nào quyết định cho phép hay chặn phiên?
-7. Metadata ticket do script in ra khác gì metadata được hệ thống PAM xác nhận?
-8. Làm sao xử lý một bản ghi không có phần kết thúc mà vẫn giữ giá trị điều tra của nó?
+1. Why does a transcript with a footer still not prove all administrative actions were recorded?
+2. Why must Windows PowerShell and PowerShell 7 be checked separately when deploying policies?
+3. What does an operator-generated hash help with, and what does it fail to solve?
+4. When using JEA with a shared run-as account, what data is needed to trace the connecting user?
+5. Why might object output shown on screen not appear in the transcript file?
+6. If the central share is unreachable, which component decides whether to allow or block the session?
+7. How does script-printed ticket metadata differ from PAM-verified metadata?
+8. How should an unclosed record be handled while preserving its investigative value?
 
-Một thiết kế transcription tốt phải trả lời được ba câu hỏi độc lập: **đã bao phủ đúng phiên chưa, bằng chứng đã đến nơi bảo vệ chưa, và nội dung nhận được còn toàn vẹn không**. Trong Windows PAM, kết hợp các câu trả lời đó với danh tính cá nhân, quyền được cấp và sự kiện trên máy đích mới tạo ra hồ sơ đủ hữu ích cho kiểm toán và ứng phó sự cố.
+A sound transcription design must answer three independent questions: **were the right sessions covered, did evidence reach a protected destination, and is the received content still intact**. In Windows PAM, combining those answers with individual identities, granted privileges, and target-machine events produces records sufficient for auditing and incident response.

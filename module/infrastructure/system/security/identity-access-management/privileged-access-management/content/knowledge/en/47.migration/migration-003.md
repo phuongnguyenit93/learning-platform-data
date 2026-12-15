@@ -1,450 +1,450 @@
-# Migrate local admin
+# Migrate Local Admin
 
-## 1. Bài toán chuyển tài khoản quản trị cục bộ vào PAM
+## 1. The Challenge of Moving Local Admin Accounts into PAM
 
-Một doanh nghiệp có thể đã dùng tài khoản quản trị cục bộ nhiều năm trước khi triển khai Privileged Access Management (PAM). Mật khẩu được đặt khi cài máy, chia sẻ giữa kỹ thuật viên hoặc lưu trong công cụ triển khai. Một số tài khoản còn chạy dịch vụ, tác vụ định kỳ hay công cụ sao lưu. Vì vậy, đưa chúng vào PAM không chỉ là tạo bản ghi trong vault.
+An organization may have used local administrator accounts for years before deploying Privileged Access Management (PAM). Passwords were set during machine provisioning, shared among technicians, or stored in deployment tools. Some accounts also run services, scheduled tasks, or backup tools. Therefore, bringing them into PAM is not just creating records in a vault.
 
-Migrate local admin là chuyển các tài khoản có quyền quản trị trên từng máy sang một cơ chế được kiểm soát: định danh đúng tài khoản và tài sản, xác định người chịu trách nhiệm, quản lý credential, kiểm soát người sử dụng, kiểm chứng luân chuyển và giữ lại khả năng phục hồi. Chuyển đổi chỉ có ý nghĩa khi cách truy cập cũ cũng được xử lý.
+Migrating local admin accounts means moving accounts with administrative privileges on individual machines into a controlled mechanism: accurately identifying accounts and assets, assigning accountable owners, managing credentials, controlling users, verifying rotation, and preserving recovery capability. The transition is only meaningful when legacy access methods are also addressed.
 
-Ví dụ, một bản ghi vault mang tên `APP-021\\support-admin` chưa chứng minh rằng:
+For example, a vault record named `APP-021\support-admin` does not yet prove that:
 
-- Nó đang trỏ đến đúng máy và đúng tài khoản.
-- Credential trong vault còn khớp với credential trên máy.
-- Chính sách luân chuyển thực sự có hiệu lực.
-- Kỹ thuật viên đã sử dụng danh tính cá nhân và quy trình phê duyệt.
-- Script cũ đã ngừng dùng mật khẩu chia sẻ.
-- Có thể khôi phục truy cập khi connector hoặc mạng quản trị gặp sự cố.
+- It points to the right machine and the right account.
+- The credential in the vault still matches the credential on the machine.
+- The rotation policy is actually in effect.
+- Technicians are using individual identities and approval workflows.
+- Legacy scripts have stopped using the shared password.
+- Access can be recovered if the connector or management network fails.
 
-Mục tiêu của bài là xây dựng một quy trình chuyển đổi có thể áp dụng theo từng nhóm máy, phát hiện sớm phụ thuộc và dừng đúng chỗ khi chưa đủ bằng chứng. Phạm vi chính là tài khoản quản trị cục bộ trên hệ điều hành; tài khoản miền, tài khoản dịch vụ chuyên dụng và khóa SSH cần có phương án tương ứng, không được mặc nhiên coi là cùng một loại credential.
+The goal of this lesson is to build a transition process applicable across machine groups, detect dependencies early, and stop at the right point when evidence is lacking. The primary scope is operating-system local administrator accounts; domain accounts, dedicated service accounts, and SSH keys require corresponding approaches and must not be assumed to be the same credential type.
 
-## 2. Phân biệt tài khoản, quyền và đường truy cập
+## 2. Distinguish Accounts, Privileges, and Access Paths
 
-### 2.1. Tài khoản cục bộ không đồng nghĩa với mọi quyền quản trị trên máy
+### 2.1. A Local Account Is Not Equivalent to All Admin Privileges on a Machine
 
-Trên một máy Windows, tài khoản thuộc cơ sở dữ liệu tài khoản cục bộ là một đối tượng khác với tài khoản miền được thêm vào nhóm Administrators của máy đó. Cả hai có thể tạo ra quyền quản trị, nhưng nơi quản lý danh tính và credential khác nhau.
+On a Windows machine, an account in the local account database is a different object from a domain account added to that machine's Administrators group. Both can confer administrative privileges, but identity and credential management locations differ.
 
-Trên Linux, quyền quản trị có thể đến từ đăng nhập root hoặc từ một tài khoản được cấp quyền qua sudo. Đổi mật khẩu root không xử lý toàn bộ khóa SSH, chính sách sudo, thành viên nhóm hoặc những con đường leo thang quyền khác.
+On Linux, administrative privileges can come from root login or from an account granted privileges via sudo. Changing the root password does not address all SSH keys, sudo policies, group memberships, or other privilege-escalation paths.
 
-Cần tách ba lớp:
+Three layers must be separated:
 
-| Lớp | Câu hỏi phải trả lời | Ví dụ |
+| Layer | Question to Answer | Example |
 |---|---|---|
-| Danh tính | Đang quản lý đối tượng nào, trên tài sản nào? | Tài khoản local có SID cụ thể trên một máy Windows |
-| Credential | Hệ thống nào quản lý mật khẩu hoặc yếu tố xác thực? | Cơ chế quản lý mật khẩu local đã được chọn |
-| Quyền và đường sử dụng | Ai được truy cập, qua kênh nào, làm được gì? | Phiên qua broker, console khẩn cấp, quyền nâng tạm thời |
+| Identity | Which object is being managed, on which asset? | A local account with a specific SID on a Windows machine |
+| Credential | Which system manages the password or authentication factor? | The selected local password management mechanism |
+| Privileges and usage path | Who can access, through which channel, and do what? | Brokered session, emergency console, temporary elevation |
 
-Một thay đổi ở lớp credential không tự sửa cấu hình ở hai lớp còn lại. Nếu tất cả nhân viên hỗ trợ vẫn là local admin thường trực, việc vault hóa một tài khoản dùng chung chưa đáp ứng mục tiêu least privilege.
+A change at the credential layer does not automatically fix configurations at the other two layers. If all support staff remain standing local admins, vaulting a shared account has not met the least-privilege objective.
 
-### 2.2. Quản lý credential và giảm đặc quyền là hai kết quả riêng
+### 2.2. Credential Management and Privilege Reduction Are Two Separate Outcomes
 
-Với một tài khoản cũ, tổ chức có thể chọn một trong các hướng sau:
+For a legacy account, an organization may choose one of the following directions:
 
-| Tình trạng | Hướng xử lý |
+| Condition | Approach |
 |---|---|
-| Cần cho phục hồi máy khi mất kết nối danh tính tập trung | Giữ tài khoản phục hồi với credential được quản lý và quyền truy xuất hạn chế |
-| Dùng thường xuyên cho hỗ trợ tương tác | Chuyển công việc sang danh tính cá nhân và cơ chế cấp quyền phù hợp |
-| Đang được dịch vụ hoặc tác vụ định kỳ sử dụng | Tách phụ thuộc sang danh tính dành cho workload nếu khả thi |
-| Không có chủ sở hữu hoặc không chứng minh được nhu cầu | Điều tra và xử lý vòng đời trước khi coi là tài khoản cần duy trì |
-| Trùng chức năng với tài khoản khác | Hợp nhất hoặc loại bỏ theo kế hoạch có kiểm chứng |
+| Needed for machine recovery when centralized identity connectivity is lost | Keep recovery account with managed credential and restricted retrieval access |
+| Used routinely for interactive support | Move work to individual identities and appropriate authorization mechanisms |
+| Used by services or scheduled tasks | Decouple dependency onto a workload identity if feasible |
+| No owner or no proven need | Investigate and process lifecycle before treating as an account to retain |
+| Duplicates functionality of another account | Consolidate or eliminate under a verified plan |
 
-JIT cấp quyền đúng thời điểm, JEA giới hạn công việc được thực hiện và vault quản lý bí mật phục vụ những nhu cầu khác nhau. Chọn kết hợp phù hợp với nền tảng; không giả định chỉ cần bật một tính năng PAM là tự đạt cả ba.
+JIT provides timely privilege, JEA limits executable tasks, and a vault manages secrets—each serving different needs. Choose a combination suited to the platform; do not assume enabling one PAM feature automatically achieves all three.
 
-## 3. Định nghĩa trạng thái đích trước khi di chuyển
+## 3. Define the Target State Before Moving
 
-Một thiết kế đích rõ ràng giúp tránh tình trạng mỗi nhóm vận hành hiểu “đã migrate” theo một cách.
+A clear target design prevents each operations team from interpreting "migrated" differently.
 
-Với mỗi tài khoản cần duy trì, nên xác định tối thiểu:
+For each account to be retained, define at minimum:
 
-1. Tài sản đích và định danh tài khoản đã được xác minh.
-2. Chủ sở hữu nghiệp vụ và nhóm vận hành.
-3. Mục đích sử dụng: hỗ trợ tương tác, phục hồi hay phụ thuộc tạm thời.
-4. Cơ chế có quyền quyết định và cập nhật credential.
-5. Đường truy cập bình thường và đường phục hồi.
-6. Người có quyền yêu cầu, phê duyệt, sử dụng hoặc tiết lộ credential.
-7. Cách luân chuyển, kiểm tra và xử lý khi hai phía mất đồng bộ.
-8. Điều kiện loại bỏ cách truy cập cũ.
-9. Bằng chứng cần lưu và người nghiệm thu.
+1. Verified target asset and account identifier.
+2. Business owner and operations team.
+3. Intended purpose: interactive support, recovery, or temporary dependency.
+4. Authority permitted to decide and update the credential.
+5. Normal access path and recovery path.
+6. Personnel permitted to request, approve, use, or reveal the credential.
+7. Rotation, verification, and out-of-sync remediation procedures.
+8. Conditions for removing legacy access methods.
+9. Evidence to retain and acceptance sign-off owner.
 
-Ví dụ về trạng thái đích:
+Example target state:
 
-> Mỗi máy chủ có một tài khoản phục hồi cục bộ thuộc phạm vi đã phê duyệt. Credential riêng cho từng máy được quản lý bởi một cơ chế duy nhất. Nhân viên vận hành thông thường dùng danh tính cá nhân qua đường truy cập được kiểm soát. Việc lấy mật khẩu phục hồi cần quyền riêng, lý do và dấu vết kiểm toán. Tài khoản dùng chung cũ được xử lý sau khi phụ thuộc đã được tách và khả năng phục hồi đã được thử.
+> Each server has one approved local recovery account. Unique credentials per machine are managed by a single mechanism. Regular operations staff use individual identities through a controlled access path. Retrieving the recovery password requires dedicated authorization, justification, and an audit trail. Legacy shared accounts are handled once dependencies are decoupled and recovery capability is tested.
 
-Đây là mục tiêu thiết kế, không phải yêu cầu tạo thêm tài khoản phục hồi trên mọi máy. Nếu một tài khoản phù hợp đã tồn tại và có thể được quản lý an toàn, hãy đánh giá việc tiếp nhận nó thay vì tạo đối tượng trùng chức năng.
+This is a design target, not a mandate to create additional recovery accounts on every machine. If a suitable account already exists and can be managed safely, evaluate adopting it rather than creating a duplicate object.
 
-## 4. Lập inventory theo tài khoản trên từng tài sản
+## 4. Build an Account-Per-Asset Inventory
 
-### 4.1. Không dùng mỗi tên máy và tên tài khoản làm bằng chứng định danh
+### 4.1. Do Not Use Only Hostname and Account Name as Identity Proof
 
-Máy có thể đổi tên, được cài lại, tái sử dụng địa chỉ IP hoặc khôi phục từ image. Tài khoản có thể đổi tên hoặc bị xóa rồi tạo lại với cùng tên hiển thị. Một bản ghi nhìn giống bản cũ chưa chắc là cùng đối tượng bảo mật.
+Machines can be renamed, rebuilt, reuse IP addresses, or be restored from images. Accounts can be renamed or deleted and recreated with the same display name. A record that looks like the old one is not guaranteed to be the same security object.
 
-Inventory cần nối dữ liệu từ quản lý tài sản với quan sát tại máy:
+Inventory must link asset-management data with on-host observations:
 
-| Nhóm thông tin | Dữ liệu cần có | Tác dụng |
+| Information Group | Required Data | Purpose |
 |---|---|---|
-| Tài sản | Asset ID, môi trường, chủ sở hữu, nhóm ứng dụng | Xác định đối tượng chịu thay đổi |
-| Định danh hệ điều hành | Host identity và dấu hiệu tái cài đặt theo nền tảng | Phát hiện bản ghi PAM đang trỏ sai |
-| Tài khoản | Tên hiện tại, định danh tài khoản, trạng thái bật/tắt | Phân biệt đổi tên với tạo tài khoản mới |
-| Quyền | Thành viên nhóm, quyền đăng nhập, cơ chế nâng quyền | Biết quyền thực tế sau khi xác thực |
-| Credential | Nơi quản lý hiện tại, ngày xác minh, phiên bản tham chiếu | Đánh giá độ tin cậy mà không ghi bí mật |
-| Sử dụng | Người dùng, dịch vụ, tác vụ, công cụ tự động | Phát hiện phụ thuộc |
-| Vận hành | Kết nối quản trị, thời gian online, console, cửa sổ thay đổi | Chọn đợt di chuyển |
-| Quyết định | Giữ, thay thế, vô hiệu hóa hoặc ngoại lệ | Tránh onboarding mọi tài khoản một cách máy móc |
+| Asset | Asset ID, environment, owner, application group | Identify object undergoing change |
+| OS identity | Host identity and platform-specific rebuild indicators | Detect PAM records pointing to wrong target |
+| Account | Current name, account identifier, enabled/disabled state | Distinguish rename from newly created account |
+| Privileges | Group memberships, logon rights, elevation mechanisms | Know effective privileges after authentication |
+| Credential | Current management location, verification date, reference version | Assess reliability without recording secrets |
+| Usage | Users, services, tasks, automation tools | Uncover dependencies |
+| Operations | Management connectivity, online schedule, console, change windows | Select migration wave |
+| Decision | Keep, replace, disable, or exception | Avoid mechanically onboarding every account |
 
-Tên tài khoản không phải bí mật như mật khẩu, nhưng inventory vẫn là dữ liệu nhạy cảm về hạ tầng. Phân quyền và thời hạn lưu của inventory cần phù hợp với mục đích vận hành.
+Account names are not secrets like passwords, yet inventory remains sensitive infrastructure data. Access permissions and retention for inventory must align with operational purpose.
 
-Không thu thập password hash, xuất database bí mật hoặc dò mật khẩu để “làm đủ inventory”. Trường chưa xác minh được phải mang trạng thái chưa xác minh, kèm hành động tiếp theo và người phụ trách.
+Do not collect password hashes, export secret databases, or guess passwords to "complete inventory." Unverified fields must carry an unverified status along with next actions and an assignee.
 
-### 4.2. Kiểm kê cả tài khoản và thành viên có quyền quản trị
+### 4.2. Inventory Both Accounts and Principals Holding Admin Privileges
 
-Một máy có thể có tài khoản local đã vào vault nhưng vẫn tồn tại:
+A machine may have a local account already in the vault while still having:
 
-- Tài khoản local thứ hai với cùng quyền.
-- Nhóm miền rộng được thêm vào Administrators.
-- Tài khoản vendor chưa hết hạn.
-- Công cụ quản lý từ xa có khả năng thực thi với đặc quyền.
-- Image hoặc cấu hình tự động có thể tạo lại tài khoản cũ.
+- A second local account with the same privileges.
+- A broad domain group added to Administrators.
+- An unexpired vendor account.
+- Remote management tools capable of executing with privileges.
+- Images or configuration automation that can recreate the old account.
 
-Do đó, danh sách tài khoản dự kiến migrate cần được đối chiếu với bề mặt đặc quyền thực tế. Những quyền ngoài phạm vi đợt này vẫn phải có quyết định xử lý hoặc ngoại lệ; không được bỏ qua rồi báo máy đã được kiểm soát toàn diện.
+Therefore, the list of accounts planned for migration must be reconciled against the actual privilege surface. Privileges outside this wave's scope still require a handling decision or exception; do not ignore them and report the machine as comprehensively controlled.
 
-## 5. Tìm phụ thuộc trước khi đổi mật khẩu
+## 5. Find Dependencies Before Changing Passwords
 
-### 5.1. Những phụ thuộc thường bị bỏ sót
+### 5.1. Commonly Missed Dependencies
 
-Tài khoản mang tên “admin” có thể đồng thời là danh tính chạy workload. Thay mật khẩu thường không làm tiến trình đang chạy dừng ngay. Lỗi có thể chỉ xuất hiện khi dịch vụ khởi động lại, máy reboot hoặc tác vụ đến lịch chạy.
+An account named "admin" may simultaneously be the identity running workloads. Changing a password usually does not stop running processes immediately. Failures may only surface when a service restarts, the machine reboots, or a scheduled task triggers.
 
-| Phụ thuộc | Dấu hiệu cần điều tra | Phép thử có ý nghĩa |
+| Dependency | Signal to Investigate | Meaningful Test |
 |---|---|---|
-| Dịch vụ hệ điều hành | Cấu hình chạy bằng tài khoản local đích | Khởi động lại có kiểm soát và kiểm tra chức năng |
-| Tác vụ định kỳ | Thông tin đăng nhập được lưu cùng tác vụ | Chạy theo cách buộc xác thực lại trong môi trường được phép |
-| Công cụ sao lưu | Agent hoặc job sử dụng credential cũ | Thử hoạt động đại diện và xác nhận phục hồi theo kế hoạch |
-| Công cụ triển khai | Pipeline hoặc agent dùng tài khoản quản trị chung | Thực hiện một công việc đại diện sau chuyển đổi |
-| Script vận hành | Tham chiếu tên tài khoản, nơi lưu credential | Chuyển sang cơ chế lấy credential được phê duyệt rồi kiểm thử |
-| Kết nối ra máy khác | Truy cập share, cơ sở dữ liệu hoặc dịch vụ phụ trợ | Kiểm tra danh tính thực sự được dùng ở đầu nhận |
-| Công cụ quản lý mật khẩu cũ | Agent hoặc chính sách còn khả năng ghi mật khẩu | Chứng minh chỉ còn một cơ chế được quyền cập nhật |
+| OS services | Configured to run under the target local account | Controlled restart and functional check |
+| Scheduled tasks | Credentials stored with the task | Run in a manner forcing re-authentication in an authorized environment |
+| Backup tools | Agents or jobs using legacy credentials | Test representative operation and confirm planned restore |
+| Deployment tools | Pipelines or agents using shared admin account | Run a representative job post-transition |
+| Operational scripts | Account name references, credential storage locations | Switch to approved credential retrieval then test |
+| Outbound connections | Accessing shares, databases, or auxiliary services | Check actual identity used at the receiving end |
+| Legacy password management tools | Agents or policies still able to write passwords | Prove only one mechanism retains update authority |
 
-Đừng kết luận “không có phụ thuộc” từ việc không thấy lần đăng nhập gần đây. Log có thể thiếu, thời gian lưu ngắn hoặc tác vụ chỉ chạy cuối tháng. Kết hợp cấu hình, lịch vận hành, xác nhận của chủ hệ thống và quan sát trong một khoảng phù hợp.
+Do not conclude "no dependencies" from the absence of recent logins. Logs may be missing, retention short, or tasks running only at month-end. Combine configurations, operational schedules, system owner confirmation, and observation over an appropriate window.
 
-### 5.2. Xử lý workload trước khi đóng đường truy cập cũ
+### 5.2. Handle Workloads Before Closing Legacy Access Paths
 
-Nếu một dịch vụ đang chạy bằng local admin, kế hoạch tốt thường là tách nó sang danh tính phù hợp và cấp đúng quyền cần thiết. Khi chưa thể tách ngay, phải ghi rõ:
+If a service is running under local admin, a sound plan usually decouples it to an appropriate identity with only the required privileges. When immediate decoupling is not possible, explicitly document:
 
-- Dịch vụ nào còn phụ thuộc và vì sao.
-- Thành phần nào cập nhật credential cho dịch vụ sau rotation.
-- Cách kiểm chứng xác thực mới thay vì dựa vào tiến trình đang chạy.
-- Người chịu trách nhiệm xử lý lỗi và thời hạn ngoại lệ.
-- Những rủi ro còn lại của việc dùng tài khoản quản trị chung.
+- Which service still depends on it and why.
+- Which component updates credentials for the service after rotation.
+- How to verify fresh authentication instead of relying on an already-running process.
+- Who is responsible for handling failures and the exception expiration date.
+- Remaining risks of using a shared administrative account.
 
-Không tự động đổi tài khoản chạy dịch vụ, mật khẩu và quyền filesystem trong cùng một bước không thể phân biệt nguyên nhân lỗi. Chia thành thay đổi có thể quan sát và thử độc lập, trong phạm vi cửa sổ vận hành đã thống nhất.
+Do not simultaneously change the service account, password, and filesystem permissions in a single step where root causes cannot be separated. Split into observable, independently testable changes within an agreed operational window.
 
-## 6. Chọn một cơ chế có quyền cập nhật credential
+## 6. Choose a Single Authority Permitted to Update Credentials
 
-### 6.1. Tránh hai hệ thống cùng luân chuyển một mật khẩu
+### 6.1. Avoid Two Systems Rotating the Same Password
 
-Giả sử một cơ chế quản lý mật khẩu local sẵn có vẫn đổi mật khẩu trên máy, trong khi vault mới cũng chạy lịch rotation. Hai bên có thể luân phiên ghi đè. Bản ghi vault sẽ có lúc hợp lệ, có lúc lỗi, dù mỗi hệ thống riêng lẻ đều báo đã thực hiện công việc.
+Suppose an existing local password management mechanism still changes passwords on the machine while the new vault also runs a rotation schedule. The two sides may overwrite each other alternately. The vault record will sometimes work and sometimes fail, even though each system individually reports success.
 
-Nguyên tắc vận hành là với một credential tại một thời điểm, phải xác định rõ cơ chế có quyền tạo và cập nhật giá trị hiện hành.
+The operational principle is that for a credential at any given time, a single authority permitted to generate and update the current value must be clearly defined.
 
-Có thể lựa chọn:
+Options include:
 
-| Mô hình | Điều kiện cần làm rõ |
+| Model | Conditions to Clarify |
 |---|---|
-| PAM trực tiếp quản lý và luân chuyển | Connector, quyền cập nhật, kiểm chứng và phục hồi phải hỗ trợ đúng loại tài khoản |
-| Cơ chế quản lý mật khẩu local hiện hữu tiếp tục làm chủ | PAM chỉ truy xuất hoặc môi giới theo tích hợp được hỗ trợ; không tự chạy một lịch đổi khác |
-| Chuyển quyền quản lý theo từng đợt | Ngừng quyền ghi của cơ chế cũ đối với đúng tập máy trước khi kích hoạt cơ chế mới |
-| Nền tảng chưa hỗ trợ tích hợp cần thiết | Giữ trạng thái ngoại lệ có chủ sở hữu, chưa công bố hoàn tất |
+| PAM directly manages and rotates | Connector, update rights, verification, and recovery must support the exact account type |
+| Existing local password manager remains authoritative | PAM only retrieves or brokers via supported integration; does not run a separate change schedule |
+| Transfer management authority in waves | Revoke write authority of the legacy mechanism for the exact machine set before activating the new mechanism |
+| Platform does not yet support needed integration | Keep as an owned exception; do not declare completion |
 
-Windows LAPS là một ví dụ về cơ chế quản lý mật khẩu tài khoản local. Việc phối hợp nó với PAM phụ thuộc kiến trúc và khả năng tích hợp được hỗ trợ. Không mặc nhiên sao chép mật khẩu sang một vault thứ hai rồi cho rằng hai bản sẽ tự đồng bộ.
+Windows LAPS is an example of a local account password management mechanism. Coordinating it with PAM depends on architecture and supported integration capabilities. Do not simply copy passwords into a second vault and assume the two copies will stay synchronized automatically.
 
-### 6.2. Quyền đổi, quyền đọc và quyền phục hồi phải được tách
+### 6.2. Separate Change, Read, and Recovery Rights
 
-Một connector có quyền đổi mật khẩu không nhất thiết phải có quyền xuất hàng loạt bí mật cho người vận hành. Một kỹ thuật viên được mở phiên không nhất thiết phải được xem mật khẩu. Quyền dùng chức năng reconcile hoặc khôi phục đồng bộ cũng không nên mặc nhiên thuộc mọi người có quyền checkout.
+A connector with password-change privileges does not need bulk secret export rights for operators. A technician allowed to open a session does not need to view the password. Rights to use reconcile or resynchronize functions should also not automatically belong to everyone with checkout rights.
 
-Lập ma trận quyền theo thao tác:
+Build an operation-based permission matrix:
 
-| Thao tác | Vai trò minh họa | Bằng chứng |
+| Operation | Illustrative Role | Evidence |
 |---|---|---|
-| Đề nghị phiên quản trị | Nhân viên hỗ trợ được phân công | Danh tính cá nhân, máy đích, lý do |
-| Phê duyệt | Chủ hệ thống hoặc vai trò được ủy quyền | Quyết định gắn với yêu cầu cụ thể |
-| Cập nhật credential | Thành phần quản lý đã được cấp quyền | Đích, kết quả, phiên bản tham chiếu |
-| Truy xuất credential phục hồi | Vai trò khẩn cấp giới hạn | Lý do khẩn cấp và hậu kiểm |
-| Sửa cấu hình quản lý | Quản trị nền tảng PAM | Thay đổi cấu hình và người thực hiện |
-| Kiểm toán | Vai trò đọc bằng chứng | Truy cập log, không cần xem bí mật |
+| Request admin session | Assigned support staff | Individual identity, target host, reason |
+| Approve | System owner or delegated role | Decision tied to specific request |
+| Update credential | Authorized management component | Target, result, reference version |
+| Retrieve recovery credential | Restricted emergency role | Emergency justification and post-event review |
+| Modify management config | PAM platform administrator | Config change and actor |
+| Audit | Evidence-reader role | Log access without needing to view secrets |
 
-Không dùng cùng tài khoản local đang di chuyển làm danh tính duy nhất để quản trị chính vault hoặc giải mã gói phục hồi. Điều đó tạo vòng phụ thuộc khi cần cứu hệ thống.
+Do not use the local account being migrated as the sole identity to administer the vault itself or decrypt recovery packages. That creates a circular dependency when rescuing the system.
 
-## 7. Chia đợt theo rủi ro và tính đại diện
+## 7. Group Waves by Risk and Representativeness
 
-Không nên chọn pilot chỉ gồm các máy luôn online và không có ứng dụng. Pilot phải đủ nhỏ để có thể phục hồi, đồng thời đại diện cho các đặc điểm làm migration thất bại.
+Do not choose a pilot consisting only of always-online machines with no applications. A pilot must be small enough to recover yet representative of traits that cause migrations to fail.
 
-Những tiêu chí phân nhóm hữu ích gồm:
+Useful grouping criteria include:
 
-- Hệ điều hành và khả năng quản lý từ xa.
-- Máy chủ, máy trạm, thiết bị offline hoặc mạng hạn chế.
-- Nền tảng vật lý, máy ảo và khả năng truy cập console.
-- Máy phục vụ ứng dụng quan trọng hay có cửa sổ bảo trì hẹp.
-- Tình trạng dùng chung mật khẩu.
-- Phụ thuộc dịch vụ và tác vụ định kỳ.
-- Cơ chế quản lý mật khẩu hiện hành.
-- Máy mới cài lại hoặc có chu kỳ tái tạo thường xuyên.
+- Operating system and remote management capability.
+- Servers, workstations, offline devices, or constrained networks.
+- Physical platforms, virtual machines, and console access availability.
+- Machines serving critical applications or having narrow maintenance windows.
+- Shared-password prevalence.
+- Service and scheduled-task dependencies.
+- Current password management mechanism.
+- Newly rebuilt machines or machines with frequent reprovisioning cycles.
 
-Trước mỗi đợt, xác định tiêu chí tiếp tục và tiêu chí dừng. Ví dụ, nếu xuất hiện một máy đổi mật khẩu thành công nhưng mất cả đường PAM lẫn đường phục hồi đã cam kết, cần dừng mở rộng và điều tra cơ chế chung. Không chờ tỷ lệ lỗi vượt ngưỡng rồi mới xử lý một sự cố mất quyền quản trị nghiêm trọng.
+Before each wave, define continue criteria and stop criteria. For example, if one machine succeeds in changing its password yet loses both the PAM path and the committed recovery path, halt expansion and investigate the underlying mechanism. Do not wait for a failure rate threshold to be breached before addressing a severe administrative lockout incident.
 
-Các ngưỡng về số lượng, thời gian theo dõi hoặc tỷ lệ thành công là quyết định của từng môi trường. Không có một tỷ lệ cố định có thể thay thế đánh giá mức độ ảnh hưởng.
+Thresholds for counts, observation duration, or success rates are environment-specific decisions. No fixed ratio replaces impact assessment.
 
-## 8. Chu trình chuyển đổi cho từng tài khoản
+## 8. Transition Lifecycle per Account
 
-Có thể biểu diễn tiến trình bằng các trạng thái vận hành sau. Đây là mô hình minh họa cho sổ theo dõi migration, không phải tên trạng thái bắt buộc của một sản phẩm PAM.
+Progress can be represented by the following operational states. This is an illustrative model for a migration tracker, not mandatory state names of a PAM product.
 
 ```mermaid
 flowchart TD
-    A["Đã kiểm kê"] --> B["Đã xác minh danh tính và phụ thuộc"]
-    B --> C["Đã chuẩn bị đường truy cập và phục hồi"]
-    C --> D["Đã tiếp nhận vào cơ chế quản lý"]
-    D --> E["Đã đổi và kiểm chứng credential mới"]
-    E --> F["Đã xác minh truy cập và workload"]
-    F --> G["Đã đóng đường cũ theo kế hoạch"]
-    G --> H["Đã nghiệm thu và bàn giao"]
-    D --> X["Cần điều tra hoặc phục hồi"]
+    A["Inventoried"] --> B["Identity and dependencies verified"]
+    B --> C["Access and recovery paths prepared"]
+    C --> D["Onboarded into management mechanism"]
+    D --> E["New credential changed and verified"]
+    E --> F["Access and workloads verified"]
+    F --> G["Legacy paths closed per plan"]
+    G --> H["Accepted and handed over"]
+    D --> X["Investigation or recovery needed"]
     E --> X
     F --> X
     X --> B
 ```
 
-Mỗi trạng thái cần bằng chứng và thời điểm quan sát. Không tiến thẳng từ “đã tạo bản ghi vault” sang “đã hoàn tất”. Nếu tái cài máy làm thay đổi đối tượng đích, cần quay lại cổng xác minh danh tính dù trước đó tài khoản từng được nghiệm thu.
+Each state requires evidence and observation timestamps. Do not jump directly from "vault record created" to "completed." If a machine rebuild alters the target object, return to the identity verification gate even if the account had previously been accepted.
 
-## 9. Chuẩn bị trước cửa sổ chuyển đổi
+## 9. Preparation Before the Change Window
 
-### 9.1. Xác minh đường quản trị độc lập
+### 9.1. Verify Independent Management Paths
 
-Đường phục hồi phải sử dụng được trong kiểu sự cố dự kiến. Một phiên quản trị đang mở có thể giúp khắc phục tức thời, nhưng không phải bằng chứng về khả năng đăng nhập mới sau reboot. Một tài khoản khẩn cấp cũng không có giá trị nếu bí mật của nó chỉ lấy được qua chính connector đang lỗi.
+Recovery paths must work under expected failure types. An already-open admin session can help with immediate fixes, but is not proof of fresh login capability after a reboot. An emergency account is also useless if its secret can only be retrieved through the very connector that is broken.
 
-Tùy thiết kế, chuẩn bị console, kênh quản lý ngoài băng, cơ chế quản lý endpoint hoặc quy trình truy xuất credential phục hồi. Cần xác nhận quyền sử dụng kênh đó, độ sẵn sàng và người thực hiện; không chỉ ghi tên công cụ trong tài liệu.
+Depending on design, prepare console, out-of-band management channel, endpoint management mechanism, or recovery credential retrieval procedure. Verify authorization to use that channel, availability, and operator readiness; do not merely list a tool name in documentation.
 
-Thử đường phục hồi theo phạm vi được phép trước khi đóng cách truy cập cũ. Nếu thử nghiệm có thể ảnh hưởng sản xuất, thiết kế phép thử trong lab và một kiểm tra vận hành phù hợp thay vì tự ý ngắt hạ tầng dùng chung.
+Test the recovery path within authorized scope before closing legacy access methods. If testing could impact production, design lab tests and an appropriate operational check rather than arbitrarily disconnecting shared infrastructure.
 
-### 9.2. Chốt baseline và phân công
+### 9.2. Lock Baseline and Assignments
 
-Baseline nên gồm định danh tài khoản, quyền hiện tại, đường truy cập, chủ ứng dụng và cấu hình phụ thuộc. Không đưa mật khẩu vào change ticket, ảnh chụp, terminal transcript hoặc file đối chiếu.
+Baseline should include account identifier, current privileges, access paths, application owner, and dependency configurations. Do not put passwords into change tickets, screenshots, terminal transcripts, or reconciliation files.
 
-Trong cửa sổ thực hiện, xác định rõ:
+During the execution window, clearly assign:
 
-- Người điều phối có quyền cho tiếp tục hoặc dừng đợt.
-- Người quản trị hệ điều hành.
-- Người vận hành PAM.
-- Đại diện ứng dụng kiểm tra nghiệp vụ.
-- Người phê duyệt và người hậu kiểm.
-- Đầu mối phục hồi nếu thất bại.
+- Coordinator authorized to continue or halt the wave.
+- Operating system administrator.
+- PAM operator.
+- Application representative for business checks.
+- Approver and post-change reviewer.
+- Recovery point of contact on failure.
 
-Phạm vi thay đổi nên khóa theo tập tài sản cụ thể. Một truy vấn động trả về “mọi máy có tên APP-*” có thể mở rộng tập đích giữa lúc chạy. Dùng danh sách đã xác minh cho đợt thực hiện và kiểm tra lại danh tính ngay trước thao tác ghi.
+Change scope should be locked to a specific asset set. A dynamic query returning "all machines named APP-*" could expand the target set mid-run. Use a verified list for the execution wave and re-verify identity immediately before any write operation.
 
-## 10. Runbook chuyển đổi một máy
+## 10. Single-Machine Transition Runbook
 
-### Bước 1: Xác minh đích và điều kiện sẵn sàng
+### Step 1: Verify Target and Readiness Conditions
 
-Đối chiếu tài sản được duyệt với máy thực tế. Xác nhận tài khoản, định danh nền tảng, trạng thái và quyền. Nếu tên khớp nhưng đối tượng đã thay đổi sau khi tái tạo máy, dừng và cập nhật kế hoạch; không ghi credential lên đích chưa xác minh.
+Reconcile the approved asset against the actual machine. Confirm account, platform identifier, status, and privileges. If the name matches but the object changed after a machine rebuild, stop and update the plan; do not write credentials to an unverified target.
 
-Kiểm tra cửa sổ thay đổi, liên lạc ứng dụng, kênh quản trị và khả năng phục hồi. Không chọn tùy tiện một tài khoản khác khi tài khoản dự kiến không tồn tại.
+Check change window, application contacts, management channel, and recovery capability. Do not arbitrarily pick another account when the expected account does not exist.
 
-### Bước 2: Xác nhận quyền quản lý credential
+### Step 2: Confirm Credential Management Authority
 
-Chứng minh cơ chế cũ sẽ không tiếp tục cập nhật cùng credential trong thời gian chuyển đổi. Việc ngừng quản lý phải giới hạn đúng phạm vi và có cách kiểm chứng tại endpoint hoặc từ hệ thống quản lý.
+Prove the legacy mechanism will not continue updating the same credential during transition. Revoking management must be scoped accurately and verifiable on the endpoint or from the management system.
 
-Nếu hai sản phẩm cần phối hợp, chỉ tiến hành theo mô hình tích hợp đã được thiết kế và kiểm thử. Không giải quyết xung đột bằng cách tăng tần suất rotation của bên mới.
+If two products must coordinate, proceed only according to a designed and tested integration model. Do not solve conflicts by increasing rotation frequency on the new side.
 
-### Bước 3: Tiếp nhận tài khoản vào PAM
+### Step 3: Onboard Account into PAM
 
-Tạo hoặc liên kết bản ghi đúng phạm vi, áp policy, người sở hữu và quyền truy cập. Nếu tiếp nhận credential hiện có, truyền qua kênh được phê duyệt. Nếu không có credential hiện hành, chỉ dùng cơ chế thiết lập hoặc reconcile đã được cấp quyền.
+Create or link the properly scoped record, applying policy, owner, and access permissions. If ingesting an existing credential, pass it through an approved channel. If no current credential exists, use only authorized set or reconcile mechanisms.
 
-Không lấy hash để thay cho mật khẩu, không thử nhiều mật khẩu cũ và không nhúng credential vào dòng lệnh hoặc tài liệu. Khi chưa có phương thức khởi tạo hợp lệ, trạng thái phải là chưa sẵn sàng.
+Do not capture hashes in place of passwords, do not try multiple old passwords, and do not embed credentials in command lines or documents. When no valid initialization method exists, status must be unready.
 
-### Bước 4: Kiểm chứng khả năng quản lý trước rotation
+### Step 4: Verify Manageability Before Rotation
 
-Xác nhận thành phần quản lý liên hệ được với đúng endpoint và có thể thực hiện thao tác được thiết kế. Kiểm tra phân quyền PAM để người dùng thử không nhận quyền ngoài máy và ngoài vai trò của họ.
+Confirm the management component reaches the exact endpoint and can execute the designed operation. Check PAM authorization so test users do not receive rights outside their assigned machines and roles.
 
-Một phản hồi “đã lưu credential” chỉ xác nhận phía vault chấp nhận dữ liệu. Nó chưa chứng minh xác thực trên máy đích hay quyền quản trị thực tế.
+A "credential saved" response only confirms the vault accepted the data. It does not prove authentication on the target machine or actual administrative privileges.
 
-### Bước 5: Thực hiện rotation có kiểm soát
+### Step 5: Perform Controlled Rotation
 
-Yêu cầu cơ chế đã chọn tạo credential mới cho đúng tài khoản. Sau thao tác, cần kiểm chứng credential hiện hành được lưu an toàn và có thể xác thực theo đường được phép.
+Instruct the selected mechanism to generate a new credential for the exact account. Afterward, verify the current credential is stored securely and can authenticate via the permitted path.
 
-Thực tế, việc đổi mật khẩu trên máy và cập nhật trạng thái trong hệ thống quản lý không phải lúc nào cũng là một giao dịch nguyên tử. Có thể xảy ra timeout sau khi endpoint đã đổi mật khẩu. Khi đó, kết quả là chưa xác định cho đến khi đối soát; không tự kết luận chưa đổi rồi chạy lại bằng dữ liệu cũ.
+In practice, changing the password on a machine and updating state in the management system is not always an atomic transaction. A timeout can occur after the endpoint has already changed the password. In that case, the result is indeterminate until reconciled; do not assume nothing changed and rerun with old data.
 
-Không hiển thị mật khẩu mới để so bằng mắt. Dùng kết quả xác thực, phiên bản tham chiếu và chức năng đối soát được hỗ trợ.
+Do not display the new password to compare visually. Use authentication results, reference versions, and supported reconciliation functions.
 
-### Bước 6: Kiểm tra một phiên xác thực mới
+### Step 6: Test a Fresh Authenticated Session
 
-Mở phiên quản trị mới bằng quy trình được thiết kế. Xác minh đúng máy, đúng tài khoản đích, đúng quyền và đúng liên kết với người yêu cầu. Phân biệt “xác thực thành công” với “có đủ quyền thực hiện tác vụ đã duyệt”.
+Open a new administrative session using the designed procedure. Verify the right machine, right target account, right privileges, and right linkage to the requester. Distinguish "authentication succeeded" from "sufficient privileges to perform the approved task."
 
-Một phiên đang mở từ trước rotation không phải phép thử credential mới. Trên Windows, UAC, quyền đăng nhập và chính sách truy cập từ xa có thể ảnh hưởng kết quả. Không tắt hàng loạt các cơ chế đó chỉ để làm phép thử thành công.
+A session already open prior to rotation is not a test of the new credential. On Windows, UAC, logon rights, and remote access policies can affect outcomes. Do not disable those mechanisms in bulk just to make a test pass.
 
-### Bước 7: Kiểm tra phụ thuộc và lần xác thực lại
+### Step 7: Test Dependencies and Re-Authentication
 
-Chủ ứng dụng thực hiện kiểm tra chức năng đã thống nhất. Với dịch vụ hoặc tác vụ còn phụ thuộc, phép thử cần buộc dùng credential hiện hành tại thời điểm phù hợp: khởi động lại có kiểm soát, chạy tác vụ đại diện hoặc kiểm tra theo chu kỳ đã lên lịch.
+The application owner performs agreed functional checks. For services or tasks still dependent on the account, tests must force use of the current credential at an appropriate time: controlled restart, representative task run, or scheduled cycle check.
 
-Không ghi kết quả “PASS” cho tác vụ cuối tháng chỉ vì dịch vụ web đang phản hồi. Nếu chưa thể thử, giữ mục xác minh còn mở và xử lý theo tiêu chí nghiệm thu đã thỏa thuận.
+Do not mark "PASS" for a month-end task just because a web service responds. If unable to test yet, keep the verification item open and handle per agreed acceptance criteria.
 
-### Bước 8: Xử lý đường truy cập cũ
+### Step 8: Address Legacy Access Paths
 
-Sau khi các cổng trước đạt yêu cầu, triển khai những thay đổi đã duyệt: thu hồi quyền của người không còn cần, ngừng phát hành mật khẩu dùng chung, loại bỏ tham chiếu trong công cụ cũ hoặc vô hiệu hóa tài khoản thay thế đã hết mục đích.
+Once prior gates pass, implement approved changes: revoke rights for users who no longer need access, stop distributing shared passwords, remove references in legacy tools, or disable obsolete substitute accounts.
 
-Việc rotation không tự đóng mọi phiên đã tồn tại hoặc thu hồi mọi token. Nếu mục tiêu yêu cầu chấm dứt phiên cũ, cần một hành động riêng có tính đến tác động vận hành.
+Rotation does not automatically close existing sessions or revoke all tokens. If the goal requires terminating old sessions, perform a separate action accounting for operational impact.
 
-Không xóa tài khoản chỉ vì đã đổi tên hoặc đưa vào vault. Xóa và tạo lại có thể tạo đối tượng bảo mật khác, ảnh hưởng quyền gắn với đối tượng cũ.
+Do not delete an account just because it was renamed or placed in the vault. Deleting and recreating can create a different security object, affecting permissions tied to the old object.
 
-### Bước 9: Theo dõi và thử khả năng vận hành tiếp theo
+### Step 9: Monitor and Test Subsequent Operations
 
-Theo dõi sau reboot, lần chạy tác vụ và lần rotation tiếp theo theo đặc điểm máy. Một lần đổi mật khẩu thủ công thành công chưa chứng minh lịch tự động hoặc xử lý máy offline đã hoạt động.
+Monitor after reboot, task runs, and the next rotation according to machine characteristics. One successful manual password change does not prove automated schedules or offline-machine handling are working.
 
-Kiểm tra rằng image, công cụ cấu hình hoặc quy trình sửa chữa không tạo lại tài khoản cũ hay ghi đè credential. Nếu máy thường xuyên bị tái tạo, quy trình tái tiếp nhận phải là một phần của thiết kế đích.
+Verify that images, configuration tools, or repair processes do not recreate the old account or overwrite credentials. If machines are frequently reprovisioned, the re-onboarding flow must be part of the target design.
 
-### Bước 10: Nghiệm thu theo bằng chứng
+### Step 10: Evidence-Based Acceptance
 
-Chủ hệ thống và vận hành PAM xác nhận điều kiện hoàn tất. Ghi lại những ngoại lệ còn hiệu lực, thời hạn và người chịu trách nhiệm. Chỉ đưa tài khoản vào nhóm đã nghiệm thu khi đạt tất cả điều kiện bắt buộc; số lượng bản ghi vault không thay cho kết quả này.
+The system owner and PAM operations confirm completion conditions. Record active exceptions, deadlines, and owners. Move the account to the accepted group only when all mandatory conditions pass; vault record count does not substitute for this result.
 
-## 11. Lưu ý riêng với Windows
+## 11. Windows-Specific Notes
 
-### 11.1. Tài khoản Administrator dựng sẵn và tài khoản local khác
+### 11.1. Built-in Administrator and Other Local Accounts
 
-Một tài khoản có tên hiển thị `Administrator` không nên được nhận diện chỉ bằng tên. Tài khoản dựng sẵn có đặc điểm định danh riêng; tài khoản tự tạo mang cùng tên trên một máy khác vẫn cần được xác minh độc lập.
+An account with display name `Administrator` should not be identified by name alone. The built-in account has distinct identifier characteristics; a self-created account bearing the same name on another machine still needs independent verification.
 
-Nếu tài khoản dựng sẵn đã đổi tên, inventory cần phản ánh tên hiện tại và định danh được xác minh. Việc đổi tên đơn thuần không phải kiểm soát thay thế cho credential riêng, chính sách truy cập và giám sát.
+If the built-in account has been renamed, inventory must reflect its current name and verified identifier. Merely renaming is not a substitute control for unique credentials, access policies, and monitoring.
 
-Các tài khoản local nằm trong Administrators cũng cần được kiểm kê. Quản lý duy nhất tài khoản dựng sẵn có thể để nguyên các tài khoản quản trị khác dùng mật khẩu yếu hoặc chia sẻ.
+Other local accounts inside Administrators must also be inventoried. Managing only the built-in account may leave other administrative accounts using weak or shared passwords.
 
-### 11.2. Domain controller là một trường hợp khác
+### 11.2. Domain Controllers Are a Different Case
 
-Không đưa domain controller vào cùng runbook tài khoản SAM cục bộ của member server hoặc workstation. Mô hình tài khoản và phục hồi của domain controller khác; credential DSRM cần được xử lý trong quy trình riêng phù hợp.
+Do not put domain controllers into the same local SAM account runbook used for member servers or workstations. Domain controller account and recovery models differ; DSRM credentials must be handled in an appropriate separate process.
 
-Một phạm vi truy vấn chỉ lọc theo “Windows Server” là chưa đủ để xác định nhóm máy có thể áp dụng cùng quy trình local admin.
+A scope query filtering only by "Windows Server" is insufficient to identify the machine set eligible for the same local admin procedure.
 
-### 11.3. Không giải quyết lỗi truy cập bằng cách mở rộng quyền tùy tiện
+### 11.3. Do Not Fix Access Failures by Arbitrarily Expanding Privileges
 
-Tài khoản có thể xác thực được nhưng không có đường đăng nhập từ xa phù hợp. Ngược lại, thêm rộng nhóm người dùng vào Administrators có thể làm phiên thử thành công nhưng phá vỡ mục tiêu giảm quyền.
+An account may authenticate yet lack an appropriate remote logon right. Conversely, broadly adding user groups to Administrators may make a test session succeed while breaking the privilege-reduction goal.
 
-Phân loại lỗi theo xác thực, cấp quyền, quyền đăng nhập và kênh kết nối. Chỉ thay đổi kiểm soát liên quan khi đã hiểu nguyên nhân và có phạm vi được duyệt. Không dùng việc tắt UAC, mở truy cập mạng rộng hoặc cấp domain admin như một bước mặc định của migration.
+Classify failures by authentication, authorization, logon rights, and connection channel. Modify relevant controls only after understanding the root cause and obtaining approved scope. Do not use disabling UAC, opening broad network access, or granting domain admin as a default migration step.
 
-## 12. Áp dụng nguyên tắc cho Linux và hệ thống hỗn hợp
+## 12. Applying Principles to Linux and Mixed Systems
 
-Với Linux, cần xác định rõ đang chuyển đổi mật khẩu root, tài khoản local có sudo hay một đường truy cập quản trị khác. Không áp dụng giả định của Windows sang Linux chỉ vì cùng gọi là “local admin”.
+For Linux, explicitly determine whether you are migrating the root password, a local account with sudo, or another administrative access path. Do not apply Windows assumptions to Linux simply because both are called "local admin."
 
-Ví dụ, đưa mật khẩu root vào vault chưa giải quyết việc kỹ thuật viên dùng chung khóa SSH đăng nhập root. Thay mật khẩu cũng không tự thu hồi khóa được cho phép hay thay đổi quyền sudo. Các credential và đường truy cập khác phải có công việc xử lý riêng, gắn với cùng tài sản.
+For example, putting the root password in a vault does not address technicians sharing SSH keys to log in as root. Changing the password also does not automatically revoke authorized keys or change sudo rights. Other credentials and access paths must have separate handling items tied to the same asset.
 
-Nếu chuyển tác vụ vận hành sang tài khoản cá nhân có sudo, cần xác minh cả khả năng hoàn thành công việc và giới hạn được cấp. Quyền sudo quá rộng có thể tương đương quyền root dù không ai biết mật khẩu root.
+If moving operational tasks to individual accounts with sudo, verify both task completion capability and granted limits. Overly broad sudo privileges can equal root privileges even if nobody knows the root password.
 
-Với máy dùng cloud-init, image hoặc công cụ cấu hình, kiểm tra điều gì xảy ra khi khởi động lại và khi tạo máy mới. Quy trình tạo tài khoản phải đưa máy mới vào mô hình quản lý credential; không tái đưa mật khẩu dùng chung vào qua image.
+For machines using cloud-init, images, or configuration tools, check what happens on reboot and when provisioning new machines. Account creation processes must enroll new machines into the credential management model; do not reintroduce shared passwords via images.
 
-## 13. Xử lý lỗi và quyết định dừng
+## 13. Error Handling and Stop Decisions
 
-| Hiện tượng | Điều cần kiểm tra | Hành động phù hợp |
+| Symptom | What to Check | Appropriate Action |
 |---|---|---|
-| Vault lưu được nhưng endpoint không xác thực | Đích, tài khoản, credential hoặc trạng thái đồng bộ | Giữ trạng thái chưa xác minh và đối soát |
-| Rotation timeout | Endpoint có thể đã nhận thay đổi | Dừng retry mù, dùng cơ chế xác minh hoặc reconcile được phê duyệt |
-| Credential đổi lại sau ít phút | Cơ chế cũ, agent hoặc công cụ cấu hình còn quyền ghi | Khắc phục xung đột quyền quản lý trước khi tiếp tục |
-| Phiên cũ chạy, phiên mới lỗi | Credential mới, quyền đăng nhập hoặc kênh kết nối | Thử có giới hạn bằng phiên mới; không lấy phiên cũ làm bằng chứng |
-| Dịch vụ lỗi sau reboot | Credential lưu cho workload hoặc quyền liên quan | Phối hợp chủ dịch vụ, cập nhật đúng phụ thuộc |
-| Máy offline khi đến lịch | Khả năng kết nối và chính sách xử lý endpoint offline | Theo dõi tồn đọng, thử lại theo cơ chế đã thiết kế |
-| Tên máy đúng nhưng định danh khác | Tái cài đặt, tái tạo hoặc ánh xạ sai tài sản | Xác minh lại trước mọi thao tác ghi |
-| Connector không đủ quyền | Quyền tối thiểu cho thao tác và scope thực tế | Sửa phân quyền có kiểm soát; không cấp đặc quyền toàn miền |
-| Tài khoản khóa do kiểm tra lặp | Chính sách khóa và vòng retry | Dừng vòng thử, điều tra trước khi phục hồi |
-| Truy cập được nhưng không có log liên kết người dùng | Đường đi bỏ qua broker hoặc cấu hình audit | Chưa nghiệm thu kiểm soát truy cập |
-| Đường phục hồi chỉ dùng được khi PAM khỏe | Vòng phụ thuộc giữa các hệ thống | Thiết kế và thử lại khả năng phục hồi |
-| Công cụ cũ vẫn phát hành mật khẩu | Quyền truy cập và quy trình vận hành cũ | Hoàn tất cutover trước khi đóng công việc |
+| Vault stores value, but endpoint fails authentication | Target, account, credential, or synchronization state | Keep unverified status and reconcile |
+| Rotation timeout | Endpoint may have received change | Stop blind retries; use approved verification or reconcile mechanism |
+| Credential reverts after a few minutes | Legacy mechanism, agent, or config tool still has write rights | Resolve management-authority conflict before continuing |
+| Old session works, new session fails | New credential, logon rights, or connection channel | Perform limited test with fresh session; do not use old session as proof |
+| Service fails after reboot | Stored credential for workload or related privileges | Coordinate with service owner; update exact dependency |
+| Machine offline at scheduled time | Reachability and offline-endpoint policy | Track backlog; retry per designed mechanism |
+| Hostname matches, but identifier differs | Rebuild, reprovision, or wrong asset mapping | Re-verify before any write operation |
+| Connector lacks privileges | Minimum operational privileges and actual scope | Adjust authorization under control; do not grant domain-wide privileges |
+| Account locked due to repeated checks | Lockout policy and retry loop | Stop retry loop; investigate before recovery |
+| Access works without user-attributed logs | Path bypassing broker or audit config | Do not accept access control |
+| Recovery path works only when PAM is healthy | Circular dependency between systems | Redesign and retest recovery capability |
+| Legacy tool still issues passwords | Legacy access permissions and operational procedures | Complete cutover before closing work |
 
-Một lỗi đơn lẻ có thể chỉ thuộc một endpoint, nhưng cũng có thể cho thấy lỗi thiết kế chung. Quyết định tiếp tục phải dựa vào phạm vi ảnh hưởng đã hiểu, không chỉ dựa trên số máy còn lại trong kế hoạch.
+A single failure may belong to just one endpoint, or it may indicate a systemic design flaw. Decisions to continue must rest on understood blast radius, not merely the count of machines remaining in the plan.
 
-## 14. Phục hồi sau một lần chuyển đổi thất bại
+## 14. Recovering from a Failed Transition
 
-### 14.1. Phân biệt thời điểm thất bại
+### 14.1. Distinguish Timing of Failure
 
-Trước khi đổi mật khẩu, có thể khôi phục cấu hình quản lý hoặc hoãn đợt nếu chưa tác động credential. Sau khi endpoint đã đổi mật khẩu, “quay lui” không còn đơn giản là trả policy về trạng thái cũ.
+Before changing the password, management configuration can be restored or the wave deferred if the credential was not touched. Once the endpoint has changed its password, "rolling back" is no longer as simple as returning policies to their old state.
 
-Nếu credential mới vẫn được quản lý và xác thực được nhưng đường phiên lỗi, ưu tiên khắc phục đường phiên hoặc policy theo kế hoạch. Nếu vault và endpoint mất đồng bộ, dùng cơ chế reconcile hoặc đặt lại được cấp quyền, rồi lưu và xác minh credential hiện hành.
+If the new credential is still managed and authenticates properly while the session path fails, prioritize fixing the session path or policy per plan. If vault and endpoint lose sync, use an authorized reconcile or reset mechanism, then store and verify the current credential.
 
-Nếu chưa xác định endpoint đang chấp nhận giá trị nào, không phát tán cả mật khẩu cũ và mới cho nhiều nhóm để thử. Hạn chế thao tác, dùng đường phục hồi đã chuẩn bị và duy trì một đầu mối điều phối.
+If it is unclear which value the endpoint currently accepts, do not broadcast both old and new passwords to multiple teams to try. Limit operations, use the prepared recovery path, and maintain a single coordination point.
 
-### 14.2. Không coi mật khẩu chia sẻ cũ là phương án mặc định
+### 14.2. Do Not Treat the Old Shared Password as Default Recovery
 
-Đưa toàn bộ máy về cùng mật khẩu cũ có thể khôi phục một số script nhưng cũng khôi phục rủi ro lan truyền credential. Nó còn làm sai các bản ghi quản lý đã cập nhật.
+Reverting all machines to the same old password may restore some scripts, but it also restores credential sprawl risk. It also invalidates updated management records.
 
-Một phương án phục hồi tốt cần xác định trạng thái cuối cùng nhất quán giữa endpoint và cơ chế quản lý, với credential phù hợp cho từng máy. Nếu phải dùng một quyền khẩn cấp, phải ghi bằng chứng, giới hạn thời gian và thực hiện các bước hậu kiểm, luân chuyển sau sử dụng theo thiết kế.
+A sound recovery plan defines a consistent end state between endpoint and management mechanism, with unique credentials per machine. If an emergency privilege must be used, record evidence, limit duration, and perform post-use review and rotation as designed.
 
-### 14.3. Snapshot không đồng nghĩa với khôi phục credential nhất quán
+### 14.3. Snapshots Do Not Equal Consistent Credential Recovery
 
-Khôi phục snapshot máy có thể đưa trạng thái tài khoản về thời điểm cũ trong khi vault vẫn lưu phiên bản mới. Khôi phục riêng dữ liệu vault cũng có thể tạo chiều lệch ngược lại.
+Restoring a machine snapshot can revert account state to an earlier time while the vault still stores the newer version. Restoring vault data alone can create the opposite mismatch.
 
-Do đó, quy trình khôi phục máy và khôi phục PAM phải nêu rõ cách xác minh danh tính đích và đối soát credential. Snapshot của một thành phần không chứng minh toàn bộ hệ thống đã trở lại trạng thái đồng bộ.
+Therefore, machine recovery and PAM recovery procedures must specify how to verify target identity and reconcile credentials. A snapshot of one component does not prove the entire system has returned to a synchronized state.
 
-Nếu có gói phục hồi bí mật, nó cần được mã hóa, kiểm soát người truy cập, có thời hạn và thử khả năng sử dụng. Không để bản xuất plaintext trong thư mục chia sẻ hay đính kèm ticket.
+If a secret recovery package exists, it must be encrypted, access-controlled, time-bounded, and tested for usability. Do not leave plaintext exports in shared folders or ticket attachments.
 
-## 15. Ví dụ chuyển đổi một nhóm 24 máy chủ
+## 15. Example: Migrating a Group of 24 Servers
 
-Một nhóm ứng dụng có 24 máy Windows dùng tài khoản local `ops-local`. Credential hiện được phân phối qua công cụ vận hành cũ. Bốn máy còn có tác vụ định kỳ sử dụng tài khoản này.
+An application team has 24 Windows servers using local account `ops-local`. Credentials are currently distributed via a legacy operations tool. Four machines also have scheduled tasks using this account.
 
-Nhóm quyết định giữ một tài khoản quản trị cục bộ được quản lý riêng trên từng máy để phục hồi; công việc hỗ trợ thường ngày chuyển sang đường truy cập có danh tính cá nhân. Bốn tác vụ phải được tách hoặc có phương án cập nhật credential được kiểm chứng trước khi nghiệm thu.
+The team decides to keep one individually managed local administrator account per machine for recovery; routine support moves to access paths with individual identities. The four tasks must be decoupled or have a verified credential-update plan before acceptance.
 
-Kế hoạch minh họa gồm:
+Illustrative plan:
 
-| Đợt | Tập máy | Mục tiêu quan sát |
+| Wave | Machine Set | Observation Goal |
 |---|---|---|
-| Pilot | 4 máy, trong đó có một máy mang phụ thuộc tác vụ | Xác minh mô hình và đường phục hồi |
-| Mở rộng 1 | 8 máy đã đạt điều kiện đầu vào | Kiểm chứng khả năng lặp lại và vận hành rotation |
-| Mở rộng 2 | 12 máy còn lại sau khi xử lý điều kiện tồn đọng | Hoàn tất phạm vi đã duyệt |
+| Pilot | 4 machines, including one with a task dependency | Verify model and recovery path |
+| Expansion 1 | 8 machines meeting entry conditions | Validate repeatability and rotation operations |
+| Expansion 2 | Remaining 12 machines after clearing backlog conditions | Complete approved scope |
 
-Các con số chỉ dùng để mô tả tình huống. Nếu nhóm máy cuối chứa rủi ro khác, cần chia lại đợt thay vì giữ số lượng cho đẹp.
+The numbers only illustrate the scenario. If the final group carries different risks, re-split the wave instead of keeping numbers tidy.
 
-Trong pilot, ba máy vượt qua rotation và phiên mới. Máy thứ tư bị lỗi tác vụ sau khi buộc chạy lại. Nhóm không đánh dấu cả bốn đã migrate chỉ vì vault có đủ bốn bản ghi.
+In the pilot, three machines pass rotation and fresh sessions. The fourth machine has a task failure when forced to rerun. The team does not mark all four migrated just because the vault has four records.
 
-Kết quả được ghi:
+Results recorded:
 
 ```text
-Tổng máy của pilot:                  4
-Đã có bản ghi quản lý:               4
-Đã xác minh credential mới:          4
-Đã đạt kiểm tra workload bắt buộc:   3
-Đã nghiệm thu chuyển đổi:            3
-Còn mở để xử lý phụ thuộc:           1
+Total pilot machines:                  4
+Managed record created:                4
+New credential verified:               4
+Mandatory workload checks passed:      3
+Transition accepted:                   3
+Open for dependency resolution:        1
 ```
 
-Nhóm dừng mở rộng, xác minh tác vụ đang lưu credential cũ, chuyển nó sang danh tính được phê duyệt và kiểm thử lại. Chỉ sau khi máy còn lại đạt cổng và nguyên nhân đã được hiểu, họ mới mở đợt tiếp.
+The team pauses expansion, verifies the task had cached the old credential, transitions it to an approved identity, and retests. Only after the remaining machine passes the gate and root cause is understood do they open the next wave.
 
-Nếu một máy đang offline, nó phải nằm trong danh sách tồn đọng. Việc chưa thao tác được không được đổi thành “đã xong”, cũng không làm máy tự biến mất khỏi mẫu số báo cáo.
+If a machine is offline, it must stay in the backlog list. Being unable to act yet must not be turned into "done," nor should the machine disappear from the reporting denominator.
 
-## 16. Bằng chứng và chỉ số tiến độ
+## 16. Evidence and Progress Metrics
 
-### 16.1. Bằng chứng cần trả lời được điều gì?
+### 16.1. What Must Evidence Answer?
 
-| Câu hỏi nghiệm thu | Bằng chứng nên có |
+| Acceptance Question | Recommended Evidence |
 |---|---|
-| Đã thao tác đúng tài khoản trên đúng máy? | Định danh tài sản, tài khoản và kết quả đối chiếu |
-| Ai được quyền quản lý credential? | Policy, scope và xác nhận cơ chế có quyền ghi |
-| Credential mới đã hoạt động? | Kết quả xác thực mới, thời điểm và phiên bản tham chiếu |
-| Người vận hành có đúng quyền? | Danh tính người yêu cầu, quyết định cấp quyền và kết quả phiên |
-| Phụ thuộc có còn hoạt động? | Kiểm tra ứng dụng, tác vụ hoặc dịch vụ đại diện |
-| Đường cũ đã được xử lý? | Thay đổi quyền, công cụ, tham chiếu và xác nhận của chủ hệ thống |
-| Có thể phục hồi? | Kết quả phép thử hoặc diễn tập có phạm vi rõ ràng |
-| Còn ngoại lệ nào? | Chủ sở hữu, rủi ro, thời hạn và hành động xử lý |
+| Was the right account on the right machine modified? | Asset identifier, account identifier, and reconciliation result |
+| Who has authority to manage the credential? | Policy, scope, and confirmation of write-authorized mechanism |
+| Does the new credential work? | Fresh authentication result, timestamp, and reference version |
+| Do operators have the right permissions? | Requester identity, authorization decision, and session result |
+| Do dependencies still work? | Representative application, task, or service check |
+| Were legacy paths handled? | Changes to permissions, tools, references, and system owner confirmation |
+| Is recovery possible? | Clearly scoped test or drill result |
+| Are any exceptions left? | Owner, risk, expiration, and remediation action |
 
-Bằng chứng có thể ghi phiên bản hoặc mã tham chiếu credential, nhưng không ghi giá trị bí mật. Log migration cũng phải tránh request body, command argument hoặc ảnh chụp có thể làm lộ mật khẩu.
+Evidence may record version numbers or credential reference IDs, but must not record secret values. Migration logs must also avoid request bodies, command arguments, or screenshots that could expose passwords.
 
-### 16.2. Tách coverage khỏi hiệu lực kiểm soát
+### 16.2. Separate Coverage from Control Effectiveness
 
-Một chỉ số cơ bản là:
+A basic metric is:
 
 ```text
-Tỷ lệ đã nghiệm thu =
-    Số tài khoản đạt tất cả điều kiện bắt buộc
-    / Tổng số tài khoản thuộc phạm vi đã chốt
+Acceptance rate =
+    Accounts passing all mandatory conditions
+    / Total accounts within locked scope
 ```
 
-Ngoài ra, theo dõi riêng số tài khoản đã discovery, đã tiếp nhận, đã rotation và còn ngoại lệ. Với phạm vi có nhiều tài khoản trên cùng máy, ghi rõ đơn vị đo là tài khoản hay máy để tránh diễn giải sai.
+Additionally, track separately the counts of discovered, onboarded, rotated, and exception accounts. Where scopes have multiple accounts per machine, explicitly state whether the unit of measure is accounts or machines to prevent misinterpretation.
 
-Các dấu hiệu cần giám sát sau migration gồm rotation quá hạn, credential không xác minh được, quyền quản trị bị thêm lại, tài khoản cũ được bật lại, máy tái cài chưa tiếp nhận và việc tiết lộ credential ngoài quy trình.
+Signals to monitor post-migration include overdue rotation, unverifiable credentials, re-added admin rights, re-enabled legacy accounts, un-onboarded rebuilt machines, and out-of-process credential reveals.
 
-Một máy đã nghiệm thu hôm qua vẫn có thể phát sinh drift hôm nay. Migration bàn giao sang vận hành liên tục, không kết thúc trách nhiệm giám sát.
+A machine accepted yesterday can still develop drift today. Migration hands off into continuous operations, not an end to monitoring responsibility.
 
-## 17. Mẫu bản ghi kế hoạch không chứa bí mật
+## 17. Secret-Free Plan Record Template
 
-Ví dụ dưới đây minh họa thông tin của một công việc chuyển đổi. Nó không phải schema cấu hình để nạp trực tiếp vào sản phẩm PAM.
+The example below illustrates information for one transition work item. It is not a configuration schema for direct import into a PAM product.
 
 ```yaml
 assetRef: srv-app-021
@@ -474,33 +474,33 @@ evidence:
 migrationState: pending-acceptance
 ```
 
-Các mã tham chiếu đều là dữ liệu minh họa. Bản ghi không cần và không nên có trường chứa mật khẩu cũ, mật khẩu mới, khóa giải mã hoặc token quản trị.
+All reference IDs are illustrative data. The record neither needs nor should contain fields for old passwords, new passwords, decryption keys, or administrative tokens.
 
-Nếu một công việc tự động đọc bản ghi như thế này, cần bổ sung xác minh định danh, giới hạn scope và kiểm tra quyền trước khi thao tác. Không coi nội dung YAML tự thân là sự cho phép chạy thay đổi.
+If an automated job reads a record like this, add identity verification, scope restriction, and authorization checks before acting. Do not treat YAML content by itself as authorization to run changes.
 
-## 18. Bài thực hành trong môi trường được phép
+## 18. Practice in an Authorized Environment
 
-Chuẩn bị hai máy lab có tài khoản quản trị cục bộ, một hệ thống quản lý credential hoặc mô hình tương đương, một đường quản trị độc lập và một tác vụ thử nghiệm. Không sử dụng credential hay tài sản sản xuất trong lab.
+Prepare two lab machines with local administrator accounts, a credential management system or equivalent model, an independent management path, and a test task. Do not use production credentials or assets in the lab.
 
-Thực hiện theo các chặng:
+Proceed through the stages:
 
-1. Lập inventory và ghi định danh của từng tài khoản trên từng máy.
-2. Xác định cơ chế duy nhất có quyền cập nhật mật khẩu.
-3. Đặt một tác vụ thử nghiệm phụ thuộc vào tài khoản trên một máy.
-4. Tiếp nhận máy không có phụ thuộc, đổi credential và kiểm chứng bằng phiên mới.
-5. Thực hiện chuyển đổi máy có tác vụ, quan sát khác biệt giữa tiến trình đang chạy và lần xác thực mới.
-6. Xử lý phụ thuộc theo thiết kế rồi thử lại.
-7. Mô phỏng lỗi kết nối của một thành phần trong lab và thực hiện runbook phục hồi.
-8. Kiểm tra một lần rotation tiếp theo và đối chiếu bằng chứng.
+1. Build an inventory and record identifiers for each account on each machine.
+2. Identify the single mechanism permitted to update passwords.
+3. Place a test task dependent on the account on one machine.
+4. Onboard the dependency-free machine, change the credential, and verify with a fresh session.
+5. Transition the machine with the task, observing the difference between a running process and fresh authentication.
+6. Handle the dependency per design, then retest.
+7. Simulate a connectivity failure of one component in the lab and execute the recovery runbook.
+8. Check a subsequent rotation and reconcile evidence.
 
-Sản phẩm của bài thực hành là inventory, bảng quyết định, runbook, kết quả xác thực mới, kết quả tác vụ và kết quả phục hồi. Không đưa credential vào báo cáo.
+Deliverables from the exercise are the inventory, decision table, runbook, fresh authentication results, task results, and recovery results. Do not include credentials in reports.
 
-Khi tự đánh giá, hãy giải thích được vì sao một bản ghi vault chưa phải bằng chứng hoàn tất, tại sao timeout rotation cần đối soát và vì sao khôi phục snapshot có thể làm lệch credential. Đây là ba tình huống phân biệt việc “đã thực hiện thao tác” với việc “đã xác lập được trạng thái vận hành”.
+For self-assessment, be able to explain why a vault record is not completion evidence, why a rotation timeout requires reconciliation, and why snapshot restoration can desynchronize credentials. These three scenarios distinguish "having executed an operation" from "having established an operational state."
 
-## 19. Điều kiện bàn giao sang vận hành
+## 19. Conditions for Handover to Operations
 
-Một tài khoản được bàn giao khi danh tính đích đã xác minh, cơ chế quản lý credential rõ ràng, credential hiện hành hoạt động, quyền sử dụng phù hợp, workload bắt buộc đã được kiểm chứng và đường phục hồi có bằng chứng. Những cách truy cập cũ thuộc kế hoạch phải được xử lý hoặc ghi ngoại lệ có thời hạn.
+An account is handed over when target identity is verified, credential management authority is clear, the current credential works, usage privileges are appropriate, mandatory workloads are verified, and recovery paths have evidence. Legacy access methods within scope must be handled or recorded as time-bounded exceptions.
 
-Đội tiếp nhận cần biết ai xử lý rotation lỗi, ai có quyền phục hồi, cách nhận diện máy tái tạo và cách ngăn công cụ cũ tái đưa credential dùng chung vào hệ thống. Tài liệu phải đủ để một người trực vận hành thực hiện các bước đó mà không cần hỏi lại người đã làm migration.
+The receiving team must know who handles rotation failures, who holds recovery rights, how to identify rebuilt machines, and how to prevent legacy tools from reintroducing shared credentials. Documentation must be thorough enough for an on-call operator to execute those steps without asking the migration engineer.
 
-Kết quả mong muốn không chỉ là có thêm tài khoản trong vault. Đó là mỗi tài khoản quản trị cục bộ còn cần thiết đều có lý do tồn tại, chủ sở hữu, credential được quản lý, quyền sử dụng được giới hạn và một quy trình phục hồi có thể thực hiện.
+The desired outcome is not just having more accounts in the vault. It is that every local administrative account still needed has a reason to exist, an owner, managed credentials, restricted usage privileges, and an executable recovery procedure.

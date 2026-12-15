@@ -1,84 +1,84 @@
-# Start date trong nguồn dữ liệu nhân sự: ngày bắt đầu và thời điểm kích hoạt danh tính IAM
+# Start date in HR data sources: start date and IAM identity activation timing
 
-Trong quản lý danh tính và truy cập (*Identity and Access Management* — **IAM**), **Start date** là thông tin nhân sự thể hiện **ngày bắt đầu có hiệu lực của một quan hệ làm việc, hợp đồng hoặc đợt phân công** theo định nghĩa của nguồn dữ liệu có thẩm quyền. Đối với nhân viên mới, trường này thường được dùng để chuẩn bị và kích hoạt quyền truy cập đúng thời điểm. Tuy nhiên, **có Start date không có nghĩa một người đã được xác minh, đủ điều kiện bắt đầu làm việc hoặc được phép truy cập tất cả hệ thống**.
+In Identity and Access Management (**IAM**), **Start date** is HR data representing **the effective start date of an employment relationship, contract, or assignment** as defined by the authoritative data source. For new hires, this field is commonly used to prepare and activate access at the right time. However, **having a Start date does not mean a person has been verified, is eligible to begin work, or is permitted to access all systems**.
 
-Bài học thuộc chương **Nguồn dữ liệu nhân sự** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, nghiên cứu cách dùng thuộc tính Start date trong vòng đời danh tính **Joiner–Mover–Leaver (JML)**: từ xác minh hồ sơ, tạo tài khoản trước ngày làm việc, cấp quyền có kiểm soát, cập nhật khi thay đổi vai trò đến thu hồi khi quan hệ không còn hiệu lực. Nội dung kết nối **HRIS**, **IdP**, **SSO**, **SCIM**, **RBAC/ABAC**, tài khoản dịch vụ, truy vết kiểm toán và biện pháp hạn chế quyền tồn dư.
+This lesson belongs to the **HR Data Sources** chapter of module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, examining how to use the Start date attribute across the **Joiner–Mover–Leaver (JML)** identity lifecycle: from record verification, pre-start account creation, controlled provisioning, updates upon role changes, to revocation when relationships cease to be valid. The material connects **HRIS**, **IdP**, **SSO**, **SCIM**, **RBAC/ABAC**, service accounts, audit trails, and controls against residual access.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích ý nghĩa nghiệp vụ của Start date, nguồn dữ liệu có thẩm quyền và những khái niệm ngày dễ bị nhầm.
-- Phân biệt **ngày bắt đầu quan hệ**, **ngày tạo danh tính**, **ngày cấp tài khoản**, **thời điểm kích hoạt** và **thời điểm cấp quyền**.
-- Chọn cách biểu diễn ngày/giờ và múi giờ nhất quán để tránh kích hoạt sai sớm hoặc muộn.
-- Thiết kế xử lý Start date cho Joiner, Mover, thay đổi lịch tuyển dụng, tái tuyển dụng và chuyển loại quan hệ.
-- Đề xuất quy tắc xử lý sự kiện, đối soát, kiểm toán và các chỉ số chất lượng dữ liệu Start date.
+- Explain the business meaning of Start date, authoritative data sources, and easily confused date concepts.
+- Distinguish **relationship start date**, **identity creation date**, **account provisioning date**, **activation time**, and **access grant time**.
+- Choose consistent date/time and time zone representations to avoid activating prematurely or late.
+- Design Start date handling for Joiners, Movers, schedule changes, rehires, and relationship-type transitions.
+- Propose event-handling rules, reconciliation, auditing, and Start date data quality metrics.
 
-## 1. Start date là gì?
+## 1. What is Start date?
 
-Trong bối cảnh HRIS, Start date thường trả lời: **“Quan hệ lao động hoặc đợt làm việc này bắt đầu có hiệu lực từ ngày nào?”** Đây là một **thuộc tính có nguồn gốc nghiệp vụ**, do bộ phận nhân sự hoặc nguồn quản lý hợp đồng được ủy quyền xác nhận. Nó không nhất thiết chính là ngày nhận được hồ sơ tuyển dụng, ngày ký hợp đồng, ngày đầu tiên nhân viên đăng nhập hay ngày cấp tài khoản.
+In an HRIS context, Start date generally answers: **"From which date does this employment relationship or work period take effect?"** This is a **business-originated attribute**, confirmed by HR or an authorized contract management source. It is not necessarily the date recruitment records were received, the contract signing date, the employee's first login day, or the account creation date.
 
-Ví dụ:
+For example:
 
-- Ngày **20/11**, HRIS ghi nhận tuyển dụng An.
-- **Start date = 01/12** là ngày hợp đồng và quá trình làm việc bắt đầu theo hồ sơ.
-- Ngày **25/11**, hệ thống IAM có thể chuẩn bị tài khoản IdP, email và thiết bị theo quy định.
-- Lúc **08:00 ngày 01/12** tại múi giờ được tổ chức quy định, IAM kích hoạt quyền nghiệp vụ.
+- On **20/11**, HRIS records the hiring of An.
+- **Start date = 01/12** is the date the contract and employment begin per the record.
+- On **25/11**, the IAM system may prepare the IdP account, email, and equipment per policy.
+- At **08:00 on 01/12** in the organization-defined time zone, IAM activates business permissions.
 
-Trong ví dụ này, bốn mốc thời gian có ý nghĩa khác nhau. Nếu hệ thống IAM đánh đồng “đã có hồ sơ” với “đã bắt đầu làm việc”, người dùng có thể nhận quyền quá sớm.
+In this example, four timestamps carry different meanings. If IAM equates "record exists" with "started work," users may receive access too early.
 
-### 1.1. Phân biệt các trường ngày
+### 1.1. Distinguishing date fields
 
-| Trường hoặc mốc | Ý nghĩa chính | Ảnh hưởng IAM |
+| Field or milestone | Primary meaning | IAM impact |
 | --- | --- | --- |
-| **Start date** | Ngày quan hệ công việc/đợt làm việc có hiệu lực theo nguồn có thẩm quyền. | Cơ sở cho quy tắc kích hoạt danh tính và quyền. |
-| **Hire date** | Ngày tuyển dụng được định nghĩa bởi HR; có nơi trùng Start date, có nơi mang ý nghĩa lịch sử khác. | Không tự thay Start date nếu chưa thống nhất định nghĩa. |
-| **Contract signed date** | Ngày ký hợp đồng. | Không tự động chứng minh người dùng được truy cập ngay ngày ký. |
-| **Record created date** | Lúc hồ sơ được tạo tại HRIS. | Có thể khởi động chuẩn bị cấp tài khoản, không mặc định kích hoạt. |
-| **Onboarding date / orientation date** | Lịch tiếp nhận hoặc đào tạo; có thể sớm hơn Start date. | Có thể cần quyền preboarding giới hạn, được phê duyệt riêng. |
-| **Account provisioned at** | Lúc tài khoản IdP/ứng dụng được tạo. | Tài khoản có thể tồn tại ở trạng thái chờ hoặc bị khóa. |
-| **Account enabled at** | Thời điểm một tài khoản được phép xác thực. | Phải tuân thủ chính sách về ngày bắt đầu và điều kiện kích hoạt. |
-| **Entitlement effective at** | Lúc một quyền cụ thể bắt đầu có hiệu lực. | Có thể khác thời điểm mở tài khoản; quyền nhạy cảm cần phê duyệt. |
-| **End date / termination effective at** | Mốc kết thúc quan hệ làm việc. | Điều khiển thu hồi quyền trong Leaver. |
+| **Start date** | Date the working relationship/stint takes effect per authoritative source. | Basis for identity and access activation rules. |
+| **Hire date** | Hiring date defined by HR; sometimes matches Start date, sometimes holds separate historical meaning. | Never substitute for Start date without an agreed definition. |
+| **Contract signed date** | Date contract was signed. | Does not automatically prove user gets access on signing day. |
+| **Record created date** | When the record was created in HRIS. | May kick off account preparation, never activates by default. |
+| **Onboarding date / orientation date** | Intake or training schedule; may precede Start date. | May require limited, separately approved preboarding access. |
+| **Account provisioned at** | When the IdP/application account was created. | Account may exist in a pending or locked state. |
+| **Account enabled at** | When an account is permitted to authenticate. | Must obey start-date and activation-condition policies. |
+| **Entitlement effective at** | When a specific permission takes effect. | May differ from account enable time; sensitive access needs approval. |
+| **End date / termination effective at** | Milestone ending the working relationship. | Drives access revocation in Leaver. |
 
-**Quy tắc thiết kế:** mỗi hệ thống phải thống nhất “Start date” đang chỉ **quan hệ nào**, **loại ngày nào**, **múi giờ nào** và **điều kiện nào** khiến mốc đó đủ tin cậy để tự động kích hoạt.
+**Design rule:** every system must agree on **which relationship**, **which date type**, **which time zone**, and **which conditions** make Start date reliable enough for automated activation.
 
-## 2. Nguồn dữ liệu có thẩm quyền đối với Start date
+## 2. Authoritative data sources for Start date
 
-Đối với **Employee**, HRIS thường là **nguồn có thẩm quyền (authoritative source)** của Start date. Đối với **Contractor**, nguồn có thể là hệ thống quản lý nhà cung cấp, hợp đồng hoặc thông tin do người bảo trợ (sponsor) xác nhận. Với khách mời, đối tác hoặc thực thể phi con người, cách xác định hiệu lực có thể khác và không nên gán máy móc trường Start date của nhân viên.
+For an **Employee**, the HRIS is typically the **authoritative source** for Start date. For a **Contractor**, the source may be a vendor management system, contract system, or sponsor-confirmed data. For guests, partners, or non-human entities, determining validity can differ and employee Start date fields should not be applied mechanically.
 
-Một bản ghi Start date đáng tin cậy cần đi kèm các dữ liệu định danh và ngữ cảnh tối thiểu:
+A reliable Start date record must be accompanied by minimum identifying and contextual data:
 
-| Dữ liệu liên quan | Vì sao cần |
+| Related data | Why it is needed |
 | --- | --- |
-| **Person/subject ID ổn định** | Xác định đúng con người/chủ thể; tránh nhầm người trùng tên. |
-| **Employee/engagement ID** | Xác định đúng đợt làm việc, đặc biệt khi tái tuyển dụng hoặc chuyển hợp đồng. |
-| **Worker type** | Phân biệt Employee, Contractor và nhóm cần chính sách khác. |
-| **Start date** | Ngày bắt đầu của quan hệ tương ứng. |
-| **Employment/engagement status** | Biết hồ sơ đã được xác nhận, còn chờ, bị hủy hay đã có hiệu lực. |
-| **Source system và record version** | Kiểm chứng nguồn và xử lý sự kiện đến trễ/sai thứ tự. |
-| **Effective date/time, timezone policy** | Chuyển ngày nghiệp vụ thành thời điểm kích hoạt kỹ thuật. |
-| **Department/job code/manager** | Tính quyền khởi tạo và xác định người phê duyệt. |
-| **Event ID, event time, recorded time** | Truy vết sự thay đổi và lý do cập nhật. |
+| **Stable person/subject ID** | Identifies the exact person/subject; avoids confusing people with matching names. |
+| **Employee/engagement ID** | Identifies the exact work stint, especially during rehires or contract switches. |
+| **Worker type** | Distinguishes Employee, Contractor, and groups needing different policies. |
+| **Start date** | Start date of the corresponding relationship. |
+| **Employment/engagement status** | Shows whether the record is confirmed, pending, canceled, or active. |
+| **Source system and record version** | Verifies source and handles late/out-of-order events. |
+| **Effective date/time, timezone policy** | Converts business date into technical activation timestamp. |
+| **Department/job code/manager** | Computes initial access and identifies approvers. |
+| **Event ID, event time, recorded time** | Traces changes and reasons for updates. |
 
-Không dùng **email, họ tên** làm khóa duy nhất để áp dụng Start date. Email có thể thay đổi hoặc được tái sử dụng, còn hai nhân viên có thể trùng tên. Trường Start date phải được gắn với đúng **quan hệ làm việc** của đúng **chủ thể**.
+Never use **email or full name** as the sole key to apply Start date. Emails can change or be reused, and two employees can share a name. Start date must bind to the exact **working relationship** of the exact **subject**.
 
-### 2.1. Nguồn sự thật không đồng nghĩa trạng thái đã sẵn sàng
+### 2.1. Source of truth does not mean ready status
 
-HRIS có thể gửi một hồ sơ ở trạng thái **DRAFT**, **OFFER_ACCEPTED**, **PENDING_VERIFICATION** hoặc **CANCELLED**. Tên trạng thái phụ thuộc hệ thống, nhưng luồng IAM phải có bảng ánh xạ rõ ràng:
+HRIS may send a record in **DRAFT**, **OFFER_ACCEPTED**, **PENDING_VERIFICATION**, or **CANCELLED** status. Status names vary by system, yet IAM workflows need a clear mapping table:
 
-- **Hồ sơ đã được phê duyệt và đủ điều kiện**: có thể chuẩn bị cấp tài khoản và lên lịch kích hoạt.
-- **Hồ sơ chưa được xác minh hoặc thiếu phê duyệt**: không tự cấp quyền nghiệp vụ.
-- **Hồ sơ bị hủy trước ngày bắt đầu**: hủy lịch kích hoạt, vô hiệu hóa tài khoản đã chuẩn bị và đối soát quyền còn sót.
-- **Start date thay đổi**: tính lại lịch và kiểm tra những tài khoản/quyền đã được kích hoạt.
+- **Approved and eligible record:** may prepare accounts and schedule activation.
+- **Unverified or unapproved record:** do not auto-grant business access.
+- **Record canceled before start date:** cancel activation schedules, disable prepared accounts, and reconcile leftover permissions.
+- **Start date changed:** recalculate schedules and inspect already-activated accounts/permissions.
 
-Start date là **một điều kiện quan trọng**, nhưng phải được đánh giá cùng **trạng thái hồ sơ, kết quả xác minh, chính sách phân quyền và các điều kiện kiểm soát khác**.
+Start date is **an important condition**, yet must be evaluated alongside **record status, verification outcomes, authorization policy, and other controls**.
 
-## 3. Biểu diễn Start date và múi giờ
+## 3. Representing Start date and time zones
 
-Một lỗi phổ biến là đồng nhất **ngày theo lịch** với **thời điểm (instant) trong UTC**.
+A common bug is equating a **calendar date** with a **UTC instant**.
 
-### 3.1. Date-only khác timestamp
+### 3.1. Date-only differs from timestamp
 
-Giả sử nguồn nhân sự gửi:
+Suppose the HR source sends:
 
 ~~~json
 {
@@ -91,58 +91,58 @@ Giả sử nguồn nhân sự gửi:
 }
 ~~~
 
-Giá trị **2026-12-01** chỉ là **ngày trên lịch**, không tự xác định giờ và múi giờ. Nếu chính sách yêu cầu kích hoạt **08:00 giờ Việt Nam** vào ngày này thì mốc kích hoạt tương ứng là **2026-12-01T08:00:00+07:00**, tức **2026-12-01T01:00:00Z**. Đây là ví dụ quy tắc kỹ thuật, **không phải quy định mặc định của IAM**.
+`2026-12-01` is only a **calendar date**; it does not specify hour or time zone. If policy requires activation at **08:00 Vietnam time** on that day, the corresponding instant is **2026-12-01T08:00:00+07:00**, i.e., **2026-12-01T01:00:00Z**. This is an example technical rule, **not a default IAM mandate**.
 
-Tùy tổ chức, thời điểm được phép truy cập có thể là:
+Depending on the organization, permitted access time may be:
 
-- Đầu ngày làm việc tại địa điểm của nhân viên.
-- Thời điểm bắt đầu ca làm việc hoặc ca trực đã xác nhận.
-- Mốc chung theo múi giờ doanh nghiệp.
-- Thời điểm có hiệu lực riêng do nguồn nhân sự cung cấp.
+- Start of the business day at the employee's location.
+- Start time of a confirmed work shift.
+- A unified milestone in the corporate time zone.
+- A dedicated effective timestamp supplied by the HR source.
 
-**Không tự giả định Start date là 00:00 UTC.** Nếu lấy ngày “01/12” và quy đổi theo UTC một cách máy móc, có thể mở quyền trước hoặc sau lịch làm việc tại địa phương.
+**Do not assume Start date means 00:00 UTC.** Taking "01/12" and converting it mechanically as UTC can open access hours before or after the local work schedule.
 
-### 3.2. Định nghĩa trường dữ liệu rõ ràng
+### 3.2. Defining clear data fields
 
-Một thiết kế thường nên tách:
+A design should normally separate:
 
-| Trường ví dụ | Kiểu logic | Ý nghĩa |
+| Example field | Logical type | Meaning |
 | --- | --- | --- |
-| **startDate** | LocalDate / chuỗi ISO 8601 dạng ngày | Ngày quan hệ có hiệu lực theo nguồn. |
-| **businessTimeZone** | IANA time zone | Múi giờ dùng để hiểu ngày theo lịch. |
-| **activationPolicy** | ID quy tắc nghiệp vụ | Quy tắc chuyển ngày thành thời điểm kích hoạt. |
-| **activationAt** | Instant có offset hoặc UTC | Thời điểm hệ thống đã tính để kích hoạt. |
-| **sourceUpdatedAt** | Timestamp | Lúc nguồn sửa hồ sơ. |
-| **lastReconciledAt** | Timestamp | Lúc xác minh trạng thái thực tế. |
+| **startDate** | LocalDate / ISO 8601 date string | Effective relationship date per source. |
+| **businessTimeZone** | IANA time zone | Time zone used to interpret the calendar date. |
+| **activationPolicy** | Business rule ID | Rule converting calendar date into activation instant. |
+| **activationAt** | Instant with offset or UTC | Timestamp computed by the system for activation. |
+| **sourceUpdatedAt** | Timestamp | When the source edited the record. |
+| **lastReconciledAt** | Timestamp | When actual state was verified. |
 
-IANA time zone như **Asia/Ho_Chi_Minh**, **Europe/Berlin** giúp xử lý quy tắc múi giờ lịch sử và thay đổi giờ mùa hè tại những nơi có áp dụng. Với ngày rơi vào thời điểm chuyển giờ mùa hè, hệ thống phải xác định cách xử lý giờ **không tồn tại** hoặc **lặp lại**; tránh tự động chọn tùy tiện.
+IANA time zones such as **Asia/Ho_Chi_Minh** or **Europe/Berlin** handle historical time zone rules and daylight saving transitions where applicable. For dates falling on DST transitions, systems must define how to handle **non-existent** or **ambiguous** hours rather than picking arbitrarily.
 
-Đối với cùng một Employee có hợp đồng tại quốc gia A nhưng làm việc tại quốc gia B, cần quy định **múi giờ của quan hệ nào có thẩm quyền**. Không nên tự suy ra từ IP hoặc vị trí thiết bị của người đang đăng nhập.
+For an Employee contracted in country A while working in country B, define **which relationship's time zone is authoritative**. Never infer it from the IP or device location of a currently logged-in user.
 
-## 4. Start date trong Joiner: chuẩn bị sớm, kích hoạt đúng hạn
+## 4. Start date in Joiner: prepare early, activate on time
 
-### 4.1. Hai giai đoạn kỹ thuật quan trọng
+### 4.1. Two key technical phases
 
-Trong vòng đời Joiner, IAM nên phân biệt:
+In the Joiner lifecycle, IAM should distinguish:
 
-1. **Pre-provisioning (chuẩn bị):** khi hồ sơ đã hợp lệ, hệ thống có thể tạo danh tính và tài khoản, chuẩn bị thiết bị, email, nhóm theo chính sách. Những tài khoản này có thể **chưa cho phép đăng nhập** hoặc chỉ có phạm vi truy cập trước ngày bắt đầu.
-2. **Activation (kích hoạt):** đến mốc được phép và sau khi kiểm tra các điều kiện bắt buộc, hệ thống bật khả năng xác thực và cấp quyền nghiệp vụ tương ứng.
+1. **Pre-provisioning:** once a record is valid, the system can create the identity and accounts, preparing devices, email, and groups per policy. These accounts may **not permit sign-in yet** or have only pre-start scope.
+2. **Activation:** once the permitted milestone arrives and mandatory checks pass, the system enables authentication and grants corresponding business access.
 
-Ví dụ lịch:
+Example schedule:
 
-| Mốc | Sự kiện | Hành động IAM |
+| Milestone | Event | IAM action |
 | --- | --- | --- |
-| **20/11** | HRIS xác nhận nhân viên Minh bắt đầu ngày 01/12. | Xác minh hồ sơ, nhận định danh ổn định, tạo yêu cầu onboarding. |
-| **25/11** | Chính sách cho phép chuẩn bị trước sáu ngày. | Tạo tài khoản IdP và ứng dụng, ở trạng thái chờ; đối soát và xử lý lỗi. |
-| **30/11** | Nhân sự đổi ngày bắt đầu thành 05/12. | Hủy lịch cũ, tính lại lịch mới; không kích hoạt theo mốc 01/12. |
-| **05/12** | Quan hệ bắt đầu có hiệu lực và các điều kiện đạt yêu cầu. | Kích hoạt tài khoản, cấp quyền phù hợp, yêu cầu MFA/khôi phục tài khoản an toàn. |
-| **05/12 sau kích hoạt** | Ứng dụng phản hồi việc cấp quyền. | Kiểm tra quyền thực tế, ghi bằng chứng và xử lý chênh lệch. |
+| **20/11** | HRIS confirms employee Minh starts on 01/12. | Verify record, obtain stable ID, create onboarding request. |
+| **25/11** | Policy permits preparing six days early. | Create IdP and app accounts in pending state; reconcile and fix errors. |
+| **30/11** | HR changes start date to 05/12. | Cancel old schedule, recompute new schedule; do not activate on 01/12. |
+| **05/12** | Relationship takes effect and conditions are satisfied. | Enable account, grant appropriate access, require MFA/secure recovery. |
+| **05/12 post-activation** | Applications respond to provisioning. | Verify actual permissions, log evidence, and resolve drift. |
 
-Lưu ý rằng **ngày chuẩn bị tài khoản** và **thời gian truy cập được phép** có thể khác nhau; không nên đặt tài khoản ở trạng thái hoạt động chỉ vì connector SCIM đã tạo tài khoản thành công.
+Note that **account preparation date** and **permitted access time** may differ; never set an account active merely because a SCIM connector succeeded in creating it.
 
-### 4.2. Một chính sách kích hoạt an toàn
+### 4.2. A safe activation policy
 
-Ở mức ý tưởng, điều kiện có thể là:
+Conceptually, conditions may be:
 
 ~~~text
 eligibleForActivation(employee, now):
@@ -155,135 +155,135 @@ eligibleForActivation(employee, now):
         AND employee.hasRequiredApprovals == true
 ~~~
 
-Đây là **giả mã minh họa**, không phải tiêu chuẩn IAM hoặc chính sách áp dụng chung. Trong triển khai thực tế, điều kiện còn phải tính đến quy định nhân sự, bảo mật, đào tạo bắt buộc, vai trò rủi ro cao hoặc tình huống ngoại lệ được phê duyệt.
+This is **illustrative pseudocode**, not an IAM standard or universal policy. In production implementations, conditions must also account for HR rules, security, mandatory training, high-risk roles, or approved exceptions.
 
-### 4.3. Quyền truy cập trước Start date
+### 4.3. Access before Start date
 
-Một số tổ chức cần nhân viên mới hoàn tất biểu mẫu, đào tạo nội quy hoặc xác nhận thiết bị trước ngày làm việc. Nếu có preboarding:
+Some organizations need new hires to complete forms, compliance training, or device checks before day one. If preboarding exists:
 
-- Tạo **phạm vi quyền riêng**, giới hạn vào tài nguyên cần cho chuẩn bị; không kế thừa toàn bộ quyền của Employee đang hoạt động.
-- Chỉ cho phép truy cập sau khi người nhận tài khoản được xác minh qua kênh phù hợp.
-- Quy định thời hạn tự kết thúc của quyền preboarding khi chuyển sang Active, khi hoãn hoặc hủy tuyển dụng.
-- Ghi nhận cơ sở phê duyệt, tài nguyên được phép và kết quả thu hồi quyền preboarding.
+- Create a **separate access scope**, restricted to resources needed for preparation; never inherit full active-Employee access.
+- Allow access only after the account recipient is verified via an appropriate channel.
+- Define automatic expiration of preboarding permissions upon transitioning to Active, deferral, or hire cancellation.
+- Record approval basis, permitted resources, and revocation outcomes of preboarding access.
 
-**Không mặc định cấp quyền sản xuất hoặc dữ liệu nhạy cảm trước Start date** chỉ để quá trình onboarding thuận tiện hơn.
+**Never grant production access or sensitive data before Start date by default** just to make onboarding smoother.
 
-## 5. Start date đi qua HRIS, IGA, IdP, SSO và SCIM
+## 5. Start date across HRIS, IGA, IdP, SSO, and SCIM
 
 ~~~mermaid
 flowchart LR
-    HR["HRIS<br/>Start date + trạng thái hồ sơ"] -->|"Sự kiện có phiên bản"| IGA["IGA / JML workflow"]
-    IGA -->|"Xác minh + tính activationAt"| JOB["Bộ điều phối lịch"]
-    JOB -->|"Đến hạn + kiểm tra lại điều kiện"| IDP["IdP / Directory"]
-    IDP -->|"SSO"| APP["Ứng dụng nghiệp vụ"]
-    JOB -->|"SCIM / API cấp và kích hoạt"| APP
-    HR --> AUD["Audit / đối soát"]
+    HR["HRIS<br/>Start date + record status"] -->|"Versioned events"| IGA["IGA / JML workflow"]
+    IGA -->|"Verify + compute activationAt"| JOB["Scheduler"]
+    JOB -->|"Due + re-check conditions"| IDP["IdP / Directory"]
+    IDP -->|"SSO"| APP["Business applications"]
+    JOB -->|"SCIM / API provision and activate"| APP
+    HR --> AUD["Audit / reconciliation"]
     IGA --> AUD
     IDP --> AUD
     APP --> AUD
-    AUD -->|"Lỗi / lệch trạng thái"| IGA
+    AUD -->|"Errors / state drift"| IGA
 ~~~
 
-Các vai trò cần phân định:
+Roles to delineate:
 
-- **HRIS** phát Start date, thay đổi ngày, trạng thái quan hệ và mã hồ sơ có thẩm quyền.
-- **IGA/lifecycle workflow** đối chiếu danh tính, quyết định trạng thái phù hợp và tính kế hoạch cấp quyền.
-- **Bộ điều phối** lên lịch, hủy lịch cũ, đánh giá lại hồ sơ khi đến hạn và quản lý retry.
-- **IdP** kích hoạt/khóa tài khoản, thực thi xác thực và các chính sách MFA.
-- **SSO** hỗ trợ đăng nhập tập trung; nhưng việc tồn tại tài khoản SSO không tự đồng nghĩa ứng dụng đã áp dụng đúng quyền.
-- **SCIM/API** tạo, cập nhật hoặc vô hiệu hóa tài khoản/nhóm tại hệ thống đích; với hệ thống không hỗ trợ, cần tích hợp hoặc quy trình bù trừ phù hợp.
-- **Audit/đối soát** xác minh thay đổi trên từng hệ thống, phát hiện tài khoản kích hoạt sớm hoặc quyền chưa được thu hồi.
+- **HRIS** emits authoritative Start date, date changes, relationship status, and record ID.
+- **IGA/lifecycle workflow** matches identity, decides appropriate status, and computes provisioning plans.
+- **Scheduler** schedules jobs, cancels stale schedules, re-evaluates records when due, and manages retries.
+- **IdP** enables/locks accounts, enforces authentication and MFA policies.
+- **SSO** supports centralized login; yet having an SSO account does not automatically mean the application applied the right permissions.
+- **SCIM/API** creates, updates, or disables accounts/groups in target systems; for systems lacking support, use appropriate integrations or compensating procedures.
+- **Audit/reconciliation** verifies changes across each system, catching prematurely activated accounts or unrevoked permissions.
 
-Trong các ứng dụng dùng OIDC, việc mở truy cập phải dựa trên chính sách tại IdP và ứng dụng; ứng dụng có thể còn phiên hoặc tài khoản cục bộ, nên **khóa IdP không bảo đảm mọi đường truy cập đã chấm dứt**. Đối với ngày bắt đầu bị hủy hoặc lùi lại, phải xử lý cả những phiên/token đã phát hành nếu tài khoản từng được kích hoạt.
+In OIDC-based apps, opening access must rely on IdP and application policies; apps may retain local sessions or accounts, so **locking the IdP does not guarantee every access path ceased**. When a start date is canceled or pushed back, also handle any tokens/sessions already issued if the account had ever been activated.
 
-## 6. Thay đổi Start date: hoãn, đẩy sớm, hủy và sửa sai
+## 6. Changing Start date: defer, bring forward, cancel, and correct
 
-Start date thường bị điều chỉnh trước ngày làm việc thực tế vì thủ tục, thị thực, thiết bị, nhu cầu dự án hoặc quyết định tuyển dụng. Một quy trình tự động chỉ có thao tác “tạo lịch kích hoạt” mà không hỗ trợ **sửa/hủy lịch** sẽ dễ mở quyền sai thời điểm.
+Start dates frequently shift before work actually begins due to paperwork, visas, equipment, project needs, or hiring decisions. An automated flow that only "creates an activation schedule" without supporting **schedule modification/cancellation** will easily open access at the wrong time.
 
-### 6.1. Hoãn ngày bắt đầu
+### 6.1. Deferring the start date
 
-**Ví dụ:** HRIS ban đầu ghi 01/12, sau đó đổi thành 15/12.
+**Example:** HRIS initially records 01/12, then changes it to 15/12.
 
-Hệ thống IAM phải:
+The IAM system must:
 
-1. Xác minh sự kiện sửa ngày xuất phát từ nguồn có thẩm quyền, có mã hồ sơ/phiên bản hợp lệ.
-2. Hủy lịch kích hoạt cũ hoặc làm lịch cũ trở nên không hợp lệ.
-3. Tính lại **activationAt** theo múi giờ/chính sách đã chọn.
-4. Nếu tài khoản đã kích hoạt theo ngày cũ, đánh giá lại và **khóa/hạn chế quyền** nếu chưa đủ điều kiện.
-5. Ghi dấu vết ngày trước/sau, nguyên nhân, tác vụ đã thay đổi và kết quả tại hệ thống đích.
+1. Verify the date-change event came from an authoritative source with a valid record ID/version.
+2. Cancel or invalidate the old activation schedule.
+3. Recalculate **activationAt** per selected time zone/policy.
+4. If the account already activated on the old date, re-evaluate and **lock/restrict access** if conditions are no longer met.
+5. Record before/after dates, cause, modified tasks, and target system outcomes.
 
-**Không chỉ sửa Start date trong database rồi cho lịch chạy cũ tiếp tục**. Tác vụ lên lịch cần kiểm tra lại phiên bản hồ sơ và điều kiện trước khi thực thi.
+**Do not merely update Start date in the database and let the old schedule fire**. Scheduled tasks must re-verify record version and conditions right before execution.
 
-### 6.2. Đẩy ngày bắt đầu lên sớm
+### 6.2. Bringing the start date forward
 
-**Ví dụ:** ngày bắt đầu được đổi từ 15/12 về 05/12, khi ngày 05/12 đã tới hoặc chỉ còn vài giờ.
+**Example:** start date moves from 15/12 up to 05/12 when 05/12 has arrived or is hours away.
 
-Hệ thống cần ưu tiên tính lại lịch, hoàn thành xác minh/duyệt, cấp tài khoản, kiểm tra MFA và đối soát; nếu chưa đạt các điều kiện bảo mật, phải ghi nhận lý do chậm thay vì bỏ qua kiểm soát để “kịp ngày”.
+The system must prioritize schedule recalculation, completing verification/approvals, account provisioning, MFA checks, and reconciliation; if security prerequisites are unmet, record the delay reason rather than bypassing controls to "make the date."
 
-### 6.3. Hủy tuyển dụng trước ngày bắt đầu
+### 6.3. Canceling a hire before the start date
 
-Hủy Joiner là một **sự kiện vòng đời có tác động thu hồi**, dù người đó chưa thực sự bắt đầu làm việc. Cần:
+A canceled Joiner is a **lifecycle event with revocation impact**, even though the person never actually started work. It requires:
 
-- Hủy kích hoạt đã lên lịch.
-- Vô hiệu hóa các tài khoản chuẩn bị trước tại IdP và ứng dụng, xử lý quyền preboarding.
-- Thu hồi invitation link, thông tin xác thực/tokens đã phát hành nếu có.
-- Đối soát tài khoản/phân quyền đích và giữ bằng chứng theo chính sách.
+- Canceling scheduled activations.
+- Disabling pre-provisioned accounts in the IdP and applications, handling preboarding access.
+- Revoking invitation links and issued credentials/tokens if any.
+- Reconciling target accounts/permissions and preserving evidence per policy.
 
-Không chỉ xóa hồ sơ HRIS và hy vọng tài khoản tự biến mất; ứng dụng có thể đã tạo tài khoản độc lập.
+Never just delete the HRIS record and hope accounts vanish; applications may have already created independent accounts.
 
-### 6.4. Sửa lịch sử và sự kiện đến trễ
+### 6.4. Historical corrections and late-arriving events
 
-HRIS có thể gửi một bản sửa dữ liệu đã có hiệu lực trong quá khứ. IAM cần phân biệt:
+HRIS may send a data correction effective in the past. IAM must distinguish:
 
-- **Cập nhật có hiệu lực từ trước**: đánh giá hậu quả truy cập trong khoảng thời gian liên quan và điều chỉnh trạng thái hiện tại.
-- **Sự kiện cũ đến trễ**: không cho nó ghi đè Start date mới hơn.
-- **Sự kiện gửi lặp**: không tạo nhiều tài khoản, nhiều lịch kích hoạt hoặc cấp quyền trùng.
+- **Retroactive effective update:** evaluate access consequences during the relevant window and adjust current state.
+- **Late-arriving stale event:** never allow it to overwrite a newer Start date.
+- **Duplicate event delivery:** never create multiple accounts, duplicate activation schedules, or duplicate grants.
 
-Nên xử lý **idempotent** dựa trên ID sự kiện; dùng phiên bản bản ghi/chuỗi thời gian nghiệp vụ và quy tắc xung đột thay vì chỉ so sánh thời điểm hệ thống nhận thông điệp.
+Use **idempotent** processing based on event ID; rely on record versions/business timelines and conflict rules rather than comparing message receipt times alone.
 
-## 7. Start date trong Mover, tái tuyển dụng và nhiều quan hệ
+## 7. Start date in Mover, rehires, and multiple relationships
 
-### 7.1. Start date của nhân viên và ngày bắt đầu vai trò mới
+### 7.1. Employee Start date vs. new role start date
 
-Một Employee có thể gia nhập công ty ngày **01/03/2024**, rồi chuyển sang bộ phận khác từ **01/12/2026**. Không nên ghi đè **ngày gia nhập tổ chức** bằng **ngày hiệu lực vai trò mới**.
+An Employee may join the company on **01/03/2024** and transfer to another department starting **01/12/2026**. Never overwrite **organization hire/start date** with **new role effective date**.
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| **Employment start date** | Ngày bắt đầu quan hệ lao động. | 2024-03-01 |
-| **Role assignment start date** | Ngày có hiệu lực của nhiệm vụ/vai trò hiện tại. | 2026-12-01 |
-| **Project assignment start date** | Ngày bắt đầu tham gia một dự án. | 2026-11-25 |
-| **Entitlement start date** | Ngày quyền ứng dụng được phép có hiệu lực. | 2026-12-01 |
+| **Employment start date** | Start date of the employment relationship. | 2024-03-01 |
+| **Role assignment start date** | Effective date of current duties/role. | 2026-12-01 |
+| **Project assignment start date** | Start date joining a project. | 2026-11-25 |
+| **Entitlement start date** | Date an app permission is allowed to take effect. | 2026-12-01 |
 
-Trong **Mover**, chính sách cần biết ngày nào điều khiển **cấp quyền mới** và ngày nào bắt buộc **thu hồi quyền cũ**. Nếu quyền vai trò cũ bị giữ vô thời hạn sau khi role mới bắt đầu, Employee có nguy cơ tích lũy quyền (*privilege creep*).
+In **Mover**, policy must know which date governs **granting new permissions** and which enforces **revoking old permissions**. If old-role permissions stay indefinitely after the new role begins, the Employee faces *privilege creep*.
 
-### 7.2. Tái tuyển dụng (rehire)
+### 7.2. Rehire
 
-Khi một người đã nghỉ việc được tuyển lại, có thể tồn tại:
+When a former worker is rehired, there may exist:
 
-- Một **Person ID** ổn định đại diện cho cùng người.
-- Hai **employment/engagement ID** tương ứng hai giai đoạn quan hệ.
-- Hai Start date khác nhau và các quyết định cấp quyền độc lập.
+- One stable **Person ID** representing the same human.
+- Two **employment/engagement IDs** corresponding to the two relationship stints.
+- Two different Start dates and independent provisioning decisions.
 
-Ví dụ, Hòa làm việc từ 2023 đến 2025 và được tuyển trở lại từ 10/12/2026. IAM cần xác minh hai hồ sơ thuộc cùng một người nhưng **không tự khôi phục** toàn bộ quyền/tài khoản cũ. Quyền hiện tại phải được tính từ vai trò, trạng thái và phê duyệt của **đợt làm việc mới**. Có thể tái sử dụng tài khoản theo chính sách, song các phiên cũ, thông tin xác thực và quyền dư phải được kiểm soát.
+For example, Hoa worked from 2023 to 2025 and is rehired starting 10/12/2026. IAM must verify both records belong to the same person while **not automatically restoring** all old permissions/accounts. Current access must be computed from the role, status, and approvals of the **new stint**. Old accounts may be reused per policy, provided old sessions, credentials, and residual rights are controlled.
 
-### 7.3. Employee chuyển thành Contractor hoặc ngược lại
+### 7.3. Employee becoming Contractor or vice versa
 
-Một người có thể kết thúc hợp đồng dịch vụ ngày 30/11 rồi trở thành Employee từ 01/12. Hai quan hệ này có thể có hai nguồn có thẩm quyền và bộ quyền khác nhau. Tránh đồng nhất Start date của quan hệ mới với việc **tiếp tục vô điều kiện** quan hệ cũ:
+Someone may end a service contract on 30/11 and become an Employee starting 01/12. These two relationships may have different authoritative sources and permission sets. Avoid equating the new relationship's Start date with **unconditional continuation** of the old relationship:
 
-1. Xác minh danh tính người thật và nối các engagement có căn cứ.
-2. Xác định rõ quan hệ nào chấm dứt, quan hệ nào bắt đầu và thời điểm hiệu lực.
-3. Thu hồi những quyền thuộc loại quan hệ cũ, rồi cấp quyền mới theo chính sách.
-4. Đối soát các ứng dụng để tránh hai tài khoản/nhóm cùng hoạt động ngoài ý muốn.
+1. Verify the real person and link engagements with proper basis.
+2. Clearly identify which relationship ends, which begins, and effective timestamps.
+3. Revoke permissions belonging to the old relationship type, then grant new permissions per policy.
+4. Reconcile applications to prevent two accounts/groups remaining active unintentionally.
 
-## 8. Start date và phân quyền RBAC/ABAC
+## 8. Start date and RBAC/ABAC authorization
 
-Một Start date hợp lệ là **điều kiện thời gian**; quyền cụ thể còn phụ thuộc vai trò, thuộc tính và phê duyệt.
+A valid Start date is a **temporal condition**; specific permissions still depend on roles, attributes, and approvals.
 
 ### 8.1. RBAC
 
-Với **Role-Based Access Control (RBAC)**, Employee có thể nhận các vai trò như **support-agent**, **finance-analyst** hoặc **developer-basic** sau khi đủ điều kiện bắt đầu công việc.
+With **Role-Based Access Control (RBAC)**, Employees may receive roles like **support-agent**, **finance-analyst**, or **developer-basic** once work-start conditions are met.
 
-Ví dụ:
+Example:
 
 ~~~text
 HRIS: workerType = EMPLOYEE
@@ -297,11 +297,11 @@ At approved activation time:
     => Provision approved application entitlements
 ~~~
 
-Không nên áp dụng role mặc định ngay khi hồ sơ được tạo nếu chưa đến thời gian được phép.
+Do not apply default roles immediately when the record is created if the permitted time has not arrived.
 
 ### 8.2. ABAC
 
-**Attribute-Based Access Control (ABAC)** có thể dùng trạng thái quan hệ và thời gian trong điều kiện truy cập. Ví dụ quy tắc khái niệm:
+**Attribute-Based Access Control (ABAC)** can use relationship status and time in access conditions. Conceptual rule example:
 
 ~~~text
 ALLOW if
@@ -312,13 +312,13 @@ ALLOW if
     AND action == "read"
 ~~~
 
-Đây là **mẫu minh họa**, không phải cú pháp chuẩn được mọi công cụ ABAC hỗ trợ. Trong triển khai thực tế, cần kiểm soát độ tin cậy và độ tươi của thuộc tính. Nếu Start date bị dời mà bộ đệm thuộc tính tại ứng dụng chưa cập nhật, chính sách đúng về logic vẫn có thể quyết định sai vì sử dụng dữ liệu cũ.
+This is an **illustrative pattern**, not standard syntax supported by all ABAC tools. In real deployments, control attribute trustworthiness and freshness. If Start date shifts while an application's attribute cache remains stale, logically sound policies can still make wrong decisions using old data.
 
-Quyền **đặc quyền**, dữ liệu nhạy cảm hoặc quyền ngoài vai trò thường cần phê duyệt tăng cường và mốc hiệu lực riêng, thay vì phụ thuộc duy nhất Start date của Employee.
+**Privileged access**, sensitive data, or out-of-role access typically require heightened approval and separate effective timestamps rather than relying solely on Employee Start date.
 
-## 9. Mẫu xử lý sự kiện và lịch kích hoạt
+## 9. Event-handling and activation-scheduling pattern
 
-Giả sử HRIS phát sự kiện xác nhận ngày bắt đầu:
+Suppose HRIS emits a start-date confirmation event:
 
 ~~~json
 {
@@ -336,7 +336,7 @@ Giả sử HRIS phát sự kiện xác nhận ngày bắt đầu:
 }
 ~~~
 
-Một luồng xử lý bảo vệ việc sửa lịch và sự kiện đến muộn:
+A processing flow guarding against schedule edits and late events:
 
 ~~~text
 onHrisEvent(event):
@@ -382,39 +382,39 @@ onActivationDue(engagementId, scheduledVersion):
     recordAuditEvidence(engagement)
 ~~~
 
-Đây là giả mã để giải thích thiết kế, chưa bao gồm mọi chi tiết vận hành. Hệ thống thực tế cần xác thực thông điệp, xử lý lỗi tạm thời, số lần retry, giao dịch từng phần, giám sát tác vụ quá hạn và quy trình can thiệp khi hệ thống nguồn không thể truy cập đúng lúc.
+This is pseudocode explaining the design and omits full operational details. Production systems need message authentication, transient error handling, retry counts, partial transactions, overdue task monitoring, and fallback procedures when source systems are temporarily unreachable.
 
-**Điểm quyết định:** tác vụ đến hạn phải **tải lại dữ liệu hợp lệ hiện tại và kiểm tra phiên bản**, không chỉ dùng Start date đã chụp tại thời điểm lịch được tạo. Đây là cách ngăn lịch cũ kích hoạt nhầm khi ngày bắt đầu đã được thay đổi hoặc hủy.
+**Decision point:** due jobs must **reload current valid data and verify version**, rather than relying solely on the Start date captured when the schedule was created. That prevents old schedules from activating erroneously after start dates change or cancel.
 
-## 10. Các tình huống dễ gây lỗi
+## 10. Error-prone scenarios
 
-| Tình huống | Rủi ro | Hướng kiểm soát |
+| Scenario | Risk | Control |
 | --- | --- | --- |
-| Start date là ngày địa phương nhưng bị hiểu như UTC. | Kích hoạt sớm hoặc muộn nhiều giờ. | Quy định rõ kiểu ngày, múi giờ và chính sách chuyển sang thời điểm. |
-| Hồ sơ được tạo trước Start date và tự kích hoạt ngay. | Employee có quyền sản xuất trước ngày hợp lệ. | Tách pre-provision khỏi activation; kiểm tra trạng thái và phê duyệt. |
-| Start date hoãn nhưng lịch cũ còn chạy. | Mở quyền dù onboarding bị dời. | Hủy/vô hiệu lịch cũ; kiểm tra version nguồn lúc chạy. |
-| Tuyển dụng bị hủy nhưng tài khoản đã cấp phát tồn tại. | Tài khoản mồ côi và quyền preboarding còn hiệu lực. | Vô hiệu hóa, thu hồi và đối soát từng ứng dụng. |
-| Sự kiện HRIS đến sai thứ tự. | Start date mới bị ghi đè bởi dữ liệu cũ. | Xử lý idempotent và dựa trên phiên bản/hiệu lực. |
-| HRIS ghi Start date hợp lệ nhưng chưa xác minh người thật. | Kích hoạt sai danh tính. | Yêu cầu xác minh, định danh ổn định, kiểm tra trùng. |
-| Employee trở lại làm việc, hệ thống khôi phục quyền cũ. | Có quyền không phù hợp vai trò mới. | Tạo quan hệ mới có kiểm chứng, tính lại quyền. |
-| App hỗ trợ SSO nhưng còn tài khoản cục bộ. | Truy cập tồn dư khi lịch bị hủy. | Inventory, SCIM/API và đối soát tài khoản/phiên/token đích. |
-| Thay đổi ngày có hiệu lực trong quá khứ. | Sai lịch sử quyền, khó xác định khoảng truy cập không hợp lệ. | Lưu lịch sử sửa, đánh giá tác động và đối soát hiện tại. |
+| Start date is a local date yet parsed as UTC. | Activates hours too early or too late. | Specify date type, time zone, and instant-conversion policy clearly. |
+| Record created before Start date auto-activates immediately. | Employee holds production access before valid date. | Separate pre-provision from activation; check status and approvals. |
+| Start date deferred yet old schedule still runs. | Opens access despite postponed onboarding. | Cancel/invalidate old schedules; verify source version at runtime. |
+| Hire canceled yet provisioned accounts remain. | Orphan accounts and active preboarding access. | Disable, revoke, and reconcile each application. |
+| HRIS events arrive out of order. | Newer Start date overwritten by stale data. | Process idempotently using version/effective time. |
+| HRIS shows valid Start date without verifying real person. | Activates wrong identity. | Require verification, stable IDs, duplicate checks. |
+| Rehired employee has old permissions restored. | Holds permissions unsuitable for new role. | Create verified new relationship, recompute access. |
+| App supports SSO yet keeps local accounts. | Residual access when schedule cancels. | Inventory, SCIM/API, and target account/session/token reconciliation. |
+| Effective date edited retroactively in the past. | Wrong access history, hard to determine invalid window. | Retain edit history, assess impact, and reconcile current state. |
 
-## 11. Kiểm toán Start date: chứng minh vì sao tài khoản được kích hoạt
+## 11. Auditing Start date: proving why an account was activated
 
-Để giải trình một trường hợp Employee được phép truy cập từ lúc nào, hệ thống IAM nên truy vết **chuỗi quyết định và kết quả**, không chỉ giá trị Start date hiện tại.
+To explain when an Employee became allowed to access systems, IAM should trace the **chain of decisions and outcomes**, not just the current Start date value.
 
-### Những bằng chứng nên giữ
+### Evidence to preserve
 
-1. **Thông tin nguồn:** HRIS/nguồn có thẩm quyền, subject/engagement ID, Start date cũ và mới, trạng thái quan hệ, phiên bản bản ghi.
-2. **Ngữ cảnh thời gian:** timezone dùng để tính, chính sách kích hoạt và thời điểm kỹ thuật **activationAt**.
-3. **Điều kiện xác minh:** danh tính đã được xác minh hay chưa, nguồn xác nhận và trạng thái phê duyệt cần thiết.
-4. **Lịch điều phối:** lịch tạo mới, lịch bị hủy, lý do thay đổi và phiên bản dữ liệu mà tác vụ sử dụng.
-5. **Lệnh thực thi:** ID yêu cầu tạo tài khoản, enable/disable IdP, cấp/thu hồi quyền qua SCIM/API.
-6. **Trạng thái đích:** xác nhận tài khoản có thực sự bật hay chưa, quyền nào được cấp và kết quả đối soát.
-7. **Ngoại lệ:** yêu cầu truy cập sớm, người có thẩm quyền phê duyệt, thời hạn và kết quả xử lý.
+1. **Source info:** HRIS/authoritative source, subject/engagement ID, old and new Start dates, relationship status, record version.
+2. **Time context:** time zone used for calculation, activation policy, and technical timestamp **activationAt**.
+3. **Verification conditions:** whether identity was verified, confirming source, and required approval status.
+4. **Orchestration schedule:** created schedules, canceled schedules, change reason, and data version used by the job.
+5. **Execution commands:** request IDs for account creation, IdP enable/disable, SCIM/API access grant/revoke.
+6. **Target state:** confirmation of whether accounts are actually enabled, which permissions were granted, and reconciliation outcomes.
+7. **Exceptions:** early access requests, authorized approver, expiration, and handling outcomes.
 
-Ví dụ chuỗi sự kiện:
+Example event sequence:
 
 ~~~text
 2026-11-20  HRIS: Start date = 2026-12-01, status CONFIRMED
@@ -427,56 +427,56 @@ Ví dụ chuỗi sự kiện:
 2026-12-05  Reconciliation: target access verified
 ~~~
 
-Các mốc trên chỉ mang tính minh họa; để dùng cho điều tra phải ghi **thời điểm chính xác kèm múi giờ**. Một dấu vết tốt giúp trả lời: tài khoản vì sao được tạo trước ngày bắt đầu, vì sao chưa thể đăng nhập, ai đổi Start date và vì sao kích hoạt diễn ra vào ngày mới.
+Timestamps above are illustrative only; for investigations, record **exact timestamps with time zones**. A good trail answers why the account was created before the start date, why login was blocked, who changed Start date, and why activation occurred on the new date.
 
-### Bảo vệ dữ liệu và tính toàn vẹn
+### Data protection and integrity
 
-Start date và trạng thái lao động là dữ liệu nhân sự, cần được xử lý theo quyền truy cập và chính sách bảo vệ thông tin cá nhân. Nhật ký nên giữ đủ ID, mốc thời gian và lý do thay đổi nhưng không sao chép toàn bộ hồ sơ nhân sự hoặc bí mật xác thực như mật khẩu, token, mã OTP.
+Start date and employment status are HR data and must be handled per access controls and personal data protection policies. Logs should keep sufficient IDs, timestamps, and change reasons without copying entire personnel files or authentication secrets like passwords, tokens, or OTP codes.
 
-Giới hạn người được sửa/xóa lịch sử, chuẩn hóa thời gian, lưu bản ghi có thể đối chiếu và giám sát thiếu log. Kho log bất biến giúp bảo vệ bằng chứng nhưng không tự bảo đảm HRIS đã nhập đúng ngày; cần quy trình xác minh và sửa dữ liệu tại nguồn.
+Restrict who can edit/delete history, standardize timestamps, store reconcilable records, and monitor missing logs. Immutable log stores protect evidence yet do not guarantee HRIS entered the right date; source verification and correction processes are still required.
 
-## 12. Đo chất lượng dữ liệu Start date và hiệu quả IAM
+## 12. Measuring Start date data quality and IAM effectiveness
 
-| Chỉ số | Cách đo gợi ý | Mục tiêu vận hành |
+| Metric | Suggested measurement | Operational goal |
 | --- | --- | --- |
-| **Tỷ lệ Start date hợp lệ** | Hồ sơ có ngày đúng định dạng, nguồn, múi giờ/quy tắc áp dụng ÷ hồ sơ trong phạm vi. | Phát hiện lỗi dữ liệu trước khi chạy tự động. |
-| **Tỷ lệ hồ sơ kích hoạt đúng hạn** | Joiner có quyền thực tế được xác minh trong khoảng thời gian mục tiêu ÷ tổng Joiner đủ điều kiện. | Đảm bảo sẵn sàng công việc. |
-| **Số tài khoản kích hoạt trước mốc cho phép** | Đếm trường hợp account/entitlement có hiệu lực sớm ngoài ngoại lệ đã duyệt. | Phát hiện rủi ro truy cập sớm. |
-| **Tỷ lệ sửa Start date xử lý đầy đủ** | Thay đổi Start date đã cập nhật lịch và đối soát thành công ÷ tổng thay đổi hợp lệ. | Ngăn lịch kích hoạt cũ và sai quyền. |
-| **Thời gian xử lý ngày bị đẩy sớm** | Khoảng từ lúc nhận sửa ngày đến khi sẵn sàng quyền theo chính sách. | Nhận diện độ trễ quy trình cấp phát. |
-| **Số Joiner hủy còn tài khoản hoạt động** | Tài khoản/phiên/quyền còn hiệu lực sau sự kiện hủy và thời hạn xử lý. | Đo truy cập tồn dư. |
-| **Tỷ lệ hệ thống đích đã đối soát** | Hệ thống đã xác minh tài khoản/quyền đúng trạng thái ÷ tổng hệ thống phải kiểm tra. | Kiểm tra kết quả thay vì chỉ log gửi lệnh. |
+| **Valid Start date rate** | Records with valid date format, source, timezone/rule ÷ in-scope records. | Catch data defects before automation runs. |
+| **On-time activation rate** | Joiners with verified actual access within target window ÷ total eligible Joiners. | Ensure readiness for work. |
+| **Accounts activated before allowed milestone** | Count cases where accounts/entitlements took effect early outside approved exceptions. | Detect premature access risk. |
+| **Fully processed Start date edits** | Start date changes with updated schedules and verified reconciliation ÷ total valid changes. | Prevent stale activation schedules and wrong permissions. |
+| **Lead time for moved-up start dates** | Interval from receiving edit until access is ready per policy. | Identify provisioning pipeline latency. |
+| **Canceled Joiners with active accounts** | Accounts/sessions/permissions remaining valid after cancellation and SLA window. | Measure residual access. |
+| **Reconciled target system rate** | Systems with verified account/permission state ÷ total systems requiring checks. | Verify outcomes instead of command-sent logs alone. |
 
-Mỗi tổ chức phải xác định ngưỡng theo độ nhạy hệ thống, thỏa thuận vận hành và chính sách nhân sự. Khi báo cáo tỷ lệ, cần công bố phạm vi ứng dụng và cách xử lý các ngoại lệ được phê duyệt.
+Each organization must set thresholds according to system sensitivity, operational agreements, and HR policies. When reporting rates, disclose system scope and how approved exceptions are handled.
 
-## 13. Bài tập tình huống
+## 13. Case study exercise
 
-**Bối cảnh:** một công ty có ba hồ sơ cùng ngày 28/11:
+**Context:** a company has three records on 28/11:
 
-| Hồ sơ | Dữ liệu HRIS | Trạng thái IAM hiện tại |
+| Record | HRIS data | Current IAM state |
 | --- | --- | --- |
-| **A – Nhân viên mới** | Start date 05/12, CONFIRMED, đã xác minh. | Tài khoản IdP đã tạo, đang khóa chờ ngày bắt đầu. |
-| **B – Nhân viên bị hoãn** | Start date đổi từ 01/12 sang 15/12, CONFIRMED. | Lịch kích hoạt 01/12 vẫn tồn tại. |
-| **C – Tuyển dụng bị hủy** | Start date 01/12, status CANCELLED. | Tài khoản ứng dụng preboarding đang hoạt động. |
+| **A – New employee** | Start date 05/12, CONFIRMED, verified. | IdP account created, locked pending start date. |
+| **B – Deferred employee** | Start date changed from 01/12 to 15/12, CONFIRMED. | 01/12 activation schedule still exists. |
+| **C – Canceled hire** | Start date 01/12, status CANCELLED. | Preboarding application account is active. |
 
-**Phân tích:**
+**Analysis:**
 
-- **A:** trạng thái chờ là phù hợp với cơ chế pre-provision. Cần bảo đảm quyền và thời gian kích hoạt đã được tính theo múi giờ/chính sách, rồi xác minh khi đến hạn.
-- **B:** phải vô hiệu hóa lịch 01/12, lập lịch 15/12, kiểm tra xem tài khoản hoặc quyền nào đã mở quá sớm và lưu lịch sử sửa ngày.
-- **C:** phải hủy lịch kích hoạt, khóa/thu hồi tài khoản preboarding và các đường truy cập liên quan; sau đó xác minh trạng thái tại ứng dụng đích.
+- **A:** pending state aligns with pre-provision mechanisms. Ensure permissions and activation time are computed per time zone/policy, then verify when due.
+- **B:** invalidate the 01/12 schedule, schedule 15/12, check whether any account or permission opened too early, and record date-change history.
+- **C:** cancel activation schedules, lock/revoke the preboarding account and related access paths; then verify state at the target app.
 
-**Câu hỏi mở rộng:** Nếu sự kiện B đổi sang 15/12 đến *sau* khi lịch 01/12 đã kích hoạt tài khoản, hệ thống cần làm gì? Cần xác minh thời điểm và nguồn sửa ngày, đánh giá quyền đã có hiệu lực, khóa/hạn chế quyền khi không còn đủ điều kiện, xử lý phiên/token còn hoạt động và ghi lại khoảng thời gian có thể đã truy cập sai. Chỉ cập nhật một dòng Start date trong HRIS là chưa đủ.
+**Follow-up question:** If B's change event to 15/12 arrives *after* the 01/12 schedule already activated the account, what must the system do? Verify the edit time and source, evaluate already-effective permissions, lock/restrict access once eligibility no longer holds, handle active sessions/tokens, and record the window of potential improper access. Updating a single Start date row in HRIS is insufficient.
 
-## 14. Checklist triển khai Start date trong nguồn dữ liệu nhân sự
+## 14. Checklist for implementing Start date in HR data sources
 
-1. Đã thống nhất Start date là **ngày bắt đầu của quan hệ nào**, lấy từ nguồn có thẩm quyền nào và đi kèm ID nhân sự/engagement ổn định chưa?
-2. Đã phân biệt **ngày theo lịch**, **thời điểm UTC**, **múi giờ nghiệp vụ**, **ngày tạo tài khoản** và **ngày kích hoạt quyền** chưa?
-3. Joiner có được xác minh, phê duyệt và kiểm tra trạng thái trước khi kích hoạt không?
-4. Có tách **pre-provisioning** khỏi **quyền đăng nhập/quyền nghiệp vụ**, giới hạn truy cập trước Start date không?
-5. Khi Start date hoãn, đẩy sớm hoặc bị hủy, hệ thống có hủy lịch cũ, xử lý tài khoản đã kích hoạt và cập nhật quyền thực tế không?
-6. Tác vụ đến hạn có tải lại phiên bản dữ liệu hợp lệ, chống sự kiện trùng/cũ và có retry/giám sát lỗi không?
-7. Mover và rehire có dùng đúng Start date của vai trò/đợt lao động, tránh khôi phục quyền cũ ngoài chính sách không?
-8. Có thể truy vết từ HRIS đến IGA, IdP, SCIM/API, ứng dụng, phiên/token và kết quả đối soát không?
-9. Có phát hiện được tài khoản kích hoạt sớm, hồ sơ bị hủy còn tài khoản và quyền truy cập tồn dư không?
+1. Have we agreed on **which relationship's start date** Start date represents, from which authoritative source, paired with stable HR/engagement IDs?
+2. Have we distinguished **calendar date**, **UTC instant**, **business time zone**, **account creation date**, and **permission activation date**?
+3. Are Joiners verified, approved, and status-checked before activation?
+4. Is **pre-provisioning** separated from **login/business permissions**, limiting access before Start date?
+5. When Start date is deferred, brought forward, or canceled, does the system cancel old schedules, handle already-activated accounts, and update actual permissions?
+6. Do due jobs reload valid data versions, guard against duplicate/stale events, and include retries/error monitoring?
+7. Do Movers and rehires use the exact Start date of the role/work stint, avoiding restoring old permissions outside policy?
+8. Is traceability maintained from HRIS through IGA, IdP, SCIM/API, applications, sessions/tokens, and reconciliation results?
+9. Can prematurely activated accounts, active accounts for canceled hires, and residual access be detected?
 
-**Ghi nhớ:** **Start date là tín hiệu thời gian nghiệp vụ từ nguồn dữ liệu nhân sự, không phải lệnh cấp quyền độc lập.** IAM cần gắn trường này với đúng danh tính và quan hệ làm việc, xác định rõ múi giờ và chính sách hiệu lực, kiểm tra điều kiện trước kích hoạt, xử lý mọi thay đổi ngày và xác minh kết quả tại IdP/ứng dụng. Làm đúng giúp Joiner sẵn sàng đúng hạn, Mover/rehire không thừa quyền và hạn chế tài khoản tồn dư khi lịch làm việc thay đổi hoặc bị hủy.
+**Key takeaway:** **Start date is a business timing signal from HR data sources, not a standalone provisioning command.** IAM must bind this field to the right identity and working relationship, clarify time zones and effective policies, verify prerequisites before activation, handle all date changes, and verify outcomes at the IdP/applications. Getting this right prepares Joiners on time, prevents excess permissions on Movers/rehires, and curtails residual accounts when schedules shift or cancel.

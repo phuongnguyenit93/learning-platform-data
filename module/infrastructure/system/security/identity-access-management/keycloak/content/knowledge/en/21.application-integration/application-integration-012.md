@@ -1,21 +1,21 @@
-# Kiểm thử tích hợp bằng HTTP và ứng dụng mẫu trung lập ngôn ngữ
+# Integration Testing with HTTP and a Language-Neutral Sample App
 
-## 1. Mục tiêu: chứng minh hành vi giữa Keycloak và ứng dụng
+## 1. Goal: Proving Behavior Between Keycloak and the Application
 
-Một cấu hình client lưu thành công trong Keycloak chưa chứng minh ứng dụng đã tích hợp đúng. Cần kiểm tra token thật có được cấp như mong đợi, API có xác minh đúng và những request ngoài quyền có bị chặn trước khi tạo tác dụng phụ hay không.
+Saving a client configuration in Keycloak does not prove an application is integrated correctly. You must verify whether real tokens are issued as expected, whether the API validates properly, and whether unauthorized requests are blocked before causing side effects.
 
-Kiểm thử HTTP giúp quan sát ranh giới giữa các thành phần mà không phụ thuộc framework. Cùng một hợp đồng có thể được triển khai bằng nhiều ngôn ngữ, miễn là ứng dụng sử dụng thư viện OIDC/JWT phù hợp và đáp ứng hành vi đã định nghĩa.
+HTTP testing observes boundaries between components without framework lock-in. The same contract can be implemented in many languages, provided the application uses an appropriate OIDC/JWT library and meets the defined behavior.
 
-Bài học xây dựng một mẫu nhỏ gồm đăng nhập web, phiên ứng dụng và API tài liệu. Nó có hai nhóm kiểm tra:
+This lesson builds a small sample comprising web login, application sessions, and a documents API. It has two test groups:
 
-- Luồng người dùng: trình duyệt thực hiện Authorization Code + PKCE, backend xác minh kết quả và tạo phiên.
-- Luồng API trực tiếp: HTTP client dùng access token thật để thử các trường hợp được phép và bị từ chối.
+- User flow: the browser executes Authorization Code + PKCE, and the backend verifies the result and creates a session.
+- Direct API flow: an HTTP client uses real access tokens to test allowed and rejected cases.
 
-Token service account rất hữu ích cho kiểm thử API tự động, nhưng không thay thế kiểm thử đăng nhập tương tác, callback, MFA hoặc cookie phiên của người dùng.
+Service account tokens are very useful for automated API testing, yet they do not replace testing interactive user login, callbacks, MFA, or user session cookies.
 
-## 2. Thiết kế một môi trường thử nghiệm rõ ràng
+## 2. Designing a Clean Test Environment
 
-Ví dụ sử dụng các địa chỉ sau; cần thay bằng hostname và chứng thư hợp lệ của môi trường thử nghiệm thực tế:
+The example uses these addresses; replace them with valid hostnames and certificates from the real test environment:
 
 ```text
 Issuer:  https://sso.lab.example/realms/integration-lab
@@ -24,83 +24,83 @@ API:     https://api.lab.example
 Callback https://web.lab.example/oidc/callback
 ```
 
-Các thành phần:
+Components:
 
 ```mermaid
 flowchart LR
-    B[Trình duyệt kiểm thử] <-->|OIDC chuyển hướng| KC[Keycloak: integration-lab]
-    B <-->|Cookie phiên| WEB[Ứng dụng web mẫu]
-    WEB -->|Access token| API[API tài liệu mẫu]
-    H[HTTP test runner] -->|Xin token cho client test| KC
-    H -->|Request trực tiếp bằng bearer token| API
-    API -->|Metadata và JWKS tin cậy| KC
+    B[Test browser] <-->|OIDC redirects| KC[Keycloak: integration-lab]
+    B <-->|Session cookie| WEB[Sample web app]
+    WEB -->|Access token| API[Sample documents API]
+    H[HTTP test runner] -->|Request token for test client| KC
+    H -->|Direct request with bearer token| API
+    API -->|Trusted metadata and JWKS| KC
 ```
 
-Dùng realm, tài khoản, client và dữ liệu riêng cho bài kiểm thử. Không cần quyền quản trị realm trong những token dùng để gọi API tài liệu.
+Use a dedicated realm, accounts, clients, and data for testing. Realm-management admin rights are unnecessary in tokens used to call the documents API.
 
-Nếu môi trường dùng CA nội bộ, cấu hình trust store của công cụ và ứng dụng đúng cách. Không lấy việc tắt kiểm tra TLS làm điều kiện thường trực để bộ kiểm thử chạy được.
+If the environment uses an internal CA, configure tool and application trust stores properly. Never rely on disabling TLS verification as a permanent condition for tests to run.
 
-Ghi nhận phiên bản Keycloak, cấu hình ứng dụng và dữ liệu nền cho mỗi lần kiểm thử để có thể tái hiện kết quả.
+Record the Keycloak version, application configuration, and seed data for every test run so results remain reproducible.
 
-## 3. Cấu hình client và danh tính thử nghiệm
+## 3. Client Configuration and Test Identities
 
-Một cấu hình mẫu có thể gồm:
+A sample configuration may include:
 
-| Client | Vai trò |
+| Client | Role |
 | --- | --- |
-| `lab-web` | Backend web đăng nhập người dùng, giữ thông tin xác thực client ở phía server |
-| `lab-api` | Đại diện miền API nhận token và role nghiệp vụ |
-| `lab-http-reader` | Service account kiểm thử chỉ đọc API |
-| `lab-http-writer` | Service account kiểm thử có thể đọc và sửa dữ liệu được phép |
+| `lab-web` | Web backend logging users in, holding client credentials server-side |
+| `lab-api` | Represents the API domain receiving tokens and business roles |
+| `lab-http-reader` | Test service account with read-only API access |
+| `lab-http-writer` | Test service account able to read and edit permitted data |
 
-Với `lab-web`, cấu hình Authorization Code, PKCE `S256`, callback và đích logout phù hợp. Chỉ bật các luồng cần thiết.
+For `lab-web`, configure Authorization Code, PKCE `S256`, callback, and logout destinations appropriately. Enable only needed flows.
 
-Với các client HTTP, bật khả năng xác thực client và service account theo cấu hình triển khai. Cấp các client role nghiệp vụ của `lab-api`, chẳng hạn:
+For HTTP clients, enable client authentication and service accounts per deployment config. Assign `lab-api` business client roles, such as:
 
 ```text
 lab-http-reader -> lab-api:read
 lab-http-writer -> lab-api:read, lab-api:write
 ```
 
-Những role này thuộc ứng dụng mẫu, không phải role quản trị `realm-management`. Không cấp `realm-admin` chỉ để kiểm thử một API nghiệp vụ.
+These roles belong to the sample app, not `realm-management` administrative roles. Never grant `realm-admin` merely to test a business API.
 
-Đảm bảo access token của caller có audience `lab-api` theo hợp đồng. Có thể cần audience mapper hoặc client scope phù hợp. Kiểm tra token mới sau cấu hình, không suy rằng client ID của caller tự tạo audience mong muốn.
+Ensure the caller's access token carries the `lab-api` audience per contract. An audience mapper or appropriate client scope may be needed. Inspect fresh tokens after configuration rather than assuming the caller's client ID automatically produces the desired audience.
 
-Tạo thêm người dùng thử nghiệm cho luồng trình duyệt, ví dụ một người chỉ đọc và một người có quyền ghi. Nếu có MFA hoặc required action trong thiết kế, giữ chúng trong ca kiểm thử tương ứng.
+Create additional test users for browser flows, such as a read-only user and a user with write permissions. If MFA or required actions exist in the design, keep them in the corresponding test cases.
 
-## 4. Hợp đồng của ứng dụng mẫu
+## 4. Contract of the Sample Application
 
-Mẫu không cần một giao diện lớn. Các endpoint sau đủ để quan sát những ranh giới chính:
+The sample does not require a large UI. The following endpoints suffice to observe key boundaries:
 
-| Thành phần | Endpoint | Hành vi |
+| Component | Endpoint | Behavior |
 | --- | --- | --- |
-| Web | `GET /login` | Khởi tạo giao dịch OIDC và redirect |
-| Web | `GET /oidc/callback` | Xác minh giao dịch, đổi code và tạo phiên |
-| Web | `GET /session` | Trả thông tin phiên tối thiểu hoặc trạng thái chưa đăng nhập |
-| Web | `POST /logout` | Kết thúc phiên cục bộ theo cơ chế bảo vệ phù hợp |
-| API | `GET /api/me` | Trả thông tin định danh tối thiểu sau xác thực token |
-| API | `GET /api/documents/{id}` | Yêu cầu role `read` và quyền với tài liệu |
-| API | `PATCH /api/documents/{id}` | Yêu cầu role `write`, kiểm tra tài liệu và trường cập nhật |
-| Dịch vụ | `GET /health` | Kiểm tra sức khỏe theo hợp đồng, không trả dữ liệu bí mật |
+| Web | `GET /login` | Initiates OIDC transaction and redirects |
+| Web | `GET /oidc/callback` | Verifies transaction, exchanges code, and creates session |
+| Web | `GET /session` | Returns minimal session info or unauthenticated status |
+| Web | `POST /logout` | Ends local session via appropriate protection mechanism |
+| API | `GET /api/me` | Returns minimal identity info after token validation |
+| API | `GET /api/documents/{id}` | Requires `read` role and permission on the document |
+| API | `PATCH /api/documents/{id}` | Requires `write` role, checks document and updated fields |
+| Service | `GET /health` | Health check per contract, returns no secret data |
 
-`/api/me` không nên trả toàn bộ token hoặc mọi claim chỉ để tiện debug. Một phản hồi kiểm thử có thể gồm issuer, subject và các role nghiệp vụ được phép công bố trong môi trường đó.
+`/api/me` should not return the full token or every claim just for debugging convenience. A test response can return issuer, subject, and business roles permitted for exposure in that environment.
 
-Mẫu dữ liệu:
+Sample data:
 
 ```json
 {
   "id": "D-A",
   "tenantId": "tenant-a",
-  "title": "Tài liệu kiểm thử A",
+  "title": "Test document A",
   "version": 1
 }
 ```
 
-Tạo thêm `D-B` thuộc tenant khác. Thiết lập fixture ánh xạ những danh tính thử nghiệm với tenant được phép ở phía đáng tin cậy. Không lấy `tenantId` caller tự gửi làm bằng chứng có quyền.
+Also create `D-B` belonging to another tenant. Establish fixtures mapping test identities to allowed tenants on the trusted side. Never treat a caller-supplied `tenantId` as proof of authorization.
 
-Một role đọc toàn API không tự quyết định mọi ranh giới tenant. Mẫu cần nêu rõ cả điều kiện role lẫn điều kiện dữ liệu.
+An API-wide read role does not automatically govern every tenant boundary. The sample must explicitly test both role conditions and data conditions.
 
-## 5. Mã giả trung lập ngôn ngữ cho API
+## 5. Language-Neutral Pseudocode for the API
 
 ```text
 function handleDocumentRequest(request):
@@ -131,74 +131,74 @@ function handleDocumentRequest(request):
     return methodNotAllowed
 ```
 
-Tên hàm chỉ mô tả trách nhiệm. Không tự thay phần `validateAccessToken` bằng thao tác base64 decode. Thư viện phải kiểm tra chữ ký, issuer, audience, thời gian và profile access token được chấp nhận.
+Function names describe responsibilities only. Never replace `validateAccessToken` with a base64 decode operation. The library must verify signature, issuer, audience, timestamps, and the accepted access token profile.
 
-Hợp đồng API cũng phải quy định rõ phản hồi: token thiếu hoặc không hợp lệ thường là `401`; danh tính hợp lệ thiếu quyền thường là `403`; tài nguyên ngoài phạm vi có thể được trả bằng một phản hồi không tiết lộ sự tồn tại theo chính sách nhất quán.
+The API contract must also define explicit responses: missing or invalid tokens typically return `401`; valid identities lacking permission typically return `403`; out-of-scope resources may return a non-disclosing response per consistent policy.
 
-Đối với ứng dụng dùng Authorization Services và permission theo resource/scope, thay phần kiểm tra role bằng hoặc bổ sung kiểm tra permission đúng hợp đồng. Không xem ví dụ role đơn giản này là bằng chứng rằng mọi trường hợp phân quyền theo đối tượng đã được giải quyết.
+For apps using Authorization Services and resource/scope permissions, replace or supplement role checks with contract-compliant permission checks. Do not treat this simple role example as proof that all object-level authorization cases are covered.
 
-## 6. Kiểm tra discovery và JWKS trước khi thử đăng nhập
+## 6. Verifying Discovery and JWKS Before Testing Login
 
-Request khám phá:
+Discovery request:
 
 ```http
 GET /realms/integration-lab/.well-known/openid-configuration HTTP/1.1
 Host: sso.lab.example
 ```
 
-Cần xác nhận:
+Confirm:
 
-- `issuer` khớp cấu hình tin cậy của ứng dụng.
-- Authorization endpoint và token endpoint có địa chỉ bên ngoài đúng.
-- `jwks_uri` thuộc miền và cấu hình được chấp nhận.
-- TLS được kiểm tra thành công bởi ứng dụng và test runner.
+- `issuer` matches the application's trusted configuration.
+- Authorization endpoint and token endpoint carry correct external addresses.
+- `jwks_uri` belongs to an accepted domain and configuration.
+- TLS validates cleanly in both the application and the test runner.
 
-Sau đó kiểm tra API có thể lấy và dùng khóa để xác minh token thật. Một endpoint JWKS trả `200` chưa chứng minh API đã cấu hình đúng audience hoặc issuer.
+Next, verify the API can fetch and use keys to validate real tokens. A JWKS endpoint returning `200` does not prove the API has configured the right audience or issuer.
 
-Không thay cấu hình sang “tin mọi issuer” để vượt qua khác biệt hostname giữa proxy và Keycloak. Sửa sự nhất quán của cấu hình URL.
+Never switch configuration to "trust all issuers" to bypass hostname mismatches between proxy and Keycloak. Fix URL configuration consistency instead.
 
-## 7. Kiểm thử luồng người dùng bằng trình duyệt và quan sát HTTP
+## 7. Testing User Flow with a Browser and HTTP Observation
 
-Bắt đầu khi chưa có phiên ứng dụng:
+Start with no application session:
 
 ```http
 GET /session HTTP/1.1
 Host: web.lab.example
 ```
 
-Ứng dụng phải trả trạng thái chưa đăng nhập theo hợp đồng. Sau đó truy cập `/login` và quan sát response chuyển hướng tới authorization endpoint.
+The application must return an unauthenticated state per contract. Then visit `/login` and observe the redirect response to the authorization endpoint.
 
-Authorization request cần có các dữ liệu phù hợp:
+The authorization request must include appropriate parameters:
 
 ```text
 response_type=code
 client_id=lab-web
-redirect_uri=<callback đã đăng ký>
+redirect_uri=<registered callback>
 scope=openid ...
-state=<giá trị riêng của giao dịch>
-nonce=<giá trị riêng của giao dịch>
+state=<transaction-specific value>
+nonce=<transaction-specific value>
 code_challenge=<S256 challenge>
 code_challenge_method=S256
 ```
 
-Hoàn tất đăng nhập bằng trình duyệt thật. Nếu thiết kế có MFA, required action hoặc liên kết identity provider, kiểm thử những bước đó trong chính luồng tương tác.
+Complete login using a real browser. If MFA, required actions, or identity provider linking exist in the design, test those steps within the interactive flow itself.
 
-Khi callback về, xác nhận:
+When the callback returns, verify:
 
-1. Backend liên kết đúng giao dịch và kiểm tra state.
-2. Code được đổi ở phía server bằng verifier và xác thực client phù hợp.
-3. Kết quả OIDC được xác minh trước khi tạo phiên.
-4. Cookie phiên mới có các thuộc tính bảo vệ theo thiết kế.
-5. `/session` trả đúng người dùng nhưng không lộ token.
-6. Access token và refresh token không xuất hiện trong URL ứng dụng hoặc dữ liệu frontend ngoài thiết kế.
+1. The backend matches the exact transaction and validates `state`.
+2. The code is exchanged server-side with the verifier and proper client authentication.
+3. The OIDC result is verified before creating a session.
+4. The new session cookie carries protective attributes per design.
+5. `/session` returns the right user without leaking tokens.
+6. Access tokens and refresh tokens do not appear in application URLs or out-of-design frontend data.
 
-HTTP client thông thường không tự chứng minh được toàn bộ hành vi MFA, trang đăng nhập, WebAuthn hoặc chuyển hướng của trình duyệt. Có thể tự động hóa bằng công cụ trình duyệt với tài khoản thử nghiệm, đồng thời dùng HTTP để kiểm tra API trực tiếp.
+Plain HTTP clients cannot independently prove full MFA, login page, WebAuthn, or browser redirect behaviors. Browser automation can test those with test accounts alongside direct HTTP API tests.
 
-Không bật password grant hoặc tạo một endpoint đăng nhập giả trong ứng dụng chỉ để mọi ca thử đều có thể chạy bằng một lệnh curl. Nếu dùng test double trong kiểm thử đơn vị, giữ tách biệt và không coi kết quả đó là kiểm thử tích hợp thật với Keycloak.
+Never enable the password grant or add a fake login endpoint into the app just so all tests can run with one curl command. If using test doubles in unit tests, keep them isolated and never treat their results as real Keycloak integration tests.
 
-## 8. Xin access token cho kiểm thử API bằng HTTP
+## 8. Obtaining an Access Token for HTTP API Testing
 
-Yêu cầu minh họa cho service account chỉ đọc:
+Illustrative request for the read-only service account:
 
 ```http
 POST /realms/integration-lab/protocol/openid-connect/token HTTP/1.1
@@ -208,7 +208,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&client_id=lab-http-reader&client_secret=<reader-secret>
 ```
 
-Ví dụ shell sau dùng `curl` thực và `jq`. Secret đã được cấp vào một file chỉ test runner được đọc; không viết giá trị thật vào mã nguồn hoặc lịch sử lệnh.
+The shell example below uses real `curl` and `jq`. The secret is provisioned in a file readable only by the test runner; never embed real values in source code or command history.
 
 ```bash
 set -eu
@@ -230,13 +230,13 @@ READER_TOKEN=$(printf '%s' "$TOKEN_RESPONSE" | jq -er '.access_token')
 unset TOKEN_RESPONSE
 ```
 
-Không bật shell tracing hoặc verbose HTTP quanh dữ liệu xác thực. Thư mục kết quả có quyền giới hạn vì phản hồi API cũng có thể chứa dữ liệu cần bảo vệ.
+Never enable shell tracing or verbose HTTP logging around authentication data. Restrict permissions on the output directory because API responses may also contain protected data.
 
-Phải sử dụng token thực tế từ môi trường đã chuẩn bị; ví dụ không tạo một JWT giả có role rồi yêu cầu API bỏ kiểm tra chữ ký.
+Always use real tokens from the prepared environment; for example, never craft a fake JWT with roles and ask the API to skip signature validation.
 
-## 9. Kiểm tra dương: token hợp lệ được truy cập đúng dữ liệu
+## 9. Positive Tests: Valid Token Accesses Permitted Data
 
-Ví dụ kiểm tra `/api/me`:
+Example checking `/api/me`:
 
 ```bash
 ME_STATUS=$(printf 'Authorization: Bearer %s\n' "$READER_TOKEN" |
@@ -251,11 +251,11 @@ jq -e '.issuer == "https://sso.lab.example/realms/integration-lab"' \
   "$TEST_OUT/reader-me.json" > /dev/null
 ```
 
-Ví dụ giả định `/api/me` trả field `issuer` theo hợp đồng mẫu. Điều kiện kiểm thử phải bám vào schema thật của ứng dụng, không chỉ kiểm tra response là JSON.
+This example assumes `/api/me` returns an `issuer` field per the sample contract. Assertions must match the application's actual schema, not merely check that the response is JSON.
 
-Token được truyền qua đầu vào chuẩn cho header để tránh đặt giá trị token trực tiếp trong danh sách tham số của tiến trình curl. Cần phiên bản curl hỗ trợ cách đọc header này.
+The token is passed via stdin for the header to avoid exposing token values directly in the curl process's argument list. This requires a curl version supporting header reads from stdin.
 
-Tiếp tục đọc một tài liệu được fixture cho phép:
+Continue reading a document permitted by fixtures:
 
 ```bash
 READ_STATUS=$(printf 'Authorization: Bearer %s\n' "$READER_TOKEN" |
@@ -270,11 +270,11 @@ jq -e '.id == "D-A" and .tenantId == "tenant-a"' \
   "$TEST_OUT/reader-document.json" > /dev/null
 ```
 
-Không coi mọi `200` là thành công. Kiểm tra đúng đối tượng, đúng tenant, đúng trường dữ liệu và không có thông tin ngoài hợp đồng.
+Do not treat every `200` as success. Verify the exact object, tenant, fields, and absence of out-of-contract data.
 
-## 10. Kiểm tra âm: caller chỉ đọc không được sửa
+## 10. Negative Tests: Read-Only Caller Cannot Modify
 
-Gửi một request ghi bằng token reader:
+Send a write request with the reader token:
 
 ```bash
 DENIED_STATUS=$(printf 'Authorization: Bearer %s\n' "$READER_TOKEN" |
@@ -282,7 +282,7 @@ DENIED_STATUS=$(printf 'Authorization: Bearer %s\n' "$READER_TOKEN" |
     --request PATCH \
     --header @- \
     --header 'Content-Type: application/json' \
-    --data '{"title":"Thay đổi không được phép"}' \
+    --data '{"title":"Unauthorized change"}' \
     --output "$TEST_OUT/reader-write-denied.json" \
     --write-out '%{http_code}' \
     "$API_BASE/api/documents/D-A")
@@ -290,15 +290,15 @@ DENIED_STATUS=$(printf 'Authorization: Bearer %s\n' "$READER_TOKEN" |
 test "$DENIED_STATUS" = '403'
 ```
 
-Không dừng ở mã HTTP. Đọc lại bằng danh tính được phép và xác nhận title, version cùng các tác dụng phụ không đổi. Nếu API trả `403` sau khi đã ghi dữ liệu hoặc gửi sự kiện, ranh giới quyền vẫn thất bại.
+Do not stop at the HTTP status code. Re-read using an authorized identity and confirm title, version, and side effects remained unchanged. If the API returns `403` after writing data or emitting events, the authorization boundary still failed.
 
-Sau đó lấy token writer theo cùng cách, dùng secret riêng của `lab-http-writer`. Với dữ liệu thử nghiệm riêng, xác nhận writer sửa được trường được phép rồi khôi phục fixture theo quy trình kiểm thử.
+Next, obtain a writer token the same way using `lab-http-writer`'s own secret. On dedicated test data, confirm the writer can modify permitted fields and restore fixtures per test procedure.
 
-Không cấp thêm role cho reader chỉ để ca PATCH thành công. Mục tiêu là chứng minh hai profile có hành vi khác nhau.
+Never grant extra roles to the reader just to make the PATCH test succeed. The objective is to prove the two profiles behave differently.
 
-## 11. Kiểm thử xác thực thất bại
+## 11. Testing Authentication Failures
 
-Một số ca không cần dữ liệu nhạy cảm:
+Some cases need no sensitive data:
 
 ```http
 GET /api/me HTTP/1.1
@@ -311,94 +311,94 @@ Host: api.lab.example
 Authorization: Bearer not-a-token
 ```
 
-Cả hai phải bị từ chối theo hợp đồng xác thực. Tiếp tục chuẩn bị token thật cho các trường hợp:
+Both must be rejected per the authentication contract. Continue preparing real tokens for cases such as:
 
-| Token thử nghiệm | Điều được kiểm tra |
+| Test Token | What Is Verified |
 | --- | --- |
-| Hết hạn | API thực thi `exp` với dung sai đã cấu hình |
-| Phát hành từ realm thử nghiệm khác | Issuer validation |
-| Đúng issuer nhưng chỉ dành cho API khác | Audience validation |
-| Payload bị sửa nhưng chữ ký cũ | Signature validation |
-| Thuật toán ngoài cấu hình cho phép | Algorithm allowlist |
-| ID token thay access token | Ngăn token substitution theo profile API |
-| Khóa đã xoay theo kịch bản kiểm thử | JWKS cache và hành vi xoay khóa |
+| Expired | API enforces `exp` within configured tolerance |
+| Issued from another test realm | Issuer validation |
+| Valid issuer but intended only for another API | Audience validation |
+| Tampered payload with old signature | Signature validation |
+| Disallowed algorithm | Algorithm allowlist |
+| ID token instead of access token | Prevents token substitution per API profile |
+| Rotated key per test scenario | JWKS cache and key rotation behavior |
 
-Không tắt kiểm tra chữ ký, audience hoặc thời hạn trong API để tạo dữ liệu đầu vào “dễ chạy”. Token âm cần bị từ chối bởi cấu hình bảo vệ thật.
+Never disable signature, audience, or expiration checks in the API to make test inputs "run easily." Negative tokens must be rejected by real security configuration.
 
-Với ca hết hạn, sử dụng cấu hình thời hạn ngắn trong môi trường riêng và đợi theo kịch bản phù hợp. Không thay đồng hồ sản xuất hoặc tăng dung sai vô hạn.
+For expiration tests, use short lifetime configurations in a dedicated environment and wait per scenario. Never alter production clocks or increase tolerance indefinitely.
 
-## 12. Kiểm thử phân quyền theo đối tượng và tenant
+## 12. Testing Object-Level and Tenant Authorization
 
-Cho caller tenant A gọi tài liệu `D-B` của tenant B. Kết quả phải không trả dữ liệu hoặc tạo thay đổi trái phép, kể cả caller có role `read` hoặc `write` trong ứng dụng.
+Have a tenant A caller request tenant B's document `D-B`. The result must neither return data nor cause unauthorized changes, even if the caller holds `read` or `write` roles in the application.
 
-Kiểm tra các cách sửa request:
+Test request tampering variations:
 
 ```text
-Đổi ID trong URL
-Thêm tenantId khác trong query
-Gửi ownerId hoặc tenantId khác trong body
-Gửi resourceId của một đối tượng được phép để thao tác đối tượng khác
-Gọi endpoint export hoặc download thay vì endpoint đọc chính
+Change ID in URL
+Add another tenantId in query
+Send another ownerId or tenantId in body
+Send resourceId of a permitted object to act on another object
+Call export or download endpoints instead of the primary read endpoint
 ```
 
-Phản hồi có thể là `403` hoặc một dạng không tiết lộ sự tồn tại theo hợp đồng. Bộ kiểm thử phải xác định trước chính sách, không chấp nhận mọi mã lỗi như nhau chỉ để ca thử xanh.
+Responses may be `403` or a non-disclosing status per contract. The test suite must define the policy upfront rather than accepting any error code alike just to make tests pass.
 
-Kiểm tra cả danh sách, số đếm và phân trang. API không được lọc nội dung nhưng để lộ tổng số bản ghi hoặc dữ liệu thống kê của tenant khác ngoài hợp đồng.
+Also test lists, counts, and pagination. APIs must not filter content while leaking total record counts or statistics from other tenants outside the contract.
 
-Nếu mẫu dùng permission theo resource/scope, thêm ca token có `read` trên `D-A` nhưng yêu cầu `write`, hoặc dùng permission của `D-A` để gọi `D-B`.
+If the sample uses resource/scope permissions, add cases where a token holds `read` on `D-A` yet requests `write`, or uses `D-A`'s permissions to call `D-B`.
 
-## 13. Phiên, refresh và logout cần ca tích hợp riêng
+## 13. Sessions, Refresh, and Logout Need Dedicated Integration Cases
 
-Một access token service account dùng được tại API chưa chứng minh phiên web hoạt động đúng. Với người dùng thử nghiệm, kiểm tra:
+A service account access token working at the API does not prove web sessions work properly. With test users, verify:
 
-| Ca thử | Bằng chứng cần quan sát |
+| Test Case | Evidence to Observe |
 | --- | --- |
-| Login thành công | Danh tính đúng, session ID mới, cookie theo chính sách |
-| Callback sai state hoặc bị phát lại | Không tạo hoặc chiếm phiên |
-| Access token hết hạn nhưng phiên còn tiếp tục được | Refresh được điều phối và request tiếp tục đúng |
-| Nhiều request đồng thời cần refresh | Không làm mất refresh token mới hoặc trộn phiên |
-| Refresh bị từ chối | Có điểm dừng hoặc yêu cầu tương tác, không redirect vòng |
-| Logout cục bộ | Cookie và bản ghi phiên không còn cho truy cập |
-| Logout SSO hoặc back-channel logout | Phiên ứng dụng phản ánh theo cấu hình đã xác minh |
-| Logout trong lúc refresh | Phản hồi muộn không hồi sinh phiên |
-| Quyền bị thay đổi | Hiệu lực thực tế khớp chính sách token và cache |
+| Successful login | Correct identity, new session ID, cookie per policy |
+| Callback with wrong state or replayed | Does not create or hijack session |
+| Access token expired while session remains valid | Refresh is coordinated and requests continue cleanly |
+| Concurrent requests needing refresh | Does not lose new refresh token or mix sessions |
+| Refresh rejected | Reaches stopping point or interactive prompt, no redirect loop |
+| Local logout | Cookie and session record no longer grant access |
+| SSO logout or back-channel logout | App session reflects change per verified configuration |
+| Logout during refresh | Late response does not resurrect session |
+| Permissions modified | Effective timing matches token and cache policy |
 
-Nếu tự động hóa trình duyệt, dùng cơ chế của công cụ để giữ cookie giữa các bước cho tài khoản thử nghiệm. Không xuất cookie phiên thật của người dùng vào một file chia sẻ để tiện chạy curl.
+When automating the browser, use the tool's mechanism to persist cookies across steps for test accounts. Never export real user session cookies to a shared file for curl convenience.
 
-Không bổ sung endpoint công khai “tạo phiên test” vào ứng dụng triển khai thật. Nếu có hỗ trợ fixture hoặc mock, phải giữ trong phạm vi test và không thay thế bước kiểm thử OIDC thật.
+Never add a public "create test session" endpoint into deployed applications. Any fixtures or mocks must remain strictly in test scope and never replace real OIDC integration testing.
 
-## 14. Lỗi hạ tầng và đường truy cập thay thế
+## 14. Infrastructure Failures and Alternate Access Paths
 
-Các ca quan trọng khác:
+Other critical cases:
 
-- Keycloak không sẵn sàng khi ứng dụng cần token hoặc quyết định mới.
-- JWKS tạm không truy cập được khi có hoặc không có khóa cache hợp lệ.
-- Kho phiên không sẵn sàng hoặc node web bị thay thế.
-- Request tới API trực tiếp, bỏ qua giao diện hoặc gateway.
-- API phiên bản cũ, endpoint download, bulk hoặc job nền truy cập cùng dữ liệu.
-- Đồng hồ lệch quanh ranh giới thời gian được phép.
+- Keycloak unavailable when the application needs new tokens or decisions.
+- JWKS temporarily unreachable with vs. without valid cached keys.
+- Session store unavailable or web node replaced.
+- Requests hitting the API directly, bypassing the UI or gateway.
+- Legacy API versions, download endpoints, bulk endpoints, or background jobs accessing the same data.
+- Clock skew near permitted timing boundaries.
 
-Kết quả cần bám vào thiết kế: không bỏ xác thực hoặc mở quyền khi hạ tầng lỗi; cache chỉ được dùng theo phạm vi và thời hạn đã thống nhất.
+Outcomes must follow design: never skip authentication or fail open on infrastructure failures; caches are used only within agreed scope and lifetimes.
 
-Không đồng nhất “không trả dữ liệu” với “hệ thống đúng” trong mọi trường hợp. Một cấu hình từ chối cả reader hợp lệ có thể an toàn trước truy cập trái phép nhưng vẫn thất bại về chức năng. Cần giữ cả ca dương lẫn ca âm.
+Do not equate "no data returned" with "correct system" in every case. A config rejecting even a legitimate reader may prevent unauthorized access yet still fail functionally. Keep both positive and negative cases.
 
-## 15. Báo cáo bằng bằng chứng, không chỉ bằng trạng thái pass
+## 15. Reporting with Evidence, Not Just Pass Status
 
-Một bản ghi kiểm thử có ích có thể gồm:
+A useful test record may include:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Mã ca | `API-READER-CANNOT-WRITE` |
-| Phiên bản và môi trường | Bản ứng dụng, Keycloak, realm lab |
-| Profile caller | Reader của tenant A, không ghi token thật |
-| Request | Method, endpoint và fixture liên quan |
-| Mong đợi | `403`, không đổi dữ liệu hoặc phát tác dụng phụ |
-| Quan sát | Mã HTTP, field cần kiểm tra, trạng thái trước và sau |
-| Kết quả | Pass hoặc fail cùng lý do |
-| Mã liên kết | Correlation ID phục vụ điều tra |
+| Case ID | `API-READER-CANNOT-WRITE` |
+| Version and environment | App version, Keycloak, lab realm |
+| Caller profile | Tenant A reader, without logging raw tokens |
+| Request | Method, endpoint, and relevant fixtures |
+| Expected | `403`, no data changes or side effects |
+| Observed | HTTP status, checked fields, before/after state |
+| Result | Pass or fail with reason |
+| Correlation ID | Correlation ID for investigation |
 
-Không đính kèm raw access token, refresh token, Authorization header, cookie phiên, code hoặc client secret vào báo cáo. Che token bằng vài ký tự không nhất thiết đủ nếu công cụ vẫn giữ toàn bộ request ở nơi khác; kiểm tra cấu hình lưu artifact và log.
+Never attach raw access tokens, refresh tokens, Authorization headers, session cookies, codes, or client secrets to reports. Masking a few token characters may not suffice if tools retain full requests elsewhere; check artifact and log storage settings.
 
-Dọn fixture và dữ liệu nhạy cảm theo phạm vi môi trường thử nghiệm đã xác định. Những bước thay đổi realm, client hoặc token policy cần được tách khỏi dữ liệu sản xuất và có khả năng tái tạo cấu hình lab.
+Clean up fixtures and sensitive data per defined test-environment scope. Steps modifying realms, clients, or token policies must stay isolated from production data and remain reproducible in lab configuration.
 
-Ứng dụng mẫu trung lập ngôn ngữ nên giữ hợp đồng nhỏ nhưng thật: đăng nhập qua OIDC, token được xác minh, phiên được quản lý và dữ liệu được bảo vệ. Kiểm thử HTTP có giá trị khi nó chứng minh cả hành vi được phép lẫn hành vi bị cấm trên chính ranh giới đó, thay vì chỉ chứng minh token endpoint có thể trả một chuỗi access token.
+A language-neutral sample application should keep its contract small yet authentic: login via OIDC, verified tokens, managed sessions, and protected data. HTTP testing has value when it proves both permitted and forbidden behaviors on that exact boundary, rather than merely showing the token endpoint can return an access token string.

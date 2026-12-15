@@ -1,460 +1,460 @@
-# Trách nhiệm của product manager
+# Responsibilities of the Product Manager
 
-**Chương:** Vai trò và trách nhiệm  
-**Module:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích và giảm thu thập đến thông báo minh bạch, quyền của chủ thể dữ liệu, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+**Chapter:** Roles and responsibilities  
+**Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification and collection minimization to transparent notices, data subject rights, Privacy by Design, sharing management, retention, data deletion, and privacy impact assessments.
 
-Giả sử Product Manager (PM) của LearnHub đề xuất tính năng “nhắc học viên có nguy cơ bỏ khóa”. Để nhanh ra mắt, nhóm sản phẩm muốn thu mọi sự kiện click, lịch sử hỗ trợ, điểm kiểm tra và lịch đăng nhập; nhóm Data muốn giữ dữ liệu lâu dài để huấn luyện mô hình; một khách hàng doanh nghiệp đề nghị nhận cả điểm dự đoán của nhân viên. Kỹ thuật có thể triển khai được, nhưng **ai đặt câu hỏi về mục đích, mức dữ liệu cần thiết, người nhận và tác động đối với học viên trước khi viết code?**
+Suppose a Product Manager (PM) at LearnHub proposes a feature to “remind learners at risk of dropping out.” To launch quickly, the product team wants to collect all click events, support history, quiz scores, and login logs; the Data team wants to keep data long-term for model training; and an enterprise customer asks to receive employee prediction scores. Engineering can build it, yet **who asks about the purpose, required data scope, recipients, and impact on learners before writing code?**
 
-**Product Manager có vai trò chủ chốt trong Privacy by Design**: chuyển nhu cầu kinh doanh thành một sản phẩm có **mục đích xử lý rõ, phạm vi dữ liệu tương xứng, mặc định phù hợp, trải nghiệm minh bạch, ranh giới chia sẻ, đường thực hiện quyền và các điều kiện kiểm chứng trước phát hành**. PM không làm thay Privacy, Legal, Security, Engineering hoặc Data Owner; PM phải **đưa các yêu cầu ấy vào sản phẩm, làm rõ quyết định còn thiếu, phân công và theo dõi đến kết quả**.
+**The Product Manager plays a pivotal role in Privacy by Design**: translating business needs into a product with **clear processing purposes, proportional data scope, appropriate defaults, transparent experiences, sharing boundaries, rights fulfillment paths, and verifiable pre-release conditions**. A PM does not do the work of Privacy, Legal, Security, Engineering, or Data Owners; the PM must **embed those requirements into the product, clarify missing decisions, assign ownership, and track them to completion**.
 
-> **Giới hạn pháp lý:** Trách nhiệm của một PM trong nội bộ khác với tư cách **controller/processor** của một tổ chức theo pháp luật áp dụng. Chức danh PM không tự khiến cá nhân ấy trở thành “bên kiểm soát dữ liệu”, DPO hay người được phép phê duyệt căn cứ pháp lý. Nghĩa vụ thông báo, đồng ý, chuyển dữ liệu, lưu giữ, quyền chủ thể và PIA/DPIA tùy chế độ luật, hoạt động, hợp đồng và các vai trò thực tế. Bài dùng ví dụ học tập và quy trình phối hợp; không thay thế đánh giá pháp lý hoặc quy định quản trị của tổ chức.
+> **Legal boundary:** A PM’s internal responsibilities differ from an organization’s **controller/processor** status under applicable law. The PM title does not by itself make that individual a “data controller,” DPO, or person authorized to approve legal bases. Duties regarding notice, consent, data transfers, retention, subject rights, and PIA/DPIA depend on the legal regime, activities, contracts, and actual roles. This lesson uses learning examples and coordination workflows; it does not replace legal assessment or the organization’s governance rules.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao PM phải chịu trách nhiệm **đưa quyền riêng tư thành yêu cầu sản phẩm có thể thực thi và kiểm tra**, thay vì chỉ “chuyển ticket sang Legal”.
-2. Phân biệt việc PM **đề xuất, điều phối, quyết định về sản phẩm** với thẩm quyền của **Privacy/Legal, Data Owner, Security, Engineering, DPO và tổ chức controller/processor**.
-3. Xác định câu hỏi riêng tư cho các giai đoạn **discovery, PRD, thiết kế UX, kiến trúc, phát hành, vận hành và kết thúc tính năng**.
-4. Viết mục đích xử lý, giới hạn dữ liệu, điều kiện chia sẻ, yêu cầu lưu/xóa và **acceptance criteria** phù hợp cho một user story.
-5. Thực hành nhận diện khi nào phải **chuyển cấp đánh giá rủi ro hoặc PIA/DPIA**, nhất là với dữ liệu nhạy cảm, AI và báo cáo B2B.
-6. Dùng ma trận trách nhiệm, checklist phát hành, chỉ số sản phẩm và hồ sơ quyết định để vận hành **Privacy by Design** một cách nhất quán.
+1. Explain why a PM is accountable for **turning privacy into implementable and testable product requirements**, rather than merely “passing a ticket to Legal.”
+2. Distinguish the PM’s **proposing, coordinating, and product decision-making** from the authority of **Privacy/Legal, Data Owner, Security, Engineering, the DPO, and the controller/processor organization**.
+3. Identify privacy questions for the **discovery, PRD, UX design, architecture, release, operations, and feature retirement** phases.
+4. Write clear processing purposes, data boundaries, sharing conditions, retention/deletion requirements, and appropriate **acceptance criteria** for a user story.
+5. Practice recognizing when to **escalate for risk assessment or PIA/DPIA**, particularly with sensitive data, AI, and B2B reporting.
+6. Use responsibility matrices, release checklists, product metrics, and decision records to operate **Privacy by Design** consistently.
 
-## 2. Product Manager chịu trách nhiệm điều gì?
+## 2. What Is the Product Manager Accountable For?
 
-PM giữ vai trò kết nối **giá trị sản phẩm, khả năng triển khai và tác động tới cá nhân**. Nếu Product chỉ tối ưu “số người đăng ký”, “tỷ lệ hoàn thành khóa” hoặc “doanh thu”, rất dễ bỏ qua dữ liệu quá mức, mục đích mới, ranh giới doanh nghiệp và chi phí thực hiện quyền về sau.
+The PM bridges **product value, implementation feasibility, and impact on individuals**. If Product optimizes solely for “signups,” “course completion rate,” or “revenue,” it is easy to overlook excessive data, new purposes, enterprise boundaries, and future costs of fulfilling rights.
 
-Có thể mô tả trách nhiệm thực hành của PM bằng sáu động từ:
+Practical PM responsibilities can be described with six verbs:
 
-| Động từ | Công việc của PM | Đầu ra phải nhìn thấy |
+| Verb | PM’s Work | Visible Output |
 |---|---|---|
-| **Làm rõ** | Nhu cầu người dùng, mục đích, đối tượng chịu tác động và giá trị chức năng. | Problem statement, purpose statement, nhóm chủ thể. |
-| **Giới hạn** | Dữ liệu, tính năng, người nhận, mặc định và cách dùng ngoài phạm vi. | In-scope/out-of-scope, data requirements, quyết định không thu. |
-| **Kết nối** | Product với Privacy, Legal, Engineering, Security, Data, Support và nhà cung cấp. | Owner, đầu mối review, điểm chuyển giao, decision log. |
-| **Ưu tiên** | Đưa kiểm soát riêng tư vào backlog và các mốc phát hành. | Acceptance criteria, release gates, hạng mục giảm rủi ro. |
-| **Kiểm chứng** | Đòi bằng chứng hệ thống vận hành đúng yêu cầu, không chỉ có checkbox phê duyệt. | Test cases, kết quả review, đối soát UX/API/SDK/retention. |
-| **Duy trì** | Rà soát khi thêm trường dữ liệu, đổi mục đích, model, nhà cung cấp hoặc vòng đời dữ liệu. | Change review, cập nhật notice, backlog vận hành, decommission plan. |
+| **Clarify** | User need, purpose, affected individuals, and functional value. | Problem statement, purpose statement, subject groups. |
+| **Bound** | Data, features, recipients, defaults, and out-of-scope uses. | In-scope/out-of-scope, data requirements, non-collection decisions. |
+| **Connect** | Product with Privacy, Legal, Engineering, Security, Data, Support, and vendors. | Owners, review contacts, handoff points, decision log. |
+| **Prioritize** | Put privacy controls into the backlog and release milestones. | Acceptance criteria, release gates, risk-reduction items. |
+| **Verify** | Demand evidence that the system behaves as required, not just an approval checkbox. | Test cases, review results, UX/API/SDK/retention reconciliation. |
+| **Maintain** | Review when adding fields, changing purposes, models, vendors, or data lifecycles. | Change reviews, notice updates, ops backlog, decommission plan. |
 
-**PM không nhất thiết tự viết kiểm soát mã hóa, vận hành kho dữ liệu hoặc quyết định nghĩa vụ pháp luật.** Nhưng nếu tính năng chưa xác định rõ loại dữ liệu nào được chuyển cho doanh nghiệp, PM không nên tuyên bố “đã sẵn sàng” chỉ vì API đã chạy.
+**A PM does not necessarily write encryption controls, operate data warehouses, or decide legal obligations.** Yet if a feature has not clarified which data categories are transferred to an enterprise, the PM should not declare “ready” just because the API runs.
 
-### Một câu hỏi định hướng
+### A Guiding Question
 
-> “Chúng ta có thể mô tả rõ **vì sao** cần xử lý dữ liệu này, **cần chính xác dữ liệu nào**, **ai được dùng**, **đến khi nào**, **người dùng biết/lựa chọn/thực hiện quyền ra sao**, và **bằng chứng nào chứng minh sản phẩm làm đúng** không?”
+> “Can we clearly describe **why** this data must be processed, **which exact data** is needed, **who may use it**, **until when**, **how users know/choose/exercise rights**, and **what evidence proves the product behaves correctly**?”
 
-Nếu một vế chưa có lời giải có trách nhiệm, đó là khoảng trống sản phẩm hoặc quản trị cần xử lý.
+If any part lacks a responsible answer, that is a product or governance gap requiring resolution.
 
-## 3. Phân biệt trách nhiệm PM với các vai trò pháp lý và kỹ thuật
+## 3. Distinguishing PM Responsibilities from Legal and Technical Roles
 
-**Controller/processor** được xác định từ hoạt động và luật áp dụng, không từ tên phòng ban. **DPO** hoặc đầu mối Privacy có trách nhiệm chuyên môn/độc lập riêng khi được bổ nhiệm theo yêu cầu; PM không nên tự coi review của mình là ý kiến pháp lý.
+**Controller/processor** status is determined by activities and applicable law, not department names. A **DPO** or Privacy focal point carries distinct specialist/independent responsibilities when appointed as required; a PM must not treat their own review as a legal opinion.
 
-| Vai trò | Trách nhiệm điển hình | PM cần phối hợp như thế nào? |
+| Role | Typical Responsibility | How Should the PM Coordinate? |
 |---|---|---|
-| **Product Manager / Product Owner** | Quyết định mục tiêu và phạm vi tính năng trong thẩm quyền; quản lý ưu tiên, rủi ro sản phẩm và acceptance criteria. | Chủ động đưa yêu cầu riêng tư vào PRD, thiết kế, release gate và vận hành. |
-| **Privacy / Data Protection team** | Tư vấn nguyên tắc xử lý, đánh giá rủi ro, minh bạch, quyền cá nhân và biện pháp tổ chức. | Cung cấp facts về hoạt động; thực hiện review, tiếp nhận yêu cầu cải tiến. |
-| **Legal** | Phân tích căn cứ pháp luật, quyền/nghĩa vụ, điều khoản, chuyển dữ liệu và ngoại lệ. | Không tự kết luận “hợp pháp” từ sự đồng ý hoặc điều khoản do Product tự viết. |
-| **DPO khi được chỉ định** | Vai trò giám sát/tư vấn độc lập theo khung pháp luật và cơ cấu tương ứng. | Tham vấn đúng điểm, tôn trọng chức năng và đường chuyển cấp. |
-| **Data Owner / Business Owner** | Chịu trách nhiệm được tổ chức phân công đối với tập dữ liệu/quy tắc xử lý, chất lượng và vòng đời. | Xác định Owner từng dữ liệu, đặc biệt khi dùng lại dữ liệu từ sản phẩm khác. |
-| **Engineering / Architecture** | Thiết kế và triển khai schema, API, phân quyền, event, retention, xử lý lỗi. | Giao tiêu chí có thể kiểm thử; không giao yêu cầu mơ hồ “đảm bảo privacy”. |
-| **Security / SRE** | Bảo vệ an toàn, quản lý truy cập, log, giám sát, ứng phó sự cố, khôi phục. | Phân biệt kiểm soát an toàn với mục đích/tính cần thiết của dữ liệu. |
-| **Data / AI** | Phân tích dữ liệu, tạo suy luận, kiểm tra chất lượng và giới hạn mô hình. | Yêu cầu nêu nguồn dữ liệu, mục đích, nhóm người chịu tác động, đầu ra và người nhận. |
-| **UX / Content Design** | Thông tin dễ hiểu, lựa chọn có ý nghĩa, khả năng tiếp cận và hành trình quyền. | Đưa thông báo/consent/DSAR vào thiết kế đúng ngữ cảnh. |
-| **Support / Privacy Operations** | Tiếp nhận, định tuyến và xử lý phản hồi/yêu cầu cá nhân. | Bảo đảm tính năng có đường sửa sai và không tạo nghĩa vụ không thể thực thi. |
-| **Procurement / Vendor Management** | Thẩm định nhà cung cấp, điều kiện hợp đồng, nhà thầu phụ, xóa dữ liệu. | Đề xuất phạm vi dữ liệu cần chuyển; không tích hợp SDK trước khi đánh giá. |
+| **Product Manager / Product Owner** | Decide feature goals and scope within authority; manage priorities, product risks, and acceptance criteria. | Proactively embed privacy requirements into PRDs, designs, release gates, and operations. |
+| **Privacy / Data Protection team** | Advise on processing principles, risk assessment, transparency, individual rights, and organizational safeguards. | Provide facts about the activity; run reviews, absorb improvement requirements. |
+| **Legal** | Analyze legal bases, rights/obligations, terms, data transfers, and exceptions. | Do not self-conclude “lawful” from consent or terms drafted by Product alone. |
+| **DPO when designated** | Independent oversight/advisory role under relevant legal frameworks and structures. | Consult at the right checkpoints; respect function and escalation paths. |
+| **Data Owner / Business Owner** | Organizationally assigned accountability for datasets/processing rules, quality, and lifecycle. | Identify the Owner per dataset, especially when reusing data from other products. |
+| **Engineering / Architecture** | Design and implement schemas, APIs, authorization, events, retention, error handling. | Hand over testable criteria; avoid vague requests like “ensure privacy.” |
+| **Security / SRE** | Safeguard security, access management, logs, monitoring, incident response, recovery. | Distinguish security controls from data purpose/necessity. |
+| **Data / AI** | Analyze data, create inferences, check model quality and limits. | Require stating data sources, purpose, affected groups, outputs, and recipients. |
+| **UX / Content Design** | Understandable info, meaningful choices, accessibility, and rights journeys. | Embed notices/consent/DSAR contextually into the design. |
+| **Support / Privacy Operations** | Intake, route, and handle individual feedback/requests. | Ensure features have correction paths and do not create unexecutable promises. |
+| **Procurement / Vendor Management** | Vet vendors, contract terms, subprocessors, data deletion. | Propose outbound data scope; do not integrate SDKs prior to assessment. |
 
-### Trách nhiệm không thể “ủy quyền bằng một dấu tick”
+### Accountability Cannot Be “Delegated by a Tick”
 
-PM có thể yêu cầu Privacy đánh giá một tính năng, nhưng **không vì thế mà bỏ qua nghĩa vụ cập nhật scope và acceptance criteria**. Privacy có thể xác nhận điều kiện hoặc yêu cầu giảm rủi ro, nhưng **không thể thay Engineering bảo đảm payload thật không chứa dữ liệu thừa**. Mỗi điểm bàn giao cần biết **ai quyết định, ai làm, ai kiểm tra và khi nào phải chuyển cấp**.
+A PM can ask Privacy to review a feature, yet **cannot thereby skip updating scope and acceptance criteria**. Privacy can confirm conditions or require risk reduction, yet **cannot replace Engineering in ensuring actual payloads exclude excess data**. Every handoff needs clarity on **who decides, who does, who checks, and when to escalate**.
 
-## 4. RACI: ai chịu trách nhiệm cho quyết định nào?
+## 4. RACI: Who Is Accountable for Which Decision?
 
-**RACI** là công cụ phân vai nội bộ: **R** (Responsible — trực tiếp làm), **A** (Accountable — chịu trách nhiệm phê duyệt/kết quả theo cơ chế quản trị), **C** (Consulted — được tham vấn), **I** (Informed — được thông báo). Bảng sau chỉ là **ví dụ tổ chức một nhóm sản phẩm**, không phải tuyên bố trách nhiệm pháp lý bắt buộc.
+**RACI** is an internal role-assignment tool: **R** (Responsible — does the work), **A** (Accountable — accountable for approval/outcome under governance), **C** (Consulted — consulted), **I** (Informed — informed). The table below is only an **organizational example for a product group**, not a mandatory legal liability statement.
 
-| Công việc/đầu ra | PM | Privacy/Legal | Engineering/Data | Security | UX/Support |
+| Task/Deliverable | PM | Privacy/Legal | Engineering/Data | Security | UX/Support |
 |---|---|---|---|---|---|
-| Xác định bài toán, mục đích sản phẩm và phạm vi tính năng. | **A/R** | C | C | C | C |
-| Đánh giá căn cứ xử lý, điều kiện thông báo/đồng ý theo luật. | C | **A/R** theo quy trình nội bộ | C | C | C |
-| Chỉ định loại dữ liệu cần thiết trong PRD và review tính tối thiểu. | **A/R** về yêu cầu sản phẩm | C | R về khả thi/schema | C | C |
-| Thiết kế API, event, phân quyền, xử lý bản sao và retention job. | C | C | **A/R** trong miền kỹ thuật | C/R an toàn | I |
-| Thiết kế giao diện thông báo, lựa chọn và quyền. | **A** về trải nghiệm sản phẩm | C | C | I | **R** về thiết kế/nội dung |
-| Đánh giá tác động/privacy risk hoặc PIA/DPIA khi áp dụng. | R về bối cảnh sản phẩm | **A/R** về phương pháp/ý kiến chuyên môn theo phân công | C | C | C |
-| Kiểm thử hành vi thực tế, regression và release gating. | **A** về sẵn sàng sản phẩm trong thẩm quyền | C/điều kiện review | **R** về test kỹ thuật | R về test an toàn | R về test UX/quyền |
-| Vận hành tiếp nhận yêu cầu quyền và đối soát thực thi. | C/A với các khắc phục thuộc sản phẩm | C | R trong hệ thống liên quan | C | **R** về intake/phản hồi |
+| Define problem, product purpose, and feature scope. | **A/R** | C | C | C | C |
+| Assess processing basis and statutory notice/consent conditions. | C | **A/R** per internal process | C | C | C |
+| Specify needed data categories in PRD and review minimization. | **A/R** for product requirements | C | R for feasibility/schema | C | C |
+| Design APIs, events, access control, copy handling, and retention jobs. | C | C | **A/R** in technical domain | C/R security | I |
+| Design UI for notices, choices, and rights. | **A** for product experience | C | C | I | **R** for design/content |
+| Conduct impact/privacy risk assessment or PIA/DPIA where applicable. | R for product context | **A/R** for methodology/specialist opinion per assignment | C | C | C |
+| Test actual behavior, regression, and release gating. | **A** for product readiness within authority | C/review conditions | **R** for technical tests | R for security tests | R for UX/rights tests |
+| Operate rights request intake and execution reconciliation. | C/A for product-side fixes | C | R in relevant systems | C | **R** for intake/response |
 
-Trong thực tế mỗi hoạt động nên có **một người/đơn vị chịu trách nhiệm cuối cùng được chỉ định** theo cơ cấu của doanh nghiệp; khi một ô có nhiều chức năng, cần tách thành quyết định con. RACI **không làm thay** các nghĩa vụ không thể chuyển giao của tổ chức controller/processor hay sự độc lập cần có của một số chức năng.
+In practice, each activity should have **one designated ultimately accountable person/unit** per enterprise structure; when one cell holds multiple functions, split into sub-decisions. RACI **does not replace** non-transferable obligations of controller/processor organizations or the required independence of certain functions.
 
-### Một ví dụ về mâu thuẫn
+### An Example of Conflict
 
-PM muốn phát hành tính năng dùng điểm AI để phân loại nhân viên; Privacy đánh giá chưa đủ căn cứ và chưa có biện pháp cần thiết. **PM không được tự chuyển trạng thái sang “privacy accepted” chỉ vì deadline kinh doanh.** Cần ghi nhận điểm bất đồng, kiểm tra thẩm quyền quyết định, xử lý yêu cầu chuyên môn và **giảm phạm vi hoặc ngừng phát hành hoạt động** nếu điều kiện bắt buộc chưa đáp ứng.
+A PM wants to ship a feature using AI scores to classify employees; Privacy assesses the basis and required safeguards as insufficient. **The PM must not switch the status to “privacy accepted” simply because of a business deadline.** Record the disagreement, check decision authority, address specialist requirements, and **reduce scope or hold release of the activity** if mandatory conditions remain unmet.
 
-## 5. Vai trò PM trong toàn vòng đời tính năng
+## 5. PM Role Across the Entire Feature Lifecycle
 
-Privacy by Design không phải một cuộc họp duyệt pháp lý ở cuối sprint.
+Privacy by Design is not a legal sign-off meeting at the end of a sprint.
 
 ~~~mermaid
 flowchart TD
-    A["Discovery: mục đích, người dùng, tác động"] --> B["PRD: dữ liệu, người nhận, phạm vi, tiêu chí"]
-    B --> C["Design: mặc định, UX, phân quyền, data flow"]
+    A["Discovery: purpose, users, impact"] --> B["PRD: data, recipients, scope, criteria"]
+    B --> C["Design: defaults, UX, permissions, data flow"]
     C --> D["Review: Privacy/Legal/Security/Data/Vendor"]
     D --> E["Build & Test: API, SDK, rights, retention"]
-    E --> F{"Release gate đạt theo phạm vi?"}
-    F -->|"Chưa"| G["Giảm scope, khắc phục, làm rõ Owner"]
+    E --> F{"Release gate met within scope?"}
+    F -->|"No"| G["Reduce scope, remediate, clarify Owner"]
     G --> B
-    F -->|"Đạt"| H["Launch: thông báo và vận hành đúng"]
-    H --> I["Operate: theo dõi, xử lý quyền, thay đổi"]
-    I --> J["Retire: kết thúc mục đích, dữ liệu và tích hợp"]
-    I -->|"Mục đích/dữ liệu/AI/vendor đổi"| A
+    F -->|"Yes"| H["Launch: accurate notice and operations"]
+    H --> I["Operate: monitor, fulfill rights, changes"]
+    I --> J["Retire: end purpose, data, and integrations"]
+    I -->|"Purpose/data/AI/vendor changes"| A
 ~~~
 
-| Giai đoạn | Trách nhiệm PM | Bằng chứng nên có |
+| Phase | PM Responsibility | Evidence to Have |
 |---|---|---|
-| **Discovery** | Đặt vấn đề, xác định người dùng và dữ liệu có thật sự cần. | Problem statement, phương án thay thế ít xâm phạm. |
-| **Product requirements** | Ghi mục đích, data scope, ranh giới và hành vi quyền. | PRD, bảng purpose–data–recipient, excluded fields. |
-| **UX/Architecture** | Tham gia review mặc định, luồng dữ liệu, lựa chọn, tenant, đối tác. | Flow diagram, wireframe, data contract, access policy. |
-| **Implementation** | Không để yêu cầu Privacy bị rơi khỏi backlog khi thay phạm vi. | Ticket AC, code/test review và Owner rõ. |
-| **Pre-release** | Thu bằng chứng kiểm thử, xác nhận các điều kiện đã được xử lý. | Release checklist và quyết định có dấu vết. |
-| **Operations** | Theo dõi thay đổi mục đích/luồng/bên nhận, hỗ trợ giải quyết vấn đề dữ liệu. | Change log, incident follow-up, DSAR improvements. |
-| **Decommission** | Tính đến dữ liệu tồn dư và thông báo khi dừng tính năng. | Data retirement plan, xử lý bản sao/vendor, đối soát. |
+| **Discovery** | Frame the problem, identify users and genuinely needed data. | Problem statement, less intrusive alternatives. |
+| **Product requirements** | Document purpose, data scope, boundaries, and rights behavior. | PRD, purpose–data–recipient table, excluded fields. |
+| **UX/Architecture** | Join reviews on defaults, data flows, choices, tenants, partners. | Flow diagrams, wireframes, data contracts, access policies. |
+| **Implementation** | Prevent Privacy requirements from dropping off the backlog on scope changes. | Ticket ACs, code/test reviews, and clear Owners. |
+| **Pre-release** | Collect test evidence, confirm conditions are resolved. | Release checklist and traceable decisions. |
+| **Operations** | Track purpose/flow/recipient changes, support data issue resolution. | Change log, incident follow-ups, DSAR improvements. |
+| **Decommission** | Account for residual data and notices when retiring a feature. | Data retirement plan, copy/vendor handling, reconciliation. |
 
-**Không phải mỗi thay đổi nhỏ đều cần một bộ hồ sơ lớn.** Mức review phải tương xứng với rủi ro và luật áp dụng, nhưng **một thay đổi nhỏ về code có thể tạo thay đổi lớn về dữ liệu** — ví dụ thêm tracking SDK trong một pull request ít dòng.
+**Not every minor change requires a massive dossier.** Review depth must be proportional to risk and applicable law, yet **a small code change can create a major data change** — such as adding a tracking SDK in a few-line pull request.
 
-## 6. Discovery: đặt câu hỏi trước khi thu dữ liệu
+## 6. Discovery: Asking Questions Before Collecting Data
 
-Tại discovery, PM thường dẫn dắt **bài toán người dùng**, đánh giá cơ hội sản phẩm và cách đo thành công. Ở đây phải phân biệt “muốn biết” với “cần xử lý”.
+During discovery, the PM usually leads **user problem framing**, evaluates product opportunities, and defines success metrics. Here, distinguish “nice to know” from “necessary to process.”
 
-### Mười câu hỏi khởi đầu
+### Ten Starting Questions
 
-1. **Chính xác người dùng muốn đạt điều gì?** Đăng nhập, tiếp tục bài học, được hỗ trợ hay được gợi ý khóa?
-2. **Mục đích xử lý nào phục vụ kết quả ấy?** Có nhiều mục đích đáng tách riêng không?
-3. **Ai là người có dữ liệu?** Người dùng cá nhân, học viên doanh nghiệp, nhân viên, đối tác hay người thứ ba?
-4. **Dữ liệu nào hiện có?** Có quyền dùng nó cho mục đích này hay chỉ đang có vì hoạt động cũ?
-5. **Có cách không cần dữ liệu cá nhân hoặc ít dữ liệu hơn không?**
-6. **Điều gì xảy ra khi dữ liệu sai hoặc bị hiểu sai?**
-7. **Ai sẽ thấy kết quả và họ có thể hành động gì dựa trên đó?**
-8. **Nếu người dùng không tham gia hoạt động tùy chọn, giá trị cốt lõi vẫn dùng được không?**
-9. **Kết thúc mục đích khi nào và dữ liệu đi đâu sau đó?**
-10. **Ai có thể giải thích, sửa sai hoặc phản hồi khi cá nhân thắc mắc?**
+1. **What exact outcome does the user want?** Log in, resume a lesson, get support, or receive course recommendations?
+2. **Which processing purpose serves that outcome?** Are there multiple purposes worth separating?
+3. **Whose data is it?** Individual users, enterprise learners, employees, partners, or third parties?
+4. **What data already exists?** Is there authority to use it for this purpose, or does it exist only from an older activity?
+5. **Is there a way without personal data or with less data?**
+6. **What happens if the data is wrong or misinterpreted?**
+7. **Who will see the results and what actions can they take based on them?**
+8. **If the user opts out of an optional activity, is core value still usable?**
+9. **When does the purpose end and where does the data go afterward?**
+10. **Who can explain, correct errors, or respond when individuals ask questions?**
 
-### Ví dụ: “giảm tỷ lệ bỏ khóa”
+### Example: “Reducing Dropout Rates”
 
-Nhu cầu kinh doanh: tăng số học viên hoàn thành khóa. Có nhiều phương án:
+Business need: increase the number of learners completing courses. Options exist:
 
-- Gửi lời nhắc theo **ngày đến hạn và trạng thái chưa hoàn thành**.
-- Cho học viên chủ động chọn lịch nhắc, không cần lập hồ sơ hành vi sâu.
-- Cải thiện trải nghiệm nộp bài bị lỗi, sử dụng log chẩn đoán tối thiểu.
-- Tạo điểm dự đoán dựa trên lịch sử hành vi và chuyển cho quản lý.
+- Send reminders based on **due dates and incomplete status**.
+- Let learners choose their own reminder schedule without deep behavioral profiling.
+- Improve failed submission UX using minimal diagnostic logs.
+- Generate predictive scores from behavioral history and send them to managers.
 
-Các phương án không có **mức dữ liệu, người nhận và tác hại** giống nhau. PM nên so sánh **giá trị tăng thêm** của phương án xâm phạm hơn với **chi phí bảo vệ quyền riêng tư, tính khả thi và rủi ro đối với người học**, thay vì coi mọi dữ liệu có thể thu là yêu cầu mặc định.
+The options do not share the same **data volume, recipients, and harm**. The PM should compare the **incremental value** of a more intrusive option against **privacy protection costs, feasibility, and risks to learners**, rather than treating all collectible data as a default requirement.
 
-## 7. Purpose specification: PM phải viết mục đích đủ cụ thể
+## 7. Purpose Specification: PMs Must Write Specific Purposes
 
-Một câu như “Chúng tôi dùng dữ liệu để tối ưu trải nghiệm” không cho Engineering biết cần trường nào, không giúp người học hiểu việc xử lý và không cho Privacy đánh giá giới hạn.
+A sentence like “We use data to optimize experience” neither tells Engineering which fields are needed, nor helps learners understand processing, nor lets Privacy assess boundaries.
 
-| Mô tả yếu | Cách diễn đạt cụ thể hơn | Cần làm rõ tiếp |
+| Weak Description | More Specific Phrasing | Follow-Up Needed |
 |---|---|---|
-| “Cải thiện học tập.” | “Lưu mã bài gần nhất để học viên tiếp tục khóa khi đăng nhập lại.” | Những trường nào, thời hạn, người nhận? |
-| “Phân tích hành vi.” | “Ghi nhận mã lỗi nộp bài và phiên bản ứng dụng để phát hiện, sửa lỗi gửi bài.” | Có cần IP/mã người học, lưu trong bao lâu? |
-| “Cá nhân hóa bằng AI.” | “Xếp hạng gợi ý khóa dựa trên khóa đã hoàn tất và chủ đề người học chọn.” | Có xử lý suy luận mới, đầu ra và điều kiện nào? |
-| “Hỗ trợ doanh nghiệp.” | “Cung cấp báo cáo trạng thái hoàn thành các khóa do doanh nghiệp phân công cho quản trị viên có quyền.” | Phạm vi tenant, cột báo cáo và đối tượng được nhận? |
-| “Liên hệ khi cần.” | “Gửi thông báo thay đổi bảo mật quan trọng tới tài khoản liên quan.” | Tách thông báo dịch vụ khỏi tiếp thị tùy chọn. |
+| “Improve learning.” | “Store last lesson ID so learners resume the course upon logging back in.” | Which fields, duration, recipients? |
+| “Behavioral analytics.” | “Record submission error codes and app version to detect and fix submission bugs.” | Are IP/learner IDs needed, kept how long? |
+| “AI personalization.” | “Rank course suggestions based on completed courses and learner-selected topics.” | Any new inferences, outputs, conditions? |
+| “Enterprise support.” | “Provide completion status reports for enterprise-assigned courses to authorized admins.” | Tenant scope, report columns, eligible recipients? |
+| “Contact when needed.” | “Send critical security change alerts to the affected account.” | Separate service alerts from optional marketing. |
 
-**PM đề xuất mục đích dựa trên nhu cầu sản phẩm**; bộ phận có thẩm quyền phải đánh giá căn cứ, điều kiện xử lý và việc dùng tiếp dữ liệu. Không tự gắn mục đích mới vào dữ liệu cũ chỉ vì có thể tạo giá trị kinh doanh.
+**The PM proposes purposes from product needs**; authorized functions must assess basis, processing conditions, and onward use. Do not attach a new purpose to old data merely because it could generate business value.
 
-### Nhiều chức năng trên một loại dữ liệu
+### Multiple Functions on One Data Type
 
-Một email người học có thể dùng để đăng nhập, gửi hóa đơn, cảnh báo bảo mật và bản tin tiếp thị. PM cần **tách các hoạt động khác nhau đáng kể**, xác định nguồn và trạng thái lựa chọn phù hợp; không dùng một purpose ID kiểu `ALL_BUSINESS_USES` cho mọi hoạt động.
+A learner’s email may be used for login, invoices, security alerts, and marketing newsletters. The PM must **separate materially distinct activities**, identify sources and appropriate choice states, and avoid one purpose ID like `ALL_BUSINESS_USES` for everything.
 
-## 8. Data minimization: PM quyết định những gì không cần thu
+## 8. Data Minimization: PMs Decide What Not to Collect
 
-Nhóm kỹ thuật thường hỏi “điền những trường nào vào schema?”. PM phải trả lời bằng **mục đích và điều kiện cần thiết**, thay vì “để sẵn hết cho tương lai”.
+Engineering teams often ask “which fields go in the schema?”. The PM must answer with **purpose and necessity conditions**, rather than “keep everything just in case for the future.”
 
-### Ma trận tối thiểu hóa cho tính năng tiếp tục học
+### Minimization Matrix for Resume-Learning Feature
 
-| Dữ liệu đề xuất | Có cần cho mục đích này? | Lý do và hướng xử lý |
+| Proposed Data | Needed for This Purpose? | Rationale and Handling |
 |---|---|---|
-| Mã học viên trong ngữ cảnh tài khoản | Có thể cần. | Liên kết đúng tiến độ với người dùng; phân quyền backend. |
-| Mã khóa và bài gần nhất | Cần. | Xác định điểm cần tiếp tục. |
-| Trạng thái hoàn thành | Cần khi chức năng yêu cầu. | Không gửi nhắc học sai khi bài đã hoàn tất. |
-| Email người học | Không nhất thiết trong API tiếp tục học. | Có thể dùng riêng tại hệ thống xác thực hoặc thông báo khi có mục đích tương ứng. |
-| Điểm kiểm tra từng câu | Không cần cho việc mở lại bài gần nhất. | Giữ ở luồng đánh giá học tập riêng nếu có căn cứ. |
-| Số điện thoại | Không cần nếu không dùng cho chức năng. | Không bắt nhập “phòng khi cần”. |
-| GPS chi tiết | Không cần cho tình huống mô tả. | Không thu. |
-| Lịch nhấp chuột từng giây | Không cần cho việc nhớ vị trí bài. | Chỉ cân nhắc telemetry tối thiểu nếu có mục đích riêng được đánh giá. |
-| Nội dung ticket hỗ trợ | Không cần. | Không trộn dữ liệu hỗ trợ vào hồ sơ tiến độ. |
+| Learner ID in account context | May be needed. | Link progress to the right user; backend authorization. |
+| Course ID and last lesson ID | Needed. | Identify where to resume. |
+| Completion status | Needed when feature requires it. | Avoid sending false reminders for finished lessons. |
+| Learner email | Not necessarily in the resume-learning API. | Used separately in auth or notification systems when that purpose applies. |
+| Per-question quiz scores | Not needed to reopen the last lesson. | Keep in separate learning assessment flow if justified. |
+| Phone number | Not needed if unused by the feature. | Do not require entry “just in case.” |
+| Precise GPS | Not needed for the described scenario. | Do not collect. |
+| Second-by-second click history | Not needed to remember lesson position. | Only consider minimal telemetry if a separate assessed purpose exists. |
+| Support ticket content | Not needed. | Do not mix support data into progress records. |
 
-**Tối thiểu hóa không chỉ là số trường**: còn có tần suất thu, thời gian quan sát, độ chính xác, số bản ghi, mức định danh, số bản sao và số người nhận. PM nên hỏi “nếu bỏ trường này thì chức năng thất bại ở bước nào?” rồi yêu cầu bằng chứng.
+**Minimization is not only field count**: it includes collection frequency, observation window, granularity, record count, identifiability, copy count, and recipient count. The PM should ask “if we drop this field, at which step does the feature fail?” and require evidence.
 
-### Đừng nhầm giảm trường với bỏ kiểm soát an toàn
+### Do Not Confuse Field Reduction with Dropping Security Controls
 
-Một số log bảo mật có thể cần được xử lý theo căn cứ và mục đích riêng để bảo vệ tài khoản. PM không nên yêu cầu “xóa tất cả log vì privacy” mà không đánh giá nhu cầu an ninh. Thay vào đó, phối hợp Security xác định **thành phần cần thiết, thời hạn, quyền truy cập và tách mục đích**.
+Some security logs may need processing under their own basis and purpose to protect accounts. A PM should not demand “delete all logs for privacy” without assessing security needs. Instead, coordinate with Security to define **needed components, duration, access controls, and purpose separation**.
 
-## 9. Luồng dữ liệu: PM phải biết dữ liệu đến đâu
+## 9. Data Flows: PMs Must Know Where Data Goes
 
-Một sơ đồ chỉ có “Frontend → Backend → Database” không đủ khi quyết định một hoạt động liên quan cá nhân.
+A diagram showing only “Frontend → Backend → Database” is insufficient when deciding on an activity involving individuals.
 
 ~~~mermaid
 flowchart LR
-    U["Người học B2C/B2B"] --> APP["Web/App"]
+    U["B2C/B2B Learner"] --> APP["Web/App"]
     APP --> AUTH["Identity"]
-    APP --> LEARN["Learning: tiến độ"]
+    APP --> LEARN["Learning: progress"]
     LEARN --> DB["Learning DB"]
-    LEARN --> EVT["Event theo schema giới hạn"]
-    EVT --> BI["Warehouse / báo cáo"]
+    LEARN --> EVT["Bounded-schema Event"]
+    EVT --> BI["Warehouse / Reporting"]
     LEARN --> NOTIF["Notification"]
     NOTIF --> VENDOR["Email vendor"]
     LEARN --> RIGHTS["Rights & retention workflow"]
     DB --> RIGHTS
     BI --> RIGHTS
     VENDOR --> RIGHTS
-    RIGHTS --> EVID["Đối soát và bằng chứng"]
+    RIGHTS --> EVID["Reconciliation and evidence"]
 ~~~
 
-Với từng mũi tên, PM nên hiểu:
+For each arrow, the PM should understand:
 
-- **Dữ liệu nào** thực sự đi qua, không chỉ tên dịch vụ.
-- **Mục đích và người nhận** có được đánh giá chưa, có bên thứ ba hoặc nhà thầu phụ không?
-- **Nguồn dữ liệu và chủ thể** có thuộc B2C, chương trình B2B, nhân viên hoặc bên thứ ba không?
-- **Có bản sao/dữ liệu dẫn xuất** ở cache, BI, search index, export, backup hoặc model không?
-- **Thời hạn/tiêu chí lưu** và cơ chế xử lý khi hết hạn là gì?
-- **Yêu cầu quyền** của cá nhân sẽ tới được hệ thống/đối tác nào?
-- **Ai sở hữu luồng** và kiểm chứng khi thêm consumer mới?
+- **Which data** actually crosses, not just the service name.
+- **Have purpose and recipients** been assessed, and are there third parties or subprocessors?
+- **Do data sources and subjects** belong to B2C, B2B programs, employees, or third parties?
+- **Are there copies/derived data** in caches, BI, search indexes, exports, backups, or models?
+- **What are retention periods/criteria** and expiration handling mechanisms?
+- **Which systems/partners** will receive an individual’s rights requests?
+- **Who owns the flow** and verifies when new consumers are added?
 
-**Không phải PM phải quản lý mọi bảng database.** Nhưng PM cần yêu cầu có **data inventory/lineage đủ tin cậy** và người chịu trách nhiệm khi việc xử lý mới có ảnh hưởng tới sản phẩm hoặc người dùng.
+**PMs do not manage every database table.** Yet PMs must require a **reliable data inventory/lineage** and clear ownership whenever new processing impacts the product or users.
 
-## 10. Privacy by Default: các trạng thái ban đầu do Product quyết định
+## 10. Privacy by Default: Initial States Decided by Product
 
-Một thiết kế có thể cho phép người dùng chỉnh quyền, nhưng **cấu hình mặc định** lại xử lý nhiều dữ liệu hơn họ mong đợi.
+A design may let users adjust settings, while the **default configuration** already processes more data than expected.
 
-| Điểm thiết kế | Mặc định có vấn đề | Hướng PM cần yêu cầu kiểm tra |
+| Design Point | Problematic Default | What the PM Must Require Checking |
 |---|---|---|
-| **Đăng ký** | Số điện thoại bắt buộc dù chỉ cần email. | Trường nào thật sự cần cho dịch vụ? |
-| **Hồ sơ học viên** | Mới tạo tài khoản đã công khai danh sách khóa. | Mức hiển thị cần thiết, quyền và lựa chọn mở rộng. |
-| **Marketing** | Checkbox đăng ký bản tin bật sẵn trong hoạt động cần hành động khẳng định. | Tách hoạt động tùy chọn, điều kiện đồng ý và mặc định phù hợp. |
-| **SDK analytics** | Tải công cụ tùy chọn trước khi xử lý điều kiện cần thiết. | Gate theo trạng thái/căn cứ thực sự và test network. |
-| **Báo cáo B2B** | Mọi quản trị viên thấy mọi khóa của người cùng email doanh nghiệp. | Scope theo tenant/chương trình, kiểm thử quyền backend. |
-| **Thông báo push/email** | Hiện điểm số hoặc nội dung nhạy cảm ngoài màn hình khóa. | Giảm nội dung; vào ứng dụng có xác thực để xem chi tiết. |
-| **Export** | Xuất toàn bộ object “để tiện phân tích”. | Chỉ xuất trường có mục đích và người nhận được phê duyệt. |
+| **Registration** | Phone number mandatory even though only email is needed. | Which fields are truly required for the service? |
+| **Learner profile** | Newly created accounts publish course lists publicly. | Necessary visibility level, permissions, and opt-in expansion. |
+| **Marketing** | Newsletter checkbox pre-ticked in an activity requiring affirmative action. | Separate optional activities, consent conditions, and proper defaults. |
+| **Analytics SDK** | Optional tools load before required conditions are processed. | Gate on actual state/basis and test network traffic. |
+| **B2B reporting** | Every admin sees all courses of people sharing an enterprise domain email. | Scope by tenant/program, test backend authorization. |
+| **Push/email notifications** | Display scores or sensitive content on the lock screen. | Minimize content; require authenticated app entry for details. |
+| **Export** | Export entire objects “for convenient analysis.” | Export only fields with approved purpose and recipients. |
 
-**Privacy by Default không có nghĩa tắt mọi tính năng cốt lõi.** Một xử lý cần cho dịch vụ vẫn có thể diễn ra khi điều kiện và căn cứ thực sự phù hợp. Mục tiêu là tránh **tự mở rộng thu thập, chia sẻ và theo dõi không cần thiết** khi người dùng chưa lựa chọn.
+**Privacy by Default does not mean disabling all core features.** Processing necessary for the service can still occur when conditions and bases are genuinely appropriate. The goal is avoiding **unnecessary expansion of collection, sharing, and tracking** before users choose.
 
-## 11. Minh bạch và consent: PM chịu trách nhiệm về trải nghiệm có ý nghĩa
+## 11. Transparency and Consent: PMs Own Meaningful Experiences
 
-Thông báo quyền riêng tư cần được **viết đúng với sản phẩm và tìm thấy đúng lúc**. PM phối hợp UX, Content, Privacy/Legal để xác định nơi đặt thông tin, bản ngắn, bản chi tiết, hành trình lựa chọn và kết quả thực thi.
+Privacy notices must be **written accurately for the product and findable at the right moment**. The PM coordinates UX, Content, and Privacy/Legal to determine placement, short notices, detailed notices, choice flows, and execution outcomes.
 
-### Không đồng nhất những hành động khác nhau
+### Do Not Conflate Different User Actions
 
-| Hành động của người dùng | Ý nghĩa cần kiểm tra | Lỗi Product nên tránh |
+| User Action | Meaning to Verify | Product Mistakes to Avoid |
 |---|---|---|
-| Mở trang thông báo. | Đang tìm hiểu thông tin. | Ghi nhận thành đồng ý dùng dữ liệu cho mục đích tùy chọn. |
-| Xác nhận đã đọc. | Có thể là bước ghi nhận đọc tùy quy trình. | Coi là sự đồng ý hợp lệ đối với mọi hoạt động. |
-| Bật lựa chọn nhận bản tin. | Có thể là tín hiệu tham gia mục đích tiếp thị khi đáp ứng điều kiện luật. | Gộp với tạo tài khoản hoặc chia sẻ đối tác không liên quan. |
-| Rút đồng ý. | Thay đổi hiệu lực đối với hoạt động dựa trên đồng ý. | Chỉ tắt UI trong khi queue/vendor tiếp tục gửi. |
-| Đóng tài khoản. | Kết thúc hoặc vô hiệu hóa một quan hệ sử dụng. | Hứa xóa ngay mọi dữ liệu mà chưa xem nghĩa vụ lưu và hệ thống phụ. |
+| Opening the notice page. | Seeking information. | Recording it as consent to use data for optional purposes. |
+| Confirming “I have read.” | May be an acknowledgment step depending on workflow. | Treating it as valid consent for all activities. |
+| Turning on newsletter option. | May signal marketing opt-in when statutory conditions are met. | Bundling with account creation or unrelated partner sharing. |
+| Withdrawing consent. | Changes validity for consent-based activities. | Turning off UI only while queues/vendors keep sending. |
+| Closing account. | Ending or deactivating a usage relationship. | Promising immediate deletion of all data without checking retention duties and secondary systems. |
 
-### Câu hỏi PM cần đưa vào UX review
+### Questions PMs Must Bring to UX Reviews
 
-1. Người dùng có hiểu **mục đích, loại dữ liệu, bên nhận, thời hạn/tiêu chí và lựa chọn** cần biết theo luật không?
-2. Thông tin có xuất hiện **trước quyết định** khi điều kiện xử lý yêu cầu không?
-3. Người dùng có thể **từ chối hoạt động tùy chọn** mà không bị thao túng hoặc mất dịch vụ cốt lõi không phù hợp?
-4. Nhãn nút có phản ánh đúng thao tác thực tế không?
-5. Có hỗ trợ khả năng tiếp cận, ngôn ngữ, thiết bị và người dùng B2B?
-6. Nếu dữ liệu không chính xác, người dùng tìm đường sửa hoặc hỏi ở đâu?
+1. Do users understand the **purpose, data types, recipients, retention/criteria, and choices** required by law?
+2. Does information appear **before the decision** when processing conditions require it?
+3. Can users **refuse optional activities** without manipulation or losing core service inappropriately?
+4. Do button labels accurately reflect actual operations?
+5. Are accessibility, languages, devices, and B2B users supported?
+6. If data is inaccurate, where do users find a path to correct or inquire?
 
-**Không đo thành công bằng tỷ lệ “Đồng ý tất cả”.** Một người hiểu đủ và chọn từ chối có thể là bằng chứng trải nghiệm lựa chọn đang hoạt động đúng.
+**Do not measure success by “Accept All” rate.** An informed user choosing to decline can be evidence that the choice experience works properly.
 
-## 12. B2B/B2C: PM bảo vệ ranh giới giữa các ngữ cảnh
+## 12. B2B/B2C: PMs Protect Context Boundaries
 
-Nền tảng LearnHub có thể có người học sử dụng **tài khoản cá nhân** và đồng thời tham gia **khóa do doanh nghiệp phân công**. Một email hoặc ID trùng nhau không khiến mọi dữ liệu trở thành dữ liệu được phép báo cáo cho doanh nghiệp.
+LearnHub may have learners using **personal accounts** while also taking **enterprise-assigned courses**. A matching email or ID does not make all data eligible for enterprise reporting.
 
-| Luồng | Mục đích và người nhận cần xác định | Vấn đề PM phải ngăn |
+| Flow | Purpose and Recipients to Define | Problem the PM Must Prevent |
 |---|---|---|
-| Khóa người học tự mua. | Cung cấp dịch vụ học cá nhân và các hoạt động liên quan đã đánh giá. | Tự đưa lịch sử này vào báo cáo của doanh nghiệp. |
-| Khóa do doanh nghiệp A phân công. | Hoạt động đào tạo theo bối cảnh/quan hệ được xác định. | Báo cáo vượt chương trình hoặc người nhận không có quyền. |
-| Ticket hỗ trợ riêng tư. | Giải quyết yêu cầu người học. | Gửi nội dung ticket cho quản lý như báo cáo tiến độ. |
-| Log đăng nhập an toàn. | Bảo vệ tài khoản/điều tra theo mục đích phù hợp. | Dùng để chấm năng suất ngoài mục đích đã đánh giá. |
-| Điểm AI nguy cơ bỏ học. | Mục đích suy luận mới nếu triển khai. | Chuyển thành nhãn nhân sự hoặc quyết định ảnh hưởng cơ hội. |
+| Self-purchased courses. | Provide personal learning service and assessed related activities. | Automatically pulling this history into enterprise reports. |
+| Enterprise A assigned courses. | Training activity within defined context/relationship. | Reporting outside the program or to unauthorized recipients. |
+| Private support tickets. | Resolve learner requests. | Sending ticket content to managers as a progress report. |
+| Security login logs. | Protect accounts/investigate per appropriate purpose. | Scoring employee productivity outside assessed purpose. |
+| AI dropout risk score. | New inference purpose if deployed. | Turning into HR labels or decisions affecting opportunities. |
 
-### Acceptance criteria cần có
+### Required Acceptance Criteria
 
-- Quản trị viên doanh nghiệp A chỉ truy cập **dữ liệu được phân quyền theo tenant và chương trình**, không chỉ theo email.
-- Backend phải kiểm tra quyền **record-level**, kể cả khi client thay `tenant_id` hay `learner_id`.
-- Export và dashboard dùng cùng phạm vi quyền; không có “lối tắt” SELECT toàn bộ khi tải CSV.
-- Dữ liệu hỗ trợ, B2C và hồ sơ suy luận không được tự ghép vào báo cáo.
-- Nội dung giải thích cho người học và quản trị viên phải đúng với luồng chia sẻ đã được xác minh.
+- Enterprise A admins access only **data authorized by tenant and program**, not merely by email.
+- Backend must enforce **record-level** permissions, even if the client alters `tenant_id` or `learner_id`.
+- Exports and dashboards share the same authorization scope; no full-table `SELECT` “shortcuts” on CSV download.
+- Support data, B2C data, and inferred profiles are not merged into reports automatically.
+- Explanations given to learners and admins match verified sharing flows.
 
-**Quan hệ giữa các tổ chức** cần được Privacy/Legal và các Owner xác định theo từng hoạt động. PM không nên giải thích với người học rằng “doanh nghiệp mua dịch vụ nên có toàn quyền dữ liệu” vì điều đó có thể sai về cả phạm vi kỹ thuật lẫn nghĩa vụ pháp lý.
+**Inter-organizational relationships** must be determined by Privacy/Legal and Owners per activity. A PM should not tell learners “the enterprise pays for the service so it owns all data,” as that may be wrong both technically and legally.
 
-## 13. Quyền của chủ thể: PM phải thiết kế khả năng thực thi
+## 13. Data Subject Rights: PMs Must Design Executability
 
-Một trang thông báo nói “bạn có thể truy cập, sửa hoặc xóa dữ liệu” không đủ nếu sản phẩm không có **kênh tiếp nhận, hệ thống truy xuất, xử lý ngoại lệ và cập nhật trạng thái**.
+A notice page saying “you may access, correct, or delete your data” is insufficient if the product lacks **intake channels, retrieval systems, exception handling, and status updates**.
 
-### Hành trình điển hình
+### Typical Journey
 
-1. Người có dữ liệu gửi yêu cầu qua cài đặt, email, Support hoặc kênh liên quan.
-2. Hệ thống ghi nhận mốc nhận, liên kết các yêu cầu cùng người khi đã xác minh phù hợp.
-3. Đơn vị có thẩm quyền đánh giá danh tính, phạm vi quyền, căn cứ và ngoại lệ.
-4. Engineering/Data xác định dữ liệu ở hệ thống chính, cache, kho phân tích, AI và nhà cung cấp.
-5. Quy trình thực hiện theo điều kiện áp dụng và đối soát bằng chứng.
-6. Nhóm phản hồi giải thích kết quả chính xác, bao gồm phần còn chờ hoặc giữ hợp lệ khi cần.
+1. Data subject submits a request via settings, email, Support, or relevant channel.
+2. System logs receipt timestamp, linking requests from the same person once appropriately verified.
+3. Authorized unit assesses identity, right scope, basis, and exceptions.
+4. Engineering/Data locates data in primary systems, caches, analytics warehouses, AI, and vendors.
+5. Workflow executes under applicable conditions and reconciles evidence.
+6. Response team explains outcomes accurately, including pending items or lawful retention where needed.
 
-### PM phải làm gì?
+### What Must the PM Do?
 
-| Trách nhiệm PM | Ví dụ quyết định thiết kế |
+| PM Responsibility | Example Design Decision |
 |---|---|
-| **Có đường đi hợp lý** | Quyền riêng tư trong tài khoản; phương án cho người đã khóa hoặc đóng tài khoản. |
-| **Không thu thêm quá mức để tiếp nhận** | Form không bắt tải giấy tờ cho mọi thắc mắc; xác minh tương xứng trước tác vụ nhạy cảm. |
-| **Dữ liệu có thể truy vết** | Feature mới có data lineage và Owner rõ, giúp tìm bản ghi khi có yêu cầu. |
-| **Không phá hủy khả năng xử lý yêu cầu khác** | Nếu một người vừa yêu cầu xuất dữ liệu vừa xóa tài khoản, điều phối trước khi thực thi theo luật/quy trình. |
-| **Trạng thái thực chất** | Phân biệt “đã nhận”, “đang xử lý”, “hoàn tất một phần” và “đã có bằng chứng”. |
-| **Kiểm tra đối tác** | API/vendor hỗ trợ các yêu cầu thuộc phạm vi nghĩa vụ và hợp đồng. |
+| **Provide a reasonable path** | Privacy settings in account; option for locked or closed accounts. |
+| **Avoid over-collection at intake** | Forms do not force ID uploads for every inquiry; proportional verification before sensitive actions. |
+| **Traceable data** | New features have clear data lineage and Owners, enabling record lookup upon request. |
+| **Avoid breaking other rights** | If someone requests both data export and account deletion, coordinate order before execution per law/procedure. |
+| **Substantive status** | Distinguish “received,” “in progress,” “partially completed,” and “evidenced.” |
+| **Check partners** | APIs/vendors support requests within obligations and contracts. |
 
-**Thời hạn phản hồi phụ thuộc luật áp dụng**. PM không tự công bố một số ngày “chuẩn toàn cầu”; thay vào đó giúp Product Operations có trường deadline, Owner và cơ chế cảnh báo dựa trên đánh giá đúng.
+**Response deadlines depend on applicable law**. PMs do not invent a “global standard” number of days; instead, they equip Product Operations with deadline fields, Owners, and alert mechanisms grounded in proper assessment.
 
-## 14. Retention và xóa: trách nhiệm Product không kết thúc ở database
+## 14. Retention and Deletion: Product Responsibility Does Not End at the Database
 
-Khi PM đề xuất một trường dữ liệu mới, cũng phải hỏi **khi nào mục đích kết thúc** và **điều gì xảy ra với các bản sao**.
+When a PM proposes a new data field, they must also ask **when the purpose ends** and **what happens to copies**.
 
-| Nhóm dữ liệu | Mục đích ví dụ | Quy tắc cần được làm rõ trước phát hành |
+| Data Category | Example Purpose | Rules to Clarify Before Release |
 |---|---|---|
-| Hồ sơ tài khoản | Duy trì tài khoản và truy cập. | Điều kiện hoạt động/kết thúc, ngoại lệ hợp lệ, đường xóa/đóng. |
-| Tiến độ học | Tiếp tục học, chứng nhận/chương trình. | Mốc kết thúc khóa/chương trình và thời hạn theo mục đích đã xác định. |
-| Chứng từ giao dịch | Thanh toán, hoàn tiền và nghĩa vụ hồ sơ. | Nghĩa vụ/tiêu chí lưu riêng, không dùng để giữ toàn bộ hồ sơ vô hạn. |
-| Log an toàn | Bảo vệ tài khoản và phát hiện sự cố. | Mốc lưu, thời hạn/tiêu chí, quyền và ngoại lệ điều tra hợp lệ. |
-| Ticket hỗ trợ | Giải quyết yêu cầu. | Mốc đóng, nội dung/tệp đính kèm, nhà cung cấp và thời hạn. |
-| Sự kiện analytics | Đo trải nghiệm theo mục đích đã đánh giá. | Mức định danh, thời hạn, retention ở warehouse và SDK. |
-| Đầu ra AI | Gợi ý/dự đoán theo mục đích riêng. | Hạn của đầu vào/đầu ra, người nhận và chính sách cập nhật kết quả lỗi thời. |
+| Account profile | Maintain account and access. | Active/termination conditions, valid exceptions, close/delete path. |
+| Learning progress | Resume learning, certificates/programs. | Course/program completion milestone and retention per defined purpose. |
+| Transaction records | Payments, refunds, and record obligations. | Separate retention duty/criteria; do not use to keep the entire profile forever. |
+| Security logs | Account protection and incident detection. | Retention milestone, duration/criteria, access, and valid investigation exceptions. |
+| Support tickets | Resolve requests. | Closure milestone, content/attachments, vendor, and retention limit. |
+| Analytics events | Measure experience per assessed purpose. | Identifiability, duration, retention in warehouse and SDKs. |
+| AI outputs | Recommendations/predictions per dedicated purpose. | Limits on inputs/outputs, recipients, and stale-output update policy. |
 
-### PM cần tránh hai lời hứa sai
+### Two False Promises PMs Must Avoid
 
-- **“Chúng tôi xóa ngay toàn bộ dữ liệu khi đóng tài khoản.”** Có thể sai nếu còn chứng từ cần giữ hợp lệ hoặc bản sao trong các hệ thống có quy trình riêng.
-- **“Chúng tôi giữ mọi thứ vì có nghĩa vụ pháp lý.”** Ngoại lệ cụ thể không tự cho phép giữ mọi dữ liệu ngoài mục đích.
+- **“We immediately delete all data when you close your account.”** This can be false if records must be lawfully retained or copies live in systems with separate workflows.
+- **“We keep everything due to legal obligations.”** Specific exceptions do not automatically allow keeping all data beyond purpose.
 
-**Đầu ra Product cần có:** danh sách loại dữ liệu, mốc tính, thời hạn hoặc tiêu chí đã được Owner/pháp lý phê duyệt, các hệ thống và bên nhận, điều kiện ngoại lệ, hành động hết hạn và cách xác nhận. Engineering hiện thực hóa job; PM theo dõi tính đầy đủ của yêu cầu và bằng chứng phát hành.
+**Required Product outputs:** list of data categories, trigger events, duration or criteria approved by Owner/legal, systems and recipients, exception conditions, expiration actions, and verification methods. Engineering builds jobs; PM tracks requirement completeness and release evidence.
 
-## 15. Nhà cung cấp, SDK và đối tác: không có “hộp đen” trong Product scope
+## 15. Vendors, SDKs, and Partners: No “Black Boxes” in Product Scope
 
-PM thường đề xuất tích hợp để ra mắt nhanh: email, analytics, chat, payment, AI, CRM. Nhưng mỗi nhà cung cấp có thể tạo **bên nhận mới, quyền truy cập mới, dữ liệu dẫn xuất và điều kiện lưu giữ riêng**.
+PMs frequently propose integrations to ship fast: email, analytics, chat, payment, AI, CRM. Yet each vendor can introduce **new recipients, new access, derived data, and separate retention terms**.
 
-### Checklist câu hỏi trước tích hợp
+### Pre-Integration Question Checklist
 
-1. **Chúng ta thuê nhà cung cấp để đạt mục đích nào?**
-2. **Chính xác trường nào đi qua?** Có cần toàn bộ hồ sơ hay chỉ email đích và mã thông báo?
-3. **Nhà cung cấp có dùng dữ liệu cho mục đích riêng** hoặc huấn luyện mô hình không?
-4. **Vai trò controller/processor** và nghĩa vụ hợp đồng theo từng hoạt động đã được xác định chưa?
-5. **Dữ liệu được lưu/xử lý tại đâu**, có bên xử lý phụ hoặc chuyển dữ liệu cần đánh giá không?
-6. **Cách hạn chế quyền, giữ/xóa/trả dữ liệu và xác nhận thực thi** là gì?
-7. **Khi xảy ra sự cố hoặc privacy request**, ai phối hợp, qua kênh nào?
-8. **SDK có tự kích hoạt event**, gửi IP/ID/cookie ngoài những gì PRD mô tả không?
+1. **For what purpose are we engaging the vendor?**
+2. **Which exact fields cross over?** Is the full profile needed, or only a target email and message token?
+3. **Does the vendor use data for its own purposes** or model training?
+4. **Have controller/processor roles** and contractual obligations per activity been determined?
+5. **Where is data stored/processed**, and are there subprocessors or transfers requiring assessment?
+6. **How are access restrictions, retention/deletion/return, and execution confirmation handled?**
+7. **When an incident or privacy request occurs**, who coordinates and via which channel?
+8. **Does the SDK auto-fire events**, sending IPs/IDs/cookies beyond what the PRD describes?
 
-### Một ví dụ phạm vi payload
+### Payload Scope Example
 
-Để gửi email nhắc học, vendor có thể cần:
+To send a study reminder email, a vendor may need:
 
 ~~~json
 {
   "template_id": "course_due_reminder_v1",
   "destination_ref": "verified_email_destination",
-  "course_display_name": "Khoa hoc Bao ve du lieu",
-  "due_label": "Theo han cua chuong trinh"
+  "course_display_name": "Data Protection Course",
+  "due_label": "Per program deadline"
 }
 ~~~
 
-Đây là dữ liệu giả định. Vendor **không mặc định cần** điểm bài kiểm tra, địa chỉ nhà, ticket hỗ trợ, toàn bộ tiến độ hoặc nhãn AI. Cần xem nội dung email trên màn hình khóa/preview cũng có thể lộ thông tin riêng tư hay không.
+This is hypothetical data. The vendor **does not by default need** quiz scores, home address, support tickets, full progress, or AI labels. Check whether email content on lock screens/previews could also expose private information.
 
-**PM không tự ký thay Legal/Procurement**, nhưng không nên thêm SDK vào backlog “đã chốt” trước khi xác định luồng dữ liệu và các điều kiện review quan trọng.
+**PMs do not sign on behalf of Legal/Procurement**, yet should not mark SDKs as “locked” in the backlog before mapping data flows and critical review conditions.
 
-## 16. Analytics và thử nghiệm sản phẩm: đo giá trị mà không thu thập mọi thứ
+## 16. Analytics and Product Experiments: Measuring Value Without Collecting Everything
 
-PM cần đo hiệu quả tính năng, nhưng một câu “track tất cả để sau còn phân tích” thường tạo dữ liệu hành vi chi tiết không có mục đích đủ cụ thể.
+PMs need to measure feature effectiveness, yet saying “track everything so we can analyze later” creates granular behavioral data without a specific enough purpose.
 
-| Câu hỏi Product | Dữ liệu có thể đủ trong một thiết kế | Rủi ro của phương án quá rộng |
+| Product Question | Data Potentially Sufficient in a Design | Risk of Over-Broad Approach |
 |---|---|---|
-| Bao nhiêu người hoàn tất khóa? | Số hoàn thành theo chương trình/kỳ phù hợp; có thể tổng hợp. | Thu từng click và lịch sử điều hướng dù không cần. |
-| Bước nào của nộp bài lỗi nhiều? | Mã lỗi, bước, phiên bản app, thời điểm và mã tương quan có giới hạn. | Ghi toàn bộ nội dung bài làm và thông tin xác thực vào log. |
-| Bao nhiêu lời nhắc được gửi thành công? | Mã template, trạng thái gửi, sự kiện lỗi cần thiết. | Nhân bản toàn bộ hồ sơ học viên sang vendor analytics. |
-| Người dùng có tìm được thông báo quyền riêng tư không? | Kết quả test task/findability và phản hồi đã giảm định danh. | Theo dõi toàn bộ chuyển động chuột/ghi video không cần thiết. |
-| A/B layout nào giúp học viên hiểu lựa chọn hơn? | Comprehension/choice clarity từ nghiên cứu phù hợp. | Tối ưu tỷ lệ nhấn “Đồng ý tất cả” thay vì hiểu đúng. |
+| How many learners finished the course? | Completions per appropriate program/term; can be aggregated. | Capturing every click and navigation path unnecessarily. |
+| Which submission step fails most? | Error code, step, app version, timestamp, and bounded correlation ID. | Logging full submission content and authentication credentials. |
+| How many reminders succeeded? | Template ID, delivery status, needed failure events. | Replicating full learner profiles to an analytics vendor. |
+| Can users find the privacy notice? | Task/findability test results and de-identified feedback. | Recording all mouse movements/unnecessary session replays. |
+| Which A/B layout helps learners understand choices? | Comprehension/choice clarity from appropriate research. | Optimizing “Accept All” click rates over true understanding. |
 
-### Đề bài tốt cho đội Analytics
+### A Good Brief for the Analytics Team
 
-> “Chúng ta muốn biết tỷ lệ nộp bài thành công theo phiên bản ứng dụng trong phạm vi một đợt phát hành, để giảm lỗi. Hãy đề xuất **event tối thiểu**, thời hạn phù hợp, độ định danh cần thiết và cách tránh thu nội dung bài làm. Mọi SDK/consumer mới phải được đánh giá theo mục đích.”
+> “We want to know submission success rates by app version within one release to reduce bugs. Propose **minimal events**, appropriate retention, needed identifiability, and ways to avoid capturing assignment content. Any new SDK/consumer must be assessed against purpose.”
 
-**A/B testing** không miễn nghĩa vụ minh bạch hoặc lựa chọn. Không tạo một nhánh cố tình thiếu thông tin bắt buộc hay có dark patterns để làm nhóm đối chứng.
+**A/B testing** does not exempt transparency or choice duties. Do not create a test arm that intentionally omits mandatory info or uses dark patterns as a control group.
 
-## 17. AI và profiling: PM phải nhìn tới hậu quả của kết quả
+## 17. AI and Profiling: PMs Must Look at Output Consequences
 
-Với AI, dữ liệu cá nhân không chỉ là các trường đầu vào: **đầu ra suy luận, nhãn phân loại và điểm dự đoán** có thể gắn với người và ảnh hưởng cách họ được đối xử.
+With AI, personal data is not only input fields: **inferred outputs, classification labels, and prediction scores** can attach to individuals and affect how they are treated.
 
-### Kịch bản: điểm nguy cơ bỏ học
+### Scenario: Dropout Risk Score
 
-Một điểm dự đoán có thể được dùng để:
+A prediction score might be used to:
 
-- Đề xuất bài học hoặc lời nhắc **trực tiếp cho người học**.
-- Gợi ý cho tư vấn viên hỗ trợ học tập trong phạm vi đã đánh giá.
-- Đưa vào báo cáo doanh nghiệp hoặc đánh giá nhân viên.
+- Suggest lessons or reminders **directly to the learner**.
+- Cue academic support advisors within an assessed scope.
+- Feed into enterprise reports or employee evaluations.
 
-Ba cách dùng khác nhau về **người nhận, hệ quả, mục đích và rủi ro**. PM không được mặc định rằng người mua dịch vụ được quyền nhận mọi điểm AI.
+These three uses differ in **recipients, consequences, purposes, and risks**. A PM must not assume the paying customer is entitled to receive every AI score.
 
-### Các câu hỏi PM cần đưa vào review mô hình
+### Questions PMs Must Bring to Model Reviews
 
-1. **Mục đích và đầu ra cụ thể:** dự đoán để hỗ trợ hay để quyết định cơ hội?
-2. **Nguồn dữ liệu:** có dùng ticket hỗ trợ, hành vi riêng tư hoặc dữ liệu đã thu cho mục đích khác không?
-3. **Tính cần thiết:** có mô hình đơn giản hơn ít dữ liệu nhưng đủ giá trị không?
-4. **Sai lệch và độ tin cậy:** dữ liệu đầu vào có lỗi, mô hình có thể đánh giá sai nhóm người nào?
-5. **Cách giải thích:** có thể nói đúng tín hiệu/giới hạn, tránh bịa quan hệ nhân quả không?
-6. **Bên nhận:** ai thấy kết quả, có quyền dùng để ra quyết định gì?
-7. **Quyền và phản hồi:** người học sửa dữ liệu sai, hỏi về kết quả hoặc yêu cầu xem xét như thế nào khi áp dụng?
-8. **Retention:** thời hạn đầu vào, dữ liệu dẫn xuất, tập huấn luyện và log suy luận?
-9. **Thay đổi mô hình:** model mới có thay mục đích, đặc trưng hoặc tác động không?
-10. **PIA/DPIA:** có cần đánh giá bổ sung trước khi triển khai theo luật và mức rủi ro không?
+1. **Specific purpose and output:** predicting to support or to decide opportunities?
+2. **Data sources:** using support tickets, private behaviors, or data collected for other purposes?
+3. **Necessity:** would a simpler model with less data deliver enough value?
+4. **Bias and reliability:** if inputs contain errors, which groups might the model misclassify?
+5. **Explainability:** can signals/limits be stated accurately without fabricating causality?
+6. **Recipients:** who sees results and what decisions may they make with them?
+7. **Rights and feedback:** how do learners correct wrong data, ask about outcomes, or request review where applicable?
+8. **Retention:** lifetimes of inputs, derived data, training sets, and inference logs?
+9. **Model changes:** does a new model alter purpose, features, or impact?
+10. **PIA/DPIA:** is additional assessment needed before deployment under law and risk level?
 
-Không diễn đạt một dự đoán là sự thật: “Người học sẽ bỏ khóa vì thiếu kỷ luật” không được suy ra từ điểm nguy cơ. **Tương quan, tầm quan trọng của đặc trưng và nguyên nhân** là những khái niệm khác nhau.
+Do not frame a prediction as fact: “The learner will drop out due to lack of discipline” cannot be inferred from a risk score. **Correlation, feature importance, and causation** are distinct concepts.
 
-## 18. Risk assessment, PIA/DPIA: PM làm đầu bài và theo dõi biện pháp
+## 18. Risk Assessment, PIA/DPIA: PMs Frame Inputs and Track Safeguards
 
-Khi một tính năng có thể tác động đáng kể tới cá nhân, PM cần đưa đầy đủ facts để nhóm có thẩm quyền **đánh giá rủi ro Privacy và nghĩa vụ PIA/DPIA**. PM không nên tự gắn nhãn “low risk” vì không có dữ liệu tài chính.
+When a feature may significantly impact individuals, the PM must supply complete facts so authorized teams can **assess Privacy risk and PIA/DPIA obligations**. PMs should not self-label “low risk” merely because no financial data is involved.
 
-### Những dấu hiệu cần chuyển cấp đánh giá
+### Signals Requiring Escalation for Assessment
 
-| Dấu hiệu | Vì sao cần xem kỹ? | Đầu vào PM cần cung cấp |
+| Signal | Why Look Closer? | Inputs PM Must Provide |
 |---|---|---|
-| Dùng dữ liệu có mức bảo vệ đặc biệt theo luật. | Có thể tăng rủi ro tổn thương hoặc yêu cầu điều kiện riêng. | Nhóm dữ liệu, nguồn, mục đích, người nhận, số chủ thể. |
-| Xử lý dữ liệu trẻ em/nhóm có quan hệ lệ thuộc. | Khả năng hiểu, lựa chọn và hậu quả khác biệt. | Hành trình người dùng, tư cách đại diện, hệ quả. |
-| Theo dõi hành vi quy mô hoặc tần suất lớn. | Tạo hồ sơ chi tiết, mất tự chủ hoặc tác động tích lũy. | Event schema, thời gian quan sát, mức định danh, retention. |
-| AI tạo hồ sơ hoặc kết quả ảnh hưởng cơ hội. | Có thể suy luận sai, gán nhãn, phân biệt đối xử. | Model purpose, feature sources, outputs, người ra quyết định. |
-| Chia sẻ dữ liệu mới cho quản lý B2B hoặc đối tác. | Quyền lực và mục đích người nhận có thể khác. | Tenant/program scope, data contract, vai trò bên nhận. |
-| Liên kết dữ liệu nhiều nguồn. | Tăng khả năng tái nhận diện hoặc phát hiện thông tin không dự kiến. | Data lineage, khóa liên kết, đầu ra dẫn xuất. |
-| Giữ dữ liệu lâu hoặc khó xóa. | Hồ sơ tồn dư và rủi ro dùng lại. | Retention policy, bản sao, backup và vendor. |
+| Using data with special statutory protection. | Can increase harm or trigger specific conditions. | Data classes, sources, purpose, recipients, subject count. |
+| Processing data of children/dependent groups. | Comprehension, choice, and consequences differ. | User journey, representative status, consequences. |
+| Large-scale or high-frequency behavioral tracking. | Builds detailed profiles, erodes autonomy, cumulative impact. | Event schema, observation duration, identifiability, retention. |
+| AI creating profiles or outputs affecting opportunities. | Risk of misinference, labeling, discrimination. | Model purpose, feature sources, outputs, decision-makers. |
+| New data sharing with B2B managers or partners. | Recipient authority and purposes may differ. | Tenant/program scope, data contract, recipient role. |
+| Linking data across multiple sources. | Increases re-identification or unexpected discovery. | Data lineage, join keys, derived outputs. |
+| Long retention or hard-to-delete data. | Residual profiles and reuse risk. | Retention policy, copies, backups, and vendors. |
 
-Những dấu hiệu này là **gợi ý sàng lọc**, không phải một danh sách tự quyết định DPIA bắt buộc. Cần đánh giá theo luật thực sự áp dụng.
+These signals are **screening cues**, not a self-executing list of mandatory DPIAs. Evaluate under the actually applicable law.
 
-### PM phải làm gì sau buổi review?
+### What Must the PM Do After the Review?
 
-- Ghi từng **risk scenario** bằng đường dẫn gây hại đến con người, không chỉ “rò rỉ dữ liệu cao”.
-- Chuyển biện pháp thành **ticket có Owner và acceptance criteria**.
-- Cập nhật phạm vi, thiết kế hoặc roadmap nếu biện pháp ảnh hưởng cách vận hành.
-- Xác định **bằng chứng cần xem trước launch**; khi thiếu kiểm thử, không tự xem là “đã khắc phục”.
-- Nếu còn rủi ro hoặc thiếu điều kiện bắt buộc, **chuyển cấp tới đúng người có thẩm quyền**; không dùng deadline để bỏ qua.
+- Record each **risk scenario** via its pathway of harm to individuals, not merely “high data leak.”
+- Convert mitigations into **tickets with Owners and acceptance criteria**.
+- Update scope, design, or roadmap if safeguards change how the feature works.
+- Define **evidence required before launch**; without test verification, do not mark as “remediated.”
+- If residual risk or missing mandatory conditions remain, **escalate to the proper authority**; do not let deadlines override them.
 
-## 19. PRD Privacy: biến yêu cầu mơ hồ thành hồ sơ có thể thực thi
+## 19. Privacy PRD: Turning Vague Requests into Actionable Records
 
-Trong PRD hoặc một tài liệu tương đương, PM không cần sao chép toàn bộ chính sách pháp luật, nhưng phải ghi **sự thật về sản phẩm** và mở chỗ cho đánh giá chuyên môn.
+In a PRD or equivalent document, the PM need not copy entire legal policies, yet must document **product facts** and leave space for specialist evaluation.
 
-### Các trường tối thiểu đề xuất
+### Recommended Minimum Fields
 
-1. **Problem & expected value:** người dùng đang gặp khó khăn gì, chỉ số kết quả nào?
-2. **Purpose ID và mô tả:** tính năng xử lý dữ liệu để làm gì; phân tách mục đích cần thiết.
-3. **Data subjects:** nhóm chủ thể (B2C/B2B/nhân viên/người thứ ba).
-4. **Data categories và nguồn:** thu trực tiếp, quan sát, lấy từ bên khác, suy luận; trường bắt buộc/tùy chọn.
-5. **Excluded by design:** dữ liệu đã xem là không cần cho mục đích này.
-6. **Recipients/access:** ai có thể đọc, báo cáo cho tổ chức nào, quyền theo tenant/chương trình.
-7. **Legal/Privacy review:** căn cứ/điều kiện còn cần xác minh, Owner và quyết định.
-8. **Notice/choice UX:** nội dung thông báo, thời điểm, lựa chọn và thay đổi/rút lại khi áp dụng.
-9. **Retention & rights:** thời hạn hoặc tiêu chí, mốc tính, bản sao, đường thực hiện quyền.
-10. **Vendor/AI/transfer:** hệ thống bên ngoài, dữ liệu dẫn xuất, rủi ro và điểm review.
-11. **Tests/metrics:** bằng chứng cần có, tiêu chí chặn phát hành, chỉ số theo dõi.
-12. **Change triggers:** thêm field, consumer, model, mục đích hoặc thời hạn.
+1. **Problem & expected value:** what problem do users face, and what outcome metric applies?
+2. **Purpose ID and description:** what the feature processes data for; separate distinct purposes.
+3. **Data subjects:** subject groups (B2C/B2B/employees/third parties).
+4. **Data categories and sources:** directly collected, observed, obtained externally, inferred; mandatory/optional fields.
+5. **Excluded by design:** data considered unnecessary for this purpose.
+6. **Recipients/access:** who can read, which organizations receive reports, tenant/program scoping.
+7. **Legal/Privacy review:** bases/conditions still to verify, Owner, and decision.
+8. **Notice/choice UX:** notice text, timing, choices, and change/withdrawal where applicable.
+9. **Retention & rights:** duration or criteria, triggers, copies, rights execution path.
+10. **Vendor/AI/transfer:** external systems, derived data, risks, and review points.
+11. **Tests/metrics:** needed evidence, release-blocking criteria, monitoring metrics.
+12. **Change triggers:** adding fields, consumers, models, purposes, or durations.
 
-### Mẫu YAML của một hồ sơ tính năng
+### YAML Template for a Feature Record
 
 ~~~yaml
 feature_id: LEARN_REMINDER_01
@@ -503,297 +503,297 @@ review_triggers:
   - retention_change
 ~~~
 
-Các trường `PENDING`, `TO_BE_APPROVED` và `DRAFT_NOT_FOR_RELEASE` thể hiện **chưa hoàn thành đánh giá**; đừng dùng mẫu giả định này làm cấu hình chạy thật. Mã mục đích là công cụ truy vết, **không tự tạo căn cứ xử lý**.
+Fields marked `PENDING`, `TO_BE_APPROVED`, and `DRAFT_NOT_FOR_RELEASE` indicate **incomplete assessment**; do not use this hypothetical template as a live production config. A purpose code is a traceability tool, **not a self-created processing basis**.
 
-## 20. Backlog và user stories: Privacy không phải “nice to have”
+## 20. Backlog and User Stories: Privacy Is Not “Nice to Have”
 
-Đưa yêu cầu vào backlog chỉ hữu ích khi có Owner, mức ưu tiên và **tiêu chí kiểm thử được**.
+Adding requirements to the backlog is useful only with an Owner, priority, and **testable criteria**.
 
-### User story ví dụ
+### Example User Story
 
-> Là một học viên, tôi muốn nhận lời nhắc trước hạn khóa được phân công để không bỏ lỡ thời hạn hoàn thành.
+> As a learner, I want to receive reminders before assigned course deadlines so I do not miss completion dates.
 
-Nếu chỉ có acceptance criteria “gửi được email” thì chưa đủ.
+Having only the acceptance criterion “can send email” is inadequate.
 
-| ID | Acceptance criterion | Kiểm tra |
+| ID | Acceptance Criterion | Verification |
 |---|---|---|
-| **AC-PM-01** | Chỉ học viên thuộc chương trình được phân công có liên quan được chọn cho lời nhắc. | Dataset thử có B2B/B2C và tenant khác nhau. |
-| **AC-PM-02** | Điều kiện nhắc dựa trên hạn và trạng thái hoàn thành đã xác định. | Test đúng/sai và đồng bộ tiến độ bị trễ. |
-| **AC-PM-03** | API/event gửi vendor không chứa dữ liệu ngoài allowlist. | Inspect payload và network traces đã che dữ liệu riêng. |
-| **AC-PM-04** | Người nhận được xác định theo kênh và quyền đã phê duyệt. | Test gửi sai tài khoản, sai tenant, sai template. |
-| **AC-PM-05** | Nội dung thông báo không làm lộ điểm hoặc dữ liệu nhạy cảm trong preview ngoài ứng dụng. | UX/security test trên thiết bị mục tiêu. |
-| **AC-PM-06** | Có retention policy được xác nhận cho trạng thái gửi và bản sao. | Kiểm tra job, TTL/đối tác và Owner. |
-| **AC-PM-07** | Có kênh phản hồi khi tiến độ sai và workflow liên quan. | End-to-end test sửa tiến độ và đồng bộ. |
-| **AC-PM-08** | Mọi hoạt động phụ thuộc lựa chọn tùy chọn được gate theo trạng thái thực tế khi cần. | Test từ chối/rút lựa chọn, queue và vendor. |
-| **AC-PM-09** | Việc thêm điểm AI hoặc bên nhận mới kích hoạt review trước khi thay đổi. | Review trigger trong quy trình thay schema/phạm vi. |
+| **AC-PM-01** | Only learners in relevant assigned programs are selected for reminders. | Test dataset with B2B/B2C and distinct tenants. |
+| **AC-PM-02** | Reminder condition relies on defined due dates and completion states. | True/false tests and delayed progress sync. |
+| **AC-PM-03** | APIs/events sent to vendors contain no out-of-allowlist data. | Inspect payloads and redacted network traces. |
+| **AC-PM-04** | Recipients are resolved via approved channels and permissions. | Test wrong account, wrong tenant, wrong template. |
+| **AC-PM-05** | Notification content does not expose scores or sensitive info in out-of-app previews. | UX/security tests on target devices. |
+| **AC-PM-06** | Confirmed retention policy exists for delivery states and copies. | Check job, vendor TTL, and Owner. |
+| **AC-PM-07** | Feedback path exists when progress is wrong, plus related workflows. | End-to-end test correcting progress and sync. |
+| **AC-PM-08** | Any activity relying on optional choice is gated on live state as needed. | Test decline/withdrawal, queues, and vendors. |
+| **AC-PM-09** | Adding AI scores or new recipients triggers pre-change review. | Review triggers in schema/scope change process. |
 
-### Định nghĩa “Done”
+### Definition of “Done”
 
-“Done” không chỉ có code chạy. Với tính năng xử lý dữ liệu cá nhân, cần chứng minh **mục đích và phạm vi đã được làm rõ, điều kiện bắt buộc đã được review, quyền và mặc định được kiểm thử, luồng dữ liệu khớp tài liệu và không có blocker chưa được giải quyết**. Mức chứng cứ phải tương xứng với hoạt động và quy trình tổ chức.
+“Done” is not just running code. For features processing personal data, demonstrate that **purpose and scope are clarified, mandatory conditions reviewed, permissions and defaults tested, data flows match docs, and no unresolved blockers remain**. Evidence rigor must match the activity and organizational workflow.
 
-## 21. Release gate: PM quyết định readiness trong phạm vi được giao
+## 21. Release Gate: PMs Decide Readiness Within Delegated Scope
 
-PM thường chịu áp lực ra mắt, nhưng không nên chuyển sự không chắc chắn của quyền riêng tư thành một câu “đội khác xử lý sau”.
+PMs often face launch pressure, yet should not turn privacy uncertainty into “another team will fix it later.”
 
-### Một cổng kiểm tra mẫu
+### Sample Gate Check
 
 ~~~mermaid
 flowchart TD
-    A["Feature ready for release review"] --> B{"Purpose, data scope và Owner rõ?"}
-    B -->|"Chưa"| HOLD["Chặn scope rủi ro, bổ sung thông tin"]
-    B -->|"Rồi"| C{"Legal/Privacy conditions được xử lý?"}
-    C -->|"Chưa"| HOLD
-    C -->|"Rồi"| D{"API, quyền, UX, SDK, retention tests PASS?"}
-    D -->|"Chưa"| HOLD
-    D -->|"Rồi"| E{"Vendor/AI và rủi ro còn lại đã được review nếu áp dụng?"}
-    E -->|"Chưa"| HOLD
-    E -->|"Rồi"| F["Phát hành theo quyết định có thẩm quyền"]
-    F --> G["Monitoring, quyền cá nhân và change review"]
-    HOLD --> H["Sửa thiết kế hoặc giảm phạm vi"]
+    A["Feature ready for release review"] --> B{"Purpose, data scope, and Owner clear?"}
+    B -->|"No"| HOLD["Block risky scope, supply missing info"]
+    B -->|"Yes"| C{"Legal/Privacy conditions addressed?"}
+    C -->|"No"| HOLD
+    C -->|"Yes"| D{"API, access, UX, SDK, retention tests PASS?"}
+    D -->|"No"| HOLD
+    D -->|"Yes"| E{"Vendor/AI and residual risks reviewed if applicable?"}
+    E -->|"No"| HOLD
+    E -->|"Yes"| F["Release per authorized decision"]
+    F --> G["Monitoring, individual rights, and change review"]
+    HOLD --> H["Revise design or reduce scope"]
     H --> A
 ~~~
 
-**Không phải PM một mình phê duyệt tính hợp pháp.** PM có thể quyết định bỏ một module, ẩn một tính năng hoặc hoãn release trong phạm vi thẩm quyền, đồng thời điều phối để các đầu mối chuyên môn xác nhận điều kiện. Một “risk acceptance” nội bộ không thể thay thế một yêu cầu bắt buộc theo luật.
+**PMs do not unilaterally approve lawfulness.** A PM may decide to drop a module, hide a feature, or delay a release within delegated authority while coordinating specialists to confirm conditions. An internal “risk acceptance” cannot substitute for a mandatory statutory requirement.
 
-### Khi deadline xung đột với kiểm soát
+### When Deadlines Conflict with Controls
 
-PM có thể xem các lựa chọn:
+The PM may consider options:
 
-- **Bỏ hạng mục rủi ro khỏi release**: ví dụ gửi lời nhắc bằng quy tắc đơn giản, hoãn điểm AI.
-- **Giảm dữ liệu và người nhận**: không xuất dữ liệu suy luận cho doanh nghiệp khi chưa đánh giá.
-- **Đổi nhà cung cấp hoặc luồng kỹ thuật** nếu payload không thể giảm đúng mức.
-- **Bổ sung review/kiểm thử** trước khi bật tính năng, dùng feature flag nếu bảo đảm không có xử lý ngoài phạm vi ở trạng thái tắt.
-- **Chưa phát hành hoạt động** khi điều kiện pháp lý hoặc bảo vệ cá nhân chưa được đáp ứng.
+- **Drop the risky item from the release**: e.g., send simple rule-based reminders, postpone AI scores.
+- **Reduce data and recipients**: exclude inferred data from enterprise exports prior to assessment.
+- **Switch vendors or technical flow** if payloads cannot be adequately minimized.
+- **Complete review/testing** before enabling, using feature flags only if guaranteed no out-of-scope processing happens while off.
+- **Do not release the activity** until legal or individual-protection conditions are satisfied.
 
-“Feature flag off” chưa đủ nếu SDK đã được tải và thu dữ liệu trước khi người dùng bật tính năng.
+“Feature flag off” is insufficient if the SDK already loads and collects data before users toggle the feature.
 
-## 22. Tác hại với cá nhân: PM cần đưa vào quyết định giá trị sản phẩm
+## 22. Harm to Individuals: PMs Must Factor Harm into Product Value Decisions
 
-Một tính năng “đúng kỹ thuật” vẫn có thể gây tác hại do **suy luận sai hoặc người có quyền dùng dữ liệu ngoài bối cảnh**.
+A “technically working” feature can still cause harm via **misinference or authorized users applying data out of context**.
 
-| Hoạt động sản phẩm | Tác hại có thể có với cá nhân | Vai trò của PM |
+| Product Activity | Potential Harm to Individuals | PM’s Role |
 |---|---|---|
-| Điểm AI nguy cơ bỏ học gửi quản lý doanh nghiệp. | Gán nhãn sai, mất cơ hội đào tạo hoặc bị đánh giá bất lợi. | Xem lại mục đích, bên nhận, độ bất định, cơ chế sửa và giới hạn sử dụng. |
-| Dashboard theo nhóm rất nhỏ. | Tái nhận diện từ số liệu tổng hợp, tiết lộ tiến độ cá nhân. | Yêu cầu đánh giá ngưỡng nhóm/quyền và tình huống suy diễn. |
-| SDK hành vi ghi mỗi thao tác. | Giám sát vượt kỳ vọng, mất tự chủ, ngại tương tác. | Giảm event, thời hạn, mức định danh, kiểm tra mục đích và thông báo. |
-| Dữ liệu hỗ trợ chuyển sang marketing. | Bị nhắm chọn từ thông tin riêng tư; ngại nhờ hỗ trợ. | Xác định mục đích mới và đánh giá tính phù hợp trước khi sử dụng. |
-| Từ chối yêu cầu quyền vì sai kênh. | Mất khả năng tiếp cận, sửa/xóa hoặc kiểm soát dữ liệu. | Thiết kế intake đa kênh và chuyển đúng tuyến khi cần. |
-| Không xóa điểm suy luận lỗi thời. | Hồ sơ sai tiếp tục lan truyền, tác hại kéo dài. | Yêu cầu data lineage, cập nhật kết quả và retention. |
+| AI dropout risk scores sent to enterprise managers. | Mislabeling, lost training opportunities, or adverse evaluation. | Re-examine purpose, recipients, uncertainty, correction path, and use limits. |
+| Dashboards over very small groups. | Re-identification from aggregates, exposing personal progress. | Require group-threshold/permission checks and inference analysis. |
+| Behavioral SDK logging every action. | Surveillance beyond expectation, loss of autonomy, chilling effects. | Reduce events, duration, identifiability; check purpose and notice. |
+| Support data routed to marketing. | Targeted via private issues; reluctance to seek help. | Define new purpose and assess appropriateness before use. |
+| Rejecting rights requests due to wrong channel. | Loss of access, edit/delete, or data control. | Design multi-channel intake and proper routing. |
+| Not deleting stale inferred scores. | Inaccurate profiles keep propagating, prolonged harm. | Require data lineage, output updates, and retention. |
 
-**Rủi ro đối với công ty** (doanh thu, tiền phạt, danh tiếng) không thay thế **rủi ro đối với cá nhân** (an toàn, cơ hội, danh dự, tâm lý, quyền tự chủ). PM phải bảo đảm người đánh giá nhìn đủ cả hai, không chọn tính năng chỉ vì chi phí tổ chức thấy thấp.
+**Risk to the company** (revenue, fines, reputation) does not replace **risk to individuals** (safety, opportunity, dignity, psychological impact, autonomy). PMs must ensure reviewers see both, rather than picking features merely because organizational costs appear low.
 
-## 23. Khi có incident, yêu cầu quyền hoặc phản hồi người dùng
+## 23. When Incidents, Rights Requests, or User Feedback Occur
 
-PM không nhất thiết là Incident Commander, DPO hoặc người trả lời DSAR, nhưng tính năng và quyết định của PM có thể **tạo ra hoặc giảm rủi ro**.
+The PM is not necessarily the Incident Commander, DPO, or DSAR responder, yet PM features and decisions can **create or reduce risk**.
 
-### Khi phát hiện sai lệch xử lý
+### When Processing Discrepancies Are Discovered
 
-Ví dụ hệ thống gửi tiến độ B2C vào báo cáo B2B. PM cần:
+For example, the system sends B2C progress into B2B reports. The PM must:
 
-1. Phối hợp Security/Incident Response/Privacy theo quy trình; **không tự che sự kiện hoặc xóa chứng cứ**.
-2. Xác định phạm vi tính năng, luồng và phiên bản đã ảnh hưởng.
-3. Đề xuất dừng/giới hạn tính năng hoặc xử lý khẩn cấp trong thẩm quyền.
-4. Cung cấp nguồn sự thật Product về mục đích, phạm vi người nhận và cách dùng dự kiến.
-5. Phối hợp sửa nguyên nhân trong backlog; bảo đảm test hồi quy và điều kiện bật lại.
-6. Để đầu mối có thẩm quyền đánh giá nghĩa vụ thông báo sự cố và phản hồi bên liên quan theo luật.
+1. Coordinate with Security/Incident Response/Privacy per workflow; **do not hide events or destroy evidence**.
+2. Identify affected feature scope, flows, and versions.
+3. Propose halting/limiting the feature or emergency mitigation within authority.
+4. Provide Product source-of-truth on intended purpose, recipient scope, and usage.
+5. Coordinate root-cause fixes in the backlog; ensure regression tests and re-enable criteria.
+6. Leave assessment of incident notification duties and stakeholder communications to authorized focal points per law.
 
-### Khi cá nhân báo dữ liệu sai
+### When Individuals Report Inaccurate Data
 
-Không chỉ trả “hệ thống đúng theo thuật toán”. PM cần xem **đường sửa sai, thời gian đồng bộ, ảnh hưởng của kết quả lỗi tới nơi nhận và cách giải thích trung thực**. Nếu API đã cập nhật nhưng BI/vendor còn bản cũ, không tuyên bố “đã sửa mọi nơi” trước khi có bằng chứng.
+Do not simply reply “the system is right per the algorithm.” The PM must check **correction paths, sync delays, impact of erroneous outputs on recipients, and honest explanations**. If the API updated yet BI/vendors still hold stale copies, do not claim “fixed everywhere” without evidence.
 
-### Khi người dùng yêu cầu xóa
+### When Users Request Deletion
 
-PM phải biết chức năng nào có thể xóa dữ liệu, chức năng nào tạo bản sao, và điều gì xảy ra khi một account bị đóng. Quyết định ngoại lệ theo luật cần đúng đầu mối; nhưng PM phải **xây đường thực thi và quan sát trạng thái**, không để chính sách chỉ tồn tại trên giấy.
+The PM must know which features can delete data, which create copies, and what happens when an account closes. Statutory exceptions require the right focal point; yet the PM must **build execution paths and status visibility**, rather than leaving policy on paper.
 
-## 24. Đo hiệu quả của PM về Privacy
+## 24. Measuring PM Effectiveness on Privacy
 
-Không nên đo bằng “số form Privacy đã được ký” hoặc “số người đồng ý chia sẻ”. Hãy đo **chất lượng quyết định, khả năng phòng ngừa và bằng chứng sản phẩm làm đúng**.
+Do not measure by “number of Privacy forms signed” or “number of users consenting to sharing.” Measure **decision quality, prevention capability, and evidence the product behaves properly**.
 
-| Chỉ số/quan sát | Điều muốn biết | Giới hạn khi diễn giải |
+| Metric/Observation | What It Tells You | Interpretation Limit |
 |---|---|---|
-| **Tính rõ ràng của purpose trong PRD** | Hoạt động mới có mục đích đủ cụ thể và Owner không? | Metadata có mặt không chứng minh căn cứ hợp pháp. |
-| **Số yêu cầu giảm/bỏ dữ liệu trước build** | Có cân nhắc phương án ít xâm phạm không? | Không tối ưu “ít trường nhất” nếu làm hỏng chức năng hoặc an toàn thiết yếu. |
-| **Phần trăm feature có data contract đã review** | Trường dữ liệu và người nhận có được kiểm soát? | Phải kiểm tra payload thật, không chỉ tài liệu. |
-| **Lỗi phân quyền B2B/B2C tìm được trước release** | Phòng ngừa tiết lộ chéo tenant. | Số lỗi ít có thể do test ít, không hẳn an toàn hơn. |
-| **Lệch giữa notice và luồng thực tế** | Minh bạch có đúng với sản phẩm không? | Một lỗi nghiêm trọng có thể quan trọng hơn nhiều lỗi nhỏ. |
-| **Tỷ lệ retention và DSAR workflow đã kiểm thử** | Có thể thực hiện xóa/sửa/truy cập trong phạm vi không? | Job thành công chưa chắc mọi bản sao đã xử lý. |
-| **Thời gian đóng các blocker rủi ro** | Product có ưu tiên vấn đề và Owner không? | Không làm giảm severity trên giấy để đạt KPI nhanh. |
-| **Khả năng người dùng hiểu/lựa chọn** | Thông báo và cài đặt có hành động thực không? | Tỷ lệ click “Đồng ý” cao không chứng minh minh bạch tốt hơn. |
-| **Review sau thay đổi vendor/AI/schema** | Hoạt động mới có được phát hiện sớm? | Đừng coi tất cả thay đổi có mức rủi ro ngang nhau. |
+| **Purpose clarity in PRDs** | Do new activities have specific enough purposes and Owners? | Presence of metadata does not prove lawful basis. |
+| **Pre-build data reduction requests** | Were less intrusive options considered? | Do not optimize for “fewest fields” if it breaks core function or security. |
+| **% of features with reviewed data contracts** | Are fields and recipients controlled? | Must inspect actual payloads, not only docs. |
+| **B2B/B2C auth bugs caught pre-release** | Prevents cross-tenant exposure. | Low bug counts can reflect weak testing, not safety. |
+| **Notice vs. actual flow drift** | Does transparency match the product? | One severe gap can outweigh many minor issues. |
+| **% of retention and DSAR flows tested** | Can edit/delete/access execute within scope? | Job success does not guarantee all copies handled. |
+| **Time to close risk blockers** | Does Product prioritize issues and Owners? | Do not downgrade severity on paper to game KPIs. |
+| **User comprehension/choice usability** | Do notices and settings enable real action? | High “Accept” click rates do not prove better transparency. |
+| **Post-change vendor/AI/schema reviews** | Are new activities caught early? | Do not treat all changes as equal risk. |
 
-**KPI cũng có thể tạo tác hại** nếu khuyến khích đội PM giấu số lượng yêu cầu quyền hoặc tối ưu người dùng đồng ý nhiều nhất. Cần kết hợp đo lường với kiểm tra định tính, audit và phản hồi cá nhân.
+**KPIs can also cause harm** if they incentivize PM teams to hide rights requests or maximize consent opt-ins. Combine quantitative tracking with qualitative checks, audits, and user feedback.
 
-## 25. Case study xuyên suốt: PM thiết kế lại lời nhắc học LearnHub
+## 25. End-to-End Case Study: PM Redesigns LearnHub Study Reminders
 
-**Bối cảnh giả định:** LearnHub phục vụ học viên B2C và doanh nghiệp B2B. Một khách hàng yêu cầu “dashboard dự đoán nhân viên nào có nguy cơ không hoàn thành khóa, cập nhật hằng ngày, càng nhiều dữ liệu càng tốt”. Đây là yêu cầu có giá trị kinh doanh nhưng chứa **mục đích chưa rõ và nhiều khả năng gây tác động tới cá nhân**.
+**Hypothetical context:** LearnHub serves B2C learners and B2B enterprises. One customer requests “a dashboard predicting which employees are at risk of failing to complete courses, updated daily, with as much data as possible.” This holds business value yet carries an **unclear purpose and high potential impact on individuals**.
 
-### Bước 1 — Tách bài toán kinh doanh khỏi giải pháp dữ liệu
+### Step 1 — Separate the Business Problem from the Data Solution
 
-**Bài toán:** giúp học viên hoàn tất khóa đúng hạn.  
-**Không mặc định:** phải xây điểm AI cá nhân, theo dõi click liên tục hoặc cho HR xem toàn bộ hồ sơ.
+**Problem:** help learners finish courses on time.  
+**Do not assume:** must build individual AI scores, track continuous clicks, or expose full profiles to HR.
 
-PM đặt giả thuyết sản phẩm: “Lời nhắc theo hạn khóa + trạng thái hoàn thành có thể cải thiện kết quả mà dùng ít dữ liệu hơn.” Kiểm chứng giá trị bằng thử nghiệm có mục đích/điều kiện phù hợp trước khi mở rộng sang dự đoán phức tạp.
+The PM forms a product hypothesis: “Reminders using course deadlines + completion status can improve outcomes with far less data.” Validate value via a trial with appropriate purpose/conditions before expanding into complex prediction.
 
-### Bước 2 — Tạo purpose–data–recipient matrix
+### Step 2 — Build a Purpose–Data–Recipient Matrix
 
-| Mục đích | Dữ liệu cần đánh giá | Người nhận | Giới hạn PM đề xuất |
+| Purpose | Data to Assess | Recipients | PM-Proposed Boundary |
 |---|---|---|---|
-| Nhắc học viên trước hạn. | Mã tài khoản, khóa được phân công, hạn, trạng thái hoàn thành. | Học viên, dịch vụ thông báo. | Không cần GPS, ticket hoặc điểm AI. |
-| Báo cáo tiến độ chương trình B2B. | Mã học viên theo chương trình, trạng thái hoàn thành theo quyền. | Quản trị viên chương trình được phân quyền. | Không bao gồm khóa tự mua và ticket. |
-| Phân tích hiệu quả lời nhắc. | Sự kiện gửi/thành công và số liệu kết quả ở mức cần thiết. | Đội phân tích được phép. | Không tự tạo hồ sơ hành vi chi tiết. |
-| Dự đoán nguy cơ bỏ học nếu cân nhắc sau. | Nguồn đặc trưng và kết quả cần đánh giá mới. | Chưa quyết định. | Chặn scope đến khi review AI/rủi ro/căn cứ. |
+| Remind learners before due date. | Account ID, assigned course, deadline, completion state. | Learner, notification service. | No GPS, tickets, or AI scores needed. |
+| B2B program progress report. | Program learner ID, authorized completion state. | Authorized program administrators. | Exclude self-bought courses and tickets. |
+| Measure reminder effectiveness. | Send/success events and necessary outcome metrics. | Authorized analytics team. | Do not build detailed behavioral profiles. |
+| Predict dropout risk if considered later. | Feature sources and outputs requiring fresh review. | Undecided. | Block scope until AI/risk/basis review. |
 
-### Bước 3 — Cùng Engineering xem các đường xử lý
+### Step 3 — Walk Processing Paths with Engineering
 
-PM yêu cầu luồng: Learning Service quyết định ai đến hạn, Notification Service tạo bản tin tối thiểu, nhà cung cấp chỉ nhận trường để chuyển thư, báo cáo B2B giới hạn theo chương trình. Data team trình bày event schema, bản sao BI và lịch lưu giữ; PM không tự chọn retention number khi chưa có policy được phê duyệt.
+The PM requires the flow: Learning Service decides who is due, Notification Service creates a minimal message, email provider receives only delivery fields, and B2B reports stay program-scoped. The Data team presents event schemas, BI copies, and retention schedules; the PM does not pick retention numbers unilaterally before approved policy exists.
 
-### Bước 4 — Cùng UX/Privacy viết thông tin đúng lúc
+### Step 4 — Write Just-in-Time Info with UX/Privacy
 
-Học viên nhận lời nhắc cần hiểu vì sao nhận: **khóa sắp đến hạn và hệ thống chưa ghi hoàn thành**. Thông báo rõ đây là hỗ trợ học tập, không phải kết luận về năng lực lao động. Người học có đường kiểm tra/sửa tiến độ sai; nội dung không lộ điểm nhạy cảm qua kênh chưa đủ an toàn.
+Learners receiving reminders should understand why: **course deadline approaching and system has not recorded completion**. Clarify this is learning support, not an employee performance judgment. Learners have a path to check/correct wrong progress; messages do not leak sensitive scores over inadequately protected channels.
 
-### Bước 5 — Phân tách quyết định rủi ro
+### Step 5 — Separate Risk Decisions
 
-Khách hàng muốn nhận điểm AI để đưa vào đánh giá nhân viên. PM ghi **yêu cầu này ngoài scope** hiện tại, chuyển Privacy/Legal đánh giá mục đích, căn cứ, quan hệ lao động, người nhận và tác hại. Không thêm trường `dropout_risk_score` vào báo cáo chỉ vì đã có model nội bộ.
+The customer wants AI scores for employee evaluation. The PM marks **this request out of current scope** and routes to Privacy/Legal to assess purpose, basis, employment context, recipients, and harm. Do not add `dropout_risk_score` to reports simply because an internal model exists.
 
-### Bước 6 — Viết acceptance tests và release gate
+### Step 6 — Write Acceptance Tests and Release Gate
 
-| Test ID | Kịch bản | Kết quả mong đợi |
+| Test ID | Scenario | Expected Outcome |
 |---|---|---|
-| **LH-PM-01** | Người học đã hoàn tất bài, nhưng đồng bộ tới báo cáo chậm. | Quy tắc nhắc và xử lý lỗi không gửi/khẳng định sai không có kiểm soát. |
-| **LH-PM-02** | Một tài khoản vừa có khóa cá nhân vừa có khóa B2B. | Chỉ khóa của chương trình được phép vào báo cáo doanh nghiệp. |
-| **LH-PM-03** | Client sửa `tenant_id` trên API export. | Backend ngăn truy cập ngoài quyền. |
-| **LH-PM-04** | Email vendor nhận event nhắc học. | Payload chỉ có trường trong allowlist. |
-| **LH-PM-05** | SDK analytics phụ được bật. | Không thu/gửi trước khi điều kiện xử lý tương ứng được đáp ứng. |
-| **LH-PM-06** | Người học sửa tiến độ sai. | Workflow cập nhật và theo dõi những bản sao/đầu ra phụ thuộc. |
-| **LH-PM-07** | Dữ liệu nhắc học hết hạn lưu theo rule được phê duyệt. | Job xử lý và đối soát hoạt động đúng phạm vi. |
-| **LH-PM-08** | Product yêu cầu thêm điểm AI vào báo cáo. | Có review scope và risk mới; không tự phát hành. |
+| **LH-PM-01** | Learner finished lesson, yet report sync lags. | Reminder rules and error handling do not mis-send or misstate uncontrollably. |
+| **LH-PM-02** | One account holds both personal and B2B courses. | Only program courses appear in enterprise reports. |
+| **LH-PM-03** | Client alters `tenant_id` on export API. | Backend blocks unauthorized access. |
+| **LH-PM-04** | Email vendor receives reminder event. | Payload contains only allowlisted fields. |
+| **LH-PM-05** | Secondary analytics SDK enabled. | Does not collect/send before corresponding processing conditions are met. |
+| **LH-PM-06** | Learner fixes wrong progress. | Workflow updates and tracks dependent copies/outputs. |
+| **LH-PM-07** | Reminder data hits retention limit per approved rule. | Cleanup job and reconciliation operate within scope. |
+| **LH-PM-08** | Product asks to add AI scores to reports. | Triggers fresh scope and risk review; does not auto-ship. |
 
-### Bước 7 — Phát hành phiên bản ít rủi ro trước
+### Step 7 — Launch Lower-Risk Version First
 
-PM có thể quyết định **chỉ ra mắt lời nhắc theo quy tắc minh bạch**, với những điều kiện cần thiết đã được phê duyệt và kiểm thử, thay vì chờ xây điểm AI có tác động rộng. Sau phát hành, theo dõi hiệu quả nhắc học, lỗi đồng bộ, phản hồi về riêng tư và các yêu cầu quyền để quyết định bước tiếp theo.
+The PM can decide to **ship transparent rule-based reminders first**, with required conditions approved and tested, rather than waiting to build high-impact AI scores. Post-launch, track reminder effectiveness, sync bugs, privacy feedback, and rights requests to inform next steps.
 
-### Bước 8 — Thay đổi yêu cầu sau ba tháng
+### Step 8 — Requirement Changes After Three Months
 
-Giả sử đối tác đề nghị dùng dữ liệu lời nhắc để huấn luyện model marketing của họ. **Đây không còn là luồng dịch vụ ban đầu**. PM phải kích hoạt review về mục đích mới, căn cứ, bên nhận, hợp đồng, loại dữ liệu và tác động; không tự cho phép chỉ vì “data đã có”.
+Suppose a partner asks to use reminder data to train their marketing model. **This is no longer the original service flow**. The PM must trigger review of the new purpose, basis, recipient, contract, data types, and impact; do not allow it merely because “we already have the data.”
 
-**Bài học từ case:** PM tạo giá trị không chỉ bằng cách đưa nhiều tính năng ra mắt nhanh, mà bằng cách **xác định đúng bài toán, chọn phạm vi hợp lý, ngăn dùng sai dữ liệu và giữ cho sản phẩm có khả năng giải thích, sửa và xóa khi cần**.
+**Case lesson:** A PM creates value not only by shipping many features fast, but by **framing the right problem, choosing sensible scope, preventing data misuse, and keeping the product explainable, correctable, and erasable when needed**.
 
-## 26. Khi PM và các bên có ưu tiên khác nhau
+## 26. When PM and Stakeholders Hold Conflicting Priorities
 
-Trong thực tế có các xung đột cần giải quyết minh bạch.
+In practice, conflicts require transparent resolution.
 
-| Tình huống | Phản ứng không phù hợp | Hướng PM nên thực hiện |
+| Scenario | Improper Response | Direction PM Should Take |
 |---|---|---|
-| Sales hứa “khách hàng xem được mọi dữ liệu”. | Đồng ý ngay và yêu cầu dev mở export. | Xác định phạm vi hợp đồng, căn cứ, người nhận, giới hạn B2B và đánh giá hậu quả. |
-| Data muốn giữ raw events vĩnh viễn. | Đồng ý vì “phân tích sau rất hữu ích”. | Xác định mục đích hiện tại, phương án tổng hợp, retention và phương án tạo dữ liệu khi cần sau. |
-| Legal/Privacy yêu cầu thêm review khi launch sát hạn. | Gắn nhãn rủi ro thấp rồi bỏ qua. | Làm rõ blocker/điều kiện, giảm scope, quyết định trong đúng thẩm quyền và để lại bằng chứng. |
-| Engineering nói xóa dữ liệu trong backup rất khó. | Hứa “xóa ngay mọi nơi” với người dùng. | Đánh giá khả năng, quy tắc backup/restore và cách phản hồi thực tế theo luật/chính sách. |
-| UX muốn chỉ một nút “Đồng ý tất cả”. | Chọn layout tối ưu chuyển đổi mà không xem mục đích. | Xem điều kiện, lựa chọn riêng khi cần, tính tự nguyện và kiểm thử hiểu. |
-| Support thấy học viên báo điểm AI sai. | Trả lời “mô hình đã kiểm thử, chắc chắn đúng”. | Phối hợp kiểm tra dữ liệu gốc, độ bất định, tác động và đường sửa sai/xem xét. |
-| Vendor nói dữ liệu “đã mã hóa nên không có privacy risk”. | Bỏ review mục đích và phạm vi. | Xem dữ liệu cần chuyển, quyền dùng lại, người nhận và retention ngoài bảo mật. |
+| Sales promises “customers can view all data.” | Agree immediately and ask devs to open exports. | Check contract scope, basis, recipients, B2B boundaries, and consequences. |
+| Data wants to retain raw events forever. | Agree because “future analytics are useful.” | Define current purpose, aggregation, retention, and future collection options. |
+| Legal/Privacy asks for more review near launch. | Label low risk and skip it. | Clarify blockers/conditions, trim scope, decide within authority, leave evidence. |
+| Engineering says deleting from backups is hard. | Promise users “instant deletion everywhere.” | Assess feasibility, backup/restore rules, and realistic responses per law/policy. |
+| UX wants only one “Accept All” button. | Pick layout maximizing conversion without reviewing purpose. | Check conditions, granular choices when required, voluntariness, and comprehension tests. |
+| Support sees learners reporting wrong AI scores. | Reply “model is tested, surely accurate.” | Coordinate checking source data, uncertainty, impact, and correction/review paths. |
+| Vendor says data “is encrypted so zero privacy risk.” | Skip purpose and scope review. | Inspect transferred fields, reuse rights, recipients, and retention beyond security. |
 
-### Phân biệt trade-off được phép và thiếu điều kiện bắt buộc
+### Distinguishing Permitted Trade-Offs from Missing Mandatory Conditions
 
-PM có thể quyết định **thứ tự ưu tiên của tính năng** và phương án ít dữ liệu hơn, nhưng không được “đánh đổi” nghĩa vụ pháp lý bắt buộc lấy thời gian ra mắt. Khi thiếu điều kiện xử lý, phương án đúng có thể là **không thu dữ liệu, không bật tính năng hoặc hoãn** cho tới khi đã đáp ứng.
+A PM may decide **feature prioritization** and lower-data alternatives, yet cannot “trade off” mandatory legal obligations for launch speed. When processing conditions are missing, the right choice may be **not collecting the data, not enabling the feature, or delaying** until met.
 
-## 27. Các anti-pattern của Product Manager
+## 27. Product Manager Anti-Patterns
 
-1. **“Privacy là việc của Legal.”** PM không mô tả mục đích/dữ liệu nên không ai có đầu vào để đánh giá.
-2. **“Có consent rồi thì làm gì cũng được.”** Bỏ qua mục đích cụ thể, căn cứ phù hợp, tối thiểu hóa và quyền.
-3. **“Thu trước, sẽ dùng sau.”** Tạo hồ sơ lớn không có nhu cầu đã được chứng minh.
-4. **“Dữ liệu không có tên là ẩn danh.”** Bỏ qua mã bền vững, IP, cookie, dữ liệu suy luận và khả năng liên kết.
-5. **“Frontend không hiện tức là không chia sẻ.”** API, export và event vẫn có thể trả dữ liệu thừa.
-6. **“Mọi khách hàng B2B đều xem được tất cả vì họ trả tiền.”** Lẫn phạm vi mục đích, tenant và dữ liệu B2C.
-7. **“Mô hình AI chính xác nên không có rủi ro.”** Không xem người nhận, tác động, nhóm chịu lỗi và giới hạn giải thích.
-8. **“Vendor bảo mật tốt nên dùng dữ liệu gì cũng được.”** Bảo mật không thay căn cứ/mục đích/giới hạn dữ liệu.
-9. **“DPIA/PIA đã hoàn tất, khỏi test.”** Biện pháp chưa triển khai hoặc luồng đã thay đổi.
-10. **“Chỉ có một privacy review vào cuối dự án.”** Chặn quá muộn khi schema, SDK và đối tác đã được chốt.
-11. **“Đã đóng ticket xóa nghĩa là đã xóa mọi nơi.”** Không có đối soát BI, cache, backup và nhà cung cấp.
-12. **“Release trước rồi sửa notice sau.”** Thông tin và điều kiện có thể phải có trước hoạt động xử lý.
-13. **“Giữ mọi thứ để có chứng cứ.”** Không phân loại mục đích, nhóm dữ liệu và thời hạn.
-14. **“Tỷ lệ click Đồng ý cao là UX tốt.”** Dark patterns hoặc thông báo mơ hồ có thể nâng tỷ lệ mà giảm khả năng lựa chọn.
-15. **“Không ai khiếu nại nên rủi ro thấp.”** Người dùng có thể không biết cách xử lý hoặc không tìm được kênh quyền.
-16. **“Một Owner chung là đủ.”** Không biết ai chịu trách nhiệm với schema, thời hạn, luồng vendor và cách xử lý quyền.
-17. **“Không có breach thì không có privacy harm.”** Tác hại vẫn có thể do giám sát quá mức, suy luận sai hoặc dùng đúng quyền kỹ thuật nhưng sai bối cảnh.
-18. **“PM tự chấp thuận mọi rủi ro.”** Vượt thẩm quyền chuyên môn và quy trình quản trị.
+1. **“Privacy is Legal’s job.”** PM fails to describe purpose/data so nobody has inputs to evaluate.
+2. **“Once we have consent, anything goes.”** Ignores specific purpose, proper basis, minimization, and rights.
+3. **“Collect now, figure out uses later.”** Builds huge profiles lacking proven need.
+4. **“No names means anonymous.”** Ignores persistent IDs, IPs, cookies, inferred data, and linkability.
+5. **“Frontend hides it so it’s not shared.”** APIs, exports, and events may still return excess data.
+6. **“Every B2B customer sees everything because they pay.”** Conflates purpose scope, tenants, and B2C data.
+7. **“The AI model is accurate so there’s no risk.”** Ignores recipients, impact, error-affected groups, and explainability limits.
+8. **“Vendor has good security so send whatever.”** Security does not substitute for basis/purpose/data limits.
+9. **“DPIA/PIA done, no need to test.”** Safeguards remain unbuilt or flows changed.
+10. **“Single privacy review at project end.”** Blocks too late once schemas, SDKs, and partners are locked.
+11. **“Deletion ticket closed means deleted everywhere.”** No reconciliation across BI, caches, backups, and vendors.
+12. **“Ship first, fix the notice later.”** Disclosures and conditions may be required prior to processing.
+13. **“Keep everything for evidence.”** Fails to classify purposes, data types, and retention periods.
+14. **“High Accept click rate equals good UX.”** Dark patterns or vague notices inflate clicks while eroding choice.
+15. **“No complaints means low risk.”** Users may not know how to act or find rights channels.
+16. **“One generic Owner is enough.”** Unclear who owns schemas, retention, vendor flows, and rights handling.
+17. **“No breach means no privacy harm.”** Harm can still arise from excessive surveillance, misinference, or technically authorized out-of-context use.
+18. **“PM self-accepts all risks.”** Exceeds specialist authority and governance processes.
 
-## 28. Bài tập thực hành có lời giải
+## 28. Practice Exercises with Solutions
 
-### Bài 1 — Ai phải làm gì khi thêm trường dữ liệu?
+### Exercise 1 — Who Does What When Adding a Field?
 
-**Tình huống:** Sales đề nghị thêm `date_of_birth` vào form đăng ký học viên để “sau này cá nhân hóa”.
+**Scenario:** Sales asks to add `date_of_birth` to the learner signup form for “future personalization.”
 
-**Lời giải gợi ý:** PM hỏi mục đích và giá trị cụ thể, đánh giá có phương án ít dữ liệu hơn không và ghi field là ngoài scope nếu chưa cần. Privacy/Legal xem điều kiện xử lý khi thực sự đề xuất hoạt động; Engineering không tự thêm cột chỉ vì Sales yêu cầu. Nếu có mục đích đã phê duyệt, bổ sung UI/notice/retention và kiểm thử.
+**Suggested solution:** PM asks for specific purpose and value, evaluates lower-data options, and marks the field out of scope if not yet needed. Privacy/Legal reviews processing conditions when an activity is genuinely proposed; Engineering does not add columns just because Sales asked. If an approved purpose exists, add UI/notice/retention and tests.
 
-### Bài 2 — Privacy review đã duyệt nhưng API dư trường
+### Exercise 2 — Privacy Review Approved, Yet API Leaks Extra Fields
 
-**Tình huống:** Privacy chấp thuận tính năng tiếp tục học chỉ cần mã bài và trạng thái, nhưng response API trả cả email, điện thoại và ghi chú hỗ trợ.
+**Scenario:** Privacy approved a resume-learning feature needing only lesson ID and status, yet the API response returns email, phone, and support notes.
 
-**Lời giải gợi ý:** PM coi đây là chênh lệch giữa thiết kế và triển khai, tạo blocker/bug với test; Engineering sửa allowlist và backend authorization, Privacy đánh giá phạm vi nếu cần. Không tuyên bố đã hoàn tất chỉ vì có chữ ký review.
+**Suggested solution:** PM treats this as design-vs-implementation drift, files a blocker/bug with tests; Engineering fixes allowlists and backend authorization, Privacy assesses exposure scope if needed. Do not declare completion merely because a review sign-off exists.
 
-### Bài 3 — B2B muốn xem khóa học cá nhân
+### Exercise 3 — B2B Wants Personal Course History
 
-**Tình huống:** quản trị viên doanh nghiệp A yêu cầu xuất mọi khóa nhân viên từng học, kể cả khóa tự mua.
+**Scenario:** Enterprise A’s admin asks to export all courses employees ever took, including self-purchased ones.
 
-**Lời giải gợi ý:** PM không suy quyền từ việc khách hàng trả tiền; xem mục đích, quan hệ các bên, phạm vi chương trình, dữ liệu/luật áp dụng và quyền kỹ thuật. Đề xuất báo cáo giới hạn những trường và khóa cần thiết thuộc chương trình có quyền, chuyển cấp yêu cầu mở rộng cho Privacy/Legal.
+**Suggested solution:** PM does not infer rights from payment; examines purpose, party relationships, program scope, applicable data/law, and technical permissions. Proposes a report restricted to required fields and authorized program courses; escalates expansion requests to Privacy/Legal.
 
-### Bài 4 — Rút đồng ý nhưng SDK vẫn chạy
+### Exercise 4 — Consent Withdrawn, Yet SDK Still Runs
 
-**Tình huống:** người dùng tắt lựa chọn analytics tùy chọn. UI lưu thành công nhưng SDK và event bus vẫn gửi identifier.
+**Scenario:** A user turns off optional analytics. The UI saves successfully, yet the SDK and event bus still transmit identifiers.
 
-**Lời giải gợi ý:** PM phân loại đây là lỗi thực thi quan trọng; phối hợp Engineering/Privacy để dừng hoạt động phụ thuộc lựa chọn khi cần, kiểm tra queue/vendor và sửa test end-to-end. Không xem việc UI đổi trạng thái là bằng chứng đã tuân thủ.
+**Suggested solution:** PM classifies this as a critical enforcement bug; coordinates Engineering/Privacy to halt choice-dependent activities as needed, checks queues/vendors, and fixes end-to-end tests. Do not treat UI toggle state as proof of compliance.
 
-### Bài 5 — PM có được quyết định “không cần DPIA”?
+### Exercise 5 — Can the PM Decide “No DPIA Needed”?
 
-**Tình huống:** nhóm định xếp hạng nhân viên bằng điểm AI; PM cho rằng chỉ là dữ liệu tiến độ học nên không cần đánh giá tác động.
+**Scenario:** The team plans to rank employees with AI scores; the PM thinks it is just learning progress data so no impact assessment is needed.
 
-**Lời giải gợi ý:** PM phải cung cấp facts và sàng lọc rủi ro, chuyển đúng đầu mối Privacy/Legal/DPO khi có. Nghĩa vụ PIA/DPIA không thể chỉ suy ra từ tên dữ liệu hoặc ý kiến PM; cần xem mục đích, tác động, cách ra quyết định, người nhận và luật áp dụng.
+**Suggested solution:** PM must supply facts and risk screening, routing to Privacy/Legal/DPO where present. PIA/DPIA obligations cannot be inferred from data labels or PM opinion alone; examine purpose, impact, decision automation, recipients, and applicable law.
 
-### Bài 6 — Retention chưa được xác định
+### Exercise 6 — Retention Undefined
 
-**Tình huống:** tính năng lưu điểm suy luận đã sẵn sàng, nhưng không ai xác định thời hạn; Data đề nghị giữ vô hạn để huấn luyện lại.
+**Scenario:** A feature storing inferred scores is ready, yet nobody defined retention; Data suggests keeping forever to retrain models.
 
-**Lời giải gợi ý:** PM yêu cầu Data Owner/Privacy/Legal xác định tiêu chí giữ và điều kiện xử lý, xem phương án giữ ít hơn/tổng hợp, làm rõ bản sao; đưa retention rule và test vào release gate. Không tự chốt thời hạn theo cảm tính hoặc cho chạy vì “sau này sẽ xóa”.
+**Suggested solution:** PM asks Data Owner/Privacy/Legal to define retention criteria and processing conditions, evaluates shorter/aggregated storage, clarifies copies; puts retention rules and tests into the release gate. Do not guess a duration or launch thinking “we’ll delete later.”
 
-### Bài 7 — Khách hàng muốn kết quả “nhanh nhất”
+### Exercise 7 — Customer Wants Results “ASAP”
 
-**Tình huống:** doanh nghiệp muốn dashboard dự đoán ngay kỳ này, trong khi test cross-tenant chưa có.
+**Scenario:** An enterprise wants the predictive dashboard this term, while cross-tenant tests do not exist yet.
 
-**Lời giải gợi ý:** PM không bỏ điều kiện quan trọng. Có thể hoãn dashboard, ra mắt báo cáo tiến độ giới hạn và test đúng phạm vi, hoặc giảm dữ liệu/người nhận. Nếu rủi ro bắt buộc chưa được xử lý thì không phát hành hoạt động ấy.
+**Suggested solution:** PM does not drop critical safeguards. Can defer the dashboard, launch a scoped and properly tested progress report, or reduce data/recipients. If mandatory risks remain unaddressed, do not launch that activity.
 
-### Bài 8 — Khiếu nại sau phát hành
+### Exercise 8 — Post-Launch Complaint
 
-**Tình huống:** người học nói công ty nhận điểm AI sai và từ chối cho họ tham gia khóa nâng cao.
+**Scenario:** A learner says their company received a wrong AI score and denied them an advanced course.
 
-**Lời giải gợi ý:** PM phối hợp đầu mối quyền riêng tư, Support, Data/AI và B2B để xác định dữ liệu, người nhận, mục đích và hậu quả; không tự kết luận mọi điểm đều đúng. Ưu tiên ngăn tác hại tiếp diễn trong thẩm quyền, sửa lỗi, cung cấp đường xem xét/quyền khi áp dụng, cập nhật risk register và test.
+**Suggested solution:** PM coordinates with privacy focal points, Support, Data/AI, and B2B to trace data, recipients, purpose, and consequences; does not assume all scores are accurate. Prioritize stopping ongoing harm within authority, fixing bugs, providing review/rights paths where applicable, updating the risk register and tests.
 
-## 29. Checklist của PM trước khi đề xuất và phát hành
+## 29. PM Pre-Proposal and Pre-Release Checklist
 
-- [ ] **Mục đích:** đã viết rõ một hoặc nhiều purpose đáng tách, không chỉ “tối ưu trải nghiệm”?
-- [ ] **Giá trị và phương án thay thế:** đã xem cách đạt mục tiêu bằng ít dữ liệu hoặc ít chia sẻ hơn?
-- [ ] **Nhóm chủ thể:** đã phân biệt B2C/B2B, người lao động, trẻ em hoặc người thứ ba khi liên quan?
-- [ ] **Loại dữ liệu:** biết nguồn trực tiếp/quan sát/bên khác/dẫn xuất, độ chi tiết và trường không cần?
-- [ ] **Căn cứ và điều kiện luật:** đã được đầu mối có thẩm quyền xem xét, còn hạng mục nào chưa xác nhận?
-- [ ] **Luồng xử lý:** data map có người nhận, SDK, event, BI, cache, export, AI, vendor và backup liên quan?
-- [ ] **Quyền truy cập:** đã test record-level, tenant, program scope và không dùng client filter làm hàng rào duy nhất?
-- [ ] **Privacy by Default:** trạng thái ban đầu có giới hạn xử lý/chia sẻ tùy chọn theo điều kiện áp dụng?
-- [ ] **Minh bạch:** UX và notice mô tả đúng dữ liệu, mục đích, thời hạn, người nhận và quyền?
-- [ ] **Lựa chọn:** hoạt động cần đồng ý có phân tách, ghi nhận và rút lại thực sự khi áp dụng?
-- [ ] **Retention:** mỗi nhóm dữ liệu có trigger, thời hạn/tiêu chí, Owner, ngoại lệ và đường xóa/hạn chế?
-- [ ] **Quyền cá nhân:** có kênh tiếp nhận, xác minh, tìm dữ liệu, sửa/xóa và phản hồi đúng trạng thái?
-- [ ] **Vendor:** đã rà soát mục đích, payload, vai trò, nhà thầu phụ, điều kiện chuyển và hỗ trợ xóa/quyền?
-- [ ] **AI/analytics:** đã xem dữ liệu suy luận, hạn chế ý nghĩa, sai lệch, người nhận và tác hại có thể có?
-- [ ] **PIA/DPIA/risk:** đã làm sàng lọc, chuyển cấp và theo dõi biện pháp theo quy trình khi cần?
-- [ ] **Acceptance criteria:** có test cụ thể cho trường dữ liệu, bên nhận, phân quyền, SDK và retention?
-- [ ] **Release readiness:** các blocker bắt buộc đã được xử lý; quyết định có đúng thẩm quyền và bằng chứng?
-- [ ] **Monitoring:** có cách nhận diện chênh lệch notice–system, lỗi xóa, cross-tenant và phản hồi người dùng?
-- [ ] **Change management:** thêm field, model, mục đích, vendor hoặc người nhận có kích hoạt review lại?
-- [ ] **Decommission:** có phương án kết thúc mục đích, gỡ tích hợp và xử lý bản sao khi ngừng tính năng?
+- [ ] **Purpose:** clearly stated one or more separable purposes, not merely “optimize experience”?
+- [ ] **Value and alternatives:** evaluated ways to achieve the goal with less data or less sharing?
+- [ ] **Subject groups:** distinguished B2C/B2B, employees, children, or third parties where relevant?
+- [ ] **Data categories:** identified direct/observed/third-party/inferred sources, granularity, and unneeded fields?
+- [ ] **Legal basis and conditions:** reviewed by authorized focal points, with unconfirmed items tracked?
+- [ ] **Processing flows:** data map includes relevant recipients, SDKs, events, BI, caches, exports, AI, vendors, and backups?
+- [ ] **Access controls:** tested record-level, tenant, program scope, not relying on client filters alone?
+- [ ] **Privacy by Default:** initial states restrict optional processing/sharing per applicable conditions?
+- [ ] **Transparency:** UX and notices accurately describe data, purposes, retention, recipients, and rights?
+- [ ] **Choice:** consent-dependent activities are separated, recorded, and genuinely revocable where applicable?
+- [ ] **Retention:** each data category has triggers, duration/criteria, Owner, exceptions, and delete/restrict paths?
+- [ ] **Individual rights:** intake channels, verification, data lookup, edit/delete, and accurate status replies exist?
+- [ ] **Vendors:** reviewed purpose, payloads, roles, subprocessors, transfer conditions, and deletion/rights support?
+- [ ] **AI/analytics:** evaluated inferred data, semantic limits, bias, recipients, and potential harm?
+- [ ] **PIA/DPIA/risk:** completed screening, escalation, and safeguard tracking per process when needed?
+- [ ] **Acceptance criteria:** concrete tests exist for data fields, recipients, access control, SDKs, and retention?
+- [ ] **Release readiness:** mandatory blockers resolved; decisions have proper authority and evidence?
+- [ ] **Monitoring:** mechanisms catch notice–system drift, deletion errors, cross-tenant leaks, and user feedback?
+- [ ] **Change management:** adding fields, models, purposes, vendors, or recipients triggers re-review?
+- [ ] **Decommission:** plan exists to end purposes, remove integrations, and handle copies upon feature retirement?
 
-## 30. Tóm tắt
+## 30. Summary
 
-**Trách nhiệm của Product Manager trong quyền riêng tư là làm cho sản phẩm không chỉ hữu ích mà còn có mục đích rõ, xử lý dữ liệu tương xứng, chia sẻ trong ranh giới hợp lệ, minh bạch, có khả năng thực hiện quyền và kiểm chứng được.** PM giữ vai trò nối nhu cầu kinh doanh với thiết kế, kỹ thuật, pháp lý, vận hành và tác động đối với cá nhân; **không tự trở thành DPO, controller hay người phê duyệt căn cứ pháp luật chỉ vì có quyền quyết định roadmap**.
+**The Product Manager’s privacy responsibility is ensuring the product is not only useful, but also has clear purposes, proportional data processing, bounded sharing, transparency, executable rights, and verifiability.** The PM bridges business needs with design, engineering, legal, operations, and impact on individuals; **they do not become the DPO, controller, or legal-basis approver merely because they own the roadmap**.
 
-Một PM làm tốt Privacy by Design có thể trả lời và chứng minh chuỗi câu hỏi: **Tại sao cần tính năng? → Cần dữ liệu nào? → Ai có thể nhận và sử dụng? → Mặc định ra sao? → Khi nào dữ liệu kết thúc vòng đời? → Người dùng hiểu/chọn/sửa/xóa thế nào? → Rủi ro còn lại là gì? → Bằng chứng nào xác nhận điều kiện phát hành?**
+A PM executing Privacy by Design well can answer and evidence the chain: **Why is the feature needed? → Which data is required? → Who may receive and use it? → What are the defaults? → When does data lifecycle end? → How do users understand/choose/correct/delete? → What residual risks remain? → What evidence confirms release conditions?**
 
-**Ghi nhớ:** Quyền riêng tư không phải một nhãn trên backlog, mà là **tập hợp những quyết định có người chịu trách nhiệm** đi từ discovery đến ngày ngừng tính năng. PM không cần tự làm mọi việc, nhưng phải chủ động đặt đúng câu hỏi, điều phối đúng chuyên môn, đưa yêu cầu vào sản phẩm và không coi công việc là hoàn tất khi hệ thống chưa chứng minh đang xử lý dữ liệu đúng phạm vi.
+**Remember:** Privacy is not a backlog label; it is a **collection of owned decisions** running from discovery to feature retirement. PMs do not do everything themselves, yet must proactively ask the right questions, coordinate the right specialists, bake requirements into the product, and never declare work done until the system proves it processes data within scope.

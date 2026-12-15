@@ -1,272 +1,272 @@
-# Trạng thái tài khoản đã xóa
+# Deleted Account State
 
-## 1. Định nghĩa và ranh giới của trạng thái đã xóa
+## 1. Definition and Boundaries of the Deleted State
 
-**Trạng thái tài khoản đã xóa — deleted account state — biểu thị rằng quan hệ tài khoản đã kết thúc theo quy trình vòng đời của dịch vụ và tài khoản đó không còn được sử dụng qua các đường truy cập thông thường.** Trạng thái này cần được backend thực thi, ngay cả khi một phần dữ liệu vẫn còn trong kho lưu trữ hoặc người dùng vẫn giữ phương tiện xác thực cũ.
+**The deleted account state indicates that the account relationship has ended under the service's lifecycle process and the account can no longer be used through ordinary access paths.** This state must be enforced by the backend, even if some data remains in storage or the user still holds old authenticators.
 
-Trong mô hình của bài này, `DELETED` chặn đăng nhập, sử dụng quyền truy cập thông thường và khôi phục phương tiện xác thực theo luồng thông thường. Nếu sản phẩm hỗ trợ phục hồi một tài khoản đã xóa, đó phải là một chuyển trạng thái riêng, có điều kiện và thẩm quyền rõ ràng.
+In this lesson's model, `DELETED` blocks sign-in, ordinary access usage, and authenticator recovery through ordinary flows. If a product supports restoring a deleted account, that must be a separate state transition with clear conditions and authority.
 
-Trạng thái đã xóa không tự trả lời dữ liệu đã bị loại bỏ vật lý đến đâu. Một hệ thống có thể xóa quyền sử dụng trước, rồi thực hiện các tác vụ dọn dữ liệu theo chính sách. Ngược lại, việc còn một hàng dữ liệu không chứng minh tài khoản được phép đăng nhập hoặc được phép phục hồi.
+The deleted state does not by itself answer how far physical data removal has progressed. A system may revoke usage rights first, and then execute data cleanup jobs per policy. Conversely, a remaining database row does not prove the account is allowed to sign in or be restored.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, người dùng cần được hỗ trợ khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Tuy nhiên, **mất phương tiện xác thực khác với kết thúc vòng đời tài khoản**. Một luồng đặt lại mật khẩu không được tự diễn giải tài khoản đã xóa thành tài khoản đang hoạt động.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, users need assistance when losing passwords, MFA, passkeys, or authentication devices. However, **losing an authenticator differs from ending the account lifecycle**. A password reset flow must not automatically reinterpret a deleted account as an active account.
 
-Ví dụ, Bình đã xóa tài khoản nhưng vẫn giữ passkey trên điện thoại. Việc tạo được một phản hồi mật mã hợp lệ bằng khóa cũ chưa đủ để cho phép sử dụng tài khoản: điều kiện vòng đời của tài khoản vẫn phải được kiểm tra.
+For example, Binh deleted their account yet still has a passkey on their phone. Producing a valid cryptographic response with the old key is not enough to allow account usage: the account's lifecycle conditions must still be checked.
 
-## 2. Phân biệt các trạng thái thường bị gộp chung
+## 2. Distinguishing Commonly Conflated States
 
-| Trạng thái hoặc khái niệm | Ý nghĩa chính | Quan hệ với khôi phục tài khoản |
+| State or concept | Primary meaning | Relationship to account recovery |
 | --- | --- | --- |
-| Đang hoạt động — active | Tài khoản còn trong vòng đời sử dụng | Có thể khôi phục nếu đáp ứng các điều kiện tương ứng |
-| Bị khóa — locked | Một hoặc nhiều đường truy cập đang bị hạn chế | Có thể cần mở khóa hoặc thay phương tiện theo phạm vi được phép |
-| Bị vô hiệu hóa — disabled | Tài khoản bị ngừng hoạt động theo quyết định quản trị hoặc chính sách | Đổi mật khẩu không mặc nhiên kích hoạt lại |
-| Đã yêu cầu xóa — deletion requested | Đã có một ý định xóa hợp lệ nhưng còn bước xử lý hoặc khoảng chờ nếu sản phẩm có hỗ trợ | Có thể có đường hủy yêu cầu riêng; chưa đồng nghĩa được phục hồi bằng quên mật khẩu |
-| Đã xóa về mặt nghiệp vụ — deleted | Tài khoản không còn được sử dụng thông thường | Luồng khôi phục thông thường phải từ chối tạo lại quyền truy cập |
-| Đã dọn dữ liệu theo phạm vi — purged | Các dữ liệu thuộc phạm vi dọn đã được xử lý theo chính sách | Không được hứa lấy lại dữ liệu đã không còn khả năng phục hồi |
-| Còn bản sao lưu hoặc bản ghi lưu giữ | Một số dữ liệu còn tồn tại trong phạm vi vận hành được xác định | Không tự tạo quyền sử dụng hoặc quyền phục hồi tài khoản |
+| Active | Account is within its active usage lifecycle | May recover if corresponding conditions are met |
+| Locked | One or more access paths are restricted | May need unlocking or authenticator replacement within permitted scope |
+| Disabled | Account operations halted by administrative decision or policy | Changing password does not implicitly reactivate |
+| Deletion requested | Valid deletion intent exists, with remaining processing steps or grace period if supported | May have a separate cancellation path; does not mean recoverable via forgot-password |
+| Business-deleted (`deleted`) | Account is no longer in ordinary use | Ordinary recovery flows must refuse to recreate access rights |
+| Scoped-purged (`purged`) | Data within cleanup scope has been processed per policy | Must not promise retrieving data no longer recoverable |
+| Remaining backups or retention records | Certain data persists within defined operational scope | Does not automatically create usage rights or account restoration rights |
 
-Các nhãn trong bảng là quy ước minh họa. Sản phẩm cần định nghĩa nghĩa chính xác của từng nhãn thay vì giả định từ “xóa” luôn có cùng tác động ở mọi hệ thống.
+The labels in the table are illustrative conventions. Products must define the exact semantics of each label rather than assuming the word "deleted" always has the same effect across every system.
 
-Một ví dụ chuẩn hóa ở phạm vi giao thức là SCIM: RFC 7644 cho phép nhà cung cấp chưa loại bỏ vĩnh viễn tài nguyên, nhưng tài nguyên đã xóa phải bị loại khỏi kết quả truy vấn và các thao tác gắn với tài nguyên đó nhận phản hồi không tìm thấy theo quy tắc của giao thức. Điều này minh họa sự tách biệt giữa trạng thái hiển thị, khả năng thao tác và việc giữ dữ liệu bên trong. Quy tắc HTTP cụ thể này áp dụng cho SCIM, không phải yêu cầu chung cho mọi biểu mẫu khôi phục. [Nguồn: RFC 7644, Deleting Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.6).
+A protocol-level standardized example is SCIM: RFC 7644 allows providers not to permanently purge a resource immediately, yet deleted resources must be excluded from query results and operations targeting them receive a not-found response per protocol rules. This illustrates the separation between visible state, operability, and internal data retention. This specific HTTP rule applies to SCIM, not as a general requirement for every recovery form. [Source: RFC 7644, Deleting Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.6).
 
-## 3. Tách vòng đời tài khoản khỏi tiến độ dọn dữ liệu
+## 3. Separating Account Lifecycle from Data Cleanup Progress
 
-### 3.1. Một trường `deleted=true` chưa diễn đạt đủ
+### 3.1. A Single `deleted=true` Field Does Not Express Enough
 
-Nếu cùng một cờ vừa biểu thị chặn truy cập, vừa biểu thị dữ liệu đã xóa xong, các thành phần dễ hiểu sai. Một worker dọn dữ liệu thất bại có thể khiến hệ thống vô tình giữ tài khoản ở trạng thái còn được dùng; một tác vụ đổi mật khẩu có thể xóa cờ và làm sống lại tài khoản.
+If the same flag denotes both blocking access and finished data deletion, components easily misinterpret it. A failed cleanup worker might cause the system to accidentally keep the account usable; a password-change job might clear the flag and revive the account.
 
-Có thể phân biệt các chiều khái niệm:
+Conceptual dimensions can be distinguished:
 
 ```text
 account_lifecycle       : ACTIVE / DISABLED / DELETE_REQUESTED / DELETED
-ordinary_access        : quyết định truy cập được suy ra từ vòng đời và chính sách
-recovery_eligibility   : có được thực hiện loại khôi phục đang yêu cầu không
+ordinary_access        : access decision derived from lifecycle and policy
+recovery_eligibility   : whether the requested type of recovery is permitted
 deletion_cleanup       : NOT_STARTED / RUNNING / PARTIAL / COMPLETED
-restoration_eligibility: không hỗ trợ / còn đủ điều kiện / hết điều kiện
+restoration_eligibility: unsupported / eligible / expired
 ```
 
-Đây là cách diễn đạt mô hình, không phải yêu cầu phải tạo đúng các cột trên. Nếu lưu các giá trị suy ra, hệ thống cần bảo đảm chúng không mâu thuẫn với vòng đời có thẩm quyền.
+This is a way of expressing the model, not a requirement to create those exact columns. If derived values are stored, the system must ensure they do not contradict the authoritative lifecycle.
 
-Ví dụ, `account_lifecycle=DELETED` và `deletion_cleanup=PARTIAL` có thể là trạng thái hợp lệ: truy cập đã bị chặn nhưng công việc dọn dữ liệu chưa xong. Trong mô hình này, `DELETED` đi cùng quyền khôi phục mật khẩu thông thường vẫn còn hiệu lực là một mâu thuẫn cần xử lý.
+For example, `account_lifecycle=DELETED` and `deletion_cleanup=PARTIAL` can be a valid state: access is blocked while cleanup work is incomplete. In this model, `DELETED` paired with ordinary password recovery still remaining valid is a contradiction that must be resolved.
 
-### 3.2. Có thời gian giữ dữ liệu không đồng nghĩa có thời gian phục hồi
+### 3.2. Having a Data Retention Period Does Not Mean Having a Restoration Period
 
-Một số dữ liệu có thể được giữ cho mục đích vận hành riêng theo chính sách và yêu cầu áp dụng. Việc giữ đó không bảo đảm hệ thống còn đầy đủ dữ liệu, bí mật hoặc quyền để tái lập tài khoản.
+Certain data may be retained for specific operational purposes under applicable policies and requirements. That retention does not guarantee the system still holds complete data, secrets, or permissions to reconstruct the account.
 
-Nếu sản phẩm cung cấp một thời hạn phục hồi, cần định nghĩa rõ mốc bắt đầu, mốc kết thúc, dữ liệu còn có thể lấy lại và điều kiện chuyển trạng thái. Không suy thời hạn phục hồi từ thời gian giữ bản sao lưu.
+If the product offers a restoration window, define clearly its start milestone, end milestone, still-recoverable data, and state transition conditions. Do not infer a restoration window from backup retention durations.
 
-Tương tự, việc dọn một tập dữ liệu hoàn tất không có nghĩa mọi bản sao ở mọi hệ thống đã biến mất. Trạng thái và thông điệp cần nêu đúng phạm vi đã được xử lý.
+Similarly, finishing cleanup on one dataset does not mean every copy across all systems has vanished. States and messages must accurately state the scope that was processed.
 
-## 4. Chuyển trạng thái xóa và hủy yêu cầu xóa
+## 4. Deletion State Transitions and Cancelling Deletion Requests
 
-### 4.1. Luồng vòng đời minh họa
+### 4.1. Illustrative Lifecycle Flow
 
 ```mermaid
 stateDiagram-v2
     [*] --> Active
-    Active --> DeletionRequested: Yêu cầu xóa được chấp nhận
-    DeletionRequested --> Deleted: Đạt điều kiện kết thúc tài khoản
-    DeletionRequested --> Active: Hủy hợp lệ và đủ điều kiện hoạt động
-    DeletionRequested --> Disabled: Hủy hợp lệ nhưng còn quyết định vô hiệu hóa
-    Deleted --> Purged: Hoàn tất dọn dữ liệu thuộc phạm vi đã định nghĩa
+    Active --> DeletionRequested: Deletion request accepted
+    DeletionRequested --> Deleted: Account termination conditions met
+    DeletionRequested --> Active: Valid cancellation and eligible to operate
+    DeletionRequested --> Disabled: Valid cancellation yet disabled decision remains
+    Deleted --> Purged: Data cleanup within defined scope completed
     Purged --> [*]
 ```
 
-Sơ đồ không khẳng định mọi sản phẩm phải có khoảng chờ hoặc cho phép hủy. Nếu xóa có hiệu lực ngay và không thể phục hồi theo chính sách, không được tự tạo đường quay lại chỉ vì có thể sửa một trường trong cơ sở dữ liệu.
+The diagram does not assert that every product must have a grace period or allow cancellation. If deletion takes effect immediately and is unrecoverable per policy, do not create an informal backdoor merely because a database field can be edited.
 
-Trạng thái `Purged` ở đây mô tả một mốc xử lý dữ liệu của mô hình minh họa; nó không khẳng định mọi nhật ký hoặc bản sao lưu đều đã bị xóa cùng lúc.
+The `Purged` state here describes a data-processing milestone in the illustrative model; it does not assert that all logs or backups were deleted simultaneously.
 
-### 4.2. Yêu cầu xóa cần có thẩm quyền phù hợp
+### 4.2. Deletion Requests Need Appropriate Authority
 
-Địa chỉ email công khai không đủ để tạo một quyết định xóa tài khoản. Cần kiểm tra danh tính, quyền thực hiện và các điều kiện xác nhận tương ứng với tác động của thao tác.
+A public email address is insufficient to make an account deletion decision. Identity, execution permissions, and confirmation conditions commensurate with the operation's impact must be verified.
 
-Nếu người dùng mất phương tiện xác thực nhưng muốn xóa tài khoản, hệ thống cần đường xử lý có kiểm chứng phù hợp. Không nên chấp nhận một lời khai chưa xác minh rồi xóa tài khoản để tránh phải xử lý khôi phục.
+If a user lost their authenticators yet wants to delete the account, the system needs an appropriately verified handling path. Do not accept an unverified claim and delete an account just to avoid handling recovery.
 
-### 4.3. Hủy yêu cầu xóa phải là một quyết định rõ ràng
+### 4.3. Cancelling a Deletion Request Must Be an Explicit Decision
 
-Nếu cho phép hủy trong khoảng chờ, cần xác minh đúng người, đúng yêu cầu và còn trong thời hạn cho phép. Một lần truy cập bằng session cũ không nên âm thầm hủy ý định xóa nếu người dùng chưa được thông báo và chưa thực hiện hành động xác nhận phù hợp.
+If cancellation during a grace period is permitted, verify the exact person, exact request, and that it is still within the allowed timeframe. Accessing via an old session should not silently cancel deletion intent if the user has not been notified and performed an appropriate confirmation action.
 
-Sau khi hủy, hệ thống cần tính lại trạng thái từ các chính sách đang có hiệu lực. Nếu tài khoản đồng thời bị vô hiệu hóa hoặc có hạn chế an ninh độc lập, hủy xóa không được tự đưa tài khoản về toàn quyền.
+After cancellation, the system needs to recompute state from active policies. If the account is simultaneously disabled or has independent security restrictions, cancelling deletion must not automatically grant full access.
 
-## 5. Các đường truy cập phải tôn trọng trạng thái đã xóa
+## 5. Access Paths Must Respect the Deleted State
 
-### 5.1. Kiểm tra vòng đời tại điểm cấp và sử dụng quyền
+### 5.1. Check Lifecycle at Permission Issuance and Usage Points
 
-Chặn đăng nhập trên giao diện chưa đủ nếu API di động, refresh token hoặc endpoint khôi phục vẫn tạo quyền truy cập. Trạng thái đã xóa phải được xét ở các điểm quyết định có liên quan.
+Blocking login in the UI is insufficient if mobile APIs, refresh tokens, or recovery endpoints still create access rights. The deleted state must be checked at relevant decision points.
 
-OWASP khuyến nghị mặc định từ chối và kiểm tra quyền trên mọi yêu cầu thích hợp, thay vì dựa vào một lần xác thực trước đó. Áp dụng vào bài này, bằng chứng xác thực hợp lệ không được bỏ qua điều kiện vòng đời của tài khoản đích. [Nguồn: OWASP, Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request).
+OWASP recommends denying by default and validating permissions on every appropriate request, rather than relying on a single prior authentication. Applied here, valid authentication evidence must not bypass the target account's lifecycle conditions. [Source: OWASP, Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request).
 
-| Đường truy cập | Hành vi cần có khi tài khoản đã xóa |
+| Access path | Required behavior when account is deleted |
 | --- | --- |
-| Đăng nhập bằng mật khẩu | Không cấp phiên sử dụng thông thường dù mật khẩu khớp |
-| Đăng nhập bằng passkey | Không cấp quyền chỉ vì phản hồi mật mã hợp lệ |
-| Refresh token | Không tiếp tục phát hành quyền truy cập cho tài khoản đã kết thúc |
-| Session và access token cũ | Bị chặn theo cơ chế thực thi trạng thái và thu hồi được thiết kế |
-| Liên kết hoặc mã khôi phục cũ | Không được thay phương tiện rồi kích hoạt lại tài khoản |
-| Khóa API và quyền truy cập được cấp cho tài khoản | Được xử lý theo phạm vi kết thúc tài khoản; không bỏ sót đường truy cập ngoài trình duyệt |
-| Công cụ hỗ trợ hoặc quản trị | Chỉ thực hiện các thao tác có thẩm quyền riêng, không có nút kích hoạt lại vô điều kiện |
+| Password login | Do not issue normal usage sessions even if password matches |
+| Passkey login | Do not grant permissions merely because cryptographic response is valid |
+| Refresh token | Do not continue issuing access rights for a terminated account |
+| Old sessions and access tokens | Blocked according to designed state-enforcement and revocation mechanisms |
+| Old recovery links or codes | Must not replace authenticators and then reactivate the account |
+| API keys and permissions issued to the account | Handled within account termination scope; do not overlook non-browser paths |
+| Support or admin tools | Perform only separately authorized actions; no unconditional reactivation button |
 
-Các thao tác phục vụ quản trị việc xóa, báo cáo hoặc xử lý một yêu cầu phục hồi riêng có thể có thẩm quyền khác. Chúng không nên dùng session thông thường của tài khoản đã xóa như thể tài khoản vẫn hoạt động.
+Operations for administering deletion, reporting, or handling a separate restoration request may carry different authority. They should not use a normal session of the deleted account as if the account were still active.
 
-### 5.2. Session không tự biến mất khi một hàng dữ liệu đổi trạng thái
+### 5.2. Sessions Do Not Vanish Automatically When One Data Row Changes State
 
-Nếu API chỉ kiểm tra chữ ký và thời hạn của access token, token đã phát hành có thể tiếp tục được chấp nhận dù tài khoản đã đổi trạng thái ở một dịch vụ khác.
+If APIs check only the signature and expiration of an access token, already-issued tokens may continue to be accepted even though the account changed state in another service.
 
-Thiết kế cần cơ chế thực thi phù hợp, như kiểm tra trạng thái, phiên bản bảo mật hoặc cơ chế thu hồi được các điểm truy cập chấp nhận. Nếu quá trình có độ trễ, hợp đồng sản phẩm phải thể hiện đúng bảo đảm thực tế và các biện pháp giới hạn rủi ro trong khoảng chuyển tiếp.
+The design needs an appropriate enforcement mechanism, such as state checks, security versions, or revocation mechanisms respected by access points. If the process has latency, the product contract must accurately reflect real guarantees and risk-mitigation measures during the transition window.
 
-Không nên tuyên bố “tài khoản đã ngừng mọi truy cập” khi mới gửi một thông điệp yêu cầu các dịch vụ thu hồi session. Nghĩa vụ chặn truy cập cần được xác nhận theo mô hình thực thi đã chọn.
+Do not claim "the account has ceased all access" immediately upon sending a message asking services to revoke sessions. Access-blocking obligations must be confirmed according to the chosen enforcement model.
 
-### 5.3. Tác vụ nền cũng là một đường sử dụng quyền
+### 5.3. Background Jobs Are Also a Permission-Using Path
 
-Các tác vụ xuất dữ liệu, gửi webhook, tạo báo cáo hoặc xử lý thông điệp có thể chạy sau thời điểm xóa. Cần xác định tác vụ nào phải dừng và tác vụ nào tiếp tục chỉ để hoàn tất nghĩa vụ quản trị việc xóa.
+Data export jobs, webhook senders, report generators, or message processors may run after deletion time. Define which jobs must stop and which continue solely to complete deletion administration obligations.
 
-Worker không nên tiếp tục sử dụng một ảnh chụp quyền cũ mà không xét trạng thái mới khi hành động còn nhạy cảm. Các liên kết tải dữ liệu được cấp trước đó cũng cần được xem xét trong phạm vi kết thúc quyền truy cập.
+Workers should not continue using an old permission snapshot without checking new state when actions remain sensitive. Previously issued data-download links should also be reviewed within the access-termination scope.
 
-## 6. Token khôi phục cũ và cập nhật đồng thời
+## 6. Old Recovery Tokens and Concurrent Updates
 
-### 6.1. Token từng hợp lệ chưa chắc còn được phép sử dụng
+### 6.1. A Previously Valid Token May No Longer Be Usable
 
-Giả sử một token đặt lại mật khẩu được cấp khi tài khoản đang hoạt động. Sau đó, yêu cầu xóa được hoàn tất. Token còn thời hạn về mặt thời gian không có nghĩa vẫn được dùng để đổi mật khẩu hoặc mở phiên.
+Suppose a password reset token is issued while an account is active. Afterward, a deletion request completes. The token still being valid in terms of time does not mean it can still be used to change the password or open a session.
 
-Ở thời điểm sử dụng token, backend phải kiểm tra tài khoản đích, mục đích, trạng thái hiện tại, hiệu lực quyền khôi phục và các điều kiện liên quan. Không chỉ kiểm tra chữ ký hoặc thời điểm hết hạn của chuỗi token.
+At token-usage time, the backend must verify the target account, purpose, current state, recovery grant validity, and related conditions. Do not check only the token string's signature or expiration timestamp.
 
-Một quy tắc khái niệm cho luồng đặt lại mật khẩu thông thường có thể là:
+A conceptual rule for an ordinary password reset flow could be:
 
 ```text
-Trong phạm vi cập nhật có kiểm soát đồng thời:
-    đọc trạng thái tài khoản và quyền khôi phục có thẩm quyền
-    yêu cầu tài khoản không ở trạng thái DELETED
-    yêu cầu vòng đời cho phép đúng loại đặt lại đang thực hiện
-    yêu cầu token gắn đúng account_id và mục đích
-    yêu cầu token còn hiệu lực, chưa dùng và chưa bị vô hiệu hóa
-    yêu cầu phiên bản liên quan còn phù hợp nếu thiết kế sử dụng phiên bản
-    tiêu thụ quyền một lần và lưu thay đổi được phép một cách nhất quán
-    không tự ghi account_lifecycle = ACTIVE
+Within a concurrency-controlled update scope:
+    read authoritative account state and recovery grant
+    require account is not in DELETED state
+    require lifecycle permits the exact type of reset being performed
+    require token binds to the right account_id and purpose
+    require token is unexpired, unused, and unrevoked
+    require relevant version still matches if design uses versioning
+    consume single-use grant and persist allowed change consistently
+    do not automatically write account_lifecycle = ACTIVE
 ```
 
-Đây là đặc tả hành vi, không phải mã triển khai hoàn chỉnh. Cơ chế khóa, điều kiện cập nhật hoặc giao dịch cần bảo đảm việc xóa và việc thay phương tiện không cùng vượt qua các kiểm tra đã lỗi thời.
+This is a behavioral specification, not complete implementation code. Locking, conditional updates, or transactions must ensure deletion and authenticator replacement cannot both pass stale checks.
 
-### 6.2. Kết quả phải có một thứ tự nhất quán
+### 6.2. Outcomes Must Have a Consistent Ordering
 
-Nếu thay mật khẩu được ghi trước, việc xóa sau đó vẫn phải kết thúc quyền truy cập và các quyền khôi phục liên quan. Nếu xóa đã có hiệu lực trước, lần thay mật khẩu thông thường sau đó phải bị từ chối.
+If the password change is written first, subsequent deletion must still terminate access and related recovery grants. If deletion takes effect first, a subsequent ordinary password change must be rejected.
 
-Lỗi nguy hiểm là cả hai thao tác đọc `ACTIVE`, rồi một thao tác ghi `DELETED` còn thao tác kia ghi lại toàn bộ bản ghi cũ thành `ACTIVE`. Cần giới hạn trường được cập nhật và kiểm tra điều kiện vòng đời tại lúc ghi, không chỉ lúc đọc ban đầu.
+A dangerous bug is when both operations read `ACTIVE`, and then one writes `DELETED` while the other overwrites the entire old record back to `ACTIVE`. Restrict updated fields and check lifecycle conditions at write time, not only at initial read time.
 
-Với hệ thống phân tán, một giao dịch cục bộ không tự giải quyết việc API khác dùng cache cũ. Cần kết hợp tính nhất quán của thay đổi trạng thái với cơ chế thực thi quyền trên các dịch vụ liên quan.
+In distributed systems, a local transaction does not by itself resolve other APIs using stale caches. Combine state-change consistency with permission-enforcement mechanisms across relevant services.
 
-## 7. Phục hồi tài khoản đã xóa, nếu sản phẩm có hỗ trợ
+## 7. Restoring a Deleted Account, If Supported by the Product
 
-### 7.1. Đây là một loại thao tác riêng
+### 7.1. This Is a Distinct Operation Type
 
-Phục hồi một tài khoản đã xóa không nên là tác dụng phụ của đặt lại mật khẩu. Nó cần một yêu cầu có mục đích rõ ràng, kiểm tra điều kiện phục hồi và thẩm quyền cho việc chuyển trạng thái.
+Restoring a deleted account should not be a side effect of resetting a password. It requires an explicit-purpose request, restoration eligibility checks, and authority for the state transition.
 
-Các điều kiện có thể bao gồm:
+Conditions may include:
 
-- Sản phẩm thực sự cho phép phục hồi loại tài khoản này.
-- Yêu cầu còn trong thời hạn được công bố, nếu có.
-- Dữ liệu cần thiết vẫn còn và có thể được sử dụng cho mục đích phục hồi theo chính sách.
-- Có đủ bằng chứng liên kết người yêu cầu với đúng tài khoản và quyền yêu cầu phục hồi.
-- Không có quyết định quản trị hoặc hạn chế độc lập ngăn tài khoản hoạt động.
-- Các bước tái lập phương tiện xác thực và quyền truy cập được thực hiện theo chính sách hiện tại.
+- The product actually permits restoring this account type.
+- The request is still within the published window, if any.
+- Necessary data still exists and may be used for restoration purposes under policy.
+- Sufficient evidence links the requester to the right account and permission to request restoration.
+- No administrative decision or independent restriction prevents the account from operating.
+- Steps to re-establish authenticators and access rights follow current policy.
 
-Có đầy đủ dữ liệu không thay thế các điều kiện còn lại. Xác minh được chủ thể cũng không tự làm một thao tác phục hồi bị chính sách cấm trở nên được phép.
+Having complete data does not replace the remaining conditions. Verifying the subject also does not make a policy-prohibited restoration permissible.
 
-### 7.2. Không phục hồi các bí mật và quyền cũ một cách máy móc
+### 7.2. Do Not Mechanically Restore Old Secrets and Permissions
 
-Một luồng phục hồi được cho phép cần xét phương tiện nào đã bị thu hồi, có dấu hiệu bị lộ hoặc không còn đáp ứng yêu cầu. Không được tự làm sống lại các session, token khôi phục và khóa API cũ chỉ vì tài khoản quay lại một trạng thái có thể sử dụng.
+A permitted restoration flow must evaluate which authenticators were revoked, show signs of compromise, or no longer meet requirements. Never automatically revive old sessions, recovery tokens, and API keys merely because the account returns to a usable state.
 
-Tương tự, vai trò quản trị, tư cách thành viên và quyền ủy quyền cần được đánh giá theo trạng thái hiện tại. Một người từng có quyền tháng trước có thể không còn được tổ chức cấp quyền hôm nay.
+Likewise, admin roles, memberships, and delegated permissions must be evaluated against current state. Someone who held permissions last month might no longer be granted them by the organization today.
 
-Nếu cần gắn mật khẩu, MFA hoặc passkey mới, hãy cấp khả năng thiết lập có phạm vi hẹp. Chỉ mở phiên sử dụng khi các yêu cầu xác thực và cấp quyền tương ứng đã đạt.
+If a new password, MFA, or passkey needs to be attached, grant a narrowly scoped setup capability. Open usage sessions only once the corresponding authentication and authorization requirements are met.
 
-### 7.3. Không hứa phục hồi phần đã không còn
+### 7.3. Do Not Promise Restoring What No Longer Exists
 
-Một tài khoản có thể còn thông tin tối thiểu để xác định sự kiện xóa nhưng không còn dữ liệu cần thiết để tái lập trải nghiệm cũ. Hệ thống phải nói rõ giới hạn đó.
+An account may retain minimal info to identify the deletion event yet lack the data required to reconstruct the prior experience. The system must state those limits clearly.
 
-Nếu tài khoản không còn đủ điều kiện phục hồi, việc đăng ký mới — nếu được cho phép — là một quan hệ tài khoản mới. Không được dùng danh nghĩa đăng ký lại để âm thầm gắn dữ liệu hoặc quyền của tài khoản cũ cho người đang giữ cùng địa chỉ liên hệ.
+If an account is no longer eligible for restoration, a new registration—if permitted—is a new account relationship. Never use re-registration as a pretext to silently attach the old account's data or permissions to whoever currently holds the same contact address.
 
-## 8. Tái sử dụng email, định danh và đăng nhập liên kết
+## 8. Reusing Emails, Identifiers, and Federated Login
 
-### 8.1. Cùng email không đồng nghĩa cùng tài khoản
+### 8.1. Same Email Does Not Mean Same Account
 
-Giả sử tài khoản cũ có `account_id=U-410` đã bị xóa. Sau đó, dịch vụ cho phép một đăng ký mới với cùng email và cấp `account_id=U-963`.
+Suppose an old account with `account_id=U-410` was deleted. Later, the service permits a new registration with the same email and assigns `account_id=U-963`.
 
-Hai mã này phải đại diện cho hai quan hệ tài khoản riêng. Token cũ của U-410 không được dùng với U-963; dữ liệu và quyền cũ không được tự nối sang tài khoản mới chỉ vì chuỗi email trùng nhau.
+These two IDs must represent two distinct account relationships. Old tokens of U-410 must not work for U-963; old data and permissions must not automatically carry over to the new account merely because the email string matches.
 
-Trong SCIM, RFC 7643 quy định thuộc tính `id` phải ổn định và không được cấp lại cho một tài nguyên khác. Đây là một ví dụ chuẩn hóa về việc tách định danh tài nguyên khỏi các thuộc tính có thể được tái sử dụng. [Nguồn: RFC 7643, Common Attributes](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
+In SCIM, RFC 7643 specifies that the `id` attribute must be stable and not reassigned to another resource. This is a standardized example of separating resource identifiers from attributes that may be reused. [Source: RFC 7643, Common Attributes](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
 
-Việc một dịch vụ có cho phép dùng lại email hoặc tên đăng nhập hay không là chính sách riêng. Dù chọn phương án nào, không nên tái sử dụng định danh tài khoản theo cách làm token, liên kết hoặc tác vụ cũ tác động nhầm chủ thể mới.
+Whether a service allows reusing emails or usernames is a separate policy. Whichever approach is chosen, never reuse account identifiers in a way that causes old tokens, links, or jobs to affect the new subject by mistake.
 
-### 8.2. Đăng nhập liên kết không tự ghi đè quyết định xóa
+### 8.2. Federated Login Does Not Automatically Override Deletion
 
-Người dùng có thể tiếp tục đăng nhập được ở nhà cung cấp danh tính bên ngoài trong khi tài khoản ứng dụng đã bị xóa. Kết quả xác thực ở nhà cung cấp chứng minh một sự kiện danh tính; nó không tự cho phép tài khoản ứng dụng cũ hoạt động lại.
+Users may remain able to sign in at an external identity provider while the application account has been deleted. Authentication at the provider proves an identity event; it does not automatically reactivate the old application account.
 
-Cần định nghĩa hành vi của đăng ký tự động khi đăng nhập liên kết: từ chối, tạo tài khoản mới theo chính sách hoặc chuyển sang quy trình được cho phép. Không được tự xóa dấu vết đã kết thúc tài khoản rồi tái gắn mọi quyền cũ.
+Define auto-provisioning behavior on federated login: reject, create a new account per policy, or route to an allowed workflow. Never automatically erase account-termination records and reattach all old permissions.
 
-Tương tự, một thông điệp đồng bộ danh tính đến muộn không nên làm sống lại tài nguyên đã xóa mà không có quyết định cấp lại phù hợp. Ánh xạ định danh và thứ tự sự kiện phải được kiểm soát theo ngữ cảnh tích hợp.
+Similarly, a late-arriving identity sync message should not revive a deleted resource without an appropriate re-provisioning decision. Identifier mapping and event ordering must be controlled within the integration context.
 
-## 9. Dữ liệu còn giữ, bản sao lưu và dấu vết đã xóa
+## 9. Retained Data, Backups, and Tombstone Records
 
-### 9.1. Dữ liệu còn lại cần có mục đích và phạm vi
+### 9.1. Remaining Data Needs Purpose and Scope
 
-Sau khi ngừng quyền sử dụng, hệ thống có thể còn bản ghi vận hành, thông tin phục vụ dọn dữ liệu hoặc dữ liệu dùng chung với chủ thể khác. Cần phân loại và xử lý theo chính sách, thay vì xóa mọi hàng có liên quan một cách mù quáng hoặc giữ vô thời hạn để tiện hỗ trợ.
+After terminating usage rights, the system may still hold operational records, data-cleanup metadata, or data shared with other subjects. Classify and handle them per policy rather than blindly deleting every related row or retaining indefinitely for support convenience.
 
-Xóa một tài khoản thành viên cũng không mặc nhiên xóa toàn bộ workspace, dữ liệu chung hoặc tài khoản của người khác. Mô hình quyền và trách nhiệm đối với các tài nguyên đó cần được xác định riêng.
+Deleting a member account also does not implicitly delete entire workspaces, shared data, or other people's accounts. Permission and responsibility models for those resources must be defined separately.
 
-Không nên coi việc thay tên bằng một mã giả hoặc băm email là đã loại bỏ mọi khả năng liên kết với một người. Khả năng liên kết còn phụ thuộc dữ liệu và ngữ cảnh khác mà hệ thống giữ.
+Do not assume replacing a name with a pseudonym or hashing an email removes all ability to link to a person. Linkability also depends on other data and context the system retains.
 
-### 9.2. Dấu vết tài khoản đã kết thúc không phải tài khoản hoạt động
+### 9.2. A Terminated Account Record Is Not an Active Account
 
-Một bản ghi tối thiểu về tài khoản đã xóa, thường được gọi là *tombstone* trong một số thiết kế, có thể giúp ngăn xử lý lại sự kiện cũ hoặc tái sử dụng sai định danh. Nó không nên chứa đầy đủ bí mật và dữ liệu hồ sơ chỉ để thay cho việc dọn dữ liệu.
+A minimal record of a deleted account, often called a *tombstone* in some designs, can help prevent replaying old events or misusing identifiers. It should not contain full secrets and profile data merely as a substitute for data cleanup.
 
-Phạm vi dữ liệu và thời gian giữ dấu vết này phải được xác định theo mục đích được chấp nhận. Việc cần ngăn sống lại tài khoản không có nghĩa phải giữ toàn bộ danh tính và thông tin nhạy cảm của người dùng.
+The data scope and retention duration of this trace must be defined for accepted purposes. Needing to prevent account resurrection does not require keeping the user's full identity and sensitive data.
 
-### 9.3. Khôi phục bản sao lưu không được đảo ngược việc xóa ngoài ý muốn
+### 9.3. Backup Restoration Must Not Unintentionally Reverse Deletion
 
-Một bản sao lưu được tạo trước thời điểm xóa có thể chứa trạng thái tài khoản còn hoạt động. Nếu dùng bản sao đó để phục hồi hệ thống, cần có cơ chế áp lại các quyết định kết thúc tài khoản và trạng thái quyền có liên quan trước khi mở truy cập.
+A backup created prior to deletion may contain the account in an active state. If using that backup to recover the system, there must be a mechanism to reapply account-termination decisions and related permission states before opening access.
 
-Nếu không, quy trình phục hồi hạ tầng có thể vô tình làm tài khoản đã xóa, session cũ hoặc thông tin khôi phục cũ xuất hiện trở lại như đang hợp lệ.
+Otherwise, infrastructure recovery workflows could accidentally make deleted accounts, old sessions, or old recovery info reappear as valid.
 
-Việc dữ liệu còn trong backup cũng không phải một tính năng phục hồi tài khoản cho người dùng. Quyền truy cập backup, mục đích sử dụng và vòng đời của các bản sao cần được quản lý riêng.
+Data remaining in backups is also not a user account restoration feature. Backup access rights, usage purposes, and copy lifecycles must be managed separately.
 
-## 10. Ví dụ: token cũ, xóa tài khoản và đăng ký lại
+## 10. Example: Old Token, Account Deletion, and Re-Registration
 
-Giả sử dịch vụ cho phép đăng ký mới bằng email đã từng được sử dụng, nhưng không cho phép luồng quên mật khẩu phục hồi tài khoản đã xóa.
+Suppose a service allows new registrations using a previously used email, yet does not allow the forgot-password flow to restore deleted accounts.
 
-| Bước | Sự kiện | Kết quả cần bảo đảm |
+| Step | Event | Outcome to guarantee |
 | --- | --- | --- |
-| 1 | Tài khoản U-410 đang hoạt động, được cấp token đặt lại mật khẩu R-12 | Token gắn với U-410 và đúng mục đích |
-| 2 | Một quyết định xóa hợp lệ được hoàn tất | U-410 ngừng được sử dụng; quyền truy cập và khôi phục liên quan được xử lý |
-| 3 | Người giữ R-12 mở liên kết trước khi chuỗi token hết hạn | Backend từ chối khôi phục thông thường vì trạng thái tài khoản và quyền đã thay đổi |
-| 4 | Một tài khoản mới U-963 được tạo bằng cùng email | Không kế thừa dữ liệu, vai trò hoặc bí mật của U-410 |
-| 5 | Tác vụ dọn dữ liệu cho U-410 được gửi lại | Chỉ tác động phạm vi của U-410; không tìm theo email rồi xóa dữ liệu của U-963 |
-| 6 | Một sự kiện đăng nhập hoặc đồng bộ cũ của U-410 đến muộn | Không tự kích hoạt lại U-410 và không tự gắn nó với U-963 |
+| 1 | Account U-410 is active, issued password reset token R-12 | Token is bound to U-410 and the right purpose |
+| 2 | A valid deletion decision completes | U-410 ceases use; related access and recovery rights are handled |
+| 3 | Holder of R-12 opens link before token string expires | Backend rejects ordinary recovery because account state and permissions changed |
+| 4 | A new account U-963 is created using the same email | Inherits no data, roles, or secrets from U-410 |
+| 5 | Cleanup job for U-410 is redelivered | Affects only U-410's scope; does not look up by email and delete U-963's data |
+| 6 | An old login or sync event for U-410 arrives late | Does not automatically reactivate U-410 and does not bind it to U-963 |
 
-Ví dụ có hai nhóm rủi ro đối xứng. Một bên là làm sống lại tài khoản cũ bằng bằng chứng hoặc sự kiện cũ. Bên kia là để tác vụ xóa cũ ảnh hưởng tài khoản mới vì dùng email làm khóa nhận diện thay cho định danh nội bộ phù hợp.
+The example contains two symmetrical risk groups. One side is reviving an old account via old evidence or events. The other is letting old deletion jobs affect a new account because email was used as the lookup key instead of an appropriate internal identifier.
 
-Nếu có quy trình phục hồi tài khoản đã xóa được cho phép, người yêu cầu phải đi qua quy trình đó. Không nên đổi kết quả của bước 3 thành “đặt mật khẩu và kích hoạt lại” chỉ để giảm số màn hình hoặc số bước xử lý.
+If an authorized deleted-account restoration workflow exists, the requester must go through that workflow. Do not change step 3's outcome to "set password and reactivate" just to reduce screens or processing steps.
 
-## 11. Thông điệp và các điều kiện cần giữ trong đặc tả
+## 11. Messaging and Conditions to Preserve in the Specification
 
-### 11.1. Phản hồi theo quyền được biết
+### 11.1. Responses Based on Need-to-Know
 
-Trước khi xác minh được ngữ cảnh phù hợp, biểu mẫu khôi phục nên tránh tiết lộ một địa chỉ từng có tài khoản, đã xóa hay chưa từng đăng ký. Thông điệp công khai có thể thống nhất trong khi backend lưu lý do xử lý cụ thể.
+Before verifying an appropriate context, recovery forms should avoid revealing whether an address ever had an account, was deleted, or was never registered. Public messages can remain uniform while the backend stores specific handling reasons.
 
-Trong ngữ cảnh được phép xem, cần phân biệt: yêu cầu xóa đang chờ, tài khoản đã ngừng được sử dụng, dữ liệu đang được dọn, có đủ điều kiện phục hồi hay không và những dữ liệu nào không thể lấy lại. Không nên nói “đã xóa toàn bộ dữ liệu” khi chỉ mới đặt trạng thái vòng đời.
+In an authorized viewing context, distinguish: pending deletion request, account ceased use, data currently being purged, whether restoration is eligible, and which data cannot be recovered. Never say "all data deleted" when only a lifecycle state was set.
 
-Nhật ký vận hành nên ghi định danh nội bộ, quyết định và phiên bản trạng thái, phạm vi dọn, kết quả thu hồi và các công việc còn lại. Không đưa token, mật khẩu hoặc dữ liệu nhạy cảm không cần thiết vào log để chứng minh việc xóa đã diễn ra.
+Operational logs should record internal identifiers, decisions and state versions, cleanup scope, revocation outcomes, and remaining tasks. Do not put tokens, passwords, or unnecessary sensitive data into logs to prove deletion occurred.
 
-### 11.2. Các thuộc tính hành vi
+### 11.2. Behavioral Properties
 
-| Tình huống | Thuộc tính cần bảo đảm |
+| Scenario | Property to guarantee |
 | --- | --- |
-| Tài khoản đã xóa nhưng còn mật khẩu hoặc passkey hợp lệ về mặt kỹ thuật | Không cấp quyền sử dụng thông thường |
-| Token khôi phục được cấp trước quyết định xóa | Không dùng token để kích hoạt lại tài khoản qua luồng thông thường |
-| Xóa và đặt lại phương tiện xảy ra đồng thời | Có thứ tự và điều kiện cập nhật nhất quán; không ghi đè vòng đời bằng dữ liệu cũ |
-| Dọn dữ liệu thất bại một phần | Tài khoản vẫn bị chặn theo vòng đời; công việc dọn được theo dõi riêng |
-| Hủy yêu cầu xóa trong khoảng chờ được phép | Không tự xóa hạn chế hoặc quyết định vô hiệu hóa độc lập |
-| Đăng ký mới với email cũ nếu chính sách cho phép | Định danh và quan hệ tài khoản mới tách biệt; không kế thừa quyền cũ |
-| Tác vụ hoặc thông điệp cũ được xử lý lại | Không làm sống lại tài khoản cũ hoặc tác động nhầm tài khoản mới |
-| Phục hồi hạ tầng từ backup | Không mở lại tài khoản và quyền đã bị kết thúc ngoài ý muốn |
-| Nhân viên hỗ trợ muốn phục hồi | Có thao tác, thẩm quyền và điều kiện riêng; không chỉ đặt lại mật khẩu |
+| Account deleted yet still has technically valid password or passkey | Do not grant ordinary usage permissions |
+| Recovery token issued before deletion decision | Do not use token to reactivate account via ordinary flows |
+| Deletion and authenticator reset happen concurrently | Consistent ordering and update conditions; do not overwrite lifecycle with stale data |
+| Data cleanup partially fails | Account remains blocked by lifecycle; cleanup work tracked separately |
+| Deletion request cancelled within allowed grace period | Does not automatically clear independent restrictions or disabled decisions |
+| New registration with old email if policy permits | New account identifier and relationship kept separate; inherits no old rights |
+| Old job or message reprocessed | Does not revive old account or mis-target new account |
+| Infrastructure restored from backup | Does not unintentionally reopen terminated accounts and rights |
+| Support staff wants to restore | Has separate operation, authority, and criteria; not just resetting password |
 
-Trạng thái đã xóa phải được xem là một quyết định vòng đời có tác động tới quyền truy cập. Việc còn dữ liệu, còn nhận được email hoặc còn giữ phương tiện xác thực không tự tạo quyền quay lại tài khoản. Khi có khả năng phục hồi, khả năng đó cần được mô hình hóa riêng và chỉ cấp lại những quyền đã được chính sách hiện tại cho phép.
+The deleted state must be treated as a lifecycle decision impacting access rights. Having remaining data, still receiving emails, or still holding authenticators does not automatically grant permission to return to the account. When restoration capability exists, that capability must be modeled separately and re-issue only permissions permitted by current policy.

@@ -1,94 +1,94 @@
 # Subject
 
-Khi một API nhận yêu cầu “duyệt hóa đơn”, biết hành động và mã hóa đơn vẫn chưa đủ để quyết định cho phép. Hệ thống còn phải xác định **chủ thể nào đang yêu cầu hành động**, chủ thể đó thuộc phạm vi nào, đang sử dụng quyền gì và có được đại diện cho bên khác hay không.
+When an API receives a request to “approve an invoice”, knowing the action and the invoice ID is still not enough to decide whether to allow it. The system must also determine **which subject is requesting the action**, which scope that subject belongs to, what permissions it is using, and whether it is acting on behalf of another party.
 
-Trong mô hình kiểm soát truy cập, chủ thể đó thường được gọi là **subject**. Subject là một thành phần trung tâm của IAM: xác thực cung cấp căn cứ nhận diện chủ thể, RBAC và ABAC đánh giá quyền của chủ thể, còn quản lý phiên và vòng đời danh tính duy trì hoặc thu hồi căn cứ truy cập.
+In access control models, that entity is commonly called the **subject**. The subject is a central component of IAM: authentication provides the basis to identify the subject, RBAC and ABAC evaluate the subject’s permissions, and session management and identity lifecycle maintain or revoke the basis for access.
 
-Từ “subject” cũng xuất hiện trong token và các framework bảo mật với ý nghĩa cụ thể của từng mô hình. Vì vậy, cần phân biệt định nghĩa khái niệm với cách một sản phẩm hoặc giao thức biểu diễn nó.
+The term “subject” also appears in tokens and security frameworks with model-specific meanings. Therefore, it is necessary to distinguish the conceptual definition from how a product or protocol represents it.
 
-## 1. Subject trong một quyết định cấp quyền
+## 1. The subject in an authorization decision
 
-### 1.1. Chủ thể yêu cầu thực hiện hành động
+### 1.1. The entity requesting to perform an action
 
-Trong mô hình cấp quyền phổ biến, **subject là thực thể được đánh giá khi yêu cầu thực hiện một hành động trên tài nguyên**.
+In a common authorization model, **the subject is the entity being evaluated when requesting to perform an action on a resource**.
 
-Một quyết định có thể được mô tả như sau:
+A decision can be described as follows:
 
 ```text
 authorize(subject, action, resource, context)
-    → PERMIT hoặc DENY
+    → PERMIT or DENY
 ```
 
-Ví dụ:
+Example:
 
 ```text
-subject: Lan trong ngữ cảnh truy cập của tenant A
+subject: Lan in the access context of tenant A
 action: invoice.approve
-resource: hóa đơn invoice-9001 của tenant A
-context: thời điểm hiện tại, trạng thái phiên, mức xác thực
+resource: invoice invoice-9001 of tenant A
+context: current time, session state, authentication level
 ```
 
-Subject có thể đại diện cho con người, tiến trình, dịch vụ hoặc workload. Một số mô hình biểu diễn tiến trình đang thực thi là subject và liên kết nó với danh tính người dùng; mô hình ứng dụng khác trực tiếp biểu diễn người dùng là subject của quyết định.
+A subject can represent a human, a process, a service, or a workload. Some models represent the executing process as the subject and link it to a user identity; other application models directly represent the user as the subject of the decision.
 
-Điều cần xác định không phải tên lớp trong mã nguồn mà là: **quyền của thực thể nào đang được sử dụng để quyết định yêu cầu này?**
+What needs to be determined is not the class name in source code, but: **whose permissions are being used to decide this request?**
 
-### 1.2. Subject và resource có vai trò khác nhau
+### 1.2. Subject and resource have different roles
 
-Trong yêu cầu đọc hồ sơ của nhân viên Minh:
+In a request to read employee Minh’s profile:
 
-- Subject có thể là Lan, người đang gọi API.
-- Resource là hồ sơ của Minh.
-- Action là đọc hồ sơ.
-- Context có thể gồm tenant, quan hệ quản lý và thời điểm truy cập.
+- The subject may be Lan, who is calling the API.
+- The resource is Minh’s profile.
+- The action is reading the profile.
+- The context may include the tenant, management relationship, and access time.
 
-Không được lấy identifier của Minh trong URL rồi coi Minh là subject của yêu cầu. Người có dữ liệu được truy cập và người thực hiện truy cập là hai vị trí khác nhau trong quyết định.
+You must not take Minh’s identifier from the URL and treat Minh as the subject of the request. The person whose data is being accessed and the person performing the access occupy two different positions in the decision.
 
-Một thực thể có thể nằm ở các vị trí khác nhau trong những quyết định khác nhau. Account của Lan là subject khi Lan đọc tài liệu; bản ghi account đó lại có thể là resource khi quản trị viên thay đổi trạng thái của nó.
+An entity can occupy different positions in different decisions. Lan’s account is the subject when Lan reads a document; that same account record can be the resource when an administrator changes its status.
 
-### 1.3. Subject không đồng nghĩa đã được phép
+### 1.3. Being a subject does not mean being permitted
 
-Subject là đầu vào cho authorization, không phải kết quả cho phép.
+The subject is an input to authorization, not an allow result.
 
-Một subject đã xác thực vẫn có thể bị từ chối vì:
+An authenticated subject can still be denied because:
 
-- Thiếu quyền đối với hành động.
-- Không thuộc tenant của tài nguyên.
-- Account hoặc membership đã bị vô hiệu hóa.
-- Phiên không đáp ứng mức xác thực cần thiết.
-- Điều kiện ủy quyền không phù hợp.
-- Trạng thái nghiệp vụ của tài nguyên không cho phép thao tác.
+- Lacking permission for the action.
+- Not belonging to the resource’s tenant.
+- The account or membership has been disabled.
+- The session does not meet the required authentication level.
+- Delegation conditions do not match.
+- The business state of the resource does not allow the operation.
 
-Một số yêu cầu công khai cũng có subject chưa xác thực hoặc subject ẩn danh. Khi đó, hệ thống vẫn cấp quyền theo chính sách công khai; nó không cần giả tạo một người dùng đã đăng nhập.
+Some public requests also have an unauthenticated subject or an anonymous subject. In that case, the system still authorizes according to the public policy; it does not need to fabricate a logged-in user.
 
-## 2. Phân biệt subject với các khái niệm liên quan
+## 2. Distinguishing subject from related concepts
 
-| Khái niệm | Trọng tâm | Quan hệ với subject |
+| Concept | Focus | Relationship to subject |
 |---|---|---|
-| Identity | Biểu diễn một thực thể trong ngữ cảnh | Cung cấp định danh và thuộc tính để nhận diện chủ thể |
-| Account | Bản ghi do hệ thống quản lý | Có thể được ánh xạ thành chủ thể trong ngữ cảnh truy cập |
-| Principal | Danh tính được cơ chế bảo mật nhận diện | Thường cung cấp căn cứ danh tính cho subject |
-| Subject | Chủ thể mà mô hình hoặc quyết định đang đánh giá | Có thể gồm danh tính và thuộc tính cần cho quyết định |
-| Actor | Bên thực tế thực hiện một hành động hoặc lời gọi theo mô hình đang dùng | Có thể trùng với subject hoặc là bên gọi thay subject |
-| Client | Ứng dụng tham gia luồng giao thức hoặc gọi dịch vụ | Có thể là actor, chủ thể workload hoặc ứng dụng gọi thay người dùng |
-| Role | Tập quyền hoặc vị trí trong mô hình phân quyền | Được gán hoặc sử dụng trong ngữ cảnh của subject, có phạm vi |
-| Credential | Bằng chứng hoặc phương tiện tham gia xác thực/truy cập | Được kiểm tra để thiết lập ngữ cảnh; không phải bản thân chủ thể |
-| Session | Ngữ cảnh truy cập được duy trì qua nhiều tương tác | Mang liên kết tới chủ thể và dữ liệu xác thực của phiên |
+| Identity | Represents an entity within a context | Provides identifiers and attributes to identify the subject |
+| Account | A record managed by a system | Can be mapped to a subject in an access context |
+| Principal | An identity recognized by a security mechanism | Often provides the identity basis for the subject |
+| Subject | The entity being evaluated by the model or decision | May include the identity and attributes needed for the decision |
+| Actor | The party actually performing an action or call under the model in use | May be the same as the subject or the party calling on behalf of the subject |
+| Client | An application participating in a protocol flow or calling a service | May be an actor, a workload subject, or an application calling on behalf of a user |
+| Role | A set of permissions or a position in an authorization model | Assigned to or used within the subject’s context, with a scope |
+| Credential | Evidence or means used in authentication/access | Verified to establish context; not the subject itself |
+| Session | An access context maintained across multiple interactions | Carries links to the subject and session authentication data |
 
-Không có ánh xạ một–một bắt buộc giữa các khái niệm này.
+There is no mandatory one-to-one mapping among these concepts.
 
-Ví dụ, cùng một người có account thường và account quản trị. Hai yêu cầu từ hai account đó có thể tạo hai subject với quyền khác nhau. Việc cùng liên quan tới một người không khiến quyền tự hợp nhất.
+For example, the same person may have a regular account and an administrative account. Two requests from those two accounts can produce two subjects with different permissions. Being associated with the same person does not automatically merge their permissions.
 
-Trong một framework, `principal` có thể là đối tượng đại diện trực tiếp cho người dùng. Trong Java JAAS, `Subject` có thể chứa nhiều `Principal` cùng thông tin xác thực. Một mô hình policy lại có thể dùng subject như một tập thuộc tính được đưa vào bộ đánh giá quyền.
+In one framework, `principal` may be the object directly representing the user. In Java JAAS, `Subject` can contain multiple `Principal` objects along with authentication information. A policy model may also use subject as a set of attributes passed into the permission evaluator.
 
-Vì vậy, không nên đặt quy tắc tổng quát “subject luôn bằng principal” hoặc “subject luôn là một hàng user”. Cần ghi rõ cách ánh xạ trong hệ thống cụ thể.
+Therefore, you should not establish a blanket rule that “subject always equals principal” or “subject is always a user row”. The mapping must be documented for the specific system.
 
-Một số nền tảng còn cho phép nhận một role để tạo danh tính phiên hiệu lực. Trong trường hợp đó, phải đọc ngữ nghĩa của nền tảng: role trong cấu hình RBAC và principal của phiên được cấp từ role không phải cùng một loại đối tượng, dù tên gọi có liên quan.
+Some platforms also allow assuming a role to create an effective session identity. In that case, you must read the platform’s semantics: a role in RBAC configuration and a session principal issued from that role are not the same kind of object, even though their names are related.
 
-## 3. Những loại subject thường gặp
+## 3. Common types of subjects
 
-### 3.1. Chủ thể con người
+### 3.1. Human subjects
 
-Subject có thể là một người dùng đã được ánh xạ vào account nội bộ, chẳng hạn:
+A subject can be a user mapped to an internal account, for example:
 
 ```text
 type: human
@@ -96,13 +96,13 @@ account_id: account-2048
 tenant_id: tenant-a
 ```
 
-Ứng dụng sử dụng identifier ổn định để tham chiếu. Tên hiển thị hoặc email không nên là căn cứ duy nhất vì có thể thay đổi, trùng nhau hoặc được tái cấp.
+Applications use stable identifiers for references. Display names or email addresses should not be the sole basis because they can change, collide, or be reassigned.
 
-Đăng nhập thành công không tự chứng minh mọi thuộc tính về người dùng. Một account có mật khẩu hợp lệ không có nghĩa danh tính pháp lý đã được xác minh hoặc phòng ban tự khai báo là chính xác.
+A successful login does not automatically prove every attribute about the user. An account with a valid password does not mean the legal identity has been verified or a self-declared department is accurate.
 
-### 3.2. Chủ thể workload
+### 3.2. Workload subjects
 
-Một tác vụ xuất báo cáo hoặc dịch vụ xử lý hóa đơn có thể gọi API mà không có người dùng đang tương tác.
+A report export job or an invoice processing service can call an API without an interactive user.
 
 ```text
 type: workload
@@ -110,13 +110,13 @@ workload_id: workload-invoice-exporter
 environment: production
 ```
 
-Quyền của workload cần được quản lý theo mục đích, môi trường, chủ sở hữu vận hành và phạm vi tài nguyên. Không dùng credential cá nhân của lập trình viên để biến mọi tác vụ nền thành hành động của người đó.
+Workload permissions need to be managed by purpose, environment, operational owner, and resource scope. Do not use a developer’s personal credentials so that every background job turns into an action by that person.
 
-Chủ sở hữu workload chịu trách nhiệm quản trị danh tính; quan hệ này không tự cấp cho workload toàn bộ quyền của người sở hữu.
+The workload owner is responsible for identity governance; this relationship does not automatically grant the workload all of the owner’s permissions.
 
-### 3.3. Chủ thể ẩn danh
+### 3.3. Anonymous subjects
 
-Một trang công khai có thể cho phép đọc mà không cần account đã xác thực.
+A public page may allow reading without an authenticated account.
 
 ```text
 type: anonymous
@@ -124,44 +124,44 @@ authentication_state: unauthenticated
 account_id: absent
 ```
 
-Subject ẩn danh có thể là một đối tượng dùng chung để áp chính sách. Nó không phân biệt từng khách và không nên được dùng làm khóa sở hữu dữ liệu tạm.
+An anonymous subject can be a shared object used to apply policy. It does not distinguish individual visitors and should not be used as an ownership key for temporary data.
 
-Nếu chức năng cần phiên khách, ngữ cảnh phiên phải được quản lý riêng. Có cookie phiên khách không có nghĩa hệ thống đã xác thực danh tính account của người đang dùng trình duyệt.
+If a feature needs a guest session, the session context must be managed separately. Having a guest session cookie does not mean the system has authenticated the account identity of the person using the browser.
 
-### 3.4. Chủ thể trong một lời gọi được ủy quyền
+### 3.4. Subjects in a delegated call
 
-Ứng dụng báo cáo có thể gọi API thay Lan. Khi đó, cần giữ được cả:
+A reporting application may call an API on Lan’s behalf. In that case, it is necessary to preserve all of the following:
 
-- Danh tính người dùng được đại diện.
-- Danh tính ứng dụng thực hiện lời gọi.
-- Phạm vi quyền được ủy quyền.
-- Tài nguyên và tenant đích.
-- Các điều kiện liên quan của phiên hoặc luồng ủy quyền.
+- The identity of the represented user.
+- The identity of the application making the call.
+- The delegated permission scope.
+- The target resource and tenant.
+- Relevant conditions of the session or delegation flow.
 
-Không nên ép mọi thông tin này vào một trường `userId` rồi bỏ phần còn lại. Trong một mô hình, Lan là subject hiệu lực và ứng dụng là actor; mô hình khác có thể đánh giá nhiều chủ thể hoặc nhiều chính sách liên tiếp.
+Do not force all of this information into a single `userId` field and discard the rest. In one model, Lan is the effective subject and the application is the actor; another model may evaluate multiple subjects or multiple policies in sequence.
 
-Quan trọng là không làm mất thông tin cần thiết để quyết định và giải thích quyền.
+What matters is not losing the information needed to decide and explain permissions.
 
-## 4. Subject context: danh tính đi cùng phạm vi và căn cứ
+## 4. Subject context: identity together with scope and basis
 
-### 4.1. Không chỉ có một chuỗi identifier
+### 4.1. More than a single identifier string
 
-Một chuỗi `2048` không đủ nếu nó có thể thuộc nhiều issuer, tenant hoặc loại chủ thể.
+A string `2048` is not enough if it can belong to multiple issuers, tenants, or subject types.
 
-Ngữ cảnh subject thường cần xác định:
+Subject context typically needs to identify:
 
-- Loại chủ thể.
-- Identifier ổn định và miền định danh.
-- Account hoặc danh tính nội bộ được ánh xạ.
-- Trạng thái xác thực.
-- Membership và phạm vi tổ chức liên quan.
-- Thuộc tính có nguồn tin cậy.
-- Ngữ cảnh ủy quyền hoặc actor, nếu có.
-- Liên kết tới thông tin phiên cần cho chính sách.
+- Subject type.
+- Stable identifier and identity domain.
+- Mapped internal account or identity.
+- Authentication state.
+- Relevant memberships and organizational scopes.
+- Attributes from trusted sources.
+- Delegation or actor context, if any.
+- Links to session information needed for policy.
 
-Không phải mọi dữ liệu phải nằm trực tiếp trong cùng một đối tượng. Một số giá trị có thể được tra cứu khi đánh giá quyền. Điều quan trọng là nguồn và ý nghĩa của từng giá trị phải rõ ràng.
+Not all data has to reside directly in the same object. Some values can be looked up during permission evaluation. What matters is that the source and meaning of each value are clear.
 
-### 4.2. Ví dụ ngữ cảnh đã được thiết lập phía server
+### 4.2. Example of server-established context
 
 ```json
 {
@@ -187,91 +187,91 @@ Không phải mọi dữ liệu phải nằm trực tiếp trong cùng một đ�
 }
 ```
 
-Đây là cấu trúc minh họa, không phải schema token hoặc chuẩn IAM bắt buộc. Tên `application-profile-basic` là nhãn chính sách nội bộ trong ví dụ, không phải một mức bảo đảm tiêu chuẩn.
+This is an illustrative structure, not a mandatory token schema or IAM standard. The name `application-profile-basic` is an internal policy label in the example, not a standardized assurance level.
 
-Các dữ liệu trên chỉ có ý nghĩa bảo mật sau khi được thiết lập từ cơ chế xác thực, ánh xạ và tra cứu đáng tin cậy. Cùng một JSON do client tự gửi không tạo ra subject đáng tin.
+The data above only has security meaning after being established from trusted authentication, mapping, and lookup mechanisms. The exact same JSON sent by the client does not create a trustworthy subject.
 
-### 4.3. Thuộc tính cần có nguồn và độ mới phù hợp
+### 4.3. Attributes need appropriate sources and freshness
 
-ABAC có thể dùng phòng ban hoặc trạng thái làm việc của subject. Khi đó cần biết:
+ABAC may use the subject’s department or employment status. In that case, you need to know:
 
-- Nguồn nào có thẩm quyền quản lý thuộc tính.
-- Giá trị đã được kiểm tra hoặc đồng bộ thế nào.
-- Giá trị có thể cũ tối đa bao lâu.
-- Điều gì xảy ra nếu nguồn lỗi hoặc thuộc tính thiếu.
-- Người dùng có được tự chỉnh sửa thuộc tính đó không.
+- Which source is authoritative for the attribute.
+- How the value was verified or synchronized.
+- How stale the value is allowed to be at most.
+- What happens if the source fails or the attribute is missing.
+- Whether the user is allowed to edit that attribute themselves.
 
-Không dùng `department=finance` trong request body để kết luận người gọi thuộc phòng tài chính. Một thuộc tính hiện diện trong token cũng cần được kiểm tra về nguồn phát hành và thẩm quyền trước khi dùng cho chính sách.
+Do not use `department=finance` in the request body to conclude the caller belongs to the finance department. An attribute present in a token must also be checked for its issuer and authority before being used in policy.
 
-### 4.4. Tách danh tính ổn định khỏi dữ liệu thay đổi
+### 4.4. Separating stable identity from mutable data
 
-Identifier của subject có thể ổn định trong khi role, membership, trạng thái account hoặc mức xác thực của phiên thay đổi.
+A subject’s identifier can remain stable while roles, memberships, account status, or session authentication level change.
 
-Nếu nhúng mọi quyền vào một token dài hạn rồi không có cách cập nhật hay giới hạn dữ liệu cũ, việc thu hồi quyền có thể không có hiệu lực như mong đợi.
+If you embed all permissions into a long-lived token without a way to update or bound stale data, permission revocation may not take effect as expected.
 
-Một thiết kế rõ ràng nên xác định đâu là dữ liệu ổn định, đâu là dữ liệu cần kiểm tra hiện hành và đâu là dữ liệu chấp nhận có độ trễ trong giới hạn nhất định.
+A clear design should define which data is stable, which data must be checked live, and which data can tolerate staleness within a defined bound.
 
-## 5. Thiết lập subject từ một yêu cầu
+## 5. Establishing the subject from a request
 
-### 5.1. Ranh giới tin cậy
+### 5.1. Trust boundaries
 
-Client có thể gửi username, account ID hoặc tenant muốn truy cập. Những giá trị đó giúp mô tả yêu cầu, nhưng không tự thiết lập danh tính của người gọi.
+A client can send a username, account ID, or target tenant to access. Those values help describe the request, but do not establish the caller’s identity on their own.
 
-Một luồng có xác thực thường gồm:
+An authenticated flow typically includes:
 
-1. Nhận bằng chứng qua cơ chế mà endpoint hỗ trợ.
-2. Kiểm tra bằng chứng và các điều kiện sử dụng.
-3. Xác định danh tính hoặc principal mà cơ chế xác thực cung cấp.
-4. Ánh xạ sang subject nội bộ theo chính sách.
-5. Kiểm tra trạng thái và các quan hệ liên quan.
-6. Đánh giá quyền cho hành động và tài nguyên cụ thể.
-7. Ghi nhận quyết định với các định danh cần thiết.
+1. Receiving evidence through the mechanism supported by the endpoint.
+2. Verifying the evidence and its usage conditions.
+3. Identifying the identity or principal provided by the authentication mechanism.
+4. Mapping to an internal subject according to policy.
+5. Checking current status and relevant relationships.
+6. Evaluating permissions for the specific action and resource.
+7. Recording the decision with the necessary identifiers.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu và bằng chứng truy cập] --> B[Kiểm tra xác thực]
-    B --> C[Danh tính tin cậy từ cơ chế đã cấu hình]
-    C --> D[Ánh xạ sang subject nội bộ]
-    D --> E[Xác định trạng thái và phạm vi liên quan]
-    E --> F[Đánh giá subject, action, resource, context]
-    F --> G[Cho phép hoặc từ chối]
-    G --> H[Ghi nhận kiểm toán]
+    A[Request and access evidence] --> B[Verify authentication]
+    B --> C[Trusted identity from configured mechanism]
+    C --> D[Map to internal subject]
+    D --> E[Determine relevant status and scope]
+    E --> F[Evaluate subject, action, resource, context]
+    F --> G[Permit or deny]
+    G --> H[Record audit]
 ```
 
-Đây là mô hình trách nhiệm, không bắt buộc mọi kiến trúc phải có một dịch vụ riêng cho mỗi bước.
+This is a responsibility model; it does not require every architecture to have a separate service for each step.
 
-### 5.2. Credential thiếu và credential lỗi không phải cùng một trạng thái
+### 5.2. Missing credentials and invalid credentials are not the same state
 
-Nếu endpoint cho phép công khai và request không có credential, hệ thống có thể tạo subject ẩn danh.
+If an endpoint allows public access and the request has no credential, the system may create an anonymous subject.
 
-Nếu endpoint yêu cầu xác thực, thiếu credential phải được xử lý theo hợp đồng xác thực của endpoint.
+If an endpoint requires authentication, missing credentials must be handled according to the endpoint’s authentication contract.
 
-Nếu client gửi credential không hợp lệ, hệ thống không được lấy các claim chưa xác minh từ đó để thiết lập subject. Endpoint có xác thực tùy chọn cần quy định rõ có tiếp tục phục vụ phần công khai hay trả lỗi; không được giữ lại một phần quyền từ credential đã kiểm tra thất bại.
+If the client sends an invalid credential, the system must not extract unverified claims from it to establish a subject. Endpoints with optional authentication must clearly specify whether to continue serving the public portion or return an error; partial permissions must never be retained from a credential that failed verification.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
-Token không hợp lệ
-    nhưng vẫn đọc account_id từ phần payload
-    rồi tạo subject "đã đăng nhập"
+Invalid token
+    yet still read account_id from the payload
+    and create a "logged-in" subject
 ```
 
-Đọc được dữ liệu và tin cậy dữ liệu là hai việc khác nhau.
+Being able to read data and trusting data are two different things.
 
-### 5.3. Không nhận subject trực tiếp từ header tùy ý
+### 5.3. Do not accept a subject directly from an arbitrary header
 
 ```http
 POST /api/invoices/invoice-9001/approve
 X-Subject-Id: account-admin
 ```
 
-Nếu client được tự đặt header này, server không được coi nó là bằng chứng người gọi có danh tính `account-admin`.
+If a client is allowed to set this header itself, the server must not treat it as proof that the caller has the identity `account-admin`.
 
-Một hệ thống có gateway tin cậy có thể truyền ngữ cảnh bảo mật qua header hoặc thông điệp nội bộ, nhưng cần bảo vệ quan hệ đó: xác thực bên truyền, kiểm soát đường đi và ngăn việc giả mạo hoặc bỏ qua gateway.
+A system with a trusted gateway may pass security context via headers or internal messages, but that relationship must be protected: authenticate the sender, control the routing path, and prevent spoofing or gateway bypass.
 
-Tên header không tạo ra sự tin cậy. Nguồn đã xác thực và hợp đồng truyền dữ liệu mới xác định giá trị có thể dùng.
+A header name does not create trust. An authenticated source and a data-passing contract determine which values can be used.
 
-### 5.4. Giả mã cho một ứng dụng hóa đơn
+### 5.4. Pseudocode for an invoice application
 
 ```text
 function approveInvoice(request, invoiceId):
@@ -306,15 +306,15 @@ function approveInvoice(request, invoiceId):
     recordSuccessfulAction()
 ```
 
-Giả mã mô tả một ứng dụng yêu cầu chủ thể được ánh xạ và có membership tại tenant của hóa đơn. Mô hình workload hoặc truy cập công khai có thể cần chính sách khác.
+The pseudocode describes an application that requires a mapped subject with an active membership in the invoice’s tenant. A workload or public access model may require a different policy.
 
-Các trường `trustedActor`, `trustedDelegation` chỉ được sử dụng nếu hệ thống có cơ chế tin cậy để thiết lập chúng. Không thể bổ sung một trường vào request rồi mặc định thông tin đã có hiệu lực bảo mật.
+The fields `trustedActor` and `trustedDelegation` may only be used if the system has a trusted mechanism to establish them. You cannot add a field to a request and assume the information automatically has security validity.
 
-## 6. Subject trong RBAC và ABAC
+## 6. Subject in RBAC and ABAC
 
-### 6.1. RBAC: quyền qua role, có phạm vi
+### 6.1. RBAC: permissions via roles, with scope
 
-Trong RBAC, subject thường được gán role trực tiếp hoặc thông qua nhóm, membership hay quan hệ tương tự.
+In RBAC, a subject is typically assigned roles directly or via groups, memberships, or similar relationships.
 
 ```text
 Subject: account-2048
@@ -322,238 +322,238 @@ Role: invoice_viewer
 Scope: tenant-a
 ```
 
-Khi subject yêu cầu đọc hóa đơn thuộc tenant A, hệ thống kiểm tra role có cung cấp quyền đọc trong phạm vi đó không.
+When the subject requests to read an invoice belonging to tenant A, the system checks whether the role grants read permission within that scope.
 
-Nếu cùng account có role `invoice_approver` tại tenant B, role này không tự có hiệu lực với hóa đơn của tenant A.
+If the same account has the `invoice_approver` role in tenant B, this role does not automatically take effect for tenant A’s invoices.
 
-Một cách mô hình hóa sai là lấy hợp tất cả role của mọi tenant rồi đặt vào subject mà không giữ phạm vi:
+A flawed modeling approach is taking the union of all roles across all tenants and placing them on the subject without preserving scope:
 
 ```text
 subject.roles = [invoice_viewer, invoice_approver]
 ```
 
-Nếu chính sách chỉ nhìn tên role, subject có thể nhận quyền ở nơi chưa được cấp. Cần giữ hoặc tra cứu được quan hệ giữa subject, role và phạm vi áp dụng.
+If policy only inspects role names, the subject can receive permissions where none were granted. The relationship between subject, role, and applicable scope must be preserved or looked up.
 
-### 6.2. ABAC: thuộc tính của subject kết hợp tài nguyên và ngữ cảnh
+### 6.2. ABAC: subject attributes combined with resource and context
 
-Một chính sách minh họa:
+An illustrative policy:
 
 ```text
-Cho phép invoice.read khi:
+Allow invoice.read when:
   subject.type == "human"
-  và membership.status == "active"
-  và membership.tenant_id == resource.tenant_id
-  và subject.department == resource.department
-  và subject có quyền invoice.read trong phạm vi tài nguyên
+  and membership.status == "active"
+  and membership.tenant_id == resource.tenant_id
+  and subject.department == resource.department
+  and subject has invoice.read permission within the resource scope
 ```
 
-Ở đây, thuộc tính phòng ban không thay thế mọi kiểm tra còn lại. Việc cùng phòng ban không tự tạo quyền đọc mọi tài nguyên.
+Here, the department attribute does not replace all other checks. Being in the same department does not by itself create permission to read every resource.
 
-ABAC cũng có thể áp dụng cho workload, chẳng hạn kiểm tra môi trường triển khai, loại dịch vụ hoặc phạm vi dữ liệu được cho phép. Những thuộc tính này phải được thiết lập từ nguồn mà chính sách tin cậy.
+ABAC can also apply to workloads, such as checking deployment environment, service type, or permitted data scope. These attributes must be established from a source trusted by the policy.
 
-Khi thuộc tính bắt buộc bị thiếu, không nên mặc định thành giá trị rộng hơn như “mọi tenant” hoặc “mọi phòng ban”. Chính sách cần quy định cách xử lý thiếu dữ liệu.
+When a required attribute is missing, you should not default to a broader value such as “all tenants” or “all departments”. The policy must specify how missing data is handled.
 
-### 6.3. Điều kiện xác thực thuộc ngữ cảnh, không phải quyền cố định
+### 6.3. Authentication conditions belong to context, not fixed permissions
 
-Một hành động nhạy cảm có thể yêu cầu xác thực bổ sung hoặc xác thực gần đây.
+A sensitive action may require additional authentication or recent authentication.
 
-Ví dụ:
+Example:
 
 ```text
-Subject có quyền invoice.approve
-nhưng phiên hiện tại chưa đáp ứng điều kiện xác thực bổ sung
-    → chưa cho thực hiện hành động
+Subject has invoice.approve permission
+but current session does not meet the additional authentication condition
+    → do not allow performing the action yet
 ```
 
-Sau khi hoàn tất MFA theo cơ chế được hỗ trợ, subject vẫn là chủ thể đó, nhưng ngữ cảnh xác thực thay đổi. Hệ thống cần đánh giá lại chính sách.
+After completing MFA via a supported mechanism, the subject remains the same entity, while the authentication context changes. The system needs to re-evaluate the policy.
 
-Không nên coi `mfa_enabled=true` trong hồ sơ là bằng chứng phiên hiện tại đã hoàn tất MFA. Đăng ký phương thức MFA và sử dụng thành công phương thức đó trong một luồng xác thực là hai sự kiện khác nhau.
+`mfa_enabled=true` in a profile should not be treated as proof that the current session has completed MFA. Registering an MFA method and successfully using that method in an authentication flow are two different events.
 
-Cũng không nên biến việc hoàn tất MFA thành một role quản trị vĩnh viễn. Quyền và mức bảo đảm xác thực là các thành phần riêng của quyết định.
+Nor should completing MFA be turned into a permanent administrative role. Permissions and authentication assurance level are separate components of the decision.
 
-## 7. Subject và actor trong ủy quyền
+## 7. Subject and actor in delegation
 
-### 7.1. Khi hai bên trùng nhau
+### 7.1. When both parties are the same
 
-Trong một mô hình ứng dụng đơn giản, Lan đăng nhập trực tiếp rồi tự yêu cầu đọc hóa đơn. Log có thể ghi subject là Lan và không cần một actor riêng nếu không có ngữ nghĩa bổ sung.
+In a simple application model, Lan logs in directly and requests to read an invoice herself. Logs can record Lan as the subject and do not need a separate actor if there is no additional semantics.
 
-Tuy nhiên, ứng dụng vẫn có thể ghi client hoặc kênh truy cập để phục vụ vận hành. Client không nhất thiết là một người dùng khác.
+However, the application can still record the client or access channel for operational purposes. A client is not necessarily a different user.
 
-### 7.2. Khi ứng dụng gọi thay người dùng
+### 7.2. When an application calls on behalf of a user
 
-Ứng dụng báo cáo gọi API thay Lan:
+The reporting application calls the API on Lan’s behalf:
 
 ```text
-Subject hiệu lực: account của Lan
-Actor/client: ứng dụng báo cáo
-Phạm vi ủy quyền: invoice.read
-Tài nguyên: hóa đơn của tenant A
+Effective subject: Lan's account
+Actor/client: reporting application
+Delegation scope: invoice.read
+Resource: tenant A's invoice
 ```
 
-Trong ví dụ này, quyết định đọc cần xét đồng thời:
+In this example, the read decision needs to consider simultaneously:
 
-- Lan có quyền đọc tài nguyên đó không.
-- Ứng dụng có được phép sử dụng quyền đọc thay Lan trong luồng này không.
-- Phạm vi ủy quyền có bao gồm hành động không.
-- Các ràng buộc tenant, tài nguyên và ngữ cảnh có được đáp ứng không.
+- Whether Lan has permission to read that resource.
+- Whether the application is allowed to use read permission on Lan’s behalf in this flow.
+- Whether the delegation scope includes the action.
+- Whether tenant, resource, and context constraints are satisfied.
 
-Không cộng quyền của Lan với quyền của ứng dụng để tạo ra quyền rộng hơn ngoài ý định ủy quyền. Đây là các ràng buộc cần được thỏa mãn theo mô hình đã chọn, không phải một công thức hợp quyền áp dụng cho mọi loại grant và mọi API.
+Do not add Lan’s permissions and the application’s permissions together to create broader authority beyond the intended delegation. These are constraints that must be satisfied under the chosen model, not a permission-union formula applicable to every grant type and every API.
 
-Nếu ứng dụng được ủy quyền đọc, việc Lan có quyền xóa không tự cho ứng dụng quyền xóa.
+If the application is delegated read permission, the fact that Lan has delete permission does not grant the application delete permission.
 
-### 7.3. Khi dịch vụ dùng quyền riêng
+### 7.3. When a service uses its own permissions
 
-Một tác vụ nền có thể sử dụng danh tính workload để đọc dữ liệu tổng hợp theo chính sách dành riêng cho dịch vụ.
+A background job can use a workload identity to read aggregated data under a service-specific policy.
 
-Khi đó, subject có thể là workload; không nhất thiết tồn tại một người dùng được đại diện.
+In that case, the subject may be the workload; a represented user does not necessarily exist.
 
-Không được tự đặt subject thành người tạo tác vụ để tránh thiết kế quyền workload. Nếu việc tạo tác vụ cần quyền của con người, có thể có hai quyết định riêng:
+Do not automatically set the subject to the person who created the job to avoid designing workload permissions. If creating the job requires a human’s permission, there can be two separate decisions:
 
-1. Người dùng có được tạo hoặc cấu hình tác vụ không?
-2. Workload có được thực hiện thao tác dữ liệu khi tác vụ chạy không?
+1. Is the user allowed to create or configure the job?
+2. Is the workload allowed to perform the data operation when the job runs?
 
-Hai quyết định diễn ra ở hai thời điểm và không nhất thiết sử dụng cùng subject.
+The two decisions occur at two different times and do not necessarily use the same subject.
 
-### 7.4. Mạo danh có kiểm soát cần giữ người thực hiện thật
+### 7.4. Controlled impersonation must preserve the actual actor
 
-Một công cụ hỗ trợ có thể cho nhân viên được cấp quyền mở giao diện theo ngữ cảnh khách hàng.
+A support tool may allow authorized staff to open the interface in a customer’s context.
 
-Nếu hệ thống chỉ thay subject thành account khách hàng rồi bỏ danh tính nhân viên hỗ trợ, log sẽ khiến hành động trông như do khách hàng tự thực hiện.
+If the system merely replaces the subject with the customer’s account and drops the support staff’s identity, logs will make the action look as if the customer performed it themselves.
 
-Một mô hình kiểm toán cần giữ được:
+An auditable model needs to preserve:
 
 ```text
-Effective subject: account khách hàng
-Actual actor: account nhân viên hỗ trợ
+Effective subject: customer account
+Actual actor: support staff account
 Mode: controlled impersonation
-Scope: tập thao tác được cho phép
-Approval/reference: căn cứ vận hành nếu cần
+Scope: set of permitted operations
+Approval/reference: operational basis if required
 ```
 
-Không phải sản phẩm nào cũng dùng cùng tên field hoặc cùng cơ chế token. Điều bắt buộc về mặt thiết kế là không mất danh tính thực hiện và không cho quyền mạo danh lan ra ngoài phạm vi được cấp.
+Not every product uses the same field names or token mechanisms. What is mandatory from a design standpoint is not losing the actual acting identity and not letting impersonation authority leak beyond the granted scope.
 
-## 8. Subject trong token không phải luôn là subject của mọi quyết định
+## 8. The subject in a token is not always the subject of every decision
 
-### 8.1. Claim sub phải được đọc theo loại token
+### 8.1. The sub claim must be read according to token type
 
-Trong một ID token OIDC hợp lệ, `sub` định danh người dùng tại issuer theo ngữ cảnh cấp token. Để liên kết danh tính ngoài, ứng dụng thường cần cặp `iss` và `sub`, không chỉ `sub` trần.
+In a valid OIDC ID token, `sub` identifies the user at the issuer within the token issuance context. To link an external identity, an application usually needs the pair `iss` and `sub`, not a bare `sub`.
 
-Identifier này không mặc định là:
+This identifier is not by default:
 
-- Account ID nội bộ của ứng dụng.
+- The application’s internal account ID.
 - Email.
 - Role.
 - Tenant ID.
 - Client ID.
-- Identifier phiên.
+- Session identifier.
 
-Issuer có thể cấp subject dạng pairwise, khiến cùng một người được biểu diễn bằng các giá trị subject khác nhau ở các ngữ cảnh client phù hợp. Không tự gộp hoặc liên kết account chỉ dựa trên giả định mọi ứng dụng sẽ thấy cùng một chuỗi `sub`.
+An issuer may issue pairwise subjects, causing the same person to be represented by different subject values in appropriate client contexts. Do not automatically merge or link accounts based on the assumption that every application will see the same `sub` string.
 
-### 8.2. Access token có ngữ nghĩa riêng
+### 8.2. Access tokens have their own semantics
 
-Chủ thể được mô tả trong access token có thể là người dùng hoặc ứng dụng/workload, tùy luồng và quy ước của hệ thống phát hành.
+The subject described in an access token may be a user or an application/workload, depending on the flow and the issuing system’s conventions.
 
-Không áp nghĩa của `sub` trong ID token cho mọi access token. Một access token cũng có thể là chuỗi opaque, không phải JWT để API tự đọc.
+Do not apply the ID token’s meaning of `sub` to every access token. An access token can also be an opaque string rather than a JWT for the API to read directly.
 
-API phải biết:
+An API must know:
 
-- Loại token nào được chấp nhận.
-- Issuer và mục đích sử dụng nào được tin.
-- Token có dành cho API này không.
-- Cách xác định subject và client/actor theo hợp đồng.
-- Cách diễn giải scope và các ràng buộc liên quan.
-- Cách ánh xạ vào chính sách nội bộ.
+- Which token types are accepted.
+- Which issuers and intended usages are trusted.
+- Whether the token is intended for this API.
+- How to determine the subject and client/actor under the contract.
+- How to interpret scopes and related constraints.
+- How to map into internal policy.
 
-ID token phục vụ kết quả xác thực tại client trong OIDC; không dùng làm token truy cập API chỉ vì nó chứa thông tin người dùng.
+An ID token serves as the authentication result at the client in OIDC; do not use it as an API access token merely because it contains user information.
 
-### 8.3. Từ token tới subject là một bước có chính sách
+### 8.3. From token to subject is a policy step
 
-Ví dụ:
+Example:
 
 ```text
-Token đã được kiểm tra hợp lệ
+Validated token
     ↓
-Danh tính ngoài theo issuer và subject
+External identity by issuer and subject
     ↓
-Ánh xạ account hoặc workload được ứng dụng chấp nhận
+Account or workload mapping accepted by the application
     ↓
-Kiểm tra trạng thái và quan hệ hiện hành
+Current status and relationship checks
     ↓
-Subject context cho quyết định cụ thể
+Subject context for the specific decision
 ```
 
-Một chữ ký hợp lệ hỗ trợ xác minh nguồn và tính toàn vẹn theo cơ chế đang dùng. Nó không tự bảo đảm issuer có thẩm quyền cấp mọi role trong ứng dụng.
+A valid signature helps verify the source and integrity under the mechanism in use. It does not by itself guarantee the issuer has authority to grant every role inside the application.
 
-Tương tự, `aud` mô tả bên nhận dự kiến theo ngữ nghĩa token; nó không phải danh tính của người gọi và không thay cho kiểm tra quyền đối với tài nguyên.
+Similarly, `aud` describes the intended recipient under token semantics; it is not the caller’s identity and does not replace permission checks on the resource.
 
-## 9. Vòng đời subject context và thay đổi quyền
+## 9. Lifecycle of subject context and permission changes
 
-### 9.1. Subject tồn tại trong một ngữ cảnh xử lý
+### 9.1. A subject exists within a processing context
 
-Account có thể tồn tại nhiều năm, nhưng subject context của một yêu cầu là biểu diễn được sử dụng tại một thời điểm xử lý.
+An account can exist for years, whereas the subject context of a request is the representation used at a single processing point in time.
 
-Một ứng dụng có thể khôi phục thông tin từ phiên để tạo subject context mới cho mỗi request. Các dữ liệu như role hoặc membership có thể được lấy từ cache, token hoặc nguồn quyền hiện hành theo thiết kế.
+An application may restore information from a session to build a new subject context for each request. Data such as roles or memberships may be retrieved from cache, tokens, or the authoritative permission source depending on the design.
 
-Do đó, cần quy định rõ:
+Accordingly, it is necessary to specify clearly:
 
-- Giá trị nào được giữ từ thời điểm đăng nhập.
-- Giá trị nào được kiểm tra lại khi xử lý yêu cầu.
-- Cache có thời hạn và cơ chế cập nhật ra sao.
-- Trạng thái account hoặc membership bị thu hồi ảnh hưởng thế nào.
-- Hệ thống có thể chấp nhận dữ liệu cũ trong bao lâu.
+- Which values are retained from login time.
+- Which values are re-checked when processing a request.
+- What lifetime and invalidation/update mechanism caches have.
+- How a revoked account or membership status takes effect.
+- How long the system can tolerate stale data.
 
-Việc một người vẫn là cùng subject về identifier không có nghĩa họ luôn giữ cùng tập quyền.
+A person remaining the same subject by identifier does not mean they always keep the same set of permissions.
 
-### 9.2. Thu hồi account không tự thu hồi mọi ngữ cảnh đã cấp
+### 9.2. Revoking an account does not automatically revoke all issued contexts
 
-Giả sử Lan đăng nhập lúc 09:00, bị vô hiệu hóa lúc 09:10 và gửi một token còn hạn lúc 09:12.
+Suppose Lan logs in at 09:00, is disabled at 09:10, and sends a still-unexpired token at 09:12.
 
-Nếu API chỉ dựa vào dữ liệu trong token mà không có cơ chế cập nhật hoặc thu hồi phù hợp, yêu cầu có thể tiếp tục được chấp nhận.
+If the API relies solely on data inside the token without an appropriate update or revocation mechanism, the request may continue to be accepted.
 
-Một thiết kế cần xem xét account, session, refresh token, access token, cache quyền và các bản sao dữ liệu ở hệ thống liên kết.
+A design must consider accounts, sessions, refresh tokens, access tokens, permission caches, and data replicas in connected systems.
 
-Không nên báo “thu hồi tức thì” chỉ vì trạng thái ở một bảng đã đổi. Cần xác định nơi ra quyết định cấp quyền đã nhận hoặc kiểm tra thay đổi bằng cách nào.
+You should not claim “instant revocation” merely because status changed in one table. You must determine how the authorization decision point receives or checks the change.
 
-### 9.3. Giữ ngữ cảnh tách biệt giữa các yêu cầu
+### 9.3. Keep contexts isolated between requests
 
-Một subject context có quyền phải được gắn đúng yêu cầu và có vòng đời rõ ràng.
+A privileged subject context must be bound to the right request and have a clear lifecycle.
 
-Ví dụ nguy hiểm là lưu người dùng hiện tại vào biến dùng chung cho toàn ứng dụng:
+A dangerous example is storing the current user in an application-wide shared variable:
 
 ```text
 global currentSubject = subjectOfLatestRequest
 ```
 
-Hai request đồng thời có thể dùng nhầm subject. Hệ thống có thể ghi dữ liệu của Lan thành hành động của Minh hoặc áp quyền quản trị cho request khác.
+Two concurrent requests can use the wrong subject. The system might record Lan’s data as Minh’s action or apply administrative permissions to another request.
 
-Nên dùng cơ chế quản lý ngữ cảnh của framework và hiểu cách nó hoạt động với xử lý bất đồng bộ. Việc truyền ngữ cảnh sang luồng, tác vụ hoặc callback không được dựa vào giả định rằng “current user” luôn tự đi theo.
+You should use the framework’s context management mechanism and understand how it behaves with asynchronous processing. Propagating context to threads, tasks, or callbacks must not rely on an assumption that “current user” always follows along automatically.
 
-Trong phạm vi đánh giá một yêu cầu, hạn chế thay đổi tùy ý identifier, actor hoặc membership của subject. Nếu cần đổi ngữ cảnh, phải có bước chuyển rõ ràng và được kiểm soát.
+Within the evaluation of a single request, avoid arbitrarily mutating the subject’s identifier, actor, or membership. If a context switch is needed, there must be an explicit, controlled transition step.
 
-### 9.4. Với tác vụ trong hàng đợi, phân biệt người yêu cầu và chủ thể thực thi
+### 9.4. For queued tasks, distinguish the requester from the executing subject
 
-Một người dùng có thể tạo yêu cầu xuất báo cáo, còn worker thực hiện sau đó vài phút.
+A user may create a report export request, while a worker executes it a few minutes later.
 
-Có thể có các thông tin riêng:
+There may be separate pieces of information:
 
 ```text
-requested_by: người tạo yêu cầu
-executing_subject: workload đang thực thi
-represented_subject: người được đại diện, nếu thiết kế có
-target_scope: tenant và tài nguyên của tác vụ
+requested_by: person who created the request
+executing_subject: workload performing the execution
+represented_subject: represented person, if the design has one
+target_scope: tenant and resources of the task
 ```
 
-Không mặc định `requested_by` luôn là chủ thể hiệu lực khi worker chạy.
+Do not assume `requested_by` is always the effective subject when the worker runs.
 
-Nếu mô hình yêu cầu quyền của người dùng vẫn còn hiệu lực tại thời điểm thực thi, worker cần đánh giá lại điều kiện đó. Nếu đây là tác vụ được dịch vụ tiếp nhận và thực hiện bằng quyền riêng, cần chính sách tương ứng cho workload và phạm vi công việc đã chấp nhận.
+If the model requires the user’s permissions to still be valid at execution time, the worker must re-evaluate that condition. If the task is accepted by the service and executed under its own authority, a corresponding policy is needed for the workload and the accepted scope of work.
 
-Sao chép nguyên subject context cùng mọi role từ lúc tạo tác vụ rồi sử dụng vô thời hạn dễ làm quyền cũ tiếp tục có hiệu lực ngoài ý định.
+Copying the entire subject context along with all roles from task creation time and using it indefinitely makes stale permissions continue to take effect unintentionally.
 
-## 10. Kiểm toán subject và actor
+## 10. Auditing subject and actor
 
-Bản ghi kiểm toán cần giúp trả lời: chủ thể nào được đánh giá, ai thực hiện lời gọi, dùng phạm vi nào, yêu cầu hành động gì và kết quả ra sao.
+Audit records must help answer: which subject was evaluated, who made the call, what scope was used, what action was requested, and what the outcome was.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -572,103 +572,103 @@ Ví dụ:
 }
 ```
 
-Đây là schema minh họa. Một tác vụ workload có thể không có `subject_account_id` của con người; một lời gọi trực tiếp có thể không cần trường ủy quyền.
+This is an illustrative schema. A workload task may not have a human `subject_account_id`; a direct call may not need delegation fields.
 
-Những nguyên tắc cần giữ:
+Principles to maintain:
 
-- Dùng identifier ổn định thay vì chỉ ghi tên hiển thị.
-- Giữ phạm vi cần thiết để phân biệt tenant hoặc miền danh tính.
-- Ghi cả subject hiệu lực và actor khi mô hình có sự khác biệt.
-- Phân biệt quyết định cho phép với kết quả thao tác thực sự.
-- Dùng request ID hoặc liên kết sự kiện phù hợp để nối các bước.
-- Không ghi mật khẩu, khóa riêng, session cookie hoặc toàn bộ bearer token.
-- Chỉ ghi thông tin cần thiết, với quyền truy cập và thời gian lưu phù hợp.
+- Use stable identifiers rather than recording only display names.
+- Preserve the scope needed to distinguish tenants or identity domains.
+- Record both the effective subject and the actor when the model distinguishes them.
+- Distinguish the authorization decision from the actual operation outcome.
+- Use a request ID or appropriate event correlation to link steps.
+- Do not log passwords, private keys, session cookies, or full bearer tokens.
+- Log only necessary information, with appropriate access controls and retention periods.
 
-Một sự kiện “Lan đọc hóa đơn” thiếu actor có thể che mất việc ứng dụng báo cáo hoặc nhân viên hỗ trợ thực hiện thay Lan. Ngược lại, chỉ ghi tên dịch vụ có thể làm mất người dùng được đại diện trong quyết định.
+An event “Lan read invoice” missing the actor can obscure the fact that a reporting application or support staff acted on Lan’s behalf. Conversely, recording only the service name can lose the represented user in the decision.
 
-Định danh dùng trong log cũng có thể cho phép liên kết hoạt động. Không nên coi việc bỏ tên thật là đã loại bỏ mọi yếu tố nhạy cảm.
+Identifiers used in logs can also enable activity correlation. Removing real names should not be treated as having removed all sensitive factors.
 
-## 11. Ví dụ suy luận về subject
+## 11. Examples of reasoning about subjects
 
-### 11.1. Tự xem hồ sơ cá nhân
+### 11.1. Viewing one’s own profile
 
-Lan gọi endpoint xem hồ sơ của mình.
+Lan calls the endpoint to view her profile.
 
-Một quy tắc có thể yêu cầu subject đã xác thực và identifier account của subject trùng với account sở hữu hồ sơ, hoặc subject có quyền hỗ trợ/quản trị thích hợp.
+A rule may require the subject to be authenticated and the subject’s account identifier to match the account owning the profile, or the subject to hold appropriate support/admin permissions.
 
-Không lấy `accountId` do client gửi làm subject rồi so sánh chính giá trị đó với URL. Cách làm ấy chỉ so sánh hai dữ liệu do client kiểm soát.
+Do not take `accountId` sent by the client as the subject and compare that same value against the URL. That approach only compares two pieces of client-controlled data.
 
-Ngoài ra, việc trùng chủ sở hữu chỉ đáp ứng một phần chính sách. Một số trường hoặc hành động nhạy cảm vẫn có thể có điều kiện bổ sung.
+Furthermore, matching the owner satisfies only part of the policy. Certain sensitive fields or actions may still have additional conditions.
 
-### 11.2. Cùng người, hai ngữ cảnh đặc quyền
+### 11.2. Same person, two privilege contexts
 
-Lan có account thường và account quản trị.
+Lan has a regular account and an administrative account.
 
-Khi đăng nhập account thường, subject không được tự nhận quyền của account quản trị chỉ vì hai account liên kết tới cùng hồ sơ nhân sự.
+When logged into the regular account, the subject must not automatically receive the administrative account’s permissions just because both accounts link to the same HR profile.
 
-Khi cần thao tác đặc quyền, hệ thống phải thiết lập đúng danh tính hoặc ngữ cảnh được phép, kiểm tra điều kiện kích hoạt quyền và ghi nhận phù hợp.
+When privileged operations are needed, the system must establish the proper permitted identity or context, verify activation conditions, and record it appropriately.
 
-Liên kết tới cùng một con người giúp kiểm toán; nó không phải lệnh hợp nhất quyền.
+Linking to the same person aids auditing; it is not an instruction to merge permissions.
 
-### 11.3. Ứng dụng có quyền đọc, người dùng có quyền xóa
+### 11.3. Application has read permission, user has delete permission
 
-Lan có quyền xóa hóa đơn, còn ứng dụng báo cáo chỉ được ủy quyền đọc thay Lan.
+Lan has permission to delete invoices, whereas the reporting application is only delegated to read on Lan’s behalf.
 
-Yêu cầu xóa do ứng dụng gửi phải bị từ chối nếu không đáp ứng phạm vi ủy quyền. Subject là Lan không làm mất các giới hạn áp dụng cho actor/client.
+A delete request sent by the application must be denied if it does not satisfy the delegation scope. Having Lan as the subject does not remove the limits applied to the actor/client.
 
-Nếu ứng dụng cần thao tác bằng quyền workload riêng, đó là một mô hình quyền khác và phải được thiết kế, xác thực, cấp quyền cùng kiểm toán tương ứng.
+If the application needs to operate using its own workload permissions, that is a different permission model and must be designed, authenticated, authorized, and audited accordingly.
 
-### 11.4. Một workload phục vụ nhiều người dùng
+### 11.4. One workload serving multiple users
 
-Backend dùng cùng một danh tính dịch vụ để gọi API cho nhiều người dùng.
+A backend uses the same service identity to call an API for many users.
 
-Không thể chỉ nhìn danh tính workload rồi kết luận mọi người dùng đều được đọc cùng dữ liệu. Cần cơ chế tin cậy để bảo toàn ngữ cảnh người dùng hoặc thiết kế chính sách tại lớp chịu trách nhiệm cấp quyền tương ứng.
+You cannot look solely at the workload identity and conclude that every user is allowed to read the same data. A trusted mechanism is needed to preserve user context, or policy must be designed at the layer responsible for the corresponding authorization.
 
-Dữ liệu `userId` tự khai báo qua nhiều tầng không tự trở thành một danh tính đã được xác thực. Từng ranh giới cần biết bên nào có quyền khẳng định chủ thể và phạm vi ủy quyền.
+Self-declared `userId` data passed across multiple layers does not become an authenticated identity on its own. Each boundary needs to know which party is authorized to assert the subject and the delegation scope.
 
-### 11.5. Membership hết hạn trước khi tác vụ chạy
+### 11.5. Membership expires before a job runs
 
-Lan tạo tác vụ xuất báo cáo ở tenant A lúc membership còn hiệu lực. Trước lúc worker thực thi, membership hết hạn.
+Lan creates a report export job in tenant A while her membership is active. Before the worker executes, her membership expires.
 
-Hệ thống cần áp dụng chính sách thời điểm thực thi đã xác định. Nếu tác vụ yêu cầu Lan vẫn có quyền tại thời điểm chạy, phải kiểm tra lại và từ chối hoặc hủy theo quy trình khi điều kiện không còn đáp ứng.
+The system needs to apply the defined execution-time policy. If the job requires Lan to still have permission at runtime, it must re-check and deny or cancel per workflow when the condition is no longer met.
 
-Nếu dịch vụ có quyền hoàn tất một quy trình đã được tiếp nhận độc lập với quyền hiện tại của Lan, cần ghi rõ chủ thể workload, căn cứ tiếp nhận và phạm vi cho phép. Không giải quyết bằng cách âm thầm giữ một bản sao quyền người dùng cũ.
+If the service is authorized to complete an already-accepted workflow independently of Lan’s current permissions, the workload subject, basis of acceptance, and permitted scope must be explicitly documented. Do not solve this by silently keeping a copy of old user permissions.
 
-## 12. Các lỗi thường gặp
+## 12. Common mistakes
 
-| Lỗi | Hậu quả | Cách thiết kế phù hợp |
+| Mistake | Consequence | Appropriate design |
 |---|---|---|
-| Dùng account ID do client gửi làm subject đã xác thực | Giả mạo danh tính người khác | Thiết lập subject từ cơ chế xác thực và ánh xạ tin cậy |
-| Nhầm người có dữ liệu với người truy cập | Kiểm tra quyền sai chủ thể | Tách subject, resource và chủ sở hữu resource |
-| Dùng tên/email làm định danh duy nhất | Gộp sai chủ thể hoặc trao nhầm quyền | Dùng identifier ổn định và có phạm vi |
-| Lấy mọi role từ mọi tenant vào một danh sách | Quyền lan sang tenant chưa được cấp | Giữ scope của role assignment và membership |
-| Coi mọi claim có chữ ký là quyền nội bộ | Tin quá mức vào issuer hoặc thuộc tính | Kiểm tra nguồn, mục đích và quy tắc ánh xạ |
-| Xóa thông tin actor trong lời gọi thay | Không giải thích được ủy quyền và trách nhiệm | Giữ subject hiệu lực, actor và phạm vi liên quan |
-| Coi MFA đã đăng ký là MFA đã thực hiện | Bỏ qua điều kiện xác thực của phiên | Kiểm tra ngữ cảnh xác thực đáng tin tại thời điểm cần |
-| Lưu subject vào biến dùng chung giữa request | Trộn danh tính và quyền khi xử lý đồng thời | Dùng ngữ cảnh có phạm vi phù hợp |
-| Sao chép quyền vào tác vụ vô thời hạn | Thực thi với quyền đã hết hiệu lực | Quy định chính sách tái đánh giá và chủ thể thực thi |
-| Khóa account nhưng bỏ qua phiên/token | Truy cập cũ vẫn tiếp tục | Thiết kế thu hồi và giới hạn dữ liệu cũ |
-| Ghi token thay cho identifier kiểm toán | Log trở thành nguồn lộ credential | Ghi tham chiếu cần thiết, tách khỏi bí mật truy cập |
+| Using client-sent account ID as an authenticated subject | Impersonating another user’s identity | Establish subject from authentication and trusted mapping |
+| Confusing the data owner with the accessor | Checking permissions against the wrong entity | Separate subject, resource, and resource owner |
+| Using name/email as the sole identifier | Merging wrong subjects or granting wrong permissions | Use stable, scoped identifiers |
+| Putting all roles from all tenants into one list | Permissions leak into ungranted tenants | Preserve scope on role assignments and memberships |
+| Treating any signed claim as internal permission | Over-trusting issuer or attributes | Verify source, purpose, and mapping rules |
+| Dropping actor information in delegated calls | Unable to explain delegation and accountability | Preserve effective subject, actor, and relevant scope |
+| Treating enrolled MFA as performed MFA | Bypassing session authentication conditions | Check trusted authentication context when required |
+| Storing subject in a shared variable across requests | Mixing identities and permissions under concurrency | Use appropriately scoped context |
+| Copying permissions into a job indefinitely | Executing with expired permissions | Define re-evaluation policy and executing subject |
+| Locking an account while ignoring sessions/tokens | Old access continues | Design revocation and bound stale data |
+| Logging tokens instead of audit identifiers | Logs become a credential leak source | Log necessary references, separate from access secrets |
 
-## 13. Câu hỏi thiết kế cần trả lời được
+## 13. Design questions you must be able to answer
 
-1. Subject của từng loại request là con người, workload, chủ thể ẩn danh hay một ngữ cảnh được ủy quyền?
-2. Identifier duy nhất trong miền nào, và được ánh xạ từ principal hoặc danh tính ngoài ra sao?
-3. Nguồn nào có thẩm quyền với từng thuộc tính dùng để cấp quyền?
-4. Tenant là phạm vi của account, membership hay tài nguyên, và các quan hệ được kiểm tra thế nào?
-5. Role, permission và điều kiện xác thực nào áp dụng cho hành động đang xét?
-6. Khi actor khác subject hiệu lực, thông tin đó được thiết lập và bảo vệ bằng cơ chế nào?
-7. Account bị vô hiệu hóa hoặc role bị thu hồi ảnh hưởng tới phiên, token và cache trong bao lâu?
-8. Ngữ cảnh subject có bị dùng chung hoặc truyền nhầm giữa request và tác vụ bất đồng bộ không?
-9. Log có phân biệt được người yêu cầu, chủ thể được đại diện và workload thực thi không?
-10. Khi không xác định đủ subject hoặc thiếu thuộc tính bắt buộc, hệ thống từ chối hay xử lý theo chính sách nào?
+1. For each request type, is the subject a human, a workload, an anonymous subject, or a delegated context?
+2. Within which domain is the identifier unique, and how is it mapped from a principal or external identity?
+3. Which source is authoritative for each attribute used for authorization?
+4. Is tenant the scope of the account, membership, or resource, and how are the relationships checked?
+5. Which roles, permissions, and authentication conditions apply to the action under consideration?
+6. When the actor differs from the effective subject, how is that information established and protected?
+7. For how long does disabling an account or revoking a role affect sessions, tokens, and caches?
+8. Can the subject context be shared or mispropagated across requests and asynchronous tasks?
+9. Do logs distinguish the requester, the represented subject, and the executing workload?
+10. When the subject cannot be sufficiently identified or a required attribute is missing, does the system deny or follow which policy?
 
-Câu trả lời nên được thể hiện trong mô hình dữ liệu, ranh giới tin cậy và cách thực thi chính sách, thay vì chỉ nằm trong tên biến `currentUser`.
+The answers should be reflected in the data model, trust boundaries, and policy enforcement, rather than existing only in a variable named `currentUser`.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key takeaways
 
-Subject là chủ thể mà mô hình cấp quyền đang đánh giá đối với một hành động và tài nguyên. Danh tính, principal, account và phiên cung cấp các phần căn cứ để thiết lập chủ thể; role và thuộc tính góp phần quyết định quyền.
+The subject is the entity that an authorization model evaluates for an action and a resource. Identity, principal, account, and session provide the parts that establish the subject; roles and attributes contribute to determining permissions.
 
-Subject cần identifier có phạm vi, dữ liệu có nguồn tin cậy và ngữ cảnh phù hợp với thời điểm xử lý. Chủ thể đã xác thực không tự có mọi quyền, và subject trong token không mặc nhiên là account nội bộ hay bên thực hiện thực tế của mọi hành động.
+A subject needs scoped identifiers, data from trusted sources, and a context appropriate to the processing time. An authenticated subject does not automatically hold every permission, and a token’s subject is not by default the internal account or the actual actor of every operation.
 
-Trong luồng ủy quyền, workload và tác vụ bất đồng bộ, phải giữ rõ subject hiệu lực, actor và phạm vi trách nhiệm. Đây là nền tảng để áp dụng ít quyền nhất, quản lý đặc quyền, thu hồi truy cập và kiểm toán một cách giải thích được.
+In delegation flows, workloads, and asynchronous tasks, the effective subject, actor, and scope of responsibility must be kept clear. This is the foundation for applying least privilege, managing privileges, revoking access, and auditing in an explainable way.

@@ -1,534 +1,534 @@
 # Message consumer
 
-Message consumer (thành phần tiêu thụ thông điệp) là ứng dụng hoặc worker nhận message từ queue, topic, stream hoặc subscription để xử lý một sự kiện hay yêu cầu bất đồng bộ. Consumer có thể đọc message từ message broker, xác minh nội dung, thực hiện nghiệp vụ, ghi dữ liệu, gọi dịch vụ khác rồi xác nhận message đã được xử lý. Các hệ thống phổ biến gồm Kafka consumer, RabbitMQ consumer, worker dùng cloud queue, subscriber của publish/subscribe và consumer của event streaming platform.
+A message consumer is an application or worker that receives messages from a queue, topic, stream, or subscription to process an asynchronous event or request. A consumer can read messages from a message broker, verify content, execute business logic, write data, call other services, and acknowledge that the message has been processed. Common systems include Kafka consumers, RabbitMQ consumers, cloud-queue workers, publish/subscribe subscribers, and event streaming platform consumers.
 
-Trong message và integration attack surface, consumer là một ranh giới tin cậy quan trọng vì message có thể đến từ nhiều producer, tenant, ứng dụng hoặc hệ thống bên ngoài. Một message được broker chuyển tới đúng queue không có nghĩa nội dung của nó đáng tin cậy. Nếu consumer xử lý dữ liệu thiếu xác thực, deserialize không an toàn, gọi URL do message cung cấp, chạy lệnh hoặc ghi dữ liệu mà không kiểm tra quyền, attacker có thể biến một message thành đường thực thi mã, truy cập dữ liệu, làm sai lệch trạng thái hoặc gây cạn tài nguyên.
+Within the message and integration attack surface, the consumer is a critical trust boundary because messages can arrive from multiple producers, tenants, applications, or external systems. Just because a message was delivered by the broker to the right queue does not mean its contents are trustworthy. If a consumer processes data without validation, performs unsafe deserialization, fetches URLs supplied by the message, executes commands, or writes data without authorization checks, an attacker can turn a message into a path for code execution, data access, state corruption, or resource exhaustion.
 
-Bảo vệ consumer cần quản lý danh tính kết nối broker, quyền đọc theo queue/topic, xác minh nguồn và schema message, xử lý an toàn dữ liệu, kiểm soát retry và dead-letter queue, thiết kế idempotency, giới hạn concurrency, bảo vệ secret và giám sát hành vi. Cần coi message là input không đáng tin cậy ngay cả khi nó được gửi qua broker nội bộ hoặc producer thuộc cùng tổ chức.
+Protecting consumers requires managing broker connection identities, per-queue/topic read permissions, message provenance and schema verification, safe data handling, retry and dead-letter queue controls, idempotency design, concurrency limits, secret protection, and behavioral monitoring. Messages must be treated as untrusted input even when sent through an internal broker or by a producer within the same organization.
 
-## 1. Vai trò của consumer trong message flow
+## 1. Role of the consumer in a message flow
 
-Một luồng message thường gồm producer, broker và consumer:
+A message flow typically involves a producer, a broker, and a consumer:
 
-1. Producer tạo sự kiện hoặc command từ hoạt động nghiệp vụ.
-2. Producer xác thực dữ liệu, gắn metadata và gửi message tới broker.
-3. Broker xác thực producer, áp dụng quyền publish và định tuyến message.
-4. Consumer xác thực với broker và nhận message từ queue, topic hoặc subscription.
-5. Consumer kiểm tra envelope, schema, nguồn và điều kiện nghiệp vụ.
-6. Consumer xử lý nghiệp vụ, có thể gọi database hoặc service khác.
-7. Consumer xác nhận message hoặc để broker retry theo cơ chế đã chọn.
-8. Message lỗi lặp lại có thể được chuyển vào dead-letter queue để điều tra.
+1. The producer creates an event or command from a business activity.
+2. The producer validates data, attaches metadata, and sends the message to the broker.
+3. The broker authenticates the producer, enforces publish permissions, and routes the message.
+4. The consumer authenticates with the broker and receives the message from a queue, topic, or subscription.
+5. The consumer validates the envelope, schema, origin, and business conditions.
+6. The consumer executes business logic, potentially calling databases or other services.
+7. The consumer acknowledges the message or lets the broker retry according to the chosen mechanism.
+8. Repeatedly failing messages may be moved to a dead-letter queue for investigation.
 
-Mỗi bước tạo ra một ranh giới tin cậy. Broker giúp vận chuyển và lưu trữ message; broker không tự bảo đảm consumer thực hiện nghiệp vụ an toàn. Producer hợp lệ cũng có thể bị xâm nhập hoặc gửi dữ liệu lỗi. Consumer cần tự kiểm tra input và quyền trước khi thực hiện side effect.
+Each step introduces a trust boundary. The broker transports and stores messages; it does not automatically ensure the consumer executes business logic safely. Even legitimate producers can be compromised or emit malformed data. Consumers must independently validate inputs and permissions before performing side effects.
 
-Cần phân biệt event và command. Event mô tả điều đã xảy ra; command yêu cầu thực hiện một hành động. Command thường cần authorization rõ ràng hơn vì nó có thể trực tiếp kích hoạt thay đổi trạng thái. Không nên dùng một event tự khai báo trong payload làm bằng chứng rằng caller có quyền thực hiện hành động.
+Distinguish between events and commands. An event describes something that has happened; a command requests an action to be performed. Commands typically require stricter authorization because they can directly trigger state changes. Never rely on a self-asserted event in a payload as proof that the caller had permission to perform the action.
 
-## 2. Các loại consumer và mô hình phân phối
+## 2. Consumer types and delivery models
 
-Consumer có thể hoạt động theo nhiều mô hình:
+Consumers can operate under several models:
 
-| Mô hình | Cách hoạt động | Điểm cần kiểm soát |
+| Model | How it works | Control points |
 |---|---|---|
-| Queue worker | Nhận message từ queue và xử lý một lần theo cơ chế broker | Visibility timeout, acknowledgment, retry và DLQ |
-| Pub/sub subscriber | Nhận bản sao message từ topic qua subscription | Quyền subscribe, fan-out và tenant isolation |
-| Stream consumer | Đọc dữ liệu theo partition và offset | Consumer group, offset commit, ordering và replay |
-| Competing consumers | Nhiều worker cùng đọc một queue | Concurrency, duplicate delivery và idempotency |
-| Scheduled/delayed consumer | Nhận message sau một khoảng thời gian | Message expiration, retry schedule và replay |
-| Push subscription | Broker gọi HTTP endpoint của consumer | Xác thực request, chống giả mạo và rate limiting |
-| Pull subscription | Consumer chủ động kéo message | Credential, polling và giới hạn batch |
+| Queue worker | Receives messages from a queue and processes per broker semantics | Visibility timeout, acknowledgment, retry, and DLQ |
+| Pub/sub subscriber | Receives copies of messages from a topic via a subscription | Subscribe permissions, fan-out, and tenant isolation |
+| Stream consumer | Reads data by partition and offset | Consumer group, offset commit, ordering, and replay |
+| Competing consumers | Multiple workers read concurrently from the same queue | Concurrency, duplicate delivery, and idempotency |
+| Scheduled/delayed consumer | Receives messages after a delay period | Message expiration, retry schedule, and replay |
+| Push subscription | Broker invokes the consumer's HTTP endpoint | Request authentication, anti-spoofing, and rate limiting |
+| Pull subscription | Consumer actively pulls messages | Credentials, polling, and batch limits |
 
-Cần xác định delivery semantics của nền tảng. At-most-once có thể mất message nếu xử lý hoặc xác nhận sai thời điểm; at-least-once có thể gửi trùng; exactly-once thường chỉ áp dụng trong phạm vi và điều kiện cụ thể của hệ thống, không tự bảo đảm side effect ở database hoặc dịch vụ ngoài được thực hiện đúng một lần.
+Identify the platform's delivery semantics. At-most-once can lose messages if processed or acknowledged at the wrong time; at-least-once can deliver duplicates; exactly-once typically applies only within specific system boundaries and conditions and does not automatically guarantee single execution of side effects in external databases or services.
 
-Thiết kế consumer phải giả định message có thể được giao lại, xử lý chậm, đến không đúng thứ tự hoặc bị replay. Cần ghi rõ semantics thực tế thay vì dựa vào tên tính năng của broker.
+Consumer design must assume messages can be redelivered, processed slowly, arrive out of order, or be replayed. Document actual semantics rather than relying on broker feature names.
 
-## 3. Kiểm kê consumer và trust boundary
+## 3. Consumer inventory and trust boundaries
 
-Mỗi consumer cần có inventory để liên kết ứng dụng, broker, dữ liệu và quyền thực thi.
+Each consumer needs an inventory entry linking the application, broker, data, and execution permissions.
 
-| Trường | Nội dung cần ghi |
+| Field | Required information |
 |---|---|
-| Consumer ID | Định danh service hoặc worker |
-| Owner | Nhóm chịu trách nhiệm và liên hệ vận hành |
-| Environment | Development, staging, production hoặc recovery |
-| Broker/cluster | Nền tảng và endpoint được sử dụng |
-| Queue/topic/subscription | Tên resource và namespace |
-| Consumer group | Group ID hoặc subscription identity |
-| Identity | Service account, workload identity hoặc certificate |
-| Permissions | Read, consume, acknowledge, seek, replay hoặc manage |
-| Message types | Schema, version và loại sự kiện/command |
-| Data classification | Dữ liệu cá nhân, nội bộ, bí mật hoặc công khai |
-| Downstream dependencies | Database, API, storage và dịch vụ được gọi |
-| Processing behavior | Concurrency, retry, timeout và side effect |
-| Failure handling | DLQ, quarantine và alert |
-| Evidence | Config, policy, test và thời điểm review |
+| Consumer ID | Service or worker identifier |
+| Owner | Responsible team and operations contact |
+| Environment | Development, staging, production, or recovery |
+| Broker/cluster | Platform and endpoint used |
+| Queue/topic/subscription | Resource name and namespace |
+| Consumer group | Group ID or subscription identity |
+| Identity | Service account, workload identity, or certificate |
+| Permissions | Read, consume, acknowledge, seek, replay, or manage |
+| Message types | Schema, version, and event/command types |
+| Data classification | Personal, internal, confidential, or public data |
+| Downstream dependencies | Databases, APIs, storage, and services invoked |
+| Processing behavior | Concurrency, retry, timeout, and side effects |
+| Failure handling | DLQ, quarantine, and alerts |
+| Evidence | Config, policy, tests, and review timestamp |
 
-Xác định trust boundary giữa producer, broker, consumer, database và dịch vụ downstream. Cần biết message có thể đến từ tenant nào, hệ thống nào có thể publish, broker có xác minh publisher không và consumer có thể làm gì sau khi nhận message.
+Map trust boundaries across producers, brokers, consumers, databases, and downstream services. Know which tenants messages can originate from, which systems can publish, whether the broker verifies publishers, and what the consumer can do upon receiving a message.
 
-Không dùng tên queue hoặc topic như bằng chứng về mức độ tin cậy. Một topic tên internal có thể nhận message từ nhiều producer hoặc account nếu ACL cho phép.
+Do not use queue or topic names as proof of trust level. A topic named `internal` may receive messages from multiple producers or accounts if ACLs allow it.
 
-## 4. Consumer identity và quyền truy cập broker
+## 4. Consumer identity and broker access permissions
 
-Consumer cần danh tính riêng để kết nối broker. Danh tính này nên đại diện cho workload cụ thể, không dùng chung credential giữa nhiều ứng dụng hoặc môi trường.
+Consumers need dedicated identities to connect to the broker. That identity should represent a specific workload rather than sharing credentials across applications or environments.
 
-Nguyên tắc least privilege:
+Least-privilege principles:
 
-- Chỉ cấp quyền đọc queue/topic/subscription cần thiết.
-- Tách quyền consume khỏi quyền publish nếu consumer không cần gửi message.
-- Không cấp quyền tạo/xóa queue, topic, subscription hoặc thay đổi ACL cho worker runtime.
-- Tách quyền acknowledge/commit khỏi quyền quản trị broker khi nền tảng hỗ trợ.
-- Giới hạn quyền seek, reset offset, purge hoặc replay vì các thao tác này có thể gây xử lý lại dữ liệu hàng loạt.
-- Tách identity theo ứng dụng, environment và tenant boundary khi cần.
-- Dùng workload identity hoặc credential ngắn hạn nếu nền tảng hỗ trợ.
-- Thu hồi identity khi service ngừng hoạt động hoặc có dấu hiệu compromise.
+- Grant read access only to required queues/topics/subscriptions.
+- Separate consume permissions from publish permissions if the consumer does not need to emit messages.
+- Do not grant create/delete queue, topic, subscription, or ACL modification permissions to runtime workers.
+- Separate acknowledge/commit permissions from broker administration permissions when supported by the platform.
+- Restrict seek, offset reset, purge, or replay permissions because these operations can trigger mass data reprocessing.
+- Isolate identities by application, environment, and tenant boundary where needed.
+- Use workload identity or short-lived credentials if the platform supports them.
+- Revoke identities when services are decommissioned or show signs of compromise.
 
-Một consumer chỉ cần đọc một subscription không nên có quyền đọc mọi topic trong cluster. Quyền rộng làm tăng phạm vi dữ liệu bị lộ khi credential bị đánh cắp và có thể cho phép attacker tiêu thụ hoặc phá hoại message của dịch vụ khác.
+A consumer that only needs to read a single subscription must not have read access to every topic in the cluster. Overly broad permissions expand the scope of exposed data if credentials are stolen and can allow attackers to consume or disrupt another service's messages.
 
-## 5. Authentication, TLS và kết nối broker
+## 5. Authentication, TLS, and broker connections
 
-Kết nối broker cần xác thực client và bảo vệ dữ liệu trên đường truyền. Cơ chế cụ thể tùy nền tảng, có thể gồm SASL, OAuth/OIDC, client certificate, workload identity, IAM-based authentication hoặc token do broker hỗ trợ.
+Broker connections require client authentication and transport protection. Specific mechanisms depend on the platform and may include SASL, OAuth/OIDC, client certificates, workload identity, IAM-based authentication, or broker-supported tokens.
 
-Cần kiểm tra:
+Verify:
 
-- Endpoint broker dùng TLS và client xác minh certificate/hostname.
-- Không tắt certificate validation trong production.
-- Credential có scope và thời hạn phù hợp.
-- Token có audience, issuer và expiry được xác minh.
-- Client certificate có quy trình cấp, rotation và thu hồi.
-- Broker không cho anonymous access ngoài thiết kế.
-- Secret không xuất hiện trong source, image, log hoặc command line.
-- Kết nối giữa các broker, proxy và replication endpoint cũng được bảo vệ.
-- DNS và endpoint discovery không thể bị thay đổi ngoài quy trình.
+- Broker endpoints use TLS and clients verify certificates/hostnames.
+- Certificate validation is never disabled in production.
+- Credentials have appropriate scope and expiration.
+- Tokens have verified audience, issuer, and expiry.
+- Client certificates have issuance, rotation, and revocation processes.
+- Brokers disallow unintended anonymous access.
+- Secrets do not appear in source code, images, logs, or command lines.
+- Inter-broker, proxy, and replication endpoints are also protected.
+- DNS and endpoint discovery cannot be altered outside controlled processes.
 
-Private network không thay thế TLS hoặc authentication. Message có thể đi qua nhiều node, overlay network, proxy hoặc kết nối giữa cloud account. Cần bảo vệ cả consumer-to-broker và broker-to-consumer nếu dùng push delivery.
+Private networks do not replace TLS or authentication. Messages can traverse multiple nodes, overlay networks, proxies, or cross-account links. Protect both consumer-to-broker connections and broker-to-consumer connections when using push delivery.
 
-## 6. Quyền đọc, subscribe và tenant isolation
+## 6. Read, subscribe, and tenant isolation permissions
 
-Quyền đọc message cần giới hạn theo resource và phạm vi dữ liệu. Một consumer không nên subscribe vào topic chứa dữ liệu của tenant khác nếu nghiệp vụ không yêu cầu.
+Message read permissions must be scoped by resource and data boundary. A consumer should not subscribe to a topic containing other tenants' data unless required by business logic.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Consumer có thể đọc queue/topic nào?
-- Có thể đọc toàn bộ partition hoặc subscription không?
-- Có thể xem metadata, headers và message body của tenant khác không?
-- Consumer group có dùng chung giữa môi trường hoặc ứng dụng không?
-- Có thể tạo subscription mới hoặc thay đổi filter không?
-- Có thể đọc message đã lưu từ trước hoặc replay lịch sử không?
-- Broker có hỗ trợ policy theo principal, namespace hoặc resource tag không?
-- Message chứa tenant ID có được kiểm tra với danh tính và subscription không?
+- Which queues/topics can the consumer read?
+- Can it read all partitions or subscriptions?
+- Can it inspect metadata, headers, and message bodies of other tenants?
+- Are consumer groups shared across environments or applications?
+- Can it create new subscriptions or modify filters?
+- Can it read previously stored messages or replay history?
+- Does the broker support policies by principal, namespace, or resource tags?
+- Is the tenant ID inside a message checked against identity and subscription?
 
-Không chỉ dựa vào tenant ID trong message để phân quyền. Giá trị tenant do producer gửi có thể bị giả mạo nếu không được xác minh. Consumer phải xác định tenant context từ nguồn tin cậy hoặc kiểm tra message metadata với policy được quản lý.
+Do not rely solely on a message's tenant ID for authorization. A producer-supplied tenant value can be forged if unverified. Consumers must determine tenant context from a trusted source or verify message metadata against managed policies.
 
-Tách queue/topic hoặc subscription theo tenant có thể giảm rủi ro cross-tenant, nhưng cần cân nhắc chi phí và khả năng vận hành. Dù dùng mô hình chia sẻ, consumer vẫn phải áp dụng authorization theo tenant ở tầng nghiệp vụ.
+Separating queues/topics or subscriptions per tenant can reduce cross-tenant risk, though cost and operational overhead must be balanced. Even in shared models, consumers must still enforce per-tenant authorization at the business layer.
 
-## 7. Message là input không đáng tin cậy
+## 7. Treating messages as untrusted input
 
-Consumer cần coi cả message body, headers, key, attributes và metadata là dữ liệu đầu vào có thể bị giả mạo, sai định dạng hoặc chứa nội dung độc hại.
+Consumers must treat the message body, headers, keys, attributes, and metadata as input that may be forged, malformed, or contain malicious content.
 
-Nguồn message có thể gồm:
+Message sources can include:
 
-- Producer nội bộ đã bị xâm nhập.
-- Tích hợp đối tác hoặc webhook bridge.
-- User action được chuyển thành event.
-- Import job hoặc batch process.
-- Dead-letter replay và công cụ vận hành.
-- Topic dùng chung giữa nhiều ứng dụng.
-- Message cũ được giữ lại trước khi schema hoặc policy thay đổi.
+- Compromised internal producers.
+- Partner integrations or webhook bridges.
+- User actions converted into events.
+- Import jobs or batch processes.
+- Dead-letter replays and operational tools.
+- Topics shared across multiple applications.
+- Old messages retained before schema or policy changes.
 
-Không coi message đáng tin cậy chỉ vì broker đã xác thực publisher. Producer có thể có bug, bị compromise hoặc được cấp quyền publish quá rộng. Consumer cần kiểm tra schema, phạm vi dữ liệu, trạng thái nghiệp vụ và authorization trước side effect.
+Do not trust a message solely because the broker authenticated the publisher. A producer may contain bugs, be compromised, or hold overly broad publish permissions. Consumers must verify schema, data scope, business state, and authorization before executing side effects.
 
-Headers cũng có thể chứa correlation ID, tenant ID, routing key, trace context hoặc thông tin do caller kiểm soát. Không dùng header tùy ý làm quyền hoặc lệnh điều khiển đặc quyền.
+Headers may also carry correlation IDs, tenant IDs, routing keys, trace contexts, or caller-controlled data. Never use arbitrary headers as privileges or privileged control directives.
 
-## 8. Schema validation và message versioning
+## 8. Schema validation and message versioning
 
-Schema validation giúp consumer xác định cấu trúc, kiểu dữ liệu, trường bắt buộc, giới hạn kích thước và phiên bản message. Dùng schema registry có thể hỗ trợ quản lý tương thích, nhưng consumer vẫn cần kiểm tra dữ liệu sau khi decode.
+Schema validation helps consumers verify structure, data types, required fields, size limits, and message versions. Using a schema registry assists compatibility management, but consumers must still validate data after decoding.
 
-Cần xác định:
+Define:
 
-- Message type và schema version.
-- Trường bắt buộc, optional và default.
-- Giới hạn độ dài chuỗi, số phần tử và độ sâu lồng nhau.
-- Kiểu số, khoảng giá trị và enum được phép.
-- Format timestamp, timezone và identifier.
-- Quy tắc xử lý trường không biết hoặc version không hỗ trợ.
-- Compatibility giữa producer và consumer.
-- Chính sách sunset cho schema cũ.
+- Message type and schema version.
+- Required, optional, and default fields.
+- String length, item count, and nesting depth limits.
+- Numeric types, value ranges, and allowed enums.
+- Timestamp, timezone, and identifier formats.
+- Rules for handling unknown fields or unsupported versions.
+- Compatibility between producers and consumers.
+- Sunset policy for old schemas.
 
-Không giả định JSON hợp lệ đồng nghĩa dữ liệu hợp lệ. Một trường quantity có thể là số âm, timestamp có thể ở tương lai, ID có thể thuộc tenant khác hoặc mảng có thể lớn bất thường. Validation cần bao gồm cả cấu trúc và quy tắc nghiệp vụ.
+Do not assume valid JSON equals valid data. A `quantity` field might be negative, a timestamp might lie in the future, an ID might belong to another tenant, or an array might be unusually large. Validation must cover both structure and business rules.
 
-Khi thay đổi schema, ưu tiên thay đổi tương thích có kế hoạch. Consumer có thể nhận message cũ trong thời gian dài do retention, retry hoặc replay. Cần test các version đang tồn tại và tránh xóa field mà consumer cũ vẫn cần.
+When changing schemas, favor planned compatible changes. Consumers may receive old messages for extended periods due to retention, retries, or replays. Test across active versions and avoid removing fields that older consumers still require.
 
-## 9. Serialization và deserialization an toàn
+## 9. Safe serialization and deserialization
 
-Deserialization chuyển byte hoặc chuỗi message thành object trong chương trình. Một số định dạng và thư viện có thể tạo rủi ro nếu cho phép khởi tạo type tùy ý, gọi constructor, resolve class hoặc nạp object phức tạp từ input không tin cậy.
+Deserialization converts message bytes or strings into in-memory program objects. Some formats and libraries create risk if they allow arbitrary type instantiation, constructor execution, class resolution, or loading complex objects from untrusted input.
 
-Nguyên tắc:
+Principles:
 
-- Ưu tiên định dạng dữ liệu có schema rõ ràng như JSON hoặc Protobuf theo cấu hình an toàn.
-- Tránh deserialize native object hoặc polymorphic type tùy ý từ message không tin cậy.
-- Tắt cơ chế auto type hoặc class loading không cần thiết.
-- Giới hạn kích thước message trước khi parse.
-- Giới hạn độ sâu, số phần tử và thời gian parse.
-- Kiểm tra encoding và từ chối dữ liệu malformed.
-- Cập nhật thư viện parser/serializer.
-- Xử lý lỗi decode mà không ghi toàn bộ payload nhạy cảm vào log.
+- Prefer explicit-schema data formats like JSON or Protobuf in safe configurations.
+- Avoid deserializing native objects or arbitrary polymorphic types from untrusted messages.
+- Disable unnecessary auto-typing or class-loading mechanisms.
+- Bound message size prior to parsing.
+- Limit depth, item counts, and parsing time.
+- Validate encoding and reject malformed data.
+- Keep parser/serializer libraries updated.
+- Handle decoding errors without logging entire sensitive payloads.
 
-Ngay cả JSON parser cũng có thể bị lạm dụng bằng payload quá lớn, lồng nhau quá sâu hoặc cấu trúc làm tiêu tốn CPU/memory. Cần đặt giới hạn và timeout phù hợp.
+Even JSON parsers can be abused via oversized payloads, excessive nesting, or structures that consume excessive CPU/memory. Enforce appropriate limits and timeouts.
 
-## 10. Injection và thao tác downstream
+## 10. Injection and downstream operations
 
-Message thường mang dữ liệu được dùng trong truy vấn database, command, template, đường dẫn file hoặc request HTTP. Nếu consumer nối trực tiếp dữ liệu vào lệnh downstream, message có thể trở thành vector injection.
+Messages often carry data used in database queries, commands, templates, file paths, or HTTP requests. If a consumer concatenates data directly into downstream operations, messages can become injection vectors.
 
-Các sink cần rà soát:
+Sinks to review:
 
-- SQL query hoặc NoSQL filter được tạo từ message field.
-- Shell command, process argument hoặc script engine.
-- File path, archive extraction và object key.
-- URL, hostname hoặc HTTP header trong request outbound.
-- Template engine, HTML renderer hoặc log formatter.
-- Dynamic query, expression hoặc class name.
-- LDAP, search query và broker routing expression.
+- SQL queries or NoSQL filters built from message fields.
+- Shell commands, process arguments, or script engines.
+- File paths, archive extractions, and object keys.
+- URLs, hostnames, or HTTP headers in outbound requests.
+- Template engines, HTML renderers, or log formatters.
+- Dynamic queries, expressions, or class names.
+- LDAP, search queries, and broker routing expressions.
 
-Biện pháp:
+Mitigations:
 
-- Dùng parameterized query cho database.
-- Tránh shell invocation; nếu bắt buộc, truyền argument theo API an toàn và allowlist executable/option.
-- Chuẩn hóa và giới hạn file path trong thư mục đích.
-- Parse URL bằng thư viện chuẩn và allowlist scheme/host/port khi consumer gọi URL.
-- Không đánh giá expression hoặc deserialize type tùy ý từ message.
-- Dùng output encoding đúng ngữ cảnh khi dữ liệu được hiển thị.
-- Xác minh quyền trước khi gọi service downstream.
+- Use parameterized queries for databases.
+- Avoid shell invocation; if unavoidable, pass arguments via safe APIs and allowlist executables/options.
+- Canonicalize and confine file paths within target directories.
+- Parse URLs with standard libraries and allowlist schemes/hosts/ports when consumers fetch URLs.
+- Never evaluate expressions or deserialize arbitrary types from messages.
+- Apply context-aware output encoding when data is rendered.
+- Verify permissions before invoking downstream services.
 
-Một message hợp lệ theo schema vẫn có thể chứa giá trị nguy hiểm trong ngữ cảnh sử dụng. Validation cấu trúc không thay thế kiểm soát sink.
+A schema-valid message can still contain dangerous values in its usage context. Structural validation does not replace sink controls.
 
-## 11. SSRF và URL do message cung cấp
+## 11. SSRF and message-supplied URLs
 
-Một số consumer nhận URL trong message để tải tài liệu, gọi webhook, lấy ảnh hoặc đồng bộ dữ liệu. Nếu URL do producer hoặc người dùng kiểm soát, consumer có thể bị lợi dụng để gửi request tới dịch vụ nội bộ, metadata endpoint hoặc hệ thống quản trị.
+Some consumers receive URLs in messages to download documents, call webhooks, fetch images, or synchronize data. If the URL is controlled by a producer or user, the consumer could be tricked into sending requests to internal services, metadata endpoints, or administrative systems.
 
-Cần:
+Requirements:
 
-- Ưu tiên mapping ID nghiệp vụ sang endpoint đã cấu hình thay vì nhận URL tùy ý.
-- Allowlist scheme, hostname, port và path cần thiết.
-- Chặn loopback, link-local, private network và metadata endpoint nếu use case không cần.
-- Kiểm tra DNS resolution và địa chỉ sau redirect.
-- Giới hạn số redirect và từ chối redirect sang host ngoài allowlist.
-- Áp dụng timeout, response size limit và content type validation.
-- Không gửi credential nội bộ tới URL do message cung cấp.
-- Dùng egress proxy hoặc network policy để hạn chế đường outbound.
-- Ghi log destination đã chuẩn hóa, tránh lưu query string có secret.
+- Prefer mapping business IDs to preconfigured endpoints rather than accepting arbitrary URLs.
+- Allowlist necessary schemes, hostnames, ports, and paths.
+- Block loopback, link-local, private networks, and metadata endpoints if the use case does not require them.
+- Validate DNS resolution and post-redirect addresses.
+- Limit redirect counts and reject redirects to hosts outside the allowlist.
+- Enforce timeouts, response size limits, and content-type validation.
+- Never send internal credentials to message-supplied URLs.
+- Use egress proxies or network policies to restrict outbound paths.
+- Log normalized destinations while avoiding query strings containing secrets.
 
-Nếu nghiệp vụ cần truy cập URL do khách hàng cung cấp, cần thiết kế sandbox hoặc fetch service chuyên biệt có network egress giới hạn. Không để mọi worker có quyền truy cập toàn bộ mạng nội bộ.
+If the business requires accessing customer-supplied URLs, design a dedicated sandbox or fetch service with restricted network egress. Do not allow every worker access to the entire internal network.
 
-## 12. Idempotency và duplicate delivery
+## 12. Idempotency and duplicate delivery
 
-At-least-once delivery có thể khiến cùng một message được giao nhiều lần. Consumer cần tránh thực hiện side effect trùng, chẳng hạn trừ tiền hai lần, gửi email lặp hoặc tạo nhiều đơn hàng.
+At-least-once delivery can deliver the same message multiple times. Consumers must avoid repeating side effects such as double-charging, sending duplicate emails, or creating duplicate orders.
 
-Các biện pháp:
+Measures:
 
-- Dùng message ID ổn định hoặc business idempotency key.
-- Lưu trạng thái xử lý cùng kết quả trong một transaction phù hợp.
-- Tạo unique constraint hoặc deduplication record.
-- Thiết kế thao tác update theo trạng thái hoặc version.
-- Chỉ acknowledge sau khi side effect được ghi nhận bền vững.
-- Xác định thời gian lưu deduplication key phù hợp với retention và replay window.
-- Đảm bảo retry sau timeout không tạo side effect mới nếu lần trước đã thành công.
+- Use a stable message ID or business idempotency key.
+- Persist processing state alongside outcomes in an appropriate transaction.
+- Enforce unique constraints or deduplication records.
+- Design updates as state- or version-conditioned transitions.
+- Acknowledge only after side effects are durably recorded.
+- Size deduplication key retention to cover message retention and replay windows.
+- Ensure retries after timeouts do not create new side effects if the previous attempt succeeded.
 
-Không chỉ dùng message ID do producer tự khai báo nếu producer không đáng tin cậy hoặc có thể tái sử dụng ID. Kết hợp ID với tenant, event type và business key theo quy tắc của hệ thống. Idempotency cần được thiết kế ở ranh giới side effect, không chỉ ở vòng lặp consumer.
+Do not rely solely on a producer-supplied message ID if the producer is untrusted or could reuse IDs. Combine the ID with tenant, event type, and business key per system rules. Idempotency must be designed at the side-effect boundary, not just in the consumer loop.
 
-## 13. Acknowledgment, offset và commit strategy
+## 13. Acknowledgment, offsets, and commit strategies
 
-Acknowledgment hoặc offset commit thông báo cho broker rằng consumer đã xử lý tới một vị trí nhất định. Thời điểm xác nhận ảnh hưởng khả năng mất message và duplicate delivery.
+An acknowledgment or offset commit informs the broker that the consumer has processed up to a certain point. Commit timing affects both message loss and duplicate delivery.
 
-Các nguyên tắc:
+Principles:
 
-- Không acknowledge trước khi side effect quan trọng được ghi nhận bền vững.
-- Nếu xử lý thất bại, dùng retry hoặc để message được giao lại theo semantics của broker.
-- Với stream, commit offset sau khi xử lý các record tương ứng.
-- Khi xử lý song song, bảo đảm commit không vượt qua record chưa hoàn tất.
-- Xử lý crash giữa side effect và acknowledgment bằng idempotency.
-- Cấu hình visibility timeout hoặc lease phù hợp với thời gian xử lý.
-- Gia hạn lease khi xử lý dài nếu nền tảng hỗ trợ.
-- Theo dõi message unacknowledged, lag và số lần delivery.
+- Do not acknowledge before critical side effects are durably persisted.
+- If processing fails, use retries or allow redelivery according to broker semantics.
+- For streams, commit offsets after processing the corresponding records.
+- During parallel processing, ensure commits do not advance past incomplete records.
+- Handle crashes between side effects and acknowledgments using idempotency.
+- Configure visibility timeouts or leases appropriate for processing duration.
+- Renew leases during long-running processing when supported by the platform.
+- Monitor unacknowledged messages, lag, and delivery counts.
 
-Không có một chiến lược acknowledgment phù hợp cho mọi hệ thống. Cần cân bằng throughput, khả năng phục hồi và yêu cầu nghiệp vụ; kiểm thử crash ở các thời điểm giữa nhận, xử lý, ghi dữ liệu và commit.
+No single acknowledgment strategy fits every system. Balance throughput, resilience, and business requirements; test crashes occurring between receive, process, persist, and commit steps.
 
-## 14. Retry, backoff và dead-letter queue
+## 14. Retries, backoff, and dead-letter queues
 
-Retry giúp xử lý lỗi tạm thời như network timeout hoặc dependency unavailable. Tuy nhiên, retry không giới hạn có thể tạo vòng lặp, làm tăng tải và trì hoãn message khác.
+Retries handle transient errors such as network timeouts or unavailable dependencies. However, unbounded retries can create loops, amplify load, and delay other messages.
 
-Thiết kế retry cần:
+Retry design requirements:
 
-- Phân loại lỗi transient và permanent.
-- Dùng exponential backoff và jitter cho lỗi tạm thời.
-- Đặt giới hạn số lần retry hoặc tổng thời gian.
-- Cấu hình visibility timeout/lease đủ cho thời gian xử lý.
-- Tránh retry đồng bộ quá nhanh khi downstream đang quá tải.
-- Chuyển message lỗi lặp lại sang dead-letter queue (DLQ).
-- Ghi lý do, attempt count, first/last failure và consumer version.
-- Đặt owner và cảnh báo cho DLQ.
-- Quy định cách sửa, replay hoặc loại bỏ message trong DLQ.
+- Classify transient vs. permanent errors.
+- Apply exponential backoff and jitter for transient failures.
+- Cap retry counts or total duration.
+- Set visibility timeouts/leases long enough for processing time.
+- Avoid rapid synchronous retries when downstream systems are overloaded.
+- Route repeatedly failing messages to a dead-letter queue (DLQ).
+- Record failure reason, attempt count, first/last failure timestamps, and consumer version.
+- Assign an owner and alerts for the DLQ.
+- Define procedures for fixing, replaying, or purging DLQ messages.
 
-DLQ cũng là một kho dữ liệu nhạy cảm. Message trong đó có thể chứa PII, token, payload lỗi hoặc dữ liệu chưa xử lý. Cần giới hạn quyền đọc, retention, encryption và audit. Không mở quyền đọc DLQ rộng cho mọi developer chỉ để debug.
+A DLQ is also a sensitive data store. Messages inside may contain PII, tokens, malformed payloads, or unprocessed data. Restrict read permissions, retention, encryption, and auditing. Never grant broad DLQ read access to all developers merely for debugging.
 
-## 15. Poison message và replay an toàn
+## 15. Poison messages and safe replay
 
-Poison message là message luôn làm consumer lỗi hoặc gây hành vi bất thường, ví dụ payload malformed, dữ liệu không tương thích schema, kích thước quá lớn hoặc một giá trị kích hoạt lỗi nghiệp vụ.
+A poison message is a message that consistently causes a consumer to error or behave abnormally—for example, malformed payloads, incompatible schemas, oversized data, or values triggering business bugs.
 
-Cách xử lý:
+Handling steps:
 
-1. Xác định message ID, schema, producer và số lần delivery.
-2. Cô lập message vào DLQ hoặc quarantine theo policy.
-3. Lưu bằng chứng cần thiết với quyền truy cập hạn chế.
-4. Phân loại lỗi do dữ liệu, producer, consumer hay dependency.
-5. Sửa nguyên nhân và kiểm thử với payload đã được làm sạch.
-6. Chỉ replay sau khi xác minh schema, quyền và side effect.
-7. Theo dõi duplicate và backlog trong quá trình replay.
+1. Identify the message ID, schema, producer, and delivery count.
+2. Isolate the message into a DLQ or quarantine per policy.
+3. Store necessary evidence under restricted access.
+4. Classify the failure as data, producer, consumer, or dependency error.
+5. Fix the root cause and test using sanitized payloads.
+6. Replay only after verifying schema, permissions, and side effects.
+7. Monitor duplicates and backlogs during replay.
 
-Replay có thể kích hoạt lại thao tác cũ. Cần xác định replay có giữ nguyên message ID, business key, timestamp và tenant context hay không. Có thể cần replay vào môi trường staging trước hoặc dùng consumer version đã được phê duyệt.
+Replay can retrigger historical operations. Determine whether replay preserves the original message ID, business key, timestamp, and tenant context. It may be necessary to replay into staging first or use an approved consumer version.
 
-Không chỉnh sửa message trực tiếp trong broker nếu thao tác làm mất tính toàn vẹn hoặc audit. Ưu tiên công cụ replay có kiểm soát, lưu người yêu cầu, người duyệt, phạm vi và kết quả.
+Do not edit messages directly inside the broker if doing so breaks integrity or auditing. Prefer controlled replay tooling that records requester, approver, scope, and outcome.
 
-## 16. Ordering, partition và concurrency
+## 16. Ordering, partitioning, and concurrency
 
-Một số nghiệp vụ phụ thuộc thứ tự message, ví dụ trạng thái đơn hàng hoặc cập nhật tài khoản. Broker có thể bảo đảm thứ tự trong một queue hoặc partition nhưng không nhất thiết bảo đảm thứ tự toàn cục khi có nhiều partition hoặc consumer.
+Some business flows depend on message ordering, such as order state transitions or account updates. Brokers may guarantee ordering within a single queue or partition, but not necessarily globally across multiple partitions or consumers.
 
-Cần xác định:
+Determine:
 
-- Ordering guarantee của broker.
-- Partition key hoặc message grouping key.
-- Số consumer trong group.
-- Cách xử lý message chậm hoặc retry.
-- Có thể xử lý song song trong cùng key hay không.
-- Cách commit offset khi có nhiều worker.
-- Hành vi khi rebalance hoặc consumer restart.
-- Quy tắc xử lý event đến muộn hoặc duplicate.
+- The broker's ordering guarantees.
+- Partition keys or message grouping keys.
+- Number of consumers in a group.
+- Handling of slow messages or retries.
+- Whether parallel processing within the same key is permissible.
+- How offsets are committed across multiple workers.
+- Behavior during rebalances or consumer restarts.
+- Rules for late-arriving or duplicate events.
 
-Concurrency cao giúp tăng throughput nhưng có thể gây race condition, vượt quota downstream hoặc làm sai thứ tự. Đặt giới hạn theo capacity của database/API và dùng partitioning hoặc serialization theo business key khi cần.
+High concurrency increases throughput but can introduce race conditions, exceed downstream quotas, or break ordering. Cap concurrency based on database/API capacity and use partitioning or serialization per business key when needed.
 
-Không giả định timestamp do producer gửi là thứ tự đáng tin cậy. Clock có thể lệch, message có thể đến muộn và producer có thể gửi timestamp sai. Dùng sequence hoặc version do hệ thống tin cậy quản lý khi nghiệp vụ cần thứ tự chính xác.
+Do not assume producer-supplied timestamps provide reliable ordering. Clocks can drift, messages can arrive late, and producers can send wrong timestamps. Use system-managed sequences or versions when business logic demands strict ordering.
 
-## 17. Backpressure, resource limits và denial of service
+## 17. Backpressure, resource limits, and denial of service
 
-Consumer có thể bị quá tải bởi message rate cao, payload lớn, retry storm hoặc dependency chậm. Nếu worker nhận nhiều message hơn khả năng xử lý, queue lag tăng, memory đầy hoặc downstream bị sập dây chuyền.
+Consumers can be overwhelmed by high message rates, large payloads, retry storms, or slow dependencies. If workers pull more messages than they can handle, queue lag grows, memory fills, or downstream systems cascade into failure.
 
-Cần:
+Requirements:
 
-- Giới hạn message size, batch size và prefetch.
-- Giới hạn concurrency theo capacity thực tế.
-- Dùng backpressure hoặc pause/resume khi backlog hoặc dependency vượt ngưỡng.
-- Đặt timeout cho parse, database và outbound request.
-- Dùng circuit breaker cho dependency dễ quá tải.
-- Giới hạn retry và áp dụng jitter.
-- Đặt quota theo producer, tenant hoặc message type nếu nền tảng hỗ trợ.
-- Theo dõi queue depth, consumer lag, processing latency và error rate.
-- Tách workload nặng khỏi queue xử lý thời gian thực.
-- Có capacity plan và load test.
+- Limit message size, batch size, and prefetch counts.
+- Bound concurrency to actual capacity.
+- Use backpressure or pause/resume when backlogs or dependencies cross thresholds.
+- Set timeouts on parsing, databases, and outbound requests.
+- Use circuit breakers for dependencies prone to overload.
+- Cap retries and apply jitter.
+- Enforce quotas per producer, tenant, or message type if supported by the platform.
+- Monitor queue depth, consumer lag, processing latency, and error rates.
+- Isolate heavy workloads from real-time processing queues.
+- Maintain capacity plans and conduct load tests.
 
-Không tăng số worker tự động mà không giới hạn downstream. Autoscaling theo queue depth có thể làm database hoặc API bị quá tải nếu không có concurrency ceiling.
+Do not autoscale workers blindly without downstream bounds. Autoscaling based on queue depth can overwhelm databases or APIs if no concurrency ceiling exists.
 
-## 18. Message confidentiality và dữ liệu nhạy cảm
+## 18. Message confidentiality and sensitive data
 
-Message có thể chứa dữ liệu cá nhân, thông tin thanh toán, token, hồ sơ khách hàng hoặc nội dung nghiệp vụ. Broker, DLQ, log, tracing, replay tool và backup có thể giữ bản sao của dữ liệu này.
+Messages may contain personal data, payment details, tokens, customer records, or business content. Brokers, DLQs, logs, traces, replay tools, and backups may all retain copies of this data.
 
-Cần:
+Requirements:
 
-- Phân loại dữ liệu theo message type.
-- Chỉ đưa vào message trường cần cho consumer.
-- Tránh truyền password, private key và access token nếu có thể dùng reference an toàn.
-- Mã hóa kết nối và dữ liệu lưu trữ theo yêu cầu.
-- Giới hạn quyền đọc theo topic, subscription và tenant.
-- Áp dụng retention phù hợp và xóa theo nghĩa vụ dữ liệu.
-- Redact payload trong log và tracing.
-- Bảo vệ DLQ, archive, export và replay tool.
-- Xem xét encryption ở tầng ứng dụng cho dữ liệu có độ nhạy cảm cao.
-- Không ghi message body đầy đủ vào error report.
+- Classify data by message type.
+- Include only fields needed by the consumer.
+- Avoid transmitting passwords, private keys, and access tokens when secure references work.
+- Encrypt connections and stored data as required.
+- Restrict read permissions by topic, subscription, and tenant.
+- Enforce appropriate retention and delete per data obligations.
+- Redact payloads in logs and traces.
+- Protect DLQs, archives, exports, and replay tools.
+- Consider application-level encryption for highly sensitive data.
+- Never write full message bodies into error reports.
 
-Encryption at rest của broker không ngăn consumer hoặc operator có quyền hợp lệ đọc dữ liệu. Cần quản lý identity, key và quyền truy cập độc lập.
+Broker encryption at rest does not prevent authorized consumers or operators from reading data. Manage identities, keys, and access permissions independently.
 
-## 19. Multi-tenant consumer và context isolation
+## 19. Multi-tenant consumers and context isolation
 
-Consumer dùng chung có thể xử lý message của nhiều tenant. Nếu tenant context không được xác minh hoặc state bị dùng chung sai, dữ liệu có thể bị ghi nhầm hoặc lộ chéo.
+Shared consumers may process messages for multiple tenants. If tenant context is not verified or state is improperly shared, data can be written erroneously or leaked across tenants.
 
-Nguyên tắc:
+Principles:
 
-- Xác minh tenant từ nguồn tin cậy hoặc subscription binding.
-- Kiểm tra tenant ID trong message với quyền của producer và consumer.
-- Gắn tenant context xuyên suốt transaction và downstream request.
-- Dùng query có tenant predicate và authorization ở data layer.
-- Không lưu tenant context trong biến global hoặc mutable singleton dùng chung giữa task.
-- Cô lập cache, deduplication key và idempotency record theo tenant.
-- Giới hạn DLQ, replay và support tooling theo tenant.
-- Tránh để một tenant tạo backlog ảnh hưởng mọi tenant nếu yêu cầu isolation cao.
-- Kiểm thử cross-tenant message và IDOR-like access qua message.
+- Verify tenant context from trusted sources or subscription bindings.
+- Validate the message's tenant ID against producer and consumer permissions.
+- Propagate tenant context consistently through transactions and downstream requests.
+- Use queries with tenant predicates and data-layer authorization.
+- Never store tenant context in global variables or mutable singletons shared across tasks.
+- Isolate caches, deduplication keys, and idempotency records by tenant.
+- Scope DLQs, replays, and support tooling by tenant.
+- Prevent one tenant from generating a backlog that starves others when high isolation is required.
+- Test cross-tenant messages and IDOR-like access via messages.
 
-Tenant ID trong payload không phải bằng chứng authorization. Consumer phải xác định caller/producer được phép gửi message cho tenant đó và consumer được phép thực hiện nghiệp vụ trên tenant tương ứng.
+A tenant ID in a payload is not proof of authorization. The consumer must determine that the caller/producer is allowed to send messages for that tenant and that the consumer is permitted to act on behalf of that tenant.
 
-## 20. Transaction, outbox và side effect
+## 20. Transactions, outbox, and side effects
 
-Một consumer thường cần cập nhật database rồi gửi message tiếp theo hoặc gọi dịch vụ khác. Nếu side effect và acknowledgment không nằm trong cùng transaction, crash có thể tạo trạng thái không nhất quán.
+A consumer frequently updates a database and then emits a subsequent message or calls another service. If side effects and acknowledgments do not share a transaction, crashes can leave inconsistent state.
 
-Các mẫu thiết kế:
+Design patterns:
 
-- **Transactional outbox:** ứng dụng ghi business change và outbox record trong cùng transaction; publisher gửi record sau.
-- **Inbox/deduplication:** consumer ghi nhận message đã xử lý cùng transaction với business update.
-- **Saga:** chia quy trình nhiều bước thành hành động và compensation có kiểm soát.
-- **Idempotent API:** downstream chấp nhận idempotency key để tránh thao tác trùng.
-- **Transactional consume/process/commit:** dùng khi broker và datastore hỗ trợ transaction phù hợp.
+- **Transactional outbox:** the application writes the business change and outbox record in the same transaction; a publisher sends the record afterward.
+- **Inbox/deduplication:** the consumer records the processed message in the same transaction as the business update.
+- **Saga:** breaks multi-step workflows into controlled actions and compensations.
+- **Idempotent API:** downstream services accept idempotency keys to avoid duplicate operations.
+- **Transactional consume/process/commit:** used when the broker and datastore support compatible transactions.
 
-Không giả định broker transaction tự bao phủ database hoặc HTTP API bên ngoài. Cần mô tả rõ ranh giới transaction và hành vi khi process crash, timeout hoặc retry. Với thao tác không thể đảo ngược như thanh toán hoặc gửi lệnh ra thiết bị, cần cơ chế xác nhận và đối soát phù hợp.
+Do not assume a broker transaction automatically covers external databases or HTTP APIs. Clearly define transaction boundaries and behavior during process crashes, timeouts, or retries. For irreversible operations such as payments or hardware commands, implement proper confirmation and reconciliation mechanisms.
 
-## 21. Consumer deployment và runtime hardening
+## 21. Consumer deployment and runtime hardening
 
-Consumer thường chạy lâu dài với quyền đọc broker và truy cập downstream. Cấu hình runtime ảnh hưởng trực tiếp đến tác động nếu worker bị xâm nhập.
+Consumers typically run as long-lived processes with broker read access and downstream access. Runtime configuration directly impacts the blast radius if a worker is compromised.
 
-Cần:
+Requirements:
 
-- Chạy bằng user không có quyền root khi có thể.
-- Dùng container image tối giản, được scan và pin theo digest.
-- Giới hạn Linux capabilities, filesystem writable và privilege.
-- Không mount Docker socket hoặc host path không cần thiết.
-- Dùng read-only filesystem và resource request/limit phù hợp.
-- Tách service account và secret theo consumer.
-- Áp dụng network policy chỉ cho broker và dependency cần thiết.
-- Giới hạn egress, DNS và metadata endpoint.
-- Cập nhật runtime, framework và parser.
-- Có health check riêng cho liveness, readiness và consumer lag.
-- Tắt debug/admin endpoint không cần thiết.
-- Quản lý graceful shutdown để không mất message đang xử lý.
+- Run as a non-root user whenever possible.
+- Use minimal container images that are scanned and pinned by digest.
+- Restrict Linux capabilities, writable filesystems, and privileges.
+- Do not mount the Docker socket or unnecessary host paths.
+- Use a read-only root filesystem and appropriate resource requests/limits.
+- Separate service accounts and secrets per consumer.
+- Apply network policies allowing only the broker and required dependencies.
+- Restrict egress, DNS, and metadata endpoints.
+- Keep runtimes, frameworks, and parsers updated.
+- Implement distinct health checks for liveness, readiness, and consumer lag.
+- Disable unnecessary debug/admin endpoints.
+- Handle graceful shutdown to avoid losing in-flight messages.
 
-Liveness chỉ chứng minh process còn sống; readiness của consumer cần xem xét khả năng nhận việc và trạng thái dependency. Restart liên tục có thể làm tăng redelivery hoặc gây retry storm nếu không có shutdown và acknowledgment phù hợp.
+Liveness only proves the process is alive; consumer readiness must consider work-acceptance capability and dependency health. Frequent restarts can increase redeliveries or trigger retry storms without proper shutdown and acknowledgment handling.
 
-## 22. Logging, tracing và giám sát consumer
+## 22. Consumer logging, tracing, and monitoring
 
-Observability giúp phát hiện message lỗi, hành vi bất thường và sự cố downstream. Tuy nhiên, message body và header có thể chứa dữ liệu nhạy cảm.
+Observability helps detect failing messages, anomalous behavior, and downstream outages. However, message bodies and headers may contain sensitive data.
 
-Các chỉ số cần theo dõi:
+Metrics to monitor:
 
-- Queue depth và consumer lag.
-- Message receive, ack, nack và redelivery rate.
-- Processing latency theo message type.
-- Retry count và DLQ depth.
-- Parse/schema validation failure.
-- Authentication và authorization failure tới broker.
-- Consumer restart, rebalance và partition assignment.
-- Downstream timeout, circuit breaker và error rate.
-- Payload size distribution và message age.
-- Số lần replay và thao tác thủ công.
-- Credential rotation và policy change.
+- Queue depth and consumer lag.
+- Message receive, ack, nack, and redelivery rates.
+- Processing latency by message type.
+- Retry counts and DLQ depth.
+- Parse/schema validation failures.
+- Broker authentication and authorization failures.
+- Consumer restarts, rebalances, and partition assignments.
+- Downstream timeouts, circuit breakers, and error rates.
+- Payload size distribution and message age.
+- Replay counts and manual interventions.
+- Credential rotations and policy changes.
 
-Log nên ghi consumer ID, message ID hoặc hash phù hợp, message type, schema version, producer identity nếu được xác minh, tenant context đã chuẩn hóa, attempt count, outcome và correlation ID. Không ghi token, secret hoặc payload đầy đủ theo mặc định.
+Logs should capture consumer ID, message ID or appropriate hash, message type, schema version, verified producer identity if available, normalized tenant context, attempt count, outcome, and correlation ID. Do not log tokens, secrets, or full payloads by default.
 
-Trace context từ message có thể do producer cung cấp. Cần kiểm tra định dạng và giới hạn giá trị; không dùng trace header làm identity hoặc authorization. Cẩn thận với high-cardinality label như message ID hoặc tenant ID trong metrics.
+Trace context in messages may be producer-supplied. Validate its format and constrain its values; never use trace headers as identity or authorization. Be cautious of high-cardinality labels like message IDs or tenant IDs in metrics.
 
-## 23. Kiểm thử bảo mật consumer
+## 23. Consumer security testing
 
-Kiểm thử cần xác minh quyền broker, validation, failure handling và side effect trong môi trường được phép.
+Testing should verify broker permissions, validation, failure handling, and side effects within an authorized environment.
 
-Các nhóm kiểm tra:
+Test categories:
 
-1. **Broker access:** consumer chỉ đọc queue/topic/subscription được cấp.
-2. **Identity isolation:** credential của consumer A không đọc được resource của consumer B.
-3. **Message validation:** payload thiếu field, sai kiểu, version lạ hoặc tenant không hợp lệ bị xử lý an toàn.
-4. **Deserialization:** payload malformed, lồng sâu hoặc quá lớn không gây crash hoặc cạn tài nguyên.
-5. **Injection:** dữ liệu không thể biến thành SQL, command, path, template hoặc URL ngoài policy.
-6. **SSRF:** URL/hostname không thể truy cập metadata hoặc mạng nội bộ ngoài nhu cầu.
-7. **Duplicate delivery:** side effect chỉ xảy ra đúng theo idempotency contract.
-8. **Crash recovery:** crash giữa xử lý và acknowledgment không làm mất hoặc nhân đôi tác động ngoài dự kiến.
-9. **Retry/DLQ:** lỗi transient và permanent đi theo chính sách phù hợp.
-10. **Poison message:** message lỗi được cô lập và không tạo retry storm.
-11. **Ordering/concurrency:** message theo business key không làm sai trạng thái.
-12. **Tenant isolation:** message của tenant này không truy cập dữ liệu tenant khác.
-13. **Secret handling:** payload và credential không lộ trong log, trace hoặc DLQ tooling.
-14. **Backpressure:** tải cao không làm cạn tài nguyên hoặc quá tải dependency.
-15. **Replay:** replay có authorization, audit và kiểm soát idempotency.
-16. **Runtime:** worker không có quyền host hoặc network vượt nhu cầu.
+1. **Broker access:** consumer reads only assigned queues/topics/subscriptions.
+2. **Identity isolation:** consumer A's credentials cannot read consumer B's resources.
+3. **Message validation:** missing fields, wrong types, unknown versions, or invalid tenants are handled safely.
+4. **Deserialization:** malformed, deeply nested, or oversized payloads do not crash or exhaust resources.
+5. **Injection:** message data cannot turn into out-of-policy SQL, commands, paths, templates, or URLs.
+6. **SSRF:** URLs/hostnames cannot reach metadata or unauthorized internal networks.
+7. **Duplicate delivery:** side effects execute strictly according to the idempotency contract.
+8. **Crash recovery:** crashes between processing and acknowledgment neither lose nor duplicate unintended impacts.
+9. **Retry/DLQ:** transient and permanent failures follow the defined policies.
+10. **Poison messages:** malformed messages are isolated without triggering retry storms.
+11. **Ordering/concurrency:** messages per business key do not corrupt state.
+12. **Tenant isolation:** messages from one tenant cannot access another tenant's data.
+13. **Secret handling:** payloads and credentials do not leak in logs, traces, or DLQ tooling.
+14. **Backpressure:** high load does not exhaust resources or overload dependencies.
+15. **Replay:** replays enforce authorization, auditing, and idempotency controls.
+16. **Runtime:** workers lack host or network privileges beyond requirements.
 
-Ghi lại broker, resource, consumer version, message type, điều kiện thử, kết quả và bằng chứng. Dùng dữ liệu giả hoặc đã được làm sạch; không gửi payload kiểm thử tới queue production nếu chưa có phạm vi và phê duyệt phù hợp.
+Record broker, resource, consumer version, message type, test conditions, outcomes, and evidence. Use synthetic or sanitized data; never send test payloads to production queues without explicit scope and approval.
 
-## 24. Incident response khi consumer hoặc message bị compromise
+## 24. Incident response for consumer or message compromise
 
-Khi phát hiện consumer bị xâm nhập, message độc hại hoặc credential broker bị lộ, cần xác định phạm vi queue, dữ liệu và side effect đã xảy ra.
+When a compromised consumer, malicious message, or exposed broker credential is detected, determine the scope of affected queues, data, and executed side effects.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Xác định consumer, broker, queue/topic, consumer group và thời điểm.
-2. Bảo toàn audit log, broker log, deployment record, trace và message metadata.
-3. Cô lập worker hoặc giới hạn identity bị ảnh hưởng theo kế hoạch.
-4. Thu hồi credential và cấp identity mới với scope tối thiểu.
-5. Tạm dừng consumer hoặc subscription nếu tiếp tục xử lý có thể gây hại.
-6. Xác định message ID, producer, tenant, schema version và attempt history.
-7. Kiểm tra DLQ, replay, offset commit và message đã được acknowledge.
-8. Đánh giá side effect trong database, API, storage hoặc hệ thống bên ngoài.
-9. Chặn message type, producer hoặc schema bị lạm dụng theo policy.
-10. Khôi phục từ checkpoint hoặc replay có kiểm soát sau khi sửa lỗi.
-11. Xác minh idempotency và trạng thái nghiệp vụ trước khi xử lý lại.
-12. Cập nhật ACL, schema, validation, egress policy và cảnh báo.
+1. Identify the consumer, broker, queue/topic, consumer group, and timeframe.
+2. Preserve audit logs, broker logs, deployment records, traces, and message metadata.
+3. Isolate affected workers or restrict compromised identities per plan.
+4. Revoke compromised credentials and issue new least-privilege identities.
+5. Pause consumers or subscriptions if continued processing could cause harm.
+6. Identify message IDs, producers, tenants, schema versions, and attempt histories.
+7. Inspect DLQs, replays, offset commits, and acknowledged messages.
+8. Assess side effects across databases, APIs, storage, and external systems.
+9. Block abused message types, producers, or schemas per policy.
+10. Recover from checkpoints or perform controlled replays after fixing bugs.
+11. Verify idempotency and business state before reprocessing.
+12. Update ACLs, schemas, validation, egress policies, and alerts.
 
-Không xóa message hoặc DLQ trước khi bảo toàn bằng chứng cần thiết. Nếu message chứa dữ liệu nhạy cảm, cần đánh giá phạm vi truy cập, retention và nghĩa vụ xử lý dữ liệu liên quan.
+Do not delete messages or DLQs before preserving necessary evidence. If messages contain sensitive data, assess access scope, retention, and applicable data-handling obligations.
 
-## 25. Chỉ số quản lý message consumer
+## 25. Message consumer management metrics
 
-Có thể theo dõi:
+Track:
 
-- **Tỷ lệ consumer có owner và inventory:** đo khả năng chịu trách nhiệm.
-- **Tỷ lệ consumer dùng identity riêng:** giảm credential dùng chung.
-- **Tỷ lệ queue/topic có ACL theo least privilege:** đo kiểm soát truy cập.
-- **Tỷ lệ message type có schema/version được quản lý:** hỗ trợ validation.
-- **Tỷ lệ consumer có idempotency protection:** giảm tác động duplicate.
-- **Tỷ lệ consumer có retry/DLQ policy:** kiểm soát lỗi lặp.
-- **Số message poison và DLQ backlog:** phát hiện lỗi producer/consumer.
-- **Consumer lag và processing latency:** đo sức khỏe xử lý.
-- **Tỷ lệ log/trace đã redacted:** giảm lộ dữ liệu nhạy cảm.
-- **Số finding SSRF/injection/deserialization:** theo dõi rủi ro input.
-- **Tỷ lệ replay có approval và audit:** đo kiểm soát vận hành.
-- **Thời gian thu hồi credential bị lộ:** đo khả năng phản ứng.
+- **Percentage of consumers with owners and inventory entries:** measures accountability.
+- **Percentage of consumers using dedicated identities:** reduces shared credentials.
+- **Percentage of queues/topics with least-privilege ACLs:** measures access control.
+- **Percentage of message types with managed schemas/versions:** supports validation.
+- **Percentage of consumers with idempotency protection:** reduces duplicate impacts.
+- **Percentage of consumers with retry/DLQ policies:** controls repeated failures.
+- **Poison message count and DLQ backlog:** detects producer/consumer bugs.
+- **Consumer lag and processing latency:** measures processing health.
+- **Percentage of logs/traces redacted:** reduces sensitive data leakage.
+- **Number of SSRF/injection/deserialization findings:** tracks input risks.
+- **Percentage of replays with approval and audit:** measures operational control.
+- **Time to revoke exposed credentials:** measures response capability.
 
-Không nên chỉ tối ưu throughput hoặc số message xử lý mỗi giây. Một consumer nhanh nhưng có quyền quá rộng, không idempotent hoặc ghi log payload nhạy cảm vẫn có thể tạo rủi ro lớn. Cần kết hợp chỉ số bảo mật, độ tin cậy và kết quả nghiệp vụ.
+Do not optimize solely for throughput or messages processed per second. A fast consumer with overly broad permissions, no idempotency, or sensitive payload logging still poses major risk. Combine security, reliability, and business outcome metrics.
 
-## 26. Sai lầm thường gặp
+## 26. Common mistakes
 
-- **Tin message vì broker nội bộ:** producer hoặc credential có thể bị xâm nhập.
-- **Dùng chung credential giữa consumer:** tăng phạm vi ảnh hưởng và khó truy vết.
-- **Cấp quyền đọc toàn cluster:** làm lộ dữ liệu của ứng dụng hoặc tenant khác.
-- **Tin tenant ID trong payload:** cho phép giả mạo context nếu không xác minh.
-- **Deserialize object tùy ý:** có thể dẫn tới thực thi hoặc hành vi ngoài dự kiến.
-- **Chỉ validate schema:** bỏ qua quy tắc nghiệp vụ và quyền truy cập.
-- **Acknowledge trước side effect:** có thể mất message khi process crash.
-- **Không xử lý duplicate:** tạo giao dịch hoặc hành động lặp.
-- **Retry vô hạn:** gây retry storm và backlog.
-- **DLQ mở rộng quyền đọc:** làm lộ dữ liệu nhạy cảm.
-- **Replay không kiểm soát:** kích hoạt lại side effect cũ.
-- **Không giới hạn concurrency:** làm quá tải downstream.
-- **Gọi URL tùy ý từ message:** mở đường SSRF và truy cập mạng nội bộ.
-- **Ghi toàn bộ payload vào log:** làm tăng phạm vi lộ dữ liệu.
-- **Dùng message header làm danh tính:** metadata có thể do producer kiểm soát.
-- **Coi exactly-once là bảo đảm end-to-end:** side effect ngoài broker vẫn có thể bị lặp.
+- **Trusting messages because the broker is internal:** producers or credentials can be compromised.
+- **Sharing credentials across consumers:** widens blast radius and hinders attribution.
+- **Granting cluster-wide read access:** exposes data belonging to other applications or tenants.
+- **Trusting tenant IDs inside payloads:** allows context spoofing if unverified.
+- **Deserializing arbitrary objects:** can lead to code execution or unintended behavior.
+- **Validating only schemas:** skips business rules and access controls.
+- **Acknowledging before side effects:** risks message loss on process crash.
+- **Not handling duplicates:** causes repeated transactions or actions.
+- **Retrying indefinitely:** triggers retry storms and backlogs.
+- **Opening broad DLQ read access:** leaks sensitive data.
+- **Replaying without controls:** retriggers stale side effects.
+- **Leaving concurrency unbounded:** overloads downstream systems.
+- **Calling arbitrary URLs from messages:** opens SSRF and internal network access paths.
+- **Logging entire payloads:** increases data exposure footprint.
+- **Using message headers as identity:** metadata can be producer-controlled.
+- **Assuming exactly-once is an end-to-end guarantee:** side effects outside the broker can still repeat.
 
-## 27. Checklist thực hành
+## 27. Practical checklist
 
-Khi thiết kế hoặc rà soát message consumer, hãy kiểm tra:
+When designing or reviewing a message consumer, verify:
 
-- [ ] Consumer có owner, purpose, environment và inventory rõ ràng không?
-- [ ] Broker, queue/topic/subscription và consumer group đã được xác định chưa?
-- [ ] Consumer dùng identity riêng và quyền read/consume tối thiểu không?
-- [ ] Quyền publish, consume, manage, purge, seek và replay được tách không?
-- [ ] Kết nối broker dùng TLS và xác minh certificate không?
-- [ ] Credential có scope, expiry, rotation và nơi lưu an toàn không?
-- [ ] Message body, headers, key và metadata được coi là input không tin cậy không?
-- [ ] Schema, version, size, depth và business validation được kiểm tra không?
-- [ ] Deserialization có tránh native object hoặc polymorphic type tùy ý không?
-- [ ] Database, command, path, template và URL sink được bảo vệ khỏi injection không?
-- [ ] URL do message cung cấp có allowlist và SSRF protection không?
-- [ ] Tenant context được xác minh từ nguồn tin cậy và cô lập xuyên suốt không?
-- [ ] Duplicate delivery được xử lý bằng idempotency/deduplication không?
-- [ ] Acknowledgment/offset commit chỉ diễn ra sau khi side effect được ghi nhận đúng không?
-- [ ] Retry có backoff, jitter, giới hạn và DLQ không?
-- [ ] DLQ có encryption, access control, retention và owner không?
-- [ ] Replay có authorization, approval, audit và kiểm soát side effect không?
-- [ ] Ordering, partition, concurrency và backpressure phù hợp với nghiệp vụ không?
-- [ ] Payload nhạy cảm được giảm thiểu, mã hóa và redacted trong log/trace không?
-- [ ] Runtime có non-root, resource limit, image trust và network egress tối thiểu không?
-- [ ] Có theo dõi lag, retry, DLQ, auth failure và downstream error không?
-- [ ] Có kiểm thử duplicate, crash, poison message, tenant isolation, SSRF và replay không?
-- [ ] Có incident playbook để cô lập consumer, thu hồi credential và đánh giá side effect không?
+- [ ] Does the consumer have a clear owner, purpose, environment, and inventory entry?
+- [ ] Are the broker, queue/topic/subscription, and consumer group identified?
+- [ ] Does the consumer use a dedicated identity with minimal read/consume permissions?
+- [ ] Are publish, consume, manage, purge, seek, and replay permissions separated?
+- [ ] Do broker connections use TLS and verify certificates?
+- [ ] Do credentials have scope, expiry, rotation, and secure storage?
+- [ ] Are message bodies, headers, keys, and metadata treated as untrusted input?
+- [ ] Are schema, version, size, depth, and business validations enforced?
+- [ ] Does deserialization avoid arbitrary native objects or polymorphic types?
+- [ ] Are database, command, path, template, and URL sinks protected from injection?
+- [ ] Do message-supplied URLs have allowlists and SSRF protections?
+- [ ] Is tenant context verified from trusted sources and isolated end-to-end?
+- [ ] Is duplicate delivery handled via idempotency/deduplication?
+- [ ] Do acknowledgments/offset commits occur only after side effects are properly persisted?
+- [ ] Do retries have backoff, jitter, caps, and a DLQ?
+- [ ] Does the DLQ have encryption, access control, retention, and an owner?
+- [ ] Do replays enforce authorization, approval, auditing, and side-effect controls?
+- [ ] Are ordering, partitioning, concurrency, and backpressure aligned with business needs?
+- [ ] Are sensitive payloads minimized, encrypted, and redacted in logs/traces?
+- [ ] Does the runtime enforce non-root, resource limits, image trust, and minimal network egress?
+- [ ] Are lag, retries, DLQs, auth failures, and downstream errors monitored?
+- [ ] Are duplicates, crashes, poison messages, tenant isolation, SSRF, and replays tested?
+- [ ] Does an incident playbook exist to isolate consumers, revoke credentials, and assess side effects?
 
-Message consumer là điểm thực thi nghiệp vụ trên dữ liệu bất đồng bộ, vì vậy mọi message cần được xác minh như input không đáng tin cậy. Khi consumer có identity riêng, quyền broker tối thiểu, validation và deserialization an toàn, xử lý idempotent, retry/DLQ có kiểm soát, tenant isolation và observability phù hợp, tổ chức có thể giảm nguy cơ injection, replay, lộ dữ liệu và tác động dây chuyền khi producer, broker hoặc worker bị xâm nhập.
+A message consumer is a point of business execution over asynchronous data, so every message must be verified as untrusted input. When consumers have dedicated identities, minimal broker permissions, safe validation and deserialization, idempotent processing, controlled retries/DLQs, tenant isolation, and appropriate observability, organizations reduce the risks of injection, replay, data leakage, and cascading impact when a producer, broker, or worker is compromised.

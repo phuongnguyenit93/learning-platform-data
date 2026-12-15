@@ -1,164 +1,164 @@
-# Xác định phạm vi chương trình security assurance: ranh giới, trách nhiệm và bằng chứng
+# Defining Scope for a Security Assurance Program: Boundaries, Accountability, and Evidence
 
-## 1. Xác định phạm vi là gì?
+## 1. What Is Scope Definition?
 
-**Xác định phạm vi** (*scope definition/scoping*) trong thiết kế chương trình **security assurance** là quá trình xác lập **đối tượng, mục tiêu bảo mật, yêu cầu kiểm soát, ranh giới trách nhiệm, kỳ đánh giá và mức độ bằng chứng** mà tổ chức sẽ dùng để đưa ra một kết luận có căn cứ về tình trạng bảo mật.
+**Scope definition** (*scoping*) in **security assurance** program design is the process of establishing the **subjects, security objectives, control requirements, responsibility boundaries, assessment periods, and evidence depth** that an organization will use to reach a substantiated conclusion about its security posture.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu không chỉ là xây checklist kiểm tra mà là **đánh giá có bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật**, từ phân tích rủi ro, security requirements và controls đến kiểm thử, audit, khắc phục phát hiện và cải tiến liên tục trong phát triển/vận hành. Vì thế, một chương trình assurance chỉ đáng tin khi **phạm vi của kết luận khớp phạm vi thực sự đã kiểm chứng**.
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal is not merely to build an inspection checklist, but to **provide evidence-based assessment that systems meet security objectives**, spanning risk analysis, security requirements, and controls through testing, auditing, finding remediation, and continuous improvement across development and operations. Therefore, an assurance program is trustworthy only when **the scope of its conclusions matches the scope actually verified**.
 
-Ví dụ, tổ chức vận hành hệ thống SaaS nhiều tenant với `invoice-api`, `payment-api`, `export-worker`, cloud IAM, database và nhà cung cấp lưu trữ. Nếu chương trình chỉ quét container của `invoice-api` nhưng báo cáo “nền tảng bảo vệ dữ liệu khách hàng an toàn”, đó là **suy luận vượt bằng chứng**: đường xuất file, quyền truy cập cloud storage, tenant boundary, logging, KMS và dịch vụ phụ thuộc có thể hoàn toàn chưa được đánh giá.
+For example, an organization operates a multi-tenant SaaS platform with `invoice-api`, `payment-api`, `export-worker`, cloud IAM, a database, and a storage provider. If the program scans only the `invoice-api` container yet reports "the platform securely protects customer data," that is an **inference beyond the evidence**: file-export paths, cloud storage permissions, tenant boundaries, logging, KMS, and dependent services may remain completely unassessed.
 
-Ngược lại, không nhất thiết phải kiểm tra mọi tài sản bằng cùng một cường độ mỗi ngày. Thiết kế phạm vi phù hợp **risk-based assurance** có thể ưu tiên các control trọng yếu, lấy mẫu có căn cứ với một số controls và công bố chính xác giới hạn của các nhóm chưa đánh giá. Quan trọng là **không biến phần chưa biết thành phần đã đạt**.
+Conversely, it is not necessary to inspect every asset at the exact same intensity every day. Proper **risk-based assurance** scoping can prioritize critical controls, apply justified sampling to certain controls, and accurately disclose the boundaries of unassessed groups. The essential point is **never turning the unknown into a pass**.
 
-Một mô tả phạm vi tối thiểu cần trả lời:
+At minimum, a scope description must answer:
 
-- **Bảo vệ điều gì?** Dịch vụ, tài sản, dữ liệu, quy trình nghiệp vụ và security objectives.
-- **Trước rủi ro nào?** Threat scenarios, attack paths, tác động và risk appetite.
-- **Ở đâu, với ai?** Môi trường, cloud accounts, regions, tenants, users, service identities và vendors.
-- **Bằng cách nào?** Requirements/controls, phương pháp kiểm thử, audit và evidence sources.
-- **Trong khoảng nào?** Snapshot, assessment period, change/retest triggers và thời hạn kết luận.
-- **Không bao gồm gì?** Exclusions có lý do, bên chịu trách nhiệm và phần thiếu evidence chưa thể kết luận.
+- **What is being protected?** Services, assets, data, business processes, and security objectives.
+- **Against which risks?** Threat scenarios, attack paths, impact, and risk appetite.
+- **Where and for whom?** Environments, cloud accounts, regions, tenants, users, service identities, and vendors.
+- **By what means?** Requirements/controls, testing methods, audits, and evidence sources.
+- **Over what timeframe?** Snapshots, assessment periods, change/retest triggers, and conclusion validity windows.
+- **What is excluded?** Justified exclusions, accountable parties, and areas lacking evidence where no conclusion can be drawn.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt phạm vi chương trình, phạm vi hệ thống, phạm vi đánh giá từng control, phạm vi kiểm toán và phạm vi một **assurance claim**.
-2. Lập danh mục tài sản, dòng dữ liệu, trust boundaries, người sở hữu và bên thứ ba có liên quan.
-3. Chọn mục tiêu/yêu cầu/controls theo rủi ro, mức quan trọng của dịch vụ, nghĩa vụ áp dụng và bằng chứng có thể thu.
-4. Thiết kế inclusion, exclusion, deferred và unknown coverage với lý do và thẩm quyền.
-5. Xác định ranh giới kỹ thuật, tổ chức, thời gian, môi trường, tenant, identity và dữ liệu.
-6. Lập ma trận **risk → objective → requirement → control → test → evidence → conclusion** có thể kiểm toán ngược.
-7. Ước lượng coverage, độ tin cậy và xử lý thiếu dữ liệu mà không làm đẹp tỷ lệ PASS.
-8. Theo dõi thay đổi phạm vi và cập nhật chương trình assurance liên tục khi có service, vendor hoặc attack path mới.
+1. Distinguish program scope, system scope, per-control assessment scope, audit scope, and the scope of an **assurance claim**.
+2. Inventory relevant assets, data flows, trust boundaries, owners, and third parties.
+3. Select objectives/requirements/controls based on risk, service criticality, applicable obligations, and collectible evidence.
+4. Design inclusion, exclusion, deferred, and unknown coverage with rationale and authority.
+5. Define technical, organizational, temporal, environmental, tenant, identity, and data boundaries.
+6. Build an auditable **risk → objective → requirement → control → test → evidence → conclusion** matrix.
+7. Estimate coverage and confidence, and handle missing data without inflating PASS rates.
+8. Track scope changes and continuously update the assurance program when new services, vendors, or attack paths emerge.
 
-## 2. Vì sao sai phạm vi dẫn tới kết luận bảo mật sai?
+## 2. Why Incorrect Scope Leads to Wrong Security Conclusions
 
-Chương trình assurance có thể thực hiện test chuẩn xác, scanner chạy ổn định và reviewer có năng lực nhưng vẫn cho kết luận sai nếu **tập đối tượng được kiểm không phải tập chịu rủi ro**.
+An assurance program can execute accurate tests, run stable scanners, and employ capable reviewers, yet still produce wrong conclusions if **the inspected set of objects is not the set exposed to risk**.
 
-| Sai phạm vi | Kết quả dễ thấy | Điều không được suy ra |
+| Scope Error | Readily Observed Result | What Cannot Be Inferred |
 | --- | --- | --- |
-| Chỉ quét một cloud account, còn account mới chưa onboard | Không có finding Critical trong account đã quét | Mọi production account không có Critical |
-| Chỉ kiểm tra endpoint API chính, bỏ batch/export | Negative tests PASS | Không có đường đọc dữ liệu chéo tenant |
-| Audit IAM chỉ xét human users | MFA và access review tốt | Service identities/automation có least privilege |
-| Kiểm tra backup job, không thử restore | Backup success 100% | Dữ liệu khôi phục được với key/schema hiện hành |
-| Chạy security test ở staging | Test PASS cho staging build | Production config/roles/region cũng đạt |
-| Chỉ lấy scanner results hiện tại | Không thấy lỗ hổng cũ | Lỗ hổng không tồn tại trước hoặc không bị miss |
-| Đọc SOC report của vendor khác sản phẩm | Vendor có tài liệu assurance | Integration mới nằm trong scope report |
-| Kỳ audit chỉ là tháng 10 | Control hoạt động trong sample tháng 10 | Control hoạt động liên tục cả quý 4 |
-| Chỉ báo số findings đã đóng | Closure rate tăng | Remediation đã được xác minh trên mọi asset |
+| Scanning only one cloud account while a new account is not yet onboarded | No Critical findings in the scanned account | No production account has Critical findings |
+| Testing only main API endpoints, omitting batch/export | Negative tests PASS | No cross-tenant data-read paths exist |
+| Auditing IAM only for human users | MFA and access reviews look good | Service identities/automation enforce least privilege |
+| Checking backup jobs without testing restores | Backup success 100% | Data is recoverable with current keys/schemas |
+| Running security tests in staging | Tests PASS for staging build | Production config/roles/regions also pass |
+| Pulling only current scanner results | No legacy vulnerabilities visible | Vulnerabilities did not exist earlier or were not missed |
+| Reading a vendor SOC report for a different product | Vendor has assurance documentation | The new integration is within report scope |
+| Audit period covers only October | Control operated in the October sample | Control operated continuously across Q4 |
+| Reporting only the count of closed findings | Closure rate rises | Remediation was verified across all assets |
 
-Cần phân biệt **coverage gap** (có đối tượng cần kiểm nhưng chưa quan sát), **control failure** (bằng chứng cho thấy không đạt) và **not applicable** (yêu cầu được xác định có căn cứ là không áp dụng). Ba tình trạng này có quyết định xử lý khác nhau.
+Distinguish **coverage gap** (an in-scope subject has not been observed), **control failure** (evidence shows non-conformance), and **not applicable** (a requirement is demonstrably inapplicable with rationale). These three states require different disposition decisions.
 
-### 2.1. Phạm vi là một phần của lập luận assurance
+### 2.1. Scope Is Part of the Assurance Argument
 
-Một assurance claim không thể đứng độc lập với scope. Phát biểu “control X đạt” cần gắn ít nhất **đối tượng, chức năng, thời điểm, tiêu chí và bằng chứng**. Không có scope, người đọc có thể nhầm “đạt ở một phần” thành “đạt trên toàn hệ thống”.
+An assurance claim cannot stand independent of scope. The statement "control X passes" must bind at least **subject, function, timestamp, criteria, and evidence**. Without scope, readers can mistake "passed in one area" for "passed across the entire system."
 
-Một kết luận tốt có thể **hẹp nhưng chắc**: “Kiểm thử tenant isolation trên 12 API routes đã định của production build B cho hai loại user và service identities ghi trong ma trận T đã đạt ở thời điểm T; các đường export không thuộc bài kiểm tra này.” Kết luận đó hữu ích hơn tuyên bố “authorization an toàn” mà không thể truy ngược.
+A strong conclusion can be **narrow yet solid**: "Tenant-isolation testing across the 12 defined API routes of production build B for the two user and service-identity classes documented in matrix T passed at time T; export paths are outside this test." That conclusion is far more useful than an untraceable claim that "authorization is secure."
 
-## 3. Năm lớp phạm vi không được đánh đồng
+## 3. Five Scope Layers That Must Not Be Conflated
 
-Thuật ngữ “scope” được dùng cho nhiều quyết định khác nhau. Cần tách để tránh một phạm vi được phê duyệt ở lớp này bị suy rộng sang lớp khác.
+The term "scope" is used for several distinct decisions. Separate them so a scope approved at one layer is not over-extrapolated to another.
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Program scope** | Chương trình assurance chịu trách nhiệm với các dịch vụ, rủi ro, controls và kỳ nào? | Các dịch vụ production xử lý dữ liệu khách hàng |
-| **System/service scope** | Biên giới logic và vận hành của từng hệ thống ở đâu? | `invoice-platform` gồm API, worker, DB, object storage và IAM |
-| **Assessment/control scope** | Một cuộc đánh giá/test cụ thể bao phủ control–asset–path nào? | IAM effective permissions trong 3 accounts |
-| **Audit/compliance scope** | Một kỳ kiểm toán/chuẩn/điều khoản áp dụng cho tổ chức, quy trình và thời kỳ nào? | Access review cho nhóm identity trong kỳ xác định |
-| **Assurance claim scope** | Một phát biểu cụ thể được bằng chứng hỗ trợ tới đâu? | Tenant read deny trên 12 routes trong build B |
+| **Program scope** | Which services, risks, controls, and periods is the assurance program accountable for? | Production services processing customer data |
+| **System/service scope** | Where are the logical and operational boundaries of each system? | `invoice-platform` comprising API, worker, DB, object storage, and IAM |
+| **Assessment/control scope** | Which control–asset–path does a specific assessment/test cover? | IAM effective permissions across 3 accounts |
+| **Audit/compliance scope** | Which organization units, processes, and period does an audit/standard/clause apply to? | Access review for an identity group during a defined period |
+| **Assurance claim scope** | How far is a specific statement supported by evidence? | Tenant read deny on 12 routes in build B |
 
-**Program scope rộng hơn từng assessment**: chương trình có thể quản lý yêu cầu và risk ở 30 dịch vụ, nhưng mỗi assessment chỉ chứng minh một số claims theo lịch. Điều đó hợp lệ nếu registry mô tả rõ **còn gì chưa được xác minh**.
+**Program scope is broader than any single assessment**: the program may govern requirements and risks across 30 services, while each assessment substantiates only selected claims on schedule. That is valid provided the registry clearly states **what has not yet been verified**.
 
-**Audit scope không tự quyết định toàn bộ security scope.** Một doanh nghiệp có thể đạt các tiêu chí trong một phạm vi kiểm toán mà vẫn còn attack paths ngoài phạm vi đó. Ngược lại, security assurance có thể chủ động đánh giá controls không nằm trong yêu cầu compliance tối thiểu.
+**Audit scope does not automatically define the entire security scope.** An organization may satisfy criteria within an audit scope while attack paths remain outside it. Conversely, security assurance can proactively evaluate controls beyond minimum compliance requirements.
 
-### 3.1. “In scope” không đồng nghĩa “đã PASS”
+### 3.1. "In Scope" Does Not Mean "PASS"
 
-Trạng thái `IN_SCOPE` cho biết đối tượng **phải được đánh giá** theo chương trình. Kết quả kiểm chứng của nó có thể là `PASS`, `FAIL`, `UNKNOWN`, `NOT_TESTED`, `INCONCLUSIVE` hoặc trạng thái khác. Nếu đưa một asset vào scope mà thiếu bằng chứng, không được tự loại asset khỏi scope để giảm mẫu số.
+The `IN_SCOPE` status indicates a subject **must be evaluated** under the program. Its verification outcome may be `PASS`, `FAIL`, `UNKNOWN`, `NOT_TESTED`, `INCONCLUSIVE`, or another state. If an in-scope asset lacks evidence, it must never be removed from scope just to shrink the denominator.
 
-## 4. Bắt đầu từ mục tiêu nghiệp vụ, không từ danh sách công cụ
+## 4. Start from Business Objectives, Not Tool Lists
 
-Một chương trình bảo mật được thiết kế quanh danh sách scanners dễ bỏ qua những rủi ro không có rule tương ứng. Cần xuất phát từ **đối tượng cần bảo vệ và hậu quả kinh doanh**.
+A security program designed around a list of scanners easily misses risks without corresponding rules. Start from **what needs protection and the business consequences**.
 
-### 4.1. Câu hỏi đầu vào
+### 4.1. Discovery Questions
 
-- Dịch vụ nào có vai trò thiết yếu với khách hàng, vận hành và doanh thu?
-- Dữ liệu nào có độ nhạy cảm cao, ràng buộc riêng tư hoặc nghĩa vụ hợp đồng?
-- Những hoạt động nào cần tính toàn vẹn cao (phân quyền, thanh toán, phê duyệt)?
-- Những dịch vụ nào phải khôi phục trong mục tiêu thời gian đã được phê duyệt?
-- Attack surfaces và trust boundaries trọng yếu nằm ở đâu?
-- Tổ chức đang thay đổi/triển khai nhanh nhất ở đâu?
-- Những sự cố, pentest findings, lỗi audit hoặc exceptions lặp lại tập trung ở đâu?
-- Ai chịu trách nhiệm ra quyết định và có khả năng cấp nguồn lực khắc phục?
+- Which services are essential to customers, operations, and revenue?
+- Which data has high sensitivity, privacy constraints, or contractual obligations?
+- Which operations require high integrity (authorization, payments, approvals)?
+- Which services must recover within approved recovery time objectives?
+- Where do critical attack surfaces and trust boundaries lie?
+- Where is the organization changing or deploying fastest?
+- Where do recurring incidents, pentest findings, audit issues, or exceptions concentrate?
+- Who holds decision authority and can allocate remediation resources?
 
-### 4.2. Liên kết business service với security objectives
+### 4.2. Linking Business Services to Security Objectives
 
-| Business capability | Rủi ro chính | Security objectives cần xem |
+| Business Capability | Key Risks | Security Objectives to Consider |
 | --- | --- | --- |
-| Thanh toán | Giao dịch giả, đổi nội dung thanh toán, downtime | Integrity, authorization, auditability, availability |
-| Hóa đơn đa tenant | Rò rỉ dữ liệu khách hàng | Confidentiality, tenant isolation, privacy, logging |
-| IAM/SSO | Chiếm quyền quản trị, escalation | Strong authentication, least privilege, identity assurance |
-| Hệ thống khóa/KMS | Giải mã trái quyền, không phục hồi được | Key protection, integrity, availability, recoverability |
-| CI/CD | Artifact không đáng tin hoặc deploy trái phép | Build provenance, change control, separation of duties |
-| Backup/DR | Mất dữ liệu hoặc không khôi phục | Integrity, recovery objectives, validated restore |
-| Báo cáo nhà cung cấp | Dữ liệu vượt phạm vi chia sẻ | Third-party assurance, data minimization, contractual controls |
+| Payments | Fraudulent transactions, altered payment details, downtime | Integrity, authorization, auditability, availability |
+| Multi-tenant invoicing | Customer data leakage | Confidentiality, tenant isolation, privacy, logging |
+| IAM/SSO | Admin takeover, privilege escalation | Strong authentication, least privilege, identity assurance |
+| Key management / KMS | Unauthorized decryption, inability to recover | Key protection, integrity, availability, recoverability |
+| CI/CD | Untrusted artifacts or unauthorized deployments | Build provenance, change control, separation of duties |
+| Backup/DR | Data loss or failure to recover | Integrity, recovery objectives, validated restore |
+| Vendor reporting | Data shared beyond scope | Third-party assurance, data minimization, contractual controls |
 
-Các mục tiêu này là **đầu vào tạo scope**, không tự xác định bộ tests cuối cùng. Mỗi mục tiêu cần map tới risks, requirements, controls và evidence khả dụng.
+These objectives are **scoping inputs**, not the final test suite themselves. Each objective must map to risks, requirements, controls, and available evidence.
 
-## 5. Risk-based scoping: ưu tiên mà không bỏ quên rủi ro
+## 5. Risk-Based Scoping: Prioritizing Without Neglecting Risk
 
-**Risk-based scoping** dùng đánh giá rủi ro để chọn cường độ, nhịp và phương pháp assurance. Nó không có nghĩa muốn loại bỏ đối tượng khó kiểm tra chỉ cần ghi “low priority”.
+**Risk-based scoping** uses risk assessment to select assurance intensity, cadence, and methods. It does not mean labeling hard-to-test objects "low priority" to exclude them.
 
-Các chiều thường dùng:
+Commonly used dimensions:
 
-1. **Impact:** dữ liệu nhạy cảm, tài sản trọng yếu, availability, integrity, safety.
-2. **Exploitability/exposure:** Internet-facing, privileged role, shared control plane, tenant boundary.
-3. **Likelihood theo bối cảnh:** threat intelligence, incident history, attack paths có thể tiếp cận.
-4. **Concentration/blast radius:** một dependency lỗi ảnh hưởng bao nhiêu dịch vụ, users, regions.
-5. **Control maturity:** thiết kế đã chuẩn hóa hay có nhiều manual exceptions/drift?
-6. **Change velocity:** số release, IAM grants, account/tenant additions, vendor updates.
-7. **Known findings:** severity, aging, recurrence, phản chứng và risk acceptance.
-8. **Evidence confidence:** độ đầy đủ của inventory, source health, provenance và freshness.
-9. **Obligations:** chính sách, hợp đồng, pháp lý hoặc yêu cầu kiểm toán có phạm vi bắt buộc.
-10. **Recovery sensitivity:** có thể rollback/restore không, dependency từ KMS/IdP/vendor.
+1. **Impact:** sensitive data, critical assets, availability, integrity, safety.
+2. **Exploitability/exposure:** Internet-facing, privileged roles, shared control planes, tenant boundaries.
+3. **Contextual likelihood:** threat intelligence, incident history, reachable attack paths.
+4. **Concentration/blast radius:** how many services, users, or regions a dependency failure impacts.
+5. **Control maturity:** standardized design or heavy manual exceptions/drift?
+6. **Change velocity:** release rate, IAM grants, account/tenant additions, vendor updates.
+7. **Known findings:** severity, aging, recurrence, counter-evidence, and risk acceptances.
+8. **Evidence confidence:** inventory completeness, source health, provenance, and freshness.
+9. **Obligations:** policies, contracts, laws, or audits with mandatory scope.
+10. **Recovery sensitivity:** rollback/restore feasibility, dependencies on KMS/IdP/vendors.
 
-### 5.1. Phân tầng minh họa
+### 5.1. Illustrative Tiering
 
-| Tầng chương trình | Đối tượng điển hình | Cách assurance tương ứng |
+| Program Tier | Typical Subjects | Corresponding Assurance Approach |
 | --- | --- | --- |
-| **Tier A – rủi ro cao/critical** | Public payment API, shared IAM, tenant authorization, KMS | Kiểm thử thường xuyên, negative tests, runtime attestation, change triggers |
-| **Tier B – rủi ro trung bình** | Internal business services xử lý dữ liệu giới hạn | Automated control checks, sampling có căn cứ, periodic independent review |
-| **Tier C – rủi ro thấp nhưng vẫn quản lý** | Sandboxes không chứa production data theo kiểm chứng | Baseline tối thiểu, change monitoring, review khi risk context đổi |
-| **Unclassified/unknown** | Asset mới chưa đủ owner/data classification | Bắt buộc intake/triage, không được coi Tier C hay out-of-scope |
+| **Tier A – High/Critical Risk** | Public payment API, shared IAM, tenant authorization, KMS | Frequent testing, negative tests, runtime attestation, change triggers |
+| **Tier B – Moderate Risk** | Internal business services processing limited data | Automated control checks, justified sampling, periodic independent review |
+| **Tier C – Low Risk (Still Managed)** | Sandboxes verified to contain no production data | Minimum baseline, change monitoring, review when risk context changes |
+| **Unclassified/Unknown** | New assets lacking owner or data classification | Mandatory intake/triage; never treated as Tier C or out-of-scope |
 
-Tầng và tần suất trên là **mô hình minh họa**, không phải chuẩn chung. Một dịch vụ có vẻ nội bộ nhưng nắm quyền CI/CD hoặc cloud admin có thể cần mức assurance rất cao vì **đường leo thang đặc quyền**.
+These tiers and frequencies are an **illustrative model**, not a universal standard. An apparently internal service that holds CI/CD or cloud admin privileges may require very high assurance because of **privilege-escalation paths**.
 
-### 5.2. Điều kiện không được giảm cường độ chỉ vì điểm tổng thấp
+### 5.2. Conditions Where Intensity Must Not Be Reduced Despite Low Aggregate Score
 
-Một thang điểm risk nội bộ có thể ưu tiên, nhưng không thay những **hard triggers**: confirmed cross-tenant exposure, active exploitation, vi phạm nghĩa vụ bắt buộc, privileged boundary không được kiểm soát hoặc nguồn evidence mất trên hệ thống trọng yếu. Cần xem escalation và containment riêng.
+An internal risk score can prioritize work, but it cannot override **hard triggers**: confirmed cross-tenant exposure, active exploitation, breach of mandatory obligations, uncontrolled privileged boundaries, or lost evidence sources on critical systems. Separate escalation and containment paths are required.
 
-## 6. Định nghĩa đơn vị đối tượng và population
+## 6. Defining Subject Units and Populations
 
-Một trong những lỗi định lượng phổ biến là không xác định rõ **đơn vị đếm**. “100% coverage” vô nghĩa nếu không biết 100% của cái gì.
+A common quantitative failure is failing to define the **counting unit**. "100% coverage" is meaningless without knowing 100% of what.
 
-| Đơn vị | Ví dụ | Khi nào phù hợp |
+| Unit | Example | When Appropriate |
 | --- | --- | --- |
-| **Business service** | `billing`, `payments` | Báo cáo service-level risk, roadmap |
+| **Business service** | `billing`, `payments` | Service-level risk reporting, roadmaps |
 | **Deployable component** | `invoice-api`, `export-worker` | Build/provenance, container checks |
-| **Asset instance** | VM, container, DB, bucket, key | Config/vulnerability kiểm tra theo tài sản |
-| **Cloud account/region pair** | Account A tại region R | Cloud configuration, audit coverage |
+| **Asset instance** | VM, container, DB, bucket, key | Asset-level configuration/vulnerability checks |
+| **Cloud account/region pair** | Account A in region R | Cloud configuration, audit coverage |
 | **Identity** | Human/admin/service accounts | MFA, privilege, token lifecycle |
 | **API route–actor class** | `/invoice/{id}` × customer user | Authn/authz regression |
-| **Control–asset pair** | `CTL-LOG` trên worker A | Control implementation và operating evidence |
-| **Required test scenario** | Negative export test ID | Phạm vi tests và gates |
+| **Control–asset pair** | `CTL-LOG` on worker A | Control implementation and operating evidence |
+| **Required test scenario** | Negative export test ID | Test scope and gates |
 | **Risk/finding** | Tenant exposure finding ID | Risk register, remediation aging |
-| **Third-party service/dependency** | SaaS invoicing vendor | Shared responsibility và contract evidence |
+| **Third-party service/dependency** | SaaS invoicing vendor | Shared responsibility and contract evidence |
 
-Một service gồm 100 hosts không được vừa đếm là “1 service PASS” vừa trộn 100 findings trên hosts vào cùng mẫu số. Dashboard có thể có **nhiều tầng**, nhưng phải ghi population cho từng metric.
+A service running on 100 hosts must not be counted as "1 passing service" while mixing 100 host findings into the same denominator. Dashboards may have **multiple levels**, but the population must be stated for each metric.
 
-### 6.1. Canonical inventory
+### 6.1. Canonical Inventory
 
-Nên có ID ổn định và các quan hệ:
+Maintain stable IDs and relationships:
 
 - `service_id → components → deployed assets`.
 - `service_id → data flows → data stores/vendors`.
@@ -168,11 +168,11 @@ Nên có ID ổn định và các quan hệ:
 - `evidence_id → source, scope, version, observed period`.
 - `finding_id → affected assets, risk, remediation`.
 
-Inventory không cần nằm trong một hệ thống duy nhất nhưng phải có **nguồn có thẩm quyền, đối soát và event history**. Nếu hai hệ thống tranh chấp owner hoặc population, cần resolution workflow thay vì chọn nguồn làm số đẹp.
+The inventory need not live in a single system, but it must have **authoritative sources, reconciliation, and event history**. If two systems disagree on owner or population, use a resolution workflow rather than picking whichever source makes the numbers look better.
 
-## 7. Ranh giới kỹ thuật: asset, dependency và trust boundary
+## 7. Technical Boundaries: Assets, Dependencies, and Trust Boundaries
 
-**System boundary** mô tả thành phần nằm trong phạm vi và các kết nối qua bên ngoài. Đừng chỉ vẽ một hộp quanh repository, vì security controls thường hoạt động ở **nhiều lớp**.
+**System boundary** describes in-scope components and external connections. Do not simply draw a box around a repository, because security controls usually operate across **multiple layers**.
 
 ```mermaid
 flowchart TD
@@ -193,121 +193,121 @@ flowchart TD
     V["Third-party reporting vendor"] --> WORK
 ```
 
-Sơ đồ là **điểm khởi đầu mô hình phạm vi**, không có nghĩa mọi thành phần đều thuộc quyền sở hữu của một nhóm hay mọi kết nối được phép. Cần đánh dấu chính xác trust boundary giữa tenant/client, network, service identities, storage, vendor và các hệ thống quản trị.
+This diagram is a **starting point for scope modeling**; it does not imply every component is owned by one team or every connection is permitted. Precisely mark trust boundaries across tenants/clients, networks, service identities, storage, vendors, and administrative systems.
 
-### 7.1. Bốn câu hỏi với mỗi dependency
+### 7.1. Four Questions for Every Dependency
 
-1. Thành phần nằm **trong scope đánh giá trực tiếp** hay là dependency cần kiểm tra theo interface?
-2. Ai có quyền **thay đổi/quan sát** control tại đây?
-3. Nếu dependency thất bại hoặc bị xâm nhập, security objective nào bị ảnh hưởng?
-4. Bằng chứng nào cho phép kết luận đúng phần trách nhiệm của tổ chức?
+1. Is the component **directly in assessment scope**, or is it a dependency checked at its interface?
+2. Who has authority to **modify/observe** controls here?
+3. If the dependency fails or is compromised, which security objectives are affected?
+4. Which evidence substantiates the organization's share of responsibility?
 
-Ví dụ, IdP của bên thứ ba có thể không nằm trong phạm vi kiểm thử nội bộ trực tiếp về mã nguồn IdP; nhưng **federation configuration, role mapping, user provisioning, MFA enforcement và tình trạng tích hợp của tổ chức** vẫn có thể cần nằm trong scope assurance.
+For instance, a third-party IdP may be outside direct internal source-code testing; yet **federation configuration, role mapping, user provisioning, MFA enforcement, and integration health** may still belong in assurance scope.
 
-### 7.2. Shared infrastructure có thể lan rủi ro
+### 7.2. Shared Infrastructure Can Propagate Risk
 
-Một `shared-admin-role`, `central-KMS`, `deployment-runner` hoặc `audit-collector` phục vụ nhiều services. Chỉ đưa từng application vào scope mà không xem shared dependency có thể bỏ qua một single point of security failure. Cần quản lý **shared-control register** và liên kết evidence tới mọi service mà nó hỗ trợ, đồng thời đánh giá common-mode failures.
+A `shared-admin-role`, `central-KMS`, `deployment-runner`, or `audit-collector` serves multiple services. Scoping each application in isolation without examining shared dependencies can overlook a single point of security failure. Maintain a **shared-control register**, link evidence to every service it supports, and evaluate common-mode failures.
 
-## 8. Dữ liệu và phân loại dữ liệu là trục phạm vi riêng
+## 8. Data and Data Classification as a Distinct Scope Axis
 
-Mô hình assurance cần theo dữ liệu **trong quá trình tạo, xử lý, truyền, lưu, sao lưu, xuất, chia sẻ và xóa**.
+The assurance model must follow data **through creation, processing, transmission, storage, backup, export, sharing, and deletion**.
 
-| Chiều dữ liệu | Ví dụ câu hỏi |
+| Data Dimension | Example Questions |
 | --- | --- |
-| **Classification** | Public, internal, confidential, restricted theo chính sách nào? |
-| **Subject/owner** | Dữ liệu của tenant, khách hàng, nhân viên hoặc đối tác nào? |
+| **Classification** | Public, internal, confidential, restricted under which policy? |
+| **Subject/owner** | Which tenant, customer, employee, or partner owns the data? |
 | **Type** | PII, secrets, payment attributes, metadata, logs, backups? |
 | **Location** | DB, object store, queue, cache, endpoint, log platform, vendor? |
-| **Movement** | Qua API, batch, cross-region, external integration hoặc email? |
-| **Access** | Ai và service identity nào có thể đọc/sửa/xóa/giải mã? |
-| **Lifecycle** | Retention, deletion, archival, backup, restore và legal hold? |
-| **Boundary** | Dòng nào đi qua tenant, account, region hoặc vendor boundary? |
-| **Evidence** | Data-flow diagram, DLP/scan, policy, test, audit trail nào? |
+| **Movement** | Via API, batch, cross-region, external integration, or email? |
+| **Access** | Which humans and service identities can read/modify/delete/decrypt? |
+| **Lifecycle** | Retention, deletion, archival, backup, restore, and legal hold? |
+| **Boundary** | Which flows cross tenant, account, region, or vendor boundaries? |
+| **Evidence** | Which data-flow diagrams, DLP/scans, policies, tests, or audit trails? |
 
-### 8.1. Data-flow scope và control scope phải khớp
+### 8.1. Data-Flow Scope and Control Scope Must Align
 
-Nếu mục tiêu bảo mật là **tenant confidentiality**, kiểm thử chỉ tập trung vào database queries có thể bỏ qua **signed URL, cache, bulk export, asynchronous worker hoặc vendor callback**. Test scope nên theo **đường dữ liệu thực**, không chỉ nơi code chính được duy trì.
+If the security objective is **tenant confidentiality**, testing focused solely on database queries may miss **signed URLs, caches, bulk exports, asynchronous workers, or vendor callbacks**. Test scope should follow **actual data paths**, not just where primary code lives.
 
-Một endpoint có HTTP `403` vẫn có thể lộ dữ liệu trong response body, cache hoặc side effect. Khi chọn negative tests, cần nêu expected denied behavior ở **mọi bước** có thể tạo tác động.
+An endpoint returning HTTP `403` can still leak data in a response body, cache, or side effect. When designing negative tests, specify expected denied behavior at **every step** that can produce an effect.
 
-### 8.2. Privacy scope không chỉ là PII trong database
+### 8.2. Privacy Scope Goes Beyond PII in Databases
 
-Danh tính trong logs, session IDs, location metadata, identifiers và dữ liệu bên thứ ba có thể nằm ngoài bảng nghiệp vụ chính. Phải xem obligations và data classifications theo chính sách áp dụng; không tự khẳng định rằng một loại metadata hoàn toàn không nhạy cảm nếu chưa có phân tích.
+Identities in logs, session IDs, location metadata, identifiers, and third-party data may sit outside core business tables. Obligations and data classifications must be reviewed under applicable policies; never assume metadata is completely non-sensitive without analysis.
 
-## 9. Environment, deployment, region và tenant boundaries
+## 9. Environment, Deployment, Region, and Tenant Boundaries
 
-Câu “đánh giá ứng dụng A” chưa đủ, vì cùng code có thể chạy với **IAM, secrets, network, features, data và vendor integrations khác nhau**.
+Saying "assess application A" is insufficient because the same code can run with **different IAM, secrets, networks, features, data, and vendor integrations**.
 
-| Dimension | Phân định cần nêu | Một sai lầm |
+| Dimension | Distinction to Specify | Common Mistake |
 | --- | --- | --- |
-| **Environment** | Dev, test, staging, preprod, production | Staging PASS suy sang production |
-| **Cloud account/project** | Accounts, subscriptions, folders hoặc organizations | Quét account mẫu rồi báo global PASS |
-| **Region/location** | Nơi chạy service, lưu dữ liệu, dùng KMS | Kết luận vượt region đã quan sát |
-| **Tenant cohort** | Trial, enterprise, regulated, internal tenants | Canary tenant PASS suy mọi tenant |
-| **Release/artifact** | Commit, package, digest, IaC version | Scan mutable tag nhưng deploy digest khác |
-| **Feature flags** | Tính năng bật theo group và thời điểm | Test flag OFF rồi claim chức năng ON đã bảo vệ |
-| **Identity class** | Customer, support, admin, service, break-glass | Human user PASS bỏ qua service role |
-| **Workload mode** | Sync API, queue, scheduled job, bulk export | Bỏ qua worker sử dụng cùng dữ liệu |
-| **Disaster recovery** | Primary, standby, backup, failover region | DR path chưa có auth/log policy tương đương |
+| **Environment** | Dev, test, staging, preprod, production | Extrapolating staging PASS to production |
+| **Cloud account/project** | Accounts, subscriptions, folders, or organizations | Scanning a sample account and reporting global PASS |
+| **Region/location** | Where services run, data is stored, KMS is used | Concluding beyond observed regions |
+| **Tenant cohort** | Trial, enterprise, regulated, internal tenants | Canary tenant PASS generalized to all tenants |
+| **Release/artifact** | Commit, package, digest, IaC version | Scanning a mutable tag while deploying a different digest |
+| **Feature flags** | Features enabled per group and timestamp | Testing with flag OFF and claiming flag ON is protected |
+| **Identity class** | Customer, support, admin, service, break-glass | Human user PASS ignoring service roles |
+| **Workload mode** | Sync API, queue, scheduled job, bulk export | Ignoring workers using the same data |
+| **Disaster recovery** | Primary, standby, backup, failover region | DR path lacking equivalent auth/log policies |
 
-Cần ghi **tập giá trị cụ thể** hoặc nguồn inventory phiên bản rõ, tránh dùng `"all"` không có định nghĩa. Một chương trình có thể scope production trước, nhưng phải công bố các môi trường khác và đánh giá liệu chúng có đường tin cậy tới production hay chứa dữ liệu production.
+Record **explicit value sets** or versioned inventory references, avoiding undefined `"all"`. A program may scope production first, but must disclose other environments and evaluate whether they have trust paths into production or contain production data.
 
-### 9.1. Môi trường thử nghiệm cũng có thể là đường tấn công
+### 9.1. Test Environments Can Also Be Attack Paths
 
-Test environment sử dụng credential production, chứa dữ liệu khách hàng hoặc có CI permissions rộng không thể tự coi là “low-risk và out-of-scope”. Phạm vi nên dựa trên **exposure và trust relationships**, không dựa vào tên môi trường.
+A test environment that uses production credentials, holds customer data, or holds broad CI permissions cannot automatically be treated as "low-risk and out-of-scope." Scope must rest on **exposure and trust relationships**, not environment names.
 
-## 10. Organizational boundaries và trách nhiệm
+## 10. Organizational Boundaries and Responsibilities
 
-Một security assurance program có thể ảnh hưởng engineering, platform, product, SecOps, risk, legal, audit và vendors. Định nghĩa phạm vi cần bao gồm **ai làm gì và ai có thể đưa bằng chứng**.
+A security assurance program can span engineering, platform, product, SecOps, risk, legal, audit, and vendors. Scope definition must include **who does what and who can provide evidence**.
 
-| Đối tượng | Vai trò khi scoping |
+| Stakeholder | Role in Scoping |
 | --- | --- |
-| **Business owner** | Xác nhận criticality, tác động và đối tượng cần bảo vệ |
-| **Asset/service owner** | Xác nhận hệ thống, dependencies, assets, environments và kế hoạch |
-| **Security architect/threat modeler** | Xác định trust boundaries, threats và controls |
-| **Control owner** | Xác định control objective, deployment population và acceptance criteria |
-| **Assurance program owner** | Chịu trách nhiệm phương pháp, coverage, cadence và báo cáo chương trình |
-| **Security assurance reviewer** | Đánh giá scope/evidence/claim độc lập phù hợp |
-| **Risk owner** | Quyết định residual risk, ngoại lệ trong phạm vi thẩm quyền |
-| **SecOps/operations** | Xác nhận telemetry, on-call, response, runtime inventories |
-| **Privacy/legal/compliance** | Xác định nghĩa vụ và ranh giới không thể miễn khi liên quan |
-| **Internal audit** | Có thể đánh giá governance và evidence theo kế hoạch độc lập |
-| **Vendor/third party** | Cung cấp phần evidence phù hợp shared responsibility |
+| **Business owner** | Confirms criticality, impact, and subjects needing protection |
+| **Asset/service owner** | Confirms system, dependencies, assets, environments, and roadmap |
+| **Security architect/threat modeler** | Identifies trust boundaries, threats, and controls |
+| **Control owner** | Defines control objectives, deployment population, and acceptance criteria |
+| **Assurance program owner** | Owns methodology, coverage, cadence, and program reporting |
+| **Security assurance reviewer** | Performs appropriately independent review of scope/evidence/claims |
+| **Risk owner** | Decides residual risk and exceptions within delegated authority |
+| **SecOps/operations** | Confirms telemetry, on-call, response, and runtime inventories |
+| **Privacy/legal/compliance** | Identifies obligations and non-waivable boundaries where applicable |
+| **Internal audit** | May independently assess governance and evidence per audit plan |
+| **Vendor/third party** | Supplies evidence corresponding to shared responsibilities |
 
-Một danh sách “team Security phụ trách toàn bộ” không giải quyết được yêu cầu owner của service cụ thể, cũng không đảm bảo Security có quyền triển khai patch hoặc thay đổi quyền.
+Writing "Security team owns everything" neither satisfies service-specific ownership needs nor guarantees Security has authority to deploy patches or alter permissions.
 
-### 10.1. Phạm vi quyền ra quyết định
+### 10.1. Scope of Decision Authority
 
-Người phụ trách assurance có thể đưa ra **kết luận về độ đầy đủ của evidence**. Người sở hữu rủi ro có quyền theo policy có thể chấp nhận residual risk có điều kiện. Release authority cho phép triển khai. Các quyền này **không nên tự động đồng nhất**.
+Assurance leads can issue **conclusions on evidence sufficiency**. Authorized risk owners under policy can accept conditional residual risk. Release authorities authorize deployments. These authorities **must not be automatically conflated**.
 
-Một risk acceptance được phê duyệt không có nghĩa control gốc đã PASS. Một finding bị đánh dấu ngoài scope không tự động xóa trách nhiệm về rủi ro nếu asset thực sự đang sử dụng cùng dữ liệu hoặc trust boundary.
+An approved risk acceptance does not mean the underlying control passed. Marking a finding out of scope does not erase risk accountability if the asset actually shares the same data or trust boundary.
 
-## 11. Third-party và shared-responsibility scoping
+## 11. Third-Party and Shared-Responsibility Scoping
 
-Nhiều hệ thống phụ thuộc nhà cung cấp cloud, SaaS, payment gateway, identity provider, MSP hoặc subprocessor. Cần phân biệt **phạm vi do tổ chức vận hành**, **phạm vi bên ngoài kiểm soát trực tiếp** và **phần tích hợp/phối hợp mà tổ chức vẫn chịu trách nhiệm**.
+Many systems depend on cloud providers, SaaS, payment gateways, identity providers, MSPs, or subprocessors. Distinguish **organization-operated scope**, **scope outside direct control**, and **integration/shared areas where the organization remains accountable**.
 
-### 11.1. Ma trận minh họa
+### 11.1. Illustrative Matrix
 
-| Đối tượng | Trách nhiệm trực tiếp của tổ chức | Evidence cần cân nhắc |
+| Subject | Organization's Direct Responsibility | Evidence to Consider |
 | --- | --- | --- |
-| Cloud managed database | Config truy cập, data governance, backups, IAM, sử dụng dịch vụ | Effective config, key policies, restore evidence |
-| Cloud provider underlying infrastructure | Phần provider được giao trách nhiệm theo service model | Báo cáo/provider artifacts đúng dịch vụ, kỳ và phạm vi |
+| Cloud managed database | Access config, data governance, backups, IAM, service usage | Effective config, key policies, restore evidence |
+| Cloud provider underlying infrastructure | Provider's assigned share under service model | Provider reports/artifacts matching service, period, and scope |
 | SaaS IdP | User lifecycle, federation, MFA/conditional access settings | Tenant config, login/role tests, provider assurance |
-| External export/report vendor | Data minimization, token scopes, permissions, monitoring | Contract/DPA, integration tests, vendor report phù hợp |
-| CI/CD hosted runner | Secrets access, deployment identities, artifact trust | Runner policy, provenance, audit, provider controls |
-| MSP vận hành account | Approval, monitoring và phân quyền chức năng | RACI, service agreement, access/audit evidence |
+| External export/report vendor | Data minimization, token scopes, permissions, monitoring | Contract/DPA, integration tests, scoped vendor report |
+| CI/CD hosted runner | Secrets access, deployment identities, artifact trust | Runner policy, provenance, audits, provider controls |
+| MSP operating accounts | Approvals, monitoring, and functional authorization | RACI, service agreement, access/audit evidence |
 
-**Không diễn giải một chứng nhận của vendor như sự bảo đảm cho toàn bộ sản phẩm tích hợp.** Phải xem audit period, product/service, region, exclusions, complementary user entity controls (nếu có) và những phần tổ chức phải tự vận hành.
+**Do not interpret a vendor certification as assurance for the entire integrated product.** Inspect audit period, product/service, region, exclusions, complementary user entity controls (if any), and elements the organization must operate itself.
 
-### 11.2. Khi không thể kiểm thử trực tiếp bên thứ ba
+### 11.2. When Third Parties Cannot Be Directly Tested
 
-Một số controls do vendor vận hành không cho pentest hoặc truy cập cấu hình. Chương trình có thể dùng **evidence thay thế phù hợp**: provider report có scope đúng, contract controls, technical integration tests, quyền giám sát và independent assurance. Tuy nhiên phải ghi **mức độ tin cậy và giới hạn**; không coi “không truy cập được” là `NOT_APPLICABLE`.
+Some vendor-operated controls do not allow pentesting or configuration access. The program can use **appropriate compensating evidence**: properly scoped provider reports, contractual controls, technical integration tests, monitoring rights, and independent assurance. However, record **confidence level and limitations**; never treat "inaccessible" as `NOT_APPLICABLE`.
 
-## 12. Yêu cầu, chính sách, nghĩa vụ và bản đồ controls
+## 12. Requirements, Policies, Obligations, and Control Mapping
 
-Phạm vi chương trình không chỉ là asset inventory; nó còn quyết định **những claims và controls nào phải được đánh giá**.
+Program scope is not merely an asset inventory; it also determines **which claims and controls must be assessed**.
 
-### 12.1. Truy vết tối thiểu
+### 12.1. Minimum Traceability
 
 ```mermaid
 flowchart TD
@@ -326,249 +326,249 @@ flowchart TD
     M --> P
 ```
 
-Sơ đồ này giúp bảo vệ chống hai lỗi: **control có test nhưng không liên quan mục tiêu**, và **security objective đã xác định nhưng không có control/evidence nào chịu trách nhiệm chứng minh**.
+This diagram guards against two errors: **controls with tests unrelated to objectives**, and **defined security objectives with no control or evidence accountable for proving them**.
 
-### 12.2. Requirement applicability
+### 12.2. Requirement Applicability
 
-Mỗi requirement nên có:
+Each requirement should record:
 
-- ID, version, nguồn, effective date, mục tiêu.
-- Applicability rule: dịch vụ/tài sản/dữ liệu/môi trường nào phải áp dụng.
-- Owner và người có thẩm quyền xác nhận phạm vi.
-- Control mapping, tiêu chí và test procedures.
-- Điều kiện `NOT_APPLICABLE` có lý do và evidence.
-- Ngoại lệ được phê duyệt nếu không thể đáp ứng.
-- Change triggers khiến applicability phải xét lại.
+- ID, version, source, effective date, objective.
+- Applicability rule: which services/assets/data/environments must apply it.
+- Owner and authority confirming applicability scope.
+- Control mapping, criteria, and test procedures.
+- Conditions for `NOT_APPLICABLE` with rationale and evidence.
+- Approved exceptions if compliance cannot be met.
+- Change triggers requiring applicability re-evaluation.
 
-**`NOT_APPLICABLE` khác `EXCEPTION_APPROVED`.** N/A nói yêu cầu **không áp dụng theo rule và bối cảnh**; exception nói yêu cầu **có áp dụng nhưng đang được phép sai khác**. Không đổi finding thành N/A để tránh remediation.
+**`NOT_APPLICABLE` differs from `EXCEPTION_APPROVED`.** N/A states the requirement **does not apply given rules and context**; exception states the requirement **applies, yet a deviation is conditionally permitted**. Never reclassify a finding to N/A to avoid remediation.
 
-## 13. Threat model và attack-surface scoping
+## 13. Threat Modeling and Attack-Surface Scoping
 
-Một risk statement đủ rõ giúp chọn scope **theo đường khai thác** thay vì theo tên component.
+A clear risk statement enables scoping **by exploitation path** rather than component name.
 
-Ví dụ threat scenario:
+Example threat scenario:
 
-> Kẻ tấn công có token tenant A có thể thao túng resource ID hoặc signed URL để truy cập file hóa đơn tenant B, qua API, worker, cache hoặc object storage. Hậu quả là tiết lộ dữ liệu trái quyền; yếu tố chưa biết gồm API routes mới, service identities và quyền đọc storage.
+> An attacker holding a tenant A token manipulates a resource ID or signed URL to access tenant B's invoice files via API, worker, cache, or object storage. Impact is unauthorized data disclosure; unknowns include new API routes, service identities, and storage read permissions.
 
-Từ scenario này cần scope:
+From this scenario, scope must include:
 
-1. Actor classes: customer tenant A/B, support staff, admin, service-worker identities.
+1. Actor classes: tenant A/B customers, support staff, admins, service-worker identities.
 2. Entry paths: single read, list/search, bulk export, async callback, signed URL, cache.
 3. Trust boundaries: user ↔ gateway ↔ API; worker ↔ object storage; tenant contexts.
 4. Resource classes: invoice data, metadata, export files, audit events.
-5. IAM and KMS permissions: quyền đọc/giải mã ở data plane và control plane.
-6. Test evidence: negative/positive tests, runtime policy, object ACL, trace và source health.
+5. IAM and KMS permissions: read/decrypt privileges across data plane and control plane.
+6. Test evidence: negative/positive tests, runtime policies, object ACLs, traces, and source health.
 
-### 13.1. Thiếu một route có thể làm top claim sai
+### 13.1. Missing One Route Can Invalidate a Top Claim
 
-Nếu tất cả GET `/invoices/{id}` test PASS nhưng route `/exports/{job}/download` trả file sai tenant, top claim “toàn bộ tenant isolation đã đạt” **không được hỗ trợ**. Bằng chứng PASS cho các routes cũ vẫn có giá trị **trong phạm vi đó**, nhưng không triệt tiêu FAIL trên đường khác.
+If all GET `/invoices/{id}` tests PASS while `/exports/{job}/download` returns another tenant's file, the top claim "full tenant isolation passes" is **unsupported**. PASS evidence for the older routes remains valid **within that narrow scope**, yet cannot offset a FAIL on another path.
 
-### 13.2. Attack path có thể vượt ranh giới ownership
+### 13.2. Attack Paths Can Cross Ownership Boundaries
 
-Một account quản trị CI/CD có quyền deploy vào production thuộc scope của nhiều business services. Dù runner không nằm trong service repository, attack path qua build/release provenance có thể ảnh hưởng confidentiality/integrity của tất cả dịch vụ. Cần bổ sung shared-control testing và phân định owner.
+A CI/CD administrative account with production deploy permissions falls in scope across multiple business services. Even if the runner sits outside a service repository, an attack path via build/release provenance can impact confidentiality/integrity across all services. Add shared-control testing and clarify ownership.
 
-## 14. Phạm vi thời gian: snapshot, period và continuous monitoring
+## 14. Temporal Scope: Snapshot, Period, and Continuous Monitoring
 
-Security assurance có thể đánh giá **tại một thời điểm** hoặc **hoạt động trong một khoảng thời gian**. Hai kết luận yêu cầu evidence khác nhau.
+Security assurance can evaluate **point-in-time state** or **operation over a time period**. The two conclusions require different evidence.
 
-| Loại | Điều có thể chứng minh | Ví dụ evidence | Giới hạn |
+| Type | What Can Be Proven | Evidence Examples | Limitations |
 | --- | --- | --- | --- |
-| **Point-in-time** | Control có trạng thái/hành vi tại T trong scope | Runtime IAM snapshot, negative test run | Không chứng minh hoạt động toàn quý |
-| **Period-based** | Control hoạt động theo tiêu chí trong kỳ T1–T2 | Access reviews, log continuity, change events | Cần coverage, sampling và gap handling |
-| **Change-triggered** | Claim được tái đánh giá khi có thay đổi ảnh hưởng | Deploy/IAM/KMS events, affected tests | Phụ thuộc độ đầy đủ event source |
-| **Continuous/near-real-time** | Một số conditions được giám sát tự động theo chu kỳ/luồng | Drift monitor, source-heartbeat, synthetic probes | Không đồng nghĩa mọi control được test mọi giây |
-| **Scheduled independent review** | Reviewer xem phương pháp/evidence theo lịch | Audit, penetration testing, assurance review | Một đợt đánh giá có phạm vi hữu hạn |
+| **Point-in-time** | Control state/behavior at T within scope | Runtime IAM snapshot, negative test run | Does not prove full-quarter operation |
+| **Period-based** | Control operated per criteria over period T1–T2 | Access reviews, log continuity, change events | Requires coverage, sampling, and gap handling |
+| **Change-triggered** | Claim is re-evaluated on impactful changes | Deploy/IAM/KMS events, affected tests | Depends on event-source completeness |
+| **Continuous/near-real-time** | Selected conditions monitored automatically on schedule/stream | Drift monitors, source-heartbeats, synthetic probes | Does not mean every control is tested every second |
+| **Scheduled independent review** | Reviewers examine methodology/evidence on schedule | Audits, penetration testing, assurance reviews | A single engagement has finite scope |
 
-### 14.1. Định nghĩa `as_of` và kỳ đánh giá
+### 14.1. Defining `as_of` and the Assessment Period
 
-Một scope statement cần ghi `as_of`, `assessment_period_start/end` và cách xử lý late events. Dữ liệu được upload hôm nay nhưng quan sát từ tháng trước **không phải evidence của trạng thái hôm nay**.
+A scope statement must specify `as_of`, `assessment_period_start/end`, and late-event handling. Data uploaded today from observations last month **is not evidence of today's state**.
 
-Nếu claim “100% audit sources hoạt động từ ngày 1 đến ngày 30” thì một synthetic event ngày 30 không đủ. Cần evidence continuity và báo các khoảng mất nguồn. Khi không thể backfill log, phải công bố **unknown interval** và ảnh hưởng của nó lên kết luận.
+If claiming "100% of audit sources operated from day 1 through day 30," a single synthetic event on day 30 is insufficient. Continuity evidence and reporting of source-loss intervals are needed. When logs cannot be backfilled, disclose the **unknown interval** and its impact on conclusions.
 
-### 14.2. Thời hạn của một conclusion
+### 14.2. Validity Limits of a Conclusion
 
-Một kết luận luôn có **điều kiện hiệu lực**: version, scope, policy, source health và absence of material change. Không cần giả định TTL chung cho mọi evidence; thay đổi rủi ro cao có thể làm một kiểm thử mất hiệu lực **ngay khi có event**.
+A conclusion always carries **validity conditions**: version, scope, policy, source health, and absence of material change. Avoid assuming a universal TTL for all evidence; a high-risk change can invalidate a test **immediately upon occurrence**.
 
-## 15. Phương pháp kiểm thử và độ sâu assurance
+## 15. Testing Methods and Assurance Depth
 
-Sau khi định nghĩa đối tượng, cần định nghĩa **cường độ đánh giá** phù hợp với rủi ro và loại control.
+After defining subjects, define **assessment rigor** matched to risk and control type.
 
-| Assurance technique | Phù hợp với | Điều không thể tự chứng minh |
+| Assurance Technique | Suited For | Cannot Prove on Its Own |
 | --- | --- | --- |
-| Design/threat review | Kiến trúc, giả định trust, requirement mapping | Runtime đang thực thi đúng |
-| SAST/SCA/secret scan | Code/dependency/secret patterns | Authorization nghiệp vụ và cloud effective state |
-| IaC/policy-as-code | Desired configuration trước deploy | Không có runtime drift |
-| Runtime config verification | IAM/network/storage actual state | Tất cả attack paths không thể bypass |
-| Unit/property tests | Security invariants ở lớp logic | IdP/DB/cache production tích hợp đúng |
-| Integration/negative tests | Từ chối truy cập sai và auth flows | Mọi identity/path/region chưa chạy |
-| End-to-end/abuse cases | Luồng dữ liệu và failure behavior | Không có attack path chưa biết |
-| Detection testing | Event/alert tới SIEM/on-call | Không có hành vi xấu khi log source thiếu |
-| Restore/DR drill | Recoverability trong kịch bản cụ thể | Mọi vùng/khóa/kịch bản khác đều đạt |
-| Independent audit/pentest | Review phản biện, kiểm tra controls | Bảo đảm tuyệt đối ngoài kỳ/phạm vi |
+| Design/threat review | Architecture, trust assumptions, requirement mapping | Runtime enforces properly |
+| SAST/SCA/secret scan | Code/dependency/secret patterns | Business authorization and effective cloud state |
+| IaC/policy-as-code | Desired configuration pre-deploy | Absence of runtime drift |
+| Runtime config verification | Actual IAM/network/storage state | All attack paths are unbypassable |
+| Unit/property tests | Security invariants at logic layer | Production IdP/DB/cache integrate properly |
+| Integration/negative tests | Denying unauthorized access and auth flows | Untested identities/paths/regions |
+| End-to-end/abuse cases | Data flows and failure behavior | Absence of unknown attack paths |
+| Detection testing | Events/alerts reaching SIEM/on-call | Absence of malicious activity when log sources lack |
+| Restore/DR drill | Recoverability in a specific scenario | Other regions/keys/scenarios pass |
+| Independent audit/pentest | Critical review, testing controls | Absolute assurance outside period/scope |
 
-### 15.1. Chọn độ sâu theo claim
+### 15.1. Selecting Depth Based on the Claim
 
-Nếu claim là “service role có quyền tối thiểu”, scan policy syntax có thể chưa đủ; cần **effective permission evaluation**, test quyền theo resource và thay đổi sau deploy.
+If the claim is "service roles have least privilege," policy syntax scanning may be insufficient; **effective permission evaluation**, resource-level permission tests, and post-deploy change monitoring are needed.
 
-Nếu claim là “mọi tenant export được cô lập”, test một route với một role không đủ; cần actor–action–resource matrix, danh mục đường export và negative tests.
+If the claim is "all tenant exports are isolated," testing one route with one role is insufficient; an actor–action–resource matrix, export-path catalog, and negative tests are needed.
 
-Nếu claim là “recovery đạt RTO/RPO”, backup job success chỉ là một evidence đầu vào; cần restore, integrity/decryption và thời gian thực hiện theo kịch bản.
+If the claim is "recovery meets RTO/RPO," backup job success is only one input; restores, integrity/decryption, and scenario timing are required.
 
-## 16. Sampling: khi nào lấy mẫu và khi nào không?
+## 16. Sampling: When to Sample and When Not To
 
-Không phải lúc nào cũng thực tế kiểm tra từng event hoặc transaction. **Sampling có thể hợp lệ** khi phương pháp, population, rủi ro và mục tiêu kết luận cho phép. Nhưng sampling khác với bỏ qua assets hoặc ngầm hiểu mọi phần chưa kiểm là PASS.
+Checking every event or transaction is not always practical. **Sampling can be valid** when methodology, population, risk, and conclusion objectives allow. However, sampling differs from omitting assets or implicitly assuming unchecked items PASS.
 
-### 16.1. Cấu phần của sampling plan
+### 16.1. Components of a Sampling Plan
 
-| Thành phần | Cần xác định |
+| Component | What to Define |
 | --- | --- |
-| **Population frame** | Danh sách đầy đủ các units đủ điều kiện, nguồn và version |
-| **Sampling unit** | User access approval, change ticket, IAM identity, asset, event hay API route |
-| **Method** | Random, stratified, risk-based/purposive hoặc full population |
-| **Sample size** | Căn cứ vào mục tiêu, rủi ro, độ tin cậy mong muốn và nguồn lực |
+| **Population frame** | Complete list of eligible units, source, and version |
+| **Sampling unit** | User access approval, change ticket, IAM identity, asset, event, or API route |
+| **Method** | Random, stratified, risk-based/purposive, or full population |
+| **Sample size** | Based on objective, risk, desired confidence, and resources |
 | **Strata** | Severity, region, environment, privileged/non-privileged, time window |
-| **Coverage checks** | Không bỏ các nhóm trọng yếu hoặc đơn vị mới phát sinh |
-| **Exceptions/deviations** | Điều kiện thay mẫu, failed samples, missing records |
-| **Inference limits** | Mức có thể suy ra về population; risk-based sample có thiên lệch |
+| **Coverage checks** | Ensure critical groups or newly created units are not omitted |
+| **Exceptions/deviations** | Replacement rules, failed samples, missing records |
+| **Inference limits** | How far findings generalize to the population; risk-based samples carry bias |
 
-### 16.2. Chọn mẫu theo rủi ro khác mẫu thống kê đại diện
+### 16.2. Risk-Based Sampling Differs from Representative Statistical Sampling
 
-Một penetration test chọn **đường nguy hiểm nhất** để tìm lỗi, không được tự suy từ “0 lỗi trên những đường đã thử” thành 0% lỗi toàn bộ population. Một mẫu ngẫu nhiên có thể hỗ trợ suy luận thống kê nếu thiết kế đúng nhưng có nguy cơ bỏ sót một admin role critical hiếm gặp.
+A penetration test picks the **most dangerous paths** to find flaws; one cannot extrapolate "0 flaws on tested paths" to a 0% defect rate across the entire population. A random sample may support statistical inference if properly designed, yet risks missing a rare critical admin role.
 
-Cần kết hợp:
+Combine approaches:
 
-- **Full enumeration** khi khả thi với những điều kiện bắt buộc cao, như inventory của production admin roles hoặc enforcement trên tất cả API routes thuộc scope.
-- **Targeted risk-based testing** cho attack paths trọng yếu và lịch sử lỗi.
-- **Sampling có phương pháp** cho những hoạt động định kỳ và event populations khi phù hợp.
-- **Triggered retesting** sau thay đổi/có phản chứng.
+- **Full enumeration** where feasible for strict requirements, such as production admin role inventories or enforcement across all in-scope API routes.
+- **Targeted risk-based testing** for critical attack paths and past defect areas.
+- **Methodical sampling** for recurring operations and event populations when appropriate.
+- **Triggered retesting** after changes or counter-evidence.
 
-Không áp dụng một kết quả statistical sample lên ngoài **population frame và phương pháp** đã định.
+Do not generalize a statistical sample result beyond its defined **population frame and methodology**.
 
-### 16.3. Failed sample không được thay bằng mẫu dễ hơn
+### 16.3. A Failed Sample Cannot Be Replaced by an Easier One
 
-Nếu một change ticket được chọn có approval thiếu, không được thay bằng ticket khác có đầy đủ hồ sơ để đủ số mẫu PASS. Phải lưu deviation và phân tích ảnh hưởng; thay mẫu chỉ theo quy tắc đã định trước.
+If a selected change ticket lacks approval, it must not be swapped for another well-documented ticket to hit a passing sample count. Record the deviation and analyze impact; sample replacement may occur only under pre-defined rules.
 
-## 17. Inclusion, exclusion, deferred và unknown: bốn quyết định khác nhau
+## 17. Inclusion, Exclusion, Deferred, and Unknown: Four Distinct Decisions
 
-Một chương trình cần phân biệt **đưa vào kiểm**, **không áp dụng**, **hoãn lịch** và **chưa đủ dữ liệu để quyết định**.
+A program must distinguish **included for assessment**, **not applicable**, **deferred**, and **insufficient data to decide**.
 
-| Status | Ý nghĩa | Điều kiện hồ sơ |
+| Status | Meaning | Documentation Requirements |
 | --- | --- | --- |
-| **IN_SCOPE** | Đối tượng thuộc population phải đánh giá | Owner, rationale, controls, period |
-| **OUT_OF_SCOPE_JUSTIFIED** | Không thuộc chương trình/phạm vi cụ thể theo rule có căn cứ | Lý do, boundary, policy/owner approval nếu cần |
-| **DEFERRED** | Thuộc đối tượng cần quản lý nhưng đánh giá được lùi lịch | Risk rationale, due, owner, compensating monitoring |
-| **UNCLASSIFIED** | Chưa đủ thông tin để quyết định applicability/risk tier | Intake owner, thời hạn phân loại, không coi N/A |
-| **IN_SCOPE_EVIDENCE_MISSING** | Phải kiểm nhưng chưa có evidence hợp lệ | Source gap, owner, action |
-| **EXCEPTION_APPROVED** | Requirement có áp dụng nhưng sai khác được chấp thuận có điều kiện | Risk owner/authority, scope, expiry, controls |
-| **CLOSED/DECOMMISSIONED_VERIFIED** | Tài sản không còn hoạt động/scope với bằng chứng | Inventory, decommission & data removal evidence |
+| **IN_SCOPE** | Subject belongs to the population requiring assessment | Owner, rationale, controls, period |
+| **OUT_OF_SCOPE_JUSTIFIED** | Outside the specific program/scope under justified rules | Rationale, boundary, policy/owner approval if required |
+| **DEFERRED** | Subject requires governance, but assessment is rescheduled | Risk rationale, due date, owner, compensating monitoring |
+| **UNCLASSIFIED** | Insufficient information to determine applicability/risk tier | Intake owner, classification deadline; never treated as N/A |
+| **IN_SCOPE_EVIDENCE_MISSING** | Must be assessed, yet lacks valid evidence | Source gap, owner, action |
+| **EXCEPTION_APPROVED** | Requirement applies, yet a deviation is conditionally approved | Risk owner/authority, scope, expiry, controls |
+| **CLOSED/DECOMMISSIONED_VERIFIED** | Asset no longer active/in scope with proof | Inventory, decommission & data-removal evidence |
 
-**`DEFERRED` không phải `OUT_OF_SCOPE`**. Một production service chưa đủ người kiểm vẫn còn rủi ro và cần được thể hiện trong program backlog. Tổ chức cũng không thể tự loại một tài sản khỏi scope để tránh nghĩa vụ bên ngoài bắt buộc.
+**`DEFERRED` is not `OUT_OF_SCOPE`.** A production service lacking staffing for assessment still carries risk and must appear in the program backlog. An organization also cannot unilaterally drop an asset from scope to evade mandatory external obligations.
 
-### 17.1. Mẫu ghi exclusion
+### 17.1. Exclusion Record Template
 
-Một exclusion nên lưu ít nhất:
+An exclusion should record at least:
 
-- `asset/service/control`, scope và ID chính xác.
-- Lý do dựa trên applicability hoặc boundary.
-- Evidence chứng minh lý do, ví dụ asset đã decommission có xác minh.
-- Ngày quyết định, người có thẩm quyền, phiên bản policy.
-- Phụ thuộc còn lại và ảnh hưởng tới những services trong scope.
-- Review/expiry hoặc change trigger nếu cần.
-- Điều gì **không được kết luận** dựa trên exclusion.
+- Exact `asset/service/control`, scope, and ID.
+- Rationale grounded in applicability or boundaries.
+- Evidence proving the rationale, e.g., verified asset decommissioning.
+- Decision date, authorized approver, policy version.
+- Remaining dependencies and impact on in-scope services.
+- Review/expiry or change triggers as needed.
+- What **cannot be concluded** based on the exclusion.
 
-Nếu một service còn gửi dữ liệu khách hàng cho vendor đã excluded, những **data flow và integration controls** có thể vẫn thuộc scope của tổ chức. Không lấy exclusion của vendor làm ranh giới che phần trách nhiệm nội bộ.
+If an in-scope service still sends customer data to an excluded vendor, those **data flows and integration controls** may still lie in the organization's scope. Never use a vendor's exclusion as a boundary to mask internal responsibilities.
 
-## 18. Hồ sơ phạm vi chính thức (scope statement)
+## 18. Formal Scope Statement
 
-Một **scope statement** tốt phải có thể được dùng chung bởi engineering, risk, audit và leadership mà vẫn hiểu cùng một đối tượng.
+A strong **scope statement** must be usable by engineering, risk, audit, and leadership while preserving shared understanding of the exact subject.
 
-### 18.1. Khung tối thiểu
+### 18.1. Minimum Structure
 
-1. **Purpose:** security objectives và mục đích của assurance.
-2. **Subject:** business services, deployable components và inventory version.
+1. **Purpose:** security objectives and assurance intent.
+2. **Subject:** business services, deployable components, and inventory version.
 3. **Boundaries:** organizational, environment, cloud/account/region, tenant, identity, data.
-4. **Requirements:** policy/standard/control applicability và version.
-5. **Threat/risk basis:** risk scenarios, criticality, appetite và prioritization.
+4. **Requirements:** policy/standard/control applicability and versions.
+5. **Threat/risk basis:** risk scenarios, criticality, appetite, and prioritization.
 6. **Approach:** evidence sources, tests, assessment methods, sampling.
-7. **Temporal scope:** period, snapshot và cadence.
-8. **Third-party interfaces:** phần responsibility, evidence và limitations.
-9. **Exclusions/deferred/unclassified:** danh sách, rationale, owner, review.
-10. **Coverage and confidence:** cách tính numerator/denominator, unknown handling.
-11. **Governance:** owner, reviewers, authority, approval và conflict resolution.
+7. **Temporal scope:** period, snapshot, and cadence.
+8. **Third-party interfaces:** responsibilities, evidence, and limitations.
+9. **Exclusions/deferred/unclassified:** lists, rationale, owners, reviews.
+10. **Coverage and confidence:** numerator/denominator rules, unknown handling.
+11. **Governance:** owners, reviewers, authority, approvals, and conflict resolution.
 12. **Change management:** triggers, re-scoping, historical versioning.
-13. **Conclusion limits:** các phát biểu nào có thể và không thể đưa ra.
+13. **Conclusion limits:** what statements can and cannot be made.
 
-### 18.2. Ví dụ scope statement ngắn
+### 18.2. Short Example Scope Statement
 
-> “Chương trình assurance v1 đánh giá các controls về tenant authorization, privileged IAM, data encryption, security logging, software supply chain và khả năng khôi phục đối với tập production services có trong inventory `INV-BILLING-01`, trên cloud accounts/regions đã liệt kê tại phụ lục S, trong kỳ 01/10–31/12 theo cách đo và policy version đã phê duyệt. Các identity classes gồm customer, support, admin và non-human workloads. External reporting vendor được đánh giá theo interface và shared-responsibility controls; không tuyên bố đã kiểm trực tiếp toàn bộ nội bộ vendor. Những services chưa phân loại, account mới chưa thu evidence và các phép thử chưa chạy được báo riêng, không được tính PASS. Mọi material change tới API routes, tenant scope, IAM, KMS hoặc log sources kích hoạt revalidation.”
+> "Assurance program v1 evaluates tenant authorization, privileged IAM, data encryption, security logging, software supply chain, and recovery readiness controls for the production services listed in inventory `INV-BILLING-01`, across the cloud accounts/regions listed in Appendix S, during 10/01–12/31 under approved metrics and policy versions. Identity classes include customer, support, admin, and non-human workloads. The external reporting vendor is assessed by interface and shared-responsibility controls; no claim is made of direct inspection of all vendor internals. Unclassified services, new accounts lacking evidence, and unexecuted tests are reported separately and are not counted as PASS. Any material change to API routes, tenant scope, IAM, KMS, or log sources triggers revalidation."
 
-Đây là **ví dụ về cách viết**, không phải chương trình thật hay kỳ đánh giá bắt buộc. Bản chính thức phải gắn ID/version và danh mục đối tượng có thể truy vết.
+This is an **example of phrasing**, not a real program or mandatory assessment period. An official statement must bind IDs/versions and traceable subject lists.
 
-## 19. Thiết kế bằng chứng theo phạm vi ngay từ đầu
+## 19. Designing Scope-Aware Evidence from the Start
 
-Một bài kiểm tra chỉ đáng tin nếu evidence nói rõ **đối tượng nào đã được quan sát**, bằng phương pháp nào, ở thời điểm nào.
+A check is trustworthy only if its evidence specifies **which subject was observed**, by what method, and when.
 
-| Metadata evidence | Ý nghĩa |
+| Evidence Metadata | Meaning |
 | --- | --- |
-| `evidence_id`, `test_run_id` | Định danh và tái truy vết |
-| `claim_id`, `requirement_id`, `control_id` | Căn cứ tại sao cần evidence |
-| `service_id`, `asset_ids`, `account/region` | Đối tượng đã kiểm |
-| `identity_class`, `route`, `resource_type`, `tenant_scope` | Trường hợp và trust boundary |
-| `source`, `collector`, `tool_version`, `rule_pack` | Provenance và phương pháp |
-| `build_digest`, `config_revision`, `policy_version` | Trạng thái cụ thể được kiểm chứng |
-| `observed_at`, `test_run_at`, `period_start/end` | Mốc thời gian/độ mới |
-| `expected_result`, `actual_result`, `verdict` | Kết quả và tiêu chí |
-| `source_health`, `missing_population` | Độ bao phủ và unknowns |
-| `limitations`, `assumptions`, `reviewed_by` | Giới hạn, reviewer và độ tin cậy |
-| `artifact_ref`, `integrity_ref` | Nơi lưu và kiểm soát tính toàn vẹn |
+| `evidence_id`, `test_run_id` | Identification and re-traceability |
+| `claim_id`, `requirement_id`, `control_id` | Rationale for why evidence is needed |
+| `service_id`, `asset_ids`, `account/region` | Subjects inspected |
+| `identity_class`, `route`, `resource_type`, `tenant_scope` | Scenario and trust boundary |
+| `source`, `collector`, `tool_version`, `rule_pack` | Provenance and method |
+| `build_digest`, `config_revision`, `policy_version` | Exact state verified |
+| `observed_at`, `test_run_at`, `period_start/end` | Timestamps/freshness |
+| `expected_result`, `actual_result`, `verdict` | Outcome and criteria |
+| `source_health`, `missing_population` | Coverage and unknowns |
+| `limitations`, `assumptions`, `reviewed_by` | Limitations, reviewer, and confidence |
+| `artifact_ref`, `integrity_ref` | Storage location and integrity control |
 
-### 19.1. Một ví dụ evidence scope mismatch
+### 19.1. An Evidence Scope Mismatch Example
 
-Test `T-AUTHZ-001` PASS trên staging build B, identity `customer-user` và endpoint `/invoices/{id}`. Nó **không chứng minh** IAM permission của `export-worker` tại production region B. Claim về worker cần evidence khác hoặc đánh giá khả năng suy luận có căn cứ, với giới hạn rõ.
+Test `T-AUTHZ-001` PASSes on staging build B, identity `customer-user`, and endpoint `/invoices/{id}`. It **does not prove** IAM permissions of `export-worker` in production region B. Claims about the worker require separate evidence or justified inference with clear limits.
 
-### 19.2. Evidence nguồn thiếu
+### 19.2. Missing-Source Evidence
 
-Nếu scanner không đọc được cloud account X, để `SOURCE_UNAVAILABLE` hoặc `UNKNOWN_COVERAGE` cùng số lượng assets tương ứng. Một `empty result` chỉ có nghĩa không nhận được findings từ phần được quét; không thể tự coi account X compliant.
+If a scanner cannot read cloud account X, mark `SOURCE_UNAVAILABLE` or `UNKNOWN_COVERAGE` with the corresponding asset count. An `empty result` means only that no findings were received from the scanned portion; account X cannot automatically be treated as compliant.
 
-## 20. Assurance case và giới hạn của kết luận
+## 20. Assurance Case and Conclusion Limits
 
-Phạm vi có thể được biểu diễn dưới dạng **Claim–Argument–Evidence** hoặc Goal Structuring Notation (GSN) nếu chương trình sử dụng cách mô hình này. Quan trọng là lập luận phải gắn với những **assumptions và contexts** làm claim có hiệu lực.
+Scope can be represented using **Claim–Argument–Evidence** or Goal Structuring Notation (GSN) if the program uses that modeling approach. What matters is binding arguments to the **assumptions and contexts** under which claims hold.
 
-Ví dụ top claim:
+Example top claim:
 
-> “Trong kỳ K, các production services và control–asset pairs thuộc tập S đáp ứng các security requirements được chọn ở mức bằng chứng và độ tin cậy quy định.”
+> "During period K, production services and control–asset pairs in set S satisfy selected security requirements at the specified evidence level and confidence."
 
-Top claim phải được phân rã:
+The top claim must decompose into:
 
-- **G1 – Applicability:** population và requirement mapping đủ, có ngoại lệ/unknowns được công bố.
-- **G2 – Design:** controls phù hợp risk scenarios trong scope.
-- **G3 – Implementation:** controls được triển khai đúng environments/assets/versions.
-- **G4 – Operating:** controls vận hành hiệu quả trong kỳ và không có gap trọng yếu không giải thích.
-- **G5 – Evidence quality:** provenance, freshness, completeness, independent review phù hợp.
-- **G6 – Governance:** findings, exceptions và residual risks được xử lý theo quyền.
+- **G1 – Applicability:** population and requirement mapping are complete, with exceptions/unknowns disclosed.
+- **G2 – Design:** controls fit in-scope risk scenarios.
+- **G3 – Implementation:** controls are deployed across the right environments/assets/versions.
+- **G4 – Operating:** controls operated effectively during the period without unexplained material gaps.
+- **G5 – Evidence quality:** provenance, freshness, completeness, and independent review are adequate.
+- **G6 – Governance:** findings, exceptions, and residual risks are handled per authority.
 
-Nếu `G1` chưa đạt vì thiếu inventory, claim “toàn bộ production” không thể được hỗ trợ dù các samples đã test đều PASS.
+If `G1` fails due to missing inventory, the claim "all of production" cannot be supported even if all tested samples PASS.
 
-### 20.1. GSN-like sơ đồ
+### 20.1. GSN-Like Diagram
 
 ```mermaid
 flowchart TD
-    G["Top claim: controls thuộc S đáp ứng objective trong kỳ K"] --> A["Scope & requirement applicability"]
+    G["Top claim: controls in S satisfy objectives in period K"] --> A["Scope & requirement applicability"]
     G --> B["Design / implementation / operating effectiveness"]
     G --> C["Evidence quality & provenance"]
     G --> D["Findings, exceptions & residual risk governance"]
-    A --> E1["Inventory, data flows, owner, exclusions"]
-    B --> E2["Negative tests, configs, operating logs, restore"]
+    A --> E1["Inventory, data flows, owners, exclusions"]
+    B --> E2["Negative tests, configs, operating logs, restores"]
     C --> E3["Source health, period, build, test scope"]
     D --> E4["Finding register, approvals, retests"]
-    X["Defeaters: unknown account, route mới, collector outage"] -.-> G
+    X["Defeaters: unknown account, new route, collector outage"] -.-> G
 ```
 
-**Defeater** là tình huống/bằng chứng phản bác hoặc làm suy yếu lập luận. Ví dụ thêm region mới sau khi scope statement được phê duyệt, hoặc phát hiện negative test lộ dữ liệu tenant khác, có thể yêu cầu thu hẹp hoặc thu hồi claim.
+A **defeater** is a condition or piece of evidence that refutes or weakens an argument. For instance, adding a new region after the scope statement is approved, or discovering a negative test leaking cross-tenant data, may require narrowing or revoking the claim.
 
-## 21. Thiết kế scope theo nhiều cấp và shared controls
+## 21. Designing Multi-Level Scope and Shared Controls
 
-Một chương trình lớn thường gồm nhiều business units, services và control layers. Có thể dùng **scope hierarchy**:
+A large program typically spans multiple business units, services, and control layers. A **scope hierarchy** can be used:
 
 ```text
 Organization / assurance program
@@ -588,78 +588,78 @@ Organization / assurance program
       └─ Backup & recovery
 ```
 
-Một shared control có thể được đánh giá tập trung **nếu** phạm vi triển khai, ownership, config variation và evidence hỗ trợ đầy đủ từng service. Không nhân bản một kết quả PASS của IAM policy ở account A sang account B nếu effective permission khác nhau.
+A shared control can be assessed centrally **if** deployment scope, ownership, config variations, and evidence adequately support each service. Do not clone an IAM policy PASS result from account A to account B if effective permissions differ.
 
-### 21.1. Scope composition
+### 21.1. Scope Composition
 
-Kết luận service-level có thể tổng hợp các claims của shared controls, nhưng mỗi claim phải giữ:
+Service-level conclusions can aggregate shared-control claims, but each claim must retain:
 
-- Điều kiện phiên bản/config của shared control.
-- Kết nối và responsibilities của service.
-- Thời kỳ và region/account được evidence bao phủ.
-- Các findings/exceptions ảnh hưởng đến service.
-- Trạng thái `UNKNOWN` nếu một dependency không được đánh giá.
+- Version/config conditions of the shared control.
+- Service connections and responsibilities.
+- Time period and region/account covered by evidence.
+- Findings/exceptions impacting the service.
+- `UNKNOWN` status if any dependency remains unassessed.
 
-**Aggregation không phải phép lấy trung bình các security scores.** Một shared IAM bypass có thể là blocker dù 99 control–asset pairs khác PASS.
+**Aggregation is not averaging security scores.** A single shared IAM bypass can be a blocker even if 99 other control–asset pairs PASS.
 
-## 22. Vai trò, RACI và quyền phê duyệt scope
+## 22. Roles, RACI, and Scope Approval Authority
 
-Phạm vi không nên được thay đổi đơn phương bởi người tạo báo cáo để cải thiện KPI. Cần governance tối thiểu.
+Scope must not be changed unilaterally by report authors to improve KPIs. Minimum governance is required.
 
-| Quyết định | Accountable theo mô hình ví dụ | Người thực thi/review |
+| Decision | Accountable Under Example Model | Executors / Reviewers |
 | --- | --- | --- |
-| Xác nhận business criticality | Business owner | Product, risk, security |
-| Xác định technical boundary và inventory | Service/asset owner | Platform/SRE, architects |
-| Mapping risks và requirements | Security/risk owner theo governance | Threat modeler, compliance |
-| Chọn control/test scope | Assurance program owner | Control owners, security reviewer |
-| Phê duyệt exclusions lớn | Người có thẩm quyền theo policy | Risk/compliance, business owner |
-| Phê duyệt sampling method | Assurance methodology owner | Reviewer, control owner |
-| Thu thập evidence và giữ source health | Technical/operations owner | Test automation, SecOps |
-| Đưa kết luận assurance | Reviewer/assurance authority | Control owner cung cấp bằng chứng |
-| Chấp nhận rủi ro tồn dư | Risk owner được ủy quyền | Security, legal/privacy khi cần |
-| Mở rộng/thu hẹp scope sau change | Program owner theo change governance | Risk/asset/control owners |
-| Chạy remediation và retest | Technical owner + independent verification phù hợp | Security tester, SecOps |
+| Confirm business criticality | Business owner | Product, risk, security |
+| Define technical boundaries and inventory | Service/asset owner | Platform/SRE, architects |
+| Map risks and requirements | Security/risk owner per governance | Threat modeler, compliance |
+| Select control/test scope | Assurance program owner | Control owners, security reviewer |
+| Approve major exclusions | Policy-designated authority | Risk/compliance, business owner |
+| Approve sampling method | Assurance methodology owner | Reviewer, control owner |
+| Collect evidence and maintain source health | Technical/operations owner | Test automation, SecOps |
+| Issue assurance conclusion | Reviewer/assurance authority | Control owner supplies evidence |
+| Accept residual risk | Delegated risk owner | Security, legal/privacy as needed |
+| Expand/narrow scope after changes | Program owner per change governance | Risk/asset/control owners |
+| Execute remediation and retest | Technical owner + appropriate independent verification | Security tester, SecOps |
 
-### 22.1. Phân tách review và quyết định
+### 22.1. Separating Review and Decision
 
-Control owner có thể xác nhận rằng một test PASS; assurance reviewer phải kiểm tra **test đúng claim, đúng phạm vi và đủ bằng chứng**. Risk owner có thể chấp nhận rủi ro theo thẩm quyền; điều đó không đổi `CONTROL_FAILED` thành PASS.
+Control owners may confirm that a test PASSed; assurance reviewers must check that **the test matches the right claim, right scope, and sufficient evidence**. Risk owners may accept risk within authority; that does not change `CONTROL_FAILED` to PASS.
 
-Nếu security reviewer phản đối exclusion do một attack path chưa được xem xét, record phải lưu **ý kiến, thẩm quyền quyết định và ảnh hưởng lên conclusion**, không xóa dissent để có dashboard xanh.
+If a security reviewer objects to an exclusion because an attack path went unexamined, the record must preserve **the objection, decision authority, and impact on conclusions**—never delete dissent to keep a dashboard green.
 
-## 23. Quy trình scoping từ khởi tạo đến phê duyệt
+## 23. Scoping Workflow from Initiation to Approval
 
-Một workflow phù hợp cho thiết kế chương trình ban đầu:
+A suitable workflow for initial program design:
 
-1. **Khởi tạo mandate:** mục tiêu business/security, sponsor, nguồn lực, kỳ và tiêu chí thành công.
-2. **Thu hoạch inventory:** business services, data stores, components, identities, accounts, vendors.
-3. **Phân loại:** business criticality, data sensitivity, attack surface và risk tiers.
-4. **Vẽ boundaries:** assets, data flows, dependencies, trust boundaries, control ownership.
-5. **Map obligations/requirements:** chuẩn, policy và controls áp dụng.
-6. **Chọn assurance activities:** thiết kế kiểm thử, evidence sources, sampling và cadence.
-7. **Xác định coverage target:** required population, unknown handling, source health.
-8. **Ghi exclusions/deferred:** rationale, risk, owner, deadline, approval và trigger.
-9. **Cân đối khả thi:** capacity/tool access, quyền kiểm tra, dependency và kế hoạch theo giai đoạn.
-10. **Independent challenge:** reviewer phản biện phạm vi bỏ sót và assumptions.
-11. **Approval:** công bố scope version, owner và limitation.
-12. **Operationalize:** giao control–asset pairs, test schedules, evidence owners, dashboards.
-13. **Re-scope:** xử lý assets mới, incidents, release, regulation change và stale evidence.
+1. **Initiate mandate:** business/security objectives, sponsor, resources, period, and success criteria.
+2. **Harvest inventory:** business services, data stores, components, identities, accounts, vendors.
+3. **Classify:** business criticality, data sensitivity, attack surfaces, and risk tiers.
+4. **Draw boundaries:** assets, data flows, dependencies, trust boundaries, control ownership.
+5. **Map obligations/requirements:** applicable standards, policies, and controls.
+6. **Select assurance activities:** design tests, evidence sources, sampling, and cadence.
+7. **Define coverage targets:** required population, unknown handling, source health.
+8. **Record exclusions/deferred items:** rationale, risk, owner, deadline, approval, and triggers.
+9. **Balance feasibility:** capacity/tool access, test permissions, dependencies, and phased plans.
+10. **Independent challenge:** reviewer challenges missed scope and assumptions.
+11. **Approval:** publish scope version, owners, and limitations.
+12. **Operationalize:** assign control–asset pairs, test schedules, evidence owners, dashboards.
+13. **Re-scope:** handle new assets, incidents, releases, regulation changes, and stale evidence.
 
-### 23.1. Đầu ra hữu hình
+### 23.1. Tangible Outputs
 
-Một vòng scoping không nên kết thúc ở slide. Cần ít nhất:
+A scoping cycle should not end at slides. Produce at minimum:
 
-- Scope statement và ID/version.
-- Population/asset inventory được đối soát.
+- Scope statement and ID/version.
+- Reconciled population/asset inventory.
 - Risk–objective–requirement–control–test mapping.
-- Evidence catalog và nguồn thu thập.
+- Evidence catalog and collection sources.
 - Inclusion/exclusion/deferred/unknown register.
-- Owner và escalation matrix.
-- Assurance cadence, gates và change triggers.
-- Báo cáo coverage baseline cùng giới hạn.
+- Owner and escalation matrix.
+- Assurance cadence, gates, and change triggers.
+- Baseline coverage report with limitations.
 
-## 24. Ví dụ scope-as-data bằng YAML
+## 24. Scope-as-Data Example in YAML
 
-Mẫu này minh họa **cách mô hình dữ liệu**, không phải cấu hình production hoặc kết quả đánh giá thực tế.
+This sample illustrates **how to model the data**, not a production configuration or real assessment result.
 
 ```yaml
 assurance_scope:
@@ -748,120 +748,120 @@ assurance_scope:
       - incident_or_security_regression
 ```
 
-**Điểm quan trọng:** `status: PENDING_APPROVAL`, `approved_by: null` và exclusion chưa có evidence chứng minh nghĩa là hồ sơ **chưa được phê duyệt**. `known_unknowns` phải hiện trong dashboard và chương trình thu thập bổ sung; không được coi những đối tượng này đã đạt.
+**Crucial point:** `status: PENDING_APPROVAL`, `approved_by: null`, and an exclusion lacking supporting evidence mean the record is **not yet approved**. `known_unknowns` must appear in dashboards and supplemental collection plans; these items must not be treated as passing.
 
-### 24.1. Phân biệt mẫu thiết kế và population thật
+### 24.1. Distinguishing Design Samples from Actual Populations
 
-Danh sách trong YAML phải được đối chiếu với nguồn inventory, deployment, identity và data flow mới nhất. Việc liệt kê `regions: [region-a, region-b]` không tự chứng minh các region chỉ có hai giá trị. Có thể bổ sung `inventory_ref`, `last_reconciled_at`, `population_checksum/version` và snapshot ID để giúp audit.
+Lists in YAML must be reconciled against the latest inventory, deployment, identity, and data-flow sources. Listing `regions: [region-a, region-b]` does not by itself prove only two regions exist. Add `inventory_ref`, `last_reconciled_at`, `population_checksum/version`, and snapshot IDs to aid auditing.
 
-## 25. Đo coverage và sự trung thực của mẫu số
+## 25. Measuring Coverage and Denominator Integrity
 
-Mỗi chỉ số coverage cần **đơn vị đếm, population, thời gian và cách xử lý unknown**. Không thể đo chương trình bằng một tỷ lệ “compliant” chung chung.
+Every coverage metric needs **counting unit, population, timeframe, and unknown handling**. A program cannot be measured by a generic "compliant" percentage.
 
-Với \(N\) đơn vị **bắt buộc đánh giá**:
+Given \(N\) units **required for assessment**:
 
 \[
-\text{Evidence coverage}=\frac{\text{Units có evidence hợp lệ}}{N}
+\text{Evidence coverage}=\frac{\text{Units with valid evidence}}{N}
 \]
 
 \[
-\text{Verified PASS coverage}=\frac{\text{Units có đầy đủ bằng chứng đạt}}{N}
+\text{Verified PASS coverage}=\frac{\text{Units with sufficient passing evidence}}{N}
 \]
 
 \[
-\text{Observed PASS rate}=\frac{\text{Units PASS}}{\text{Units được đánh giá hợp lệ}}
+\text{Observed PASS rate}=\frac{\text{Units PASS}}{\text{Validly evaluated units}}
 \]
 
-Các đơn vị `UNKNOWN/NOT_TESTED` **vẫn nằm trong mẫu số bắt buộc**, trừ khi đã có quyết định thay đổi applicability hợp lệ có ghi history.
+`UNKNOWN/NOT_TESTED` units **remain in the required denominator**, unless a valid applicability change decision with preserved history occurred.
 
-### 25.1. Ví dụ 40 dịch vụ trong catalog
+### 25.1. Example: 40 Services in the Catalog
 
-Tại snapshot T, tổ chức có 40 services trong catalog do business/platform owners xác nhận:
+At snapshot T, the organization has 40 services in the catalog confirmed by business/platform owners:
 
-| Trạng thái lựa chọn chương trình | Số lượng | Diễn giải |
+| Program Selection Status | Count | Interpretation |
 | --- | ---: | --- |
-| `IN_SCOPE` của chu kỳ đánh giá chính | 28 | Phải có control evidence trong kỳ |
-| `DEFERRED` có owner và hạn | 7 | Chưa kiểm kỳ này, vẫn nằm trong portfolio risk |
-| `OUT_OF_SCOPE_JUSTIFIED` | 3 | Có lý do và proof về boundary không liên quan |
-| `UNCLASSIFIED` | 2 | Chưa đủ dữ liệu; cần triage |
-| **Tổng** | **40** | Không được coi 2 unclassified là N/A |
+| `IN_SCOPE` for main assessment cycle | 28 | Must have control evidence during period |
+| `DEFERRED` with owner and due date | 7 | Not checked this cycle; remains in portfolio risk |
+| `OUT_OF_SCOPE_JUSTIFIED` | 3 | Justified with proof of unrelated boundaries |
+| `UNCLASSIFIED` | 2 | Insufficient data; requires triage |
+| **Total** | **40** | Never treat 2 unclassified services as N/A |
 
-Trong **28 services đang IN_SCOPE**, giả sử mỗi service có một **service-level assurance verdict** được tổng hợp theo cùng acceptance criteria:
+Among the **28 IN_SCOPE services**, suppose each service has a **service-level assurance verdict** aggregated under uniform acceptance criteria:
 
-| Verdict trong 28 services | Số lượng |
+| Verdict Among 28 Services | Count |
 | --- | ---: |
 | `VERIFIED_PASS` | 20 |
 | `VERIFIED_FAIL` | 4 |
 | `UNKNOWN/INSUFFICIENT` | 4 |
-| **Tổng** | **28** |
+| **Total** | **28** |
 
-Khi đó:
+Then:
 
-- **Evidence coverage:** `(20+4)/28 = 24/28 ≈ 85,71%`.
-- **Verified PASS coverage:** `20/28 ≈ 71,43%`.
-- **Observed PASS rate:** `20/24 ≈ 83,33%`.
-- **Unknown trong in-scope:** `4/28 ≈ 14,29%`.
-- **Program scope selection ratio:** `28/40 = 70%` số services catalog vào chu kỳ chính. Đây là **tỷ lệ lựa chọn**, không phải tỷ lệ bảo mật đáp ứng yêu cầu.
+- **Evidence coverage:** `(20+4)/28 = 24/28 ≈ 85.71%`.
+- **Verified PASS coverage:** `20/28 ≈ 71.43%`.
+- **Observed PASS rate:** `20/24 ≈ 83.33%`.
+- **Unknown within in-scope:** `4/28 ≈ 14.29%`.
+- **Program scope selection ratio:** `28/40 = 70%` of catalog services entered the main cycle. This is a **selection ratio**, not a security compliance rate.
 
-Bảy services deferred và hai unclassified vẫn cần được trình bày trong portfolio report; không được khẳng định tổ chức có “71,43% toàn bộ services an toàn”. Ba services excluded cũng phải được kiểm chứng lý do loại trừ và xem lại khi có thay đổi.
+The seven deferred and two unclassified services must still appear in portfolio reporting; do not assert "71.43% of all services are secure." The three excluded services must also have their exclusion rationale verified and revisited on changes.
 
-### 25.2. Service-level verdict là kết luận tổng hợp có điều kiện
+### 25.2. Service-Level Verdicts Are Conditional Aggregations
 
-Nếu một service có 12 controls, 11 PASS và một verified authorization failure critical, **service không thể trở thành PASS chỉ vì trung bình gần 92%**. Quy tắc tổng hợp cần định nghĩa blocker, unknown, control weighting và assurance dependencies rõ ràng.
+If a service has 12 controls—11 PASS and one verified critical authorization failure—**the service cannot become PASS simply because the average is nearly 92%**. Aggregation rules must explicitly define blockers, unknowns, control weightings, and assurance dependencies.
 
-## 26. Phương án khởi động khi nguồn lực hạn chế
+## 26. Launching Under Constrained Resources
 
-Khi mới thiết kế chương trình, tổ chức có thể chưa có đủ inventory, tooling hoặc reviewer để kiểm tra mọi thứ trong một kỳ. Có thể xây **phạm vi theo giai đoạn**, nhưng cần trung thực về khoảng trống.
+When first designing a program, an organization may lack complete inventory, tooling, or reviewers to inspect everything in one cycle. A **phased scope** can be built, provided gaps are reported honestly.
 
-| Giai đoạn minh họa | Mục tiêu | Đầu ra |
+| Illustrative Phase | Goal | Outputs |
 | --- | --- | --- |
-| **0 – Foundation** | Có mandate, owners, inventory tối thiểu, risk and data classification | Scope registry v0 và danh sách unknowns |
-| **1 – Critical path** | Đánh giá IAM, tenant/data access, KMS, logging, recovery của dịch vụ trọng yếu | Security claims và evidence trên những phạm vi ưu tiên |
-| **2 – Expand** | Bổ sung services/regions, SDLC/CI/CD, vendors, routine review | Coverage tăng có version và denominator |
-| **3 – Continuous** | Event-triggered revalidation, integrated evidence, drift detection | Claims cập nhật theo changes và source health |
-| **4 – Optimize** | Nâng chất lượng test, root-cause prevention và governance | CAPA outcomes và metrics không bị Goodhart |
+| **0 – Foundation** | Mandate, owners, minimum inventory, risk and data classification | Scope registry v0 and unknown list |
+| **1 – Critical Path** | Assess IAM, tenant/data access, KMS, logging, recovery for critical services | Security claims and evidence on priority scopes |
+| **2 – Expand** | Add remaining services/regions, SDLC/CI/CD, vendors, routine reviews | Growing coverage with versions and denominators |
+| **3 – Continuous** | Event-triggered revalidation, integrated evidence, drift detection | Claims updated on changes and source health |
+| **4 – Optimize** | Improve test quality, root-cause prevention, and governance | CAPA outcomes and Goodhart-resistant metrics |
 
-Không gọi giai đoạn 1 là “chương trình toàn doanh nghiệp đã hoàn thành”. Cần ghi **đối tượng chưa được đánh giá, mức rủi ro và kế hoạch xử lý**, đồng thời ưu tiên active exploitation/control failures nếu có.
+Do not call Phase 1 a "completed enterprise-wide program." Document **unassessed subjects, risk levels, and remediation plans**, while prioritizing any active exploitation or control failures.
 
-### 26.1. Từ hẹp nhưng đúng đến rộng và tin cậy
+### 26.1. From Narrow-and-True to Broad-and-Reliable
 
-Tốt hơn nên thiết lập một phạm vi ban đầu **có kiểm chứng tốt** cho controls trọng yếu rồi mở rộng có kế hoạch, thay vì tuyên bố “đã quét 100% hệ thống” trong khi không có asset inventory đáng tin. Tuy nhiên phạm vi hẹp không được che những assets mà tổ chức có nghĩa vụ bắt buộc phải kiểm tra.
+Establishing a **well-verified initial scope** for critical controls and expanding systematically is far better than claiming "100% of systems scanned" without a trustworthy asset inventory. However, a narrow scope must not hide assets the organization is obligated to inspect.
 
-## 27. Ràng buộc khả thi, năng lực và kế hoạch thực thi
+## 27. Feasibility Constraints, Capacity, and Execution Planning
 
-Một scope statement không thực thi được cũng không giúp bảo đảm. Cần đánh giá khả năng:
+An unexecutable scope statement provides no assurance. Assess feasibility:
 
-- Có quyền truy cập scanner/collector tới mọi account/region trong scope?
-- Test data có đại diện cho tenant classes mà không làm lộ dữ liệu thật?
-- Có người sở hữu control và reviewer đủ tách biệt không?
-- Có change window an toàn cho negative testing và recovery exercises?
-- Evidence store có bảo vệ thông tin nhạy cảm, versioning và retention?
-- Có hợp đồng/quyền lấy bằng chứng từ third party đúng lúc?
-- Có thời gian cho remediation, retest và follow-up sau finding?
-- Monitoring source có heartbeat để phát hiện mất coverage?
-- Có kỹ năng threat modeling, cloud IAM, application authz và audit sampling phù hợp?
-- Có phương án quản lý phát hiện nghiêm trọng mà kiểm thử có thể khám phá không?
+- Do scanners/collectors have read access to all in-scope accounts/regions?
+- Does test data represent tenant classes without exposing real data?
+- Are control owners and reviewers sufficiently segregated?
+- Do safe change windows exist for negative testing and recovery exercises?
+- Does the evidence store protect sensitive data, versioning, and retention?
+- Do contracts/rights allow timely evidence retrieval from third parties?
+- Is capacity allocated for remediation, retest, and finding follow-up?
+- Do monitoring sources have heartbeats to detect coverage loss?
+- Are threat modeling, cloud IAM, application authz, and audit sampling skills available?
+- Is there a plan to handle severe findings uncovered by testing?
 
-### 27.1. Capacity plan không phải lý do loại bỏ rủi ro
+### 27.1. Capacity Plans Are Not Grounds to Remove Risk
 
-Nếu chương trình chưa đủ người kiểm hai cloud accounts, đưa chúng thành `DEFERRED` hoặc `UNKNOWN_COVERAGE` với owner, risk, deadline và escalations phù hợp. Không sửa scope thành một account rồi báo “100% phủ toàn bộ”.
+If the program lacks staff to inspect two cloud accounts, mark them `DEFERRED` or `UNKNOWN_COVERAGE` with appropriate owners, risks, deadlines, and escalations. Never edit scope down to one account and report "100% full coverage."
 
-Năng lực thường được lập kế hoạch ở mức **assessment units** hoặc **control–asset pairs** thay vì chỉ số lượng services: một shared IAM control có thể tạo hàng trăm identities; một tenant isolation test matrix có nhiều combinations actor×action×resource.
+Capacity is typically planned at the level of **assessment units** or **control–asset pairs** rather than service counts alone: one shared IAM control can span hundreds of identities; one tenant-isolation test matrix can have many actor×action×resource combinations.
 
-## 28. Thay đổi phạm vi: continuous scoping và evidence invalidation
+## 28. Scope Changes: Continuous Scoping and Evidence Invalidation
 
-**Scope không phải văn bản được ký một lần rồi bất biến.** Khi services, data flows, threats hoặc trách nhiệm thay đổi, assurance program phải xem điều gì cần bổ sung và evidence nào phải đánh giá lại.
+**Scope is not a document signed once and frozen forever.** As services, data flows, threats, or responsibilities change, the assurance program must evaluate what needs to be added and which evidence must be re-evaluated.
 
 ```mermaid
 flowchart TD
     I["Approved scope + inventory + requirement map"] --> E["Change/incident/vendor/asset event"]
-    E --> D{"Có ảnh hưởng risk, control, population?"}
-    D -- "Không, có căn cứ" --> K["Record rationale và tiếp tục monitor"]
-    D -- "Có / chưa rõ" --> R["Re-scope impacted assets, claims và owners"]
+    E --> D{"Affects risk, control, or population?"}
+    D -- "No, justified" --> K["Record rationale and continue monitoring"]
+    D -- "Yes / unclear" --> R["Re-scope impacted assets, claims, and owners"]
     R --> A["Update requirements, tests, evidence expectations"]
     A --> V["Revalidate affected controls/evidence"]
-    V --> Q{"PASS, FAIL hay UNKNOWN?"}
-    Q -- "PASS trong scope" --> B["Approve scope revision + baseline"]
+    V --> Q{"PASS, FAIL, or UNKNOWN?"}
+    Q -- "PASS within scope" --> B["Approve scope revision + baseline"]
     Q -- "FAIL" --> F["Finding, containment/remediation"]
     Q -- "UNKNOWN" --> G["Evidence gap, hold claim, source repair"]
     F --> V
@@ -870,31 +870,31 @@ flowchart TD
     K --> I
 ```
 
-### 28.1. Những trigger quan trọng
+### 28.1. Key Triggers
 
-| Trigger | Phần scope cần xét | Điều cần làm |
+| Trigger | Scope Part to Re-examine | Actions Needed |
 | --- | --- | --- |
-| Service/endpoint mới | API inventory, authz, logging, change gates | Bổ sung controls, actor/resource negative tests |
-| Cloud account/region mới | Cloud baselines, IAM, KMS, audit source | Onboarding, effective-state và source-health |
-| Dữ liệu/tenant class mới | Privacy, tenant boundaries, data flows | Reclassify impact và applicability |
-| Vendor/subprocessor mới | Shared responsibility và hợp đồng | Reassess controls/evidence và access |
-| Authentication/IAM change | Role mapping, privileged identities, sessions | Retest scope và least privilege |
-| KMS/key rotation | Encryption/recovery | Key policy, decrypt và restore tests |
-| Incident/penetration finding | Assumptions, attack path và residual risk | Add scope/finding, threat model/retest |
-| Collector/scanner outage | Evidence coverage và operating conclusion | Ghi UNKNOWN, phục hồi nguồn |
-| Requirement/policy đổi | Applicability và acceptance criteria | Map control/test versions, reapprove |
-| Asset decommission | Population và dependency | Verify data removal và không còn trust path |
-| Business service trở thành critical | Risk tier, cadence và test depth | Thay assurance coverage plan |
+| New service/endpoint | API inventory, authz, logging, change gates | Add controls, actor/resource negative tests |
+| New cloud account/region | Cloud baselines, IAM, KMS, audit sources | Onboarding, effective-state, and source-health |
+| New data/tenant class | Privacy, tenant boundaries, data flows | Reclassify impact and applicability |
+| New vendor/subprocessor | Shared responsibility and contracts | Reassess controls/evidence and access |
+| Authentication/IAM change | Role mapping, privileged identities, sessions | Retest scope and least privilege |
+| KMS/key rotation | Encryption/recovery | Key policy, decrypt, and restore tests |
+| Incident/pentest finding | Assumptions, attack paths, and residual risk | Add scope/finding, threat model/retest |
+| Collector/scanner outage | Evidence coverage and operating conclusion | Record UNKNOWN, restore source |
+| Requirement/policy change | Applicability and acceptance criteria | Map control/test versions, reapprove |
+| Asset decommissioning | Population and dependencies | Verify data removal and no remaining trust paths |
+| Business service becomes critical | Risk tier, cadence, and test depth | Update assurance coverage plan |
 
-### 28.2. Lịch sử quyết định không bị ghi đè
+### 28.2. Decision History Must Not Be Overwritten
 
-Khi thêm hai cloud accounts, tổng population tăng. Dashboard phải hiển thị thay đổi mẫu số hoặc dùng comparable cohort cho phân tích xu hướng; không tự sửa số liệu kỳ trước để tạo cảm giác “luôn 100%”.
+When two cloud accounts are added, total population grows. Dashboards must display denominator changes or use comparable cohorts for trend analysis; never retroactively alter prior periods to create an illusion of "always 100%."
 
-Lưu `scope_version`, `changed_at`, `change_reason`, `approved_by`, `old/new population`, ảnh hưởng evidence và claim. Nếu phát hiện inventory cũ sai, có thể cần **restatement minh bạch**, không âm thầm thay báo cáo lịch sử.
+Store `scope_version`, `changed_at`, `change_reason`, `approved_by`, `old/new population`, evidence impact, and claim impact. If a past inventory error is discovered, a **transparent restatement** may be needed rather than quietly editing historical reports.
 
-## 29. Logic phạm vi dạng evaluator
+## 29. Evaluator-Style Scope Logic
 
-Một công cụ có thể giúp quản lý applicability và evidence expectations, nhưng **không thay reviewer/risk owner**. Pseudocode sau minh họa cách tách scoped, excluded, deferred và unknown.
+Tooling can help manage applicability and evidence expectations, but **it cannot replace reviewers or risk owners**. The following pseudocode illustrates how to separate scoped, excluded, deferred, and unknown items.
 
 ```text
 function classifyScopeUnit(unit, scopePolicy, inventorySnapshot, asOf):
@@ -941,268 +941,268 @@ function classifyScopeUnit(unit, scopePolicy, inventorySnapshot, asOf):
     )
 ```
 
-### 29.1. Những bất biến của evaluator
+### 29.1. Evaluator Invariants
 
-- Chưa phân loại không đồng nghĩa không áp dụng.
-- Một exclusion chưa có căn cứ **không được giảm population**.
-- Deferred có owner, hạn và risk context; không tự coi PASS.
-- Findings đã xác minh FAIL phải được hiển thị, không bị số PASS lấn át.
-- Required test `NOT_RUN/ERROR/STALE` không thành PASS.
-- `PASS` chỉ có nghĩa trong **claim, environment, asset và period** của evidence.
-- Risk acceptance hoặc waiver không thay control verdict.
-- Kết luận và scope history phải tái dựng được tại thời điểm quá khứ.
+- Unclassified does not mean inapplicable.
+- An unsubstantiated exclusion **must not shrink the population**.
+- Deferred items carry an owner, due date, and risk context; they are never treated as PASS.
+- Verified FAIL findings must remain visible, never drowned out by PASS counts.
+- Required tests in `NOT_RUN/ERROR/STALE` never become PASS.
+- `PASS` holds strictly within the **claim, environment, asset, and period** of the evidence.
+- Risk acceptances or waivers do not alter control verdicts.
+- Historical conclusions and scope history must be reconstructible at past points in time.
 
-**Đoạn này chỉ là pseudocode.** Hệ thống thực phải kiểm tra nguồn, quyền phê duyệt, event ordering, policy versions, các yêu cầu phức hợp và ngoại lệ. Nếu `requirements` không rỗng nhưng một phần không có test tương ứng, đó là **coverage gap** phải được đưa vào expected population.
+**This snippet is pseudocode only.** Real systems must verify sources, approval authority, event ordering, policy versions, compound requirements, and exceptions. If `requirements` is non-empty yet lacks corresponding tests, that is a **coverage gap** that must enter the expected population.
 
-## 30. Case study: scoping chương trình SaaS hóa đơn đa tenant
+## 30. Case Study: Scoping a Multi-Tenant Invoicing SaaS Program
 
-### 30.1. Bối cảnh giả định
+### 30.1. Hypothetical Context
 
-Doanh nghiệp điều hành hệ thống SaaS gồm:
+An enterprise operates a SaaS platform comprising:
 
-- Business services: lập hóa đơn, thanh toán, export, tài khoản khách hàng và hỗ trợ khách hàng.
-- Thành phần: `invoice-api`, `payment-api`, `export-worker`, `billing-db`, object storage, cache, message queue.
+- Business services: invoicing, payments, exports, customer accounts, and customer support.
+- Components: `invoice-api`, `payment-api`, `export-worker`, `billing-db`, object storage, cache, message queue.
 - Shared platform: IdP, cloud organization policies, KMS, CI/CD, artifact registry, SIEM, backup/DR.
-- External parties: nhà cung cấp cloud, IdP SaaS, reporting vendor.
-- Môi trường: production nhiều accounts/regions, staging và môi trường thử nghiệm.
-- Dữ liệu: invoice content, metadata, payment attributes, secrets, audit logs và backups.
+- External parties: cloud provider, SaaS IdP, reporting vendor.
+- Environments: multi-account/multi-region production, staging, and test environments.
+- Data: invoice content, metadata, payment attributes, secrets, audit logs, and backups.
 
-Chương trình mới cần triển khai assurance trong một quý đầu, ưu tiên **tenant confidentiality, integrity của thanh toán, privileged access, auditability và recoverability**. Giả định program owner có quyền xem inventories/test results nhưng **không có quyền thử trực tiếp cơ sở hạ tầng nội bộ của cloud provider**.
+The new program must deploy assurance in its first quarter, prioritizing **tenant confidentiality, payment integrity, privileged access, auditability, and recoverability**. Assume the program owner has access to inventories and test results, but **lacks permission to directly test the cloud provider's internal infrastructure**.
 
-### 30.2. Xác định các trục phạm vi
+### 30.2. Defining Scope Axes
 
-| Trục | Phần cần đưa vào | Giới hạn/đầu việc |
+| Axis | Items to Include | Limits / Action Items |
 | --- | --- | --- |
-| **Business services** | Các dịch vụ production có khách hàng/dữ liệu trong scope | Catalog phải được đối soát với deployment |
-| **Data** | Invoice/payment/customer data, logs, backups, exports | Phải vẽ data flows ra vendor |
-| **Access** | Customer, support, admin, worker/automation | Không chỉ test human users |
-| **Environments** | Production accounts/regions; staging dùng test | Staging evidence không suy hết runtime |
-| **Boundary** | API, queue, object storage, IdP, KMS, CI/CD, SIEM | Map trust paths và shared controls |
-| **Controls** | Authn/authz, IAM, data protection, logging, release, recovery | Mỗi control có acceptance criteria |
-| **Third party** | Vendor integration, provider evidence | Không tự tuyên bố đã audit provider internals |
-| **Time** | Snapshot trước release và operating period tháng | Mốc và change triggers rõ |
-| **Exclusion** | Lab tách biệt nếu có proof không nối production | Không loại vì “khó kiểm” |
-| **Unknown** | Account mới thiếu scanner, route mới chưa test | Owner, SLA và báo cáo gaps |
+| **Business services** | In-scope customer/data-handling production services | Catalog must reconcile with deployments |
+| **Data** | Invoice/payment/customer data, logs, backups, exports | Map data flows to vendor |
+| **Access** | Customer, support, admin, worker/automation | Do not test human users only |
+| **Environments** | Production accounts/regions; staging for testing | Staging evidence does not infer full runtime |
+| **Boundaries** | API, queue, object storage, IdP, KMS, CI/CD, SIEM | Map trust paths and shared controls |
+| **Controls** | Authn/authz, IAM, data protection, logging, release, recovery | Each control has acceptance criteria |
+| **Third party** | Vendor integration, provider evidence | Do not claim direct audit of provider internals |
+| **Time** | Pre-release snapshots and monthly operating periods | Clear milestones and change triggers |
+| **Exclusions** | Isolated labs if proof confirms no production link | Do not exclude because "hard to test" |
+| **Unknowns** | New account lacking scanner, untested new routes | Owners, SLAs, and gap reporting |
 
-### 30.3. Phân tích một đường trọng yếu
+### 30.3. Analyzing a Critical Path
 
-Một negative test trả về signed URL mà actor tenant A có thể dùng đọc file tenant B. Dữ kiện đó là **verified security failure** nếu test và phạm vi đã xác thực, không phải chỉ là `test coverage unknown`.
+A negative test returns a signed URL that a tenant A actor can use to read tenant B's file. That fact is a **verified security failure** once the test and scope are validated, not merely `test coverage unknown`.
 
-Phạm vi chương trình cần bao gồm:
+Program scope must cover:
 
-1. API endpoint trả signed URL và kiểm tra resource authorization.
-2. Worker tạo file, tenant context và ownership.
-3. Object storage ACL, signed URL scope/TTL và cache behavior.
-4. Service identity permissions và KMS decrypt/use.
-5. Audit event từ API/worker/object access.
-6. Batch/export routes, privileged/support paths và các regions chịu ảnh hưởng.
-7. Containment/incident triage, remediation/retest và evidence retention.
+1. API endpoint issuing signed URLs and checking resource authorization.
+2. Worker generating files, tenant context, and ownership.
+3. Object storage ACLs, signed URL scope/TTL, and cache behavior.
+4. Service identity permissions and KMS decrypt/use rights.
+5. Audit events from API/worker/object access.
+6. Batch/export routes, privileged/support paths, and impacted regions.
+7. Containment/incident triage, remediation/retest, and evidence retention.
 
-Không thể thu hẹp scope thành `/invoices/{id}` để báo “tenant isolation PASS”, vì **threat scenario đã chỉ ra attack path qua export**.
+Scope cannot be narrowed to `/invoices/{id}` to report "tenant isolation PASS," because **the threat scenario already identified an attack path via exports**.
 
-### 30.4. Phân tích account mới chưa có collector
+### 30.4. Analyzing a New Account Lacking a Collector
 
-Giả sử production có hai cloud accounts A/B trong scope; cloud account C được bổ sung. Scanner và audit collector chưa có quyền đọc C.
+Suppose production has two in-scope cloud accounts A/B; cloud account C is added. Scanners and audit collectors do not yet have read access to C.
 
-- A/B có thể có verified PASS trong scope của chúng.
-- C phải được đưa vào **required population sau event onboarding**, hoặc ghi một trạng thái intake/unknown có owner nếu applicability chưa xác định.
-- Không coi “không có findings C” là compliant.
-- Chương trình cần sửa source permissions, chạy baseline/test và xem các controls shared.
-- Scope và evidence validity phải được version hóa khi thêm C.
+- A/B can achieve verified PASS within their own scope.
+- C must enter the **required population upon onboarding**, or receive an intake/unknown status with an owner if applicability is undetermined.
+- Never treat "no findings in C" as compliant.
+- The program must fix source permissions, run baselines/tests, and inspect shared controls.
+- Scope and evidence validity must be versioned when adding C.
 
-### 30.5. Đề xuất giai đoạn assurance
+### 30.5. Proposed Assurance Phases
 
-**Giai đoạn đầu:** inventory production, tenant authorization, privileged IAM, cloud organization policies, KMS key usage, audit logging và restore readiness cho dịch vụ critical.
+**Initial phase:** production inventory, tenant authorization, privileged IAM, cloud organization policies, KMS key usage, audit logging, and restore readiness for critical services.
 
-**Giai đoạn tiếp theo:** coverage trên các services còn lại, vendor integrations, CI/CD provenance, detection engineering và automation về source-health/drift.
+**Next phase:** coverage across remaining services, vendor integrations, CI/CD provenance, detection engineering, and source-health/drift automation.
 
-**Giai đoạn liên tục:** mỗi material release, asset onboarding, key policy change và incident trigger revalidation; review CAPA, open findings, exceptions và age.
+**Continuous phase:** every material release, asset onboarding, key policy change, and incident triggers revalidation; review CAPA, open findings, exceptions, and aging.
 
-Cách chia giai đoạn không loại bỏ trách nhiệm kiểm soát bắt buộc; các khoảng chưa được đánh giá vẫn xuất hiện trong risk/program backlog.
+Phasing does not eliminate mandatory control obligations; unassessed areas remain visible in the risk/program backlog.
 
-### 30.6. Assurance statement mẫu
+### 30.6. Sample Assurance Statement
 
-> “Phạm vi chương trình assurance phiên bản S bao gồm production services trong inventory I, các control families C và cloud accounts/regions R được liệt kê, tập identities và data flows D, với kỳ kiểm tra K. Bằng chứng về authorization, IAM, logging, build integrity và recovery chỉ hỗ trợ kết luận trong những component–control pairs đã được kiểm chứng. Các assets chưa phân loại, nguồn thu thập mất quyền, routes chưa thử và third-party controls ngoài quyền quan sát trực tiếp được ghi riêng. Một verified failure về đường xuất dữ liệu chéo tenant vẫn là blocker của claim tenant confidentiality cho phạm vi bị ảnh hưởng, không được triệt tiêu bằng những test PASS của thành phần khác.”
+> "Assurance program scope version S covers production services in inventory I, listed control families C, listed cloud accounts/regions R, and identity classes and data flows D for inspection period K. Evidence for authorization, IAM, logging, build integrity, and recovery supports conclusions strictly within verified component–control pairs. Unclassified assets, collectors lacking permissions, untested routes, and third-party controls outside direct observation are reported separately. A verified failure on cross-tenant data export remains a blocker for the tenant-confidentiality claim across affected scope and is not offset by passing tests on other components."
 
-Đây là statement **minh họa**, không phải bằng chứng hay kết luận về hệ thống thật.
+This is an **illustrative statement**, not evidence or a conclusion on a real system.
 
-## 31. Metrics quản trị phạm vi và assurance coverage
+## 31. Governance Metrics for Scope and Assurance Coverage
 
-Scope quality cần có KPI riêng, tránh chỉ đo số tickets hoặc phần trăm tests PASS.
+Scope quality requires dedicated KPIs rather than counting tickets or percentage of tests PASS.
 
-| Metric | Mẫu số và mục đích | Lưu ý |
+| Metric | Denominator and Purpose | Notes |
 | --- | --- | --- |
-| **Inventory classification coverage** | Services/assets đã phân loại / tổng đã biết | Phải báo discovered unknowns |
-| **Ownership coverage** | Assets có owner hợp lệ / population | Một tên owner không đủ nếu không có quyền hành động |
-| **Requirement mapping coverage** | Required objectives có controls/owners / tổng objectives áp dụng | Mapping chưa chứng minh effectiveness |
-| **Evidence coverage** | Control–asset pairs có evidence hợp lệ / tổng required pairs | Không bỏ UNKNOWN |
-| **Verified PASS coverage** | Required pairs có đủ test PASS / tổng required pairs | Tách findings trọng yếu |
-| **Evidence freshness** | Evidence còn đại diện / tập required evidence | Change-trigger invalidation |
-| **Source-health coverage** | Sources khỏe và có quyền / nguồn bắt buộc | Missing source không phải no violations |
-| **Scope-change response time** | Thời gian từ material event tới re-scope | Phân biệt event-time và recorded-time |
-| **Unclassified aging** | Tuổi assets chưa phân loại | Nguy cơ shadow infrastructure |
-| **Exclusion review overdue** | Exclusions quá hạn/thiếu bằng chứng | Không dùng exclusion vĩnh viễn |
-| **Deferred risk aging** | Tuổi và tier của chương trình chưa đánh giá | Không biến deferred thành compliant |
-| **Claim traceability completeness** | Claims có đủ risk→evidence→review | Link tồn tại không bảo đảm evidence đúng |
-| **Third-party evidence coverage** | Integration obligations đã có evidence / tổng áp dụng | Report vendor có scope/period |
-| **Remediation backlog in scope** | Open findings và mức rủi ro trong population | Acceptance không phải closure |
+| **Inventory classification coverage** | Classified services/assets / total known | Must report discovered unknowns |
+| **Ownership coverage** | Assets with valid owners / population | A name alone is insufficient without authority to act |
+| **Requirement mapping coverage** | Required objectives with controls/owners / total applicable objectives | Mapping does not prove effectiveness |
+| **Evidence coverage** | Control–asset pairs with valid evidence / total required pairs | Do not drop UNKNOWN |
+| **Verified PASS coverage** | Required pairs with full passing tests / total required pairs | Separate critical findings |
+| **Evidence freshness** | Still-representative evidence / required evidence set | Change-triggered invalidation |
+| **Source-health coverage** | Healthy, authorized sources / required sources | Missing source does not mean zero violations |
+| **Scope-change response time** | Time from material event to re-scoping | Distinguish event-time from recorded-time |
+| **Unclassified aging** | Age of unclassified assets | Risk of shadow infrastructure |
+| **Exclusion review overdue** | Exclusions overdue or lacking evidence | Never use permanent exclusions |
+| **Deferred risk aging** | Age and tier of unassessed items | Never turn deferred into compliant |
+| **Claim traceability completeness** | Claims with full risk→evidence→review chains | Existing links do not guarantee valid evidence |
+| **Third-party evidence coverage** | Integration obligations with evidence / total applicable | Vendor reports have scope/period |
+| **Remediation backlog in scope** | Open findings and risk levels in population | Acceptance is not closure |
 
-### 31.1. KPI có thể bị thao túng như thế nào?
+### 31.1. How Can KPIs Be Gamed?
 
-Nếu program owner được đánh giá qua “100% coverage”, họ có thể vô tình giảm mẫu số bằng cách loại khó, đổi risk tier, bỏ expired exceptions hoặc chỉ đếm scanners có nguồn khỏe. Cần công bố **full population, exclusions, deferred, unknown, reason codes và scope version** cùng tỷ lệ PASS.
+If program owners are evaluated solely on "100% coverage," they may inadvertently shrink the denominator by excluding hard items, downgrading risk tiers, dropping expired exceptions, or counting only scanners with healthy sources. Disclose **full population, exclusions, deferred, unknown, reason codes, and scope version** alongside PASS rates.
 
-Một dashboard tốt phân tách: **what is in scope**, **what was observed**, **what passed**, **what failed**, **what remains unknown** và **what changed since prior snapshot**.
+A sound dashboard separates: **what is in scope**, **what was observed**, **what passed**, **what failed**, **what remains unknown**, and **what changed since prior snapshot**.
 
-## 32. Những sai lầm điển hình khi thiết kế phạm vi
+## 32. Typical Pitfalls in Scope Design
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Lấy phạm vi scanner làm phạm vi toàn chương trình | Bỏ data flow, human/process, recovery | Business/risk-driven scope |
-| Đánh đồng program scope và một audit kỳ | Kết luận vượt evidence | Phân lớp scope và claim rõ |
-| Chỉ liệt kê code repositories | Bỏ IAM, KMS, CI/CD, vendors | Dependency và trust-boundary mapping |
-| Không tính service identities | Privilege escalation ngoài test | Full identity population |
-| Xem staging như production | Sai config/environment | Runtime/effective-state verification |
-| Exclude assets khi scanner mất quyền | Dashboard xanh giả | Unknown/source-health reporting |
-| Coi N/A bằng exception | Bỏ nghĩa vụ có áp dụng | Applicability rationale và authority |
-| Ghi “all regions” khi chưa có inventory | Scope không thể kiểm | Inventory version, explicit regions |
-| Coi vendor certification là toàn bộ tích hợp đạt | Shared responsibility bị bỏ sót | Interface controls + scoped provider report |
-| Dùng timestamp upload làm freshness | Dữ liệu cũ trông mới | Observation/period và change triggers |
-| Lấy mẫu rủi ro cao nhưng suy ra toàn population | Selection bias | Thuyết minh inference limits |
-| Đếm nhiều tests PASS trên cùng route | Che đường chưa kiểm | Coverage theo requirement/path population |
-| Thay failed sample bằng mẫu thuận tiện | Báo cáo sai kết quả | Predefined sampling method |
-| Không cập nhật scope khi thêm account | Shadow account ngoài chương trình | Continuous intake/reconciliation |
-| Bỏ DR/backup vì “không phải security” | Không chứng minh availability/recoverability | Map security objectives đầy đủ |
-| Không tách owner/risk authority | Quyết định không có người chịu trách nhiệm | RACI và approval rules |
-| Chỉ có bằng chứng thiết kế | Không biết control vận hành | Design + implementation + operating evidence |
-| Dùng acceptance để đổi FAIL thành PASS | Che control failure | Tách risk decision và result |
-| Không ghi material change sau test | Evidence stale vẫn dùng | Event-driven invalidation |
-| Không giữ scope history | Không tái dựng audit kỳ trước | Versioning, approvals và restatement |
-| Đặt metrics trước khi xác định đơn vị đếm | Mẫu số mâu thuẫn | Define units/population first |
-| Không quản lý dữ liệu nhạy cảm trong evidence | Tạo nguy cơ mới | Access-controlled evidence store, redaction |
+| Treating scanner scope as full program scope | Misses data flows, human/process, recovery | Business/risk-driven scope |
+| Conflating program scope with a single audit period | Conclusions exceed evidence | Layer scopes and specify claims clearly |
+| Listing only code repositories | Misses IAM, KMS, CI/CD, vendors | Dependency and trust-boundary mapping |
+| Omitting service identities | Privilege escalation outside tests | Full identity population |
+| Treating staging like production | Wrong configs/environment | Runtime/effective-state verification |
+| Excluding assets when scanners lose access | False green dashboard | Unknown/source-health reporting |
+| Treating N/A as equivalent to exception | Drops applicable obligations | Applicability rationale and authority |
+| Writing "all regions" without an inventory | Unverifiable scope | Inventory version, explicit regions |
+| Treating a vendor cert as full integration pass | Shared responsibilities missed | Interface controls + scoped provider report |
+| Using upload timestamp as freshness | Old data looks fresh | Observation/period and change triggers |
+| Extrapolating high-risk samples to whole population | Selection bias | Document inference limits |
+| Counting multiple passing tests on one route | Hides untested paths | Coverage by requirement/path population |
+| Swapping a failed sample for an easy one | False reporting | Predefined sampling method |
+| Not updating scope when adding accounts | Shadow accounts outside program | Continuous intake/reconciliation |
+| Omitting DR/backup as "not security" | Unproven availability/recoverability | Full security-objective mapping |
+| Failing to separate owner and risk authority | Unaccountable decisions | RACI and approval rules |
+| Having only design evidence | Unknown whether controls operate | Design + implementation + operating evidence |
+| Using risk acceptance to change FAIL to PASS | Hides control failures | Separate risk decisions and results |
+| Ignoring material changes after tests | Stale evidence still used | Event-driven invalidation |
+| Failing to retain scope history | Cannot reconstruct prior audits | Versioning, approvals, and restatements |
+| Defining metrics before counting units | Contradictory denominators | Define units/population first |
+| Mishandling sensitive data in evidence | Introduces new exposure | Access-controlled evidence store, redaction |
 
-## 33. Ma trận kiểm thử quy trình scoping
+## 33. Scoping Process Test Matrix
 
-Bên cạnh kiểm thử controls kỹ thuật, cần kiểm thử **logic lựa chọn phạm vi** để không vô tình tạo false assurance.
+Beyond testing technical controls, test the **scoping selection logic** to avoid inadvertently producing false assurance.
 
-| Test ID | Tình huống | Kết quả mong đợi |
+| Test ID | Scenario | Expected Result |
 | --- | --- | --- |
-| **SCP-01** | Dịch vụ production mới xuất hiện, chưa có owner | `UNCLASSIFIED`, cảnh báo intake; không tự OUT_OF_SCOPE |
-| **SCP-02** | Cloud account production mới thiếu scanner permission | UNKNOWN coverage, source-fix owner và deadline |
-| **SCP-03** | Người dùng tenant A đọc được file B qua export | Verified FAIL, bổ sung affected paths vào scope |
-| **SCP-04** | Existing API routes PASS nhưng export route chưa test | Claim tổng không PASS; ghi gap |
-| **SCP-05** | Chỉ kiểm human IAM nhưng report nói toàn bộ identities | Scope mismatch; cần service/admin identities |
-| **SCP-06** | Test staging PASS, production khác build digest | Evidence không đủ áp dụng production |
-| **SCP-07** | Asset bị đánh N/A mà không có rule/approval | `EXCLUSION_NOT_VERIFIED` |
-| **SCP-08** | Một exception hợp lệ bị đếm là control PASS | Không cho gộp; giữ decision riêng |
-| **SCP-09** | Service deferred do thiếu nhân lực bị xóa khỏi report | Portfolio risk coverage sai, phải báo deferred |
-| **SCP-10** | Vendor report đúng loại nhưng sai thời kỳ/product | Evidence out-of-scope/stale |
-| **SCP-11** | Provider audit report dùng làm chứng minh cấu hình khách hàng | Shared-responsibility gap |
-| **SCP-12** | Audit trong một tháng được suy ra hoạt động cả quý | Claim temporal mismatch |
-| **SCP-13** | Asset decommission nhưng vẫn còn token/data flow | Không chấp nhận exclusion chưa xác minh |
-| **SCP-14** | Feature flag mở ra cohort mới sau test | Re-scope và retest relevant controls |
-| **SCP-15** | Manual IAM change làm nới quyền shared role | Affected services/claims được invalidated |
-| **SCP-16** | Một control–asset pair có test required NOT_RUN | Unknown, không PASS |
-| **SCP-17** | Một required control FAIL nhưng 99 others PASS | Không cho overall claim PASS nếu blocker |
-| **SCP-18** | Scanner rule version đổi giữa hai kỳ | Annotate measurement change, tránh so sai |
-| **SCP-19** | Hai evidence sources dùng cùng collector bị lỗi | Không coi independent confirmation |
-| **SCP-20** | KMS policy mới làm restore fail | Recovery claim FAIL trên scope đã thử |
-| **SCP-21** | Account region B được ghi IN_SCOPE nhưng region-specific log source thiếu | Evidence gap và follow-up |
-| **SCP-22** | Sample bị FAIL rồi thay bằng sample PASS khác | Vi phạm sampling plan, giữ failure |
-| **SCP-23** | Business criticality đổi từ Medium lên Critical | Re-tier và thay test depth/cadence theo policy |
-| **SCP-24** | New service dùng production token trong dev | Không tự exclude dev khỏi trust-path scope |
-| **SCP-25** | Không xác định data classification cho export mới | Unclassified + privacy/security review |
-| **SCP-26** | Signed URL còn dùng được sau revoke | Negative scenario fail, cập nhật scope object storage |
-| **SCP-27** | Claim PASS từ kỳ trước áp cho build mới | Needs revalidation sau material change |
-| **SCP-28** | Exception hết hạn mà finding vẫn open | Không đổi population; escalation |
-| **SCP-29** | Số services in-scope tăng 28 lên 31 nhưng dashboard giữ mẫu số 28 | Population/version mismatch |
-| **SCP-30** | Reviewer chọn một claim PASS để kiểm toán ngược | Truy đủ risk, owner, requirements, control, tests, evidence |
-| **SCP-31** | Shared IdP control fail ảnh hưởng nhiều services | Invalidate/flag dependencies, không chỉ một service |
-| **SCP-32** | Auditor không có quyền xem raw evidence nhạy cảm | Controlled review, không công bố secrets |
-| **SCP-33** | Sự kiện collector outage không được đưa vào report | Không khẳng định continuous control coverage |
-| **SCP-34** | Tạo exclusion chỉ nhằm tăng pass coverage | Governance rejection/independent challenge |
-| **SCP-35** | Một hệ thống không có active users nhưng còn dữ liệu/backup | Applicability review, không tự decommission |
-| **SCP-36** | Phân vùng khách hàng mới có nghĩa vụ riêng | Update requirements và assessment scope |
-| **SCP-37** | Test IAM chỉ xem policy source, actual effective role khác | Implementation coverage gap |
-| **SCP-38** | Rollback đi vào image cũ có lỗ hổng đã sửa | Change-impact và security regression retest |
-| **SCP-39** | Scope revision không lưu ai phê duyệt | Audit failure, không coi lịch sử minh bạch |
-| **SCP-40** | Báo cáo 0 findings khi asset inventory service bị lỗi | Unknown population; cảnh báo nguồn |
-| **SCP-41** | 40 services gồm 28 in-scope, 7 deferred, 3 excluded, 2 unclassified | Tổng=40, báo từng nhóm đúng, không coi 70% là compliance |
+| **SCP-01** | New production service appears with no owner | `UNCLASSIFIED`, intake alert; never auto `OUT_OF_SCOPE` |
+| **SCP-02** | New production cloud account lacks scanner permissions | UNKNOWN coverage, source-fix owner and deadline |
+| **SCP-03** | Tenant A user reads file B via export | Verified FAIL, add affected paths to scope |
+| **SCP-04** | Existing API routes PASS while export route is untested | Overall claim not PASS; record gap |
+| **SCP-05** | Only human IAM checked yet report claims all identities | Scope mismatch; require service/admin identities |
+| **SCP-06** | Staging tests PASS, production runs different build digest | Evidence insufficient for production |
+| **SCP-07** | Asset marked N/A without rule/approval | `EXCLUSION_NOT_VERIFIED` |
+| **SCP-08** | Valid exception counted as control PASS | Reject merge; keep decision separate |
+| **SCP-09** | Service deferred due to staffing removed from report | Portfolio risk coverage wrong; must report deferred |
+| **SCP-10** | Vendor report right type but wrong period/product | Evidence out-of-scope/stale |
+| **SCP-11** | Provider audit report used to prove customer config | Shared-responsibility gap |
+| **SCP-12** | Audit over one month extrapolated to full quarter | Temporal claim mismatch |
+| **SCP-13** | Asset decommissioned yet tokens/data flows remain | Reject unverified exclusion |
+| **SCP-14** | Feature flag opens new cohort after test | Re-scope and retest relevant controls |
+| **SCP-15** | Manual IAM change widens shared role permissions | Invalidate affected services/claims |
+| **SCP-16** | Control–asset pair has required test `NOT_RUN` | Unknown, not PASS |
+| **SCP-17** | One required control FAILs while 99 others PASS | Block overall claim PASS if blocker |
+| **SCP-18** | Scanner rule version changes between periods | Annotate measurement change, avoid false comparison |
+| **SCP-19** | Two evidence sources share the same failing collector | Do not treat as independent confirmation |
+| **SCP-20** | New KMS policy causes restore to fail | Recovery claim FAILs on tested scope |
+| **SCP-21** | Account region B marked IN_SCOPE yet region-specific log source missing | Evidence gap and follow-up |
+| **SCP-22** | Failed sample replaced by another PASS sample | Violates sampling plan; preserve failure |
+| **SCP-23** | Business criticality rises from Medium to Critical | Re-tier and adjust test depth/cadence per policy |
+| **SCP-24** | New service uses production token in dev | Do not auto-exclude dev from trust-path scope |
+| **SCP-25** | Data classification undefined for new export | Unclassified + privacy/security review |
+| **SCP-26** | Signed URL still works after revocation | Negative scenario fails; update object-storage scope |
+| **SCP-27** | Prior-period PASS claim applied to new build | Needs revalidation after material change |
+| **SCP-28** | Exception expires while finding remains open | Do not alter population; escalate |
+| **SCP-29** | In-scope services grow from 28 to 31 while dashboard keeps denominator 28 | Population/version mismatch |
+| **SCP-30** | Reviewer picks a PASS claim to back-audit | Fully trace risk, owner, requirements, controls, tests, evidence |
+| **SCP-31** | Shared IdP control fails affecting multiple services | Invalidate/flag dependencies, not just one service |
+| **SCP-32** | Auditor lacks access to sensitive raw evidence | Controlled review, without exposing secrets |
+| **SCP-33** | Collector outage omitted from report | Cannot claim continuous control coverage |
+| **SCP-34** | Exclusion created solely to raise pass coverage | Governance rejection / independent challenge |
+| **SCP-35** | System has zero active users yet retains data/backups | Applicability review; do not auto-decommission |
+| **SCP-36** | New customer region brings distinct obligations | Update requirements and assessment scope |
+| **SCP-37** | IAM check inspects only policy source while effective role differs | Implementation coverage gap |
+| **SCP-38** | Rollback reverts to old image with patched vulnerability | Change-impact and security regression retest |
+| **SCP-39** | Scope revision omits approver | Audit failure; history lacks transparency |
+| **SCP-40** | Zero findings reported while asset inventory service is down | Unknown population; alert on source |
+| **SCP-41** | 40 services: 28 in-scope, 7 deferred, 3 excluded, 2 unclassified | Total=40, report each group accurately; never call 70% compliance |
 | **SCP-42** | 28 in-scope: 20 PASS, 4 FAIL, 4 UNKNOWN | Evidence=24/28, verified PASS=20/28, observed PASS=20/24 |
-| **SCP-43** | Risk owner phê duyệt exclusion nhưng nghĩa vụ pháp lý không cho phép | Escalation; không áp dụng exclusion trái nghĩa vụ |
-| **SCP-44** | New CI/CD deployment identity có quyền tới toàn production | Thêm shared control/attack path vào scope |
-| **SCP-45** | Test evidence bị upload lại với timestamp mới nhưng observation cũ | Freshness dựa observed_at/changes, không upload |
-| **SCP-46** | Scope dùng `all` nhưng inventory chỉ biết một region | Không cho claim global, cần explicit population |
-| **SCP-47** | Incident phát hiện path mới chưa có trong threat model | Update risk/scoping và invalidate affected claim |
-| **SCP-48** | Exclusion approved bị scope drift do vendor integration mới | Reassess validity trước khi tiếp tục kết luận |
+| **SCP-43** | Risk owner approves exclusion forbidden by legal obligations | Escalate; do not apply non-compliant exclusion |
+| **SCP-44** | New CI/CD deployment identity gains access across all production | Add shared control/attack path to scope |
+| **SCP-45** | Test evidence re-uploaded with new timestamp but old observation | Freshness uses `observed_at`/changes, not upload time |
+| **SCP-46** | Scope says `all` while inventory knows only one region | Reject global claim; require explicit population |
+| **SCP-47** | Incident reveals new path absent from threat model | Update risk/scoping and invalidate affected claims |
+| **SCP-48** | Approved exclusion suffers scope drift from new vendor integration | Reassess validity before continuing conclusions |
 
-### 33.1. Kiểm thử traceability
+### 33.1. Testing Traceability
 
-Một reviewer độc lập nên chọn ba trường hợp **một service PASS**, **một FAIL** và **một UNKNOWN**, rồi trả lời:
+An independent reviewer should pick three cases—**one PASS service**, **one FAIL**, and **one UNKNOWN**—and answer:
 
-1. Vì sao đối tượng nằm trong chương trình, nguồn inventory nào chứng minh?
-2. Những security objectives và threat scenarios nào áp dụng?
-3. Requirement/control IDs có version và ownership hợp lệ không?
-4. Test matrix có phủ đủ các đường quan trọng và identity classes không?
-5. Evidence có đúng artifact/config/environment và thời kỳ?
-6. Những test skipped, failed hoặc source outage được ghi đâu?
-7. Reviewer có thể tái lập verdict và thấy các limitations?
-8. Có exception/decision nào ảnh hưởng nhưng không thay control result?
-9. Material change sau evidence có làm claim mất hiệu lực?
-10. Scope statement có đủ để người không tham gia dự án hiểu giới hạn?
+1. Why is the subject in the program, and which inventory source proves it?
+2. Which security objectives and threat scenarios apply?
+3. Do requirement/control IDs have valid versions and ownership?
+4. Does the test matrix cover critical paths and identity classes?
+5. Does evidence match the artifact/config/environment and timeframe?
+6. Where are skipped tests, failed tests, or source outages recorded?
+7. Can the reviewer reproduce the verdict and see its limitations?
+8. Do any exceptions/decisions affect the item without changing control outcomes?
+9. Have material changes since the evidence invalidated the claim?
+10. Is the scope statement clear enough for someone outside the project to understand its limits?
 
-Nếu không thể tái dựng, đó là **assurance gap** ngay cả khi hệ thống có thể đang vận hành an toàn.
+If it cannot be reconstructed, that is an **assurance gap** even if the system happens to be operating safely.
 
-## 34. Bài tập thực hành: xác định phạm vi cho chương trình assurance đa tenant
+## 34. Practical Exercise: Scoping a Multi-Tenant Assurance Program
 
-Bạn được giao thiết kế chương trình assurance đầu tiên cho một công ty SaaS quản lý hóa đơn và thanh toán. Hệ thống gồm `invoice-api`, `payment-api`, `export-worker`, IdP, KMS, cloud accounts, object storage, CI/CD, SIEM và một reporting vendor.
+You are tasked with designing the initial assurance program for a SaaS company managing invoicing and payments. The system includes `invoice-api`, `payment-api`, `export-worker`, IdP, KMS, cloud accounts, object storage, CI/CD, SIEM, and a reporting vendor.
 
-Các dữ kiện **giả định**:
+**Hypothetical facts:**
 
-- Công ty có 40 business services trong catalog: 28 đề nghị kiểm trong chu kỳ, 7 muốn dời kỳ do nguồn lực, 3 được đề nghị loại vì đã tách khỏi business nhưng chưa có đủ decommission evidence, 2 chưa biết owner.
-- Trong 28 services kiểm tra chính, reviewer đã xác minh 20 có tất cả required evidence PASS theo quy tắc tổng hợp mẫu, 4 có control failure và 4 thiếu evidence.
-- Production có các tài khoản cloud tại hai region; một tài khoản region mới được tạo sau snapshot inventory.
-- API `invoice-api` có negative tests PASS trên đường đọc thường, nhưng `export-worker` chưa được test với signed URL từ tenant khác.
-- IdP vendor có audit report phù hợp sản phẩm, nhưng không bao phủ cấu hình federation và role mapping của khách hàng.
-- KMS key rotation vừa thay đổi; backup success từ tháng trước còn có, restore chưa retest với key mới.
-- Log collector có sự cố mất một source trong hai ngày, chưa rõ có backfill được không.
-- Một tài khoản CI/CD có quyền deploy production qua nhiều dịch vụ, hiện không nằm trong assessment IAM của các service teams.
-- Business owner muốn một dashboard “100% assurance coverage” trước cuộc họp quý.
+- The company has 40 business services in the catalog: 28 proposed for assessment in this cycle, 7 proposed for deferral due to capacity, 3 proposed for exclusion because they spun off from the business yet lack sufficient decommissioning evidence, and 2 with unknown owners.
+- Among the 28 main-cycle services, reviewers verified 20 have all required evidence PASS under sample aggregation rules, 4 have control failures, and 4 lack evidence.
+- Production spans cloud accounts across two regions; one account in a new region was created after the inventory snapshot.
+- `invoice-api` has passing negative tests on standard read paths, while `export-worker` has not been tested with signed URLs across tenants.
+- The IdP vendor has a product-matched audit report, which does not cover customer federation configuration and role mappings.
+- KMS key rotation recently changed; last month's backup success exists, but restore has not been retested with the new key.
+- The log collector had an outage losing one source for two days; backfill feasibility is unclear.
+- A CI/CD account holds production deployment privileges across multiple services and is currently omitted from service teams' IAM assessments.
+- The business owner wants a "100% assurance coverage" dashboard before the quarterly meeting.
 
-### Nhiệm vụ
+### Tasks
 
-1. Viết scope statement có purpose, population, boundaries, kỳ và limitations.
-2. Phân biệt **program scope**, **control assessment scope**, **audit scope** và **claim scope**.
-3. Liệt kê ít nhất 10 asset/control boundaries, bao gồm service identity và signed URL paths.
-4. Vẽ data-flow/trust-boundary diagram và đánh dấu những đường cần kiểm.
-5. Tạo risk tier/rationale cho payment, tenant authorization, IAM/KMS, logging, CI/CD và vendor.
-6. Map năm security objectives sang requirement, control, test và evidence sources.
-7. Xác định sample population cho privileged identities và rationale dùng full coverage hay sample.
-8. Phân loại 7 deferred, 3 exclusions chưa có evidence và 2 unclassified; nêu ai có quyền quyết định từng loại.
-9. Giải thích vì sao audit report của IdP không chứng minh tenant-specific federation đã đạt.
-10. Thiết kế test matrix cho tenant read/export, IAM effective roles, logging health và restore với KMS hiện hành.
-11. Tính evidence coverage, verified pass coverage và observed pass rate cho 28 services; giữ 4 unknown.
-12. Nêu lý do không thể coi 28/40=70% là “security compliance rate”.
-13. Bổ sung account mới vào inventory, xem những controls/evidence nào cần invalidation.
-14. Đề xuất remediation/assurance actions cho collector outage và signed URL chưa test.
-15. Thiết kế YAML scope registry với owner, version, approval, exclusions, assessment period và change triggers.
-16. Tạo RACI/approval matrix cho scope, risk acceptance và assurance conclusion.
-17. Viết assurance statement cho kỳ hiện tại, trình bày cả `PASS`, `FAIL`, `UNKNOWN`, `DEFERRED` và `UNCLASSIFIED`.
-18. Viết ít nhất tám test cases cho scoping evaluator, bắt buộc có expired exception, new region, source outage, stale test, wrong environment và unverified exclusion.
-19. Đề xuất kế hoạch mở rộng scope theo ba giai đoạn mà không che deferred risk.
-20. Chỉ ra những điều kiện yêu cầu thu hồi/đánh giá lại một conclusion đã phê duyệt.
+1. Write a scope statement covering purpose, population, boundaries, period, and limitations.
+2. Distinguish **program scope**, **control assessment scope**, **audit scope**, and **claim scope**.
+3. List at least 10 asset/control boundaries, including service identities and signed URL paths.
+4. Draw a data-flow/trust-boundary diagram and mark paths requiring checks.
+5. Create risk tiers/rationales for payments, tenant authorization, IAM/KMS, logging, CI/CD, and vendor.
+6. Map five security objectives to requirements, controls, tests, and evidence sources.
+7. Define sample populations for privileged identities and rationales for full coverage vs. sampling.
+8. Classify the 7 deferred, 3 unverified exclusions, and 2 unclassified services; state who holds decision authority for each.
+9. Explain why the IdP audit report does not prove tenant-specific federation passes.
+10. Design a test matrix for tenant read/export, effective IAM roles, logging health, and restore with current KMS.
+11. Calculate evidence coverage, verified pass coverage, and observed pass rate for the 28 services; preserve the 4 unknowns.
+12. Explain why `28/40 = 70%` cannot be called a "security compliance rate."
+13. Add the new account to inventory and identify which controls/evidence require invalidation.
+14. Propose remediation/assurance actions for the collector outage and untested signed URLs.
+15. Design a YAML scope registry with owner, version, approval, exclusions, assessment period, and change triggers.
+16. Create a RACI/approval matrix for scope, risk acceptance, and assurance conclusions.
+17. Write an assurance statement for the current period presenting `PASS`, `FAIL`, `UNKNOWN`, `DEFERRED`, and `UNCLASSIFIED`.
+18. Write at least eight test cases for the scoping evaluator, necessarily covering expired exception, new region, source outage, stale test, wrong environment, and unverified exclusion.
+19. Propose a three-phase scope expansion plan without hiding deferred risk.
+20. Specify conditions requiring revocation/re-evaluation of an approved conclusion.
 
-### Đáp án tự kiểm cho phép tính
+### Self-Check Calculation Key
 
-- Catalog gồm `28 + 7 + 3 + 2 = 40` services.
-- Trong 28 service-level verdicts: `20 PASS + 4 FAIL + 4 UNKNOWN = 28`.
-- **Evidence coverage:** `24/28 ≈ 85,71%`.
-- **Verified PASS coverage:** `20/28 ≈ 71,43%`.
-- **Observed PASS rate:** `20/24 ≈ 83,33%`.
-- **Unknown in scope:** `4/28 ≈ 14,29%`.
-- Việc 3 services được **đề nghị excluded** nhưng chưa có proof không khiến chúng mặc nhiên trở thành `OUT_OF_SCOPE_JUSTIFIED`: bài làm tốt phải tách **đề nghị**, **quyết định** và **evidence**.
+- Catalog comprises `28 + 7 + 3 + 2 = 40` services.
+- Among the 28 service-level verdicts: `20 PASS + 4 FAIL + 4 UNKNOWN = 28`.
+- **Evidence coverage:** `24/28 ≈ 85.71%`.
+- **Verified PASS coverage:** `20/28 ≈ 71.43%`.
+- **Observed PASS rate:** `20/24 ≈ 83.33%`.
+- **Unknown in scope:** `4/28 ≈ 14.29%`.
+- Three services being **proposed for exclusion** without proof does not automatically make them `OUT_OF_SCOPE_JUSTIFIED`: strong work separates **proposal**, **decision**, and **evidence**.
 
-**Tiêu chí đạt bài:** kết luận có thể truy ngược **business/risk context → scope population → requirements → controls → assessment method → evidence → verdict → exclusions/unknowns → decision → revalidation**; không có bước nào dùng số liệu đẹp để thay một ranh giới chưa được chứng minh.
+**Passing criterion:** conclusions trace cleanly along **business/risk context → scope population → requirements → controls → assessment method → evidence → verdict → exclusions/unknowns → decision → revalidation**; at no point are flattering numbers substituted for an unverified boundary.
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-**Xác định phạm vi là thiết kế ranh giới của điều cần bảo đảm, không phải chọn một danh sách công cụ sẽ chạy.** Hãy bắt đầu từ business capability, dữ liệu, threats và security objectives; phân định service, environment, region, tenant, identity, shared dependencies, vendor và thời kỳ; map requirements/controls/tests tới population rõ ràng; quản lý inclusion, exclusions, deferred và unknown với thẩm quyền và bằng chứng; chỉ kết luận trong scope đã kiểm chứng. Với **SECURITY_SECURITY_ASSURANCE**, một chương trình assurance đáng tin duy trì được chuỗi **rủi ro → phạm vi → yêu cầu → control → kiểm thử/audit → evidence → kết luận có giới hạn → remediation/revalidation**, để việc đánh giá bảo mật liên tục trong phát triển và vận hành không bị che bởi những khoảng mù.
+**Defining scope means designing the boundaries of what must be assured, not picking a list of tools to run.** Start from business capabilities, data, threats, and security objectives; delineate services, environments, regions, tenants, identities, shared dependencies, vendors, and periods; map requirements/controls/tests to explicit populations; govern inclusions, exclusions, deferred items, and unknowns with authority and evidence; and draw conclusions strictly within verified scope. Within **SECURITY_SECURITY_ASSURANCE**, a trustworthy assurance program maintains the chain **risk → scope → requirement → control → testing/audit → evidence → bounded conclusion → remediation/revalidation**, ensuring continuous security evaluation across development and operations is never obscured by blind spots.

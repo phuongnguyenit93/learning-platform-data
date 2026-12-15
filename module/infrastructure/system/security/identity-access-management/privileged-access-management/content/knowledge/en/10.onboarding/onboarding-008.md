@@ -1,142 +1,142 @@
-# Onboard API credential vào PAM
+# Onboarding API Credentials into PAM
 
-Onboard API credential là quá trình đưa thông tin xác thực dùng để gọi API vào một vòng đời quản lý có chủ sở hữu, giới hạn quyền, kiểm soát cấp phát, luân chuyển, thu hồi và bằng chứng kiểm toán. Trong Privileged Access Management (PAM), mục tiêu là kiểm soát khả năng thực hiện hành động nhạy cảm qua API, không chỉ cất một chuỗi bí mật vào vault.
+Onboarding API credentials is the process of bringing authentication information used to call APIs into a managed lifecycle with ownership, privilege restrictions, issuance controls, rotation, revocation, and audit evidence. In Privileged Access Management (PAM), the goal is controlling the ability to perform sensitive actions via APIs, rather than merely stashing a secret string in a vault.
 
-Một API credential có thể cho phép tạo người dùng, thay đổi cấu hình hạ tầng, truy cập dữ liệu sản xuất hoặc cấp thêm quyền. Nếu chỉ di chuyển giá trị từ file cấu hình sang vault mà workload vẫn được đọc mọi secret, quyền ở API vẫn quá rộng và credential cũ vẫn hoạt động, việc onboarding chưa giải quyết được rủi ro chính.
+An API credential may allow creating users, modifying infrastructure configurations, accessing production data, or granting further privileges. If you only move values from configuration files into a vault while workloads can still read every secret, API-side privileges remain overly broad, and old credentials still work, onboarding has not resolved the primary risk.
 
-Trong chương Onboarding, bài này tập trung vào credential phục vụ truy cập API của dịch vụ, công cụ vận hành và pipeline tự động. Các bước được trình bày độc lập với sản phẩm PAM hoặc nhà cung cấp API cụ thể; khả năng tạo, đổi, giới hạn và thu hồi credential phải được xác minh với hệ thống đích.
+In the Onboarding chapter, this lesson focuses on credentials serving API access for services, operational tools, and automated pipelines. The steps are presented independently of any specific PAM product or API provider; the ability to create, change, restrict, and revoke credentials must be verified against the target system.
 
-## 1. Kết quả cần đạt
+## 1. Desired Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân loại API credential và xác định phần nào thực sự là secret cần bảo vệ.
-- Lập hồ sơ owner, phạm vi quyền, môi trường và các workload đang tiêu thụ credential.
-- Thiết kế cách workload lấy credential hoặc nhận quyền ngắn hạn mà không chia sẻ tài khoản cá nhân.
-- Xây dựng quy trình chuyển đổi, luân chuyển và thu hồi theo khả năng của nhà cung cấp.
-- Kiểm tra quyền thực tế, hạn chế lộ secret và nối bằng chứng giữa PAM với API đích.
+- Classify API credentials and identify which parts are genuinely secrets needing protection.
+- Build a profile of owner, privilege scope, environment, and workloads consuming the credential.
+- Design how workloads retrieve credentials or receive short-lived privileges without sharing personal accounts.
+- Establish transition, rotation, and revocation workflows aligned with provider capabilities.
+- Verify effective privileges, limit secret exposure, and correlate evidence between PAM and the target API.
 
-Onboarding hoàn tất khi có thể trả lời bằng bằng chứng: credential thuộc danh tính nào, dùng cho API nào, ai hoặc workload nào được nhận, nó có thể làm gì, sẽ hết hiệu lực hoặc bị thu hồi ra sao và phần nào còn phụ thuộc vào quy trình thủ công.
+Onboarding is complete when you can answer with evidence: which identity the credential belongs to, which API it serves, which person or workload may receive it, what it can do, how it will expire or be revoked, and which parts still depend on manual processes.
 
-## 2. Phân biệt các loại credential
+## 2. Distinguishing Credential Types
 
-| Loại | Thành phần cần quản lý | Điểm cần chú ý khi onboarding |
+| Type | Components to Manage | Points to Watch During Onboarding |
 | --- | --- | --- |
-| API key tĩnh | Giá trị bí mật và key ID nếu có | Có thể tồn tại lâu; khả năng giới hạn scope và tạo nhiều key phụ thuộc nhà cung cấp |
-| Personal access token | Token gắn với một tài khoản người dùng | Có thể phụ thuộc vòng đời nhân sự và mang quyền của người đó; cần đánh giá việc chuyển sang danh tính dịch vụ |
-| OAuth client credential | Client secret hoặc private key của client; client ID thường là định danh | Credential dùng để xin token, không đồng nhất với access token được cấp sau đó |
-| Access token | Token được trình cho API | Cần xét audience, scope, thời hạn, cách xác minh và khả năng thu hồi |
-| Refresh token | Vật liệu dùng để xin token mới trong luồng có hỗ trợ | Không phải luồng nào cũng cấp; có vòng đời và rủi ro riêng |
-| Chứng chỉ client và private key | Private key, chứng chỉ, chuỗi tin cậy, thời hạn | Dùng trong mTLS hoặc cơ chế xác thực khác; cần quản lý cả việc gia hạn và chấp nhận tại đích |
-| Khóa ký yêu cầu API | Private key hoặc shared secret, key ID, cấu hình ký | Phải bảo vệ khả năng ký; đồng thời quản lý tin cậy, thời gian và cơ chế chống phát lại ở API |
-| Workload identity hoặc federation | Quan hệ tin cậy và quyền đổi danh tính lấy token | Có thể giảm secret dài hạn, nhưng cấu hình issuer, subject, audience và quyền đích vẫn cần quản lý |
+| Static API key | Secret value and key ID if any | May be long-lived; ability to restrict scope and create multiple keys depends on provider |
+| Personal access token | Token tied to a user account | May depend on personnel lifecycle and carry that person's privileges; evaluate migrating to a service identity |
+| OAuth client credential | Client secret or client private key; client ID is usually an identifier | Credential used to request tokens, not identical to the access token issued afterward |
+| Access token | Token presented to the API | Consider audience, scope, lifetime, verification method, and revocation capability |
+| Refresh token | Material used to request new tokens in supported flows | Not issued by every flow; carries its own lifecycle and risks |
+| Client certificate and private key | Private key, certificate, trust chain, lifetime | Used in mTLS or other auth mechanisms; manage both renewal and acceptance at the target |
+| API request signing key | Private key or shared secret, key ID, signing configuration | Protect signing capability; also manage trust, time, and replay protection at the API |
+| Workload identity or federation | Trust relationship and privilege to exchange identity for tokens | Can reduce long-lived secrets, yet issuer, subject, audience, and target privileges still need management |
 
-Không gọi mọi chuỗi là API key. Sai phân loại sẽ dẫn tới sai kế hoạch thu hồi: vô hiệu hóa client secret có thể chặn lần xin token tiếp theo nhưng không tự làm mọi access token đã cấp mất hiệu lực.
+Do not call every string an API key. Misclassification leads to flawed revocation plans: disabling a client secret may block the next token request yet does not automatically invalidate already-issued access tokens.
 
-Không phải API credential nào cũng là đặc quyền cao. Phân loại dựa trên hành động và phạm vi thực tế: đọc một chỉ số công khai khác với tạo khóa mới hoặc thay đổi chính sách quản trị. Dành kiểm soát PAM phù hợp cho credential có thể tác động tới tài khoản quản trị, dịch vụ hoặc hạ tầng nhạy cảm.
+Not every API credential is highly privileged. Classify based on actual actions and scope: reading a public metric differs from creating new keys or modifying administrative policies. Reserve appropriate PAM controls for credentials capable of impacting administrative accounts, services, or sensitive infrastructure.
 
-### Danh tính, credential và quyền là ba lớp khác nhau
+### Identity, Credential, and Privilege Are Three Distinct Layers
 
-- **Danh tính:** service account, ứng dụng đăng ký, workload hoặc tài khoản con người.
-- **Credential:** vật liệu để chứng minh danh tính hoặc thực hiện cơ chế xác thực.
-- **Quyền:** các hành động và tài nguyên mà hệ thống đích cho phép sau xác thực.
+- **Identity:** service account, registered application, workload, or human account.
+- **Credential:** material proving identity or executing an authentication mechanism.
+- **Privilege:** actions and resources allowed by the target system after authentication.
 
-Cất credential vào vault không tự giảm quyền của danh tính tại API. Luân chuyển một khóa cũng không tự tách hai ứng dụng đang cùng dùng một service account. Cần xem xét cả ba lớp khi thiết kế.
+Putting a credential into the vault does not automatically reduce the identity's privileges at the API. Rotating a key also does not automatically separate two applications sharing the same service account. Consider all three layers during design.
 
-## 3. Kiểm kê trước khi đưa vào quản lý
+## 3. Inventorying Before Bringing Under Management
 
-### 3.1. Hồ sơ tối thiểu
+### 3.1. Minimum Profile
 
-| Nhóm thông tin | Nội dung cần xác định |
+| Information Group | Content to Identify |
 | --- | --- |
-| Owner | Nhóm chịu trách nhiệm dịch vụ, người chấp nhận thay đổi, đầu mối sự cố |
-| Hệ thống đích | API, endpoint tin cậy, tenant hoặc tài khoản nền tảng, môi trường |
-| Danh tính | Principal ID ổn định, kiểu danh tính, thuộc tính liên quan tới vòng đời |
-| Loại credential | API key, client secret, khóa ký, chứng chỉ hoặc loại khác |
-| Định danh không bí mật | Key ID, client ID, certificate serial hoặc tham chiếu do nhà cung cấp cấp nếu phù hợp |
-| Quyền | Vai trò, scope, giới hạn tài nguyên, quyền có thể cấp tiếp cho người khác |
-| Consumer | Workload, pipeline, tác vụ định kỳ, môi trường chạy, cách nhận và cache credential |
-| Vòng đời | Thời hạn, cơ chế tạo mới, số credential được phép cùng hoạt động, cách thu hồi |
-| Phụ thuộc | Nơi tiêu thụ, chu kỳ chạy, restart hoặc reload, nhà cung cấp quản lý cập nhật |
-| Kiểm soát | Chính sách đọc secret, phê duyệt, luân chuyển, cảnh báo, bằng chứng cần giữ |
-| Thay đổi | Cửa sổ thực hiện, điều kiện dừng, cách quay lui và người xác nhận |
+| Owner | Team accountable for the service, change acceptor, incident contact |
+| Target system | API, trusted endpoint, tenant or platform account, environment |
+| Identity | Stable Principal ID, identity type, lifecycle-relevant attributes |
+| Credential type | API key, client secret, signing key, certificate, or other type |
+| Non-secret identifier | Key ID, client ID, certificate serial, or provider-assigned reference if applicable |
+| Privileges | Roles, scopes, resource boundaries, privileges able to delegate onward |
+| Consumers | Workloads, pipelines, scheduled jobs, runtime environments, retrieval and caching methods |
+| Lifecycle | Lifetime, regeneration mechanism, number of concurrently allowed active credentials, revocation method |
+| Dependencies | Consumption locations, run cycles, restarts or reloads, provider managing updates |
+| Controls | Secret-read policy, approvals, rotation, alerts, evidence to retain |
+| Changes | Execution window, stop conditions, rollback method, and verifier |
 
-Không đưa giá trị secret vào bảng kiểm kê, ticket hoặc tài liệu bàn giao. Giá trị chỉ đi qua kênh tiếp nhận được bảo vệ phù hợp; hồ sơ dùng tham chiếu và định danh không bí mật khi có.
+Do not put secret values into inventory spreadsheets, tickets, or handover documentation. Values must pass solely through appropriately protected intake channels; profiles use references and non-secret identifiers where available.
 
-### 3.2. Tìm đủ nơi sử dụng
+### 3.2. Finding All Usage Locations
 
-Một credential có thể đang nằm trong nhiều nơi: secret store của CI/CD, cấu hình ứng dụng, biến môi trường, tác vụ định kỳ, container, máy chủ vận hành và công cụ phát triển. Cần xác định nơi nào là nguồn chính thức và nơi nào là bản sao cần loại bỏ sau chuyển đổi.
+A credential may sit in multiple places: CI/CD secret stores, application configs, environment variables, scheduled jobs, containers, operational servers, and developer tools. Determine which location is the authoritative source and which are copies to remove after cutover.
 
-Hỏi rõ workload nhận giá trị ở thời điểm khởi động hay trong từng lần gọi; có giữ cache trong bộ nhớ không; có nhiều replica hoặc worker chạy lâu không; lần chạy tiếp theo của tác vụ định kỳ là khi nào. Đổi secret trong vault không có nghĩa là mọi tiến trình đã sử dụng phiên bản mới.
+Explicitly ask whether workloads fetch the value at startup or per call; whether they cache it in memory; whether there are multiple replicas or long-running workers; and when the next run of scheduled jobs occurs. Changing the secret in the vault does not mean every process is already using the new version.
 
-Với token của nhân viên đang được dùng cho automation, cần xác định phương án chuyển sang danh tính dịch vụ hoặc workload phù hợp. Không duy trì phụ thuộc không rõ ràng vào tài khoản cá nhân chỉ vì token hiện vẫn hoạt động.
+For employee tokens currently used by automation, define a migration plan to an appropriate service or workload identity. Do not preserve unclear dependencies on personal accounts merely because the token currently still works.
 
-### 3.3. Xác định phạm vi quyền thực tế
+### 3.3. Determining Effective Privilege Scope
 
-Đối chiếu nhu cầu nghiệp vụ với quyền tại nhà cung cấp API. Kiểm tra cả quyền trực tiếp, vai trò được kế thừa, giới hạn tài nguyên và khả năng tạo credential khác hoặc cấp thêm quyền.
+Cross-check business needs against privileges at the API provider. Inspect direct privileges, inherited roles, resource limits, and abilities to create other credentials or grant additional privileges.
 
-Ví dụ, một pipeline chỉ cần triển khai vào một môi trường không nên mặc nhiên dùng credential quản trị toàn bộ tổ chức. Tách production khỏi môi trường thử nghiệm, tách ứng dụng khi cần quy trách nhiệm và giới hạn phạm vi ảnh hưởng.
+For example, a pipeline that only needs to deploy into one environment should not by default use an organization-wide admin credential. Separate production from test environments, separate applications when accountability is needed, and bound blast radius.
 
-Scope được yêu cầu không nhất thiết là toàn bộ quyền hiệu lực. Kết quả còn phụ thuộc cách API xử lý scope, vai trò và chính sách tài nguyên. Phải kiểm tra kết quả cấp quyền và hành vi ở API đích, không chỉ đọc tên scope trong cấu hình client.
+Requested scopes are not necessarily total effective privileges. Results also depend on how the API evaluates scopes, roles, and resource policies. Verify granted privileges and behavior at the target API, rather than merely reading scope names in client configuration.
 
-## 4. Chọn mô hình cấp phát
+## 4. Choosing an Issuance Model
 
-### 4.1. Ưu tiên giảm secret dài hạn khi có thể
+### 4.1. Preferring Reduced Long-Lived Secrets When Possible
 
-Trước khi nhập một secret tĩnh, đánh giá xem hệ thống có hỗ trợ workload identity, federation, danh tính được quản lý hoặc token ngắn hạn phù hợp hay không. Nếu có, có thể quản lý quan hệ tin cậy và cơ chế cấp quyền thay cho phân phối một secret dài hạn.
+Before importing a static secret, evaluate whether the system supports workload identity, federation, managed identities, or appropriate short-lived tokens. If so, manage trust relationships and privilege-granting mechanisms instead of distributing a long-lived secret.
 
-Quyền ngắn hạn giảm thời gian sử dụng của một token bị lộ, nhưng không tự bảo đảm least privilege. Quan hệ federation có subject quá rộng hoặc vai trò đích quá mạnh vẫn có thể cấp quyền cho workload không mong muốn.
+Short-lived privileges limit how long an exposed token can be used, yet do not automatically guarantee least privilege. A federation relationship with an overly broad subject or overly strong target role can still grant privileges to unintended workloads.
 
-| Mô hình | Cách hoạt động | Điều cần kiểm soát |
+| Model | How It Works | What Needs Control |
 | --- | --- | --- |
-| Workload đọc secret từ vault | Workload xác thực với PAM và nhận credential được phép | Danh tính workload, policy đọc đúng đối tượng, cache, không ghi log secret |
-| Broker xin token thay workload | Broker dùng credential được bảo vệ để lấy token phù hợp | Quyền gọi broker, audience và scope cho phép, không trở thành đường xin token tùy ý |
-| Federation hoặc danh tính được quản lý | Workload dùng danh tính nền tảng để lấy quyền ngắn hạn | Issuer, subject, audience, tenant, ràng buộc môi trường và quyền tại đích |
-| Proxy gọi API | Proxy giữ credential và chuyển tiếp yêu cầu được cho phép | Ràng buộc đích, đường dẫn, phương thức, tài nguyên và nguy cơ sử dụng proxy vượt phạm vi |
-| Cấp phát cho người vận hành | Người được phép nhận credential theo quy trình | Thời hạn, lý do, phạm vi, xử lý sau khi secret đã được tiết lộ |
+| Workload reads secret from vault | Workload authenticates to PAM and receives permitted credential | Workload identity, policy reading exact object, caching, no secret logging |
+| Broker requests token on behalf of workload | Broker uses protected credential to obtain suitable token | Broker invocation rights, allowed audience and scope, preventing arbitrary token minting |
+| Federation or managed identity | Workload uses platform identity to acquire short-lived privileges | Issuer, subject, audience, tenant, environment bindings, and target privileges |
+| API-calling proxy | Proxy holds credential and forwards permitted requests | Destination, path, method, resource constraints, and risks of proxy misuse out of scope |
+| Issuance to operators | Authorized person receives credential per workflow | Duration, justification, scope, handling after secret has been disclosed |
 
-Chọn mô hình theo khả năng thật của nền tảng và yêu cầu vận hành. Không mô tả một hệ thống là giữ secret hoàn toàn phía máy chủ nếu workload vẫn nhận được giá trị secret.
+Choose the model based on true platform capabilities and operational requirements. Do not describe a system as keeping secrets entirely server-side if workloads still receive the secret value.
 
-### 4.2. Giải quyết danh tính khởi tạo
+### 4.2. Resolving the Bootstrap Identity
 
-Workload cần chứng minh mình là ai trước khi được đọc secret hoặc xin token. Nếu mọi ứng dụng dùng chung một credential cố định để truy cập toàn bộ vault, hệ thống chỉ tạo ra một secret mạnh hơn cần bảo vệ.
+Workloads must prove who they are before being allowed to read secrets or request tokens. If every application shares one fixed credential to access the entire vault, the system has merely created a stronger secret needing protection.
 
-Ưu tiên cơ chế danh tính gắn với môi trường chạy khi được hỗ trợ. Nếu vẫn cần bootstrap credential, giới hạn phạm vi, thời hạn, nơi lưu, khả năng sao chép và quy trình thay thế của chính credential đó.
+Prefer identity mechanisms tied to the runtime environment when supported. If a bootstrap credential is still required, restrict scope, lifetime, storage location, copyability, and replacement procedures for that bootstrap credential itself.
 
-Không tin một workload chỉ vì nó tự gửi tên ứng dụng trong một trường request. PAM hoặc broker phải kiểm tra một bằng chứng xác thực phù hợp và ánh xạ tới chính sách được quản lý.
+Do not trust a workload merely because it self-reports an application name in a request field. PAM or the broker must verify suitable authentication evidence and map it to a managed policy.
 
-## 5. Chuẩn bị tích hợp và đưa credential vào vault
+## 5. Preparing Integration and Importing Credentials into the Vault
 
-### 5.1. Kiểm tra đích và kênh truyền
+### 5.1. Checking Targets and Transport Channels
 
-Xác định riêng endpoint dùng để lấy token, endpoint API nghiệp vụ và endpoint quản trị credential nếu có. Kiểm tra TLS và danh tính máy chủ theo mô hình tin cậy được chọn, đúng tenant hoặc tài khoản nền tảng và các kết nối mạng cần thiết.
+Separately identify the token-issuance endpoint, business API endpoint, and credential-management endpoint if any. Verify TLS and server identity per chosen trust model, exact tenant or platform account, and required network connections.
 
-Không cho consumer tùy ý chỉ định một URL rồi yêu cầu broker gửi credential tới đó. Nếu cần hỗ trợ nhiều đích, dùng ánh xạ và danh sách cho phép có kiểm soát. Xét cả chuyển hướng HTTP và retry để tránh chuyển secret hoặc bearer token sang đích ngoài phạm vi.
+Do not let consumers arbitrarily specify a URL and ask the broker to send credentials there. If multiple destinations must be supported, use controlled mappings and allowlists. Consider HTTP redirects and retries as well to avoid sending secrets or bearer tokens to out-of-scope destinations.
 
-Không đặt secret trong query string hoặc URL. URL dễ đi vào access log, lịch sử, tracing và hệ thống giám sát. Cách trình credential phải theo giao thức được API hỗ trợ, đồng thời kiểm soát các lớp ghi log liên quan.
+Do not put secrets in query strings or URLs. URLs easily enter access logs, histories, tracing, and monitoring systems. Credential presentation must follow API-supported protocols while controlling associated logging layers.
 
-### 5.2. Nhập hoặc tạo mới
+### 5.2. Importing or Generating New
 
-Có hai đường chính:
+There are two main paths:
 
-1. **Nhập credential hiện có:** phù hợp cho giai đoạn chuyển tiếp khi đã xác định nguồn gốc, owner và phạm vi; không chứng minh rằng các bản sao cũ đã biến mất.
-2. **Tạo credential mới có kiểm soát:** dùng cho chuyển đổi khi nhà cung cấp hỗ trợ; có thể giúp tách consumer và loại bỏ phụ thuộc vào credential cũ.
+1. **Importing an existing credential:** suitable for a transition phase once origin, owner, and scope are identified; does not prove old copies have disappeared.
+2. **Creating a new credential under control:** used for cutover when supported by the provider; helps separate consumers and remove dependencies on old credentials.
 
-Nếu hệ thống chỉ hiển thị secret một lần khi tạo, cần chuẩn bị sẵn kênh tiếp nhận và xác minh lưu thành công. Không lưu tạm vào file, chat hoặc clipboard dùng chung để thuận tiện chuyển tay.
+If the system displays the secret only once upon creation, prepare the intake channel beforehand and verify successful storage. Do not temporarily save it in files, chats, or shared clipboards for convenient manual transfer.
 
-Nhập thành công cần có phiên bản hoặc tham chiếu ổn định trong vault, policy cấp phát và metadata quản trị. Không lấy việc giao diện hiển thị dấu che secret làm bằng chứng rằng giá trị đã đúng hoặc quyền đã phù hợp.
+Successful import requires a stable version or reference in the vault, issuance policies, and management metadata. Do not treat the UI displaying secret-masking dots as proof the value is right or privileges are suitable.
 
-### 5.3. Phân quyền cho người và workload
+### 5.3. Separating Permissions for Humans and Workloads
 
-Tách quyền quản trị metadata, sử dụng credential, đọc giá trị secret, tạo phiên bản mới và thu hồi credential khi hệ thống hỗ trợ. Workload chỉ nên đọc đúng đối tượng và môi trường cần thiết.
+Separate permissions for managing metadata, using credentials, reading secret values, creating new versions, and revoking credentials when supported by the system. Workloads should read only the exact objects and environments needed.
 
-Người có quyền sửa policy cấp phát có thể tự mở rộng quyền đọc secret nếu không có kiểm soát bổ sung. Do đó cần xét cả quyền quản trị PAM, quản lý khóa, tài khoản nhà cung cấp API và cấu hình workload.
+Someone with permission to edit issuance policies could expand their own secret-read rights without additional controls. Therefore, consider PAM admin permissions, key management, API provider accounts, and workload configs together.
 
-Việc tách nhiệm vụ không có nghĩa là bắt mọi thao tác tự động chờ phê duyệt thủ công. Có thể phê duyệt policy và quy trình trước, rồi cho automation hoạt động trong giới hạn đã chấp nhận, kèm bằng chứng và cảnh báo.
+Separation of duties does not mean forcing every automated operation to wait for manual approval. Policies and workflows can be pre-approved, then automation runs within accepted limits alongside evidence and alerts.
 
-## 6. Một hồ sơ onboarding minh họa
+## 6. Illustrative Onboarding Profile
 
-Ví dụ dưới đây là mô hình dữ liệu học tập, không phải schema cấu hình của một sản phẩm:
+The example below is an educational data model, not a configuration schema of a product:
 
 ```yaml
 api_credential:
@@ -168,31 +168,31 @@ api_credential:
     audit_profile_ref: privileged-api-access
 ```
 
-Không có giá trị secret trong hồ sơ. `secret_ref` chỉ định nơi lưu; `token_profile_ref` phải được ánh xạ tới audience, scope và thời hạn thực tế mà nhà cung cấp hỗ trợ. `resource_boundary_ref` mô tả ranh giới mong muốn, cần có chính sách thực thi ở đích hoặc lớp kiểm soát phù hợp.
+There are no secret values in the profile. `secret_ref` designates storage location; `token_profile_ref` must map to actual audiences, scopes, and lifetimes supported by the provider. `resource_boundary_ref` describes desired boundaries, requiring enforcement policies at the target or appropriate control layer.
 
-Trạng thái pilot thể hiện chưa mở cấp phát rộng. Việc khai báo hồ sơ không tự chứng minh rằng provider đã cấp đúng quyền, broker thực thi đúng giới hạn hoặc workload đã dùng thành công.
+Pilot status indicates broad issuance is not yet open. Declaring the profile does not itself prove the provider granted exact privileges, the broker enforces limits properly, or the workload used it successfully.
 
-## 7. Kiểm thử trước khi chuyển consumer
+## 7. Testing Before Migrating Consumers
 
-### 7.1. Xác minh credential và quyền
+### 7.1. Verifying Credentials and Privileges
 
-Chọn một thao tác kiểm tra được nhà cung cấp hỗ trợ, có tác động tối thiểu và nằm trong phạm vi đã được chấp thuận. Không dùng thao tác xóa, đổi quyền hoặc tạo tài nguyên production chỉ để chứng minh xác thực thành công.
+Pick a provider-supported test operation with minimal impact within approved scope. Do not use deletions, privilege edits, or production resource creations merely to prove authentication succeeded.
 
-Kiểm thử cần tách ba kết quả:
+Testing must separate three outcomes:
 
-1. Credential có thể xác thực hoặc xin token theo cơ chế dự kiến.
-2. Danh tính sau xác thực thuộc đúng tenant, môi trường và phạm vi cần thiết.
-3. API thực thi đúng quyền: hành động được phép thành công, hành động ngoài phạm vi bị từ chối.
+1. The credential can authenticate or request tokens per expected mechanism.
+2. The post-authentication identity belongs to the right tenant, environment, and required scope.
+3. The API enforces right privileges: permitted actions succeed, out-of-scope actions are denied.
 
-Một phản hồi thành công từ endpoint lấy token chưa chứng minh API nghiệp vụ sẽ chấp nhận token hoặc giới hạn quyền như mong muốn. Ngược lại, một lỗi gọi API có thể đến từ sai audience, sai endpoint, mạng hoặc cấu hình quyền chứ không chỉ do secret sai.
+A successful response from the token endpoint does not prove the business API will accept the token or restrict privileges as intended. Conversely, an API call failure may stem from wrong audience, wrong endpoint, networking, or privilege config rather than solely a wrong secret.
 
-Với JWT, đọc payload không tương đương xác minh chữ ký hoặc kiểm tra quyền. Với token opaque, consumer không nên giả định có thể giải mã để tự kết luận quyền. Cách xác minh token phải phù hợp giao thức và nhà cung cấp; quyết định cho phép hành động cuối cùng nằm ở API hoặc lớp thực thi quyền được thiết kế.
+For JWTs, reading the payload is not equivalent to verifying signatures or checking privileges. For opaque tokens, consumers should not assume they can decode them to self-determine privileges. Token verification must match the protocol and provider; final authorization decisions reside at the designed API or enforcement layer.
 
-### 7.2. Kiểm tra cấp phát cho đúng workload
+### 7.2. Testing Issuance to the Right Workload
 
-Thử workload được phép và một workload không nằm trong phạm vi. Xác minh rằng workload không thể đổi secret path, môi trường, audience, scope hoặc endpoint để nhận quyền rộng hơn.
+Test a permitted workload and an out-of-scope workload. Verify that a workload cannot alter secret path, environment, audience, scope, or endpoint to receive broader privileges.
 
-Mã giả dưới đây mô tả các ràng buộc của một broker; không phải mã triển khai hoàn chỉnh:
+The pseudocode below illustrates constraints of a broker; it is not complete production implementation code:
 
 ```text
 workload = authenticate_workload(request)
@@ -205,194 +205,194 @@ record_issuance_metadata(workload, profile, outcome)
 deliver_using_approved_channel(token_handle, workload)
 ```
 
-Các hàm trên phải có hành vi bảo mật cụ thể khi triển khai. Chẳng hạn, `authorize_fixed_profile` không cho workload tự gửi scope tùy ý; `resolve_approved_destination` không tin URL từ request; kiểm tra token response phải xử lý đúng loại token và khả năng của provider.
+These functions must have specific security behaviors when implemented. For example, `authorize_fixed_profile` does not let the workload submit arbitrary scopes; `resolve_approved_destination` does not trust URLs from requests; token response checking must handle exact token types and provider capabilities.
 
-Audit chỉ ghi metadata cần thiết, không ghi `credential_handle`, giá trị token hoặc response body chứa secret. Các nhánh lỗi, retry, debug và tracing cũng phải tuân thủ quy tắc này.
+Audit logs record only necessary metadata, never `credential_handle`, token values, or response bodies containing secrets. Error branches, retries, debug logs, and tracing must follow this rule as well.
 
-### 7.3. Kiểm tra cách consumer nhận thay đổi
+### 7.3. Testing How Consumers Receive Changes
 
-Xác định khi nào consumer lấy lại credential hoặc token. Nếu cache tồn tại lâu hơn chu kỳ thay đổi, cần có cơ chế làm mới hoặc reload phù hợp. Với token ngắn hạn, làm mới trước khi hết hạn theo thiết kế và xử lý độ lệch thời gian được chấp nhận.
+Identify when consumers re-fetch credentials or tokens. If caches outlive change cycles, an appropriate refresh or reload mechanism is needed. For short-lived tokens, refresh before expiration per design and handle accepted clock skew.
 
-Không để mọi replica đồng thời xin token hoặc đọc vault khi một giá trị hết hạn. Có thể cần cache có giới hạn, làm mới phân tán hoặc cơ chế chống dồn tải. Các lựa chọn này phải giữ được ràng buộc danh tính và phạm vi; không chia một token production cho mọi môi trường chỉ để giảm số request.
+Avoid having every replica simultaneously request tokens or read the vault when a value expires. Bounded caching, staggered refresh, or thundering-herd protection may be needed. These choices must preserve identity and scope bindings; do not share one production token across all environments just to reduce request counts.
 
-## 8. Chuyển đổi và luân chuyển credential
+## 8. Cutover and Credential Rotation
 
-### 8.1. Mô hình hai credential cùng hoạt động
+### 8.1. Two-Active-Credential Model
 
-Nếu nhà cung cấp hỗ trợ hai credential hợp lệ cho cùng một danh tính, có thể chuyển đổi theo giai đoạn:
+If the provider supports two valid credentials for the same identity, transition in phases:
 
 ```mermaid
 flowchart LR
-    A[Credential A đang hoạt động] --> B[Tạo B tại provider]
-    B --> C[Lưu B và xác minh có kiểm soát]
-    C --> D[Consumer pilot dùng B]
-    D --> E[Chuyển các consumer còn lại]
-    E --> F[Xác nhận không còn phụ thuộc A]
-    F --> G[Thu hồi A tại provider]
-    G --> H[Kiểm tra trạng thái và đóng thay đổi]
+    A[Credential A active] --> B[Create B at provider]
+    B --> C[Store B and verify under control]
+    C --> D[Pilot consumer uses B]
+    D --> E[Migrate remaining consumers]
+    E --> F[Confirm no dependencies on A remain]
+    F --> G[Revoke A at provider]
+    G --> H[Verify state and close change]
 ```
 
-Mỗi bước cần có kết quả và điều kiện tiếp tục:
+Each step needs an outcome and proceed condition:
 
-| Bước | Điều cần xác nhận |
+| Step | What Must Be Confirmed |
 | --- | --- |
-| Tạo B | Đúng principal, đúng phạm vi; không tạo nhầm key cho tenant khác |
-| Lưu B | Đã lưu nguyên vẹn, có tham chiếu phiên bản; giới hạn quyền đọc |
-| Pilot | Workload mẫu lấy đúng phiên bản hoặc profile và gọi được hành động cần thiết |
-| Mở rộng | Các replica, tác vụ định kỳ và consumer liên quan đã chuyển hoặc có kế hoạch xác nhận |
-| Bỏ phụ thuộc A | Đã xét cache, tiến trình chạy lâu và lịch chạy không thường xuyên |
-| Thu hồi A | Provider xác nhận vô hiệu hóa hoặc xóa theo cơ chế hỗ trợ |
-| Đóng thay đổi | Trạng thái cuối rõ ràng; còn token đã cấp hay bản sao nào cần xử lý |
+| Create B | Right principal, right scope; did not accidentally create key for another tenant |
+| Store B | Saved intact, has version reference; read permissions restricted |
+| Pilot | Sample workload fetches right version or profile and invokes required actions |
+| Expand | Replicas, scheduled jobs, and relevant consumers migrated or have confirmation plans |
+| Remove dependency on A | Accounted for caches, long-running processes, and infrequent schedules |
+| Revoke A | Provider confirms deactivation or deletion per supported mechanism |
+| Close change | Final state clear; remaining issued tokens or copies needing handling noted |
 
-Thời gian chạy không lỗi ngắn chưa chứng minh một tác vụ chạy hằng tuần đã chuyển thành công. Kế hoạch xác nhận cần phản ánh chu kỳ của từng consumer hoặc có kiểm thử chủ động được chấp thuận.
+A brief error-free runtime does not prove a weekly job migrated successfully. Verification plans must reflect each consumer's run cycle or include approved active testing.
 
-Nếu dùng phiên bản `current` trong vault, thay con trỏ không có nghĩa các tiến trình đã bỏ phiên bản cũ. Cần quan sát hành vi cập nhật của consumer và giữ bằng chứng theo phạm vi phù hợp.
+If using a `current` pointer in the vault, moving the pointer does not mean processes dropped the old version. Observe consumer update behavior and retain evidence within appropriate scope.
 
-### 8.2. Khi chỉ có một credential hợp lệ
+### 8.2. When Only One Credential Is Valid
 
-Nếu provider chỉ cho một key hoặc đổi secret sẽ vô hiệu hóa giá trị cũ ngay, không hứa hẹn chuyển đổi không gián đoạn. Có thể cần cửa sổ bảo trì, thứ tự cập nhật được điều phối hoặc thay đổi kiến trúc danh tính.
+If the provider allows only one key or changing the secret immediately invalidates the old value, do not promise zero-disruption cutover. Maintenance windows, coordinated update ordering, or identity architecture changes may be required.
 
-Lập kế hoạch cho khoảng thời gian provider và consumer có thể không đồng bộ. Xác định thao tác nào được tạm dừng, retry nào an toàn và điều kiện phục hồi. Không cho retry vô hạn với credential cũ vì có thể gây khóa, vượt giới hạn tốc độ hoặc che giấu sự cố.
+Plan for the window when provider and consumers may be out of sync. Define which operations are paused, which retries are safe, and recovery conditions. Do not allow infinite retries with the old credential as this can cause lockouts, rate-limit exhaustion, or mask incidents.
 
-Nếu connector không hỗ trợ tạo hoặc thu hồi credential của provider, vẫn có thể quản lý lưu trữ và cấp phát, nhưng phần vòng đời thủ công phải có owner và quy trình rõ. Không mô tả đó là luân chuyển tự động hoàn chỉnh.
+If the connector does not support creating or revoking provider credentials, storage and issuance can still be managed, yet manual lifecycle parts must have clear owners and workflows. Do not describe that as full automated rotation.
 
-### 8.3. Điều phối và xử lý trạng thái chưa rõ
+### 8.3. Orchestration and Handling Unknown States
 
-Không để hai tiến trình cùng luân chuyển một credential mà không có kiểm soát đồng thời. Dùng cơ chế điều phối phù hợp, theo dõi phiên bản và xác định công việc đang thực hiện.
+Do not let two processes rotate the same credential simultaneously without concurrency control. Use appropriate orchestration locks, track versions, and identify active jobs.
 
-Nếu tạo key thành công ở provider nhưng mất phản hồi, trạng thái có thể chưa rõ. Trước khi thử tạo tiếp, đối soát bằng định danh thao tác hoặc danh sách key nếu provider hỗ trợ. Tương tự, khi thu hồi bị timeout, không kết luận credential đã bị vô hiệu hóa chỉ vì lệnh đã được gửi.
+If key creation succeeded at the provider yet the response was lost, state may be unknown. Before attempting another creation, reconcile using operation IDs or key lists if supported by the provider. Similarly, if revocation times out, do not conclude the credential was disabled merely because the command was sent.
 
-Một kết quả hợp lệ có thể là `pending_reconciliation`, kèm owner và cảnh báo. Ghi nhận trung thực trạng thái chưa rõ tốt hơn việc đánh dấu thành công khi chưa có bằng chứng.
+A valid outcome may be `pending_reconciliation`, accompanied by an owner and alerts. Honestly recording an unknown state is better than marking success without evidence.
 
-## 9. Thu hồi: phải xử lý tại nơi chấp nhận credential
+## 9. Revocation: Must Be Handled Where Credentials Are Accepted
 
-### 9.1. Vô hiệu hóa ở vault và vô hiệu hóa tại API
+### 9.1. Disabling in the Vault vs. Disabling at the API
 
-Xóa secret khỏi vault hoặc cấm đọc mới chỉ chặn đường cấp phát đó. Những bản sao đã được lấy ra vẫn có thể hoạt động nếu provider còn chấp nhận. Với API key tĩnh, thường cần hành động thu hồi, vô hiệu hóa hoặc thay thế ở nhà cung cấp theo cơ chế được hỗ trợ.
+Deleting a secret from the vault or blocking new reads only stops that issuance path. Already retrieved copies may continue working if the provider still accepts them. For static API keys, revoking, disabling, or replacing at the provider via supported mechanisms is typically required.
 
-Với OAuth hoặc mô hình cấp token tương tự, cần phân biệt:
+For OAuth or similar token-issuance models, distinguish:
 
-- Credential mà client dùng để xin token mới.
-- Access token đã được cấp và chưa hết hạn.
-- Refresh token hoặc grant liên quan nếu luồng thực tế có sử dụng.
-- Quyền hoặc trạng thái của danh tính tại provider.
+- The credential the client uses to request new tokens.
+- Already-issued, unexpired access tokens.
+- Refresh tokens or related grants if used by the actual flow.
+- Privileges or status of the identity at the provider.
 
-Đổi client secret có thể ngăn lần xin token mới bằng secret cũ, nhưng access token hiện có có thể còn hiệu lực. Khả năng chặn ngay phụ thuộc cơ chế API kiểm tra token, hỗ trợ thu hồi, chính sách của provider và cách xử lý cache. Không giả định có một nút thu hồi tức thời cho mọi loại token.
+Changing the client secret may block new token requests using the old secret, yet existing access tokens may remain valid. Immediate blocking capability depends on API token-verification mechanics, revocation support, provider policies, and cache handling. Do not assume an instant kill switch exists for every token type.
 
-Nếu không thể vô hiệu hóa ngay token đã cấp, cần nêu rõ khoảng hiệu lực còn lại và biện pháp ứng phó phù hợp với sự cố. Dùng token ngắn hạn giúp giới hạn khoảng này nhưng không thay thế kiểm soát phạm vi.
+If already-issued tokens cannot be immediately invalidated, clearly state the remaining validity window and incident-appropriate response measures. Using short-lived tokens limits this window yet does not replace scope controls.
 
-### 9.2. Trường hợp credential nghi đã bị lộ
+### 9.2. Suspected Credential Compromise
 
-Đây là tình huống ứng phó sự cố, không chỉ là luân chuyển theo lịch. Cần phối hợp với owner và đội xử lý sự cố để hạn chế cấp phát, thu hồi tại provider, đánh giá token đã cấp và rà soát hoạt động bất thường.
+This is an incident response situation, not merely a scheduled rotation. Coordinate with the owner and incident response team to restrict issuance, revoke at the provider, assess issued tokens, and review anomalous activity.
 
-Không quay lui sang một credential đã bị nghi lộ để khôi phục dịch vụ. Cần một phương án mới có kiểm soát, đồng thời giữ bằng chứng về thời điểm, phạm vi và hành động đã thực hiện.
+Do not roll back to a suspected compromised credential to restore service. A controlled new option is required while preserving evidence of timing, scope, and actions taken.
 
-Nếu secret xuất hiện trong kho mã, log hoặc artifact, đổi credential là bước quan trọng nhưng chưa xử lý mọi bản sao và quyền truy cập dữ liệu đã phát sinh. Việc dọn bản sao phải đi cùng bảo toàn bằng chứng phù hợp và xác nhận credential cũ không còn sử dụng được theo cơ chế của provider.
+If a secret appeared in a code repository, logs, or artifacts, rotating the credential is vital yet does not address all copies and data accesses that already occurred. Cleaning up copies must accompany preserving appropriate evidence and confirming the old credential can no longer be used per provider mechanics.
 
 ### 9.3. Offboarding
 
-Khi ứng dụng ngừng hoạt động hoặc chuyển sang danh tính khác, cần chặn cấp phát mới, thu hồi credential tại provider, xử lý token hoặc grant liên quan khi áp dụng, gỡ quyền workload và dọn bản sao theo quy trình.
+When an application retires or switches to another identity, block new issuance, revoke credentials at the provider, handle related tokens or grants as applicable, remove workload privileges, and clean up copies per workflow.
 
-Chỉ xóa hồ sơ PAM sau khi đã xác nhận các hành động cần thiết hoặc giữ hồ sơ ở trạng thái kết thúc theo chính sách lưu giữ. Hồ sơ kiểm toán phải tiếp tục cho biết credential từng thuộc owner nào và đã được xử lý ra sao.
+Delete PAM records only after confirming required actions, or retain records in a terminated state per retention policy. Audit records must continue showing which owner a credential belonged to and how it was handled.
 
-## 10. Audit cho truy cập API
+## 10. Auditing API Access
 
-Không phải mọi lần dùng API đều mở một phiên có video như SSH hoặc RDP. Bằng chứng thường được ghép từ PAM, broker, nền tảng danh tính, consumer và log của API đích.
+Not every API usage opens a video-recorded session like SSH or RDP. Evidence is usually assembled from PAM, brokers, identity platforms, consumers, and target API logs.
 
-| Lớp | Sự kiện hoặc dữ liệu cần có |
+| Layer | Events or Data Needed |
 | --- | --- |
-| PAM hoặc vault | Tạo đối tượng, sửa policy, ai hoặc workload nào lấy secret, phiên bản tham chiếu |
-| Broker hoặc dịch vụ cấp token | Danh tính workload, profile cấp quyền, thời điểm, kết quả, định danh thao tác |
-| Provider danh tính | Cấp token hoặc lỗi xác thực, principal, client, scope hoặc quyền được biểu diễn phù hợp |
-| API đích | Danh tính hiệu lực, tài nguyên, hành động, kết quả, mã request do provider cấp |
-| Luân chuyển và thu hồi | Credential ID, phiên bản hoặc key ID, từng bước, kết quả cuối, người hoặc tiến trình thực hiện |
-| Quản trị bằng chứng | Người xem, xuất hoặc thay đổi cơ chế thu thập dữ liệu nhạy cảm |
+| PAM or vault | Object creation, policy changes, which human or workload fetched secrets, version references |
+| Broker or token service | Workload identity, issuance profile, timestamp, outcome, operation ID |
+| Identity provider | Token issuance or auth errors, principal, client, scopes, or privileges represented appropriately |
+| Target API | Effective identity, resource, action, outcome, provider-assigned request ID |
+| Rotation and revocation | Credential ID, version or key ID, individual steps, final outcome, executing human or process |
+| Evidence governance | Who viewed, exported, or altered sensitive data collection mechanisms |
 
-Một lần đọc secret từ vault chứng minh việc cấp phát đã xảy ra, không chứng minh secret được dùng đúng một lần hoặc chỉ gọi đúng một API. Nếu cùng một credential được dùng bởi nhiều consumer, log ở đích có thể chỉ thấy cùng một principal; đây là giới hạn quy trách nhiệm cần nhận diện.
+A secret read from the vault proves issuance occurred, not that the secret was used only once or called only one API. If multiple consumers share the same credential, target logs may show only the same principal; this is an attribution limitation to recognize.
 
-Các trường hữu ích gồm owner, environment, workload ID, principal ID, credential reference, key ID không bí mật khi có, action, target resource, correlation ID, provider request ID, thời gian và kết quả. Liên kết định danh theo cơ chế mà provider thực sự hỗ trợ; không giả định header tùy ý từ client sẽ được API lưu lại.
+Useful fields include owner, environment, workload ID, principal ID, credential reference, non-secret key ID where available, action, target resource, correlation ID, provider request ID, timestamp, and outcome. Correlate identifiers using mechanisms the provider actually supports; do not assume arbitrary client headers will be saved by the API.
 
-Không ghi Authorization header, access token, refresh token, client secret, private key hoặc response body có chứa secret. Cẩn trọng với URL, payload nghiệp vụ và thông báo lỗi. Tránh dùng hash trực tiếp của secret làm định danh mặc định; ưu tiên ID do provider hoặc vault cấp.
+Do not log Authorization headers, access tokens, refresh tokens, client secrets, private keys, or response bodies containing secrets. Be careful with URLs, business payloads, and error messages. Avoid using direct hashes of secrets as default identifiers; prefer provider- or vault-assigned IDs.
 
-Giới hạn quyền xem audit vì ngay cả metadata cũng có thể tiết lộ cấu trúc tài nguyên và hoạt động nhạy cảm. Bảo vệ tính toàn vẹn, đồng bộ thời gian phù hợp và theo dõi nguồn audit ngừng gửi để kết quả truy vấn không gây hiểu nhầm.
+Restrict audit viewing rights because even metadata can reveal resource structures and sensitive operations. Protect integrity, synchronize time appropriately, and monitor audit sources that stop sending so query results do not mislead.
 
-## 11. Ma trận kiểm thử chấp nhận
+## 11. Acceptance Testing Matrix
 
-Chỉ kiểm thử trong phạm vi và môi trường được chấp thuận. Những trường hợp gây gián đoạn cần có kế hoạch phù hợp; bài học này không yêu cầu thực hiện trên một API thật.
+Test only within approved scope and environments. Disruptive cases need suitable planning; this lesson does not require testing against a live real API.
 
-| Nhóm | Kiểm thử | Điều kiện đạt |
+| Group | Test | Pass Condition |
 | --- | --- | --- |
-| Định danh | Đối chiếu API, tenant, môi trường, principal và owner | Không nhầm hệ thống hoặc danh tính |
-| Cấp phát hợp lệ | Workload được phép yêu cầu đúng secret hoặc profile | Nhận được khả năng truy cập theo chính sách |
-| Từ chối | Workload khác yêu cầu credential production | Bị từ chối và có audit phù hợp |
-| Ranh giới | Yêu cầu scope, audience, tài nguyên hoặc đích ngoài phạm vi | Không được nâng quyền ngoài profile đã duyệt |
-| Quyền nghiệp vụ | Gọi thao tác cần thiết và một thao tác ngoài quyền trong phạm vi thử | Được phép hoặc bị từ chối đúng thiết kế |
-| Kênh và log | Kiểm tra đường truyền, lỗi, debug, tracing và artifact | Không lộ secret; không gửi tới đích ngoài phạm vi |
-| Chuyển phiên bản | Đưa consumer pilot rồi các consumer còn lại sang credential mới | Đủ bằng chứng về việc chuyển và xử lý cache |
-| Thu hồi | Thu hồi credential cũ bằng cơ chế provider hỗ trợ | Xác nhận trạng thái ở provider; kiểm tra an toàn khi phù hợp |
-| Token đã cấp | Đánh giá token còn hiệu lực sau đổi hoặc thu hồi client credential | Giới hạn được ghi rõ và có phương án xử lý |
-| Sự cố | Vault, broker hoặc provider tạm không sẵn sàng | Retry, cache và trạng thái lỗi theo thiết kế; không tự mở quyền |
-| Bằng chứng | Nối sự kiện từ cấp phát đến hành động API | Chỉ ra được điều đã chứng minh và khoảng trống còn tồn tại |
+| Identity | Cross-check API, tenant, environment, principal, and owner | No system or identity mix-up |
+| Valid issuance | Permitted workload requests right secret or profile | Receives access capability per policy |
+| Denial | Another workload requests production credential | Denied with appropriate audit |
+| Boundaries | Request out-of-scope scope, audience, resource, or target | Cannot escalate beyond approved profile |
+| Business privileges | Call required operation and one out-of-privilege operation in test scope | Permitted or denied per design |
+| Channels and logs | Inspect transport, errors, debug, tracing, and artifacts | No secret exposure; not sent to out-of-scope destinations |
+| Version transition | Move pilot consumer then remaining consumers to new credential | Sufficient evidence of switchover and cache handling |
+| Revocation | Revoke old credential via provider-supported mechanism | Confirm status at provider; safe checks where appropriate |
+| Issued tokens | Assess tokens remaining valid after changing or revoking client credential | Limitations documented clearly with remediation plan |
+| Outages | Vault, broker, or provider temporarily unavailable | Retries, caches, and error states follow design; no self-opening privileges |
+| Evidence | Connect events from issuance to API action | Identifies what is proven and remaining gaps |
 
-Không dùng secret cũ để thử một thao tác phá hủy nhằm chứng minh thu hồi. Chọn phương pháp xác nhận an toàn được provider hỗ trợ và ghi rõ phần nào chỉ là trạng thái báo cáo, phần nào đã được kiểm chứng hành vi.
+Do not use the old secret to attempt a destructive action to prove revocation. Choose safe confirmation methods supported by the provider and clearly note what is merely reported status versus behaviorally verified.
 
-Trước bàn giao, cần xác nhận các tiêu chí áp dụng đều đạt; phần thủ công hoặc hạn chế phải có owner chấp nhận. Một dòng trạng thái trong vault không thay thế ma trận này.
+Before handover, confirm applicable criteria pass; manual parts or limitations require owner acceptance. A status line in the vault does not replace this matrix.
 
-## 12. Tình huống: pipeline triển khai dịch vụ Orders
+## 12. Scenario: Orders Service Deployment Pipeline
 
-Pipeline Orders đang dùng một token cá nhân có quyền rộng để gọi API triển khai production. Token được sao chép trong hai hệ thống CI và một máy chạy tác vụ định kỳ. Mục tiêu là chuyển sang danh tính ứng dụng có quyền giới hạn và đưa vật liệu xác thực vào quản lý PAM.
+The Orders pipeline currently uses a broad-privilege personal token to call the production deployment API. The token is copied in two CI systems and one scheduled job runner. The goal is migrating to an application identity with restricted privileges and bringing authentication material under PAM management.
 
-### Bước 1: Lập phạm vi và phụ thuộc
+### Step 1: Establish Scope and Dependencies
 
-Owner xác định ba consumer, lịch chạy, cách cache và các thao tác API cần thiết. Nhóm tách môi trường production khỏi staging, tạo danh tính ứng dụng phù hợp và gắn quyền chỉ cho tài nguyên Orders theo khả năng provider.
+The owner identifies the three consumers, run schedules, caching behavior, and required API operations. The team separates production from staging, creates an appropriate application identity, and attaches privileges solely for Orders resources per provider capabilities.
 
-Token cá nhân cũ vẫn được coi là một credential cần thu hồi, không tự biến mất sau khi danh tính mới được tạo.
+The old personal token is still treated as a credential needing revocation; it does not disappear automatically once the new identity is created.
 
-### Bước 2: Chọn cách cấp phát
+### Step 2: Choose Issuance Approach
 
-Nếu cả môi trường CI và provider hỗ trợ federation phù hợp, nhóm có thể chọn cấp quyền ngắn hạn theo danh tính workload. Nếu chưa hỗ trợ, một phương án là broker dùng client credential được bảo vệ để xin token có profile cố định.
+If both the CI environment and provider support suitable federation, the team can choose short-lived privileges based on workload identity. If not yet supported, one option is a broker using a protected client credential to request tokens with a fixed profile.
 
-Trong phương án broker, pipeline không được tự đổi tenant, audience hoặc scope. Máy chạy tác vụ định kỳ cũng phải có danh tính riêng phù hợp, không dùng chung credential bootstrap không giới hạn.
+In the broker option, the pipeline cannot arbitrarily alter tenant, audience, or scope. The scheduled job runner must also have a suitable separate identity, not sharing an unrestricted bootstrap credential.
 
-### Bước 3: Pilot và mở rộng
+### Step 3: Pilot and Expand
 
-Một pipeline thử lấy quyền qua luồng mới và thực hiện thao tác triển khai trong phạm vi chấp thuận. Pipeline không được phép quản trị tài khoản hoặc triển khai dịch vụ khác.
+One pipeline tests acquiring privileges through the new flow and performs a deployment operation within approved scope. The pipeline is not allowed to administer accounts or deploy other services.
 
-Nhóm chuyển consumer thứ hai và tác vụ định kỳ, xác nhận thời điểm nhận cấu hình mới và xử lý cache. Việc pipeline đầu tiên chạy thành công chưa đủ để thu hồi token cũ.
+The team migrates the second consumer and scheduled job, confirming when new configs take effect and handling caches. The first pipeline succeeding is not yet sufficient to revoke the old token.
 
-### Bước 4: Thu hồi và xác nhận
+### Step 4: Revoke and Confirm
 
-Sau khi các consumer chuyển xong, owner thu hồi token cá nhân ở provider, dọn các bản sao được xác định và kiểm tra bằng phương pháp an toàn. Nếu còn access token hoặc phiên xác thực phát sinh từ cơ chế cũ, nhóm đánh giá vòng đời của chúng theo provider.
+After consumers finish migrating, the owner revokes the personal token at the provider, cleans up identified copies, and verifies via safe methods. If access tokens or authentication sessions derived from the old mechanism remain, the team assesses their lifecycle per provider.
 
-Bằng chứng bàn giao gồm danh tính ứng dụng, phạm vi quyền, ba consumer, kết quả kiểm thử, tham chiếu cấp phát và kết quả thu hồi. Hồ sơ không chứa token cũ hoặc secret mới.
+Handover evidence includes application identity, privilege scope, three consumers, test results, issuance references, and revocation results. The record contains neither the old token nor the new secret.
 
-## 13. Lỗi thường gặp và tiêu chí vận hành
+## 13. Common Mistakes and Operational Criteria
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Đưa secret vào vault nhưng giữ quyền API quá rộng | Phạm vi ảnh hưởng không giảm | Rà soát quyền ở provider và kiểm thử ranh giới |
-| Nhiều ứng dụng dùng chung credential | Khó quy trách nhiệm và thu hồi riêng | Tách danh tính hoặc credential khi phù hợp |
-| Xóa secret ở PAM rồi coi là đã thu hồi | Bản sao bên ngoài vẫn có thể dùng | Xử lý tại provider và đánh giá token đã cấp |
-| Đổi client secret rồi coi mọi token cũ hết hiệu lực | Bỏ sót quyền truy cập còn tồn tại | Xác định riêng vòng đời token và cơ chế thu hồi |
-| Chỉ theo dõi consumer đang chạy thường xuyên | Tác vụ thưa kỳ lỗi sau cutover | Kiểm kê lịch chạy và xác nhận từng consumer |
-| Cho broker nhận URL hoặc scope tùy ý | Có thể tiết lộ credential hoặc cấp quyền vượt dự kiến | Dùng profile và đích được kiểm soát |
-| Ghi đầy đủ request và response để debug | Secret lọt vào log, trace hoặc artifact | Che dữ liệu tại nguồn và kiểm tra nhánh lỗi |
-| Cho mọi ứng dụng đọc cùng vùng vault | Một workload bị xâm nhập kéo theo nhiều credential | Cấp quyền theo danh tính, đối tượng và môi trường |
+| Putting secret in vault yet keeping overly broad API privileges | Blast radius does not decrease | Review provider-side privileges and test boundaries |
+| Multiple apps sharing a credential | Hard to attribute and revoke individually | Separate identities or credentials when appropriate |
+| Deleting secret in PAM then treating as revoked | External copies remain usable | Handle at provider and evaluate issued tokens |
+| Changing client secret then assuming all old tokens expire | Remaining active access missed | Separately determine token lifecycles and revocation mechanics |
+| Monitoring only regularly running consumers | Infrequent jobs fail after cutover | Inventory schedules and confirm each consumer |
+| Letting broker accept arbitrary URLs or scopes | May expose credentials or grant unexpected privileges | Use controlled profiles and destinations |
+| Logging full requests and responses for debug | Secrets leak into logs, traces, or artifacts | Mask data at source and check error branches |
+| Letting all apps read the same vault area | One compromised workload exposes many credentials | Grant permissions by identity, object, and environment |
 
-Sau onboarding, theo dõi credential thiếu owner, sắp hết hạn, luân chuyển thất bại, consumer dùng phiên bản cũ, lần đọc bất thường, scope hoặc quyền thay đổi và credential đã ngừng sử dụng nhưng chưa thu hồi.
+After onboarding, monitor credentials lacking owners, nearing expiration, failing rotation, consumers using old versions, anomalous reads, scope or privilege changes, and unused yet unrevoked credentials.
 
-Khi đổi owner, thay API, chuyển tenant, thay môi trường CI hoặc nâng quyền ứng dụng, cần đánh giá lại hồ sơ. Credential vẫn còn hiệu lực không chứng minh cấu hình hiện tại còn phù hợp với mục đích ban đầu.
+When owners change, APIs change, tenants migrate, CI environments change, or application privileges elevate, re-evaluate the profile. A still-valid credential does not prove the current configuration still fits its original purpose.
 
-## 14. Bài thực hành thiết kế
+## 14. Design Exercise
 
-Chọn hai trường hợp: một API key tĩnh chỉ hỗ trợ một key hoạt động và một ứng dụng dùng client credential để xin access token.
+Choose two cases: a static API key supporting only one active key, and an application using client credentials to request access tokens.
 
-1. Lập hồ sơ owner, principal, quyền, consumer và phụ thuộc cho từng trường hợp.
-2. Chọn mô hình cấp phát; xác định cách workload chứng minh danh tính mà không dùng tài khoản cá nhân chung.
-3. Mô tả ranh giới đích, scope và tài nguyên được phép; viết một tình huống phải bị từ chối.
-4. Vẽ trình tự tạo hoặc nhập, pilot, chuyển consumer, thu hồi và xác nhận.
-5. Chỉ ra điều gì xảy ra với access token đã cấp khi client secret thay đổi.
-6. Xây dựng điều kiện dừng và phương án phục hồi khi provider đổi credential thành công nhưng PAM mất phản hồi.
-7. Liệt kê bằng chứng cần lưu, dữ liệu phải che và giới hạn quy trách nhiệm còn tồn tại.
+1. Build profiles of owner, principal, privileges, consumers, and dependencies for each case.
+2. Select an issuance model; specify how the workload proves identity without sharing a personal account.
+3. Describe target boundaries, allowed scopes, and permitted resources; write one scenario that must be denied.
+4. Diagram the sequence of creation or import, pilot, consumer migration, revocation, and confirmation.
+5. Indicate what happens to already-issued access tokens when the client secret changes.
+6. Establish stop conditions and recovery plans when the provider changes the credential successfully yet PAM loses the response.
+7. List evidence to retain, data that must be masked, and remaining attribution limitations.
 
-Bản thiết kế đạt yêu cầu khi phân biệt được quản lý secret trong PAM với việc thực thi quyền và thu hồi tại API. Mỗi kết luận hoàn tất phải gắn với một trạng thái đã xác minh hoặc một giới hạn đã được owner chấp nhận.
+The design meets requirements when it distinguishes secret management in PAM from privilege enforcement and revocation at the API. Every completion conclusion must tie to a verified state or an owner-accepted limitation.

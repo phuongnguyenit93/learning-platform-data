@@ -1,87 +1,87 @@
 # PAM API authentication
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Một hệ thống PAM có thể quản lý mật khẩu quản trị, cấp phiên truy cập đặc quyền, xoay vòng credential và lưu dấu vết kiểm toán. Khi những thao tác này được mở qua API, một pipeline triển khai hoặc một dịch vụ tự động có khả năng tác động đến nhiều tài nguyên nhạy cảm trong thời gian rất ngắn. Xác thực API vì thế là cửa kiểm soát đầu tiên của luồng đặc quyền.
+A PAM system can manage administrative passwords, issue privileged access sessions, rotate credentials, and store audit trails. When these operations are exposed via an API, a deployment pipeline or an automated service has the ability to affect many sensitive resources in a very short time. API authentication is therefore the first control gate of a privileged flow.
 
-Bài học thuộc chương **API và automation**, tập trung vào cách một chương trình chứng minh danh tính trước PAM và cách vận hành danh tính đó an toàn. Sau bài học, người học có thể:
+This lesson belongs to the **API and automation** chapter, focusing on how a program proves its identity to PAM and how to operate that identity securely. After this lesson, learners will be able to:
 
-- Phân biệt danh tính gọi API, credential dùng để xác thực và credential của hệ thống đích.
-- Chọn cơ chế xác thực phù hợp cho dịch vụ chạy lâu dài, pipeline ngắn hạn và công cụ do người vận hành sử dụng.
-- Thiết kế luồng cấp token với ràng buộc danh tính, môi trường và tài nguyên.
-- Xử lý token hết hạn, thu hồi quyền, luân chuyển khóa và sự cố lộ credential.
-- Lưu bằng chứng đủ để truy nguyên automation nhưng không đưa bí mật vào log.
+- Distinguish between the identity calling the API, the credential used for authentication, and the credential of the target system.
+- Choose an appropriate authentication mechanism for long-running services, short-lived pipelines, and operator-driven tools.
+- Design a token issuance flow with identity, environment, and resource constraints.
+- Handle token expiration, privilege revocation, key rotation, and credential exposure incidents.
+- Retain sufficient evidence to trace automation without putting secrets into logs.
 
-Các endpoint, scope, tên trường và mã lỗi PAM trong ví dụ là **hợp đồng minh họa**, không đại diện cho API của một nhà cung cấp cụ thể. Khi triển khai cần đối chiếu đặc tả của sản phẩm, máy chủ cấp token và cơ chế liên kết danh tính thực tế.
+The PAM endpoints, scopes, field names, and error codes in the examples are **illustrative contracts**, not the API of a specific vendor. During implementation, it is necessary to cross-check the actual product specification, token server, and identity federation mechanism.
 
-## 2. Ba danh tính cần tách biệt
+## 2. Three identities to separate
 
-Xét pipeline triển khai ứng dụng thanh toán:
+Consider a payment application deployment pipeline:
 
-1. Pipeline chạy với danh tính workload của nền tảng CI.
-2. Workload dùng danh tính đó để nhận quyền gọi PAM.
-3. PAM cấp hoặc sử dụng một credential quản trị cơ sở dữ liệu cho tác vụ đã được phép.
+1. The pipeline runs under the workload identity of the CI platform.
+2. The workload uses that identity to obtain permission to call PAM.
+3. PAM issues or uses a database administrative credential for the permitted task.
 
-Ba lớp này phục vụ ba mục đích khác nhau:
+These three layers serve three different purposes:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 |---|---|---|
-| Danh tính workload | Chương trình nào đang thực hiện công việc? | Pipeline deploy của dự án payments tại môi trường production |
-| Credential xác thực PAM API | Bằng chứng nào khiến PAM hoặc máy chủ cấp token tin danh tính đó? | Chứng thư client, chữ ký bằng khóa riêng, assertion của nền tảng CI |
-| Credential hệ thống đích | Tác vụ dùng quyền gì trên tài nguyên được quản lý? | Tài khoản deploy giới hạn trên một database |
+| Workload identity | Which program is performing the work? | Deployment pipeline of the payments project in the production environment |
+| PAM API authentication credential | What evidence makes PAM or the token server trust that identity? | Client certificate, signature using a private key, CI platform assertion |
+| Target system credential | What permissions does the task use on the managed resource? | A restricted deploy account on a database |
 
-Không dùng mật khẩu quản trị database làm API key để gọi PAM. Không dùng token quản trị PAM làm credential triển khai database. Việc tách lớp cho phép thu hồi quyền của pipeline mà không phải thay đồng thời mọi mật khẩu đích, đồng thời giúp nhận diện nguyên nhân khi xảy ra truy cập bất thường.
+Do not use the database administrative password as an API key to call PAM. Do not use a PAM administrative token as the database deployment credential. Separating these layers allows revoking the pipeline's permissions without simultaneously changing every target password, while also helping identify the root cause when anomalous access occurs.
 
-Một token hợp lệ cũng không đồng nghĩa với việc mọi yêu cầu đều được phép. **Xác thực** thiết lập danh tính; **phân quyền** quyết định danh tính đó có được thực hiện hành động cụ thể trên tài nguyên cụ thể, trong điều kiện cụ thể hay không.
+A valid token also does not mean every request is allowed. **Authentication** establishes identity; **authorization** decides whether that identity is allowed to perform a specific action on a specific resource under specific conditions.
 
-Ví dụ, token của pipeline deploy có thể hợp lệ nhưng vẫn bị từ chối khi yêu cầu sửa policy PAM, lấy credential của môi trường khác hoặc mở phiên truy cập ngoài cửa sổ triển khai.
+For example, the deploy pipeline's token may be valid yet still be denied when requesting to modify PAM policies, retrieve credentials from another environment, or open a session outside the deployment window.
 
-## 3. Những thành phần trong luồng xác thực
+## 3. Components in the authentication flow
 
-Một kiến trúc thường có các thành phần sau:
+An architecture typically includes the following components:
 
-- **API client**: chương trình hoặc workload gọi PAM.
-- **Nguồn danh tính**: nơi phát hành bằng chứng ban đầu cho workload hoặc người sử dụng.
-- **Authorization server**: thành phần xác thực client và cấp access token.
-- **PAM API**: resource server kiểm tra token và thực thi policy đối với tài nguyên đặc quyền.
-- **Kho khóa hoặc dịch vụ ký**: bảo vệ bí mật, khóa riêng hay chứng thư dùng cho client authentication.
-- **Hệ thống audit**: liên kết bằng chứng từ lần chạy automation, lần cấp token và yêu cầu PAM.
+- **API client**: the program or workload calling PAM.
+- **Identity source**: the party issuing initial evidence for the workload or human user.
+- **Authorization server**: the component that authenticates the client and issues access tokens.
+- **PAM API**: the resource server that validates tokens and enforces policies on privileged resources.
+- **Key store or signing service**: protects secrets, private keys, or certificates used for client authentication.
+- **Audit system**: correlates evidence across the automation run, token issuance, and PAM request.
 
-Authorization server có thể nằm trong PAM hoặc là dịch vụ bên ngoài được PAM tin cậy. Không mặc định rằng token lấy từ bất kỳ hệ thống SSO nào cũng dùng được cho PAM. Cần cấu hình quan hệ tin cậy, đối tượng nhận token và ánh xạ danh tính rõ ràng.
+The authorization server may reside inside PAM or be an external service trusted by PAM. Do not assume that a token obtained from any SSO system can be used for PAM. Trust relationships, token audiences, and identity mappings must be explicitly configured.
 
 ~~~mermaid
 sequenceDiagram
     participant W as Workload
-    participant I as Nguồn danh tính
-    participant A as Máy chủ cấp token
+    participant I as Identity source
+    participant A as Token server
     participant P as PAM API
     participant L as Audit
 
-    W->>I: Yêu cầu bằng chứng danh tính workload
-    I-->>W: Assertion hoặc credential ngắn hạn
-    W->>A: Xác thực và yêu cầu quyền gọi PAM
-    A->>A: Kiểm tra danh tính và policy cấp token
-    A-->>W: Access token giới hạn
-    W->>P: Yêu cầu API cùng access token
-    P->>P: Kiểm tra token, quyền và điều kiện tài nguyên
-    P->>L: Ghi danh tính, hành động, tài nguyên, kết quả
-    P-->>W: Kết quả hoặc từ chối
+    W->>I: Request workload identity evidence
+    I-->>W: Short-lived assertion or credential
+    W->>A: Authenticate and request permission to call PAM
+    A->>A: Verify identity and token issuance policy
+    A-->>W: Scoped access token
+    W->>P: API request with access token
+    P->>P: Validate token, permissions, and resource conditions
+    P->>L: Log identity, action, resource, outcome
+    P-->>W: Result or denial
 ~~~
 
-Sơ đồ thể hiện một thiết kế liên kết danh tính. Không phải sản phẩm PAM nào cũng hỗ trợ đầy đủ luồng này; với client dùng mTLS trực tiếp, bước lấy assertion có thể không tồn tại.
+The diagram illustrates a federated identity design. Not every PAM product supports this entire flow; for clients using direct mTLS, the assertion retrieval step may not exist.
 
-## 4. Lựa chọn cơ chế xác thực
+## 4. Choosing an authentication mechanism
 
-### 4.1. Danh tính workload và liên kết danh tính
+### 4.1. Workload identity and identity federation
 
-Với pipeline ngắn hạn, nền tảng chạy job có thể phát hành assertion gắn với workload. Một bên tin cậy xác minh assertion rồi cấp token phù hợp để gọi PAM.
+For short-lived pipelines, the job execution platform can issue an assertion bound to the workload. A trusted party verifies the assertion and issues an appropriate token to call PAM.
 
-Điểm mạnh là tránh phân phối một client secret tĩnh cho mọi lần chạy. Tuy nhiên, chính sách tin cậy phải xác định workload nào được chấp nhận. Chỉ kiểm tra tên tổ chức hoặc issuer mà bỏ qua project, môi trường hay workflow có thể cho phép một job không liên quan nhận quyền production.
+The strength is avoiding the distribution of a static client secret for every run. However, the trust policy must specify which workloads are accepted. Checking only the organization name or issuer while omitting the project, environment, or workflow can allow an unrelated job to obtain production privileges.
 
-Một ánh xạ minh họa:
+An illustrative mapping:
 
 ~~~yaml
-# Policy minh họa, không phải cấu hình của một sản phẩm.
+# Illustrative policy, not configuration for a specific product.
 trust:
   issuer: https://ci.example.test
   audience: pam-federation
@@ -99,13 +99,13 @@ permissions:
     - database/payments-prod/deploy
 ~~~
 
-Các thuộc tính phải đến từ bằng chứng đã được nền tảng ký và từ cấu hình tin cậy được quản trị, không lấy trực tiếp từ dữ liệu do người gọi tự khai. Ý nghĩa của branch, environment hoặc protected execution khác nhau giữa các nền tảng; policy cần dựa vào claim được tài liệu hóa của nền tảng thực tế.
+The attributes must come from evidence signed by the platform and from governed trust configuration, not directly from caller-asserted data. The meaning of branch, environment, or protected execution varies across platforms; policies must rely on the documented claims of the actual platform.
 
 ### 4.2. OAuth 2.0 client credentials
 
-Client credentials phù hợp với client bí mật có khả năng bảo vệ credential và hoạt động bằng quyền đã cấp cho chính client. Luồng này không đại diện cho một người dùng vừa đăng nhập. Theo [RFC 6749, mục 4.4](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4), client xác thực tại token endpoint rồi nhận access token; không nên cấp refresh token cho luồng này.
+Client credentials are suitable for confidential clients capable of protecting their credentials and acting with permissions granted to the client itself. This flow does not represent a recently logged-in human user. According to [RFC 6749, Section 4.4](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4), the client authenticates at the token endpoint and receives an access token; a refresh token should not be issued for this flow.
 
-Ví dụ HTTP khái niệm khi client được đăng ký dùng mTLS:
+Conceptual HTTP example when the client is registered to use mTLS:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -116,9 +116,9 @@ Accept: application/json
 grant_type=client_credentials&client_id=payments-deployer-prod&scope=pam.checkout
 ~~~
 
-Kết nối TLS của yêu cầu trên phải trình chứng thư client và chứng minh quyền sở hữu khóa riêng tương ứng. Trường client_id chỉ định danh client; tự gửi trường này không phải bằng chứng xác thực.
+The TLS connection of the request above must present a client certificate and prove possession of the corresponding private key. The `client_id` field identifies the client; sending this field alone is not authentication proof.
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -129,66 +129,66 @@ Phản hồi minh họa:
 }
 ~~~
 
-Thời hạn 300 giây là lựa chọn minh họa của thiết kế, không phải giá trị bắt buộc của giao thức. Client dùng thời hạn thực sự do máy chủ trả về và policy của hệ thống để lập lịch cấp lại.
+The 300-second lifetime is an illustrative design choice, not a protocol-mandated value. The client uses the actual lifetime returned by the server and system policy to schedule re-issuance.
 
-### 4.3. mTLS và token ràng buộc chứng thư
+### 4.3. mTLS and certificate-bound tokens
 
-mTLS bổ sung việc kiểm tra danh tính client trong kết nối TLS bằng chứng thư. Hệ thống vẫn cần ánh xạ chứng thư đã được chấp nhận tới đúng client, kiểm tra thời hạn và thực hiện policy tin cậy.
+mTLS adds client identity verification to the TLS connection using a certificate. The system still needs to map the accepted certificate to the correct client, check expiration, and enforce trust policies.
 
-Cần phân biệt hai khả năng:
+Two capabilities must be distinguished:
 
-- **mTLS client authentication**: dùng chứng thư để xác thực client tại máy chủ cấp token.
-- **Certificate-bound access token**: token được ràng buộc với chứng thư và PAM kiểm tra sự ràng buộc khi nhận yêu cầu.
+- **mTLS client authentication**: using a certificate to authenticate the client at the token server.
+- **Certificate-bound access token**: the token is bound to a certificate, and PAM verifies that binding when receiving a request.
 
-Dùng mTLS ở token endpoint chưa tự động biến token thành token ràng buộc chứng thư. Hai khả năng này được định nghĩa riêng trong [RFC 8705](https://www.rfc-editor.org/rfc/rfc8705.html).
+Using mTLS at the token endpoint does not automatically turn the token into a certificate-bound token. These two capabilities are defined separately in [RFC 8705](https://www.rfc-editor.org/rfc/rfc8705.html).
 
-Nếu TLS kết thúc ở gateway, thiết kế phải bảo vệ đoạn từ gateway đến PAM và tính xác thực của dữ liệu chứng thư được chuyển tiếp. PAM không được tin một header danh tính do client Internet tự gửi. Quyền thêm header đó phải thuộc thành phần trung gian đã được xác thực; các header trùng tên từ bên ngoài cần bị loại bỏ hoặc từ chối theo thiết kế.
+If TLS terminates at a gateway, the design must protect the leg from the gateway to PAM and the authenticity of forwarded certificate data. PAM must not trust a self-asserted identity header sent by an Internet client. The authority to add that header must belong to an authenticated intermediary; duplicate headers of the same name from outside must be stripped or rejected by design.
 
-### 4.4. Xác thực client bằng khóa bất đối xứng
+### 4.4. Asymmetric key client authentication
 
-Một client có thể ký bằng chứng bằng khóa riêng và để phía xác thực kiểm tra bằng khóa công khai đã đăng ký. Cơ chế này giảm nhu cầu chia sẻ cùng một secret giữa client và máy chủ.
+A client can sign proof with a private key and let the verifying party check it with a registered public key. This mechanism reduces the need to share the same secret between the client and the server.
 
-Dù khóa riêng không được gửi qua mạng, nó vẫn là tài sản đặc quyền. Khi khóa nằm trong một file có thể bị sao chép, kẻ lấy được file có thể giả mạo client trong phạm vi hiệu lực của khóa. Nếu hạ tầng hỗ trợ, sử dụng dịch vụ ký hoặc cơ chế bảo vệ khóa phù hợp để hạn chế khả năng xuất khóa.
+Even though the private key is not sent over the network, it remains a privileged asset. When the key resides in a file that can be copied, anyone who obtains the file can impersonate the client within the key's validity scope. If infrastructure supports it, use a signing service or appropriate key protection mechanism to restrict key exportability.
 
-Bằng chứng có chữ ký cần được kiểm tra theo profile đã chọn, gồm đối tượng nhận, thời hạn, danh tính và các biện pháp chống phát lại của profile đó. Không tự tạo một định dạng chữ ký riêng nếu sản phẩm đã hỗ trợ một giao thức được kiểm chứng.
+Signed proof must be validated according to the chosen profile, including audience, expiration, identity, and the replay-prevention measures of that profile. Do not invent a custom signature format if the product already supports a vetted protocol.
 
-### 4.5. Client secret hoặc API key
+### 4.5. Client secret or API key
 
-Một số tích hợp chỉ hỗ trợ client secret, API key hoặc cơ chế đăng nhập API riêng. Khi phải dùng chúng:
+Some integrations only support client secrets, API keys, or proprietary API login mechanisms. When they must be used:
 
-- Cấp riêng cho từng tích hợp và môi trường, có owner chịu trách nhiệm.
-- Giới hạn quyền ngay tại PAM, thay vì cấp admin rồi kỳ vọng chương trình tự hạn chế.
-- Lưu trong kho bí mật phù hợp; không nhúng trong repository, image hoặc template dùng chung.
-- Thiết lập hạn dùng, lịch thay và đường thu hồi rõ ràng.
-- Truyền qua kênh TLS được kiểm tra đúng; tránh URL và nơi có khả năng ghi nhận giá trị bí mật.
-- Theo dõi thời điểm sử dụng cuối và thu hồi tích hợp không còn hoạt động.
+- Provision separately per integration and environment, with an accountable owner.
+- Restrict permissions directly in PAM rather than granting admin and expecting the program to self-limit.
+- Store in an appropriate secret vault; do not embed in repositories, images, or shared templates.
+- Establish clear expiration, rotation schedules, and revocation paths.
+- Transmit over properly verified TLS channels; avoid URLs and locations likely to record secret values.
+- Monitor last-used timestamps and revoke inactive integrations.
 
-Một API key có thể đồng thời đóng vai trò định danh và bằng chứng sở hữu. Nó không mặc nhiên có scope, thời hạn, khả năng ràng buộc người gửi hoặc mô hình ủy quyền như access token.
+An API key can simultaneously act as an identifier and proof of possession. It does not inherently carry scopes, expiration, sender-binding capabilities, or a delegation model like an access token.
 
-### 4.6. Công cụ tương tác của người vận hành
+### 4.6. Interactive operator tools
 
-Công cụ do con người sử dụng cần giữ được danh tính người thực hiện và các yêu cầu xác thực của tổ chức, ví dụ SSO, MFA hoặc bước xác minh bổ sung trước hành động đặc quyền. Không chuyển mật khẩu cá nhân và mã OTP vào một script chạy nền để làm cơ chế tự động hóa lâu dài.
+Human-operated tools must preserve the identity of the actor and organizational authentication requirements, such as SSO, MFA, or step-up verification before privileged actions. Do not move personal passwords and OTP codes into a background script as a long-term automation mechanism.
 
-Với ứng dụng tương tác, chọn flow được hệ thống danh tính hỗ trợ cho đúng loại client. Tài khoản máy nên có policy riêng; việc nó không thực hiện thao tác MFA của con người phải được bù bằng bằng chứng workload, giới hạn quyền, bảo vệ khóa và kiểm soát môi trường chạy.
+For interactive applications, choose a flow supported by the identity system for the right client type. Machine accounts should have separate policies; the fact that they do not perform human MFA interactions must be compensated by workload evidence, privilege restrictions, key protection, and execution environment controls.
 
-| Bối cảnh | Hướng thiết kế cần đánh giá | Điều kiện quyết định |
+| Context | Design direction to evaluate | Deciding condition |
 |---|---|---|
-| Job CI ngắn hạn | Liên kết danh tính workload | Claim đủ chặt, token dùng đúng audience |
-| Dịch vụ backend có danh tính ổn định | mTLS hoặc xác thực bằng khóa | Vận hành vòng đời chứng thư, khóa và trust |
-| Sản phẩm chỉ hỗ trợ shared secret | Secret riêng từng client | Rotation, giới hạn quyền, owner và thu hồi |
-| CLI do quản trị viên sử dụng | Luồng đăng nhập tương tác | Ghi nhận đúng người, áp dụng policy người dùng |
+| Short-lived CI job | Workload identity federation | Sufficiently strict claims, token used with the right audience |
+| Backend service with stable identity | mTLS or key-based authentication | Operational lifecycle of certificates, keys, and trust |
+| Product only supports shared secret | Separate secret per client | Rotation, privilege restriction, owner, and revocation |
+| CLI used by administrators | Interactive login flow | Accurate user attribution, user policies enforced |
 
-Việc lựa chọn phụ thuộc khả năng hai đầu và mức độ trưởng thành vận hành. Cơ chế dùng khóa nhưng không kiểm soát được quyền đọc khóa vẫn có thể kém an toàn hơn một secret được quản trị tốt.
+The choice depends on the capabilities of both ends and operational maturity. A key-based mechanism without controls over key read permissions can still be less secure than a well-governed secret.
 
-## 5. Từ danh tính tới quyền PAM
+## 5. From identity to PAM permissions
 
-Xác thực nên dẫn đến một principal ổn định, có thể truy nguyên tới owner. Sau đó PAM áp dụng giới hạn theo hành động và tài nguyên.
+Authentication should resolve to a stable principal traceable to an owner. PAM then applies restrictions by action and resource.
 
-Ví dụ yêu cầu nghiệp vụ:
+Example business requirement:
 
-> Pipeline payments production chỉ được checkout credential deploy của database payments trong cửa sổ triển khai đã được phê duyệt.
+> The payments production pipeline may only check out the payments database deploy credential within an approved deployment window.
 
-Từ yêu cầu này có thể hình thành policy minh họa:
+From this requirement, an illustrative policy can be formed:
 
 ~~~yaml
 principal: payments-deployer-prod
@@ -207,73 +207,73 @@ denied_capabilities:
   - credential.checkout.other-resources
 ~~~
 
-Không xem chuỗi scope trong token là toàn bộ mô hình phân quyền. Scope có thể là quyền tương đối rộng, còn tài nguyên, môi trường, cửa sổ JIT và approval cần được PAM kiểm tra tại thời điểm yêu cầu.
+Do not treat the scope string in a token as the entire authorization model. A scope can be relatively broad, while resources, environments, JIT windows, and approvals must be checked by PAM at request time.
 
-Nhãn ticket hoặc correlation ID do client gửi chỉ hỗ trợ liên kết bằng chứng. Nó không tự chứng minh rằng approval tồn tại. Nếu policy yêu cầu phê duyệt, hệ thống phải xác minh trạng thái phê duyệt qua một nguồn tin cậy hoặc một workflow PAM đã kiểm soát.
+A ticket label or correlation ID sent by the client only aids evidence correlation. It does not prove by itself that an approval exists. If policy requires approval, the system must verify approval status through a trusted source or a controlled PAM workflow.
 
-Tương tự, việc token còn hạn không có nghĩa cửa sổ JIT hoặc lease của credential đích vẫn còn hiệu lực. Đây là những điều kiện khác nhau.
+Similarly, an unexpired token does not mean the JIT window or target credential lease is still valid. These are distinct conditions.
 
-## 6. Kiểm tra token đúng nơi, đúng mục đích
+## 6. Validating tokens in the right place, for the right purpose
 
-Access token có thể là chuỗi opaque hoặc một token có cấu trúc như JWT. Client không nên giả định mọi token đều có thể giải mã cục bộ.
+An access token may be an opaque string or a structured token such as a JWT. Clients should not assume every token can be decoded locally.
 
-Với token opaque, PAM dùng cơ chế xác minh hoặc introspection mà sản phẩm hỗ trợ. Với JWT, việc xác minh phải theo profile token và cấu hình tin cậy của triển khai. Đọc payload của JWT chỉ là giải mã dữ liệu, chưa phải xác thực token.
+For opaque tokens, PAM uses the verification or introspection mechanism supported by the product. For JWTs, validation must follow the token profile and trust configuration of the deployment. Reading a JWT payload is merely decoding data, not authenticating the token.
 
-Các điểm cần thiết kế rõ:
+Points that must be explicitly designed:
 
-| Kiểm tra | Mục đích | Sai sót cần tránh |
+| Check | Purpose | Pitfall to avoid |
 |---|---|---|
-| Nguồn phát hành tin cậy | Chỉ chấp nhận token từ nơi đã cấu hình | Lấy issuer do token tự khai rồi tự động tin mọi issuer |
-| Chữ ký hoặc trạng thái token | Xác minh token còn hợp lệ theo cơ chế đã chọn | Chỉ đọc claim và bỏ qua xác minh |
-| Đối tượng nhận | Token phải được cấp để dùng cho PAM tương ứng | Dùng token của dịch vụ khác tại PAM |
-| Thời hạn và thời điểm hiệu lực | Giới hạn cửa sổ sử dụng | Dùng độ lệch đồng hồ quá rộng để chấp nhận token cũ |
-| Danh tính client hoặc chủ thể | Ánh xạ tới principal được quản trị | Gán quyền từ một tên tự khai trong request |
-| Ràng buộc người gửi, nếu có | Hạn chế sử dụng token bị sao chép | Coi mTLS khi cấp token là đủ cho mọi lần gọi |
-| Quyền và điều kiện tài nguyên | Kiểm soát hành động được yêu cầu | Chỉ kiểm tra token có tồn tại |
+| Trusted issuer | Accept tokens only from configured sources | Taking a self-asserted issuer from the token and trusting any issuer |
+| Signature or token state | Verify the token is valid under the chosen mechanism | Reading claims only and skipping verification |
+| Audience | Token must be issued for use at the corresponding PAM | Using another service's token at PAM |
+| Expiration and validity time | Limit the usage window | Using an overly wide clock skew that accepts old tokens |
+| Client or subject identity | Map to a governed principal | Assigning permissions from a self-asserted name in the request |
+| Sender binding, if present | Limit use of copied tokens | Assuming mTLS at token issuance suffices for all subsequent calls |
+| Permissions and resource conditions | Control the requested action | Checking only whether a token exists |
 
-Danh sách tên claim cụ thể phụ thuộc profile và loại token. Không yêu cầu một claim tùy ý chỉ vì ví dụ của hệ thống khác có trường đó, cũng không bỏ qua trường bắt buộc mà profile thực tế quy định.
+The specific list of claim names depends on the profile and token type. Do not require an arbitrary claim simply because another system's example has that field, nor omit mandatory fields prescribed by the actual profile.
 
-Đặc biệt, một ID token phục vụ đăng nhập không phải access token mặc định để gọi PAM. PAM chỉ chấp nhận loại token được thiết kế và cấu hình cho API của mình.
+In particular, an ID token used for login is not a default access token for calling PAM. PAM must only accept token types designed and configured for its API.
 
-## 7. Bảo vệ access token và credential khởi đầu
+## 7. Protecting access tokens and initial credentials
 
-### 7.1. Token ngắn hạn vẫn là bí mật
+### 7.1. Short-lived tokens are still secrets
 
-Bearer token bị sao chép có thể được dùng bởi bên khác nếu không có cơ chế ràng buộc người gửi được thực thi. Hạn dùng ngắn làm giảm thời gian khai thác, không ngăn việc sử dụng trái phép ngay sau khi rò rỉ.
+A copied bearer token can be used by another party if no sender-binding mechanism is enforced. A short lifetime reduces the exploitation window; it does not prevent unauthorized use immediately after a leak.
 
-Các vùng thường làm lộ token gồm:
+Common areas that expose tokens include:
 
-- Log HTTP của client, gateway hoặc cơ chế debug.
-- Thông báo exception có kèm toàn bộ request.
-- Trace tự động thu header Authorization.
-- Artifact của pipeline, file cấu hình tạm và output được lưu lâu dài.
-- Công cụ hỗ trợ chụp toàn bộ dữ liệu chẩn đoán.
-- Lịch sử lệnh hoặc tham số tiến trình nếu đưa bí mật vào câu lệnh.
+- HTTP logs from clients, gateways, or debug mechanisms.
+- Exception messages containing the full request.
+- Automatic tracing capturing the Authorization header.
+- Pipeline artifacts, temporary config files, and long-retained outputs.
+- Support tools capturing full diagnostic bundles.
+- Command history or process arguments if secrets are passed on the command line.
 
-Nếu có thể, giữ token trong bộ nhớ của tiến trình và dùng một thư viện HTTP có cấu hình che bí mật rõ ràng. Nếu bắt buộc dùng file tạm, hạn chế quyền đọc, đặt vòng đời ngắn và kiểm tra cơ chế dọn dẹp. Đừng xem thao tác xóa file đơn thuần là bảo đảm không thể khôi phục dữ liệu.
+If possible, keep tokens in process memory and use an HTTP library with explicit secret-redaction settings. If temporary files are unavoidable, restrict read permissions, enforce short lifetimes, and verify cleanup mechanisms. Do not treat simple file deletion as a guarantee that data cannot be recovered.
 
-### 7.2. Bài toán bootstrap
+### 7.2. The bootstrap problem
 
-Một câu hỏi thường gặp là: “Nếu credential gọi PAM cũng nằm trong chính PAM, chương trình lấy credential đầu tiên bằng cách nào?”
+A common question is: "If the credential to call PAM is also inside PAM itself, how does the program obtain the first credential?"
 
-Cần một gốc tin cậy bên ngoài luồng lấy bí mật đó, ví dụ:
+A root of trust outside that secret-retrieval flow is required, for example:
 
-- Danh tính workload do nền tảng chạy chương trình cung cấp.
-- Chứng thư máy được cấp qua cơ chế provisioning đã kiểm soát.
-- Khóa được dịch vụ ký bảo vệ và chỉ workload hợp lệ được sử dụng.
-- Secret khởi đầu được phân phối từ một kho độc lập theo policy của tổ chức.
+- Workload identity provided by the platform running the program.
+- Machine certificate issued through a controlled provisioning mechanism.
+- A key protected by a signing service that only valid workloads can use.
+- An initial secret distributed from an independent store under organizational policy.
 
-Không giải quyết bootstrap bằng cách sao chép một tài khoản quản trị chung vào tất cả máy chạy job. Mỗi gốc tin cậy phải có owner, quy trình cấp ban đầu và cách thay thế khi bị mất hoặc lộ.
+Do not solve bootstrapping by copying a shared administrative account onto every job runner. Every root of trust must have an owner, an initial issuance process, and a replacement procedure when lost or exposed.
 
-### 7.3. Không chuyển hướng tùy ý mang theo credential
+### 7.3. Do not arbitrarily redirect with credentials attached
 
-Client cần cố định endpoint tin cậy và kiểm tra TLS. Không tắt kiểm tra chứng thư để “sửa nhanh” lỗi kết nối. Không cho dữ liệu đầu vào tùy ý chọn host nhận client credential hoặc access token.
+Clients must pin trusted endpoints and validate TLS. Do not disable certificate verification to "quick-fix" connection errors. Do not allow arbitrary input to select the host receiving client credentials or access tokens.
 
-Nếu HTTP client có tính năng theo redirect, cần cấu hình để credential không bị chuyển tiếp sang origin khác; với endpoint nhạy cảm, có thể từ chối redirect ngoài thiết kế. Việc proxy doanh nghiệp chấm dứt TLS cũng cần được đánh giá trong mô hình tin cậy thực tế.
+If an HTTP client follows redirects, configure it so credentials are not forwarded to another origin; for sensitive endpoints, reject out-of-design redirects. Enterprise proxies terminating TLS must also be evaluated within the actual trust model.
 
-## 8. Luồng gọi API minh họa
+## 8. Illustrative API call flow
 
-Giả sử client đã nhận access token qua một cơ chế được hỗ trợ. Yêu cầu checkout minh họa:
+Assume the client has obtained an access token through a supported mechanism. Illustrative checkout request:
 
 ~~~http
 POST /api/v1/credential-checkouts HTTP/1.1
@@ -290,28 +290,28 @@ X-Correlation-ID: deploy-payments-prod-1042
 }
 ~~~
 
-Ở phía PAM, thứ tự xử lý hợp lý là:
+On the PAM side, a sound processing order is:
 
-1. Kiểm tra kết nối và bằng chứng xác thực theo hợp đồng.
-2. Xác định principal của client.
-3. Kiểm tra quyền trên resource được yêu cầu.
-4. Kiểm tra approval, JIT và điều kiện policy còn hiệu lực.
-5. Cấp checkout hoặc lease theo giới hạn thực tế.
-6. Ghi audit kết quả, rồi trả về dữ liệu tối thiểu cần thiết.
+1. Validate the connection and authentication proof per the contract.
+2. Determine the client's principal.
+3. Check permissions on the requested resource.
+4. Check that approval, JIT, and policy conditions remain valid.
+5. Issue the checkout or lease within actual limits.
+6. Write the decision audit, then return the minimum necessary data.
 
-Token API có thể sống 300 giây trong khi lease được cấp có giới hạn khác. Hệ thống phải xác định điều gì xảy ra khi token hết hạn giữa lúc job còn giữ credential đích: job có thể cần xác thực lại để gọi API tiếp theo, nhưng credential đích đã cấp không tự biến mất chỉ vì access token hết hạn.
+The API token may live for 300 seconds while the granted lease has a different limit. The system must define what happens when the token expires while the job still holds the target credential: the job may need to re-authenticate to make subsequent API calls, but an already-issued target credential does not vanish merely because the access token expired.
 
-Tương tự, thu hồi API client ngăn những lần gọi mới theo cơ chế của hệ thống; nó không bảo đảm chấm dứt mọi session hoặc mọi bản sao credential đích đã được phát hành. Quy trình thu hồi cần xử lý các đối tượng đó riêng.
+Similarly, revoking an API client blocks new calls per the system's mechanism; it does not guarantee termination of all active sessions or all issued copies of target credentials. Revocation procedures must handle those objects separately.
 
-## 9. Quản lý token trong một chương trình tự động
+## 9. Managing tokens in an automated program
 
-Một client vận hành ổn định nên tách ba trách nhiệm:
+A resilient client should separate three responsibilities:
 
-- **Token provider**: nhận, giữ và thay token đúng hạn.
-- **PAM client**: gửi yêu cầu nghiệp vụ và xử lý response.
-- **Operation policy**: quyết định yêu cầu nào được retry và cách chống thực hiện trùng.
+- **Token provider**: acquires, holds, and replaces tokens on time.
+- **PAM client**: sends business requests and handles responses.
+- **Operation policy**: decides which requests may be retried and how to prevent duplicate execution.
 
-Mã giả dưới đây mô tả thiết kế, không phải một SDK có thể chạy trực tiếp:
+The pseudocode below illustrates the design, not a runnable SDK:
 
 ~~~text
 function runApprovedDeployment(context):
@@ -345,82 +345,82 @@ function runApprovedDeployment(context):
         stopWithControlledError()
 ~~~
 
-Điểm cần chú ý:
+Points to note:
 
-- Xác thực lại không đồng nghĩa được phép lặp vô hạn một thao tác tạo checkout hoặc xoay mật khẩu.
-- Nếu kết nối ngắt sau khi server đã thực hiện thao tác, client có thể không biết kết quả. Cần tra cứu trạng thái hoặc dùng idempotency theo đúng hợp đồng API, nếu có.
-- Không tự thêm một header “idempotency” rồi cho rằng server sẽ chống trùng.
-- Token cache phải tách theo principal, môi trường, audience, scope và ràng buộc credential có liên quan.
-- Khi nhiều thread cần token mới cùng lúc, dùng cơ chế phối hợp để tránh hàng trăm yêu cầu cấp token đồng thời.
-- Thiết lập timeout và retry có giới hạn; không biến sự cố xác thực thành vòng lặp gây tải cho PAM.
+- Re-authentication does not imply unlimited retries of an operation that creates a checkout or rotates a password.
+- If the connection drops after the server has executed the operation, the client might not know the outcome. Query the status or use idempotency per the exact API contract, if available.
+- Do not arbitrarily add an "idempotency" header and assume the server will deduplicate.
+- Token caches must be partitioned by principal, environment, audience, scope, and relevant credential bindings.
+- When multiple threads need a new token simultaneously, use coordination to avoid hundreds of concurrent token issuance requests.
+- Set bounded timeouts and retries; do not turn an authentication error into a loop that overloads PAM.
 
-Một cách lập lịch thay token là dựa trên thời điểm nhận token và expires_in, chừa một khoảng đệm phù hợp cho độ trễ và độ lệch đồng hồ. Với clock của tiến trình, cần tính đến các thay đổi đồng hồ hệ thống; không kéo dài hiệu lực token tại client.
+One way to schedule token replacement is based on the time of acquisition and `expires_in`, leaving an appropriate buffer for latency and clock skew. For process clocks, account for system clock adjustments; never extend token validity on the client.
 
-## 10. Xử lý lỗi theo nguyên nhân
+## 10. Handling errors by root cause
 
-Mã HTTP và mã lỗi chi tiết phụ thuộc API. Bảng sau là cách diễn giải phổ biến cần đối chiếu với hợp đồng triển khai:
+HTTP codes and detailed error codes depend on the API. The following table gives common interpretations to verify against the implementation contract:
 
-| Tình huống | Hành động của client | Thông tin cần kiểm tra |
+| Situation | Client action | Information to check |
 |---|---|---|
-| TLS handshake thất bại | Dừng yêu cầu, báo lỗi kết nối an toàn | CA tin cậy, hostname, hạn chứng thư, chứng thư client |
-| Token endpoint báo invalid_client | Không retry liên tục cùng credential | Đăng ký client, khóa, chứng thư, trạng thái kích hoạt |
-| Token endpoint báo invalid_scope | Sửa cấu hình yêu cầu hoặc policy qua quy trình quản trị | Scope hỗ trợ và quyền thực tế của client |
-| PAM báo token không hợp lệ hoặc hết hạn | Cấp lại token có giới hạn, cân nhắc trạng thái thao tác | Audience, issuer, thời hạn, ràng buộc chứng thư |
-| PAM báo thiếu quyền | Dừng thao tác và đối chiếu policy | Resource, action, approval, JIT, môi trường |
-| Bị giới hạn tần suất | Backoff theo hướng dẫn server, giới hạn đồng thời | Quota, số lần cấp token, token cache |
-| Timeout hoặc lỗi server | Retry có kiểm soát khi an toàn | Kết quả thao tác trước, khả năng idempotency |
+| TLS handshake failure | Stop request, report secure connection error | Trusted CA, hostname, certificate expiration, client certificate |
+| Token endpoint reports invalid_client | Do not continuously retry with the same credential | Client registration, key, certificate, activation state |
+| Token endpoint reports invalid_scope | Fix request configuration or policy via governance process | Supported scopes and actual client permissions |
+| PAM reports invalid or expired token | Re-issue token with limits, consider operation state | Audience, issuer, expiration, certificate binding |
+| PAM reports insufficient permissions | Stop operation and cross-check policy | Resource, action, approval, JIT, environment |
+| Rate limited | Back off per server guidance, limit concurrency | Quota, token issuance count, token cache |
+| Timeout or server error | Controlled retry when safe | Outcome of prior operation, idempotency capability |
 
-Không “khắc phục” lỗi thiếu quyền bằng cách tự động thử lần lượt các API key khác hoặc chuyển sang tài khoản admin chung. Cách đó làm sai mô hình danh tính và có thể che một cấu hình phân quyền cần sửa.
+Do not "fix" an authorization error by automatically trying other API keys in sequence or falling back to a shared admin account. That breaks the identity model and can mask an authorization misconfiguration that needs fixing.
 
-Với 401 hoặc 403, không chỉ nhìn số mã HTTP. Xem mã lỗi đã được chuẩn hóa của sản phẩm, nhưng che dữ liệu nhạy cảm trước khi đưa vào log. Một số hệ thống cố ý không tiết lộ tài nguyên có tồn tại hay không cho client thiếu quyền.
+For 401 or 403, do not look only at the HTTP status number. Inspect the product's standardized error code, while redacting sensitive data before logging. Some systems intentionally withhold whether a resource exists from unauthorized clients.
 
-## 11. Vòng đời client, khóa và chứng thư
+## 11. Client, key, and certificate lifecycle
 
-### 11.1. Cấp mới
+### 11.1. Provisioning
 
-Một hồ sơ client nên có:
+A client record should include:
 
-- Tên principal và mục đích tích hợp.
-- Owner kỹ thuật và đầu mối xử lý sự cố.
-- Môi trường, nền tảng chạy và tài nguyên được phép tác động.
-- Cơ chế xác thực cùng vị trí bảo vệ credential.
-- Hạn dùng, lịch rà soát và cách thu hồi.
-- Yêu cầu audit, cảnh báo và giới hạn tần suất.
+- Principal name and integration purpose.
+- Technical owner and incident response contact.
+- Environment, execution platform, and permitted target resources.
+- Authentication mechanism and credential storage location.
+- Expiration, review schedule, and revocation method.
+- Audit, alerting, and rate limit requirements.
 
-Quyền production cần được tách khỏi quyền thử nghiệm. Việc tách có thể dựa trên client, policy và phạm vi tin cậy; không chỉ dựa vào một tham số environment mà người gọi tự chọn.
+Production permissions must be separated from test permissions. Separation can rely on distinct clients, policies, and trust scopes; not solely on a caller-selected `environment` parameter.
 
-### 11.2. Thay credential có khoảng chồng lấn
+### 11.2. Overlapping credential rotation
 
-Khi sản phẩm hỗ trợ hai credential hợp lệ đồng thời, có thể thay theo trình tự:
+When a product supports two valid credentials simultaneously, rotation can proceed sequentially:
 
-1. Tạo khóa hoặc chứng thư mới trong cơ chế bảo vệ đã chọn.
-2. Đăng ký credential mới và giữ credential cũ trong khoảng chuyển tiếp có giới hạn.
-3. Triển khai workload sử dụng credential mới.
-4. Kiểm tra thành công của token mới và lần gọi PAM theo danh tính dự kiến.
-5. Xác nhận các instance, runner hoặc job còn sống đã chuyển đổi.
-6. Thu hồi credential cũ và xác nhận nó không còn được chấp nhận.
+1. Create a new key or certificate inside the chosen protection mechanism.
+2. Register the new credential and retain the old one for a bounded transition period.
+3. Deploy the workload using the new credential.
+4. Verify success of the new token and PAM call under the expected identity.
+5. Confirm live instances, runners, or jobs have switched over.
+6. Revoke the old credential and verify it is no longer accepted.
 
-Khoảng chồng lấn phải có điểm kết thúc. Nếu sản phẩm không hỗ trợ song song, thiết kế một cửa sổ chuyển đổi phù hợp thay vì giả định luôn có thể zero-downtime.
+The overlap window must have an end time. If the product does not support simultaneous credentials, design an appropriate cutover window instead of assuming zero-downtime is always possible.
 
-Với token ràng buộc chứng thư, token gắn với chứng thư cũ thường không thể dùng cùng chứng thư mới. Client cần quản lý cặp token và chứng thư tương ứng trong giai đoạn chuyển đổi, theo cơ chế thực tế của hệ thống.
+With certificate-bound tokens, a token bound to the old certificate typically cannot be used with the new certificate. The client must manage matching token-certificate pairs during the transition per the system's actual mechanism.
 
-### 11.3. Thu hồi
+### 11.3. Revocation
 
-Cần phân biệt ít nhất ba hành động:
+At least three actions must be distinguished:
 
-| Hành động | Đối tượng tác động | Điều cần xác minh thêm |
+| Action | Affected target | Additional verification required |
 |---|---|---|
-| Vô hiệu hóa credential của client | Các lần xác thực mới | Token đã cấp còn được chấp nhận đến khi nào |
-| Thu hồi hoặc chặn access token | Các lần gọi API dùng token | Độ trễ cache, introspection hoặc policy tại gateway |
-| Đóng lease, session hoặc thay credential đích | Quyền đã được PAM cấp ra | Phạm vi ảnh hưởng và khả năng tác vụ còn tiếp diễn |
+| Disable client credential | New authentications | How long already-issued tokens remain accepted |
+| Revoke or block access token | API calls using the token | Cache latency, introspection, or gateway policy |
+| Close lease, session, or rotate target credential | Privileges already granted by PAM | Blast radius and whether tasks can continue running |
 
-JWT được xác minh cục bộ có thể còn được chấp nhận đến hết hạn nếu kiến trúc không có cơ chế chặn sớm. Ngược lại, việc introspection cũng có độ trễ và cache cần xác định. Không tuyên bố “thu hồi tức thì” nếu chưa có bằng chứng từ toàn bộ đường đi yêu cầu.
+Locally verified JWTs may still be accepted until expiration if the architecture lacks an early-blocking mechanism. Conversely, introspection also has latency and caching that must be characterized. Do not claim "immediate revocation" without evidence across the entire request path.
 
-## 12. Audit có giá trị mà không lộ bí mật
+## 12. Valuable audit without exposing secrets
 
-Audit nên trả lời được: workload nào, chạy lần nào, dùng danh tính nào, yêu cầu hành động gì, trên tài nguyên nào, được cho phép vì policy nào và kết quả ra sao.
+Audit logs should answer: which workload, which run, which identity, which requested action, on which resource, allowed under which policy, and what the outcome was.
 
-Bản ghi minh họa:
+Illustrative record:
 
 ~~~json
 {
@@ -439,104 +439,104 @@ Bản ghi minh họa:
 }
 ~~~
 
-Không ghi access token, client secret, khóa riêng, mật khẩu đích hoặc response có chứa bí mật. Thông tin tham chiếu chứng thư hoặc credential chỉ phục vụ nhận diện phiên bản, không phải nội dung credential.
+Do not log access tokens, client secrets, private keys, target passwords, or responses containing secrets. Certificate or credential reference info serves only to identify the version, not the credential material.
 
-Đồng bộ thời gian giữa nguồn danh tính, máy chủ cấp token, PAM và hệ thống audit để ghép sự kiện. Correlation ID là dữ liệu truy vết, không phải bằng chứng xác thực; giá trị từ client cần được kiểm tra định dạng và không được dùng trực tiếp để cấp quyền.
+Synchronize time across the identity source, token server, PAM, and audit system to correlate events. Correlation IDs are tracing data, not authentication proof; caller-supplied values must be format-validated and never used directly to grant permissions.
 
-Cảnh báo hữu ích gồm:
+Useful alerts include:
 
-- Client gọi API từ môi trường chạy hoặc tuyến mạng chưa từng được phê duyệt.
-- Tăng nhanh số lần cấp token hoặc lỗi xác thực.
-- Client yêu cầu scope, action hay resource ngoài lịch sử được phép.
-- Credential sắp hết hạn nhưng chưa có kế hoạch thay.
-- Credential cũ vẫn được sử dụng sau mốc chuyển đổi.
-- Một danh tính không hoạt động lâu ngày bỗng checkout hàng loạt.
-- Token cấp cho môi trường thử nghiệm xuất hiện trên API production.
+- Client calling the API from an unapproved execution environment or network path.
+- Rapid spike in token issuances or authentication failures.
+- Client requesting scopes, actions, or resources outside its historical baseline.
+- Credential nearing expiration with no planned replacement.
+- Old credential still in use past the cutover milestone.
+- Long-dormant identity suddenly performing bulk checkouts.
+- Token issued for a test environment appearing on the production API.
 
-Cảnh báo phải gắn với phản ứng cụ thể: liên hệ owner, chặn client, thu hồi token, dừng job hoặc kiểm tra lease. Chỉ thu log mà không có người chịu trách nhiệm xử lý thì giá trị kiểm soát bị giới hạn.
+Alerts must map to specific responses: contact owner, block client, revoke token, stop job, or inspect lease. Collecting logs without an accountable responder limits control value.
 
-## 13. Tình huống thực hành: token bị lộ trong log pipeline
+## 13. Practical scenario: token exposed in pipeline logs
 
-### Bối cảnh
+### Context
 
-Một pipeline được phép checkout credential deploy cho database payments. Trong lúc debug, thư viện HTTP in toàn bộ header Authorization vào log. Log được nhiều thành viên dự án đọc; token chưa hết hạn và có thể gọi từ mạng của runner.
+A pipeline is permitted to check out the deploy credential for the payments database. During debugging, the HTTP library prints the entire `Authorization` header into the log. The log is readable by multiple project members; the token has not expired and can be used from the runner's network.
 
-### Phân tích
+### Analysis
 
-Điểm lộ là token truy cập PAM, chưa có bằng chứng rằng khóa xác thực gốc đã bị lộ. Tuy vậy, token có thể đã được dùng để tạo thêm checkout, và credential đích có thể đã được phát hành. Phạm vi điều tra phải theo chuỗi cấp quyền, không dừng ở việc xóa dòng log.
+The exposed point is the PAM access token, with no evidence yet that the root authentication key was leaked. Still, the token could have been used to create additional checkouts, and target credentials could have been issued. Investigation scope must follow the privilege grant chain, not stop at deleting the log line.
 
-### Xử lý
+### Response
 
-1. Dừng đường ghi lộ bí mật và giới hạn quyền truy cập log theo quy trình sự cố.
-2. Ghi lại các mốc thời gian và tham chiếu cần điều tra mà không sao chép token vào ticket.
-3. Chặn token hoặc danh tính bị ảnh hưởng bằng cơ chế hệ thống hỗ trợ.
-4. Đối chiếu audit cấp token, checkout, phiên truy cập và hoạt động trên database.
-5. Đóng lease hoặc session không hợp lệ; thay credential đích nếu có nguy cơ đã bị lấy.
-6. Thay credential khởi đầu nếu có bằng chứng nó cũng bị lộ hoặc không thể loại trừ phạm vi lộ đó.
-7. Khôi phục pipeline sau khi kiểm tra cấu hình che bí mật và chính sách truy cập.
+1. Stop the secret-logging path and restrict log access per incident procedures.
+2. Record timestamps and references needed for investigation without copying the token into tickets.
+3. Block the affected token or identity using mechanisms supported by the system.
+4. Correlate token issuance, checkout, session, and database activity audits.
+5. Close invalid leases or sessions; rotate target credentials if there is risk they were retrieved.
+6. Rotate initial credentials if there is evidence they were also exposed or exposure cannot be ruled out.
+7. Restore the pipeline after verifying secret-redaction configuration and access policies.
 
-Không mặc định thay client secret sẽ vô hiệu hóa token đã phát hành. Cũng không mặc định hết hạn access token sẽ làm một session database đang hoạt động tự kết thúc.
+Do not assume rotating the client secret invalidates already-issued tokens. Do not assume access token expiration automatically terminates an active database session.
 
-### Cải thiện thiết kế
+### Design improvements
 
-Giới hạn token vào audience PAM, thu hẹp quyền checkout, giữ thời hạn phù hợp và ngăn log thu Authorization. Nếu cả hai đầu hỗ trợ và vận hành được, đánh giá token có ràng buộc người gửi để giảm khả năng dùng lại bản sao token. Bản thân kiểm soát đó vẫn cần bảo vệ khóa và môi trường workload.
+Restrict tokens to the PAM audience, narrow checkout permissions, maintain appropriate lifetimes, and prevent logs from capturing `Authorization`. If both sides support and can operate it, evaluate sender-bound tokens to reduce reuse of copied tokens. That control itself still requires protecting keys and the workload environment.
 
-## 14. Các phép thử chấp nhận cho tích hợp
+## 14. Acceptance tests for integration
 
-Thực hiện trong môi trường kiểm thử với tài nguyên và credential giả lập phù hợp. Không lấy credential production chỉ để chứng minh một bài kiểm tra xác thực.
+Execute in a test environment with appropriate mock resources and credentials. Do not retrieve production credentials just to prove an authentication test.
 
-| Phép thử | Kết quả cần quan sát |
+| Test | Observed outcome required |
 |---|---|
-| Workload đúng danh tính, đúng quyền và approval | Yêu cầu thành công, audit gắn đúng principal và lần chạy |
-| Thiếu hoặc sai bằng chứng xác thực | Bị từ chối, không tạo checkout |
-| Token hết hạn hoặc chưa có hiệu lực | Bị từ chối theo policy thời gian |
-| Token của dịch vụ khác | Bị từ chối do đối tượng nhận không phù hợp |
-| Token hợp lệ nhưng sai resource | Bị từ chối bởi phân quyền tài nguyên |
-| Job thử nghiệm yêu cầu quyền production | Không nhận được quyền production |
-| Token ràng buộc chứng thư được dùng với chứng thư khác | Bị từ chối khi cơ chế ràng buộc đã được hỗ trợ và bật |
-| Credential cũ sau thời điểm thu hồi | Không thể xác thực mới bằng credential đó |
-| Thu hồi client khi token đã được cấp | Hành vi thực tế phù hợp cam kết về độ trễ thu hồi |
-| Timeout sau khi gửi một thao tác thay đổi trạng thái | Client kiểm tra kết quả trước khi thực hiện lại |
-| Bật chế độ log thông thường và chế độ lỗi | Không xuất hiện token hay credential đích |
-| Nhiều thread cùng cần token | Số yêu cầu cấp token vẫn được kiểm soát |
+| Workload with valid identity, permissions, and approval | Request succeeds; audit binds correct principal and run |
+| Missing or invalid authentication proof | Denied; no checkout created |
+| Expired or not-yet-valid token | Denied per time policy |
+| Token for another service | Denied due to mismatched audience |
+| Valid token but wrong resource | Denied by resource authorization |
+| Test job requesting production privilege | Does not receive production privilege |
+| Certificate-bound token used with a different certificate | Denied when binding mechanism is supported and enabled |
+| Old credential after revocation time | Cannot perform new authentication with that credential |
+| Revoke client when token already issued | Actual behavior matches revocation latency commitment |
+| Timeout after sending state-changing operation | Client checks outcome before retrying |
+| Normal and error logging modes enabled | No token or target credential appears |
+| Multiple threads needing a token concurrently | Token issuance request count remains controlled |
 
-Lưu bằng chứng dưới dạng status, mã lỗi đã che bí mật, tham chiếu audit và kết quả tài nguyên. Không đưa token vào báo cáo kiểm thử.
+Save evidence as statuses, redacted error codes, audit references, and resource outcomes. Do not put tokens into test reports.
 
-Đây là các gợi ý kiểm chứng khi triển khai tích hợp. Hoàn tất một lượt gọi thành công chỉ chứng minh đường đi hợp lệ hoạt động; các phép thử bị từ chối mới giúp kiểm tra ranh giới quyền.
+These are verification suggestions when implementing an integration. Completing one successful call only proves the happy path works; negative tests are what verify privilege boundaries.
 
-## 15. Những ngộ nhận cần tránh
+## 15. Common misconceptions to avoid
 
-**“Có TLS là đã xác thực client.”** TLS một chiều thường giúp client xác minh server và bảo vệ đường truyền. Danh tính chương trình gọi API vẫn cần cơ chế xác thực phù hợp.
+**"Having TLS means the client is authenticated."** One-way TLS generally helps the client verify the server and protects the channel. API caller identity still requires an appropriate authentication mechanism.
 
-**“client_id là bí mật.”** client_id chủ yếu là định danh. Bên xác thực cần kiểm tra credential hoặc bằng chứng gắn với định danh đó.
+**"`client_id` is a secret."** `client_id` is primarily an identifier. The verifier must check the credential or proof bound to that identifier.
 
-**“JWT đọc được thì dùng được.”** Đọc payload không kiểm tra chữ ký, audience, issuer hay thời hạn.
+**"If a JWT can be read, it can be used."** Reading the payload does not verify signature, audience, issuer, or expiration.
 
-**“Token ngắn hạn thì không cần che log.”** Token có thể bị khai thác ngay trong thời gian còn hiệu lực.
+**"Short-lived tokens don't need log redaction."** Tokens can be exploited immediately while still valid.
 
-**“mTLS lúc lấy token là token đã chống sao chép.”** Chỉ đúng khi token có ràng buộc phù hợp và phía nhận thực thi kiểm tra ràng buộc.
+**"Using mTLS when getting a token means the token is copy-protected."** True only when the token carries proper binding and the receiving side enforces binding checks.
 
-**“API client cần quyền admin để automation chạy ổn định.”** Quyền phải xuất phát từ các hành động và tài nguyên của nghiệp vụ, không từ mong muốn tránh lỗi phân quyền.
+**"API clients need admin privileges so automation runs reliably."** Permissions must derive from business actions and resources, not a desire to avoid authorization errors.
 
-**“Đóng API client là đóng mọi quyền đích.”** Token, lease, session và credential đích có vòng đời riêng cần được xử lý.
+**"Disabling the API client closes all target privileges."** Tokens, leases, sessions, and target credentials have separate lifecycles that must be handled.
 
-**“Có ticket ID trong request là đủ approval.”** Tham chiếu do client gửi cần được đối chiếu với bằng chứng phê duyệt đáng tin cậy.
+**"Having a ticket ID in the request is sufficient approval."** Caller-supplied references must be verified against trustworthy approval evidence.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge self-check
 
-1. Nếu client secret đã bị vô hiệu hóa nhưng access token còn hạn vẫn gọi được PAM, cần kiểm tra cơ chế nào trước khi kết luận thu hồi bị lỗi?
-2. Một token hợp lệ có scope checkout nhưng bị từ chối khi truy cập một database khác. Sự từ chối này nói gì về phân quyền tài nguyên?
-3. Vì sao một pipeline của cùng tổ chức nhưng khác project không nên tự động được dùng danh tính deploy production?
-4. Cần xác minh thêm điều gì khi gateway kết thúc mTLS rồi chuyển tiếp yêu cầu tới PAM?
-5. Sau khi token bị lộ và đã dùng để checkout mật khẩu, vì sao chỉ thu hồi token chưa đủ?
-6. Khi timeout xảy ra sau yêu cầu tạo checkout, bằng chứng nào giúp quyết định có thể thử lại an toàn?
+1. If a client secret has been disabled but an unexpired access token can still call PAM, which mechanism should be checked before concluding revocation is broken?
+2. A valid token has the `checkout` scope but is denied when accessing a different database. What does this denial say about resource authorization?
+3. Why shouldn't a pipeline from the same organization but a different project automatically be allowed to use the production deploy identity?
+4. What else must be verified when a gateway terminates mTLS and forwards the request to PAM?
+5. After a token is exposed and used to check out a password, why is revoking only the token insufficient?
+6. When a timeout occurs after a checkout creation request, what evidence helps decide whether retrying is safe?
 
-Gợi ý: tách xác thực mới khỏi token đã cấp; phân biệt scope và resource policy; ràng buộc trust tới workload cụ thể; bảo vệ chuỗi chuyển tiếp danh tính; lần theo lease và credential đích; xác minh kết quả thao tác thay vì đoán từ lỗi mạng.
+Hints: separate new authentication from issued tokens; distinguish scope from resource policy; bind trust to specific workloads; protect the identity-forwarding chain; trace leases and target credentials; verify operation outcome rather than guessing from network errors.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-Các nguồn sau giải thích giao thức; endpoint và policy PAM trong bài vẫn là thiết kế minh họa:
+The following sources explain the protocols; PAM endpoints and policies in this lesson remain illustrative designs:
 
-- [RFC 6749 — OAuth 2.0, luồng client credentials](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4).
-- [RFC 8705 — mTLS client authentication và certificate-bound access tokens](https://www.rfc-editor.org/rfc/rfc8705.html).
-- [RFC 9700 — thực hành bảo mật OAuth 2.0](https://www.rfc-editor.org/rfc/rfc9700.html): xem định hướng về xác thực client, giới hạn quyền của token và giảm nguy cơ phát lại; khả năng áp dụng phụ thuộc profile và sản phẩm.
+- [RFC 6749 — OAuth 2.0, client credentials flow](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4).
+- [RFC 8705 — mTLS client authentication and certificate-bound access tokens](https://www.rfc-editor.org/rfc/rfc8705.html).
+- [RFC 9700 — OAuth 2.0 security best current practice](https://www.rfc-editor.org/rfc/rfc9700.html): see guidance on client authentication, restricting token privileges, and reducing replay risk; applicability depends on profile and product.

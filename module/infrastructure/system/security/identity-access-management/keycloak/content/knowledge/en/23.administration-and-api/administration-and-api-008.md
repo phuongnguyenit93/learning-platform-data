@@ -1,34 +1,34 @@
-# Phân trang, tìm kiếm và xử lý lỗi khi quản lý nhiều đối tượng
+# Pagination, Search, and Error Handling at Scale
 
-Một script quản trị Keycloak có thể hoạt động đúng với vài user nhưng thất bại khi xử lý hàng chục nghìn đối tượng. Lỗi thường không nằm ở cú pháp một request, mà ở cách duyệt nhiều trang, nhận diện đúng tài nguyên, retry sau gián đoạn và xác định những gì thật sự đã hoàn tất.
+A Keycloak administration script may work cleanly with a handful of users yet fail when handling tens of thousands of objects. Failures rarely stem from single-request syntax; they arise in how pages are traversed, resources are accurately identified, retries occur after interruptions, and actual completion is determined.
 
-Bài học tập trung vào Admin REST API, dùng user làm ví dụ chính rồi mở rộng sang client, group và organization. Các ví dụ áp dụng đa nền tảng, không phụ thuộc Java hoặc Spring. Hợp đồng tham số cần đối chiếu đúng phiên bản Keycloak đang chạy.
+This lesson focuses on the Admin REST API, using users as the primary example and extending to clients, groups, and organizations. Examples apply cross-platform without depending on Java or Spring. Parameter contracts must be checked against the running Keycloak version.
 
-## 1. Xác định phạm vi công việc trước khi duyệt dữ liệu
+## 1. Define Job Scope Before Scanning Data
 
-Một công việc hàng loạt cần biết rõ:
+A bulk job must clearly specify:
 
 ```text
-Server và realm đích
-Loại đối tượng và điều kiện chọn
-Danh tính quản trị cùng phạm vi quyền nhìn thấy dữ liệu
-Thay đổi mong muốn
-Giới hạn số lượng và concurrency
-Cách ghi checkpoint, đối chiếu và báo kết quả
+Target server and realm
+Object type and selection criteria
+Admin identity and data visibility scope
+Desired changes
+Volume and concurrency limits
+Checkpointing, reconciliation, and result reporting method
 ```
 
-Không suy ra rằng danh sách một tài khoản quản trị đọc được là toàn bộ tài nguyên trong realm. Quyền quản trị chi tiết có thể lọc kết quả, còn user federation có thể ảnh hưởng nguồn và hành vi tìm kiếm.
+Do not assume the list readable by an administrative account represents all resources in the realm. Fine-grained admin permissions can filter results, while user federation can affect data sources and search behavior.
 
-Nên bắt đầu bằng chế độ chỉ lập kế hoạch: thu ID, lý do chọn và thay đổi dự kiến. Bước áp dụng chỉ xử lý những ID đã được xác định, với kiểm tra trạng thái hiện hành phù hợp.
+Start in planning-only mode: collect IDs, selection reasons, and planned changes. The apply phase processes only those identified IDs, with appropriate checks against current state.
 
-## 2. Hiểu `first` và `max` trong offset pagination
+## 2. Understanding `first` and `max` in Offset Pagination
 
-Nhiều endpoint Admin REST API dùng:
+Many Admin REST API endpoints use:
 
-- `first`: offset, số vị trí bắt đầu trong tập kết quả theo hợp đồng endpoint.
-- `max`: số kết quả tối đa yêu cầu cho một trang.
+- `first`: offset, the starting position index in the result set per endpoint contract.
+- `max`: maximum number of results requested for one page.
 
-Ví dụ lấy trang user đầu tiên:
+Example fetching the first page of users:
 
 ```bash
 curl --silent --show-error --fail-with-body --get \
@@ -39,34 +39,34 @@ curl --silent --show-error --fail-with-body --get \
   --data-urlencode 'briefRepresentation=true'
 ```
 
-Token được cấp trước bằng danh tính có quyền phù hợp và không được in ra log. Realm trong đường dẫn là tên realm, không phải ID nội bộ.
+The token is obtained beforehand via an appropriately authorized identity and must never be printed to logs. The realm in the path is the realm name, not its internal ID.
 
-Với endpoint user được tham chiếu, phản hồi thành công là một mảng các representation. Các tham số được mô tả trong [Keycloak Admin REST API — Users](https://www.keycloak.org/docs-api/26.8.1/rest-api/index.html#_users).
+For the referenced user endpoint, a successful response is an array of representations. Parameters are described in [Keycloak Admin REST API — Users](https://www.keycloak.org/docs-api/26.8.1/rest-api/index.html#_users).
 
-### 2.1. Không mặc định mọi endpoint có cùng hợp đồng
+### 2.1. Do Not Assume Every Endpoint Shares the Same Contract
 
-Endpoint user, group con, organization và các danh sách quan hệ có thể khác nhau về:
+User, subgroup, organization, and relational list endpoints may differ in:
 
-| Khía cạnh | Điều cần kiểm tra |
+| Aspect | What to verify |
 |---|---|
-| Mặc định trang | Có endpoint mặc định số lượng nhỏ hơn endpoint khác |
-| Tham số tìm kiếm | `search`, bộ lọc field, `q`, `exact` không cùng nghĩa ở mọi nơi |
-| Representation | Đầy đủ hay brief, có lồng hierarchy hay không |
-| Quyền nhìn thấy | Kết quả có thể được lọc theo quyền caller |
-| Thứ tự | Không mặc định có sort theo ID hoặc một thứ tự có thể yêu cầu tùy ý |
-| Điều kiện kết thúc | Phải dựa trên hợp đồng và hành vi đã kiểm chứng của endpoint |
+| Page defaults | One endpoint may default to a smaller count than another |
+| Search parameters | `search`, field filters, `q`, and `exact` do not share identical meanings everywhere |
+| Representation | Full vs. brief, nested hierarchy vs. flat |
+| Visibility | Results may be filtered by caller permissions |
+| Ordering | Do not assume sorting by ID or arbitrary requested sort orders |
+| Termination condition | Must rely on the endpoint's documented and verified contract |
 
-Không đặt `max` âm hoặc rất lớn chỉ để cố tải toàn bộ realm một lần. Điều đó có thể làm tăng bộ nhớ, độ trễ và tải cho database hoặc federation backend.
+Never set `max` to negative or huge values just to pull an entire realm at once. That can spike memory, latency, and load on the database or federation backends.
 
-### 2.2. Mảng rỗng phải là kết quả hợp lệ, không phải lỗi bị che
+### 2.2. Empty Arrays Must Be Valid Outcomes, Not Masked Errors
 
-Chỉ xem `[]` là một trang rỗng khi request đã thành công và JSON có đúng kiểu dữ liệu mong đợi. Không biến timeout, HTML từ proxy, lỗi parse hoặc `403` thành mảng rỗng rồi kết luận đã duyệt xong.
+Treat `[]` as an empty page only when the request succeeded and the JSON has the expected data type. Never turn timeouts, proxy HTML pages, parse errors, or `403` responses into empty arrays and conclude traversal finished.
 
-Tương tự, `204 No Content` của một endpoint mutation không phải JSON để luôn gọi parser. Bộ xử lý HTTP cần tôn trọng status và response contract của từng thao tác.
+Similarly, `204 No Content` from a mutation endpoint is not JSON to pass unconditionally to a parser. HTTP handlers must respect the status and response contract of each operation.
 
-## 3. Ví dụ duyệt trang để lập inventory
+## 3. Example Page Traversal to Build an Inventory
 
-Đoạn JavaScript sau minh họa cấu trúc điều phối. `readPage` là hàm HTTP đã có timeout và kiểm tra lỗi; `saveCandidate` ghi một candidate duy nhất theo khóa run/realm/ID. Đây không phải SDK Keycloak.
+The JavaScript snippet below illustrates orchestration structure. `readPage` is an HTTP function with timeouts and error checking; `saveCandidate` writes a single candidate keyed by run/realm/ID. This is not a Keycloak SDK.
 
 ```javascript
 async function collectUserCandidates({
@@ -86,7 +86,7 @@ async function collectUserCandidates({
     });
 
     if (!Array.isArray(users)) {
-      throw new Error('Phản hồi danh sách user không hợp lệ');
+      throw new Error('Invalid user list response');
     }
 
     if (users.length === 0) {
@@ -95,7 +95,7 @@ async function collectUserCandidates({
 
     for (const user of users) {
       if (!user || typeof user.id !== 'string' || user.id.length === 0) {
-        throw new Error('User không có định danh hợp lệ');
+        throw new Error('User lacks valid identifier');
       }
 
       await saveCandidate({ id: user.id, username: user.username });
@@ -105,63 +105,63 @@ async function collectUserCandidates({
     first += users.length;
   }
 
-  throw new Error('Vượt giới hạn trang; cần kiểm tra trước khi tiếp tục');
+  throw new Error('Page limit exceeded; inspect before continuing');
 }
 ```
 
-Ví dụ dùng số lượng hàng nhận được để tiến offset và dừng ở trang rỗng, trong điều kiện endpoint có hợp đồng phù hợp. Không lấy đây làm iterator dùng được cho mọi API. Nếu endpoint có giới hạn hoặc quy tắc khác, adapter phân trang phải phản ánh quy tắc đó.
+The example uses the number of received rows to advance the offset and stops on an empty page, provided the endpoint contract supports this. Do not treat this as a universal iterator for every API. If an endpoint has different limits or rules, the pagination adapter must reflect them.
 
-`saveCandidate` cần chống trùng bằng ID; với khối lượng lớn nên dùng một kho checkpoint có ràng buộc duy nhất thay vì giữ mọi object đầy đủ trong RAM. Các ID là giá trị opaque: không ép mọi user ID phải là UUID nếu nguồn federation sử dụng định dạng khác.
+`saveCandidate` must deduplicate by ID; at large scale, use a checkpoint store with uniqueness constraints rather than holding full objects in RAM. IDs are opaque values: do not force every user ID to be a UUID when federation sources use other formats.
 
-Trong giai đoạn này không sửa những đối tượng đang được quét. Mã duyệt trang không tạo snapshot nhất quán của một tập dữ liệu đang thay đổi.
+During this phase, do not modify objects being scanned. Paged traversal does not produce a consistent snapshot of a mutating dataset.
 
-## 4. Offset có thể bỏ sót khi vừa đọc vừa thay đổi
+## 4. Offsets Can Skip Items When Reading and Mutating Together
 
-Giả sử danh sách user bị vô hiệu hóa gồm:
+Suppose the disabled users list is:
 
 ```text
 U1, U2, U3, U4, U5, U6
 ```
 
-Script đọc `first=0,max=2`, nhận U1 và U2 rồi bật lại hai user này. Danh sách lọc theo `enabled=false` lúc đó còn:
+A script reads `first=0,max=2`, receives U1 and U2, then re-enables both users. The list filtered by `enabled=false` now becomes:
 
 ```text
 U3, U4, U5, U6
 ```
 
-Nếu script đọc tiếp `first=2,max=2`, nó có thể nhận U5 và U6. U3 và U4 bị bỏ qua do các hàng trước đã biến mất khỏi tập kết quả.
+If the script next reads `first=2,max=2`, it may receive U5 and U6. U3 and U4 are skipped because preceding rows disappeared from the result set.
 
-Lỗi tương tự xảy ra khi xóa đối tượng trong lúc phân trang hoặc sửa một thuộc tính đang dùng làm bộ lọc/thứ tự.
+The same bug occurs when deleting objects during pagination or editing an attribute used as a filter/sort key.
 
-### 4.1. Tách quét ID khỏi áp dụng thay đổi
+### 4.1. Separate ID Scanning from Applying Changes
 
-Một quy trình chắc chắn hơn:
+A more reliable workflow:
 
 ```mermaid
 flowchart LR
-    S[Quét danh sách trong phạm vi đọc] --> P[Lưu candidate ID và điều kiện]
-    P --> R[Đọc trạng thái mới nhất từng ID]
-    R --> V[Kiểm tra còn đúng điều kiện]
-    V --> M[Áp dụng thay đổi có kiểm soát]
-    M --> B[Đọc lại / đối chiếu]
-    B --> C[Ghi checkpoint theo đối tượng]
+    S[Scan list in read scope] --> P[Save candidate IDs and criteria]
+    P --> R[Read latest state per ID]
+    R --> V[Verify criteria still hold]
+    V --> M[Apply controlled changes]
+    M --> B[Read back / reconcile]
+    B --> C[Write per-object checkpoint]
 ```
 
-Tách hai bước tránh việc chính script làm co hoặc đổi thứ tự tập đang quét. Tuy nhiên người khác hoặc tiến trình đồng bộ vẫn có thể thay đổi dữ liệu giữa các trang.
+Separating the two steps prevents the script itself from shrinking or reordering the scanned set. However, other admins or sync processes can still modify data between pages.
 
-### 4.2. Chống trùng không đồng nghĩa không bỏ sót
+### 4.2. Deduplication Does Not Equal Zero Omissions
 
-Deduplicate ID giúp không thực hiện cùng đối tượng nhiều lần. Nó không phát hiện được mọi đối tượng chưa từng xuất hiện do tập kết quả thay đổi.
+ID deduplication prevents processing the same object multiple times. It cannot detect objects that never appeared because the result set shifted.
 
-Khi yêu cầu phải có một inventory hoàn chỉnh tại một thời điểm, cần thiết kế cửa sổ kiểm soát thay đổi, nguồn danh sách có snapshot phù hợp hoặc cơ chế đối chiếu bổ sung. Không tự thêm tham số cursor, sort hay snapshot mà endpoint Keycloak không hỗ trợ.
+When a complete point-in-time inventory is required, design change-control windows, snapshot-capable source lists, or supplemental reconciliation mechanisms. Do not invent `cursor`, `sort`, or `snapshot` parameters that the Keycloak endpoint does not support.
 
-Trong một hệ thống luôn thay đổi, có thể dùng các vòng đối soát theo nguồn có thẩm quyền và ghi rõ giới hạn của từng lần quét. Không báo “toàn bộ realm tại thời điểm T” nếu chỉ duyệt offset trong lúc dữ liệu biến động liên tục.
+In an ever-changing system, run reconciliation cycles against authoritative sources and document the boundaries of each scan. Never report "entire realm at time T" if you only ran offset pagination while data mutated continuously.
 
-## 5. Tìm kiếm để chọn ứng viên, ID để tác động
+## 5. Search to Select Candidates, ID to Act
 
-Tìm kiếm mơ hồ phù hợp cho người vận hành khám phá dữ liệu. Nó không nên trực tiếp chọn mục tiêu cho thao tác nhạy cảm.
+Fuzzy search is suitable for operators exploring data. It should never directly select targets for sensitive operations.
 
-Ví dụ tìm username chính xác trên endpoint user:
+Example exact-username search on the users endpoint:
 
 ```bash
 curl --silent --show-error --fail-with-body --get \
@@ -173,116 +173,116 @@ curl --silent --show-error --fail-with-body --get \
   --data-urlencode 'max=20'
 ```
 
-`exact` áp dụng theo mô tả endpoint, không tự làm mọi tham số tìm kiếm ở mọi tài nguyên trở thành exact. Dùng bộ lọc theo field khi cần nhắm một field, thay vì một `search` tổng quát có thể khớp username, tên hoặc email.
+`exact` applies per endpoint documentation; it does not automatically make every search parameter across all resources exact. Use field-specific filters when targeting one field, rather than a generic `search` that can match username, name, or email.
 
-Sau tìm kiếm, kiểm tra số kết quả, realm, định danh và những điều kiện chọn. Nếu mong đúng một đối tượng mà nhận nhiều hoặc không rõ ràng, không chọn `results[0]` để tiếp tục.
+After searching, check result count, realm, identifiers, and selection criteria. When expecting exactly one object yet receiving multiple or ambiguous results, never pick `results[0]` to proceed.
 
-### 5.1. Email không phải khóa toàn cục mặc định
+### 5.1. Email Is Not a Default Global Key
 
-Không giả định một email luôn xác định duy nhất một user trong mọi cấu hình realm/federation. Không tự ghép hoặc xóa tài khoản chỉ dựa trên email giống nhau.
+Do not assume an email always uniquely identifies a single user across all realm/federation configurations. Never automatically merge or delete accounts solely on matching emails.
 
-Tương tự, client ID dạng tên và ID nội bộ của client là các giá trị khác nhau. Nhiều endpoint client yêu cầu ID nội bộ ở path, không phải chuỗi `clientId` hiển thị. Group có cùng tên ở các nhánh khác nhau cũng cần phân biệt bằng ID/phạm vi.
+Likewise, friendly client ID and internal client ID are distinct values. Many client endpoints require the internal ID in the path, not the displayed `clientId` string. Groups with identical names on different branches must also be distinguished by ID/scope.
 
-### 5.2. Mã hóa query và giữ nguyên ngữ nghĩa
+### 5.2. Encode Queries and Preserve Semantics
 
-Dùng bộ dựng query của thư viện hoặc `--data-urlencode`. Ký tự `+`, `&`, khoảng trắng hoặc dấu ngoặc kép trong dữ liệu không được ghép thẳng vào URL theo cách làm đổi tham số.
+Use a library's query builder or `--data-urlencode`. Characters such as `+`, `&`, spaces, or quotes inside data must never be concatenated raw into URLs in ways that alter parameters.
 
-Không trộn nhiều tham số search mà chưa hiểu precedence của endpoint. Một API có thể bỏ qua một số bộ lọc khi `search` tổng quát hiện diện. Cần thử bằng dữ liệu đại diện và đối chiếu tài liệu phiên bản.
+Do not mix multiple search parameters without understanding endpoint precedence. An API may ignore certain filters when generic `search` is present. Test with representative data and verify version documentation.
 
-## 6. Kết quả tìm kiếm chịu ảnh hưởng của quyền và nguồn dữ liệu
+## 6. Search Results Are Affected by Permissions and Data Sources
 
-Khi dùng fine-grained admin permissions, Keycloak có cơ chế lọc những tài nguyên caller được xem trong truy vấn. Một service account quyền hẹp có thể nhận ít user hơn tài khoản realm admin. Cơ chế này được mô tả trong [Defining permissions for viewing realm resources](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_fine_grain_permissions).
+When using fine-grained admin permissions, Keycloak filters which resources a caller can view during queries. A narrowly privileged service account may receive fewer users than a realm admin account. This mechanism is described in [Defining permissions for viewing realm resources](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_fine_grain_permissions).
 
-Vì vậy:
+Therefore:
 
-- Không coi danh sách rỗng là bằng chứng chắc chắn không tồn tại tài nguyên trong toàn realm.
-- Không dùng tài khoản toàn quyền để kiểm chứng inventory mà automation quyền hẹp sẽ thực hiện rồi giả định kết quả giống nhau.
-- Không cấp thêm `realm-admin` chỉ để số lượng trả về “đúng hơn” khi chưa xác định phạm vi cần thiết.
+- Do not treat an empty list as definitive proof a resource does not exist anywhere in the realm.
+- Do not use a fully privileged account to verify an inventory that a restricted automation job will run and assume identical results.
+- Do not grant `realm-admin` merely to make returned counts "more accurate" without defining the required scope.
 
-User federation cũng có thể làm truy vấn đi đến nguồn ngoài và phát sinh thêm độ trễ hoặc hành vi import theo cấu hình. Một job đọc số lượng lớn không nên được coi là không có tác động vận hành chỉ vì dùng GET.
+User federation can also route queries to external sources, introducing latency or import behaviors depending on configuration. Large read jobs should not be treated as operationally free merely because they use GET.
 
-Endpoint `count` hữu ích cho quan sát, nhưng phải cùng điều kiện lọc, cùng danh tính và đúng ngữ nghĩa phiên bản. Không lấy một count ở đầu job làm số trang bất biến trong khi dữ liệu hoặc quyền vẫn đổi.
+The `count` endpoint is useful for observability, provided it uses the exact same filter criteria, same identity, and matches version semantics. Do not take a count at job start as an immutable page count while data or permissions keep changing.
 
-## 7. Phân loại lỗi trước khi quyết định retry
+## 7. Classify Errors Before Deciding to Retry
 
-| Tình huống | Cách xử lý theo hướng thiết kế |
+| Situation | Design-oriented handling |
 |---|---|
-| `400` | Kiểm tra payload, field và điều kiện; thường không retry nguyên trạng |
-| `401` | Kiểm tra token/luồng xác thực; có thể lấy token mới và thử lại trong giới hạn phù hợp |
-| `403` | Xác định thiếu quyền hoặc phạm vi không được phép; không lặp cùng request để hy vọng thành công |
-| `404` | Đối chiếu realm/ID và trạng thái hiện tại; có thể đối tượng đã bị thay đổi/xóa |
-| `409` | Xung đột trạng thái hoặc định danh; đọc lại và quyết định theo trạng thái mong muốn |
-| `429` | Giảm tốc, xử lý `Retry-After` nếu có, giới hạn concurrency |
-| `5xx` hoặc lỗi mạng | Phân loại lỗi tạm thời và xem request có thể đã được thực hiện chưa |
-| `2xx` nhưng body sai schema | Lỗi hợp đồng hoặc thành phần trung gian, không coi là thành công hợp lệ |
+| `400` | Inspect payload, fields, and conditions; usually do not retry as-is |
+| `401` | Check token/auth flow; may fetch a fresh token and retry within appropriate bounds |
+| `403` | Identify missing permission or disallowed scope; do not repeat the same request hoping for success |
+| `404` | Verify realm/ID and current state; object may have been altered/deleted |
+| `409` | State or identifier conflict; read back and decide per desired state |
+| `429` | Throttle down, honor `Retry-After` if present, cap concurrency |
+| `5xx` or network error | Classify transient errors and check whether the request may already have executed |
+| `2xx` with invalid schema body | Contract or intermediary failure; do not treat as valid success |
 
-Đây là bảng phân loại, không thay tài liệu từng endpoint. Mã lỗi có thể do Keycloak, proxy hoặc thành phần trung gian tạo ra.
+This is a classification table, not a replacement for per-endpoint docs. Status codes may originate from Keycloak, a proxy, or an intermediary component.
 
-### 7.1. Không tạo vòng lặp refresh vô hạn
+### 7.1. Avoid Infinite Refresh Loops
 
-Nếu hàng trăm worker cùng gặp token hết hạn rồi đồng thời xin token mới, job có thể tạo thêm tải lớn. Cần điều phối lấy token, timeout và số lần thử lại.
+If hundreds of workers hit an expired token simultaneously and all request new tokens at once, the job can generate heavy load. Coordinate token acquisition, timeouts, and retry counts.
 
-Một `403` không được sửa bằng cách refresh liên tục. Audience/client/role scope hoặc policy sai cũng cần chẩn đoán, không cấp thêm quyền ngẫu nhiên.
+A `403` is not fixed by refreshing continuously. Wrong audience/client/role scope or policies also require diagnosis, not random extra permissions.
 
-### 7.2. Not found không luôn là thành công
+### 7.2. Not Found Is Not Always Success
 
-Với một kế hoạch xóa theo ID đã xác nhận, đối tượng không còn tồn tại có thể phù hợp trạng thái mong muốn. Nhưng `404` do sai realm hoặc sai URL không thể được ghi như “đã xóa thành công”.
+For a deletion plan using a verified ID, a non-existent object may match the desired state. However, a `404` caused by the wrong realm or wrong URL cannot be recorded as "deleted successfully."
 
-Với kế hoạch cập nhật, đối tượng biến mất có thể cần trạng thái skipped/conflict riêng. Không tự tạo một đối tượng mới để thay thế khi nhiệm vụ chỉ là cập nhật đối tượng hiện có.
+For an update plan, a missing object may require a distinct skipped/conflict state. Never automatically create a new object as a replacement when the task is strictly updating an existing one.
 
-## 8. Retry phải xét idempotency và kết quả không rõ
+## 8. Retries Must Account for Idempotency and Unknown Outcomes
 
-Timeout chỉ nói client chưa nhận được kết quả đúng hạn. Nó không chứng minh máy chủ chưa thực hiện request.
+A timeout only says the client did not receive a result in time. It does not prove the server failed to execute the request.
 
-Ví dụ:
-
-```text
-Client gửi POST tạo user
-Keycloak đã tạo thành công
-Kết nối đứt trước khi client nhận response
-Client gửi lại POST
-```
-
-Lần sau có thể gặp xung đột, hoặc tạo tác động khác nếu cơ chế định danh cho phép. Không mặc định mọi POST đều an toàn để retry.
-
-[RFC 9110 về HTTP semantics](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2) phân biệt tính idempotent của phương thức. Trong thực tế quản trị, còn phải xem ngữ nghĩa endpoint, điều kiện nghiệp vụ và tác động đi kèm.
-
-### 8.1. Đối chiếu trạng thái sau kết quả không rõ
-
-Một chiến lược theo trạng thái mong muốn:
+Example:
 
 ```text
-Gửi mutation
-    -> nhận thành công rõ: đọc lại/kiểm chứng theo yêu cầu
-    -> nhận lỗi xác định: phân loại và ghi kết quả
-    -> timeout hoặc mất kết nối: đánh dấu uncertain
-         -> tra lại theo ID/khóa định danh đáng tin
-         -> nếu đã đạt trạng thái mong muốn: ghi verified
-         -> nếu chưa đạt và có thể retry an toàn: retry có giới hạn
-         -> nếu không xác định được: giữ uncertain để xử lý
+Client sends POST to create user
+Keycloak creates user successfully
+Connection drops before client receives response
+Client resends POST
 ```
 
-`409` sau POST không tự chứng minh đối tượng hiện có là đối tượng job đã tạo. Cần kiểm tra khóa và thuộc tính sở hữu thích hợp, không chỉ trùng một tên hiển thị.
+The second attempt may hit a conflict, or create a different side effect if identifier rules allow. Do not assume every POST is safe to retry.
 
-Nếu response tạo có `Location` hoặc ID, lưu lại theo hợp đồng. Chỉ sử dụng Location trong nguồn/path được phép khi theo liên kết; không gửi token quản trị đến một URL bất kỳ do thành phần không đáng tin trả về.
+[RFC 9110 on HTTP semantics](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2) distinguishes method idempotency. In administrative practice, you must also consider endpoint semantics, business constraints, and accompanying side effects.
 
-### 8.2. Backoff có giới hạn
+### 8.1. Reconcile State After Unknown Outcomes
 
-Có thể dùng exponential backoff với jitter để tránh worker retry cùng lúc. Ví dụ khái niệm:
+A desired-state strategy:
+
+```text
+Send mutation
+    -> explicit success received: read back/verify per requirement
+    -> deterministic error received: classify and record outcome
+    -> timeout or connection lost: mark uncertain
+         -> look up by reliable ID/identifying key
+         -> if desired state reached: mark verified
+         -> if not reached and safe to retry: bounded retry
+         -> if undetermined: keep uncertain for handling
+```
+
+`409` after POST does not automatically prove the existing object is the one the job created. Verify keys and appropriate ownership attributes, not just a matching display name.
+
+If a creation response provides `Location` or an ID, store it per contract. Follow `Location` only within allowed sources/paths; never send an admin token to an arbitrary URL returned by an untrusted component.
+
+### 8.2. Bounded Backoff
+
+Use exponential backoff with jitter to avoid synchronized worker retries. Conceptual example:
 
 ```text
 delay = random(0, min(cap, base * 2^attempt))
 ```
 
-Phải có số lần thử, deadline toàn thao tác và concurrency tối đa. Khi có `Retry-After`, diễn giải đúng dạng số giây hoặc thời gian HTTP. Nếu mốc chờ vượt ngân sách công việc, trì hoãn hoặc dừng có trạng thái, không bỏ qua chỉ dẫn rồi retry sớm.
+Enforce attempt caps, overall operation deadlines, and maximum concurrency. When `Retry-After` is present, parse integer-seconds or HTTP-date formats properly. If the wait exceeds the job budget, defer or halt cleanly with state rather than ignoring the header and retrying early.
 
-Không giả định mọi endpoint Keycloak đều có cùng rate limiting hoặc luôn trả `429`; giới hạn có thể đến từ gateway hoặc hệ thống bảo vệ phía trước.
+Do not assume every Keycloak endpoint shares identical rate limiting or always emits `429`; limits may come from a gateway or upstream protection layer.
 
-## 9. Batch có checkpoint theo đối tượng, không chỉ theo trang
+## 9. Batch Jobs Need Per-Object Checkpoints, Not Just Per-Page
 
-Lưu “đã đọc đến offset 1000” không đủ để biết user nào đã cập nhật thành công, đặc biệt sau khi tập kết quả thay đổi.
+Saving "read up to offset 1000" does not tell you which users updated successfully, especially after the result set shifts.
 
-Một trạng thái từng đối tượng có thể gồm:
+Per-object state might look like:
 
 ```json
 {
@@ -296,66 +296,66 @@ Một trạng thái từng đối tượng có thể gồm:
 }
 ```
 
-Đây là schema điều phối minh họa, không phải object Keycloak dựng sẵn. Các trạng thái có thể gồm planned, running, verified, already-correct, skipped, failed và uncertain theo nhu cầu.
+This is an illustrative orchestration schema, not a built-in Keycloak object. States may include `planned`, `running`, `verified`, `already-correct`, `skipped`, `failed`, and `uncertain` as needed.
 
-Checkpoint cần được ghi bền vững và chống trùng bằng khóa của job/realm/object. Khi khởi động lại, đọc trạng thái thật trước khi lặp lại những mutation không rõ kết quả.
+Checkpoints must be persisted durably and deduplicated by job/realm/object key. On restart, read real state before repeating mutations with unknown outcomes.
 
-Không đánh dấu job hoàn tất chỉ vì vòng lặp không ném exception. Nếu còn failed, uncertain hoặc chưa xử lý, báo cáo phải thể hiện đúng các phần đó.
+Never mark a job complete merely because the loop threw no exceptions. If `failed`, `uncertain`, or unprocessed items remain, the report must reflect them accurately.
 
-## 10. Hạn chế thay đổi ngoài ý định và cạnh tranh cập nhật
+## 10. Minimize Unintended Changes and Update Contention
 
-Giữa thời điểm lập kế hoạch và cập nhật, một quản trị viên khác có thể sửa cùng đối tượng. Cần đọc lại những field có liên quan và kiểm tra đối tượng còn đáp ứng điều kiện kế hoạch.
+Between planning and updating, another administrator may edit the same object. Re-read relevant fields and verify the object still satisfies plan conditions.
 
-Không mặc định Admin REST API luôn hỗ trợ `ETag`/`If-Match`, version hoặc transaction nhiều request theo cùng cách. Nếu endpoint không cung cấp kiểm soát cạnh tranh phù hợp, phải dùng cơ chế điều phối, giới hạn cửa sổ ghi hoặc đối soát theo kiến trúc.
+Do not assume the Admin REST API always supports `ETag`/`If-Match`, versioning, or multi-request transactions uniformly. Where endpoints lack suitable concurrency controls, apply coordination mechanisms, write windows, or architectural reconciliation.
 
-Khi tạo payload cập nhật:
+When building update payloads:
 
-- Chỉ đưa những field cần thiết và được phép theo hợp đồng endpoint.
-- Phân biệt bỏ field, giá trị `null` và danh sách rỗng.
-- Không gửi lại nguyên representation chứa field chỉ đọc hoặc secret đã được che mà chưa hiểu cách xử lý.
-- Không dùng PUT như PATCH mặc định nếu endpoint không có ngữ nghĩa đó.
+- Include only necessary and permitted fields per endpoint contract.
+- Distinguish omitted fields, `null` values, and empty lists.
+- Never echo back full representations containing read-only fields or masked secrets without understanding how they are handled.
+- Do not use PUT as an implicit PATCH unless the endpoint carries those semantics.
 
-Một cập nhật “nhỏ” bị xây từ snapshot cũ vẫn có thể ghi đè thay đổi hợp lệ của người khác nếu payload quá rộng.
+A "small" update built from a stale snapshot can still overwrite valid changes made by someone else if the payload is overly broad.
 
-Với nhiều worker, phân công theo ID hoặc phân vùng công việc ổn định, không để hai worker cùng xử lý một object theo hai desired state khác nhau. Giới hạn concurrency dựa trên sức tải thực tế, gồm cả database và federation backend.
+With multiple workers, partition work stably by ID or shard; never let two workers process one object toward two conflicting desired states. Cap concurrency based on real load tolerance, including database and federation backends.
 
-## 11. Quan sát đủ để kiểm toán mà không làm lộ dữ liệu
+## 11. Observe Enough for Auditing Without Exposing Data
 
-Nhật ký job nên có run ID, realm, object ID, loại thao tác, status HTTP, số lần thử, độ trễ và kết quả đối chiếu. Có thể lưu diff đã giới hạn để giải thích thay đổi.
+Job logs should include run ID, realm, object ID, operation type, HTTP status, attempt count, latency, and reconciliation outcome. Bounded diffs may be saved to explain changes.
 
-Không ghi bearer token, credential hoặc toàn bộ hồ sơ user theo mặc định. Response lỗi có thể chứa thông tin cần che; xử lý và giới hạn trước khi đưa vào log tập trung.
+Never log bearer tokens, credentials, or full user profiles by default. Error responses may contain data needing redaction; sanitize and bound them before shipping to centralized logs.
 
-Báo cáo tổng kết có thể phân biệt:
+A summary report can distinguish:
 
 ```text
-Số hàng nhận từ API
-Số ID duy nhất trong inventory
-Số đối tượng theo kế hoạch
-Số đã đạt trạng thái mong muốn
-Số vốn đã đúng
-Số bỏ qua do điều kiện đã đổi
-Số lỗi xác định
-Số kết quả chưa xác định
-Số chưa xử lý
+Rows received from API
+Unique IDs in inventory
+Planned objects
+Objects brought to desired state
+Objects already correct
+Skipped due to changed conditions
+Deterministic failures
+Uncertain outcomes
+Unprocessed items
 ```
 
-Số hàng API và số ID duy nhất không nhất thiết bằng nhau nếu có dữ liệu trùng giữa các trang. Chênh lệch cần được giải thích, không chỉ bỏ qua bằng một bộ Set rồi báo tổng không rõ nguồn.
+API row counts and unique ID counts need not match if duplicates appeared across pages. Discrepancies must be explained, not silently swallowed by a Set and reported as an unexplained total.
 
-Mức độ hoàn tất phải dựa trên inventory và trạng thái từng mục, kèm giới hạn nhất quán của lần quét.
+Completion metrics must rest on the inventory and per-item statuses, along with the scan's consistency limitations.
 
-## 12. Các tình huống kiểm chứng trước khi vận hành rộng
+## 12. Scenarios to Verify Before Broad Rollout
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Ít hơn, bằng và nhiều hơn một page | Không bỏ trang cuối hoặc tạo vòng lặp vô hạn |
-| Server trả page nhỏ hơn mong đợi | Adapter không suy diễn sai ngoài hợp đồng |
-| Thêm/xóa hoặc đổi bộ lọc khi đang quét | Hiểu rõ trùng/bỏ sót và cơ chế đối chiếu |
-| Hai object có tên tương tự | Không chọn nhầm mục đầu tiên |
-| Caller quyền hẹp | Inventory phản ánh đúng phạm vi nhìn thấy và không báo quá mức |
-| Token hết hạn giữa job | Làm mới có giới hạn, không bão token request |
-| Timeout sau mutation | Giữ trạng thái uncertain và đối chiếu trước retry |
-| Một object lỗi giữa batch | Những mục khác có trạng thái rõ, không mất checkpoint |
-| Job khởi động lại | Không lặp mutation ngoài ý định hoặc bỏ quên mục chưa xác định |
-| Cập nhật đồng thời từ nơi khác | Không ghi đè snapshot cũ một cách âm thầm |
+| Fewer than, equal to, and more than one page | Neither drops the last page nor loops infinitely |
+| Server returns smaller page than requested | Adapter does not misinterpret outside contract |
+| Additions/deletions or filter changes during scan | Duplicates/skips understood and reconciliation works |
+| Two objects with similar names | Does not accidentally pick the first match |
+| Narrowly privileged caller | Inventory reflects actual visibility scope without over-reporting |
+| Token expires mid-job | Bounded refresh without token-request storms |
+| Timeout after mutation | Marked uncertain and reconciled before retrying |
+| Single object fails mid-batch | Other items retain clear states; no checkpoint loss |
+| Job restarts | Does not repeat unintended mutations or drop uncertain items |
+| Concurrent updates from elsewhere | Does not silently overwrite stale snapshots |
 
-Quản trị hàng loạt đáng tin cậy cần ba điều: chọn đúng đối tượng bằng định danh rõ ràng, duyệt dữ liệu với hiểu biết về giới hạn phân trang và ghi nhận kết quả từng thao tác có đối chiếu. Khi ba lớp này được giữ rõ, lỗi mạng hoặc một trang dữ liệu thay đổi không còn dễ biến thành bỏ sót hàng loạt hay thay đổi nhầm tài nguyên.
+Reliable bulk administration rests on three pillars: selecting exact targets via unambiguous identifiers, scanning data with awareness of pagination limits, and recording verified outcomes per operation. When these three layers stay crisp, network glitches or shifting data pages no longer turn into mass omissions or misapplied changes.

@@ -1,29 +1,29 @@
 # Schema owner
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương Database PAM của module Privileged Access Management (PAM), **schema owner** là chủ thể sở hữu một schema theo mô hình của hệ quản trị cơ sở dữ liệu. Đây là một quyền đặc biệt vì nó có thể tác động tới cấu trúc, phân quyền và khả năng vận hành của một vùng dữ liệu.
+In the Database PAM chapter of the Privileged Access Management (PAM) module, a **schema owner** is the principal that owns a schema according to the database management system's model. This is a special privilege because it can affect the structure, authorization, and operability of a data region.
 
-Không nên đồng nhất “ứng dụng dùng schema này” với “ứng dụng phải sở hữu schema”. Một ứng dụng có thể chỉ cần đọc hoặc ghi một số bảng, trong khi quyền sở hữu phục vụ quản trị vòng đời và triển khai thay đổi.
+Do not equate "the application uses this schema" with "the application must own the schema." An application may only need to read or write certain tables, whereas ownership serves lifecycle administration and change deployment.
 
-Bài học dùng PostgreSQL làm ví dụ kỹ thuật. Các hệ quản trị khác có mô hình schema, user và ownership khác nhau; không sao chép ngữ nghĩa PostgreSQL sang một sản phẩm khác chỉ vì cùng có từ schema.
+This lesson uses PostgreSQL as the technical example. Other database management systems have different schema, user, and ownership models; do not copy PostgreSQL semantics onto another product simply because both use the word schema.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt schema owner, object owner, quyền sử dụng và quyền tạo đối tượng.
-- Nhận diện tác động bảo mật của quyền sở hữu.
-- Tách owner role khỏi danh tính runtime và danh tính migration.
-- Tích hợp quyền owner với JIT, vault, kiểm soát phiên và phê duyệt thay đổi.
-- Kiểm kê ownership, membership và các quyền hiệu lực.
-- Quản lý việc chuyển owner, thu hồi và lưu bằng chứng.
+- Distinguish schema owner, object owner, usage privilege, and object creation privilege.
+- Identify the security impacts of ownership.
+- Separate the owner role from the runtime identity and migration identity.
+- Integrate owner privileges with JIT, vault, session control, and change approval.
+- Inventory ownership, membership, and effective privileges.
+- Manage ownership transfers, revocation, and evidence retention.
 
-Các câu lệnh bên dưới dành cho môi trường thử nghiệm được kiểm soát. Chúng minh họa thiết kế quyền, không phải một migration production hoàn chỉnh và không được thực thi tự động trong bài học.
+The statements below are intended for a controlled test environment. They illustrate privilege design, not a complete production migration, and are not executed automatically in this lesson.
 
-## 1. Schema owner là gì?
+## 1. What is a schema owner?
 
-Trong PostgreSQL, schema tổ chức các đối tượng có tên trong một database. Schema có thể chứa bảng, view, sequence, function và các loại đối tượng khác; mỗi đối tượng có quyền sở hữu riêng. Schema cũng không phải ranh giới cô lập cứng như một database riêng. [PostgreSQL: Schemas](https://www.postgresql.org/docs/current/ddl-schemas.html)
+In PostgreSQL, a schema organizes named objects within a database. A schema can contain tables, views, sequences, functions, and other object types; each object has its own ownership. Nor is a schema a hard isolation boundary like a separate database. [PostgreSQL: Schemas](https://www.postgresql.org/docs/current/ddl-schemas.html)
 
-Ví dụ:
+Example:
 
 ```text
 Database: appdb
@@ -41,134 +41,134 @@ Database: appdb
               Owner: fee_function_owner
 ```
 
-Trong ví dụ này, billing_owner sở hữu schema billing nhưng không vì thế trở thành owner của imported_invoice hoặc calculate_fee.
+In this example, billing_owner owns the billing schema, but does not thereby become the owner of imported_invoice or calculate_fee.
 
-Cần trả lời hai câu hỏi riêng:
+Two separate questions must be answered:
 
-1. Ai sở hữu vùng tên schema?
-2. Ai sở hữu từng đối tượng nằm trong vùng tên đó?
+1. Who owns the schema namespace?
+2. Who owns each object located inside that namespace?
 
-Một báo cáo chỉ hiển thị schema owner có thể bỏ sót các role vẫn sở hữu bảng hoặc function quan trọng.
+A report showing only the schema owner may miss roles that still own important tables or functions.
 
-### Ownership không phải tên đăng nhập
+### Ownership is not a login name
 
-Owner có thể là một role không được đăng nhập trực tiếp. Các principal được cho phép có thể sử dụng quyền của role đó theo cơ chế membership và kích hoạt phù hợp.
+An owner can be a role that cannot log in directly. Permitted principals can exercise that role's privileges through appropriate membership and activation mechanisms.
 
-PostgreSQL hỗ trợ role NOLOGIN; role này vẫn có thể giữ quyền và sở hữu đối tượng, nhưng không được dùng làm danh tính đăng nhập ban đầu. [PostgreSQL: CREATE ROLE](https://www.postgresql.org/docs/current/sql-createrole.html)
+PostgreSQL supports NOLOGIN roles; such a role can still hold privileges and own objects, but cannot be used as the initial login identity. [PostgreSQL: CREATE ROLE](https://www.postgresql.org/docs/current/sql-createrole.html)
 
-Vì vậy, không nhất thiết tạo một mật khẩu “schema owner” rồi đưa mật khẩu đó cho nhiều người. Có thể giữ ownership ở role ổn định và kiểm soát chặt những danh tính được sử dụng quyền của nó.
+Therefore, it is unnecessary to create a "schema owner" password and distribute that password to multiple people. Ownership can be kept on a stable role while tightly controlling which identities are allowed to exercise its privileges.
 
-## 2. Ownership khác quyền sử dụng như thế nào?
+## 2. How does ownership differ from usage privileges?
 
-Cần phân biệt các lớp:
+The following layers must be distinguished:
 
-| Khái niệm | Ý nghĩa trong mô hình PostgreSQL |
+| Concept | Meaning in the PostgreSQL model |
 |---|---|
-| Owner của schema | Sở hữu chính schema |
-| USAGE trên schema | Cho phép tra cứu và sử dụng đối tượng theo các quyền cần thiết khác |
-| CREATE trên schema | Cho phép tạo đối tượng trong schema |
-| Owner của bảng hoặc function | Sở hữu chính đối tượng đó |
-| SELECT, INSERT, UPDATE và quyền tương ứng | Cho phép một loại thao tác trên đối tượng |
-| Membership của role owner | Có thể mở đường sử dụng quyền của owner tùy cấu hình |
+| Schema owner | Owns the schema itself |
+| USAGE on schema | Allows looking up and using objects subject to other required privileges |
+| CREATE on schema | Allows creating objects inside the schema |
+| Table or function owner | Owns that specific object |
+| SELECT, INSERT, UPDATE, and corresponding privileges | Permits a specific type of operation on an object |
+| Membership in an owner role | May provide a path to use owner privileges depending on configuration |
 
-USAGE và CREATE là các quyền trên schema; chúng không thay thế quyền trên từng bảng hoặc function. Cú pháp GRANT cũng phân biệt cấp quyền đối tượng với cấp membership của role. [PostgreSQL: GRANT](https://www.postgresql.org/docs/current/sql-grant.html)
+USAGE and CREATE are privileges on the schema; they do not replace privileges on individual tables or functions. GRANT syntax also distinguishes granting object privileges from granting role membership. [PostgreSQL: GRANT](https://www.postgresql.org/docs/current/sql-grant.html)
 
-### Không suy luận quyền dữ liệu từ tên owner
+### Do not infer data privileges from the owner name
 
-Một schema owner không tự động có quyền SELECT trên mọi bảng do người khác sở hữu trong schema. Ngược lại, một runtime role có thể có SELECT trên bảng nhưng không có quyền sở hữu schema.
+A schema owner does not automatically have SELECT privilege on every table owned by others within the schema. Conversely, a runtime role may have SELECT on a table without owning the schema.
 
-Đây là khác biệt quan trọng giữa quản trị cấu trúc và truy cập dữ liệu.
+This is an important distinction between structural administration and data access.
 
-Tuy nhiên, không có quyền đọc mọi bảng không có nghĩa schema owner là quyền ít rủi ro. Nó vẫn có thể gây tác động nghiêm trọng tới tính toàn vẹn và khả dụng.
+However, lacking read privilege on every table does not mean schema owner is a low-risk privilege. It can still severely impact integrity and availability.
 
-### Không biến owner thành một role “chỉ đọc” bằng REVOKE thông thường
+### Do not turn an owner into a "read-only" role with ordinary REVOKE
 
-Trong PostgreSQL, quyền sửa hoặc hủy đối tượng gắn với ownership. Owner cũng có khả năng cấp lại quyền thông thường của đối tượng mình sở hữu. Vì vậy, thu hồi một quyền dữ liệu khỏi chính owner không tạo ra ranh giới tương đương việc loại bỏ ownership. [PostgreSQL: Privileges](https://www.postgresql.org/docs/current/ddl-priv.html)
+In PostgreSQL, the right to modify or drop an object is tied to ownership. The owner can also re-grant ordinary privileges on objects they own. Therefore, revoking a data privilege from the owner itself does not create a boundary equivalent to removing ownership. [PostgreSQL: Privileges](https://www.postgresql.org/docs/current/ddl-priv.html)
 
-Nếu yêu cầu là một principal chỉ được đọc dữ liệu, hãy cấp quyền đọc phù hợp. Không cấp owner rồi hy vọng vài REVOKE sẽ biến nó thành tài khoản chỉ đọc.
+If the requirement is for a principal to only read data, grant the appropriate read privilege. Do not grant owner and hope a few REVOKE statements will turn it into a read-only account.
 
-## 3. Vì sao schema owner thuộc phạm vi PAM?
+## 3. Why is schema owner within PAM scope?
 
-### 3.1. Tác động tới khả dụng và phụ thuộc
+### 3.1. Impact on availability and dependencies
 
-PostgreSQL cho phép schema owner xóa schema cùng các đối tượng bên trong theo cơ chế tương ứng, kể cả khi owner không sở hữu một số đối tượng đó. CASCADE còn có thể ảnh hưởng các đối tượng phụ thuộc ngoài schema. [PostgreSQL: DROP SCHEMA](https://www.postgresql.org/docs/current/sql-dropschema.html)
+PostgreSQL allows a schema owner to drop the schema along with the objects inside it under the corresponding mechanism, even when the owner does not own some of those objects. CASCADE can also affect dependent objects outside the schema. [PostgreSQL: DROP SCHEMA](https://www.postgresql.org/docs/current/sql-dropschema.html)
 
-Điều này cho thấy một khác biệt:
+This highlights a key distinction:
 
 ```text
-Không sở hữu một bảng
-    không đồng nghĩa
-Không thể làm bảng đó mất khả dụng thông qua vòng đời schema
+Not owning a table
+    does not mean
+Unable to make that table unavailable through the schema lifecycle
 ```
 
-Vì vậy, quản lý owner phải xét cả phạm vi phụ thuộc, không chỉ danh sách bảng mà role đọc được.
+Therefore, owner management must examine dependency scope as well, not just the list of tables the role can read.
 
-### 3.2. Quyền tạo đối tượng có thể tác động đường thực thi
+### 3.2. Object creation privilege can affect execution paths
 
-Nếu một schema được dùng trong search_path, quyền tạo đối tượng trong schema đó có thể ảnh hưởng cách tên không đầy đủ được phân giải. Vì thế, cần xem ai được CREATE trong các schema mà mã đặc quyền tin cậy. [PostgreSQL: Schema Search Path](https://www.postgresql.org/docs/current/ddl-schemas.html#DDL-SCHEMAS-PATH)
+If a schema is used in search_path, the privilege to create objects in that schema can affect how unqualified names are resolved. Therefore, examine who is permitted to CREATE in schemas trusted by privileged code. [PostgreSQL: Schema Search Path](https://www.postgresql.org/docs/current/ddl-schemas.html#DDL-SCHEMAS-PATH)
 
-Trong thiết kế PAM, quyền tạo đối tượng không nên được coi là một tiện ích phát triển vô hại. Cần đánh giá nó cùng các function, view, migration và ứng dụng sử dụng schema.
+In PAM design, object creation privilege should not be treated as a harmless developer convenience. It must be evaluated alongside functions, views, migrations, and applications using the schema.
 
-### 3.3. Owner có thể là điểm tập trung quyền
+### 3.3. An owner can be a point of privilege concentration
 
-Nếu cùng một role sở hữu schema, mọi bảng và nhiều function chạy quyền cao, việc được sử dụng role đó có phạm vi ảnh hưởng lớn.
+If the same role owns the schema, all tables, and many high-privilege functions, being able to assume that role carries a large blast radius.
 
-Điều đó không có nghĩa mọi hệ thống đều phải tách owner cho từng bảng. Nó có nghĩa lựa chọn mức gom nhóm ownership phải dựa trên nhiệm vụ và ranh giới tin cậy.
+That does not mean every system must assign a separate owner per table. It means the choice of ownership grouping granularity must be based on tasks and trust boundaries.
 
-Một owner role chung cho mọi ứng dụng trong cùng database có thể khiến một nhiệm vụ migration nhỏ trở thành quyền tác động tới nhiều miền nghiệp vụ.
+A shared owner role for all applications in the same database can turn a small migration task into a privilege affecting multiple business domains.
 
-## 4. Thiết kế ba lớp danh tính
+## 4. Three-tier identity design
 
-Một mô hình thường rõ ràng là tách:
+A generally clear model separates:
 
 ```text
 Owner role
-  - Sở hữu schema và các đối tượng thuộc phạm vi được giao
-  - Không đăng nhập trực tiếp
-  - Không dùng làm danh tính runtime
+  - Owns the schema and objects within the assigned scope
+  - Does not log in directly
+  - Not used as a runtime identity
 
 Migration identity
-  - Xác thực riêng
-  - Chỉ được dùng quyền owner trong luồng triển khai được phép
-  - Gắn với job, thay đổi và bằng chứng
+  - Authenticates separately
+  - Allowed to use owner privileges only in authorized deployment flows
+  - Tied to job, change, and evidence
 
 Runtime identity
-  - Xác thực cho ứng dụng
-  - Chỉ có quyền dữ liệu cần thiết
-  - Không có đường sử dụng owner
+  - Authenticates for the application
+  - Holds only necessary data privileges
+  - Has no path to assume owner
 ```
 
 ### Owner role
 
-Role này là chủ thể sở hữu ổn định theo vòng đời hệ thống, thay vì một tài khoản cá nhân dễ biến mất khi nhân sự thay đổi.
+This role serves as a stable owning principal across the system lifecycle, rather than a personal account that easily disappears when staff change.
 
-Tổ chức cần xác định ai chịu trách nhiệm nghiệp vụ và ai quản trị quyền sử dụng owner. Tên role không tự là chủ sở hữu có trách nhiệm; phải có người hoặc nhóm phụ trách trong danh mục quản trị.
+The organization must define who bears business accountability and who administers owner usage privileges. A role name is not by itself an accountable owner; a specific person or group must be assigned in the governance catalog.
 
 ### Migration identity
 
-Danh tính migration dùng để thực hiện thay đổi đã được phê duyệt. Nó không nên là credential runtime đang nằm trong mọi instance của ứng dụng.
+The migration identity is used to execute approved changes. It should not be the runtime credential embedded in every instance of the application.
 
-Quyền dùng owner có thể được mở theo job hoặc cửa sổ thay đổi. Khi có khả năng giới hạn thao tác bằng một runner hoặc runbook, có thể áp dụng JEA để giảm phạm vi thực thi.
+Privilege to assume owner can be opened per job or change window. Where operations can be constrained via a runner or runbook, JEA can be applied to reduce execution scope.
 
 ### Runtime identity
 
-Runtime chỉ cần những thao tác phục vụ chức năng. Nếu ứng dụng chỉ đọc một view, không cấp toàn bộ DML trên mọi bảng chỉ vì cùng schema.
+Runtime only needs the operations serving its functionality. If an application only reads one view, do not grant full DML on all tables merely because they share a schema.
 
-Một lỗi SQL injection hoặc lộ credential runtime sẽ có hậu quả nghiêm trọng hơn nếu runtime được quyền owner. Tách danh tính không loại bỏ lỗ hổng ứng dụng nhưng giúp giới hạn những gì credential đó có thể làm.
+An SQL injection vulnerability or compromised runtime credential will have far worse consequences if runtime holds owner privileges. Separating identities does not eliminate application vulnerabilities, but it limits what that credential can do.
 
-### Membership là một đường đặc quyền
+### Membership is a privilege path
 
-NOLOGIN không làm role owner vô hại nếu nhiều principal có thể kế thừa hoặc SET ROLE sang nó.
+NOLOGIN does not render an owner role harmless if multiple principals can inherit or SET ROLE into it.
 
-Cần quản lý cả membership trực tiếp, membership qua role trung gian và quyền cấp lại membership. Một bản ghi owner role không có mật khẩu chưa chứng minh quyền owner đã được kiểm soát.
+Manage direct membership, membership through intermediate roles, and privileges to re-grant membership. A record showing an owner role has no password does not prove owner privileges are controlled.
 
-## 5. Ví dụ PostgreSQL trong database thử nghiệm
+## 5. PostgreSQL example in a test database
 
-Ví dụ dùng các tên bắt đầu bằng lab_. Chỉ thực hiện trong database học tập bằng principal có quyền phù hợp.
+The example uses names starting with lab_. Execute only in a learning database using a principal with appropriate privileges.
 
-Phần xác thực kết nối không được cấu hình bằng mật khẩu nhúng trong script. Khi thực hành thật, dùng cơ chế được môi trường cho phép và quản lý secret riêng.
+Connection authentication is not configured with passwords embedded in scripts. In real practice, use mechanisms permitted by the environment and manage secrets separately.
 
-### 5.1. Tạo các vai trò tách biệt
+### 5.1. Create separated roles
 
 ```sql
 CREATE ROLE lab_billing_owner
@@ -187,28 +187,28 @@ REVOKE ALL ON SCHEMA lab_billing FROM PUBLIC;
 GRANT USAGE ON SCHEMA lab_billing TO lab_billing_runtime;
 ```
 
-Đây là một database lab sạch với role mới. Script không tự kiểm tra trùng tên, không quản lý credential và không bao phủ cấu hình kết nối, mạng hay quyền từ những role khác.
+This assumes a clean lab database with new roles. The script does not check for name collisions, manage credentials, or cover connection, network, or privilege configuration from other roles.
 
-Runtime không được cấp membership của lab_billing_owner.
+Runtime is not granted membership in lab_billing_owner.
 
-### 5.2. Cho phép migrator kích hoạt owner một cách tường minh
+### 5.2. Allow migrator to explicitly activate owner
 
-Ví dụ sau dùng membership option của PostgreSQL hỗ trợ INHERIT, SET và ADMIN. Phải đối chiếu phiên bản đang triển khai:
+The following example uses PostgreSQL membership options supporting INHERIT, SET, and ADMIN. Verify against the deployed version:
 
 ```sql
 GRANT lab_billing_owner TO lab_billing_migrator
     WITH INHERIT FALSE, SET TRUE, ADMIN FALSE;
 ```
 
-Ý định thiết kế là migrator không tự nhận quyền owner qua membership này trong hoạt động thông thường, có thể chủ động SET ROLE khi được phép và không được dùng ADMIN của membership này để cấp tiếp.
+The design intent is that migrator does not automatically inherit owner privileges through this membership during normal operations, can deliberately SET ROLE when authorized, and cannot use ADMIN on this membership to grant it further.
 
-Đây vẫn là một membership tồn tại sau câu GRANT. Nó không có thời hạn JIT chỉ vì migrator dùng SET ROLE. Trong production, controller hoặc quy trình cấp quyền cần quản lý thời điểm tạo, kết thúc và xác minh membership theo thiết kế.
+This remains a persistent membership after the GRANT statement. It does not have a JIT expiration merely because migrator uses SET ROLE. In production, a controller or privilege-granting workflow must manage when membership is created, terminated, and verified according to the design.
 
-PostgreSQL phân biệt việc kế thừa quyền với khả năng SET ROLE; quyền sử dụng membership phụ thuộc các option và đường membership liên quan. [PostgreSQL: SET ROLE](https://www.postgresql.org/docs/current/sql-set-role.html)
+PostgreSQL distinguishes privilege inheritance from SET ROLE capability; membership usage privileges depend on the options and relevant membership paths. [PostgreSQL: SET ROLE](https://www.postgresql.org/docs/current/sql-set-role.html)
 
-### 5.3. Tạo đối tượng dưới đúng owner
+### 5.3. Create objects under the right owner
 
-Trong một kết nối lab thực sự xác thực bằng lab_billing_migrator và đã được cấp quyền cần thiết:
+In a lab connection genuinely authenticated as lab_billing_migrator and granted the required privileges:
 
 ```sql
 SELECT session_user, current_user;
@@ -230,13 +230,13 @@ GRANT SELECT, INSERT, UPDATE
 RESET ROLE;
 ```
 
-Điểm cần quan sát là danh tính phiên gốc và danh tính thực thi có thể khác nhau sau SET ROLE. Đồng thời, cần xác minh owner thực tế của bảng, không chỉ tin rằng schema đã có owner mong muốn.
+Note that the original session identity and the execution identity can differ after SET ROLE. Also verify the actual owner of the table, rather than assuming that because the schema has the desired owner, the table automatically does.
 
-Không dùng cùng một kết nối quản trị mạnh để kết luận runtime không thể SET ROLE. Principal quản trị có thể vẫn có khả năng chuyển role ngoài những quyền mà runtime thật có. Các phép kiểm tra từ chối phải dùng đúng danh tính cần kiểm chứng.
+Do not use the same high-privilege administrative connection to conclude that runtime cannot SET ROLE. An administrative principal may still be able to switch roles beyond the privileges real runtime possesses. Denial tests must use the exact identity being verified.
 
-### 5.4. Thiết kế quyền cho đối tượng tương lai
+### 5.4. Design privileges for future objects
 
-Một migration tạo thêm bảng cần tạo dưới owner mong muốn và có ACL phù hợp. Có thể đặt default privileges cho role tạo đối tượng:
+A migration that creates additional tables needs to create them under the intended owner with appropriate ACLs. Default privileges can be configured for the object-creating role:
 
 ```sql
 SET ROLE lab_billing_owner;
@@ -249,13 +249,13 @@ ALTER DEFAULT PRIVILEGES
 RESET ROLE;
 ```
 
-Default privileges áp dụng cho đối tượng tạo trong tương lai, không sửa ACL của đối tượng đã tồn tại. Chúng gắn với role tạo đối tượng; không tự áp dụng chỉ vì schema thuộc role đó. [PostgreSQL: ALTER DEFAULT PRIVILEGES](https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html)
+Default privileges apply to objects created in the future; they do not modify ACLs of existing objects. They are tied to the role creating the object; they do not apply automatically simply because the schema belongs to that role. [PostgreSQL: ALTER DEFAULT PRIVILEGES](https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html)
 
-Ví dụ chỉ xử lý một tập quyền bảng. Sequence, function, view và các loại đối tượng khác cần được đánh giá theo nhu cầu thực tế. Không tự thêm mọi quyền chỉ để làm hết một thông báo permission denied.
+The example addresses only one set of table privileges. Sequences, functions, views, and other object types must be evaluated according to actual need. Do not automatically add every privilege simply to make a permission denied message go away.
 
-## 6. Kiểm kê owner của schema và đối tượng
+## 6. Inventorying schema and object owners
 
-Một kiểm tra schema owner có thể dùng catalog:
+A schema owner check can use the catalog:
 
 ```sql
 SELECT
@@ -265,9 +265,9 @@ FROM pg_catalog.pg_namespace AS n
 WHERE n.nspname = 'lab_billing';
 ```
 
-pg_namespace lưu định danh schema, owner và ACL của schema. [PostgreSQL: pg_namespace](https://www.postgresql.org/docs/current/catalog-pg-namespace.html)
+pg_namespace stores schema identifiers, owners, and schema ACLs. [PostgreSQL: pg_namespace](https://www.postgresql.org/docs/current/catalog-pg-namespace.html)
 
-Tiếp theo cần kiểm tra các đối tượng quan hệ bên trong:
+Next, inspect relational objects inside:
 
 ```sql
 SELECT
@@ -283,13 +283,13 @@ WHERE n.nspname = 'lab_billing'
 ORDER BY c.relkind, c.relname;
 ```
 
-pg_class chứa nhiều loại relation và owner tương ứng. Câu truy vấn trên chọn một số loại để minh họa; nó không phải danh mục mọi đối tượng database. [PostgreSQL: pg_class](https://www.postgresql.org/docs/current/catalog-pg-class.html)
+pg_class contains many relation types and their owners. The query above selects a few types for illustration; it is not a catalog of all database objects. [PostgreSQL: pg_class](https://www.postgresql.org/docs/current/catalog-pg-class.html)
 
-Để kiểm kê hoàn chỉnh, cần bổ sung những loại phù hợp với hệ thống, chẳng hạn routine và type, cùng ACL, default privileges và membership.
+For a complete inventory, add types appropriate to the system, such as routines and types, along with ACLs, default privileges, and memberships.
 
-### Phân biệt ownership với quyền hiệu lực
+### Distinguish ownership from effective privileges
 
-Có thể kiểm tra một số quyền cụ thể:
+Specific privileges can be checked:
 
 ```sql
 SELECT
@@ -307,309 +307,309 @@ SELECT
     ) AS can_truncate_invoice;
 ```
 
-Các hàm hỏi quyền giúp kiểm tra hành động cụ thể, nhưng một kết quả SELECT đúng không chứng minh runtime không có đường ownership hoặc quyền khác. [PostgreSQL: System Information Functions](https://www.postgresql.org/docs/current/functions-info.html)
+Privilege inquiry functions help check specific actions, but a true SELECT result does not prove runtime has no ownership path or other privileges. [PostgreSQL: System Information Functions](https://www.postgresql.org/docs/current/functions-info.html)
 
-Danh mục PAM nên lưu cả owner mong muốn, owner quan sát, đường sử dụng owner và người chịu trách nhiệm xử lý khi phát hiện lệch cấu hình.
+The PAM catalog should store expected owner, observed owner, owner usage paths, and the accountable person for handling detected configuration drift.
 
-## 7. Quy trình PAM cho việc sử dụng schema owner
+## 7. PAM workflow for schema owner usage
 
-Không nên cấp quyền owner theo lý do chung “cần sửa database”. Một yêu cầu cần gắn với công việc xác định:
+Owner privileges should not be granted for a generic reason like "need to fix the database." A request must be tied to a defined task:
 
 ```text
-Yêu cầu:
-  người hoặc workload yêu cầu
+Request:
+  requesting person or workload
   cluster / instance / database
-  schema và owner role đích
-  migration hoặc runbook được duyệt
-  artifact hoặc revision cần thực thi
-  thời điểm bắt đầu và deadline
-  tác động dữ liệu và phụ thuộc
-  người phê duyệt
-  cách kết thúc quyền và xác minh
+  target schema and owner role
+  approved migration or runbook
+  artifact or revision to execute
+  start time and deadline
+  data impact and dependencies
+  approver
+  method to terminate privilege and verify
 ```
 
-Một ticket không tự tạo giới hạn kỹ thuật. Nếu runner có thể thực hiện SQL tùy ý bằng owner, nó vẫn có phạm vi thực thi của owner dù ticket chỉ nói “thêm một cột”.
+A ticket does not by itself create a technical restriction. If the runner can execute arbitrary SQL as owner, it still has owner execution scope even if the ticket only says "add one column."
 
-### Luồng đề xuất
+### Proposed workflow
 
-1. Tạo kế hoạch thay đổi với đúng database và schema.
-2. Kiểm tra quyền cần thiết, phụ thuộc và khả năng phục hồi.
-3. Người có thẩm quyền duyệt đúng revision của kế hoạch.
-4. PAM mở đường thực thi cho danh tính riêng của job hoặc người vận hành.
-5. Runner xác minh instance, database, schema và role hiện hành.
-6. Thực hiện artifact đã được duyệt.
-7. Đối soát kết quả, ownership và ACL.
-8. Chặn sử dụng mới, thu hồi quyền tạm và xử lý phiên.
-9. Lưu bằng chứng và các ngoại lệ chưa hoàn tất.
+1. Create a change plan specifying the exact database and schema.
+2. Check required privileges, dependencies, and recoverability.
+3. Authorized approver approves the exact revision of the plan.
+4. PAM opens the execution path for the dedicated identity of the job or operator.
+5. Runner verifies the instance, database, schema, and current role.
+6. Execute the approved artifact.
+7. Reconcile results, ownership, and ACLs.
+8. Block new usage, revoke temporary privileges, and handle sessions.
+9. Store evidence and any incomplete exceptions.
 
-Nếu thay script sau phê duyệt, phải áp dụng lại điều kiện duyệt tương ứng. Không chỉ so sánh tên file; cùng tên migration có thể chứa nội dung khác.
+If a script is modified after approval, the corresponding approval conditions must be re-applied. Do not compare only file names; the same migration filename can contain different contents.
 
-### JIT và JEA giải quyết hai vấn đề khác nhau
+### JIT and JEA solve two different problems
 
-JIT giới hạn thời điểm được dùng owner. JEA giới hạn nhiệm vụ và giao diện thao tác.
+JIT limits when owner can be used. JEA limits the tasks and operational interface.
 
-Một người có thể chỉ được bấm chạy một artifact đã xác định thay vì nhận một shell SQL mở. Tuy vậy, runner, tham số và nguồn artifact phải được bảo vệ. Nếu người dùng có thể thay artifact hoặc chèn SQL qua tham số, giới hạn giao diện có thể không còn ý nghĩa.
+A person may only be allowed to trigger a specific defined artifact rather than receiving an open SQL shell. However, the runner, parameters, and artifact source must be protected. If the user can swap the artifact or inject SQL via parameters, the interface restriction may lose its meaning.
 
-Không đưa credential owner vào một terminal chỉ để chạy một tác vụ mà hệ thống có thể thực thi an toàn hơn qua danh tính job riêng.
+Do not hand an owner credential to a terminal just to run a task that the system could execute more safely via a dedicated job identity.
 
-## 8. Vault, credential và danh tính owner
+## 8. Vault, credentials, and owner identity
 
-### Không nhất thiết có secret cho owner role
+### An owner role does not necessarily have a secret
 
-Với owner NOLOGIN, secret thường thuộc danh tính đăng nhập hoặc một tích hợp xác thực, không thuộc chính role owner.
+With a NOLOGIN owner, secrets usually belong to the login identity or an authentication integration, not to the owner role itself.
 
-Cần quản lý tách biệt:
+Manage separately:
 
-- Credential để mở kết nối database.
-- Membership hoặc cơ chế được dùng để chuyển sang owner.
-- Quyền điều khiển runner và job.
-- Quyền sửa cấu hình PAM và nơi lưu secret.
+- Credentials for opening the database connection.
+- Membership or mechanism used to switch to owner.
+- Permissions controlling runners and jobs.
+- Permissions to modify PAM configuration and secret storage.
 
-Thay mật khẩu của migrator không tự thay owner của schema. Chuyển ownership cũng không tự làm credential bị lộ mất khả năng truy cập những nơi khác.
+Changing the migrator's password does not automatically change schema ownership. Transferring ownership also does not automatically revoke a compromised credential's ability to access other places.
 
-### Khi có credential dài hạn
+### When long-lived credentials exist
 
-Nếu một tích hợp cần credential dài hạn, phải xác định chủ sở hữu, nơi lưu, quyền lấy, rotation và quy trình xử lý lộ lọt. Không ghi credential vào migration repository, log triển khai hoặc ticket.
+If an integration requires long-lived credentials, define the owner, storage location, retrieval permissions, rotation, and compromise response procedure. Do not record credentials in migration repositories, deployment logs, or tickets.
 
-Không dùng cùng credential migration cho nhiều ứng dụng và môi trường nếu điều đó làm mất khả năng giới hạn phạm vi và quy trách nhiệm.
+Do not reuse the same migration credential across multiple applications and environments if doing so removes the ability to limit scope and enforce accountability.
 
-### Credential ngắn hạn vẫn có thể mang quyền quá rộng
+### Short-lived credentials can still carry overly broad privileges
 
-Thời hạn ngắn chỉ giảm một phần cửa sổ sử dụng. Một credential còn sống ít phút nhưng có đường sang owner của mọi schema vẫn có thể tạo thay đổi lâu dài.
+Short duration reduces only part of the usage window. A credential that lives for a few minutes yet has a path to the owner of all schemas can still make persistent changes.
 
-Thiết kế cần giới hạn database, owner role và công việc, đồng thời rà soát những đường có thể mở thêm quyền trong cửa sổ đó.
+The design must restrict the database, owner role, and task, while reviewing paths that could grant additional privileges during that window.
 
-## 9. Bảo vệ function đặc quyền và search_path
+## 9. Protecting privileged functions and search_path
 
-Schema thường chứa mã thực thi dưới dạng function hoặc procedure. Vì vậy, inventory owner không nên chỉ liệt kê bảng.
+Schemas often contain executable code in the form of functions or procedures. Therefore, an owner inventory should not list only tables.
 
-Trong PostgreSQL, SECURITY DEFINER chạy function với quyền của function owner. Tài liệu yêu cầu thận trọng với search_path và quyền EXECUTE, đặc biệt tránh schema mà chủ thể không đáng tin có thể ghi vào. [PostgreSQL: CREATE FUNCTION](https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY)
+In PostgreSQL, SECURITY DEFINER runs a function with the privileges of the function owner. Documentation advises caution with search_path and EXECUTE privileges, especially avoiding schemas where untrusted principals can write. [PostgreSQL: CREATE FUNCTION](https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY)
 
-### Các câu hỏi thiết kế
+### Design questions
 
-- Ai là owner của function?
-- Ai được sửa định nghĩa function?
-- Ai được EXECUTE?
-- Function dùng tên đầy đủ hay phụ thuộc search_path nào?
-- Có dynamic SQL hoặc đầu vào ảnh hưởng tên đối tượng không?
-- Có thể truy cập secret, dữ liệu hoặc hệ thống khác không?
-- Việc đổi owner có làm thay đổi phạm vi thực thi không?
+- Who is the owner of the function?
+- Who is allowed to alter the function definition?
+- Who has EXECUTE?
+- Does the function use qualified names or depend on any search_path?
+- Is there dynamic SQL or input affecting object names?
+- Can it access secrets, data, or other systems?
+- Does changing the owner alter the execution scope?
 
-Không cấp runtime quyền owner của function chỉ để nó gọi function. Quyền gọi và quyền thay đổi logic là hai khả năng khác nhau.
+Do not grant runtime ownership of a function just so it can call the function. Call privilege and logic-modification privilege are two distinct capabilities.
 
-### Khi dùng function như giao diện JEA
+### When using a function as a JEA interface
 
-Một function có thể cung cấp thao tác hẹp thay vì trao owner trực tiếp. Để mô hình này có ý nghĩa, cần:
+A function can provide a narrow operation instead of handing out owner directly. For this model to be meaningful, it needs:
 
-1. Giới hạn chức năng và đầu vào.
-2. Xác minh phạm vi nghiệp vụ.
-3. Bảo vệ định nghĩa và owner của function.
-4. Quản lý quyền EXECUTE.
-5. Dùng cách phân giải tên đối tượng phù hợp.
-6. Không để đầu vào biến thành SQL tùy ý.
-7. Ghi bằng chứng mà không lộ dữ liệu nhạy cảm.
+1. Restricted functionality and inputs.
+2. Business scope verification.
+3. Protection of the function's definition and owner.
+4. Management of EXECUTE privileges.
+5. Appropriate object name resolution.
+6. Prevention of inputs becoming arbitrary SQL.
+7. Evidence logging without exposing sensitive data.
 
-Một function có tham số “SQL cần chạy” rồi thực thi dưới quyền owner không phải một giao diện quản trị hẹp.
+A function taking a "SQL to run" parameter and executing it under owner privileges is not a narrow administrative interface.
 
-### Không dựa vào cấu hình mặc định mà không kiểm tra
+### Do not rely on default settings without checking
 
-Một database cũ, database được restore và database mới có thể có lịch sử ACL khác nhau. Hãy kiểm tra quyền thực tế trên schema dùng chung, routine và default privileges.
+An old database, a restored database, and a new database can have different ACL histories. Check actual privileges on shared schemas, routines, and default privileges.
 
-Không coi việc một câu lệnh chạy thành công là bằng chứng search_path và quyền tạo đối tượng đã an toàn.
+Do not treat the fact that a statement runs successfully as proof that search_path and object creation privileges are safe.
 
-## 10. Schema owner, table owner và RLS
+## 10. Schema owner, table owner, and RLS
 
-RLS, Row-Level Security, giới hạn truy cập theo hàng theo policy của bảng. Trong PostgreSQL, table owner thường không chịu RLS theo cách của runtime thông thường; FORCE ROW LEVEL SECURITY thay đổi một phần hành vi này, trong khi superuser và BYPASSRLS có cơ chế riêng. [PostgreSQL: Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)
+RLS, Row-Level Security, restricts row access according to table policies. In PostgreSQL, table owners normally do not undergo RLS in the same way as ordinary runtime; FORCE ROW LEVEL SECURITY changes part of this behavior, while superuser and BYPASSRLS have separate mechanisms. [PostgreSQL: Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)
 
-Điểm cần phân biệt:
+Points to distinguish:
 
 ```text
 Schema owner
-    khác
+    differs from
 Table owner
-    khác
-Runtime role có quyền dữ liệu và chịu policy hàng
+    differs from
+Runtime role with data privileges subject to row policies
 ```
 
-Nếu cùng billing_owner sở hữu schema và các bảng, việc kích hoạt role ấy mang cả hai nhóm khả năng. Không được mô tả phiên migration như một phiên runtime chịu đầy đủ mọi giới hạn dữ liệu chỉ vì ứng dụng bình thường dùng RLS.
+If the same billing_owner owns both the schema and the tables, activating that role brings both sets of capabilities. Do not describe a migration session as a runtime session subject to all data restrictions merely because the normal application uses RLS.
 
-### RLS không thay thế việc kiểm soát owner
+### RLS does not replace owner control
 
-Một principal có khả năng quản trị bảng cần được đánh giá như chủ thể đặc quyền. Không dựa vào một policy hàng hiện tại để chứng minh nó không thể tác động dữ liệu hoặc cấu hình bảo vệ.
+A principal with table-administration capability must be evaluated as a privileged actor. Do not rely on an existing row policy to prove it cannot affect data or protective configuration.
 
-Ngược lại, đừng kết luận một schema owner riêng biệt tự động bỏ qua RLS của mọi bảng do người khác sở hữu. Phải kiểm tra đúng table owner, thuộc tính role, membership và quyền thực tế.
+Conversely, do not conclude that a separate schema owner automatically bypasses RLS on every table owned by others. Check the exact table owner, role attributes, memberships, and effective privileges.
 
-### Bài học cho hệ thống nhiều tenant
+### Lesson for multi-tenant systems
 
-Nếu ứng dụng dùng một schema chung và RLS để tách tenant, runtime không nên vì tiện migration mà sử dụng owner của các bảng đó.
+If an application uses a shared schema and RLS to isolate tenants, runtime should not use the owner of those tables for migration convenience.
 
-Nếu tổ chức dùng schema theo tenant, phải kiểm soát đường đi giữa các schema. Tên tenant trong schema không tự giới hạn quyền của một owner role được cấp trên nhiều vùng.
+If an organization uses per-tenant schemas, paths across schemas must be controlled. Tenant names in schema names do not by themselves restrict the privileges of an owner role granted across multiple regions.
 
-Cả hai cách đều cần ranh giới quyền được kiểm chứng, thay vì dựa vào quy ước đặt tên.
+Both approaches require verified privilege boundaries rather than relying on naming conventions.
 
-## 11. Chuyển ownership và thay đổi nhân sự
+## 11. Ownership transfer and personnel changes
 
-### Không để tài khoản cá nhân giữ ownership lâu dài ngoài ý định
+### Do not let personal accounts hold unintended long-term ownership
 
-Một developer tạo bảng dưới tài khoản của mình có thể trở thành owner thực tế của bảng. Khi người đó chuyển nhóm, việc xóa quyền truy cập trong một hệ thống khác không tự sửa ownership tại database.
+A developer creating a table under their own account can become the actual owner of the table. When that person changes teams, removing access in another system does not automatically fix ownership in the database.
 
-Mô hình owner role ổn định giúp giảm phụ thuộc nhân sự, nhưng phải kiểm tra migration có thực sự tạo đối tượng dưới đúng role không.
+A stable owner role model reduces personnel dependency, but you must verify that migrations actually create objects under the right role.
 
-### Chuyển schema owner không đồng nghĩa chuyển owner mọi đối tượng
+### Transferring schema owner does not mean transferring all object owners
 
-ALTER SCHEMA có thao tác đổi owner của chính schema. Điều kiện và quyền thực thi được quy định riêng. [PostgreSQL: ALTER SCHEMA](https://www.postgresql.org/docs/current/sql-alterschema.html)
+ALTER SCHEMA has an operation to change the owner of the schema itself. Conditions and execution privileges are defined separately. [PostgreSQL: ALTER SCHEMA](https://www.postgresql.org/docs/current/sql-alterschema.html)
 
-Một kế hoạch chuyển ownership cần có bản đồ riêng:
+An ownership transfer plan needs a separate map:
 
 ```text
 Schema billing:
-  owner cũ --> owner mới
+  old owner --> new owner
 
 Table billing.invoice:
-  owner cũ --> owner được chọn
+  old owner --> selected owner
 
 Function billing.calculate_fee(...):
-  owner cũ --> owner được chọn
+  old owner --> selected owner
 
 Default privileges:
-  cấu hình tạo đối tượng tương lai được rà soát riêng
+  future object creation configuration reviewed separately
 
 Membership:
-  đường sử dụng owner cũ và mới được rà soát riêng
+  old and new owner usage paths reviewed separately
 ```
 
-Không suy luận từ một lệnh đổi schema owner rằng toàn bộ bảng, routine, default privileges và đường membership đã được chuyển như ý định.
+Do not infer from a single schema-owner change command that all tables, routines, default privileges, and membership paths have been transferred as intended.
 
-### Quy trình chuyển đổi đề xuất
+### Proposed transfer procedure
 
-1. Chụp inventory ownership và ACL trước thay đổi.
-2. Xác định đối tượng cần chuyển và đối tượng có chủ sở hữu khác một cách hợp lệ.
-3. Kiểm tra function đặc quyền, RLS và phụ thuộc ứng dụng.
-4. Chuẩn bị role đích và đường quản trị cần thiết.
-5. Thực hiện những thay đổi đã được duyệt.
-6. Đọc lại ownership của schema và các loại đối tượng liên quan.
-7. Kiểm tra runtime, migration và các trường hợp từ chối.
-8. Xử lý owner cũ, membership và credential theo phạm vi đã xác định.
-9. Lưu khác biệt giữa trước và sau.
+1. Capture ownership and ACL inventory before the change.
+2. Identify objects to transfer and objects legitimately having different owners.
+3. Check privileged functions, RLS, and application dependencies.
+4. Prepare target roles and required administrative paths.
+5. Execute approved changes.
+6. Read back ownership of the schema and relevant object types.
+7. Test runtime, migration, and denial cases.
+8. Handle old owner, memberships, and credentials per defined scope.
+9. Record before-and-after differences.
 
-Tránh một lệnh xử lý ownership diện rộng chỉ vì tên role cũ xuất hiện trong một schema. Role đó có thể sở hữu đối tượng hợp lệ ở vùng khác. Phải xác định đúng phạm vi trước.
+Avoid a broad ownership-reassignment command simply because an old role name appears in one schema. That role might legitimately own objects in another region. Determine the exact scope first.
 
-### Restore và clone
+### Restore and clone
 
-Sau restore hoặc clone, role, mapping owner và ACL cần được đối soát với môi trường đích. Một bản sao phục vụ thử nghiệm không nên giữ nguyên đường quyền production chỉ vì công cụ phục hồi tạo được đối tượng.
+After restore or clone, roles, owner mappings, and ACLs must be reconciled against the target environment. A copy meant for testing should not retain production privilege paths simply because the recovery tool created the objects.
 
-Không chỉ kiểm tra “ứng dụng khởi động được”. Hãy kiểm tra ai sở hữu và ai có thể sử dụng quyền sau phục hồi.
+Do not merely check "the application starts up." Check who owns objects and who can exercise privileges after recovery.
 
-## 12. Kết thúc quyền và xử lý phiên
+## 12. Terminating privileges and handling sessions
 
-Trong một luồng JIT, cần tách:
+In a JIT workflow, separate:
 
-- Ngừng cho phép tạo kết nối hoặc kích hoạt mới.
-- Thu hồi membership hoặc grant tạm.
-- Xử lý những phiên còn sống.
-- Đối soát thay đổi đã được commit.
-- Điều tra những đường quyền mới được tạo trong cửa sổ owner.
+- Stopping permission to create new connections or activations.
+- Revoking temporary membership or grants.
+- Handling still-live sessions.
+- Reconciling committed changes.
+- Investigating new privilege paths created during the owner window.
 
-Không mặc định thay đổi một bản ghi PAM hoặc một membership đã kết thúc mọi hoạt động đang chạy. Hành vi của phiên, role hiện hành và kiểm tra quyền cần được kiểm chứng trên phiên bản, cơ chế kết nối và pool đang dùng.
+Do not assume changing a PAM record or a membership has ended all running activities. Session behavior, current role, and privilege checks must be verified against the engine version, connection mechanism, and pool in use.
 
-### Connection pool là một phần của ranh giới quyền
+### Connection pool is part of the privilege boundary
 
-Nếu migration và runtime dùng chung pool hoặc chung danh tính, trạng thái phiên có thể trở thành vấn đề khó kiểm soát.
+If migration and runtime share a pool or identity, session state can become difficult to control.
 
-Thiết kế nên xác định:
+The design should define:
 
-- Pool nào được dùng cho migration.
-- Có tái sử dụng kết nối cho tác vụ khác không.
-- Cách đặt lại role và trạng thái phiên.
-- Cách xử lý một kết nối bị lỗi giữa chừng.
-- Cách xác định phiên thuộc job hoặc người nào.
-- Ai có thể kết thúc phiên và tác động tới giao dịch.
+- Which pool is used for migration.
+- Whether connections are reused for other tasks.
+- How roles and session state are reset.
+- How a connection failing mid-way is handled.
+- How a session is attributed to a job or person.
+- Who can terminate sessions and the impact on transactions.
 
-Không chỉ gọi RESET ROLE rồi coi mọi trạng thái nhạy cảm đã được dọn. Cần thiết kế toàn bộ vòng đời kết nối theo khả năng driver và pool.
+Do not simply call RESET ROLE and assume all sensitive state has been cleared. Design the entire connection lifecycle according to driver and pool capabilities.
 
-### Hết hạn không tự hoàn tác thay đổi
+### Expiration does not automatically undo changes
 
-Một migration có thể đã commit trước khi quyền hết hạn. Thu hồi owner không đưa dữ liệu hay cấu trúc trở lại trạng thái trước.
+A migration may have committed before privileges expired. Revoking owner does not revert data or structure to the previous state.
 
-Nếu một giao dịch hoặc tác vụ còn chạy ở deadline, cần chính sách dừng, chờ hoặc xử lý ngoại lệ đã xác định. Việc chấm dứt phiên có thể ảnh hưởng lock, rollback và khả dụng; không nên là một thao tác mù chỉ để đóng ticket.
+If a transaction or task is still running at the deadline, a defined policy is needed to stop, wait, or handle exceptions. Terminating a session can affect locks, rollbacks, and availability; it should not be a blind operation just to close a ticket.
 
-Mục tiêu là kết thúc đúng khả năng sử dụng quyền, đồng thời quản lý an toàn những công việc đang tồn tại.
+The goal is to properly end the ability to use the privilege while safely managing existing work.
 
-## 13. Bằng chứng kiểm toán cho schema owner
+## 13. Audit evidence for schema owner
 
-Một chuỗi bằng chứng cần nối được:
+An evidence chain must link:
 
 ```text
-Người hoặc workload
-    --> yêu cầu thay đổi
-    --> artifact được duyệt
-    --> credential hoặc danh tính kết nối
-    --> kích hoạt owner
-    --> câu lệnh / tác vụ thực thi
-    --> kết quả và ownership sau thay đổi
-    --> kết thúc quyền và xác minh
+Person or workload
+    --> change request
+    --> approved artifact
+    --> connecting credential or identity
+    --> owner activation
+    --> executed statement / task
+    --> result and post-change ownership
+    --> privilege termination and verification
 ```
 
-### Thông tin nên có
+### Information to include
 
-| Nhóm | Nội dung điển hình |
+| Category | Typical content |
 |---|---|
-| Đích | Instance, database, schema và môi trường |
-| Chủ thể | Danh tính gốc, danh tính đăng nhập và role thực thi |
-| Thẩm quyền | Request ID, approval reference, artifact revision |
-| Phiên | Session reference và thông tin kết nối cần thiết |
-| Thao tác | Loại thay đổi, đối tượng, thời điểm và kết quả |
-| Trạng thái sau | Owner, ACL và các sai lệch liên quan |
-| Kết thúc | Thu hồi gì, phiên nào đã xử lý, phần nào còn chờ xác minh |
+| Target | Instance, database, schema, and environment |
+| Principal | Original identity, login identity, and execution role |
+| Authority | Request ID, approval reference, artifact revision |
+| Session | Session reference and required connection details |
+| Operation | Change type, object, timestamp, and result |
+| Post-state | Owner, ACLs, and relevant discrepancies |
+| Closure | What was revoked, which sessions were handled, what awaits verification |
 
-Không phải mọi hệ thống audit đều cung cấp đầy đủ các trường trên. Cần thiết kế liên kết ở runner, PAM và database theo khả năng thực tế.
+Not every audit system provides all fields above. Correlation across runner, PAM, and database must be designed according to actual capabilities.
 
-Tên ứng dụng hoặc comment SQL do client gửi có thể hỗ trợ tìm kiếm, nhưng không phải bằng chứng danh tính độc lập nếu client tùy ý sửa được.
+Client-supplied application name or SQL comments can aid search, but are not independent identity evidence if the client can freely alter them.
 
-### Giữ log có ích mà không tạo kho dữ liệu nhạy cảm
+### Keep logs useful without creating a sensitive data store
 
-SQL có thể chứa literal, token hoặc dữ liệu cá nhân. Không mặc định ghi mọi tham số và kết quả vào hệ thống giám sát.
+SQL can contain literals, tokens, or personal data. Do not log all parameters and results into monitoring systems by default.
 
-Hãy chọn mức chi tiết phù hợp, bảo vệ quyền đọc, áp dụng thời hạn lưu và liên kết bằng các định danh cần thiết. Đối với migration, artifact bất biến cùng metadata thực thi thường hữu ích hơn việc phát tán credential hoặc toàn bộ dữ liệu ra log.
+Choose appropriate granularity, protect read access, apply retention limits, and link via necessary identifiers. For migrations, immutable artifacts plus execution metadata are usually more useful than spilling credentials or full data into logs.
 
-### Những dấu hiệu cần đối soát
+### Signals requiring reconciliation
 
-- Runtime trở thành owner của schema hoặc bảng ngoài ý định.
-- Một tài khoản cá nhân xuất hiện làm owner sau migration.
-- Owner role được bật LOGIN ngoài kế hoạch.
-- Xuất hiện membership mới tới owner.
-- Một function đặc quyền đổi owner hoặc định nghĩa.
-- ACL hoặc default privileges mở rộng bất thường.
-- Migration thành công nhưng đối tượng mới thuộc sai role.
-- Có thao tác owner không liên kết được yêu cầu đã duyệt.
+- Runtime unexpectedly becomes owner of a schema or table.
+- A personal account appears as owner after a migration.
+- An owner role has LOGIN enabled unexpectedly.
+- A new membership to owner appears.
+- A privileged function changes owner or definition.
+- ACLs or default privileges expand abnormally.
+- Migration succeeds but new objects belong to the wrong role.
+- Owner operations occur that cannot be linked to an approved request.
 
-Mỗi dấu hiệu cần chủ sở hữu xử lý và quy trình xác minh. Không tự động xóa mọi quyền khác baseline khi chưa xác định ngoại lệ và ownership của thay đổi.
+Each signal needs an accountable owner and verification workflow. Do not automatically delete every privilege differing from baseline before confirming exceptions and ownership of the change.
 
-## 14. Tình huống thực tế: migration tạo bảng dưới sai owner
+## 14. Real-world scenario: migration creates table under wrong owner
 
-### Bối cảnh
+### Context
 
-Một ứng dụng dùng role runtime hẹp. Nhóm triển khai có migrator được phép dùng billing_owner trong một cửa sổ thay đổi.
+An application uses a narrow runtime role. The deployment team has a migrator permitted to use billing_owner during a change window.
 
-Script tạo thêm bảng nhưng quên kích hoạt owner. Migrator lại có CREATE trên schema từ một grant cũ, nên câu CREATE TABLE vẫn chạy thành công.
+A script creates a new table but forgets to activate owner. Migrator happened to have CREATE on the schema from an old grant, so CREATE TABLE still succeeded.
 
-### Hậu quả
+### Consequences
 
-Bảng có thể được tạo dưới migrator thay vì owner mong muốn. Default privileges của billing_owner không nhất thiết áp dụng cho đối tượng do role khác tạo. Ứng dụng có thể gặp lỗi quyền, còn tài khoản migration giữ ownership ngoài vòng đời công việc dự kiến.
+The table may be created under migrator instead of the intended owner. Default privileges of billing_owner do not necessarily apply to objects created by another role. The application may encounter permission errors, while the migration account retains ownership beyond the intended job lifecycle.
 
-Nếu nhóm sửa nhanh bằng cách cấp owner cho runtime, sự cố vận hành trở thành mở rộng đặc quyền.
+If the team applies a quick fix by granting owner to runtime, an operational incident turns into privilege escalation.
 
-### Cách xử lý đúng phạm vi
+### Properly scoped remediation
 
-1. Xác định principal và role thực tế đã tạo bảng.
-2. So sánh owner, ACL với kế hoạch.
-3. Kiểm tra phụ thuộc và tác động trước khi chuyển owner.
-4. Sửa ownership và quyền dữ liệu theo một thay đổi được phép.
-5. Thu hẹp grant CREATE thừa của migrator nếu không còn cần.
-6. Sửa runner để xác minh role trước khi thực thi.
-7. Kiểm tra đối tượng tương lai được tạo đúng owner.
+1. Identify the actual principal and role that created the table.
+2. Compare owner and ACLs against the plan.
+3. Check dependencies and impacts before transferring owner.
+4. Fix ownership and data privileges via an authorized change.
+5. Narrow migrator's excess CREATE grant if no longer needed.
+6. Fix the runner to verify role before execution.
+7. Verify future objects are created under the right owner.
 
-Một phép kiểm tra trước chạy có thể là:
+A pre-run check might be:
 
 ```sql
 SELECT
@@ -619,87 +619,87 @@ SELECT
     current_user = 'lab_billing_owner' AS expected_owner_context;
 ```
 
-Câu SELECT chỉ trả dữ liệu. Runner phải thực sự đọc kết quả và dừng nếu không khớp, đồng thời xác minh đúng instance và database. Không coi việc in expected_owner_context=false ra log là đã thực thi kiểm soát.
+The SELECT statement only returns data. The runner must actually read the result and halt on mismatch, while also verifying the right instance and database. Do not treat printing expected_owner_context=false to a log as having enforced the control.
 
-## 15. Bài thực hành kiểm chứng ranh giới owner
+## 15. Lab exercise: verifying owner boundaries
 
-Dùng database riêng, dữ liệu giả và các role lab mới. Các bước dưới đây không yêu cầu xóa schema có dữ liệu thật hoặc thử câu lệnh phá hủy trên production.
+Use a separate database, dummy data, and fresh lab roles. The steps below do not require dropping schemas with real data or testing destructive statements on production.
 
-### Bước 1: Xây dựng ma trận mong muốn
+### Step 1: Build the desired matrix
 
-| Chủ thể | Dùng schema | DML cần thiết | Tạo / sửa cấu trúc | Sử dụng owner | Cấp tiếp owner |
+| Subject | Use schema | Required DML | Create / alter structure | Use owner | Delegate owner |
 |---|---|---|---|---|---|
-| Runtime | Có | Theo chức năng | Không | Không | Không |
-| Migrator khi chưa được kích hoạt | Theo thiết kế | Không mặc định | Không mặc định | Chỉ khi được mở theo quy trình | Không |
-| Phiên migration đã kích hoạt | Theo kế hoạch | Theo nhu cầu thay đổi | Trong phạm vi được duyệt | Có trong cửa sổ | Không mặc định |
-| Người kiểm toán | Chỉ mức cần thiết | Không mặc định | Không | Không | Không |
+| Runtime | Yes | Per functionality | No | No | No |
+| Unactivated migrator | Per design | Not by default | Not by default | Only when opened per workflow | No |
+| Activated migration session | Per plan | Per change need | Within approved scope | Yes within window | Not by default |
+| Auditor | Only as needed | Not by default | No | No | No |
 
-Ma trận là yêu cầu thiết kế. Cần ánh xạ vào ACL, membership, runner và kiểm soát nền tảng thực tế.
+The matrix is a design requirement. It must be mapped to actual ACLs, memberships, runners, and platform controls.
 
-### Bước 2: Dùng ví dụ role và schema
+### Step 2: Apply the role and schema example
 
-Áp dụng phần SQL trong môi trường lab nếu đã có điều kiện xác thực và quyền quản trị phù hợp.
+Apply the SQL section in a lab environment once authentication and appropriate administrative privileges are in place.
 
-Lưu inventory trước và sau. Đặc biệt kiểm tra owner của bảng invoice và việc runtime không có membership tới owner.
+Save before-and-after inventories. Specifically check ownership of the invoice table and verify runtime holds no membership in owner.
 
-Không kiểm chứng runtime bằng một phiên superuser rồi chỉ đổi tên role trong giao diện. Dùng đúng kết nối hoặc cơ chế kiểm thử phản ánh principal thật.
+Do not verify runtime using a superuser session and merely switching the role label in a UI. Use an actual connection or test mechanism reflecting the real principal.
 
-### Bước 3: Kiểm tra các trường hợp
+### Step 3: Test scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Runtime thực hiện DML đã được cấp | Cho phép theo ACL và các policy khác |
-| Runtime thử tạo bảng trong schema | Từ chối nếu không có đường quyền khác |
-| Runtime thử SET ROLE sang owner | Từ chối |
-| Runtime thử cấp membership owner cho người khác | Từ chối |
-| Migrator chưa kích hoạt tạo bảng | Không được dựa vào một grant CREATE thừa |
-| Migrator kích hoạt đúng owner rồi tạo đối tượng | Owner thực tế khớp kế hoạch |
-| Tạo đối tượng dưới sai role | Kiểm soát hoặc đối soát phát hiện |
-| Tạo bảng mới sau khi đặt default privileges | ACL khớp cấu hình của role tạo bảng |
-| Sửa default privileges rồi xem bảng cũ | Không suy luận bảng cũ đã được sửa ACL |
-| Một bảng trong schema có owner khác | Inventory thể hiện rõ, không gộp với schema owner |
-| Một function có quyền thực thi đặc biệt | Owner, EXECUTE và đường sửa được rà soát riêng |
-| Runtime dùng RLS | Kiểm chứng bằng runtime thật, không bằng owner |
-| Kết thúc cửa sổ migration | Quyền mới và phiên còn sống được xử lý theo thiết kế |
-| Pool trả kết nối sang tác vụ khác | Không để rò trạng thái owner |
-| Restore sang môi trường mới | Ownership, membership và ACL được đối soát |
-| Kiểm tra bằng chứng | Nối được danh tính, artifact, quyền và kết quả, không lộ credential |
+| Runtime performs granted DML | Permitted per ACLs and other policies |
+| Runtime attempts to create table in schema | Denied if no other privilege path exists |
+| Runtime attempts SET ROLE to owner | Denied |
+| Runtime attempts to grant owner membership to others | Denied |
+| Unactivated migrator creates table | Must not rely on a leftover CREATE grant |
+| Migrator activates right owner then creates object | Actual owner matches plan |
+| Object created under wrong role | Control or reconciliation detects it |
+| New table created after setting default privileges | ACL matches configuration of table-creating role |
+| Modify default privileges then inspect old table | Do not infer old tables had ACLs updated |
+| A table in schema has a different owner | Inventory shows clearly, not conflated with schema owner |
+| A function has special execution privilege | Owner, EXECUTE, and modification path reviewed separately |
+| Runtime uses RLS | Verified via actual runtime, not via owner |
+| Migration window ends | New privileges and live sessions handled per design |
+| Pool returns connection to another task | No owner state leakage |
+| Restore to new environment | Ownership, membership, and ACLs reconciled |
+| Evidence inspection | Links identity, artifact, privilege, and result without exposing credentials |
 
-Với phép thử từ chối, một kết quả thành công ngoài dự kiến cần được điều tra theo tất cả đường quyền: trực tiếp, membership, PUBLIC và thuộc tính đặc biệt. Không chỉ tìm một dòng GRANT trong script.
+For denial tests, an unexpected success must be investigated across all privilege paths: direct, membership, PUBLIC, and special attributes. Do not search only for a single GRANT line in scripts.
 
-### Bước 4: Hoàn thiện hồ sơ
+### Step 4: Finalize documentation
 
-Hồ sơ nên có:
+Documentation should include:
 
-- Sơ đồ owner, migrator và runtime.
-- Danh mục schema cùng owner của các loại đối tượng liên quan.
-- Ma trận quyền mong muốn và quyền quan sát.
-- Cách cấp JIT và kết thúc phiên.
-- Một tình huống sai owner được phát hiện và xử lý.
-- Các giới hạn chưa được kiểm chứng trên môi trường thực tế.
+- Diagram of owner, migrator, and runtime.
+- Schema inventory along with owners of relevant object types.
+- Matrix of desired and observed privileges.
+- JIT issuance and session termination method.
+- One wrong-owner scenario detected and remediated.
+- Unverified limitations in the real environment.
 
-Không cần đưa password, token hoặc dữ liệu nghiệp vụ vào hồ sơ để chứng minh kiểm soát quyền.
+Passwords, tokens, or business data need not be placed in documentation to prove privilege control.
 
-## 16. Các lỗi thường gặp
+## 16. Common mistakes
 
-**Cho runtime sở hữu schema để tránh lỗi permission.** Hãy xác định quyền dữ liệu đang thiếu và cấp đúng quyền cần thiết; không dùng ownership như công cụ sửa lỗi chung.
+**Giving runtime schema ownership to avoid permission errors.** Identify the missing data privilege and grant the exact privilege needed; do not use ownership as a generic troubleshooting tool.
 
-**Cho rằng schema owner sở hữu mọi bảng bên trong.** Inventory phải tách schema owner và object owner.
+**Assuming schema owner owns every table inside.** Inventory must separate schema owner and object owner.
 
-**Cho rằng không đọc được bảng nghĩa là owner không nguy hiểm.** Quyền quản trị schema vẫn có thể ảnh hưởng khả dụng và phụ thuộc.
+**Assuming inability to read tables means owner is harmless.** Schema administrative privileges can still affect availability and dependencies.
 
-**Tạo owner NOLOGIN rồi bỏ qua membership.** Mọi đường kế thừa, SET ROLE và quyền cấp tiếp vẫn cần được quản lý.
+**Creating a NOLOGIN owner and ignoring membership.** All inheritance paths, SET ROLE, and re-grant privileges still need management.
 
-**Quên kích hoạt owner trong migration.** Runner cần xác minh role thực thi và kiểm tra ownership sau thay đổi.
+**Forgetting to activate owner during migration.** The runner must verify the execution role and check ownership after changes.
 
-**Coi default privileges là cách sửa ACL quá khứ.** Đối tượng đã tồn tại phải được rà soát riêng.
+**Treating default privileges as a way to fix past ACLs.** Existing objects must be reviewed separately.
 
-**Đổi schema owner rồi kết luận chuyển đổi hoàn tất.** Cần xử lý owner của đối tượng, routine đặc quyền, default privileges và đường sử dụng role.
+**Changing schema owner and concluding transfer is complete.** Handle object owners, privileged routines, default privileges, and role usage paths.
 
-**Thu hồi trong PAM nhưng không đối soát database và phiên.** Phải kiểm tra cơ chế thực thi quyền, pool và trạng thái đang tồn tại.
+**Revoking in PAM without reconciling database and sessions.** Check privilege enforcement mechanisms, pools, and existing state.
 
-**Ghi mọi SQL và dữ liệu vào log.** Bằng chứng cần đủ liên kết nhưng không trở thành một bản sao dữ liệu nhạy cảm.
+**Logging all SQL and data.** Evidence must provide sufficient linkage without becoming a copy of sensitive data.
 
-**Dùng owner chung cho toàn hệ thống mà không đánh giá phạm vi ảnh hưởng.** Mức gom nhóm ownership phải phù hợp ranh giới ứng dụng và trách nhiệm vận hành.
+**Using a shared owner system-wide without assessing blast radius.** Ownership grouping granularity must match application boundaries and operational accountability.
 
-Schema owner là một thẩm quyền quản trị, không phải điều kiện mặc định để ứng dụng truy cập dữ liệu. Thiết kế PAM rõ ràng giữ ownership ở chủ thể được quản lý, chỉ mở đường sử dụng cho công việc cần thiết và xác minh cả đối tượng lẫn phiên sau thay đổi. Việc tách owner, migrator và runtime giúp quyền có mục đích cụ thể và dễ đối soát hơn trong suốt vòng đời database.
+Schema owner is an administrative authority, not a default prerequisite for applications to access data. A clear PAM design keeps ownership on a managed principal, opens usage paths only for necessary work, and verifies both objects and sessions after changes. Separating owner, migrator, and runtime keeps privileges purpose-bound and easier to reconcile throughout the database lifecycle.

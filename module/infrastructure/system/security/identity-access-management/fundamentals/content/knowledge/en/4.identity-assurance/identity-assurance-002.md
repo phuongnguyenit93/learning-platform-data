@@ -1,246 +1,246 @@
 # Authentication Assurance Level
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Identity assurance**, bài học này giải thích Authentication Assurance Level và cách sử dụng nó trong quản lý danh tính và quyền truy cập — IAM. Sau khi học, bạn có thể:
+In the **Identity assurance** chapter, this lesson explains Authentication Assurance Level and how it is used in identity and access management — IAM. After completing this lesson, you will be able to:
 
-- Phân biệt AAL với mức bảo đảm danh tính, federation và quyền nghiệp vụ.
-- Giải thích điểm khác nhau cốt lõi giữa AAL1, AAL2 và AAL3.
-- Phân tích yếu tố xác thực, khả năng chống phát lại, chống phishing và bảo vệ khóa.
-- Nhận biết ảnh hưởng của phiên, xác thực lại, khôi phục tài khoản và phương thức dự phòng.
-- Mô tả cách ứng dụng sử dụng ngữ cảnh xác thực đáng tin cậy để yêu cầu step-up mà vẫn kiểm tra quyền trên tài nguyên.
+- Distinguish AAL from identity assurance, federation assurance, and business permissions.
+- Explain the core differences among AAL1, AAL2, and AAL3.
+- Analyze authentication factors, replay resistance, phishing resistance, and key protection.
+- Recognize the impact of sessions, reauthentication, account recovery, and fallback methods.
+- Describe how an application uses a trusted authentication context to require step-up while still checking resource permissions.
 
-## 1. AAL trả lời câu hỏi nào?
+## 1. What Question Does AAL Answer?
 
-**Authentication Assurance Level (AAL)** là mức bảo đảm của quá trình xác thực: hệ thống có cơ sở tin cậy đến đâu rằng bên đang đăng nhập kiểm soát authenticator đã được liên kết với tài khoản. Bài học dùng khung **NIST SP 800-63B-4**, tránh trộn yêu cầu giữa các phiên bản. [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html)
+**Authentication Assurance Level (AAL)** is the assurance level of the authentication process: how much confidence the system has that the party signing in controls the authenticator bound to the account. This lesson uses the **NIST SP 800-63B-4** framework, avoiding mixing requirements across revisions. [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html)
 
-Ví dụ, tài khoản Lan có thể đã được ghi danh đúng quy trình, nhưng một lần đăng nhập chỉ kiểm tra một mật khẩu. Một lần khác, Lan sử dụng phương tiện mật mã với yếu tố kích hoạt phù hợp. Hai lần đăng nhập không nhất thiết có cùng mức bảo đảm chỉ vì cùng tài khoản.
+For example, Lan's account may have been properly enrolled, yet one sign-in only checks a password. Another time, Lan uses a cryptographic authenticator with an appropriate activation factor. Two sign-in events do not necessarily have the same assurance level just because they belong to the same account.
 
-AAL cần được nhìn như đặc tính của **quá trình được thực hiện và ngữ cảnh truy cập được duy trì**, không phải một huy hiệu cố định gắn với mọi thao tác của người dùng.
+AAL should be viewed as a property of **the process performed and the access context maintained**, not a fixed badge attached to every user operation.
 
-### Bốn câu hỏi khác nhau
+### Four Different Questions
 
-| Góc nhìn | Câu hỏi |
+| Perspective | Question |
 | --- | --- |
-| Identity proofing | Tài khoản được gắn với danh tính được khai bằng quy trình nào? |
-| Authentication | Bên đang thao tác chứng minh quyền kiểm soát phương tiện của tài khoản ra sao? |
-| Federation | Kết quả được chuyển từ bên xác thực tới ứng dụng và kiểm chứng như thế nào? |
-| Authorization | Chủ thể được làm gì trên tài nguyên cụ thể? |
+| Identity proofing | Through which process was the account bound to the claimed identity? |
+| Authentication | How does the acting party prove control over the account's authenticator? |
+| Federation | How is the result transferred from the authenticating party to the application and verified? |
+| Authorization | What is the subject allowed to do on a specific resource? |
 
-Trong hệ thống IAM, các phần trên phối hợp với nhau nhưng không thay thế nhau. Một lần xác thực mạnh không tự xác minh lại toàn bộ thông tin ngoài đời và cũng không tự cấp quyền quản trị.
+In an IAM system, these parts work together but do not replace one another. A strong authentication event does not re-verify all real-world identity information, nor does it automatically grant administrative permissions.
 
-## 2. Nền tảng: yếu tố, authenticator và quá trình xác thực
+## 2. Fundamentals: Factors, Authenticators, and the Authentication Process
 
-### 2.1. Yếu tố xác thực không phải số màn hình
+### 2.1. Authentication Factors Are Not Screen Counts
 
-Ba nhóm yếu tố thường được diễn đạt là điều biết, điều sở hữu và đặc điểm sinh trắc học. Nhiều bằng chứng thuộc cùng một nhóm không tự tạo thành nhiều yếu tố. [NIST SP 800-63-4 — Digital Identity Model](https://pages.nist.gov/800-63-4/sp800-63/model/)
+The three factor categories are commonly expressed as something you know, something you have, and something you are. Multiple pieces of evidence belonging to the same category do not automatically form multiple factors. [NIST SP 800-63-4 — Digital Identity Model](https://pages.nist.gov/800-63-4/sp800-63/model/)
 
-| Tình huống minh họa | Phân tích |
+| Illustrative Scenario | Analysis |
 | --- | --- |
-| Mật khẩu rồi một PIN được gửi tới verifier như bí mật thứ hai | Cả hai đều thuộc nhóm điều biết; không thể chỉ đếm hai ô nhập để kết luận MFA |
-| Mật khẩu và mã từ một authenticator OTP được triển khai phù hợp | Có thể kết hợp điều biết với khả năng kiểm soát phương tiện tạo mã; còn phải xét đầy đủ quy trình |
-| Dùng khóa mật mã cần PIN cục bộ hoặc kiểm tra sinh trắc học để kích hoạt | Có thể là một authenticator đa yếu tố; không nhất thiết phải có hai thiết bị |
-| IP thuộc mạng công ty | Là thông tin ngữ cảnh, không tự chứng minh một yếu tố xác thực của chủ thể |
+| A password followed by a PIN sent to the verifier as a second secret | Both belong to the knowledge category; one cannot simply count two input boxes to conclude MFA |
+| A password and a code from a properly implemented OTP authenticator | Can combine knowledge with control of a code-generating authenticator; the full process must still be evaluated |
+| Using a cryptographic key that requires a local PIN or biometric check to activate | Can be a multi-factor authenticator; does not necessarily require two devices |
+| IP belonging to the corporate network | Contextual information; does not by itself prove an authentication factor of the subject |
 
-PIN kích hoạt khóa cục bộ cần được phân biệt với một bí mật thứ hai gửi tới máy chủ. Trong trường hợp kích hoạt, hệ thống sử dụng cả quyền kiểm soát phương tiện mật mã và điều kiện cho phép sử dụng phương tiện đó.
+A PIN activating a key locally must be distinguished from a second secret sent to the server. In the activation case, the system uses both control over the cryptographic authenticator and the condition permitting use of that authenticator.
 
-### 2.2. Authenticator đa yếu tố không đồng nghĩa nhiều thiết bị
+### 2.2. A Multi-Factor Authenticator Does Not Mean Multiple Devices
 
-Một thiết bị có thể yêu cầu hai yếu tố cho một giao dịch xác thực. Ngược lại, sử dụng hai thiết bị không tự chứng minh đủ hai yếu tố: phải biết mỗi thiết bị và giao thức đang chứng minh điều gì.
+One device can require two factors for an authentication transaction. Conversely, using two devices does not automatically prove two sufficient factors: one must know what each device and protocol is actually proving.
 
-Ví dụ, việc một điện thoại đã được mở khóa trước đó không đủ để ứng dụng tự kết luận lần xác thực hiện tại đã sử dụng sinh trắc học. Cần có cơ sở từ giao thức và kết quả kiểm chứng tương ứng.
+For example, the fact that a phone was previously unlocked is not enough for an application to assume the current authentication event used biometrics. There must be a basis from the protocol and corresponding verification results.
 
-### 2.3. Sinh trắc học cần gắn với phương tiện
+### 2.3. Biometrics Must Be Bound to an Authenticator
 
-Trong mô hình NIST, đặc điểm sinh trắc học không được coi là authenticator độc lập; nó được sử dụng cùng phương tiện vật lý hoặc làm yếu tố kích hoạt authenticator đa yếu tố theo điều kiện tương ứng. [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/)
+In the NIST model, biometric characteristics are not considered an independent authenticator; they are used alongside a physical authenticator or as an activation factor for a multi-factor authenticator under corresponding conditions. [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/)
 
-Vì thế, một hệ thống có màn hình “quét khuôn mặt” chưa đủ cơ sở để công bố AAL. Cần xem đó là cơ chế nào, gắn với tài khoản và phương tiện ra sao, verifier kiểm chứng điều gì và dữ liệu nhạy cảm được bảo vệ thế nào.
+Therefore, a system having a "face scan" screen is not sufficient basis to claim an AAL. It is necessary to inspect what mechanism it is, how it binds to the account and authenticator, what the verifier checks, and how sensitive data is protected.
 
-## 3. So sánh AAL1, AAL2 và AAL3
+## 3. Comparing AAL1, AAL2, and AAL3
 
-Các đặc điểm chính theo NIST SP 800-63B-4 được tóm tắt dưới đây; bảng không thay cho toàn bộ yêu cầu về authenticator, verifier và vận hành. [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/)
+Key characteristics under NIST SP 800-63B-4 are summarized below; the table does not replace the full requirements for authenticators, verifiers, and operations. [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/)
 
-| Đặc điểm | AAL1 | AAL2 | AAL3 |
+| Characteristic | AAL1 | AAL2 | AAL3 |
 | --- | --- | --- | --- |
-| Yếu tố | Cho phép đơn yếu tố | Yêu cầu hai yếu tố phân biệt | Đa yếu tố, có phương tiện mật mã khóa công khai |
-| Chống phát lại | Không bắt buộc ở mức này | Bắt buộc có authenticator đáp ứng | Bắt buộc |
-| Chống phishing | Không bắt buộc | Phải cung cấp lựa chọn đáp ứng | Bắt buộc trong quá trình được chấp nhận |
-| Khóa riêng không xuất được | Không bắt buộc | Không bắt buộc | Bắt buộc |
-| Authentication intent | Không bắt buộc | Được khuyến nghị | Bắt buộc |
+| Factors | Single-factor permitted | Two distinct factors required | Multi-factor, with public-key cryptographic authenticator |
+| Replay resistance | Not required at this level | Compliant authenticator required | Required |
+| Phishing resistance | Not required | Must offer a compliant option | Required in accepted processes |
+| Non-exportable private key | Not required | Not required | Required |
+| Authentication intent | Not required | Recommended | Required |
 
-### 3.1. AAL1: cho phép đơn yếu tố, vẫn có yêu cầu bảo vệ
+### 3.1. AAL1: Permits Single-Factor, Still Has Protection Requirements
 
-Một luồng dùng mật khẩu có thể là ứng viên cho AAL1 nếu đáp ứng yêu cầu liên quan. AAL1 không có nghĩa được phép lưu mật khẩu tùy tiện, bỏ qua bảo vệ kênh truyền hoặc chấp nhận mọi cách kiểm tra bí mật.
+A password-based flow can be a candidate for AAL1 if it meets relevant requirements. AAL1 does not mean storing passwords arbitrarily, skipping transport protection, or accepting any manner of secret checking.
 
-Ví dụ, một cổng nội dung có tài khoản cơ bản có thể chọn chính sách đăng nhập thấp hơn một cổng quản trị. Đó là lựa chọn theo nhu cầu và rủi ro của dịch vụ, không phải quyền suy ra từ việc giao diện “chỉ có nội dung”.
+For example, a content portal with basic accounts may choose a lower login policy than an admin portal. That is a choice based on service needs and risk, not a license derived from an interface "only having content".
 
-Sử dụng một phương thức mạnh trong ứng dụng chỉ yêu cầu AAL1 cũng không làm toàn bộ quy trình vận hành tự động đáp ứng AAL2 hoặc AAL3. Còn phải xét những yêu cầu ngoài riêng thao tác đăng nhập đó.
+Using a strong method in an application that only requires AAL1 also does not make the entire operational process automatically satisfy AAL2 or AAL3. Requirements beyond the login action itself must still be examined.
 
-### 3.2. AAL2: MFA là điều kiện quan trọng, chưa phải toàn bộ kết luận
+### 3.2. AAL2: MFA Is an Important Condition, Not the Whole Conclusion
 
-Điểm dễ nhớ của AAL2 là hai yếu tố phân biệt. Tuy vậy, số yếu tố không bao quát toàn bộ điều kiện về giao thức, kênh truyền, xử lý xác thực và vòng đời.
+The memorable point of AAL2 is two distinct factors. However, the factor count does not cover all conditions regarding protocols, channels, authentication handling, and lifecycle.
 
-Ví dụ, ứng dụng có mật khẩu và OTP nhưng một endpoint dự phòng vẫn cho tạo phiên đầy đủ chỉ bằng mật khẩu. Lần truy cập qua đường dự phòng không thể được coi như đã thực hiện đủ hai yếu tố chỉ vì tài khoản có đăng ký OTP.
+For example, an application has passwords and OTP, yet a fallback endpoint still allows creating a full session with just a password. Access through that fallback path cannot be treated as having completed two factors simply because the account has OTP enrolled.
 
-Yêu cầu cung cấp lựa chọn chống phishing không có nghĩa mọi phương thức được chấp nhận tại AAL2 đều tự chống phishing. Một tổ chức có thể áp chính sách chặt hơn cho nhóm người dùng hoặc hành động cụ thể; cần phân biệt chính sách đó với mô tả chung của mức AAL.
+Requiring a phishing-resistant option does not mean every method permitted at AAL2 is inherently phishing-resistant. An organization may enforce stricter policies for specific user groups or actions; that policy must be distinguished from the general description of the AAL level.
 
-### 3.3. AAL3: không phải thêm một OTP vào AAL2
+### 3.3. AAL3: Not Just Adding an OTP to AAL2
 
-AAL3 đưa ra những điều kiện về phương tiện mật mã và bảo vệ khóa, không chỉ đếm thêm bước. NIST còn quy định các yêu cầu kỹ thuật và kiểm định mật mã tương ứng; vì vậy, chỉ cắm một thiết bị phần cứng không đủ để kết luận đạt mức này. [NIST SP 800-63B-4 — Authentication Assurance Level 3](https://pages.nist.gov/800-63-4/sp800-63b.html#authentication-assurance-level-3)
+AAL3 introduces conditions on cryptographic authenticators and key protection, not merely counting extra steps. NIST also specifies corresponding cryptographic technical and validation requirements; therefore, simply plugging in a hardware device is not enough to conclude this level is achieved. [NIST SP 800-63B-4 — Authentication Assurance Level 3](https://pages.nist.gov/800-63-4/sp800-63b.html#authentication-assurance-level-3)
 
-Một ví dụ ứng viên có thể là phương tiện khóa công khai phù hợp, yêu cầu kích hoạt bằng yếu tố thứ hai và được triển khai cùng verifier, giao thức, quản lý phiên đáp ứng đầy đủ điều kiện. Từ “ứng viên” quan trọng: mô tả tính năng ở mức khái niệm chưa phải một đánh giá tuân thủ.
+A candidate example could be a suitable public-key authenticator requiring activation by a second factor, deployed alongside a compliant verifier, protocol, and session management. The word "candidate" is important: a conceptual feature description is not a compliance assessment.
 
-## 4. Chống phát lại, chống phishing và intent khác nhau
+## 4. Replay Resistance, Phishing Resistance, and Intent Are Different
 
-### 4.1. Chống phát lại — replay resistance
+### 4.1. Replay Resistance
 
-Cơ chế chống phát lại nhằm ngăn kẻ tấn công lấy một bằng chứng xác thực đã sử dụng rồi trình lại như một giao dịch hợp lệ khác. Challenge được ràng buộc với giao dịch hoặc mã dùng một lần có kiểm soát là những cách thể hiện ý tưởng này theo từng giao thức.
+Replay resistance aims to prevent an attacker from taking previously used authentication evidence and re-submitting it as another valid transaction. Transaction-bound challenges or controlled one-time codes are ways protocols express this idea.
 
-### 4.2. Chống phishing — phishing resistance
+### 4.2. Phishing Resistance
 
-Chống phishing trong ngữ cảnh này gắn với khả năng giao thức ngăn bằng chứng bị sử dụng cho bên giả mạo, không chỉ dựa vào việc người dùng tự nhận ra website lạ. Một OTP có thể bị chuyển tiếp trong thời gian còn dùng được; đặc tính một lần không tự ngăn kịch bản đó.
+Phishing resistance in this context relates to a protocol's ability to prevent evidence from being used against an impersonating party, rather than relying solely on the user noticing an unfamiliar website. An OTP can be relayed while still valid; single-use properties do not automatically prevent that scenario.
 
-### 4.3. Authentication intent
+### 4.3. Authentication Intent
 
-Intent liên quan đến việc có tương tác thể hiện chủ ý xác thực, thay vì để phần mềm sử dụng phương tiện hoàn toàn ngoài nhận thức người dùng. Một thao tác chạm có thể phục vụ intent nhưng không mặc nhiên chứng minh kiểm tra người dùng cục bộ hoặc yếu tố thứ hai.
+Intent relates to having an interaction demonstrating deliberate authentication, rather than allowing software to use the authenticator completely outside user awareness. A touch gesture may serve intent, but does not implicitly prove local user verification or a second factor.
 
-Các đặc tính trên được NIST mô tả riêng cho authenticator và giao thức. [NIST SP 800-63B-4 — Authenticator Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/)
+These characteristics are specified separately by NIST for authenticators and protocols. [NIST SP 800-63B-4 — Authenticator Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/)
 
-### Ví dụ phân tích
+### Analysis Example
 
-Lan nhập OTP vào một trang giả. Kẻ tấn công chuyển OTP sang dịch vụ thật ngay lập tức. Dịch vụ có thể từ chối lần sử dụng thứ hai nhưng vẫn chấp nhận lần chuyển tiếp đầu tiên.
+Lan enters an OTP into a fake page. The attacker immediately relays the OTP to the real service. The service may reject a second use, yet still accept the first relayed submission.
 
-Trong ví dụ này, tính một lần không đủ để chứng minh giao dịch chống phishing. Cũng không thể kết luận Lan đã đồng ý cho một hành động nghiệp vụ cụ thể chỉ vì Lan có ý định đăng nhập.
+In this example, single-use is not enough to prove the transaction is phishing-resistant. Nor can one conclude Lan consented to a specific business action merely because Lan intended to sign in.
 
-## 5. Passkey, đồng bộ khóa và giới hạn của nhãn sản phẩm
+## 5. Passkeys, Key Syncing, and Limits of Product Labels
 
-Một tên sản phẩm hoặc phương thức như “passkey” không tự quyết định AAL. Cần biết phương tiện có sử dụng yếu tố kích hoạt hay không, khóa có thể xuất hoặc đồng bộ không, verifier kiểm chứng dữ liệu nào và những yêu cầu khác được đáp ứng ra sao.
+A product or method name such as "passkey" does not by itself determine an AAL. One must know whether the authenticator uses an activation factor, whether keys can be exported or synced, what data the verifier checks, and how other requirements are met.
 
-NIST cho phép syncable authenticators hỗ trợ AAL2 khi đáp ứng các điều kiện liên quan. Khả năng đồng bộ khóa đòi hỏi khóa có thể xuất, nên không đáp ứng yêu cầu không xuất khóa của AAL3. [NIST SP 800-63B-4 — Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/)
+NIST permits syncable authenticators to support AAL2 when corresponding conditions are satisfied. Key synchronization requires keys to be exportable, so it does not satisfy the non-exportability requirement of AAL3. [NIST SP 800-63B-4 — Syncable Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/syncable/)
 
-| Câu hỏi về một triển khai minh họa | Vì sao cần hỏi? |
+| Question About an Illustrative Deployment | Why Ask? |
 | --- | --- |
-| Verifier có kiểm chứng việc xác minh người dùng cục bộ không? | Không chỉ dựa vào việc giao diện thiết bị có hiển thị PIN hoặc sinh trắc học |
-| Khóa có thể được sao chép hoặc đồng bộ không? | Phân biệt đặc tính bảo vệ khóa và phạm vi có thể sử dụng |
-| Phương tiện gắn với bên nhận và giao dịch thế nào? | Đánh giá các đặc tính giao thức liên quan |
-| Phương thức dự phòng được chấp nhận là gì? | Một đường truy cập khác có thể không có cùng mức bảo đảm |
-| Việc khôi phục làm thay đổi quyền kiểm soát khóa thế nào? | Cần xem vòng đời, không chỉ lần đăng nhập bình thường |
+| Does the verifier validate local user verification? | Not relying solely on whether the device UI shows a PIN or biometric prompt |
+| Can the key be copied or synced? | Distinguishes key protection properties and permissible scope |
+| How is the authenticator bound to the relying party and transaction? | Evaluates relevant protocol properties |
+| What fallback methods are accepted? | An alternate access path may not carry the same assurance level |
+| How does recovery alter key control? | Must consider the lifecycle, not just normal sign-in |
 
-Không nên suy luận “không dùng mật khẩu thì chỉ có một yếu tố”. Một phương tiện mật mã được kích hoạt bằng yếu tố phù hợp có thể là authenticator đa yếu tố. Ngược lại, bỏ màn hình mật khẩu cũng không tự làm một cơ chế trở thành MFA.
+One should not infer that "passwordless means single-factor". A cryptographic authenticator activated by an appropriate factor can be a multi-factor authenticator. Conversely, removing a password screen does not automatically make a mechanism MFA.
 
-## 6. Mức yêu cầu, khả năng tài khoản và lần xác thực thực tế
+## 6. Required Level, Account Capability, and Actual Authentication Event
 
-Cần phân biệt ba thông tin thường bị gộp:
+Three pieces of information that are frequently conflated must be separated:
 
-1. **Mức dịch vụ yêu cầu:** chính sách đặt ra cho ứng dụng hoặc hành động.
-2. **Khả năng đã đăng ký:** tài khoản có những authenticator nào, có thể thực hiện những luồng nào.
-3. **Bằng chứng của lần truy cập hiện tại:** luồng nào thực sự đã được thực hiện và còn được chấp nhận trong ngữ cảnh phiên.
+1. **Service-required level:** policy set for the application or action.
+2. **Enrolled capability:** which authenticators the account has, and which flows it can perform.
+3. **Evidence of the current access:** which flow was actually performed and remains valid within the session context.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Tài khoản Lan:
-    có mật khẩu và một authenticator đa yếu tố được chấp nhận
+Lan's account:
+    has a password and an accepted multi-factor authenticator
 
-Phiên hiện tại:
-    được tạo từ một luồng đăng nhập đơn yếu tố
+Current session:
+    created from a single-factor sign-in flow
 
-Hành động quản trị:
-    yêu cầu ngữ cảnh xác thực cao hơn và còn mới theo chính sách
+Administrative action:
+    requires a higher and fresh authentication context per policy
 
-Kết luận:
-    khả năng đã đăng ký không tự nâng phiên hiện tại;
-    ứng dụng cần yêu cầu luồng đáp ứng điều kiện trước khi tiếp tục.
+Conclusion:
+    enrolled capability does not automatically elevate the current session;
+    the application must require a compliant flow before proceeding.
 ```
 
-Một cờ `mfaEnabled=true` trong hồ sơ chỉ mô tả một trạng thái cấu hình theo cách sản phẩm định nghĩa. Nó không chứng minh lần đăng nhập hiện tại đã dùng MFA, có chống phishing hoặc vừa được thực hiện.
+An `mfaEnabled=true` flag in a profile only describes a configuration state as defined by the product. It does not prove the current login used MFA, is phishing-resistant, or happened recently.
 
-Tương tự, một tài khoản quản trị không tự có AAL3. “Quản trị viên” là vai trò quyền; AAL là yêu cầu và bằng chứng về quá trình xác thực. Chính sách có thể yêu cầu quản trị viên dùng luồng mạnh hơn, nhưng hệ thống vẫn phải thực thi yêu cầu đó.
+Similarly, an admin account does not automatically possess AAL3. "Administrator" is a permission role; AAL is a requirement and evidence regarding the authentication process. Policy may require administrators to use a stronger flow, yet the system must still enforce that requirement.
 
-## 7. Chọn AAL theo rủi ro của dịch vụ
+## 7. Selecting AAL Based on Service Risk
 
-NIST đặt việc lựa chọn mức bảo đảm trong quá trình đánh giá rủi ro, đồng thời xét ảnh hưởng của cơ chế danh tính tới quyền riêng tư và khả năng sử dụng dịch vụ. [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
+NIST situates assurance level selection within risk assessment, while also considering the impact of identity mechanisms on privacy and service usability. [NIST SP 800-63-4 — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
 
-Với ứng dụng minh họa, nhóm thiết kế có thể phân tích:
+For an illustrative application, the design team can analyze:
 
-- Nếu kẻ khác kiểm soát tài khoản thì đọc hoặc thay đổi được dữ liệu gì?
-- Một hành động có thể ảnh hưởng riêng người dùng hay nhiều tổ chức khác?
-- Tài khoản có khả năng cấp quyền, đổi phương thức xác thực hoặc thay cấu hình tin cậy không?
-- Người dùng có thiết bị và phương thức nào; trường hợp mất phương tiện được xử lý thế nào?
-- Có yêu cầu riêng về chống phishing hoặc bảo vệ khóa cho nhóm thao tác nào?
+- If another party controls the account, what data can be read or modified?
+- Can an action affect just one user or multiple other organizations?
+- Does the account have the ability to grant permissions, change authentication methods, or alter trust configurations?
+- What devices and methods do users have; how are lost authenticators handled?
+- Are there specific requirements for phishing resistance or key protection for any group of operations?
 
-### Ví dụ lựa chọn nội bộ
+### Internal Selection Example
 
-Một nền tảng có phần nội dung công khai, phần hóa đơn của khách hàng và khu vực quản trị chính sách. Tổ chức có thể đặt yêu cầu khác nhau cho các vùng hoặc hành động theo đánh giá của mình.
+A platform has public content, customer billing, and a policy administration area. The organization can set different requirements for areas or actions based on its assessment.
 
-Không nên gắn một mức AAL cố định cho mọi hệ thống có cùng tên nghiệp vụ. Hai cổng “báo cáo” có thể khác rất lớn về dữ liệu và khả năng gây hại. Bảng hay ví dụ học tập không thể thay thế việc xác định yêu cầu cho dịch vụ cụ thể.
+One should not assign a fixed AAL level to every system sharing the same business name. Two "reporting" portals may differ drastically in data and harm potential. Tables or educational examples cannot substitute for determining requirements for a specific service.
 
-Các tín hiệu như vị trí bất thường hoặc thiết bị mới có thể kích hoạt kiểm tra bổ sung. Chúng không tự trở thành một yếu tố và không tự nâng AAL chỉ vì điểm rủi ro được tính cao hoặc thấp.
+Signals like an unusual location or new device can trigger additional checks. They do not automatically become a factor and do not raise AAL merely because a computed risk score is high or low.
 
-## 8. Phiên và xác thực lại là một phần của bài toán
+## 8. Sessions and Reauthentication Are Part of the Problem
 
-Xác thực thường được dùng để bắt đầu một phiên, giúp người dùng tiếp tục làm việc mà không phải trình lại toàn bộ bằng chứng ở mọi yêu cầu. Phiên không được xem là có mức bảo đảm cao hơn sự kiện xác thực làm cơ sở cho nó. [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/)
+Authentication is typically used to start a session, allowing users to continue working without re-presenting full evidence on every request. A session must not be treated as having higher assurance than the authentication event it is based on. [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/)
 
-### 8.1. Phân biệt ba loại thời gian
+### 8.1. Distinguishing Three Time Concepts
 
-| Khái niệm | Câu hỏi |
+| Concept | Question |
 | --- | --- |
-| Thời điểm xác thực | Người dùng hoàn tất quá trình được chấp nhận vào lúc nào? |
-| Thời hạn tổng thể | Khi nào cần xác thực lại dù phiên vẫn liên tục có hoạt động? |
-| Thời hạn không hoạt động | Phiên được chấp nhận im lặng trong bao lâu? |
+| Authentication time | When did the user complete the accepted process? |
+| Overall timeout | When is reauthentication required even if the session remains continuously active? |
+| Inactivity timeout | How long is the session accepted while idle? |
 
-Thời điểm phát hành token là một thông tin khác. Một token vừa được cấp có thể vẫn dựa trên một lần xác thực đã diễn ra từ trước. Làm mới token không tự chứng minh người dùng vừa trình lại authenticator.
+Token issuance time is a different piece of information. A newly issued token may still rely on an authentication event that occurred earlier. Refreshing a token does not automatically prove the user just re-presented an authenticator.
 
-### 8.2. Đọc đúng mức bắt buộc và khuyến nghị
+### 8.2. Reading Mandatory vs. Recommended Limits Correctly
 
-NIST SP 800-63B-4 nêu các mốc xác thực lại sau; cần giữ nguyên khác biệt giữa **SHALL** và **SHOULD**, thay vì biến tất cả thành một loại giới hạn. [NIST SP 800-63B-4 — Reauthentication by AAL](https://pages.nist.gov/800-63-4/sp800-63b/aal/)
+NIST SP 800-63B-4 specifies the following reauthentication milestones; the distinction between **SHALL** and **SHOULD** must be preserved rather than turning everything into one type of limit. [NIST SP 800-63B-4 — Reauthentication by AAL](https://pages.nist.gov/800-63-4/sp800-63b/aal/)
 
-| Mức | Thời hạn tổng thể | Thời hạn không hoạt động |
+| Level | Overall Timeout | Inactivity Timeout |
 | --- | --- | --- |
-| AAL1 | Phải xác định thời hạn; khuyến nghị không quá 30 ngày | Có thể áp dụng, không bắt buộc ở mức này |
-| AAL2 | Phải xác định thời hạn; khuyến nghị không quá 24 giờ | Khuyến nghị không quá 1 giờ |
-| AAL3 | Bắt buộc không quá 12 giờ | Khuyến nghị không quá 15 phút |
+| AAL1 | Must define a limit; recommended no more than 30 days | May be applied, not mandatory at this level |
+| AAL2 | Must define a limit; recommended no more than 24 hours | Recommended no more than 1 hour |
+| AAL3 | Mandatory no more than 12 hours | Recommended no more than 15 minutes |
 
-Các mốc trên không phải lý do mặc định chọn thời gian dài nhất cho mọi ứng dụng. Chính sách thực tế còn phải xét môi trường và các yêu cầu áp dụng. “Khuyến nghị” cũng không đồng nghĩa có thể bỏ qua mà không cân nhắc căn cứ.
+These milestones are not a reason to default to the longest duration for every application. Practical policy must also consider the environment and applicable requirements. "Recommended" also does not mean it can be ignored without weighing the rationale.
 
-### 8.3. Một chính sách hành động có thể chặt hơn thời hạn phiên
+### 8.3. An Action Policy Can Be Stricter Than the Session Timeout
 
-Giả sử ứng dụng đặt yêu cầu riêng: thay phương thức khôi phục phải dựa trên một lần xác thực phù hợp trong khoảng 5 phút vừa qua. Đây là **giá trị giả định của ví dụ**, không phải một mốc chung của NIST.
+Suppose the application sets a dedicated requirement: changing recovery methods must rely on an appropriate authentication within the last 5 minutes. This is an **illustrative value for the example**, not a universal NIST threshold.
 
-Lan có thể có phiên còn hợp lệ nhưng lần xác thực đã cũ hơn yêu cầu này. Khi đó, ứng dụng cần xác thực lại theo chính sách trước khi cho thay đổi. Không nên chỉ nhìn cookie còn hạn hoặc token có `exp` ở tương lai.
+Lan may have a valid session whose authentication event is older than this requirement. In that case, the application must reauthenticate per policy before permitting the change. One should not just look at an unexpired cookie or a token with `exp` in the future.
 
-Ngược lại, một lần xác thực vừa xảy ra nhưng dùng phương thức không đạt yêu cầu cũng chưa đủ. **Độ mạnh** và **độ mới** là hai điều kiện cần xét riêng.
+Conversely, a recent authentication using a non-compliant method is also insufficient. **Strength** and **freshness** are two conditions that must be evaluated separately.
 
-## 9. Step-up authentication: nâng mức khi cần
+## 9. Step-Up Authentication: Elevating Assurance When Needed
 
-**Step-up authentication** là việc yêu cầu một quá trình xác thực bổ sung hoặc mạnh hơn khi ngữ cảnh hiện tại chưa đáp ứng yêu cầu của hành động. Tùy tình huống, người dùng có thể cần thêm yếu tố, dùng phương thức khác hoặc thực hiện lại quá trình đầy đủ.
+**Step-up authentication** is requiring an additional or stronger authentication process when the current context does not satisfy the action's requirements. Depending on the situation, the user may need an additional factor, a different method, or to re-execute the full process.
 
-Không phải mọi step-up đều là “gửi thêm một OTP”. Nếu chính sách yêu cầu chống phishing, một OTP dễ bị chuyển tiếp có thể vẫn chưa đáp ứng. Nếu cần đặc tính khóa không xuất được, thêm một bước nhập mã không tạo ra đặc tính đó.
+Not every step-up is "send another OTP". If policy requires phishing resistance, a relayable OTP may still fail to qualify. If non-exportable key properties are required, adding a code-entry step does not create those properties.
 
-### 9.1. Luồng minh họa tại ứng dụng
+### 9.1. Illustrative Flow at the Application
 
 ```mermaid
 sequenceDiagram
     actor Lan as Lan
-    participant App as Ứng dụng
-    participant IdP as Dịch vụ xác thực hoặc IdP
-    participant Policy as Chính sách quyền và ngữ cảnh
-    Lan->>App: Yêu cầu hành động nhạy cảm
-    App->>Policy: Xác định quyền và yêu cầu xác thực
-    Policy-->>App: Điều kiện áp dụng cho hành động
-    App->>App: Kiểm tra phiên, ngữ cảnh và độ mới
-    App-->>Lan: Yêu cầu xác thực đáp ứng điều kiện còn thiếu
-    Lan->>IdP: Thực hiện luồng được yêu cầu
-    IdP-->>App: Kết quả theo giao thức được tin cậy
-    App->>App: Kiểm chứng kết quả và yêu cầu đã đáp ứng
-    App->>Policy: Đánh giá lại quyền và điều kiện tài nguyên
-    Policy-->>App: Cho phép hoặc từ chối
-    App-->>Lan: Kết quả hành động
+    participant App as Application
+    participant IdP as Auth Service or IdP
+    participant Policy as Permission & Context Policy
+    Lan->>App: Request sensitive action
+    App->>Policy: Determine permissions and auth requirements
+    Policy-->>App: Applicable conditions for action
+    App->>App: Check session, context, and freshness
+    App-->>Lan: Prompt authentication for missing conditions
+    Lan->>IdP: Perform required flow
+    IdP-->>App: Result via trusted protocol
+    App->>App: Validate result and satisfied requirements
+    App->>Policy: Re-evaluate permissions and resource conditions
+    Policy-->>App: Allow or deny
+    App-->>Lan: Action result
 ```
 
-Sơ đồ biểu diễn trách nhiệm, không phải toàn bộ thông điệp OIDC hoặc giao thức xác thực. Việc gửi yêu cầu step-up chưa chứng minh phía xác thực đã thực hiện đúng; ứng dụng phải kiểm tra kết quả thực tế.
+The diagram illustrates responsibilities, not all OIDC or authentication protocol messages. Sending a step-up request does not prove the authentication side executed it properly; the application must verify the actual outcome.
 
-### 9.2. Giả mã kiểm tra tại phía được tin cậy
+### 9.2. Verification Pseudocode on the Trusted Side
 
 ```text
 function performSensitiveAction(request):
@@ -262,153 +262,153 @@ function performSensitiveAction(request):
     return executeWithinRequiredConsistencyBoundary(request, resource)
 ```
 
-Đây là mô hình tự xây dựng để phân trách nhiệm, không phải thư viện hoặc cấu hình tuân thủ NIST. Các giao dịch step-up cần được ràng buộc với đúng principal, phiên và yêu cầu; không cho đổi tài nguyên hoặc hành động ngoài phạm vi được phép sau khi hoàn tất.
+This is a custom model to separate responsibilities, not a NIST-compliant library or configuration. Step-up transactions must be bound to the exact principal, session, and request; do not allow changing the target resource or action beyond permitted scope after completion.
 
-Ví dụ dùng `satisfiesAcceptedProfile` thay vì chỉ so sánh trực tiếp tên các mức AAL. Trong triển khai thực tế, cần biết nguồn nào xác nhận ngữ cảnh, hồ sơ nào được chấp nhận và những đặc tính bổ sung như chống phishing có được đáp ứng không.
+The example uses `satisfiesAcceptedProfile` instead of directly comparing AAL level names. In real implementations, it is necessary to know which source confirms the context, which profiles are accepted, and whether additional properties like phishing resistance are met.
 
-Sau thời gian người dùng chuyển sang IdP, quyền hoặc trạng thái tài nguyên có thể đã thay đổi. Vì thế, hoàn tất xác thực không thay cho việc kiểm tra lại điều kiện trước khi thực hiện thao tác.
+During the time the user switches to the IdP, permissions or resource states may have changed. Therefore, completing authentication does not replace re-checking conditions before performing the operation.
 
-## 10. Truyền ngữ cảnh xác thực qua federation
+## 10. Passing Authentication Context via Federation
 
-Trong SSO hoặc federation, ứng dụng có thể dựa vào quá trình xác thực tại IdP. Ứng dụng cần tiếp nhận thông tin theo quan hệ tin cậy và giao thức, không chấp nhận một trường `aal` tự khai từ trình duyệt.
+In SSO or federation, an application may rely on authentication at an IdP. The application must receive information via trust relationships and protocols, never accepting a self-asserted `aal` field from the browser.
 
-OIDC có các claim liên quan: `acr` tham chiếu lớp ngữ cảnh xác thực; `amr` mô tả phương thức đã dùng; `auth_time` là thời điểm xác thực. `iat` biểu thị thời điểm phát hành token. Ý nghĩa các giá trị `acr` cần được các bên thống nhất, không có quy tắc chung rằng chuỗi bất kỳ tự ánh xạ thành AAL NIST. [OpenID Connect Core 1.0 — ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken)
+OIDC has relevant claims: `acr` references the Authentication Context Class; `amr` describes the methods used; `auth_time` is the time of authentication. `iat` indicates when the token was issued. The meaning of `acr` values must be agreed upon by the parties; there is no universal rule that any arbitrary string maps directly to a NIST AAL. [OpenID Connect Core 1.0 — ID Token](https://openid.net/specs/openid-connect-core-1_0.html#IDToken)
 
-### 10.1. Thông tin cần có cơ sở tin cậy
+### 10.1. Information Needing a Trust Basis
 
-Một thiết kế minh họa có thể lưu ngữ cảnh nội bộ sau khi đã kiểm chứng giao thức:
+An illustrative design can store internal context after validating the protocol:
 
 ```text
 VerifiedAuthenticationContext
     localPrincipal: user-781
     source: approved-company-idp
     acceptedProfile: company-workforce-mfa
-    authenticationTime: thời điểm do nguồn tin cậy cung cấp
-    phishingResistance: kết quả được ánh xạ theo hợp đồng tin cậy
-    sourceTransaction: tham chiếu giao dịch đã kiểm chứng
+    authenticationTime: timestamp provided by trusted source
+    phishingResistance: result mapped per trust agreement
+    sourceTransaction: verified transaction reference
 ```
 
-Đây là dữ liệu nội bộ minh họa, không phải tên claim chuẩn. Trường `acceptedProfile` chỉ có ý nghĩa nếu tổ chức đã xác định nó cam kết gì và bằng chứng nào được chấp nhận.
+This is illustrative internal data, not standard claim names. The `acceptedProfile` field is meaningful only if the organization has defined what it guarantees and what evidence is accepted.
 
-Ví dụ, nhận `amr` cho biết mật khẩu và OTP đã được sử dụng không tự mô tả đầy đủ mọi điều kiện về verifier, phiên hoặc vòng đời. Ứng dụng không nên tự công bố đạt một AAL chỉ từ việc thấy hai phần tử trong mảng.
+For example, receiving `amr` indicating password and OTP were used does not fully describe all verifier, session, or lifecycle conditions. The application should not self-declare achieving an AAL simply by seeing two elements in an array.
 
-### 10.2. Yêu cầu gửi đi và kết quả nhận về
+### 10.2. Outgoing Request vs. Incoming Result
 
-Ứng dụng có thể yêu cầu ngữ cảnh hoặc độ mới qua cơ chế được provider hỗ trợ. Với OIDC, việc yêu cầu một giá trị `acr` chưa đủ để bỏ qua kiểm tra giá trị thực tế trả về; một yêu cầu ưu tiên có thể không mang cùng tính bắt buộc với yêu cầu thiết yếu. [OpenID Connect Core 1.0 — Requesting the acr Claim](https://openid.net/specs/openid-connect-core-1_0.html#acrSemantics)
+The application can request context or freshness via mechanisms supported by the provider. In OIDC, requesting an `acr` value is not enough to skip checking the actual returned value; a preferred request may not carry the same mandatory weight as an essential claim request. [OpenID Connect Core 1.0 — Requesting the acr Claim](https://openid.net/specs/openid-connect-core-1_0.html#acrSemantics)
 
-Trong ví dụ, nếu thao tác cần hồ sơ chống phishing mà kết quả không chứng minh đáp ứng, ứng dụng phải dừng hoặc tiếp tục luồng thích hợp. Không được coi phản hồi “đăng nhập thành công” là mặc nhiên thỏa mọi điều kiện đã mong muốn.
+In the example, if an operation requires a phishing-resistant profile and the result does not prove compliance, the application must stop or proceed to an appropriate flow. A "login successful" response must not be treated as implicitly satisfying all desired conditions.
 
-### 10.3. Phiên IdP và phiên ứng dụng độc lập
+### 10.3. Independent IdP Session and Application Session
 
-Một ứng dụng hết hạn phiên có thể chuyển user tới IdP vẫn còn phiên. IdP có thể cung cấp kết quả dựa trên ngữ cảnh cũ nếu luồng cho phép. Ứng dụng vẫn cần xác định yêu cầu xác thực lại của chính mình đã được đáp ứng hay chưa.
+An application with an expired session may redirect the user to an IdP that still has an active session. The IdP might issue a result based on the old context if the flow allows it. The application still needs to determine whether its own reauthentication requirement has been satisfied.
 
-Đăng xuất tại một bên cũng không mặc nhiên kết thúc mọi phiên ở bên khác. Chính sách AAL không thể chỉ dựa vào việc “đã dùng SSO” mà bỏ qua vòng đời từng phiên.
+Logging out at one party also does not implicitly terminate every session at other parties. AAL policy cannot rely solely on "SSO was used" while ignoring each session's lifecycle.
 
-## 11. Đăng ký, khôi phục và phương thức dự phòng
+## 11. Enrollment, Recovery, and Fallback Methods
 
-Khả năng xác thực mạnh phụ thuộc việc phương tiện được liên kết với đúng tài khoản và được quản lý trong suốt vòng đời. Thêm phương tiện, thay thế và khôi phục là các sự kiện bảo mật cần có quy trình phù hợp. [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/)
+Strong authentication capability depends on authenticators being bound to the right account and managed throughout their lifecycle. Adding, replacing, and recovering authenticators are security events requiring appropriate processes. [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/)
 
-### 11.1. Mạnh ở luồng chính, yếu ở đường khác
+### 11.1. Strong on the Main Flow, Weak Elsewhere
 
-Giả sử Lan thường dùng một phương thức chống phishing. Nếu ứng dụng đồng thời cho phép tạo phiên có cùng quyền và nhãn bảo đảm chỉ bằng một đường hỗ trợ yếu hơn, kẻ tấn công có thể chọn đường đó.
+Suppose Lan normally uses a phishing-resistant method. If the application simultaneously allows creating a session with the same permissions and assurance label using a weaker support path, an attacker can choose that path.
 
-Cần xác định mức của **quá trình thực tế được chấp nhận**, không suy ra từ phương thức mạnh nhất mà tài khoản sở hữu. Sau một luồng dự phòng, ứng dụng có thể phải hạn chế hành động hoặc yêu cầu đáp ứng lại hồ sơ phù hợp trước thao tác nhạy cảm.
+The level must be determined by the **actual accepted process**, not inferred from the strongest method the account owns. After a fallback flow, the application may need to restrict actions or require re-satisfying the appropriate profile before sensitive operations.
 
-### 11.2. Khôi phục không phải miễn kiểm tra
+### 11.2. Recovery Is Not Exempt from Checks
 
-Khôi phục có thể giúp chủ tài khoản đăng ký lại phương tiện, nhưng không nên biến thành khả năng tự nâng ngữ cảnh. Một nhân viên hỗ trợ đánh dấu “đã xác minh” cần có quy trình, bằng chứng và thẩm quyền rõ ràng.
+Recovery can help the account owner re-enroll an authenticator, but it must not become a capability to self-elevate context. A support agent marking an account "verified" needs a clear process, evidence, and authority.
 
-Nếu thay phương tiện hoặc phát hiện chiếm tài khoản, cũng cần xem những phiên, token và quyền đặc quyền còn hiệu lực. Chỉ thu hồi một phương tiện không chứng minh mọi phiên được tạo từ trước đã mất hiệu lực.
+When replacing an authenticator or detecting account compromise, it is also necessary to inspect active sessions, tokens, and privileges. Simply revoking an authenticator does not prove that all previously created sessions have been invalidated.
 
-### 11.3. Thay đổi tài khoản không đồng nghĩa làm mới xác thực
+### 11.3. Account Changes Do Not Refresh Authentication
 
-Cấp vai trò quản trị cho Lan không làm lần đăng nhập cũ đáp ứng yêu cầu xác thực của khu vực quản trị. Ngược lại, thu hồi vai trò phải được áp dụng dù phiên có ngữ cảnh xác thực mạnh. Vòng đời quyền và ngữ cảnh xác thực là các đầu vào khác nhau của quyết định truy cập.
+Granting an administrative role to Lan does not make an old sign-in satisfy the authentication requirements of the administrative area. Conversely, role revocation must take effect even if the session has a strong authentication context. Permission lifecycle and authentication context are distinct inputs to access decisions.
 
-## 12. AAL phối hợp với phân quyền và đặc quyền
+## 12. How AAL Coordinates with Authorization and Privileges
 
-Có thể mô tả quyết định cho một hành động được bảo vệ bằng mô hình khái niệm:
+A decision for a protected action can be expressed conceptually as:
 
 ```text
-Cho phép thực hiện khi:
-    danh tính và phiên được chấp nhận
-    AND tài khoản, membership còn hiệu lực
-    AND quyền cho hành động và tài nguyên được đáp ứng
-    AND ngữ cảnh xác thực đạt yêu cầu của hành động
-    AND độ mới và điều kiện nghiệp vụ được đáp ứng
+Allow execution when:
+    identity and session are accepted
+    AND account and membership are active
+    AND permissions for the action and resource are satisfied
+    AND authentication context meets the action's requirements
+    AND freshness and business conditions are satisfied
 ```
 
-Một quản trị viên đã xác thực mạnh vẫn có thể bị từ chối vì không được quản lý tổ chức đích. Một người có quyền đọc vẫn có thể cần step-up trước chức năng thay phương thức xác thực. Không nên sửa vai trò chỉ để biểu thị một lần đăng nhập vừa đạt điều kiện mạnh hơn.
+An administrator who authenticated strongly can still be denied because they are not authorized to manage the target organization. A user with read permission may still need step-up before changing authentication methods. Roles should not be modified merely to signify that a login recently met stronger conditions.
 
-RBAC và ABAC tổ chức việc đánh giá quyền; PAM quản lý truy cập đặc quyền theo phạm vi và thời gian. Chúng có thể đặt hoặc sử dụng yêu cầu xác thực, nhưng không đồng nghĩa với AAL.
+RBAC and ABAC organize permission evaluation; PAM manages privileged access by scope and duration. They can set or consume authentication requirements, but they are not synonymous with AAL.
 
-### Danh tính workload
+### Workload Identities
 
-AAL trong mô hình bài học tập trung vào xác thực người dùng. Một workload dùng chứng thư hoặc token ngắn hạn có cơ chế bảo đảm riêng; không tự gọi nó là AAL3 chỉ vì có khóa riêng hoặc không dùng mật khẩu.
+AAL in this lesson's model focuses on user authentication. A workload using certificates or short-lived tokens has its own assurance mechanisms; do not automatically call it AAL3 just because it holds a private key or does not use passwords.
 
-Khi workload làm thay người dùng, cần phân biệt danh tính workload với ngữ cảnh người khởi tạo. Job chạy nền không được tự ghi nhận người dùng vừa hoàn tất MFA chỉ vì workload đã lấy một access token mới.
+When a workload acts on behalf of a user, the workload identity must be kept distinct from the initiating user's context. A background job must not automatically record that the user just completed MFA merely because the workload obtained a new access token.
 
-## 13. Kiểm toán và dữ liệu ngữ cảnh
+## 13. Auditing and Context Data
 
-Hệ thống cần biết tại sao một hành động được phép, bị từ chối hoặc được yêu cầu xác thực bổ sung. Một sự kiện nội bộ có thể chứa:
+The system needs to know why an action was allowed, denied, or required additional authentication. An internal event might contain:
 
 ```text
 actor: user-781
 action: account.change-recovery-method
-resource: tài khoản đích
+resource: target account
 requiredProfile: sensitive-account-change
-observedProfile: hồ sơ đã được ánh xạ từ nguồn tin cậy
-authenticationTime: thời điểm có cơ sở kiểm chứng
+observedProfile: profile mapped from trusted source
+authenticationTime: verifiable timestamp
 contextSource: approved-company-idp
 result: STEP_UP_REQUIRED
 reason: authentication_too_old
-requestId: mã tương quan
-policyVersion: phiên bản chính sách đang áp dụng
+requestId: correlation ID
+policyVersion: active policy version
 ```
 
-Cấu trúc này chỉ là ví dụ, không phải định dạng chuẩn. Cần phân biệt **đã yêu cầu step-up**, **step-up thành công** và **hành động nghiệp vụ đã hoàn tất**. Ba sự kiện không thay thế nhau.
+This structure is only an example, not a standard format. It is necessary to distinguish **step-up requested**, **step-up succeeded**, and **business action completed**. The three events do not substitute for one another.
 
-Nhật ký không nên chứa mật khẩu, mã OTP đang có hiệu lực, token đầy đủ hoặc mẫu sinh trắc học. Dữ liệu thiết bị và hành vi cũng cần được giới hạn theo nhu cầu và chính sách riêng tư.
+Logs should not contain passwords, active OTP codes, full tokens, or biometric templates. Device and behavioral data must also be limited according to need and privacy policies.
 
-Khi provider thay cấu hình hoặc một phương thức dự phòng mới được thêm vào, cần xem lại ánh xạ ngữ cảnh. Một nhãn hồ sơ giữ nguyên tên không chứng minh quy trình thực tế vẫn giữ nguyên đặc tính.
+When a provider changes configuration or a new fallback method is added, the context mapping must be reviewed. A profile label keeping the same name does not prove the actual process retains the same properties.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| AAL là mức quyền của tài khoản | AAL liên quan đến xác thực; quyền trên tài nguyên cần kiểm tra riêng |
-| Tài khoản bật MFA thì mọi phiên đều là MFA | Cần xem luồng đã thực hiện trong phiên hiện tại |
-| Hai màn hình hoặc hai bí mật là hai yếu tố | Phải phân biệt nhóm yếu tố và cách chứng minh |
-| Có OTP thì chống phishing | Mã có thể bị chuyển tiếp; chống phát lại không đồng nghĩa chống phishing |
-| Passkey hoặc khóa phần cứng luôn là AAL3 | Phải xét kích hoạt, khả năng xuất khóa, giao thức và đầy đủ yêu cầu liên quan |
-| Sinh trắc học tự nó chứng minh một mức AAL | Cần xét phương tiện và quy trình mà sinh trắc học tham gia |
-| Token mới đồng nghĩa xác thực mới | Thời điểm phát hành khác thời điểm người dùng xác thực |
-| SSO thành công là đủ cho mọi thao tác | RP cần kiểm tra ngữ cảnh, độ mới và quyền của chính mình |
-| Tín hiệu thiết bị hoặc điểm rủi ro là yếu tố thứ hai | Tín hiệu có thể điều chỉnh chính sách nhưng không tự thay yếu tố |
-| Nâng AAL sẽ tự sửa các quyền quá rộng | Ít quyền nhất và phân quyền vẫn cần được thiết kế riêng |
+| AAL is an account permission level | AAL relates to authentication; resource permissions must be checked separately |
+| An account with MFA enabled means every session is MFA | Must inspect the flow actually executed in the current session |
+| Two screens or two secrets equal two factors | Must distinguish factor categories and how they are proved |
+| Having OTP means phishing-resistant | Codes can be relayed; replay resistance does not equal phishing resistance |
+| Passkeys or hardware keys are always AAL3 | Must inspect activation, key exportability, protocol, and all relevant requirements |
+| Biometrics by themselves prove an AAL | Must examine the authenticator and process in which biometrics participate |
+| A new token means a new authentication | Issuance time differs from the user's authentication time |
+| Successful SSO is enough for every operation | The RP must verify its own context, freshness, and permissions |
+| Device signals or risk scores are a second factor | Signals can adjust policy but do not replace a factor |
+| Raising AAL automatically fixes overly broad permissions | Least privilege and authorization still require separate design |
 
-## 15. Ví dụ tổng hợp: thay đổi phương thức khôi phục
+## 15. End-to-End Example: Changing a Recovery Method
 
-Một nền tảng cho phép Lan xem các dữ liệu được giao sau đăng nhập. Với thao tác thay phương thức khôi phục, tổ chức đặt yêu cầu nội bộ về hồ sơ chống phishing đã được chấp nhận và xác thực gần đây.
+A platform allows Lan to view assigned data after sign-in. For changing a recovery method, the organization sets an internal requirement for an accepted phishing-resistant profile and recent authentication.
 
-Lan mở màn hình thay đổi từ một phiên cũ. Ứng dụng kiểm tra quyền thao tác trên tài khoản đích, sau đó kiểm tra ngữ cảnh xác thực. Nếu hồ sơ hoặc độ mới chưa đáp ứng, ứng dụng khởi tạo giao dịch step-up được ràng buộc với phiên của Lan.
+Lan opens the change screen from an old session. The application checks operation permissions on the target account, then checks the authentication context. If the profile or freshness is not satisfied, the application initiates a step-up transaction bound to Lan's session.
 
-Sau khi IdP trả kết quả, ứng dụng kiểm chứng giao thức, đối chiếu principal, đọc ngữ cảnh theo hợp đồng tin cậy và đánh giá các điều kiện. Nó không chỉ giải mã token để tìm chuỗi `mfa`, cũng không lấy thời điểm phát hành token làm thời điểm xác thực.
+After the IdP returns a result, the application validates the protocol, matches the principal, reads the context per the trust agreement, and evaluates conditions. It does not merely decode a token looking for the string `mfa`, nor does it treat token issuance time as authentication time.
 
-Nếu kết quả phù hợp, ứng dụng kiểm tra lại quyền và điều kiện trước khi thay đổi. Nếu IdP không thể cung cấp yêu cầu cần thiết hoặc user hủy, thao tác chưa được thực hiện. Một thông báo đăng nhập thành công ở nơi khác không làm thay đổi kết luận này.
+If the result is appropriate, the application re-checks permissions and conditions before applying the change. If the IdP cannot provide the required condition or the user cancels, the operation is not performed. A "login successful" notification elsewhere does not alter this conclusion.
 
-Hệ thống ghi nhận các sự kiện cần thiết, thông báo thay đổi theo chính sách và xử lý ảnh hưởng tới quyền kiểm soát tài khoản. Như vậy, yêu cầu xác thực được gắn với hành động thực tế thay vì chỉ là một nhãn trong hồ sơ.
+The system records necessary events, sends change notifications per policy, and handles impacts on account control. Thus, authentication requirements are tied to actual actions rather than serving merely as a profile label.
 
-## 16. Các câu hỏi khi áp dụng AAL vào IAM
+## 16. Questions When Applying AAL to IAM
 
-Khi phân tích một thiết kế, hãy tìm câu trả lời cụ thể:
+When analyzing a design, seek concrete answers:
 
-- Dịch vụ hoặc hành động yêu cầu gì, và yêu cầu đó dựa trên đánh giá rủi ro nào?
-- Phương thức được chấp nhận thực sự chứng minh những yếu tố và đặc tính nào?
-- Cách triển khai authenticator, verifier và quản lý phiên có đáp ứng toàn bộ điều kiện liên quan không?
-- Hệ thống phân biệt khả năng đã đăng ký với lần xác thực đang làm cơ sở cho phiên ra sao?
-- Ngữ cảnh và thời điểm xác thực đến từ nguồn nào; nếu dùng federation, các giá trị được ánh xạ theo thỏa thuận nào?
-- Khi cần step-up, giao dịch được ràng buộc và kết quả được kiểm tra ở đâu?
-- Phương thức dự phòng, khôi phục và các phiên cũ có làm thay đổi mức thực tế được chấp nhận không?
-- Sau khi xác thực đủ điều kiện, quyền trên hành động và tài nguyên có vẫn được kiểm tra không?
+- What does the service or action require, and on what risk assessment is that requirement based?
+- Which factors and properties do the accepted methods actually prove?
+- Do the authenticator, verifier, and session management implementations satisfy all relevant conditions?
+- How does the system distinguish enrolled capabilities from the authentication event underlying the current session?
+- From which source do context and authentication time originate; if using federation, under what agreement are values mapped?
+- When step-up is needed, where is the transaction bound and the result verified?
+- Do fallback methods, recovery, and old sessions alter the actual accepted level?
+- After sufficient authentication, are action and resource permissions still enforced?
 
-Các câu trả lời này giúp sử dụng AAL như một yêu cầu có thể thực thi và kiểm chứng trong chuỗi xác thực, phiên, federation và phân quyền của hệ thống IAM.
+These answers help apply AAL as an enforceable, verifiable requirement across the authentication, session, federation, and authorization chain of an IAM system.

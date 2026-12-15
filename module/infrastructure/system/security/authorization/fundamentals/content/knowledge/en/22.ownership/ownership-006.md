@@ -1,27 +1,27 @@
-# Ownership revoke: thu hồi quan hệ sở hữu và quyền được dẫn xuất
+# Ownership revoke: revoking ownership relationships and derived permissions
 
-Trong hệ thống quản lý hợp đồng, Lan là **owner** của tài liệu D-17 thuộc tenant A, dự án P-10. Lan được sửa bản nháp và chia sẻ tài liệu theo chính sách. Khi Lan chuyển bộ phận, quản trị viên cần **thu hồi quyền sở hữu** của Lan. Nhưng chỉ xóa trường `ownerId` trong database chưa chắc đủ:
+In a contract management system, Lan is the **owner** of document D-17 in tenant A, project P-10. Lan is allowed to edit drafts and share the document per policy. When Lan moves to another department, an administrator must **revoke Lan's ownership**. However, simply clearing an `ownerId` column in the database may not suffice:
 
-- Lan có thể còn quyền `editor` hoặc grant đọc riêng trên D-17.
-- Hệ thống cache quyết định `document.update = PERMIT` từ lúc Lan còn owner.
-- Một worker xuất PDF đã nhận job dưới quyền của Lan nhưng chưa thực thi.
-- Một URL tải file đã được cấp trước lúc thu hồi có thể vẫn còn hiệu lực.
-- Nếu Lan là owner duy nhất, xóa quan hệ có thể làm tài liệu **không còn ai quản lý**.
-- Nếu thay owner cho Mai, việc xóa owner cũ và thêm owner mới phải có điểm hiệu lực nhất quán.
+- Lan may still hold an `editor` role or an explicit read grant on D-17.
+- The system may have cached `document.update = PERMIT` from when Lan was owner.
+- A PDF export worker may have already queued a job under Lan's authority that has not yet executed.
+- A download URL issued prior to revocation may remain valid.
+- If Lan is the sole owner, deleting the relation may leave the document **unmanaged**.
+- When replacing the owner with Mai, revoking the old owner and adding the new owner must have a consistent effective point.
 
-**Ownership revoke** là quá trình **làm mất hiệu lực quan hệ sở hữu đang cấp quyền** cho một chủ thể trên một tài nguyên cụ thể, theo một chính sách có thẩm quyền, đồng thời xử lý ảnh hưởng tới quyền dẫn xuất, bản sao dữ liệu quyền, tác vụ đang chạy và audit.
+**Ownership revoke** is the process of **invalidating an active ownership relationship granting permissions** to a subject on a specific resource under an authoritative policy, while handling ripple effects across derived permissions, replicated authorization data, in-flight jobs, and auditing.
 
-Bài học thuộc chương **Ownership**, trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`: người học vận dụng mô hình **subject–action–resource–context**, phân biệt xác thực với quyết định cấp quyền, kết hợp **RBAC, ABAC, quyền cấp đối tượng và tenant**, thực thi ở server, quản lý vòng đời chính sách, kiểm toán và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **Ownership** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module: learners apply the **subject–action–resource–context** model, distinguish authentication from authorization decisions, combine **RBAC, ABAC, object-level and tenant permissions**, enforce server-side, manage policy lifecycles, audit, and test access-control vulnerabilities.
 
-## 1. Điều gì bị thu hồi khi revoke ownership?
+## 1. What gets revoked during ownership revocation?
 
-Một quan hệ sở hữu có thể được biểu diễn bằng một cạnh ReBAC:
+An ownership relationship can be modeled as a ReBAC edge:
 
 ```text
 (document:D-17, relation:owner, subject:user:Lan, tenant:A)
 ```
 
-Trong hệ thống thật, cạnh này còn cần trạng thái, phiên bản và nguồn gốc:
+In a real system, this edge also needs status, version, and provenance:
 
 ```json
 {
@@ -39,56 +39,56 @@ Trong hệ thống thật, cạnh này còn cần trạng thái, phiên bản v�
 }
 ```
 
-Khi revoke thành công, cạnh `owner` đó **không còn được dùng làm căn cứ cho phép hành động**. Ví dụ Lan có quyền `document.share` chỉ nhờ owner thì sau revoke, quyền đó phải mất hiệu lực theo hợp đồng thu hồi.
+Once revocation succeeds, that `owner` edge **can no longer serve as a basis to permit actions**. For instance, if Lan held `document.share` solely via ownership, that permission must cease under the revocation contract.
 
-Nhưng nếu Lan còn **một grant editor độc lập**, có thể Lan vẫn được `document.update` ở bản nháp. Muốn chặn Lan truy cập hoàn toàn, cần xử lý các nguồn quyền khác chứ không suy rằng thu hồi owner đồng nghĩa thu hồi tất cả.
+Yet if Lan holds an **independent editor grant**, Lan may still be allowed `document.update` on drafts. Blocking Lan completely requires addressing those other permission sources rather than assuming revoking ownership revokes everything.
 
-### Phân biệt những thao tác dễ bị nhầm
+### Distinguishing commonly confused operations
 
-| Thao tác | Ý nghĩa chính | Cái gì còn giữ lại? |
+| Operation | Primary meaning | What remains intact? |
 | --- | --- | --- |
-| **Revoke owner** | Vô hiệu hóa cạnh owner của một subject trên resource | Resource, `createdBy`, các grant độc lập, lịch sử |
-| **Transfer owner** | Chuyển trách nhiệm/quyền owner từ subject cũ sang subject mới | Resource; owner mới thay owner cũ theo chính sách |
-| **Remove member** | Chấm dứt membership tenant/project | Quan hệ owner có thể còn trong dữ liệu nhưng **không được cấp quyền** nếu policy đòi membership active |
-| **Revoke direct grant** | Thu hồi một quyền `read/update/share` đã cấp riêng | Owner relation có thể còn hiệu lực |
-| **Delete resource** | Xóa/soft-delete tài nguyên | Lịch sử sở hữu/audit cần quản lý theo retention |
-| **Deactivate user** | Vô hiệu hóa tài khoản hoặc principal | Dữ liệu lịch sử và quan hệ cũ có thể cần xử lý/bàn giao |
-| **Change owner-derived policy** | Đổi các action mà owner được phép làm | Tất cả owner hiện có có thể thay đổi quyền mà không có cạnh nào bị xóa |
+| **Revoke owner** | Deactivates a subject's owner edge on a resource | Resource, `createdBy`, independent grants, history |
+| **Transfer owner** | Shifts responsibility/owner rights from old to new subject | Resource; new owner replaces old per policy |
+| **Remove member** | Terminates tenant/project membership | Owner relation may remain in storage yet **grants no access** if policy requires active membership |
+| **Revoke direct grant** | Revokes an explicit `read/update/share` grant | Owner relation may remain active |
+| **Delete resource** | Deletes/soft-deletes resource | Ownership/audit history governed by retention |
+| **Deactivate user** | Disables account or principal | Historical records and old relations may need handover |
+| **Change owner-derived policy** | Alters which actions owners may perform | All existing owners' effective rights shift without deleting any edge |
 
-**`createdBy` không phải `owner` hiện hành.** Người đã tạo tài liệu vẫn có thể được lưu trong lịch sử sau khi mất quyền sở hữu. Không dùng `createdBy=user-lan` làm fallback khi quan hệ owner đã bị revoke.
+**`createdBy` is not the current `owner`.** The document's creator can remain recorded in history after losing ownership. Never fall back to `createdBy=user-lan` once the owner relation has been revoked.
 
-## 2. Vì sao ownership revoke là hành động bảo mật nhạy cảm?
+## 2. Why is ownership revoke a sensitive security action?
 
-Thu hồi owner thay đổi tập quyền đối với một tài nguyên, đôi khi ảnh hưởng tới nhiều người hoặc cả quy trình nghiệp vụ. Thao tác này có thể gây hai nhóm rủi ro trái ngược:
+Revoking ownership alters the permission set on a resource, often impacting multiple people or business workflows. It poses two opposite risk profiles:
 
-**Thu hồi không đủ:** owner cũ tiếp tục xem/sửa/chia sẻ do cache, token, group relation, grant riêng hoặc đường worker không kiểm tra lại.
+**Insufficient revocation:** the former owner continues viewing/editing/sharing via caches, tokens, group relations, separate grants, or workers that do not recheck.
 
-**Thu hồi sai hoặc quá rộng:** một actor không có quyền tự xóa owner của người khác, chiếm quyền tài liệu, làm mất người chịu trách nhiệm, khóa quy trình phê duyệt hoặc tạo lỗ hổng khôi phục khẩn cấp.
+**Unauthorized or overly broad revocation:** an unauthorized actor strips someone else's ownership, hijacks the document, leaves it without accountability, stalls approval workflows, or opens emergency-recovery loopholes.
 
-Ví dụ: Bình là project editor ở P-10. Nếu API `DELETE /documents/D-17/owners/user-lan` chỉ kiểm tra `role=editor`, Bình có thể làm Lan mất quyền dù không được giao quyền quản trị ownership.
+Example: Binh is a project editor in P-10. If `DELETE /documents/D-17/owners/user-lan` only checks `role=editor`, Binh can strip Lan's ownership despite lacking ownership-governance authority.
 
-### Quan hệ với authentication và authorization
+### Relationship to authentication and authorization
 
-- **Authentication:** xác định ai thực hiện revoke (user, service account, delegated actor), xác minh phiên/token.
-- **Authorization của revoke:** actor có quyền `document.owner.revoke` đối với **binding đích trên document cụ thể** không?
-- **Resource authorization sau revoke:** mọi request tiếp theo đánh giá lại quyền của subject bị thu hồi với tập quan hệ mới.
-- **Enforcement:** thay đổi quan hệ phải thực sự có hiệu lực ở PDP/PEP, không chỉ cập nhật một trang UI.
-- **Audit:** ghi ai khởi xướng, binding nào bị revoke, lý do, chính sách, thời điểm và kết quả đã commit.
+- **Authentication:** establishes who executes the revoke (user, service account, delegated actor) and verifies the session/token.
+- **Authorization of the revoke:** does the actor hold `document.owner.revoke` on the **target binding on that specific document**?
+- **Post-revoke resource authorization:** subsequent requests re-evaluate the revoked subject against the updated relation set.
+- **Enforcement:** relation changes must take effect at the PDP/PEP, not merely update a UI view.
+- **Audit:** record who initiated, which binding was revoked, reason, policy, timestamp, and committed outcome.
 
-Một subject có quyền `document.update` trên D-17 **không tự được phép** làm `document.owner.revoke`. Tương tự, chủ sở hữu hiện tại không mặc nhiên có quyền revoke owner **khác** khi sản phẩm hỗ trợ nhiều owner.
+A subject with `document.update` on D-17 **is not automatically permitted** to execute `document.owner.revoke`. Likewise, a current owner is not automatically permitted to revoke **another** owner when multiple owners are supported.
 
-## 3. Owner relationship và quyền dẫn xuất
+## 3. Owner relationships and derived permissions
 
-Giả sử policy ReBAC:
+Suppose the ReBAC policy defines:
 
 ```text
 permission document.read   = owner OR editor OR viewer
 permission document.update = owner OR editor
 permission document.share  = owner
-permission document.revoke_owner = ownership_admin (scope có kiểm soát)
+permission document.revoke_owner = ownership_admin (scoped and controlled)
 ```
 
-Sơ đồ trước và sau thu hồi:
+Diagram before and after revocation:
 
 ```mermaid
 flowchart LR
@@ -96,83 +96,83 @@ flowchart LR
     L -->|editor ACTIVE| D
     D --> P["document.update"]
     D --> S["document.share"]
-    R["Revoke binding owner của Lan"] -.-> L
+    R["Revoke Lan's owner binding"] -.-> L
 ```
 
-Sau khi cạnh owner bị vô hiệu hóa, cạnh editor **vẫn tồn tại** nếu chính sách không xử lý nó. Vì vậy `document.update` có thể vẫn Permit, còn `document.share` (nếu chỉ owner được phép) phải Deny.
+After the owner edge is deactivated, the editor edge **still exists** if policy does not remove it. Thus `document.update` may still Permit, whereas `document.share` (owner-only) must Deny.
 
-| Trước revoke | Sau revoke | Ý nghĩa |
+| Before revoke | After revoke | Meaning |
 | --- | --- | --- |
-| Lan chỉ có `owner` | Mất `read/update/share` dẫn xuất từ owner | Không còn căn cứ cấp quyền owner |
-| Lan có `owner` và `editor` | Mất quyền owner; còn quyền editor nếu đủ điều kiện | Revoke một cạnh, không xóa mọi quan hệ |
-| Lan có `owner` và grant `viewer` tạm | Còn read theo grant cho đến hết hạn/thu hồi | Phải rà soát các nguồn quyền |
-| Lan có owner của folder cha | Bị revoke owner document con nhưng vẫn có thể có quyền kế thừa | Kiểm tra quan hệ cha/graph policy |
-| Lan thuộc nhóm `LegalOwners` | Revoke cạnh owner trực tiếp nhưng group owner vẫn dẫn xuất | Cần kiểm soát group membership/relation |
-| User rời tenant | Quan hệ owner cũ có thể vẫn lưu | Nếu membership là điều kiện bắt buộc, không được Permit |
+| Lan only had `owner` | Loses `read/update/share` derived from owner | No remaining owner-based grant |
+| Lan had `owner` and `editor` | Loses owner rights; retains editor if eligible | Revokes one edge, not every relation |
+| Lan had `owner` and temporary `viewer` | Retains read via grant until expiry/revocation | Must audit all permission sources |
+| Lan owns parent folder | Revoked on child document, may retain inherited access | Check parent/graph policies |
+| Lan belongs to `LegalOwners` group | Direct owner revoked, group owner still derives | Must govern group membership/relations |
+| User leaves tenant | Old owner relation may remain stored | If active membership is mandatory, never Permit |
 
-**Effective permission** thường là kết quả tổng hợp của nhiều quan hệ và điều kiện: RBAC, ReBAC, ACL, tenant, trạng thái và ABAC. Thu hồi một cạnh không có nghĩa quyền cuối cùng luôn chuyển từ Permit sang Deny; phải **đánh giá lại**.
+**Effective permission** is typically the composition of many relations and conditions: RBAC, ReBAC, ACLs, tenant, state, and ABAC. Revoking one edge does not guarantee the final decision flips from Permit to Deny; **re-evaluate**.
 
-### Không biến revoke thành xóa dữ liệu lịch sử
+### Do not turn revoke into erasing history
 
-Audit cần giữ thông tin `owner trước đây là Lan` theo chính sách retention. Có thể dùng status `revoked` cùng `revokedAt`, `revokedBy` và version thay vì hard-delete, miễn bảo đảm hệ thống **không dùng cạnh revoked để cấp quyền**.
+Audits must preserve `previous owner was Lan` under retention policies. Use a `revoked` status with `revokedAt`, `revokedBy`, and version rather than hard-deleting, while ensuring **revoked edges never grant permissions**.
 
-Nếu dùng graph store có thao tác delete tuple vật lý, có thể giữ audit/event riêng. **Vị trí lưu lịch sử** không thay đổi nguyên tắc: quyền hiện tại chỉ dựa trên quan hệ còn hiệu lực.
+If a graph store physically deletes tuples, maintain separate audit/event logs. **Storage layout** does not alter the rule: active permissions rely strictly on currently valid relations.
 
-## 4. Những mô hình sở hữu cần chính sách revoke riêng
+## 4. Ownership models requiring dedicated revoke policies
 
-| Mô hình owner | Điều kiện thu hồi cần xem | Điểm dễ sai |
+| Owner model | Revocation conditions to review | Common pitfall |
 | --- | --- | --- |
-| **Single-owner** | Có được để resource không còn owner không? Cần transfer nguyên tử? | Revoke owner cuối làm tài liệu mồ côi |
-| **Multi-owner** | Ai được revoke owner khác? Có ngưỡng owner tối thiểu? | Một owner tự xóa mọi đồng sở hữu |
-| **Owner là nhóm** | Revoke cạnh group owner hay thu hồi user khỏi group? | Một đường kế thừa vẫn giữ quyền |
-| **Owner dẫn xuất từ parent** | Quan hệ parent nào cho phép, hiệu lực sau move? | Xóa cạnh trực tiếp nhưng quyền từ parent còn |
-| **Owner tạm/được ủy quyền** | Hạn dùng, grant gốc, người cấp, quyền revoke | Grant đã hết hạn nhưng cache còn dùng |
-| **Owner do IdP/provisioning quản lý** | Nguồn sự thật nào sẽ đồng bộ lại? | Xóa cục bộ rồi job IdP cấp lại |
-| **Business steward** | Chức năng trách nhiệm khác owner security không? | Revoke nhầm thông tin trách nhiệm với quyền |
-| **Service-owned resource** | Ai chịu trách nhiệm khi service rời hệ thống? | Service account bị xóa làm orphan tài nguyên |
+| **Single-owner** | Can resource become unowned? Is atomic transfer required? | Revoking last owner orphans the document |
+| **Multi-owner** | Who can revoke another owner? Minimum owner threshold? | One owner unilaterally ousts all co-owners |
+| **Group owner** | Revoke group owner edge or remove user from group? | Another inheritance path retains access |
+| **Parent-derived owner** | Which parent relations apply; validity after move? | Deleting direct edge leaves parent-derived rights |
+| **Temporary/delegated owner** | Expiry, root grant, grantor, revoke rights | Expired grant stays alive in cache |
+| **IdP/provisioned owner** | Which source of truth re-syncs it? | Local deletion overwritten by next IdP sync |
+| **Business steward** | Is accountability distinct from security ownership? | Revoking accountability metadata instead of permissions |
+| **Service-owned resource** | Who assumes stewardship when service retires? | Deleting service account orphans technical resources |
 
-Không nên chuẩn hóa tất cả mô hình bằng một lệnh `UPDATE documents SET owner_id = NULL`. Hãy xác định **quy tắc về số owner, đối tượng có thể nhận owner, nguồn sự thật và tác động khi revoke**.
+Never standardize all models onto `UPDATE documents SET owner_id = NULL`. Define **owner-count rules, eligible successors, sources of truth, and revocation side effects**.
 
-## 5. Owner cuối cùng: tránh tài nguyên mồ côi
+## 5. Last owner: preventing orphaned resources
 
-Với tài liệu đang hoạt động, chính sách có thể yêu cầu **luôn có ít nhất một owner active** để xử lý chia sẻ, vòng đời và sự cố.
+For active documents, policy may require **at least one active owner** at all times to manage sharing, lifecycle, and incidents.
 
-Ví dụ:
+Example:
 
 ```text
-D-17 active, owner active: [Lan]
-Yêu cầu: revoke owner Lan
+D-17 active, active owners: [Lan]
+Request: revoke owner Lan
 => DENY: LAST_ACTIVE_OWNER
-=> Khuyến nghị thao tác: transfer_owner(D-17, Lan -> Mai)
+=> Recommended operation: transfer_owner(D-17, Lan -> Mai)
 ```
 
-Với resource đã archived, có thể chính sách cho phép **không còn owner active**, miễn vẫn có người hoặc quy trình chịu trách nhiệm xử lý retention và audit. Đây là **quy tắc nghiệp vụ**, không phải tiêu chuẩn bắt buộc; sản phẩm cần quyết định rõ.
+For archived resources, policy may allow **zero active owners**, provided a custodian or retention/audit process remains accountable. That is a **business rule**, not a universal standard; products must specify it explicitly.
 
-### Revoke và transfer là hai loại giao dịch khác nhau
+### Revoke and transfer are two distinct transactions
 
-- **Revoke:** loại bỏ một cạnh sở hữu; có thể khiến chủ thể mất quyền, không nhất thiết có người thay thế.
-- **Transfer:** làm owner cũ mất hiệu lực và owner mới có hiệu lực **theo một mốc nguyên tử**, có phê duyệt/kiểm tra người nhận phù hợp.
-- **Reassign orphan:** cấp owner mới cho resource không có owner hoặc owner không còn hợp lệ theo chính sách quản trị; không được biến thành đường tự chiếm owner.
+- **Revoke:** removes an ownership edge; strips the subject of permissions without necessarily naming a replacement.
+- **Transfer:** invalidates the old owner and activates the new owner **at one atomic boundary**, with appropriate approval/recipient checks.
+- **Reassign orphan:** assigns a new owner to an unowned or invalid-owner resource under governance policy; must never turn into self-takeover.
 
-Trong single-owner model, nếu chủ thể muốn rời đi nhưng tài liệu vẫn active, **transfer trước/đồng thời** thường an toàn hơn “revoke rồi cấp lại sau”, vì khoảng trống có thể làm hệ thống ngừng hoạt động hoặc khiến một job khác tự lấy quyền owner.
+In a single-owner model, when a user departs while the document stays active, **transferring before/atomically** is safer than "revoke now, assign later", because the gap can halt operations or let another job seize ownership.
 
-### Race condition khi revoke hai owner cùng lúc
+### Race condition when revoking two owners concurrently
 
-Document D-17 có hai owner Lan và Mai. Hai request đồng thời cố revoke mỗi người. Nếu cả hai cùng đọc `activeOwnerCount=2` rồi update không khóa, sau commit có thể còn **0 owner** dù policy cấm.
+Document D-17 has two owners, Lan and Mai. Two concurrent requests try to revoke one each. If both read `activeOwnerCount=2` and update unlocked, post-commit **0 owners** remain despite policy forbidding it.
 
-Mọi mutation liên quan owner của **cùng document** phải dùng một chiến lược nhất quán chung: khóa resource row, isolation đủ mạnh/serialization, version, ràng buộc hoặc cơ chế bảo vệ invariant phù hợp. Kiểm tra `COUNT(*)` ở ngoài transaction rồi update là không đủ.
+All owner mutations on the **same document** must share one consistency protocol: lock the resource row, use strong isolation/serialization, versioning, constraints, or equivalent invariant guards. Checking `COUNT(*)` outside a transaction before updating is insufficient.
 
-## 6. Ai được phép revoke ownership?
+## 6. Who is permitted to revoke ownership?
 
-Xét một policy minh họa:
+Consider an illustrative policy:
 
-1. **Self-revoke:** owner có thể yêu cầu từ bỏ quan hệ owner của chính mình khi resource được phép có nhiều owner hoặc có cơ chế bảo đảm không orphan.
-2. **Administrative revoke:** người được cấp `document.owner.revoke_other` ở **đúng tenant/project** có thể thu hồi người khác sau approval độc lập nếu chính sách yêu cầu.
-3. **Security emergency revoke:** nhóm an ninh có thể dừng hiệu lực quyền trong tình huống bảo mật, nhưng phải có scope, lý do, thời hạn xử lý và audit.
-4. **Transfer:** không dùng quyền self-revoke để thay owner bằng một ID tùy ý. Đây là action khác, cần kiểm soát người nhận và phê duyệt.
-5. **Cross-tenant:** role quản trị ở tenant A không tự cho phép revoke owner của resource B.
+1. **Self-revoke:** an owner may renounce their own ownership when multiple owners exist or non-orphan guarantees hold.
+2. **Administrative revoke:** a principal granted `document.owner.revoke_other` in the **exact tenant/project** may revoke someone else after independent approval if policy requires it.
+3. **Security emergency revoke:** security teams can halt permissions during incidents, constrained by scope, reason, SLA duration, and audit.
+4. **Transfer:** never use self-revoke to swap ownership to an arbitrary ID. That is a distinct action requiring recipient checks and approvals.
+5. **Cross-tenant:** an admin role in tenant A never grants permission to revoke owners in resource B.
 
-Bộ quyết định:
+Decision interface:
 
 ```text
 authorize(
@@ -194,48 +194,48 @@ authorize(
 ) -> PERMIT | DENY | INDETERMINATE
 ```
 
-**Subject** của request revoke là **người thực hiện lệnh**, còn `targetSubjectId` là người có quan hệ owner bị thu hồi. Đây là hai danh tính khác nhau khi admin thu hồi owner của người khác.
+The **subject** of a revoke request is the **executing actor**, whereas `targetSubjectId` is the user whose owner binding is revoked. These are two distinct identities when an admin revokes someone else.
 
-### Không yêu cầu target vẫn active để revoke
+### Do not require the target to remain active in order to revoke
 
-Một sai sót thường gặp: chỉ cho revoke khi `targetMembership.active=true`. Khi owner đã bị khóa tài khoản hoặc rời tenant, điều kiện đó làm hệ thống **không thể dọn quyền tồn đọng**.
+A common bug: allowing revocation only when `targetMembership.active=true`. When an owner has already been disabled or left the tenant, that condition **blocks cleaning up lingering bindings**.
 
-Có thể cho phép một quản trị viên đủ thẩm quyền revoke binding cũ của principal inactive, miễn binding thực và phạm vi phù hợp. **Actor** phải đang có thẩm quyền hợp lệ; **target** không nhất thiết phải active để quyền cũ được thu hồi.
+Allow authorized administrators to revoke old bindings of inactive principals, provided the binding exists and scope matches. The **actor** must hold active authority; the **target** need not be active for old privileges to be stripped.
 
-### Policy cho self-revoke phải rõ ràng
+### Self-revoke policies must be explicit
 
-Một số sản phẩm cấm tự bỏ owner khi còn nghĩa vụ pháp lý hoặc khi chỉ còn một owner. Một số cho self-revoke nhưng yêu cầu xác nhận hoặc bàn giao.
+Some products forbid abandoning ownership while legal duties remain or when only one owner exists. Others permit self-revoke with confirmation or handover.
 
-Không nên đồng nhất quyền `document.share` với quyền `document.owner.revoke_other`. Các action này có hậu quả khác nhau và nên được cấp riêng.
+Never conflate `document.share` with `document.owner.revoke_other`. These actions carry distinct risks and should be granted separately.
 
-## 7. Vòng đời một yêu cầu revoke
+## 7. Lifecycle of a revoke request
 
 ```mermaid
 stateDiagram-v2
-    [*] --> active: owner binding đang hiệu lực
-    active --> revoke_requested: nhận yêu cầu revoke
-    revoke_requested --> rejected: actor/scope/last-owner không hợp lệ
-    revoke_requested --> approved: đủ policy và approval nếu cần
+    [*] --> active: owner binding is effective
+    active --> revoke_requested: revoke request received
+    revoke_requested --> rejected: actor/scope/last-owner invalid
+    revoke_requested --> approved: policy and approval satisfied
     approved --> revoked: commit atomically
-    approved --> failed: lỗi transaction/conflict
-    failed --> revoke_requested: retry kiểm tra lại
-    revoked --> [*]: binding không còn cấp quyền
-    rejected --> active: giữ nguyên
+    approved --> failed: transaction/conflict error
+    failed --> revoke_requested: retry with re-checks
+    revoked --> [*]: binding no longer grants access
+    rejected --> active: unchanged
 ```
 
-Các tên trạng thái là **mô hình workflow minh họa**. Có thể không lưu `revoke_requested` vào bảng owner binding; hệ thống có thể giữ bản ghi yêu cầu riêng và chỉ thay trạng thái binding từ `active` sang `revoked` khi điều kiện đã thỏa.
+These state names form an **illustrative workflow model**. You do not have to store `revoke_requested` on the owner-binding table itself; the system can track requests separately and flip the binding from `active` to `revoked` only once conditions hold.
 
-**Mốc hiệu lực:** khi hệ thống tuyên bố revoke thành công, phải định nghĩa cụ thể khi nào mọi điểm thực thi ngừng dùng binding:
+**Effective boundary:** when the system declares revocation succeeded, specify exactly when all enforcement points stop honoring the binding:
 
-- Với policy và binding chung database, có thể chọn mốc transaction commit cộng cơ chế invalidation nhất quán.
-- Với graph service phân tán, có thể tồn tại trễ đồng bộ; chính sách rủi ro cao cần **revocation fence**, chặn Permit từ bản cũ hoặc đợi xác nhận trước khi báo hoàn tất.
-- Với token/capability hoặc signed URL đã phát, cần thiết kế TTL, version/revocation list hoặc kiểm tra lại khi dùng. Không được hứa “thu hồi ngay tức thì” nếu công nghệ chưa bảo đảm.
+- When policies and bindings share one DB, commit time plus consistent invalidation can serve as the boundary.
+- With distributed graph services, sync lag can exist; high-risk policies require a **revocation fence**, rejecting stale Permits or awaiting acknowledgment before declaring completion.
+- For already-issued tokens/capabilities or signed URLs, design TTLs, versions/revocation lists, or use-time rechecks. Never promise "instant revocation" if the architecture cannot enforce it.
 
-Một yêu cầu **đã được duyệt** chưa có nghĩa đã thay đổi hiệu lực owner nếu bước commit chưa hoàn thành.
+An **approved** request has not revoked ownership until commit completes.
 
-## 8. Lưu ownership bằng database: schema và truy vấn an toàn
+## 8. Storing ownership in the database: safe schema and queries
 
-Giả định một hệ thống có:
+Assume a system with:
 
 ```text
 documents(
@@ -251,7 +251,7 @@ project_memberships(
 )
 ```
 
-Ví dụ DDL PostgreSQL rút gọn:
+Simplified PostgreSQL DDL example:
 
 ```sql
 CREATE TABLE documents (
@@ -280,17 +280,17 @@ CREATE TABLE owner_bindings (
     REFERENCES documents (tenant_id, id)
 );
 
--- Không tạo hai binding owner active giống nhau cho cùng subject.
+-- Prevent duplicate active owner bindings for the same subject.
 CREATE UNIQUE INDEX uq_owner_active_subject
 ON owner_bindings (tenant_id, document_id, subject_id)
 WHERE status = 'active';
 ```
 
-Đây là schema **minh họa**, không phải schema chuẩn cho mọi ReBAC engine. Nếu sản phẩm yêu cầu đúng **một owner active**, cần một invariant **khác** (chẳng hạn unique active trên `tenant_id, document_id`). Không áp cùng lúc single-owner constraint vào sản phẩm cho phép multi-owner.
+This schema is **illustrative**, not a standard schema for every ReBAC engine. If the product requires **exactly one active owner**, a **different** invariant is needed (e.g., unique active on `tenant_id, document_id`). Never impose single-owner constraints on multi-owner products.
 
-**Lưu ý:** unique index `(tenant_id, document_id, subject_id) WHERE active` không bảo đảm có **ít nhất một owner active**. Ràng buộc “last owner” thường cần transaction/lock hoặc thiết kế lưu owner phù hợp để chống race; kiểm tra tổng số owner trong application mà không khóa là chưa đủ.
+**Note:** a unique index `(tenant_id, document_id, subject_id) WHERE active` does not ensure **at least one active owner**. Last-owner invariants generally require transactions/locks or tailored schemas to stop races; counting owners in application code without locking is insufficient.
 
-### Truy vấn binding đúng tenant/resource
+### Querying bindings within exact tenant/resource
 
 ```sql
 SELECT ob.id, ob.subject_id, ob.status, ob.version
@@ -305,18 +305,18 @@ WHERE ob.tenant_id = :trustedTenantId
   AND ob.status = 'active';
 ```
 
-`:trustedTenantId` đến từ membership/context đã được server xác minh. `:documentId` và `:targetSubjectId` có thể là selector do request cung cấp nhưng chỉ có ý nghĩa sau khi **tra cứu dữ liệu thật**, không phải bằng chứng quyền.
+`:trustedTenantId` comes from server-verified membership/context. `:documentId` and `:targetSubjectId` may be request selectors, yet mean nothing until **resolved against real data**, never serving as permission proof.
 
-Không dùng:
+Never write:
 
 ```sql
--- SAI: nếu trùng ID hoặc actor dùng nhầm tenant, có thể revoke sai.
+-- WRONG: ID collisions or wrong tenant let actor revoke across scopes.
 UPDATE owner_bindings
 SET status = 'revoked'
 WHERE subject_id = :targetSubjectId;
 ```
 
-Một lệnh như trên có thể thu hồi tất cả quan hệ owner của user trên mọi resource và tenant mà actor không được quản lý.
+Such a statement revokes all owner bindings for that user across every resource and tenant the actor does not even administer.
 
 ### Conditional revoke
 
@@ -336,22 +336,22 @@ WHERE id = :bindingId
   AND version = :expectedBindingVersion;
 ```
 
-Chỉ được coi thao tác thành công nếu **đúng một row** được cập nhật sau khi policy Permit và bất biến owner tối thiểu vẫn thỏa. Nếu cập nhật 0 row do conflict hoặc binding đã revoke, xử lý idempotency/không tiết lộ resource theo hợp đồng, không tự tạo sự kiện success mới.
+Consider the operation succeeded only when **exactly one row** updates after policy Permit and minimum-owner invariants hold. If 0 rows update due to conflict or prior revocation, handle idempotency/non-disclosure per contract without emitting a new success event.
 
-**Một câu UPDATE có WHERE đúng chưa thay thế kiểm tra thẩm quyền** của người thực hiện revoke.
+**A well-scoped `UPDATE ... WHERE` does not replace authorization checks** on the revoking actor.
 
-## 9. TypeScript PDP: ai được revoke owner của ai?
+## 9. TypeScript PDP: who may revoke whose ownership?
 
-Ví dụ policy cụ thể:
+Concrete example policy:
 
-- Actor phải là thành viên active của tenant chứa document.
-- Self-revoke chỉ hợp lệ khi actor thực là owner đang active và vẫn còn ít nhất **một owner khác**, hoặc document đã archived và policy cho phép unowned.
-- `ownership_admin` chỉ được revoke owner khác trong project mà actor quản lý và có approval độc lập ràng buộc đúng binding, resource và người bị revoke.
-- Không cho actor dùng quyền ở tenant A để revoke owner tenant B.
-- Trạng thái binding/owner count lấy từ nguồn tin cậy cùng mức nhất quán cần thiết.
-- Khi thiếu nguồn dữ liệu, policy **không tự Allow**.
+- Actor must be an active member of the document's tenant.
+- Self-revoke is valid only if the actor is currently an active owner and at least **one other owner** remains, or the document is archived and policy permits unowned resources.
+- `ownership_admin` may revoke another owner only within projects the actor manages, backed by an independent approval bound to the exact binding, resource, and target.
+- Never allow a tenant A role to revoke a tenant B owner.
+- Binding state and owner count come from trusted sources at the required consistency level.
+- When sources are missing, policy **never defaults to Allow**.
 
-### 9.1. Kiểu dữ liệu
+### 9.1. Data types
 
 ```ts
 type AdminRole = "member" | "ownership_admin";
@@ -406,9 +406,9 @@ function deny(reason: string): Decision {
 }
 ```
 
-**Giới hạn:** đây là kiểu biểu diễn dữ liệu đã được server nạp/xác minh. TypeScript không tự bảo đảm rằng `approval.approved`, `activeOwnerCount` hoặc `allowUnownedWhenArchived` là đúng nếu caller đưa vào từ body.
+**Limitation:** these types represent server-loaded/verified data. TypeScript cannot guarantee `approval.approved`, `activeOwnerCount`, or `allowUnownedWhenArchived` are valid if populated from `req.body`.
 
-### 9.2. Policy thu hồi
+### 9.2. Revocation policy
 
 ```ts
 function authorizeOwnershipRevoke(input: {
@@ -440,7 +440,7 @@ function authorizeOwnershipRevoke(input: {
     return deny("REVOKE_AUTHORITY_NOT_GRANTED");
   }
 
-  // Khi thu hồi owner khác, phải có approval ĐÚNG binding/revision.
+  // When revoking another owner, require approval bound to EXACT binding/revision.
   if (!selfRevoke) {
     const approval = context.approval;
     if (!approval || !approval.approved ||
@@ -471,25 +471,25 @@ function authorizeOwnershipRevoke(input: {
 }
 ```
 
-Đọc policy:
+Reading the policy:
 
-1. Binding được kiểm tra trên **đúng document và tenant**.
-2. Actor tự bỏ quyền owner được xét khác với admin thu hồi của người khác.
-3. Role ownership_admin chỉ có hiệu lực trong **project đã quản lý**, không phải toàn hệ thống.
-4. Phê duyệt phải gắn với actor/binding/version/target cụ thể, không chỉ một ID “approved” chung.
-5. Last-owner rule bảo vệ tài nguyên active; archived có thể được phép unowned theo chính sách minh họa.
-6. **Không kiểm tra target active:** owner đã nghỉ việc vẫn có thể được admin thu hồi quyền tồn đọng.
-7. Policy chỉ trả ALLOW cho revoke; các action khác và tenant/object read/update có policy riêng.
+1. Binding is verified against the **exact document and tenant**.
+2. Self-revocation is evaluated separately from admin revocation of someone else.
+3. `ownership_admin` applies only to **managed projects**, not system-wide.
+4. Approval must bind to actor/binding/version/target, not a generic "approved" ID.
+5. Last-owner rule protects active resources; archived resources may go unowned under the illustrative policy.
+6. **Does not require active target:** an admin can still revoke lingering rights of a departed owner.
+7. Policy returns ALLOW solely for revoke; other actions and tenant/object read/update have separate policies.
 
-Trong production, nếu thao tác self-revoke cũng cần approval hoặc không được phép, thay đổi rule tương ứng. Không có chuẩn chung bắt buộc owner nào cũng được tự từ bỏ quan hệ của mình.
+In production, if self-revocation also requires approval or is disallowed, update the rule accordingly. There is no universal requirement that owners can unilaterally renounce ownership.
 
-### Self-revoke của admin có cần approval?
+### Does an admin's self-revoke need approval?
 
-Ví dụ trên xử lý **self-revoke theo quan hệ owner**, ngay cả khi actor đồng thời mang role admin. Điều đó không cấp quyền tự gán owner khác hoặc xóa approval. Nếu chính sách muốn phân biệt các lý do rời đi, có thể yêu cầu workflow riêng. Không trộn nhánh “là admin” với nhánh “đã được owner” khiến actor bỏ qua các điều kiện về target và số owner.
+The example above evaluates **self-revoke based on the owner relation**, even if the actor also holds an admin role. That grants no permission to assign another owner or bypass approvals. If policy distinguishes departure reasons, require a dedicated workflow. Never blend the "is admin" branch with the "is owner" branch in a way that skips target and owner-count checks.
 
-## 10. TypeScript PEP: revoke atomic, audit và outbox
+## 10. TypeScript PEP: atomic revoke, audit, and outbox
 
-Giả sử endpoint:
+Suppose the endpoint is:
 
 ```http
 POST /tenants/A/projects/P-10/documents/D-17/owners/user-lan/revoke
@@ -501,9 +501,9 @@ Content-Type: application/json
 }
 ```
 
-Đây là yêu cầu **thu hồi**. Không cho client gửi `status="revoked"`, `isAdmin=true`, `ownerCount=2` hay `tenantId` làm bằng chứng cho phép.
+This is a **revocation** request. Reject client claims like `status="revoked"`, `isAdmin=true`, `ownerCount=2`, or `tenantId` as authorization evidence.
 
-### 10.1. Endpoint minh họa
+### 10.1. Illustrative endpoint
 
 ```ts
 async function revokeDocumentOwnerEndpoint(request: Request) {
@@ -522,8 +522,8 @@ async function revokeDocumentOwnerEndpoint(request: Request) {
 
   try {
     return await db.transaction(async (tx) => {
-      // Tất cả lệnh thay owner của cùng resource phải tuân
-      // thủ cùng quy ước khóa/serialization.
+      // Every owner mutation on the same resource must follow
+      // the same locking/serialization convention.
       const document = await tx.documents.findForUpdate({
         tenantId: request.params.tenantId,
         projectId: request.params.projectId,
@@ -538,7 +538,7 @@ async function revokeDocumentOwnerEndpoint(request: Request) {
       });
       if (!actor) return forbidden();
 
-      // Selector target được đối chiếu với relation có thật.
+      // Match target selector against an actual relation.
       const binding = await tx.owners.findActiveForUpdate({
         tenantId: document.tenantId,
         documentId: document.id,
@@ -551,10 +551,10 @@ async function revokeDocumentOwnerEndpoint(request: Request) {
         documentId: document.id,
       });
 
-      // Approval phải được xác minh theo nội dung và revision
-      // hiện tại, không dùng cờ tự khai từ request.
+      // Approval must be verified against current content and revision,
+      // never from a self-asserted request flag.
       const approval = principal.id === binding.subjectId
-        ? null // Self-revoke theo policy ví dụ không cần approval.
+        ? null // Self-revoke under sample policy needs no approval.
         : await tx.approvals.loadVerifiedRevoke({
             requestId: approvalRequestId,
             actorId: principal.id,
@@ -590,7 +590,7 @@ async function revokeDocumentOwnerEndpoint(request: Request) {
       });
       if (changed !== 1) throw new Error("STALE_OWNER_BINDING");
 
-      // Audit và sự kiện outbound cùng transaction.
+      // Audit and outbound event inside the same transaction.
       const eventId = createEventId();
       await tx.audit.insert({
         eventId,
@@ -617,18 +617,18 @@ async function revokeDocumentOwnerEndpoint(request: Request) {
     });
   } catch (error) {
     await reportOperationalFailureSafely(error);
-    return serviceUnavailable(); // Không công bố đã revoke khi lỗi.
+    return serviceUnavailable(); // Never claim revoked on error.
   }
 }
 ```
 
-Đây là **pseudocode TypeScript**, không phải API chính thức của một ORM. `countActiveLocked` ngụ ý không chỉ SELECT đếm owner, mà còn phải dùng **cơ chế đồng bộ các transaction owner mutation**, ví dụ khóa row document chung trước mọi grant/revoke/transfer owner hoặc transaction isolation phù hợp. Bất biến last-owner sẽ không an toàn nếu một luồng mutation khác bỏ qua quy ước khóa đó.
+This is **TypeScript pseudocode**, not an official ORM API. `countActiveLocked` implies not just running a SELECT count, but enforcing **synchronization across all owner-mutation transactions**—for example, locking the shared document row prior to every owner grant/revoke/transfer or using suitable transaction isolation. The last-owner invariant breaks if another mutation path skips that locking convention.
 
-`loadVerifiedRevoke` ở nhánh admin phải kiểm tra **người phê duyệt độc lập theo SoD, thời hạn, trạng thái, revision, nội dung được duyệt và việc approval đã bị dùng/thu hồi hay chưa**. Nhánh self-revoke không gọi dịch vụ approval trong chính sách minh họa; một sản phẩm khác có thể yêu cầu phê duyệt cả khi tự từ bỏ owner.
+In the admin branch, `loadVerifiedRevoke` must check **independent approver per SoD, expiration, status, revision, approved content, and whether the approval was already consumed or revoked**. The self-revoke branch skips the approval service in this illustrative policy; another product may require approval even for self-removal.
 
-### 10.2. Tính nguyên tử và idempotency
+### 10.2. Atomicity and idempotency
 
-Những việc phải diễn ra thống nhất:
+What must happen together:
 
 ```text
 BEGIN transaction
@@ -641,30 +641,30 @@ BEGIN transaction
 COMMIT
 ```
 
-Nếu ghi audit/outbox **bắt buộc** thất bại, transaction phải rollback cả revoke. Nếu owner binding bị người khác revoke giữa các bước, conditional update trả 0 và không được ghi event “SUCCESS”.
+If writing a **mandatory** audit/outbox row fails, the transaction must roll back the revocation too. If another actor revoked the binding mid-flight, the conditional update returns 0 and must not emit a `"SUCCESS"` event.
 
-Khi client retry vì mất response sau commit, endpoint có thể trả kết quả idempotent nếu request có **idempotency key được xác minh**, đã ánh xạ với cùng actor/resource/action/payload. Tránh để retry tạo nhiều audit event thành công, hoặc tiết lộ binding tồn tại cho actor chưa qua authorization.
+When a client retries after losing the response post-commit, the endpoint may return an idempotent result if the request carries a **verified idempotency key** mapped to the exact same actor/resource/action/payload. Prevent retries from creating duplicate success audit events or disclosing binding existence to an unauthorized actor.
 
-Không được chỉ “nếu binding không còn active thì trả success” **trước khi kiểm tra actor/tenant/scope**, vì đó có thể là nguồn rò thông tin về quan hệ.
+Never simply return `"if binding is inactive, return success"` **before checking actor/tenant/scope**, as that leaks relationship existence.
 
-### 10.3. Sau revoke: không tự xóa grant độc lập
+### 10.3. Post-revoke: do not silently delete independent grants
 
-Endpoint trên chỉ revoke **một owner binding**. Nếu nghiệp vụ cần “offboarding user hoàn toàn”, phải có workflow đánh giá và thu hồi các nguồn quyền khác theo phạm vi được duyệt:
+The endpoint above revokes only **one owner binding**. If business requirements call for "full user offboarding", run an authorized, audited workflow evaluating and revoking other permission sources within approved scope:
 
 ```text
 owner binding        -> revoked
-editor relation      -> còn active? kiểm tra/thu hồi riêng nếu cần
-direct ACL read      -> còn active? kiểm tra/thu hồi riêng nếu cần
-project membership   -> còn active? quyết định bởi quy trình offboarding
-API token/job grant  -> phải vô hiệu hóa nếu policy yêu cầu
-signed download URL  -> chặn/đợi hết hạn theo hợp đồng
+editor relation      -> still active? check/revoke separately if needed
+direct ACL read      -> still active? check/revoke separately if needed
+project membership   -> still active? decided by offboarding workflow
+API token/job grant  -> invalidate if policy requires
+signed download URL  -> block/await expiration per contract
 ```
 
-Một tác vụ offboarding có thể gom nhiều bước theo **một kế hoạch có kiểm toán**, nhưng không dùng `DELETE FROM grants WHERE user_id = ...` trên mọi tenant mà không kiểm tra phạm vi và mục đích.
+An offboarding task can bundle steps under an **audited plan**, yet never run `DELETE FROM grants WHERE user_id = ...` across all tenants without scope and purpose checks.
 
-## 11. Thu hồi trong hệ thống ReBAC hoặc policy graph phân tán
+## 11. Revocation in distributed ReBAC or policy graph systems
 
-Một số hệ thống lưu ownership vào **relationship graph store**, còn dữ liệu resource nằm trong database. Khi revoke, có thể phải cập nhật hai hệ thống khác nhau:
+Some systems store ownership in a **relationship graph store**, while resource metadata lives in a database. Revoking may require updating two separate systems:
 
 ```mermaid
 sequenceDiagram
@@ -673,156 +673,156 @@ sequenceDiagram
     participant DB as Resource + audit + outbox
     participant GRAPH as Relationship graph
     participant PDP as Policy decision
-    Admin->>API: Revoke owner của Lan trên D-17
+    Admin->>API: Revoke Lan's owner on D-17
     API->>DB: Verify actor, tenant, binding, last-owner policy
-    DB-->>API: Context đã xác minh
+    DB-->>API: Verified context
     API->>DB: Transaction: mark revocation + outbox
     DB-->>API: Commit
     API->>GRAPH: Sync delete/disable owner tuple (retry/idempotency)
-    GRAPH-->>API: Acknowledge theo hợp đồng
-    API->>PDP: Lần kiểm tra quyền tiếp theo
-    PDP-->>API: Không dùng owner cũ để Permit
+    GRAPH-->>API: Acknowledge per contract
+    API->>PDP: Next permission check
+    PDP-->>API: Must not Permit using old owner
 ```
 
-Sơ đồ đơn giản hóa phân tán. **Commit DB và ACK graph không phải một transaction nguyên tử** nếu không có cơ chế đặc biệt. Vì vậy không nên ghi “đã thu hồi hoàn toàn” khi graph vẫn có thể trả Permit theo cạnh cũ.
+The diagram simplifies distributed mechanics. **DB commit and graph ACK are not one atomic transaction** without special coordination. Never record "fully revoked" while the graph can still return Permit on the stale edge.
 
-Các lựa chọn kiến trúc cần mô tả rõ:
+Architectural options must be documented explicitly:
 
-| Cách làm | Mức bảo đảm và yêu cầu |
+| Approach | Assurance and requirements |
 | --- | --- |
-| **Một nguồn quan hệ duy nhất** | PDP đọc từ nguồn đã commit; giảm nguy cơ lệch hai kho nhưng cần giải quyết cache |
-| **Transactional outbox + graph sync** | Có thể giao hàng lại; consumer idempotent, giám sát backlog và reconciliation |
-| **Revocation fence/epoch** | PEP/PDP từ chối dùng phiên bản quyền cũ sau mốc thu hồi, đặc biệt khi graph chưa cập nhật |
-| **Chờ ACK của graph** | Chỉ báo kết thúc sau khi graph xác nhận; vẫn phải xem cache/worker/tokens |
-| **Trạng thái pending revoke** | Đặt subject/resource vào trạng thái an toàn trong quá trình đồng bộ, không dựa vào cạnh cũ để Permit |
-| **Rebuild/reconcile định kỳ** | Phát hiện lệch kho; không tự giải quyết cửa sổ quyền nguy hiểm nếu thiếu chặn tức thời |
+| **Single source of relationships** | PDP reads from the committed source; reduces two-store drift, still requires cache handling |
+| **Transactional outbox + graph sync** | May redeliver; idempotent consumers, backlog monitoring, and reconciliation |
+| **Revocation fence/epoch** | PEP/PDP reject stale permission versions past the revocation fence, especially before graph updates |
+| **Await graph ACK** | Reports completion only after graph confirms; still check caches/workers/tokens |
+| **Pending revoke state** | Places subject/resource into a safe state during sync, refusing Permits from old edges |
+| **Periodic rebuild/reconcile** | Detects store drift; does not close dangerous access windows without immediate blocking |
 
-**Nếu policy yêu cầu thu hồi có hiệu lực tức thì**, hệ thống phải chứng minh mọi đường thực thi nhạy cảm không thể dùng grant cũ trong khoảng đồng bộ. Nếu không thể, cần nói rõ độ trễ thu hồi và thiết kế kiểm soát phù hợp, không chỉ kỳ vọng event outbox sẽ xử lý ngay.
+**If policy mandates immediate revocation**, the system must prove no sensitive execution path can rely on stale grants during synchronization. Otherwise, document the revocation lag and add compensating controls instead of assuming outbox events process instantaneously.
 
-### Revoke owner có tác động gì tới quyền kế thừa?
+### How does revoking owner affect inherited permissions?
 
-Nếu policy cho `document.read = owner OR parent.project_member`, user bị revoke owner nhưng vẫn là project member thì quyền read **có thể còn**.
+If policy defines `document.read = owner OR parent.project_member`, a user whose ownership is revoked yet remains a project member **retains read access**.
 
-Nếu policy cho quyền theo group owner: `document.owner → group:Legal#member`, xóa cạnh owner riêng của Lan chưa chắc thay đổi quyền của Lan qua nhóm Legal.
+If policy grants permissions via a group owner (`document.owner → group:Legal#member`), deleting Lan's direct owner edge may not revoke Lan's access derived through the Legal group.
 
-**Phải tính lại các đường quan hệ dẫn tới permission**, không chỉ kiểm tra xem một dòng `owner_id` có bị xóa.
+**Recompute all relationship paths leading to a permission**, rather than merely checking whether an `owner_id` row was removed.
 
-## 12. Cache, phiên truy cập và tác vụ đang chạy
+## 12. Caches, sessions, and in-flight jobs
 
-### Decision cache và relationship cache
+### Decision caches and relationship caches
 
-Một cache `canUpdate(user-lan, D-17)=true` tạo trước revoke không được tiếp tục cấp quyền đến hết TTL nếu hợp đồng thu hồi yêu cầu có hiệu lực sớm hơn.
+A cached `canUpdate(user-lan, D-17)=true` created prior to revocation must not continue granting access until TTL expiry if the revocation contract requires earlier enforcement.
 
-Key và chiến lược invalidation nên xét:
+Cache keys and invalidation strategies should account for:
 
 ```text
 subject + tenant + action + resource + policyVersion
-+ relationshipVersion/epoch + context cần thiết
++ relationshipVersion/epoch + necessary context
 ```
 
-Hoặc không cache quyết định nhạy cảm, mà tải lại quan hệ tại điểm thực thi. Chỉ xóa một cache entry trên API gateway chưa đủ nếu worker hoặc GraphQL có cache riêng.
+Or skip caching sensitive decisions and reload relationships at enforcement time. Purging a single cache entry on an API gateway is insufficient if workers or GraphQL maintain separate caches.
 
-### JWT, session và capability
+### JWTs, sessions, and capabilities
 
-Một claim `ownerOf=["D-17"]` trong token có thể đã cũ ngay sau revoke. Nếu authorization chỉ dựa vào claim và token còn hạn 1 giờ, Lan có thể tiếp tục dùng owner trong 1 giờ.
+An `ownerOf=["D-17"]` claim inside a token becomes stale immediately upon revocation. If authorization relies on that claim and the token lasts 1 hour, Lan retains ownership for 1 hour.
 
-Giải pháp tùy yêu cầu:
+Solutions depending on requirements:
 
-- Không nhúng quyền owner có rủi ro cao vào token tồn tại lâu.
-- Dùng token ngắn hạn, phiên bản quyền/epoch và tra cứu khi action nhạy cảm.
-- Có cơ chế revoke/invalidating token hoặc introspection nếu kiến trúc hỗ trợ.
-- Đánh giá đúng audience/tenant/action khi token đại diện service hoặc delegation.
+- Avoid embedding high-risk owner permissions into long-lived tokens.
+- Use short-lived tokens, permission versions/epochs, and live lookups for sensitive actions.
+- Support token revocation/invalidation or introspection when architecture permits.
+- Verify audience/tenant/action accurately when tokens represent services or delegations.
 
-**Không tin client tự phát token mới với `isOwner=false` là bằng chứng toàn hệ thống đã thu hồi quyền.** Quan hệ và điểm thực thi trên server phải thống nhất.
+**Never trust a client presenting a freshly minted token with `isOwner=false` as proof of system-wide revocation.** Server-side relationships and enforcement points must stay consistent.
 
-### Background job
+### Background jobs
 
-Tình huống:
+Scenario:
 
 ```text
-10:00 Lan là owner D-17, tạo job export.
-10:02 Mai revoke owner Lan, commit.
-10:05 Worker bắt đầu xuất dữ liệu D-17.
+10:00 Lan owns D-17, queues an export job.
+10:02 Mai revokes Lan's ownership, commits.
+10:05 Worker starts exporting D-17 data.
 ```
 
-Một mô hình yêu cầu quyền còn hiệu lực lúc worker chạy sẽ **Deny export**, trừ khi job được cấp một delegated grant độc lập, có scope/hạn dùng hợp lệ và chính sách cho phép sau revoke.
+A model requiring live permission at execution time will **Deny the export**, unless the job holds an independent delegated grant with valid scope/expiry and post-revocation policy approval.
 
-Nếu sản phẩm cho phép hoàn thành job đã được chấp nhận trước thu hồi, phải có **contract rõ ràng** về quyền tồn tại của job, phạm vi dữ liệu, điều kiện hủy, lý do và audit; không để mặc định “queue đã nhận nghĩa là quyền còn vĩnh viễn”.
+If the product allows completing jobs accepted prior to revocation, define a **clear contract** covering job lifespan, data scope, cancellation conditions, justification, and auditing; never assume "once queued, authorized forever".
 
-### Link tải và dữ liệu đã phát
+### Download links and already-released data
 
-Một signed URL được phát trước revoke có thể dùng đến khi hết hạn. Việc thu hồi quyền **không thể thu hồi những bản sao dữ liệu mà người dùng đã tải trước đó**. Cần phân biệt:
+A signed URL issued before revocation may work until it expires. Revoking permissions **cannot recall copies a user already downloaded**. Distinguish:
 
-- Chặn **yêu cầu phát URL mới** và các download qua PEP từ thời điểm revoke.
-- Giảm TTL của URL, quản lý đối tượng/chữ ký/revocation khi cần.
-- Hủy job, ngăn file nhạy cảm được công bố tiếp sau revoke.
-- Quản trị retention và cảnh báo đối với bản sao đã phát theo quy định.
+- Block **new URL requests** and PEP-mediated downloads from revocation onward.
+- Shorten URL TTLs and manage objects/signatures/revocation as needed.
+- Cancel jobs and block further publication of sensitive files post-revoke.
+- Manage retention and alerts for previously released copies per regulations.
 
-Không tuyên bố revoke đã “xóa mọi dữ liệu khỏi thiết bị người dùng” nếu hệ thống không kiểm soát được thiết bị/bản sao.
+Never claim revocation "deleted all data from user devices" when the system does not control user devices/copies.
 
-## 13. Thu hồi khi user offboarding, project move hoặc tài nguyên bị archive
+## 13. Revocation during user offboarding, project moves, or archiving
 
 ### Offboarding
 
-Nếu người sở hữu rời công ty, một quy trình thường có:
+When an owner leaves the company, a typical workflow includes:
 
-1. Khóa tài khoản/membership ngay theo chính sách.
-2. Liệt kê tài nguyên mà principal đang owner **trong phạm vi được phép xử lý**.
-3. Xác định tài nguyên cần chuyển owner, tài nguyên có thể lưu archive và tài nguyên có nhiều owner.
-4. Yêu cầu phê duyệt và chọn người nhận hợp lệ, không tự gán mọi tài liệu cho global admin.
-5. Transfer hoặc revoke với invariant rõ ràng, audit và idempotency.
-6. Thu hồi ACL, delegated access, token, nhóm hoặc job **nếu quy trình yêu cầu**.
-7. Xác minh quyền không còn hiệu lực tại API, worker, search, cache và download.
-8. Giám sát tài nguyên chưa được bàn giao và lỗi đồng bộ.
+1. Lock account/membership immediately per policy.
+2. Inventory resources owned by the principal **within authorized scope**.
+3. Identify resources needing ownership transfer, archivable resources, and multi-owner resources.
+4. Require approvals and pick eligible recipients; never dump everything onto a global admin.
+5. Transfer or revoke with clear invariants, auditing, and idempotency.
+6. Revoke ACLs, delegated access, tokens, groups, or jobs **as required by workflow**.
+7. Verify permissions are ineffective across APIs, workers, search, caches, and downloads.
+8. Monitor unassigned resources and sync errors.
 
-Không xóa lịch sử creator/owner phục vụ tuân thủ chỉ vì account inactive.
+Never erase creator/owner compliance history simply because an account became inactive.
 
 ### Project move / tenant move
 
-Khi tài liệu chuyển từ P-10 sang P-20, owner cũ có thể không còn membership tại project mới. Cần đánh giá:
+When a document moves from P-10 to P-20, the old owner may lack membership in the destination project. Evaluate:
 
-- Owner relation có được giữ nguyên không?
-- Người owner hiện tại có đủ điều kiện ở project đích không?
-- ACL và grant kế thừa theo project cũ có hết hiệu lực không?
-- Có cần transfer owner để bảo đảm người chịu trách nhiệm ở project mới không?
-- Các cache, token và link liên quan có được làm mới hoặc thu hồi không?
+- Should the owner relation stay intact?
+- Is the current owner eligible in the destination project?
+- Do ACLs and inherited grants from the old project expire?
+- Must ownership transfer to ensure accountability in the destination project?
+- Are related caches, tokens, and links refreshed or revoked?
 
-Cross-tenant move là thao tác nhạy cảm hơn vì liên quan **ranh giới tenant và dữ liệu**. Không tự biến `owner.id` thành quyền xuyên tenant chỉ bằng update `document.tenantId`.
+Cross-tenant moves are far more sensitive because they touch **tenant and data boundaries**. Never turn `owner.id` into cross-tenant permission just by updating `document.tenantId`.
 
-### Archive, delete và retention
+### Archive, delete, and retention
 
-Một tài liệu đã archive có thể cho phép bỏ owner cuối cùng, nhưng các tác vụ retention/legal hold có thể yêu cầu giữ người chịu trách nhiệm hoặc ghi nhận custodian. Xóa resource không đồng nghĩa được xóa audit. Việc thay đổi trạng thái `archived` hoặc `deleted` phải theo action và policy riêng, không để user tự đổi field trạng thái nhằm bypass quy tắc owner cuối.
+An archived document may permit dropping the last owner, whereas retention/legal holds may require keeping an accountable custodian. Deleting a resource does not permit deleting audit logs. Moving to `archived` or `deleted` must use dedicated actions and policies so users cannot flip state fields to bypass last-owner rules.
 
-## 14. Bulk revoke và tự động hóa quản trị
+## 14. Bulk revocation and administrative automation
 
-API `POST /owners/revoke-batch` có thể nhận nhiều binding IDs, nhưng **không được kiểm tra quyền trên phần tử đầu rồi xóa cả lô**.
+An API `POST /owners/revoke-batch` may receive multiple binding IDs, yet **must never authorize only the first item and delete the entire batch**.
 
-Một batch an toàn phải:
+A safe batch operation must:
 
-- Xác thực actor và xác minh action revoke trên **từng document/tenant/project/binding**.
-- Kiểm tra last-owner invariant **sau tất cả thay đổi của lô**, không chỉ tại đầu batch.
-- Xác định contract **all-or-nothing** hay **partial success** mà không tiết lộ binding ngoài quyền.
-- Tránh deadlock bằng thứ tự khóa ổn định, idempotency và retry an toàn.
-- Ghi audit kết quả của từng binding hoặc của batch theo contract, không đánh dấu những binding thất bại là success.
-- Không nhận `isAdmin`, `skipApproval` hay `force=true` từ client để bỏ qua policy.
+- Authenticate the actor and verify revoke authorization on **each document/tenant/project/binding**.
+- Check last-owner invariants **after applying all batch changes**, not just before the batch starts.
+- Define an **all-or-nothing** or **partial-success** contract without leaking out-of-scope bindings.
+- Prevent deadlocks via deterministic lock ordering, idempotency, and safe retries.
+- Audit outcomes per binding or per batch per contract without marking failed bindings as succeeded.
+- Reject client-sent `isAdmin`, `skipApproval`, or `force=true` bypass flags.
 
-Ví dụ: lô revoke Lan và Mai trên cùng D-17 có hai owner. Mỗi phần tử riêng lẻ đều có thể “an toàn vì count=2”, nhưng **cả lô** sẽ khiến 0 owner và phải bị chặn nếu document active cần owner.
+Example: a batch revokes both Lan and Mai on D-17, which has two owners. Each item looks "safe individually since count=2", yet **the batch as a whole** leaves 0 owners and must be blocked if active documents require an owner.
 
-### Provisioning từ IdP và tái cấp sau revoke
+### IdP provisioning and re-granting after revocation
 
-Nếu nguồn sự thật là group membership trong IdP, xóa binding cục bộ có thể bị job đồng bộ cấp lại. Cần biết:
+If the source of truth is group membership in an IdP, deleting a local binding may be undone by the next sync job. Know:
 
-- Hệ thống nào là **authoritative source** cho ownership.
-- Revoke phải được thực hiện ở nguồn đó hay được ghi dưới dạng **explicit deny/tombstone** có hiệu lực?
-- Đồng bộ phát hiện xung đột thế nào?
-- Khi mapping group→owner thay đổi, những grant nào phát sinh/biến mất?
-- Lỗi đồng bộ có được quan sát và xử lý theo ràng buộc thời gian thu hồi không?
+- Which system is the **authoritative source** for ownership.
+- Must revocation occur in that source or be recorded as an effective **explicit deny/tombstone**?
+- How does sync detect conflicts?
+- When group→owner mappings change, which grants appear or vanish?
+- Are sync failures monitored and remediated within revocation deadlines?
 
-Tránh “đã revoke trên UI” nhưng quyền lại được cấp ở lần sync kế tiếp mà không có audit.
+Avoid "revoked in the UI" only for the next sync to silently re-grant permissions without auditing.
 
-## 15. Audit và lý do thu hồi
+## 15. Auditing and revocation reasons
 
-Ownership revoke là sự kiện có ý nghĩa bảo mật và trách nhiệm nghiệp vụ; audit nên chứa **nguồn sự thật, người thực hiện, người bị ảnh hưởng, đối tượng, phạm vi, lý do, approval, kết quả commit và thời điểm hiệu lực**.
+Ownership revocation carries security and business accountability; audit records should include **source of truth, executing actor, affected subject, target object, scope, reason, approval, commit outcome, and effective timestamp**.
 
 ```json
 {
@@ -848,126 +848,126 @@ Ownership revoke là sự kiện có ý nghĩa bảo mật và trách nhiệm ng
 }
 ```
 
-Sự kiện `OWNER_BINDING_REVOKED / COMMITTED` chỉ được ghi như thành công khi thay đổi quan hệ **đã commit** theo hợp đồng. Nếu external graph hoặc cache chưa nhận event, cần tách event về **trạng thái đồng bộ**; không biến `outbox queued` thành tuyên bố mọi PEP đã ngừng dùng owner cũ.
+An `OWNER_BINDING_REVOKED / COMMITTED` event may be logged as succeeded only after the relation change **actually committed** per contract. If external graphs or caches have not yet consumed the event, emit separate **sync-status** events; never turn `outbox queued` into a claim that every PEP has stopped honoring the old owner.
 
-Khi request bị chặn, ghi `AUTHORIZATION_DECIDED / DENY` hoặc `OWNER_REVOKE_DENIED` phù hợp, không ghi thành công. Nếu trạng thái không xác định vì database/PDP lỗi, cần phân biệt lỗi vận hành với một Deny thực sự.
+When a request is blocked, record `AUTHORIZATION_DECIDED / DENY` or `OWNER_REVOKE_DENIED` appropriately, never success. If state is uncertain due to DB/PDP failure, distinguish operational errors from true Denies.
 
-**Không ghi** raw token, cookie, mật khẩu, OTP, nội dung tài liệu, secret, thông tin riêng tư không cần thiết hoặc phần mềm “debug” dump toàn bộ request body vào audit. Kho audit cũng phải có **authorization theo tenant/resource**, retention và cơ chế bảo vệ sửa/xóa.
+**Never log** raw tokens, cookies, passwords, OTPs, document contents, secrets, unnecessary personal data, or "debug" dumps of full request bodies into audit logs. Audit stores must also enforce **tenant/resource authorization**, retention, and tamper protections.
 
-### Phân biệt ba mốc trong vận hành
+### Distinguishing three operational milestones
 
-| Mốc | Ý nghĩa | Có thể tuyên bố gì? |
+| Milestone | Meaning | What may be claimed? |
 | --- | --- | --- |
-| **Revoke requested** | Đã nhận yêu cầu | Chưa làm mất hiệu lực owner |
-| **Binding revoked/committed** | Nguồn lưu quan hệ đã thay đổi | Không còn active ở nguồn này |
-| **Effective revocation verified** | Các điểm thực thi được yêu cầu đã tôn trọng revocation fence/cache/graph | Có thể tuyên bố đáp ứng mức hiệu lực theo hợp đồng |
+| **Revoke requested** | Request received | Does not yet invalidate owner |
+| **Binding revoked/committed** | Relation store updated | No longer active in this store |
+| **Effective revocation verified** | Required enforcement points honor revocation fence/cache/graph | Meets effective contract SLA |
 
-Đối với action rủi ro cao, có thể cần kiểm tra mốc thứ ba. Không có kiến trúc nào tự nhiên bảo đảm instant revocation trên toàn bộ token, cache và file chỉ nhờ một lệnh UPDATE.
+For high-risk actions, verifying the third milestone may be mandatory. No architecture magically guarantees instant revocation across every token, cache, and file from a single UPDATE statement.
 
-## 16. Những lỗ hổng thường gặp
+## 16. Common vulnerabilities
 
-| Lỗi | Hậu quả | Cách phòng ngừa |
+| Flaw | Consequence | Prevention |
 | --- | --- | --- |
-| Tin `ownerId` hoặc `isOwner` trong body | Client giả mạo relation hoặc target | Tra binding từ server theo tenant/resource |
-| Kiểm tra actor có `editor` rồi cho revoke | Người sửa nội dung tước quyền owner | Permission `owner.revoke` riêng và scope rõ |
-| Tenant admin A revoke owner ở tenant B | Cross-tenant privilege escalation | Tenant isolation của actor, document và binding |
-| Revoke chỉ theo `subjectId` | Xóa hàng loạt relation ngoài ý định | Ràng document, tenant, binding, version |
-| Nhầm `createdBy` với owner active | Người tạo giữ quyền sau revoke | Policy đọc relation active |
-| Last-owner check ngoài transaction | Race tạo tài liệu không owner | Khóa/serialization và invariant |
-| Không cho revoke target inactive | Không dọn được quyền owner tồn đọng | Phân biệt trạng thái actor/target |
-| Chỉ xóa owner, không xử lý grant độc lập | User còn quyền khác ngoài chủ đích offboarding | Rà soát toàn bộ effective permission |
-| Xóa cạnh direct nhưng group owner vẫn active | Quyền dẫn xuất vẫn còn | Kiểm tra mọi đường ReBAC hợp lệ |
-| Cache Permit còn lưu owner cũ | Tiếp tục update/share sau revoke | Invalidate, epoch hoặc PDP recheck |
-| JWT chứa owner quá lâu | Token cũ tiếp tục cấp quyền | Độ mới quyền và revocation strategy |
-| Worker dùng quyền ở lúc enqueue | Xuất dữ liệu sau thời điểm revoke | Chính sách kiểm tra tại lúc thực thi |
-| Chỉ đổi UI, chưa cập nhật quan hệ | User gọi API trực tiếp vẫn làm được | Server PEP là ranh giới bắt buộc |
-| Graph sync chậm, API báo đã hoàn tất | Cửa sổ Permit theo dữ liệu cũ | Revocation fence và trạng thái hiệu lực |
-| Batch revoke bỏ qua last-owner toàn lô | Xóa cả hai owner còn lại | Transaction theo document/batch |
-| Revoke rồi tự cấp owner cho admin mặc định | Chiếm quyền ngoài mục đích | Action transfer/reassign riêng và approval |
-| IdP đồng bộ cấp lại owner đã revoke | Thu hồi không bền vững | Đúng authoritative source/tombstone |
-| Retry tạo nhiều event success | Audit sai, downstream xử lý lặp | Idempotency key và event ID |
-| Lỗi PDP/DB thì fallback ALLOW | Fail-open gây nâng quyền | Deny by default/fail closed |
-| Xóa log lịch sử khi revoke | Mất khả năng truy vết | Audit riêng, retention hợp lý |
-| Không kiểm tra field/export/download | Dữ liệu vẫn bị phát sau revoke | PEP mọi đường truy cập |
+| Trusting `ownerId` or `isOwner` in body | Client forges relation or target | Query binding from server scoped to tenant/resource |
+| Checking actor has `editor` to allow revoke | Content editor strips owner's rights | Dedicated `owner.revoke` permission and clear scope |
+| Tenant A admin revokes owner in tenant B | Cross-tenant privilege escalation | Tenant isolation across actor, document, and binding |
+| Revoking solely by `subjectId` | Mass deletion of unintended relations | Constrain document, tenant, binding, version |
+| Confusing `createdBy` with active owner | Creator retains rights post-revocation | Policy reads active relation |
+| Last-owner check outside transaction | Race leaves document unowned | Locks/serialization and invariants |
+| Disallowing revocation of inactive target | Unable to clean up lingering owner rights | Separate actor and target status rules |
+| Deleting owner while ignoring independent grants | User keeps access against offboarding intent | Inspect all effective permissions |
+| Deleting direct edge while group owner remains active | Derived permissions persist | Check all valid ReBAC paths |
+| Cached Permit retains old owner | Continues updating/sharing post-revocation | Invalidate, epoch, or PDP recheck |
+| Long-lived JWT holds owner claims | Stale token continues granting access | Freshness limits and revocation strategy |
+| Worker relies on enqueue-time permissions | Exports data after revocation | Execution-time verification policy |
+| Updating UI only without updating relation | Direct API calls still succeed | Server-side PEP is mandatory boundary |
+| Slow graph sync while API claims complete | Access window on stale data | Revocation fence and effectiveness status |
+| Batch revoke skips batch-wide last-owner check | Removes last two owners | Transaction across document/batch |
+| Revoking and auto-assigning admin as owner | Unintended privilege takeover | Separate transfer/reassign action and approval |
+| IdP sync re-grants revoked owner | Non-durable revocation | Authoritative source / tombstones |
+| Retries emit duplicate success events | Corrupted audit, duplicate downstream effects | Idempotency keys and event IDs |
+| PDP/DB error falls back to ALLOW | Fail-open privilege escalation | Deny by default / fail closed |
+| Deleting historical logs on revocation | Loss of traceability | Separate audit store, proper retention |
+| Skipping field/export/download checks | Data still served post-revocation | PEPs on every access path |
 
-## 17. Kiểm thử Ownership revoke
+## 17. Testing ownership revocation
 
-Bộ test cần xác nhận **quan hệ trong database/graph, effective permission ở mọi action, cache, job, audit và phản hồi API**, không chỉ status code của endpoint revoke.
+Tests must verify **database/graph relations, effective permissions across all actions, caches, jobs, audits, and API responses**, not merely the revoke endpoint's status code.
 
 Fixture:
 
 ```text
 Tenant A / Project P-10:
-  Lan: active member, owner D-17 và editor D-17
-  Mai: active ownership_admin, quản lý P-10
-  Bình: active member, owner D-17
-  An: active member, không có owner relation D-17
+  Lan: active member, owner D-17 and editor D-17
+  Mai: active ownership_admin, manages P-10
+  Binh: active member, owner D-17
+  An: active member, no owner relation on D-17
 
-D-17: tenant A, P-10, active, owners=[Lan,Bình]
+D-17: tenant A, P-10, active, owners=[Lan,Binh]
 D-18: tenant A, P-10, active, owner=[Lan]
 D-19: tenant A, P-10, archived, owner=[Lan]
 D-20: tenant A, P-20, active, owner=[An]
-D-30: tenant B, P-30, active, owner=[Hà]
+D-30: tenant B, P-30, active, owner=[Ha]
 
-Quy tắc ví dụ:
-  self-revoke khi không làm mất owner cuối;
-  admin revoke-other cần approval đúng binding/version;
-  archived cho phép unowned theo policy.
+Sample rules:
+  self-revoke when not removing the last owner;
+  admin revoke-other needs approval bound to binding/version;
+  archived allows unowned per policy.
 ```
 
-| Ca | Yêu cầu | Kỳ vọng |
+| Case | Request | Expected |
 | --- | --- | --- |
-| 1 | Lan tự revoke owner D-17 còn Bình | ALLOW nếu các điều kiện khác hợp lệ |
-| 2 | Lan tự revoke owner D-18 active, owner duy nhất | **DENY: LAST_OWNER_MUST_TRANSFER** |
-| 3 | Lan tự revoke owner D-19 archived, policy cho unowned | ALLOW |
-| 4 | Lan revoke owner Bình D-17 mà không có quyền admin | **DENY** |
-| 5 | Mai admin P-10 revoke owner Lan D-17 với approval hợp lệ | ALLOW |
-| 6 | Mai revoke owner Lan D-17 không có approval | **DENY** |
-| 7 | Mai dùng approval của D-17 để revoke D-18 | **DENY** vì sai resource |
-| 8 | Mai dùng approval dành cho Bình để revoke Lan | **DENY** vì sai target |
-| 9 | Mai dùng approval với version binding cũ | **DENY/conflict**, không áp lên version mới |
-| 10 | Mai admin P-10 revoke owner An của D-20/P-20 | **DENY** ngoài managed project |
-| 11 | Mai admin tenant A revoke owner Hà D-30 tenant B | **DENY** cross-tenant |
-| 12 | An gửi `isOwner=true` để tự revoke D-17 | **DENY**, không có binding |
-| 13 | Client gửi `activeOwnerCount=2` trong body | Bỏ qua giá trị client |
-| 14 | Client gửi `approved=true` thay approval server | Không thành Permit |
-| 15 | Target owner đã bị disable, admin đủ quyền yêu cầu revoke | Có thể ALLOW; không đòi target active |
-| 16 | Actor admin đã bị disable, approval còn cũ | **DENY**, actor phải active |
-| 17 | Revoke owner Lan D-17 khi editor Lan còn active | Owner-derived share mất; editor-derived update có thể còn |
-| 18 | Revoke owner trực tiếp nhưng Lan còn group owner | Kiểm tra đường quyền từ group, không suy đã mất mọi quyền |
-| 19 | Lan đã revoke owner D-17 rồi thử `document.share` | **DENY** nếu không có căn cứ khác |
-| 20 | Owner cũ gọi `document.update` qua GraphQL | Kiểm tra lại effective permission |
-| 21 | Owner cũ gọi `attachment.download` | Không cấp URL từ owner relation đã revoke |
-| 22 | Worker export job tạo trước revoke, chạy sau revoke | Không vượt chính sách về quyền tại lúc chạy |
-| 23 | Cache giữ `owner=true` trước revoke | Không cấp Permit quá mức nhất quán cho phép |
-| 24 | Token cũ chứa claim owner | Không được tin claim stale cho action nhạy cảm |
-| 25 | Hai request đồng thời revoke Lan và Bình D-17 | Không thể làm active D-17 còn 0 owner |
-| 26 | Transfer owner và revoke cùng document chạy đồng thời | Kết quả nguyên tử, một phiên bản nhất quán |
-| 27 | Revoke update trả affectedRows=0 | Không tạo event “COMMITTED” sai |
-| 28 | Audit insert trong transaction thất bại | Rollback binding, không báo success |
-| 29 | Outbox insert thất bại | Rollback nếu outbox bắt buộc |
-| 30 | Outbox consumer gửi lại cùng event | Downstream idempotent, không tạo cạnh trái phép |
-| 31 | Graph store timeout sau DB commit | Không báo effective revocation nếu chưa đạt contract |
-| 32 | Khi graph chưa sync, PEP nhận decision cũ | Revocation fence chặn Permit không hợp lệ |
-| 33 | Retry cùng idempotency key sau commit | Không nhân đôi thay đổi/bằng chứng success |
-| 34 | Replay approval đã dùng với binding revision mới | **DENY**, không tái sử dụng ngoài thẩm quyền |
-| 35 | Batch revoke hai owner cuối của D-17 | Chặn nếu policy cấm orphan |
-| 36 | Offboarding Lan, source IdP còn mapping group owner | Không tự coi local revoke đã đủ |
-| 37 | Archive D-18 trước khi revoke | Kết quả theo policy/unowned và state đáng tin tại commit |
-| 38 | RLS/tenant scope thiếu hoặc sai khi truy vấn binding | Không thao tác quan hệ của tenant khác |
-| 39 | Resource soft-deleted, request revoke thường | Quyết định theo policy resource lifecycle; không fallback public |
-| 40 | PDP/DB membership unavailable | **Fail closed**, không thực hiện thao tác |
-| 41 | Owner cũ còn viewer grant riêng | `document.read` có thể còn, cần kiểm tra riêng |
-| 42 | Không có approval nhưng actor chỉnh payload thành `self=true` | Self-revoke được xác định bằng actorId == binding.subjectId từ server |
-| 43 | API list/search tài liệu owned sau revoke | Không tiếp tục liệt kê theo owner relation cũ |
-| 44 | Audit query tenant B từ admin A | DENY theo quyền đọc audit |
-| 45 | Revoke đã commit nhưng UI hiển thị owner cũ | UI/cached view phải cập nhật, API không dựa UI |
-| 46 | Một endpoint cũ dùng `createdBy` để cấp quyền | Regression test bắt và sửa đường bypass |
+| 1 | Lan self-revokes D-17 owner while Binh remains | ALLOW if other conditions hold |
+| 2 | Lan self-revokes D-18 active (sole owner) | **DENY: LAST_ACTIVE_OWNER** / **LAST_OWNER_MUST_TRANSFER** |
+| 3 | Lan self-revokes archived D-19 (unowned allowed) | ALLOW |
+| 4 | Lan revokes Binh's D-17 owner without admin rights | **DENY** |
+| 5 | Mai (P-10 admin) revokes Lan's D-17 owner with valid approval | ALLOW |
+| 6 | Mai revokes Lan's D-17 owner without approval | **DENY** |
+| 7 | Mai uses D-17 approval to revoke D-18 | **DENY** wrong resource |
+| 8 | Mai uses Binh's approval to revoke Lan | **DENY** wrong target |
+| 9 | Mai uses approval with stale binding version | **DENY/conflict**, do not apply to new version |
+| 10 | Mai (P-10 admin) revokes An's owner on D-20/P-20 | **DENY** outside managed project |
+| 11 | Mai (tenant A admin) revokes Ha's D-30 in tenant B | **DENY** cross-tenant |
+| 12 | An sends `isOwner=true` to self-revoke D-17 | **DENY**, no binding |
+| 13 | Client sends `activeOwnerCount=2` in body | Ignore client value |
+| 14 | Client sends `approved=true` instead of server approval | Does not produce Permit |
+| 15 | Target owner is disabled; authorized admin requests revoke | May ALLOW; target need not be active |
+| 16 | Admin actor is disabled; holds old approval | **DENY**, actor must be active |
+| 17 | Revoke Lan's D-17 owner while Lan's editor remains active | Owner-derived share lost; editor-derived update may remain |
+| 18 | Direct owner revoked while Lan retains group owner | Evaluate group path, do not assume zero access |
+| 19 | Lan revoked on D-17, then tries `document.share` | **DENY** without another basis |
+| 20 | Old owner calls `document.update` via GraphQL | Re-evaluate effective permissions |
+| 21 | Old owner calls `attachment.download` | Do not issue URL from revoked owner relation |
+| 22 | Export job queued pre-revoke runs post-revoke | Obey execution-time permission policy |
+| 23 | Cache holds `owner=true` from pre-revoke | Must not Permit past consistency allowance |
+| 24 | Stale token contains owner claim | Reject stale claim for sensitive actions |
+| 25 | Concurrent requests revoke Lan and Binh on D-17 | Active D-17 must never reach 0 owners |
+| 26 | Owner transfer and revoke race on same document | Atomic outcome, consistent version |
+| 27 | Revoke update returns `affectedRows=0` | No false `"COMMITTED"` event |
+| 28 | Audit insert fails inside transaction | Roll back binding, never report success |
+| 29 | Outbox insert fails | Roll back if outbox is mandatory |
+| 30 | Outbox consumer redelivers same event | Idempotent downstream, no invalid edges |
+| 31 | Graph store times out after DB commit | Do not report effective revocation until contract met |
+| 32 | Before graph syncs, PEP receives stale decision | Revocation fence blocks invalid Permit |
+| 33 | Retry same idempotency key post-commit | Do not duplicate mutations or success evidence |
+| 34 | Replay consumed approval on new binding revision | **DENY**, no unauthorized reuse |
+| 35 | Batch revoke last two owners of D-17 | Block if policy forbids orphans |
+| 36 | Offboarding Lan while IdP retains group-owner mapping | Do not assume local revoke suffices |
+| 37 | Archive D-18 before revoking | Outcome follows unowned policy and trusted commit state |
+| 38 | Missing/wrong RLS/tenant scope when querying binding | Never touch another tenant's relations |
+| 39 | Soft-deleted resource receives normal revoke request | Decide per lifecycle policy; never fail open/public |
+| 40 | PDP/DB membership unavailable | **Fail closed**, refuse operation |
+| 41 | Former owner retains explicit viewer grant | `document.read` may persist, verify separately |
+| 42 | No approval, actor sets `self=true` in payload | Self-revoke determined server-side via `actorId == binding.subjectId` |
+| 43 | Owned documents list/search API post-revoke | Must stop listing via revoked owner relation |
+| 44 | Admin A queries tenant B audit logs | DENY per audit read permissions |
+| 45 | Revoke committed yet UI shows old owner | Refresh UI/cached views; APIs never rely on UI |
+| 46 | Legacy endpoint uses `createdBy` to grant rights | Regression test catches and closes bypass |
 
-### Pseudocode test transaction và quyền sau revoke
+### Pseudocode tests for transactions and post-revoke permissions
 
 ```ts
-test("không được revoke last owner của document active", async () => {
+test("must not revoke last owner of an active document", async () => {
   const response = await api.post(
     "/tenants/A/projects/P-10/documents/D-18/owners/user-lan/revoke",
   ).asUser("user-lan").withBody({ reasonCode: "HANDOVER" });
@@ -977,7 +977,7 @@ test("không được revoke last owner của document active", async () => {
     .toBe(true);
 });
 
-test("revoke owner không xóa grant editor độc lập", async () => {
+test("revoking owner does not remove independent editor grant", async () => {
   await revokeOwnerAsApprovedAdmin("A", "D-17", "user-lan");
 
   expect(await owners.isActive("A", "D-17", "user-lan"))
@@ -988,7 +988,7 @@ test("revoke owner không xóa grant editor độc lập", async () => {
     .toBe(false);
 });
 
-test("audit bắt buộc lỗi thì không commit revoke", async () => {
+test("mandatory audit failure prevents committing revoke", async () => {
   auditRepository.failNextInsert();
   const before = await owners.snapshot("A", "D-17", "user-lan");
 
@@ -1001,7 +1001,7 @@ test("audit bắt buộc lỗi thì không commit revoke", async () => {
     .toEqual(before);
 });
 
-test("revoke song song không làm mất owner cuối", async () => {
+test("concurrent revokes cannot remove the last owner", async () => {
   const results = await Promise.all([
     revokeOwnerAsApprovedAdmin("A", "D-17", "user-lan"),
     revokeOwnerAsApprovedAdmin("A", "D-17", "user-binh"),
@@ -1012,56 +1012,56 @@ test("revoke song song không làm mất owner cuối", async () => {
 });
 ```
 
-Đây là **pseudocode kiểm thử**: helper, endpoint và semantics status phải tương ứng với sản phẩm thật. Test concurrency cần dùng giao dịch database thật, không chỉ mock hàm đếm. Nếu một test Deny vẫn tạo audit về **nỗ lực bị từ chối**, đó là hành vi hợp lệ; điều phải vắng mặt là **audit/relation thay đổi thành công giả**.
+This is **testing pseudocode**: helpers, endpoints, and status semantics must match the real product. Concurrency tests must hit real database transactions rather than mocking count functions. If a Deny test still logs an audit record for the **denied attempt**, that is valid; what must be absent is any **false successful relation/audit mutation**.
 
-## 18. Bài tập tình huống
+## 18. Case study
 
-Một sản phẩm quản lý hồ sơ dự án có chính sách:
+A project file management product enforces:
 
-- Tenant A và B tách biệt.
-- Mỗi hồ sơ `active` phải có ít nhất một owner.
-- Owner có quyền `file.read`, `file.update` khi `draft` và `file.share` nếu classification không phải `restricted`.
-- Editor có `file.read` và `file.update` riêng; không được revoke owner khác.
-- Tự bỏ owner được phép khi còn owner khác.
-- `ownership_admin` của đúng project được revoke owner khác sau approval độc lập ràng buộc với binding và version.
-- Hồ sơ `archived` có thể không còn owner.
-- Revoke phải hiệu lực trước các lần thực thi action nhạy cảm tiếp theo theo hợp đồng; audit bắt buộc cùng transaction.
+- Tenants A and B are isolated.
+- Every `active` file must have at least one owner.
+- Owners hold `file.read`, `file.update` on `draft`, and `file.share` unless classification is `restricted`.
+- Editors hold separate `file.read` and `file.update`; cannot revoke other owners.
+- Self-removal of ownership is allowed while another owner remains.
+- `ownership_admin` of the exact project may revoke another owner after independent approval bound to binding and version.
+- `archived` files may have zero owners.
+- Revocations must take effect before subsequent sensitive actions per contract; mandatory audit shares the transaction.
 
 Fixture:
 
-| Đối tượng | Tình trạng |
+| Subject / Object | State |
 | --- | --- |
-| An | Owner và editor F-10, tenant A/P-1 |
-| Bình | Đồng owner F-10, tenant A/P-1 |
-| Mai | Ownership admin tenant A/P-1 |
-| Chi | Owner duy nhất F-20 active, tenant A/P-1 |
-| Dũng | Owner F-30, tenant B/P-2 |
-| F-10 | Active, draft, internal, owner An+Bình |
+| An | Owner and editor of F-10, tenant A/P-1 |
+| Binh | Co-owner of F-10, tenant A/P-1 |
+| Mai | Ownership admin, tenant A/P-1 |
+| Chi | Sole owner of active F-20, tenant A/P-1 |
+| Dung | Owner of F-30, tenant B/P-2 |
+| F-10 | Active, draft, internal, owners An+Binh |
 | F-20 | Active, draft, internal, owner Chi |
 | F-30 | Active, draft, restricted, tenant B |
 | F-40 | Archived, owner An, tenant A/P-1 |
 
-**Hãy phân tích:**
+**Analyze:**
 
-| Tình huống | Kết quả gợi ý |
+| Scenario | Suggested outcome |
 | --- | --- |
-| An tự bỏ owner F-10 | **ALLOW** nếu còn Bình, các điều kiện khác hợp lệ |
-| Sau revoke, An thử `file.share` F-10 | **DENY** nếu owner là nguồn quyền share duy nhất |
-| Sau revoke, An thử `file.update` F-10 | Có thể **ALLOW** vì An còn editor, nếu policy và trạng thái đủ |
-| Chi tự bỏ owner F-20 | **DENY** khi F-20 active chỉ có một owner |
-| Mai revoke owner của Chi trên F-20, approval hợp lệ | **DENY** nếu sẽ tạo orphan trái policy; cần transfer |
-| Mai revoke owner Bình ở F-10, approval sai version | **DENY/conflict** |
-| Mai revoke owner Dũng trên F-30 tenant B | **DENY**, không quản lý tenant B |
-| An yêu cầu bỏ owner F-40 archived | Có thể **ALLOW** theo chính sách unowned archived |
-| Worker của An đã enqueue export trước revoke | Phải kiểm tra thời điểm hiệu lực/delegation được phép tại lúc thực thi |
-| Revoke DB commit nhưng graph vẫn trả old owner | Cần fence hoặc cơ chế nhất quán trước khi tuyên bố revoke hoàn toàn |
-| Cả An và Bình cùng tự revoke trong hai request đồng thời | Không cho F-10 active có 0 owner sau commit |
-| Admin tìm cách dùng `PATCH /files/F-10` đổi `ownerId` | **Không được** coi update chung là revoke/transfer |
+| An self-revokes F-10 owner | **ALLOW** since Binh remains and other rules hold |
+| Post-revoke, An attempts `file.share` on F-10 | **DENY** if owner was the sole source of share rights |
+| Post-revoke, An attempts `file.update` on F-10 | May **ALLOW** since An remains editor, if policy/state allow |
+| Chi self-revokes F-20 owner | **DENY** because active F-20 has only one owner |
+| Mai revokes Chi's F-20 owner with valid approval | **DENY** if it creates a policy-forbidden orphan; must transfer |
+| Mai revokes Binh's F-10 owner with wrong-version approval | **DENY/conflict** |
+| Mai revokes Dung's F-30 in tenant B | **DENY**, does not manage tenant B |
+| An requests removing owner on archived F-40 | May **ALLOW** under archived-unowned policy |
+| An's worker already queued export before revoke | Must verify execution-time validity/permitted delegation |
+| DB revoke commits yet graph still returns old owner | Needs fence or consistency check before declaring complete |
+| An and Binh both self-revoke in concurrent requests | Prevent active F-10 from hitting 0 owners post-commit |
+| Admin tries `PATCH /files/F-10` to change `ownerId` | **Must not** treat generic update as revoke/transfer |
 
-**Câu hỏi mở:** Vì sao tổ chức không thể dùng một lệnh “revoke ownership của An” để khẳng định An đã bị cấm truy cập tất cả dữ liệu liên quan F-10?
+**Open question:** Why can an organization not rely on a single "revoke An's ownership" command to guarantee An is barred from all data related to F-10?
 
-**Gợi ý:** Ownership chỉ là **một nguồn quyền**. An có thể còn editor/grant riêng, nhóm có quyền kế thừa, task đang chạy, token cũ hoặc URL đã phát. Phải xác định mục tiêu là “mất quyền owner” hay “mất toàn bộ quyền”, liệt kê các nguồn quyền và kiểm tra ở từng PEP trước khi khẳng định hiệu lực.
+**Hint:** Ownership is only **one permission source**. An may retain editor/direct grants, group-derived permissions, in-flight tasks, old tokens, or issued URLs. Distinguish "losing owner rights" from "losing all access", enumerate every permission source, and enforce at every PEP before declaring complete cutoff.
 
-## Ghi nhớ
+## Key takeaways
 
-**Ownership revoke** là việc **thu hồi có kiểm soát một quan hệ owner đang hiệu lực**, không phải chỉ xóa trường `ownerId`, xóa tài nguyên hoặc tự động thu hồi mọi grant. Server phải xác thực actor, đánh giá đúng quyền `document.owner.revoke` trên **binding/resource/tenant cụ thể**, kiểm tra self/admin revoke, approval và bất biến last-owner, rồi cập nhật **nguyên tử** với audit/outbox và chống race/idempotency. Sau revoke, hệ thống phải tính lại **effective permission** từ mọi nguồn RBAC, ReBAC, ACL, ABAC, membership và kế thừa; kiểm soát cache, token, worker, signed URL và graph sync theo hợp đồng thời điểm hiệu lực. Nếu thiếu dữ kiện quyền, gặp conflict hoặc lỗi PDP/DB, phải **deny by default / fail closed**, không để lỗi hoặc dữ liệu cũ tạo ra Permit.
+**Ownership revoke** is the **controlled revocation of an active owner relationship**, not merely clearing an `ownerId` column, deleting the resource, or automatically stripping all grants. The server must authenticate the actor, evaluate `document.owner.revoke` on the **exact binding/resource/tenant**, verify self vs. admin revocation, approvals, and last-owner invariants, then update **atomically** with audit/outbox, anti-race, and idempotency guards. Post-revocation, recompute **effective permissions** across RBAC, ReBAC, ACL, ABAC, memberships, and inheritance; govern caches, tokens, workers, signed URLs, and graph sync under a clear effectiveness contract. Whenever permission facts are missing, conflicts occur, or PDP/DB fails, **deny by default / fail closed**, never letting errors or stale data produce a Permit.

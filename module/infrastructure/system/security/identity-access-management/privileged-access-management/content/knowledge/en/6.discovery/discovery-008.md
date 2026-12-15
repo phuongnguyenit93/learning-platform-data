@@ -1,210 +1,210 @@
-# Phát hiện quyền kế thừa trong kiểm kê đặc quyền
+# Detecting Inherited Permissions in Privileged Access Inventory
 
-## 1. Quyền kế thừa là gì?
+## 1. What Are Inherited Permissions?
 
-**Quyền kế thừa** là quyền áp dụng cho một đối tượng nhờ quan hệ của đối tượng đó với một phạm vi hoặc đối tượng khác, theo cơ chế phân quyền của nền tảng. Một tài nguyên có thể chịu tác động của quyền được gán ở cấp cha dù cấu hình trực tiếp tại tài nguyên không liệt kê lại chủ thể được cấp quyền.
+**Inherited permissions** are permissions applied to an object due to its relationship with another scope or object, according to the platform's authorization mechanism. A resource can be affected by permissions assigned at a parent level even if direct configuration at the resource does not list the granted subject again.
 
-Ví dụ khái niệm:
-
-~~~text
-Tổ chức
-  └─ Đơn vị vận hành: nhóm Platform-Ops được gán quyền quản trị
-       └─ Dự án thanh toán
-            └─ Máy chủ app-pay-03
-~~~
-
-Nếu cơ chế phân quyền cho phép gán quyền tại đơn vị vận hành áp dụng xuống các tài nguyên con tương ứng, thành viên Platform-Ops có thể quản trị app-pay-03 mà không cần một bản gán quyền trực tiếp trên máy chủ.
-
-Trong quản lý truy cập đặc quyền (PAM), chỉ xem quyền tại tài nguyên đích có thể bỏ sót những đường cấp quyền này. Hệ quả là thiếu tài khoản trong phạm vi kiểm kê, đánh giá sai least privilege, thu hồi không hết quyền hoặc không giải thích được vì sao một phiên đã thực hiện thao tác đặc quyền.
-
-Mục tiêu của bài:
-
-1. Phân biệt quyền trực tiếp, kế thừa và quyền thông qua quan hệ danh tính.
-2. Xác định nguồn cấp quyền, phạm vi áp dụng và điều kiện truyền quyền xuống tài nguyên.
-3. Thu thập bằng chứng đủ để phân loại quyền tiềm năng và quyền có hiệu lực.
-4. Xử lý dữ liệu thiếu, thay đổi cây tài nguyên và khác biệt ngữ nghĩa giữa các hệ thống.
-5. Dùng kết quả discovery để thu hẹp quyền, triển khai JIT/JEA và hỗ trợ kiểm toán, ứng phó sự cố.
-
-## 2. Những quan hệ dễ bị nhầm với nhau
-
-### 2.1. Kế thừa theo tài nguyên
-
-Quyền được gán ở một phạm vi và có thể áp dụng cho tài nguyên nằm dưới phạm vi đó:
+Conceptual example:
 
 ~~~text
-Nhóm Platform-Ops
-  → được gán vai trò tại Project-Pay
-    → vai trò áp dụng cho VM-Pay-03 nằm trong Project-Pay
+Organization
+  └─ Operational unit: Platform-Ops group assigned administrative privileges
+       └─ Payments project
+            └─ Server app-pay-03
 ~~~
 
-Câu hỏi chính là: **điểm gán quyền nào ở cấp cha đang tác động tới tài nguyên này?**
+If the authorization mechanism allows permissions assigned at the operational unit to propagate down to child resources, members of `Platform-Ops` can administer `app-pay-03` without a direct assignment on the server itself.
 
-### 2.2. Quyền thông qua nhóm
+In Privileged Access Management (PAM), inspecting only permissions at the target resource misses these grant paths. Consequences include missing accounts in inventory scope, misassessing least privilege, incomplete revocation, or being unable to explain why a session performed a privileged operation.
 
-Tài khoản nhận quyền vì là thành viên trực tiếp hoặc gián tiếp của một nhóm:
+Lesson objectives:
+
+1. Distinguish direct permissions, inherited permissions, and permissions obtained through identity relationships.
+2. Identify grant origins, applicable scopes, and conditions propagating permissions down to resources.
+3. Collect sufficient evidence to classify potential vs. effective privileges.
+4. Handle missing data, resource hierarchy changes, and semantic differences across systems.
+5. Use discovery results to narrow privileges, deploy JIT/JEA, and support audits and incident response.
+
+## 2. Relationships Easily Confused with One Another
+
+### 2.1. Resource-Based Inheritance
+
+Permissions are assigned at one scope and can apply to resources residing beneath that scope:
 
 ~~~text
-linh.ops → Team-SRE → Platform-Ops → vai trò tại Project-Pay
+Platform-Ops group
+  → assigned role at Project-Pay
+    → role applies to VM-Pay-03 inside Project-Pay
 ~~~
 
-Đây là đường quan hệ danh tính. Nó có thể kết hợp với kế thừa theo tài nguyên, nhưng không thay thế việc phân tích phạm vi tài nguyên.
+The central question is: **which assignment points at parent levels are impacting this resource?**
 
-Một đường đầy đủ có thể gồm cả hai phía:
+### 2.2. Permissions Through Groups
+
+An account receives permissions because it is a direct or indirect member of a group:
+
+~~~text
+linh.ops → Team-SRE → Platform-Ops → role at Project-Pay
+~~~
+
+This is an identity relationship path. It can combine with resource inheritance, yet does not replace analyzing resource scope.
+
+A complete path may include both sides:
 
 ~~~text
 linh.ops
   → Team-SRE
   → Platform-Ops
-  → điểm gán vai trò ở Project-Pay
-  → phạm vi áp dụng xuống VM-Pay-03
+  → role assignment at Project-Pay
+  → scope propagating down to VM-Pay-03
 ~~~
 
-Muốn giải thích quyền của linh.ops trên VM-Pay-03, phải chứng minh được cả chuỗi danh tính lẫn chuỗi phạm vi.
+To explain `linh.ops`'s privileges on `VM-Pay-03`, you must substantiate both the identity chain and the scope chain.
 
-### 2.3. Quyền được sao chép hoặc tạo từ mẫu
+### 2.3. Copied or Template-Created Permissions
 
-Một công cụ triển khai có thể chép cùng cấu hình quyền xuống nhiều tài nguyên. Một cơ chế khác có thể tạo quyền ban đầu cho đối tượng mới dựa trên mặc định của thư mục cha.
+A deployment tool may copy the same permission configuration down to multiple resources. Another mechanism may initialize permissions on a new object from parent folder defaults.
 
-Điều đó chưa có nghĩa các đối tượng tiếp tục nhận thay đổi từ nguồn ban đầu. Cần phân biệt:
+That does not mean objects continue receiving changes from the original source. Distinguish:
 
-| Cơ chế | Quan hệ với nguồn | Câu hỏi discovery |
+| Mechanism | Relationship to source | Discovery question |
 |---|---|---|
-| Kế thừa đang được nền tảng áp dụng | Quyền phụ thuộc quy tắc kế thừa hoặc phạm vi cấp cha | Nguồn nào đang có tác động tới đích? |
-| Bản sao quyền trực tiếp | Quyền đã trở thành cấu hình riêng ở đích | Bản sao có còn liên kết sống với nguồn không? |
-| Quyền mặc định khi tạo đối tượng | Tác động tại thời điểm tạo theo cơ chế cụ thể | Đối tượng đã tồn tại có tự nhận thay đổi sau đó không? |
-| Cấu hình do công cụ đồng bộ | Công cụ cập nhật lại quyền theo lịch hoặc sự kiện | Nguồn cấu hình và lần đồng bộ nào tạo trạng thái hiện tại? |
+| Live platform-enforced inheritance | Permissions depend on parent inheritance rules or scopes | Which source is currently impacting the target? |
+| Copy of direct permissions | Permissions became independent configuration at the target | Does the copy still maintain a live link to the source? |
+| Default permissions at object creation | Applied at creation time per specific mechanism | Do existing objects automatically receive subsequent changes? |
+| Tool-synchronized configuration | Tool re-applies permissions on schedule or events | Which config source and sync run produced the current state? |
 
-Không kết luận có kế thừa chỉ vì hai tài nguyên có danh sách quyền giống nhau. Ngược lại, một bản ghi quyền được hiển thị tại tài nguyên có thể là biểu diễn của quyền kế thừa, không phải bản gán trực tiếp.
+Do not conclude inheritance exists merely because two resources share identical permission lists. Conversely, a permission entry displayed on a resource may be a representation of inherited rights, not a direct assignment.
 
-### 2.4. Vai trò tổng hợp và khả năng quản lý quyền
+### 2.4. Composite Roles and Permission-Management Capabilities
 
-Một vai trò có thể bao gồm quyền của vai trò khác theo ngữ nghĩa nền tảng. Đây là quan hệ giữa định nghĩa vai trò, cần mở rộng riêng với quan hệ cha–con của tài nguyên.
+A role can include permissions of another role per platform semantics. This is a relationship between role definitions and must be expanded separately from parent–child resource relationships.
 
-Chủ thể có khả năng sửa chính sách cấp cha cũng có thể tạo quyền cho mình hoặc người khác. Khả năng thay đổi chính sách là một đường ảnh hưởng tới đặc quyền, nhưng không đồng nghĩa chủ thể hiện đang có mọi quyền dữ liệu của tài nguyên con.
+A subject able to edit parent-level policies can also create permissions for themselves or others. Policy modification capability is a path impacting privilege, yet does not mean the subject currently holds every data permission on child resources.
 
-## 3. Quyền hiệu lực không chỉ là một phép hợp đơn giản
+## 3. Effective Privileges Are Not Just a Simple Union
 
-Trong một mô hình cộng dồn đơn giản, quyền từ nhiều nguồn có thể được kết hợp. Tuy nhiên, các nền tảng còn có thể áp dụng giới hạn, điều kiện, quy tắc từ chối, ranh giới quyền hoặc cơ chế không kế thừa.
+In a simple additive model, permissions from multiple sources combine. However, platforms may also enforce limits, conditions, deny rules, permission boundaries, or non-inheritance mechanisms.
 
-Vì vậy, không dùng công thức “quyền trực tiếp cộng quyền cha” như bộ đánh giá chung cho mọi hệ thống. Cần xác định ngữ nghĩa của từng nguồn và từng loại tài nguyên.
+Therefore, do not use "direct permissions plus parent permissions" as a universal evaluator across all systems. Determine the semantics of each source and resource type.
 
-Một cách mô tả trung lập là:
-
-~~~text
-Quyết định cho một thao tác
-  = đánh giá theo cơ chế của nền tảng đối với:
-      danh tính và ngữ cảnh xác thực,
-      các nguồn cấp quyền có liên quan,
-      phạm vi và điều kiện áp dụng,
-      các chính sách hạn chế có liên quan,
-      trạng thái quyền và phiên tại thời điểm đánh giá.
-~~~
-
-Ví dụ, thêm một vai trò hẹp ở tài nguyên con không nhất thiết thay thế vai trò rộng từ cấp cha. Nếu nền tảng cộng dồn các quyền đó, chủ thể vẫn giữ phần quyền rộng đã kế thừa.
-
-Tương tự, không mặc định rằng mọi quy tắc từ chối đều thắng mọi quy tắc cho phép, hoặc rằng một bản gán trực tiếp luôn thắng bản kế thừa. Cách ưu tiên có thể phụ thuộc loại chính sách, thứ tự đánh giá, loại đối tượng và hành động. Discovery phải lưu ngữ nghĩa áp dụng thay vì suy luận bằng tên gọi.
-
-### 3.1. Các mức kết luận nên tách riêng
-
-| Mức kết luận | Bằng chứng tối thiểu |
-|---|---|
-| Có điểm gán quyền tại cấp cha | Đọc được bản gán, chủ thể, vai trò và phạm vi nguồn |
-| Có đường kế thừa tiềm năng tới đích | Có quan hệ tài nguyên và cơ chế truyền quyền phù hợp hoặc đang chờ xác minh |
-| Quyền được đánh giá là cho phép | Có đánh giá cho hành động, chủ thể và ngữ cảnh xác định với các đầu vào cần thiết |
-| Thao tác đã được thực hiện | Có bằng chứng hoạt động tại tài nguyên tương ứng |
-| Chưa đủ dữ liệu | Có thiếu hụt về chính sách, định nghĩa vai trò, danh tính, phạm vi hoặc ngữ cảnh |
-
-Một thao tác đã thực hiện chứng minh khả năng trong tình huống đó; nó không tự chứng minh mọi quyền khác của vai trò. Kết quả mô phỏng cũng cần được phân biệt với kết quả thực thi trong một phiên thật.
-
-## 4. Xác định đúng cây hoặc đồ thị tài nguyên
-
-### 4.1. Không suy quan hệ kế thừa từ tên hoặc đường dẫn hiển thị
-
-Hai tài nguyên có cùng tiền tố tên không nhất thiết có quan hệ cha–con về phân quyền. Nhãn “production” hoặc đường dẫn trong giao diện quản lý cũng không tự chứng minh phạm vi kế thừa.
-
-Cần lấy quan hệ quản lý từ nguồn có thẩm quyền:
-
-- Định danh tài nguyên.
-- Định danh phạm vi cha.
-- Loại quan hệ và loại tài nguyên.
-- Cơ chế phân quyền được áp dụng trên quan hệ đó.
-- Thời điểm quan sát hoặc phiên bản cấu hình.
-
-Khóa nên kết hợp định danh ổn định của đối tượng với nguồn quản lý. Đường dẫn có thể thay đổi khi đổi tên hoặc di chuyển; nó phù hợp để hiển thị nhưng không nên là bằng chứng định danh duy nhất.
-
-### 4.2. Không phải quan hệ chứa nào cũng truyền quyền
-
-Một thư mục tổ chức, nhóm tài nguyên và danh mục quản lý có thể phục vụ các mục đích khác nhau. Quan hệ “thuộc về” cần được phân biệt với quan hệ “nằm trong phạm vi áp dụng của chính sách”.
-
-Mô hình dữ liệu nên tách:
+A neutral way to describe this is:
 
 ~~~text
-CONTAINS             Cấu trúc tổ chức hoặc quản lý tài nguyên.
-POLICY_SCOPE_REACHES  Phạm vi chính sách có thể áp dụng tới tài nguyên.
-ASSIGNED_ROLE        Chủ thể được gán vai trò tại một phạm vi.
-MEMBER_OF            Quan hệ thành viên của danh tính.
-CAN_MODIFY_POLICY    Khả năng thay đổi cấu hình phân quyền.
+Decision for an operation
+  = evaluated by platform mechanism against:
+      identity and authentication context,
+      relevant permission grant sources,
+      applicable scopes and conditions,
+      relevant restriction policies,
+      privilege and session state at evaluation time.
 ~~~
 
-Chỉ dùng CONTAINS để suy quyền khi đã biết nền tảng coi loại cạnh đó là đường truyền quyền trong trường hợp đang xét.
+For example, adding a narrow role on a child resource does not necessarily replace a broad role from a parent level. If the platform combines those permissions additively, the subject still retains the broad inherited permissions.
 
-### 4.3. Ranh giới giữa các hệ thống
+Likewise, do not assume every deny rule overrides every allow rule, or that a direct assignment always overrides an inherited one. Precedence can depend on policy type, evaluation order, object type, and action. Discovery must store applicable semantics instead of guessing from names.
 
-Quyền quản lý tài nguyên ở mặt phẳng điều khiển không mặc nhiên tương đương với quyền đọc dữ liệu hoặc quyền quản trị bên trong tài nguyên. Tùy nền tảng, các lớp này có thể độc lập, liên quan một phần hoặc có những thao tác cho phép chuyển từ lớp này sang lớp khác.
+### 3.1. Conclusion Levels to Keep Separate
 
-Ví dụ, người có quyền quản lý cấu hình máy ảo chưa chắc đã có quyền đăng nhập hệ điều hành theo cùng cơ chế. Nếu họ có thể thay cấu hình để lấy quyền trong máy, hãy ghi nhận khả năng tác động đó riêng, với bằng chứng cụ thể.
-
-Đối với PAM, cần biết đường cấp quyền dẫn tới loại hành động nào: quản lý hạ tầng, thao tác dữ liệu, sử dụng credential hay quản lý danh tính. Gộp tất cả thành “admin” sẽ làm mất phạm vi cần kiểm soát bằng JEA.
-
-## 5. Những dữ liệu phải thu thập
-
-### 5.1. Bản gán quyền và định nghĩa vai trò
-
-Mỗi bản gán nên giữ ít nhất:
-
-| Dữ liệu | Mục đích |
+| Conclusion level | Minimum evidence |
 |---|---|
-| Assignment ID | Phân biệt các điểm gán và truy nguồn thay đổi |
-| Chủ thể được gán | Liên kết tới tài khoản, nhóm hoặc danh tính dịch vụ |
-| Vai trò hoặc tập quyền | Xác định các hành động có thể được cấp |
-| Phạm vi nguồn | Biết quyền bắt đầu từ đối tượng nào |
-| Quy tắc áp dụng xuống dưới | Biết có truyền quyền, truyền tới loại đối tượng nào và đến đâu |
-| Điều kiện | Giới hạn theo tài nguyên, thời gian, ngữ cảnh hoặc thuộc tính |
-| Trạng thái và thời hạn | Phân biệt thường trực, đủ điều kiện, đang hoạt động, hết hạn |
-| Nguồn và thời điểm | Đánh giá tính mới và khả năng đối chiếu bằng chứng |
+| Assignment exists at parent level | Assignment, subject, role, and source scope read |
+| Potential inheritance path to target | Resource relationship and matching propagation mechanism exist or await verification |
+| Permission evaluated as allowed | Evaluation performed for defined action, subject, and context with required inputs |
+| Operation was executed | Activity evidence at the corresponding resource |
+| Insufficient data | Gaps in policies, role definitions, identities, scopes, or context |
 
-Lưu tham chiếu phiên bản hoặc dấu vết nội dung định nghĩa vai trò khi có thể. Cùng một tên vai trò có thể mang tập hành động khác sau khi quản trị viên sửa định nghĩa.
+An executed operation proves capability in that instance; it does not automatically prove every other permission of the role. Simulated results must also be separated from execution outcomes in a real session.
 
-Một vai trò có tên “Operator” không đủ để xác định mức đặc quyền. Cần xem các hành động như sửa chính sách, cấp danh tính, đọc secret, chạy lệnh, thay cấu hình nhạy cảm hoặc thao tác dữ liệu quan trọng theo phạm vi công việc.
+## 4. Accurately Identifying the Resource Tree or Graph
 
-### 5.2. Chính sách hạn chế và điểm ngắt kế thừa
+### 4.1. Do Not Infer Inheritance From Names or Display Paths
 
-Tùy nền tảng, cần thu thập:
+Two resources sharing a name prefix do not necessarily have a parent–child authorization relationship. A "production" label or a path in a management UI likewise does not prove inheritance scope.
 
-- Cờ hoặc cấu hình bảo vệ đối tượng khỏi một loại kế thừa.
-- Giới hạn số cấp hoặc loại đối tượng được nhận quyền.
-- Quy tắc chỉ áp dụng cho con, chỉ áp dụng tại đích hoặc chỉ cho một loại tài nguyên.
-- Chính sách từ chối hoặc các giới hạn liên quan.
-- Điều kiện về danh tính, thiết bị, mạng, thời gian, thuộc tính tài nguyên.
-- Cấu hình phân quyền riêng tại đích.
+Retrieve management relationships from authoritative sources:
 
-Không phải hệ thống nào cũng có các cơ chế này hoặc dùng cùng cách ưu tiên. Tên trường trong mô hình discovery chỉ nên được ánh xạ sau khi hiểu ngữ nghĩa nguồn.
+- Resource identifier.
+- Parent scope identifier.
+- Relationship type and resource type.
+- Authorization mechanism applied over that relationship.
+- Observation timestamp or configuration version.
 
-Nếu không đọc được chính sách hạn chế, có thể vẫn ghi nhận đường cấp quyền đã quan sát, nhưng chưa đủ cơ sở kết luận hành động sẽ được phép.
+Keys should combine the object's stable identifier with its management authority. Paths can change on renames or moves; they work for display but should not serve as the sole identifying evidence.
 
-### 5.3. Danh tính, trạng thái và đường thành viên
+### 4.2. Not Every Containment Relationship Propagates Privileges
 
-Với chủ thể là nhóm, cần biết tài khoản nào nằm phía sau nhóm đó. Với quyền JIT, cần biết chủ thể chỉ đủ điều kiện hay đã kích hoạt, mốc hết hạn và điều kiện đi kèm.
+An organizational folder, resource group, and management catalog may serve different purposes. Distinguish "belongs to" from "lies within policy application scope."
 
-Việc tài khoản bị vô hiệu hóa có thể ngăn đăng nhập mới nhưng chưa chứng minh mọi phiên hoặc credential đã phát hành đều không còn sử dụng được. Giữ trạng thái danh tính và trạng thái phiên thành các dữ liệu riêng.
+Data models should separate:
 
-Tài khoản dịch vụ cần được liên kết với workload, chủ thể chịu trách nhiệm và công việc sử dụng quyền. Một tài khoản không có chủ sở hữu rõ ràng vẫn là đối tượng cần kiểm kê; không loại nó khỏi kết quả vì thiếu thông tin vận hành.
+~~~text
+CONTAINS              Organizational or resource management structure.
+POLICY_SCOPE_REACHES  Policy scope able to apply down to a resource.
+ASSIGNED_ROLE         Subject assigned a role at a scope.
+MEMBER_OF             Identity membership relationship.
+CAN_MODIFY_POLICY     Capability to alter authorization configuration.
+~~~
 
-### 5.4. Tính đầy đủ và thời điểm
+Use `CONTAINS` to infer permissions only when the platform is known to treat that edge type as a permission propagation path in the case under review.
 
-Một lần discovery có thể đọc cấu trúc tài nguyên lúc 09:00, quyền lúc 09:03 và thành viên nhóm lúc 09:05. Nếu có thay đổi trong khoảng đó, kết luận không nhất thiết đại diện cho một snapshot nhất quán.
+### 4.3. Boundaries Between Systems
 
-Cần ghi:
+Control-plane resource management rights do not inherently equal data-read rights or administrative access inside the resource. Depending on the platform, these layers may be independent, partially related, or bridged by operations enabling transition from one layer to another.
+
+For example, someone permitted to manage VM configuration may not necessarily have OS login rights via the same mechanism. If they can alter configuration to gain inside-host privileges, record that impact capability separately with specific evidence.
+
+For PAM, you must know which action types a grant path enables: infrastructure management, data operations, credential usage, or identity management. Lumping all of them into "admin" erases the scope needed for JEA controls.
+
+## 5. Required Data to Collect
+
+### 5.1. Role Assignments and Role Definitions
+
+Each assignment should retain at least:
+
+| Data | Purpose |
+|---|---|
+| Assignment ID | Distinguishes grant points and traces change origin |
+| Assigned subject | Links to account, group, or service identity |
+| Role or permission set | Identifies actions that may be granted |
+| Source scope | Identifies which object the privilege originates from |
+| Downward propagation rule | Shows whether privileges propagate, to which object types, and how far |
+| Conditions | Restrictions by resource, time, context, or attributes |
+| Status and duration | Separates standing, eligible, active, and expired |
+| Source and timestamp | Evaluates freshness and evidence cross-checking |
+
+Store version references or role-definition content hashes whenever possible. The same role name can carry a different action set after an administrator edits its definition.
+
+A role named "Operator" is insufficient to determine privilege level. Inspect actions such as modifying policies, issuing identities, reading secrets, running commands, changing sensitive settings, or manipulating critical data relative to job scope.
+
+### 5.2. Restriction Policies and Inheritance Break Points
+
+Depending on the platform, collect:
+
+- Flags or settings protecting an object from a type of inheritance.
+- Depth limits or object-type limits on receiving privileges.
+- Rules applying only to children, only at target, or only to one resource type.
+- Deny policies or related restrictions.
+- Conditions on identity, device, network, time, or resource attributes.
+- Dedicated target-level authorization configs.
+
+Not every system has all these mechanisms or applies the same precedence. Field names in a discovery model should be mapped only after understanding source semantics.
+
+If restriction policies cannot be read, you can still record the observed grant path, yet lack basis to conclude actions will be allowed.
+
+### 5.3. Identities, Status, and Membership Paths
+
+For group subjects, identify which accounts lie behind the group. For JIT privileges, determine whether the subject is merely eligible or has activated, expiration time, and attached conditions.
+
+A disabled account may block new logins without proving all issued sessions or credentials are unusable. Keep identity status and session status as separate fields.
+
+Service accounts must link to workloads, accountable subjects, and tasks using the privileges. An account lacking a clear owner remains an inventory item; do not exclude it due to missing operational metadata.
+
+### 5.4. Completeness and Timing
+
+A discovery run might read resource structure at 09:00, permissions at 09:03, and group membership at 09:05. If changes occurred in between, conclusions do not necessarily represent one consistent snapshot.
+
+Record:
 
 ~~~text
 scan_id
@@ -216,70 +216,70 @@ per_scope_completeness
 collection_errors_and_gaps
 ~~~
 
-Nếu nguồn hỗ trợ snapshot, phiên bản hoặc cơ chế kiểm tra thay đổi, sử dụng chúng để giảm sai lệch. Nếu không, nêu rõ cửa sổ quan sát và giới hạn tính nhất quán.
+If the source supports snapshots, versions, or change-detection tokens, use them to reduce drift. Otherwise, explicitly state the observation window and consistency limits.
 
-## 6. Quy trình discovery từ một tài nguyên nhạy cảm
+## 6. Discovery Workflow From a Sensitive Resource
 
-### Bước 1: Xác định đích và câu hỏi quyền
+### Step 1: Define Target and Permission Question
 
-Chọn tài nguyên cụ thể cùng hành động cần đánh giá. Ví dụ:
-
-~~~text
-Đích: VM-Pay-03
-Chủ thể: svc-report
-Câu hỏi: có thể thực hiện thao tác quản trị máy ảo hay không?
-Thời điểm/ngữ cảnh: phiên hoặc request được xác định trong cuộc rà soát.
-~~~
-
-Với kiểm kê rộng, có thể bắt đầu từ toàn bộ tài nguyên trong phạm vi được giao, nhưng đầu ra vẫn cần liên kết được về từng đích và loại quyền.
-
-### Bước 2: Đọc quan hệ phạm vi có thẩm quyền
-
-Đi từ tài nguyên lên các phạm vi cha liên quan đến cơ chế phân quyền. Không dừng ở một cấp cha nếu nền tảng cho phép quyền từ các cấp cao hơn tác động xuống.
-
-Với đồ thị có nhiều loại quan hệ, chỉ mở rộng những cạnh đúng ngữ nghĩa. Nếu mô hình nguồn yêu cầu cây mà dữ liệu lại có chu trình, ghi lỗi cấu trúc hoặc dữ liệu chưa xác minh; không tiếp tục coi đó là một cây hợp lệ.
-
-### Bước 3: Thu thập bản gán và chính sách liên quan
-
-Đọc quyền trực tiếp tại đích và quyền ở các phạm vi cha, cùng chính sách hạn chế cần thiết. Theo dõi phân trang, lỗi truy cập, giới hạn tốc độ và dữ liệu không phân giải được.
-
-Kết quả “không có bản gán” chỉ hợp lệ khi đã đọc đầy đủ nguồn và phạm vi tương ứng. Một phản hồi lỗi hoặc danh sách thiếu trang không phải bằng chứng quyền không tồn tại.
-
-### Bước 4: Đánh giá đường áp dụng xuống đích
-
-Với mỗi bản gán, kiểm tra:
-
-1. Đích có nằm trong phạm vi mà bản gán thực sự áp dụng không?
-2. Loại tài nguyên có được nhận quyền theo quy tắc đó không?
-3. Có giới hạn độ sâu, điểm ngắt hoặc điều kiện truyền quyền không?
-4. Quyền đang hoạt động, chỉ đủ điều kiện hay đã hết hạn?
-5. Chủ thể đang xét có liên quan tới bên được gán theo bằng chứng nào?
-6. Còn dữ liệu thiếu có thể làm thay đổi kết luận không?
-
-Không bỏ qua một điểm gán chỉ vì nó nằm xa tài nguyên. Quyền ở cấp tổ chức có thể rộng hơn nhiều so với quyền trực tiếp ở máy chủ.
-
-### Bước 5: Đánh giá quyền theo hành động và ngữ cảnh
-
-Khi có đủ dữ liệu, sử dụng cơ chế đánh giá tương ứng với nền tảng. Giữ rõ kết quả là phân tích tĩnh, đánh giá chính sách của hệ thống hay bằng chứng thao tác thật.
-
-Nếu chưa đủ dữ liệu, trả kết luận chưa xác định thay vì tự chọn “cho phép” hoặc “không có quyền”. Tuy nhiên, vẫn giữ các đường cấp quyền đã được chứng minh để phục vụ rà soát.
-
-### Bước 6: Lưu nguồn gốc và khoảng trống
-
-Một finding nên chỉ ra được:
+Choose a specific resource and action to evaluate. Example:
 
 ~~~text
-Ai → qua danh tính/nhóm nào → bản gán nào
-   → phạm vi nguồn nào → quy tắc kế thừa nào
-   → tài nguyên đích nào → tập hành động nào
-   → trạng thái/điều kiện gì → dựa trên bằng chứng lúc nào
+Target: VM-Pay-03
+Subject: svc-report
+Question: can it perform VM administrative operations?
+Time/context: session or request defined in the review.
 ~~~
 
-Khoảng trống phải gắn với nguồn, đối tượng và câu hỏi bị ảnh hưởng. Nhãn chung “scan failed” không đủ để người rà soát biết kết luận nào còn dùng được.
+For broad inventories, you can start from all resources in the assigned scope, while keeping outputs traceable to each target and permission type.
 
-## 7. Pseudocode cho bộ thu thập
+### Step 2: Read Authoritative Scope Relationships
 
-Đoạn sau minh họa việc tổ chức xử lý, không phải mã chạy hay cấu hình của một sản phẩm. Các hàm đánh giá phải được ánh xạ theo ngữ nghĩa nguồn.
+Walk from the resource upward through parent scopes relevant to the authorization mechanism. Do not stop at one parent level if the platform lets higher-level permissions propagate down.
+
+In graphs with multiple relationship types, expand only semantically valid edges. If the source model requires a tree yet data shows a cycle, record a structural error or unverified data; do not continue treating it as a valid tree.
+
+### Step 3: Collect Relevant Assignments and Policies
+
+Read direct permissions at the target and permissions at parent scopes, along with necessary restriction policies. Track pagination, access errors, rate limits, and unresolvable data.
+
+A "no assignments" result is valid only when the corresponding source and scope were completely read. An error response or truncated page list is not proof that no privileges exist.
+
+### Step 4: Evaluate Propagation Paths Down to Target
+
+For each assignment, check:
+
+1. Does the target fall inside the scope where the assignment actually applies?
+2. Is the resource type eligible to receive permissions under that rule?
+3. Are there depth limits, inheritance breaks, or propagation conditions?
+4. Is the privilege active, eligible only, or expired?
+5. Through what evidence does the subject under review connect to the assignee?
+6. Is there missing data that could alter the conclusion?
+
+Do not ignore an assignment merely because it sits far above the resource. Organization-level permissions can be far broader than direct host-level permissions.
+
+### Step 5: Evaluate Privileges by Action and Context
+
+When data is sufficient, use the platform-appropriate evaluation mechanism. Keep clear whether results come from static analysis, system policy evaluation, or real operation evidence.
+
+If data is insufficient, return an undetermined conclusion instead of picking "allowed" or "no privilege." Still retain proven grant paths for review.
+
+### Step 6: Preserve Provenance and Gaps
+
+A finding should show:
+
+~~~text
+Who → via which identity/group → which assignment
+    → from which source scope → via which inheritance rule
+    → to which target resource → what action set
+    → what state/conditions → based on evidence from when
+~~~
+
+Gaps must bind to the affected source, object, and question. A generic "scan failed" label fails to tell reviewers which conclusions remain usable.
+
+## 7. Collector Pseudocode
+
+The snippet below illustrates processing structure, not runnable code or product configuration. Evaluation functions must be mapped to source semantics.
 
 ~~~text
 discover_inherited_access(target, subject, context):
@@ -346,38 +346,38 @@ discover_inherited_access(target, subject, context):
     }
 ~~~
 
-### 7.1. Ba trạng thái trong đánh giá sơ bộ
+### 7.1. Three States in Preliminary Evaluation
 
-Các hàm resolve_subject_relation và evaluate_scope_propagation nên phân biệt:
+`resolve_subject_relation` and `evaluate_scope_propagation` should distinguish:
 
-- **YES:** có bằng chứng phù hợp cho quan hệ đang xét.
-- **NO:** có đủ căn cứ cho thấy quan hệ hoặc khả năng áp dụng không tồn tại trong phạm vi câu hỏi.
-- **UNKNOWN:** chưa đủ dữ liệu để quyết định.
+- **YES:** appropriate evidence confirms the relationship under consideration.
+- **NO:** sufficient basis shows the relationship or applicability does not exist for the question scope.
+- **UNKNOWN:** insufficient data to decide.
 
-Nếu không đọc được nhóm cha hoặc cờ kế thừa, không trả NO chỉ vì chưa tìm thấy. Nếu bản gán ở một phạm vi đã xác minh không bao phủ tài nguyên, có thể loại đường đó với lý do rõ ràng.
+If parent groups or inheritance flags cannot be read, do not return `NO` merely because nothing was found. If an assignment at a verified scope does not cover the resource, you can exclude that path with an explicit rationale.
 
-UNKNOWN ở một nguồn không luôn làm mọi kết luận đều vô giá trị. Nó làm giảm mức chắc chắn của những câu hỏi bị ảnh hưởng. Bộ đánh giá cần biết dữ liệu thiếu có thể bổ sung quyền, hạn chế quyền hay ảnh hưởng cả hai.
+`UNKNOWN` at one source does not always render every conclusion worthless. It lowers certainty for affected questions. Evaluators need to know whether missing data could add permissions, restrict permissions, or affect both.
 
-### 7.2. Tái sử dụng dữ liệu mà không làm mất ngữ cảnh
+### 7.2. Reusing Data Without Losing Context
 
-Có thể cache cấu trúc tài nguyên và định nghĩa vai trò để giảm truy vấn. Khóa cache cần bao gồm nguồn, định danh và phiên bản hoặc thời hạn phù hợp.
+Resource hierarchies and role definitions can be cached to reduce queries. Cache keys should include source, identifier, and appropriate version or TTL.
 
-Không dùng một tập thành viên nhóm cũ cho mọi câu hỏi thời điểm, hoặc tái sử dụng quyết định quyền của môi trường thử nghiệm cho tài nguyên sản xuất chỉ vì cùng tên vai trò.
+Do not reuse an old group membership set for every point-in-time query, or reuse a test-environment permission decision for a production resource merely because role names match.
 
-Khi duyệt số lượng lớn tài nguyên từ gốc xuống, cần theo dõi mỗi bản gán cùng phạm vi truyền quyền của nó. Tập visited chỉ dựa trên tài nguyên có thể làm mất nguồn quyền thứ hai đi tới cùng đích nếu thuật toán chưa giữ đầy đủ trạng thái chính sách.
+When traversing large numbers of resources top-down, track each assignment together with its propagation scope. A `visited` set based solely on resources can drop a second privilege source reaching the same target if the algorithm does not retain full policy state.
 
-## 8. Ví dụ xuyên suốt: tài khoản dịch vụ nhận quyền từ cấp cha
+## 8. End-to-End Example: Service Account Inheriting Parent Privileges
 
-### 8.1. Cấu trúc và các bản gán
+### 8.1. Hierarchy and Assignments
 
-Giả sử một nền tảng có cơ chế sau:
+Suppose a platform has these mechanics:
 
-- Quyền tại đơn vị quản lý được áp dụng xuống các dự án và máy ảo bên dưới.
-- Các bản gán trong ví dụ có hiệu lực cộng dồn.
-- Không có chính sách hạn chế bổ sung trong phần dữ liệu đã xác minh của tình huống.
-- Vai trò Infra-Operator trong ví dụ cho phép quản lý cấu hình máy ảo và chạy một số thao tác vận hành nhạy cảm.
+- Permissions at a management unit apply down to underlying projects and VMs.
+- Assignments in the example apply additively.
+- No additional restriction policies exist in the verified scenario data.
+- Role `Infra-Operator` in the example permits managing VM configuration and running several sensitive operational actions.
 
-Đây là giả định riêng của ví dụ, không phải quy tắc chung cho mọi nền tảng.
+These are scenario-specific assumptions, not universal rules for all platforms.
 
 ~~~text
 Org-01
@@ -386,26 +386,26 @@ Org-01
             └─ VM-Pay-03
 ~~~
 
-Các bản gán:
+Assignments:
 
-| ID | Chủ thể | Vai trò | Phạm vi | Cách áp dụng |
+| ID | Subject | Role | Scope | Propagation |
 |---|---|---|---|---|
-| asg-01 | Platform-Ops | Infra-Operator | Unit-Core | Áp dụng xuống các dự án và máy ảo phù hợp |
-| asg-02 | svc-report | Metrics-Reader | VM-Pay-03 | Chỉ tại đích |
-| asg-03 | Emergency-Ops | Infra-Operator | Project-Pay | Chỉ đủ điều kiện kích hoạt theo quy trình |
+| `asg-01` | `Platform-Ops` | `Infra-Operator` | `Unit-Core` | Applies down to eligible projects and VMs |
+| `asg-02` | `svc-report` | `Metrics-Reader` | `VM-Pay-03` | At target only |
+| `asg-03` | `Emergency-Ops` | `Infra-Operator` | `Project-Pay` | Eligible for workflow-controlled activation only |
 
-Quan hệ danh tính đã thu thập:
+Collected identity relationships:
 
 ~~~text
 svc-report → Reporting-Services → Platform-Ops
 linh.ops   → Platform-Ops
 ~~~
 
-### 8.2. Vì sao chỉ đọc quyền tại đích sẽ bỏ sót?
+### 8.2. Why Inspecting Target-Only Permissions Misses It
 
-Nếu chỉ đọc cấu hình trực tiếp ở VM-Pay-03, người kiểm kê thấy svc-report có vai trò Metrics-Reader. Từ đó có thể kết luận sai rằng tài khoản chỉ đọc số liệu.
+If an auditor reads only direct configuration on `VM-Pay-03`, they see `svc-report` holds `Metrics-Reader`. From that, they might wrongly conclude the account only reads metrics.
 
-Khi nối hai phía danh tính và tài nguyên:
+When linking both identity and resource sides:
 
 ~~~mermaid
 flowchart LR
@@ -415,21 +415,21 @@ flowchart LR
     A --> U["Unit-Core"]
     U --> P["Project-Pay"]
     P --> V["VM-Pay-03"]
-    S --> D["asg-02: Metrics-Reader tại đích"]
+    S --> D["asg-02: Metrics-Reader at target"]
     D --> V
 ~~~
 
-Đường qua asg-01 là nguồn quyền rộng hơn. Với ngữ nghĩa cộng dồn đã giả định, asg-02 không làm giảm quyền được nhận qua asg-01.
+The path via `asg-01` is the broader privilege source. Under the assumed additive semantics, `asg-02` does not reduce privileges inherited via `asg-01`.
 
-Phát hiện này quan trọng với PAM vì svc-report có thể được vận hành như một tài khoản đọc số liệu, trong khi credential của nó lại dẫn tới năng lực quản trị hạ tầng.
+This finding matters for PAM because `svc-report` may be operated as a metrics-reading account while its credentials actually lead to infrastructure administration capabilities.
 
-### 8.3. Không gộp quyền đủ điều kiện vào quyền đang hoạt động
+### 8.3. Do Not Merge Eligible Privileges Into Active Privileges
 
-asg-03 cho biết Emergency-Ops có một đường kích hoạt quyền, chưa chứng minh quyền đang hoạt động. Báo cáo cần giữ điều kiện, thời hạn kích hoạt và bằng chứng trạng thái nếu muốn đánh giá quyền tại một thời điểm cụ thể.
+`asg-03` shows `Emergency-Ops` has an activation path, not proof of active privileges. Reports must keep conditions, activation duration, and status evidence when evaluating privileges at a specific point in time.
 
-Nếu một thành viên Emergency-Ops đã kích hoạt grant, cần liên kết grant đó với phạm vi Project-Pay và cách quyền áp dụng xuống VM-Pay-03. Nếu grant đã hết hạn nhưng phiên cũ vẫn còn, trạng thái phiên cần được xem xét riêng theo cơ chế của nền tảng.
+If an `Emergency-Ops` member activated a grant, link that grant to `Project-Pay` scope and how permissions propagate down to `VM-Pay-03`. If the grant expired while an old session persists, examine session status separately per platform mechanics.
 
-### 8.4. Mẫu finding có truy nguồn
+### 8.4. Traceable Finding Sample
 
 ~~~json
 {
@@ -471,200 +471,200 @@ Nếu một thành viên Emergency-Ops đã kích hoạt grant, cần liên kế
 }
 ~~~
 
-Mẫu rút gọn này chưa liệt kê từng hành động và tham chiếu bằng chứng. Trong triển khai, cần bổ sung chúng để người rà soát biết chính xác kết luận nào được hỗ trợ.
+This condensed sample does not list individual actions and evidence references. In implementation, include them so reviewers know precisely which conclusions are supported.
 
-COMPLETE_FOR_DECLARED_SOURCES chỉ có nghĩa đã đọc đủ các nguồn và phạm vi được công bố cho finding. Nó không bảo đảm đã kiểm kê được mọi cơ chế cấp quyền trong toàn bộ tổ chức.
+`COMPLETE_FOR_DECLARED_SOURCES` means only that declared sources and scopes for the finding were completely read. It does not guarantee every grant mechanism across the entire organization was inventoried.
 
-### 8.5. Hướng khắc phục phù hợp
+### 8.5. Appropriate Remediation Direction
 
-Nếu svc-report chỉ cần đọc số liệu, nhóm vận hành cần xác minh việc tài khoản thuộc Reporting-Services và nhóm này thuộc Platform-Ops có còn phục vụ mục đích nào khác.
+If `svc-report` only needs to read metrics, operations must verify whether its membership in `Reporting-Services` and that group's membership in `Platform-Ops` serve any other purpose.
 
-Các hướng có thể cân nhắc sau khi kiểm kê phụ thuộc:
+Options to consider after inventorying dependencies:
 
-1. Loại đường thành viên đưa tài khoản đọc số liệu tới nhóm vận hành hạ tầng.
-2. Tách nhóm theo mục đích thay vì dùng một nhóm chung cho nhiều loại quyền.
-3. Chuyển điểm gán Infra-Operator xuống phạm vi nhỏ hơn nếu quyền ở Unit-Core quá rộng.
-4. Dùng quyền theo tác vụ hoặc JIT/JEA cho công việc cần đặc quyền tạm thời.
-5. Xác minh mọi đường cấp quyền khác trước khi kết luận đã giảm quyền.
+1. Remove the membership path routing a metrics account into an infrastructure operations group.
+2. Separate groups by purpose instead of using one group for multiple privilege types.
+3. Move the `Infra-Operator` assignment to a smaller scope if `Unit-Core` is overly broad.
+4. Use task-scoped privileges or JIT/JEA for work needing temporary privileges.
+5. Verify all other grant paths before concluding privileges were reduced.
 
-Không xóa asg-01 ngay chỉ vì tìm thấy một tài khoản không phù hợp. Thay đổi đó có thể ảnh hưởng cả đội vận hành, các dịch vụ khác và các tài nguyên con ngoài Project-Pay.
+Do not immediately delete `asg-01` solely because one unsuitable account was found. That change could impact the entire operations team, other services, and child resources beyond `Project-Pay`.
 
-## 9. Những tình huống đặc biệt
+## 9. Special Scenarios
 
-### 9.1. Đối tượng chặn một loại kế thừa
+### 9.1. Objects Blocking One Inheritance Type
 
-Một đối tượng có thể không nhận một loại quyền từ cha, trong khi vẫn nhận các giới hạn hoặc loại chính sách khác. Cần biết điểm ngắt áp dụng cho cơ chế nào.
+An object may block receiving one permission type from a parent while still inheriting constraints or other policy types. Identify which mechanism the break applies to.
 
-Không dùng một cờ “inheritance disabled” trong mô hình tổng hợp để kết luận mọi quan hệ phân quyền ở cấp cha đều không còn tác dụng. Hãy lưu nguồn, loại chính sách và phạm vi của điểm ngắt.
+Do not use a single "inheritance disabled" flag in a unified model to conclude all parent authorization relationships no longer apply. Store the source, policy type, and scope of the break point.
 
-Nếu nền tảng cho phép chuyển quyền kế thừa thành bản sao trực tiếp, sau khi tắt kế thừa tài nguyên vẫn có thể giữ các quyền đã sao chép. Discovery phải kiểm tra trạng thái sau chuyển đổi, không chỉ cờ kế thừa.
+If the platform allows converting inherited permissions into direct copies, disabling inheritance may leave copied permissions intact on the resource. Discovery must inspect post-conversion state, not just the inheritance flag.
 
-### 9.2. Quyền chỉ dành cho đối tượng con hoặc loại đối tượng cụ thể
+### 9.2. Permissions Applying Only to Children or Specific Object Types
 
-Một bản gán có thể không áp dụng cho chính đối tượng nguồn nhưng áp dụng cho con. Một bản gán khác chỉ áp dụng cho thư mục, máy ảo hoặc một loại đối tượng cụ thể.
+An assignment may not apply to the source object itself yet apply to children. Another assignment may apply only to folders, VMs, or one specific object type.
 
-Báo cáo cần ghi phạm vi đó. Nếu chỉ lưu nguồn và đích mà bỏ quy tắc loại đối tượng, thuật toán có thể tạo finding sai cho những tài nguyên nằm trong cùng cây nhưng không thuộc loại được cấp quyền.
+Reports must capture that scope. Storing only source and target while dropping object-type rules can produce false findings for resources in the same tree that do not belong to the granted type.
 
-Các tên cờ và cách truyền qua nhiều cấp phải được lấy theo cơ chế của hệ thống. Không tái sử dụng trực tiếp logic ACL của hệ thống này cho chính sách IAM của hệ thống khác.
+Flag names and multi-level propagation rules must match the system's mechanics. Do not directly reuse one system's ACL logic for another system's IAM policies.
 
-### 9.3. Di chuyển hoặc tái cấu trúc tài nguyên
+### 9.3. Moving or Restructuring Resources
 
-Di chuyển tài nguyên sang phạm vi cha khác có thể làm thay đổi các nguồn quyền áp dụng. Tuy vậy, mức độ thay đổi và cách quyền cũ được giữ hoặc loại bỏ phụ thuộc nền tảng.
+Moving a resource to another parent scope can change which permission sources apply. However, the extent of change and whether old permissions persist or disappear depend on the platform.
 
-Discovery cần đối chiếu:
+Discovery must reconcile:
 
-- Quan hệ cha trước và sau.
-- Bản gán tại phạm vi nguồn và phạm vi mới.
-- Quyền trực tiếp còn tồn tại ở đích.
-- Quy tắc chuyển đổi hoặc sao chép nếu có.
-- Các phiên, token và cache có thể còn mang trạng thái trước thay đổi.
+- Parent relationships before and after.
+- Assignments at the old and new scopes.
+- Direct permissions remaining at the target.
+- Conversion or copying rules if present.
+- Sessions, tokens, and caches that may still carry pre-move state.
 
-Đổi đường dẫn hiển thị không đủ để chứng minh quyền đã thay đổi. Ngược lại, thay đổi phạm vi chính sách có thể tác động tới nhiều tài nguyên dù tên hiển thị của chúng không đổi.
+Changing a display path is insufficient to prove permissions changed. Conversely, modifying policy scope can impact many resources even when their display names stay unchanged.
 
-### 9.4. Tài nguyên mới xuất hiện dưới phạm vi có quyền rộng
+### 9.4. New Resources Appearing Under Broadly Privileged Scopes
 
-Một nhóm được gán quyền tại cấp cha có thể tự nhận khả năng truy cập tài nguyên con được tạo trong tương lai nếu cơ chế kế thừa áp dụng.
+A group assigned permissions at a parent level may automatically gain access to child resources created in the future if inheritance applies.
 
-Vì vậy, phạm vi ảnh hưởng không chỉ là danh sách tài nguyên đang có. Cần ghi khả năng mở rộng theo cấu trúc và rà soát việc tạo tài nguyên mới trong những phạm vi đó.
+Thus, impact scope is not merely the list of currently existing resources. Record structural expansion capability and review creation of new resources under those scopes.
 
-Tuy nhiên, không khẳng định mọi tài nguyên mới đều nhận quyền nếu còn phụ thuộc loại đối tượng, điều kiện hoặc cơ chế tạo. Đánh giá theo từng mẫu tài nguyên và quy tắc áp dụng.
+However, do not assert every new resource receives permissions if object types, conditions, or creation templates govern inheritance. Evaluate per resource type and applicable rules.
 
-### 9.5. Điều kiện dựa trên thuộc tính thay đổi
+### 9.5. Conditions Based on Mutable Attributes
 
-Một quyền có thể chỉ áp dụng khi tài nguyên mang nhãn hoặc thuộc tính phù hợp. Nếu thiếu thuộc tính tại thời điểm quan sát, không thể tự đánh giá điều kiện là đúng.
+A permission may apply only when a resource bears matching tags or attributes. If attributes are missing at observation time, the condition cannot automatically evaluate to true.
 
-Quyền sửa thuộc tính có thể ảnh hưởng tới việc điều kiện được thỏa mãn trong tương lai. Lưu khả năng đó như một đường tác động riêng, không biến nó thành bằng chứng rằng quyền đã có hiệu lực.
+Permission to modify attributes can affect whether conditions are satisfied in the future. Store that capability as a separate impact path rather than turning it into proof the permission is already active.
 
-### 9.6. Credential, vault và quyền kế thừa
+### 9.6. Credentials, Vaults, and Inherited Permissions
 
-Nhóm có thể nhận quyền sử dụng secret hoặc quản lý vùng lưu trữ thông qua phạm vi cha của vault. Việc discovery cần xác định đó là quyền xem metadata, sử dụng credential, đọc giá trị secret hay thay đổi chính sách.
+A group may inherit permissions to use secrets or manage storage areas through a vault's parent scope. Discovery must determine whether that means viewing metadata, using credentials, reading secret values, or editing policies.
 
-Không đọc hoặc xuất secret chỉ để chứng minh rằng có quyền kế thừa. Có thể dùng metadata phân quyền, cơ chế đánh giá phù hợp và bằng chứng hoạt động đã được bảo vệ.
+Never read or export secrets just to prove inherited access exists. Use authorization metadata, appropriate evaluation mechanisms, and protected activity evidence.
 
-Nếu quyền kế thừa cho phép sử dụng credential của một tài khoản quản trị, tác động có thể vượt khỏi chính vault. Cần liên kết tài khoản đó tới tài nguyên và phiên liên quan, đồng thời giữ riêng đường quyền trên vault và đường quyền của tài khoản tại đích.
+If inherited privileges allow using an admin account's credentials, impact can extend beyond the vault itself. Link that account to related resources and sessions while keeping vault permissions and target-account permissions separate.
 
-## 10. Từ discovery tới kiểm soát PAM
+## 10. From Discovery to PAM Controls
 
-### 10.1. Xác định đúng phạm vi onboarding
+### 10.1. Accurately Defining Onboarding Scope
 
-Một tài khoản không xuất hiện trong danh sách quản trị trực tiếp vẫn có thể là tài khoản đặc quyền qua kế thừa. Phạm vi onboarding PAM cần dựa trên khả năng và đường quyền thực tế, không chỉ tên tài khoản hoặc nơi nó được gán vai trò.
+An account absent from direct admin lists can still be privileged via inheritance. PAM onboarding scope must rest on actual capabilities and privilege paths, not just account names or where roles are assigned.
 
-Đối với tài khoản dịch vụ, discovery phải liên kết quyền với nơi sử dụng credential và công việc phụ thuộc. Đưa credential vào vault hoặc thay đổi chu kỳ rotation cần kế hoạch cập nhật ứng dụng và xác nhận vận hành; finding kế thừa là đầu vào để lập kế hoạch đó.
+For service accounts, discovery must link privileges to where credentials are used and dependent jobs. Vaulting credentials or changing rotation schedules requires app update plans and operational confirmation; inheritance findings feed into that planning.
 
-### 10.2. Least privilege phải xét mọi nguồn quyền
+### 10.2. Least Privilege Must Consider Every Grant Source
 
-Một vai trò hẹp tại đích không bảo đảm least privilege nếu quyền rộng ở cấp cha vẫn áp dụng. Trước khi điều chỉnh, cần lập danh sách các nguồn cấp quyền liên quan và những hành động thực tế cần giữ.
+A narrow role at the target does not guarantee least privilege if broad parent-level permissions still apply. Before adjusting, list all relevant grant sources and actual actions required.
 
-Không nhất thiết xóa mọi quyền cấp cha. Một quyền đọc chung ở cấp cha có thể có mục đích rõ ràng, trong khi quyền sửa nhạy cảm được cấp hẹp hơn. Mục tiêu là tập quyền phù hợp công việc và có thể giải thích được.
+You do not necessarily delete every parent permission. A general read permission at a parent level may have a clear purpose while sensitive write actions are granted more narrowly. The goal is a job-appropriate, explainable privilege set.
 
-### 10.3. JIT/JEA cần loại quyền thường trực đi vòng
+### 10.3. JIT/JEA Must Eliminate Standing Bypass Paths
 
-Nếu một tài khoản được cấp quyền JIT cho một phiên nhưng vẫn có đường quản trị thường trực từ cấp tổ chức, việc grant JIT hết hạn chưa loại quyền quản trị nền.
+If an account receives JIT privileges for one session while retaining a standing administrative path from the organization level, JIT grant expiration does not remove underlying admin power.
 
-Cần kiểm tra:
+Check:
 
 ~~~text
-Grant tạm đã hết hạn?
-Đường kế thừa thường trực có còn không?
-Còn quyền qua nhóm, vai trò khác hoặc credential khác không?
-Phiên đang hoạt động có còn sử dụng quyền cũ không?
+Did the temporary grant expire?
+Does a standing inheritance path still exist?
+Are there privileges via other groups, roles, or credentials?
+Do active sessions still use prior privileges?
 ~~~
 
-JIT giới hạn thời gian của một nguồn quyền. JEA giới hạn thao tác và tài nguyên của nguồn đó. Discovery quyền kế thừa giúp nhận ra các nguồn khác có thể làm mất ý nghĩa của hai giới hạn này.
+JIT limits duration of one grant source. JEA limits actions and resources of that source. Inherited-privilege discovery uncovers other sources that could defeat both limits.
 
-### 10.4. Giám sát thay đổi tại cấp cha
+### 10.4. Monitoring Changes at Parent Levels
 
-Một thay đổi ở cấp cha có thể tác động tới nhiều tài nguyên con. Theo dõi việc thêm bản gán, mở rộng định nghĩa vai trò, sửa điều kiện hoặc thay cấu trúc tài nguyên giúp phát hiện thay đổi đặc quyền sớm hơn việc chỉ xem các đối tượng đích.
+One change at a parent level can affect many child resources. Monitoring assignment additions, role-definition expansions, condition edits, or hierarchy moves detects privilege changes earlier than watching target objects alone.
 
-Khi có sự kiện thay đổi, cần tính lại tác động trên phần đồ thị liên quan. Nếu luồng sự kiện bị gián đoạn, giữ trạng thái chưa đối soát và thực hiện đồng bộ lại theo cơ chế của nguồn.
+When a change event arrives, recompute impact across the affected graph region. If the event stream breaks, maintain an unreconciled state and resynchronize using the source's mechanism.
 
-## 11. Bằng chứng cho kiểm toán và ứng phó sự cố
+## 11. Evidence for Audits and Incident Response
 
-### 11.1. Một finding cần kể được toàn bộ đường quyền
+### 11.1. A Finding Must Tell the Full Privilege Story
 
-Bộ bằng chứng nên trả lời được:
+The evidence package should answer:
 
-| Câu hỏi | Bằng chứng cần giữ |
+| Question | Evidence to keep |
 |---|---|
-| Ai có đường tới quyền? | Định danh chủ thể và quan hệ nhóm hoặc ủy quyền liên quan |
-| Quyền bắt nguồn ở đâu? | Assignment ID, phạm vi nguồn và chủ thể được gán |
-| Vì sao tới được đích? | Quan hệ phạm vi và quy tắc áp dụng xuống đích |
-| Được làm gì? | Định nghĩa vai trò, hành động và phạm vi đối tượng |
-| Có giới hạn gì? | Điều kiện, điểm ngắt, chính sách hạn chế và trạng thái grant |
-| Kết luận ở thời điểm nào? | Thời điểm quan sát, phiên bản và cửa sổ thu thập |
-| Đã sử dụng quyền chưa? | Log thao tác hoặc phiên được liên kết đáng tin cậy |
-| Còn điều gì chưa biết? | Nguồn chưa đọc đủ, lỗi phân giải và tác động tới kết luận |
+| Who has a path to privilege? | Subject ID and relevant group or delegation relationships |
+| Where does the privilege originate? | Assignment ID, source scope, and assigned principal |
+| Why does it reach the target? | Scope relationships and downward propagation rules |
+| What can be done? | Role definition, actions, and object scopes |
+| What constraints exist? | Conditions, break points, restriction policies, and grant state |
+| When does the conclusion hold? | Observation timestamps, versions, and collection window |
+| Was the privilege used? | Reliably linked operation or session logs |
+| What remains unknown? | Unreadable sources, resolution errors, and impact on conclusions |
 
-Không lưu credential, private key hoặc giá trị secret trong bản ghi discovery. Cấu trúc quyền cũng là thông tin nhạy cảm; kho bằng chứng cần kiểm soát người xem, thay đổi và xuất dữ liệu.
+Do not store credentials, private keys, or secret values in discovery records. Privilege structures are also sensitive; evidence stores must control viewer, modification, and export permissions.
 
-### 11.2. Khi một tài khoản bị nghi xâm phạm
+### 11.2. When an Account Is Suspected of Compromise
 
-Để đánh giá phạm vi ảnh hưởng, cần truy từ tài khoản tới các nhóm, bản gán và phạm vi cấp cha liên quan, rồi xác định các tài nguyên con mà quyền có thể áp dụng.
+To assess blast radius, trace from the account to related groups, assignments, and parent scopes, then identify child resources where privileges can apply.
 
-Tách ba lớp kết luận:
+Separate three conclusion layers:
 
-1. **Có khả năng tiếp cận:** đường quyền phù hợp trong dữ liệu đã thu thập.
-2. **Được đánh giá là có quyền:** quyết định theo hành động và ngữ cảnh xác định.
-3. **Đã có hoạt động:** bằng chứng thao tác hoặc phiên tại tài nguyên.
+1. **Potentially reachable:** matching privilege path in collected data.
+2. **Evaluated as permitted:** decision for a defined action and context.
+3. **Observed activity:** operation or session evidence at the resource.
 
-Không suy ra rằng mọi tài nguyên có thể truy cập đều đã bị tác động. Ngược lại, thiếu log không đủ để khẳng định tài nguyên không bị tác động nếu khả năng ghi nhận hoặc lưu trữ chưa đầy đủ.
+Do not infer every reachable resource was impacted. Conversely, missing logs are insufficient to confirm a resource was untouched if logging coverage or retention is incomplete.
 
-Sau thu hồi, cần xác định những nguồn quyền thay thế, credential còn dùng được và phiên đang hoạt động. Xóa một bản gán không tự hoàn tác thao tác đã thực hiện hoặc thay đổi bền vững do tài khoản tạo ra.
+After revocation, identify alternate privilege sources, still-usable credentials, and active sessions. Deleting an assignment does not undo actions already taken or persistent changes created by the account.
 
-## 12. Xác minh sau khi giảm hoặc thu hồi quyền
+## 12. Verification After Reducing or Revoking Privileges
 
-Thực hiện thay đổi theo phạm vi đã được đánh giá, rồi kiểm tra cả cấu hình và trạng thái vận hành:
+Execute changes within the evaluated scope, then verify both configuration and operational state:
 
-1. Xác nhận bản gán, quan hệ nhóm hoặc quy tắc kế thừa đã thay đổi tại nguồn có thẩm quyền.
-2. Thu thập lại những phạm vi cha và tài nguyên bị ảnh hưởng.
-3. Đối chiếu các đường khác dẫn tới cùng hành động.
-4. Xác định tài nguyên đã nhận trạng thái mới theo cơ chế của nền tảng.
-5. Xử lý phiên, token, credential hoặc cache quyền còn liên quan.
-6. Kiểm tra công việc hợp lệ vẫn hoạt động trong phạm vi mới.
-7. Lưu bằng chứng và các ngoại lệ còn tồn tại.
+1. Confirm assignments, group memberships, or inheritance rules changed in the authoritative source.
+2. Re-collect affected parent scopes and resources.
+3. Check alternate paths leading to the same actions.
+4. Verify the target resource received the new state per platform mechanics.
+5. Handle remaining sessions, tokens, credentials, or permission caches.
+6. Verify legitimate work still functions within the new scope.
+7. Retain evidence and remaining exceptions.
 
-Một request bị lỗi do mạng không chứng minh đã thu hồi quyền. Một request bị từ chối trong một ngữ cảnh cũng không tự chứng minh mọi đường cấp quyền khác đã biến mất.
+A request failing due to networking does not prove privileges were revoked. A request denied in one context also does not prove every other grant path disappeared.
 
-Ngược lại, việc không còn nhìn thấy bản gán trong một lần quét lỗi không phải bằng chứng nó đã bị xóa. Cần phân biệt “đã xác nhận kết thúc” với “chưa quan sát lại được”.
+Conversely, an assignment vanishing in a failed scan is not proof it was deleted. Distinguish "confirmed ended" from "not re-observed yet."
 
-Nếu không thể hoàn tất việc dọn quyền hoặc kết thúc phiên, giữ trạng thái xử lý chưa hoàn tất cùng người chịu trách nhiệm. Không đóng finding chỉ vì thao tác xóa cấu hình đã trả về thành công.
+If permission cleanup or session termination cannot be completed, keep remediation open with an accountable owner. Never close a finding solely because a config-deletion call returned success.
 
-## 13. Chất lượng dữ liệu và chỉ số vận hành
+## 13. Data Quality and Operational Metrics
 
-Một chương trình discovery cần theo dõi cả độ bao phủ và khả năng giải thích, thay vì chỉ đếm số tài khoản đặc quyền.
+A discovery program must track both coverage and explainability rather than counting privileged accounts alone.
 
-| Chỉ số | Ý nghĩa và giới hạn |
+| Metric | Meaning and limits |
 |---|---|
-| Tỷ lệ tài nguyên có đủ chuỗi phạm vi liên quan | Cho biết đã nhìn thấy cấu trúc cần đánh giá tới đâu |
-| Tỷ lệ phạm vi đọc đủ bản gán và chính sách | Phản ánh chất lượng thu thập, không chỉ số request thành công |
-| Số đường kế thừa chưa phân giải | Làm rõ các khoảng trống cần xử lý |
-| Số tài khoản có quyền từ nhiều nguồn | Hỗ trợ rà soát quyền thừa và thu hồi |
-| Độ mới theo nguồn | Cho biết dữ liệu phản ánh trạng thái cách đây bao lâu |
-| Thời gian phát hiện thay đổi ở cấp cha | Đánh giá khả năng nhận biết mở rộng phạm vi đặc quyền |
-| Tỷ lệ finding có bằng chứng từng bước | Đánh giá khả năng kiểm toán và tái hiện kết luận |
+| Percentage of resources with complete relevant scope chains | Indicates how well evaluable hierarchy is visible |
+| Percentage of scopes with complete assignments and policies read | Reflects collection quality, not just successful requests |
+| Count of unresolved inheritance paths | Highlights gaps needing resolution |
+| Count of accounts privileged from multiple sources | Supports reviewing excess rights and revocation |
+| Freshness by source | Indicates how old observed states are |
+| Time to detect parent-level changes | Evaluates responsiveness to privilege scope expansion |
+| Percentage of findings with step-by-step evidence | Evaluates auditability and reproducibility of conclusions |
 
-Mẫu số phải được công bố. Nếu mới biết một phần tài nguyên hoặc một số hệ thống phân quyền, tỷ lệ hoàn tất trong phần đó không đại diện cho toàn bộ hạ tầng.
+Denominators must be disclosed. If only a subset of resources or authorization systems is known, completeness within that subset does not represent the entire infrastructure.
 
-Với nguồn chưa đọc được, lưu lỗi và ảnh hưởng tới kết luận. Không làm đẹp tỷ lệ bao phủ bằng cách loại nguồn khó thu thập khỏi danh sách mà không công bố.
+For unreadable sources, record errors and their effect on conclusions. Do not polish coverage rates by dropping hard-to-collect sources silently.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ đọc quyền ở đích | Bỏ sót quyền từ các phạm vi cha | Thu thập chuỗi phạm vi liên quan theo cơ chế nguồn |
-| Xem mọi quan hệ chứa là đường truyền quyền | Tạo đường quyền không tồn tại | Phân biệt cấu trúc quản lý và ngữ nghĩa áp dụng chính sách |
-| Mặc định quyền con thay quyền cha | Bỏ sót quyền cộng dồn | Đánh giá quy tắc kết hợp thực tế |
-| Dùng một quy tắc ưu tiên deny cho mọi hệ thống | Đánh giá sai quyền hiệu lực | Ánh xạ bộ đánh giá theo loại chính sách và nền tảng |
-| Gộp bản sao với quyền kế thừa sống | Sửa nguồn nhưng quyền ở đích vẫn còn | Theo dõi nguồn gốc và trạng thái liên kết |
-| Chỉ lưu tên vai trò | Không biết hành động thật hoặc thay đổi định nghĩa | Lưu tham chiếu và phiên bản định nghĩa |
-| Coi không đọc được là không có quyền | Đưa ra kết luận an toàn sai | Giữ trạng thái chưa xác định và khoảng trống |
-| Chỉ kết thúc grant JIT | Quyền thường trực hoặc phiên cũ vẫn tồn tại | Đối chiếu toàn bộ nguồn quyền và trạng thái phiên |
-| Xóa quyền rộng ở cha mà chưa đánh giá ảnh hưởng | Gián đoạn nhiều tài nguyên và dịch vụ | Liệt kê chủ thể, phạm vi và phụ thuộc trước thay đổi |
-| Đồng nhất quyền quản lý hạ tầng với quyền dữ liệu | Báo quá mức hoặc bỏ sót đường tác động | Tách loại hành động và lớp phân quyền |
+| Reading permissions only at the target | Misses permissions from parent scopes | Collect relevant scope chains per source mechanics |
+| Treating every containment link as propagation | Creates nonexistent privilege paths | Separate management structure from policy propagation semantics |
+| Assuming child rights override parent rights | Misses additive permissions | Evaluate actual combination rules |
+| Applying one deny-precedence rule to all systems | Miscomputes effective privileges | Map evaluators by policy type and platform |
+| Merging copies with live inheritance | Editing source leaves target permissions intact | Track provenance and live-link status |
+| Storing only role names | Loses actual actions and definition edits | Store definition references and versions |
+| Treating unreadable data as zero privilege | Produces false safety conclusions | Retain undetermined status and gaps |
+| Ending only JIT grants | Standing rights or old sessions persist | Reconcile all privilege sources and session state |
+| Deleting broad parent rights without impact assessment | Disrupts multiple resources and services | Map subjects, scopes, and dependencies before changing |
+| Equating infrastructure management with data permissions | Over-reports or misses impact paths | Separate action types and authorization layers |
 
-## 15. Bài tập áp dụng
+## 15. Applied Exercise
 
-Giả sử môi trường có cấu trúc:
+Suppose an environment has the structure:
 
 ~~~text
 Org-A
@@ -675,34 +675,34 @@ Org-A
             └─ Storage-Logs
 ~~~
 
-Các giả định của bài tập:
+Exercise assumptions:
 
-- Nhóm Shared-Ops được gán quyền quản lý hạ tầng tại Folder-Prod và quyền này áp dụng xuống các dự án tương ứng.
-- svc-logs là thành viên Shared-Ops.
-- svc-logs được gán trực tiếp quyền chỉ đọc tại Storage-Logs.
-- Có một chính sách hạn chế tại Project-Pay nhưng lần thu thập hiện tại chưa đọc được nội dung.
-- Chưa có dữ liệu về phiên hoặc token đã phát hành.
+- Group `Shared-Ops` is assigned infrastructure management rights at `Folder-Prod`, propagating down to corresponding projects.
+- `svc-logs` is a member of `Shared-Ops`.
+- `svc-logs` is directly assigned read-only rights on `Storage-Logs`.
+- A restriction policy exists at `Project-Pay`, but the current collection run could not read its contents.
+- No data exists yet on issued sessions or tokens.
 
-Hãy trả lời:
+Answer:
 
-1. Nguồn quyền nào bị bỏ sót nếu chỉ đọc cấu hình của Storage-Logs?
-2. Bản gán chỉ đọc tại Storage-Logs có tự làm mất quyền rộng hơn không?
-3. Có thể kết luận svc-logs được quản lý mọi đối tượng trong Project-Pay chưa?
-4. Cần thêm bằng chứng gì để đánh giá quyền với một hành động cụ thể?
-5. Sau khi xóa svc-logs khỏi Shared-Ops, cần xác minh những gì?
-6. Nếu svc-logs chỉ phục vụ thu thập log, hướng thiết kế least privilege nào phù hợp?
+1. Which privilege source is missed if you read only `Storage-Logs` configuration?
+2. Does the read-only assignment at `Storage-Logs` automatically cancel broader privileges?
+3. Can you conclude `svc-logs` manages every object inside `Project-Pay`?
+4. What additional evidence is needed to evaluate privileges for a specific action?
+5. After removing `svc-logs` from `Shared-Ops`, what must be verified?
+6. If `svc-logs` only serves log collection, what least-privilege design fits?
 
-Hướng phân tích:
+Analysis guide:
 
-- Cần xem bản gán tại Folder-Prod và đường thành viên dẫn tới Shared-Ops.
-- Tác động của bản gán chỉ đọc phụ thuộc quy tắc kết hợp; không tự coi nó là giới hạn thay thế.
-- Chính sách hạn chế chưa đọc được khiến kết luận ở Project-Pay chưa đầy đủ.
-- Quyền quản lý hạ tầng chưa tự chứng minh quyền đọc dữ liệu của Database-Pay.
-- Thu hồi quan hệ nhóm cần đi kèm kiểm tra nguồn quyền khác và trạng thái phiên, credential liên quan.
-- Quyền của svc-logs nên gắn với phạm vi và thao tác thực sự cần cho thu thập log; nếu có công việc quản trị tạm thời, xem xét grant riêng theo JIT/JEA.
+- You must inspect the assignment at `Folder-Prod` and membership path leading to `Shared-Ops`.
+- Impact of the read-only assignment depends on combination rules; do not treat it as a replacing restriction.
+- The unreadable restriction policy leaves conclusions on `Project-Pay` incomplete.
+- Infrastructure management rights do not automatically prove data-read access on `Database-Pay`.
+- Revoking group membership must accompany checking other privilege sources and related session/credential state.
+- `svc-logs`'s privileges should bind to the scope and actions truly needed for log collection; for temporary admin tasks, consider separate JIT/JEA grants.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-Phát hiện quyền kế thừa là truy nguồn tác động của các điểm gán quyền tới tài nguyên đích theo đúng cơ chế phân quyền. Cần nối được danh tính, bản gán, phạm vi nguồn, đường áp dụng, hành động và điều kiện tại thời điểm đánh giá.
+Inherited privilege discovery means tracing the reach of assignment points down to target resources under exact authorization mechanics. You must link identity, assignment, source scope, propagation path, actions, and conditions at evaluation time.
 
-Trong PAM, một kết luận có giá trị phải giải thích được quyền đến từ đâu, còn đường thay thế nào và điều gì chưa được xác minh. Từ đó mới có thể kiểm kê đúng tài khoản đặc quyền, thu hẹp phạm vi, triển khai JIT/JEA và chứng minh việc thu hồi bằng bằng chứng tại các hệ thống liên quan.
+In PAM, a valuable conclusion explains where privileges come from, what alternate paths exist, and what remains unverified. Only from there can you accurately inventory privileged accounts, narrow scopes, deploy JIT/JEA, and prove revocation with evidence across relevant systems.

@@ -1,529 +1,529 @@
-# Đánh giá mô hình đe dọa
+# Threat Model Assessment
 
-Đây là dự án thực hành xây dựng mô hình đe dọa cho một dịch vụ xác thực lưu mật khẩu bằng password hashing. Người học sẽ xác định tài sản cần bảo vệ, vẽ luồng dữ liệu và ranh giới tin cậy, mô tả khả năng của đối thủ, tìm đường tấn công, đánh giá rủi ro và đề xuất kiểm soát có thể kiểm chứng.
+This is a hands-on project to build a threat model for an authentication service that stores passwords using password hashing. Learners will identify assets to protect, diagram data flows and trust boundaries, describe adversary capabilities, discover attack paths, assess risks, and propose verifiable controls.
 
-Trọng tâm là nguy cơ dò đoán mật khẩu ngoại tuyến khi database hoặc bản sao bị lộ. Dự án cũng xem xét các đường tấn công liên quan đến pepper, backup, quyền truy cập, luồng đăng nhập, reset password, session và việc lạm dụng tài nguyên xác minh. Một mô hình đe dọa tốt phải mô tả hệ thống cụ thể và các quyết định có thể hành động; danh sách chung chung như “cần bảo mật database” chưa đủ để nhóm kỹ thuật triển khai.
+The focus is on the risk of offline password guessing when the database or a copy is exposed. The project also examines attack paths involving pepper, backups, access permissions, the login flow, password resets, sessions, and verification resource abuse. A good threat model must describe the specific system and actionable decisions; generic lists such as "need to secure the database" are insufficient for engineering teams to implement.
 
-Sau dự án, người học có thể:
+After this project, learners can:
 
-- Xác định phạm vi, tài sản, tác nhân, ranh giới tin cậy và luồng dữ liệu của hệ thống xác thực.
-- Phân tích các mối đe dọa đối với password hash, salt, pepper và credential liên quan.
-- Xây dựng kịch bản tấn công từ khả năng của đối thủ và điểm yếu của hệ thống.
-- Ước lượng mức rủi ro, ưu tiên xử lý và ghi lại giả định còn chưa được xác minh.
-- Chọn biện pháp phòng ngừa, phát hiện và ứng phó gắn với từng kịch bản.
-- Chuyển mô hình đe dọa thành yêu cầu kỹ thuật, ca kiểm thử và kế hoạch theo dõi.
+- Define the scope, assets, actors, trust boundaries, and data flows of an authentication system.
+- Analyze threats to password hashes, salts, peppers, and related credentials.
+- Construct attack scenarios from adversary capabilities and system weaknesses.
+- Estimate risk levels, prioritize remediation, and document unverified assumptions.
+- Select preventive, detective, and responsive controls tied to each scenario.
+- Translate the threat model into engineering requirements, test cases, and monitoring plans.
 
-## 1. Tổng quan dự án
+## 1. Project Overview
 
-Bạn là thành viên nhóm bảo mật được giao đánh giá một dịch vụ đăng nhập cho cổng khách hàng. Dịch vụ cho phép đăng ký bằng email và mật khẩu, đăng nhập, đổi mật khẩu và đặt lại mật khẩu. Ứng dụng lưu password hash trong database và dùng một thuật toán password hashing chuyên dụng. Nhóm vận hành có thể truy cập database để xử lý sự cố; tác vụ backup tạo bản sao định kỳ; secret manager lưu các secret của ứng dụng.
+You are a security team member tasked with assessing a login service for a customer portal. The service supports email-and-password registration, login, password change, and password reset. The application stores password hashes in a database and uses a dedicated password hashing algorithm. Operations staff can access the database for incident troubleshooting; backup jobs create periodic copies; a secret manager stores application secrets.
 
-Một đợt kiểm tra gần đây cho thấy nhóm chưa có tài liệu thống nhất về:
+A recent audit revealed that the team lacks unified documentation on:
 
-- Ai có thể đọc password hash trong database, replica và backup.
-- Pepper có được sử dụng hay không, được lưu ở đâu và ai có quyền truy cập.
-- Cấu hình thuật toán và tham số có được benchmark, quản lý và nâng cấp không.
-- Kẻ tấn công có thể lấy hash bằng những đường nào ngoài việc khai thác database production.
-- Endpoint đăng nhập có thể bị lạm dụng để gây cạn tài nguyên xác minh hay không.
-- Khi reset mật khẩu hoặc nghi ngờ lộ dữ liệu, session và token cũ có bị thu hồi không.
+- Who can read password hashes in the database, replicas, and backups.
+- Whether pepper is used, where it is stored, and who has access to it.
+- Whether algorithm configurations and parameters are benchmarked, governed, and upgraded.
+- What paths an attacker can use to obtain hashes besides exploiting the production database.
+- Whether the login endpoint can be abused to exhaust verification resources.
+- Whether old sessions and tokens are revoked upon password reset or suspected data exposure.
 
-Nhiệm vụ của bạn là tạo một mô hình đe dọa đủ chi tiết để nhóm phát triển và vận hành có thể dùng nó khi thiết kế, triển khai và kiểm tra hệ thống.
+Your task is to produce a threat model detailed enough for development and operations teams to use when designing, implementing, and testing the system.
 
-### Phạm vi
+### Scope
 
-**Trong phạm vi:**
+**In scope:**
 
-- Đăng ký, lưu password hash và xác minh mật khẩu.
-- Database tài khoản, replica, backup, snapshot và file export có chứa dữ liệu xác thực.
-- Salt, pepper nếu có, metadata thuật toán và secret liên quan.
-- Đăng nhập, rate limit, MFA, session, đổi và đặt lại mật khẩu.
-- Quyền truy cập của nhân viên, service account, workload identity và nhà cung cấp.
-- Log, monitoring, audit và quy trình ứng phó khi credential bị lộ.
-- Dependency và cấu hình thư viện password hashing.
+- Registration, password hash storage, and password verification.
+- Account databases, replicas, backups, snapshots, and export files containing authentication data.
+- Salts, pepper if present, algorithm metadata, and related secrets.
+- Login, rate limiting, MFA, sessions, password change, and password reset.
+- Access permissions for employees, service accounts, workload identities, and vendors.
+- Logging, monitoring, auditing, and incident response workflows for credential exposure.
+- Password hashing library dependencies and configuration.
 
-**Ngoài phạm vi chính:** phân tích toàn bộ bảo mật nghiệp vụ của cổng khách hàng, thanh toán, nội dung người dùng và hạ tầng mạng của tổ chức. Nếu phát hiện một mối đe dọa ngoài phạm vi nhưng ảnh hưởng trực tiếp đến credential, hãy ghi nhận như một phụ thuộc hoặc giả định cần chủ sở hữu hệ thống khác đánh giá.
+**Out of primary scope:** analyzing the full business logic security of the customer portal, payments, user-generated content, and the organization's network infrastructure. If an out-of-scope threat is found that directly impacts credentials, record it as a dependency or assumption for the respective system owner to evaluate.
 
-Không dùng mật khẩu thật, hash người dùng thật, token phiên production hoặc dữ liệu khách hàng trong bài thực hành. Dùng dữ liệu giả lập và môi trường được phép kiểm thử.
+Do not use real passwords, real user hashes, production session tokens, or customer data in this hands-on exercise. Use synthetic data and authorized testing environments.
 
-## 2. Mô tả hệ thống giả định
+## 2. Hypothetical System Description
 
-Để các nhóm có cùng điểm xuất phát, dùng kiến trúc giả định sau. Nếu thực hiện dự án trong một hệ thống thật, thay các thành phần giả định bằng thông tin đã được chủ sở hữu xác nhận và ghi rõ những gì chưa biết.
+To give all teams a common starting point, use the following hypothetical architecture. If executing this project on a real system, replace hypothetical components with owner-confirmed details and explicitly note what remains unknown.
 
-| Thành phần | Mô tả |
+| Component | Description |
 | --- | --- |
-| Web/mobile client | Người dùng nhập email và mật khẩu; gửi yêu cầu qua HTTPS |
-| Authentication API | Xử lý đăng ký, đăng nhập, đổi mật khẩu, reset và tạo session |
-| Password hashing library | Tạo và xác minh hash bằng thuật toán được phê duyệt, ví dụ Argon2id hoặc bcrypt |
-| User database | Lưu định danh tài khoản, password hash, metadata và trạng thái tài khoản |
-| Secret manager | Lưu API secret và pepper nếu kiến trúc có sử dụng pepper |
-| Backup/object storage | Lưu backup, snapshot và file export theo lịch |
-| Session service | Phát hành, làm mới và thu hồi session hoặc refresh token |
-| Monitoring/SIEM | Nhận log xác thực, audit database, IAM và sự kiện cloud |
-| Admin console | Cho phép nhân viên được ủy quyền hỗ trợ hoặc quản trị tài khoản |
+| Web/mobile client | Users enter email and password; sends requests over HTTPS |
+| Authentication API | Handles registration, login, password change, reset, and session creation |
+| Password hashing library | Generates and verifies hashes using an approved algorithm such as Argon2id or bcrypt |
+| User database | Stores account identifiers, password hashes, metadata, and account status |
+| Secret manager | Stores API secrets and pepper if the architecture uses pepper |
+| Backup/object storage | Stores scheduled backups, snapshots, and export files |
+| Session service | Issues, refreshes, and revokes sessions or refresh tokens |
+| Monitoring/SIEM | Receives authentication logs, database audits, IAM, and cloud events |
+| Admin console | Allows authorized staff to support or administer accounts |
 
-### Luồng dữ liệu mức cao
+### High-Level Data Flow
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng] -->|Email và mật khẩu qua HTTPS| C[Web hoặc mobile client]
-    C -->|Yêu cầu xác thực| A[Authentication API]
-    A -->|Đọc hash và metadata| D[(User database)]
-    A -->|Gọi secret khi cần| S[Secret manager]
-    A -->|Tạo hoặc thu hồi phiên| T[Session service]
-    D -->|Backup hoặc snapshot| B[(Backup object storage)]
-    A -->|Sự kiện xác thực| L[Monitoring và SIEM]
+    U[User] -->|Email and password over HTTPS| C[Web or mobile client]
+    C -->|Authentication request| A[Authentication API]
+    A -->|Read hash and metadata| D[(User database)]
+    A -->|Fetch secret when needed| S[Secret manager]
+    A -->|Create or revoke session| T[Session service]
+    D -->|Backup or snapshot| B[(Backup object storage)]
+    A -->|Authentication events| L[Monitoring and SIEM]
     D -->|Database audit| L
     S -->|Secret access audit| L
     B -->|Object access audit| L
-    O[Admin hoặc DBA] -->|Quản trị theo quyền| D
-    O -->|Quản trị secret theo quyền| S
+    O[Admin or DBA] -->|Role-based administration| D
+    O -->|Role-based secret administration| S
 ~~~
 
-### Ranh giới tin cậy
+### Trust Boundaries
 
-Đánh dấu các ranh giới nơi dữ liệu hoặc quyền chuyển từ vùng kiểm soát này sang vùng khác:
+Mark the boundaries where data or privileges cross from one control zone to another:
 
-1. **Thiết bị người dùng đến dịch vụ công khai:** trình duyệt hoặc ứng dụng gửi credential qua Internet đến API.
-2. **API đến database:** workload identity truy cập dữ liệu tài khoản và hash.
-3. **API đến secret manager:** dịch vụ có thể sử dụng pepper hoặc secret runtime.
-4. **Production đến vùng backup:** dữ liệu được sao chép sang storage hoặc tài khoản cloud khác.
-5. **Nhân viên đến hệ thống quản trị:** DBA, support và security dùng danh tính đặc quyền.
-6. **Hệ thống nguồn đến monitoring:** log và metadata được chuyển đến nơi tập trung.
-7. **Pipeline triển khai đến production:** người sửa mã hoặc cấu hình có thể tác động đến code chạy với quyền truy cập dữ liệu.
+1. **User device to public service:** the browser or app sends credentials over the Internet to the API.
+2. **API to database:** a workload identity accesses account data and hashes.
+3. **API to secret manager:** the service may retrieve pepper or runtime secrets.
+4. **Production to backup zone:** data is replicated to storage or another cloud account.
+5. **Staff to administrative systems:** DBAs, support, and security use privileged identities.
+6. **Source systems to monitoring:** logs and metadata are shipped to centralized storage.
+7. **Deployment pipeline to production:** anyone modifying code or configuration can affect code running with data access privileges.
 
-Mỗi ranh giới cần xác định cơ chế xác thực, quyền được cấp, cách bảo vệ dữ liệu khi truyền, log có thể quan sát và owner chịu trách nhiệm.
+For each boundary, identify the authentication mechanism, granted permissions, transit protection, observable logs, and accountable owner.
 
-## 3. Bước 1 — Lập danh mục tài sản
+## 3. Step 1 — Build an Asset Inventory
 
-Liệt kê dữ liệu, thành phần và khả năng hệ thống cần bảo vệ. Phân biệt tài sản trực tiếp với tài sản hỗ trợ: password hash là dữ liệu trực tiếp; secret manager, backup và audit log là thành phần có thể làm tăng hoặc giảm khả năng bảo vệ hash.
+List the data, components, and system capabilities that require protection. Distinguish direct assets from supporting assets: password hashes are direct data; secret managers, backups, and audit logs are components that can strengthen or weaken hash protection.
 
-| Tài sản | Giá trị cần bảo vệ | Hậu quả khi bị xâm phạm |
+| Asset | Value to protect | Consequence if compromised |
 | --- | --- | --- |
-| Password hash | Giá trị xác minh mật khẩu và tham số thuật toán | Đối thủ có thể dò đoán ngoại tuyến |
-| Salt | Salt riêng gắn với từng hash | Lộ salt hỗ trợ việc tính toán thử đoán nhưng salt vốn không cần bí mật |
-| Pepper | Bí mật bổ sung nếu hệ thống dùng | Lộ pepper cùng hash có thể làm mất lớp bảo vệ bổ sung |
-| Mật khẩu đang nhập | Credential dạng rõ trong quá trình xác thực | Có thể bị sử dụng trực tiếp nếu bị lấy cắp |
-| Reset token | Khả năng đặt lại mật khẩu | Có thể bị dùng để chiếm tài khoản nếu còn hiệu lực |
-| Session/refresh token | Quyền truy cập của phiên đã xác thực | Có thể bị dùng lại mà không cần biết mật khẩu |
-| API key và secret dịch vụ | Quyền truy cập giữa các workload | Có thể mở đường đến database, backup hoặc dịch vụ khác |
-| Backup/snapshot | Bản sao dữ liệu tài khoản | Có thể chứa lượng lớn hash và metadata |
-| Audit log | Bằng chứng truy cập và thay đổi | Bị xóa hoặc sửa sẽ cản trở phát hiện và điều tra |
-| Cấu hình và mã nguồn xác thực | Quy tắc tạo, xác minh và nâng cấp hash | Có thể bị sửa để bỏ qua xác minh hoặc trích xuất credential |
+| Password hash | Password verification value and algorithm parameters | Adversary can perform offline guessing |
+| Salt | Unique salt bound to each hash | Exposing salt aids guessing computation, though salt does not need to be secret |
+| Pepper | Additional secret if used by the system | Exposing pepper alongside hashes can negate the extra protection layer |
+| In-transit/submitted password | Plaintext credential during authentication | Can be used directly if stolen |
+| Reset token | Capability to reset a password | Can be used for account takeover while still valid |
+| Session/refresh token | Authenticated session access privileges | Can be reused without knowing the password |
+| API keys and service secrets | Inter-workload access privileges | Can open paths to the database, backups, or other services |
+| Backups/snapshots | Copies of account data | Can contain large volumes of hashes and metadata |
+| Audit logs | Evidence of access and modifications | Deletion or tampering impedes detection and investigation |
+| Authentication config and source code | Rules for hash creation, verification, and upgrades | Can be altered to bypass verification or exfiltrate credentials |
 
-### Phân loại dữ liệu
+### Data Classification
 
-Với từng tài sản, ghi mức nhạy cảm và yêu cầu xử lý. Ví dụ:
+For each asset, record its sensitivity level and handling requirements. For example:
 
-- **Bí mật xác thực:** mật khẩu dạng rõ, reset token, session token, API key và pepper. Không ghi vào log hoặc báo cáo.
-- **Dữ liệu nhạy cảm cần kiểm soát chặt:** password hash, metadata xác thực, bản sao database và dữ liệu định danh tài khoản.
-- **Metadata vận hành:** cost factor, phiên bản thư viện, thời điểm tạo hash, số lượng tài khoản theo định dạng và metric tổng hợp. Các dữ liệu này thường không phải bí mật xác thực nhưng vẫn có thể tiết lộ cấu hình nội bộ.
-- **Bằng chứng kiểm soát:** danh sách quyền đã che dữ liệu, kết quả kiểm thử, audit metadata và quyết định phê duyệt. Bảo vệ tính toàn vẹn và giới hạn người đọc.
+- **Authentication secrets:** plaintext passwords, reset tokens, session tokens, API keys, and pepper. Never write to logs or reports.
+- **Strictly controlled sensitive data:** password hashes, authentication metadata, database copies, and account identity data.
+- **Operational metadata:** cost factors, library versions, hash creation timestamps, account counts by format, and aggregated metrics. These are typically not authentication secrets, yet can still reveal internal configuration.
+- **Control evidence:** redacted permission lists, test results, audit metadata, and approval decisions. Protect integrity and restrict readership.
 
-Đừng gọi salt là secret hoặc yêu cầu giữ salt tách khỏi hash như một khóa. Salt cần ngẫu nhiên và riêng cho mỗi mật khẩu; nó thường được lưu cùng hash. Pepper mới là bí mật bổ sung cần được quản lý tách biệt nếu kiến trúc có dùng.
+Do not call salt a secret or require keeping salt separate from the hash like a key. Salt must be random and unique per password; it is normally stored alongside the hash. Pepper is the additional secret that must be managed separately if the architecture uses it.
 
-**Đầu ra bước 1:** danh mục tài sản gồm tên, owner, mức nhạy cảm, nơi lưu, luồng đi và hậu quả khi bị lộ hoặc sửa.
+**Step 1 Output:** an asset inventory containing name, owner, sensitivity level, storage location, data flows, and consequences of exposure or tampering.
 
-## 4. Bước 2 — Xác định tác nhân và giả định của đối thủ
+## 4. Step 2 — Identify Threat Actors and Adversary Assumptions
 
-Mô hình đe dọa phải nói rõ ai có thể tấn công và họ có khả năng gì. Không nên giả định mọi đối thủ đều có quyền quản trị hoặc đều có thể truy cập trực tiếp database.
+A threat model must state explicitly who might attack and what capabilities they possess. Do not assume every adversary has administrative privileges or direct database access.
 
-| Tác nhân | Khả năng có thể có | Mục tiêu |
+| Actor | Possible capabilities | Objective |
 | --- | --- | --- |
-| Kẻ tấn công Internet | Gửi request đăng nhập, dò endpoint, khai thác lỗi ứng dụng hoặc dependency | Chiếm tài khoản hoặc làm gián đoạn đăng nhập |
-| Kẻ tấn công có database dump | Có bản sao hash, salt và metadata | Dò đoán mật khẩu ngoại tuyến |
-| Người dùng nội bộ có quyền quá rộng | Đọc dữ liệu, export, truy cập backup hoặc log | Lấy dữ liệu xác thực hoặc sử dụng sai mục đích |
-| Tài khoản dịch vụ bị chiếm | Dùng quyền của workload để truy cập tài sản liên quan | Mở rộng quyền hoặc trích xuất dữ liệu |
-| Nhà cung cấp/bên thứ ba | Truy cập từ xa theo hợp đồng hoặc tài khoản hỗ trợ | Lạm dụng quyền còn hiệu lực hoặc credential bị lộ |
-| Kẻ tấn công chuỗi cung ứng | Khai thác dependency, pipeline hoặc artifact triển khai | Sửa logic xác thực hoặc lấy secret |
-| Người có quyền truy cập thiết bị | Quan sát màn hình, lấy dữ liệu trình duyệt hoặc token | Lấy mật khẩu đang nhập hoặc phiên hoạt động |
+| Internet attacker | Send login requests, probe endpoints, exploit app or dependency flaws | Account takeover or login disruption |
+| Attacker with database dump | Possess a copy of hashes, salts, and metadata | Offline password guessing |
+| Over-privileged insider | Read data, export records, access backups or logs | Obtain authentication data or misuse access |
+| Compromised service account | Use workload permissions to access related assets | Escalate privileges or exfiltrate data |
+| Vendor/third party | Contractual remote access or support accounts | Abuse lingering permissions or leaked credentials |
+| Supply-chain attacker | Exploit dependencies, pipelines, or deployment artifacts | Alter authentication logic or steal secrets |
+| Actor with device access | Observe screen, extract browser data or tokens | Capture entered passwords or active sessions |
 
-Với mỗi tác nhân, ghi các giả định:
+For each actor, document assumptions:
 
-- Có quyền truy cập Internet hay mạng nội bộ?
-- Có thể lấy database dump, backup hoặc snapshot không?
-- Có thể đọc secret manager hoặc chỉ gọi một thao tác qua workload?
-- Có thể sửa mã nguồn, pipeline hoặc cấu hình triển khai không?
-- Có thể gửi nhiều request và tiêu thụ CPU của KDF không?
-- Có thể quan sát log, thời gian phản hồi hoặc thông báo lỗi không?
-- Có quyền truy cập thiết bị đầu cuối hoặc trình duyệt của người dùng không?
+- Do they have Internet or internal network access?
+- Can they obtain a database dump, backup, or snapshot?
+- Can they read the secret manager or only invoke an operation via a workload?
+- Can they modify source code, pipelines, or deployment configurations?
+- Can they send high request volumes and consume KDF CPU?
+- Can they observe logs, response times, or error messages?
+- Do they have access to a user's endpoint device or browser?
 
-### Ví dụ giả định để bắt đầu
+### Example Starting Assumptions
 
-1. Đối thủ bên ngoài có thể gửi request đến endpoint công khai nhưng chưa có quyền hợp lệ trong hệ thống.
-2. Một tài khoản dịch vụ có thể bị lộ qua pipeline hoặc cấu hình triển khai.
-3. Backup có thể chứa cùng dữ liệu nhạy cảm như database chính.
-4. Salt được lưu cùng password hash; pepper chỉ tồn tại nếu kiến trúc triển khai thực sự sử dụng.
-5. Hệ thống có nhiều phiên bản hash do thay đổi thuật toán hoặc tham số qua thời gian.
-6. Log có thể không đầy đủ nếu một nguồn audit chưa được bật hoặc pipeline log bị gián đoạn.
+1. An external adversary can send requests to public endpoints but lacks valid system privileges.
+2. A service account can be exposed via a pipeline or deployment configuration.
+3. Backups can contain the same sensitive data as the primary database.
+4. Salt is stored alongside the password hash; pepper exists only if the deployed architecture actually uses it.
+5. The system holds multiple hash versions due to algorithm or parameter changes over time.
+6. Logs may be incomplete if an audit source is disabled or the log pipeline is disrupted.
 
-Các giả định này không phải sự thật về mọi hệ thống. Khi làm với hệ thống thật, đánh dấu từng giả định là đã xác minh, chưa xác minh hoặc không áp dụng. Mỗi giả định quan trọng chưa được xác minh phải trở thành câu hỏi cho owner hoặc một rủi ro cần theo dõi.
+These assumptions are not universal truths for every system. When working on a real system, mark each assumption as verified, unverified, or not applicable. Every critical unverified assumption must become a question for the owner or a tracked risk.
 
-## 5. Bước 3 — Tìm mối đe dọa theo luồng dữ liệu
+## 5. Step 3 — Identify Threats Along Data Flows
 
-Đi theo từng luồng và đặt câu hỏi: ai có thể đọc, sửa, giả mạo, xóa hoặc làm gián đoạn? Có thể dùng STRIDE để không bỏ sót nhóm đe dọa:
+Follow each data flow and ask: who can read, modify, spoof, delete, or disrupt it? STRIDE can be used to avoid missing threat categories:
 
-| Nhóm STRIDE | Câu hỏi áp dụng cho hệ thống password hashing |
+| STRIDE Category | Question applied to a password hashing system |
 | --- | --- |
-| Spoofing — giả mạo | Kẻ tấn công có thể giả danh người dùng, service account hoặc admin không? |
-| Tampering — sửa đổi | Có thể thay password hash, cost, reset token, code xác minh hoặc policy không? |
-| Repudiation — chối bỏ | Có đủ audit để xác định ai đọc/export dữ liệu hoặc thay đổi quyền không? |
-| Information disclosure — tiết lộ | Hash, pepper, mật khẩu, session token hoặc backup có thể bị đọc ở đâu? |
-| Denial of service — từ chối dịch vụ | Có thể gửi nhiều yêu cầu để KDF tiêu thụ hết CPU/RAM không? |
-| Elevation of privilege — nâng quyền | Một tài khoản có thể dùng quyền gián tiếp để đọc database, secret hoặc backup không? |
+| Spoofing | Can an attacker impersonate a user, service account, or admin? |
+| Tampering | Can password hashes, costs, reset tokens, verification code, or policies be altered? |
+| Repudiation | Is auditing sufficient to determine who read/exported data or changed permissions? |
+| Information disclosure | Where can hashes, pepper, passwords, session tokens, or backups be read? |
+| Denial of service | Can high request volumes force the KDF to exhaust CPU/RAM? |
+| Elevation of privilege | Can an account use indirect permissions to read the database, secrets, or backups? |
 
-### Các kịch bản đe dọa cần đánh giá
+### Threat Scenarios to Assess
 
-**T1 — Database dump bị lấy cắp.** Đối thủ khai thác lỗi ứng dụng hoặc credential quản trị để lấy bảng tài khoản. Họ có hash, salt và tham số, sau đó thử mật khẩu ngoại tuyến. Rủi ro phụ thuộc độ mạnh mật khẩu, thuật toán, tham số và việc pepper có bị lộ cùng lúc hay không.
+**T1 — Stolen database dump.** An adversary exploits an application flaw or administrative credential to obtain the accounts table. They possess hashes, salts, and parameters, then try passwords offline. Risk depends on password strength, algorithm, parameters, and whether pepper was leaked at the same time.
 
-**T2 — Backup hoặc snapshot bị chia sẻ sai.** Một bucket có quyền đọc rộng hoặc snapshot được tạo ngoài quy trình khiến bản sao chứa hash bị truy cập. Database production có thể không ghi nhận sự kiện tải bản backup nếu audit cloud không được bật.
+**T2 — Misconfigured backup or snapshot sharing.** An overly permissive bucket read policy or an out-of-band snapshot exposes copies containing hashes. The production database may not record the backup download event if cloud auditing is not enabled.
 
-**T3 — Pepper hoặc secret bị lộ.** Người có quyền đọc secret, sửa pipeline hoặc truy cập biến môi trường lấy được pepper. Nếu cùng lúc có hash, lớp bảo vệ bổ sung có thể mất hiệu lực. Cần xác minh pepper có thật sự được dùng và có được lưu tách khỏi database hay không.
+**T3 — Exposed pepper or secret.** Someone with secret-read permissions, pipeline write access, or environment variable access obtains the pepper. If they also have hashes, the extra protection layer may become ineffective. Verify whether pepper is genuinely used and stored separately from the database.
 
-**T4 — Endpoint đăng nhập bị lạm dụng.** Kẻ tấn công gửi nhiều yêu cầu xác minh để buộc hệ thống chạy KDF liên tục, làm CPU hoặc worker bão hòa. Người dùng hợp lệ không thể đăng nhập dù database không bị xâm nhập.
+**T4 — Abused login endpoint.** An attacker sends high volumes of verification requests to force continuous KDF execution, saturating CPU or workers. Legitimate users cannot log in even though the database is uncompromised.
 
-**T5 — Account enumeration.** Thông báo lỗi, mã phản hồi hoặc timing khác nhau giúp đối thủ xác định email nào có tài khoản, tạo dữ liệu đầu vào cho credential stuffing hoặc phishing.
+**T5 — Account enumeration.** Differences in error messages, response codes, or timing allow an adversary to determine which emails have accounts, feeding credential stuffing or phishing campaigns.
 
-**T6 — Reset token hoặc session token bị đánh cắp.** Đối thủ dùng token còn hiệu lực để đặt lại mật khẩu hoặc tiếp tục sử dụng phiên mà không cần dò hash.
+**T6 — Stolen reset token or session token.** An adversary uses a still-valid token to reset a password or continue using a session without cracking hashes.
 
-**T7 — Quyền đọc dữ liệu xác thực quá rộng.** Tài khoản hỗ trợ, báo cáo hoặc service account có thể đọc bảng credentials dù nhiệm vụ không cần. Khi tài khoản bị chiếm, hash bị lấy qua đường hợp lệ.
+**T7 — Overly broad authentication data read permissions.** Support, reporting, or service accounts can read the credentials table even when unnecessary for their role. When an account is compromised, hashes are extracted through legitimate paths.
 
-**T8 — Sửa mã xác minh hoặc dependency.** Người có quyền sửa pipeline hoặc dependency đưa mã độc vào luồng xác thực để gửi mật khẩu hoặc hash đến nơi khác, hoặc bỏ qua bước kiểm tra.
+**T8 — Tampered verification code or dependencies.** Someone with pipeline or dependency modification rights injects malicious code into the authentication flow to exfiltrate passwords or hashes, or bypass checks.
 
-**T9 — Tham số hash bị thao túng.** Bản ghi hash bị sửa để chứa cost hoặc tham số bất thường, khiến parser hoặc thư viện thực hiện công việc tốn tài nguyên quá mức. Hệ thống cần giới hạn tham số được chấp nhận trước khi thực hiện KDF.
+**T9 — Manipulated hash parameters.** A hash record is modified to contain abnormal costs or parameters, causing the parser or library to perform excessive resource-intensive work. The system must bound accepted parameters before executing the KDF.
 
-**T10 — Audit log bị tắt hoặc sửa.** Principal có quyền quản trị database hoặc cloud làm gián đoạn log để che giấu truy cập, export hoặc thay đổi quyền.
+**T10 — Disabled or altered audit logs.** A principal with database or cloud admin privileges disrupts logging to hide access, exports, or permission changes.
 
-**T11 — Mật khẩu bị lộ qua log và telemetry.** Debug log, crash report, analytics hoặc session replay ghi lại password, token hoặc request body. Đây là đường rò rỉ độc lập với database.
+**T11 — Passwords leaked through logs and telemetry.** Debug logs, crash reports, analytics, or session replay capture passwords, tokens, or request bodies. This is a leak path independent of the database.
 
-**T12 — Mật khẩu dài bị xử lý không nhất quán.** Một triển khai bcrypt có thể giới hạn hoặc cắt đầu vào theo byte. Nếu các luồng đăng ký, đăng nhập và di trú xử lý khác nhau, người dùng có thể gặp xác minh sai hoặc hai chuỗi khác nhau bị xem như cùng đầu vào.
+**T12 — Inconsistent handling of long passwords.** A bcrypt implementation may limit or truncate inputs by byte length. If registration, login, and migration flows handle this differently, users may experience verification failures or two different strings may be treated as the same input.
 
-**Đầu ra bước 3:** danh sách kịch bản đe dọa, tài sản bị ảnh hưởng, đường tấn công, điều kiện cần có và bằng chứng có thể dùng để xác minh.
+**Step 3 Output:** a list of threat scenarios, affected assets, attack paths, prerequisites, and evidence usable for verification.
 
-## 6. Bước 4 — Xây dựng cây tấn công
+## 6. Step 4 — Construct an Attack Tree
 
-Cây tấn công mô tả cách đối thủ đạt mục tiêu. Mục tiêu trong ví dụ là lấy được mật khẩu người dùng hoặc sử dụng quyền truy cập tài khoản.
+An attack tree illustrates how an adversary achieves a goal. The goal in this example is obtaining user passwords or gaining account access.
 
 ~~~mermaid
 flowchart TD
-    G[Mục tiêu: chiếm tài khoản hoặc lấy credential]
-    G --> A[Lấy password hash để dò ngoại tuyến]
-    G --> B[Lấy mật khẩu hoặc token trực tiếp]
-    G --> C[Lạm dụng endpoint xác thực]
-    A --> A1[Khai thác ứng dụng và dump database]
-    A --> A2[Tải backup hoặc snapshot]
-    A --> A3[Dùng quyền nội bộ hoặc service account]
-    A --> A4[Lấy hash qua export hoặc log]
-    B --> B1[Đánh cắp session/reset token]
-    B --> B2[Phishing hoặc malware trên thiết bị]
-    B --> B3[Lộ secret hoặc mật khẩu trong log]
+    G[Goal: take over account or obtain credentials]
+    G --> A[Obtain password hashes for offline guessing]
+    G --> B[Obtain passwords or tokens directly]
+    G --> C[Abuse authentication endpoints]
+    A --> A1[Exploit application and dump database]
+    A --> A2[Download backup or snapshot]
+    A --> A3[Use insider or service account access]
+    A --> A4[Extract hashes via exports or logs]
+    B --> B1[Steal session or reset tokens]
+    B --> B2[Phishing or malware on user device]
+    B --> B3[Secrets or passwords exposed in logs]
     C --> C1[Credential stuffing]
-    C --> C2[Brute force trực tuyến]
-    C --> C3[Gây cạn CPU bằng KDF]
+    C --> C2[Online brute force]
+    C --> C3[Exhaust CPU via KDF]
 ~~~
 
-Với mỗi nhánh, hãy ghi:
+For each branch, document:
 
-- Điều kiện tiên quyết của đối thủ.
-- Thành phần hoặc quyền bị khai thác.
-- Dữ liệu đối thủ có thể lấy hoặc hành động họ có thể thực hiện.
-- Kiểm soát hiện có có thể ngăn hoặc phát hiện không.
-- Một biện pháp bổ sung có thể làm đứt đường tấn công.
+- Adversary prerequisites.
+- Exploited component or permission.
+- Data the adversary can obtain or actions they can take.
+- Whether existing controls can prevent or detect it.
+- An additional measure that breaks the attack path.
 
-Ví dụ, nhánh “tải backup” có thể bị ngăn bằng policy bucket riêng tư, quyền đọc giới hạn theo workload, MFA cho quản trị viên, audit object access và cảnh báo tải xuống bất thường. Nếu chỉ mã hóa backup nhưng đối thủ có quyền đọc file và quyền dùng khóa giải mã, rủi ro vẫn còn. Cần đánh giá cả quyền truy cập dữ liệu và quyền sử dụng khóa.
+For example, the "download backup" branch can be blocked by private bucket policies, workload-scoped read permissions, admin MFA, object access auditing, and alerts on anomalous downloads. Encrypting backups alone still leaves risk if the adversary has both file read access and decryption key permissions. Both data access permissions and key usage permissions must be evaluated.
 
-## 7. Bước 5 — Đánh giá và ưu tiên rủi ro
+## 7. Step 5 — Assess and Prioritize Risks
 
-Không phải mọi kịch bản đều có xác suất và tác động như nhau. Dùng thang điểm đơn giản để so sánh và thảo luận; không coi điểm số là xác suất toán học chính xác.
+Not all scenarios carry equal likelihood and impact. Use a simple scoring scale for comparison and discussion; do not treat scores as exact mathematical probabilities.
 
-### Thang điểm
+### Scoring Scale
 
-**Khả năng xảy ra (Likelihood):**
+**Likelihood:**
 
-| Điểm | Mô tả |
+| Score | Description |
 | --- | --- |
-| 1 | Khó xảy ra; cần nhiều điều kiện hiếm và có kiểm soát mạnh |
-| 2 | Ít khả năng; có đường tấn công nhưng gặp nhiều trở ngại |
-| 3 | Có thể xảy ra; một số điều kiện thực tế có thể bị khai thác |
-| 4 | Dễ xảy ra; đường tấn công tương đối rõ hoặc đã có tín hiệu liên quan |
-| 5 | Đã xảy ra hoặc rất dễ bị khai thác trong điều kiện hiện tại |
+| 1 | Unlikely; requires rare conditions and strong controls exist |
+| 2 | Low likelihood; attack path exists but faces significant obstacles |
+| 3 | Possible; certain practical conditions can be exploited |
+| 4 | Likely; attack path is fairly clear or related signals have been observed |
+| 5 | Has occurred or is very easy to exploit under current conditions |
 
-**Tác động (Impact):**
+**Impact:**
 
-| Điểm | Mô tả |
+| Score | Description |
 | --- | --- |
-| 1 | Ảnh hưởng nhỏ, phạm vi hẹp và dễ khôi phục |
-| 2 | Ảnh hưởng hạn chế đến một nhóm nhỏ hoặc một chức năng |
-| 3 | Ảnh hưởng đáng kể đến nhiều tài khoản hoặc một dịch vụ |
-| 4 | Lộ dữ liệu xác thực diện rộng, gián đoạn lớn hoặc chiếm tài khoản quan trọng |
-| 5 | Ảnh hưởng nghiêm trọng, có thể lan sang nhiều hệ thống hoặc gây tổn thất lớn |
+| 1 | Minor impact, narrow scope, and easy recovery |
+| 2 | Limited impact on a small group or a single function |
+| 3 | Significant impact on many accounts or a service |
+| 4 | Broad authentication data exposure, major disruption, or high-value account takeover |
+| 5 | Critical impact, potentially spreading across multiple systems or causing major loss |
 
-Điểm rủi ro ban đầu = Likelihood × Impact. Có thể phân loại tham khảo: 1–4 thấp, 5–9 trung bình, 10–16 cao, 17–25 nghiêm trọng. Tổ chức cần thống nhất ngưỡng riêng và cân nhắc yếu tố pháp lý, dữ liệu cá nhân, khả năng lan rộng và nghĩa vụ hợp đồng.
+Initial risk score = Likelihood × Impact. Reference bands may be categorized as: 1–4 Low, 5–9 Medium, 10–16 High, 17–25 Critical. Organizations should agree on their own thresholds and weigh legal factors, personal data, blast radius, and contractual obligations.
 
-### Ví dụ risk register
+### Example Risk Register
 
-Các điểm dưới đây chỉ minh họa cách chấm điểm trước khi xác minh kiểm soát trong một hệ thống thật.
+The scores below merely illustrate how to score prior to verifying controls in a real system.
 
-| ID | Kịch bản | L | I | Điểm | Ưu tiên ban đầu |
+| ID | Scenario | L | I | Score | Initial priority |
 | --- | --- | ---: | ---: | ---: | --- |
-| T1 | Database dump bị lấy, hash bị dò ngoại tuyến | 3 | 5 | 15 | Cao |
-| T2 | Backup/snapshot bị truy cập trái phép | 4 | 5 | 20 | Nghiêm trọng |
-| T3 | Pepper bị lộ cùng hash | 2 | 5 | 10 | Cao |
-| T4 | KDF bị lạm dụng gây cạn CPU | 4 | 4 | 16 | Cao |
-| T5 | Account enumeration hỗ trợ phishing | 3 | 3 | 9 | Trung bình |
-| T6 | Reset/session token bị đánh cắp | 3 | 5 | 15 | Cao |
-| T7 | Quyền đọc credentials quá rộng | 4 | 4 | 16 | Cao |
-| T8 | Dependency/pipeline bị sửa | 2 | 5 | 10 | Cao |
-| T9 | Tham số hash độc hại gây tiêu thụ tài nguyên | 2 | 4 | 8 | Trung bình |
-| T10 | Audit log bị tắt hoặc sửa | 3 | 4 | 12 | Cao |
-| T11 | Password/token lọt vào log | 3 | 5 | 15 | Cao |
-| T12 | Xử lý mật khẩu dài không nhất quán | 3 | 3 | 9 | Trung bình |
+| T1 | Database dump stolen, hashes guessed offline | 3 | 5 | 15 | High |
+| T2 | Unauthorized backup/snapshot access | 4 | 5 | 20 | Critical |
+| T3 | Pepper leaked alongside hashes | 2 | 5 | 10 | High |
+| T4 | KDF abused causing CPU exhaustion | 4 | 4 | 16 | High |
+| T5 | Account enumeration assisting phishing | 3 | 3 | 9 | Medium |
+| T6 | Reset/session token stolen | 3 | 5 | 15 | High |
+| T7 | Overly broad credentials read access | 4 | 4 | 16 | High |
+| T8 | Dependency/pipeline tampered with | 2 | 5 | 10 | High |
+| T9 | Malicious hash parameters causing resource consumption | 2 | 4 | 8 | Medium |
+| T10 | Audit logs disabled or modified | 3 | 4 | 12 | High |
+| T11 | Password/token leaked into logs | 3 | 5 | 15 | High |
+| T12 | Inconsistent handling of long passwords | 3 | 3 | 9 | Medium |
 
-Sau khi ghi kiểm soát hiện có, chấm lại rủi ro còn lại (residual risk). Không tự giảm điểm chỉ vì một kiểm soát được ghi trong tài liệu; cần bằng chứng rằng nó đã được triển khai và hoạt động.
+After recording existing controls, re-score residual risk. Never lower a score simply because a control is written in documentation; require evidence that it is deployed and operating.
 
-## 8. Bước 6 — Chọn biện pháp kiểm soát
+## 8. Step 6 — Select Controls
 
-Với mỗi rủi ro, kết hợp phòng ngừa, phát hiện và ứng phó. Không phụ thuộc một biện pháp duy nhất.
+For each risk, combine prevention, detection, and response. Do not rely on a single control.
 
-| Kịch bản | Phòng ngừa | Phát hiện | Ứng phó |
+| Scenario | Prevention | Detection | Response |
 | --- | --- | --- | --- |
-| T1 — Database dump | KDF chuyên dụng, salt riêng, quyền tối thiểu, mã hóa dữ liệu và backup | Audit truy vấn hàng loạt, export, kết nối lạ | Khoanh vùng tài khoản, đánh giá hash, reset mật khẩu theo rủi ro, thu hồi phiên |
-| T2 — Backup bị lộ | Bucket riêng tư, quyền theo workload, mã hóa và kiểm soát khóa | Audit object access, cảnh báo policy thay đổi và tải bất thường | Thu hồi quyền chia sẻ, bảo toàn bằng chứng, xác định file và tài khoản bị ảnh hưởng |
-| T3 — Pepper bị lộ | Lưu tách database trong secret manager/HSM, tách quyền sử dụng và quyền đọc | Audit secret access, cảnh báo truy cập ngoài workload | Đánh giá khóa, xoay vòng theo kế hoạch tương thích, xử lý hash liên quan |
-| T4 — KDF DoS | Rate limit, giới hạn concurrency, queue hữu hạn, timeout | Theo dõi verify in-flight, CPU, queue, p95/p99 | Điều tiết traffic, chặn nguồn lạm dụng, mở rộng có kiểm soát |
-| T5 — Enumeration | Thông báo lỗi chung, xử lý nhất quán, dummy hash khi phù hợp | Theo dõi dò email hàng loạt và mẫu timing bất thường | Giới hạn nguồn, tăng giám sát, xử lý dữ liệu tài khoản bị thu thập |
-| T6 — Token bị lộ | Token entropy cao, thời hạn ngắn, one-time reset token, cookie an toàn | Audit phát hành/sử dụng token và đăng nhập bất thường | Thu hồi token/phiên, đặt lại mật khẩu, xác minh hoạt động sau thời điểm lộ |
-| T7 — Quyền quá rộng | Least privilege, tách role, recertification, service account riêng | Access review, audit đọc bảng credentials | Thu hồi quyền, điều tra truy cập đã xảy ra, xác minh grant hiệu lực |
-| T8 — Supply chain/pipeline | Dependency được quản lý, bảo vệ pipeline, review và phê duyệt release | Theo dõi thay đổi dependency, artifact và quyền triển khai | Dừng release, cô lập runner, xoay vòng secret có thể bị truy cập |
-| T9 — Tham số độc hại | Parser có allowlist và giới hạn cost/memory/time | Cảnh báo hash parse lỗi hoặc tham số ngoài phạm vi | Cách ly bản ghi, điều tra nguồn sửa đổi, bảo vệ endpoint |
-| T10 — Audit bị sửa | Tách quyền log, lưu tập trung/bất biến, kiểm soát thay đổi | Cảnh báo log ngừng gửi hoặc policy bị sửa | Bảo toàn nguồn còn lại, phục hồi logging, mở rộng điều tra |
-| T11 — Lộ qua log | Redaction, không ghi password/token/request body nhạy cảm | Quét log và kiểm thử dữ liệu nhạy cảm | Hạn chế truy cập, xóa theo quy trình, thu hồi token/credential liên quan |
-| T12 — Input dài | Quy tắc byte rõ ràng, từ chối thay vì cắt im lặng, tương thích migration | Test boundary, theo dõi lỗi xác minh theo phiên bản | Hỗ trợ reset hoặc migration theo cohort bị ảnh hưởng |
+| T1 — Database dump | Dedicated KDF, unique salt, least privilege, data and backup encryption | Audit bulk queries, exports, unusual connections | Contain accounts, evaluate hashes, risk-based password reset, revoke sessions |
+| T2 — Exposed backup | Private bucket, workload-scoped permissions, encryption and key control | Object access audit, policy-change and anomalous download alerts | Revoke sharing permissions, preserve evidence, identify affected files and accounts |
+| T3 — Exposed pepper | Store outside DB in secret manager/HSM, separate usage and read rights | Secret access audit, non-workload access alerts | Assess key, rotate per compatibility plan, handle affected hashes |
+| T4 — KDF DoS | Rate limits, concurrency caps, bounded queues, timeouts | Monitor in-flight verifies, CPU, queue, p95/p99 | Throttle traffic, block abusive sources, scale in a controlled manner |
+| T5 — Enumeration | Generic error messages, consistent handling, dummy hash where appropriate | Monitor bulk email probing and anomalous timing patterns | Limit sources, heighten monitoring, handle harvested account data |
+| T6 — Exposed token | High-entropy tokens, short TTL, one-time reset tokens, secure cookies | Audit token issuance/usage and anomalous logins | Revoke tokens/sessions, reset passwords, verify activity post-exposure |
+| T7 — Over-broad permissions | Least privilege, role separation, recertification, dedicated service accounts | Access reviews, audit reads of credentials table | Revoke permissions, investigate prior access, verify active grants |
+| T8 — Supply chain/pipeline | Managed dependencies, protected pipelines, release reviews and approvals | Monitor dependency, artifact, and deployment permission changes | Halt release, isolate runners, rotate potentially accessed secrets |
+| T9 — Malicious parameters | Parser with allowlist and cost/memory/time limits | Alert on hash parse errors or out-of-range parameters | Quarantine records, investigate modification source, protect endpoint |
+| T10 — Audit tampering | Separate log permissions, centralized/immutable storage, change controls | Alert when log shipping stops or policies change | Preserve remaining sources, restore logging, expand investigation |
+| T11 — Log leakage | Redaction, never log passwords/tokens/sensitive request bodies | Log scanning and sensitive-data testing | Restrict access, purge per procedure, revoke affected tokens/credentials |
+| T12 — Long input | Explicit byte rules, reject instead of silent truncation, migration compatibility | Boundary testing, monitor version-specific verification failures | Support resets or migration for affected cohorts |
 
-### Các yêu cầu bảo mật tối thiểu cần xác minh
+### Minimum Security Requirements to Verify
 
-**Lưu mật khẩu:** dùng thuật toán chuyên dụng như Argon2id, bcrypt, scrypt hoặc PBKDF2 với cấu hình phù hợp; ưu tiên lựa chọn theo chính sách và khuyến nghị hiện hành. Không dùng MD5 hoặc SHA-256 đơn lẻ để lưu mật khẩu. Mỗi mật khẩu có salt riêng, ngẫu nhiên và được lưu cùng hash.
+**Password storage:** use a dedicated algorithm such as Argon2id, bcrypt, scrypt, or PBKDF2 with an appropriate configuration; prioritize selection according to current policies and recommendations. Do not use standalone MD5 or SHA-256 to store passwords. Each password has a unique, random salt stored alongside the hash.
 
-**Tham số:** lưu metadata đủ để verify và nâng cấp; benchmark trên phần cứng tương đương production; giới hạn tham số đọc từ hash để dữ liệu bị sửa không thể yêu cầu chi phí tùy ý.
+**Parameters:** store sufficient metadata to verify and upgrade; benchmark on production-equivalent hardware; bound parameters read from hashes so modified records cannot demand arbitrary cost.
 
-**Pepper:** chỉ dùng nếu có thiết kế rõ ràng; lưu bí mật tách khỏi database, kiểm soát quyền và có quy trình xoay vòng. Không coi pepper là bắt buộc trong mọi kiến trúc.
+**Pepper:** use only with an explicit design; store the secret separately from the database, control permissions, and maintain a rotation procedure. Do not treat pepper as mandatory in every architecture.
 
-**Đăng nhập:** bảo vệ bằng HTTPS, rate limit, giới hạn concurrency và thông báo lỗi không tiết lộ tài khoản. Có MFA hoặc xác minh tăng cường theo mức rủi ro.
+**Login:** protect with HTTPS, rate limiting, concurrency limits, and error messages that do not reveal account existence. Require MFA or step-up verification based on risk level.
 
-**Phiên và phục hồi:** reset token có thời hạn ngắn và chỉ dùng một lần; có thể thu hồi session/refresh token sau reset hoặc sự cố; không ghi token vào log.
+**Sessions and recovery:** reset tokens must be short-lived and single-use; sessions/refresh tokens must be revocable after reset or incident; never log tokens.
 
-**Quyền và backup:** database, replica, backup, snapshot, secret manager và KMS có owner, quyền tối thiểu, audit và review định kỳ.
+**Permissions and backups:** databases, replicas, backups, snapshots, secret managers, and KMS must have owners, least privilege, auditing, and periodic reviews.
 
-**Giám sát:** theo dõi truy vấn đọc dữ liệu xác thực, export, snapshot, thay đổi IAM, secret access và mất luồng log.
+**Monitoring:** track queries reading authentication data, exports, snapshots, IAM changes, secret access, and log stream interruptions.
 
-## 9. Bước 7 — Chuyển rủi ro thành yêu cầu và ca kiểm thử
+## 9. Step 7 — Translate Risks into Requirements and Test Cases
 
-Mỗi kiểm soát cần được diễn đạt thành yêu cầu có thể xác minh. Tránh các yêu cầu không đo được như “hệ thống phải an toàn” hoặc “database phải được bảo vệ tốt”.
+Each control must be expressed as a verifiable requirement. Avoid unmeasurable requirements such as "the system must be secure" or "the database must be well protected."
 
-### Ví dụ yêu cầu
+### Example Requirements
 
-| ID | Yêu cầu | Cách xác minh |
+| ID | Requirement | Verification method |
 | --- | --- | --- |
-| RQ-01 | Mỗi mật khẩu có salt ngẫu nhiên riêng | Tạo hai tài khoản thử cùng mật khẩu, xác nhận hash khác nhau và verify đúng |
-| RQ-02 | Hash dùng KDF và tham số được phê duyệt | Kiểm kê metadata hash và đối chiếu cấu hình tạo mới |
-| RQ-03 | API không ghi password, hash hoặc token vào log | Dùng dữ liệu canary giả, kiểm tra log, trace, crash report và analytics |
-| RQ-04 | Principal ứng dụng chỉ đọc trường cần cho xác minh | Xuất grant và thử truy cập bằng tài khoản kiểm thử |
-| RQ-05 | Endpoint có giới hạn concurrency và rate | Gửi tải thử có kiểm soát, xác nhận queue hữu hạn và phản hồi quá tải |
-| RQ-06 | Lỗi đăng nhập không tiết lộ tài khoản tồn tại | So sánh nội dung, mã trạng thái và phân phối timing của các trường hợp |
-| RQ-07 | Reset token chỉ dùng một lần và hết hạn | Dùng token thử hai lần hoặc sau thời hạn, xác nhận lần sau bị từ chối |
-| RQ-08 | Có thể thu hồi session sau reset hoặc sự cố | Tạo session thử, thu hồi và xác nhận token cũ không còn hiệu lực |
-| RQ-09 | Backup không công khai và có audit truy cập | Kiểm tra policy, quyền tải và log truy cập object |
-| RQ-10 | Thay đổi quyền và mất audit được cảnh báo | Tạo sự kiện kiểm thử trong môi trường được phép, xác nhận cảnh báo đến đúng người |
-| RQ-11 | Parser từ chối tham số KDF ngoài phạm vi | Kiểm thử hash giả có metadata sai hoặc vượt ngưỡng |
-| RQ-12 | Xử lý mật khẩu dài nhất quán ở mọi luồng | Kiểm thử biên theo byte với ASCII và Unicode trên đăng ký, login, đổi và reset |
+| RQ-01 | Each password has a unique random salt | Create two test accounts with the same password; confirm hashes differ and both verify |
+| RQ-02 | Hashes use approved KDF and parameters | Inventory hash metadata and compare against creation configuration |
+| RQ-03 | API does not log passwords, hashes, or tokens | Use synthetic canary data; inspect logs, traces, crash reports, and analytics |
+| RQ-04 | Application principal reads only fields needed for verification | Export grants and test access using a test account |
+| RQ-05 | Endpoint enforces concurrency and rate limits | Send controlled load tests; confirm bounded queue and overload responses |
+| RQ-06 | Login errors do not disclose account existence | Compare response bodies, status codes, and timing distributions across cases |
+| RQ-07 | Reset tokens are single-use and expire | Attempt token twice or after expiration; confirm subsequent attempts are rejected |
+| RQ-08 | Sessions can be revoked after reset or incident | Create test session, revoke it, and confirm old token is no longer valid |
+| RQ-09 | Backups are non-public and access-audited | Inspect policies, download permissions, and object access logs |
+| RQ-10 | Permission changes and audit loss trigger alerts | Generate test events in an authorized environment; confirm alerts reach the right recipients |
+| RQ-11 | Parser rejects out-of-range KDF parameters | Test synthetic hashes with malformed or out-of-bounds metadata |
+| RQ-12 | Long passwords handled consistently across all flows | Byte-boundary tests with ASCII and Unicode across registration, login, change, and reset |
 
-### Kiểm thử cần dùng dữ liệu giả
+### Testing Must Use Synthetic Data
 
-Ví dụ, tạo bộ tài khoản thử nghiệm có mật khẩu giả với các đặc điểm:
+For example, create a suite of test accounts with synthetic passwords having these traits:
 
-- Một mật khẩu ASCII ngắn nhưng đáp ứng chính sách.
-- Một passphrase dài trong giới hạn của thuật toán.
-- Một mật khẩu Unicode có số byte lớn hơn số ký tự.
-- Hai tài khoản dùng cùng mật khẩu để kiểm tra salt.
-- Một hash thử nghiệm có cost thấp để kiểm tra rehash.
-- Một hash sai định dạng hoặc có tham số vượt giới hạn để kiểm tra parser.
+- A short ASCII password meeting policy.
+- A long passphrase within algorithm limits.
+- A Unicode password whose byte length exceeds its character count.
+- Two accounts sharing the same password to verify salting.
+- A low-cost test hash to verify rehashing.
+- A malformed hash or one with out-of-bounds parameters to test the parser.
 
-Không đưa hash production vào test fixture hoặc gửi dữ liệu người dùng đến dịch vụ benchmark công khai. Nếu cần thử quy trình backup, tạo database giả chỉ chứa tài khoản thử nghiệm.
+Do not place production hashes into test fixtures or send user data to public benchmark services. If backup procedures must be tested, create a dummy database containing only test accounts.
 
-## 10. Bước 8 — Lập kế hoạch triển khai và theo dõi
+## 10. Step 8 — Plan Implementation and Monitoring
 
-Mô hình đe dọa phải được cập nhật khi hệ thống thay đổi. Mỗi hành động khắc phục cần có owner, hạn hoàn thành, độ ưu tiên và bằng chứng.
+The threat model must be updated as the system evolves. Every remediation action needs an owner, due date, priority, and evidence.
 
-| Ưu tiên | Hành động ví dụ | Owner phù hợp | Bằng chứng hoàn thành |
+| Priority | Example action | Appropriate owner | Completion evidence |
 | --- | --- | --- | --- |
-| P0 | Thu hồi credential/token đã xác nhận bị lộ; khóa đường truy cập trái phép | Incident response và owner dịch vụ | Log thu hồi, kiểm tra token cũ không còn dùng được |
-| P1 | Thu hẹp quyền đọc database, backup và secret | DBA, IAM, cloud owner | Grant/policy trước và sau, kết quả thử truy cập |
-| P1 | Bật audit cho đọc credentials, export, snapshot và secret access | DBA, cloud/security operations | Sự kiện kiểm thử xuất hiện trong SIEM |
-| P1 | Loại password/token khỏi log và telemetry | Application owner | Kiểm tra log mẫu và bài test canary |
-| P1 | Benchmark và xác nhận tham số KDF | Authentication owner, security | Báo cáo benchmark và cấu hình được duyệt |
-| P2 | Di trú hash cũ và hoàn thiện rehash-on-login | Authentication engineering | Báo cáo số lượng tài khoản theo định dạng, test migration |
-| P2 | Cải thiện reset/session revocation | Identity engineering | Test token hết hạn, one-time use và revoke |
-| P2 | Diễn tập kịch bản database/backup leak | Security và operations | Timeline diễn tập, thời gian phát hiện và phạm vi xác định |
+| P0 | Revoke confirmed-exposed credentials/tokens; close unauthorized access paths | Incident response and service owner | Revocation logs, tests confirming old tokens fail |
+| P1 | Narrow read permissions on databases, backups, and secrets | DBA, IAM, cloud owner | Before/after grants/policies, access test results |
+| P1 | Enable auditing for credential reads, exports, snapshots, and secret access | DBA, cloud/security operations | Test events appearing in SIEM |
+| P1 | Strip passwords/tokens from logs and telemetry | Application owner | Sample log inspection and canary tests |
+| P1 | Benchmark and validate KDF parameters | Authentication owner, security | Benchmark report and approved configuration |
+| P2 | Migrate legacy hashes and complete rehash-on-login | Authentication engineering | Account counts by format, migration tests |
+| P2 | Improve reset/session revocation | Identity engineering | Token expiry, one-time use, and revocation tests |
+| P2 | Conduct database/backup leak tabletop exercises | Security and operations | Exercise timeline, detection time, and scoping |
 
-### Chỉ số theo dõi
+### Monitoring Metrics
 
-- Tỷ lệ tài khoản dùng thuật toán và tham số được phê duyệt.
-- Số lượng hash cũ còn tồn tại và tuổi của nhóm tài khoản đó.
-- p95/p99 của xác minh mật khẩu, CPU, concurrency và queue depth.
-- Tỷ lệ truy vấn đọc dữ liệu xác thực có thể gắn với principal và nguồn.
-- Tỷ lệ backup/snapshot có owner, policy và audit truy cập.
-- Thời gian từ sự kiện bất thường đến cảnh báo và đến cô lập.
-- Thời gian thu hồi session/token trong diễn tập.
-- Số secret hoặc credential được phát hiện trong log, pipeline và artifact.
-- Số quyền đặc quyền hoặc ngoại lệ access review đã quá hạn.
+- Percentage of accounts using approved algorithms and parameters.
+- Count of remaining legacy hashes and age of that account cohort.
+- Password verification p95/p99, CPU, concurrency, and queue depth.
+- Percentage of authentication data read queries attributable to a principal and source.
+- Percentage of backups/snapshots with an owner, policy, and access auditing.
+- Time from anomalous event to alert and to containment.
+- Session/token revocation time during drills.
+- Count of secrets or credentials detected in logs, pipelines, and artifacts.
+- Count of privileged permissions or overdue access review exceptions.
 
-Chỉ số phải tránh chứa giá trị password, hash, salt, pepper, token hoặc API key. Dùng số liệu tổng hợp và định danh đã giảm thiểu khi cần liên kết sự kiện.
+Metrics must avoid containing passwords, hashes, salts, peppers, tokens, or API keys. Use aggregated counts and minimized identifiers when event correlation is needed.
 
-## 11. Mẫu hồ sơ mô hình đe dọa
+## 11. Threat Model Record Template
 
-Hãy tạo một hồ sơ theo mẫu dưới đây. Mỗi mục cần ghi nội dung cụ thể hoặc đánh dấu “chưa xác minh” cùng người chịu trách nhiệm tìm câu trả lời.
+Create a record following the template below. Each section must contain concrete details or be marked "unverified" alongside the person responsible for finding the answer.
 
 ~~~text
-Tên hệ thống:
-Phiên bản mô hình:
-Ngày đánh giá:
-Người tham gia:
-Owner hệ thống:
+System name:
+Model version:
+Assessment date:
+Participants:
+System owner:
 
-1. Mục tiêu và phạm vi
-   - Chức năng trong phạm vi:
-   - Chức năng ngoài phạm vi:
-   - Môi trường được đánh giá:
+1. Objectives and scope
+   - In-scope features:
+   - Out-of-scope features:
+   - Assessed environment:
 
-2. Kiến trúc và luồng dữ liệu
-   - Thành phần:
-   - Luồng mật khẩu:
-   - Luồng password hash:
-   - Luồng backup:
-   - Luồng pepper/secret:
-   - Ranh giới tin cậy:
+2. Architecture and data flows
+   - Components:
+   - Password flow:
+   - Password hash flow:
+   - Backup flow:
+   - Pepper/secret flow:
+   - Trust boundaries:
 
-3. Tài sản và phân loại
-   - Tài sản:
+3. Assets and classification
+   - Asset:
    - Owner:
-   - Mức nhạy cảm:
-   - Nơi lưu:
+   - Sensitivity level:
+   - Storage location:
 
-4. Tác nhân và giả định
-   - Tác nhân:
-   - Khả năng:
-   - Giả định đã xác minh:
-   - Giả định chưa xác minh:
+4. Actors and assumptions
+   - Actor:
+   - Capabilities:
+   - Verified assumptions:
+   - Unverified assumptions:
 
-5. Kịch bản đe dọa
+5. Threat scenarios
    - ID:
-   - Mục tiêu đối thủ:
-   - Đường tấn công:
-   - Tài sản ảnh hưởng:
-   - Điều kiện tiên quyết:
-   - Kiểm soát hiện có:
+   - Adversary objective:
+   - Attack path:
+   - Affected assets:
+   - Prerequisites:
+   - Existing controls:
 
-6. Đánh giá rủi ro
+6. Risk assessment
    - Likelihood:
    - Impact:
-   - Điểm rủi ro:
-   - Lý do chấm điểm:
+   - Risk score:
+   - Scoring rationale:
    - Residual risk:
 
-7. Kế hoạch xử lý
-   - Phòng ngừa:
-   - Phát hiện:
-   - Ứng phó:
+7. Remediation plan
+   - Prevention:
+   - Detection:
+   - Response:
    - Owner:
-   - Hạn hoàn thành:
-   - Bằng chứng:
+   - Due date:
+   - Evidence:
 
-8. Kiểm thử và xác minh
-   - Ca kiểm thử:
-   - Kết quả:
-   - Vấn đề còn mở:
+8. Testing and verification
+   - Test case:
+   - Result:
+   - Open issues:
 
-9. Phê duyệt và cập nhật
-   - Người phê duyệt:
-   - Rủi ro được chấp nhận:
-   - Ngày review tiếp theo:
-   - Sự kiện cần review sớm:
+9. Approval and updates
+   - Approver:
+   - Accepted risks:
+   - Next review date:
+   - Triggers for early review:
 ~~~
 
-Không lưu password hash thật, pepper, token hoặc dữ liệu xác thực có thể sử dụng được vào hồ sơ này. Nếu cần tham chiếu một bằng chứng nhạy cảm, dùng mã định danh hồ sơ và đường dẫn trong kho có kiểm soát quyền.
+Do not store real password hashes, peppers, tokens, or usable authentication data in this record. If referencing sensitive evidence is required, use a record identifier and a path in an access-controlled repository.
 
-## 12. Ví dụ hoàn chỉnh một kịch bản
+## 12. Complete Example of One Scenario
 
-**ID:** T2 — Backup database bị truy cập trái phép.
+**ID:** T2 — Unauthorized access to database backups.
 
-**Tài sản:** Bản backup chứa email, password hash, salt, metadata KDF và một phần thông tin tài khoản.
+**Assets:** Backups containing emails, password hashes, salts, KDF metadata, and partial account info.
 
-**Tác nhân:** Kẻ tấn công Internet chiếm được credential của một service account có quyền đọc object storage.
+**Actor:** An Internet attacker who compromises the credentials of a service account with object storage read access.
 
-**Đường tấn công:** Credential của workload bị lộ trong pipeline; đối thủ dùng danh tính đó liệt kê bucket, tải bản backup và sao chép dữ liệu ra ngoài. Sau đó, họ thử đoán mật khẩu ngoại tuyến bằng hash.
+**Attack path:** Workload credentials leak in a pipeline; the adversary uses that identity to list buckets, download backups, and exfiltrate the data. They then attempt offline password guessing using the hashes.
 
-**Điều kiện cần có:** Service account có quyền đọc backup; credential còn hiệu lực; bucket không giới hạn theo workload hoặc điều kiện mạng; audit object access không được giám sát kịp thời.
+**Prerequisites:** Service account has backup read permissions; credentials remain valid; bucket is not restricted by workload or network conditions; object access audits are not monitored promptly.
 
-**Tác động:** Hash của nhiều tài khoản có thể bị dò đoán; email và metadata có thể hỗ trợ phishing; nếu backup chứa token hoặc secret khác, phạm vi ảnh hưởng tăng.
+**Impact:** Hashes for many accounts can be guessed; emails and metadata can aid phishing; if backups contain other tokens or secrets, blast radius expands.
 
-**Kiểm soát phòng ngừa:** Tách role backup khỏi role đọc ứng dụng; giới hạn bucket và object prefix; dùng workload identity ngắn hạn; không lưu secret lâu dài trong pipeline; mã hóa backup và quản lý khóa tách biệt; hạn chế dữ liệu không cần trong bản export.
+**Preventive controls:** Separate backup roles from application read roles; scope bucket and object prefix permissions; use short-lived workload identities; never store long-lived secrets in pipelines; encrypt backups with separate key management; minimize unnecessary data in exports.
 
-**Kiểm soát phát hiện:** Audit tải object, cảnh báo liệt kê/tải hàng loạt, cảnh báo credential được dùng từ workload lạ, giám sát KMS decrypt và phát hiện log pipeline bị gián đoạn.
+**Detective controls:** Object download audits, alerts on bulk listing/downloads, alerts on credentials used from unfamiliar workloads, KMS decrypt monitoring, and detection of log pipeline disruptions.
 
-**Ứng phó:** Thu hồi credential, khóa hoặc giới hạn quyền bucket, bảo toàn audit log, xác định object và khoảng thời gian bị truy cập, đánh giá hash và token có trong backup, thu hồi session/token bị ảnh hưởng và yêu cầu đặt lại mật khẩu theo mức rủi ro.
+**Response:** Revoke credentials, lock or restrict bucket permissions, preserve audit logs, identify accessed objects and time windows, evaluate hashes and tokens inside backups, revoke affected sessions/tokens, and mandate risk-based password resets.
 
-**Kiểm thử:** Dùng bucket thử nghiệm và dữ liệu giả; xác minh principal không được phép không thể tải object; tạo một lượt tải hợp lệ từ workload được duyệt; xác nhận log và cảnh báo ghi đúng danh tính, object, thời gian và dung lượng.
+**Testing:** Use a test bucket and synthetic data; verify unauthorized principals cannot download objects; perform an authorized download from an approved workload; confirm logs and alerts accurately record identity, object, timestamp, and size.
 
-**Rủi ro còn lại:** Nếu audit log thiếu trong một khoảng thời gian, không thể khẳng định không có lượt tải. Ghi khoảng trống này vào báo cáo, xác định nguồn log thay thế và cải thiện cơ chế lưu trữ bất biến.
+**Residual risk:** If audit logs have gaps during a time window, it is impossible to prove no downloads occurred. Document this gap in the report, identify alternative log sources, and improve immutable log storage.
 
-Kịch bản này minh họa rằng mã hóa backup, password hashing và quyền truy cập giải quyết các vấn đề khác nhau. KDF làm tăng chi phí dò đoán khi hash bị lấy; mã hóa bảo vệ dữ liệu lưu trữ khi không có quyền giải mã; IAM và audit hạn chế, ghi nhận ai có thể đọc bản sao. Cần phối hợp các lớp này để giảm cả xác suất lộ dữ liệu lẫn hậu quả khi một kiểm soát thất bại.
+This scenario illustrates that backup encryption, password hashing, and access control solve different problems. A KDF increases guessing cost once hashes are obtained; encryption protects stored data when decryption rights are absent; IAM and auditing restrict and record who can read copies. All these layers must work together to reduce both the probability of data exposure and the impact when a single control fails.
 
-## 13. Tiêu chí nghiệm thu dự án
+## 13. Project Acceptance Criteria
 
-Một mô hình đe dọa được xem là đủ để bàn giao khi:
+A threat model is ready for handover when:
 
-- [ ] Phạm vi và kiến trúc được owner xác nhận hoặc có danh sách giả định rõ ràng.
-- [ ] Tài sản bao gồm password hash, salt, pepper nếu có, reset/session token, backup và audit log.
-- [ ] Luồng đăng ký, đăng nhập, đổi/reset mật khẩu và backup được mô tả.
-- [ ] Ranh giới tin cậy và danh tính có quyền truy cập được đánh dấu.
-- [ ] Có ít nhất năm kịch bản đe dọa cụ thể, trong đó có dò đoán ngoại tuyến và lạm dụng endpoint.
-- [ ] Mỗi kịch bản có điều kiện tiên quyết, đường tấn công, tài sản và hậu quả.
-- [ ] Điểm rủi ro có lý do và giả định; rủi ro còn lại được ghi riêng.
-- [ ] Mỗi rủi ro ưu tiên cao có kiểm soát phòng ngừa, phát hiện hoặc ứng phó.
-- [ ] Kiểm soát quan trọng có yêu cầu hoặc ca kiểm thử xác minh.
-- [ ] Hành động có owner, hạn hoàn thành và bằng chứng dự kiến.
-- [ ] Hồ sơ không chứa mật khẩu, hash, pepper hoặc token thật.
-- [ ] Có ngày review lại và sự kiện kích hoạt review sớm.
+- [ ] Scope and architecture are confirmed by the owner or have an explicit list of assumptions.
+- [ ] Assets include password hashes, salts, pepper if present, reset/session tokens, backups, and audit logs.
+- [ ] Registration, login, password change/reset, and backup flows are described.
+- [ ] Trust boundaries and identities with access are marked.
+- [ ] At least five concrete threat scenarios exist, including offline guessing and endpoint abuse.
+- [ ] Each scenario includes prerequisites, attack path, assets, and consequences.
+- [ ] Risk scores include rationale and assumptions; residual risk is documented separately.
+- [ ] Every high-priority risk has preventive, detective, or responsive controls.
+- [ ] Key controls have verification requirements or test cases.
+- [ ] Actions have owners, due dates, and expected evidence.
+- [ ] The record contains no real passwords, hashes, peppers, or tokens.
+- [ ] A next review date and triggers for early review are defined.
 
-## 14. Bài tập mở rộng
+## 14. Extension Exercises
 
-Sau khi hoàn tất mô hình cơ bản, chọn một trong các thay đổi sau và cập nhật tài liệu:
+After completing the baseline model, select one of the following changes and update the documentation:
 
-**Tình huống A — Chuyển từ bcrypt sang Argon2id.** Hệ thống có nhiều tài khoản cũ, một số hash bcrypt dùng cost thấp và có mật khẩu dài gần giới hạn đầu vào. Phân tích rủi ro tương thích, rehash-on-login, reset bắt buộc và cách đo tiến độ di trú.
+**Scenario A — Migrating from bcrypt to Argon2id.** The system has many legacy accounts, some bcrypt hashes use low cost, and some passwords approach the input length limit. Analyze compatibility risks, rehash-on-login, forced resets, and how to measure migration progress.
 
-**Tình huống B — Thêm pepper.** Nhóm muốn thêm pepper để giảm tác động khi chỉ database bị lộ. Xác định threat model mới, quyền secret manager, khả năng truy cập kết hợp, kế hoạch xoay vòng và hậu quả khi secret manager bị xâm nhập.
+**Scenario B — Adding pepper.** The team wants to add pepper to reduce impact if only the database leaks. Define the new threat model, secret manager permissions, combined access possibilities, rotation plan, and consequences if the secret manager is compromised.
 
-**Tình huống C — Đăng nhập tăng đột biến.** Một chiến dịch credential stuffing tạo nhiều yêu cầu xác minh đồng thời. Đánh giá KDF DoS, rate limit, queue, concurrency, MFA và khả năng mở rộng.
+**Scenario C — Login spike.** A credential stuffing campaign generates high volumes of concurrent verification requests. Evaluate KDF DoS, rate limiting, queues, concurrency, MFA, and scaling capacity.
 
-**Tình huống D — Backup bị chia sẻ nhầm.** Một snapshot có thể được truy cập bởi tài khoản bên ngoài trong 24 giờ nhưng audit log thiếu một phần. Xác định điều gì có thể kết luận, bằng chứng cần giữ, phạm vi tài khoản và cách xử lý rủi ro hash/token.
+**Scenario D — Mistakenly shared backup.** A snapshot may have been accessible to an external account for 24 hours, but audit logs are partially missing. Determine what can be concluded, evidence to preserve, account scope, and how to handle hash/token risks.
 
-Với mỗi tình huống, hãy cập nhật luồng dữ liệu, tác nhân, kịch bản, điểm rủi ro, kiểm soát, ca kiểm thử và rủi ro còn lại. Không chỉ thêm một dòng vào risk register; thay đổi kiến trúc có thể tạo ra ranh giới tin cậy hoặc đường tấn công mới.
+For each scenario, update data flows, actors, scenarios, risk scores, controls, test cases, and residual risk. Do not merely append a row to the risk register; architectural changes can introduce new trust boundaries or attack paths.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-Assessment Questions
 
-1. Vì sao salt có thể lưu cùng password hash trong database mà vẫn có ích?
-2. Pepper tạo thêm lớp bảo vệ nào và vì sao phải tách khỏi database?
-3. Vì sao rate limit đăng nhập không ngăn được dò đoán ngoại tuyến?
-4. Một tài khoản dịch vụ không có owner có thể tạo ra những đường tấn công nào?
-5. Vì sao mã hóa backup không thay thế việc kiểm soát quyền đọc và audit?
-6. Nếu endpoint đăng nhập chậm dưới tải, cần đo những yếu tố nào trước khi giảm cost KDF?
-7. Rehash-on-login có giải quyết được trường hợp mật khẩu đã bị dò đoán sau database leak không?
-8. Một mô hình đe dọa cần được cập nhật khi nào?
+1. Why can a salt be stored alongside the password hash in the database and still remain useful?
+2. What extra protection layer does pepper provide, and why must it be separated from the database?
+3. Why does login rate limiting fail to prevent offline guessing?
+4. What attack paths can an unowned service account create?
+5. Why does backup encryption not replace read-access controls and auditing?
+6. If the login endpoint slows down under load, what factors should be measured before reducing KDF cost?
+7. Does rehash-on-login resolve cases where a password was already guessed after a database leak?
+8. When must a threat model be updated?
 
-**Gợi ý trả lời:** Salt làm cho mỗi mật khẩu có đầu vào băm riêng và cản trở việc dùng bảng tra cứu tính sẵn; salt không phải khóa bí mật. Pepper là bí mật bổ sung có thể làm giảm khả năng sử dụng hash khi chỉ database bị lộ, nhưng nếu pepper cũng bị lấy thì lợi ích này giảm mạnh. Rate limit chỉ giới hạn yêu cầu trực tuyến đến dịch vụ; kẻ tấn công có bản hash có thể thử ngoại tuyến. Service account không owner có thể giữ quyền đọc database, backup hoặc secret mà không ai rà soát. Mã hóa backup không ngăn người có quyền giải mã hợp lệ hoặc credential bị chiếm truy cập dữ liệu. Khi endpoint chậm, cần đo thời gian KDF, database, CPU throttling, concurrency, queue, RAM, p95/p99 và tải thực tế. Rehash-on-login nâng cấp cách lưu cùng mật khẩu; nếu mật khẩu đã bị đoán thì cần đặt mật khẩu mới. Mô hình phải cập nhật khi kiến trúc, dữ liệu, thuật toán, quyền, dependency, đối thủ hoặc yêu cầu vận hành thay đổi.
+**Answer hints:** Salt gives each password a distinct hash input and thwarts precomputed lookup tables; salt is not a secret key. Pepper is an extra secret that can reduce hash usability when only the database leaks, though if pepper is also stolen this benefit drops sharply. Rate limiting only restricts online requests to the service; an attacker with a copy of hashes can guess offline. An unowned service account may retain read permissions to databases, backups, or secrets without anyone reviewing them. Backup encryption does not stop someone with valid decryption rights or compromised credentials from accessing data. When an endpoint slows down, measure KDF time, database queries, CPU throttling, concurrency, queues, RAM, p95/p99, and actual traffic. Rehash-on-login upgrades storage using the same password; if the password may have been guessed, a new password must be set. The model must be updated whenever architecture, data, algorithms, permissions, dependencies, adversaries, or operational requirements change.
 
-## 16. Hoàn tất và duy trì mô hình
+## 16. Finalizing and Maintaining the Model
 
-Mô hình đe dọa là tài liệu sống. Sau khi dự án hoàn tất, lưu phiên bản, owner, ngày đánh giá, giả định chưa xác minh, quyết định chấp nhận rủi ro và các hành động còn mở. Đưa các yêu cầu quan trọng vào backlog phát triển và checklist phát hành; đưa các tín hiệu phát hiện vào dashboard và quy trình trực.
+A threat model is a living document. After completing the project, record the version, owner, assessment date, unverified assumptions, risk acceptance decisions, and open action items. Feed critical requirements into the development backlog and release checklists; integrate detection signals into dashboards and on-call runbooks.
 
-Review lại mô hình khi có thay đổi thuật toán hoặc tham số KDF, thêm pepper, đổi database hoặc nhà cung cấp cloud, thay đổi luồng reset/session, mở rộng quyền nhà cung cấp, thay đổi pipeline triển khai hoặc xảy ra sự cố credential. Nếu một giả định quan trọng bị chứng minh sai, cập nhật đường tấn công và điểm rủi ro liên quan.
+Review the model upon changes to KDF algorithms or parameters, adding pepper, changing databases or cloud providers, modifying reset/session flows, expanding vendor access, altering deployment pipelines, or after a credential incident. If a critical assumption is proven false, update the related attack paths and risk scores.
 
-Kết quả cuối cùng của dự án không chỉ là sơ đồ hay bảng STRIDE. Đó là một tập hợp quyết định có thể truy nguyên: dữ liệu nào cần bảo vệ, ai có thể truy cập, đối thủ có thể đi theo đường nào, kiểm soát nào ngăn hoặc phát hiện hành vi đó, và bằng chứng nào chứng minh kiểm soát đang hoạt động. Khi gắn mô hình đe dọa với yêu cầu, kiểm thử và owner cụ thể, nhóm có thể duy trì password hashing an toàn trong suốt vòng đời của hệ thống.
+The final project deliverable is not merely diagrams or a STRIDE table. It is a traceable set of decisions: what data needs protection, who can access it, which paths an adversary could take, which controls prevent or detect that behavior, and what evidence proves the controls are working. By tying the threat model to concrete requirements, tests, and owners, the team can maintain secure password hashing across the entire system lifecycle.

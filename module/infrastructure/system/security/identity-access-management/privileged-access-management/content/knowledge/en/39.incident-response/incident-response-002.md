@@ -1,146 +1,146 @@
-# Terminate privileged session — Chấm dứt phiên đặc quyền trong ứng phó sự cố
+# Terminate Privileged Session — Terminating Privileged Sessions in Incident Response
 
-## 1. Mục tiêu của việc chấm dứt phiên
+## 1. Objective of Session Termination
 
-Một phiên đặc quyền đang hoạt động cho phép người dùng hoặc công cụ thực hiện thao tác quản trị trên tài sản nhạy cảm. Khi phiên bị nghi chiếm quyền, tiếp tục hoạt động ngoài phạm vi được duyệt hoặc gây tác động nguy hiểm, đội ứng phó cần có khả năng chấm dứt quyền điều khiển đó trong thời gian phù hợp với rủi ro.
+An active privileged session allows a user or tool to perform administrative operations on sensitive assets. When a session is suspected of hijacking, continues operating outside approved scope, or causes dangerous impact, the response team must be able to terminate that control path within a timeframe commensurate with risk.
 
-Trong Privileged Access Management (PAM), **terminate privileged session** là hành động chủ động kết thúc một phiên truy cập đặc quyền đã xác định. Kết quả cần đạt không chỉ là cửa sổ truy cập biến mất, mà là đường điều khiển thuộc phạm vi xử lý thực sự ngừng hoạt động, trạng thái được xác minh và bằng chứng được giữ lại.
+In Privileged Access Management (PAM), **terminate privileged session** is the proactive action of ending an identified privileged access session. The desired outcome is not merely that the access window disappears, but that the in-scope control path actually ceases functioning, its state is verified, and evidence is preserved.
 
-Bài học tập trung vào cách lựa chọn đúng phiên, thực hiện chấm dứt, đánh giá kết quả và phối hợp các biện pháp ngăn truy cập trở lại. Các thao tác phục hồi máy chủ, xử lý toàn bộ mã độc hay khôi phục hệ thống thuộc kế hoạch ứng phó rộng hơn.
+This lesson focuses on selecting the right session, executing termination, evaluating outcomes, and coordinating measures to prevent reconnection. Host remediation, full malware eradication, and system restoration belong to the broader response plan.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt kết thúc phiên với ngắt giao diện, thu hồi quyền và vô hiệu hóa tài khoản.
-- Xác định phiên từ danh tính gốc đến tài khoản đặc quyền và tài sản đích.
-- Thực hiện quy trình chấm dứt có kiểm soát, kể cả khi hệ thống báo lỗi hoặc mất kết nối.
-- Xác minh bằng chứng ở cả PAM và hệ thống đích, đồng thời đánh giá khả năng tái kết nối.
-- Ghi lại quyết định, kết quả và rủi ro còn lại để phục vụ điều tra, kiểm toán.
+- Distinguish session termination from closing the UI, revoking privileges, and disabling accounts.
+- Trace a session from the originating identity to the privileged account and target asset.
+- Execute a controlled termination workflow, including when systems report errors or lose connectivity.
+- Verify evidence at both PAM and the target system, and evaluate reconnection possibilities.
+- Document decisions, outcomes, and residual risks for investigation and auditing.
 
-## 2. Phân biệt các hành động thường bị nhầm lẫn
+## 2. Distinguishing Commonly Confused Actions
 
-Một phiên có thể đi qua trình duyệt, PAM gateway, máy trung chuyển và hệ thống đích. Ngắt một đoạn của đường đi chưa chắc kết thúc mọi thành phần phía sau.
+A session may traverse a browser, a PAM gateway, a jump host, and a target system. Cutting one segment of the path does not necessarily terminate every downstream component.
 
-| Hành động | Ý nghĩa chính | Điều chưa thể kết luận chỉ từ hành động này |
+| Action | Primary Meaning | What Cannot Be Concluded from This Action Alone |
 |---|---|---|
-| Đóng cửa sổ truy cập | Giao diện phía người dùng ngừng hiển thị | Phiên tại gateway hoặc hệ thống đích đã kết thúc |
-| Disconnect | Ngắt một kết nối; có thể để phiên phía đích tồn tại | Người dùng không thể reconnect hoặc tiến trình đã dừng |
-| Suspend/pause | Tạm giữ phiên hoặc khả năng tương tác theo tính năng của nền tảng | Phiên đã bị xóa hay credential đã hết hiệu lực |
-| Terminate session | Kết thúc phiên cụ thể trong phạm vi cơ chế chấm dứt | Mọi phiên khác, tiến trình nền hoặc token liên quan đều đã bị thu hồi |
-| Revoke entitlement/JIT grant | Thu hồi một quyền hoặc quyền cấp theo thời hạn | Phiên đã xác thực trước đó tự động bị ngắt |
-| Disable account | Chặn một số khả năng sử dụng tài khoản theo cơ chế của hệ thống | Tất cả phiên, vé xác thực hoặc access token hiện hữu đã vô hiệu |
-| Rotate credential | Thay giá trị credential để kiểm soát việc sử dụng tiếp theo | Phiên đang chạy bị kết thúc ngay lập tức |
-| Isolate host/network path | Hạn chế đường liên lạc của tài sản | Tiến trình tại chỗ đã dừng hoặc hệ thống đã sạch |
+| Close access window | User-side interface stops displaying | Session at gateway or target system has ended |
+| Disconnect | Drops a connection; may leave target-side session alive | User cannot reconnect or processes have stopped |
+| Suspend/pause | Temporarily holds session or interactivity per platform feature | Session was deleted or credentials have expired |
+| Terminate session | Ends a specific session within the termination mechanism's scope | All other sessions, background processes, or related tokens are revoked |
+| Revoke entitlement/JIT grant | Revokes a permission or time-bound grant | Previously authenticated sessions automatically drop |
+| Disable account | Blocks certain account usage capabilities per system mechanism | All existing sessions, auth tickets, or access tokens are invalidated |
+| Rotate credential | Changes credential value to control future use | Active running sessions end immediately |
+| Isolate host/network path | Restricts asset communication paths | Local processes have stopped or system is clean |
 
-Tên gọi và hành vi cụ thể phụ thuộc sản phẩm, cấu hình và giao thức. Runbook cần mô tả kết quả mong đợi, thay vì chỉ ghi “bấm Disconnect” hay “khóa user”.
+Exact terminology and behavior depend on product, configuration, and protocol. Runbooks should describe expected outcomes rather than merely stating "click Disconnect" or "lock user."
 
-Ví dụ, một phiên quản trị từ xa có thể bị ngắt kết nối nhưng vẫn để lại phiên đăng nhập phía máy chủ. Tương tự, một tiến trình được khởi chạy trước khi chấm dứt kết nối có thể tiếp tục tồn tại nếu đã tách khỏi vòng đời của phiên. Không được dùng trạng thái giao diện để suy ra trạng thái của những thành phần này.
+For example, a remote admin session may be disconnected while leaving a login session active on the server. Similarly, a process launched before terminating the connection may continue running if detached from the session lifecycle. Interface status must not be used to infer the state of these components.
 
-### Ba câu hỏi phải trả lời riêng
+### Three Questions to Answer Separately
 
-1. **Phiên nào đã ngừng?** Xác định theo ID và thế hệ phiên, không chỉ theo tên tài khoản.
-2. **Đường truy cập nào còn sử dụng được?** Bao gồm đường qua PAM và đường trực tiếp.
-3. **Tác động nào đã tồn tại trên hệ thống đích?** Bao gồm tiến trình, tác vụ đã gửi và thay đổi cấu hình.
+1. **Which session stopped?** Identify by ID and session generation, not just by account name.
+2. **Which access paths remain usable?** Include paths through PAM and direct paths.
+3. **What effects already exist on the target system?** Include processes, submitted tasks, and configuration changes.
 
-Câu trả lời cho câu thứ nhất không tự động giải quyết hai câu còn lại.
+Answering the first question does not automatically resolve the remaining two.
 
-## 3. Mô hình đường đi của một phiên đặc quyền
+## 3. Path Model of a Privileged Session
 
-Xét một quản trị viên đăng nhập qua PAM để truy cập máy chủ sản xuất:
+Consider an administrator logging in through PAM to access a production server:
 
 ```text
-Danh tính cá nhân
-    -> yêu cầu truy cập / quyền JIT
-    -> phiên tại PAM gateway
-    -> tài khoản hoặc credential đặc quyền
-    -> phiên đăng nhập trên hệ thống đích
-    -> thao tác, tiến trình và kết nối phát sinh
+Personal identity
+    -> access request / JIT privilege
+    -> session at PAM gateway
+    -> privileged account or credential
+    -> login session on target system
+    -> spawned operations, processes, and connections
 ```
 
-Trong mô hình này:
+In this model:
 
-- **Danh tính cá nhân** cho biết ai khởi tạo truy cập.
-- **Tài khoản đặc quyền** có thể là tài khoản được vault quản lý và được nhiều người sử dụng qua cơ chế checkout.
-- **Phiên PAM** là đối tượng mà công cụ giám sát và người vận hành thường nhìn thấy.
-- **Phiên đích** là trạng thái đăng nhập hoặc kết nối tại tài sản được quản trị.
-- **Hoạt động phát sinh** có thể tồn tại độc lập với phiên ban đầu.
+- **Personal identity** identifies who initiated access.
+- **Privileged account** may be a vault-managed account shared by multiple people via checkout.
+- **PAM session** is the object monitoring tools and operators typically observe.
+- **Target session** is the login or connection state on the managed asset.
+- **Spawned activity** may exist independently of the initial session.
 
-PAM có thể môi giới hoặc proxy luồng truy cập, nhưng cũng có triển khai chủ yếu cấp credential rồi để người dùng kết nối theo đường khác. Khả năng chấm dứt và mức độ quan sát khác nhau giữa hai trường hợp. Cần biết PAM thực sự kiểm soát đoạn nào.
+PAM may broker or proxy the access stream, or deployments may primarily issue credentials and let users connect through another path. Termination capabilities and visibility differ between these two models. It is essential to know which segment PAM actually controls.
 
-### Control plane và đường truy cập thực tế
+### Control Plane vs. Actual Access Path
 
-Control plane tiếp nhận lệnh của người ứng phó, xác minh quyền và chuyển yêu cầu tới thành phần thực thi. Đường truy cập thực tế là luồng dữ liệu đang mang thao tác quản trị.
+The control plane receives the responder's command, verifies authorization, and forwards the request to the enforcement component. The actual access path is the data stream carrying administrative operations.
 
-API quản trị trả kết quả thành công có thể chỉ chứng minh yêu cầu đã được tiếp nhận. Thành phần thực thi có thể đang xử lý, không liên lạc được với gateway hoặc không đủ khả năng kết thúc phiên phía đích.
+A management API returning success may only prove the request was accepted. The enforcement component might still be processing, unreachable from the gateway, or incapable of terminating the target-side session.
 
-Vì vậy, bằng chứng kết quả nên phân biệt:
+Therefore, outcome evidence should distinguish:
 
 ```text
 REQUEST_ACCEPTED
-    Yêu cầu hợp lệ và đã được hệ thống nhận.
+    Request is valid and has been received by the system.
 
 ENFORCEMENT_REPORTED
-    Thành phần thực thi báo đã áp dụng hành động.
+    Enforcement component reports applying the action.
 
 TARGET_OBSERVED
-    Quan sát phù hợp trên hệ thống đích xác nhận kết quả trong phạm vi đã định.
+    Appropriate observation on the target system confirms the result within defined scope.
 
 CONTAINMENT_ASSESSED
-    Đã đánh giá phiên khác, quyền còn lại và khả năng tái kết nối.
+    Other sessions, remaining privileges, and reconnection possibilities have been evaluated.
 ```
 
-Đây là các mốc bằng chứng của runbook, không phải tên trạng thái bắt buộc của một sản phẩm.
+These are runbook evidence milestones, not mandatory state names of any specific product.
 
-## 4. Khi nào cần chấm dứt phiên?
+## 4. When Is Session Termination Needed?
 
-Chấm dứt phiên là biện pháp containment, nhằm hạn chế hoạt động đang diễn ra. Quyết định cần dựa trên tín hiệu, tác động tiềm tàng và thẩm quyền xử lý.
+Session termination is a containment measure aimed at limiting ongoing activity. Decisions should be based on signals, potential impact, and handling authority.
 
-Những tình huống thường cần xem xét gồm:
+Common situations warranting consideration include:
 
-- Phiên quản trị xuất hiện từ thiết bị hoặc vị trí không phù hợp với người đã được duyệt.
-- Hành động trong phiên vượt phạm vi công việc, chẳng hạn truy cập tài sản khác với yêu cầu được phê duyệt.
-- Phiên tiếp tục sau khi quyền JIT đã hết hạn nhưng cơ chế thực thi không tự kết thúc.
-- SOC quan sát được hành vi phá hoại, thay đổi kiểm soát bảo mật hoặc truy xuất dữ liệu bất thường.
-- Người sở hữu danh tính xác nhận không thực hiện phiên đang hoạt động.
-- Người vận hành gây lỗi nghiêm trọng và cần dừng quyền điều khiển trước khi khôi phục an toàn.
+- An administrative session originates from a device or location inconsistent with the approved user.
+- Actions in the session exceed work scope, such as accessing assets outside the approved request.
+- A session continues after a JIT entitlement expires because enforcement did not auto-terminate it.
+- SOC observes destructive behavior, security control modifications, or anomalous data extraction.
+- The identity owner confirms they are not performing the active session.
+- An operator causes a severe error and control must be halted before safe recovery.
 
-Một tín hiệu đơn lẻ chưa chắc chứng minh tài khoản bị xâm phạm. Ví dụ, thay đổi địa chỉ mạng có thể do VPN hoặc chuyển điểm truy cập. Tuy nhiên, khi có tác động nguy hiểm đang xảy ra, runbook có thể cho phép hành động khẩn cấp trước khi hoàn tất mọi bước điều tra.
+A single signal does not necessarily prove account compromise. For instance, a network address change could result from VPN switching or roaming access points. However, when dangerous impact is actively unfolding, a runbook may authorize emergency action prior to completing all investigation steps.
 
-### Quyết định theo mức rủi ro
+### Risk-Based Decision Making
 
-| Tình huống | Trọng tâm quyết định | Hướng xử lý minh họa |
+| Situation | Decision Focus | Illustrative Approach |
 |---|---|---|
-| Hành vi phá hoại đang diễn ra, phiên đã định danh chắc chắn | Giảm thời gian tiếp tục thao tác | Chấm dứt theo thẩm quyền khẩn cấp; bổ sung kiểm soát tái kết nối song song |
-| Tín hiệu chưa rõ, chưa có tác động tức thời | Giảm nguy cơ ngắt nhầm công việc | Đối chiếu danh tính, yêu cầu truy cập và tài sản trước khi hành động |
-| Tài khoản dùng chung có nhiều phiên | Phân biệt phiên đáng ngờ với hoạt động hợp lệ | Chọn đúng session ID; đánh giá riêng việc thu hồi tài khoản dùng chung |
-| Đang chạy thay đổi sản xuất có rủi ro khi ngắt | So sánh thiệt hại do tiếp tục và do gián đoạn | Phối hợp incident commander và chủ dịch vụ, chọn biện pháp theo tình huống |
-| Không xác minh được trạng thái sau khi gửi lệnh | Tránh kết luận sai về containment | Ghi trạng thái chưa xác định, kiểm tra tại đích hoặc áp dụng biện pháp thay thế |
+| Ongoing destructive behavior, session definitively identified | Minimize time operations continue | Terminate under emergency authority; add parallel reconnection controls |
+| Unclear signal, no immediate impact | Reduce risk of disrupting legitimate work | Cross-check identity, access request, and asset before acting |
+| Shared account with multiple sessions | Distinguish suspicious session from legitimate activity | Select exact session ID; separately evaluate revoking the shared account |
+| Production change in progress with interruption risk | Weigh harm of continuing vs. interruption | Coordinate with incident commander and service owner; choose situational measure |
+| Unable to verify state after sending command | Avoid false containment conclusions | Record unknown state, check at target, or apply alternate control |
 
-Không đặt một thời gian chờ cố định cho mọi hệ thống. Tác vụ cơ sở dữ liệu, hệ thống điều khiển và máy chủ ứng dụng có đặc điểm vận hành khác nhau. Thời gian chờ và bước leo thang phải được thiết kế trước cho từng nhóm tài sản.
+Do not apply a single fixed wait time across all systems. Database jobs, control systems, and application servers have different operational characteristics. Wait times and escalation steps must be pre-designed per asset group.
 
-## 5. Xác định đúng phiên trước khi hành động
+## 5. Identifying the Exact Session Before Acting
 
-Sai lầm nguy hiểm nhất là chấm dứt nhầm phiên vì hai kết nối cùng dùng một tài khoản quản trị. Tên như `admin`, `root` hoặc tài khoản dịch vụ không đủ để định danh.
+The most dangerous mistake is terminating the wrong session because two connections share one administrative account. Names such as `admin`, `root`, or service accounts are insufficient for identification.
 
-Một hồ sơ phiên tối thiểu nên có:
+A minimum session record should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Incident ID | Liên kết quyết định với hồ sơ sự cố |
-| PAM session ID | Chọn đúng đối tượng trong nền tảng |
-| Session start time hoặc generation | Tránh nhầm phiên cũ với một phiên mới |
-| Danh tính khởi tạo | Truy ngược người hoặc workload yêu cầu truy cập |
-| Tài khoản đặc quyền | Xác định quyền được sử dụng tại đích |
-| Asset ID và môi trường | Phân biệt tài sản, tenant, production và non-production |
-| Giao thức và gateway | Xác định cơ chế thực thi thích hợp |
-| Request/JIT grant ID | Liên kết phiên với quyền đã được duyệt |
-| Target-side session/connection ID, nếu có | Đối chiếu với hệ thống đích |
-| Nguồn tín hiệu và thời điểm | Giải thích vì sao cần hành động |
+| Incident ID | Link the decision to the incident record |
+| PAM session ID | Select the exact object in the platform |
+| Session start time or generation | Avoid confusing an old session with a new one |
+| Originating identity | Trace back to the user or workload requesting access |
+| Privileged account | Identify privileges used at the target |
+| Asset ID and environment | Distinguish asset, tenant, production, and non-production |
+| Protocol and gateway | Determine the appropriate enforcement mechanism |
+| Request/JIT grant ID | Link the session to approved authorization |
+| Target-side session/connection ID, if available | Cross-check with the target system |
+| Signal source and timestamp | Explain why action is required |
 
-Dữ liệu nhạy cảm như mật khẩu, private key, access token hoặc toàn bộ nội dung màn hình không nên bị sao chép vào hồ sơ phổ thông. Dùng tham chiếu tới kho bằng chứng được kiểm soát quyền truy cập.
+Sensitive data such as passwords, private keys, access tokens, or full screen contents should not be copied into general records. Use references to an access-controlled evidence repository.
 
-### Đối chiếu theo một bộ thuộc tính
+### Matching Against an Attribute Set
 
-Ví dụ một incident chỉ định:
+Suppose an incident specifies:
 
 ```text
 Incident: IR-PAM-204
@@ -153,243 +153,243 @@ Protocol: remote-shell
 Access request: req-582
 ```
 
-Nếu giao diện đang chọn `pam-s-7b02`, cùng tài khoản `ops-admin` nhưng trên tài sản khác, phải dừng thao tác chọn phiên và xác minh lại. Không “thử ngắt xem có đúng không”.
+If the UI currently has `pam-s-7b02` selected, sharing the `ops-admin` account but on a different asset, stop selection and re-verify. Do not "try terminating to see if it's the right one."
 
-Thời điểm bắt đầu cũng quan trọng khi hệ thống có ID được tái sử dụng hoặc phiên được tạo lại sau reconnect. Nếu nền tảng hỗ trợ precondition, version hoặc generation cho hành động quản trị, nên dùng chúng để giảm nguy cơ áp dụng yêu cầu trễ vào một đối tượng mới.
+Start time is also critical when systems reuse IDs or recreate sessions after reconnect. If the platform supports preconditions, versions, or generations on administrative actions, use them to reduce the risk of applying a delayed request to a new object.
 
-### Khi nhiều phiên liên quan cùng tồn tại
+### When Multiple Related Sessions Coexist
 
-Không tự động mở rộng từ “chấm dứt một phiên” sang “ngắt toàn bộ phiên của tài khoản” mà chưa đánh giá phạm vi. Có thể có người vận hành hợp lệ hoặc automation đang sử dụng tài khoản đó.
+Do not automatically escalate from "terminate one session" to "drop all sessions for the account" without assessing scope. Legitimate operators or automation may be using that account.
 
-Ngược lại, nếu bằng chứng cho thấy danh tính hoặc credential đã bị chiếm quyền, chỉ xử lý một phiên cũng có thể thiếu. Khi đó, incident commander cần quyết định phạm vi containment rộng hơn, ghi rõ tiêu chí lựa chọn và chủ sở hữu từng hành động.
+Conversely, if evidence indicates the identity or credential itself is compromised, handling a single session may be insufficient. The incident commander must then decide on a broader containment scope, documenting selection criteria and action owners.
 
-## 6. Thẩm quyền, bằng chứng và khả năng kiểm soát tác động
+## 6. Authority, Evidence, and Impact Control
 
-### Phân vai thực tế
+### Practical Role Separation
 
-Quy trình cần xác định ai có quyền ra quyết định, ai thực thi và ai xác minh. Một mô hình đơn giản gồm:
+The workflow must define who decides, who executes, and who verifies. A simple model includes:
 
-- **SOC/analyst:** phát hiện, tập hợp thông tin và đề xuất xử lý.
-- **Incident commander hoặc người có thẩm quyền:** quyết định phạm vi, ưu tiên containment và chấp nhận tác động vận hành.
-- **PAM responder:** thực hiện hành động được giao bằng danh tính cá nhân có quyền phù hợp.
-- **Chủ tài sản:** hỗ trợ nhận diện phiên đích, kiểm tra tác động và khôi phục an toàn.
-- **Người quản lý bằng chứng:** bảo vệ log, recording và lịch sử quyết định theo quy định nội bộ.
+- **SOC/analyst:** detects, gathers context, and recommends handling.
+- **Incident commander or authorized lead:** decides scope, containment priority, and accepts operational impact.
+- **PAM responder:** executes assigned actions using an individual identity with appropriate privileges.
+- **Asset owner:** assists in identifying target sessions, checking impact, and ensuring safe recovery.
+- **Evidence custodian:** protects logs, recordings, and decision history per internal policy.
 
-Trong nhóm nhỏ, một người có thể đảm nhiệm nhiều vai trò. Trách nhiệm vẫn cần được ghi rõ. Không dùng tài khoản quản trị chia sẻ để làm mất dấu người thực hiện hành động ứng phó.
+In small teams, one person may cover multiple roles, but accountability must still be recorded clearly. Never use shared admin accounts that obscure who performed the response action.
 
-Quyền của responder nên đủ để tìm và chấm dứt phiên trong phạm vi được giao. Việc cấp toàn quyền vault, xuất credential hoặc xóa recording chỉ để thao tác terminate thường mở rộng quyền không cần thiết.
+Responder privileges should be sufficient to locate and terminate sessions within assigned scope. Granting full vault access, credential export, or recording deletion solely for termination unnecessarily broadens privileges.
 
-### Giữ bằng chứng mà không làm trì hoãn containment cấp bách
+### Preserving Evidence Without Delaying Urgent Containment
 
-Trước khi gửi lệnh, nếu có thể thực hiện nhanh và an toàn, giữ lại định danh phiên, lý do, trạng thái hiện tại và tham chiếu recording. Không chờ tải xong một video lớn nếu phiên đang gây thiệt hại.
+Before sending the command, if fast and safe to do so, preserve the session identifier, reason, current status, and recording reference. Do not wait for a large video file to finish downloading while the session is causing harm.
 
-Sau khi chấm dứt, tiếp tục thu thập phần recording đã hoàn tất, log gateway, log kiểm toán quản trị và dữ liệu đích theo kế hoạch điều tra. Recording có thể cần thời gian để đóng gói; việc chưa thấy tệp hoàn chỉnh ngay không tự nó chứng minh tệp bị mất.
+After termination, continue collecting completed recordings, gateway logs, administrative audit logs, and target data according to the investigation plan. Recordings may take time to finalize; not seeing a complete file immediately does not prove the file is lost.
 
-Các biện pháp bảo vệ thường bao gồm:
+Typical safeguards include:
 
-- Đồng bộ và ghi rõ múi giờ; giữ cả thời điểm sự kiện và thời điểm thu thập khi chúng khác nhau.
-- Giới hạn người được xem dữ liệu phiên, đặc biệt khi có thông tin cá nhân hoặc dữ liệu sản xuất.
-- Ghi hash và nguồn thu thập cho bản sao bằng chứng khi phù hợp với quy trình.
-- Duy trì lịch sử tiếp nhận, chuyển giao và truy cập bằng chứng.
-- Áp dụng retention hoặc preservation hold theo chính sách tổ chức.
+- Synchronizing and recording explicit time zones; keeping both event time and collection time when they differ.
+- Restricting who can view session data, especially when personal or production data is present.
+- Recording hashes and collection sources for evidence copies where appropriate per procedure.
+- Maintaining a chain of custody for ingestion, transfer, and access.
+- Applying retention or preservation holds per organizational policy.
 
-Hash hỗ trợ kiểm tra tính toàn vẹn của một bản sao. Nó không thay thế thông tin nguồn gốc, phương pháp thu thập hay việc xác thực đồng hồ hệ thống.
+Hashes support verifying the integrity of a copy. They do not replace provenance, collection methodology, or system clock validation.
 
-### Khi việc ngắt có thể ảnh hưởng dịch vụ
+### When Disconnection May Impact Services
 
-Trước khi hành động trong tình huống cho phép đánh giá ngắn, xác định phiên đang chạy việc gì: triển khai, cập nhật cấu hình, thao tác dữ liệu hay quản trị khẩn cấp. Việc mất kết nối có thể để lại thay đổi từng phần hoặc tác vụ tiếp tục ở phía máy chủ.
+Before acting in situations allowing brief assessment, determine what the session is running: deployment, config update, data operation, or emergency administration. Losing connectivity may leave partial changes or server-side tasks continuing.
 
-Không giả định rằng ngắt phiên sẽ rollback mọi thao tác trước đó. Nếu thiệt hại do tiếp tục lớn hơn, vẫn có thể cần chấm dứt ngay và xử lý trạng thái hệ thống sau đó theo kế hoạch khôi phục.
+Do not assume dropping a session rolls back previous operations. If ongoing harm outweighs interruption impact, immediate termination may still be necessary, handling system state afterward under a recovery plan.
 
-## 7. Runbook chấm dứt phiên theo từng bước
+## 7. Step-by-Step Session Termination Runbook
 
-### Bước 1 — Ghi nhận mục tiêu containment
+### Step 1 — Record the Containment Objective
 
-Tạo hoặc cập nhật hồ sơ sự cố. Ghi lý do, mức độ ưu tiên và kết quả mong đợi, chẳng hạn:
+Create or update the incident record. Document the reason, priority, and expected outcome, such as:
 
-> Chấm dứt quyền điều khiển của phiên pam-s-7a91 trên asset-prod-app-07; ngăn danh tính liên quan tạo phiên quản trị mới trong thời gian điều tra; bảo toàn bằng chứng truy cập.
+> Terminate control of session pam-s-7a91 on asset-prod-app-07; prevent the associated identity from establishing new administrative sessions during investigation; preserve access evidence.
 
-Mục tiêu này giúp phân biệt phạm vi phiên với phạm vi danh tính và hệ thống đích.
+This objective separates session scope from identity and target-system scope.
 
-### Bước 2 — Xác minh phiên và quyền thực thi
+### Step 2 — Verify Session and Execution Authority
 
-Đối chiếu session ID, thời điểm bắt đầu, danh tính gốc, tài khoản đặc quyền và tài sản. Kiểm tra responder đang thao tác đúng môi trường và có quyền thực hiện hành động theo runbook.
+Cross-check session ID, start time, originating identity, privileged account, and asset. Verify the responder is operating in the correct environment and holds authority to execute per runbook.
 
-Nếu có cơ chế phê duyệt hai người, thực hiện theo chính sách. Nếu tình huống nằm trong ngoại lệ khẩn cấp đã được tổ chức cho phép, ghi rõ người quyết định và lý do sử dụng ngoại lệ.
+If a two-person approval mechanism exists, follow policy. If the situation falls under an organizationally permitted emergency exception, document the decision-maker and rationale for using the exception.
 
-### Bước 3 — Giữ dữ liệu trước hành động
+### Step 3 — Capture Pre-Action Data
 
-Lưu một snapshot ngắn gồm các định danh, trạng thái phiên và tham chiếu bằng chứng hiện có. Snapshot không cần chứa credential hoặc toàn bộ nội dung dữ liệu đang hiển thị.
+Save a brief snapshot containing identifiers, session state, and existing evidence references. The snapshot does not need to contain credentials or full displayed data contents.
 
-Với sự cố khẩn cấp, việc giữ snapshot không được biến thành một chuỗi thao tác dài làm kéo dài khả năng gây hại. Log kiểm toán của hành động cũng là bằng chứng cần được giữ.
+For urgent incidents, taking a snapshot must not turn into a lengthy sequence that prolongs harmful capability. Audit logs of the action itself are also evidence to retain.
 
-### Bước 4 — Phối hợp ngăn tái kết nối
+### Step 4 — Coordinate Reconnection Prevention
 
-Chọn các biện pháp phù hợp với nguyên nhân nghi ngờ: tạm dừng quyền JIT, chặn cấp phiên mới, thu hồi credential checkout, hạn chế đường truy cập trực tiếp hoặc vô hiệu hóa danh tính trong phạm vi được duyệt.
+Select measures matching the suspected cause: suspend JIT entitlements, block new session issuance, revoke credential checkouts, restrict direct access paths, or disable the identity within approved scope.
 
-Thứ tự không cố định cho mọi sự cố. Có thể cần chấm dứt phiên ngay và thu hồi quyền song song; cũng có tình huống có thể chặn tái kết nối trước rồi kết thúc phiên. Điều cần tránh là kéo dài phiên nguy hiểm chỉ để hoàn thành một thứ tự máy móc.
+The order is not fixed for all incidents. It may be necessary to terminate the session immediately and revoke privileges in parallel; in other cases, reconnection can be blocked first before ending the session. Avoid prolonging a dangerous session solely to follow a rigid sequence.
 
-Credential rotation, thu hồi token và vô hiệu hóa tài khoản là các hành động riêng. Người thực hiện phải hiểu chúng ảnh hưởng đến những người dùng hoặc dịch vụ nào.
+Credential rotation, token revocation, and account disabling are distinct actions. Executors must understand which users or services they impact.
 
-### Bước 5 — Gửi yêu cầu chấm dứt qua cơ chế được hỗ trợ
+### Step 5 — Send Termination Request via Supported Mechanism
 
-Sử dụng chức năng quản trị được nền tảng cung cấp cho loại phiên đó. Gắn incident ID, lý do và mã tương quan nếu công cụ hỗ trợ.
+Use the management function provided by the platform for that session type. Attach incident ID, reason, and correlation ID if supported by the tool.
 
-Ghi lại:
+Record:
 
-- Thời điểm gửi yêu cầu.
-- Người thực hiện và thẩm quyền liên quan.
-- Đối tượng phiên cùng điều kiện định danh.
-- Mã request/action/correlation.
-- Phản hồi ban đầu và trạng thái xử lý.
+- Request submission timestamp.
+- Executor and associated authority.
+- Target session object and identifying preconditions.
+- Request/action/correlation ID.
+- Initial response and processing state.
 
-Không thay thế chức năng quản trị được hỗ trợ bằng việc dừng hàng loạt tiến trình hoặc ngắt mạng diện rộng khi chưa đánh giá phạm vi. Các biện pháp ở đích là lựa chọn theo runbook riêng, đặc biệt khi đường điều khiển PAM thất bại.
+Do not substitute supported management functions with bulk process killing or broad network cutoffs before assessing scope. Target-side measures are options governed by separate runbooks, especially when the PAM control path fails.
 
-### Bước 6 — Theo dõi kết quả thực thi
+### Step 6 — Track Execution Outcome
 
-Phân biệt “đã nhận yêu cầu”, “đang xử lý”, “đã kết thúc”, “thất bại” và “không xác định”. Nếu hệ thống xử lý bất đồng bộ, theo dõi action ID hoặc event tương ứng đến khi có kết quả hoặc hết thời gian chờ của runbook.
+Distinguish "request accepted," "in progress," "terminated," "failed," and "unknown." If the system processes asynchronously, track the corresponding action ID or event until completion or runbook timeout.
 
-Mất kết nối tới API sau khi gửi lệnh không cho biết hành động đã chạy hay chưa. Trước khi retry, kiểm tra request/action cũ và trạng thái phiên hiện tại. Dùng idempotency key khi nền tảng hỗ trợ.
+Losing connectivity to the API after sending a command does not tell you whether the action ran. Before retrying, inspect the prior request/action and current session state. Use an idempotency key when the platform supports it.
 
-### Bước 7 — Xác minh tại đích và kiểm tra phiên liên quan
+### Step 7 — Verify at Target and Check Related Sessions
 
-Dùng nguồn quản trị tin cậy, tách khỏi phiên nghi ngờ, để xác nhận trạng thái phía đích. Mức kiểm tra phụ thuộc giao thức và khả năng quan sát.
+Use a trusted administrative source separate from the suspected session to confirm target-side state. Verification depth depends on protocol and observability.
 
-Ví dụ, cần xác định đúng phiên đăng nhập đã kết thúc hay chỉ bị disconnect; kết nối cơ sở dữ liệu đã đóng hay câu lệnh vẫn đang thực thi; tiến trình và kết nối phát sinh có cần hành động bổ sung không.
+For instance, confirm whether the login session truly ended or merely disconnected; whether a database connection closed or a query is still executing; and whether spawned processes or connections require follow-up action.
 
-Đồng thời kiểm tra các phiên mới hoặc phiên liên quan theo phạm vi đã được duyệt. Chỉ cần quan sát một đường truy cập mới còn hoạt động là phải đánh giá lại tuyên bố containment.
+Simultaneously inspect new or related sessions within approved scope. Observing even one new active access path requires re-evaluating the containment claim.
 
-### Bước 8 — Ghi kết quả và bàn giao phần việc còn lại
+### Step 8 — Record Outcome and Hand Off Remaining Work
 
-Kết quả cần thể hiện bằng chứng, phạm vi đã xác minh, điều chưa biết và người chịu trách nhiệm xử lý tiếp. Nếu mục tiêu chỉ mới đạt ở gateway, không ghi “hệ thống đã an toàn”.
+The outcome must reflect evidence, verified scope, unknowns, and the owner for follow-up. If the objective has only been achieved at the gateway, do not record "system is safe."
 
-Giữ các biện pháp chặn tạm thời đến khi đủ điều kiện khôi phục theo quyết định của đội ứng phó. Phiên đã kết thúc là một mốc containment; nó không thay thế điều tra nguyên nhân hoặc kiểm tra thay đổi trái phép.
+Maintain temporary blocks until recovery criteria are met per response team decision. A terminated session is a containment milestone; it does not replace root cause investigation or checking for unauthorized changes.
 
-## 8. Trạng thái và tiêu chí xác minh kết quả
+## 8. States and Result Verification Criteria
 
-Một mô hình trạng thái đơn giản giúp tránh nhầm phản hồi kỹ thuật với kết quả ứng phó:
+A simple state model helps avoid confusing technical responses with response outcomes:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Identified
-    Identified --> Requested: Phiên và thẩm quyền đã xác minh
-    Requested --> Enforcing: Yêu cầu được tiếp nhận
-    Requested --> Unknown: Timeout hoặc mất liên lạc
-    Enforcing --> ReportedEnded: Thành phần thực thi báo kết thúc
-    Enforcing --> Failed: Thực thi thất bại
-    Enforcing --> Unknown: Chưa xác định kết quả
-    ReportedEnded --> VerifiedEnded: Đối chiếu đủ bằng chứng
-    ReportedEnded --> Unknown: Bằng chứng thiếu hoặc mâu thuẫn
-    Unknown --> VerifiedEnded: Xác minh bổ sung thành công
-    Unknown --> Failed: Xác nhận phiên vẫn hoạt động
-    Failed --> Escalated: Biện pháp thay thế được giao
-    VerifiedEnded --> FollowUp: Đánh giá quyền còn lại và tác động
+    Identified --> Requested: Session and authority verified
+    Requested --> Enforcing: Request accepted
+    Requested --> Unknown: Timeout or lost contact
+    Enforcing --> ReportedEnded: Enforcer reports ended
+    Enforcing --> Failed: Execution failed
+    Enforcing --> Unknown: Outcome undetermined
+    ReportedEnded --> VerifiedEnded: Evidence reconciled
+    ReportedEnded --> Unknown: Missing or conflicting evidence
+    Unknown --> VerifiedEnded: Supplemental verification succeeded
+    Unknown --> Failed: Confirmed session still active
+    Failed --> Escalated: Alternate measure assigned
+    VerifiedEnded --> FollowUp: Assess remaining access and impact
 ```
 
-Mô hình không yêu cầu mọi công cụ phải cung cấp đủ các trạng thái này. Đội ứng phó có thể lưu trạng thái vận hành của mình bên cạnh trạng thái do sản phẩm trả về.
+The model does not require every tool to expose all these states. The response team can track its own operational states alongside states returned by the product.
 
-### Ma trận bằng chứng
+### Evidence Matrix
 
-| Điểm xác minh | Câu hỏi cần trả lời | Bằng chứng minh họa |
+| Verification Point | Question to Answer | Illustrative Evidence |
 |---|---|---|
-| PAM control plane | Lệnh đã được ai gửi và tới đúng phiên chưa? | Audit event, action ID, target session ID |
-| Gateway/session broker | Đường truy cập được quản lý đã ngừng chưa? | Sự kiện session-ended, trạng thái kết nối phù hợp |
-| Hệ thống đích | Phiên đích tương ứng còn tồn tại hoặc tương tác được không? | Log kết thúc phiên, kết quả kiểm tra phiên từ kênh quản trị tin cậy |
-| Đường truy cập thay thế | Có phiên mới, đường trực tiếp hoặc token còn dùng được không? | Quan sát phiên, log xác thực, kiểm tra policy trong phạm vi được duyệt |
-| Bằng chứng phiên | Dữ liệu phục vụ điều tra đã được bảo vệ chưa? | Tham chiếu recording, trạng thái đóng tệp, quyền truy cập và hash bản sao nếu có |
-| Tác động hệ thống | Có tiến trình hoặc thay đổi cần xử lý tiếp không? | Danh sách phát hiện, chủ sở hữu hành động và thời hạn xử lý |
+| PAM control plane | Who sent the command and did it target the right session? | Audit event, action ID, target session ID |
+| Gateway/session broker | Has the managed access path stopped? | Session-ended event, corresponding connection state |
+| Target system | Does the corresponding target session still exist or remain interactive? | Session end log, session check results from trusted admin channel |
+| Alternate access paths | Are new sessions, direct paths, or tokens still usable? | Session observation, auth logs, policy checks within approved scope |
+| Session evidence | Is data for investigation protected? | Recording reference, file closure status, access permissions, and copy hash if applicable |
+| System impact | Are there processes or changes needing follow-up? | Findings list, action owner, and deadline |
 
-Không bắt buộc mọi giao thức tạo cùng một loại log. Nếu không có nguồn xác minh tại đích, ghi rõ hạn chế và chuyển sang biện pháp bù hoặc leo thang. Không tạo bằng chứng giả để lấp chỗ trống.
+Not every protocol produces the same log types. If target-side verification sources are absent, document the limitation and switch to compensating controls or escalation. Never fabricate evidence to fill gaps.
 
-### Điều kiện hoàn thành theo phạm vi
+### Scoped Completion Criteria
 
-Có thể xác nhận “phiên đặc quyền đã chấm dứt trong phạm vi được kiểm soát” khi:
+You may confirm "privileged session terminated within controlled scope" when:
 
-1. Phiên đúng được định danh, kể cả thời điểm bắt đầu hoặc generation cần thiết.
-2. Có bằng chứng thực thi kết thúc tại thành phần kiểm soát phiên.
-3. Bằng chứng phía đích phù hợp với hành vi kỳ vọng của giao thức, hoặc hạn chế xác minh đã được xử lý và chấp nhận rõ ràng.
-4. Khả năng tái kết nối và các phiên liên quan đã được đánh giá; phần chưa giải quyết có người sở hữu.
-5. Quyết định, thời điểm, kết quả và tham chiếu bằng chứng đã được lưu.
+1. The exact session is identified, including start time or generation as needed.
+2. Termination execution evidence exists at the session control component.
+3. Target-side evidence matches expected protocol behavior, or verification limitations have been addressed and explicitly accepted.
+4. Reconnection possibilities and related sessions have been evaluated; unresolved items have an owner.
+5. Decisions, timestamps, outcomes, and evidence references have been saved.
 
-Nếu điểm thứ ba chưa đạt, báo cáo phải phân biệt phần đã xác nhận và phần chưa xác định. Nếu phiên đã kết thúc nhưng credential vẫn có thể tạo phiên mới, có thể ghi hành động terminate thành công đồng thời ghi containment tổng thể chưa hoàn tất.
+If the third point is unmet, the report must distinguish what is confirmed from what remains undetermined. If the session ended but the credential can still create new sessions, record termination as successful while noting overall containment is incomplete.
 
-## 9. Khác biệt giữa các loại phiên
+## 9. Differences Across Session Types
 
-### Remote shell và kết nối qua máy trung chuyển
+### Remote Shell and Jump Host Connections
 
-Khi phiên đi qua gateway, chấm dứt kênh do gateway quản lý thường là bước đầu. Cần kiểm tra xem còn phiên tại máy trung chuyển, phiên đích hoặc kết nối phát sinh tới tài sản khác hay không.
+When a session passes through a gateway, terminating the gateway-managed channel is typically the first step. Check whether sessions remain on a jump host, target host, or spawned connections to other assets.
 
-Không suy ra rằng ngắt shell sẽ dừng mọi tiến trình do shell từng khởi chạy. Tác vụ nền, scheduler hoặc tiến trình tách phiên cần được đánh giá theo ngữ cảnh. Việc dừng chúng là hành động bổ sung, có thể có tác động riêng.
+Do not infer that dropping a shell stops every process that shell launched. Background tasks, schedulers, or detached processes must be evaluated in context. Stopping them is an additional action with its own potential impact.
 
-Nếu người dùng đã nhận credential để truy cập trực tiếp ngoài gateway, kết thúc phiên trên PAM không đảm bảo chấm dứt kết nối trực tiếp đó.
+If the user received credentials for direct access outside the gateway, terminating the PAM session does not guarantee ending that direct connection.
 
-### Remote desktop
+### Remote Desktop
 
-Phải phân biệt ngắt kết nối với đăng xuất/kết thúc phiên phía hệ điều hành. Một desktop đang disconnected có thể giữ ứng dụng và trạng thái đăng nhập để người dùng quay lại, tùy cấu hình.
+Distinguish disconnecting from logging off/terminating the OS-level session. A disconnected desktop may keep applications and login state alive for the user to resume, depending on configuration.
 
-Runbook cần chỉ rõ hành vi mà nền tảng thực hiện: chỉ đóng kết nối hiển thị, kết thúc phiên người dùng hay phối hợp thêm thao tác tại máy đích. Đối chiếu bằng định danh phiên đích và log thích hợp.
+The runbook must specify what the platform actually does: only closing the display connection, ending the user session, or coordinating additional target-side actions. Cross-check using target session identifiers and appropriate logs.
 
-Ứng dụng đang mở có thể có dữ liệu chưa lưu. Đây là tác động cần ghi nhận khi quyết định, nhưng không phải lý do để mặc định giữ một phiên đang gây thiệt hại.
+Open applications may hold unsaved data. This is an impact to document during decision-making, not a reason to keep a harmful session open by default.
 
-### Phiên cơ sở dữ liệu
+### Database Sessions
 
-Kết nối quản trị, câu lệnh đang chạy và transaction có vòng đời liên quan nhưng không đồng nhất. Việc đóng kết nối có thể kích hoạt xử lý phía máy chủ, bao gồm rollback trong những trường hợp phù hợp, nhưng không được giả định mọi tác vụ đã dừng ngay hoặc mọi thay đổi đã được hoàn tác.
+Administrative connections, running queries, and transactions have related but non-identical lifecycles. Closing a connection may trigger server-side handling, including rollback where applicable, but it must not be assumed that every task stops immediately or every change is undone.
 
-Chủ cơ sở dữ liệu cần xác minh connection/session ID chính xác, trạng thái lệnh và tác động tới dịch vụ. Không dùng tiêu chí “không còn cửa sổ SQL” để kết luận.
+The database owner must verify exact connection/session IDs, query state, and service impact. Do not use "SQL window is gone" as the completion criterion.
 
-### Web console, API và cloud session
+### Web Console, API, and Cloud Sessions
 
-Đăng xuất trình duyệt hoặc chấm dứt phiên web tại PAM không đồng nghĩa mọi token truy cập phát sinh đã bị thu hồi. Một credential, cookie hoặc token có thể có vòng đời và cơ chế xác thực độc lập.
+Logging out of a browser or terminating a web session in PAM does not mean all derived access tokens are revoked. A credential, cookie, or token may have an independent lifecycle and validation mechanism.
 
-Cần xác định khả năng thu hồi do nền tảng hỗ trợ, phạm vi token và đường thực thi policy. Đổi mật khẩu đơn thuần không phải bằng chứng đủ cho việc vô hiệu hóa mọi token hiện hữu.
+Determine platform-supported revocation capabilities, token scope, and policy enforcement paths. Simply changing a password is not sufficient evidence that all existing tokens are invalidated.
 
-Với API hoặc automation không có phiên tương tác truyền thống, mục tiêu containment có thể là dừng workload, thu hồi grant/token hoặc chặn quyền tại điểm thực thi. Ghi đúng đối tượng đã xử lý, tránh gọi mọi hành động là “terminate session”.
+For APIs or automation lacking traditional interactive sessions, the containment target may be stopping a workload, revoking a grant/token, or blocking permissions at the enforcement point. Record the exact object handled; avoid labeling every action "terminate session."
 
-## 10. Xử lý lỗi, retry và các cuộc đua trạng thái
+## 10. Handling Errors, Retries, and Race Conditions
 
-### Yêu cầu timeout sau khi đã gửi
+### Request Times Out After Submission
 
-Giả sử responder gửi lệnh, sau đó mất kết nối với API. Có hai khả năng: lệnh chưa được nhận, hoặc lệnh đã thực thi nhưng phản hồi bị mất.
+Suppose a responder sends a command, then loses connectivity to the API. Two possibilities exist: the command was never received, or it executed while the response was lost.
 
-Cách xử lý:
+How to handle:
 
-1. Giữ action ID/correlation ID đã có.
-2. Truy vấn trạng thái hành động và phiên từ kênh tin cậy.
-3. Kiểm tra sự kiện kết thúc cùng định danh phiên.
-4. Chỉ retry theo ngữ nghĩa idempotent hoặc quy tắc nền tảng đã được runbook xác định.
-5. Nếu vẫn không rõ, giữ trạng thái `UNKNOWN` và leo thang theo rủi ro.
+1. Preserve the existing action ID/correlation ID.
+2. Query action and session status from a trusted channel.
+3. Check for termination events matching the session identifier.
+4. Retry only under idempotent semantics or platform rules defined in the runbook.
+5. If still unclear, maintain `UNKNOWN` status and escalate per risk.
 
-Không gửi lệnh ngắt hàng loạt chỉ vì không nhận được phản hồi của một yêu cầu đơn lẻ.
+Do not issue bulk kill commands simply because a single request failed to return a response.
 
-### Phiên đã tự kết thúc trước khi lệnh tới
+### Session Ended Naturally Before Command Arrived
 
-Kết quả “không tìm thấy phiên” có thể phù hợp với một phiên đã kết thúc, nhưng cũng có thể do chọn sai môi trường, ID sai hoặc dữ liệu chưa đồng bộ.
+A "session not found" result may align with an already ended session, or it may stem from selecting the wrong environment, wrong ID, or unsynchronized data.
 
-Chỉ ghi “đã kết thúc trước thao tác” khi có bằng chứng tương ứng. Giữ lại thời điểm kết thúc tự nhiên và thời điểm yêu cầu để làm rõ trình tự sự kiện.
+Only record "ended prior to action" when corresponding evidence exists. Preserve both the natural end time and the request time to clarify the sequence of events.
 
-### Phiên mới xuất hiện sau khi xử lý
+### New Session Appears After Handling
 
-Một phiên mới có cùng tài khoản không phải là phiên cũ tự động “sống lại”. Cần so sánh session ID, thời điểm, danh tính và request liên quan.
+A new session under the same account is not the old session automatically "coming back to life." Compare session IDs, timestamps, identities, and related requests.
 
-Nếu phiên mới nằm trong phạm vi incident, xử lý theo quyết định containment và ghi một hành động riêng. Rà lại quyền JIT, checkout, token, reconnect tự động và đường trực tiếp để hiểu vì sao quyền truy cập còn được cấp.
+If the new session falls within incident scope, handle it per containment decision and record a separate action. Review JIT rights, checkouts, tokens, auto-reconnect, and direct paths to understand why access was still granted.
 
-### PAM control plane không hoạt động
+### PAM Control Plane Is Unavailable
 
-Không thể quản trị PAM không đồng nghĩa phiên đang bị chặn. Các kết nối hiện hữu có thể có hành vi khác với khả năng tiếp nhận phiên mới.
+Inability to administer PAM does not mean sessions are blocked. Existing connections may behave differently from the ability to accept new sessions.
 
-Áp dụng phương án dự phòng đã được thử nghiệm: kênh quản trị độc lập, hành động tại đích hoặc hạn chế đường mạng phù hợp với tài sản. Phương án này cần có thẩm quyền, định danh chính xác và ghi audit; không dùng credential khẩn cấp ngoài kiểm soát chỉ để phản ứng nhanh.
+Apply pre-tested fallback plans: independent admin channels, target-side actions, or network restrictions suited to the asset. These plans require authorization, accurate identification, and audit logging; do not use uncontrolled emergency credentials just for speed.
 
-Khi control plane phục hồi, đối chiếu các hành động ngoài băng với log PAM và cập nhật hồ sơ incident.
+Once the control plane recovers, reconcile out-of-band actions against PAM logs and update the incident record.
 
-### Hai responder cùng xử lý
+### Two Responders Acting Simultaneously
 
-Dùng một người sở hữu hành động hoặc một bản ghi chung để tránh thao tác trùng, thu hồi quyền của nhau hay ghi kết quả mâu thuẫn. Khi nhiều nhóm thực hiện song song, phân công rõ: ai terminate, ai thu hồi quyền, ai xác minh đích, ai giữ bằng chứng.
+Use a single action owner or shared record to avoid duplicate operations, revoking each other's access, or recording conflicting outcomes. When multiple teams execute in parallel, assign clearly: who terminates, who revokes privileges, who verifies the target, and who preserves evidence.
 
-Lệnh chấm dứt trùng có thể không gây thêm tác động trong một nền tảng, nhưng không nên dựa vào giả định đó. Đặc biệt, hành động theo tên tài khoản có thể tác động đến một phiên mới được tạo giữa hai lần thực thi.
+Duplicate termination commands may be harmless on one platform, but do not rely on that assumption. In particular, acting by account name could affect a new session created between the two executions.
 
-## 11. Ví dụ điều phối bằng mã giả
+## 11. Orchestration Example in Pseudocode
 
-Đoạn dưới minh họa logic runbook. Tên hàm và trạng thái là quy ước minh họa, không phải API có thể gọi trực tiếp trên một sản phẩm PAM.
+The snippet below illustrates runbook logic. Function names and states are illustrative conventions, not APIs directly callable on any PAM product.
 
 ```text
 input:
@@ -443,13 +443,13 @@ if termination_is_unconfirmed or reentry_risk_requires_action:
     assign_follow_up_owner_and_escalate(incident_id)
 ```
 
-Điểm chính của luồng này là đối chiếu trước khi ghi, dùng điều kiện định danh khi nền tảng hỗ trợ, xử lý timeout bằng hòa giải trạng thái và báo cáo kết quả terminate tách khỏi trạng thái containment tổng thể.
+Key aspects of this flow are reconciling before recording, using identity preconditions where supported by the platform, resolving timeouts through state reconciliation, and reporting termination outcomes separately from overall containment status.
 
-Việc triển khai thực tế phải phù hợp tính năng của sản phẩm. Nếu không có generation hay idempotency key, runbook cần cơ chế đối chiếu và kiểm soát thay thế, không giả định các trường này tồn tại.
+Actual implementation must match product capabilities. If generation or idempotency keys are unavailable, the runbook requires alternate verification and control mechanisms rather than assuming those fields exist.
 
-## 12. Hồ sơ bằng chứng sau hành động
+## 12. Post-Action Evidence Record
 
-Một bản ghi ngắn, có cấu trúc giúp người điều tra trả lời ai đã làm gì, trên đối tượng nào, vì sao và kết quả ra sao. Ví dụ sau dùng dữ liệu giả lập:
+A brief, structured record helps investigators answer who did what, on which object, why, and with what result. The example below uses synthetic data:
 
 ```json
 {
@@ -485,109 +485,108 @@ Một bản ghi ngắn, có cấu trúc giúp người điều tra trả lời a
 }
 ```
 
-Các URI trong ví dụ chỉ biểu diễn tham chiếu nội bộ. Hồ sơ thật cần dùng định danh của kho bằng chứng đang được tổ chức quản lý, kèm kiểm soát quyền xem.
+The URIs in this example represent internal references only. Real records must use identifiers from the organization's managed evidence repository, complete with access controls.
 
-Bản ghi không chứa credential. Nó cũng không tuyên bố tài sản đã được khôi phục hoặc toàn bộ sự cố đã kết thúc. Trường `residualActions` cho thấy công việc tiếp theo còn mở.
+The record contains no credentials. Nor does it claim the asset is restored or the entire incident is closed. The `residualActions` field shows open follow-up work.
 
-### Đọc timeline đúng cách
+### Reading the Timeline Properly
 
-Trong ví dụ, từ lúc yêu cầu tới lúc xác minh tại đích là chín giây. Đây là số liệu tình huống, không phải SLA chung.
+In the example, nine seconds elapsed from request to target verification. This is situational data, not a universal SLA.
 
-Đội ứng phó có thể đo riêng:
+The response team can measure separately:
 
-- Thời gian từ phát hiện tới quyết định.
-- Thời gian từ quyết định tới gửi yêu cầu.
-- Thời gian từ yêu cầu tới bằng chứng thực thi.
-- Thời gian từ yêu cầu tới xác minh tại đích.
-- Thời gian tới khi các đường tái kết nối trong phạm vi đã được xử lý.
+- Time from detection to decision.
+- Time from decision to request submission.
+- Time from request to enforcement evidence.
+- Time from request to target verification.
+- Time until in-scope reconnection paths are addressed.
 
-Nếu đồng hồ giữa các nguồn không đồng bộ, cần ghi độ tin cậy hoặc sai lệch đã biết trước khi diễn giải các khoảng thời gian nhỏ.
+If clocks across sources are unsynchronized, document known reliability or skew before interpreting small time intervals.
 
-## 13. Tình huống thực hành xuyên suốt
+## 13. End-to-End Practice Scenario
 
-### Bối cảnh
+### Context
 
-Một quản trị viên được cấp JIT để kiểm tra lỗi ứng dụng trên một máy chủ sản xuất. SOC phát hiện trong phiên có thao tác ngoài phạm vi yêu cầu. Người sở hữu danh tính xác nhận không còn sử dụng máy trạm đã khởi tạo phiên.
+An administrator was granted JIT access to troubleshoot an application error on a production server. SOC detects operations inside the session outside the request scope. The identity owner confirms they are no longer using the workstation that initiated the session.
 
-PAM hiển thị hai phiên cùng dùng tài khoản `ops-admin`:
+PAM displays two sessions sharing the `ops-admin` account:
 
-| Phiên | Người khởi tạo | Tài sản | Tình trạng |
+| Session | Initiator | Asset | Status |
 |---|---|---|---|
-| pam-s-7a91 | operator-a | asset-prod-app-07 | Có tín hiệu đáng ngờ |
-| pam-s-7c14 | operator-c | asset-prod-app-12 | Công việc đã được duyệt, chưa có tín hiệu liên quan |
+| pam-s-7a91 | operator-a | asset-prod-app-07 | Suspicious signals present |
+| pam-s-7c14 | operator-c | asset-prod-app-12 | Approved work, no related signals |
 
-### Quyết định ban đầu
+### Initial Decision
 
-Đội ứng phó xác nhận sự kiện thuộc `pam-s-7a91`, ghi incident ID và thực hiện theo thẩm quyền khẩn cấp. Đồng thời, một người được giao chặn cấp phiên mới cho danh tính liên quan; người khác kiểm tra ảnh hưởng tới ứng dụng.
+The response team confirms the event belongs to `pam-s-7a91`, logs the incident ID, and acts under emergency authority. Simultaneously, one person is assigned to block new session issuance for the associated identity; another checks application impact.
 
-Việc chấm dứt được nhắm vào đúng session ID và thời điểm bắt đầu. Không ngắt `pam-s-7c14` chỉ vì hai phiên cùng dùng `ops-admin`.
+Termination targets the exact session ID and start time. Do not drop `pam-s-7c14` simply because both sessions share `ops-admin`.
 
-Nếu điều tra sau đó chỉ ra credential dùng chung đã lộ, phạm vi có thể phải mở rộng. Khi ấy cần một quyết định mới, vì ảnh hưởng không còn giới hạn trong danh tính `operator-a`.
+If later investigation shows the shared credential was exposed, scope may need to expand. A new decision is then required because impact is no longer limited to `operator-a`.
 
-### Kết quả lần đầu
+### Initial Result
 
-PAM báo yêu cầu được tiếp nhận nhưng sau đó API timeout. Responder ghi trạng thái chưa xác định, tra action ID và nhờ chủ tài sản xác minh từ kênh tin cậy.
+PAM reports the request was accepted, but the API then times out. The responder records an unknown state, looks up the action ID, and asks the asset owner to verify from a trusted channel.
 
-Kết quả đối chiếu:
+Reconciliation results:
 
-- Gateway ghi sự kiện phiên kết thúc.
-- Phiên đích tương ứng không còn hoạt động theo kiểm tra phù hợp.
-- Một tác vụ nền được khởi tạo trong khoảng thời gian đáng ngờ vẫn tồn tại.
-- Chính sách tạm thời đã chặn phiên PAM mới cho danh tính liên quan.
-- Đường truy cập trực tiếp tới tài sản vẫn đang được rà soát.
+- The gateway logged a session-ended event.
+- The corresponding target session is no longer active per appropriate checks.
+- A background task initiated during the suspicious window still exists.
+- Temporary policy blocked new PAM sessions for the associated identity.
+- Direct access paths to the asset remain under review.
 
-### Cách ghi kết quả
+### How to Document the Outcome
 
-Báo cáo đúng là: phiên `pam-s-7a91` đã được xác minh chấm dứt; containment tổng thể còn tác vụ nền và đường trực tiếp cần xử lý.
+An accurate report states: session `pam-s-7a91` is verified terminated; overall containment still has a background task and direct paths requiring handling.
 
-Báo cáo “đã ngắt PAM nên máy chủ sạch” là sai về phạm vi chứng minh. Bằng chứng kết thúc phiên không xác nhận tác vụ nền là lành tính, credential chưa bị lộ hoặc hệ thống không có thay đổi trái phép.
+Reporting "PAM was disconnected so the server is clean" is wrong regarding proof scope. Session-end evidence does not confirm background tasks are benign, credentials were not exposed, or the system has no unauthorized changes.
 
-Chủ tài sản và đội điều tra tiếp tục phân tích tác vụ nền, bảo toàn bằng chứng và quyết định hành động theo mức rủi ro. Việc terminate không thay thế trách nhiệm đó.
+The asset owner and investigation team continue analyzing the background task, preserving evidence, and deciding actions per risk level. Termination does not replace that responsibility.
 
-## 14. Diễn tập an toàn trong môi trường lab
+## 14. Safe Drills in a Lab Environment
 
-Diễn tập nên dùng tài sản giả lập, tài khoản thử nghiệm và dữ liệu không nhạy cảm. Mục tiêu là kiểm chứng runbook và khả năng quan sát, không thử hành động trên phiên quản trị thật.
+Drills should use simulated assets, test accounts, and non-sensitive data. The goal is validating runbooks and observability, not testing actions on live administrative sessions.
 
-### Thiết lập
+### Setup
 
-Chuẩn bị một phiên thử nghiệm qua PAM, một kênh quản trị riêng để quan sát đích và một hồ sơ incident giả lập. Ghi trước session ID, thời điểm bắt đầu, tài khoản và asset ID.
+Prepare a test session through PAM, a separate admin channel to observe the target, and a simulated incident record. Record the session ID, start time, account, and asset ID beforehand.
 
-Nếu muốn kiểm tra khả năng tồn tại của tác vụ sau khi ngắt phiên, chỉ dùng tác vụ vô hại đã được chủ lab cho phép và có cách dọn dẹp rõ ràng. Không dùng hành vi phá hoại để chứng minh hiệu quả chấm dứt.
+To test task persistence after dropping a session, use only harmless tasks approved by the lab owner with a clear cleanup method. Never use destructive actions to prove termination effectiveness.
 
-### Các ca nên diễn tập
+### Cases to Drill
 
-| Ca | Điều cần quan sát | Kết quả mong đợi của runbook |
+| Case | What to Observe | Expected Runbook Outcome |
 |---|---|---|
-| Chấm dứt bình thường | Phản hồi quản trị, gateway, phiên đích | Bằng chứng nhất quán và bản ghi đầy đủ |
-| Đóng giao diện thay vì terminate | Trạng thái thực ở đích | Nhận ra ngắt giao diện chưa đủ chứng minh kết thúc |
-| Yêu cầu trả chậm hoặc mất phản hồi | Action ID và trạng thái phiên | Hòa giải trạng thái trước retry |
-| Phiên tự kết thúc trước thao tác | Log thời điểm và đối tượng | Ghi nhận kết thúc trước yêu cầu khi có bằng chứng |
-| Tạo phiên mới sau terminate | Chính sách cấp phiên và định danh mới | Phát hiện quyền tái kết nối còn hiệu lực |
-| Mất control plane trong lab | Khả năng quan sát và phương án dự phòng | Leo thang và dùng kênh dự phòng theo phạm vi đã duyệt |
-| Hai phiên chung tài khoản | Phân biệt đối tượng bị ảnh hưởng | Chỉ phiên được chọn bị xử lý trong bài diễn tập |
+| Normal termination | Admin response, gateway, target session | Consistent evidence and complete record |
+| Close UI instead of terminate | Actual state at target | Recognize UI closure does not prove termination |
+| Slow response or lost reply | Action ID and session state | Reconcile state before retrying |
+| Session ends naturally before action | Timestamps and object logs | Record prior termination when evidence exists |
+| New session created after terminate | Issuance policy and new identity | Detect remaining reconnection privileges |
+| Loss of control plane in lab | Observability and fallback plan | Escalate and use fallback channel per approved scope |
+| Two sessions sharing an account | Distinguish affected object | Only the selected session is handled in the drill |
 
-Chỉ mô phỏng lỗi theo khả năng và cơ chế đã được môi trường lab cho phép; không làm gián đoạn dịch vụ PAM dùng chung.
+Only simulate failures within capabilities and mechanisms permitted by the lab environment; do not disrupt shared PAM services.
 
-### Sản phẩm bàn giao sau diễn tập
+### Post-Drill Deliverables
 
-Người học nên có timeline, định danh phiên, tham chiếu log, kết quả xác minh tại đích, nhận xét về khả năng tái kết nối và các điểm runbook còn thiếu.
+Learners should produce a timeline, session identifiers, log references, target verification results, notes on reconnection possibilities, and runbook gaps.
 
-Đánh giá chất lượng theo mức độ chứng minh kết quả, không chỉ theo tốc độ bấm nút. Một báo cáo trung thực về trạng thái chưa xác định hữu ích hơn một kết luận thành công không có bằng chứng.
+Evaluate quality by how well results are proven, not just button-clicking speed. An honest report of an unknown state is more useful than an unsubstantiated success claim.
 
-## 15. Sai lầm phổ biến và nguyên tắc ghi nhớ
+## 15. Common Mistakes and Principles to Remember
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chọn phiên chỉ theo tên tài khoản | Ngắt nhầm người hoặc tài sản | Đối chiếu session ID, thời điểm và asset |
-| Xem HTTP thành công là containment thành công | Bỏ sót thực thi thất bại hoặc bất đồng bộ | Theo dõi action và xác minh kết quả thực tế |
-| Đóng trình duyệt rồi kết luận phiên đã kết thúc | Phiên phía đích có thể vẫn tồn tại | Kiểm tra hành vi của giao thức và hệ thống đích |
-| Đổi mật khẩu rồi bỏ qua phiên hiện hữu | Phiên hoặc token cũ có thể còn hiệu lực | Xử lý riêng vòng đời phiên và credential |
-| Chỉ ngắt một phiên khi danh tính đã bị chiếm quyền | Người xâm nhập có thể tạo phiên mới | Đánh giá grant, token và mọi đường truy cập trong phạm vi |
-| Dừng mọi phiên của tài khoản dùng chung theo phản xạ | Gây gián đoạn ngoài mục tiêu | Quyết định phạm vi dựa trên bằng chứng và tác động |
-| Retry mù sau timeout | Gây thao tác trùng hoặc tác động tới đối tượng mới | Hòa giải trạng thái, kiểm tra định danh, dùng idempotency nếu có |
-| Cố xuất hết recording trước khi containment | Kéo dài hoạt động nguy hiểm | Giữ dữ liệu thiết yếu nhanh, thu thập phần còn lại song song hoặc sau đó |
-| Xóa recording sau khi đã ngắt phiên | Mất dữ liệu điều tra | Bảo toàn theo retention và chính sách bằng chứng |
-| Tuyên bố hệ thống sạch chỉ vì phiên đã ngắt | Kết thúc ứng phó quá sớm | Tách kết quả phiên khỏi điều tra và khôi phục tài sản |
+| Selecting session by account name alone | Interrupts wrong person or asset | Cross-check session ID, timestamp, and asset |
+| Treating HTTP success as containment success | Misses failed or asynchronous execution | Track action and verify actual outcome |
+| Closing browser and concluding session ended | Target-side session may still persist | Check protocol and target system behavior |
+| Changing password and ignoring existing sessions | Old sessions or tokens may remain valid | Handle session and credential lifecycles separately |
+| Dropping only one session when identity is compromised | Attacker can spawn new sessions | Assess grants, tokens, and all in-scope access paths |
+| Reflexively dropping all sessions of a shared account | Causes out-of-scope disruption | Decide scope based on evidence and impact |
+| Blindly retrying after timeout | Causes duplicate actions or hits a newly created object | Reconcile state, verify IDs, use idempotency if available |
+| Trying to export full recording before containment | Prolongs harmful activity | Capture essential metadata quickly, collect remainder in parallel or after |
+| Deleting recording after terminating session | Loses investigative data | Preserve per retention and evidence policy |
+| Declaring system clean just because session dropped | Ends response prematurely | Separate session outcome from asset investigation and recovery |
 
-Một lần chấm dứt phiên được thực hiện tốt phải trả lời được: **đúng phiên nào, ai quyết định, cơ chế nào đã thực thi, bằng chứng nào xác nhận, khả năng truy cập nào còn lại và ai xử lý phần còn mở**. Đó là điểm nối giữa kiểm soát phiên PAM và quy trình ứng phó sự cố có thể kiểm chứng.
-
+A well-executed session termination must answer: **which exact session, who decided, which mechanism enforced it, what evidence confirms it, what access remains, and who handles open items**. That is the bridge between PAM session controls and verifiable incident response.

@@ -1,115 +1,115 @@
-# Detection Coverage: đo lường và chứng minh khả năng phát hiện trong Logging & Monitoring
+# Detection Coverage: Measuring and Proving Detection Capability in Logging & Monitoring
 
-## 1. Detection coverage là gì?
+## 1. What Is Detection Coverage?
 
-**Detection coverage** (độ bao phủ phát hiện) là mức độ mà một hệ thống giám sát an ninh có thể **quan sát, nhận diện và tạo tín hiệu có thể xử lý** đối với những hành vi đe dọa và tình huống rủi ro đã được xác định, trong **phạm vi tài sản, danh tính, môi trường và điều kiện kiểm thử rõ ràng**.
+**Detection coverage** is the degree to which a security monitoring system can **observe, recognize, and produce actionable signals** for defined threat behaviors and risk scenarios within **clearly specified assets, identities, environments, and test conditions**.
 
-Trong chương **Logging và monitoring** thuộc module **SECURITY_SECURITY_ASSURANCE**, điều quan trọng không chỉ là bật log hoặc tạo nhiều cảnh báo. Chương trình **Security Assurance** cần bằng chứng rằng các mục tiêu bảo mật và security controls đã được đánh giá: hành vi nào cần phát hiện, dữ liệu có đến đúng nơi không, quy tắc có hoạt động không, cảnh báo có đến người xử lý không, phản ứng và việc khắc phục có được xác minh lại không.
+Within the **Logging and Monitoring** chapter of the **SECURITY_SECURITY_ASSURANCE** module, what matters goes beyond enabling logs or generating numerous alerts. A **Security Assurance** program requires evidence that security objectives and security controls have been evaluated: which behaviors must be detected, whether data reaches the right destination, whether rules operate properly, whether alerts reach responders, and whether responses and remediations are re-verified.
 
-Một dashboard hiển thị “1.000 sự kiện/giây”, “300 detection rules đang bật” hoặc “100% agent online” **không tự chứng minh** khả năng phát hiện một cuộc tấn công cụ thể. Ví dụ: agent có thể đang gửi log hệ điều hành nhưng không gửi audit event của thao tác thay đổi quyền; rule có thể được triển khai nhưng không khớp định dạng sự kiện thật; alert được tạo nhưng routing sai khiến không ai nhận.
+A dashboard showing “1,000 events/second”, “300 detection rules enabled”, or “100% agents online” **does not by itself prove** capability to detect a specific attack. For example, an agent may send OS logs while omitting permission-change audit events; a rule may be deployed yet fail to match real event formats; an alert may be generated yet misrouted so nobody receives it.
 
-**Một tuyên bố coverage có giá trị phải trả lời được:**
+**A meaningful coverage statement must answer:**
 
-1. **Phát hiện điều gì?** Threat scenario, attack behavior, risk và mục tiêu kiểm soát.
-2. **Ở đâu?** Tài sản, hệ thống, tài khoản cloud, tenant, dịch vụ, vùng và môi trường.
-3. **Dựa trên dữ liệu nào?** Event source, schema, trường bắt buộc, độ trễ và trạng thái thu thập.
-4. **Bằng logic nào?** Detection rule, điều kiện, tham số, phiên bản, ngoại lệ và giả định.
-5. **Có chứng minh được bằng hành vi không?** Positive/negative tests, tín hiệu và alert thật qua pipeline.
-6. **Ai xử lý khi phát hiện?** Owner, mức ưu tiên, routing, runbook, escalation và điều kiện đóng.
-7. **Giới hạn nào còn tồn tại?** Tài sản thiếu telemetry, kiểu tấn công chưa mô hình hóa, test chưa chạy và những kịch bản chưa thể xác minh.
+1. **What is detected?** Threat scenario, attack behavior, risk, and control objective.
+2. **Where?** Assets, systems, cloud accounts, tenants, services, regions, and environments.
+3. **Based on what data?** Event sources, schemas, required fields, latency, and collection status.
+4. **With what logic?** Detection rules, conditions, parameters, versions, exclusions, and assumptions.
+5. **Can it be proven behaviorally?** Positive/negative tests, real signals, and alerts traversing the pipeline.
+6. **Who acts upon detection?** Owners, priority tiers, routing, runbooks, escalation, and closure criteria.
+7. **What limitations remain?** Assets lacking telemetry, unmodeled attack patterns, unrun tests, and scenarios not yet verifiable.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể xây **coverage matrix** dựa trên rủi ro và threat model; xác định telemetry cần thiết; kiểm tra quy tắc ở môi trường an toàn; phân biệt log coverage với detection coverage; đo lường độ bao phủ bằng mẫu số rõ ràng; quản lý detection gaps và lưu bằng chứng phục vụ audit, kiểm thử, vận hành và cải tiến liên tục.
+After this lesson, learners will be able to build a risk- and threat-model-driven **coverage matrix**; identify required telemetry; test rules in safe environments; distinguish logging coverage from detection coverage; measure coverage with explicit denominators; manage detection gaps; and preserve evidence for auditing, testing, operations, and continuous improvement.
 
-## 2. Phân biệt logging coverage, detection coverage và response coverage
+## 2. Distinguishing Logging Coverage, Detection Coverage, and Response Coverage
 
-Các phạm vi này có liên hệ nhưng không đồng nhất:
+These scopes are related but not identical:
 
-| Lớp | Câu hỏi chính | Ví dụ bằng chứng | Giới hạn |
+| Layer | Core Question | Example Evidence | Limitation |
 |---|---|---|---|
-| **Asset inventory coverage** | Có biết tài sản/danh tính nào thuộc phạm vi phải giám sát? | Inventory, owner, environment, danh sách loại trừ | Tài sản biết đến chưa chắc có dữ liệu |
-| **Logging coverage** | Các nguồn thuộc phạm vi có tạo và gửi đúng loại sự kiện không? | Agent/source health, mẫu event, pipeline status | Có log chưa chắc có use case |
-| **Telemetry quality coverage** | Event có đúng schema, timestamp, principal, resource, kết quả và đủ độ tin cậy không? | Schema validation, completeness, delay, loss tests | Có trường dữ liệu chưa chắc logic phát hiện đúng |
-| **Detection logic coverage** | Có quy tắc/hành vi phân tích phù hợp với các threat scenario ưu tiên không? | Rule ID, logic, mapping, phiên bản, deployment | Rule tồn tại chưa chứng minh hoạt động |
-| **Validated detection coverage** | Khi hành vi kiểm thử xuất hiện, pipeline có phát hiện và tạo tín hiệu đúng không? | Test execution, event ID, alert, latency, assertion | Một test pass không chứng minh mọi biến thể hành vi |
-| **Alert/response coverage** | Cảnh báo đến đúng người/quy trình và có thể điều tra, xử lý? | Alert routing, ticket, runbook, acknowledgement | Phát hiện và phản ứng là hai kết quả khác nhau |
+| **Asset inventory coverage** | Do we know which assets/identities fall within monitoring scope? | Inventory, owners, environments, exclusion list | A known asset does not guarantee data exists |
+| **Logging coverage** | Do in-scope sources generate and send the right event types? | Agent/source health, sample events, pipeline status | Having logs does not guarantee detection use cases |
+| **Telemetry quality coverage** | Do events have accurate schemas, timestamps, principals, resources, outcomes, and reliability? | Schema validation, completeness, lag, loss tests | Having fields does not guarantee sound detection logic |
+| **Detection logic coverage** | Are rules/analytics aligned with priority threat scenarios? | Rule IDs, logic, mappings, versions, deployments | Rule existence does not prove runtime operation |
+| **Validated detection coverage** | When test behavior occurs, does the pipeline detect and signal accurately? | Test runs, event IDs, alerts, latency, assertions | One passing test does not prove every behavioral variant |
+| **Alert/response coverage** | Do alerts reach the right responders/workflows and enable investigation/handling? | Alert routing, tickets, runbooks, acknowledgements | Detection and response are separate outcomes |
 
-Ví dụ, một hệ thống có log đăng nhập trên **mọi máy chủ** vẫn có thể thiếu detection cho hành vi đăng nhập thất bại liên tiếp; có rule cho tình huống đó nhưng parser đổi tên trường `user.id` khiến alert không kích hoạt; có alert nhưng đẩy tới kênh không có người trực. Mỗi khoảng trống xuất hiện tại **một lớp khác nhau** và cần owner khác nhau.
+For instance, a system capturing login logs on **all servers** may still lack detection for consecutive failed logins; may have a rule yet drop alerts because a parser renamed `user.id`; or may generate alerts routed to an unstaffed channel. Each gap appears at **a different layer** and requires a different owner.
 
-**Nhận định cốt lõi:** coverage không chỉ là “có bao nhiêu rule” mà là mức độ **chuỗi quan sát → phân tích → phát hiện → chuyển giao xử lý** hoạt động như kỳ vọng đối với các rủi ro đã chọn.
+**Core insight:** coverage is not “how many rules exist”, but the extent to which the chain **observation → analysis → detection → response handoff** works as expected for chosen risks.
 
-## 3. Xác định phạm vi: tài sản, sự kiện và hành vi tấn công
+## 3. Defining Scope: Assets, Events, and Attack Behaviors
 
-Muốn đo coverage, trước hết phải xác định **tổng thể cần được bao phủ**. Nếu không có mẫu số, một tỷ lệ phần trăm dễ tạo ấn tượng sai.
+Measuring coverage requires first defining the **universe to be covered**. Without a denominator, percentages easily create false impressions.
 
-### 3.1. Inventory và security requirements
+### 3.1. Inventory and Security Requirements
 
-Ví dụ dịch vụ quản lý đơn hàng có:
+Example order management service consisting of:
 
-- API giao tiếp với người dùng và cổng quản trị.
-- Identity provider (IdP) cấp danh tính người dùng, nhân viên và service identity.
-- Cloud account có IAM, object storage, container runtime và database.
-- CI/CD có quyền triển khai.
-- Một pipeline tập trung log, correlation ID và bộ công cụ phát hiện.
+- User-facing and admin-portal APIs.
+- Identity provider (IdP) issuing user, staff, and service identities.
+- Cloud accounts with IAM, object storage, container runtime, and databases.
+- CI/CD with deployment permissions.
+- A centralized log pipeline, correlation IDs, and detection tooling.
 
-Mỗi tài sản có owner, mức nhạy cảm và trust boundary khác nhau. Một số rủi ro ưu tiên:
+Each asset has a distinct owner, sensitivity level, and trust boundary. Priority risks include:
 
-| Risk ID minh họa | Hành vi cần phát hiện | Security requirement | Tài sản trong scope |
+| Illustrative Risk ID | Behavior to Detect | Security Requirement | In-Scope Assets |
 |---|---|---|---|
-| `R-AUTH-01` | Nhiều đăng nhập thất bại rồi thành công bất thường | `DET-AUTH-01`: phát hiện chuỗi xác thực rủi ro | IdP và auth service |
-| `R-IAM-02` | Cấp quyền quản trị đặc biệt ngoài change được duyệt | `DET-IAM-02`: cảnh báo thay đổi đặc quyền | Cloud IAM / directory |
-| `R-DATA-03` | Đọc/xuất dữ liệu nhạy cảm với số lượng bất thường | `DET-DATA-03`: phát hiện bất thường truy cập dữ liệu | Storage, DB, export API |
-| `R-PLAT-04` | Tắt hoặc làm gián đoạn security telemetry | `DET-PLAT-04`: phát hiện hành vi tắt logging/sensor | Agent, audit service, cloud policy |
-| `R-CICD-05` | Chỉnh sửa deployment từ identity không được phép | `DET-CICD-05`: cảnh báo hành vi triển khai sai quyền | Source control, CI, cluster |
+| `R-AUTH-01` | Multiple failed logins followed by anomalous success | `DET-AUTH-01`: detect risky authentication sequences | IdP and auth service |
+| `R-IAM-02` | Special admin privileges granted outside approved changes | `DET-IAM-02`: alert on privileged role changes | Cloud IAM / directory |
+| `R-DATA-03` | Unusual volume reads/exports of sensitive data | `DET-DATA-03`: detect anomalous data access | Storage, DB, export API |
+| `R-PLAT-04` | Disabling or disrupting security telemetry | `DET-PLAT-04`: detect disabling of logging/sensors | Agents, audit service, cloud policy |
+| `R-CICD-05` | Unauthorized identity modifying deployments | `DET-CICD-05`: alert on unauthorized deployment actions | Source control, CI, cluster |
 
-Các ID và control trong bảng là **ví dụ học tập**, không phải mã kiểm soát của một tiêu chuẩn bắt buộc. Trong dự án thật, risk priority phải xuất phát từ threat model, kiến trúc, dữ liệu và khả năng gây thiệt hại.
+IDs and controls in this table are **educational examples**, not mandatory standard codes. In real projects, risk priorities must derive from threat models, architecture, data, and potential damage.
 
-### 3.2. Actor × behavior × asset × condition
+### 3.2. Actor × Behavior × Asset × Condition
 
-Coverage có nhiều chiều. Một rule phát hiện “thêm vai trò admin” trong tài khoản cloud A chưa chắc đã bao phủ tài khoản cloud B, môi trường staging hoặc đường gán quyền qua API khác. Một test phát hiện hoạt động từ user thường không nhất thiết chứng minh phát hiện được thao tác tương tự của service identity.
+Coverage is multi-dimensional. A rule catching “admin role added” in cloud account A may not cover cloud account B, staging, or an alternate API grant path. A test catching an ordinary user's action does not prove the same action by a service identity is caught.
 
-Ví dụ yêu cầu `DET-IAM-02` có thể cụ thể hóa:
+For example, requirement `DET-IAM-02` can be made concrete:
 
-> “Trong các cloud accounts production thuộc scope, khi principal bất kỳ thêm quyền quản trị đặc biệt cho một identity ngoài ticket thay đổi được phê duyệt, hệ thống phải phát hiện sự kiện và chuyển cảnh báo đúng nhóm chịu trách nhiệm trong khoảng thời gian mục tiêu.”
+> “Across in-scope production cloud accounts, whenever any principal adds special administrative privileges to an identity outside an approved change ticket, the system must detect the event and route an alert to the accountable team within the target timeframe.”
 
-Câu này đã xác định hành vi, môi trường, điều kiện, tuyến xử lý và tiêu chí thời gian. Nó kiểm tra được hơn câu “phải giám sát IAM”.
+This specifies behavior, environment, conditions, handling path, and timing criteria—far more testable than “monitor IAM”.
 
-### 3.3. Coverage không có nghĩa ngăn chặn
+### 3.3. Coverage Does Not Mean Prevention
 
-Một hành vi bị control phòng ngừa từ chối ngay tại nguồn (ví dụ IAM deny) **vẫn có thể cần được giám sát** nếu threat model yêu cầu phát hiện các lần thử trái phép. Ngược lại, nếu rule chỉ phát hiện sau khi quyền đã bị cấp, không được mô tả nó như một control **prevention**. Bản đồ assurance nên tách *prevent*, *detect* và *respond*, đồng thời chỉ rõ mỗi cơ chế tạo ra bằng chứng nào.
+An action blocked by a preventive control at the source (e.g., IAM deny) **may still require monitoring** if the threat model calls for detecting unauthorized attempts. Conversely, if a rule only detects after privileges were granted, never describe it as a **preventive** control. Assurance maps should separate *prevent*, *detect*, and *respond*, specifying what evidence each mechanism produces.
 
-## 4. Liên kết threat model và ATT&CK với detection coverage
+## 4. Linking Threat Models and ATT&CK to Detection Coverage
 
-Một chương trình có thể dùng **MITRE ATT&CK** để đặt tên hành vi và lập bản đồ tactic/technique. ATT&CK hữu ích để trao đổi ngôn ngữ giữa threat intelligence, red/purple team và SOC, nhưng **không tự cung cấp mẫu số coverage đúng cho tổ chức**.
+A program can use **MITRE ATT&CK** to name behaviors and map tactics/techniques. ATT&CK helps establish shared language across threat intelligence, red/purple teams, and SOCs, but **does not automatically supply the right coverage denominator for an organization**.
 
-Các nguyên tắc:
+Principles:
 
-1. Bắt đầu từ **threat scenario có liên quan** tới kiến trúc và rủi ro, không cố đạt “100% kỹ thuật ATT&CK”.
-2. Gắn technique/sub-technique vào use case cụ thể, actor, data source và control.
-3. Lưu phiên bản mapping, bởi tên gọi/phân loại kỹ thuật và nguồn telemetry có thể thay đổi theo phiên bản ATT&CK.
-4. Một rule được gắn 10 technique không đồng nghĩa đã phát hiện thành công cả 10; cần test phù hợp cho **từng hành vi/biến thể**.
-5. Một technique có thể thể hiện qua nhiều đường thực thi; một test trên Windows endpoint không chứng minh cùng khả năng trên Linux hoặc cloud API.
+1. Start from **relevant threat scenarios** tied to architecture and risk, rather than chasing “100% of ATT&CK techniques”.
+2. Tie techniques/sub-techniques to concrete use cases, actors, data sources, and controls.
+3. Version mappings, since technique names/taxonomies and telemetry sources evolve across ATT&CK versions.
+4. One rule tagged with 10 techniques does not mean all 10 are successfully detected; test **each behavior/variant** appropriately.
+5. One technique can manifest through multiple execution paths; a Windows endpoint test does not prove identical capability on Linux or cloud APIs.
 
-**Ví dụ:** hành vi “thay đổi quyền đặc biệt” cần được tách theo đường IAM policy update, group membership, role assumption hoặc service-account grant nếu các đường đó tồn tại trong hệ thống. Mapping ATT&CK hỗ trợ phân loại và phát hiện khoảng trống; **bằng chứng test** mới chứng minh rule phát hiện được biến thể trong phạm vi.
+**Example:** “privileged role changes” must be split across IAM policy updates, group memberships, role assumptions, or service-account grants if those paths exist. ATT&CK mappings aid classification and gap discovery; **test evidence** proves rules detect in-scope variants.
 
-### Hai bản đồ nên cùng tồn tại
+### Two Maps That Should Coexist
 
-| Bản đồ | Mục đích | Câu trả lời |
+| Map | Purpose | Question Answered |
 |---|---|---|
-| **Threat-to-detection map** | Gắn risk/technique → use case → detection rule | “Kịch bản nào đã có kế hoạch phát hiện?” |
-| **Detection-to-telemetry map** | Gắn rule → source events → field/schema → pipeline → tài sản | “Rule dựa vào đâu và data có thật sự tới?” |
+| **Threat-to-detection map** | Links risk/technique → use case → detection rule | “Which scenarios have a detection plan?” |
+| **Detection-to-telemetry map** | Links rule → source events → fields/schema → pipeline → assets | “What does the rule rely on, and does data truly arrive?” |
 
-Kết hợp hai bản đồ giúp xác định **thiếu rule**, **thiếu nguồn log**, **schema không đủ**, **thiếu triển khai** và **thiếu kiểm thử**, thay vì gom mọi vấn đề vào nhãn “coverage gap” chung chung.
+Combining both maps distinguishes **missing rules**, **missing log sources**, **insufficient schemas**, **missing deployments**, and **missing tests**, rather than lumping everything under a vague “coverage gap” label.
 
-## 5. Kiến trúc telemetry: đường đi của một sự kiện đến cảnh báo
+## 5. Telemetry Architecture: Path of an Event to an Alert
 
-Để có validated coverage, cần theo dõi toàn bộ đường đi:
+Achieving validated coverage requires tracing the entire path:
 
 ```mermaid
 flowchart TD
     A["Asset inventory + threat scenario"] --> B["Event source: API / IdP / cloud audit / endpoint"]
-    B --> C["Collection agent, webhook hoặc event stream"]
+    B --> C["Collection agent, webhook, or event stream"]
     C --> D["Transport + queue + buffer"]
     D --> E["Parser, normalization, enrichment"]
     E --> F["Storage / search / detection engine"]
@@ -120,139 +120,139 @@ flowchart TD
     J --> A
 ```
 
-### 5.1. Kiểm tra ở mỗi bước
+### 5.1. Checks at Every Hop
 
-| Chặng | Câu hỏi kiểm chứng | Dấu hiệu lỗi |
+| Hop | Verification Question | Failure Indicator |
 |---|---|---|
-| **Event generation** | Hành vi test tạo đúng loại audit event không? | Log level/filter không bật hoặc control plane không phát event |
-| **Collection** | Agent/integration có lấy event đúng source và scope? | Agent offline, account/region chưa đăng ký, permission thiếu |
-| **Transport** | Có buffering, retry, kiểm soát loss, bảo vệ TLS? | Queue đầy, mất sự kiện, duplicate, timeout |
-| **Normalization** | Parser có bảo toàn principal, resource, action, outcome và timestamp? | Sai type, field rename, timezone lệch, null |
-| **Enrichment** | Owner, criticality, tenant, geo/device context có đúng và còn cập nhật? | Join sai identity hoặc asset mapping lỗi |
-| **Detection** | Rule có enabled, chạy đúng window và query scope? | Query không match, rule disabled, threshold chưa đạt |
-| **Alerting** | Alert có đúng severity, dedup, destination, escalation? | Alert bị suppress quá rộng hoặc routing sai |
-| **Response** | Người trực có nhận, điều tra và lưu disposition? | Alert không có owner/runbook hoặc backlog không xử lý |
+| **Event generation** | Does test behavior emit the right audit event type? | Log level/filter disabled or control plane omits event |
+| **Collection** | Do agents/integrations pull events from the right source and scope? | Agent offline, account/region unregistered, missing permissions |
+| **Transport** | Are buffering, retries, loss control, and TLS protection working? | Full queue, dropped events, duplicates, timeouts |
+| **Normalization** | Does the parser preserve principal, resource, action, outcome, and timestamp? | Wrong types, renamed fields, timezone skew, nulls |
+| **Enrichment** | Are owner, criticality, tenant, and geo/device context accurate and fresh? | Wrong identity join or broken asset mapping |
+| **Detection** | Is the rule enabled, running on the right window and query scope? | Query mismatch, rule disabled, threshold unreached |
+| **Alerting** | Do alerts carry accurate severity, dedup, destination, and escalation? | Overbroad suppression or misrouted alert |
+| **Response** | Do responders receive, investigate, and record disposition? | Alert lacks owner/runbook or backlog sits unhandled |
 
-Sự cố có thể xảy ra dù một phần pipeline vẫn “xanh”. Ví dụ hệ thống log nhận đủ bytes nhưng parser không giữ `user.id`; rule dùng `user.id` sẽ im lặng. Bởi vậy cần **kiểm tra ở cấp trường dữ liệu** và test detection đầu-cuối, không chỉ kiểm tra heartbeat của collector.
+Failures can happen even while part of the pipeline stays “green”. For example, log ingestion receives all bytes yet a parser drops `user.id`; rules relying on `user.id` fall silent. Thus **field-level checks** and end-to-end detection tests are required, not just collector heartbeats.
 
-### 5.2. Trường dữ liệu cốt lõi
+### 5.2. Core Data Fields
 
-Với hành vi liên quan xác thực và quyền, nên xác định:
+For authentication and authorization behaviors, define:
 
-- `event.time` (thời điểm xảy ra) và `ingest.time` (thời điểm nhận).
-- `event.type` hoặc action và outcome: cho phép, bị từ chối, thay đổi quyền.
-- Principal ID, principal type, tenant và **đối tượng chịu tác động**.
-- Source IP/device/region khi khả dụng và có mục đích hợp lệ.
-- Resource ID, service, environment, account và correlation/request ID.
-- Event source và độ tin cậy/giới hạn của nó.
+- `event.time` (occurrence time) and `ingest.time` (receipt time).
+- `event.type` or action and outcome: allowed, denied, privilege modified.
+- Principal ID, principal type, tenant, and **affected target**.
+- Source IP/device/region when available and serving a valid purpose.
+- Resource ID, service, environment, account, and correlation/request ID.
+- Event source and its trustworthiness/limitations.
 
-Đây là **tập trường gợi ý**, không phải schema tiêu chuẩn áp dụng nguyên trạng. Nhiều nguồn không có tất cả trường và tên field khác nhau; nên định nghĩa **canonical schema** và bảng mapping đã kiểm tra. Không tự điền principal ID từ nguồn không đáng tin rồi coi nó là danh tính đã xác thực.
+This is a **suggested field set**, not a standard schema usable verbatim. Many sources lack all fields and name fields differently; define a **canonical schema** and verified mapping tables. Never populate principal IDs from untrusted sources and treat them as authenticated identities.
 
-## 6. Chất lượng telemetry: đầy đủ, đúng, kịp thời và có thể điều tra
+## 6. Telemetry Quality: Completeness, Accuracy, Timeliness, and Investigability
 
-Coverage cần các phép kiểm về **chất lượng** dữ liệu, không chỉ sự hiện diện.
+Coverage requires **data quality** checks, not mere presence.
 
-| Đặc tính | Phương pháp kiểm tra | Nguy cơ nếu bỏ qua |
+| Property | Verification Method | Risk if Omitted |
 |---|---|---|
-| **Completeness** | Gửi số event test đã biết, đối chiếu số được nhận; phân tích sampling/filtering | Rule bỏ lỡ chuỗi hành vi vì thiếu event |
-| **Schema correctness** | Contract test và mẫu event qua parser với các field bắt buộc | Rule so sánh nhầm string/số hoặc field null |
-| **Freshness/latency** | Đo event time → ingest time → alert time với mốc chuẩn | Alert quá muộn cho phản ứng cần thiết |
-| **Timestamp integrity** | Đồng bộ thời gian, timezone, xử lý out-of-order | Correlation window nhận sai sự kiện |
-| **Identity & resource fidelity** | So sánh actor/resource với nguồn authoritative trong test | Điều tra nhầm tài khoản hoặc tenant |
-| **Deduplication** | Kiểm tra retry, idempotency, count thật so với duplicate | False positive hoặc sai threshold |
-| **Reliability** | Kiểm tra queue backlog, collector error, dead-letter, rate limit | Loss không được báo động |
-| **Privacy & protection** | Không đưa password/token/PII vượt policy; phân quyền log | Telemetry trở thành nguồn rò dữ liệu |
+| **Completeness** | Send known number of test events, reconcile received counts; analyze sampling/filtering | Rules miss behavior chains due to missing events |
+| **Schema correctness** | Contract tests and sample events through parsers for required fields | Rules compare strings/numbers wrongly or hit nulls |
+| **Freshness/latency** | Measure `event time → ingest time → alert time` against benchmarks | Alerts arrive too late for required response |
+| **Timestamp integrity** | Time sync, timezones, out-of-order handling | Correlation windows group wrong events |
+| **Identity & resource fidelity** | Compare actors/resources against authoritative sources in tests | Investigations target wrong accounts or tenants |
+| **Deduplication** | Test retries, idempotency, real counts vs. duplicates | False positives or skewed thresholds |
+| **Reliability** | Check queue backlogs, collector errors, dead-letter queues, rate limits | Unalerted event loss |
+| **Privacy & protection** | Exclude passwords/tokens/excess PII per policy; restrict log access | Telemetry becomes a data-leakage source |
 
-Để kiểm tra độ đầy đủ bằng dữ liệu thử, có thể tạo **N sự kiện đã được phê duyệt** với ID riêng, sau đó tìm đúng event IDs trong hệ thống downstream. Tỷ lệ nhận chỉ có ý nghĩa khi biết event nào **đáng lẽ phải xuất hiện**; nếu nguồn log chủ động sampling theo thiết kế, cần ghi giới hạn và dùng phương pháp khác để suy luận.
+To test completeness with synthetic data, generate **N approved events** with unique IDs and locate those exact IDs downstream. Receipt rates make sense only when you know which events **should have appeared**; if a source intentionally samples by design, document that limit and use alternate inference methods.
 
-### Trễ phát hiện so với trễ ingestion
+### Detection Delay vs. Ingestion Delay
 
-Ba mốc thời gian khác nhau:
+Three distinct milestones:
 
 ```text
-t0 = hành vi xảy ra tại nguồn
-t1 = sự kiện xuất hiện ở hệ thống phân tích
-t2 = rule tạo signal/alert
-t3 = on-call hoặc ticket nhận được
+t0 = behavior occurs at source
+t1 = event appears in analytics system
+t2 = rule generates signal/alert
+t3 = on-call or ticket receives it
 ```
 
-Các khoảng:
+Intervals:
 
 - **Ingest delay:** `t1 - t0`.
-- **Detection delay:** `t2 - t0`; gồm trễ thu thập và thời gian rule hoạt động.
+- **Detection delay:** `t2 - t0`; includes collection lag and rule execution time.
 - **Routing delay:** `t3 - t2`.
 
-Đừng báo “alert dưới 30 giây” nếu chỉ đo `t2 - t1` và bỏ qua việc ingestion mất 10 phút. Với rule chạy theo lịch, cần xét chu kỳ thực thi và khoảng chờ/cửa sổ để xử lý event đến muộn.
+Never claim “alerts under 30 seconds” by measuring only `t2 - t1` while ignoring a 10-minute ingestion lag. For scheduled rules, account for execution cadence and late-arrival wait windows.
 
-## 7. Detection use case và coverage matrix
+## 7. Detection Use Cases and Coverage Matrix
 
-Một detection use case phải đủ cụ thể để có **đầu vào, expected output và tiêu chí kiểm thử**.
+A detection use case must be specific enough to have **inputs, expected outputs, and test criteria**.
 
-### 7.1. Mẫu use case
+### 7.1. Use Case Template
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| **Use case ID** | Mã định danh ổn định, ví dụ `DET-IAM-02` |
-| **Threat/risk** | Risk ID, hành vi đe dọa và tài sản bị ảnh hưởng |
-| **Scope** | Cloud accounts, regions, environment, role, target resources |
-| **Behavior** | Action, chuỗi sự kiện, điều kiện kết hợp/thời gian |
-| **Prerequisites** | Event sources, parser, enrichment, asset identity |
+| **Use case ID** | Stable identifier, e.g., `DET-IAM-02` |
+| **Threat/risk** | Risk ID, threat behavior, and affected assets |
+| **Scope** | Cloud accounts, regions, environments, roles, target resources |
+| **Behavior** | Actions, event sequences, combined/temporal conditions |
+| **Prerequisites** | Event sources, parsers, enrichment, asset identities |
 | **Rule/analytic** | Detection rule ID, repo, version, owner |
 | **Expected signal** | Alert type, severity, fields, routing, SLO |
-| **Negative control** | Hành vi hợp lệ không được tạo cảnh báo sai |
-| **Test plan** | Data fixtures, người phê duyệt, môi trường và cách rollback |
-| **Evidence** | Run, event IDs, rule evaluation, alert/ticket và reviewer |
-| **Limitations** | Tình huống không phát hiện, data gaps, ngoại lệ hợp lệ |
+| **Negative control** | Legitimate behavior that must not cause false alerts |
+| **Test plan** | Data fixtures, approver, environment, and rollback steps |
+| **Evidence** | Run ID, event IDs, rule evaluation, alert/ticket, and reviewer |
+| **Limitations** | Undetected scenarios, data gaps, valid exclusions |
 
-### 7.2. Ví dụ ma trận coverage theo risk/use case
+### 7.2. Example Risk/Use-Case Coverage Matrix
 
-| Threat scenario | Nguồn log cần thiết | Rule/analytic | Trạng thái kiểm chứng | Khoảng trống cần xử lý |
+| Threat Scenario | Required Log Source | Rule / Analytic | Validation Status | Gaps to Address |
 |---|---|---|---|---|
-| Đăng nhập thất bại liên tiếp và thành công | IdP/auth outcome, principal, IP, time | `DET-AUTH-01` | Validated trong staging | Chưa test ứng dụng legacy |
-| Thêm quyền admin ngoài change hợp lệ | IAM change log, principal, target, action | `DET-IAM-02` | Có rule, chưa test end-to-end | Thiếu event ở một account |
-| Tắt audit logging | Cloud management event, actor, resource | `DET-LOG-03` | Chưa triển khai | Cần bổ sung parser và routing |
-| Tải dữ liệu quy mô lớn | Object data events, asset class, baseline | `DET-DATA-04` | Tested partial | Chưa có baseline/scope cho archive |
-| Thay đổi deployment sai quyền | CI + cluster audit, identity, commit | `DET-CICD-05` | Validated với workload thử | CronJob không thuộc inventory |
+| Consecutive failed logins and success | IdP/auth outcome, principal, IP, time | `DET-AUTH-01` | Validated in staging | Legacy app untested |
+| Admin role added outside valid change | IAM change log, principal, target, action | `DET-IAM-02` | Rule exists, untested end-to-end | Missing events in one account |
+| Disabling audit logging | Cloud management events, actor, resource | `DET-LOG-03` | Not implemented | Needs parser and routing |
+| Large-scale data downloads | Object data events, asset class, baseline | `DET-DATA-04` | Tested partial | Archive scope/baseline missing |
+| Unauthorized deployment changes | CI + cluster audit, identity, commit | `DET-CICD-05` | Validated with test workload | CronJobs absent from inventory |
 
-Trạng thái nên thể hiện **khả năng đã kiểm chứng** chứ không chỉ dấu “có rule”. Một thang quản trị hữu ích:
+Statuses should reflect **verified capability**, not merely a checkmark for “rule exists”. A useful governance scale:
 
-1. **UNMAPPED:** rủi ro ưu tiên chưa có use case.
-2. **DESIGNED:** có logic và source cần thiết nhưng chưa triển khai.
-3. **DEPLOYED_UNTESTED:** rule đã bật, chưa có bằng chứng test.
-4. **PARTIALLY_VALIDATED:** chỉ một số tài sản/actor/biến thể được test.
-5. **VALIDATED:** các phép thử đã định nghĩa đạt trong scope và kỳ đo.
-6. **DEGRADED / EXPIRED:** evidence mất hiệu lực vì telemetry, rule, asset hoặc threat condition thay đổi.
+1. **UNMAPPED:** priority risk lacks a use case.
+2. **DESIGNED:** logic and required sources specified, not yet deployed.
+3. **DEPLOYED_UNTESTED:** rule enabled, lacking test evidence.
+4. **PARTIALLY_VALIDATED:** only certain assets/actors/variants tested.
+5. **VALIDATED:** defined tests passed within scope and measurement period.
+6. **DEGRADED / EXPIRED:** evidence invalidated because telemetry, rules, assets, or threat conditions changed.
 
-Các trạng thái này là **gợi ý cho chương trình nội bộ**, không phải thang điểm được ATT&CK hoặc một chuẩn assurance tự động chứng nhận. Nên lưu cả **last validation time** và **policy/rule version**.
+These statuses are **suggestions for internal programs**, not a scoring scale automatically certified by ATT&CK or any assurance standard. Record both **last validation time** and **policy/rule version**.
 
-## 8. Ví dụ xuyên suốt: phát hiện hành vi cấp quyền quản trị ngoài quy trình
+## 8. End-to-End Example: Detecting Out-of-Process Admin Role Grants
 
-### 8.1. Yêu cầu bảo mật và giả thuyết
+### 8.1. Security Requirement and Hypothesis
 
-Giả sử tổ chức có hai cloud accounts thử nghiệm và một account production. Một trong các rủi ro trọng yếu là **một principal cấp thêm quyền quản trị cho identity không nằm trong change được phê duyệt**, tạo điều kiện truy cập tài sản nhạy cảm.
+Suppose an organization operates two test cloud accounts and one production account. A critical risk is **a principal granting administrative privileges to an identity outside an approved change**, enabling access to sensitive assets.
 
-Một yêu cầu phát hiện có thể kiểm chứng:
+A testable detection requirement:
 
-> **`DET-IAM-02`:** Trong các accounts thuộc phạm vi, khi có thao tác thêm quyền quản trị đặc biệt, hệ thống phải tạo tín hiệu chứa principal, đối tượng được cấp quyền, account và thời điểm; sự kiện phải được chuyển tới hàng đợi xử lý bảo mật. Những thay đổi được phê duyệt theo workflow phải được phân biệt bằng dữ liệu thay đổi tin cậy, không chỉ bởi tên tài khoản thực hiện.
+> **`DET-IAM-02`:** Across in-scope accounts, whenever an action grants special administrative privileges, the system must generate a signal containing principal, target identity, account, and timestamp; events must route to the security operations queue. Changes approved via workflow must be distinguished using trusted change data, not solely by the acting account's name.
 
-Yêu cầu này **không ngụ ý** mọi thao tác thêm role đều độc hại. Đội bảo mật cần phân biệt tình huống rủi ro với thay đổi hợp lệ, biết đường gán quyền, và lập chính sách ưu tiên xử lý.
+This requirement **does not imply** every role addition is malicious. Security teams must distinguish risky situations from valid changes, know grant paths, and set handling priorities.
 
-**Điều kiện thử nghiệm:** dùng sandbox hoặc cloud account chuyên dụng do chủ hệ thống cho phép; tài khoản test không có quyền truy cập dữ liệu production; thao tác có thể hoàn tác; người vận hành nắm lịch chạy. Không dùng quyền quản trị thực tế cho bài test chỉ nhằm tạo log.
+**Test conditions:** use a sandbox or dedicated cloud account authorized by the system owner; test accounts have no access to production data; changes are reversible; operators know the schedule. Never grant real production admin rights solely to generate test logs.
 
-### 8.2. Sơ đồ tín hiệu mong đợi
+### 8.2. Expected Signal Flow
 
 ```text
-Hành vi giả lập đã duyệt
-  → Audit event IAM có actor, action, target, account, event_time
-  → Collector nhận event và parser ánh xạ đúng schema
-  → Detection query phát hiện thao tác thêm quyền đặc biệt
-  → Correlation với approved change context (nếu có)
-  → Alert chứa event ID và link điều tra
-  → Routing tới on-call/ticket
-  → Analyst xác nhận và khôi phục dữ liệu thử
+Authorized simulated behavior
+  → IAM audit event with actor, action, target, account, event_time
+  → Collector receives event and parser maps schema accurately
+  → Detection query detects special privilege grant action
+  → Correlation with approved change context (if present)
+  → Alert containing event ID and investigation link
+  → Routing to on-call/ticket
+  → Analyst confirms and cleans up test data
 ```
 
-Một sự kiện minh họa đã **giả danh danh tính và resource**, không phải trích xuất từ cloud thực:
+An illustrative event with **anonymized identities and resources**, not extracted from a live cloud:
 
 ```json
 {
@@ -277,11 +277,11 @@ Một sự kiện minh họa đã **giả danh danh tính và resource**, không
 }
 ```
 
-Các tên trường là **canonical schema được ví dụ hóa**. Không được suy đoán tên action thực của AWS, Azure, Google Cloud hay IdP từ mẫu này; trong dự án thật, phải mapping và kiểm chứng theo event schema của từng nguồn.
+Field names are an **illustrative canonical schema**. Never guess actual AWS, Azure, Google Cloud, or IdP action names from this sample; in real projects, map and verify against each source's true event schema.
 
-### 8.3. Logic detection
+### 8.3. Detection Logic
 
-Quy tắc mô tả bằng **pseudocode** để tập trung vào mục tiêu kiểm thử, không phải một truy vấn có thể chạy nguyên trạng trong bất kỳ SIEM nào:
+Rule expressed in **pseudocode** to focus on test objectives, not verbatim runnable in any specific SIEM:
 
 ```text
 FOR each normalized IAM audit event
@@ -298,90 +298,90 @@ FOR each normalized IAM audit event
      ROUTE to security operations
 ```
 
-**Điểm kỹ thuật cần kiểm chứng:** các tập `approved_privilege_grant_action_set` và `high_privilege_role_set` phải được cấu hình có chủ đích; enrichment phải lấy từ nguồn change-management tin cậy và không được biến `change_id` do actor tự khai thành bằng chứng được phê duyệt. Việc tra ticket lỗi hoặc chậm cần có trạng thái riêng, không nên âm thầm coi mọi thay đổi là hợp lệ.
+**Technical points to verify:** `approved_privilege_grant_action_set` and `high_privilege_role_set` must be intentionally maintained; enrichment must pull from a trusted change-management source and never treat an actor-supplied `change_id` as proof of approval. Ticket lookup errors or delays must have an explicit status rather than silently treating changes as valid.
 
-### 8.4. Positive và negative controls
+### 8.4. Positive and Negative Controls
 
-| Test ID | Dữ liệu/điều kiện thử | Expected result |
+| Test ID | Test Data / Condition | Expected Result |
 |---|---|---|
-| `IAM02-P1` | Event thực trong sandbox: cấp quyền `LAB_ADMIN_ROLE` không kèm approval hợp lệ | Rule tạo tín hiệu, alert đúng actor/target/account, tới kênh thử |
-| `IAM02-P2` | Cùng loại hành vi qua đường audit source thứ hai thuộc scope | Tín hiệu được tạo nếu đường đó đã nằm trong coverage requirement |
-| `IAM02-N1` | Cấp quyền thông thường không thuộc tập quyền đặc biệt | Không tạo high-priority alert `DET-IAM-02` |
-| `IAM02-N2` | Cấp quyền đặc biệt có approval hợp lệ từ nguồn tin cậy | Ghi nhận sự kiện; xử lý theo rule policy (không phải alert “ngoài quy trình”) |
-| `IAM02-N3` | Event có `outcome=denied`, không có quyền thực sự được cấp | Không bị nhầm thành thay đổi thành công; có thể có rule khác theo dõi attempt |
-| `IAM02-E1` | Parser thiếu `target.role` hoặc collector mất quyền | Tạo cảnh báo chất lượng telemetry hoặc trạng thái INCOMPLETE, không báo detection PASS |
-| `IAM02-E2` | Alert engine tạo tín hiệu nhưng routing đích bị sai | Detection logic có thể pass, **response coverage fail** |
+| `IAM02-P1` | Live sandbox event: grant `LAB_ADMIN_ROLE` without valid approval | Rule signals, alert shows exact actor/target/account, reaches test channel |
+| `IAM02-P2` | Same behavior via a second in-scope audit source path | Signal generated if that path falls under coverage requirements |
+| `IAM02-N1` | Standard permission grant outside high-privilege set | No high-priority `DET-IAM-02` alert |
+| `IAM02-N2` | High-privilege grant with valid approval from trusted source | Event recorded; handled per rule policy (no “out-of-process” alert) |
+| `IAM02-N3` | Event with `outcome=denied`; no privilege actually granted | Not misclassified as successful grant; separate attempt-tracking rule may apply |
+| `IAM02-E1` | Parser omits `target.role` or collector loses permissions | Telemetry quality alert or INCOMPLETE status; never marks detection PASS |
+| `IAM02-E2` | Alert engine generates signal but routing destination is wrong | Detection logic may pass, **response coverage fails** |
 
-**Test P1 cần có positive control của event source:** xác nhận hành vi thử đã tạo ra **audit event thật** và tập trường đúng. Nếu thao tác giả lập chỉ tạo một JSON trong index phân tích, ta mới kiểm tra được parser/detection phía sau, chưa kiểm chứng **đường sinh log từ cloud**.
+**Test P1 requires a positive source control:** confirm the test action emitted a **real audit event** with the right fields. If simulation merely writes JSON straight into the analytics index, only downstream parsing/detection is tested, leaving **cloud log emission unverified**.
 
-### 8.5. Bằng chứng trước khi kết luận
+### 8.5. Evidence Before Concluding
 
-Một run hợp lệ nên ghi:
+A valid run should record:
 
-- Account và resource trong scope, môi trường test, role thử và ủy quyền.
-- Thời điểm bắt đầu và kết thúc; event ID, correlation ID, parser/collector phiên bản.
-- Raw event đã khử nhạy cảm, normalized event và field mapping.
-- Detection rule ID/commit/version, trạng thái enable và evaluation timestamp.
-- Alert/signal ID, nội dung, mức độ, routing destination và ticket/acknowledgement nếu được test.
-- Kết quả positive/negative assertions; độ trễ nguồn → ingestion → alert → routing.
-- Các giới hạn như môi trường lab, một loại API hành động, một account hoặc một role.
+- In-scope account and resources, test environment, test roles, and authorization.
+- Start and end timestamps; event ID, correlation ID, parser/collector versions.
+- Sanitized raw event, normalized event, and field mapping.
+- Detection rule ID/commit/version, enabled state, and evaluation timestamp.
+- Alert/signal ID, contents, severity, routing destination, and ticket/acknowledgement if tested.
+- Positive/negative assertion outcomes; `source → ingestion → alert → routing` latencies.
+- Limitations such as lab environment, single API action type, single account, or single role.
 
-**Kết luận đúng:** “Detection `DET-IAM-02` phát hiện thao tác cấp quyền `LAB_ADMIN_ROLE` ngoài quy trình trên `LAB_ACCOUNT_01` tại rule revision X; event và alert đã được đối chiếu, routing tới kênh test thành công.” Không suy rộng rằng mọi thay đổi IAM ở production đã có coverage nếu chưa test đầy đủ các account, identity và hành vi thuộc phạm vi đó.
+**Accurate conclusion:** “Detection `DET-IAM-02` detected an out-of-process grant of `LAB_ADMIN_ROLE` in `LAB_ACCOUNT_01` at rule revision X; event and alert were reconciled and routed to the test channel.” Do not extrapolate to claim all production IAM changes have coverage without testing all in-scope accounts, identities, and grant paths.
 
-## 9. Các mức kiểm thử detection: unit đến end-to-end
+## 9. Detection Testing Levels: Unit to End-to-End
 
-Một bài test có thể xác minh **logic ở một chặng** hoặc **cả chuỗi**. Cả hai đều hữu ích nếu ghi đúng phạm vi.
+A test can verify **logic at one hop** or **the full chain**. Both are valuable when scoped accurately.
 
-| Loại test | Chạy ở đâu | Xác minh điều gì | Không chứng minh |
+| Test Type | Where It Runs | What It Verifies | What It Does Not Prove |
 |---|---|---|---|
-| **Rule unit test** | Fixture normalized events vào logic rule | Điều kiện match, threshold, correlation, suppression | Event source và collector thực hoạt động |
-| **Parser/schema contract test** | Raw event mẫu qua parser | Mapping field, data type, timestamp, normalization | Rule và alert routing đúng |
-| **Pipeline integration test** | Synthetic event qua ingestion pipeline | Transport, parser, storage, detect | Source thật có tạo đầy đủ sự kiện hay không |
-| **End-to-end detection test** | Hành vi test thực trên tài sản được phép | Source → ingest → rule → alert, có thể gồm routing | Mọi biến thể attacker hoặc môi trường khác |
-| **Purple-team/emulation test** | Kịch bản threat đã được duyệt, có giám sát | Chuỗi hành vi thực tế hơn, khả năng phát hiện và điều tra | Coverage của tất cả kịch bản chưa test |
-| **Continuous canary test** | Hành vi nhỏ, định kỳ, an toàn | Phát hiện suy giảm/đứt đường ở các điểm đã chọn | Tự động thay thế toàn bộ kiểm thử định kỳ |
+| **Rule unit test** | Normalized event fixtures into rule logic | Match conditions, thresholds, correlation, suppression | That real event sources and collectors work |
+| **Parser/schema contract test** | Sample raw events through parser | Field mappings, data types, timestamps, normalization | That rules and alert routing work |
+| **Pipeline integration test** | Synthetic events through ingestion pipeline | Transport, parser, storage, detection | Whether real sources emit complete events |
+| **End-to-end detection test** | Live test behavior on authorized assets | Source → ingest → rule → alert, optionally routing | All attacker variants or other environments |
+| **Purple-team/emulation test** | Approved threat scenario with monitoring | More realistic behavioral chains, detection, investigation | Coverage of untested scenarios |
+| **Continuous canary test** | Small, periodic, safe behavior | Degradation/breaks along chosen paths | Automatic replacement for full periodic testing |
 
-### 9.1. Giá trị của unit test
+### 9.1. Value of Unit Tests
 
-Unit test giúp bắt lỗi logic trước khi triển khai:
+Unit tests catch logic bugs before deployment:
 
-- **Positive case:** input thỏa điều kiện → output đúng.
-- **Negative case:** thao tác hợp lệ hoặc khác loại → không sinh alert sai.
-- **Boundary case:** cửa sổ thời gian, threshold, trùng lặp, missing field, out-of-order event.
-- **Suppression case:** chỉ áp dụng allowlist/exception cho phạm vi hợp lệ và hết hiệu lực đúng lúc.
+- **Positive cases:** inputs satisfying conditions → right output.
+- **Negative cases:** benign or unrelated operations → no false alerts.
+- **Boundary cases:** time windows, thresholds, duplicates, missing fields, out-of-order events.
+- **Suppression cases:** allowlists/exceptions apply only to valid scopes and expire on schedule.
 
-Không nên viết unit tests chỉ để rule “luôn PASS” trên một fixture duy nhất. Hệ thống thay đổi schema, role hoặc đường sự kiện có thể khiến rule không còn phát hiện được ngoài thực tế; cần bổ sung integration và end-to-end tests.
+Do not write unit tests solely so a rule “always passes” on one fixture. Changing schemas, roles, or event paths can silently break live detection; pair with integration and end-to-end tests.
 
-### 9.2. Test giả lập so với test hành vi thật
+### 9.2. Synthetic Injection vs. Live Behavior Testing
 
-**Synthetic event injection** hữu ích để kiểm tra parser/detection mà không tạo ra hành động rủi ro. Tuy nhiên, nếu đưa event trực tiếp vào normalized index thì đã **bỏ qua các lớp trước đó** (event generation, collection và transport). Báo cáo cần nêu rõ injection point.
+**Synthetic event injection** tests parsers/detections without risky operations. However, injecting straight into a normalized index **skips upstream layers** (event generation, collection, transport). Reports must state the injection point explicitly.
 
-**Authorized behavior simulation** kiểm tra được nguồn phát sự kiện thật, nhưng phải có RoE, môi trường cô lập, actor/dữ liệu thử và khả năng hoàn tác. Không cần thực hiện hành vi phá hoại, chiếm quyền hoặc trích xuất dữ liệu thật để đánh giá một detector; có thể dùng audit canary và các tương đương vô hại theo kịch bản.
+**Authorized behavior simulation** tests real event sources, requiring Rules of Engagement (RoE), isolated environments, test actors/data, and rollback plans. Assessing a detector never requires destructive actions, real takeovers, or exfiltrating real data; use audit canaries and harmless scenario equivalents.
 
-### 9.3. Thử resilience của detection pipeline
+### 9.3. Testing Detection Pipeline Resilience
 
-Một detection chỉ hoạt động khi mọi thành phần khỏe mạnh có thể mất hiệu lực khi log bị trễ hoặc một collector tắt. Với môi trường lab hoặc staging đã phê duyệt, thử:
+A detection working only when every component is healthy can fail when logs lag or a collector restarts. In an approved lab or staging environment, test:
 
-1. Một lượng event nhỏ có **thời gian nguồn lệch nhẹ**.
-2. Event đến không đúng thứ tự, bị gửi lại hoặc có correlation ID trùng.
-3. Sự kiện thiếu trường không bắt buộc.
-4. Collector tạm không có kết nối, sau đó hồi phục và replay theo semantics hệ thống.
-5. Enrichment service tạm lỗi; rule phải có hành vi xác định khi không tra được asset/change context.
+1. Small event batches with **slight source clock skew**.
+2. Out-of-order events, retries, or duplicate correlation IDs.
+3. Events missing optional fields.
+4. Temporary collector disconnect followed by recovery and replay per system semantics.
+5. Temporary enrichment service failure; rules must behave deterministically when asset/change context lookup fails.
 
-Đối với mỗi trường hợp, tiêu chí có thể là **phát hiện đúng**, **degraded có cảnh báo**, hoặc **incomplete có dấu vết**. Không được yêu cầu mọi lỗi pipeline đều được xử lý thành công; quan trọng là hệ thống không âm thầm cho kết quả an toàn sai.
+For each case, criteria may require **accurate detection**, **degraded with alert**, or **incomplete with trace**. Do not demand every failure succeed seamlessly; what matters is that the system never silently reports false safety.
 
-## 10. Đánh giá rule: positive, negative, false positive và false negative
+## 10. Rule Evaluation: Positive, Negative, False Positive, and False Negative
 
-**Detection quality** và **coverage** liên quan nhưng khác nhau. Một rule có thể bao phủ nhiều hành vi nhưng tạo quá nhiều alert sai khiến đội vận hành không xử lý kịp; một rule rất chính xác có thể chỉ bao phủ một biến thể nhỏ của threat scenario.
+**Detection quality** and **coverage** relate but differ. A rule may cover many behaviors while generating unmanageable false alerts; a highly accurate rule may cover only one narrow variant of a threat scenario.
 
-Khi có bộ dữ liệu thử được gán nhãn đáng tin:
+Given a reliably labeled test dataset:
 
-| | Hành vi thật thuộc diện cần phát hiện | Hành vi không thuộc diện đó |
+| | Truly Target Behavior | Truly Non-Target Behavior |
 |---|---|---|
-| **Detector tạo alert** | True Positive (TP) | False Positive (FP) |
-| **Detector không tạo alert** | False Negative (FN) | True Negative (TN) |
+| **Detector alerts** | True Positive (TP) | False Positive (FP) |
+| **Detector silent** | False Negative (FN) | True Negative (TN) |
 
-Các chỉ số thông dụng:
+Common metrics:
 
 \[
 \text{Recall}=\frac{TP}{TP+FN}
@@ -395,16 +395,16 @@ Các chỉ số thông dụng:
 \text{False Positive Rate}=\frac{FP}{FP+TN}
 \]
 
-**Recall** đo khả năng phát hiện trong các tình huống dương tính được thử; **precision** đo tỷ lệ tín hiệu dương tính thực trong số alert; **false positive rate** đo tỷ lệ tình huống âm tính bị báo sai. Chúng **không phải một chỉ số** và chỉ có ý nghĩa khi test set đủ đại diện, có cách gán nhãn thống nhất.
+**Recall** measures detection capability across tested positive scenarios; **precision** measures true positive proportion among alerts; **false positive rate** measures negative scenarios flagged erroneously. They are **not interchangeable** and only carry meaning when test sets are representative with consistent labeling.
 
-### 10.1. Ví dụ tính toán
+### 10.1. Calculation Example
 
-Một bộ thử nghiệm trong lab chứa:
+A lab test suite contains:
 
-- 20 trường hợp hành vi cần phát hiện; 17 tạo alert → `TP=17`, `FN=3`.
-- 80 trường hợp hành vi hợp lệ; 4 tạo alert sai → `FP=4`, `TN=76`.
+- 20 target behavior cases; 17 alert → `TP=17`, `FN=3`.
+- 80 benign behavior cases; 4 false alerts → `FP=4`, `TN=76`.
 
-Khi đó:
+Then:
 
 \[
 \text{Recall}=\frac{17}{20}=85\%
@@ -418,122 +418,122 @@ Khi đó:
 \text{False Positive Rate}=\frac{4}{80}=5\%
 \]
 
-Đây là **chất lượng trên test set đó**, không thể suy luận thành “đã bao phủ 85% mọi cuộc tấn công ngoài thực tế”. Các tình huống chưa được chọn vào test set, mức phổ biến của hành vi hợp lệ, tỷ lệ tấn công thực và thay đổi môi trường đều ảnh hưởng kết quả vận hành.
+This reflects **quality on that specific test set**, not “85% coverage of all real-world attacks”. Untested scenarios, prevalence of benign activity, real attack rates, and environmental drift all affect live performance.
 
-### 10.2. Những bẫy về chỉ số
+### 10.2. Metric Pitfalls
 
-- **Base rate:** trong vận hành, sự kiện tấn công có thể rất hiếm; một false positive rate nhỏ vẫn tạo nhiều alert sai nếu lưu lượng event hợp lệ khổng lồ.
-- **Ground truth:** analyst có thể chưa đủ dữ liệu kết luận một alert là TP/FP. Đừng ép trạng thái `inconclusive` thành FP.
-- **Alert deduplication:** một chuỗi 50 raw events có thể tạo một alert; cần thống nhất đơn vị đo là event, incident hay detection scenario.
-- **Suppression:** giảm alert bằng cách tắt rule có thể tăng precision nhìn thấy nhưng làm coverage giảm.
-- **Biến thể chưa thử:** recall trên test set cố định có thể cao dù attacker thay technique hoặc nguồn event đã đổi schema.
+- **Base rate:** in live operations, attacks can be rare; a tiny false positive rate still produces many false alerts amidst massive benign traffic.
+- **Ground truth:** analysts may lack data to label an alert TP/FP. Never force `inconclusive` into FP.
+- **Alert deduplication:** 50 raw events may yield one alert; standardize the unit of measurement (event, incident, or detection scenario).
+- **Suppression:** silencing alerts by disabling rules inflates apparent precision while shrinking coverage.
+- **Untested variants:** recall on fixed test sets can look high even when attackers switch techniques or sources alter schemas.
 
-Do đó, báo cáo chất lượng nên đi kèm **coverage matrix, sample size, test definitions, revision và dữ liệu chưa được gán nhãn**, thay vì một con số “accuracy” tổng hợp.
+Quality reports should therefore accompany metrics with **coverage matrices, sample sizes, test definitions, revisions, and unlabeled data counts**, rather than a single aggregate “accuracy” number.
 
-## 11. Xây mô hình đo coverage có mẫu số minh bạch
+## 11. Building Coverage Measurement Models with Transparent Denominators
 
-Không có một tỷ lệ “detection coverage toàn cầu” phản ánh chính xác mọi rủi ro. Mỗi metric cần nêu rõ **đơn vị**, **phạm vi**, **trạng thái nào được tính đạt** và **thời gian**.
+No single “global detection coverage percentage” accurately reflects all risk. Every metric must specify **unit**, **scope**, **pass criteria**, and **timeframe**.
 
-### 11.1. Scenario-level validated coverage
+### 11.1. Scenario-Level Validated Coverage
 
-Gọi `S` là tập các tình huống threat/use case **được chọn và phê duyệt cho kỳ đánh giá**. Mỗi tình huống có test case, tiêu chí pass và scope. Khi đó:
+Let `S` be the set of threat/use-case scenarios **selected and approved for the assessment period**. Each scenario has test cases, pass criteria, and scope. Then:
 
 \[
 C_{\text{scenario}}=
-\frac{\left|\{s\in S:\ s\ \text{được xác minh đạt trong kỳ}\}\right|}
+\frac{\left|\{s\in S:\ s\ \text{verified passing in period}\}\right|}
 {|S|}\times100\%
 \]
 
-Metric này **không đo tất cả threat có thể tồn tại** mà chỉ đo tập `S`. Trường hợp `S` rỗng không có tỷ lệ có ý nghĩa; cần báo “chưa xác định scope/test universe” thay vì 100%.
+This metric **does not measure all possible threats**, only the set `S`. When `S` is empty, there is no meaningful ratio; report “scope/test universe undefined” rather than 100%.
 
-### 11.2. Asset × scenario coverage
+### 11.2. Asset × Scenario Coverage
 
-Nếu yêu cầu cùng một hành vi trên nhiều tài sản, có thể dùng **cặp (asset, scenario)** làm đơn vị:
+When the same behavior is required across multiple assets, use **(asset, scenario) pairs** as the unit:
 
 \[
 C_{\text{asset-scenario}}=
-\frac{\text{số cặp áp dụng có evidence PASS còn hiệu lực}}
-{\text{tổng số cặp phải kiểm theo scope}}\times100\%
+\frac{\text{applicable pairs with valid PASS evidence}}
+{\text{total in-scope pairs to check}}\times100\%
 \]
 
-Ví dụ có 5 cloud accounts và 4 detection scenarios áp dụng cho tất cả → 20 cặp. Nếu 12 cặp có bằng chứng đầu-cuối PASS, 3 cặp fail, 2 cặp inconclusive và 3 cặp chưa test, validated coverage = `12/20 = 60%`.
+For example, 5 cloud accounts and 4 applicable detection scenarios yield 20 pairs. If 12 pairs hold end-to-end PASS evidence, 3 fail, 2 are inconclusive, and 3 are untested, validated coverage = `12/20 = 60%`.
 
-Việc 4 rule đều bật không làm 20 cặp trở thành PASS. Mẫu số cũng cần loại bỏ **not applicable** có lý do và quyền phê duyệt, không tùy tiện loại những cặp khó kiểm để tăng tỷ lệ.
+Enabling all 4 rules does not make all 20 pairs PASS. Exclude **not applicable** pairs only with documented justification and approval—never drop hard-to-test pairs arbitrarily to boost scores.
 
-### 11.3. Risk-weighted coverage
+### 11.3. Risk-Weighted Coverage
 
-Khi ưu tiên rủi ro, có thể gán trọng số `w_i` cho từng use case/đơn vị trước khi đo. Một công thức minh họa:
+When prioritizing risk, weights `w_i` can be assigned to each use case/unit before measuring. Illustrative formula:
 
 \[
 C_{\text{weighted}}=
 \frac{\sum_i w_i\,p_i}{\sum_i w_i}\times100\%
 \]
 
-Trong đó `p_i=1` nếu đã xác minh đạt theo tiêu chí, ngược lại `p_i=0`. Trọng số phải do risk owner/chương trình quy định, có giải thích và được quản lý phiên bản. Không dùng cách tính trọng số để che giấu một rủi ro cực kỳ quan trọng đang chưa có detection; phải báo **critical gaps** riêng.
+Where `p_i=1` if verified passing per criteria, otherwise `p_i=0`. Weights must be defined by the risk owner/program, justified, and version-controlled. Never use weighting to hide a critical unmonitored risk; report **critical gaps** separately.
 
-### 11.4. Bảng kết quả minh họa
+### 11.4. Illustrative Results Table
 
-| Detection scenario | Units phải kiểm | Validated | Failed | Inconclusive | Untested |
+| Detection Scenario | Units to Verify | Validated | Failed | Inconclusive | Untested |
 |---|---:|---:|---:|---:|---:|
-| Đăng nhập rủi ro | 5 IdP/app integrations | 4 | 0 | 1 | 0 |
-| Thay đổi đặc quyền | 5 cloud accounts | 3 | 1 | 0 | 1 |
-| Tắt logging | 5 cloud accounts | 2 | 1 | 1 | 1 |
-| Tải dữ liệu bất thường | 5 storage groups | 3 | 1 | 0 | 1 |
-| **Tổng** | **20** | **12** | **3** | **2** | **3** |
+| Risky logins | 5 IdP/app integrations | 4 | 0 | 1 | 0 |
+| Privilege changes | 5 cloud accounts | 3 | 1 | 0 | 1 |
+| Disabling logging | 5 cloud accounts | 2 | 1 | 1 | 1 |
+| Anomalous data downloads | 5 storage groups | 3 | 1 | 0 | 1 |
+| **Total** | **20** | **12** | **3** | **2** | **3** |
 
-Tỷ lệ validated là **60% trên 20 đơn vị phải kiểm**. Đây là số liệu **giả định** nhằm dạy phương pháp, không phải kết quả của một hệ thống có thật. Để vận hành, mỗi ô cần dẫn tới test run và evidence riêng.
+Validated coverage is **60% across 20 required units**. These figures are **hypothetical** to teach the method, not results from a real system. Operationally, every cell links to specific test runs and evidence.
 
-### 11.5. Các chỉ số bổ sung cần theo dõi
+### 11.5. Supplementary Metrics to Track
 
-| Chỉ số | Cách dùng | Cần tránh |
+| Metric | Use | What to Avoid |
 |---|---|---|
-| **Telemetry source coverage** | Nguồn log/asset được thu đúng event theo scope | Coi “agent online” là event đầy đủ |
-| **Schema completeness** | Tỷ lệ event có trường bắt buộc đúng kiểu | Bỏ qua nguồn bị thiếu hoàn toàn vì chỉ đo event đã nhận |
-| **Validated scenario coverage** | Test pass trên tập scenario định nghĩa | Gọi là tỷ lệ phát hiện tất cả attack |
-| **Mean/percentile detection delay** | Đo `t2 - t0` theo loại event | Chỉ tính alert nhanh, bỏ ca timeout |
-| **Alert delivery success** | Alert vào đúng kênh/runbook theo test | Lẫn với rule match |
-| **Detection failure / telemetry outage** | Số use case degraded và thời gian không có dữ liệu | Ẩn incident vì không có alert |
-| **False positive burden** | Alert bị đóng là FP theo loại use case, giờ công analyst | Chỉ tối ưu giảm alert bằng suppress |
-| **Coverage debt age** | Tuổi của gap chưa được xử lý theo rủi ro | Đo số ticket thay vì tác động thực tế |
-| **Validation freshness** | Số ngày từ test cuối đến hiện tại, rule/pipeline revision | Giữ PASS khi dữ liệu đổi nhưng chưa retest |
+| **Telemetry source coverage** | Log sources/assets collecting required events in scope | Treating “agent online” as complete events |
+| **Schema completeness** | Share of events with required fields properly typed | Ignoring totally absent sources by measuring only received events |
+| **Validated scenario coverage** | Passing tests over defined scenario set | Calling it detection rate across all attacks |
+| **Mean/percentile detection delay** | Measure `t2 - t0` by event type | Measuring only fast alerts and excluding timeouts |
+| **Alert delivery success** | Alerts reaching right channels/runbooks per tests | Confusing with rule matching |
+| **Detection failure / telemetry outage** | Count of degraded use cases and blind durations | Hiding incidents behind zero alerts |
+| **False positive burden** | Alerts closed as FP by use case, analyst hours spent | Optimizing only by silencing alerts |
+| **Coverage debt age** | Age of unresolved gaps by risk | Counting tickets instead of real impact |
+| **Validation freshness** | Days since last test, rule/pipeline revisions | Keeping PASS when underlying data changed without retest |
 
-**Lưu ý:** “đã bật rule” là inventory metric, “test logic pass” là rule-quality evidence, còn “phát hiện đầu-cuối trên tài sản thật trong scope” là validated coverage evidence. Không cộng các tỷ lệ khác đơn vị vào một con số trung bình mà không giải thích.
+**Note:** “rules enabled” is an inventory metric, “logic tests pass” is rule-quality evidence, and “end-to-end detection on real in-scope assets” is validated coverage evidence. Never average distinct units into a single number without explanation.
 
-## 12. Xác định và ưu tiên detection gaps
+## 12. Identifying and Prioritizing Detection Gaps
 
-**Detection gap** là khoảng thiếu giữa yêu cầu phát hiện đã xác định và khả năng hiện được kiểm chứng. Gap có thể xuất hiện ở bất kỳ lớp nào của pipeline hoặc ở chính việc xác định threat scenario.
+A **detection gap** is the shortfall between defined detection requirements and currently verified capability. Gaps can occur at any pipeline layer or in threat scenario definition itself.
 
-### 12.1. Phân loại nguyên nhân
+### 12.1. Root-Cause Classification
 
-| Gap type | Dấu hiệu | Cách khắc phục dự kiến |
+| Gap Type | Symptom | Expected Remediation |
 |---|---|---|
-| **Threat modeling gap** | Tài sản rủi ro cao chưa có use case phát hiện | Xây scenario, requirement, owner và test |
-| **Inventory gap** | Tài khoản/tenant/workload mới chưa đưa vào scope | Onboarding inventory, mapping owner, cập nhật test universe |
-| **Collection gap** | Nguồn không gửi đủ sự kiện hoặc không được bật | Cấu hình audit, cấp quyền collector, kiểm tra event source |
-| **Transport/retention gap** | Event bị rơi, trễ, lưu quá ngắn hoặc nằm sai index | Sửa pipeline, queue, storage, retention |
-| **Schema/enrichment gap** | Field quan trọng null, sai kiểu, bị map sai hoặc owner không đúng | Contract test, parser versioning, mapping và data quality alert |
-| **Detection design gap** | Thiếu logic cho hành vi rủi ro hoặc threshold chưa phù hợp | Thiết kế rule và test mới dựa trên threat scenario |
-| **Rule deployment gap** | Rule tồn tại ở repo nhưng disabled hoặc không chạy ở account cần giám sát | Fix deployment, environment binding, policy enforcement |
-| **Test evidence gap** | Rule có vẻ hoạt động nhưng chưa thử trong kỳ hoặc sau thay đổi | Test lại; không ghi validated trước khi có bằng chứng |
-| **Alert routing gap** | Signal tạo đúng nhưng ticket/on-call không nhận | Sửa routing/escalation, test giao nhận |
-| **Response gap** | Alert có nhưng thiếu runbook, owner hoặc quyền điều tra | Phân công, bổ sung runbook và kiểm tra phản ứng |
+| **Threat modeling gap** | High-risk asset lacks detection use cases | Build scenarios, requirements, owners, and tests |
+| **Inventory gap** | New account/tenant/workload omitted from scope | Onboard to inventory, map owners, update test universe |
+| **Collection gap** | Source emits insufficient events or is disabled | Configure audits, grant collector rights, verify event sources |
+| **Transport/retention gap** | Events dropped, delayed, kept too briefly, or misindexed | Fix pipelines, queues, storage, retention |
+| **Schema/enrichment gap** | Key fields null, mistyped, mismapped, or wrong owner | Contract tests, parser versioning, mappings, data-quality alerts |
+| **Detection design gap** | Missing logic for risky behavior or poor thresholds | Design new rules and tests from threat scenarios |
+| **Rule deployment gap** | Rule sits in repo disabled or missing from target account | Fix deployment, environment bindings, policy enforcement |
+| **Test evidence gap** | Rule looks active but untested in period or post-change | Retest; never mark validated before evidence exists |
+| **Alert routing gap** | Signals created properly yet tickets/on-call miss them | Fix routing/escalation, test delivery |
+| **Response gap** | Alerts exist yet lack runbooks, owners, or investigation access | Assign owners, add runbooks, verify response |
 
-Việc phân loại giúp giao đúng nhiệm vụ: team cloud có thể xử lý quyền audit source; data engineering xử lý parser; detection engineering viết rule; SOC owner xử lý runbook và triage. Không nên yêu cầu analyst “tăng coverage” chung chung mà không chỉ rõ lớp đang hỏng.
+Classification routes tasks accurately: cloud teams fix audit source permissions; data engineering fixes parsers; detection engineering writes rules; SOC owners fix runbooks and triage. Never tell analysts to “increase coverage” generically without identifying the failing layer.
 
-### 12.2. Ưu tiên risk-based
+### 12.2. Risk-Based Prioritization
 
-Một gap đáng ưu tiên hơn khi:
+A gap warrants higher priority when it:
 
-1. Liên quan **tài sản trọng yếu hoặc dữ liệu nhạy cảm**.
-2. Bao phủ hành vi có **khả năng gây tác động lớn** và có đường tiếp cận khả thi.
-3. Không có control phòng ngừa hoặc bù trừ mạnh, trong khi khả năng điều tra sau sự cố phụ thuộc vào log.
-4. Ảnh hưởng nhiều account, region, tenant hoặc service.
-5. Đã xuất hiện sự cố, audit finding hoặc threat intelligence liên quan.
-6. Độ tuổi gap dài hơn chính sách và có khả năng bị bỏ quên.
+1. Involves **critical assets or sensitive data**.
+2. Covers behaviors with **high potential impact** and feasible access paths.
+3. Lacks strong preventive or compensating controls while post-incident forensics depend on logs.
+4. Affects multiple accounts, regions, tenants, or services.
+5. Connects to past incidents, audit findings, or relevant threat intelligence.
+6. Exceeds policy gap age and risks being neglected.
 
-Ví dụ, mất khả năng phát hiện **tắt audit logging của các account production** có thể cần khắc phục trước một detection ít ưu tiên ở môi trường sandbox. Nhưng “có control phòng ngừa” không tự động cho phép bỏ detection; yêu cầu phát hiện hoặc giám sát control còn tùy risk policy.
+For instance, losing detection for **disabling audit logging in production accounts** usually outranks a low-priority detection in a sandbox. Yet “having a preventive control” does not automatically waive detection; detection or control-monitoring mandates depend on risk policy.
 
-### 12.3. Mẫu hồ sơ detection gap
+### 12.3. Sample Detection Gap Record
 
 ```yaml
 gap_id: DET-GAP-EXAMPLE-021
@@ -557,26 +557,26 @@ retest_required: true
 status: open
 ```
 
-Mọi giá trị là **ví dụ**, không phải phát hiện thực. Khi không có telemetry hoặc test, hồ sơ phải nói “không xác minh được” thay vì đưa ra kết luận về sự hiện diện hay vắng mặt của hành vi xâm nhập.
+All values are **examples**, not real findings. When telemetry or tests are absent, records must state “unverifiable” rather than claiming presence or absence of intrusion.
 
-### 12.4. Trạng thái ngoại lệ và giảm phạm vi
+### 12.4. Exception Status and Scope Reduction
 
-Có những trường hợp một detector chưa thể triển khai: nguồn cloud không hỗ trợ event cần thiết, chi phí data events quá cao, hoặc bộ dữ liệu bị giới hạn theo quy định riêng tư. Khi đó chương trình có thể:
+Sometimes a detector cannot be deployed yet: a cloud source lacks the required event, data-event costs are prohibitive, or datasets face privacy restrictions. The program may then:
 
-- Chọn signal thay thế có ích nhưng ghi rõ **khả năng phát hiện yếu hơn**.
-- Áp dụng biện pháp phòng ngừa/bù trừ và tăng review thủ công.
-- Đặt owner, thời hạn, điều kiện xem lại và ghi rủi ro tồn dư.
-- Giới hạn kết luận assurance vào những hành vi có thể quan sát.
+- Select a useful substitute signal while documenting **weaker detection capability**.
+- Apply preventive/compensating controls and increase manual reviews.
+- Assign an owner, expiration, review conditions, and record residual risk.
+- Scope assurance conclusions strictly to observable behaviors.
 
-**Một ngoại lệ được phê duyệt không biến detection gap thành PASS.** Nên báo số gap còn tồn tại và accepted risk riêng. Nếu tài sản thực sự ngoài phạm vi, trạng thái *not applicable/out of scope* cần có cơ sở và người duyệt, không chỉ bỏ khỏi mẫu số để tăng tỷ lệ.
+**An approved exception does not turn a detection gap into PASS.** Report open gaps and accepted risks separately. If an asset is genuinely out of scope, *not applicable / out of scope* requires justification and approval—never drop it from the denominator just to inflate ratios.
 
-## 13. Detection-as-code và quản lý vòng đời quy tắc
+## 13. Detection-as-Code and Rule Lifecycle Management
 
-**Detection-as-code** quản lý quy tắc phát hiện như một artifact có version control, test và quá trình triển khai có thể truy vết. Nó hỗ trợ việc biết **rule nào đang chạy ở đâu, đã được ai review và dựa trên điều kiện nào**.
+**Detection-as-code** manages detection rules as version-controlled, tested, traceable deployment artifacts. It clarifies **which rule runs where, who reviewed it, and under what conditions**.
 
-### 13.1. Mẫu khai báo rule
+### 13.1. Sample Rule Declaration
 
-Đây là **pseudoconfiguration**, không phải schema chạy trực tiếp của SIEM:
+This is **pseudoconfiguration**, not a schema runnable directly in a SIEM:
 
 ```yaml
 id: DET-IAM-02
@@ -612,65 +612,65 @@ validation:
   environment: authorized_lab
 ```
 
-Các trường như `type` và `logic` chỉ mô tả mục tiêu. Từng nền tảng có query language, API cấu hình, nguồn telemetry và cơ chế scheduler/alert riêng; muốn dùng thật phải viết logic tương ứng và kiểm chứng mapping theo tài liệu của sản phẩm đang dùng.
+Fields like `type` and `logic` describe intent only. Platforms differ in query languages, config APIs, telemetry sources, and scheduler/alerting engines; real use requires writing platform-specific logic and verifying mappings against vendor documentation.
 
-### 13.2. Pull request và quality gate
+### 13.2. Pull Requests and Quality Gates
 
-Một thay đổi rule nên có:
+A rule change should include:
 
-1. **Lý do:** threat scenario/risk nào mới hoặc thay đổi; kỳ vọng tăng coverage ra sao?
-2. **Nguồn dữ liệu:** nguồn nào, field nào, schema version và pipeline cần cập nhật không?
-3. **Query/logic:** threshold, time window, grouping, suppression, exemptions.
-4. **Test fixtures:** positive, negative, boundary và failure cases.
-5. **Kết quả kiểm thử:** pass/fail, công cụ, commit, test run, log và alert.
-6. **Performance/cost:** truy vấn có mở rộng tải không, tần suất, retention và query scope.
-7. **Triển khai:** ai phê duyệt, rule revision, environment bindings và rollback plan.
-8. **Chủ sở hữu:** SOC, detection engineer và on-call contact.
+1. **Rationale:** which threat scenario/risk is new or updated, and expected coverage gain?
+2. **Data sources:** which sources, fields, schema versions, and pipeline updates are needed?
+3. **Query/logic:** thresholds, time windows, grouping, suppression, exemptions.
+4. **Test fixtures:** positive, negative, boundary, and failure cases.
+5. **Test outcomes:** pass/fail, tools, commits, test runs, logs, and alerts.
+6. **Performance/cost:** query scaling, frequency, retention, and query scope.
+7. **Deployment:** approvers, rule revision, environment bindings, and rollback plan.
+8. **Ownership:** SOC, detection engineer, and on-call contact.
 
-**Quality gate không nên chỉ dựa vào việc query biên dịch thành công.** Một query đúng cú pháp nhưng tham chiếu field không tồn tại hoặc dashboard index sai vẫn có thể không phát hiện được gì.
+**Quality gates must not rely solely on query compilation.** A syntactically valid query referencing a nonexistent field or wrong dashboard index still detects nothing.
 
-### 13.3. Ngăn thay đổi phá hỏng coverage
+### 13.3. Preventing Changes from Breaking Coverage
 
-Những thay đổi cần trigger retest:
+Changes that must trigger retesting:
 
-- Parser/field mapping, normalization và event transport.
-- Nâng phiên bản IdP, cloud API, agent, runtime hoặc log source.
-- Thay rule threshold, correlation logic, suppression hoặc time window.
-- Thay asset inventory, role taxonomy, môi trường hoặc access policy.
-- Thay routing, ownership, alert deduplication hoặc runbook.
-- Thêm/dừng một chức năng nghiệp vụ có threat scenario mới.
-- Điều chỉnh data retention hoặc sampling.
+- Parser/field mappings, normalization, and event transport.
+- IdP, cloud API, agent, runtime, or log source upgrades.
+- Rule threshold, correlation logic, suppression, or time window edits.
+- Asset inventory, role taxonomy, environment, or access policy changes.
+- Routing, ownership, alert deduplication, or runbook edits.
+- Adding/retiring a business feature introducing new threat scenarios.
+- Adjusting data retention or sampling.
 
-Một quy tắc từng được validated có thể chuyển sang **DEGRADED hoặc EXPIRED** khi các yếu tố trên thay đổi mà chưa được test lại. Cần lưu **last-tested revision** để không nhầm “rule đã được kiểm tra năm trước” với “rule hiện nay vẫn được bảo đảm”.
+A previously `VALIDATED` rule can shift to **DEGRADED or EXPIRED** when these factors change without retesting. Track **last-tested revision** so “tested last year” is never mistaken for “assured today”.
 
-### 13.4. Synthetic canary liên tục
+### 13.4. Continuous Synthetic Canaries
 
-Có thể đặt **canary** chạy định kỳ: hành vi an toàn tạo ra loại sự kiện đại diện, ghi test ID và kỳ vọng rule/routing tương ứng. Nếu không có alert trong thời gian cho phép, phát tín hiệu về **độ khỏe của detection**, không chỉ bỏ qua lần chạy.
+Periodic **canaries** can safely generate representative event types carrying test IDs expecting corresponding rule/routing signals. Missing alerts within deadlines signal **detection health degradation**, rather than silently skipping a run.
 
-Canary cần được đánh dấu rõ là **hoạt động kiểm thử có phép**, tránh analyst hiểu nhầm thành incident. Tuy vậy, nếu dùng allowlist để suppress toàn bộ canary, có thể khiến ta không biết rule thật đã hỏng. Một thiết kế hợp lý tạo alert tới kênh kiểm thử hoặc đo signal trước bước routing/suppression, có tiêu chí thời gian và quan sát độc lập.
+Canaries must be clearly marked as **authorized test activity** so analysts do not confuse them with real incidents. However, suppressing all canaries via allowlists can hide broken rules. A balanced design routes canary alerts to a dedicated test channel or measures signals prior to routing/suppression, with timing criteria and independent monitoring.
 
-Canary không thay thế bài test threat scenario đầy đủ: một event nhỏ không chứng minh detector xử lý được chuỗi tấn công thực có nhiều bước, tài sản hay biến thể.
+Canaries do not replace full threat-scenario testing: one small event does not prove a detector handles multi-step real attacks, varied assets, or technique variants.
 
-## 14. Bằng chứng Detection Coverage cho audit và assurance
+## 14. Detection Coverage Evidence for Audits and Assurance
 
-Bằng chứng phải giúp reviewer độc lập trả lời: **đã kiểm tra điều kiện gì, trên tài sản nào, khi nào, kết quả thực là gì và kết luận có giới hạn ra sao**.
+Evidence must let an independent reviewer verify: **what conditions were tested, on which assets, when, what actually happened, and what limits apply to the conclusion**.
 
-### 14.1. Evidence package tối thiểu
+### 14.1. Minimum Evidence Package
 
-| Nhóm | Thông tin cần giữ |
+| Category | Information to Retain |
 |---|---|
 | **Context** | Service, risk/control ID, threat scenario, asset, scope, owner |
-| **Environment/version** | Account, region, asset inventory snapshot, rule commit, parser/source version, thời điểm |
+| **Environment/version** | Account, region, asset inventory snapshot, rule commit, parser/source version, timestamp |
 | **Prerequisites** | Event sources, required fields, logging config, pipeline health, retention |
 | **Test design** | Positive/negative cases, preconditions, lab authorization, expected behavior |
-| **Execution** | Run ID, hành động thử được phép, timestamp, input/fixture, rollback |
-| **Raw & normalized events** | Event ID, bản đã khử nhạy cảm, field mapping và correlation |
-| **Detection output** | Rule evaluation, signal/alert ID, severity, data fields, timing |
-| **Routing & response** | Destination, ticket/on-call, acknowledgement, runbook khi thuộc phạm vi |
+| **Execution** | Run ID, authorized test action, timestamps, inputs/fixtures, rollback |
+| **Raw & normalized events** | Event ID, sanitized payloads, field mappings, and correlation |
+| **Detection output** | Rule evaluation, signal/alert ID, severity, data fields, timings |
+| **Routing & response** | Destination, ticket/on-call, acknowledgement, runbook when in scope |
 | **Assessment** | PASS/FAIL/INCOMPLETE, rationale, confidence, limitations, reviewer |
-| **Follow-up** | Gap/ticket, sửa đổi, revalidation, exception và expiry |
+| **Follow-up** | Gaps/tickets, fixes, revalidation, exceptions, and expirations |
 
-### 14.2. Ví dụ manifest cho một lần kiểm tra
+### 14.2. Example Manifest for a Verification Run
 
 ```yaml
 evidence_id: DET-EV-LAB-008
@@ -719,9 +719,9 @@ limitations:
   - "Only a subset of privileged grant actions tested"
 ```
 
-Đây là **manifest giả lập** để hướng dẫn cách tổ chức hồ sơ. Không được đưa ra con số độ trễ, alert ID, test PASS hoặc đánh giá rủi ro như thể đã quan sát được khi chưa thực hiện kiểm thử.
+This is a **synthetic manifest** guiding record structure. Never report latency numbers, alert IDs, PASS results, or risk evaluations as observed facts before running actual tests.
 
-### 14.3. Chuỗi truy vết control → finding → xử lý
+### 14.3. Traceability Chain: Control → Finding → Remediation
 
 ```text
 Risk R-IAM-02
@@ -736,176 +736,176 @@ Risk R-IAM-02
   → Retest run on new rule/parser/asset revision
 ```
 
-Một yêu cầu được xem là “đã có bằng chứng coverage” khi hồ sơ cho phép lần theo **từ yêu cầu đến kết quả quan sát thực**. Log screenshot một trang SIEM không có ID rule, event, môi trường, thời gian và diễn giải thường chưa đủ để reviewer xác nhận.
+A requirement counts as “coverage evidenced” when records let reviewers trace **from requirement to actual observed outcomes**. A screenshot of a single SIEM page lacking rule IDs, events, environment, timestamps, and interpretation rarely suffices for reviewer sign-off.
 
-### 14.4. Bảo vệ evidence và tính toàn vẹn
+### 14.4. Protecting Evidence and Integrity
 
-Log có thể chứa IP, user IDs, email, payload, URL, token hoặc dữ liệu cá nhân. Evidence package phải tuân thủ **phân loại, tối thiểu hóa dữ liệu, kiểm soát truy cập và retention**:
+Logs may include IPs, user IDs, emails, payloads, URLs, tokens, or personal data. Evidence packages must follow **classification, data minimization, access control, and retention**:
 
-- Dùng **principal/asset giả lập** khi thực hành; che credential và dữ liệu cá nhân.
-- Giữ bản gốc giới hạn quyền nếu chính sách cho phép; tạo bản đã khử nhạy cảm cho reviewer.
-- Ghi rõ bản nào được hash và thời điểm khử dữ liệu; kiểm soát sửa đổi và audit quyền đọc.
-- Tránh để attacker có quyền thay log hoặc report cũng có thể sửa luôn checksum đối chiếu.
-- Bảo vệ các rule, allowlist, detection thresholds và sự kiện điều tra nhạy cảm khỏi chia sẻ quá rộng; không coi việc “minh bạch với auditor” là lý do công khai mọi chi tiết.
+- Use **synthetic principals/assets** in exercises; mask credentials and personal data.
+- Restrict access to originals where policy allows retention; provide sanitized copies to reviewers.
+- Document which copy was hashed and when sanitization occurred; restrict edits and audit read access.
+- Ensure attackers able to alter logs or reports cannot simultaneously alter reference checksums.
+- Protect detection rules, allowlists, thresholds, and sensitive investigative events from over-sharing; “auditor transparency” is no excuse to publish every detail broadly.
 
-Một hash của evidence **chỉ hỗ trợ kiểm tra tính nhất quán** với giá trị tham chiếu; không tự chứng minh nguồn sinh event, tính đúng của parser hay độ tin cậy của phép thử. Các yếu tố đó phải được xác minh qua source, run metadata và quá trình review.
+An evidence hash **only verifies consistency** against a reference value; it does not prove event origin, parser correctness, or test trustworthiness. Those require checking sources, run metadata, and reviews.
 
-### 14.5. Assurance conclusion không được suy rộng
+### 14.5. Assurance Conclusions Must Not Overgeneralize
 
-Một cách viết phù hợp:
+An appropriate phrasing:
 
-> “Trong lab account `LAB_ACCOUNT_01`, rule `DET-IAM-02` revision X đã phát hiện hành vi cấp quyền đặc biệt theo testcase `IAM02-P1`, tạo alert và định tuyến thành công. Kết quả không xác nhận coverage cho các accounts production, các kiểu cấp quyền khác và trường hợp source audit mất kết nối.”
+> “In lab account `LAB_ACCOUNT_01`, rule `DET-IAM-02` revision X detected the privileged role grant per test case `IAM02-P1`, generated an alert, and routed successfully. Results do not confirm coverage for production accounts, other grant mechanisms, or audit-source disconnect scenarios.”
 
-Một cách viết không phù hợp: “Tất cả hành vi leo thang đặc quyền đã được phát hiện.” Từ một testcase đơn lẻ không thể kết luận điều đó.
+An inappropriate phrasing: “All privilege escalation behaviors are detected.” A single test case cannot justify such a claim.
 
-## 15. Giám sát sức khỏe của chính hệ thống phát hiện
+## 15. Monitoring the Health of the Detection System Itself
 
-Detection system cũng là một **tài sản cần giám sát**. Một điểm mù nguy hiểm là khi **không có alert vì telemetry đã hỏng**, chứ không phải vì hệ thống không có hoạt động đáng ngờ.
+The detection system is itself an **asset needing monitoring**. A dangerous blind spot occurs when **alerts vanish because telemetry broke**, rather than because suspicious activity ceased.
 
-### 15.1. Các điều kiện cần giám sát độc lập
+### 15.1. Conditions Requiring Independent Monitoring
 
-| Thành phần | Dấu hiệu cần phát hiện | Biện pháp giám sát |
+| Component | Indicator to Detect | Monitoring Measure |
 |---|---|---|
-| Collector / agent | Offline, không gửi dữ liệu, CPU/memory/queue bất thường | Heartbeat, freshness, inventory reconciliation |
-| Cloud audit integration | Thiếu quyền, logging disabled, account mới chưa onboard | Config compliance, event health, API error metrics |
-| Transport | Backlog kéo dài, retry tăng, data loss | Queue lag, dead-letter monitoring, transport errors |
-| Parser | Tỷ lệ lỗi parse, field null bất thường, schema shift | Contract check, null/type metrics, sample comparison |
-| Detection scheduler | Query không chạy, rule disabled, job timeout | Job health, run-history, expected execution windows |
-| Alert pipeline | Alert được tạo nhưng không gửi, ticket API lỗi | Delivery receipts, synthetic routing test |
-| Data retention | Dữ liệu bị xóa sớm hoặc index không thể tìm | Retention audit, query probe |
-| Time sync | Đồng hồ lệch, event time không hợp lý | Skew metric, source clock health |
+| Collector / agent | Offline, stopped sending, abnormal CPU/memory/queue | Heartbeats, freshness, inventory reconciliation |
+| Cloud audit integration | Missing rights, logging disabled, un-onboarded new account | Config compliance, event health, API error metrics |
+| Transport | Persistent backlog, rising retries, data loss | Queue lag, dead-letter monitoring, transport errors |
+| Parser | Parse error rate, abnormal nulls, schema shifts | Contract checks, null/type metrics, sample comparisons |
+| Detection scheduler | Queries not running, rules disabled, job timeouts | Job health, run history, expected execution windows |
+| Alert pipeline | Alerts created yet undelivered, ticket API errors | Delivery receipts, synthetic routing tests |
+| Data retention | Data purged early or unsearchable indexes | Retention audits, query probes |
+| Time sync | Clock skew, implausible `event_time` | Skew metrics, source clock health |
 
-**Nguyên tắc:** một lỗi ở detection engine chính không nên chỉ dựa vào rule của chính engine đó để được phát hiện. Có thể dùng monitor độc lập, watchdog, control plane audit, kiểm tra health từ hệ thống khác hoặc kênh dự phòng tùy kiến trúc và mức độ quan trọng.
+**Principle:** a failure in the primary detection engine should not rely solely on rules inside that same engine to be detected. Use independent monitors, watchdogs, control-plane audits, external health checks, or fallback channels based on architecture and criticality.
 
-### 15.2. Tín hiệu “không có event” phải có ngữ cảnh
+### 15.2. “No Events” Signals Require Context
 
-Zero events có thể là bình thường trong một hệ thống ít hoạt động. Muốn phát hiện **sự im lặng bất thường**, cần biết:
+Zero events can be normal in a low-activity system. Distinguishing **abnormal silence** requires knowing:
 
-- Nguồn nào có volume dự kiến và khoảng dao động hợp lệ?
-- Hệ thống có lịch bảo trì hoặc nguồn theo lô không?
-- Có sự kiện heartbeat/canary đáng lẽ phải xuất hiện không?
-- Có thay đổi trong inventory, agent, sampling hay log level?
-- Event source hoạt động nhưng collector lỗi, hay source thực sự không phát?
+- Which sources have expected volumes and valid variance ranges?
+- Does the system have maintenance schedules or batch sources?
+- Should periodic heartbeats/canaries have appeared?
+- Did inventories, agents, sampling, or log levels change?
+- Is the source running while the collector failed, or did the source genuinely emit nothing?
 
-Với hệ thống rủi ro cao, **positive evidence of telemetry health** (sự kiện test hoặc heartbeat đáng tin) hữu ích hơn việc chỉ không thấy lỗi trong dashboard.
+For high-risk systems, **positive evidence of telemetry health** (trusted heartbeats or test events) beats merely seeing zero errors on a dashboard.
 
-### 15.3. Chống làm sai lệch log
+### 15.3. Resisting Log Tampering
 
-Actor có quyền quản trị hoặc workload bị xâm nhập có thể tìm cách tắt log, đổi rule, giảm retention hoặc làm sai thời gian. Security assurance nên kiểm tra:
+Privileged actors or compromised workloads may try to disable logs, edit rules, shorten retention, or skew clocks. Security assurance should verify:
 
-1. Quyền thay đổi log configuration, detection rules và suppression có được hạn chế, audit không?
-2. Log có được gửi tới nơi lưu được bảo vệ khỏi chính actor bị theo dõi không?
-3. Có event hoặc cơ chế giám sát độc lập khi rule, collector hoặc pipeline bị tắt không?
-4. Có khả năng điều tra lịch sử thay đổi và khôi phục config được duyệt không?
+1. Are permissions to edit log configs, detection rules, and suppressions restricted and audited?
+2. Are logs shipped to storage protected from the very actors being monitored?
+3. Do independent events or monitors catch disabled rules, collectors, or pipelines?
+4. Can change history be investigated and approved configs restored?
 
-Không cần giả định hệ thống có thể phát hiện mọi kiểu log tampering. Quan trọng là mô tả **rủi ro tồn dư** nếu cùng một người có quyền sửa nguồn log, rule và bằng chứng kiểm tra.
+Do not assume a system detects every form of log tampering. What matters is documenting **residual risk** when the same person can alter log sources, rules, and test evidence.
 
-## 16. Vận hành detection coverage như một chương trình liên tục
+## 16. Operating Detection Coverage as a Continuous Program
 
-Coverage thay đổi theo rủi ro, kiến trúc, hệ thống thu thập và hành vi của đối tượng tấn công. Chỉ kiểm tra một lần lúc phát hành là không đủ để bảo đảm sau nhiều tháng.
+Coverage shifts with risks, architecture, collection pipelines, and adversary behavior. Testing once at release does not maintain assurance months later.
 
-### 16.1. Chu kỳ vận hành đề xuất
+### 16.1. Recommended Operational Cycle
 
 ```text
-1. Inventory tài sản và phân loại rủi ro.
-2. Cập nhật threat scenario và security requirement.
-3. Thiết kế use case, điều kiện phát hiện và telemetry contract.
-4. Triển khai source/collector/parser/rule theo change control.
-5. Test unit, integration và end-to-end có phép.
-6. Ghi evidence, coverage status, owner và validation time.
-7. Đo vận hành: data quality, detection delay, FP burden, routing.
-8. Tạo gap ticket cho FAIL / INCONCLUSIVE / UNTESTED.
-9. Sửa, kiểm tra lại và cập nhật runbook/exception.
-10. Rà soát định kỳ hoặc khi threat/asset/rule/schema thay đổi.
+1. Asset inventory and risk classification.
+2. Update threat scenarios and security requirements.
+3. Design use cases, detection conditions, and telemetry contracts.
+4. Deploy sources/collectors/parsers/rules under change control.
+5. Run authorized unit, integration, and end-to-end tests.
+6. Record evidence, coverage status, owners, and validation timestamps.
+7. Measure operations: data quality, detection delay, FP burden, routing.
+8. Open gap tickets for FAIL / INCONCLUSIVE / UNTESTED.
+9. Remediate, retest, and update runbooks/exceptions.
+10. Review periodically or when threats/assets/rules/schemas change.
 ```
 
-### 16.2. Gợi ý phân công trách nhiệm
+### 16.2. Suggested Responsibility Assignment
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Asset/service owner** | Cung cấp inventory, threat context, phạm vi và event semantics của ứng dụng |
-| **Platform/cloud team** | Audit source, agent/collector, quyền truy cập, logging configuration và pipeline |
-| **Detection engineering** | Logic rule, parser contract, test fixtures, versioning, quality gate |
-| **SOC / SecOps** | Alert triage, routing, runbook, phản hồi và feedback về noise/missed events |
-| **Threat intelligence / threat modeling** | Ưu tiên scenario, hành vi quan sát được và cập nhật giả định rủi ro |
-| **Security Assurance** | Định nghĩa tiêu chí coverage, xác minh evidence, gap status, quality review |
-| **Risk owner** | Phê duyệt ngoại lệ và rủi ro chưa xử lý trong thẩm quyền |
-| **Audit / compliance** | Kiểm tra traceability, phạm vi, bằng chứng, quyết định và follow-up |
+| **Asset/service owner** | Supplies inventory, threat context, scope, and app event semantics |
+| **Platform/cloud team** | Audit sources, agents/collectors, access rights, logging configs, and pipelines |
+| **Detection engineering** | Rule logic, parser contracts, test fixtures, versioning, quality gates |
+| **SOC / SecOps** | Alert triage, routing, runbooks, response, and feedback on noise/misses |
+| **Threat intelligence / threat modeling** | Prioritizes scenarios, observable behaviors, and risk assumptions |
+| **Security Assurance** | Defines coverage criteria, verifies evidence, tracks gap status, quality reviews |
+| **Risk owner** | Approves exceptions and unmitigated risks within authority |
+| **Audit / compliance** | Audits traceability, scope, evidence, decisions, and follow-ups |
 
-Một use case không có **detection owner** và **response owner** sẽ dễ bị bỏ quên sau khi nhân sự hoặc hạ tầng thay đổi. Nên có cơ chế chuyển giao khi rule thay đổi nhóm phụ trách.
+A use case without a **detection owner** and **response owner** easily gets forgotten after staff or infrastructure changes. Establish handoff procedures whenever rule ownership shifts.
 
-### 16.3. Mức dịch vụ cho detection
+### 16.3. Detection Service Levels
 
-Không phải mọi threat scenario đều cần cùng một thời gian phát hiện. Tổ chức có thể đặt **SLO** theo mức rủi ro, ví dụ:
+Not every threat scenario demands identical detection speed. Organizations can define risk-based **SLOs**, for example:
 
-- Với một control rất quan trọng, mục tiêu theo dõi có thể là alert được tạo trong vài phút sau event, và routing thành công theo thời gian quy định của on-call.
-- Với hành vi điều tra định kỳ, cửa sổ hàng giờ có thể phù hợp hơn nếu rủi ro và khả năng phản ứng cho phép.
-- Với một batch source có độ trễ cố hữu, tiêu chí cần phản ánh giới hạn kỹ thuật thực tế, chứ không ghi SLO vài giây mà không có đường đo.
+- For critical controls, target alert creation within minutes of an event and routing within on-call response limits.
+- For periodic investigative behaviors, hourly windows may fit if risk and response capacity permit.
+- For inherently delayed batch sources, criteria must reflect real technical limits rather than citing seconds-level SLOs without measurement paths.
 
-SLO phải mô tả **điểm bắt đầu/kết thúc đo, percentile, scope, cách xử lý test timeout và trường hợp hệ thống xuống cấp**. Ví dụ một alert sinh sau 45 phút không được tính như “đạt dưới 5 phút” chỉ vì detection engine xử lý trong 2 giây sau khi ingest.
+SLOs must specify **measurement start/end points, percentiles, scope, test timeout handling, and degraded-system behavior**. For example, an alert generated after 45 minutes cannot count as “under 5 minutes” merely because the rule engine ran in 2 seconds post-ingest.
 
-### 16.4. Bằng chứng bị hết hiệu lực khi nào?
+### 16.4. When Does Evidence Expire?
 
-Một kết quả `VALIDATED` cần được xem xét lại khi:
+A `VALIDATED` status must be re-evaluated when:
 
-- Thêm tài sản mới, account, region, tenant hoặc nguồn event mới.
-- Parser/schema đổi, log level và retention thay đổi.
-- Rule threshold/suppression hoặc correlation logic được điều chỉnh.
-- Chuyển nền tảng SIEM hoặc thay alert routing.
-- Threat model cho thấy đường tấn công mới chưa test.
-- Test evidence quá cũ theo lịch chính sách.
-- Incident hoặc purple-team exercise cho thấy detector bỏ lỡ trường hợp thuộc scope.
+- New assets, accounts, regions, tenants, or event sources are added.
+- Parsers/schemas, log levels, or retention change.
+- Rule thresholds/suppressions or correlation logic are adjusted.
+- SIEM platforms migrate or alert routing changes.
+- Threat models reveal untested attack paths.
+- Test evidence ages past policy limits.
+- Incidents or purple-team exercises reveal missed in-scope cases.
 
-Không nhất thiết phải chạy lại toàn bộ bài test ngay sau mọi thay đổi nhỏ; có thể dùng **impact analysis** để chọn test phù hợp. Tuy vậy, hồ sơ phải ghi phần nào của coverage tiếp tục có hiệu lực và phần nào đã chuyển sang pending revalidation.
+Every minor change does not require re-running every test; use **impact analysis** to select appropriate tests. Still, records must track which coverage remains valid versus pending revalidation.
 
-## 17. Bài thực hành: thiết kế và xác minh detection coverage
+## 17. Practical Exercise: Designing and Verifying Detection Coverage
 
-**Bối cảnh:** nhóm Security Assurance đang đánh giá khả năng phát hiện cho một dịch vụ quản lý đơn hàng dùng cloud IAM, IdP, API và object storage. Có một SIEM/lab được phép thử; đội vận hành cung cấp source inventory, event schema, một detector thử và kênh alert sandbox.
+**Context:** the Security Assurance team is evaluating detection capability for an order-management service using cloud IAM, IdP, APIs, and object storage. An authorized test SIEM/lab is available; operations supplies a source inventory, event schemas, a test detector, and a sandbox alert channel.
 
-### 17.1. Phần A — Thiết kế coverage
+### 17.1. Part A — Designing Coverage
 
-1. Chọn **ba threat scenarios** ưu tiên từ IAM privilege change, authentication anomaly, data export, disabling audit logs hoặc unauthorized deployment.
-2. Với mỗi scenario, xác định security requirement, owner, asset và môi trường trong scope.
-3. Tạo ma trận **scenario × asset/role/source**, nêu rõ tổ hợp áp dụng và không áp dụng.
-4. Xác định **required event fields** và nguồn đáng tin để lấy principal, target, outcome, timestamp.
-5. Chọn cách đo: scenario-level coverage hoặc asset-scenario coverage; công bố mẫu số trước khi thực hiện.
+1. Choose **three priority threat scenarios** from IAM privilege changes, authentication anomalies, data exports, disabling audit logs, or unauthorized deployments.
+2. For each scenario, define security requirement, owner, assets, and in-scope environments.
+3. Build a **scenario × asset/role/source** matrix specifying applicable and non-applicable combinations.
+4. Identify **required event fields** and trusted sources for principal, target, outcome, and timestamp.
+5. Pick a measurement model: scenario-level coverage or asset-scenario coverage; publish the denominator before executing.
 
-### 17.2. Phần B — Viết test
+### 17.2. Part B — Writing Tests
 
-1. Soạn một **positive case** tạo tín hiệu cần phát hiện bằng synthetic event hoặc hành vi vô hại trong lab.
-2. Soạn ít nhất hai **negative cases**: hoạt động hợp lệ và sự kiện không thỏa điều kiện.
-3. Thêm một **failure case** như missing field, collector lỗi hoặc alert routing sai.
-4. Mô tả injection point: raw source, collector, normalized index hoặc rule engine. Ghi rõ lớp nào được kiểm và lớp nào bị bỏ qua.
-5. Xác định expected output của **detector** và của **alert delivery** riêng.
-6. Xác định thời hạn SLO, cách đo `t0`, `t1`, `t2` và `t3`, và điều kiện timeout.
+1. Draft a **positive case** producing the target signal via synthetic events or harmless lab behavior.
+2. Draft at least two **negative cases**: legitimate activity and events failing conditions.
+3. Add a **failure case** such as missing field, collector outage, or broken alert routing.
+4. Specify injection point: raw source, collector, normalized index, or rule engine. Clarify which layers are tested versus bypassed.
+5. Define expected outputs separately for the **detector** and **alert delivery**.
+6. Specify SLO deadlines, how `t0`, `t1`, `t2`, and `t3` are measured, and timeout conditions.
 
-### 17.3. Phần C — Thu bằng chứng
+### 17.3. Part C — Collecting Evidence
 
-1. Chạy test trong môi trường đã được ủy quyền, ghi source ID, actor test và thời gian.
-2. Tìm raw event, normalized event, rule evaluation, alert và ticket/đích routing.
-3. Gắn evidence vào một run ID, rule revision, parser revision và account/resource ID.
-4. Ghi kết quả `PASS`, `FAIL` hoặc `INCOMPLETE` cho từng phép thử, kèm lý do.
-5. Nếu detector không alert, phân tích theo từng chặng để xác định nguyên nhân, **không mặc định** là false negative của rule.
-6. Tạo ít nhất một detection gap ticket có owner, priority, target condition và retest criteria.
+1. Run tests in the authorized environment; record source ID, test actor, and timestamps.
+2. Locate raw events, normalized events, rule evaluations, alerts, and tickets/routing targets.
+3. Tie evidence to a run ID, rule revision, parser revision, and account/resource ID.
+4. Record `PASS`, `FAIL`, or `INCOMPLETE` for each check with justification.
+5. If the detector stays silent, trace hop by hop to pinpoint the root cause—**never assume** a rule false negative automatically.
+6. Create at least one detection gap ticket with owner, priority, target condition, and retest criteria.
 
-### 17.4. Phần D — Tính và diễn giải coverage
+### 17.4. Part D — Calculating and Interpreting Coverage
 
-Giả sử nhóm định nghĩa 12 đơn vị (scenario × asset) có yêu cầu được kiểm:
+Suppose the team defines 12 required (scenario × asset) units to verify:
 
-- 7 đơn vị có evidence PASS còn hiệu lực.
-- 2 đơn vị FAIL.
-- 1 đơn vị INCOMPLETE vì thiếu log.
-- 2 đơn vị chưa được test.
+- 7 units have valid PASS evidence.
+- 2 units FAIL.
+- 1 unit is INCOMPLETE due to missing logs.
+- 2 units are untested.
 
-Tỷ lệ validated coverage trong scope là:
+Validated coverage within scope is:
 
 \[
 \frac{7}{12}\times100\%\approx58.33\%
 \]
 
-Báo cáo cần nêu **7 PASS / 2 FAIL / 1 INCOMPLETE / 2 UNTESTED**, không chỉ làm tròn thành “58% phát hiện tấn công”. Sau khi sửa nguồn log và retest, đánh giá lại bằng cùng mẫu số hoặc ghi rõ nếu scope thay đổi.
+Reports must state **7 PASS / 2 FAIL / 1 INCOMPLETE / 2 UNTESTED**, rather than rounding to “58% of attacks detected”. After fixing the log source and retesting, re-evaluate using the same denominator or note scope changes explicitly.
 
-### 17.5. Worksheet nộp bài
+### 17.5. Submission Worksheet
 
 ```markdown
 # Detection Coverage Assessment
@@ -936,33 +936,33 @@ Remediation and revalidation criteria:
 Reviewers and risk acceptance (if applicable):
 ```
 
-**Tiêu chí đạt:** học viên trình bày được threat-to-detection map và detection-to-telemetry map, xác định mẫu số chính xác, kiểm tra đối chứng và failure cases, lưu được chuỗi event → rule → alert → routing, phân loại khoảng trống theo đúng nguyên nhân và giới hạn kết luận.
+**Pass criteria:** learners present threat-to-detection and detection-to-telemetry maps, accurate denominators, control and failure tests, full `event → rule → alert → routing` chains, accurate root-cause gap classifications, and scoped conclusions.
 
-## 18. Những sai lầm phổ biến và cách tránh
+## 18. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Vì sao sai | Cách cải thiện |
+| Mistake | Why It Is Wrong | Improvement |
 |---|---|---|
-| Đếm số rule đang bật làm detection coverage | Rule có thể trùng nhau, sai scope hoặc không phát hiện thật | Đo theo scenario/asset và bằng chứng validation |
-| Có log nghĩa là có detection | Có thể thiếu parser, field hoặc use case | Kiểm tra pipeline và logic alert |
-| Mapping ATT&CK bằng tag rồi gọi là đã bao phủ | Một technique có nhiều biến thể và đường thực thi | Có test case và scope cho từng mapping quan trọng |
-| Chỉ test trên synthetic event được đưa thẳng vào SIEM | Bỏ qua event generation và collector thực | Bổ sung end-to-end test trên tài sản được phép |
-| Chỉ test positive case | Rule có thể bắn alert cho mọi thứ | Negative/boundary tests, đo FP burden |
-| Chỉ test negative case | Không chứng minh rule bắt đúng rủi ro | Có positive control tạo event/signal hợp lệ |
-| Gán lỗi event thiếu cho false negative của rule | Nguyên nhân có thể ở collection/parser | Chẩn đoán theo từng chặng |
-| Chỉ đo latency sau ingestion | Bỏ qua thời gian log được chuyển đến SIEM | Đo từ source event đến alert và routing |
-| Coi thiếu alert là không có tấn công | Telemetry có thể hỏng hoặc chưa bao phủ | Health monitoring và báo coverage gap |
-| Rule mới deploy chưa test nhưng đánh PASS | Không có bằng chứng hành vi | Giữ DEPLOYED_UNTESTED đến khi validation |
-| Dùng suppression rộng để giảm false positive | Tăng nguy cơ bỏ sót tấn công | Suppress theo scope hẹp, có expiry và test |
-| Một test PASS suy rộng ra toàn bộ region/tenant | Biến thể và asset chưa được kiểm | Kết luận đúng actor, action, asset, môi trường |
-| Không ghi policy/rule/parser revision | Không biết test thuộc phiên bản nào | Gắn evidence với revision và trigger retest |
-| Một tỷ lệ phần trăm không có mẫu số | Che mất tài sản và threat chưa test | Công bố test universe, PASS/FAIL/INCOMPLETE/UNTESTED |
-| Điều chỉnh coverage bằng loại tài sản khó test | Báo cáo đẹp nhưng rủi ro còn tồn tại | Quản lý ngoại lệ và phê duyệt scope rõ |
-| Log chứa token/password được đưa vào báo cáo | Sinh rủi ro lộ dữ liệu | Redact, data minimization, access control |
-| Coi alert delivery là tương đương incident response | SOC có thể chưa nhận/trả lời/điều tra | Kiểm tra routing, runbook và acknowledgement riêng |
-| Không giám sát hệ thống phát hiện | Khi pipeline hỏng sẽ không có tín hiệu | Canary, independent health và gap alert |
+| Counting enabled rules as detection coverage | Rules may overlap, target wrong scope, or miss real events | Measure by scenario/asset with validation evidence |
+| Assuming logs mean detection exists | Parsers, fields, or use cases may be missing | Verify pipelines and alert logic |
+| Tagging ATT&CK and claiming full coverage | One technique has many variants and execution paths | Write test cases and scopes per critical mapping |
+| Testing only synthetic events injected directly into SIEM | Bypasses real event generation and collectors | Add end-to-end tests on authorized assets |
+| Running only positive tests | Rules may fire alerts on everything | Add negative/boundary tests; measure FP burden |
+| Running only negative tests | Fails to prove rules catch real risks | Include positive controls emitting valid signals/events |
+| Blaming missing-event errors on rule false negatives | Cause may lie in collection or parsing | Diagnose hop by hop |
+| Measuring latency only after ingestion | Ignores shipping time to the SIEM | Measure from source event through alert and routing |
+| Treating no alerts as no attacks | Telemetry may be broken or unmapped | Monitor health and report coverage gaps |
+| Marking newly deployed untested rules PASS | No behavioral evidence exists | Keep DEPLOYED_UNTESTED until validated |
+| Using broad suppressions to cut false positives | Increases risk of missing attacks | Scope narrowly with expirations and tests |
+| Extrapolating one PASS test to all regions/tenants | Untested variants and assets remain unverified | Scope conclusions to tested actor, action, asset, environment |
+| Omitting policy/rule/parser revisions | Unclear which version passed testing | Tie evidence to revisions and trigger retests |
+| Reporting a percentage without a denominator | Hides untested assets and threats | Publish test universe and PASS/FAIL/INCOMPLETE/UNTESTED |
+| Gaming coverage by dropping hard-to-test assets | Looks good on paper while risk remains | Manage exceptions with explicit scope approvals |
+| Putting tokens/passwords into reports | Creates data exposure risk | Redact, minimize data, enforce access controls |
+| Equating alert delivery with incident response | SOC may miss, ignore, or fail to investigate | Test routing, runbooks, and acknowledgements separately |
+| Not monitoring the detection system itself | Broken pipelines produce silent dashboards | Use canaries, independent health checks, and gap alerts |
 
-## 19. Tổng kết
+## 19. Summary
 
-**Detection coverage** không phải số lượng log hay rule, mà là mức độ có **bằng chứng đáng tin** rằng hệ thống có thể quan sát và phát hiện các hành vi đe dọa đã được xác định trong một phạm vi tài sản và điều kiện cụ thể. Chuỗi này bao gồm **threat scenario → security requirement → telemetry source → collection/schema → detection logic → signal/alert → routing/response → evidence → remediation/retest**.
+**Detection coverage** is not log or rule counts, but the extent of **trustworthy evidence** that a system observes and detects defined threat behaviors across specific assets and conditions. This chain runs **threat scenario → security requirement → telemetry source → collection/schema → detection logic → signal/alert → routing/response → evidence → remediation/retest**.
 
-Đối với **SECURITY_SECURITY_ASSURANCE**, một kết luận có giá trị cần công bố **mẫu số coverage, phương pháp thử, rule và source revision, thời điểm, kết quả kiểm chứng và những phần chưa đánh giá**. Chương trình bảo đảm liên tục phải theo dõi sức khỏe telemetry, tình trạng detection gaps, false positives/false negatives trong bộ test, độ trễ và chất lượng phản ứng; khi hệ thống hoặc rủi ro đổi, phải cập nhật logic và kiểm chứng lại. **Bằng chứng về giới hạn của detection cũng quan trọng như bằng chứng về một rule đã phát hiện thành công**, vì nó giúp quyết định an ninh trung thực và có thể kiểm tra.
+For **SECURITY_SECURITY_ASSURANCE**, a valid conclusion publishes **coverage denominators, test methods, rule and source revisions, timestamps, verification results, and unassessed gaps**. Continuous assurance monitors telemetry health, detection gaps, test false positives/negatives, latency, and response quality; whenever systems or risks change, logic must be updated and re-verified. **Evidence of detection limitations is just as vital as evidence of a successful detection**, enabling honest and auditable security decisions.

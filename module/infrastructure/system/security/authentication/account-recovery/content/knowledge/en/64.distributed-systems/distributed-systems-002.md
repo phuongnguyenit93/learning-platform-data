@@ -1,48 +1,48 @@
-# Idempotent distributed commands — Lệnh phân tán có tính lặp an toàn
+# Idempotent distributed commands
 
-## 1. Retry một lệnh khôi phục có thể gây ra điều gì?
+## 1. What can retrying a recovery command cause?
 
-Trong một luồng khôi phục tài khoản, client, API gateway, worker hoặc bộ điều phối đều có thể thử gửi lại khi không nhận được phản hồi. Lời gọi trước có thể chưa tới dịch vụ đích, đang xử lý hoặc đã commit nhưng phản hồi bị mất. Bên gọi thường không thể phân biệt những trường hợp này chỉ từ một lỗi timeout.
+In an account recovery flow, a client, API gateway, worker, or coordinator may all retry sending a request when no response is received. The previous call might not have reached the target service, might still be processing, or might have committed with the response lost. The caller typically cannot distinguish these cases from a timeout error alone.
 
-Nếu mỗi lần nhận lệnh đều thực hiện lại, hệ thống có thể đổi credential nhiều lần, cấp nhiều quyền đăng ký MFA, tạo nhiều bộ recovery code hoặc gửi các liên kết bảo mật khác nhau. Những tác động này đặc biệt nguy hiểm khi quyền ban đầu chỉ cho phép một hành động.
+If every received command executes again, the system could change credentials multiple times, issue multiple MFA enrollments, generate multiple sets of recovery codes, or send different security links. These effects are especially dangerous when the original grant only permits a single action.
 
-**Idempotent distributed commands** là thiết kế để việc gửi lại cùng một ý định nghiệp vụ không tạo thêm tác động ngoài contract đã định nghĩa. Hệ thống nhận diện lệnh, ràng buộc nội dung và trả lại trạng thái phù hợp của thao tác đã có thay vì tự tạo thao tác mới.
+**Idempotent distributed commands** is a design ensuring that resending the same business intent does not create additional effects outside the defined contract. The system identifies the command, binds its content, and returns the appropriate state of the existing operation rather than creating a new one.
 
-Đối với `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, mục tiêu là bảo vệ các hành động đặt lại mật khẩu, đăng ký lại MFA, thay passkey hoặc thiết bị xác thực, đồng thời giữ nguyên các điều kiện về danh tính, rủi ro, token dùng một lần và kiểm soát phiên.
+For `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, the goal is to protect actions such as resetting a password, re-enrolling MFA, or replacing a passkey or authentication device, while preserving conditions around identity, risk, single-use tokens, and session controls.
 
-### Ví dụ mở đầu
+### Opening example
 
-Người dùng gửi lệnh đặt mật khẩu mới với key `recovery-command-demo-19`. Backend đã đổi mật khẩu và tiêu thụ quyền khôi phục, nhưng kết nối bị ngắt trước khi trả kết quả. Người dùng nhấn lại nút hoàn tất.
+A user submits a command to set a new password with key `recovery-command-demo-19`. The backend changes the password and consumes the recovery grant, but the connection drops before returning the result. The user clicks the complete button again.
 
-Kết quả mong muốn là tìm lại operation đã commit và trả trạng thái được phép xem. Backend không nên coi token đã dùng là lý do tự mở lại quyền, cũng không nên tạo thêm một lần thay đổi credential chỉ vì lời gọi thứ hai có mặt.
+The desired outcome is to look up the committed operation and return the viewable status. The backend should neither treat the used token as a reason to reopen the grant, nor perform another credential change just because a second call arrived.
 
-## 2. Định nghĩa tính lặp an toàn theo tác động nghiệp vụ
+## 2. Define idempotency by business effect
 
-Ở mức khái niệm, một thao tác có tính idempotent nếu áp dụng lại cùng thao tác không làm thay đổi kết quả nghiệp vụ thêm lần nữa sau lần áp dụng đầu tiên.
+Conceptually, an operation is idempotent if applying the same operation again does not further alter the business outcome after the first application.
 
 ```text
 apply(command)
 apply(the same command again)
-    → một tác động nghiệp vụ được ghi nhận theo contract
+    → one business effect recorded per contract
 ```
 
-Điều này không có nghĩa mọi chi tiết kỹ thuật phải giống hệt nhau. Lần gọi lại có thể tạo thêm log truy cập hoặc một bản ghi attempt, nhưng không được tiêu thụ thêm quyền hay cấp thêm credential ngoài phạm vi đã cho phép.
+This does not mean every technical detail must be identical. A repeat call may create an additional access log or attempt record, but it must not consume another grant or issue additional credentials beyond the permitted scope.
 
-Phân biệt các khái niệm:
+Distinguish the concepts:
 
-| Khái niệm | Ý nghĩa | Giới hạn |
+| Concept | Meaning | Limitation |
 |---|---|---|
-| Tính xác định | Cùng đầu vào cho cùng kết quả tính toán theo điều kiện đã xác định | Không tự ngăn một tác dụng phụ bị thực hiện nhiều lần |
-| Phát hiện trùng | Nhận ra hai lần giao có cùng định danh | Chưa bảo đảm thay đổi nghiệp vụ và bản ghi chống trùng được lưu nhất quán |
-| Idempotency | Cùng lệnh được xử lý lại mà không tăng tác động ngoài contract | Cần phạm vi, nội dung và trạng thái bền vững phù hợp |
-| Dùng một lần | Một quyền chỉ cho phép một lần thực thi được chấp nhận | Không tự giúp client tìm lại kết quả khi mất phản hồi |
-| Giao đúng một lần | Một thuộc tính của cơ chế giao hoặc xử lý trong phạm vi cụ thể | Không mặc nhiên bao phủ mọi tác dụng phụ ở dịch vụ khác |
+| Determinism | Same inputs produce the same computed output under defined conditions | Does not by itself prevent a side effect from executing multiple times |
+| Duplicate detection | Recognizing two deliveries with the same identifier | Does not ensure business change and deduplication record are stored consistently |
+| Idempotency | Same command reprocessed without increasing effects beyond contract | Requires appropriate scope, content binding, and durable state |
+| Single-use | A grant allows only one accepted execution | Does not automatically help the client retrieve results when a response is lost |
+| Exactly-once delivery | A property of a delivery or processing mechanism within a specific scope | Does not implicitly cover all side effects in other services |
 
-Ví dụ, lệnh “đặt email liên hệ thành X” có vẻ lặp an toàn về giá trị cuối, nhưng mỗi lần chạy có thể phát thêm token, gửi thêm thông báo hoặc kích hoạt thay đổi phiên. Cần xét toàn bộ tác động bảo mật, không chỉ giá trị một cột.
+For example, a command to "set contact email to X" might look idempotent in terms of final column value, yet each run could emit additional tokens, send extra notifications, or trigger session changes. All security effects must be considered, not just a single column's value.
 
-## 3. Định danh một ý định nghiệp vụ
+## 3. Identify a business intent
 
-Một lệnh nhạy cảm nên có định danh ổn định được dùng xuyên các lần retry. Các trường minh họa:
+A sensitive command should carry a stable identifier used across retries. Illustrative fields:
 
 ```text
 commandId
@@ -60,64 +60,64 @@ createdAt
 executionDeadline
 ```
 
-`commandId` hoặc idempotency key nhận diện ý định nghiệp vụ. `attemptId` nếu có chỉ nhận diện một lần gửi hoặc lần thực thi kỹ thuật. Retry không được tạo command mới chỉ để làm cho mỗi attempt có ID khác nhau.
+`commandId` or the idempotency key identifies the business intent. `attemptId`, if present, only identifies a technical send or execution attempt. Retries must not create a new command just to give each attempt a different ID.
 
-Một người dùng chủ động thực hiện một hành động mới có thể cần command mới, nhưng command mới vẫn phải có quyền hợp lệ. Đổi key không được trở thành cách vượt giới hạn một lần sử dụng của cùng recovery grant.
+A user intentionally performing a new action may require a new command, but that new command must still hold a valid grant. Changing the key must not become a way to bypass the single-use limit of the same recovery grant.
 
-### Phạm vi của key
+### Key scoping
 
-Một ràng buộc duy nhất minh họa:
+An illustrative uniqueness constraint:
 
 ```text
 (tenantId, initiatorScope, commandType, idempotencyKey)
 ```
 
-Phạm vi này giúp ngăn trả nhầm kết quả giữa tenant hoặc người khởi tạo khác nhau. Nội dung target và hành động cần được đưa vào phép kiểm tra nội dung để phát hiện cùng key bị dùng cho tài khoản hoặc yêu cầu khác.
+This scope prevents mistakenly returning results across different tenants or initiators. The target and action content must be included in content verification to detect the same key being used for another account or request.
 
-Nếu lệnh được chuyển qua nhiều dịch vụ, danh tính khởi tạo cần được truyền theo một cơ chế có thẩm quyền. Không lấy trường `initiatorScope` tự khai từ payload làm bằng chứng rằng người gửi được phép dùng kết quả của người khác.
+If the command passes through multiple services, the initiator identity must be propagated through an authoritative mechanism. Do not take a self-declared `initiatorScope` field from the payload as proof that the sender is allowed to read someone else's result.
 
-## 4. Ràng buộc key với nội dung, không chỉ với thời gian
+## 4. Bind the key to content, not just time
 
-Khi đã có operation tương ứng với một key, backend cần kiểm tra lần gọi mới có cùng nội dung nghiệp vụ hay không.
+When an operation already exists for a key, the backend must verify whether the new call has the same business content.
 
 ```text
-Cùng phạm vi + cùng key + cùng nội dung
-    → tra cứu hoặc tiếp tục operation đã có
+Same scope + same key + same content
+    → look up or continue existing operation
 
-Cùng phạm vi + cùng key + khác nội dung
-    → xung đột, không ghi đè operation cũ
+Same scope + same key + different content
+    → conflict; do not overwrite old operation
 ```
 
-Nội dung cần so sánh có thể gồm tài khoản, yêu cầu, phiên bản, loại hành động, grant và payload liên quan. Không chỉ so sánh email hoặc một trường `action` chung chung.
+Content to compare may include account, request, version, action type, grant, and related payload. Do not compare only an email or a generic `action` field.
 
-Việc chuẩn hóa phải có quy tắc ổn định. Không tùy ý bỏ qua các trường ảnh hưởng bảo mật như đích nhận kết quả hoặc phương thức xác thực cần đăng ký. Nếu dùng fingerprint, cần lưu phiên bản phương pháp để có thể kiểm tra đúng về sau.
+Canonicalization must follow stable rules. Do not arbitrarily ignore security-relevant fields such as the target destination or authentication method to enroll. If using a fingerprint, store the method version so it can be verified accurately later.
 
-### Đặc biệt cẩn thận với mật khẩu và bí mật
+### Special care with passwords and secrets
 
-Không lưu payload thô của lệnh đặt mật khẩu vào bảng idempotency hoặc log. Cũng không mặc định băm mật khẩu bằng một hàm băm nhanh rồi lưu công khai là cách an toàn để so sánh các lần retry; giá trị đó có thể tạo thêm dữ liệu hữu ích cho việc đoán bí mật.
+Do not store the raw payload of a password-setting command in an idempotency table or logs. Also do not assume hashing a password with a fast hash function and storing it openly is a safe way to compare retries; that value can provide material helpful for guessing secrets.
 
-Một thiết kế có thể dùng tham chiếu payload bất biến đã được bảo vệ hoặc một cơ chế fingerprint phía máy chủ được bảo vệ theo mô hình đe dọa, có quản lý khóa và quyền truy cập phù hợp. Cần tránh trả fingerprint hoặc dữ liệu bí mật cho client khi báo xung đột.
+A design may use a protected immutable payload reference or a server-side fingerprint mechanism protected according to the threat model, with proper key management and access control. Avoid returning the fingerprint or secret data to the client when reporting a conflict.
 
-Quá trình lưu credential chính thức vẫn phải dùng cơ chế bảo vệ credential của hệ thống. Fingerprint phục vụ idempotency không thay thế việc băm mật khẩu hoặc quản lý bí mật xác thực đúng cách.
+Official credential storage must still use the system's credential protection mechanism. An idempotency fingerprint does not replace proper password hashing or authentication secret management.
 
-## 5. Idempotency key không phải thông tin xác thực
+## 5. An idempotency key is not an authentication credential
 
-Một key có thể khó đoán nhưng biết key không đồng nghĩa có quyền thực hiện lệnh hoặc xem kết quả.
+A key may be hard to guess, yet knowing the key does not mean having permission to execute the command or view the result.
 
-Mỗi lời gọi cần đi qua các kiểm tra xác thực và phân quyền phù hợp trước khi trả dữ liệu của operation. Nếu người gọi đã mất quyền, backend không nên trả kết quả nhạy cảm chỉ vì họ gửi đúng key của một thao tác trước đây.
+Every call must pass appropriate authentication and authorization checks before returning operation data. If the caller has lost permission, the backend should not return sensitive results simply because they sent the right key from a previous operation.
 
-Cần phân biệt hai đường:
+Distinguish two paths:
 
-- **Thực hiện hành động mới:** phải đáp ứng điều kiện cấp quyền và thực thi hiện hành theo contract.
-- **Tra cứu kết quả đã commit:** không lặp hành động, nhưng vẫn phải được phép xem trạng thái hoặc dữ liệu trả về.
+- **Execute a new action:** must satisfy current authorization and execution conditions per contract.
+- **Look up a committed result:** does not repeat the action, but must still be permitted to view the status or returned data.
 
-Một quyền khôi phục đã được tiêu thụ có thể không còn cho phép hành động mới. Nếu client mất phản hồi, hệ thống cần một cơ chế tra cứu kết quả được ràng buộc an toàn, chẳng hạn ngữ cảnh giao dịch hạn chế hoặc quyền xem operation được thiết kế riêng. Không mở lại grant để làm cho retry hoạt động.
+A consumed recovery grant may no longer permit a new action. If the client loses the response, the system needs a securely bounded lookup mechanism, such as a restricted transaction context or a dedicated operation-viewing permission. Do not reopen the grant to make retries work.
 
-Không tái sử dụng token hành động như một bearer token đọc được mọi kết quả vô thời hạn. Phạm vi, thời hạn và mức nhạy cảm của đường tra cứu phải được định nghĩa rõ.
+Do not reuse an action token as an indefinite bearer token capable of reading every result. Scope, expiration, and sensitivity of the lookup path must be clearly defined.
 
-## 6. Mô hình trạng thái của operation
+## 6. Operation state model
 
-Một mô hình minh họa có thể gồm:
+An illustrative model may include:
 
 ```text
 RECEIVED
@@ -127,78 +127,78 @@ RECEIVED
         └─ OUTCOME_UNKNOWN
 ```
 
-Các nhánh trên không có nghĩa mọi trạng thái đều được chuyển tùy ý. Cần định nghĩa các chuyển trạng thái cho từng loại lệnh.
+These branches do not mean every state can transition arbitrarily. State transitions must be defined for each command type.
 
-| Trạng thái | Ý nghĩa | Cách xử lý lời gọi lại |
+| State | Meaning | How to handle repeat calls |
 |---|---|---|
-| `RECEIVED` | Lệnh đã được ghi nhận, chưa bắt đầu tác động | Có thể nhận quyền xử lý theo cơ chế đồng thời |
-| `RUNNING` | Có một lần xử lý đang sở hữu bước thực thi | Trả trạng thái chờ hoặc tiếp tục theo contract, không chạy song song tùy ý |
-| `SUCCEEDED` | Tác động đã commit và có kết quả bền vững | Trả trạng thái được phép xem, không thực thi lần nữa |
-| `REJECTED` | Lệnh bị từ chối với kết quả nghiệp vụ đã ghi | Trả kết quả tương ứng cho cùng nội dung |
-| `OUTCOME_UNKNOWN` | Chưa biết tác dụng phụ bên ngoài đã hoàn tất hay chưa | Đối chiếu với nguồn trước khi quyết định retry |
+| `RECEIVED` | Command recorded, effects not yet started | May acquire processing rights per concurrency mechanism |
+| `RUNNING` | One processor owns the execution step | Return pending status or continue per contract; do not run arbitrarily in parallel |
+| `SUCCEEDED` | Effect committed with a durable result | Return viewable status; do not execute again |
+| `REJECTED` | Command rejected with a recorded business outcome | Return corresponding result for the same content |
+| `OUTCOME_UNKNOWN` | Unknown whether external side effects completed | Reconcile with the source before deciding to retry |
 
-Một lỗi hạ tầng trước khi có tác động không nhất thiết là kết quả từ chối nghiệp vụ cuối cùng. Ngược lại, một lỗi timeout sau lời gọi bên ngoài không được tự gán thành “chưa làm gì”.
+An infrastructure error prior to any effect is not necessarily a final business rejection. Conversely, a timeout error after an external call must not automatically be labeled "nothing done."
 
-Không hạ `SUCCEEDED` về `RUNNING` vì response bị mất hoặc vì một bước thông báo sau đó thất bại. Trạng thái của hành động chính và trạng thái giao thông báo cần được quản lý riêng.
+Do not downgrade `SUCCEEDED` to `RUNNING` because a response was lost or a subsequent notification step failed. The state of the primary action and the notification delivery state must be managed separately.
 
-## 7. Phối hợp bản ghi idempotency với thay đổi credential
+## 7. Coordinate idempotency records with credential changes
 
-Một cách triển khai trong cùng cơ sở dữ liệu là dùng transaction để phối hợp:
+One implementation within the same database uses a transaction to coordinate:
 
-1. Nhận diện và kiểm soát operation theo khóa duy nhất.
-2. Kiểm tra nội dung trùng khớp và thẩm quyền thực thi.
-3. Kiểm tra recovery grant đúng phạm vi, còn hiệu lực và chưa dùng.
-4. Đổi credential hoặc ghi nhận quyền đăng ký yếu tố theo hành động được cho phép.
-5. Tiêu thụ grant, lưu kết quả operation và ghi sự kiện outbox.
-6. Commit toàn bộ thay đổi thuộc phạm vi transaction.
+1. Identify and control the operation via a unique key.
+2. Verify matching content and execution authority.
+3. Verify the recovery grant is in scope, valid, and unused.
+4. Change the credential or record factor enrollment rights per the allowed action.
+5. Consume the grant, store the operation result, and write an outbox event.
+6. Commit all changes within the transaction scope.
 
 ```text
 Operation + grant consumption + credential change + outbox
-    → một transaction trong miền có thẩm quyền
+    → one transaction in the authoritative domain
 ```
 
-Nếu những phần này nằm ở các dịch vụ độc lập, một transaction cục bộ không đủ. Cần contract thực thi xuyên dịch vụ, operation có thể tra cứu và quy tắc đối chiếu rõ ràng. Không gọi một loạt request HTTP tuần tự là thao tác nguyên tử.
+If these parts reside in independent services, a local transaction is insufficient. A cross-service execution contract, queryable operations, and clear reconciliation rules are required. Do not call a sequence of HTTP requests an atomic operation.
 
-### Khung xử lý minh họa
+### Illustrative processing skeleton
 
 ```text
 executeRecoveryCommand(command, caller):
-    xác thực caller và phạm vi tenant
-    phân giải nội dung có thẩm quyền
-    xác định idempotency scope và fingerprint được bảo vệ
+    authenticate caller and tenant scope
+    resolve authoritative content
+    determine idempotency scope and protected fingerprint
 
-    bắt đầu transaction phù hợp:
-        tìm hoặc tạo operation theo khóa duy nhất
-        nếu operation đã tồn tại:
-            nếu nội dung khác: trả xung đột
-            nếu đã có kết quả cuối: trả trạng thái được phép xem
-            nếu đang có chủ xử lý: trả trạng thái đang xử lý
+    begin appropriate transaction:
+        find or create operation by unique key
+        if operation already exists:
+            if content differs: return conflict
+            if final result exists: return viewable status
+            if currently owned by a processor: return in-progress status
 
-        kiểm tra quyền, phiên bản, thời hạn và trạng thái grant
-        thực hiện đúng hành động đã được cấp
-        tiêu thụ grant một lần
-        lưu kết quả operation
-        ghi outbox event
+        check permissions, version, expiration, and grant status
+        execute exact authorized action
+        consume grant once
+        store operation result
+        write outbox event
     commit
 ```
 
-Khung này mô tả nguyên tắc, không phải mã chạy hoàn chỉnh. Các nhánh trả kết quả phải được triển khai với cơ chế transaction, khóa và phân quyền đúng với hệ thống thực tế.
+This skeleton illustrates principles, not complete runnable code. Return branches must be implemented with transaction, locking, and authorization mechanisms appropriate for the actual system.
 
-## 8. Hai lời gọi đồng thời và khoảng hở kiểm tra trước rồi ghi
+## 8. Concurrent calls and the check-then-write gap
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```text
-Nếu chưa thấy key:
-    thực hiện thay đổi
-    lưu key đã xử lý
+If key not seen yet:
+    perform change
+    save processed key
 ```
 
-Hai worker có thể cùng không thấy key rồi cùng thực hiện. Việc kiểm tra trong bộ nhớ hoặc cache cục bộ không bảo vệ được toàn bộ các instance.
+Two workers may both see no key and both execute. Checking in memory or local cache does not protect across all instances.
 
-Cần có cơ chế phân xử bền vững tại nơi quản lý trạng thái, chẳng hạn ràng buộc duy nhất kết hợp transaction hoặc cập nhật có điều kiện. Worker thua trong cạnh tranh phải đọc operation đã có và áp dụng contract tương ứng, không tự chọn key khác.
+A durable arbitration mechanism is needed where state is managed, such as a unique constraint combined with a transaction or conditional update. The losing worker in the race must read the existing operation and apply the corresponding contract, rather than choosing another key.
 
-Một ràng buộc SQL minh họa cho bảng operation:
+An illustrative SQL constraint for the operation table:
 
 ```sql
 UNIQUE (
@@ -209,17 +209,17 @@ UNIQUE (
 )
 ```
 
-Ràng buộc này chỉ bảo vệ định danh lệnh. Nó không tự bảo đảm một grant không bị hai command khác key cùng sử dụng. Quyền dùng một lần cũng cần cập nhật có điều kiện hoặc ràng buộc phù hợp trong cùng điểm quyết định.
+This constraint only protects the command identifier. It does not automatically prevent a grant from being used by two commands with different keys. Single-use authority also requires a conditional update or appropriate constraint at the same decision point.
 
-Ví dụ, hai command C1 và C2 có key khác nhau nhưng cùng dùng grant G. Dù mỗi key chỉ được xử lý một lần, G vẫn phải chỉ cho phép một hành động được chấp nhận. Đây là lớp kiểm soát độc lập với chống trùng key.
+For example, two commands C1 and C2 have different keys but both use grant G. Even though each key is processed only once, G must still permit only one accepted action. This is an independent control layer from key deduplication.
 
-## 9. Worker bị dừng, lease hết hạn và fencing
+## 9. Stopped workers, expired leases, and fencing
 
-Một operation dài có thể được worker nhận xử lý bằng lease. Nếu worker mất liên lạc, hệ thống có thể giao việc cho worker khác. Tuy nhiên, lease hết hạn không chứng minh worker cũ đã ngừng chạy.
+A long-running operation may be claimed by a worker via a lease. If the worker loses contact, the system may assign the work to another worker. However, an expired lease does not prove the old worker has stopped running.
 
-Nếu cả hai còn có thể ghi, chúng có thể lặp tác dụng phụ hoặc ghi đè trạng thái mới. Cần một cơ chế làm cho chủ xử lý cũ không còn được chấp nhận tại nơi thay đổi trạng thái.
+If both can still write, they may duplicate side effects or overwrite newer state. A mechanism is needed to ensure the old processor is no longer accepted where state changes occur.
 
-Một thiết kế có thể dùng phiên bản sở hữu tăng dần:
+A design may use an increasing ownership version:
 
 ```text
 worker-1 owns operation at executionVersion=5
@@ -229,13 +229,13 @@ write from worker-1 with version=5
     → rejected by the authoritative write path
 ```
 
-Phiên bản phải được kiểm tra nơi tác động thực sự xảy ra, không chỉ ở bộ điều phối. Nếu dịch vụ bên ngoài không hỗ trợ cơ chế tương ứng, fencing ở cơ sở dữ liệu nội bộ không tự ngăn request cũ đã gửi tới bên đó.
+The version must be checked where the effect actually occurs, not only in the coordinator. If an external service does not support a corresponding mechanism, fencing in an internal database does not automatically stop an old request already sent to that external party.
 
-Việc tiếp quản operation còn cần biết bước trước đã làm gì. Không đặt operation về trạng thái mới rồi chạy lại toàn bộ chỉ vì lease hết hạn. Với kết quả chưa rõ, ưu tiên tra cứu hoặc đối chiếu theo định danh ổn định.
+Taking over an operation also requires knowing what the previous step did. Do not reset the operation to a fresh state and rerun everything just because the lease expired. For unknown outcomes, prioritize lookup or reconciliation by stable identifier.
 
-## 10. Truyền idempotency qua nhiều dịch vụ
+## 10. Propagating idempotency across services
 
-Giả sử bộ điều phối gửi lệnh đến dịch vụ danh tính và sau đó đến dịch vụ phiên. Mỗi bước cần định danh phù hợp, liên kết với operation gốc nhưng không nhất thiết dùng cùng một key cho mọi loại hành động.
+Suppose the coordinator sends a command to the identity service and then to the session service. Each step needs an appropriate identifier, linked to the original operation, without necessarily using the same key for every action type.
 
 ```text
 recoveryOperationId = operation-demo-19
@@ -244,107 +244,107 @@ recoveryOperationId = operation-demo-19
     → notificationStepId = notification-step-demo-1
 ```
 
-Định danh bước giúp retry đúng tác động. Nếu dịch vụ nhận chỉ biết một key chung mà không kiểm tra command type hoặc nội dung, retry bước thu hồi phiên có thể bị nhầm với bước đổi credential.
+Step identifiers help retry the right effect. If a receiving service only knows a generic key without checking command type or content, retrying a session revocation step could be confused with a credential change step.
 
-Dịch vụ nhận phải kiểm tra nguồn lệnh, tenant, tài khoản, phạm vi và nội dung được cấp. Một payload có operation ID hợp lệ không tự có quyền ra lệnh cho mọi tài khoản.
+The receiving service must verify the command source, tenant, account, scope, and authorized content. A payload with a valid operation ID does not automatically authorize issuing commands for any account.
 
-Nếu bên đích hỗ trợ idempotency, các lần retry cùng bước cần giữ định danh và nội dung theo contract của bên đó. Không tạo key mới mỗi lần gọi vì timeout.
+If the target supports idempotency, retries of the same step must keep the identifier and content per its contract. Do not generate a new key on every call due to a timeout.
 
-Nếu bên đích không hỗ trợ chống trùng hoặc tra cứu kết quả, không thể hứa tác dụng phụ đúng một lần chỉ bằng việc lưu một cờ ở bên gọi. Cần thay đổi cách tích hợp, chấp nhận rõ giới hạn hoặc đưa tình huống chưa rõ sang xử lý có kiểm soát.
+If the target does not support deduplication or result lookup, exactly-once side effects cannot be promised simply by saving a flag on the caller side. Change the integration approach, explicitly accept the limitations, or route unknown cases into controlled handling.
 
-## 11. Outbox, inbox và tác dụng phụ bên ngoài
+## 11. Outbox, inbox, and external side effects
 
-Outbox giúp tránh khoảng hở giữa commit trạng thái nguồn và phát lệnh hoặc sự kiện. Có thể ghi kết quả operation và outbox trong cùng transaction, rồi để bộ chuyển tiếp giao lại khi cần.
+An outbox helps close the gap between committing source state and dispatching commands or events. The operation result and outbox entry can be written in the same transaction, letting a relay redeliver when needed.
 
-Consumer có thể dùng inbox hoặc bản ghi event đã xử lý để nhận diện giao trùng. Với thay đổi trong cùng cơ sở dữ liệu của consumer, việc ghi inbox và tác động nghiệp vụ nên được phối hợp nhất quán.
+Consumers can use an inbox or processed-event table to detect duplicate deliveries. For changes in the consumer's own database, recording the inbox entry and applying the business effect should be coordinated consistently.
 
-Nhưng nếu consumer gọi một nhà cung cấp bên ngoài, hai lựa chọn đơn giản đều có khoảng hở:
-
-```text
-Đánh dấu đã xử lý trước → ứng dụng có thể dừng trước khi gọi bên ngoài
-Gọi bên ngoài trước → ứng dụng có thể dừng trước khi đánh dấu đã xử lý
-```
-
-Idempotency phía đích hoặc khả năng tra cứu operation có thể giúp xử lý. Outbox và inbox không tự xóa được khoảng hở này cho mọi hệ thống.
-
-Một thông báo bị gửi trùng không nhất thiết làm lặp thay đổi credential, nhưng vẫn có thể gây nhầm lẫn hoặc lạm dụng. Nếu thông báo mang liên kết bảo mật, không tự phát một token khác mỗi lần gửi lại mà không có quy tắc vòng đời rõ ràng.
-
-Không ghi token thô vào log hoặc payload sự kiện rộng chỉ để gửi lại dễ hơn. Việc giao bí mật cần một cơ chế được bảo vệ, có phạm vi và thời hạn phù hợp.
-
-## 12. Kết quả trả về và bí mật chỉ được cấp một lần
-
-Không phải mọi kết quả thành công đều an toàn để lưu rồi trả lại nguyên văn. Một operation có thể tạo recovery code hoặc một quyền truy cập nhạy cảm chỉ được hiển thị trong ngữ cảnh đặc biệt.
-
-Cần định nghĩa contract trả kết quả:
-
-- Có thể trả lại metadata như operation ID, trạng thái và thời điểm hoàn tất khi người gọi có quyền xem.
-- Không mặc định lưu toàn bộ HTTP response nếu nó chứa token, mật khẩu hoặc dữ liệu định danh nhạy cảm.
-- Nếu cần cho phép lấy lại bí mật, phải có cơ chế bảo vệ và thời hạn riêng; idempotency key không được trở thành khóa đọc bí mật.
-- Nếu bí mật không còn được phép trả lại, phản hồi trạng thái thành công không được tự tạo thêm một bí mật thay thế.
-
-Ví dụ, retry sau khi recovery code mới đã được cấp không nên tạo thêm một bộ code vì response trước bị mất. Cần một luồng xử lý đã được thiết kế cho việc mất kết quả, với xác minh và thẩm quyền phù hợp nếu phải cấp lại.
-
-Trạng thái HTTP hoặc nội dung phản hồi có thể khác giữa lần đầu và lần tra cứu lại, miễn contract rõ ràng và không làm client hiểu rằng cần thực hiện một hành động mới ngoài ý muốn.
-
-## 13. Thời hạn thực thi khác thời gian giữ bản ghi chống trùng
-
-Một lệnh có nhiều thời hạn liên quan:
-
-| Thời hạn | Vai trò |
-|---|---|
-| Hạn quyền khôi phục | Giới hạn khả năng thực hiện hành động được cấp |
-| Hạn quyết định phê duyệt | Giới hạn việc sử dụng quyết định theo chính sách |
-| Hạn lease | Giới hạn quyền sở hữu một lượt xử lý kỹ thuật |
-| Cửa sổ retry | Khoảng thời gian bên gọi được hỗ trợ thử lại theo contract |
-| Hạn lưu operation | Khoảng thời gian giữ kết quả và dữ liệu chống trùng |
-
-Retry không làm mới hạn quyền khôi phục. Job được tạo trước hạn cũng không tự giữ quyền thực thi sau hạn; dịch vụ có thẩm quyền cần kiểm tra tại điểm quyết định theo ngữ nghĩa đã chọn.
-
-Sau khi operation đã commit, việc trả lại trạng thái thành công là quan sát kết quả cũ, không phải thực hiện lại hành động sau hạn. Đường quan sát vẫn cần kiểm tra quyền truy cập và giới hạn dữ liệu trả về.
-
-Không xóa bản ghi chống trùng quá sớm rồi dựa vào nó như hàng rào duy nhất chống replay. Ngay cả khi kết quả chi tiết đã hết hạn lưu, trạng thái tiêu thụ hoặc thu hồi của grant và các ràng buộc bảo mật cần thiết vẫn phải được duy trì theo chính sách.
-
-Phục hồi từ backup hoặc làm sạch dữ liệu vận hành không được khiến grant đã dùng trở lại có thể thực thi. Tính lặp an toàn cần được xem cùng vòng đời dữ liệu và khả năng phục hồi, không chỉ một TTL của cache.
-
-## 14. Đối chiếu kết quả và vận hành retry
-
-Khi chưa rõ kết quả, bộ điều phối cần hỏi đúng nguồn có thẩm quyền bằng operation ID hoặc định danh bước. Không suy luận thành công từ việc không còn message trong hàng đợi, cũng không suy luận thất bại từ việc chưa có event ở dashboard.
-
-Một quy trình minh họa:
+However, if a consumer calls an external provider, both naive options leave a gap:
 
 ```text
-Nhận timeout
-    → giữ trạng thái chưa xác định ở bên gọi
-    → tra cứu operation tại dịch vụ thực thi
-    → nếu đã commit: đồng bộ kết quả
-    → nếu chưa thực hiện: retry theo cùng contract
-    → nếu chưa rõ: tiếp tục đối chiếu hoặc chuyển xử lý phù hợp
+Mark processed first → app may stop before calling external party
+Call external party first → app may stop before marking processed
 ```
 
-Retry nên có khoảng lùi, phân tán thời điểm thử lại và giới hạn vận hành để tránh làm quá tải dịch vụ đang gặp sự cố. Hết retry tự động không chứng minh tác dụng phụ chưa xảy ra; trạng thái nghiệp vụ cần được giữ đúng.
+Target-side idempotency or operation lookup can help handle this. Outbox and inbox do not automatically eliminate this gap for every system.
 
-Nhật ký nên phân biệt command, operation, step và attempt. Các tín hiệu hữu ích gồm key bị dùng khác nội dung, nhiều attempt đồng thời, operation mắc kẹt, kết quả bên đích chưa rõ và sự kiện giao lại.
+A duplicate notification does not necessarily repeat a credential change, but can still cause confusion or abuse. If the notification carries a security link, do not automatically issue a different token on every resend without clear lifecycle rules.
 
-Không sửa operation thành `SUCCEEDED` chỉ để làm sạch cảnh báo. Việc đối chiếu cần có căn cứ từ hệ thống sở hữu tác động. Nếu không đủ căn cứ, duy trì trạng thái rõ và giới hạn các bước tiếp theo có thể làm tăng rủi ro.
+Do not log raw tokens or put them in broad event payloads just to make resending easier. Delivering secrets requires a protected mechanism with appropriate scope and expiration.
 
-## 15. Các tình huống thiết kế cần được làm rõ
+## 12. Return results and single-display secrets
 
-Những tình huống sau minh họa hành vi mong muốn, không phải báo cáo đã chạy kiểm thử hệ thống:
+Not every successful outcome is safe to store and return verbatim. An operation might generate recovery codes or an access grant shown only in a specific context.
 
-| Tình huống | Hành vi phù hợp |
+A return contract must be defined:
+
+- Metadata such as operation ID, status, and completion time may be returned when the caller is authorized to view it.
+- Do not store the entire HTTP response by default if it contains tokens, passwords, or sensitive identity data.
+- If retrieving a secret again is allowed, it must have a dedicated protection mechanism and expiration; an idempotency key must not become a secret-reading key.
+- If a secret is no longer permitted to be returned, a success status response must not automatically generate a replacement secret.
+
+For example, retrying after new recovery codes were issued should not generate another set of codes just because the prior response was lost. A designed flow for lost results, with appropriate verification and authority, is required if re-issuance is necessary.
+
+HTTP status or response content may differ between the first call and a lookup call, provided the contract is clear and does not mislead the client into thinking an unintended new action is needed.
+
+## 13. Execution expiration vs. deduplication record retention
+
+A command involves multiple time limits:
+
+| Time limit | Role |
 |---|---|
-| Cùng key, cùng nội dung sau khi đã commit | Trả trạng thái được phép xem, không đổi credential lần nữa |
-| Cùng key nhưng khác tài khoản hoặc payload | Từ chối xung đột, không ghi đè operation cũ |
-| Hai instance nhận cùng key đồng thời | Cơ chế bền vững phân xử, chỉ một tác động được chấp nhận |
-| Hai key khác nhau cùng dùng một grant | Tính dùng một lần của grant vẫn chặn hành động thứ hai |
-| Phản hồi bị mất sau commit | Tra cứu operation, không mở lại quyền khôi phục |
-| Worker cũ tiếp tục sau khi mất lease | Nơi ghi kiểm tra phiên bản sở hữu hoặc cơ chế tương đương |
-| Bên ngoài có thể đã làm xong nhưng timeout | Đối chiếu theo định danh trước khi lặp tác dụng phụ |
-| Event được giao lại | Consumer xử lý trùng theo contract, không tự tạo command mới |
-| Kết quả chứa bí mật không được phép trả lại | Không tái cấp hoặc tiết lộ bí mật chỉ nhờ biết key |
-| Quyền khôi phục đã hết hạn trước thực thi | Retry không gia hạn hoặc bỏ qua điều kiện thời gian |
-| Bản ghi cache chống trùng đã hết hạn | Ràng buộc grant và trạng thái bền vững vẫn ngăn replay |
+| Recovery grant expiration | Limits the ability to execute the granted action |
+| Approval decision expiration | Limits using the decision per policy |
+| Lease expiration | Limits ownership of a technical processing turn |
+| Retry window | Period during which the caller is supported in retrying per contract |
+| Operation retention | Period for keeping results and deduplication data |
 
-Những lỗi cốt lõi là coi key như quyền truy cập, chỉ chống trùng trong bộ nhớ, tạo key mới mỗi lần retry hoặc lưu cờ đã xử lý tách rời tác động nhạy cảm mà không có cơ chế nhất quán.
+Retries do not refresh the recovery grant expiration. A job created before the deadline also does not automatically preserve execution rights past the deadline; the authoritative service must check at the decision point per chosen semantics.
 
-Một lệnh khôi phục có tính lặp an toàn cần định danh đúng ý định, ràng buộc đúng nội dung, có quyền thực thi hợp lệ và lưu kết quả ở nơi sở hữu tác động. Khi có lỗi phân tán, retry phải tìm lại hoặc tiếp tục cùng operation theo contract, thay vì tạo thêm quyền đặt lại mật khẩu, MFA hoặc passkey ngoài quyết định ban đầu.
+After an operation has committed, returning a success status is observing an old outcome, not re-executing the action after expiration. The observation path still requires access control checks and limits on returned data.
+
+Do not delete deduplication records too early and rely on them as the sole barrier against replay. Even when detailed results expire from retention, the consumed or revoked status of the grant and necessary security constraints must still be maintained per policy.
+
+Restoring from backup or cleaning up operational data must not make a used grant executable again. Idempotency must be evaluated alongside data lifecycle and recoverability, not just a cache TTL.
+
+## 14. Result reconciliation and retry operations
+
+When an outcome is unknown, the coordinator must query the right authoritative source using the operation ID or step identifier. Do not infer success from an empty queue, nor infer failure from the absence of an event on a dashboard.
+
+An illustrative flow:
+
+```text
+Receive timeout
+    → keep unknown state on caller side
+    → look up operation at executing service
+    → if already committed: synchronize result
+    → if not executed: retry under same contract
+    → if unknown: continue reconciliation or escalate handling
+```
+
+Retries should have backoff, jitter, and operational limits to avoid overloading a struggling service. Exhausting automatic retries does not prove the side effect did not occur; business state must be preserved accurately.
+
+Logs should distinguish command, operation, step, and attempt. Useful signals include a key reused with different content, multiple concurrent attempts, stuck operations, unknown target outcomes, and redelivered events.
+
+Do not change an operation to `SUCCEEDED` just to clear an alert. Reconciliation requires evidence from the system owning the effect. If evidence is insufficient, maintain an explicit state and restrict next steps that could increase risk.
+
+## 15. Design scenarios to clarify
+
+The following scenarios illustrate desired behavior, not reports of executed system tests:
+
+| Scenario | Appropriate behavior |
+|---|---|
+| Same key, same content after commit | Return viewable status; do not change credential again |
+| Same key with different account or payload | Reject conflict; do not overwrite old operation |
+| Two instances receive same key concurrently | Durable mechanism arbitrates; only one effect is accepted |
+| Two different keys use the same grant | Single-use property of the grant still blocks the second action |
+| Response lost after commit | Look up operation; do not reopen recovery grant |
+| Old worker continues after losing lease | Write path checks ownership version or equivalent mechanism |
+| External party may have finished before timeout | Reconcile by identifier before repeating side effect |
+| Event redelivered | Consumer handles duplicate per contract; does not emit new command |
+| Result contains secret no longer allowed to return | Do not re-issue or reveal secret merely for knowing the key |
+| Recovery grant expired before execution | Retry does not extend or bypass time conditions |
+| Deduplication cache record expired | Grant constraint and durable state still prevent replay |
+
+Core mistakes include treating the key as an access credential, deduplicating only in memory, generating a new key on every retry, or storing a processed flag separately from sensitive effects without a consistency mechanism.
+
+An idempotent recovery command requires proper intent identification, content binding, valid execution authority, and result storage where the effect is owned. When distributed failures occur, retries must locate or continue the same operation per contract, rather than creating extra password, MFA, or passkey resets outside the original decision.

@@ -1,299 +1,299 @@
-# Thu thập thuộc tính
+# Attribute Collection
 
-## 1. Thu thập thuộc tính trong identity proofing là gì?
+## 1. What is Attribute Collection in Identity Proofing?
 
-**Thu thập thuộc tính (attribute collection)** là quá trình lấy những thông tin cần thiết để xác lập và đánh giá một danh tính trong quy trình **identity proofing**. Thuộc tính có thể là họ tên, ngày sinh, địa chỉ, mã định danh, thông tin liên hệ hoặc dữ liệu khác cần thiết cho mục đích cụ thể. Nguồn dữ liệu có thể do người dùng tự khai, lấy từ giấy tờ/bằng chứng, xác minh với nguồn có thẩm quyền hoặc nhận từ một nhà cung cấp danh tính đáng tin cậy.
+**Attribute collection** is the process of obtaining the information needed to establish and evaluate an identity within an **identity proofing** workflow. Attributes may include full name, date of birth, address, identifiers, contact information, or other data required for a specific purpose. Data sources may be self-asserted by the user, extracted from documents/evidence, verified with an authoritative source, or received from a trusted identity provider.
 
-Identity proofing nhằm đánh giá một người có tồn tại và người đang thực hiện quy trình có liên hệ đủ tin cậy với danh tính được khai báo hay không. Thu thập dữ liệu chỉ là một phần của quy trình. Việc người dùng nhập họ tên và ngày sinh **không tự chứng minh** các thuộc tính đó đúng; việc nhận một bản ảnh giấy tờ cũng chưa chứng minh giấy tờ là thật hoặc người gửi là chủ thể trên giấy tờ.
+Identity proofing aims to assess whether a person exists and whether the person executing the workflow has a sufficiently trustworthy connection to the claimed identity. Collecting data is only one part of the process. Having a user enter a name and date of birth **does not by itself prove** those attributes are accurate; receiving a document image does not yet prove the document is genuine or that the sender is the subject named on it.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, thu thập thuộc tính là bước nền để hiểu liên kết giữa danh tính, credential, xác thực, liên kết tài khoản và khôi phục. Một quy trình tốt phải xác định rõ cần biết điều gì, lấy từ đâu, kiểm tra ra sao, lưu trong bao lâu và sử dụng kết quả ở đâu. Thu thập quá nhiều dữ liệu làm tăng rủi ro riêng tư và hậu quả khi xảy ra rò rỉ; thu thập thiếu hoặc sai mục đích có thể dẫn tới ghép nhầm người, mở tài khoản giả hoặc từ chối nhầm người dùng hợp lệ.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, attribute collection is a foundational step to understanding the link between identity, credentials, authentication, account linking, and recovery. A good process must clearly define what needs to be known, where to obtain it, how to check it, how long to keep it, and where the results are used. Collecting too much data increases privacy risks and breach impact; collecting insufficient or off-purpose data can lead to mis-merging people, opening fake accounts, or wrongly rejecting legitimate users.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt thuộc tính, định danh, bằng chứng và credential.
-- Xác định tập thuộc tính tối thiểu theo mục đích và mức rủi ro.
-- Đánh giá nguồn dữ liệu và độ tin cậy của từng thuộc tính.
-- Phân biệt capture, validation và verification.
-- Ghi nhận nguồn gốc, thời điểm, độ mới và kết quả kiểm tra của dữ liệu.
-- Xử lý khác biệt tên, địa chỉ, ngày sinh và dữ liệu không nhất quán.
-- Bảo vệ dữ liệu cá nhân, giới hạn lưu trữ và thiết kế quy trình sửa/đổi thuộc tính.
-- Nhận diện gian lận danh tính, synthetic identity và các điểm yếu trong thu thập từ xa.
+- Distinguish attributes, identifiers, evidence, and credentials.
+- Define a minimal attribute set based on purpose and risk level.
+- Evaluate data sources and the trustworthiness of each attribute.
+- Distinguish capture, validation, and verification.
+- Record data provenance, timestamps, freshness, and verification results.
+- Handle differences in names, addresses, dates of birth, and inconsistent data.
+- Protect personal data, limit retention, and design attribute correction/update workflows.
+- Recognize identity fraud, synthetic identities, and weaknesses in remote collection.
 
-## 2. Thuộc tính, định danh, bằng chứng và credential
+## 2. Attributes, Identifiers, Evidence, and Credentials
 
-Các khái niệm có liên quan nhưng không thể thay thế cho nhau:
+These concepts are related but not interchangeable:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Attribute (thuộc tính)** | Một thông tin mô tả chủ thể | Họ tên, ngày sinh, địa chỉ, email |
-| **Identifier (định danh)** | Giá trị dùng để phân biệt hoặc tra cứu một bản ghi/chủ thể trong một phạm vi | Mã khách hàng, số hồ sơ, subject ID |
-| **Evidence (bằng chứng)** | Tài liệu, nguồn hoặc tín hiệu được dùng để hỗ trợ xác minh thuộc tính/danh tính | Giấy tờ do cơ quan có thẩm quyền cấp, dữ liệu từ nguồn chính thức |
-| **Credential** | Vật/bí mật/phương tiện mà chủ thể dùng để chứng minh quyền kiểm soát khi xác thực | Password, passkey, security key, chứng chỉ |
-| **Identity record** | Bản ghi danh tính nội bộ gồm các thuộc tính và metadata có liên quan | Hồ sơ người dùng gắn với các thuộc tính đã được kiểm tra |
+| **Attribute** | A piece of information describing a subject | Full name, date of birth, address, email |
+| **Identifier** | A value used to distinguish or look up a record/subject within a scope | Customer ID, case number, subject ID |
+| **Evidence** | A document, source, or signal used to support verifying attributes/identity | Government-issued document, data from an authoritative source |
+| **Credential** | An object/secret/means a subject uses to prove control during authentication | Password, passkey, security key, certificate |
+| **Identity record** | Internal identity record containing attributes and related metadata | User profile linked with verified attributes |
 
-Ví dụ: email là một thuộc tính liên hệ. Khi người dùng nhấp liên kết xác minh email, hệ thống có bằng chứng họ kiểm soát hộp thư tại thời điểm đó. Điều này **không tự chứng minh** họ là người có tên pháp lý tương ứng với email. Tương tự, OTP gửi tới số điện thoại chứng minh quyền truy cập kênh nhận mã trong một thời điểm, không tự chứng minh danh tính pháp lý của người nhận.
+For example: email is a contact attribute. When a user clicks an email verification link, the system has evidence they controlled the mailbox at that moment. This **does not by itself prove** they are the person whose legal name corresponds to the email. Similarly, an OTP sent to a phone number proves access to the code-receiving channel at a point in time, not the legal identity of the recipient.
 
-Một passkey chứng minh quyền kiểm soát khóa riêng tương ứng với credential đã đăng ký cho relying party. Nó không tự xác nhận ngày sinh, địa chỉ hoặc danh tính pháp lý của người dùng. Identity proofing và authentication giải quyết hai câu hỏi khác nhau, dù sản phẩm có thể kết hợp chúng trong cùng một hành trình.
+A passkey proves control of the private key corresponding to a credential registered for a relying party. It does not by itself confirm the user's date of birth, address, or legal identity. Identity proofing and authentication solve two different questions, even though a product may combine them in a single user journey.
 
-## 3. Bắt đầu từ mục đích: cần thu thập thuộc tính nào?
+## 3. Start with Purpose: Which Attributes Should Be Collected?
 
-Trước khi tạo form hoặc tích hợp nguồn dữ liệu, hãy viết rõ mục đích cần đạt. Mỗi thuộc tính phải có lý do sử dụng cụ thể.
+Before building a form or integrating a data source, write down the exact purpose to achieve. Every attribute must have a specific reason for use.
 
-Ví dụ:
+For example:
 
-- Tạo tài khoản đọc nội dung có thể chỉ cần một định danh đăng nhập và phương thức liên hệ.
-- Mở tài khoản có giao dịch tài chính có thể cần thêm thuộc tính theo quy định, kiểm tra danh tính và đánh giá rủi ro phù hợp.
-- Cấp quyền truy cập cho nhân viên có thể cần mã nhân sự, đơn vị, trạng thái công việc và nguồn xác nhận từ hệ thống HR.
-- Cấp chứng chỉ chuyên môn có thể cần tên trên chứng chỉ, mã chứng chỉ và xác nhận từ tổ chức phát hành.
+- Creating a content-reading account may only need a sign-in identifier and a contact method.
+- Opening an account with financial transactions may require additional regulatory attributes, identity checks, and appropriate risk evaluation.
+- Granting employee access may require employee ID, department, employment status, and confirmation from the HR system.
+- Issuing a professional certificate may require the name on the certificate, certificate ID, and confirmation from the issuing organization.
 
-Không nên yêu cầu ngày sinh, số giấy tờ, địa chỉ nhà hoặc ảnh khuôn mặt chỉ vì các trường đó có sẵn trong mẫu form. Hãy xác định mỗi thuộc tính có cần cho quyết định, nghĩa vụ pháp lý, an toàn tài khoản hoặc vận hành hay không.
+Do not request date of birth, document number, home address, or face photo simply because those fields exist in a form template. Determine whether each attribute is necessary for decisions, legal obligations, account safety, or operations.
 
-### 3.1. Data minimization
+### 3.1. Data Minimization
 
-**Data minimization** là chỉ thu thập dữ liệu phù hợp, liên quan và cần thiết cho mục đích đã xác định. Nguyên tắc này giảm lượng dữ liệu có thể bị lộ, giảm chi phí lưu trữ và giúp người dùng hiểu vì sao hệ thống cần thông tin.
+**Data minimization** means collecting only data that is adequate, relevant, and necessary for the defined purpose. This principle reduces the amount of data exposed in a breach, lowers storage costs, and helps users understand why the system needs information.
 
-Một số cách áp dụng:
+Ways to apply it:
 
-- Chỉ yêu cầu các trường thực sự cần thiết; không đánh dấu mọi trường là bắt buộc.
-- Nếu chỉ cần biết người dùng đủ tuổi, cân nhắc nhận kết quả “đạt ngưỡng tuổi” từ nguồn đáng tin thay vì lưu ngày sinh đầy đủ, khi quy định và thiết kế cho phép.
-- Nếu chỉ cần xác nhận địa chỉ, cân nhắc lưu trạng thái/địa chỉ đã xác minh và nguồn xác minh thay vì giữ bản sao hóa đơn dài hạn.
-- Nếu chỉ cần xác minh một giấy tờ, không mặc định lưu cả ảnh mặt trước/mặt sau sau khi quy trình hoàn tất.
-- Không thu thập số giấy tờ, dữ liệu sinh trắc hoặc thông tin gia đình để “phòng khi cần” mà không có mục đích rõ.
-- Tách dữ liệu bắt buộc theo luật/chính sách khỏi dữ liệu tùy chọn phục vụ trải nghiệm.
+- Only request truly necessary fields; do not mark every field as required.
+- If you only need to know whether a user meets an age threshold, consider receiving an "age threshold met" result from a trusted source instead of storing full date of birth, when regulations and design allow.
+- If you only need address confirmation, consider storing the verified status/address and verification source instead of retaining copies of utility bills long term.
+- If you only need to verify a document, do not store both front/back images by default after the workflow completes.
+- Do not collect document numbers, biometrics, or family details "just in case" without a clear purpose.
+- Separate data legally/policy-mandated from optional data used for user experience.
 
-Data minimization không có nghĩa bỏ qua bằng chứng cần thiết. Với mục đích có rủi ro cao hoặc nghĩa vụ pháp lý, có thể cần tập dữ liệu lớn hơn; quyết định đó phải được ghi nhận, giới hạn truy cập và có thời hạn lưu phù hợp.
+Data minimization does not mean skipping necessary evidence. For high-risk purposes or legal obligations, a larger dataset may be needed; that decision must be documented, access-restricted, and given an appropriate retention period.
 
-### 3.2. Ma trận mục đích và thuộc tính
+### 3.2. Purpose and Attribute Matrix
 
-| Mục đích | Thuộc tính có thể cần | Câu hỏi phải trả lời |
+| Purpose | Attributes That May Be Needed | Question to Answer |
 | --- | --- | --- |
-| Tạo tài khoản cơ bản | Tên hiển thị, email hoặc số điện thoại | Có cần xác minh danh tính thật hay chỉ cần định danh liên hệ? |
-| Khôi phục tài khoản | Credential dự phòng, kênh liên hệ đã xác minh, lịch sử tài khoản phù hợp | Bằng chứng recovery có đủ tin cậy và không tạo đường vòng yếu? |
-| Kiểm tra độ tuổi | Kết quả đạt ngưỡng, hoặc ngày sinh khi thực sự cần | Có thể giảm dữ liệu được lưu không? |
-| Nhân sự nội bộ | Mã nhân viên, trạng thái làm việc, đơn vị | Nguồn HR nào là nguồn có thẩm quyền? |
-| Tài khoản có yêu cầu KYC | Thuộc tính và bằng chứng theo quy định áp dụng | Yêu cầu pháp lý nào bắt buộc và thời hạn lưu là bao lâu? |
-| Cấp chứng chỉ | Tên, mã hồ sơ, thông tin đơn vị cấp | Làm sao xác minh trực tiếp với đơn vị phát hành? |
+| Basic account creation | Display name, email, or phone number | Is real-world identity verification needed, or only a contact identifier? |
+| Account recovery | Backup credential, verified contact channel, relevant account history | Is recovery evidence trustworthy enough without creating a weak bypass? |
+| Age check | Threshold result, or date of birth when truly needed | Can stored data be reduced? |
+| Internal workforce | Employee ID, employment status, department | Which HR system is the authoritative source? |
+| Accounts with KYC requirements | Attributes and evidence per applicable regulation | Which legal requirements are mandatory and what is the retention period? |
+| Certificate issuance | Name, record ID, issuing unit details | How to verify directly with the issuer? |
 
-Bảng chỉ là ví dụ thiết kế. Tập thuộc tính thực tế phụ thuộc mục đích, luật áp dụng, loại dịch vụ và mức rủi ro; không dùng bảng này làm danh sách thu thập bắt buộc cho mọi sản phẩm.
+This table is a design example. The actual attribute set depends on purpose, applicable law, service type, and risk level; do not use this table as a mandatory collection list for every product.
 
-## 4. Phân loại thuộc tính và độ nhạy
+## 4. Attribute Classification and Sensitivity
 
-Không phải mọi thuộc tính đều có cùng mức nhạy cảm hoặc cùng giá trị xác minh.
+Not all attributes share the same sensitivity level or verification value.
 
-| Nhóm | Ví dụ | Lưu ý |
+| Category | Examples | Notes |
 | --- | --- | --- |
-| **Thuộc tính mô tả** | Họ tên, tên hiển thị, ngày sinh | Có thể thay đổi hoặc có nhiều biến thể |
-| **Định danh chính thức** | Số giấy tờ, mã định danh do cơ quan cấp | Có thể có rủi ro cao nếu bị lộ hoặc bị dùng để mạo danh |
-| **Thuộc tính liên hệ** | Email, số điện thoại, địa chỉ nhận thư | Cần phân biệt thông tin khai báo với quyền kiểm soát kênh |
-| **Thuộc tính quan hệ/ngữ cảnh** | Đơn vị, vai trò, quan hệ đại diện | Cần nguồn có thẩm quyền và thời điểm hiệu lực |
-| **Thuộc tính sinh trắc** | Ảnh khuôn mặt, mẫu vân tay, giọng nói | Rất nhạy cảm; có rủi ro không thể đổi như mật khẩu |
-| **Thuộc tính kỹ thuật/rủi ro** | Thiết bị, IP, tín hiệu phiên, vị trí ước lượng | Là tín hiệu hỗ trợ, không tự chứng minh danh tính |
+| **Descriptive attributes** | Full name, display name, date of birth | Can change or have multiple variants |
+| **Official identifiers** | Document number, agency-issued ID | High risk if exposed or used for impersonation |
+| **Contact attributes** | Email, phone number, mailing address | Must distinguish asserted info from channel control |
+| **Relationship/context attributes** | Department, role, representative relationship | Needs an authoritative source and effective period |
+| **Biometric attributes** | Face photo, fingerprint template, voice | Highly sensitive; cannot be rotated like a password |
+| **Technical/risk attributes** | Device, IP, session signals, estimated location | Supporting signals; do not by themselves prove identity |
 
-### 4.1. Tách thông tin khai báo và thông tin đã xác minh
+### 4.1. Separating Self-Asserted from Verified Information
 
-Không nên lưu một trường email duy nhất rồi coi giá trị đó luôn đúng và đã xác minh. Hãy biểu diễn trạng thái:
+Do not store a single email field and assume its value is always accurate and verified. Represent state explicitly:
 
-- Giá trị người dùng khai báo.
-- Giá trị được nguồn xác nhận.
-- Trạng thái xác minh.
-- Nguồn và thời điểm xác minh.
-- Phạm vi sử dụng và thời điểm hết hiệu lực nếu có.
+- Value asserted by the user.
+- Value confirmed by a source.
+- Verification status.
+- Source and verification timestamp.
+- Scope of use and expiration time, if any.
 
-Ví dụ, một địa chỉ email có thể ở trạng thái chưa xác minh, sau đó chuyển thành đã xác minh khi người dùng hoàn tất thử thách xác minh. Nếu người dùng đổi email, giá trị mới cần một lần xác minh riêng; trạng thái cũ không tự chuyển sang email mới.
+For example, an email address can be in an unverified state and transition to verified once the user completes a verification challenge. If the user changes their email, the new value requires a separate verification; the old status does not carry over automatically to the new email.
 
-### 4.2. Giá trị có thể thay đổi theo thời gian
+### 4.2. Values Can Change Over Time
 
-Tên pháp lý có thể đổi, địa chỉ có thể cũ, số điện thoại có thể được cấp lại cho người khác, trạng thái nhân viên có thể chấm dứt. Vì vậy, một thuộc tính đã được xác minh tại thời điểm T không đồng nghĩa luôn đúng ở thời điểm T+n.
+Legal names can change, addresses can become stale, phone numbers can be reassigned to someone else, and employment status can terminate. Therefore, an attribute verified at time T is not necessarily valid at time T+n.
 
-Với mỗi thuộc tính quan trọng, xác định:
+For each important attribute, determine:
 
-- Có ổn định hay thường xuyên thay đổi?
-- Nguồn nào có thể cập nhật khi thay đổi?
-- Khi nào cần xác minh lại?
-- Có thể dùng trong bao lâu?
-- Khi phát hiện sai lệch thì xử lý bản ghi và quyền đang phụ thuộc vào nó ra sao?
+- Is it stable or frequently changing?
+- Which source can update it when it changes?
+- When does it need re-verification?
+- How long can it be relied upon?
+- When a discrepancy is found, how are the record and dependent permissions handled?
 
-## 5. Nguồn thu thập và mức độ tin cậy
+## 5. Collection Sources and Trust Levels
 
-Nguồn dữ liệu ảnh hưởng trực tiếp tới chất lượng identity proofing. Cần đánh giá **nguồn nào phát hành hoặc biết thuộc tính**, cách dữ liệu được truyền tới hệ thống và khả năng giả mạo.
+Data sources directly impact identity proofing quality. Evaluate **which source issued or knows the attribute**, how the data reaches the system, and the likelihood of spoofing.
 
-| Nguồn | Ví dụ | Điểm mạnh | Giới hạn |
+| Source | Examples | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **Self-asserted** | Người dùng tự nhập tên/ngày sinh | Dễ thu thập, ít ma sát | Chưa có xác minh độc lập |
-| **Document evidence** | Giấy tờ do cơ quan/tổ chức phát hành | Có thể chứa nhiều thuộc tính và dấu hiệu xác thực | Có thể giả, hết hạn, bị sửa hoặc thuộc người khác |
-| **Authoritative source** | Cơ sở dữ liệu chính thức hoặc tổ chức phát hành | Có thể xác nhận thuộc tính trực tiếp | Cần quyền truy cập, tính hợp pháp, chất lượng và độ mới |
-| **Trusted identity provider** | Nhà cung cấp danh tính liên kết | Có thể trả kết quả đã proofing theo profile | Cần đánh giá issuer, assurance, claims và trách nhiệm |
-| **In-person proofing** | Nhân viên kiểm tra giấy tờ và chủ thể trực tiếp | Có thể xử lý trường hợp phức tạp | Tốn nguồn lực, vẫn có sai sót/insider risk |
-| **Contact-channel challenge** | Email link, SMS OTP, cuộc gọi xác minh | Xác nhận quyền truy cập kênh | Không tự chứng minh danh tính pháp lý |
-| **Organizational source** | HR, trường học, hệ thống quản lý thành viên | Phù hợp xác minh quan hệ trong tổ chức | Chỉ đáng tin trong phạm vi và thời điểm nguồn quản lý |
+| **Self-asserted** | User enters name/DOB | Easy to collect, low friction | No independent verification |
+| **Document evidence** | Government/organization-issued ID | May contain multiple attributes and security features | Can be forged, expired, altered, or belong to someone else |
+| **Authoritative source** | Official database or issuing organization | Can confirm attributes directly | Requires access rights, legality, quality, and freshness |
+| **Trusted identity provider** | Federated identity provider | Can return proofed results per profile | Must evaluate issuer, assurance, claims, and liability |
+| **In-person proofing** | Staff inspects documents and subject directly | Can handle complex cases | Resource-intensive; still subject to errors/insider risk |
+| **Contact-channel challenge** | Email link, SMS OTP, verification call | Confirms channel access | Does not by itself prove legal identity |
+| **Organizational source** | HR, school, membership management system | Suitable for verifying organizational relationships | Only trustworthy within the scope and timing the source manages |
 
-Không có một thứ hạng nguồn áp dụng cho mọi thuộc tính. HR có thể là nguồn có thẩm quyền về trạng thái nhân viên nhưng không phải nguồn xác nhận ngày sinh pháp lý. Nhà mạng có thể cung cấp tín hiệu về số thuê bao nhưng không tự xác nhận người đang cầm điện thoại là chủ thể của một hồ sơ cụ thể.
+No single source ranking applies to all attributes. HR may be authoritative for employment status but not for legal date of birth. A mobile carrier can provide subscriber signals but does not automatically confirm the person holding the phone is the subject of a specific profile.
 
-### 5.1. Đánh giá nguồn có thẩm quyền
+### 5.1. Evaluating an Authoritative Source
 
-Trước khi tích hợp một nguồn, cần biết:
+Before integrating a source, know:
 
-1. Ai chịu trách nhiệm phát hành hoặc duy trì dữ liệu?
-2. Nguồn có thẩm quyền đối với thuộc tính nào?
-3. Dữ liệu được cập nhật khi nào và có độ trễ ra sao?
-4. Có thể xác minh tính toàn vẹn, issuer và kênh truyền không?
-5. Có cơ chế tra cứu trạng thái, sửa sai hoặc xử lý dữ liệu không tìm thấy không?
-6. Việc truy vấn và lưu kết quả có cơ sở pháp lý, hợp đồng và thông báo phù hợp không?
-7. Nguồn có thể bị chiếm quyền, thao túng hoặc gián đoạn như thế nào?
+1. Who is responsible for issuing or maintaining the data?
+2. Which attributes is the source authoritative for?
+3. When is the data updated and what is the latency?
+4. Can integrity, issuer, and transport channel be verified?
+5. Are there mechanisms for status lookup, error correction, or handling not-found data?
+6. Do querying and storing results have proper legal basis, contracts, and notices?
+7. How could the source be compromised, manipulated, or disrupted?
 
-Không suy ra “nguồn chính thức” chỉ từ logo hoặc tên miền nhìn thấy trong giao diện. Cần xác minh endpoint, chứng chỉ/kênh kết nối, hợp đồng tích hợp và issuer theo quy trình quản trị.
+Do not infer an "official source" solely from a logo or domain name visible in a UI. Verify endpoints, certificates/connection channels, integration contracts, and issuers through governance processes.
 
-### 5.2. Bằng chứng nguồn và độ tin cậy theo từng thuộc tính
+### 5.2. Source Evidence and Per-Attribute Confidence
 
-Một tài liệu có thể xác nhận một số thuộc tính tốt hơn các thuộc tính khác. Ví dụ giấy tờ tùy thân có thể hỗ trợ xác minh tên và ngày sinh theo profile phát hành, nhưng địa chỉ trên đó có thể đã cũ. Hãy đánh giá kết quả theo từng thuộc tính thay vì gắn một nhãn “đã xác minh toàn bộ” cho cả hồ sơ.
+A document may attest to some attributes better than others. For example, a national ID may help verify name and date of birth per its issuance profile, while the printed address may be outdated. Evaluate results per attribute rather than attaching a blanket "fully verified" label to the whole profile.
 
-## 6. Capture, validation và verification
+## 6. Capture, Validation, and Verification
 
-Một quy trình thu thập thường có ba hoạt động khác nhau:
+A collection workflow typically involves three distinct activities:
 
-- **Capture (thu nhận):** lấy dữ liệu từ người dùng, tài liệu, thiết bị hoặc nguồn bên ngoài.
-- **Validation (kiểm tra bằng chứng/định dạng):** đánh giá dữ liệu có đúng cấu trúc, còn hiệu lực, hợp lệ về mặt kỹ thuật và nguồn phát hành có đáng tin hay không.
-- **Verification (đối chiếu chủ thể):** đánh giá người đang thực hiện quy trình có phải người liên quan tới thuộc tính/danh tính trên bằng chứng hay không.
+- **Capture:** obtaining data from the user, document, device, or external source.
+- **Validation (evidence/format checking):** assessing whether the data has valid structure, is current, technically valid, and whether the issuing source is trustworthy.
+- **Verification (subject matching):** assessing whether the person executing the process is the person associated with the attributes/identity on the evidence.
 
-Các thuật ngữ có thể được định nghĩa chi tiết khác nhau trong từng tiêu chuẩn hoặc quy trình. Điều quan trọng là không gộp việc đọc được dữ liệu thành việc đã chứng minh dữ liệu đúng và thuộc về người đang đăng ký.
+Terms may be defined in slightly different detail across standards or workflows. The critical point is never conflating the ability to read data with proving the data is accurate and belongs to the registrant.
 
 ~~~mermaid
 flowchart TD
-    A[Xác định mục đích và thuộc tính cần thiết] --> B[Capture: người dùng / tài liệu / nguồn]
-    B --> C[Kiểm tra định dạng và tính đầy đủ]
-    C --> D[Validate bằng chứng và issuer]
-    D --> E[Verify chủ thể gắn với bằng chứng]
-    E --> F[Đối chiếu nguồn và xử lý sai lệch]
-    F --> G[Ghi thuộc tính + provenance + trạng thái]
-    G --> H[Ra quyết định theo policy]
-    H --> I[Lưu tối thiểu, review và xóa theo lịch]
+    A[Define purpose and required attributes] --> B[Capture: user / document / source]
+    B --> C[Check format and completeness]
+    C --> D[Validate evidence and issuer]
+    D --> E[Verify subject bound to evidence]
+    E --> F[Cross-check sources and handle discrepancies]
+    F --> G[Record attributes + provenance + status]
+    G --> H[Make policy-based decision]
+    H --> I[Minimize storage, review, and delete on schedule]
 ~~~
 
-### 6.1. Capture không phải proof
+### 6.1. Capture Is Not Proof
 
-Ví dụ người dùng tải ảnh giấy tờ lên. Hệ thống OCR trích được tên, ngày sinh và số giấy tờ. OCR chỉ là quá trình nhận dạng ký tự; kết quả có thể sai do ảnh mờ, bố cục, ngôn ngữ hoặc ký tự tương tự. OCR không xác minh tài liệu là thật và không xác minh người tải lên là chủ thể trên giấy tờ.
+Suppose a user uploads a document photo. OCR extracts name, date of birth, and document number. OCR is only character recognition; results can err due to blur, layout, language, or lookalike characters. OCR does not verify the document is genuine and does not verify the uploader is the subject on the document.
 
-Một flow hoàn chỉnh có thể cần kiểm tra tính hợp lệ của tài liệu, đối chiếu nguồn phát hành, kiểm tra người đang đăng ký với ảnh trên tài liệu và xử lý rủi ro giả mạo. Mỗi kiểm tra cần được ghi nhận riêng.
+A complete flow may need document validity checks, issuing source checks, matching the registrant against the document photo, and fraud risk handling. Each check must be recorded separately.
 
-### 6.2. Validation của tài liệu
+### 6.2. Document Validation
 
-Tùy loại bằng chứng và kênh, kiểm tra có thể gồm:
+Depending on evidence type and channel, checks may include:
 
-- Định dạng, cấu trúc, trường bắt buộc và checksum nếu loại mã định danh có quy tắc đó.
-- Issuer, chữ ký số, mã QR hoặc dữ liệu chip khi có thể xác minh bằng nguồn đáng tin.
-- Ngày phát hành, ngày hết hạn và trạng thái bị hủy/thu hồi nếu có nguồn tra cứu.
-- Dấu hiệu sửa ảnh, ghép lớp, chỉnh sửa metadata hoặc tái sử dụng ảnh.
-- Tính nhất quán giữa các trường và giữa các mặt/trang của tài liệu.
+- Format, structure, required fields, and checksums if the identifier type has rules.
+- Issuer, digital signature, QR code, or chip data when verifiable via trusted sources.
+- Issue date, expiration date, and canceled/revoked status if a lookup source exists.
+- Signs of photo editing, layering, metadata tampering, or image reuse.
+- Consistency across fields and between front/back or pages of the document.
 
-Một kiểm tra kỹ thuật đạt không tự bảo đảm tài liệu thuộc về người gửi. Cần kiểm tra liên kết chủ thể với bằng chứng theo mức rủi ro.
+Passing a technical check does not guarantee the document belongs to the sender. Binding between the subject and the evidence must be checked according to risk level.
 
-### 6.3. Verification chủ thể
+### 6.3. Subject Verification
 
-Có thể đối chiếu người đang thực hiện với bằng chứng qua quy trình trực tiếp, video có giám sát, so khớp ảnh theo policy hoặc phương thức khác được chấp nhận. Nếu dùng sinh trắc, cần đánh giá độ chính xác, khả năng giả mạo, liveness/presentation attack detection, injection attack, sai lệch theo nhóm người dùng và phương án thay thế.
+The participant can be matched against the evidence via an in-person process, supervised video, policy-compliant photo matching, or other accepted method. If biometrics are used, evaluate accuracy, spoofing susceptibility, liveness/presentation attack detection, injection attacks, demographic disparities, and alternative paths.
 
-Không coi kết quả face match hoặc liveness là bằng chứng tuyệt đối. Đây là thành phần của một quy trình có nhiều kiểm soát và cần có ngưỡng, giám sát, xử lý trường hợp không kết luận được và con đường review phù hợp.
+Do not treat a face match or liveness result as absolute proof. It is one component of a multi-control process requiring thresholds, monitoring, inconclusive handling, and an appropriate review path.
 
-## 7. Thu thập từ xa và trực tiếp
+## 7. Remote vs. In-Person Collection
 
-### 7.1. Trực tiếp
+### 7.1. In-Person
 
-Khi proofing tại quầy hoặc gặp trực tiếp, nhân viên có thể quan sát tài liệu và người xuất trình, hỏi làm rõ và hỗ trợ trường hợp ngoại lệ. Nhưng quy trình trực tiếp vẫn cần:
+When proofing at a counter or face-to-face, staff can inspect the document and the presenter, ask clarifying questions, and handle exceptions. However, an in-person process still requires:
 
-- Hướng dẫn nhân viên nhận biết giới hạn của từng loại giấy tờ.
-- Phân tách người thu thập, người phê duyệt và người có quyền sửa hồ sơ khi rủi ro yêu cầu.
-- Ghi nhận nguồn, thời điểm và kết quả kiểm tra.
-- Bảo vệ bản sao giấy tờ và thiết bị chụp/scan.
-- Có quy trình khi tài liệu không đọc được hoặc người dùng không thể cung cấp loại bằng chứng mặc định.
-- Kiểm tra hành vi nội bộ bất thường và truy cập dữ liệu ngoài nhiệm vụ.
+- Training staff on the limitations of each document type.
+- Separating the collector, approver, and those permitted to edit records when risk requires.
+- Recording the source, timestamp, and check results.
+- Protecting document copies and capture/scan equipment.
+- Procedures when a document is unreadable or a user cannot provide the default evidence type.
+- Monitoring for anomalous insider behavior and out-of-duty data access.
 
-Gặp trực tiếp không tự loại bỏ giả mạo giấy tờ, thông đồng hoặc lỗi con người.
+Meeting in person does not eliminate forged documents, collusion, or human error.
 
-### 7.2. Từ xa
+### 7.2. Remote
 
-Thu thập từ xa có thể dùng web/mobile để chụp giấy tờ, đọc chip NFC, kiểm tra dữ liệu từ nguồn, so khớp khuôn mặt hoặc thực hiện video proofing. Rủi ro gồm:
+Remote collection can use web/mobile to photograph documents, read NFC chips, check source data, match faces, or conduct video proofing. Risks include:
 
-- Ảnh chụp màn hình hoặc ảnh in được dùng thay tài liệu thật.
-- Video/deepfake hoặc mặt nạ vượt qua kiểm tra yếu.
-- Camera stream bị thay thế bằng virtual camera hoặc injection.
-- App/device bị root, hook hoặc điều khiển từ xa.
-- Tài liệu thật bị đánh cắp và dùng bởi người khác.
-- Người dùng bị hướng dẫn qua social engineering trong lúc proofing.
+- Screen photos or printed photos used in place of physical documents.
+- Deepfake videos or masks bypassing weak checks.
+- Camera streams replaced by virtual cameras or injection.
+- Rooted, hooked, or remotely controlled apps/devices.
+- Genuine stolen documents used by someone else.
+- Users being coached via social engineering during proofing.
 
-Biện pháp có thể gồm kiểm tra chip/chữ ký số, challenge ngẫu nhiên, liveness phù hợp, kiểm soát phiên và thiết bị, đối chiếu nguồn độc lập, giám sát rủi ro và review thủ công. Tín hiệu IP, thiết bị hoặc vị trí chỉ nên là tín hiệu bổ trợ; không nên từ chối một người chỉ vì họ dùng mạng di động, VPN hoặc thiết bị cũ nếu không có cơ sở rủi ro rõ ràng.
+Countermeasures can include chip/digital signature checks, random challenges, appropriate liveness, session and device controls, independent source checks, risk monitoring, and manual review. IP, device, or location signals should only be supporting signals; do not reject a person solely for using mobile data, a VPN, or an older device without clear risk basis.
 
-## 8. Thuộc tính liên hệ không phải danh tính
+## 8. Contact Attributes Are Not Identity
 
-Email, số điện thoại và địa chỉ liên lạc thường được thu thập để gửi thông báo, xác minh quyền truy cập hoặc hỗ trợ khôi phục. Cần ghi rõ loại bằng chứng chúng cung cấp.
+Email, phone number, and contact address are often collected to send notifications, verify access, or support recovery. Clearly document the type of evidence they provide.
 
-| Thuộc tính | Thử thách thường dùng | Điều có thể kết luận | Điều không thể tự kết luận |
+| Attribute | Typical Challenge | What Can Be Concluded | What Cannot Be Concluded Alone |
 | --- | --- | --- | --- |
-| **Email** | Link hoặc mã gửi tới hộp thư | Người dùng kiểm soát hộp thư tại thời điểm xác minh | Tên pháp lý hoặc danh tính thật |
-| **Số điện thoại** | SMS OTP hoặc cuộc gọi | Người dùng truy cập được kênh nhận mã tại thời điểm đó | Người dùng là chủ thuê bao pháp lý hoặc số không bị chuyển giao |
-| **Địa chỉ thư tín** | Thư/mã gửi tới địa chỉ | Có khả năng nhận thư tại địa chỉ đó theo điều kiện kiểm tra | Người dùng có quyền sở hữu bất động sản |
-| **Địa chỉ cư trú** | Nguồn có thẩm quyền hoặc bằng chứng phù hợp | Có thể hỗ trợ xác minh nơi cư trú theo thời điểm/profile | Địa chỉ luôn hiện tại nếu dữ liệu cũ |
+| **Email** | Link or code sent to mailbox | User controlled the mailbox at verification time | Legal name or real-world identity |
+| **Phone number** | SMS OTP or call | User accessed the code channel at that moment | User is legal subscriber or number was never reassigned |
+| **Mailing address** | Letter/code sent to address | Able to receive mail at that address under check conditions | User owns the property |
+| **Residential address** | Authoritative source or suitable evidence | Can support verifying residence as of time/profile | Address is always current if data is stale |
 
-Số điện thoại có thể được nhà mạng tái cấp sau khi thuê bao cũ ngừng sử dụng. Email có thể là hộp thư dùng chung hoặc được chuyển tiếp. Do đó, các kênh này cần được xem là thuộc tính liên hệ có vòng đời riêng, không phải định danh vĩnh viễn.
+Phone numbers can be reassigned by carriers after a previous subscriber stops service. Emails can be shared mailboxes or forwarded. Therefore, these channels must be treated as contact attributes with their own lifecycle, not permanent identifiers.
 
-## 9. Độ chính xác, chuẩn hóa và đối chiếu thuộc tính
+## 9. Accuracy, Normalization, and Attribute Matching
 
-Dữ liệu thực tế thường không có cùng cách viết hoặc định dạng. Hệ thống cần chuẩn hóa để so sánh nhưng phải tránh làm mất thông tin quan trọng.
+Real-world data often lacks uniform spelling or formatting. Systems need to normalize for comparison while avoiding loss of critical information.
 
-### 9.1. Họ tên
+### 9.1. Names
 
-Tên có thể có thứ tự khác nhau, dấu tiếng Việt, tên đệm, bí danh, tên đã đổi, transliteration hoặc khác biệt do hệ thống nguồn. Một số nguyên tắc:
+Names may have different ordering, Vietnamese diacritics, middle names, aliases, changed names, transliteration, or source-system variations. Principles:
 
-- Lưu giá trị gốc như được cung cấp/đọc từ nguồn.
-- Có thể lưu thêm dạng chuẩn hóa phục vụ tìm kiếm, nhưng không ghi đè giá trị gốc.
-- Không tự động bỏ dấu hoặc đổi thứ tự tên rồi kết luận hai người là một.
-- Cho phép xử lý tên trước đây, tên pháp lý hiện tại và tên hiển thị theo mục đích.
-- Dùng nhiều thuộc tính và bằng chứng khi cần phân giải bản ghi trùng.
-- Cung cấp quy trình sửa lỗi chính tả và cập nhật tên có bằng chứng.
+- Store the raw value as provided/read from the source.
+- Optionally store a normalized form for search, without overwriting the raw value.
+- Do not automatically strip diacritics or reorder names and conclude two people are the same.
+- Support handling former names, current legal names, and display names by purpose.
+- Use multiple attributes and evidence when resolving duplicate records.
+- Provide workflows for typo correction and evidence-backed name updates.
 
-Tên giống nhau không chứng minh hai bản ghi cùng một người; tên khác nhau không tự chứng minh hai bản ghi thuộc hai người khác nhau.
+Identical names do not prove two records belong to the same person; different names do not by themselves prove two records belong to two different people.
 
-### 9.2. Ngày tháng và địa chỉ
+### 9.2. Dates and Addresses
 
-Ngày sinh nên được lưu theo kiểu dữ liệu ngày nếu không cần giờ; tránh biến ngày địa phương thành timestamp UTC rồi vô tình lệch ngày. Địa chỉ có thể có cấu trúc khác nhau giữa quốc gia, vùng và nguồn dữ liệu; không giả định mọi nơi đều có cùng tỉnh/quận/mã bưu chính.
+Dates of birth should be stored as a date type if time-of-day is not needed; avoid converting a local date to a UTC timestamp and accidentally shifting the day. Addresses can vary structurally across countries, regions, and sources; do not assume every location has the same province/district/postal code structure.
 
-Với dữ liệu có nhiều định dạng, lưu giá trị gốc, giá trị chuẩn hóa, quy tắc chuyển đổi và nguồn. Nếu không thể chuẩn hóa chắc chắn, đánh dấu cần review thay vì tự đoán.
+For multi-format data, store the raw value, normalized value, conversion rule, and source. If normalization is uncertain, flag for review instead of guessing.
 
-### 9.3. Matching và false match
+### 9.3. Matching and False Matches
 
-Khi đối chiếu hai nguồn, có thể dùng exact match, fuzzy match hoặc nhiều thuộc tính kết hợp. Fuzzy matching giúp xử lý sai khác nhỏ nhưng có thể ghép nhầm người có tên phổ biến.
+When matching two sources, exact match, fuzzy match, or multi-attribute matching may be used. Fuzzy matching helps with minor typos but can mis-merge people with common names.
 
-Một quyết định matching nên xem xét:
+A matching decision should consider:
 
-- Độ phân biệt của thuộc tính.
-- Độ tin cậy và độ mới của nguồn.
-- Số lượng thuộc tính độc lập cùng khớp.
-- Khả năng một thuộc tính bị dùng chung hoặc thay đổi.
-- Tác động khi false positive (ghép nhầm) và false negative (không ghép được).
-- Ngưỡng nào tự động chấp nhận, ngưỡng nào cần review và ngưỡng nào từ chối.
+- Discriminating power of the attribute.
+- Reliability and freshness of the source.
+- Number of independent attributes matching together.
+- Likelihood an attribute is shared or changed.
+- Impact of false positives (mis-merging) and false negatives (failing to match).
+- Thresholds for auto-accept, review, and rejection.
 
-Không dùng một điểm similarity duy nhất như kết luận danh tính nếu không đánh giá calibration, dữ liệu kiểm thử và tác động theo nhóm người dùng.
+Do not use a single similarity score as an identity conclusion without evaluating calibration, test datasets, and impact across user groups.
 
-## 10. Provenance: ghi nhận nguồn gốc của thuộc tính
+## 10. Provenance: Recording Attribute Origin
 
-Một thuộc tính đã thu thập cần đi kèm thông tin về nguồn gốc và quá trình xử lý. Nếu chỉ lưu giá trị cuối cùng, đội vận hành khó biết tại sao hệ thống tin nó hoặc khi nào cần xác minh lại.
+A collected attribute needs accompanying information about its origin and processing. Storing only the final value leaves operations unable to know why the system trusts it or when re-verification is needed.
 
-Một bản ghi provenance có thể bao gồm:
+A provenance record may include:
 
-| Metadata | Nội dung |
+| Metadata | Content |
 | --- | --- |
-| **Attribute name** | Tên thuộc tính, ví dụ date_of_birth |
-| **Value / reference** | Giá trị hoặc tham chiếu tới nơi lưu bảo mật |
+| **Attribute name** | Attribute name, e.g., `date_of_birth` |
+| **Value / reference** | Value or reference to secure storage |
 | **Source type** | Self-asserted, document, authoritative source, IdP |
-| **Source/issuer** | Tổ chức hoặc hệ thống cung cấp |
-| **Evidence reference** | Mã tham chiếu tới bằng chứng, không nhất thiết là bản sao |
-| **Collected at** | Thời điểm thu thập |
-| **Verified at** | Thời điểm xác minh |
-| **Method** | Kiểm tra thủ công, API nguồn, chữ ký số, so khớp theo policy |
-| **Status** | Unverified, verified, disputed, expired, revoked hoặc trạng thái tương ứng |
-| **Confidence/decision** | Kết quả hoặc mức tin cậy theo mô hình đã định nghĩa |
-| **Expiry/review date** | Thời điểm cần xác minh lại nếu có |
-| **Actor/case ID** | Hệ thống/nhân viên và hồ sơ xử lý liên quan |
+| **Source/issuer** | Providing organization or system |
+| **Evidence reference** | Reference ID to evidence, not necessarily a copy |
+| **Collected at** | Collection timestamp |
+| **Verified at** | Verification timestamp |
+| **Method** | Manual check, source API, digital signature, policy match |
+| **Status** | Unverified, verified, disputed, expired, revoked, or equivalent |
+| **Confidence/decision** | Result or trust level per defined model |
+| **Expiry/review date** | When re-verification is needed, if any |
+| **Actor/case ID** | Related system/staff and processing case |
 
-Ví dụ bản ghi khái niệm:
+Conceptual record example:
 
 ~~~json
 {
@@ -307,160 +307,160 @@ Ví dụ bản ghi khái niệm:
 }
 ~~~
 
-Đây là ví dụ cấu trúc minh họa, không phải schema chuẩn. Không đưa dữ liệu cá nhân thật vào log hoặc ví dụ kiểm thử công khai. Nếu bằng chứng chứa dữ liệu nhạy cảm, metadata nên tham chiếu tới kho được bảo vệ thay vì sao chép toàn bộ tài liệu vào nhiều hệ thống.
+This is an illustrative structure, not a standard schema. Do not put real personal data into logs or public test examples. If evidence contains sensitive data, metadata should reference a protected store rather than copying full documents into multiple systems.
 
-### 10.1. Confidence phải có ý nghĩa
+### 10.1. Confidence Must Be Meaningful
 
-Nếu dùng điểm tin cậy, định nghĩa rõ điểm được tính từ nguồn, phương thức, độ mới và kết quả kiểm tra nào. Điểm số không thay thế quyết định policy. Một giá trị “0,95” không có ý nghĩa nếu không biết dữ liệu hiệu chỉnh, tập kiểm thử, ngưỡng và tỷ lệ sai.
+If confidence scores are used, clearly define which source, method, freshness, and check results compute the score. Scores do not replace policy decisions. A value like "0.95" is meaningless without knowing calibration data, test sets, thresholds, and error rates.
 
-Có thể dùng trạng thái rõ ràng như verified, pending, disputed, expired thay vì tạo cảm giác chính xác giả bằng một con số không giải thích được.
+Clear statuses such as `verified`, `pending`, `disputed`, and `expired` can be used instead of creating a false sense of precision with an unexplained number.
 
-## 11. Xử lý thiếu, mâu thuẫn và thay đổi thuộc tính
+## 11. Handling Missing, Conflicting, and Changing Attributes
 
-Nguồn có thể không trả dữ liệu, dữ liệu có thể mâu thuẫn hoặc người dùng có thể khai thông tin khác với tài liệu.
+A source may return no data, data may conflict, or a user may enter information differing from a document.
 
-Một quy trình xử lý nên:
+A handling workflow should:
 
-1. Xác định thuộc tính nào đang mâu thuẫn.
-2. So sánh nguồn, thẩm quyền, thời điểm và phương pháp thu thập.
-3. Kiểm tra khả năng dữ liệu cũ, lỗi nhập, transliteration hoặc đổi tên hợp pháp.
-4. Yêu cầu bằng chứng bổ sung tối thiểu cần thiết.
-5. Đưa trường hợp chưa rõ vào review thay vì tự chọn nguồn theo thứ tự cứng.
-6. Ghi quyết định, lý do và người/hệ thống phê duyệt.
-7. Cho người dùng biết cách sửa dữ liệu hoặc khiếu nại nếu quyết định ảnh hưởng quyền truy cập.
+1. Identify which attribute is conflicting.
+2. Compare source, authority, timestamp, and collection method.
+3. Check for stale data, input typos, transliteration, or legal name changes.
+4. Request the minimum necessary supplemental evidence.
+5. Route unclear cases to review rather than rigidly picking a source by fixed precedence.
+6. Record the decision, reason, and approving person/system.
+7. Inform the user how to correct data or appeal if the decision affects access.
 
-Không ghi đè giá trị trước bằng giá trị mới mà không lưu lịch sử cần thiết. Với thuộc tính quan trọng, lưu lịch sử thay đổi có kiểm soát để hỗ trợ audit, phát hiện takeover và điều tra tranh chấp.
+Do not overwrite a prior value with a new one without keeping necessary history. For critical attributes, retain controlled change history to support auditing, takeover detection, and dispute investigation.
 
-### 11.1. Thay đổi thuộc tính sau proofing
+### 11.1. Attribute Changes After Proofing
 
-Thay đổi email, số điện thoại, tên, địa chỉ hoặc thông tin định danh có thể ảnh hưởng account recovery và liên kết tài khoản. Policy cần phân biệt:
+Changing email, phone number, name, address, or identifier info can affect account recovery and account linking. Policy needs to distinguish:
 
-- Thay đổi thuộc tính hiển thị ít rủi ro.
-- Thay đổi kênh liên hệ dùng cho recovery.
-- Thay đổi định danh chính hoặc thuộc tính pháp lý.
-- Thay đổi do nguồn authoritative cập nhật.
-- Thay đổi do người dùng yêu cầu nhưng chưa có bằng chứng.
+- Low-risk display attribute changes.
+- Changes to contact channels used for recovery.
+- Changes to primary identifiers or legal attributes.
+- Changes updated by an authoritative source.
+- Changes requested by a user without supporting evidence.
 
-Các thay đổi nhạy cảm có thể cần reauthentication, MFA/step-up, xác minh kênh mới, thông báo qua kênh cũ và thời gian chờ. Không cho phép một session vừa bị chiếm quyền tự thay toàn bộ thuộc tính recovery rồi dùng chúng để khóa chủ tài khoản thật.
+Sensitive changes may require reauthentication, MFA/step-up, verification of the new channel, notification via the old channel, and a waiting period. Do not allow a newly hijacked session to change all recovery attributes and use them to lock out the legitimate account owner.
 
-## 12. Rủi ro gian lận trong thu thập thuộc tính
+## 12. Fraud Risks in Attribute Collection
 
-| Mối đe dọa | Cách xảy ra | Kiểm soát |
+| Threat | How It Happens | Controls |
 | --- | --- | --- |
-| **Identity impersonation** | Dùng dữ liệu/giấy tờ của người khác | Xác minh bằng chứng, đối chiếu chủ thể, nguồn độc lập |
-| **Document forgery** | Sửa ảnh hoặc tạo giấy tờ giả | Kiểm tra issuer, chữ ký/chip/QR, dấu hiệu sửa đổi và nguồn tra cứu |
-| **Synthetic identity** | Kết hợp thuộc tính thật và giả để tạo hồ sơ mới | Đối chiếu nguồn, lịch sử, quan hệ thuộc tính và review rủi ro |
-| **Account farming** | Tạo nhiều hồ sơ với dữ liệu biến thể | Phát hiện mẫu lặp, rate limit và kiểm soát theo rủi ro |
-| **Deepfake/presentation attack** | Dùng ảnh/video giả trong proofing từ xa | PAD/liveness phù hợp, challenge, kiểm tra nguồn và phương án review |
-| **Injection attack** | Thay camera stream hoặc dữ liệu trước khi tới verifier | Bảo vệ app/session, integrity signals và kiểm tra luồng capture |
-| **Data poisoning** | Đưa dữ liệu sai vào nguồn nội bộ hoặc quy trình thủ công | Phân quyền, dual control, audit và kiểm tra nguồn |
-| **Insider misuse** | Nhân viên xem/sửa thuộc tính ngoài nhiệm vụ | Least privilege, logging, review truy cập và phân tách nhiệm vụ |
-| **Replay evidence** | Dùng lại ảnh/tài liệu/video từ hồ sơ khác | Challenge freshness, duplicate detection và transaction binding |
-| **False matching** | Ghép nhầm hai người do thuộc tính giống nhau | Matching nhiều tín hiệu, ngưỡng review và quy trình sửa sai |
+| **Identity impersonation** | Using another person's data/documents | Evidence verification, subject matching, independent sources |
+| **Document forgery** | Editing photos or fabricating documents | Issuer checks, signature/chip/QR checks, tampering signals, lookup sources |
+| **Synthetic identity** | Combining real and fake attributes to form a new profile | Source matching, history, attribute relationships, risk review |
+| **Account farming** | Creating multiple profiles with variant data | Pattern detection, rate limiting, risk-based controls |
+| **Deepfake/presentation attack** | Using fake photos/videos in remote proofing | Appropriate PAD/liveness, challenges, source checks, review paths |
+| **Injection attack** | Replacing camera stream or data before reaching verifier | App/session protection, integrity signals, capture pipeline checks |
+| **Data poisoning** | Introducing bad data into internal sources or manual workflows | Access control, dual control, audit, source verification |
+| **Insider misuse** | Staff viewing/modifying attributes outside duties | Least privilege, logging, access review, separation of duties |
+| **Replay evidence** | Reusing photos/documents/videos from another profile | Challenge freshness, duplicate detection, transaction binding |
+| **False matching** | Mis-merging two people due to similar attributes | Multi-signal matching, review thresholds, correction workflow |
 
-Không có một biện pháp nào loại bỏ toàn bộ gian lận. Hãy kết hợp nguồn có thẩm quyền, kiểm tra bằng chứng, ràng buộc phiên, kiểm soát thao tác và đánh giá rủi ro; đồng thời bảo đảm người dùng hợp lệ có con đường xử lý khi tự động hóa không kết luận được.
+No single control eliminates all fraud. Combine authoritative sources, evidence checks, session binding, operational controls, and risk evaluation; ensure legitimate users have a resolution path when automation is inconclusive.
 
-## 13. Bảo vệ quyền riêng tư và dữ liệu cá nhân
+## 13. Privacy and Personal Data Protection
 
-Thuộc tính identity thường có khả năng nhận diện một cá nhân và một số loại dữ liệu có độ nhạy cao. Thiết kế cần đáp ứng luật áp dụng, hợp đồng, chính sách tổ chức và kỳ vọng hợp lý của người dùng.
+Identity attributes can typically identify an individual, and some data categories carry high sensitivity. Design must satisfy applicable laws, contracts, organizational policies, and reasonable user expectations.
 
-### 13.1. Minh bạch và cơ sở xử lý
+### 13.1. Transparency and Lawful Basis
 
-Trước khi thu thập, giải thích:
+Before collecting, explain:
 
-- Ai thu thập và chịu trách nhiệm dữ liệu?
-- Thu thập thuộc tính nào?
-- Mục đích của từng nhóm dữ liệu?
-- Dữ liệu lấy từ người dùng hay nguồn bên ngoài?
-- Có chia sẻ với nhà cung cấp nào?
-- Lưu trong bao lâu và khi nào xóa?
-- Người dùng có thể truy cập, sửa, phản đối hoặc yêu cầu xử lý ra sao?
+- Who collects and is responsible for the data?
+- Which attributes are collected?
+- What is the purpose of each data category?
+- Is data obtained from the user or external sources?
+- Is it shared with any providers?
+- How long is it stored and when is it deleted?
+- How can users access, correct, object, or request handling?
 
-Không mặc định consent là cơ sở pháp lý duy nhất hoặc luôn phù hợp. Tùy luật và bối cảnh, việc xử lý có thể dựa trên hợp đồng, nghĩa vụ pháp lý, lợi ích hợp pháp hoặc cơ sở khác được công nhận. Khi cần consent, nó phải cụ thể, có thông tin và có thể rút lại theo quy định; việc rút consent cũng cần được xử lý theo nghĩa vụ lưu trữ khác nếu có.
+Do not assume consent is the sole or always appropriate legal basis. Depending on law and context, processing may rely on contract, legal obligation, legitimate interest, or another recognized basis. When consent is required, it must be specific, informed, and withdrawable per rules; withdrawing consent also needs handling alongside any other retention obligations.
 
-### 13.2. Bảo vệ khi truyền và lưu
+### 13.2. Protection in Transit and at Rest
 
-- Dùng TLS cho kênh truyền.
-- Mã hóa dữ liệu nhạy cảm khi lưu và quản lý khóa riêng.
-- Phân quyền theo vai trò và mục đích công việc.
-- Tách kho bằng chứng khỏi dữ liệu ứng dụng thông thường nếu phù hợp.
-- Không ghi ảnh giấy tờ, số định danh, sinh trắc hoặc token vào log.
-- Che/mask dữ liệu trong giao diện hỗ trợ và công cụ vận hành.
-- Theo dõi truy cập và tải dữ liệu hàng loạt.
-- Có quy trình xóa, backup expiry và xử lý bản sao.
+- Use TLS for transport channels.
+- Encrypt sensitive data at rest and manage keys separately.
+- Enforce role-based and job-purpose access control.
+- Separate evidence stores from regular application data when appropriate.
+- Do not write document images, ID numbers, biometrics, or tokens to logs.
+- Mask data in support interfaces and operational tools.
+- Monitor access and bulk data downloads.
+- Maintain deletion workflows, backup expiration, and copy handling.
 
-Hash một số định danh ít entropy không tự làm dữ liệu trở nên vô danh; kẻ tấn công có thể thử các giá trị có thể đoán. Cần dùng phương pháp bảo vệ phù hợp, kiểm soát truy cập và tránh công bố hash như mã định danh công khai.
+Hashing a low-entropy identifier does not make data anonymous; attackers can test guessable values. Apply proper protection methods, access controls, and avoid exposing hashes as public identifiers.
 
-### 13.3. Retention và deletion
+### 13.3. Retention and Deletion
 
-Định nghĩa thời hạn lưu cho từng loại dữ liệu: giá trị thuộc tính, bản sao bằng chứng, ảnh sinh trắc, log xác minh và metadata. Không lưu mọi thứ vĩnh viễn chỉ vì có thể hữu ích trong điều tra sau này.
+Define retention periods for each data type: attribute values, evidence copies, biometric images, verification logs, and metadata. Do not keep everything forever just because it might be useful in a future investigation.
 
-Khi hết mục đích hoặc hết thời hạn pháp lý, xóa hoặc ẩn danh theo chính sách. Xem xét backup, bản sao phân tích, nhà cung cấp và hệ thống log; việc xóa ở giao diện chính không đồng nghĩa mọi bản sao đã biến mất.
+When the purpose ends or legal retention expires, delete or anonymize per policy. Account for backups, analytics replicas, vendors, and log systems; deleting from the primary UI does not mean every copy is gone.
 
-## 14. Sinh trắc học trong thu thập thuộc tính
+## 14. Biometrics in Attribute Collection
 
-Ảnh khuôn mặt hoặc mẫu sinh trắc có thể được dùng trong một số quy trình để đối chiếu chủ thể với bằng chứng. Tuy nhiên, dữ liệu sinh trắc có rủi ro đặc biệt:
+Face photos or biometric samples may be used in some workflows to match the subject against evidence. However, biometric data carries special risks:
 
-- Khó hoặc không thể thay đổi nếu bị lộ.
-- Có thể tạo liên kết giữa các dịch vụ hoặc mục đích khác nhau.
-- Có nguy cơ sai lệch hiệu năng giữa nhóm người dùng.
-- Có thể gây khó khăn cho người khuyết tật, người có thay đổi ngoại hình hoặc thiết bị không hỗ trợ.
-- Dữ liệu gốc và template dẫn xuất đều cần được bảo vệ.
+- Hard or impossible to change if exposed.
+- Can enable cross-service or cross-purpose linkage.
+- Risk of performance disparities across user groups.
+- Can create barriers for people with disabilities, appearance changes, or unsupported devices.
+- Both raw data and derived templates require protection.
 
-Nếu sử dụng, xác định rõ mục đích, cơ sở xử lý, cách lưu, retention, nhà cung cấp, nơi xử lý và phương án thay thế. Không dùng sinh trắc như bằng chứng duy nhất nếu quy trình yêu cầu nhiều thành phần. Kết quả so khớp là một tín hiệu với sai số, không phải chân lý tuyệt đối.
+If used, clearly define purpose, lawful basis, storage, retention, vendor, processing location, and alternative methods. Do not use biometrics as the sole evidence when the workflow requires multiple components. A matching result is a probabilistic signal with error rates, not absolute truth.
 
-Khi có thể, ưu tiên xử lý cục bộ hoặc giảm dữ liệu gửi tới hệ thống trung tâm; lưu kết quả/claim cần thiết thay vì giữ ảnh/video thô lâu dài. Cần đánh giá cả việc vendor có giữ dữ liệu, dùng cho huấn luyện hoặc chuyển tiếp cho bên khác hay không.
+Where possible, prefer local processing or minimize data sent to central systems; store required results/claims rather than keeping raw images/video long term. Also evaluate whether the vendor retains data, uses it for training, or transfers it to third parties.
 
-## 15. Accessibility và công bằng trong proofing
+## 15. Accessibility and Fairness in Proofing
 
-Một quy trình chỉ hoạt động với người có smartphone đời mới, giấy tờ chuẩn hóa hoặc khả năng tự chụp ảnh tốt có thể loại nhầm người dùng hợp lệ.
+A workflow that only works for users with modern smartphones, standardized documents, or strong self-photography skills can wrongly exclude legitimate users.
 
-Cần cung cấp:
+Provide:
 
-- Kênh trực tiếp hoặc hỗ trợ khi proofing từ xa thất bại.
-- Cách xử lý giấy tờ cũ, tên có dấu/không dấu, tên nhiều thành phần và thay đổi hợp pháp.
-- Hỗ trợ người dùng không có điện thoại cá nhân hoặc không truy cập được email/SMS.
-- Giao diện tương thích công nghệ hỗ trợ và ngôn ngữ phù hợp.
-- Cơ chế review thủ công có thời hạn và thông báo rõ.
-- Quy trình khiếu nại, sửa thuộc tính và cung cấp bằng chứng thay thế.
+- In-person or assisted channels when remote proofing fails.
+- Handling for older documents, diacritic/non-diacritic names, multi-part names, and legal changes.
+- Support for users without personal phones or without email/SMS access.
+- Interfaces compatible with assistive technologies and appropriate languages.
+- Time-bounded manual review with clear notifications.
+- Appeals, attribute correction, and alternative evidence workflows.
 
-Không dùng một tín hiệu như thiết bị, vị trí, accent, cách viết tên hoặc khả năng hoàn thành sinh trắc làm đại diện cho độ tin cậy của một con người. Các tín hiệu đó có thể phản ánh điều kiện truy cập hoặc khác biệt cá nhân, không phải danh tính gian lận.
+Do not use a signal like device, location, accent, name spelling, or ability to complete biometrics as a proxy for human trustworthiness. Those signals may reflect access conditions or personal differences, not fraudulent intent.
 
-## 16. Ví dụ thiết kế một flow thu thập thuộc tính
+## 16. Example: Designing an Attribute Collection Flow
 
-Giả sử một dịch vụ cần xác minh người đăng ký là nhân viên đang làm việc tại tổ chức. Mục đích không phải proofing danh tính pháp lý ngoài đời cho mọi mục tiêu; dịch vụ cần xác minh mối quan hệ nhân viên và cấp tài khoản nội bộ.
+Suppose a service needs to verify that a registrant is an active employee at an organization. The goal is not general-purpose real-world legal identity proofing; the service needs to verify employment status and issue an internal account.
 
-Một flow hợp lý có thể:
+A reasonable flow can:
 
-1. Yêu cầu mã nhân viên và email công việc.
-2. Tra cứu mã nhân viên trong hệ thống HR được chỉ định làm nguồn có thẩm quyền.
-3. Kiểm tra trạng thái làm việc, đơn vị và thời điểm hiệu lực.
-4. Gửi thử thách tới email công việc nếu policy yêu cầu xác nhận quyền truy cập hộp thư.
-5. Đối chiếu người đăng ký với principal/identity record nội bộ hiện có.
-6. Ghi nguồn HR, thời điểm tra cứu, kết quả và trạng thái email đã xác minh.
-7. Cấp credential đăng nhập theo quy trình riêng; không dùng mã nhân viên làm password.
-8. Khi nhân viên chuyển đơn vị hoặc nghỉ việc, nhận cập nhật từ HR và điều chỉnh quyền/thu hồi session theo policy.
+1. Request employee ID and work email.
+2. Look up the employee ID in the HR system designated as the authoritative source.
+3. Check employment status, department, and effective dates.
+4. Send a challenge to the work email if policy requires confirming mailbox access.
+5. Match the registrant against an existing internal principal/identity record.
+6. Record the HR source, lookup timestamp, result, and verified email status.
+7. Issue login credentials via a separate workflow; do not use employee ID as a password.
+8. When an employee transfers departments or leaves, receive updates from HR and adjust permissions/revoke sessions per policy.
 
-Trong ví dụ này, email công việc đã xác minh chứng minh quyền truy cập hộp thư; HR xác nhận quan hệ nhân viên. Hai nguồn trả lời hai câu hỏi khác nhau. Không cần thu thập ngày sinh hoặc ảnh căn cước nếu mục đích và policy không yêu cầu.
+In this example, the verified work email proves mailbox access; HR confirms the employment relationship. Two sources answer two different questions. There is no need to collect date of birth or ID card photos if purpose and policy do not require them.
 
 ~~~mermaid
 sequenceDiagram
-    participant P as Người đăng ký
-    participant A as Ứng dụng
-    participant H as Hệ thống HR
-    participant M as Email service
-    participant I as Identity store
-    P->>A: Mã nhân viên + email công việc
-    A->>H: Tra cứu mã và trạng thái nhân viên
-    H-->>A: Thuộc tính + nguồn + thời điểm
-    A->>M: Gửi thử thách email
-    M-->>P: Link/mã xác minh
-    P->>A: Hoàn tất thử thách
-    A->>I: Ghi thuộc tính, provenance và trạng thái
-    A-->>P: Kết quả onboarding
+    participant P as Registrant
+    participant A as Application
+    participant H as HR System
+    participant M as Email Service
+    participant I as Identity Store
+    P->>A: Employee ID + work email
+    A->>H: Look up employee ID and status
+    H-->>A: Attributes + source + timestamp
+    A->>M: Send email challenge
+    M-->>P: Verification link/code
+    P->>A: Complete challenge
+    A->>I: Store attributes, provenance, and status
+    A-->>P: Onboarding result
 ~~~
 
-### 16.1. Ví dụ record thuộc tính
+### 16.1. Attribute Record Example
 
 ~~~json
 {
@@ -482,70 +482,70 @@ sequenceDiagram
 }
 ~~~
 
-Đây là mô hình khái niệm. Dữ liệu thực tế cần kiểm soát quyền đọc/ghi, tenant, lịch sử, retention và quy tắc đồng bộ. Không dùng employee ID do client tự khai làm bằng chứng duy nhất nếu không tra cứu nguồn HR.
+This is a conceptual model. Real data requires read/write access controls, tenant isolation, history, retention, and synchronization rules. Do not treat a client-asserted employee ID as sole evidence without querying the HR source.
 
-## 17. Chỉ số vận hành cho attribute collection
+## 17. Operational Metrics for Attribute Collection
 
-Đo lường giúp phát hiện điểm gây ma sát và sai lệch:
+Measurement helps detect friction points and disparities:
 
-| Nhóm | Chỉ số gợi ý | Ý nghĩa |
+| Category | Suggested Metrics | Meaning |
 | --- | --- | --- |
-| **Completion** | Tỷ lệ hoàn thành theo bước và theo loại bằng chứng | Người dùng rời flow ở đâu? |
-| **Data quality** | Tỷ lệ thiếu, lỗi định dạng, mâu thuẫn hoặc phải sửa | Form/nguồn có tạo dữ liệu tốt không? |
-| **Verification** | Tỷ lệ xác minh thành công, thất bại và cần review | Bằng chứng/nguồn hoạt động ra sao? |
-| **Fraud** | Tỷ lệ nghi ngờ giả mạo, replay, duplicate hoặc account farming | Kiểm soát phát hiện gì? |
-| **False decisions** | Tỷ lệ khiếu nại được chấp nhận, false match/false reject theo kiểm tra | Có người hợp lệ bị từ chối nhầm không? |
-| **Privacy** | Số trường thu thập, thời gian lưu, truy cập và xóa đúng hạn | Có thu thập quá mức hoặc lưu quá lâu không? |
-| **Accessibility** | Tỷ lệ hoàn thành theo thiết bị/kênh hỗ trợ phù hợp | Có nhóm người dùng bị loại khỏi flow không? |
-| **Operations** | Thời gian review, chi phí xử lý, tỷ lệ lỗi nguồn ngoài | Quy trình có thể vận hành ổn định không? |
+| **Completion** | Completion rate by step and evidence type | Where are users dropping off in the flow? |
+| **Data quality** | Missing, format error, conflict, or correction rates | Are forms/sources producing clean data? |
+| **Verification** | Verification pass, fail, and review rates | How are evidence/sources performing? |
+| **Fraud** | Suspected forgery, replay, duplicate, or account farming rates | What are controls detecting? |
+| **False decisions** | Upheld appeal rate, false match/false reject per check | Are legitimate users wrongly rejected? |
+| **Privacy** | Fields collected, retention duration, timely access and deletion | Are we over-collecting or retaining too long? |
+| **Accessibility** | Completion rate across devices and assisted channels | Are user groups being excluded from the flow? |
+| **Operations** | Review time, processing cost, external source error rate | Can the workflow operate reliably? |
 
-Phân tích chỉ số theo nhóm thiết bị, ngôn ngữ, loại bằng chứng và phương thức truy cập có thể phát hiện vấn đề công bằng. Cần bảo vệ dữ liệu phân tích và tránh tạo thêm hồ sơ nhạy cảm không cần thiết. Không tối ưu completion bằng cách âm thầm hạ tiêu chuẩn proofing cho mọi trường hợp.
+Breaking down metrics by device group, language, evidence type, and access method can uncover fairness issues. Protect analytics data and avoid creating unnecessary sensitive profiles. Do not optimize completion by silently lowering proofing standards across the board.
 
-## 18. Checklist review thu thập thuộc tính
+## 18. Attribute Collection Review Checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Sign of Good Design |
 | --- | --- |
-| Mục đích thu thập đã rõ? | Mỗi trường có mục đích và owner |
-| Có thu thập tối thiểu? | Không lấy dữ liệu chỉ vì tiện hoặc có sẵn |
-| Thuộc tính có phân loại độ nhạy? | Sinh trắc/định danh chính thức được bảo vệ cao hơn |
-| Nguồn có thẩm quyền với thuộc tính? | Xác định issuer, phạm vi, độ mới và kênh |
-| Đã phân biệt self-asserted với verified? | Có trạng thái và provenance riêng |
-| Capture/validation/verification có tách? | OCR không bị coi là proof; chủ thể được đối chiếu |
-| Có kiểm tra freshness? | Biết dữ liệu thay đổi và khi nào cần xác minh lại |
-| Matching có kiểm soát false positive? | Có nhiều tín hiệu, ngưỡng review và quy trình sửa sai |
-| Có xử lý mâu thuẫn? | Không tự chọn nguồn hoặc ghi đè thiếu audit |
-| Email/phone được diễn giải đúng? | Xác minh quyền kiểm soát kênh, không suy thành danh tính pháp lý |
-| Sinh trắc có thực sự cần? | Có đánh giá rủi ro, sai số, privacy và phương án thay thế |
-| Dữ liệu được bảo vệ? | TLS, encryption at rest, least privilege và audit |
-| Retention/deletion rõ? | Có lịch lưu, xóa và xử lý backup/vendor |
-| Có hỗ trợ accessibility? | Có kênh thay thế và quy trình khiếu nại |
-| Có kiểm soát gian lận? | Document fraud, synthetic identity, replay và insider risk |
-| Có test negative cases? | Nguồn sai, tài liệu hết hạn, mâu thuẫn, dữ liệu trùng và session takeover |
+| Is collection purpose clear? | Every field has a documented purpose and owner |
+| Is collection minimized? | No data collected merely for convenience or availability |
+| Are attributes classified by sensitivity? | Biometrics/official IDs receive stronger protection |
+| Is the source authoritative for the attribute? | Issuer, scope, freshness, and channel are defined |
+| Are self-asserted and verified separated? | Separate statuses and provenance tracked |
+| Are capture/validation/verification separated? | OCR not treated as proof; subject is verified |
+| Is freshness checked? | Knows data changes and when re-verification is needed |
+| Does matching control false positives? | Multi-signal matching, review thresholds, correction flow |
+| Are conflicts handled? | No silent source selection or un-audited overwrites |
+| Are email/phone interpreted accurately? | Verify channel control, do not infer legal identity |
+| Are biometrics truly necessary? | Risk, error rates, privacy, and alternatives evaluated |
+| Is data protected? | TLS, encryption at rest, least privilege, and audit |
+| Are retention/deletion clear? | Schedules for storage, deletion, backups, and vendors |
+| Is accessibility supported? | Alternative channels and appeals workflow exist |
+| Are fraud controls in place? | Document fraud, synthetic identity, replay, and insider risk addressed |
+| Are negative cases tested? | Bad sources, expired documents, conflicts, duplicates, and session takeover |
 
-### Tình huống tự kiểm tra
+### Self-Check Scenarios
 
-**Tình huống 1:** Người dùng nhập email và nhấp link xác minh. Hệ thống có thể kết luận họ là người có tên pháp lý ghi trong hồ sơ không?
+**Scenario 1:** A user enters an email and clicks a verification link. Can the system conclude they are the person whose legal name is on the profile?
 
-**Trả lời:** Không. Điều này chỉ cho thấy họ kiểm soát hộp thư tại thời điểm xác minh theo điều kiện của flow.
+**Answer:** No. This only shows they controlled the mailbox at verification time under the flow's conditions.
 
-**Tình huống 2:** OCR đọc được họ tên và ngày sinh trên ảnh căn cước. Đã hoàn tất identity proofing chưa?
+**Scenario 2:** OCR reads the full name and date of birth on an ID card photo. Is identity proofing complete?
 
-**Trả lời:** Chưa. OCR là capture/extraction. Cần kiểm tra tính xác thực của bằng chứng và liên kết người đang đăng ký với chủ thể trên tài liệu.
+**Answer:** Not yet. OCR is capture/extraction. You must validate the authenticity of the evidence and verify the registrant's link to the subject on the document.
 
-**Tình huống 3:** Hai bản ghi có cùng họ tên và ngày sinh. Có thể tự động gộp không?
+**Scenario 3:** Two records share the same full name and date of birth. Can they be automatically merged?
 
-**Trả lời:** Không nên chỉ dựa vào hai thuộc tính này. Cần xem nguồn, định danh phân biệt, độ mới và rủi ro false match; trường hợp không chắc chắn cần review.
+**Answer:** You should not rely on just these two attributes. Check sources, discriminating identifiers, freshness, and false-match risk; uncertain cases need review.
 
-**Tình huống 4:** Một dịch vụ chỉ cần biết người dùng đủ 18 tuổi nhưng yêu cầu lưu ảnh giấy tờ và ngày sinh đầy đủ. Có hợp lý không?
+**Scenario 4:** A service only needs to know a user is at least 18 years old, yet requires storing document photos and full date of birth. Is that reasonable?
 
-**Trả lời:** Chưa chắc. Hãy xem có thể nhận kết quả đạt ngưỡng tuổi từ nguồn tin cậy và không lưu dữ liệu chi tiết hay không, đồng thời đáp ứng luật và yêu cầu bằng chứng áp dụng.
+**Answer:** Not necessarily. Check whether an age-threshold result can be received from a trusted source without storing detailed data, while meeting applicable laws and evidence requirements.
 
-**Tình huống 5:** Số điện thoại đã được xác minh hai năm trước. Có thể dùng nó làm bằng chứng recovery mạnh hiện tại không?
+**Scenario 5:** A phone number was verified two years ago. Can it serve as strong current recovery evidence?
 
-**Trả lời:** Không mặc nhiên. Số có thể đã đổi chủ hoặc bị chiếm quyền. Cần xem độ mới, rủi ro, trạng thái kênh và kết hợp bằng chứng khác theo policy.
+**Answer:** Not by default. Numbers can change owners or be compromised. Check freshness, risk, channel status, and combine other evidence per policy.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-**Thu thập thuộc tính là quá trình lấy thông tin cần thiết và ghi rõ nguồn gốc của thông tin trong identity proofing.** Giá trị người dùng tự khai, kết quả OCR, thuộc tính từ nguồn có thẩm quyền và dữ liệu đã được xác minh có mức tin cậy khác nhau. Email/phone challenge chứng minh quyền truy cập kênh; credential chứng minh quyền kiểm soát phương tiện xác thực; chúng không tự thay thế việc proofing danh tính.
+**Attribute collection is the process of obtaining necessary information and recording its origin within identity proofing.** Self-asserted values, OCR outputs, authoritative-source attributes, and verified data carry different trust levels. Email/phone challenges prove channel access; credentials prove control of an authentication means; they do not by themselves replace identity proofing.
 
-Một quy trình đáng tin bắt đầu từ mục đích và data minimization, chọn nguồn phù hợp cho từng thuộc tính, tách capture khỏi validation/verification, ghi provenance và freshness, xử lý mâu thuẫn có review, bảo vệ dữ liệu và giới hạn retention. Thiết kế phải chống giả mạo nhưng vẫn hỗ trợ người dùng hợp lệ, quyền riêng tư và khả năng tiếp cận.
+A trustworthy process starts with purpose and data minimization, selects appropriate sources per attribute, separates capture from validation/verification, records provenance and freshness, handles conflicts with review, protects data, and enforces retention limits. Design must resist fraud while still supporting legitimate users, privacy, and accessibility.

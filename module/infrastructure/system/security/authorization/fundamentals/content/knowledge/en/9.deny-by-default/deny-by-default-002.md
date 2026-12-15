@@ -1,191 +1,191 @@
-# Explicit allow — Chỉ cấp quyền khi có quy tắc cho phép tường minh
+# Explicit Allow — Granting Access Only When an Explicit Allow Rule Exists
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **explicit allow** trong nguyên tắc **deny by default**: chỉ cấp quyền khi có căn cứ cho phép rõ ràng, áp dụng được và đã đánh giá thành công.
-2. Phân biệt “không tìm thấy lý do từ chối” với “đã có quyết định Permit”; phân biệt **Permit**, **Deny**, **NotApplicable** và **Indeterminate**.
-3. Viết quy tắc cho phép tường minh theo **subject, action, resource, context**; kết hợp RBAC, ABAC, quyền cấp đối tượng và tenant.
-4. Áp dụng explicit allow tại server trên API chi tiết, danh sách, thao tác ghi, tệp và tác vụ nền; bảo vệ cả trường hợp chính sách, dữ liệu hoặc dịch vụ đánh giá bị lỗi.
-5. Xây dựng audit và bộ kiểm thử để chứng minh chỉ những trường hợp nằm trong phạm vi được cấp quyền mới được thực thi.
+1. Explain **explicit allow** within the **deny by default** principle: granting access only when there is a clear, applicable, and successfully evaluated basis for allowance.
+2. Distinguish "no reason found to deny" from "a Permit decision was reached"; distinguish **Permit**, **Deny**, **NotApplicable**, and **Indeterminate**.
+3. Write explicit allow rules across **subject, action, resource, context**; combine RBAC, ABAC, object-level permissions, and tenant boundaries.
+4. Apply explicit allow on the server for detail APIs, lists, write operations, files, and background jobs; protect even when policies, data, or evaluation services fail.
+5. Build auditing and a test suite proving that only cases within the granted scope are executed.
 
-## 1. Explicit allow là gì?
+## 1. What is Explicit Allow?
 
-**Explicit allow** là nguyên tắc cấp quyền: một hành động chỉ được phép khi có **quy tắc cho phép xác định rõ** áp dụng cho yêu cầu cụ thể, mọi điều kiện bắt buộc đều được thỏa mãn, và hệ thống đã nhận được **quyết định Permit cuối cùng đáng tin cậy**. Nếu không có căn cứ cho phép, kết quả an toàn là **không thực thi**.
+**Explicit allow** is an authorization principle: an action is allowed only when a **clearly defined allow rule** applies to the specific request, all required conditions are satisfied, and the system has received a **trusted final Permit decision**. Without a basis for permission, the safe outcome is **not executing**.
 
-Xét ứng dụng quản lý tài liệu của nhiều doanh nghiệp:
+Consider a multi-tenant enterprise document management application:
 
-- **Subject:** Minh đã xác thực, có membership `active` với vai trò `editor` tại tenant `T-A`.
+- **Subject:** Minh is authenticated and has an `active` membership with the `editor` role in tenant `T-A`.
 - **Action:** `document.update`.
-- **Resource:** tài liệu `D-42` thuộc `T-A`, `ownerId` là Minh.
-- **Context:** tài liệu ở trạng thái `draft`, phiên đáp ứng xác thực bổ sung nếu quy trình yêu cầu.
+- **Resource:** document `D-42` belonging to `T-A`, with `ownerId` set to Minh.
+- **Context:** the document is in `draft` status, and the session satisfies additional authentication if required by the workflow.
 
-Một quy tắc explicit allow có thể phát biểu:
+An explicit allow rule can be stated as:
 
-> **Cho phép** `document.update` **nếu và chỉ nếu** chủ thể là editor active của tenant chứa tài liệu, đồng thời là owner hiện tại và tài liệu đang ở trạng thái draft.
+> **Permit** `document.update` **if and only if** the subject is an active editor of the tenant containing the document, is also the current owner, and the document is in draft status.
 
-Nếu Minh thỏa mãn toàn bộ điều kiện trên, PDP có thể trả `Permit`. Nếu thiếu role, khác tenant, không phải owner hoặc tài liệu đã được duyệt thì **không có Permit theo quy tắc này**. Server không được cho qua chỉ vì Minh đăng nhập thành công.
+If Minh satisfies all of these conditions, the PDP can return `Permit`. If the role is missing, the tenant differs, Minh is not the owner, or the document is already approved, there is **no Permit under this rule**. The server must not let the request pass simply because Minh logged in successfully.
 
-### Explicit allow không có nghĩa là liệt kê từng user
+### Explicit allow does not mean listing every individual user
 
-“Tường minh” nói tới **quy tắc cấp quyền có thể xác định và kiểm chứng**, không bắt buộc phải ghi danh sách từng người dùng. Các dạng sau đều có thể là explicit allow:
+"Explicit" refers to an **identifiable and verifiable grant rule**, not necessarily listing individual users by name. All of the following can be explicit allow:
 
-| Cách thể hiện | Quy tắc cho phép tường minh |
+| Representation | Explicit allow rule |
 | --- | --- |
-| **RBAC** | Người có role `invoice_approver` tại tenant tương ứng được thực hiện `invoice.approve` theo các điều kiện nghiệp vụ |
-| **ABAC** | Người đủ quyền chỉ sửa tài liệu khi `status = draft` và `classification` cho phép |
-| **Quyền cấp đối tượng** | Subject có quan hệ `owner` hoặc quan hệ chia sẻ `editor` đối với chính resource |
-| **Tenant isolation** | Subject phải có membership active trong **tenant thực của resource** |
-| **ReBAC** | Người thuộc nhóm có quan hệ `project_editor` với project chứa tài liệu được sửa tài liệu theo policy |
-| **Capability có kiểm soát** | Bearer sở hữu capability token hợp lệ, có scope, audience và thời hạn rõ ràng, được policy chấp nhận cho một hành động cụ thể |
+| **RBAC** | A user with role `invoice_approver` in the corresponding tenant may perform `invoice.approve` under business conditions |
+| **ABAC** | Sufficiently privileged users may edit a document only when `status = draft` and `classification` permits |
+| **Object-level permission** | Subject has an `owner` relationship or `editor` share relationship with the specific resource |
+| **Tenant isolation** | Subject must have an active membership in the **actual tenant of the resource** |
+| **ReBAC** | A user belonging to a group with a `project_editor` relationship to the project containing the document may edit the document per policy |
+| **Controlled capability** | Bearer holds a valid capability token with clear scope, audience, and expiration, accepted by policy for a specific action |
 
-Điểm chung là **căn cứ cho phép phải được kiểm tra bằng nguồn tin cậy**. Một role name, tenant ID hoặc `ownerId` do client tự khai không phải bằng chứng quyền.
+The common thread is that **the basis for permission must be verified using trusted sources**. A role name, tenant ID, or `ownerId` self-declared by the client is not proof of entitlement.
 
-## 2. Vì sao explicit allow đi cùng deny by default?
+## 2. Why does explicit allow go together with deny by default?
 
-Không phải mọi hành động hợp lệ đều được thiết kế sẵn từ đầu. Khi thêm endpoint, loại tài nguyên, action hoặc tenant mới, hệ thống có thể chưa có chính sách tương ứng. Nếu mặc định cho phép khi không tìm thấy lệnh cấm, chức năng mới vô tình mở quyền rộng.
+Not every valid action is designed up front. When adding a new endpoint, resource type, action, or tenant, the system may not yet have a corresponding policy. If it defaults to allowing when no prohibition is found, new features inadvertently open broad access.
 
-Hai cách tư duy:
+Two ways of thinking:
 
 ~~~text
-Không an toàn:
-    Nếu KHÔNG tìm thấy rule Deny => Allow.
-    => Endpoint chưa có policy cũng được truy cập.
+Unsafe:
+    If NO Deny rule is found => Allow.
+    => Endpoints without a policy become accessible.
 
-An toàn:
-    Chỉ khi có Permit cuối cùng hợp lệ => Cho phép thực thi.
-    Mọi trường hợp còn lại => Không thực thi.
+Safe:
+    Only when a valid final Permit exists => Allow execution.
+    All other cases => Do not execute.
 ~~~
 
-Ví dụ role `editor` được phép sửa `document`. Nhóm phát triển bổ sung `POST /documents/:id/transfer-ownership` nhưng chưa định nghĩa `document.transferOwnership`. Nếu hệ thống chỉ kiểm tra “không bị cấm”, editor có thể chiếm quyền sở hữu tài liệu. Với explicit allow, action mới chưa có policy sẽ **không được phép** cho tới khi người quản trị chính sách định nghĩa quyền rõ ràng.
+For example, the `editor` role is allowed to edit `document`. The dev team adds `POST /documents/:id/transfer-ownership` without yet defining `document.transferOwnership`. If the system only checks "not forbidden", an editor could take over document ownership. With explicit allow, a new action without a policy is **not allowed** until policy administrators define clear permissions.
 
-**Không có Deny tường minh không đồng nghĩa có Allow tường minh.** Đây là khác biệt quan trọng nhất của bài học.
+**No explicit Deny does not mean there is an explicit Allow.** This is the most important distinction in this lesson.
 
-### Quyết định chính sách và hành vi tại điểm thực thi
+### Policy decisions and behavior at the enforcement point
 
-Một số policy engine hỗ trợ bốn effect:
+Some policy engines support four effects:
 
-| Kết quả của PDP | Ý nghĩa | Cách PEP xử lý |
+| PDP result | Meaning | How the PEP handles it |
 | --- | --- | --- |
-| **Permit** | Quy tắc áp dụng cho phép và quyết định cuối cùng đã được xác định | Có thể thực thi sau khi đáp ứng nghĩa vụ bắt buộc |
-| **Deny** | Policy áp dụng từ chối yêu cầu | Không thực thi |
-| **NotApplicable** | Không có chính sách nào áp dụng cho yêu cầu ở phạm vi đang xét | Không thực thi nếu không có Permit cuối cùng từ bước kết hợp chính sách |
-| **Indeterminate** | Không thể đánh giá đáng tin cậy vì lỗi, thiếu thuộc tính bắt buộc hoặc sự cố dependency | Fail closed: không thực thi và ghi nhận lỗi |
+| **Permit** | Applicable rule grants access and the final decision has been determined | May execute after fulfilling mandatory obligations |
+| **Deny** | Applicable policy denies the request | Do not execute |
+| **NotApplicable** | No policy applies to the request in the evaluated scope | Do not execute unless there is a final Permit from the policy combination step |
+| **Indeterminate** | Cannot evaluate reliably due to error, missing required attribute, or dependency failure | Fail closed: do not execute and log the error |
 
-Không phải hệ thống nào cũng dùng đủ bốn tên trên. Một ứng dụng đơn giản có thể trả `true/false`; miễn là **`true` chỉ xuất hiện khi toàn bộ điều kiện của policy cho phép được xác minh** và mọi trường hợp còn lại đều bị chặn.
+Not every system uses all four names. A simple application might return `true/false`, as long as **`true` appears only when every condition of an allow policy is verified** and all other cases are blocked.
 
-Lưu ý: `NotApplicable` từ **một rule** không phải lúc nào cũng là quyết định cuối. Nếu nhiều policy được kết hợp, PDP cần xử lý thuật toán kết hợp rồi gửi **effect cuối cùng** cho PEP. PEP không được “thấy một rule Permit là chạy ngay” khi các ràng buộc khác còn phải xét.
+Note: `NotApplicable` from **a single rule** is not always the final decision. If multiple policies are combined, the PDP must run the combining algorithm and send the **final effect** to the PEP. The PEP must not "see one Permit rule and execute immediately" while other constraints remain to be evaluated.
 
-## 3. Từ mô hình yêu cầu đến quy tắc cho phép
+## 3. From request model to allow rules
 
-Để viết explicit allow đúng, hãy trả lời bốn nhóm câu hỏi.
+To write explicit allow rules correctly, answer four groups of questions.
 
-| Thành phần | Điều cần làm rõ | Dữ liệu đáng tin cậy |
+| Component | What to clarify | Trusted data |
 | --- | --- | --- |
-| **Subject** | Người gọi là ai? Role/membership/ủy quyền nào hiện còn hiệu lực? | Danh tính từ authentication, cơ sở dữ liệu membership, quan hệ delegation đã xác minh |
-| **Action** | Chính xác là đọc, sửa, chia sẻ, xóa hay chuyển quyền? | Mã action do server ánh xạ từ command/route |
-| **Resource** | ID, owner, tenant, project cha và classification của đối tượng đích là gì? | Bản ghi và quan hệ được resolve từ database |
-| **Context** | Trạng thái, thời hạn, hạn mức, step-up hoặc điều kiện kinh doanh nào áp dụng? | Thuộc tính xác minh tại server, đồng hồ/hạn mức/quy trình có thẩm quyền |
+| **Subject** | Who is the caller? Which roles/memberships/delegations are currently valid? | Identity from authentication, membership database, verified delegation relationships |
+| **Action** | Is it specifically read, update, share, delete, or transfer ownership? | Action code mapped by the server from command/route |
+| **Resource** | What are the target object's ID, owner, tenant, parent project, and classification? | Records and relationships resolved from the database |
+| **Context** | Which state, expiration, limit, step-up, or business conditions apply? | Server-verified attributes, authoritative clock/limits/workflows |
 
-Một policy được viết rõ còn cần mô tả:
+A well-written policy must also describe:
 
-1. **Phạm vi áp dụng:** đúng loại resource và action; tránh một rule wildcard vô tình mở quá rộng.
-2. **Điều kiện Permit:** tổ hợp role, quan hệ, tenant, thuộc tính và trạng thái phải đúng.
-3. **Quy tắc cấm ưu tiên:** các lệnh cấm do nghiệp vụ đặt ra, ví dụ tài liệu thuộc tenant khác hoặc đã khóa.
-4. **Nghĩa vụ bắt buộc (obligations):** che trường nhạy cảm, ghi audit bắt buộc hoặc thực hiện xác thực bổ sung trước khi trả dữ liệu.
-5. **Mặc định khi thiếu rule/dữ liệu:** không cho phép và ghi lại lý do phù hợp.
-6. **Trách nhiệm thực thi:** nơi PEP phải đánh giá và chặn action, gồm cả các đường truy cập phụ.
+1. **Scope of applicability:** exact resource type and action; avoid a wildcard rule that unintentionally opens too broadly.
+2. **Permit conditions:** the exact combination of role, relationship, tenant, attributes, and state must hold.
+3. **Overriding deny rules:** prohibitions set by business requirements, e.g., cross-tenant or locked documents.
+4. **Mandatory obligations:** masking sensitive fields, mandatory audit logging, or performing step-up authentication before returning data.
+5. **Default when rule/data is missing:** do not permit and record the appropriate reason.
+6. **Enforcement responsibility:** where the PEP must evaluate and block the action, including secondary access paths.
 
-### Mã action phải phản ánh nghiệp vụ
+### Action codes must reflect business semantics
 
-HTTP method không thay thế tên action:
+HTTP methods do not replace action names:
 
-| Endpoint | Action đúng | Rủi ro nếu dùng quyền chung |
+| Endpoint | Correct action | Risk if using generic permission |
 | --- | --- | --- |
-| `GET /documents/:id` | `document.read` | Người được xem metadata có thể đọc toàn bộ nội dung |
-| `PATCH /documents/:id` | `document.update` | Người được sửa ghi chú có thể sửa owner/status |
-| `POST /documents/:id/share` | `document.share` | Người được sửa nội dung có thể cấp quyền cho người khác |
-| `POST /documents/:id/transfer` | `document.transferOwnership` | Editor tự chuyển owner cho chính mình |
-| `GET /documents/:id/attachments/:fileId` | `attachment.download` | Quyền đọc tài liệu bị hiểu là quyền tải mọi tệp |
-| `POST /reports/export` | `report.export` | Quyền xem trang danh sách bị dùng để tải toàn bộ dữ liệu |
+| `GET /documents/:id` | `document.read` | Someone allowed to view metadata can read full content |
+| `PATCH /documents/:id` | `document.update` | Someone allowed to edit notes can alter owner/status |
+| `POST /documents/:id/share` | `document.share` | Someone allowed to edit content can grant permissions to others |
+| `POST /documents/:id/transfer` | `document.transferOwnership` | Editor transfers ownership to themselves |
+| `GET /documents/:id/attachments/:fileId` | `attachment.download` | Document read permission interpreted as permission to download all files |
+| `POST /reports/export` | `report.export` | List-page view permission used to download the entire dataset |
 
-Không suy ra rằng mọi `PATCH` đều cần chung một permission. Khi action tạo thêm quyền hoặc thay đổi trạng thái nhạy cảm, phải có quy tắc allow riêng.
+Do not infer that every `PATCH` needs the same permission. When an action creates new permissions or changes sensitive state, it must have its own allow rule.
 
-## 4. Explicit allow trong hệ thống nhiều tenant
+## 4. Explicit allow in a multi-tenant system
 
-Giả sử app có `T-A` và `T-B`. Minh là editor tại `T-A`, Hoa là editor tại `T-B`. Tài liệu `D-A` thuộc Minh trong `T-A`; `D-B` thuộc Hoa trong `T-B`.
+Suppose the app has `T-A` and `T-B`. Minh is an editor in `T-A`, Hoa is an editor in `T-B`. Document `D-A` belongs to Minh in `T-A`; `D-B` belongs to Hoa in `T-B`.
 
-Quy tắc `document.update` có thể là:
+The `document.update` rule can be:
 
 ~~~text
-PERMIT nếu:
-  subject đã xác thực
-  AND membership(subject, resource.tenantId) active
-  AND role tại tenant đó = editor
+PERMIT if:
+  subject is authenticated
+  AND membership(subject, resource.tenantId) is active
+  AND role in that tenant = editor
   AND subject.id = resource.ownerId
   AND resource.status = draft
   AND action = document.update
 
-MỌI TRƯỜNG HỢP KHÁC: không có Permit.
+ALL OTHER CASES: no Permit.
 ~~~
 
-Nếu Minh đổi URL từ `/documents/D-A` sang `/documents/D-B`, role editor ở tenant `T-A` không được dùng để sửa `D-B`. Server phải lấy `D-B.tenantId` từ resource thật, tra membership của Minh **tại tenant `T-B`**, kiểm tra owner và trạng thái. Không tin `tenantId` trong URL hoặc body là bằng chứng của tenant được phép.
+If Minh changes the URL from `/documents/D-A` to `/documents/D-B`, the editor role in tenant `T-A` cannot be used to edit `D-B`. The server must fetch `D-B.tenantId` from the real resource, look up Minh's membership **in tenant `T-B`**, and check owner and status. Do not trust `tenantId` in the URL or body as proof of an authorized tenant.
 
-### Phân biệt role, owner và tenant
+### Distinguishing role, owner, and tenant
 
-- **RBAC:** `editor` chỉ cho phép loại hành động nào.
-- **Quyền cấp đối tượng:** với action đó, người dùng được phép tác động lên **tài liệu cụ thể nào**.
-- **ABAC:** trạng thái `draft`, phân loại `restricted` hoặc điều kiện xác thực bổ sung có cho phép hành động tại thời điểm này không.
-- **Tenant isolation:** resource và membership có cùng biên tổ chức hợp lệ không.
+- **RBAC:** `editor` only determines which kinds of actions are permitted.
+- **Object-level permission:** for that action, which **specific documents** the user may act upon.
+- **ABAC:** whether `draft` status, `restricted` classification, or step-up authentication conditions allow the action at this time.
+- **Tenant isolation:** whether the resource and membership share a valid organizational boundary.
 
-Một **Permit hợp lệ** cho `document.read` chưa tạo Permit cho `document.update`; Permit trên `D-A` cũng không cấp quyền trên `D-B`. Các chiều này phải được kiểm tra cùng nhau.
+A **valid Permit** for `document.read` does not create a Permit for `document.update`; a Permit on `D-A` likewise grants no permission on `D-B`. These dimensions must be checked together.
 
-## 5. Explicit allow, explicit deny và cách kết hợp policy
+## 5. Explicit allow, explicit deny, and policy combination
 
-Một số hệ thống có cả **allow rule** và **deny rule**. Ví dụ:
+Some systems have both **allow rules** and **deny rules**. For example:
 
-- `R1`: editor active được cập nhật tài liệu thuộc tenant.
-- `R2`: người dùng không được sửa tài liệu đã `approved`.
-- `R3`: không được truy cập tài liệu khác tenant.
+- `R1`: active editor may update documents belonging to the tenant.
+- `R2`: users may not edit `approved` documents.
+- `R3`: cross-tenant document access is prohibited.
 
-Với request sửa tài liệu đã approved, `R1` có thể cho Permit theo role trong khi `R2` trả Deny. Quyết định cuối cùng phụ thuộc **policy combining algorithm**:
+For a request to edit an approved document, `R1` might return Permit based on role while `R2` returns Deny. The final decision depends on the **policy combining algorithm**:
 
-| Thuật toán phổ biến | Ý nghĩa giản lược | Điều cần kiểm soát |
+| Common algorithm | Simplified meaning | What to control |
 | --- | --- | --- |
-| **Deny-overrides** | Deny áp dụng có ưu tiên trước Permit áp dụng (theo ngữ nghĩa engine) | Rule cấm tenant/trạng thái có thể ngăn allow quá rộng |
-| **Permit-overrides** | Một Permit áp dụng có thể ưu tiên trước Deny | Nguy hiểm nếu allow rộng vô tình vượt rule bảo vệ |
-| **First-applicable** | Rule phù hợp đầu tiên quyết định | Thứ tự policy trở thành một phần của bảo mật |
-| **Only-one-applicable** | Chỉ một policy được áp dụng, nếu nhiều policy cùng áp dụng có thể thành lỗi | Cần phạm vi rule không chồng lấn ngoài dự kiến |
+| **Deny-overrides** | Applicable Deny takes precedence over applicable Permit (per engine semantics) | Tenant/status deny rules can prevent overly broad allows |
+| **Permit-overrides** | An applicable Permit can override Deny | Dangerous if a broad allow accidentally bypasses protective rules |
+| **First-applicable** | The first matching rule decides | Policy ordering becomes part of security |
+| **Only-one-applicable** | Only one policy may apply; multiple matching policies may error | Requires rule scopes not to overlap unexpectedly |
 
-Các engine có quy tắc riêng về `Indeterminate` và kết hợp policy. Vì vậy, phải hiểu chính xác ngữ nghĩa của engine đang dùng; không suy diễn rằng mọi engine xử lý lỗi giống nhau.
+Engines have their own rules regarding `Indeterminate` and policy combination. Therefore, understand the exact semantics of your engine; do not assume all engines handle errors identically.
 
-Một thiết kế dễ kiểm tra cho policy nhỏ là **một quy tắc allow duy nhất với tất cả điều kiện bắt buộc**, rồi mặc định từ chối. Khi cần tách nhiều policy, phải xác định rõ cách kết hợp và kiểm thử những trường hợp có rule vừa Permit vừa Deny.
+An easily testable design for small policies is **a single allow rule containing all mandatory conditions**, defaulting to deny otherwise. When splitting into multiple policies, clearly define combination rules and test cases where rules yield both Permit and Deny.
 
-### Explicit allow không hợp thức hóa việc bỏ qua Deny
+### Explicit allow does not justify bypassing Deny
 
-Không nên viết:
+Do not write:
 
 ~~~ts
-// Sai: policy cấp role đã Permit nên bỏ qua chính sách tenant/owner.
+// Wrong: role policy returned Permit so tenant/owner policies are skipped.
 if (rbacDecision.effect === "Permit") {
   return updateAnyDocument(documentId);
 }
 ~~~
 
-Với mô hình kết hợp nhiều lớp, phải đợi **quyết định cuối cùng** và kiểm tra đủ tất cả điều kiện cần thiết. `Permit` riêng của RBAC chỉ chứng minh một phần điều kiện.
+With multi-layered models, wait for the **final decision** and verify all required conditions. A `Permit` from RBAC alone only proves part of the conditions.
 
-## 6. Cài đặt server-side với TypeScript
+## 6. Server-side implementation in TypeScript
 
-Chúng ta dùng ứng dụng tài liệu với ba hành động:
+We use a document application with three actions:
 
-- `document.read`: thành viên active được đọc tài liệu `normal` thuộc tenant của mình; tài liệu `restricted` chỉ owner được đọc.
-- `document.update`: editor active được sửa tài liệu **do chính mình sở hữu** khi `draft`.
-- `document.share`: editor active là owner được chia sẻ tài liệu `draft` **sau khi đáp ứng step-up**; người nhận và mức quyền còn phải được kiểm tra bởi policy chia sẻ riêng tại lúc thực thi.
+- `document.read`: active members can read `normal` documents belonging to their tenant; `restricted` documents can only be read by the owner.
+- `document.update`: active editors can edit documents **they own** while in `draft`.
+- `document.share`: active editors who are owners can share `draft` documents **after satisfying step-up**; recipients and grant levels must still be checked by a separate sharing policy at execution time.
 
-Không định nghĩa các hành động khác trong bài mẫu. Vì vậy, chúng **không được Permit**.
+No other actions are defined in the example. Therefore, they **do not receive a Permit**.
 
-### Hàm quyết định: chỉ allow trên nhánh tường minh
+### Decision function: allowing only on explicit branches
 
 ~~~ts
 type Action = "document.read" | "document.update" | "document.share";
@@ -220,7 +220,7 @@ type Decision =
 
 type RequestForDecision = {
   subject: Subject;
-  action: string; // Chuỗi chưa biết từ input phải được validate.
+  action: string; // Unknown string from input must be validated.
   resource: Document;
   membership: Membership | null;
   context: Context;
@@ -238,7 +238,7 @@ function decide(input: RequestForDecision): Decision {
     return deny("INVALID_TENANT_MEMBERSHIP");
   }
 
-  // Allow rule 1: read thường trong tenant, restricted chỉ owner.
+  // Allow rule 1: normal read within tenant, restricted only for owner.
   if (action === "document.read") {
     if (resource.classification === "normal" ||
         resource.ownerId === subject.id) {
@@ -247,7 +247,7 @@ function decide(input: RequestForDecision): Decision {
     return deny("READ_NOT_ALLOWED");
   }
 
-  // Allow rule 2: editor sửa tài liệu draft do mình sở hữu.
+  // Allow rule 2: editor edits draft document they own.
   if (action === "document.update" &&
       membership.role === "editor" &&
       resource.ownerId === subject.id &&
@@ -255,7 +255,7 @@ function decide(input: RequestForDecision): Decision {
     return { effect: "Permit", ruleId: "document.update.v1" };
   }
 
-  // Allow rule 3: editor/owner chia sẻ draft với step-up hợp lệ.
+  // Allow rule 3: editor/owner shares draft with valid step-up.
   if (action === "document.share" &&
       membership.role === "editor" &&
       resource.ownerId === subject.id &&
@@ -264,32 +264,32 @@ function decide(input: RequestForDecision): Decision {
     return { effect: "Permit", ruleId: "document.share.v1" };
   }
 
-  // Không có allow rule thỏa => Deny.
+  // No allow rule satisfied => Deny.
   return deny("NO_EXPLICIT_ALLOW");
 }
 ~~~
 
-Trong mã mẫu, `admin` **không tự động** vượt mọi điều kiện: nếu nghiệp vụ muốn admin thực hiện một action, phải thêm rule rõ ràng có giới hạn tenant/action/resource và kiểm thử. Đây là lợi ích của explicit allow khi thay đổi vai trò hay chức năng.
+In the sample code, `admin` does **not automatically** bypass all conditions: if business logic requires admins to perform an action, an explicit rule scoped by tenant/action/resource must be added and tested. This is a benefit of explicit allow when changing roles or features.
 
-**Ranh giới của ví dụ:** hàm chỉ mô tả policy trên các action đã đặt ra. Đối với `document.share`, quyền của người nhận (membership/tenant) và scope chia sẻ phải được xác minh bằng policy và handler riêng; không được hiểu một Permit chia sẻ là quyền cấp mọi role cho bất kỳ ai. Các kiểu trong TypeScript không ngăn dữ liệu runtime sai kiểu: thuộc tính nạp từ cơ sở dữ liệu hay request phải được validate.
+**Scope of the example:** the function only describes policy for the defined actions. For `document.share`, recipient permissions (membership/tenant) and sharing scope must be verified by a separate policy and handler; a sharing Permit must not be interpreted as permission to grant arbitrary roles to anyone. TypeScript types do not prevent mistyped runtime data: attributes loaded from the database or request must be validated.
 
-### Điểm thực thi tại API
+### Enforcement point at the API
 
 ~~~ts
 async function updateDocument(request: Request, documentId: string) {
-  // Các hàm requireAuthenticatedSubject, repository và response là minh họa.
+  // requireAuthenticatedSubject, repository, and responses are illustrative.
   const actor = await requireAuthenticatedSubject(request);
   const document = await repository.findDocumentById(documentId);
   if (!document) return notFound();
 
-  // Tra theo tenant của resource thật, không lấy tenantId từ body.
+  // Look up by the real resource's tenant, not a tenantId from the body.
   const membership = await repository.findMembership(
     actor.id, document.tenantId
   );
 
   const decision = decide({
     subject: { id: actor.id, authenticated: true },
-    action: "document.update", // Server ánh xạ action chuẩn.
+    action: "document.update", // Server maps canonical action.
     resource: document,
     membership,
     context: { stepUpSatisfied: false }
@@ -304,7 +304,7 @@ async function updateDocument(request: Request, documentId: string) {
   });
   if (decision.effect !== "Permit") return forbidden();
 
-  // Allowlist trường, tránh client gán ownerId/tenantId/status.
+  // Field allowlist prevents client from assigning ownerId/tenantId/status.
   const changes = validateEditableFields(request);
   const result = await repository.updateOwnedDraftConditionally({
     documentId: document.id,
@@ -319,11 +319,11 @@ async function updateDocument(request: Request, documentId: string) {
 }
 ~~~
 
-Trong ứng dụng thật, cần bảo đảm việc tải resource/membership và đánh giá quyền xử lý lỗi theo hướng **fail closed**: exception hay timeout không được tự động trả Permit. Nếu bước audit là nghĩa vụ bắt buộc, phải có cơ chế ghi audit phù hợp và không tiếp tục action nhạy cảm khi nghĩa vụ không thực hiện được.
+In a real application, ensure resource/membership loading and authorization evaluation handle failures in a **fail-closed** manner: exceptions or timeouts must never automatically return Permit. If auditing is a mandatory obligation, a proper audit mechanism must exist and sensitive actions must not proceed if the obligation fails.
 
-### Kiểm tra khi ghi để chống TOCTOU
+### Checking at write time to prevent TOCTOU
 
-Một quyết định Permit ở thời điểm kiểm tra có thể trở nên không hợp lệ trước khi cập nhật do owner, trạng thái hoặc membership thay đổi. Vì vậy, ngoài policy, lệnh ghi cần **điều kiện bảo vệ**:
+A Permit decision at check time can become invalid before the update because owner, status, or membership changed. Therefore, in addition to policy, write commands need **guard conditions**:
 
 ~~~sql
 UPDATE documents AS d
@@ -345,19 +345,19 @@ WHERE d.id = :document_id
 RETURNING d.id, d.version;
 ~~~
 
-Đây là ví dụ SQL cho chính sách `document.update`; bảng/cột thực tế phụ thuộc dự án. Nếu có 0 hàng được cập nhật, thao tác không hoàn tất và **không** được trả thành công. Để xử lý thu hồi membership đồng thời hoặc các điều kiện nằm ngoài database, cần thiết kế isolation/transaction/version hoặc cơ chế đồng bộ phù hợp. `UPDATE ... WHERE` không tự giải quyết mọi race condition của hệ phân tán.
+This is an SQL example for the `document.update` policy; actual tables/columns depend on the project. If 0 rows are updated, the operation did not complete and **must not** return success. To handle concurrent membership revocation or conditions outside the database, appropriate isolation/transactions/versioning or synchronization mechanisms are needed. `UPDATE ... WHERE` alone does not solve all race conditions in a distributed system.
 
-## 7. Áp dụng explicit allow cho từng loại luồng
+## 7. Applying explicit allow to each flow type
 
-### 7.1. Đọc một đối tượng
+### 7.1. Reading a single object
 
-Đối với `GET /documents/:id`, không kiểm tra mỗi “đã đăng nhập”. Server phải tra tài liệu và áp policy `document.read` cho chính đối tượng đó. Nếu policy không cho đọc, trả phản hồi an toàn (có thể `403` hoặc `404` theo yêu cầu chống lộ sự tồn tại) và **không gửi nội dung tài liệu**.
+For `GET /documents/:id`, do not check only "logged in". The server must look up the document and apply the `document.read` policy to that specific object. If policy does not permit reading, return a safe response (either `403` or `404` depending on existence-hiding requirements) and **do not send the document content**.
 
-### 7.2. Danh sách, tìm kiếm và thống kê
+### 7.2. Lists, search, and statistics
 
-Một danh sách là một **tập resource**. Chỉ được trả các phần tử phù hợp explicit allow cho hành động đọc. Không lấy toàn bộ rồi lọc ở trình duyệt hoặc sau phân trang, vì có thể lộ nội dung, số lượng hay chỉ mục.
+A list is a **collection of resources**. Only return items matching explicit allow for the read action. Do not fetch everything and filter in the browser or after pagination, as this can leak content, counts, or indices.
 
-Ví dụ phiên bản đơn giản của rule đọc:
+Example simplified version of the read rule:
 
 ~~~sql
 SELECT d.id, d.title, d.status
@@ -373,70 +373,70 @@ ORDER BY d.created_at DESC
 LIMIT :page_size OFFSET :offset;
 ~~~
 
-Truy vấn này minh họa chính sách **đọc** cho resource đơn giản; khi thêm chia sẻ, trường nhạy cảm, project scope hoặc quy tắc khác, cần cập nhật điều kiện để tương đương policy cuối cùng. Đếm/tổng hợp phải áp dụng cùng phạm vi lọc trước khi tính toán. Nếu SQL không thể biểu diễn policy đầy đủ, cần kiến trúc truy vấn được cấp quyền khác; không bỏ bớt điều kiện để “truy vấn cho nhanh”.
+This query illustrates the **read** policy for a simple resource; when adding sharing, sensitive fields, project scope, or other rules, update the conditions to match the final policy. Counts/aggregations must apply the same filter scope before computing. If SQL cannot express the full policy, use another authorized query architecture; do not drop conditions to "query faster".
 
-### 7.3. Tạo tài nguyên mới
+### 7.3. Creating a new resource
 
-Khi thực hiện `document.create`, chưa có bản ghi để kiểm tra `ownerId`, nên cần **allow rule cho hành động tạo** trên tài nguyên cha/tenant:
+When executing `document.create`, there is no record yet to check `ownerId`, so an **allow rule for creation** on the parent resource/tenant is needed:
 
 ~~~text
-PERMIT document.create nếu:
-  subject xác thực
-  AND membership active tại tenant được chọn và đã xác minh
+PERMIT document.create if:
+  subject is authenticated
+  AND membership is active in the selected and verified tenant
   AND role = editor
-  AND project đích thuộc tenant đó
-  AND subject có quyền tạo document trong project
+  AND target project belongs to that tenant
+  AND subject has permission to create documents in the project
 ~~~
 
-Sau Permit, server gán `tenantId` và `ownerId` theo quy tắc nghiệp vụ, không tin một `ownerId` tùy ý client gửi. Cho phép tạo tài liệu không đương nhiên cho phép tạo thay người khác hoặc gán owner ở tenant khác.
+After Permit, the server assigns `tenantId` and `ownerId` according to business rules, not trusting an arbitrary `ownerId` sent by the client. Permission to create a document does not inherently allow creating on behalf of someone else or assigning an owner in another tenant.
 
-### 7.4. Tệp đính kèm, export, bulk action và job nền
+### 7.4. Attachments, exports, bulk actions, and background jobs
 
-Quyền `document.read` không đồng nghĩa `attachment.download` hoặc `report.export`. Trước khi phát hành signed URL, phải xác minh quyền trên tệp thật, tài liệu cha và tenant. Với export, phải giới hạn **tập dữ liệu** được phép tại lúc tạo job và áp dụng chính sách phù hợp khi tải kết quả.
+`document.read` permission does not imply `attachment.download` or `report.export`. Before issuing a signed URL, verify permissions on the actual file, parent document, and tenant. For exports, constrain the allowed **dataset** at job creation time and apply appropriate policies when downloading results.
 
-Đối với bulk update, hoặc **toàn bộ resource** đều thỏa policy (all-or-nothing), hoặc hệ thống có quy tắc thành công một phần được thiết kế rõ, kiểm tra **từng phần tử** và không rò dữ liệu về đối tượng bị từ chối. Không suy quyền từ ID đầu tiên rồi cập nhật cả tập.
+For bulk updates, either **all resources** must satisfy the policy (all-or-nothing), or the system has a clearly designed partial-success rule, checks **each element**, and leaks no data about denied objects. Do not infer permission from the first ID and update the whole set.
 
-Worker chạy bằng service account có quyền database rộng vẫn cần lưu actor yêu cầu, scope của job và quy tắc tái đánh giá khi quyền bị thu hồi. Không coi quyền kỹ thuật của worker là explicit allow của người dùng.
+Workers running under a service account with broad database privileges must still store the requesting actor, job scope, and re-evaluation rules when permissions are revoked. Do not treat a worker's technical privilege as the user's explicit allow.
 
-## 8. Trường hợp ngoại lệ phải có Allow tường minh
+## 8. Exceptions must have an Explicit Allow
 
-### Quản trị viên và break-glass
+### Administrators and break-glass
 
-Hệ thống có thể cần quản trị viên xử lý sự cố, nhưng **`admin` không mặc nhiên có mọi quyền trên mọi tenant**. Nếu có cơ chế truy cập khẩn cấp (*break-glass*), nó phải là policy riêng:
+A system may need administrators to handle incidents, but **`admin` does not implicitly have every permission across every tenant**. If an emergency access mechanism (*break-glass*) exists, it must be a dedicated policy:
 
-- Chỉ định role/người được phép kích hoạt và phạm vi tenant/resource.
-- Có lý do rõ ràng, xác thực bổ sung và phê duyệt theo rủi ro.
-- Giới hạn action và thời hạn; phiên phải có khả năng bị thu hồi.
-- Ghi audit actor thực, lý do, đối tượng, kết quả và người phê duyệt.
-- Cấm hoặc kiểm soát riêng những hành động cực kỳ nhạy cảm, như cấp thêm đặc quyền.
+- Specify which roles/users are allowed to activate it and the tenant/resource scope.
+- Require a clear reason, step-up authentication, and risk-based approval.
+- Restrict actions and duration; the session must be revocable.
+- Audit the real actor, reason, target object, outcome, and approver.
+- Prohibit or separately control extremely sensitive actions, such as granting additional privileges.
 
-**Break-glass hợp lệ là một explicit allow được kiểm soát**, không phải nhánh ngoại lệ “nếu PDP lỗi thì cho phép admin” hay “mọi người có token đều được truy cập”.
+**Valid break-glass is a controlled explicit allow**, not an exception branch saying "if PDP fails, allow admin" or "anyone with a token gets access".
 
-### Tài nguyên công khai
+### Public resources
 
-Một tài liệu `public` có thể được đọc không cần người dùng đăng nhập nếu hệ thống **có rule rõ ràng** cho hành động đọc trên tài nguyên được xác định công khai. Không suy ra rằng mọi tài liệu đều public khi membership hoặc PDP không khả dụng.
+A `public` document may be read without logging in if the system has a **clear rule** for reading resources determined to be public. Never infer that all documents are public when membership or the PDP is unavailable.
 
-Ví dụ policy `anonymous document.read` chỉ cho phép với `visibility = public` được lấy từ nguồn tin cậy, không dùng giá trị client tự gửi. Action cập nhật/xóa tài liệu public vẫn cần quyền riêng.
+For example, an `anonymous document.read` policy permits only `visibility = public` obtained from a trusted source, never from a client-supplied value. Updating/deleting public documents still requires separate permissions.
 
-## 9. Khi policy hoặc dữ liệu gặp sự cố
+## 9. When policies or data fail
 
-**Deny by default phải được áp dụng cả khi hệ thống không thể đánh giá quyền.** Các lỗi phổ biến:
+**Deny by default must apply even when the system cannot evaluate permissions.** Common failures:
 
-| Sự cố | Sai lầm thường gặp | Hành vi an toàn |
+| Incident | Common mistake | Safe behavior |
 | --- | --- | --- |
-| PDP timeout hoặc không kết nối | “Cho qua tạm để giữ uptime” | Không thực thi; ghi lỗi và có thể trả `503` |
-| PIP không trả owner/membership | Coi thuộc tính thiếu là không có lệnh cấm | Không cấp Permit, fail closed |
-| Không có policy cho action mới | Để default route là allow | Từ chối cho tới khi định nghĩa policy |
-| Policy trả NotApplicable | Coi NotApplicable tương đương Permit | Không thực thi nếu không có Permit cuối cùng |
-| Policy expression lỗi | Bỏ qua rule lỗi rồi cấp quyền từ rule khác bất kỳ | Áp dụng ngữ nghĩa kết hợp policy được định nghĩa và từ chối khi không đáng tin |
-| Kết quả Permit đã hết hạn | Dùng lại cache cho tới khi mạng phục hồi | Chỉ dùng theo hợp đồng freshness/revocation rõ ràng; nếu không, từ chối |
-| PDP trả Permit cho request khác | Dùng vì effect = Permit | Xác minh subject, action, resource, tenant, thời hạn và nguồn kết quả |
-| Permit có nghĩa vụ chưa thực hiện | Trả dữ liệu trước rồi mới che | Không thực thi khi obligation bắt buộc không được đáp ứng |
+| PDP timeout or unreachable | "Let it pass temporarily to keep uptime" | Do not execute; log error and optionally return `503` |
+| PIP fails to return owner/membership | Treat missing attribute as no prohibition | Do not grant Permit, fail closed |
+| No policy for new action | Leave default route as allow | Deny until policy is defined |
+| Policy returns NotApplicable | Treat NotApplicable as equivalent to Permit | Do not execute without a final Permit |
+| Policy expression error | Skip failing rule and grant from any other rule | Apply defined policy combining semantics and deny when untrusted |
+| Expired Permit result | Reuse cache until network recovers | Use only under clear freshness/revocation contract; otherwise deny |
+| PDP returns Permit for a different request | Use it because effect = Permit | Verify subject, action, resource, tenant, expiration, and result source |
+| Permit has unfulfilled obligations | Return data first, mask later | Do not execute when mandatory obligations are unmet |
 
-Không có lý do nào cho phép logic:
+There is never a reason to allow logic like:
 
 ~~~ts
-// Sai: lỗi mặc định trả allow.
+// Wrong: error defaults to allow.
 async function isAllowed(): Promise<boolean> {
   try {
     return await queryPdp();
@@ -445,7 +445,7 @@ async function isAllowed(): Promise<boolean> {
   }
 }
 
-// Nguyên tắc đúng: chỉ true nếu có Permit cuối cùng đáng tin.
+// Correct principle: true only if there is a trusted final Permit.
 async function isAllowedSafely(): Promise<boolean> {
   try {
     const decision = await queryPdp();
@@ -457,13 +457,13 @@ async function isAllowedSafely(): Promise<boolean> {
 }
 ~~~
 
-`queryPdp` và các hàm xác minh trong đoạn code là minh họa. Nếu một nghĩa vụ phải được thực hiện trong transaction cùng action, không được tách theo cách gây tác dụng phụ trước khi chắc chắn thành công. **Fail closed không bắt buộc biểu diễn mọi lỗi thành HTTP 403**: một lỗi PDP có thể trả `503` và ghi telemetry khác với Deny thực sự, nhưng đều không được tạo quyền ngoài chính sách.
+`queryPdp` and the verification functions in the snippet are illustrative. If an obligation must be performed in the same transaction as the action, do not split them in a way that causes side effects before success is guaranteed. **Fail closed does not require representing every error as HTTP 403**: a PDP failure may return `503` and record different telemetry from a real Deny, but neither may create out-of-policy permissions.
 
-## 10. Giải thích quyết định và audit
+## 10. Explaining decisions and auditing
 
-Explicit allow giúp giải thích **vì sao một action được thực hiện**, nhưng không đồng nghĩa mọi giải thích đều được công bố cho client.
+Explicit allow helps explain **why an action was executed**, though not every explanation should be exposed to the client.
 
-Một sự kiện audit có thể chứa:
+An audit event may contain:
 
 ~~~json
 {
@@ -482,23 +482,23 @@ Một sự kiện audit có thể chứa:
 }
 ~~~
 
-Các ID và thời điểm trên chỉ là ví dụ. Khi thực thi hành động, có thể cần ghi thêm `executionOutcome` để phân biệt **Permit nhưng cập nhật Conflict** với **Permit và thao tác thành công**. Nếu là impersonation/delegation, cần lưu cả actor thực và effective subject.
+The IDs and timestamp above are examples. When executing an action, you may also need to record `executionOutcome` to distinguish **Permit but update Conflict** from **Permit and operation succeeded**. In cases of impersonation/delegation, record both the real actor and the effective subject.
 
-Khi bị từ chối, internal reason có thể là `NO_EXPLICIT_ALLOW`, `CROSS_TENANT`, `ROLE_INSUFFICIENT` hoặc `POLICY_EVALUATION_ERROR`. Các mã này hữu ích cho audit và test, nhưng response công khai không nên tiết lộ owner, tenant hoặc sự tồn tại resource mà caller không có quyền biết.
+When denied, internal reasons can be `NO_EXPLICIT_ALLOW`, `CROSS_TENANT`, `ROLE_INSUFFICIENT`, or `POLICY_EVALUATION_ERROR`. These codes are useful for audits and tests, but public responses should not leak owner, tenant, or existence of resources the caller is not entitled to know about.
 
-Ví dụ API có thể dùng `403 Forbidden` khi biết resource nhưng thiếu quyền, hoặc `404 Not Found` để tránh lộ sự tồn tại. Khi PDP lỗi, phản hồi `503` có thể phù hợp hơn. Dù chọn mã nào, **decision effect** và **execution outcome** phải được lưu tách biệt và chính xác.
+For example, the API can return `403 Forbidden` when the resource is known but permission is lacking, or `404 Not Found` to avoid disclosing existence. When the PDP errors, a `503` response may be more appropriate. Regardless of the code chosen, **decision effect** and **execution outcome** must be stored separately and accurately.
 
-## 11. Bài tập tình huống
+## 11. Case study exercise
 
-Giả sử hệ thống tài liệu có chính sách:
+Suppose a document system has the following policy:
 
-1. User có membership `active` trong tenant mới được đọc tài liệu `normal` của tenant đó.
-2. Tài liệu `restricted` chỉ owner active thuộc tenant được đọc.
-3. `document.update` chỉ Permit cho `editor` active là owner tài liệu `draft`.
-4. `document.share` chỉ Permit cho `editor` active là owner tài liệu `draft` và đã step-up; người nhận vẫn cần được kiểm tra theo policy chia sẻ.
-5. `document.delete` **chưa có** allow rule trong phiên bản policy hiện tại.
+1. A user with an `active` membership in a tenant may read `normal` documents of that tenant.
+2. `restricted` documents may only be read by an active owner belonging to the tenant.
+3. `document.update` grants Permit only to an active `editor` who owns a `draft` document.
+4. `document.share` grants Permit only to an active `editor` who owns a `draft` document and has completed step-up; the recipient still must be checked under sharing policy.
+5. `document.delete` **does not yet have** an allow rule in the current policy version.
 
-**Dữ liệu:**
+**Data:**
 
 | Document | Tenant | Owner | Classification | Status |
 | --- | --- | --- | --- | --- |
@@ -507,65 +507,65 @@ Giả sử hệ thống tài liệu có chính sách:
 | `D-3` | `T-A` | Minh | normal | approved |
 | `D-4` | `T-B` | Hoa | normal | draft |
 
-Minh là `editor` active tại `T-A`, Lan là `viewer` active tại `T-A`, Bình là `editor` active tại `T-A`, Hoa là `editor` active tại `T-B`. Minh đã step-up; các membership khác không cho quyền tại tenant ngoài phạm vi đã nêu.
+Minh is an active `editor` in `T-A`, Lan is an active `viewer` in `T-A`, Binh is an active `editor` in `T-A`, Hoa is an active `editor` in `T-B`. Minh has completed step-up; other memberships grant no rights in tenants outside the stated scope.
 
-| Yêu cầu | Kết quả mong đợi | Rule/điều kiện |
+| Request | Expected outcome | Rule/condition |
 | --- | --- | --- |
-| Minh đọc `D-1` | **Permit** | Active cùng tenant, normal |
-| Lan đọc `D-1` | **Permit** | Active cùng tenant, normal |
-| Minh đọc `D-2` | **Deny** | Restricted, Minh không phải owner |
-| Lan đọc `D-2` | **Permit** | Lan là owner active của restricted |
-| Minh sửa `D-1` | **Permit** | Editor, owner, draft |
-| Bình sửa `D-1` | **Deny** | Editor cùng tenant nhưng không phải owner |
-| Minh sửa `D-3` | **Deny** | Đã approved |
-| Hoa đọc `D-1` | **Deny** | Không có membership ở `T-A` |
-| Minh chia sẻ `D-1` khi step-up còn hợp lệ | **Permit ở bước xét action**, rồi kiểm tra người nhận | Quy tắc `document.share` áp dụng |
-| Minh chia sẻ `D-1` khi step-up hết hiệu lực | **Deny** | Thiếu context bắt buộc |
-| Minh xóa `D-1` | **Deny** | Không có explicit allow cho `document.delete` |
-| Minh sửa `D-1` sau khi membership bị suspended | **Deny** | Không còn membership active |
-| PDP không đọc được owner của `D-1` | **Không thực thi** | Không thể chứng minh quyền sở hữu |
+| Minh reads `D-1` | **Permit** | Active same tenant, normal |
+| Lan reads `D-1` | **Permit** | Active same tenant, normal |
+| Minh reads `D-2` | **Deny** | Restricted, Minh is not owner |
+| Lan reads `D-2` | **Permit** | Lan is active owner of restricted document |
+| Minh edits `D-1` | **Permit** | Editor, owner, draft |
+| Binh edits `D-1` | **Deny** | Same-tenant editor but not owner |
+| Minh edits `D-3` | **Deny** | Already approved |
+| Hoa reads `D-1` | **Deny** | No membership in `T-A` |
+| Minh shares `D-1` with valid step-up | **Permit at action evaluation step**, then check recipient | `document.share` rule applies |
+| Minh shares `D-1` after step-up expires | **Deny** | Missing mandatory context |
+| Minh deletes `D-1` | **Deny** | No explicit allow for `document.delete` |
+| Minh edits `D-1` after membership is suspended | **Deny** | Membership no longer active |
+| PDP cannot read owner of `D-1` | **Do not execute** | Cannot prove ownership |
 
-### Câu hỏi kiểm tra
+### Review questions
 
-1. Vì sao người dùng có role `editor` không được tự động gọi action `document.delete` khi chưa có policy allow?
-2. Nếu một policy RBAC trả Permit nhưng policy tenant trả Deny, hệ thống dùng deny-overrides nên xử lý thế nào?
-3. Nếu server chỉ kiểm tra owner cho `GET /documents/:id` nhưng API danh sách trả cả tài liệu restricted người khác, nguyên tắc nào bị vi phạm?
-4. Tại sao nhận `ownerId` hoặc `role` từ request body là không đủ để đưa ra Permit?
-5. Vì sao một kết quả Permit cũ có thể nguy hiểm sau khi membership hoặc ownership thay đổi?
-6. Nếu một user được Permit cập nhật tài liệu nhưng lệnh SQL trả 0 hàng do trạng thái chuyển sang approved, authorization decision và execution outcome nên ghi thế nào?
-7. Một service account được quyền truy cập database của tất cả tenant; có thể bỏ qua authorization cho job export của người dùng không?
+1. Why can a user with role `editor` not automatically call `document.delete` when no allow policy exists?
+2. If an RBAC policy returns Permit while a tenant policy returns Deny, how should a system using deny-overrides handle it?
+3. If the server checks ownership only for `GET /documents/:id` while the list API returns other people's restricted documents, which principle is violated?
+4. Why is accepting `ownerId` or `role` from the request body insufficient to issue a Permit?
+5. Why can a stale Permit result be dangerous after membership or ownership changes?
+6. If a user gets Permit to update a document but the SQL command returns 0 rows because the status switched to approved, how should authorization decision and execution outcome be logged?
+7. A service account has database access to all tenants; can authorization be skipped for a user's export job?
 
-**Gợi ý đối chiếu:**
+**Answer hints:**
 
-1. Quyền trên `document.update` không tự mở rộng sang `document.delete`; absence of rule phải default deny.
-2. Kết quả cuối cùng là **Deny** theo deny-overrides với những kết quả rule đã xác định; không thực thi.
-3. Đường list/search phải áp cùng phạm vi đọc trên từng resource, lọc trước đếm và phân trang.
-4. Các trường đó chưa được xác minh; phải lấy subject từ authentication, resource và membership từ nguồn tin cậy.
-5. Role/owner/tenant/status có thể thay đổi; cache phải thỏa hợp đồng độ mới và thu hồi, nếu không phải từ chối.
-6. **Authorization = Permit**, **Execution = Conflict/NotExecuted**; không ghi sai rằng action đã cập nhật thành công.
-7. Không. Worker phải giữ actor, action, tenant và tập resource được phép; quyền kỹ thuật không thay thế policy nghiệp vụ.
+1. Permission on `document.update` does not automatically extend to `document.delete`; absence of a rule must default deny.
+2. The final outcome is **Deny** under deny-overrides with determined rule results; do not execute.
+3. List/search paths must apply the same read scope on each resource, filtering before counting and pagination.
+4. Those fields are unverified; subject must come from authentication, and resource and membership from trusted sources.
+5. Role/owner/tenant/status can change; caches must satisfy freshness and revocation contracts, otherwise deny.
+6. **Authorization = Permit**, **Execution = Conflict/NotExecuted**; do not falsely log that the action updated successfully.
+7. No. The worker must preserve actor, action, tenant, and permitted resource set; technical privileges do not replace business policy.
 
-## 12. Checklist kiểm thử explicit allow
+## 12. Explicit allow testing checklist
 
-Khi viết test tự động, ngoài HTTP response cần xác minh **không có thay đổi trái phép**, không có tệp xuất sai phạm vi và không có tác dụng phụ khi không tồn tại Permit.
+When writing automated tests, in addition to HTTP responses, verify **no unauthorized changes**, no out-of-scope exported files, and no side effects when no Permit exists.
 
-| Nhóm | Ca cần kiểm thử | Kỳ vọng |
+| Group | Cases to test | Expectation |
 | --- | --- | --- |
-| **Không có rule** | Action mới hoặc resource type chưa được định nghĩa | Deny / NotApplicable rồi không thực thi |
-| **RBAC** | Viewer thử update, editor thử action admin | Không có Permit ngoài role hợp lệ |
-| **Ownership** | Hai editor cùng tenant, khác owner | Chỉ owner thỏa điều kiện được sửa |
-| **Tenant** | Đổi ID tài liệu sang tenant khác | Không đọc/sửa dữ liệu tenant khác |
-| **ABAC** | draft→approved, restricted, step-up hết hạn | Effect thay đổi đúng theo context |
-| **Thu hồi quyền** | Membership suspended, owner chuyển giao | Không dùng quyền cũ vượt chính sách |
-| **Policy combining** | Permit từ role, Deny từ tenant/status | Quyết định cuối theo thuật toán cấu hình |
-| **Policy failure** | Timeout, malformed response, thiếu thuộc tính | Fail closed; không có side effect |
-| **Input tampering** | Sửa `tenantId`, `ownerId`, `role` trong body | Không làm căn cứ cấp quyền |
-| **Danh sách & bulk** | Search/count/export/bulk update có phần tử ngoài quyền | Không lộ hoặc cập nhật đối tượng trái quyền |
-| **Side effects** | Từ chối share/export/download; job async | Không tạo link/file/job trái quyền |
-| **Audit** | Permit, Deny, NotApplicable, Indeterminate | Đúng subject/action/resource/effect/reason và kết quả thực thi |
+| **No rule** | New action or undefined resource type | Deny / NotApplicable, then do not execute |
+| **RBAC** | Viewer tries update, editor tries admin action | No Permit outside valid roles |
+| **Ownership** | Two editors in same tenant, different owners | Only the qualifying owner can edit |
+| **Tenant** | Swap document ID to another tenant | Cannot read/edit another tenant's data |
+| **ABAC** | draft→approved, restricted, expired step-up | Effect changes accurately with context |
+| **Revocation** | Suspended membership, ownership transferred | Old permissions cannot be used beyond policy |
+| **Policy combining** | Permit from role, Deny from tenant/status | Final decision follows configured algorithm |
+| **Policy failure** | Timeout, malformed response, missing attributes | Fail closed; no side effects |
+| **Input tampering** | Modify `tenantId`, `ownerId`, `role` in body | Not used as basis for permission |
+| **Lists & bulk** | Search/count/export/bulk update containing unauthorized items | Unauthorized objects neither leaked nor updated |
+| **Side effects** | Deny share/export/download; async jobs | No unauthorized links/files/jobs created |
+| **Audit** | Permit, Deny, NotApplicable, Indeterminate | Accurate subject/action/resource/effect/reason and execution result |
 
-**Một test hồi quy nên có:** tạo endpoint mới nhưng chưa khai báo policy; gọi nó bằng cả tài khoản thường và admin. Kết quả mặc định phải là **không được thực thi** cho đến khi có rule allow tương ứng. Test này ngăn lỗi “endpoint mới tự được truy cập” khi sản phẩm mở rộng.
+**A recommended regression test:** create a new endpoint without declaring a policy; invoke it with both a regular account and an admin account. The default outcome must be **not executed** until a corresponding allow rule exists. This test prevents the "new endpoint is automatically accessible" bug as the product grows.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Explicit allow** yêu cầu mọi quyền đều có **căn cứ cho phép rõ ràng và được xác minh**, trên đúng **subject – action – resource – context**. RBAC, ABAC, quan hệ sở hữu và tenant cung cấp điều kiện; PEP trên server chỉ thực thi khi đã có **Permit cuối cùng đáng tin cậy**, xử lý đủ nghĩa vụ bắt buộc và bảo vệ dữ liệu ngay khi ghi. **Không tìm thấy Deny không phải Permit**: thiếu rule, lỗi PDP/PIP, quyết định quá hạn hay thuộc tính không đáng tin đều phải **deny by default**. Kiểm thử phải bao phủ cả trường hợp được phép, không có policy và các đường truy cập gián tiếp để đảm bảo không mở quyền ngoài ý muốn.
+**Explicit allow** requires every permission to have a **clear and verified basis for allowance** for the exact **subject – action – resource – context**. RBAC, ABAC, ownership, and tenant supply conditions; the server-side PEP executes only when a **trusted final Permit** exists, all mandatory obligations are handled, and data is protected at write time. **Finding no Deny is not a Permit**: missing rules, PDP/PIP failures, expired decisions, or untrusted attributes must **deny by default**. Testing must cover allowed cases, missing-policy cases, and indirect access paths to ensure permissions are never expanded unintentionally.

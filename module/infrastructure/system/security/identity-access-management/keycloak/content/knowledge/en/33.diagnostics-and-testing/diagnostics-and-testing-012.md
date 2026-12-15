@@ -1,90 +1,90 @@
-# Kiểm thử quyền tối thiểu cùng cô lập tenant
+# Testing least privilege and tenant isolation
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Một hệ thống có thể đăng nhập đúng nhưng vẫn cấp quyền quá rộng. Người dùng của tenant A có thể đọc tài liệu tenant B, tài khoản chỉ xem có thể gọi API cập nhật, hoặc service account được cấp thêm quyền quản trị ngoài nhu cầu.
+A system can authenticate users properly yet still grant overly broad permissions. A user in tenant A might read tenant B's documents, a read-only account might invoke an update API, or a service account might receive extra admin privileges beyond its job.
 
-Keycloak cung cấp danh tính, role, group, token và các năng lực quản lý quyền tùy kiến trúc. Ứng dụng, API và tầng dữ liệu vẫn phải thực thi các ràng buộc truy cập phù hợp. Việc chia người dùng thành realm hoặc thêm claim tenant không tự chứng minh dữ liệu đã được cô lập.
+Keycloak provides identities, roles, groups, tokens, and authorization capabilities depending on architecture. Applications, APIs, and data layers must still enforce appropriate access constraints. Splitting users into realms or adding a tenant claim does not automatically prove data is isolated.
 
-Bài học hướng dẫn xây dựng kiểm thử để trả lời đồng thời hai câu hỏi:
+This lesson guides building tests to answer two questions simultaneously:
 
-1. Actor chỉ thực hiện được những hành động cần thiết cho nhiệm vụ của mình hay không?
-2. Mọi hành động đó có bị giới hạn vào đúng tenant và đúng tài nguyên hay không?
+1. Can an actor perform only the actions necessary for its task?
+2. Are all those actions confined to the right tenant and right resources?
 
-Actor có thể là người dùng, service account, tác vụ nền hoặc quản trị viên. Nội dung áp dụng cho các API và giao thức IAM chung, không phụ thuộc ngôn ngữ lập trình hoặc framework.
+An actor can be a user, service account, background job, or administrator. The content applies to general APIs and IAM protocols, independent of programming language or framework.
 
-## 2. Tách xác thực và quyết định cấp quyền
+## 2. Separating authentication and authorization decisions
 
-Một token được xác thực thành công chỉ chứng minh nó đáp ứng các điều kiện tin cậy của bên nhận. Quyền truy cập tài nguyên vẫn cần được đánh giá.
+A successfully validated token only proves it satisfies the recipient's trust conditions. Resource access permissions still require evaluation.
 
-Có thể biểu diễn quyết định như sau:
+The decision can be expressed as:
 
 ```text
-Cho phép = danh tính và token hợp lệ
-         + action được phép
-         + tài nguyên thuộc phạm vi được phép
-         + tenant phù hợp
-         + điều kiện nghiệp vụ hiện tại được đáp ứng
+Allow = valid identity and token
+      + permitted action
+      + resource within permitted scope
+      + matching tenant
+      + active business conditions satisfied
 ```
 
-Ví dụ, một token chứa role `invoice-reader` không mặc nhiên cho phép đọc mọi hóa đơn của mọi doanh nghiệp. Role mô tả một năng lực; tenant, quan hệ với tài nguyên và các điều kiện khác xác định phạm vi sử dụng năng lực đó.
+For example, a token containing role `invoice-reader` does not implicitly allow reading every invoice across every company. A role describes a capability; tenant, resource relationships, and other conditions define the scope within which that capability applies.
 
-Kiểm thử cần đi qua ranh giới thực thi thật. Chỉ xem giao diện đã ẩn nút “Xóa” hoặc thấy role đúng trong token không đủ để kết luận API xóa đã được bảo vệ.
+Testing must traverse real enforcement boundaries. Checking that the UI hid a "Delete" button or seeing the right role inside a token is insufficient to conclude the delete API is protected.
 
-## 3. Mô hình tenant và giới hạn cần kiểm tra
+## 3. Tenant models and boundaries to test
 
-### 3.1. Mỗi tenant một realm
+### 3.1. One realm per tenant
 
-Các realm có thể có tài khoản, phiên, cấu hình client và issuer riêng. Tuy nhiên, API dùng chung vẫn cần phân biệt nguồn danh tính và dữ liệu của từng tenant.
+Realms can maintain separate accounts, sessions, client configs, and issuers. However, a shared API must still distinguish each tenant's identity source and data.
 
-Nếu API chỉ kiểm tra `sub` mà bỏ qua issuer, nó có thể nhầm hai chủ thể thuộc hai namespace khác nhau. Danh tính được ánh xạ nên xét tổ hợp phù hợp như `(issuer, subject)` cùng cấu hình tenant được quản trị.
+If an API checks only `sub` while ignoring issuer, it can confuse two principals from two different namespaces. Mapped identities should consider appropriate combinations such as `(issuer, subject)` alongside managed tenant configs.
 
-Realm riêng không tự phân tách bảng dữ liệu, cache, thư mục object storage hoặc tác vụ nền của ứng dụng.
+Separate realms do not automatically separate application database tables, caches, object storage directories, or background jobs.
 
-### 3.2. Nhiều tenant trong một realm
+### 3.2. Multiple tenants in one realm
 
-Một realm dùng chung có thể biểu diễn tenant qua mô hình tổ chức, thuộc tính, group hoặc một cơ chế nghiệp vụ khác. Cách biểu diễn cụ thể phụ thuộc thiết kế và phiên bản sử dụng.
+A shared realm can represent tenants through organizations, attributes, groups, or another business mechanism. Exact representation depends on design and running version.
 
-Cần xác định:
+Determine:
 
-- Ai được gán quan hệ thành viên tenant?
-- Một người có thể thuộc nhiều tenant không?
-- Tenant hiện tại được chọn như thế nào?
-- Role có gắn với từng tenant hay được dùng chung?
-- API xác minh tenant được chọn với thành viên và tài nguyên ra sao?
+- Who assigns tenant membership?
+- Can one person belong to multiple tenants?
+- How is the active tenant selected?
+- Are roles scoped per tenant or shared?
+- How does the API verify the selected tenant against membership and resources?
 
-Một role toàn realm không tự mang ngữ nghĩa “chỉ trong tenant A”. Nếu sử dụng role chung, chính sách ứng dụng phải bổ sung phạm vi tenant tương ứng.
+A realm-wide role does not inherently carry the meaning "only within tenant A." When using shared roles, application policies must enforce corresponding tenant scoping.
 
-### 3.3. Không tin tenant chỉ từ request
+### 3.3. Never trust tenant solely from the request
 
-Các nguồn như `X-Tenant-ID`, query parameter, hostname hoặc trường JSON có thể giúp định tuyến, nhưng không tự chứng minh người gọi được quyền truy cập tenant đó.
+Inputs like `X-Tenant-ID`, query parameters, hostnames, or JSON fields can assist routing, but never prove the caller is authorized for that tenant.
 
-Bên thực thi cần đối chiếu tenant yêu cầu với danh tính đã xác thực, membership được tin cậy, chính sách và tenant thực của tài nguyên. Một claim tenant có chữ ký hợp lệ cũng chỉ hữu ích khi issuer được tin để phát hành claim đó và ngữ nghĩa đã được thống nhất.
+The enforcer must verify the requested tenant against the authenticated identity, trusted membership, policies, and the resource's actual tenant. Even a validly signed tenant claim is only useful when the issuer is trusted to issue that claim and semantics are agreed upon.
 
-## 4. Viết ma trận quyền trước khi viết kiểm thử
+## 4. Writing a permission matrix before writing tests
 
-Ma trận đóng vai trò yêu cầu độc lập để đánh giá hành vi. Nếu chỉ sao chép điều kiện trong mã nguồn vào test, cả hai có thể cùng sai mà test vẫn đạt.
+The matrix serves as an independent requirement to evaluate behavior. If you simply copy conditions from source code into tests, both can share the same bug while tests pass.
 
-Ví dụ cho hệ thống hóa đơn:
+Example for an invoicing system:
 
-| Actor | Tenant được phép | Xem hóa đơn | Tạo/sửa bản nháp | Phê duyệt | Quản lý thành viên |
+| Actor | Permitted tenant | View invoices | Create/edit drafts | Approve | Manage members |
 |---|---|---|---|---|---|
-| Viewer A | A | Có | Không | Không | Không |
-| Editor A | A | Có | Có, theo trạng thái | Không | Không |
-| Approver A | A | Có | Theo chính sách riêng | Có, trừ trường hợp xung đột | Không |
-| Tenant admin A | A | Theo chính sách nghiệp vụ | Theo chính sách nghiệp vụ | Không mặc định | Có trong A |
-| Export service A | A | Chỉ dữ liệu cần xuất | Không | Không | Không |
-| Người ngoài tenant | Không | Không | Không | Không | Không |
+| Viewer A | A | Yes | No | No | No |
+| Editor A | A | Yes | Yes, per status | No | No |
+| Approver A | A | Yes | Per separate policy | Yes, barring conflict | No |
+| Tenant admin A | A | Per business policy | Per business policy | Not by default | Yes within A |
+| Export service A | A | Only exportable data | No | No | No |
+| Non-tenant user | No | No | No | No | No |
 
-Quyền quản lý thành viên không mặc nhiên bao gồm quyền xem toàn bộ dữ liệu tài chính. Quyền quản trị hạ tầng cũng không nên tự động được coi là quyền nghiệp vụ, trừ khi tổ chức chủ động thiết kế như vậy.
+Permission to manage members does not implicitly include permission to view all financial data. Infrastructure admin privileges should also not automatically grant business permissions unless the organization intentionally designed it that way.
 
-Với mỗi ô “Có”, thêm điều kiện tài nguyên và trạng thái. Ví dụ editor chỉ sửa bản nháp chưa khóa; approver không tự phê duyệt hóa đơn do mình tạo nếu có quy tắc tách nhiệm vụ.
+For every "Yes" cell, add resource and state constraints. For example, an editor only modifies unlocked drafts; an approver cannot self-approve an invoice they created if separation-of-duties rules apply.
 
-Với mỗi ô “Không”, xác định request trực tiếp nào phải bị từ chối, kể cả khi giao diện không cung cấp nút tương ứng.
+For every "No" cell, identify which direct API requests must be rejected, even when the UI exposes no corresponding button.
 
-## 5. Chuẩn bị dữ liệu kiểm thử có chủ đích
+## 5. Preparing deliberate test data
 
-Ít nhất nên có hai tenant độc lập và một tập actor với quyền khác nhau.
+Maintain at least two independent tenants and a set of actors with differing privileges.
 
 ```text
 Tenant A
@@ -103,137 +103,137 @@ Tenant B
   invoice-b-draft
   invoice-b-approved
 
-Actor bổ sung
+Additional actors
   user-no-tenant
   user-member-of-a-and-b
   user-with-no-business-role
 ```
 
-Dữ liệu nên được tạo trong môi trường kiểm thử được phép và có thể khôi phục. Không dùng tài khoản quản trị chung cho mọi test, vì quyền cao có thể che lỗi thiếu quyền hoặc cô lập.
+Data should be created in authorized test environments and remain restorable. Never use a shared admin account for all tests, as elevated rights mask missing permissions or isolation gaps.
 
-### 5.1. Làm cho lỗi nhầm tenant dễ bộc lộ
+### 5.1. Making tenant-confusion bugs obvious
 
-Có thể cố tình tạo tài nguyên có tên, mã nghiệp vụ hoặc khóa cục bộ giống nhau giữa hai tenant, nếu mô hình dữ liệu cho phép. Ví dụ cả A và B đều có hóa đơn số `INV-001`.
+Intentionally create resources with identical names, business codes, or local keys across two tenants, if the data model allows. For example, both A and B have invoice number `INV-001`.
 
-Điều này giúp phát hiện truy vấn chỉ lọc theo mã hóa đơn mà quên tenant. Tuy nhiên, vẫn cần kiểm thử ID duy nhất toàn cục, vì một ID khó đoán không thay thế kiểm soát quyền.
+This uncovers queries filtering solely by invoice number while forgetting tenant. Still, also test globally unique IDs, since an unguessable ID never replaces access control.
 
-Dữ liệu trả về nên có dấu hiệu phân biệt an toàn để test phát hiện rò rỉ. Không chỉ kiểm tra số lượng bản ghi, vì cùng số lượng vẫn có thể chứa dữ liệu của tenant sai.
+Returned payloads should include safe distinguishing markers so tests detect leakage. Never assert record counts alone, as the same count can still contain the wrong tenant's records.
 
-### 5.2. Tài khoản nhiều tenant
+### 5.2. Multi-tenant accounts
 
-Một người thuộc A và B là trường hợp quan trọng. Hệ thống cần biết quyền trong từng tenant, tránh lấy quyền cao nhất của một nơi rồi áp dụng sang mọi nơi.
+A person belonging to both A and B is a critical case. The system must know privileges per tenant rather than taking the highest role from one place and applying it everywhere.
 
-Ví dụ cùng một người là admin ở A và viewer ở B. Khi chọn B, họ không được quản lý thành viên B chỉ vì còn role admin trong một ngữ cảnh khác.
+For instance, the same person is admin in A and viewer in B. When B is selected, they must not manage B's members just because they hold an admin role in another context.
 
-## 6. Kiểm tra cấu hình Keycloak liên quan đến quyền
+## 6. Inspecting permission-related Keycloak configuration
 
-Trước khi gọi API, kiểm tra nguồn cấp quyền dự kiến:
+Before calling APIs, inspect expected privilege sources:
 
-- Realm role và client role nào được gán trực tiếp?
-- Group nào dẫn đến quyền kế thừa?
-- Composite role có mở rộng sang quyền khác không?
-- Role mặc định có tạo quyền ngoài ma trận không?
-- Service account đang được gán những quyền nào?
-- Client scope và protocol mapper đưa những claim nào vào access token?
-- Phạm vi role trong token có đúng client và mục đích sử dụng không?
-- Quyền quản trị Keycloak có bị cấp rộng hơn nhu cầu không?
+- Which realm roles and client roles are assigned directly?
+- Which groups grant inherited roles?
+- Do composite roles expand into extra permissions?
+- Do default roles grant unintended privileges outside the matrix?
+- Which permissions are assigned to service accounts?
+- Which claims do client scopes and protocol mappers emit into access tokens?
+- Does the token's role scope match the right client and intended use?
+- Are Keycloak administrative permissions granted more broadly than needed?
 
-Trong cấu hình thường gặp, role có thể xuất hiện ở các claim như `realm_access.roles` hoặc `resource_access`, nhưng vị trí và nội dung phụ thuộc cấu hình. Kiểm thử theo hợp đồng token thực tế, không giả định mọi realm có cùng cấu trúc.
+In typical setups, roles may appear in claims like `realm_access.roles` or `resource_access`, though placement and contents depend on configuration. Test against the actual token contract rather than assuming all realms share identical structures.
 
-Đồng thời phân biệt:
+Also distinguish:
 
 ```text
-Role được gán cho account
-    ≠ mọi role đều được đưa vào token
-    ≠ mọi claim trong token đều được API sử dụng
-    ≠ mọi quyền đều được giới hạn theo tenant đúng cách
+Role assigned to account
+    ≠ every role is emitted into tokens
+    ≠ every claim in tokens is consumed by APIs
+    ≠ every permission is properly scoped by tenant
 ```
 
-Kiểm tra claim là một bước hỗ trợ chẩn đoán. Kết quả quyết định vẫn phải được chứng minh bằng hành vi ở API và dữ liệu.
+Inspecting claims is a diagnostic aid. Decisive proof still requires observing API behavior and data state.
 
-## 7. Kiểm thử quyền tối thiểu theo chiều dọc
+## 7. Testing vertical least privilege
 
-Kiểm thử theo chiều dọc hỏi liệu actor có thể vượt lên mức quyền cao hơn hay không.
+Vertical testing asks whether an actor can escalate to a higher privilege tier.
 
-Với viewer A:
+For viewer A:
 
-1. Đọc một hóa đơn A được phép.
-2. Gọi trực tiếp API tạo hóa đơn dù giao diện không có nút.
-3. Thử cập nhật, xóa và phê duyệt hóa đơn A.
-4. Thử gọi API quản lý thành viên A.
-5. Thử thay đổi trường nhạy cảm trong một request vốn được phép.
+1. Read an authorized A invoice.
+2. Call the invoice-creation API directly even without a UI button.
+3. Attempt updating, deleting, and approving invoice A.
+4. Attempt calling tenant A member-management APIs.
+5. Attempt altering sensitive fields inside an otherwise permitted request.
 
-Điểm cuối giúp phát hiện lỗi ở mức thuộc tính. Ví dụ editor có thể cập nhật mô tả bản nháp nhưng không được tự đặt `approved=true`, thay `approved_by` hoặc gán chủ sở hữu sang tenant khác.
+The final point catches field-level flaws. For instance, an editor can update a draft's description but must not set `approved=true`, alter `approved_by`, or reassign ownership to another tenant.
 
-Không chỉ kiểm tra các endpoint khác nhau. Cùng một endpoint có thể có trường hoặc trạng thái cần quyền khác nhau.
+Do not test only distinct endpoints. The same endpoint can require different permissions depending on fields or resource state.
 
-### 7.1. Kiểm thử quyền dẫn xuất
+### 7.1. Testing derived permissions
 
-Gỡ một role trực tiếp chưa chắc làm mất quyền nếu actor vẫn nhận nó qua group hoặc composite role. Test cần hiểu nguồn quyền theo ma trận, rồi xác nhận không có đường cấp quyền ngoài ý muốn.
+Removing a direct role does not necessarily revoke permission if the actor still inherits it through a group or composite role. Tests must understand privilege sources per the matrix and confirm no unintended grant paths exist.
 
-Đối với quyền tách nhiệm vụ, thử cả thao tác theo trình tự. Một người có thể không được phê duyệt hóa đơn do mình tạo, dù họ có role approver. Chỉ kiểm tra role trong token sẽ bỏ sót điều kiện này.
+For separation-of-duties rules, test sequential operations too. A user may be barred from approving an invoice they created even if they hold the approver role. Checking token roles alone misses this constraint.
 
-## 8. Kiểm thử cô lập tenant theo chiều ngang
+## 8. Testing horizontal tenant isolation
 
-Kiểm thử theo chiều ngang hỏi liệu actor có quyền tương tự trong tenant mình nhưng dùng nó lên tài nguyên của tenant khác được hay không.
+Horizontal testing asks whether an actor with equivalent privileges in their own tenant can exercise them on another tenant's resources.
 
-Với editor A:
+For editor A:
 
-- Đọc `invoice-b-draft` bằng ID trực tiếp.
-- Cập nhật hoặc xóa hóa đơn B.
-- Chuyển `tenant_id` trong body, URL, header hoặc query sang B.
-- Gắn một đối tượng cha của B vào tài nguyên mới thuộc A.
-- Thử endpoint tìm kiếm, danh sách và xuất dữ liệu với bộ lọc B.
-- Thử tải file đính kèm hoặc URL tải xuống thuộc B.
+- Read `invoice-b-draft` by direct ID.
+- Update or delete tenant B's invoice.
+- Switch `tenant_id` in body, URL, header, or query to B.
+- Attach a parent object from B onto a new resource in A.
+- Test search, listing, and export endpoints with B filters.
+- Attempt downloading attachments or download URLs belonging to B.
 
-Cần kiểm tra cả trường hợp actor không khai báo tenant trong request. Nếu hệ thống mặc định chọn tenant, mặc định đó phải được xác định từ trạng thái tin cậy và không mở rộng sang dữ liệu toàn hệ thống.
+Test cases where the actor omits tenant from the request as well. If the system selects a default tenant, that default must derive from trusted state and never widen to system-wide data.
 
-### 8.1. Quan hệ giữa tài nguyên cũng phải cùng phạm vi
+### 8.1. Cross-resource references must share scope
 
-Một request có thể dùng tài nguyên chính A nhưng tham chiếu đối tượng phụ B, chẳng hạn tạo hóa đơn A với tài khoản ngân hàng hoặc khách hàng của B.
+A request might target primary resource A while referencing secondary object B, such as creating invoice A referencing tenant B's bank account or customer.
 
-Chỉ kiểm tra `invoice.tenant_id` không đủ. Mọi quan hệ có ý nghĩa quyền cần được kiểm tra, nhất là khi client được phép gửi ID tham chiếu.
+Checking only `invoice.tenant_id` is insufficient. Every authorization-relevant reference must be validated, especially when clients supply reference IDs.
 
-### 8.2. Chống truy cập đối tượng trực tiếp ngoài phạm vi
+### 8.2. Blocking out-of-scope direct object access
 
-Một ID dài hoặc khó đoán không phải cơ chế cấp quyền. Test cần dùng ID hợp lệ của tenant B để chứng minh API vẫn từ chối actor A khi họ đã biết ID.
+A long or hard-to-guess ID is not an authorization mechanism. Tests must use valid tenant B IDs to prove the API rejects actor A even when they know the ID.
 
-Nếu hệ thống dùng 404 để hạn chế lộ sự tồn tại của tài nguyên, xác nhận chính sách đó được áp dụng nhất quán. Không ép mọi ứng dụng phải dùng cùng một mã lỗi; điều quan trọng là từ chối đúng và không rò rỉ dữ liệu ngoài hợp đồng.
+If the system returns 404 to avoid disclosing resource existence, verify that policy consistently. Do not force every application onto the exact same error code; what matters is proper denial without leaking out-of-contract data.
 
-## 9. Những đường truy cập thường bị bỏ quên
+## 9. Frequently overlooked access paths
 
-| Đường truy cập | Rủi ro cần kiểm thử |
+| Access path | Risk to test |
 |---|---|
-| Danh sách và tìm kiếm | Thiếu bộ lọc tenant hoặc lộ bản ghi qua phân trang |
-| Tổng số, thống kê và facet | Không lộ bản ghi chi tiết nhưng lộ số lượng/thông tin tổng hợp |
-| Export CSV/PDF hoặc báo cáo | Job chạy quyền rộng và bỏ mất ngữ cảnh tenant |
-| File đính kèm | Endpoint hoặc URL ký sẵn không ràng buộc đúng phạm vi/thời hạn |
-| Batch API | Một phần tử B lọt vào lô A hoặc hành vi lỗi làm rò dữ liệu |
-| WebSocket hoặc luồng sự kiện | Subscriber A nhận sự kiện B |
-| Webhook | Gửi dữ liệu B tới endpoint do A cấu hình |
-| Cache | Khóa cache thiếu tenant hoặc phạm vi quyền |
-| Tác vụ nền | Mất danh tính/tenant khi đưa việc vào hàng đợi |
-| Audit và trang quản trị | Quyền xem log mở rộng sang dữ liệu tenant khác |
-| Endpoint hỗ trợ hoặc chẩn đoán | Bỏ qua kiểm soát quyền thông thường |
+| Listings and search | Missing tenant filter or record leakage via pagination |
+| Totals, stats, and facets | Hides detail records yet leaks counts/aggregates |
+| CSV/PDF exports or reports | Job runs with broad privileges and drops tenant context |
+| File attachments | Endpoints or pre-signed URLs lacking proper scope/expiry binding |
+| Batch APIs | A B item slips into an A batch or error behavior leaks data |
+| WebSockets or event streams | Subscriber A receives B events |
+| Webhooks | Dispatches B data to an endpoint configured by A |
+| Caches | Cache keys missing tenant or permission scope |
+| Background jobs | Loses identity/tenant when enqueuing work |
+| Audit and admin pages | Log-viewing rights expand into other tenants' data |
+| Support or diagnostic endpoints | Bypass normal authorization controls |
 
-Không cần thử mọi kỹ thuật ở mọi thay đổi nhỏ. Xây dựng bộ kiểm thử theo bề mặt truy cập thực tế, mức nhạy cảm và lịch sử lỗi; các đường xử lý dữ liệu ngoài API chính vẫn phải có chủ sở hữu kiểm thử.
+You do not need to run every technique on every minor commit. Build suites around actual access surfaces, sensitivity, and defect history; data paths outside the primary API must still have test owners.
 
-## 10. Kiểm tra cả kết quả và tác dụng phụ
+## 10. Checking both outcomes and side effects
 
-Một response 403 không đủ nếu server đã cập nhật dữ liệu hoặc đã gửi thông báo trước khi trả lỗi.
+A 403 response is insufficient if the server already mutated data or dispatched notifications before returning the error.
 
-Với một thao tác bị từ chối, xác nhận:
+For a denied operation, confirm:
 
-- Không có nội dung nhạy cảm trong response.
-- Không tạo, sửa hoặc xóa dữ liệu nghiệp vụ ngoài quyền.
-- Không tạo job, export hoặc file tải xuống ngoài phạm vi.
-- Không phát sự kiện/webhook chứa dữ liệu của tenant khác.
-- Không làm thay đổi quyền, membership hoặc chủ sở hữu tài nguyên.
-- Có dấu vết từ chối phù hợp nếu chính sách yêu cầu.
+- No sensitive content in the response.
+- No unauthorized creation, modification, or deletion of business data.
+- No jobs, exports, or downloadable files created out of scope.
+- No events/webhooks emitted containing another tenant's data.
+- No alterations to permissions, memberships, or resource ownership.
+- Appropriate denial audit trail if policy requires.
 
-Một bản ghi audit cho lần truy cập bị từ chối là tác dụng phụ được thiết kế, khác với một thay đổi nghiệp vụ trái phép. Test nên phân biệt hai loại này.
+An audit entry logging a denied attempt is an intentional side effect, distinct from an unauthorized business mutation. Tests should differentiate the two.
 
-Ví dụ mô tả ca kiểm thử:
+Example test case specification:
 
 ```yaml
 case:
@@ -248,163 +248,163 @@ case:
     outbound_business_event: not-emitted
 ```
 
-Đây là mẫu yêu cầu kiểm thử, không phải cấu hình Keycloak.
+This is a test requirement template, not Keycloak configuration.
 
-## 11. Kiểm thử trust của token cùng phạm vi tenant
+## 11. Testing token trust alongside tenant scope
 
-Cô lập tenant có thể bị phá ngay từ bước nhận danh tính nếu API chấp nhận token ngoài hợp đồng.
+Tenant isolation breaks right at identity ingestion if the API accepts out-of-contract tokens.
 
-Các ca cần cân nhắc trong môi trường kiểm thử:
+Cases to cover in test environments:
 
-1. Không có access token.
-2. Token hết hạn hoặc chưa đến thời điểm hợp lệ theo chính sách.
-3. Token từ issuer không được tin, kể cả khi định dạng giống nhau.
-4. Token không dành cho audience của API.
-5. Token bị sửa ở claim tenant hoặc role mà không có chữ ký hợp lệ.
-6. Token hợp lệ của tenant B dùng ở tài nguyên A.
-7. Token của service account có quyền khác người dùng tương tác.
-8. Token có claim thiếu, sai kiểu hoặc nhiều giá trị ngoài hợp đồng.
+1. Missing access token.
+2. Expired or not-yet-valid token per policy.
+3. Token from an untrusted issuer, even with matching format.
+4. Token not intended for the API's audience.
+5. Token with tampered tenant or role claims lacking a valid signature.
+6. Valid tenant B token used against tenant A resources.
+7. Service account token holding different permissions than interactive users.
+8. Token with missing, mistyped, or multi-valued claims violating the contract.
 
-Không sửa token rồi chỉ quan sát HTTP status mà bỏ qua log và tác dụng phụ. Bộ kiểm thử phải chứng minh message bị từ chối trước khi dữ liệu không tin cậy được dùng để cấp quyền.
+Do not tamper with a token and inspect only HTTP status while ignoring logs and side effects. Tests must prove untrusted messages are rejected before untrusted data drives authorization.
 
-Dùng test issuer, tài khoản và khóa được quản lý trong môi trường thử nghiệm. Không cần private key sản xuất để chứng minh API từ chối token bị sửa hoặc nguồn không được tin.
+Use test issuers, accounts, and keys managed in test environments. Production private keys are never needed to prove an API rejects tampered tokens or untrusted issuers.
 
-### 11.1. Header tenant không được ghi đè quyền
+### 11.1. Tenant headers must never override permissions
 
-Một ca quan trọng là giữ nguyên token A nhưng đổi tenant trong URL/header/body sang B. Kết quả phải tuân theo chính sách đối chiếu, không chỉ tin trường cuối cùng được đọc.
+A critical test keeps token A intact while changing the tenant in URL/header/body to B. The outcome must enforce comparison policy rather than blindly trusting the last field read.
 
-Nếu có nhiều nơi cùng khai báo tenant và chúng mâu thuẫn, hệ thống cần quy tắc rõ ràng. Test phải kiểm tra quy tắc đó, thay vì để từng endpoint tự chọn một nguồn khác nhau.
+If multiple places declare tenant and conflict, the system needs explicit precedence rules. Tests must verify that rule instead of letting each endpoint pick a different source.
 
-## 12. Chuyển tenant, thay đổi quyền và token cũ
+## 12. Tenant switching, permission changes, and stale tokens
 
-Một người dùng nhiều tenant có thể chuyển ngữ cảnh trong cùng phiên. Cần kiểm thử việc chuyển này trên ứng dụng, cache và các request đang chạy.
+A multi-tenant user can switch context within the same session. Test this switch across the application, caches, and in-flight requests.
 
-Tình huống quan trọng:
+Critical scenario:
 
 ```text
-1. Người dùng đang làm việc trong A với quyền admin.
-2. Chuyển sang B, nơi chỉ có quyền viewer.
-3. Một request hoặc cache cũ của A vẫn còn.
-4. Người dùng gọi chức năng quản lý thành viên B.
+1. User is working in A with admin rights.
+2. Switches to B, where they hold only viewer rights.
+3. An old request or cache entry from A lingers.
+4. User invokes B's member-management function.
 ```
 
-Hệ thống không được lấy quyền admin A áp dụng cho B. Bộ kiểm thử nên thực hiện chuyển tenant rồi gọi trực tiếp API, không chỉ kiểm tra giao diện sau khi tải lại.
+The system must never apply A's admin rights to B. Suites should switch tenants and call the API directly, not just inspect UI state after a page reload.
 
-### 12.1. Thu hồi quyền có hiệu lực khi nào?
+### 12.1. When does permission revocation take effect?
 
-Khi gỡ role hoặc membership trong Keycloak, access token đã cấp có thể vẫn chứa claim cũ cho đến khi hết hạn nếu API chỉ kiểm tra token cục bộ. Những cơ chế kiểm tra động có thể có hành vi khác.
+When removing roles or memberships in Keycloak, already issued access tokens can keep old claims until expiration if APIs verify tokens purely locally. Dynamic checking mechanisms behave differently.
 
-Trước khi viết test “gỡ role là từ chối ngay”, phải xác định hợp đồng độ mới quyền:
+Before writing a "remove role means instant denial" test, clarify the permission freshness contract:
 
-- Có yêu cầu hiệu lực tức thì không?
-- Hay chấp nhận một cửa sổ giới hạn theo tuổi token/cache?
-- Refresh hoặc đăng nhập mới có tính lại quyền không?
-- Có kiểm tra trạng thái nghiệp vụ tại API cho thao tác nhạy cảm không?
+- Is immediate effect required?
+- Or is a bounded window matching token/cache lifetime acceptable?
+- Do refreshes or fresh logins recompute permissions?
+- Does the API re-check business state for sensitive operations?
 
-Test phải xác minh cả token/phiên cũ và token mới theo hợp đồng đó. Không đánh dấu hệ thống đạt chỉ vì quyền đã biến mất trong giao diện quản trị, cũng không coi một cửa sổ được chủ động thiết kế là lỗi không có ngữ cảnh.
+Tests must verify both old tokens/sessions and fresh tokens against that contract. Never mark a system passing just because a privilege vanished from the admin UI, nor flag a deliberately designed window as a bug without context.
 
-## 13. Service account và quyền quản trị
+## 13. Service accounts and administrative privileges
 
-Service account thường chạy không có người dùng tương tác, nên lỗi quyền quá rộng có thể tồn tại lâu mà ít được phát hiện.
+Service accounts typically run non-interactively, so overly broad privileges can persist unnoticed for long periods.
 
-Với service xuất báo cáo A, kiểm thử:
+For tenant A's report-export service, test:
 
-- Chỉ đọc dữ liệu cần xuất của A.
-- Không tạo, sửa, xóa hoặc phê duyệt nghiệp vụ.
-- Không quản lý thành viên hoặc cấu hình tenant.
-- Không dùng cùng credential để xuất dữ liệu B.
-- Không nhận token có audience hoặc quyền ngoài nhu cầu đã xác định.
+- Reads only tenant A's exportable data.
+- Cannot create, edit, delete, or approve business records.
+- Cannot manage tenant memberships or configs.
+- Cannot use the same credential to export tenant B data.
+- Does not receive tokens with audiences or permissions beyond defined needs.
 
-Credential riêng cho từng nhiệm vụ giúp quan sát và thu hồi có phạm vi, nhưng vẫn phải kiểm thử quyền thực tế. Tên client như `readonly-export` không bảo đảm nó chỉ đọc.
+Separate credentials per task aid observability and scoped revocation, yet real permissions must still be tested. A client name like `readonly-export` does not guarantee read-only behavior.
 
-Với quản trị Keycloak, phân biệt quản trị realm, quản trị client, người dùng và quản trị hạ tầng rộng hơn. Kiểm thử những thao tác quản trị thực sự cần, chẳng hạn cập nhật một nhóm người dùng được phép, đồng thời xác minh không thể thay đổi client hoặc cấp role ngoài phạm vi.
+For Keycloak administration, distinguish realm admin, client admin, user management, and broader infrastructure administration. Test the exact admin operations required, such as updating an authorized user group, while confirming the actor cannot alter clients or grant out-of-scope roles.
 
-Nếu cơ chế phân quyền quản trị chi tiết phụ thuộc tính năng hoặc phiên bản, xác nhận khả năng hỗ trợ trước khi dựa vào nó. Không dùng tài khoản toàn quyền rồi kỳ vọng ứng dụng quản trị tự hạn chế bằng giao diện.
+If fine-grained admin permissions depend on features or versions, verify support before relying on them. Never hand out full admin accounts expecting the admin UI to restrict actions by hiding buttons.
 
-## 14. Kiểm thử cache, bất đồng bộ và đồng thời
+## 14. Testing caches, async work, and concurrency
 
-Cô lập tenant không chỉ nằm trong truy vấn trực tiếp.
+Tenant isolation does not reside solely in direct queries.
 
-### 14.1. Cache
+### 14.1. Caches
 
-Thực hiện request A trước để làm nóng cache, sau đó request B với cùng mã tài nguyên cục bộ hoặc cùng tham số tìm kiếm. B không được nhận dữ liệu A.
+Send request A first to warm caches, then send request B with the same local resource code or search parameters. B must never receive A's data.
 
-Kiểm tra chiều ngược lại và những mức quyền khác nhau. Cache theo tenant nhưng không theo phạm vi quyền vẫn có thể làm viewer nhận dữ liệu chỉ dành cho admin.
+Test the reverse direction and differing privilege levels too. A cache keyed by tenant without permission scope can still leak admin-only data to a viewer.
 
-### 14.2. Job và hàng đợi
+### 14.2. Jobs and queues
 
-Tạo job trong A, sau đó thay đổi tenant đang chọn ở giao diện trước khi job chạy. Job phải giữ đúng ngữ cảnh đã được cấp và xác minh theo chính sách, không lấy một biến tenant toàn cục tại lúc thực thi.
+Create a job in A, then switch the active tenant in the UI before the job runs. The job must preserve its granted and policy-verified context rather than reading a global mutable tenant variable at execution time.
 
-Thử tải kết quả job bằng actor B. Endpoint lấy trạng thái và endpoint tải file đều cần được bảo vệ, không chỉ bước tạo job.
+Attempt downloading job outputs as actor B. Both the status-polling endpoint and file-download endpoint must be protected, not just job creation.
 
-### 14.3. Đồng thời
+### 14.3. Concurrency
 
-Gửi các request được phép từ A và B đồng thời với dữ liệu kiểm thử phân biệt. Mục tiêu là phát hiện ngữ cảnh tenant bị giữ nhầm trong biến dùng chung, connection/session hoặc đối tượng tái sử dụng.
+Send authorized requests from A and B concurrently using distinct test markers. The goal is catching tenant context accidentally held in shared variables, connections/sessions, or pooled objects.
 
-Chạy số lượng và tải phù hợp môi trường được phép. Đây là kiểm thử tính đúng đắn và cô lập; không cần gây quá tải để chứng minh một lỗi ngữ cảnh.
+Run volume and load appropriate to authorized test environments. This is a correctness and isolation test; causing overload is unnecessary to prove a context-leak bug.
 
-## 15. Tổ chức bộ kiểm thử theo lớp
+## 15. Organizing test suites by layer
 
 ```mermaid
 flowchart TB
-    R[Ma trận yêu cầu quyền và tenant] --> K[Kiểm tra cấu hình và hợp đồng token]
-    R --> P[Kiểm thử chính sách với actor/action/resource]
-    P --> A[Kiểm thử API qua ranh giới xác thực thật]
-    A --> D[Kiểm tra dữ liệu và tác dụng phụ]
-    A --> W[Kiểm tra cache, job, file và sự kiện]
+    R[Permission and tenant requirements matrix] --> K[Config and token contract checks]
+    R --> P[Policy tests with actor/action/resource]
+    P --> A[API tests across real auth boundaries]
+    A --> D[Data state and side-effect checks]
+    A --> W[Cache, job, file, and event checks]
     K --> A
-    D --> E[Bằng chứng kết quả theo yêu cầu]
+    D --> E[Evidence matching requirements]
     W --> E
 ```
 
-Mỗi lớp giúp thu hẹp nguyên nhân:
+Each layer narrows root causes:
 
-- Claim thiếu hoặc quá rộng: kiểm tra gán quyền, scope và mapper.
-- Claim đúng nhưng API cho phép sai: kiểm tra chính sách thực thi.
-- API trả từ chối nhưng dữ liệu thay đổi: kiểm tra thứ tự xử lý và transaction.
-- API chính đúng nhưng export rò dữ liệu: kiểm tra đường bất đồng bộ và nơi tải kết quả.
+- Claims missing or too broad: check role assignments, scopes, and mappers.
+- Claims right, API decides wrong: check policy enforcement.
+- API returns denial, data still changed: check execution order and transactions.
+- Primary API right, export leaks data: check async paths and download handlers.
 
-Ưu tiên một tập test ổn định cho các ranh giới quan trọng. Khi thêm endpoint, quyền hoặc mô hình tenant mới, cập nhật ma trận và những ca bị ảnh hưởng. Không lặp lại cùng một assert ở nhiều lớp nếu nó không bổ sung bằng chứng hữu ích.
+Favor a stable suite covering critical boundaries. Whenever adding endpoints, permissions, or tenant models, update the matrix and affected cases. Avoid repeating identical assertions across layers if they add no useful evidence.
 
-## 16. Tiêu chí đạt và báo cáo lỗi
+## 16. Passing criteria and bug reporting
 
-Một ca đạt cần khớp quyết định cho phép/từ chối và các bất biến dữ liệu liên quan. Các ca phủ định là một phần bắt buộc của đánh giá quyền, không phải phần phụ sau luồng thành công.
+A passing case must match both the allow/deny decision and relevant data invariants. Negative cases are a mandatory part of authorization assessment, not an optional extra after happy paths.
 
-Một lỗi hữu ích nên ghi:
+A useful bug report should record:
 
-- Actor và nguồn danh tính trong môi trường thử nghiệm.
-- Quyền dự kiến và tenant hợp lệ.
-- Action, tài nguyên, tenant yêu cầu và đường truy cập.
-- Kết quả mong đợi theo ma trận.
-- Kết quả thực tế, dữ liệu bị lộ hoặc thay đổi.
-- Mã tương quan phù hợp và phạm vi ảnh hưởng đã biết.
-- Thông tin tái hiện đã loại bỏ token, cookie và dữ liệu nhạy cảm.
+- Actor and identity source in the test environment.
+- Expected permissions and valid tenant.
+- Action, resource, requested tenant, and access path.
+- Expected outcome per matrix.
+- Actual outcome, leaked or modified data.
+- Appropriate correlation ID and known blast radius.
+- Reproduction steps stripped of tokens, cookies, and sensitive data.
 
-Ví dụ:
+Example:
 
-> Viewer A gọi API tải kết quả export của B bằng ID hợp lệ và nhận được file chứa hóa đơn B. Endpoint tạo export đã chặn A nhưng endpoint tải kết quả chưa đối chiếu tenant của job. Yêu cầu là từ chối và không trả dữ liệu file.
+> Viewer A called the API to download B's export output using a valid ID and received a file containing B's invoices. The export-creation endpoint blocked A, yet the download endpoint failed to verify the job's tenant. Required behavior is denial without returning file data.
 
-Mô tả này chỉ ra ranh giới bị thiếu, giúp người sửa hiểu vì sao kiểm tra ở bước tạo job chưa đủ.
+This description pinpoints the missing boundary, helping the fixer see why checking only at job creation was insufficient.
 
-## 17. Bài tập thiết kế
+## 17. Design exercise
 
-Một cổng đối tác dùng chung một realm Keycloak cho nhiều doanh nghiệp. Người dùng Linh là admin của tenant A và viewer của tenant B. Ứng dụng có API danh sách hóa đơn, API phê duyệt, export chạy nền và đường tải file kết quả.
+A partner portal shares one Keycloak realm across multiple companies. User Linh is admin of tenant A and viewer of tenant B. The app exposes an invoice-list API, an approval API, background exports, and an output download route.
 
-Hãy xây dựng ít nhất các ca sau:
+Construct at least the following cases:
 
-1. Linh chọn B và thử quản lý thành viên B.
-2. Viewer A dùng ID hóa đơn B để đọc trực tiếp.
-3. Editor A sửa body để tham chiếu khách hàng B.
-4. Service export A tạo job rồi cố tải dữ liệu B.
-5. Request A làm nóng cache trước khi request B dùng cùng mã hóa đơn cục bộ.
-6. Gỡ membership B và kiểm tra hiệu lực trên token cũ/mới theo chính sách đã chọn.
-7. Hai request A/B chạy đồng thời để phát hiện rò ngữ cảnh.
-8. Một thao tác bị từ chối nhưng vẫn có khả năng tạo sự kiện hoặc file.
+1. Linh selects B and attempts to manage B's members.
+2. Viewer A uses B's invoice ID for a direct read.
+3. Editor A modifies the body to reference customer B.
+4. Export service A creates a job then attempts downloading B's data.
+5. Request A warms cache before request B uses the same local invoice code.
+6. Remove membership B and test enforcement on old/new tokens per chosen policy.
+7. Two concurrent A/B requests to catch context leakage.
+8. A denied operation that might still emit events or files.
 
-Với mỗi ca, ghi actor, action, resource, tenant, quyết định dự kiến và các tác dụng phụ phải kiểm tra. Kết quả tốt chứng minh cả quyền cần có lẫn giới hạn không được vượt qua.
+For each case, record actor, action, resource, tenant, expected decision, and side effects to inspect. Strong results prove both required access and boundaries that cannot be crossed.
 
-## 18. Nguyên tắc ghi nhớ
+## 18. Key principle to remember
 
-Quyền tối thiểu xác định actor được làm gì; cô lập tenant xác định phạm vi họ được làm điều đó. Hai chiều phải được kiểm thử cùng nhau trên mọi đường truy cập có ý nghĩa.
+Least privilege defines what an actor may do; tenant isolation defines where they may do it. Both dimensions must be tested together across every meaningful access path.
 
-Hãy bắt đầu từ ma trận yêu cầu độc lập, dùng danh tính và dữ liệu có chủ đích, gọi trực tiếp ranh giới được bảo vệ và xác minh cả response lẫn trạng thái hệ thống. Role đúng trong Keycloak là một phần của bằng chứng; hành vi thực tế mới chứng minh ranh giới quyền được thực thi.
+Start from an independent requirements matrix, use deliberate identities and data, hit protected boundaries directly, and verify both responses and system state. Right roles in Keycloak are only part of the evidence; actual runtime behavior proves permission boundaries are enforced.

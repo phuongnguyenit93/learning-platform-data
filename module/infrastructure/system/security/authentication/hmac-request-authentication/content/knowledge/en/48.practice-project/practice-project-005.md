@@ -1,71 +1,71 @@
-# Dự án thực hành: Thêm timestamp và nonce vào xác thực HTTP HMAC
+# Hands-on Project: Adding Timestamp and Nonce to HTTP HMAC Authentication
 
-## 1. Bài toán dự án và kết quả cần bàn giao
+## 1. Project Problem and Required Deliverables
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, ứng dụng dùng **shared secret** để ký HTTP request bằng HMAC. Client và server phải thống nhất cách tạo **canonical request** từ method, URI/query, các header được ký và/hoặc body. Verifier kiểm MAC, quản lý key/version, xử lý ảnh hưởng proxy/gateway và tạo danh tính để tầng **authorization** xét quyền. Dự án này bổ sung **timestamp và nonce chống replay**, không thay thế bước kiểm chữ ký hoặc phân quyền.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, applications use a **shared secret** to sign HTTP requests with HMAC. Client and server must agree on how to construct a **canonical request** from the method, URI/query, signed headers, and/or body. The verifier checks the MAC, manages keys/versions, accounts for proxy/gateway effects, and builds an identity for the **authorization** layer to evaluate permissions. This project adds **timestamp and nonce replay protection**; it does not replace signature verification or authorization.
 
-**Tình huống:** Nhóm đã có một API `POST /api/transfers` chỉ kiểm HMAC-SHA256. Người ngoài ghi lại được một HTTP request đã ký thành công (ví dụ qua log bị lộ hoặc đường truyền bị kiểm soát ở một điểm yếu). Khi gửi lại nguyên request, MAC vẫn đúng vì bytes không đổi. Nếu server không quản lý thời gian và nonce, lệnh có thể được xử lý lần nữa.
+**Scenario:** A team already has a `POST /api/transfers` API that checks only HMAC-SHA256. An outsider captures a successfully signed HTTP request (for instance, from leaked logs or an unencrypted weak segment in transit). When replaying the exact request, the MAC remains valid because the bytes did not change. Without server-side time and nonce management, the transfer could execute a second time.
 
-**Yêu cầu sản phẩm:** Nâng cấp API để mỗi request được chấp nhận phải:
+**Product requirements:** Upgrade the API so that every accepted request must:
 
-1. Có `X-Hmac-Timestamp` thuộc cửa sổ thời gian được phép.
-2. Có `X-Hmac-Nonce` ngẫu nhiên và **chưa từng được dùng** trong phạm vi client đã xác minh, khi timestamp còn hợp lệ.
-3. Ký **cả timestamp và nonce trong canonical request** để attacker không thể sửa chúng mà giữ MAC cũ.
-4. Được verify bằng đúng key đang được phép dùng; key ID chỉ là **selector**, không phải danh tính đã được tin.
-5. Chỉ chạy controller/ghi dữ liệu **sau** MAC, timestamp, atomic nonce reservation và client policy đều thành công.
-6. Vẫn kiểm `GrantedAuthority`, tenant và tài nguyên riêng ở tầng authorization.
+1. Carry an `X-Hmac-Timestamp` within the allowed time window.
+2. Carry a random `X-Hmac-Nonce` that has **never been used** within the verified client's scope while the timestamp remains valid.
+3. Sign **both timestamp and nonce inside the canonical request** so an attacker cannot modify them while keeping the old MAC.
+4. Be verified with the exact allowed key; key ID is only a **selector**, not a trusted identity.
+5. Execute controllers or write data **only after** MAC, timestamp, atomic nonce reservation, and client policy checks all succeed.
+6. Still enforce `GrantedAuthority`, tenant, and per-resource checks at the authorization layer.
 
-**Đầu ra thực hành:** Một Spring Boot Java API demo, một client signer dùng JCA, một Redis-backed nonce repository, unit/integration tests, distributed replay test, các biểu đồ cơ bản và một báo cáo kiểm chứng được yêu cầu. Ví dụ sử dụng dữ liệu giả, key thử nghiệm, không giao dịch tài chính thật.
+**Lab deliverables:** A demo Spring Boot Java API, a JCA-based client signer, a Redis-backed nonce repository, unit/integration tests, distributed replay tests, core architecture diagrams, and the required verification report. Examples use dummy data and test keys—no real financial transactions.
 
-### 1.1. Tiêu chí chấm hoàn thành
+### 1.1. Completion Criteria
 
-| Điều kiện | Hành vi phải chứng minh |
+| Condition | Behavior to Prove |
 | --- | --- |
-| Request ký đúng, timestamp còn fresh, nonce mới | Xác thực thành công nếu key/client/scope hợp lệ |
-| Phát lại **cùng signed request** trong cửa sổ | Lần đầu có thể thành công; lần sau bị từ chối `NONCE_REPLAY` |
-| Nonce cũ nhưng thay timestamp và giữ MAC | Từ chối `SIGNATURE_INVALID` vì signed bytes đã đổi |
-| Timestamp quá cũ hoặc quá xa tương lai | Từ chối; **không** tạo business side effect |
-| Hai requests trùng nonce đến hai app instances cùng lúc | **Tối đa một** request qua atomic reservation |
-| Nonce store unavailable | **Fail closed**; không chuyển sang local cache hoặc bỏ nonce check |
-| Client A và client B dùng cùng chuỗi nonce | Độc lập **nếu** namespace theo verified client |
-| Key khác cùng client dùng lại nonce | Vẫn bị từ chối **nếu** namespace theo verified client |
-| HMAC hợp lệ nhưng không có quyền `TRANSFER_CREATE` | **403**, không tạo transfer |
-| HTTP header HMAC thiếu, mơ hồ hoặc sai format | Không tạo `Authentication` |
+| Correctly signed request, fresh timestamp, new nonce | Authentication succeeds if key/client/scope are valid |
+| Replay **the exact same signed request** within window | First attempt may succeed; subsequent attempt rejected `NONCE_REPLAY` |
+| Old nonce with altered timestamp keeping old MAC | Rejected `SIGNATURE_INVALID` because signed bytes changed |
+| Timestamp too old or too far in future | Rejected; creates **zero** business side effects |
+| Two requests with same nonce hit two app instances concurrently | **At most one** request passes atomic reservation |
+| Nonce store unavailable | **Fail closed**; never fall back to local cache or skip nonce check |
+| Client A and Client B use the same nonce string | Independent **if** namespaced by verified client |
+| Different key of the same client reuses a nonce | Still rejected **if** namespaced by verified client |
+| Valid HMAC lacking `TRANSFER_CREATE` authority | **403**, transfer not created |
+| Missing, ambiguous, or malformed HMAC HTTP headers | Never creates `Authentication` |
 
-**Không đạt:** Chỉ viết `Map<String, Boolean>` trong bộ nhớ để demo rồi coi hệ thống đã chống replay đa instance; để client tự chọn key/role được tin; log raw shared secret/signature/nonce; hoặc tắt timestamp/nonce ở một route nhằm “giảm lỗi”.
+**Failing criteria:** Writing an in-memory `Map<String, Boolean>` for a demo and claiming multi-instance replay protection; letting clients pick a trusted key or role; logging raw shared secrets, signatures, or nonces; or disabling timestamp/nonce on a route to "reduce errors".
 
-## 2. Kiến thức nền: vì sao signature đúng vẫn có thể bị replay?
+## 2. Background: Why Can a Valid Signature Still Be Replayed?
 
-HMAC bảo vệ **tính toàn vẹn và tính xác thực của message** khi secret chưa lộ, nhưng không tự chứng minh **message chỉ được dùng một lần**.
+HMAC protects **message integrity and authenticity** while the secret remains uncompromised, yet it does not inherently prove a **message is used only once**.
 
 ```mermaid
 sequenceDiagram
     participant C as Legitimate client
-    participant A as Observer giữ request đã ký
-    participant V as HMAC verifier thiếu replay guard
+    participant A as Observer holding signed request
+    participant V as HMAC verifier without replay guard
     participant B as Business service
-    C->>V: POST body + MAC hợp lệ
-    V->>B: Tạo operation #1
-    Note over A: Có bản sao nguyên HTTP request đã ký
-    A->>V: Gửi lại cùng method/path/headers/body/MAC
-    V->>V: MAC vẫn đúng
-    V->>B: Có thể tạo operation #2
+    C->>V: POST body + valid MAC
+    V->>B: Create operation #1
+    Note over A: Captures exact copy of signed HTTP request
+    A->>V: Resends same method/path/headers/body/MAC
+    V->>V: MAC still matches
+    V->>B: May create operation #2
 ```
 
-Để giảm nguy cơ này ta dùng **hai lớp bổ sung**:
+To mitigate this risk, we add **two complementary layers**:
 
-- **Timestamp:** Giới hạn thời gian request còn được xem xét, giảm thời gian hữu dụng của một bản sao.
-- **Nonce (number used once):** Định danh lần sử dụng credential trong một phạm vi đã thống nhất; verifier lưu dấu hiệu đã dùng và **từ chối sử dụng lại** khi timestamp vẫn còn hiệu lực.
+- **Timestamp:** Bounds how long a request remains eligible for consideration, shrinking the useful lifetime of a captured copy.
+- **Nonce (number used once):** Identifies a single credential use within an agreed scope; the verifier records usage markers and **rejects reuse** while the timestamp remains valid.
 
-Timestamp **không đủ**: cùng request có thể bị gửi lại nhiều lần trong 5 phút. Nonce **không đủ** khi không có tuổi thọ: muốn chặn replay vĩnh viễn sẽ phải lưu mọi nonce mãi mãi. Kết hợp timestamp và nonce cho phép **bộ nhớ có thời hạn** với bảo đảm được mô tả rõ.
+**Timestamp alone is insufficient:** the exact same request can be replayed repeatedly within 5 minutes. **Nonce alone is insufficient** without expiration: preventing replay forever would require storing every nonce indefinitely. Combining timestamp and nonce enables **bounded-retention storage** with well-defined guarantees.
 
-**Giới hạn:** Nếu attacker đã biết shared secret, họ có thể tạo **nonce/timestamp mới và MAC mới**. Khi đó phải revoke key/client, điều tra và cấp secret mới. Timestamp/nonce chống **replay của signed request cũ**, không chặn giả mạo bằng secret đã lộ.
+**Limitation:** If an attacker already holds the shared secret, they can generate **fresh nonces/timestamps and fresh MACs**. In that scenario, you must revoke the key/client, investigate, and provision a new secret. Timestamp/nonce prevent **replay of old signed requests**, not forgery using a compromised secret.
 
-## 3. Chốt hợp đồng ký trước khi viết code
+## 3. Freezing the Signing Contract Before Coding
 
-### 3.1. HTTP request mẫu
+### 3.1. Sample HTTP Request
 
-Đối với lab, chọn duy nhất một contract có prefix `HMAC-REQ-V1`:
+For this lab, select a single contract prefixed with `HMAC-REQ-V1`:
 
 ```http
 POST /api/transfers?mode=demo HTTP/1.1
@@ -79,11 +79,11 @@ X-Hmac-Signature: <64-lowercase-hex-characters>
 {"transferId":"demo-001","amount":100}
 ```
 
-Timestamp và nonce trong request trên chỉ phục vụ **test với đồng hồ cố định**. Client thực phải lấy timestamp hiện tại từ đồng hồ đáng tin và nonce ngẫu nhiên, **không** hardcode giá trị trong ví dụ.
+The timestamp and nonce above are strictly for **fixed-clock testing**. Real clients must read the current timestamp from a trusted clock and generate random nonces—**never** hard-code the example values.
 
-### 3.2. Canonical request bytes
+### 3.2. Canonical Request Bytes
 
-Giao thức của lab nối **đúng 8 dòng** bằng byte LF (`0A`), **không có LF cuối**:
+The lab protocol joins **exact 8 lines** with LF (`0A`) bytes, **with no trailing LF**:
 
 ```text
 HMAC-REQ-V1
@@ -96,78 +96,78 @@ x-hmac-nonce:00112233445566778899aabbccddeeff
 <sha256-hex-of-raw-body>
 ```
 
-Trong đó:
+Where:
 
-| Thành phần | Quy tắc cho lab |
+| Component | Lab Rule |
 | --- | --- |
-| Prefix | Chuỗi ASCII `HMAC-REQ-V1`, cố định và được ký |
-| HTTP method | `POST`, chữ hoa theo hợp đồng |
-| Request target | `/api/transfers?mode=demo`; dùng raw path/query của request **tại điểm verify đã định** |
-| `Content-Type` | **Đúng một** giá trị `application/json`; header name canonical lowercase |
-| Key ID | `demo-client-v1`, **được ký**, và map tới key owner từ registry |
-| Timestamp | ISO-8601 UTC **đúng giây**, dạng `yyyy-MM-ddTHH:mm:ssZ`, được ký |
-| Nonce | **16 bytes CSPRNG**, truyền dưới dạng **32 ký tự hex lowercase**, được ký |
-| Body digest | `SHA-256(rawBodyBytes)`, biểu diễn 64 ký tự lowercase hex |
+| Prefix | ASCII string `HMAC-REQ-V1`, fixed and signed |
+| HTTP method | `POST`, uppercase per contract |
+| Request target | `/api/transfers?mode=demo`; raw path/query **at the designated verification point** |
+| `Content-Type` | **Exact one** value `application/json`; canonical lowercase header name |
+| Key ID | `demo-client-v1`, **signed**, mapped to key owner from registry |
+| Timestamp | ISO-8601 UTC **to the exact second**, format `yyyy-MM-ddTHH:mm:ssZ`, signed |
+| Nonce | **16 CSPRNG bytes**, transmitted as **32 lowercase hex chars**, signed |
+| Body digest | `SHA-256(rawBodyBytes)`, 64 lowercase hex characters |
 | MAC | `HMAC-SHA256(secretBytes, UTF8(canonicalText))`, 32 bytes |
-| Signature header | Hex lowercase 64 ký tự; **không tự đưa signature vào message ký** |
+| Signature header | 64 lowercase hex characters; **never include signature in signed message** |
 
-**Không tự tái serialize JSON** để tính digest; hai JSON có cùng nghĩa nhưng bytes khác vẫn có digest khác. Chưa hỗ trợ `Content-Encoding`/nén trong lab để tránh sai khác giữa raw và decoded body; nếu cần, phải định nghĩa representation được ký và kiểm qua gateway.
+**Never re-serialize JSON** to compute the digest; semantically identical JSON with different bytes yields a different digest. `Content-Encoding`/compression is unsupported in the lab to avoid mismatches between raw and decoded bodies; if needed, define the signed representation and test across the gateway.
 
-Về URI/query, bài chọn **raw target** do một backend Servlet trực tiếp nhận sau khi ingress đã thống nhất với client. Nếu có reverse proxy rewrite path hoặc `Forwarded`/`X-Original-URI`, phải xác định điểm verify và trusted metadata trước; **không** dùng header external target do internet tự khai làm nguồn canonical.
+For URI/query, the lab uses the **raw target** received directly by a Servlet backend once ingress aligns with the client. If a reverse proxy rewrites paths or sets `Forwarded`/`X-Original-URI`, define the verification point and trusted metadata upfront; **never** use Internet-supplied external target headers as the canonical source.
 
-### 3.3. Điều kiện parse nghiêm ngặt
+### 3.3. Strict Parsing Requirements
 
-Trên mọi protected request, validator phải áp:
+On every protected request, the validator must enforce:
 
-- Mỗi `X-Hmac-Key-Id`, `X-Hmac-Timestamp`, `X-Hmac-Nonce`, `X-Hmac-Signature` và `Content-Type` có **đúng một giá trị** theo hợp đồng, không chấp nhận duplicate occurrences hoặc comma-combined security header.
-- Key ID có format đã định, tối đa 64 ký tự; không dùng key ID như client identity trước MAC.
-- Timestamp phải đúng định dạng UTC/giây; reject timezone lệch, fraction hoặc khoảng trắng ngoài contract.
-- Nonce đúng `[0-9a-f]{32}`; signature đúng `[0-9a-f]{64}`.
-- Raw body giới hạn tối đa 1 MiB **trước khi** thực hiện buffer/hash và gọi business handler.
-- URI/query/body/header có thể chứa input chưa tin cậy; mọi route và format phải được kiểm trước key lookup/Redis.
+- Each of `X-Hmac-Key-Id`, `X-Hmac-Timestamp`, `X-Hmac-Nonce`, `X-Hmac-Signature`, and `Content-Type` has **exact one value** per contract, rejecting duplicate occurrences or comma-coalesced security headers.
+- Key ID matches the defined format, max 64 characters; never treat key ID as client identity before MAC verification.
+- Timestamp strictly matches UTC whole-seconds format; reject timezone offsets, fractional seconds, or extra whitespace outside the contract.
+- Nonce matches `[0-9a-f]{32}`; signature matches `[0-9a-f]{64}`.
+- Raw body capped at 1 MiB **before** buffering/hashing and invoking business handlers.
+- URI/query/body/headers may contain untrusted input; validate all routes and formats before key lookup or Redis access.
 
-Parser được phép trả một public error chung để tránh key enumeration; nội bộ dùng reason code hữu hạn để test và quan sát. Format là **một phần của giao thức**, không tùy tiện trim/normalize vì muốn “hỗ trợ nhiều client”.
+The parser may return a generic public error to prevent key enumeration; internally emit finite reason codes for testing and observability. Formatting is **part of the protocol**—do not arbitrarily trim or normalize just to "accommodate more clients".
 
-## 4. Thiết kế timestamp window và TTL cho nonce
+## 4. Designing the Timestamp Window and Nonce TTL
 
-### 4.1. Chọn cửa sổ minh họa
+### 4.1. Choosing an Illustrative Window
 
-Cho lab:
+For the lab:
 
 ```text
-maxPast   = 5 phút
-maxFuture = 1 phút
-ttlMargin = 30 giây
+maxPast   = 5 minutes
+maxFuture = 1 minute
+ttlMargin = 30 seconds
 
 Accept iff:
   serverNow - maxPast <= signedAt <= serverNow + maxFuture
 ```
 
-Các dấu bằng có chủ đích: đúng biên được chấp nhận, vượt biên một nano/millisecond (tùy precision contract) sẽ bị từ chối. Ví dụ sử dụng timestamp chính xác **đến giây** nên unit test cần rõ khi nào làm tròn thời gian server; một request có `signedAt=08:00:00Z` và `serverNow=08:05:00.001Z` đã vượt biên 5 phút.
+The inequalities are intentional: exact boundaries are accepted, while crossing a boundary by one nanosecond or millisecond (depending on contract precision) is rejected. Because the example uses **second-precision** timestamps, unit tests must specify how server time is rounded; a request with `signedAt=08:00:00Z` and `serverNow=08:05:00.001Z` already exceeds the 5-minute boundary.
 
-**Không lấy thời gian từ timestamp do client ký để quyết định key đã revoke/activate chưa.** Key lifecycle state và `acceptUntil` phải xét theo đồng hồ server/policy tin cậy. Một request có timestamp cũ nhưng MAC đúng **không** được dùng key đã REVOKED.
+**Never read time from the client-signed timestamp to decide whether a key is revoked or active.** Key lifecycle states and `acceptUntil` must be evaluated against the server's clock and trusted policy. A request with an old timestamp and a valid MAC **must not** authenticate using a `REVOKED` key.
 
-### 4.2. TTL tối thiểu cần tính như thế nào?
+### 4.2. How Is Minimum TTL Calculated?
 
-Giả sử một request được accept tại thời điểm `t0`, có `signedAt <= t0+maxFuture`. Request giống hệt chỉ còn fresh cho đến `signedAt+maxPast`, chậm nhất là:
+Suppose a request is accepted at `t0` with `signedAt <= t0+maxFuture`. That identical request remains fresh until `signedAt+maxPast`, at the latest:
 
 \[
 t_0+\mathrm{maxFuture}+\mathrm{maxPast}
 \]
 
-Vì vậy có thể giữ nonce trong Redis kể từ reservation ít nhất:
+Therefore, retain the nonce in Redis from reservation for at least:
 
 ```text
 nonceTtl = maxPast + maxFuture + ttlMargin
-         = 5 phút + 1 phút + 30 giây
-         = 6 phút 30 giây
+         = 5 minutes + 1 minute + 30 seconds
+         = 6 minutes 30 seconds
 ```
 
-Giữ lâu hơn thời gian thực tế cần thiết cho một số nonce là chấp nhận được trong lab: dễ kiểm và không tạo khoảng cửa sổ request còn fresh nhưng nonce đã bị xóa. Nếu tối ưu TTL theo từng signedAt, công thức cần dựa trên **expiry absolute** và trusted `serverNow`, sau đó làm tròn **theo hướng không hết hạn sớm**.
+Retaining some nonces slightly longer than strictly necessary is acceptable in the lab: it simplifies reasoning and avoids any gap where a request is still fresh after its nonce expired. When optimizing TTL per `signedAt`, base the calculation on **absolute expiry** and trusted `serverNow`, rounding **to never expire early**.
 
-**Giả định bảo đảm:** Shared nonce store đủ nhất quán trong suốt freshness window. Nếu Redis failover có thể đánh mất reservation vừa ghi, việc tính TTL đúng **chưa** bảo đảm chống replay qua failover; phải đánh giá consistency/durability theo mức rủi ro API.
+**Guarantee assumption:** The shared nonce store remains sufficiently consistent across the freshness window. If Redis failover can lose recently acknowledged reservations, correct TTL math **alone** does not guarantee replay safety across failover; evaluate consistency/durability against API risk.
 
-### 4.3. Java dùng `Clock` có thể inject
+### 4.3. Java Using Injectable `Clock`
 
 ```java
 import java.time.Clock;
@@ -184,7 +184,7 @@ final class TimestampPolicy {
     static final Duration NONCE_TTL =
         MAX_PAST.plus(MAX_FUTURE).plus(TTL_MARGIN);
 
-    // Format UTC đến giây; không nhận fraction hoặc offset khác Z.
+    // UTC to the second; reject fractional seconds or non-Z offsets.
     private static final Pattern WIRE_TIMESTAMP = Pattern.compile(
         "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z"
     );
@@ -218,13 +218,13 @@ final class TimestampPolicy {
 }
 ```
 
-`InvalidHmacRequest` là exception domain do dự án tạo, mang **reason code nội bộ**, không phải class có sẵn của Java/Spring. Ở production, còn cần clock synchronization (NTP/chrony), time monitoring và kiểm skew giữa vùng. **Không nới `maxPast` vô hạn khi đồng hồ sai**: sửa clock/client và có kế hoạch rollout phù hợp.
+`InvalidHmacRequest` is a project-defined domain exception carrying an **internal reason code**, not a built-in Java/Spring class. Production also requires clock synchronization (NTP/chrony), time monitoring, and cross-region skew checks. **Never widen `maxPast` unboundedly when clocks drift**: fix the clock/client and follow a controlled rollout plan.
 
-## 5. Nonce: cách tạo, phạm vi duy nhất và những điều không được làm
+## 5. Nonce: Generation, Uniqueness Scope, and Anti-Patterns
 
-### 5.1. Tạo nonce ngẫu nhiên phía client
+### 5.1. Client-Side Random Nonce Generation
 
-Nonce không phải password nhưng phải đủ khó đoán, tránh collision và có format rõ. Cho lab, chọn **16 bytes từ `SecureRandom`**:
+A nonce is not a password, but it must be unpredictable, collision-resistant, and cleanly formatted. For the lab, pick **16 bytes from `SecureRandom`**:
 
 ```java
 import java.security.SecureRandom;
@@ -241,24 +241,24 @@ final class NonceGenerator {
 }
 ```
 
-Không dùng `Math.random()`, đồng hồ millis, bộ đếm cục bộ có thể reset khi restart, UUID tự dựng sai format hoặc chuỗi `"nonce-1"` hardcode cho client thật. Test có thể cố tình dùng nonce cố định để kiểm replay, nhưng phải **cô lập khỏi production**.
+Never use `Math.random()`, millisecond clocks, local counters that reset on restart, custom malformed UUIDs, or hard-coded `"nonce-1"` strings in real clients. Tests may intentionally reuse a fixed nonce to verify replay rejection, but must stay **isolated from production**.
 
-### 5.2. Scope theo danh tính đã được xác thực
+### 5.2. Scoping to Verified Identity
 
-Thiết kế lab:
+Lab design:
 
 ```text
 trustedClientRef = keyRegistry.ownerOf(verifiedKey)
 nonceNamespace   = (trustedClientRef, nonce)
 ```
 
-Không dùng **raw `X-Client-Id` chưa xác thực** làm namespace. Không chỉ scope theo `keyId`, vì trong khoảng rotation client có thể ký lại cùng nonce dưới key version khác. Với client-wide anti-replay, hai keys của cùng client phải cùng tranh một reservation.
+Never use **unverified raw `X-Client-Id`** as the namespace. Do not scope solely by `keyId`, because during rotation a client could re-sign the same nonce under a different key version. Under client-wide anti-replay, both keys belonging to the same client compete for a single reservation.
 
-Client A và B có thể cùng sinh một chuỗi nonce và được xử lý độc lập nếu namespace là `(client, nonce)`. Nhưng nếu cùng request đã được chấp nhận một lần bởi A, việc A đổi key/algorithm/route trong cửa sổ không tự làm nonce có thể dùng lại.
+Clients A and B may coincidentally generate the same nonce string and be processed independently when namespaced by `(client, nonce)`. However, once a request from A is accepted, A switching key, algorithm, or route within the window does not make that nonce reusable.
 
-### 5.3. Định dạng Redis key không cần lộ nonce
+### 5.3. Redis Key Format Without Exposing Raw Nonces
 
-Không đặt raw nonce và raw client ID vào Redis key nếu policy vận hành không cho phép. Trong lab có thể dùng:
+Avoid placing raw nonces and raw client IDs in Redis keys if operational policies forbid it. In the lab, you can use:
 
 ```text
 nonceRecordKey = "hmac:nonce:v1:" +
@@ -266,31 +266,31 @@ nonceRecordKey = "hmac:nonce:v1:" +
                             HEX_DECODE(nonceHex)))
 ```
 
-Nonce đã được validate là 16 bytes ngẫu nhiên, nên fingerprint SHA-256 trong Redis key không có thông tin dễ đoán như một mã thứ tự nhỏ. Tuy nhiên, nếu tổ chức coi clientRef nhạy cảm hoặc nonce có entropy thấp, cần xem lại việc hash/dictionary và có thể dùng một **secret telemetry/store HMAC key riêng**. Redis key **không** dùng làm identity hoặc audit ID; tuyệt đối không in raw nonce vào log/metrics.
+Because the nonce is already validated as 16 random bytes, a SHA-256 fingerprint in the Redis key is not guessable like a small sequential ID. Nevertheless, if an organization treats `clientRef` as sensitive or nonces have low entropy, review hashing/dictionary risks and consider a **dedicated store/telemetry HMAC key**. Redis keys **must not** act as identities or audit IDs; never print raw nonces to logs or metrics.
 
-### 5.4. Thứ tự reserve là một invariant
+### 5.4. Reservation Order Is an Invariant
 
-**Đúng:** Parse hạn chế tài nguyên → chọn key hợp lệ → xây canonical bytes → tính và so MAC → kiểm timestamp → **atomic reserve nonce** → tạo `Authentication` → authorization.
+**Correct:** Resource-bounded parsing → select valid key → build canonical bytes → compute and compare MAC → validate timestamp → **atomically reserve nonce** → create `Authentication` → authorization.
 
-**Sai:** Reserve nonce ngay sau khi đọc header, **trước khi MAC khớp**. Nếu attacker biết nonce hợp lệ nhưng không có secret, họ có thể cố chiếm nonce của client thật và tạo lỗi availability.
+**Wrong:** Reserving the nonce immediately after reading headers, **before the MAC matches**. If an attacker learns a legitimate nonce without knowing the secret, they can pre-claim the real client's nonce and trigger availability failures.
 
-**Sai:** Gọi `exists(nonce)` rồi `set(nonce)` trong hai thao tác. Hai app instances có thể cùng thấy “chưa tồn tại”, cả hai accept.
+**Wrong:** Calling `exists(nonce)` then `set(nonce)` as two separate operations. Two app instances can both observe "absent" and both accept.
 
-## 6. Redis: một thao tác reserve-if-absent có expiry nguyên tử
+## 6. Redis: Atomic Reserve-If-Absent with Expiry
 
-### 6.1. Vì sao dùng Redis thay `ConcurrentHashMap`?
+### 6.1. Why Use Redis Instead of `ConcurrentHashMap`?
 
-`ConcurrentHashMap` có thể chứng minh ý tưởng trong unit test **một JVM**, nhưng nếu gateway/backend có nhiều processes, mỗi instance giữ map riêng sẽ **không chia sẻ trạng thái replay**. Một central nonce store được thiết kế theo consistency domain và giới hạn TTL cho phép các instances quyết định trên một nguồn state chung.
+`ConcurrentHashMap` can demonstrate the concept in a **single-JVM** unit test, but if the gateway/backend runs multiple processes, each instance holding its own map **does not share replay state**. A central nonce store designed with an appropriate consistency domain and TTL bounds lets all instances decide against a single shared state source.
 
-Đối với Redis, thao tác tham chiếu là:
+In Redis, the reference operation is:
 
 ```text
 SET <nonce-record-key> "1" NX PX 390000
 ```
 
-Redis `SET NX` chỉ tạo key khi chưa tồn tại, `PX` đặt expiry cùng thao tác. **Không** dùng `GET` rồi `SET` hoặc `SETNX` rồi `EXPIRE` tách riêng vì có race và có thể sinh key thiếu TTL khi process chết ở giữa.
+Redis `SET NX` creates the key only if it does not exist, and `PX` sets expiration atomically. **Never** run `GET` followed by `SET`, or separate `SETNX` and `EXPIRE`, because that introduces races and keys without TTL if a process crashes mid-way.
 
-### 6.2. Spring Data Redis repository
+### 6.2. Spring Data Redis Repository
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -313,7 +313,7 @@ final class RedisNonceStore {
         String nonceHex,
         Duration ttl
     ) {
-        // Bắt buộc đã kiểm MAC, client policy và timestamp trước khi gọi.
+        // Requires MAC, client policy, and timestamp already verified.
         if (trustedClientRef == null ||
             trustedClientRef.isBlank() ||
             nonceHex == null ||
@@ -325,7 +325,7 @@ final class RedisNonceStore {
         String recordKey = recordKey(trustedClientRef, nonceHex);
         final Boolean created;
         try {
-            // API SET-if-absent với TTL trong cùng thao tác Redis.
+            // SET-if-absent with TTL in a single Redis operation.
             created = redis.opsForValue()
                 .setIfAbsent(recordKey, "1", ttl);
         } catch (DataAccessException exception) {
@@ -361,22 +361,22 @@ final class RedisNonceStore {
 }
 ```
 
-`InvalidHmacRequest` và `HmacDependencyUnavailable` là **domain exceptions** sẽ được định nghĩa tại lớp ứng dụng, không thuộc Spring Data Redis. Code không cần import `ByteBuffer` (có thể bỏ khi tích hợp); phần còn lại minh họa thao tác đồng bộ **phù hợp Spring MVC**, không gọi trực tiếp trong Netty event loop của WebFlux.
+`InvalidHmacRequest` and `HmacDependencyUnavailable` are application-level **domain exceptions**, not part of Spring Data Redis. The code does not need a `ByteBuffer` import (remove if unused during integration); the remainder demonstrates synchronous calls **suited to Spring MVC**—never call directly on a WebFlux Netty event loop.
 
-**Giới hạn Redis:** `SET NX PX` bảo đảm tính nguyên tử của thao tác trên một Redis primary trong điều kiện vận hành bình thường. Trong failover/replication bất đồng bộ, reservation đã ACK có thể mất nếu chưa được durable/replicated theo guarantee đã chọn. Với API giá trị cao, phải đánh giá Redis topology, durability/consistency, failure mode và có thể dùng một storage/transaction model mạnh hơn; **không tuyên bố Redis mặc định cho exactly-once business execution**.
+**Redis limitation:** `SET NX PX` guarantees atomicity on a single Redis primary under normal operation. Under asynchronous replication/failover, an acknowledged reservation can be lost before replication per the chosen guarantees. For high-value APIs, evaluate Redis topology, durability/consistency, failure modes, and potentially stronger storage/transaction models; **never claim Redis alone provides exactly-once business execution**.
 
-### 6.3. Fail closed và giới hạn tài nguyên
+### 6.3. Fail Closed and Resource Bounds
 
-- Redis timeout/network error → `HmacDependencyUnavailable`, không tự fallback sang in-memory nonce map.
-- Redis trả `false` → `NONCE_REPLAY`, không cho controller chạy.
-- TTL phải dương và có policy; tránh TTL = 0 hoặc “lưu vĩnh viễn”.
-- Giới hạn độ dài nonce/key ID trước Redis lookup để ngăn input abuse và cache/cardinality pressure.
-- Không log Redis record key cho từng request hoặc chứa raw secret/nonce.
-- Tránh dùng cùng Redis namespace cho môi trường test và production; tách hẳn logical deployment/credentials.
+- Redis timeout/network error → `HmacDependencyUnavailable`, never fall back to an in-memory nonce map.
+- Redis returns `false` → `NONCE_REPLAY`, block controller execution.
+- TTL must be positive and policy-driven; avoid `TTL = 0` or "store forever".
+- Bound nonce/key ID lengths before Redis lookups to prevent input abuse and cache/cardinality pressure.
+- Never log per-request Redis record keys or raw secrets/nonces.
+- Avoid sharing a Redis namespace between test and production; separate logical deployments and credentials completely.
 
-## 7. Canonicalizer và HMAC signer trong Java
+## 7. Canonicalizer and HMAC Signer in Java
 
-### 7.1. Dựng canonical bytes độc lập với thời gian hệ thống
+### 7.1. Building Canonical Bytes Independently of System Time
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -423,9 +423,9 @@ final class HmacCanonicalizer {
 }
 ```
 
-Để snippet tập trung vào canonicalization, phần format validation của key ID/timestamp/nonce và body-size check đặt tại strict parser ở tầng ngoài. Lab cố ý dùng **so khớp raw target chính xác**: chỉ `/api/transfers?mode=demo` hợp lệ. Khi mở rộng endpoint, cần routing contract/allowlist có kiểm soát, không dùng `startsWith("/api/transfers")` vì có thể vô tình nhận `/api/transfers-evil`; tuyệt đối không suy route hợp lệ chỉ từ một prefix trong canonicalizer.
+To keep the snippet focused on canonicalization, format validation for key ID/timestamp/nonce and body-size checks belong in the outer strict parser. The lab intentionally uses **exact raw target matching**: only `/api/transfers?mode=demo` is valid. When adding endpoints, use a controlled routing contract/allowlist—never `startsWith("/api/transfers")`, which could accidentally admit `/api/transfers-evil`; never infer route validity solely from a prefix inside the canonicalizer.
 
-### 7.2. MAC signer và so chữ ký
+### 7.2. MAC Signer and Signature Comparison
 
 ```java
 import java.security.MessageDigest;
@@ -463,53 +463,53 @@ final class HmacSha256 {
 }
 ```
 
-`Mac` là object mutable, không chia sẻ một instance unsynchronized giữa requests. Đừng so MAC bằng `String.equals` trên chữ ký gốc, đừng tạo `new String(macBytes)`, và đừng gửi expected MAC về client khi verify thất bại. `MessageDigest.isEqual` giúp so byte arrays an toàn hơn vòng lặp dừng sớm, nhưng **không làm toàn pipeline constant-time** do key lookup/format checks và policy branches.
+`Mac` is a mutable object—never share an unsynchronized instance across requests. Never compare MACs with `String.equals` on raw strings, never construct `new String(macBytes)`, and never send the expected MAC back to the client on verification failure. `MessageDigest.isEqual` compares byte arrays more safely than an early-exit loop, though **it does not make the entire pipeline constant-time** due to key lookups, format checks, and policy branches.
 
-Khi project tăng nhiều key/algorithms, phải có **allowlist** và key metadata cho từng thuật toán; không truyền raw header algorithm vào `Mac.getInstance` và không thử mọi secret cho đến khi match.
+As the project grows to support multiple keys/algorithms, enforce a per-algorithm **allowlist** and key metadata; never pass a raw algorithm header into `Mac.getInstance` and never try every secret until one matches.
 
-### 7.3. Known-answer test trước khi triển khai HTTP
+### 7.3. Known-Answer Test Before HTTP Integration
 
-Một vector HMAC-SHA256 chuẩn từ RFC 4231 (case 1):
+A standard HMAC-SHA256 vector from RFC 4231 (case 1):
 
 ```text
-Key bytes : 0x0b lặp 20 lần
+Key bytes : 0x0b repeated 20 times
 Message   : ASCII "Hi There"
 Expected  : b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
 ```
 
-Phép test này kiểm primitive/JCA. Đối với HTTP, còn cần **golden canonical bytes** với method/URI/header/body digest và expected signature tính độc lập, không dùng chính hàm signer dưới test để sinh expected rồi so với nó. Đặc biệt test thay một byte timestamp hoặc nonce làm MAC đổi.
+This tests the primitive/JCA layer. For HTTP, you also need **golden canonical bytes** covering method/URI/headers/body digest and an independently computed expected signature, never using the signer under test to generate expected values. Specifically test that altering one byte of timestamp or nonce changes the MAC.
 
-## 8. Luồng xác thực sau khi thêm timestamp và nonce
+## 8. Authentication Flow After Adding Timestamp and Nonce
 
 ```mermaid
 flowchart TD
     A["POST /api/transfers"] --> B["Strict parser + bounded body"]
     B --> C["Resolve exactly one key candidate"]
-    C --> D["Check key/client policy và accepted algorithm"]
-    D --> E{"Key/client có được phép?"}
-    E -- "Không" --> R["Reject authentication"]
+    C --> D["Check key/client policy and accepted algorithm"]
+    D --> E{"Key/client allowed?"}
+    E -- "No" --> R["Reject authentication"]
     E -- "Registry unavailable" --> X["Fail closed / 503"]
-    E -- "Có" --> F["Canonical method/URI/headers/body"]
+    E -- "Yes" --> F["Canonical method/URI/headers/body"]
     F --> G["Compute HMAC-SHA256 & compare"]
-    G --> H{"MAC đúng?"}
-    H -- "Không" --> R
-    H -- "Có" --> I["Validate signed timestamp by Clock"]
+    G --> H{"MAC valid?"}
+    H -- "No" --> R
+    H -- "Yes" --> I["Validate signed timestamp by Clock"]
     I --> J{"Fresh?"}
-    J -- "Không" --> R
-    J -- "Có" --> K["Atomic reserve nonce via shared Redis"]
+    J -- "No" --> R
+    J -- "Yes" --> K["Atomic reserve nonce via shared Redis"]
     K --> L{"Created?"}
-    L -- "Đã có" --> R
+    L -- "Already exists" --> R
     L -- "Store error" --> X
-    L -- "Có" --> M["Authentication from trusted key registry"]
+    L -- "Yes" --> M["Authentication from trusted key registry"]
     M --> N{"Authorize transfer & tenant?"}
-    N -- "Không" --> O["403 Forbidden"]
-    N -- "Có" --> P["Business handler/idempotency"]
+    N -- "No" --> O["403 Forbidden"]
+    N -- "Yes" --> P["Business handler/idempotency"]
 ```
 
-### 8.1. Service orchestration pseudocode
+### 8.1. Service Orchestration Pseudocode
 
 ```java
-// Pseudocode: các interface/DTO do dự án định nghĩa.
+// Pseudocode: project-defined interfaces and DTOs.
 VerifiedClient authenticate(HmacHttpRequest request) {
     ParsedHmacHeaders headers = parser.parseStrict(request);
     byte[] body = bodyReader.readAtMost(request, 1_048_576);
@@ -536,7 +536,7 @@ VerifiedClient authenticate(HmacHttpRequest request) {
     ClientMetadata client = clientRegistry
         .requireActiveAndFresh(key.trustedClientRef());
 
-    // Chỉ tiêu thụ nonce SAU MAC và freshness thành công.
+    // Consume nonce ONLY AFTER MAC and freshness succeed.
     nonceStore.reserveOrReject(
         client.internalClientRef(),
         headers.nonce(),
@@ -546,30 +546,30 @@ VerifiedClient authenticate(HmacHttpRequest request) {
 }
 ```
 
-`HmacHttpRequest`, `ParsedHmacHeaders`, `KeyMetadata`, `ClientMetadata` và các helper là abstractions của project, **không phải API có sẵn của Spring**. Đây là thứ tự tham chiếu. Nếu hệ thống kiểm key/client state trước MAC để tiết kiệm chi phí, không được tiết lộ key tồn tại/trạng thái qua response, không tạo principal sớm và vẫn phải kiểm state đủ mới khi quyết định.
+`HmacHttpRequest`, `ParsedHmacHeaders`, `KeyMetadata`, `ClientMetadata`, and the helpers are project abstractions, **not built-in Spring APIs**. This is the reference order. If a system checks key/client state before MAC to save compute, it must never reveal key existence/state in responses, never create an early principal, and still ensure state is sufficiently fresh at the decision point.
 
-### 8.2. Nonce phải được consume một lần, không “release” vì business fail
+### 8.2. Nonces Must Be Consumed Once, Never "Released" on Business Failure
 
-Khi Redis reserve thành công, nonce được xem là **đã sử dụng** dù controller trả 403, validation 400 hay business 500 về sau. **Không xóa record nonce sau lỗi nghiệp vụ** để cho client gửi lại nguyên request. Một request mới cần nonce/timestamp/signature mới và nếu là lệnh có side effects phải dùng **business idempotency** riêng.
+Once Redis reservation succeeds, the nonce is considered **spent** even if the controller later returns `403`, validation `400`, or business `500`. **Never delete the nonce record after a business error** to let the client replay the exact request. A retry requires a fresh nonce/timestamp/signature and, for mutating operations, a separate **business idempotency** mechanism.
 
-### 8.3. Quy định lỗi ở ranh giới authn
+### 8.3. Error Rules at the Authn Boundary
 
-| Trường hợp | HTTP đề xuất cho lab | Không được xảy ra |
+| Scenario | Suggested HTTP for Lab | Must Never Happen |
 | --- | --- | --- |
-| Thiếu/sai format HMAC header | 401 (hoặc 400 theo contract thống nhất) | Tiếp tục xử lý controller |
-| Signature sai | 401 | Tiết lộ expected MAC/key existence |
-| Timestamp ngoài window | 401 | Bỏ check để giảm clock-skew errors |
-| Nonce đã dùng | 401 | Xóa record rồi cho qua |
-| Key/client bị revoke | 401 | Thử key/legacy algorithm khác |
-| Redis/key registry unavailable | **503/5xx** và fail closed | Bỏ nonce, dùng in-memory fallback |
-| HMAC hợp lệ nhưng thiếu authority/tenant | **403** | Gán ROLE_ADMIN từ header client |
-| HMAC + quyền hợp lệ | Business response | Tạo side effect trùng do retry |
+| Missing/malformed HMAC header | 401 (or 400 per consistent contract) | Continue to controller |
+| Invalid signature | 401 | Leak expected MAC / key existence |
+| Timestamp outside window | 401 | Skip check to reduce clock-skew errors |
+| Nonce already used | 401 | Delete record and allow through |
+| Revoked key/client | 401 | Fall back to another key/legacy algorithm |
+| Redis/key registry unavailable | **503/5xx** and fail closed | Skip nonce or use in-memory fallback |
+| Valid HMAC lacking authority/tenant | **403** | Grant `ROLE_ADMIN` from client headers |
+| Valid HMAC + valid permissions | Business response | Duplicate side effects on retry |
 
-Không trả reason `NONCE_REPLAY`/`KEY_REVOKED` chi tiết cho caller khi có nguy cơ credential enumeration; giữ **reason code nội bộ** và một public error chung.
+Never return detailed reasons like `NONCE_REPLAY`/`KEY_REVOKED` to callers when credential enumeration is a risk; keep **internal reason codes** and a single generic public error.
 
-## 9. Cấu trúc project và các mốc triển khai
+## 9. Project Structure and Implementation Milestones
 
-Không cần tạo các file này trong repo học liệu; đây là **đề xuất cấu trúc của project thực hành** để người học tự xây:
+Do not create these files in the course repo; this is a **suggested layout for the hands-on project** for learners to build themselves:
 
 ```text
 hmac-timestamp-nonce-lab/
@@ -599,9 +599,9 @@ hmac-timestamp-nonce-lab/
     HmacClientSigner.java
 ```
 
-### 9.1. Các thư viện và môi trường
+### 9.1. Libraries and Environment
 
-Đề xuất **Java 17+**, Spring Boot tương thích Spring Security 6+, Spring MVC, Spring Data Redis, JUnit 5, Testcontainers Redis (tùy môi trường), cùng một Redis thử nghiệm. Các dependency chức năng:
+Recommended: **Java 17+**, Spring Boot compatible with Spring Security 6+, Spring MVC, Spring Data Redis, JUnit 5, Testcontainers Redis (depending on environment), and a test Redis instance. Functional dependencies:
 
 ```xml
 <dependencies>
@@ -630,27 +630,27 @@ hmac-timestamp-nonce-lab/
 </dependencies>
 ```
 
-Đây là **đoạn dependencies**, không phải một `pom.xml` hoàn chỉnh; project cần Spring Boot parent/BOM, plugins, Java version và tùy chọn test container phù hợp. Không dùng Redis production để thử replay/fault injection.
+This is a **dependencies snippet**, not a complete `pom.xml`; the project needs a Spring Boot parent/BOM, plugins, Java version, and optional test container setup. Never use production Redis for replay or fault-injection tests.
 
-### 9.2. Chia thành milestones có thể kiểm
+### 9.2. Breaking Down into Verifiable Milestones
 
-| Mốc | Công việc | Bằng chứng bàn giao |
+| Milestone | Work | Deliverable Evidence |
 | --- | --- | --- |
-| M0 — Baseline | API HMAC ký method/target/body, key từ registry | Request hợp lệ được xử lý, golden vector |
-| M1 — Contract | Thêm timestamp/nonce signed fields và strict parser | Byte-level canonical tests; tampering rejected |
-| M2 — Freshness | Inject `Clock`, kiểm hai biên thời gian | Unit tests không dùng `Thread.sleep` |
+| M0 — Baseline | HMAC API signing method/target/body, key from registry | Valid requests succeed; golden vector |
+| M1 — Contract | Add timestamp/nonce signed fields and strict parser | Byte-level canonical tests; tampering rejected |
+| M2 — Freshness | Inject `Clock`, test both time bounds | Unit tests without `Thread.sleep` |
 | M3 — Anti-replay | Redis atomic `SET NX PX`, client-scoped namespace | Sequential replay + TTL tests |
-| M4 — Security chain | Filter/Web request body replay, identity/authority | `MockMvc` tests 401/403 và no side effects |
-| M5 — Distributed | Hai instances, concurrency và Redis outage | At-most-one reservation; fail closed |
-| M6 — Operations | Gateway test, metrics, documentation, incident plan | Dashboard/QA evidence và checklist |
+| M4 — Security chain | Filter/Web replayable request body, identity/authority | `MockMvc` tests for `401`/`403` and zero side effects |
+| M5 — Distributed | Two instances, concurrency, and Redis outage | At-most-one reservation; fail closed |
+| M6 — Operations | Gateway test, metrics, docs, incident plan | Dashboard/QA evidence and checklist |
 
-**Definition of Done:** M0–M6 phải có cả positive và negative evidence; không chỉ đếm tests xanh, mà kiểm chắc **lý do request bị từ chối** và có/không có business side effects.
+**Definition of Done:** M0–M6 require both positive and negative evidence; do not merely count passing tests—verify **why requests were rejected** and the presence/absence of business side effects.
 
-## 10. Kết nối vào Spring Security MVC và giữ nguyên raw body
+## 10. Integrating into Spring Security MVC and Preserving Raw Body
 
-### 10.1. Thiết kế đường bảo vệ
+### 10.1. Designing the Protection Path
 
-Lab dùng Spring MVC và một `SecurityFilterChain` stateless cho `/api/**`. Authentication filter phải được chạy **cả khi request thiếu HMAC header**, không chỉ khi có một header signature; nếu không, attacker có thể bỏ header để bypass matcher.
+The lab uses Spring MVC and a stateless `SecurityFilterChain` for `/api/**`. The authentication filter must execute **even when a request lacks HMAC headers**, not only when a signature header is present; otherwise, an attacker can omit headers to bypass the matcher.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -666,7 +666,7 @@ SecurityFilterChain transferSecurityChain(
     HmacAuthenticationFilter hmacFilter
 ) throws Exception {
     return http.securityMatcher("/api/**")
-        .csrf(csrf -> csrf.disable()) // Chỉ cho demo stateless đã review.
+        .csrf(csrf -> csrf.disable()) // Only for reviewed stateless demos.
         .sessionManagement(session -> session
             .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(auth -> auth
@@ -679,19 +679,19 @@ SecurityFilterChain transferSecurityChain(
 }
 ```
 
-Đây là snippet cấu hình, cần đặt trong `@Configuration` phù hợp và wire các beans thực. `csrf.disable()` **không** phải mặc định an toàn cho ứng dụng dùng cookie/session; chỉ dùng cho lab API stateless đã phân tích CSRF. Tránh vừa đăng ký cùng custom filter như một **Servlet container filter** vừa thêm vào `SecurityFilterChain`, vì nó có thể chạy hai lần và reserve nonce lặp, làm request hợp lệ bị báo replay.
+This is a configuration snippet to place in an appropriate `@Configuration` class with real bean wiring. `csrf.disable()` is **not** a safe default for cookie/session applications; use it only for stateless lab APIs after CSRF analysis. Avoid registering the same custom filter both as a **Servlet container filter** and inside `SecurityFilterChain`, as it may run twice and reserve the nonce twice, causing valid requests to fail as replays.
 
-### 10.2. Đọc body có giới hạn rồi cung cấp lại cho controller
+### 10.2. Bounded Body Reading and Replay to Controller
 
-Khi body nằm trong signed bytes, verifier cần hash **đúng raw bytes** mà handler sẽ dùng. Servlet request input stream thường chỉ đọc một lần. Lab có thể:
+When the body is part of the signed bytes, the verifier must hash the **exact raw bytes** the handler will consume. A Servlet request input stream is normally single-read. The lab can:
 
-1. Chặn request có body lớn hơn 1 MiB, đọc tối đa **1 MiB + 1 byte** để phát hiện overflow.
-2. Cache bytes trong **một request-scoped wrapper**; không cache global, không ghi ra disk/log.
-3. Dùng bytes đó làm `SHA-256(rawBody)` khi canonicalize.
-4. Truyền wrapper vào `filterChain.doFilter(...)` để `@RequestBody` còn đọc được chính bytes đã verify.
-5. Release tham chiếu khi request kết thúc; nếu hệ thống có async/streaming cần thiết kế khác và test vòng đời `DataBuffer`/Servlet async.
+1. Reject requests exceeding 1 MiB, reading at most **1 MiB + 1 byte** to detect overflow.
+2. Cache bytes in a **request-scoped wrapper**; never cache globally, never write to disk/logs.
+3. Use those bytes as `SHA-256(rawBody)` during canonicalization.
+4. Pass the wrapper into `filterChain.doFilter(...)` so `@RequestBody` reads the exact verified bytes.
+5. Release references when the request completes; async/streaming systems require a different design and `DataBuffer`/Servlet async lifecycle testing.
 
-Một wrapper tối thiểu cho **Servlet đồng bộ**:
+A minimal wrapper for **synchronous Servlets**:
 
 ```java
 import jakarta.servlet.ReadListener;
@@ -730,7 +730,7 @@ final class CachedJsonBodyRequest extends HttpServletRequestWrapper {
 
             @Override
             public void setReadListener(ReadListener listener) {
-                // Chỉ dành cho synchronous Servlet lab.
+                // Intended only for the synchronous Servlet lab.
                 throw new UnsupportedOperationException(
                     "Async IO not supported by lab wrapper"
                 );
@@ -753,9 +753,9 @@ final class CachedJsonBodyRequest extends HttpServletRequestWrapper {
 }
 ```
 
-Wrapper không hỗ trợ Servlet asynchronous read listener, multipart hoặc form-body parameter parsing. **Không bê nguyên vào production** có streaming/async/large bodies. Luôn tính giới hạn trước khi allocate và đảm bảo downstream không nhận body **khác** với bytes đã ký.
+This wrapper does not support Servlet async read listeners, multipart uploads, or form-body parameter parsing. **Never copy it verbatim to production** handling streaming/async/large bodies. Always enforce limits before allocating and verify downstream never receives bytes **different** from what was signed.
 
-Một helper giới hạn body:
+A helper to bound the body:
 
 ```java
 // Java 17+, synchronous Servlet demo.
@@ -771,13 +771,13 @@ static byte[] boundedBody(
 }
 ```
 
-`RequestBodyTooLarge` do project định nghĩa để map thành **413 Payload Too Large**; đừng catch rồi báo `SIGNATURE_INVALID`. Có thể thêm bảo vệ ingress `Content-Length`, transfer-encoding, request timeout, và giới hạn query/header size.
+`RequestBodyTooLarge` is project-defined to map to **413 Payload Too Large**; do not catch it and report `SIGNATURE_INVALID`. Add ingress protections for `Content-Length`, transfer-encoding, request timeouts, and query/header size limits.
 
-### 10.3. Authentication filter phải bắt lỗi đúng ranh giới
+### 10.3. Authentication Filter Must Catch Errors at the Right Boundary
 
 ```java
-// Pseudocode bên trong OncePerRequestFilter.doFilterInternal(...).
-// Chỉ catch lỗi từ bước authenticate, KHÔNG catch downstream.
+// Pseudocode inside OncePerRequestFilter.doFilterInternal(...).
+// Catch ONLY authentication-step errors, NEVER downstream errors.
 final CachedJsonBodyRequest wrapped;
 final VerifiedClient verified;
 try {
@@ -807,11 +807,11 @@ try {
 }
 ```
 
-Đoạn trên minh họa **luồng**, không phải mã copy-paste độc lập: `hmacAuthService`, `VerifiedClient`, `writeProblemResponse`, các exceptions và wiring do dự án định nghĩa. Cần đảm bảo `InvalidHmacRequest` không chứa raw secret/nonce trong message trả client. Các exception từ `filterChain.doFilter` **không** bị catch rồi đổi thành 401. Cơ chế xử lý `AuthenticationException` của Spring Security phải đúng với filter order; nếu custom filter chạy trước `ExceptionTranslationFilter`, phải tự gọi entry point/handler của bước authenticate khi thích hợp.
+This snippet illustrates **control flow**, not standalone copy-paste code: `hmacAuthService`, `VerifiedClient`, `writeProblemResponse`, exceptions, and wiring are project-defined. Ensure `InvalidHmacRequest` never leaks raw secrets/nonces in client-facing messages. Exceptions from `filterChain.doFilter` **must not** be caught and converted into `401`. Spring Security `AuthenticationException` handling must match filter ordering; if a custom filter runs before `ExceptionTranslationFilter`, invoke the entry point/handler directly as appropriate during authentication.
 
-**Giới hạn về cleanup:** Cách quản lý `SecurityContextHolder` trên đây phù hợp minh họa đồng bộ; phải điều chỉnh đúng security context persistence và asynchronous request propagation trong ứng dụng thật. Không dùng một singleton mutable `Authentication` chung giữa requests.
+**Cleanup limitation:** Managing `SecurityContextHolder` this way suits a synchronous demo; real applications must align with security context persistence and asynchronous request propagation. Never share a mutable singleton `Authentication` across requests.
 
-### 10.4. Endpoint nghiệp vụ tối giản
+### 10.4. Minimal Business Endpoint
 
 ```java
 record CreateTransferRequest(
@@ -835,7 +835,7 @@ final class TransferController {
         @RequestBody CreateTransferRequest input,
         Authentication authenticated
     ) {
-        // Principal phải do key registry/policy tin cậy tạo.
+        // Principal must originate from the trusted key registry/policy.
         VerifiedPrincipal principal =
             (VerifiedPrincipal) authenticated.getPrincipal();
         return ResponseEntity.status(201).body(
@@ -845,13 +845,13 @@ final class TransferController {
 }
 ```
 
-`TransferService` phải kiểm tenant/resource scope nếu nghiệp vụ có nhiều tenants, lưu transaction hoặc idempotency key có constraint phù hợp. **Một HMAC hợp lệ không cho quyền chuyển tiền của tenant khác.** Ví dụ lab chỉ dùng số tiền giả và không kết nối thanh toán thật.
+`TransferService` must check tenant/resource scope in multi-tenant systems and persist transactions or idempotency keys under proper constraints. **A valid HMAC does not authorize transferring another tenant's funds.** Lab examples use dummy amounts and make no real payments.
 
-## 11. Client signer: ký cả timestamp và nonce, dùng đúng body bytes
+## 11. Client Signer: Signing Both Timestamp and Nonce with Exact Body Bytes
 
-Client cũng cần dùng một canonicalizer tương thích **về contract** với server; không nên dùng chung implementation trong contract tests duy nhất, vì hai bên có thể cùng sai.
+The client must use a canonicalizer **contract-compatible** with the server; avoid sharing a single implementation exclusively across contract tests, as both sides could share the same bug.
 
-### 11.1. Chuẩn bị signer với `Clock` và `SecureRandom`
+### 11.1. Preparing the Signer with `Clock` and `SecureRandom`
 
 ```java
 import java.net.URI;
@@ -919,10 +919,10 @@ final class DemoHmacClient {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
-// Test-only key lấy từ fixture/secret provider, không commit vào Git.
+// Test-only key from fixture/secret provider; never commit to Git.
 DemoHmacClient client = new DemoHmacClient(
     Clock.systemUTC(),
     "demo-client-v1",
@@ -938,13 +938,13 @@ HttpResponse<String> response = HttpClient.newHttpClient()
     .send(request, HttpResponse.BodyHandlers.ofString());
 ```
 
-Đoạn này **không** in các security headers lên console; trong production dùng **HTTPS**, không gửi HMAC credential qua HTTP không mã hóa. `localhost` chỉ dành cho lab cô lập. `HttpClient` của Java và server có thể normalize URI khác nhau trong các ca query phức tạp; project nên có golden vectors/real-proxy tests trước khi mở rộng canonicalization.
+This snippet **does not** print security headers to the console; production must use **HTTPS** and never send HMAC credentials over unencrypted HTTP. `localhost` is strictly for isolated lab work. Java `HttpClient` and the server may normalize URIs differently for complex queries; run golden vectors and real-proxy tests before expanding canonicalization rules.
 
-### 11.2. Cố tình tạo request replay để quan sát
+### 11.2. Deliberately Triggering a Replay to Observe Behavior
 
-Đừng gọi `client.signedPost(...)` hai lần để làm replay test: mỗi lần signer sinh nonce/timestamp khác, nên đó là **hai request mới**, không phải phát lại cùng credential.
+Never call `client.signedPost(...)` twice for a replay test: each call generates a fresh nonce and timestamp, producing **two new requests** rather than replaying the same credential.
 
-Đúng:
+Correct:
 
 ```java
 HttpRequest oneSignedRequest = client.signedPost(serverBase, body);
@@ -957,16 +957,16 @@ HttpResponse<String> replay = http.send(
     HttpResponse.BodyHandlers.ofString()
 );
 
-// Lab kỳ vọng lần 1 có thể 201, lần 2 là 401.
-// Nếu client chỉ có READ authority, lần 1 sẽ 403 sau authn;
-// nonce vẫn đã được tiêu thụ, lần 2 vẫn phải bị chặn replay.
+// Lab expects 201 on first call and 401 on second.
+// If client holds only READ authority, first returns 403 after authn;
+// the nonce is still consumed, so the second call is still rejected as replay.
 ```
 
-Để kiểm nguyên nhân, dùng **server-side test reason event** với test tenant; không yêu cầu API public trả cụ thể “NONCE_REPLAY”.
+To verify the exact reason, inspect **server-side test reason events** on a test tenant; never require the public API to return `"NONCE_REPLAY"` explicitly.
 
-## 12. Unit tests cho timestamp và canonical binding
+## 12. Unit Tests for Timestamp and Canonical Binding
 
-### 12.1. Test đúng biên thời gian, không `sleep`
+### 12.1. Testing Exact Time Boundaries Without `sleep`
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1020,9 +1020,9 @@ class TimestampPolicyTest {
 }
 ```
 
-**Chú ý:** API chấp nhận timestamp đến giây, trong khi `Clock` thực tế có precision tới nanos/millis. Test vượt biên 1 ms cần điều khiển **clock của server** và phân biệt “đúng biên giây” với fraction không được cho phép trong wire timestamp.
+**Note:** The API accepts second-precision timestamps, whereas real `Clock` instances have nanosecond/millisecond precision. Testing a 1 ms overshoot requires controlling the **server clock** and distinguishing whole-second boundaries from disallowed fractional wire timestamps.
 
-### 12.2. Test timestamp và nonce phải nằm trong MAC
+### 12.2. Testing That Timestamp and Nonce Are Covered by the MAC
 
 ```java
 @Test
@@ -1059,21 +1059,21 @@ void modifyingTimestampOrNonceChangesMac() {
 }
 ```
 
-Đoạn test giả định đã khởi tạo `canonicalizer`/`hmacSha256`, import `StandardCharsets` và `Arrays`. Nó chứng minh tamper làm MAC thay đổi ở implementation hiện tại; **golden-vector độc lập** còn cần để bắt lỗi signer và verifier cùng canonicalize sai.
+This test assumes `canonicalizer`/`hmacSha256` are initialized and `StandardCharsets`/`Arrays` are imported. It proves tampering changes the MAC in the current implementation; **independent golden vectors** are still needed to catch shared signer/verifier canonicalization bugs.
 
-### 12.3. Thứ tự kiểm phải được test, không chỉ suy từ code
+### 12.3. Verification Order Must Be Tested, Not Inferred from Code
 
-Một test quan trọng:
+An essential test:
 
-1. Request có nonce N nhưng **MAC sai**, được gửi trước.
-2. Request mới mang nonce N nhưng **MAC đúng** và timestamp hợp lệ, được gửi sau.
-3. Request hợp lệ phải có thể thành công nếu N chưa được dùng bởi request hợp lệ khác.
+1. A request with nonce N and an **invalid MAC** is sent first.
+2. A new request with nonce N, a **valid MAC**, and a valid timestamp is sent second.
+3. The valid request must succeed if N has not been used by another valid request.
 
-Nếu bước 2 bị `NONCE_REPLAY`, verifier có thể đã **reserve nonce trước MAC**, một lỗ hổng availability. Test thêm signature có 63/65 ký tự, duplicate headers, body-size limit và unknown key ID để chứng minh input bị loại trước khi dùng Redis quá mức.
+If step 2 fails with `NONCE_REPLAY`, the verifier may have **reserved the nonce before MAC verification**, an availability vulnerability. Also test 63/65-character signatures, duplicate headers, body-size limits, and unknown key IDs to verify invalid inputs are rejected before hitting Redis unnecessarily.
 
-## 13. Integration test Redis: một nonce chỉ được reserve một lần
+## 13. Redis Integration Tests: Each Nonce Reserved Once
 
-### 13.1. Test cơ bản ở repository
+### 13.1. Basic Repository Tests
 
 ```java
 @Test
@@ -1100,9 +1100,9 @@ void equalNonceAcrossDifferentVerifiedClientsIsIndependent() {
 }
 ```
 
-Hai test trên cần **Redis thật trong môi trường test**, không mock `StringRedisTemplate` trả true/false cố định. Dùng Testcontainers/Redis riêng, isolate prefix/flush test database theo chuẩn tổ chức. Khi key đã được reserve, cần kiểm TTL dương và record có expiry; không dùng `Thread.sleep(390000)` cho test thường xuyên.
+Both tests require **real Redis in the test environment**, not a mocked `StringRedisTemplate` returning fixed booleans. Use isolated Testcontainers/Redis and isolate prefixes or flush test databases per organizational standard. After reserving a key, verify positive TTL and expiry presence; avoid `Thread.sleep(390000)` in routine suites.
 
-### 13.2. Test đồng thời trong một Redis instance
+### 13.2. Concurrency Test Against One Redis Instance
 
 ```java
 @Test
@@ -1146,56 +1146,56 @@ void concurrentRequestsAllowAtMostOneReservation()
 }
 ```
 
-Đây là **fragment** đặt trong test class có `redisNonceStore` thực; cần import `java.util.*`, `java.util.concurrent.*`, JUnit assertions. Catch chỉ `InvalidHmacRequest` là replay; nếu Redis có lỗi dependency, future phải fail để test không nhầm outage với kết quả “nonce đã dùng”. Dùng nonce riêng mỗi lần chạy hoặc isolation/cleanup để lần chạy lại không bị 0 accepted.
+This is a **fragment** for a test class holding a real `redisNonceStore`; import `java.util.*`, `java.util.concurrent.*`, and JUnit assertions. Catch only `InvalidHmacRequest` as replay; if Redis throws a dependency error, let the future fail so tests do not mistake an outage for "nonce already used". Use a fresh nonce per run or proper isolation/cleanup so re-runs do not yield `0` accepted.
 
-### 13.3. Test đa instance thực
+### 13.3. Real Multi-Instance Test
 
-Unit concurrency trên cùng một repository object **chưa chứng minh** các process độc lập dùng chung nonce state. Hãy chạy:
+Unit concurrency against a single repository object **does not prove** separate processes share nonce state. Run:
 
 ```text
 Client signed request
       |
   Load balancer
     /      \
-App A      App B      (hai Java processes, caches riêng)
+App A      App B      (two Java processes, separate caches)
     \      /
       Redis            (shared nonce reservation)
 ```
 
-Kế hoạch:
+Plan:
 
-1. Boot hai backend instances trỏ tới cùng Redis test.
-2. Cấp cùng client/key test và policy revision.
-3. Dùng **chính cùng signed request** gửi đồng thời hai lần qua hai instances, không tạo nonce mới.
-4. Kỳ vọng **tối đa một** request qua replay guard; request còn lại nhận reject theo contract.
-5. Kiểm tổng số business side effects **không lớn hơn một**.
-6. Lặp khi key rotation K1/K2 overlap nhưng cùng verified client/nonce; namespace không được tách theo key ID.
-7. Kiểm lỗi Redis timeout/failover trong lab, xác định consistency guarantee thực tế và fail-closed behavior.
+1. Boot two backend instances pointing to the same test Redis.
+2. Provision the same test client/key and policy revision.
+3. Send the **exact same signed request** concurrently across both instances without generating a new nonce.
+4. Expect **at most one** request to pass the replay guard; the other receives a contract rejection.
+5. Verify total business side effects are **at most one**.
+6. Repeat during K1/K2 key rotation overlap with the same verified client/nonce; the namespace must not split by key ID.
+7. Test Redis timeouts/failover in the lab to determine actual consistency guarantees and verify fail-closed behavior.
 
-Một thủ thuật test dùng hai objects nhưng cùng `ConcurrentHashMap` sẽ **che lỗi distributed replay**. Nếu Redis dùng replication bất đồng bộ và failover, test phải đo bảo đảm riêng; không coi 100 lần thành công trong lab là chứng minh chính thức cho mọi sự cố.
+A test trick sharing one `ConcurrentHashMap` across two objects **masks distributed replay bugs**. If Redis uses asynchronous replication and failover, measure guarantees explicitly; never treat 100 happy-path lab runs as formal proof across all failure modes.
 
-## 14. Test HTTP hoàn chỉnh qua Spring Security
+## 14. End-to-End HTTP Tests Through Spring Security
 
-### 14.1. Những assertion cần có
+### 14.1. Required Assertions
 
-Với `MockMvc` gắn filter chain thật:
+With `MockMvc` wired to the real filter chain:
 
-- Positive baseline: key ACTIVE, MAC đúng, timestamp fresh, nonce mới, authority `TRANSFER_CREATE` → 201.
-- Replay: gửi **cùng request** lần hai → 401, reason test hook `NONCE_REPLAY`, không có transfer thứ hai.
-- Timestamp hết hạn: chữ ký **được tính đúng trên timestamp hết hạn** → 401 reason `TIMESTAMP_OUT_OF_WINDOW`.
-- Signature tamper: một signed field thay byte nhưng giữ MAC → 401 reason `SIGNATURE_INVALID`.
-- Unknown/revoked key → 401; Redis/key registry outage → 503, không gọi controller.
-- Client thiếu quyền → 403; kết quả này **khác** credential failure.
-- Duplicate header/malformed nonce/body quá lớn → reject theo parser/body policy.
+- Positive baseline: `ACTIVE` key, valid MAC, fresh timestamp, new nonce, `TRANSFER_CREATE` authority → 201.
+- Replay: resend the **same request** → 401, test-hook reason `NONCE_REPLAY`, no second transfer.
+- Expired timestamp: signature **computed validly over the expired timestamp** → 401 reason `TIMESTAMP_OUT_OF_WINDOW`.
+- Signature tampering: one signed field altered while keeping old MAC → 401 reason `SIGNATURE_INVALID`.
+- Unknown/revoked key → 401; Redis/key registry outage → 503, controller never called.
+- Client lacking authority → 403; distinct from credential failures.
+- Duplicate header / malformed nonce / oversized body → rejected per parser/body policy.
 
-**Không dùng `@WithMockUser` để chứng minh HMAC verifier chạy**, vì annotation có thể tạo `Authentication` trực tiếp.
+**Never use `@WithMockUser` to prove the HMAC verifier runs**, as it can inject `Authentication` directly.
 
-### 14.2. MockMvc test mẫu
+### 14.2. Sample MockMvc Test
 
 ```java
 @Test
 void replayedSignedTransferDoesNotExecuteAgain() throws Exception {
-    // Clock.fixed trong app test context và Redis test isolated.
+    // Clock.fixed in app test context and isolated test Redis.
     SignedFixture fixture = testSigner.signedTransfer(
         "demo-client-v1",
         "00112233445566778899aabbccddeeff",
@@ -1214,22 +1214,22 @@ void replayedSignedTransferDoesNotExecuteAgain() throws Exception {
 }
 ```
 
-`SignedFixture`/`testSigner`/`testSecurityEvents` là **test helper phải tự xây**, không có sẵn trong Spring. `fixture.toMockMvcRequest()` cần tạo **hai request builders độc lập cùng bytes/headers**, tránh một servlet request object đã bị tiêu thụ body. `testSecurityEvents` chỉ ghi reason code/opaque request ID, không giữ raw signature/nonce/secret.
+`SignedFixture`/`testSigner`/`testSecurityEvents` are **test helpers you build**, not Spring built-ins. `fixture.toMockMvcRequest()` must build **two independent request builders with identical bytes/headers**, avoiding reusing a consumed servlet request. `testSecurityEvents` records only reason codes and opaque request IDs, never raw signatures, nonces, or secrets.
 
-### 14.3. Regression quan trọng: 401 không đủ
+### 14.3. Critical Regression: 401 Is Not Enough
 
-Nếu timestamp fixture quá hạn và MAC sai, cả hai requests trả 401; điều đó **không chứng minh anti-replay**. Test phải bảo đảm:
+If a fixture has an expired timestamp and invalid MAC, both attempts return 401; that **does not prove anti-replay**. Tests must ensure:
 
-1. Request đầu 201 hoặc ít nhất đã pass authn và reserve nonce.
-2. Request thứ hai dùng **cùng nonce và cùng signed bytes**.
-3. Reason nội bộ ghi `NONCE_REPLAY` thay vì `SIGNATURE_INVALID` hoặc `TIMESTAMP_OUT_OF_WINDOW`.
-4. Business side effects được đo không tăng.
+1. The first request returns 201 or at least passes authn and reserves the nonce.
+2. The second request sends the **exact same nonce and signed bytes**.
+3. The internal reason logs `NONCE_REPLAY` rather than `SIGNATURE_INVALID` or `TIMESTAMP_OUT_OF_WINDOW`.
+4. Measured business side effects do not increase.
 
-Nếu test có authority chỉ READ, request đầu có thể nhận 403 sau khi authn đã pass/reserve nonce; khi đó test muốn chứng minh replay phải dùng **authn event** và kiểm lần hai bị chặn bởi replay, không chỉ nhìn status 403/401.
+If the test identity holds only READ authority, the first request may return 403 after authn passes and reserves the nonce; to prove replay there, assert the **authn event** and verify the second attempt is blocked by replay, rather than relying only on `403`/`401` status codes.
 
-## 15. Tách replay protection khỏi business idempotency
+## 15. Separating Replay Protection from Business Idempotency
 
-Giả sử client đã gửi một lệnh chuyển tiền giả thành công nhưng không nhận được response vì proxy timeout.
+Suppose a client successfully submits a simulated transfer but misses the response due to a proxy timeout.
 
 ```mermaid
 sequenceDiagram
@@ -1253,26 +1253,26 @@ sequenceDiagram
     V->>B: Reconcile K, do not create a duplicate
 ```
 
-**Nonce** ràng buộc một lần dùng credential. **Idempotency key** đại diện cho một logical operation có thể được retry với các signed requests khác nhau. Đừng dùng nonce làm idempotency key nghiệp vụ, và đừng bỏ replay check chỉ vì gateway muốn retry POST.
+**Nonces** bind single-use credentials. **Idempotency keys** represent a logical operation safely retriable across distinct signed requests. Never reuse nonces as business idempotency keys, and never bypass replay checks just so a gateway can retry POSTs.
 
-Cho dự án thực hành, service có thể giữ một unique constraint kiểu:
+For this lab, the service can maintain a unique constraint such as:
 
 ```text
 UNIQUE (verified_client_ref, idempotency_key)
 ```
 
-`Idempotency-Key` nên được đưa vào signed headers hoặc được ràng buộc với request và verified client một cách tương đương; nếu không, caller/intermediary có thể thay nó gây tác dụng không mong muốn. Nghiệp vụ cũng phải kiểm **request payload hash** khi cùng idempotency key được dùng với nội dung khác, thay vì trả nhầm kết quả lệnh cũ.
+`Idempotency-Key` should be included in signed headers or bound equivalently to the request and verified client; otherwise a caller or intermediary could alter it unexpectedly. Business logic must also check the **request payload hash** when the same idempotency key arrives with different content instead of blindly returning the prior outcome.
 
-Không tuyên bố **exactly-once business execution** chỉ vì Redis `SET NX` hoạt động: database transaction, retry, queue và idempotency vẫn là những tầng riêng.
+Never claim **exactly-once business execution** solely because Redis `SET NX` works: database transactions, retries, queues, and idempotency remain distinct layers.
 
-## 16. Mở rộng tùy chọn: Spring WebFlux và reactive nonce store
+## 16. Optional Extension: Spring WebFlux and Reactive Nonce Store
 
-Dự án chính dùng **Spring MVC**. Nếu người học chuyển sang WebFlux, tuyệt đối không bê `StringRedisTemplate` đồng bộ vào Netty event loop. Dùng `ReactiveStringRedisTemplate` hoặc một non-blocking Redis driver với semantics **set-if-absent + TTL** tương đương, đồng thời giữ nguyên thứ tự security.
+The main project uses **Spring MVC**. If switching to WebFlux, never drop synchronous `StringRedisTemplate` onto the Netty event loop. Use `ReactiveStringRedisTemplate` or a non-blocking Redis driver with equivalent **set-if-absent + TTL** semantics while keeping the exact security order.
 
-### 16.1. Reactive pipeline tham chiếu
+### 16.1. Reference Reactive Pipeline
 
 ```java
-// Pseudocode WebFilter: mọi helper trả Mono, không block/subscribe.
+// WebFilter pseudocode: all helpers return Mono, never block/subscribe.
 return reactiveHmacVerifier.verifySignatureAndKey(exchange)
     .flatMap(verified -> timestampPolicyReactive
         .requireFresh(verified.signedTimestamp())
@@ -1296,11 +1296,11 @@ return reactiveHmacVerifier.verifySignatureAndKey(exchange)
     );
 ```
 
-Các helper ở đây là abstractions của project, **không phải Spring API có sẵn**. `verifySignatureAndKey` phải kiểm MAC với raw bytes trước khi nonce reserve. Không gọi `subscribe()` thủ công bên trong filter để reserve nonce “song song”; mọi bước phải nằm trong **cùng reactive chain**. Request bị cancel giữa chừng không được tạo `Authentication` trước khi bước verify hoàn tất.
+These helpers are project abstractions, **not built-in Spring APIs**. `verifySignatureAndKey` must verify the MAC against raw bytes before nonce reservation. Never call `.subscribe()` manually inside a filter to reserve nonces "in parallel"; keep all steps inside **one reactive chain**. Cancelled in-flight requests must never emit an `Authentication` before verification finishes.
 
-### 16.2. Reactive Redis và cancellation
+### 16.2. Reactive Redis and Cancellation
 
-Một đoạn dùng API Spring Data Redis dạng khái niệm:
+Conceptual Spring Data Redis snippet:
 
 ```java
 Mono<Void> reserve(
@@ -1328,272 +1328,272 @@ Mono<Void> reserve(
 }
 ```
 
-Đoạn này minh họa trách nhiệm của reactive adapter; `secureRecordKey` và `reactiveRedis` cần được triển khai/wire, domain exceptions thuộc project. **Cancellation không được “hoàn tác” reservation** đã được Redis thực hiện. Khi `setIfAbsent` đã thành công nhưng client disconnect, nonce vẫn phải tồn tại đến expiry: request credential đã được sử dụng. Ngược lại, việc client cancel **trước** khi reserve thành công không cho phép kết luận nonce đã dùng; kiểm kết quả bằng monitoring/idempotency, không tự phát lại request có thể đã được xử lý.
+This illustrates the reactive adapter's responsibilities; `secureRecordKey` and `reactiveRedis` must be implemented/wired, and domain exceptions belong to the project. **Cancellation must never "roll back" a reservation** already committed in Redis. Once `setIfAbsent` succeeds and the client disconnects, the nonce must remain until expiry: the request credential was spent. Conversely, client cancellation **before** reservation succeeds does not guarantee the nonce was unused; reconcile via monitoring/idempotency rather than blindly replaying potentially processed requests.
 
-### 16.3. Body lifecycle với WebFlux
+### 16.3. WebFlux Body Lifecycle
 
-`Flux<DataBuffer>` có thể là single-use. Nếu verifier đọc body để hash rồi handler không đọc được body, dự án sẽ gặp lỗi nghiệp vụ ngay khi HMAC pass. Cần:
+`Flux<DataBuffer>` can be single-use. If the verifier reads the body to hash it and the handler receives nothing, business execution fails right after HMAC passes. You must:
 
-- Buffer body có giới hạn, chỉ giữ trong request scope.
-- Tạo `ServerHttpRequestDecorator`/`ServerWebExchangeDecorator` replay body đã verify để downstream dùng đúng bytes.
-- Release/ref-count `DataBuffer` đúng theo Reactor Netty/Spring contract, tránh memory leak/double release.
-- Không lưu body/signature/secret trong `Context` hoặc persistent telemetry.
-- Test body lớn, streaming, client cancel và retry; nếu chưa hỗ trợ streaming, từ chối có kiểm soát.
+- Buffer the body with a strict size limit, scoped solely to the request.
+- Create a `ServerHttpRequestDecorator`/`ServerWebExchangeDecorator` replaying the exact verified bytes downstream.
+- Release/ref-count `DataBuffer` properly per Reactor Netty/Spring contracts to prevent memory leaks or double-release errors.
+- Never store body, signature, or secrets in Reactor `Context` or persistent telemetry.
+- Test large bodies, streaming, client cancellation, and retries; if streaming is unsupported, reject cleanly.
 
-**Không bao giờ đặt principal vào Reactor Context từ một shadow verifier**. Chỉ đường active sau khi HMAC, timestamp, nonce và client policy thành công được cấp `Authentication`; authorization tiếp tục kiểm authority/tenant.
+**Never inject a principal into Reactor Context from a shadow verifier.** Only the active path after HMAC, timestamp, nonce, and client policy succeed issues `Authentication`; authorization continues checking authorities/tenants.
 
-## 17. Gateway/proxy và HTTP phiên bản khác nhau
+## 17. Gateways/Proxies and HTTP Protocol Versions
 
-### 17.1. Trường hợp backend nhận path khác client ký
+### 17.1. When the Backend Receives a Different Path Than Signed by the Client
 
-Ví dụ:
+Example:
 
 ```text
-Client ký:    POST /api/transfers?mode=demo
-Gateway đổi:  POST /internal/transfers?mode=demo
-Backend thấy: POST /internal/transfers?mode=demo
+Client signs:    POST /api/transfers?mode=demo
+Gateway rewrites: POST /internal/transfers?mode=demo
+Backend sees:    POST /internal/transfers?mode=demo
 ```
 
-Nếu client ký **external raw target** nhưng backend tính HMAC trên **internal path**, chữ ký sẽ sai. Đây là lỗi hợp đồng ký hoặc vị trí verify, không được chữa bằng cách **bỏ URI khỏi canonical request**.
+If the client signs the **external raw target** while the backend computes HMAC over the **internal path**, signatures fail. This is a signing contract or verification-placement bug, never to be fixed by **removing the URI from the canonical request**.
 
-Hai mô hình thường dùng:
+Two standard models:
 
-1. **Gateway verify** trên external target trước khi rewrite; backend chỉ tin verified identity assertion qua kênh gateway→backend đã xác thực và được ràng buộc scope.
-2. **Backend verify** sử dụng trusted external target đã được gateway xác lập, sau khi strip/overwrite header do internet client giả mạo; phải đảm bảo target ký và request backend thực thi tương ứng.
+1. **Gateway verifies** the external target before rewriting; the backend trusts verified identity assertions over an authenticated, scope-bound gateway→backend channel.
+2. **Backend verifies** using a trusted external target supplied by the gateway after stripping/overwriting spoofed client headers, ensuring the signed target maps cleanly to the backend operation.
 
-Không lấy `X-Original-URI`, `X-Forwarded-*` hoặc `X-Verified-Client` **do internet caller tự gửi** làm trusted input.
+Never treat Internet-supplied `X-Original-URI`, `X-Forwarded-*`, or `X-Verified-Client` headers as trusted input.
 
-### 17.2. Ma trận kiểm qua gateway
+### 17.2. Gateway Verification Matrix
 
-| Trường hợp | Expected |
+| Scenario | Expected |
 | --- | --- |
-| HTTP/1.1 header name `X-Hmac-Nonce` | Header name được nhận diện case-insensitively, signed canonical lowercase |
-| HTTP/2 lowercase header names | Canonical bytes nhất quán theo contract |
-| Gateway gộp duplicate security header | Edge/backend reject ambiguity, không chọn first/last |
-| Gateway sửa `Content-Type` value | Nếu signed bytes đổi, MAC mismatch theo contract |
-| Gateway reserialize JSON body | MAC mismatch nếu digest ký raw bytes |
-| Gateway rewrite raw target | Verify theo trusted contract, không bỏ ký URI |
-| Hai verifiers cùng reserve nonce một request | **Không** được tiêu thụ cùng namespace hai lần |
-| Gateway retry signed POST sau upstream timeout | Không bypass replay guard; business idempotency xử lý retry hợp lệ |
-| Direct-to-backend ingress còn mở | Không bypass HMAC chain và gateway trust boundary |
-| Gateway chuyển header `X-Verified-Client` | Backend chỉ tin qua authenticated gateway connection/policy |
+| HTTP/1.1 header name `X-Hmac-Nonce` | Recognized case-insensitively, signed in canonical lowercase |
+| HTTP/2 lowercase header names | Canonical bytes remain identical per contract |
+| Gateway merges duplicate security headers | Edge/backend reject ambiguity rather than picking first/last |
+| Gateway modifies `Content-Type` value | If signed bytes change, MAC mismatch per contract |
+| Gateway re-serializes JSON body | MAC mismatch when digest signs raw bytes |
+| Gateway rewrites raw target | Verify per trusted contract; never drop URI signing |
+| Two verifiers both reserve nonce for one request | **Never** consume the same namespace twice |
+| Gateway retries signed POST after upstream timeout | Never bypasses replay guard; business idempotency handles valid retries |
+| Direct-to-backend ingress still open | Never bypasses HMAC chain and gateway trust boundary |
+| Gateway sends `X-Verified-Client` header | Backend trusts it only over authenticated gateway connection/policy |
 
-HTTP/1.1 và HTTP/2 có wire framing/header serialization khác nhau; giao thức ký phải định nghĩa **canonical representation** chứ không giả định wire bytes của hai phiên bản giống hệt.
+HTTP/1.1 and HTTP/2 differ in wire framing and header serialization; the signing protocol must define a **canonical representation** rather than assuming identical raw wire bytes across versions.
 
-### 17.3. Một điểm tiêu thụ nonce có thẩm quyền
+### 17.3. Single Authoritative Nonce Consumption Point
 
-Nếu gateway đã verify HMAC và reserve nonce trong Redis, backend **không** được reserve lại cùng `(verifiedClientRef, nonce)` để “chắc ăn”: request thật sẽ bị xem là replay ngay lần đầu. Thiết kế cần:
+If the gateway already verified the HMAC and reserved the nonce in Redis, the backend **must not** reserve the same `(verifiedClientRef, nonce)` again "just to be safe": legitimate requests would immediately fail as replays on first arrival. Design either:
 
-- Một điểm authoritative HMAC+replay check; hoặc
-- Hai **hop-specific authentication contracts** rõ ràng, nonce/credential/identity assertion độc lập và bảo vệ đường nối giữa hops.
+- One authoritative HMAC + replay check point; or
+- Two explicit **hop-specific authentication contracts** with independent nonces/credentials/identity assertions and secured hop-to-hop links.
 
-Không xử lý double reservation bằng cách “nếu backend thấy nonce đã tồn tại thì cho qua”, vì attacker có thể lợi dụng điều đó để bypass replay protection.
+Never work around double reservation by "allowing the request if the backend sees the nonce already exists", as attackers could exploit that to bypass replay protection.
 
-## 18. Observability và xử lý sự cố
+## 18. Observability and Incident Response
 
-### 18.1. Những metric nên thu
+### 18.1. Metrics to Collect
 
-| Metric minh họa | Ý nghĩa | Nhãn phù hợp |
+| Illustrative Metric | Meaning | Suitable Labels |
 | --- | --- | --- |
-| `hmac_authentication_total` | Pass/reject/error của authn | `outcome`, `reason_code`, `route_id` |
-| `hmac_nonce_reservations_total` | Reserve thành công, replay, lỗi store | `outcome`, `region` |
-| `hmac_nonce_store_duration_seconds` | Latency atomic reservation | `outcome`, region hữu hạn |
+| `hmac_authentication_total` | Authn pass/reject/error | `outcome`, `reason_code`, `route_id` |
+| `hmac_nonce_reservations_total` | Successful reserves, replays, store errors | `outcome`, `region` |
+| `hmac_nonce_store_duration_seconds` | Atomic reservation latency | `outcome`, finite `region` |
 | `hmac_timestamp_rejections_total` | Freshness failures | `reason=too_old/too_future/malformed` |
-| `hmac_signature_mismatch_total` | MAC mismatch sau parsing | `route_id` |
-| `hmac_key_lookup_errors_total` | Registry/secret provider outage | `source`, `reason` |
-| `hmac_authorization_denied_total` | Authenticated client thiếu quyền | `route_id`, `policy_id` |
-| `hmac_body_rejections_total` | Request vượt kích thước | `route_id` |
+| `hmac_signature_mismatch_total` | MAC mismatches post-parsing | `route_id` |
+| `hmac_key_lookup_errors_total` | Registry/secret provider outages | `source`, `reason` |
+| `hmac_authorization_denied_total` | Authenticated client lacking permission | `route_id`, `policy_id` |
+| `hmac_body_rejections_total` | Oversized requests | `route_id` |
 
-Tên metrics **không phải mặc định của Micrometer/Spring Security**. Không gắn raw key ID, nonce, signature, secret, request-specific path/query hay client ID làm Prometheus labels: vừa có nguy cơ lộ dữ liệu, vừa làm tăng cardinality theo request.
+Metric names are **not Micrometer/Spring Security defaults**. Never attach raw key IDs, nonces, signatures, secrets, request-specific paths/queries, or client IDs as Prometheus labels: doing so leaks data and causes per-request cardinality explosion.
 
-### 18.2. Hai truy vấn quan sát mẫu
+### 18.2. Two Sample Observability Queries
 
-Giả sử ứng dụng xuất các counters theo tên như bảng trên:
+Assuming counters exported with the names above:
 
 ```promql
-# Tỷ lệ authn bị từ chối trong 5 phút, trên tổng authn attempts
+# Ratio of rejected authn attempts over total authn attempts in 5m
 sum(rate(hmac_authentication_total{outcome="rejected"}[5m]))
 /
 clamp_min(sum(rate(hmac_authentication_total[5m])), 0.000001)
 ```
 
 ```promql
-# Mỗi giây có bao nhiêu nonce replays bị chặn
+# Blocked nonce replays per second
 sum(rate(hmac_nonce_reservations_total{outcome="replay"}[5m]))
 ```
 
-Tăng 401 sau rollout có thể do timestamp client quá lệch, canonical body/path bị gateway sửa, key bị revoke hoặc Redis outage **không được map thành 401**. Phải so event reason code nội bộ và đường đi request thay vì tắt replay protection.
+A post-rollout spike in `401`s could reflect client clock skew, gateway rewriting of canonical body/path, revoked keys, or a Redis outage **incorrectly mapped to 401**. Compare internal event reason codes and request paths instead of disabling replay protection.
 
-### 18.3. Playbook khi replay spike
+### 18.3. Playbook for a Replay Spike
 
 ```text
-Signal: NONCE_REPLAY tăng mạnh trên POST /api/transfers.
+Signal: Sharp rise in NONCE_REPLAY on POST /api/transfers.
 
-1. Phân biệt caller retry do timeout với replay thật bằng
+1. Distinguish caller timeout retries from genuine replay via
    route-level metrics + trusted request/operation IDs.
-2. Kiểm gateway có retry nguyên signed POST không.
-3. Kiểm nonce scope dùng trusted clientRef và không bị
-   tách theo key version/algorithm.
-4. Kiểm Redis latency, failover, TTL, eviction và error rate.
-5. Kiểm cả signature mismatch và timestamp rejection.
-6. Giữ replay guard active; nếu dependency lỗi thì fail closed.
-7. Dùng synthetic test keys để tái hiện; không log nonce thật.
-8. Khắc phục retry/idempotency hoặc key compromise theo root cause.
+2. Check whether the gateway retries identical signed POSTs.
+3. Verify nonce scope uses trusted clientRef and does not split
+   by key version or algorithm.
+4. Inspect Redis latency, failover, TTL, eviction, and error rates.
+5. Check signature mismatch and timestamp rejection metrics too.
+6. Keep replay guard active; fail closed on dependency errors.
+7. Reproduce with synthetic test keys; never log real nonces.
+8. Fix retry/idempotency or key compromise per root cause.
 ```
 
-### 18.4. Playbook khi Redis không khả dụng
+### 18.4. Playbook When Redis Is Unavailable
 
 ```text
-Signal: NONCE_STORE_UNAVAILABLE hoặc p95 nonce reserve tăng.
+Signal: NONCE_STORE_UNAVAILABLE or spike in p95 nonce reserve latency.
 
 Contain:
-  - Chặn xác thực không đủ bằng chứng (503), không dùng map local.
-  - Giảm concurrency/rate ở edge theo policy đã phê duyệt.
-  - Cảnh báo operations/security, không ghi raw credentials.
+  - Block unverifiable authentication (503); never use a local map.
+  - Shed or rate-limit edge concurrency per approved policy.
+  - Page operations/security; never log raw credentials.
 
 Investigate:
   - Redis connection pool, auth, network, memory, timeouts.
-  - Eviction policy: nonce record không được mất trước TTL.
-  - Replication/failover: ACK ghi có bị mất không?
-  - Chỉ một authoritative store/namespace cho verifier cluster?
+  - Eviction policy: nonce records must never be dropped before TTL.
+  - Replication/failover: were acknowledged writes lost?
+  - Confirm single authoritative store/namespace for verifier cluster.
 
 Recover:
-  - Khôi phục store theo runbook và kiểm consistency guarantee.
-  - Re-run golden signed fixtures và multi-instance replay test.
-  - Theo dõi error/replay trends; không reset toàn bộ nonce keys bừa bãi.
+  - Restore store per runbook and verify consistency guarantees.
+  - Re-run golden signed fixtures and multi-instance replay tests.
+  - Monitor error/replay trends; never flush all nonce keys blindly.
 ```
 
-Một Redis `maxmemory-policy` kiểu eviction có thể xóa nonce còn fresh dưới áp lực bộ nhớ. Đối với replay store quan trọng, nên cấu hình capacity/eviction policy phù hợp (ví dụ **noeviction + fail-closed** khi thiếu memory thay vì evict nonce đang còn hạn), theo dõi dung lượng và kiểm tải trước release.
+An evicting Redis `maxmemory-policy` can delete fresh nonces under memory pressure. For critical replay stores, configure capacity and an appropriate eviction policy (e.g., **noeviction + fail-closed** on OOM rather than evicting active nonces), monitor capacity, and load-test before release.
 
-## 19. Ma trận kiểm thử nghiệm thu toàn dự án
+## 19. Full-Project Acceptance Test Matrix
 
-Mỗi ca có **precondition, mutation, expected HTTP/reason và side effects**. Tất cả requests được ký bằng **test-only keys**; đồng hồ cố định chỉ dùng ở lab.
+Each case specifies **precondition, mutation, expected HTTP/reason, and side effects**. All requests use **test-only keys**; fixed clocks are strictly for lab testing.
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| PRJ-01 | MAC hợp lệ, timestamp hiện tại, nonce mới | Authn PASS; đủ quyền mới 201 |
-| PRJ-02 | Gửi lại y nguyên signed request | Request sau reject `NONCE_REPLAY` |
-| PRJ-03 | Nonce mới nhưng giữ MAC của request cũ | Reject `SIGNATURE_INVALID` |
-| PRJ-04 | Thay timestamp nhưng giữ signature cũ | Reject `SIGNATURE_INVALID` |
-| PRJ-05 | SignedAt đúng `serverNow-maxPast` | Boundary accepted nếu còn các điều kiện |
-| PRJ-06 | SignedAt cũ hơn quá 1 giây | `TIMESTAMP_OUT_OF_WINDOW` |
-| PRJ-07 | SignedAt đúng `serverNow+maxFuture` | Boundary accepted |
-| PRJ-08 | SignedAt tương lai quá 1 giây | `TIMESTAMP_OUT_OF_WINDOW` |
-| PRJ-09 | Timestamp khác ISO-UTC seconds contract | Reject `TIMESTAMP_MALFORMED` |
-| PRJ-10 | Thiếu timestamp/nonce header | Reject, không tạo principal |
-| PRJ-11 | Duplicate nonce/timestamp header | Reject ambiguity |
-| PRJ-12 | Nonce không đủ 32 lowercase hex | Reject trước Redis lookup |
-| PRJ-13 | Nonce do client sinh 16 bytes SecureRandom | Format đúng, không hardcode |
-| PRJ-14 | MAC không đủ 64 lowercase hex | Reject |
-| PRJ-15 | Body đổi một byte, giữ signature cũ | Reject |
-| PRJ-16 | Method/path/query đổi, giữ MAC cũ | Reject theo signed contract |
-| PRJ-17 | Content-Type khác canonical signed value | Reject |
-| PRJ-18 | Body lớn hơn 1 MiB | 413; không allocate vô hạn |
-| PRJ-19 | MAC sai dùng nonce N; sau đó MAC đúng dùng N | Request MAC đúng **không** bị chiếm nonce |
-| PRJ-20 | Cùng nonce N từ client A và B | Độc lập theo verified-client scope |
-| PRJ-21 | Cùng nonce N từ K1 và K2 của client A | Từ chối lần sau theo client scope |
-| PRJ-22 | 24 concurrent reservations cùng client/nonce | Đúng một reservation mới thành công |
-| PRJ-23 | Hai app processes, cùng signed request | Tối đa một authn PASS theo consistency guarantee |
-| PRJ-24 | Nonce store timeout/unavailable | 503/fail closed; không gọi controller |
-| PRJ-25 | Redis key mất trước khi timestamp hết freshness | Test phải phát hiện violation; sửa TTL/eviction |
-| PRJ-26 | Key unknown/revoked | 401, không fallback key |
-| PRJ-27 | Client revoked dù key ACTIVE | Reject client-level gate |
-| PRJ-28 | HMAC đúng, thiếu `TRANSFER_CREATE` | **403**, không tạo transfer |
-| PRJ-29 | HMAC đúng, truy cập tenant khác | 403/404 theo resource policy |
-| PRJ-30 | HTTP/2 lowercase security headers | Contract vẫn hoạt động theo name canonical |
-| PRJ-31 | Gateway rewrite signed path/body | Reject hoặc verify đúng trusted target; không tắt ký |
-| PRJ-32 | Gateway retry signed POST | Replay bị chặn; side effect không trùng |
-| PRJ-33 | Client retry logical operation với nonce mới | Idempotency trả kết quả cũ, không duplicate |
-| PRJ-34 | Hai verifiers cùng reserve một request | Test phát hiện double reservation sai kiến trúc |
-| PRJ-35 | Client disconnect sau Redis reserve | Không xóa nonce để cho request cũ replay |
-| PRJ-36 | Log/metrics chứa sentinel nonce/secret | Redaction PASS, không phát tán giá trị |
-| PRJ-37 | Spring Security chain matcher/permitAll sai | Test chứng minh protected route không bypass |
-| PRJ-38 | Redis failover/eviction trong staging | Đánh giá chính xác consistency guarantee, không tuyên bố quá mức |
+| PRJ-01 | Valid MAC, current timestamp, fresh nonce | Authn PASS; 201 only if authorized |
+| PRJ-02 | Resend exact same signed request | Subsequent attempt rejected `NONCE_REPLAY` |
+| PRJ-03 | Fresh nonce keeping old MAC | Rejected `SIGNATURE_INVALID` |
+| PRJ-04 | Altered timestamp keeping old signature | Rejected `SIGNATURE_INVALID` |
+| PRJ-05 | `signedAt` equals `serverNow-maxPast` | Boundary accepted if other checks pass |
+| PRJ-06 | `signedAt` older by 1 second | `TIMESTAMP_OUT_OF_WINDOW` |
+| PRJ-07 | `signedAt` equals `serverNow+maxFuture` | Boundary accepted |
+| PRJ-08 | `signedAt` in future by 1 second | `TIMESTAMP_OUT_OF_WINDOW` |
+| PRJ-09 | Timestamp outside ISO-UTC seconds contract | Rejected `TIMESTAMP_MALFORMED` |
+| PRJ-10 | Missing timestamp/nonce header | Rejected, no principal created |
+| PRJ-11 | Duplicate nonce/timestamp header | Ambiguity rejected |
+| PRJ-12 | Nonce not 32 lowercase hex chars | Rejected before Redis lookup |
+| PRJ-13 | Client nonce generated from 16 `SecureRandom` bytes | Valid format, not hard-coded |
+| PRJ-14 | MAC not 64 lowercase hex chars | Rejected |
+| PRJ-15 | Body altered by one byte keeping old signature | Rejected |
+| PRJ-16 | Method/path/query altered keeping old MAC | Rejected per signed contract |
+| PRJ-17 | `Content-Type` differs from canonical signed value | Rejected |
+| PRJ-18 | Body larger than 1 MiB | 413; no unbounded allocation |
+| PRJ-19 | Invalid MAC with nonce N; then valid MAC with N | Valid-MAC request is **not** blocked by pre-claimed N |
+| PRJ-20 | Same nonce N from Client A and Client B | Independent under verified-client scope |
+| PRJ-21 | Same nonce N under K1 and K2 of Client A | Second rejected under client scope |
+| PRJ-22 | 24 concurrent reservations for same client/nonce | Exact one reservation succeeds |
+| PRJ-23 | Two app processes, identical signed request | At most one authn PASS per consistency guarantee |
+| PRJ-24 | Nonce store timeout/unavailable | 503/fail closed; controller not invoked |
+| PRJ-25 | Redis key lost before timestamp expires | Test flags violation; fix TTL/eviction |
+| PRJ-26 | Unknown/revoked key | 401, no key fallback |
+| PRJ-27 | Revoked client despite `ACTIVE` key | Rejected at client-level gate |
+| PRJ-28 | Valid HMAC lacking `TRANSFER_CREATE` | **403**, transfer not created |
+| PRJ-29 | Valid HMAC accessing another tenant | 403/404 per resource policy |
+| PRJ-30 | HTTP/2 lowercase security headers | Contract still works on canonical names |
+| PRJ-31 | Gateway rewrites signed path/body | Rejected or verified at trusted target; never disable signing |
+| PRJ-32 | Gateway retries signed POST | Replay blocked; no duplicate side effects |
+| PRJ-33 | Client retries logical operation with fresh nonce | Idempotency returns original outcome, no duplicate |
+| PRJ-34 | Two verifiers both reserve for one request | Test catches architectural double reservation |
+| PRJ-35 | Client disconnects after Redis reserve | Never delete nonce to permit old request replay |
+| PRJ-36 | Logs/metrics checked with sentinel nonce/secret | Redaction PASS, zero leakage |
+| PRJ-37 | Misconfigured Spring Security chain matcher/`permitAll` | Test proves protected routes cannot be bypassed |
+| PRJ-38 | Redis failover/eviction in staging | Accurately assess consistency guarantees without overclaiming |
 
-**Đối chiếu kết quả:** Một 401 không đủ để xem test security PASS. Ví dụ PRJ-02 chỉ PASS nếu request đầu thực sự được xác thực và nonce reserve, request thứ hai bị `NONCE_REPLAY`; PRJ-26 phải là key policy rejection chứ không phải timestamp ngoài cửa sổ; PRJ-28 phải có HMAC hợp lệ và xác nhận `AuthorizationFilter` từ chối.
+**Result verification:** A `401` alone is insufficient to mark a security test PASS. For instance, PRJ-02 passes only if the first request truly authenticated and reserved the nonce while the second failed with `NONCE_REPLAY`; PRJ-26 must fail due to key policy rather than an expired timestamp; PRJ-28 must have a valid HMAC and prove `AuthorizationFilter` denied access.
 
-## 20. Hướng dẫn nộp bài và tự đánh giá
+## 20. Submission Guide and Self-Evaluation
 
-### 20.1. Hồ sơ bàn giao đề xuất
+### 20.1. Recommended Submission Package
 
-Nhóm học viên có thể nộp:
+Learners may submit:
 
-1. **README của project lab:** Threat model, HMAC wire contract, signed fields, nonce scope, timestamp window, TTL derivation và assumptions.
-2. **Source code:** Client signer, canonicalizer, timestamp validator, Redis nonce store, Spring MVC filter, API demo và configuration.
-3. **Known-answer vectors:** Key test, canonical bytes expected, SHA-256 body digest, HMAC expected được duyệt độc lập.
-4. **Unit test report:** Freshness boundaries, canonical timestamp/nonce binding, strict parser và key state.
-5. **Integration test report:** Redis `SET NX PX`, request đầu/lần replay, body replay wrapper, 401/403/503 và business side effects.
-6. **Distributed test evidence:** Sơ đồ hai app instances, nonce store chung, request IDs và kết quả at-most-one pass.
-7. **Gateway compatibility evidence:** Path/header/body profile, HTTP/1.1 và HTTP/2 nếu lab hỗ trợ, trust boundary.
-8. **Operational checklist:** Monitoring reason codes, Redis outage, clock skew, key revoke/rotate, quota và privacy.
+1. **Lab project README:** Threat model, HMAC wire contract, signed fields, nonce scope, timestamp window, TTL derivation, and assumptions.
+2. **Source code:** Client signer, canonicalizer, timestamp validator, Redis nonce store, Spring MVC filter, demo API, and configuration.
+3. **Known-answer vectors:** Test key, expected canonical bytes, SHA-256 body digest, and independently verified expected HMAC.
+4. **Unit test report:** Freshness boundaries, canonical timestamp/nonce binding, strict parser, and key states.
+5. **Integration test report:** Redis `SET NX PX`, first request vs. replay, body replay wrapper, 401/403/503, and business side effects.
+6. **Distributed test evidence:** Topology of two app instances, shared nonce store, request IDs, and at-most-one pass results.
+7. **Gateway compatibility evidence:** Path/header/body profile, HTTP/1.1 and HTTP/2 if supported, trust boundaries.
+8. **Operational checklist:** Monitoring reason codes, Redis outage, clock skew, key revocation/rotation, quotas, and privacy.
 
-Không đưa **real secrets, signatures còn hiệu lực, raw nonce production hoặc dữ liệu tenant thật** vào hồ sơ nộp.
+Never include **real secrets, live signatures, raw production nonces, or real tenant data** in submissions.
 
-### 20.2. Rubric tự đánh giá
+### 20.2. Self-Evaluation Rubric
 
-| Tiêu chí | Tỷ trọng gợi ý | Mức đạt |
+| Criterion | Suggested Weight | Passing Bar |
 | --- | ---: | --- |
-| Canonical request và signed timestamp/nonce | 20% | Bytes nhất quán, tamper làm MAC fail |
-| Timestamp freshness và test biên | 15% | `Clock` injectable, old/future reject, TTL giải thích được |
-| Redis nonce atomicity và fault handling | 25% | `SET NX` + TTL, multi-instance, fail closed |
-| Spring Security authentication/authorization | 15% | No bypass, chính xác 401/403/503, không side effect sai |
-| Client signer và compatibility gateway | 10% | Nonce CSPRNG, body bytes, proxy/HTTP contract |
-| Security/operations evidence | 15% | Redaction, telemetry, key lifecycle, runbook và tests |
+| Canonical request and signed timestamp/nonce | 20% | Consistent bytes, tampering fails MAC |
+| Timestamp freshness and boundary tests | 15% | Injectable `Clock`, old/future rejected, explainable TTL |
+| Redis nonce atomicity and fault handling | 25% | `SET NX` + TTL, multi-instance, fail closed |
+| Spring Security authentication/authorization | 15% | No bypass, accurate 401/403/503, zero erroneous side effects |
+| Client signer and gateway compatibility | 10% | CSPRNG nonces, exact body bytes, proxy/HTTP contract |
+| Security/operations evidence | 15% | Redaction, telemetry, key lifecycle, runbook, tests |
 
-Tổng **100%**; các tiêu chí chống replay nguyên tử, signature binding và fail-closed nên được xem là **bắt buộc**, không bù bằng điểm documentation.
+Total **100%**; atomic replay prevention, signature binding, and fail-closed behavior are **mandatory** and cannot be offset by documentation scores.
 
-### 20.3. Nâng cấp dành cho người học muốn thử sức
+### 20.3. Optional Extensions for Extra Challenge
 
-- Thêm signed `Idempotency-Key`, tạo unique constraint theo `verifiedClientRef` và operation key, kiểm retry sau lost response.
-- Bổ sung key rotation K1/K2, chứng minh nonce uniqueness **theo client** chứ không theo key ID.
-- Chạy gateway thật HTTP/2→HTTP/1.1 và so canonical target khi rewrite.
-- Thêm `Testcontainers`/CI integration chạy hai app processes với Redis cô lập.
-- Thử Redis failover trong staging và viết báo cáo **những trường hợp không thể bảo đảm tuyệt đối**.
-- Xây dashboard phân biệt `SIGNATURE_INVALID`, `TIMESTAMP_OUT_OF_WINDOW`, `NONCE_REPLAY` và `NONCE_STORE_UNAVAILABLE`.
-- Chuyển phiên bản MVC sang WebFlux với `ReactiveSecurityContextHolder`, non-blocking Redis và body lifecycle.
+- Add signed `Idempotency-Key`, enforce a unique constraint on `verifiedClientRef` + operation key, and test retries after lost responses.
+- Add K1/K2 key rotation, proving nonce uniqueness **per client** rather than per key ID.
+- Run a real HTTP/2→HTTP/1.1 gateway and compare canonical targets across rewrites.
+- Add `Testcontainers`/CI integration launching two app processes with isolated Redis.
+- Test Redis failover in staging and document **cases where absolute guarantees cannot hold**.
+- Build a dashboard distinguishing `SIGNATURE_INVALID`, `TIMESTAMP_OUT_OF_WINDOW`, `NONCE_REPLAY`, and `NONCE_STORE_UNAVAILABLE`.
+- Port the MVC solution to WebFlux with `ReactiveSecurityContextHolder`, non-blocking Redis, and proper body lifecycle management.
 
-## 21. Những anti-pattern phải tránh trong lời giải
+## 21. Anti-Patterns to Avoid in Your Solution
 
-| Anti-pattern | Tại sao sai | Thay bằng |
+| Anti-pattern | Why It Is Wrong | Replace With |
 | --- | --- | --- |
-| Nonce không được đưa vào HMAC | Attacker sửa nonce, giữ MAC cũ | Ký nonce và timestamp cùng method/path/body |
-| Chỉ timestamp, không có nonce | Có thể replay nhiều lần trong window | Atomic nonce reservation |
-| Chỉ nonce, không expiry | Store phình vô hạn hoặc eviction sớm | Timestamp window + TTL được chứng minh |
-| `get` rồi `set` trong Redis | Check-then-act race | `SET NX PX` atomic |
-| In-memory nonce map ở mỗi node | Multi-instance replay | Shared consistency domain |
-| Scope nonce theo `keyId` khi policy yêu cầu theo client | Dùng lại nonce sau key rotation | Stable verified clientRef namespace |
-| Reserve nonce trước verify MAC | Attacker chiếm nonce client thật | Verify MAC rồi reserve |
-| Redis timeout thì “cho qua để giữ uptime” | Fail-open tạo replay window | Fail closed/503 |
-| Xóa nonce khi controller trả 500 | Request cũ dùng lại được | Giữ nonce, business idempotency riêng |
-| So MAC bằng vòng lặp short-circuit | Có timing differences | Byte comparison phù hợp |
-| Dùng `LocalDateTime.now()` không timezone | Không rõ UTC/clock skew | `Clock` + `Instant` UTC |
-| Sinh nonce bằng counter/timestamp đơn thuần | Collision/đoán được hoặc reset | CSPRNG đủ entropy |
-| Hash JSON sau deserialize/serialize | Bytes body có thể đổi | Hash raw body bytes |
-| Tin `X-Original-URI` client tự khai | Canonical target spoofing | Trusted ingress rewrite contract |
-| Ghi signature/nonce vào logs | Rò credential hoặc dữ liệu nhạy cảm | Redacted reason codes, opaque IDs |
-| Coi HMAC đúng là được phép mọi route | BOLA/cross-tenant | Authorization riêng từ registry |
+| Nonce excluded from HMAC | Attacker swaps nonce while keeping old MAC | Sign both nonce and timestamp with method/path/body |
+| Timestamp only, no nonce | Unlimited replays within window | Atomic nonce reservation |
+| Nonce only, no expiry | Unbounded store growth or premature eviction | Timestamp window + proven TTL |
+| `get` then `set` in Redis | Check-then-act race condition | Atomic `SET NX PX` |
+| Per-node in-memory nonce map | Multi-instance replay | Shared consistency domain |
+| Scope nonce by `keyId` under per-client policy | Nonce reuse across key rotation | Stable `verifiedClientRef` namespace |
+| Reserve nonce before MAC verification | Attacker pre-claims valid client's nonce | Verify MAC first, then reserve |
+| On Redis timeout, "allow through to keep uptime" | Fail-open opens replay window | Fail closed / 503 |
+| Delete nonce when controller returns 500 | Old signed request becomes replayable | Keep nonce; use separate business idempotency |
+| Short-circuit loop MAC comparison | Timing leaks | Appropriate constant-time byte comparison |
+| `LocalDateTime.now()` without timezone | Unclear UTC/clock skew | `Clock` + UTC `Instant` |
+| Counter/timestamp-only nonce generation | Collisions, predictability, or reset bugs | High-entropy CSPRNG |
+| Hash JSON after deserialize/serialize | Body bytes can change | Hash raw body bytes |
+| Trust client-sent `X-Original-URI` | Canonical target spoofing | Trusted ingress rewrite contract |
+| Log signatures/nonces | Credential or sensitive data leak | Redacted reason codes, opaque IDs |
+| Treat valid HMAC as permission for all routes | BOLA/cross-tenant access | Separate registry-backed authorization |
 
-## 22. Checklist cuối dự án
+## 22. Final Project Checklist
 
-1. **Hợp đồng ký cố định:** Method, raw target/query, signed Content-Type, key ID, timestamp, nonce và SHA-256 raw body digest.
-2. **Timestamp/nonce có trong canonical bytes:** Không thể sửa chúng mà giữ MAC cũ.
-3. **Timestamp UTC đến giây:** Strict parsing và `Clock` inject để test cả hai biên.
-4. **Cửa sổ đã công bố:** `maxPast`, `maxFuture`; không nới tự động khi lỗi client.
-5. **Nonce đủ entropy:** 16-byte `SecureRandom`, 32-hex lowercase, format/length bounded.
-6. **Scope tin cậy:** Dùng verified clientRef lấy từ key registry sau MAC, không raw header caller.
-7. **Reserve nguyên tử:** `SET NX` cùng TTL; không `exists` + `insert`, không xóa nonce sau business fail.
-8. **TTL được chứng minh:** Bao phủ tối đa cửa sổ freshness cộng safety margin; test eviction/failover.
-9. **Bảo vệ multi-instance:** Tất cả verifiers dùng một nonce consistency domain, không node-local fallback.
-10. **Fail closed:** Redis/key registry lỗi không tạo Authentication; map dependency error tách credential failures.
-11. **Filter đúng thứ tự:** HMAC/freshness/nonce trước controller; Authentication từ trusted metadata.
-12. **Authorization riêng:** `TRANSFER_CREATE`, tenant/resource ownership; 403 khác 401.
-13. **Body được verify cũng là body được xử lý:** Bounded wrapper, không reserialize JSON.
-14. **Không bỏ qua proxy:** URI rewrite, HTTP versions, duplicate headers và trusted identity assertions.
-15. **Không double reserve:** Gateway/backend rõ điểm authoritative consume nonce.
-16. **Test có baseline:** Lần đầu authenticated, lần sau cùng signed request bị `NONCE_REPLAY`.
-17. **Test key rotation:** Same nonce không “sống lại” qua key version mới của cùng client.
-18. **Test client retry:** Request mới có nonce mới, business idempotency không nhân đôi side effect.
-19. **Telemetry bảo mật:** Reason codes hữu hạn, không raw shared secret/signature/nonce/body.
-20. **Có bằng chứng vận hành:** Monitoring clock/Redis, cleanup, failover, rollback không hạ chuẩn.
+1. **Fixed signing contract:** Method, raw target/query, signed Content-Type, key ID, timestamp, nonce, and SHA-256 raw body digest.
+2. **Timestamp/nonce inside canonical bytes:** Impossible to alter either while keeping the old MAC.
+3. **Whole-second UTC timestamps:** Strict parsing and injectable `Clock` to test both boundaries.
+4. **Published time window:** `maxPast`, `maxFuture`; never auto-widened on client errors.
+5. **High-entropy nonces:** 16-byte `SecureRandom`, 32 lowercase hex chars, format/length bounded.
+6. **Trusted scope:** Verified `clientRef` from key registry post-MAC, never raw caller headers.
+7. **Atomic reservation:** `SET NX` with TTL; no `exists` + `insert`, never delete nonces after business failure.
+8. **Proven TTL:** Covers full freshness window plus safety margin; eviction/failover tested.
+9. **Multi-instance protection:** All verifiers share one nonce consistency domain, no node-local fallback.
+10. **Fail closed:** Redis/key registry errors never create `Authentication`; map dependency failures separately from credential failures.
+11. **Proper filter order:** HMAC/freshness/nonce before controller; `Authentication` built from trusted metadata.
+12. **Separate authorization:** `TRANSFER_CREATE`, tenant/resource ownership; 403 distinct from 401.
+13. **Verified body equals processed body:** Bounded wrapper, no JSON re-serialization.
+14. **Proxy coverage:** URI rewrites, HTTP versions, duplicate headers, and trusted identity assertions tested.
+15. **No double reservation:** Gateway/backend clearly designate one authoritative nonce consumer.
+16. **Baseline test:** First attempt authenticates, repeat of exact same signed request fails `NONCE_REPLAY`.
+17. **Key rotation test:** Same nonce cannot be revived under a new key version of the same client.
+18. **Client retry test:** New request uses new nonce; business idempotency avoids duplicate side effects.
+19. **Secure telemetry:** Finite reason codes, no raw shared secrets/signatures/nonces/bodies.
+20. **Operational evidence:** Clock/Redis monitoring, cleanup, failover, and rollbacks that never lower security standards.
 
-**Kết luận thực hành:** Thêm timestamp và nonce vào HMAC không phải chỉ bổ sung hai headers. Người học cần **ký hai giá trị này trong canonical bytes, xác minh cửa sổ thời gian bằng đồng hồ server, tiêu thụ nonce atomically trên tất cả verifiers, không fail open khi store lỗi và giữ nguyên kiểm quyền nghiệp vụ**. Một bài làm đạt yêu cầu phải tái hiện được request hợp lệ, replay tuần tự, replay đồng thời nhiều instance, Redis outage, key rotation và retry nghiệp vụ — đồng thời chứng minh **request bị từ chối không tạo business side effect**. Đó là ranh giới giữa một ví dụ HMAC “có chữ ký đúng” và một hệ thống xác thực HTTP có khả năng chống replay được kiểm chứng.
+**Hands-on conclusion:** Adding timestamp and nonce to HMAC is not merely appending two headers. You must **sign both values inside canonical bytes, verify the time window against the server clock, consume nonces atomically across all verifiers, never fail open on store errors, and enforce business authorization independently**. A passing submission reproduces valid requests, sequential replays, multi-instance concurrent replays, Redis outages, key rotation, and business retries—while proving **rejected requests trigger zero business side effects**. That is the line between an HMAC demo that "produces a valid signature" and an HTTP authentication system with verified replay protection.

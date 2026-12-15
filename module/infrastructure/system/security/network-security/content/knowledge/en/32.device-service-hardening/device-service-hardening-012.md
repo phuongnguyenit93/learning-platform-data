@@ -1,148 +1,148 @@
-# Firmware signing và kiểm tra nguồn cập nhật
+# Firmware Signing and Update Source Verification
 
-Firmware của router, switch, firewall, thiết bị VPN, access point và các thiết bị mạng khác là phần mềm chạy với đặc quyền rất cao: nó có thể điều khiển luồng dữ liệu, cấu hình mạng, chức năng xác thực và khả năng quản trị từ xa. Một bản cập nhật bị thay thế, giả mạo hoặc cài nhầm có thể làm gián đoạn dịch vụ, tạo cửa hậu, làm rò rỉ dữ liệu hoặc khiến thiết bị không thể khởi động. Vì vậy, hardening thiết bị mạng phải bao gồm **xác minh chữ ký firmware** và **kiểm tra nguồn phát hành bản cập nhật**, bên cạnh phân quyền quản trị và cấu hình mạng an toàn.
+Firmware on routers, switches, firewalls, VPN appliances, access points, and other network devices runs with very high privileges: it can control data flows, network configuration, authentication functions, and remote management. A substituted, forged, or misinstalled update can disrupt services, plant backdoors, leak data, or prevent the device from booting. Therefore, network device hardening must include **firmware signature verification** and **update source verification**, alongside administrative authorization and secure network configuration.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của chữ ký số, hàm băm, kênh tải HTTPS và chuỗi tin cậy trong việc phân phối firmware.
-- Phân biệt xác thực **ai phát hành** với kiểm tra **tệp có bị thay đổi**; nhận diện giới hạn của mỗi cơ chế.
-- Mô tả cách thiết bị xác minh firmware trước khi cài đặt hoặc khởi động, bao gồm Secure Boot và chống hạ cấp phiên bản.
-- Thiết lập quy trình kiểm tra nguồn, mẫu thiết bị, chữ ký, tính tương thích và kế hoạch khôi phục trước khi cập nhật.
-- Xử lý tình huống chữ ký không hợp lệ, khóa ký bị thu hồi, nguồn cập nhật đáng ngờ và lỗi nâng cấp trong môi trường vận hành mạng.
+- Explain the roles of digital signatures, cryptographic hashes, HTTPS download channels, and chains of trust in firmware distribution.
+- Distinguish verifying **who published** a file from verifying **whether a file was altered**; recognize the limitations of each mechanism.
+- Describe how devices verify firmware before installation or boot, including Secure Boot and version downgrade protection.
+- Establish a process to verify sources, device models, signatures, compatibility, and recovery plans prior to updating.
+- Handle invalid signatures, revoked signing keys, suspicious update sources, and upgrade failures in network operations.
 
-## 2. Vì sao cập nhật firmware là điểm nhạy cảm về bảo mật?
+## 2. Why Are Firmware Updates Security-Sensitive?
 
-Firmware có thể chứa hệ điều hành nhúng, kernel, bootloader, trình điều khiển, giao diện quản trị, dịch vụ mạng và các thành phần khởi động. Một kẻ tấn công tìm cách đưa mã độc vào thiết bị có thể lợi dụng:
+Firmware may contain the embedded OS, kernel, bootloader, drivers, management interface, network services, and boot components. An attacker seeking to implant malicious code into a device can exploit:
 
-| Rủi ro | Ví dụ đối với thiết bị mạng | Kiểm soát cần có |
+| Risk | Example for Network Devices | Required Control |
 | --- | --- | --- |
-| Giả mạo bản cập nhật | Một trang web mạo danh nhà sản xuất phát tán tệp firmware đã sửa | Xác minh nguồn chính thức và chữ ký số dựa trên khóa đã tin cậy |
-| Thay tệp trên đường truyền hoặc máy chủ phân phối | Máy chủ mirror/CDN bị xâm nhập, trả về tệp không đúng | Xác minh chữ ký gói và digest trong metadata đã ký |
-| Hạ cấp (rollback/downgrade) | Kẻ tấn công đưa bản cũ có lỗ hổng trở lại thiết bị | Chính sách phiên bản tối thiểu, bộ đếm chống rollback hoặc metadata phiên bản |
-| Cài sai dòng thiết bị | Firmware cho model hoặc revision phần cứng khác bị đưa vào switch | Ràng buộc model, hardware revision, vùng/kênh và điều kiện tương thích |
-| Chiếm quyền kênh quản trị | Tài khoản quản trị bị dùng để cài gói từ nguồn không được duyệt | MFA, RBAC, ghi log, phê duyệt thay đổi và kiểm soát đường cập nhật |
-| Lạm dụng khóa ký hợp lệ | Khóa ký của nhà cung cấp bị đánh cắp để ký firmware độc hại | Bảo vệ khóa, thu hồi và xoay khóa, cơ chế phục hồi chuỗi tin cậy |
+| Spoofed updates | A website impersonating the vendor distributes modified firmware files | Verify official sources and digital signatures against trusted keys |
+| In-transit or distribution-server tampering | A compromised mirror/CDN serves an incorrect file | Verify package signature and digest inside signed metadata |
+| Downgrade (rollback) | An attacker loads an older vulnerable version back onto the device | Minimum-version policies, anti-rollback counters, or version metadata |
+| Installing wrong hardware line | Firmware for another model or hardware revision is loaded onto a switch | Bind model, hardware revision, region/channel, and compatibility rules |
+| Hijacked management channel | A compromised admin account installs a package from an unapproved source | MFA, RBAC, logging, change approval, and update-path controls |
+| Abuse of legitimate signing keys | Vendor's signing key is stolen to sign malicious firmware | Key protection, revocation and rotation, trust-chain recovery mechanisms |
 
-Cần tách hai câu hỏi: **Bản firmware này có xuất phát từ bên được phép phát hành không?** và **Bản firmware này có phù hợp, an toàn để triển khai trên thiết bị hiện tại không?** Chữ ký số chủ yếu giúp trả lời câu hỏi đầu tiên; câu hỏi thứ hai còn cần kiểm tra bản phát hành, cấu hình, tương thích, nguy cơ bảo mật và khả năng phục hồi.
+Separate two questions: **Did this firmware come from an authorized publisher?** and **Is this firmware appropriate and safe to deploy on the current device?** Digital signatures primarily answer the first question; the second also requires checking release notes, configurations, compatibility, security exposure, and recoverability.
 
-## 3. Cơ chế firmware signing
+## 3. Firmware Signing Mechanisms
 
-### 3.1. Hash, chữ ký số và HTTPS khác nhau thế nào?
+### 3.1. How Do Hashes, Digital Signatures, and HTTPS Differ?
 
-- **Hash mật mã (digest)** như SHA-256 tạo một giá trị đại diện cho nội dung. Thay đổi một bit thường làm giá trị hash thay đổi mạnh. Hash giúp phát hiện tệp sai khác so với giá trị tham chiếu, nhưng **không tự xác nhận ai cung cấp giá trị tham chiếu**.
-- **Chữ ký số (digital signature)** sử dụng khóa riêng của bên phát hành để ký trực tiếp dữ liệu hoặc hash/metadata mô tả dữ liệu. Thiết bị dùng khóa công khai tin cậy để kiểm tra chữ ký. Nếu xác minh thành công, dữ liệu được xác thực theo danh tính/quyền của khóa ký tương ứng và không bị thay đổi sau khi ký.
-- **HTTPS/TLS** giúp xác thực máy chủ theo cơ chế chứng chỉ và bảo vệ dữ liệu đang truyền. TLS không thay thế xác minh chữ ký gói firmware: tệp trên một máy chủ được truy cập qua HTTPS vẫn có thể là tệp sai, bản cũ hoặc nội dung đã bị sửa trước khi tải.
-- **Mã hóa** che giấu nội dung với người không có khóa giải mã; mã hóa firmware không mặc nhiên chứng minh firmware được phát hành hợp lệ.
+- **Cryptographic hash (digest)** such as SHA-256 produces a value representing file contents. Changing a single bit typically changes the hash drastically. Hashes detect differences from a reference value, yet **cannot by themselves verify who supplied the reference value**.
+- **Digital signature** uses the publisher's private key to sign data directly or sign a hash/metadata describing the data. The device uses a trusted public key to verify the signature. Upon success, the data is authenticated to the identity/authority of that signing key and confirmed unmodified since signing.
+- **HTTPS/TLS** authenticates servers using certificates and protects data in transit. TLS does not replace firmware package signature checks: a file downloaded over HTTPS from a server can still be the wrong file, an outdated release, or altered prior to upload.
+- **Encryption** conceals contents from anyone lacking the decryption key; encrypting firmware does not automatically prove the firmware was validly published.
 
-Ví dụ: Nếu nhà cung cấp công bố tệp firmware và chuỗi SHA-256 trên cùng một trang web bị kẻ tấn công kiểm soát, kẻ đó có thể thay **cả tệp lẫn chuỗi hash**. Hash lúc này vẫn khớp. Xác minh chữ ký bằng khóa đã được thiết bị hoặc tổ chức tin cậy **từ trước và qua kênh độc lập** mới tạo thêm rào cản xác thực nguồn phát hành.
+Example: If a vendor publishes a firmware file and its SHA-256 string on the same website and an attacker compromises that server, the attacker can replace **both the file and the hash string**. The hash still matches. Verifying a signature with a key trusted by the device or organization **in advance and via an independent channel** adds an authoritative publisher-verification barrier.
 
-### 3.2. Luồng ký và xác minh
+### 3.2. Signing and Verification Flow
 
 ~~~text
-NHÀ CUNG CẤP
-  Mã nguồn / quy trình build được kiểm soát
+VENDOR
+  Controlled source code / build pipeline
              |
              v
          firmware.bin
              |
              v
-  Tạo metadata: model, revision, phiên bản, hash, chính sách
+  Generate metadata: model, revision, version, hash, policy
              |
              v
-  Ký metadata hoặc gói bằng khóa riêng được bảo vệ
+  Sign metadata or package with protected private key
              |
              v
-  Phát hành firmware + metadata + chữ ký qua kênh phân phối
+  Publish firmware + metadata + signature via distribution channel
              |
              v
-THIẾT BỊ / HỆ THỐNG QUẢN TRỊ CẬP NHẬT
-  1. Có khóa công khai/gốc tin cậy được cấp trước?
-  2. Chữ ký metadata/gói có hợp lệ?
-  3. Hash của firmware có khớp nội dung đã ký?
-  4. Model, revision, phiên bản và chính sách có phù hợp?
-  5. Có đủ điều kiện cài đặt và khởi động?
+DEVICE / UPDATE MANAGEMENT SYSTEM
+  1. Is a pre-provisioned trusted public key/root available?
+  2. Is the metadata/package signature valid?
+  3. Does firmware hash match the signed content?
+  4. Do model, revision, version, and policy align?
+  5. Are install and boot preconditions met?
              |
-       Có tất cả -> Cho phép cập nhật
-       Sai bất kỳ -> Từ chối, ghi log, điều tra
+       All pass -> Allow update
+       Any fails -> Reject, log, investigate
 ~~~
 
-Có hai cách triển khai thường gặp: nhà cung cấp **ký trực tiếp tệp firmware**, hoặc **ký manifest/metadata** chứa hash của tệp firmware. Với phương án thứ hai, phải kiểm tra **cả chữ ký manifest lẫn hash của firmware**. Chỉ kiểm tra một trong hai là chưa đủ.
+Two common patterns exist: the vendor **signs the firmware file directly**, or **signs a manifest/metadata** containing the firmware file's hash. In the second approach, you must verify **both the manifest signature and the firmware hash**. Checking only one of the two is insufficient.
 
-### 3.3. Một manifest cần ràng buộc những gì?
+### 3.3. What Should a Manifest Bind?
 
-Bên cạnh digest của image, metadata có thể mang những thông tin sau:
+Alongside the image digest, metadata may carry:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Product/model và hardware revision | Ngăn firmware của thiết bị khác được chấp nhận |
-| Firmware version và release channel | Xác định phiên bản và kênh phát hành cho phép, ví dụ stable |
-| SHA-256 của image và kích thước tệp | Phát hiện sai khác hoặc tải không đủ nội dung |
-| Phiên bản tối thiểu / rollback index | Chặn nâng cấp hoặc hạ cấp không đáp ứng chính sách |
-| Signing key ID, thuật toán, chữ ký | Xác định khóa được dùng để xác minh metadata |
-| Thông tin hiệu lực / thời điểm phát hành | Hỗ trợ phát hiện metadata cũ hoặc đã hết hiệu lực |
-| Dependency và yêu cầu bootloader | Kiểm tra điều kiện triển khai trước khi ghi flash |
+| Product/model and hardware revision | Prevents firmware for another device from being accepted |
+| Firmware version and release channel | Identifies the exact version and permitted release track (e.g., stable) |
+| Image SHA-256 and file size | Detects corruption or incomplete downloads |
+| Minimum version / rollback index | Blocks upgrades or downgrades violating policy |
+| Signing key ID, algorithm, signature | Identifies which key verifies the metadata |
+| Validity info / release timestamp | Helps detect stale or expired metadata |
+| Dependencies and bootloader requirements | Verifies deployment prerequisites before flashing |
 
-Cú pháp manifest thực tế phụ thuộc nhà cung cấp; không có một định dạng hay một câu lệnh kiểm tra chung cho mọi router, firewall và access point. Hãy sử dụng cơ chế xác minh do nhà sản xuất tài liệu hóa, đặc biệt khi thiết bị dùng định dạng image riêng, nhiều chữ ký hoặc certificate chain.
+Actual manifest syntax is vendor-specific; there is no single format or universal verification command for all routers, firewalls, and access points. Always use the verification mechanism documented by the manufacturer, especially when devices use proprietary image formats, multiple signatures, or certificate chains.
 
-## 4. Gốc tin cậy, Secure Boot và chống rollback
+## 4. Root of Trust, Secure Boot, and Anti-Rollback
 
-### 4.1. Khóa công khai đáng tin đến từ đâu?
+### 4.1. Where Do Trusted Public Keys Come From?
 
-Chữ ký số chỉ có giá trị khi **khóa công khai được xác minh là thuộc bên phát hành có thẩm quyền**. Nếu kẻ tấn công cung cấp cả firmware độc hại, chữ ký và khóa công khai do chính họ tạo ra, phép kiểm tra toán học vẫn có thể báo thành công nhưng không chứng minh nguồn phát hành là chính hãng.
+Digital signatures are only trustworthy when **the public key is verified to belong to an authorized publisher**. If an attacker supplies malicious firmware, a signature, and their own generated public key, the math may pass without proving authenticity.
 
-Các cách thiết lập gốc tin cậy gồm:
+Ways to establish a root of trust include:
 
-- Khóa công khai hoặc hash của khóa được đưa vào ROM, OTP/eFuse, phần cứng bảo mật hoặc bộ nạp khởi động tin cậy khi sản xuất.
-- Chứng chỉ/khóa phát hành được quản trị tập trung, cài đặt qua quy trình có xác thực và kiểm soát thay đổi.
-- Chuỗi chứng chỉ được kiểm tra đến một gốc tin cậy đã biết, kèm chính sách mục đích sử dụng, thời hạn và trạng thái khóa nếu hệ thống hỗ trợ.
-- Khi xoay khóa, khóa mới được ủy quyền bằng khóa/metadata đang tin cậy hoặc qua quy trình phục hồi được kiểm soát. Không tự động tin khóa mới chỉ vì nó nằm cùng tệp tải về.
+- Public keys or key hashes provisioned into ROM, OTP/eFuse, hardware security modules, or a trusted bootloader at manufacture.
+- Publisher certificates/keys centrally managed and installed via authenticated, change-controlled workflows.
+- Certificate chains validated to a known trust anchor, including key usage policies, expiration, and revocation status where supported.
+- During key rotation, authorizing new keys using currently trusted keys/metadata or a controlled recovery workflow. Never automatically trust a new key just because it came alongside the downloaded file.
 
-Khóa riêng dùng để ký cần được giới hạn quyền truy cập, bảo vệ bằng HSM hoặc cơ chế tương đương nếu phù hợp, có quy trình phê duyệt phát hành và nhật ký kiểm toán. Thiết bị nhận bản cập nhật chỉ cần **khóa công khai** để xác minh; tuyệt đối không phân phối khóa riêng cùng firmware.
+Private signing keys require strict access controls, HSM protection or equivalent where appropriate, release approvals, and audit trails. Devices receiving updates need only the **public key** to verify; never distribute private keys with firmware.
 
-### 4.2. Cập nhật đã ký và Secure Boot
+### 4.2. Signed Updates and Secure Boot
 
-**Signed update** kiểm tra tính hợp lệ của bản cập nhật tại thời điểm nhận/cài. **Secure Boot** xác minh các thành phần trong chuỗi khởi động, ví dụ ROM tin cậy → bootloader → kernel → firmware/system image, trước khi chuyển quyền thực thi. Hai cơ chế bổ trợ nhau:
+**Signed updates** validate update packages at receipt/installation time. **Secure Boot** verifies components along the boot chain—for example, trusted ROM → bootloader → kernel → firmware/system image—before transferring execution control. The two complement each other:
 
-1. Bộ nạp ban đầu dựa trên gốc tin cậy không dễ bị thay đổi.
-2. Mỗi giai đoạn chỉ tải thành phần tiếp theo nếu đáp ứng chính sách chữ ký hoặc đo lường tin cậy.
-3. Firmware được cài vào vùng lưu trữ và có thể được xác minh lại trong quá trình khởi động.
-4. Nếu xác minh thất bại, thiết bị chuyển sang chế độ cứu hộ được bảo vệ hoặc từ chối khởi động thành phần không tin cậy.
+1. The initial loader anchored in the root of trust cannot be easily altered.
+2. Each stage loads the next component only if it meets signature policies or trusted measurements.
+3. Firmware is written to storage and can be re-verified during boot.
+4. If verification fails, the device enters a protected recovery mode or refuses to boot the untrusted component.
 
-Không phải thiết bị nào cũng hỗ trợ Secure Boot, và tên tính năng có thể khác nhau. Cần kiểm tra khả năng thực tế của từng model trong tài liệu nhà sản xuất.
+Not every device supports Secure Boot, and feature names vary. Verify actual capabilities per model in manufacturer documentation.
 
-### 4.3. Chống hạ cấp phiên bản
+### 4.3. Version Downgrade Protection
 
-Một bản firmware cũ vẫn có thể mang **chữ ký hợp lệ** nhưng chứa lỗ hổng đã được vá. Chống rollback bảo đảm thiết bị không chấp nhận image có chỉ số bảo mật thấp hơn mức đã được ghi nhận, ngoại trừ quy trình phục hồi được kiểm soát.
+An older firmware image can still carry a **valid signature** while containing patched vulnerabilities. Anti-rollback ensures devices reject images carrying a lower security index than recorded, outside controlled recovery workflows.
 
-Các cách triển khai gồm **security version/rollback index**, bộ đếm tăng đơn điệu lưu trong phần cứng, hoặc metadata phiên bản có chữ ký và chính sách không cho phép quay về bản cũ. Cần phân biệt phiên bản hiển thị của sản phẩm với *security version*: một số nhà cung cấp cho phép quay lại bản chức năng cũ nhưng không được hạ thấp mức bảo mật tối thiểu.
+Implementations include a **security version/rollback index**, monotonic hardware counters, or signed version metadata paired with downgrade-blocking policies. Distinguish product marketing/display versions from *security versions*: some vendors permit reverting functional releases while forbidding lowering the minimum security level.
 
-**Lưu ý vận hành:** cơ chế chống rollback có thể khiến bản backup firmware cũ không còn khởi động được. Phải kiểm tra chính sách này **trước khi** lên kế hoạch rollback hoặc chuyển đổi giữa hai phân vùng A/B.
+**Operational note:** anti-rollback mechanisms can prevent old firmware backups from booting. Check this policy **before** planning rollbacks or switching between A/B partitions.
 
-## 5. Kiểm tra nguồn bản cập nhật
+## 5. Verifying Update Sources
 
-Nguồn tải hợp lệ là một mắt xích độc lập với chữ ký. Trong mạng doanh nghiệp, cần có danh sách kênh được phép và quy trình phê duyệt bản phát hành.
+Valid download sources form an independent link alongside signatures. Enterprise networks need an allowlist of approved channels and release approval processes.
 
-1. **Bắt đầu từ cổng hỗ trợ chính thức** của hãng, hệ thống cập nhật tích hợp trong thiết bị hoặc kênh đối tác được hãng xác nhận. Không dựa vào tên file, logo, quảng cáo tìm kiếm hoặc đường link trong email để kết luận nguồn hợp lệ.
-2. **Đối chiếu domain và kết nối TLS**: kiểm tra đúng tên miền, không bỏ qua lỗi chứng chỉ, không thay đổi cài đặt tin cậy chỉ để tải được. CDN hoặc mirror có thể được phép, nhưng phải được nhà sản xuất chỉ định; HTTPS chỉ là một lớp kiểm soát.
-3. **Đối chiếu advisory, release notes và mã sản phẩm**: model, revision, vùng địa lý, bootloader tối thiểu, đường nâng cấp hỗ trợ, tính tương thích HA/cluster, giấy phép và trạng thái còn hỗ trợ (EOL/EOS).
-4. **Lấy chữ ký và metadata theo hướng dẫn chính thức**: dùng khóa công khai/chứng chỉ đã được xác thực trước; xác minh chữ ký và hash trước khi cho phép image được cài.
-5. **Kiểm tra tính mới và chính sách**: phiên bản đã phê duyệt, thông tin về bản bị thu hồi, thời hạn metadata nếu có, chống rollback và yêu cầu cập nhật theo từng bước.
-6. **Ghi nhận bằng chứng**: URL nguồn, thời điểm tải, mã image, hash đã tính, kết quả kiểm tra chữ ký, phiên bản đích, thiết bị đích và người phê duyệt.
+1. **Start from the vendor's official support portal**, built-in device update systems, or vendor-confirmed partner channels. Never rely on filenames, logos, search ads, or emailed links to deem a source legitimate.
+2. **Verify domains and TLS connections:** confirm exact domain names, never bypass certificate errors, and avoid altering trust settings just to download. CDNs or mirrors may be permitted if explicitly designated by the manufacturer; HTTPS is only one control layer.
+3. **Cross-check advisories, release notes, and product SKUs:** model, hardware revision, geographic region, minimum bootloader, supported upgrade paths, HA/cluster compatibility, licensing, and support status (EOL/EOS).
+4. **Retrieve signatures and metadata per official instructions:** use previously authenticated public keys/certificates; verify signatures and hashes before allowing image installation.
+5. **Check freshness and policy:** approved version, revocation notices, metadata expiration if present, anti-rollback, and step-upgrade prerequisites.
+6. **Record evidence:** source URL, download timestamp, image identifier, computed hash, signature verification result, target version, target devices, and approver.
 
-Đối với thiết bị chỉ có giao diện cập nhật tự động, cần xác định nó **tự kiểm tra chữ ký hay chỉ kiểm tra TLS/checksum**. Đừng ghi trong biên bản rằng “đã xác minh chữ ký” khi tài liệu thiết bị hoặc log không cho biết điều đó. Nếu hãng không cung cấp chữ ký/khả năng xác minh độc lập, hãy áp dụng kiểm soát bù trừ (kênh chính thức, quyền truy cập giới hạn, staging, hash từ kênh đáng tin, backup) và ghi rõ giới hạn xác thực nguồn.
+For appliances offering only automatic update UIs, verify whether they **verify signatures or merely TLS/checksums**. Never record “signature verified” in reports if device docs or logs do not confirm it. Where a vendor offers no signatures or independent verification, apply compensating controls (official channels, restricted access, staging, hashes from trusted channels, backups) and explicitly document verification limits.
 
-## 6. Thực hành trong phòng lab: kiểm tra manifest có chữ ký
+## 6. Lab Practice: Verifying a Signed Manifest
 
-Ví dụ sau mô phỏng phương án **ký tệp SHA256SUMS** chứa digest của firmware. Dùng OpenSSL và công cụ sha256sum trên hệ thống có sẵn các lệnh đó. Tệp mẫu là nội dung thử nghiệm, không phải firmware có thể flash lên thiết bị thật.
+The example below simulates **signing a SHA256SUMS file** containing firmware digests. Run with OpenSSL and `sha256sum` on systems providing them. Sample files contain test data, not firmware flashable onto real devices.
 
 ~~~bash
-# 1. Tạo tệp giả lập và danh sách hash
+# 1. Create a simulated file and hash list
 printf 'firmware-lab-v1\n' > firmware-lab.bin
 sha256sum firmware-lab.bin > SHA256SUMS
 
-# 2. Phía nhà phát hành (lab): tạo cặp khóa và ký danh sách hash
+# 2. Publisher side (lab): generate key pair and sign the hash list
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 \
   -out lab-signing-private.pem
 openssl pkey -in lab-signing-private.pem -pubout \
@@ -150,130 +150,129 @@ openssl pkey -in lab-signing-private.pem -pubout \
 openssl dgst -sha256 -sign lab-signing-private.pem \
   -out SHA256SUMS.sig SHA256SUMS
 
-# 3. Phía nhận: xác minh chữ ký bằng khóa công khai đã tin cậy
+# 3. Receiver side: verify signature using trusted public key
 openssl dgst -sha256 -verify lab-signing-public.pem \
   -signature SHA256SUMS.sig SHA256SUMS
 
-# 4. Chỉ sau khi chữ ký hợp lệ, xác minh nội dung tệp firmware
+# 4. Only after signature passes, verify firmware file contents
 sha256sum -c SHA256SUMS
 ~~~
 
-Khi mọi thứ hợp lệ, lệnh xác minh chữ ký thường in **Verified OK**, và lệnh kiểm tra digest in **firmware-lab.bin: OK**. Thử sửa một byte trong tệp firmware rồi chạy lại bước 4: kiểm tra hash sẽ thất bại. Thử sửa nội dung SHA256SUMS rồi chạy lại bước 3: chữ ký sẽ thất bại.
+When everything is valid, signature verification normally prints **Verified OK**, and digest verification prints **firmware-lab.bin: OK**. Modify one byte in the firmware file and rerun step 4: hash verification fails. Modify SHA256SUMS and rerun step 3: signature verification fails.
 
-**Điều kiện quan trọng:** khóa công khai được tạo tại bước 2 chỉ được tin cậy **trong lab này**. Trong thực tế, người nhận phải có khóa/chứng chỉ của nhà cung cấp đã xác thực qua một gốc tin cậy độc lập. Nhận file khóa công khai từ chính máy chủ đáng ngờ rồi xác minh tệp do máy chủ đó cung cấp không tạo ra bằng chứng về tính chính hãng. Lab dùng RSA/SHA-256 để minh họa; hệ thống thực tế cần tuân thủ thuật toán và định dạng chữ ký do hãng hỗ trợ, ưu tiên bộ thuật toán hiện đại với chính sách khóa phù hợp.
+**Critical condition:** the public key generated in step 2 is trusted **only within this lab**. In reality, receivers must possess the vendor's key/certificate pre-authenticated via an independent root of trust. Fetching a public key from the same untrusted server and verifying files from that server yields zero proof of authenticity. This lab uses RSA/SHA-256 for illustration; real systems must follow vendor-supported signature algorithms and formats, preferring modern algorithms and appropriate key policies.
 
-Quy trình của hệ thống triển khai còn phải kiểm tra **model, hardware revision, version, chính sách chống rollback và nguồn phát hành**. Ví dụ lab chỉ minh họa tính liên kết giữa chữ ký và hash, chưa cung cấp cơ chế đó.
+Deployment pipelines must also check **model, hardware revision, version, anti-rollback policies, and publisher origin**. This lab example demonstrates binding signatures to hashes without implementing those extra checks.
 
-### 6.1. Quy tắc khi chạy công cụ kiểm tra
+### 6.1. Rules When Running Verification Tools
 
-- Luôn kiểm tra **exit code** của lệnh, không chỉ dò một chuỗi trong output; ngừng quy trình khi chữ ký hoặc hash sai.
-- Tính hash trên **đúng tệp sẽ được cài đặt**. Nếu tệp đã được sao chép sang kho triển khai, xác minh lại tại điểm nhận/điểm triển khai khi cần.
-- Không tự tạo lại SHA256SUMS từ file vừa tải rồi coi đó là đối chiếu độc lập; giá trị tham chiếu phải nằm trong metadata đã được xác thực.
-- Không tin chuỗi MD5/SHA-1 làm bằng chứng bảo mật hiện đại khi cơ chế SHA-256 hoặc chữ ký mạnh hơn có sẵn.
-- Nếu dùng công cụ tự động đọc manifest, phải giới hạn đường dẫn, tên tệp, kích thước và quyền ghi; dữ liệu trong manifest vẫn là đầu vào cần xử lý an toàn.
-- Không suy diễn “Verified OK” thành “firmware không có mã độc”: phép kiểm tra chỉ xác nhận sự phù hợp với khóa và nội dung đã ký.
+- Always check command **exit codes**, not just strings in output; halt workflows if signatures or hashes fail.
+- Compute hashes on the **exact file about to be installed**. If copied to a deployment repository, re-verify at receipt/deployment points as needed.
+- Never regenerate `SHA256SUMS` from a freshly downloaded file and treat it as an independent check; reference values must come from authenticated metadata.
+- Do not trust MD5/SHA-1 strings as modern security proof when SHA-256 or stronger signatures exist.
+- If automating manifest parsing, constrain paths, filenames, file sizes, and write permissions; manifest contents remain untrusted input requiring safe handling.
+- Never equate “Verified OK” with “malware-free firmware”: verification confirms only alignment with the signing key and signed content.
 
-## 7. Quy trình cập nhật an toàn cho hạ tầng mạng
+## 7. Safe Update Process for Network Infrastructure
 
-### Giai đoạn A — Chuẩn bị và đánh giá
+### Phase A — Preparation and Assessment
 
-1. **Lập danh sách mục tiêu:** tên thiết bị, role, model, hardware revision, serial/asset ID, phiên bản đang chạy, phân vùng khởi động, vị trí và mức độ quan trọng.
-2. **Xác định lý do cập nhật:** lỗ hổng cần vá, bản khuyến nghị từ hãng, tương thích với controller hoặc yêu cầu kỹ thuật đã được kiểm chứng. Đọc release notes, advisory và các lỗi đã biết.
-3. **Kiểm tra đường nâng cấp:** có yêu cầu bản trung gian hay bootloader mới không, tính tương thích với cấu hình VPN, routing, ACL, HA, stack và license ra sao.
-4. **Xác định nguồn chính thức và bằng chứng xác thực:** URL/kênh được phê duyệt, chứng chỉ hoặc public key tin cậy, chữ ký/manifest, hash, model và version dự kiến.
-5. **Lập kế hoạch khôi phục:** backup cấu hình và dữ liệu quan trọng; xác minh có thể khôi phục backup. Kiểm tra HA/failover, nguồn điện, flash trống, kênh quản trị ngoài băng và mức rollback được Secure Boot cho phép.
+1. **List targets:** device names, roles, models, hardware revisions, serials/asset IDs, running versions, boot partitions, locations, and criticality.
+2. **Confirm update rationale:** vulnerability patch, vendor recommendation, controller compatibility, or verified technical requirement. Read release notes, advisories, and known caveats.
+3. **Verify upgrade path:** whether intermediate releases or new bootloaders are needed, and compatibility with VPN, routing, ACLs, HA, stacks, and licenses.
+4. **Confirm official source and auth evidence:** approved URLs/channels, trusted certificates or public keys, signatures/manifests, hashes, target models, and versions.
+5. **Prepare recovery plans:** back up configs and critical data; verify backup restore works. Check HA/failover, power, free flash, out-of-band management, and Secure Boot rollback constraints.
 
-### Giai đoạn B — Nhận và kiểm tra gói
+### Phase B — Package Acquisition and Verification
 
-6. **Tải từ nguồn được phép:** ưu tiên công cụ/hệ thống quản trị có hỗ trợ xác minh image; chặn việc dùng firmware tự tìm kiếm hoặc đính kèm không rõ nguồn.
-7. **Xác thực trước khi triển khai:** kiểm tra chain/khóa công khai tin cậy, chữ ký, hash, model/revision, kênh phát hành, thông tin thu hồi và chống rollback. Thất bại bất kỳ bước bắt buộc nào thì dừng.
-8. **Ghi bằng chứng:** lưu hash, kết quả xác minh và bản phát hành cùng ticket thay đổi; hạn chế quyền truy cập kho image và theo dõi thay đổi nội dung.
+6. **Download from approved sources:** prefer management systems/tools supporting image verification; block ad-hoc searches or unverified attachments.
+7. **Pre-deployment verification:** check trusted chains/public keys, signatures, hashes, models/revisions, release channels, revocation info, and anti-rollback. Halt on any mandatory failure.
+8. **Record evidence:** store hashes, verification outputs, and release details with the change ticket; restrict image repo permissions and monitor content changes.
 
-### Giai đoạn C — Triển khai và theo dõi
+### Phase C — Deployment and Monitoring
 
-9. **Thử trên thiết bị đại diện:** staging hoặc một nhóm canary có cùng revision/role, kiểm tra kết nối quản trị, routing, VPN, DHCP/DNS, wireless và chính sách firewall.
-10. **Triển khai có kiểm soát:** trong cửa sổ bảo trì, bảo đảm điện và đường quản trị ổn định. Với HA/cluster, tuân thủ thứ tự cập nhật và tương thích phiên bản do hãng quy định.
-11. **Xác nhận sau khi reboot:** firmware đang chạy đúng phiên bản đích; không có lỗi xác minh boot, lỗi filesystem hoặc crash; dịch vụ và chính sách hoạt động như baseline.
-12. **Đóng thay đổi và giám sát:** ghi lại kết quả, sự kiện bảo mật, hiệu suất, cấu hình, trạng thái HA và kế hoạch xử lý khi phát hiện lỗi muộn.
+9. **Test on representative devices:** staging or a canary group with matching revision/role; test management connectivity, routing, VPN, DHCP/DNS, wireless, and firewall policies.
+10. **Controlled rollout:** inside maintenance windows with stable power and management paths. For HA/clusters, obey vendor-mandated upgrade sequences and version compatibility.
+11. **Post-reboot verification:** running firmware matches target version; no boot verification errors, filesystem errors, or crashes; services and policies match baseline.
+12. **Close change and monitor:** record results, security events, performance, configs, HA status, and response plans for late-emerging bugs.
 
-Một lần nâng cấp được coi là thành công khi **image được xác thực, thiết bị khởi động tin cậy và các dịch vụ mạng thực tế hoạt động đúng**. “Thiết bị đã reboot” hoặc “màn hình báo phiên bản mới” chưa đủ để xác nhận triển khai.
+An upgrade succeeds only when **the image is verified, the device boots reliably, and actual network services operate properly**. “Device rebooted” or “UI shows new version” alone is insufficient deployment confirmation.
 
-## 8. Xử lý khi xác minh thất bại
+## 8. Handling Verification Failures
 
-| Dấu hiệu | Khả năng nguyên nhân | Hành động phù hợp |
+| Symptom | Likely Causes | Appropriate Action |
 | --- | --- | --- |
-| Chữ ký không hợp lệ | File hoặc manifest bị sửa, tải lỗi, dùng sai khóa hoặc định dạng | Dừng triển khai; giữ bản gốc, kiểm tra nguồn và khóa tin cậy; tải lại qua kênh được xác nhận |
-| Hash không khớp dù manifest hợp lệ | Tệp firmware bị hỏng, bị thay hoặc nhận nhầm phiên bản | Không flash; kiểm tra file đích và kho phân phối; điều tra đường chuyển file |
-| Chữ ký hợp lệ nhưng sai model/revision | Nhận nhầm image hoặc thiếu ràng buộc thiết bị | Từ chối; chọn đúng gói tương thích và kiểm tra lại metadata |
-| Chữ ký hợp lệ nhưng firmware quá cũ | Downgrade/replay hoặc áp dụng bản không được phê duyệt | Kiểm tra anti-rollback, advisory và phiên bản tối thiểu; không hạ cấp tùy tiện |
-| Không kiểm tra được chuỗi chứng chỉ/khóa | Khóa chưa tin cậy, key rotation, chứng chỉ hết hạn hoặc sự cố chính sách | Xác minh thông báo chính thức của hãng; dùng quy trình cập nhật trust anchor được phê duyệt |
-| Tệp được quảng cáo trên domain lạ | Phishing, mirror ngoài danh sách, chuyển hướng không được phép | Không sử dụng; kiểm tra lại kênh chính thức và báo nhóm bảo mật |
-| Thiết bị không boot sau nâng cấp | Sự cố tương thích, nguồn, bootloader hoặc image hỏng | Kích hoạt recovery theo hướng dẫn hãng, dùng image cứu hộ được xác thực, bảo toàn log phục vụ điều tra |
+| Invalid signature | File or manifest altered, corrupt download, wrong key or format | Stop deployment; preserve original file, check source and trusted keys; re-download via confirmed channel |
+| Hash mismatch despite valid manifest | Firmware file corrupt, tampered, or mismatched release | Do not flash; inspect target file and distribution repo; investigate file-transfer path |
+| Valid signature but wrong model/revision | Wrong image selected or missing device binding | Reject; pick compatible package and re-verify metadata |
+| Valid signature but overly old firmware | Downgrade/replay or unapproved release | Check anti-rollback, advisories, and minimum version; avoid arbitrary downgrades |
+| Unable to verify cert/key chain | Untrusted key, key rotation, expired cert, or policy fault | Check official vendor notices; use approved trust-anchor update workflows |
+| File advertised on unfamiliar domain | Phishing, unlisted mirror, unauthorized redirect | Do not use; verify official channels and alert security team |
+| Device fails to boot after upgrade | Compatibility, power, bootloader, or corrupt image issue | Trigger vendor recovery workflow, load authenticated rescue image, preserve logs for investigation |
 
-**Không khắc phục lỗi bằng cách tắt kiểm tra chữ ký, bỏ qua lỗi TLS hoặc hạ thấp chính sách Secure Boot.** Nếu cần chế độ cứu hộ, phải dùng đường recovery được nhà sản xuất hỗ trợ với kiểm soát truy cập vật lý/quản trị phù hợp.
+**Never resolve failures by disabling signature checks, ignoring TLS errors, or weakening Secure Boot policies.** If rescue mode is needed, use vendor-supported recovery paths with proper physical/administrative access controls.
 
-Khi nghi ngờ bị chèn firmware độc hại hoặc khóa ký bị lộ: tạm dừng cập nhật trong phạm vi ảnh hưởng, cô lập nguồn phân phối đáng ngờ, lưu bằng chứng (image, manifest, hash, chữ ký, log, URL, thời gian), đối chiếu advisory của hãng và kích hoạt quy trình ứng cứu sự cố. Một chữ ký “hợp lệ” từ **khóa đã bị xâm phạm** không còn là bằng chứng đủ để tin tưởng bản cập nhật.
+When malicious firmware injection or signing-key compromise is suspected: pause updates across the affected scope, isolate suspicious distribution sources, preserve evidence (images, manifests, hashes, signatures, logs, URLs, timestamps), check vendor advisories, and trigger incident response. A “valid” signature from a **compromised key** no longer establishes trust in an update.
 
-## 9. Mô hình bảo vệ nâng cao trong hệ thống cập nhật
+## 9. Advanced Protection Models in Update Systems
 
-Ở môi trường có nhiều thiết bị, bản cập nhật đi qua nhiều lớp: hãng → máy chủ phân phối → kho doanh nghiệp → bộ điều phối → thiết bị. Việc có một file ký hợp lệ chưa tự giải quyết được mọi rủi ro như replay, metadata hết hạn, thay đổi danh sách bản phát hành hay khóa ký bị lộ.
+In large fleets, updates traverse multiple layers: vendor → distribution servers → enterprise repository → orchestrator → devices. A single signed file does not automatically stop replay attacks, expired metadata, altered release lists, or signing-key compromises.
 
-- **The Update Framework (TUF)** đưa ra mô hình metadata được ký, phân tách vai trò tin cậy (ví dụ root, targets, snapshot, timestamp), kiểm soát phiên bản và thời hạn để giảm rủi ro tấn công kho cập nhật. Các trường và cơ chế thực tế phụ thuộc triển khai; đây là mô hình tham khảo, không mặc nhiên có trên mọi thiết bị.
-- **Uptane** mở rộng các nguyên tắc bảo vệ cập nhật cho hệ thống có nhiều thiết bị/ECU, phân biệt metadata từ bên phát hành image và bên điều phối cho thiết bị đích. Đây là ví dụ hữu ích về ràng buộc bản cập nhật với đúng thiết bị trong một đội hình lớn.
-- **Phân quyền ký:** khóa gốc được bảo vệ chặt; khóa ký phát hành và khóa metadata hoạt động có phạm vi, thời hạn và khả năng thu hồi được xác định.
-- **Ngăn phát lại/đóng băng cập nhật (replay/freeze):** chính sách về metadata mới, version, thời hạn và thời gian tin cậy giúp phát hiện khi máy chủ liên tục trả về metadata cũ hợp lệ. Thiết bị không có đồng hồ tin cậy phải có cơ chế phù hợp để kiểm soát tính mới.
-- **A/B partitions và phục hồi:** phân vùng dự phòng có thể giảm thời gian gián đoạn khi cập nhật lỗi, nhưng image dự phòng vẫn cần được xác minh và tuân thủ chính sách anti-rollback.
+- **The Update Framework (TUF)** defines signed metadata with separated trust roles (e.g., root, targets, snapshot, timestamp), version controls, and expiration to mitigate repository compromises. Actual fields and mechanisms depend on implementation; it is a reference model, not built into every device automatically.
+- **Uptane** extends update-protection principles for multi-device/ECU systems, separating image-publisher metadata from fleet-orchestrator targeting metadata. This illustrates binding updates to exact devices in large deployments.
+- **Signing role separation:** root keys are tightly guarded; release-signing and metadata keys have defined scopes, lifetimes, and revocation mechanisms.
+- **Replay/freeze prevention:** freshness policies on metadata, versions, expirations, and trusted time detect when servers repeatedly replay stale valid metadata. Devices lacking trusted clocks need appropriate freshness mechanisms.
+- **A/B partitions and recovery:** standby partitions shrink downtime on bad updates, though fallback images must still be verified and respect anti-rollback policies.
 
-TUF/Uptane không phải tên tính năng có thể bật tùy ý trên mọi thiết bị: chỉ áp dụng khi sản phẩm hay hệ thống phân phối thực sự hỗ trợ hoặc khi tổ chức tự xây dựng pipeline cập nhật theo chuẩn tương ứng.
+TUF/Uptane are not toggle switches available on arbitrary hardware: apply them when products or distribution systems genuinely support them, or when building update pipelines aligned with those standards.
 
-## 10. Tình huống vận hành
+## 10. Operational Scenarios
 
-### Tình huống 1: Bản firmware tải qua HTTPS có hash khớp
+### Scenario 1: Firmware Downloaded Over HTTPS Has Matching Hash
 
-Một quản trị viên tải firmware từ trang có giao diện giống hãng. Trang này có HTTPS và cung cấp cả giá trị SHA-256; kết quả tính hash khớp. Tuy nhiên, domain không thuộc danh sách nguồn được hãng xác nhận và không có chữ ký có thể kiểm tra bằng khóa tin cậy.
+An administrator downloads firmware from a site mimicking the vendor's UI. The site uses HTTPS and publishes a SHA-256 hash; the computed hash matches. However, the domain is not on the vendor's confirmed source list and lacks a signature verifiable with a trusted key.
 
-**Đánh giá:** HTTPS và hash khớp chưa chứng minh được firmware chính hãng. **Quyết định:** không triển khai; truy ngược kênh phát hành chính thức và xác minh chữ ký/nguồn.
+**Assessment:** HTTPS and a matching hash do not prove authentic vendor firmware. **Decision:** do not deploy; trace back to the official distribution channel and verify signature/source.
 
-### Tình huống 2: Firewall chấp nhận chữ ký của firmware cũ
+### Scenario 2: Firewall Accepts Signature of Older Firmware
 
-Một image của hãng có chữ ký hợp lệ nhưng thấp hơn security version hiện tại, chứa lỗ hổng cho phép truy cập quản trị trái phép.
+A vendor image carries a valid signature yet sits below the current security version and contains a flaw allowing unauthorized admin access.
 
-**Đánh giá:** chữ ký kiểm tra nguồn và tính toàn vẹn, nhưng không loại bỏ lỗ hổng của bản cũ. **Quyết định:** áp dụng chính sách anti-rollback, không hạ cấp; nếu cần phục hồi, dùng image hoặc cách khôi phục được hãng hỗ trợ.
+**Assessment:** signatures verify origin and integrity, not whether an old release is vulnerability-free. **Decision:** enforce anti-rollback policies and do not downgrade; if recovery is needed, use vendor-supported images or procedures.
 
-### Tình huống 3: Cập nhật thiết bị HA có chữ ký hợp lệ
+### Scenario 3: Updating HA Devices with Valid Signatures
 
-Hai firewall HA nhận đúng image đã ký. Tuy nhiên, release notes yêu cầu nâng cấp bootloader theo thứ tự và chỉ cho phép cặp phiên bản nhất định cùng hoạt động.
+Two HA firewalls receive the exact signed image. However, release notes require upgrading the bootloader sequentially and permit only specific version pairs to interoperate.
 
-**Đánh giá:** chữ ký đúng không bảo đảm quá trình cập nhật không làm đứt dịch vụ. **Quyết định:** theo đúng upgrade path, kiểm tra tính tương thích HA, kế hoạch failover, backup và maintenance window.
+**Assessment:** a valid signature does not guarantee an outage-free upgrade. **Decision:** follow the exact upgrade path, verify HA compatibility, failover plan, backups, and maintenance window.
 
-### Tình huống 4: Kho phân phối nội bộ bị sửa
+### Scenario 4: Internal Distribution Repo Altered
 
-Kho update nội bộ báo có bản vá mới, nhưng checksum của image không khớp với digest trong manifest đã được hãng ký.
+The internal update repo announces a new patch, yet the image checksum fails to match the digest inside the vendor-signed manifest.
 
-**Đánh giá:** nội dung đã thay đổi sau khi ký hoặc bị chuyển nhầm tệp. **Quyết định:** chặn phát hành xuống toàn bộ thiết bị, bảo toàn chứng cứ, rà soát quyền ghi và audit log kho, chỉ cấp phát lại gói được xác minh thành công.
+**Assessment:** contents changed after signing or the wrong file was staged. **Decision:** block distribution to all devices, preserve evidence, audit repo write permissions and logs, and redistribute only packages passing verification.
 
-## 11. Checklist dùng trong phiếu thay đổi
+## 11. Checklist for Change Tickets
 
-| Kiểm tra | Bằng chứng nên lưu | Đạt khi |
+| Check | Evidence to Save | Pass When |
 | --- | --- | --- |
-| Nguồn cập nhật | URL/kênh của hãng hoặc đối tác được chỉ định | Nguồn được xác nhận chính thức |
-| Phạm vi thiết bị | Model, revision, serial/asset và firmware hiện tại | Image phù hợp chính xác thiết bị đích |
-| Khóa ký | Fingerprint/ID và cách thiết lập trust anchor | Khóa thuộc bên phát hành được ủy quyền |
-| Chữ ký và hash | Log công cụ xác minh, digest gói nhận được | Chữ ký hợp lệ, digest khớp |
-| Chính sách phiên bản | Release notes, đường nâng cấp và rollback index | Không vi phạm anti-rollback hoặc dependency |
-| Bảo đảm vận hành | Backup được kiểm chứng, kế hoạch HA và recovery | Có thể khôi phục theo đường hỗ trợ |
-| Kết quả sau nâng cấp | Version, boot log, kiểm tra các dịch vụ chính | Boot tin cậy và dịch vụ đạt baseline |
-| Truy vết | Ticket, phê duyệt, người triển khai và thời điểm | Có đủ dữ liệu điều tra khi xảy ra sự cố |
+| Update source | Official vendor or designated partner URL/channel | Source officially confirmed |
+| Device scope | Model, revision, serial/asset, and current firmware | Image accurately matches target device |
+| Signing key | Fingerprint/ID and trust-anchor establishment | Key belongs to authorized publisher |
+| Signature and hash | Verification tool logs, digest of received package | Signature valid, digest matches |
+| Version policy | Release notes, upgrade path, and rollback index | No anti-rollback or dependency violations |
+| Operational readiness | Verified backups, HA and recovery plans | Recoverable via supported paths |
+| Post-upgrade state | Running version, boot logs, core service tests | Reliable boot and services meet baseline |
+| Traceability | Ticket, approvals, deployer, and timestamps | Sufficient data for incident investigation |
 
-## 12. Ghi nhớ và tự kiểm tra
+## 12. Takeaways and Self-Check
 
-Ba nguyên tắc thực hành:
+Three practical rules:
 
-1. **Tin gốc trước, kiểm tra chữ ký sau:** khóa/chứng chỉ dùng để xác minh phải có nguồn tin cậy độc lập; khóa do nguồn đáng ngờ vừa cung cấp không đủ.
-2. **Kiểm tra toàn bộ điều kiện trước khi flash:** chữ ký, digest, model/revision, kênh, phiên bản, anti-rollback, upgrade path và khả năng khôi phục đều cần đạt.
-3. **Bảo vệ trọn vòng đời:** bảo vệ tài khoản quản trị, kho firmware, tiến trình phân phối, Secure Boot, log và bước kiểm thử sau cập nhật.
+1. **Trust anchor first, verify signature second:** verification keys/certificates must originate from an independent trusted source; a key supplied by the same suspicious source is insufficient.
+2. **Verify all conditions before flashing:** signatures, digests, models/revisions, channels, versions, anti-rollback, upgrade paths, and recoverability must all pass.
+3. **Protect the entire lifecycle:** safeguard admin accounts, firmware repositories, distribution pipelines, Secure Boot, logs, and post-update validation.
 
-Tự trả lời: (a) Vì sao hash công bố cùng gói tải không đủ xác thực nguồn? (b) Vì sao firmware có chữ ký hợp lệ vẫn có thể nguy hiểm? (c) Hệ thống nên làm gì khi signature hợp lệ nhưng security version quá thấp? (d) Bằng chứng nào cho thấy bản cập nhật đã triển khai thành công và dịch vụ mạng hoạt động bình thường?
+Self-check prompts: (a) Why is a hash published alongside a download package insufficient to authenticate the source? (b) Why can validly signed firmware still be dangerous? (c) How should a system respond when a signature is valid yet the security version is too low? (d) What evidence shows an update succeeded and network services operate normally?
 
-**Kết luận kỹ thuật:** firmware signing tạo bằng chứng mật mã về nguồn phát hành theo khóa tin cậy và sự toàn vẹn của nội dung đã ký. Để hardening thiết bị mạng hiệu quả, cần kết hợp nó với kiểm tra nguồn cập nhật, chính sách tương thích và phiên bản, Secure Boot/chống rollback khi được hỗ trợ, kiểm soát quản trị và quy trình vận hành có thể kiểm chứng.
-
+**Technical conclusion:** firmware signing provides cryptographic proof of publisher origin under a trusted key and integrity of signed contents. Effective network device hardening pairs it with update-source verification, compatibility and version policies, Secure Boot/anti-rollback where supported, administrative controls, and auditable operational workflows.

@@ -1,100 +1,100 @@
-# Label trên message
+# Message-level labeling
 
-## 1. Vì sao cần gắn label trên message?
+## 1. Why is message-level labeling needed?
 
-Một tổ chức có thể phân loại cơ sở dữ liệu khách hàng là **Mật**, nhưng khi một bản ghi được chuyển thành message gửi qua API, hàng đợi, hệ thống sự kiện hoặc công cụ chat, nhãn của database **không tự động đi theo**. Consumer có thể ghi payload vào log, sao chép sang kho phân tích, chuyển tiếp cho một đối tác hoặc giữ message lỗi trong dead-letter queue (DLQ). Nếu không biết message chứa loại dữ liệu nào và được phép phục vụ mục đích gì, các điểm nhận rất dễ xử lý quá phạm vi.
+An organization may classify its customer database as **Confidential**, yet when a record turns into a message sent across an API, queue, event system, or chat tool, the database label **does not automatically travel along**. Consumers might log the payload, copy it to an analytics warehouse, forward it to a partner, or retain failed messages in a dead-letter queue (DLQ). Without knowing what kind of data a message holds and which purpose it is allowed to serve, receivers easily over-process it.
 
-**Label trên message** là thông tin phân loại được gắn cho một đơn vị dữ liệu truyền/trao đổi, nhằm cho phép các hệ thống và con người **nhận biết mức bảo vệ và áp dụng chính sách phù hợp trong suốt hành trình của message**. Message có thể là tin nhắn hỗ trợ, email, webhook, sự kiện nghiệp vụ, lệnh xử lý bất đồng bộ, bản ghi từ stream hoặc gói trao đổi giữa microservice.
+**Message-level labeling** is classification metadata attached to a transmitted/exchanged unit of data, enabling systems and humans to **recognize protection levels and apply appropriate policies throughout the message's journey**. A message can be a support chat message, email, webhook, business event, asynchronous command, stream record, or inter-microservice exchange packet.
 
-Bài học thuộc chương **Label** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mục tiêu module là thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm tới xác định mục đích, phạm vi chia sẻ; áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời. Message labeling là mắt xích nối **nhãn trên tài sản dữ liệu** với **quyền xử lý ở từng bước truyền, lưu và tiêu thụ**.
+This lesson belongs to the **Label** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module's goal is designing data classification and minimization policies from inventory and sensitivity labeling to defining purposes and sharing scopes; applying masking, collection limitation, retention, deletion, and protecting logs, copies, and test data throughout the entire lifecycle. Message labeling is the link connecting **labels on data assets** with **processing permissions at every transmission, storage, and consumption step**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt nhãn message, nhãn của trường dữ liệu, category tag, metadata vận chuyển và chính sách truy cập.
-2. Thiết kế message envelope mang đủ thông tin phân loại mà **không làm lộ thêm dữ liệu nhạy cảm qua header**.
-3. Quy định cách gắn nhãn tại producer, xác minh ở consumer và kế thừa/điều chỉnh nhãn khi biến đổi, chia tách hoặc tổng hợp.
-4. Giảm dữ liệu trong chat, API/event payload, log, queue, DLQ, bản sao phân tích và dữ liệu kiểm thử.
-5. Liên kết label với purpose, owner, bên nhận, retention, xóa và kiểm soát truy cập, đồng thời tránh coi nhãn là “giấy phép” xử lý.
-6. Kiểm thử các tình huống thiếu nhãn, nhãn giả, schema mới, retry, replay, chuyển đối tác và xử lý sự cố.
+1. Distinguish message labels, field labels, category tags, transport metadata, and access policies.
+2. Design message envelopes carrying sufficient classification metadata without **exposing additional sensitive data via headers**.
+3. Define how labels are attached at producers, verified at consumers, and inherited/adjusted across transformations, splits, or aggregations.
+4. Minimize data across chats, API/event payloads, logs, queues, DLQs, analytics copies, and test data.
+5. Link labels with purpose, owner, recipients, retention, deletion, and access control, while avoiding treating labels as "processing licenses."
+6. Test scenarios involving missing labels, spoofed labels, new schemas, retries, replays, partner transfers, and incident handling.
 
-## 2. Phân biệt label với những thuộc tính khác của message
+## 2. Distinguishing labels from other message attributes
 
-Một message thường có **payload**, **metadata kỹ thuật** và **metadata quản trị**. Label là một dạng metadata quản trị, nhưng không phải tất cả metadata đều là label.
+A message typically has a **payload**, **technical metadata**, and **governance metadata**. A label is a form of governance metadata, yet not all metadata is a label.
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question answered | Example |
 | --- | --- | --- |
-| **Payload** | Message chứa thông tin hay sự kiện gì? | Trạng thái đơn giao, nội dung hỗ trợ, địa chỉ người nhận |
-| **Envelope/header** | Ai gửi, loại sự kiện, phiên bản schema, thời điểm, correlation ID? | event_type, schema_version, request_ref |
-| **Classification label** | Nếu message bị lộ/sửa/mất hoặc dùng sai, cần mức bảo vệ nào? | PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED |
-| **Category tag** | Message có loại dữ liệu cần lưu ý nào? | personal_contact, payment_reference, health_context |
-| **Purpose tag** | Message được xử lý để hoàn thành mục đích nào? | fulfill_delivery, resolve_support_ticket |
-| **Phạm vi dữ liệu/người nhận** | Những bản ghi, vai trò, hệ thống nào được phép nhận? | assigned_shipments_only, delivery-service |
-| **Retention profile** | Message và bản sao được giữ trong điều kiện nào? | delivery-event-retention-v1 |
-| **Policy decision** | Truy cập cụ thể có được cho phép sau khi đánh giá toàn bộ điều kiện? | allow/deny/quarantine do hệ thống kiểm soát quyết định |
+| **Payload** | What information or event does the message carry? | Delivery order status, support content, recipient address |
+| **Envelope/header** | Who sent it, event type, schema version, timestamp, correlation ID? | `event_type`, `schema_version`, `request_ref` |
+| **Classification label** | If leaked/altered/lost or misused, what protection is needed? | PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED |
+| **Category tag** | Which notable data categories are inside? | `personal_contact`, `payment_reference`, `health_context` |
+| **Purpose tag** | For which purpose is the message processed? | `fulfill_delivery`, `resolve_support_ticket` |
+| **Data/recipient scope** | Which records, roles, and systems may receive it? | `assigned_shipments_only`, `delivery-service` |
+| **Retention profile** | Under what conditions are messages and copies retained? | `delivery-event-retention-v1` |
+| **Policy decision** | Is specific access allowed after evaluating all conditions? | allow/deny/quarantine decided by control systems |
 
-Nhãn **không phải** token xác thực, không tự chứng minh nguồn gửi đáng tin và **không thay thế** việc kiểm tra quyền. Một người dùng không có quyền không được đọc dữ liệu chỉ vì message mang nhãn INTERNAL. Ngược lại, một message CONFIDENTIAL có thể được xử lý hợp lệ khi người nhận được xác thực, có mục đích đúng và phạm vi truy cập phù hợp.
+Labels are **not** authentication tokens, do not verify trusted senders, and **do not replace** permission checks. An unauthorized user cannot read data merely because a message carries INTERNAL. Conversely, a CONFIDENTIAL message can be validly processed when the recipient is authenticated, has a valid purpose, and holds appropriate access scope.
 
-### 2.1. Label theo thông tin thực tế, không theo tên kênh
+### 2.1. Label by actual information, not channel name
 
-Topic tên public-events vẫn có thể chứa số điện thoại nếu producer lỡ đưa sai trường vào payload. Ngược lại, topic nội bộ chưa chắc luôn chứa dữ liệu mật. **Tên queue, broker, endpoint hay folder chỉ là tín hiệu về môi trường**, không chứng minh nội dung message.
+A topic named `public-events` can still contain phone numbers if a producer accidentally includes the wrong field in the payload. Conversely, an internal topic does not always carry confidential data. **Queue, broker, endpoint, or folder names are only environment signals**, not proof of message content.
 
-Message có thể chứa nhiều tài sản dữ liệu khác nhau. Ví dụ một lệnh giao hàng có **mã đơn, địa chỉ, số điện thoại và hướng dẫn giao**; một thông báo vận hành có thể chỉ có mã tham chiếu và trạng thái. Cần đánh giá theo **những trường thực sự nằm trong thông điệp** và khả năng liên kết với nguồn khác.
+A message may carry multiple data assets. For example, a delivery command has **order ID, address, phone number, and delivery instructions**; an operational notice may hold only a reference ID and status. Evaluate based on **the fields actually inside the message** and linkability with other sources.
 
-### 2.2. Label nội bộ khác nhóm dữ liệu theo pháp luật
+### 2.2. Internal labels differ from legal data categories
 
-CONFIDENTIAL hoặc RESTRICTED là nhãn do tổ chức định nghĩa. Những tag như personal_data, sensitive_personal_data hoặc health_context mô tả nhóm dữ liệu/các tín hiệu cần rà soát theo chính sách và quy định áp dụng. Không nên dùng nhãn nội bộ để suy luận tự động rằng đã đáp ứng điều kiện xử lý pháp lý. Cũng không mặc định một message không thuộc nhóm dữ liệu pháp lý đặc biệt thì có thể công khai.
+CONFIDENTIAL or RESTRICTED are organization-defined labels. Tags like `personal_data`, `sensitive_personal_data`, or `health_context` describe data categories/signals needing review under applicable policies and regulations. Never use internal labels to infer automatically that legal processing conditions are met. Likewise, never assume a message outside special legal categories may be made public.
 
-## 3. Các loại message cần được xem xét
+## 3. Types of messages to consider
 
-| Loại message | Ví dụ | Nguy cơ dễ bỏ sót |
+| Message type | Example | Easily missed risk |
 | --- | --- | --- |
-| **Chat/tin nhắn hỗ trợ** | Mô tả lỗi, ảnh chụp, nội dung hội thoại | Khách hàng dán secret, số định danh hoặc thông tin người thứ ba |
-| **Email/thông báo** | Subject, body, người gửi, danh sách nhận, file đính kèm | Header và subject cũng có thể tiết lộ nội dung nhạy cảm |
-| **API request/response** | Tạo đơn, trả hồ sơ, webhook | Trả toàn bộ entity thay vì các trường consumer cần |
-| **Business event** | OrderCreated, ShipmentAssigned, PaymentSettled | Bản sao dữ liệu cá nhân phát tán tới nhiều subscriber |
-| **Command bất đồng bộ** | ProcessRefund, SendDeliveryNotification | Dữ liệu cần cho tác vụ bị lưu lâu trong queue/DLQ |
-| **Stream/change event** | CDC từ database, luồng cập nhật liên tục | Nhãn nguồn bị mất khi chuyển trường thành payload |
-| **Thông báo công cụ nội bộ** | Alert, ticket, audit event | Dữ liệu nhạy cảm bị chèn vào mô tả lỗi hoặc tracing |
-| **Đầu vào/đầu ra hệ thống AI** | Prompt, kết quả trích xuất, bản tóm tắt | Mô hình/chuỗi xử lý tạo dữ liệu dẫn xuất nhạy cảm mới |
+| **Support chat/message** | Bug descriptions, screenshots, conversation text | Customers paste secrets, ID numbers, or third-party info |
+| **Email/notification** | Subject, body, sender, recipient list, attachments | Headers and subjects can also leak sensitive content |
+| **API request/response** | Order creation, profile retrieval, webhook | Returning full entities instead of fields consumers need |
+| **Business event** | OrderCreated, ShipmentAssigned, PaymentSettled | Personal data copies spreading across many subscribers |
+| **Asynchronous command** | ProcessRefund, SendDeliveryNotification | Task data lingering long inside queues/DLQs |
+| **Stream/change event** | Database CDC, continuous update streams | Source labels lost when converting fields into payloads |
+| **Internal tool notice** | Alerts, tickets, audit events | Sensitive data injected into error descriptions or tracing |
+| **AI system input/output** | Prompts, extracted results, summaries | Models/chains producing new sensitive derived data |
 
-Không phải message nào cũng phải mang toàn bộ metadata chính sách ngay trong payload. Có thể dùng **tham chiếu chính sách trong registry** và thực thi tại gateway/consumer, miễn là liên kết đáng tin cậy, có phiên bản và khả năng kiểm chứng. Độ chi tiết cần phù hợp mức rủi ro và đặc điểm hạ tầng.
+Not every message must carry full policy metadata inside its payload. **Policy references in a registry** can be used and enforced at gateways/consumers, provided links are reliable, versioned, and verifiable. Granularity must fit risk levels and infrastructure traits.
 
-## 4. Mô hình nhãn tham khảo
+## 4. Reference label model
 
-Một chính sách mẫu có thể dùng:
+A sample policy might use:
 
-| Nhãn | Diễn giải | Hướng xử lý điển hình |
+| Label | Interpretation | Typical handling direction |
 | --- | --- | --- |
-| **PUBLIC** | Nội dung đã được phép công bố, tác động tiết lộ thấp | Vẫn xác minh tính toàn vẹn và quyền phát hành |
-| **INTERNAL** | Chỉ phục vụ hoạt động nội bộ, không phải công khai | Xác thực người nhận, giới hạn kênh chia sẻ |
-| **CONFIDENTIAL** | Có thông tin cá nhân, thương mại hoặc nghiệp vụ nhạy cảm | Quyền theo nhiệm vụ, hạn chế export, bảo vệ lưu/truyền |
-| **RESTRICTED** | Lộ hoặc sửa sai có thể gây hậu quả rất nghiêm trọng | Giới hạn mạnh bên nhận, kiểm soát đặc biệt và rà soát |
-| **REVIEW_REQUIRED** | Chưa đủ bằng chứng để quyết định nhãn hoặc có mâu thuẫn | Chặn chuyển tiếp ngoài phạm vi an toàn, yêu cầu rà soát |
+| **PUBLIC** | Content approved for release, low disclosure impact | Still verify integrity and publishing permissions |
+| **INTERNAL** | Internal operations only, not public | Authenticate recipients, restrict sharing channels |
+| **CONFIDENTIAL** | Contains sensitive personal, commercial, or business info | Task-based access, export limits, protect at rest/in transit |
+| **RESTRICTED** | Disclosure or tampering could cause very severe consequences | Tightly restrict recipients, special controls and review |
+| **REVIEW_REQUIRED** | Insufficient evidence to decide label or conflict exists | Block forwarding outside safe scope, require review |
 
-Đây là **thang minh họa của tổ chức**, không phải mức do bất kỳ quy định nào bắt buộc đặt tên. Một số hệ thống tách nhãn bảo mật, nhãn dữ liệu cá nhân và nhãn phân vùng xử lý. Cần định nghĩa rõ thang so sánh để các dịch vụ xử lý nhất quán.
+This is an **illustrative organizational scale**, not tiers mandated by any regulation. Some systems separate security labels, personal data labels, and processing-zone labels. Clearly define comparison scales so services handle them consistently.
 
-### 4.1. Gắn nhãn toàn message hay theo trường?
+### 4.1. Whole-message labels vs. per-field labels
 
-| Lựa chọn | Ưu điểm | Giới hạn |
+| Option | Advantages | Limitations |
 | --- | --- | --- |
-| **Nhãn toàn message** | Dễ áp chính sách ở broker/gateway, dễ giám sát | Có thể bảo vệ quá rộng hoặc thiếu khả năng giảm trường |
-| **Nhãn theo trường** | Hỗ trợ tạo bản riêng cho consumer và masking chính xác | Cần schema, lineage và kiểm thử chặt; khó với nội dung tự do |
-| **Kết hợp cả hai** | Envelope có nhãn bao quát, schema có tag theo trường | Phải thống nhất quy tắc kế thừa và cập nhật khi schema đổi |
+| **Whole-message label** | Easy to enforce at brokers/gateways, easy to monitor | May over-protect or lack field-reduction capability |
+| **Per-field label** | Supports tailored consumer versions and precise masking | Requires schemas, lineage, and strict testing; hard for free text |
+| **Hybrid of both** | Envelope holds overarching label, schema holds field tags | Must align inheritance rules and updates on schema changes |
 
-Với một message chứa nhiều loại dữ liệu, nhãn toàn message **không được yếu hơn mức bảo vệ cần thiết cho phần dữ liệu nhạy cảm nhất** nếu toàn payload không được tách theo quyền đáng tin cậy. Consumer không được tự hạ nhãn chỉ vì không dùng vài trường; hãy **tạo message dẫn xuất đã loại trường**, xác minh nội dung còn lại và duyệt nhãn của bản đó khi cần.
+For a message containing multiple data types, the whole-message label **must not be weaker than the protection required for the most sensitive portion** unless the payload is separated by trusted permissions. Consumers must not auto-downgrade simply because they ignore a few fields; **create a derived message with fields stripped**, verify remaining content, and approve that version's label when needed.
 
-### 4.2. Nhãn không nên làm lộ bí mật qua header
+### 4.2. Labels must not leak secrets through headers
 
-Một envelope có thể được ghi vào tracing, log broker hoặc công cụ vận hành. Vì vậy:
+An envelope may be written into tracing, broker logs, or operational tools. Therefore:
 
-- Không đặt **số điện thoại, email, chẩn đoán, token hoặc địa chỉ** trong tên topic, routing key, tag hay correlation ID.
-- Category tag có thể nhạy cảm trong ngữ cảnh cụ thể: nhãn health_context liên kết với mã cá nhân cũng có thể tiết lộ thông tin.
-- Dùng mã tài sản, mã policy và ID ngẫu nhiên/không mang nội dung nếu phù hợp; bảo vệ quyền xem metadata.
-- Kiểm tra broker và tầng quan sát có mã hóa/bảo vệ **header** và bản sao như payload hay không; không mặc định chỉ vì body được mã hóa.
+- Never put **phone numbers, emails, diagnoses, tokens, or addresses** in topic names, routing keys, tags, or correlation IDs.
+- Category tags can be sensitive in context: a `health_context` label tied to a personal ID can reveal information.
+- Use asset codes, policy codes, and random/content-free IDs where appropriate; protect metadata read access.
+- Check whether brokers and observability layers encrypt/protect **headers** and copies like payloads; never assume so merely because the body is encrypted.
 
-## 5. Cấu trúc message envelope minh họa
+## 5. Illustrative message envelope structure
 
-Ví dụ một event giao hàng. Schema dưới đây **do bài học định nghĩa**, không phải tiêu chuẩn bắt buộc của Kafka, AMQP hay CloudEvents:
+Example delivery event. The schema below is **lesson-defined**, not a mandatory Kafka, AMQP, or CloudEvents standard:
 
 ~~~json
 {
@@ -124,13 +124,13 @@ Ví dụ một event giao hàng. Schema dưới đây **do bài học định ng
 }
 ~~~
 
-Trong ví dụ này, producer truyền **tham chiếu liên hệ** thay cho số điện thoại hoặc địa chỉ thật. Consumer có quyền sẽ tra cứu dữ liệu gốc trong một dịch vụ kiểm tra quyền và mục đích. Thiết kế này có thể giảm số bản sao trên broker, nhưng cần đánh giá **tính sẵn sàng, độ trễ, thời gian sống của tham chiếu và quyền ở dịch vụ tra cứu**. Khi nghiệp vụ đòi hỏi một bản snapshot để xử lý bất đồng bộ, có thể phải chuyển một tập trường tối thiểu thay vì tham chiếu; cần giải thích vì sao.
+In this example, the producer transmits a **contact reference** instead of a real phone number or address. Authorized consumers look up the original data in a service checking permissions and purpose. This design can reduce broker copies, yet requires assessing **availability, latency, reference TTL, and lookup service permissions**. When business needs require a snapshot for asynchronous handling, a minimal field set may need to be transferred instead of a reference; explain why.
 
-Một số thông tin về classification có thể được lưu riêng dưới dạng **broker header**, hoặc chỉ lưu ID trỏ tới chính sách nội bộ. Nếu dùng header, cần xác minh producer đáng tin và xử lý được trường hợp header bị loại bỏ, sửa hoặc không được hệ thống trung gian chuyển tiếp.
+Some classification info may be stored separately as **broker headers**, or only as an ID pointing to internal policy. If using headers, verify trusted producers and handle cases where headers are stripped, altered, or unforwarded by intermediaries.
 
-### 5.1. Bản ghi policy registry
+### 5.1. Policy registry record
 
-Thông tin nằm trong message nên gọn, nhưng registry có thể giữ:
+Information inside a message should stay compact, while the registry can hold:
 
 ~~~yaml
 policy_id: message-data-policy-v3
@@ -165,102 +165,102 @@ review_triggers:
   - changed_retention
 ~~~
 
-Các mã tham chiếu và trạng thái trong YAML là **giả định minh họa**. Trong triển khai, policy phải có nguồn kiểm soát quyền thay đổi, phiên bản, người phê duyệt và bằng chứng hiệu lực; string owner_approval_ref không tự chứng minh hoạt động đã được cho phép.
+Reference codes and states in YAML are **illustrative assumptions**. In implementation, policies must have change-control sources, versions, approvers, and validity evidence; the string `owner_approval_ref` does not itself prove an activity is authorized.
 
-## 6. Nhãn được gắn ở đâu trong đường đi?
+## 6. Where are labels attached along the path?
 
-Nên xem label là một phần của **hợp đồng dữ liệu và chính sách thực thi** giữa các thành phần, không phải chữ trang trí trong giao diện.
+Treat labels as part of the **data contract and enforcement policy** between components, not decorative UI text.
 
 ~~~mermaid
 flowchart TD
-    SRC[Data asset có owner và classification] --> PROD[Producer chọn trường theo purpose]
-    REG[Policy registry đã duyệt] --> PROD
-    PROD --> LABEL[Gắn label và policy reference]
-    LABEL --> CHECK[Kiểm tra schema, nhãn và nguồn]
-    CHECK -->|Hợp lệ| BROKER[(Broker / queue / stream)]
-    CHECK -->|Thiếu hoặc mâu thuẫn| QUAR[Chặn hoặc quarantine có kiểm soát]
-    BROKER --> CONS[Consumer xác thực và kiểm tra quyền]
-    CONS -->|Đúng purpose/scope| PROCESS[Xử lý hoặc tạo message dẫn xuất]
-    CONS -->|Sai phạm vi| DENY[Từ chối, ghi sự kiện tối thiểu]
-    PROCESS --> DST[(Điểm lưu được duyệt)]
-    PROCESS --> OUT[Message mới: đánh giá và kế thừa nhãn]
-    BROKER --> DLQ[(DLQ: nhãn và retention phù hợp)]
-    BROKER --> AUDIT[(Audit tối thiểu, không payload nhạy cảm)]
+    SRC[Data asset with owner and classification] --> PROD[Producer selects fields by purpose]
+    REG[Approved policy registry] --> PROD
+    PROD --> LABEL[Attach label and policy reference]
+    LABEL --> CHECK[Check schema, label, and origin]
+    CHECK -->|Valid| BROKER[(Broker / queue / stream)]
+    CHECK -->|Missing or conflicting| QUAR[Block or controlled quarantine]
+    BROKER --> CONS[Consumer authenticates and checks permissions]
+    CONS -->|Valid purpose/scope| PROCESS[Process or create derived message]
+    CONS -->|Out of scope| DENY[Deny, log minimal event]
+    PROCESS --> DST[(Approved storage)]
+    PROCESS --> OUT[New message: assess and inherit label]
+    BROKER --> DLQ[(DLQ: matching label and retention)]
+    BROKER --> AUDIT[(Minimal audit, no sensitive payload)]
 ~~~
 
-### Bước 1 – Data owner xác định phạm vi
+### Step 1 – Data owner defines scope
 
-Từ data inventory, xác định nguồn dữ liệu, nhãn, mục đích, trường được phép, quy tắc retention, bên nhận và điều kiện xử lý liên quan. **Producer không tự ý thay đổi mục đích** khi thấy có thể tận dụng một trường cho dịch vụ khác. Với message tích hợp đối tác, phải đánh giá ranh giới chia sẻ và điều kiện áp dụng trước khi gửi.
+From the data inventory, identify data sources, labels, purposes, allowed fields, retention rules, recipients, and related handling conditions. **Producers must not arbitrarily change purpose** when noticing a field could be reused for another service. For partner-integrated messages, evaluate sharing boundaries and applicable terms before sending.
 
-### Bước 2 – Producer tối thiểu hóa và gắn nhãn
+### Step 2 – Producer minimizes and labels
 
-Producer là nơi thuận lợi để tạo DTO chỉ có trường cần thiết. Trước khi publish, nó xác định classification từ **schema và policy nguồn đáng tin**, kiểm tra dữ liệu thực tế theo khả năng hệ thống, đồng thời gắn schema_version và policy_id để consumer diễn giải đúng.
+The producer is well placed to construct a DTO with only needed fields. Before publishing, it resolves classification from **trusted source schemas and policies**, inspects actual data per system capabilities, and attaches `schema_version` and `policy_id` so consumers interpret correctly.
 
-### Bước 3 – Tầng truyền kiểm tra cấu trúc và đường đi
+### Step 3 – Transport layer validates structure and routing
 
-Broker/gateway có thể kiểm tra danh tính producer, topic được phép, schema và một số header, nhưng không được mặc định broker hiểu mọi mục đích nghiệp vụ hoặc giải mã được mọi payload. Các kiểm tra về quyền theo **bản ghi/tenant** thường cần được thực hiện tại ứng dụng hoặc dịch vụ chính sách chuyên trách.
+Brokers/gateways can check producer identity, allowed topics, schemas, and certain headers, yet must not be assumed to understand every business purpose or decrypt every payload. **Record/tenant-level** permission checks usually belong in applications or dedicated policy services.
 
-### Bước 4 – Consumer quyết định xử lý
+### Step 4 – Consumer decides processing
 
-Consumer xác thực danh tính của chính mình, kiểm tra purpose, quyền trên tài sản, loại event, record scope và nhãn/metadata. Hệ thống không được coi label do producer gửi là bằng chứng duy nhất rằng consumer có quyền nhận. Nếu policy hết hạn hoặc consumer mới chưa được duyệt, **chặn hoặc xử lý theo cơ chế an toàn đã quy định**.
+Consumers authenticate their own identity, verify purpose, asset rights, event type, record scope, and labels/metadata. Systems must not treat a producer-sent label as sole proof the consumer is allowed to receive data. If a policy expired or a new consumer lacks approval, **block or apply predefined safe handling**.
 
-### Bước 5 – Theo dõi bản sao và sự kiện thay đổi
+### Step 5 – Track copies and change events
 
-Khi message được chuyển vào database, cache, index, BI, log, DLQ, backup hoặc SaaS, điểm nhận phải biết **nguồn, nhãn và retention**. Nếu một nhãn bị nâng mức hoặc một luồng bị thu hồi, hệ thống cần có cách xác định những downstream storage nào có thể còn bản sao.
+When a message flows into databases, caches, indexes, BI, logs, DLQs, backups, or SaaS, the receiver must know **source, label, and retention**. If a label is escalated or a flow revoked, the system needs a way to locate which downstream stores may still hold copies.
 
-## 7. Kế thừa label khi message được biến đổi
+## 7. Inheriting labels when messages are transformed
 
-Vấn đề khó không chỉ là gắn nhãn ban đầu mà là **duy trì nghĩa của nhãn sau mỗi phép biến đổi**.
+The hard problem is not only initial labeling, but **maintaining label semantics after every transformation**.
 
-| Phép biến đổi | Rủi ro | Quy tắc tham khảo |
+| Transformation | Risk | Reference rule |
 | --- | --- | --- |
-| **Forward nguyên payload** | Header nhãn bị mất hoặc đổi | Giữ nhãn và policy reference; xác minh đường truyền |
-| **Đổi định dạng JSON → Avro/Protobuf** | Schema mới bỏ tag hoặc chuyển nhầm trường | Ánh xạ nhãn theo schema version, kiểm thử hợp đồng |
-| **Tách một message thành nhiều message** | Message con chứa ít trường hơn nhưng nhãn bị hạ tùy tiện | Gắn nhãn theo trường thực còn lại, có bằng chứng biến đổi |
-| **Gộp nhiều nguồn** | Thông tin kết hợp tạo suy luận nhạy cảm mới | Đánh giá mức tác động nghiêm trọng nhất, đồng thời xem rủi ro phát sinh |
-| **Tổng hợp/thống kê** | Nhóm nhỏ hoặc lọc chồng lấn có thể tái nhận dạng | Kiểm tra ngưỡng nhóm, khả năng kết hợp trước khi gán nhãn mới |
-| **Masking/pseudonymization** | Bản gốc vẫn ở nguồn hoặc khóa ánh xạ còn tồn tại | Không tự coi là ẩn danh hoặc hạ nhãn |
-| **Tóm tắt bằng AI** | Đầu ra có thể tiết lộ hoặc suy luận nội dung nhạy cảm | Xếp nhãn riêng đầu ra; kiểm soát quyền và retention |
-| **Retry/replay** | Bản cũ có chính sách hoặc quyền đã thay | Tái đánh giá thời hạn, chính sách và khả năng xử lý hợp lệ |
+| **Forward raw payload** | Label header dropped or altered | Keep label and policy ref; verify transport path |
+| **Format conversion JSON → Avro/Protobuf** | New schema drops tags or maps fields wrong | Map labels per schema version; contract tests |
+| **Split one message into many** | Child messages have fewer fields yet labels get arbitrarily downgraded | Label by actual remaining fields, with transformation evidence |
+| **Merge multiple sources** | Combined info creates new sensitive inferences | Assess worst impact while checking emerging risks |
+| **Aggregate/statistics** | Small groups or overlapping filters can re-identify | Check group thresholds, joinability before assigning new label |
+| **Masking/pseudonymization** | Original remains at source or mapping keys persist | Do not auto-treat as anonymous or downgrade |
+| **AI summarization** | Output may disclose or infer sensitive content | Classify output separately; control access and retention |
+| **Retry/replay** | Old copy has changed policies or permissions | Re-evaluate expiration, policies, and valid processing ability |
 
-### 7.1. Quy tắc hạ nhãn phải có bằng chứng
+### 7.1. Downgrade rules require evidence
 
-Khi một event CONFIDENTIAL tạo ra một event chỉ có tổng số đơn mỗi tháng, **có thể** xem xét nhãn thấp hơn, nhưng không phải chỉ vì xóa các trường tên và số điện thoại. Nếu số liệu chỉ có một khách hàng trong một nhóm, hoặc người nhận có khả năng ghép với nguồn khác, kết quả vẫn có thể tiết lộ cá nhân.
+When a CONFIDENTIAL event yields an event holding only monthly order counts, a lower label **may** be considered, yet not merely because name and phone fields were dropped. If a group has only one customer, or recipients can join with external sources, the result can still disclose individuals.
 
-Quy trình hợp lý gồm: mô tả phép biến đổi, xác định người nhận và mục đích, kiểm tra nội dung dẫn xuất, xét tái nhận dạng, phê duyệt bởi vai trò có thẩm quyền khi chính sách yêu cầu, gắn nhãn mới và giữ lineage từ nguồn.
+A sound workflow includes: describe the transformation, identify recipients and purpose, inspect derived content, check re-identification, approve by authorized role where policy requires, attach new label, and keep source lineage.
 
-### 7.2. Label từ client là dữ liệu không đáng tin
+### 7.2. Client-supplied labels are untrusted data
 
-Một user có thể gửi message với header label=PUBLIC dù body chứa số định danh. **Không cho người dùng tự chọn PUBLIC để vượt DLP**, không dùng header như quyền truy cập và không coi kết quả quét tự động không phát hiện nhạy cảm là chứng cứ chắc chắn rằng message an toàn.
+A user might send a message with header `label=PUBLIC` even though the body contains ID numbers. **Never let users self-select PUBLIC to bypass DLP**, never use headers as access credentials, and never treat an automated scan finding nothing as conclusive proof a message is safe.
 
-Khi nguồn hoặc nhãn có mâu thuẫn, có thể gắn REVIEW_REQUIRED, chặn gửi ra ngoài hoặc đưa vào queue cách ly chỉ dành cho người có quyền rà soát. Nếu chỉ cần hiển thị lỗi cho người gửi, phản hồi nên cung cấp **mã lý do an toàn**, không đưa nội dung nhạy cảm vào thông báo lỗi hoặc log.
+When sources or labels conflict, attach `REVIEW_REQUIRED`, block external sending, or route to an isolated queue accessible only to authorized reviewers. If displaying an error to the sender, return a **safe reason code** without putting sensitive content into error messages or logs.
 
-## 8. Label trên chat, email và message do con người viết
+## 8. Labels on chats, emails, and human-written messages
 
-Với hệ thống chat, người dùng có thể nhập nội dung tự do và đính kèm ảnh/tệp. Vì vậy **không thể chỉ dựa vào schema** để biết message có gì. Một cuộc hội thoại hỗ trợ tài khoản có thể bất ngờ chứa mật khẩu, giấy tờ định danh, dữ liệu sức khỏe hoặc thông tin của người thứ ba.
+In chat systems, users can enter free text and attach images/files. Therefore **you cannot rely on schemas alone** to know what a message holds. An account-support conversation can unexpectedly include passwords, identity documents, health data, or third-party information.
 
-### 8.1. Đề xuất cách gắn nhãn nhiều lớp
+### 8.1. Recommended multi-layer labeling
 
-- **Nhãn của conversation/channel:** quy tắc mặc định cho nơi trao đổi, ví dụ phòng nội bộ hoặc ticket hỗ trợ.
-- **Nhãn của từng message:** dựa trên nội dung thực và mục đích; có thể nghiêm ngặt hơn nhãn của channel.
-- **Nhãn của từng attachment:** PDF, ảnh, bản ghi âm hoặc file xuất có thể nhạy cảm hơn body.
-- **Nhãn của bản dẫn xuất:** transcript, bản dịch, tóm tắt, trích xuất OCR và kết quả tìm kiếm.
-- **Quyền và bên nhận:** người trong room, nhóm được phân công, người nhận email và các tích hợp bot.
+- **Conversation/channel label:** default rules for the communication space, e.g., internal room or support ticket.
+- **Per-message label:** based on actual content and purpose; may be stricter than channel label.
+- **Per-attachment label:** PDFs, images, audio recordings, or export files can be more sensitive than the body.
+- **Derived artifact label:** transcripts, translations, summaries, OCR extractions, and search results.
+- **Permissions and recipients:** room members, assigned groups, email recipients, and bot integrations.
 
-Một channel được xem là INTERNAL **không tự động cho phép** chia sẻ một attachment RESTRICTED cho tất cả thành viên. Quy tắc nên bảo vệ message và attachment ở mức phù hợp, đồng thời xử lý trường hợp người nhận không có quyền bằng cách từ chối tải hoặc yêu cầu dùng kênh được phép.
+A channel marked INTERNAL **does not automatically allow** sharing a RESTRICTED attachment with all members. Rules must protect messages and attachments at appropriate levels, while denying downloads or requiring approved channels for unauthorized recipients.
 
-### 8.2. Gắn nhãn nội dung tự do không đồng nghĩa thu thêm nội dung
+### 8.2. Labeling free-form content does not justify collecting more content
 
-Có thể dùng hệ thống phát hiện category (ví dụ có secret, liên hệ cá nhân, dữ liệu sức khỏe) để **đề xuất** nhãn. Tuy nhiên:
+Category detection (e.g., detecting secrets, personal contacts, health data) can **suggest** labels. However:
 
-1. Tránh lưu nguyên đoạn nhạy cảm vào dashboard DLP hoặc ticket rà soát nếu chỉ cần mã quy tắc.
-2. Nếu bắt buộc kiểm tra nội dung, giới hạn người và hệ thống được tiếp cận, thời gian giữ và mục đích kiểm tra.
-3. Với mức nhạy cảm cao hoặc dự đoán không chắc chắn, dùng cơ chế rà soát theo chính sách; không mặc định cho chia sẻ công khai.
-4. Cẩn trọng với nhãn hiển thị trên màn hình, tiêu đề email hoặc notification: bản thân nhãn/tag kèm định danh có thể làm lộ bối cảnh.
+1. Avoid storing raw sensitive snippets into DLP dashboards or review tickets when a rule code suffices.
+2. If content inspection is mandatory, restrict accessing people and systems, retention time, and inspection purpose.
+3. For high sensitivity or uncertain predictions, apply policy-driven review; never default to public sharing.
+4. Be careful with labels shown on screens, email subjects, or notifications: labels/tags paired with identifiers can themselves disclose context.
 
-### 8.3. Ví dụ tin nhắn hỗ trợ
+### 8.3. Support message example
 
-Một khách hàng viết: “Đơn ORD-204 chưa giao; số liên hệ mới là ...”. Đội hỗ trợ cần dữ liệu để xử lý đúng đơn. Nhưng hệ thống giám sát có thể chỉ cần:
+A customer writes: "Order ORD-204 not delivered; new phone is ...". Support needs the data to handle that exact order. Yet monitoring systems might need only:
 
 ~~~json
 {
@@ -273,26 +273,26 @@ Một khách hàng viết: “Đơn ORD-204 chưa giao; số liên hệ mới l�
 }
 ~~~
 
-Không cần chuyển nguyên văn tin nhắn vào log ứng dụng hoặc công cụ phân tích vận hành. Event tham chiếu tới nội dung đã lưu ở nguồn có kiểm soát và consumer có quyền mới được tra cứu theo đúng nhiệm vụ.
+No need to copy message verbatim into application logs or operational analytics. Events reference content stored in controlled sources, and authorized consumers look it up per task.
 
-## 9. Thiết kế kiểm soát kỹ thuật gắn với label
+## 9. Designing technical controls tied to labels
 
-Nhãn chỉ hữu ích khi được ánh xạ sang **hành vi thực thi**. Những kiểm soát dưới đây cần được thiết kế theo chính sách và khả năng hệ thống, không coi mọi biện pháp là tự động có chỉ vì thêm trường label.
+Labels only help when mapped to **enforced behavior**. The controls below must be designed per policy and system capability, never assuming measures exist just by adding a label field.
 
-| Điểm kiểm soát | Quy tắc cần thể hiện | Bằng chứng |
+| Control point | Rule to express | Evidence |
 | --- | --- | --- |
-| **Producer/API** | Không publish trường ngoài purpose/schema; gắn nhãn từ nguồn đáng tin | Contract test, field mapping, policy version |
-| **Gateway/broker** | Xác thực producer, hạn chế topic, bảo vệ message/header | IAM/ACL, cấu hình truyền/lưu, kiểm tra route |
-| **Consumer** | Đúng service identity, purpose, tenant, vai trò, record scope | Kiểm thử allow/deny, audit tối thiểu |
-| **Chuyển đổi/ETL** | Kế thừa hoặc đánh giá lại nhãn sau biến đổi | Lineage, bản đồ trường, test nhãn của output |
-| **DLP và export** | Chặn luồng ra ngoài hoặc giảm trường khi chính sách không cho phép | Chính sách xuất, kết quả thử trường hợp phủ định |
-| **Log/tracing** | Không ghi payload, secret và metadata nhạy cảm không cần thiết | Kiểm tra log đường thành công/lỗi |
-| **Cache/queue/DLQ** | Có TTL/retention, quyền và nhãn tương ứng | Cấu hình runtime, thử hết hạn và redrive |
-| **BI/search/AI** | Không dùng message cho mục đích mới khi chưa được xem xét | Contract đầu vào/đầu ra, kiểm soát truy vấn và dữ liệu dẫn xuất |
-| **Backup/DR** | Bản sao tuân theo nhãn, quyền và chính sách giữ | Restore test, lifecycle, quyền khôi phục |
-| **Test/staging** | Synthetic payload mặc định, không mang secret thật | Test fixture và kiểm tra nội dung môi trường |
+| **Producer/API** | Do not publish fields outside purpose/schema; label from trusted source | Contract tests, field mappings, policy version |
+| **Gateway/broker** | Authenticate producers, restrict topics, protect messages/headers | IAM/ACL, transit/storage configs, route checks |
+| **Consumer** | Valid service identity, purpose, tenant, role, record scope | Allow/deny tests, minimal audit |
+| **Transform/ETL** | Inherit or re-evaluate labels post-transformation | Lineage, field maps, output label tests |
+| **DLP and export** | Block outbound flows or strip fields when policy forbids | Export policies, negative test results |
+| **Log/tracing** | Do not log payloads, secrets, and unneeded sensitive metadata | Success/error path log inspection |
+| **Cache/queue/DLQ** | Matching TTL/retention, permissions, and labels | Runtime config, expiration and redrive tests |
+| **BI/search/AI** | Do not reuse messages for unreviewed purposes | Input/output contracts, query and derived-data controls |
+| **Backup/DR** | Copies follow labels, permissions, and retention policies | Restore tests, lifecycle, recovery rights |
+| **Test/staging** | Synthetic payloads by default, no real secrets | Test fixtures and environment content audits |
 
-### 9.1. Pseudocode kiểm tra trước khi xử lý
+### 9.1. Pre-processing check pseudocode
 
 ~~~python
 def authorize_message(message, actor, policy_registry, trusted_identity):
@@ -321,7 +321,7 @@ def consume_message(message, actor, policy_registry, trusted_identity):
         audit_event("message_denied", message["message_id"], reason)
         raise PermissionError("Message not authorized")
 
-    # Kiểm tra phạm vi bản ghi/tenant tại nguồn đáng tin trước khi tác động.
+    # Verify record/tenant scope at trusted source before acting.
     if not authorize_record_scope(actor, message):
         audit_event("message_denied", message["message_id"], "record_scope")
         raise PermissionError("Message not authorized")
@@ -329,189 +329,189 @@ def consume_message(message, actor, policy_registry, trusted_identity):
     return process_minimal_payload(message["payload"])
 ~~~
 
-Đây là **mã giả minh họa**: danh tính producer không thể được xác minh chỉ bằng một chuỗi trong payload; cần đối chiếu với kênh xác thực, broker identity hoặc bằng chứng có độ tin cậy phù hợp. Hàm authorize_record_scope phải kiểm tra nguồn phân quyền đáng tin, không tin mã tenant do client tùy ý gửi. Việc xử lý thiếu trường, lỗi parser hoặc policy bất khả dụng phải có **quy tắc an toàn đã xác định**; không tự chuyển sang allow.
+This is **illustrative pseudocode**: producer identity cannot be verified solely by a string inside the payload; match it against authenticated channels, broker identities, or suitably reliable evidence. `authorize_record_scope` must check trusted authorization sources, never trusting arbitrary client-sent tenant IDs. Missing fields, parser errors, or policy unavailability must have **predefined safe rules**, never failing open to allow.
 
-### 9.2. Đảm bảo label không bị “rụng” trong chuyển đổi
+### 9.2. Preventing labels from being "dropped" in transit
 
-Không giả định mọi framework, gateway hay broker chuyển tiếp tất cả header tùy chỉnh. Thiết lập kiểm thử:
+Do not assume every framework, gateway, or broker forwards all custom headers. Build tests:
 
-- Producer → broker → consumer giữ đúng policy ID, schema version và classification label.
-- Message qua retry, DLQ, redrive hoặc bridge sang giao thức khác vẫn được đánh giá bằng policy phù hợp.
-- Consumer không xử lý message chưa gắn nhãn hoặc gắn nhãn không hợp lệ ở đường cần nhãn.
-- Khi có version mới hoặc policy thu hồi, replay không tự sử dụng quyền cũ.
-- Một processor tạo output mới phải cấp **ID và nhãn của output** phù hợp, giữ lineage thay vì copy nhãn một cách mù quáng.
+- Producer → broker → consumer preserves `policy_id`, `schema_version`, and classification label.
+- Messages passing retries, DLQs, redrives, or protocol bridges are still evaluated by appropriate policies.
+- Consumers reject unlabeled or invalidly labeled messages on label-required paths.
+- When new versions or policy revocations occur, replays do not automatically use old permissions.
+- A processor creating new outputs assigns matching **output IDs and labels**, preserving lineage instead of blindly copying labels.
 
-## 10. Retention, xóa và bản sao của message
+## 10. Retention, deletion, and copies of messages
 
-Một message được gửi “chỉ một lần” vẫn có thể tồn tại nhiều nơi: log producer, broker segment, replica, consumer offset, DLQ, cache, bảng kết quả, index tìm kiếm, snapshot, backup, tập tin export hoặc hệ thống bên nhận. Do đó việc gắn nhãn phải đi cùng **data map và lifecycle**.
+A message sent "only once" can still live in many places: producer logs, broker segments, replicas, consumer offsets, DLQs, caches, result tables, search indexes, snapshots, backups, export files, or recipient systems. Therefore labeling must pair with **data maps and lifecycles**.
 
-### 10.1. Những trường hợp cần thiết kế riêng
+### 10.1. Cases requiring dedicated design
 
-| Nơi tồn tại | Câu hỏi retention | Hành động kiểm soát |
+| Storage location | Retention question | Control action |
 | --- | --- | --- |
-| **Broker/stream** | Message được giữ bao lâu để consumer/replay hợp lệ? | Giới hạn retention, quyền topic và số bản sao cần thiết |
-| **Queue đang chờ** | Message hết tác dụng khi công việc hoàn tất hay timeout? | TTL, kiểm soát retry và xử lý tác vụ cũ |
-| **DLQ** | Ai được xem payload lỗi, giữ bao lâu, redrive có an toàn? | Quyền chặt, lịch dọn, masking/tránh secret và policy check khi redrive |
-| **Log/trace/APM** | Cần event ID, mã lỗi hay toàn bộ payload? | Không log nội dung thô khi không cần, dọn log theo lịch |
-| **Consumer database** | Dữ liệu đã chuyển thành bản ghi mới? | Kế thừa nhãn/owner/mục đích và quy tắc xóa |
-| **Search/BI/AI** | Có bản dẫn xuất nào còn liên kết tới người? | Kiểm tra khả năng tái nhận dạng, quyền, thời hạn và xóa |
-| **Backup/snapshot** | Bản sao cũ còn sau khi nguồn hết hạn không? | Lịch hết hạn, quyền restore và xử lý dữ liệu đã xóa sau khôi phục |
-| **Đối tác/SaaS** | Payload được lưu và chia sẻ tiếp thế nào? | Phạm vi hợp đồng, nơi xử lý, thời hạn và cơ chế kết thúc |
+| **Broker/stream** | How long are messages kept for valid consume/replay? | Cap retention, topic permissions, and needed replicas |
+| **Active queue** | Do messages expire upon completion or timeout? | TTL, retry limits, and stale-task handling |
+| **DLQ** | Who views failed payloads, how long kept, is redrive safe? | Tight rights, cleanup schedule, masking/no secrets, policy check on redrive |
+| **Log/trace/APM** | Need event ID, error code, or full payload? | Avoid raw content logging when unneeded, scheduled log purge |
+| **Consumer database** | Did data become a new record? | Inherit labels/owner/purpose and deletion rules |
+| **Search/BI/AI** | Do derived copies still link to persons? | Check re-identifiability, permissions, expiration, and deletion |
+| **Backup/snapshot** | Do old copies persist after source expires? | Expiration schedules, restore rights, and post-restore deletion handling |
+| **Partner/SaaS** | How are payloads stored and further shared? | Contract scope, processing region, duration, and termination mechanisms |
 
-**Retention của message không tự đồng nghĩa retention của bản ghi nghiệp vụ.** Một event giao hàng trong queue có thể cần tồn tại vài giờ hoặc ngày cho retry, trong khi thông tin giao dịch ở nguồn chính có thời hạn phù hợp với nghiệp vụ và nghĩa vụ giữ. Không dùng TTL ngắn làm mất khả năng xử lý hợp lệ; cũng không giữ DLQ vô hạn “để tiện debug”.
+**Message retention is not synonymous with business-record retention.** A delivery event in a queue may need hours or days for retries, whereas primary transaction records follow business and retention-obligation schedules. Do not use short TTLs that break valid processing; nor keep DLQs forever "for easy debugging."
 
-### 10.2. Giới hạn của việc xóa trong hệ thống bất biến/append-only
+### 10.2. Deletion limits in immutable/append-only systems
 
-Một số stream hoặc audit log lưu bản ghi theo kiểu append-only và không hỗ trợ xóa từng message ngay. Khi có yêu cầu xóa hợp lệ, cần phân biệt:
+Some streams or audit logs store records append-only without supporting instant per-message deletion. On valid deletion requests, distinguish:
 
-1. **Ngừng xử lý và truy cập** dữ liệu không còn được phép sử dụng.
-2. **Xóa, khử nhận dạng hoặc hủy tham chiếu** tại nguồn và những điểm hỗ trợ xóa theo chính sách.
-3. **Quản lý thời hạn giữ của stream, replica và backup** cùng với kiểm soát quyền trong thời gian chờ hết hạn.
-4. **Ghi lại yêu cầu xóa và kiểm soát replay** để dữ liệu đã xóa không bị tái tạo trái chính sách khi phục hồi hoặc phát lại event cũ.
-5. **Theo dõi bên nhận** và những ngoại lệ lưu giữ hợp lệ có thời hạn, không tuyên bố “đã xóa ở mọi nơi” khi còn bản sao cần xử lý.
+1. **Halt processing and access** to data no longer permitted for use.
+2. **Delete, de-identify, or break references** at sources and deletion-capable stores per policy.
+3. **Manage retention periods of streams, replicas, and backups** alongside access controls while awaiting expiration.
+4. **Record deletion requests and govern replays** so deleted data is not recreated against policy during recovery or old event replay.
+5. **Track recipients** and valid time-bound retention exceptions; never claim "deleted everywhere" while valid copies remain.
 
-Ví dụ, hệ thống có thể giữ **mã tham chiếu opaque** trên message thay cho địa chỉ giao hàng thô. Khi dữ liệu gốc không còn được phép sử dụng, dịch vụ tra cứu có thể từ chối giải quyết tham chiếu đó. Cách này giảm nguy cơ dữ liệu cá nhân tồn tại dài hạn trên stream, nhưng vẫn phải đánh giá metadata, consumer đã tạo bản sao, nhu cầu phục hồi và các nghĩa vụ xử lý khác.
+For example, systems can put **opaque reference IDs** in messages instead of raw delivery addresses. When original data is no longer permitted, lookup services deny resolving that reference. This reduces long-lived personal data on streams, yet metadata, consumer-created copies, recovery needs, and other obligations must still be evaluated.
 
-## 11. Phân loại và quản lý sự cố message
+## 11. Classifying and managing message incidents
 
-Các lỗi của hệ thống truyền message có thể tạo **điểm phơi lộ mới**:
+Failures in messaging systems can create **new exposure points**:
 
-- Producer phát nhầm sự kiện CONFIDENTIAL sang topic công khai.
-- Header bị mất ở bridge, consumer mặc định hiểu message là PUBLIC.
-- Log broker hoặc công cụ tracing ghi toàn bộ header chứa dữ liệu cá nhân.
-- DLQ chứa payload có token sống trong thời gian dài.
-- Nhãn bị hạ khi ETL chuyển message sang bảng BI.
-- Event có trường mới nhưng consumer dùng schema cũ, không phát hiện dữ liệu nhạy cảm.
-- Replay từ backup gửi lại bản ghi đã xóa hoặc chuyển message cho consumer không còn quyền.
+- Producer accidentally emits a CONFIDENTIAL event to a public topic.
+- Headers stripped at a bridge; consumer defaults to treating the message as PUBLIC.
+- Broker logs or tracing tools log full headers containing personal data.
+- DLQs hold payloads with live tokens for long periods.
+- Labels downgraded when ETL loads messages into BI tables.
+- Event gains a new field while consumer uses an old schema, missing sensitive data.
+- Backup replay re-emits deleted records or sends messages to revoked consumers.
 
-Khi phát hiện, trước hết **chặn tiếp tục phát tán** trong phạm vi phù hợp, bảo toàn bằng chứng tối thiểu và xác định những nơi message đã đi qua. Nếu có secret còn hiệu lực, đánh giá và thu hồi/luân chuyển credential theo quy trình. Sau đó kiểm tra bản sao, nhãn, quyền, retention và khôi phục hoạt động hợp lệ. **Không đưa payload nhạy cảm vào ticket hoặc báo cáo sự cố một cách không cần thiết.**
+Upon detection, first **stop further propagation** within appropriate scope, preserve minimal evidence, and locate where messages traveled. If live secrets are involved, evaluate and revoke/rotate credentials per procedure. Then inspect copies, labels, permissions, retention, and restore valid operations. **Do not needlessly put sensitive payloads into incident tickets or reports.**
 
-### 11.1. Cảnh báo phải vừa hữu ích vừa an toàn
+### 11.1. Alerts must be both useful and safe
 
-Một alert như “message_policy_violation; event_ref=evt-8e4d; consumer=unknown-consumer; reason=purpose_mismatch” thường hữu ích hơn việc đính nguyên payload chứa thông tin khách hàng. ID và metadata audit vẫn cần bảo vệ theo ngữ cảnh vì có thể liên kết ngược với dữ liệu hoặc lịch xử lý.
+An alert like `message_policy_violation; event_ref=evt-8e4d; consumer=unknown-consumer; reason=purpose_mismatch` is generally more useful than attaching full payloads containing customer info. Audit IDs and metadata still need contextual protection because they can link back to data or processing histories.
 
-## 12. Kiểm thử end-to-end của message labeling
+## 12. End-to-end testing of message labeling
 
-Hệ thống có nhãn trên giao diện nhưng không kiểm tra consumer hoặc bản sao vẫn có thể làm lộ dữ liệu. Cần thử cả **đường thành công và đường lỗi**.
+Systems displaying UI labels without checking consumers or copies can still leak data. Test both **happy paths and failure paths**.
 
-| Kịch bản thử | Mong đợi |
+| Test scenario | Expectation |
 | --- | --- |
-| Event hợp lệ, đúng purpose và consumer | Chỉ các trường đã duyệt được xử lý, audit không có payload thô |
-| Message thiếu label hoặc policy_id | Không tự mặc định PUBLIC; chặn/quarantine theo chính sách |
-| Header label giả từ client | Bị đối chiếu nguồn chính sách đáng tin, không tự cấp quyền |
-| Producer publish trường mới nhạy cảm | Contract/schema test báo vi phạm hoặc yêu cầu phân loại lại |
-| Consumer khác tenant/không được duyệt | Không nhận hoặc không giải quyết dữ liệu nguồn |
-| Message đi qua bridge/transformer | Label, policy reference và lineage không bị mất |
-| Split/join/aggregate nhiều message | Output được phân loại theo nội dung và khả năng suy luận |
-| Retry → DLQ → redrive | Quyền, retention và policy phiên bản hiện hành được kiểm tra |
-| Log khi deserialize hoặc xử lý lỗi | Không lưu token, địa chỉ hoặc body thô không cần |
-| Thu hồi quyền của consumer | Message cũ không được phát lại để vượt quyền mới |
-| Xóa hồ sơ tại nguồn | Các consumer/bản dẫn xuất xử lý yêu cầu, replay không hồi sinh dữ liệu |
-| Backup restore | Kiểm tra quyền, policy, trạng thái xóa và dữ liệu dẫn xuất sau phục hồi |
-| Tập dữ liệu test | Không có thông tin sản xuất thật hoặc secret sống ngoài phạm vi ngoại lệ |
+| Valid event, matching purpose and consumer | Only approved fields processed; audits hold no raw payloads |
+| Message missing label or `policy_id` | Never defaults to PUBLIC; blocked/quarantined per policy |
+| Spoofed client label header | Checked against trusted policy source; does not self-grant access |
+| Producer publishes new sensitive field | Contract/schema test flags violation or requires reclassification |
+| Cross-tenant/unapproved consumer | Does not receive or resolve source data |
+| Message crosses bridge/transformer | Labels, policy references, and lineage preserved |
+| Split/join/aggregate multiple messages | Outputs classified by content and inference risk |
+| Retry → DLQ → redrive | Active-version permissions, retention, and policies checked |
+| Logs on deserialization or processing error | No unneeded tokens, addresses, or raw bodies stored |
+| Consumer permissions revoked | Old messages cannot replay to bypass updated permissions |
+| Source record deleted | Consumers/derived copies process request; replay does not resurrect data |
+| Backup restore | Permissions, policies, deletion states, and derived data verified post-recovery |
+| Test datasets | No real production info or live secrets outside approved exceptions |
 
-### 12.1. Chỉ số theo dõi
+### 12.1. Monitoring metrics
 
-| Chỉ số | Cách tính tham khảo | Điều cần cảnh giác |
+| Metric | Reference calculation | What to watch out for |
 | --- | --- | --- |
-| **Độ bao phủ label** | Message thuộc phạm vi có nhãn hợp lệ / message phát hiện | Mẫu số phải gồm cả luồng shadow và tích hợp ngoài quy trình |
-| **Tỷ lệ policy match** | Message khớp schema, producer, purpose, consumer / số message được kiểm | Không đồng nghĩa mọi nội dung đã được quét chính xác |
-| **Số message thiếu/khác nhãn** | Sự kiện thiếu label, label mâu thuẫn hoặc policy hết hạn | Cần phân biệt producer lỗi, bridge làm rơi header và thay đổi schema |
-| **Tỷ lệ nhãn được lan truyền** | Message output giữ hoặc cập nhật nhãn đúng / bản chuyển đổi được kiểm | Chỉ xác nhận khi kiểm tra cả payload và nguồn |
-| **Số DLQ chứa dữ liệu nhạy cảm quá hạn** | Bản ghi lỗi quá retention đã duyệt | Cần xử lý nguyên nhân và đường redrive |
-| **Tỷ lệ kiểm thử negative access PASS** | Test bị từ chối đúng / tổng test quyền phủ định | Cần đủ trường hợp tenant, consumer, record scope |
-| **Thời gian đồng bộ thay đổi policy** | Từ duyệt nhãn mới đến khi toàn tuyến áp dụng | Có thể tồn tại cửa sổ lộ dữ liệu khi chuyển đổi |
+| **Label coverage** | In-scope validly labeled messages / detected messages | Denominator must include shadow flows and out-of-process integrations |
+| **Policy match rate** | Messages matching schema, producer, purpose, consumer / checked messages | Does not guarantee all content was accurately scanned |
+| **Count of missing/mismatched labels** | Events missing labels, conflicting labels, or expired policies | Distinguish buggy producers, header-dropping bridges, and schema drift |
+| **Label propagation rate** | Output messages keeping or updating labels accurately / checked transforms | Confirm only after inspecting both payloads and sources |
+| **Count of overdue DLQs holding sensitive data** | Failed records past approved retention | Must fix root causes and redrive paths |
+| **Negative access test PASS rate** | Correctly denied tests / total negative-access tests | Must cover tenant, consumer, and record scope cases |
+| **Policy change sync lag** | From new label approval to full-pipeline enforcement | Exposure windows may exist during rollouts |
 
-Đếm số message được gắn label không đủ để chứng minh hệ thống an toàn. **Chất lượng nhãn, nguồn tin cậy, quyền thực tế, nơi phát sinh bản sao và hiệu quả xóa** mới là những thứ cần đối chiếu với dữ liệu thật và các bài kiểm thử.
+Counting labeled messages alone is insufficient to prove system safety. **Label quality, trusted sources, real permissions, copy locations, and deletion effectiveness** must be reconciled against real data and tests.
 
-## 13. Phân công trách nhiệm
+## 13. Assigning responsibilities
 
-| Vai trò | Công việc chính |
+| Role | Main responsibilities |
 | --- | --- |
-| **Data owner** | Xác định nhãn, mục đích, phạm vi người nhận và phê duyệt thay đổi trong quyền hạn |
-| **Data steward** | Duy trì data inventory, ánh xạ field/category, lineage, quy tắc kế thừa và chất lượng metadata |
-| **Business/Product owner** | Giải thích message phục vụ thao tác gì và dữ liệu nào thực sự cần |
-| **Security/Privacy/Legal** | Đánh giá rủi ro, yêu cầu bảo vệ, điều kiện xử lý và các trường hợp đặc biệt theo thẩm quyền |
-| **Producer team** | Tạo DTO tối thiểu, áp dụng nhãn từ policy đáng tin, kiểm thử schema và luồng publish |
-| **Broker/Platform team** | Thiết lập IAM, ACL, bảo vệ đường truyền/lưu trữ, retention, DLQ, log vận hành và giám sát |
-| **Consumer team** | Xác minh purpose, quyền và record scope; kiểm soát bản sao/dữ liệu dẫn xuất |
-| **Data receiver/đối tác** | Chỉ nhận, dùng và giữ dữ liệu theo phạm vi, thời hạn, chia sẻ tiếp được duyệt |
+| **Data owner** | Define labels, purposes, recipient scopes, and approve changes within authority |
+| **Data steward** | Maintain data inventory, field/category mappings, lineage, inheritance rules, and metadata quality |
+| **Business/Product owner** | Clarify which operation the message serves and which data is truly needed |
+| **Security/Privacy/Legal** | Assess risks, protection requirements, processing conditions, and special cases under authority |
+| **Producer team** | Build minimal DTOs, apply labels from trusted policies, test schemas and publish flows |
+| **Broker/Platform team** | Configure IAM, ACLs, transit/storage protection, retention, DLQs, operational logs, and monitoring |
+| **Consumer team** | Verify purpose, permissions, and record scope; control copies/derived data |
+| **Data receiver/partner** | Receive, use, and retain data strictly within approved scope, duration, and onward sharing |
 
-**Data owner approval không tự động là căn cứ pháp lý**, và nhãn không tự thay quyết định cho phép. Các điều kiện xử lý theo quy định áp dụng phải được bộ phận có thẩm quyền xác nhận trước khi mở luồng nhạy cảm cho mục đích hoặc người nhận mới.
+**Data owner approval is not automatically a legal basis**, and labels do not replace authorization decisions. Processing conditions under applicable regulations must be confirmed by authorized teams before opening sensitive flows to new purposes or recipients.
 
-### 13.1. Thay đổi nào cần rà soát?
+### 13.1. What changes trigger a review?
 
-- Message thêm trường, đổi schema, đổi nguồn hoặc định nghĩa event.
-- Thêm consumer/subscriber, bên nhận, bridge, SaaS hoặc công cụ AI.
-- Mục đích mới như quảng cáo, phân tích hành vi hoặc huấn luyện mô hình.
-- Chuyển từ gửi tham chiếu sang gửi thông tin cá nhân thô.
-- Thay retention của topic, DLQ, log, backup hoặc bản lưu ở consumer.
-- Thay nhãn/category của tài sản nguồn, hoặc phát hiện dữ liệu nhạy cảm không được dự kiến.
-- Thêm khả năng replay, snapshot, export, search hoặc xử lý lại dữ liệu cũ.
-- Có sự cố rơi header, lộ nội dung qua log, truy cập sai tenant hoặc thất bại xóa.
+- Message adds fields, alters schema, changes source, or redefines event.
+- Adding consumers/subscribers, recipients, bridges, SaaS, or AI tools.
+- New purposes such as advertising, behavioral analytics, or model training.
+- Switching from sending references to sending raw personal info.
+- Changing retention on topics, DLQs, logs, backups, or consumer stores.
+- Changing labels/categories of source assets, or discovering unexpected sensitive data.
+- Adding replay, snapshot, export, search, or reprocessing of historical data.
+- Incidents of dropped headers, log content leaks, cross-tenant access, or deletion failures.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Lỗi | Vì sao nguy hiểm | Điều chỉnh |
+| Mistake | Why dangerous | Adjustment |
 | --- | --- | --- |
-| Gắn label PUBLIC theo tên topic | Payload có thể chứa trường nhạy cảm | Kiểm tra schema, nguồn và nội dung thực |
-| Tin header do client tự gửi | Người gửi có thể giả label để vượt policy | Kiểm tra bằng producer identity và policy registry |
-| Coi label là quyền truy cập | Consumer có thể đọc quá tenant hoặc mục đích | Kết hợp xác thực, record scope và purpose |
-| Chỉ gắn nhãn ở database | Event, queue và bản sao mất ngữ cảnh | Truyền policy reference, giữ lineage |
-| Consumer cứ nhận toàn bộ bản ghi | Tạo nhiều bản sao nhạy cảm không cần | Chỉ đưa field cần thiết, hoặc tham chiếu có kiểm soát |
-| Mọi message dẫn xuất giữ nhãn thấp nhất | Join/suy luận có thể làm tăng tác động | Đánh giá nội dung và rủi ro ghép nguồn |
-| Tự hạ nhãn sau masking giao diện | Bản gốc vẫn có thể tồn tại trong payload/broker | Tạo output giảm dữ liệu thật và rà soát |
-| DLQ không có retention | Payload lỗi sống vô hạn, quyền debug rộng | Giới hạn thời gian, quyền, redrive an toàn |
-| Log toàn bộ request và header | Làm lộ secret và dữ liệu cá nhân | Log ID, trạng thái, mã lỗi tối thiểu |
-| Chỉ xóa tại database nguồn | Message cũ, replay, index và backup còn bản | Theo dõi lineage, kiểm soát phát lại và vòng đời |
-| Xem mã tham chiếu là ẩn danh | Có thể liên kết ngược hoặc suy ra người | Đánh giá pseudonymization, quyền và metadata |
-| Coi message từ DLQ là đáng tin sau retry | Policy hoặc quyền có thể thay theo thời gian | Kiểm tra lại trước redrive/consume |
+| Labeling PUBLIC by topic name | Payloads may still contain sensitive fields | Check schema, source, and actual content |
+| Trusting client-sent headers | Senders can spoof labels to bypass policies | Verify via producer identity and policy registry |
+| Treating labels as access rights | Consumers may read across tenants or out of purpose | Combine auth, record scope, and purpose |
+| Labeling only the database | Events, queues, and copies lose context | Propagate policy references, maintain lineage |
+| Consumers receiving full records | Creates unnecessary sensitive copies | Send only needed fields, or controlled references |
+| Derived messages keeping lowest label | Joins/inference may raise impact | Assess content and source-combination risks |
+| Auto-downgrading after UI masking | Originals may remain in payloads/brokers | Produce genuinely minimized outputs and review |
+| DLQs lacking retention | Failed payloads live forever with broad debug access | Cap duration, restrict rights, safe redrive |
+| Logging full requests and headers | Exposes secrets and personal data | Log minimal IDs, statuses, error codes |
+| Deleting only at source DB | Old messages, replays, indexes, backups keep copies | Track lineage, control replays and lifecycles |
+| Treating reference IDs as anonymous | Can link back or infer persons | Assess pseudonymization, permissions, and metadata |
+| Trusting DLQ messages after retry | Policies or permissions may change over time | Re-verify before redrive/consume |
 
-## 15. Tình huống thực hành: message giao nhận qua broker
+## 15. Practical scenario: delivery messages over a broker
 
-**Bối cảnh.** Một nền tảng thương mại điện tử phát event DeliveryAssigned tới broker. Payload hiện gồm order ID, tên, địa chỉ, số điện thoại người nhận, tổng tiền, phương thức thanh toán, ghi chú đơn và toàn bộ lịch sử mua hàng. Delivery Service cần tên, địa chỉ và cách liên lạc của **đúng đơn được phân công**. Marketing Service cũng subscribe topic để phân tích chuyển đổi; log consumer ghi nguyên payload khi lỗi; message thất bại được giữ trong DLQ vô hạn; staging dùng bản sao event production để thử luồng. Producer đặt label=INTERNAL theo topic.
+**Context.** An e-commerce platform emits a `DeliveryAssigned` event to a broker. The payload currently contains order ID, recipient name, address, phone number, total amount, payment method, order notes, and full purchase history. The Delivery Service needs the name, address, and contact method for **only the assigned order**. The Marketing Service also subscribes to the topic for conversion analysis; consumer logs write raw payloads on errors; failed messages sit in the DLQ indefinitely; staging replays copies of production events for flow testing. The producer sets `label=INTERNAL` based on the topic.
 
-### 15.1. Nhiệm vụ
+### 15.1. Tasks
 
-1. Xác định những trường trong payload **thực sự cần** cho mục đích giao nhận. Trường nào không nên publish trên event này?
-2. Đề xuất nhãn message và category tags hợp lý; giải thích vì sao không thể chỉ dựa vào tên topic.
-3. Thiết kế phương án truyền **tham chiếu hoặc DTO tối thiểu**, có tính đến tính sẵn sàng của consumer.
-4. Xác định chính sách với Marketing Service và điều kiện xử lý một mục đích phân tích khác.
-5. Mô tả kiểm soát cần có ở producer, broker, consumer, log, DLQ, staging và backup.
-6. Khi người dùng có yêu cầu xóa hợp lệ, giải thích cách quản lý dữ liệu ở nguồn và các bản sao/replay.
-7. Đề xuất những bài kiểm thử âm tính chứng minh một consumer không được phép không thể sử dụng dữ liệu.
+1. Identify which payload fields are **genuinely needed** for delivery. Which fields should not be published on this event?
+2. Propose appropriate message labels and category tags; explain why topic names alone are insufficient.
+3. Design an approach sending **references or minimal DTOs**, accounting for consumer availability.
+4. Define policy toward Marketing Service and conditions for processing a separate analytics purpose.
+5. Describe required controls across producer, broker, consumer, logs, DLQ, staging, and backups.
+6. When a user completes a valid deletion request, explain how to manage data at sources and copies/replays.
+7. Propose negative tests proving an unauthorized consumer cannot use the data.
 
-### 15.2. Đáp án định hướng
+### 15.2. Directional solution guide
 
-**Giảm trường:** event phục vụ giao nhận không cần lịch sử mua hàng, phương thức thanh toán hoặc tổng tiền nếu chúng không hỗ trợ chức năng được nêu. Có thể giữ mã đơn và tham chiếu liên hệ; nếu bắt buộc truyền dữ liệu snapshot, chỉ truyền tên, địa chỉ và phương thức liên hệ cần thiết của đơn đang giao tới consumer được duyệt.
+**Field reduction:** delivery events do not need purchase history, payment method, or total amount if they do not support the stated function. Keep order ID and contact reference; if snapshot data is strictly required, send only name, address, and necessary contact method for the active delivery to the approved consumer.
 
-**Nhãn:** dữ liệu liên hệ có tính cá nhân, nên áp dụng nhãn bảo vệ tương ứng theo chính sách nội bộ minh họa, ví dụ CONFIDENTIAL, kèm tag personal_contact và purpose fulfill_delivery. Label=INTERNAL dựa vào tên topic là không đủ khi message chứa thông tin liên hệ thực tế.
+**Labels:** contact data is personal, so apply commensurate protection labels under illustrative internal policy—for instance CONFIDENTIAL, with `personal_contact` tag and `fulfill_delivery` purpose. `label=INTERNAL` derived from topic name is insufficient when messages hold real contact info.
 
-**Chia sẻ:** Marketing Service không có quyền kế thừa từ việc cùng subscribe một broker. Nếu cần báo cáo chuyển đổi, cân nhắc dữ liệu **tổng hợp ở nguồn** và đánh giá mục đích/căn cứ xử lý riêng; không cấp toàn bộ payload giao nhận để phân tích thuận tiện.
+**Sharing:** Marketing Service gains no inherited rights just by subscribing to the same broker. If conversion reporting is needed, consider **source-side aggregation** and evaluate the distinct purpose/processing basis; do not grant full delivery payloads for analytical convenience.
 
-**Kiểm soát:** producer tạo DTO tối thiểu và label đáng tin, broker chỉ cho producer/consumer đúng ACL, consumer kiểm tra phân công/tenant, log không ghi payload thô, DLQ có retention và quyền hạn chế, staging dùng synthetic event, backup có lịch và quyền restore phù hợp. Thay đổi schema phải được kiểm thử lan truyền nhãn.
+**Controls:** producer builds minimal DTOs and trusted labels; broker permits only authorized producers/consumers via ACLs; consumers verify assignment/tenant; logs exclude raw payloads; DLQ enforces retention and tight access; staging uses synthetic events; backups have appropriate schedules and restore rights. Schema changes must undergo label propagation tests.
 
-**Xóa và replay:** xác định tài sản và luồng bản sao, xử lý tại nguồn, cache/index/consumer store, DLQ và bên nhận theo chính sách; với broker/backup bất biến, kiểm soát thời hạn và quyền, ngăn message cũ hồi sinh bản ghi đã xóa khi replay hoặc restore. Giữ bằng chứng phù hợp, không tuyên bố xóa hoàn tất ở mọi nơi nếu còn bản sao hợp lệ chưa hết hạn.
+**Deletion and replay:** identify assets and copy flows; process at source, caches/indexes/consumer stores, DLQs, and recipients per policy; for immutable brokers/backups, control lifetimes and permissions, preventing old messages from resurrecting deleted records during replay or restore. Keep appropriate evidence; never claim deletion completed everywhere if valid un-expired copies remain.
 
-**Kiểm thử:** thử Marketing Service đọc topic, consumer sai tenant giải quyết contact ref, payload có trường payment_details, message thiếu label, header label giả, DLQ redrive sau policy revocation, log deserialize lỗi và restore backup cũ. Đường không đáp ứng policy phải bị từ chối hoặc xử lý an toàn đã quy định.
+**Testing:** test Marketing Service reading the topic, cross-tenant consumer resolving contact refs, payloads containing `payment_details`, unlabeled messages, spoofed label headers, DLQ redrive post-policy revocation, error-deserialization logging, and old backup restores. Non-compliant paths must be denied or handled under predefined safe rules.
 
-## 16. Checklist triển khai label trên message
+## 16. Message-level labeling implementation checklist
 
-- [ ] Có danh mục **loại message, producer, consumer, schema và data owner**.
-- [ ] Nhãn phản ánh nội dung/khả năng suy luận, không chỉ tên topic hay kênh.
-- [ ] Đã tách **label bảo vệ, category tag, purpose và policy/authorization**.
-- [ ] Có quy tắc nhãn toàn message, nhãn theo trường và cách xử lý nội dung hỗn hợp.
-- [ ] Producer chỉ truyền field/record cần thiết; cân nhắc tham chiếu thay payload thô.
-- [ ] Nguồn label tin cậy và có phiên bản, không tin giá trị client tự khai.
-- [ ] Consumer kiểm tra service identity, purpose, tenant và record scope.
-- [ ] Nhãn và lineage được giữ/đánh giá lại khi transform, split, merge, aggregate, retry và replay.
-- [ ] Metadata/header không chứa thông tin nhạy cảm hoặc secret không cần thiết.
-- [ ] Log, trace và alert không lưu payload thô không cần cho vận hành.
-- [ ] Topic, cache, queue, DLQ, index, consumer store, backup và đối tác có retention riêng.
-- [ ] Có quy trình xóa hoặc khử nhận dạng, xử lý bản sao và ngăn replay dữ liệu đã xóa.
-- [ ] Staging/test dùng dữ liệu giả, không chứa credential production thật.
-- [ ] Thay đổi nhãn, mục đích, consumer, schema hoặc retention kích hoạt rà soát.
-- [ ] Đã kiểm thử trường hợp thiếu/giả nhãn, khác quyền, thêm trường và DLQ redrive.
-- [ ] Có bằng chứng phê duyệt, cấu hình policy, test, người phụ trách và thời điểm xác minh.
+- [ ] Inventory exists for **message types, producers, consumers, schemas, and data owners**.
+- [ ] Labels reflect content/inference risk, not merely topic or channel names.
+- [ ] Separated **protection labels, category tags, purposes, and policies/authorization**.
+- [ ] Rules exist for whole-message labels, per-field labels, and mixed-content handling.
+- [ ] Producers transmit only needed fields/records; consider references instead of raw payloads.
+- [ ] Label sources are trusted and versioned; client-declared values are distrusted.
+- [ ] Consumers check service identity, purpose, tenant, and record scope.
+- [ ] Labels and lineage are preserved/re-evaluated on transforms, splits, merges, aggregates, retries, and replays.
+- [ ] Metadata/headers contain no unnecessary sensitive info or secrets.
+- [ ] Logs, traces, and alerts do not store raw payloads unnecessary for operations.
+- [ ] Topics, caches, queues, DLQs, indexes, consumer stores, backups, and partners have separate retention.
+- [ ] Deletion or de-identification workflows handle copies and block replays of deleted data.
+- [ ] Staging/tests use synthetic data without real production credentials.
+- [ ] Changes in labels, purposes, consumers, schemas, or retention trigger reviews.
+- [ ] Tests cover missing/spoofed labels, mismatched permissions, added fields, and DLQ redrives.
+- [ ] Approval evidence, policy configs, tests, owners, and verification timestamps exist.
 
-**Ghi nhớ:** label trên message chỉ thực sự bảo vệ dữ liệu khi nó **đi cùng nội dung, được gắn từ nguồn đáng tin, được kiểm tra ở mỗi ranh giới xử lý và liên kết với mục đích, quyền, retention**. Việc gắn chuỗi CONFIDENTIAL vào header chưa đủ: hệ thống phải giảm trường không cần thiết, giới hạn consumer, bảo vệ message và metadata trong queue/log/backup, đồng thời quản lý bản sao và yêu cầu xóa khi message đã được xử lý hoặc phát lại.
+**Key takeaway:** message-level labeling only truly protects data when it **travels with content, comes from trusted sources, is checked at every processing boundary, and links to purpose, permissions, and retention**. Putting a `CONFIDENTIAL` string in a header is not enough: systems must drop unneeded fields, restrict consumers, protect messages and metadata across queues/logs/backups, and manage copies and deletion requests once messages are processed or replayed.

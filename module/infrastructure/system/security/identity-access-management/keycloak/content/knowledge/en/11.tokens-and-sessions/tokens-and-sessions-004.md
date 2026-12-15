@@ -1,197 +1,197 @@
-# Thời hạn token theo realm và cấu hình riêng client
+# Token Lifespans: Realm Settings vs. Client-Specific Overrides
 
-Thời hạn token trong Keycloak không chỉ đến từ một ô Access Token Lifespan. Realm cung cấp cấu hình nền, client có thể có override, luồng sử dụng có thể có quy tắc riêng và phiên SSO/client còn đặt những giới hạn khác.
+Token lifespans in Keycloak do not come from a single Access Token Lifespan box alone. The realm provides baseline configuration, clients can define overrides, specific flows may follow distinct rules, and SSO/client sessions impose additional bounds.
 
-Một cấu hình nhìn có vẻ hợp lý vẫn có thể tạo kết quả khác dự kiến: client tiếp tục dùng TTL riêng dài hơn realm, refresh dừng vì phiên client đã hết hạn hoặc token cũ vẫn còn hiệu lực sau khi quản trị viên giảm thời hạn.
+A configuration that looks reasonable can still yield unexpected outcomes: a client continues using its own TTL longer than the realm's, refresh stops because the client session expired, or old tokens remain valid after an administrator shortens the lifespan.
 
-Mục tiêu của bài này là xác định **nguồn cấu hình nào được áp dụng, giới hạn nào đang có hiệu lực và đo thời hạn thực tế như thế nào**, thay vì suy đoán từ một giá trị mặc định.
+The goal of this lesson is to determine **which configuration source applies, which limits are effectively enforced, and how to measure actual lifetimes**, rather than guessing from default values.
 
-## 1. Các loại thời hạn cần phân biệt
+## 1. Lifespan Concepts to Distinguish
 
-| Khái niệm | Điều nó giới hạn |
+| Concept | What it limits |
 |---|---|
-| Access token lifespan | Thời gian sống của access token mới theo quy tắc phát hành |
-| Thời hạn ID token | Hiệu lực bằng chứng OIDC, có thể liên hệ với cấu hình phát hành token tương ứng |
-| Phiên SSO idle | Khoảng không hoạt động theo cách Keycloak tính cho phiên SSO |
-| Phiên SSO maximum | Giới hạn tối đa của phiên SSO đó |
-| Phiên client idle | Khoảng không hoạt động của client session theo cấu hình hỗ trợ |
-| Phiên client maximum | Giới hạn tối đa của client session đó |
-| Offline session limits | Vòng đời riêng của offline access khi được cấp |
-| Phiên ứng dụng | Cookie/session mà ứng dụng tự quản lý |
-| Leeway/clock skew của bên nhận | Mức dung sai khi xác minh thời gian; không phải TTL được server ký |
+| Access token lifespan | Lifetime of newly issued access tokens per issuance rules |
+| ID token lifetime | Validity of OIDC login proof, which may relate to corresponding token issuance settings |
+| SSO session idle | Inactivity interval per how Keycloak tracks SSO sessions |
+| SSO session maximum | Maximum limit of that SSO session |
+| Client session idle | Inactivity interval of a client session per supported configuration |
+| Client session maximum | Maximum limit of that client session |
+| Offline session limits | Separate lifecycle of offline access when granted |
+| Application session | Cookie/session managed directly by the application |
+| Recipient leeway/clock skew | Tolerance when verifying timestamps; not a server-signed TTL |
 
-Không đặt tất cả dưới tên “session timeout” rồi dùng một giá trị cho mọi mục đích. Access token hết hạn, refresh không còn được phép và cookie ứng dụng hết hạn là ba sự kiện khác nhau.
+Do not lump everything under "session timeout" and apply a single number for all purposes. Access token expiration, refresh denial, and application cookie expiration are three distinct events.
 
-## 2. Realm cung cấp cấu hình nền
+## 2. The Realm Provides Baseline Configuration
 
-Trong phần quản trị realm, các khu vực Tokens/Sessions tương ứng có thể chứa những giá trị như:
+In realm administration, the corresponding Tokens/Sessions sections may contain values such as:
 
 - Access Token Lifespan.
-- Access Token Lifespan For Implicit Flow khi phiên bản cung cấp.
-- SSO Session Idle và SSO Session Max.
-- Những giới hạn client session mặc định ở cấp realm.
-- Remember Me session limits khi sử dụng.
-- Offline session idle/max và lựa chọn liên quan.
+- Access Token Lifespan For Implicit Flow when provided by the version.
+- SSO Session Idle and SSO Session Max.
+- Default realm-level client session limits.
+- Remember Me session limits when used.
+- Offline session idle/max and related options.
 
-Tên tab và tập lựa chọn phụ thuộc phiên bản. Cần đọc ý nghĩa của từng field thay vì suy từ vị trí trên giao diện.
+Tab names and option sets vary by version. Read each field's semantics rather than inferring from UI placement.
 
-Ví dụ nền của một realm:
+Example realm baseline:
 
 ```text
-Access token lifespan: 5 phút
-SSO session idle: 30 phút
-SSO session max: 8 giờ
+Access token lifespan: 5 minutes
+SSO session idle: 30 minutes
+SSO session max: 8 hours
 ```
 
-Đây là số minh họa cho bài học, không phải đề xuất mặc định cho mọi hệ thống hoặc cam kết giá trị mặc định Keycloak.
+These are illustrative numbers for the lesson, not default recommendations for every system or guarantees of Keycloak defaults.
 
-Với client không có override phù hợp, token mới sử dụng cấu hình realm theo luồng và cơ chế phát hành tương ứng. Nhưng những giới hạn phiên có thể làm thời gian hữu dụng còn lại khác với một phép cộng TTL đơn giản.
+For a client without an applicable override, new tokens use realm configuration per the corresponding flow and issuance mechanism. Yet session limits can make remaining usable lifetime differ from a simple TTL addition.
 
-## 3. Client có thể ghi đè một số cấu hình
+## 3. Clients Can Override Certain Configurations
 
-Một client có nhu cầu khác baseline có thể có cấu hình riêng, chẳng hạn Access Token Lifespan hoặc giới hạn client session khi được hỗ trợ.
+A client with requirements differing from the baseline may have its own configuration, such as Access Token Lifespan or client session limits when supported.
 
-Ví dụ:
+Example:
 
-| Client | Access token lifespan cấu hình | Ý nghĩa dự kiến |
+| Client | Configured access token lifespan | Expected effect |
 |---|---|---|
-| `portal-web` | Kế thừa realm | Dùng baseline theo luồng tương ứng |
-| `payments-console` | 2 phút | Access token mới theo override ngắn hơn |
-| `batch-worker` | 10 phút | Override dài hơn, cần đánh giá và phê duyệt |
+| `portal-web` | Inherits realm | Uses baseline for the corresponding flow |
+| `payments-console` | 2 minutes | New access tokens follow shorter override |
+| `batch-worker` | 10 minutes | Longer override; requires evaluation and approval |
 
-**Giá trị mặc định của realm không tự là một trần bảo mật cho mọi client.** Nếu client được phép override dài hơn, việc giảm TTL ở realm chưa chắc thu hẹp TTL của client đó.
+**Realm defaults do not automatically act as a security ceiling for every client.** If a client is permitted a longer override, lowering the realm TTL will not necessarily shrink that client's TTL.
 
-Để duy trì một giới hạn của tổ chức, cần quản trị override: quyền sửa, quy trình phê duyệt, kiểm tra cấu hình và cơ chế policy/pipeline phù hợp. Không mặc định một profile đã chặn mọi TTL ngoài tiêu chuẩn nếu chưa có executor hoặc kiểm soát thực sự làm việc đó.
+To uphold an organizational limit, overrides must be governed: edit permissions, approval workflows, configuration audits, and appropriate policy/pipeline controls. Do not assume a profile blocks non-standard TTLs without an executor or control actually enforcing it.
 
-### Kế thừa khác với nhập một số đặc biệt tùy ý
+### Inheritance differs from entering an arbitrary special number
 
-UI hoặc schema có thể dùng trạng thái inherit, field trống hay giá trị đặc biệt theo từng loại cấu hình. Không coi `0`, `-1` và thiếu field là cùng nghĩa trên mọi field/phiên bản.
+The UI or schema may use an inherit state, a blank field, or special values depending on the configuration type. Do not treat `0`, `-1`, and missing fields as identical across every field or version.
 
-Muốn bỏ override, sử dụng cách kế thừa được hỗ trợ và đọc lại kết quả. Không đặt TTL bằng 0 chỉ để “trở về mặc định” mà chưa biết field đó sẽ được giải thích thế nào.
+To remove an override, use the supported inheritance mechanism and read back the result. Never set a TTL to `0` just to "revert to default" without knowing how that field will be interpreted.
 
-## 4. Mô hình thứ bậc của access token lifespan
+## 4. Hierarchy Model of Access Token Lifespan
 
-Với một luồng phát hành thông thường, có thể dùng mô hình tư duy:
+For a typical issuance flow, you can use this mental model:
 
 ```text
-TTL nền:
-    override hợp lệ của client nếu có
-    nếu không, cấu hình realm áp dụng cho luồng
+Baseline TTL:
+    valid client override if present
+    otherwise, realm configuration applicable to the flow
 
-Thời hạn thực tế:
-    còn chịu các giới hạn phát hành/phiên/hồ sơ liên quan
+Effective lifetime:
+    also constrained by relevant issuance/session/profile limits
 ```
 
-Đây không phải mã nguồn tính thời hạn của mọi phiên bản và mọi grant. Nó giúp đặt đúng câu hỏi trước khi đo token.
+This is not source code for lifetime calculation across every version and grant. It helps formulate the right questions before measuring tokens.
 
 ```mermaid
 flowchart TD
-    F[Luồng và ngữ cảnh phát hành] --> B[Chọn cấu hình TTL nền]
-    R[Cấu hình realm] --> B
-    C[Override client hợp lệ] --> B
-    B --> E[Áp dụng các giới hạn liên quan]
-    S[Phiên SSO/client, hồ sơ và cơ chế triển khai] --> E
-    E --> T[Token mới với iat/exp và response thời hạn]
-    T --> V[Consumer xác minh thời gian theo hợp đồng]
+    F[Flow and issuance context] --> B[Select baseline TTL config]
+    R[Realm config] --> B
+    C[Valid client override] --> B
+    B --> E[Apply relevant limits]
+    S[SSO/client session, profile, and deployment mechanics] --> E
+    E --> T[New token with iat/exp and response lifetime]
+    T --> V[Consumer verifies time per contract]
 ```
 
-Nếu phiên gần tới một giới hạn tối đa, token mới có thể có TTL thực tế ngắn hơn giá trị Access Token Lifespan đang nhìn thấy. Cần quan sát `iat`, `exp`, response và hành vi refresh theo phiên bản, thay vì giả định mọi lần phát hành đều đủ TTL nền.
+If a session is approaching a maximum limit, newly issued tokens may have an effective TTL shorter than the visible Access Token Lifespan value. Observe `iat`, `exp`, response fields, and refresh behavior per version rather than assuming every issuance receives the full baseline TTL.
 
-### Luồng khác có thể dùng quy tắc khác
+### Other flows may follow different rules
 
-Realm có thể có cấu hình riêng cho implicit flow. Không lấy kết quả code flow để kết luận implicit chắc chắn có cùng TTL hoặc cùng thứ tự áp dụng override.
+A realm may have separate configuration for the implicit flow. Do not take a code flow result and conclude implicit definitely shares the same TTL or override precedence.
 
-Client credentials và những tùy chọn refresh của nó cũng có ngữ cảnh khác phiên browser. Nếu sử dụng token exchange, offline access hoặc extension phát hành riêng, kiểm tra quy tắc thời hạn của đúng luồng đó.
+Client credentials and their refresh options also operate in a different context from browser sessions. If using token exchange, offline access, or custom issuance extensions, verify the lifetime rules of that exact flow.
 
-## 5. Idle và maximum không có cùng ý nghĩa
+## 5. Idle and Maximum Do Not Have the Same Meaning
 
 ### Idle timeout
 
-Idle timeout giới hạn khoảng không có hoạt động được server tính là hợp lệ cho trạng thái đó. Một tương tác như refresh phù hợp có thể cập nhật trạng thái hoạt động theo cơ chế Keycloak.
+Idle timeout limits the period without activity counted by the server as valid for that state. An interaction such as an eligible refresh can update activity state per Keycloak's mechanism.
 
-Nhưng không phải mọi request trong hệ thống đều cập nhật Keycloak.
+However, not every request in the system updates Keycloak.
 
 ```text
-Browser -> API -> xác minh JWT cục bộ
+Browser -> API -> local JWT verification
 ```
 
-Nếu API không tương tác với Keycloak theo cơ chế cập nhật phiên, việc người dùng liên tục gọi API không tự làm mới idle timer tại Keycloak.
+If the API does not interact with Keycloak in a way that updates sessions, a user continuously calling the API does not automatically refresh the idle timer at Keycloak.
 
 ### Maximum lifespan
 
-Maximum đặt giới hạn cho phiên đó dù vẫn có hoạt động. Làm mới thường xuyên không nên được hiểu là kéo dài vô hạn giới hạn tối đa.
+Maximum caps the lifetime of that session despite ongoing activity. Frequent refreshes should not be assumed to extend the maximum limit indefinitely.
 
-Ví dụ một client session có max 2 giờ và được tạo lúc 09:00. Hoạt động lúc 09:30 có thể ảnh hưởng idle timer, nhưng không có nghĩa client session cũ tự được kéo đến 11:30 nếu max vẫn tính từ lúc bắt đầu.
+For example, suppose a client session has a 2-hour max and starts at 09:00. Activity at 09:30 may affect the idle timer, yet it does not mean the old client session automatically stretches to 11:30 if max remains measured from the start.
 
-Khi client session hết hạn, một authorization request mới có thể được xử lý dựa trên phiên SSO còn hiệu lực theo policy. Vì vậy “client session max hết” không luôn đồng nghĩa người dùng bắt buộc nhập mật khẩu ngay; cần phân biệt kết thúc khả năng refresh của trạng thái cũ với một giao dịch đăng nhập mới.
+When a client session expires, a new authorization request can be processed using a still-valid parent SSO session per policy. Therefore, "client session max reached" does not always force immediate password entry; distinguish ending the old state's refresh capability from a new login transaction.
 
-### SSO và client session
+### SSO and client sessions
 
-Một client có thể có giới hạn ngắn hơn phiên SSO. Client khác vẫn hoạt động không tự chứng minh client session đang xét còn được refresh.
+A client can have shorter limits than the SSO session. Another client remaining active does not prove the client session under inspection can still be refreshed.
 
-Các giới hạn cấp cao hơn cũng phải được xét. Không dùng một client max dài để mặc định vượt qua mọi giới hạn SSO liên quan.
+Higher-level limits must also be considered. Do not use a long client max assuming it bypasses all relevant SSO bounds.
 
-## 6. Refresh token lifespan không chỉ là một hằng số
+## 6. Refresh Token Lifespan Is Not Just a Constant
 
-Trong luồng người dùng thông thường, khả năng refresh còn gắn với trạng thái grant/phiên và các giới hạn áp dụng. Không suy rằng access token sống 5 phút thì refresh luôn sống một số phút cố định độc lập.
+In typical user flows, refresh capability is tied to grant/session state and applicable limits. Do not infer that because an access token lives 5 minutes, the refresh token always lives a fixed independent number of minutes.
 
-Một refresh request có thể thất bại dù access token gần nhất vẫn còn hạn vì:
+A refresh request can fail even while the latest access token has not expired because:
 
-- Phiên/grant liên quan không còn được phép.
-- Idle hoặc maximum đã bị chạm.
-- Credential hoặc phương thức xác thực confidential client không còn đúng.
-- Refresh token cũ không được phép dùng lại theo rotation/reuse policy.
-- Một chính sách khác đang từ chối request.
+- The associated session/grant is no longer permitted.
+- Idle or maximum limits were reached.
+- Confidential client credentials or authentication method are no longer valid.
+- The old refresh token is disallowed for reuse under the rotation/reuse policy.
+- Another policy rejects the request.
 
-Ngược lại, access token hết hạn không luôn bắt người dùng nhập lại mật khẩu nếu refresh hoặc SSO còn được phép.
+Conversely, an expired access token does not always force password re-entry if refresh or SSO remains allowed.
 
-Response như `refresh_expires_in`, khi được trả, cần được hiểu theo hợp đồng phiên bản và ngữ cảnh. Không dùng nó để bỏ qua những điều kiện khác của grant.
+Responses like `refresh_expires_in`, when returned, must be interpreted per version contract and context. Do not use them to ignore other grant conditions.
 
-## 7. ID token và phiên ứng dụng
+## 7. ID Tokens and Application Sessions
 
-Không giả định mọi deployment có một nút thời hạn ID token hoàn toàn độc lập với access token. Cách phát hành ID token có thể dùng những quy tắc liên quan; cần kiểm tra token thực tế và cấu hình hỗ trợ.
+Do not assume every deployment has an ID token lifetime knob completely independent of access tokens. ID token issuance may follow related rules; verify against actual tokens and supported configuration.
 
-ID token dành cho client xác minh kết quả đăng nhập. Một client tạo phiên ứng dụng riêng sau khi xác minh có thể có vòng đời cookie/session khác.
+ID tokens exist for clients to verify login results. A client creating its own application session after verification may have a distinct cookie/session lifecycle.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-ID token còn hợp lệ để được xử lý theo giao thức?
-phiên ứng dụng hiện tại còn hợp lệ theo policy ứng dụng?
-access token hiện tại còn dùng được tại API?
-refresh hiện tại còn được phép?
+Is the ID token still valid to be processed per protocol?
+Is the current application session still valid per application policy?
+Is the current access token still usable at the API?
+Is refresh currently still permitted?
 ```
 
-Đặt cookie ứng dụng 8 giờ không làm access token 5 phút trở thành token 8 giờ. Hết hạn một ID token cũng không tự kết thúc mọi phiên ở các hệ thống nếu kiến trúc không có cơ chế đó.
+Setting an 8-hour application cookie does not turn a 5-minute access token into an 8-hour token. An ID token expiring also does not automatically terminate sessions across systems unless the architecture implements that.
 
-Nếu cần xác thực gần đây hoặc MFA lại cho hành động nhạy cảm, dùng luồng và kiểm tra phù hợp. Giảm hoặc tăng `exp` của token không tự tạo bằng chứng người dùng vừa xác thực lại.
+If recent authentication or repeat MFA is needed for sensitive actions, use the appropriate flow and checks. Raising or lowering token `exp` does not create proof that the user just re-authenticated.
 
-## 8. Remember Me và offline access
+## 8. Remember Me and Offline Access
 
 ### Remember Me
 
-Khi dùng Remember Me, realm có thể có các giới hạn phiên tương ứng. Chỉ những phiên/ngữ cảnh áp dụng mới chịu tác động theo cơ chế triển khai.
+When Remember Me is used, the realm can apply corresponding session limits. Only applicable sessions/contexts are affected per deployment mechanics.
 
-Không suy ra chọn Remember Me làm mọi client, access token hoặc refresh token tồn tại lâu hơn theo cùng tỷ lệ. Vẫn phải xét override client và các giới hạn liên quan.
+Do not infer that selecting Remember Me makes every client, access token, or refresh token last longer by the same proportion. Client overrides and related limits still apply.
 
 ### Offline access
 
-Offline access có vòng đời riêng khi được cấp hợp lệ. Cần kiểm tra offline session idle, giới hạn maximum khi được bật và cấu hình client tương ứng mà phiên bản hỗ trợ.
+Offline access has its own lifecycle when validly granted. Verify offline session idle, maximum limits when enabled, and corresponding client settings supported by your version.
 
-Offline không có nghĩa access token vô hạn hoặc không thể thu hồi. Access token mới vẫn có thời hạn; bằng chứng duy trì quyền về sau cần được bảo vệ và quản lý riêng.
+Offline does not mean infinite or unrevocable access tokens. New access tokens still expire; the credential maintaining future permissions must be protected and managed separately.
 
-Không dùng offline access như cách sửa một session timeout chưa hiểu rõ. Nếu yêu cầu thực là worker máy–máy, phải đánh giá danh tính máy và grant phù hợp thay vì kéo dài credential người dùng ngoài nhu cầu.
+Do not use offline access as a workaround for poorly understood session timeouts. If the true requirement is a machine-to-machine worker, evaluate machine identities and appropriate grants rather than extending user credentials unnecessarily.
 
-## 9. Đọc cấu hình qua Admin REST API
+## 9. Reading Configuration via the Admin REST API
 
-Để kiểm kê, có thể đọc cấu hình realm và client bằng quyền quản trị phù hợp.
+For auditing, realm and client configurations can be read with appropriate admin permissions.
 
 ```http
 GET /admin/realms/{realm}
 Authorization: Bearer <admin-access-token>
 ```
 
-Một phần biểu diễn realm có thể có các field tương tự:
+Part of a realm representation may contain fields similar to:
 
 ```json
 {
@@ -202,16 +202,16 @@ Một phần biểu diễn realm có thể có các field tương tự:
 }
 ```
 
-Các số chỉ minh họa; nhiều field thời gian quản trị được biểu diễn bằng giây. Phải kiểm tra schema của đúng field/phiên bản trước khi cập nhật.
+Numbers are illustrative; many admin duration fields are represented in seconds. Check the schema of the exact field and version before updating.
 
-Đọc client theo ID nội bộ:
+Reading a client by internal ID:
 
 ```http
 GET /admin/realms/{realm}/clients/{client-internal-id}
 Authorization: Bearer <admin-access-token>
 ```
 
-Một override có thể được biểu diễn trong attributes của client, ví dụ:
+An override may be represented in client attributes, for example:
 
 ```json
 {
@@ -222,19 +222,19 @@ Một override có thể được biểu diễn trong attributes của client, v
 }
 ```
 
-Ví dụ cho thấy giá trị attribute có thể là chuỗi trong representation, khác kiểu số của field realm. Không tự đặt cùng tên field ở top-level client rồi mặc định server áp dụng.
+This example shows the attribute value can be a string in the representation, unlike the numeric type of the realm field. Do not arbitrarily place the same field name at the client top level and assume the server applies it.
 
-Những đoạn JSON này chỉ minh họa phần cần đọc, không phải payload PUT hoàn chỉnh. Khi cập nhật phải hiểu semantics của API, bảo toàn cấu hình ngoài phạm vi và đọc lại sau ghi.
+These JSON snippets illustrate only the fields to inspect, not complete PUT payloads. When updating, understand API semantics, preserve out-of-scope configuration, and read back after writing.
 
-## 10. Đo TTL của token mới
+## 10. Measuring the TTL of a New Token
 
-Đối với JWT có các claim thời gian tương ứng:
+For JWTs carrying the corresponding time claims:
 
 ```text
-TTL danh nghĩa trong token = exp - iat
+Nominal TTL in token = exp - iat
 ```
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -243,146 +243,146 @@ Ví dụ:
 }
 ```
 
-Chênh lệch là 300 giây. Không nhầm với timestamp mili giây của hệ thống khác.
+The difference is 300 seconds. Do not confuse with millisecond timestamps from other systems.
 
-Khi đo, ghi rõ:
+When measuring, record:
 
-- Realm và client.
-- Luồng/grant.
-- Có override hay kế thừa.
-- Phiên mới hay phiên đã hoạt động gần giới hạn.
-- Có Remember Me/offline không.
-- Thời điểm phát hành và loại token đang xem.
+- Realm and client.
+- Flow/grant.
+- Override present or inherited.
+- Fresh session or session operating near a limit.
+- Remember Me/offline status.
+- Issuance time and token type inspected.
 
-`expires_in` trong response có thể phản ánh thời gian còn lại tại lúc tạo response, nên không nhất thiết luôn bằng một phép so byte đơn giản với giá trị cấu hình. Quan trọng là kết quả phù hợp hợp đồng và những giới hạn thực tế.
+`expires_in` in the response can reflect remaining time when the response was constructed, so it need not match a naive byte-for-byte comparison with the configured value. What matters is that results match the contract and practical limits.
 
-Giải mã để quan sát khác với xác minh để tin. API vẫn cần kiểm chữ ký, issuer, audience và thời hạn; không lấy payload chưa xác minh làm bằng chứng truy cập.
+Decoding to inspect differs from verifying to trust. APIs still need to verify signatures, issuers, audiences, and expirations; never treat unverified payloads as access proof.
 
-### Thử phiên mới và phiên gần giới hạn
+### Testing fresh sessions and near-limit sessions
 
-Một lần đo ngay sau login chưa chứng minh hành vi gần idle/max. Cần thử ít nhất:
-
-```text
-phát hành từ phiên mới
-refresh khi phiên còn nhiều thời gian
-refresh gần giới hạn áp dụng
-refresh sau khi idle/max đã bị chạm
-```
-
-Kiểm tra cả kết quả token lẫn lỗi giao thức. Không coi TTL ngắn hơn gần giới hạn là tự động lỗi cấu hình.
-
-## 11. Clock skew và leeway của bên nhận
-
-Timestamp token phụ thuộc thời gian của bên phát hành; kiểm tra hiệu lực phụ thuộc đồng hồ và thư viện bên nhận.
-
-Cần đồng bộ thời gian và cấu hình dung sai hợp lý. Leeway không sửa `exp` đã ký mà thay cách consumer xử lý ranh giới thời gian theo hồ sơ.
-
-Một API có leeway quá rộng có thể chấp nhận token lâu hơn dự kiến của đội quản trị. Các API khác nhau có dung sai khác nhau cũng có thể tạo hành vi không đồng nhất.
-
-Không tăng leeway để che một sai lệch đồng hồ lớn hoặc để token dài thêm. Cần sửa đồng bộ thời gian và kiểm tra policy xác minh.
-
-Nếu token hết hạn trong lúc request đang thực hiện, cách xử lý phải theo semantics của hệ thống. Không liên tục phát hành token cho mọi request để né mọi khả năng chạm ranh giới.
-
-## 12. Thay đổi thời hạn không sửa token đã phát hành
-
-Ví dụ:
+A single measurement right after login does not prove behavior near idle/max. Test at least:
 
 ```text
-10:00: token A được phát hành với exp = 10:10
-10:02: client lifespan được giảm xuống 2 phút
+issuance from a fresh session
+refresh while the session has ample time remaining
+refresh near the applicable limit
+refresh after idle/max has been reached
 ```
 
-Payload của A vẫn mang `exp = 10:10`. API xác minh JWT cục bộ có thể tiếp tục chấp nhận A đến thời hạn theo cơ chế và dung sai của nó nếu không có kiểm soát thu hồi bổ sung.
+Inspect both token outcomes and protocol errors. Do not treat a shorter TTL near a limit as an automatic configuration error.
 
-Token mới được phát hành sau thay đổi phải được đo lại. Những trạng thái phiên/refresh đang tồn tại cần được kiểm chứng riêng vì cách lưu và đánh giá giới hạn phụ thuộc cơ chế triển khai.
+## 11. Clock Skew and Recipient Leeway
 
-Không tuyên bố “đã thu hồi quyền trong 2 phút” chỉ vì vừa đổi Access Token Lifespan thành 2 phút. Cần tính những token cũ và các lớp cache/phiên liên quan.
+Token timestamps depend on the issuer's clock; validity checks depend on the recipient's clock and library.
 
-### Khi cần thu hồi khẩn cấp
+Maintain time synchronization and configure reasonable leeway. Leeway does not alter the signed `exp`; it changes how the consumer evaluates time boundaries per profile.
 
-Đánh giá các cơ chế mà Keycloak và API thực sự hỗ trợ: kết thúc phiên/grant, trạng thái client/user, introspection hoặc kiểm soát khác theo hợp đồng. Mỗi lựa chọn có semantics và cache riêng.
+An API with overly wide leeway may accept tokens longer than administrators expect. Different APIs having different leeway can also cause inconsistent behavior.
 
-Đổi client secret chủ yếu tác động xác thực client cho request tiếp theo. Nó không tự làm JWT access token cũ đổi thời hạn.
+Do not increase leeway to mask large clock drift or extend tokens artificially. Fix time synchronization and inspect verification policies.
 
-## 13. Chọn thời hạn theo mục tiêu cụ thể
+If a token expires mid-request, handling must follow system semantics. Do not continuously mint tokens for every single request just to dodge boundary crossings.
 
-Không có một TTL tối ưu cho mọi ứng dụng. Cần xác định mục tiêu trước:
+## 12. Changing Lifespans Does Not Modify Issued Tokens
 
-| Mục tiêu | Điều cần đánh giá |
+Example:
+
+```text
+10:00: token A is issued with exp = 10:10
+10:02: client lifespan is reduced to 2 minutes
+```
+
+A's payload still carries `exp = 10:10`. Local-verifying JWT APIs may continue accepting A until expiration per their mechanisms and leeway unless additional revocation controls exist.
+
+New tokens issued after the change must be re-measured. Existing session/refresh states must be verified separately because limit storage and evaluation depend on deployment mechanics.
+
+Do not declare "access is revoked within 2 minutes" merely because Access Token Lifespan was just changed to 2 minutes. Account for old tokens and related cache/session layers.
+
+### When urgent revocation is needed
+
+Evaluate mechanisms that Keycloak and the APIs actually support: ending sessions/grants, client/user status, introspection, or other controls per contract. Each option has its own semantics and caching behavior.
+
+Rotating a client secret primarily affects client authentication for subsequent requests. It does not alter the expiration of existing JWT access tokens.
+
+## 13. Choosing Lifespans for Specific Goals
+
+No single TTL fits every application. Define the goal first:
+
+| Goal | What to evaluate |
 |---|---|
-| Giảm cửa sổ sử dụng bearer token bị lộ | TTL, ràng buộc bên gửi, phạm vi quyền và cơ chế thu hồi |
-| Giảm số lần nhập lại mật khẩu | Phiên SSO, refresh và yêu cầu xác thực gần đây |
-| Giảm tải token endpoint | Cache token, tần suất refresh, số consumer/replica |
-| Bảo vệ hành động nhạy cảm | Xác thực lại/step-up và policy nghiệp vụ, không chỉ TTL |
-| Hỗ trợ tác vụ dài | Token cache/renewal của workload, không cần một token sống suốt công việc |
-| Đáp ứng thời gian thu hồi | Token hiện hữu, leeway, cache trạng thái và cơ chế xác minh |
+| Reduce exposure window of a leaked bearer token | TTL, sender constraints, permission scope, and revocation mechanisms |
+| Reduce password re-entry frequency | SSO session, refresh, and recent-authentication requirements |
+| Reduce token endpoint load | Token caching, refresh frequency, consumer/replica count |
+| Protect sensitive actions | Re-authentication/step-up and business policy, not just TTL |
+| Support long-running jobs | Workload token caching/renewal, without needing one token lasting the whole job |
+| Meet revocation timelines | Existing tokens, leeway, state caches, and verification mechanisms |
 
-TTL ngắn hơn có thể giảm thời gian sử dụng một token bị lấy, nhưng làm tăng hoạt động phát hành/làm mới và độ nhạy với gián đoạn nếu client quản lý kém.
+Shorter TTLs reduce the usability window of a stolen token, yet increase issuance/refresh activity and sensitivity to outages if clients manage tokens poorly.
 
-TTL dài hơn có thể giảm tần suất xin token, nhưng giữ thông tin quyền cũ lâu hơn khi API dùng bản chụp JWT.
+Longer TTLs reduce token request frequency, yet retain stale permission data longer when APIs rely on JWT snapshots.
 
-Không gộp mọi nhu cầu vào một client. Nếu frontend người dùng và worker máy–máy cần hồ sơ khác nhau, danh tính/client riêng có thể giúp quản trị thời hạn và quyền rõ hơn.
+Do not lump every use case into a single client. If user frontends and machine-to-machine workers have different profiles, separate identities/clients help govern lifespans and permissions clearly.
 
-### Giảm tải bằng kiến trúc trước khi kéo dài TTL
+### Reduce load architecturally before stretching TTLs
 
-Workload nên dùng lại token còn phù hợp thay vì xin cho mỗi API call. Refresh/xin token mới cần điều phối để nhiều request không tạo thundering herd.
+Workloads should reuse still-valid tokens instead of requesting a new one per API call. Refreshes/new token fetches must be coordinated so concurrent requests do not cause a thundering herd.
 
-Nếu nhiều replica nạp token theo cùng lịch, có thể dùng jitter và cơ chế single-flight/cache phù hợp. Đừng tăng lifespan hàng giờ chỉ để chữa việc client đang xin token quá thường xuyên.
+If multiple replicas fetch tokens on the same schedule, use jitter and appropriate single-flight/caching mechanisms. Do not stretch lifespans to hours just to cure a client requesting tokens too aggressively.
 
-## 14. Triển khai thay đổi realm và client
+## 14. Rolling Out Realm and Client Changes
 
-Một quy trình có thể gồm:
+A workflow may include:
 
-1. Kiểm kê baseline realm, override client và các luồng đang dùng.
-2. Xác định thời gian thu hồi/phiên mong muốn và tác động tải.
-3. Chọn phạm vi nhỏ để thử, gồm consumer và phiên đại diện.
-4. Lưu cấu hình trước–sau ở mức cần thiết cho review/hoàn tác.
-5. Cập nhật bằng cách được hỗ trợ và đọc lại trạng thái.
-6. Phát hành token mới, đo TTL và thử refresh/idle/max.
-7. Kiểm tra ứng dụng, API và các replica.
-8. Theo dõi lỗi, tải token endpoint và trải nghiệm đăng nhập.
-9. Mở rộng khi kết quả đáp ứng yêu cầu.
+1. Inventory realm baseline, client overrides, and active flows.
+2. Define desired revocation/session windows and load impact.
+3. Select a small test scope, including representative consumers and sessions.
+4. Save before-and-after configuration as needed for review/rollback.
+5. Update via supported methods and read back state.
+6. Issue new tokens, measure TTL, and test refresh/idle/max.
+7. Verify applications, APIs, and replicas.
+8. Monitor errors, token endpoint load, and login experience.
+9. Expand rollout once results meet requirements.
 
-Nếu chỉnh realm, xác định client nào vẫn override. Nếu chỉnh client, không suy ra các client khác có cùng thay đổi.
+When editing the realm, identify which clients still have overrides. When editing a client, do not assume other clients share the change.
 
-Hoàn tác cấu hình cũng không viết lại token đã phát hành trong giai đoạn thử. Kế hoạch hoàn tác cần hiểu cả hai tập token còn lưu hành.
+Rolling back configuration also does not rewrite tokens issued during testing. Rollback plans must account for both sets of circulating tokens.
 
-Với cụm Keycloak, theo dõi sự nhất quán kết quả qua các đường/node thực tế. Khi có khác biệt, trước hết loại trừ token cũ, client khác hoặc phiên khác trước khi kết luận lỗi đồng bộ.
+In a Keycloak cluster, monitor result consistency across real paths/nodes. When discrepancies appear, rule out old tokens, other clients, or other sessions before concluding synchronization failed.
 
-## 15. Tình huống áp dụng
+## 15. Practical Scenario
 
-Đội nền tảng muốn giảm cửa sổ quyền cũ của API tài chính và đổi access token lifespan realm từ 10 phút xuống 3 phút. Sau triển khai, token của `finance-web` vẫn sống 10 phút.
+A platform team wants to shrink the stale-permission window of a finance API and lowers the realm access token lifespan from 10 minutes to 3 minutes. After deployment, `finance-web` tokens still live 10 minutes.
 
-Điều tra phát hiện client có override riêng. Hai việc cần sửa là:
+Investigation reveals the client has its own override. Two things must be fixed:
 
-- Quyết định client sẽ kế thừa baseline mới hay có ngoại lệ được duyệt.
-- Kiểm tra token mới sau khi thay override, cùng token cũ còn lưu hành.
+- Decide whether the client will inherit the new baseline or hold an approved exception.
+- Verify new tokens after modifying the override, alongside circulating old tokens.
 
-Trong lúc thử, một người dùng tiếp tục thao tác API nhưng refresh thất bại sau khoảng không tương tác với Keycloak. Đây có thể là vấn đề idle session: API xác minh JWT cục bộ không tự cập nhật hoạt động tại Keycloak.
+During testing, a user keeps calling the API, yet refresh fails after a period without Keycloak interaction. This may be a session idle issue: the API verifying JWTs locally does not automatically refresh activity at Keycloak.
 
-Không sửa bằng cách tăng mọi timeout lên một ngày. Cần xác định yêu cầu phiên, chiến lược refresh của ứng dụng và giới hạn tối đa mong muốn.
+Do not fix this by bumping all timeouts to one day. Determine session requirements, the application's refresh strategy, and desired maximum limits.
 
-Kết quả đạt yêu cầu khi đội vận hành giải thích được TTL của token mới, thời gian tồn tại token cũ, điều kiện refresh và lý do người dùng có hoặc không phải thực hiện đăng nhập lại.
+A satisfactory outcome is reached when operations can explain new token TTLs, old token persistence, refresh conditions, and why users do or do not have to re-authenticate.
 
-## 16. Ma trận kiểm chứng thời hạn
+## 16. Lifespan Verification Matrix
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to confirm |
 |---|---|
-| Client không có override | Dùng baseline phù hợp của realm/luồng |
-| Client có override ngắn hơn | Token mới phản ánh cấu hình và giới hạn liên quan |
-| Client có override dài hơn realm | Được phát hiện, quản trị và không nhầm realm là trần |
-| Bỏ override | Kế thừa đúng, không dùng số đặc biệt sai nghĩa |
-| Code flow và implicit | Không suy TTL của luồng này sang luồng kia |
-| Client credentials | Đo theo ngữ cảnh máy–máy và tùy chọn triển khai |
-| Phiên mới và gần maximum | Hiểu TTL thực tế và khả năng cấp tiếp |
-| Chỉ gọi API xác minh JWT cục bộ | Không mặc định idle Keycloak được cập nhật |
-| Client A hết idle, client B còn hoạt động | Không nhầm trạng thái của hai client |
-| Remember Me/offline | Đúng giới hạn của ngữ cảnh tương ứng |
-| Refresh đồng thời | Không nhầm lỗi rotation/reuse với lifespan |
-| Giảm TTL sau khi token đã phát hành | Token cũ được đánh giá riêng |
-| Clock skew và leeway | Consumer không chấp nhận quá phạm vi hồ sơ |
-| Nhiều replica/node | Cấu hình và kết quả được quan sát nhất quán |
-| Hoàn tác | Hiểu token đã phát hành vẫn có vòng đời riêng |
-| API và phiên ứng dụng | Không coi cookie/session là phần kéo dài của JWT |
+| Client with no override | Uses appropriate realm/flow baseline |
+| Client with shorter override | New tokens reflect config and relevant bounds |
+| Client with longer override than realm | Detected, governed, and realm is not mistaken for a ceiling |
+| Removing override | Proper inheritance used, not misleading special numbers |
+| Code flow and implicit | Do not extrapolate TTL from one flow to the other |
+| Client credentials | Measured per machine-to-machine context and deployment options |
+| Fresh session and near maximum | Understand effective TTL and continued issuance eligibility |
+| Calling only local-verifying JWT API | Do not assume Keycloak idle updates automatically |
+| Client A hits idle, client B stays active | Do not conflate states of the two clients |
+| Remember Me/offline | Match limits of the corresponding context |
+| Concurrent refresh | Do not confuse rotation/reuse errors with lifespan |
+| Reducing TTL after tokens issued | Old tokens evaluated separately |
+| Clock skew and leeway | Consumers do not accept beyond profile bounds |
+| Multiple replicas/nodes | Configuration and outcomes observed consistently |
+| Rollback | Understand already issued tokens retain their own lifecycles |
+| API and application session | Do not treat cookies/sessions as JWT extensions |
 
-Quản lý thời hạn tốt là quản lý thứ bậc cấu hình và vòng đời bằng chứng. Realm đặt nền, client có thể có ngoại lệ và phiên đặt thêm giới hạn; kết luận cuối phải được chứng minh bằng token mới, hành vi refresh và cách bên nhận xác minh thời gian.
+Good lifespan management means managing configuration hierarchy and proof lifecycles. The realm sets the baseline, clients can hold exceptions, and sessions impose extra bounds; final conclusions must be proven with new tokens, refresh behavior, and how recipients verify time.

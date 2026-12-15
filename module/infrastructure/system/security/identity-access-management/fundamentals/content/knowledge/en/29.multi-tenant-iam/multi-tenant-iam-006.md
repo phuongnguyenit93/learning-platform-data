@@ -1,27 +1,27 @@
 # Tenant-scoped role
 
-## 1. Vai trò phải đi cùng phạm vi tenant
+## 1. Roles must carry a tenant scope
 
-**Tenant-scoped role** là cách tổ chức vai trò và phép gán vai trò sao cho quyền chỉ có hiệu lực trong một tenant xác định. Trong ứng dụng SaaS, tenant thường đại diện cho một khách hàng, tổ chức hoặc workspace có ranh giới dữ liệu và quản trị riêng.
+A **tenant-scoped role** is a way of organizing roles and role assignments so that permissions take effect only within a specific tenant. In SaaS applications, a tenant usually represents a customer, organization, or workspace with its own data and administrative boundaries.
 
-Ví dụ, Lan tham gia hai tổ chức trên cùng một nền tảng quản lý dự án:
+For example, Lan participates in two organizations on the same project management platform:
 
-| Người dùng | Tenant | Vai trò | Quyền có hiệu lực |
+| User | Tenant | Role | Effective permissions |
 |---|---|---|---|
-| Lan | Minh An | Project Administrator | Quản trị dự án trong Minh An theo phạm vi được cấp |
-| Lan | Bắc Hải | Project Reader | Đọc dự án trong Bắc Hải theo phạm vi được cấp |
+| Lan | Minh An | Project Administrator | Administer projects within Minh An per granted scope |
+| Lan | Bac Hai | Project Reader | Read projects within Bac Hai per granted scope |
 
-Lan đăng nhập một lần nhưng không mang quyền quản trị Minh An sang Bắc Hải. Khi Lan chuyển workspace trên giao diện, hệ thống phải xác định lại quyền trong workspace đích.
+Lan logs in once, yet does not carry Minh An administrative privileges into Bac Hai. When Lan switches workspaces in the UI, the system must re-determine permissions in the target workspace.
 
-Một phép kiểm tra như `user.hasRole("ADMIN")` thiếu thông tin quan trọng: admin của tenant nào, đối với loại tài nguyên nào và trong điều kiện nào? Nếu câu trả lời chỉ dựa vào tên vai trò, quyền của một khách hàng có thể bị sử dụng để tác động dữ liệu khách hàng khác.
+A check like `user.hasRole("ADMIN")` omits crucial details: admin of which tenant, over which resource types, and under what conditions? If the answer relies solely on a role name, one customer's privileges can be used to affect another customer's data.
 
-Tenant-scoped role giúp mô hình RBAC thể hiện đúng ranh giới này. Nó không thay thế việc xác minh danh tính, kiểm tra quyền trên đối tượng hoặc cách ly dữ liệu; các cơ chế đó cần hoạt động cùng nhau.
+Tenant-scoped roles allow RBAC models to express this boundary accurately. They do not replace identity verification, object-level authorization, or data isolation; those mechanisms must work together.
 
-## 2. Phân biệt định nghĩa vai trò và phép gán vai trò
+## 2. Distinguishing role definitions from role assignments
 
-Một **role definition** mô tả tập quyền. Một **role assignment** gắn định nghĩa đó với một chủ thể tại phạm vi cụ thể.
+A **role definition** describes a set of permissions. A **role assignment** binds that definition to a principal at a specific scope.
 
-Ví dụ:
+For example:
 
 ```text
 Role definition:
@@ -34,9 +34,9 @@ Role assignment:
   scope=project/audit-2027
 ```
 
-Tên `Project Reader` chưa tự cấp quyền cho Lan. Assignment mới là bằng chứng cho biết Lan có vai trò đó trong tenant Minh An và trong dự án `audit-2027`.
+The name `Project Reader` does not grant Lan permissions on its own. The assignment is what proves Lan holds that role in the Minh An tenant and on project `audit-2027`.
 
-Mô hình có thể diễn đạt bằng bộ giá trị:
+The model can be expressed as a tuple:
 
 ```text
 assignment = (
@@ -49,77 +49,77 @@ assignment = (
 )
 ```
 
-Azure RBAC cũng phân biệt ba thành phần cốt lõi của phép gán vai trò: security principal, role definition và scope. Đây là ví dụ cho tư duy gắn quyền với phạm vi; cây scope của Azure không phải quy tắc mặc định cho tenant của mọi ứng dụng SaaS. [Microsoft Learn: Azure RBAC overview](https://learn.microsoft.com/en-us/azure/role-based-access-control/overview).
+Azure RBAC also separates three core elements of a role assignment: security principal, role definition, and scope. This illustrates scoped permission thinking; Azure's scope tree is not a mandatory default for every SaaS application's tenant design. [Microsoft Learn: Azure RBAC overview](https://learn.microsoft.com/en-us/azure/role-based-access-control/overview).
 
-Trong thực tế có hai cách sử dụng cụm từ tenant-scoped role:
+In practice, the phrase "tenant-scoped role" is used in two ways:
 
-- **Định nghĩa vai trò thuộc tenant:** tenant tự sở hữu role definition, chẳng hạn `custom-auditor` của Minh An.
-- **Phép gán vai trò có phạm vi tenant:** cùng một mẫu vai trò được gán độc lập trong nhiều tenant.
+- **Tenant-owned role definition:** a tenant defines its own role definition, such as `custom-auditor` in Minh An.
+- **Tenant-scoped role assignment:** a shared role template is assigned independently across multiple tenants.
 
-Một hệ thống có thể sử dụng cả hai. Điều bắt buộc là quyết định truy cập luôn tìm được phạm vi tenant của quyền, kể cả khi định nghĩa vai trò xuất phát từ một catalog dùng chung.
+A system may use both. What is mandatory is that every access decision resolves the tenant scope of the permission, even when the role definition originates from a shared catalog.
 
-## 3. Dùng chung mẫu vai trò nhưng không dùng chung quyền được cấp
+## 3. Sharing role templates without sharing granted permissions
 
-Nền tảng có thể cung cấp các mẫu `Reader`, `Editor`, `Tenant Administrator` cho mọi khách hàng. Việc dùng chung mẫu giúp định nghĩa nhất quán, nhưng không có nghĩa assignment trở thành toàn nền tảng.
+A platform may offer standard templates like `Reader`, `Editor`, and `Tenant Administrator` to every customer. Sharing templates keeps definitions consistent, but does not turn assignments into platform-wide grants.
 
 ```text
-Catalog dùng chung: Project Reader
+Shared catalog: Project Reader
           |
-          +-- Assignment của Lan tại Minh An
+          +-- Lan's assignment at Minh An
           |
-          +-- Assignment của Huy tại Bắc Hải
+          +-- Huy's assignment at Bac Hai
 ```
 
-Một thiết kế khác là khởi tạo role definition riêng trong từng tenant từ mẫu chung. Khi đó, `role_id` của Minh An và Bắc Hải khác nhau dù cùng tên hiển thị.
+Another design instantiates separate role definitions inside each tenant from a shared template. In that model, `role_id` differs between Minh An and Bac Hai even when display names match.
 
-| Thành phần | Có thể dùng chung? | Ràng buộc cần giữ |
+| Component | Shareable? | Invariant to preserve |
 |---|---|---|
-| Mã permission như `document:read` | Có, nếu ngữ nghĩa được nền tảng định nghĩa thống nhất | Permission không tự mang tenant scope |
-| Mẫu vai trò chuẩn | Có | Sửa mẫu cần có chính sách phiên bản và tác động rõ ràng |
-| Role definition tùy chỉnh | Thường thuộc từng tenant | Tenant A không sửa role definition của B |
-| Assignment của người dùng hoặc workload | Cần ràng buộc tenant cụ thể | Không suy từ assignment ở tenant khác |
-| Vai trò quản trị nền tảng | Là phạm vi riêng | Không đồng nhất với tenant administrator |
+| Permission codes such as `document:read` | Yes, if semantics are uniformly platform-defined | Permissions do not carry tenant scope on their own |
+| Standard role templates | Yes | Editing templates needs versioning policies and clear impact analysis |
+| Custom role definitions | Typically per-tenant | Tenant A must not edit B's role definitions |
+| User or workload assignments | Must be bound to a specific tenant | Never infer from assignments in another tenant |
+| Platform administration roles | Separate scope | Never conflate with tenant administrator |
 
-Không dùng tên hiển thị làm khóa bảo mật. Hai khách hàng có thể cùng tạo vai trò `Auditor`, nhưng quyền và phạm vi khác nhau. Tra cứu theo `tenant_id` cùng định danh vai trò ổn định; nếu định nghĩa là toàn cục, phải có cách nhận diện rõ namespace toàn cục và quy tắc được phép gán.
+Do not use display names as security keys. Two customers can both create a role named `Auditor`, yet hold different permissions and scopes. Look up by `tenant_id` alongside a stable role ID; if definitions are global, clearly distinguish the global namespace and govern who may assign them.
 
-Đối với custom role, tenant chỉ được chọn những permission mà nền tảng cho phép họ quản lý. Tạo một role mới không được trở thành cách cấp quyền nội bộ như vận hành toàn hệ thống, đọc bí mật nền tảng hoặc vượt ranh giới khách hàng.
+For custom roles, tenants may select only permissions the platform allows them to manage. Creating a new role must never become a way to grant internal permissions such as platform-wide operations, reading platform secrets, or crossing customer boundaries.
 
-## 4. Membership, role và resource scope là ba thông tin khác nhau
+## 4. Membership, role, and resource scope are three distinct pieces of information
 
-Membership trả lời “chủ thể có quan hệ hợp lệ với tenant không?”. Role trả lời “chủ thể được thực hiện những hành động nào?”. Resource scope trả lời “những hành động đó áp dụng trên tập tài nguyên nào?”.
+Membership answers "does the principal have a valid relationship with the tenant?" Role answers "which actions may the principal perform?" Resource scope answers "which set of resources do those actions apply to?"
 
-Trong một mô hình yêu cầu membership, việc một người dùng thuộc tenant chưa tự cho phép họ đọc mọi dữ liệu. Ngược lại, assignment cũ không nên tiếp tục có hiệu lực khi membership đã bị đình chỉ hoặc chấm dứt.
+In models requiring membership, merely belonging to a tenant does not automatically allow reading all data. Conversely, an old assignment must not remain effective once membership is suspended or terminated.
 
 ```text
-Tenant Minh An
-  Membership của Lan: ACTIVE
+Minh An Tenant
+  Lan's membership: ACTIVE
   Assignment 1: Project Reader, scope=project-10
   Assignment 2: Project Editor, scope=project-20
 
-Tenant Bắc Hải
-  Membership của Lan: ACTIVE
+Bac Hai Tenant
+  Lan's membership: ACTIVE
   Assignment 3: Project Reader, scope=project-30
 ```
 
-Lan được chỉnh sửa dự án 20 tại Minh An, nhưng không vì vậy được chỉnh sửa dự án 10 hoặc dự án 30.
+Lan may edit project 20 at Minh An, but that does not grant editing rights on project 10 or project 30.
 
-Nếu ứng dụng hỗ trợ quyền được kế thừa từ tenant xuống project rồi document, quan hệ kế thừa phải được định nghĩa trong mô hình tài nguyên. Không áp dụng quy tắc chuỗi ký tự kiểu “scope bắt đầu bằng cùng tiền tố thì được phép”. ID hoặc đường dẫn có hình thức tương tự không chứng minh hai tài nguyên nằm trong cùng cây quyền.
+If an application supports permission inheritance from tenant down to project and document, that inheritance must be defined in the resource model. Never apply string prefix rules like "scopes starting with the same prefix are permitted." Similarly formatted IDs or paths do not prove two resources sit in the same authorization tree.
 
-Không kế thừa sang tenant anh em. Quyền tại tenant Minh An không bao phủ tenant Bắc Hải chỉ vì cả hai thuộc cùng một tập đoàn trên giao diện. Nếu tổ chức mẹ có quyền điều hành nhiều tenant, đó phải là quan hệ quản trị được mô hình hóa và phê duyệt riêng.
+Do not inherit across sibling tenants. Permissions in Minh An do not cover Bac Hai simply because both appear under the same corporate group in the UI. If a parent organization has authority to manage multiple tenants, that must be explicitly modeled and approved as a separate administrative relationship.
 
-Trong mô hình chia sẻ với người ngoài, ứng dụng có thể dùng external principal hoặc grant thay vì membership thông thường. Dù chọn mô hình nào, role assignment vẫn phải ràng buộc với tenant tài nguyên và không được nhận quyền quản trị từ tổ chức nguồn một cách tự động.
+In external-sharing models, applications may use external principals or grants instead of regular memberships. Whichever model is chosen, role assignments must still be bound to the resource tenant and never automatically inherit administrative rights from the source organization.
 
-## 5. Quyết định cho phép phải sử dụng cùng một assignment phù hợp
+## 5. Authorization decisions must evaluate the matching single assignment
 
-Với yêu cầu đọc tài liệu `doc-41` thuộc dự án `project-10` của Minh An, hệ thống cần kiểm tra:
+For a request to read document `doc-41` in Minh An's project `project-10`, the system must verify:
 
-1. Danh tính người gọi đã được xác minh và ánh xạ tới principal ổn định.
-2. Tenant đích đang hoạt động và quan hệ của principal với tenant đáp ứng chính sách.
-3. Tài liệu thực sự thuộc Minh An và dự án được xét.
-4. Có ít nhất một assignment còn hiệu lực của principal tại Minh An mà role chứa `document:read` và scope bao phủ tài liệu đó.
-5. Các điều kiện bổ sung và quy tắc từ chối bắt buộc đã được đáp ứng.
+1. Caller identity has been verified and mapped to a stable principal.
+2. Target tenant is active and the principal's relationship with the tenant meets policy.
+3. The document truly belongs to Minh An and the project in question.
+4. At least one active assignment exists for the principal at Minh An whose role includes `document:read` and whose scope covers that document.
+5. Additional conditions and mandatory deny rules are satisfied.
 
-Có thể biểu diễn phần kiểm tra assignment như sau:
+The assignment check can be expressed as:
 
 ```text
 exists assignment a:
@@ -131,32 +131,32 @@ exists assignment a:
     AND a.conditions.areSatisfied(context)
 ```
 
-Các phép kiểm tra phải gắn với cùng assignment có liên quan. Một lỗi dễ gặp là lấy hợp tất cả permission ở mọi assignment, lấy hợp tất cả scope, rồi ghép chéo hai tập đó.
+Checks must bind to the exact same relevant assignment. A common mistake is taking the union of permissions across all assignments, the union of all scopes, and cross-producting those two sets.
 
-Ví dụ, Lan có `document:read` ở project 10 và `document:write` ở project 20. Không được lấy `document:write` từ assignment project 20 rồi ghép với scope project 10 để cho phép sửa tài liệu project 10.
+For example, Lan has `document:read` on project 10 and `document:write` on project 20. Never combine `document:write` from the project 20 assignment with the project 10 scope to allow editing documents in project 10.
 
-Việc cộng gộp quyền từ nhiều vai trò có thể hợp lệ khi chính sách quy định, nhưng mỗi quyền hiệu lực vẫn phải có căn cứ về tenant, scope và điều kiện tương ứng. Nếu có explicit deny, giới hạn giấy phép hoặc chính sách ABAC, cách kết hợp phải được định nghĩa rõ; một vai trò cho phép không tự vô hiệu hóa mọi ràng buộc khác.
+Aggregating permissions across multiple roles can be valid when defined by policy, provided each effective permission retains its tenant, scope, and conditional basis. Where explicit denies, license limits, or ABAC policies exist, combination rules must be clearly defined; one allowing role must not accidentally bypass all other constraints.
 
-## 6. Mô hình dữ liệu giữ tenant trong các quan hệ
+## 6. Data model preserving tenant across relationships
 
-Một mô hình quan hệ đơn giản có thể tổ chức như sau. Đây là thiết kế minh họa, không phải schema bắt buộc của một sản phẩm IAM:
+A simple relational model can be organized as follows. This is an illustrative design, not a mandatory schema of a particular IAM product:
 
-| Bảng | Trường chính có ý nghĩa | Ràng buộc cần có |
+| Table | Key meaningful fields | Required constraints |
 |---|---|---|
-| `tenant_membership` | `tenant_id`, `principal_id`, `status` | Duy nhất cặp tenant và principal |
-| `role_definition` | `tenant_id`, `role_id`, `role_key`, `status` | Role tùy chỉnh thuộc đúng tenant |
-| `role_permission` | `tenant_id`, `role_id`, `permission` | Tham chiếu role bằng tenant và role ID |
-| `role_assignment` | `assignment_id`, `tenant_id`, `principal_id`, `role_id`, `scope_type`, `scope_id`, trạng thái và thời hạn | Membership, role và scope phải thuộc đúng tenant |
-| `project` | `tenant_id`, `project_id` | Duy nhất cặp tenant và project |
-| `document` | `tenant_id`, `document_id`, `project_id` | Tham chiếu project bằng tenant và project ID |
+| `tenant_membership` | `tenant_id`, `principal_id`, `status` | Unique pair of tenant and principal |
+| `role_definition` | `tenant_id`, `role_id`, `role_key`, `status` | Custom roles belong to the exact tenant |
+| `role_permission` | `tenant_id`, `role_id`, `permission` | Reference role by tenant and role ID |
+| `role_assignment` | `assignment_id`, `tenant_id`, `principal_id`, `role_id`, `scope_type`, `scope_id`, status and expiration | Membership, role, and scope must belong to the exact tenant |
+| `project` | `tenant_id`, `project_id` | Unique pair of tenant and project |
+| `document` | `tenant_id`, `document_id`, `project_id` | Reference project by tenant and project ID |
 
-Nếu chỉ dùng foreign key `role_id`, dữ liệu có thể vô tình liên kết assignment của A tới role definition của B. Khóa và foreign key có thành phần `tenant_id` giúp chặn kiểu liên kết sai này tại tầng dữ liệu.
+Using only `role_id` as a foreign key could allow an assignment in A to accidentally link to a role definition in B. Keys and foreign keys including `tenant_id` block such mismatched links at the data layer.
 
-Với `scope_type` và `scope_id` đa hình, một foreign key thông thường không tự xác minh được mọi loại scope. Có thể dùng bảng scope chuẩn hóa có tenant owner, bảng assignment riêng theo loại tài nguyên hoặc kiểm tra nghiệp vụ trong transaction. Không cho rằng việc thêm cột `tenant_id` đã tự bảo đảm toàn bộ tính nhất quán.
+With polymorphic `scope_type` and `scope_id`, a standard foreign key cannot automatically verify every scope type. Options include a normalized scope table with a tenant owner, separate assignment tables per resource type, or transactional business validation. Do not assume adding a `tenant_id` column automatically guarantees full consistency.
 
-Trạng thái `ACTIVE`, thời hạn assignment, trạng thái role và trạng thái membership vẫn cần được kiểm tra khi đánh giá quyền. Foreign key bảo đảm liên kết tồn tại; nó không chứng minh liên kết đang được phép sử dụng.
+`ACTIVE` status, assignment expiration, role status, and membership status must still be checked during authorization evaluation. Foreign keys enforce referential integrity; they do not prove the link is currently authorized for use.
 
-Ví dụ truy vấn quyết định quyền dưới đây giả định role definition được khởi tạo riêng trong từng tenant, chỉ hỗ trợ scope TENANT và PROJECT, không có group hay kế thừa bổ sung:
+The authorization query example below assumes role definitions are instantiated per tenant, supports only TENANT and PROJECT scopes, and involves no groups or additional inheritance:
 
 ```sql
 SELECT EXISTS (
@@ -190,13 +190,13 @@ SELECT EXISTS (
 );
 ```
 
-Các tham số phải được bind, không nối chuỗi SQL. `required_permission` do endpoint hoặc nghiệp vụ phía server xác định; client không được chọn một permission dễ hơn để vượt kiểm tra.
+Parameters must be bound, never concatenated into SQL strings. `required_permission` is determined by the server endpoint or business logic; clients must never pick an easier permission to bypass checks.
 
-Truy vấn này chỉ minh họa phần RBAC theo các giả định đã nêu. Khi triển khai, phải kết hợp trạng thái tenant, điều kiện truy cập, deny policy và các quy tắc nghiệp vụ có liên quan. Tác vụ ghi dữ liệu cũng cần ràng buộc tenant trong chính câu lệnh ghi và xử lý thay đổi đồng thời phù hợp.
+This query only illustrates the RBAC portion under the stated assumptions. In implementation, combine it with tenant status, access conditions, deny policies, and relevant business rules. Write operations must also bind the tenant directly inside the write statement and handle concurrent modifications appropriately.
 
-## 7. Backend cần mang tenant context xuyên suốt
+## 7. Backend must propagate tenant context end-to-end
 
-Một đường xử lý có thể được mô tả bằng mã giả Java:
+An execution path can be illustrated in Java-style pseudocode:
 
 ```java
 DocumentView readDocument(
@@ -204,7 +204,7 @@ DocumentView readDocument(
         TenantId requestedTenant,
         DocumentId documentId) {
 
-    // principal chỉ được tạo sau bước xác minh danh tính/token hợp lệ.
+    // principal is only constructed after valid identity/token verification.
     Tenant tenant = tenants.requireActive(requestedTenant);
     Membership membership = memberships.requireActive(
             tenant.id(), principal.id());
@@ -223,19 +223,19 @@ DocumentView readDocument(
 }
 ```
 
-Các kiểu và phương thức ở trên là thành phần minh họa. Điều quan trọng là `authorization` đánh giá assignment trong đúng tenant, trên đúng tài nguyên đã phân giải, chứ không chỉ kiểm tra tên vai trò ở principal.
+The types and methods above are illustrative components. What matters is that `authorization` evaluates assignments in the exact tenant, on the exact resolved resource, rather than checking a role name on the principal alone.
 
-Tenant từ URL, header hoặc lựa chọn trên giao diện chỉ thể hiện tenant mà client muốn truy cập. Backend phải kiểm tra quyền trong tenant đó. Nếu ứng dụng sử dụng tenant context do token hoặc phiên đã ràng buộc cung cấp, request phải nhất quán với ngữ cảnh đó theo hợp đồng của hệ thống; không âm thầm đổi tenant bằng header.
+A tenant from a URL, header, or UI selector merely indicates the tenant the client wishes to access. The backend must verify permissions within that tenant. If the application uses a tenant context provided by a bound token or session, the request must be consistent with that context per system contract; never silently switch tenants via a header.
 
-Các tầng sau cũng phải nhận cùng tenant context: repository, dịch vụ nội bộ, search index, object storage, export và audit. Không tìm tài liệu toàn cục bằng ID rồi quên đối chiếu tenant sở hữu.
+Downstream layers must also receive the same tenant context: repositories, internal services, search indexes, object storage, exports, and audits. Never look up a document globally by ID and forget to verify its owning tenant.
 
-Tài liệu AWS về tenant isolation nhấn mạnh rằng xác thực và quyền sử dụng chức năng chưa tự bảo đảm cách ly tenant; cần áp dụng tenant context để giới hạn tài nguyên được truy cập. Điều này giải thích vì sao role đúng vẫn cần truy vấn dữ liệu đúng tenant. [AWS: Tenant isolation](https://docs.aws.amazon.com/whitepapers/latest/saas-architecture-fundamentals/tenant-isolation.html).
+AWS documentation on tenant isolation emphasizes that authentication and feature-level permissions alone do not guarantee tenant isolation; tenant context must be applied to constrain accessible resources. This explains why holding the right role still requires querying data within the right tenant. [AWS: Tenant isolation](https://docs.aws.amazon.com/whitepapers/latest/saas-architecture-fundamentals/tenant-isolation.html).
 
-Nếu sử dụng row-level security hoặc tenant session ở database, phải quản lý cách thiết lập và dọn ngữ cảnh trên connection pool. Nếu dùng schema hoặc database riêng, bộ định tuyến dữ liệu cũng phải dựa trên tenant đã được xác minh quyền truy cập.
+If row-level security or database-session tenant context is used, manage setting and clearing context across connection pools. If separate schemas or databases are used, data routing must also rely on the tenant verified for access.
 
-## 8. Token và cache không được làm mất phạm vi
+## 8. Tokens and caches must not drop scope
 
-Một claim như sau quá mơ hồ nếu ứng dụng phục vụ nhiều tenant:
+A claim like the following is too ambiguous if the application serves multiple tenants:
 
 ```json
 {
@@ -244,9 +244,9 @@ Một claim như sau quá mơ hồ nếu ứng dụng phục vụ nhiều tenant
 }
 ```
 
-Claim có thể có ý nghĩa trong một hợp đồng token cụ thể, nhưng ứng dụng không được tự suy rằng `ADMIN` có hiệu lực trên mọi tenant. Cần biết issuer đã được chấp nhận, audience, tenant hoặc ngữ cảnh mà role áp dụng và cách ánh xạ role sang quyền nội bộ.
+A claim may carry meaning under a specific token contract, yet the application must never assume `ADMIN` applies to every tenant. You must know the accepted issuer, audience, the tenant or context to which the role applies, and how roles map to internal permissions.
 
-Một payload minh họa có ràng buộc tenant có thể như sau:
+An illustrative tenant-bound payload might look like:
 
 ```json
 {
@@ -258,73 +258,73 @@ Một payload minh họa có ràng buộc tenant có thể như sau:
 }
 ```
 
-`app_tenant`, `role_refs` và `authorization_version` là claim tùy chỉnh trong ví dụ, không phải chuẩn chung. Giải mã payload không chứng minh claim đáng tin; phải xác minh token theo cấu hình của API trước khi sử dụng. Version chỉ hỗ trợ phát hiện quyền cũ nếu backend thực sự so sánh với trạng thái hiện hành hoặc một cơ chế invalidation đáng tin cậy.
+`app_tenant`, `role_refs`, and `authorization_version` are custom example claims, not universal standards. Decoding the payload does not prove claims are trustworthy; the token must be verified per API configuration before use. Versions only help detect stale permissions if the backend actually compares them against current state or a reliable invalidation mechanism.
 
-Không nhất thiết đưa toàn bộ vai trò của mọi tenant vào một token. Có thể cấp token theo tenant đang hoạt động hoặc dùng định danh chủ thể để backend tra cứu quyền. Lựa chọn cần phù hợp với kích thước token, hiệu năng, thời gian thu hồi và ranh giới tin cậy.
+It is not mandatory to embed all roles for every tenant inside one token. Tokens can be issued for the active tenant or carry only a principal identifier for backend permission lookup. The choice should fit token size, performance, revocation latency, and trust boundaries.
 
-Một khóa cache quyết định quyền chỉ gồm `principalId + action` có thể tái sử dụng kết quả Minh An khi gọi Bắc Hải. Khóa cần phản ánh tenant đích, chủ thể, hành động, tài nguyên hoặc phạm vi và những phiên bản chính sách ảnh hưởng tới kết quả. Điều kiện theo thời gian, trạng thái hay ngữ cảnh cũng phải được xử lý; TTL dài không được kéo dài quyền quá thời hạn assignment.
+An authorization decision cache key consisting only of `principalId + action` could reuse Minh An's result when calling Bac Hai. Keys must reflect the target tenant, principal, action, resource or scope, and policy versions affecting the result. Time-based, state-based, or contextual conditions must also be accounted for; long TTLs must not extend access past assignment expiration.
 
-Khi chuyển tenant, frontend cần làm mới trạng thái quyền và dữ liệu hiển thị. Backend vẫn phải kiểm tra độc lập. Ẩn nút Delete ở frontend không ngăn được lời gọi trực tiếp tới API Delete.
+When switching tenants, the frontend must refresh permission state and displayed data. The backend must still validate independently. Hiding a Delete button in the frontend does not stop direct calls to the Delete API.
 
-## 9. Quyền gán vai trò cũng phải có phạm vi
+## 9. Role-assignment authority must also be scoped
 
-Quyền đọc tài liệu và quyền cấp vai trò là hai loại quyền khác nhau. Một `Tenant Administrator` chỉ nên quản trị những đối tượng và assignment trong tenant của mình theo chính sách nền tảng.
+Permission to read documents and permission to assign roles are two distinct privileges. A `Tenant Administrator` should only administer objects and assignments within their own tenant under platform policy.
 
-Đường gán vai trò cần kiểm tra tối thiểu:
+A role-assignment path must verify at minimum:
 
-1. Người thực hiện có quyền quản lý assignment tại tenant đích hay không.
-2. Role được yêu cầu có thuộc tenant hoặc catalog được phép sử dụng tại tenant đó không.
-3. Chủ thể nhận quyền có đủ điều kiện tham gia tenant theo mô hình đã chọn không.
-4. Scope tồn tại, thuộc đúng tenant và nằm trong phạm vi được người thực hiện quản lý không.
-5. Role có nằm trong tập được phép cấp hay đòi hỏi phê duyệt bổ sung không.
+1. Whether the actor has authority to manage assignments in the target tenant.
+2. Whether the requested role belongs to that tenant or an approved catalog for that tenant.
+3. Whether the recipient principal is eligible to participate in the tenant under the chosen model.
+4. Whether the scope exists, belongs to the right tenant, and falls within the scope managed by the actor.
+5. Whether the role is within the delegable set or requires additional approval.
 
-Không mặc định rằng ai có quyền `roles:assign` đều được cấp mọi role. Cần kiểm soát **tập vai trò được phép cấp**, đặc biệt với role quản trị bảo mật, quản lý credential, xuất dữ liệu hoặc ủy quyền tiếp.
+Do not assume anyone holding `roles:assign` can assign every role. Control the **assignable role set**, especially roles governing security administration, credential management, data export, or further delegation.
 
-Một nguyên tắc thường dùng là không cho người quản trị cấp quyền vượt phạm vi hoặc mức ủy quyền mà họ được phép phân phối. Tuy nhiên, quy tắc cụ thể có thể là allowlist role, quan hệ ủy quyền rõ ràng hoặc quy trình phê duyệt; không nên chỉ so sánh tên vai trò hay số thứ bậc tự đặt.
+A common rule prevents administrators from granting privileges exceeding the scope or delegation tier they are allowed to distribute. However, the concrete rule may be a role allowlist, explicit delegation relationships, or an approval workflow rather than merely comparing role names or arbitrary hierarchy numbers.
 
-Quyền sửa nội dung role definition cũng nhạy cảm như quyền gán role. Nếu một người có thể thêm `tenant:admin` vào role mà chính họ đang giữ, họ có thể tự nâng quyền mà không tạo assignment mới. Vì thế, phải kiểm soát cả đường chỉnh role, ánh xạ permission và quản lý nhóm có assignment đặc quyền.
+Permission to edit role definitions is just as sensitive as permission to assign roles. If someone can add `tenant:admin` to a role they already hold, they can escalate their own privileges without creating a new assignment. Therefore, protect role editing, permission mapping, and membership management of privileged groups alike.
 
-Phân biệt tài khoản quản trị khách hàng với quản trị nền tảng. Những thao tác hỗ trợ toàn hệ thống, nếu cần, nên có đường đặc quyền riêng, tenant đích rõ ràng, lý do, thời hạn và audit; không đặt một điều kiện `if admin then skip tenant checks` dùng chung cho mọi loại admin.
+Distinguish customer administration accounts from platform administration. System-wide support operations, when needed, should use a dedicated privileged path with an explicit target tenant, reason, time limit, and audit trail; never introduce a blanket `if admin then skip tenant checks` across all admin types.
 
-## 10. Nhóm, danh tính workload và vòng đời quyền
+## 10. Groups, workload identities, and permission lifecycles
 
-**Gán qua nhóm.** Assignment cho nhóm giảm số thao tác gán trực tiếp, nhưng quyền thay đổi thành viên nhóm cũng trở thành một đường cấp quyền. Nhóm phải có ngữ cảnh tenant hoặc ánh xạ tin cậy rõ ràng. Không sử dụng tên nhóm `Admins` từ mọi nhà cung cấp SSO như cùng một nhóm đặc quyền.
+**Group-based assignment.** Assigning roles to groups reduces direct assignment overhead, yet authority to alter group membership becomes a privilege-granting path. Groups must carry tenant context or explicit trusted mappings. Never treat an `Admins` group name from every SSO provider as the same privileged group.
 
-**Ánh xạ từ SSO.** Các claim nhóm hoặc role bên ngoài chỉ được ánh xạ qua cấu hình do bên có thẩm quyền quản lý. Nếu cho phép tenant tự cấu hình mapping, phạm vi tác động phải dừng trong tenant đó; không cho tenant A sửa mapping dùng để cấp quyền ở B.
+**SSO mappings.** External group or role claims may only be mapped through configurations managed by authorized parties. If tenants are allowed to configure mappings, impact must stay confined to that tenant; never let tenant A edit a mapping that grants permissions in B.
 
-**Danh tính workload.** Service account, service principal hoặc workload identity cũng cần assignment có tenant scope. Ứng dụng chạy nền cho nhiều khách hàng không được có quyền truy cập mọi tenant chỉ vì là một dịch vụ nội bộ. Cần có quyền tenant cụ thể hoặc một mô hình đặc quyền nền tảng được thiết kế rõ ràng.
+**Workload identities.** Service accounts, service principals, or workload identities also require tenant-scoped assignments. A background app serving multiple customers must not gain access to every tenant simply because it is an internal service. Specific tenant grants or an explicitly designed platform privilege model is required.
 
-**Thu hồi.** Khi membership bị đình chỉ, người dùng rời tổ chức, assignment hết hạn hoặc role bị vô hiệu hóa, quyền hiệu lực cần thay đổi theo chính sách đã định nghĩa. Phải xét cache, phiên, token cũ, job đang chờ và quyền gán qua nhóm; xóa một assignment trực tiếp chưa chắc đã thu hồi quyền nếu còn assignment tương đương từ nguồn khác.
+**Revocation.** When a membership is suspended, a user leaves an organization, an assignment expires, or a role is disabled, effective permissions must update according to defined policy. Account for caches, sessions, old tokens, queued jobs, and group-derived roles; deleting a direct assignment may not revoke access if an equivalent assignment remains from another source.
 
-**Thay đổi role.** Sửa role dùng bởi hàng nghìn thành viên có thể cấp thêm quyền hàng loạt. Cần xem trước ảnh hưởng, phân biệt thay đổi tăng và giảm quyền, lưu phiên bản, ghi người thay đổi và hỗ trợ khôi phục có kiểm soát. Nếu catalog vai trò dùng chung được cập nhật, phải biết tenant nhận thay đổi ngay hay theo cơ chế nâng phiên bản.
+**Role changes.** Modifying a role used by thousands of members can grant permissions in bulk. Preview impacts, distinguish privilege additions from reductions, version changes, log the modifier, and support controlled rollback. When a shared role catalog is updated, define whether tenants receive changes immediately or via version upgrades.
 
-**Tác vụ nền.** Job cần mang tenant đích và căn cứ ủy quyền được thiết lập từ yêu cầu hợp lệ. Nếu nghiệp vụ yêu cầu quyền còn hiệu lực khi thực thi, worker phải kiểm tra lại membership và assignment khi chạy; không chỉ dùng kết quả kiểm tra lúc enqueue.
+**Background tasks.** Jobs must carry the target tenant and authorization basis established from a valid request. If business rules require permissions to remain valid at execution time, workers must re-check membership and assignments when running rather than relying solely on enqueue-time checks.
 
-## 11. Kiểm toán và tình huống cần kiểm chứng
+## 11. Auditing and scenarios to verify
 
-Sự kiện quản trị vai trò nên có tenant đích, actor, chủ thể nhận quyền, role ID, scope, thay đổi trước/sau, thời gian, lý do và request ID. Sự kiện quyết định quyền nên cho biết hành động, tài nguyên, kết quả cùng assignment hoặc policy làm căn cứ.
+Role administration events should capture target tenant, actor, recipient principal, role ID, scope, before/after state, timestamp, reason, and request ID. Authorization decision events should record action, resource, outcome, and the supporting assignment or policy.
 
-Không ghi raw token, mật khẩu hay khóa bí mật vào log. Quyền đọc log cũng cần phạm vi phù hợp, vì danh sách thành viên và role assignment có thể là dữ liệu nhạy cảm của khách hàng.
+Never log raw tokens, passwords, or secret keys. Log access permissions also require appropriate scope, as membership lists and role assignments can be sensitive customer data.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Lan là admin ở Minh An, reader ở Bắc Hải và xóa dữ liệu Bắc Hải | Từ chối nếu reader không có quyền xóa |
-| Lan có role đúng nhưng membership Minh An đã bị đình chỉ | Từ chối theo chính sách membership |
-| Assignment Minh An tham chiếu role tùy chỉnh Bắc Hải | Chặn dữ liệu không hợp lệ hoặc từ chối sử dụng |
-| Hai tenant cùng có role tên `Auditor` | Tra cứu bằng định danh và tenant, không nhầm theo tên |
-| Có quyền đọc ở project 10 và ghi ở project 20 | Không ghép thành quyền ghi project 10 |
-| Client sửa tenant ID trên URL hoặc header | Đánh giá tenant đích và từ chối nếu không được phép |
-| Tài liệu có ID trùng trong hai tenant | Chỉ lấy tài liệu thuộc tenant đã kiểm tra |
-| Cache còn kết quả allow của tenant trước | Không dùng cho tenant mới |
-| Người quản trị A gán role cho chủ thể tại B | Từ chối nếu không có thẩm quyền riêng tại B |
-| Người giữ role sửa role đó để thêm quyền đặc biệt | Chặn hoặc yêu cầu quy trình phê duyệt phù hợp |
-| Thu hồi assignment trực tiếp nhưng còn role qua nhóm | Quyền còn lại phải được nhận diện đúng, không báo thu hồi hoàn toàn sai |
-| Assignment hết hạn trong lúc job chờ | Áp dụng chính sách kiểm tra lại khi thực thi |
+| Lan is admin at Minh An, reader at Bac Hai, and attempts to delete Bac Hai data | Denied if reader lacks delete permission |
+| Lan holds the right role, but Minh An membership is suspended | Denied per membership policy |
+| Minh An assignment references a Bac Hai custom role | Blocked as invalid data or denied at evaluation |
+| Both tenants have a role named `Auditor` | Resolved by ID and tenant, never confused by name |
+| Read permission on project 10 and write permission on project 20 | Never combined into write permission on project 10 |
+| Client alters tenant ID in URL or header | Evaluate target tenant and deny if unauthorized |
+| Documents share colliding IDs across two tenants | Retrieve only the document belonging to the verified tenant |
+| Cache holds an allow decision from the previous tenant | Never reused for the new tenant |
+| Admin of A assigns a role to a principal in B | Denied without separate authority in B |
+| Role holder edits that role to add special privileges | Blocked or subjected to appropriate approval workflow |
+| Direct assignment revoked while role remains via a group | Remaining permission accurately recognized; do not falsely report full revocation |
+| Assignment expires while a job is queued | Apply defined execution-time re-check policy |
 
-Ngoài endpoint đọc danh sách, cần kiểm chứng lấy chi tiết, cập nhật, tìm kiếm, export, file download và các API quản trị role. Chỉ cần một đường thực thi bỏ tenant scope thì ranh giới vai trò có thể bị phá vỡ.
+Beyond list endpoints, verify detail retrieval, updates, search, exports, file downloads, and role-management APIs. A single execution path missing tenant scope can break role boundaries.
 
-## 12. Điểm cần ghi nhớ
+## 12. Key takeaways
 
-Một role name không đủ để quyết định quyền trong hệ thống multi-tenant. Cần biết chủ thể, tenant, role definition, resource scope, trạng thái và điều kiện của phép gán.
+A role name alone cannot determine permissions in a multi-tenant system. You need the principal, tenant, role definition, resource scope, status, and conditions of the assignment.
 
-Mẫu vai trò có thể dùng chung, nhưng quyền hiệu lực phải gắn với tenant và tài nguyên tương ứng. Giữ sự ràng buộc đó trong dữ liệu, kiểm tra backend, token, cache, nhóm và tác vụ nền giúp một danh tính làm việc ở nhiều tổ chức mà quyền của tổ chức này không tràn sang tổ chức khác.
+Role templates can be shared, yet effective permissions must stay bound to their corresponding tenant and resources. Enforcing that binding in data models, backend checks, tokens, caches, groups, and background jobs lets a single identity work across multiple organizations without one organization's privileges spilling into another.

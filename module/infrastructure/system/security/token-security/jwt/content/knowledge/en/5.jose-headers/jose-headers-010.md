@@ -1,27 +1,27 @@
-# Giới hạn độ dài, kiểu dữ liệu và các tham số header được chấp nhận
+# Limiting Length, Data Types, and Accepted Header Parameters
 
-## 1. Vì sao phải kiểm soát JOSE Header?
+## 1. Why Must the JOSE Header Be Controlled?
 
-JOSE Header là metadata điều khiển cách xử lý JSON Web Signature (JWS) hoặc JSON Web Encryption (JWE). Nó có thể xác định thuật toán, khóa, chứng thư, loại nội dung và các phần mở rộng ảnh hưởng trực tiếp đến quá trình xác minh hoặc giải mã.
+The JOSE Header is metadata governing how JSON Web Signature (JWS) or JSON Web Encryption (JWE) is processed. It can specify algorithms, keys, certificates, content types, and extensions that directly affect verification or decryption.
 
-Trong JWT, header nằm ở đầu token nên thường được parse trước khi chữ ký được xác minh hoặc nội dung JWE được giải mã. Vì vậy, dữ liệu header là **đầu vào chưa đáng tin cậy**. Một token có thể chứa:
+In a JWT, the header sits at the beginning of the token and is therefore typically parsed before the signature is verified or the JWE content is decrypted. Hence, header data is **untrusted input**. A token could contain:
 
-- Header quá lớn hoặc JSON lồng quá sâu để gây tiêu hao bộ nhớ/CPU.
-- Giá trị sai kiểu, ví dụ alg là object thay vì string.
-- Tham số trùng lặp khiến hai parser hiểu cùng token theo hai cách khác nhau.
-- Thuật toán, khóa hoặc URI ngoài chính sách.
-- Tham số mở rộng chưa được hỗ trợ nhưng lại ảnh hưởng đến cách diễn giải token.
-- Các trường hợp mã hóa Base64URL hoặc UTF-8 không hợp lệ.
+- An oversized header or deeply nested JSON designed to exhaust memory/CPU.
+- Wrong data types, e.g., alg as an object instead of a string.
+- Duplicate parameters causing two parsers to interpret the same token differently.
+- Out-of-policy algorithms, keys, or URIs.
+- Unsupported extension parameters that nevertheless affect how the token is interpreted.
+- Invalid Base64URL or UTF-8 encodings.
 
-Do đó, bên nhận cần giới hạn kích thước, parse JSON nghiêm ngặt, kiểm tra kiểu dữ liệu và áp dụng allowlist tham số theo profile. Mục tiêu là bảo đảm mọi thành phần trong hệ thống hiểu cùng một header và chỉ thực hiện các thao tác đã được cấu hình cho phép.
+Consequently, the recipient must enforce size limits, parse JSON strictly, check data types, and apply parameter allowlists per profile. The goal is to guarantee that every component in the system interprets the exact same header and performs only operations permitted by configuration.
 
-Bài này áp dụng cho JOSE/JWT tổng quát, không phụ thuộc ngôn ngữ lập trình hay framework.
+This lesson applies to JOSE/JWT in general, independent of programming language or framework.
 
-## 2. Cấu trúc header trong JWS và JWE
+## 2. Header Structure in JWS and JWE
 
 ### Compact Serialization
 
-JWS Compact có ba phần được ngăn cách bởi dấu chấm:
+JWS Compact has three dot-separated parts:
 
 ~~~text
 BASE64URL(protected-header)
@@ -31,7 +31,7 @@ BASE64URL(payload)
 BASE64URL(signature)
 ~~~
 
-JWE Compact có năm phần:
+JWE Compact has five parts:
 
 ~~~text
 BASE64URL(protected-header)
@@ -45,75 +45,75 @@ BASE64URL(ciphertext)
 BASE64URL(authentication-tag)
 ~~~
 
-Phần đầu tiên là protected JOSE Header được mã hóa Base64URL từ một JSON object. Trong JWS, protected header được đưa vào signing input. Trong JWE, protected header được dùng làm dữ liệu xác thực bổ sung (AAD) theo cấu trúc JWE.
+The first segment is the protected JOSE Header, Base64URL-encoded from a JSON object. In JWS, the protected header is included in the signing input. In JWE, the protected header is used as Additional Authenticated Data (AAD) per the JWE structure.
 
 ### JSON Serialization
 
-JWS JSON Serialization và JWE JSON Serialization có thể tách header thành các vùng:
+JWS JSON Serialization and JWE JSON Serialization can split headers into distinct areas:
 
-- Protected Header: được bảo vệ toàn vẹn bởi chữ ký JWS hoặc authentication tag của JWE.
-- Unprotected Header: không được bảo vệ toàn vẹn bởi lớp JOSE tương ứng.
-- JWE Per-Recipient Header: metadata dành riêng cho từng recipient.
+- Protected Header: integrity-protected by the JWS signature or JWE authentication tag.
+- Unprotected Header: not integrity-protected by the corresponding JOSE layer.
+- JWE Per-Recipient Header: metadata specific to an individual recipient.
 
-Một ứng dụng cần biết tham số nằm ở vùng nào. Thông tin quyết định thuật toán, khóa, danh tính, cách giải mã hoặc cách diễn giải payload phải được bảo vệ theo quy tắc JOSE và profile ứng dụng. Không lấy giá trị ở unprotected header để ghi đè một giá trị protected hoặc để thay đổi chính sách tin cậy.
+An application must know which area a parameter resides in. Information deciding algorithm, key, identity, decryption behavior, or payload interpretation must be protected per JOSE rules and the application profile. Never let values in an unprotected header override a protected value or alter trust policy.
 
-Trong các serialization, tên header parameter không được trùng lặp trong các header có hiệu lực của cùng đối tượng. Nếu một tham số xuất hiện ở nhiều vùng gây xung đột, từ chối thay vì tùy tiện chọn giá trị đầu tiên hoặc cuối cùng.
+Within serializations, header parameter names must not repeat across the effective headers of the same object. If a parameter appears in multiple areas causing conflict, reject rather than arbitrarily picking the first or last value.
 
-## 3. Giới hạn độ dài và tài nguyên
+## 3. Length and Resource Limits
 
-Các RFC JOSE không đưa ra một giới hạn byte chung áp dụng cho mọi hệ thống và mọi loại token. Ứng dụng cần đặt giới hạn theo giao thức, kích thước token dự kiến và năng lực vận hành. Giới hạn phải được áp dụng **trước khi cấp phát bộ nhớ lớn hoặc thực hiện thao tác mật mã tốn kém**.
+The JOSE RFCs do not prescribe a universal byte limit for every system and token type. Applications must establish limits matching their protocol, expected token sizes, and operational capacity. Limits must be enforced **before allocating large buffers or performing expensive cryptographic operations**.
 
-Các lớp giới hạn nên xem xét:
+Limit tiers to consider:
 
-| Thành phần | Giới hạn cần đặt | Lý do |
+| Component | Limit to Enforce | Rationale |
 | --- | --- | --- |
-| Toàn bộ token | Số byte tối đa trước khi parse | Ngăn request body hoặc header token quá lớn |
-| Protected header segment | Số byte Base64URL tối đa | Giới hạn dữ liệu cần decode và parse |
-| JSON header sau decode | Số byte, số thành viên và độ sâu lồng nhau | Ngăn JSON quá lớn hoặc parser DoS |
-| Tên parameter | Độ dài tối đa theo profile | Tránh tên bất thường hoặc payload đầu vào phình to |
-| Giá trị string | Độ dài tối đa theo từng parameter | Ví dụ kid, typ, URI và giá trị extension |
-| Mảng x5c/crit | Số phần tử và kích thước từng phần tử | Giới hạn số chứng thư hoặc extension |
-| JWK | Kích thước tham số và số thành viên | Ngăn khóa cực lớn hoặc cấu trúc bất thường |
-| JWE recipients | Số recipient tối đa trong JSON Serialization | Giới hạn công việc chọn khóa và giải mã |
-| Nested JWT | Số lớp lồng nhau tối đa | Tránh đệ quy không giới hạn |
-| Thời gian xử lý | Timeout parse, tải khóa, xác minh và giải mã | Giảm nguy cơ tiêu hao CPU và giữ tài nguyên quá lâu |
+| Entire token | Maximum bytes before parsing | Prevents oversized request bodies or header tokens |
+| Protected header segment | Maximum Base64URL bytes | Bounds data requiring decoding and parsing |
+| Decoded JSON header | Byte count, member count, and nesting depth | Prevents oversized JSON or parser DoS |
+| Parameter names | Maximum length per profile | Avoids abnormal names or bloated input payloads |
+| String values | Maximum length per parameter | E.g., kid, typ, URIs, and extension values |
+| x5c/crit arrays | Element count and per-element size | Limits certificate or extension counts |
+| JWK | Parameter sizes and member count | Prevents oversized keys or abnormal structures |
+| JWE recipients | Maximum recipients in JSON Serialization | Bounds key-selection and decryption work |
+| Nested JWT | Maximum nesting layers | Prevents unbounded recursion |
+| Processing time | Timeouts for parsing, key fetching, verification, and decryption | Reduces CPU exhaustion and long-held resources |
 
-Ví dụ một profile nội bộ có thể đặt giới hạn token 32 KiB, protected header 4 KiB, tối đa 32 header parameters, độ sâu JSON tối đa 8 và tối đa 4 chứng thư trong x5c. Đây chỉ là **giá trị minh họa**, không phải giới hạn bắt buộc của RFC. Mỗi hệ thống cần đo token thực tế và đặt giới hạn đủ dùng nhưng có kiểm soát.
+For example, an internal profile might limit total tokens to 32 KiB, protected headers to 4 KiB, up to 32 header parameters, JSON depth to 8, and up to 4 certificates in x5c. These are **illustrative values**, not RFC-mandated limits. Each system must measure real tokens and set adequate yet controlled bounds.
 
-Không chỉ kiểm tra độ dài chuỗi sau khi đã decode. Cần giới hạn kích thước đầu vào Base64URL trước, rồi giới hạn kích thước dữ liệu sau decode và parse. Tương tự, giới hạn response khi tải JWKS hoặc chứng thư phải được áp dụng cả trước và sau giải nén nếu HTTP client hỗ trợ nén.
+Do not check string length only after decoding. Bound the raw Base64URL input size first, then bound decoded and parsed sizes. Likewise, response limits when fetching JWKS or certificates must apply both before and after decompression if the HTTP client supports compression.
 
-### Tránh tiêu hao tài nguyên trong JWE
+### Preventing Resource Exhaustion in JWE
 
-Nếu profile cho phép tham số zip để nén plaintext trước khi mã hóa, cần cân nhắc tắt nếu không có nhu cầu. Khi bật nén:
+If a profile enables the zip parameter to compress plaintext prior to encryption, consider disabling it if unneeded. When compression is enabled:
 
-- Giới hạn kích thước plaintext sau giải nén.
-- Giới hạn tỷ lệ giữa kích thước sau và trước giải nén.
-- Giới hạn thời gian và bộ nhớ cho thao tác giải nén.
-- Không giải nén trước khi JWE authentication tag được xác minh thành công.
-- Không để kết quả giải nén không giới hạn đi vào parser JSON hoặc ứng dụng.
+- Bound the decompressed plaintext size.
+- Bound the compression ratio between decompressed and compressed sizes.
+- Bound time and memory for decompression.
+- Never decompress before the JWE authentication tag verifies successfully.
+- Never feed unbounded decompressed output into a JSON parser or application logic.
 
-Giải mã thành công không đồng nghĩa nội dung đã an toàn để xử lý. Payload vẫn phải tuân theo giới hạn và schema của profile.
+Successful decryption does not mean the content is safe to process. The payload must still adhere to profile limits and schemas.
 
-## 4. Parse JSON Header một cách nghiêm ngặt
+## 4. Strict JSON Header Parsing
 
-Protected header trong Compact Serialization là JSON object được mã hóa Base64URL. Sau khi decode, cần parse theo JSON chuẩn và từ chối dữ liệu sai định dạng.
+The protected header in Compact Serialization is a Base64URL-encoded JSON object. After decoding, parse as standard JSON and reject malformed data.
 
-Các điều kiện nên kiểm tra:
+Conditions to verify:
 
-1. Base64URL chỉ dùng bảng ký tự được JOSE cho phép và segment không bị cắt cụt.
-2. Dữ liệu sau decode là UTF-8 hợp lệ.
-3. JSON phải là object ở cấp cao nhất, không phải array, string, number, boolean hoặc null.
-4. Không chấp nhận comment, trailing comma hoặc cú pháp mở rộng không thuộc JSON.
-5. Tên thành viên JSON không được trùng lặp.
-6. Độ sâu, số thành viên, kích thước string và tổng kích thước nằm trong giới hạn.
-7. Kiểu dữ liệu từng parameter phải khớp đặc tả; không tự ép kiểu.
-8. Không chuẩn hóa tên parameter theo kiểu chữ thường/hoa.
+1. Base64URL uses only the JOSE-allowed character set and segments are not truncated.
+2. Decoded bytes are valid UTF-8.
+3. Top-level JSON must be an object, not an array, string, number, boolean, or null.
+4. Reject comments, trailing commas, or non-standard JSON syntax extensions.
+5. JSON member names must not be duplicated.
+6. Depth, member count, string lengths, and total size are within bounds.
+7. Each parameter's data type matches the specification; do not coerce types.
+8. Do not normalize parameter names by case-folding.
 
-Tên JOSE Header Parameter phân biệt chữ hoa và chữ thường. Ví dụ alg và ALG là hai tên khác nhau; ALG không trở thành alg chỉ vì parser tự chuyển về lowercase. Tên không được nhận diện phải được xử lý theo quy tắc extension và profile, không tự đoán.
+JOSE Header Parameter names are case-sensitive. For example, alg and ALG are distinct names; ALG does not become alg merely because a parser lowercases keys. Unrecognized names must be handled according to extension and profile rules, never guessed.
 
-### Vì sao phải từ chối tên JSON trùng lặp?
+### Why Must Duplicate JSON Names Be Rejected?
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -123,88 +123,88 @@ Ví dụ:
 }
 ~~~
 
-Một parser có thể giữ giá trị đầu tiên, parser khác giữ giá trị cuối cùng, và parser khác nữa có thể báo lỗi. Nếu một thành phần kiểm tra PS256 nhưng thành phần xác minh đọc none, các bước có thể không còn cùng một cách hiểu.
+One parser might keep the first value, another might keep the last, and another might error. If one component checks PS256 while the verifier reads none, the steps no longer share the same interpretation.
 
-RFC 7515 và RFC 7516 yêu cầu tên header parameter phải duy nhất trong các vùng header tương ứng. Cách an toàn là từ chối JSON có tên thành viên trùng lặp ngay khi parse, thay vì phụ thuộc hành vi của parser.
+RFC 7515 and RFC 7516 require header parameter names to be unique within their respective header sections. The safe approach is rejecting JSON with duplicate member names during parsing rather than relying on parser behavior.
 
-## 5. Kiểu dữ liệu của các JOSE Header Parameter thường gặp
+## 5. Data Types of Common JOSE Header Parameters
 
-Mỗi parameter có kiểu dữ liệu và ngữ nghĩa riêng. Không được chấp nhận chỉ vì giá trị “trông giống” một giá trị hợp lệ.
+Each parameter has its own data type and semantics. Never accept a value merely because it "looks like" a valid one.
 
-| Parameter | Kiểu dữ liệu JSON | Ví dụ/ghi chú |
+| Parameter | JSON Data Type | Example / Notes |
 | --- | --- | --- |
-| alg | String | Định danh thuật toán JWS hoặc thuật toán quản lý khóa JWE |
-| enc | String | Định danh thuật toán mã hóa nội dung JWE |
-| typ | String | Loại đối tượng, ví dụ JWT hoặc profile media type |
-| cty | String | Kiểu nội dung payload, ví dụ JWT trong nested JWT |
-| kid | String | Định danh khóa trong tập khóa theo ngữ cảnh |
-| jku | String | URI tham chiếu tới JWKS |
-| x5u | String | URI tham chiếu tới chứng thư/chuỗi chứng thư |
-| jwk | Object | Một JSON Web Key |
-| x5c | Array of strings | Mỗi phần tử là Base64 của chứng thư DER |
-| x5t | String | Certificate thumbprint SHA-1 được mã hóa Base64URL |
-| x5t#S256 | String | Certificate thumbprint SHA-256 được mã hóa Base64URL |
-| crit | Array of strings | Danh sách tên extension critical |
-| b64 | Boolean | Quy định payload JWS có được Base64URL encode trong signing input hay không |
-| zip | String | Định danh thuật toán nén plaintext của JWE |
-| epk | Object | JWK biểu diễn ephemeral public key trong thuật toán thỏa thuận khóa |
-| apu | String | PartyUInfo được mã hóa Base64URL trong thuật toán ECDH-ES |
-| apv | String | PartyVInfo được mã hóa Base64URL trong thuật toán ECDH-ES |
-| p2s | String | Salt được mã hóa Base64URL trong PBES2 |
-| p2c | Integer | Số vòng lặp PBES2 theo giới hạn thuật toán/profile |
+| alg | String | JWS algorithm or JWE key management algorithm identifier |
+| enc | String | JWE content encryption algorithm identifier |
+| typ | String | Object type, e.g., JWT or profile media type |
+| cty | String | Payload content type, e.g., JWT in nested JWTs |
+| kid | String | Context-scoped key identifier within a key set |
+| jku | String | URI referencing a JWKS |
+| x5u | String | URI referencing a certificate/certificate chain |
+| jwk | Object | A JSON Web Key |
+| x5c | Array of strings | Each element is Base64 of a DER certificate |
+| x5t | String | Base64URL-encoded SHA-1 certificate thumbprint |
+| x5t#S256 | String | Base64URL-encoded SHA-256 certificate thumbprint |
+| crit | Array of strings | List of critical extension names |
+| b64 | Boolean | Controls whether JWS payload is Base64URL-encoded in signing input |
+| zip | String | JWE plaintext compression algorithm identifier |
+| epk | Object | JWK representing ephemeral public key in key agreement algorithms |
+| apu | String | Base64URL-encoded PartyUInfo in ECDH-ES |
+| apv | String | Base64URL-encoded PartyVInfo in ECDH-ES |
+| p2s | String | Base64URL-encoded salt in PBES2 |
+| p2c | Integer | PBES2 iteration count per algorithm/profile bounds |
 
-Bảng trên liệt kê các tham số phổ biến, không phải toàn bộ IANA JOSE Header Parameter Registry. Một profile có thể chỉ hỗ trợ một tập con. Một extension hoặc thuật toán mới có thể định nghĩa parameter bổ sung và phải có đặc tả riêng.
+The table above lists common parameters, not the entire IANA JOSE Header Parameter Registry. A profile may support only a subset. A new extension or algorithm may define additional parameters and must have its own specification.
 
-### Kiểu đúng chưa đủ
+### Correct Type Is Necessary but Insufficient
 
-Ví dụ alg là string vẫn chưa đủ để chấp nhận. Giá trị phải thuộc allowlist và phù hợp với loại khóa. Tương tự, x5c là array nhưng từng phần tử vẫn phải Base64-decode thành chứng thư DER hợp lệ; jwk là object nhưng phải có tham số khóa đúng cấu trúc.
+For instance, alg being a string is not enough for acceptance. The value must belong to the allowlist and match the key type. Likewise, x5c being an array still requires each element to Base64-decode into a valid DER certificate; jwk being an object still requires properly structured key parameters.
 
-Các trường dạng số như p2c phải được parse thành integer trong miền an toàn, không chấp nhận string "4096", số thực 4096.0 hoặc số vượt giới hạn chỉ vì parser có thể chuyển đổi. Profile cần đặt min/max theo yêu cầu thuật toán.
+Numeric fields such as p2c must parse as integers within a safe range—never accept a string "4096", float 4096.0, or out-of-bounds number just because a parser coerces types. Profiles should set min/max bounds per algorithm requirements.
 
-## 6. Kiểm tra giá trị theo từng parameter
+## 6. Per-Parameter Value Validation
 
-### alg và enc
+### alg and enc
 
-- alg phải là string không rỗng và nằm trong allowlist cấu hình cho đúng loại đối tượng.
-- Với JWS, alg là thuật toán chữ ký/MAC; với JWE, alg là thuật toán quản lý/thỏa thuận khóa.
-- Với JWE, enc phải là string thuộc allowlist thuật toán mã hóa nội dung.
-- Không suy ra allowlist từ header hoặc từ khả năng hỗ trợ của thư viện.
-- Ràng buộc thuật toán với loại khóa và mục đích sử dụng khóa.
-- Từ chối none cho token dùng xác thực hoặc cấp quyền, trừ khi một giao thức đặc biệt có quy định rõ và được thiết kế riêng.
+- alg must be a non-empty string in the configured allowlist for the right object type.
+- For JWS, alg is the signature/MAC algorithm; for JWE, alg is the key management/agreement algorithm.
+- For JWE, enc must be a string in the content encryption algorithm allowlist.
+- Never derive allowlists from the header or from library capabilities.
+- Bind algorithms to key types and key usages.
+- Reject none for tokens used in authentication or authorization unless a specialized protocol explicitly specifies and designs for it.
 
-### typ và cty
+### typ and cty
 
-- typ và cty phải là string nếu xuất hiện.
-- So khớp loại token theo profile; không dùng một JWT bất kỳ ở mọi endpoint.
-- cty: JWT chỉ phù hợp khi payload của đối tượng JOSE là một JWT khác theo quy tắc nested JWT.
-- Không coi typ hoặc cty là bằng chứng xác thực nguồn phát hành.
+- typ and cty must be strings when present.
+- Match token type per profile; never accept an arbitrary JWT on every endpoint.
+- cty: JWT is appropriate only when the JOSE object's payload is another JWT per nested JWT rules.
+- Never treat typ or cty as proof of issuer authentication.
 
-### kid, jku và x5u
+### kid, jku, and x5u
 
-- kid phải là string có giới hạn độ dài và chỉ được dùng để tìm khóa trong tập đã tin cậy.
-- Không ghép kid trực tiếp thành đường dẫn file, truy vấn SQL hoặc lệnh.
-- jku/x5u phải được kiểm soát theo nguồn tin cậy của issuer; không tự động tải URL bất kỳ từ token.
-- Khi tải tài nguyên, kiểm soát HTTPS/TLS, hostname, DNS/IP, redirect, timeout và kích thước response.
+- kid must be a length-bounded string used solely to look up a key in a trusted set.
+- Never concatenate kid directly into file paths, SQL queries, or commands.
+- jku/x5u must be governed by the issuer's trusted source; never fetch arbitrary URLs from tokens.
+- When fetching resources, enforce HTTPS/TLS, hostname, DNS/IP, redirects, timeouts, and response size controls.
 
-### jwk và x5c
+### jwk and x5c
 
-- jwk phải là JSON object theo JWK; kiểm tra kty, tham số bắt buộc, kích thước, đường cong, alg/use/key_ops nếu có.
-- Không chấp nhận private key hoặc symmetric secret trong header công khai.
-- x5c phải là mảng chuỗi Base64 của DER certificate; giới hạn số lượng và kích thước.
-- Sau khi parse chứng thư, xác minh PKIX path, trust anchor, danh tính issuer/recipient, Key Usage và trạng thái thu hồi theo profile.
+- jwk must be a JSON object per JWK; verify kty, required parameters, size, curve, and alg/use/key_ops if present.
+- Reject private keys or symmetric secrets in public headers.
+- x5c must be an array of Base64 strings of DER certificates; limit count and sizes.
+- After parsing certificates, validate PKIX path, trust anchor, issuer/recipient identity, Key Usage, and revocation status per profile.
 
-### crit và b64
+### crit and b64
 
-- crit phải là mảng chuỗi không rỗng, tên duy nhất và mỗi tên phải tồn tại trong cùng protected header.
-- crit và mọi extension được liệt kê phải được bảo vệ toàn vẹn.
-- Nếu extension critical không được hiểu hoặc không thể xử lý chính xác, từ chối.
-- b64 phải là boolean. Nếu b64=false, nó phải được liệt kê trong crit theo RFC 7797 và xử lý đúng quy tắc JWS unencoded payload.
+- crit must be a non-empty array of unique strings, each present in the same protected header.
+- crit and all listed extensions must be integrity-protected.
+- If a critical extension is not understood or cannot be processed accurately, reject.
+- b64 must be a boolean. When b64=false, it must be listed in crit per RFC 7797 and handled under unencoded JWS payload rules.
 
-## 7. Allowlist parameter theo profile
+## 7. Profile-Based Parameter Allowlists
 
-Không nên chấp nhận mọi parameter chỉ vì chúng có trong JOSE registry. Endpoint cần định nghĩa rõ tập parameter phù hợp với loại token và chức năng của nó.
+Do not accept every parameter merely because it appears in the JOSE registry. An endpoint should explicitly define the parameter set suited to its token type and function.
 
-Ví dụ profile khái niệm cho access token JWS:
+Conceptual profile example for a JWS access token:
 
 ~~~yaml
 accessTokenJws:
@@ -224,72 +224,72 @@ accessTokenJws:
   maxProtectedHeaderBytes: 4096
 ~~~
 
-Đây là ví dụ cấu hình ứng dụng, không phải schema bắt buộc của RFC. Nếu endpoint dùng x5c, jwk hoặc extension khác thì phải thêm chúng cùng các quy tắc kiểm tra tương ứng. Nếu endpoint không cần jku/x5u thì không đưa chúng vào allowlist.
+This is an illustrative application configuration, not an RFC-mandated schema. If an endpoint uses x5c, jwk, or another extension, add them along with their corresponding validation rules. If an endpoint does not need jku/x5u, omit them from the allowlist.
 
-Một profile JWE có thể cần alg, enc, kid, cty và các tham số thuật toán như epk, apu, apv, p2s, p2c. Chỉ cho phép đúng tập con cần thiết cho thuật toán được chọn.
+A JWE profile may need alg, enc, kid, cty, and algorithm parameters such as epk, apu, apv, p2s, p2c. Permit only the exact subset needed for the selected algorithms.
 
-### Unknown parameter
+### Unknown Parameters
 
-JOSE được thiết kế có khả năng mở rộng. Theo quy tắc JWS/JWE, parameter không được nhận diện và không được đánh dấu critical có thể bị bỏ qua. Parameter được liệt kê trong crit thì bắt buộc phải được hiểu và xử lý.
+JOSE is designed to be extensible. Under JWS/JWE rules, unrecognized parameters not marked critical may be ignored. Parameters listed in crit must be understood and processed.
 
-Tuy nhiên, profile ứng dụng có thể áp dụng chính sách chặt hơn, ví dụ từ chối mọi parameter ngoài allowlist để giảm khác biệt giữa các implementation. Nếu profile làm vậy, cần bảo đảm bên phát hành và bên nhận thống nhất danh sách; không tự ý bỏ qua extension đã được giao thức yêu cầu.
+However, an application profile may enforce a stricter policy, such as rejecting any parameter outside an allowlist to reduce differences across implementations. If a profile does so, ensure issuer and receiver agree on the list; never unilaterally drop protocol-required extensions.
 
-Không được nhầm “unknown non-critical có thể bỏ qua” với “mọi giá trị trong header đều an toàn”. Các parameter đã biết vẫn phải kiểm tra kiểu, giá trị, vị trí bảo vệ và ngữ cảnh sử dụng.
+Do not confuse "unknown non-critical parameters may be ignored" with "every value in the header is safe." Known parameters must still undergo type, value, protection-location, and context validation.
 
-## 8. Protected và unprotected header: quy tắc chấp nhận
+## 8. Protected and Unprotected Headers: Acceptance Rules
 
-Trong Compact Serialization, header là protected. Trong JSON Serialization, một số parameter có thể nằm trong vùng unprotected theo quy tắc của từng định dạng. Bên nhận cần xác định parameter nào có thể được đặt ở đâu.
+In Compact Serialization, the header is protected. In JSON Serialization, some parameters may reside in unprotected sections per each format's rules. The recipient must define which parameters are allowed where.
 
-Các thông tin thường phải được bảo vệ khi tham gia quyết định bảo mật:
+Information that should generally be protected when participating in security decisions:
 
-- alg của JWS và alg/enc của JWE.
-- kid, jwk, jku, x5c, x5u, x5t hoặc x5t#S256 khi được dùng để chọn khóa hoặc nguồn khóa.
-- typ/cty khi profile dùng chúng để phân loại hoặc chọn quy trình xử lý.
-- crit và tất cả extension được liệt kê.
-- Các parameter ảnh hưởng tới cách dựng signing input, quản lý khóa, giải mã hoặc diễn giải payload.
+- alg of JWS and alg/enc of JWE.
+- kid, jwk, jku, x5c, x5u, x5t, or x5t#S256 when used to select keys or key sources.
+- typ/cty when the profile uses them to classify or route processing flows.
+- crit and all listed extensions.
+- Parameters affecting signing input construction, key management, decryption, or payload interpretation.
 
-Nếu cùng một parameter xuất hiện trong protected và unprotected header hoặc nhiều header vùng khác nhau, từ chối theo quy tắc duplicate của JOSE. Không để parser gộp object theo cách ghi đè khiến quyết định bảo mật phụ thuộc thứ tự.
+If the same parameter appears in both protected and unprotected headers or across multiple header sections, reject under JOSE duplicate rules. Never let a parser merge objects with overwrite semantics where security decisions depend on order.
 
-Việc bảo vệ header không xác thực danh tính người gửi nếu khóa xác minh chưa được tin cậy. Sau khi integrity check thành công, vẫn phải xác minh khóa, issuer và claims.
+Header protection does not authenticate the sender's identity if the verification key is not yet trusted. After integrity verification succeeds, still validate the key, issuer, and claims.
 
-## 9. Quy trình validate header trước khi xử lý token
+## 9. Header Validation Flow Before Processing the Token
 
-Quy trình tổng quát:
+General workflow:
 
-1. Chọn endpoint/profile từ cấu hình tin cậy.
-2. Kiểm tra kích thước token thô trước khi decode.
-3. Kiểm tra số segment và cấu trúc Compact/JSON Serialization đúng với profile.
-4. Decode Base64URL theo quy tắc JOSE; từ chối dữ liệu sai bảng ký tự hoặc sai định dạng.
-5. Parse UTF-8 JSON nghiêm ngặt; yêu cầu object và từ chối duplicate member names.
-6. Kiểm tra kích thước, số parameter, độ sâu JSON, kiểu dữ liệu và miền giá trị.
-7. Kiểm tra parameter có nằm trong allowlist/profile và đúng vùng protected/unprotected.
-8. Kiểm tra alg/enc với allowlist; ràng buộc với loại khóa và mục đích.
-9. Kiểm tra crit và thực thi đầy đủ các extension được liệt kê.
-10. Chọn khóa từ nguồn tin cậy; không để token tự chỉ định nguồn khóa tùy ý.
-11. Xác minh chữ ký JWS hoặc xác thực/giải mã JWE.
-12. Sau khi lớp mật mã thành công, kiểm tra issuer, audience, thời gian, loại token và quy tắc nghiệp vụ.
+1. Select endpoint/profile from trusted configuration.
+2. Check raw token size before decoding.
+3. Verify segment count and Compact/JSON Serialization structure per profile.
+4. Base64URL-decode per JOSE rules; reject invalid character sets or malformed encodings.
+5. Strictly parse UTF-8 JSON; require a top-level object and reject duplicate member names.
+6. Check sizes, parameter count, JSON depth, data types, and value ranges.
+7. Verify parameters belong to the profile's allowlist and reside in the proper protected/unprotected area.
+8. Check alg/enc against the allowlist; bind to key type and purpose.
+9. Validate crit and fully enforce any listed extensions.
+10. Select a key from a trusted source; never let the token arbitrarily choose a key source.
+11. Verify JWS signature or authenticate/decrypt JWE.
+12. Once the cryptographic layer succeeds, validate issuer, audience, timestamps, token type, and business rules.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận token chưa tin cậy"] --> B["Giới hạn kích thước token"]
-    B --> C["Kiểm tra serialization và Base64URL"]
-    C --> D["Parse JSON nghiêm ngặt"]
-    D --> E{"Không duplicate, đúng kiểu và giới hạn?"}
-    E -- Không --> X["Từ chối"]
-    E -- Có --> F["Kiểm tra allowlist và vị trí header"]
-    F --> G{"alg/enc/crit hợp lệ?"}
-    G -- Không --> X
-    G -- Có --> H["Chọn khóa từ nguồn tin cậy"]
-    H --> I["Xác minh JWS hoặc xác thực/giải mã JWE"]
-    I --> J{"Bảo vệ mật mã hợp lệ?"}
-    J -- Không --> X
-    J -- Có --> K["Kiểm tra claims và profile"]
-    K --> L{"Claims hợp lệ?"}
-    L -- Không --> X
-    L -- Có --> M["Chấp nhận token"]
+    A["Receive untrusted token"] --> B["Bound total token size"]
+    B --> C["Verify serialization and Base64URL"]
+    C --> D["Strict JSON parsing"]
+    D --> E{"No duplicates, valid types and limits?"}
+    E -- No --> X["Reject"]
+    E -- Yes --> F["Check allowlist and header placement"]
+    F --> G{"alg/enc/crit valid?"}
+    G -- No --> X
+    G -- Yes --> H["Select key from trusted source"]
+    H --> I["Verify JWS or authenticate/decrypt JWE"]
+    I --> J{"Cryptographic protection valid?"}
+    J -- No --> X
+    J -- Yes --> K["Validate claims and profile"]
+    K --> L{"Claims valid?"}
+    L -- No --> X
+    L -- Yes --> M["Accept token"]
 ~~~
 
-### Mã giả độc lập nền tảng
+### Platform-Independent Pseudocode
 
 ~~~text
 function validateJoseHeader(token, profile):
@@ -315,69 +315,69 @@ function validateJoseHeader(token, profile):
     return header
 ~~~
 
-Đây là mã giả cho bước validate cấu trúc/header. Nó không thay thế bước xác minh chữ ký, authentication tag, issuer hoặc claims.
+This pseudocode covers structural/header validation. It does not replace signature verification, authentication tags, issuer verification, or claim checks.
 
-## 10. Các lỗi triển khai thường gặp
+## 10. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Không giới hạn kích thước token/header | Memory exhaustion hoặc parser DoS | Giới hạn trước decode và sau decode |
-| Chỉ giới hạn toàn token nhưng không giới hạn độ sâu JSON | Parser có thể bị tiêu hao bởi cấu trúc lồng sâu | Giới hạn depth, members và arrays |
-| Chấp nhận duplicate JSON member names | Parser differential giữa các thành phần | Từ chối duplicate ngay khi parse |
-| Tự chuyển tên parameter về lowercase | Thay đổi ý nghĩa tên case-sensitive hoặc tạo alias không mong muốn | So khớp chính xác tên JOSE |
-| Ép kiểu string/number/boolean | Hai implementation có thể diễn giải khác nhau | Kiểm tra kiểu JSON chính xác, không coercion |
-| Cho phép mọi parameter thư viện hỗ trợ | Bề mặt xử lý rộng hơn profile | Dùng allowlist theo endpoint/token type |
-| Bỏ qua unknown critical extension | Diễn giải token sai so với bên phát hành | Từ chối nếu không hỗ trợ crit |
-| Để parameter bảo mật trong unprotected header | Giá trị có thể bị thay đổi ngoài bảo vệ mật mã | Yêu cầu protected header theo profile |
-| Cho phép alg/enc tùy ý từ token | Algorithm confusion hoặc downgrade | Allowlist độc lập và key binding |
-| Tự tải jku/x5u không giới hạn | SSRF, tải dữ liệu lớn hoặc nguồn khóa giả | Trust source, network controls và response limits |
-| Không giới hạn zip/decompression | Decompression bomb | Tắt hoặc giới hạn kích thước/tỷ lệ giải nén |
-| Parse header rồi cấp quyền trước khi verify | Payload giả được coi là đã xác thực | Chỉ cấp quyền sau toàn bộ bước mật mã và claim validation |
+| Not bounding token/header sizes | Memory exhaustion or parser DoS | Enforce limits before and after decoding |
+| Bounding total token size without bounding JSON depth | Parser can be exhausted by deeply nested structures | Bound depth, members, and arrays |
+| Accepting duplicate JSON member names | Parser differentials across components | Reject duplicates during parsing |
+| Lowercasing parameter names automatically | Alters case-sensitive meanings or creates unintended aliases | Match exact JOSE names |
+| Coercing string/number/boolean types | Implementations may interpret values differently | Enforce exact JSON types without coercion |
+| Allowing every parameter supported by the library | Processing surface wider than the profile | Use per-endpoint/token-type allowlists |
+| Ignoring unknown critical extensions | Misinterprets token relative to issuer | Reject if crit is unsupported |
+| Placing security-relevant parameters in unprotected headers | Values can be altered outside cryptographic protection | Require protected header placement per profile |
+| Allowing arbitrary alg/enc from tokens | Algorithm confusion or downgrade | Independent allowlist and key binding |
+| Fetching jku/x5u without limits | SSRF, large downloads, or spoofed key sources | Trusted sources, network controls, and response limits |
+| Failing to limit zip/decompression | Decompression bomb | Disable or bound decompressed size and ratio |
+| Parsing headers and granting access before verification | Forged payloads treated as authenticated | Grant access only after full cryptographic and claim validation |
 
-## 11. Bộ ca kiểm thử
+## 11. Test Suite
 
-Giả sử endpoint chỉ nhận JWS Compact access token với allowlist alg=PS256, typ=at+jwt, kid là string, không cho extension critical và giới hạn header 4 KiB.
+Suppose an endpoint accepts only JWS Compact access tokens with allowlist alg=PS256, typ=at+jwt, kid as a string, no critical extensions allowed, and a 4 KiB header limit.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Header JSON hợp lệ, alg/typ đúng profile, chữ ký và claims hợp lệ | **Chấp nhận** |
-| Token vượt giới hạn kích thước tổng | **Từ chối trước khi parse** |
-| Protected header vượt giới hạn byte | **Từ chối trước khi parse JSON** |
-| Header sau decode không phải UTF-8/JSON hợp lệ | **Từ chối** |
-| JSON cấp cao nhất là array hoặc string thay vì object | **Từ chối** |
-| Header chứa tên parameter alg trùng lặp | **Từ chối** |
-| Header có kiểu alg là object hoặc number | **Từ chối** |
-| kid là array/object hoặc vượt độ dài profile | **Từ chối** |
-| alg là RS256 hoặc none ngoài allowlist | **Từ chối** |
-| Header chứa parameter không thuộc allowlist chặt của profile | **Từ chối** theo profile |
-| Header chứa unknown non-critical parameter và profile cho phép bỏ qua | Có thể **tiếp tục** nếu mọi điều kiện khác hợp lệ |
-| crit liệt kê extension chưa hỗ trợ | **Từ chối** |
-| crit là mảng rỗng, có tên trùng hoặc tên không tồn tại | **Từ chối** |
-| crit/extension chỉ nằm trong unprotected header | **Từ chối** |
-| Header có ký tự Base64URL sai hoặc segment bị cắt | **Từ chối** |
-| JSON lồng sâu hoặc có quá nhiều member/array elements | **Từ chối theo giới hạn** |
-| Header hợp lệ nhưng chữ ký sai | **Từ chối** |
-| Header và chữ ký hợp lệ nhưng iss/aud/exp sai | **Từ chối** |
+| Valid JSON header, alg/typ match profile, valid signature and claims | **Accept** |
+| Token exceeds total size limit | **Reject before parsing** |
+| Protected header exceeds byte limit | **Reject before JSON parsing** |
+| Decoded header is not valid UTF-8/JSON | **Reject** |
+| Top-level JSON is an array or string instead of an object | **Reject** |
+| Header contains duplicate alg parameter names | **Reject** |
+| Header has alg as an object or number | **Reject** |
+| kid is an array/object or exceeds profile length | **Reject** |
+| alg is RS256 or none outside allowlist | **Reject** |
+| Header contains parameter outside profile's strict allowlist | **Reject** per profile |
+| Header contains unknown non-critical parameter and profile allows ignoring | May **proceed** if all other checks pass |
+| crit lists an unsupported extension | **Reject** |
+| crit is empty array, has duplicate names, or lists missing name | **Reject** |
+| crit/extension located only in unprotected header | **Reject** |
+| Header has invalid Base64URL characters or truncated segment | **Reject** |
+| Deeply nested JSON or excessive members/array elements | **Reject per limits** |
+| Valid header but invalid signature | **Reject** |
+| Valid header and signature but wrong iss/aud/exp | **Reject** |
 
-Các ca kiểm thử phải xác nhận parser không tạo authenticated context hoặc thực hiện hành động ứng dụng trước khi chữ ký được xác minh và claims được kiểm tra.
+Test cases must verify that the parser neither creates an authenticated context nor executes application actions before the signature is verified and claims are validated.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- JOSE Header là đầu vào chưa đáng tin cậy cho tới khi lớp bảo vệ mật mã tương ứng được xác minh.
-- Đặt giới hạn cho toàn token, protected header, JSON depth, số parameter, string, array, JWK, certificate chain, recipient và nested JWT.
-- Parse JSON nghiêm ngặt: UTF-8 hợp lệ, object cấp cao nhất, không duplicate names, không coercion và không tự chuẩn hóa tên parameter.
-- Mỗi parameter có kiểu dữ liệu riêng; kiểm tra cả kiểu, miền giá trị và ngữ cảnh sử dụng.
-- Dùng allowlist parameter/algorithm theo endpoint và token profile; không mở rộng chính sách từ dữ liệu header.
-- Unknown non-critical parameter có thể được bỏ qua theo quy tắc JOSE, nhưng unknown critical extension bắt buộc bị từ chối; profile có thể đặt chính sách chặt hơn.
-- Parameter ảnh hưởng đến xác minh, khóa, giải mã hoặc diễn giải payload phải được bảo vệ theo quy tắc JOSE.
-- Chỉ cấp quyền sau khi xác minh chữ ký/JWE authentication và kiểm tra đầy đủ claims.
+- The JOSE Header is untrusted input until the corresponding cryptographic protection layer is verified.
+- Enforce bounds on total token, protected header, JSON depth, parameter count, strings, arrays, JWKs, certificate chains, recipients, and nested JWTs.
+- Parse JSON strictly: valid UTF-8, top-level object, no duplicate names, no coercion, and no automatic parameter-name normalization.
+- Each parameter has its own data type; validate type, value range, and usage context.
+- Use parameter/algorithm allowlists per endpoint and token profile; never expand policy from header data.
+- Unknown non-critical parameters may be ignored per JOSE rules, whereas unknown critical extensions must be rejected; profiles may enforce stricter policies.
+- Parameters affecting verification, keys, decryption, or payload interpretation must be protected per JOSE rules.
+- Grant permissions only after verifying the signature/JWE authentication and validating all claims.
 
-### Tài liệu chuẩn tham khảo
+### Standards References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cấu trúc JWS, header parameters, serialization và critical extensions.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): cấu trúc JWE, protected/unprotected header và xử lý header parameters.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): cấu trúc JWK/JWKS và metadata khóa.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): các thuật toán và tham số JOSE.
-- [RFC 7797 — JWS Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): tham số b64 và critical marking.
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): cú pháp JSON và tên thành viên object.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xử lý JWT an toàn theo profile và ngữ cảnh.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS structure, header parameters, serialization, and critical extensions.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE structure, protected/unprotected headers, and header parameter handling.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS structure and key metadata.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithms and parameters.
+- [RFC 7797 — JWS Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): b64 parameter and critical marking.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): JSON syntax and object member names.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): secure JWT processing by profile and context.

@@ -1,126 +1,126 @@
-# Resource attributes: thuộc tính tài nguyên trong ABAC
+# Resource Attributes: Resource Attributes in ABAC
 
-## 1. Vì sao cùng một người dùng lại nhận các quyết định khác nhau?
+## 1. Why Does the Same User Receive Different Decisions?
 
-Lan là biên tập viên của một nền tảng học tập. Lan được sửa khóa học do mình phụ trách trong tenant A khi khóa học còn là bản nháp. Cùng tài khoản và phiên đăng nhập đó, Lan không được sửa khóa học của tenant B hoặc tự thay đổi một khóa học đã xuất bản.
+Lan is an editor on a learning platform. Lan may edit a course she is responsible for in tenant A while the course is still a draft. With that same account and login session, Lan cannot edit a course in tenant B or unilaterally modify an already published course.
 
-Vai trò editor mô tả một phần khả năng của Lan. Để quyết định yêu cầu cụ thể, hệ thống còn cần biết:
+The editor role describes part of Lan's capabilities. To decide a specific request, the system also needs to know:
 
 ```text
-Khóa học thực tế thuộc tenant nào?
-Ai là chủ sở hữu?
-Trạng thái hiện tại là gì?
-Nội dung có mức phân loại nào?
-Đối tượng nào đang được yêu cầu truy cập?
+Which tenant does the course actually belong to?
+Who is the owner?
+What is the current state?
+What classification level does the content have?
+Which object is being requested for access?
 ```
 
-Những dữ kiện mô tả đối tượng được bảo vệ là **resource attributes**, hay thuộc tính tài nguyên. Trong các tài liệu mô hình truy cập, chúng cũng có thể được gọi là thuộc tính của object.
+These facts describing the protected object are **resource attributes**. In access-model literature, they may also be called object attributes.
 
-NIST định nghĩa ABAC là cách xác định quyền thực hiện thao tác thông qua đánh giá thuộc tính của chủ thể, đối tượng, thao tác và có thể cả điều kiện môi trường theo chính sách. Thuộc tính tài nguyên là một nhóm dữ kiện của quyết định đó. [NIST SP 800-162: Guide to ABAC Definition and Considerations](https://www.nist.gov/publications/guide-attribute-based-access-control-abac-definition-and-considerations-0)
+NIST defines ABAC as determining permission to perform operations by evaluating attributes of subjects, objects, operations, and possibly environmental conditions against policies. Resource attributes form one group of facts in that decision. [NIST SP 800-162: Guide to ABAC Definition and Considerations](https://www.nist.gov/publications/guide-attribute-based-access-control-abac-definition-and-considerations-0)
 
-Trong module nền tảng IAM, resource attributes kết nối danh tính và quyền được cấp với đối tượng thật mà hệ thống đang bảo vệ. Chúng bổ sung cho RBAC, quan hệ phân công và các điều kiện xác thực; không tự thay thế việc thực thi phân quyền tại backend.
+In the IAM fundamentals module, resource attributes connect identities and granted permissions to the real objects the system protects. They complement RBAC, assignment relationships, and authentication conditions; they do not replace authorization enforcement in the backend.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chọn các thuộc tính tài nguyên có ý nghĩa đối với policy.
-- Thiết kế schema, kiểu dữ liệu và quy tắc xử lý thuộc tính thiếu.
-- Phân biệt dữ kiện có thẩm quyền với giá trị client tự khai.
-- Kiểm soát việc sửa thuộc tính có khả năng làm thay đổi quyền.
-- Xử lý độ mới, kế thừa, bản sao và dữ liệu dẫn xuất.
-- Kiểm chứng rằng policy sử dụng đúng tài nguyên và đúng phiên bản dữ kiện.
+- Choose meaningful resource attributes for policies.
+- Design schemas, data types, and rules for handling missing attributes.
+- Distinguish authoritative facts from client-self-declared values.
+- Control attribute edits that can alter permissions.
+- Handle freshness, inheritance, copies, and derived data.
+- Verify that policies use the right resource and the right data version.
 
-## 2. Thuộc tính tài nguyên nằm ở đâu trong quyết định?
+## 2. Where Do Resource Attributes Sit in a Decision?
 
-### 2.1. Phân biệt bốn nhóm dữ kiện
+### 2.1. Distinguishing Four Groups of Facts
 
-| Nhóm | Mô tả | Ví dụ |
+| Group | Description | Examples |
 |---|---|---|
-| Subject attributes | Dữ kiện về chủ thể đang yêu cầu | Danh tính, membership, trạng thái tài khoản |
-| Resource attributes | Dữ kiện về đối tượng được bảo vệ | Tenant, owner, classification, trạng thái khóa học |
-| Action | Hành động đang được thực hiện | `course.read`, `course.edit`, `course.publish` |
-| Environment hoặc context | Dữ kiện về lần thực hiện yêu cầu | Thời điểm, bằng chứng xác thực, thông tin môi trường đã xác minh |
+| Subject attributes | Facts about the requesting principal | Identity, membership, account status |
+| Resource attributes | Facts about the protected object | Tenant, owner, classification, course state |
+| Action | Operation being performed | `course.read`, `course.edit`, `course.publish` |
+| Environment or context | Facts about the request execution | Timestamp, authentication evidence, verified environment info |
 
-Một giá trị có tên giống nhau có thể xuất hiện ở nhiều nhóm nhưng mang nghĩa khác nhau:
+A similarly named value can appear in multiple groups with different meanings:
 
 ```text
 subject.tenantMemberships:
-    người dùng có tư cách trong những tenant nào
+    which tenants the user holds membership in
 
 resource.tenantId:
-    tài nguyên thực tế thuộc tenant nào
+    which tenant the resource actually belongs to
 
 request.requestedTenantId:
-    client đang yêu cầu làm việc trong tenant nào
+    which tenant the client is asking to operate in
 ```
 
-Ba dữ kiện này không thay thế lẫn nhau. Policy phải đối chiếu chúng theo mô hình tenant của ứng dụng.
+These three facts do not substitute for one another. Policies must reconcile them according to the application's tenant model.
 
-### 2.2. Attribute là dữ kiện, policy là quy tắc
+### 2.2. Attributes Are Facts; Policies Are Rules
 
-`ownerId=user-lan` là một thuộc tính. Nó không tự có nghĩa Lan được xóa, chia sẻ hoặc xuất bản tài nguyên.
+`ownerId=user-lan` is an attribute. It does not by itself mean Lan can delete, share, or publish the resource.
 
-Một chính sách có thể cho owner sửa bản nháp, nhưng yêu cầu một người có trách nhiệm khác xuất bản. Chính sách khác có thể chỉ coi owner là thông tin quản lý mà không cấp quyền riêng.
+One policy may allow the owner to edit drafts, while requiring a different responsible person to publish. Another policy may treat owner solely as administrative metadata without granting special permissions.
 
-Tương tự, `classification=PUBLIC` không tự biến mọi endpoint thành công khai. Ứng dụng còn có thể yêu cầu tài nguyên đã xuất bản, visibility phù hợp hoặc một quyền truy cập cụ thể.
+Similarly, `classification=PUBLIC` does not turn every endpoint public. The application may still require the resource to be published, have appropriate visibility, or have a specific access grant.
 
-Cần tránh biến tên thuộc tính thành quy tắc ngầm nằm rải rác ở nhiều service.
+Avoid turning attribute names into implicit rules scattered across multiple services.
 
-### 2.3. Attribute không nhất thiết là một cột
+### 2.3. An Attribute Is Not Necessarily a Column
 
-Thuộc tính có thể được:
+Attributes can be:
 
-- Lưu trực tiếp trên bản ghi.
-- Đọc từ dịch vụ sở hữu tài nguyên.
-- Suy ra từ quan hệ đã được xác minh.
-- Kế thừa từ container theo quy tắc chính sách.
-- Tính toán từ dữ liệu khác bằng cơ chế được kiểm soát.
+- Stored directly on the record.
+- Read from the service owning the resource.
+- Derived from verified relationships.
+- Inherited from a container per policy rules.
+- Computed from other data via a controlled mechanism.
 
-Điều quan trọng là ý nghĩa, nguồn và độ mới của kết quả. Việc dữ kiện được đóng gói thành JSON không tự làm nó đáng tin cậy.
+What matters is the meaning, source, and freshness of the result. Packaging facts into JSON does not automatically make them trustworthy.
 
-## 3. Những thuộc tính thường có ích
+## 3. Commonly Useful Attributes
 
-| Thuộc tính minh họa | Câu hỏi được trả lời | Vai trò có thể có trong policy |
+| Illustrative attribute | Question answered | Possible role in policy |
 |---|---|---|
-| `resourceId` | Đây là đối tượng nào? | Ràng buộc quyết định vào đúng tài nguyên |
-| `resourceType` | Đối tượng thuộc loại nào? | Chọn action và schema thích hợp |
-| `tenantId` | Tài nguyên thuộc miền tổ chức nào? | Kiểm soát truy cập xuyên tenant |
-| `ownerId` | Ai được ghi nhận là chủ sở hữu? | Kết hợp với trách nhiệm và hành động cụ thể |
-| `classification` | Nội dung thuộc mức phân loại nào? | Áp dụng điều kiện bảo vệ tương ứng |
-| `state` | Đối tượng đang ở giai đoạn nào? | Giới hạn sửa, duyệt, xuất bản hoặc lưu trữ |
-| `visibility` | Tài nguyên được chủ đích chia sẻ theo cách nào? | Phân biệt nội bộ, nhóm hoặc công khai |
-| `parentId` | Tài nguyên thuộc container nào? | Xác minh quan hệ và quy tắc kế thừa |
-| `audienceGroupIds` | Nhóm nào nằm trong tập người nhận dự kiến? | Kết hợp với membership đã xác minh |
-| `version` | Dữ liệu đang ở phiên bản nào? | Phối hợp quyết định và thao tác cập nhật |
+| `resourceId` | Which object is this? | Bind decision to the exact resource |
+| `resourceType` | What type of object is it? | Select appropriate actions and schemas |
+| `tenantId` | Which organizational domain does it belong to? | Control cross-tenant access |
+| `ownerId` | Who is recorded as owner? | Combine with responsibilities and specific actions |
+| `classification` | What classification level is the content? | Apply corresponding protection conditions |
+| `state` | What stage is the object in? | Restrict editing, reviewing, publishing, or archiving |
+| `visibility` | How is the resource intentionally shared? | Distinguish internal, group, or public |
+| `parentId` | Which container does the resource belong to? | Verify relationships and inheritance rules |
+| `audienceGroupIds` | Which groups are in the intended recipient set? | Combine with verified membership |
+| `version` | Which version is the data at? | Coordinate decisions and update operations |
 
-Không phải tài nguyên nào cũng cần mọi thuộc tính. Một tenant, một khóa học và một phiên đăng ký học có thể có schema khác nhau.
+Not every resource needs every attribute. A tenant, a course, and an enrollment may have different schemas.
 
-Không nên thu thập dữ liệu không cần thiết chỉ để policy “có thể dùng sau”. Thuộc tính càng nhiều, chi phí quản lý ý nghĩa, nguồn, độ mới và quyền truy cập càng lớn.
+Do not collect unnecessary data just so a policy "might use it later." The more attributes there are, the higher the cost of managing meaning, sources, freshness, and access permissions.
 
-### 3.1. Danh tính tài nguyên cần ổn định và đủ phân biệt
+### 3.1. Resource Identity Must Be Stable and Distinct
 
-Nếu ID chỉ duy nhất trong một tenant, danh tính logic có thể cần kết hợp:
+If an ID is unique only within one tenant, logical identity may need a combination:
 
 ```text
 resourceType + tenantId + resourceId
 ```
 
-Nếu hệ thống có ID duy nhất toàn cục, tenant vẫn có thể là thuộc tính bắt buộc của policy cho loại tài nguyên đó.
+If the system uses globally unique IDs, tenant may still be a required policy attribute for that resource type.
 
-Không dựa vào tên hiển thị hoặc slug có thể đổi để thay thế định danh khi điều đó tạo nguy cơ trỏ nhầm đối tượng. Một quyết định cho phép đối với khóa học A không được áp dụng cho khóa học B chỉ vì hai đối tượng có cùng tiêu đề.
+Do not rely on mutable display names or slugs in place of identifiers when doing so risks pointing to the wrong object. A permit decision for course A must not apply to course B just because both share the same title.
 
-### 3.2. Thuộc tính nghiệp vụ và thuộc tính bảo mật có thể giao nhau
+### 3.2. Business Attributes and Security Attributes Can Intersect
 
-Tiêu đề khóa học có thể chỉ phục vụ giao diện. `tenantId` thường trực tiếp ảnh hưởng đến ranh giới quyền.
+A course title may exist purely for the UI. `tenantId` usually directly affects permission boundaries.
 
-Một thuộc tính tưởng như nghiệp vụ, chẳng hạn `state`, lại có thể quyết định người dùng được sửa hay xuất bản. Khi policy bắt đầu dùng nó, các đường thay đổi thuộc tính đó trở thành một phần của cơ chế kiểm soát truy cập.
+An attribute that seems purely business-oriented, such as `state`, can determine whether a user can edit or publish. Once a policy starts using it, paths that modify that attribute become part of the access control mechanism.
 
-Vì vậy, cần quản lý danh mục các thuộc tính mà policy thật sự phụ thuộc, thay vì chỉ gắn nhãn “security metadata” cho một vài cột.
+Therefore, maintain an inventory of attributes that policies actually depend on, rather than labeling only a few columns as "security metadata."
 
-## 4. Thiết kế một schema rõ ràng
+## 4. Designing a Clear Schema
 
-### 4.1. Snapshot tài nguyên minh họa
+### 4.1. Illustrative Resource Snapshot
 
-Ví dụ dưới đây mô tả dữ kiện khóa học mà ứng dụng có thể chuyển cho bộ đánh giá:
+The example below describes course facts that an application might pass to an evaluator:
 
 ```json
 {
@@ -136,241 +136,241 @@ Ví dụ dưới đây mô tả dữ kiện khóa học mà ứng dụng có th�
 }
 ```
 
-Đây là mô hình dữ liệu minh họa, không phải request được phép nhận nguyên xi từ client và coi là sự thật.
+This is an illustrative data model, not a request that may be accepted verbatim from the client and treated as truth.
 
-Metadata phục vụ vận hành như nguồn cung cấp, thời điểm đọc hoặc phiên bản schema có thể được giữ cùng snapshot. Chúng có thể giúp kiểm tra nguồn và giải thích quyết định, nhưng không tự tạo bảo đảm độ mới nếu không có cơ chế cập nhật tương ứng.
+Operational metadata such as provisioning source, read timestamp, or schema version can be kept with the snapshot. They help check sources and explain decisions, but do not create freshness guarantees without corresponding update mechanisms.
 
-### 4.2. Mỗi thuộc tính cần một hợp đồng
+### 4.2. Every Attribute Needs a Contract
 
-| Thuộc tính | Kiểu và miền giá trị minh họa | Nguồn có thẩm quyền |
+| Attribute | Illustrative type and value domain | Authoritative source |
 |---|---|---|
-| `resourceType` | Một loại tài nguyên được hệ thống nhận diện | Dịch vụ ứng dụng và định tuyến nội bộ |
-| `tenantId` | Định danh tenant hợp lệ, bắt buộc với Course | Dữ liệu sở hữu khóa học |
-| `ownerId` | Định danh chủ sở hữu theo quy tắc vòng đời | Quy trình gán hoặc chuyển sở hữu |
-| `classification` | PUBLIC, INTERNAL hoặc CONFIDENTIAL | Quy trình phân loại được cấp quyền |
-| `state` | Giá trị trạng thái được hỗ trợ | Máy trạng thái nghiệp vụ |
-| `visibility` | Chế độ chia sẻ được định nghĩa | Quy trình chia sẻ có kiểm soát |
-| `audienceGroupIds` | Tập định danh nhóm | Cấu hình chia sẻ được xác minh |
-| `version` | Giá trị phiên bản theo hợp đồng kho dữ liệu | Dịch vụ lưu trữ tài nguyên |
+| `resourceType` | A resource type recognized by the system | Application service and internal routing |
+| `tenantId` | Valid tenant ID, required for Course | Course ownership data |
+| `ownerId` | Owner identifier per lifecycle rules | Ownership assignment or transfer workflow |
+| `classification` | PUBLIC, INTERNAL, or CONFIDENTIAL | Authorized classification workflow |
+| `state` | Supported state value | Business state machine |
+| `visibility` | Defined sharing mode | Controlled sharing workflow |
+| `audienceGroupIds` | Set of group identifiers | Verified sharing configuration |
+| `version` | Version value per data store contract | Resource storage service |
 
-Các giá trị trong bảng thuộc ví dụ của bài. Không có một danh sách classification hoặc state chung cho mọi hệ thống ABAC.
+Values in the table belong to this lesson's example. There is no universal classification or state list for every ABAC system.
 
-Hợp đồng còn cần xác định thuộc tính nào bắt buộc, thuộc tính nào có thể không tồn tại, ai được sửa và quy tắc chuẩn hóa.
+The contract must also specify which attributes are required, which may be absent, who can edit them, and normalization rules.
 
-### 4.3. Không so sánh mức phân loại bằng thứ tự chuỗi
+### 4.3. Do Not Compare Classification Levels by String Ordering
 
-Cách kiểm tra như sau không có ý nghĩa bảo mật nếu thứ tự chưa được định nghĩa:
+A check like the following has no security meaning unless ordering is defined:
 
 ```text
 subject.clearance >= resource.classification
 ```
 
-Nếu hai trường là chuỗi, thứ tự từ điển của PUBLIC, INTERNAL và CONFIDENTIAL không thể thay cho quan hệ được phép truy cập.
+If both fields are strings, alphabetical order of PUBLIC, INTERNAL, and CONFIDENTIAL cannot substitute for permitted access relationships.
 
-Ngay cả khi mã hóa bằng số, policy vẫn cần xác định ý nghĩa của thứ tự. Một số mô hình có thêm nhóm chuyên môn hoặc compartment nên không thể chỉ dùng một mức cao thấp.
+Even when numerically encoded, the policy still needs to define what ordering means. Some models include specialized groups or compartments, so a single linear high-low level cannot be used.
 
-Trong ví dụ nền tảng học tập, ứng dụng dùng một hàm chính sách được định nghĩa rõ cho từng classification, thay vì suy từ tên.
+In the learning platform example, the application uses an explicit policy function defined for each classification, rather than inferring from names.
 
-### 4.4. Schema hỗ trợ đúng kiểu, không chứng minh nguồn đáng tin
+### 4.4. Schema Supports Type Correctness, Not Source Trustworthiness
 
-Cedar là một ví dụ công cụ cho phép khai báo kiểu entity cùng tên, kiểu và tính tùy chọn của attribute để hỗ trợ validation policy. Tài liệu cũng phân biệt cách xử lý thuộc tính tùy chọn và lỗi khi truy cập thuộc tính không tồn tại. [Cedar schema overview](https://docs.cedarpolicy.com/schema/schema.html)
+Cedar is an example of a tool allowing entity types with attribute names, types, and optionality declarations to support policy validation. Its documentation also distinguishes handling optional attributes from errors when accessing nonexistent attributes. [Cedar schema overview](https://docs.cedarpolicy.com/schema/schema.html)
 
-Schema có thể phát hiện việc dùng số ở nơi cần chuỗi hoặc tham chiếu sai thuộc tính. Nó không chứng minh rằng `tenantId` do một bên cung cấp thật sự là tenant của tài nguyên.
+A schema can catch using a number where a string is expected or referencing a nonexistent attribute. It does not prove that a `tenantId` supplied by some party is actually the resource's tenant.
 
-Ứng dụng vẫn cần kiểm tra dữ liệu nhận từ các nguồn và sử dụng đúng cơ chế validation của công cụ được triển khai.
+Applications still need to verify data received from sources and use the validation mechanisms of the deployed tool properly.
 
-## 5. Nguồn dữ liệu và ranh giới tin cậy
+## 5. Data Sources and Trust Boundaries
 
-### 5.1. Định danh trong request chỉ là đầu vào tra cứu
+### 5.1. Request Identifiers Are Only Lookup Inputs
 
-Client có thể yêu cầu:
+A client may request:
 
 ```http
 PATCH /tenants/tenant-a/courses/course-a101
 Content-Type: application/json
 
 {
-  "title": "Nội dung mới",
+  "title": "New content",
   "tenantId": "tenant-b",
   "ownerId": "user-lan",
   "classification": "PUBLIC"
 }
 ```
 
-Route và body biểu đạt điều client muốn làm. Chúng không chứng minh các thuộc tính hiện tại của khóa học.
+The route and body express what the client wants to do. They do not prove the course's current attributes.
 
-Trong thiết kế của bài, backend tải metadata có thẩm quyền của `course-a101`, xác minh nó thuộc tenant được yêu cầu và kiểm tra quyền đối với hành vi thật sự được thực hiện.
+In this lesson's design, the backend loads authoritative metadata for `course-a101`, verifies it belongs to the requested tenant, and checks permission for the action actually being performed.
 
-Một endpoint sửa tiêu đề không được âm thầm nhận các trường làm đổi tenant, owner hoặc classification chỉ vì chúng xuất hiện trong JSON.
+A title-editing endpoint must not silently accept fields that change tenant, owner, or classification just because they appear in the JSON.
 
-### 5.2. Không thay thế dữ kiện đã lưu bằng payload
+### 5.2. Do Not Replace Stored Facts with Payload
 
-Một lỗi phổ biến là dựng resource cho policy bằng cách trộn body lên entity:
+A common mistake is building the resource for policy evaluation by merging the body onto the entity:
 
 ```text
 resourceForAuthorization = storedResource + clientPayload
 ```
 
-Nếu client đưa `ownerId` của chính mình vào payload rồi policy kiểm tra owner, yêu cầu có thể được cho phép nhờ thuộc tính chưa từng tồn tại trên tài nguyên.
+If a client puts their own `ownerId` in the payload and the policy checks owner, the request could be permitted based on an attribute that never existed on the resource.
 
-Phải phân biệt:
+Distinguish:
 
 ```text
 currentResource:
-    sự thật hiện tại dùng để kiểm tra quyền đối với tài nguyên
+    current truth used to check permission on the resource
 
 proposedChanges:
-    tập thay đổi mà chủ thể đang đề nghị
+    set of changes the subject is proposing
 
 resultingResource:
-    trạng thái kết quả chỉ được chấp nhận nếu mọi kiểm tra cần thiết đều đạt
+    resulting state accepted only if all required checks pass
 ```
 
-Một số hành động cần đánh giá cả trạng thái hiện tại lẫn trạng thái đề xuất. Điều đó không có nghĩa trạng thái đề xuất được quyền thay thế bằng chứng hiện tại.
+Some actions must evaluate both current state and proposed state. That does not mean proposed state is allowed to replace current evidence.
 
-### 5.3. Quản lý thuộc tính là một trách nhiệm có thẩm quyền
+### 5.3. Attribute Management Is an Authoritative Responsibility
 
-NIST SP 800-205 nhấn mạnh thuộc tính cần được thiết lập, phát hành, lưu trữ và quản lý dưới một thẩm quyền, với cơ chế cập nhật và thu hồi thích hợp. [Attribute Considerations for Access Control Systems](https://www.nist.gov/publications/attribute-considerations-access-control-systems)
+NIST SP 800-205 emphasizes that attributes must be established, issued, stored, and managed under an authority, with appropriate update and revocation mechanisms. [Attribute Considerations for Access Control Systems](https://www.nist.gov/publications/attribute-considerations-access-control-systems)
 
-Với mỗi thuộc tính nhạy cảm, nhóm triển khai nên biết dịch vụ nào sở hữu, ai có thể thay đổi, thay đổi được kiểm toán ở đâu và các bên sử dụng nhận phiên bản mới như thế nào.
+For each sensitive attribute, the implementation team should know which service owns it, who can change it, where changes are audited, and how consumers receive new versions.
 
-Một nhãn do dịch vụ nội bộ gửi vẫn cần hợp đồng nguồn và kiểm soát đường ghi. “Nội bộ” không tự có nghĩa mọi dữ kiện đều đúng hoặc mọi caller đều được sửa thuộc tính bảo mật.
+A label sent by an internal service still requires a source contract and write-path controls. "Internal" does not automatically mean every fact is right or every caller may edit security attributes.
 
-## 6. Thiếu, null, rỗng và không hợp lệ là các trường hợp khác nhau
+## 6. Missing, Null, Empty, and Invalid Are Different Cases
 
-### 6.1. Đừng làm mất nguyên nhân thiếu dữ kiện
+### 6.1. Do Not Lose the Cause of Missing Facts
 
-| Trường hợp | Ví dụ | Ý nghĩa cần xác định |
+| Case | Example | Meaning to determine |
 |---|---|---|
-| Thuộc tính không có trong dữ liệu | Không có khóa `classification` | Schema cho phép thiếu hay dữ liệu bị lỗi? |
-| Null được khai báo rõ | `ownerId: null` | Tài nguyên chưa có owner theo quy trình hay chưa xác định? |
-| Chuỗi rỗng | `tenantId: ""` | Thường không phải tenant hợp lệ trong ví dụ |
-| Tập rỗng | `audienceGroupIds: []` | Có thể có nghĩa không chia sẻ với nhóm nào |
-| Giá trị lạ | `classification: "UNKNOWN_NEW"` | Chưa được schema và policy hiện tại hỗ trợ |
-| Sai kiểu | `tenantId: 123` | Không phù hợp hợp đồng định danh |
-| Lỗi nguồn dữ liệu | Dịch vụ thuộc tính timeout | Chưa đọc được sự thật, khác với một tập rỗng có chủ đích |
+| Attribute absent from data | No `classification` key | Does the schema allow absence, or is data corrupted? |
+| Explicit null | `ownerId: null` | Resource unassigned per workflow, or undetermined? |
+| Empty string | `tenantId: ""` | Usually not a valid tenant in the example |
+| Empty set | `audienceGroupIds: []` | Could mean shared with no groups |
+| Unknown value | `classification: "UNKNOWN_NEW"` | Not yet supported by current schema and policies |
+| Wrong type | `tenantId: 123` | Does not match identifier contract |
+| Data source error | Attribute service timeout | Fact not yet read, unlike an intentional empty set |
 
-Nếu nguồn dữ liệu lỗi nhưng ứng dụng thay bằng `[]`, một điều kiện phủ định có thể hiểu sai rằng tài nguyên không có nhóm hạn chế.
+If the data source fails and the application substitutes `[]`, a negative condition could misinterpret that the resource has no restricted groups.
 
-Tương tự, không nên đổi mọi giá trị không biết thành PUBLIC. Việc “không đọc được mức phân loại” không chứng minh nội dung đã được xác nhận công khai.
+Similarly, do not turn every unknown value into PUBLIC. Being "unable to read the classification level" does not prove the content was confirmed public.
 
-### 6.2. Điều kiện phủ định dễ cho lọt giá trị lạ
+### 6.2. Negative Conditions Easily Let Unknown Values Slip Through
 
-Ví dụ:
+Example:
 
 ```text
-allowRead nếu resource.classification != "CONFIDENTIAL"
+allowRead if resource.classification != "CONFIDENTIAL"
 ```
 
-Điều kiện này có thể cho phép một giá trị mới, sai chính tả hoặc không được nhận diện, tùy cách engine xử lý kiểu và dữ liệu thiếu.
+This condition might permit a new, misspelled, or unrecognized value, depending on how the engine handles types and missing data.
 
-Một quy tắc rõ hơn cho nhánh chỉ hỗ trợ nội dung thông thường là:
+A clearer rule for the branch supporting only regular content is:
 
 ```text
-resource.classification phải tồn tại
-AND có đúng kiểu
-AND thuộc tập {"PUBLIC", "INTERNAL"}
-AND thỏa mọi điều kiện đọc khác của nhánh đó
+resource.classification must exist
+AND have the right type
+AND belong to the set {"PUBLIC", "INTERNAL"}
+AND satisfy all other read conditions of that branch
 ```
 
-Nội dung CONFIDENTIAL được xử lý bằng policy riêng. Giá trị mới cần được bổ sung có chủ đích vào schema và quy tắc, thay vì vô tình được hưởng quyền qua phép so sánh khác nhau.
+CONFIDENTIAL content is handled by a separate policy. New values must be intentionally added to the schema and rules, rather than accidentally receiving access via inequality comparisons.
 
-### 6.3. Không giả định mọi engine đều tự từ chối khi có lỗi
+### 6.3. Do Not Assume Every Engine Automatically Denies on Error
 
-Một lỗi đọc attribute có thể làm một rule thất bại, nhưng engine còn có quy tắc kết hợp nhiều policy. Không nên giả định một rule lỗi sẽ luôn biến toàn bộ quyết định thành deny.
+An attribute read error can cause a rule to fail, yet engines also have rules for combining multiple policies. Do not assume an erroring rule will always turn the whole decision into deny.
 
-Ứng dụng cần hợp đồng rõ ràng: với những thuộc tính bắt buộc cho hành động này, dữ liệu không hợp lệ hoặc không có nguồn xác minh không được trở thành căn cứ cho phép.
+The application needs an explicit contract: for required attributes of this action, invalid data or unverified sources must not become a basis for permit.
 
-Có thể thực hiện kiểm tra snapshot đầu vào trước khi đánh giá, phân biệt kết quả lỗi với không khớp rule, và xử lý kết quả theo cơ chế của engine cụ thể.
+Input snapshot validation can be performed before evaluation, separating error results from non-matching rules, and handling results per the specific engine's mechanisms.
 
-### 6.4. Thuộc tính tùy chọn vẫn cần ý nghĩa
+### 6.4. Optional Attributes Still Need Meaning
 
-Nếu `ownerId` có thể null đối với khóa học đang chờ phân công, policy owner không được khớp với một principal không xác định hoặc bỏ qua hoàn toàn điều kiện owner.
+If `ownerId` can be null for a course awaiting assignment, an owner policy must not match an undefined principal or skip the owner condition entirely.
 
-Nếu `audienceGroupIds` là tập rỗng, policy phải xác định đó là không chia sẻ qua nhóm, không phải chia sẻ với tất cả.
+If `audienceGroupIds` is an empty set, the policy must define that as not shared via groups, not shared with everyone.
 
-Sự vắng mặt có thể là một trạng thái hợp lệ, nhưng ý nghĩa đó phải nằm trong hợp đồng, không được suy ra bằng các giá trị mặc định tiện lợi trong code.
+Absence can be a valid state, but that meaning must live in the contract, not be inferred from convenient defaults in code.
 
-## 7. Ví dụ quyết định dựa trên resource attributes
+## 7. Decision Example Based on Resource Attributes
 
-### 7.1. Chính sách chỉnh sửa minh họa
+### 7.1. Illustrative Edit Policy
 
-Trong ví dụ nền tảng học tập, người dùng chỉ được sửa bản nháp thuộc sở hữu của mình khi:
+In the learning platform example, a user may edit a draft they own only when:
 
 ```text
-principal đang hoạt động
-AND có membership hợp lệ trong tenant của khóa học
-AND có grant course.edit bao gồm tài nguyên này
+principal is active
+AND has valid membership in the course's tenant
+AND has a course.edit grant covering this resource
 AND resource.resourceType = Course
 AND resource.state = DRAFT
 AND resource.ownerId = principal.id
-AND yêu cầu classification được đáp ứng
+AND classification requirements are satisfied
 ```
 
-Quy tắc cố ý kết hợp role hoặc grant với thuộc tính tài nguyên. Owner không tự được sửa nếu không có grant; người có grant cũng không tự được sửa bản nháp của người khác theo chính sách này.
+The rule intentionally combines roles or grants with resource attributes. Owners cannot automatically edit without a grant; grant holders cannot automatically edit others' drafts under this policy.
 
-Một tổ chức có thể cho editor được phân công sửa thay owner. Khi đó cần một căn cứ quan hệ hoặc policy tương ứng, không nên âm thầm bỏ điều kiện owner trong mọi trường hợp.
+An organization might allow an assigned editor to edit on behalf of the owner. In that case, a corresponding relationship basis or policy is needed, rather than silently dropping the owner condition in all cases.
 
-### 7.2. Pseudocode đánh giá
+### 7.2. Evaluation Pseudocode
 
 ```text
 canEditOwnDraft(principal, resource, facts):
-    nếu snapshot tài nguyên không hợp lệ:
-        trả kết quả không thể cho phép kèm nguyên nhân phù hợp
+    if resource snapshot is invalid:
+        return non-permit result with appropriate reason
 
-    nếu principal không hoạt động:
-        trả DENY
+    if principal is not active:
+        return DENY
 
-    nếu resource.resourceType != Course:
-        trả DENY
+    if resource.resourceType != Course:
+        return DENY
 
-    nếu membership có thẩm quyền không bao gồm resource.tenantId:
-        trả DENY
+    if authoritative membership does not include resource.tenantId:
+        return DENY
 
-    nếu không có grant course.edit còn hiệu lực
-       với scope bao gồm chính resource này:
-        trả DENY
+    if no valid course.edit grant
+       with scope covering this exact resource:
+        return DENY
 
-    nếu resource.state != DRAFT:
-        trả DENY
+    if resource.state != DRAFT:
+        return DENY
 
-    nếu resource.ownerId không xác định
-       hoặc resource.ownerId != principal.id:
-        trả DENY
+    if resource.ownerId is undefined
+       or resource.ownerId != principal.id:
+        return DENY
 
-    nếu không có căn cứ đáp ứng policy classification:
-        trả DENY
+    if no basis satisfying classification policy:
+        return DENY
 
-    trả ALLOW gắn với danh tính và phiên bản tài nguyên đã đánh giá
+    return ALLOW bound to evaluated identity and resource version
 ```
 
-Đây là pseudocode cho quy tắc minh họa, không phải cú pháp của một sản phẩm hay một engine tổng quát.
+This is pseudocode for an illustrative rule, not syntax for a product or general engine.
 
-Hàm kiểm tra classification cần sử dụng các giá trị được nhận diện cùng dữ kiện chủ thể đáng tin cậy. Nó không được dùng nội dung `clearance` hoặc `classification` do client tự khai để bỏ qua điều kiện.
+The classification check function needs to use recognized values alongside trustworthy subject facts. It must not use self-declared `clearance` or `classification` from the client to bypass conditions.
 
-### 7.3. Đọc, sửa và xuất bản có thể dùng các attribute khác nhau
+### 7.3. Reading, Editing, and Publishing Can Use Different Attributes
 
-| Action | Những thuộc tính có thể liên quan | Điều không nên suy ra |
+| Action | Potentially relevant attributes | What should not be inferred |
 |---|---|---|
-| `course.read` | Tenant, visibility, classification, audience | Được đọc thì được xuất toàn bộ dữ liệu |
-| `course.edit` | Tenant, owner hoặc phân công, state | Là owner thì được đổi tenant |
-| `course.publish` | Tenant, state, kết quả duyệt, người gửi duyệt | State hợp lệ thì mọi principal đều được xuất bản |
-| `course.transferOwnership` | Owner hiện tại, tenant, chủ thể đích | Được sửa nội dung thì được chuyển owner |
-| `course.reclassify` | Classification hiện tại và đề xuất | Được đọc nội dung mật thì được hạ phân loại |
+| `course.read` | Tenant, visibility, classification, audience | Allowed to read means allowed to export all data |
+| `course.edit` | Tenant, owner or assignment, state | Being owner means allowed to change tenant |
+| `course.publish` | Tenant, state, review outcome, submitter | Valid state means any principal can publish |
+| `course.transferOwnership` | Current owner, tenant, target subject | Allowed to edit content means allowed to transfer owner |
+| `course.reclassify` | Current and proposed classification | Allowed to read confidential content means allowed to downgrade classification |
 
-Không cần gửi mọi thuộc tính của tài nguyên cho mọi quyết định. Cần đủ dữ kiện cho action đang xử lý, có schema và quy tắc rõ ràng.
+It is unnecessary to send every attribute of a resource for every decision. Provide sufficient facts for the action being handled, with clear schemas and rules.
 
-### 7.4. MFA và SSO không biến thành thuộc tính tài nguyên
+### 7.4. MFA and SSO Do Not Turn into Resource Attributes
 
-MFA thành công là bằng chứng liên quan lần xác thực hoặc phiên của chủ thể. Nó có thể là điều kiện bổ sung cho thao tác thay đổi classification, nhưng không làm khóa học đổi tenant hoặc owner.
+Successful MFA is evidence tied to the subject's authentication event or session. It may be an additional condition for changing classification, but it does not change a course's tenant or owner.
 
-Một claim role từ SSO cũng không chứng minh thuộc tính mới nhất của khóa học. Những dữ kiện về tài nguyên thường phải được giải quyết tại ứng dụng hoặc dịch vụ quản lý tài nguyên theo hợp đồng đã định.
+An SSO role claim also does not prove the latest attributes of a course. Resource facts typically must be resolved by the application or resource-management service per the defined contract.
 
-## 8. Sửa thuộc tính có thể là sửa quyền
+## 8. Editing Attributes Can Mean Editing Permissions
 
-### 8.1. Phân biệt chỉnh nội dung với quản trị metadata bảo mật
+### 8.1. Separating Content Editing from Security Metadata Governance
 
-Các thay đổi sau có thể trực tiếp làm thay đổi tập chủ thể được truy cập:
+The following changes can directly alter the set of subjects allowed access:
 
 ```text
 tenantId
@@ -381,47 +381,47 @@ audienceGroupIds
 parentId
 ```
 
-Nếu endpoint sửa tiêu đề bind toàn bộ payload vào entity, người dùng có thể thay owner hoặc visibility ngoài ý định của chức năng.
+If a title-editing endpoint binds the entire payload to the entity, a user could alter owner or visibility beyond the feature's intent.
 
-Thiết kế có thể sử dụng command riêng, whitelist field hoặc một bộ phân tích thay đổi có kiểm tra quyền đầy đủ. Điều cần bảo đảm là tác động thực tế được kiểm tra, không chỉ tên endpoint.
+Designs can use separate commands, field allowlists, or a change analyzer with thorough permission checks. What must be ensured is that actual impact is checked, not just endpoint names.
 
-### 8.2. Chuyển owner
+### 8.2. Transferring Ownership
 
-Một thao tác chuyển sở hữu cần đánh giá quyền trên trạng thái hiện tại trước khi cập nhật.
+An ownership transfer operation must evaluate permissions on the current state before updating.
 
-Máy chủ còn có thể cần xác minh owner mới tồn tại, thuộc tenant phù hợp, có tư cách nhận tài nguyên và đáp ứng những yêu cầu nghiệp vụ đã đặt ra.
+The server may also need to verify that the new owner exists, belongs to the right tenant, is eligible to receive the resource, and meets established business requirements.
 
-Không kiểm tra quyền chuyển owner bằng cách trước tiên thay `ownerId` thành người gọi rồi áp dụng policy owner. Đó là dùng kết quả chưa được chấp nhận làm căn cứ cho chính hành động cần kiểm soát.
+Do not check transfer-owner permission by first setting `ownerId` to the caller and then applying the owner policy. That uses an unaccepted outcome as the basis for the very action being controlled.
 
-### 8.3. Chuyển tenant
+### 8.3. Moving Tenants
 
-Đổi tenant có thể ảnh hưởng binding, nhóm chia sẻ, container cha, dữ liệu con và các bản sao.
+Changing tenants can affect bindings, sharing groups, parent containers, child data, and copies.
 
-Một thao tác như vậy thường cần một quy trình chuyển tài nguyên rõ ràng: quyền đưa tài nguyên ra khỏi phạm vi nguồn, quyền đưa vào phạm vi đích và quy tắc xử lý các quan hệ liên quan.
+Such an operation typically requires an explicit resource-transfer workflow: permission to move the resource out of the source scope, permission to bring it into the target scope, and rules for handling related relationships.
 
-Không coi đổi `tenantId` là cập nhật một chuỗi thông thường. Nếu chính sách quy định tenant bất biến cho loại tài nguyên đó, các endpoint thông thường phải từ chối thay đổi và quy trình quản trị cần tuân thủ mô hình riêng.
+Do not treat changing `tenantId` as a routine string update. If policy dictates tenant immutability for that resource type, normal endpoints must reject changes and administrative workflows must follow a separate model.
 
-### 8.4. Hạ phân loại hoặc mở visibility
+### 8.4. Downgrading Classification or Opening Visibility
 
-Giả sử chỉ người có điều kiện đặc biệt mới được đọc tài liệu CONFIDENTIAL. Nếu một người có quyền sửa tiêu đề đồng thời được tự hạ classification xuống PUBLIC, người đó có thể làm thay đổi ranh giới truy cập.
+Suppose only people with special conditions may read CONFIDENTIAL documents. If someone with title-edit permission can also downgrade classification to PUBLIC, that person can alter access boundaries.
 
-Cần có quyền phù hợp cho hành vi thay đổi và kiểm tra điều kiện trên cả giá trị hiện tại lẫn giá trị đề xuất. Theo chính sách cụ thể, có thể cần phê duyệt hoặc xác minh nội dung trước khi công bố.
+Appropriate permissions for the change action and checks on both the current and proposed values are needed. Depending on the specific policy, approval or content verification may be required before publication.
 
-Xóa nhãn classification cũng có thể là hành động nhạy cảm nếu việc thiếu nhãn làm thay đổi policy. Không chỉ bảo vệ thao tác đặt giá trị mà bỏ ngỏ đường xóa.
+Removing a classification label can also be a sensitive action if lacking a label alters policy behavior. Do not protect setting values while leaving deletion open.
 
-### 8.5. Tạo tài nguyên mới
+### 8.5. Creating New Resources
 
-Khi chưa có bản ghi, quyền tạo được xét trong phạm vi chứa như tenant hoặc thư mục.
+When no record exists yet, creation permission is evaluated within the containing scope such as a tenant or folder.
 
-Backend chọn tenant và các giá trị được kiểm soát từ ngữ cảnh đã xác minh hoặc từ yêu cầu tạo đã được cấp quyền tương ứng. Không nhận owner, classification hoặc parent tùy ý mà không xác minh.
+The backend selects the tenant and controlled values from verified context or from an appropriately authorized creation request. Do not accept arbitrary owner, classification, or parent without verification.
 
-Giá trị mặc định phải có ý nghĩa bảo vệ rõ ràng. Nếu một tài nguyên cần phân loại trước khi sử dụng, trạng thái chờ phân loại có thể được thiết kế để chưa được chia sẻ, thay vì tự coi là PUBLIC.
+Default values must carry clear protective meaning. If a resource requires classification before use, an awaiting-classification state can be designed to remain unshared rather than automatically treated as PUBLIC.
 
-## 9. Tài nguyên phân cấp và attribute kế thừa
+## 9. Hierarchical Resources and Inherited Attributes
 
-### 9.1. Không phải mọi thuộc tính đều có cùng phép kế thừa
+### 9.1. Not All Attributes Share the Same Inheritance Rules
 
-Giả sử bài học thuộc khóa học, còn khóa học thuộc tenant:
+Suppose a lesson belongs to a course, and a course belongs to a tenant:
 
 ```text
 tenant-a
@@ -429,58 +429,58 @@ tenant-a
         -> lesson-a101-01
 ```
 
-Những câu hỏi cần trả lời gồm:
+Questions to answer include:
 
-- Tenant của bài học được lưu trực tiếp hay suy ra từ khóa học?
-- Classification ở khóa học có đặt giới hạn cho mọi bài học không?
-- Owner của khóa học có tự là owner của tài liệu đính kèm không?
-- Visibility của bài học có được rộng hơn visibility của khóa học không?
-- Di chuyển một bài học sang khóa học khác có làm thay đổi quyền không?
+- Is the lesson's tenant stored directly or derived from the course?
+- Does a course's classification place a floor on every lesson?
+- Is the course owner automatically the owner of attached materials?
+- Can a lesson's visibility be broader than the course's visibility?
+- Does moving a lesson to another course change permissions?
 
-Không dùng một phép “child ghi đè parent” cho tất cả attribute nếu chưa xác định chính sách.
+Do not apply a single "child overrides parent" rule to all attributes without defining the policy.
 
-### 9.2. Ví dụ quy tắc phân loại hiệu lực
+### 9.2. Example Effective Classification Rule
 
-Trong một chính sách giả định chỉ có một chuỗi mức phân loại đã định nghĩa, ứng dụng có thể quy định:
-
-```text
-Nếu một ancestor bắt buộc bảo vệ CONFIDENTIAL,
-đối tượng con không được hạ mức bảo vệ bằng nhãn PUBLIC.
-```
-
-Đó là quy tắc của hệ thống minh họa, không phải tính chất tự nhiên của ABAC.
-
-Có thể lưu classification trực tiếp và tính classification hiệu lực từ cả đường container. Khi làm vậy, cần xác minh quan hệ cha con, namespace, vòng đời và phiên bản dữ liệu được sử dụng.
-
-Không chỉ tin `parentId` do client gửi để nhận các thuộc tính có lợi của một container khác.
-
-### 9.3. Di chuyển container là thay đổi bảo mật
-
-Chuyển một tài liệu từ thư mục nội bộ sang thư mục công khai có thể thay đổi người được truy cập, dù bản thân tài liệu không đổi nội dung.
-
-Quyền move cần kiểm tra phạm vi nguồn và đích theo policy. Các thuộc tính hiệu lực, chỉ mục tìm kiếm và cache phải được cập nhật hoặc xử lý theo cơ chế nhất quán đã thiết kế.
-
-Nếu dữ liệu con lưu bản sao thuộc tính của parent, việc đổi parent có thể cần cập nhật nhiều đối tượng. Phải xác định trong thời gian chuyển tiếp bên nào có thẩm quyền, thay vì để các service tự chọn giá trị khác nhau.
-
-## 10. Độ mới và khoảng cách giữa kiểm tra với sử dụng
-
-### 10.1. Quyết định phải gắn với dữ kiện đã đọc
-
-Xét diễn tiến:
+In a hypothetical policy with a defined linear hierarchy of classification levels, an application might specify:
 
 ```text
-T1: resource thuộc tenant-a, owner=user-lan, state=DRAFT, version=17.
-T2: một thao tác hợp lệ chuyển trạng thái hoặc owner.
-T3: yêu cầu cũ ghi nội dung dựa trên snapshot ở T1.
+If an ancestor mandates CONFIDENTIAL protection,
+a child object cannot lower protection with a PUBLIC label.
 ```
 
-Một policy đúng trên snapshot cũ vẫn có thể tạo tác động sai nếu hệ thống không kiểm soát thay đổi đồng thời.
+That is a rule of the illustrative system, not a natural property of ABAC.
 
-Với thao tác ghi, có thể dùng khóa phù hợp, kiểm tra phiên bản, điều kiện cập nhật hoặc giao thức phối hợp khác. Lựa chọn phụ thuộc yêu cầu nhất quán và nơi dữ kiện được quản lý.
+Classification can be stored directly while effective classification is computed across the container path. When doing so, parent-child relationships, namespaces, lifecycles, and used data versions must be verified.
 
-### 10.2. Ví dụ cập nhật có điều kiện
+Do not simply trust `parentId` sent by a client to inherit favorable attributes from another container.
 
-Sau khi quyết định cho phép sửa bản nháp trên snapshot version 17, ứng dụng có thể sử dụng một cập nhật có điều kiện như:
+### 9.3. Moving Containers Is a Security Change
+
+Moving a document from an internal folder to a public folder can change who gets access, even if the document's content itself does not change.
+
+Move permission needs to check source and target scopes against policies. Effective attributes, search indexes, and caches must be updated or handled per the designed consistency mechanism.
+
+If child data stores copies of parent attributes, changing parent may require updating many objects. Define which party is authoritative during transition, rather than letting services pick different values.
+
+## 10. Freshness and the Gap Between Check and Use
+
+### 10.1. Decisions Must Be Tied to the Facts Read
+
+Consider this sequence:
+
+```text
+T1: resource belongs to tenant-a, owner=user-lan, state=DRAFT, version=17.
+T2: a valid operation changes state or owner.
+T3: stale request writes content based on snapshot at T1.
+```
+
+A policy that was right on an old snapshot can still produce wrong side effects if the system does not control concurrent changes.
+
+For write operations, appropriate locks, version checks, conditional updates, or other coordination protocols can be used. The choice depends on consistency requirements and where facts are managed.
+
+### 10.2. Conditional Update Example
+
+After deciding to allow editing a draft on snapshot version 17, the application can use a conditional update such as:
 
 ```sql
 UPDATE course
@@ -492,96 +492,96 @@ WHERE id = :course_id
   AND version = :authorized_resource_version;
 ```
 
-Đây là SQL minh họa cho một kho dữ liệu có cơ chế version tương ứng. Các tham số phải được bind; điều kiện quyền đầy đủ vẫn được đánh giá trước đó.
+This is illustrative SQL for a data store with a corresponding version mechanism. Parameters must be bound; full authorization conditions must still be evaluated beforehand.
 
-Nếu không có bản ghi nào được cập nhật, ứng dụng không được bỏ điều kiện version rồi thử ghi lại. Cần xử lý xung đột theo hợp đồng, tải dữ kiện mới và đánh giá lại nếu muốn thực hiện một lần thử mới.
+If no record is updated, the application must not drop the version condition and retry writing. Conflicts must be handled per contract, reloading fresh facts and re-evaluating if a new attempt is desired.
 
-Điều kiện version chỉ bảo vệ các thuộc tính có thay đổi được phản ánh trong version đó. Nó không tự phát hiện việc grant bị thu hồi ở một dịch vụ khác hoặc thuộc tính bên ngoài thay đổi mà version bản ghi không tăng.
+Version conditions protect only attributes whose changes are reflected in that version. They do not automatically detect grants revoked in another service or external attributes changing without incrementing the record version.
 
-### 10.3. Cache thuộc tính cần nhận diện đúng đối tượng
+### 10.3. Attribute Caches Must Identify the Exact Object
 
-Một cache key chỉ dùng `resourceId` có thể sai nếu ID chỉ duy nhất trong tenant. Cần có đủ thành phần phân biệt theo mô hình định danh của hệ thống.
+A cache key using only `resourceId` can be wrong if IDs are unique only within a tenant. Sufficient distinguishing components per the system's identity model are needed.
 
-Cache còn cần phiên bản, thời hạn hoặc cơ chế vô hiệu hóa phù hợp với attribute đang dùng. Việc thay đổi classification, tenant hoặc parent có thể yêu cầu vô hiệu hóa cả dữ liệu suy ra.
+Caches also need versions, expirations, or invalidation mechanisms appropriate to the attributes in use. Changing classification, tenant, or parent may require invalidating derived data as well.
 
-TTL ngắn chỉ giới hạn một phần thời gian dữ kiện cũ được chấp nhận. Nó không tự bảo đảm một thao tác thu hồi hoặc hạ quyền có hiệu lực tức thì.
+Short TTLs only partially limit the window during which stale facts are accepted. They do not guarantee that a revocation or permission downgrade takes effect immediately.
 
-### 10.4. Nhiều nguồn thuộc tính
+### 10.4. Multiple Attribute Sources
 
-Nếu tenant nằm trong cơ sở dữ liệu khóa học, classification ở một catalog và quan hệ chia sẻ ở dịch vụ khác, một snapshot quyết định có thể chứa dữ liệu đọc ở những thời điểm khác nhau.
+If tenant lives in the course database, classification in a catalog, and sharing relationships in another service, a decision snapshot may hold data read at different times.
 
-Cần xác định mức nhất quán cho phép, thuộc tính nào phải có phiên bản hoặc bằng chứng độ mới, và hành vi khi nguồn bắt buộc không khả dụng.
+Specify acceptable consistency levels, which attributes must carry versions or freshness evidence, and behavior when required sources are unavailable.
 
-Đối với thao tác rủi ro cao, chấp nhận dữ liệu cũ cần là quyết định chính sách rõ ràng. Không âm thầm dùng bản sao cũ nhất chỉ để mọi yêu cầu tiếp tục được cho phép.
+For high-risk operations, accepting stale data must be an explicit policy decision. Never silently use the oldest replica just to keep requests succeeding.
 
-## 11. Danh sách, bản sao và dữ liệu dẫn xuất
+## 11. Lists, Copies, and Derived Data
 
-### 11.1. Mỗi dòng có thể có thuộc tính khác nhau
+### 11.1. Each Row Can Have Different Attributes
 
-Một API danh sách có thể trả nhiều khóa học với tenant, owner hoặc classification khác nhau.
+A list API may return many courses with different tenants, owners, or classifications.
 
-Không kiểm tra quyền trên khóa học đầu tiên rồi dùng kết quả cho mọi bản ghi. Cần xây dựng tập tài nguyên được phép theo policy và áp dụng việc phân trang, tính tổng, mở rộng quan hệ theo hợp đồng không làm lộ dữ liệu ngoài phạm vi.
+Do not check permission on the first course and apply the result to all records. Build the permitted resource set per policy and apply pagination, aggregations, and relationship expansion under a contract that does not leak out-of-scope data.
 
-Ví dụ, người dùng chỉ được đọc khóa học của tenant A không nên nhận tổng số khóa học mật của tenant B qua trường `totalCount`.
+For example, a user allowed to read only tenant A's courses should not receive the count of confidential courses in tenant B via a `totalCount` field.
 
-Có thể dịch một phần điều kiện sang truy vấn dữ liệu hoặc dùng cơ chế lọc phù hợp khác. Cần bảo đảm bộ lọc phản ánh đúng policy, không bỏ điều kiện classification hoặc quan hệ chỉ vì tầng truy vấn chưa có dữ kiện đó.
+Part of the conditions can be translated into data queries or another suitable filtering mechanism. Ensure filters accurately reflect policies, without dropping classification or relationship conditions merely because the query layer lacks those facts.
 
-### 11.2. Thuộc tính của một đối tượng không bao phủ mọi trường
+### 11.2. One Object's Attributes Do Not Cover Every Field
 
-Một hồ sơ đăng ký học có thể chứa tên học viên, email, điểm, ghi chú hỗ trợ và thông tin nội bộ.
+An enrollment record might contain student name, email, grades, support notes, and internal info.
 
-Cho phép đọc bản ghi không nhất thiết đồng nghĩa cho phép mọi trường. Có thể cần projection theo action hoặc một quyết định riêng cho dữ liệu nhạy cảm hơn.
+Being permitted to read the record does not necessarily mean permitting every field. Action-based projection or a separate decision for more sensitive data may be needed.
 
-Khi một phần dữ liệu được tách thành tài nguyên độc lập, tài nguyên mới cũng cần định danh, nguồn thuộc tính và policy tương ứng. Việc di chuyển field sang một endpoint khác không tự thay đổi quyền.
+When a portion of data is split into an independent resource, the new resource also needs its own identity, attribute sources, and policies. Moving a field to another endpoint does not automatically change permissions.
 
-### 11.3. File xuất là một tài nguyên mới cần được quản lý
+### 11.3. Exported Files Are New Resources Needing Governance
 
-Một báo cáo CSV lấy dữ liệu từ nhiều khóa học có thể chứa thông tin nhạy cảm hơn mô tả của một khóa học riêng lẻ.
+A CSV report pulling data from multiple courses may contain more sensitive information than a single course's description.
 
-Cần xác định cho file kết quả:
+For the output file, define:
 
 ```text
-định danh và tenant
-dữ liệu nguồn và phạm vi đã được phép xuất
-classification hoặc quy tắc bảo vệ phù hợp
-người nhận và quyền tải
-thời hạn lưu hoặc khả năng truy cập theo chính sách
-nguồn gốc và phiên bản cần thiết để truy vết
+identity and tenant
+source data and scope authorized for export
+classification or appropriate protection rules
+recipients and download permissions
+retention period or access capabilities per policy
+provenance and versions needed for traceability
 ```
 
-Không tự gắn PUBLIC cho file chỉ vì job kỹ thuật tạo ra nó hoặc vì nó được lưu trong một bucket khác.
+Do not automatically mark a file PUBLIC simply because a technical job generated it or because it is stored in another bucket.
 
-API tạo báo cáo và điểm tải file là hai đường truy cập cần được bảo vệ. Nếu dùng URL có chữ ký, phải xem xét đúng quyền truy cập mà URL đó trao cùng thời hạn và khả năng vô hiệu hóa của cơ chế đang sử dụng.
+The report-generation API and the file download endpoint are two access paths that must be protected. If using signed URLs, examine the exact access capabilities the URL grants along with the expiration and revocation capabilities of the mechanism in use.
 
-### 11.4. Dữ liệu dẫn xuất không có một phép phân loại tự động chung
+### 11.4. Derived Data Has No Single Universal Auto-Classification
 
-Một file tổng hợp từ nhiều nguồn cần một policy xác định cách kết hợp giới hạn. Không phải mọi trường hợp đều chỉ lấy giá trị phân loại cao nhất hoặc kế thừa nhãn của bản ghi đầu tiên.
+A file aggregated from multiple sources needs a policy defining how restrictions combine. Not every case simply takes the highest classification value or inherits the first record's label.
 
-Kết quả thống kê đã tổng hợp vẫn có thể tiết lộ thông tin, nhất là với nhóm nhỏ. Ngược lại, một quy trình biến đổi được kiểm soát có thể tạo ra sản phẩm có cách chia sẻ khác dữ liệu nguồn.
+Aggregated statistical results can still leak information, especially for small groups. Conversely, a controlled transformation pipeline might produce an artifact with different sharing rules from source data.
 
-Quy tắc cho phép thay đổi mức bảo vệ phải được xác định và kiểm chứng; không suy ra từ việc dữ liệu đã được đổi định dạng, nén hoặc mã hóa.
+Rules permitting protection-level changes must be defined and verified; do not infer them from the fact that data was reformatted, compressed, or encrypted.
 
-### 11.5. Copy và restore cũng là đường ghi thuộc tính
+### 11.5. Copy and Restore Are Also Attribute Write Paths
 
-Sao chép khóa học có thể cần chọn owner mới, tenant đích và tập chia sẻ mới. Không giữ nguyên mọi thuộc tính của nguồn một cách máy móc, nhưng cũng không được bỏ các giới hạn cần bảo toàn.
+Copying a course may require selecting a new owner, target tenant, and new sharing set. Do not mechanically preserve all source attributes, yet do not drop restrictions that must be preserved.
 
-Khôi phục từ backup có thể đưa metadata bảo mật về trạng thái cũ. Quy trình restore phải xác định cách hòa giải với các thay đổi quyền, owner hoặc classification đã xảy ra sau thời điểm backup.
+Restoring from backup can revert security metadata to an old state. Restore procedures must define how to reconcile with permission, owner, or classification changes that occurred after the backup point.
 
-Các job import và đồng bộ có quyền ghi metadata vì thế cũng nằm trong phạm vi quản trị IAM, không chỉ là thao tác dữ liệu phụ trợ.
+Import and sync jobs with metadata write access therefore fall within IAM governance scope, not just auxiliary data operations.
 
-## 12. Quan sát và bảo vệ chính metadata phân quyền
+## 12. Observing and Protecting Authorization Metadata Itself
 
-### 12.1. Attribute có thể là dữ liệu nhạy cảm
+### 12.1. Attributes Can Be Sensitive Data
 
-Owner, tập nhóm được chia sẻ, classification và quan hệ container có thể làm lộ cấu trúc tổ chức hoặc sự tồn tại của nội dung mật.
+Owner, shared group sets, classification, and container relationships can reveal organizational structure or the existence of confidential content.
 
-Một endpoint “xem attributes” cần có quyền truy cập riêng phù hợp. Không nên trả toàn bộ snapshot dùng cho policy cho người gọi chỉ để giải thích vì sao bị từ chối.
+A "view attributes" endpoint needs appropriate separate access permissions. Do not return the entire snapshot used for policy evaluation to callers just to explain why they were denied.
 
-Tương tự, dịch vụ cung cấp thuộc tính cần được xác thực và giới hạn quyền đọc, ghi. Có thể cho bộ đánh giá đọc metadata tối thiểu phục vụ quyết định mà không trao cho caller khả năng đọc toàn bộ nội dung tài nguyên.
+Similarly, attribute-provisioning services must be authenticated and restricted in read/write permissions. Evaluators can be allowed to read minimal metadata for decision-making without granting callers the ability to read entire resource contents.
 
-### 12.2. Ghi nhận đủ để truy vết
+### 12.2. Recording Enough for Traceability
 
-Một bản ghi minh họa có thể là:
+An illustrative record might look like:
 
 ```json
 {
@@ -598,15 +598,15 @@ Một bản ghi minh họa có thể là:
 }
 ```
 
-Schema này chỉ phục vụ ví dụ. Có thể cần ghi thêm principal, tenant và nguồn dữ kiện với mức chi tiết phù hợp.
+This schema is for illustration only. Principal, tenant, and fact sources may need to be logged at appropriate detail levels.
 
-Không mặc định ghi toàn bộ snapshot, audience, nội dung tài nguyên hoặc thông tin cá nhân vào log. Token, cookie và credential không phải bằng chứng cần sao chép vào nhật ký quyết định.
+Do not by default log entire snapshots, audiences, resource contents, or personal information. Tokens, cookies, and credentials are not evidence that should be copied into decision logs.
 
-Một mã tham chiếu nguồn, phiên bản và dấu thời gian có thể hữu ích hơn việc lưu mọi giá trị, nhưng phải phù hợp nhu cầu điều tra và khả năng truy xuất lại.
+A source reference ID, version, and timestamp can be more useful than storing every value, provided it fits investigation needs and retrieval capabilities.
 
-### 12.3. Phân biệt lỗi dữ liệu với từ chối hợp lệ
+### 12.3. Distinguishing Data Errors from Valid Denials
 
-Các lý do như:
+Reasons such as:
 
 ```text
 OWNER_MISMATCH
@@ -616,89 +616,88 @@ UNSUPPORTED_CLASSIFICATION
 STALE_RESOURCE_VERSION
 ```
 
-giúp nhóm vận hành phân biệt sự cố nguồn dữ liệu với hành vi bị policy từ chối.
+help operations teams distinguish data-source incidents from actions denied by policy.
 
-Thông tin chẩn đoán nội bộ không nhất thiết được công khai cho client. Phản hồi bên ngoài cần tuân thủ hợp đồng API và tránh tiết lộ tài nguyên mà người gọi không được biết.
+Internal diagnostics should not necessarily be exposed to clients. External responses must follow API contracts and avoid revealing resources the caller is not allowed to know exist.
 
-Cần theo dõi tỷ lệ thuộc tính thiếu, giá trị lạ, lỗi nguồn và việc cập nhật metadata bị từ chối. Những tín hiệu này hỗ trợ phát hiện một bản import sai schema hoặc một đường ghi đang làm hỏng dữ kiện quyền.
+Monitor rates of missing attributes, unknown values, source errors, and rejected metadata updates. These signals help detect a bad-schema import or a write path corrupting authorization facts.
 
-## 13. Thay đổi schema và vòng đời thuộc tính
+## 13. Schema Changes and Attribute Lifecycle
 
-### 13.1. Đổi schema có thể đổi quyết định truy cập
+### 13.1. Changing Schema Can Change Access Decisions
 
-Giả sử policy cũ hiểu classification gồm ba giá trị, nhưng dịch vụ dữ liệu bắt đầu phát hành một giá trị mới.
+Suppose an old policy understands classification as having three values, while a data service starts emitting a new value.
 
-Nếu một nhánh dùng điều kiện “khác CONFIDENTIAL”, giá trị mới có thể vô tình được cho phép. Nếu policy dùng tập giá trị nhận diện, nó có thể từ chối cho đến khi được cập nhật.
+If a branch uses the condition "not equal to CONFIDENTIAL," the new value might accidentally be allowed. If the policy uses an explicit set of recognized values, it may deny until updated.
 
-Cần xác định hành vi tương thích cho engine, schema và nguồn dữ liệu trước khi mở rộng miền giá trị. Không chọn mặc định rộng chỉ để tránh lỗi hiển thị.
+Define compatibility behavior across engines, schemas, and data sources before expanding value domains. Do not pick broad defaults just to avoid display errors.
 
-Đổi tên `tenantId`, đổi kiểu ID hoặc thay ý nghĩa `ownerId` cũng là thay đổi hợp đồng bảo mật, không chỉ refactor dữ liệu.
+Renaming `tenantId`, changing ID types, or changing the meaning of `ownerId` are also security contract changes, not mere data refactoring.
 
-### 13.2. Đưa một thuộc tính mới vào sử dụng
+### 13.2. Introducing a New Attribute
 
-Một quy trình thiết kế có thể gồm:
+A design workflow might include:
 
-1. Định nghĩa ý nghĩa, miền giá trị và owner dữ liệu.
-2. Xác định quyền ghi và các đường tạo, import, copy, restore.
-3. Chuẩn bị dữ liệu cho các tài nguyên đã tồn tại.
-4. Kiểm tra schema, nguồn và các policy bị ảnh hưởng.
-5. Thử các quyết định đại diện, bao gồm dữ liệu thiếu và lỗi nguồn.
-6. Kích hoạt ràng buộc theo phạm vi đã xác định.
-7. Theo dõi lỗi, độ mới và khả năng giải thích quyết định.
+1. Define meaning, value domain, and data owner.
+2. Specify write permissions and create, import, copy, and restore paths.
+3. Prepare data for existing resources.
+4. Check affected schemas, sources, and policies.
+5. Test representative decisions, including missing data and source errors.
+6. Enable enforcement within the defined scope.
+7. Monitor errors, freshness, and decision explainability.
 
-Trong giai đoạn chuyển tiếp, tài nguyên chưa có thuộc tính phải được xử lý theo quy tắc rõ ràng. Không âm thầm cho qua chỉ vì dữ liệu backfill chưa hoàn tất.
+During transition, resources lacking the attribute must be handled by explicit rules. Do not silently let them through just because backfill is incomplete.
 
-### 13.3. Thuộc tính không còn dùng cũng cần được quản lý
+### 13.3. Deprecated Attributes Also Need Governance
 
-Một attribute không còn xuất hiện trong policy chính vẫn có thể được ứng dụng cũ, job hoặc bộ lọc tìm kiếm sử dụng.
+An attribute no longer appearing in the primary policy may still be used by legacy apps, jobs, or search filters.
 
-Trước khi ngừng phát hành hoặc đổi nguồn, cần xác minh các consumer và cách xử lý tương thích. Để hai nguồn cùng phát hành giá trị mâu thuẫn mà không quy định nguồn có thẩm quyền có thể tạo quyết định khác nhau giữa các service.
+Before stopping publication or switching sources, verify consumers and compatibility handling. Letting two sources emit conflicting values without designating an authoritative source can produce differing decisions across services.
 
-## 14. Các tình huống kiểm chứng khi triển khai
+## 14. Verification Scenarios During Implementation
 
-Bảng dưới là kế hoạch kiểm chứng cho mô hình minh họa, không phải thông báo đã chạy kiểm thử trên một ứng dụng thực tế.
+The table below is a verification plan for the illustrative model, not a report of tests run against a real application.
 
-| Tình huống | Kết quả cần bảo đảm |
+| Scenario | Outcome to guarantee |
 |---|---|
-| Owner có grant edit sửa bản nháp đúng tenant | Tác vụ hợp lệ được phép |
-| Owner không có grant cần thiết | Không tự nhận quyền chỉ vì là owner |
-| Có grant nhưng tài nguyên thuộc người khác | Đúng điều kiện owner hoặc quan hệ được policy cho phép |
-| Client thay tenant trong body | Không thay sự thật hiện tại dùng để đánh giá |
-| Client tự nhận owner trong payload | Không nhận quyền trên tài nguyên nhờ giá trị đề xuất |
-| Client gửi classification PUBLIC cho dữ liệu mật | Không bỏ qua nguồn phân loại có thẩm quyền |
-| Thiếu classification hoặc tenant bắt buộc | Không tự chuyển thành đối tượng công khai hoặc không giới hạn |
-| Classification có giá trị mới chưa hỗ trợ | Không lọt qua nhánh kiểm tra phủ định |
-| Tập audience rỗng | Có đúng nghĩa không chia sẻ qua nhóm theo policy |
-| Nguồn thuộc tính timeout | Không được hiểu là một giá trị rỗng thuận lợi |
-| Parent của tài nguyên không đúng tenant | Không kế thừa thuộc tính từ container không hợp lệ |
-| Di chuyển tài nguyên sang container khác | Kiểm tra quyền và cập nhật thuộc tính hiệu lực |
-| Owner, state hoặc classification đổi giữa kiểm tra và ghi | Phối hợp phiên bản hoặc cơ chế nhất quán được áp dụng |
-| Quyền thay đổi ở nguồn ngoài bản ghi | Không tuyên bố version bản ghi phát hiện được mọi thay đổi |
-| ID trùng giữa hai tenant trong cache | Không dùng snapshot của tenant khác |
-| API danh sách và totalCount | Không tiết lộ dữ liệu ngoài tập được phép |
-| Báo cáo tổng hợp và điểm tải kết quả | Có thuộc tính và cơ chế bảo vệ phù hợp dữ liệu thực tế |
-| Import, copy hoặc restore metadata | Không tạo đường sửa thuộc tính bảo mật ngoài quyền |
-| Client gọi endpoint chẩn đoán attribute | Không làm lộ metadata vượt quyền |
-| Thêm thuộc tính hoặc đổi miền giá trị | Policy và consumer có hành vi tương thích đã định |
+| Owner with edit grant edits draft in matching tenant | Valid operation is permitted |
+| Owner lacks required grant | Does not automatically receive permission just for being owner |
+| Has grant, but resource belongs to someone else | Follows owner condition or relationship allowed by policy |
+| Client changes tenant in body | Does not alter current truth used for evaluation |
+| Client self-claims owner in payload | Does not receive permission on resource from proposed value |
+| Client sends PUBLIC classification for confidential data | Does not bypass authoritative classification source |
+| Missing required classification or tenant | Does not automatically become public or unrestricted |
+| Classification has new unsupported value | Does not slip through negative check branch |
+| Empty audience set | Carries exact meaning of no group sharing per policy |
+| Attribute source timeouts | Must not be interpreted as a convenient empty value |
+| Resource's parent has mismatched tenant | Does not inherit attributes from an invalid container |
+| Moving resource to another container | Check permissions and update effective attributes |
+| Owner, state, or classification changes between check and write | Version coordination or consistency mechanism applied |
+| Permission changes in source outside the record | Do not claim record version detects all changes |
+| Duplicate ID between two tenants in cache | Do not use another tenant's snapshot |
+| List API and totalCount | Do not leak data outside permitted set |
+| Aggregated reports and result download points | Have attributes and protection mechanisms suited to actual data |
+| Importing, copying, or restoring metadata | Does not create out-of-policy paths to edit security attributes |
+| Client calls attribute diagnostic endpoint | Does not leak metadata beyond authorization |
+| Adding attribute or changing value domain | Policies and consumers exhibit defined compatible behavior |
 
-Với thao tác bị từ chối, cần kiểm tra cả dữ liệu sau xử lý và tác động bên ngoài. Không được thay owner, phát sự kiện hoặc tạo file công khai rồi mới trả lỗi quyền.
+For denied operations, check both post-processing data and external side effects. Do not change owner, emit events, or create public files before returning an authorization error.
 
-Với thao tác được phép, cần kiểm tra đúng tài nguyên, đúng trường dữ liệu và đúng phạm vi. Mã phản hồi thành công không chứng minh snapshot mà policy đã dùng là đúng.
+For permitted operations, check the exact resource, exact fields, and exact scope. A success response code does not prove the snapshot used by the policy was correct.
 
-## 15. Cách thiết kế attributes cho một loại tài nguyên mới
+## 15. How to Design Attributes for a New Resource Type
 
-Khi bổ sung một tài nguyên như “đề kiểm tra”, nhóm triển khai có thể đi qua các câu hỏi:
+When adding a resource such as an "exam," the implementation team can walk through these questions:
 
-| Câu hỏi | Kết quả cần làm rõ |
+| Question | Result to clarify |
 |---|---|
-| Policy cần biết gì về đề? | Tenant, owner, trạng thái, mức bảo vệ và quan hệ cần thiết |
-| Ai xác nhận mỗi dữ kiện? | Dịch vụ hoặc quy trình có thẩm quyền |
-| Ai được thay đổi? | Permission quản trị hoặc nghiệp vụ tương ứng |
-| Khi thiếu thì sao? | Ngữ nghĩa tùy chọn hoặc hành vi không thể cho phép |
-| Dữ kiện có thể cũ bao lâu? | Hợp đồng độ mới theo từng hành động |
-| Có parent hoặc bản sao không? | Quy tắc kế thừa, chuyển container và dữ liệu dẫn xuất |
-| Quyết định áp dụng ở đâu? | API, job, truy vấn, file tải xuống và các đường liên quan |
-| Giải thích bằng chứng thế nào? | Định danh, phiên bản và thông tin quan sát phù hợp |
+| What does the policy need to know about the exam? | Tenant, owner, state, protection level, and required relationships |
+| Who attests each fact? | Authoritative service or workflow |
+| Who may modify it? | Corresponding administrative or business permissions |
+| What happens when missing? | Optional semantics or non-permit behavior |
+| How stale can facts be? | Freshness contract per action |
+| Are there parents or copies? | Inheritance rules, container moves, and derived data |
+| Where are decisions enforced? | APIs, jobs, queries, downloadable files, and related paths |
+| How is evidence explained? | Identifiers, versions, and appropriate observation info |
 
-Resource attributes có giá trị khi chúng mô tả đúng đối tượng thực tế, được quản lý bởi nguồn có thẩm quyền và được sử dụng với ý nghĩa rõ ràng trong policy. Một điều kiện ABAC được viết chính xác vẫn không bảo vệ được tài nguyên nếu dữ kiện đầu vào có thể bị người gọi thay thế hoặc đã mất liên hệ với đối tượng đang được truy cập.
-
+Resource attributes are valuable when they accurately describe real objects, are managed by authoritative sources, and are used with clear semantics in policies. An accurately written ABAC condition still cannot protect a resource if input facts can be substituted by the caller or have lost connection to the object being accessed.

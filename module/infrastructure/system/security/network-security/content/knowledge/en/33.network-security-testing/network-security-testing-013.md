@@ -1,166 +1,166 @@
-# Tự động hóa network security regression test
+# Automating Network Security Regression Tests
 
-## 1. Network security regression test là gì?
+## 1. What Is a Network Security Regression Test?
 
-Trong môi trường doanh nghiệp, cấu hình mạng thay đổi liên tục: mở thêm một dịch vụ, cập nhật firewall rule, thay tuyến VPN, phân đoạn VLAN, thay chính sách DNS, nâng phiên bản firmware hoặc điều chỉnh hệ thống phát hiện xâm nhập (IDS/IPS). Mỗi thay đổi có thể làm **mất khả năng bảo vệ đã tồn tại** dù chức năng mới vẫn hoạt động.
+In enterprise environments, network configurations evolve continuously: exposing a new service, updating firewall rules, changing VPN routes, segmenting VLANs, altering DNS policies, upgrading firmware, or tuning intrusion detection systems (IDS/IPS). Any change can **break existing protections** even while new functionality works cleanly.
 
-**Network security regression test** là tập hợp các phép kiểm thử được chạy lại có hệ thống để bảo đảm những thuộc tính bảo mật mạng đã được chấp nhận vẫn đúng sau mỗi thay đổi. “Regression” ở đây có nghĩa là phát hiện hành vi bảo mật **bị suy giảm so với yêu cầu đã thống nhất**, chẳng hạn:
+**Network security regression testing** is the systematic re-execution of tests to ensure previously accepted network security properties still hold after every change. Here, “regression” means detecting security behavior that has **degraded relative to agreed requirements**, such as:
 
-- Máy người dùng truy cập được giao diện quản trị vốn chỉ dành cho VLAN quản trị.
-- Rule firewall mới vô tình cho phép kết nối từ vùng khách sang cơ sở dữ liệu nội bộ.
-- Sau cập nhật VPN, người dùng thông thường nhận quyền truy cập rộng hơn nhóm được cấp.
-- Tên miền độc hại trong danh sách kiểm thử không còn bị chặn bởi bộ lọc DNS.
-- IDS/IPS không còn phát cảnh báo cho một mẫu lưu lượng kiểm thử hợp lệ đã được chuẩn bị.
-- Thiết bị mạng bật lại giao thức quản trị không được phép sau nâng cấp.
+- User workstations reaching an admin interface intended solely for the management VLAN.
+- A new firewall rule inadvertently permitting connections from the guest zone to an internal database.
+- A VPN update granting standard users broader access than their assigned group.
+- Test malicious domains no longer blocked by DNS filtering.
+- IDS/IPS failing to emit alerts for a prepared, authorized test traffic fixture.
+- Network devices re-enabling banned management protocols after an upgrade.
 
-Kiểm thử hồi quy khác với việc quét lỗ hổng định kỳ. Quét lỗ hổng tìm các vấn đề đã biết; kiểm thử hồi quy xác minh **bất biến và kỳ vọng cụ thể** của kiến trúc bảo mật, bao gồm cả đường đi phải hoạt động và đường đi phải bị chặn.
+Regression testing differs from periodic vulnerability scanning. Vulnerability scans search for known flaws; regression tests verify **specific invariants and expectations** of the security architecture, covering both paths that must work and paths that must be blocked.
 
-Trong module `SECURITY_NETWORK_SECURITY`, phương pháp này nối các lớp phòng vệ — phân đoạn mạng, firewall, VPN, IDS/IPS, DNS, Wi-Fi, xác thực quản trị và cloud — thành một hệ thống có thể kiểm chứng liên tục.
+Within the `SECURITY_NETWORK_SECURITY` module, this approach links defensive layers—segmentation, firewalls, VPNs, IDS/IPS, DNS, Wi-Fi, management authentication, and cloud—into a continuously verifiable system.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Xây dựng baseline và ma trận luồng truy cập mong đợi làm nguồn dữ liệu kiểm thử.
-2. Phân biệt kiểm thử **positive**, **negative**, kiểm tra cấu hình và xác minh telemetry.
-3. Tổ chức pipeline kiểm thử tự động trước/sau thay đổi và đặt tiêu chí chặn triển khai.
-4. Thiết kế dữ liệu, ví dụ mã và bằng chứng để phát hiện hồi quy mà không nhầm lỗi môi trường với kết quả “bị chặn”.
-5. Quản lý phạm vi được phép, tác động vận hành, ngoại lệ, độ ổn định của phép thử và vòng phản hồi.
+1. Build baselines and expected access matrices as test data sources.
+2. Distinguish **positive**, **negative**, configuration checks, and telemetry verification.
+3. Structure automated pre/post-change pipelines and define deployment-blocking gates.
+4. Design test data, code examples, and evidence to catch regressions without mistaking environment failures for “blocked” results.
+5. Manage authorized scope, operational impact, exceptions, test stability, and feedback loops.
 
-## 2. Nguồn chuẩn: kiểm thử cái gì là đúng?
+## 2. Source of Truth: What Should Tests Assert as Right?
 
-Không thể đánh giá hồi quy nếu không có **expected behavior** (hành vi mong đợi) đã được xác nhận trước. Chạy thử ngày hôm nay rồi mặc định mọi kết quả hiện tại là đúng sẽ có nguy cơ biến một lỗi cấu hình thành “baseline hợp lệ”.
+Regressions cannot be evaluated without pre-confirmed **expected behavior**. Running tests today and treating current output as truth by default risks enshrining a misconfiguration as a “valid baseline.”
 
-### 2.1. Bốn nguồn xây dựng baseline
+### 2.1. Four Sources for Building a Baseline
 
-| Nguồn | Thông tin cần lấy | Ví dụ |
+| Source | Information to Extract | Example |
 | --- | --- | --- |
-| Kiến trúc mạng và phân vùng tin cậy | Vùng người dùng, dịch vụ, DMZ, quản trị, khách, cloud | Guest → Management: từ chối |
-| Chính sách và yêu cầu bảo mật | Quyền truy cập, giao thức được phép, phân đoạn, mã hóa | SSH quản trị chỉ đi từ bastion được cấp quyền |
-| Thay đổi đã được phê duyệt | Rule, dịch vụ, ngoại lệ, thời hạn, chủ sở hữu | Cho phép App → DB TCP/5432 từ đúng workload |
-| Tài sản và cấu hình thực tế | Asset ID, tag, subnet, DNS, account cloud, rule ID | Xác định chính xác app server đang chạy ở đâu |
+| Network architecture and trust zones | User, service, DMZ, management, guest, and cloud zones | Guest → Management: deny |
+| Security policies and requirements | Access rights, allowed protocols, segmentation, encryption | Admin SSH permitted only from authorized bastion |
+| Approved changes | Rules, services, exceptions, expirations, owners | Allow App → DB TCP/5432 from exact workload |
+| Assets and live configurations | Asset IDs, tags, subnets, DNS, cloud accounts, rule IDs | Confirm exact location of app servers |
 
-Baseline cần được **phiên bản hóa** và gắn với ticket, chủ sở hữu cùng thời điểm phê duyệt. Một thay đổi chính sách có chủ ý phải cập nhật kỳ vọng bằng một thay đổi được review; không tự sửa assertion chỉ để pipeline xanh.
+Baselines must be **version-controlled** and linked to tickets, owners, and approval timestamps. Intentional policy shifts must update expectations via reviewed changes—never tweak assertions merely to turn a pipeline green.
 
-### 2.2. Bất biến bảo mật và hành vi được phép
+### 2.2. Security Invariants and Permitted Behaviors
 
-Một test case có thể mô tả thành:
+A test case can be expressed as:
 
-`CASE = (nguồn, đích, giao thức, cổng, danh tính, ngữ cảnh, hành động mong đợi, bằng chứng)`
+`CASE = (source, destination, protocol, port, identity, context, expected_action, evidence)`
 
-Ví dụ:
+Examples:
 
-| Bất biến | Kỳ vọng | Loại test |
+| Invariant | Expectation | Test Type |
 | --- | --- | --- |
-| VLAN Guest không quản trị được switch | Guest → switch TCP/22 bị từ chối | Negative connectivity |
-| Bastion quản trị được switch theo chính sách | Bastion → switch TCP/22 được phép | Positive connectivity |
-| Frontend gọi được API qua HTTPS | Frontend → API TCP/443 được phép | Positive |
-| Frontend không kết nối trực tiếp DB | Frontend → DB TCP/5432 bị từ chối | Negative |
-| Máy chủ ứng dụng kết nối DB theo phạm vi | App → DB TCP/5432 được phép | Positive |
-| Quản trị HTTPS dùng TLS phù hợp | Giao diện quản trị không chấp nhận cấu hình TLS bị cấm | Configuration/protocol |
-| Firewall policy có logging | Sự kiện deny quan trọng được ghi và chuyển về nơi giám sát | Telemetry |
+| Guest VLAN cannot manage switches | Guest → switch TCP/22 denied | Negative connectivity |
+| Bastion can manage switches per policy | Bastion → switch TCP/22 allowed | Positive connectivity |
+| Frontend calls API over HTTPS | Frontend → API TCP/443 allowed | Positive |
+| Frontend cannot connect directly to DB | Frontend → DB TCP/5432 denied | Negative |
+| App server connects to DB within scope | App → DB TCP/5432 allowed | Positive |
+| HTTPS management uses compliant TLS | Admin UI rejects banned TLS configurations | Configuration/protocol |
+| Firewall policy logs blocks | Critical deny events logged and forwarded to monitoring | Telemetry |
 
-Nếu chỉ thử các đường “được phép”, một firewall bị mở rộng quá mức vẫn có thể vượt qua mọi bài kiểm tra. Nếu chỉ thử các đường “bị chặn”, sự cố khiến toàn mạng không kết nối được có thể bị hiểu lầm là bảo mật tốt. Vì vậy **positive và negative tests cần được ghép cặp**.
+Testing only “allowed” paths lets overly permissive firewalls pass every check. Testing only “blocked” paths risks mistaking a network-wide outage for strong security. Thus **positive and negative tests must be paired**.
 
-## 3. Phân lớp kiểm thử hồi quy
+## 3. Layering Regression Tests
 
-Một bộ test đủ tin cậy thường gồm các lớp từ nhanh đến gần thực tế:
+A reliable suite layers tests from fast static checks to runtime reality:
 
-| Lớp | Kiểm tra | Ưu điểm | Giới hạn |
+| Layer | What It Checks | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **Static policy lint** | Cú pháp, rule quá rộng, thứ tự ưu tiên, service/port, nguồn/đích, cấu hình hardening | Nhanh, có thể chạy trên pull request | Chưa chứng minh trạng thái triển khai thực tế |
-| **Policy simulation / unit test** | So sánh tập rule với ma trận allow/deny trong lab hoặc công cụ mô phỏng | Phát hiện xung đột và thay đổi ý nghĩa rule sớm | Mô hình có thể không bao phủ NAT, route hoặc stateful behavior |
-| **Integration test** | Kiểm tra luồng giữa các vùng trong môi trường staging | Xác minh kết hợp routing, ACL, NAT, firewall | Môi trường staging có thể khác production |
-| **Runtime connectivity test** | Kết nối thật từ nguồn kiểm thử được duyệt đến đích, theo cổng/giao thức giới hạn | Phản ánh đường đi mạng thực tế | Cần kiểm soát phạm vi và tải |
-| **Security control / telemetry test** | Xác minh DNS filtering, IDS/IPS, SIEM, log sự kiện, cảnh báo | Kiểm tra cả kiểm soát phát hiện | Phụ thuộc vào log pipeline và đồng bộ thời gian |
-| **Resilience test có kiểm soát** | Dự phòng firewall, đường VPN, failover và khả năng rollback | Phát hiện lỗi khi trạng thái mạng chuyển đổi | Chỉ chạy theo kế hoạch được duyệt, tránh gián đoạn ngoài dự kiến |
+| **Static policy lint** | Syntax, overly broad rules, precedence, services/ports, hardening settings | Fast; runs directly on pull requests | Does not prove live deployed state |
+| **Policy simulation / unit test** | Evaluates rule sets against allow/deny matrices in labs or simulators | Catches rule conflicts and semantic shifts early | Models may omit NAT, routing, or stateful behavior |
+| **Integration test** | Tests inter-zone flows in staging environments | Verifies routing, ACLs, NAT, and firewalls together | Staging may diverge from production |
+| **Runtime connectivity test** | Real connections from authorized test sources to targets on bounded ports/protocols | Reflects live network paths | Requires strict scope and load bounds |
+| **Security control / telemetry test** | Checks DNS filtering, IDS/IPS, SIEM, event logs, and alerts | Verifies detective controls as well | Depends on log pipelines and time sync |
+| **Controlled resilience test** | Firewall redundancy, VPN failover, and rollback readiness | Catches faults during state transitions | Run only on approved schedules to prevent unplanned outages |
 
-**Static lint không chứng minh packet thực sự bị chặn.** Ngược lại, một lần timeout từ probe không chứng minh firewall đã từ chối đúng rule: đích có thể down, DNS lỗi, routing sai hoặc probe ở sai vùng mạng.
+**Static linting does not prove packets are actually blocked.** Conversely, a probe timeout does not prove the firewall enforced the intended rule: targets may be down, DNS broken, routing wrong, or probes placed in the wrong zone.
 
-Một mạng đa lớp thường cần kết hợp kết quả từ nguồn kiểm thử, phía đích và firewall/IDS logs để khẳng định nguyên nhân.
+Multi-layer networks generally require correlating test-source results, target state, and firewall/IDS logs to establish root cause.
 
-## 4. Kiến trúc tự động hóa tham khảo
+## 4. Reference Automation Architecture
 
 ```mermaid
 flowchart TD
-    A["Change request / Pull request"] --> B["Kiểm tra phê duyệt, scope và tài sản"]
-    B --> C["Load baseline phiên bản hóa"]
-    C --> D["Lint rule và kiểm tra tĩnh"]
-    D --> E{"Static checks đạt?"}
-    E -- "Không" --> X["Block, lưu bằng chứng và thông báo owner"]
-    E -- "Có" --> F["Test lab / policy simulation"]
-    F --> G{"Lab đạt?"}
-    G -- "Không" --> X
-    G -- "Có" --> H["Triển khai theo kế hoạch / canary"]
-    H --> I["Chạy network probes được cho phép"]
-    I --> J["Thu thập firewall / DNS / IDS / VPN logs"]
-    J --> K["Đối chiếu observed với expected"]
-    K --> L{"Tất cả test bắt buộc đạt?"}
-    L -- "Không / UNKNOWN" --> M["Dừng rollout, xử lý và đánh giá rollback"]
-    L -- "Có" --> N["Chấp nhận change và lưu báo cáo"]
+    A["Change request / Pull request"] --> B["Verify approval, scope, and assets"]
+    B --> C["Load versioned baseline"]
+    C --> D["Lint rules and static checks"]
+    D --> E{"Static checks pass?"}
+    E -- "No" --> X["Block, store evidence, notify owner"]
+    E -- "Yes" --> F["Lab test / policy simulation"]
+    F --> G{"Lab passes?"}
+    G -- "No" --> X
+    G -- "Yes" --> H["Deploy per plan / canary"]
+    H --> I["Run authorized network probes"]
+    I --> J["Collect firewall / DNS / IDS / VPN logs"]
+    J --> K["Compare observed vs. expected"]
+    K --> L{"All mandatory tests pass?"}
+    L -- "No / UNKNOWN" --> M["Halt rollout, triage, evaluate rollback"]
+    L -- "Yes" --> N["Approve change and archive report"]
 ```
 
-Các khối logic:
+Logical components:
 
-- **Test specification repository:** lưu danh sách case, kỳ vọng và phiên bản baseline.
-- **Inventory và scope service:** xác định asset ID, nguồn/đích, VLAN/VRF, cloud tenant và quyền kiểm thử hợp lệ.
-- **Orchestrator:** sắp thứ tự static → lab → pre/post-deploy, giới hạn song song, đặt thời hạn.
-- **Probe runner:** chạy từ đúng vùng mạng với danh tính riêng, chỉ thực hiện phương thức đã được cho phép.
-- **Evidence collector:** nhận kết quả probe và telemetry (firewall, VPN, DNS resolver, IDS/IPS, cloud flow logs).
-- **Assertion engine:** đối chiếu từng phép thử với yêu cầu; phân biệt PASS, FAIL, ERROR và UNKNOWN.
-- **Policy gate:** ngăn triển khai tiếp hoặc chuyển giao xử lý sự cố khi bất biến bắt buộc bị vi phạm.
+- **Test specification repository:** stores cases, expectations, and baseline versions.
+- **Inventory and scope service:** resolves asset IDs, sources/targets, VLANs/VRFs, cloud tenants, and valid testing authority.
+- **Orchestrator:** sequences static → lab → pre/post-deploy stages, caps concurrency, and enforces timeouts.
+- **Probe runner:** executes from exact network zones under dedicated identities, using only authorized methods.
+- **Evidence collector:** gathers probe outcomes and telemetry (firewalls, VPNs, DNS resolvers, IDS/IPS, cloud flow logs).
+- **Assertion engine:** evaluates each run against requirements, distinguishing PASS, FAIL, ERROR, and UNKNOWN.
+- **Policy gate:** blocks rollout progression or routes incidents when mandatory invariants fail.
 
-Không cần triển khai mọi thành phần thành hệ thống riêng. Với mạng nhỏ, file test + runner + nhật ký có thể đủ. Yêu cầu cốt lõi là **tập kỳ vọng có thể review, runner có phạm vi rõ ràng, kết quả có bằng chứng, và quyết định khi test không đạt**.
+Smaller networks need not deploy separate services for every block—test specs, a runner, and logs may suffice. What matters is **reviewable expectations, bounded runners, evidenced verdicts, and clear gate enforcement**.
 
-## 5. Xây ma trận regression test
+## 5. Building the Regression Test Matrix
 
-Nên ghi từng ca dưới dạng dữ liệu thay vì hard-code hành vi riêng trong script. Những trường quan trọng:
+Represent cases as structured data rather than hardcoding behavior in scripts. Key fields:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `case_id` | Định danh ổn định của ca kiểm thử |
-| `requirement_id` | Liên kết tới điều khoản kiến trúc/chính sách |
-| `source` | Zone, subnet, asset hoặc identity *thực sự phát sinh lưu lượng* |
-| `destination` | Asset ID, service FQDN/IP, zone, cổng và giao thức |
-| `expected` | `allowed`, `denied` hoặc dạng yêu cầu telemetry cụ thể |
-| `method` | Phương pháp quan sát đã được cho phép: TCP connect, DNS lookup, config read... |
+| `case_id` | Stable test case identifier |
+| `requirement_id` | Links to architecture/policy clause |
+| `source` | Zone, subnet, asset, or identity *actually originating traffic* |
+| `destination` | Asset ID, service FQDN/IP, zone, port, and protocol |
+| `expected` | `allowed`, `denied`, or specific telemetry expectation |
+| `method` | Permitted observation method: TCP connect, DNS lookup, config read... |
 | `environment` | Lab, staging, production; account, VPC/VRF, IPv4/IPv6 |
-| `approval_ref` | Tham chiếu RoE, change ticket và thời hạn kiểm thử |
-| `evidence` | Nguồn chứng minh kết quả: probe ID, log ID, config snapshot |
-| `criticality` | Mức độ ảnh hưởng tới release gate |
+| `approval_ref` | Reference to RoE, change ticket, and validity window |
+| `evidence` | Proof sources: probe ID, log ID, config snapshot |
+| `criticality` | Severity impact on release gates |
 
-### Bộ ca tham khảo cho hệ thống ba vùng
+### Reference Suite for a Three-Zone System
 
-Giả sử tổ chức có vùng `guest`, `app`, `db` và `mgmt`, có bastion dùng để quản trị. Tất cả địa chỉ trong ví dụ chỉ là minh họa bằng dải địa chỉ dành cho tài liệu; thực hiện kiểm thử thực tế phải có phạm vi đã được duyệt.
+Assume zones `guest`, `app`, `db`, and `mgmt`, with a bastion for administration. All addresses below use documentation ranges for illustration; live tests require formal approved scope.
 
-| ID | Nguồn → Đích | Kỳ vọng | Điều cần xác minh |
+| ID | Source → Target | Expectation | What It Verifies |
 | --- | --- | --- | --- |
-| NET-001 | Guest → switch MGMT TCP/22 | Deny | Phân đoạn mạng và ACL quản trị |
-| NET-002 | Bastion → switch MGMT TCP/22 | Allow | Đường quản trị hợp lệ vẫn hoạt động |
-| NET-003 | Guest → DB TCP/5432 | Deny | Không mở đường từ vùng ít tin cậy |
-| NET-004 | App → DB TCP/5432 | Allow | Chức năng kết nối ứng dụng hoạt động |
-| NET-005 | Frontend → API TCP/443 | Allow | Lưu lượng phục vụ nghiệp vụ |
-| NET-006 | Frontend → DB TCP/5432 | Deny | Không cho vượt lớp dịch vụ |
-| NET-007 | VPN user thường → MGMT | Deny | Phân quyền VPN không bị mở rộng |
-| NET-008 | VPN admin → bastion đúng port | Allow | Luồng quản trị đã cấp quyền |
-| NET-009 | DNS client → resolver nội bộ | Allow | Truy vấn DNS qua đường chuẩn |
-| NET-010 | DNS client → resolver trái phép | Deny | Kiểm soát DNS egress, tùy chính sách |
-| NET-011 | Guest Wi-Fi → internal service | Deny | Isolation giữa SSID khách và mạng nội bộ |
-| NET-012 | VM cloud không được cấp → control plane | Deny | Cloud SG/NACL/firewall ở vùng quản trị |
-| NET-013 | Thiết bị mạng: Telnet/SNMPv1-v2c | Disabled | Baseline hardening thiết bị |
-| NET-014 | Kiểm thử telemetry IDS/IPS đã duyệt | Có sự kiện mong đợi | Detection pipeline không bị mất |
+| NET-001 | Guest → switch MGMT TCP/22 | Deny | Network segmentation and admin ACLs |
+| NET-002 | Bastion → switch MGMT TCP/22 | Allow | Legitimate management path remains open |
+| NET-003 | Guest → DB TCP/5432 | Deny | No path from low-trust zone |
+| NET-004 | App → DB TCP/5432 | Allow | Application DB connectivity works |
+| NET-005 | Frontend → API TCP/443 | Allow | Business service traffic |
+| NET-006 | Frontend → DB TCP/5432 | Deny | Prevents skipping service tier |
+| NET-007 | Regular VPN user → MGMT | Deny | VPN permissions did not widen |
+| NET-008 | Admin VPN → bastion target port | Allow | Authorized administrative path |
+| NET-009 | DNS client → internal resolver | Allow | Standard DNS resolution path |
+| NET-010 | DNS client → unauthorized resolver | Deny | DNS egress control, per policy |
+| NET-011 | Guest Wi-Fi → internal service | Deny | Isolation between guest SSID and internal network |
+| NET-012 | Unauthorized cloud VM → control plane | Deny | Cloud SGs/NACLs/firewalls on management plane |
+| NET-013 | Network gear: Telnet/SNMPv1-v2c | Disabled | Device hardening baseline |
+| NET-014 | Approved IDS/IPS telemetry test | Expected event logged | Detection pipeline remains intact |
 
-Đây là **ma trận giả định** để giải thích nguyên tắc. Tổ chức có thể dùng cổng DB khác, cổng quản trị khác hoặc chính sách DNS khác; tất cả phải theo kiến trúc thật và được phê duyệt.
+This is a **hypothetical matrix** illustrating principles. Organizations may use different DB ports, admin ports, or DNS policies; align strictly with your real approved architecture.
 
-### Độ hạt và giới hạn của assertion
+### Granularity and Bounds of Assertions
 
-Không viết test `allow src-zone -> dst-zone` quá chung nếu chỉ một workload được phép. Phải ràng buộc đủ chặt bằng địa chỉ/danh tính, protocol, port, chiều kết nối và điều kiện IAM/VPN nếu có. Cũng không nên yêu cầu “mọi gói ICMP đều bị chặn” khi thực tế ICMP cần cho Path MTU Discovery.
+Avoid overly broad assertions like `allow src-zone -> dst-zone` when only one workload is authorized. Bind assertions tightly by address/identity, protocol, port, direction, and IAM/VPN context. Likewise, avoid asserting “block all ICMP” when ICMP is needed for Path MTU Discovery.
 
-Với firewall trạng thái, xác minh **kết nối được khởi tạo từ nguồn** và chiều trả lời tương ứng, tránh diễn giải một gói hồi đáp hợp lệ thành kết nối được khởi tạo ngược chiều. Với NAT hoặc load balancer, ghi cả tên dịch vụ và đích được dịch khi cần.
+On stateful firewalls, verify **connections initiated from the source** separately from valid reply packets—never mistake legitimate stateful replies for open reverse initiation. With NAT or load balancers, record both service names and translated destinations where needed.
 
-## 6. Biểu diễn ca kiểm thử dưới dạng dữ liệu
+## 6. Representing Test Cases as Data
 
-Ví dụ sau dùng JSON để minh họa file `expected_flows.json`. Nó không phụ thuộc hãng thiết bị và dùng địa chỉ tài liệu (RFC 5737):
+This JSON illustrates `expected_flows.json`. It is vendor-neutral and uses RFC 5737 documentation addresses:
 
 ```json
 [
@@ -203,9 +203,9 @@ Ví dụ sau dùng JSON để minh họa file `expected_flows.json`. Nó không 
 ]
 ```
 
-Những giá trị trên **chưa phải lệnh tạo lưu lượng**. Một adapter cụ thể của probe runner sẽ nhận các case đủ điều kiện, xác thực nguồn/đích, so scope và RoE, rồi quan sát kết nối. Trong môi trường mạng thực, việc chạy test cần giới hạn phương thức và tác động, đặc biệt với firewall/IDS/IPS/VPN production.
+These values **are not traffic-generation commands**. A probe runner adapter ingests eligible cases, validates sources/targets against scope and RoE, and observes connectivity safely. In live networks, bound methods and impact tightly—especially against production firewalls, IDS/IPS, and VPNs.
 
-Sau khi runner hoàn thành, giả sử xuất file `observed_flows.json`:
+After running, suppose the collector outputs `observed_flows.json`:
 
 ```json
 [
@@ -227,11 +227,11 @@ Sau khi runner hoàn thành, giả sử xuất file `observed_flows.json`:
 ]
 ```
 
-Ở ví dụ này, NET-003 **không được xem là PASS** dù connection timeout. Chưa có đủ thông tin xác nhận chính sách đã chặn; có thể do lỗi kết nối, DNS hoặc đích không hoạt động. Runner cần giải thích vì sao kết luận `denied`, chẳng hạn có bằng chứng rule deny trên thiết bị và kiểm thử control cùng tuyến đang thành công.
+Here, NET-003 **must not pass** despite a connection timeout. Evidence does not prove policy blocked it; connectivity, DNS, or target health may have failed. The runner should record why `denied` is claimed, e.g., device deny logs paired with a passing control check on the same path.
 
-## 7. Ví dụ tự động kiểm tra kết quả bằng Python
+## 7. Example Automated Result Check in Python
 
-Đoạn mã dưới đây sử dụng thư viện chuẩn Python và **chỉ đọc hai file JSON**. Nó không gửi gói tin hoặc tự quét mạng. Mục đích là minh họa một assertion engine dễ tái sử dụng trong CI.
+This script uses only the Python standard library and **reads two local JSON files**. It sends zero packets and scans nothing. It illustrates a reusable CI assertion engine:
 
 ```python
 import json
@@ -297,60 +297,60 @@ if errors:
 print(f"PASS: {len(expected_by_id)} cases")
 ```
 
-Trong dữ liệu mẫu, script trả exit code **1** do NET-003 có kết quả `unknown`. CI có thể dùng exit code để đánh dấu gate thất bại. Để mở rộng thành sản phẩm thực tế, cần thêm validation schema, kiểm tra thời gian phê duyệt, quyền sở hữu target, tính xác thực của evidence, kiểm tra nguồn runner, kiểm tra log correlation, chống sửa dữ liệu kết quả và xác minh không dùng evidence cũ.
+With the sample data, the script exits with code **1** because NET-003 returned `unknown`. CI pipelines can fail the gate on non-zero exits. Productionizing this requires schema validation, approval-window checks, target-ownership checks, evidence authenticity/freshness verification, runner-origin verification, log correlation, and anti-tampering controls.
 
-Mã này **chỉ đánh giá dữ liệu đầu vào được tin cậy**: nếu người ghi file báo `denied` sai sự thật, script không thể phát hiện điều đó. Việc xác định verdict từ probe và log là trách nhiệm riêng của evidence collector cùng các phép đối soát độc lập.
+Note this code **trusts its input files**: if an upstream file falsely claims `denied`, the script cannot detect the lie. Deriving valid verdicts from probes and logs belongs to the evidence collector and independent corroboration.
 
-## 8. Làm sao xác minh kết quả allow/deny đáng tin cậy?
+## 8. How to Verify Allow/Deny Outcomes Reliably
 
-Một phép thử không chỉ có hai kết quả “kết nối được” hoặc “không kết nối được”:
+Tests produce more than a binary “connected / didn't connect”:
 
-| Quan sát | Ý nghĩa tiềm năng | Cách xử lý |
+| Observation | Possible Meaning | Handling |
 | --- | --- | --- |
-| TCP handshake thành công với đúng endpoint | Đường kết nối có thể truy cập | Đối chiếu danh tính/dịch vụ và rule liên quan; nếu expected deny thì FAIL |
-| Có bằng chứng firewall explicit deny cho flow đúng tuple và test khác trên cùng đường hoạt động | Kết nối bị chặn theo policy | Có thể kết luận DENIED nếu đủ điều kiện tin cậy |
-| Timeout, không có log deny | Có thể do drop, routing, probe, target hoặc telemetry lỗi | UNKNOWN; không đánh dấu PASS cho deny |
-| Connection refused | Đã tới host nhưng service không lắng nghe hoặc bị reset | Không đủ để kết luận firewall deny |
-| DNS lookup thất bại | Có thể DNS lỗi hoặc domain bị lọc | Cần đối chiếu log resolver và mẫu kiểm soát |
-| HTTP 403 | Ứng dụng từ chối yêu cầu ở tầng ứng dụng | Không chứng minh firewall/network segment đã chặn |
-| Probe runner không khởi động | Vấn đề hạ tầng kiểm thử | ERROR; không coi là DENIED |
-| Không có IDS event dù probe đã chạy | Kiểm soát phát hiện có thể lỗi, hoặc sự kiện bị mất/đến muộn | Đối chiếu probe marker, log pipeline, policy và cửa sổ chờ |
+| TCP handshake succeeds with right endpoint | Path reachable | Check identity/service and matched rule; FAIL if expected `denied` |
+| Explicit firewall deny matching flow tuple + sibling allowed test succeeds | Blocked by policy | Can conclude `DENIED` if confidence criteria met |
+| Timeout with no deny log | Drop, routing fault, probe/target failure, or telemetry gap | `UNKNOWN`; never mark `PASS` for deny |
+| Connection refused | Reached host, service stopped or RST sent | Insufficient proof of firewall deny |
+| DNS lookup fails | DNS outage or blocked domain | Correlate resolver logs and control probes |
+| HTTP 403 | App rejected request at L7 | Does not prove firewall/network segmentation blocked |
+| Probe runner failed to start | Test-infra failure | `ERROR`; never treat as `DENIED` |
+| Missing IDS event despite active probe | Detection failed, or events dropped/delayed | Inspect probe marker, log pipeline, policy, and ingestion lag |
 
-### Quy tắc đánh giá kết quả
+### Result Evaluation Rules
 
-- **PASS:** observed khớp expected, bằng chứng đủ tin cậy, các điều kiện scope và thời gian hợp lệ.
-- **FAIL:** observed đáng tin cậy nhưng vi phạm bất biến; ví dụ một luồng phải bị chặn lại kết nối thành công.
-- **ERROR:** hệ thống kiểm thử không thực hiện được phép đo có ý nghĩa.
-- **UNKNOWN / INCONCLUSIVE:** có đo nhưng chưa thể khẳng định allow/deny theo yêu cầu.
-- **SKIPPED:** test không được chạy theo quyết định có ghi nhận (ví dụ mục tiêu chưa được duyệt hoặc môi trường không phù hợp).
+- **PASS:** observed matches expected, evidence is credible, and scope/timing constraints hold.
+- **FAIL:** reliable observation violates an invariant (e.g., a prohibited path connected).
+- **ERROR:** test harness failed to perform a meaningful measurement.
+- **UNKNOWN / INCONCLUSIVE:** measurement ran without establishing allow/deny reliably.
+- **SKIPPED:** test intentionally omitted per documented decision (e.g., unapproved target or unsuitable environment).
 
-Với các ca kiểm thử quan trọng, gate cần xử lý `FAIL`, `ERROR`, `UNKNOWN` và `SKIPPED` theo chính sách rõ ràng; thường **không tự động cho qua** khi không có bằng chứng đạt yêu cầu. Một ngoại lệ có thời hạn phải được duyệt, có owner, giải thích rủi ro và ngày hết hạn; không được sửa ngầm kỳ vọng để che lỗi.
+For critical tests, gates must govern `FAIL`, `ERROR`, `UNKNOWN`, and `SKIPPED` explicitly—usually **blocking progression** when reliable evidence is missing. Time-bound waivers need formal approval, an owner, risk justification, and an expiration date; never silently alter expectations to mask failures.
 
-## 9. Quy trình đưa regression test vào CI/CD
+## 9. Integrating Regression Tests into CI/CD
 
-### 9.1. Trước thay đổi: kiểm tra từ pull request
+### 9.1. Pre-Change: Pull Request Checks
 
-Khi có đề xuất sửa firewall policy, IaC, ACL, network security group hoặc cấu hình VPN:
+When firewall policies, IaC, ACLs, NSGs, or VPN configs change:
 
-1. Xác định file/chính sách thay đổi và những vùng mạng, dịch vụ liên quan.
-2. Kiểm tra cấu hình bằng linter, schema validator và rule kiểm soát bất biến.
-3. Tính diff quyền truy cập: thêm đường nào, bỏ đường nào, thay đổi logging hay hành động mặc định nào.
-4. Chạy policy simulation hoặc test trong lab với các ca liên quan.
-5. Yêu cầu review của chủ sở hữu chính sách và người vận hành trước khi triển khai.
+1. Identify modified files/policies and affected zones and services.
+2. Run linters, schema validators, and static invariant checkers.
+3. Compute access diffs: paths added, removed, or changes to logging and defaults.
+4. Run policy simulations or lab tests on relevant cases.
+5. Require peer review from policy owners and operators before deployment.
 
-Ví dụ, khi PR thêm rule cho App → DB, test nên đồng thời xác minh Guest → DB và Frontend → DB vẫn bị chặn, thay vì chỉ kiểm tra App → DB được phép.
+For example, when a PR opens App → DB, tests should also confirm Guest → DB and Frontend → DB remain denied rather than checking App → DB alone.
 
-### 9.2. Trong triển khai: chạy canary có kiểm soát
+### 9.2. During Deployment: Controlled Canary Runs
 
-Đối với thiết bị hoặc cloud policy cho phép triển khai theo nhóm, chọn phạm vi nhỏ trước. Sau khi triển khai canary, chạy nhóm test bắt buộc từ các nguồn đã chuẩn bị, đối chiếu log và giám sát tác động. Nếu thất bại, dừng rollout, xác định nguyên nhân và đánh giá rollback theo runbook.
+Where devices or cloud policies support phased rollouts, target a small canary group first. Post-canary, run mandatory tests from prepared sources, check logs, and monitor impact. On failure, halt rollout, isolate root cause, and evaluate runbook rollback.
 
-Trong mạng production, tránh các bài kiểm tra xâm nhập sâu hoặc gây tải ngoài RoE. Chỉ dùng probe giới hạn, danh sách đích được phê duyệt và cửa sổ thời gian hợp lệ. Không chạy test ảnh hưởng khả năng sẵn sàng chỉ vì pipeline được kích hoạt tự động.
+In production networks, avoid deep invasive tests or high-load probes outside the RoE. Use bounded probes, approved targets, and valid maintenance windows—never trigger availability-risking tests automatically just because a pipeline fired.
 
-### 9.3. Sau triển khai và định kỳ
+### 9.3. Post-Deployment and Scheduled Runs
 
-Chạy regression suite sau thay đổi có thể tác động bảo mật, sau nâng cấp firmware hoặc thay đổi routing, IAM/VPN, DNS, nhóm cloud, đồng thời kiểm tra định kỳ theo lịch vận hành đã thống nhất. Các test định kỳ giúp phát hiện **configuration drift** hoặc thay đổi ngoài quy trình.
+Run regression suites after security-relevant changes, firmware upgrades, or routing/IAM/VPN/DNS/cloud-group edits, plus on an agreed schedule. Scheduled runs catch **configuration drift** and out-of-band changes.
 
-Một pipeline mô tả bằng YAML giả lập:
+Hypothetical YAML pipeline:
 
 ```yaml
 pipeline:
@@ -378,111 +378,111 @@ pipeline:
     - store_report_and_evidence
 ```
 
-Đây là **pseudocode quy trình**. Mỗi hành động phải được ánh xạ thành job cụ thể, có secrets quản lý riêng, quyền tối thiểu, kiểm tra phê duyệt và các biện pháp hạn chế tác động.
+This is **workflow pseudocode**. Each step maps to concrete jobs with scoped secrets, least privilege, approval checks, and impact guardrails.
 
-## 10. Các nhóm kiểm thử theo lớp bảo vệ mạng
+## 10. Test Suites by Network Defense Layer
 
-### 10.1. Network segmentation, firewall và ACL
+### 10.1. Segmentation, Firewalls, and ACLs
 
-Kiểm tra cả chiều được phép lẫn bị chặn giữa các zone; dùng bộ mẫu TCP/UDP/ICMP phù hợp chính sách, lưu ý stateful firewall, NAT, IPv6 và rule order. Đối chiếu effective rule sau triển khai, không chỉ mã cấu hình đầu vào. Khi có thay đổi định tuyến hoặc SD-WAN, cần thử từ những điểm quan sát thể hiện đúng đường đi thực tế.
+Test both permitted and blocked directions across zones using policy-relevant TCP/UDP/ICMP samples, accounting for stateful firewalls, NAT, IPv6, and rule ordering. Verify post-deploy effective rules, not just source config text. After routing or SD-WAN changes, test from vantages exercising the real live paths.
 
-### 10.2. VPN và zero-trust access
+### 10.2. VPN and Zero-Trust Access
 
-Kiểm tra việc nhóm người dùng/thiết bị nhận đúng tài nguyên sau xác thực; xác minh người dùng bị thu hồi quyền không truy cập được tài nguyên không còn được cấp. Kết quả phụ thuộc token, phiên đang mở và cache, vì vậy kiểm thử phải ghi tình trạng phiên và thời điểm thu hồi. Có thể kết hợp kiểm tra cấu hình MFA, certificate và chính sách split tunnel ở mức được cho phép.
+Verify user/device groups receive intended resources post-authentication and revoked users lose access to de-provisioned resources. Behavior hinges on tokens, active sessions, and caches, so record session states and revocation timing. Include MFA, certificate, and split-tunnel policy checks where permitted.
 
-### 10.3. IDS/IPS và logging
+### 10.3. IDS/IPS and Logging
 
-Sử dụng các marker/lưu lượng thử nghiệm an toàn được nhóm giám sát và chủ sở hữu cho phép để kiểm tra tạo sự kiện, mức ưu tiên, rule ID, nguồn/đích, timestamp và thời gian gửi đến SIEM. Tách yêu cầu **detect** với **block**: IDS có thể chỉ ghi sự kiện, còn IPS có thể thực thi chặn tùy chế độ. Một cảnh báo giả hoặc log không ghép được với test run không đủ chứng minh kết quả.
+Use harmless test markers/traffic approved by monitoring and asset owners to verify event creation, severity, rule IDs, sources/targets, timestamps, and SIEM delivery lag. Separate **detect** from **block** requirements: IDS may log only while IPS drops depending on mode. False alarms or un-correlatable logs do not satisfy verification.
 
-### 10.4. DNS security
+### 10.4. DNS Security
 
-Kiểm tra đường truy vấn tới resolver cho phép, chặn resolver trái phép nếu chính sách yêu cầu, bộ lọc DNS trên các miền kiểm thử do tổ chức kiểm soát và tính sẵn sàng của DNS hợp lệ. Khi so kết quả, lưu cả DNS response, resolver thực dùng, cache/TTL và log chính sách. Tránh dùng tên miền độc hại thực hoặc đích không được phép làm test fixture.
+Verify queries reach authorized resolvers, unauthorized resolvers are blocked if policy dictates, DNS filtering blocks org-controlled test domains, and valid DNS stays available. Record DNS answers, resolver used, cache/TTL, and policy logs. Avoid real malicious domains or unauthorized external targets as test fixtures.
 
-### 10.5. Wi-Fi, thiết bị mạng và hardening
+### 10.5. Wi-Fi, Network Devices, and Hardening
 
-Kiểm tra phân tách SSID khách/nội bộ, chính sách truy cập mạng, bảo vệ management plane và việc tắt dịch vụ Telnet, HTTP quản trị không mã hóa, SNMP phiên bản yếu theo yêu cầu. Những kiểm tra cấu hình có thể chạy qua API hoặc read-only command bằng tài khoản ít quyền, giảm nhu cầu quét chủ động trên thiết bị nhạy cảm.
+Verify guest/corporate SSID isolation, network access policies, management-plane protection, and disabling of Telnet, plaintext HTTP management, and weak SNMP versions. Configuration checks can run via APIs or read-only least-privilege commands, minimizing active probing on sensitive gear.
 
-### 10.6. Cloud, container và hybrid network
+### 10.6. Cloud, Containers, and Hybrid Networks
 
-Kiểm tra security group, network ACL, cloud firewall, private endpoint, ingress/egress, chính sách Kubernetes NetworkPolicy và đường kết nối on-prem ↔ cloud. Cần quan sát **effective permissions**, vì nhiều lớp policy kết hợp khác nhau giữa sản phẩm. Tài sản động phải được gắn với resource ID, account/project, tags và version inventory; không tái sử dụng máy/IP cũ làm bằng chứng cho tài sản mới.
+Test security groups, network ACLs, cloud firewalls, private endpoints, ingress/egress, Kubernetes NetworkPolicies, and on-prem ↔ cloud links. Measure **effective permissions**, as layered policies compose differently across vendors. Bind dynamic assets to resource IDs, accounts/projects, tags, and versioned inventories—never reuse old host/IP records for new workloads.
 
-## 11. Thiết kế môi trường chạy test
+## 11. Designing the Test Execution Environment
 
-### 11.1. Đúng nguồn, đúng đích, đúng điều kiện
+### 11.1. Right Source, Right Target, Right Conditions
 
-Firewall và segmentation quyết định dựa trên các thuộc tính như source/destination, giao thức, cổng, interface, zone, identity hoặc device posture. Vì vậy runner phải ở **đúng vùng nguồn** và có đúng danh tính. Một probe chạy từ laptop trong mạng quản trị không đại diện cho user tại VLAN Guest.
+Firewalls and segmentation evaluate source/destination, protocol, port, interface, zone, identity, and device posture. Runners must therefore sit in the **exact source zone** with the matching identity. Probes from an admin laptop do not represent Guest VLAN endpoints.
 
-Với cùng một case, cần ghi:
+For each case, record:
 
-- Runner ID, source IP, VLAN/VRF/SSID hoặc VPC/namespace, identity và mức quyền.
-- Destination resource ID, IP/FQDN đã phân giải, port, protocol, hostname/SNI khi liên quan.
-- Policy version, deployment ID, ticket, cửa sổ thời gian, timezone và đồng hồ đồng bộ.
-- Kết quả trực tiếp, log correlation ID, quyết định kiểm thử và nguyên nhân không xác định.
+- Runner ID, source IP, VLAN/VRF/SSID or VPC/namespace, identity, and privilege tier.
+- Target resource ID, resolved IP/FQDN, port, protocol, and hostname/SNI where relevant.
+- Policy version, deployment ID, ticket, time window, timezone, and clock sync status.
+- Direct outcome, log correlation ID, verdict, and any inconclusive reasons.
 
-### 11.2. Khả năng lặp lại và tính độc lập
+### 11.2. Repeatability and Independence
 
-Giữ dữ liệu thử nghiệm nhất quán, service đích kiểm soát được, thời gian chờ hợp lý và runner không có quyền truy cập đặc biệt làm sai lệch phép thử. Nếu một test phụ thuộc DNS hay hệ thống IAM, kiểm tra trạng thái phụ thuộc trước khi đánh giá. Tính độc lập giữa ca test hạn chế việc ca trước thay đổi cấu hình hoặc phiên ảnh hưởng ca sau.
+Keep test fixtures consistent, target services controllable, timeouts realistic, and runners free of privileged exceptions that skew outcomes. If tests rely on DNS or IAM, verify dependency health before scoring. Test independence prevents earlier cases from mutating state or sessions for later cases.
 
-**Không dùng bản thân sự cố hệ thống làm bằng chứng thành công cho negative test.** Tạo cặp positive control từ cùng vùng nguồn tới một dịch vụ dự kiến hoạt động để nhận biết sự cố kết nối rộng hơn.
+**Never treat a general system outage as a passing negative test.** Pair negative checks with positive controls from the same source zone to a working service to detect wider connectivity failures.
 
-### 11.3. Giảm nhiễu và kiểm soát tải
+### 11.3. Noise Reduction and Load Control
 
-Giới hạn số kết nối song song, tốc độ, timeout và tổng thời lượng; không quét toàn bộ mạng nếu mục tiêu chỉ là một thay đổi nhỏ. Test tác động thấp có thể chạy thường xuyên; test failover, stress hoặc mô phỏng sự cố phải có lịch và phê duyệt riêng. Khi có suy giảm dịch vụ, runner phải có điều kiện dừng rõ ràng.
+Bound concurrency, rate, timeouts, and total duration; never scan entire networks for small changes. Low-impact tests can run frequently; failover, stress, or fault-injection tests need separate scheduling and approval. Runners must enforce explicit stop triggers if service degradation occurs.
 
-## 12. Xử lý test không ổn định (flaky tests)
+## 12. Handling Flaky Tests
 
-Một test lúc PASS, lúc FAIL có thể gây mất niềm tin vào pipeline. Cần điều tra trước khi quyết định tăng retry:
+Tests oscillating between PASS and FAIL erode trust in pipelines. Diagnose root causes before raising retry counts:
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra |
+| Symptom | Possible Cause | Diagnostic Check |
 | --- | --- | --- |
-| Timeout thay đổi theo lần chạy | Tải đích, runner, tuyến, packet loss | So probe và service health, kiểm tra cùng đường khác |
-| DNS lúc ra IP này lúc IP khác | Load balancing, TTL, split-horizon | Lưu response và so với inventory/scope mỗi lần |
-| IDS event đến chậm | Queue, pipeline log, SIEM ingestion | Theo dõi test marker và delay có giới hạn |
-| Mất quyền sau vài phút | Token, session timeout, IAM propagation | Ghi thời điểm và identity của phiên |
-| Kiểm tra fail chỉ khi chạy song song | Rate limit, tài nguyên runner, state table | Giảm concurrency và cô lập mẫu thử |
-| Lúc chặn, lúc cho phép giữa các nút | Policy drift hoặc deployment chưa đồng bộ | Ghi policy version trên từng điểm thực thi |
+| Intermittent timeouts | Target load, runner load, routing, packet loss | Check probe and service health; test sibling paths |
+| DNS flips between IPs | Load balancing, TTLs, split-horizon | Record answers and reconcile scope/inventory each run |
+| Delayed IDS events | Queues, log pipeline lag, SIEM ingestion | Track test markers with bounded wait windows |
+| Access drops mid-run | Token expiry, session timeouts, IAM propagation | Log session timestamps and identities |
+| Fails only under parallel runs | Rate limits, runner resources, state tables | Lower concurrency and isolate samples |
+| Blocks inconsistently across nodes | Policy drift or unsynced rollout | Record policy version per enforcement node |
 
-Retry có thể phù hợp với lỗi hạ tầng tạm thời đã được phân loại nhưng **không được che một lần kết nối thành công trái phép**. Với negative test, chỉ một bằng chứng đáng tin cậy cho thấy đường bị cấm đã mở cũng cần được điều tra; không lấy đa số những lần timeout để cho PASS.
+Retries help absorb classified transient infra glitches, yet **must never mask an unauthorized connection success**. In negative tests, even one credible success on a prohibited path requires investigation—never average timeouts into a PASS.
 
-## 13. Đánh giá mức độ ưu tiên và quyết định release gate
+## 13. Prioritization and Release Gate Decisions
 
-Một mô hình tham khảo:
+Reference tier model:
 
-| Nhóm test | Ví dụ | Phản ứng khi FAIL/UNKNOWN |
+| Test Tier | Examples | Action on FAIL/UNKNOWN |
 | --- | --- | --- |
-| **Critical security invariant** | Guest vào mạng quản trị; public vào DB | Chặn rollout, điều tra ngay; chỉ ngoại lệ theo quy trình có thẩm quyền |
-| **Critical availability** | Bastion không quản trị được thiết bị; App không kết nối DB | Chặn triển khai hoặc rollback theo runbook |
-| **Detection / observability** | Thiếu log deny, mất sự kiện IDS | Chặn hoặc đánh giá có kiểm soát tùy chính sách dịch vụ |
-| **Advisory drift** | Khác biệt nhãn hoặc trường không tác động bảo mật tức thời | Ghi nhận, giao owner và thời hạn khắc phục |
+| **Critical security invariant** | Guest reaches mgmt; public reaches DB | Block rollout, investigate immediately; exceptions only via formal authority |
+| **Critical availability** | Bastion cannot manage gear; App loses DB | Block deploy or roll back per runbook |
+| **Detection / observability** | Missing deny logs, lost IDS events | Block or evaluate strictly per service policy |
+| **Advisory drift** | Label or field variance with no immediate security impact | Log, assign owner, set remediation SLA |
 
-Không được mặc định advisory cho bất kỳ test thất bại nào chỉ vì nó thường xuyên flaky. Mức quan trọng phải do chủ sở hữu kiểm soát xác nhận trước. Một waiver phải liên kết tới case ID, phiên bản policy, tài sản, nguyên nhân, biện pháp giảm thiểu, người duyệt và thời hạn. Hết hạn waiver phải khiến gate kiểm tra lại thay vì âm thầm chấp nhận.
+Never downgrade a failing test to advisory merely because it flakes often. Criticality must be pre-confirmed by control owners. Waivers must reference case ID, policy version, asset, root cause, mitigations, approver, and expiration—an expired waiver must re-block the gate rather than silently persisting.
 
-### Hướng xử lý khi thất bại
+### Response Steps on Failure
 
-1. **Cô lập vấn đề:** xác định FAIL về phân quyền, đường đi, dịch vụ, telemetry hay lỗi runner.
-2. **Ngăn lan rộng:** dừng rollout, giữ bản snapshot cấu hình và quy trình rollback sẵn có.
-3. **Phân tích diff:** so baseline, policy deploy thực tế và đường truyền của case thất bại.
-4. **Khắc phục:** chỉnh rule, khôi phục cấu hình hoặc xử lý sự cố hạ tầng đã phát hiện.
-5. **Chạy lại các ca liên quan:** xác minh cả luồng gây lỗi lẫn luồng chức năng, kiểm tra tác dụng phụ.
-6. **Lưu bằng chứng:** nêu rõ nguyên nhân gốc, kết quả và hành động theo dõi.
+1. **Isolate the issue:** distinguish FAIL across permissions, routing, service health, telemetry, or runner errors.
+2. **Contain blast radius:** halt rollout, retain config snapshots and rollback readiness.
+3. **Inspect diffs:** compare baseline, live deployed policy, and actual packet path for the failed case.
+4. **Remediate:** fix rules, restore configs, or resolve underlying infra faults.
+5. **Rerun affected cases:** re-verify both failing flows and functional flows for side effects.
+6. **Archive evidence:** document root cause, outcomes, and follow-up actions.
 
-## 14. Báo cáo và chỉ số chất lượng
+## 14. Reporting and Quality Metrics
 
-Báo cáo một lần chạy nên đủ để người không trực tiếp viết test vẫn đánh giá được:
+Run reports should enable independent reviewers to evaluate outcomes without reading test code:
 
-| Trường báo cáo | Giá trị cần lưu |
+| Report Field | Values to Capture |
 | --- | --- |
-| Run ID và revision | Bộ test, commit, bản policy và deployment |
-| Scope / approval | Ticket, chủ sở hữu, vùng mạng, thời gian, source/destination |
-| Coverage | Số yêu cầu chính sách được map, số ca critical đã chạy |
-| Kết quả | PASS, FAIL, ERROR, UNKNOWN, SKIPPED tách biệt |
-| Evidence | Probe log, log policy, telemetry, timestamps/correlation ID |
-| Gate decision | Cho phép, chặn, chờ xác minh hoặc waiver được duyệt |
-| Follow-up | Owner, ticket khắc phục, rollback, thời hạn |
+| Run ID and revisions | Test suite, commit, policy version, deployment ID |
+| Scope / approval | Ticket, owners, zones, time window, sources/targets |
+| Coverage | Mapped policy requirements, critical cases executed |
+| Results | Separate counts for PASS, FAIL, ERROR, UNKNOWN, SKIPPED |
+| Evidence | Probe logs, policy logs, telemetry, UTC timestamps/correlation IDs |
+| Gate decision | Allowed, blocked, pending verification, or approved waiver |
+| Follow-up | Owner, remediation ticket, rollback notes, due dates |
 
-Các chỉ số nên theo dõi gồm tỷ lệ coverage các bất biến critical, tỷ lệ regression được phát hiện trước production, thời gian phát hiện từ lúc thay đổi, tỷ lệ UNKNOWN/ERROR, tỷ lệ flaky, thời gian xử lý và số ngoại lệ hết hạn. **Tỷ lệ PASS cao không đồng nghĩa mức bảo vệ cao** nếu phần lớn yêu cầu chưa có test hoặc evidence kém chất lượng.
+Track metrics including critical invariant coverage, pre-production regression catch rate, time-to-detect from change, UNKNOWN/ERROR rate, flakiness rate, MTTR, and overdue exceptions. **High PASS rates do not equal high security** if major requirements lack tests or evidence is weak.
 
-Ví dụ thông báo kết quả:
+Sample summary output:
 
 ```text
 RUN: NETREG-2026-11-28-014
@@ -490,81 +490,81 @@ POLICY_REV: change-481
 SCOPE: ROE-LAB-014
 CASES: 14
 PASS: 11
-FAIL: 1       (NET-001: đường guest -> mgmt được phép trái chính sách)
-UNKNOWN: 1    (NET-003: timeout nhưng không có bằng chứng deny)
-ERROR: 1      (NET-014: collector IDS không phản hồi)
+FAIL: 1       (NET-001: guest -> mgmt permitted against policy)
+UNKNOWN: 1    (NET-003: timeout with no deny evidence)
+ERROR: 1      (NET-014: IDS collector unresponsive)
 GATE: BLOCKED
-ACTION: Stop rollout; điều tra NET-001, NET-003, NET-014
+ACTION: Stop rollout; investigate NET-001, NET-003, NET-014
 ```
 
-Số liệu trong báo cáo là ví dụ giả định và cho thấy lý do pipeline phải thể hiện rõ những kết quả chưa xác định.
+Figures are illustrative and show why pipelines must surface inconclusive and broken measurements explicitly.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Mistakes
 
-| Sai lầm | Rủi ro | Cải thiện |
+| Mistake | Risk | Improvement |
 | --- | --- | --- |
-| Chỉ thử kết nối được phép | Không phát hiện rule quá rộng | Kết hợp allow/deny và kiểm thử vượt phân đoạn |
-| Coi mọi timeout là “blocked” | Test xanh khi đích hỏng hoặc route sai | Có positive control và log đối chiếu |
-| Thay expected theo kết quả vừa quan sát | Hợp thức hóa lỗi regression | Review baseline độc lập, liên kết yêu cầu/chủ sở hữu |
-| Chỉ đọc cấu hình, không kiểm tra hành vi | Bỏ sót policy effective, NAT, routing, state | Kết hợp static, integration và runtime |
-| Runner ở sai zone hoặc sai identity | Kết quả không đại diện cho người dùng thật | Có runner đại diện từng trust boundary |
-| Dùng dữ liệu IP/DNS cũ | Quét sai tài sản và so sánh sai scope | Kiểm tra inventory/approval ngay trước khi chạy |
-| Ignore IPv6 hoặc đường cloud | Để hở kênh song song không kiểm thử | Ghi coverage theo stack, môi trường và đường đi |
-| Bỏ qua log/detection | Không nhận ra IDS/IPS hoặc SIEM ngừng hoạt động | Kiểm thử telemetry và correlation |
-| Chạy tự động quá rộng trên production | Gây tải, gián đoạn hoặc vượt RoE | Chia lớp test và giới hạn mức tác động |
-| Chấp nhận UNKNOWN như PASS | Mất hiệu lực release gate | Fail closed cho test quan trọng, quản lý waiver |
+| Testing only permitted paths | Misses overly broad rules | Pair allow/deny and cross-zone probes |
+| Treating every timeout as “blocked” | Passes when targets crash or routes break | Add positive controls and log correlation |
+| Changing expected results to match live output | Legitimizes security regressions | Review baselines independently with requirement owners |
+| Reading config without behavioral tests | Misses effective policy, NAT, routing, state | Combine static, integration, and runtime checks |
+| Runner in wrong zone or identity | Unrepresentative of real user permissions | Place runners inside each trust boundary |
+| Using stale IP/DNS inventories | Scans wrong assets or fails scope | Refresh inventory/approvals immediately pre-run |
+| Ignoring IPv6 or cloud paths | Leaves untested parallel exposure | Track coverage by stack, environment, and path |
+| Ignoring logs/detection | Misses dead IDS/IPS or SIEM drops | Test telemetry and correlation explicitly |
+| Broad automated runs in production | Causes load, outages, or RoE breaches | Layer tests and strictly bound impact |
+| Treating UNKNOWN as PASS | Defeats release gate protection | Fail closed on critical tests; govern waivers |
 
-## 16. Bài thực hành thiết kế
+## 16. Design Practice Exercise
 
-**Bối cảnh:** sau một yêu cầu thay đổi, nhóm mạng muốn cho phép một ứng dụng nội bộ mới kết nối tới DB trên TCP/5432. Firewall nằm giữa các vùng `app`, `db` và `guest`; một bastion quản trị firewall. Nhóm chỉ được kiểm thử trong staging với phạm vi đã duyệt.
+**Context:** Under a change request, networking needs to let a new internal app connect to a DB on TCP/5432. Firewalls sit between `app`, `db`, and `guest` zones; a bastion manages the firewall. Testing is authorized only in staging within approved scope.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Viết một ca positive test cho `app → db:5432` và hai ca negative test cho `guest → db:5432`, `frontend → db:5432`.
-2. Thêm một ca xác minh đường `bastion → firewall management` vẫn hợp lệ, và một ca bảo đảm `guest → firewall management` bị chặn.
-3. Định nghĩa nguồn runner/VRF, danh tính, tài sản cụ thể, phương thức kiểm thử, bằng chứng và thời hạn hợp lệ.
-4. Giả sử negative test có timeout nhưng không thấy firewall log: xác định trạng thái và cách thu thập bằng chứng bổ sung.
-5. Nêu điều kiện cho phép rollout sang production, cách xử lý nếu kết quả critical FAIL và khi nào cần rollback.
+1. Write one positive test for `app → db:5432` and two negative tests for `guest → db:5432` and `frontend → db:5432`.
+2. Add one test confirming `bastion → firewall management` stays open and one confirming `guest → firewall management` is blocked.
+3. Define runner source/VRF, identity, concrete assets, test method, evidence, and validity window.
+4. Suppose a negative test times out with no firewall logs: determine its verdict and how to collect missing evidence.
+5. State production rollout gates, handling for critical FAILs, and rollback triggers.
 
-**Định hướng đánh giá:** bộ test tốt bao phủ cả yêu cầu chức năng và bất biến bảo mật; negative test không được PASS chỉ vì timeout; phạm vi và quyền phải rõ ràng; việc phát hiện truy cập trái phép phải chặn rollout đến khi được xử lý.
+**Evaluation guide:** strong suites cover both functional requirements and security invariants; negative tests never PASS on timeouts alone; scope and authority stay explicit; unauthorized reachability blocks rollout until resolved.
 
-## 17. Checklist vận hành trước khi bật tự động hóa
+## 17. Operational Checklist Before Enabling Automation
 
-- [ ] Baseline là kết quả của yêu cầu/chính sách đã duyệt và được version hóa.
-- [ ] Từng critical invariant có test case, nguồn/đích và điều kiện cụ thể.
-- [ ] Có cặp positive/negative ở các trust boundary quan trọng.
-- [ ] Mỗi phép thử có scope và RoE hợp lệ, runner đúng zone và identity.
-- [ ] Static checks và simulation chạy trước probe có tác động mạng.
-- [ ] Kết quả deny không được suy ra chỉ từ timeout, thiếu DNS hay lỗi runner.
-- [ ] Log và evidence có timestamp, test ID, policy revision và correlation ID.
-- [ ] Pipeline phân biệt PASS / FAIL / ERROR / UNKNOWN / SKIPPED.
-- [ ] Release gate chặn các trường hợp vi phạm bất biến quan trọng.
-- [ ] Có chính sách waiver và cơ chế hết hạn rõ ràng.
-- [ ] Tải kiểm thử, parallelism, thời gian và điều kiện dừng được kiểm soát.
-- [ ] Sau khắc phục hoặc rollback, chạy lại các ca liên quan và lưu báo cáo.
+- [ ] Baseline derives from approved policies/requirements and is version-controlled.
+- [ ] Every critical invariant has a concrete test case, source/target, and preconditions.
+- [ ] Positive/negative pairs cover key trust boundaries.
+- [ ] Each test carries valid scope/RoE, with runners in right zones and identities.
+- [ ] Static checks and simulations execute before active network probes.
+- [ ] Deny verdicts are never inferred from timeouts, DNS failures, or runner errors alone.
+- [ ] Logs and evidence carry timestamps, test IDs, policy revisions, and correlation IDs.
+- [ ] Pipeline distinguishes PASS / FAIL / ERROR / UNKNOWN / SKIPPED.
+- [ ] Release gate blocks violations of critical invariants.
+- [ ] Clear waiver policy and expiration enforcement exist.
+- [ ] Test load, concurrency, duration, and stop conditions are bounded.
+- [ ] Post-remediation or post-rollback, affected cases rerun and reports archive cleanly.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Vì sao một bộ test chỉ kiểm tra các dịch vụ hoạt động bình thường không đủ đánh giá hồi quy bảo mật?
+**Question 1.** Why is a test suite checking only that services operate normally insufficient for security regression testing?
 
-*Gợi ý:* Vì rule bị mở rộng quá mức vẫn cho luồng hợp lệ đi qua. Cần kiểm thử đường **phải bị từ chối** để xác nhận phân đoạn và đặc quyền.
+*Hint:* Overly broad rules still let valid flows pass. Test **prohibited paths** to verify segmentation and least privilege.
 
-**Câu 2.** Một probe TCP timeout tới DB, trong khi service DB đang down. Có thể đánh dấu negative test PASS không?
+**Question 2.** A TCP probe to the DB times out while the DB service is down. Can the negative test be marked PASS?
 
-*Gợi ý:* Không. Timeout không chứng minh firewall deny. Kết quả UNKNOWN/ERROR tùy tình huống, cần đối chiếu trạng thái đích, policy và telemetry.
+*Hint:* No. Timeouts do not prove firewall denial. Mark UNKNOWN/ERROR depending on case, and verify target state, policy, and telemetry.
 
-**Câu 3.** Một PR cố ý mở đường App → DB. Baseline cũ yêu cầu deny; có nên tự sửa expected thành allow sau khi pipeline fail?
+**Question 3.** A PR intentionally opens App → DB. Old baseline required deny; should you just change `expected` to allow after the pipeline fails?
 
-*Gợi ý:* Cần phê duyệt chính sách mới, review quyền và phạm vi, cập nhật baseline có kiểm soát. Vẫn phải xác minh các đường Guest/Frontend → DB giữ nguyên deny.
+*Hint:* Obtain policy approval, review privileges and scope, and update the baseline under change control. Still verify Guest/Frontend → DB stay denied.
 
-**Câu 4.** Vì sao cần chạy test từ Guest VLAN thay vì máy quản trị có thể truy cập nhiều vùng?
+**Question 4.** Why run tests from the Guest VLAN instead of a multi-zone admin workstation?
 
-*Gợi ý:* Firewall phụ thuộc nguồn, zone và danh tính; test từ máy quản trị không phản ánh quyền của guest.
+*Hint:* Firewalls enforce by source, zone, and identity; admin workstation tests do not reflect guest privileges.
 
-**Câu 5.** Một test IDS không có sự kiện, nhưng probe runner đã phát traffic thử nghiệm hợp lệ. Nêu ít nhất ba nguyên nhân có thể xảy ra.
+**Question 5.** An IDS test logs zero events even though the probe runner sent valid test traffic. Give at least three possible causes.
 
-*Gợi ý:* Rule detection thay đổi; IDS ở sai đường đi hoặc không nhận gói; pipeline log lỗi/đến muộn; marker chưa khớp; đồng hồ hoặc correlation ID sai.
+*Hint:* Detection rule changed; IDS off-path or dropping packets; broken/lagging log pipeline; marker mismatch; skewed clocks or wrong correlation ID.
 
-## Kết luận
+## Conclusion
 
-Tự động hóa network security regression test biến những yêu cầu bảo mật mạng thành **bộ bất biến có thể chạy lại và chứng minh bằng dữ liệu**. Thành công phụ thuộc vào baseline được phê duyệt, ma trận allow/deny đủ chi tiết, runner ở đúng vị trí, bằng chứng phân biệt rõ kết quả quan sát với lỗi môi trường, cùng release gate xử lý nghiêm những vi phạm quan trọng. Khi được tích hợp vào quy trình thay đổi mạng, kiểm thử hồi quy giúp phát hiện sớm cấu hình mở quyền sai, mất phân đoạn hoặc suy giảm giám sát trước khi chúng trở thành sự cố vận hành.
+Automating network security regression testing converts network security requirements into **repeatable, data-evidenced invariants**. Success rests on approved baselines, granular allow/deny matrices, properly placed runners, evidence separating policy enforcement from environment failures, and release gates enforcing critical rules. Integrated into network change workflows, regression testing catches misconfigured permissions, broken segmentation, and lost monitoring early—before they escalate into operational incidents.

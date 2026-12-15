@@ -1,54 +1,54 @@
-# Location signal: tín hiệu vị trí trong Risk-based access và vòng đời danh tính IAM
+# Location Signals: Location Signals in Risk-based Access and the IAM Identity Lifecycle
 
-> **Chương: Risk-based access.** **Location signal** là dữ liệu hoặc bằng chứng giúp hệ thống ước lượng **người dùng, thiết bị, phiên hoặc workload đang kết nối từ đâu**, ở độ tin cậy nào, tại thời điểm nào, nhằm đánh giá rủi ro truy cập. Nguồn vị trí có thể gồm IP/GeoIP, vùng mạng doanh nghiệp, VPN egress, proxy, Wi-Fi, vị trí hệ điều hành cung cấp, tín hiệu di động, khu vực cloud region hoặc dữ liệu chứng thực tại cổng mạng. **Vị trí là tín hiệu ngữ cảnh, không tự chứng minh danh tính, ý định hoặc sự an toàn.** Trong IAM Identity Lifecycle, vị trí được kết hợp với Joiner–Mover–Leaver, IdP/SSO, MFA, SCIM, RBAC/ABAC/PBAC, quyền đặc quyền, danh tính máy và kiểm toán để hạn chế truy cập tồn dư mà không gây khóa nhầm người dùng hợp lệ.
+> **Chapter: Risk-based access.** A **location signal** is data or evidence helping a system estimate **where a user, device, session, or workload is connecting from**, at what confidence level, and at what point in time, in order to assess access risk. Location sources may include IP/GeoIP, corporate network zones, VPN egress, proxies, Wi-Fi, OS-provided location, cellular signals, cloud regions, or verified access at network gateways. **Location is a contextual signal; it does not prove identity, intent, or safety on its own.** In the IAM Identity Lifecycle, location works alongside Joiner–Mover–Leaver, IdP/SSO, MFA, SCIM, RBAC/ABAC/PBAC, privileged access, machine identities, and auditing to reduce residual access without locking out legitimate users.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa location signal và phân biệt **vị trí ước lượng từ IP**, **vị trí thiết bị**, **vùng mạng**, **địa điểm công việc được khai báo** và **context của resource**.
-2. Hiểu những yếu tố **nguồn phát, độ chính xác, confidence, freshness, khả năng giả mạo, tính đại diện và tình trạng thiếu dữ liệu** của tín hiệu vị trí.
-3. Giải thích vì sao **VPN, proxy, NAT, mobile carrier, remote desktop, cloud egress, IPv6, CGNAT và mạng chuyển vùng** có thể làm địa điểm suy đoán khác vị trí vật lý của User.
-4. Thiết kế **known/trusted locations, geofencing, unfamiliar-location, impossible travel** và kết hợp tín hiệu trong risk-based access mà không coi địa điểm là yếu tố xác thực duy nhất.
-5. Chuyển kết quả rủi ro thành hành động thích hợp: **allow, step-up MFA, hạn chế scope, reauthenticate, chặn, điều tra**, có xử lý trường hợp location unknown.
-6. Tích hợp location vào **IdP conditional access, SSO, OAuth/OIDC/SAML, RBAC/ABAC/PBAC, PAM/JIT**, và đánh giá quyền tại Resource Server.
-7. Xử lý **Joiner–Mover–Leaver, contractor, remote work, travel, thiết bị mất kiểm soát, workload identities**, không để phiên/token cũ bỏ qua chính sách mới.
-8. Áp dụng **data minimization, privacy, retention, accuracy testing, auditing và false-positive review** cho dữ liệu vị trí có thể nhạy cảm.
-9. Xây dựng policy/pseudocode, luồng dữ liệu, ma trận kiểm thử, bài tập thực tế và tiêu chí xác minh enforcement.
+1. Define location signals and distinguish **IP-estimated location**, **device location**, **network zone**, **declared work location**, and **resource context**.
+2. Understand **provenance, accuracy, confidence, freshness, spoofability, representativeness, and missingness** of location signals.
+3. Explain why **VPNs, proxies, NAT, mobile carriers, remote desktops, cloud egress, IPv6, CGNAT, and roaming networks** can make inferred locations differ from a user's physical location.
+4. Design **known/trusted locations, geofencing, unfamiliar-location, and impossible travel** rules and combine signals in risk-based access without treating location as a sole authentication factor.
+5. Translate risk outcomes into appropriate actions: **allow, step-up MFA, scope restriction, reauthenticate, block, investigate**, including handling unknown locations.
+6. Integrate location into **IdP conditional access, SSO, OAuth/OIDC/SAML, RBAC/ABAC/PBAC, PAM/JIT**, and authorization at Resource Servers.
+7. Handle **Joiner–Mover–Leaver, contractors, remote work, travel, lost-control devices, and workload identities** so stale sessions/tokens cannot bypass new policies.
+8. Apply **data minimization, privacy, retention, accuracy testing, auditing, and false-positive review** for potentially sensitive location data.
+9. Build policies/pseudocode, data flows, test matrices, practical scenarios, and enforcement verification criteria.
 
-## 1. Vì sao location signal quan trọng?
+## 1. Why do location signals matter?
 
-Giả sử Lan thường đăng nhập Finance Portal bằng laptop công ty từ một mạng doanh nghiệp ở Việt Nam. Một lần đăng nhập mới có địa chỉ IP được cơ sở GeoIP nhận diện là ở quốc gia khác, sử dụng thiết bị chưa được đăng ký và yêu cầu xuất dữ liệu nhạy cảm.
+Suppose Lan usually signs into Finance Portal on a corporate laptop from a corporate network in Vietnam. A new login attempt arrives from an IP mapped by a GeoIP database to another country, from an unregistered device, requesting export of sensitive data.
 
-Không nên suy ngay rằng tài khoản bị đánh cắp: Lan có thể đang đi công tác, dùng VPN, proxy của doanh nghiệp hoặc mạng di động có egress ở nơi khác. Tuy nhiên, việc có **nhiều tín hiệu bất thường đồng thời** có thể làm tăng rủi ro và cần xác thực bổ sung.
+Do not immediately infer account theft: Lan may be traveling for business, using a VPN, corporate proxy, or a mobile network whose egress lies elsewhere. However, **multiple simultaneous anomaly signals** can elevate risk and warrant extra verification.
 
-Một chính sách hợp lý có thể:
+A sensible policy might:
 
-1. Ghi nhận nguồn IP, ASN, proxy/VPN classification, thời điểm và độ tin cậy của việc định vị.
-2. Đánh giá trạng thái **human identity, device registration, MFA assurance, role, resource sensitivity**.
-3. So sánh vị trí kết nối hiện tại với lịch sử đáng tin, nhưng xem đó là **tín hiệu thống kê**, không là bằng chứng gian lận.
-4. Với đăng nhập thông thường: yêu cầu step-up MFA hoặc device proof, nếu chính sách yêu cầu.
-5. Với thao tác xuất dữ liệu rủi ro cao: chặn hoặc giới hạn đến khi có xác minh đáng tin.
-6. Ghi audit lý do quyết định, signal confidence và đường khôi phục cho User hợp lệ.
+1. Record source IP, ASN, proxy/VPN classification, timestamp, and geolocation confidence.
+2. Evaluate **human identity, device registration, MFA assurance, role, and resource sensitivity**.
+3. Compare current connection location against trusted history, treating it as a **statistical signal**, not proof of fraud.
+4. For standard sign-ins: prompt step-up MFA or device proof if required by policy.
+5. For high-risk data exports: block or restrict until trustworthy verification is completed.
+6. Audit decision rationale, signal confidence, and recovery paths for legitimate users.
 
-**Điểm cần nhớ:** location có thể giúp phát hiện anomaly, nhưng quyết định Permit/Deny vẫn phải dựa trên **đủ điều kiện danh tính, quyền hạn, ngữ cảnh, chính sách và cơ chế thực thi hiện hành**.
+**Key takeaway:** location helps spot anomalies, yet Permit/Deny decisions must still rest on **identity eligibility, permissions, context, policy, and active enforcement mechanisms**.
 
-## 2. Location signal không phải “người dùng đang đứng ở đâu”
+## 2. Location signals are not "where the user is standing"
 
-Có nhiều khái niệm được gọi chung là “vị trí” nhưng có ngữ nghĩa khác nhau:
+Several distinct concepts are lumped under "location" despite different semantics:
 
-| Loại | Ví dụ | Điều nó thể hiện |
-| --- | --- | --- |
-| **Connection geolocation** | GeoIP suy ra IP tại cổng đăng nhập thuộc thành phố/quốc gia A. | Vị trí ước lượng của **địa chỉ mạng được nhìn thấy**, không chắc là vị trí người. |
-| **Device location** | Tọa độ do OS cung cấp khi User cho phép. | Vị trí thiết bị theo công nghệ và quyền truy cập, có độ chính xác thay đổi. |
-| **Network zone** | Truy cập qua VPN egress, office network hoặc private gateway đã xác minh. | Một quan hệ với hạ tầng mạng được quản trị, không mặc nhiên người ở văn phòng. |
-| **Declared work location** | HR ghi nhân viên thuộc chi nhánh Hà Nội. | Địa điểm công việc/đăng ký, **không chứng minh vị trí hiện tại**. |
-| **Service region** | Workload đang chạy tại cloud region theo resource metadata. | Vùng triển khai tài nguyên hoặc máy chủ, không phải vị trí con người. |
-| **Resource jurisdiction** | Dữ liệu chỉ được xử lý trong khu vực đã quy định. | Ràng buộc tài nguyên/pháp lý, có thể khác client GeoIP. |
-| **Session historical location** | Một lần login tuần trước có GeoIP khác. | Lịch sử quan sát, có độ trễ và có thể sai. |
-| **Physical facility proof** | Thẻ ra vào, cổng onsite hoặc xác nhận presence có kiểm soát. | Một bằng chứng hiện diện riêng với thời hạn/độ tin cậy cụ thể, không thay authentication. |
+| Type | Example | What it actually indicates |
+|---|---|---|
+| **Connection geolocation** | GeoIP infers login gateway IP belongs to city/country A. | Estimated location of **the observed network address**, not necessarily the human. |
+| **Device location** | Coordinates supplied by OS when permitted by User. | Device position per technology and permissions, with varying accuracy. |
+| **Network zone** | Access via corporate VPN egress, office network, or verified private gateway. | Relationship to managed network infrastructure; does not mean person is in the office. |
+| **Declared work location** | HR lists employee under Hanoi branch. | Registered/assigned work site, **does not prove current physical presence**. |
+| **Service region** | Workload runs in a cloud region per resource metadata. | Deployment region of resource or server, not a human's location. |
+| **Resource jurisdiction** | Data must only be processed within a designated area. | Resource/legal constraint, which may differ from client GeoIP. |
+| **Session historical location** | A login last week showed a different GeoIP. | Historical observation, subject to lag and error. |
+| **Physical facility proof** | Access badge, onsite turnstile, or controlled presence verification. | Separate presence evidence with defined validity/trust; does not replace authentication. |
 
-### Ví dụ khác biệt
+### Example of divergence
 
 ~~~text
 Employee HR workLocation: Ho Chi Minh City
@@ -64,87 +64,87 @@ Conclusion:
     Resource region != user location
 ~~~
 
-Chỉ nhìn GeoIP egress rồi kết luận Lan “đang ở Singapore” là **không có cơ sở chắc chắn**. Địa điểm quan sát phải được gắn **nguồn, loại tín hiệu và độ tin cậy**.
+Seeing GeoIP egress and concluding Lan "is in Singapore" **lacks solid basis**. Observed locations must carry **source, signal type, and confidence**.
 
-## 3. Các nguồn location signal và đặc tính
+## 3. Location signal sources and characteristics
 
-| Nguồn | Dữ liệu điển hình | Điểm mạnh | Hạn chế/rủi ro |
-| --- | --- | --- | --- |
-| **Public IP + GeoIP** | Quốc gia, vùng, thành phố ước lượng, ISP/ASN. | Phổ biến ở login gateway, không đòi GPS của User. | VPN, proxy, NAT, mobile carrier, dữ liệu GeoIP lỗi thời; độ chính xác không đồng đều. |
-| **ASN/IP intelligence** | Tên mạng, hosting/provider, loại egress, nguy cơ proxy. | Phân biệt mạng tiêu dùng và datacenter, hỗ trợ risk scoring. | ASN không khẳng định actor xấu; classification có false positives. |
-| **Corporate network zones** | CIDR egress được quản lý, gateway ID, tunnel identity. | Có thể xác minh đường đi qua hạ tầng do tổ chức quản trị. | Egress location không chứng minh device hoặc User sạch; split tunnel làm khác biệt. |
-| **Device OS location API** | Tọa độ, độ chính xác, observation timestamp. | Có thể gần vị trí thiết bị hơn GeoIP. | Quyền riêng tư, permission, spoofing/mock location, thiết bị bị chiếm quyền. |
-| **Wi-Fi positioning** | Wi-Fi access point, SSID/BSSID hoặc vị trí suy đoán. | Tốt trong một số môi trường trong nhà. | Có thể giả mạo thông tin client; vị trí AP database thay đổi; PII. |
-| **Cellular/network mobility** | Cell/network area, roaming info. | Có thể hữu ích với thiết bị di động. | Độ chính xác thay đổi, carrier routing/roaming, quyền truy cập dữ liệu hạn chế. |
-| **GPS/GNSS** | Lat/long và accuracy estimate từ thiết bị. | Có thể có độ chính xác cao ngoài trời. | Indoor failure, spoofing, privacy, không mặc nhiên được browser/IdP tin. |
-| **Facility access system** | Thẻ vào cổng, khu vực site và timestamp. | Bằng chứng riêng về tương tác ở cơ sở. | Badge sharing/tailgating, không chứng minh người đang giữ phiên remote. |
-| **Cloud control plane** | Region, VPC, workload identity, host metadata. | Hữu ích cho workload/resource placement. | Cloud region có thể khác egress IP; metadata không chứng minh nguồn kết nối của User. |
-| **Endpoint management/attestation** | Device identity, posture, enrollment, location nếu được cấp phép. | Liên kết trusted device context. | Một thiết bị managed vẫn có thể bị compromise; location permission/freshness thay đổi. |
+| Source | Typical data | Strengths | Limitations/risks |
+|---|---|---|---|
+| **Public IP + GeoIP** | Estimated country, region, city, ISP/ASN. | Ubiquitous at login gateways; needs no user GPS. | VPN, proxy, NAT, mobile carriers, stale GeoIP data; uneven accuracy. |
+| **ASN/IP intelligence** | Network name, hosting/provider, egress type, proxy risk. | Separates consumer vs datacenter networks; aids risk scoring. | ASN does not confirm bad actor; classification has false positives. |
+| **Corporate network zones** | Managed egress CIDRs, gateway ID, tunnel identity. | Verifies path through organization-managed infrastructure. | Egress location does not prove clean device or user; split tunneling skews results. |
+| **Device OS location API** | Coordinates, accuracy, observation timestamp. | Closer to device position than GeoIP. | Privacy, permissions, spoofing/mock locations, compromised devices. |
+| **Wi-Fi positioning** | Wi-Fi access point, SSID/BSSID, or inferred position. | Useful in some indoor environments. | Client data spoofable; AP location databases drift; PII. |
+| **Cellular/network mobility** | Cell/network area, roaming info. | Helpful for mobile devices. | Variable accuracy, carrier routing/roaming, limited data access. |
+| **GPS/GNSS** | Lat/long and accuracy estimate from device. | High outdoor accuracy possible. | Indoor failure, spoofing, privacy, not implicitly trusted by browsers/IdP. |
+| **Facility access system** | Gate badge, site zone, and timestamp. | Separate evidence of physical facility interaction. | Badge sharing/tailgating; does not prove who holds the remote session. |
+| **Cloud control plane** | Region, VPC, workload identity, host metadata. | Useful for workload/resource placement. | Cloud region may differ from egress IP; metadata does not prove user origin. |
+| **Endpoint management/attestation** | Device identity, posture, enrollment, location if authorized. | Ties into trusted device context. | Managed devices can still be compromised; location permission/freshness vary. |
 
-### Không có nguồn nào là “chứng cứ tuyệt đối”
+### No single source is "absolute proof"
 
-GPS thường có thể chính xác về tọa độ thiết bị **khi dữ liệu thật và mới**, nhưng ứng dụng độc hại hoặc client bị kiểm soát có thể khai vị trí giả. GeoIP có thể hữu ích ở cấp quốc gia nhưng không chính xác tới đường phố. Office egress chỉ nói luồng mạng đi qua địa chỉ mạng nào. **Rủi ro truy cập cần nhiều nguồn độc lập và dữ liệu có provenance**, không đặt niềm tin tuyệt đối vào một trường location.
+GPS can accurately locate a device **when genuine and fresh**, yet malicious apps or controlled clients can report fake coordinates. GeoIP helps at country level yet fails at street level. Office egress only tells which network address carried the flow. **Access risk requires multiple independent sources and provenance-tracked data**, never blind trust in one location field.
 
-### IP, ASN và location là những dữ liệu khác nhau
+### IP, ASN, and location are distinct data items
 
-- **Public IP:** địa chỉ cổng quan sát được ở tầng mạng; có thể thay đổi liên tục.
-- **ASN/ISP:** mạng sở hữu/định tuyến IP; không phải địa chỉ người dùng.
-- **GeoIP:** bản ánh xạ IP → khu vực ước lượng, tùy nhà cung cấp và thời gian.
-- **Reputation:** tín hiệu về hành vi đáng nghi của IP hoặc mạng, không phải địa điểm.
-- **Proxy/VPN detection:** phỏng đoán đường trung gian; VPN hợp pháp không phải hành vi gian lận.
+- **Public IP:** network-layer gateway address observed; changes frequently.
+- **ASN/ISP:** network owning/routing the IP; not the user's address.
+- **GeoIP:** mapping IP → estimated region, varying by provider and time.
+- **Reputation:** signal regarding suspicious behavior of an IP or network, not location.
+- **Proxy/VPN detection:** inference of intermediary paths; legitimate VPNs are not fraud.
 
-Nếu một login từ datacenter ASN được đánh risk cao, phải nêu rõ **rủi ro do network classification**, không biến điều đó thành khẳng định người dùng có mặt vật lý trong datacenter.
+If a login from a datacenter ASN is rated high risk, state **risk due to network classification**, rather than claiming the user is physically sitting inside a datacenter.
 
-## 4. Các giới hạn của GeoIP và mạng trung gian
+## 4. Limitations of GeoIP and intermediary networks
 
-### 4.1. VPN và enterprise proxy
+### 4.1. VPNs and enterprise proxies
 
-Một người làm việc tại nhà có thể bật corporate VPN với egress ở quốc gia khác. Hàng nghìn nhân viên cùng xuất hiện từ một public IP. Việc **IP trùng nhau** không chứng minh cùng thiết bị/người; **IP ở xa** cũng không chứng minh người đang ở đó.
+Someone working from home may turn on a corporate VPN exiting in another country. Thousands of employees appear behind a single public IP. **Matching IPs** does not prove same device/person; **distant IPs** do not prove the person is there.
 
-### 4.2. NAT, CGNAT và mobile carriers
+### 4.2. NAT, CGNAT, and mobile carriers
 
-Carrier-grade NAT và hệ thống di động có thể dùng egress tập trung xa vị trí thực. Thiết bị chuyển giữa Wi-Fi và 4G/5G trong một session có thể khiến IP/GeoIP thay đổi nhanh mà không phải bị chiếm quyền.
+Carrier-grade NAT and mobile infrastructure route through centralized egress far from physical devices. Switching between Wi-Fi and 4G/5G mid-session shifts IP/GeoIP rapidly without account takeover.
 
-### 4.3. IPv6 và IP rotation
+### 4.3. IPv6 and IP rotation
 
-Thiết bị có thể thay IPv6 privacy addresses hoặc sử dụng nhiều đường truyền đồng thời. So sánh IP như định danh thiết bị lâu dài gây false positives và có thể bỏ sót sessions dùng chung một mạng.
+Devices rotate IPv6 privacy addresses or run multiple links concurrently. Comparing IPs like permanent device IDs triggers false positives and misses sessions sharing one network.
 
-### 4.4. Remote desktop, VDI và browser isolation
+### 4.4. Remote desktop, VDI, and browser isolation
 
-Người dùng ngồi tại Việt Nam nhưng thao tác qua **VDI/browser remote** chạy tại một datacenter. Ứng dụng đích quan sát IP của VDI, không phải địa chỉ người dùng. Với policy cần phân biệt, phải có **trusted upstream context** chứ không suy từ GeoIP phía đích.
+A user sits in Vietnam while operating via **VDI/remote browser** hosted in a datacenter. Target apps observe the VDI's IP, not the user's address. Policies distinguishing these need **trusted upstream context**, not target-side GeoIP guesses.
 
-### 4.5. TOR, hosting proxy và anonymization
+### 4.5. Tor, hosting proxies, and anonymization
 
-Kết nối qua Tor hoặc proxy ẩn danh có thể tăng rủi ro ở một số tài nguyên, nhưng đây vẫn là **tín hiệu về đường kết nối**. Một nhân viên có nhu cầu bảo vệ riêng tư, nhà mạng hoặc công cụ công ty có thể tạo đặc điểm tương tự. Policy nên kết hợp **device assurance, authentication và hành động nhạy cảm**.
+Traffic via Tor or anonymizing proxies may raise risk on certain resources, yet remains a **connection-path signal**. Privacy-conscious employees, ISPs, or corporate tools can exhibit similar traits. Policies should combine **device assurance, authentication, and action sensitivity**.
 
-### 4.6. Tín hiệu vị trí giả từ client
+### 4.6. Forged client location signals
 
-Tọa độ do browser/mobile app gửi qua API có thể bị can thiệp hoặc giả lập nếu không có trust/attestation phù hợp. Một header tự thêm như “X-User-Location: office” **không phải bằng chứng có thẩm quyền**. Chỉ thành phần nhận từ kênh xác thực/trust đã định mới được cung cấp context quyết định.
+Coordinates submitted via browser/mobile APIs can be tampered with or mocked lacking proper trust/attestation. A self-added header like `X-User-Location: office` **is not authoritative evidence**. Only components over designated authenticated/trusted channels may supply decision context.
 
-## 5. Độ tin cậy: confidence, accuracy, freshness và provenance
+## 5. Reliability: confidence, accuracy, freshness, and provenance
 
-Không nên chỉ lưu một cột country. Mỗi signal cần metadata mô tả **cách hình thành, mức tin cậy và cửa sổ sử dụng**.
+Do not store just a `country` column. Every signal needs metadata describing **how it formed, confidence level, and usage window**.
 
-### Các trường nên có
+### Recommended fields
 
-| Thuộc tính | Ví dụ | Vì sao |
-| --- | --- | --- |
-| signalId | loc-sig-882 | Correlate và dedupe. |
-| subject/sessionRef | idp:sess-88 | Biết signal thuộc phiên nào. |
-| observedEntity | network-egress / device / workload | Tránh gọi kết quả egress là vị trí người. |
-| sourceType/sourceId | GEOIP_PROVIDER / OS_LOCATION / CORPORATE_GATEWAY | Provenance và khả năng kiểm toán. |
-| observedAt | 2026-12-01T09:00+07:00 | Thời điểm nguồn ghi nhận. |
-| receivedAt | 2026-12-01T09:00:02+07:00 | Độ trễ ingest. |
-| locationGranularity | COUNTRY / REGION / CITY / COORDINATE | Độ chi tiết mà policy có thể dùng. |
-| accuracyRadius | 2000m, nếu nguồn cung cấp | Không dùng thành tọa độ chính xác tuyệt đối. |
-| confidence | HIGH/MEDIUM/LOW hoặc điểm có hiệu chuẩn | Mức độ tin cậy theo phương pháp cụ thể. |
-| freshnessLimit | 5 phút cho signal runtime, ví dụ | Tránh dùng vị trí cũ để Permit dài hạn. |
-| ip/ASN metadata | reference đã bảo vệ | Phân tích mạng, không log quá mức. |
-| proxy/vpn classification | CORP_EGRESS / ANON_PROXY / UNKNOWN | Ngăn phân loại nhầm địa lý vật lý. |
-| integrity/source verification | GATEWAY_SIGNED / CLIENT_UNVERIFIED | Chỉ rõ khả năng chống spoof. |
-| policy/context version | location-risk-v4 | Tái dựng quyết định. |
+| Attribute | Example | Why |
+|---|---|---|
+| signalId | loc-sig-882 | Correlate and dedupe. |
+| subject/sessionRef | idp:sess-88 | Know which session owns the signal. |
+| observedEntity | network-egress / device / workload | Avoid calling egress results the human's location. |
+| sourceType/sourceId | GEOIP_PROVIDER / OS_LOCATION / CORPORATE_GATEWAY | Provenance and auditability. |
+| observedAt | 2026-12-01T09:00+07:00 | When the source observed it. |
+| receivedAt | 2026-12-01T09:00:02+07:00 | Ingest latency. |
+| locationGranularity | COUNTRY / REGION / CITY / COORDINATE | Precision usable by policy. |
+| accuracyRadius | 2000m, if provided | Avoid treating as exact pinpoints. |
+| confidence | HIGH/MEDIUM/LOW or calibrated score | Certainty per specific method. |
+| freshnessLimit | 5 minutes for runtime signal, example | Avoid reusing stale locations for long Permits. |
+| ip/ASN metadata | protected reference | Network analysis without over-logging. |
+| proxy/vpn classification | CORP_EGRESS / ANON_PROXY / UNKNOWN | Prevent physical-geography misclassification. |
+| integrity/source verification | GATEWAY_SIGNED / CLIENT_UNVERIFIED | Clarifies spoof resistance. |
+| policy/context version | location-risk-v4 | Reconstruct decisions. |
 
-### JSON mẫu: tín hiệu quan sát từ kết nối
+### Sample JSON: connection observation signal
 
 ~~~json
 {
@@ -169,13 +169,13 @@ Không nên chỉ lưu một cột country. Mỗi signal cần metadata mô tả
 }
 ~~~
 
-Đây là **schema minh họa**, không phải chuẩn SCIM/OIDC. Không cần ghi IP đầy đủ hoặc tọa độ thô trong mọi event; có thể lưu reference bảo vệ riêng nếu thật sự cần điều tra.
+This is an **illustrative schema**, not a SCIM/OIDC standard. Full IPs or raw coordinates need not be logged in every event; separately protected references may be stored if truly needed for investigations.
 
-### Confidence không tự là xác suất chính xác
+### Confidence is not exact probability
 
-Một vendor trả “confidence 95” không chắc có nghĩa **95% xác suất người ở địa chỉ đó**. Cần hiểu định nghĩa thống kê, phạm vi mẫu và đánh giá hiệu chuẩn (calibration). Không cộng/trừ điểm từ nhiều vendor như các đại lượng độc lập nếu chúng dùng cùng một nguồn GeoIP.
+A vendor returning "confidence 95" does not guarantee **95% probability the person is at that address**. Understand statistical definitions, sample scope, and calibration. Do not add/subtract scores from multiple vendors as independent quantities if they share the same underlying GeoIP source.
 
-### Freshness và TTL
+### Freshness and TTL
 
 ~~~text
 Location observed: 09:00
@@ -187,58 +187,58 @@ Stale does NOT imply attacker is definitely remote.
 It means the available evidence cannot establish current context.
 ~~~
 
-Với session dài, location tại **đăng nhập ban đầu** không đại diện cho vị trí ở mọi thời điểm sau đó. Phải định nghĩa **khi nào re-evaluate** và ngữ nghĩa khi context không còn đủ mới.
+For long-lived sessions, location at **initial login** does not represent location at every later moment. Define **when to re-evaluate** and semantics when context becomes stale.
 
-## 6. Network zones và known/trusted locations
+## 6. Network zones and known/trusted locations
 
-Nhiều tổ chức định nghĩa **named locations** hoặc **trusted network zones** trong IdP/conditional access bằng CIDR, địa chỉ egress, ASN và vùng địa lý. Những khái niệm này không đồng nghĩa “địa điểm này an toàn về mọi mặt”.
+Organizations often define **named locations** or **trusted network zones** in IdP/conditional access using CIDRs, egress addresses, ASNs, and regions. These concepts do not mean "this place is safe in every respect."
 
-| Khái niệm | Cách định nghĩa minh họa | Điều nó chứng minh/không chứng minh |
-| --- | --- | --- |
-| **Known location** | IP/region User từng truy cập hợp lệ. | Là mẫu lịch sử; không chứng minh phiên mới là User thật. |
-| **Named location** | CIDR/ASN/country group do admin khai báo. | Là tập quy tắc nhận diện, không mặc nhiên đáng tin. |
-| **Trusted corporate egress** | Gateway enterprise có identity, route và ownership được xác minh. | Có quan hệ với hạ tầng công ty; không bảo đảm endpoint không bị chiếm. |
-| **Allowed countries** | Danh sách quốc gia được phép theo policy nghiệp vụ. | Điều kiện truy cập, không phải bằng chứng compliance pháp lý tuyệt đối. |
-| **Restricted network zone** | Tor exit/datacenter hoặc egress bị chặn cho admin. | Một đặc điểm đường kết nối, cần đánh giá ngoại lệ. |
-| **On-prem facility** | Network segment tại cơ sở với kiểm soát vật lý. | Chứng minh truy cập qua segment; có thể vẫn là VPN hoặc compromised host. |
-| **Cloud region constraint** | Chỉ workload tại vùng được phép. | Metadata deployment, không chứng minh data processing ở mọi đường. |
+| Concept | Illustrative definition | What it proves/does not prove |
+|---|---|---|
+| **Known location** | IP/region User previously accessed legitimately. | Historical pattern; does not prove new session is legitimate User. |
+| **Named location** | CIDR/ASN/country group declared by admins. | Identification rule set; not inherently trustworthy. |
+| **Trusted corporate egress** | Enterprise gateway with verified identity, routing, and ownership. | Associated with company infrastructure; does not guarantee uncompromised endpoints. |
+| **Allowed countries** | Business-policy country allowlist. | Access condition, not proof of strict legal compliance. |
+| **Restricted network zone** | Tor exit/datacenter or egress blocked for admins. | Connection path characteristic; requires exception evaluation. |
+| **On-prem facility** | Physical site network segment with physical controls. | Proves traffic via segment; could still be VPN or compromised host. |
+| **Cloud region constraint** | Workloads only in approved regions. | Deployment metadata; does not prove all data processing paths. |
 
-### Vòng đời named locations
+### Named locations lifecycle
 
-Một trusted CIDR bị doanh nghiệp ngừng sử dụng và cấp lại cho bên khác có thể khiến **người lạ được xem là trusted** nếu danh sách không được cập nhật. Do đó cần:
+A trusted CIDR retired by the business and reassigned to another party can make **strangers look trusted** if lists go un-updated. Required:
 
-1. Resource/network owner của mỗi CIDR/zone.
-2. Source authoritative cho ownership/ASN/IP ranges.
-3. Ngày tạo, review, expiry hoặc refresh.
-4. Change approval với SoD khi zone được dùng để giảm yêu cầu MFA.
-5. Audit trước/sau, policy impact và kết quả rollout.
-6. Phát hiện stale CIDR, thay đổi ISP/cloud egress.
-7. Negative test khi egress không còn thuộc tổ chức.
+1. Resource/network owner for each CIDR/zone.
+2. Authoritative source for ownership/ASN/IP ranges.
+3. Creation, review, expiry, or refresh dates.
+4. Change approval with SoD when zones relax MFA requirements.
+5. Before/after audits, policy impact, and rollout verification.
+6. Detection of stale CIDRs and ISP/cloud egress shifts.
+7. Negative tests once egress no longer belongs to the organization.
 
-**Trusted location không bao giờ nên được dùng như “bỏ toàn bộ xác thực và authorization”**. Đặc biệt privileged access vẫn cần identity, role, device và nhiều control khác.
+**Trusted locations must never mean "skip all authentication and authorization"**. Privileged access especially still requires identity, role, device, and additional controls.
 
-## 7. Vị trí so với mức rủi ro của hành động và tài nguyên
+## 7. Location relative to action and resource risk
 
-Một login từ vị trí mới và một lệnh xóa backup production là hai chuyện khác nhau. Location signal nên tác động theo **risk tier của resource/action**:
+A login from a new location and a command deleting production backups are two different things. Location signals should scale with the **risk tier of the resource/action**:
 
-| Yêu cầu | Tín hiệu | Quyết định minh họa |
-| --- | --- | --- |
-| Đọc tài liệu nội bộ ít nhạy cảm | GeoIP khác lần trước, trusted device + MFA còn hợp lệ | Có thể Permit kèm monitor hoặc step-up theo policy. |
-| Xem payroll/PII | Device unknown + unusual location | Yêu cầu step-up và managed device hoặc Deny theo rủi ro. |
-| Finance export lớn | Proxy ẩn danh + login mới + chưa được step-up | Có thể Deny action và trigger investigation. |
-| Production admin role | Lạ network + không có PAM/JIT activation | Deny privileged action dù vị trí không bị chặn. |
-| Service-to-service internal API | Workload identity còn đúng nhưng egress xuất hiện ngoài VPC expected | Kiểm tra workload trust, egress policy và khả năng compromise. |
-| DR/break-glass restoration | Corporate VPN mất, recovery path từ egress mới | Xét emergency policy riêng có custody/incident/TTL, không tự mở toàn quyền. |
+| Request | Signal | Illustrative decision |
+|---|---|---|
+| Read low-sensitivity internal doc | GeoIP differs from last time, trusted device + valid MFA | May Permit with monitoring or step-up per policy. |
+| View payroll/PII | Unknown device + unusual location | Require step-up and managed device, or Deny by risk. |
+| Large Finance export | Anonymous proxy + fresh login + not stepped-up | May Deny action and trigger investigation. |
+| Production admin role | Unfamiliar network + no PAM/JIT activation | Deny privileged action even if location isn't blocked. |
+| Service-to-service internal API | Valid workload identity, yet egress appears outside expected VPC | Check workload trust, egress policy, and possible compromise. |
+| DR/break-glass restoration | Corporate VPN down, recovery path from new egress | Evaluate dedicated emergency policy with custody/incident/TTL; never auto-open all rights. |
 
-### Sự kiện “địa điểm lạ” không tự xóa quyền
+### "Unfamiliar location" does not erase permissions
 
-Một nhân viên còn ACTIVE, role FinanceReader hợp lệ có thể cần xác minh bổ sung khi đi công tác. **Location risk decision** không tự thay đổi entitlement bền vững; nó có thể chặn hoặc yêu cầu xác thực lại một phiên. Ngược lại, một User đã Leaver không được Permit chỉ vì đang ở office CIDR đáng tin.
+An ACTIVE employee with valid `FinanceReader` role may need extra verification while traveling. **Location risk decisions** do not alter durable entitlements; they may block or re-verify a session. Conversely, a Leaver User must not be Permitted simply for sitting on a trusted office CIDR.
 
-### Least privilege theo ngữ cảnh
+### Contextual least privilege
 
-Nếu location confidence thấp, tổ chức có thể chọn **chế độ hạn chế** thay vì quyết định toàn bộ: chỉ đọc thông tin ít nhạy cảm, không xuất dữ liệu, không dùng production admin. Cần bảo đảm Resource Server thật sự cưỡng chế **action/resource scope**, không chỉ ẩn nút trong UI.
+When location confidence is low, organizations can choose **restricted modes** over all-or-nothing decisions: read-only low-sensitivity data, no exports, no production admin. Ensure Resource Servers actually enforce **action/resource scope**, not just hiding UI buttons.
 
-## 8. Mô hình risk-based access: từ signal đến quyết định
+## 8. Risk-based access model: from signal to decision
 
 ~~~mermaid
 flowchart TD
@@ -262,42 +262,42 @@ flowchart TD
     J --> K
 ~~~
 
-### Bốn nguyên tắc
+### Four principles
 
-1. **Xác thực trước:** location không là danh tính; phải có trusted principal.
-2. **Ủy quyền độc lập:** role, tenant, action, resource và JML không bị thay bởi country match.
-3. **Ngữ cảnh đủ mới:** biết provenance/confidence/freshness, không dùng cached GeoIP cũ như sự thật hiện tại.
-4. **Cưỡng chế đúng nơi:** IdP login decisions hữu ích nhưng API cần bảo vệ action sensitive khi session/token cũ còn tồn tại.
+1. **Authenticate first:** location is not identity; a trusted principal is required.
+2. **Authorize independently:** role, tenant, action, resource, and JML are never replaced by country matches.
+3. **Fresh context:** know provenance/confidence/freshness; never treat stale cached GeoIP as current truth.
+4. **Enforce at the right place:** IdP login decisions help, yet APIs must guard sensitive actions while old sessions/tokens persist.
 
-### Điểm kiểm soát
+### Control points
 
-- **Policy Administration Point (PAP):** quản lý rule và version, owner/approval.
-- **Policy Information Point (PIP):** cung cấp tín hiệu location, identity, device, HR và resource từ nguồn có thẩm quyền.
-- **Policy Decision Point (PDP):** đánh giá policy, risk và nghĩa vụ.
-- **Policy Enforcement Point (PEP):** gateway, IdP hoặc Resource Server áp Allow/Deny/step-up.
+- **Policy Administration Point (PAP):** manages rules, versions, owners/approvals.
+- **Policy Information Point (PIP):** supplies location, identity, device, HR, and resource signals from authoritative sources.
+- **Policy Decision Point (PDP):** evaluates policies, risk, and obligations.
+- **Policy Enforcement Point (PEP):** gateway, IdP, or Resource Server enforcing Allow/Deny/step-up.
 
-Các tên điểm chính sách là cách mô hình hóa kiến trúc, không có nghĩa mọi sản phẩm triển khai bốn dịch vụ tách rời.
+These policy point names are architectural modeling concepts and do not mean every product deploys four separate services.
 
-## 9. “Unfamiliar location” và khái niệm quen thuộc theo lịch sử
+## 9. "Unfamiliar location" and historical familiarity
 
-Một địa điểm có thể được xem là **unfamiliar** khi nó không phù hợp mẫu đăng nhập trước đó của một principal. Điều này khác với **restricted location** do policy quản trị, và khác với vị trí **thực sự nguy hiểm**.
+A location may be considered **unfamiliar** when it diverges from a principal's previous login patterns. This differs from an admin-governed **restricted location** and from a **genuinely dangerous** location.
 
-### Khi xây dựng baseline
+### When building baselines
 
-- Nên chỉ học từ **các phiên đăng nhập đã được xác minh đáng tin**, không tự coi mọi login success là nguồn sạch.
-- Có thể tách profile **human identity, device, client, tenant, corporate egress**.
-- Phân biệt **địa chỉ egress VPN quen thuộc** với **physical location**.
-- Tránh học quá mức một IP duy nhất vì mobile device thường đổi IP.
-- Có giai đoạn warm-up với người mới, chuyển văn phòng hoặc thay ISP.
-- Đánh dấu những phiên bị xác nhận compromise để không dùng chúng củng cố baseline.
-- Có khả năng reset/rebuild baseline khi account recovery, rehire hoặc device reassignment.
-- Không tạo profile vị trí chi tiết hơn nhu cầu bảo mật.
+- Learn only from **verified trustworthy sign-ins**; do not treat every successful login as clean.
+- Separate profiles across **human identity, device, client, tenant, and corporate egress**.
+- Distinguish **familiar VPN egress addresses** from **physical locations**.
+- Avoid overfitting to a single IP since mobile devices change IPs often.
+- Include warm-up phases for new hires, office relocations, or ISP swaps.
+- Exclude confirmed-compromised sessions so they do not reinforce baselines.
+- Support resetting/rebuilding baselines upon account recovery, rehire, or device reassignment.
+- Do not build location profiles more granular than security requires.
 
-### Học baseline có thể bị “poisoning”
+### Baseline learning can be "poisoned"
 
-Nếu attacker đã chiếm credential và đăng nhập một số lần, hệ thống tự học địa điểm attacker là “familiar” có thể làm giảm cảnh báo những lần sau. Cần baseline **có nguồn sạch, xác thực mạnh, cửa sổ và quy tắc chấp nhận có kiểm soát**; không sử dụng tất cả event như ground truth.
+If an attacker steals credentials and logs in several times, a self-learning baseline treating the attacker's location as "familiar" can suppress future alerts. Require **clean sources, strong authentication, bounded windows, and controlled acceptance rules**; never treat all events as ground truth.
 
-### Ví dụ địa điểm mới là hợp lệ
+### Example of a legitimate new location
 
 ~~~text
 Identity: Lan, ACTIVE
@@ -314,27 +314,27 @@ Potential decision:
     do not create broad exception for report.export automatically.
 ~~~
 
-**Thông tin chuyến công tác** có thể là một tín hiệu bổ trợ nếu thực sự có nguồn được phép và xác minh phù hợp; nó không tự chứng minh người đang đăng nhập là Lan.
+**Business travel information** can be a supporting signal if obtained from an authorized, properly verified source; it does not by itself prove the person logging in is Lan.
 
-### Rủi ro dùng lịch sử địa điểm
+### Risks of using location history
 
-Người mới tuyển, người đi công tác thường xuyên, nhân viên trực từ xa, người thay đổi nơi ở hoặc dùng dịch vụ truy cập mạng cho privacy có thể bị cảnh báo cao hơn. Phải đo **false-positive rates theo kịch bản**, có recovery flow và không tự rút ra kết luận về cá nhân từ location anomaly.
+New hires, frequent travelers, remote on-call staff, employees relocating, or users of privacy tools may trigger elevated alerts. Measure **false-positive rates per scenario**, provide recovery flows, and never draw personal conclusions from location anomalies.
 
-## 10. Impossible travel: phát hiện chuyển địa điểm bất thường
+## 10. Impossible travel: detecting anomalous location shifts
 
-**Impossible travel** thường là quy tắc cảnh báo khi **hai sự kiện xác thực** của cùng một identity có vị trí ước lượng cách xa nhau trong khoảng thời gian mà việc di chuyển vật lý được xem là khó hợp lý. Đây là **heuristic**, không phải chứng cứ tự động rằng account đã bị compromise.
+**Impossible travel** is typically an alert rule triggered when **two authentication events** for the same identity have estimated locations separated too far in too short a time for plausible human physical travel. It is a **heuristic**, not automatic proof of account compromise.
 
-### Công thức minh họa
+### Illustrative formula
 
-Với hai vị trí đã được xác định đủ tin cậy:
+Given two sufficiently reliable locations:
 
 \[
 v_{\mathrm{estimated}} = \frac{d(\mathrm{loc}_1,\mathrm{loc}_2)}{\Delta t}
 \]
 
-Trong đó \(d\) là khoảng cách ước lượng (thường theo đường chim bay), còn \(\Delta t\) là chênh lệch thời điểm giữa hai quan sát. Nếu một hoặc cả hai vị trí là GeoIP **network egress**, giá trị không phải vận tốc vật lý thật của người dùng.
+Where \(d\) is estimated distance (often great-circle) and \(\Delta t\) is elapsed time between observations. If either or both locations are GeoIP **network egress**, the result is not the user's true physical velocity.
 
-### Ví dụ
+### Example
 
 ~~~text
 Login 1: 09:00, IP GeoIP = Country A
@@ -355,46 +355,46 @@ Investigate:
     token replay or credential theft?
 ~~~
 
-### Những nguồn false positive
+### Sources of false positives
 
-| Nguyên nhân | Cơ chế làm sai |
-| --- | --- |
-| Corporate VPN chuyển egress | Session từ cùng device nhưng IP public ở hai nước. |
-| GeoIP database sai/lỗi thời | Cùng IP bị ánh xạ sang khu vực khác nhau ở các thời điểm. |
-| Mobile carrier routing | Thiết bị ở một nơi nhưng mạng dùng egress xa. |
-| Browser/remote desktop | App quan sát địa điểm máy từ xa, không phải người dùng. |
-| Multi-device login | User có thể sử dụng hai thiết bị ở hai nơi (ví dụ máy để ở nhà) hoặc một session bị chia sẻ; cần xác minh. |
-| Clock skew/delayed events | Timestamp bị lệch hoặc log đến muộn khiến tính vận tốc sai. |
-| Proxy/hosting provider | IP location là endpoint trung gian. |
-| Account sharing hợp lệ theo sản phẩm | Một service account hoặc kiosk dùng chung nhưng không nên áp heuristic per-human. |
+| Cause | How it distorts results |
+|---|---|
+| Corporate VPN egress shift | Session from same device, public IPs in two countries. |
+| Outdated/wrong GeoIP database | Same IP mapped to different regions over time. |
+| Mobile carrier routing | Device in one place while network exits far away. |
+| Browser/remote desktop | App observes remote machine's location, not the human's. |
+| Multi-device login | User operates two devices in two places (e.g., machine left at home) or shared session; verify. |
+| Clock skew/delayed events | Drifted timestamps or late logs skew velocity calculations. |
+| Proxy/hosting provider | IP location reflects intermediary endpoint. |
+| Product-permitted account sharing | Shared service account or kiosk where per-human heuristics don't fit. |
 
-### Heuristic hữu ích khi kết hợp tín hiệu
+### Heuristic gains value when combined with signals
 
-Một possible impossible-travel event có thể đáng điều tra hơn nếu đồng thời:
+An impossible-travel candidate warrants closer investigation when accompanied by:
 
-- Xuất hiện **device mới, authentication method yếu hoặc MFA fatigue**.
-- Có **token replay/reuse** hay phiên hoạt động cùng lúc trên thiết bị không liên quan.
-- User chưa có **trusted corporate VPN** giải thích việc đổi egress.
-- Có hành động nhạy cảm như cấp admin, xuất dữ liệu hoặc thay recovery factors.
-- Có evidence từ **independent source** về tài khoản bị compromise.
+- **New device, weak authentication method, or MFA fatigue**.
+- **Token replay/reuse** or concurrent sessions on unrelated devices.
+- User has no **trusted corporate VPN** explaining the egress switch.
+- Sensitive actions like admin grants, data exports, or recovery factor edits.
+- Evidence from an **independent source** of account compromise.
 
-Không dùng một threshold vận tốc cố định được bịa như “mọi giá trị hơn X km/h đều là hacker” mà không hiệu chuẩn bằng dữ liệu doanh nghiệp và loại nguồn.
+Never enforce a made-up fixed speed threshold like "anything over X km/h is a hacker" without calibrating against enterprise data and source types.
 
-## 11. Geofencing và country-based access restrictions
+## 11. Geofencing and country-based access restrictions
 
-**Geofencing** áp quy tắc dựa trên việc một signal thuộc hoặc không thuộc một **vùng địa lý được định nghĩa**. Trong IAM, geofence thường dùng IP country/geolocation hoặc GPS/OS location; hai kiểu cần khác nhau về mức độ đảm bảo.
+**Geofencing** applies rules based on whether a signal falls inside or outside a **defined geographic zone**. In IAM, geofences typically use IP country/geolocation or GPS/OS location; the two differ sharply in assurance level.
 
-### Ví dụ chính sách
+### Policy examples
 
-| Tài nguyên | Ràng buộc | Lưu ý |
-| --- | --- | --- |
-| Internal finance dashboard | Đăng nhập từ network zones định nghĩa; ngoài zone cần MFA. | Zone là network identity; không là địa chỉ vật lý. |
-| Customer PII export | Phải có entitlement, managed device và thỏa policy địa lý/rủi ro. | Không chỉ cần country allowlist. |
-| Production console | Chỉ admin JIT/PAM và mạng/quy trình được chấp thuận. | Bảo vệ direct session ngoài IdP. |
-| Regional data workflow | Workload chỉ chạy/định tuyến trong cloud region được duyệt. | Cần kiểm data location, storage/replication; client IP không đủ. |
-| Support portal cho người đi công tác | Location lạ → step-up hoặc temporary policy exception. | Có recovery, không auto-block vĩnh viễn chỉ vì đi xa. |
+| Resource | Constraint | Notes |
+|---|---|---|
+| Internal finance dashboard | Login from defined network zones; outside zone requires MFA. | Zone is network identity, not physical address. |
+| Customer PII export | Requires entitlement, managed device, and geo/risk policy compliance. | Country allowlist alone is insufficient. |
+| Production console | Admin JIT/PAM only on approved networks/workflows. | Protect direct sessions outside IdP. |
+| Regional data workflow | Workload runs/routes solely in approved cloud regions. | Verify data location, storage/replication; client IP isn't enough. |
+| Support portal for travelers | Unfamiliar location → step-up or temporary policy exception. | Provide recovery; do not permanently auto-block for traveling. |
 
-### Hai lỗi logic
+### Two logical errors
 
 ~~~text
 Wrong:
@@ -407,33 +407,33 @@ Wrong:
         signal accuracy, business policy or available recovery.
 ~~~
 
-Đúng hơn là đánh giá country/zone **cùng với quyền, authentication, device, action, subject và độ tin cậy của nguồn**. Nếu có **hard geographic/legal restriction**, phải mô tả nguồn thực thi và cơ chế kiểm chứng đủ cho nghĩa vụ cụ thể, không giả định GeoIP đủ chứng minh yêu cầu lưu trữ/chuyển dữ liệu.
+Better: evaluate country/zone **alongside permissions, authentication, device, action, subject, and source reliability**. If a **hard geographic/legal restriction** applies, specify enforcement sources and verification mechanisms adequate for that obligation, never assuming GeoIP proves data storage/transfer rules.
 
-### Boundary và sai số
+### Boundaries and margin of error
 
-Tọa độ gần biên giới, thành phố lân cận hoặc IP của provider có thể được định vị sai. Nếu policy là “bên trong bán kính 100 m”, cần **accuracy radius, timestamp, phương thức xác minh**; phép so sánh tọa độ thuần túy không thể bảo đảm boundary chính xác khi sai số lớn hơn khoảng cách tới mép vùng.
+Coordinates near borders, neighboring cities, or ISP nodes can mislocate. If a policy says "within 100 m radius," require **accuracy radius, timestamp, and verification method**; raw coordinate comparisons cannot ensure strict boundaries when error exceeds distance to the edge.
 
-### Data residency không bằng GeoIP restriction
+### Data residency is not GeoIP restriction
 
-Quy định dữ liệu ở region A có thể liên quan nơi **lưu trữ, xử lý, truy xuất và truyền**. Chỉ chặn login từ GeoIP quốc gia B **không tự bảo đảm** dữ liệu chỉ được xử lý trong region A. Cần kiểm soát kiến trúc cloud/storage, dữ liệu sao chép và policy pháp lý phù hợp.
+Rules requiring data in Region A concern where data is **stored, processed, accessed, and transmitted**. Blocking logins from Country B's GeoIP **does not guarantee** data is processed solely in Region A. Cloud/storage architecture controls, replication, and legal compliance are required.
 
-## 12. Risk scoring: gộp tín hiệu mà không double-count
+## 12. Risk scoring: combining signals without double-counting
 
-Location thường là **một feature** trong quyết định adaptive access. Nó có thể được tính thành điểm rủi ro theo rule hoặc mô hình, nhưng cần giải thích nguồn và tránh suy diễn.
+Location is usually **one feature** in adaptive access decisions. It can contribute to a rule- or model-based risk score, but source provenance must be explainable and free of unwarranted inferences.
 
-### Những feature ví dụ
+### Example features
 
-| Feature | Đóng góp hợp lý | Cần dè chừng |
-| --- | --- | --- |
-| Unfamiliar GeoIP | Tăng nhu cầu xác minh. | GeoIP đã bị VPN/remote egress che. |
-| Trusted corporate gateway | Có thể giảm nghi vấn về mạng. | Không thay chứng cứ danh tính/thiết bị. |
-| Tor/anonymizer classification | Có thể tăng risk cho app nhạy cảm. | False positive; privacy use hợp lệ. |
-| Device posture fail | Có thể tăng risk mạnh. | Không phải tín hiệu location; tránh gộp lẫn nguyên nhân. |
-| New device + new location | Có thể ưu tiên step-up/incident detection. | Hai feature có thể tương quan do User mới đổi máy/đi công tác. |
-| High-risk action | Yêu cầu assurance cao hơn. | Không nên được giảm rủi ro chỉ vì IP ở văn phòng. |
-| Token replay/compromise alert | Có thể buộc deny/containment. | Có thể cần xử lý độc lập với score. |
+| Feature | Sensible contribution | Watch out for |
+|---|---|---|
+| Unfamiliar GeoIP | Raises need for verification. | GeoIP masked by VPN/remote egress. |
+| Trusted corporate gateway | May reduce network suspicion. | Does not replace identity/device proof. |
+| Tor/anonymizer classification | May raise risk for sensitive apps. | False positives; legitimate privacy usage. |
+| Device posture fail | Can sharply elevate risk. | Not a location signal; avoid conflating causes. |
+| New device + new location | May prioritize step-up/incident detection. | Correlated features when User swaps machines/travels. |
+| High-risk action | Requires higher assurance threshold. | Should not be lowered solely due to office IP. |
+| Token replay/compromise alert | May force deny/containment. | May require handling independent of score. |
 
-### Pseudo score để giải thích tư duy
+### Pseudo-score to illustrate thinking
 
 ~~~text
 baseRisk = 0
@@ -451,33 +451,33 @@ finalDecision =
            risk, assurance, signalQuality)
 ~~~
 
-Các số ở đây **hoàn toàn minh họa**, không là ngưỡng khuyến nghị cho production. Việc dùng score thật đòi **calibration, backtesting, monitoring false positives/false negatives, change control và risk acceptance**. Không cộng cùng một nguyên nhân hai lần, ví dụ “datacenter IP” và “VPN IP” đều suy từ một provider classification.
+Numbers here are **purely illustrative**, not recommended production thresholds. Real scoring requires **calibration, backtesting, monitoring false positives/false negatives, change control, and risk acceptance**. Never count the same root cause twice—such as scoring "datacenter IP" and "VPN IP" separately when both derive from one provider tag.
 
-### Ngưỡng nên đi cùng hành động
+### Thresholds must pair with actions
 
-| Kết quả đánh giá | Phản ứng minh họa |
-| --- | --- |
-| **Low risk, đủ quyền** | Permit theo scope hiện hành, có audit thông thường. |
-| **Medium risk** | Yêu cầu MFA step-up, device revalidation hoặc monitor. |
-| **High risk** | Deny sensitive action, revoke/đóng phiên theo policy, mở case điều tra. |
-| **Signal unknown** | Dùng fail-safe/step-up theo risk tier; không mặc định country trusted. |
-| **Mandatory veto** | Deny bất kể location/score: Leaver, credential bị revoke, tenant mismatch... |
+| Evaluation outcome | Illustrative response |
+|---|---|
+| **Low risk, sufficient rights** | Permit within current scope, with standard auditing. |
+| **Medium risk** | Require MFA step-up, device revalidation, or monitoring. |
+| **High risk** | Deny sensitive action, revoke/close session per policy, open investigation case. |
+| **Signal unknown** | Apply fail-safe/step-up by risk tier; do not default to trusted country. |
+| **Mandatory veto** | Deny regardless of location/score: Leaver, revoked credential, tenant mismatch... |
 
-**Risk score không được lấn át hard deny.** Người đã rời công ty không được đăng nhập vì “IP ở văn phòng” và Service không được vượt tenant chỉ vì “network trusted”.
+**Risk scores must never override hard denies.** Departed employees cannot sign in because of "office IP," and services cannot cross tenants just because of "trusted network."
 
-## 13. Tín hiệu thiếu: unknown, denied permission và unavailable provider
+## 13. Missing signals: unknown, denied permission, and unavailable providers
 
-Trong nhiều trường hợp location không thể thu thập:
+In many situations location cannot be collected:
 
-- User từ chối quyền GPS/location API; không thể coi đó là bằng chứng họ ở vùng cấm.
-- Browser/headless client không hỗ trợ device location.
-- GeoIP provider lỗi hoặc không có ánh xạ đáng tin cho IP mới.
-- User đi qua relay/proxy khiến vị trí vật lý không quan sát được.
-- MDM/EDR đang offline, posture/location stale.
-- IdP hoặc PIP lỗi, policy evaluation không nhận được feature bắt buộc.
-- Workload server không có GPS; client location vốn không áp dụng cho loại principal này.
+- User declines GPS/location API permission; cannot treat that as proof they are in a banned zone.
+- Browser/headless client lacks device location support.
+- GeoIP provider fails or has no reliable mapping for a new IP.
+- User routes via relay/proxy hiding physical position.
+- MDM/EDR is offline, leaving posture/location stale.
+- IdP or PIP errors prevent policy evaluation from receiving required features.
+- Workload servers have no GPS; client location simply does not apply to this principal type.
 
-### Quy tắc ba trạng thái
+### Three-state rule
 
 ~~~text
 locationSignalState =
@@ -490,35 +490,35 @@ NEVER:
     UNKNOWN == CONFIRMED_HIGH_RISK_COUNTRY
 ~~~
 
-Nếu một application chỉ Permit với **verified office gateway**, unknown phải không đạt điều kiện đó. Nếu một app dùng **geo anomaly để yêu cầu step-up**, unknown có thể dẫn tới step-up chứ không cần đánh dấu user compromised.
+If an application Permits only via a **verified office gateway**, unknown fails that check. If an app uses **geo anomaly to trigger step-up**, unknown can trigger step-up rather than labeling the user compromised.
 
-### Fail-safe theo resource tier
+### Fail-safe by resource tier
 
-| Kịch bản | Ví dụ phản ứng |
-| --- | --- |
-| Login vào ứng dụng ít nhạy cảm, GeoIP provider timeout | Có thể cho phép khi identity/device/MFA đủ mạnh, log unknown, theo risk acceptance. |
-| API xuất dữ liệu nhạy cảm yêu cầu verified location | Không Permit nếu không đủ chứng cứ; có thể offer remediation/step-up. |
-| Resource yêu cầu geo restriction bắt buộc | Deny hoặc fallback hợp lệ đã được thiết kế, không fail-open. |
-| Emergency recovery khi network chính lỗi | Dùng emergency path có authority/custody/incident audit riêng. |
-| Workload trong private network không có public IP | Dùng trusted VPC/cluster attestation/trust context thay GeoIP. |
+| Scenario | Example response |
+|---|---|
+| Login to low-sensitivity app, GeoIP provider timeout | May allow if identity/device/MFA are strong; log unknown per risk acceptance. |
+| Sensitive export API requiring verified location | Do not Permit without sufficient evidence; offer remediation/step-up if possible. |
+| Resource enforcing mandatory geo restriction | Deny or use pre-designed valid fallback; never fail-open. |
+| Emergency recovery when primary network fails | Use dedicated emergency path with authority/custody/incident audit. |
+| Workload in private network lacking public IP | Use trusted VPC/cluster attestation/trust context instead of GeoIP. |
 
-**Không biến thiếu tín hiệu vị trí thành sự kiện xác thực thành công.** Trong risk-based access, cần hiển thị rõ **điều kiện nào được thỏa, điều kiện nào không kiểm được và boundary thực thi**.
+**Never turn a missing location signal into a successful verification event.** Risk-based access must clearly surface **which conditions passed, which could not be checked, and enforcement boundaries**.
 
-## 14. Step-up MFA và Continuous/Adaptive Access
+## 14. Step-up MFA and Continuous/Adaptive Access
 
-Một hành động phổ biến khi location bất thường là **step-up authentication**: yêu cầu người dùng thực hiện bước xác thực mạnh hơn trước khi dùng hành động nhạy cảm.
+A common response to unusual locations is **step-up authentication**: requiring stronger proof before sensitive actions.
 
-### Những bước có thể dùng
+### Steps to apply
 
-1. Phân loại resource/action yêu cầu assurance nào.
-2. Kiểm tra session hiện có được xác thực bằng phương thức gì và authTime.
-3. Thu thập location signal và signal quality ở thời điểm có yêu cầu.
-4. Nếu risk vượt ngưỡng, phát **challenge step-up** được ràng buộc với đúng session, client, tenant, action hoặc scope.
-5. Xác minh challenge thực sự đạt mức assurance cần (ưu tiên cơ chế chống phishing khi chính sách phù hợp).
-6. Chỉ cấp quyền trong **thời gian và phạm vi đã duyệt**, không nâng toàn bộ sessions của User.
-7. Re-evaluate khi risk/role/location/thiết bị thay đổi đáng kể hoặc session hết hạn theo policy.
+1. Classify which assurance a resource/action requires.
+2. Check how the existing session authenticated and its `authTime`.
+3. Collect location signal and signal quality at request time.
+4. If risk exceeds threshold, issue a **step-up challenge** bound to the exact session, client, tenant, action, or scope.
+5. Verify the challenge actually reaches required assurance (preferring phishing-resistant methods where policy fits).
+6. Grant access only for the **approved duration and scope**, without elevating all of the User's sessions.
+7. Re-evaluate when risk/role/location/device shifts markedly or the session expires per policy.
 
-### MFA không đồng nghĩa Permit
+### MFA does not equal Permit
 
 ~~~text
 Location anomaly -> user successfully completes MFA
@@ -532,55 +532,55 @@ Still check:
     mandatory geo/legal restrictions?
 ~~~
 
-MFA xác minh người dùng ở một mức bảo đảm, không cấp role cho họ. Một User không có ProductionAdmin vẫn không được production.deploy sau khi pass MFA.
+MFA verifies the user at an assurance level; it grants no roles. A User lacking `ProductionAdmin` still cannot run `production.deploy` after passing MFA.
 
-### Continuous access không có nghĩa mọi request đều gọi GPS
+### Continuous access does not mean calling GPS on every request
 
-Re-evaluate theo rủi ro và nguồn có khả năng thực thi; có thể là mỗi request API nhạy cảm, mỗi lần phát token mới, lúc session renewal hoặc khi nhận event location/device thay đổi. Việc thu GPS liên tục có **chi phí, pin, privacy và độ tin cậy**; không phải mọi hệ thống làm được hoặc cần.
+Re-evaluate according to risk and enforceable points: on sensitive API requests, new token issuance, session renewal, or upon receiving location/device change events. Continuous GPS polling carries **cost, battery, privacy, and reliability** trade-offs; not every system can or should do it.
 
-### Chú ý token và phiên cũ
+### Beware stale tokens and sessions
 
-Khi location risk tăng sau login, các access token tự chứa hoặc app sessions đã phát có thể vẫn được chấp nhận tới expiry nếu API không có **revocation/introspection/current-policy enforcement**. IdP đánh risk cao tại lần login tiếp theo chưa chắc ngắt quyền đang dùng.
+When location risk rises post-login, self-contained access tokens or issued app sessions may stay valid until expiry if the API lacks **revocation/introspection/current-policy enforcement**. An IdP flagging high risk at the next login does not automatically cut active access.
 
-## 15. IdP, SSO, OAuth/OIDC và SAML khi dùng Location signal
+## 15. IdP, SSO, OAuth/OIDC, and SAML with Location signals
 
 ### IdP conditional access
 
-IdP có thể đánh giá **country/ASN/named network, device compliance, authentication assurance, user/group và risk** khi login hoặc token issuance. Cần hiểu chính xác nhà cung cấp hỗ trợ những điểm re-evaluation nào.
+An IdP can evaluate **country/ASN/named network, device compliance, authentication assurance, user/group, and risk** at login or token issuance. Know precisely which re-evaluation points the vendor supports.
 
 ### OIDC/OAuth
 
-- OIDC giúp xác thực User và liên kết session/client, nhưng **location claim không mặc nhiên là một chuẩn bắt buộc** trong ID token.
-- OAuth access token có **audience, scope, expiry**; Resource Server phải đánh giá quyền theo resource.
-- Nếu policy ở IdP chỉ xét login, token sau đó vẫn có thể được API chấp nhận khi người dùng đã đổi mạng.
-- Một claim vị trí trong token có thể **stale** vì được snapshot tại issuance; không nên coi như vị trí runtime nếu không có cơ chế cập nhật.
-- Revoking refresh token có thể chặn lấy token mới, nhưng chưa chắc chặn access token cũ còn hạn.
-- Các capability như token introspection, session revocation hoặc event-driven policy updates có thể giảm cửa sổ quyền tồn dư theo khả năng triển khai.
+- OIDC authenticates Users and binds sessions/clients, yet **location claims are not a mandatory standard** inside ID tokens.
+- OAuth access tokens carry **audience, scope, expiry**; Resource Servers must enforce resource-level authorization.
+- If IdP policy runs only at login, APIs may still accept tokens after the user switches networks.
+- A location claim inside a token can be **stale** because it was snapshotted at issuance; do not treat it as runtime location without an update mechanism.
+- Revoking a refresh token blocks getting new tokens, yet may not block unexpired access tokens.
+- Capabilities like token introspection, session revocation, or event-driven policy updates shrink residual access windows depending on deployment.
 
 ### SAML
 
-SAML SP có thể tạo **local session** sau khi IdP xác thực; vị trí lúc login không tự được đánh giá lại tại mỗi action. Nếu cần hạn chế tài nguyên sensitive theo location hiện hành, SP hoặc API cần **policy enforcement riêng** hoặc cơ chế refresh/authentication phù hợp. Single Logout không đảm bảo mọi local session kết thúc trong mọi trường hợp.
+A SAML SP may create a **local session** after IdP authentication; login-time location is not automatically re-evaluated on every action. If sensitive resources require current-location checks, the SP or API needs **dedicated policy enforcement** or appropriate re-authentication. Single Logout does not guarantee all local sessions end in every case.
 
 ### SCIM
 
-SCIM đồng bộ User/Group/account lifecycle, **không là giao thức truyền vị trí runtime hay revoke mọi session mặc định**. Việc User chuyển department hoặc bị Leaver có thể dẫn tới Group/role revoke; location signal có thể là context tại điểm đăng nhập/API, nhưng không nên được “đóng băng” thành một Group static kiểu “đang ở nước X” mà thiếu TTL/version và consent/trust.
+SCIM synchronizes User/Group/account lifecycles; it **is not a protocol for transmitting runtime location or revoking all sessions by default**. Moving departments or Leaver events trigger Group/role revocations; location signals provide context at login/API points and must not be "frozen" into static Groups like "currently in Country X" lacking TTL/version and consent/trust.
 
-### Bảng phân vai
+### Role breakdown table
 
-| Lớp | Trách nhiệm với location | Hạn chế |
-| --- | --- | --- |
-| **IdP** | Login risk/conditional access/step-up. | Không luôn kiểm action trong RP đã đăng nhập. |
-| **SSO/RP** | Tạo app session, áp session-based policy. | Có thể dùng cached attributes/token. |
-| **Authorization Server** | Phát/revoke token và grants theo policy. | Không tự ép Resource Server reevaluate current location. |
-| **Resource Server/PEP** | Cưỡng chế action/resource scope và context mới khi cần. | Cần trusted location source, policy/latency. |
-| **SCIM/IGA** | Desired entitlements và JML provisioning. | Không mặc nhiên hỗ trợ geolocation runtime. |
-| **SIEM/IR** | Correlate risk anomalies và điều tra. | Detection không tự là preventive control. |
+| Layer | Responsibility for location | Limitations |
+|---|---|---|
+| **IdP** | Login risk/conditional access/step-up. | Does not always check actions inside already-logged-in RPs. |
+| **SSO/RP** | Creates app sessions, applies session-based policies. | May rely on cached attributes/tokens. |
+| **Authorization Server** | Issues/revokes tokens and grants per policy. | Cannot force Resource Servers to re-evaluate current location. |
+| **Resource Server/PEP** | Enforces action/resource scope and fresh context when needed. | Needs trusted location source, policy, and latency budget. |
+| **SCIM/IGA** | Desired entitlements and JML provisioning. | Does not natively support runtime geolocation. |
+| **SIEM/IR** | Correlates risk anomalies and investigates. | Detection is not automatically a preventive control. |
 
-## 16. RBAC/ABAC/PBAC: đặt location đúng vai trò
+## 16. RBAC/ABAC/PBAC: placing location in its proper role
 
-**RBAC** cho biết người hoặc service có vai trò nào. **ABAC** bổ sung thuộc tính subject, resource, action, environment và session. **PBAC** là cách quản trị/chạy các quy tắc đó theo policy có version và owner.
+**RBAC** defines which roles a person or service holds. **ABAC** adds attributes of subject, resource, action, environment, and session. **PBAC** governs/executes those rules under versioned, owned policies.
 
-### Ví dụ pseudo-policy
+### Pseudo-policy example
 
 ~~~text
 PERMIT report.export WHEN
@@ -603,31 +603,31 @@ ELSE:
     DENY_OR_STEP_UP_ACCORDING_TO_POLICY
 ~~~
 
-Đây là **pseudo-policy**, không phải cú pháp của một hệ thống cụ thể. Nếu một nguồn location không đáng tin/không áp dụng, không truyền “trusted country” từ header do client tự khai. Việc đọc và diễn giải dữ liệu vị trí phải được **chuẩn hóa theo source**.
+This is **pseudo-policy**, not syntax for a specific system. If a location source is untrusted/inapplicable, never pass "trusted country" from a self-asserted client header. Reading and interpreting location must be **standardized by source**.
 
-### DSoD và location
+### DSoD and location
 
-Một chính sách Dynamic Segregation of Duties có thể cấm hai thao tác xung đột trong cùng transaction/session, độc lập với địa điểm. Một User có cả role VendorEditor và PaymentReleaser không trở nên an toàn chỉ vì ở văn phòng. Location có thể bổ sung mức kiểm soát, nhưng **không giải quyết toxic combination**.
+A Dynamic Segregation of Duties policy may forbid two conflicting operations within the same transaction/session regardless of location. A User holding both `VendorEditor` and `PaymentReleaser` does not become safe just by sitting in the office. Location adds a layer of control, yet **never resolves toxic combinations**.
 
-### Resource owner và policy impact
+### Resource owners and policy impact
 
-Thay allowlist quốc gia hoặc giảm assurance trong named location có thể mở truy cập cho một tập lớn người dùng; đó là **access-affecting policy change** cần review, approval và audit, dù không đổi Group/role của từng người.
+Editing a country allowlist or relaxing assurance in a named location can open access for a huge set of users; that is an **access-affecting policy change** requiring review, approval, and audit, even though no individual Group/role changed.
 
-## 17. Identity lifecycle: Joiner và location context
+## 17. Identity lifecycle: Joiners and location context
 
-### Joiner không có location baseline
+### Joiners lack a location baseline
 
-Một người mới tuyển thường **chưa có lịch sử location**. Nếu hệ thống đánh “unknown location = high risk attacker”, User mới có thể bị lockout ngay ngày đầu. Chính sách onboarding nên:
+New hires typically **have no location history**. Marking "unknown location = high-risk attacker" can lock out new Users on day one. Onboarding policies should:
 
-1. Xác minh identity proofing, HR startAt và account mapping đúng person.
-2. Gán baseline **work location dự kiến** từ HR/contract dưới dạng thuộc tính nghiệp vụ, không dùng làm proof vị trí hiện tại.
-3. Enroll thiết bị và MFA theo chính sách, tránh chỉ tin IP office.
-4. Đặt login lần đầu hoặc thiết bị mới vào **step-up/verified enrollment flow** nếu cần.
-5. Chỉ mở business access từ startAt và role/entitlement hiệu lực.
-6. Lấy một số observation trusted để bắt đầu baseline mà không biến mọi nơi login lần đầu thành “trusted forever”.
-7. Ghi audit signal quality, policy version, kết quả challenge.
+1. Verify identity proofing, HR `startAt`, and correct person-to-account mapping.
+2. Assign expected **work location** from HR/contracts as a business attribute, not proof of current physical location.
+3. Enroll devices and MFA per policy rather than trusting office IPs alone.
+4. Route first logins or new devices through **step-up/verified enrollment flows** as needed.
+5. Open business access only from `startAt` with effective roles/entitlements.
+6. Capture initial trusted observations to seed baselines without turning every first-login location into "trusted forever."
+7. Audit signal quality, policy version, and challenge outcomes.
 
-### Pre-provisioning không cho phép truy cập trước hiệu lực
+### Pre-provisioning does not grant early access
 
 ~~~text
 HR startAt: 2026-12-01 09:00
@@ -643,48 +643,48 @@ After startAt:
     require correct role, device assurance, location risk checks
 ~~~
 
-Office IP không thay thế lifecycle guard. Nếu Joiner bị hủy mà task IdP vẫn retry, location “trusted” không được làm sống lại quyền đã bị thu hồi.
+Office IP never replaces lifecycle guards. If a Joiner is canceled while an IdP task retries, a "trusted" location must not resurrect revoked rights.
 
-## 18. Mover: thay địa điểm công việc và thay quyền nghiệp vụ
+## 18. Mover: changing work location and business permissions
 
-**Mover** có thể là chuyển bộ phận, đổi quốc gia công tác, chuyển văn phòng, thay manager/tenant hoặc đổi vai trò. Không phải mọi Mover đều thay vị trí hiện tại; cần tách **HR workLocation change** khỏi **live location signal**.
+A **Mover** may switch departments, countries, offices, managers/tenants, or roles. Not every Mover changes physical location; separate **HR workLocation change** from **live location signals**.
 
-### Tình huống chuyển văn phòng
+### Office relocation scenario
 
-Lan từ bộ phận Finance tại Việt Nam sang Support tại Singapore:
+Lan moves from Finance in Vietnam to Support in Singapore:
 
-| Thuộc tính | Trước Mover | Sau Mover mong muốn | Điều cần lưu |
-| --- | --- | --- | --- |
-| HR workLocation | Việt Nam | Singapore | HR sourceVersion/effectiveAt. |
-| Department | Finance | Support | Thu hồi quyền Finance cũ. |
-| IdP Group | FinanceExporters | SupportReaders | SCIM/IdP readback, quyền thực tế. |
-| Named location policy | Quen office VN | Office SG có thể hợp lệ | Policy version và expected network egress mới. |
-| Login anomaly baseline | Quen truy cập VN | Cần warm-up/đánh giá lại | Không coi mọi login từ SG là compromise. |
-| Finance RP session | JWT chứa role Finance cũ | Không được finance.export | Session/token revocation hoặc runtime authorization. |
-| Device trust | Laptop đã enroll | Có thể giữ hoặc thay theo ownership | Device posture và tenant policy mới. |
+| Attribute | Before Mover | Desired after Mover | What to store |
+|---|---|---|---|
+| HR workLocation | Vietnam | Singapore | HR sourceVersion/effectiveAt. |
+| Department | Finance | Support | Revoke old Finance permissions. |
+| IdP Group | FinanceExporters | SupportReaders | SCIM/IdP readback, effective rights. |
+| Named location policy | Familiar VN office | SG office may become valid | Policy version and new expected network egress. |
+| Login anomaly baseline | Familiar VN access | Needs warm-up/re-evaluation | Do not treat all SG logins as compromise. |
+| Finance RP session | JWT holds old Finance role | Must not allow `finance.export` | Session/token revocation or runtime authorization. |
+| Device trust | Enrolled laptop | Kept or swapped per ownership | Device posture and new tenant policy. |
 
-### Những điểm cần tránh
+### Pitfalls to avoid
 
-1. **Không đổi allowlist account** trước khi kiểm authority, role và tenant mới.
-2. Không lấy việc workLocation chuyển Singapore làm bằng chứng User đã ở Singapore.
-3. Không giữ **FinanceExporter** chỉ vì Lan vẫn login từ mạng Finance cũ.
-4. Không dùng baseline location cũ để phủ quyết vĩnh viễn hoạt động công tác hợp lệ.
-5. Kiểm việc **policy phiên và resource** có nhận entitlement mới/Leaver-like removal đúng lúc.
-6. Theo dõi các exception location cũ: phải hết hạn/thu hồi nếu không còn cần.
+1. **Do not update account allowlists** before verifying authority, new role, and tenant.
+2. Do not treat `workLocation` changing to Singapore as proof the User is physically in Singapore.
+3. Do not keep `FinanceExporter` just because Lan still logs in from the old Finance network.
+4. Do not let old location baselines permanently veto legitimate business travel.
+5. Verify **session and resource policies** pick up new entitlements/Leaver-like removals on time.
+6. Track old location exceptions: they must expire/be revoked if no longer needed.
 
-### Location exception không tự kế thừa qua Mover
+### Location exceptions do not auto-inherit across Movers
 
-Một exception “Lan được đăng nhập Finance từ network khách hàng trong 14 ngày” có scope gắn với công việc Finance. Khi Lan chuyển Support, việc giữ exception như **đặc quyền phụ** có thể mở đường truy cập ngoài chính sách mới. Cần mô hình exception với **owner, entitlement, target resource, time bound, reason, approver và JML sourceVersion** để thu hồi có căn cứ.
+An exception allowing "Lan to sign into Finance from a client network for 14 days" is scoped to Finance work. When Lan moves to Support, retaining that exception as a **side privilege** opens out-of-policy paths. Model exceptions with **owner, entitlement, target resource, time bound, reason, approver, and JML sourceVersion** for grounded revocation.
 
-### Rủi ro SoD khi hai môi trường còn quyền
+### SoD risks while two environments retain permissions
 
-Mover có thể tạo thời gian chồng lấp role cũ và mới. Location không giải quyết được xung đột quyền: dù login từ office cũ hay mới, **tổ hợp capability** vẫn cần SoD enforcement theo resource/action. Nếu access rules gắn country, phải kiểm cả **direct grant, nested role, JWT claims và policy exceptions**.
+During a Mover, old and new roles may overlap. Location cannot resolve permission conflicts: whether logging in from the old or new office, **capability combinations** still need resource/action SoD enforcement. If access rules bind to countries, inspect **direct grants, nested roles, JWT claims, and policy exceptions**.
 
-## 19. Leaver và suspension: không để trusted location mở lại quyền
+## 19. Leaver and suspension: never let trusted locations reopen access
 
-**Leaver** là điều kiện phủ quyết truy cập theo thời điểm hiệu lực và policy tổ chức. Một corporate network không được làm thay đổi kết luận này.
+**Leaver** vetoes access per effective timestamp and organizational policy. A corporate network must never alter that conclusion.
 
-### Luồng xử lý
+### Processing flow
 
 ~~~mermaid
 flowchart TD
@@ -699,7 +699,7 @@ flowchart TD
     G -->|No within scope| I["Verified closure + audit"]
 ~~~
 
-### Leaver trước khi job location exception hoàn tất
+### Leaver before a location exception job completes
 
 ~~~text
 v21  Temporary country exception requested
@@ -712,31 +712,31 @@ Correct:
     no new exception/session/grant may be created after v23
 ~~~
 
-Không chỉ bỏ User khỏi Group mà cần thu hồi **location-based policy exceptions, trusted device access, IdP/SSO sessions, refresh tokens, app-local credentials và PAM activations** khi thuộc scope offboarding.
+Beyond removing the User from Groups, revoke **location-based policy exceptions, trusted device access, IdP/SSO sessions, refresh tokens, app-local credentials, and PAM activations** within offboarding scope.
 
 ### Suspension
 
-Trong một số tình huống, HR/IAM dùng trạng thái SUSPENDED cho đình chỉ tạm thời. Chính sách có thể giữ account để điều tra nhưng hạn chế access. Location signal **không thể chuyển SUSPENDED thành ACTIVE** chỉ vì User ở trụ sở; việc thay trạng thái phải đi qua nguồn có thẩm quyền.
+Sometimes HR/IAM uses `SUSPENDED` for temporary holds. Policies may keep the account for investigation while restricting access. Location signals **cannot flip SUSPENDED to ACTIVE** just because the User is at headquarters; state changes must come from an authoritative source.
 
 ### Rehire
 
-Khi nhân sự được tuyển lại, không tự kế thừa **country exceptions, trusted device list, historical session refresh grants hoặc risk baseline** chưa được kiểm duyệt từ lần làm việc trước. Có thể liên kết lại cùng stable person identity theo proofing, nhưng phải cấp access/exception theo role hiện hành và có audit.
+When personnel are rehired, do not automatically inherit unreviewed **country exceptions, trusted device lists, historical session refresh grants, or risk baselines** from previous employment. Re-link to the stable person identity post-proofing, then grant access/exceptions under current roles with auditing.
 
-## 20. Contractor, đối tác và truy cập xuyên quốc gia
+## 20. Contractors, partners, and cross-border access
 
-Nhà thầu và vendor thường truy cập từ mạng của đơn vị bên ngoài. Nếu một named location chỉ liệt kê office network của công ty, **mặc định chặn mọi nhà thầu** có thể làm gián đoạn quy trình đã được duyệt. Ngược lại, miễn toàn bộ geofencing cho partner có thể mở đường lạm dụng.
+Contractors and vendors typically connect from external networks. If named locations list only corporate office networks, **blocking all contractors by default** breaks approved workflows. Conversely, exempting partners from all geofencing invites abuse.
 
-### Các điều kiện nên xét
+### Factors to evaluate
 
-- Contractor identity có **internal sponsor, contract status và endAt**.
-- Partner IdP/federation có issuer/trust đủ mạnh và quy tắc account linking.
-- Resource scope/tenant được phê duyệt riêng; không cấp cross-tenant mặc định.
-- Thiết bị partner đáp ứng posture hoặc assurance đã được thỏa thuận và khả thi.
-- Kết nối qua **partner egress/VPN** được ghi là network context, không mặc định physical location.
-- Location exception có owner/expiry/action scope và cơ chế thu hồi khi hợp đồng kết thúc.
-- Có audit về source signal, decision, step-up và target enforcement.
+- Contractor identity has an **internal sponsor, contract status, and endAt**.
+- Partner IdP/federation has strong issuer/trust and clear account-linking rules.
+- Approved tenant/resource scope is explicit; never grant cross-tenant by default.
+- Partner devices meet agreed and feasible posture or assurance.
+- Traffic via **partner egress/VPN** is recorded as network context, not assumed physical location.
+- Location exceptions have owner/expiry/action scope and revoke upon contract end.
+- Auditing captures source signals, decisions, step-ups, and target enforcement.
 
-### Ví dụ vendor support
+### Vendor support example
 
 ~~~text
 Contractor identity: PARTNER-ID-88
@@ -753,50 +753,50 @@ Result:
     nor proves contractor is physically in Country X.
 ~~~
 
-Nếu một rule có tính ràng buộc pháp lý về **quốc gia xử lý dữ liệu**, cần chuyên môn pháp lý và kiểm soát dữ liệu tương ứng, không chỉ đánh giá GeoIP của partner.
+If a rule carries legally binding **data-processing country** obligations, involve legal expertise and matching data controls rather than relying on partner GeoIP alone.
 
-## 21. PAM/JIT và Emergency access: location không thay thẩm quyền
+## 21. PAM/JIT and Emergency access: location does not replace authority
 
-**Privileged access** thường đòi MFA mạnh, device trust, PAM/PIM/JIT activation, authorization theo resource và audit. Location signal có thể tăng/giảm rủi ro, nhưng không được tạo ngoại lệ đặc quyền ngầm.
+**Privileged access** typically demands strong MFA, device trust, PAM/PIM/JIT activation, resource authorization, and auditing. Location signals can raise/lower risk, yet must never create implicit privilege exceptions.
 
-### So sánh hai yêu cầu
+### Comparing two requests
 
-| Yêu cầu | Location signal | Các điều kiện không thể bỏ |
-| --- | --- | --- |
-| Admin đăng nhập production từ trusted VPN | Known corporate egress | Named human identity, PAM/JIT role, MFA, resource scope, SoD. |
-| Admin đăng nhập từ khách sạn đi công tác | Unfamiliar network | Step-up và phê duyệt theo risk policy, thiết bị quản lý, JIT. |
-| Admin đăng nhập từ anonymizer không xác minh | Network risk elevated | Có thể Deny/require alternate trusted path, không cấp quyền rộng. |
-| Break-glass vì IdP/VPN chính outage | Egress ngoài allowlist bình thường | Emergency trigger/necessity, custody, scope/TTL, independent authority/audit. |
-| Admin User đã Leaver | Bất kỳ location | Hard deny theo lifecycle, thu hồi sessions và credentials. |
+| Request | Location signal | Non-negotiable conditions |
+|---|---|---|
+| Admin logs into prod from trusted VPN | Known corporate egress | Named human identity, PAM/JIT role, MFA, resource scope, SoD. |
+| Admin logs in from hotel during travel | Unfamiliar network | Step-up and approval per risk policy, managed device, JIT. |
+| Admin logs in from unverified anonymizer | Elevated network risk | May Deny/require alternate trusted path; never grant broad access. |
+| Break-glass due to primary IdP/VPN outage | Egress outside normal allowlist | Emergency trigger/necessity, custody, scope/TTL, independent authority/audit. |
+| Leaver Admin User | Any location | Lifecycle hard deny; revoke sessions and credentials. |
 
-### Break-glass có thể cần đường không phụ thuộc trusted egress
+### Break-glass may need paths independent of trusted egress
 
-Nếu corporate VPN là thành phần bị lỗi, một policy kiểu “chỉ có corporate VPN mới mở admin” có thể khiến **không thể phục hồi IAM**. Tổ chức cần **emergency access path được chuẩn bị trước** với identity verification, credential custody, incident binding, least privilege và hậu kiểm. Không xử lý outage bằng cách đặt toàn bộ country/network = TRUSTED.
+If the corporate VPN itself fails, a policy saying "admin only from corporate VPN" can make **IAM recovery impossible**. Organizations need **pre-prepared emergency access paths** with identity verification, credential custody, incident binding, least privilege, and post-event review. Never handle an outage by marking all countries/networks TRUSTED.
 
-### Phiên PAM đã mở
+### Already-open PAM sessions
 
-Một privileged session có thể tồn tại sau khi location thay đổi (ví dụ admin chuyển từ VPN sang mạng khác). Policy phải nêu **tái đánh giá tại đâu**, có chặn session trực tiếp/SSH/cloud API được không, và phản ứng khi network signal thay đổi. **Đóng PAM broker** không tự ngắt mọi direct sessions ngoài broker.
+A privileged session may persist after location changes (e.g., admin drops off VPN onto another network). Policies must specify **where re-evaluation runs**, whether direct/SSH/cloud API sessions can be cut, and how network signal changes apply. **Closing the PAM broker** does not automatically kill direct sessions bypassing the broker.
 
-## 22. Machine identity và service-to-service location context
+## 22. Machine identities and service-to-service location context
 
-Đối với **service accounts, workloads, IoT, CI/CD agents và API clients**, từ “location” thường là **deployment region, network zone, VPC/subnet, cluster/namespace, gateway và attested host**, không phải vị trí một người.
+For **service accounts, workloads, IoT, CI/CD agents, and API clients**, "location" typically means **deployment region, network zone, VPC/subnet, cluster/namespace, gateway, and attested host**, rather than a person's whereabouts.
 
-### Điều kiện khác Human login
+### Differences from Human logins
 
-| Tiêu chí | Human session | Workload/service |
-| --- | --- | --- |
+| Criterion | Human session | Workload/service |
+|---|---|---|
 | Identity | PersonId, IdP subject, account. | Workload/service principal/instance ID. |
-| Authentication | MFA, SSO, passkey, session. | mTLS, workload federation, signed JWT, short-lived credential. |
+| Authentication | MFA, SSO, passkey, session. | mTLS, workload federation, signed JWT, short-lived credentials. |
 | Location | IP/GeoIP, device coordinates, network zone. | Cloud region, VPC, cluster, workload-origin trust. |
 | Ownership | HR/manager/resource owner. | Service owner, platform owner, application registry. |
 | Risk response | Step-up/reauth, device check, restrict action. | Revoke trust/token, isolate workload, require attested environment. |
-| Lifecycle | JML và contractor status. | Provision/rotate/redeploy/decommission, owner handoff. |
+| Lifecycle | JML and contractor status. | Provision/rotate/redeploy/decommission, owner handoff. |
 
-### Host/cloud egress có thể không phải workload origin
+### Host/cloud egress may not match workload origin
 
-Kubernetes workload trong private cluster có thể truy cập API thông qua **NAT gateway chung**; public IP biểu thị gateway, không phân biệt pod. Một container di chuyển node/region nhưng giữ workload identity; cần policy dựa trên **issuer/subject/audience, cluster identity, trusted attestation và resource scope**, không chỉ IP address.
+Kubernetes workloads inside a private cluster may call APIs via a **shared NAT gateway**; the public IP identifies the gateway, not individual pods. A container moves across nodes/regions while keeping its workload identity; policies must rest on **issuer/subject/audience, cluster identity, trusted attestation, and resource scope**, not IP addresses alone.
 
-### Workload rule mẫu
+### Sample workload rule
 
 ~~~text
 PERMIT backup.restore WHEN
@@ -810,21 +810,21 @@ PERMIT backup.restore WHEN
     AND emergencyOrChangeAuthorizationSatisfied
 ~~~
 
-Mã trên là pseudo-policy. Nếu workload chỉ được phép chạy trong VPC/region nhất định, cần **enforce trust và network boundary** tại cloud IAM/API/gateway, không suy từ nhãn region do client tự truyền.
+The snippet above is pseudo-policy. If a workload is allowed only in a specific VPC/region, **enforce trust and network boundaries** at cloud IAM/API/gateways, rather than inferring from client-supplied region labels.
 
-### Sự kiện host compromised
+### Compromised host event
 
-Nếu một node có quyền phát workload token bị chiếm quyền, GeoIP login “đúng region” không làm token an toàn. Phải đánh giá **key/token/trust, workload issuer, permissions, active sessions và khả năng tái phát hành token**, cô lập host và khôi phục trên môi trường tin cậy.
+If a node authorized to issue workload tokens is compromised, GeoIP logging "correct region" does not make its tokens safe. Evaluate **keys/tokens/trust, workload issuers, permissions, active sessions, and re-issuance exposure**, isolate the host, and rebuild on a trusted environment.
 
-### Owner rời tổ chức
+### Owner leaving the organization
 
-Leaver của service owner không tự nghĩa là workload production phải bị xóa. Cần **chuyển ownership, thu hồi quyền người, rotate shared secret bị biết, xem lại deployment region và network exceptions**; lưu audit.
+A service owner leaving does not automatically mean production workloads should be deleted. **Transfer ownership, revoke human access, rotate known shared secrets, and review deployment regions and network exceptions**; retain audit records.
 
-## 23. Location và thiết bị mất kiểm soát
+## 23. Location and lost-control devices
 
-Một thiết bị laptop bị mất có thể tiếp tục phát sinh login từ vị trí cũ hoặc mới. Location anomaly có thể giúp điều tra, nhưng **thiết bị đã LOST/COMPROMISED là tín hiệu độc lập và nghiêm trọng hơn** đối với các tài nguyên cần trusted device.
+A lost laptop may keep generating logins from old or new locations. Location anomalies aid investigations, yet **a LOST/COMPROMISED device is an independent and far graver signal** for resources requiring trusted devices.
 
-### Ví dụ
+### Example
 
 ~~~text
 User identity: Lan ACTIVE
@@ -843,109 +843,109 @@ Session B:
     -> evaluate risk/step-up within User entitlement
 ~~~
 
-Không lấy “IP quen thuộc” để bỏ qua tín hiệu **device compromise**; cũng không mặc định mọi thiết bị của Lan mất tin cậy chỉ vì location của một session bất thường.
+Never use "familiar IP" to waive a **device compromise** signal; nor assume all of Lan's devices are untrusted merely because one session shows an unusual location.
 
-### Remote wipe và session revocation
+### Remote wipe and session revocation
 
-Một lệnh remote wipe pending khi laptop offline không chặn được token đã sao chép. Cần **IdP session revocation, API checks, refresh token handling, device certificate/key revoke và app-local sessions** theo phạm vi. Khi điều tra, giữ riêng timestamp của signal vị trí, việc revoke và quyền còn sử dụng được.
+A pending remote wipe on an offline laptop cannot stop tokens already copied off it. Execute **IdP session revocation, API checks, refresh token handling, device certificate/key revocation, and app-local session cleanup** within scope. Keep timestamps of location signals, revocations, and remaining usable access separate during investigations.
 
-### Vị trí thiết bị do MDM cung cấp
+### MDM-provided device location
 
-Không mặc nhiên có quyền thu tọa độ người dùng qua MDM; capability phụ thuộc thiết bị, enrollment, chính sách và quyền riêng tư. Nếu được sử dụng, phải có mục đích rõ, độ chính xác, retention phù hợp và kiểm tra nguồn tránh mock client location.
+Organizations do not automatically have the right to collect user coordinates via MDM; capabilities depend on device, enrollment, policy, and privacy rules. Where used, require clear purpose, accuracy handling, suitable retention, and source checks against mocked client locations.
 
-## 24. Bảo vệ dữ liệu vị trí và quyền riêng tư
+## 24. Protecting location data and privacy
 
-Dữ liệu vị trí có thể tiết lộ thói quen, lộ trình, nơi sinh sống, quan hệ và hoạt động cá nhân. Location signal cần được quản trị như **dữ liệu có độ nhạy đáng kể**, không thu thập chỉ vì API hỗ trợ.
+Location data can reveal routines, travel paths, home addresses, relationships, and personal activities. Govern location signals as **notably sensitive data**, never collecting them merely because an API supports it.
 
-### Các nguyên tắc
+### Principles
 
-1. **Purpose limitation:** chỉ xử lý vì mục đích bảo vệ truy cập/rủi ro cụ thể đã xác định.
-2. **Data minimization:** nếu quyết định chỉ cần **country**, không mặc định thu GPS/địa chỉ chính xác.
-3. **Transparency:** mô tả loại tín hiệu được sử dụng và thời hạn lưu trong chính sách phù hợp.
-4. **Lawful basis/permissions:** tuân thủ nghĩa vụ pháp lý và consent/notice khi áp dụng; quyền app OS location là vấn đề riêng với cơ sở pháp lý.
-5. **Least-privilege access:** không để mọi admin/analyst xem toàn bộ lịch sử vị trí.
-6. **Retention schedule:** giới hạn lưu raw signal và derived risk event, áp legal hold khi hợp lệ.
-7. **Data quality and correction:** có quy trình sửa false attribution, xử lý dữ liệu sai.
-8. **Security:** encryption, access audit, không đưa GPS/PII vào logs công khai hoặc telemetry third-party không kiểm soát.
-9. **Bias/false positive review:** không biến đặc điểm đi lại/khu vực thành suy luận nhân thân hoặc nhân quả không có cơ sở.
-10. **Cross-border processing review:** đánh giá việc gửi IP/location tới vendor nếu có yêu cầu áp dụng.
+1. **Purpose limitation:** process strictly for defined, specific access/risk protection goals.
+2. **Data minimization:** if decisions only require **country**, do not collect GPS/exact addresses by default.
+3. **Transparency:** disclose signal types used and retention periods in appropriate policies.
+4. **Lawful basis/permissions:** meet legal requirements and consent/notice where applicable; OS app location permissions are separate from legal basis.
+5. **Least-privilege access:** never let every admin/analyst view full location histories.
+6. **Retention schedules:** bound storage of raw signals and derived risk events, applying legal holds where valid.
+7. **Data quality and correction:** maintain processes to fix false attributions and handle erroneous data.
+8. **Security:** encryption, access audits, no GPS/PII in public logs or uncontrolled third-party telemetry.
+9. **Bias/false positive review:** do not turn travel/regional characteristics into unfounded personal or causal inferences.
+10. **Cross-border processing review:** assess sending IPs/locations to vendors if applicable requirements exist.
 
-### Mức dữ liệu phù hợp với từng mục đích
+### Data levels matched to purpose
 
-| Mục đích | Dữ liệu tối thiểu có thể đủ | Tránh |
-| --- | --- | --- |
-| Country restriction tại login | Country estimate, source, confidence, time. | Luôn lưu GPS chính xác của mọi User. |
-| Trusted VPN egress | Gateway ID/network zone, source attestation. | Suy vị trí nhà riêng từ IP. |
-| Impossible travel detection | Region/country observations, timestamp, signal quality. | Hiển thị chi tiết lịch trình cá nhân cho mọi quản lý. |
-| Incident xác nhận device stolen | DeviceRef và telemetry thuộc incident theo thẩm quyền. | Sử dụng lịch sử location cho mục đích khác. |
-| Workload region enforcement | Region/VPC/issuer claims đáng tin. | Thu dữ liệu vị trí của service owner con người. |
+| Purpose | Minimal data potentially sufficient | Avoid |
+|---|---|---|
+| Country restriction at login | Country estimate, source, confidence, time. | Storing exact GPS for every User continuously. |
+| Trusted VPN egress | Gateway ID/network zone, source attestation. | Inferring home addresses from IPs. |
+| Impossible travel detection | Region/country observations, timestamps, signal quality. | Exposing detailed personal travel timelines to every manager. |
+| Confirmed stolen device incident | DeviceRef and incident-scoped telemetry per authority. | Reusing location history for unrelated purposes. |
+| Workload region enforcement | Trusted region/VPC/issuer claims. | Collecting location data of human service owners. |
 
-### Retention không có một con số chung
+### Retention has no single universal number
 
-Thời hạn lưu tùy **loại tài nguyên, mục đích bảo mật, nghĩa vụ pháp lý, hợp đồng và risk assessment**. Không bịa rằng mọi tổ chức phải giữ GPS một năm hoặc xóa ngay khi logout. Có thể lưu **derived decision evidence** (location class, confidence, policy/version, eventId) lâu hơn raw coordinates nếu phù hợp nghĩa vụ, nhưng vẫn cần đánh giá dữ liệu cá nhân và khả năng truy hồi.
+Retention depends on **resource type, security purpose, legal obligations, contracts, and risk assessments**. Never fabricate that every organization must keep GPS for a year or delete at logout. Derived **decision evidence** (location class, confidence, policy/version, eventId) may be retained longer than raw coordinates if appropriate to obligations, while still assessing personal data and linkability.
 
-### Đường khi User không cấp GPS
+### Path when Users decline GPS
 
-User có thể không cấp quyền location API. Một ứng dụng vẫn có thể dựa trên IP/network signals theo quy tắc hợp lệ; nếu hành động bắt buộc cần vị trí thiết bị đáng tin mà không thể chứng minh, có thể Deny hoặc cung cấp **một phương thức xác minh thay thế được phê duyệt**, thay vì ép User chia sẻ tọa độ ngoài phạm vi cần thiết.
+Users may deny location API permissions. Apps can still rely on IP/network signals per valid rules; if an action strictly mandates verified device location and cannot establish it, Deny or offer **an approved alternative verification method** rather than forcing unnecessary coordinate sharing.
 
-## 25. Threat model: location spoofing, policy bypass và poisoning
+## 25. Threat model: location spoofing, policy bypass, and poisoning
 
-### Những đối thủ và đường tấn công
+### Adversaries and attack paths
 
-| Mối đe dọa | Mô tả | Phòng vệ |
-| --- | --- | --- |
-| **Client-supplied location spoofing** | Attacker sửa GPS/header hoặc mock device location. | Không tin tự khai, kiểm source/attestation/permission và context. |
-| **IP egress laundering** | Truy cập qua VPN/proxy đến country được allow. | Không coi GeoIP là chứng cứ danh tính; device/MFA/role guards. |
-| **Trusted CIDR takeover** | IP trước thuộc công ty nay do bên khác kiểm soát. | Ownership review, CIDR lifecycle, certificate/gateway binding. |
-| **Risk baseline poisoning** | Attacker đăng nhập nhiều lần khiến nơi lạ thành quen. | Chỉ học từ trusted events, review confirmed compromise, model controls. |
-| **Header injection** | Request giả mạo X-Forwarded-For để chọn GeoIP an toàn. | Trusted proxy chain, overwrite headers tại ingress. |
-| **GeoIP provider compromise/failure** | Provider trả vùng sai hoặc dữ liệu stale. | Multi-source reasonableness, provenance, fail-safe, monitoring. |
-| **Location exception abuse** | User tự approve exception country/VPN rộng. | SoD, approval, scope, expiry, audit. |
-| **Session/token replay** | Token lấy cắp được dùng từ location khác hoặc cùng location. | Token binding, short TTL, revocation/introspection, runtime policy. |
-| **Admin policy tampering** | Attacker đổi allowlist, threshold hoặc disable logging. | Version control, privileged approval, tamper-evident audit. |
-| **Workload location spoofing** | Client tự gửi region/cluster ID được allow. | Trust issuer/attestation và server-side resource config. |
+| Threat | Description | Defense |
+|---|---|---|
+| **Client-supplied location spoofing** | Attacker alters GPS/headers or mocks device location. | Never trust self-assertions; check source/attestation/permissions and context. |
+| **IP egress laundering** | Access via VPN/proxy into an allowed country. | Never treat GeoIP as identity proof; enforce device/MFA/role guards. |
+| **Trusted CIDR takeover** | IP previously owned by company now controlled externally. | Ownership reviews, CIDR lifecycle, certificate/gateway binding. |
+| **Risk baseline poisoning** | Attacker logs in repeatedly to make new spots "familiar." | Learn only from trusted events, review confirmed compromises, model controls. |
+| **Header injection** | Request spoofs `X-Forwarded-For` to pick a safe GeoIP. | Trusted proxy chains, overwrite headers at ingress. |
+| **GeoIP provider compromise/failure** | Provider returns wrong regions or stale data. | Multi-source reasonableness, provenance, fail-safe, monitoring. |
+| **Location exception abuse** | User self-approves broad country/VPN exceptions. | SoD, approval, scope, expiry, auditing. |
+| **Session/token replay** | Stolen token used from same or different location. | Token binding, short TTL, revocation/introspection, runtime policy. |
+| **Admin policy tampering** | Attacker edits allowlists, thresholds, or disables logging. | Version control, privileged approval, tamper-evident audits. |
+| **Workload location spoofing** | Client sends allowed region/cluster ID itself. | Trust issuers/attestation and server-side resource configs. |
 
-### X-Forwarded-For cần chuỗi proxy đáng tin
+### X-Forwarded-For requires a trusted proxy chain
 
-Nếu ứng dụng tin giá trị **X-Forwarded-For** do client gửi mà không có trusted reverse proxy xử lý, attacker có thể chọn IP “thuộc quốc gia cho phép” trong header. Cần cấu hình ingress nhận diện **hops được tin cậy, bỏ hoặc chuẩn hóa client-supplied forwarding headers** và phân biệt original client IP với intermediary egress.
+If an app trusts client-sent `X-Forwarded-For` values without a trusted reverse proxy stripping/rebuilding them, attackers can insert an IP from an "allowed country." Configure ingress to identify **trusted hops, drop or normalize client-supplied forwarding headers**, and distinguish the true client IP from intermediary egress.
 
-### Một IP được phép không chứng minh người dùng sạch
+### An allowed IP does not prove a clean user
 
-Kẻ tấn công có thể chiếm một máy **ngay trong office network**, dùng credential qua corporate VPN hoặc điều khiển remote browser đang ở country được allow. Geofencing là **một control bổ sung**, không thay phishing-resistant authentication, PAM, least privilege hoặc monitoring.
+An attacker can compromise a machine **inside the office network**, abuse credentials over the corporate VPN, or drive a remote browser sitting in an allowed country. Geofencing is **an additive control**, never replacing phishing-resistant authentication, PAM, least privilege, or monitoring.
 
-## 26. Explainability: vì sao hệ thống yêu cầu step-up hoặc Deny?
+## 26. Explainability: why did the system prompt step-up or Deny?
 
-Một risk-based decision cần **có lý do giải thích được mà không tiết lộ toàn bộ rule bí mật**. Khi User bị chặn vì location, sản phẩm nên phân biệt **network mới**, **policy restriction**, **thiết bị không tin cậy**, **session bị revoke** hoặc **thiếu dữ liệu**.
+A risk-based decision needs **explainable reasons without exposing secret rules**. When a User is blocked over location, distinguish **new network**, **policy restriction**, **untrusted device**, **revoked session**, or **missing data**.
 
-### Mẫu reason codes
+### Sample reason codes
 
-| Code minh họa | Ý nghĩa | Gợi ý xử lý |
-| --- | --- | --- |
-| LOCATION_UNFAMILIAR | Network/region mới so với baseline. | Step-up/confirm trusted device. |
-| LOCATION_SIGNAL_LOW_CONFIDENCE | Không đủ chắc về vị trí. | Revalidate hoặc dùng signal khác. |
-| RESTRICTED_NETWORK_ZONE | Kết nối qua zone bị hạn chế cho action. | Dùng access path được duyệt hoặc review exception. |
-| TRUSTED_GATEWAY_NOT_VERIFIED | Không chứng minh đi qua gateway bắt buộc. | Kết nối qua phương thức công ty được phê duyệt. |
-| HIGH_RISK_GEO_VELOCITY | Hai location observations có vẻ không khả thi. | Điều tra VPN/device/session, step-up theo policy. |
-| DEVICE_TRUST_FAILED | Thiết bị bị chặn hoặc không đạt posture. | Khắc phục/enroll device, không chỉ đổi IP. |
-| LIFECYCLE_INELIGIBLE | HR/IAM chưa ACTIVE hoặc đã Leaver. | Không xử lý bằng country exception. |
-| ACCESS_DENIED_BY_RESOURCE_POLICY | Role/tenant/SoD không cho action. | Access request/owner review bình thường. |
+| Illustrative code | Meaning | Suggested handling |
+|---|---|---|
+| LOCATION_UNFAMILIAR | Network/region new vs baseline. | Step-up/confirm trusted device. |
+| LOCATION_SIGNAL_LOW_CONFIDENCE | Insufficient location certainty. | Revalidate or rely on other signals. |
+| RESTRICTED_NETWORK_ZONE | Connected via zone restricted for action. | Use approved access path or review exception. |
+| TRUSTED_GATEWAY_NOT_VERIFIED | Did not prove transit via mandatory gateway. | Connect via approved corporate method. |
+| HIGH_RISK_GEO_VELOCITY | Two location observations look implausible. | Investigate VPN/device/session; step-up per policy. |
+| DEVICE_TRUST_FAILED | Device blocked or fails posture. | Remediate/enroll device; not just switching IPs. |
+| LIFECYCLE_INELIGIBLE | HR/IAM not ACTIVE or already Leaver. | Never resolve with country exceptions. |
+| ACCESS_DENIED_BY_RESOURCE_POLICY | Role/tenant/SoD forbids action. | Normal access request/owner review. |
 
-### Audit explanation nên gồm
+### Audit explanations should include
 
-- Decision outcome (Permit, StepUp, Deny, Restrict, Unknown) và action/resource.
-- Signal source, observation time, confidence/freshness **đã dùng**.
-- Policy ID/version và reason code.
-- Actor/subject/session/device references theo namespace.
-- Control/step-up đã được thực thi ở PEP nào.
-- Không ghi raw password, token, GPS cực kỳ chi tiết hoặc không cần thiết.
+- Decision outcome (Permit, StepUp, Deny, Restrict, Unknown) and action/resource.
+- Signal sources, observation times, and **used** confidence/freshness.
+- Policy ID/version and reason codes.
+- Actor/subject/session/device references within namespace.
+- Which PEP enforced the control/step-up.
+- Omit raw passwords, tokens, or overly granular/unnecessary GPS.
 
-Một User có thể nhận thông báo thân thiện “Vui lòng xác minh lại do đăng nhập từ mạng mới” thay vì chi tiết những threshold hoặc detection logic có thể hỗ trợ kẻ tấn công né tránh. Auditor có thể xem event đầy đủ hơn theo quyền và mục đích điều tra.
+Users can receive friendly messages like "Please re-verify due to sign-in from a new network" rather than threshold details or detection logic that help attackers evade checks. Auditors can inspect fuller events per permissions and investigative purpose.
 
-## 27. Dòng dữ liệu Location signal: ingest, chuẩn hóa và đánh giá
+## 27. Location signal data flow: ingest, normalize, and evaluate
 
-Một hệ thống risk-based access cần xử lý location từ **nhiều nguồn có semantics khác nhau**, tránh trộn observation, enrichment, inference và policy decision.
+A risk-based access system must process location from **multiple sources with distinct semantics**, avoiding mixing observations, enrichments, inferences, and policy decisions.
 
-### Luồng tham khảo
+### Reference flow
 
 ~~~mermaid
 sequenceDiagram
@@ -970,32 +970,32 @@ sequenceDiagram
     PEP-->>U: Response or challenge
 ~~~
 
-### Các hợp đồng cần định nghĩa
+### Contracts to define
 
-| Hợp đồng | Điều kiện |
-| --- | --- |
-| **Ingress provenance** | Chỉ tin IP/proxy identity do gateway xác minh; chuẩn hóa forwarding headers. |
-| **GeoIP lookup** | Ghi version dataset, fallback behavior, confidence/granularity. |
-| **Device location** | Có permission/trust, observedAt và accuracy; không tin tọa độ client vô điều kiện. |
-| **Identity context** | Nối tới stable IAM identity, account, tenant, lifecycle source. |
-| **Resource context** | ResourceId/action/classification/tenant được server xác minh. |
-| **PDP response** | Có outcome, policy version, reason, obligations và expiry. |
-| **PEP enforcement** | Không chỉ hiển thị challenge; thực sự chặn action khi chưa đạt điều kiện. |
-| **Audit** | Quyết định và thực thi có correlationId, không lưu bí mật/địa điểm thô quá mức. |
+| Contract | Conditions |
+|---|---|
+| **Ingress provenance** | Trust only gateway-verified IP/proxy identity; normalize forwarding headers. |
+| **GeoIP lookup** | Record dataset version, fallback behavior, confidence/granularity. |
+| **Device location** | Permission/trust, observedAt, and accuracy; never unconditionally trust client coordinates. |
+| **Identity context** | Link to stable IAM identity, account, tenant, lifecycle source. |
+| **Resource context** | ResourceId/action/classification/tenant server-verified. |
+| **PDP response** | Includes outcome, policy version, reasons, obligations, and expiry. |
+| **PEP enforcement** | Not just displaying a challenge; genuinely blocks actions before conditions pass. |
+| **Audit** | Decisions and enforcement carry correlationId; omit secrets/excessive raw locations. |
 
-### Snapshot tại login không thay vị trí hiện hành
+### Login-time snapshots do not replace current location
 
-Một risk evaluation tại 09:00 có thể đúng với lúc login, nhưng User chuyển mạng lúc 10:00. Nếu giao diện tiếp tục cho phép tải dữ liệu nhạy cảm tới 17:00 mà không kiểm lại, chính sách location runtime không được thực thi. **Phải đặt contract**: reevaluate khi đổi network, refresh session, token issuance, action nhạy cảm hoặc thời hạn signal hết.
+A risk evaluation at 09:00 may be valid at login, yet the User switches networks at 10:00. If an interface keeps allowing sensitive downloads until 17:00 without rechecking, runtime location policies go unenforced. **Define contracts**: re-evaluate upon network changes, session refreshes, token issuance, sensitive actions, or signal expiration.
 
-### Cache có thể hữu ích nhưng cần guard
+### Caches help but require guards
 
-Caching GeoIP và risk decisions giảm độ trễ; tuy nhiên phải có **TTL theo risk tier, invalidation theo incident/JML, version policy và tín hiệu device**. Đừng cache một Permit location-based lâu hơn thời hạn dữ liệu cần kiểm chứng hoặc bỏ qua một sự kiện credential revoked.
+Caching GeoIP and risk decisions cuts latency; however, enforce **risk-tier TTLs, incident/JML invalidation, policy versions, and device signals**. Never cache a location-based Permit longer than the required verification age or ignore a credential revocation event.
 
-## 28. Pseudocode: đánh giá yêu cầu truy cập dựa trên Location signal
+## 28. Pseudocode: evaluating access requests using Location signals
 
-Mã giả này hướng dẫn thiết kế **trusted data flow** và cách dùng vị trí như tín hiệu, không phải một policy language chuẩn hay API sẵn có.
+This pseudocode guides **trusted data flow** design and using location as a signal; it is neither a standard policy language nor an out-of-the-box API.
 
-### 28.1. Thu thập tín hiệu
+### 28.1. Collecting signals
 
 ~~~text
 collectLocationEvidence(request, trustedIngress):
@@ -1039,9 +1039,9 @@ collectLocationEvidence(request, trustedIngress):
     )
 ~~~
 
-**Không trả** “location=trusted office” khi GeoIP provider lỗi. Một IP nằm trong named CIDR cũng cần kiểm CIDR ownership còn đúng và request thật sự đến từ nguồn quan sát tin cậy.
+**Never return** `location=trusted office` when the GeoIP provider fails. Even an IP inside a named CIDR requires checking that CIDR ownership remains valid and the request actually arrived via a trusted observation point.
 
-### 28.2. Authorization và rủi ro
+### 28.2. Authorization and risk
 
 ~~~text
 authorizeAccess(request, authnContext):
@@ -1092,9 +1092,9 @@ authorizeAccess(request, authnContext):
     return PERMIT_WITH_LIMITED_SCOPE_AND_AUDIT
 ~~~
 
-**Permit không cấp role mới**; nó chỉ cho phép action đã có entitlement và đạt các điều kiện bắt buộc. Trường hợp service/workload dùng nguồn context khác Human User nhưng vẫn cần identity, trust, scope, resource policy.
+**Permit creates no new roles**; it only permits already-entitled actions passing mandatory conditions. Service/workload cases use different context sources than Human Users while still requiring identity, trust, scope, and resource policies.
 
-### 28.3. Step-up và re-evaluation
+### 28.3. Step-up and re-evaluation
 
 ~~~text
 resumeAfterStepUp(challengeResult, originalDecision):
@@ -1126,9 +1126,9 @@ resumeAfterStepUp(challengeResult, originalDecision):
     return PERMIT_ONLY_ORIGINAL_APPROVED_SCOPE
 ~~~
 
-Một User hoàn tất MFA không có nghĩa challenge được **dùng lại vô hạn** cho một action/tenant khác. Nếu policy yêu cầu fresh location sau step-up, phải lấy context mới thay vì tin snapshot cũ.
+Completing MFA does not allow **reusing a challenge indefinitely** for a different action/tenant. If policy requires fresh location post-step-up, pull fresh context instead of trusting an old snapshot.
 
-### 28.4. Vị trí thay đổi trong session
+### 28.4. Location shifting mid-session
 
 ~~~text
 onTrustedNetworkContextChanged(sessionRef, newContext):
@@ -1148,11 +1148,11 @@ onTrustedNetworkContextChanged(sessionRef, newContext):
     auditDecisionWithSourceQualityAndPolicyVersion()
 ~~~
 
-Không phải mọi IdP/RP có event network-change liên tục. Khi không hỗ trợ, **giới hạn thời hạn session/token và re-evaluate ở action nhạy cảm** theo mức rủi ro; công bố phần quyền còn tồn dư.
+Not every IdP/RP provides continuous network-change events. Where unsupported, **limit session/token lifetimes and re-evaluate on sensitive actions** by risk level, while documenting any residual window.
 
-## 29. Impossible travel detection: pseudocode có kiểm tra chất lượng
+## 29. Impossible travel detection: quality-aware pseudocode
 
-Một thuật toán không nên tính vận tốc từ mọi login event mà không kiểm source và network intermediary.
+An algorithm must not compute speed across arbitrary login events without verifying sources and network intermediaries.
 
 ~~~text
 detectSuspiciousGeoVelocity(identityId, currentEvent):
@@ -1197,24 +1197,24 @@ detectSuspiciousGeoVelocity(identityId, currentEvent):
     return NO_GEO_VELOCITY_ANOMALY_DETECTED
 ~~~
 
-### Cải tiến quan trọng
+### Key improvements
 
-- So sánh **các loại location tương đương**: không lấy GPS chính xác của device lần 1 và cloud egress GeoIP lần 2 như hai địa điểm vật lý.
-- Với **uncertainty radius**, ước lượng khoảng cách có biên và diễn giải thận trọng.
-- Chỉ dùng các event có **timestamp và identity mapping** tin cậy.
-- Loại trừ hoặc giảm trọng số trường hợp VPN/VDI/mobile routing.
-- Không để “địa điểm từng bị compromise” tự động thành baseline thân thuộc.
-- Kết quả nên kích hoạt **additional verification/investigation** theo policy, không tự kết luận tội lỗi.
+- Compare **comparable location types**: do not treat device GPS from event 1 and cloud egress GeoIP from event 2 as two physical positions.
+- With **uncertainty radii**, estimate bounded distance ranges and interpret cautiously.
+- Use only events with trustworthy **timestamps and identity mappings**.
+- Filter or down-weight VPN/VDI/mobile routing cases.
+- Prevent "previously compromised locations" from silently becoming familiar baselines.
+- Outputs should trigger **additional verification/investigation** per policy, never automatic guilt.
 
-### Trường hợp hai sessions đồng thời
+### Concurrent sessions case
 
-Nếu hai sessions cùng User xuất hiện ở hai nước và đều có MFA, chưa đủ chứng minh một người đã du hành không tưởng. Có thể một session là **token bị copy**, một session qua VPN hoặc User có remote workstation. Cần kiểm **device/session binding, token reuse, login method, risk events và API actions** thay vì dựa vào phép chia khoảng cách/thời gian.
+Two MFA-authenticated sessions for the same User appearing in two countries do not prove superhuman travel. One may be a **copied token**, one via VPN, or a User running a remote workstation. Inspect **device/session bindings, token reuse, login methods, risk events, and API actions** instead of dividing distance by time alone.
 
-## 30. Audit và sự kiện cho location-based access
+## 30. Auditing and events for location-based access
 
-Location signal có thể là dữ liệu nhạy cảm; audit nên lưu **đủ bằng chứng cho quyết định bảo mật**, không mặc định thu tọa độ toàn bộ người dùng.
+Location signals can be sensitive data; audits should record **evidence sufficient for security decisions**, avoiding collecting coordinates for all users by default.
 
-### Event schema minh họa
+### Illustrative event schema
 
 ~~~json
 {
@@ -1247,25 +1247,25 @@ Location signal có thể là dữ liệu nhạy cảm; audit nên lưu **đủ 
 }
 ~~~
 
-Đây là **schema ví dụ**, không là chuẩn OAuth/OIDC/SCIM. Giá trị country dùng để minh họa egress, **không xác nhận vị trí người dùng**. Không ghi raw token, session cookie, password, MFA secret hoặc tọa độ GPS không cần thiết.
+This is a **sample schema**, not an OAuth/OIDC/SCIM standard. Country values illustrate egress, **not confirming user location**. Never record raw tokens, session cookies, passwords, MFA secrets, or unnecessary GPS coordinates.
 
-### Những thành phần audit cần phân biệt
+### Audit components to distinguish
 
-| Thành phần | Câu hỏi |
-| --- | --- |
-| **Signal observation** | Nguồn nào quan sát IP/region/zone, lúc nào, confidence bao nhiêu? |
-| **Risk evaluation** | Những feature nào được dùng, policy/model version nào? |
-| **Decision** | Permit/StepUp/Restrict/Deny/Indeterminate vì điều kiện gì? |
-| **Enforcement** | IdP, gateway hay API đã thực hiện yêu cầu chưa? |
-| **User challenge** | Step-up có hoàn tất với assurance và session binding phù hợp không? |
-| **Subsequent action** | API có Permit hoặc Deny action nhạy cảm đúng scope? |
-| **Lifecycle/policy change** | User Mover/Leaver hoặc named location bị sửa ở thời điểm nào? |
+| Component | Question |
+|---|---|
+| **Signal observation** | Which source observed IP/region/zone, when, at what confidence? |
+| **Risk evaluation** | Which features were used, under which policy/model version? |
+| **Decision** | Permit/StepUp/Restrict/Deny/Indeterminate and why? |
+| **Enforcement** | Did IdP, gateway, or API actually execute the requirement? |
+| **User challenge** | Did step-up complete with matching assurance and session binding? |
+| **Subsequent action** | Did the API Permit or Deny sensitive actions within scope? |
+| **Lifecycle/policy change** | When did User Mover/Leaver or named location edits occur? |
 
-### Một quyết định không phải hành động đã thực thi
+### A decision is not an enforced action
 
-Nếu PDP trả Deny nhưng Resource Server vẫn trả dữ liệu do authorization check diễn ra sau khi query, audit phải báo **enforcement failure**. Nếu IdP yêu cầu MFA nhưng ứng dụng có direct API token không kiểm, location policy login chưa bảo vệ đường API đó.
+If the PDP returns Deny while the Resource Server returns data because authorization ran after the query, audits must report **enforcement failure**. If the IdP mandates MFA while the app accepts direct unchecked API tokens, login location policies do not protect that API path.
 
-### Xử lý event đến muộn
+### Handling late-arriving events
 
 ~~~text
 09:00 location signal observed
@@ -1278,102 +1278,102 @@ Correct:
     do not let event arrival reauthorize compromised device
 ~~~
 
-Dùng **eventId, sourceVersion, occurredAt, receivedAt, policy version và revocation epoch**; không lấy order theo ingestion làm proof quyết định hiện hành.
+Use **eventId, sourceVersion, occurredAt, receivedAt, policy version, and revocation epoch**; never treat ingestion order as proof of current decisions.
 
-## 31. Giám sát chất lượng tín hiệu và hiệu quả policy
+## 31. Monitoring signal quality and policy effectiveness
 
-| Chỉ số | Nội dung đo | Những điều có thể hiểu sai |
-| --- | --- | --- |
-| **Location signal coverage** | Tỷ lệ requests có signal đủ chất lượng theo policy. | Không có signal không đồng nghĩa “không có rủi ro”. |
-| **GeoIP confidence distribution** | Phân bố confidence/granularity theo mạng/vùng. | Mức confidence vendor không phải xác suất tuyệt đối. |
-| **GeoIP dataset freshness** | Tuổi/version của dữ liệu ánh xạ IP. | Update mới không tự sửa lỗi proxy/CGNAT. |
-| **Trusted egress ownership freshness** | Bao lâu từ lần review CIDR/ASN tới hiện tại. | CIDR cũ có thể đổi owner. |
-| **VPN/proxy false-positive rate** | Cảnh báo location do đường egress hợp lệ. | Điều tra có bằng chứng; không label tất cả VPN là xấu. |
-| **Impossible-travel alert precision** | Tỷ lệ cảnh báo đã điều tra có tín hiệu compromise thực. | Không nhầm thiếu kết luận với false positive chắc chắn. |
-| **Step-up challenge success** | User hợp lệ hoàn tất yêu cầu ở mạng lạ. | Success cao không đủ chứng minh tấn công bị chặn. |
-| **Location-related helpdesk tickets** | Ma sát/lockout do policy. | Cần phân loại first-day/travel/accessibility. |
-| **Restricted action denial coverage** | PEP thực thi policy sensitive actions bao nhiêu request. | Deny tại IdP chưa chứng minh API đã Deny. |
-| **Policy drift across IdP/RP/API** | Các thực thể dùng policy version khác nhau. | Cùng country không đủ kết luận giống quyết định. |
-| **Decision-to-enforcement lag** | Thời gian từ PDP decision tới PEP xử lý. | Async event không đảm bảo chặn token cũ. |
-| **Session/token residual window** | Thời gian session có thể tiếp tục sau risk raise/revoke. | Đo resource scope, không chỉ app status. |
-| **Unknown signal handling** | Permit/StepUp/Deny khi GeoIP/PIP unavailable. | Một policy fail-open có thể tạo đường bỏ guard. |
-| **Privacy access/export rate** | Ai xem/xuất location events và vì mục đích gì. | Telemetry rủi ro là dữ liệu nhạy cảm. |
-| **Unauthorized location-policy changes** | CIDR/allowlist/threshold bị đổi ngoài approval. | Có thể mở rộng truy cập mà không đổi role. |
+| Metric | What it measures | Potential misinterpretations |
+|---|---|---|
+| **Location signal coverage** | Share of requests with policy-grade signals. | Missing signal does not mean "zero risk." |
+| **GeoIP confidence distribution** | Confidence/granularity spread across networks/regions. | Vendor confidence is not absolute probability. |
+| **GeoIP dataset freshness** | Age/version of IP mapping data. | Fresh updates do not fix proxy/CGNAT errors. |
+| **Trusted egress ownership freshness** | Time since last CIDR/ASN review. | Old CIDRs can change owners. |
+| **VPN/proxy false-positive rate** | Location alerts caused by legitimate egress. | Investigate with evidence; never label all VPNs bad. |
+| **Impossible-travel alert precision** | Share of investigated alerts showing real compromise. | Do not confuse inconclusive with definite false positive. |
+| **Step-up challenge success** | Legitimate Users completing challenges on new networks. | High success does not prove attacks were stopped. |
+| **Location-related helpdesk tickets** | Friction/lockouts caused by policy. | Categorize first-day/travel/accessibility cases. |
+| **Restricted action denial coverage** | Share of sensitive actions PEP-enforced. | IdP Deny does not prove API Deny. |
+| **Policy drift across IdP/RP/API** | Entities running mismatched policy versions. | Same country does not ensure same outcome. |
+| **Decision-to-enforcement lag** | Time from PDP decision to PEP handling. | Async events do not guarantee blocking old tokens. |
+| **Session/token residual window** | Duration sessions remain usable post-escalation/revoke. | Measure resource scope, not just app status. |
+| **Unknown signal handling** | Permit/StepUp/Deny when GeoIP/PIP unavailable. | Fail-open policy can bypass guards. |
+| **Privacy access/export rate** | Who views/exports location events and why. | Risk telemetry is sensitive data. |
+| **Unauthorized location-policy changes** | Unapproved CIDR/allowlist/threshold edits. | Can widen access without changing roles. |
 
-### Đừng tối ưu chỉ bằng tỷ lệ chặn
+### Do not optimize solely by block rate
 
-Một hệ thống tăng tỷ lệ Deny lên 50% nhờ chặn mọi người dùng VPN không nhất thiết an toàn hơn: có thể làm gián đoạn nhân viên hợp lệ trong khi attacker dùng office remote desktop vẫn được Permit. Nên đo **độ đúng quyết định, coverage, risk reduction, false positives, false negatives, residual access và khả năng phục hồi hợp pháp**.
+A system raising Deny rates to 50% by blocking every VPN user is not necessarily safer: it disrupts legitimate staff while an attacker on office remote desktop still gets Permitted. Measure **decision accuracy, coverage, risk reduction, false positives, false negatives, residual access, and legitimate recoverability**.
 
-### Kiểm soát chất lượng model
+### Model quality controls
 
-Nếu dùng ML/anomaly detection, cần **ground-truth review, drift monitoring, incident feedback, rollback, calibration, bias assessment và versioned decisions**. Không tự sửa scoring rule trong production chỉ vì vài cảnh báo nhìn bất thường.
+If using ML/anomaly detection, maintain **ground-truth review, drift monitoring, incident feedback, rollback, calibration, bias assessment, and versioned decisions**. Never tweak scoring rules in production simply because a few alerts look unusual.
 
-## 32. Ma trận kiểm thử Location signal và risk-based access
+## 32. Test matrix for Location signals and risk-based access
 
-Bộ kiểm thử nên tách **nguồn tín hiệu, chất lượng dữ liệu, hành vi policy, lớp thực thi, tương tác session/token, JML, machine identity và quyền riêng tư**. Sử dụng test identities/network và tài nguyên được phép; không tự đánh cắp token thật, giả mạo người khác hay thao tác phá hoại production.
+Test suites should separate **signal sources, data quality, policy behavior, enforcement layers, session/token interactions, JML, machine identities, and privacy**. Use authorized test identities/networks and resources; never steal real tokens, impersonate real people, or run destructive tests in production.
 
-| ID | Tình huống | Kết quả mong đợi |
-| --- | --- | --- |
-| LS-01 | Human ACTIVE, role đúng, trusted device và trusted network. | Permit đúng action trong scope; audit context/policy. |
-| LS-02 | Human ACTIVE nhưng không có entitlement, IP ở office CIDR. | Deny do thiếu quyền, không được GeoIP override. |
-| LS-03 | Human đã Leaver, login từ trusted network. | Hard deny và xử lý sessions/credentials theo policy. |
-| LS-04 | Joiner pre-created account, login trước startAt tại office. | Không mở business access trước effectiveAt. |
-| LS-05 | Joiner mới chưa có location history nhưng đã proofing/MFA. | Chính sách warm-up/step-up hợp lệ, không kết luận compromise mặc định. |
-| LS-06 | Mover đổi workLocation và team, token cũ có role Finance. | Không còn Finance entitlement; location không giữ role cũ. |
-| LS-07 | Rehire quay lại, history location cũ tồn tại. | Không tự hồi sinh sessions/exceptions/role cũ. |
-| LS-08 | Contractor hết hạn contract nhưng partner IP quen thuộc. | Deny theo contract/lifecycle, không theo IP. |
-| LS-09 | User đi công tác, GeoIP mới và managed device hợp lệ. | Step-up/allow theo policy, không tự chặn vĩnh viễn. |
-| LS-10 | Corporate VPN egress ở quốc gia khác physical location. | Đánh dấu network egress đúng semantics, tránh false country attribution. |
-| LS-11 | Mobile carrier chuyển IP GeoIP giữa hai thành phố trong vài phút. | Không tự kết luận impossible physical travel. |
-| LS-12 | VDI ở cloud region khác nơi User đang ngồi. | Phân biệt VDI egress với vị trí người dùng. |
-| LS-13 | Client tự gửi location header “office”. | Không chấp nhận là nguồn trust cho Allow. |
-| LS-14 | Attacker tự sửa X-Forwarded-For. | Ingress chuẩn hóa trusted proxy chain; không bypass geofence. |
-| LS-15 | GPS OS permission bị từ chối nhưng IP vẫn quan sát được. | Đánh signal unavailable/alternative; không suy “compromised”. |
-| LS-16 | GeoIP provider timeout khi login low-risk. | Áp fail-safe hợp lệ theo risk tier, audit UNKNOWN. |
-| LS-17 | GeoIP provider timeout khi action bắt buộc verified location. | Không Permit nếu guard bắt buộc không đạt. |
-| LS-18 | GeoIP quốc gia gần biên giới bị sai. | Accuracy/confidence và review xử lý false positive. |
-| LS-19 | IP/ASN egress do công ty ngừng sở hữu. | Trusted location review/expiry chặn stale CIDR. |
-| LS-20 | Network zone được quản trị nhưng device bị COMPROMISED. | Deny theo device hard guard dù trusted egress. |
-| LS-21 | User pass MFA step-up nhưng không có role Admin. | Vẫn Deny privileged action. |
-| LS-22 | Step-up challenge của session A được replay trong session B. | Deny cross-session, bind challenge chính xác. |
-| LS-23 | Location signal quá TTL tại action export. | Revalidation/step-up/fail-safe theo policy. |
-| LS-24 | Một browser session giữ token sau khi đổi VPN. | Kiểm runtime enforcement/token window; không giả định login policy đang được tái áp. |
-| LS-25 | Refresh token bị revoke nhưng JWT cũ còn hiệu lực. | Ghi residual action window và Resource Server test. |
-| LS-26 | Policy geofence country allowlist thay đổi trong lúc session đang mở. | Policy version mới được cưỡng chế theo boundary đã định. |
-| LS-27 | Named location policy thêm CIDR rộng ngoài approval. | Change control/SoD và audit cảnh báo. |
-| LS-28 | Hai alerts cùng dùng một GeoIP provider data. | Không double-count như hai bằng chứng độc lập. |
-| LS-29 | Identity login ở hai quốc gia do corporate VPN switch. | Heuristic giải thích network context, không auto compromise. |
-| LS-30 | Hai events có timestamp lệch đồng hồ. | Không tính geo-velocity sai; audit clock quality. |
-| LS-31 | Impossible travel trigger đồng thời với device mới và credential reuse. | Correlate nhiều tín hiệu, step-up/deny/investigate theo risk policy. |
-| LS-32 | Attacker dùng office VPN của account bị lộ. | Trusted location không bỏ authn/device/role guards. |
-| LS-33 | App chỉ kiểm geolocation khi login nhưng API nhạy cảm không kiểm. | Ghi enforcement gap; không claim continuous access. |
-| LS-34 | API trả Deny nhưng action đã commit side effect. | FAIL; PEP phải kiểm trước action. |
-| LS-35 | Cloud workload có egress từ NAT chung nhiều pods. | Không coi NAT IP là workload instance identity. |
-| LS-36 | Workload region do client tự khai không có attestation. | Deny hoặc no-trust; dùng source đáng tin. |
-| LS-37 | Workload token aud sai dù IP ở VPC tin cậy. | Deny audience/permission, không dựa network. |
-| LS-38 | Compromised CI agent trong allowed cloud region. | Revoke/contain workload trust; region không override. |
-| LS-39 | PAM role không active nhưng User ở office trusted CIDR. | Deny admin action; JIT/PAM authority bắt buộc. |
-| LS-40 | Emergency recovery cần mạng ngoài VPN bị lỗi. | Chỉ emergency path đã phê duyệt với custody/TTL/audit, không permit-all. |
-| LS-41 | User bị SUSPENDED và có country exception còn hạn. | Exception không bỏ qua lifecycle guard. |
-| LS-42 | Device LOST, login từ IP GeoIP quen thuộc. | Deny theo device trust, điều tra session. |
-| LS-43 | Một request gồm network GeoIP và GPS client giả. | Provenance/quality policy không nâng confidence do dữ liệu giả. |
-| LS-44 | Reviewer điều chỉnh false-positive classification. | Có audit correction, không xóa event gốc. |
-| LS-45 | GeoIP enrichment chỉ trả city nhưng confidence thấp. | Không dùng city làm exact geofence khi accuracy không đủ. |
-| LS-46 | User có IP thuộc quốc gia không được phép vì corporate proxy. | Policy phân biệt network egress, exception và restriction nếu phù hợp. |
-| LS-47 | Đổi role definition làm quyền rộng hơn dù location không đổi. | Ghi access-affecting change và reauthorize API. |
-| LS-48 | User dùng nhiều browser sessions từ các IP khác nhau. | Không đếm location observations thành các identities mới. |
-| LS-49 | SIEM nhận event trễ sau khi session đã revoked. | Không resurrect session hoặc biến policy cũ thành current. |
-| LS-50 | PIP location cache cũ vẫn nói allowed sau policy update. | Version/freshness guard, detect drift. |
-| LS-51 | Staff location history được xuất trái quyền. | Audit/export access bị chặn; privacy incident handling. |
-| LS-52 | Decision log ghi raw GPS mọi request dù policy chỉ cần country. | FAIL data minimization; thu hẹp logging. |
-| LS-53 | Location provider không phân trang được audit logs. | Missing coverage / UNKNOWN, không diễn giải “zero anomalies”. |
-| LS-54 | Risk model calibration drift khi nhiều nhân viên đi công tác. | False-positive review, versioned backtest/rollout. |
-| LS-55 | Hard geo restriction yêu cầu nguồn chính xác nhưng evidence chỉ là VPN IP. | Không tuyên bố compliance dựa trên egress GeoIP. |
-| LS-56 | Country code sai/missing trong raw response. | Validation, unknown và an toàn khi mapping lỗi. |
-| LS-57 | Two-person approval cho named location do hai account một người. | SoD nhận cùng human identity, từ chối self-approval. |
-| LS-58 | Exception hết hạn nhưng refresh token có claim cũ. | Enforce expiry/resource scope, kiểm residual. |
-| LS-59 | Một device có IPv4 và IPv6 GeoIP khác nhau. | Không đánh nhãn physical travel chỉ vì thay IP family. |
-| LS-60 | Resource thuộc tenant B nhưng account/exception tenant A. | Deny tenant mismatch dù network trusted. |
+| ID | Scenario | Expected outcome |
+|---|---|---|
+| LS-01 | ACTIVE Human, valid role, trusted device and trusted network. | Permit action within scope; audit context/policy. |
+| LS-02 | ACTIVE Human lacking entitlement, IP inside office CIDR. | Deny for missing permission; never overridden by GeoIP. |
+| LS-03 | Leaver Human logging in from trusted network. | Hard deny and handle sessions/credentials per policy. |
+| LS-04 | Joiner pre-created account logging in before `startAt` at office. | Do not open business access before `effectiveAt`. |
+| LS-05 | New Joiner lacking location history, yet proofed/MFA complete. | Valid warm-up/step-up policy; do not assume compromise. |
+| LS-06 | Mover changes workLocation and team; old token carries Finance role. | No longer entitled to Finance; location does not keep old role. |
+| LS-07 | Rehire returns while old location history exists. | Do not resurrect old sessions/exceptions/roles. |
+| LS-08 | Contractor contract expired, yet partner IP is familiar. | Deny per contract/lifecycle, regardless of IP. |
+| LS-09 | User traveling, new GeoIP and valid managed device. | Step-up/allow per policy; no permanent auto-block. |
+| LS-10 | Corporate VPN egress in different country than physical location. | Tag `NETWORK_EGRESS` semantically; avoid false country attribution. |
+| LS-11 | Mobile carrier shifts IP GeoIP between two cities in minutes. | Do not automatically conclude impossible physical travel. |
+| LS-12 | VDI in cloud region different from where User sits. | Separate VDI egress from user location. |
+| LS-13 | Client self-sends location header "office." | Rejected as trusted source for Allow. |
+| LS-14 | Attacker alters `X-Forwarded-For`. | Ingress normalizes trusted proxy chain; no geofence bypass. |
+| LS-15 | OS GPS permission denied while IP remains observed. | Mark signal unavailable/alternative; do not infer "compromised." |
+| LS-16 | GeoIP provider timeout during low-risk login. | Apply valid fail-safe per risk tier; audit UNKNOWN. |
+| LS-17 | GeoIP provider timeout during action mandating verified location. | Do not Permit if mandatory guard fails. |
+| LS-18 | Borderline country GeoIP mislocated. | Accuracy/confidence and review handle false positive. |
+| LS-19 | Company stops owning an IP/ASN egress. | Trusted location review/expiry blocks stale CIDR. |
+| LS-20 | Managed network zone, yet device is COMPROMISED. | Deny per device hard guard despite trusted egress. |
+| LS-21 | User passes MFA step-up yet lacks Admin role. | Still Deny privileged action. |
+| LS-22 | Step-up challenge from session A replayed in session B. | Deny cross-session; bind challenges strictly. |
+| LS-23 | Location signal past TTL at export action. | Revalidation/step-up/fail-safe per policy. |
+| LS-24 | Browser session keeps token after switching VPNs. | Check runtime enforcement/token window; do not assume login policy re-runs. |
+| LS-25 | Refresh token revoked while old JWT remains unexpired. | Log residual action window and Resource Server test. |
+| LS-26 | Geofence country allowlist changes while session is open. | New policy version enforced at defined boundary. |
+| LS-27 | Broad CIDR added to named location policy without approval. | Change control/SoD and audit alert. |
+| LS-28 | Two alerts share one GeoIP provider dataset. | Never double-count as two independent proofs. |
+| LS-29 | Identity logs in from two countries due to corporate VPN switch. | Heuristic explains network context; no auto-compromise. |
+| LS-30 | Two events suffer clock skew. | Do not compute bogus geo-velocity; audit clock quality. |
+| LS-31 | Impossible travel triggers alongside new device and credential reuse. | Correlate signals; step-up/deny/investigate per risk policy. |
+| LS-32 | Attacker uses office VPN of compromised account. | Trusted location never waives authn/device/role guards. |
+| LS-33 | App checks geolocation only at login; sensitive API skips check. | Log enforcement gap; do not claim continuous access. |
+| LS-34 | API returns Deny yet action committed side effects. | FAIL; PEP must check prior to action. |
+| LS-35 | Cloud workload exits shared NAT across multiple pods. | Never treat NAT IP as workload instance identity. |
+| LS-36 | Client self-asserts workload region without attestation. | Deny or no-trust; require trusted source. |
+| LS-37 | Workload token `aud` invalid despite trusted VPC IP. | Deny audience/permission, regardless of network. |
+| LS-38 | Compromised CI agent inside allowed cloud region. | Revoke/contain workload trust; region does not override. |
+| LS-39 | PAM role inactive while User sits in office trusted CIDR. | Deny admin action; JIT/PAM authority mandatory. |
+| LS-40 | Emergency recovery needs path outside broken VPN. | Approved emergency path only with custody/TTL/audit, no permit-all. |
+| LS-41 | User SUSPENDED with unexpired country exception. | Exception never bypasses lifecycle guard. |
+| LS-42 | Device LOST, login from familiar GeoIP. | Deny per device trust; investigate session. |
+| LS-43 | Request includes network GeoIP and spoofed client GPS. | Provenance/quality policy never raises confidence from fake data. |
+| LS-44 | Reviewer corrects false-positive classification. | Audited correction without deleting original event. |
+| LS-45 | GeoIP enrichment returns city only with low confidence. | Do not use city for strict geofencing lacking accuracy. |
+| LS-46 | User IP maps to disallowed country due to corporate proxy. | Policy distinguishes network egress, exceptions, and restrictions if fitting. |
+| LS-47 | Role definition widens rights without location changing. | Record access-affecting change and reauthorize APIs. |
+| LS-48 | User operates multiple browser sessions from varied IPs. | Do not multiply location observations into new identities. |
+| LS-49 | SIEM receives late event after session revocation. | Never resurrect session or treat old policy as current. |
+| LS-50 | Stale PIP location cache still reports allowed post-policy update. | Version/freshness guard detects drift. |
+| LS-51 | Staff location history exported without authorization. | Block export/access; handle as privacy incident. |
+| LS-52 | Decision logs record raw GPS on every request when policy only needs country. | FAIL data minimization; narrow logging. |
+| LS-53 | Location provider fails pagination on audit logs. | Missing coverage / UNKNOWN; never interpret as "zero anomalies." |
+| LS-54 | Risk model calibration drifts as staff travel increases. | False-positive review, versioned backtest/rollout. |
+| LS-55 | Hard geo restriction mandates exact source, yet evidence is VPN IP only. | Do not claim compliance based on egress GeoIP. |
+| LS-56 | Malformed/missing country code in raw response. | Validation, unknown handling, safe failure on bad mapping. |
+| LS-57 | Two-person approval for named location uses two accounts of one human. | SoD recognizes canonical human identity and blocks self-approval. |
+| LS-58 | Exception expires while refresh token holds old claim. | Enforce expiry/resource scope; check residuals. |
+| LS-59 | One device has differing IPv4 and IPv6 GeoIP mappings. | Do not flag physical travel solely for IP family switch. |
+| LS-60 | Resource belongs to tenant B while account/exception is tenant A. | Deny tenant mismatch despite trusted network. |
 
 ### Given–When–Then
 
@@ -1437,370 +1437,370 @@ Feature: Location is a contextual signal, not a substitute for identity or acces
     And no unnecessary precise personal GPS coordinates are stored
 ~~~
 
-### Tiêu chí PASS không chỉ là HTTP status
+### PASS criteria go beyond HTTP status
 
-- **Deny response** không đạt nếu API vẫn thực hiện side effect trước khi kiểm policy.
-- **Step-up issued** không đạt nếu action nhạy cảm đã hoàn thành trước khi User xác minh.
-- **Policy changed** không đạt nếu PEP khác vẫn dùng version cũ không có remediation.
-- **Trusted country matched** không đủ nếu identity đã Leaver, session revoked hoặc role thiếu.
-- **Logged anomaly** không đồng nghĩa risk đã được cưỡng chế tại Resource Server.
-- Với các bài test về quyền riêng tư, cần kiểm cả **raw logs, distributed traces, telemetry vendor và error responses**, không chỉ một audit table.
+- **Deny response** fails if the API still executed side effects prior to policy checks.
+- **Step-up issued** fails if the sensitive action finished before the User verified.
+- **Policy changed** fails if another PEP still runs the old version without remediation.
+- **Trusted country matched** is insufficient if the identity is Leaver, session revoked, or role missing.
+- **Logged anomaly** does not mean risk was enforced at the Resource Server.
+- Privacy tests must inspect **raw logs, distributed traces, vendor telemetry, and error responses**, not merely a single audit table.
 
-## 33. Tình huống thực hành
+## 33. Practice scenarios
 
-### Tình huống A — Nhân viên ở Việt Nam, IP ở Singapore
+### Scenario A — Employee in Vietnam, IP in Singapore
 
-**Bối cảnh:** Lan đang làm việc từ Thành phố Hồ Chí Minh, nhưng Finance Portal thấy IP Singapore vì corporate VPN egress.
+**Context:** Lan is working from Ho Chi Minh City, yet Finance Portal observes a Singapore IP due to corporate VPN egress.
 
-**Câu hỏi:** Hệ thống có thể kết luận Lan đi công tác Singapore không?
+**Question:** Can the system conclude Lan traveled to Singapore on business?
 
-**Gợi ý:** Không. Đây là **vị trí egress của VPN**, không là vị trí người. Kiểm network provenance và risk context; nếu source đáng tin, giảm false-positive với các guard identity/device vẫn bắt buộc.
+**Hint:** No. That is the **VPN's egress location**, not the human's location. Inspect network provenance and risk context; if the source is trustworthy, suppress false positives while keeping mandatory identity/device guards active.
 
-### Tình huống B — Hai login trong 10 phút ở hai nước
+### Scenario B — Two logins within 10 minutes across two countries
 
-**Bối cảnh:** SIEM phát hiện login đầu ở Việt Nam và login sau ở Nhật Bản cách nhau 10 phút.
+**Context:** SIEM detects an initial login in Vietnam followed 10 minutes later by a login in Japan.
 
-**Câu hỏi:** Có thể đóng account ngay vì impossible travel không?
+**Question:** Should the account be closed immediately for impossible travel?
 
-**Gợi ý:** Không chỉ dựa vào khoảng cách/thời gian. Kiểm GeoIP quality, VPN, remote browser, timestamps, device binding, token reuse và hành động nhạy cảm; sau đó step-up/contain theo policy và evidence.
+**Hint:** Not based on distance/time alone. Check GeoIP quality, VPN, remote browsers, timestamps, device bindings, token reuse, and sensitive actions; then step-up/contain per policy and evidence.
 
-### Tình huống C — Mạng office nhưng thiết bị bị compromise
+### Scenario C — Office network yet compromised device
 
-**Bối cảnh:** Attacker chiếm laptop đang kết nối mạng nội bộ và gọi production API từ office IP.
+**Context:** An attacker compromises a laptop connected to the internal network and calls a production API from an office IP.
 
-**Câu hỏi:** Trusted location có giúp Permit không?
+**Question:** Does the trusted location allow Permit?
 
-**Gợi ý:** Không khi device/credential đã bị đánh dấu compromise theo policy. Chặn theo device/session, đánh giá token và entitlement; office network không bảo đảm actor đáng tin.
+**Hint:** Not when the device/credential is flagged compromised per policy. Block by device/session, check tokens and entitlements; an office network does not guarantee a trustworthy actor.
 
-### Tình huống D — User không cho quyền GPS
+### Scenario D — User denies GPS permission
 
-**Bối cảnh:** Ứng dụng payroll chỉ cần biết User đang dùng network nào cho mục đích risk, nhưng UI buộc cấp quyền GPS chính xác để đăng nhập.
+**Context:** A payroll app only needs to know which network the User is on for risk purposes, yet the UI forces exact GPS permission to sign in.
 
-**Câu hỏi:** Điều gì cần được xem lại?
+**Question:** What needs review?
 
-**Gợi ý:** **Data minimization, mục đích, quyền truy cập và giải pháp ít xâm phạm hơn**. Có thể dùng network/IdP signals; nếu policy thật sự cần device presence, phải giải thích yêu cầu và có đường thay thế hợp lệ nếu phù hợp.
+**Hint:** **Data minimization, purpose, permissions, and less intrusive alternatives**. Network/IdP signals can be used; if policy genuinely mandates device presence, explain the requirement and offer valid alternatives where appropriate.
 
-### Tình huống E — Country allowlist là toàn bộ authorization
+### Scenario E — Country allowlist serves as full authorization
 
-**Bối cảnh:** API finance.export chỉ kiểm GeoIP thuộc quốc gia cho phép, bỏ qua role và tenant.
+**Context:** API `finance.export` checks only whether GeoIP matches an allowed country, skipping role and tenant checks.
 
-**Câu hỏi:** Rủi ro?
+**Question:** What is the risk?
 
-**Gợi ý:** Bất kỳ requester có khả năng dùng egress được phép có thể qua guard. Phải kiểm **authenticated identity, entitlement, resource/tenant, device/session, SoD** trước Permit.
+**Hint:** Any requester able to exit through an allowed egress bypasses the guard. Check **authenticated identity, entitlement, resource/tenant, device/session, and SoD** before Permitting.
 
-### Tình huống F — Mover chuyển chi nhánh, access không cập nhật
+### Scenario F — Mover changes branches, access un-updated
 
-**Bối cảnh:** Minh chuyển từ Finance VN sang Support SG. Hệ thống cập nhật known country nhưng FinanceExporter role và API token cũ vẫn có thể export.
+**Context:** Minh transfers from Finance VN to Support SG. The system updates known country, yet the old `FinanceExporter` role and API token can still export.
 
-**Câu hỏi:** Location update đã xử lý Mover chưa?
+**Question:** Did the location update handle the Mover?
 
-**Gợi ý:** Chưa. Role/Group/direct grants và token/session phải được revoke/reevaluate theo JML, độc lập với location baseline.
+**Hint:** No. Roles/Groups/direct grants and tokens/sessions must be revoked/re-evaluated per JML, independent of location baselines.
 
-### Tình huống G — Named location CIDR đã được bên khác sử dụng
+### Scenario G — Named location CIDR reused by an external party
 
-**Bối cảnh:** Công ty ngừng thuê proxy cũ nhưng vẫn giữ CIDR trong trusted locations.
+**Context:** The company stops leasing an old proxy yet leaves its CIDR inside trusted locations.
 
-**Câu hỏi:** Lỗ hổng?
+**Question:** What is the vulnerability?
 
-**Gợi ý:** Trust based on stale IP ownership. Cần network owner review, CIDR lifecycle, approval, version, revoke và kiểm thử Negative từ IP không còn được quản trị.
+**Hint:** Trust based on stale IP ownership. Require network owner reviews, CIDR lifecycles, approvals, versioning, revocation, and negative tests from unmanaged IPs.
 
-### Tình huống H — Location risk ở IdP nhưng app token còn hiệu lực
+### Scenario H — Location risk at IdP while app token remains valid
 
-**Bối cảnh:** IdP thấy session từ anonymizing proxy và Deny new login, nhưng app-local JWT cũ tiếp tục được API dùng.
+**Context:** IdP spots a session from an anonymizing proxy and Denies new logins, yet an old app-local JWT continues working at the API.
 
-**Câu hỏi:** Điểm thực thi nào thiếu?
+**Question:** Which enforcement point is missing?
 
-**Gợi ý:** Resource Server/runtime authorization hoặc session/token revocation contract. Phải đo residual access window và dùng các cơ chế được target hỗ trợ.
+**Hint:** Resource Server/runtime authorization or session/token revocation contracts. Measure residual access windows and use mechanisms supported by the target.
 
-### Tình huống I — PIP vị trí timeout
+### Scenario I — Location PIP times out
 
-**Bối cảnh:** GeoIP service lỗi; policy sensitive export yêu cầu network zone verified.
+**Context:** GeoIP service fails; sensitive export policy mandates a verified network zone.
 
-**Câu hỏi:** Có nên dùng cached country “office” từ 2 ngày trước?
+**Question:** Should the cached country "office" from 2 days ago be reused?
 
-**Gợi ý:** Không nếu vượt freshness policy. Dùng Unknown và fail-safe/alternate verification được phê duyệt; không auto Permit.
+**Hint:** Not if it exceeds freshness policy. Treat as Unknown and apply approved fail-safe/alternate verification; never auto-Permit.
 
-### Tình huống J — Service account chạy từ NAT chung
+### Scenario J — Service account running behind shared NAT
 
-**Bối cảnh:** Hai workloads production và staging cùng NAT egress. Security định phân biệt production bằng public IP.
+**Context:** Production and staging workloads share NAT egress. Security plans to tell production apart via public IP.
 
-**Câu hỏi:** Vì sao không đủ?
+**Question:** Why is that insufficient?
 
-**Gợi ý:** NAT IP không định danh workload. Dùng **workload issuer/subject, namespace, audience, attested cluster/VPC, resource scope** và network policy thực tế.
+**Hint:** NAT IP does not identify workloads. Use **workload issuer/subject, namespace, audience, attested cluster/VPC, resource scope**, and real network policies.
 
-### Tình huống K — Break-glass khi VPN không hoạt động
+### Scenario K — Break-glass when VPN is down
 
-**Bối cảnh:** Corporate VPN outage trong sự cố cần phục hồi IAM. Runbook yêu cầu admin chỉ có thể vào từ VPN.
+**Context:** Corporate VPN suffers an outage during an incident needing IAM recovery. The runbook states admins may enter only via VPN.
 
-**Câu hỏi:** Có nên tạm cho mọi IP trên Internet vào GlobalAdmin?
+**Question:** Should all Internet IPs temporarily be allowed into GlobalAdmin?
 
-**Gợi ý:** Không. Phải có **independent emergency path** với custody, authority/incident, MFA/recovery authentication khả thi, scope/TTL và audit.
+**Hint:** No. Provide an **independent emergency path** with custody, authority/incident binding, viable MFA/recovery authentication, scope/TTL, and auditing.
 
-### Tình huống L — Risk scoring double-count VPN
+### Scenario L — Risk scoring double-counts VPN
 
-**Bối cảnh:** Vendor A và B cùng dùng GeoIP feed, đều đánh “datacenter proxy”; policy coi hai kết quả là hai tín hiệu độc lập và block.
+**Context:** Vendors A and B share a GeoIP feed, both flagging "datacenter proxy"; policy treats the two outputs as independent signals and blocks.
 
-**Câu hỏi:** Lỗi phương pháp?
+**Question:** What is the methodological flaw?
 
-**Gợi ý:** Feature dependence/double counting. Kiểm provenance, correlation, calibration, false-positive rate và thay đổi scoring có kiểm soát.
+**Hint:** Feature dependence/double counting. Check provenance, correlation, calibration, false-positive rates, and controlled scoring adjustments.
 
-### Tình huống M — GPS chính xác nhưng device đã root/compromised
+### Scenario M — Accurate GPS on a rooted/compromised device
 
-**Bối cảnh:** Mobile app báo GPS nằm trong office zone với accuracy 10 m, nhưng device không còn trusted và cho phép mock location.
+**Context:** A mobile app reports GPS inside the office zone with 10 m accuracy, yet the device is untrusted and permits mock locations.
 
-**Câu hỏi:** Có đủ chứng cứ để cho phép payroll export không?
+**Question:** Is that sufficient evidence to allow payroll export?
 
-**Gợi ý:** Không. Accuracy của một signal không chứng minh integrity của source; cần device trust và hard authorization guards.
+**Hint:** No. A signal's precision does not prove source integrity; enforce device trust and hard authorization guards.
 
-### Tình huống N — Data residency chỉ dựa GeoIP
+### Scenario N — Data residency based solely on GeoIP
 
-**Bối cảnh:** Ứng dụng tuyên bố dữ liệu khách hàng không ra khỏi region A vì chỉ cho IP từ region A đăng nhập, trong khi bản sao backup được lưu region B.
+**Context:** An app claims customer data never leaves Region A because only Region A IPs can log in, while backups replicate to Region B.
 
-**Câu hỏi:** Tuyên bố có chính xác không?
+**Question:** Is the claim accurate?
 
-**Gợi ý:** Không. Data residency phụ thuộc **nơi lưu trữ, xử lý, sao chép và truyền**, không chỉ location của client login.
+**Hint:** No. Data residency depends on **where data is stored, processed, replicated, and transmitted**, not just client login location.
 
-### Tình huống O — Contractor hết hợp đồng, IP đối tác vẫn nằm trong allowlist
+### Scenario O — Contractor contract expires, partner IP still allowlisted
 
-**Bối cảnh:** Partner VPN là named trusted zone; contractor đã hết endAt nhưng còn app session.
+**Context:** Partner VPN is a named trusted zone; a contractor passed `endAt` yet retains an active app session.
 
-**Câu hỏi:** Điều gì phải thắng?
+**Question:** Which rule must win?
 
-**Gợi ý:** Contract/lifecycle authority và resource policy; named location không bỏ hard deny. Đánh giá app session/token tồn dư và contractor access review.
+**Hint:** Contract/lifecycle authority and resource policy; named locations never waive hard denies. Inspect residual app sessions/tokens and contractor access reviews.
 
-### Tình huống P — Chỉ ghi risk score, không ghi nguồn
+### Scenario P — Logging only risk score without sources
 
-**Bối cảnh:** Log ghi “Risk=85, StepUp” nhưng không ghi network egress hay rule/version, hôm sau model thay đổi.
+**Context:** Logs record "Risk=85, StepUp" without network egress or rules/versions; the next day the model updates.
 
-**Câu hỏi:** Kiểm toán tái dựng được không?
+**Question:** Can audits reconstruct the decision?
 
-**Gợi ý:** Khó. Cần **signal source/type, confidence/freshness, policy/model version, decision and enforcement**, theo mức privacy phù hợp.
+**Hint:** Hardly. Record **signal source/type, confidence/freshness, policy/model version, decision, and enforcement**, at an appropriate privacy level.
 
-### Tình huống Q — Lịch sử địa điểm bị dùng ngoài mục đích
+### Scenario Q — Location history repurposed outside scope
 
-**Bối cảnh:** Đội bảo mật lưu GPS từng phút của nhân viên để phát hiện login lạ; quản lý nghiệp vụ muốn xem lịch trình làm việc.
+**Context:** Security logs employee GPS every minute to catch odd logins; business managers ask to view attendance schedules.
 
-**Câu hỏi:** Có nên cung cấp?
+**Question:** Should that be provided by default?
 
-**Gợi ý:** Không mặc nhiên. Mục đích, quyền xem, minimization, thông báo, căn cứ pháp lý và retention cần được đánh giá riêng; log bảo mật không là nguồn theo dõi cá nhân vô hạn.
+**Hint:** Not implicitly. Purpose, viewing rights, minimization, notice, legal basis, and retention require separate review; security logs are not unlimited personal tracking sources.
 
-### Tình huống R — GeoIP vendor cập nhật country cho cùng IP
+### Scenario R — GeoIP vendor updates country for the same IP
 
-**Bối cảnh:** Hai lần login qua cùng public IP nhưng vendor thay ánh xạ từ Country A sang B, SIEM báo impossible travel.
+**Context:** Two logins traverse the same public IP while the vendor remaps it from Country A to B; SIEM alerts impossible travel.
 
-**Câu hỏi:** Kiểm thử nào thiếu?
+**Question:** Which checks were missing?
 
-**Gợi ý:** Kiểm version GeoIP dataset, source provenance, identity/session/device binding và quality. Không suy người đã di chuyển chỉ vì mapping của vendor thay đổi.
+**Hint:** Check GeoIP dataset versions, source provenance, identity/session/device bindings, and quality. Never infer a human traveled merely because vendor mappings changed.
 
-## 34. Những sai lầm triển khai phổ biến
+## 34. Common implementation mistakes
 
-1. **Coi GeoIP là vị trí vật lý chính xác của con người.** IP thường thể hiện network egress qua VPN, proxy hoặc carrier.
-2. **Dùng country match thay identity và entitlement.** Vị trí không cho User role mà họ không có.
-3. **Tự cho trusted office CIDR bỏ qua mọi MFA.** Mạng nội bộ hoặc VPN có thể bị chiếm quyền; risk tier và MFA vẫn cần.
-4. **Không phân biệt HR workLocation với live location.** Địa điểm công việc không chứng minh session đang ở đó.
-5. **Tính impossible travel từ hai GeoIP kém chất lượng.** Có thể chỉ là đổi egress/GeoIP mapping.
-6. **Không kiểm proxy/VPN/VDI.** Dẫn tới cảnh báo sai và chặn User đi công tác hợp lệ.
-7. **Dùng địa chỉ IP như device ID vĩnh viễn.** NAT, IPv6 và mobile handover khiến IP không ổn định.
-8. **Tin X-Forwarded-For từ client.** Attacker có thể tự chọn IP “được phép” nếu ingress không chuẩn hóa.
-9. **Tin country/gps header do app gửi không có chứng thực.** Source integrity không được xác minh.
-10. **Coi location UNKNOWN là office trusted.** Missing evidence không phải một Permit signal.
-11. **Coi UNKNOWN là confirmed malicious.** Thiếu GPS không chứng minh User là attacker.
-12. **Không lưu source/confidence/freshness.** Audit không giải thích được một quyết định.
-13. **Đặt confidence vendor như xác suất người ở đúng địa chỉ.** Semantics có thể khác.
-14. **Cộng hai nguồn GeoIP giống nhau như bằng chứng độc lập.** Double counting làm score sai.
-15. **Để model tự học location attacker làm normal baseline.** Không kiểm verified login/training data.
-16. **Không có policy cho Joiner mới.** Người chưa có lịch sử location bị lockout ngày đầu.
-17. **Không cập nhật location exceptions khi Mover/Leaver.** Quyền phụ hoặc đường bypass còn tồn dư.
-18. **Mặc định contractor từ mạng ngoài là attacker.** Cần hợp đồng, sponsor, identity trust và resource policy.
-19. **Thấy MFA pass thì tự Permit sensitive action.** Vẫn phải kiểm role, tenant, session, device và SoD.
-20. **Chỉ thực thi rule ở IdP login.** Resource Server có thể nhận token/app session cũ.
-21. **Cho session được nâng quyền sau step-up một lần ở mọi client.** Cần session/action/scope binding và TTL.
-22. **Không xử lý named CIDR hết hiệu lực.** IP được tái phân bổ có thể bị coi là trusted.
-23. **Không version/rà soát thay đổi geofence.** Một policy edit có thể mở quyền rộng mà không có grant event.
-24. **Dùng GeoIP để tuyên bố data residency compliance.** Nó không chứng minh nơi lưu trữ/xử lý dữ liệu.
-25. **Áp human impossible-travel policy cho workloads.** Service replicas/NAT có semantics khác.
-26. **Coi region label do client tự gửi là nguồn workload trust.** Cần issuer/attestation/resource context.
-27. **Không có phương án dự phòng khi PIP/GeoIP lỗi.** Hoặc fail-open không kiểm, hoặc khóa toàn bộ production không có runbook.
-28. **Lưu raw GPS mọi request không cần thiết.** Tăng rủi ro privacy/insider access.
-29. **Không kiểm việc đọc và xuất location logs.** Người không có authority có thể xem lịch sử địa điểm.
-30. **Đếm số lần Deny như thước đo an ninh duy nhất.** False positives cao có thể phá công việc mà không ngăn attacker.
-31. **Không đo residual token/session window.** “Location Deny” ở IdP chưa đủ chứng minh các API đã ngắt quyền.
-32. **Không phân biệt policy decision với enforcement.** PDP báo Deny nhưng API commit action là lỗi.
-33. **Không ghi clock quality và event version.** Tính tốc độ/truy nguyên sai vì timestamps hoặc ingestion trễ.
-34. **Cho ngoại lệ location không thời hạn.** Exception trở thành đường truy cập tồn dư sau nhiệm vụ.
-35. **Dùng travel anomaly để kết luận sai về con người.** Risk signal phục vụ quyết định bảo mật, không phải bằng chứng chắc chắn về hành vi hoặc danh tính.
+1. **Treating GeoIP as exact human physical location.** IPs usually reflect network egress via VPN, proxy, or carrier.
+2. **Substituting country match for identity and entitlements.** Location grants a User no roles they do not hold.
+3. **Letting trusted office CIDRs bypass all MFA.** Internal networks or VPNs can be compromised; risk tiers and MFA remain necessary.
+4. **Confusing HR workLocation with live location.** Assigned office does not prove where a session sits.
+5. **Computing impossible travel from two low-quality GeoIP hits.** May simply be egress changes or GeoIP mapping drift.
+6. **Ignoring proxy/VPN/VDI checks.** Leads to false alerts and blocking legitimate traveling Users.
+7. **Using IP addresses as permanent device IDs.** NAT, IPv6, and mobile handovers make IPs unstable.
+8. **Trusting client-sent `X-Forwarded-For`.** Attackers can pick "allowed" IPs unless ingress normalizes headers.
+9. **Trusting unverified app-sent country/GPS headers.** Source integrity is unverified.
+10. **Treating UNKNOWN location as trusted office.** Missing evidence is not a Permit signal.
+11. **Treating UNKNOWN as confirmed malicious.** Missing GPS does not prove a User is an attacker.
+12. **Omitting source/confidence/freshness.** Audits cannot explain decisions.
+13. **Treating vendor confidence as probability the person sits at that address.** Semantics often differ.
+14. **Summing two identical GeoIP sources as independent proof.** Double counting skews scores.
+15. **Letting models learn attacker locations into normal baselines.** Failing to filter verified logins/training data.
+16. **Lacking policies for new Joiners.** Users without location history get locked out on day one.
+17. **Forgetting to update location exceptions on Mover/Leaver.** Side privileges or bypass paths linger.
+18. **Assuming external-network contractors are attackers.** Require contracts, sponsors, identity trust, and resource policies.
+19. **Seeing MFA pass and auto-Permitting sensitive actions.** Must still check role, tenant, session, device, and SoD.
+20. **Enforcing rules only at IdP login.** Resource Servers may accept older tokens/app sessions.
+21. **Elevating a session across all clients after one step-up.** Requires session/action/scope bindings and TTLs.
+22. **Failing to retire expired named CIDRs.** Reallocated IP ranges become mistakenly trusted.
+23. **Skipping versioning/reviews on geofence changes.** One policy edit can widen access without a grant event.
+24. **Using GeoIP to claim data residency compliance.** Does not prove where data is stored/processed.
+25. **Applying human impossible-travel policies to workloads.** Service replicas/NAT have different semantics.
+26. **Treating client-sent region labels as workload trust.** Need issuer/attestation/resource context.
+27. **Lacking fallbacks when PIP/GeoIP fails.** Either unchecked fail-open or locking all production without runbooks.
+28. **Storing raw GPS on every request unnecessarily.** Increases privacy/insider exposure risks.
+29. **Failing to restrict reading and exporting location logs.** Unauthorized users may inspect location histories.
+30. **Using Deny counts as the sole security metric.** High false positives break work without stopping attackers.
+31. **Failing to measure residual token/session windows.** "Location Deny" at IdP does not prove APIs cut access.
+32. **Confusing policy decisions with enforcement.** PDP reporting Deny while an API commits actions is a defect.
+33. **Omitting clock quality and event versions.** Skewed timestamps or late ingestions distort speed and lineage.
+34. **Granting perpetual location exceptions.** Exceptions become residual access paths after tasks end.
+35. **Using travel anomalies to jump to personal conclusions.** Risk signals inform security decisions, not definitive proof of conduct or identity.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-check questions
 
-**1. Location signal trong IAM là gì?**
+**1. What is a location signal in IAM?**
 
-Là bằng chứng/ngữ cảnh về nơi một kết nối, thiết bị, User hoặc workload có thể xuất phát, kèm nguồn, độ tin cậy và thời gian, dùng để hỗ trợ risk-based access.
+Evidence/context about where a connection, device, User, or workload may originate—with source, confidence, and timestamp—used to support risk-based access.
 
-**2. GeoIP cho biết vị trí người dùng chính xác không?**
+**2. Does GeoIP tell a user's exact location?**
 
-Không. GeoIP suy từ IP được quan sát, thường đại diện egress qua proxy/VPN/NAT và có sai số.
+No. GeoIP infers from an observed IP, often representing VPN/proxy/NAT egress, and has margins of error.
 
-**3. Network zone khác GPS thế nào?**
+**3. How does a network zone differ from GPS?**
 
-Network zone mô tả quan hệ với hạ tầng mạng; GPS mô tả vị trí thiết bị do hệ thống cảm biến/OS báo. Cả hai có trust/accuracy/permission khác nhau.
+Network zones describe relationships to network infrastructure; GPS describes device positions reported by sensors/OS. Both differ in trust, accuracy, and permissions.
 
-**4. Một User từ trusted office IP nhưng đã Leaver có được phép truy cập không?**
+**4. Can a Leaver User connecting from a trusted office IP be granted access?**
 
-Không. Lifecycle hard deny và current entitlement được kiểm trước/độc lập với vị trí.
+No. Lifecycle hard denies and current entitlements run before/independently of location.
 
-**5. Tại sao corporate VPN có thể làm impossible-travel alert sai?**
+**5. Why can a corporate VPN trigger false impossible-travel alerts?**
 
-VPN egress có thể đặt ở quốc gia khác vị trí người dùng; chuyển egress nhanh không phải di chuyển vật lý.
+VPN egress may sit in a different country from the user; fast egress switches are not physical travel.
 
-**6. Vì sao impossible travel chỉ là heuristic?**
+**6. Why is impossible travel only a heuristic?**
 
-Vì đầu vào có sai số, proxy, clock skew và nhiều devices/sessions; cần correlation và xác minh bổ sung.
+Inputs have inaccuracies, proxies, clock skew, and multi-device/session effects; correlation and further verification are needed.
 
-**7. Known location có phải trusted location không?**
+**7. Is a known location always a trusted location?**
 
-Không. Known có thể chỉ là mẫu lịch sử, trong khi trusted phải có định nghĩa và nguồn được quản trị; cả hai cũng không đảm bảo endpoint sạch.
+No. Known may simply reflect historical patterns, whereas trusted requires governance and managed definitions; neither guarantees a clean endpoint.
 
-**8. Dùng IP allowlist có tự thay thế MFA không?**
+**8. Does an IP allowlist automatically replace MFA?**
 
-Không mặc định. Network control là một lớp bổ sung, không chứng minh User hay device không bị chiếm.
+Not by default. Network controls are an additional layer and do not prove User or device integrity.
 
-**9. Location UNKNOWN nên được đánh giá thế nào?**
+**9. How should UNKNOWN location be evaluated?**
 
-Theo policy và risk tier: step-up, hạn chế, deny với guard bắt buộc hoặc alternative approved path; không tự coi trusted hoặc confirmed compromised.
+Per policy and risk tier: step-up, restrict, deny for mandatory guards, or approved alternative path; never assume trusted or confirmed compromised.
 
-**10. Accuracy radius khác confidence?**
+**10. Does accuracy radius differ from confidence?**
 
-Accuracy radius mô tả độ sai số vị trí theo cơ chế nguồn; confidence mô tả độ tin cậy/ước lượng theo định nghĩa nguồn. Không đồng nhất hai đại lượng.
+Accuracy radius expresses positional error bounds from a source; confidence expresses reliability/estimate certainty per source definition. Never conflate the two.
 
-**11. Vì sao GPS có accuracy cao vẫn có thể không đáng tin?**
+**11. Why can high-accuracy GPS still be untrustworthy?**
 
-Vì device/client có thể bị chiếm hoặc mock/spoof location; nguồn phải đủ integrity và authorization.
+Devices/clients can be compromised or mock/spoof locations; sources need integrity and authorization.
 
-**12. Tại sao chỉ cần một network location history có thể bị poisoning?**
+**12. Why can a single network location history be poisoned?**
 
-Attacker đăng nhập thành công có thể làm nơi lạ được học thành quen nếu baseline học mọi event không phân biệt trusted và compromise.
+An attacker successfully logging in can train an unfamiliar spot as familiar if baselines learn indiscriminately from all events regardless of compromise.
 
-**13. Location signal giúp cấp role mới cho User không?**
+**13. Can location signals grant a User new roles?**
 
-Không. Nó chỉ hỗ trợ điều kiện Permit/StepUp/Restrict/Deny trên entitlement đã được cấp hợp lệ.
+No. They only support Permit/StepUp/Restrict/Deny conditions over validly granted entitlements.
 
-**14. Trong Joiner, không có location history có nghĩa phải chặn hoàn toàn không?**
+**14. For Joiners, does lacking location history mean full blocking?**
 
-Không nhất thiết. Có thể dùng verified enrollment, strong MFA và warm-up policy cho User mới.
+Not necessarily. Verified enrollment, strong MFA, and warm-up policies work for new Users.
 
-**15. Trong Mover, đổi workLocation có tự thu hồi FinanceExporter không?**
+**15. For Movers, does updating `workLocation` automatically revoke `FinanceExporter`?**
 
-Không. Phải cập nhật role/Group/direct grants, phiên/token và policy theo JML.
+No. Roles/Groups/direct grants, sessions/tokens, and policies must update per JML.
 
-**16. Trong Leaver, location exception còn hạn có được ưu tiên hơn HR status không?**
+**16. For Leavers, does an unexpired location exception override HR status?**
 
-Không. Exception không lấn át lifecycle hard deny.
+No. Exceptions never override lifecycle hard denies.
 
-**17. Vì sao không thể dùng GeoIP client để chứng minh data residency?**
+**17. Why cannot client GeoIP prove data residency?**
 
-Vì data residency liên quan nơi dữ liệu lưu trữ/xử lý/chuyển tiếp, không chỉ nơi client login.
+Because data residency governs where data is stored/processed/transmitted, not merely where clients log in.
 
-**18. Workload trong cloud region A có nên bị đánh giá impossible travel như Human không?**
+**18. Should workloads in cloud Region A be evaluated for human impossible travel?**
 
-Không mặc định. Workload nhiều instances/regions và NAT có semantics riêng; phải dùng trust, issuer, audience và deployment policy.
+Not by default. Multi-instance/region workloads and NATs have distinct semantics; use trust, issuers, audiences, and deployment policies.
 
-**19. Trusted CIDR có thể trở thành rủi ro như thế nào?**
+**19. How can a trusted CIDR turn into a risk?**
 
-Khi IP range đổi chủ sở hữu, cấu hình stale có thể xem mạng không thuộc công ty là trusted; cần owner review và cập nhật.
+When IP ranges change owners, stale configurations treat non-corporate networks as trusted; owner reviews and updates are required.
 
-**20. Tại sao API phải re-evaluate policy dù IdP đã kiểm tại login?**
+**20. Why must APIs re-evaluate policies even after IdP login checks?**
 
-Vì session/token có thể còn sống khi User đổi network, Mover/Leaver hoặc device compromise; PEP bảo vệ action cần bám trạng thái hiện hành theo risk tier.
+Sessions/tokens may outlive network switches, Mover/Leaver transitions, or device compromises; action-protecting PEPs must align with current state per risk tier.
 
-**21. MFA step-up có thay thế kiểm role và tenant không?**
+**21. Does MFA step-up replace role and tenant checks?**
 
-Không. MFA tăng assurance cho danh tính/session nhưng không cấp entitlement mới hoặc bypass tenant/SoD.
+No. MFA raises identity/session assurance without creating entitlements or waiving tenant/SoD rules.
 
-**22. Tại sao không nên log GPS chính xác mọi request?**
+**22. Why avoid logging exact GPS on every request?**
 
-Vì nhiều policy chỉ cần country/zone, GPS chi tiết tạo rủi ro riêng tư, an ninh và retention không cần thiết.
+Most policies only need country/zone; granular GPS creates unnecessary privacy, security, and retention risks.
 
-**23. Nếu GeoIP provider lỗi, ứng dụng nhạy cảm nên làm gì?**
+**23. When the GeoIP provider fails, what should sensitive apps do?**
 
-Áp fail-safe đúng policy, không giả country trusted; có thể Deny, step-up hoặc đường thay thế đã phê duyệt tùy mức yêu cầu.
+Apply policy-defined fail-safes without faking trusted countries; Deny, step-up, or route to approved alternatives depending on requirements.
 
-**24. Vì sao risk score cần calibration?**
+**24. Why do risk scores need calibration?**
 
-Vì trọng số/threshold tự đặt không chứng minh có khả năng phân biệt tấn công; cần ground truth, false-positive/negative review, đánh giá drift.
+Arbitrary weights/thresholds do not prove ability to separate attacks; ground truth, false-positive/negative review, and drift evaluation are needed.
 
-**25. Khi nào một location-based Deny thực sự được xác minh?**
+**25. When is a location-based Deny genuinely verified?**
 
-Khi **PEP/resource** không cho thực hiện action trong scope yêu cầu; log quyết định PDP hoặc UI cảnh báo một mình chưa đủ.
+When the **PEP/resource** prevents the action within requested scope; a PDP decision log or UI warning alone is not enough.
 
-**26. Có nên tự động cấm toàn bộ VPN không?**
+**26. Should all VPNs be banned automatically?**
 
-Không phải quy tắc chung. Corporate VPN, privacy tools và carrier egress khác nhau; đánh giá loại network, trust, User, device, action và risk.
+Not as a blanket rule. Corporate VPNs, privacy tools, and carrier egress differ; evaluate network type, trust, User, device, action, and risk.
 
-**27. Tại sao session-bound step-up quan trọng?**
+**27. Why is session-bound step-up important?**
 
-Vì challenge của một session/tenant/action không nên tự mở privilege ở các sessions khác, giảm nguy cơ replay hoặc nâng quyền không chủ ý.
+So a challenge completed for one session/tenant/action cannot unlock privileges across other sessions, reducing replay or unintended escalation.
 
-**28. Chính sách location thay đổi có cần access change log không?**
+**28. Do location policy changes require access change logs?**
 
-Có, nếu thay allowlist/threshold hoặc risk policy ảnh hưởng quyền truy cập, cần actor/approval/version/scope và target rollout.
+Yes; if changing allowlists/thresholds or risk policies affects access, record actor/approval/version/scope and target rollout.
 
-**29. Location signal có thể hữu ích khi device bị mất không?**
+**29. Can location signals help when a device is lost?**
 
-Có, giúp điều tra bất thường, nhưng không thay device trust revocation, token/session containment hoặc forensic evidence.
+Yes, for anomaly investigations, yet they do not replace device trust revocation, token/session containment, or forensic evidence.
 
-**30. Người dùng đi công tác hợp lệ bị block thì nên xử lý ra sao?**
+**30. How should legitimately blocked business travelers be handled?**
 
-Có **recovery/step-up và policy exception hẹp có phê duyệt, TTL và audit**, không mở allowlist toàn cầu hay bỏ hard guards.
+Provide **recovery/step-up and narrow, approved policy exceptions with TTL and auditing**, rather than opening global allowlists or dropping hard guards.
 
-## 36. Checklist thiết kế và nghiệm thu Location signal
+## 36. Location signal design and acceptance checklist
 
-### 36.1. Nguồn và chất lượng tín hiệu
+### 36.1. Sources and signal quality
 
-| Hạng mục | Câu hỏi nghiệm thu |
-| --- | --- |
-| **Signal semantics** | Trường đang chỉ network egress, device hay declared work location? |
-| **Trusted ingress** | Có bảo vệ proxy chain/X-Forwarded-For khỏi client spoofing? |
-| **GeoIP metadata** | Có dataset version, country granularity, confidence và observedAt? |
-| **Proxy/VPN awareness** | Có tách corporate egress, VDI, carrier, anonymizer và Unknown? |
-| **Accuracy and freshness** | TTL, uncertainty radius, clock skew được xử lý thế nào? |
-| **Missing data** | Unknown/not applicable có kết quả policy rõ, không tự Allow? |
-| **Baseline quality** | Chỉ học từ trusted events và có xử lý confirmed compromise? |
-| **Source change** | Vendor feed/CIDR ownership thay đổi có review, rollback, monitoring? |
+| Item | Acceptance question |
+|---|---|
+| **Signal semantics** | Does the field denote network egress, device position, or declared work location? |
+| **Trusted ingress** | Are proxy chains/`X-Forwarded-For` protected against client spoofing? |
+| **GeoIP metadata** | Are dataset version, country granularity, confidence, and `observedAt` captured? |
+| **Proxy/VPN awareness** | Are corporate egress, VDI, carrier, anonymizer, and Unknown separated? |
+| **Accuracy and freshness** | How are TTL, uncertainty radius, and clock skew handled? |
+| **Missing data** | Do Unknown/not-applicable yield explicit policy results rather than auto-Allow? |
+| **Baseline quality** | Trained only on trusted events, accounting for confirmed compromises? |
+| **Source change** | Do vendor feed/CIDR ownership shifts have reviews, rollbacks, and monitoring? |
 
-### 36.2. Policy và enforcement
+### 36.2. Policy and enforcement
 
-| Hạng mục | Câu hỏi nghiệm thu |
-| --- | --- |
-| **Subject/entitlement** | Có kiểm stable identity, JML, role, resource, tenant và SoD độc lập? |
-| **Risk tiers** | Threshold/action phù hợp dữ liệu và privileged access? |
-| **Decision types** | Permit, StepUp, Restrict, Deny, Unknown được định nghĩa rõ? |
-| **Step-up** | Challenge có session/action binding, assurance và TTL đúng? |
-| **PEP** | API có cưỡng chế policy trước side effect và trên token/session cũ? |
-| **SSO integration** | IdP/RP/API trách nhiệm nào, logout/revocation boundary ra sao? |
-| **Network zones** | Trusted CIDR có owner, review, expiry và change approval? |
-| **Exceptions** | Bounded resource/identity, approver độc lập, endAt và thu hồi theo JML? |
-| **Emergency access** | Khi VPN/IdP lỗi có recovery path riêng, không fail-open? |
-| **Workloads** | Có phân biệt human GeoIP với workload issuer/region/VPC/attestation? |
+| Item | Acceptance question |
+|---|---|
+| **Subject/entitlement** | Are stable identity, JML, role, resource, tenant, and SoD checked independently? |
+| **Risk tiers** | Do thresholds/actions fit data and privileged access? |
+| **Decision types** | Are Permit, StepUp, Restrict, Deny, Unknown clearly defined? |
+| **Step-up** | Do challenges enforce proper session/action bindings, assurance, and TTLs? |
+| **PEP** | Do APIs enforce policies before side effects and across older tokens/sessions? |
+| **SSO integration** | Are IdP/RP/API responsibilities and logout/revocation boundaries clear? |
+| **Network zones** | Do trusted CIDRs have owners, reviews, expiries, and change approvals? |
+| **Exceptions** | Bounded by resource/identity, independent approver, `endAt`, and JML revocation? |
+| **Emergency access** | When VPN/IdP fails, is there a dedicated recovery path rather than fail-open? |
+| **Workloads** | Are human GeoIPs separated from workload issuer/region/VPC/attestation? |
 
-### 36.3. Audit, privacy và vận hành
+### 36.3. Auditing, privacy, and operations
 
-| Hạng mục | Câu hỏi nghiệm thu |
-| --- | --- |
-| **Audit provenance** | Lưu signal source/quality, decision reason, policy version và enforcement? |
-| **Secret hygiene** | Không log token, cookie, password, recovery secrets? |
-| **Minimization** | Không thu GPS/toạ độ nếu chỉ cần network country/zone? |
-| **Retention and access** | Chỉ người được phép xem/xuất location data, có audit và lịch lưu? |
-| **False positives** | Có process xử lý travel/VPN/remote worker, model calibration và user recovery? |
-| **Failure modes** | PIP/GeoIP/IdP outage, cache stale, region split có test? |
-| **Residual access** | Chứng minh các API bị deny sau revoke/risk escalation trong boundary? |
-| **Policy change QA** | Có tests, rollback, version/approval và rollout đa PEP? |
+| Item | Acceptance question |
+|---|---|
+| **Audit provenance** | Records signal source/quality, decision reasons, policy version, and enforcement? |
+| **Secret hygiene** | Never logs tokens, cookies, passwords, or recovery secrets? |
+| **Minimization** | Avoids collecting GPS/coordinates when network country/zone suffices? |
+| **Retention and access** | Only authorized staff view/export location data, with audits and schedules? |
+| **False positives** | Processes for travel/VPN/remote workers, calibration, and user recovery? |
+| **Failure modes** | Tested PIP/GeoIP/IdP outages, stale caches, and region splits? |
+| **Residual access** | Verified API denies after revocations/escalations within boundaries? |
+| **Policy change QA** | Tests, rollbacks, versioning/approvals, and multi-PEP rollouts in place? |
 
-### 36.4. Tiêu chí nghiệm thu end-to-end
+### 36.4. End-to-end acceptance criteria
 
 ~~~text
 Case: Lan has FinanceExporter and requests report.export from new network
 
-ACCEPT nếu:
+ACCEPT if:
   1. Trusted ingress identifies network origin and provider/version.
   2. Location is labeled NETWORK_EGRESS, not physical-person location.
   3. GeoIP quality, VPN/proxy classification and freshness are recorded.
@@ -1815,23 +1815,23 @@ ACCEPT nếu:
  12. False-positive travel path remains usable with verified recovery.
 ~~~
 
-**Không có nghĩa mọi hệ thống đều cần GPS hoặc một model AI.** Nếu các yêu cầu được đáp ứng bởi trusted gateway/network zone, IAM lifecycle, MFA và rule engine rõ ràng, đó có thể là thiết kế phù hợp hơn một cơ chế theo dõi vị trí cá nhân phức tạp.
+**Not every system needs GPS or an AI model.** Where requirements are satisfied by trusted gateways/network zones, IAM lifecycles, MFA, and explicit rule engines, that can be a better design than complex personal location tracking.
 
-## 37. Kết luận: sử dụng đúng vai trò của location trong IAM
+## 37. Conclusion: putting location in its proper IAM role
 
-Location signal có giá trị khi nó **nói rõ đang đo cái gì**. IP quốc gia, corporate network gateway, GPS device và cloud region có các ngữ nghĩa khác nhau. Hệ thống cần đánh giá **nguồn, độ chính xác, tính mới, khả năng bị thao túng, trạng thái Unknown** trước khi đưa vào policy.
+Location signals add value when they **clearly state what they measure**. IP countries, corporate network gateways, device GPS, and cloud regions carry distinct semantics. Systems must evaluate **source, accuracy, freshness, spoofability, and Unknown states** before feeding them into policies.
 
-Risk-based access tốt không cố chứng minh “người dùng chắc chắn đang ở tọa độ X” từ một login, mà đặt câu hỏi **dựa trên bằng chứng hiện có, User/workload này có đủ điều kiện thực hiện action cụ thể với mức rủi ro chấp nhận được không?** Đáp án phải kết hợp lifecycle/entitlement/tenant, authentication/device/session, resource sensitivity và thực thi ở PEP.
+Strong risk-based access does not try to prove "the user is definitely standing at coordinates X" from one login; instead it asks **given current evidence, is this User/workload eligible to run this specific action at an acceptable risk level?** Answers must combine lifecycle/entitlement/tenant, authentication/device/session, resource sensitivity, and PEP enforcement.
 
-Đối với tổ chức triển khai theo Joiner–Mover–Leaver, location exception, named zone, risk baseline, policy version và session/token cũng có **vòng đời**. Chúng cần owner, giới hạn, review, thu hồi và kiểm toán, không trở thành quyền truy cập tồn dư chỉ vì một mạng từng được gọi “trusted”.
+For organizations operating Joiner–Mover–Leaver, location exceptions, named zones, risk baselines, policy versions, and sessions/tokens also have **lifecycles**. They need owners, bounds, reviews, revocation, and auditing—never becoming residual access simply because a network was once called "trusted."
 
-## Ghi nhớ
+## Key takeaways
 
-- **Location signal là ngữ cảnh**, không phải identity, authorization hay vị trí vật lý chắc chắn. **GeoIP biểu thị network egress ước lượng**, có thể khác xa nơi User đang ở vì VPN, proxy, NAT, mobile carrier hoặc VDI.
-- Cần phân biệt **IP/GeoIP, trusted network zone, OS/GPS device location, HR workLocation và workload deployment region**. Mỗi loại có provenance, confidence, accuracy, freshness và cơ chế chống spoof riêng.
-- **Impossible travel, unfamiliar location và geofencing** hữu ích để phát hiện hoặc hạn chế rủi ro, nhưng là **heuristics/controls có giới hạn**, không tự chứng minh compromise hoặc tuân thủ data residency.
-- Chính sách location phải kết hợp **IAM identity, JML, RBAC/ABAC/PBAC, role, tenant, MFA/step-up, device trust, session/token và quyền tại Resource Server**; trusted country/IP không được bỏ các hard denies.
-- **Joiner** cần onboarding không phụ thuộc location history; **Mover** phải thay quyền và review exceptions; **Leaver/contractor hết hạn** phải thu hồi quyền dù đang ở mạng trusted; **workload** cần issuer/attestation/region trust riêng thay vì GeoIP như người.
-- **Unknown/low-confidence location** phải có xử lý theo risk tier và fail-safe, không bị coi tự động trusted hoặc confirmed malicious. Khi IdP/VPN outage, **emergency recovery** phải theo playbook và authority riêng, không permit-all.
-- Quản lý **privacy, minimization, access to location logs, retention, source integrity, policy version và false-positive review** là phần của bảo mật; không thu GPS chi tiết hơn mục đích yêu cầu.
-- **PDP decision chưa đủ**: phải kiểm **PEP enforcement, token/session residual access, audit và hiệu quả step-up**. Những điều này giúp location signal giảm rủi ro thực tế trong toàn bộ vòng đời danh tính IAM.
+- **Location signals provide context**, not identity, authorization, or definite physical position. **GeoIP reflects estimated network egress**, which can differ widely from a User's whereabouts due to VPNs, proxies, NAT, mobile carriers, or VDI.
+- Distinguish **IP/GeoIP, trusted network zones, OS/GPS device location, HR workLocation, and workload deployment regions**. Each has its own provenance, confidence, accuracy, freshness, and anti-spoofing needs.
+- **Impossible travel, unfamiliar location, and geofencing** help detect or constrain risk, yet are **bounded heuristics/controls** that never by themselves prove compromise or data residency compliance.
+- Location policies must integrate **IAM identity, JML, RBAC/ABAC/PBAC, roles, tenants, MFA/step-up, device trust, sessions/tokens, and Resource Server permissions**; trusted countries/IPs must never waive hard denies.
+- **Joiners** need onboarding independent of location history; **Movers** need updated permissions and exception reviews; **Leavers/expired contractors** must lose access even on trusted networks; **workloads** need issuer/attestation/region trust rather than human-style GeoIP.
+- **Unknown/low-confidence locations** require risk-tier handling and fail-safes, never auto-trusted or confirmed malicious. During IdP/VPN outages, **emergency recovery** follows dedicated playbooks and authority, never permit-all.
+- Governing **privacy, minimization, location-log access, retention, source integrity, policy versioning, and false-positive reviews** is part of security; never collect GPS finer than the purpose requires.
+- **PDP decisions are insufficient**: verify **PEP enforcement, token/session residual access, auditing, and step-up effectiveness**. Together these help location signals reduce real-world risk across the entire IAM identity lifecycle.

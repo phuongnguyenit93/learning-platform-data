@@ -1,60 +1,60 @@
 # Adaptive authentication
 
-Một người dùng đăng nhập từ thiết bị thường dùng để xem thông tin cá nhân không tạo ra cùng bối cảnh với một lần truy cập từ môi trường mới để thay đổi quyền quản trị. Adaptive authentication điều chỉnh yêu cầu xác thực dựa trên ngữ cảnh, thay vì áp dụng một chuỗi thao tác giống nhau cho mọi lần truy cập. Cách tiếp cận này còn được gọi là risk-based authentication. [OWASP: Adaptive or Risk Based Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#adaptive-or-risk-based-authentication).
+A user logging in from a familiar device to view personal information does not create the same context as an access from a new environment to modify administrative privileges. Adaptive authentication adjusts authentication requirements based on context, rather than applying an identical sequence of steps to every access. This approach is also known as risk-based authentication. [OWASP: Adaptive or Risk Based Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#adaptive-or-risk-based-authentication).
 
-Mục tiêu không phải hỏi MFA càng ít càng tốt hoặc chặn mọi hành vi lạ. Mục tiêu là đặt yêu cầu phù hợp với rủi ro và tác động của thao tác, trong khi vẫn duy trì mức bảo vệ tối thiểu của hệ thống. Một thiết kế tốt cần giải thích được vì sao nó cho tiếp tục, yêu cầu xác thực thêm hoặc từ chối một giao dịch.
+The goal is not to prompt for MFA as little as possible or to block every unusual behavior. The goal is to match requirements to the risk and impact of the operation while maintaining the system's minimum protection level. A sound design must be able to explain why it allowed continuation, required additional authentication, or denied a transaction.
 
-## 1. Bài toán mà adaptive authentication giải quyết
+## 1. The problem adaptive authentication solves
 
-Giả sử một dịch vụ SaaS có người dùng nghiệp vụ và quản trị viên theo tenant. Chính sách cố định ban đầu yêu cầu mật khẩu khi đăng nhập và giữ phiên trong một khoảng thời gian. Khi người dùng có session, hệ thống cho thực hiện mọi hành động mà role cho phép.
+Suppose a SaaS service has business users and per-tenant administrators. An initial static policy requires a password at login and maintains a session for a period of time. Once a user has a session, the system allows any action permitted by their role.
 
-Thiết kế đó để lại một khoảng cách: cùng một session có thể được sử dụng trong những hoàn cảnh khác nhau. Người dùng có thể vừa khôi phục tài khoản, đổi thiết bị, có dấu hiệu phiên bị chiếm đoạt hoặc bắt đầu một hành động ảnh hưởng lớn hơn nhiều so với xem trang tổng quan.
+That design leaves a gap: the same session can be used under very different circumstances. The user might have just recovered the account, switched devices, exhibited signs of session hijacking, or initiated an action with a far higher impact than viewing a dashboard.
 
-Adaptive authentication thêm một lớp đánh giá ngữ cảnh tại những điểm cần thiết. Trong ví dụ của bài học, các điểm đó gồm đăng nhập, thêm authenticator, đổi phương thức khôi phục, xuất dữ liệu và thay đổi role quản trị.
+Adaptive authentication adds a layer of context evaluation at necessary points. In this lesson's example, those points include login, adding an authenticator, changing recovery methods, exporting data, and modifying administrative roles.
 
-Tuy nhiên, lớp này không sửa được mọi vấn đề khác. Nếu backend không kiểm tra tenant, một lần xác thực mạnh vẫn có thể đi kèm lỗi truy cập chéo tenant. Nếu dữ liệu quyền đã bị thu hồi nhưng API vẫn dùng cache cũ, điểm rủi ro thấp không làm quyền cũ trở nên hợp lệ.
+However, this layer does not fix every other flaw. If the backend fails to check the tenant, strong authentication can still accompany cross-tenant access bugs. If permission data was revoked yet the API reads stale cache, a low risk score does not make the old permission valid.
 
-## 2. Phân biệt rủi ro, bằng chứng xác thực và quyền truy cập
+## 2. Distinguishing risk, authentication evidence, and access rights
 
-Ba câu hỏi cần được xử lý riêng:
+Three questions must be handled separately:
 
-| Khía cạnh | Câu hỏi | Ví dụ dữ liệu |
+| Aspect | Question | Example data |
 |---|---|---|
-| Rủi ro | Tình huống này có dấu hiệu đáng ngờ nào? | Thiết bị mới, nguồn mạng bất thường, sự kiện bảo mật gần đây |
-| Bằng chứng xác thực | Chủ thể đã thực hiện cơ chế xác thực nào và khi nào? | Phương thức đã xác minh, thời điểm xác thực, kết quả user verification nếu có |
-| Phân quyền | Chủ thể có được làm hành động này trên tài nguyên này không? | Role, permission, tenant, trạng thái assignment |
+| Risk | What suspicious indicators does this situation show? | New device, unusual network source, recent security events |
+| Authentication evidence | Which authentication mechanism did the subject perform and when? | Verified method, authentication timestamp, user verification result if any |
+| Authorization | Is the subject permitted to perform this action on this resource? | Role, permission, tenant, assignment status |
 
-Một địa chỉ IP quen thuộc là tín hiệu ngữ cảnh, không phải một yếu tố xác thực độc lập. NIST cũng phân biệt chỉ báo gian lận với authenticator: chỉ báo không thay thế yếu tố xác thực hoặc tự thay đổi mức bảo đảm của giao dịch. [NIST SP 800-63B: Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b.html#aal).
+A familiar IP address is a contextual signal, not an independent authentication factor. NIST also distinguishes fraud indicators from authenticators: indicators do not replace authentication factors or alter a transaction's assurance level on their own. [NIST SP 800-63B: Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b.html#aal).
 
-Từ đó, thiết kế của bài học giữ một nguyên tắc: ngữ cảnh thuận lợi không tạo ra danh tính đã xác thực. Người dùng vẫn phải có bằng chứng đăng nhập hợp lệ hoặc một session được chấp nhận trước khi đọc dữ liệu riêng tư.
+From that, the lesson's design keeps one rule: favorable context does not create an authenticated identity. Users must still have valid login evidence or an accepted session before reading private data.
 
-Tương tự, `riskScore = 10` không có nghĩa người dùng “đã MFA”, và `riskScore = 90` không chứng minh chắc chắn người đó là kẻ tấn công. Score là đầu vào của quyết định, có ý nghĩa theo mô hình, dữ liệu và chính sách cụ thể.
+Similarly, `riskScore = 10` does not mean the user “has completed MFA”, and `riskScore = 90` does not prove with certainty the person is an attacker. A score is a decision input whose meaning depends on the specific model, data, and policy.
 
-## 3. Các tín hiệu đầu vào và giới hạn của chúng
+## 3. Input signals and their limitations
 
-Những nhóm tín hiệu thường được sử dụng gồm mạng, vị trí, thiết bị, thời điểm truy cập, hành vi và sự kiện bảo mật tài khoản. OWASP mô tả các nhóm tín hiệu này trong hướng dẫn về xác thực theo rủi ro. [OWASP: Adaptive or Risk-Based Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#adaptive-or-risk-based-authentication).
+Commonly used signal groups include network, location, device, access time, behavior, and account security events. OWASP outlines these signal categories in guidance on risk-based authentication. [OWASP: Adaptive or Risk-Based Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#adaptive-or-risk-based-authentication).
 
-Đối với dịch vụ minh họa, có thể lập bảng đánh giá sau:
+For the illustrative service, the following evaluation table can be built:
 
-| Tín hiệu | Câu hỏi cần đặt | Hạn chế cần xử lý |
+| Signal | Question to ask | Limitation to handle |
 |---|---|---|
-| Mạng truy cập | Nguồn mạng khác lịch sử hoặc có dấu hiệu lạm dụng không? | VPN, NAT và proxy làm nhiều người dùng chung hoặc thay đổi IP |
-| Thiết bị hoặc trình duyệt | Có thay đổi đáng kể so với dữ liệu đã biết không? | Nhiều thuộc tính có thể bị sửa hoặc giống nhau giữa các máy |
-| Vị trí ước lượng | Có mâu thuẫn với lịch sử gần đây không? | Định vị từ IP không phản ánh chính xác vị trí vật lý |
-| Thời điểm | Lần truy cập có khác thói quen không? | Ca trực, đi công tác và đổi múi giờ tạo biến động hợp lệ |
-| Sự kiện tài khoản | Có khôi phục, đổi mật khẩu hoặc thêm authenticator gần đây không? | Một sự kiện hợp lệ vẫn cần ngữ cảnh, không đồng nghĩa bị chiếm tài khoản |
-| Hoạt động trong phiên | Có tốc độ hoặc chuỗi thao tác khác thường không? | Tác vụ hợp lệ, công cụ hỗ trợ và thay đổi công việc có thể làm mẫu thay đổi |
-| Tác động hành động | Thao tác sắp làm có ảnh hưởng lớn không? | Đây là yêu cầu nghiệp vụ, không chỉ là dấu hiệu về người dùng |
+| Access network | Does the network source differ from history or show abuse signs? | VPNs, NAT, and proxies cause many users to share or change IPs |
+| Device or browser | Are there significant changes compared to known data? | Many attributes can be modified or match across machines |
+| Estimated location | Does it conflict with recent history? | IP geolocation does not accurately reflect physical location |
+| Time | Does the access time differ from habits? | Shift work, travel, and time zone changes create legitimate variance |
+| Account events | Were there recent recoveries, password changes, or added authenticators? | A legitimate event still needs context; it does not equal takeover |
+| In-session activity | Are speed or action sequences unusual? | Legitimate jobs, assistive tools, and role changes can shift patterns |
+| Action impact | Does the upcoming operation carry high impact? | This is a business requirement, not merely a signal about the user |
 
-Một nhãn “impossible travel” cần được diễn giải thận trọng. Hai lần định vị xa nhau có thể do proxy hoặc thay đổi đường mạng, chứ chưa chứng minh một người đã di chuyển với tốc độ phi thực tế. Trong thiết kế minh họa, tín hiệu này kích hoạt đánh giá bổ sung; nó không tự khóa vĩnh viễn tài khoản.
+An “impossible travel” label must be interpreted cautiously. Two distant geolocations can stem from proxies or network routing changes rather than proving someone traveled at unrealistic speed. In the illustrative design, this signal triggers additional evaluation; it does not permanently lock the account by itself.
 
-Tín hiệu có ích phải đi kèm nguồn, thời điểm quan sát và độ tin cậy. Nếu chỉ có một giá trị mà không biết nó được đo lúc nào hoặc do ai cung cấp, hệ thống khó dùng giá trị đó một cách an toàn.
+Useful signals must include provenance, observation timestamp, and confidence. If there is only a raw value without knowing when it was measured or who supplied it, the system cannot use it safely.
 
-## 4. Xác định ranh giới tin cậy của dữ liệu
+## 4. Establishing data trust boundaries
 
-Trình duyệt có thể gửi thông tin hệ điều hành hoặc một nhãn thiết bị, nhưng client không được tự quyết định rằng thiết bị đáng tin cậy. Tương tự, một header do người gọi tùy ý đặt không phải kết quả đánh giá mạng của hạ tầng.
+A browser can send OS info or a device label, but the client must not self-declare that the device is trusted. Likewise, a header set arbitrarily by a caller is not the infrastructure's network evaluation result.
 
-Ví dụ request sau không được xem là bằng chứng để bỏ qua xác thực thêm:
+For example, the following request must not be treated as evidence to skip extra authentication:
 
 ```json
 {
@@ -64,11 +64,11 @@ Ví dụ request sau không được xem là bằng chứng để bỏ qua xác 
 }
 ```
 
-Backend phải xác định nguồn nào được phép phát biểu từng thuộc tính. Kết quả xác thực cần đến từ thành phần xác thực đáng tin cậy; trạng thái thiết bị cần đến từ cơ chế quản lý thiết bị nếu chính sách dựa vào nó; điểm rủi ro cần do thành phần đánh giá được kiểm soát cung cấp.
+The backend must specify which sources are authorized to assert each attribute. Authentication results must come from a trusted authentication component; device state from a device management mechanism if policy relies on it; and risk scores from a controlled evaluation component.
 
-Trong môi trường có reverse proxy, địa chỉ client cũng cần được suy ra theo cấu hình proxy tin cậy. Tin mọi giá trị `X-Forwarded-For` từ Internet có thể cho phép người gọi tự khai một IP được ưu tiên.
+In environments with reverse proxies, client addresses must also be derived per trusted proxy configuration. Trusting every `X-Forwarded-For` header from the Internet can allow callers to spoof a preferred IP.
 
-Một mô hình tín hiệu khái niệm:
+A conceptual signal model:
 
 ```text
 Signal
@@ -81,83 +81,83 @@ Signal
   integrityStatus
 ```
 
-`observedAt` khác `receivedAt`: sự kiện có thể được chuyển tới muộn. Việc một thông báo vừa đến không làm cho nội dung của nó trở thành quan sát mới. Thiết kế cần đánh giá độ mới dựa trên ý nghĩa thực của từng trường.
+`observedAt` differs from `receivedAt`: events can be delivered late. A message arriving just now does not make its contents a fresh observation. The design must evaluate freshness based on the real meaning of each field.
 
-## 5. Mức bảo vệ tối thiểu và yêu cầu theo ngữ cảnh
+## 5. Minimum protection levels and contextual requirements
 
-Trước khi thiết kế score, cần xác định mức bảo vệ tối thiểu cho mỗi nhóm hành động. Nếu role quản trị luôn phải dùng phương thức xác thực đáp ứng một tập thuộc tính nhất định, tín hiệu IP quen thuộc không được âm thầm gỡ yêu cầu đó.
+Before designing scores, define minimum protection levels for each action group. If an admin role must always use an authentication method meeting a specific set of properties, a familiar IP signal must not silently remove that requirement.
 
-Trong dịch vụ minh họa, chọn chính sách như sau:
+In the illustrative service, choose the following policy:
 
-| Nhóm hành động | Điều kiện tối thiểu | Điều chỉnh theo ngữ cảnh |
+| Action group | Minimum condition | Contextual adjustment |
 |---|---|---|
-| Đọc thông tin nghiệp vụ thông thường | Session hợp lệ, tài khoản hoạt động, permission đúng scope | Yêu cầu xác thực lại khi có biến động đáng ngờ |
-| Xuất tập dữ liệu nhạy cảm | Điều kiện trên và xác thực phù hợp còn đủ mới | Có thể giữ yêu cầu ở trạng thái chờ khi thiếu dữ liệu rủi ro quan trọng |
-| Đổi role quản trị | Quyền quản trị đúng tenant và xác thực mạnh còn đủ mới | Từ chối khi có dấu hiệu phiên đã bị chiếm đoạt được xác nhận |
-| Thêm authenticator hoặc đổi khôi phục | Xác minh tài khoản theo chính sách quản lý credential | Yêu cầu xem xét thêm khi vừa có sự kiện khôi phục hoặc nghi vấn |
+| Reading routine business info | Valid session, active account, right-scoped permission | Require reauthentication when suspicious shifts occur |
+| Exporting sensitive datasets | Above conditions plus sufficiently fresh appropriate authentication | Hold request in pending state when critical risk data is missing |
+| Changing admin roles | Admin permission in right tenant plus sufficiently fresh strong authentication | Deny when confirmed signs of session hijacking exist |
+| Adding authenticator or changing recovery | Verify account per credential management policy | Require extra review right after recovery or suspicious events |
 
-Đây là chính sách giả định để học thiết kế, không phải một bảng chuẩn áp dụng cho mọi tổ chức. Điểm quan trọng là yêu cầu tối thiểu được mô tả độc lập và không bị score thuận lợi bù trừ.
+This is a hypothetical policy for learning design, not a standard table applicable to every organization. The key point is that minimum requirements are defined independently and cannot be offset by favorable scores.
 
-Không nên gom mọi cơ chế vào một thang “mạnh hơn” chỉ bằng số lượng bước. Nếu yêu cầu là chống một kiểu phishing cụ thể, thêm một bước dễ chuyển tiếp chưa chắc đáp ứng thuộc tính cần thiết. Chính sách cần nêu điều kiện của bằng chứng, không chỉ ghi “thêm một MFA”.
+Do not lump every mechanism onto a “stronger” scale merely by counting steps. If the requirement is resistance against a specific phishing vector, adding an easily relayed step may not satisfy the needed property. Policy must state the evidence conditions, not simply write “add an MFA”.
 
-## 6. Từ tín hiệu tới quyết định
+## 6. From signals to decisions
 
-Adaptive authentication có thể dùng rule, mô hình thống kê, machine learning hoặc kết hợp. Với hệ thống nhỏ, rule rõ ràng thường là điểm bắt đầu dễ giải thích hơn một mô hình phức tạp chưa có dữ liệu đánh giá.
+Adaptive authentication can use rules, statistical models, machine learning, or a combination. For smaller systems, clear rules are typically an easier-to-explain starting point than a complex model lacking evaluation data.
 
-Trong bài học, tách kết quả thành các loại:
+In this lesson, separate outcomes into categories:
 
-| Quyết định | Ý nghĩa thực thi |
+| Decision | Enforcement meaning |
 |---|---|
-| `ALLOW_CURRENT_AUTH` | Bằng chứng hiện tại đủ cho yêu cầu xác thực của hành động này |
-| `REQUIRE_STEP_UP` | Cần hoàn tất một giao dịch xác thực bổ sung phù hợp |
-| `RESTRICT_AND_REVIEW` | Chặn hành động đang yêu cầu và chuyển xử lý theo chính sách |
-| `DENY` | Từ chối; có thể kèm hành động bảo vệ tài khoản hoặc phiên |
-| `RETRY_LATER` | Chưa thể quyết định an toàn do phụ thuộc cần thiết không sẵn sàng |
+| `ALLOW_CURRENT_AUTH` | Current evidence suffices for the authentication requirement of this action |
+| `REQUIRE_STEP_UP` | Must complete an appropriate additional authentication transaction |
+| `RESTRICT_AND_REVIEW` | Block the requested action and route for handling per policy |
+| `DENY` | Reject; may include account or session protection actions |
+| `RETRY_LATER` | Unable to decide safely because a required dependency is unavailable |
 
-`ALLOW_CURRENT_AUTH` chỉ là kết quả của cổng xác thực. Nó không thay thế kiểm tra phân quyền. Tên quyết định cần làm rõ phạm vi này để thành phần nghiệp vụ không hiểu nhầm thành “cho làm mọi việc”.
+`ALLOW_CURRENT_AUTH` is solely the output of the authentication gate. It does not replace authorization checks. Decision names should make this scope clear so business components do not misinterpret it as “allow everything”.
 
-Một thứ tự đánh giá khái niệm:
+A conceptual evaluation order:
 
 ```text
-nếu tài khoản bị chặn hoặc phiên bị thu hồi:
+if account is blocked or session is revoked:
     DENY
-nếu có điều kiện bảo vệ bắt buộc phải từ chối:
+if mandatory protective condition requires denial:
     DENY
-nếu thiếu dữ liệu thiết yếu cho hành động nhạy cảm:
-    RETRY_LATER hoặc RESTRICT_AND_REVIEW theo chính sách
-xác định yêu cầu tối thiểu của hành động
-bổ sung yêu cầu từ ngữ cảnh rủi ro
-nếu bằng chứng hiện tại chưa đáp ứng:
+if essential data is missing for a sensitive action:
+    RETRY_LATER or RESTRICT_AND_REVIEW per policy
+determine minimum requirement for the action
+add requirements from risk context
+if current evidence does not satisfy:
     REQUIRE_STEP_UP
-ngược lại:
+else:
     ALLOW_CURRENT_AUTH
 ```
 
-Đừng cộng tất cả thành một tổng rồi để các tín hiệu thuận lợi xóa một điều kiện từ chối bắt buộc. Một cookie nhớ thiết bị không được bù cho việc session đã bị thu hồi.
+Do not sum everything into one total and let favorable signals erase a mandatory denial condition. A remember-device cookie must never compensate for a revoked session.
 
-## 7. Điểm rủi ro cần có ý nghĩa và phiên bản
+## 7. Risk scores need clear semantics and versioning
 
-Nếu dùng score, cần xác định nó là điểm ưu tiên, một mức phân loại hay xác suất đã được hiệu chỉnh. Thang 0–100 không tự mang nghĩa phần trăm tài khoản bị chiếm đoạt.
+If using a score, define whether it represents priority, a classification tier, or calibrated probability. A 0–100 scale does not inherently mean percentage likelihood of account takeover.
 
-Ví dụ học tập có thể quy ước:
+An educational example might define:
 
 ```text
-0..29   → rủi ro thấp theo mô hình minh họa
-30..69  → cần đánh giá yêu cầu step-up
-70..100 → giữ hành động nhạy cảm và chuyển xem xét
+0..29   → low risk per illustrative model
+30..69  → evaluate step-up requirement
+70..100 → hold sensitive action and route for review
 ```
 
-Các ngưỡng này chỉ minh họa cách tổ chức chính sách, không phải giá trị đề xuất cho sản xuất. Hệ thống thực tế cần hiệu chỉnh theo dữ liệu, tác động và khả năng hỗ trợ. Cùng score nhưng hai hành động có thể cần kết quả khác nhau vì hậu quả nghiệp vụ khác nhau.
+These thresholds only illustrate how to organize policy, not recommended production values. Real systems must calibrate against data, impact, and support capacity. Even with the same score, two actions may require different outcomes because their business consequences differ.
 
-Mỗi assessment cần lưu phiên bản rule hoặc mô hình, các mã lý do, thời điểm đánh giá và thời điểm hết giá trị sử dụng. Khi mô hình thay đổi, nhóm vận hành phải biết vì sao hai lần đánh giá cùng một ngữ cảnh có thể cho kết quả khác nhau.
+Each assessment should store the rule or model version, reason codes, evaluation time, and expiration time. When models change, operations teams must understand why two evaluations of the same context might yield different results.
 
-Độ rủi ro và độ chắc chắn của đánh giá cũng cần tách biệt. “Không thấy dấu hiệu xấu trong dữ liệu đầy đủ” khác với “không có dữ liệu vì nguồn đang lỗi”. Trường hợp thứ hai không nên được chuyển thành score thấp bằng cách gán mọi tín hiệu thiếu thành số 0.
+Risk level and assessment certainty must also be separated. “No bad signals observed in complete data” differs from “no data because the source is failing”. The second case must not be turned into a low score by defaulting missing signals to 0.
 
-## 8. Step-up là một giao dịch có trạng thái
+## 8. Step-up is a stateful transaction
 
-Step-up là việc yêu cầu bằng chứng bổ sung khi bằng chứng hiện tại chưa đủ cho ngữ cảnh hoặc hành động. Nó không nhất thiết luôn là thêm đúng một yếu tố; có thể cần xác thực lại bằng phương thức đáp ứng thuộc tính cụ thể.
+Step-up means requesting additional evidence when current evidence is insufficient for the context or action. It does not always mean adding literally one more factor; it may require reauthenticating with a method meeting specific properties.
 
-Một giao dịch step-up trong thiết kế minh họa cần gắn với:
+A step-up transaction in the illustrative design must bind to:
 
 ```text
 StepUpTransaction
@@ -174,75 +174,75 @@ StepUpTransaction
   status
 ```
 
-Khi người dùng hoàn tất, server cần kiểm tra đúng chủ thể, session, challenge, thời hạn và yêu cầu xác thực. Sau đó, hệ thống đánh giá lại các điều kiện liên quan trước khi cho hành động tiếp tục.
+When the user completes it, the server must verify the exact subject, session, challenge, expiration, and authentication requirements. Afterward, the system re-evaluates relevant conditions before letting the action proceed.
 
-Ví dụ An xác thực lại để xuất báo cáo tại tenant A. Kết quả đó không được dùng cho session của Bình hoặc chuyển thành quyền đổi role tại tenant B. Nếu thiết kế chọn bằng chứng chỉ dùng cho một hành động, nó cần được tiêu thụ đúng một lần. Nếu chọn dùng lại trong một cửa sổ ngắn, phải mô tả rõ phạm vi và kiểm tra những điều kiện còn hiệu lực.
+For example, An reauthenticates to export a report in tenant A. That result must not be used for Binh's session or turned into permission to change roles in tenant B. If the design limits evidence to a single action, it must be consumed exactly once. If reuse within a short window is chosen, define the scope clearly and check remaining validity conditions.
 
-Không thực hiện tác dụng phụ trước rồi mới hiển thị màn hình xác thực. API xuất dữ liệu không được đưa job vào hàng đợi trước khi hoàn tất cổng kiểm soát. Sau xác thực lại, thao tác có thể cần kiểm tra quyền và phiên bản dữ liệu lần nữa để xử lý thay đổi phát sinh trong lúc người dùng tương tác.
+Do not execute side effects first and show the authentication prompt afterward. A data export API must not enqueue the job before clearing the control gate. After reauthentication, the operation may need to recheck permissions and data versions to handle changes occurring while the user interacted.
 
-MFA thành công cũng không tự xóa mọi nghi vấn. Nếu session đã được xác nhận bị chiếm đoạt hoặc authenticator bị thu hồi, một kết quả step-up không được dùng để âm thầm bỏ qua điều kiện bảo vệ đó.
+Successful MFA does not automatically erase all suspicion either. If a session is confirmed hijacked or an authenticator was revoked, a step-up result must not silently bypass that protective condition.
 
-## 9. Adaptive authentication trong vòng đời phiên
+## 9. Adaptive authentication across the session lifecycle
 
-Đánh giá lúc đăng nhập chỉ phản ánh một thời điểm. NIST mô tả session monitoring là việc tiếp tục đánh giá đặc điểm phiên để nhận diện khả năng gian lận; phản ứng có thể gồm xác thực lại, chấm dứt phiên hoặc thông báo bộ phận phù hợp. [NIST SP 800-63B: Session Monitoring](https://pages.nist.gov/800-63-4/sp800-63b.html#session-monitoring).
+Evaluation at login only reflects a moment in time. NIST describes session monitoring as continually assessing session characteristics to identify potential fraud; reactions may include reauthentication, session termination, or alerting appropriate teams. [NIST SP 800-63B: Session Monitoring](https://pages.nist.gov/800-63-4/sp800-63b.html#session-monitoring).
 
-Trong kiến trúc minh họa, đánh giá lại có thể xảy ra khi người dùng đổi nhóm hành động, khi có sự kiện bảo mật mới hoặc khi assessment cũ hết thời gian được sử dụng. Không cần hứa rằng mọi request đều chạy một mô hình nặng mới hoàn toàn; cần nêu rõ quyết định được cache bao lâu và sự kiện nào vô hiệu hóa nó.
+In the illustrative architecture, re-evaluation can occur when the user switches action groups, when a new security event arrives, or when the previous assessment expires. There is no need to promise every request runs a heavyweight model from scratch; specify how long decisions are cached and which events invalidate them.
 
-Khi có thay đổi mức xác thực của phiên, việc quản lý session phải bảo vệ chống cố định phiên và sử dụng lại định danh không còn hợp lệ. OWASP hướng dẫn thay mới session ID khi mức đặc quyền thay đổi. [OWASP: Session ID Life Cycle](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renew-the-session-id-after-any-privilege-level-change).
+When a session's authentication level changes, session management must protect against session fixation and reuse of invalid identifiers. OWASP recommends regenerating the session ID after any privilege-level change. [OWASP: Session ID Life Cycle](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renew-the-session-id-after-any-privilege-level-change).
 
-Điểm triển khai cần chú ý là phạm vi của bằng chứng sau step-up. Xác thực lại cho một thao tác không nhất thiết kéo dài toàn bộ vòng đời phiên hoặc nâng mọi quyền trong session. Chính sách phải xác định thời gian, loại hành động và tài khoản mà kết quả được dùng.
+An implementation detail to watch is the scope of evidence after step-up. Reauthenticating for one operation does not necessarily extend the entire session lifetime or elevate every permission in the session. Policy must define the duration, action types, and accounts for which the result applies.
 
-Nếu một token cũ vẫn được các API chấp nhận mà không biết sự kiện thu hồi, hệ thống chưa chặn được truy cập chỉ bằng cách cập nhật risk engine. Cần cơ chế thực thi tương ứng tại nơi dùng token và một giới hạn độ trễ được công bố.
+If an old token is still accepted by APIs unaware of revocation events, updating the risk engine alone will not block access. Corresponding enforcement is needed where tokens are consumed, along with a published latency bound.
 
-## 10. Phối hợp với SSO và các dịch vụ khác
+## 10. Coordinating with SSO and other services
 
-Trong SSO, ứng dụng có thể nhận bằng chứng từ IdP thay vì trực tiếp kiểm tra authenticator. Ứng dụng vẫn cần xác định sự kiện xác thực đó có đủ mới và đáp ứng yêu cầu của hành động hay không; một lần chuyển hướng thành công không tự chứng minh người dùng vừa thực hiện xác thực thêm.
+In SSO, the application may receive evidence from an IdP instead of verifying authenticators directly. The application must still determine whether that authentication event is fresh enough and meets the action's requirements; a successful redirect does not prove the user just performed additional authentication.
 
-NIST lưu ý session tại IdP và RP được quản lý độc lập; một assertion mới có thể dựa trên phiên IdP cũ. RP cần xác định yêu cầu xác thực lại của mình đã được đáp ứng chưa. [NIST SP 800-63B: Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b.html#reauthentication).
+NIST notes that sessions at the IdP and RP are managed independently; a new assertion may be based on an older IdP session. The RP must verify whether its own reauthentication requirements have been met. [NIST SP 800-63B: Reauthentication](https://pages.nist.gov/800-63-4/sp800-63b.html#reauthentication).
 
-Trong thiết kế của bài học, chỉ nhận thông tin thời điểm và phương thức từ assertion được xác minh qua quan hệ tin cậy phù hợp. Không lấy nhãn `mfa=true` từ query parameter do client bổ sung.
+In this lesson's design, accept timestamp and method info only from assertions verified via an appropriate trust relationship. Do not take an `mfa=true` label from a client-appended query parameter.
 
-Hành động được thực hiện qua message queue hoặc dịch vụ nội bộ cũng phải giữ ngữ cảnh cần thiết. Một job được tạo sau kiểm tra hợp lệ không tự có quyền chạy mãi nếu quyền hoặc session đã thay đổi trước khi job thực hiện. Cần chọn thời điểm đánh giá lại phù hợp với rủi ro và đặc tính của tác vụ.
+Actions executed via message queues or internal services must also retain necessary context. A job created after a valid check does not automatically hold the right to run forever if permissions or sessions changed before the job executes. Choose re-evaluation points matching the risk and nature of the task.
 
-## 11. Xử lý thiếu tín hiệu và lỗi phụ thuộc
+## 11. Handling missing signals and dependency failures
 
-Risk engine là một phụ thuộc có thể chậm, trả dữ liệu cũ hoặc ngừng hoạt động. Không nên để toàn bộ chính sách chỉ có hai trạng thái ngầm: “có score” và “cho qua nếu không có score”.
+The risk engine is a dependency that can be slow, return stale data, or go down. The entire policy must not implicitly have only two states: “score present” and “allow if score missing”.
 
-Đối với dịch vụ minh họa, chọn chế độ suy giảm theo từng nhóm:
+For the illustrative service, select degraded modes per category:
 
-| Tình trạng | Hành vi được định nghĩa |
+| Condition | Defined behavior |
 |---|---|
-| Thiếu dữ liệu thiết yếu cho đổi role | Tạm dừng thao tác; trả kết quả để thử lại hoặc chuyển xử lý |
-| Thiếu một tín hiệu bổ trợ cho tác vụ ít ảnh hưởng | Có thể dùng chính sách nền đã phê duyệt nếu mọi điều kiện bắt buộc vẫn kiểm tra được |
-| Không xác minh được trạng thái thu hồi phiên | Không thực hiện hành động nhạy cảm dựa trên giả định phiên còn hợp lệ |
-| Dữ liệu rủi ro quá cũ | Không tái sử dụng như một kết luận mới |
-| Hệ thống liên tục yêu cầu step-up nhưng không hoàn tất được | Giới hạn vòng lặp và cung cấp đường hỗ trợ có kiểm soát |
+| Essential data missing for role change | Pause operation; return result to retry or escalate |
+| Supplemental signal missing for low-impact task | May apply approved baseline policy if all mandatory checks pass |
+| Unable to verify session revocation status | Do not execute sensitive actions based on assuming the session is still valid |
+| Risk data too stale | Do not reuse as a fresh conclusion |
+| System repeatedly requires step-up that cannot complete | Limit loops and provide a controlled support path |
 
-Các hành vi này là lựa chọn thiết kế cần được chủ sở hữu chính sách chấp nhận trước. Không dùng một cấu hình “fail open” toàn cục để giải quyết mọi sự cố.
+These behaviors are design choices that must be approved beforehand by the policy owner. Never use a global “fail open” setting to resolve all incidents.
 
-Cũng cần chống lạm dụng chính cơ chế bảo vệ. Kẻ tấn công có thể gửi nhiều lần đăng nhập để làm phiền nạn nhân bằng thông báo MFA hoặc cố tạo tín hiệu xấu để khóa tài khoản. Giới hạn tần suất, liên kết giao dịch và tiêu chí khóa cần được thiết kế cùng nhau.
+Also protect the defense mechanism itself against abuse. Attackers may send repeated logins to annoy victims with MFA notifications or deliberately generate bad signals to lock accounts. Rate limits, transaction binding, and lock criteria must be designed together.
 
-## 12. Sai dương, sai âm và dữ liệu học
+## 12. False positives, false negatives, and training data
 
-Sai dương xảy ra khi người dùng hợp lệ bị đánh giá đáng ngờ; sai âm xảy ra khi hành vi trái phép không bị phát hiện. Giảm số lần hỏi xác thực không đủ để kết luận mô hình tốt hơn nếu đồng thời bỏ lọt nhiều phiên bị chiếm đoạt.
+False positives occur when legitimate users are flagged as suspicious; false negatives occur when unauthorized behavior goes undetected. Reducing authentication prompts does not mean a model is better if it simultaneously lets more hijacked sessions through.
 
-Người đi công tác, người làm ca đêm, người dùng công cụ hỗ trợ hoặc người thường xuyên thay mạng có thể tạo lịch sử khác nhóm đông người. Việc hiệu chỉnh cần kiểm tra các nhóm này, tránh biến hành vi phổ biến nhất thành tiêu chuẩn duy nhất cho người hợp lệ.
+Travelers, night-shift workers, users of assistive tools, or people who switch networks often can produce histories unlike the majority. Calibration must test these groups to avoid making the most common pattern the sole standard for legitimate users.
 
-Với tài khoản mới, chưa có baseline cá nhân để so sánh. Trong thiết kế minh họa, trạng thái “chưa có lịch sử” được giữ riêng; hệ thống dựa vào chính sách tối thiểu và tín hiệu khác thay vì gắn nhãn nguy hiểm hoặc an toàn một cách tuyệt đối.
+For new accounts, there is no personal baseline yet for comparison. In the illustrative design, “no history yet” is kept as a distinct state; the system relies on minimum policies and other signals rather than assigning an absolute dangerous or safe label.
 
-Không dùng mọi lần vượt qua MFA làm nhãn chắc chắn là người thật. Kẻ tấn công có thể chuyển tiếp mã, gây nhầm phê duyệt hoặc kiểm soát authenticator. Nếu đưa các lần đó vào dữ liệu “hợp lệ”, mô hình có thể học theo hành vi của chính kẻ tấn công.
+Do not use every passed MFA check as a ground-truth label that the actor is definitely the real user. Attackers can relay codes, induce accidental approvals, or control authenticators. Feeding those instances into “legitimate” data can train models on the attacker's own behavior.
 
-Mô hình cũng có thể bị thay đổi phân bố dữ liệu khi công ty đổi VPN, triển khai trình duyệt mới hoặc thay ca làm việc. Cần theo dõi ảnh hưởng sau thay đổi hạ tầng và có cơ chế quay lại phiên bản trước mà vẫn giữ chính sách xác thực nền.
+Models can also experience data drift when a company changes VPNs, deploys new browsers, or shifts work schedules. Monitor impact after infrastructure changes and keep a rollback path to prior versions while preserving baseline authentication policy.
 
-## 13. Dữ liệu riêng tư và khả năng giải thích
+## 13. Privacy and explainability
 
-Thu thập và xử lý đặc điểm phiên có tác động riêng tư. NIST yêu cầu đưa các tác động này vào đánh giá rủi ro riêng tư. [NIST SP 800-63B: Session Monitoring](https://pages.nist.gov/800-63-4/sp800-63b.html#session-monitoring).
+Collecting and processing session attributes has privacy implications. NIST requires including these implications in privacy risk assessments. [NIST SP 800-63B: Session Monitoring](https://pages.nist.gov/800-63-4/sp800-63b.html#session-monitoring).
 
-Đối với bài thực hành, trước khi thêm một tín hiệu, cần viết mục đích sử dụng, mức chi tiết cần thiết, thời gian lưu và người được đọc. Không thu thập mọi dữ liệu có thể lấy chỉ vì sau này “có thể hữu ích”.
+For practical implementation, before adding a signal, document its purpose, required granularity, retention duration, and authorized readers. Do not collect every available datum just because it “might be useful later”.
 
-Hệ thống cần cung cấp hai mức giải thích. Với người dùng, thông báo nên nêu hành động cần làm bằng ngôn ngữ dễ hiểu. Với nhóm vận hành, cần mã lý do đủ cụ thể để điều tra, nhưng không tiết lộ toàn bộ ngưỡng và cơ chế phát hiện trong phản hồi công khai.
+The system should provide two levels of explanation. For users, messages should state the required action in plain language. For operations teams, reason codes must be specific enough to investigate without leaking full detection thresholds and logic in public responses.
 
-Một sự kiện quyết định minh họa:
+An illustrative decision event:
 
 ```json
 {
@@ -258,48 +258,48 @@ Một sự kiện quyết định minh họa:
 }
 ```
 
-Không ghi mật khẩu, mã OTP, session token hoặc mẫu sinh trắc vào bản ghi đó. Nếu cần liên kết phiên giữa các sự kiện, dùng tham chiếu nội bộ được bảo vệ, không đưa bearer token vào log.
+Do not log passwords, OTP codes, session tokens, or biometric templates in that record. If correlating sessions across events, use protected internal references instead of writing bearer tokens to logs.
 
-## 14. Triển khai và đánh giá từng bước
+## 14. Incremental rollout and evaluation
 
-Bắt đầu bằng một tập rule nhỏ cho vài hành động nhạy cảm sẽ giúp tìm lỗi chính sách và dữ liệu trước khi mở rộng. Cách triển khai minh họa:
+Starting with a small rule set for a few sensitive actions helps uncover policy and data bugs before scaling out. An illustrative rollout sequence:
 
-1. Chốt điều kiện nền, ranh giới tenant và các yêu cầu không được bù trừ bằng score.
-2. Xác định nguồn tín hiệu, độ mới và hành vi khi nguồn lỗi.
-3. Chạy chính sách mới ở chế độ quan sát, ghi quyết định dự kiến nhưng giữ cơ chế bảo vệ hiện hành.
-4. Đánh giá tác động qua các kịch bản có dữ liệu và kết quả mong đợi.
-5. Áp dụng cho phạm vi nhỏ, theo dõi trải nghiệm và sự kiện bảo mật.
-6. Mở rộng sau khi có cách xử lý hỗ trợ, ngoại lệ có thời hạn và khả năng quay lại phiên bản trước.
+1. Lock down baseline conditions, tenant boundaries, and requirements that scores cannot offset.
+2. Define signal sources, freshness, and error-handling behavior.
+3. Run the new policy in observation mode, logging intended decisions while keeping current protections active.
+4. Evaluate impact using scenarios with realistic data and expected outcomes.
+5. Enforce in a narrow scope, monitoring user experience and security events.
+6. Expand after establishing support handling, time-bound exceptions, and version rollback.
 
-Chế độ quan sát không phải cho phép bỏ kiểm tra xác thực bắt buộc. Nó chỉ tách việc đánh giá tác động của chính sách bổ sung mới khỏi quyết định sản xuất hiện hành.
+Observation mode does not permit dropping mandatory authentication checks. It only decouples evaluating the new supplemental policy's impact from current production decisions.
 
-Các chỉ số nên theo dõi gồm tỷ lệ yêu cầu step-up, tỷ lệ hoàn tất, số lần từ chối bị khiếu nại hợp lệ, độ trễ đánh giá, lỗi nguồn tín hiệu và các sự cố bị bỏ lọt đã xác nhận. Cần tách theo nhóm hành động và bối cảnh để một tỷ lệ trung bình không che vấn đề của quản trị viên hoặc người dùng thường xuyên di chuyển.
+Metrics to monitor include step-up trigger rate, completion rate, valid rejection appeals, evaluation latency, signal source errors, and confirmed missed incidents. Segment by action group and context so an average does not mask issues for admins or frequent travelers.
 
-Một danh sách ngoại lệ vô thời hạn cho người có quyền cao có thể phá mục tiêu của thiết kế. Nếu cần ngoại lệ vận hành, phải xác định phạm vi, người phê duyệt, thời hạn và biện pháp bù đắp cụ thể.
+An indefinite exception list for high-privilege users can defeat the design's purpose. When operational exceptions are needed, define scope, approver, expiration, and specific compensating controls.
 
-## 15. Bài tập và ca kiểm thử
+## 15. Exercise and test cases
 
-Thiết kế adaptive authentication cho hai hành động: đọc hồ sơ của chính mình và cấp role quản trị trong tenant. Người dùng đã có session, nhưng các tín hiệu về thiết bị, sự kiện tài khoản và thời điểm xác thực có thể thay đổi.
+Design adaptive authentication for two actions: reading one's own profile and granting an admin role within a tenant. The user already has a session, while device signals, account events, and authentication timestamps may vary.
 
-Đầu ra cần có là danh mục tín hiệu, bảng quyết định, mô hình giao dịch step-up, chính sách phiên và hành vi suy giảm. Mỗi quyết định phải giải thích được bằng yêu cầu nền, ngữ cảnh và bằng chứng hiện có.
+Deliverables must include a signal inventory, decision table, step-up transaction model, session policy, and degraded behavior. Every decision must be explainable via baseline requirements, context, and available evidence.
 
-| Kịch bản | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 |---|---|
-| Session hợp lệ, tác vụ ít ảnh hưởng, đủ điều kiện nền | Không yêu cầu lặp lại vô ích; vẫn kiểm tra permission |
-| IP quen thuộc nhưng chưa có xác thực hợp lệ | Không cho đọc dữ liệu riêng tư chỉ nhờ tín hiệu mạng |
-| Đổi role với bằng chứng xác thực đã quá cũ | Chặn tác dụng phụ và yêu cầu step-up phù hợp |
-| Client tự gửi score thấp và cờ MFA | Không thay thế kết quả đánh giá hoặc xác thực phía server |
-| Thiết bị mới nhưng người dùng hợp lệ | Xử lý theo chính sách, không kết luận tự động là tấn công |
-| Session đã thu hồi nhưng score thấp | Từ chối theo điều kiện bắt buộc |
-| Hoàn tất step-up bằng tài khoản khác | Không nâng mức xác thực cho session đang yêu cầu |
-| Dùng lại giao dịch step-up một lần | Không được dùng vượt phạm vi hoặc số lần đã định nghĩa |
-| Quyền bị thu hồi trong lúc step-up | Không tiếp tục thao tác chỉ vì xác thực vừa thành công |
-| Nguồn risk engine lỗi khi cấp role | Thực hiện chế độ suy giảm đã chọn, không tự cho qua |
-| Thông báo rủi ro đến muộn | Dùng thời điểm quan sát và xử lý phiên liên quan phù hợp |
-| Session SSO nhận assertion mới từ lần xác thực cũ | Không mặc định coi là xác thực lại gần đây |
-| Tín hiệu đổi mạng do VPN doanh nghiệp | Kiểm tra sai dương và khả năng hỗ trợ người dùng |
-| Hai request đồng thời tiêu thụ một kết quả dùng một lần | Chỉ một thao tác được chấp nhận theo trạng thái giao dịch |
+| Valid session, low-impact task, baseline met | No unnecessary re-prompt; still checks permissions |
+| Familiar IP but no valid authentication | Cannot read private data on network signal alone |
+| Role change with stale authentication evidence | Blocks side effect and requires appropriate step-up |
+| Client self-sends low score and MFA flag | Does not override server-side evaluation or authentication |
+| New device, legitimate user | Handled per policy without auto-concluding attack |
+| Revoked session with low score | Denied per mandatory condition |
+| Completing step-up with another account | Does not elevate the requesting session's authentication level |
+| Reusing a one-time step-up transaction | Cannot be used beyond defined scope or count |
+| Permissions revoked during step-up | Does not continue operation merely because auth just succeeded |
+| Risk engine errors during role grant | Executes chosen degraded mode, does not auto-allow |
+| Delayed risk notification arrives | Uses observation time and handles relevant session properly |
+| SSO session receives fresh assertion from old login | Not treated as recent reauthentication by default |
+| Network change signal due to corporate VPN | Verifies false positives and user support path |
+| Two concurrent requests consume one single-use result | Only one operation accepted per transaction state |
 
-Nghiệm thu khi người học chỉ ra được dữ liệu nào là tín hiệu, dữ liệu nào là bằng chứng xác thực, và quyết định nào được backend thực thi trước tác dụng phụ. Các đường lỗi, khôi phục và ngoại lệ phải có hành vi xác định; không để trường hợp chưa biết trở thành cho phép mặc định.
+Acceptance requires identifying which data are signals, which are authentication evidence, and which decisions the backend enforces prior to side effects. Error, recovery, and exception paths must have deterministic behavior; never let unknown states default to allow.
 
-Adaptive authentication hữu ích khi kết nối ngữ cảnh rủi ro với yêu cầu xác thực có thể kiểm chứng. Giá trị của nó nằm ở quyết định được thực thi đúng phạm vi và đúng thời điểm, cùng khả năng điều tra và hiệu chỉnh khi bối cảnh thay đổi.
+Adaptive authentication is valuable when it connects risk context to verifiable authentication requirements. Its strength lies in decisions enforced in the right scope at the right time, paired with the ability to investigate and tune as contexts evolve.

@@ -1,506 +1,506 @@
-# Security requirement – Xác định và kiểm chứng yêu cầu bảo mật trong phát triển phần mềm
+# Security requirement – Defining and verifying security requirements in software development
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **security requirement (yêu cầu bảo mật)** và phân biệt với security policy, control, implementation task, test case và acceptance criterion.
-- Thu thập yêu cầu từ tài sản, mục tiêu bảo mật, risk assessment, threat modeling, nghĩa vụ áp dụng, kiến trúc, người dùng và hoạt động vận hành.
-- Viết yêu cầu **cụ thể, có phạm vi, có thể kiểm chứng, có owner, có mức ưu tiên và có tiêu chí chấp nhận**.
-- Chuyển một risk scenario thành chuỗi truy vết **risk → security objective → requirement → control → test → evidence → finding → remediation/retest**.
-- Bao phủ các miền quan trọng: identity/access, data protection, input/output, API, cryptography, secrets, logging, privacy, supply chain, infrastructure, resilience và incident response.
-- Thiết lập traceability giữa yêu cầu, thiết kế, code, cấu hình, CI/CD, test, deployment và bằng chứng runtime.
-- Xử lý yêu cầu mâu thuẫn, thay đổi phạm vi, ngoại lệ, requirement chưa rõ và rủi ro còn lại.
-- Tổ chức security assurance liên tục để chứng minh yêu cầu vẫn được đáp ứng khi phần mềm thay đổi và vận hành.
+- Explain a **security requirement** and distinguish it from a security policy, control, implementation task, test case, and acceptance criterion.
+- Elicit requirements from assets, security objectives, risk assessments, threat modeling, applicable obligations, architecture, users, and operations.
+- Write requirements that are **specific, scoped, verifiable, owned, prioritized, and paired with acceptance criteria**.
+- Translate a risk scenario into a traceability chain: **risk → security objective → requirement → control → test → evidence → finding → remediation/retest**.
+- Cover critical domains: identity/access, data protection, input/output, APIs, cryptography, secrets, logging, privacy, supply chain, infrastructure, resilience, and incident response.
+- Establish traceability across requirements, design, code, configuration, CI/CD, tests, deployment, and runtime evidence.
+- Handle conflicting requirements, scope changes, exceptions, ambiguous requirements, and residual risk.
+- Organize continuous security assurance to prove requirements remain satisfied as software evolves and operates.
 
-## 1. Security requirement là gì?
+## 1. What is a security requirement?
 
-**Security requirement** là một điều kiện hoặc hành vi bảo mật mà hệ thống, thành phần, quy trình phát triển hay hoạt động vận hành **phải đáp ứng** để bảo vệ tài sản và đạt mục tiêu bảo mật trong một phạm vi xác định.
+A **security requirement** is a security condition or behavior that a system, component, development process, or operational activity **must satisfy** to protect assets and achieve security objectives within a defined scope.
 
-Ví dụ:
+Example:
 
-> Người dùng chỉ được xem báo cáo thuộc tenant mà họ có quyền truy cập; mọi yêu cầu thiếu danh tính hoặc không xác minh được quyền phải bị từ chối.
+> Users may only view reports belonging to tenants they are authorized to access; any request lacking an identity or unverifiable permissions must be denied.
 
-Yêu cầu này mô tả **kết quả bảo mật cần đạt**. Nhóm phát triển có thể triển khai bằng OIDC, Spring Security, kiểm tra ownership ở service layer, truy vấn có tenant scope và policy ở database. Những cơ chế đó là controls hoặc design decisions. Test cross-tenant là phương pháp kiểm chứng. Kết quả chạy test và cấu hình production là evidence.
+This requirement describes the **security outcome to achieve**. The development team may implement it using OIDC, Spring Security, service-layer ownership checks, tenant-scoped queries, and database policies. Those mechanisms are controls or design decisions. Cross-tenant tests are the verification method. Test execution results and production configuration are evidence.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, yêu cầu bảo mật là cầu nối giữa rủi ro và bằng chứng. Mục tiêu là chứng minh hệ thống đáp ứng yêu cầu thông qua thiết kế, triển khai, kiểm thử, audit và khắc phục. Vì vậy, một câu như “hệ thống phải an toàn” không đủ để phát triển hoặc đánh giá; nhóm cần biết **tài sản nào, actor nào, hành động nào, điều kiện nào, phạm vi nào và bằng chứng nào**.
+Within the **SECURITY_SECURITY_ASSURANCE** module, security requirements bridge risk and evidence. The goal is to prove the system meets its requirements through design, implementation, testing, audit, and remediation. Therefore, a statement like “the system must be secure” is insufficient for development or assessment; the team needs to know **which asset, which actor, which action, under what conditions, in what scope, and with what evidence**.
 
-### Phân biệt các khái niệm
+### Distinguishing key concepts
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers the question | Example |
 | --- | --- | --- |
-| **Security objective** | Muốn bảo vệ điều gì? | Bảo đảm chỉ đúng khách hàng xem được dữ liệu của mình |
-| **Security policy** | Nguyên tắc/quy tắc quản trị nào phải tuân thủ? | Truy cập dữ liệu nhạy cảm phải được cấp theo least privilege |
-| **Security requirement** | Hệ thống phải làm gì hoặc không được làm gì? | API phải từ chối truy cập report thuộc tenant khác |
-| **Security control** | Cơ chế nào giúp thực hiện yêu cầu? | Object-level authorization ở service layer |
-| **Design decision** | Chọn cách tổ chức/triển khai nào? | Lấy tenant context từ authenticated principal |
-| **Implementation task** | Nhóm cần thay đổi gì trong sản phẩm? | Tạo ReportAccessPolicy và áp dụng vào endpoint |
-| **Test case** | Làm sao kiểm tra yêu cầu? | User tenant A gọi report tenant B phải bị từ chối |
-| **Acceptance criterion** | Điều kiện nào được xem là đạt? | Không trả nội dung report, không phát sinh export job, có audit event phù hợp |
-| **Evidence** | Hiện vật nào chứng minh kết quả? | Test report, deployment ID, policy snapshot, runtime verification |
+| **Security objective** | What do we want to protect? | Ensure only the rightful customer can view their data |
+| **Security policy** | What governance principle/rule must be followed? | Access to sensitive data must be granted under least privilege |
+| **Security requirement** | What must the system do or not do? | The API must deny access to reports belonging to another tenant |
+| **Security control** | Which mechanism enforces the requirement? | Object-level authorization at the service layer |
+| **Design decision** | Which organizational/implementation approach is chosen? | Derive tenant context from the authenticated principal |
+| **Implementation task** | What changes must the team make in the product? | Create `ReportAccessPolicy` and apply it to the endpoint |
+| **Test case** | How do we test the requirement? | A tenant A user requesting a tenant B report must be denied |
+| **Acceptance criterion** | What condition defines passing? | No report content returned, no export job created, appropriate audit event emitted |
+| **Evidence** | Which artifact proves the outcome? | Test report, deployment ID, policy snapshot, runtime verification |
 
-Các khái niệm có quan hệ nhưng không thể thay thế nhau. Có control trong sơ đồ không chứng minh requirement đã được thực hiện. Có test case cũng chưa chứng minh test đã chạy trên đúng artifact hoặc đúng môi trường.
+These concepts are related but not interchangeable. Having a control on a diagram does not prove the requirement was implemented. Having a test case does not prove the test ran against the right artifact or environment.
 
-## 2. Vì sao cần security requirements ngay trong secure development?
+## 2. Why are security requirements needed right in secure development?
 
-Nếu yêu cầu bảo mật chỉ xuất hiện khi penetration test hoặc audit cuối dự án, nhóm có thể đã chọn sai kiến trúc, tạo API contract không an toàn hoặc lưu dữ liệu quá rộng. Chi phí sửa thường tăng vì security concern đã lan qua nhiều thành phần.
+If security requirements only surface during a final penetration test or audit, the team may already have chosen the wrong architecture, created unsafe API contracts, or stored overly broad data. Remediation costs typically rise because security concerns have spread across multiple components.
 
-Security requirements giúp:
+Security requirements help to:
 
-- **Định hướng kiến trúc:** xác định trust boundaries, identity, data flows, key management và security dependencies trước khi code.
-- **Ưu tiên theo rủi ro:** tập trung vào tài sản và attack paths có impact cao.
-- **Chuyển nguyên tắc thành hành vi:** “least privilege” trở thành giới hạn quyền cụ thể cho từng principal.
-- **Tạo tiêu chí nghiệm thu:** developer, tester, assessor và product owner hiểu thế nào là đạt.
-- **Giảm tranh luận muộn:** yêu cầu và ngoại lệ được thống nhất trước khi phát hành.
-- **Duy trì traceability:** khi đổi API, role, database hoặc vendor, biết yêu cầu và test nào bị ảnh hưởng.
-- **Tạo evidence:** có thể truy từ requirement tới test, runtime configuration và finding.
-- **Theo dõi thay đổi:** bảo đảm yêu cầu vẫn phù hợp sau khi sản phẩm và threat landscape đổi.
+- **Guide architecture:** define trust boundaries, identities, data flows, key management, and security dependencies before coding.
+- **Prioritize by risk:** focus on high-impact assets and attack paths.
+- **Turn principles into behavior:** “least privilege” becomes concrete permission bounds for each principal.
+- **Establish acceptance criteria:** developers, testers, assessors, and product owners share a clear definition of done.
+- **Reduce late disputes:** requirements and exceptions are agreed upon before release.
+- **Maintain traceability:** when an API, role, database, or vendor changes, impacted requirements and tests are immediately known.
+- **Produce evidence:** trace directly from requirements to tests, runtime configurations, and findings.
+- **Track change:** ensure requirements stay valid as the product and threat landscape evolve.
 
-### Một tình huống dễ gặp
+### A common pitfall scenario
 
-Nhóm phát triển endpoint `GET /customers/{id}`. Product ticket chỉ nói “cho support xem thông tin khách hàng”. Developer kiểm tra user có role `SUPPORT` rồi trả entity. Sau đó audit phát hiện support agent có thể xem mọi tenant, kể cả hồ sơ không thuộc case được phân công.
+A team builds `GET /customers/{id}`. The product ticket only says “allow support to view customer information.” The developer checks that the user has the `SUPPORT` role and returns the entity. An audit later finds that support agents can view every tenant, including records outside their assigned cases.
 
-Vấn đề xuất phát từ requirement chưa rõ:
-- Support được xem dữ liệu nào?
-- Có cần case được duyệt không?
-- Ai là chủ thể của record?
-- Có giới hạn tenant không?
-- Có trường nào phải che?
-- Truy cập có cần lý do và audit không?
-- Khi case đóng hoặc quyền bị thu hồi thì sao?
+The issue stems from ambiguous requirements:
+- Which data may support view?
+- Is an approved case required?
+- Who is the subject of the record?
+- Is there a tenant restriction?
+- Which fields must be masked?
+- Does access require a justification and audit log?
+- What happens when the case closes or permissions are revoked?
 
-Nếu các điều kiện được viết thành requirements trước khi code, nhóm có thể thiết kế đúng từ đầu và có test tương ứng.
+When these conditions are written as requirements before coding, the team can design properly from the start and write matching tests.
 
-## 3. Nguồn hình thành security requirements
+## 3. Sources of security requirements
 
-Không nên chỉ lấy yêu cầu từ một checklist bảo mật. Yêu cầu cần được tổng hợp từ **nhiều nguồn có thẩm quyền**, rồi gắn với bối cảnh của hệ thống.
+Do not pull requirements from a single security checklist alone. Requirements should be synthesized from **multiple authoritative sources** and anchored to the system's context.
 
-| Nguồn | Điều cần khai thác | Ví dụ đầu ra |
+| Source | What to extract | Example output |
 | --- | --- | --- |
-| **Business objectives** | Nghiệp vụ, mức độ quan trọng, tác động khi lộ/sửa/mất dịch vụ | Availability, confidentiality, integrity objectives |
-| **Asset/data inventory** | Dữ liệu, identity, secret, service, key, log, backup | Data classification và owner |
+| **Business objectives** | Business purpose, criticality, impact of disclosure/tampering/outage | Availability, confidentiality, integrity objectives |
+| **Asset/data inventory** | Data, identities, secrets, services, keys, logs, backups | Data classification and owners |
 | **Risk assessment** | Likelihood, impact, exposure, residual risk | Risk-driven requirements |
-| **Threat modeling** | Actor, entry point, trust boundary, attack path | Abuse-case requirements |
-| **Architecture/design** | Service, protocol, dependencies, deployment topology | Boundary-specific requirements |
-| **Security/privacy policy** | Nguyên tắc và quy tắc nội bộ đã phê duyệt | Access, retention, logging requirements |
-| **Applicable obligations** | Luật, quy định, hợp đồng, chuẩn ngành trong phạm vi áp dụng | Requirement có source/reference |
-| **Customer/partner contracts** | Điều kiện tích hợp, dữ liệu chia sẻ, SLA và audit rights | API, data handling, notification requirements |
-| **Operational experience** | Incident, outage, finding, support ticket, misconfiguration | Corrective/preventive requirements |
-| **Development standards** | Secure coding, CI/CD, dependency, secrets, review | Pipeline gates và coding requirements |
-| **User/workflow research** | Vai trò thực tế, exceptional paths, delegated access | Role/action/resource requirements |
-| **Audit and assessment** | Control gaps, recurring findings, evidence limitations | Remediation và monitoring requirements |
+| **Threat modeling** | Actors, entry points, trust boundaries, attack paths | Abuse-case requirements |
+| **Architecture/design** | Services, protocols, dependencies, deployment topology | Boundary-specific requirements |
+| **Security/privacy policy** | Approved internal principles and rules | Access, retention, logging requirements |
+| **Applicable obligations** | Laws, regulations, contracts, industry standards in scope | Requirements with source/reference |
+| **Customer/partner contracts** | Integration terms, shared data, SLAs, and audit rights | API, data handling, notification requirements |
+| **Operational experience** | Incidents, outages, findings, support tickets, misconfigurations | Corrective/preventive requirements |
+| **Development standards** | Secure coding, CI/CD, dependencies, secrets, reviews | Pipeline gates and coding requirements |
+| **User/workflow research** | Real-world roles, exceptional paths, delegated access | Role/action/resource requirements |
+| **Audit and assessment** | Control gaps, recurring findings, evidence limitations | Remediation and monitoring requirements |
 
-### Phân biệt yêu cầu pháp lý và yêu cầu kỹ thuật
+### Distinguishing legal obligations from technical requirements
 
-Một nghĩa vụ pháp lý hoặc điều khoản hợp đồng cần được **người có thẩm quyền diễn giải trong đúng phạm vi áp dụng**. Nhóm kỹ thuật có thể chuyển kết luận đó thành requirement, nhưng không tự suy ra mọi hệ thống đều phải có cùng một thời hạn lưu, cùng căn cứ xử lý hoặc cùng biện pháp.
+A legal obligation or contractual clause must be **interpreted by an authorized authority within its applicable scope**. Engineering teams can translate that conclusion into technical requirements, rather than assuming every system shares the same retention period, legal basis, or safeguard.
 
-Mỗi requirement có nguồn nên lưu:
-- Tên nguồn/điều khoản/phiên bản nếu có.
-- Phạm vi áp dụng và điều kiện kích hoạt.
-- Người xác nhận nghĩa vụ.
-- Ngày đánh giá và ngày cần xem xét lại.
-- Requirement kỹ thuật được suy ra và cách chứng minh.
+Each obligation-derived requirement should record:
+- Source name/clause/version if applicable.
+- Applicable scope and activation conditions.
+- Person confirming the obligation.
+- Assessment date and next review date.
+- Derived technical requirement and proof method.
 
-Không ghi “theo luật” chung chung nếu chưa có nguồn và xác nhận phù hợp.
+Avoid writing generic “per law” justifications without citing an approved source and confirmation.
 
-## 4. Từ tài sản và mục tiêu bảo mật tới yêu cầu
+## 4. From assets and security objectives to requirements
 
-Trước khi viết requirement, cần biết **đang bảo vệ tài sản nào và điều gì có thể xảy ra với tài sản đó**.
+Before writing a requirement, you must know **which asset is being protected and what can happen to it**.
 
-### 4.1. Xác định tài sản
+### 4.1. Identifying assets
 
-Ví dụ nền tảng báo cáo đa tenant:
+Example multi-tenant reporting platform:
 
-| Asset ID | Tài sản | Owner | Mục tiêu bảo vệ |
+| Asset ID | Asset | Owner | Protection objective |
 | --- | --- | --- | --- |
-| AST-01 | Báo cáo tài chính khách hàng | Data Owner | Confidentiality, integrity |
-| AST-02 | User session và access token | Identity Owner | Confidentiality, authenticity |
-| AST-03 | Workload identity của export worker | Platform Owner | Least privilege, accountability |
-| AST-04 | File export và signed URL | Service Owner | Confidentiality, retention |
+| AST-01 | Customer financial reports | Data Owner | Confidentiality, integrity |
+| AST-02 | User sessions and access tokens | Identity Owner | Confidentiality, authenticity |
+| AST-03 | Export worker workload identity | Platform Owner | Least privilege, accountability |
+| AST-04 | Export files and signed URLs | Service Owner | Confidentiality, retention |
 | AST-05 | Audit events | Security/Ops Owner | Integrity, availability, traceability |
 | AST-06 | Encryption keys/secrets | Key/Secrets Owner | Confidentiality, integrity, lifecycle |
-| AST-07 | CI/CD pipeline và build artifacts | Engineering/Platform Owner | Integrity, provenance, controlled deployment |
-| AST-08 | Backup và recovery copies | Operations Owner | Availability, integrity, access isolation |
+| AST-07 | CI/CD pipeline and build artifacts | Engineering/Platform Owner | Integrity, provenance, controlled deployment |
+| AST-08 | Backups and recovery copies | Operations Owner | Availability, integrity, access isolation |
 
-### 4.2. Xác định mục tiêu
+### 4.2. Defining objectives
 
-Ví dụ:
-- Chỉ principal có quyền mới truy cập report.
-- Không để một tenant quan sát hoặc sửa dữ liệu tenant khác.
-- Dữ liệu nhạy cảm không bị truyền hoặc lưu ở dạng trái policy.
-- Hành động đặc quyền có thể truy vết.
-- Thay đổi production phải có nguồn gốc và phê duyệt.
-- Hệ thống giữ security invariants khi dependency lỗi.
-- Khi sự cố xảy ra, tổ chức có thể cô lập và khôi phục.
+Examples:
+- Only authorized principals can access reports.
+- Prevent one tenant from observing or modifying another tenant's data.
+- Sensitive data is never transmitted or stored in violation of policy.
+- Privileged actions are traceable.
+- Production changes have provenance and approval.
+- The system preserves security invariants when dependencies fail.
+- When an incident occurs, the organization can isolate and recover.
 
-### 4.3. Chuyển thành requirements
+### 4.3. Translating into requirements
 
-| Objective | Requirement minh họa |
+| Objective | Illustrative requirement |
 | --- | --- |
-| Chỉ đúng chủ thể đọc report | API phải kiểm tra quyền trên từng report theo principal và tenant được xác minh |
-| Hạn chế export | Export job phải lưu scope, owner, purpose và thời hạn; worker kiểm tra lại trước khi tạo file |
-| Bảo vệ credential | Access token và private key không được ghi vào application/proxy logs |
-| Bảo vệ kênh | Client phải xác minh CA và hostname trên các kết nối TLS thuộc phạm vi |
-| Truy vết hành động | Thao tác export phải tạo audit event có actor, resource, outcome và correlation ID |
-| Giới hạn tác động khi worker bị chiếm | Worker identity chỉ có quyền trên bucket/prefix và actions cần thiết |
-| Bảo đảm recovery | Restore phải kiểm tra quyền, integrity và trạng thái thu hồi trước khi mở lại service |
+| Only rightful subjects read reports | The API must enforce per-report authorization against the verified principal and tenant |
+| Restrict exports | Export jobs must store scope, owner, purpose, and expiration; the worker re-validates before generating files |
+| Protect credentials | Access tokens and private keys must not be written to application/proxy logs |
+| Protect channels | Clients must verify CA and hostname on all in-scope TLS connections |
+| Trace actions | Export operations must emit an audit event with actor, resource, outcome, and correlation ID |
+| Limit impact of worker compromise | Worker identity holds permissions only for required buckets/prefixes and actions |
+| Ensure recovery | Restores must verify permissions, integrity, and revocation status before reopening the service |
 
-Một objective có thể cần nhiều requirements; một requirement có thể hỗ trợ nhiều objectives. Cần giữ mapping để đánh giá impact khi một yêu cầu đổi.
+One objective may require multiple requirements; one requirement may support multiple objectives. Maintain the mapping to assess impact when a requirement changes.
 
-## 5. Đặc điểm của một security requirement tốt
+## 5. Characteristics of a good security requirement
 
-Một requirement tốt giúp người thực hiện biết phải xây gì và người đánh giá biết phải kiểm tra gì.
+A good requirement tells implementers what to build and assessors what to verify.
 
-### 5.1. Cụ thể và đơn nghĩa
+### 5.1. Specific and unambiguous
 
-Tránh các từ mơ hồ như:
-- “An toàn”, “mạnh”, “phù hợp”, “đầy đủ”, “nhanh chóng”.
-- “Chỉ người được phép” nhưng không định nghĩa ai, quyền gì và trên tài nguyên nào.
-- “Mã hóa dữ liệu” nhưng không xác định data state, boundary và baseline.
-- “Ghi log đầy đủ” nhưng không nói event, field, retention và access.
+Avoid vague terms such as:
+- “Secure”, “strong”, “appropriate”, “adequate”, “fast”.
+- “Only authorized users” without defining who, which permission, and on which resource.
+- “Encrypt data” without specifying data state, boundary, and baseline.
+- “Log adequately” without specifying events, fields, retention, and access.
 
-Thay bằng mô tả actor, action, resource, condition, boundary và expected behavior.
+Replace them by describing the actor, action, resource, condition, boundary, and expected behavior.
 
-### 5.2. Có thể kiểm chứng
+### 5.2. Verifiable
 
-Một requirement phải có cách xác nhận đạt hoặc không đạt:
-- Test tự động.
-- Kiểm tra cấu hình hiệu lực.
-- Review code/IaC.
+A requirement must have a way to confirm pass or fail:
+- Automated tests.
+- Effective configuration inspection.
+- Code/IaC review.
 - Runtime sampling.
-- Access review.
-- Restore/failure exercise.
-- Bằng chứng từ vendor hoặc hệ thống quản trị.
+- Access reviews.
+- Restore/failure exercises.
+- Vendor or governance system evidence.
 
-Nếu không thể đo trực tiếp, cần nêu phương pháp đánh giá, giả định và limitation. Không dùng câu “đội security sẽ kiểm tra” thay cho tiêu chí.
+If direct measurement is not possible, state the evaluation method, assumptions, and limitations. Do not write “the security team will check” in place of criteria.
 
-### 5.3. Có phạm vi
+### 5.3. Scoped
 
-Ghi rõ:
+Explicitly specify:
 - Service/API/asset/environment.
-- Actor và resource.
-- Data class hoặc action.
-- Region/tenant/client version nếu có liên quan.
-- Những luồng được bao gồm và loại trừ.
+- Actor and resource.
+- Data class or action.
+- Region/tenant/client version if relevant.
+- Included and excluded flows.
 
-### 5.4. Có chủ sở hữu và nguồn
+### 5.4. Owned and sourced
 
-Mỗi requirement nên có owner chịu trách nhiệm duy trì, nguồn hình thành, reviewer/approver cần thiết và trạng thái. Nếu không rõ ai quyết định, requirement dễ bị bỏ qua hoặc ngoại lệ không có thẩm quyền.
+Each requirement should have an owner responsible for maintaining it, a source of origin, required reviewers/approvers, and a status. Without clear decision ownership, requirements are easily ignored or waived without authority.
 
-### 5.5. Khả thi và nhất quán
+### 5.5. Feasible and consistent
 
-Yêu cầu cần khả thi với kiến trúc và không mâu thuẫn với nhau. Nếu một requirement đòi mọi dữ liệu bị xóa ngay, còn nghĩa vụ khác yêu cầu bảo toàn một phần evidence, cần phân tích phạm vi/ngoại lệ thay vì tự chọn một phía.
+Requirements must be architecturally feasible and mutually consistent. If one requirement mandates immediate deletion of all data while another obligation requires preserving certain evidence, analyze scope and exceptions rather than arbitrarily picking one side.
 
-### 5.6. Được ưu tiên theo risk
+### 5.6. Risk-prioritized
 
-Không phải mọi requirement đều có cùng mức cấp bách. Ưu tiên nên xem:
-- Impact nếu thất bại.
-- Khả năng khai thác và exposure.
-- Population/tài sản bị ảnh hưởng.
-- Khả năng phát hiện và thời gian khắc phục.
-- Nghĩa vụ/contractual deadline.
-- Mức độ phụ thuộc của các controls khác.
+Not all requirements carry equal urgency. Prioritization should evaluate:
+- Impact of failure.
+- Exploitability and exposure.
+- Affected population/assets.
+- Detection capability and remediation time.
+- Obligations/contractual deadlines.
+- Dependency of other controls on it.
 
-### 5.7. Có thể truy vết
+### 5.7. Traceable
 
-Một requirement cần liên kết tới:
+A requirement should link to:
 - Risk/objective/source.
 - Design/control.
 - Code/config/change.
 - Test/acceptance criterion.
 - Evidence/finding/exception.
-- Owner và trạng thái hiện tại.
+- Owner and current status.
 
-### Mẫu cấu trúc requirement
+### Requirement structure template
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| ID | Mã ổn định, duy nhất |
-| Statement | Điều kiện bảo mật phải đáp ứng |
-| Rationale | Rủi ro/mục tiêu được giải quyết |
-| Source | Risk, policy, contract, standard hoặc decision |
+| ID | Stable, unique identifier |
+| Statement | Security condition that must be met |
+| Rationale | Risk/objective addressed |
+| Source | Risk, policy, contract, standard, or decision |
 | Scope | Asset, service, environment, actor, data |
-| Priority | Mức ưu tiên theo risk |
-| Owner | Người/nhóm chịu trách nhiệm |
-| Acceptance criteria | Kết quả có thể kiểm tra |
-| Verification method | Test, inspection, analysis hoặc operational review |
-| Evidence reference | Nơi lưu hiện vật khi thực hiện |
-| Dependencies | Control/requirement khác cần có |
+| Priority | Risk-based priority level |
+| Owner | Responsible person/team |
+| Acceptance criteria | Inspectable outcome |
+| Verification method | Test, inspection, analysis, or operational review |
+| Evidence reference | Where artifacts are stored when executed |
+| Dependencies | Other required controls/requirements |
 | Status | Draft, Approved, Implemented, Verified, Failed, Exception, Retired |
-| Version/review date | Thời điểm và phiên bản được xem xét |
+| Version/review date | When and which version was reviewed |
 
-## 6. Viết requirement theo cấu trúc có thể nghiệm thu
+## 6. Writing requirements in an acceptance-ready structure
 
-Một cấu trúc hữu ích:
+A helpful template:
 
-> **[System/component] phải [hành vi bảo mật] đối với [actor/resource/data] khi [điều kiện], với [giới hạn/tiêu chí], và kết quả được kiểm chứng bằng [phương pháp/evidence].**
+> **[System/component] must [security behavior] for [actor/resource/data] when [condition], within [bounds/criteria], verified by [method/evidence].**
 
-Ví dụ:
+Example:
 
-**Mơ hồ:**
-> API phải bảo vệ dữ liệu khách hàng.
+**Vague:**
+> The API must protect customer data.
 
-**Có thể kiểm chứng:**
-> `report-api` phải từ chối yêu cầu đọc report khi tenant của report không khớp tenant được xác minh từ principal; response không được chứa report data và không được tạo export job. Kiểm chứng bằng integration test với hai tenant, test giả mạo tenant header và runtime verification trên deployment được đánh giá.
+**Verifiable:**
+> `report-api` must deny report read requests when the report's tenant does not match the tenant verified from the principal; responses must not contain report data and no export job may be created. Verified via two-tenant integration tests, spoofed tenant-header tests, and runtime verification on the assessed deployment.
 
-Requirement này đã nêu:
-- Thành phần: `report-api`.
-- Hành vi: từ chối.
+This requirement specifies:
+- Component: `report-api`.
+- Behavior: deny.
 - Resource: report.
 - Context: trusted principal/tenant.
-- Acceptance: không có response data và không tạo job.
-- Verification: integration tests và runtime verification.
+- Acceptance: no response data and no job created.
+- Verification: integration tests and runtime verification.
 
-### Một ví dụ khác: token trong log
+### Another example: tokens in logs
 
-**Mơ hồ:**
-> Không log thông tin nhạy cảm.
+**Vague:**
+> Do not log sensitive information.
 
-**Có thể kiểm chứng:**
-> Application, gateway và tracing collector trong scope không được ghi raw access token, refresh token hoặc private key vào log/trace; synthetic marker test phải xác nhận marker không xuất hiện trong các nguồn log được kiểm kê, trong khi security event tối thiểu vẫn được ghi và source-health được xác minh.
+**Verifiable:**
+> In-scope applications, gateways, and tracing collectors must not write raw access tokens, refresh tokens, or private keys to logs/traces; synthetic marker tests must confirm markers do not appear in inventoried log sources, while minimal security events continue to be emitted and source-health is verified.
 
-### Acceptance criteria phải quan sát được
+### Acceptance criteria must be observable
 
-Không viết “phải hoạt động đúng”. Hãy chỉ rõ:
-- Kết quả được phép và bị cấm.
-- Điều kiện test và dữ liệu giả lập.
-- Điểm quan sát.
-- Mức bao phủ.
-- Điều kiện pass/fail/inconclusive.
-- Phiên bản/môi trường.
-- Hạn chế cần ghi.
+Do not write “must work properly.” Specify:
+- Allowed and prohibited outcomes.
+- Test conditions and synthetic data.
+- Observation points.
+- Coverage level.
+- Pass/fail/inconclusive rules.
+- Version/environment.
+- Limitations to record.
 
-## 7. Các nhóm security requirements phổ biến
+## 7. Common categories of security requirements
 
-### 7.1. Identity và authentication
+### 7.1. Identity and authentication
 
-Yêu cầu có thể bao gồm:
-- Chỉ chấp nhận token/session từ issuer và audience được phê duyệt.
-- Kiểm tra signature, expiry và các claim bắt buộc.
-- MFA hoặc step-up authentication cho hành động rủi ro cao theo policy.
-- Session hết hạn/thu hồi theo quy tắc đã định.
-- Workload identity không dùng chung credential không cần thiết.
-- Quy trình reset/recovery không yếu hơn cơ chế xác thực chính.
-- Không tin identity header do client tự gửi.
+Requirements may include:
+- Accept tokens/sessions only from approved issuers and audiences.
+- Validate signature, expiry, and mandatory claims.
+- MFA or step-up authentication for high-risk actions per policy.
+- Session expiration/revocation per defined rules.
+- Workload identities do not share unnecessary credentials.
+- Reset/recovery flows are no weaker than primary authentication.
+- Do not trust client-supplied identity headers.
 
-Ví dụ requirement:
+Example requirement:
 
-> `report-api` chỉ chấp nhận access token có chữ ký hợp lệ, issuer/audience được cấu hình và thời hạn còn hiệu lực; token sai issuer, sai audience, hết hạn hoặc chữ ký không hợp lệ phải bị từ chối trước khi xử lý dữ liệu.
+> `report-api` must only accept access tokens with valid signatures, configured issuer/audience, and active validity period; tokens with invalid issuer, invalid audience, expiration, or invalid signature must be rejected before data processing.
 
-### 7.2. Authorization và least privilege
+### 7.2. Authorization and least privilege
 
-Yêu cầu nên xác định:
-- Actor, role/attribute và action.
+Requirements should specify:
+- Actor, role/attribute, and action.
 - Resource ownership/tenant scope.
-- Purpose/case approval khi cần.
+- Purpose/case approval where needed.
 - Field-level disclosure.
 - Workload/service permissions.
 - Admin/break-glass access.
-- Revoke và access review.
+- Revocation and access review.
 
-Ví dụ:
+Example:
 
-> Mọi thao tác `report:read` và `report:export` phải kiểm tra quyền trên resource và tenant ở server-side; client-supplied tenant ID không được dùng làm nguồn thẩm quyền. Các trường hợp cross-tenant, missing context và role-only access phải bị từ chối.
+> Every `report:read` and `report:export` operation must enforce server-side resource and tenant authorization; client-supplied tenant IDs must not serve as an authority source. Cross-tenant, missing-context, and role-only access attempts must be denied.
 
-### 7.3. Data protection và privacy
+### 7.3. Data protection and privacy
 
-Yêu cầu có thể bao gồm:
-- Data minimization theo use case.
-- Encryption in transit/at rest theo baseline.
-- Key lifecycle và separation of duties.
-- Masking/pseudonymization khi phù hợp.
-- Retention/deletion cho bản sao.
-- Quyền truy cập data exports và signed URLs.
-- Kiểm soát data sharing với vendor.
-- Không đưa dữ liệu nhạy cảm vào test fixture/log ngoài policy.
+Requirements may include:
+- Use-case data minimization.
+- Encryption in transit/at rest per baseline.
+- Key lifecycle and separation of duties.
+- Masking/pseudonymization where appropriate.
+- Retention/deletion across copies.
+- Access controls on data exports and signed URLs.
+- Controls on vendor data sharing.
+- No sensitive data in test fixtures/logs outside policy.
 
-Ví dụ:
+Example:
 
-> `customer-summary` chỉ trả các trường được duyệt cho use case xem trạng thái; thay đổi schema thêm trường nhạy cảm phải qua review và contract test trước khi phát hành.
+> `customer-summary` must return only fields approved for the status-viewing use case; schema changes adding sensitive fields must pass review and contract tests before release.
 
-### 7.4. Input validation và output handling
+### 7.4. Input validation and output handling
 
-Yêu cầu:
-- Validate type, range, length, format và business invariants ở server.
-- Reject malformed/oversized input theo giới hạn.
-- Dùng parameterized query hoặc ORM binding phù hợp.
-- Encode output theo context.
-- Không đưa stack trace hoặc internal details ra client.
-- File upload phải kiểm tra loại, kích thước, content và storage boundary.
-- Không tin metadata hoặc MIME type do client khai báo.
+Requirements:
+- Validate type, range, length, format, and business invariants on the server.
+- Reject malformed/oversized inputs within limits.
+- Use parameterized queries or proper ORM bindings.
+- Encode output per context.
+- Never expose stack traces or internal details to clients.
+- File uploads must validate type, size, content, and storage boundaries.
+- Do not trust client-declared metadata or MIME types.
 
-Ví dụ:
+Example:
 
-> `report-api` phải giới hạn `pageSize` trong khoảng được phê duyệt, từ chối giá trị âm hoặc vượt ngưỡng, và áp dụng tenant/resource filter trước khi trả dữ liệu.
+> `report-api` must constrain `pageSize` within approved bounds, reject negative or out-of-bounds values, and apply tenant/resource filters before returning data.
 
-### 7.5. API và service-to-service
+### 7.5. API and service-to-service
 
-Yêu cầu:
-- TLS/mTLS và peer validation trên các hop thuộc scope.
-- API schema/contract, versioning và deprecation.
-- Authentication và authorization cho từng route.
-- Rate limiting/quota cho endpoint nhạy cảm.
-- Idempotency cho action có side effect.
+Requirements:
+- TLS/mTLS and peer validation on in-scope hops.
+- API schema/contract, versioning, and deprecation.
+- Per-route authentication and authorization.
+- Rate limiting/quotas on sensitive endpoints.
+- Idempotency for actions with side effects.
 - Webhook signature/replay handling.
-- Không fallback sang plaintext hoặc bỏ xác minh certificate.
-- Internal API không mặc định trusted vì nằm trong private network.
+- No fallback to plaintext or skipping certificate validation.
+- Internal APIs are not implicitly trusted merely for residing on a private network.
 
-### 7.6. Cryptography và key management
+### 7.6. Cryptography and key management
 
-Yêu cầu cần nêu:
-- Data/key nào cần bảo vệ và ở trạng thái nào.
-- Baseline protocol/algorithm theo standard có phiên bản.
-- Nguồn tạo, cấp, lưu, sử dụng và thu hồi key.
-- Rotation/expiry và monitoring.
-- Quyền truy cập key và separation of duties.
-- Hành vi khi KMS/secret manager lỗi.
-- Không tự phát minh thuật toán hoặc hardcode key.
+Requirements should specify:
+- Which data/keys require protection and in which states.
+- Protocol/algorithm baselines per versioned standards.
+- Generation, issuance, storage, usage, and revocation sources for keys.
+- Rotation/expiry and monitoring.
+- Key access privileges and separation of duties.
+- Behavior when KMS/secret manager fails.
+- Do not invent algorithms or hardcode keys.
 
-### 7.7. Logging, audit và accountability
+### 7.7. Logging, audit, and accountability
 
-Yêu cầu:
-- Event nào phải ghi.
-- Trường nào được ghi và trường nào phải loại bỏ.
-- Principal/action/resource/outcome/time/correlation cần thiết.
-- Integrity, access, retention và source-health.
-- Alert khi collector mất nguồn.
-- Audit evidence cho privileged action.
-- Không log raw secret hoặc payload thừa.
+Requirements:
+- Which events must be recorded.
+- Which fields are recorded and which must be excluded.
+- Required principal/action/resource/outcome/time/correlation fields.
+- Integrity, access, retention, and source-health.
+- Alerts when collectors lose event sources.
+- Audit evidence for privileged actions.
+- Do not log raw secrets or excessive payloads.
 
-### 7.8. Secure configuration và infrastructure
+### 7.8. Secure configuration and infrastructure
 
-Yêu cầu:
-- Secure defaults và deny-by-default.
-- Không có public storage/management endpoint trái policy.
-- IAM/network policy có scope.
-- Secrets không nằm trong source/image/log.
-- IaC/config change được review và kiểm tra.
-- Runtime drift được phát hiện.
-- Environment tách biệt và non-production data được quản lý.
+Requirements:
+- Secure defaults and deny-by-default.
+- No unauthorized public storage/management endpoints.
+- Scoped IAM/network policies.
+- Secrets kept out of source/images/logs.
+- IaC/config changes reviewed and tested.
+- Runtime drift detected.
+- Environments segregated and non-production data governed.
 
-### 7.9. Secure development và software supply chain
+### 7.9. Secure development and software supply chain
 
-Yêu cầu:
-- Code review và branch protection.
-- SAST/SCA/secret scanning theo scope.
-- Dependency inventory và xử lý vulnerability theo risk.
-- Artifact provenance/integrity khi áp dụng.
-- Build/deploy identity tách quyền.
-- Pipeline không tự cấp quyền production ngoài approval.
-- Release evidence gắn commit, artifact và deployment.
+Requirements:
+- Code review and branch protection.
+- Scoped SAST/SCA/secret scanning.
+- Dependency inventory and risk-based vulnerability handling.
+- Artifact provenance/integrity where applicable.
+- Separated build/deploy identities.
+- Pipelines cannot self-grant production permissions outside approved workflows.
+- Release evidence links commit, artifact, and deployment.
 
-Một requirement không nên chỉ nói “chạy SAST”. Cần chỉ rõ **scope, rule/version, severity policy, cách xử lý finding, ngoại lệ, evidence và điều kiện release**. Công cụ chạy xanh nhưng không scan đúng repository hoặc không có dependency inventory thì không chứng minh yêu cầu đạt.
+A requirement should not merely state “run SAST.” It must specify **scope, rules/version, severity policy, finding handling, exceptions, evidence, and release conditions**. A green tool run that scans the wrong repository or lacks a dependency inventory does not prove the requirement is met.
 
-### 7.10. Availability, resilience và fail secure
+### 7.10. Availability, resilience, and fail-secure behavior
 
-Yêu cầu:
-- Timeout, retry, backoff và resource limits.
+Requirements:
+- Timeouts, retries, backoff, and resource limits.
 - Rate limiting/abuse prevention.
-- Backup, restore, DR và RTO/RPO theo yêu cầu.
+- Backups, restore, DR, and required RTO/RPO.
 - Idempotency/reconciliation.
-- Fail-secure khi authN/authZ/KMS/TLS/audit lỗi.
-- Degraded mode có scope/owner/expiry.
-- Recovery không mở lại quyền đã revoke.
+- Fail-secure when authN/authZ/KMS/TLS/audit fails.
+- Scoped/owned/time-bound degraded mode.
+- Recovery must not restore revoked permissions.
 
-## 8. Security requirement và non-functional requirement
+## 8. Security requirements and non-functional requirements
 
-Security thường được xem là một nhóm **quality attribute/non-functional requirement**, nhưng nhiều yêu cầu bảo mật cũng mô tả hành vi chức năng cụ thể.
+Security is often categorized under **quality attributes / non-functional requirements**, though many security requirements also specify concrete functional behaviors.
 
-| Loại | Ví dụ | Cách nghiệm thu |
+| Type | Example | Verification approach |
 | --- | --- | --- |
-| Security functional requirement | User chỉ đọc report của tenant được phép | Authorization tests |
-| Security non-functional requirement | Kết nối thuộc scope phải dùng TLS baseline | Handshake/config/runtime verification |
-| Security operational requirement | Certificate phải được theo dõi hết hạn | Alert test, inventory và owner |
-| Security process requirement | Change có trust boundary phải qua threat review | PR/approval record |
-| Security assurance requirement | Claim phải có evidence gắn deployment | Evidence register/reviewer |
+| Security functional requirement | Users only read reports of authorized tenants | Authorization tests |
+| Security non-functional requirement | In-scope connections must use baseline TLS | Handshake/config/runtime verification |
+| Security operational requirement | Certificates must be monitored for expiration | Alert tests, inventory, and owner |
+| Security process requirement | Trust-boundary changes must undergo threat review | PR/approval records |
+| Security assurance requirement | Claims must link to deployment-bound evidence | Evidence register/reviewer |
 
-Ví dụ yêu cầu hiệu năng và bảo mật có thể xung đột: kiểm tra policy ở mỗi request làm tăng latency. Không được tự bỏ kiểm tra để đạt performance. Có thể tối ưu bằng cache, batching hoặc policy evaluation gần service, nhưng phải chứng minh freshness, revocation và isolation vẫn đạt.
+For example, performance and security requirements can conflict: evaluating policy on every request increases latency. Do not drop checks simply to hit performance targets. You can optimize via caching, batching, or local policy evaluation, provided you prove freshness, revocation, and isolation still hold.
 
-## 9. Từ risk scenario đến requirement: phương pháp thực hiện
+## 9. From risk scenario to requirement: execution method
 
-### Bước 1 – Mô tả risk scenario
+### Step 1 – Describe the risk scenario
 
-Ví dụ:
+Example:
 
-> Attacker chiếm session của user tenant A, thay `reportId` để đọc report của tenant B. API chỉ xác thực token và không kiểm tra resource ownership.
+> An attacker compromises a tenant A user's session and modifies `reportId` to read a tenant B report. The API only validates the token without checking resource ownership.
 
-Ghi:
-- Asset: report và dữ liệu tài chính.
-- Actor: user/attacker có session hợp lệ.
+Record:
+- Asset: reports and financial data.
+- Actor: user/attacker with a valid session.
 - Entry point: `GET /reports/{reportId}`.
-- Weakness: thiếu object-level authorization.
-- Impact: lộ dữ liệu giữa tenant.
+- Weakness: missing object-level authorization.
+- Impact: cross-tenant data disclosure.
 - Existing controls: OIDC, gateway, TLS.
-- Control gap: không có resource/tenant check.
+- Control gap: no resource/tenant check.
 
-### Bước 2 – Viết security objective
+### Step 2 – Write the security objective
 
-> Bảo đảm dữ liệu report chỉ được tiết lộ cho principal có quyền trên report đó trong tenant tương ứng.
+> Ensure report data is disclosed only to principals authorized on that specific report within the corresponding tenant.
 
-### Bước 3 – Tách thành requirements
+### Step 3 – Decompose into requirements
 
 | ID | Requirement |
 | --- | --- |
-| **SR-REPORT-01** | Server phải xác minh principal từ token đã được kiểm chứng |
-| **SR-REPORT-02** | Server phải xác định tenant/resource ownership từ nguồn dữ liệu tin cậy |
-| **SR-REPORT-03** | API phải từ chối mọi yêu cầu cross-tenant hoặc thiếu context |
-| **SR-REPORT-04** | Response chỉ chứa field đã được phê duyệt cho use case |
-| **SR-REPORT-05** | Từ chối truy cập phải không tạo export job hoặc side effect |
-| **SR-REPORT-06** | Security event phải ghi nhận outcome và correlation mà không log raw token |
-| **SR-REPORT-07** | CI phải chạy positive/negative tests cho các trường hợp trên |
+| **SR-REPORT-01** | The server must verify the principal from a validated token |
+| **SR-REPORT-02** | The server must resolve tenant/resource ownership from a trusted data source |
+| **SR-REPORT-03** | The API must deny any cross-tenant or missing-context request |
+| **SR-REPORT-04** | Responses must contain only fields approved for the use case |
+| **SR-REPORT-05** | Denied access must create no export job or side effect |
+| **SR-REPORT-06** | Security events must record outcome and correlation without logging raw tokens |
+| **SR-REPORT-07** | CI must execute positive/negative tests for the above cases |
 
-### Bước 4 – Chọn controls
+### Step 4 – Select controls
 
 - OIDC resource server validation.
-- `ReportAccessPolicy` kiểm tra actor/resource/tenant.
-- Repository query có trusted tenant scope.
+- `ReportAccessPolicy` checking actor/resource/tenant.
+- Repository query with trusted tenant scope.
 - Response DTO allowlist.
-- Audit event và log redaction.
-- Integration/contract tests trong pipeline.
+- Audit events and log redaction.
+- Integration/contract tests in the pipeline.
 
-### Bước 5 – Định nghĩa acceptance criteria
+### Step 5 – Define acceptance criteria
 
-- User tenant A đọc report A: cho phép.
-- User tenant A đọc report B: từ chối.
-- Tenant header bị giả mạo: không thay đổi tenant context tin cậy.
-- Tenant context thiếu: từ chối.
-- Không tạo export job khi authorization thất bại.
-- Log không chứa token hoặc raw report.
-- Test chạy trên đúng artifact/build.
+- Tenant A user reads report A: allowed.
+- Tenant A user reads report B: denied.
+- Spoofed tenant header: does not alter trusted tenant context.
+- Missing tenant context: denied.
+- No export job created when authorization fails.
+- Logs contain no tokens or raw reports.
+- Tests execute against the exact artifact/build.
 
-### Bước 6 – Lưu evidence và xử lý gap
+### Step 6 – Retain evidence and handle gaps
 
-Gắn requirement với test result, commit, artifact digest, deployment, runtime policy và reviewer. Nếu một test chưa chạy hoặc không bao phủ endpoint legacy, ghi `NOT_RUN` hoặc `INCONCLUSIVE`; không suy ra PASS.
+Link requirements to test results, commits, artifact digests, deployments, runtime policies, and reviewers. If a test has not run or does not cover legacy endpoints, record `NOT_RUN` or `INCONCLUSIVE`; never infer PASS.
 
-## 10. Phân loại và ưu tiên requirements
+## 10. Classifying and prioritizing requirements
 
-Có thể phân loại theo mức độ quan trọng và rủi ro, nhưng cần dùng **tiêu chí nhất quán và được tổ chức phê duyệt**.
+Requirements can be classified by criticality and risk, using **consistent, organization-approved criteria**.
 
-### Ví dụ priority
+### Priority examples
 
-| Priority | Cách hiểu | Ví dụ |
+| Priority | Interpretation | Example |
 | --- | --- | --- |
-| **Critical** | Thất bại có thể gây hậu quả nghiêm trọng hoặc vi phạm điều kiện phát hành | Ngăn cross-tenant disclosure, bảo vệ admin credentials |
-| **High** | Rủi ro đáng kể, cần xử lý trước release theo policy | TLS peer validation, export authorization |
-| **Medium** | Rủi ro vừa hoặc có control bù trừ được chấp nhận trong phạm vi | Hardening một endpoint nội bộ ít nhạy cảm |
-| **Low** | Cải tiến có tác động thấp, vẫn cần owner và thời hạn | Cải thiện metadata phục vụ audit |
+| **Critical** | Failure may cause severe harm or violate release criteria | Preventing cross-tenant disclosure, protecting admin credentials |
+| **High** | Significant risk requiring pre-release treatment per policy | TLS peer validation, export authorization |
+| **Medium** | Moderate risk or acceptable compensating controls in scope | Hardening a low-sensitivity internal endpoint |
+| **Low** | Low-impact improvement still requiring an owner and due date | Improving metadata for auditability |
 
-Priority không phải risk score phổ quát. Cần xét impact, likelihood, exposure, exploitability, control coverage, obligations và business context. Không hạ priority chỉ vì remediation khó.
+Priority is not a universal risk score. Consider impact, likelihood, exposure, exploitability, control coverage, obligations, and business context. Never lower priority solely because remediation is hard.
 
 ### Must/Should/Could
 
-Có thể dùng MoSCoW để quản lý phạm vi:
-- **Must:** điều kiện bắt buộc để release/operation.
-- **Should:** cần thực hiện, ngoại lệ phải có lý do và owner.
-- **Could:** cải tiến có thể lên kế hoạch sau.
+MoSCoW can help manage scope:
+- **Must:** mandatory condition for release/operation.
+- **Should:** expected to be implemented; exceptions require justification and an owner.
+- **Could:** enhancement schedulable later.
 
-Không dùng **Could** để làm nhẹ một nghĩa vụ bắt buộc hoặc một rủi ro không thể chấp nhận. Phải có rule rõ ai được quyết định priority và exception.
+Never use **Could** to downgrade a mandatory obligation or unacceptable risk. Clear rules must define who sets priorities and approves exceptions.
 
-## 11. Yêu cầu bảo mật phải kiểm tra được trong CI/CD
+## 11. Security requirements must be verifiable in CI/CD
 
-Một yêu cầu chỉ tồn tại trong backlog dễ bị quên. Với những yêu cầu phù hợp, cần đưa kiểm tra vào pipeline.
+A requirement living only in a backlog is easily forgotten. Where appropriate, automate checks in the pipeline.
 
-### Ví dụ pipeline
+### Example pipeline
 
 ~~~mermaid
 flowchart TD
@@ -517,34 +517,34 @@ flowchart TD
     RUNTIME --> REVIEW2["Continuous assurance and reassessment"]
 ~~~
 
-### Ví dụ quality gates
+### Example quality gates
 
-| Gate | Requirement được hỗ trợ | Điều kiện |
+| Gate | Supported requirement | Condition |
 | --- | --- | --- |
-| Secret scanning | Không đưa secret vào repository | Secret thật được xử lý theo incident/remediation policy |
-| SAST | Secure coding requirements | Finding được triage theo risk, không chỉ đếm |
-| SCA | Dependency/vulnerability requirements | Version, exposure, fix/exception có owner |
-| Unit tests | Logic validation/policy | Positive và negative behavior |
-| Contract tests | API/event schema và field allowlist | Consumer/producer không tự mở rộng data exposure |
-| Integration tests | DB/IAM/TLS/authZ | Đúng dependency behavior và error path |
-| IaC policy | Network/storage/IAM baseline | Effective planned config đáp ứng policy |
-| Artifact verification | Provenance/integrity | Digest/signature theo quy trình |
-| Runtime checks | Deployed control effectiveness | Actual config, route, role và evidence freshness |
+| Secret scanning | Keep secrets out of repositories | Real secrets handled per incident/remediation policy |
+| SAST | Secure coding requirements | Findings triaged by risk, not merely counted |
+| SCA | Dependency/vulnerability requirements | Version, exposure, fix/exception with owner |
+| Unit tests | Validation/policy logic | Positive and negative behavior |
+| Contract tests | API/event schemas and field allowlists | Consumers/producers cannot silently expand data exposure |
+| Integration tests | DB/IAM/TLS/authZ | Correct dependency behavior and error paths |
+| IaC policy | Network/storage/IAM baseline | Effective planned config conforms to policy |
+| Artifact verification | Provenance/integrity | Digest/signature per process |
+| Runtime checks | Deployed control effectiveness | Actual config, routes, roles, and evidence freshness |
 
-Không phải requirement nào cũng có thể kiểm tra hoàn toàn trong CI. Ví dụ access review, vendor assurance và restore exercise cần quy trình/hoạt động riêng; CI có thể kiểm tra trigger hoặc evidence freshness, nhưng không thay được đánh giá thực tế.
+Not every requirement can be verified entirely in CI. For instance, access reviews, vendor assurance, and restore exercises require dedicated processes/activities; CI may check triggers or evidence freshness, but cannot replace actual operational evaluations.
 
-## 12. Ví dụ Java/Spring Boot: chuyển requirement thành code và test
+## 12. Java/Spring Boot example: turning a requirement into code and tests
 
-### 12.1. Requirement mẫu
+### 12.1. Sample requirement
 
-**SR-REPORT-03:** `report-api` phải từ chối yêu cầu đọc report nếu tenant được xác minh của principal không trùng tenant của report. Tenant ID do client gửi không được dùng làm nguồn thẩm quyền.
+**SR-REPORT-03:** `report-api` must deny report read requests if the principal's verified tenant does not match the report's tenant. Client-supplied tenant IDs must not be used as an authority source.
 
 Acceptance criteria:
-- Principal có quyền và report cùng tenant: cho phép.
-- Principal khác tenant: từ chối.
-- Tenant context thiếu: từ chối.
-- Header `X-Tenant-Id` giả mạo không làm thay đổi tenant tin cậy.
-- Khi từ chối, không trả report content và không tạo side effect.
+- Authorized principal and same-tenant report: allowed.
+- Principal from a different tenant: denied.
+- Missing tenant context: denied.
+- Spoofed `X-Tenant-Id` header does not alter the trusted tenant.
+- When denied, no report content is returned and no side effects occur.
 
 ### 12.2. Policy logic
 
@@ -572,7 +572,7 @@ public final class ReportAccessPolicy {
 }
 ~~~
 
-Đây là policy minh họa tối giản. Ứng dụng thật cần kiểm tra thêm quyền `REPORT_READ`, trạng thái tài nguyên, classification, delegated/support access, purpose và điều kiện nghiệp vụ. `trustedTenantId` phải đến từ authenticated context/relationship được server xác minh, không phải request header.
+This is a minimal illustrative policy. A real application also checks the `REPORT_READ` permission, resource state, classification, delegated/support access, purpose, and business rules. `trustedTenantId` must come from a server-verified authenticated context/relationship, never a request header.
 
 ### 12.3. JUnit tests
 
@@ -620,9 +620,9 @@ class ReportAccessPolicyTest {
 }
 ~~~
 
-Unit tests chứng minh logic policy với input giả. Chúng chưa chứng minh controller lấy đúng identity, repository không query ngoài scope hoặc route khác không bypass policy. Cần integration tests và runtime evidence.
+Unit tests verify policy logic against synthetic inputs. They do not prove the controller extracts identity properly, that the repository never queries out of scope, or that other routes do not bypass policy. Integration tests and runtime evidence are required.
 
-### 12.4. Repository query có tenant scope
+### 12.4. Tenant-scoped repository query
 
 ~~~sql
 SELECT r.id, r.status, r.updated_at
@@ -631,7 +631,7 @@ WHERE r.id = :reportId
   AND r.tenant_id = :trustedTenantId;
 ~~~
 
-`trustedTenantId` phải được lấy từ authenticated principal và policy server-side. Nếu không tìm thấy record, response có thể được thiết kế đồng nhất để tránh tiết lộ record tồn tại ở tenant khác. Không dùng `tenantId` từ query string làm nguồn thẩm quyền.
+`trustedTenantId` must come from the authenticated principal and server-side policy. When no record is found, responses can be shaped uniformly to avoid disclosing whether a record exists in another tenant. Never use a `tenantId` from the query string as an authority source.
 
 ### 12.5. Controller/service flow
 
@@ -656,133 +656,133 @@ public ReportSummary getReport(
 }
 ~~~
 
-Đây là ví dụ minh họa luồng. Với dữ liệu nhạy cảm, có thể dùng query projection có tenant filter ngay từ database để tránh tải record trái scope trước khi kiểm tra. Cần kiểm tra consistency giữa authorization và data access để tránh TOCTOU khi ownership thay đổi.
+This illustrates the flow. For sensitive data, use a tenant-filtered query projection directly at the database layer to avoid loading out-of-scope records prior to checking. Check consistency between authorization and data access to prevent TOCTOU when ownership changes.
 
-### 12.6. Test tích hợp cần bổ sung
+### 12.6. Additional integration tests needed
 
-| Test | Kịch bản | Kết quả |
+| Test | Scenario | Outcome |
 | --- | --- | --- |
-| INT-01 | Token hợp lệ, cùng tenant | Trả summary đúng contract |
-| INT-02 | Token hợp lệ, khác tenant | 403/404 theo policy, không trả body |
-| INT-03 | Tenant header giả mạo | Không đổi trusted tenant context |
-| INT-04 | Token sai issuer/audience | 401, không gọi repository |
-| INT-05 | Report không tồn tại | Response không tiết lộ dữ liệu |
-| INT-06 | Authorization bị từ chối | Không tạo export job |
-| INT-07 | Audit collector lỗi | Hành vi theo requirement audit/degraded mode |
-| INT-08 | Ownership đổi giữa các bước | Kiểm soát transaction/consistency theo thiết kế |
+| INT-01 | Valid token, same tenant | Returns summary matching contract |
+| INT-02 | Valid token, different tenant | 403/404 per policy, no body returned |
+| INT-03 | Spoofed tenant header | Does not alter trusted tenant context |
+| INT-04 | Token with wrong issuer/audience | 401, repository not called |
+| INT-05 | Non-existent report | Response discloses no data |
+| INT-06 | Authorization denied | No export job created |
+| INT-07 | Audit collector outage | Behavior matches audit/degraded-mode requirement |
+| INT-08 | Ownership changes mid-flow | Transaction/consistency controlled per design |
 
-## 13. Requirement cho API, event và data contract
+## 13. Requirements for APIs, events, and data contracts
 
-Một API có thể tuân thủ authorization nhưng vẫn trả thừa dữ liệu. Vì vậy, requirement phải xét **field-level disclosure, event consumer và bản sao**.
+An API can enforce authorization and still return excessive data. Therefore, requirements must cover **field-level disclosure, event consumers, and copies**.
 
-### Ví dụ API contract
+### Example API contract
 
-| Field | Use case đọc trạng thái | Use case support đã duyệt | Ghi chú |
+| Field | Status read use case | Approved support use case | Notes |
 | --- | --- | --- | --- |
-| reportId | Có | Có | Reference |
-| status | Có | Có | Trạng thái |
-| updatedAt | Có | Có | Metadata |
-| customerEmail | Không | Có thể có | Chỉ khi cần và được phép |
-| bankAccount | Không | Không mặc định | Sensitive data |
-| internalRiskScore | Không | Không mặc định | Nội bộ/derived data |
-| accessToken | Không | Không | Không bao giờ đưa vào response |
+| reportId | Yes | Yes | Reference |
+| status | Yes | Yes | Status |
+| updatedAt | Yes | Yes | Metadata |
+| customerEmail | No | Possibly | Only when needed and permitted |
+| bankAccount | No | Not by default | Sensitive data |
+| internalRiskScore | No | Not by default | Internal/derived data |
+| accessToken | No | No | Never include in response |
 
 Requirement:
-> Response của mỗi API version chỉ được chứa field nằm trong contract được duyệt cho use case và actor; field mới hoặc thay đổi classification phải qua review và contract test trước khi phát hành.
+> Responses for each API version must contain only fields within the contract approved for the use case and actor; new fields or classification changes must pass review and contract tests prior to release.
 
-### Event contract
+### Event contracts
 
-- Producer chỉ publish field cần cho consumer purpose.
-- Consumer mới phải được review trước khi cấp subscription.
-- Schema evolution không tự động mở rộng data disclosure.
-- DLQ/replay có quyền và retention riêng.
-- Event phải có version, source, event ID và metadata cần thiết; không chứa secret/raw payload thừa.
+- Producers publish only fields needed for the consumer's purpose.
+- New consumers must be reviewed before receiving subscriptions.
+- Schema evolution must not automatically expand data disclosure.
+- DLQ/replay paths have distinct permissions and retention.
+- Events must carry version, source, event ID, and necessary metadata; no secrets/excessive raw payloads.
 
-### Export contract
+### Export contracts
 
-- Export scope gồm tenant, resource population, columns, purpose và owner.
-- Job lưu approval/context cần thiết và expiry.
-- Worker xác minh job trước khi chạy.
-- File có storage policy, TTL và download authorization.
-- URL ký có scope và thời hạn theo risk.
-- Job retry/replay không mở rộng quyền hoặc tạo bản sao không kiểm soát.
+- Export scope includes tenant, resource population, columns, purpose, and owner.
+- Jobs store required approval/context and expiry.
+- Workers validate jobs before running.
+- Files have storage policies, TTLs, and download authorization.
+- Signed URLs have risk-appropriate scope and lifetime.
+- Job retries/replays must not broaden permissions or create uncontrolled copies.
 
-## 14. Security requirement cho logging và evidence
+## 14. Security requirements for logging and evidence
 
-Logging là một miền yêu cầu bảo mật riêng vì log vừa giúp điều tra vừa có thể trở thành nơi rò dữ liệu.
+Logging is a dedicated security requirement domain because logs both aid investigation and risk becoming a leakage vector.
 
-Một requirement tốt cần nêu:
-- Sự kiện nào phải được ghi.
-- Actor/resource/action/outcome nào cần lưu.
-- Dữ liệu nào bị cấm ghi.
-- Log được bảo vệ, truy cập, lưu giữ và xóa ra sao.
-- Nguồn log mất kết nối được phát hiện thế nào.
-- Ai có quyền đọc/sửa/xóa.
-- Evidence của audit được gắn với version/deployment nào.
+A good requirement should specify:
+- Which events must be logged.
+- Which actor/resource/action/outcome fields must be stored.
+- Which data is prohibited from logging.
+- How logs are protected, accessed, retained, and deleted.
+- How disconnected log sources are detected.
+- Who has read/modify/delete permissions.
+- Which version/deployment audit evidence maps to.
 
-Ví dụ:
-> Mỗi lần export report phải tạo security audit event có actor reference, tenant/resource reference, action, outcome, timestamp và correlation ID; event không được chứa raw access token hoặc full report payload. Nếu audit store không sẵn sàng, hành vi export phải theo degraded-mode policy đã phê duyệt.
+Example:
+> Every report export must generate a security audit event containing actor reference, tenant/resource reference, action, outcome, timestamp, and correlation ID; the event must not contain raw access tokens or full report payloads. If the audit store is unavailable, export behavior must follow the approved degraded-mode policy.
 
-Test có thể dùng synthetic marker, kiểm tra application logs, gateway, APM, queue và SIEM; đồng thời xác minh source-health để tránh kết luận PASS khi collector đã mất dữ liệu.
+Tests can inject synthetic markers and inspect application logs, gateways, APM, queues, and SIEM while verifying source-health to avoid concluding PASS when a collector has dropped data.
 
-## 15. Security requirements cho secrets và cryptography
+## 15. Security requirements for secrets and cryptography
 
-Một số requirement mẫu:
+Sample requirements:
 
-| ID | Requirement | Cách kiểm chứng |
+| ID | Requirement | Verification method |
 | --- | --- | --- |
-| **SR-CRYPTO-01** | Kết nối thuộc scope phải dùng TLS baseline được phê duyệt và xác minh peer | Handshake, wrong-CA/hostname tests |
-| **SR-CRYPTO-02** | Private key không được commit vào source, image hoặc log | Secret scan, artifact scan, access review |
-| **SR-CRYPTO-03** | Key/certificate có owner, expiry, rotation và incident process | Inventory, alert/rotation test |
-| **SR-CRYPTO-04** | Khi KMS lỗi, service không dùng key mặc định hoặc fallback plaintext | KMS failure-injection |
-| **SR-SECRET-01** | Secret được cấp theo workload identity và scope tối thiểu | IAM snapshot, unauthorized access test |
-| **SR-SECRET-02** | Credential bị revoke không còn được dùng sau thời hạn policy | Revoke/rotation integration test |
+| **SR-CRYPTO-01** | In-scope connections must use approved baseline TLS and peer validation | Handshake, wrong-CA/hostname tests |
+| **SR-CRYPTO-02** | Private keys must not be committed to source, images, or logs | Secret scan, artifact scan, access review |
+| **SR-CRYPTO-03** | Keys/certificates have owners, expiry, rotation, and incident processes | Inventory, alert/rotation tests |
+| **SR-CRYPTO-04** | On KMS failure, services must not fall back to default keys or plaintext | KMS failure-injection |
+| **SR-SECRET-01** | Secrets are issued per workload identity and least-privilege scope | IAM snapshot, unauthorized access tests |
+| **SR-SECRET-02** | Revoked credentials cannot be used beyond the policy window | Revoke/rotation integration tests |
 
-Không ghi một thuật toán hoặc thời hạn cố định nếu chưa có baseline áp dụng. Requirement nên tham chiếu security standard có version và quy định cách kiểm chứng.
+Do not hardcode a fixed algorithm or duration without an applicable baseline. Requirements should reference a versioned security standard and specify the verification method.
 
-## 16. Requirement cho secure development và supply chain
+## 16. Requirements for secure development and supply chain
 
-Yêu cầu bảo mật không chỉ nằm trong ứng dụng runtime. Build/deploy pipeline cũng có quyền tác động production.
+Security requirements do not live solely in the runtime application. Build/deploy pipelines also hold authority over production.
 
-Ví dụ:
-- Pull request thay security-sensitive code phải có review theo branch policy.
-- CI phải phát hiện secret trong phạm vi repository/artifact được kiểm tra.
-- Dependency vulnerability phải được triage theo risk và có owner/deadline.
-- Build artifact có digest/provenance để đối chiếu với deployment.
-- Build identity không được tự cấp quyền production ngoài workflow phê duyệt.
-- IaC changes phải được kiểm tra policy trước khi deploy.
-- Production config drift phải tạo alert/finding.
-- Release evidence phải liên kết commit, artifact và deployment.
+Examples:
+- Pull requests modifying security-sensitive code must receive review per branch policy.
+- CI must detect secrets within the inspected repository/artifact scope.
+- Dependency vulnerabilities must be triaged by risk with an owner and deadline.
+- Build artifacts carry digests/provenance for reconciliation with deployment.
+- Build identities cannot self-grant production privileges outside approved workflows.
+- IaC changes must pass policy checks before deployment.
+- Production config drift must trigger an alert/finding.
+- Release evidence must link commit, artifact, and deployment.
 
-Một requirement không nên chỉ nói “chạy SAST”. Cần chỉ rõ **scope, rule/version, severity policy, cách xử lý finding, ngoại lệ, evidence và điều kiện release**. Công cụ chạy xanh nhưng không scan đúng repository hoặc không có dependency inventory thì không chứng minh yêu cầu đạt.
+A requirement should not merely state “run SAST.” It must specify **scope, rules/version, severity policy, finding handling, exceptions, evidence, and release conditions**. A green tool run that scans the wrong repository or lacks a dependency inventory does not prove the requirement is met.
 
-## 17. Xử lý yêu cầu mâu thuẫn, chưa rõ và không khả thi
+## 17. Handling conflicting, unclear, and infeasible requirements
 
-Mâu thuẫn thường xuất hiện giữa security, usability, performance, availability, privacy, retention và nghĩa vụ hợp đồng.
+Conflicts frequently arise across security, usability, performance, availability, privacy, retention, and contractual obligations.
 
-### Ví dụ
+### Examples
 
-- Product muốn support xem mọi dữ liệu để xử lý nhanh; privacy yêu cầu chỉ xem field cần cho case.
-- Availability yêu cầu hệ thống tiếp tục khi IdP lỗi; security yêu cầu không cấp quyền khi không xác minh được identity.
-- Retention yêu cầu xóa dữ liệu sớm; incident/legal hold có thể yêu cầu bảo toàn một phần evidence trong phạm vi hợp lệ.
-- Performance yêu cầu cache authorization; revocation yêu cầu quyền bị thu hồi có hiệu lực kịp thời.
+- Product wants support to view all data for fast resolution; privacy requires viewing only fields needed for the case.
+- Availability wants the system to continue during an IdP outage; security requires denying access when identity cannot be verified.
+- Retention requires early data deletion; an incident/legal hold may require preserving certain evidence within a valid scope.
+- Performance wants to cache authorization; revocation requires revoked permissions to take effect promptly.
 
-### Cách xử lý
+### How to handle
 
-1. Ghi rõ hai requirements và nguồn của từng yêu cầu.
-2. Xác định asset, actor, action, impact và risk nếu chọn mỗi phương án.
-3. Xem xét kiến trúc thay thế: field-level access, bounded cache, async workflow, durable audit hoặc degraded mode.
-4. Xác định người có thẩm quyền quyết định và người chịu residual risk.
-5. Lưu rationale, phạm vi, thời hạn, compensating controls và review trigger.
-6. Chuyển quyết định thành requirement/design update và test mới.
+1. Explicitly document both requirements and each requirement's source.
+2. Identify the asset, actor, action, impact, and risk under each option.
+3. Evaluate alternative architectures: field-level access, bounded caching, async workflows, durable audit, or degraded modes.
+4. Identify the authorized decision-maker and who holds residual risk.
+5. Record rationale, scope, expiration, compensating controls, and review triggers.
+6. Translate the decision into requirement/design updates and new tests.
 
-Không tự giải quyết mâu thuẫn bằng cách bỏ requirement bảo mật hoặc ghi một exception vô thời hạn. Nếu chưa có quyết định có thẩm quyền, requirement cần giữ trạng thái **BLOCKED/OPEN** theo quy trình nội bộ.
+Never resolve a conflict by quietly dropping a security requirement or writing a perpetual exception. Until an authorized decision exists, keep the requirement in **BLOCKED/OPEN** state per internal workflow.
 
-## 18. Traceability: nối requirement với code, test và evidence
+## 18. Traceability: connecting requirements to code, tests, and evidence
 
-Traceability giúp biết **một yêu cầu được thực hiện ở đâu, kiểm tra bằng gì và hiện còn đạt hay không**.
+Traceability answers **where a requirement is implemented, how it is tested, and whether it currently holds**.
 
-### Traceability matrix mẫu
+### Sample traceability matrix
 
 | Risk | Objective | Requirement | Control | Test | Evidence |
 | --- | --- | --- | --- | --- | --- |
@@ -793,106 +793,106 @@ Traceability giúp biết **một yêu cầu được thực hiện ở đâu, k
 | Duplicate payment | Integrity | SR-ASYNC-01 | Idempotency/outbox | ASYNC-04 | Duplicate delivery test |
 | Untrusted release | Supply-chain integrity | SR-SDLC-01 | Artifact provenance/review | CI-06 | Digest, provenance, approval |
 
-### Traceability theo hai chiều
+### Bidirectional traceability
 
-- **Forward traceability:** từ risk/requirement tới design, code, test và evidence. Giúp phát hiện yêu cầu chưa có implementation/test.
-- **Backward traceability:** từ code, endpoint, config, vendor hoặc test về requirement/risk. Giúp phát hiện thay đổi chưa được đánh giá hoặc control không còn mục đích rõ.
+- **Forward traceability:** from risk/requirement to design, code, tests, and evidence. Helps uncover requirements lacking implementation or tests.
+- **Backward traceability:** from code, endpoints, configurations, vendors, or tests back to requirements/risks. Helps spot unreviewed changes or controls that no longer serve a clear purpose.
 
-Một requirement không có test/evidence không tự động là vô ích, nhưng cần có verification plan và owner. Một control không truy về risk/objective nào có thể đang dư thừa, sai scope hoặc cần rationale khác.
+A requirement lacking tests/evidence is not automatically useless, but it needs a verification plan and an owner. A control tracing back to no risk or objective may be redundant, mis-scoped, or missing rationale.
 
-### Khi requirement thay đổi
+### When a requirement changes
 
-Thay đổi một requirement cần đánh giá:
-- API/schema/consumer nào bị ảnh hưởng?
-- Code/config/test nào cần sửa?
-- Security controls nào phụ thuộc?
-- Evidence cũ còn hợp lệ không?
-- Có cần retest ở environment khác?
-- Risk/residual risk và approval có thay đổi không?
+Changing a requirement calls for evaluating:
+- Which APIs/schemas/consumers are affected?
+- Which code/configs/tests need updates?
+- Which security controls depend on it?
+- Is prior evidence still valid?
+- Is retesting needed in other environments?
+- Do risk/residual risk and approvals change?
 
-Không tái sử dụng report cũ nếu artifact, config, policy, dependency hoặc scope đã đổi theo cách ảnh hưởng kết luận.
+Never reuse old reports if artifacts, configs, policies, dependencies, or scope changed in ways affecting the conclusion.
 
-## 19. Requirement lifecycle và trạng thái
+## 19. Requirement lifecycle and states
 
-Một vòng đời đơn giản:
+A simple lifecycle:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Draft
-    Draft --> Reviewed: Source / scope / wording rõ
-    Reviewed --> Approved: Owner và thẩm quyền chấp nhận
-    Reviewed --> Draft: Cần làm rõ
-    Approved --> Implemented: Control được triển khai
-    Implemented --> Verified: Test và evidence đạt
-    Implemented --> Failed: Test thất bại
-    Failed --> Remediating: Có owner và kế hoạch
-    Remediating --> Implemented: Fix được deploy
-    Verified --> Reassess: Thay đổi/trigger
+    Draft --> Reviewed: Clear source / scope / wording
+    Reviewed --> Approved: Owner and authority accept
+    Reviewed --> Draft: Needs clarification
+    Approved --> Implemented: Control implemented
+    Implemented --> Verified: Tests and evidence pass
+    Implemented --> Failed: Tests fail
+    Failed --> Remediating: Owner and plan assigned
+    Remediating --> Implemented: Fix deployed
+    Verified --> Reassess: Change / trigger
     Reassess --> Reviewed
-    Approved --> Exception: Có quyết định risk hợp lệ
-    Exception --> Reassess: Hết hạn hoặc trigger
-    Verified --> Retired: Tài sản/use case kết thúc có kiểm soát
+    Approved --> Exception: Valid risk decision
+    Exception --> Reassess: Expired or triggered
+    Verified --> Retired: Asset/use case retired under control
 ~~~
 
-### Trạng thái gợi ý
+### Suggested states
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| **DRAFT** | Đang thu thập/soạn, chưa được review |
-| **REVIEWED** | Đã kiểm tra tính rõ ràng, nguồn và khả năng xác minh |
-| **APPROVED** | Được owner/thẩm quyền chấp thuận |
-| **IMPLEMENTED** | Control đã triển khai nhưng chưa đủ evidence verification |
-| **VERIFIED** | Đã kiểm chứng đạt trong scope và version xác định |
-| **FAILED** | Có bằng chứng không đáp ứng |
-| **INCONCLUSIVE** | Thiếu dữ liệu/coverage để kết luận |
-| **EXCEPTION** | Có chấp nhận residual risk theo thẩm quyền/thời hạn |
-| **RETIRED** | Requirement không còn áp dụng sau khi asset/use case được kết thúc |
+| **DRAFT** | Being gathered/authored, not yet reviewed |
+| **REVIEWED** | Checked for clarity, source, and verifiability |
+| **APPROVED** | Accepted by owner/authority |
+| **IMPLEMENTED** | Control deployed, but verification evidence is insufficient |
+| **VERIFIED** | Verified as passing within a defined scope and version |
+| **FAILED** | Evidence shows non-conformance |
+| **INCONCLUSIVE** | Insufficient data/coverage to conclude |
+| **EXCEPTION** | Residual risk accepted per authority and expiration |
+| **RETIRED** | Requirement no longer applies after controlled retirement of asset/use case |
 
-Không đồng nhất IMPLEMENTED với VERIFIED; không đồng nhất EXCEPTION với VERIFIED. Requirement có thể cần review lại khi có incident, thay đổi threat, thêm service, thay vendor, thay data flow hoặc hết hạn exception.
+Do not equate IMPLEMENTED with VERIFIED; do not equate EXCEPTION with VERIFIED. A requirement may need reassessment on incidents, threat changes, new services, vendor changes, data flow changes, or exception expiration.
 
-## 20. Security assurance: cách kiểm chứng requirement
+## 20. Security assurance: how to verify requirements
 
-### 20.1. Các phương pháp verification
+### 20.1. Verification methods
 
-| Phương pháp | Khi phù hợp | Giới hạn |
+| Method | When appropriate | Limitations |
 | --- | --- | --- |
-| **Test** | Hành vi có thể tạo input và quan sát output | Chỉ bao phủ scenario đã test |
-| **Inspection** | Review code, config, policy, IaC, architecture | Source có thể khác runtime |
-| **Analysis** | Threat model, static analysis, dependency analysis | Phụ thuộc model/rule và coverage |
-| **Demonstration** | Thực hiện workflow có quan sát | Có thể không test failure/negative path |
-| **Operational review** | Access review, key rotation, backup, alert, vendor evidence | Phụ thuộc kỳ review và tính đầy đủ |
-| **Runtime verification** | Effective IAM, route, TLS, deployment/config, log source | Chỉ phản ánh scope/time quan sát |
+| **Test** | Behavior where inputs can be supplied and outputs observed | Only covers tested scenarios |
+| **Inspection** | Reviewing code, configs, policies, IaC, architecture | Source may differ from runtime |
+| **Analysis** | Threat modeling, static analysis, dependency analysis | Depends on model/rules and coverage |
+| **Demonstration** | Executing a workflow under observation | May miss failure/negative paths |
+| **Operational review** | Access reviews, key rotation, backups, alerts, vendor evidence | Depends on review cadence and completeness |
+| **Runtime verification** | Effective IAM, routes, TLS, deployment/config, log sources | Reflects only the observed scope/time |
 
 ### 20.2. Acceptance criteria
 
-Với mỗi requirement, xác định:
+For each requirement, define:
 - **Preconditions:** identity, role, data, environment, policy version.
-- **Action:** thao tác cần kiểm tra.
-- **Expected allowed behavior:** trường hợp được phép.
-- **Expected denied behavior:** trường hợp bị cấm.
-- **Side effects:** job, event, file, database write có được tạo không.
-- **Observability:** event/evidence nào cần xuất hiện.
+- **Action:** operation to test.
+- **Expected allowed behavior:** permitted case.
+- **Expected denied behavior:** prohibited case.
+- **Side effects:** whether jobs, events, files, or database writes occur.
+- **Observability:** which events/evidence must appear.
 - **Scope/coverage:** endpoints, tenants, regions, versions.
 - **Result rule:** PASS, FAIL, INCONCLUSIVE, NOT_RUN.
-- **Reviewer:** người xác nhận và thời điểm.
+- **Reviewer:** confirmer and timestamp.
 
-### 20.3. PASS không chỉ là test xanh
+### 20.3. PASS is more than green tests
 
-Một requirement có thể được xem là PASS khi:
-- Test phù hợp đã chạy trên đúng version/scope.
-- Kết quả thực tế đạt acceptance criteria.
-- Runtime/config evidence phù hợp nếu requirement liên quan vận hành.
-- Không có finding chưa xử lý làm vô hiệu claim.
-- Nguồn evidence đầy đủ và có reviewer.
-- Limitation/residual risk được ghi rõ và không vượt tiêu chí chấp nhận.
+A requirement can be marked PASS when:
+- Appropriate tests ran on the exact version/scope.
+- Actual results satisfy acceptance criteria.
+- Relevant runtime/config evidence is present if operational aspects apply.
+- No unresolved findings invalidate the claim.
+- Evidence provenance is complete and reviewed.
+- Limitations/residual risk are explicitly documented within acceptance criteria.
 
-Nếu test không chạy, environment không đúng, scanner mất nguồn hoặc một route chưa được inventory, kết luận nên là NOT_RUN hoặc INCONCLUSIVE, không tự suy ra PASS.
+If tests did not run, the environment was wrong, a scanner lost its source, or a route is uninventoried, conclude NOT_RUN or INCONCLUSIVE—never infer PASS.
 
-## 21. Evidence register cho security requirements
+## 21. Evidence register for security requirements
 
-### Mẫu YAML
+### YAML template
 
-Các giá trị placeholder trong mẫu cần được thay bằng tham chiếu thực tế; chúng không phải bằng chứng đã thu thập.
+Placeholder values in the template must be replaced with real references; they are not collected evidence.
 
 ~~~yaml
 requirement_id: SR-REPORT-03
@@ -944,9 +944,9 @@ reassessment_triggers:
   - "Identity provider, database or service boundary changes"
 ~~~
 
-Không lưu raw token, password, private key hoặc bản ghi khách hàng thật vào register. Evidence cần được quản lý quyền truy cập, integrity và retention; trường evidence.refs nên trỏ tới hệ thống lưu trữ được phê duyệt.
+Do not store raw tokens, passwords, private keys, or real customer records in the register. Evidence requires access control, integrity protection, and retention; `evidence.refs` should point to approved repositories.
 
-### Mẫu bảng traceability tối thiểu
+### Minimal traceability table template
 
 | Requirement ID | Owner | Priority | Test refs | Evidence ref | Status | Review trigger |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -955,253 +955,253 @@ Không lưu raw token, password, private key hoặc bản ghi khách hàng thậ
 | SR-CRYPTO-01 | Platform Team | High | TLS-01/02 | EV-TLS-01 | Implemented | CA/client/route change |
 | SR-IAM-01 | Cloud Owner | Critical | IAM-03 | EV-IAM-01 | Failed | Role/policy change |
 
-## 22. Quản lý ngoại lệ và residual risk
+## 22. Managing exceptions and residual risk
 
-Không phải mọi requirement đều có thể hoàn thành ngay. Nhưng ngoại lệ phải được quản trị rõ.
+Not every requirement can be satisfied immediately. However, exceptions must be explicitly governed.
 
-Một exception record cần:
-- Requirement/risk bị ảnh hưởng.
-- Lý do và bằng chứng tại sao chưa thể đáp ứng.
-- Phạm vi chính xác (asset, endpoint, tenant, environment).
-- Impact và residual risk.
-- Compensating controls cùng cách kiểm chứng.
-- Risk owner có thẩm quyền phê duyệt.
-- Ngày hết hạn hoặc điều kiện xem xét lại.
-- Kế hoạch remediation và mốc tiến độ.
-- Trigger thu hồi ngoại lệ khi risk tăng hoặc control bù trừ thất bại.
+An exception record needs:
+- Affected requirement/risk.
+- Rationale and evidence for why it cannot be met yet.
+- Exact scope (asset, endpoint, tenant, environment).
+- Impact and residual risk.
+- Compensating controls and how they are verified.
+- Authorized risk owner approving it.
+- Expiration date or review condition.
+- Remediation plan and milestones.
+- Triggers to revoke the exception if risk rises or compensating controls fail.
 
-**Exception không làm requirement tự động VERIFIED.** Có thể ghi EXCEPTION và trạng thái control thực tế riêng. Không dùng exception để che finding hoặc kéo dài một khoảng trống không có owner.
+**An exception does not make a requirement VERIFIED.** Record EXCEPTION alongside the actual technical control state separately. Never use exceptions to hide findings or prolong an unowned gap.
 
-## 23. Change management và continuous assurance
+## 23. Change management and continuous assurance
 
-Security requirements có thể mất hiệu lực khi hệ thống thay đổi.
+Security requirements can become invalid when a system changes.
 
-### Trigger cần review
+### Review triggers
 
-| Thay đổi | Requirement có thể bị ảnh hưởng | Hành động |
+| Change | Potentially affected requirements | Action |
 | --- | --- | --- |
-| Thêm endpoint/API version | Authentication, authorization, rate limit, schema | Threat review, contract tests, negative tests |
-| Thêm field/data class | Data minimization, classification, logging, retention | Data owner/privacy review, field tests |
-| Thêm tenant hoặc thay ownership model | Tenant isolation, cache, DB policy | Cross-tenant tests và IAM review |
-| Thêm worker/queue consumer | Workload identity, event scope, replay, audit | Consumer authorization và duplicate tests |
-| Thay IdP/issuer/claim | Authentication, session, principal mapping | Token negative tests, rollout verification |
-| Thay CA/KMS/key | TLS, encryption, key lifecycle | Rotation/invalid-key tests |
-| Thêm vendor/region | Data sharing, trust boundary, residency/contract | Vendor review, DFD và evidence |
-| Thay CI runner/build workflow | Supply-chain integrity, deployment privileges | CI IAM test, provenance verification |
-| Thay logging/APM | Secret redaction, audit, source completeness | Synthetic marker/source-health tests |
-| Thay backup/DR | Retention, recovery, access separation | Restore exercise, permission review |
-| Incident/finding | Related requirements/controls | Reassess, remediation, retest |
+| Adding endpoint/API version | Authentication, authorization, rate limit, schema | Threat review, contract tests, negative tests |
+| Adding field/data class | Data minimization, classification, logging, retention | Data owner/privacy review, field tests |
+| Adding tenant or changing ownership model | Tenant isolation, cache, DB policy | Cross-tenant tests and IAM review |
+| Adding worker/queue consumer | Workload identity, event scope, replay, audit | Consumer authorization and duplicate tests |
+| Changing IdP/issuer/claims | Authentication, session, principal mapping | Token negative tests, rollout verification |
+| Changing CA/KMS/keys | TLS, encryption, key lifecycle | Rotation/invalid-key tests |
+| Adding vendor/region | Data sharing, trust boundary, residency/contract | Vendor review, DFD, and evidence |
+| Changing CI runner/build workflow | Supply-chain integrity, deployment privileges | CI IAM tests, provenance verification |
+| Changing logging/APM | Secret redaction, audit, source completeness | Synthetic marker/source-health tests |
+| Changing backup/DR | Retention, recovery, access separation | Restore exercises, permission reviews |
+| Incident/finding | Related requirements/controls | Reassess, remediate, retest |
 
-### Continuous assurance không có nghĩa test mọi thứ mỗi phút
+### Continuous assurance does not mean testing everything every minute
 
-Tần suất và trigger nên theo:
-- Mức criticality và thay đổi risk.
-- Tốc độ thay đổi policy/identity/data flow.
-- Thời hạn evidence và yêu cầu audit.
-- Khả năng tự động hóa đáng tin.
-- Chi phí và tác động của test.
-- Những sự kiện cần review ngay như incident, key compromise hoặc privilege change.
+Cadence and triggers should follow:
+- Criticality and risk changes.
+- Rate of policy/identity/data-flow change.
+- Evidence expiration and audit needs.
+- Reliable automation feasibility.
+- Cost and impact of tests.
+- Immediate triggers such as incidents, key compromise, or privilege changes.
 
-Có thể dùng CI cho code/schema/config, scheduled checks cho IAM/certificate/evidence freshness và periodic exercises cho backup/incident response. Phải giữ owner và scope rõ.
+Use CI for code/schema/config, scheduled checks for IAM/certificates/evidence freshness, and periodic exercises for backup/incident response. Keep owners and scopes clear.
 
-## 24. Metrics để quản trị chất lượng requirements
+## 24. Metrics for governing requirement quality
 
-| Metric | Đo điều gì | Giới hạn khi diễn giải |
+| Metric | What it measures | Interpretation limits |
 | --- | --- | --- |
-| % critical assets có requirements/owner | Độ bao phủ quản trị | Không chứng minh requirement đúng |
-| % requirements có acceptance criteria | Khả năng kiểm chứng | Không chứng minh test đã chạy |
-| % requirements có risk/source trace | Chất lượng nguồn và rationale | Source có thể đã lỗi thời |
-| % requirements có test/evidence refs | Traceability | Link có thể trỏ tới evidence không phù hợp |
-| % critical requirements VERIFIED | Mức đáp ứng đã được kiểm chứng | Phụ thuộc scope/coverage và freshness |
-| Số requirement INCONCLUSIVE/NOT_RUN | Khoảng trống assurance | Không nên ép về 0 bằng cách hạ tiêu chí |
-| Số exception quá hạn | Rủi ro chưa xử lý | Không phản ánh đầy đủ residual risk |
-| Thời gian từ finding tới retest | Hiệu quả remediation | Ticket closed không tự chứng minh fix |
-| Số thay đổi không có impact review | Change governance gap | Cần đối chiếu nguồn change completeness |
-| Evidence freshness/source health | Mức tin cậy của hiện vật | Evidence mới vẫn có thể sai scope |
+| % critical assets with requirements/owners | Governance coverage | Does not prove requirements are right |
+| % requirements with acceptance criteria | Verifiability | Does not prove tests ran |
+| % requirements with risk/source trace | Source quality and rationale | Sources may be outdated |
+| % requirements with test/evidence refs | Traceability | Links might point to unsuitable evidence |
+| % critical requirements VERIFIED | Verified conformance | Depends on scope/coverage and freshness |
+| Count of INCONCLUSIVE/NOT_RUN requirements | Assurance gaps | Should not be forced to 0 by lowering criteria |
+| Count of overdue exceptions | Unresolved risk | Does not reflect full residual risk |
+| Time from finding to retest | Remediation effectiveness | Closed ticket does not prove fix |
+| Count of changes without impact review | Change governance gap | Requires reconciling against complete change inventory |
+| Evidence freshness/source health | Artifact reliability | Fresh evidence can still have wrong scope |
 
-Tránh KPI “100% requirements Verified” nếu đội ngũ phải đổi INCONCLUSIVE thành PASS để đạt chỉ tiêu. Metric tốt phải làm lộ khoảng trống và hỗ trợ quyết định, không khuyến khích che giấu.
+Avoid KPIs like “100% requirements Verified” if teams feel pressured to flip INCONCLUSIVE into PASS to meet the target. Good metrics expose gaps and support decisions rather than encouraging concealment.
 
-## 25. Vai trò và trách nhiệm
+## 25. Roles and responsibilities
 
-| Vai trò | Trách nhiệm | Đầu ra |
+| Role | Responsibility | Output |
 | --- | --- | --- |
-| **Business/Product Owner** | Mục đích, use case, acceptance và ưu tiên nghiệp vụ | Business objectives, use-case scope |
-| **System/Asset Owner** | Phân loại tài sản, impact và owner | Asset/data inventory |
-| **Security Architect/AppSec** | Threat modeling, requirement review, control mapping | Security requirements, threat model |
-| **Privacy/Legal/Compliance** | Xác nhận nghĩa vụ theo phạm vi áp dụng | Obligation mapping và decisions |
-| **Developer/Tech Lead** | Phân tích tác động, triển khai và unit/integration tests | PR, implementation, test evidence |
-| **QA/Security Tester** | Positive/negative/abuse/failure tests | Test plan, results, defects |
-| **Platform/Ops/SRE** | IAM, TLS, KMS, logging, backup và runtime evidence | Effective config, operational records |
-| **GRC/Control Owner** | Requirement register, review cadence, exception | Register, assessment, exception records |
-| **Risk Owner** | Phê duyệt risk treatment và residual risk theo thẩm quyền | Risk decision |
-| **Assessor/Audit** | Đánh giá độc lập khi cần, xác minh evidence và retest | Assessment report, findings |
+| **Business/Product Owner** | Business purpose, use cases, acceptance, and priorities | Business objectives, use-case scope |
+| **System/Asset Owner** | Asset classification, impact, and ownership | Asset/data inventory |
+| **Security Architect/AppSec** | Threat modeling, requirement review, control mapping | Security requirements, threat models |
+| **Privacy/Legal/Compliance** | Confirm obligations within applicable scope | Obligation mapping and decisions |
+| **Developer/Tech Lead** | Impact analysis, implementation, and unit/integration tests | PRs, implementation, test evidence |
+| **QA/Security Tester** | Positive/negative/abuse/failure tests | Test plans, results, defects |
+| **Platform/Ops/SRE** | IAM, TLS, KMS, logging, backups, and runtime evidence | Effective configs, operational records |
+| **GRC/Control Owner** | Requirement register, review cadence, exceptions | Register, assessments, exception records |
+| **Risk Owner** | Approve risk treatment and residual risk within authority | Risk decisions |
+| **Assessor/Audit** | Independent review when needed, verify evidence and retests | Assessment reports, findings |
 
-Có thể gộp vai trò ở tổ chức nhỏ, nhưng cần phân định **ai đề xuất, ai review, ai phê duyệt, ai triển khai và ai chấp nhận residual risk**. Người viết requirement không mặc nhiên là người có quyền chấp nhận mọi rủi ro liên quan.
+Roles may be combined in smaller organizations, but clearly distinguish **who proposes, who reviews, who approves, who implements, and who accepts residual risk**. Requirement authors do not automatically hold authority to accept all related risks.
 
-## 26. Case study: security requirements cho nền tảng báo cáo đa tenant
+## 26. Case study: security requirements for a multi-tenant reporting platform
 
-### Bối cảnh
+### Context
 
-Một nền tảng Java/Spring Boot có:
-- `report-api` phục vụ customer và support agent.
+A Java/Spring Boot platform includes:
+- `report-api` serving customers and support agents.
 - OIDC identity provider.
-- PostgreSQL lưu report và metadata.
-- Kafka phân phối export jobs.
-- `export-worker` tạo file CSV.
-- Object storage và signed download URLs.
-- API gateway, APM/SIEM và backup/DR.
-- CI/CD deploy qua Kubernetes.
+- PostgreSQL storing reports and metadata.
+- Kafka distributing export jobs.
+- `export-worker` generating CSV files.
+- Object storage and signed download URLs.
+- API gateway, APM/SIEM, and backup/DR.
+- CI/CD deploying to Kubernetes.
 
-Product yêu cầu: “Support agent cần xem và export report để hỗ trợ khách hàng nhanh hơn.”
+Product asks: “Support agents need to view and export reports to assist customers faster.”
 
-### Bước phân tích
+### Analysis steps
 
-Nhóm phát hiện:
-1. Support role có quyền xem report của mọi tenant.
-2. API lấy tenantId từ header do client gửi.
-3. ReportEntity được trả trực tiếp, gồm email và internal risk score.
-4. Worker dùng IAM role có quyền đọc mọi bucket.
-5. APM log raw request/response của export endpoint.
-6. Job có thể retry sau khi quyền user bị revoke.
-7. Signed URL chưa có expiry phù hợp.
+The team discovers:
+1. The support role can view reports of every tenant.
+2. The API takes `tenantId` from a client-supplied header.
+3. `ReportEntity` is returned directly, including email and internal risk score.
+4. The worker uses an IAM role with read access to all buckets.
+5. APM logs raw requests/responses of the export endpoint.
+6. Jobs can retry after a user's permission is revoked.
+7. Signed URLs lack an appropriate expiration.
 
-### Chuyển thành requirements
+### Translating into requirements
 
 | ID | Requirement | Priority |
 | --- | --- | --- |
-| **SR-01** | Support chỉ xem report thuộc case đã được phân công và phê duyệt; mọi quyết định được kiểm tra server-side | Critical |
-| **SR-02** | Tenant context lấy từ identity/relationship đã xác minh; client header không thể thay đổi context | Critical |
-| **SR-03** | Response chỉ chứa field được duyệt cho customer/support use case | High |
-| **SR-04** | Worker chỉ truy cập bucket/prefix cần cho export job được xác minh | Critical |
-| **SR-05** | Export job được kiểm tra quyền và expiry tại thời điểm thực thi theo workflow đã duyệt | High |
-| **SR-06** | APM/gateway/application logs không chứa raw token hoặc report payload | High |
-| **SR-07** | Signed URL giới hạn resource, thời hạn và quyền download theo policy | High |
-| **SR-08** | Thay đổi API/schema/role/consumer kích hoạt review và test liên quan | High |
-| **SR-09** | Finding cross-tenant/export có owner, remediation, retest và evidence | High |
+| **SR-01** | Support may only view reports belonging to assigned and approved cases; all decisions enforced server-side | Critical |
+| **SR-02** | Tenant context is derived from verified identity/relationships; client headers cannot alter context | Critical |
+| **SR-03** | Responses contain only fields approved for the customer/support use case | High |
+| **SR-04** | Worker only accesses buckets/prefixes required for a verified export job | Critical |
+| **SR-05** | Export jobs validate permissions and expiry at execution time per approved workflow | High |
+| **SR-06** | APM/gateway/application logs contain no raw tokens or report payloads | High |
+| **SR-07** | Signed URLs bound resource, duration, and download authorization per policy | High |
+| **SR-08** | API/schema/role/consumer changes trigger relevant reviews and tests | High |
+| **SR-09** | Cross-tenant/export findings have owners, remediation, retests, and evidence | High |
 
-### Acceptance criteria tiêu biểu
+### Representative acceptance criteria
 
 **SR-01**
-- Support có case hợp lệ và đúng tenant: chỉ xem field cần thiết.
-- Support không có case hoặc case không thuộc assignment: bị từ chối.
-- Client tự khai case ID/tenant ID không tăng quyền.
-- Case đóng/revoke trước execution: job xử lý theo policy mới hoặc snapshot đã phê duyệt có expiry.
-- Denied action không tạo file hoặc signed URL.
+- Support with valid case and matching tenant: views only required fields.
+- Support without a case or outside assignment: denied.
+- Client-supplied case ID/tenant ID does not elevate permissions.
+- Case closed/revoked before execution: job follows updated policy or an approved time-bound snapshot.
+- Denied actions create no files or signed URLs.
 
 **SR-04**
-- Worker có thể ghi file vào bucket/prefix được cấp.
-- Worker đọc bucket khác bị từ chối.
-- Credential của report-api không thể sử dụng như worker admin.
-- Runtime IAM policy khớp scope đã duyệt.
+- Worker can write files to assigned bucket/prefix.
+- Worker reading another bucket is denied.
+- `report-api` credentials cannot act as worker admin.
+- Runtime IAM policy matches approved scope.
 
 **SR-06**
-- Synthetic token/payload marker không xuất hiện trong nguồn log được kiểm kê.
-- Security audit event tối thiểu vẫn có actor/resource/outcome/correlation.
-- Source-health xác nhận collector đang nhận dữ liệu.
-- Log access/retention có owner và policy.
+- Synthetic token/payload markers do not appear in inventoried log sources.
+- Minimal security audit events still contain actor/resource/outcome/correlation.
+- Source-health confirms collectors are receiving data.
+- Log access/retention has an owner and policy.
 
-### Test và evidence
+### Tests and evidence
 
-| Test | Kết quả mong đợi | Evidence |
+| Test | Expected result | Evidence |
 | --- | --- | --- |
-| Customer cùng tenant đọc report | Chỉ trả summary đã duyệt | CI test + runtime response |
-| Customer khác tenant đọc report | Deny, không có content | Negative test |
-| Support không có case | Deny | Policy test + audit event |
-| Spoof tenant/case header | Không đổi trusted context | Integration test |
-| Worker đọc bucket ngoài scope | IAM deny | Effective IAM snapshot + access test |
-| Job retry sau revoke | Không tạo export ngoài policy | Async integration test |
-| APM raw marker scan | Không tìm thấy marker cấm, source healthy | Sanitized scan report |
-| Signed URL sau expiry | Download bị từ chối | Storage test |
-| API/schema thay đổi | CI gate yêu cầu review/contract test | PR/change record |
+| Same-tenant customer reads report | Returns approved summary only | CI test + runtime response |
+| Different-tenant customer reads report | Denied, no content | Negative test |
+| Support without a case | Denied | Policy test + audit event |
+| Spoofed tenant/case header | Does not change trusted context | Integration test |
+| Worker reads out-of-scope bucket | IAM deny | Effective IAM snapshot + access test |
+| Job retries after revocation | Creates no unauthorized export | Async integration test |
+| APM raw marker scan | No prohibited markers found, source healthy | Sanitized scan report |
+| Signed URL after expiry | Download denied | Storage test |
+| API/schema change | CI gate requires review/contract tests | PR/change record |
 
 ### Assurance claim
 
-> Trong phạm vi customer/support read và export flows của production deployment đã đánh giá, tenant và case context được xác minh server-side; support chỉ đọc report thuộc case được phân công; response và export chỉ chứa field đã duyệt; worker bị giới hạn trong bucket/prefix cần thiết; job được kiểm tra lại theo policy tại thời điểm thực thi; logs thuộc phạm vi đã kiểm tra không chứa raw token hoặc report payload. Các vendor, legacy routes và region chưa kiểm chứng được ghi rõ.
+> Within the scope of customer/support read and export flows of the assessed production deployment, tenant and case contexts are verified server-side; support reads only reports belonging to assigned cases; responses and exports contain only approved fields; the worker is restricted to required buckets/prefixes; jobs are revalidated against policy at execution time; in-scope inspected logs contain no raw tokens or report payloads. Unverified vendors, legacy routes, and regions are explicitly documented.
 
-Claim chỉ được xem là đạt khi có evidence đúng commit, artifact, deployment, runtime policy, test coverage và reviewer. Việc requirement đã được đưa vào backlog hoặc ticket đã đóng không đủ.
+The claim is only satisfied when evidence matches the exact commit, artifact, deployment, runtime policy, test coverage, and reviewer. Having a requirement in the backlog or a closed ticket is insufficient.
 
-## 27. Bài tập thực hành
+## 27. Hands-on exercise
 
-**Tình huống:** một ứng dụng Spring Boot xử lý đơn hàng và hồ sơ khách hàng. Hệ thống có gateway, OIDC, PostgreSQL, Redis, Kafka, export worker, object storage, SIEM, CI/CD và backup. Yêu cầu Product ban đầu chỉ là:
+**Scenario:** a Spring Boot application handles orders and customer records. The system has a gateway, OIDC, PostgreSQL, Redis, Kafka, an export worker, object storage, SIEM, CI/CD, and backups. The initial Product request is simply:
 
-> “Bảo vệ dữ liệu khách hàng và cho support xử lý nhanh.”
+> “Protect customer data and let support resolve issues quickly.”
 
-Trong review, nhóm phát hiện:
-- API trả nguyên entity.
-- Support có role chung, không kiểm tra case/tenant.
-- Worker có quyền storage rộng.
-- Cache authorization không gắn policy version.
-- Gateway log Authorization header.
-- Broker có listener plaintext.
-- CI runner có quyền sửa production IAM.
-- Backup chưa có restore evidence.
-- Một số route legacy chưa được inventory.
+During review, the team finds:
+- The API returns raw entities.
+- Support holds a generic role without checking case/tenant.
+- The worker has broad storage permissions.
+- Authorization caching does not bind policy versions.
+- The gateway logs the Authorization header.
+- The broker has a plaintext listener.
+- The CI runner holds permission to modify production IAM.
+- Backups lack restore evidence.
+- Several legacy routes are uninventoried.
 
-### Yêu cầu
+### Tasks
 
-1. Xác định ít nhất **sáu assets** và security objectives.
-2. Viết **năm risk scenarios** với actor, entry point, weakness và impact.
-3. Chuyển yêu cầu Product thành ít nhất **10 security requirements** có ID, owner, priority, scope và source.
-4. Viết acceptance criteria cho ba requirements quan trọng nhất.
-5. Map mỗi requirement vào control, test và evidence.
-6. Thiết kế ít nhất **10 positive/negative/integration tests**, gồm cross-tenant, case approval, cache revoke, worker IAM, token logging, TLS, CI privilege, backup restore và legacy route.
-7. Xử lý mâu thuẫn giữa support convenience và least privilege.
-8. Đưa ra exception record cho một legacy route chưa thể sửa ngay, gồm risk owner, expiry, compensating control và retest.
-9. Xác định trigger review khi thêm field, API version, vendor hoặc consumer mới.
-10. Viết một assurance claim có scope và limitations; nêu điều kiện PASS/FAIL/INCONCLUSIVE.
+1. Identify at least **six assets** and their security objectives.
+2. Write **five risk scenarios** specifying actor, entry point, weakness, and impact.
+3. Convert the Product request into at least **10 security requirements** with ID, owner, priority, scope, and source.
+4. Write acceptance criteria for the three most critical requirements.
+5. Map each requirement to controls, tests, and evidence.
+6. Design at least **10 positive/negative/integration tests**, covering cross-tenant, case approval, cache revocation, worker IAM, token logging, TLS, CI privileges, backup restore, and legacy routes.
+7. Resolve the conflict between support convenience and least privilege.
+8. Draft an exception record for a legacy route that cannot be fixed immediately, including risk owner, expiry, compensating controls, and retest.
+9. Define review triggers when adding new fields, API versions, vendors, or consumers.
+10. Write an assurance claim with scope and limitations; state PASS/FAIL/INCONCLUSIVE conditions.
 
-### Hướng giải mẫu
+### Sample solution guide
 
-| Gap | Requirement nên có | Verification |
+| Gap | Needed requirement | Verification |
 | --- | --- | --- |
-| API trả nguyên entity | Response field allowlist theo use case | Contract test và runtime response |
-| Support role chung | Case/resource/tenant authorization | Negative tests với case sai/thiếu |
-| Worker IAM rộng | Scoped workload permission | Effective IAM và deny tests |
-| Cache stale | Policy version/TTL/revocation behavior | Revoke/cache invalidation tests |
-| Token trong log | Redaction tại nguồn và log source inventory | Synthetic marker test |
-| Broker plaintext | TLS/peer validation cho producer/consumer | Handshake và plaintext listener test |
-| CI runner quá quyền | Tách build/deploy và approval | IAM denied-change test |
-| Backup thiếu restore evidence | Restore/integrity/permission requirement | Restore exercise |
-| Legacy route thiếu inventory | Endpoint discovery và authorization baseline | Route/bypass test |
+| API returns raw entity | Response field allowlist per use case | Contract tests and runtime responses |
+| Generic support role | Case/resource/tenant authorization | Negative tests with wrong/missing case |
+| Broad worker IAM | Scoped workload permissions | Effective IAM and deny tests |
+| Stale cache | Policy version/TTL/revocation behavior | Revocation/cache invalidation tests |
+| Tokens in logs | Redaction at source and log source inventory | Synthetic marker tests |
+| Plaintext broker | TLS/peer validation for producers/consumers | Handshake and plaintext listener tests |
+| Overprivileged CI runner | Separated build/deploy and approvals | IAM denied-change tests |
+| Missing backup restore evidence | Restore/integrity/permission requirements | Restore exercises |
+| Uninventoried legacy routes | Endpoint discovery and authorization baseline | Route/bypass tests |
 
-### Câu hỏi nâng cao
+### Advanced question
 
-Một requirement ghi: “100% API phải có authentication.” Tất cả endpoint đều yêu cầu JWT hợp lệ, nhưng user tenant A có thể đổi ID để xem dữ liệu tenant B.
+A requirement states: “100% of APIs must require authentication.” Every endpoint requires a valid JWT, yet a tenant A user can change an ID to view tenant B's data.
 
-**Requirement đã đạt chưa?**
+**Is the requirement satisfied?**
 
-**Định hướng:** có thể requirement authentication đã đạt trong scope test, nhưng mục tiêu confidentiality/tenant isolation chưa đạt vì thiếu object-level authorization. Cần requirement riêng cho resource/action/tenant, negative tests và evidence. Không dùng một requirement đạt để suy ra toàn bộ security assurance đạt.
+**Guidance:** the authentication requirement may be met within test scope, but the confidentiality/tenant isolation objective is not met due to missing object-level authorization. Separate requirements for resource/action/tenant checks, negative tests, and evidence are needed. Never use one satisfied requirement to infer full security assurance.
 
-## 28. Những sai lầm thường gặp
+## 28. Common mistakes
 
-| Ngộ nhận | Vì sao sai? | Thực hành phù hợp |
+| Misconception | Why is it wrong? | Appropriate practice |
 | --- | --- | --- |
-| “Security requirement là câu ghi trong policy.” | Policy thường ở mức nguyên tắc, chưa có acceptance criteria | Chuyển thành requirement cụ thể và kiểm chứng được |
-| “Có WAF là đáp ứng yêu cầu API security.” | WAF không thay object authorization/business logic | Map control theo attack path |
-| “User đã login là được đọc dữ liệu.” | Authentication không thay authorization | Principal/action/resource/tenant checks |
-| “Requirement càng dài càng đầy đủ.” | Nhiều điều kiện trộn khiến không thể test rõ | Tách atomic requirements và liên kết |
-| “Mọi yêu cầu bảo mật đều là non-functional.” | Có yêu cầu mô tả hành vi chức năng cụ thể | Phân loại theo hành vi và quality attribute |
-| “Chạy SAST xanh nghĩa là secure.” | SAST có coverage và giới hạn | Kết hợp tests, review, runtime evidence |
-| “Requirement có test ref là đã verified.” | Test có thể chưa chạy hoặc sai artifact | Kiểm tra result, version, scope và reviewer |
-| “Control đã triển khai thì requirement đạt.” | Control có thể sai cấu hình hoặc không có coverage | Operating effectiveness verification |
-| “Một requirement có thể đại diện mọi risk.” | Risk khác nhau cần objectives/criteria khác | Traceability nhiều chiều |
-| “Tenant ID từ client là đủ để phân quyền.” | Client có thể giả mạo giá trị | Trusted server-side identity/context |
-| “Exception được duyệt là requirement đã đạt.” | Risk acceptance không thay trạng thái kỹ thuật | Ghi exception và residual risk riêng |
-| “Ticket Done là finding đã đóng.” | Chưa chắc deploy/retest | Actual-state verification |
-| “Không có finding nghĩa là không có vấn đề.” | Có thể thiếu test/source/coverage | INCONCLUSIVE khi không đủ evidence |
-| “Một lần audit đủ cho vòng đời.” | Code, config, threat và vendor thay đổi | Continuous assurance và reassessment triggers |
-| “Mọi requirement phải tự động hóa trong CI.” | Có review/vendor/restore cần phương pháp khác | Kết hợp CI, scheduled review và exercises |
-| “Đặt KPI 100% PASS sẽ cải thiện bảo mật.” | Khuyến khích che giấu INCONCLUSIVE/FAIL | Đo coverage, freshness, gap và remediation |
-| “Yêu cầu pháp lý có thể tự suy từ tên dữ liệu.” | Nghĩa vụ phụ thuộc jurisdiction và bối cảnh | Legal/privacy owner xác nhận nguồn |
-| “Requirement không có owner vẫn có thể theo dõi.” | Không ai chịu trách nhiệm duy trì/ra quyết định | Gán owner và thẩm quyền |
+| “A security requirement is a sentence in a policy.” | Policies are typically principle-level without acceptance criteria | Translate into concrete, verifiable requirements |
+| “Having a WAF satisfies API security requirements.” | A WAF does not replace object authorization/business logic | Map controls to attack paths |
+| “A logged-in user may read data.” | Authentication does not replace authorization | Principal/action/resource/tenant checks |
+| “Longer requirements are more complete.” | Bundling many conditions prevents clear testing | Split into atomic requirements and link them |
+| “All security requirements are non-functional.” | Some requirements describe concrete functional behavior | Classify by behavior and quality attribute |
+| “Green SAST means secure.” | SAST has coverage and scope limits | Combine tests, reviews, and runtime evidence |
+| “Having a test ref means verified.” | The test might not have run or ran on the wrong artifact | Check results, version, scope, and reviewer |
+| “A deployed control satisfies the requirement.” | The control may be misconfigured or lack coverage | Operating effectiveness verification |
+| “One requirement can represent every risk.” | Different risks require different objectives/criteria | Multi-dimensional traceability |
+| “Client tenant ID suffices for authorization.” | Clients can spoof values | Trusted server-side identity/context |
+| “Approved exception means requirement is satisfied.” | Risk acceptance does not change technical state | Track exceptions and residual risk separately |
+| “Ticket Done means finding is closed.” | May not be deployed or retested | Actual-state verification |
+| “Zero findings means zero issues.” | Tests/sources/coverage may be missing | Mark INCONCLUSIVE when evidence is lacking |
+| “One audit suffices for the lifecycle.” | Code, configs, threats, and vendors change | Continuous assurance and reassessment triggers |
+| “Every requirement must be automated in CI.” | Reviews, vendor checks, and restores need other methods | Combine CI, scheduled reviews, and exercises |
+| “Setting a 100% PASS KPI improves security.” | Encourages hiding INCONCLUSIVE/FAIL | Measure coverage, freshness, gaps, and remediation |
+| “Legal rules can be guessed from field names.” | Obligations depend on jurisdiction and context | Legal/privacy owners confirm sources |
+| “Unowned requirements can still be tracked.” | Nobody is accountable for maintenance or decisions | Assign owners and authority |
 
-## Ghi nhớ
+## Key takeaways
 
-- **Security requirement** mô tả điều kiện bảo mật hệ thống phải đáp ứng; cần phân biệt với objective, policy, control, implementation task, test và evidence.
-- Yêu cầu phải bắt nguồn từ **assets, risk, threat model, architecture, obligations và workflow thực tế**, có nguồn và phạm vi rõ.
-- Một requirement tốt có **ID ổn định, statement đơn nghĩa, rationale, owner, priority, acceptance criteria, verification method và traceability**.
-- Chuyển risk thành chuỗi **risk → objective → requirement → control → test → evidence → finding → remediation/retest**; không nhảy từ risk trực tiếp sang công cụ.
-- Security requirements phải bao phủ identity, authorization, data/privacy, API, cryptography, secrets, logging, supply chain, infrastructure, resilience và recovery theo bối cảnh.
-- **IMPLEMENTED không đồng nghĩa VERIFIED**; test xanh không đủ nếu sai scope, artifact, environment hoặc thiếu runtime evidence.
-- Exception phải có thẩm quyền, scope, residual risk, compensating controls, expiry và review trigger; không tự chuyển requirement FAIL thành PASS.
-- Secure development cần quản lý requirement xuyên vòng đời và đánh giá lại khi thay đổi endpoint, data flow, identity, vendor, pipeline, cấu hình hoặc xảy ra incident.
+- A **security requirement** specifies a security condition the system must meet; distinguish it from objectives, policies, controls, implementation tasks, tests, and evidence.
+- Requirements must stem from **assets, risks, threat models, architecture, obligations, and real workflows**, with clear sources and scope.
+- A good requirement has a **stable ID, unambiguous statement, rationale, owner, priority, acceptance criteria, verification method, and traceability**.
+- Convert risk into the chain **risk → objective → requirement → control → test → evidence → finding → remediation/retest**; never jump straight from risk to tools.
+- Security requirements must cover identity, authorization, data/privacy, APIs, cryptography, secrets, logging, supply chain, infrastructure, resilience, and recovery in context.
+- **IMPLEMENTED does not mean VERIFIED**; green tests are insufficient if scope, artifact, or environment are wrong or runtime evidence is absent.
+- Exceptions must have authority, scope, residual risk, compensating controls, expiry, and review triggers; they never turn a FAILED requirement into PASS.
+- Secure development requires managing requirements across the lifecycle and reassessing on changes to endpoints, data flows, identities, vendors, pipelines, configurations, or incidents.

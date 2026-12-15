@@ -1,123 +1,125 @@
-# Xử lý credential bị lộ trên network: điều tra, thu hồi và khôi phục tin cậy
+# Handling exposed credentials on the network: investigation, revocation, and trust recovery
 
-**Credential bị lộ trên network** là sự cố trong đó thông tin có thể dùng để **xác thực, ký, giải mã hoặc được cấp quyền truy cập** bị truyền, lưu lại, ghi log, chia sẻ hoặc truy cập ngoài phạm vi được phép thông qua hạ tầng mạng và các hệ thống liên quan. Credential có thể là mật khẩu, API key, OAuth token, session cookie, refresh token, SSH private key, khóa TLS/mTLS, certificate kèm private key, VPN pre-shared key, Wi-Fi PSK, RADIUS shared secret, cloud service-account key hoặc một bí mật máy–máy khác.
+**Exposed credentials on the network** are incidents in which material usable to **authenticate, sign, decrypt, or obtain access** is transmitted, stored, logged, shared, or accessed outside authorized bounds across network infrastructure and related systems. Credentials include passwords, API keys, OAuth tokens, session cookies, refresh tokens, SSH private keys, TLS/mTLS keys, certificates bundled with private keys, VPN pre-shared keys, Wi-Fi PSKs, RADIUS shared secrets, cloud service-account keys, and other machine-to-machine secrets.
 
-Bài **Xử lý credential bị lộ trên network** thuộc chương **Ứng phó sự cố mạng** của module **SECURITY_NETWORK_SECURITY**. Nó liên hệ trực tiếp với phân đoạn mạng, firewall, VPN, IDS/IPS, DNS, mạng không dây, zero trust, cloud networking và phân tích lưu lượng. Trọng tâm là **giảm nguy cơ credential bị lạm dụng, bảo toàn bằng chứng, thu hồi đúng loại quyền, khôi phục dịch vụ mà không mở thêm lỗ hổng và xác minh sự cố thực sự đã được xử lý**.
+The lesson **Handling exposed credentials on the network** belongs to the **Network Incident Response** chapter of the **SECURITY_NETWORK_SECURITY** module. It connects directly to network segmentation, firewalls, VPNs, IDS/IPS, DNS, wireless networking, zero trust, cloud networking, and traffic analysis. The focus is on **limiting credential abuse, preserving evidence, revoking the exact right privileges, restoring services without opening new vulnerabilities, and proving the incident is truly resolved**.
 
-**Nguyên tắc quan trọng:** một secret xuất hiện trong PCAP/log mà nhóm được phép truy cập **không tự chứng minh đã bị kẻ tấn công lấy được**; ngược lại, chưa tìm thấy dấu vết truy cập trái phép **không chứng minh secret an toàn**. Mức độ ứng phó phải dựa trên **mức lộ, quyền của credential, khả năng thu hồi, thời gian hiệu lực, đường mạng có thể truy cập và bằng chứng sử dụng**. Tài liệu này là hướng dẫn phòng vệ và thực hành trong môi trường được cấp quyền, không phải chỉ dẫn truy cập tài khoản hay thiết bị của người khác.
+**Core principle:** a secret appearing in a PCAP/log accessible to an authorized team **does not automatically prove an attacker obtained it**; conversely, finding no trace of unauthorized access **does not prove the secret is safe**. Response intensity must reflect **exposure level, credential privileges, revocability, remaining validity, reachable network paths, and usage evidence**. This document is a defensive guide for authorized environments, not instructions for accessing someone else's accounts or devices.
 
-Các domain **.example**, identity, IP thuộc dải tài liệu và timestamp trong ví dụ đều giả định. **Không đặt secret thật vào Markdown, terminal output, PCAP ví dụ, ticket, chat, SIEM test hoặc ảnh chụp màn hình**. Các command đọc-only chỉ dùng trên tài sản mà người học có quyền xem.
+All `.example` domains, identities, documentation-range IPs, and timestamps in examples are fictional. **Never place real secrets into Markdown, terminal output, sample PCAPs, tickets, chats, SIEM tests, or screenshots.** Read-only commands apply strictly to assets the learner is authorized to inspect.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **credential, secret, identity, certificate công khai, private key, bearer token, refresh token, session và quyền thực tế**.
-2. Nhận diện các đường lộ qua **plaintext network, reverse proxy, access logs, packet capture, DNS, telemetry exporter, firewall/VPN config, cloud và container**.
-3. Đánh giá **khả năng credential đã bị tiếp cận**, không nhầm tín hiệu với bằng chứng đã bị khai thác.
-4. Thiết kế quy trình **declare incident → triage → preserve evidence → contain → revoke/rotate → investigate → recover → monitor → improve**.
-5. Hiểu lúc nào cần **thu hồi ngay** và lúc nào cần **phát hành credential thay thế theo trình tự an toàn** để giảm gián đoạn.
-6. Chọn biện pháp riêng cho **password, OAuth/OIDC, API key, JWT, session cookie, SSH key, TLS/mTLS certificate, VPN/PSK, RADIUS/TACACS+, SNMP và cloud IAM**.
-7. Phân tích network telemetry để tìm **thời điểm lộ, nơi chứa bản sao, source/destination flows và dấu vết sử dụng**, với giới hạn của TLS/NAT/DoH.
-8. Phối hợp **IAM/IdP, PKI, SRE, SOC, NetworkOps, application owner, privacy/legal** theo phạm vi sự cố.
-9. Xác minh **old credential thật sự không còn được chấp nhận** ở mọi enforcement point và sessions/tokens liên quan đã được xử lý.
-10. Xây **ma trận kiểm thử, playbook và runbook** có thể áp dụng trong môi trường sản xuất một cách có kiểm soát.
+1. Distinguish **credentials, secrets, identities, public certificates, private keys, bearer tokens, refresh tokens, sessions, and effective permissions**.
+2. Identify exposure paths across **plaintext protocols, reverse proxies, access logs, packet captures, DNS, telemetry exporters, firewall/VPN configs, cloud, and containers**.
+3. Assess **the likelihood of credential access** without mistaking exposure signals for confirmed exploitation.
+4. Design a workflow: **declare incident → triage → preserve evidence → contain → revoke/rotate → investigate → recover → monitor → improve**.
+5. Understand when to **revoke immediately** vs **issue replacements in a safe staged sequence** to reduce disruption.
+6. Choose tailored actions for **passwords, OAuth/OIDC, API keys, JWTs, session cookies, SSH keys, TLS/mTLS certificates, VPN/PSK, RADIUS/TACACS+, SNMP, and cloud IAM**.
+7. Analyze network telemetry to establish **exposure start time, copy locations, source/destination flows, and usage traces**, respecting TLS/NAT/DoH visibility limits.
+8. Coordinate **IAM/IdP, PKI, SRE, SOC, NetworkOps, application owners, and privacy/legal** according to incident scope.
+9. Verify **old credentials are genuinely rejected** across all enforcement points and related sessions/tokens are handled.
+10. Build **test matrices, playbooks, and runbooks** applicable safely in production.
 
-## 2. Định nghĩa: credential khác identity và quyền như thế nào?
+## 2. Definitions: how do credentials differ from identities and permissions?
 
-Một **identity** là định danh chủ thể: người dùng, thiết bị, workload, service account hoặc tổ chức. **Credential** là bằng chứng hoặc vật liệu dùng trong một cơ chế xác thực để chứng minh hoặc đại diện cho identity. **Authorization** quyết định chủ thể được làm gì với tài nguyên.
+An **identity** identifies a principal: user, device, workload, service account, or organization. A **credential** is proof or material used in an authentication mechanism to assert or represent an identity. **Authorization** governs what that principal may do on resources.
 
-| Khái niệm | Ví dụ | Tại sao phải phân biệt? |
+| Concept | Example | Why distinguish? |
 |---|---|---|
-| **Identity** | Service account orders-api | Tên chủ thể, không tự là secret |
-| **Password** | Mật khẩu người dùng | Có thể dùng để thực hiện authentication |
-| **API key** | Khóa truy cập partner API | Thường đại diện cho app hoặc tenant; scope tùy provider |
-| **Bearer access token** | OAuth access token | Ai giữ token có thể dùng trong phạm vi token nếu verifier chấp nhận |
-| **Refresh token** | Token xin access token mới | Có thể duy trì truy cập dài hơn access token |
-| **Session cookie** | Session ID cookie | Trỏ tới phiên do server quản lý hoặc session data có cơ chế khác |
-| **Private key** | SSH/TLS client key | Dùng cho chữ ký/chứng minh sở hữu; không phải public certificate |
-| **Public certificate** | X.509 certificate không kèm private key | Thường được thiết kế để phân phối; không mặc định secret |
-| **VPN PSK** | Secret chung cho IKE hoặc kết nối khác | Có thể ảnh hưởng nhiều peers, không chỉ một user |
-| **Authorization scope** | read:invoices | Quyền mà credential/identity được cấp |
-| **Trust anchor** | Root CA certificate tin cậy | Công khai, nhưng thay đổi truststore có thể làm mở rộng vùng tin cậy |
-| **Recovery code** | Mã khôi phục tài khoản | Secret có thể cho phép khôi phục/bỏ qua một số bước xác thực |
+| **Identity** | Service account `orders-api` | Principal name, not a secret itself |
+| **Password** | User password | Used to perform authentication |
+| **API key** | Partner API access key | Often represents an app or tenant; scope varies by provider |
+| **Bearer access token** | OAuth access token | Anyone holding the token can use its scope if accepted by verifiers |
+| **Refresh token** | Token used to mint new access tokens | Can sustain access longer than access tokens |
+| **Session cookie** | Session ID cookie | Points to server-managed session state or differently scoped session data |
+| **Private key** | SSH/TLS client key | Used for signing/proof of possession; not the public certificate |
+| **Public certificate** | X.509 certificate without private key | Designed for public distribution; not secret by default |
+| **VPN PSK** | Shared secret for IKE or other connections | Often affects multiple peers, not just one user |
+| **Authorization scope** | `read:invoices` | Permissions granted to the credential/identity |
+| **Trust anchor** | Trusted Root CA certificate | Public, though altering truststores expands trust boundaries |
+| **Recovery code** | Account recovery code | Secret capable of recovering or bypassing auth steps |
 
-### 2.1. Credential lộ không nhất thiết là toàn bộ bí mật
+### 2.1. An exposed credential is not always the entire secret
 
-Một packet chứa **server TLS certificate công khai** không có nghĩa server private key bị lộ. Một **JWT header/payload đã giải mã Base64URL** có thể chứa claims công khai đối với người đang có token; tuy nhiên **toàn bộ chuỗi bearer JWT** vẫn có thể là secret dùng để truy cập. Một **hash hoặc fingerprint** của certificate không phải private key.
+A packet containing a **public server TLS certificate** does not mean the server private key leaked. A **Base64URL-decoded JWT header/payload** exposes readable claims to whoever holds the token; however, **the full bearer JWT string** remains an access-granting secret. A certificate **hash or fingerprint** is not a private key.
 
-### 2.2. Bearer token khác proof-of-possession
+### 2.2. Bearer tokens differ from proof-of-possession
 
-**Bearer token** có thể được sử dụng bởi bất kỳ ai có token nếu các điều kiện verifier cho phép. **Sender-constrained token** như token ràng buộc với mTLS certificate hoặc DPoP key có thêm điều kiện chứng minh sở hữu khóa. Nếu token lộ nhưng proof key không lộ, rủi ro replay có thể giảm; **không coi rủi ro bằng không** nếu key, endpoint hoặc implementation cũng bị ảnh hưởng.
+A **bearer token** works for anyone holding it if verifier checks pass. A **sender-constrained token**—bound to an mTLS certificate or DPoP key—requires proving key possession. If the token leaks without the proof key, replay risk may drop; **never assume zero risk** if the key, endpoint, or implementation is also compromised.
 
-### 2.3. Authentication khác session lifetime
+### 2.3. Authentication differs from session lifetime
 
-Đổi password thường **không mặc định xóa mọi session** trên tất cả sản phẩm. Thu hồi refresh token cũng không mặc định hủy **access token tự chứa** đang còn hiệu lực nếu downstream services chỉ xác minh chữ ký và không hỏi authorization server. Phải xác minh behavior của từng IdP/verifier.
+Changing a password **does not automatically terminate all active sessions** across every product. Revoking a refresh token does not automatically kill **self-contained access tokens** still valid until expiry if downstream services validate signatures locally without querying the authorization server. Verify each IdP and verifier's exact behavior.
 
-## 3. Các mức độ “bị lộ” cần phân biệt
+## 3. Degrees of "exposure" to distinguish
 
-**Tình trạng lộ** là phần của triage, không chỉ trạng thái có/không.
+**Exposure status** is part of triage, not a binary yes/no.
 
-| Tình trạng | Ví dụ | Bằng chứng cần tìm |
+| Status | Example | Evidence to seek |
 |---|---|---|
-| **Có thể bị ghi lại** | App truyền Basic Auth qua HTTP nội bộ | PCAP/flow path, TLS presence |
-| **Đã nằm trong log/PCAP được quản lý** | Proxy debug log chứa token | Raw storage path, quyền truy cập, thời gian |
-| **Đã hiển thị cho người ngoài scope** | Dashboard mở nhầm toàn doanh nghiệp | ACL/access logs, người có quyền xem |
-| **Đã bị truy xuất/tải xuống trái phép** | Unauthorized account export PCAP | Query/download audit, storage logs |
-| **Có dấu hiệu credential bị dùng** | API calls từ IP/ASN/device lạ với cùng principal | Auth/authorization logs và session binding |
-| **Đã xác minh credential bị lạm dụng** | Có confirmed unauthorized resource action | Forensic correlation, resource audit |
-| **Mức ảnh hưởng chưa rõ** | Export logs đã hết hạn, không có audit đủ | Ghi uncertainty, ứng phó theo quyền/rủi ro |
+| **Potentially captured** | App sends Basic Auth over internal HTTP | PCAP/flow path, TLS presence |
+| **Stored in managed log/PCAP** | Proxy debug log contains token | Raw storage path, access permissions, timeframe |
+| **Visible outside scope** | Dashboard accidentally shared company-wide | ACL/access logs, viewers |
+| **Unauthorized read/download** | Unauthorized account exported PCAP | Query/download audits, storage logs |
+| **Signs of credential use** | API calls from unfamiliar IP/ASN/device for same principal | Auth/authorization logs and session binding |
+| **Confirmed credential abuse** | Confirmed unauthorized resource actions | Forensic correlation, resource audits |
+| **Unknown impact extent** | Export logs expired; insufficient audit trail | Record uncertainty; respond per privilege/risk |
 
-**Không chờ bằng chứng khai thác chắc chắn mới xử lý một secret quyền cao còn hiệu lực đã bị public**. Trái lại, không công bố chắc chắn “data exfiltration confirmed” nếu chỉ có sự cố cấu hình log nhưng chưa có bằng chứng truy xuất.
+**Do not wait for ironclad proof of exploitation before handling a live, privileged, publicly exposed secret.** Conversely, do not declare "confirmed data exfiltration" from a logging misconfiguration lacking retrieval evidence.
 
-### 3.1. Thời điểm phát hiện, thời điểm phát sinh và thời gian hiệu lực
+### 3.1. Discovery time, exposure time, and validity window
 
-Cần phân biệt:
-- **First exposure**: secret bắt đầu nằm trên đường/bản ghi có thể tiếp cận.
-- **First observable access**: lần đầu ghi nhận ai đó đã đọc/export artifact.
-- **Last exposure**: lần cuối secret được phát sinh trong log/packet chưa được kiểm soát.
-- **Revocation effective**: thời điểm verifier thực sự từ chối secret cũ, có thể khác thời điểm admin bấm “revoke”.
-- **Session termination**: lúc các phiên đã tạo không còn dùng được.
-- **Investigation window**: có thể cần bắt đầu **trước first known exposure** nếu logs chưa đầy đủ.
+Distinguish:
 
-## 4. Bề mặt lộ credential trong hạ tầng mạng
+- **First exposure:** when the secret first entered an accessible path/record.
+- **First observable access:** earliest logged read/export of the artifact.
+- **Last exposure:** final time the secret was emitted into uncontrolled logs/packets.
+- **Revocation effective:** when verifiers actually reject the old secret—often later than when an admin clicked "revoke."
+- **Session termination:** when previously minted sessions stop working.
+- **Investigation window:** may need to start **before first known exposure** if logs have gaps.
 
-| Đường lộ | Ví dụ cụ thể | Điều cần làm rõ |
+## 4. Credential exposure surfaces in network infrastructure
+
+| Exposure path | Concrete example | What to clarify |
 |---|---|---|
-| **Plaintext protocol** | Telnet, FTP, HTTP Basic không TLS, legacy admin API | Secret có thực sự qua wire plaintext không, ai thấy được path |
-| **TLS terminated proxy** | Reverse proxy ghi Authorization/Cookie headers | Có raw headers tại proxy/log exporter/backend không |
-| **Packet capture** | PCAP lưu payload/headers có credentials | File nằm đâu, ai đọc, retention, download/export |
-| **Access logs / tracing** | URL query parameter có API key, trace attributes chứa token | Redaction ở source/collector/storage và bản sao |
-| **VPN/network appliance config** | Pre-shared key hay service password trong config backup | Backup encryption/RBAC/config repository |
-| **DNS** | API token lỡ đặt trong subdomain/TXT | Query logs, DNS caches, external resolver visibility |
-| **Container/Kubernetes** | Secret được in ra startup logs hoặc debug endpoint | Pods/log agents/RBAC, ingress/egress network paths |
-| **Cloud** | Cloud access key gửi vào webhook/logging SaaS | IAM audit và region/account scope |
-| **Wi-Fi/NAC** | PSK, RADIUS shared secret hoặc EAP password bị lộ | Client/AP/RADIUS scope, sessions, roam effects |
-| **Email/chat/ticket** | Công khai configuration snippet có key | Distribution/retention và copy permissions |
-| **Third-party monitoring** | SaaS ingest đầy đủ headers hoặc PCAP | Vendor access, contractual incident handling |
-| **CI/CD artifacts** | File môi trường chứa VPN/server credentials | Build logs, artifact access, dependency credentials |
+| **Plaintext protocol** | Telnet, FTP, unencrypted HTTP Basic, legacy admin API | Did the secret actually cross the wire in plaintext; who could see the path? |
+| **TLS-terminating proxy** | Reverse proxy logging Authorization/Cookie headers | Do raw headers sit on proxies, log exporters, or backends? |
+| **Packet capture** | PCAP storing credential-bearing payloads/headers | Where is the file, who read it, retention, downloads/exports? |
+| **Access logs / tracing** | API key in URL query params, token in trace attributes | Redaction at source, collectors, storage, and replicas |
+| **VPN/network appliance config** | Pre-shared key or service password in config backups | Backup encryption, RBAC, config repositories |
+| **DNS** | API token accidentally placed in subdomain/TXT | Query logs, DNS caches, external resolver visibility |
+| **Container/Kubernetes** | Secret printed in startup logs or debug endpoints | Pods/log agents/RBAC, ingress/egress network paths |
+| **Cloud** | Cloud access key sent to webhook/logging SaaS | IAM audits and region/account scope |
+| **Wi-Fi/NAC** | Exposed PSK, RADIUS shared secret, or EAP password | Client/AP/RADIUS scope, active sessions, roaming effects |
+| **Email/chat/ticket** | Posting config snippets containing keys | Distribution, retention, and copy permissions |
+| **Third-party monitoring** | SaaS ingesting full headers or PCAPs | Vendor access, contractual incident handling |
+| **CI/CD artifacts** | Env files holding VPN/server credentials | Build logs, artifact access, dependency credentials |
 
-### 4.1. TLS không bảo đảm hết nguy cơ lộ
+### 4.1. TLS does not eliminate exposure risk
 
-TLS giúp bảo vệ dữ liệu **trên đoạn đường mã hóa** khi được cấu hình/xác thực đúng. Tuy nhiên:
-- Tại **client** trước mã hóa hoặc **server** sau giải mã, secret vẫn tồn tại trong process/memory.
-- Load balancer, WAF hoặc reverse proxy kết thúc TLS có thể thấy HTTP headers.
-- Debug/tracing code có thể ghi token vào logs.
-- Proxy re-encryption có thể bảo vệ hop tiếp theo nhưng log tại proxy vẫn lộ secret.
-- Một PCAP TLS được mã hóa **không tự chứa plaintext header**, trừ khi có secrets giải mã hoặc endpoint capture.
+TLS protects data **over the encrypted segment** when configured and validated properly. However:
 
-### 4.2. Điều gì thường không phải credential trong capture?
+- Secrets still exist in process memory at the **client** pre-encryption and **server** post-decryption.
+- Load balancers, WAFs, and TLS-terminating reverse proxies see HTTP headers.
+- Debug/tracing code can emit tokens into logs.
+- Proxy re-encryption protects the next hop while proxy logs may still leak the secret.
+- Encrypted TLS PCAPs **do not contain plaintext headers** unless decryption keys or endpoint captures exist.
 
-- TLS certificate công khai không kèm private key.
-- Public SSH host key.
-- DNS A/AAAA/CNAME thường dùng để phân giải.
-- IP/MAC address hoặc service name riêng lẻ.
-- Certificate serial number hoặc fingerprint.
-- **Trace ID** hoặc correlation ID, trừ khi một ứng dụng thiết kế sai và dùng làm authorization token.
+### 4.2. What is typically NOT a credential in captures?
 
-Các dữ liệu này có thể **nhạy cảm về topology/identity**, nhưng không phải vật liệu dùng đăng nhập theo cùng cơ chế với password/API key. Không rotate hàng loạt public certificate chỉ vì thấy certificate chain trong TLS handshake.
+- Public TLS certificates without private keys.
+- Public SSH host keys.
+- Normal DNS A/AAAA/CNAME resolution records.
+- Standalone IP/MAC addresses or service names.
+- Certificate serial numbers or fingerprints.
+- **Trace IDs** or correlation IDs (unless a badly designed app treats them as authorization tokens).
 
-## 5. Threat model: actor có thể làm gì với credential?
+These can be **topology/identity sensitive**, yet are not login secrets comparable to passwords/API keys. Never mass-rotate public certificates merely because a certificate chain appeared in a TLS handshake.
+
+## 5. Threat model: what can an actor do with the credential?
 
 ~~~mermaid
 flowchart LR
@@ -132,81 +134,81 @@ flowchart LR
     INVEST --> RESP
 ~~~
 
-### 5.1. Hai ranh giới cần phân tích
+### 5.1. Two boundaries to analyze
 
-1. **Data-access boundary:** đối tượng nào có thể xem packet/log/artifact chứa secret?
-2. **Credential-use boundary:** nếu có secret, đối tượng đó có thể gọi endpoint nào, từ vị trí mạng nào, với quyền gì?
+1. **Data-access boundary:** who can read the packet/log/artifact containing the secret?
+2. **Credential-use boundary:** once held, which endpoints can it call, from which network locations, with what privileges?
 
-Ví dụ một VPN PSK bị lộ trong config backup nhưng firewall chỉ cho nguồn từ danh sách IP đối tác có thể giảm nguy cơ từ Internet. Tuy nhiên **IP allowlist có thể thay đổi hoặc bị bypass**, và secret chung có thể ảnh hưởng nhiều peers; không được bỏ qua việc thay key.
+For example, a VPN PSK leaked in a config backup while firewall rules allow only partner IP ranges reduces Internet exposure. Yet **IP allowlists change or get bypassed**, and shared secrets affect multiple peers; never skip key rotation.
 
-### 5.2. Quyền không chỉ nằm trong một token
+### 5.2. Privileges do not live solely inside one token
 
-- Một API key có thể có quyền ghi dữ liệu nhiều tenants.
-- Một session cookie có thể cho truy cập user-level nhưng không đủ cho admin step-up.
-- Một cloud service-account key có thể nhận permissions từ role bindings thay đổi theo thời gian.
-- Một SSH key có thể được chấp nhận trên nhiều servers do copy authorized_keys.
-- Một RADIUS shared secret liên quan trust giữa NAD và server, không chỉ một client.
-- Một root/intermediate CA private key có **blast radius lớn hơn leaf service certificate key**.
+- An API key may carry write access across many tenants.
+- A session cookie may grant user access without passing admin step-up.
+- A cloud service-account key inherits permissions from evolving role bindings.
+- An SSH key may be accepted across many servers via copied `authorized_keys`.
+- A RADIUS shared secret underpins trust between NADs and servers, not just one client.
+- A root/intermediate CA private key has a **far larger blast radius than a leaf service key**.
 
-### 5.3. Giới hạn từ góc nhìn network
+### 5.3. Visibility limits from the network viewpoint
 
-Nếu traffic đi qua VPN/mTLS/DoH/TLS, một sensor thụ động có thể chỉ thấy **IP/port/bytes/time**; không nên suy rằng đã thấy nội dung secret. Dấu vết xác thực và authorization thường nằm ở **IdP, API gateway, IAM hoặc application audit**, cần quyền truy xuất tương ứng.
+When traffic traverses VPN/mTLS/DoH/TLS, passive sensors see only **IP/port/bytes/timestamps**; never claim you observed the secret content. Authentication and authorization trails reside in **IdPs, API gateways, IAM, or application audits**, requiring appropriate access.
 
-## 6. Phân loại mức độ nghiêm trọng dựa trên rủi ro
+## 6. Risk-based severity classification
 
-Không có thang mức độ chung áp cho mọi tổ chức. Dùng khung đánh giá theo **quyền, độ phơi nhiễm, hiệu lực, khả năng reachability, dấu hiệu abuse và hậu quả dữ liệu**.
+No universal severity scale fits every organization. Evaluate using **privilege, exposure breadth, validity, usability, abuse signals, and data consequences**.
 
-| Yếu tố | Thấp hơn tương đối | Cao hơn tương đối |
+| Factor | Relatively lower | Relatively higher |
 |---|---|---|
-| **Quyền của credential** | Read-only, một sandbox resource | Admin, signer, CA, wildcard production scopes |
-| **Nơi lộ** | Kho nội bộ mã hóa và audited | Public repo, Internet object, shared dashboard |
-| **Thời gian hiệu lực còn lại** | Đã hết hạn và verifier xác nhận từ chối | Long-lived static key còn hoạt động |
-| **Khả năng sử dụng** | Proof-of-possession key không bị lộ, mạng cô lập | Bearer token có thể replay từ Internet |
-| **Bằng chứng truy cập** | Không có ngoài scope nhưng audit đầy đủ | Có downloads, foreign logins hoặc API actions |
-| **Khả năng lan truyền** | Một test device | Shared secret cho nhiều devices/regions |
-| **Dữ liệu liên quan** | Public test data | Confidential/restricted, customer records |
-| **Khả năng xác minh** | Audit đầy đủ | Logs bị xóa, retention hết, thiếu telemetry |
+| **Credential privilege** | Read-only, single sandbox resource | Admin, signer, CA, wildcard production scopes |
+| **Exposure location** | Encrypted, audited internal vault | Public repo, Internet bucket, shared dashboard |
+| **Remaining validity** | Expired and confirmed rejected by verifiers | Live long-lived static key |
+| **Usability** | Proof key uncompromised, isolated network | Bearer token replayable from Internet |
+| **Access evidence** | Zero out-of-scope access with full audit | Downloads, foreign logins, or API actions seen |
+| **Spread potential** | Single test device | Shared secret across many devices/regions |
+| **Related data** | Public test data | Confidential/restricted, customer records |
+| **Verifiability** | Complete audits | Wiped logs, expired retention, missing telemetry |
 
-### 6.1. Cảnh báo về tính điểm số
+### 6.1. Caution on numeric scoring
 
-Có thể dùng hệ điểm nội bộ cho triage, nhưng **đừng cộng điểm rồi coi là phép đo rủi ro tuyệt đối**. Một private key của intermediate CA hoặc key khôi phục root IAM có thể buộc ưu tiên rất cao dù “số lần truy cập đã thấy = 0”.
+Internal triage scoring models can help, but **never sum scores into an absolute risk truth**. A leaked intermediate CA private key or IAM root recovery code demands critical urgency even if "observed accesses = 0."
 
-### 6.2. Ví dụ ba mức ưu tiên
+### 6.2. Three illustrative priority tiers
 
-- **Khẩn cấp:** token admin production công khai và còn hiệu lực; hoặc đã thấy unauthorized use.
-- **Cao:** VPN PSK shared nhiều sites nằm trong backup có quyền xem rộng nhưng chưa thấy abuse.
-- **Cần xử lý có kế hoạch:** token lab đã expired, audit chứng minh chỉ được lưu trong kho hạn chế, không còn ứng dụng sử dụng.
+- **Urgent:** live, public production admin token, or confirmed unauthorized usage.
+- **High:** multi-site shared VPN PSK sitting in a broadly readable backup without observed abuse yet.
+- **Planned:** expired lab token verified as stored only in a restricted store and unused by apps.
 
-Đây là **minh họa**, không thay playbook mức độ thực tế hoặc nghĩa vụ báo cáo theo pháp luật/hợp đồng.
+These are **illustrations**, not formal organizational SLAs or legal/contractual reporting thresholds.
 
-## 7. Vai trò, trách nhiệm và kênh phối hợp
+## 7. Roles, responsibilities, and coordination channels
 
-| Vai trò | Quyết định/trách nhiệm chính |
+| Role | Primary decisions / responsibilities |
 |---|---|
-| **Incident Commander (IC)** | Tổ chức incident, ưu tiên, timeline, thông báo và quyết định xử lý theo thẩm quyền |
-| **SOC / Threat Hunting** | Tổng hợp indicators, phát hiện unauthorized use, giữ chain of evidence |
-| **IAM / IdP Owner** | Disable account, revoke sessions, rotate secrets, kiểm tra federation |
-| **PKI / Security Engineering** | Key compromise, revoke/reissue certificates, CA trust remediation |
-| **NetworkOps** | VPN/NAC/RADIUS/firewall/route segmentation, failover, appliance credential handling |
-| **SRE / Platform** | Workload deployment/secret stores/agents, rollback và application SLO |
-| **Application Owner** | Token scope, client update, service behavior và business impact |
-| **Cloud Security** | IAM policy, cloud keys, service principals, provider audit và STS sessions |
-| **Privacy/Legal/Compliance** | Data classification, contractual/regulatory incident considerations |
-| **Communications/Support** | Approved internal/partner/user notifications và status updates |
+| **Incident Commander (IC)** | Orchestrates incident, priorities, timeline, communications, and authorized decisions |
+| **SOC / Threat Hunting** | Aggregates indicators, hunts unauthorized usage, maintains chain of evidence |
+| **IAM / IdP Owner** | Disables accounts, revokes sessions, rotates secrets, checks federation |
+| **PKI / Security Engineering** | Key compromise response, certificate revocation/reissuance, CA trust remediation |
+| **NetworkOps** | VPN/NAC/RADIUS/firewall/route segmentation, failover, appliance credentials |
+| **SRE / Platform** | Workload deployments/secret stores/agents, rollbacks, application SLOs |
+| **Application Owner** | Token scopes, client updates, service behavior, business impact |
+| **Cloud Security** | IAM policies, cloud keys, service principals, provider audits, STS sessions |
+| **Privacy/Legal/Compliance** | Data classification, contractual/regulatory incident obligations |
+| **Communications/Support** | Approved internal/partner/user notifications and status updates |
 
-### 7.1. Secure communication khi trao đổi incident
+### 7.1. Secure incident communication
 
-- Dùng incident channel có quyền phù hợp; tránh dán actual secret vào tin nhắn.
-- Mỗi secret tham chiếu bằng **secret ID, owner, scope hoặc fingerprint an toàn**.
-- Tách nhánh technical containment khỏi thông báo tới rộng rãi.
-- Ghi quyết định và người phê duyệt, đặc biệt khi phải gây gián đoạn VPN/identity.
-- Nếu cần đối tác rotate shared secret, dùng kênh được xác thực đã thống nhất; không gửi key mới qua email công khai.
+- Use access-controlled incident channels; never paste actual secrets into messages.
+- Reference each secret by **secret ID, owner, scope, or safe fingerprint**.
+- Separate technical containment threads from broad stakeholder updates.
+- Log decisions and approvers, especially when disrupting VPN/identity access.
+- When rotating shared secrets with partners, use pre-agreed authenticated channels; never email new keys in plaintext.
 
-### 7.2. Đảm bảo người có thẩm quyền
+### 7.2. Enforce proper authorization
 
-Người thấy credential trong PCAP không mặc nhiên được phép **dùng thử credential** để xác minh. Thử đăng nhập có thể tạo truy cập trái quyền và làm sai evidence. Xác minh hiệu lực qua **IdP/admin API/audit hoặc test harness được cấp phép**, không dùng credential thật ngoài quy trình.
+Discovering a credential in a PCAP does **not** grant permission to **test-log-in with it**. Attempting login creates unauthorized access and taints evidence. Verify validity through **IdP/admin APIs/audits or authorized test harnesses**, never ad-hoc live replays.
 
-## 8. Vòng đời ứng phó sự cố lộ credential
+## 8. Lifecycle of responding to exposed credentials
 
 ~~~mermaid
 flowchart TD
@@ -222,125 +224,125 @@ flowchart TD
     INVESTIGATE -.New indicators.-> CONTAIN
 ~~~
 
-**Đây không phải quy trình tuần tự cứng nhắc.** Với credential admin còn hiệu lực và nghi lạm dụng, revoke/disable có thể cần diễn ra **ngay cùng lúc với preserve evidence**. Với shared secret ảnh hưởng core routing/AAA, cần emergency change/HA failover nhưng không trì hoãn vô hạn. Tính chất credential và mức rủi ro quyết định thứ tự.
+**This is not a rigid waterfall.** For an active compromised admin credential, revoke/disable may happen **simultaneously with preserving evidence**. For a core routing/AAA shared secret without abuse yet, emergency HA/coordinated rotation avoids unnecessary outages without stalling endlessly. Credential nature and risk dictate ordering.
 
-### 8.1. Những mốc phải có
+### 8.1. Mandatory milestones
 
-- Detection timestamp và nguồn báo.
-- First/last known exposure, last known valid use.
-- Địa điểm storage, telemetry pipeline, hệ thống phụ thuộc.
-- Incident severity, owner, approver.
-- Credential status per verifier: old accepted/revoked/expired/unknown.
-- Session/refresh token state.
-- Key replacement deployment status ở clients và servers.
-- Negative test results old credential tại scope đã phê duyệt.
-- Monitoring window và unresolved uncertainties.
+- Detection timestamp and reporting source.
+- First/last known exposure and last known valid use.
+- Storage locations, telemetry pipelines, and dependent systems.
+- Incident severity, owner, and approver.
+- Per-verifier credential status: old accepted/revoked/expired/unknown.
+- Session and refresh-token state.
+- Replacement key deployment status on clients and servers.
+- Negative test results rejecting the old credential across approved scope.
+- Monitoring window and unresolved uncertainties.
 
-## 9. Triage: 15 quyết định đầu tiên
+## 9. Triage: the first 15 decisions
 
-1. **Đừng sao chép secret ra thêm nơi khác.** Dùng metadata/reference.
-2. Xác nhận có đúng là secret hay dữ liệu công khai/đã redact.
-3. Xác định secret type: password, API key, bearer/refresh token, private key, PSK, cert.
-4. Xác định principal, account/project/tenant, environment và owner.
-5. Xác định mức quyền và tài nguyên reachable từ mạng nào.
-6. Xác định thời điểm first seen và last seen theo log/PCAP.
-7. Xem nơi artifact đã nhân bản: object storage, SIEM, backup, ticket, SaaS.
-8. Đánh giá khả năng bên ngoài scope truy cập vào artifact.
-9. Kiểm tra secret còn hiệu lực, expiry và khả năng revocation.
-10. Tìm dấu hiệu auth/API use bất thường **không cần dùng secret thử đăng nhập**.
-11. Xem có sessions, refresh tokens, long-lived connections liên quan không.
-12. Đánh giá impact khi thu hồi: production dependencies, VPN, network device, route.
-13. Phối hợp IC và đúng owner để chọn **revoke now / staged rotation / emergency isolation**.
-14. Khóa nguồn tạo lộ mới: debug logging, excessive capture, unsafe exporter.
-15. Ghi quyết định, evidence và điều chưa biết; không tuyên bố “an toàn” khi thiếu logs.
+1. **Do not copy the secret elsewhere.** Use metadata/references.
+2. Confirm it is truly a secret rather than public or already-redacted data.
+3. Identify secret type: password, API key, bearer/refresh token, private key, PSK, or cert.
+4. Identify principal, account/project/tenant, environment, and owner.
+5. Determine privilege level and which resources are network-reachable.
+6. Establish first-seen and last-seen times across logs/PCAPs.
+7. Map where the artifact replicated: object storage, SIEM, backups, tickets, SaaS.
+8. Assess whether anyone outside scope could access the artifact.
+9. Check whether the secret is still valid, its expiry, and revocability.
+10. Hunt for anomalous auth/API use **without logging in with the secret**.
+11. Check for active sessions, refresh tokens, or long-lived connections.
+12. Assess revocation impact: production dependencies, VPNs, network gear, routes.
+13. Coordinate IC and owners to pick **revoke now / staged rotation / emergency isolation**.
+14. Stop ongoing leaks: debug logging, excessive captures, unsafe exporters.
+15. Document decisions, evidence, and unknowns; never declare "safe" with missing logs.
 
-### 9.1. Một incident worksheet
+### 9.1. Incident worksheet template
 
-| Trường | Mô tả ví dụ |
+| Field | Illustrative description |
 |---|---|
-| Incident ID | INC-example-2026-007 |
-| Secret reference | secrets/payments/partner-key-v2 (không phải giá trị key) |
+| Incident ID | `INC-example-2026-007` |
+| Secret reference | `secrets/payments/partner-key-v2` (not the key value) |
 | Type | Partner API key |
-| Owner | payments-platform |
+| Owner | `payments-platform` |
 | Environment | production |
-| Identity/scope | partner-client, write:invoice |
-| First/last exposure | UTC timestamps đã kiểm tra |
+| Identity/scope | `partner-client`, `write:invoice` |
+| First/last exposure | Verified UTC timestamps |
 | Artifact locations | proxy debug logs + SIEM index + backup |
 | Current status | suspected exposure, abuse unconfirmed |
-| Containment decision | stop header logging + scope network + rotate |
-| Revocation plan | new key provision → deploy → old key revoke, hoặc revoke ngay nếu abuse |
-| Dependent services | orders-api, billing-worker |
+| Containment decision | stop header logging + network scope + rotate |
+| Revocation plan | provision new key → deploy → revoke old key, or revoke immediately if abused |
+| Dependent services | `orders-api`, `billing-worker` |
 | Test evidence | new key works, old key denied, no new log leak |
 | Remaining uncertainty | storage export audit incomplete |
 
-Đây là **mẫu ghi chép**, không có credential thật.
+This is a **note-taking template** containing no real credentials.
 
-## 10. Bảo toàn chứng cứ nhưng không nhân bản secret
+## 10. Preserving evidence without multiplying the secret
 
-Một sai lầm là để điều tra “cho chắc” mà chép nguyên **Authorization header, cookie hoặc private key** vào nhiều công cụ. Điều đó tăng phạm vi lộ. Cần phân biệt **raw evidence** được bảo quản trong kho có quyền với **thông tin làm việc** đã redacted.
+A common mistake is copying raw **`Authorization` headers, cookies, or private keys** into multiple tools "just to be thorough," widening exposure. Separate **raw evidence** inside restricted vaults from **redacted working notes**.
 
-### 10.1. Evidence có thể cần giữ
+### 10.1. Evidence worth preserving
 
-- Packet capture/time range từ sensor được cấp phép.
+- Packet captures/time ranges from authorized sensors.
 - Auth/authorization audit events (actor, IP, device, method, MFA, result).
-- Proxy access logs và collector exporter/version config.
-- Cloud IAM API events, role assumption, token issuance và resource actions.
+- Proxy access logs and collector exporter/version configs.
+- Cloud IAM API events, role assumptions, token issuances, and resource actions.
 - VPN/NAC/RADIUS/TACACS+ session logs.
-- Kubernetes audit/Pod UID/deployment/secrets references.
-- Key/certificate issuance/revocation/expiry events.
-- Network flow/NAT mapping logs, firewall rules và changes.
-- Files/object metadata: creation, permissions, accesses, downloads, copies.
-- Evidence of old secret rejection và new secret acceptance.
+- Kubernetes audit/Pod UID/deployment/secret references.
+- Key/certificate issuance, revocation, and expiry events.
+- Network flow/NAT mapping logs, firewall rules, and change history.
+- File/object metadata: creation, permissions, reads, downloads, copies.
+- Proof that old secrets are rejected and new secrets work.
 
-### 10.2. Chain of custody và hạn chế truy cập
+### 10.2. Chain of custody and access restrictions
 
-1. Ghi ai thu, khi nào, sensor/tool version, time zone và filter.
-2. Lưu bản gốc trong kho mã hóa với quyền hạn chế, audit mọi read/export.
-3. Tạo bản phân tích đã redacted khi có thể, không chỉnh sửa bản gốc.
-4. Đặt retention theo incident, data classification và nghĩa vụ pháp lý.
-5. Không đính kèm raw PCAP có secrets vào ticket/chat rộng.
-6. Nếu cần giá trị để khớp record, dùng hệ thống **secret lookup đã được bảo vệ** và phương pháp so khớp hạn chế.
-7. Hash plaintext password/token đơn giản có thể bị dictionary/replay offline khi entropy thấp; nếu tạo token fingerprint thì cần cách có **keyed HMAC hoặc hash với secret entropy cao, quyền hạn chế** theo chính sách.
-8. Khi báo cáo ngoài đội, chỉ đưa **secret ID/last few characters đã được phép**, không cung cấp full value.
-9. Không xóa raw forensic data một cách tùy tiện nếu có legal hold; ngăn access/replication mới và làm theo phê duyệt.
-10. Không để log redaction làm mất bằng chứng cần thiết về **actor, timestamp, scope, result**.
+1. Record collector, timestamp, sensor/tool version, timezone, and filters.
+2. Store originals in encrypted, access-restricted vaults with read/export auditing.
+3. Work from redacted derivatives when feasible without altering originals.
+4. Set retention per incident, data classification, and legal obligations.
+5. Never attach secret-bearing raw PCAPs to broad tickets/chats.
+6. If value matching is necessary, use **protected secret lookup systems** with bounded matching.
+7. Plain hashing of low-entropy passwords/tokens risks offline dictionary guessing; if fingerprinting tokens, use **keyed HMAC or high-entropy keyed hashes with strict access controls** per policy.
+8. In external summaries, share only authorized **secret IDs or permitted trailing characters**, never full values.
+9. Never arbitrarily wipe raw forensic data under legal hold; block new access/replication per approval instead.
+10. Do not let log redaction strip essential **actor, timestamp, scope, and outcome** fields.
 
-### 10.3. Tại sao “xóa dashboard” chưa đủ?
+### 10.3. Why "deleting from the dashboard" is insufficient
 
-Dữ liệu có thể còn ở collector buffers, SIEM raw index, object storage, replicas, backup, exports, email attachments hoặc third-party monitoring. Chặn hiển thị ở UI chỉ là **một bề mặt**. Incident owner cần inventory tất cả bản sao, thu hẹp quyền ngay và xử lý xóa/retention theo quy trình có kiểm toán.
+Data often lingers in collector buffers, SIEM raw indices, object storage, replicas, backups, exports, email attachments, and third-party monitors. Hiding UI visibility addresses **only one surface**. Inventory all copies, lock down permissions immediately, and execute audited deletion/retention workflows.
 
-## 11. Packet capture và network telemetry: thấy gì, không thấy gì?
+## 11. Packet capture and network telemetry: what's visible and what isn't?
 
-| Điểm quan sát | Có thể thấy | Giới hạn |
+| Vantage point | Observable | Limitations |
 |---|---|---|
-| PCAP HTTP plaintext | Headers/payload có thể chứa Basic Auth/token | Chỉ trong đường qua sensor, capture đủ bytes |
-| PCAP HTTPS TLS | IP/port, TLS metadata theo version/visibility | Không đọc Authorization header nếu không giải mã hợp lệ |
-| Reverse proxy TLS termination | HTTP headers/URL/body nếu logging/inspection | Có thể trở thành nơi lộ secret mới |
-| Firewall flow logs | Source/destination/port/bytes/allow/deny | Không xác định credential value |
-| NetFlow/IPFIX/sFlow | Network volume/flow metadata, sampled headers khi có | Sampling/coverage và packet privacy |
-| VPN/AAA logs | User/device/auth result/tunnel lifecycle | Không chứng minh mọi packet payload |
-| DNS query logs | Domains/truy vấn/response theo scope | Không tự biết token dùng ở HTTPS |
-| EDR/Endpoint logs | Process, auth attempts, file access theo agent | Cần quyền và coverage |
-| Cloud IAM logs | Principal/API/action/result | Có log gaps và thời gian ingestion |
-| App audit | Resource operations, tenant/user authZ | App logs có thể bị sửa nếu máy bị chiếm |
+| Plaintext HTTP PCAP | Headers/payloads may expose Basic Auth/tokens | Limited to sensor path and snaplen |
+| HTTPS TLS PCAP | IPs/ports, version-dependent TLS metadata | Cannot read `Authorization` header without authorized decryption |
+| TLS-terminating reverse proxy | HTTP headers/URL/body if logged/inspected | Can itself become a new leak source |
+| Firewall flow logs | Source/dest/port/bytes/allow/deny | Cannot identify credential values |
+| NetFlow/IPFIX/sFlow | Flow volume/metadata, sampled headers if supported | Sampling/coverage and packet privacy |
+| VPN/AAA logs | User/device/auth outcome/tunnel lifecycle | Does not prove packet payloads |
+| DNS query logs | Domains/queries/responses in scope | Cannot see tokens used inside HTTPS |
+| EDR/Endpoint logs | Processes, auth attempts, file accesses per agent | Requires privileges and coverage |
+| Cloud IAM logs | Principal/API/action/outcome | Log gaps and ingestion lag |
+| App audits | Resource operations, tenant/user authZ | Local app logs may be tampered if host compromised |
 
-### 11.1. TLS private key không truyền trong handshake chuẩn
+### 11.1. TLS private keys do not cross standard handshakes
 
-Trong TLS thông thường, **private key của server/client không được gửi qua handshake**. Certificate công khai có thể xuất hiện tùy phiên bản/ngữ cảnh, còn private key nằm ở endpoint/HSM/keystore. Nếu nghi private key lộ, bằng chứng thường đến từ **key file, config export, backup, memory compromise, CI artifact, source repository hoặc secret store access**, không phải chỉ thấy TLS certificate trong PCAP.
+In normal TLS, **server/client private keys are never transmitted in the handshake**. Public certificates may appear depending on version/context, while private keys reside on endpoints/HSMs/keystores. Suspected private-key leaks stem from **key files, config exports, backups, memory compromise, CI artifacts, source repos, or secret-store reads**—not seeing a TLS certificate in a PCAP.
 
-### 11.2. TLS decryption để điều tra phải có thẩm quyền
+### 11.2. Authorized TLS decryption for investigations
 
-Có thể tồn tại doanh nghiệp sử dụng proxy giải mã TLS hợp lệ hoặc app-level tracing để xem header. Điều đó làm **tăng trách nhiệm bảo vệ decrypted data**. Không tắt certificate verification, yêu cầu user cung cấp secrets hay tự lấy TLS session keys nếu không có phê duyệt/kiến trúc phù hợp.
+Enterprises sometimes operate authorized TLS-decrypting proxies or app-level header tracing, which **increases the duty to protect decrypted data**. Never disable certificate validation, ask users for raw passwords/secrets, or extract TLS session keys without explicit approval and architecture support.
 
-### 11.3. Khi lộ secret qua URL hoặc DNS
+### 11.3. Secrets leaked in URLs or DNS
 
-URL query parameter đôi khi bị ghi qua reverse proxy, browser history, analytics hoặc shared logs. Token nằm trong DNS labels/TXT có thể xuất hiện ở nhiều resolvers, DNS security logs và caches. **Đổi secret và sửa application design**, không chỉ ẩn một dòng log. Với DNS, traffic có thể đi ra authoritative infrastructure của bên ngoài; phải đánh giá phạm vi truy vấn.
+URL query parameters leak into reverse proxies, browser histories, analytics, and shared logs. Tokens placed in DNS labels/TXT traverse multiple resolvers, DNS security logs, and caches. **Rotate the secret and fix application design**—never merely hide a log line. Because DNS queries can reach external authoritative servers, assess external exposure scope.
 
-## 12. Xác định blast radius và đường lạm dụng
+## 12. Determining blast radius and abuse paths
 
-Một credential có thể được cấp cho **một service identity** nhưng chấp nhận ở **nhiều tài nguyên** hoặc môi trường. Blast radius là tổng hợp **quyền + reachability + thời gian + khả năng lạm dụng**, không chỉ số client biết secret.
+One credential may belong to **one service identity** yet be accepted across **many resources** or environments. Blast radius combines **privileges + reachability + validity window + abuse feasibility**, not just how many clients hold the secret.
 
-### 12.1. Lập đồ thị phụ thuộc
+### 12.1. Building a dependency graph
 
 ~~~mermaid
 flowchart TD
@@ -356,418 +358,431 @@ flowchart TD
     DEP --> ROT[Rotation and availability plan]
 ~~~
 
-### 12.2. Những trường cần xác định
+### 12.2. Fields to map
 
-- Credential **type, issuer, tenant, audience, scope, environment và expiration**.
+- Credential **type, issuer, tenant, audience, scope, environment, and expiration**.
 - Who/what: users, Pods, devices, CI jobs, network appliances.
 - Where: accepted endpoints, trust domains, resource policies, service accounts.
-- Privileges: read, write, admin, token creation, signing, key management.
-- Network reachability: Internet, VPN, peering, private endpoint, management zone.
-- Distribution: secret store references, environment variables, config backups, PKCS#12 bundles.
-- Active sessions/refresh-token families, delegated permissions hoặc chained credentials.
-- Old/current consumers và rotation dependencies.
-- Monitoring/identity logs đủ để phát hiện unusual use không.
+- Privileges: read, write, admin, token minting, signing, key management.
+- Network reachability: Internet, VPN, peering, private endpoints, management zones.
+- Distribution: secret store references, env vars, config backups, PKCS#12 bundles.
+- Active sessions, refresh-token families, delegated permissions, or chained credentials.
+- Current consumers and rotation dependencies.
+- Adequacy of monitoring/identity logs to spot unusual use.
 
-### 12.3. Blast radius có thể gián tiếp
+### 12.3. Indirect blast radius
 
-Nếu một cloud key chỉ có quyền đọc Secret Manager, kẻ lạm dụng có thể lấy **nhiều secrets khác**. Nếu một VPN credential cho phép truy cập network management subnet, rủi ro không dừng ở VPN login. Nếu một key là intermediate CA signing key, kẻ có key có thể tạo certificate trông hợp lệ trong phạm vi chain/policy. **Đánh giá khả năng privilege chaining theo authorized security review**, không tự dùng credential để khai thác thử.
+A cloud key with only Secret Manager read access lets an abuser harvest **many other secrets**. A VPN credential reaching a management subnet extends risk far beyond VPN auth. An intermediate CA signing key lets the holder mint certificates trusted within chain/policy limits. **Assess privilege chaining via authorized security review**, never by testing exploits with the leaked credential.
 
-## 13. Xử lý mật khẩu người dùng và tài khoản quản trị
+## 13. Handling user passwords and administrative accounts
 
-Mật khẩu thường tham gia quy trình xác thực **có trạng thái hoặc nhiều bước**: đăng nhập, MFA, session creation, refresh hoặc federation. Khi mật khẩu lộ, chỉ đổi chuỗi ký tự có thể chưa đủ.
+Passwords participate in **stateful, multi-step authentication**: login, MFA, session creation, refresh, or federation. Changing the password string alone is often insufficient.
 
-### 13.1. Quy trình triage và kiểm soát
+### 13.1. Triage and control workflow
 
-1. Xác định user/account ID, system owner, IdP và các hệ thống dùng password trực tiếp.
-2. Đánh giá **password đã lộ nguyên văn** hay chỉ hash/trích đoạn; hash bị lộ cũng cần threat assessment riêng.
-3. Kiểm tra last successful/failed login, new devices, impossible travel theo độ tin cậy, MFA events và password resets gần đây.
-4. Disable hoặc lock account tạm thời nếu mức rủi ro/phạm vi đòi hỏi và theo policy.
-5. **Reset password qua kênh được xác thực**, không gửi password mới qua ticket/chat.
-6. **Revoke sessions/refresh tokens** theo khả năng IdP/application, kiểm tra session persistence ở downstream.
-7. Review MFA enrollment, recovery methods, federated grants và app passwords liên quan.
-8. Xem quyền admin/role bindings mới cấp, new API keys và delegated sessions được tạo trong thời gian nghi vấn.
-9. Kiểm tra account có dùng cùng password ở hệ thống khác không; thông báo thay đổi theo policy mà không yêu cầu người dùng gửi password cũ.
-10. Monitor logins và sensitive resource actions sau remediation.
+1. Identify user/account ID, system owner, IdP, and systems authenticating with the password directly.
+2. Determine if **plaintext password** leaked or only a hash/snippet; leaked hashes still demand risk assessment.
+3. Inspect last successful/failed logins, new devices, impossible travel (weighted by reliability), MFA events, and recent password resets.
+4. Temporarily disable or lock the account if risk/scope requires per policy.
+5. **Reset password via an authenticated channel**—never paste new passwords in tickets/chats.
+6. **Revoke sessions/refresh tokens** per IdP/app capabilities and verify downstream session persistence.
+7. Audit MFA enrollments, recovery methods, federated grants, and app passwords.
+8. Inspect newly granted admin/role bindings, new API keys, and delegated sessions during the suspect window.
+9. Check for password reuse on other systems; notify users per policy without asking them for old passwords.
+10. Monitor post-remediation logins and sensitive resource actions.
 
-### 13.2. Service account dùng password
+### 13.2. Password-authenticated service accounts
 
-Service account có thể **không có UI MFA**, chia sẻ password giữa ứng dụng hoặc cấu hình không có expiry. Cần:
-- Inventory tất cả consumers và target applications.
-- Cấp credential mới qua secret manager/quy trình chuẩn.
-- Triển khai consumers theo canary/HA để tránh outage.
-- Thu hồi credential cũ và xác minh rejected.
-- Xem application connection pools/sessions còn sống.
-- Chuyển sang workload identity/mTLS/short-lived tokens khi khả thi.
+Service accounts often **lack UI MFA**, share passwords across apps, or never expire. You must:
 
-### 13.3. Mật khẩu dùng chung giữa người và dịch vụ
+- Inventory all consumers and target apps.
+- Issue replacement credentials via secret managers/standard workflows.
+- Roll out consumers via canary/HA to avoid outages.
+- Revoke the old credential and verify rejection.
+- Inspect surviving application connection pools/sessions.
+- Migrate to workload identity, mTLS, or short-lived tokens where feasible.
 
-Đây là dấu hiệu thiết kế cần xử lý. Nếu cùng secret dùng cho nhiều người hoặc thiết bị, không thể biết ai đã sử dụng qua chỉ username. Khuyến nghị **per-user/per-service identities**, privileged access management và centralized audit.
+### 13.3. Shared human/service passwords
 
-### 13.4. Reset và sign-out có thể độc lập
+This indicates an architectural flaw to fix. When multiple humans or devices share one secret, usernames cannot attribute actions. Move toward **per-user/per-service identities**, privileged access management, and centralized auditing.
 
-Không hứa “đổi password = logout mọi thiết bị”. Một số ứng dụng có session cookies còn hiệu lực, SSO federation tokens, offline tokens hoặc remembered devices. Phải hỏi product owner và **test post-revocation authorization behavior**.
+### 13.4. Resets and sign-outs can be independent
 
-## 14. OAuth/OIDC, JWT, refresh token và session cookie
+Never promise "changing password = logging out every device." Apps may hold valid session cookies, SSO federation tokens, offline tokens, or remembered devices. Ask product owners and **test post-revocation authorization behavior**.
 
-Các token thường bị lộ trong **Authorization: Bearer**, Cookie, URL query, redirect logs, traces, crash dumps hoặc debug proxy. Phương pháp xử lý phụ thuộc token issuer và verifier.
+## 14. OAuth/OIDC, JWTs, refresh tokens, and session cookies
 
-### 14.1. Phân loại token
+Tokens commonly leak via **`Authorization: Bearer` headers, Cookies, URL queries, redirect logs, traces, crash dumps, or debug proxies**. Remediation depends on issuer and verifier design.
 
-| Loại | Rủi ro khi lộ | Hướng xử lý |
+### 14.1. Token classification
+
+| Type | Exposure risk | Remediation approach |
 |---|---|---|
-| **Opaque access token** | Có thể dùng cho API cho đến khi hết hạn/được revoke theo introspection | Revoke tại authorization server, xác minh resource server kiểm tra trạng thái |
-| **Self-contained JWT access token** | Có thể được verifier chấp nhận bằng chữ ký đến expiry | Revoke theo cơ chế cụ thể: denylist/version/short TTL, đổi signing keys chỉ khi cần và có kế hoạch |
-| **Refresh token** | Có thể xin access tokens mới trong thời gian dài | Revoke token family/grant, kiểm tra refresh-token rotation và reuse detection |
-| **OIDC ID token** | Chứng minh sự kiện xác thực cho client theo audience; cách lạm dụng phụ thuộc client | Xác định misuse path, không tự dùng ID token làm API bearer access |
-| **Session cookie/ID** | Có thể đại diện cho authenticated web session | Invalidate server-side session, rotate identifiers và kiểm tra session stores |
-| **DPoP/mTLS-bound token** | Có thể yêu cầu proof key/certificate tương ứng | Kiểm tra token và proof credential cùng bị lộ hay không |
-| **Signed URL** | Có thể cho phép đọc/ghi object trong scope và hạn hiệu lực | Revoke signing basis/object policy/URL khi provider cho phép, kiểm tra download audit |
+| **Opaque access token** | Usable against APIs until expiry/revocation via introspection | Revoke at auth server; verify resource servers check live state |
+| **Self-contained JWT access token** | Accepted by signature until `exp` | Revoke per design: denylist/version/short TTL; rotate signing keys only with planned rollout |
+| **Refresh token** | Mints fresh access tokens long-term | Revoke token family/grant; verify rotation and reuse detection |
+| **OIDC ID token** | Asserts auth event for client audience; abuse depends on client | Trace misuse paths; never use ID tokens as API bearer tokens |
+| **Session cookie/ID** | Represents authenticated web session | Invalidate server-side session, rotate identifiers, check session stores |
+| **DPoP/mTLS-bound token** | Requires matching proof key/certificate | Check whether proof credential leaked alongside token |
+| **Signed URL** | Grants object read/write for scope and TTL | Revoke signing basis/object policy/URL if supported; check download audits |
 
-### 14.2. JWT không phải “mã hóa an toàn”
+### 14.2. JWTs are not "encrypted security"
 
-Nhiều JWT theo JWS chỉ được **ký**, payload có thể giải mã Base64URL để đọc claims, nhưng **không được sửa claims hay tin chúng khi chưa validate signature/audience/issuer/expiry**. Nếu full JWT bearer bị lộ, đó vẫn có thể là secret được chấp nhận. Không dán raw JWT vào online decoder ngoài quyền.
+Most JWS-format JWTs are only **signed**; anyone can Base64URL-decode the payload claims, though claims must never be modified or trusted without validating signature, audience, issuer, and expiry. An exposed full bearer JWT remains an active secret. Never paste raw JWTs into external online decoders.
 
-### 14.3. Revocation cần xét verifier
+### 14.3. Revocation must account for verifiers
 
-Một JWT vẫn hợp lệ về chữ ký có thể tiếp tục được chấp nhận nếu API service **không kiểm tra danh sách thu hồi** hoặc token generation version. Nếu buộc xử lý gấp, có thể chọn:
-- Disable principal/resource access ở policy/authorization layer.
-- Block suspicious sessions/clients theo incident-approved controls.
-- Rotate signing key **chỉ nếu có ảnh hưởng signing key**, hoặc chiến lược được owner chấp thuận; làm vậy có thể invalid toàn bộ token khác.
-- Chờ expiration với risk acceptance nếu phạm vi thấp và có containment, nhưng **không dùng chờ hết hạn thay cho xử lý rủi ro cao**.
+A signature-valid JWT keeps working if an API service **skips revocation lists** or token-version checks. For urgent response, consider:
 
-### 14.4. Refresh token có thể nguy hiểm hơn access token ngắn hạn
+- Disabling principal/resource access at the policy/authorization layer.
+- Blocking suspect sessions/clients via incident-approved controls.
+- Rotating signing keys **only if the signing key is affected** or via an owner-approved plan, as it invalidates all active tokens.
+- Waiting for expiry only under documented risk acceptance for low-scope, contained cases—**never wait out expiry for high-risk secrets**.
 
-Một bearer access token sống 5 phút có thể hết hạn nhanh. Nhưng nếu refresh token cùng bị lộ, kẻ nắm nó có thể xin token mới cho đến khi grant bị thu hồi hoặc chính sách rotation/reuse chặn. Phải kiểm tra **refresh family, offline access, device grant, session và delegated permissions**.
+### 14.4. Refresh tokens can outlast short-lived access tokens
 
-### 14.5. Cookie attributes giúp giảm một số nguy cơ, không chữa lộ cookie
+A 5-minute bearer access token expires fast, yet a leaked refresh token lets an actor mint new access tokens until the grant is revoked or reuse detection triggers. Inspect **refresh families, offline access, device grants, sessions, and delegated permissions**.
 
-Secure, HttpOnly và SameSite hỗ trợ phòng vệ cho các threat classes nhất định. Nếu cookie đã bị đánh cắp qua log/PCAP hoặc tài khoản đã bị xâm nhập, **session invalidation vẫn quan trọng**. Chống CSRF, XSS và session fixation có vai trò riêng.
+### 14.5. Cookie attributes curb some attacks, not leaked cookies
 
-## 15. API keys, webhooks và SaaS integrations
+`Secure`, `HttpOnly`, and `SameSite` defend against specific threat classes. Once a cookie leaks via logs/PCAPs or host compromise, **server-side session invalidation remains essential** alongside CSRF/XSS/session-fixation defenses.
 
-API keys thường được gắn vào **service integrations** và nhiều providers cho phép tạo key mới trước khi xóa key cũ. Đây là cơ hội giảm downtime, nhưng phải cân đối rủi ro khi key cũ còn có thể bị lạm dụng.
+## 15. API keys, webhooks, and SaaS integrations
 
-### 15.1. Checklist xử lý API key
+API keys power **service integrations**, and many providers allow creating a new key before deleting the old one—minimizing downtime when weighed carefully against abuse risk.
 
-1. Xác định issuer/provider và **key ID**, không cần ghi full key trong incident log.
-2. Xác minh environments/tenants/regions, scopes và allowed client networks.
-3. Tìm tất cả workloads, CI jobs, scheduled tasks, webhooks và partners dùng key.
-4. Đọc provider audit về last used IP, API methods, resource access, anomalous actions.
-5. Nếu abuse/critical exposure: **revoke/block ngay** theo thẩm quyền, chấp nhận và quản lý gián đoạn cần thiết.
-6. Nếu chưa có evidence lạm dụng và downtime nghiêm trọng: phát hành key mới scope nhỏ, chuyển consumers, kiểm thử rồi revoke key cũ nhanh nhất trong change window được phê duyệt.
-7. Kiểm tra retry queues, jobs đang chờ và secrets bị cache trong memory/connection pools.
-8. Xem key có thể tạo thêm keys hoặc delegated grants không; nếu có, kiểm tra chuỗi quyền phát sinh.
-9. Giảm quyền trong IAM/API resources ngay cả khi network chỉ allow đúng SaaS endpoint.
-10. Xác minh không có log header/query/body tiếp tục ghi key mới.
+### 15.1. API key response checklist
 
-### 15.2. Approved destination không đồng nghĩa dữ liệu được bảo vệ
+1. Identify issuer/provider and **key ID**—never log the full key in incident notes.
+2. Verify environments/tenants/regions, scopes, and allowed client networks.
+3. Locate every workload, CI job, scheduled task, webhook, and partner using the key.
+4. Review provider audits for last-used IP, API methods, resource accesses, and anomalous actions.
+5. For active abuse or critical exposure: **revoke/block immediately** per authority, managing resulting disruption.
+6. Where abuse is unconfirmed and downtime severe: issue a narrow-scoped new key, cut over consumers, verify, then revoke the old key ASAP within an approved window.
+7. Check retry queues, pending jobs, and secrets cached in memory/connection pools.
+8. Check whether the key can mint additional keys or delegated grants; audit any downstream privileges.
+9. Narrow IAM/API resource privileges even when network egress restricts to the SaaS endpoint.
+10. Verify headers/queries/bodies no longer log the new key.
 
-Một API key hợp lệ tới object storage hoặc SaaS logging có thể đưa dữ liệu ra khỏi hệ thống qua **domain nằm trong allowlist**. Egress firewall không thể thay authorization ở ứng dụng và resource-level IAM. Kết hợp **scope, allowed tenant/bucket, DLP, quotas và resource audit**.
+### 15.2. An approved destination does not mean data is safe
+
+A valid API key for object storage or logging SaaS can exfiltrate data to an **allowlisted domain**. Egress firewalls cannot replace application authorization and resource-level IAM. Pair **scopes, tenant/bucket restrictions, DLP, quotas, and resource audits**.
 
 ### 15.3. Webhook signing keys
 
-Webhook có thể dùng HMAC shared secret để kiểm tra message authenticity. Nếu secret bị lộ, attacker có thể tạo event trông hợp lệ trong phạm vi verifier. Rotation cần:
-- Key IDs/versioning, support dual-verification trong khoảng ngắn có giới hạn nếu cần.
-- Cập nhật publisher và subscriber theo trình tự.
-- Chống replay bằng timestamp/nonce/event ID.
-- Theo dõi unsigned/old-key verification failures.
-- Thu hồi old key và test signature cũ bị từ chối.
-- Không log full shared secret hoặc raw sensitive event body.
+Webhooks often use HMAC shared secrets to authenticate messages. Exposure allows attackers to forge valid-looking events. Rotation requires:
 
-**Đừng chỉ thay public webhook URL** nếu signing secret đã bị lộ.
+- Key IDs/versioning, supporting brief time-boxed dual verification if needed.
+- Sequenced publisher and subscriber updates.
+- Replay protection via timestamps/nonces/event IDs.
+- Monitoring unsigned/old-key verification failures.
+- Revoking old keys and testing rejection of old signatures.
+- Keeping full shared secrets and raw sensitive event bodies out of logs.
 
-## 16. SSH keys, bastion và quản trị thiết bị
+**Never merely change the public webhook URL** when the signing secret leaked.
 
-Một **SSH private key** được chấp nhận bởi bastion, Linux servers hoặc network device là credential; **public key** không là bí mật. Phạm vi phụ thuộc nơi public key được authorized và quyền của account.
+## 16. SSH keys, bastions, and device administration
 
-### 16.1. Quy trình khi SSH private key bị lộ
+An **SSH private key** accepted by bastions, Linux servers, or network appliances is a credential; the **public key** is not secret. Impact depends on where the public key is authorized and what privileges the account holds.
 
-1. Xác định key fingerprint, principal, owner và nơi public key được cài.
-2. Nếu đang dùng SSH CA, xác định **user certificate**, thời hạn và CA/revocation mechanisms riêng.
-3. Thu hồi hoặc gỡ quyền đối với public key/SSH certificate cũ trên mọi approved targets.
-4. Tạo key pair mới theo approved cryptographic policy, ưu tiên hardware-backed khi phù hợp.
-5. Phân phối public key/certificate qua configuration management/CA, không copy private key.
-6. Kiểm tra accounts/sudo/authorized_keys changes và bastion audit.
-7. Xác minh login bằng key cũ bị từ chối, login bằng key mới thành công trong lab/approved test.
-8. Xem active SSH sessions/cached agents/port forwards; thu hồi key không phải lúc nào ngắt sessions đã thiết lập.
-9. Giảm quyền bastion/firewall management network và tăng monitoring.
-10. Audit ứng dụng/CI/CD đã nhúng private key và xóa/rotate bản sao theo policy.
+### 16.1. Workflow when an SSH private key is exposed
 
-### 16.2. SSH host key khác SSH user key
+1. Identify key fingerprint, principal, owner, and every target trusting the public key.
+2. With SSH CAs, identify **user certificates**, validity periods, and CA/revocation mechanisms.
+3. Remove or revoke authorization for the old public key/SSH certificate across all approved targets.
+4. Generate a new key pair under cryptographic policy, favoring hardware-backed keys where appropriate.
+5. Distribute public keys/certificates via configuration management/CA—never copy private keys.
+6. Audit accounts, `sudo`, `authorized_keys` changes, and bastion logs.
+7. Test in lab/approved paths that the old key is rejected and the new key works.
+8. Inspect active SSH sessions, cached agents, and port forwards; removing a key does not always kill open sessions.
+9. Tighten bastion/firewall management access and boost monitoring.
+10. Audit apps/CI/CD embedding the private key and purge/rotate copies per policy.
 
-- **Host private key compromise** có thể làm tăng nguy cơ giả mạo máy chủ nếu client trust workflow yếu.
-- **User private key compromise** có thể cho đăng nhập trên những servers chấp nhận public key đó.
-- **SSH CA private key compromise** có thể ảnh hưởng nhiều chứng thư/identity.
+### 16.2. SSH host keys vs SSH user keys
 
-Mỗi loại có phạm vi và quy trình đổi khóa khác nhau; không “đổi key trong authorized_keys” là xử lý đủ trường hợp CA bị mất.
+- **Host private key compromise** enables server impersonation if client trust checks are weak.
+- **User private key compromise** grants login to servers accepting that public key.
+- **SSH CA private key compromise** compromises broad certificates/identities.
+
+Each carries distinct scope and rotation workflows; "swap `authorized_keys`" does not remediate a CA compromise.
 
 ### 16.3. SSH agent forwarding
 
-SSH agent forwarding có thể làm agent credential bị lạm dụng trong một số tình huống khi host trung gian bị kiểm soát; private key không nhất thiết bị copy thành file. Điều tra approved logs/bastion sessions và xem quyền của agent sockets. Khi nghi có hành vi lạm dụng, đừng chỉ tìm file private key mới trên server.
+SSH agent forwarding lets a compromised intermediate host abuse an agent credential without ever copying the private key file to disk. Inspect approved bastion/session logs and agent-socket permissions rather than searching only for private-key files on servers.
 
-## 17. TLS/mTLS private keys, certificate và PKI
+## 17. TLS/mTLS private keys, certificates, and PKI
 
-Khóa TLS/mTLS bị lộ cần phân biệt **leaf service key**, **client-auth key**, **intermediate CA key**, **root CA key** và **truststore certificate**.
+TLS/mTLS exposure distinguishes **leaf service keys**, **client-auth keys**, **intermediate CA keys**, **root CA keys**, and **truststore certificates**.
 
-### 17.1. Khi leaf server private key bị lộ
+### 17.1. When a leaf server private key is exposed
 
-- Xác định key pair/cert serial/SAN, owner, endpoints, clusters/regions và thời gian.
-- Thay key pair mới, phát hành certificate phù hợp, rollout tới đúng endpoint.
-- **Revoke cert cũ** theo PKI policy khi có điều kiện/hỗ trợ, kiểm tra CRL/OCSP hoặc cơ chế trust control thực tế.
-- Loại key cũ khỏi secrets/keystores, backups và CI theo process; đánh giá bản sao không thể xóa ngay.
-- Kiểm tra clients vẫn tin đúng certificate chain/trust anchors.
-- Đối chiếu server identity, SNI, TLS termination, alternate proxies/load balancers.
-- Theo dõi TLS handshake failures, mTLS authorization decisions và service SLO.
-- Kiểm tra certificate cũ có còn được chấp nhận ở clients/regions không.
+- Identify key pair, cert serial/SANs, owner, endpoints, clusters/regions, and timeline.
+- Generate a new key pair, issue the replacement cert, and roll it out to exact endpoints.
+- **Revoke the old cert** per PKI policy where supported; verify CRL/OCSP or actual trust controls.
+- Purge old keys from secrets/keystores, backups, and CI per process; track unpurgeable copies.
+- Verify clients still trust the certificate chain/trust anchors.
+- Correlate server identity, SNI, TLS termination points, and alternate proxies/LBs.
+- Monitor TLS handshake failures, mTLS authorization decisions, and service SLOs.
+- Test whether any clients/regions still accept the old certificate.
 
-**Lưu ý:** revocation checking hỗ trợ khác nhau giữa TLS stacks và clients; một số cơ chế fail-open hoặc không được áp. Không hứa CRL/OCSP tự ngăn mọi việc dùng certificate cũ mà chưa kiểm chứng.
+**Note:** revocation checking varies widely across TLS stacks and clients; several fail open or skip checks entirely. Never promise CRL/OCSP alone blocks old certificates without verifying.
 
-### 17.2. Khi client mTLS private key bị lộ
+### 17.2. When a client mTLS private key is exposed
 
-Kẻ có client key có thể giả dạng workload/client trong phạm vi trust/policy. Cần thay **key + certificate**, revoke/deny old principal/cert khi cơ chế cho phép, rotate workload identity và **xem authorization của resource servers**. Chỉ thay server certificate không xử lý client-auth key bị lộ.
+Anyone holding the client key can impersonate that workload/client within trust/policy limits. Replace **key + certificate**, revoke/deny the old principal/cert where supported, rotate workload identity, and **audit resource-server authorization**. Replacing only server certificates does not address a leaked client-auth key.
 
-### 17.3. Khi CA signing key bị lộ
+### 17.3. When a CA signing key is exposed
 
-Đây thường là **sự cố cấp trust cao hơn nhiều** so với leaf:
-1. IC/PKI lead xác định root/intermediate, signing permissions và certificate population.
-2. Dừng/giới hạn issuance trái phép, bảo vệ HSM/CA admin access.
-3. Thu thập issuance logs/CT hoặc enterprise cert inventory theo đúng scope.
-4. Đánh giá danh sách chứng thư có thể bị giả mạo và những truststores chấp nhận CA.
-5. Lập phương án thay CA/trust anchor, reissue leaf certificates, update chains, revoke/distrust bị ảnh hưởng.
-6. Thực hiện rollout có kiểm soát để tránh toàn hệ thống mTLS/TLS outage.
-7. Xác nhận trust bundles ở Java, browser, OS, ingress, service mesh, VPN, network devices.
-8. Theo dõi handshake/trust errors và unauthorized certificate issuance.
-9. Không loại root CA trên toàn doanh nghiệp ngay khi chưa có emergency plan trừ khi risk bắt buộc.
-10. Kết thúc với bằng chứng trust rotation, certificate revocation và incident review.
+This is a **far higher-tier trust incident** than a leaf compromise:
+
+1. IC/PKI lead identifies root/intermediate scope, signing permissions, and certificate population.
+2. Halt/restrict unauthorized issuance and lock down HSM/CA admin access.
+3. Gather issuance logs, CT logs, or enterprise certificate inventories within scope.
+4. Assess potentially forged certificates and which truststores trust the CA.
+5. Plan CA/trust-anchor replacement, leaf certificate reissuance, chain updates, and revocation/distrust.
+6. Roll out cleanly to prevent enterprise-wide TLS/mTLS outages.
+7. Verify trust bundles across Java, browsers, OSes, ingresses, service meshes, VPNs, and network gear.
+8. Monitor handshake/trust errors and unauthorized issuance.
+9. Never distrust a root CA enterprise-wide without an emergency plan unless forced by risk.
+10. Close with evidence of trust rotation, revocation, and incident review.
 
 ### 17.4. HSM/non-exportable keys
 
-Key trong HSM/KMS có thể được thiết kế không exportable; việc lộ **key identifier/certificate** không đồng nghĩa đã xuất được private key. Tuy nhiên nếu attacker chiếm **signing API permissions** thì có thể dùng key mà không cần export. Phải kiểm tra key policy, KMS audit, signature operations và compromise of callers.
+Keys inside HSMs/KMS may be non-exportable; exposing a **key identifier/certificate** does not mean the private key was extracted. Yet if an attacker acquires **signing API permissions**, they can abuse the key without exporting it. Audit key policies, KMS logs, signing operations, and compromised callers.
 
-### 17.5. Certificate rotation và OCSP/CRL
+### 17.5. Certificate rotation and OCSP/CRL
 
-Các giá trị cần phân biệt:
-- **NotBefore/NotAfter:** khoảng hiệu lực certificate.
-- **Revocation:** trạng thái do CA và client policy xử lý.
-- **Trust anchor acceptance:** client có tin issuer/chain không?
-- **Identity binding:** SAN/SPIFFE ID/client principal có khớp policy không?
-- **Session reuse:** connection TLS đã thiết lập không mặc định bị cắt khi cert mới được phát hành.
+Distinguish:
 
-**Negative test quan trọng:** trình xác minh ở client hoặc service đích **phải từ chối cert/key cũ** theo incident policy, không chỉ nhìn thấy cert mới trên server.
+- **NotBefore/NotAfter:** certificate validity window.
+- **Revocation:** CA status handled per client policy.
+- **Trust anchor acceptance:** do clients trust the issuer/chain?
+- **Identity binding:** do SAN/SPIFFE ID/client principals match policy?
+- **Session reuse:** already-established TLS connections do not automatically drop when a new cert deploys.
 
-## 18. VPN, Wi-Fi/NAC và RADIUS/TACACS+ secrets
+**Crucial negative test:** target clients or services **must reject the old cert/key** per incident policy—do not just verify the new cert is served.
 
-Các credential mạng có thể ảnh hưởng **nhiều thiết bị và kết nối tồn tại lâu**, cần phối hợp NetworkOps để tránh tự gây outage.
+## 18. VPN, Wi-Fi/NAC, and RADIUS/TACACS+ secrets
 
-### 18.1. VPN username/password hoặc MFA session
+Network-layer credentials affect **many devices and long-lived tunnels**, requiring NetworkOps coordination to avoid self-inflicted outages.
 
-- Disable compromised user/device access theo mức rủi ro.
-- Reset password và revoke VPN/SSO sessions/tokens.
-- Kiểm tra active tunnel lifecycle, client certificates, device posture và MFA enrollments.
-- Đối chiếu VPN login source IP, device ID, tunnel assigned IP và network flows.
-- Xem lateral movement qua VPN tới Mgmt/Prod và tài khoản mới được cấp quyền.
-- Đảm bảo firewall segmentation vẫn hạn chế người dùng VPN.
+### 18.1. VPN username/password or MFA sessions
 
-### 18.2. IPsec/IKE PSK hoặc peer certificate
+- Disable compromised user/device access per risk level.
+- Reset passwords and revoke VPN/SSO sessions/tokens.
+- Inspect active tunnel lifecycles, client certificates, device posture, and MFA enrollments.
+- Correlate VPN login source IP, device ID, assigned tunnel IP, and network flows.
+- Check lateral movement over VPN to Mgmt/Prod and newly granted accounts.
+- Confirm firewall segmentation continues constraining VPN users.
 
-Với **IPsec pre-shared key**, nếu key chung dùng nhiều peers, lộ có thể tác động diện rộng. Kế hoạch thường cần:
-1. Inventory peer IDs, IKE versions/authentication methods và HA sites.
-2. Xác định khả năng dual-key/overlap an toàn của vendor (nếu có).
-3. Phối hợp thay key ở hai đầu và thời điểm rekey.
-4. Kiểm tra tunnel establishment, routes, traffic selectors và crypto negotiation.
-5. Thu hồi old PSK, xác minh old-auth không còn dùng được.
-6. Theo dõi tunnel flaps, routing failover, NAT-T và service availability.
+### 18.2. IPsec/IKE PSK or peer certificates
 
-Nếu VPN xác thực bằng **client certificate**, xử lý theo leaf client PKI policy; không tự coi PSK là yếu tố liên quan. Với **WireGuard**, private key của peer khi lộ cần keypair rotation/peer public-key mapping update, ACL/AllowedIPs review và khả năng session còn hoạt động; không có “thu hồi certificate” theo cơ chế X.509 nếu không dùng X.509.
+With a shared **IPsec pre-shared key** across multiple peers, exposure carries wide impact. Plans typically require:
 
-### 18.3. Wi-Fi PSK
+1. Inventorying peer IDs, IKE versions/auth methods, and HA sites.
+2. Checking vendor support for safe dual-key/overlap windows (if any).
+3. Coordinating two-ended key updates and rekey timing.
+4. Verifying tunnel establishment, routes, traffic selectors, and crypto negotiation.
+5. Removing the old PSK and verifying old-auth rejection.
+6. Monitoring tunnel flaps, routing failover, NAT-T, and service availability.
 
-WPA-Personal dùng shared passphrase/PSK theo setup; lộ shared credential có thể cho tham gia mạng nếu các điều kiện khác cho phép. Rotate cần:
-- Phân biệt SSID/guest/corporate và số lượng clients.
-- Update AP/controller và devices theo change plan.
-- Thay credential cũ, kiểm tra clients cũ bị từ chối.
-- Giữ VLAN segmentation và client isolation.
-- Đánh giá chuyển sang **802.1X/EAP-TLS** với per-device identity khi phù hợp.
+For **client-certificate** VPNs, follow leaf client PKI procedures instead of PSK workflows. For **WireGuard**, an exposed peer private key requires rotating the keypair, updating peer public-key mappings, auditing ACLs/`AllowedIPs`, and checking active sessions—there is no X.509 certificate revocation unless X.509 wrappers are used.
 
-### 18.4. EAP-TLS và RADIUS
+### 18.3. Wi-Fi PSKs
 
-Trong WPA-Enterprise/802.1X, lộ **client private key/cert** khác lộ **RADIUS client–server shared secret**:
-- Client certificate/key: revoke/reissue một device/user và kiểm tra identity mappings.
-- RADIUS shared secret: đổi giữa NAS/AP/switch/VPN gateway và RADIUS server theo pair/device; có thể ảnh hưởng xác thực nhiều clients nếu mismatch.
-- Xem 802.1X sessions đã authorized, reauthentication timers, CoA/Disconnect support và AAA logs.
-- Nếu dùng EAP password-based methods, xem credential và server-certificate validation của EAP method cụ thể.
+WPA-Personal relies on shared passphrases/PSKs; exposure can let unauthorized clients join if other controls permit. Rotation requires:
 
-### 18.5. TACACS+ secrets và network admin logins
+- Separating corporate vs guest SSIDs and affected client counts.
+- Updating APs/controllers and managed devices per change plan.
+- Replacing the old credential and verifying old clients are denied.
+- Preserving VLAN segmentation and client isolation.
+- Evaluating migration to **802.1X/EAP-TLS** with per-device identities where appropriate.
 
-TACACS+ shared secret thuộc trao đổi giữa network device và AAA server, không là mật khẩu cá nhân admin. Lộ secret này cần đổi ở cả device/AAA config theo lịch an toàn, audit admin commands và xem fallback local accounts. Tính bảo mật giao vận phụ thuộc version/implementation và deployment; không xem shared secret tự bảo đảm mọi network management path đã được mã hóa theo yêu cầu.
+### 18.4. EAP-TLS and RADIUS
 
-## 19. Network devices: SNMP, routing authentication và management secrets
+In WPA-Enterprise/802.1X, exposing a **client private key/cert** differs from exposing a **RADIUS client–server shared secret**:
 
-Network devices có thể dùng nhiều loại secret trong cấu hình/backup:
+- Client cert/key: revoke/reissue for one device/user and verify identity mappings.
+- RADIUS shared secret: rotate per NAS/AP/switch/VPN-gateway–to–RADIUS-server pair; mismatches break auth for many clients.
+- Inspect authorized 802.1X sessions, reauthentication timers, CoA/Disconnect support, and AAA logs.
+- For password-based EAP methods, check both credentials and server-certificate validation.
+
+### 18.5. TACACS+ secrets and network admin logins
+
+A TACACS+ shared secret secures exchanges between network gear and the AAA server—it is not an admin's personal password. Exposure requires rotating on both device and AAA server safely, auditing admin commands, and reviewing fallback local accounts. Transport security varies by version/implementation and deployment; never assume the shared secret guarantees modern encryption across all management paths.
+
+## 19. Network devices: SNMP, routing authentication, and management secrets
+
+Network gear holds many secrets in configs/backups:
+
 - SNMPv1/v2c **community strings**.
 - SNMPv3 authentication/privacy keys.
 - NETCONF/RESTCONF/API tokens, SSH admin credentials.
-- Routing protocol authentication keys như BGP TCP-MD5/TCP-AO hoặc key chains theo platform.
-- OSPF authentication hoặc các cơ chế control-plane integrity theo version.
+- Routing protocol auth keys such as BGP TCP-MD5/TCP-AO or key chains per platform.
+- OSPF authentication or control-plane integrity mechanisms per version.
 - Local break-glass admin accounts.
-- NTP authentication keys ở những deployments có dùng.
-- Secrets cho TACACS+/RADIUS/Syslog/TLS collectors.
+- NTP authentication keys where deployed.
+- Secrets for TACACS+/RADIUS/Syslog/TLS collectors.
 
 ### 19.1. SNMPv1/v2c communities
 
-Community strings có thể dùng để query hoặc write theo configuration. Nếu write community bị lộ, rủi ro có thể cao hơn read-only. Phòng vệ:
-1. Restrict UDP/161/162 nguồn được phép tại management plane.
-2. Rotate community ở device và manager, revoke old string.
-3. Review SNMP write permissions và config changes.
-4. Di chuyển sang SNMPv3 authPriv khi phù hợp.
-5. Giới hạn MIB views và per-manager access; không dựa community đơn độc.
+Community strings allow read or write depending on config; exposed write communities carry higher risk. Defenses:
+
+1. Restrict allowed UDP/161/162 sources on the management plane.
+2. Rotate communities on devices and managers, revoking old strings.
+3. Audit SNMP write permissions and recent config edits.
+4. Migrate to SNMPv3 `authPriv` where feasible.
+5. Restrict MIB views and per-manager access; never rely on community strings alone.
 
 ### 19.2. SNMPv3 authentication/privacy
 
-SNMPv3 có users/keys và security levels, nhưng **authNoPriv** không mã hóa toàn bộ dữ liệu nội dung như authPriv. Khi keys lộ, đổi user keys/passwords qua quy trình phù hợp, kiểm tra engine ID/time and manager config; không sao chép secret mới vào SNMP trap logs.
+SNMPv3 defines users/keys and security levels, though **`authNoPriv` does not encrypt payloads** like `authPriv`. On exposure, rotate user keys/passwords properly, check engine IDs/time and manager configs, and never log new secrets in SNMP trap logs.
 
 ### 19.3. Routing authentication key compromise
 
-Khi BGP/TCP-AO/TCP-MD5/OSPF authentication key bị lộ, cần đánh giá **adjacency/session security** và khả năng on-path/off-path abuse theo network reachability. Kế hoạch thay key phải:
-- Inventory neighbors, address families và algorithm/key chain support.
-- Dùng key rollover mechanism được thiết bị hỗ trợ khi khả thi.
-- Đồng bộ hai bên để tránh route flaps.
-- Theo dõi control-plane counters, BGP sessions, routing convergence và route changes.
-- Không làm mất Internet/WAN core chỉ vì rotate không có fallback.
-- Kiểm tra old key không còn được chấp nhận và policy control-plane vẫn đúng.
+When BGP/TCP-AO/TCP-MD5/OSPF auth keys leak, assess **adjacency/session security** and on-path/off-path abuse feasibility per reachability. Rotation plans must:
 
-### 19.4. Break-glass accounts và configuration backup
+- Inventory neighbors, address families, and algorithm/key-chain support.
+- Use device-supported hitless key rollover mechanisms when available.
+- Coordinate both sides to prevent route flaps.
+- Monitor control-plane counters, BGP sessions, routing convergence, and route changes.
+- Avoid dropping Internet/WAN cores due to uncoordinated rollover without fallback.
+- Verify the old key is rejected and control-plane policies remain intact.
 
-Tài khoản cứu hộ có thể không qua central IdP; nếu xuất hiện trong router/switch config backup, cần bảo vệ backup, rotate local credential theo change plan và test access continuity. **Không xóa tài khoản break-glass đang là đường phục hồi duy nhất** khi chưa xác định phương án thay thế có kiểm soát.
+### 19.4. Break-glass accounts and configuration backups
 
-## 20. Cloud IAM, access keys và temporary credentials
+Emergency accounts often bypass central IdPs; if leaked inside router/switch backups, lock down backups, rotate local credentials per change plan, and test continuity. **Never delete the sole working break-glass account** before confirming a controlled alternative works.
 
-Cloud có nhiều identity types: long-lived access keys, workload/service principals, temporary security tokens, OAuth grants, managed identities, instance profiles và KMS signing permissions.
+## 20. Cloud IAM, access keys, and temporary credentials
 
-### 20.1. Long-lived access key
+Cloud platforms span long-lived access keys, workload/service principals, temporary security tokens, OAuth grants, managed identities, instance profiles, and KMS signing permissions.
 
-- Xác định account/project/subscription, principal, key ID và permissions.
-- Ngăn phát sinh lộ mới từ CI, config, logs hoặc PCAP.
-- Disable/revoke old key theo mức rủi ro, hoặc staged rotation được phê duyệt khi cần giảm outage.
-- Review cloud audit events: last use, source IP/VPC endpoint, API actions, new roles/users/keys, policy modifications.
-- Kiểm tra resource-level permissions, object access, KMS use, network changes, snapshots và secret reads.
-- Tạo new credential trong managed secret store hoặc ưu tiên workload identity nếu được hỗ trợ.
-- Triển khai workloads, test services và revoke key cũ.
-- Kiểm tra **temporary sessions đã được tạo nhờ key cũ** theo cơ chế của cloud provider; invalidating long-lived key không nhất thiết chấm dứt mọi session phát sinh.
-- Monitor privilege escalation/activity bất thường trong giai đoạn exposure và hậu remediation.
+### 20.1. Long-lived access keys
+
+- Identify account/project/subscription, principal, key ID, and permissions.
+- Stop new leaks from CI, configs, logs, or PCAPs.
+- Disable/revoke the old key per risk, or run an approved staged rotation when outage risk demands.
+- Review cloud audits: last use, source IP/VPC endpoint, API calls, new roles/users/keys, policy edits.
+- Check resource-level permissions, object reads, KMS usage, network edits, snapshots, and secret reads.
+- Provision new credentials via managed secret stores—or migrate to workload identity where supported.
+- Deploy to workloads, test services, and revoke the old key.
+- Inspect **temporary sessions minted by the old key** per cloud provider semantics; disabling a long-lived key does not always kill active child sessions.
+- Monitor privilege escalation and anomalies throughout exposure and post-remediation.
 
 ### 20.2. Temporary credentials
 
-Temporary access key/token có expiration, session policies và issuer. **Không mặc định không thể revoke**; cũng không mặc định disable parent key sẽ lập tức invalid tất cả issued sessions. Mỗi cloud/STS implementation có semantics khác. Cần provider-specific controls cho session invalidation, principal-policy changes và endpoint authorization checks.
+Temporary access keys/tokens carry expirations, session policies, and issuers. **Do not assume they are unrevocable**, nor assume disabling the parent key instantly kills all issued sessions. Cloud/STS semantics vary; apply provider-specific session invalidation, principal-policy edits, and endpoint authorization checks.
 
-### 20.3. Cloud instance metadata và SSRF
+### 20.3. Cloud instance metadata and SSRF
 
-Một app có SSRF có thể tiếp cận metadata endpoints hoặc identity token service ngoài quyền, tùy provider/config. Chặn theo:
-- Workload identity và instance metadata hardening theo provider.
-- Network/IMDS restrictions, hop limits/headers/tokens khi có.
-- Egress policies, URL validation và per-workload IAM scope.
-- Cloud audit về issued/used temporary credentials.
-- Không tải metadata credentials thật chỉ để “test SSRF”; dùng mock test và policy evidence.
+An app vulnerable to SSRF may hit metadata endpoints or token services outside intended scope depending on provider/config. Defend via:
 
-### 20.4. KMS/private keys và permission abuse
+- Workload identity and instance metadata hardening per provider.
+- Network/IMDS restrictions, hop limits, headers, and session tokens where available.
+- Egress policies, URL validation, and narrow per-workload IAM scopes.
+- Cloud audits of issued/used temporary credentials.
+- Never fetch real metadata credentials just to "prove SSRF"; use mock tests and policy evidence.
 
-Khi private key non-exportable, sự cố có thể là lộ quyền **Sign/Decrypt** hoặc credential gọi KMS. Rotate caller credentials, restrict key policies và audit cryptographic operations. Không suy rằng chưa có exported key file nghĩa signing capability không bị lạm dụng.
+### 20.4. KMS/private keys and permission abuse
 
-## 21. Kubernetes Secrets, ServiceAccounts và container workloads
+Even when private keys are non-exportable, incidents can expose **`Sign`/`Decrypt` permissions** or caller credentials. Rotate caller credentials, tighten key policies, and audit cryptographic operations. Never assume "no exported key file" means signing capabilities weren't abused.
 
-Kubernetes Secret object có thể chứa credentials; **Secret không tự an toàn chỉ vì nằm trong Kubernetes API**. RBAC, encryption at rest, etcd, audit, node access, Pod mounts, container logs và external secret stores cùng quyết định rủi ro.
+## 21. Kubernetes Secrets, ServiceAccounts, and container workloads
 
-### 21.1. Những đường lộ phổ biến
+Kubernetes Secret objects store credentials, yet **a Secret is not automatically safe simply because it lives in the Kubernetes API**. RBAC, encryption at rest, etcd, auditing, node access, Pod mounts, container logs, and external secret stores all shape risk.
 
-- Secret value bị print khi container start/debug exception.
-- Secret nằm trong environment variable bị dump qua process/debug/tooling.
-- Secret mounted vào Pod của workload đã bị chiếm.
-- Kubernetes API read/list secrets quá rộng.
-- Secret xuất hiện trong Helm values, Git manifest hoặc CI logs.
-- ServiceAccount token bị copy ngoài Pod scope.
-- Secret replicated sang backup/observability.
-- Cluster admin/key store policy bị cấu hình sai.
+### 21.1. Common exposure paths
 
-### 21.2. Khi Kubernetes Secret value bị lộ
+- Secret values printed during container startup or debug exceptions.
+- Secrets placed in environment variables dumped via processes/debug tooling.
+- Secrets mounted inside a compromised workload Pod.
+- Overly permissive Kubernetes API `get`/`list` RBAC on secrets.
+- Secrets committed into Helm values, Git manifests, or CI logs.
+- ServiceAccount tokens copied outside Pod boundaries.
+- Secrets replicated into backups or observability tools.
+- Misconfigured cluster admin or external key-store policies.
 
-1. Xác định **Secret name/namespace/type**, owner và consumers, tránh đọc full value khi không cần.
-2. Inventory Pods/Deployments/Jobs/ExternalSecrets hoặc consumers dùng secret.
-3. Rotate secret tại **source of truth**: vault/cloud manager/provider, không chỉ đổi bản sao Kubernetes.
-4. Kiểm tra cách consumer nhận update: environment variables thường cần restart/rollout để nhận giá trị mới; mounted volumes/projected mechanisms có update semantics riêng.
-5. Rollout canary và kiểm tra service availability.
-6. Revoke old credential tại backend/issuer và test rejection.
-7. Xem Pods cũ, Jobs đang chạy, connection pools và cached tokens.
-8. Review RBAC to get/list/watch secrets, audit events và service-account permissions.
-9. Kiểm tra secret leakage trong logs, events, GitOps revisions và telemetry pipelines.
-10. Có kế hoạch thu hồi nếu malicious Pod còn khả năng đọc secret mới.
+### 21.2. When a Kubernetes Secret value leaks
+
+1. Identify **Secret name/namespace/type**, owner, and consumers without reading full values unnecessarily.
+2. Inventory Pods, Deployments, Jobs, ExternalSecrets, and external consumers.
+3. Rotate the secret at the **source of truth** (Vault/cloud manager/provider), not only the Kubernetes copy.
+4. Verify consumer refresh mechanics: environment variables typically require Pod restarts/rollouts; mounted/projected volumes follow specific update semantics.
+5. Canary rollouts and check service availability.
+6. Revoke the old credential at the backend/issuer and test rejection.
+7. Check old Pods, running Jobs, connection pools, and cached tokens.
+8. Audit RBAC for `get`/`list`/`watch` on secrets, API audit events, and service-account privileges.
+9. Check logs, Kubernetes events, GitOps revisions, and telemetry pipelines for further leaks.
+10. Contain malicious Pods before rotating if they would immediately read the new secret.
 
 ### 21.3. ServiceAccount tokens
 
-Projected ServiceAccount tokens thường có audience và expiration cùng object binding tùy thiết lập; **legacy tokens có thể sống lâu hơn**. Không mặc định xóa Pod là thu hồi mọi token trong mọi môi trường. Phải xem:
+Projected ServiceAccount tokens typically carry bounded audiences, expirations, and object bindings; **legacy static tokens live indefinitely**. Deleting a Pod does not revoke every token in every setup. Inspect:
+
 - Token issuer, audience, bound object, expiration.
 - API server/authenticator validation behavior.
-- RBAC rights và impersonation/role binding changes.
-- Token consumers ngoài cluster.
-- API audit và cloud workload identity mappings.
+- RBAC rights and impersonation/role-binding changes.
+- Token consumers outside the cluster.
+- API audits and cloud workload identity mappings.
 
-### 21.4. Pod identity compromise khác Secret value leak
+### 21.4. Pod identity compromise differs from Secret value leaks
 
-Nếu attacker còn quyền exec vào Pod hoặc đọc Kubernetes Secrets, rotate một secret nhưng **giữ attacker access** sẽ khiến secret mới bị lấy lại. Containment cần xử lý **compromised workload, service account permissions, node/cluster control plane, egress và audit** trước hoặc song song rollout.
+If an attacker can still `exec` into a Pod or read Kubernetes Secrets, rotating a secret while **leaving attacker access intact** exposes the new secret immediately. Containment must address **compromised workloads, service account permissions, node/cluster control plane, egress, and audits** before or alongside rollout.
 
-## 22. Service mesh và workload identity
+## 22. Service mesh and workload identity
 
-Service mesh mTLS có thể dùng **short-lived workload certificates/SVIDs** và identity policy. Lộ một leaf key/workload token thường có phạm vi khác lộ **signing CA key**, nhưng cả hai đều cần đánh giá trust domain và reachable services.
+Service mesh mTLS often uses **short-lived workload certificates/SVIDs** and identity policies. Exposing a leaf key/workload token differs from exposing a **signing CA key**, yet both require assessing trust domains and reachable services.
 
-### 22.1. Xác định scope
+### 22.1. Scoping
 
-- Workload identity: namespace/service account/SPIFFE ID theo platform.
-- Certificate key pair, expiry, rotation mechanism, mounted secret store.
-- CA/trust domain và cross-cluster trust configurations.
-- mTLS STRICT/PERMISSIVE policy và authorization policies.
+- Workload identity: namespace/service account/SPIFFE ID per platform.
+- Certificate key pair, expiry, rotation mechanism, and mounted secret store.
+- CA/trust domain and cross-cluster trust setups.
+- mTLS `STRICT`/`PERMISSIVE` modes and authorization policies.
 - Sidecar/ambient/waypoint datapath coverage.
-- Source workloads nào có thể giả mạo peer identity nếu key bị lộ.
-- Server services nào đang tin identity đó.
-- Long-lived connections có được tái xác thực không.
+- Which source workloads could spoof peer identity with the leaked key.
+- Which server services currently trust that identity.
+- Whether long-lived connections are re-authenticated.
 
-### 22.2. Các bước xử lý
+### 22.2. Response steps
 
-1. Ngăn attacker tiếp tục đọc secrets/workload data.
-2. Recreate/reissue compromised leaf identity và revoke/distrust old cert/principal theo cơ chế mesh.
-3. Xác minh proxies/sidecars/waypoints nhận trust bundle và policy mới.
-4. Kiểm tra old client identity bị từ chối tại destinations.
-5. Review AuthorizationPolicy đã giới hạn service-to-service permissions đủ nhỏ chưa.
-6. Theo dõi TLS handshake failures, authz denies, new connections và route bypass.
-7. Kiểm tra cross-cluster and failover trust behavior.
-8. Nếu CA key bị lộ, escalates sang CA incident process, không chỉ restart Pod.
+1. Stop attackers from reading further secrets/workload data.
+2. Recreate/reissue compromised leaf identity and revoke/distrust the old cert/principal per mesh mechanics.
+3. Confirm proxies/sidecars/waypoints received updated trust bundles and policies.
+4. Test that the old client identity is denied at destinations.
+5. Check whether `AuthorizationPolicy` restricts service-to-service access tightly enough.
+6. Monitor TLS handshake failures, authZ denies, new connections, and route bypasses.
+7. Verify cross-cluster and failover trust behavior.
+8. If a CA key leaked, escalate to the CA incident process—do not just restart Pods.
 
-**mTLS workload identity xác thực peer, không thay business user/tenant authorization**. Kẻ có credential được dùng ở mạng có reachability vẫn có thể gọi API được mTLS cho phép nhưng trái nghiệp vụ nếu application authZ yếu.
+**mTLS workload identity authenticates peers; it does not replace business user/tenant authorization.** An attacker holding a reachable credential can still abuse APIs allowed by mTLS if app authZ is weak.
 
-## 23. Third-party vendors, integrators và credential được chia sẻ
+## 23. Third-party vendors, integrators, and shared credentials
 
-Khi secret dùng chung với đối tác (VPN/IPsec, webhook signing, mTLS client, API key, file transfer, AAA integration), xử lý một phía không đủ.
+When credentials are shared with partners (VPN/IPsec, webhook signing, mTLS clients, API keys, file transfers, AAA), one-sided rotation fails.
 
-### 23.1. Quy trình phối hợp
+### 23.1. Coordination workflow
 
-1. Xác nhận incident owner và **approved contact** của từng đối tác.
-2. Xác định secret nào thuộc trách nhiệm issuer và bên sử dụng.
-3. Gửi **ID/reference, scope, risk, deadline** qua kênh authenticated; không gửi giá trị secret cũ.
-4. Chốt thứ tự generate/distribute/activate/disable của các bên.
-5. Xác định khả năng key overlap ngắn hoặc dual verification, và thời điểm hết overlap.
-6. Test mTLS/API/PSK handshake với secret mới trong môi trường được phép.
-7. Xác nhận old credential không còn được chấp nhận ở cả hai đầu.
-8. Thu evidence về revoked old credentials và access audit.
-9. Ghi contractual notification/SLAs và privacy/compliance involvement khi phù hợp.
-10. Review vendor telemetry/backup/retention nếu secret lộ tại hệ thống của đối tác.
+1. Identify incident owners and **approved contacts** at each partner.
+2. Determine who is the issuer vs consumer for each secret.
+3. Send **ID/reference, scope, risk, and deadline** via authenticated channels—never send old secret values.
+4. Agree on the sequence of generate/distribute/activate/disable across parties.
+5. Decide on any short overlap or dual verification and its exact end time.
+6. Test mTLS/API/PSK handshakes with the new secret in authorized environments.
+7. Confirm the old credential is rejected at both ends.
+8. Collect evidence of revoked old credentials and access audits.
+9. Track contractual notification SLAs and privacy/compliance involvement if applicable.
+10. Review vendor telemetry/backups/retention if the secret leaked on the partner's side.
 
 ### 23.2. Partner outage vs security regression
 
-Một API key mới chạy thành công nhưng old key vẫn được chấp nhận ở partner endpoint là **security issue chưa được xử lý**. Ngược lại, old key bị chặn thành công nhưng new cert không được trust gây outage là **recovery chưa hoàn thành**. Cần **cả positive và negative tests**.
+A new API key working while the partner still accepts the old key is an **unresolved security issue**. Conversely, blocking the old key while the new cert isn't trusted causes an **incomplete recovery outage**. Require **both positive and negative tests**.
 
-## 24. Thiết kế rotation theo dependency và độ khẩn cấp
+## 24. Designing rotation by dependency and urgency
 
-Một change có thể chuyển qua nhiều giai đoạn nhưng vẫn phải có **thời hạn thu hồi old credential**. Không để hai keys cùng hoạt động vô hạn.
+Changes may proceed in phases yet must enforce an **explicit deadline to revoke the old credential**. Never allow two keys to stay valid forever.
 
-### 24.1. Quy trình staged rotation cho service credentials
+### 24.1. Staged rotation workflow for service credentials
 
 ~~~mermaid
 sequenceDiagram
@@ -787,145 +802,148 @@ sequenceDiagram
     MON-->>IC: No unexpected old uses / coverage reviewed
 ~~~
 
-**Quy trình này chỉ phù hợp khi overlap được chấp nhận và không có ongoing compromise đòi revoke ngay.** Nếu attacker đang dùng secret, containment ưu tiên cao hơn availability theo decision của IC.
+**Use staged overlap only when risk permits and no active abuse demands immediate revocation.** If attackers are actively exploiting the secret, IC decisions prioritize containment over availability.
 
-### 24.2. Áp dụng theo điều kiện
+### 24.2. Applying by condition
 
-| Điều kiện | Quyết định ưu tiên |
+| Condition | Priority decision |
 |---|---|
-| Confirmed malicious use của admin token | Disable/revoke ngay + isolate nguồn/đích theo policy |
-| Shared partner PSK trên core VPN | Emergency coordinated rotation, HA/rollback, risk owner approval |
-| API key có nhiều consumers chưa rõ | Inventory nhanh và staged cutover trong window ngắn có giám sát |
-| Short-lived token đã expired, không có refresh compromise | Xác minh verifier từ chối và điều tra historical use |
-| Signing CA private key compromise | PKI high-impact incident: issuance stop, distrust/reissue strategy |
-| SSH private key nằm trong public artifact | Revoke authorized use tất cả servers + review sessions |
-| Session cookie bị lộ trên proxy logging | Invalidate sessions, stop header logging, investigate access logs |
-| Secret mới vẫn bị app/Pod compromise đọc | Ưu tiên loại bỏ attacker foothold, sau đó rotate lại |
+| Confirmed malicious use of admin token | Disable/revoke immediately + isolate source/target per policy |
+| Shared partner PSK on core VPN | Emergency coordinated rotation, HA/rollback, risk owner approval |
+| API key with many unmapped consumers | Rapid inventory and monitored short-window staged cutover |
+| Expired short-lived token, no refresh compromise | Verify verifier rejection and investigate historical usage |
+| Signing CA private key compromise | High-impact PKI incident: halt issuance, distrust/reissue plan |
+| SSH private key in public artifact | Revoke authorized keys across all servers + review sessions |
+| Session cookie leaked in proxy logs | Invalidate sessions, stop header logging, inspect access logs |
+| Compromised app/Pod still reads new secrets | Remove attacker foothold first, then rotate again |
 
-### 24.3. Điều kiện để kết thúc rotation
+### 24.3. Exit conditions for rotation
 
-- New credential đã được phát hành/bảo quản đúng scope.
-- All intended consumers đã chuyển, không còn app/agent dùng old value.
-- Old credential bị disabled/revoked theo authority.
-- Old sessions/tokens phụ thuộc được xử lý theo product semantics.
-- Negative test xác nhận old credential từ chối tại representative verifiers.
-- Positive test xác nhận new credential và business workflow.
-- Logs/telemetry không còn in secret mới.
-- Coverage, DR/region, failover và monitoring được nghiệm thu.
-- Remaining uncertainty và artifacts chưa thể xóa đã có owner/plan.
+- New credential issued/stored with proper scope.
+- All intended consumers migrated; zero apps/agents using old value.
+- Old credential disabled/revoked by authority.
+- Dependent old sessions/tokens handled per product semantics.
+- Negative tests confirm old credential is rejected at representative verifiers.
+- Positive tests confirm new credential and business workflows succeed.
+- Logs/telemetry no longer emit the new secret.
+- Coverage, DR/regions, failover, and monitoring accepted.
+- Remaining uncertainties and unpurgeable artifacts assigned owners/plans.
 
-## 25. Thu hồi credential: sự khác nhau giữa revoke, disable, rotate và expire
+## 25. Credential revocation: differences among revoke, disable, rotate, and expire
 
-Các thao tác có ý nghĩa khác nhau:
+Each action carries distinct meaning:
 
-- **Rotate:** phát hành/thay giá trị secret hoặc keypair; không đồng nghĩa old credential đã hết hiệu lực.
-- **Revoke:** issuer/authority đánh dấu credential không còn hợp lệ theo cơ chế sản phẩm.
-- **Disable account/principal:** ngăn hoặc giới hạn một identity, có thể tác động nhiều credentials.
-- **Invalidate session:** chấm dứt authorization/session state đã tạo trước đó.
-- **Expire:** credential hết hạn theo thời gian; có thể không đủ nhanh khi sự cố khẩn cấp.
-- **Deny policy:** chặn một identity/token/network path tại enforcement point, có thể là containment khi revoke không tức thời.
-- **Distrust CA/trust anchor:** loại một nguồn tin cậy khỏi verifier, tác động diện rộng.
+- **Rotate:** issue/switch to a new secret or keypair; does not by itself invalidate the old credential.
+- **Revoke:** issuer/authority marks a credential invalid per product mechanics.
+- **Disable account/principal:** blocks or restricts an identity, potentially affecting multiple credentials.
+- **Invalidate session:** terminates previously established authorization/session state.
+- **Expire:** credential ages out by timestamp; often too slow in emergencies.
+- **Deny policy:** blocks an identity/token/network path at an enforcement point, acting as containment when revocation lags.
+- **Distrust CA/trust anchor:** removes a trusted issuer from verifiers, carrying sweeping impact.
 
-### 25.1. Ma trận loại credential và cơ chế hiệu lực
+### 25.1. Credential type and enforcement matrix
 
-| Credential | Hành động có thể cần | Điểm cần xác minh |
+| Credential | Potentially needed actions | What to verify |
 |---|---|---|
 | Password | Reset + revoke SSO sessions/refresh | Downstream sessions, app passwords |
 | API key | Revoke key ID + deploy new key | Provider API, caches, all consumers |
-| Bearer JWT access token | Token denylist/version/policy hoặc đến exp khi chấp nhận rủi ro | Stateless verifiers, clock leeway, audience |
-| Refresh token | Revoke grant/family | Access tokens đã phát hành trước đó |
+| Bearer JWT access token | Token denylist/version/policy, or wait for `exp` under risk acceptance | Stateless verifiers, clock leeway, audience |
+| Refresh token | Revoke grant/family | Previously minted access tokens |
 | Session cookie | Invalidate server-side session | Edge/browser/app stores, session replication |
-| SSH user key | Remove authorization/cert revoke | Hosts/CA, agent and active sessions |
+| SSH user key | Remove authorization / revoke cert | Hosts/CA, agents, active sessions |
 | Leaf TLS client certificate | New key/cert, revoke/distrust old | mTLS verifiers, trust bundles, CRL/OCSP |
-| Root/intermediate signing key | Incident PKI: stop issuance, new chain/distrust/reissue | Every relying party và trust store |
-| IPsec PSK | Rotate at both peers | Existing security associations/reauth |
-| Wi-Fi shared PSK | Change AP/client secret | Existing associations và reauth |
-| RADIUS shared secret | Change on NAD and RADIUS server | Pair mapping, reauth and fallback |
-| SNMP community/v3 keys | Change devices + managers | Read/write permissions, monitoring health |
-| Cloud IAM key | Disable/delete key, new principal/credentials | STS sessions/resource roles/provider audit |
-| Kubernetes SA token | Limit principal/RBAC, invalidate according to issuer/binding | API server/cloud integrations, bound object |
-| KMS signing permission | Disable caller permission and audit Sign/Decrypt | Key remains non-exportable but API may be abused |
+| Root/intermediate signing key | PKI incident: halt issuance, new chain/distrust/reissue | Every relying party and truststore |
+| IPsec PSK | Rotate at both peers | Existing security associations / reauth |
+| Wi-Fi shared PSK | Update AP/client secret | Existing associations and reauth |
+| RADIUS shared secret | Update on NAD and RADIUS server | Pair mapping, reauth, fallback |
+| SNMP community/v3 keys | Update devices + managers | Read/write rights, monitoring health |
+| Cloud IAM key | Disable/delete key, new principal/credentials | STS sessions, resource roles, provider audits |
+| Kubernetes SA token | Restrict principal/RBAC, invalidate per issuer/binding | API server/cloud integrations, bound objects |
+| KMS signing permission | Disable caller permission and audit Sign/Decrypt | Key stays non-exportable while API could be abused |
 
-### 25.2. Eventual consistency và propagation
+### 25.2. Eventual consistency and propagation
 
-Một admin action thành công trên **control plane** có thể cần thời gian để downstream verifiers cập nhật caches/JWKS/trust bundles/session replication. Vì thế:
-1. Ghi thời điểm request revoke được chấp nhận.
-2. Xác định propagation limits theo product contract.
-3. Kiểm tra nhiều nodes/regions/edge services.
-4. Theo dõi old-token/auth failure events và unexpected successful uses.
-5. Giữ compensating controls trong propagation window nếu rủi ro cao.
-6. Không gắn status “revoked everywhere” khi chỉ một admin API trả 200.
+An admin action succeeding on the **control plane** takes time to propagate across verifier caches, JWKS, trust bundles, and session replicas. Therefore:
 
-### 25.3. Negative tests đúng cách
+1. Record when the revocation request was accepted.
+2. Check propagation bounds per product contract.
+3. Test multiple nodes, regions, and edge services.
+4. Watch old-token auth failures and unexpected successful uses.
+5. Keep compensating controls active during the propagation window if risk is high.
+6. Never label "revoked everywhere" merely because one admin API returned 200.
 
-Không cần thử full leaked token trên production từ máy người phân tích. Có thể xác minh bằng **issuer/verifier audit state, test identity/key cùng class được phép, automated test harness với bảo vệ secret và signed controls**. Nếu bắt buộc test chính compromised credential để chắc chắn, cần **phê duyệt incident**, môi trường kiểm thử hạn chế, audit rõ và không truyền secret qua ticket/console.
+### 25.3. Proper negative tests
+
+Never test a full leaked token on production from an analyst laptop. Verify using **issuer/verifier audit state, authorized test identities/keys of the same class, or automated test harnesses with secret protections and signed controls**. If testing the actual compromised credential is strictly necessary, obtain **incident approval**, use a restricted test environment, audit thoroughly, and keep the secret out of tickets/consoles.
 
 ### 25.4. Time-boxed overlap
 
-Dual credentials có thể giúp không downtime nhưng tăng thời gian lộ:
-- Chỉ sử dụng khi risk owner cho phép.
-- Xác định exact deadline hết overlap.
-- Monitor all old-key uses trong thời gian chuyển.
-- Thu hồi ngay nếu thấy unauthorized use.
-- Khi hết window, chặn old credential rồi nghiệm thu.
-- Không gọi policy “dual-key forever” là rotation.
+Dual credentials avoid downtime yet prolong exposure:
 
-## 26. Containment ở lớp mạng: giảm đường lạm dụng, không phá bằng chứng
+- Use only with risk-owner approval.
+- Set a hard overlap expiration deadline.
+- Monitor every old-key use during cutover.
+- Revoke immediately if unauthorized usage appears.
+- Block the old credential at window close and verify.
+- Never treat "dual-key forever" as rotation.
 
-Khi credential bị lộ, **network containment** có thể giảm reachable attack surface, hỗ trợ khi issuer chưa revoke kịp. Tuy vậy, firewall không thay authentication và không nên mở rộng sự cố thành outage không cần thiết.
+## 26. Network-layer containment: curbing abuse paths without destroying evidence
 
-### 26.1. Một số biện pháp có điều kiện
+When credentials leak, **network containment** shrinks reachable attack surface while issuers revoke. Yet firewalls do not replace authentication, and containment must not trigger unnecessary outages.
 
-| Biện pháp | Khi hữu ích | Rủi ro/cần cân nhắc |
+### 26.1. Conditional network measures
+
+| Measure | When useful | Risks / considerations |
 |---|---|---|
-| Chặn compromised endpoint/device ở NAC/EDR | Thiết bị có dấu hiệu bị chiếm | Có thể làm mất forensic access hoặc business workload |
-| Hạn chế VPN account/tunnel | VPN credential bị lộ hoặc session lạ | Drop remote access hợp lệ |
-| Giới hạn nguồn tới admin ports | Key SSH/network admin bị lộ | Phải giữ break-glass path |
-| Egress deny tới domain ngoài quyền | App compromised có thể exfil | Không chặn cả DNS/telemetry thiết yếu |
-| Isolate Pod/namespace | Workload tiếp tục đọc secret mới | Dependencies, orchestration, lateral movement |
-| Restrict SaaS API by IP/tenant scope | Issuer revocation chậm | IP allowlist chưa đủ, NAT/proxy paths |
-| Disable external token endpoint temporarily | Issuer bị lạm dụng | Ảnh hưởng login/refresh toàn bộ users |
-| WAF/API gateway deny principal/key ID | Token vẫn còn valid trên backend khác | Cần kiểm tra tất cả bypass routes |
+| Block compromised endpoint/device at NAC/EDR | Device shows signs of compromise | Can sever forensic access or business workloads |
+| Restrict VPN account/tunnel | VPN credential leaked or anomalous session | Drops legitimate remote access |
+| Restrict sources to admin ports | SSH/network admin key leaked | Must preserve break-glass paths |
+| Egress deny to unauthorized domains | Compromised app may exfiltrate | Avoid cutting essential DNS/telemetry |
+| Isolate Pod/namespace | Workload keeps reading rotated secrets | Dependencies, orchestration, lateral movement |
+| Restrict SaaS API by IP/tenant scope | Slow issuer revocation | IP allowlists alone fail via NAT/proxies |
+| Temporarily disable external token endpoint | Issuer under active abuse | Breaks login/refresh for all users |
+| WAF/API gateway deny principal/key ID | Token still valid on alternate backends | Must check all bypass routes |
 
-### 26.2. Không thay quyền người dùng bằng IP allowlist
+### 26.2. Never substitute IP allowlists for user authorization
 
-Một token có scope admin chỉ cho dùng từ IP doanh nghiệp **vẫn có thể bị dùng từ môi trường mạng doanh nghiệp đã bị chiếm**, VPN session bị lạm dụng hoặc proxy trusted. IP allowlist là lớp bổ sung, không xác nhận user/workload identity.
+An admin-scoped token restricted to corporate IPs **can still be abused from a compromised corporate machine**, hijacked VPN session, or trusted proxy. IP allowlists are defense-in-depth, not proof of user/workload identity.
 
-### 26.3. Chặn trước hay rotate trước?
+### 26.3. Block first or rotate first?
 
-Nếu ongoing compromise, **chặn nguồn truy cập của attacker và revoke** có thể ưu tiên cao hơn service continuity. Nếu đang đổi shared BGP/AAA key với rủi ro chưa có lạm dụng và core connectivity nhạy cảm, có thể cần coordinated staged rotation. Quyết định phải dựa severity, approved change/incident owner và phương án khôi phục.
+During ongoing compromise, **blocking attacker access paths and revoking** often outweigh continuity. For shared BGP/AAA keys lacking abuse signs on sensitive core links, coordinated staged rotation may fit better. Weigh severity, approved change/incident ownership, and recovery plans.
 
-### 26.4. Phạm vi containment nhiều hop
+### 26.4. Multi-hop containment scope
 
-Một đường truy cập:
+Access chains span:
+
 - VPN user → bastion → management API → device → cloud resource.
 - Pod → service mesh → internal API → cloud IAM → object storage.
 - Laptop → Wi-Fi NAC → SaaS IdP → API.
 
-Chặn một hop chỉ có tác dụng nếu không có **alternate routes/credentials/delegation**. Kiểm tra VPC peering, PrivateLink, IPv6, hostNetwork, direct Internet, regional DR và admin break-glass paths.
+Blocking one hop fails if **alternate routes, credentials, or delegations** exist. Inspect VPC peering, PrivateLink, IPv6, `hostNetwork`, direct Internet, regional DR, and admin break-glass paths.
 
-## 27. Phát hiện dấu hiệu sử dụng credential bị lộ
+## 27. Detecting signs of compromised credential usage
 
-**Hunt** nên dựa trên danh tính và hành động, không chỉ IP. Đặc biệt khi token bị lộ qua proxy logs, attacker có thể dùng VPN/residential/proxy để trùng vùng địa lý với người dùng hợp lệ.
+**Hunting** must center on identities and actions, not just IPs. When tokens leak via proxy logs, attackers often route through VPNs/residential proxies matching legitimate user geographies.
 
-### 27.1. Dấu hiệu có thể theo dõi
+### 27.1. Signals to monitor
 
-| Tín hiệu | Nguồn thường có | Hạn chế |
+| Signal | Typical source | Limitations |
 |---|---|---|
-| Logins từ device mới hoặc session không quen | IdP/VPN | Geolocation/VPN NAT có thể gây sai |
-| Token used sau khi đã revoke | Auth server/resource server | Token cache/propagation hoặc replay attempts |
-| New token grants/refresh requests bất thường | OAuth issuer | Legitimate reauth/recovery flows |
-| API gọi resource ngoài baseline | API gateway/app audit | Job mới/role change hợp lệ |
-| Cloud role assumption/key create | Cloud IAM audit | Control-plane ingestion lag |
-| SSH success tới hosts lạ | Bastion/OS audit | Cần source identity và authorized maintenance |
-| Failed mTLS handshakes với old cert | Proxy/mesh/PKI | Có thể là app chưa rotate, không hẳn attacker |
-| VPN login và lateral access | VPN + firewall/NDR | Shared NAT, split-tunnel và partial logs |
-| Exfil-like outbound bytes | NetFlow/IPFIX/DLP | Backups/exports hợp lệ |
-| Secrets/role read bursts | Cloud/secret manager audit | Incident responders cũng có thể đọc |
-| Change in AAA/routing device config | TACACS+, network config audit | Firmware upgrade hoặc planned change |
-| Log/collector/defense disabled | Cloud/Kubernetes audit | Policy rollout cần verified owner |
+| Logins from new devices or unfamiliar sessions | IdP/VPN | Geolocation/VPN NAT false positives |
+| Token used post-revocation | Auth/resource servers | Token caching/propagation or replay attempts |
+| Abnormal token grants / refresh requests | OAuth issuer | Legitimate reauth/recovery flows |
+| API calls outside resource baseline | API gateway/app audits | Legitimate new jobs or role updates |
+| Cloud role assumption / key creation | Cloud IAM audits | Control-plane ingestion lag |
+| SSH successes to unfamiliar hosts | Bastion/OS audits | Needs source identity and authorized maintenance check |
+| Failed mTLS handshakes with old cert | Proxy/mesh/PKI | Could be un-rotated app rather than attacker |
+| VPN login followed by lateral access | VPN + firewall/NDR | Shared NAT, split tunnels, partial logs |
+| Exfil-like outbound byte spikes | NetFlow/IPFIX/DLP | Legitimate backups/exports |
+| Bursts of secret/role reads | Cloud/secret manager audits | Incident responders also read records |
+| Changes in AAA/routing device configs | TACACS+, network config audits | Firmware upgrades or planned changes |
+| Logs/collectors/defenses disabled | Cloud/Kubernetes audits | Policy rollouts need verified owners |
 
-### 27.2. Cách dựng dòng thời gian
+### 27.2. Constructing a timeline
 
 ~~~mermaid
 flowchart TD
@@ -939,42 +957,43 @@ flowchart TD
     META -.Correlate.-> T5
 ~~~
 
-Các bước có thể không xuất hiện/không theo thứ tự nếu logs thiếu hoặc credential đã bị sử dụng trước thời gian lộ được ghi nhận. Mỗi event cần **source, timestamp reliability, principal confidence và action**.
+Steps may be missing or out of order if logs have gaps or usage preceded recorded exposure. Every event needs **source, timestamp reliability, principal confidence, and action**.
 
-### 27.3. Session attribution: chú ý NAT và cloud intermediaries
+### 27.3. Session attribution: watch NAT and cloud intermediaries
 
-Một login từ public IP NAT gateway không chứng minh user cụ thể; một service principal cloud có thể được dùng bởi nhiều workloads. Cần ghép:
-- IdP principal và session ID/credential ID.
-- Device ID hoặc client certificate identity.
+A login from a public NAT gateway IP proves no single user; a cloud service principal can back many workloads. Join:
+
+- IdP principal and session/credential ID.
+- Device ID or client certificate identity.
 - VPN tunnel assignment logs.
-- NAT translation pre/post tuple + timestamp.
-- Pod UID/service account/caller workload.
-- Cloud trace/request ID và resource audit.
-- Region/account/tenant và API action details.
+- Time-anchored pre/post-NAT tuples.
+- Pod UID / service account / caller workload.
+- Cloud trace/request IDs and resource audits.
+- Region/account/tenant and API action details.
 
-### 27.4. Đừng để điều tra tạo lộ mới
+### 27.4. Never let investigations create new leaks
 
-Câu hỏi “token này có ở logs không?” cần được giải quyết bằng **secret scanner nội bộ đã được bảo vệ, fingerprints/metadata và authorized queries**. Một analyst dán full token vào SIEM search có thể tạo thêm bản sao trong query history, logs và ticket. Cần công cụ dành cho secrets an toàn.
+Answering "is this token in the logs?" requires **protected internal secret scanners, fingerprints/metadata, and authorized queries**. Pasting a full token into a SIEM search bar replicates it into query histories, logs, and tickets. Use secret-safe tooling.
 
-## 28. Detection engineering cho lộ credential và hậu thu hồi
+## 28. Detection engineering for credential exposure and post-revocation
 
-### 28.1. Nhóm detections hữu ích
+### 28.1. High-value detections
 
-1. Secret scanner phát hiện token pattern trong **outbound logs/CI artifacts** ở source hoặc ingestion stage với quyền phù hợp.
-2. Sensitive header logging detector cho Authorization, Cookie, Set-Cookie hoặc signed URLs.
-3. Secret manager audit: read volume/unique principals tăng khác baseline.
-4. IdP alert: new device, suspicious consent, MFA reset, refresh-token reuse.
-5. Cloud: CreateAccessKey, UpdateAssumeRolePolicy, role grants, unexpected secrets read theo platform.
-6. Network: SSH/VPN/AAA login ngoài approved source, management segments ngoài baseline.
-7. PKI: unexpected cert issuance, key export/sign operations, revocation gaps.
-8. Old-credential use after planned revoke cutoff.
-9. Telemetry absence: audit source/exporter suddenly stopped.
-10. Unauthorized changes to policy/log retention/flow exporter configuration.
+1. Secret scanners spotting token patterns in **outbound logs/CI artifacts** at source or ingestion with proper permissions.
+2. Sensitive header-logging detectors for `Authorization`, `Cookie`, `Set-Cookie`, or signed URLs.
+3. Secret manager audits: spike in read volume or unique principals vs baseline.
+4. IdP alerts: new devices, suspicious consents, MFA resets, refresh-token reuse.
+5. Cloud: `CreateAccessKey`, `UpdateAssumeRolePolicy`, role grants, unexpected secret reads per platform.
+6. Network: SSH/VPN/AAA logins outside approved sources or baseline management segments.
+7. PKI: unexpected cert issuance, key exports/signs, revocation gaps.
+8. Old-credential acceptance past planned revocation cutoff.
+9. Telemetry absence: audit source/exporter suddenly silent.
+10. Unauthorized edits to policy, log retention, or flow exporter configs.
 
-### 28.2. Pseudorule: old credential được dùng sau cutoff
+### 28.2. Pseudorule: old credential accepted post-cutoff
 
 ~~~yaml
-# Detection intent minh họa, KHÔNG phải SIEM rule của một vendor.
+# Illustrative detection intent, NOT a vendor-specific SIEM rule.
 rule_id: "old-credential-accepted-after-revocation"
 inputs:
   - issuer_audit
@@ -998,110 +1017,110 @@ privacy:
   never_index_raw_credential: true
 ~~~
 
-Một accepted event sau cutoff có thể là **stale verifier**, data delayed ingestion, clock skew hoặc key mapping sai; dù nguyên nhân nào cũng cần xử lý vì khả năng auth vẫn tồn tại. Không mặc định mọi event là attacker confirmed.
+An accepted event post-cutoff could stem from a **stale verifier**, delayed ingestion, clock skew, or key-mapping error; either way it demands action because auth still works. Never assume every hit is confirmed attacker activity.
 
 ### 28.3. Telemetry self-monitoring
 
-Nếu cloud audit, reverse proxy logs hoặc flow exports bị tắt trong incident, cảnh báo security dựa trên chúng có thể “xanh” giả tạo. Theo dõi **last event time, collector received/exported/dropped, ingestion lag, query completeness và audit config changes**.
+If cloud audits, reverse proxy logs, or flow exports go dark mid-incident, security dashboards stay falsely "green." Track **last event time, collector received/exported/dropped metrics, ingestion lag, query completeness, and audit config edits**.
 
 ### 28.4. Alert quality
 
-Alert nên hiển thị **credential reference không bí mật**, risk level, valid revocation state, owner, source confidence, impacted resource, timestamp và playbook. Không đưa full bearer token, private key hoặc hashed low-entropy password lên alert body.
+Alerts should display **non-secret credential references**, risk level, revocation state, owner, source confidence, impacted resource, timestamp, and playbook link. Keep full bearer tokens, private keys, and low-entropy password hashes out of alert bodies.
 
-## 29. Điều tra data exfiltration và hậu quả thực tế
+## 29. Investigating data exfiltration and real-world impact
 
-Một secret bị lộ có thể được dùng để **đọc dữ liệu**, nhưng không phải mọi access hoặc outbound byte đều là exfiltration.
+Exposed secrets enable **data reads**, yet not every read or outbound byte equals exfiltration.
 
-### 29.1. Ba cấp độ bằng chứng
+### 29.1. Three evidentiary tiers
 
-- **Potential access:** credential có quyền tới dữ liệu, còn hiệu lực, reachable.
-- **Observed access:** provider/application audit ghi nhận action đọc/ghi hoặc tải.
-- **Confirmed unauthorized disclosure:** chứng cứ cho thấy bên trái phép nhận/tiếp cận dữ liệu, có đối chiếu subject, resource, timestamp và authorization.
+- **Potential access:** credential holds permissions to data, remains valid, and is reachable.
+- **Observed access:** provider/app audits log read, write, or download actions.
+- **Confirmed unauthorized disclosure:** evidence proves an unauthorized party accessed/received data across subject, resource, timestamp, and authorization.
 
-Hồ sơ sự cố nên phân biệt các cấp độ để xử lý phù hợp và tránh khẳng định quá mức.
+Incident records must preserve these distinctions to guide accurate response without overclaiming.
 
-### 29.2. Nguồn dữ liệu giúp điều tra
+### 29.2. Investigative data sources
 
-| Nguồn | Đóng góp | Điểm mù |
+| Source | Contribution | Blind spots |
 |---|---|---|
-| Object storage audit | GET/LIST/PUT resource và caller | Có thể thiếu body/consent context |
-| Database audit | Queries/rows/export operations theo cấu hình | Không biết traffic ngoài network nếu thiếu mapping |
-| Proxy/DLP | Upload source, bytes, classification và policy | TLS visibility/privacy restrictions |
-| NetFlow/IPFIX/sFlow | Destination IP/port, bytes và timing | Không biết nội dung payload |
-| IdP/IAM logs | Principal/session/role/token use | App dùng shared service principal có thể không biết end-user |
-| Endpoint EDR | Process/file activities theo coverage | Không thấy remote SaaS server state |
-| Application audit | User/tenant/business actions | App audit có thể thiếu hoặc bị sửa |
-| DNS query logs | Domain associations và resolver paths | Domain query không chứng minh connection thành công |
+| Object storage audit | GET/LIST/PUT resource and caller | May lack body/consent context |
+| Database audit | Queries/rows/export operations per config | Misses off-network traffic without mapping |
+| Proxy/DLP | Upload source, bytes, classification, policy | TLS visibility and privacy limits |
+| NetFlow/IPFIX/sFlow | Destination IP/port, bytes, timing | No payload contents |
+| IdP/IAM logs | Principal/session/role/token usage | Shared service principals hide end-users |
+| Endpoint EDR | Process/file activity per coverage | Invisible to remote SaaS server state |
+| Application audit | User/tenant/business operations | App logs may lack detail or suffer tampering |
+| DNS query logs | Domain associations and resolver paths | DNS queries do not prove connection success |
 
-### 29.3. Không cộng bytes qua nhiều observation points
+### 29.3. Never sum bytes across multiple observation points
 
-Một transfer có thể đi qua Pod CNI, service mesh, firewall và WAN gateway; cộng tất cả NetFlow records làm tưởng nhiều lần dữ liệu đã ra ngoài. Cần **canonical network boundary**, NAT mapping và application/resource audit. Encrypted traffic khiến content DLP ở network middlebox có giới hạn.
+One transfer crosses Pod CNI, service mesh, firewall, and WAN gateway; summing every NetFlow record multiplies apparent exfiltration volume. Use a **canonical network boundary**, NAT mappings, and app/resource audits. Encryption limits content DLP at network middleboxes.
 
-### 29.4. Data classification và thông báo
+### 29.4. Data classification and notifications
 
-Nếu có dấu hiệu lộ dữ liệu nhạy cảm, phối hợp privacy/legal/compliance để đánh giá **phân loại dữ liệu, số đối tượng ảnh hưởng, trách nhiệm pháp lý, hợp đồng và yêu cầu thông báo**. Không tự đưa mốc thời gian hoặc ngưỡng thông báo luật định khi chưa xem jurisdiction/contract hiện hành.
+When sensitive data exposure is indicated, engage privacy/legal/compliance to evaluate **data classification, affected individuals, legal obligations, contracts, and notification requirements**. Never invent statutory timelines or thresholds without reviewing applicable jurisdictions and contracts.
 
-## 30. Xử lý nguồn lộ qua logs, traces, packet capture và giám sát
+## 30. Fixing leaks in logs, traces, packet captures, and monitoring
 
-**Chỉ thu hồi secret mà không sửa nguồn lộ sẽ làm secret mới tiếp tục xuất hiện trong telemetry.**
+**Revoking a secret without fixing the leak source simply leaks the replacement secret into telemetry.**
 
-### 30.1. Quy trình sửa nguồn
+### 30.1. Source-remediation workflow
 
-1. Xác định **điểm phát sinh bí mật**: app logger, proxy, WAF, tracer, debug/packet capture, CI, DNS metadata, crash dump.
-2. Thay logging format để **không chứa Authorization/Cookie/PSK/private key/raw URL query**, không chỉ che UI.
-3. Tắt temporary debug modes có nguy cơ theo incident authorization.
-4. Thực hiện redaction/tokenization ở source và pipeline ingest; không xuất full secret.
-5. Xem collector queues, raw indices, replicas, backups, exports, SaaS integrations.
-6. Giới hạn access ngay lập tức trong khi xử lý xóa/retention/legal hold.
-7. Rotate credential **sau khi nguồn lộ mới được ngăn hoặc đồng thời** nếu rủi ro khẩn.
-8. Test bằng **synthetic canary secrets**, không dùng credential thật.
-9. Kiểm tra alert về secret leak quay lại bình thường và data minimization.
-10. Ghi approved exception nếu một công cụ forensic phải lưu raw evidence tạm thời.
+1. Pinpoint **where the secret enters telemetry**: app loggers, proxies, WAFs, tracers, debug/PCAPs, CI, DNS metadata, crash dumps.
+2. Update logging formats to **strip `Authorization`/Cookie/PSK/private keys/raw URL queries**—never just mask UI views.
+3. Disable risky temporary debug modes under incident authority.
+4. Enforce redaction/tokenization at source and ingest pipelines; never emit full secrets.
+5. Audit collector queues, raw indices, replicas, backups, exports, and SaaS integrations.
+6. Restrict access immediately while handling deletion, retention, and legal holds.
+7. Rotate credentials **after stopping new leaks (or concurrently)** if urgency demands.
+8. Test with **synthetic canary secrets**, never real credentials.
+9. Verify secret-leak alerts drop to baseline and data minimization holds.
+10. Document approved exceptions if a forensic tool must retain raw evidence temporarily.
 
-### 30.2. Không log full token để tạo correlation ID
+### 30.2. Never log full tokens as correlation IDs
 
-Một token có thể phân biệt bằng **issuer-provided key ID, session reference hoặc keyed fingerprint trong secure pipeline**, không dùng full token làm label hay key. Plain hashing passwords/low-entropy secrets chưa chắc an toàn vì offline guessing. **Do not use secret itself as SQL/index key** khi có giải pháp metadata phù hợp.
+Identify tokens via **issuer-provided key IDs, session references, or keyed fingerprints inside secure pipelines**—never full tokens as labels or keys. Plain hashing of weak secrets/passwords fails against offline guessing. **Do not use the secret itself as a SQL/index key** when metadata alternatives exist.
 
-### 30.3. Tránh log injection và query amplification
+### 30.3. Prevent log injection and query amplification
 
-Một HTTP header hoặc URL do client kiểm soát có thể chứa newline/JSON-like content và làm bẩn structured logs; cần escaping và bounds. Token/secret patterns trong analytics có thể tạo cardinality explosion hoặc đánh chỉ mục dữ liệu nhạy cảm; giới hạn fields, length, retention và quyền query.
+Client-controlled HTTP headers or URLs can inject newlines/JSON into structured logs; enforce escaping and bounds. Token/secret strings in analytics cause cardinality explosions and index sensitive data; bound fields, lengths, retention, and query ACLs.
 
-### 30.4. Khi PCAP đã được xuất tới bên thứ ba
+### 30.4. When PCAPs were exported to a third party
 
-- Xác định đối tác/SaaS nhận raw file, regional storage, access/exports và retention.
-- Yêu cầu xóa/giới hạn quyền theo approved security/legal process.
-- Xem có bản sao trong case attachments, notebooks và backup.
-- Rotate credentials có trong PCAP, đánh giá historical misuse.
-- Không hứa “đã xóa toàn bộ” khi chưa có bằng chứng từ bên lưu trữ.
-- Lưu chứng cứ đã thông báo và kết quả xử lý của bên thứ ba.
+- Identify partner/SaaS recipients, regional storage, access/exports, and retention.
+- Request deletion/access restriction via approved security/legal channels.
+- Check copies inside case attachments, notebooks, and backups.
+- Rotate credentials contained in the PCAP and investigate historical misuse.
+- Never claim "all copies deleted" without written confirmation from the custodian.
+- Archive notices sent and third-party remediation confirmations.
 
-## 31. Phòng ngừa dài hạn: secrets lifecycle và zero trust
+## 31. Long-term prevention: secrets lifecycle and zero trust
 
-Một incident chỉ kết thúc bền vững khi giảm xác suất tái diễn và blast radius.
+An incident ends durably only when recurrence probability and blast radius shrink.
 
 ### 31.1. Secrets management
 
-- Secrets trong **managed secret store** có RBAC/IAM, encryption, audit và access approvals.
-- Short-lived/dynamic credentials và auto-rotation khi hợp đồng ứng dụng hỗ trợ.
-- **Per-service/per-environment identities**, không shared admin password/API key.
-- Principle of least privilege, scopes, audiences, resource/tenant separation.
-- Không hardcode secrets vào Git, container images, Helm values hoặc client bundles.
-- CI/CD secret scanning và log redaction ở source.
-- Software supply-chain controls và provenance của deployment.
-- Có credential inventory với owner, expiry, review dates và dependencies.
+- Store secrets in **managed secret stores** with RBAC/IAM, encryption, auditing, and access approvals.
+- Favor short-lived/dynamic credentials and automated rotation where apps support it.
+- Enforce **per-service/per-environment identities**—never shared admin passwords or API keys.
+- Apply least privilege, narrow scopes, audiences, and resource/tenant isolation.
+- Never hardcode secrets in Git, container images, Helm values, or client bundles.
+- Run CI/CD secret scanning and source-side log redaction.
+- Enforce software supply-chain controls and deployment provenance.
+- Maintain a credential inventory with owners, expiries, review dates, and dependencies.
 
 ### 31.2. Network architecture
 
-- Segment Dev/Prod/Mgmt và limit remote admin/network appliance access.
-- Restrict egress tới approved destinations, proxy/identity controls.
-- Use mTLS/SSH/TLS theo protocol, verified peer certificate; không dùng plaintext auth trên untrusted networks.
-- VPN/NAC với MFA/device posture và per-device credentials khi phù hợp.
-- Cloud private endpoints và IAM/resource policies có scope.
-- Audit/IDS/IPS/NDR placement đúng để thấy connection attempts và abuse, nhưng không capture mọi payload tùy tiện.
-- Independent monitoring cho secret store, IdP, issuer, network config, collector health.
-- DR/failover phải giữ nguyên identity, firewall và rotation controls.
+- Segment Dev/Prod/Mgmt and lock down remote admin/appliance management access.
+- Restrict egress to approved destinations via proxy/identity controls.
+- Enforce mTLS/SSH/TLS with verified peer certificates; eliminate plaintext auth on untrusted networks.
+- Pair VPN/NAC with MFA, device posture, and per-device credentials where feasible.
+- Scope cloud private endpoints and IAM/resource policies tightly.
+- Place audits/IDS/IPS/NDR to spot unauthorized connections and abuse without capturing arbitrary payloads.
+- Independently monitor secret stores, IdPs, issuers, network configs, and collector health.
+- Maintain identical identity, firewall, and rotation controls across DR/failover paths.
 
-### 31.3. Chu kỳ credential
+### 31.3. Credential lifecycle
 
 ~~~mermaid
 flowchart LR
@@ -1115,107 +1134,107 @@ flowchart LR
     VERIFY --> REQ
 ~~~
 
-### 31.4. Người dùng và đội vận hành
+### 31.4. Users and operations teams
 
-- Dạy người dùng **không gửi password/token** cho nhân viên hỗ trợ qua chat/email.
-- Khi nhận screenshot/log có token, thu hẹp scope và tạo incident reference.
-- Review quyền xem PCAP, access logs và telemetry dashboards.
-- Diễn tập response giữa IAM/SOC/PKI/Network/SRE, có owner cho mỗi bước.
-- Giảm default debug logging và secret exposure in exceptions.
-- Thử xử lý old-session invalidation định kỳ theo sản phẩm.
+- Train users **never to send passwords/tokens** to support over chat/email.
+- When receiving screenshots/logs exposing tokens, lock down access and open an incident reference.
+- Audit access permissions to PCAPs, access logs, and telemetry dashboards.
+- Drill cross-team responses across IAM/SOC/PKI/Network/SRE with clear per-step owners.
+- Trim default debug logging and exception secret dumps.
+- Periodically test old-session invalidation per product.
 
-## 32. Một kế hoạch triển khai thực tế theo giai đoạn
+## 32. Practical phased implementation plan
 
-### Giai đoạn 1 — Inventory
+### Phase 1 — Inventory
 
-1. Liệt kê credential types trong network/service workflows.
-2. Xác định storage owners, issuers, verifiers và expected lifetimes.
-3. Gắn criticality, scope, trust domain, tenant và production dependencies.
-4. Kiểm tra secret có trong telemetry/tickets/build artifacts không.
-5. Ghi các cơ chế revoke và session invalidation được hỗ trợ.
-6. Kiểm tra break-glass procedures và DR dependencies.
+1. Catalog credential types across network and service workflows.
+2. Map storage owners, issuers, verifiers, and expected lifetimes.
+3. Tag criticality, scope, trust domain, tenant, and production dependencies.
+4. Scan telemetry, tickets, and build artifacts for accidental secrets.
+5. Document supported revocation and session-invalidation mechanics.
+6. Verify break-glass workflows and DR dependencies.
 
-### Giai đoạn 2 — Bảo vệ trước sự cố
+### Phase 2 — Pre-incident hardening
 
-1. Bật redaction policies ở app/proxy/collector.
-2. Bật audited secret-manager access, issuer auth logs và cloud audit.
-3. Tạo alert cho exposure indicators và suspicious token use.
-4. Chuẩn hóa metadata key ID/fingerprint không chứa secret.
-5. Cấu hình least privilege và network segmentation.
-6. Duy trì test identities/secrets cho diễn tập mà không lộ credentials thật.
+1. Enable redaction policies across apps, proxies, and collectors.
+2. Enable audited secret-manager reads, issuer auth logs, and cloud audits.
+3. Build alerts for exposure indicators and anomalous token usage.
+4. Standardize non-secret key IDs/fingerprints.
+5. Enforce least privilege and network segmentation.
+6. Maintain synthetic test identities/secrets for drills without risking real credentials.
 
-### Giai đoạn 3 — Diễn tập incident
+### Phase 3 — Incident drills
 
-1. Dùng **synthetic credentials** trong lab.
-2. Giả lập một proxy log có header/token giả nhưng không cho network traffic thật đi ra.
-3. Kích hoạt alert/triage và bảo toàn evidence được redact.
-4. Thực hiện approved revocation trong lab issuer.
-5. Test new secret works, old secret rejected.
-6. Test sessions/revoke propagation và stale caches.
-7. Theo dõi application SLO, retries, failure messages.
-8. Review access controls trên SIEM/capture storage.
-9. Đánh giá khả năng truy vết timeline từ IdP/flow/app logs.
-10. Ghi gap/owner/deadline sau diễn tập.
+1. Use **synthetic credentials** in a lab.
+2. Simulate a proxy log exposing a dummy header/token without sending real traffic externally.
+3. Trigger alerts/triage and preserve redacted evidence.
+4. Run approved revocation in the lab issuer.
+5. Test new secret acceptance and old secret rejection.
+6. Test session/revocation propagation and stale caches.
+7. Monitor app SLOs, retries, and error responses.
+8. Audit access permissions on SIEM/capture storage.
+9. Evaluate timeline reconstruction across IdP/flow/app logs.
+10. Track gaps, owners, and deadlines post-drill.
 
-### Giai đoạn 4 — Production operations
+### Phase 4 — Production operations
 
-1. Thực hiện canary rotation cho một noncritical integration.
-2. Đo propagation/time-to-revoke và xác nhận failover verifiers.
-3. Gắn secret owner và alert nearing expiry.
-4. Giám sát old-key usage, unredacted log incidents, permission changes.
-5. Review runbooks mỗi khi thay IdP, cloud, CA, VPN appliance, mesh hoặc CNI.
-6. Kiểm tra region/cluster DR vẫn xử lý old credentials.
-7. Đảm bảo mọi exception có expiry và approval.
+1. Run a canary rotation on a non-critical integration.
+2. Measure propagation/time-to-revoke and check failover verifiers.
+3. Assign secret owners and nearing-expiry alerts.
+4. Monitor old-key usage, unredacted log incidents, and permission edits.
+5. Refresh runbooks whenever IdP, cloud, CA, VPN, mesh, or CNI changes.
+6. Verify DR regions/clusters also reject old credentials.
+7. Ensure every exception carries an owner and expiration.
 
-## 33. Thực hành đọc-only trong môi trường được cấp quyền
+## 33. Read-only practice in authorized environments
 
-Các lệnh chỉ giúp **xem metadata/trạng thái**, không thu hồi, không bật capture, không xuất credential và không đăng nhập thay người khác. Output như names, network topology, certificate subjects hay RBAC vẫn có thể nhạy cảm; chia sẻ chỉ sau khi phân loại/redaction.
+Commands below **inspect metadata/state only**—they do not revoke, start captures, dump credentials, or log in as others. Outputs like names, topology, cert subjects, or RBAC remain sensitive; share only after classification/redaction.
 
-### 33.1. Quan sát network routes và sessions của chính host lab
+### 33.1. Inspecting network routes and sessions on an authorized lab host
 
 ~~~bash
-# Chỉ chạy trên host/container lab được cấp quyền
+# Run only on an authorized lab host/container
 date -u
 ip -4 route show
 ip -6 route show
 ss -tun
 ~~~
 
-**ss -tun** hiển thị kết nối/sockets theo quyền người dùng; không tự suy session authentication. Nếu xem remote address sau NAT, cần mappings để xác định workload/user. Không dùng một socket ESTABLISHED làm bằng chứng credential còn được chấp nhận.
+**`ss -tun`** shows sockets per user privileges; never infer session authentication from socket state. Remote addresses behind NAT require mappings to identify workloads/users. Never treat an `ESTABLISHED` socket as proof a credential remains valid.
 
-### 33.2. Kubernetes: xem metadata, không đọc values
+### 33.2. Kubernetes: inspect metadata without reading values
 
 ~~~bash
-# Kiểm tra quyền của principal hiện tại, không đọc Secret
+# Check current principal permissions without reading Secrets
 kubectl auth can-i list secrets -n payments-lab
 kubectl auth can-i get secrets -n payments-lab
 
-# Chỉ hiển thị metadata; tên Secret cũng có thể nhạy cảm
+# Display metadata only; Secret names themselves may be sensitive
 kubectl get secrets -n payments-lab \
   -o custom-columns=NAME:.metadata.name,TYPE:.type,CREATED:.metadata.creationTimestamp
 
-# Đọc danh sách workload identities/tên Pods được phép xem
+# List authorized workload identities and Pod names
 kubectl get serviceaccounts -n payments-lab
 kubectl get pods -n payments-lab -o wide
 ~~~
 
-**Không chạy kubectl get secret -o yaml/json hoặc base64 decode** khi mục tiêu chỉ là inventory vì có thể tiết lộ values. Tên namespace trong ví dụ là giả định; dùng đúng scope đã được cấp quyền.
+**Never run `kubectl get secret -o yaml/json` or base64-decode** when only inventorying, as that leaks values. Namespace names are illustrative; stay inside your granted scope.
 
-### 33.3. Kiểm tra một public certificate offline
+### 33.3. Inspecting a public certificate offline
 
 ~~~bash
-# Tập tin chỉ chứa CERTIFICATE công khai, không phải key/private PKCS#12
+# File must contain ONLY the public CERTIFICATE, never private keys or PKCS#12 bundles
 openssl x509 -in approved-public-cert.pem \
   -noout -subject -issuer -serial -dates -ext subjectAltName
 ~~~
 
-Lệnh đọc metadata của public certificate file có sẵn. Không đọc private key vào terminal, không in password, không đưa public certificate metadata nhạy cảm lên public ticket nếu không cần.
+This reads metadata from an existing public certificate file. Never print private keys or passwords in terminals, and keep sensitive public certificate metadata out of open tickets unnecessarily.
 
-### 33.4. Xem tình trạng secret mà không biết giá trị
+### 33.4. Checking secret status without viewing values
 
-Ví dụ an toàn là đọc issuer dashboard theo **Key ID**, trạng thái “active/disabled”, scope, last-used timestamp và audit logs đã redacted. Nếu công cụ chỉ có API xuất raw secrets, không dùng API đó để phục vụ mục đích metadata; đề nghị product owner cấp một audit/status endpoint có kiểm soát.
+Safe practice reads issuer dashboards by **Key ID**, active/disabled status, scope, last-used timestamp, and redacted audits. If a tool only offers an API returning raw secrets, do not call it for metadata—request a controlled status/audit endpoint from the product owner.
 
-### 33.5. Phân tích logs bằng dữ liệu giả
+### 33.5. Analyzing logs with synthetic data
 
 ~~~json
 {
@@ -1232,553 +1251,554 @@ Ví dụ an toàn là đọc issuer dashboard theo **Key ID**, trạng thái “
 }
 ~~~
 
-Đây là **schema ví dụ**, không phải log native của một IdP. Các trường cần gắn provenance; result=denied có thể do auth, firewall hoặc app authorization ở những điểm khác nhau, vì vậy xác định decision layer.
+This is an **illustrative schema**, not a native IdP log. Every field requires provenance; `result=denied` may come from auth, firewall, or app authorization at different layers, so identify the exact decision point.
 
-## 34. Tiêu chí nghiệm thu kỹ thuật sau khôi phục
+## 34. Technical acceptance criteria after recovery
 
-Không đánh dấu “resolved” chỉ vì credential mới đã được phát hành. Cần xác minh:
+Do not mark "resolved" merely because a new credential was issued. Verify:
 
-1. **Exposure stopped:** nguồn ghi secret vào log/PCAP/ticket đã ngừng.
-2. **Old credential rejected:** các verifiers liên quan đã từ chối.
-3. **New credential accepted:** users/services hợp lệ đã phục hồi theo least privilege.
-4. **Sessions addressed:** sessions/refresh grants/long-lived network tunnels phù hợp policy.
-5. **Privilege integrity:** không có role/grant/key mới trái phép chưa xử lý.
-6. **Data impact assessed:** API/resource audit đã review theo window và gaps.
-7. **Telemetry complete:** auth/network/issuer logs không có silent loss nghiêm trọng.
-8. **Network controls effective:** Mgmt/Prod/egress access vẫn áp least privilege.
-9. **DR parity:** cluster/region/standby trust stores và identity policies đồng bộ.
-10. **Evidence protected:** raw artifacts được hạn chế, retention/review rõ.
-11. **Business availability:** SLO, error rates, retry storms, VPN/session health ổn.
-12. **Post-incident monitoring:** suspicious reuse/replay alerts hoạt động.
-13. **Third-party confirmation:** partners xác nhận revoke/cutover khi họ là verifier.
-14. **Outstanding uncertainties:** có owner và action plan, không bị giấu.
+1. **Exposure stopped:** logs/PCAPs/tickets no longer record secrets.
+2. **Old credential rejected:** relevant verifiers deny it.
+3. **New credential accepted:** valid users/services operate under least privilege.
+4. **Sessions addressed:** sessions, refresh grants, and long-lived tunnels match policy.
+5. **Privilege integrity:** no unexplained new roles, grants, or keys remain.
+6. **Data impact assessed:** API/resource audits reviewed across window and gaps.
+7. **Telemetry complete:** auth/network/issuer logs suffer no silent drops.
+8. **Network controls effective:** Mgmt/Prod/egress access enforces least privilege.
+9. **DR parity:** standby/regional trust stores and identity policies are synced.
+10. **Evidence protected:** raw artifacts restricted with clear retention/review.
+11. **Business availability:** SLOs, error rates, retry storms, and VPN/session health are stable.
+12. **Post-incident monitoring:** suspicious reuse/replay alerts active.
+13. **Third-party confirmation:** partners confirmed revocation/cutover where they verify.
+14. **Outstanding uncertainties:** owned and planned, never hidden.
 
-### 34.1. Bằng chứng tốt
+### 34.1. Strong closure evidence
 
-Một báo cáo nghiệm thu chứa:
-- Key ID/cert serial/reference (không chứa giá trị secret).
-- Issuer revocation status và timestamp.
+An acceptance report includes:
+
+- Key IDs / cert serials / references (no secret values).
+- Issuer revocation status and timestamps.
 - Verifier policy/config versions.
-- Test case IDs với positive/negative evidence.
-- Affected systems/clients count và rollback status.
-- Capture/log data classification và storage scope.
-- Incident commander phê duyệt close.
-- Follow-up tickets về thiếu sót mang tính hệ thống.
+- Test case IDs with positive/negative evidence.
+- Affected system/client counts and rollback status.
+- Capture/log data classifications and storage scope.
+- Incident commander closure sign-off.
+- Follow-up tickets for systemic gaps.
 
-### 34.2. Bằng chứng chưa đủ
+### 34.2. Insufficient evidence
 
-- “Đã reset password”: chưa biết session state.
-- “Đã đổi certificate”: chưa biết old cert bị từ chối.
-- “Không thấy login lạ”: logs có thể thiếu hoặc attacker dùng legitimate network.
-- “Firewall chặn IP ngoài”: token có thể dùng trong trusted network.
-- “Đã xóa dòng log”: raw copies có thể còn.
-- “Mọi client đều online”: có thể một legacy client vẫn dùng old key.
-- “Cloud key inactive”: temporary sessions/other keys có thể còn hoạt động.
+- "Password reset": session state remains unknown.
+- "Certificate swapped": old cert rejection unverified.
+- "No weird logins seen": logs could be missing or attacker used corporate networks.
+- "Firewall blocked external IPs": token could work inside trusted networks.
+- "Deleted the log line": raw copies may persist.
+- "All clients are online": a legacy batch client may still hold the old key.
+- "Cloud key inactive": temporary sessions or secondary keys may still live.
 
-**Kiểm tra hiệu quả thu hồi, không chỉ kiểm tra sự kiện quản trị đã diễn ra.**
+**Verify revocation effectiveness, not merely that an admin action ran.**
 
-## 35. Ma trận kiểm thử incident response khi credential bị lộ
+## 35. Test matrix for exposed-credential incident response
 
-Mọi trường hợp dưới đây là **kế hoạch test**, không phải kết quả đã được thực thi. Phải sử dụng **lab identities, synthetic secrets và tài sản được cấp quyền**, không cố tình làm lộ secrets production để thử cảnh báo. Với case ảnh hưởng routing/VPN/AAA/CA, triển khai trong **lab hoặc approved change window** để tránh gây gián đoạn dịch vụ thật.
+All cases below are **test plans**, not executed results. Use **lab identities, synthetic secrets, and authorized assets**—never expose real production secrets to test alerts. Cases touching routing/VPN/AAA/CAs belong in a **lab or approved change window** to protect production availability.
 
-Mỗi test cần ghi: **ID, owner, môi trường, secret type/reference (không phải value), issuer/verifier, source/scope, policy version, expected result, actual result, timestamp UTC, status PASS/FAIL/BLOCKED/NOT_RUN, evidence đã redacted và rollback**.
+Every test must record: **ID, owner, environment, secret type/reference (no value), issuer/verifier, source/scope, policy version, expected result, actual result, UTC timestamp, PASS/FAIL/BLOCKED/NOT_RUN status, redacted evidence, and rollback**.
 
-| ID | Tình huống | Kỳ vọng | Bằng chứng |
+| ID | Scenario | Expected | Evidence |
 |---|---|---|---|
-| C01 | Chỉ thấy public TLS certificate trong PCAP | Không gắn nhãn private-key leak | Certificate/public-key metadata |
-| C02 | Synthetic bearer token bị ghi trong HTTP lab log | Phát hiện exposure và tạo incident | Redacted alert + log rule |
-| C03 | TLS capture không có decryption | Không tự tuyên bố nhìn thấy Authorization | PCAP/TLS details |
-| C04 | Reverse proxy debug ghi raw Cookie header | Log pipeline được sửa tại nguồn | Before/after synthetic test |
-| C05 | Secret xuất hiện trong SIEM index và backup | Có inventory bản sao/retention | Data lineage/audit |
-| C06 | Dashboard log bị mở rộng RBAC | Phát hiện access exposure và thu hẹp quyền | ACL diff + access logs |
-| C07 | Một token read-only bị lộ | Blast radius đúng scopes/resources | Issuer resource scope |
-| C08 | Admin credential còn hiệu lực và nghi dùng trái phép | Containment/revoke ưu tiên | IC decision + issuer audit |
-| C09 | Service API key cần staged rotation | New works trước old revoke theo risk decision | Provider + app metrics |
-| C10 | Old key còn accepted tại một region | Fail, cần xử lý stale verifier | Per-region negative checks |
-| C11 | Password reset nhưng session cookie còn hoạt động | Phát hiện độc lập session invalidation | IdP/app session audits |
-| C12 | Refresh token family bị nghi lộ | Family/grant được xử lý | Issuer revoke result |
-| C13 | JWT stateless còn valid sau admin revoke | Có compensating control hoặc risk plan | Verifier decision |
-| C14 | Token có audience không đúng resource | Resource server từ chối | API auth logs |
-| C15 | Sender-constrained token không có proof key | Kẻ giữ token trần không tự được truy cập | Lab token binding test |
-| C16 | Session logout nhiều nodes | Mọi session stores được xử lý | Multi-node audit |
-| C17 | Webhook HMAC secret thay đổi | New signatures pass; old signatures reject | Signed test events |
-| C18 | SSH user private key lộ | Old login permission revoked ở all hosts | Bastion/authorized keys audit |
-| C19 | SSH host private key lộ | Host trust remediation/known-hosts plan | Client trust test |
-| C20 | SSH user-CA signing key lộ | Escalate CA trust incident, không chỉ rotate một user | PKI rollout evidence |
-| C21 | Leaf TLS server key bị lộ | New key/cert works, old chain handling đúng | TLS verifiers/PKI audit |
-| C22 | One client vẫn chấp nhận revoked certificate | Phát hiện CRL/OCSP/trust limitations | Client behavior test |
-| C23 | Intermediate CA private key bị lộ trong giả lập | PKI emergency workflow có owner/rollout | CA recovery tabletop |
-| C24 | mTLS client key lộ | Old client cert/identity bị deny | Destination auth decisions |
-| C25 | KMS key không exportable nhưng caller permission bị lộ | Chặn signing/decrypt API unauthorized | KMS IAM/audit |
-| C26 | IPsec PSK rotation hai sites | Old-auth reject, tunnel new-auth stable | IKE/tunnel logs |
-| C27 | WireGuard peer key rotation | Peer mapping cập nhật, old key không còn | Peer config/handshake audit |
-| C28 | VPN user reset nhưng tunnel còn sống | Active tunnel/session được xử lý theo policy | VPN session state |
-| C29 | Wi-Fi shared PSK rotation lab | Old PSK denied, managed clients hoạt động | WLAN controller logs |
-| C30 | EAP-TLS device certificate revoked | Device ngoài quyền không còn NAC access | RADIUS/NAC logs |
-| C31 | RADIUS shared secret thay hai đầu | Auth ổn, old shared secret không dùng nữa | RADIUS/NAD logs |
-| C32 | TACACS+ device-to-server secret rotate | Admin audit continuity, access recovery | AAA config and tests |
-| C33 | SNMPv2c write community bị lộ | Community revoked, manager update | SNMP ACL/config audit |
-| C34 | SNMPv3 authPriv key change | Manager tiếp tục monitor, old key disabled | Read-only SNMP status |
-| C35 | BGP routing auth key rotation | Adjacency ổn, old key removed | BGP neighbor health |
-| C36 | Break-glass password rotation | New emergency access tested, old removed | Approved break-glass record |
-| C37 | Cloud long-lived key revoke | Key disabled, no unexpected use | Cloud IAM audit |
-| C38 | STS temporary sessions sau key disable | Không suy automatic revocation; kiểm soát theo provider | Temporary session test |
-| C39 | Compromised principal đọc nhiều secrets | Phát hiện downstream credential blast radius | Secret manager audit |
-| C40 | Kubernetes Secret env var đổi | Pod dùng new value sau approved rollout | Deployment/test events |
-| C41 | Projected SA token/legacy token case | Expiry/audience/binding evaluated correctly | API server auth logs |
-| C42 | Mesh cert được rotate ở hai clusters | Trust/policy parity; old identity denied | mTLS/authz metrics |
-| C43 | Cloud private endpoint vẫn cho old principal | Resource IAM được xử lý, không chỉ Internet firewall | Endpoint audit |
-| C44 | Proxy egress chặn unauthorized use | Không coi IP policy thay token revocation | Proxy + issuer logs |
-| C45 | Synthetic bulk export qua approved domain | DLP/app audit hỗ trợ đánh giá đúng | Test data classification |
-| C46 | Secret scanner phát hiện log sample giả | Báo mà không in raw token | Scanner synthetic run |
-| C47 | Proxy/header redaction deployed | New logs không chứa token | Lab synthetic ingestion |
-| C48 | SIEM old copies còn trong backup | Có access restriction và retention/legal plan | Artifact inventory |
-| C49 | Collector bị tắt giữa incident | Telemetry absence alert | Collector liveness metrics |
-| C50 | UTC clock lệch giữa VPN, IdP và firewall | Timeline ghi uncertainty/normalize | Clock sync diagnostics |
-| C51 | DR region standby verifier stale | Negative tests trong failover | DR acceptance evidence |
-| C52 | Vendor partner revoke delayed | Có owner/ETA/compensating controls | Partner acknowledgment |
-| C53 | RBAC cho phép reader xem toàn PCAP | Least privilege và query audit | Storage ACL review |
-| C54 | Một IP dùng chung nhiều principals qua NAT | Không quy kết actor sai | Session + NAT mapping |
-| C55 | Rotation gây 401 spike cho legitimate clients | Availability rollback/consumer inventory | App SLO, access logs |
-| C56 | Incident closure request | Chỉ close khi old denied, new works, logs safe | Closure checklist + IC approval |
+| C01 | Only public TLS cert seen in PCAP | Not flagged as private-key leak | Certificate/public-key metadata |
+| C02 | Synthetic bearer token logged in HTTP lab log | Exposure detected and incident opened | Redacted alert + log rule |
+| C03 | TLS capture without decryption | Never claims `Authorization` visibility | PCAP/TLS details |
+| C04 | Reverse proxy debug logs raw Cookie header | Log pipeline fixed at source | Before/after synthetic test |
+| C05 | Secret lands in SIEM index and backups | Copy/retention inventory built | Data lineage/audit |
+| C06 | Log dashboard RBAC overly broad | Access exposure caught and tightened | ACL diff + access logs |
+| C07 | Read-only token exposed | Blast radius matches exact scopes/resources | Issuer resource scope |
+| C08 | Active admin credential with suspected abuse | Containment/revocation prioritized | IC decision + issuer audit |
+| C09 | Service API key needs staged rotation | New works before old revoked per risk decision | Provider + app metrics |
+| C10 | Old key still accepted in one region | Fails; stale verifier remediated | Per-region negative checks |
+| C11 | Password reset yet session cookie survives | Independent session invalidation verified | IdP/app session audits |
+| C12 | Refresh token family suspected exposed | Entire family/grant handled | Issuer revoke result |
+| C13 | Stateless JWT remains valid post-admin-revoke | Compensating control or risk plan active | Verifier decision |
+| C14 | Token has mismatched resource audience | Resource server rejects it | API auth logs |
+| C15 | Sender-constrained token without proof key | Bare-token holder denied access | Lab token binding test |
+| C16 | Multi-node session logout | All session stores cleared | Multi-node audit |
+| C17 | Webhook HMAC secret rotated | New signatures pass; old rejected | Signed test events |
+| C18 | SSH user private key exposed | Old login right stripped across all hosts | Bastion/authorized_keys audit |
+| C19 | SSH host private key exposed | Host trust / `known_hosts` remediation plan | Client trust test |
+| C20 | SSH user-CA signing key exposed | Escalates as CA trust incident, not single user | PKI rollout evidence |
+| C21 | Leaf TLS server key exposed | New key/cert works; old chain handled cleanly | TLS verifiers/PKI audit |
+| C22 | One client still trusts revoked cert | CRL/OCSP/trust limits caught | Client behavior test |
+| C23 | Simulated intermediate CA private key leak | Owned PKI emergency rollout workflow | CA recovery tabletop |
+| C24 | mTLS client key exposed | Old client cert/identity denied | Destination auth decisions |
+| C25 | Non-exportable KMS key with leaked caller perm | Unauthorized sign/decrypt API blocked | KMS IAM/audit |
+| C26 | Dual-site IPsec PSK rotation | Old auth rejected; new tunnel stable | IKE/tunnel logs |
+| C27 | WireGuard peer key rotation | Peer mapping updated; old key purged | Peer config/handshake audit |
+| C28 | VPN user reset while tunnel survives | Active tunnel/session handled per policy | VPN session state |
+| C29 | Lab Wi-Fi shared PSK rotation | Old PSK denied; managed clients stay up | WLAN controller logs |
+| C30 | EAP-TLS device cert revoked | Unauthorized device loses NAC access | RADIUS/NAC logs |
+| C31 | Two-ended RADIUS shared secret update | Auth stable; old secret retired | RADIUS/NAD logs |
+| C32 | TACACS+ device-to-server secret rotated | Admin audit continuous; access intact | AAA config and tests |
+| C33 | SNMPv2c write community exposed | Community revoked; manager updated | SNMP ACL/config audit |
+| C34 | SNMPv3 authPriv key rotation | Manager keeps polling; old key disabled | Read-only SNMP status |
+| C35 | BGP routing auth key rollover | Adjacency stable; old key removed | BGP neighbor health |
+| C36 | Break-glass password rotation | New emergency login tested; old removed | Approved break-glass record |
+| C37 | Cloud long-lived key revoked | Key disabled; zero unexpected usage | Cloud IAM audit |
+| C38 | Temporary STS sessions post-key-disable | No blind revocation claim; controlled per provider | Temporary session test |
+| C39 | Compromised principal read multiple secrets | Downstream credential blast radius mapped | Secret manager audit |
+| C40 | Kubernetes Secret env var updated | Pods pick up new value via approved rollout | Deployment/test events |
+| C41 | Projected SA token vs legacy token | Expiry/audience/binding checked properly | API server auth logs |
+| C42 | Mesh certs rotated across two clusters | Trust/policy parity; old identity denied | mTLS/authz metrics |
+| C43 | Cloud private endpoint still admits old principal | Resource IAM fixed, not just Internet firewall | Endpoint audit |
+| C44 | Proxy egress blocks unauthorized use | IP policy never mistaken for token revocation | Proxy + issuer logs |
+| C45 | Synthetic bulk export to approved domain | DLP/app audits support accurate review | Test data classification |
+| C46 | Secret scanner catches synthetic log sample | Alerts without printing raw token | Scanner synthetic run |
+| C47 | Proxy/header redaction deployed | New logs contain zero tokens | Lab synthetic ingestion |
+| C48 | Old SIEM copies persist in backups | Access controls and retention/legal plan set | Artifact inventory |
+| C49 | Collector disabled mid-incident | Telemetry absence alert fires | Collector liveness metrics |
+| C50 | UTC clock skew across VPN, IdP, firewall | Timeline records uncertainty/normalizes | Clock sync diagnostics |
+| C51 | DR region standby verifier stale | Negative tests during failover catch it | DR acceptance evidence |
+| C52 | Partner vendor revocation delayed | Owner/ETA/compensating controls active | Partner acknowledgement |
+| C53 | RBAC lets readers view full PCAPs | Least privilege and query audit enforced | Storage ACL review |
+| C54 | One NAT IP shared across principals | No false single-actor attribution | Session + NAT mapping |
+| C55 | Rotation triggers 401 spike for valid clients | Rollback/consumer inventory ready | App SLO, access logs |
+| C56 | Incident closure request | Closes only when old denied, new works, logs safe | Closure checklist + IC approval |
 
-### 35.1. Vì sao cần cả positive và negative tests?
+### 35.1. Why both positive and negative tests?
 
-- **Positive test:** credential mới và luồng nghiệp vụ hợp lệ hoạt động.
-- **Negative test:** credential cũ hoặc identity trái quyền bị từ chối.
-- **Authorization test:** scope/resource ngoài quyền vẫn không được truy cập.
-- **Security pipeline test:** log/tracing/DLP không ghi secret mới.
-- **Availability test:** HA, VPN, AAA, network routes, application SLO không giảm bất thường.
-- **Audit test:** issuer/verifier/network logs cung cấp bằng chứng đầy đủ và UTC timestamps.
+- **Positive test:** new credentials and legitimate business flows work.
+- **Negative test:** old credentials and unauthorized identities are rejected.
+- **Authorization test:** out-of-scope resources/tenants stay inaccessible.
+- **Security pipeline test:** logs/traces/DLP no longer capture the new secret.
+- **Availability test:** HA, VPN, AAA, routing, and app SLOs stay healthy.
+- **Audit test:** issuer/verifier/network logs supply complete UTC-stamped proof.
 
-Một service trả 200 sau thay key **không chứng minh key cũ đã bị revoke**. Một old-key test 401 ở một gateway **không chứng minh toàn bộ các verifiers khác cũng đã từ chối**.
+A service returning 200 after a key swap **does not prove the old key was revoked**. An old-key 401 at one gateway **does not prove all sibling verifiers reject it**.
 
-### 35.2. Trường hợp không được làm trên production ngoài phê duyệt
+### 35.2. Actions forbidden on production without explicit approval
 
-- Cố tình làm lộ token thật cho một đối tác.
-- Thử đăng nhập bằng leaked admin credential từ máy không thuộc scope.
-- Tắt toàn bộ VPN/AAA/PKI signing infrastructure.
-- Thử exploit SSRF để lấy cloud metadata real credentials.
-- Phát tán raw PCAP hay private key để “nhờ xác minh”.
-- Tạo tải quét mạng hoặc DDoS nhằm kiểm tra containment.
+- Intentionally leaking a real token to a partner.
+- Testing login with a leaked admin credential from an out-of-scope host.
+- Disabling all VPN/AAA/PKI signing infrastructure.
+- Exploiting SSRF to fetch real cloud metadata credentials.
+- Sharing raw PCAPs or private keys externally to "ask for verification."
+- Launching network scans or DDoS floods to test containment.
 
-**Không có điều kiện lab an toàn thì đánh dấu NOT_RUN hoặc BLOCKED; không bịa kết quả PASS.**
+**Without safe lab conditions, mark `NOT_RUN` or `BLOCKED`—never fabricate `PASS`.**
 
-## 36. Mười tám tình huống phân tích và đáp án gợi ý
+## 36. Eighteen analytical scenarios and guided answers
 
-### Tình huống A — Mật khẩu trong HTTP Basic Auth nội bộ
+### Scenario A — Password inside internal HTTP Basic Auth
 
-Một legacy admin portal dùng HTTP Basic qua VLAN nội bộ. Một PCAP thuộc quyền chứa username/password nguyên văn.
+A legacy admin portal uses HTTP Basic over an internal VLAN. An authorized PCAP captures plaintext username/password.
 
-**Phân tích:** đây là plaintext exposure trong phạm vi packet path, không mặc định attacker đã lấy. Cần stop plaintext auth hoặc chuyển HTTPS đúng TLS, reset password, revoke related sessions, xem sensor/PCAP access và quản trị đường truy cập management.
+**Analysis:** this is plaintext exposure along the packet path, not proof an attacker stole it. Stop plaintext auth or migrate to validated HTTPS, reset the password, revoke related sessions, audit sensor/PCAP viewers, and restrict management network access.
 
-### Tình huống B — Token nằm trong reverse proxy debug log
+### Scenario B — Token in reverse proxy debug logs
 
-Một ingress proxy ghi Authorization: Bearer vào raw access log sau bật debug. SIEM export logs sang bên thứ ba.
+An ingress proxy logs `Authorization: Bearer` into raw access logs after debug was enabled. SIEM forwards logs to a third party.
 
-**Phân tích:** xử lý source logging, restrict raw indices/exports, đánh giá third-party access, rotate token và invalidate sessions liên quan. Chỉ ẩn token trong dashboard không đủ.
+**Analysis:** fix logging at source, lock down raw indices/exports, evaluate third-party access, rotate the token, and invalidate related sessions. Masking the dashboard UI alone is insufficient.
 
-### Tình huống C — Thấy public certificate, báo lộ private key
+### Scenario C — Public certificate seen, private-key leak reported
 
-Analyst thấy TLS certificate chain trong packet capture và báo rằng server private key bị đánh cắp.
+An analyst sees a TLS certificate chain in a PCAP and reports the server private key was stolen.
 
-**Phân tích:** public certificate thường được phân phối công khai. Private key không truyền trong TLS handshake thông thường; cần evidence key file/API permissions compromise trước khi khẳng định key leak.
+**Analysis:** public certificates are meant for public distribution. Private keys do not traverse standard TLS handshakes; look for key-file, config, memory, or API permission compromise before claiming a key leak.
 
-### Tình huống D — Đổi password nhưng web session vẫn hoạt động
+### Scenario D — Password changed yet web session stays live
 
-Một user bị lộ password; IdP reset thành công, nhưng application session cookie cũ vẫn được chấp nhận.
+A user's password leaks; IdP resets it successfully, yet old application session cookies remain accepted.
 
-**Phân tích:** password và session lifecycle độc lập tùy sản phẩm. Cần invalidate session stores, refresh tokens, remembered devices và review sign-in history.
+**Analysis:** password and session lifecycles are often independent. Invalidate server-side session stores, refresh tokens, and remembered devices, and inspect sign-in history.
 
-### Tình huống E — JWT access token vẫn hợp lệ sau revoke
+### Scenario E — JWT access token stays valid post-revocation
 
-Resource server tự xác minh JWS signature và chỉ kiểm exp, không gọi IdP introspection.
+A resource server verifies JWS signatures locally and checks `exp` without calling IdP introspection.
 
-**Phân tích:** token có thể còn được chấp nhận tới expiry hoặc khi verifier áp denylist/version/policy. Cần compensating controls và đánh giá propagation, không mặc định admin revoke làm mọi JWT vô hiệu tức thì.
+**Analysis:** tokens remain usable until `exp` unless verifiers enforce denylists/token versions/policies. Apply compensating controls and verify propagation rather than assuming admin revocation kills stateless JWTs immediately.
 
-### Tình huống F — Refresh token được lưu trong trace attributes
+### Scenario F — Refresh token saved inside trace attributes
 
-Tracing SDK ghi refresh token vào span; source logs đã redact nhưng tracing backend còn bản sao.
+A tracing SDK logs refresh tokens into spans; source logs were scrubbed, yet the tracing backend retains copies.
 
-**Phân tích:** revoke refresh family/grant, xem access tokens đã phát hành, restrict trace storage, dọn replication/retention và test SDK không ghi secret mới.
+**Analysis:** revoke the refresh token family/grant, inspect issued access tokens, lock down trace storage, purge replicas/retention per policy, and test that the SDK no longer emits secrets.
 
-### Tình huống G — API key cũ vẫn dùng từ một batch worker
+### Scenario G — Old API key still used by a batch worker
 
-Các pods chính đã chuyển new key, nhưng cron job chạy một lần mỗi đêm vẫn dùng key cũ.
+Main pods switched to the new key, yet a nightly cron job still uses the old key.
 
-**Phân tích:** inventory cần gồm batch/CI/scheduled tasks. Nếu key đang bị lộ và rủi ro cao, không giữ key cũ qua nhiều ngày chỉ để chờ job; có giải pháp canary/change có owner.
+**Analysis:** inventories must include batch/CI/scheduled jobs. If exposure risk is high, do not leave the old key alive for days waiting on a cron job; execute an owned canary/emergency cutover.
 
-### Tình huống H — Private SSH key trong artifact build
+### Scenario H — SSH private key in a build artifact
 
-CI artifact chứa private key dùng để SSH vào nhiều application servers.
+A CI artifact embeds a private key granting SSH access to multiple application servers.
 
-**Phân tích:** revoke authorization trên tất cả targets, rotate key pair, xem artifact downloads và bastion/sudo actions, review agent forwarding và credentials downstream. Xóa artifact không tự thu hồi key.
+**Analysis:** remove authorized public keys across all targets, rotate the key pair, audit artifact downloads and bastion/`sudo` logs, and check agent forwarding and downstream credentials. Deleting the build artifact does not revoke the key.
 
-### Tình huống I — VPN PSK chung giữa nhiều sites
+### Scenario I — VPN PSK shared across multiple sites
 
-Một file cấu hình VPN bị public trong ticket. IPsec PSK được chia sẻ giữa bốn peers.
+A VPN config is accidentally exposed in a ticket. Its IPsec PSK is shared by four peers.
 
-**Phân tích:** phải phối hợp rotation hai đầu, đánh giá session/rekey/HA và review network reachability. Không làm rớt core WAN thiếu approved change, nhưng không trì hoãn vô thời hạn.
+**Analysis:** coordinate rotation at both ends across peers, accounting for sessions/rekeys/HA and network reachability. Avoid breaking core WAN without approved changes, yet do not postpone indefinitely.
 
-### Tình huống J — RADIUS shared secret bị nhầm là user password
+### Scenario J — RADIUS shared secret mistaken for a user password
 
-NAC logs chứa secret giữa switch và RADIUS server; đội support reset mật khẩu người dùng.
+NAC logs expose the shared secret between switch and RADIUS server; support resets end-user passwords.
 
-**Phân tích:** đây là shared secret ở protocol/device relationship; cần thay trên NAD và RADIUS server, rà soát AAA trust, không chỉ reset user passwords.
+**Analysis:** this is a device-to-AAA protocol shared secret; rotate it on both NADs and RADIUS servers and review AAA trust rather than resetting only user passwords.
 
-### Tình huống K — Wi-Fi PSK đã đổi nhưng thiết bị cũ vẫn nối
+### Scenario K — Wi-Fi PSK changed yet old devices remain connected
 
-AP đã dùng PSK mới nhưng một số client vẫn duy trì association trong thời gian chuyển.
+APs adopt the new PSK while several clients stay associated during cutover.
 
-**Phân tích:** đánh giá phiên hiện có, reauthentication timers, controller disconnect capabilities và policy. Test old PSK bị từ chối cho new authentication, không chỉ xem SSID online.
+**Analysis:** check active associations, reauth timers, controller disconnect tools, and policies. Test that the old PSK fails new authentications rather than merely checking the SSID is up.
 
-### Tình huống L — Cloud key bị xóa nhưng STS sessions còn sống
+### Scenario L — Cloud key deleted yet STS sessions persist
 
-Owner xóa long-lived access key, audit vẫn thấy temporary credential do session trước đó tạo.
+An owner deletes a long-lived access key, yet audits show temporary credentials minted earlier still calling APIs.
 
-**Phân tích:** session semantics tùy cloud provider. Review issuer/resource policy, session duration, session invalidation options và monitor API actions. Không suy “parent key deleted = tất cả sessions chấm dứt”.
+**Analysis:** session lifecycles depend on the cloud provider. Audit issuer/resource policies, session durations, and provider session-invalidation controls—never assume "parent key deleted = all child sessions dead."
 
-### Tình huống M — Kubernetes Secret thay nhưng Pod vẫn dùng giá trị cũ
+### Scenario M — Kubernetes Secret updated yet Pods keep old value
 
-Secret manager đã thay key; container nhận secret qua environment variable chưa restart và đang lỗi 401.
+Secret manager updated the key; containers reading it via environment variables haven't restarted and fail with 401.
 
-**Phân tích:** env vars không tự đổi theo Secret update trong process đang chạy. Rollout Pod/consumer được phê duyệt, kiểm tra old-key revoke và sửa source secret nếu có GitOps/ExternalSecret replication.
+**Analysis:** env vars do not live-reload inside running processes. Execute an approved Pod/consumer rollout, verify old-key revocation, and fix GitOps/ExternalSecrets sync if needed.
 
-### Tình huống N — Mesh cert rotate nhưng cluster DR vẫn tin CA cũ
+### Scenario N — Mesh certs rotated yet DR cluster trusts old CA
 
-Primary region dùng CA/trust bundle mới; DR cluster chưa update, một số old client identities còn được trust.
+Primary region uses the new CA/trust bundle; DR cluster lags behind, still accepting old client identities.
 
-**Phân tích:** kiểm tra trust bundles/CA issuer ở mọi region, xDS/SDS config propagation, mTLS authz and explicit negative tests. Không hạ mTLS STRICT để chữa lỗi trust.
+**Analysis:** audit trust bundles/CA issuers in every region, xDS/SDS propagation, mTLS authZ, and negative tests. Never downgrade mTLS `STRICT` to mask trust errors.
 
-### Tình huống O — Leaf cert hết hạn nhưng “compromise” được báo quá mức
+### Scenario O — Expired leaf cert over-reported as "compromise"
 
-Monitoring thấy server certificate NotAfter đã qua; không có evidence private key từng bị đọc/export.
+Monitoring flags an expired server cert (`NotAfter` passed) with zero signs of private-key exposure.
 
-**Phân tích:** có **certificate expiration outage** hoặc misconfiguration, khác **private-key disclosure**. Cần renew/redeploy và xác minh, nhưng không tự công bố key compromise.
+**Analysis:** this is a **certificate expiration outage** or misconfiguration, distinct from **private-key disclosure**. Renew/redeploy and verify, without falsely declaring key compromise.
 
-### Tình huống P — SaaS upload qua approved domain bị nghi exfil
+### Scenario P — SaaS upload to approved domain suspected of exfil
 
-Một workload dùng exposed API key upload dữ liệu lớn tới cloud storage domain nằm trong allowlist.
+A workload uses an exposed API key to upload large volumes to an allowlisted cloud storage domain.
 
-**Phân tích:** flow bytes là tín hiệu, chưa biết payload/data class. Cần resource IAM, object access, application audit, DLP và identity events; allowed domain không chứng minh hành vi hợp lệ.
+**Analysis:** flow bytes are a signal, not payload/classification proof. Inspect resource IAM, object reads, app audits, DLP, and identity logs; allowlisted domains do not prove legitimate intent.
 
-### Tình huống Q — SIEM không thấy logins lạ sau sự cố
+### Scenario Q — SIEM shows zero suspicious logins post-incident
 
-Cloud audit ingestion đã ngừng 45 phút trước first exposure, nhưng dashboard nói “no suspicious activity”.
+Cloud audit ingestion stopped 45 minutes before first exposure, leaving the dashboard reading "no suspicious activity."
 
-**Phân tích:** thiếu telemetry không là absence of attack. Ghi audit gap, dùng nguồn độc lập, quyết định containment theo quyền/rủi ro và khắc phục monitoring.
+**Analysis:** missing telemetry is not absence of attack. Document the audit gap, rely on independent sources, contain proportionally to privilege/risk, and restore monitoring.
 
-### Tình huống R — Credential mới bị lộ lại ngay sau rotation
+### Scenario R — Replacement credential immediately leaks again
 
-Developer sửa API key nhưng proxy vẫn log toàn bộ Authorization header và collector gửi ra dashboard chung.
+A developer swaps the API key, yet the reverse proxy still logs full `Authorization` headers to a shared dashboard.
 
-**Phân tích:** nguyên nhân phát sinh chưa được xử lý. Ngăn log leak tại source, restrict stored copies, rotate lại sau khi fix, test synthetic secret và thêm regression guardrail.
+**Analysis:** the root leak mechanism stayed open. Stop source log emission, restrict stored copies, rotate again post-fix, test with a synthetic secret, and add regression checks.
 
-## 37. Troubleshooting theo triệu chứng
+## 37. Symptom-based troubleshooting
 
-### 37.1. Old API key đã revoke nhưng một verifier vẫn trả 200
+### 37.1. Old API key revoked yet one verifier returns 200
 
-**Khả năng:** stale cache/region lag, nhiều issuers cùng tên, request thực dùng credential khác, auth fallback, proxy caching hoặc test đang đi khác route.
+**Possibilities:** stale cache/region lag, duplicate issuers, request actually used another credential, auth fallback, proxy caching, or test hit a different route.
 
-**Kiểm tra:** issuer/key ID, verifier logs, actual auth decision, policy version, UTC propagation window, request identity. Không kết luận “provider không revoke” chỉ từ HTTP 200 nếu API có public endpoint.
+**Check:** issuer/key ID, verifier logs, actual auth decision, policy version, UTC propagation window, and request identity. Never conclude "provider failed to revoke" from HTTP 200 on a public endpoint.
 
-### 37.2. New key triển khai xong nhưng app liên tục 401
+### 37.2. New key deployed yet app repeatedly gets 401
 
-**Khả năng:** app Pod chưa reload, secret manager version mismatch, token audience/scope sai, clock skew, provider endpoint khác, alternate region còn dùng old key.
+**Possibilities:** Pod hasn't reloaded, secret-manager version mismatch, wrong token audience/scope, clock skew, different provider endpoint, or secondary region still using old key.
 
-**Kiểm tra:** deployment revision, issuer status, secret reference/version (không value), app auth error code, rollout map và retries.
+**Check:** deployment revision, issuer status, secret reference/version (no values), app auth error codes, rollout map, and retries.
 
-### 37.3. VPN tunnel down sau PSK rotation
+### 37.3. VPN tunnel down after PSK rotation
 
-**Khả năng:** IKE peer chưa đổi key, identity/profile không khớp, lifetimes/rekey, NAT-T, route/traffic selectors hoặc HA peer stale.
+**Possibilities:** IKE peer missed key update, mismatched ID/profile, lifetimes/rekey, NAT-T, routes/traffic selectors, or stale HA peer.
 
-**Kiểm tra:** approved VPN debug metadata không chứa secret, tunnel status, peer config version, route health. Thực hiện rollback/roll-forward theo change plan; không mở anonymous VPN authentication.
+**Check:** secret-free VPN debug metadata, tunnel status, peer config versions, route health. Execute rollback/roll-forward per change plan—never open unauthenticated VPN.
 
-### 37.4. SNMP monitoring mất dữ liệu sau thay secret
+### 37.4. SNMP monitoring goes silent after secret change
 
-**Khả năng:** manager vẫn dùng community/key cũ, SNMPv3 authPriv profile mismatch, source ACL, engine ID/session config hoặc device policy.
+**Possibilities:** manager still using old community/key, SNMPv3 `authPriv` profile mismatch, source ACLs, engine ID/session cache, or device policy.
 
-**Kiểm tra:** per-manager agent status và authorized read-only tests, không log key mới.
+**Check:** per-manager agent status and authorized read-only tests without logging new keys.
 
-### 37.5. TLS handshake failures sau thay certificate
+### 37.5. TLS handshake failures after certificate replacement
 
-**Khả năng:** trust CA missing, SAN mismatch, incorrect chain, cert chưa active, mTLS peer identity drift, client pinning hoặc clock skew.
+**Possibilities:** missing trust CA, SAN mismatch, broken intermediate chain, cert not yet valid (`NotBefore`), mTLS peer identity drift, client pinning, or clock skew.
 
-**Kiểm tra:** public certificate metadata, issuance chain, client truststore, SNI, mTLS authz, service proxy logs. Không dùng TLS verification bypass làm biện pháp phục hồi mặc định.
+**Check:** public cert metadata, chain, client truststores, SNI, mTLS authZ, and service proxy logs. Never bypass TLS verification as a default fix.
 
-### 37.6. Cloud API vẫn có hoạt động sau khi IAM key bị disable
+### 37.6. Cloud API activity continues after IAM key disabled
 
-**Khả năng:** temporary sessions, role assumption, alternate keys, workload identity hoặc delayed audit events.
+**Possibilities:** temporary sessions, role assumption, alternate keys, workload identities, or delayed audit ingestion.
 
-**Kiểm tra:** credential ID/session principal, eventTime vs ingestionTime, resource account, STS token scope và provider session controls.
+**Check:** credential ID/session principal, `eventTime` vs `ingestionTime`, resource account, STS scopes, and provider session controls.
 
-### 37.7. Xóa Kubernetes Secret nhưng workload vẫn truy cập được
+### 37.7. Kubernetes Secret deleted yet workload still has access
 
-**Khả năng:** application cached value, environment variable còn trong process, mounted data, sessions/refresh tokens hoặc backend key chưa revoked.
+**Possibilities:** app cached value in memory, env var still inside running process, mounted volume data, live sessions/refresh tokens, or backend key unrevoked.
 
-**Kiểm tra:** backend issuer status, Pod rollout state và session behavior; không coi delete Secret object là thu hồi credential ở hệ thống đích.
+**Check:** backend issuer status, Pod rollout state, and session lifecycles—deleting a Secret object never revokes remote credentials.
 
-### 37.8. Log đã redact nhưng scanner vẫn tìm ra token
+### 37.8. Logs redacted yet scanner still finds the token
 
-**Khả năng:** raw old index/backup, queued collector data, trace attributes khác pipeline, third-party replica hoặc application log source khác.
+**Possibilities:** old raw indices/backups, queued collector buffers, separate tracing pipeline, third-party replicas, or another app log source.
 
-**Kiểm tra:** data lineage, source vs processed event time, policy version và retention/access control. Không xóa forensic data vô tổ chức.
+**Check:** data lineage, source vs processed event times, policy versions, and retention/access controls. Never wipe forensic data chaotically.
 
-### 37.9. Không có auth audit quanh thời điểm nghi bị lộ
+### 37.9. No auth audit logs around suspected exposure time
 
-**Khả năng:** telemetry disabled, export lag, region/source ngoài scope, logger sampling, retention đã hết hoặc attacker sửa logs.
+**Possibilities:** telemetry disabled, export lag, out-of-scope region/source, logger sampling, expired retention, or attacker log tampering.
 
-**Kiểm tra:** collector self-metrics, separate audit sources, clock sync, service behavior và earliest available logs. Đánh dấu uncertainty.
+**Check:** collector self-metrics, independent audit sources, clock sync, service behavior, and earliest surviving logs. Mark uncertainty explicitly.
 
-### 37.10. IdP cho thấy login từ vùng địa lý lạ
+### 37.10. IdP flags login from unusual geography
 
-**Khả năng:** compromised session, VPN exit location, proxy/NAT, mobile roaming hoặc IP geolocation sai.
+**Possibilities:** compromised session, VPN exit node, proxy/NAT, mobile roaming, or bad IP geolocation.
 
-**Kiểm tra:** device/session binding, MFA, account behavior, IP/ASN confidence, resource actions; không dựa vào geo đơn lẻ.
+**Check:** device/session binding, MFA, account behavior, IP/ASN confidence, and resource actions rather than geo alone.
 
-### 37.11. Data transfer tăng sau rotation
+### 37.11. Data transfers spike after rotation
 
-**Khả năng:** legit recovery/backfill, queued retries, partner re-sync hoặc actual exfil.
+**Possibilities:** legitimate recovery/backfill, queued retries, partner resync, or active exfiltration.
 
-**Kiểm tra:** resource audit, data classification, business change, network boundary, DLP và source identity. Không coi throughput alone là exfil confirmed.
+**Check:** resource audits, data classification, business changes, network boundaries, DLP, and source identity. Never equate throughput alone with confirmed exfiltration.
 
-### 37.12. Partner khẳng định old PSK đã đổi nhưng traffic vẫn qua
+### 37.12. Partner claims old PSK rotated yet traffic passes
 
-**Khả năng:** IPsec security association cũ chưa rekey, peer khác, cert-based auth/alternate tunnel hoặc PSK chưa có hiệu lực trên standby.
+**Possibilities:** old IPsec SA hasn't rekeyed, another peer, cert-based/alternate tunnel, or standby unit missed update.
 
-**Kiểm tra:** IKE/SA lifecycle, peer config status, old-auth negative test theo approved lab/change và HA path.
+**Check:** IKE/SA lifecycle, peer config status, authorized lab/change negative test, and HA paths.
 
-### 37.13. Old SSH key bị xóa nhưng session vẫn active
+### 37.13. Old SSH key removed yet session stays active
 
-**Khả năng:** SSH connection được xác thực trước khi key bị gỡ, session multiplexing, agent forwarding hoặc alternate identity.
+**Possibilities:** SSH session authenticated prior to removal, session multiplexing (`ControlMaster`), agent forwarding, or alternate identity.
 
-**Kiểm tra:** bastion/host session audits, session termination policy, authorized_keys/SSH CA updates và account permissions.
+**Check:** bastion/host session audits, session termination policies, `authorized_keys`/SSH CA updates, and account permissions.
 
-### 37.14. Một DR region chấp nhận old token
+### 37.14. DR region accepts the old token
 
-**Khả năng:** replication lag, token verifier config, cached JWKS/trust bundle hoặc region-specific issuer.
+**Possibilities:** replication lag, verifier config drift, cached JWKS/trust bundles, or region-specific issuers.
 
-**Kiểm tra:** per-region issuer/verifier policy, independent deny tests và failover route. Không gắn “global revoked” dựa vào primary region.
+**Check:** per-region issuer/verifier policies, independent deny tests, and failover paths. Never claim "globally revoked" based solely on the primary region.
 
-## 38. Runbook ứng phó sự cố credential lộ trên network
+## 38. Runbook: responding to network-exposed credentials
 
-### Giai đoạn A — Declare, phân loại và bảo vệ evidence
+### Phase A — Declare, classify, and preserve evidence
 
-1. Ghi incident ID, UTC, reporter, scope và bản chất dấu hiệu.
-2. Xác định secret có thực sự nhạy cảm hay chỉ public certificate/fingerprint.
-3. Phân loại credentials, issuer, owner, identities, permissions và affected systems.
-4. Xác định first/last exposure và mọi artifact/collector/storage copies.
-5. Bảo vệ raw evidence trong approved encrypted store, không dán secret vào channel/ticket.
-6. Kiểm tra telemetry completeness, capture drops và auth log ingestion delay.
-7. Phân severity theo hiệu lực, quyền, reachability, data class và evidence use.
-8. Kích hoạt IC và các nhóm IAM/PKI/Network/SRE/Cloud/Legal phù hợp.
+1. Log incident ID, UTC time, reporter, scope, and nature of indicator.
+2. Confirm whether material is actually sensitive or just a public certificate/fingerprint.
+3. Classify credentials, issuers, owners, identities, permissions, and affected systems.
+4. Establish first/last exposure and locate all artifact/collector/storage copies.
+5. Store raw evidence in an approved encrypted vault; keep secrets out of channels/tickets.
+6. Check telemetry completeness, capture drops, and auth-log ingestion lag.
+7. Set severity based on validity, privilege, reachability, data class, and usage evidence.
+8. Engage IC and IAM/PKI/Network/SRE/Cloud/Legal teams as needed.
 
-### Giai đoạn B — Stop exposure và contain
+### Phase B — Stop ongoing exposure and contain
 
-1. Dừng log/capture/header export phát sinh bí mật mới mà không phá chứng cứ.
-2. Restrict artifact access, SIEM query/export permissions và third-party access.
-3. Disable compromised principal/revoke key/sessions ngay nếu rủi ro cấp thiết.
-4. Dùng network segmentation/NAC/VPN/firewall để ngăn đường lạm dụng khi phù hợp.
-5. Xác định attacker foothold còn đọc secret mới không; xử lý compromised devices/Pods.
-6. Giữ break-glass/DR path với owner/approval, không mở default Internet egress.
-7. Ghi chính xác action, approver, effective time và uncertainties.
+1. Stop log/capture/header exports emitting new secrets without destroying evidence.
+2. Restrict artifact access, SIEM query/export permissions, and third-party access.
+3. Disable compromised principals or revoke keys/sessions immediately if risk is urgent.
+4. Use network segmentation/NAC/VPN/firewalls to block abuse paths where appropriate.
+5. Check whether attacker footholds can read replacement secrets; remediate compromised devices/Pods.
+6. Preserve break-glass/DR paths with owners/approvals—never open default Internet egress.
+7. Record exact actions, approvers, effective times, and uncertainties.
 
-### Giai đoạn C — Rotate, revoke và kiểm chứng
+### Phase C — Rotate, revoke, and verify
 
-1. Xác định issuer/verifier mechanics theo credential type.
-2. Với key service có consumers, tạo/deploy new scoped credential nếu overlap được chấp nhận.
-3. Với confirmed malicious use, ưu tiên revoke/disable ngay và khôi phục có kiểm soát.
-4. Invalidate refresh/session grants hoặc token families khi cần.
-5. Với PKI, reissue/revoke/distrust certificates/chains đúng phạm vi.
-6. Với VPN/AAA/routing keys, phối hợp peers và kiểm tra session/route health.
-7. Với cloud/K8s, xem temporary sessions, current Pods, stale env values và alternate keys.
-8. Kiểm tra new credential tại approved service.
-9. Negative tests old credential tại representative verifiers/regions.
-10. Theo dõi old-key use, unauthorized actions, SLO và telemetry health.
+1. Confirm issuer/verifier mechanics per credential type.
+2. For service keys with consumers, provision/deploy scoped replacements if overlap is acceptable.
+3. For confirmed malicious use, prioritize immediate revocation/disabling and controlled recovery.
+4. Invalidate refresh/session grants or token families as needed.
+5. For PKI, reissue/revoke/distrust certificates/chains within exact scope.
+6. For VPN/AAA/routing keys, coordinate peers and verify session/route health.
+7. For cloud/K8s, inspect temporary sessions, running Pods, stale env values, and alternate keys.
+8. Verify new credentials on approved services.
+9. Run negative tests against representative verifiers/regions for old credentials.
+10. Monitor old-key attempts, unauthorized actions, SLOs, and telemetry health.
 
-### Giai đoạn D — Investigate historical impact
+### Phase D — Investigate historical impact
 
-1. Tạo timeline exposure → access → token issuance → API action → revoke.
-2. Correlate IdP/auth, cloud IAM, resource/app audit, EDR, VPN/NAC, firewall, NetFlow/IPFIX.
-3. Dùng timestamp + identity/session/NAT/Pod mappings, không gán actor theo IP chung.
-4. Đánh giá credential chaining, role escalations, new keys và downstream secrets reads.
-5. Tách potential/observed/confirmed unauthorized data access.
-6. Ghi data classes/resources affected, audit gaps và confidence.
-7. Thông báo partners/privacy/legal theo chính sách/nghĩa vụ tương ứng.
-8. Nếu phát hiện thêm credential phụ thuộc bị lộ, mở rộng containment/rotation.
+1. Build timeline: exposure → access → token issuance → API actions → revocation.
+2. Correlate IdP/auth, cloud IAM, resource/app audits, EDR, VPN/NAC, firewalls, and NetFlow/IPFIX.
+3. Use timestamps + identity/session/NAT/Pod mappings—never attribute actors by shared IP.
+4. Check credential chaining, role escalations, newly minted keys, and downstream secret reads.
+5. Separate potential, observed, and confirmed unauthorized data access.
+6. Document affected data classes/resources, audit gaps, and confidence.
+7. Notify partners/privacy/legal per applicable policies and obligations.
+8. If additional dependent credentials were exposed, expand containment/rotation.
 
-### Giai đoạn E — Recovery và close
+### Phase E — Recovery and closure
 
-1. Xác nhận business functions, user/API/VPN/mTLS/AAA routes phục hồi.
-2. Xác nhận old credential bị từ chối ở tất cả known verifiers và DR paths.
-3. Xác minh không còn lộ secret mới trong logs/traces/tickets/PCAP pipelines.
-4. Kiểm tra quyền hiện tại least privilege và network segmentation còn hiệu lực.
-5. Kiểm tra telemetry completeness và alert post-revocation replay attempts.
-6. Có xử lý quyền/access/retention đối với các bản raw evidence.
-7. Hoàn thành incident report có outcomes, evidence, limitations và follow-ups.
-8. IC phê duyệt đóng incident sau khi known gaps có owner/deadline.
+1. Verify business functions and user/API/VPN/mTLS/AAA routes are restored.
+2. Verify old credentials are rejected across all known verifiers and DR paths.
+3. Confirm no new secrets appear in logs, traces, tickets, or PCAP pipelines.
+4. Confirm least privilege and network segmentation remain intact.
+5. Confirm telemetry completeness and active replay-attempt alerts.
+6. Enforce access/retention/deletion plans on raw evidence copies.
+7. Complete incident report with outcomes, evidence, limitations, and follow-ups.
+8. IC approves closure once known gaps have owners and deadlines.
 
-## 39. Những sai lầm thường gặp
+## 39. Common pitfalls
 
-1. **Coi public TLS certificate trong PCAP là private-key leak.** Khác loại thông tin.
-2. **Coi không thấy misuse là an toàn.** Audit có thể thiếu.
-3. **Coi có secret trong log là exfil confirmed.** Cần access evidence.
-4. **Dán token thật vào SIEM search/chat để điều tra.** Tạo bản sao mới.
-5. **Ghi secret vào incident ticket.** Mở rộng audience.
-6. **Tắt log toàn hệ thống mà không lưu evidence.** Mất khả năng điều tra.
-7. **Chỉ xóa token trên dashboard.** Raw index/backup vẫn chứa.
-8. **Chỉ rotate, không revoke key cũ.** Hai credentials còn sống.
-9. **Chỉ revoke, không sửa source leak.** Key mới sẽ lộ.
-10. **Đổi password rồi coi mọi sessions đã logout.** Cần session invalidation.
-11. **Thu hồi refresh token rồi mặc định access JWT hết hiệu lực ngay.** Verifier semantics khác.
-12. **Coi JWT ký số là payload được mã hóa.** JWS thường đọc được claims.
-13. **Coi ID token là API bearer token.** Audience/mục đích khác.
-14. **Bỏ token binding khi đánh giá risk.** DPoP/mTLS có additional proof conditions.
-15. **Coi token expiry đủ cho admin secret public.** Rủi ro có thể khẩn cấp.
-16. **Tắt CA root trên production không có rollout plan.** Có thể gây outage diện rộng.
-17. **Đổi leaf cert nhưng giữ compromised private key.** Không xử lý lộ key.
-18. **Chỉ revoke cert nhưng client không kiểm revocation.** Cần verify.
-19. **Coi TLS handshake gửi private key.** Thường không hề gửi.
-20. **Coi HSM non-exportable không thể bị lạm dụng.** Signing API credentials có thể bị chiếm.
-21. **Coi disable cloud access key tự chấm dứt mọi temporary sessions.** Cần provider-specific review.
-22. **Chỉ xóa Kubernetes Secret object.** Workloads/backend có thể giữ value.
-23. **Không restart Pods dùng environment vars sau secret update.** App vẫn dùng old value.
-24. **Rotate secret khi attacker vẫn có Pod access.** Secret mới tiếp tục bị lấy.
-25. **Coi ServiceAccount token luôn hết hạn ngắn.** Legacy setups tồn tại.
-26. **Chỉ đổi VPN password mà quên active tunnels.** Sessions có thể còn.
-27. **Đổi PSK một đầu mà không phối hợp peer.** VPN down.
-28. **Coi WireGuard key giống X.509 certificate.** Revocation khác cơ chế.
-29. **Rotate RADIUS shared secret nhưng không cập nhật NAD.** Network auth hỏng.
-30. **Nhầm SNMP read community với write community.** Blast radius khác.
-31. **Bỏ SNMPv3 authPriv khi thiết kế bảo mật.** Privacy/auth level quan trọng.
-32. **Thay routing auth key thiếu HA/key chain plan.** BGP/OSPF flaps.
-33. **Xóa break-glass account duy nhất trước khi test replacement.** Mất recovery.
-34. **Coi IP allowlist thay credential revocation.** IP/trusted network có thể bị lạm dụng.
-35. **Coi một 401 ở gateway đủ chứng minh global revoke.** Có alternate verifiers.
-36. **Không test DR region/standby.** Old key có thể còn ở đó.
-37. **Không inventory batch jobs/legacy integrations.** Old credential còn dùng.
-38. **Cho old/new keys song song vô hạn.** Tăng exposure window.
-39. **Không rà downstream delegated credentials.** Quyền phát sinh còn sống.
-40. **Coi public IP là end-user identity.** NAT/VPN/shared proxies.
-41. **Coi NetFlow volume là data exfil confirmed.** Không thấy payload/resource.
-42. **Coi DNS query tới domain lạ là credential abuse confirmed.** Cần correlation.
-43. **Không giám sát collector/IdP audit loss.** Dashboard xanh giả tạo.
-44. **Không xét clock skew và log ingestion lag.** Timeline sai.
-45. **Không giới hạn quyền query PCAP/SIEM.** Internal exposure tăng.
-46. **Sử dụng hash đơn giản của password yếu để tạo fingerprint public.** Có thể bị đoán offline.
-47. **Tin policy redact sau khi index raw data là đủ.** Raw copies còn.
-48. **Không tách observed access và potential access.** Báo cáo quá mức.
-49. **Không có key owner/review_due.** Không ai chịu trách nhiệm.
-50. **Dùng secrets thật trong tabletop tests.** Tạo incident không cần thiết.
-51. **Đóng incident ngay khi app hoạt động lại.** Chưa xác minh old key reject.
-52. **Không giữ data classification/legal review khi PCAP đã xuất ra ngoài.** Dễ bỏ nghĩa vụ.
-53. **Mặc định credential issuer và resource verifier cùng một service.** Có cache/replicas.
-54. **Không xem egress/management reachability.** Thiếu blast radius.
-55. **Không có plan trước khi rotate network-wide CA/AAA.** Availability mất kiểm soát.
+1. **Treating a public TLS certificate in PCAP as a private-key leak.** Different material entirely.
+2. **Assuming zero observed misuse means safe.** Audits may have gaps.
+3. **Treating a secret in logs as confirmed exfiltration.** Requires access evidence.
+4. **Pasting real tokens into SIEM searches/chats.** Creates fresh copies.
+5. **Writing secrets into incident tickets.** Widens exposure audience.
+6. **Turning off all logging without saving evidence.** Blinds investigation.
+7. **Deleting tokens only in dashboard UIs.** Raw indices/backups still retain them.
+8. **Rotating without revoking old keys.** Both credentials remain valid.
+9. **Revoking without fixing the leak source.** New keys will leak right away.
+10. **Resetting passwords and assuming all sessions logged out.** Explicit session invalidation is needed.
+11. **Revoking refresh tokens and assuming JWT access tokens die instantly.** Verifier semantics differ.
+12. **Thinking signed JWTs are encrypted.** JWS claims are readable.
+13. **Using OIDC ID tokens as API bearer tokens.** Wrong audience and purpose.
+14. **Ignoring token binding during risk triage.** DPoP/mTLS add proof constraints.
+15. **Relying on token expiry for public admin secrets.** Risk may be immediate.
+16. **Distrusting a root CA in production without a rollout plan.** Causes sweeping outages.
+17. **Replacing a leaf cert while keeping the compromised private key.** Key remains exposed.
+18. **Revoking a cert without checking if clients verify revocation.** Always test.
+19. **Assuming TLS handshakes transmit private keys.** Normally they never do.
+20. **Assuming non-exportable HSM keys cannot be abused.** Signing API callers can be compromised.
+21. **Assuming disabling a cloud key kills all temporary sessions.** Check provider specifics.
+22. **Deleting only the Kubernetes Secret object.** Workloads/backends still retain values.
+23. **Forgetting to restart Pods reading env vars after secret updates.** Apps keep old values.
+24. **Rotating secrets while attackers keep Pod access.** New secrets get stolen immediately.
+25. **Assuming ServiceAccount tokens are always short-lived.** Legacy static setups exist.
+26. **Changing VPN passwords while leaving active tunnels up.** Sessions can persist.
+27. **Changing PSKs on one side without peer coordination.** Brings VPN down.
+28. **Treating WireGuard keys like X.509 certificates.** Revocation mechanics differ.
+29. **Rotating RADIUS shared secrets without updating NADs.** Breaks network auth.
+30. **Confusing SNMP read communities with write communities.** Blast radii differ.
+31. **Skipping SNMPv3 `authPriv` in security designs.** Auth and encryption levels matter.
+32. **Swapping routing auth keys without HA/key-chain plans.** Causes BGP/OSPF flaps.
+33. **Deleting the only break-glass account before testing its replacement.** Loses recovery access.
+34. **Substituting IP allowlists for credential revocation.** Trusted IPs/networks can be abused.
+35. **Treating one gateway 401 as global revocation proof.** Alternate verifiers exist.
+36. **Skipping DR regions/standbys in testing.** Old keys often linger there.
+37. **Missing batch jobs/legacy integrations in inventory.** Old credentials stay in use.
+38. **Leaving old/new key overlap unbounded.** Extends exposure window.
+39. **Failing to trace downstream delegated credentials.** Derived privileges survive.
+40. **Treating public IPs as end-user identities.** NAT/VPN/shared proxies mask users.
+41. **Equating NetFlow volume with confirmed exfiltration.** Lacks payload/resource proof.
+42. **Treating DNS queries to unfamiliar domains as confirmed credential abuse.** Needs correlation.
+43. **Ignoring collector/IdP audit outages.** False green dashboards.
+44. **Ignoring clock skew and log ingestion lag.** Skewed timelines.
+45. **Failing to restrict PCAP/SIEM query access.** Expands internal exposure.
+46. **Using plain hashes of weak passwords as public fingerprints.** Vulnerable to offline cracking.
+47. **Relying on post-ingest UI redaction.** Raw copies persist.
+48. **Failing to separate observed access from potential access.** Overstates impact.
+49. **Having no key owner or `review_due`.** Zero accountability.
+50. **Using real secrets in tabletop drills.** Causes real incidents unnecessarily.
+51. **Closing incidents as soon as the app recovers.** Old-key rejection still unverified.
+52. **Skipping data-classification/legal reviews when PCAPs left the org.** Misses compliance duties.
+53. **Assuming credential issuer and resource verifier share one state.** Caches and replicas diverge.
+54. **Overlooking egress/management reachability.** Underestimates blast radius.
+55. **Rotating network-wide CAs/AAA without a plan.** Uncontrolled outages.
 
-## 40. Checklist xử lý credential bị lộ trên network
+## 40. Checklist for handling exposed credentials on the network
 
-- [ ] Đã có Incident Commander, owner, incident ID và phạm vi xử lý.
-- [ ] Xác định credential type và phân biệt với public certificate/fingerprint.
-- [ ] Chỉ lưu secret references, không full values trong ticket/chat.
-- [ ] Có chính xác first/last known exposure UTC và audit limitations.
-- [ ] Đã phân loại mức độ lộ: captured/stored/viewed/downloaded/used/confirmed.
-- [ ] Phân loại quyền, audience, tenant, environment, expiry, reachability.
-- [ ] Xác định issuer, verifiers, revocation mechanisms và propagation.
-- [ ] Đã inventory source consumer applications, agents, scheduled jobs và partners.
-- [ ] Đã inventory raw PCAP/log/tracing/SIEM/backup/third-party copies.
-- [ ] Bảo vệ evidence gốc và chain of custody.
-- [ ] Source leak qua headers/URL/debug/capture đã được ngăn.
-- [ ] Có data minimization/redaction regression tests bằng secret giả.
-- [ ] Có đủ incident-approved access controls tới raw artifacts.
-- [ ] Kiểm tra user password reset không làm quên sessions/refresh.
-- [ ] Kiểm tra JWT access token vs opaque vs ID token behavior.
-- [ ] Kiểm tra session invalidation nhiều resource servers/regions.
-- [ ] Kiểm tra scope/tenant/IAM resource rights ngoài network permissions.
-- [ ] Nếu SSH key lộ, đã thu hồi authorized use ở mọi approved hosts.
-- [ ] Nếu SSH CA/PKI key lộ, đã mở đúng high-impact process.
-- [ ] Nếu leaf cert/key lộ, đã phát hành key mới, xử lý cert cũ.
-- [ ] Đã đánh giá CRL/OCSP/truststore validation limitations.
-- [ ] Nếu VPN PSK lộ, hai peers/HA sites đã phối hợp rotate.
-- [ ] Nếu WireGuard peer key lộ, đã sửa mapping/revoke peer cũ.
-- [ ] Nếu Wi-Fi shared PSK lộ, đã xử lý AP/client enrollment.
-- [ ] Nếu EAP-TLS cert lộ, đã revoke/reissue đúng device identity.
-- [ ] Nếu RADIUS/TACACS+ secret lộ, đã cập nhật device/server peers.
-- [ ] Nếu SNMP community/key lộ, đã cập nhật manager/device, giới hạn permissions.
-- [ ] Nếu routing auth keys lộ, có coordinated key rollover và route monitoring.
-- [ ] Break-glass recovery path được duy trì và test theo thẩm quyền.
-- [ ] Nếu cloud key lộ, đã kiểm tra temporary STS sessions và delegated rights.
-- [ ] Nếu KMS signing API permission bị lộ, đã audit cryptographic operations.
-- [ ] Nếu Kubernetes Secret lộ, source of truth và Pod consumption được xử lý.
-- [ ] Nếu ServiceAccount token lộ, đã kiểm issuer/audience/expiry/binding.
-- [ ] Nếu service mesh identity lộ, đã kiểm mTLS trust/AuthorizationPolicy và DR.
-- [ ] Các third-party verifiers đã xác nhận revoke/cutover.
-- [ ] Đã quyết định immediate revoke hay staged cutover có risk owner.
-- [ ] Old-key overlap có deadline và monitoring rõ.
-- [ ] Không có attacker foothold tiếp tục đọc credential mới.
-- [ ] Positive test new credential works.
-- [ ] Negative test old credential rejected với approved test process.
-- [ ] Đã test resource/tenant permissions ngoài quyền vẫn deny.
-- [ ] Đã kiểm active sessions/refresh grants/long-lived connections.
-- [ ] Đã kiểm all regions/clusters/standby verifiers, không chỉ primary.
-- [ ] Network segmentation, VPN/NAC/egress restrictions vẫn có hiệu lực.
-- [ ] SLO của services/VPN/AAA/routes được kiểm tra sau thay đổi.
-- [ ] Có detection old-credential reuse và suspicious resource access.
-- [ ] Telemetry exporter/collector/audit logs đủ coverage, freshness và integrity.
-- [ ] Đã kiểm unusual key creation, role changes, secret reads và data transfers.
-- [ ] Data impact được phân loại potential/observed/confirmed với evidence.
-- [ ] Privacy/legal/compliance review được thực hiện nếu có dữ liệu nhạy cảm.
-- [ ] Có plan cho raw evidence retention/deletion/legal hold và third-party copies.
-- [ ] Có post-incident report, root cause, owner, deadline và regression tests.
-- [ ] Incident close chỉ sau khi IC review unresolved gaps.
+- [ ] Incident Commander, owner, incident ID, and scope established.
+- [ ] Credential type identified and distinguished from public certs/fingerprints.
+- [ ] Only secret references—never raw values—stored in tickets/chats.
+- [ ] Accurate first/last known exposure UTC times and audit limits documented.
+- [ ] Exposure classified: captured / stored / viewed / downloaded / used / confirmed.
+- [ ] Privileges, audience, tenant, environment, expiry, and reachability mapped.
+- [ ] Issuers, verifiers, revocation mechanics, and propagation lags identified.
+- [ ] Source consumer apps, agents, scheduled jobs, and partners inventoried.
+- [ ] Raw PCAP/log/tracing/SIEM/backup/third-party copies inventoried.
+- [ ] Original evidence protected with chain of custody.
+- [ ] Leak sources via headers/URLs/debug/captures stopped.
+- [ ] Data-minimization/redaction regression tests passed using synthetic secrets.
+- [ ] Incident-approved access controls enforced on raw artifacts.
+- [ ] User password resets checked alongside active sessions/refresh grants.
+- [ ] JWT access vs opaque vs ID token behaviors verified.
+- [ ] Session invalidation checked across multiple resource servers/regions.
+- [ ] Resource/tenant/IAM permissions checked beyond network controls.
+- [ ] If SSH keys leaked, authorized usage revoked across all approved hosts.
+- [ ] If SSH CA/PKI keys leaked, high-impact CA incident workflow engaged.
+- [ ] If leaf cert/key leaked, new key issued and old cert handled.
+- [ ] CRL/OCSP/truststore validation limits assessed.
+- [ ] If VPN PSK leaked, both peers/HA sites rotated together.
+- [ ] If WireGuard peer key leaked, mappings updated and old peer revoked.
+- [ ] If Wi-Fi shared PSK leaked, APs and client enrollments updated.
+- [ ] If EAP-TLS cert leaked, exact device identity revoked/reissued.
+- [ ] If RADIUS/TACACS+ secret leaked, device/server peers updated.
+- [ ] If SNMP community/key leaked, managers/devices updated and permissions tightened.
+- [ ] If routing auth keys leaked, hitless rollover and route monitoring executed.
+- [ ] Break-glass recovery path maintained and tested per authority.
+- [ ] If cloud key leaked, temporary STS sessions and delegated rights checked.
+- [ ] If KMS signing permission leaked, cryptographic operations audited.
+- [ ] If Kubernetes Secret leaked, source of truth and Pod consumption handled.
+- [ ] If ServiceAccount token leaked, issuer/audience/expiry/binding verified.
+- [ ] If service mesh identity leaked, mTLS trust/AuthorizationPolicy and DR verified.
+- [ ] Third-party verifiers confirmed revocation/cutover.
+- [ ] Immediate revocation vs risk-owned staged cutover explicitly decided.
+- [ ] Old-key overlap bound by clear deadline and monitoring.
+- [ ] No lingering attacker foothold able to read replacement credentials.
+- [ ] Positive test confirms new credential works.
+- [ ] Negative test confirms old credential rejected via approved test workflow.
+- [ ] Unauthorized resource/tenant access tested and still denied.
+- [ ] Active sessions, refresh grants, and long-lived connections checked.
+- [ ] All regions, clusters, and standby verifiers checked—not just primary.
+- [ ] Network segmentation, VPN/NAC, and egress restrictions remain effective.
+- [ ] Service/VPN/AAA/route SLOs checked post-change.
+- [ ] Alerts active for old-credential reuse and suspicious resource reads.
+- [ ] Telemetry exporters/collectors/audit logs have full coverage, freshness, and integrity.
+- [ ] Checked for unusual key creation, role edits, secret reads, and data transfers.
+- [ ] Data impact classified as potential/observed/confirmed with evidence.
+- [ ] Privacy/legal/compliance review conducted if sensitive data involved.
+- [ ] Plans set for raw evidence retention/deletion/legal holds and third-party copies.
+- [ ] Post-incident report, root cause, owners, deadlines, and regression tests completed.
+- [ ] Incident closed only after IC reviews all unresolved gaps.
 
-## 41. Thuật ngữ nhanh
+## 41. Quick glossary
 
-| Thuật ngữ | Giải thích |
+| Term | Explanation |
 |---|---|
-| **Credential** | Vật liệu dùng xác thực/đại diện identity, có thể là secret hoặc key |
-| **Secret** | Thông tin cần bảo vệ khỏi truy cập trái phép |
-| **Bearer token** | Token mà người giữ có thể dùng nếu verifier chấp nhận |
-| **OAuth access token** | Token cho phép gọi resource API theo scope/audience |
-| **Refresh token** | Token xin access tokens mới theo grant/session |
-| **JWT/JWS** | Token theo JSON Web Token/JSON Web Signature format; không mặc định mã hóa |
-| **Session cookie** | Cookie mang session ID/data theo cơ chế ứng dụng |
-| **DPoP / sender-constrained** | Cơ chế ràng buộc token với bằng chứng sở hữu khóa |
-| **API key** | Credential xác thực ứng dụng/tích hợp theo issuer |
-| **Private/public key** | Key riêng cần bảo vệ và key công khai để xác minh/mã hóa tùy thuật toán |
-| **X.509 certificate** | Certificate liên kết identity/public key với issuer chữ ký số |
-| **Leaf / intermediate / root CA** | Chứng thư cuối, CA trung gian và trust anchor cấp cao |
-| **Revocation** | Làm credential không còn hiệu lực theo issuer/verifier policy |
-| **Rotation** | Phát hành và chuyển sang credential mới |
-| **Session invalidation** | Chấm dứt trạng thái phiên đã xác thực |
-| **Propagation delay** | Khoảng thời gian control-plane revoke đến mọi verifiers |
-| **mTLS** | TLS xác thực hai phía theo certificate/keys |
-| **SVID / SPIFFE** | Workload identity document và định danh chuẩn theo hệ SPIFFE |
-| **PSK** | Pre-shared Key dùng trong VPN/Wi-Fi/hoặc protocol khác |
-| **IKE/IPsec** | Key exchange và bảo mật network-layer VPN |
-| **WireGuard peer key** | Key material xác thực peer theo thiết kế WireGuard |
-| **NAC / 802.1X** | Network Access Control / port-based access authentication |
-| **RADIUS/TACACS+** | AAA protocols giữa network devices và servers |
-| **SNMP community/authPriv** | Legacy shared string và SNMPv3 authentication/privacy mechanisms |
-| **BGP TCP-MD5/TCP-AO** | Các cơ chế bảo vệ phiên TCP routing theo cấu hình |
-| **Cloud IAM / STS** | Identity/permissions và dịch vụ cấp temporary credentials |
-| **ServiceAccount** | Identity cho workload/Kubernetes API access |
-| **Secret Manager / KMS/HSM** | Secret store, cryptographic key management và hardware-backed protection |
-| **Blast radius** | Phạm vi quyền/tài sản có thể bị tác động |
-| **Containment** | Hạn chế khả năng lạm dụng trước/đồng thời remediation |
-| **Chain of custody** | Hồ sơ ai thu/quản lý/đã truy cập bằng chứng |
+| **Credential** | Material authenticating/representing an identity, such as a secret or key |
+| **Secret** | Information requiring protection from unauthorized access |
+| **Bearer token** | Token usable by anyone possessing it if accepted by verifiers |
+| **OAuth access token** | Token authorizing resource API calls per scope/audience |
+| **Refresh token** | Token requesting new access tokens under a grant/session |
+| **JWT/JWS** | JSON Web Token / JSON Web Signature format; not encrypted by default |
+| **Session cookie** | Cookie carrying a session ID/data per application design |
+| **DPoP / sender-constrained** | Mechanism binding a token to proof of private-key possession |
+| **API key** | Credential authenticating an app/integration per issuer |
+| **Private/public key** | Secret private key vs shareable public key for signing/encryption |
+| **X.509 certificate** | Certificate binding an identity/public key via an issuer's digital signature |
+| **Leaf / intermediate / root CA** | End-entity cert, intermediate CA, and top-level trust anchor |
+| **Revocation** | Invalidating a credential per issuer/verifier policy |
+| **Rotation** | Issuing and cutting over to a replacement credential |
+| **Session invalidation** | Terminating an already-authenticated session state |
+| **Propagation delay** | Lag between control-plane revocation and all verifiers enforcing it |
+| **mTLS** | Mutual TLS authenticating both peers with certificates/keys |
+| **SVID / SPIFFE** | Workload identity document and standard identifier in SPIFFE systems |
+| **PSK** | Pre-shared Key used in VPNs, Wi-Fi, or other protocols |
+| **IKE/IPsec** | Key exchange and network-layer VPN security suite |
+| **WireGuard peer key** | Key material authenticating peers in WireGuard |
+| **NAC / 802.1X** | Network Access Control / port-based authentication |
+| **RADIUS/TACACS+** | AAA protocols between network devices and servers |
+| **SNMP community/authPriv** | Legacy shared string vs SNMPv3 authenticated/encrypted modes |
+| **BGP TCP-MD5/TCP-AO** | Mechanisms protecting BGP TCP routing sessions |
+| **Cloud IAM / STS** | Identity/permissions and temporary credential issuance service |
+| **ServiceAccount** | Identity for workloads/Kubernetes API access |
+| **Secret Manager / KMS/HSM** | Secret store, cryptographic key management, and hardware-backed protection |
+| **Blast radius** | Scope of privileges/assets potentially impacted |
+| **Containment** | Limiting abuse paths before or alongside remediation |
+| **Chain of custody** | Audit trail of who collected, handled, and accessed evidence |
 | **DLP** | Data Loss Prevention |
 | **NDR/IDS/IPS** | Network detection, intrusion detection/prevention |
-| **Canary rollout** | Triển khai từng phần và đo tác động trước mở rộng |
-| **Positive/negative test** | Xác minh điều được phép hoạt động và điều cũ/trái quyền bị chặn |
-| **RBAC/ABAC** | Quyền theo vai trò/thuộc tính |
+| **Canary rollout** | Partial rollout measuring impact before wider expansion |
+| **Positive/negative test** | Verifying permitted flows work and old/unauthorized flows fail |
+| **RBAC/ABAC** | Role-Based / Attribute-Based Access Control |
 | **IdP** | Identity Provider |
-| **Rekey** | Đổi material key/session theo thiết kế protocol |
+| **Rekey** | Refreshing cryptographic key/session material per protocol |
 
-## 42. Tổng kết
+## 42. Summary
 
-**Credential bị lộ trên network** không chỉ là một chuỗi token hoặc password xuất hiện trong PCAP. Sự cố còn bao gồm **những nơi credential được ghi lại, ai có thể truy cập, credential còn hiệu lực ở hệ thống nào, quyền gì có thể bị lạm dụng và những sessions/delegated credentials phát sinh từ đó**. Do vậy, xử lý phải gắn **bằng chứng, quyền, issuer/verifier, network trust boundary và tính sẵn sàng của ứng dụng** vào cùng một kế hoạch.
+**Exposed credentials on the network** are more than a token or password glimpsed in a PCAP. The incident spans **where the credential was logged, who could access it, where it remains valid, which privileges can be abused, and what downstream sessions or delegated credentials stem from it**. Effective response ties **evidence, privileges, issuers/verifiers, network trust boundaries, and application availability** into a single coordinated plan.
 
-Phương pháp đúng là **ngăn nguồn lộ tiếp diễn, bảo toàn evidence có giới hạn quyền, thu hồi hoặc rotate theo loại credential, chấm dứt sessions cần thiết, điều tra historical usage và xác minh old credential bị từ chối thực tế**. Password khác JWT, refresh token khác session cookie, SSH user key khác CA signing key, VPN PSK khác mTLS certificate, và cloud long-lived access key khác temporary STS session. Không thể dùng một thao tác “reset secret” cho tất cả.
+The right methodology is to **stop ongoing leaks, preserve access-controlled evidence, revoke or rotate tailored to credential type, terminate required sessions, investigate historical usage, and prove old credentials are actually rejected**. Passwords differ from JWTs, refresh tokens differ from session cookies, SSH user keys differ from CA signing keys, VPN PSKs differ from mTLS certificates, and long-lived cloud keys differ from temporary STS sessions—no single "reset secret" works for all.
 
-Trong module **SECURITY_NETWORK_SECURITY**, ứng phó tốt kết hợp **phân đoạn mạng, firewall/egress controls, VPN/NAC, DNS/NetFlow, IDS/IPS, cloud/Kubernetes/IAM, PKI, observability và DLP** để khống chế lạm dụng cũng như kiểm chứng phục hồi. **Chỉ đóng incident khi có bằng chứng credential cũ không còn được chấp nhận theo phạm vi đã xác minh, credential mới hoạt động an toàn, nguồn lộ đã được sửa, telemetry đầy đủ và các rủi ro còn lại có owner**.
+Within **SECURITY_NETWORK_SECURITY**, strong incident response combines **network segmentation, firewall/egress controls, VPN/NAC, DNS/NetFlow, IDS/IPS, cloud/Kubernetes/IAM, PKI, observability, and DLP** to contain abuse and verify recovery. **Close the incident only when evidence proves old credentials are rejected across verified scope, replacements work safely, leak sources are fixed, telemetry is intact, and remaining risks have owners.**

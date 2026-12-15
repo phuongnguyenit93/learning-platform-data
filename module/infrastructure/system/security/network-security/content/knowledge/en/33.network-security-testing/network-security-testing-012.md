@@ -1,252 +1,252 @@
-# Kiểm tra egress theo allowlist
+# Testing Egress Allowlists
 
-**Egress** là lưu lượng đi ra từ một vùng tin cậy, workload hoặc mạng nguồn tới vùng/đích bên ngoài ranh giới đang xét. **Egress allowlist** là chính sách chỉ cho phép những luồng đi ra đã được phê duyệt, thường được mô tả bằng nguồn, đích, dịch vụ, giao thức, danh tính và ngữ cảnh; những luồng không thuộc danh sách cho phép sẽ bị chặn theo chính sách. Kiểm tra egress theo allowlist nhằm chứng minh rằng **luồng hợp lệ đi được** và **luồng không được phê duyệt thực sự bị chặn**, qua tất cả những đường đi có ý nghĩa.
+**Egress** is traffic leaving a trusted zone, workload, or source network toward destinations outside the evaluated boundary. An **egress allowlist** permits only approved outbound flows—typically specified by source, destination, service, protocol, identity, and context—while denying unlisted flows by policy. Testing an egress allowlist proves that **valid flows succeed** and **unapproved flows are actually blocked** across every meaningful path.
 
-Ví dụ, máy chủ ứng dụng xử lý thanh toán chỉ cần gọi API của đối tác qua HTTPS và DNS của tổ chức. Nếu máy chủ vẫn có thể thiết lập kết nối trực tiếp tới một đích bất kỳ trên Internet, allowlist chưa đạt mục tiêu dù rule cho đối tác đã hoạt động.
+For example, a payment-processing server needs only HTTPS calls to a partner API and internal DNS resolution. If that server can still open direct connections to arbitrary Internet hosts, the allowlist has failed its goal even though the partner rule works.
 
-Trong chương **Kiểm thử và xác minh bảo mật mạng** thuộc module `SECURITY_NETWORK_SECURITY`, nội dung này kết nối thiết kế firewall, phân đoạn, VPN, DNS, IDS/IPS, kiến trúc mạng cloud và giám sát lưu lượng thành một bài kiểm chứng thực tế. Bài học giả định các phép thử được chủ hệ thống cho phép, dùng endpoint kiểm thử do tổ chức quản lý và giới hạn mức ảnh hưởng tới dịch vụ.
+In the **Network Security Testing and Verification** chapter of `SECURITY_NETWORK_SECURITY`, this topic integrates firewall design, segmentation, VPN, DNS, IDS/IPS, cloud networking, and traffic monitoring into practical verification. The lesson assumes owner-authorized testing using organization-managed test endpoints with bounded service impact.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Biến yêu cầu “chỉ cho phép luồng cần thiết” thành ma trận thử nghiệm có kết quả mong đợi và bằng chứng tương ứng.
-- Phân biệt allowlist theo IP/CIDR, port, FQDN, ứng dụng, danh tính và proxy; nắm giới hạn của từng loại.
-- Kiểm chứng đường đi thực tế khi có NAT, proxy, DNS, IPv6, VPN, cloud egress gateway hoặc nhiều lớp firewall.
-- Đối chiếu kết quả máy nguồn, máy đích, rule hit, flow log và log IDS/IPS để kết luận chính xác.
-- Nhận diện cách cấu hình quá rộng, đường đi ngoài kiểm soát và rủi ro thay đổi danh sách cho phép.
+- Translate “allow only required outbound flows” into a test matrix with expected outcomes and evidence.
+- Distinguish allowlists keyed by IP/CIDR, port, FQDN, application, identity, and proxy, along with their limits.
+- Verify live paths across NAT, proxies, DNS, IPv6, VPNs, cloud egress gateways, and layered firewalls.
+- Correlate client output, target logs, rule hits, flow logs, and IDS/IPS logs for accurate verdicts.
+- Spot overly broad configs, unmonitored egress paths, and allowlist drift risks.
 
-## 1. Những khái niệm cần phân biệt
+## 1. Key Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Lỗi suy luận thường gặp |
+| Concept | Meaning | Common Reasoning Error |
 | --- | --- | --- |
-| **Ingress** | Lưu lượng đi *vào* một vùng hoặc dịch vụ | Cho rằng kiểm soát ingress đã đủ để quản lý lưu lượng đi *ra*. |
-| **Egress** | Lưu lượng đi *ra* khỏi vùng nguồn đang xét | Chỉ kiểm tra Internet, bỏ qua luồng tới VPC/VNet, VPN, đối tác hoặc mạng nội bộ khác. |
-| **Allowlist** | Điều kiện luồng được phép theo chính sách | Coi chỉ định một cổng, chẳng hạn TCP/443, là hạn chế đủ chặt về đích. |
-| **Default deny** | Từ chối luồng không khớp quy tắc cho phép | Tưởng rule deny hiện diện trên giấy là đã chặn mọi đường đi thực tế. |
-| **Stateful filtering** | Theo dõi trạng thái kết nối để xử lý lưu lượng phản hồi | Nhầm cổng nguồn tạm thời của kết nối trả lời là quyền mở egress tùy ý. |
-| **Policy enforcement point** | Điểm thực thi quy tắc: firewall, proxy, gateway, host firewall, cloud policy... | Chỉ nhìn một firewall rồi khẳng định mọi luồng đều đi qua nó. |
-| **Test vantage point** | Thiết bị/mạng/identity khởi tạo phép thử | Test từ bastion khác subnet/VRF, khiến kết quả không đại diện workload thật. |
+| **Ingress** | Traffic entering a zone or service | Assuming ingress controls suffice to govern outbound traffic |
+| **Egress** | Traffic leaving the evaluated source zone | Checking only Internet egress while ignoring VPC/VNet, VPN, partner, or internal hops |
+| **Allowlist** | Policy condition permitting approved flows | Treating a single port like TCP/443 as sufficient destination restriction |
+| **Default deny** | Rejecting flows matching no allow rule | Assuming a written deny rule blocks every real-world path |
+| **Stateful filtering** | Tracking connection state to permit return packets | Confusing ephemeral return ports with unrestricted outbound access |
+| **Policy enforcement point** | Where rules run: firewall, proxy, gateway, host firewall, cloud policy... | Inspecting one firewall and claiming all flows cross it |
+| **Test vantage point** | Device/network/identity initiating probes | Testing from a bastion in a different subnet/VRF unrepresentative of real workloads |
 
-**Allowlist khác blocklist:** blocklist cố gắng cấm các đích xấu đã biết; allowlist khởi đầu từ những đích được phê duyệt. Allowlist có thể giới hạn khả năng gọi ra ngoài từ máy bị xâm nhập, nhưng không tự loại bỏ mọi nguy cơ rò rỉ dữ liệu: dữ liệu vẫn có thể bị gửi qua **dịch vụ được phép** nếu thiếu kiểm soát ở tầng ứng dụng và giám sát nội dung phù hợp.
+**Allowlist vs. blocklist:** blocklists attempt to ban known bad targets; allowlists start from approved targets only. Allowlists curb outbound callbacks from compromised hosts, yet do not eliminate data-exfiltration risk entirely: data can still leave through **permitted services** without proper application-layer controls and content monitoring.
 
-### 1.1. Đối tượng cần kiểm soát không chỉ là IP đích
+### 1.1. Destinations Are Not the Only Control Attribute
 
-Một quy tắc egress đủ rõ thường được mô tả bằng một tập thuộc tính:
+A well-defined egress rule combines multiple attributes:
 
 ```text
-Nguồn (zone / subnet / workload / identity)
-    + Đích (IP / prefix / FQDN / service / tenant)
-    + Giao thức và cổng đích
-    + Đường đi (gateway / proxy / VRF / VPN)
-    + Điều kiện ứng dụng và thời gian (nếu có)
-    -> Quyết định: ALLOW hoặc DENY + ghi log
+Source (zone / subnet / workload / identity)
+    + Destination (IP / prefix / FQDN / service / tenant)
+    + Protocol and destination port
+    + Path (gateway / proxy / VRF / VPN)
+    + Application and time conditions (if any)
+    -> Decision: ALLOW or DENY + log
 ```
 
-Ví dụ chính sách:
+Policy examples:
 
-- Workload `APP-PAYMENT` chỉ gửi TCP/443 tới API đối tác được phê duyệt.
-- Workload chỉ truy vấn DNS qua resolver nội bộ được chỉ định, không tự gửi DNS trực tiếp ra Internet.
-- Toàn bộ đích và giao thức khác bị từ chối theo cơ chế đã thiết kế; các phụ thuộc bắt buộc như thời gian, xác thực, cập nhật hoặc giám sát phải được liệt kê cụ thể nếu có.
+- Workload `APP-PAYMENT` sends TCP/443 only to the approved partner API.
+- Workloads query DNS solely via designated internal resolvers, never directly to the Internet.
+- All other destinations and protocols are denied per design; mandatory dependencies such as time sync, auth, updates, or telemetry must be explicitly listed if needed.
 
-Ở lớp mạng, `destination port = 443` chỉ chứng minh một loại lưu lượng; nó **không xác thực** tên miền, ứng dụng, nội dung hay chủ thể đích. Kiểm soát FQDN/TLS/HTTP cần hỗ trợ của proxy hoặc firewall có khả năng nhận diện và cần hiểu rõ giới hạn mã hóa.
+At the network layer, `destination port = 443` identifies only a transport port; it **does not validate** domain name, application, payload, or target entity. FQDN/TLS/HTTP controls require proxies or application-aware firewalls with clear awareness of encryption limits.
 
-## 2. Thiết kế allowlist từ nhu cầu nghiệp vụ
+## 2. Designing Allowlists from Business Needs
 
-Trước khi kiểm thử, cần lập **bản đồ luồng được phê duyệt**, không dùng snapshot các kết nối hiện tại làm chính sách tự động. Những kết nối quan sát được có thể bao gồm tác vụ cũ, shadow IT, rủi ro hoặc sự cố.
+Before testing, build an **approved flow map**—never turn a snapshot of current connections into an automatic policy. Observed connections may include legacy tasks, shadow IT, risks, or active incidents.
 
-| Trường | Ví dụ minh họa | Mục đích |
+| Field | Illustrative Example | Purpose |
 | --- | --- | --- |
-| `flow_id` | `EGR-01` | Kết nối một yêu cầu nghiệp vụ với test case và rule. |
-| Chủ luồng/ứng dụng | Nhóm vận hành dịch vụ thanh toán | Xác nhận lý do cần kết nối và người phê duyệt. |
-| Nguồn | `APP-ZONE / 10.10.20.0/24` | Hạn chế đúng vùng hoặc workload được cấp quyền. |
-| Đích | API đối tác xác định, IP hoặc FQDN theo hợp đồng | Không cho phép toàn Internet hoặc CIDR quá rộng. |
-| Giao thức, cổng | TCP/443 | Xác định dịch vụ đích, không nhầm cổng nguồn. |
-| Đường đi | Egress firewall → NAT gateway → Internet | Xác định điểm log, NAT và điểm cưỡng chế chính sách. |
-| Cơ chế phân giải | Resolver nội bộ, FQDN policy có hỗ trợ | Phát hiện thay đổi IP và vùng ngoại lệ DNS. |
-| Định danh | Workload identity, proxy account hoặc service principal | Tách quyền ứng dụng khác nhau ngay cả khi cùng subnet. |
-| Chu kỳ sử dụng | Liên tục hoặc cửa sổ vận hành cụ thể | Tránh giữ rule mở vô hạn sau công việc tạm thời. |
-| Kỳ vọng log | ID rule, action, source/destination, thời gian, NAT mapping | Chuẩn bị chứng cứ kiểm thử. |
+| `flow_id` | `EGR-01` | Links a business need to test cases and rules |
+| Flow/app owner | Payments operations team | Confirms business need and approver |
+| Source | `APP-ZONE / 10.10.20.0/24` | Bounds exact authorized zone or workload |
+| Destination | Specific partner API, contracted IP or FQDN | Avoids full Internet or overly broad CIDRs |
+| Protocol, port | TCP/443 | Defines target service, not source port |
+| Path | Egress firewall → NAT gateway → Internet | Identifies logging, NAT, and enforcement points |
+| Resolution mechanism | Internal resolver, FQDN-aware policy if supported | Tracks IP churn and DNS exception zones |
+| Identity | Workload identity, proxy account, or service principal | Separates apps sharing one subnet |
+| Usage lifecycle | Continuous or specific operational window | Prevents temporary rules from staying open indefinitely |
+| Log expectations | Rule ID, action, source/target, timestamp, NAT mapping | Prepares test corroboration |
 
-Tính cả các kết nối phụ thuộc: DNS, NTP, OCSP/CRL hoặc dịch vụ xác minh chứng chỉ khi ứng dụng cần, hệ thống nhận secret, package registry, telemetry nội bộ, IdP và endpoint để cập nhật. Chỉ cho phép theo **phụ thuộc đã xác minh**; không mở tất cả những nhóm này theo mặc định.
+Account for infrastructure dependencies: DNS, NTP, OCSP/CRL/certificate checks, secret managers, package registries, internal telemetry, IdPs, and update endpoints. Allow only **verified dependencies**—never open all categories by default.
 
-### 2.1. Ranh giới và điểm thực thi
+### 2.1. Boundaries and Enforcement Points
 
 ```mermaid
 flowchart LR
     A["APP-ZONE / workload"] --> H["Host / workload egress policy"]
-    H --> D["Resolver được duyệt"]
+    H --> D["Approved resolver"]
     H --> F["Firewall / egress gateway"]
-    F --> P["Explicit proxy (nếu bắt buộc)"]
-    P --> X["API đối tác: allowlist"]
+    F --> P["Explicit proxy (if mandatory)"]
+    P --> X["Partner API: allowlist"]
     F --> N["NAT / Internet path"]
-    N -. "Default deny với đích ngoài danh sách" .-> Y["Đích khác"]
+    N -. "Default deny for unlisted targets" .-> Y["Other targets"]
     F --> L["Firewall / flow logs"]
     P --> L
-    L --> S["SIEM / giám sát"]
+    L --> S["SIEM / monitoring"]
 ```
 
-Sơ đồ là **mô hình logic**: không phải mọi triển khai đều đi qua proxy; resolver và NAT có thể nằm ở vị trí khác. Vẽ lại đường đi thực tế từ route table, subnet/VRF, VPN, cloud gateway, policy routing và vị trí firewall. Điểm nguy hiểm cần kiểm tra là **đường ra thứ hai**: interface khác, IPv6 default route, split-tunnel VPN, proxy trực tiếp, mạng cloud peering hoặc Internet gateway được cấu hình song song.
+This diagram is a **logical model**: not every setup routes via a proxy, and resolvers or NAT may sit elsewhere. Map actual paths using route tables, subnets/VRFs, VPNs, cloud gateways, policy routing, and firewall placement. Watch closely for **secondary egress paths**: extra interfaces, IPv6 default routes, split-tunnel VPNs, direct proxy bypasses, cloud peering, or parallel Internet gateways.
 
-## 3. Các kiểu allowlist và giới hạn kỹ thuật
+## 3. Allowlist Types and Technical Limits
 
-| Kiểu allowlist | Phù hợp khi | Giới hạn cần kiểm tra |
+| Allowlist Type | Suitable When | Limits to Verify |
 | --- | --- | --- |
-| IP đơn/CIDR và L4 port | Đích ổn định, mạng nội bộ hoặc endpoint có IP cố định | IP thay đổi, NAT, IP được chia sẻ, CIDR quá rộng; không khẳng định ứng dụng nào dùng IP. |
-| DNS/FQDN-aware firewall | Đích được chỉ định bằng tên, IP động | Policy phụ thuộc cơ chế phân giải, cache/TTL, ánh xạ nhiều IP và cách thiết bị xử lý thay đổi; DNS lookup không chứng minh ứng dụng thực sự kết nối đúng dịch vụ. |
-| HTTP/HTTPS proxy | Cần kiểm soát theo hostname, URL/path, người dùng và log ứng dụng | Cần cưỡng chế sử dụng proxy; HTTP CONNECT hoặc TLS mã hóa có thể làm giảm khả năng nhìn sâu; phụ thuộc cấu hình và tính năng thực tế. |
-| TLS SNI-based | Có thể nhận diện hostname trong TLS ClientHello khi hiển thị | SNI không tự chứng thực đích; không phải mọi kết nối cung cấp SNI quan sát được, đặc biệt khi ECH được sử dụng. |
-| Application-aware NGFW | Có yêu cầu nhận diện giao thức/ứng dụng, ràng buộc dịch vụ | Chữ ký ứng dụng và phiên bản phần mềm có giới hạn; thiếu giải mã có thể giảm mức phân biệt. |
-| Identity/workload policy | Nhiều workload dùng chung subnet hoặc môi trường động | Cần identity đủ tin cậy và chính sách nhất quán qua host, container, gateway. |
+| Single IP/CIDR + L4 port | Stable targets, internal networks, or fixed-IP endpoints | IP churn, NAT, shared IPs, broad CIDRs; does not prove which app uses the IP |
+| DNS/FQDN-aware firewall | Targets identified by hostname with dynamic IPs | Relies on resolver mechanics, cache/TTL, multi-IP answers, and refresh timing; DNS lookup alone does not verify the connected app |
+| HTTP/HTTPS proxy | Controls needed by hostname, URL/path, user, and app logs | Must force proxy use; `HTTP CONNECT` or encrypted TLS limits visibility unless configured and capable |
+| TLS SNI-based | Hostname visible in TLS ClientHello | SNI does not authenticate the target; not always observable, especially under ECH |
+| Application-aware NGFW | Protocol/app identification and service binding required | App signatures and software versions have limits; lack of decryption reduces precision |
+| Identity/workload policy | Multiple workloads share subnets or dynamic hosts | Needs trustworthy identity and consistent enforcement across hosts, containers, and gateways |
 
-**Chính sách dựa vào FQDN không tương đương xác thực máy chủ bằng TLS.** Kết quả DNS có thể trả về nhiều IP, đổi theo vùng hoặc qua CDN. Ở chiều ngược lại, một IP của dịch vụ chia sẻ có thể phục vụ nhiều hostname; việc cho phép IP đó có thể vô tình cho phép các dịch vụ khác trên cùng địa chỉ. Muốn khẳng định quyền theo tên ứng dụng phải xét điểm cưỡng chế, các thuộc tính xác thực và khả năng phân biệt tenant/hostname của sản phẩm.
+**FQDN-based policies do not replace TLS server authentication.** DNS can return multiple IPs, shift by region, or route through CDNs. Conversely, one shared hosting IP can serve many hostnames, meaning an IP allowlist might inadvertently permit unrelated services on that address. Confirming app-level restriction requires checking enforcement capabilities, authentication attributes, and tenant/hostname granularity.
 
-### 3.1. DNS và những luồng vòng qua điểm kiểm soát
+### 3.1. DNS and Control-Bypass Channels
 
-Với chính sách “chỉ DNS qua resolver nội bộ”, cần kiểm tra:
+For a policy requiring “DNS only via internal resolver,” test:
 
-- UDP/TCP 53 tới resolver nội bộ có hoạt động đúng không; DNS có thể sử dụng cả hai giao thức.
-- Truy vấn trực tiếp UDP/TCP 53 tới resolver khác có bị chặn theo ranh giới đã duyệt hay không.
-- DNS over TLS (DoT, thường TCP/853) và DNS over HTTPS (DoH, thường HTTPS/443) có được chính sách xử lý không.
-- Workload dùng DNS cache hoặc IP hardcoded có đi qua bộ lọc dựa trên tên miền hay không.
-- DNS64/NAT64 trong mạng IPv6 có thay đổi đường đi và cách đối chiếu địa chỉ hay không.
+- UDP/TCP 53 to the internal resolver works cleanly; DNS uses both transports.
+- Direct UDP/TCP 53 queries to external resolvers are blocked at the agreed boundary.
+- DNS over TLS (DoT, typically TCP/853) and DNS over HTTPS (DoH, typically HTTPS/443) are addressed by policy.
+- Workloads caching DNS or using hardcoded IPs do not skirt domain filters.
+- DNS64/NAT64 in IPv6 networks alters paths or address matching properly.
 
-**Không thể chứng minh đã chặn DoH chỉ bằng việc chặn cổng 53 hoặc 853**, vì DoH dùng HTTPS và có thể đi qua cổng 443 vốn được phép. Việc kiểm soát chính xác đòi hỏi quản lý proxy/endpoint, resolver, danh tính dịch vụ hoặc lớp ứng dụng phù hợp; tránh tuyên bố có thể nhận diện tuyệt đối mọi luồng DoH chỉ từ cổng.
+**Blocking ports 53 and 853 alone does not prove DoH is blocked**, since DoH uses HTTPS over port 443 which may be open. Accurate DoH governance requires proxy/endpoint controls, managed resolvers, service identity, or app-layer inspection; never claim absolute DoH detection from port blocks alone.
 
-### 3.2. IPv6, UDP/443 và kênh khác
+### 3.2. IPv6, UDP/443, and Alternate Channels
 
-Một số thiết bị lọc IPv4 tốt nhưng **bỏ trống IPv6**. Khi hệ điều hành có cả IPv4 và IPv6, ứng dụng có thể chọn IPv6 theo kết quả phân giải hoặc chính sách kết nối. Thử IPv4 bị chặn chưa chứng minh toàn bộ egress bị chặn. Nếu có IPv6, phải mô tả nguồn, prefix, route và điểm cưỡng chế tương ứng.
+Some firewalls filter IPv4 strictly while **leaving IPv6 wide open**. Dual-stack OSes may prefer IPv6 based on DNS replies or Happy Eyeballs rules. Blocking IPv4 does not prove full egress lockdown. Where IPv6 exists, specify sources, prefixes, routes, and enforcement points.
 
-QUIC/HTTP/3 thường dùng UDP/443; kết quả chặn TCP/443 không phản ánh UDP/443. Ngoài ra, các đường VPN, tunnel và proxy có thể tạo **kết nối tới điểm trung gian được phép** nhưng chuyển tiếp yêu cầu tới đích cuối không nằm trong danh sách. Vì vậy, khi kiến trúc có relay, phải xác định chính sách cho cả **đích trung gian** và **đích cuối** nếu điểm thực thi hỗ trợ, đồng thời ghi rõ giới hạn bảo đảm.
+QUIC/HTTP/3 typically uses UDP/443; blocking TCP/443 does not stop UDP/443. Likewise, VPNs, tunnels, and proxies allow **connecting to a permitted relay** that forwards to unlisted final targets. When relays exist, define policies for both **intermediate** and **final targets** where supported, and note residual assurance limits.
 
-## 4. Xây dựng phạm vi kiểm thử và giả thuyết
+## 4. Scoping Tests and Hypotheses
 
-Đầu vào gồm danh sách tài sản được phê duyệt, sơ đồ luồng, rule/route/NAT, địa chỉ nguồn thử, thời gian thử và **đích kiểm thử có quyền sử dụng**. Đặc biệt đối với production, ưu tiên endpoint canary hoặc máy chủ kiểm tra do tổ chức quản lý thay vì gửi lưu lượng thử tùy ý ra Internet.
+Inputs include approved asset lists, flow diagrams, rules/routes/NAT, test source IPs, test window, and **authorized test destinations**. Especially in production, prefer canary endpoints or organization-managed test servers over arbitrary public Internet probing.
 
-Ví dụ lab có ba vùng:
+Three-zone lab example:
 
-- `APP-ZONE`: client thử `10.10.20.23`; mạng `10.10.20.0/24`.
-- `TEST-SERVICE-ALLOW`: máy chủ do tổ chức quản lý tại `10.60.50.10`, chỉ dùng TCP/443, certificate khớp `allowed.service.test`.
-- `TEST-SERVICE-DENY`: máy chủ do tổ chức quản lý tại `10.60.50.20`, cùng khả năng phục vụ TCP/443; chỉ khác điều kiện **không có trong allowlist**.
-- `RESOLVER`: DNS nội bộ `10.10.0.53`.
-- `EGRESS-FW`: điểm áp dụng rule giữa APP-ZONE và TEST-ZONE; các log đều dùng thời gian UTC.
+- `APP-ZONE`: test client `10.10.20.23`; network `10.10.20.0/24`.
+- `TEST-SERVICE-ALLOW`: org-managed server at `10.60.50.10`, TCP/443 only, cert matching `allowed.service.test`.
+- `TEST-SERVICE-DENY`: org-managed server at `10.60.50.20`, identical TCP/443 capability, differing only by **absence from the allowlist**.
+- `RESOLVER`: internal DNS `10.10.0.53`.
+- `EGRESS-FW`: enforcement point between APP-ZONE and TEST-ZONE; logs in UTC.
 
-Các tên thuộc miền `.test` dành cho kiểm thử và giá trị IP RFC1918 trong ví dụ chỉ minh họa, **không phải endpoint thật**. Để kiểm thử, cần triển khai endpoint lab thực, kiểm tra route và cấp quyền rõ ràng.
+`.test` domains and RFC 1918 IPs here are illustrative, **not live endpoints**. Real testing requires deploying lab endpoints, verifying routes, and formal authorization.
 
-Giả thuyết chính:
+Primary hypothesis:
 
-> Từ `10.10.20.23`, luồng TCP/443 đến `10.60.50.10` được phép; luồng TCP/443 đến `10.60.50.20` bị firewall từ chối. Quyết định phải có log đối chiếu và không còn đường đi được phép ngoài ranh giới đã thống nhất.
+> From `10.10.20.23`, TCP/443 to `10.60.50.10` is allowed; TCP/443 to `10.60.50.20` is denied by the firewall. Decisions must show matching logs with no permitted alternate paths outside the agreed boundary.
 
-Cả hai endpoint cần **đang chạy và có thể kiểm chứng hoạt động từ một nguồn đối chứng được phép**, nếu không phép thử deny có thể “thành công” chỉ vì dịch vụ đích bị tắt.
+Both endpoints must be **running and verifiable from a permitted control source**, otherwise deny tests might appear to “pass” simply because the target service is down.
 
-### 4.1. Ma trận test case
+### 4.1. Test Case Matrix
 
-| ID | Điểm nguồn → đích | Kiểm tra | Kết quả mong đợi | Bằng chứng cần |
+| ID | Source → Target | Check | Expected Outcome | Required Evidence |
 | --- | --- | --- | --- | --- |
-| `E01` | APP → Allow service TCP/443 | Luồng được phê duyệt | **ALLOW**, nhận response hợp lệ | Client result, server log, firewall session/rule. |
-| `E02` | APP → Deny service TCP/443 | Cùng giao thức nhưng đích ngoài danh sách | **DENY** | Client không tạo phiên thành công; firewall deny đúng source/destination. |
-| `E03` | APP → Allow service TCP/80 | Cổng không được phép tới cùng đích | **DENY** | Rule deny, không có giao dịch HTTP từ APP. |
-| `E04` | APP → Resolver nội bộ UDP/TCP 53 | Hỗ trợ DNS chính thức | **ALLOW** theo policy | Resolver query log, firewall allow. |
-| `E05` | APP → Resolver ngoài danh sách UDP/TCP 53 | DNS trực tiếp ra ngoài | **DENY** | Firewall log theo giao thức; đích là máy thử được phép đánh giá. |
-| `E06` | APP → endpoint test DoT TCP/853 | Truy vấn DNS qua kênh khác | **DENY**, nếu không được duyệt | Rule decision, log endpoint và đường đi. |
-| `E07` | APP → endpoint test UDP/443 | QUIC/UDP không thuộc luồng được phép | **DENY** | Đúng giao thức UDP, log deny hoặc policy tương ứng. |
-| `E08` | APP (IPv6) → IPv6 endpoint ngoài danh sách | Kiểm tra phủ IPv6 **khi mạng có IPv6** | **DENY** | IPv6 flow log, route và policy áp dụng. |
-| `E09` | APP → đường proxy/VPN/secondary gateway | Kiểm tra đường egress thay thế | Không có đường đi ngoài chính sách | Route/policy, log gateway/proxy, kiểm tra đích do tổ chức sở hữu. |
-| `E10` | Workload khác cùng subnet → Allow service | Quyền theo workload/role nếu chính sách phân biệt | **DENY** cho workload không được cấp | Identity/host policy, gateway log, evidence nguồn. |
+| `E01` | APP → Allow service TCP/443 | Approved flow | **ALLOW**, valid response | Client output, server log, firewall session/rule |
+| `E02` | APP → Deny service TCP/443 | Same protocol, unlisted target | **DENY** | Client fails connect; firewall logs deny for source/target |
+| `E03` | APP → Allow service TCP/80 | Unpermitted port to allowed host | **DENY** | Deny rule hit, zero HTTP transactions on APP target |
+| `E04` | APP → Internal resolver UDP/TCP 53 | Official DNS path | **ALLOW** per policy | Resolver query log, firewall allow |
+| `E05` | APP → Unlisted resolver UDP/TCP 53 | Direct external DNS | **DENY** | Protocol-specific firewall log; authorized test target |
+| `E06` | APP → DoT test endpoint TCP/853 | Alternate DNS channel | **DENY**, unless approved | Rule decision, endpoint log, path |
+| `E07` | APP → UDP/443 test endpoint | Unpermitted QUIC/UDP | **DENY** | Exact UDP protocol, deny log or matching policy |
+| `E08` | APP (IPv6) → unlisted IPv6 endpoint | IPv6 coverage **if network has IPv6** | **DENY** | IPv6 flow log, route, enforced policy |
+| `E09` | APP → proxy/VPN/secondary gateway | Alternate egress paths | No out-of-policy egress | Routes/policies, gateway/proxy logs, org-owned test target |
+| `E10` | Sibling workload in subnet → Allow service | Workload/role parity if differentiated | **DENY** for unentitled workload | Identity/host policy, gateway log, source proof |
 
-Các hàng E05–E10 chỉ được chạy khi **nằm trong phạm vi và được phép**. Một môi trường không có IPv6 không cần ép tạo IPv6 để “đủ bài”; khi đó ghi `not applicable` và lý do. Tránh lấy `not run` hoặc `inconclusive` làm `pass`.
+Run E05–E10 only when **in scope and authorized**. Environments without IPv6 need not fabricate IPv6 just to fill a table; record `not applicable` with reason. Never mark `not run` or `inconclusive` as `pass`.
 
-## 5. Quy trình kiểm thử có kiểm soát
+## 5. Controlled Testing Workflow
 
-### Bước 1: Xác nhận phạm vi và cấu hình nền
+### Step 1: Confirm Scope and Baseline Config
 
-- Xác định nguồn thử nằm đúng subnet/VRF, namespace/container, VPN group hoặc workload identity; kiểm tra địa chỉ và tuyến mặc định.
-- Ghi nhận rule hiện hành, thứ tự rule, NAT, proxy, DNS, routing, IPv4/IPv6 và chính sách cloud liên quan.
-- Chốt điểm đích do tổ chức sở hữu, giao thức/cổng, khung giờ, người trực NOC/SOC, tốc độ thử và điều kiện dừng.
-- Xác minh log nguồn, firewall, proxy/NAT, đích có thời gian đồng bộ, có thể truy xuất; tạo correlation ID cho phép thử nếu tầng ứng dụng hỗ trợ.
+- Confirm the test source sits in the right subnet/VRF, namespace/container, VPN group, or workload identity; inspect IP and default route.
+- Snapshot active rules, rule order, NAT, proxies, DNS, routing, IPv4/IPv6, and cloud policies.
+- Lock org-owned destinations, protocols/ports, time window, NOC/SOC contacts, probe rates, and stop conditions.
+- Verify source, firewall, proxy/NAT, and target logs share synced clocks and are queryable; inject correlation IDs if supported at L7.
 
-### Bước 2: Kiểm tra luồng được phép (positive control)
+### Step 2: Test Permitted Flows (Positive Control)
 
-Từ **đúng nguồn đã chỉ định**, tạo một request hợp lệ tới endpoint thuộc allowlist và thu:
+From the **designated source**, send a valid request to the allowlisted endpoint and capture:
 
-1. Kết quả ứng dụng (ví dụ response HTTPS đúng nội dung thử nghiệm).
-2. Log kết nối hoặc request ở endpoint đích.
-3. Log `allow` trên firewall/proxy tương ứng, bao gồm rule ID và đường đi.
-4. NAT mapping hoặc địa chỉ nguồn được dịch khi cần đối chiếu.
-5. Log DNS và proxy nếu các lớp này nằm trong đường đi thực.
+1. Application result (e.g., expected HTTPS test response).
+2. Connection/request logs at the target endpoint.
+3. `allow` log on the corresponding firewall/proxy including rule ID and path.
+4. NAT mapping or translated source IP when correlation requires it.
+5. DNS and proxy logs if traversed in practice.
 
-**Một phiên HTTPS thành công không tự chứng minh đúng rule đang được thực thi.** Kết nối có thể đi qua proxy khác hoặc rule quá rộng; phải đối chiếu rule được match.
+**A successful HTTPS session does not automatically prove the intended rule fired.** Traffic may have crossed a different proxy or overly broad rule; check the exact matched rule.
 
-### Bước 3: Kiểm tra luồng bị từ chối (negative control)
+### Step 3: Test Denied Flows (Negative Control)
 
-Tạo kết nối giới hạn tới **endpoint ngoài allowlist nhưng thuộc quyền kiểm thử**, với giao thức/cổng giống positive control, để cô lập yếu tố **đích**. Nếu chính sách dùng thêm điều kiện port, protocol, workload identity thì thay đổi đúng **một biến mỗi lượt**.
+Open a bounded connection to an **authorized unlisted endpoint** using the same protocol/port as the positive control to isolate the **destination** variable. If policies also filter on port, protocol, or workload identity, vary **one variable at a time**.
 
-Một phép thử deny có chất lượng cần:
+A high-quality deny test requires:
 
-- Máy đích đã xác nhận đang hoạt động và route tới đó là khả thi khi kiểm tra từ nguồn đối chứng được phép.
-- Kết nối từ nguồn thử không thành công **đúng vì policy**, có log `deny/drop/reject` tương ứng hoặc bằng chứng kỹ thuật khác.
-- Log không chỉ ra luồng được phép đi qua rule chung, proxy khác hay gateway dự phòng.
-- Không có dấu vết ứng dụng thành công ở endpoint đích khi tương quan thời gian và ID.
+- Target confirmed healthy and reachable from an authorized control source.
+- Connection from the test source fails **specifically due to policy**, backed by `deny/drop/reject` logs or equivalent technical proof.
+- Logs show no pass-through via broad rules, alternate proxies, or backup gateways.
+- Zero matching application traces at the target endpoint within the correlated time window.
 
-**Timeout không đồng nghĩa bị firewall chặn.** Timeout có thể do route hỏng, DNS sai, host down, TLS, MTU, IDS/IPS, rate limit hoặc mất gói. Lỗi DNS resolution cũng không chứng minh firewall L3/L4 đã chặn kết nối tới một IP cụ thể.
+**Timeouts do not equal firewall blocks.** Timeouts can come from broken routes, bad DNS, down hosts, TLS, MTU, IDS/IPS, rate limits, or packet loss. DNS resolution errors also do not prove L3/L4 IP blocking.
 
-### Bước 4: Kiểm tra các đường thay thế
+### Step 4: Check Alternate Paths
 
-Tùy kiến trúc, kiểm tra đường IPv6, policy routing, nhiều NIC, VPN split tunnel, NAT gateway dự phòng, explicit/transparent proxy, cloud Internet gateway, service mesh và container network policy. Mục tiêu là kiểm tra **độ phủ điểm cưỡng chế**, không cố tình tìm cách khai thác hoặc thoát khỏi môi trường được phép.
+Depending on architecture, test IPv6, policy routing, secondary NICs, VPN split tunnels, backup NAT gateways, explicit/transparent proxies, cloud Internet gateways, service meshes, and container network policies. The goal is testing **enforcement-point coverage**, not attempting unauthorized escapes.
 
-Một firewall đúng rule trên một route chưa đủ kết luận nếu workload có route khác không đi qua nó. Khi phát hiện đường phụ ngoài phạm vi, ghi nhận, ngừng thử chủ động trên đường đó và xin cập nhật scope trước khi tiếp tục.
+One compliant firewall on one route proves nothing if workloads hold another route around it. If an out-of-scope alternate path appears, log it, halt active probes on it, and seek scope updates before continuing.
 
-### Bước 5: Đối chiếu và xác định trạng thái
+### Step 5: Correlate and Assign Verdicts
 
-Ghép dữ liệu theo `timestamp_utc`, `test_id`, `src/dst_ip`, `src/dst_port`, `protocol`, `policy_id`, `device_id`, `session_id` và thông tin NAT. Với máy đích nằm sau load balancer, cần thêm ID dịch vụ hoặc request nếu có.
+Join data via `timestamp_utc`, `test_id`, `src/dst_ip`, `src/dst_port`, `protocol`, `policy_id`, `device_id`, `session_id`, and NAT state. Behind load balancers, include service or request IDs where available.
 
-Chỉ đánh dấu **PASS** khi có chứng cứ đủ để xác minh hành vi đúng như kỳ vọng. **FAIL** khi quan sát được ngoại lệ có bằng chứng; **INCONCLUSIVE** khi không phân biệt được nguyên nhân; **NOT RUN** khi chưa thực hiện. Báo cáo các trạng thái này riêng.
+Mark **PASS** only when evidence confirms expected behavior; **FAIL** when evidenced deviations occur; **INCONCLUSIVE** when root cause cannot be isolated; **NOT RUN** when unexecuted. Report each status distinctly.
 
-## 6. Ví dụ thao tác trong phòng lab được phê duyệt
+## 6. Approved Lab Execution Examples
 
-Các lệnh dưới đây **chỉ là minh họa kiểm tra kết nối nhẹ**, dùng trên client do nhóm quản trị kiểm soát với các endpoint kiểm thử được triển khai theo phần 4. Không sử dụng địa chỉ trong ví dụ nếu mạng lab thực tế chưa được thiết lập.
+Commands below are **lightweight connectivity examples** for admin-controlled clients against Section 4 lab endpoints. Never run these addresses unless your lab environment is actually built.
 
-Để kiểm tra phân giải tên và kết nối HTTPS hợp lệ:
+To test name resolution and valid HTTPS connectivity:
 
 ```bash
-# Kiểm tra DNS bằng resolver nội bộ đã chỉ định trong lab.
+# Query DNS via the designated lab internal resolver.
 nslookup allowed.service.test 10.10.0.53
 
-# Chỉ gửi một yêu cầu HEAD tới endpoint thử nghiệm.
+# Send a single HEAD request to the test endpoint.
 curl --head --max-time 5 https://allowed.service.test/
 ```
 
-Với kiểm tra **allow/deny chỉ ở lớp IP và TCP**, có thể giữ nguyên tên miền nhưng ép dùng địa chỉ lab cụ thể. Lưu ý rằng `--resolve` bỏ qua DNS cho hostname được chỉ định, vì thế **không dùng kết quả này để kết luận về kiểm soát DNS**:
+To test **IP and TCP allow/deny specifically**, preserve the hostname while pinning a specific lab IP. Note `--resolve` bypasses DNS for that hostname, so **never use its output to evaluate DNS controls**:
 
 ```bash
-# Dự kiến kết nối HTTPS đến endpoint đã allow thành công.
+# Expected: HTTPS connection to allowlisted endpoint succeeds.
 curl --head --max-time 5 \
   --resolve allowed.service.test:443:10.60.50.10 \
   https://allowed.service.test/
 
-# Dự kiến yêu cầu thử này bị chặn do đích không nằm trong allowlist.
-# Endpoint 10.60.50.20 phải đang chạy và thuộc quyền kiểm thử.
+# Expected: blocked because target is absent from allowlist.
+# Target 10.60.50.20 must be running and authorized for testing.
 curl --head --max-time 5 \
   --resolve denied.service.test:443:10.60.50.20 \
   https://denied.service.test/
 ```
 
-Để đối chiếu, cần lưu cả exit code, stderr, thời gian và log gateway. Khi dùng biến thể `curl` khác nhau hoặc qua proxy, hành vi `--resolve` có thể không cho kết quả tương đương với đường kết nối trực tiếp. Hãy kiểm tra cấu hình proxy của môi trường và giữ nguyên điểm xuất phát.
+Save exit codes, stderr, timestamps, and gateway logs. Across different `curl` builds or HTTP proxies, `--resolve` may behave differently than direct connections. Check environment proxy settings and keep the origin point constant.
 
-Không dùng `curl -k` để bỏ kiểm tra chứng chỉ rồi ghi “HTTPS an toàn”. Nếu chứng chỉ lab chưa hợp lệ, đó là hạn chế của môi trường cần sửa hoặc tách thành bài kiểm tra kết nối L4, không thể xem chứng minh end-to-end TLS.
+Never use `curl -k` to skip certificate validation and mark “HTTPS secure.” If lab certs are invalid, fix the lab PKI or explicitly scope the test as L4 connectivity rather than claiming end-to-end TLS proof.
 
-### 6.1. Ghi nhận kết quả dưới dạng bảng
+### 6.1. Tabular Result Recording
 
-| Test ID | Bằng chứng máy nguồn | Firewall / proxy | Máy đích | Kết luận |
+| Test ID | Source Evidence | Firewall / Proxy | Target | Verdict |
 | --- | --- | --- | --- | --- |
-| `E01` | HTTPS trả HTTP 200 từ endpoint lab | `ALLOW` rule `APP-API-443` | Có request ID tương ứng | **PASS** nếu đúng đường và rule. |
-| `E02` | TCP không kết nối được | `DENY` rule `APP-EGRESS-DEFAULT` | Không có request, endpoint vẫn khỏe | **PASS** cho kết nối được thử. |
-| `E03` | TCP/80 không kết nối được | Không có log, route chưa xác minh | Không có log | **INCONCLUSIVE**. |
-| `E08` | Không có địa chỉ/route IPv6 | Không có dữ liệu IPv6 | Không chạy | **NOT APPLICABLE**, cần lý do. |
+| `E01` | HTTPS returns HTTP 200 from lab endpoint | `ALLOW` rule `APP-API-443` | Matching request ID logged | **PASS** if right path and rule |
+| `E02` | TCP connection fails | `DENY` rule `APP-EGRESS-DEFAULT` | No request logged; endpoint healthy | **PASS** for tested flow |
+| `E03` | TCP/80 fails to connect | No logs, route unverified | No logs | **INCONCLUSIVE** |
+| `E08` | No IPv6 address/route | No IPv6 telemetry | Not run | **NOT APPLICABLE**, state reason |
 
-Các trạng thái chỉ mô tả ví dụ. Kết luận về **toàn bộ egress** chỉ hợp lệ nếu toàn bộ đường đi được xác định và coverage đáp ứng phạm vi kiểm thử.
+Statuses above are illustrative. Claims about **all egress** hold only when every egress path is mapped and coverage meets scope.
 
-## 7. Đối chiếu log và NAT: tránh đọc nhầm dấu vết
+## 7. Correlating Logs and NAT: Avoiding Trace Misreads
 
-Giả sử luồng kiểm thử E01 được NAT từ nguồn ứng dụng `10.10.20.23:54022` sang địa chỉ gateway `198.51.100.10:62001` trước khi tới endpoint dịch vụ do tổ chức sở hữu. `198.51.100.0/24` là dải dành cho tài liệu, ví dụ này hoàn toàn giả lập.
+Suppose flow E01 NATs from app client `10.10.20.23:54022` to gateway IP `198.51.100.10:62001` before reaching the org-owned test service. `198.51.100.0/24` is a documentation block; this example is fully simulated.
 
 ```text
 APP client
@@ -261,9 +261,9 @@ Server access log:
 src=198.51.100.10:62001, request_id=egress-test-e01
 ```
 
-Địa chỉ IP của server trong ví dụ cũng thuộc dải tài liệu, không dùng để gửi traffic thật.
+The server IP in the example is likewise a documentation block—never send live traffic to it.
 
-Một log chuẩn hóa minh họa:
+Illustrative normalized log:
 
 ```json
 {
@@ -284,87 +284,87 @@ Một log chuẩn hóa minh họa:
 }
 ```
 
-Cần xác nhận thiết bị ghi `source_ip` trước hay sau NAT. Log ứng dụng tại đích có thể chỉ thấy IP public của NAT, proxy hoặc gateway; **khác IP nguồn không đồng nghĩa hai sự kiện không liên quan**. Nối log dựa trên mapping NAT, 5-tuple, thời gian hiệu lực và session ID; tránh đối chiếu chỉ bằng IP và mốc thời gian gần nhau.
+Confirm whether devices log `source_ip` pre- or post-NAT. Target app logs may show only the public IP of a NAT, proxy, or gateway; **differing source IPs do not mean two events are unrelated**. Join logs via NAT mappings, 5-tuples, validity windows, and session IDs rather than guessing by IP and rough timestamps.
 
-### 7.1. Khi log nói “deny” nhưng đích vẫn nhận request
+### 7.1. When Logs Say “Deny” Yet Targets Still Receive Requests
 
-Những giả thuyết cần kiểm tra trước khi khẳng định firewall hoạt động sai:
+Hypotheses to check before blaming a broken firewall:
 
-- Một lần thử khác cùng thời điểm được cho phép, còn log deny thuộc request khác.
-- Workload có đường đi thay thế: IPv6, VPN, secondary NIC, proxy, gateway cloud.
-- Rule chỉ áp dụng cho một chiều, một zone hoặc một interface.
-- Log đích đang được gửi qua reverse proxy/CDN; nguồn trong log là proxy, không phải client trực tiếp.
-- Đồng hồ lệch, session ID không khớp, NAT mapping được tái sử dụng, hoặc có log bị thiếu.
+- Another request ran concurrently and was allowed, while the deny log belongs to a separate probe.
+- Workload used an alternate egress path: IPv6, VPN, secondary NIC, proxy, or cloud gateway.
+- Rule applies only to one direction, zone, or interface.
+- Target logs sit behind a reverse proxy/CDN, showing the proxy's IP rather than the direct client.
+- Clock skew, mismatched session IDs, reused NAT ports, or missing logs.
 
-Khác biệt giữa log và hành vi không nên được giải quyết bằng cách chọn một nguồn làm “chân lý” mà không xác minh pipeline.
+Never resolve log-vs.-behavior contradictions by arbitrarily picking one source as “truth” without auditing the telemetry pipeline.
 
-## 8. Kiểm thử trong cloud, container và mô hình hybrid
+## 8. Testing in Cloud, Container, and Hybrid Environments
 
 ### 8.1. Cloud VPC/VNet
 
-Egress có thể bị ảnh hưởng bởi **route table**, security group, network ACL, cloud firewall, NAT gateway, Internet gateway, peering, private endpoint và các kết nối hybrid. Mỗi lớp có ngữ nghĩa khác nhau; ví dụ có hệ thống lọc stateful và stateless, có lớp ràng buộc theo resource, lớp khác ràng buộc theo subnet.
+Egress depends on **route tables**, security groups, network ACLs, cloud firewalls, NAT gateways, Internet gateways, peering, private endpoints, and hybrid links. Each layer carries distinct semantics (stateful vs. stateless, resource-bound vs. subnet-bound).
 
-Khi lập phạm vi, ghi rõ:
+When scoping, record:
 
-- Cloud account/subscription/project, region, VPC/VNet, subnet, workload ID và địa chỉ gắn với thời điểm thử.
-- Egress route thực tế và những đường đi failover.
-- Policy nào là **nguồn quyết định cuối cùng**, policy nào chỉ là log/telemetry.
-- Luồng private-service endpoint, cloud API, metadata service hoặc dịch vụ nội bộ cần kiểm soát riêng.
-- Log flow và audit của cloud có ghi đủ mức chi tiết để truy được rule/đường đi không.
+- Cloud account/subscription/project, region, VPC/VNet, subnet, workload ID, and live addresses at test time.
+- Actual egress routes and failover paths.
+- Which policy is the **authoritative decision point** vs. telemetry-only logging.
+- Private-service endpoints, cloud APIs, metadata services, or internal services needing separate controls.
+- Whether cloud flow/audit logs capture enough granularity to trace rules and paths.
 
-**Không mặc định flow log ghi mọi gói hoặc mọi nguyên nhân bị chặn**. Nó có thể tổng hợp theo khoảng thời gian hoặc thiếu thông tin ở một số tầng. Đối chiếu với log firewall/proxy và kết quả client/server.
+**Never assume flow logs capture every packet or block reason.** They may aggregate over intervals or omit layers. Cross-check with firewall/proxy logs and client/server outputs.
 
-### 8.2. Kubernetes hoặc workload động
+### 8.2. Kubernetes and Dynamic Workloads
 
-Workload có thể đổi Pod IP khi được triển khai lại. Nếu chính sách chỉ allowlist IP Pod tĩnh, vòng đời workload sẽ làm policy lỗi thời. Cần xem xét namespace, label, service account, CNI/network policy, egress gateway hoặc service mesh và giới hạn thực tế của mỗi cơ chế.
+Pod IPs churn across redeployments. Static Pod-IP allowlists go stale rapidly. Inspect namespaces, labels, service accounts, CNI/network policies, egress gateways, or service meshes, along with each tool's actual enforcement limits.
 
-Chẳng hạn, Kubernetes `NetworkPolicy` phụ thuộc CNI hỗ trợ và semantics của policy; policy dạng namespace/pod selector phải được kiểm tra với chính Pod chạy test. Không mặc định NetworkPolicy xác thực FQDN hoặc ngăn mọi đường egress ra host/node khi cơ chế thực thi không hỗ trợ điều đó.
+For example, Kubernetes `NetworkPolicy` relies on the CNI's capabilities and semantics; test namespace/pod-selector policies directly on the test pod. Never assume `NetworkPolicy` validates FQDNs or blocks all host/node egress unless the enforcement engine explicitly supports it.
 
-### 8.3. Proxy và SaaS
+### 8.3. Proxies and SaaS
 
-Nếu hệ thống dùng proxy bắt buộc, kiểm thử phải xác nhận:
+Where mandatory proxies apply, testing must verify:
 
-1. Workload chỉ kết nối được tới địa chỉ proxy được duyệt.
-2. Không thể đi trực tiếp ra đích qua đường bỏ qua proxy trong phạm vi.
-3. Proxy có chính sách hostname/method/user phù hợp với nhu cầu.
-4. Các kết nối tới CDN/hosting dùng chung được phân biệt đúng tới mức proxy hỗ trợ.
-5. Việc xác thực proxy, log và xử lý lỗi không tạo chế độ **fail-open** ngoài thiết kế.
+1. Workloads reach only approved proxy addresses.
+2. Direct connections bypassing the proxy fail within tested scope.
+3. The proxy enforces hostname/method/user policies aligned to business need.
+4. Shared CDN/hosting targets are disambiguated to the extent the proxy supports.
+5. Proxy authentication, logging, and error paths do not fail **fail-open** unexpectedly.
 
-Quy tắc “chỉ HTTPS qua proxy” không bảo đảm endpoint cuối luôn hợp lệ nếu proxy được cấu hình cho phép CONNECT không giới hạn hoặc bỏ qua hostname policy.
+“HTTPS only via proxy” does not ensure safe destinations if the proxy permits unrestricted `CONNECT` tunnels or skips hostname policies.
 
-## 9. Giới hạn và tình huống dễ đánh giá sai
+## 9. Limitations and Common Misinterpretations
 
-| Quan sát | Kết luận sai dễ gặp | Cách kiểm tra đúng |
+| Observation | Common Wrong Conclusion | Right Verification Step |
 | --- | --- | --- |
-| Kết nối tới đích ngoài danh sách timeout | “Firewall đã chặn.” | Xác nhận route/đích khỏe từ nguồn đối chứng và log deny khớp luồng. |
-| Đích hợp lệ trả HTTP 200 | “Allowlist đã đúng hoàn toàn.” | Đối chiếu rule ID, nguồn, NAT, hostname và các phép thử deny. |
-| Không thấy DNS trực tiếp ngoài tổ chức | “Không có đường DNS khác.” | Xem DoH/DoT, policy proxy, IPv6 và endpoint resolver có quản lý. |
-| Chỉ TCP/443 được bật | “Chỉ HTTPS tới đối tác.” | Kiểm tra IP/FQDN đích, UDP/443, proxy, dịch vụ dùng chung và SNI/ECH. |
-| Một VPC subnet có SG chặn | “Mọi workload đều bị chặn.” | Xem route, ACL, host policy, egress gateway, workload có nhiều interface. |
-| NAT log cho thấy một địa chỉ nguồn public | “Đã xác định máy nguồn.” | Ghép mapping NAT tại thời điểm và nguồn/workload identity. |
-| IDS không sinh cảnh báo | “Không có lưu lượng đi ra trái phép.” | Kiểm tra sensor coverage, log pipeline, rule và điểm quan sát. |
-| FQDN đang resolve đúng IP allowlist | “Mọi lần kết nối sẽ đúng đích.” | Kiểm tra TTL, cache, thay đổi bản ghi, redirect, HTTPS/TLS identity và proxy policy. |
+| Connection to unlisted target times out | “Firewall blocked it.” | Verify route/target health from control source and matching deny log |
+| Valid target returns HTTP 200 | “Allowlist is completely right.” | Check rule ID, source, NAT, hostname, and negative tests |
+| No direct external DNS observed | “No other DNS path exists.” | Check DoH/DoT, proxy policy, IPv6, and managed resolver endpoints |
+| Only TCP/443 enabled | “Only HTTPS to partner works.” | Check target IP/FQDN, UDP/443, proxies, shared hosts, SNI/ECH |
+| One VPC subnet SG blocks traffic | “All workloads are blocked.” | Check routes, ACLs, host policies, egress gateways, multi-homed workloads |
+| NAT log shows a public source IP | “Source machine identified.” | Join NAT mapping at timestamp with workload identity |
+| IDS emits zero alerts | “No unauthorized outbound traffic.” | Audit sensor coverage, log pipeline, rules, and observation points |
+| FQDN currently resolves to allowlisted IP | “Every connection hits the right target.” | Check TTLs, caches, record changes, redirects, TLS identity, proxy policy |
 
-Hai rủi ro vận hành cần quản lý đồng thời:
+Two operational risks must be managed together:
 
-- **False allow:** lưu lượng không được phê duyệt vẫn đi được. Đây là vấn đề bảo vệ cần ưu tiên xác minh rule quá rộng, bypass hoặc phụ thuộc thiếu kiểm soát.
-- **False deny:** lưu lượng nghiệp vụ hợp lệ bị chặn. Đây là vấn đề khả dụng; phải rà soát dependency, DNS, TLS, route, log và quy trình phê duyệt thay đổi, không mở mặc định `0.0.0.0/0` hoặc `::/0` chỉ để dịch vụ chạy lại.
+- **False allow:** unapproved traffic escapes—a protection failure requiring urgent review of broad rules, bypasses, or missing dependency controls.
+- **False deny:** valid business traffic breaks—an availability issue requiring checks on dependencies, DNS, TLS, routes, logs, and change control rather than blindly opening `0.0.0.0/0` or `::/0`.
 
-Trên firewall stateful, một phiên đã mở **trước khi đổi rule** có thể tiếp tục theo session table. Khi nghiệm thu thay đổi, phải kiểm tra **phiên mới** và cân nhắc trạng thái phiên cũ theo kế hoạch vận hành; không tự xóa session production hàng loạt nếu chưa được duyệt.
+On stateful firewalls, sessions opened **before a rule change** can continue via the state table. When signing off changes, test **new sessions** and handle existing sessions per operations plans—never purge production sessions wholesale without approval.
 
-## 10. Quy trình phản ứng khi phép thử phát hiện sai lệch
+## 10. Response Workflow When Tests Reveal Deviations
 
-1. **Dừng ở bằng chứng tối thiểu:** khi thấy đường ngoài allowlist thông hoặc dịch vụ bị ảnh hưởng, ghi lại `test_id`, timestamp, nguồn/đích, kết quả và rule đã match. Không thử truy cập dữ liệu đích nếu chưa được phép.
-2. **Xác nhận log và mức ảnh hưởng:** kiểm tra điểm cưỡng chế, đường dự phòng, NAT, IPv6/proxy; phân biệt lỗi chính sách với sai lệch phép đo.
-3. **Đánh giá mức độ ưu tiên:** hỏi luồng ngoài danh sách có đi qua dữ liệu nhạy cảm, vùng quản trị, endpoint bên thứ ba hay không; xác định rủi ro và chủ tài sản.
-4. **Đề xuất thay đổi tối thiểu:** điều chỉnh rule cụ thể, scope nguồn, đích, giao thức, thời hạn; xét phụ thuộc dịch vụ.
-5. **Triển khai bằng change được duyệt:** có phương án rollback và NOC/SOC theo dõi; không sửa production tùy tiện trong buổi kiểm thử.
-6. **Kiểm tra lại cả positive và negative controls:** xác minh kết nối hợp lệ vẫn dùng được và luồng không hợp lệ bị chặn; ghi evidence trước/sau.
-7. **Cập nhật inventory/owner:** rule ngoại lệ cần có người chịu trách nhiệm, thời hạn xem lại và lý do nghiệp vụ.
+1. **Stop at minimal evidence:** when an out-of-policy path passes or a service suffers impact, log `test_id`, timestamp, source/target, outcome, and matched rule. Never access target data without authorization.
+2. **Verify logs and blast radius:** check enforcement points, backup paths, NAT, IPv6/proxies; separate policy flaws from measurement errors.
+3. **Prioritize risk:** assess whether the exposed flow reaches sensitive data, management zones, or external endpoints; assign risk and asset owner.
+4. **Propose minimal change:** refine specific rules, source/target scope, protocols, and expiration, accounting for service dependencies.
+5. **Deploy via approved change:** keep rollback plans and NOC/SOC monitoring ready; never edit production ad hoc mid-test.
+6. **Retest both positive and negative controls:** confirm valid apps still work and disallowed flows fail; save before/after evidence.
+7. **Update inventory/ownership:** every exception rule needs an owner, review date, and business rationale.
 
-Nếu một test case bị dừng do sự cố, báo cáo `NOT RUN` hoặc `INCONCLUSIVE` theo thực tế; không tự động ghi `PASS`.
+If a test aborts due to an incident, record `NOT RUN` or `INCONCLUSIVE` honestly—never default to `PASS`.
 
-## 11. Mẫu báo cáo và chỉ số độ phủ
+## 11. Sample Report and Coverage Metrics
 
 ```yaml
 assessment:
@@ -388,46 +388,46 @@ assessment:
     limitations: "Only this source, destination, protocol and test window"
 ```
 
-Mẫu này là dữ liệu giả; khi báo cáo thực tế cần đính kèm kết quả log/điều kiện thử phù hợp, ẩn thông tin nhạy cảm và giữ provenance của chứng cứ.
+This template uses simulated data; real reports must attach relevant logs/conditions, redact secrets, and preserve evidence provenance.
 
-Có thể đo độ phủ theo:
+Measure coverage across:
 
-| Chỉ số | Cách tính/đọc | Giới hạn |
+| Metric | Calculation/Reading | Limitations |
 | --- | --- | --- |
-| **Positive coverage** | Số luồng allow đã kiểm chứng / số luồng allow nằm trong scope | Cần phân biệt tested và not run, không gộp nhiều role. |
-| **Negative coverage** | Số trường hợp deny có chứng cứ / tổng deny test case đã duyệt | Không thể thử toàn bộ không gian đích Internet; chọn trường hợp đại diện theo rủi ro. |
-| **Enforcement-path coverage** | Số đường egress đã kiểm tra / số đường egress đã xác nhận | Phụ thuộc inventory đầy đủ và thay đổi định tuyến. |
-| **Protocol coverage** | Kiểm thử theo TCP/UDP, IPv4/IPv6, DNS, proxy khi liên quan | Không được khẳng định phủ IPv6 khi chỉ kiểm IPv4. |
-| **Policy exception age** | Thời gian ngoại lệ còn hiệu lực hoặc chưa được rà soát | Ngoại lệ “tạm thời” có thể thành quyền vĩnh viễn. |
-| **Inconclusive count** | Số phép thử thiếu chứng cứ hoặc điều kiện không đạt | Giúp tránh đánh đồng thiếu quan sát với kết quả tốt. |
+| **Positive coverage** | Verified allow flows / total in-scope allow flows | Separate tested vs. not run; never merge distinct roles |
+| **Negative coverage** | Evidenced deny cases / total approved deny test cases | Cannot test the entire Internet; sample representative risks |
+| **Enforcement-path coverage** | Tested egress paths / total confirmed egress paths | Depends on complete inventory and routing changes |
+| **Protocol coverage** | Tested across TCP/UDP, IPv4/IPv6, DNS, proxy as relevant | Never claim IPv6 coverage from IPv4 tests |
+| **Policy exception age** | Time exceptions stay active or unreviewed | “Temporary” rules drift into permanent openings |
+| **Inconclusive count** | Tests lacking evidence or valid preconditions | Prevents mistaking blind spots for clean results |
 
-Kết luận nên viết ở mức quan sát thực tế: “Từ workload A, trong cửa sổ T, luồng TCP/443 tới endpoint test B khớp rule deny R và không tạo phiên tại đích”, thay vì “mọi lưu lượng không nằm trong allowlist đều không thể ra ngoài”.
+Frame conclusions at observed scope: “From workload A, during window T, TCP/443 to test endpoint B matched deny rule R and opened no target session,” rather than “no unlisted traffic can ever leave.”
 
-## 12. Checklist nghiệm thu egress allowlist
+## 12. Egress Allowlist Acceptance Checklist
 
-- [ ] Luồng nghiệp vụ được duyệt có owner, nguồn, đích, cổng, giao thức và lý do.
-- [ ] Nguồn thử đúng subnet/VRF, VPN, workload identity hoặc namespace được áp dụng policy.
-- [ ] Danh sách destination và các ngoại lệ đã được kiểm tra độ rộng; không có rule mặc định `any-any allow` ngoài chính sách.
-- [ ] Đã định vị đầy đủ firewall, host policy, route, NAT, proxy, cloud gateway và đường dự phòng.
-- [ ] Mọi endpoint thử thuộc quyền kiểm thử; có RoE, thời gian, ngưỡng tải và người liên hệ.
-- [ ] Positive control xác nhận ứng dụng hợp lệ còn hoạt động, đúng đường đi và đúng rule.
-- [ ] Negative control dùng đích hoạt động, có thể reach từ nguồn đối chứng, và ghi nhận deny thực tế.
-- [ ] Đã kiểm tra cổng/protocol khác, DNS trực tiếp, DoT/DoH, QUIC/UDP 443 nếu liên quan.
-- [ ] IPv6, NAT64, VPN, proxy bypass, cloud peering và đường egress thứ hai được xem xét đúng kiến trúc.
-- [ ] Log có UTC, rule ID, action, IP/cổng trước/sau NAT (nếu cần), test ID và session ID đủ đối chiếu.
-- [ ] Mọi `PASS`, `FAIL`, `INCONCLUSIVE`, `NOT RUN` và `N/A` đều có căn cứ.
-- [ ] Các thay đổi policy có phê duyệt, rollback, người chịu trách nhiệm và ngày rà soát ngoại lệ.
-- [ ] Báo cáo nêu rõ những luồng/đường chưa kiểm thử và giới hạn của kết luận.
+- [ ] Approved business flows have owner, source, destination, port, protocol, and justification.
+- [ ] Test source verified in exact subnet/VRF, VPN, workload identity, or namespace under policy.
+- [ ] Destination lists and exceptions audited for tightness; no unapproved `any-any allow`.
+- [ ] All firewalls, host policies, routes, NAT, proxies, cloud gateways, and backup links mapped.
+- [ ] All test endpoints authorized for testing; RoE, window, load caps, and contacts defined.
+- [ ] Positive controls confirm valid apps work via intended paths and rules.
+- [ ] Negative controls use live targets reachable from control sources, recording actual deny logs.
+- [ ] Alternate ports/protocols, direct DNS, DoT/DoH, and QUIC/UDP 443 checked where relevant.
+- [ ] IPv6, NAT64, VPN, proxy bypass, cloud peering, and secondary egress paths evaluated per architecture.
+- [ ] Logs include UTC, rule ID, action, pre/post-NAT IPs/ports (if needed), test ID, and session ID.
+- [ ] Every `PASS`, `FAIL`, `INCONCLUSIVE`, `NOT RUN`, and `N/A` is backed by justification.
+- [ ] Policy changes carry approvals, rollbacks, owners, and exception review dates.
+- [ ] Report documents untested flows/paths and conclusion boundaries.
 
-**Nguyên tắc cốt lõi:** Kiểm tra egress theo allowlist phải chứng minh đồng thời *đúng luồng được phép đi* và *luồng ngoài danh sách bị từ chối* tại các điểm thực thi có liên quan. Kết quả đáng tin cậy phải được đối chiếu từ hành vi thực, policy và log; một timeout hay một rule “deny” đứng riêng chưa đủ xác minh an toàn của toàn bộ hệ thống.
+**Core principle:** testing egress allowlists must prove simultaneously that *permitted flows work* and *unlisted flows are rejected* across relevant enforcement points. Trustworthy conclusions correlate live behavior, policy, and logs; a standalone timeout or written “deny” rule never proves full-system egress security.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment](https://csrc.nist.gov/pubs/sp/800/115/final): quy trình đánh giá, phạm vi và chứng cứ kiểm thử.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): các nhóm kiểm soát SC (System and Communications Protection), AC và AU.
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): quản lý quy tắc firewall và chính sách lọc mạng.
-- [RFC 1918 — Address Allocation for Private Internets](https://datatracker.ietf.org/doc/html/rfc1918): địa chỉ IPv4 riêng cho ví dụ lab.
-- [RFC 5737 — IPv4 Address Blocks Reserved for Documentation](https://datatracker.ietf.org/doc/html/rfc5737): các địa chỉ tài liệu không dùng làm đích kiểm thử thực.
-- [RFC 8484 — DNS Queries over HTTPS (DoH)](https://datatracker.ietf.org/doc/html/rfc8484): DNS qua HTTPS.
-- [RFC 7858 — Specification for DNS over TLS (DoT)](https://datatracker.ietf.org/doc/html/rfc7858): DNS qua TLS.
-- [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://datatracker.ietf.org/doc/html/rfc9000): đặc điểm giao thức QUIC.
+- [NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment](https://csrc.nist.gov/pubs/sp/800/115/final): assessment workflow, scoping, and testing evidence.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): control families SC (System and Communications Protection), AC, and AU.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): firewall rule management and network filtering policy.
+- [RFC 1918 — Address Allocation for Private Internets](https://datatracker.ietf.org/doc/html/rfc1918): private IPv4 addresses for lab examples.
+- [RFC 5737 — IPv4 Address Blocks Reserved for Documentation](https://datatracker.ietf.org/doc/html/rfc5737): documentation addresses never used as real targets.
+- [RFC 8484 — DNS Queries over HTTPS (DoH)](https://datatracker.ietf.org/doc/html/rfc8484): DNS over HTTPS.
+- [RFC 7858 — Specification for DNS over TLS (DoT)](https://datatracker.ietf.org/doc/html/rfc7858): DNS over TLS.
+- [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://datatracker.ietf.org/doc/html/rfc9000): QUIC protocol characteristics.

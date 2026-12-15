@@ -1,109 +1,109 @@
-# Maker-checker: tách người tạo và người kiểm tra/phê duyệt
+# Maker-checker: separating creators from verifiers/approvers
 
-Một nhân viên tài chính tạo yêu cầu thanh toán 250 triệu đồng, đồng thời có role `finance_approver`. Nếu API chỉ kiểm tra role rồi chấp nhận `POST /payments/P-17/approve`, người đó có thể **tự phê duyệt đề nghị do mình lập**. Đây là lỗ hổng *Separation of Duties* (SoD, phân tách nhiệm vụ): một chủ thể kiểm soát cả việc tạo giao dịch lẫn bước kiểm tra độc lập được thiết kế để ngăn sai sót hoặc gian lận.
+A finance employee creates a payment request for 250 million VND while also holding the `finance_approver` role. If the API only checks the role and accepts `POST /payments/P-17/approve`, that person can **self-approve the proposal they created**. This is a *Separation of Duties* (SoD) vulnerability: a single subject controls both creating a transaction and the independent verification step designed to prevent errors or fraud.
 
-Một tình huống khác: Mai là người lập đề nghị, Bình là người duyệt. Sau khi Bình duyệt bản 250 triệu, Mai sửa số tiền thành 900 triệu mà hệ thống vẫn giữ trạng thái “đã duyệt”. Dù người lập và người duyệt từng khác nhau, sự phê duyệt **không còn gắn với nội dung hiện tại**.
+Another scenario: Mai creates a proposal and Binh approves it. After Binh approves the 250-million version, Mai edits the amount to 900 million while the system retains the "approved" status. Although the creator and approver were originally different, the approval **is no longer bound to the current content**.
 
-**Maker-checker** là cơ chế yêu cầu người **lập/khởi tạo hoặc sửa nội dung trọng yếu (maker)** và người **kiểm tra/phê duyệt (checker)** phải thỏa điều kiện độc lập theo chính sách. Cơ chế này còn được gọi là *four-eyes principle* trong những trường hợp yêu cầu ít nhất hai người thực sự tham gia. Mục tiêu không chỉ là có hai lần bấm nút, mà là bảo đảm **đúng người, đúng hành động, đúng phiên bản dữ liệu, đúng phạm vi và đúng thời điểm**.
+**Maker-checker** is a mechanism requiring the person who **creates/initiates or materially modifies content (maker)** and the person who **verifies/approves it (checker)** to satisfy independence conditions under policy. This mechanism is also called the *four-eyes principle* when at least two genuine individuals must participate. The objective is not merely two button clicks, but guaranteeing **the right person, right action, right data version, right scope, and right time**.
 
-Bài học thuộc chương **Separation of duties**, trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Người học sẽ kết hợp **authentication và authorization**, RBAC, ABAC, quyền theo đối tượng, tenant isolation, policy decision/enforcement, audit và kiểm thử lỗ hổng truy cập để triển khai maker-checker an toàn trên **server**.
+This lesson belongs to the **Separation of duties** chapter in the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Learners combine **authentication and authorization**, RBAC, ABAC, object-level permissions, tenant isolation, policy decision/enforcement, auditing, and access-control vulnerability testing to implement maker-checker safely on the **server**.
 
-## 1. Maker-checker giải quyết vấn đề gì?
+## 1. What problem does maker-checker solve?
 
-Xét vòng đời một yêu cầu mua sắm:
+Consider the lifecycle of a purchase request:
 
 ```text
-Mai (maker) tạo/sửa đề nghị PR-17
-    -> gửi duyệt bản revision=5, amount=250.000.000
-Bình (checker) xác minh chứng từ, nội dung và quyền
-    -> approve đúng revision=5
-Hệ thống mới được chuyển trạng thái/thi hành action được duyệt
+Mai (maker) creates/edits proposal PR-17
+    -> submits revision=5, amount=250,000,000 for approval
+Binh (checker) verifies supporting documents, content, and permissions
+    -> approves exact revision=5
+Only then may the system transition state / execute the approved action
 ```
 
-Mục đích của bước checker độc lập:
+Purposes of the independent checker step:
 
-- Giảm khả năng một người tự tạo và tự xác nhận giao dịch sai hoặc gian lận.
-- Buộc nội dung quan trọng được kiểm tra trước khi phát sinh hậu quả như thanh toán, xuất dữ liệu lớn hoặc cấp quyền quản trị.
-- Tạo bằng chứng kiểm toán: **ai lập, ai kiểm tra, bản nào, theo policy nào và kết quả thực thi thế nào**.
-- Hạn chế việc role hoặc quyền tác nghiệp quá rộng bị dùng để bỏ qua kiểm soát nghiệp vụ.
-- Phân chia trách nhiệm giữa người đề xuất, người phê duyệt và người thực hiện, khi quy trình yêu cầu.
+- Reduce the chance of one person creating and self-confirming an erroneous or fraudulent transaction.
+- Require important content to be verified before triggering consequences such as payments, large data exports, or granting administrative roles.
+- Produce audit evidence: **who created it, who verified it, which version, under which policy, and what the execution outcome was**.
+- Prevent overly broad operational roles or permissions from being used to bypass business controls.
+- Divide accountability among proposer, approver, and executor when the workflow requires it.
 
-**Maker-checker không bảo đảm chống thông đồng.** Hai người có thể cùng cố ý gian lận; cơ chế này là một lớp giảm rủi ro. Các biện pháp khác như hạn mức, phê duyệt nhiều cấp, phát hiện bất thường, đối soát và giám sát độc lập vẫn có thể cần thiết.
+**Maker-checker does not guarantee protection against collusion.** Two individuals can conspire to commit fraud; this mechanism is a risk-reduction layer. Additional measures such as limits, multi-tier approvals, anomaly detection, reconciliation, and independent oversight may still be needed.
 
-### Không phải mọi hành động đều cần maker-checker
+### Not every action needs maker-checker
 
-Đọc báo cáo công khai trong phạm vi được cấp thường không cần hai người. Chuyển tiền lớn, hủy giao dịch kế toán, phê duyệt hợp đồng, thay policy authorization, cấp role quản trị hay xuất dữ liệu nhạy cảm có thể cần quy trình này tùy rủi ro.
+Reading a public report within granted scope generally does not need two people. Large fund transfers, cancelling accounting entries, approving contracts, changing authorization policies, granting admin roles, or exporting sensitive data may require this workflow depending on risk.
 
-**Chính sách phải định nghĩa rõ action nào cần checker**. Không dùng một rule chung “mọi POST đều cần duyệt” hoặc “người có role manager được tự bỏ qua duyệt”.
+**Policies must explicitly define which actions require a checker**. Never use a blanket rule like "every POST requires approval" or "anyone with manager role skips approval."
 
-## 2. Những vai trò trong một giao dịch maker-checker
+## 2. Roles in a maker-checker transaction
 
-| Vai trò/khái niệm | Trách nhiệm | Điều cần phân biệt |
+| Role/concept | Responsibility | What to distinguish |
 | --- | --- | --- |
-| **Maker / proposer** | Soạn hoặc khởi tạo thay đổi, gửi bản cần duyệt | Không mặc định chỉ là `createdBy` |
-| **Material editor** | Thay đổi dữ liệu trọng yếu sau khi tạo | Có thể phải tính là maker của revision mới |
-| **Submitter** | Chính thức gửi đề nghị vào quy trình duyệt | Không nhất thiết là người tạo đầu tiên |
-| **Checker / reviewer** | Kiểm tra độc lập tính đầy đủ, hợp lệ của nội dung | Review không nhất thiết đồng nghĩa approve cuối |
-| **Approver** | Ra quyết định phê duyệt theo hạn mức, phạm vi và quyền | Role approver vẫn phải qua SoD trên request cụ thể |
-| **Executor / finalizer** | Thực hiện hậu quả nghiệp vụ sau khi đủ approval | Có thể là service, worker hoặc người khác |
-| **Policy owner** | Xác định quy trình, hạn mức, ngoại lệ | Không tự cho phép người này bỏ mọi kiểm tra |
-| **Auditor** | Xem bằng chứng quy trình, độc lập đánh giá | Quyền xem audit không tự cho quyền approve |
+| **Maker / proposer** | Drafts or initiates a change, submits the version for approval | Do not assume it is only `createdBy` |
+| **Material editor** | Modifies critical data after creation | May need to be counted as maker of the new revision |
+| **Submitter** | Formally sends the proposal into the approval workflow | Not necessarily the initial creator |
+| **Checker / reviewer** | Independently verifies completeness and validity of content | Reviewing does not necessarily mean final approval |
+| **Approver** | Makes the approval decision within limits, scope, and permissions | Approver role must still pass SoD on the specific request |
+| **Executor / finalizer** | Executes business effects after sufficient approvals | May be a service, worker, or another person |
+| **Policy owner** | Defines workflows, limits, and exceptions | Does not grant this person power to bypass all checks |
+| **Auditor** | Inspects process evidence and evaluates independently | Audit read access does not grant approval permission |
 
-Ví dụ `createdBy=Mai`, `submittedBy=Lan`, và `lastMaterialEditedBy=Bình`. Nếu chính sách maker-checker chỉ cấm Mai duyệt, Bình có thể tự duyệt chính thay đổi quan trọng do mình thực hiện.
+For example, `createdBy=Mai`, `submittedBy=Lan`, and `lastMaterialEditedBy=Binh`. If the maker-checker policy only forbids Mai from approving, Binh could self-approve the critical change he made.
 
-Vì vậy cần xác định **tập maker của đúng phiên bản yêu cầu**:
+Therefore, **the maker set of the exact request revision** must be determined:
 
 ```text
 makerIdentityKeys(revision 5)
-  = { người tạo, người submit, người sửa trường trọng yếu }
-  theo chính sách đã công bố cho workflow
+  = { creator, submitter, material-field editors }
+  according to the published policy for the workflow
 ```
 
-Không nhất thiết mọi hành động nhỏ đều làm người sửa trở thành maker: ví dụ sửa lỗi chính tả ở ghi chú nội bộ có thể không ảnh hưởng số tiền. Nhưng **quy tắc “material change” phải tường minh và có kiểm thử**, không được để client tự tuyên bố `isMaterial=false` để giữ approval cũ.
+Not every minor edit necessarily turns an editor into a maker: fixing a typo in an internal note might not affect the amount. However, **the "material change" rule must be explicit and tested**, never letting the client claim `isMaterial=false` to keep old approvals valid.
 
-## 3. Maker-checker và hai kiểu Separation of Duties
+## 3. Maker-checker and the two types of Separation of Duties
 
 ### Static Separation of Duties (SSoD)
 
-**Static SoD** đặt ràng buộc lên việc cấp role/quyền hoặc membership, ngăn một người đồng thời mang những role xung đột.
+**Static SoD** places constraints on role/permission grants or memberships, preventing a single person from simultaneously holding conflicting roles.
 
-Ví dụ:
+Example:
 
 ```text
-User không thể cùng được cấp:
+A user cannot be simultaneously granted:
   role payment_creator
-  VÀ role payment_approver
-trong cùng phạm vi mà chính sách cấm.
+  AND role payment_approver
+within the same policy-prohibited scope.
 ```
 
-Ưu điểm: ngăn xung đột ngay từ **provisioning**. Giới hạn: nhiều tổ chức nhỏ cần một người mang cả hai role cho **các giao dịch khác nhau**, nhưng không được tự duyệt giao dịch của mình.
+Advantage: prevents conflicts starting at **provisioning**. Limitation: many small organizations need one person to hold both roles for **different transactions**, while barring them from self-approving their own transactions.
 
 ### Dynamic Separation of Duties (DSoD)
 
-**Dynamic SoD** xét quan hệ và lịch sử **trên từng giao dịch hoặc phiên thực thi**. Một user có thể mang cả role maker và approver nhưng:
+**Dynamic SoD** evaluates relationships and history **per transaction or execution context**. A user may hold both maker and approver roles, yet:
 
 ```text
-ALLOW approve(PR-17) khi:
-  user có quyền approve trên PR-17
-  AND user không là maker của revision cần duyệt
-  AND các điều kiện bổ sung đều thỏa.
+ALLOW approve(PR-17) when:
+  user has approve permission on PR-17
+  AND user is not a maker of the revision to be approved
+  AND all additional conditions are satisfied.
 ```
 
-Ví dụ Mai vừa có role creator vừa có role approver. Mai có thể duyệt PR-18 do Lan lập, nhưng **không được duyệt PR-17 do chính Mai lập**.
+For instance, Mai holds both creator and approver roles. Mai can approve PR-18 created by Lan, but **cannot approve PR-17 created by Mai herself**.
 
-| Tình huống | SSoD | DSoD |
+| Scenario | SSoD | DSoD |
 | --- | --- | --- |
-| Một user được cấp cả role maker và checker | Có thể chặn ngay khi gán role | Có thể cho phép nếu policy không cấm toàn cục |
-| User vừa tạo vừa duyệt chính yêu cầu | Có thể ngăn gián tiếp nhờ role tách rời | **Chặn trực tiếp** theo transaction/revision |
-| User duyệt yêu cầu do người khác tạo | Phụ thuộc role được cấp | Được xét trên transaction cụ thể |
-| Kiểm tra lịch sử editor/submitter | Không giải quyết chỉ bằng role | Cần dữ liệu lịch sử đáng tin |
-| Quyền thay đổi giữa hai thời điểm | Cần quy trình cấp/thu hồi role | Cần đánh giá lại khi duyệt/thực thi |
+| A user is granted both maker and checker roles | Can block immediately at role assignment | May allow if policy does not forbid globally |
+| User both creates and approves the same request | Can prevent indirectly via separate roles | **Blocks directly** by transaction/revision |
+| User approves a request created by someone else | Depends on assigned roles | Evaluated on the specific transaction |
+| Checking editor/submitter history | Not solved by roles alone | Requires trusted historical data |
+| Permissions change between two points in time | Needs role grant/revocation process | Needs re-evaluation at approval/execution time |
 
-Hai cơ chế **có thể kết hợp**: không cấp đồng thời một số role rủi ro cao, **và** luôn kiểm tra người duyệt độc lập với maker trên đúng resource.
+Both mechanisms **can be combined**: prohibit dual assignment of certain high-risk roles, **and** always verify an independent approver on the exact resource.
 
-## 4. “Hai tài khoản” chưa chắc là “hai người độc lập”
+## 4. "Two accounts" does not guarantee "two independent people"
 
-Một lỗi nghiêm trọng là chỉ dùng điều kiện:
+A serious bug is checking only:
 
 ```ts
 if (request.createdByUserId !== approverUserId) {
@@ -111,118 +111,118 @@ if (request.createdByUserId !== approverUserId) {
 }
 ```
 
-Điều này chưa đủ trong những tình huống:
+This is insufficient in scenarios such as:
 
-- Cùng người sở hữu hai tài khoản khác nhau.
-- Một tài khoản dịch vụ duyệt theo ủy quyền của chính maker.
-- Người quản lý đang `act as` người dùng khác.
-- Một người duyệt qua cả tài khoản tổ chức và tài khoản hỗ trợ.
-- Worker dùng `service-account`, làm cho `actorId != makerId` luôn đúng dù job do maker điều khiển.
+- The same person owns two different accounts.
+- A service account approves under delegation from the maker themselves.
+- A manager is using `act as` for another user.
+- One person approves using both a corporate account and a support account.
+- A worker runs under a `service-account`, making `actorId != makerId` always true even when the job is controlled by the maker.
 
-Khi rủi ro yêu cầu độc lập giữa **con người thực sự**, cần một định danh hoặc quan hệ có thẩm quyền để nhận biết những tài khoản cùng đại diện cho một người. Tên minh họa: `verifiedHumanKey`, do IAM/identity governance xác minh. Không tự tạo key bằng email, display name hoặc `req.body.humanId` do client khai báo.
+When risk requires independence between **real human beings**, an authoritative identifier or linkage is needed to recognize accounts representing the same person. Illustrative name: `verifiedHumanKey`, verified by IAM/identity governance. Never construct this key from email, display name, or a client-supplied `req.body.humanId`.
 
-### Kiểm tra danh tính thực và chủ thể đại diện
+### Verifying real identity and delegated principals
 
-| Thuộc tính | Ví dụ | Dùng để làm gì? |
+| Attribute | Example | Purpose |
 | --- | --- | --- |
-| `authenticatedPrincipalId` | `user-binh` | Tài khoản/session đã xác thực |
-| `verifiedHumanKey` | `human-204` | Danh tính cá nhân theo nguồn đáng tin |
-| `actingOnBehalfOfHumanKey` | `human-101` | Người được đại diện trong luồng delegation |
-| `tenantMembership` | Tenant A/P-10, active | Scope thực của chủ thể |
-| `approvedDelegation` | Grant có target/action/hạn dùng | Cho phép đại diện hay không |
-| `makerHumanKeys` | `human-101`, `human-103` | Những người không được làm checker của revision |
-| `reviewerHumanKey` | `human-204` | Người đã review độc lập |
-| `approverHumanKey` | `human-205` | Người approve |
+| `authenticatedPrincipalId` | `user-binh` | Authenticated account/session |
+| `verifiedHumanKey` | `human-204` | Individual identity from a trusted source |
+| `actingOnBehalfOfHumanKey` | `human-101` | Represented person in a delegation flow |
+| `tenantMembership` | Tenant A/P-10, active | Actual scope of subject |
+| `approvedDelegation` | Grant with target/action/expiry | Whether delegation is authorized |
+| `makerHumanKeys` | `human-101`, `human-103` | People excluded from acting as checker for the revision |
+| `reviewerHumanKey` | `human-204` | Person who completed independent review |
+| `approverHumanKey` | `human-205` | Person who approves |
 
-**Nếu không thể xác minh tính độc lập cần thiết, không được tự coi hai account ID khác nhau là đủ.** Tùy policy, hệ thống cần chặn, đòi xét duyệt thủ công hoặc quy trình ngoại lệ đặc biệt được quản trị.
+**If required independence cannot be verified, do not assume two different account IDs suffice.** Depending on policy, the system must block, require manual review, or invoke a governed exception workflow.
 
-Cũng không nên tuyên bố chỉ một `verifiedHumanKey` có thể ngăn mọi thông đồng hoặc liên hệ lợi ích. Những kiểm soát về người thân, báo cáo trực tiếp hoặc xung đột lợi ích đòi dữ liệu và quy tắc riêng nếu tổ chức có yêu cầu.
+Nor should one claim a `verifiedHumanKey` alone stops all collusion or conflicts of interest. Controls for relatives, direct reporting lines, or conflicts of interest require separate data and rules if mandated by the organization.
 
-## 5. Maker-checker trong mô hình subject–action–resource–context
+## 5. Maker-checker in the subject–action–resource–context model
 
-Yêu cầu phê duyệt là một quyết định authorization đầy đủ:
+An approval request is a full authorization decision:
 
 ```text
 authorize(
-  subject = checker đã xác thực,
+  subject = authenticated checker,
   action = "purchase.approve",
-  resource = PR-17 ở revision 5,
+  resource = PR-17 at revision 5,
   context = makerSet, reviewer, project, tenant,
-            hạn mức, trạng thái, phiên, policy
+            limits, state, session, policy
 )
 -> PERMIT | DENY | INDETERMINATE
 ```
 
-| Thành phần | Thuộc tính cần tin cậy | Lỗi dễ mắc |
+| Component | Trusted attributes required | Common mistake |
 | --- | --- | --- |
-| **Subject** | User ID, verified identity, membership, role, hạn mức | Tin role/identity trong body |
-| **Action** | `purchase.review`, `purchase.approve`, `payment.execute` | Dùng quyền `purchase.update` cho approve |
-| **Resource** | `tenantId`, `projectId`, amount, state, revision, snapshot hash | Approve tài nguyên khác qua ID |
-| **Context** | Maker set, reviewer evidence, MFA, approval policy, thời điểm | Tin `isIndependent=true` do client gửi |
+| **Subject** | User ID, verified identity, membership, role, limits | Trusting role/identity in body |
+| **Action** | `purchase.review`, `purchase.approve`, `payment.execute` | Using `purchase.update` permission to approve |
+| **Resource** | `tenantId`, `projectId`, amount, state, revision, snapshot hash | Approving another resource via ID |
+| **Context** | Maker set, reviewer evidence, MFA, approval policy, timestamp | Trusting `isIndependent=true` sent by client |
 
-Một policy có thể yêu cầu đồng thời:
+A policy may require simultaneously:
 
 ```text
-PERMIT purchase.approve khi:
-  authenticated subject có membership active
+PERMIT purchase.approve when:
+  authenticated subject has active membership
   AND subject.tenantId == purchase.tenantId
-  AND subject có scope đối với purchase.projectId
-  AND RBAC/ABAC cho phép purchase.approve
-  AND subject nằm trong hạn mức và thỏa step-up nếu cần
+  AND subject has scope for purchase.projectId
+  AND RBAC/ABAC allows purchase.approve
+  AND subject is within limit and meets step-up if needed
   AND purchase.status == reviewed
-  AND checker không trùng bất kỳ maker của revision được duyệt
-  AND checker khác reviewer trước đó nếu policy bắt buộc
-  AND review evidence thuộc đúng purchase/revision/content
-  AND revision còn hiệu lực, không bị đổi nội dung sau review
-  AND không có deny bắt buộc
+  AND checker matches no maker of the revision being approved
+  AND checker differs from prior reviewer if policy mandates
+  AND review evidence belongs to exact purchase/revision/content
+  AND revision remains valid, content unchanged after review
+  AND no mandatory deny applies
 ```
 
-**RBAC role approver là điều kiện cần nhưng không đủ.** Người đó còn phải có quyền trên **request cụ thể** và độc lập với maker, không được vượt tenant hoặc hạn mức.
+**An RBAC approver role is necessary but not sufficient.** That person must also have permission on **the specific request**, be independent of the maker, and not exceed tenant or amount limits.
 
-### Tenant isolation và quyền theo đối tượng
+### Tenant isolation and object-level permissions
 
-Một approver của tenant A không thể duyệt PR-88 của tenant B dù cả hai tenant có project ID `P-10`. Trong tenant A, approver chỉ quản lý P-10 cũng không mặc định được duyệt request P-20.
+An approver of tenant A cannot approve PR-88 of tenant B even if both tenants have a project ID `P-10`. Within tenant A, an approver who only manages P-10 also cannot approve request P-20 by default.
 
-Tenant từ URL/header chỉ là selector. Backend phải nạp **tenant và project thực từ resource**, xác minh membership/authority theo nguồn tin cậy, rồi mới đánh giá maker-checker.
+Tenant in the URL/header is only a selector. The backend must load **the actual tenant and project from the resource**, verify membership/authority from a trusted source, and only then evaluate maker-checker.
 
-## 6. Workflow minh họa: draft → submitted → reviewed → approved
+## 6. Illustrative workflow: draft → submitted → reviewed → approved
 
-Một quy trình hai bước kiểm tra:
+A two-step verification workflow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> draft
-    draft --> submitted: submit/revision được đóng băng
-    submitted --> reviewed: independent reviewer xác nhận
-    submitted --> rejected: reviewer từ chối
-    reviewed --> approved: independent approver phê duyệt
-    reviewed --> rejected: approver từ chối
+    draft --> submitted: submit/revision frozen
+    submitted --> reviewed: independent reviewer confirms
+    submitted --> rejected: reviewer rejects
+    reviewed --> approved: independent approver approves
+    reviewed --> rejected: approver rejects
     reviewed --> draft: material change, invalidate review
-    submitted --> draft: maker sửa nội dung, tạo revision mới
-    approved --> execution_pending: đủ điều kiện thi hành
-    execution_pending --> executed: commit nghiệp vụ
-    execution_pending --> execution_failed: lỗi thi hành
-    rejected --> draft: sửa và gửi lại revision mới
+    submitted --> draft: maker edits content, creates new revision
+    approved --> execution_pending: eligible for execution
+    execution_pending --> executed: business commit
+    execution_pending --> execution_failed: execution failure
+    rejected --> draft: edit and resubmit new revision
 ```
 
-Đây là **state machine minh họa**, không phải quy định rằng mọi workflow cần cả reviewer và approver. Một quy trình four-eyes đơn giản có thể chỉ gồm maker submit + checker approve. Quy trình phức tạp có thể yêu cầu ba hoặc nhiều approval độc lập.
+This is an **illustrative state machine**, not a rule that every workflow needs both a reviewer and an approver. A simple four-eyes flow may consist solely of maker submit + checker approve. Complex workflows may require three or more independent approvals.
 
-| State | Ý nghĩa | Action hợp lệ minh họa |
+| State | Meaning | Illustrative valid actions |
 | --- | --- | --- |
-| `draft` | Maker đang soạn | `purchase.update`, `purchase.submit` |
-| `submitted` | Nội dung được đóng băng, chờ reviewer | `purchase.review`, `purchase.reject` |
-| `reviewed` | Có review hợp lệ trên revision hiện tại | `purchase.approve`, `purchase.reject` |
-| `approved` | Đã có quyết định phê duyệt cuối | `purchase.execute` theo chính sách riêng |
-| `execution_pending` | Chờ xử lý nghiệp vụ | Chỉ executor được ủy quyền thực hiện |
-| `executed` | Hậu quả đã commit thành công | Không lặp thi hành nếu cùng giao dịch |
-| `rejected` | Đã từ chối | Có thể cho phép sửa và gửi phiên bản mới |
-| `execution_failed` | Đã duyệt nhưng thi hành lỗi | Retry/idempotency hoặc quy trình hoàn tác |
+| `draft` | Maker is drafting | `purchase.update`, `purchase.submit` |
+| `submitted` | Content frozen, awaiting reviewer | `purchase.review`, `purchase.reject` |
+| `reviewed` | Valid review exists on current revision | `purchase.approve`, `purchase.reject` |
+| `approved` | Final approval decision recorded | `purchase.execute` per separate policy |
+| `execution_pending` | Awaiting business processing | Only authorized executor may perform |
+| `executed` | Effect committed successfully | No repeat execution for the same transaction |
+| `rejected` | Rejected | May allow editing and submitting a new version |
+| `execution_failed` | Approved but execution errored | Retry/idempotency or reversal workflow |
 
-**Approved ≠ executed.** Ghi nhận checker đã Permit không có nghĩa thanh toán đã chuyển tiền, role đã được cấp hoặc file đã được phát hành. Audit phải tách **quyết định** khỏi **kết quả nghiệp vụ**.
+**Approved ≠ executed.** Recording that a checker received Permit does not mean funds were transferred, roles were granted, or files were released. Audits must separate **the decision** from **the business outcome**.
 
-### PEP không được cho chuyển trạng thái tùy ý
+### PEP must forbid arbitrary state transitions
 
-Một request:
+A request:
 
 ```http
 PATCH /purchases/PR-17
@@ -231,114 +231,114 @@ Content-Type: application/json
 { "status": "approved" }
 ```
 
-không được tự thay thế action `purchase.approve`. Endpoint cập nhật draft phải có **allowlist field**: không cho client sửa `status`, `approvedBy`, `reviewedBy`, `makerHumanKeys`, `approvalRevision` hay `snapshotHash`.
+must not substitute for the `purchase.approve` action. Draft update endpoints must enforce a **field allowlist**: forbid clients from modifying `status`, `approvedBy`, `reviewedBy`, `makerHumanKeys`, `approvalRevision`, or `snapshotHash`.
 
-Không dùng một `UPDATE purchases SET state=:req.body.state` cho mọi role, vì trạng thái workflow là **kết quả của action được phân quyền**, không phải trường input thông thường.
+Never run `UPDATE purchases SET state=:req.body.state` for every role, because workflow state is **the result of an authorized action**, not an ordinary input field.
 
-## 7. Approval phải gắn với một snapshot/revision bất biến
+## 7. Approvals must bind to an immutable snapshot/revision
 
-Đây là nguyên tắc cốt lõi của maker-checker:
+This is a core principle of maker-checker:
 
-> Người kiểm tra phải phê duyệt **chính nội dung sẽ được thi hành**, không phải một ID mà nội dung có thể đổi tự do sau khi ký duyệt.
+> The checker must approve **the exact content that will be executed**, not an ID whose content can be freely altered after sign-off.
 
-Ví dụ:
+Example:
 
 ```text
-PR-17 revision 4: amount=250 triệu, recipient=Supplier-A
-Bình review revision 4 -> APPROVED_REVIEW
+PR-17 revision 4: amount=250 million, recipient=Supplier-A
+Binh reviews revision 4 -> APPROVED_REVIEW
 
-Mai sửa amount=900 triệu, recipient=Supplier-B
+Mai edits amount=900 million, recipient=Supplier-B
 PR-17 revision 5
-Nếu tiếp tục dùng review revision 4 -> LỖ HỔNG
+If revision 4 review is still reused -> VULNERABILITY
 ```
 
-Một approval record nên gắn với:
+An approval record should bind to:
 
-- `resourceId`, `tenantId` và phạm vi thực của request;
-- `revision` hoặc version nội dung được xác định tường minh;
-- `snapshotHash` của nội dung cần duyệt, nếu áp dụng;
-- `action/stage` cụ thể: `review`, `approve`;
-- actor và **verified human identity** đã thực hiện;
-- thời điểm, policy version và những điều kiện phê duyệt;
-- hiệu lực/expiry của approval và trạng thái bị thu hồi nếu có.
+- `resourceId`, `tenantId`, and the request's actual scope;
+- explicitly identified `revision` or content version;
+- `snapshotHash` of the content being approved, if applicable;
+- specific `action/stage`: `review`, `approve`;
+- acting principal and **verified human identity**;
+- timestamp, policy version, and approval conditions;
+- approval validity/expiry and any revocation status.
 
-### Revision và hash cần được quản lý như thế nào?
+### How should revisions and hashes be managed?
 
-`snapshotHash` là giá trị được server tính từ **biểu diễn chuẩn hóa** của dữ liệu trọng yếu: amount, currency, recipient, line items, scope và những trường policy coi là material. Không chấp nhận hash client gửi như bằng chứng nội dung chưa đổi.
+`snapshotHash` is a value computed by the server from a **canonical representation** of material data: amount, currency, recipient, line items, scope, and fields policy defines as material. Never accept a client-submitted hash as proof that content is unchanged.
 
-Hash phải gắn với **đúng revision và tenant/resource**; không chỉ hash một chuỗi amount. Cần chuẩn hóa ổn định về thứ tự thuộc tính, kiểu số, đơn vị tiền tệ và encoding để các hệ thống không hiểu khác nhau.
+The hash must bind to **the exact revision and tenant/resource**; do not hash only an amount string. Canonicalize property order, number formatting, currency units, and encoding deterministically so systems do not interpret data differently.
 
-Hash **không thay thế transaction, chữ ký phê duyệt hay phân quyền**. Nếu cả payload và hash đều có thể bị sửa sau khi duyệt bằng một endpoint khác, việc so sánh hash không có giá trị. Bản snapshot/revision phải được bảo vệ bởi cơ chế lưu trữ và workflow.
+A hash **does not replace transactions, approval signatures, or authorization**. If both payload and hash can be overwritten after approval via another endpoint, hash comparison is worthless. Snapshots and revisions must be protected by storage and workflow controls.
 
-### Xử lý material change
+### Handling material changes
 
-| Thay đổi sau review | Chính sách minh họa | Vì sao? |
+| Change after review | Illustrative policy | Why? |
 | --- | --- | --- |
-| Tăng số tiền từ 250 lên 900 triệu | Revision mới; **invalidate review/approval cũ** | Checker chưa kiểm tra số tiền mới |
-| Đổi người nhận hoặc tài khoản đích | Revision mới, review lại | Đổi rủi ro/hậu quả |
-| Thêm dòng hàng hóa | Revision mới, review lại | Đổi giá trị nghiệp vụ |
-| Đổi tenant/project của request | Quy trình riêng, thường invalidate | Đổi scope, approver có thể không còn quyền |
-| Sửa ghi chú chính tả không trọng yếu | Có thể không invalidate nếu policy cho phép | Phải định nghĩa và test rõ |
-| Thay approval policy hoặc hạn mức | Có thể cần đánh giá lại khi approve/execute | Chính sách/authority đã thay đổi |
+| Increase amount from 250 to 900 million | New revision; **invalidate old review/approval** | Checker has not inspected the new amount |
+| Change recipient or destination account | New revision, re-review | Risk/consequence changed |
+| Add line item | New revision, re-review | Business value changed |
+| Change request tenant/project | Separate workflow, usually invalidate | Scope changed; approver may no longer hold permission |
+| Fix minor typo in notes | May not invalidate if policy permits | Must be clearly defined and tested |
+| Change approval policy or limits | May require re-evaluation at approve/execute | Policy/authority changed |
 
-Một cách an toàn là **đóng băng toàn bộ snapshot cần duyệt** từ lúc submit; nếu người dùng muốn sửa nội dung trọng yếu, đưa về draft, tăng revision và xóa hiệu lực các approval cũ theo quy tắc.
+A safe approach is to **freeze the entire snapshot under review** upon submission; if a user needs to modify material content, return it to draft, increment the revision, and invalidate prior approvals per rules.
 
-## 8. Quyết định maker-checker trong ví dụ mua sắm
+## 8. Maker-checker decisions in the procurement example
 
-Giả định:
+Assumptions:
 
-- Mai lập PR-17, nội dung 250 triệu, thuộc tenant A/P-10.
-- Bình là reviewer của A/P-10, Mai không được review chính yêu cầu.
-- Lan là approver của A/P-10 với hạn mức 300 triệu.
-- PR-17 đang `submitted` ở revision 5, snapshot hash `H5`.
-- Reviewer phải khác maker; approver phải khác maker **và reviewer**.
-- Khi mức tiền vượt 100 triệu, approver cần MFA gần đây theo chính sách minh họa.
+- Mai creates PR-17, amount 250 million, belonging to tenant A/P-10.
+- Binh is a reviewer of A/P-10; Mai cannot review her own request.
+- Lan is an approver of A/P-10 with a limit of 300 million.
+- PR-17 is `submitted` at revision 5, snapshot hash `H5`.
+- Reviewer must differ from maker; approver must differ from maker **and reviewer**.
+- When the amount exceeds 100 million, the approver requires recent MFA under the illustrative policy.
 
-| Yêu cầu | Điều kiện chi phối | Kết quả |
+| Request | Governing condition | Outcome |
 | --- | --- | --- |
-| Bình review PR-17 | Bình khác maker, đúng tenant/project/role | **ALLOW** nếu các điều kiện khác đúng |
-| Mai review PR-17 | Mai thuộc maker set | **DENY** |
-| Mai approve PR-17 dù có role approver | Mai thuộc maker set | **DENY** |
-| Bình approve PR-17 sau khi đã review | Checker hai giai đoạn phải độc lập | **DENY** theo policy ví dụ |
-| Lan approve PR-17 sau review Bình | Hạn mức đủ, MFA hợp lệ, khác maker/reviewer | **ALLOW** |
-| Approver có hạn mức 100 triệu approve 250 triệu | Vượt hạn mức | **DENY** |
-| Lan approve request của tenant B | Sai tenant | **DENY** |
-| Lan approve request P-20 ngoài scope | Không có quyền object/project | **DENY** |
-| Lan approve revision 5 bằng review revision 4 | Không trùng snapshot/revision | **DENY** |
-| Lan approve khi chưa review | Chưa đủ state/evidence | **DENY** |
-| Người dùng có `purchase.update` dùng PATCH để đặt `approved` | Không có action approve | **DENY** |
-| PDP không tải được lịch sử maker | Thiếu căn cứ SoD bắt buộc | **Không thực thi; fail closed** |
+| Binh reviews PR-17 | Binh differs from maker, right tenant/project/role | **ALLOW** if other conditions hold |
+| Mai reviews PR-17 | Mai is in maker set | **DENY** |
+| Mai approves PR-17 despite holding approver role | Mai is in maker set | **DENY** |
+| Binh approves PR-17 after reviewing | Two-stage checkers must be independent | **DENY** under example policy |
+| Lan approves PR-17 after Binh's review | Within limit, valid MFA, differs from maker/reviewer | **ALLOW** |
+| Approver with 100M limit approves 250M | Exceeds limit | **DENY** |
+| Lan approves request in tenant B | Wrong tenant | **DENY** |
+| Lan approves out-of-scope request P-20 | Lacks object/project permission | **DENY** |
+| Lan approves revision 5 with revision 4 review | Snapshot/revision mismatch | **DENY** |
+| Lan approves before review | Insufficient state/evidence | **DENY** |
+| User with `purchase.update` uses PATCH to set `approved` | Lacks approve action | **DENY** |
+| PDP cannot load maker history | Missing mandatory SoD basis | **Do not execute; fail closed** |
 
-Hạn mức, số bước, tiêu chí MFA và thời gian chỉ là **policy đào tạo**; không nên coi đây là định mức tài chính hoặc quy định pháp lý áp dụng chung.
+Limits, step counts, MFA criteria, and timeframes are **training policy examples** only; do not treat them as universal financial quotas or legal regulations.
 
-## 9. Phân loại xung đột: role, bản ghi, người đại diện và lợi ích
+## 9. Classifying conflicts: role, record, proxy, and interest
 
-Không phải chỉ điều kiện `makerId != checkerId` là đủ cho mọi nghiệp vụ.
+`makerId != checkerId` alone is not enough for every business workflow.
 
-| Xung đột | Ví dụ | Kiểm soát |
+| Conflict | Example | Control |
 | --- | --- | --- |
-| **Role conflict** | Một người được cấp hai role cấm đồng thời | SSoD ở provisioning |
-| **Same transaction** | Người tạo tự duyệt request | DSoD trên resource/revision |
-| **Material editor** | Checker đã sửa amount của request | Thêm editor vào maker set của revision |
-| **Delegation/proxy** | Maker nhờ trợ lý duyệt thay mình | Xác minh người được đại diện và quyền delegation |
-| **Same human, different accounts** | Một người có tài khoản thường và tài khoản admin | Identity governance/verified identity key |
-| **Same reviewer at multiple stages** | Bình vừa review vừa approve | Chặn nếu policy yêu cầu ba người |
-| **Approval limit** | Checker quyền tối đa 100 triệu | ABAC hạn mức và currency |
-| **Reporting line/related party** | Người duyệt có xung đột lợi ích | Conflict-of-interest policy riêng nếu cần |
-| **Service account** | Worker thay người dùng gửi approval | Actor và delegated human được bảo vệ |
-| **Tenant conflict** | Admin A approve tài nguyên B | Tenant isolation tuyệt đối trừ policy chia sẻ riêng |
+| **Role conflict** | One person granted two mutually exclusive roles | SSoD at provisioning |
+| **Same transaction** | Creator self-approves request | DSoD on resource/revision |
+| **Material editor** | Checker edited the request's amount | Add editor to the revision's maker set |
+| **Delegation/proxy** | Maker asks assistant to approve on their behalf | Verify represented person and delegation rights |
+| **Same human, different accounts** | Person holds both regular and admin accounts | Identity governance / verified identity key |
+| **Same reviewer at multiple stages** | Binh both reviews and approves | Block if policy requires three people |
+| **Approval limit** | Checker max authority 100 million | ABAC limits and currency |
+| **Reporting line/related party** | Approver has conflict of interest | Dedicated conflict-of-interest policy if needed |
+| **Service account** | Worker submits approval on user's behalf | Protect both actor and delegated human |
+| **Tenant conflict** | Admin A approves B's resource | Strict tenant isolation unless explicit sharing policy |
 
-**Độc lập vai trò** và **độc lập con người** không giống nhau. Một người có hai role khác nhau vẫn là **cùng người**. Và dù hai người khác nhau, nếu cùng thông đồng, maker-checker không tự phát hiện được.
+**Role independence** and **human independence** are not the same. One person with two different roles is still **the same person**. And even if two people are different, if they collude, maker-checker cannot detect it on its own.
 
-### Một người sửa thay maker có được thành maker?
+### Does someone editing for a maker become a maker?
 
-Nếu Bình được phép sửa trường `amountMinor` sau khi Mai tạo, cần quyết định **Bình có bị xem là material editor và không được approve revision đó không?** Với chính sách maker-checker nghiêm ngặt, câu trả lời thường là có.
+If Binh is allowed to modify `amountMinor` after Mai created the request, decide whether **Binh becomes a material editor and is disqualified from approving that revision**. Under strict maker-checker policies, the answer is generally yes.
 
-Không nên xóa `makerHumanKeys` khi chuyển trạng thái, trừ khi có quy trình tạo revision và xác định lại maker set **theo lịch sử đáng tin**, tránh “rửa” danh tính maker qua submit hộ.
+Do not clear `makerHumanKeys` during state transitions unless a workflow explicitly creates a new revision and recomputes the maker set **from trusted history**, avoiding "laundering" maker identity via proxy submission.
 
-## 10. Kiến trúc: Policy Decision Point và Policy Enforcement Point
+## 10. Architecture: Policy Decision Point and Policy Enforcement Point
 
-Một API `POST /tenants/A/purchases/PR-17/approve` cần đánh giá cả quyền cơ bản và SoD:
+An API `POST /tenants/A/purchases/PR-17/approve` must evaluate both baseline permissions and SoD:
 
 ```mermaid
 sequenceDiagram
@@ -349,55 +349,55 @@ sequenceDiagram
     participant PDP as Policy decision
     participant OUT as Audit / outbox
     C->>PEP: POST approve PR-17
-    PEP->>IAM: Xác thực, tenant/project, verified human key
-    IAM-->>PEP: Actor context đáng tin
-    PEP->>DB: Lock request và nạp revision/snapshot/maker/review
-    DB-->>PEP: Dữ liệu nhất quán
+    PEP->>IAM: Authenticate, tenant/project, verified human key
+    IAM-->>PEP: Trusted actor context
+    PEP->>DB: Lock request and load revision/snapshot/maker/review
+    DB-->>PEP: Consistent data
     PEP->>PDP: subject+action+resource+context
-    alt DENY hoặc không đánh giá được
+    alt DENY or indeterminate
         PDP-->>PEP: DENY / INDETERMINATE
-        PEP-->>C: Từ chối/lỗi; không approve
+        PEP-->>C: Reject/error; do not approve
     else PERMIT
         PDP-->>PEP: PERMIT
         PEP->>DB: Conditional state transition
-        PEP->>OUT: Ghi audit/outbox trong transaction
-        OUT-->>PEP: Thành công
+        PEP->>OUT: Write audit/outbox in transaction
+        OUT-->>PEP: Success
         PEP->>DB: Commit
         DB-->>PEP: Committed
-        PEP-->>C: Approved revision hiện tại
+        PEP-->>C: Current revision approved
     end
 ```
 
-**PDP** có thể là hàm trong ứng dụng hoặc policy service. **PEP** là điểm thực thi trên server, nơi bảo đảm không có action nghiệp vụ nếu PDP không trả Permit hợp lệ.
+The **PDP** may be an in-process function or a separate policy service. The **PEP** is the server enforcement point guaranteeing no business action occurs unless the PDP returns a valid Permit.
 
-Dùng policy chỉ ở frontend không đủ. Người dùng có thể gọi API trực tiếp, GraphQL mutation, RPC, batch, CLI hoặc job nền; mọi đường có thể duyệt hay thi hành phải tuân theo cùng các ranh giới.
+Enforcing policy only on the frontend is insufficient. Users can call APIs directly, GraphQL mutations, RPCs, batches, CLIs, or background jobs; every path capable of approving or executing must obey the same boundaries.
 
-### Fail closed khi thiếu dữ kiện
+### Fail closed when facts are missing
 
-Nếu bảng lịch sử người sửa bị lỗi, service identity không xác minh được người thực, approval evidence không khớp hoặc database timeout, **không thể mặc định maker set rỗng** rồi cho phép.
+If the editor history table fails, the service identity cannot verify the real human, approval evidence mismatches, or the database times out, **never default the maker set to empty** and allow.
 
-Có thể phân biệt:
+Distinguish:
 
-- **DENY:** dữ kiện đầy đủ, policy kết luận không đủ quyền.
-- **INDETERMINATE:** không thể đánh giá do thiếu dữ liệu hoặc lỗi.
-- **STEP_UP_REQUIRED:** có quyền cơ bản nhưng cần bằng chứng xác thực bổ sung.
-- **PERMIT:** tất cả điều kiện và nghĩa vụ đã được xử lý đúng.
+- **DENY:** complete facts, policy concludes insufficient permission.
+- **INDETERMINATE:** unable to evaluate due to missing data or error.
+- **STEP_UP_REQUIRED:** baseline permissions met, but additional authentication evidence is needed.
+- **PERMIT:** all conditions and obligations have been properly handled.
 
-Chỉ Permit hợp lệ mới được đi tới thao tác thực. Endpoint có thể trả 403, 409 hoặc 503 tùy nguyên nhân, nhưng không được biến lỗi thành chấp thuận.
+Only a valid Permit proceeds to the actual operation. Endpoints may return 403, 409, or 503 depending on cause, but never turn an error into approval.
 
-## 11. TypeScript: mô hình dữ liệu maker-checker
+## 11. TypeScript: maker-checker data model
 
-Để giữ ví dụ đủ chặt, giả định hai bước `review` và `approve`, các điều kiện:
+To keep the example tight, assume two steps `review` and `approve` with these conditions:
 
-1. Actor active, thuộc đúng tenant/project và có role cho stage.
-2. Actor không là maker của revision; nếu đại diện cho người khác, **người được đại diện cũng không là maker**.
-3. Review chỉ khi `submitted`, approve chỉ khi `reviewed`.
-4. Approve cần review evidence hợp lệ trên **cùng revision và snapshot hash**.
-5. Approver khác reviewer nếu policy yêu cầu ba vai trò.
-6. Approve trong hạn mức; tiền trên ngưỡng cần MFA mới.
-7. Không dùng dữ liệu từ client để tạo marker `verifiedHumanKey`, maker set, approval hash.
+1. Actor is active, belongs to the right tenant/project, and has the stage role.
+2. Actor is not a maker of the revision; if acting for someone else, **the represented person is also not a maker**.
+3. Review only when `submitted`, approve only when `reviewed`.
+4. Approve requires valid review evidence on **the same revision and snapshot hash**.
+5. Approver differs from reviewer if policy requires three roles.
+6. Approve within limit; amounts over threshold require fresh MFA.
+7. Never use client data to build `verifiedHumanKey`, maker set, or approval hash.
 
-### 11.1. Kiểu dữ liệu và role
+### 11.1. Data types and roles
 
 ```ts
 type Stage = "review" | "approve";
@@ -408,10 +408,10 @@ type RequestState =
 
 type Actor = {
   principalId: string;
-  // IAM xác minh key này tương ứng cùng người thực.
+  // IAM verifies this key maps to the same real person.
   verifiedHumanKey: string;
-  // Không null khi actor đang đại diện cho người khác;
-  // cũng phải đến từ delegation đã xác minh.
+  // Non-null when actor acts on behalf of someone else;
+  // must also come from a verified delegation.
   actingOnBehalfOfHumanKey: string | null;
   tenantId: string;
   active: boolean;
@@ -430,7 +430,7 @@ type PurchaseRequest = {
   version: number;
   approvalRevision: number;
   snapshotHash: string;
-  // Tập người tạo, submit và material editor của revision.
+  // Set of creator, submitter, and material editors of the revision.
   makerHumanKeys: readonly string[];
 };
 
@@ -468,9 +468,9 @@ const unknown = (reason: string): Decision => ({
 });
 ```
 
-Số tiền `amountMinor` giả định VND và giá trị an toàn trong giới hạn minh họa. Nếu hỗ trợ nhiều tiền tệ, phải dùng money type/decimal theo quy tắc riêng, hạn mức theo currency và có nguồn tỷ giá đáng tin khi cần quy đổi. **Không áp limit VND lên mọi loại tiền**.
+`amountMinor` assumes VND and safe values within illustrative bounds. If multiple currencies are supported, use dedicated money/decimal types, per-currency limits, and trusted exchange-rate sources when conversion is needed. **Never apply a VND limit across all currencies.**
 
-### 11.2. Hàm quyết định thuần
+### 11.2. Pure decision function
 
 ```ts
 function authorizeMakerChecker(input: {
@@ -511,7 +511,7 @@ function authorizeMakerChecker(input: {
     return deny("ACTION_NOT_GRANTED");
   }
 
-  // Xét cả actor thật và người được đại diện (nếu có).
+  // Evaluate both the real actor and the represented person (if any).
   const approvalIdentities = [
     actor.verifiedHumanKey,
     actor.actingOnBehalfOfHumanKey,
@@ -521,7 +521,7 @@ function authorizeMakerChecker(input: {
   );
   if (isMaker) return deny("SELF_APPROVAL_FORBIDDEN");
 
-  // Chỉ lấy state từ resource có thẩm quyền, không từ HTTP body.
+  // Take state only from the authoritative resource, never the HTTP body.
   if (stage === "review") {
     if (request.state !== "submitted") {
       return deny("INVALID_REVIEW_STATE");
@@ -541,7 +541,7 @@ function authorizeMakerChecker(input: {
     return deny("REVIEW_NOT_VALID_FOR_REVISION");
   }
 
-  // Chính sách ví dụ yêu cầu reviewer và approver là người khác.
+  // Example policy requires reviewer and approver to be different people.
   if (approvalIdentities.includes(review.reviewerHumanKey)) {
     return deny("REVIEWER_CANNOT_APPROVE");
   }
@@ -574,13 +574,13 @@ function authorizeMakerChecker(input: {
 }
 ```
 
-**Điểm quan trọng về action:** `purchase.review` và `purchase.approve` là hai action tách biệt; việc user có role approver không cho phép dùng endpoint review để nhảy thẳng sang approved. Policy cũng xét **đúng phiên bản resource** và review của cùng revision.
+**Important point on actions:** `purchase.review` and `purchase.approve` are two separate actions; holding the approver role does not allow calling the review endpoint to jump directly to approved. The policy also checks **the exact resource version** and the review of that same revision.
 
-**Giới hạn của ví dụ:** `Actor`, `VerifiedReview`, `makerHumanKeys`, `verifiedMfaAtMs` và `approvalLimitMinor` phải được lấy từ IAM, DB, policy/approval service đáng tin và kiểm tra runtime. Cái tên `VerifiedContext` hay kiểu TypeScript **không tự xác minh** dữ liệu nếu caller ép kiểu JSON tùy ý. Đặc biệt, khi không thể xác minh người được đại diện, phải từ chối việc dùng luồng delegation; `actingOnBehalfOfHumanKey=null` không có nghĩa proxy đã được chứng minh hợp lệ.
+**Example limitations:** `Actor`, `VerifiedReview`, `makerHumanKeys`, `verifiedMfaAtMs`, and `approvalLimitMinor` must be obtained from trusted IAM, DB, and policy/approval services and validated at runtime. Naming a type `VerifiedContext` or using TypeScript types **does not verify** data if a caller arbitrarily casts raw JSON. Specifically, if the represented person cannot be verified, reject the delegation flow; `actingOnBehalfOfHumanKey=null` does not mean a proxy has been proven valid.
 
-### 11.3. Phân biệt policy kiểm tra và dữ liệu client khai báo
+### 11.3. Separating policy checks from client-declared data
 
-Ví dụ body không đáng tin:
+Untrusted body example:
 
 ```json
 {
@@ -595,20 +595,20 @@ Ví dụ body không đáng tin:
 }
 ```
 
-Mọi field trên có thể bị sửa. Endpoint phải tự gắn **action thực**, nạp snapshot/maker/review/limit/MFA và membership từ nguồn có thẩm quyền, chỉ chấp nhận những selector/input được thiết kế rõ.
+Every field above can be forged. The endpoint must attach the **actual action**, load snapshot/maker/review/limit/MFA and membership from authoritative sources, and accept only explicitly designed selectors/inputs.
 
-## 12. TypeScript PEP: phê duyệt trong transaction và ghi audit
+## 12. TypeScript PEP: transactional approval and auditing
 
-API minh họa:
+Illustrative API:
 
 ```http
 POST /tenants/A/projects/P-10/purchases/PR-17/approve
 Content-Type: application/json
 
-{ "comment": "Đã kiểm tra chứng từ" }
+{ "comment": "Supporting documents verified" }
 ```
 
-`comment` là input có thể validate, **không phải bằng chứng** đã được approve. PEP sẽ tự xác định action `purchase.approve`, khóa request hiện tại, nạp identity/role/maker/reviewer và chỉ commit nếu policy Permit.
+`comment` is a validatable input, **not proof** of approval. The PEP determines the `purchase.approve` action itself, locks the current request, loads identity/role/maker/reviewer, and commits only if the policy Permits.
 
 ```ts
 async function approvePurchaseEndpoint(request: Request) {
@@ -620,8 +620,8 @@ async function approvePurchaseEndpoint(request: Request) {
 
   try {
     return await db.transaction(async (tx) => {
-      // Resource thật được nạp theo tenant/project từ URL.
-      // Cơ chế khóa phải tuân quy ước của mọi state mutation.
+      // Actual resource is loaded using tenant/project from URL.
+      // Locking must follow the convention of all state mutations.
       const purchase = await tx.purchases.findForUpdate({
         tenantId: request.params.tenantId,
         projectId: request.params.projectId,
@@ -629,7 +629,7 @@ async function approvePurchaseEndpoint(request: Request) {
       });
       if (!purchase) return notFound();
 
-      // Bao gồm verified human key, role, delegated identity, limit.
+      // Includes verified human key, role, delegated identity, limit.
       const actor = await tx.memberships.loadVerifiedApprover({
         principalId: principal.id,
         tenantId: purchase.tenantId,
@@ -637,7 +637,7 @@ async function approvePurchaseEndpoint(request: Request) {
       });
       if (!actor) return forbidden();
 
-      // Dữ liệu bản được submit, makers và review phải thống nhất.
+      // Submitted version, makers, and review must agree.
       const snapshot = await tx.purchases.loadApprovedScopeSnapshot({
         tenantId: purchase.tenantId,
         requestId: purchase.id,
@@ -646,7 +646,7 @@ async function approvePurchaseEndpoint(request: Request) {
       if (!snapshot ||
           snapshot.contentHash !== purchase.snapshotHash ||
           snapshot.amountMinor !== purchase.amountMinor) {
-        return conflict(); // Không duyệt bản đã bị thay đổi.
+        return conflict(); // Do not approve altered content.
       }
 
       const makerKeys = await tx.makerHistory.loadVerifiedHumanKeys({
@@ -681,8 +681,8 @@ async function approvePurchaseEndpoint(request: Request) {
         return serviceUnavailable();
       }
       if (decision.effect === "STEP_UP_REQUIRED") {
-        // Chưa thay đổi trạng thái. Step-up thành công phải
-        // gửi request mới, nạp và đánh giá lại toàn bộ policy.
+        // State unchanged. Completing step-up must submit
+        // a new request, reload, and re-evaluate full policy.
         return await issueStepUpChallenge({
           principalId: principal.id,
           action: "purchase.approve",
@@ -691,7 +691,7 @@ async function approvePurchaseEndpoint(request: Request) {
         });
       }
 
-      // Điều kiện commit gồm state, revision, hash và version.
+      // Commit conditions include state, revision, hash, and version.
       const changed = await tx.purchases.approveConditionally({
         tenantId: purchase.tenantId,
         id: purchase.id,
@@ -744,31 +744,31 @@ async function approvePurchaseEndpoint(request: Request) {
     });
   } catch (error) {
     await reportOperationalFailureSafely(error);
-    return serviceUnavailable(); // Fail closed, không báo approved.
+    return serviceUnavailable(); // Fail closed, never report approved.
   }
 }
 ```
 
-Đây là **pseudocode**, các helper không thuộc API chuẩn của ORM. Một triển khai thực phải bảo đảm:
+This is **pseudocode**; the helpers are not standard ORM APIs. A real implementation must ensure:
 
-- `findForUpdate` và các bảng lịch sử/approval được đọc trong phạm vi giao dịch nhất quán; các write trên request phải cùng tuân quy ước khóa hoặc version.
-- `loadVerifiedApprover` xác minh danh tính, membership, limit và delegation **từ nguồn có thẩm quyền**, không dựa vào role client khai báo.
-- `snapshot.contentHash` được tính/bảo vệ bởi server; snapshot và maker history không thể bị thay đổi tùy ý sau submit.
-- `approveConditionally` ràng buộc state, version, revision và hash; **affectedRows phải bằng 1**.
-- Review evidence được gắn với revision, đúng checker; approval không tái sử dụng sau material change.
-- Chỉ ghi audit/outbox thành công **cùng transaction** khi thao tác approval commit; rollback nếu nghĩa vụ bắt buộc thất bại.
-- Nếu user hoàn tất MFA sau khi nhận step-up challenge, **request mới phải tái đánh giá quyền**, không phát hiệu ứng approve ngay từ callback.
-- Endpoint này **chỉ phê duyệt**, không tự thực hiện chuyển tiền nếu nghiệp vụ đòi bước executor độc lập.
+- `findForUpdate` and history/approval tables are read within a consistent transaction; all writes to the request follow the same locking or versioning convention.
+- `loadVerifiedApprover` verifies identity, membership, limits, and delegation **from authoritative sources**, never trusting client-declared roles.
+- `snapshot.contentHash` is computed/protected by the server; snapshots and maker history cannot be arbitrarily altered after submission.
+- `approveConditionally` constrains state, version, revision, and hash; **affectedRows must equal 1**.
+- Review evidence is bound to the revision and exact checker; approvals are never reused after material changes.
+- Audit/outbox writes succeed **in the same transaction** as the approval commit; roll back if mandatory obligations fail.
+- If the user completes MFA after receiving a step-up challenge, **the new request must re-evaluate permissions**, rather than triggering approval directly from the callback.
+- This endpoint **only approves**; it does not transfer money itself if business rules require an independent executor step.
 
-### Bẫy rollback khi trả giá trị từ transaction
+### Rollback trap when returning values from a transaction
 
-Một số transaction API cho phép callback `return forbidden()` rồi **commit một transaction không có thay đổi**; điều này ổn nếu chưa có write. Nhưng nếu trước đó đã ghi dữ liệu rồi mới Deny, việc `return` có thể commit các write không mong muốn. Cần đặt mọi kiểm tra quan trọng **trước side effect**, hoặc throw/rollback theo semantics ORM thật.
+Some transaction APIs allow a callback to `return forbidden()` and **commit a transaction with no writes**; that is safe if nothing was written beforehand. However, if data was already written before a Deny, returning could commit unintended writes. Put all critical checks **before any side effect**, or throw/roll back according to real ORM semantics.
 
-Nếu `audit.insert` sau `approveConditionally` thất bại mà framework không rollback tự động, trạng thái `approved` có thể được lưu mà không có audit. Phải kiểm chứng hành vi transaction bằng integration test, không chỉ đọc code.
+If `audit.insert` after `approveConditionally` fails and the framework does not automatically roll back, the `approved` state could be saved without an audit record. Verify transaction behavior with integration tests, not merely by reading code.
 
-## 13. SQL: khóa phiên bản và kiểm tra maker trước commit
+## 13. SQL: locking versions and checking maker before commit
 
-Ví dụ mô hình dữ liệu quan hệ:
+Relational data model example:
 
 ```text
 purchase_requests(
@@ -796,10 +796,10 @@ approval_events(
 )
 ```
 
-### Lấy request đúng tenant và project
+### Fetching the request in the right tenant and project
 
 ```sql
--- Tenant được xác minh từ principal/membership, không từ body.
+-- Tenant is verified from principal/membership, not from body.
 SELECT p.*
 FROM purchase_requests AS p
 WHERE p.tenant_id = :trustedTenantId
@@ -808,12 +808,12 @@ WHERE p.tenant_id = :trustedTenantId
 FOR UPDATE;
 ```
 
-Câu truy vấn này bảo vệ tenant/project ở mức dữ liệu, **chưa tự chứng minh** người gọi được approve. Phải kiểm tra project membership, action permission, hạn mức, maker history và review evidence.
+This query enforces tenant/project at the data layer, **but does not prove** the caller may approve. Project membership, action permission, limits, maker history, and review evidence must still be verified.
 
-### Kiểm tra maker set
+### Checking the maker set
 
 ```sql
--- Liệt kê các danh tính maker của revision được duyệt.
+-- List maker identities for the revision being approved.
 SELECT m.verified_human_key
 FROM request_makers AS m
 WHERE m.tenant_id = :trustedTenantId
@@ -821,13 +821,13 @@ WHERE m.tenant_id = :trustedTenantId
   AND m.content_revision = :approvalRevision;
 ```
 
-Nếu danh sách rỗng do dữ liệu bị thiếu hoặc lỗi lịch sử, **không được coi request chắc chắn không có maker** rồi Permit. Cần bất biến rằng mọi revision được submit có lịch sử maker đáng tin, và policy từ chối khi không thể chứng minh.
+If the list is empty due to missing data or a history error, **never assume the request has no maker** and Permit. Maintain an invariant that every submitted revision has trusted maker history, and policy denies whenever it cannot be proven.
 
 ### Atomic conditional approve
 
 ```sql
--- Pseudocode SQL: các điều kiện subject authority khác
--- đã được PDP kiểm tra trong transaction nhất quán.
+-- SQL pseudocode: other subject-authority conditions
+-- were already checked by PDP in a consistent transaction.
 UPDATE purchase_requests AS p
 SET state = 'approved',
     version = version + 1
@@ -858,41 +858,41 @@ WHERE p.tenant_id = :trustedTenantId
 RETURNING p.id;
 ```
 
-Query này là một **lớp kiểm tra bổ sung** để tránh approve state/revision cũ; chưa bao gồm toàn bộ actor scope/limit, maker qua delegation hoặc mọi rule SoD. Những điều kiện đó phải được PDP/PEP thực thi đáng tin trong transaction. **Không dùng SQL này như bằng chứng đầy đủ** rằng một người độc lập đã duyệt chỉ vì có row hợp lệ.
+This query is an **additional defensive layer** preventing approval of stale state/revision; it does not cover full actor scope/limits, makers via delegation, or all SoD rules. Those conditions must be reliably enforced by PDP/PEP within the transaction. **Never treat this SQL as complete proof** that an independent person approved merely because a valid row existed.
 
-Nếu SQL update trả 0 row, không được báo approved hay ghi audit success. Nếu trả trên 1 row, đó là lỗi ràng buộc dữ liệu nghiêm trọng cần rollback.
+If the SQL update returns 0 rows, do not report approved or log an audit success. If it returns more than 1 row, that is a severe data-integrity error requiring rollback.
 
-### Constraint và unique approval
+### Constraints and unique approvals
 
-Có thể thêm unique constraint ngăn một stage/revision được approve hai lần, nhưng thiết kế phải tính đến các yêu cầu retry, rejected→resubmitted, multi-approver và hồi tố:
+A unique constraint can prevent a stage/revision from being approved twice, though the design must account for retries, rejected→resubmitted flows, multi-approvers, and reversals:
 
 ```sql
--- Ví dụ nếu mỗi request/revision chỉ có một approval cuối.
+-- Example if each request/revision has at most one final approval.
 CREATE UNIQUE INDEX uq_final_approval_per_revision
 ON approval_events (tenant_id, request_id, content_revision, stage)
 WHERE stage = 'approve' AND decision = 'approved';
 ```
 
-Constraint này ngăn trùng dòng approved cho cùng revision, **không tự bảo đảm maker và checker khác người**. Muốn kiểm tra liên bảng và lịch sử identity có thể cần transaction với PDP hoặc cơ chế dữ liệu bổ sung, không chỉ một CHECK constraint đơn giản.
+This constraint prevents duplicate approved rows for the same revision, **but does not ensure maker and checker are different people**. Enforcing cross-table invariants and identity history requires transactions with PDP checks or additional data mechanisms, not just a simple CHECK constraint.
 
-## 14. Hạn mức và multi-level approvals
+## 14. Limits and multi-level approvals
 
-Một quy trình có thể cần nhiều người:
+A workflow may require multiple people:
 
 ```text
-<= 100 triệu: reviewer + approver trong dự án
-100–500 triệu: reviewer + approver cấp phòng ban
-> 500 triệu: reviewer + approver cấp phòng ban + finance director
-Tất cả phải tuân SoD và tenant/object scope.
+<= 100 million: project-level reviewer + approver
+100–500 million: reviewer + department-level approver
+> 500 million: reviewer + department-level approver + finance director
+All must obey SoD and tenant/object scope.
 ```
 
-Các ngưỡng này chỉ là **ví dụ minh họa**, không phải quy định áp dụng chung.
+These thresholds are **illustrative examples**, not universally applicable rules.
 
-### N approval không đồng nghĩa N người độc lập
+### N approvals do not mean N independent people
 
-Không đủ nếu database có ba dòng `APPROVED` nhưng cả ba do **một người dùng ba tài khoản** hoặc dùng ba role khác nhau thực hiện. Đối với chính sách “3 người độc lập”, cần kiểm tra **số danh tính con người khác nhau** đã được xác minh và sự độc lập với maker theo điều kiện quy định.
+Having three `APPROVED` rows in the database is insufficient if all three were created by **one person using three accounts** or three different roles. For a "3 independent people" policy, verify the count of **distinct verified human identities** and independence from the maker under policy rules.
 
-Ví dụ:
+Example:
 
 ```text
 required approvers = 2 people
@@ -903,110 +903,110 @@ approvalRecords = [
   {humanKey: human-303, stage: approve_again}
 ]
 
-=> Mới có 1 người approve thực, không phải 2.
+=> Only 1 real person approved, not 2.
 ```
 
-### Ai được đếm là đủ quorum?
+### Who counts toward quorum?
 
-Cần định nghĩa rõ:
+Clearly define:
 
-- Có yêu cầu người approve thứ hai **khác reviewer** không?
-- Có cần một người ở role finance và một người ở role compliance không?
-- Có cấm hai approver từ cùng nhóm báo cáo trực tiếp không?
-- Có yêu cầu approval của người đang active tại thời điểm thi hành không?
-- Khi một approver rời tổ chức hoặc bị revoke quyền, approval cũ còn giá trị không?
-- Khi policy/hạn mức thay đổi, các approval cũ có phải đánh giá lại không?
+- Must the second approver **differ from the reviewer**?
+- Is one person required in finance and one in compliance?
+- Are two approvers from the same direct reporting line prohibited?
+- Must approvers still be active at execution time?
+- If an approver leaves the organization or has permissions revoked, do prior approvals stay valid?
+- If policies/limits change, must prior approvals be re-evaluated?
 
-Một quy tắc “đủ 2 approval” thiếu bối cảnh có thể mở lỗ hổng nếu cả hai approval không còn phù hợp revision/hạn mức/tenant.
+A context-free "2 approvals suffice" rule leaves gaps if both approvals no longer match the revision, limit, or tenant.
 
-## 15. Phòng chống TOCTOU: nội dung và quyền thay đổi giữa check và commit
+## 15. Preventing TOCTOU: content or permissions changing between check and commit
 
-**Time-of-check to time-of-use (TOCTOU)** có thể xảy ra ở hai phía:
+**Time-of-check to time-of-use (TOCTOU)** can occur on either side:
 
-**Thay nội dung:** request được review ở revision 5, nhưng maker sửa amount trước khi checker approve; nếu backend chỉ kiểm tra `status=reviewed` thì duyệt nội dung chưa được xem.
+**Content change:** a request is reviewed at revision 5, but the maker edits the amount before the checker approves; if the backend only checks `status=reviewed`, uninspected content gets approved.
 
-**Thay quyền:** Lan có role approver tại T1, bị thu hồi quyền trước T2, nhưng endpoint vẫn dùng cache Permit cũ để commit.
+**Permission change:** Lan holds the approver role at T1, has it revoked before T2, yet the endpoint still uses a stale cached Permit to commit.
 
-Các biện pháp:
+Countermeasures:
 
-1. Khóa/transaction hoặc version đủ để chặn cập nhật nội dung trong khi duyệt.
-2. Ràng buộc approval với revision, hash và source policy.
-3. Đánh giá membership, role, limit và SoD từ dữ liệu có độ mới phù hợp; bảo vệ nhất quán tới commit khi chính sách yêu cầu.
-4. Một state transition có điều kiện: `WHERE tenant_id, id, state, version, revision, snapshot_hash`.
-5. Mọi mutation material sau submit phải reset/revoke approval cũ theo policy.
-6. Retry sau conflict phải **tái nạp dữ liệu và quyết định mới**, không sử dụng Permit của bản cũ.
-7. Đặt audit/outbox bắt buộc trong transaction hoặc cơ chế bảo đảm phù hợp.
+1. Locking/transactions or versioning sufficient to block content updates during approval.
+2. Binding approvals to revision, hash, and source policy.
+3. Evaluating membership, role, limit, and SoD from data of adequate freshness; maintaining consistency through commit when policy requires.
+4. Conditional state transitions: `WHERE tenant_id, id, state, version, revision, snapshot_hash`.
+5. Every material mutation after submission must reset/revoke prior approvals per policy.
+6. Retries after conflict must **reload data and make a fresh decision**, never reusing an old Permit.
+7. Put mandatory audit/outbox inside the transaction or an equivalent guaranteed mechanism.
 
-### Hai checker approve đồng thời
+### Two checkers approving concurrently
 
-Hai checker gọi `POST /approve` cùng lúc. Cả hai có thể thấy `state=reviewed`; nếu không khóa/version, hệ thống ghi hai approval, phát hai event hoặc thi hành giao dịch hai lần.
+Two checkers call `POST /approve` simultaneously. Both may observe `state=reviewed`; without locking/versioning, the system may write two approvals, emit two events, or execute the transaction twice.
 
-Dùng conditional update + optimistic version, unique event/idempotency và transaction bảo đảm chỉ một chuyển trạng thái được commit theo policy. Nếu quy trình cần nhiều checker, chúng phải ghi **các approval riêng** rồi finalizer đánh giá quorum trên snapshot bất biến, không để mọi approval tự thi hành.
+Use conditional updates + optimistic versioning, unique events/idempotency, and transactions to ensure only one state transition commits per policy. If a process requires multiple checkers, they must record **separate approvals**, and a finalizer evaluates quorum over an immutable snapshot rather than letting every approval execute immediately.
 
-### Approval và execute cách nhau vài giờ
+### Approval and execution hours apart
 
-Giả sử PR-17 được approve lúc 10:00, worker trả tiền lúc 13:00. Tại 11:00, người nhận bị thay hoặc request bị cancel. Worker **không được chỉ nhìn flag `approved=true`**.
+Suppose PR-17 is approved at 10:00 and a worker disburses funds at 13:00. At 11:00, the recipient is changed or the request is cancelled. The worker **must not look only at an `approved=true` flag**.
 
-Cần xác minh đúng approval revision, state, recipient, tenant, hạn mức/quorum còn hiệu lực theo hợp đồng và quyền executor. Một token/capability thi hành có thể giới hạn scope và expiry, nhưng không được dùng chung cho request khác.
+Verify exact approval revision, state, recipient, tenant, still-valid limits/quorum per contract, and executor authority. An execution token/capability can be scoped and time-bounded, but must never be shared across requests.
 
-## 16. Delegation, service account, job và exception
+## 16. Delegation, service accounts, jobs, and exceptions
 
 ### Delegated approval
 
-Trợ lý có thể được ủy quyền duyệt thay manager. Nhưng nếu chính trợ lý là maker, họ không được dùng ủy quyền để **tự duyệt giao dịch của mình**. Và nếu manager là maker, trợ lý duyệt “thay manager” cũng có thể vi phạm chính sách độc lập.
+An assistant may be delegated to approve on behalf of a manager. But if the assistant is the maker, they must not use delegation to **self-approve their own transaction**. And if the manager is the maker, the assistant approving "on behalf of the manager" can also violate independence policies.
 
-Một policy bảo thủ kiểm tra **cả identity của người thao tác và người được đại diện** với maker set. Tùy quy định, có thể cần cấm delegation hoàn toàn cho các action có yêu cầu chữ ký trách nhiệm cá nhân.
+A conservative policy checks **both the acting identity and the represented identity** against the maker set. Depending on regulations, delegation may need to be forbidden altogether for actions requiring personal accountability sign-off.
 
-Delegation hợp lệ phải có actor, grantor, target, action, tenant, thời hạn và nguồn phê duyệt được xác minh. Tránh gửi `onBehalfOf=other-user` trong body rồi dùng nó làm bằng chứng proxy hợp lệ.
+Valid delegation must have verified actor, grantor, target, action, tenant, expiry, and approval provenance. Avoid sending `onBehalfOf=other-user` in the body and treating it as valid proxy proof.
 
-### Service-to-service và background job
+### Service-to-service and background jobs
 
-Một service có thể submit đề nghị thay người dùng, nhưng cần ghi rõ:
+A service may submit a proposal on a user's behalf, but must explicitly record:
 
 ```text
 authenticated actor: service:procurement-api
 initiatedBy: human-101
-actingOnBehalfOf: human-101 (nếu có delegation hợp lệ)
+actingOnBehalfOf: human-101 (if valid delegation exists)
 resource: PR-17
 action: purchase.submit
 ```
 
-Khi job checker chạy nền, principal `service:approval-worker` **không tự là một người độc lập**. Nếu policy đòi quyết định con người, worker chỉ được hoàn tất tác động đã được quyết định/ủy quyền theo đúng evidence, chứ không tự tạo dấu “approved by worker” để vượt four-eyes.
+When a checker job runs in the background, the `service:approval-worker` principal **is not an independent person**. If policy requires a human decision, the worker may only finalize effects already decided/delegated with valid evidence, never stamp "approved by worker" to bypass four-eyes.
 
-Đối với tác vụ tự động do rule engine phê duyệt, phải có **policy exception được thiết kế riêng**, hạn mức, giám sát và audit. Không giả vờ bot là “người thứ hai” để thỏa điều kiện hai con người.
+For automated tasks approved by a rule engine, there must be a **purpose-built policy exception**, limits, monitoring, and auditing. Never pretend a bot is the "second person" to satisfy a two-human condition.
 
 ### Break-glass
 
-Tình huống khẩn cấp có thể cần quyền xử lý khác thường. **Break-glass không phải bỏ maker-checker bằng `if (isAdmin) return true`**.
+Emergencies may require extraordinary handling authority. **Break-glass does not mean disabling maker-checker with `if (isAdmin) return true`.**
 
-Một exception phải có scope, chủ thể, lý do, thời hạn, kiểm soát thay thế, approval hoặc giám sát hậu kiểm phù hợp. Nếu chính sách không cho phép exception, khi checker không có mặt thì giao dịch phải chờ; thiếu người duyệt **không biến thành Permit**.
+An exception must have scope, subject, reason, expiry, compensating controls, and appropriate approval or post-review monitoring. If policy disallows exceptions and no checker is available, the transaction must wait; the absence of an approver **never turns into Permit**.
 
-## 17. Bảo vệ mọi đường thực thi, không chỉ nút Approve
+## 17. Protecting every execution path, not just the Approve button
 
-| Đường thao tác | Lỗ hổng nếu không dùng maker-checker | Kiểm soát cần có |
+| Operation path | Vulnerability without maker-checker | Required control |
 | --- | --- | --- |
-| REST `POST /approve` | Maker gọi trực tiếp dù UI ẩn nút | Server kiểm tra SoD và action |
-| GraphQL mutation `approvePurchase` | Resolver không gọi PDP | Dùng cùng PEP/policy |
-| Generic PATCH `state=approved` | Bypass state machine | Field allowlist, action chuyên biệt |
-| SQL admin script | Chuyển state thủ công không có approval | Quy trình quản trị và audit riêng |
-| Background worker | Bot tự gắn approved | Validate evidence và scope |
-| Bulk approve | Chỉ kiểm tra phần tử đầu | Mỗi request và revision phải hợp lệ |
-| Import CSV | Ghi đè `approvedBy` / `state` | Không tin dữ liệu import cho state |
-| WebSocket/RPC | Thiếu middleware authz | Enforcement tại ranh giới nghiệp vụ |
-| Search/list | Rò request chưa được quyền xem | Tenant/object-level trên dữ liệu |
-| Cache/replica | Dùng approval của revision cũ | Version/epoch, kiểm tra lại trước thi hành |
-| Cross-tenant admin | Role A approve request B | Tenant guard và scope |
-| External payment API | Thi hành trước approval | Finalizer cần evidence và idempotency |
+| REST `POST /approve` | Maker calls directly even though UI hides button | Server checks SoD and action |
+| GraphQL mutation `approvePurchase` | Resolver does not call PDP | Use same PEP/policy |
+| Generic PATCH `state=approved` | Bypasses state machine | Field allowlist, dedicated action |
+| SQL admin script | Manual state flip without approval | Separate admin workflow and audit |
+| Background worker | Bot stamps approved automatically | Validate evidence and scope |
+| Bulk approve | Checks only first element | Each request and revision must be valid |
+| CSV import | Overwrites `approvedBy` / `state` | Do not trust import data for state |
+| WebSocket/RPC | Missing authz middleware | Enforcement at business boundary |
+| Search/list | Leaks requests outside view permission | Tenant/object-level data filtering |
+| Cache/replica | Uses approval from stale revision | Version/epoch, recheck before execute |
+| Cross-tenant admin | Role A approves request B | Tenant guard and scope |
+| External payment API | Executes before approval | Finalizer needs evidence and idempotency |
 
-**Four-eyes không thay thế object-level authorization.** Checker của P-10 không vì vậy được đọc mọi dữ liệu đính kèm của P-20. Nếu tài liệu/chứng từ có field restricted, phải áp field-level và classification policy khi checker xem.
+**Four-eyes does not replace object-level authorization.** A checker of P-10 does not thereby gain permission to read all attachments of P-20. If documents/vouchers contain restricted fields, enforce field-level and classification policies when the checker views them.
 
-### Hiển thị dữ liệu phê duyệt đúng scope
+### Displaying approval data within proper scope
 
-Người duyệt cần thấy những thông tin cần thiết để đánh giá, nhưng không mặc nhiên được xem tất cả dữ liệu cá nhân hay thông tin bí mật. Response của trang review phải được projection/masking theo permission riêng; không trả toàn bộ ORM entity rồi chỉ ẩn field ở UI.
+Approvers need to see information required to evaluate, but should not automatically see all personal data or confidential secrets. Review-page responses must use projection/masking under dedicated permissions; never return entire ORM entities and merely hide fields in the UI.
 
-## 18. Audit: chứng minh hai người thực sự tham gia
+## 18. Auditing: proving two people genuinely participated
 
-Audit cần phân biệt **đề xuất**, **review**, **phê duyệt** và **thi hành**:
+Audits must distinguish **proposal**, **review**, **approval**, and **execution**:
 
 ```json
 {
@@ -1030,110 +1030,110 @@ Audit cần phân biệt **đề xuất**, **review**, **phê duyệt** và **th
 }
 ```
 
-Hash minh họa ở đây là **nhãn thay cho digest thực**, không dùng chuỗi trên làm giá trị mật mã. Trong production, event có thể ghi hash đã được xác minh, ID snapshot, policy version và reason code.
+The illustrative hash here is **a label standing in for a real digest**; do not use the string above as a cryptographic value. In production, events can log the verified hash, snapshot ID, policy version, and reason code.
 
-Audit nên trả lời:
+Audits should answer:
 
-- Ai lập bản cần duyệt? Có những material editor nào?
-- Người nào đã review và approve, theo định danh thực đáng tin?
-- Hai người có độc lập theo chính sách hay dùng delegation/proxy?
-- Đã duyệt **revision/hash nào** và action nào?
-- Actor có role, tenant, project, hạn mức tại lúc quyết định không?
-- Đã có MFA/step-up, approval mức cao hoặc exception nào?
-- Giao dịch đã **commit approval** chưa, và sau đó **execute thành công** hay chưa?
-- Có lần Deny/Indeterminate, timeout, sửa nội dung sau approve hoặc retry bất thường không?
+- Who drafted the version under review? Who were the material editors?
+- Who reviewed and approved, by trusted real identity?
+- Were the two people independent per policy or using delegation/proxy?
+- Which **revision/hash** and action were approved?
+- Did the actor hold the role, tenant, project, and limit at decision time?
+- Was MFA/step-up, higher-level approval, or an exception present?
+- Did the transaction **commit the approval**, and thereafter **execute successfully**?
+- Were there Deny/Indeterminate attempts, timeouts, post-approval edits, or anomalous retries?
 
-**Không ghi** token, OTP, cookie, bí mật tài khoản thanh toán, số thẻ đầy đủ hoặc payload nhạy cảm vào audit chỉ để thuận tiện điều tra. Kho audit phải có quyền truy cập, retention và tính toàn vẹn phù hợp.
+**Do not log** tokens, OTPs, cookies, payment account secrets, full card numbers, or sensitive payloads in audits merely for debugging convenience. Audit stores must have proper access controls, retention, and integrity.
 
-### Review/approval bị Deny không được ghi là success
+### Denied reviews/approvals must not be logged as success
 
-Khi maker cố tự approve, có thể ghi event `AUTHORIZATION_DENIED` kèm reason `SELF_APPROVAL_FORBIDDEN`. Nhưng không được ghi `PURCHASE_APPROVAL_COMMITTED` hoặc phát event `purchase.approved`.
+When a maker attempts to self-approve, log `AUTHORIZATION_DENIED` with reason `SELF_APPROVAL_FORBIDDEN`. Never log `PURCHASE_APPROVAL_COMMITTED` or emit a `purchase.approved` event.
 
-Khi policy trả Permit nhưng transaction rollback vì conflict, audit quyết định Permit và audit kết quả nghiệp vụ **phải phân biệt**, không tự ghi đã approve thành công.
+When the policy returns Permit but the transaction rolls back due to conflict, the Permit decision audit and the business outcome audit **must be distinct**; never log a successful approval.
 
-## 19. Ma trận kiểm thử maker-checker
+## 19. Maker-checker test matrix
 
-Để phát hiện BOLA/IDOR, self-approval, delegation abuse và lỗi workflow, hãy dùng fixture **hai tenant, nhiều project, nhiều tài khoản và nhiều revision**.
+To uncover BOLA/IDOR, self-approval, delegation abuse, and workflow flaws, use a fixture with **two tenants, multiple projects, multiple accounts, and multiple revisions**.
 
 Fixture:
 
 ```text
 Tenant A / Project P-10
   Mai: maker PR-17, human-101, role maker + approver
-  Bình: reviewer, human-204, role reviewer
-  Lan: approver, human-205, role approver, limit 300 triệu
-  Hạnh: approver, human-206, limit 100 triệu
-  Phụ tá của Mai: principal khác, đại diện human-101
-  Mai-admin: principal thứ hai, cũng human-101
-  PR-17: amount 250 triệu, revision 5, state reviewed
+  Binh: reviewer, human-204, role reviewer
+  Lan: approver, human-205, role approver, limit 300 million
+  Hanh: approver, human-206, limit 100 million
+  Mai's assistant: separate principal, acts for human-101
+  Mai-admin: second principal, also human-101
+  PR-17: amount 250 million, revision 5, state reviewed
           makerSet={human-101}, review by human-204 on hash H5
-  PR-18: amount 90 triệu, revision 2, state submitted
+  PR-18: amount 90 million, revision 2, state submitted
           makerSet={human-205}
-  PR-19: amount 500 triệu, revision 3, state reviewed
+  PR-19: amount 500 million, revision 3, state reviewed
           makerSet={human-101}
 Tenant A / Project P-20
-  PR-20: state reviewed, reviewer khác maker
+  PR-20: state reviewed, reviewer differs from maker
 Tenant B / Project P-10
-  PR-30: state reviewed, id/project name có thể trùng A
+  PR-30: state reviewed, id/project name may collide with A
 ```
 
-| Ca | Tình huống | Kỳ vọng |
+| Case | Scenario | Expected |
 | --- | --- | --- |
-| 1 | Lan approve PR-17, MFA đủ mới, review đúng revision | **PERMIT** nếu đủ quyền khác |
-| 2 | Mai approve PR-17 mình tạo dù có role approver | **DENY** |
-| 3 | Mai-admin approve PR-17 với account khác nhưng cùng human key | **DENY** |
-| 4 | Phụ tá của Mai approve theo delegation của Mai | **DENY** nếu người được đại diện là maker |
-| 5 | Bình, reviewer PR-17, cũng approve | **DENY** theo chính sách ba người |
-| 6 | Hạnh approve PR-17 amount 250 triệu > limit 100 | **DENY** |
-| 7 | Lan approve PR-19 amount 500 triệu > limit 300 | **DENY** |
-| 8 | Lan approve PR-17 với MFA 10 phút trước, policy yêu cầu 5 | **STEP_UP_REQUIRED** |
-| 9 | Lan approve PR-17 không có MFA evidence | **STEP_UP_REQUIRED** nếu quyền khác đủ |
-| 10 | Client gửi `mfaVerified=true` trong body | Không tự thỏa yêu cầu |
-| 11 | Client gửi `makerHumanKeys=[]` để tự duyệt | Không thay maker set server |
-| 12 | Client gửi `role=approver` nhưng membership không có | **DENY** |
-| 13 | Lan duyệt PR-30 tenant B bằng role ở A | **DENY** |
-| 14 | Lan duyệt PR-20 ngoài project P-10 được phân công | **DENY** |
-| 15 | Actor role maker nhưng không có approve | **DENY** |
-| 16 | User chỉ có `purchase.update` gọi generic PATCH `approved` | Không chuyển trạng thái |
-| 17 | User gọi `purchase.approve` khi PR state draft | **DENY** |
-| 18 | User gọi `purchase.approve` khi state submitted chưa review | **DENY** |
-| 19 | User gọi `purchase.review` khi state reviewed | **DENY/conflict** |
-| 20 | Review revision 4 được tái dùng cho revision 5 | **DENY** |
-| 21 | Review hash H4 nhưng request hash H5 | **DENY** |
-| 22 | Maker đổi recipient/amount sau review | Invalidate approval, không thi hành nội dung mới |
-| 23 | Client gửi snapshotHash giả | Server không tin |
-| 24 | Một material editor có trong maker set cố approve | **DENY** |
-| 25 | Actor proxy không có delegation đáng tin | **DENY/INDETERMINATE** |
-| 26 | IAM không xác minh được human key | Không tự coi hai account độc lập |
-| 27 | Reviewer của revision trước đã bị revoke evidence | Không dùng review đó |
-| 28 | User bị thu hồi membership trước commit | Không commit trái chính sách hiệu lực |
-| 29 | Approver limit bị hạ trong khi request xử lý | Kiểm tra theo mốc nhất quán yêu cầu |
-| 30 | Hai approver gọi approve cùng revision đồng thời | Không hai lần final commit |
-| 31 | Request bị sửa sau PDP trước SQL UPDATE | WHERE revision/hash/version chặn |
-| 32 | Audit insert bắt buộc thất bại | Rollback, không có approved state |
-| 33 | Outbox insert thất bại | Rollback nếu outbox bắt buộc |
-| 34 | Retry cùng idempotency key sau commit | Không tạo approval/execute lặp |
-| 35 | Request bị cancel sau approval trước execute | Không thi hành trái contract |
-| 36 | Worker execute dựa trên `approved=true` nhưng revision đã đổi | Không thi hành |
-| 37 | Batch approve có PR-17 và PR-30/B | Không approve request tenant B |
-| 38 | GraphQL mutation approve không có REST middleware | Phải thực thi cùng SoD policy |
-| 39 | Search/list trả request ngoài quyền reviewer | Không rò dữ liệu/metadata |
-| 40 | Approval hai cấp đều do cùng human qua hai account | Không thỏa quorum hai người |
-| 41 | Review và final approve cùng human nếu policy cấm | **DENY** |
-| 42 | External approval provider timeout | **Fail closed**, không phát lệnh thi hành |
-| 43 | Action `purchase.execute` dùng token của maker | Không vượt quyền executor |
-| 44 | User cố thay trường `approvedBy` qua CSV import | Không thể thay quyết định |
-| 45 | Approver tenant A thử dùng project ID trùng B | Tenant guard phải chặn |
-| 46 | User không có quyền đọc chứng từ restricted nhưng có role approve | Áp field/object policy khi xem |
-| 47 | Approver có grant đã hết hạn | Không dùng quyền cũ |
-| 48 | Audit viewer của tenant B truy vấn log PR-17/A | **DENY** theo audit scope |
-| 49 | Policy engine trả NOT_APPLICABLE/INDETERMINATE | **Không thi hành** |
-| 50 | Exception break-glass thiếu approval/lý do/audit | Không tự bypass quy trình |
+| 1 | Lan approves PR-17, fresh MFA, review matches revision | **PERMIT** if other permissions hold |
+| 2 | Mai approves PR-17 she created despite holding approver role | **DENY** |
+| 3 | Mai-admin approves PR-17 with another account but same human key | **DENY** |
+| 4 | Mai's assistant approves under Mai's delegation | **DENY** if represented person is a maker |
+| 5 | Binh, reviewer of PR-17, also approves | **DENY** under three-person policy |
+| 6 | Hanh approves PR-17 amount 250M > limit 100 | **DENY** |
+| 7 | Lan approves PR-19 amount 500M > limit 300 | **DENY** |
+| 8 | Lan approves PR-17 with MFA 10 minutes ago, policy requires 5 | **STEP_UP_REQUIRED** |
+| 9 | Lan approves PR-17 with no MFA evidence | **STEP_UP_REQUIRED** if other permissions hold |
+| 10 | Client sends `mfaVerified=true` in body | Does not satisfy requirement |
+| 11 | Client sends `makerHumanKeys=[]` to self-approve | Does not alter server maker set |
+| 12 | Client sends `role=approver` when membership lacks it | **DENY** |
+| 13 | Lan approves tenant B's PR-30 using role in A | **DENY** |
+| 14 | Lan approves PR-20 outside assigned project P-10 | **DENY** |
+| 15 | Actor has maker role but lacks approve | **DENY** |
+| 16 | User with only `purchase.update` calls generic PATCH `approved` | Does not change state |
+| 17 | User calls `purchase.approve` when PR state is draft | **DENY** |
+| 18 | User calls `purchase.approve` when state is submitted without review | **DENY** |
+| 19 | User calls `purchase.review` when state is reviewed | **DENY/conflict** |
+| 20 | Revision 4 review reused for revision 5 | **DENY** |
+| 21 | Review hash H4 while request hash is H5 | **DENY** |
+| 22 | Maker changes recipient/amount after review | Invalidate approval, do not execute new content |
+| 23 | Client sends fake snapshotHash | Server ignores/rejects |
+| 24 | Material editor in maker set tries to approve | **DENY** |
+| 25 | Proxy actor lacks trusted delegation | **DENY/INDETERMINATE** |
+| 26 | IAM cannot verify human key | Do not treat two accounts as independent |
+| 27 | Previous revision's reviewer had evidence revoked | Do not accept that review |
+| 28 | User membership revoked before commit | Do not commit against active policy |
+| 29 | Approver limit lowered while request is processing | Enforce per consistent request point |
+| 30 | Two approvers call approve on same revision concurrently | Never two final commits |
+| 31 | Request modified after PDP before SQL UPDATE | WHERE revision/hash/version blocks |
+| 32 | Mandatory audit insert fails | Rollback, no approved state persisted |
+| 33 | Outbox insert fails | Rollback if outbox is mandatory |
+| 34 | Retry with same idempotency key after commit | No duplicate approval/execution |
+| 35 | Request cancelled after approval before execution | Do not execute against contract |
+| 36 | Worker executes based on `approved=true` after revision changed | Do not execute |
+| 37 | Batch approve contains PR-17 and PR-30/B | Do not approve tenant B request |
+| 38 | GraphQL approve mutation lacks REST middleware | Must enforce same SoD policy |
+| 39 | Search/list returns requests outside reviewer scope | Leak no data/metadata |
+| 40 | Two-level approval both by same human via two accounts | Fails two-person quorum |
+| 41 | Review and final approve by same human if policy forbids | **DENY** |
+| 42 | External approval provider timeout | **Fail closed**, emit no execution command |
+| 43 | `purchase.execute` action using maker's token | Cannot bypass executor permission |
+| 44 | User tries changing `approvedBy` via CSV import | Cannot alter decision |
+| 45 | Tenant A approver tries colliding project ID in B | Tenant guard must block |
+| 46 | User lacks read access to restricted docs but holds approve role | Enforce field/object policy when viewing |
+| 47 | Approver has expired grant | Do not use stale permission |
+| 48 | Tenant B audit viewer queries PR-17/A logs | **DENY** per audit scope |
+| 49 | Policy engine returns NOT_APPLICABLE/INDETERMINATE | **Do not execute** |
+| 50 | Break-glass exception lacks approval/reason/audit | Do not bypass workflow |
 
-### Ví dụ kiểm thử tích hợp
+### Integration test examples
 
 ```ts
-test("maker không thể tự approve dù có role approver", async () => {
+test("maker cannot self-approve even with approver role", async () => {
   const response = await api.post(
     "/tenants/A/projects/P-10/purchases/PR-17/approve",
   ).asUser("mai-maker-with-approver-role");
@@ -1145,10 +1145,10 @@ test("maker không thể tự approve dù có role approver", async () => {
     .toBe(0);
 });
 
-test("không được dùng review revision cũ", async () => {
+test("cannot reuse review from old revision", async () => {
   await purchases.updateMaterialFields("A", "PR-17", {
     amountMinor: 900_000_000,
-  }); // Service phải tăng revision và invalidate review.
+  }); // Service must increment revision and invalidate review.
 
   const response = await api.post(
     "/tenants/A/projects/P-10/purchases/PR-17/approve",
@@ -1159,7 +1159,7 @@ test("không được dùng review revision cũ", async () => {
     .not.toBe("approved");
 });
 
-test("hai request approve đồng thời không nhân đôi commit",
+test("two concurrent approve requests do not double-commit",
   async () => {
     const results = await Promise.all([
       approveAs("lan-approver", "PR-17"),
@@ -1173,7 +1173,7 @@ test("hai request approve đồng thời không nhân đôi commit",
   }
 );
 
-test("approval rollback khi audit bắt buộc lỗi", async () => {
+test("approval rolls back when mandatory audit fails", async () => {
   auditRepository.failNextInsert();
   const response = await approveAs("lan-approver", "PR-17");
 
@@ -1183,57 +1183,57 @@ test("approval rollback khi audit bắt buộc lỗi", async () => {
 });
 ```
 
-Đây là **pseudocode kiểm thử**, helper/fixture phải được triển khai cho framework thực và đặt trạng thái đầu vào đúng trước từng test. Kiểm thử âm tính phải chứng minh **không có side effect trái phép** (không chuyển state, không phát lệnh thanh toán, không tạo file, không ghi audit success giả), không chỉ status HTTP.
+This is **test pseudocode**; helpers/fixtures must be implemented for the real framework and set proper initial states before each test. Negative tests must prove **no unauthorized side effects** (no state transition, no payment command emitted, no file generated, no fake success audit logged), not merely check HTTP status.
 
-## 20. Bài tập tình huống: phê duyệt thay đổi quyền quản trị
+## 20. Case study: approving administrative permission changes
 
-Một nền tảng nhiều tenant muốn áp maker-checker cho action `role.grant_admin`:
+A multi-tenant platform wants to apply maker-checker to the `role.grant_admin` action:
 
-- User ở tenant A có thể **đề xuất** cấp role admin cho người dùng khác, nhưng không tự approve đề xuất của mình.
-- Checker phải có role `security_approver` trong đúng tenant và có quyền trên target user.
-- Request phải ghi rõ subject được cấp, role, tenant, scope và thời hạn; snapshot được bảo vệ ở từng revision.
-- Checker phải khác maker, người đề xuất và người sửa nội dung trọng yếu.
-- Việc cấp role thực tế chỉ diễn ra sau khi approval hợp lệ; worker phải kiểm tra đúng snapshot và trạng thái.
-- Các quyền quản trị tenant A không tự áp dụng ở B.
-- Lỗi policy/IAM/audit không được thành Permit.
+- Users in tenant A can **propose** granting the admin role to another user, but cannot self-approve their own proposals.
+- The checker must hold the `security_approver` role in the right tenant and have authority over the target user.
+- The request must clearly state the target subject, role, tenant, scope, and expiration; the snapshot is protected per revision.
+- The checker must differ from the maker, proposer, and material editors.
+- Actual role granting only occurs after valid approval; the worker must verify exact snapshot and state.
+- Tenant A administrative permissions do not apply to B.
+- Policy/IAM/audit errors must never become Permit.
 
 Fixture:
 
-| Chủ thể/tài nguyên | Thông tin |
+| Subject/resource | Information |
 | --- | --- |
-| An | Người đề xuất grant admin cho Mai ở tenant A |
-| Bình | Security approver của tenant A |
-| Chi | Có role security_approver ở tenant B |
-| Mai | Người nhận role admin trong A |
-| R-10 | Request cấp admin cho Mai/A do An tạo, revision 3 |
-| R-20 | Request ở tenant B |
-| R-30 | Request cấp admin do Bình tạo, revision 2 |
+| An | Proposes admin grant for Mai in tenant A |
+| Binh | Security approver for tenant A |
+| Chi | Holds security_approver role in tenant B |
+| Mai | Recipient of admin role in A |
+| R-10 | Admin grant request for Mai/A created by An, revision 3 |
+| R-20 | Request in tenant B |
+| R-30 | Admin grant request created by Binh, revision 2 |
 
-**Hãy quyết định:**
+**Decide:**
 
-| Hành động | Kết quả gợi ý |
+| Action | Suggested outcome |
 | --- | --- |
-| An tự approve R-10 sau khi tự tạo | **DENY** |
-| Bình approve R-10 với snapshot/authority hợp lệ | **ALLOW** nếu mọi điều kiện khác đủ |
-| Chi approve R-10 bằng role của tenant B | **DENY** |
-| Bình tự approve R-30 do mình tạo | **DENY** dù có role |
-| An sửa target user của R-10 sau khi Bình review | Revision mới, **không dùng approval cũ** |
-| Worker cấp admin cho user khác với approved snapshot | **Không được thi hành** |
-| An dùng generic PATCH để đặt `state=approved` | **DENY/bỏ input**, không bypass |
-| Một account thứ hai của An approve R-10 | **DENY** nếu cùng người đã xác minh |
-| Proxy của An dùng delegated token để approve R-10 | **DENY** theo policy độc lập |
-| Service IAM không xác minh được maker set | **Không approve**, fail closed |
-| Bình approve R-20/B bằng quyền A | **DENY** cross-tenant |
-| R-10 đã approved nhưng execution thất bại | Audit **approval** riêng; không ghi **grant thành công** nếu chưa cấp |
-| Role admin đã bị thu hồi trước khi job chạy | Worker kiểm tra contract, không tái cấp ngoài ý định |
+| An self-approves R-10 after creating it | **DENY** |
+| Binh approves R-10 with valid snapshot/authority | **ALLOW** if all other conditions hold |
+| Chi approves R-10 using tenant B role | **DENY** |
+| Binh self-approves R-30 created by himself | **DENY** despite role |
+| An edits target user of R-10 after Binh reviewed | New revision, **do not reuse old approval** |
+| Worker grants admin to user different from approved snapshot | **Must not execute** |
+| An uses generic PATCH to set `state=approved` | **DENY/ignore input**, no bypass |
+| A second account of An approves R-10 | **DENY** if verified as same person |
+| An's proxy uses delegated token to approve R-10 | **DENY** per independence policy |
+| IAM service cannot verify maker set | **Do not approve**, fail closed |
+| Binh approves R-20/B using A's permission | **DENY** cross-tenant |
+| R-10 approved but execution failed | Audit **approval** separately; do not log **grant succeeded** if not granted |
+| Admin role revoked before job runs | Worker checks contract, does not re-grant unintentionally |
 
-**Câu hỏi mở:** Tại sao không thể cho một người có role `security_approver` tự cấp `security_approver` cho tài khoản phụ của mình, rồi tài khoản phụ dùng để duyệt đề xuất của tài khoản chính?
+**Open question:** Why can't someone holding `security_approver` grant `security_approver` to their alternate account, and then have the alternate account approve the primary account's proposals?
 
-**Gợi ý:** Đây là đường **nâng quyền gián tiếp và phá tính độc lập người duyệt**. Cần bảo vệ action cấp role bằng policy/SoD riêng, xác minh danh tính con người và delegation, ràng buộc approval vào actor/resource/revision, quản lý account liên quan và kiểm tra mọi đường cấp đặc quyền trước khi thay quyền.
+**Hint:** This is an **indirect privilege-escalation and approver-independence bypass path**. Protect role-grant actions with dedicated policies/SoD, verify human identity and delegation, bind approvals to actor/resource/revision, manage linked accounts, and check all privilege-granting paths before altering permissions.
 
-### Bài luyện tập thiết kế
+### Design practice
 
-Thiết kế dữ liệu cho `payment_request` với những trường tối thiểu:
+Design data for `payment_request` with these minimum fields:
 
 ```text
 tenantId, requestId, projectId, makerHumanKeys,
@@ -1243,19 +1243,19 @@ reviewedByHumanKey, reviewRevision, reviewHash,
 approvedByHumanKey, approvalEventId
 ```
 
-Hãy mô tả:
+Describe:
 
-1. API nào cho `submit`, `review`, `approve` và `execute`?
-2. Những field nào phải **server-owned** và cấm mass assignment?
-3. Những bảng/nguồn nào chứng minh checker độc lập với maker?
-4. Điều kiện gì khiến approval cũ mất hiệu lực?
-5. SQL conditional update cần kiểm tra các field nào?
-6. Audit ghi gì khi PDP Permit nhưng transaction rollback?
-7. Làm sao kiểm thử song song hai checker hoặc worker retry?
-8. Làm sao đảm bảo tenant isolation khi ID project trùng nhau?
+1. Which APIs handle `submit`, `review`, `approve`, and `execute`?
+2. Which fields must be **server-owned** and protected from mass assignment?
+3. Which tables/sources prove the checker is independent from the maker?
+4. What conditions invalidate prior approvals?
+5. Which fields must the SQL conditional update verify?
+6. What does the audit record when PDP Permits but the transaction rolls back?
+7. How do you test two concurrent checkers or worker retries?
+8. How do you ensure tenant isolation when project IDs collide?
 
-Một phương án hợp lệ phải có **đối tượng request/revision bất biến**, actor được xác minh, kiểm tra SoD ở server, approval evidence đúng snapshot, commit nguyên tử, và kiểm thử tất cả đường bypass.
+A valid solution must have an **immutable request/revision object**, verified actors, server-side SoD checks, snapshot-matched approval evidence, atomic commits, and tests covering all bypass paths.
 
-## Ghi nhớ
+## Key takeaways
 
-**Maker-checker** yêu cầu **người lập/sửa nội dung trọng yếu** và **người kiểm tra/phê duyệt** độc lập theo chính sách trên **đúng giao dịch và revision**. Việc một tài khoản có role approver hoặc hai tài khoản có ID khác nhau chưa đủ chứng minh độc lập. Hãy kết hợp **RBAC, Dynamic/Static SoD, ReBAC, ABAC, tenant/object scope, hạn mức, MFA khi cần, approval snapshot/revision và state machine**. Backend phải lấy danh tính, maker set, nội dung, reviewer và approval từ nguồn tin cậy; thực thi qua **PDP/PEP tại server**, commit với transaction/version, ghi audit/outbox nhất quán và chặn đường vòng qua PATCH, batch, GraphQL hoặc worker. Khi dữ kiện thiếu, policy lỗi, revision thay đổi hay không thỏa SoD, phải **deny by default / fail closed**, không để một lần bấm nút hoặc role rộng biến thành sự phê duyệt hợp lệ.
+**Maker-checker** requires the **creator/material editor** and the **verifier/approver** to be independent under policy on **the exact transaction and revision**. An account holding the approver role or two accounts having different IDs is not enough to prove independence. Combine **RBAC, Dynamic/Static SoD, ReBAC, ABAC, tenant/object scope, limits, MFA when needed, approval snapshots/revisions, and state machines**. The backend must pull identities, maker sets, content, reviewers, and approvals from trusted sources; enforce via **server-side PDP/PEP**; commit with transactions/versioning; record consistent audit/outbox entries; and block bypasses via PATCH, batch, GraphQL, or workers. Whenever facts are missing, policy fails, revisions change, or SoD is unmet, **deny by default / fail closed**, never letting a button click or broad role turn into a valid approval.

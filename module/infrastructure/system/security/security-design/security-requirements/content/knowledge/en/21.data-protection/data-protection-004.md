@@ -1,224 +1,224 @@
 # Data masking
 
-## 1. Từ mục tiêu bảo mật đến yêu cầu cụ thể
+## 1. From security goals to concrete requirements
 
-Data masking là việc che hoặc thay thế dữ liệu nhạy cảm để một người, hệ thống hoặc môi trường chỉ nhận được mức thông tin cần thiết cho công việc. Giá trị được hiển thị có thể bị che một phần, thay bằng dữ liệu khác hoặc bị loại khỏi kết quả, tùy mục đích sử dụng.
+Data masking is hiding or replacing sensitive data so that a person, system, or environment receives only the level of information needed for its work. Displayed values may be partially masked, substituted with other data, or omitted from results, depending on the intended use.
 
-Ví dụ, nhân viên hỗ trợ cần bốn số cuối của số điện thoại để đối chiếu hồ sơ, nhưng không nhất thiết cần toàn bộ số. Nhóm phát triển cần dữ liệu có quan hệ hợp lệ để kiểm thử đơn hàng, nhưng thường không cần tên, email và địa chỉ thật của khách hàng.
+For example, support staff need the last four digits of a phone number to verify a record, but do not necessarily need the full number. Developers need relationally valid data to test orders, yet generally do not need real customer names, emails, and addresses.
 
-Trong chương **Data protection**, yêu cầu “phải che dữ liệu nhạy cảm” mới là một ý định. Thiết kế yêu cầu bảo mật phải làm rõ:
+In the **Data protection** chapter, “sensitive data must be masked appropriately” is still only an intent. Security requirements design must clarify:
 
-- Dữ liệu nào cần che, ở những nơi nào và trước ranh giới tiết lộ nào?
-- Ai được xem bản gốc, ai chỉ được xem bản đã che?
-- Được giữ lại bao nhiêu thông tin và vì nhu cầu nghiệp vụ gì?
-- Khi chính sách thiếu hoặc thành phần xử lý lỗi, hệ thống phải làm gì?
-- Kiểm thử và bằng chứng nào cho phép kết luận yêu cầu đã được thực hiện?
+- Which data needs masking, in which locations, and before which disclosure boundaries?
+- Who may see original values, and who may see only masked values?
+- How much information is retained, and for what business need?
+- When policy is missing or a processing component fails, what must the system do?
+- Which tests and evidence allow concluding the requirement is met?
 
-Sau bài học, người học cần lập được danh mục trường cần masking, lựa chọn cách xử lý cho từng luồng dữ liệu, viết yêu cầu đo được và liên kết chúng với rủi ro, kiến trúc, kiểm thử và vận hành.
+After this lesson, learners should be able to build an inventory of fields needing masking, select handling approaches for each data flow, write measurable requirements, and link them to risks, architecture, testing, and operations.
 
-Các vai trò, mã yêu cầu, thời hạn và ngưỡng trong bài là ví dụ cho một hệ thống quản lý khách hàng nhiều tenant. Chúng không phải mức bắt buộc áp dụng cho mọi tổ chức.
+Roles, requirement codes, durations, and thresholds in this lesson are examples for a multi-tenant customer management system. They are not mandatory levels for every organization.
 
-## 2. Khả năng và giới hạn của masking
+## 2. Capabilities and limits of masking
 
-### 2.1. Masking không tự tạo ra quyền truy cập
+### 2.1. Masking does not create access permissions
 
-Giả sử nhân viên A không được truy cập hồ sơ khách hàng B. Trả về hồ sơ B với số điện thoại đã che vẫn có thể làm lộ việc khách hàng đó tồn tại, mã đơn hàng, trạng thái giao dịch hoặc thông tin khác.
+Suppose agent A is not authorized to access customer B's profile. Returning profile B with a masked phone number can still expose that the customer exists, order IDs, transaction statuses, or other information.
 
-Thứ tự quyết định cần rõ ràng:
+The decision order must be clear:
 
-1. Xác thực chủ thể và xác lập tenant từ ngữ cảnh đáng tin cậy.
-2. Kiểm tra quyền đối với bản ghi và thao tác được yêu cầu.
-3. Chọn tập trường chủ thể được phép nhận.
-4. Với những trường được nhận, áp dụng chế độ bản gốc hoặc masking theo chính sách.
+1. Authenticate the subject and establish the tenant from trusted context.
+2. Check permissions for the requested record and operation.
+3. Select the field set the subject is permitted to receive.
+4. For received fields, apply original or masked mode per policy.
 
-Masking giảm lượng thông tin được tiết lộ trong phạm vi quyền đã xác định. Nó không thay thế kiểm soát truy cập theo đối tượng, tenant hoặc mục đích sử dụng.
+Masking reduces disclosed information within an already-established permission scope. It does not replace object-level, tenant-level, or purpose-level access control.
 
-### 2.2. Phân biệt các biện pháp liên quan
+### 2.2. Distinguish related measures
 
-| Biện pháp | Mục đích chính | Điều cần lưu ý |
+| Measure | Primary purpose | Points to keep in mind |
 |---|---|---|
-| Masking | Che hoặc thay giá trị theo ngữ cảnh sử dụng | Có dấu sao không chứng minh toàn bộ bản ghi an toàn |
-| Mã hóa | Bảo vệ tính bí mật bằng thuật toán và khóa; bên có quyền giải mã có thể lấy lại dữ liệu | Mã hóa ổ đĩa không tự hạn chế người đọc dữ liệu qua ứng dụng |
-| Tokenization | Thay dữ liệu bằng token; khả năng truy ngược phụ thuộc thiết kế kho ánh xạ hoặc cơ chế sinh token | Token không mặc nhiên là dữ liệu công khai |
-| Pseudonymization, dùng định danh thay thế | Giảm việc gắn trực tiếp dữ liệu với một người; thông tin bổ sung có thể cho phép liên kết lại | Thay tên bằng mã không tự loại bỏ khả năng nhận diện |
-| Ẩn danh hóa | Nhằm làm việc nhận diện lại không còn khả thi trong bối cảnh và mô hình đối thủ được đánh giá | Không thể kết luận đạt chỉ từ việc che tên và email |
-| Dữ liệu tổng hợp | Tạo dữ liệu phục vụ một mục đích như kiểm thử | Dữ liệu sinh từ nguồn thật vẫn cần đánh giá khả năng tiết lộ dữ liệu nguồn |
+| Masking | Hide or substitute values per usage context | Asterisks do not prove the whole record is safe |
+| Encryption | Protect confidentiality via algorithms and keys; those authorized to decrypt can recover data | Disk encryption does not automatically restrict application-level readers |
+| Tokenization | Replace data with tokens; reversibility depends on mapping vault or token generation design | Tokens are not automatically public data |
+| Pseudonymization | Reduce direct attachment of data to an individual; extra info may enable re-linking | Replacing names with codes does not automatically remove identifiability |
+| Anonymization | Aim to make re-identification infeasible under the evaluated context and adversary model | Cannot conclude compliance merely by masking names and emails |
+| Synthetic data | Generate data for a purpose such as testing | Data generated from real sources still needs evaluation for source-data disclosure |
 
-Một giải pháp có thể kết hợp nhiều biện pháp. Yêu cầu nên nêu thuộc tính bảo vệ cần đạt, thay vì chỉ yêu cầu “dùng công cụ masking”.
+A solution may combine multiple measures. Requirements should state the protection property to achieve rather than merely saying “use a masking tool.”
 
-### 2.3. Dữ liệu sau masking vẫn có thể nhạy cảm
+### 2.3. Masked data can still be sensitive
 
-Bốn số cuối của số điện thoại, ngày giao dịch, địa bàn nhỏ và một đơn hàng hiếm có thể đủ để liên kết hồ sơ với thông tin bên ngoài. Một token ổn định còn cho phép nối hoạt động của cùng người qua nhiều tập dữ liệu.
+The last four digits of a phone number, transaction dates, a small geographic area, and a rare order can be enough to link a record to external information. A stable token also enables connecting the same person's activities across multiple datasets.
 
-Vì vậy, nhãn “đã masking” chưa trả lời được dữ liệu có thể chia sẻ với ai. Cần xét cả thuộc tính được giữ lại, khả năng kết hợp, quy mô tập dữ liệu, quyền truy vấn và thông tin đối thủ có thể biết.
+Therefore, a “masked” label does not answer who may share the data. Retained attributes, combinability, dataset size, query capabilities, and information an adversary might know must all be evaluated.
 
-## 3. Xuất phát từ mô hình đe dọa và dòng dữ liệu
+## 3. Starting from threat model and data flows
 
-### 3.1. Tình huống xuyên suốt
+### 3.1. Running scenario
 
-Hệ thống quản lý khách hàng có các luồng sau:
+A customer management system has the following flows:
 
-- Nhân viên hỗ trợ mở hồ sơ trong tenant được phân công.
-- Người xử lý một tác vụ đặc biệt cần xem đầy đủ một trường liên hệ trong thời gian ngắn.
-- Backend dùng thông tin liên hệ để gửi thông báo nghiệp vụ.
-- Nhóm phát triển nhận dữ liệu kiểm thử ngoài production.
-- Log, trace, báo lỗi và audit đi tới hệ thống quan sát riêng.
-- Tác vụ xuất báo cáo tạo tệp tải xuống hoặc chuyển dữ liệu sang kho phân tích.
+- Support staff open profiles within their assigned tenant.
+- Handlers of a special task need to view a contact field in full for a short duration.
+- Backend uses contact info to send business notifications.
+- Development teams receive non-production test data.
+- Logs, traces, error reports, and audits go to a separate observability system.
+- Report-export tasks generate downloadable files or transfer data to an analytics store.
 
-Mỗi luồng có nhu cầu tiếp cận dữ liệu khác nhau. Một hàm che số điện thoại trên giao diện không bao phủ toàn bộ các luồng này.
+Each flow has different data-access needs. A UI phone-masking function does not cover all of these flows.
 
-| Mã rủi ro | Kịch bản đe dọa | Yêu cầu cần phát sinh |
+| Risk ID | Threat scenario | Requirement needed |
 |---|---|---|
-| R-DP-01 | Tài khoản hỗ trợ bị chiếm dụng rồi thu thập hàng loạt thông tin liên hệ | Phân quyền hồ sơ, masking phía server, giới hạn xuất và phát hiện truy cập bất thường |
-| R-DP-02 | Bản sao production được đưa vào môi trường kiểm thử có quyền rộng | Dùng dữ liệu tổng hợp hoặc bản sao đã biến đổi và kiểm chứng trước khi phát hành |
-| R-DP-03 | Response đã che nhưng request, exception hoặc trace còn dữ liệu gốc | Kiểm soát dữ liệu trước khi ghi vào hệ thống quan sát |
-| R-DP-04 | Người có quyền truy vấn tùy ý suy ra giá trị từ điều kiện lọc hoặc kết quả đếm | Hạn chế khả năng truy vấn và đánh giá suy luận ngoài việc che cột |
-| R-DP-05 | Cache hoặc tệp xuất tạo bằng quyền cao được dùng lại cho quyền thấp | Phân tách kết quả theo quyền; kiểm tra quyền khi tạo và khi nhận |
-| R-DP-06 | Khôi phục hoặc rollback làm mất chính sách masking | Khôi phục chính sách, kiểm tra quyền trước khi mở lại luồng nhạy cảm |
+| R-DP-01 | Compromised support account harvests contact info in bulk | Profile authorization, server-side masking, export limits, and anomalous-access detection |
+| R-DP-02 | Production copy placed in a broadly accessible test environment | Use synthetic data or transformed copy verified before release |
+| R-DP-03 | Response is masked, yet requests, exceptions, or traces still hold raw data | Control data before writing to observability systems |
+| R-DP-04 | Users with arbitrary query access infer values from filter predicates or counts | Restrict query capabilities and assess inference beyond column masking |
+| R-DP-05 | Caches or export files created with high privileges are reused for lower privileges | Segregate results by privilege; check permissions at creation and retrieval |
+| R-DP-06 | Restore or rollback loses masking policies | Restore policies and verify permissions before reopening sensitive flows |
 
-### 3.2. Xác định ranh giới thực thi
+### 3.2. Identify enforcement boundaries
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> A[API: xác thực và phân quyền]
-    A --> D[(Kho dữ liệu gốc)]
-    D --> P[Chọn trường và áp dụng chính sách]
-    P --> R[Response đã giới hạn dữ liệu]
+    U[User] --> A[API: authentication and authorization]
+    A --> D[(Source data store)]
+    D --> P[Select fields and apply policy]
+    P --> R[Data-restricted response]
     R --> U
-    A --> L[Sự kiện theo danh sách trường cho phép]
-    L --> O[Log và trace]
-    D --> M[Vùng biến đổi được kiểm soát]
-    M --> V[Kiểm tra điều kiện phát hành]
-    V --> T[(Kho kiểm thử)]
+    A --> L[Allowlisted events]
+    L --> O[Logs and traces]
+    D --> M[Controlled transformation zone]
+    M --> V[Verify release conditions]
+    V --> T[(Test store)]
 ```
 
-Sơ đồ phân biệt việc giới hạn dữ liệu khi trả kết quả và việc tạo bản dữ liệu kiểm thử được phép phát hành. Vùng biến đổi còn tiếp xúc với dữ liệu gốc nên phải được bảo vệ theo mức của nguồn, kể cả tệp tạm và log tác vụ.
+The diagram separates restricting data when returning responses from creating releasable test datasets. The transformation zone still touches raw data and must be protected at source level, including temporary files and job logs.
 
-Nếu masking nằm ở ứng dụng thì bản gốc vẫn có thể hiện diện trong bộ nhớ backend. Thiết kế đó không tự bảo vệ trước một backend đã bị kiểm soát hoàn toàn. Cần ghi nhận giới hạn và chọn biện pháp bổ sung phù hợp với mô hình đe dọa.
+If masking lives in the application, raw values still exist in backend memory. That design does not protect against a fully compromised backend. Record this limit and choose complementary controls matching the threat model.
 
-## 4. Chọn dạng masking phù hợp
+## 4. Selecting the right masking form
 
-### 4.1. Masking tĩnh cho bản dữ liệu dẫn xuất
+### 4.1. Static masking for derived datasets
 
-Masking tĩnh biến đổi một bản sao trước khi cung cấp cho môi trường hoặc người nhận khác. Sau khi phát hành, việc thu hồi quyền tại nguồn không tự thu hồi mọi bản đã tải xuống.
+Static masking transforms a copy before providing it to another environment or recipient. After release, revoking permissions at the source does not automatically revoke downloaded copies.
 
-Đặc tả cần bao phủ nguồn dữ liệu, nơi chạy biến đổi, cách thay thế, kiểm tra đầu ra, người nhận, thời hạn tồn tại và xử lý bản sao cũ. Nếu có bảng ánh xạ về bản gốc, phải bảo vệ bảng đó như dữ liệu nhạy cảm và không giao kèm cho bên chỉ được dùng bản đã xử lý.
+Specifications must cover data sources, where transformation runs, substitution methods, output validation, recipients, retention duration, and handling of old copies. If a mapping table back to original data exists, protect that table as sensitive data and never ship it to parties permitted only to use transformed data.
 
-Ví dụ: thay tên và thông tin liên hệ trong bản sao kiểm thử, đồng thời đổi định danh liên kết giữa bảng khách hàng và đơn hàng nhất quán trong cùng lần phát hành.
+Example: replace names and contact info in a test copy while consistently changing linking identifiers between customer and order tables within the same release.
 
-### 4.2. Masking động khi truy cập
+### 4.2. Dynamic masking at access time
 
-Masking động lựa chọn dữ liệu hiển thị theo chủ thể và ngữ cảnh tại thời điểm đọc. Bản gốc vẫn được lưu tại nguồn. Điểm thực thi có thể ở cơ sở dữ liệu, lớp dịch vụ hoặc thành phần truy cập dữ liệu được kiểm soát.
+Dynamic masking chooses what data to show based on subject and context at read time. Original data stays stored at the source. Enforcement may occur in the database, service layer, or a controlled data-access component.
 
-Không nên coi masking động là rào cản đầy đủ trước người được truy vấn tùy ý. Với SQL Server, Microsoft nêu rõ giới hạn suy luận qua truy vấn và khuyến nghị kết hợp quản lý quyền, kiểm toán cùng các biện pháp bảo vệ khác. Cần xét giới hạn này khi chọn kiến trúc, thay vì giả định mọi truy vấn đều an toàn sau khi gắn mask. [Microsoft Learn: Dynamic Data Masking](https://learn.microsoft.com/en-us/sql/relational-databases/security/dynamic-data-masking)
+Dynamic masking should not be treated as a complete barrier against users able to run arbitrary queries. For SQL Server, Microsoft explicitly documents inference limits via queries and recommends combining permission management, auditing, and other protections. Account for these limits when choosing architecture rather than assuming all queries are safe once a mask is attached. [Microsoft Learn: Dynamic Data Masking](https://learn.microsoft.com/en-us/sql/relational-databases/security/dynamic-data-masking)
 
-Ví dụ yêu cầu kiến trúc: vai trò hỗ trợ chỉ truy cập API nghiệp vụ đã giới hạn thao tác; không được chạy SQL tùy ý trên cột nhạy cảm chỉ vì cột có cấu hình masking.
+Architectural requirement example: support roles access only operation-constrained business APIs; they must not run arbitrary SQL on sensitive columns just because masking is configured on those columns.
 
-### 4.3. Redaction tại điểm phát sinh đầu ra
+### 4.3. Redaction at output emission points
 
-Redaction là loại bỏ hoặc che phần nhạy cảm trước khi dữ liệu được ghi hoặc gửi tới một đích. Cách này hữu ích với log, lỗi, sự kiện, tài liệu và tệp xuất.
+Redaction removes or hides sensitive parts before data is written or sent to a destination. This helps with logs, errors, events, documents, and export files.
 
-Với log có cấu trúc, ưu tiên chọn rõ trường được phép ghi. Ghi toàn bộ object rồi dùng biểu thức chính quy để tìm dữ liệu nhạy cảm khó bao phủ trường mới, cấu trúc lồng nhau, kiểu mã hóa và văn bản tự do.
+For structured logs, prefer explicitly selecting allowlisted fields to record. Logging entire objects and running regular expressions to find sensitive data struggles with new fields, nested structures, encodings, and free text.
 
-### 4.4. Các phép biến đổi thường gặp
+### 4.4. Common transformations
 
-| Phép biến đổi | Khi có thể phù hợp | Rủi ro hoặc điều phải quy định |
+| Transformation | When potentially appropriate | Risks or rules to specify |
 |---|---|---|
-| Che toàn bộ bằng giá trị cố định | Không cần phân biệt giá trị gốc | Mất khả năng đối chiếu; cần thống nhất cách biểu diễn |
-| Giữ một phần | Nghiệp vụ cần xác nhận một phần nhỏ của dữ liệu | Phần còn lại vẫn có thể định danh hoặc hỗ trợ dò tìm |
-| Thay bằng dữ liệu giả đúng định dạng | Kiểm thử giao diện, định dạng | Phải ngăn gửi email, SMS hoặc giao dịch thật từ môi trường thử nghiệm |
-| Thay định danh nhất quán | Kiểm thử quan hệ giữa nhiều bảng | Tạo khả năng liên kết; cần giới hạn miền nhất quán |
-| Tổng quát hóa | Chỉ cần nhóm tuổi, vùng thay cho ngày sinh, địa chỉ đầy đủ | Nhóm hiếm vẫn có thể nhận diện người |
-| Xóa trường hoặc bỏ bản ghi | Dữ liệu không cần cho mục đích đã duyệt | Cần xét tác động tới nghiệp vụ và độ đại diện của tập dữ liệu |
+| Full replacement with fixed value | No need to distinguish original values | Loses correlation; agree on representation |
+| Partial retention | Business needs to verify a small portion of data | Remaining portion may still identify or aid guessing |
+| Format-preserving fake data | UI and format testing | Must prevent sending real emails, SMS, or transactions from test environments |
+| Consistent identifier substitution | Testing multi-table relationships | Creates linkability; bound consistency domain |
+| Generalization | Only age brackets or regions needed instead of exact birth dates or full addresses | Rare groups may still identify individuals |
+| Field or record removal | Data unnecessary for approved purpose | Assess business impact and dataset representativeness |
 
-Không dùng hash không khóa như một bảo đảm chung cho việc giấu số điện thoại hoặc định danh dễ đoán. Đối thủ có thể thử các giá trị ứng viên rồi đối chiếu. Cơ chế có khóa có thể giảm một số rủi ro dò ngoại tuyến khi khóa được giữ kín, nhưng vẫn cần xét lộ khóa, quyền sử dụng dịch vụ biến đổi và khả năng liên kết. Không tự thiết kế thuật toán mật mã cho bài toán này.
+Do not use unkeyed hashes as a general guarantee for hiding phone numbers or predictable identifiers. Adversaries can try candidate values and match them. Keyed mechanisms can reduce some offline guessing risks when keys stay secret, yet still require assessing key exposure, transformation-service permissions, and linkability. Do not invent custom cryptographic algorithms for this problem.
 
-## 5. Lập danh mục trường và ma trận tiết lộ
+## 5. Building the field catalog and disclosure matrix
 
-### 5.1. Một dòng chính sách cần nhiều hơn tên cột
+### 5.1. A policy row needs more than a column name
 
-Với mỗi trường hoặc nhóm trường, nên ghi:
+For each field or field group, record:
 
-- Chủ sở hữu, mức nhạy cảm và mục đích sử dụng được cho phép.
-- Định dạng, nguồn, trường suy ra và các bản sao đã biết.
-- Vai trò, phạm vi đối tượng, tenant và điều kiện xem bản gốc.
-- Cách biểu diễn khi đã che, thiếu giá trị hoặc không xử lý được.
-- Kênh áp dụng: API, trang hiển thị, export, sự kiện, log, cache, bản sao kiểm thử.
-- Chủ sở hữu yêu cầu, tiêu chí kiểm thử và bằng chứng cần giữ lại.
+- Owner, sensitivity level, and permitted purposes.
+- Format, source, derived fields, and known copies.
+- Roles, object scope, tenant, and conditions for viewing raw values.
+- Representation when masked, missing, or unprocessable.
+- Applicable channels: API, UI pages, exports, events, logs, caches, test copies.
+- Requirement owner, test criteria, and evidence to retain.
 
-Tên trường không đủ để phát hiện dữ liệu nhạy cảm. Thông tin liên hệ có thể nằm trong ghi chú, metadata, tệp đính kèm hoặc chuỗi JSON lưu trong cột văn bản.
+Column names are not enough to spot sensitive data. Contact information can hide in notes, metadata, attachments, or JSON strings stored in text columns.
 
-### 5.2. Ma trận ví dụ cho hồ sơ khách hàng
+### 5.2. Example matrix for customer profiles
 
-Các giá trị dưới đây là fixture tổng hợp; `0000001234` chỉ là chuỗi minh họa, không dùng để liên hệ. Chính sách hiển thị là lựa chọn của ví dụ.
+Values below are synthetic fixtures; `0000001234` is an illustrative string only, not for contact. Display policies are choices of the example.
 
-| Trường | Bản gốc minh họa | Hỗ trợ thông thường | Khi có quyền nghiệp vụ phù hợp | Dữ liệu kiểm thử |
+| Field | Illustrative original | Standard support | With appropriate business permission | Test data |
 |---|---|---|---|---|
-| Họ tên | Nguyễn Lan Mẫu | `[NAME_MASKED]` | Chỉ đọc khi nhiệm vụ và chính sách cho phép | Tên giả được sinh |
-| Số điện thoại | `0000001234` | `******1234` | Quyền riêng để xem đủ trường này | Chuỗi kiểm thử được kiểm soát; không liên hệ bên ngoài |
-| Email | `lan.mau@example.invalid` | `[EMAIL_MASKED]` | Đọc theo quyền và mục đích đã duyệt | Địa chỉ thử nghiệm không dùng để gửi thật |
-| Ngày sinh | `1994-06-15` | Không trả trường | Chỉ cấp cho nghiệp vụ có căn cứ | Nhóm tuổi hoặc giá trị thay thế theo mục tiêu kiểm thử |
-| Ghi chú tự do | Có thể chứa dữ liệu nhạy cảm | Không trả trường | Quyền riêng; không kế thừa từ quyền đọc thông tin liên hệ | Loại bỏ hoặc thay bằng văn bản giả |
-| Access token | Không đưa giá trị mẫu vào hồ sơ | Không trả và không log | Không cung cấp qua chức năng hỗ trợ | Không sao chép bí mật production |
+| Full name | Nguyễn Lan Mẫu | `[NAME_MASKED]` | Read only when task and policy allow | Generated fake name |
+| Phone number | `0000001234` | `******1234` | Dedicated permission to view full field | Controlled test string; no external contact |
+| Email | `lan.mau@example.invalid` | `[EMAIL_MASKED]` | Read per approved permission and purpose | Test address never used for real sending |
+| Date of birth | `1994-06-15` | Field omitted | Granted only for justified business needs | Age group or substitute per test goals |
+| Free-text notes | May contain sensitive data | Field omitted | Separate permission; not inherited from contact-read permission | Removed or replaced with synthetic text |
+| Access token | Do not place sample values in profile | Not returned and not logged | Not exposed via support features | Never copy production secrets |
 
-Quyền xem một trường không kéo theo quyền xem mọi trường. Quyền đọc trong phiên tương tác cũng không tự cấp quyền xuất hàng loạt, chuyển dữ liệu sang hệ thống khác hoặc ghi vào log.
+Permission to view one field does not imply permission to view all fields. Interactive read permission also does not grant bulk export, transfer to other systems, or logging rights.
 
-### 5.3. Đặc tả các trường hợp biên
+### 5.3. Specify edge cases
 
-Với số điện thoại trong ví dụ, chính sách có thể quy định:
+For phone numbers in the example, policy might specify:
 
-- Giá trị hợp lệ sau chuẩn hóa: tiền tố cố định `******` và đúng bốn chữ số cuối.
-- Giá trị thiếu: trả `null` nếu việc tiết lộ sự hiện diện của trường được chấp nhận tại kênh đó.
-- Giá trị sai định dạng, quá ngắn hoặc không chuẩn hóa được: trả `[MASKED]`; không trả lại đầu vào.
-- Không giữ độ dài bản gốc trong chuỗi che nếu nghiệp vụ không cần biết độ dài.
-- Trường nhạy cảm mới chưa có chính sách: không trả ở kênh quyền thấp và báo lỗi cấu hình cho nhóm phụ trách.
+- Valid value after normalization: fixed prefix `******` and exact last four digits.
+- Missing value: return `null` if disclosing field presence is acceptable on that channel.
+- Malformed, too-short, or non-normalizable value: return `[MASKED]`; do not return the raw input.
+- Do not preserve original length in masked strings if the business does not need to know length.
+- New sensitive field lacking policy: omit on low-privilege channels and raise a configuration error to the responsible team.
 
-Giữ bốn chữ số cuối là quyết định nghiệp vụ của ví dụ. Với vai trò hoặc rủi ro khác, có thể cần che toàn bộ.
+Keeping four trailing digits is a business decision in the example. Other roles or risks may require full masking.
 
-## 6. Viết yêu cầu có thể đo và kiểm chứng
+## 6. Writing measurable and verifiable requirements
 
-### 6.1. Mẫu phát biểu yêu cầu
+### 6.1. Requirement statement template
 
-> Trong **[ngữ cảnh]**, khi **[chủ thể thực hiện thao tác]** trên **[phạm vi dữ liệu]**, hệ thống phải **[hành vi cụ thể]** tại **[ranh giới thực thi]**. Khi **[lỗi hoặc thiếu điều kiện]**, hệ thống phải **[hành vi an toàn]**. Việc đáp ứng được chứng minh bằng **[kiểm thử và bằng chứng]**.
+> In **[context]**, when **[subject performs operation]** on **[data scope]**, the system must **[concrete behavior]** at **[enforcement boundary]**. When **[error or missing condition occurs]**, the system must **[safe behavior]**. Compliance is proven by **[tests and evidence]**.
 
-Yêu cầu yếu: “Thông tin cá nhân phải được che phù hợp”. Câu này chưa xác định được trường, người, kênh hay điều kiện để kết luận đạt.
+Weak requirement: “Personal info must be masked appropriately.” This does not identify fields, actors, channels, or pass conditions.
 
-Yêu cầu cụ thể hơn: “API hồ sơ phải trả số điện thoại dưới dạng `******` và bốn chữ số cuối cho vai trò hỗ trợ thông thường đã được phép truy cập hồ sơ; body phản hồi không được chứa giá trị đầy đủ hoặc trường thay thế cho phép lấy lại giá trị đó”.
+More specific requirement: “The profile API must return phone numbers as `******` plus the last four digits for standard support roles already authorized to access the profile; response bodies must not contain the full value or alternate fields allowing recovery of that value.”
 
-### 6.2. Bộ yêu cầu minh họa
+### 6.2. Illustrative requirement set
 
-| ID | Phát biểu yêu cầu | Tiêu chí chấp nhận và bằng chứng |
+| ID | Requirement statement | Acceptance criteria and evidence |
 |---|---|---|
-| REQ-MSK-01 | Mọi API hồ sơ cho hỗ trợ thông thường phải thực hiện ma trận tiết lộ phía server sau khi kiểm tra quyền bản ghi và tenant. | Kiểm thử từng endpoint theo vai trò, tenant; kiểm tra body mạng thực tế, kể cả trường lồng và lỗi. |
-| REQ-MSK-02 | Quyền xem số điện thoại đầy đủ phải cấp riêng, ràng buộc người dùng, hồ sơ và tác vụ; hiệu lực tối đa 10 phút trong ví dụ này. | Kiểm tra trước, trong, sau hạn; đổi hồ sơ, tenant hoặc tác vụ không dùng lại được phê duyệt. |
-| REQ-MSK-03 | Response, cache và tệp xuất cho quyền thấp không được dùng lại bản chứa dữ liệu gốc đã tạo cho quyền cao. | Đọc bằng quyền cao rồi quyền thấp; kết quả quyền thấp vẫn tuân chính sách. |
-| REQ-MSK-04 | Log, trace và báo lỗi của luồng hồ sơ chỉ chứa tập trường đã duyệt; không ghi liên hệ gốc hay bí mật xác thực. | Dùng fixture nhận biết ở nhánh thành công và lỗi; kiểm tra đầu ra quan sát trong phạm vi ca thử. |
-| REQ-MSK-05 | Bản sao kiểm thử chỉ được phát hành sau biến đổi, kiểm tra phạm vi trường và ràng buộc dữ liệu. | Lưu phiên bản chính sách, báo cáo kiểm tra, quyết định phát hành; mọi kiểm tra bắt buộc phải đạt. |
-| REQ-MSK-06 | Khi chính sách không hợp lệ hoặc biến đổi lỗi, hệ thống không được trả dữ liệu gốc để thay thế. | Tiêm lỗi; nhận phản hồi từ chối hoặc đã loại trường, cùng sự kiện vận hành không chứa bản gốc. |
-| REQ-MSK-07 | Trường nhạy cảm hoặc kênh đầu ra mới phải có chính sách và kiểm thử trước khi mở cho quyền thấp. | Thay đổi schema hay hợp đồng API thiếu phân loại phải làm bước kiểm tra bắt buộc thất bại. |
-| REQ-MSK-08 | Sau khôi phục hoặc rollback, chỉ mở lại luồng nhạy cảm khi xác minh được chính sách, quyền và hành vi masking. | Diễn tập có ca đọc theo vai trò; kiểm tra không đạt phải chặn mở luồng tương ứng. |
+| REQ-MSK-01 | All profile APIs for standard support must enforce the disclosure matrix server-side after checking record and tenant permissions. | Test each endpoint by role and tenant; inspect actual network bodies, including nested fields and errors. |
+| REQ-MSK-02 | Permission to view full phone numbers must be granted separately, bound to user, profile, and task; valid for at most 10 minutes in this example. | Test before, during, and after expiration; changing profile, tenant, or task cannot reuse approval. |
+| REQ-MSK-03 | Responses, caches, and export files for lower privileges must not reuse copies containing raw data created for higher privileges. | Read with high privilege then low privilege; low-privilege results still follow policy. |
+| REQ-MSK-04 | Logs, traces, and error reports in the profile flow contain only approved fields; never log raw contacts or authentication secrets. | Use recognizable fixtures in success and error branches; inspect observability outputs within test scope. |
+| REQ-MSK-05 | Test copies may be released only after transformation, field-scope checks, and data-constraint verification. | Retain policy version, check reports, and release decision; all mandatory checks must pass. |
+| REQ-MSK-06 | When policy is invalid or transformation fails, the system must not fall back to returning raw data. | Inject faults; receive denial or field-omitted response plus operational event without raw data. |
+| REQ-MSK-07 | New sensitive fields or output channels must have policies and tests before opening to lower privileges. | Schema or API contract changes missing classification must fail mandatory checks. |
+| REQ-MSK-08 | After restore or rollback, reopen sensitive flows only after verifying policies, permissions, and masking behavior. | Drills include role-based read cases; failing checks block opening the corresponding flow. |
 
-Không dùng kết quả “không phát hiện dữ liệu gốc trong một lần quét” làm bằng chứng duy nhất cho bảo đảm toàn hệ thống. Báo cáo kiểm thử phải chỉ rõ tập dữ liệu, kênh, phiên bản và vị trí đã quan sát.
+Do not use “no raw data found in one scan” as the sole evidence for whole-system assurance. Test reports must state exact datasets, channels, versions, and observed locations.
 
-### 6.3. Đo hiệu năng có ngữ cảnh
+### 6.3. Contextual performance measurement
 
-Có thể bổ sung: trên bộ tải tham chiếu 200 yêu cầu mỗi giây, tối đa 50 hồ sơ mỗi phản hồi và cấu hình môi trường đã ghi nhận, phần đánh giá chính sách cùng masking có p95 không quá 20 ms trong bài đo 15 phút sau làm nóng.
+One can add: under a reference load of 200 requests per second, up to 50 profiles per response, and documented environment configuration, policy evaluation plus masking adds p95 latency of at most 20 ms during a 15-minute run after warm-up.
 
-Đây là ví dụ về ngưỡng đo được. Tổ chức phải chọn tải và ngân sách phù hợp thực tế. Nếu không đạt, cần tối ưu hoặc giới hạn chức năng; không bỏ masking để trả dữ liệu nhanh hơn.
+This is an example of a measurable threshold. Organizations must choose load and budgets suited to reality. If not met, optimize or constrain features; do not drop masking just to return data faster.
 
-## 7. Liên kết yêu cầu với kiến trúc thực thi
+## 7. Linking requirements to enforcement architecture
 
-### 7.1. Bảo vệ trước ranh giới tiết lộ
+### 7.1. Protect before the disclosure boundary
 
-Masking chỉ trong trình duyệt không bảo vệ dữ liệu đã gửi tới trình duyệt. Người dùng có thể xem response, trạng thái ứng dụng hoặc dữ liệu lưu cục bộ.
+Masking only in the browser does not protect data already sent to the browser. Users can inspect responses, application state, or locally stored data.
 
-Với API, một thiết kế thường dùng là tạo DTO đầu ra từ danh sách trường được phép. Tránh serialize trực tiếp entity chứa bản gốc rồi hy vọng từng controller sẽ nhớ xóa đủ trường.
+For APIs, a common design builds output DTOs from an allowlisted field set. Avoid directly serializing entities containing raw data and hoping each controller remembers to strip enough fields.
 
-Có DTO chưa đủ: cần bao phủ endpoint cũ, chức năng xuất, liên kết tải tệp, subscription, message và nhánh lỗi. Điểm thực thi tập trung giúp giảm bỏ sót, nhưng cần chứng minh các đường ra đi qua đó hoặc có kiểm soát tương đương.
+Having DTOs is not enough: legacy endpoints, exports, download links, subscriptions, messages, and error branches must all be covered. Centralized enforcement points reduce omissions, but every outbound path must be proven to pass through them or have equivalent controls.
 
-### 7.2. Pseudocode minh họa
+### 7.2. Illustrative pseudocode
 
-Đoạn dưới mô tả thứ tự quyết định, không phải thư viện phân quyền hoặc thuật toán chuẩn hóa số điện thoại hoàn chỉnh.
+The snippet below illustrates decision ordering, not a complete authorization library or phone normalization algorithm.
 
 ```text
 function readCustomerForSupport(request):
@@ -268,64 +268,64 @@ function safePhonePreview(value):
     return "******" + lastFourDigits(normalized)
 ```
 
-Tenant, quyền và phê duyệt phải được kiểm chứng phía server; không tin tham số như `unmask=true` hoặc vai trò do client tự khai. Request có thể tham chiếu một tác vụ nghiệp vụ, nhưng server phải kiểm tra chủ thể thật sự được thực hiện tác vụ đó.
+Tenant, permissions, and approvals must be verified server-side; do not trust client-supplied parameters like `unmask=true` or self-declared roles. A request may reference a business task, but the server must check that the subject is actually authorized for that task.
 
-Trong ví dụ, nếu không ghi được audit thì thao tác xem bản gốc bị từ chối. Đây là lựa chọn cho thao tác nâng quyền trong hệ thống mẫu và cần được ghi thành yêu cầu. Audit ghi tham chiếu, quyết định và phiên bản chính sách; không ghi số điện thoại được xem.
+In the example, if audit logging fails, viewing the raw value is denied. This is a choice for privilege-escalation operations in the sample system and must be documented as a requirement. Audits record references, decisions, and policy versions; they do not record the viewed phone number.
 
-### 7.3. Cache và tác vụ bất đồng bộ
+### 7.3. Caches and asynchronous jobs
 
-Cache có thể làm sai một quyết định masking đúng ở thời điểm tạo dữ liệu. Có thể không cache phản hồi chứa bản gốc, chỉ cache nguồn trong vùng kiểm soát rồi áp dụng chính sách khi đọc, hoặc phân tách cache theo đầy đủ thuộc tính ảnh hưởng tới quyền.
+Caches can invalidate a masking decision that was right when data was generated. Options include not caching responses containing raw data, caching sources inside a controlled zone and applying policy on read, or partitioning caches by all attributes affecting permissions.
 
-Thêm vai trò vào cache key chưa chắc đủ. Quyền còn có thể phụ thuộc người dùng, tenant, hồ sơ, tác vụ, hạn phê duyệt và phiên bản chính sách. Phải có hành vi khi các thuộc tính đó thay đổi.
+Adding role to the cache key may not be enough. Permissions can also depend on user, tenant, profile, task, approval expiration, and policy version. Behavior when those attributes change must be defined.
 
-Với export nền, kiểm tra quyền lúc yêu cầu, lúc xử lý nếu tác vụ chờ lâu và trước khi cấp quyền tải. URL khó đoán không tự thay thế quyền truy cập; tệp chứa bản gốc cần phạm vi và thời hạn tải phù hợp.
+For background exports, check permissions at request time, at processing time if jobs wait long, and before granting download access. Unguessable URLs do not replace access permissions; files containing raw data need appropriate scope and download lifetimes.
 
-## 8. Masking cho môi trường không phải production
+## 8. Masking for non-production environments
 
-### 8.1. Xác định mục tiêu trước khi sao chép
+### 8.1. Define objectives before copying
 
-Kiểm thử phân trang, hợp đồng API, định dạng hoặc nhiều lỗi nghiệp vụ có thể dùng fixture tổng hợp. Chỉ dùng dữ liệu dẫn xuất từ nguồn thật khi có nhu cầu xác định và điều kiện bảo vệ phù hợp.
+Testing pagination, API contracts, formatting, or many business errors can use synthetic fixtures. Use data derived from real sources only when there is a defined need and appropriate safeguards.
 
-Đặc tả pipeline biến đổi cần nêu:
+Transformation pipeline specifications should state:
 
-1. **Đầu vào:** nguồn được phép dùng, phạm vi trường, tập bản ghi và thời điểm chụp.
-2. **Vùng xử lý:** danh tính chạy tác vụ, quyền tối thiểu, lưu tạm, đường truyền và người được truy cập.
-3. **Biến đổi:** quy tắc từng trường, quan hệ cần giữ, bí mật phải loại và dữ liệu tự do cần xử lý.
-4. **Kiểm chứng:** kiểm tra schema, dữ liệu còn sót, quan hệ khóa và ràng buộc nghiệp vụ.
-5. **Phát hành:** chỉ cung cấp cho người nhận và môi trường đã duyệt sau khi kiểm tra bắt buộc đạt.
-6. **Vòng đời:** thời hạn giữ dữ liệu, tệp tạm, báo cáo, bản sao lưu và cơ chế loại bỏ hoặc hết hạn.
+1. **Inputs:** permitted sources, field scope, record selection, and snapshot time.
+2. **Processing zone:** job identity, least privilege, temporary storage, transit paths, and authorized accessors.
+3. **Transformations:** per-field rules, relationships to preserve, secrets to remove, and free-text handling.
+4. **Verification:** schema checks, residual-data checks, key relationships, and business constraints.
+5. **Release:** provide only to approved recipients and environments after mandatory checks pass.
+6. **Lifecycle:** data retention, temporary files, reports, backups, and expiration or disposal mechanisms.
 
-### 8.2. Giữ tính hữu dụng trong phạm vi cần thiết
+### 8.2. Preserve utility within needed scope
 
-Thay `customer_id` ở bảng khách hàng mà không thay tương ứng ở bảng đơn hàng có thể làm hệ thống thử nghiệm không chạy được. Ngược lại, dùng một định danh thay thế ổn định trên mọi môi trường trong nhiều năm làm tăng khả năng liên kết dữ liệu.
+Changing `customer_id` in the customer table without changing it correspondingly in the orders table can break test systems. Conversely, using one stable substitute identifier across all environments for years increases data-linkability.
 
-Yêu cầu nên giới hạn miền nhất quán: cùng khách hàng có cùng định danh thay thế trong các bảng thuộc một lần phát hành; các lần phát hành độc lập không tự giữ liên kết nếu nghiệp vụ không cần.
+Requirements should constrain the consistency domain: the same customer gets the same substitute identifier across tables within a single release; independent releases do not automatically retain linkage unless business testing requires it.
 
-Cần kiểm tra thêm tính duy nhất, khóa ngoại, thứ tự thời gian, khoảng giá trị và độ dài. Thay ngày sinh hoặc thời điểm giao dịch không được âm thầm làm sai nghiệp vụ rồi khiến kiểm thử đưa kết luận sai.
+Uniqueness, foreign keys, chronological ordering, value ranges, and lengths also need verification. Changing birth dates or transaction timestamps must not silently break business logic and skew test conclusions.
 
-Định danh tổng hợp dùng trong trường duy nhất phải có cách xử lý va chạm. Băm rồi cắt ngắn không tự bảo đảm không trùng.
+Synthetic identifiers used in unique fields need collision handling. Hashing and truncating does not guarantee uniqueness.
 
-### 8.3. Ngăn tác động tới hệ thống thật
+### 8.3. Prevent impact on real systems
 
-Dữ liệu giả vẫn có thể kích hoạt gửi thông báo hoặc tích hợp thanh toán. Yêu cầu cho môi trường thử nghiệm phải kết hợp chặn đường gửi ra ngoài, dùng đích kiểm thử và tách thông tin xác thực tích hợp.
+Fake data can still trigger notifications or payment integrations. Non-production requirements must combine blocking outbound paths, using test sinks, and separating integration credentials.
 
-Không sao chép access token, mật khẩu, khóa API hoặc cookie production để “giữ dữ liệu giống thật”. Đây là bí mật hoạt động, không phải dữ liệu cần giữ cho sự tương đồng của bộ kiểm thử.
+Do not copy production access tokens, passwords, API keys, or cookies to “keep data realistic.” Those are operational secrets, not data needed for test-suite fidelity.
 
-### 8.4. Không phát hành đầu ra dở dang
+### 8.4. Never release incomplete outputs
 
-Pipeline lỗi giữa chừng có thể để lại đầu ra gồm cả bản gốc lẫn bản đã che. Trạng thái `PARTIAL` chưa đủ điều kiện sử dụng. Người nhận chỉ truy cập vùng phát hành sau khi kiểm chứng đạt, không truy cập trực tiếp thư mục làm việc của tác vụ.
+A pipeline failing mid-run can leave output containing both raw and masked data. A `PARTIAL` state is not eligible for use. Recipients access only the release area after verification passes, never the job's working directory directly.
 
-Tệp tạm và snapshot nguồn vẫn giữ mức bảo vệ của dữ liệu gốc trong vòng đời đã định. Xóa một tệp làm việc không chứng minh mọi bản sao trong snapshot hay backup đã biến mất.
+Temporary files and source snapshots retain source-data protection levels throughout their defined lifecycles. Deleting a working file does not prove all copies in snapshots or backups are gone.
 
-## 9. Bao phủ log, lỗi và các đường ra ít thấy
+## 9. Covering logs, errors, and less-visible outbound paths
 
-### 9.1. Log an toàn vẫn phải hữu ích
+### 9.1. Safe logs must still be useful
 
-Log cần cho biết ai thực hiện thao tác gì, trên phạm vi nào, lúc nào và kết quả ra sao. Thường có thể đạt mục tiêu bằng mã sự kiện, tham chiếu nội bộ, phiên bản chính sách và mã tương quan, thay vì sao chép payload.
+Logs need to show who performed what action, on what scope, when, and with what result. This can usually be achieved with event codes, internal references, policy versions, and correlation IDs rather than copying payloads.
 
-OWASP khuyến nghị xem xét loại bỏ, che hoặc xử lý phù hợp mật khẩu, access token, định danh phiên, dữ liệu cá nhân nhạy cảm và khóa bí mật trước khi ghi log. Đây là cơ sở để xây dựng danh sách trường được phép ghi cho từng loại sự kiện. [OWASP Logging Cheat Sheet: Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
+OWASP recommends considering excluding, masking, or appropriately handling passwords, access tokens, session identifiers, sensitive personal data, and secret keys before logging. This forms the basis for building per-event allowlisted log fields. [OWASP Logging Cheat Sheet: Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
 
-Ví dụ sự kiện cho thao tác xem bản gốc:
+Example event for viewing raw values:
 
 ```json
 {
@@ -341,131 +341,131 @@ Ví dụ sự kiện cho thao tác xem bản gốc:
 }
 ```
 
-Các tham chiếu vẫn có thể cho phép liên kết hoạt động và cần được giới hạn truy cập, thời hạn giữ. Không gọi chúng là dữ liệu vô danh chỉ vì không có tên khách hàng.
+References can still enable linking activities and must have restricted access and retention. Do not call them anonymous data merely because customer names are absent.
 
-### 9.2. Những kênh cần đưa vào phạm vi yêu cầu
+### 9.2. Channels to include in requirement scope
 
-| Kênh | Lỗ hổng dễ bỏ sót | Điểm cần kiểm chứng |
+| Channel | Easily missed vulnerability | Point to verify |
 |---|---|---|
-| Request, response | Middleware lưu toàn bộ body trước masking | Cấu hình thu thập và dữ liệu thực tế ở hệ thống đích |
-| Exception | Thông báo ghép đầu vào, SQL parameter hoặc object | Lỗi trả client và nội dung tới hệ thống báo lỗi |
-| Trace, APM | Agent tự thu query parameter, body hoặc thuộc tính span | Danh sách thuộc tính được phép và cấu hình agent |
-| Message, dead-letter queue | Payload lỗi được giữ nguyên ở nơi có quyền rộng hơn | Quyền đọc, thời hạn giữ và nội dung bản sao lỗi |
-| Export, báo cáo | Tác vụ nền dùng danh tính đọc được bản gốc | Chính sách theo người nhận và quyền tải tệp |
-| Tài liệu, ảnh | Thông tin trong nội dung tự do hoặc tệp đính kèm | Quy trình riêng; không suy từ mask của cột |
-| Debug, công cụ quản trị | Đường quản trị bỏ qua DTO an toàn | Phân quyền, điểm thực thi và nhật ký thao tác |
-| Backup, khôi phục | Bản nguồn hoặc cấu hình cũ xuất hiện lại | Bảo vệ backup và kiểm tra sau khôi phục |
+| Request, response | Middleware stores full body before masking | Collection configs and actual data at destination |
+| Exceptions | Messages interpolating inputs, SQL parameters, or objects | Client errors and payloads sent to error trackers |
+| Traces, APM | Agents auto-capturing query parameters, bodies, or span attributes | Allowlisted attribute lists and agent configuration |
+| Messages, dead-letter queues | Failed payloads kept intact in broader-privilege locations | Read permissions, retention, and error-copy contents |
+| Exports, reports | Background jobs using identities able to read raw data | Per-recipient policies and file-download permissions |
+| Documents, images | Information inside free-form content or attachments | Separate process; do not infer from column masks |
+| Debug, admin tools | Admin paths bypassing safe DTOs | Authorization, enforcement points, and action logs |
+| Backups, recovery | Source copies or old configs reappearing | Backup protection and post-restore checks |
 
-Che dữ liệu sau khi đã gửi tới dịch vụ bên ngoài không thu hồi được lần tiết lộ trước đó. Điểm xử lý phải nằm trước ranh giới mà đích nhận không được phép tiếp cận bản gốc.
+Masking data after sending it to an external service does not undo the prior disclosure. Processing must occur before the boundary where the recipient is not authorized to see raw data.
 
-## 10. Thiết kế kiểm thử theo mối đe dọa
+## 10. Designing threat-driven tests
 
-### 10.1. Kiểm tra điều phải có và điều bị cấm
+### 10.1. Verify both required and prohibited conditions
 
-Chỉ xác nhận có `******1234` là chưa đủ. Cần kiểm tra response không đồng thời chứa `phoneRaw`, object lồng chứa số gốc, header debug hoặc liên kết lấy dữ liệu đầy đủ ngoài quyền.
+Checking solely for `******1234` is insufficient. Verify the response does not simultaneously contain `phoneRaw`, nested objects holding the raw number, debug headers, or unauthorized full-data fetch links.
 
-Nên kiểm tra hợp đồng trường được phép, kết hợp fixture có dấu hiệu nhận biết để phát hiện rò rỉ ở các kênh đã xác định. Tìm chuỗi không bao phủ mọi dạng biến đổi hoặc suy luận, nên chỉ là một phần bằng chứng.
+Check field allowlist contracts combined with recognizable fixtures to catch leaks across identified channels. String searching does not catch every transformation or inference, so it is only one piece of evidence.
 
-| Ca thử | Thiết lập hoặc hành động | Kết quả mong đợi |
+| Test case | Setup or action | Expected result |
 |---|---|---|
-| TC-MSK-01 | Hỗ trợ thường đọc hồ sơ được phép | Chỉ nhận trường được duyệt và dạng che đã quy định |
-| TC-MSK-02 | Cùng người dùng đọc hồ sơ tenant khác | Bị từ chối hoặc không thấy hồ sơ theo hợp đồng API; không nhận cả bản đã che |
-| TC-MSK-03 | Phê duyệt còn hiệu lực cho đúng hồ sơ, đúng trường | Chỉ trường được duyệt hiện bản gốc; audit không chứa giá trị gốc |
-| TC-MSK-04 | Phê duyệt hết hạn, bị thu hồi hoặc dùng với hồ sơ khác | Không lộ bản gốc; không phục hồi quyết định cũ từ cache |
-| TC-MSK-05 | Fixture thiếu, quá ngắn, sai định dạng hoặc có ký tự đặc biệt | Đúng quy tắc biên; không có nhánh trả nguyên đầu vào |
-| TC-MSK-06 | Đọc quyền cao rồi quyền thấp trên cùng đối tượng | Cache không làm lộ bản gốc cho quyền thấp |
-| TC-MSK-07 | Thành phần chính sách hoặc biến đổi lỗi | Không fallback sang bản gốc; lỗi và log vẫn an toàn |
-| TC-MSK-08 | Gây lỗi nghiệp vụ và lưu trữ với fixture nhạy cảm | Client, log, trace và báo lỗi không nhận trường bị cấm |
-| TC-MSK-09 | Xuất CSV hoặc chạy tác vụ nền sau khi thu hồi quyền | Không nhận tệp bản gốc ngoài quyền tại thời điểm tương ứng |
-| TC-MSK-10 | Thêm trường nhạy cảm hoặc endpoint mới | Không tự phát hành trường ra quyền thấp khi thiếu chính sách |
-| TC-MSK-11 | Pipeline kiểm thử lỗi giữa quá trình | Không phát hành dữ liệu chưa hoàn tất biến đổi và kiểm chứng |
-| TC-MSK-12 | Khôi phục snapshot và cấu hình cũ | Luồng nhạy cảm chỉ mở sau khi kiểm tra quyền và masking đạt |
+| TC-MSK-01 | Standard support reads permitted profile | Receives only approved fields and specified masked format |
+| TC-MSK-02 | Same user reads profile in another tenant | Denied or not found per API contract; does not receive even masked version |
+| TC-MSK-03 | Active approval for right profile and field | Only approved field shows raw value; audit contains no raw value |
+| TC-MSK-04 | Approval expired, revoked, or used on another profile | No raw value exposed; stale decision not served from cache |
+| TC-MSK-05 | Missing, short, malformed, or special-character fixtures | Boundary rules honored; no branch returns raw input |
+| TC-MSK-06 | High-privilege then low-privilege read on same object | Cache does not expose raw value to low privilege |
+| TC-MSK-07 | Policy or transformation component fails | No fallback to raw value; errors and logs stay safe |
+| TC-MSK-08 | Trigger business and storage errors with sensitive fixtures | Client, logs, traces, and error reports receive no forbidden fields |
+| TC-MSK-09 | Export CSV or run background job after permission revocation | Receives no raw-value file outside permissions at corresponding time |
+| TC-MSK-10 | Add new sensitive field or endpoint | Field does not auto-release to low privilege without policy |
+| TC-MSK-11 | Test pipeline fails mid-run | Does not release data lacking complete transformation and verification |
+| TC-MSK-12 | Restore old snapshot and config | Sensitive flows open only after permission and masking checks pass |
 
-### 10.2. Tiêu chí Given–When–Then
+### 10.2. Given–When–Then criteria
 
 ```gherkin
-Scenario: Cache không làm lộ số điện thoại sau khi hết quyền xem bản gốc
-  Given hồ sơ customer-test-42 thuộc tenant-test-a
-    And nhân viên có phê duyệt xem số điện thoại tới thời điểm T
-    And nhân viên đã đọc bản gốc trước thời điểm T
-  When nhân viên đọc lại sau thời điểm T
-  Then phản hồi chỉ chứa phonePreview theo chính sách hỗ trợ thường
-    And phản hồi không chứa fullPhone hoặc trường tương đương
-    And không có bản gốc trong header hoặc đường dẫn tải dữ liệu
+Scenario: Cache does not expose phone number after raw-view permission expires
+  Given profile customer-test-42 belongs to tenant-test-a
+    And staff has approval to view phone number until time T
+    And staff read the raw value before time T
+  When staff reads again after time T
+  Then response contains only phonePreview per standard support policy
+    And response contains no fullPhone or equivalent field
+    And no raw value appears in headers or data download paths
 ```
 
-Để ca thử ổn định, dùng đồng hồ kiểm soát được trong môi trường thử nghiệm. Định nghĩa chính xác ranh giới hết hạn, chẳng hạn phê duyệt không còn hiệu lực khi thời điểm hiện tại lớn hơn hoặc bằng T.
+For stable tests, use a controllable clock in the test environment. Define the exact expiration boundary, e.g., approval is no longer valid when current time is greater than or equal to T.
 
-### 10.3. Thuộc tính của phép biến đổi
+### 10.3. Transformation properties
 
-Có thể xác định các thuộc tính thay vì chỉ vài giá trị ví dụ:
+Properties can be specified rather than only a few example values:
 
-- Đầu vào hợp lệ cho đầu ra đúng mẫu được duyệt.
-- Đầu vào không hợp lệ không được phản hồi nguyên dạng như một cách xử lý lỗi.
-- Chỉ phần được phép giữ lại mới xuất hiện trong kết quả.
-- Hàm hiển thị không sửa giá trị trong kho nguồn.
-- Tính nhất quán chỉ được bảo đảm trong miền đã định, như cùng lần phát hành.
-- Giá trị thiếu không bị biến thành chuỗi dễ bị hiểu là dữ liệu thật.
+- Valid inputs yield outputs matching the approved pattern.
+- Invalid inputs are never echoed verbatim as an error-handling shortcut.
+- Only permitted retained portions appear in the result.
+- Display functions do not modify values in the source store.
+- Consistency is guaranteed only within the defined domain, such as within the same release.
+- Missing values are not turned into strings easily mistaken for real data.
 
-Thuộc tính phải phù hợp chính sách. “Đầu ra luôn khác đầu vào” không đủ chứng minh an toàn, và có thể không phù hợp nếu đầu vào vốn là giá trị biểu diễn đã che.
+Properties must fit policy. “Output always differs from input” is not enough to prove safety, and may be inappropriate if the input is already a masked representation.
 
-## 11. Những bẫy thiết kế thường gặp
+## 11. Common design traps
 
-### 11.1. Giao diện đã che nhưng API trả bản gốc
+### 11.1. UI masks while API returns raw data
 
-Ô hiển thị có dấu sao nhưng body mạng chứa số đầy đủ. Cần xác định ranh giới server và hợp đồng response; kiểm thử dữ liệu truyền thực tế.
+The UI box shows stars while the network body holds the full number. Server boundaries and response contracts must be defined; test the actual data transmitted.
 
-### 11.2. Quyền đọc tự động trở thành quyền bỏ che
+### 11.2. Read permission automatically becomes unmask permission
 
-Vai trò hỗ trợ được dùng cho cả truy cập hồ sơ và đọc liên hệ đầy đủ. Cần tách quyền theo trường, thao tác và mục đích; kiểm tra riêng quyền xuất hàng loạt.
+The support role grants both profile access and full-contact reads. Separate permissions by field, operation, and purpose; test bulk export separately.
 
-### 11.3. Bỏ qua dữ liệu suy ra
+### 11.3. Ignoring derived data
 
-Email đã che nhưng tên tệp chứa email, hoặc số điện thoại còn trong nội dung thông báo. Yêu cầu cần bao phủ các biểu diễn và kênh dẫn xuất, không chỉ cột nguồn.
+Email is masked yet filenames contain the email, or phone numbers remain in notification text. Requirements must cover derived representations and channels, not only source columns.
 
-### 11.4. Giữ nhiều thuộc tính cho phép liên kết lại
+### 11.4. Retaining attributes that enable re-linking
 
-Tên đã thay nhưng ngày sinh, địa bàn nhỏ, nghề hiếm và lịch sử giao dịch giữ nguyên. Cần đánh giá sự kết hợp thuộc tính và giảm chi tiết theo mục đích; không tự gắn nhãn “ẩn danh”.
+Names are replaced while birth dates, small regions, rare occupations, and transaction histories remain intact. Evaluate attribute combinations and reduce detail by purpose; do not label “anonymous” prematurely.
 
-### 11.5. Áp dụng cùng quy tắc cho mọi kênh
+### 11.5. Applying the same rule to every channel
 
-Nhân viên có thể cần bốn số cuối trên màn hình hỗ trợ, nhưng log không cần phần đó. Mỗi đích nhận phải có mục đích và mức tiết lộ riêng.
+Agents may need the last four digits on the support screen, while logs do not need them. Each destination must have its own purpose and disclosure level.
 
-### 11.6. Đầu vào lỗi làm lộ bản gốc
+### 11.6. Bad input leaks raw data
 
-Hàm masking trả nguyên giá trị nếu không nhận diện định dạng. Quy tắc an toàn là loại bỏ, che toàn bộ hoặc từ chối theo hợp đồng; ghi lỗi mà không ghép dữ liệu nhạy cảm vào thông báo.
+A masking function returns the raw value if it does not recognize the format. The safe rule is to omit, fully mask, or reject per contract; log errors without interpolating sensitive data into messages.
 
-### 11.7. Bỏ qua đường ghi dữ liệu
+### 11.7. Ignoring write paths
 
-Masking thường điều khiển biểu diễn khi đọc. Nó không tự cấm sửa cột, ngăn gán giá trị qua endpoint khác hoặc kiểm tra tính hợp lệ. Quyền cập nhật và kiểm tra đầu vào cần yêu cầu riêng.
+Masking typically governs read representation. It does not prohibit editing columns, overwriting values via another endpoint, or validating inputs. Update permissions and input checks need separate requirements.
 
-## 12. Truy vết xuyên vòng đời phát triển
+## 12. Traceability across the development lifecycle
 
-Một yêu cầu có giá trị khi đi được từ rủi ro tới hành vi thực tế và bằng chứng. Có thể duy trì ma trận sau trong hồ sơ thiết kế:
+A requirement delivers value when it connects risk to real behavior and evidence. Maintain the following matrix in design docs:
 
-| Rủi ro | Yêu cầu | Quyết định kiến trúc | Kiểm thử hoặc bằng chứng | Chủ sở hữu ví dụ |
+| Risk | Requirement | Architectural decision | Test or evidence | Example owner |
 |---|---|---|---|---|
-| R-DP-01 | REQ-MSK-01, REQ-MSK-02 | DTO theo quyền; quyền xem trường riêng; phê duyệt có hạn | TC-MSK-01 đến TC-MSK-04 | Nhóm ứng dụng, chủ sở hữu dữ liệu |
-| R-DP-02 | REQ-MSK-05 | Vùng biến đổi riêng; phát hành sau kiểm chứng | Báo cáo pipeline, TC-MSK-11 | Nhóm dữ liệu |
-| R-DP-03 | REQ-MSK-04 | Sự kiện theo danh sách trường cho phép; lọc tại nguồn | TC-MSK-08, đầu ra hệ thống quan sát | Nhóm ứng dụng, vận hành |
-| R-DP-05 | REQ-MSK-03 | Kiểm soát cache và tệp xuất theo quyền | TC-MSK-06, TC-MSK-09 | Nhóm nền tảng |
-| R-DP-06 | REQ-MSK-08 | Quản lý phiên bản chính sách; kiểm tra trước mở dịch vụ | TC-MSK-12, biên bản diễn tập | Nhóm vận hành |
+| R-DP-01 | REQ-MSK-01, REQ-MSK-02 | Role-scoped DTOs; dedicated field-view permission; timed approvals | TC-MSK-01 through TC-MSK-04 | Application team, data owner |
+| R-DP-02 | REQ-MSK-05 | Dedicated transform zone; release only after verification | Pipeline report, TC-MSK-11 | Data team |
+| R-DP-03 | REQ-MSK-04 | Allowlisted events; filter at source | TC-MSK-08, observability outputs | Application team, operations |
+| R-DP-05 | REQ-MSK-03 | Permission-scoped cache and export files | TC-MSK-06, TC-MSK-09 | Platform team |
+| R-DP-06 | REQ-MSK-08 | Policy versioning; pre-open service checks | TC-MSK-12, drill records | Operations team |
 
-Khi thay schema, thêm kênh xuất, đổi nhà cung cấp APM, sửa vai trò hoặc cơ chế cache, cần đánh giá lại yêu cầu liên quan. Kiểm thử đạt ở phiên bản trước không chứng minh phiên bản mới vẫn đúng.
+When changing schemas, adding export channels, switching APM providers, or editing roles or caching, re-evaluate related requirements. Tests passing on a prior version do not prove the new version remains compliant.
 
-Trong vận hành, có thể theo dõi số lần từ chối do thiếu chính sách, lỗi biến đổi, yêu cầu xem bản gốc, lần thu hồi quyền không có hiệu lực và pipeline chưa đạt kiểm chứng. Các chỉ số giúp phát hiện vấn đề; bản thân chúng không được thu thập thêm payload nhạy cảm.
+In operations, track denials due to missing policies, transformation errors, raw-view requests, ineffective revocations, and pipelines failing verification. Metrics help spot issues; they themselves must not collect extra sensitive payloads.
 
-## 13. Bài tập áp dụng
+## 13. Practice exercise
 
-Một hệ thống hỗ trợ đang trả cùng object chứa tên, email, số điện thoại, ngày sinh và ghi chú cho giao diện, CSV và log debug. Nhóm phát triển nhận bản sao production mỗi tuần. Nhân viên hỗ trợ chỉ được làm việc trong một tenant và thỉnh thoảng cần xem đầy đủ số điện thoại cho một tác vụ đã xác nhận.
+A support system currently returns the same object containing name, email, phone number, birth date, and notes to the UI, CSV exports, and debug logs. The development team receives a weekly copy of production. Support staff work within one tenant and occasionally need to view a full phone number for a confirmed task.
 
-Hãy lập đặc tả gồm:
+Build a specification containing:
 
-1. Dòng dữ liệu và ít nhất ba ranh giới có thể tiết lộ dữ liệu ngoài mục đích.
-2. Phân loại trường; thông tin tối thiểu cho màn hình, CSV, log và môi trường kiểm thử.
-3. Ít nhất năm yêu cầu có mã, phạm vi, hành vi khi lỗi và tiêu chí chấp nhận.
-4. Điều kiện xem bản gốc, thời hạn, phạm vi hồ sơ và cách thu hồi.
-5. Ca thử vượt tenant, hết phê duyệt, cache, export và lỗi pipeline.
-6. Rủi ro còn lại, nhất là liên kết hồ sơ và việc backend vẫn tiếp xúc bản gốc.
+1. Data flows and at least three boundaries where data could be disclosed outside its purpose.
+2. Field classification; minimal info for the UI screen, CSV, logs, and test environments.
+3. At least five numbered requirements with scope, failure behavior, and acceptance criteria.
+4. Conditions for viewing raw values, duration, record scope, and revocation method.
+5. Test cases for cross-tenant access, expired approval, cache, export, and pipeline failure.
+6. Residual risks, especially profile linkability and the fact that the backend still touches raw data.
 
-Một phương án thuyết phục phải cho biết ai nhận dữ liệu nào, qua đâu, dưới điều kiện nào và bằng chứng gì cho thấy giới hạn được giữ. Khi đó, data masking trở thành tập yêu cầu bảo mật có thể triển khai, kiểm thử và duy trì cùng vòng đời hệ thống.
+A convincing design tells who receives which data, through what path, under what conditions, and with what evidence boundaries hold. Data masking then becomes a set of security requirements that can be implemented, tested, and maintained across the system lifecycle.

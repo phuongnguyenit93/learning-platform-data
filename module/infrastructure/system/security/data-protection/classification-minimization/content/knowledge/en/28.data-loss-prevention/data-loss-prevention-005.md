@@ -1,458 +1,458 @@
-# Ngăn screenshot
+# Preventing Screenshots
 
-## 1. Ngăn screenshot là vấn đề gì trong Data Loss Prevention?
+## 1. What problem is screenshot prevention in Data Loss Prevention?
 
-**Ngăn screenshot** là tập hợp các biện pháp **giảm khả năng dữ liệu nhạy cảm bị chụp ảnh màn hình, quay màn hình, chia sẻ màn hình hoặc ghi lại từ một giao diện đang hiển thị**. Trong Data Loss Prevention (DLP), mục tiêu không chỉ là chặn một phím tắt, mà là kiểm soát **ai được nhìn thấy nội dung nào, vào thời điểm nào, trong thiết bị/phiên nào và dữ liệu có thể rời hệ thống bằng những đường nào**.
+**Preventing screenshots** is the set of measures designed to **reduce the likelihood of sensitive data being screenshotted, screen-recorded, screen-shared, or captured from a displayed interface**. In Data Loss Prevention (DLP), the goal is not merely blocking a keyboard shortcut, but controlling **who can see what content, when, on which device/session, and through which paths data can leave the system**.
 
-Điểm quan trọng nhất: **không có cơ chế phần mềm thông thường nào bảo đảm tuyệt đối ngăn mọi hình thức chụp lại nội dung đang hiển thị**. Ngay cả khi hệ điều hành hoặc ứng dụng chặn các API screenshot và screen recording đã biết, người xem vẫn có thể dùng **camera hoặc thiết bị thứ hai**, ghi chép bằng tay hay một đường truy cập dữ liệu khác. Vì vậy, “ngăn screenshot” phải được mô tả chính xác là **chống hoặc hạn chế những kênh capture cụ thể trong một threat model**, kết hợp với **giảm thông tin hiển thị, phân quyền, kiểm soát môi trường và khả năng truy vết**.
+Most importantly: **no conventional software mechanism can guarantee absolute prevention of every way displayed content can be captured**. Even when the OS or application blocks known screenshot and screen-recording APIs, a viewer can still use a **camera or second device**, hand-transcribe information, or access data via another path. Consequently, "preventing screenshots" must be accurately described as **resisting or restricting specific capture channels within a threat model**, combined with **minimizing displayed info, authorization, environment controls, and traceability**.
 
-**Ví dụ:** nhân viên hỗ trợ mở hồ sơ khách hàng có số điện thoại, địa chỉ và ảnh giấy tờ. Một nút **“Cấm chụp màn hình”** trên frontend không ngăn được người dùng gọi API để lấy dữ liệu, chụp bằng camera hoặc dùng máy khác. Giải pháp phải trả lời: nhân viên có cần xem **toàn bộ ảnh gốc** không? Có thể chỉ hiển thị **trạng thái xác minh**, che các trường, yêu cầu quyền xem tạm thời, sử dụng môi trường quản lý và gắn dấu truy vết phù hợp không?
+**Example:** a support agent opens a customer profile containing phone number, address, and ID document photos. A **"Block screenshots"** toggle on the frontend does not prevent the user from calling the API to extract data, photographing with a camera, or using another machine. The solution must ask: does the agent need to view the **full original image**? Can we display only **verification status**, mask fields, require temporary scoped view access, enforce managed environments, and apply appropriate tracing marks?
 
-Bài **“Ngăn screenshot”** thuộc chương **Data loss prevention** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng đến thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ. Người học áp dụng **masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời**. Bài này tập trung vào **rủi ro phơi lộ tại lớp hiển thị**, tức thời điểm dữ liệu dù đã mã hóa trên storage và mạng vẫn phải được giải mã để người hoặc ứng dụng nhìn thấy.
+The lesson **"Preventing Screenshots"** belongs to the **Data loss prevention** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module aims to design data classification and minimization policies from inventory and sensitivity labels to defining processing purposes and sharing scope. Learners apply **masking, collection limits, retention, deletion, and protecting logs, copies, and test data throughout the entire lifecycle**. This lesson focuses on **exposure risk at the display layer**, the moment when data—even if encrypted at rest and in transit—must be decrypted for a person or application to see.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả threat model của **screenshot, screen recording, screen sharing, remote capture, camera ngoài và dữ liệu bị sao chép ngoài giao diện**.
-2. Phân biệt **khả năng hạn chế capture ở OS/app, phát hiện capture, watermark, masking và kiểm soát quyền truy cập**.
-3. Nêu giới hạn đúng của **trình duyệt web, Android, iOS/iPadOS, Windows, macOS/Linux, managed devices và VDI/RBI**.
-4. Thiết kế chính sách theo **classification label, data category, actor, record relationship, purpose, device và action**.
-5. Xây **sensitive view** ít dữ liệu, reveal theo quyền, có thời hạn và nghĩa vụ bảo vệ tương xứng.
-6. Thiết kế watermark truy vết có giới hạn riêng tư và xử lý những trường hợp screen sharing/recording.
-7. Viết policy-as-code, mã giả server-side và mẫu cấu hình client minh họa.
-8. Tạo negative/positive tests và metrics phân biệt **enforcement coverage** với **khả năng chống rò rỉ thực tế**.
-9. Phân tích sự cố và quản lý log, ảnh chụp chứng cứ, bản sao, AI/OCR, retention và xóa dữ liệu.
-10. Tránh các phát biểu quá mức như “web không cho screenshot”, “watermark là mã hóa” hay “ảnh chụp bị ngăn thì không còn rò dữ liệu”.
+1. Describe the threat model for **screenshots, screen recording, screen sharing, remote capture, external cameras, and data copied outside the UI**.
+2. Distinguish **OS/app capture restriction capabilities, capture detection, watermarking, masking, and access controls**.
+3. State accurate limits across **web browsers, Android, iOS/iPadOS, Windows, macOS/Linux, managed devices, and VDI/RBI**.
+4. Design policies by **classification label, data category, actor, record relationship, purpose, device, and action**.
+5. Build **sensitive views** with minimal data, permissioned reveals, time bounds, and commensurate protection obligations.
+6. Design privacy-aware tracing watermarks and handle screen-sharing/recording cases.
+7. Write illustrative policy-as-code, server-side pseudocode, and client configuration samples.
+8. Create negative/positive tests and metrics distinguishing **enforcement coverage** from **real-world leakage resistance**.
+9. Analyze incidents and manage logs, screenshot evidence, copies, AI/OCR, retention, and deletion.
+10. Avoid overstatements such as "web prevents screenshots," "watermarks are encryption," or "blocking screenshots eliminates leakage."
 
-## 2. Threat model: những đường ghi lại nội dung hiển thị
+## 2. Threat model: ways displayed content is captured
 
-Screenshot là một trong nhiều cách **biến thông tin đang hiển thị thành một bản sao mới**. Một thiết kế DLP cần kiểm kê các đường sau:
+A screenshot is one of many ways to **turn displayed information into a new copy**. A DLP design must inventory the following paths:
 
-| Kênh | Mô tả | Khả năng kiểm soát thực tế |
+| Channel | Description | Realistic Control Capability |
 | --- | --- | --- |
-| **OS screenshot** | Chụp màn hình bằng phím tắt hoặc API hệ điều hành | Một số OS/app có cơ chế hạn chế; khác nhau theo phiên bản |
-| **Screen recording** | Ghi video màn hình bằng API công cụ hoặc OS | Một số nền tảng cho phát hiện/hạn chế, không tuyệt đối |
-| **Screen sharing** | Phát màn hình qua họp trực tuyến, remote support | Có thể giảm/che nội dung hoặc giới hạn chức năng theo platform |
-| **Remote desktop capture** | RDP/VDI/remote tool ghi hoặc phản chiếu phiên | Kiểm soát ở server/client/VDI, tùy sản phẩm và endpoint |
-| **Browser capture API** | Web app xin quyền capture tab/window/screen | App có thể không cho chính nó capture, nhưng không cấm mọi app khác |
-| **Camera ngoài** | Điện thoại chụp màn hình của máy khác | Hầu như không thể chặn tuyệt đối bằng phần mềm trên máy đang hiển thị |
-| **Clipboard/copy** | Chọn, copy, paste văn bản/ảnh | Khác screenshot nhưng cùng rủi ro thất thoát |
-| **Print/PDF/export** | In hoặc xuất thành file | Cần quyền riêng, không được bỏ qua khi tập trung screenshot |
-| **Browser developer tools/API** | Lấy dữ liệu được client nhận từ network/state | Screenshot control không ngăn dữ liệu đã gửi tới client |
-| **Video conferencing recording** | Bên thứ ba ghi cuộc họp có chia sẻ nội dung | Cần chính sách trình chiếu/recording và kiểm soát người tham gia |
-| **Accessibility/automation** | Công cụ hỗ trợ hoặc tự động hóa đọc nội dung theo quyền | Cần thiết kế quyền và hỗ trợ tiếp cận; không coi tất cả là tấn công |
-| **Phản chiếu thiết bị/cast** | Nội dung xuất qua màn hình ngoài, TV, AirPlay/casting | Một số nền tảng có trạng thái capture/external display; cần test |
+| **OS screenshot** | Screen capture via shortcuts or OS APIs | Some OSes/apps provide restriction mechanisms; varies by version |
+| **Screen recording** | Recording screen video via tool or OS APIs | Some platforms allow detection/restriction, never absolute |
+| **Screen sharing** | Broadcasting screen over meetings, remote support | May minimize/mask content or restrict features per platform |
+| **Remote desktop capture** | RDP/VDI/remote tool recording or mirroring session | Controlled at server/client/VDI, product- and endpoint-dependent |
+| **Browser capture API** | Web app requests tab/window/screen capture permission | App can avoid capturing itself, yet cannot ban all other apps |
+| **External camera** | Phone photographing another device's screen | Virtually impossible to block absolutely via software on the displaying device |
+| **Clipboard/copy** | Selecting, copying, pasting text/images | Distinct from screenshots, same exfiltration risk |
+| **Print/PDF/export** | Printing or exporting to file | Requires separate permissions; do not ignore while focusing on screenshots |
+| **Browser developer tools/APIs** | Reading data received by client via network/state | Screenshot controls do not protect data already sent to client |
+| **Video conferencing recording** | Third party recording a meeting sharing content | Requires presentation/recording policies and participant controls |
+| **Accessibility/automation** | Assistive or automation tools reading displayed content by permission | Must design proper permissions and accessibility; never treat all as attacks |
+| **Device mirroring/casting** | Content sent to external monitors, TVs, AirPlay/casting | Some platforms expose capture/external display state; requires testing |
 
-### 2.1. Xác định attacker capability
+### 2.1. Defining attacker capabilities
 
-Threat model phải mô tả **đối tượng có thể làm gì**:
+The threat model must describe **what actors can do**:
 
-- **Người dùng vô ý:** chụp ảnh rồi gửi nhầm qua chat.
-- **Nhân viên nội bộ có quyền xem:** lưu ảnh phục vụ mục đích khác hoặc gửi ra ngoài.
-- **Tài khoản bị chiếm:** attacker dùng phiên hợp lệ để xem dữ liệu và capture.
-- **Thiết bị không được quản lý:** ứng dụng khó kiểm soát OS, các công cụ capture và bản lưu.
-- **Người nhận hợp lệ nhưng không còn quyền:** đã giữ bản screenshot từ trước khi thu hồi.
-- **Bên thứ ba qua screen sharing:** có thể ghi hình trên thiết bị của họ.
-- **Đối tượng có camera vật lý:** capture trực tiếp hình ảnh trên màn hình.
+- **Inadvertent user:** takes a screenshot and sends it to the wrong chat.
+- **Authorized internal staff:** saves screenshots for another purpose or sends them externally.
+- **Compromised account:** attacker uses a valid session to view and capture data.
+- **Unmanaged device:** app cannot reliably control the OS, capture tools, or saved files.
+- **Authorized recipient whose access later expired:** kept screenshots taken prior to revocation.
+- **Third party during screen sharing:** can record video on their own device.
+- **Actor with a physical camera:** captures on-screen pixels directly.
 
-Không thiết kế một chính sách chỉ nêu “phải ngăn PrtSc” mà bỏ 6 đường còn lại.
+Never design a policy stating only "must block PrtSc" while ignoring the other 6 paths.
 
-### 2.2. Định nghĩa phạm vi tuyên bố
+### 2.2. Defining scope of claims
 
-Ví dụ kết luận đúng: “Trong ứng dụng Android được quản lý, các màn hình thuộc chính sách RESTRICTED sử dụng cơ chế OS-supported hạn chế screen capture, với kiểm thử trên các thiết bị/phiên bản nằm trong danh sách; nguy cơ camera ngoài và các client ngoài phạm vi vẫn tồn tại.”
+Example of an accurate statement: "In the managed Android app, screens governed by the `RESTRICTED` policy use OS-supported screen capture restriction mechanisms, tested across the listed devices/versions; external camera risk and out-of-scope clients remain."
 
-Ví dụ kết luận sai: “Dữ liệu RESTRICTED không bao giờ bị chụp lại.”
+Example of a false statement: "`RESTRICTED` data can never be screenshotted."
 
-## 3. Ngăn, phát hiện, hạn chế hậu quả và truy vết là bốn mục tiêu khác nhau
+## 3. Prevention, detection, impact limitation, and tracing are four distinct goals
 
-| Cách tiếp cận | Mục tiêu | Giới hạn |
+| Approach | Goal | Limitation |
 | --- | --- | --- |
-| **Prevent tại OS/app** | Ngăn một số API/OS screen capture hoặc làm trống frame theo hỗ trợ | Không ngăn mọi thiết bị và camera ngoài |
-| **Detect capture state/event** | Biết màn hình đang được ghi/chia sẻ hoặc có sự kiện screenshot | Có thể nhận thông báo **sau khi** capture; không đồng nghĩa đã chặn |
-| **Minimize display** | Không hiển thị trường không cần cho nhiệm vụ | Không bảo vệ dữ liệu đã hiển thị, phải thiết kế đúng use case |
-| **Mask/reveal** | Che mặc định, chỉ hiện phần đủ quyền khi cần | Khi reveal, người xem có thể ghi lại |
-| **Dynamic watermark** | Gắn dấu truy vết/tăng sự cân nhắc khi chụp | Có thể bị crop/chỉnh sửa, không chứng minh danh tính tuyệt đối |
-| **Managed device/VDI** | Giảm đường capture/copy trong môi trường được quản trị | Không kiểm soát camera ngoài và mọi client |
-| **Disable print/download/copy** | Giảm các kênh xuất dữ liệu khác | Không đồng nghĩa chặn screenshot |
-| **Audit/anomaly** | Phát hiện việc xem quá mức, hỗ trợ điều tra | Log không luôn chứng minh có screenshot |
-| **Recipient/legal controls** | Xác định nghĩa vụ sử dụng và chia sẻ | Không phải kiểm soát kỹ thuật tuyệt đối |
-| **Encryption** | Bảo vệ dữ liệu lưu/truyền trong điều kiện nhất định | Dữ liệu phải xuất hiện ở dạng hiển thị cho người xem |
+| **Prevent at OS/app** | Block specific OS/API screen captures or blank frames as supported | Does not stop all devices or external cameras |
+| **Detect capture state/event** | Know screen is being recorded/shared or a screenshot event occurred | Notification may arrive **after** capture; does not mean blocked |
+| **Minimize display** | Do not render fields unnecessary for the task | Does not protect already-displayed data; must fit use case |
+| **Mask/reveal** | Masked by default; reveal permitted subset when needed | Once revealed, viewer can capture it |
+| **Dynamic watermark** | Add tracing marks/encourage caution when capturing | Can be cropped/edited; does not prove capturer identity absolutely |
+| **Managed device/VDI** | Reduce capture/copy paths inside managed environment | Cannot control external cameras or all clients |
+| **Disable print/download/copy** | Reduce alternative data export channels | Does not block screenshots |
+| **Audit/anomaly** | Spot excessive viewing, aid investigations | Logs rarely prove a screenshot occurred |
+| **Recipient/legal controls** | Define usage and sharing obligations | Not an absolute technical control |
+| **Encryption** | Protect stored/transmitted data under specific conditions | Data must appear decrypted on screen for humans to read |
 
-### 3.1. Tuyên bố tính năng theo “kênh”
+### 3.1. Claiming capabilities by "channel"
 
-Một policy có thể dùng các thuộc tính:
-- **OS_CAPTURE_RESTRICTION_SUPPORTED**: ứng dụng đã kích hoạt cơ chế OS mà platform hỗ trợ.
-- **CAPTURE_DETECTION_AVAILABLE**: có thể quan sát một số event hoặc trạng thái.
-- **DISPLAY_MINIMIZED**: nội dung render có scope hẹp.
-- **WATERMARK_VISIBLE**: overlay được xác minh trên view.
-- **SCREEN_SHARE_HANDLING**: đã có đường xử lý khi chia sẻ màn hình được nhận biết.
-- **EXTERNAL_CAMERA_UNCONTROLLED**: rủi ro ngoài phạm vi kỹ thuật.
-- **UNMANAGED_DEVICE_RESTRICTED**: nội dung nhạy cảm không được phép hiện trên thiết bị không đáp ứng điều kiện.
+A policy can track explicit attributes:
+- `OS_CAPTURE_RESTRICTION_SUPPORTED`: app enabled platform-supported OS mechanisms.
+- `CAPTURE_DETECTION_AVAILABLE`: specific events or states can be observed.
+- `DISPLAY_MINIMIZED`: rendered content is narrowly scoped.
+- `WATERMARK_VISIBLE`: overlay verified on the view.
+- `SCREEN_SHARE_HANDLING`: handling path exists when screen sharing is detected.
+- `EXTERNAL_CAMERA_UNCONTROLLED`: risk outside technical scope.
+- `UNMANAGED_DEVICE_RESTRICTED`: sensitive content disallowed on non-compliant devices.
 
-Không gộp các thuộc tính này thành một cờ **screenshot_proof=true**.
+Do not collapse these attributes into a single `screenshot_proof=true` flag.
 
 ## 4. Classification-aware screen protection
 
-Một tài sản có nhãn **PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED hoặc UNKNOWN** có thể cần trải nghiệm hiển thị khác nhau. Tuy nhiên, **label là một thuộc tính**, không phải cơ chế authorization tự động.
+Assets labeled `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`, or `UNKNOWN` may require different display experiences. However, **a label is an attribute**, not an automatic authorization mechanism.
 
-| Label/category minh họa | Thiết kế hiển thị thường xem xét | Lưu ý |
+| Illustrative Label/Category | Typical Display Design Considerations | Notes |
 | --- | --- | --- |
-| **PUBLIC / published** | Không cần hạn screenshot theo confidentiality; có thể cần kiểm soát integrity và quyền xuất bản | Draft/source có thể mang nhãn khác |
-| **INTERNAL / operations** | Chỉ user nội bộ đúng scope, watermark nhẹ hoặc cảnh báo share khi cần | Không tự cho phép mọi thiết bị/mọi recipient |
-| **CONFIDENTIAL / personal_contact** | Mask mặc định số điện thoại/địa chỉ; reveal theo tác vụ, ít field | Không vì “Support role” mà reveal cả tenant |
-| **CONFIDENTIAL / financial_record** | Phạm vi giao dịch, tránh hiển thị trường thừa, hạn export/copy | Chứng từ có thể cần quyền chuyên biệt |
-| **RESTRICTED / identity_document** | Preview được giảm, step-up, thiết bị/quy trình được duyệt, capture restriction khi có hỗ trợ | Không hứa ảnh không thể bị chụp |
-| **RESTRICTED / authentication_secret** | Ưu tiên secret manager, không hiển thị raw khi không cần; reveal cực hẹp | Screenshot control không bù việc tiết lộ bí mật |
-| **Sensitive derived data** | Xem nội dung thực của summary/OCR/AI output để chọn label | Không mặc định summary/embedding là PUBLIC |
-| **UNKNOWN/REVIEW_REQUIRED** | Giữ ở vùng an toàn, hạn display/preview đến khi có quyết định | Không coi thiếu nhãn là mức thấp |
+| **PUBLIC / published** | No confidentiality screenshot block needed; may need integrity and publish controls | Drafts/sources may carry different labels |
+| **INTERNAL / operations** | Scoped internal users only, light watermark or share warning if needed | Not automatically open to all devices/recipients |
+| **CONFIDENTIAL / personal_contact** | Mask phones/addresses by default; task-scoped reveal, few fields | "Support role" must not reveal whole tenant |
+| **CONFIDENTIAL / financial_record** | Transaction scope, avoid extra fields, limit export/copy | Vouchers may require specialized permissions |
+| **RESTRICTED / identity_document** | Reduced preview, step-up auth, approved devices/workflows, capture restriction if supported | Never promise photo cannot be captured |
+| **RESTRICTED / authentication_secret** | Prefer secret managers, avoid raw display unnecessarily; ultra-narrow reveal | Screenshot controls do not excuse secret exposure |
+| **Sensitive derived data** | Inspect actual content of summaries/OCR/AI outputs before labeling | Never default summaries/embeddings to PUBLIC |
+| **UNKNOWN/REVIEW_REQUIRED** | Hold safely, restrict display/preview until decided | Never treat missing labels as low risk |
 
-**Đây là taxonomy và biện pháp minh họa**, không phải tiêu chuẩn pháp lý bắt buộc cho mọi tổ chức. Quy tắc cuối cùng phải do data owner và Security/Privacy xác lập theo purpose, threat model và điều kiện xử lý.
+**These taxonomies and measures are illustrative**, not mandatory legal rules for every organization. Final rules must be established by data owners and Security/Privacy based on purpose, threat model, and processing conditions.
 
-### 4.1. Người có clearance cao vẫn cần purpose và quan hệ nghiệp vụ
+### 4.1. High-clearance users still need purpose and business relationship
 
-Một nhân viên Finance đủ quyền xem phiếu lương theo giao dịch không tự có quyền xem ảnh giấy tờ trong hồ sơ hỗ trợ. Trước khi render bất kỳ nội dung nào, server cần kiểm **actor, action, tenant, record/case relationship, label/category, purpose và approval nếu cần**.
+A Finance staff member authorized to view transaction payslips does not automatically have permission to view ID document photos in support cases. Before rendering any content, the server must verify **actor, action, tenant, record/case relationship, label/category, purpose, and approval if required**.
 
-### 4.2. Không tin classification từ browser
+### 4.2. Do not trust classification from the browser
 
-Nếu client gửi “classification=PUBLIC” để tắt chế độ chống capture, đó không phải nguồn tin cậy. Backend phải dùng **effective verified label** của đúng record/version; response và policy của client phải được phát từ nguồn có thẩm quyền, được kiểm tra cùng phiên. Trình duyệt bị sửa không được làm thay authorization tại server.
+If a client sends `classification=PUBLIC` to disable capture protection, it is untrusted. The backend must use the **effective verified label** of the exact record/version; responses and client policies must come from authoritative sources bound to the session. A modified browser must never alter server authorization.
 
-### 4.3. Một màn hình có nhiều loại dữ liệu
+### 4.3. One screen containing multiple data tiers
 
-Dashboard có thể hiển thị cùng lúc **trạng thái đơn INTERNAL, số điện thoại CONFIDENTIAL và ảnh RESTRICTED**. Không nên suy nhãn của toàn bộ trang từ route “order details”. Có thể dùng **component/field/asset-level protection**, quyết định bản nào được render, phần nào cần reveal và khi nào phải chuyển sang môi trường riêng.
+A dashboard may display **INTERNAL order status, CONFIDENTIAL phone number, and RESTRICTED ID image** simultaneously. Do not infer the entire page's label from the route `"order details"`. Apply **component/field/asset-level protection** to decide what renders, what requires reveal, and when a separate protected environment is required.
 
-## 5. Nguyên tắc quan trọng nhất: ít dữ liệu được hiển thị nhất
+## 5. Most important principle: display the least data possible
 
-**Ngăn screenshot hiệu quả nhất với trường không cần thiết là không hiển thị trường đó.** Khi không có dữ liệu trên pixel, screenshot không thể lấy dữ liệu ấy từ chính màn hình. Đây là **data minimization tại lớp trình bày** và phải đi cùng minimization của API.
+**The most effective screenshot prevention for unnecessary fields is not displaying those fields.** When data is absent from pixels, a screenshot cannot capture that data from the screen. This is **data minimization at the presentation layer**, paired with API minimization.
 
-Ví dụ một nhân viên chỉ cần kiểm tra đơn giao:
-- Cần: **mã đơn, trạng thái, cửa sổ giao dự kiến**.
-- Có thể cần có điều kiện: **một phần số điện thoại** hoặc nút liên hệ qua proxy.
-- Không cần: **toàn bộ lịch sử mua, ảnh giấy tờ, phương thức thanh toán và hàng chục trường hồ sơ**.
+For example, a staff member checking a delivery needs:
+- Required: **order ID, status, expected delivery window**.
+- Conditionally needed: **partial phone number** or a proxy-contact button.
+- Unneeded: **entire purchase history, ID photos, payment methods, and dozens of profile fields**.
 
-| Cách hiển thị | Nguy cơ screenshot | Phương án tốt hơn |
+| Display Pattern | Screenshot Risk | Better Approach |
 | --- | --- | --- |
-| Full customer entity trong một table | Một ảnh có toàn bộ PII | Query/serialize những field cần |
-| Mọi số điện thoại hiển thị suốt phiên | Dễ bị chụp hàng loạt | Mask và reveal theo task, thời hạn |
-| Ảnh giấy tờ full resolution trong list | Rủi ro đặc biệt lớn | Chỉ hiển thị trạng thái; preview kiểm soát khi cần |
-| “Ẩn bằng CSS” nhưng API vẫn gửi raw PII | DevTools/network lấy được dữ liệu | Server-side projection; chỉ gửi khi đã authorize |
-| Tạo file PDF raw để render preview | Có thể bị download/cached | Render preview hạn trường, bảo vệ object/version |
-| Tên tài liệu nhạy cảm trong tab/title | Lộ ngay cả khi body được che | Hạn metadata/tên ở UI và window title |
-| Thanh notification có PII | Có thể hiện trong capture hoặc khóa màn hình | Notification chỉ dùng safe reference |
+| Full customer entity in one table | One screenshot captures full PII | Query/serialize only needed fields |
+| All phone numbers shown all session | Easy bulk capture | Mask and reveal per task with expiry |
+| Full-resolution ID photo in list view | Especially high risk | Show status only; controlled preview when needed |
+| "Hidden via CSS" while API sends raw PII | DevTools/network reveals data | Server-side projection; send only after authorization |
+| Generating raw PDF to render preview | Can be downloaded/cached | Render field-restricted preview, protect object/version |
+| Sensitive doc name in browser tab/title | Exposed even when body is blurred | Limit metadata/names in UI and window titles |
+| Notification bars containing PII | Appears in captures or lock screens | Notifications use safe references only |
 
-### 5.1. Nút “Hiện thông tin” phải cấp quyền ở server
+### 5.1. "Show info" buttons must authorize on the server
 
-Một thành phần UI chỉ chuyển CSS từ blur sang normal không ngăn raw data xuất hiện trong DOM. Với trường nhạy cảm, nên **chưa gửi raw value** cho client cho đến khi server xác nhận reveal theo task/purpose. Mỗi reveal cần **scope và TTL hoặc điều kiện kết thúc**, không là entitlement vĩnh viễn.
+A UI toggle switching CSS from blur to normal does not stop raw data from existing in the DOM. For sensitive fields, **do not transmit raw values** to the client until the server authorizes the reveal for a specific task/purpose. Each reveal needs **scope and TTL or termination condition**, never a permanent entitlement.
 
-### 5.2. Mask phải phù hợp mục đích
+### 5.2. Masking must fit the purpose
 
-Hiển thị 4 chữ số cuối có thể phục vụ đối chiếu, nhưng với một số dạng định danh, ngay cả 4 ký tự cộng metadata khác vẫn có thể liên kết tới người. Cần **threat model khả năng tái nhận dạng**. Không mặc định masking làm dữ liệu thành “anonymous”.
+Showing the last 4 digits can support verification, yet for some identifiers even 4 characters plus surrounding metadata can link to an individual. **Threat-model re-identification risk.** Never assume masking makes data "anonymous."
 
-## 6. Kiến trúc kiểm soát trước và trong khi render
+## 6. Architecture for controls before and during rendering
 
 ~~~mermaid
 flowchart TD
-    A[User/service yêu cầu sensitive view] --> AUTHN[Authenticated identity/session]
+    A[User/service requests sensitive view] --> AUTHN[Authenticated identity/session]
     AUTHN --> PEP[Application PEP]
     RESOURCE[Trusted asset label category owner version] --> PDP[Policy decision]
     TASK[Task/tenant/record relationship] --> PDP
     DEVICE[Managed device/capture capabilities] --> PDP
     PURPOSE[Approved purpose and recipient] --> PDP
     PEP --> PDP
-    PDP -->|DENY/REVIEW| STOP[Không gửi raw field/asset]
+    PDP -->|DENY/REVIEW| STOP[Do not send raw field/asset]
     PDP -->|ALLOW_MINIMIZED| PROJ[Server-side field/record projection]
-    PDP -->|ALLOW_REVEAL có điều kiện| REVEAL[Step-up + scoped/expiring reveal]
+    PDP -->|Conditional ALLOW_REVEAL| REVEAL[Step-up + scoped/expiring reveal]
     PROJ --> UI[Client sensitive view]
     REVEAL --> UI
-    UI --> CAPTURE[OS capture restriction nếu supported]
-    UI --> MARK[Watermark/overlay phù hợp]
+    UI --> CAPTURE[OS capture restriction if supported]
+    UI --> MARK[Appropriate watermark/overlay]
     UI --> EVENT[Capture state or lifecycle signals]
-    EVENT --> DECIDE[Hide/pause/review theo policy]
+    EVENT --> DECIDE[Hide/pause/review per policy]
     REVEAL --> AUDIT[Minimal decision/audit metadata]
     CAPTURE --> AUDIT
     DECIDE --> AUDIT
 ~~~
 
-**PEP (Policy Enforcement Point)** phải tồn tại ở backend/data access; client là lớp **presentation enforcement bổ sung**. **PDP** đưa ra quyết định có điều kiện, còn thông tin thiết bị/capture support có thể đến từ client quản lý và attestation đáng tin khi có. Không coi một header “secureDevice=true” do client tự gửi là chứng nhận thiết bị.
+A **PEP (Policy Enforcement Point)** must exist at the backend/data-access layer; the client is a **supplementary presentation enforcement layer**. The **PDP** issues conditional decisions, while device/capture-support signals may arrive from managed clients with trusted attestation when available. Never treat a self-declared `secureDevice=true` client header as device verification.
 
-### 6.1. Chính sách phải phân biệt “có thể nhìn” và “được xuất”
+### 6.1. Policies must distinguish "allowed to view" from "allowed to export"
 
-Một quyết định **ALLOW_VIEW** không đồng nghĩa **ALLOW_DOWNLOAD_ORIGINAL**, **ALLOW_EXPORT**, **ALLOW_PRINT**, **ALLOW_COPY**, **ALLOW_SCREEN_SHARE** hay **ALLOW_AI_UPLOAD**. Để ngăn rò rỉ, cần kiểm mọi đường raw data rời nguồn, không chỉ screenshot path.
+An `ALLOW_VIEW` decision does not imply `ALLOW_DOWNLOAD_ORIGINAL`, `ALLOW_EXPORT`, `ALLOW_PRINT`, `ALLOW_COPY`, `ALLOW_SCREEN_SHARE`, or `ALLOW_AI_UPLOAD`. Preventing leakage requires governing every egress path of raw data, not only screenshots.
 
-### 6.2. Không yêu cầu máy khách chứng minh điều không thể
+### 6.2. Do not ask the client to prove the impossible
 
-Một web server thường không xác minh được “toàn bộ màn hình người dùng không bị camera khác chụp” hay “không có phần mềm capture đang chạy”. Một managed-device signal có thể có ý nghĩa trong giải pháp doanh nghiệp, nhưng vẫn phải ghi **nguồn attestation, độ tin cậy, freshness và loại kiểm soát có thể thực hiện**.
+A web server generally cannot verify "no external camera is pointed at the screen" or "no capture software is running." A managed-device signal can carry value in enterprise setups, yet still requires recording **attestation source, trust level, freshness, and verifiable control types**.
 
-## 7. Masking, reveal và session giới hạn quyền
+## 7. Masking, reveals, and permission-bounded sessions
 
-Một thiết kế hữu ích là **mặc định ẩn thông tin nhạy cảm, chỉ cấp quyền hiển thị khi nhiệm vụ thật sự cần**.
+A practical pattern is **hiding sensitive info by default and authorizing display only when the task genuinely requires it**.
 
-### 7.1. Luồng reveal minh họa
+### 7.1. Illustrative reveal flow
 
-1. User đang ở record/case đã được phân công; API chỉ trả **masked/safe fields**.
-2. User chọn **Reveal protected field** và cung cấp mục đích theo workflow đã được duyệt.
-3. Server xác minh lại identity, session assurance, role, tenant, record/case, purpose, asset label/version.
-4. Với hành động nhạy cảm, policy có thể yêu cầu **MFA/step-up, approval hoặc môi trường được quản lý**.
-5. Server trả **trường tối thiểu** trong phiên được phép, không cả entity.
-6. UI áp cơ chế hạn capture tương ứng platform nếu có, watermark và chỉ dẫn sử dụng.
-7. Sau timeout, chuyển record, mất focus/chuyển app hoặc revoke, **ẩn field và ngừng cấp dữ liệu mới** theo policy.
-8. Audit chỉ ghi **ai, trường/category nào, task, decision, timestamp và reason ref**, không raw value.
+1. User views an assigned record/case; API returns only **masked/safe fields**.
+2. User clicks **Reveal protected field** and provides an approved workflow purpose.
+3. Server re-verifies identity, session assurance, role, tenant, record/case, purpose, asset label/version.
+4. For sensitive actions, policy may require **MFA/step-up, approval, or a managed environment**.
+5. Server returns **minimal fields** for the permitted session, never the whole entity.
+6. UI applies platform-supported capture restrictions, watermarks, and usage notices.
+7. Upon timeout, navigating away, losing focus/switching apps, or revocation, **re-mask fields and stop serving new data** per policy.
+8. Audit logs record only **who, field/category, task, decision, timestamp, and reason ref**, never raw values.
 
-### 7.2. Clear UI không xóa byte đã gửi
+### 7.2. Clearing UI does not wipe transmitted bytes
 
-Đổi trạng thái UI về masked không làm browser memory, network cache, screenshot trước đó hoặc thiết bị người dùng tự xóa toàn bộ plaintext. Vì vậy nên **giảm dữ liệu trả về ngay từ server**, dùng cache policy phù hợp và tránh shared response caching cho dữ liệu nhạy cảm. Không hứa đã “thu hồi giá trị” chỉ vì trường trên màn hình bị che.
+Returning the UI to masked state does not erase browser memory, network caches, prior screenshots, or user devices containing plaintext. Therefore, **minimize server responses from the start**, apply proper cache policies, and avoid shared response caches for sensitive data. Never claim values were "recalled" just because on-screen fields were re-masked.
 
-### 7.3. Tránh dùng thời gian che ngắn đến mức phá nghiệp vụ
+### 7.3. Avoid timeouts so short they break workflows
 
-Timeout quá ngắn buộc nhân viên liên tục reveal, dễ dẫn đến chụp ảnh để “tiện dùng”. Cần **positive tests** và feedback từ nhiệm vụ hợp lệ; chọn TTL, workflow và số trường hiện theo rủi ro, không theo cảm tính.
+Overly short timeouts force staff to repeatedly reveal fields, encouraging them to photograph the screen "for convenience." Run **positive tests** and gather workflow feedback; calibrate TTLs, workflows, and field counts by risk rather than guesswork.
 
-## 8. Watermark động: truy vết chứ không phải khóa nội dung
+## 8. Dynamic watermarks: traceability, not content locking
 
-**Visible dynamic watermark** có thể hiển thị **tên tổ chức, mục đích, định danh phiên dạng an toàn, thời gian và cảnh báo nội dung được bảo vệ** trên các vùng quan trọng của sensitive view. Mục đích là **tăng khả năng truy vết và răn đe chia sẻ trái phép**, không phải biến ảnh chụp thành không thể dùng.
+**Visible dynamic watermarks** can display **organization name, purpose, safe session identifier, timestamp, and protected-content notice** across key regions of a sensitive view. Their purpose is **increasing traceability and deterring unauthorized sharing**, not rendering captured images unusable.
 
-### 8.1. Watermark tốt cần tính đến khả năng cắt ảnh
+### 8.1. Effective watermarks account for cropping
 
-Các lựa chọn thiết kế:
-- Dùng **nhiều vị trí**, dấu mờ vừa đủ đọc và không phủ kín nội dung cần thao tác.
-- Gắn với **session/case ref an toàn** thay vì raw PII của chính nhân viên/khách hàng.
-- Tránh chỉ đặt một chữ ở góc để dễ crop bỏ.
-- Xác định watermark cho **bản export/print được phép** riêng với overlay trên UI.
-- Kiểm tra **zoom, responsive, dark mode, multi-monitor, screen share và accessibility**.
-- Bảo vệ mapping giữa token watermark và identity trong audit với quyền giới hạn.
-- Không tự công khai email/số nhân viên/địa chỉ trong watermark vì screenshot có thể phát tán.
+Design choices:
+- Place in **multiple positions**, faintly legible without obscuring operational fields.
+- Bind to a **safe session/case ref** rather than employee/customer raw PII.
+- Avoid placing a single label in one corner where it is easily cropped out.
+- Define watermarks for **permitted exports/prints** separately from UI overlays.
+- Test **zoom, responsiveness, dark mode, multi-monitor, screen sharing, and accessibility**.
+- Protect the mapping between watermark tokens and identities in audit stores with restricted access.
+- Never embed raw emails/employee IDs/addresses in watermarks since screenshots may leak.
 
-### 8.2. Watermark có thể bị sửa hoặc xóa
+### 8.2. Watermarks can be edited or removed
 
-Ảnh chụp có thể bị crop, edit, OCR và render lại; watermark không chứng minh tuyệt đối **ai là người đã chụp** vì thiết bị/hệ thống có thể bị chia sẻ hoặc tài khoản bị chiếm. Đừng dùng watermark làm **bằng chứng duy nhất** để quy trách nhiệm; phối hợp logs, session evidence và quy trình điều tra công bằng.
+Screenshots can be cropped, edited, OCR'd, and re-rendered; watermarks do not prove conclusively **who took the photo**, as devices/systems may be shared or accounts compromised. Never use watermarks as **sole proof** for attribution; combine logs, session evidence, and fair investigative procedures.
 
-### 8.3. Watermark không thay chính sách dữ liệu
+### 8.3. Watermarks do not replace data policies
 
-Một màn hình hiển thị 200.000 khách với watermark **vẫn tạo cơ hội chụp lượng dữ liệu lớn**. Trước tiên giảm danh sách và field, sau đó watermark nếu có giá trị bổ sung.
+A screen displaying 200,000 customers with a watermark **still allows capturing huge datasets**. Reduce lists and fields first, then add watermarks where helpful.
 
-## 9. Trình duyệt web: điều gì làm được và không làm được?
+## 9. Web browsers: what is possible and what is not?
 
-Trong trình duyệt web thông thường, **JavaScript của trang không có API chuẩn, phổ quát để cấm OS screenshot** của tab hoặc cửa sổ. Browser không kiểm soát toàn bộ hệ điều hành, phần mềm bên ngoài hoặc camera vật lý.
+In standard web browsers, **page JavaScript has no universal, standard API to ban OS screenshots** of a tab or window. Browsers do not control the underlying OS, external applications, or physical cameras.
 
-### 9.1. Biện pháp có thể thực hiện
+### 9.1. Feasible measures
 
-- Giảm record/field tại server; render **masked view** theo mặc định.
-- Chỉ **reveal theo server authorization** khi cần.
-- Gắn watermark tại UI; cân nhắc thời gian/phiên/case refs có kiểm soát.
-- Dùng **Cache-Control phù hợp** đối với sensitive responses, tránh shared caches.
-- Có thể hạn **print/download/copy menu** như defense-in-depth cho đường được phép, nhưng không gọi đó là screenshot prevention.
-- Khi trang mất focus/visibility, có thể **che lại nội dung** theo policy (UX trade-offs); không hứa sự kiện luôn đến trước screenshot.
-- Kiểm tra **screen sharing do chính web app yêu cầu**: nếu app tích hợp capture, phải có permission/consent và giới hạn nội dung được chia sẻ.
-- Kết hợp **managed browser, endpoint DLP, CASB/SWG** khi tổ chức quản trị được thiết bị và kênh.
+- Minimize records/fields on the server; render **masked views** by default.
+- Reveal only via **server authorization** when needed.
+- Apply UI watermarks; consider controlled time/session/case references.
+- Apply appropriate `Cache-Control` headers to sensitive responses, avoiding shared caches.
+- Optionally restrict **print/download/copy menus** as defense-in-depth for permitted paths, without calling it screenshot prevention.
+- When the page loses focus/visibility, **re-mask content** per policy (weighing UX trade-offs); never promise the event always fires before a screenshot.
+- Check **screen sharing initiated by the web app itself**: if the app integrates capture, enforce permission/consent and restrict shared content.
+- Pair with **managed browsers, endpoint DLP, CASB/SWG** when the organization controls devices and channels.
 
-### 9.2. Những cách không được quảng cáo là “khóa screenshot”
+### 9.2. Techniques that must NOT be marketed as "screenshot locking"
 
-| Kỹ thuật | Lý do không đủ |
+| Technique | Why Insufficient |
 | --- | --- |
-| Bắt sự kiện bàn phím **PrintScreen** | OS/công cụ khác/shortcut khác không phải đều đi qua trang |
-| Chặn chuột phải, chọn văn bản | Không chặn API, screenshot OS, camera ngoài |
-| CSS **user-select: none** | Chỉ hạn selection; DOM/network vẫn có thể chứa data |
-| Ngăn **Ctrl+P** | Chặn một thao tác in, không ảnh hưởng OS capture |
-| Lớp phủ CSS chỉ hiện khi mất focus | Ảnh chụp có thể xảy ra khi trang đang focus |
-| Blur/ẩn giá trị nhưng trả raw trong API | DevTools, state, cache có raw data |
-| Chặn DevTools bằng JavaScript | Không phải cơ chế bảo mật đáng tin |
-| Tuyên bố “screen record detector cho mọi trình duyệt” | Web app thường không biết mọi công cụ ghi màn hình |
-| Watermark góc | Có thể crop, chỉnh sửa hoặc không có ở vùng bị chụp |
+| Intercepting **PrintScreen** key events | OS/other tools/other shortcuts need not route through the page |
+| Disabling right-click, text selection | Does not stop APIs, OS screenshots, external cameras |
+| CSS `user-select: none` | Limits selection only; DOM/network may still hold data |
+| Blocking `Ctrl+P` | Blocks one print shortcut; has no effect on OS capture |
+| CSS overlay shown only on blur/focus loss | Captures can occur while the page has focus |
+| Blurring/hiding values while API returns raw | DevTools, state, cache retain raw data |
+| Blocking DevTools via JavaScript | Not a trustworthy security control |
+| Claiming "screen record detector for all browsers" | Web apps generally cannot detect every screen recorder |
+| Corner watermark | Easily cropped, edited, or absent from captured region |
 
-### 9.3. Browser app và native wrapper
+### 9.3. Browser apps and native wrappers
 
-Một webview chạy bên trong ứng dụng Android/iOS có thể sử dụng **cơ chế native của OS trong cửa sổ chứa webview** nếu được hỗ trợ và triển khai đúng. Nhưng đó là **khả năng của native host/platform**, không phải JavaScript trang web phổ thông. Cần kiểm thử cả quá trình navigation, popup, picture-in-picture, system dialogs và cửa sổ khác.
+A WebView running inside an Android/iOS app can invoke **native OS mechanisms on the host window containing the WebView** if supported and properly implemented. That is a **native host/platform capability**, not generic web JavaScript. Test navigation, popups, picture-in-picture, system dialogs, and secondary windows.
 
-## 10. Android: FLAG_SECURE và phạm vi thực tế
+## 10. Android: FLAG_SECURE and practical scope
 
-Trên Android, ứng dụng có thể sử dụng **WindowManager.LayoutParams.FLAG_SECURE** để yêu cầu hệ thống bảo vệ nội dung cửa sổ khỏi **một số hình thức screenshot/screen recording/display không an toàn** theo cơ chế hỗ trợ của thiết bị và phiên bản Android.
+On Android, apps can use `WindowManager.LayoutParams.FLAG_SECURE` to ask the system to protect window content from **certain screenshots/screen recordings/insecure displays** as supported by the device and Android version.
 
-### 10.1. Điều nên hiểu đúng
+### 10.1. Accurate understanding
 
-- Flag được áp cho **window** hoặc cấu trúc hiển thị được quản trị, không là nhãn tự động của từng field.
-- Cần đặt/cập nhật khi mở **sensitive activity/view**; xem xét dialogs, popups và lifecycle.
-- Khi render **RESTRICTED** trong cùng window với các phần khác, có thể phải áp bảo vệ cho **toàn window** hoặc thiết kế screen riêng.
-- Việc bật flag không cho phép tự kết luận **camera ngoài không chụp được**, và cũng không thay API authorization.
-- Cần test theo **Android version, thiết bị/OEM, screen recorder, task switcher, recent apps, casting và external display** nằm trong scope.
-- Các hành vi của hệ điều hành và API có thể thay đổi; đối chiếu **tài liệu chính thức của phiên bản target** trước triển khai.
+- The flag applies to a **window** or managed display surface, not automatically per field.
+- Set/update before/when opening a **sensitive activity/view**; check dialogs, popups, and lifecycles.
+- When rendering `RESTRICTED` alongside other components in one window, protect the **entire window** or isolate onto a dedicated screen.
+- Enabling the flag never justifies claiming **external cameras cannot photograph it**, nor does it replace API authorization.
+- Test across in-scope **Android versions, devices/OEMs, screen recorders, task switchers, recent apps, casting, and external displays**.
+- OS behaviors and APIs evolve; verify against **official documentation for target versions** before rollout.
 
-### 10.2. Cân nhắc UX và chính sách
+### 10.2. UX and policy considerations
 
-Ứng dụng ngân hàng hoặc hồ sơ chứng cứ có thể cần flag cho màn hình nhạy cảm; nhưng nếu mọi màn hình đều khóa screenshot, người dùng có thể không thể lưu **biên nhận hợp lệ** hoặc hỗ trợ kỹ thuật. Tách những trường hợp **receipt/statement export được phép** với **raw evidence view**, thay vì bỏ mọi chức năng hợp lệ. Với use case cần cung cấp dữ liệu theo quyền của người dùng, tạo **kênh export được ủy quyền**.
+Banking or evidence apps may require the flag on sensitive screens; however, locking every screen may prevent users from saving **legitimate receipts** or requesting technical support. Separate **permitted receipt/statement exports** from **raw evidence views** instead of breaking valid features. For use cases where users are entitled to copies, provide an **authorized export channel**.
 
-### 10.3. Flag là một phần của chương trình kiểm soát
+### 10.3. The flag is one component of a control program
 
-Mô hình bảo vệ: **API trả dữ liệu tối thiểu + user/case authorization + FLAG_SECURE cho sensitive window + watermark khi phù hợp + session restrictions + audit**. Nếu backend vẫn trả raw hồ sơ ngoài quyền, flag không sửa được lỗi đó.
+Defense model: **minimal-data APIs + user/case authorization + `FLAG_SECURE` on sensitive windows + watermarks where appropriate + session restrictions + auditing**. If the backend still returns out-of-scope raw records, the flag cannot fix that flaw.
 
-## 11. iOS/iPadOS: không hứa khả năng chặn screenshot chung
+## 11. iOS/iPadOS: never promise universal screenshot blocking
 
-Trên iOS/iPadOS, ứng dụng có một số **tín hiệu về screen capture/recording và notification liên quan screenshot**, nhưng không nên giả định có **một API công khai, phổ quát để ngăn mọi ảnh chụp màn hình của bất kỳ view nào** tương tự một công tắc chung.
+On iOS/iPadOS, apps receive certain **screen capture/recording signals and screenshot notifications**, yet must not assume a **universal public API that prevents all screenshots of arbitrary views** like a master switch.
 
-### 11.1. Phân biệt detection và prevention
+### 11.1. Distinguish detection from prevention
 
-- Một **screenshot event notification** có thể được gửi **sau khi người dùng đã chụp**; phản ứng lúc đó không thể ngăn byte của ảnh chụp trước.
-- Với **screen recording, mirroring hoặc capture state**, các API/tín hiệu có thể giúp ứng dụng **che hoặc thay nội dung hiển thị khi nhận thấy điều kiện**, tùy OS version và vùng capture.
-- Việc đổi view sau event **không bảo đảm frame đầu tiên chưa bị capture**. Các tình huống timing và lifecycle cần kiểm thử.
-- Không dùng các mẹo nhúng arbitrary UI trong thành phần **secure text entry** hoặc private API để khẳng định chặn screenshot; những cách đó có thể không được hỗ trợ, không ổn định và gây lỗi accessibility.
-- Screen share qua các kênh ngoài ứng dụng và camera ngoài có thể vẫn thu nội dung.
+- A **screenshot event notification** may fire **after the user has already captured the image**; reacting then cannot block bytes of the prior screenshot.
+- For **screen recording, mirroring, or capture state**, APIs/signals may allow the app to **hide or replace displayed content upon observing the condition**, depending on OS version and capture region.
+- Swapping views after an event **does not guarantee the first frame was uncaptured**. Test timing and lifecycle edge cases.
+- Avoid hacks embedding arbitrary UI inside **secure text entry** fields or using private APIs to claim screenshot blocking; these can be unsupported, brittle, and break accessibility.
+- External screen sharing and external cameras can still record content.
 
-### 11.2. Thiết kế khả thi
+### 11.2. Viable design
 
-Giảm field trước render, mặc định mask, bật reveal theo task, phát hiện capture state nếu nền tảng hỗ trợ, chuyển sang **safe placeholder** khi policy yêu cầu, dùng watermark và hạn chế thiết bị/kênh được phép. Cần xem lại **API nền tảng đúng phiên bản** và test trên thiết bị thực, nhất là khi thông báo đến muộn.
+Minimize fields pre-render, mask by default, enable task-scoped reveals, detect capture state where platform supports it, switch to a **safe placeholder** when policy demands, apply watermarks, and restrict permitted devices/channels. Review **version-exact platform APIs** and test on real devices, especially regarding delayed notifications.
 
-### 11.3. Ví dụ không nên triển khai
+### 11.3. Anti-pattern example
 
-Một ứng dụng thấy screenshot notification rồi thông báo “Ảnh đã bị hủy” sẽ **không có cơ sở kỹ thuật** nếu OS đã lưu ảnh. Cách phản hồi phù hợp hơn là **ghi nhận tín hiệu trong giới hạn được phép, che nội dung cho các khung sau và áp quy trình cảnh báo/hướng dẫn**; không tự kết luận user có hành vi vi phạm khi screenshot có thể phục vụ mục đích hợp lệ.
+An app catching a screenshot notification and displaying `"Image deleted"` has **no technical basis** if the OS already saved the image. A more appropriate response is **logging the signal within permitted bounds, masking subsequent frames, and showing guidance/warnings**—never automatically accusing the user of misconduct when screenshots may serve valid needs.
 
-## 12. Windows desktop: display affinity và giới hạn
+## 12. Windows desktop: display affinity and limits
 
-Windows có cơ chế **SetWindowDisplayAffinity** với các chế độ như **WDA_EXCLUDEFROMCAPTURE** trên những phiên bản hỗ trợ, có thể yêu cầu hệ thống **loại trừ nội dung một window của ứng dụng khỏi một số luồng capture được hệ điều hành quản lý**.
+Windows provides `SetWindowDisplayAffinity` with modes such as `WDA_EXCLUDEFROMCAPTURE` on supported versions, which can ask the OS to **exclude a specific application window's contents from certain OS-managed capture paths**.
 
-Điều cần lưu ý:
-- Chỉ áp dụng trong những điều kiện cụ thể của API và **cửa sổ mà tiến trình có quyền quản lý**, không phải cấm tất cả screenshot trên cả máy.
-- Các phiên bản Windows, thành phần DWM/desktop composition, remote session và loại capture API có thể khác nhau.
-- Không bảo đảm ngăn **camera vật lý, phần mềm/thiết bị capture ngoài mô hình hỗ trợ hoặc endpoint bị chiếm sâu**.
-- Nếu ứng dụng tự render dữ liệu ra **popup, process, cửa sổ mới hoặc browser** không được bảo vệ, policy có thể có lỗ hổng.
-- Cần xử lý **return/error codes** và kiểm tra tác dụng runtime, không chỉ gọi API rồi đánh dấu “secure”.
-- Cơ chế này không phải **DRM** hoặc chứng minh khả năng ngăn rò tuyệt đối.
+Key caveats:
+- Applies only under specific API conditions and to **windows owned by the process**, not banning all screenshots system-wide.
+- Behavior can vary across Windows versions, DWM/desktop composition, remote sessions, and capture APIs.
+- Does not prevent **physical cameras, capture tools/hardware outside the supported model, or deeply compromised endpoints**.
+- If the app spawns **popups, child processes, new windows, or browsers** without protection, gaps appear.
+- Check **return/error codes** and verify runtime effect rather than calling the API and marking `"secure"`.
+- This is not **DRM** or proof of absolute leak prevention.
 
-### 12.1. Nên dùng khi nào?
+### 12.1. When to use?
 
-Trong một desktop app được quản lý, có thể dùng như **lớp bổ sung** cho cửa sổ chứa hồ sơ RESTRICTED. Đồng thời vẫn phải giới hạn **truy vấn dữ liệu, khả năng copy/export, tài khoản dịch vụ, local cache và quyền truy cập qua giao diện khác**. Nếu không thể xác minh affinity thực sự được áp, hãy báo **UNKNOWN/UNSUPPORTED** chứ không gán PASS.
+In a managed desktop app, use it as an **additional layer** for windows displaying `RESTRICTED` records. Still restrict **data queries, copy/export capabilities, service accounts, local caches, and alternate interfaces**. If runtime affinity cannot be verified, report `UNKNOWN/UNSUPPORTED` rather than `PASS`.
 
-## 13. macOS, Linux và các môi trường desktop khác
+## 13. macOS, Linux, and other desktop environments
 
-Khả năng hạn chế screen capture **phụ thuộc môi trường desktop, compositor, API và cơ chế quản trị của hệ điều hành**, không có một lệnh chung đáng tin cho mọi máy.
+Screen capture restriction capabilities **depend on desktop environment, compositor, APIs, and OS management mechanisms**, with no universal command reliable across all machines.
 
-- **macOS:** hệ điều hành có cơ chế cấp quyền screen recording/screen capture cho ứng dụng và các API quan sát/cửa sổ; hành vi bảo vệ view cụ thể phải kiểm chứng theo phiên bản và loại capture. Không nói rằng chỉ tắt một quyền của chính ứng dụng là **ngăn tất cả app khác chụp**.
-- **Linux:** X11 và Wayland có mô hình quyền, compositor và capture path khác nhau. Không đánh đồng sandbox/browser/Wayland với một tính năng DLP bảo đảm cấm mọi screenshot.
-- **Remote desktop, virtualization, containerized UI:** phần hiển thị có thể đi qua một tầng render khác; các flag native không chắc áp đúng ngoài phạm vi đã thử.
-- **Multi-monitor/cast:** cửa sổ có thể bị di chuyển, phản chiếu hoặc chiếu tới thiết bị khác. Cần test đúng kiến trúc.
+- **macOS:** the OS governs app screen-recording/screen-capture permissions and window observation APIs; specific view protection behavior must be verified per OS version and capture method. Never claim disabling one app's own permission **stops all other apps from capturing**.
+- **Linux:** X11 and Wayland differ in permission models, compositors, and capture paths. Never equate sandbox/browser/Wayland with a guaranteed DLP feature blocking all screenshots.
+- **Remote desktop, virtualization, containerized UI:** display passes through an extra rendering layer; native flags may not apply reliably outside tested scope.
+- **Multi-monitor/casting:** windows can be dragged, mirrored, or cast to external displays. Test against the real architecture.
 
-### 13.1. Thiết kế dựa vào capability detection và fail-safe
+### 13.1. Capability detection and fail-safe design
 
-Nếu use case bắt buộc có capture restriction mà thiết bị không hỗ trợ hoặc không có attestation đủ tin cậy, **không gửi raw RESTRICTED content**; thay bằng **masked view, server-side computation, môi trường quản lý hoặc một kênh được duyệt**. Với những use case có rủi ro thấp hơn, policy có thể cho phép hiển thị và ghi rủi ro còn lại. Đừng áp một nhãn **CAPTURE_BLOCKED** trên nền tảng không có bằng chứng.
+If a use case mandates capture restrictions that a device lacks or cannot reliably attest, **do not deliver raw `RESTRICTED` content**; offer **masked views, server-side computation, managed environments, or approved channels** instead. For lower-risk use cases, policy may permit display while documenting residual risk. Never stamp `CAPTURE_BLOCKED` on platforms lacking verification evidence.
 
-## 14. MDM/UEM, managed device và endpoint DLP
+## 14. MDM/UEM, managed devices, and endpoint DLP
 
-Các giải pháp quản trị thiết bị như **Mobile Device Management (MDM)** hoặc **Unified Endpoint Management (UEM)** có thể cung cấp ràng buộc cho ứng dụng, thiết bị và một số tính năng capture/chia sẻ theo **OS, enrollment type, policy và edition**. Chúng không biến mọi thiết bị thành không thể chụp ảnh.
+Device management platforms such as **Mobile Device Management (MDM)** or **Unified Endpoint Management (UEM)** can enforce constraints on apps, devices, and certain capture/sharing features depending on **OS, enrollment mode, policy, and license edition**. They do not make any device photograph-proof.
 
-| Nhóm kiểm soát | Vai trò | Điểm cần xác minh |
+| Control Group | Role | Points to Verify |
 | --- | --- | --- |
-| **Enrollment/managed app** | Xác định thiết bị hoặc ứng dụng thuộc quản trị | Trust của attestation và tình trạng thiết bị |
-| **OS screen-capture restriction** | Áp restriction nếu OS/management mode hỗ trợ | Chế độ, OS version, giới hạn user override |
-| **App protection policy** | Giảm copy/paste, save-as, share qua kênh không được duyệt | Chính xác app/action nào được hỗ trợ |
-| **Conditional access** | Hạn RESTRICTED view trên unmanaged device | Client/app/backend có thực thi thật |
-| **Endpoint DLP** | Phát hiện hoặc chặn hành vi copy/capture theo product capability | Nền tảng và kênh không được bao phủ |
-| **Managed browser** | Kiểm soát truy cập SaaS, download/upload và đôi khi capture behavior | Không mặc định kiểm mọi app khác |
-| **Remote wipe** | Xử lý bản lưu do thiết bị/app quản trị khi hỗ trợ | Không xóa bản đã chụp và chuyển sang thiết bị khác |
-| **Device posture** | Đánh giá compliance và risk của device | Attestation cũ/giả, trạng thái sau khi mất kết nối |
+| **Enrollment/managed app** | Identifies governed device or app | Attestation trust and device state |
+| **OS screen-capture restriction** | Applies restriction if OS/management mode supports | Mode, OS version, user override limits |
+| **App protection policy** | Reduces copy/paste, save-as, unapproved sharing | Exact apps/actions supported |
+| **Conditional access** | Restricts `RESTRICTED` views on unmanaged devices | Whether client/app/backend truly enforces |
+| **Endpoint DLP** | Detects or blocks copying/capturing per product capability | Uncovered platforms and channels |
+| **Managed browser** | Controls SaaS access, downloads/uploads, sometimes capture | Does not automatically govern other apps |
+| **Remote wipe** | Handles managed device/app stores when supported | Does not wipe photos moved to another device |
+| **Device posture** | Evaluates compliance and device risk | Stale/spoofed attestation, offline state |
 
-### 14.1. Dùng managed-device status đúng nghĩa
+### 14.1. Using managed-device status properly
 
-Quyết định nhạy cảm không nên tin **HTTP header do client tự thêm**, hay chỉ kiểm tra user-agent string. Dùng tín hiệu được bảo vệ và kiểm tra freshness theo công nghệ đã duyệt. Một device “managed” không chứng minh mọi phần mềm capture bị vô hiệu.
+Sensitive decisions must not trust **client-added HTTP headers** or user-agent strings. Use protected signals and verify freshness via approved mechanisms. A "managed" device does not prove all capture software is disabled.
 
-### 14.2. Thiết bị cá nhân và ngoại lệ
+### 14.2. Personal devices and exceptions
 
-Những tác vụ yêu cầu RESTRICTED data có thể buộc vào môi trường do tổ chức quản lý. Nhưng khi phải hỗ trợ **BYOD hoặc thiết bị hỗ trợ tiếp cận đặc biệt**, cần có lựa chọn **view giảm dữ liệu, remote protected workflow hoặc cấp quyền theo case**, không tự bỏ qua nhu cầu người dùng hoặc khiến họ dùng kênh không chính thức.
+Tasks requiring `RESTRICTED` data may mandate organization-managed environments. When supporting **BYOD or specialized assistive devices**, provide **data-reduced views, protected remote workflows, or case-scoped grants** rather than ignoring user needs or driving users to unofficial channels.
 
-## 15. VDI, remote browser isolation và thin client
+## 15. VDI, remote browser isolation, and thin clients
 
-**Virtual Desktop Infrastructure (VDI)**, **Remote Browser Isolation (RBI)** và các mô hình remote application có thể giúp **giữ dữ liệu gốc ở môi trường do tổ chức kiểm soát**, giảm download, clipboard, local disk và một số hình thức client-side capture theo sản phẩm.
+**Virtual Desktop Infrastructure (VDI)**, **Remote Browser Isolation (RBI)**, and remote app models help **keep original data inside organization-controlled infrastructure**, reducing downloads, clipboard transfers, local disk writes, and certain client-side captures depending on the product.
 
-### 15.1. Tách nội dung và pixel
+### 15.1. Separating content and pixels
 
-Một ứng dụng remote có thể render nội dung trên server rồi gửi **pixel/stream** tới endpoint. Điều này có thể giảm việc cấp toàn bộ raw JSON/file hoặc quyền truy cập trực tiếp cho thiết bị, nhưng **pixel vẫn là thông tin**: người xem có thể chụp màn hình, quay phim hoặc dùng camera ngoài nếu endpoint vẫn hiển thị.
+A remote application can render content server-side and stream **pixels** to the endpoint. This avoids sending full raw JSON/files or direct access to the device, yet **pixels are still information**: viewers can still take screenshots, record video, or use external cameras whenever the endpoint displays them.
 
-### 15.2. Những biện pháp hữu ích
+### 15.2. Helpful measures
 
-- Không cho phép download/clipboard/print vượt quyền từ session RESTRICTED.
-- Giới hạn người dùng, thiết bị, vùng và ứng dụng được phép.
-- Áp watermark theo phiên/case ở server-rendered view khi phù hợp.
-- Hạn lưu file tạm trên endpoint và session timeout có kiểm soát.
-- Audit việc mở record/reveal, không thu cả video phiên nếu không có purpose.
-- Kiểm soát screen sharing/recording theo capability thật của VDI và endpoint.
-- Test **browser VDI, desktop client, multi-monitor, reconnect, resume và screen share**.
-- Đánh giá latency, availability, accessibility và nhu cầu công việc hợp lệ.
+- Disallow out-of-scope downloads/clipboard/printing from `RESTRICTED` sessions.
+- Restrict permitted users, devices, regions, and applications.
+- Apply session/case watermarks in server-rendered views where appropriate.
+- Limit temp file storage on endpoints and enforce controlled session timeouts.
+- Audit record opens/reveals rather than recording full session video without purpose.
+- Govern screen sharing/recording per actual VDI and endpoint capabilities.
+- Test **browser VDI, desktop clients, multi-monitor, reconnect, resume, and screen sharing**.
+- Evaluate latency, availability, accessibility, and legitimate business needs.
 
-### 15.3. Đừng đánh đồng VDI với chống camera
+### 15.3. Do not equate VDI with camera resistance
 
-Một báo cáo “không thể screenshot trong VDI” chỉ có giá trị nếu mô tả **chính xác những API/công cụ/thiết bị đã kiểm**. Không có căn cứ để tuyên bố một ảnh từ smartphone không thể lưu các pixel hiện trên màn hình.
+A report stating "cannot screenshot in VDI" is valid only if it specifies **the exact APIs/tools/devices tested**. There is no basis to claim a smartphone camera cannot photograph pixels shown on screen.
 
-## 16. Screen sharing, họp trực tuyến và trình chiếu nội dung nhạy cảm
+## 16. Screen sharing, online meetings, and presenting sensitive content
 
-Rủi ro thường xảy ra do **người có quyền xem hợp lệ chia sẻ nhầm cả màn hình** trong cuộc họp, demo, remote support hoặc training.
+Risks often stem from **authorized viewers accidentally sharing their entire screen** during meetings, demos, remote support, or training.
 
-| Ngữ cảnh | Biện pháp cần xem xét |
+| Context | Controls to Consider |
 | --- | --- |
-| Demo production | Ưu tiên synthetic fixtures, staging đã duyệt, screen chuyên dùng |
-| Hỗ trợ từ xa | Chỉ share cửa sổ cần thiết; ẩn notification và trường khách |
-| Review chứng cứ | Dùng secure review workflow, hạn attendees/recording, giảm field |
-| Họp có ghi hình | Xác định người ghi, nơi lưu video và retention |
-| Chia sẻ với nhà cung cấp | Recipient/purpose review, giới hạn nội dung trước share |
-| Remote helpdesk | Quyền session cụ thể, audit, không trao toàn quyền file/API |
-| Training nội bộ | Không dùng raw production PII khi có thể dùng synthetic |
-| Multi-monitor | Phân vùng nội dung nhạy cảm; test chọn màn hình/window |
+| Production demos | Prefer synthetic fixtures, approved staging, dedicated screens |
+| Remote support | Share only the required window; hide notifications and customer fields |
+| Evidence reviews | Use secure review workflows, restrict attendees/recording, minimize fields |
+| Recorded meetings | Define recorder, video storage, and retention |
+| Sharing with vendors | Recipient/purpose review, minimize content pre-share |
+| Remote helpdesk | Specific session permissions, audit, never grant full file/API access |
+| Internal training | Never use raw production PII when synthetic suffices |
+| Multi-monitor | Isolate sensitive content; test screen/window picker |
 
-### 16.1. Chủ động tạo “safe presentation mode”
+### 16.1. Proactively build a "safe presentation mode"
 
-Ứng dụng có thể có chế độ **presentation/demo** chỉ hiển thị các trường đã giảm dữ liệu, làm mờ identifiers theo policy và hiện cảnh báo trước khi bật screen sharing do ứng dụng quản lý. Đây là kiểm soát ở **đầu phát**, không hứa phát hiện được mọi công cụ chia sẻ màn hình của hệ điều hành.
+Applications can provide a **presentation/demo mode** rendering only minimized fields, blurring identifiers per policy, and warning before app-managed screen sharing starts. This is a **source-side control** and does not promise detecting every OS screen-sharing tool.
 
-### 16.2. Khi ứng dụng biết đang bị capture
+### 16.2. When the app detects active capture
 
-Nếu nền tảng có tín hiệu tin cậy về trạng thái recording/mirroring, policy có thể yêu cầu **ẩn protected view hoặc hiển thị placeholder**, ghi event metadata và thông báo hướng xử lý. Đừng khẳng định mọi frame đã bị bảo vệ trước sự kiện hoặc mọi recorder đều được phát hiện.
+If the platform provides trusted signals of recording/mirroring state, policies can **hide protected views or show placeholders**, log event metadata, and guide users. Never claim all frames prior to the event were protected or that all recorders are detected.
 
-### 16.3. Video cuộc họp là dữ liệu dẫn xuất
+### 16.3. Meeting videos are derived data
 
-Nếu trong cuộc họp có hình ảnh hồ sơ CONFIDENTIAL/RESTRICTED, **recording, transcript, thumbnail và AI meeting notes** có thể chứa cùng nội dung nhạy cảm. Chúng cần classification, quyền, purpose, retention và deletion riêng; không coi video cuộc họp mặc nhiên INTERNAL.
+If a meeting displays `CONFIDENTIAL`/`RESTRICTED` records, **recordings, transcripts, thumbnails, and AI meeting notes** can hold the same sensitive content. They require separate classification, permissions, purposes, retention, and deletion—never assume meeting videos are `INTERNAL` by default.
 
-## 17. Accessibility, usability và quyền hợp lệ của người dùng
+## 17. Accessibility, usability, and legitimate user rights
 
-Một cơ chế “chống screenshot” có thể ảnh hưởng **người cần thiết bị hỗ trợ tiếp cận, công cụ đọc màn hình, kỹ thuật hỗ trợ từ xa hoặc nhu cầu lưu bản sao hợp pháp**. Bảo mật tốt phải giải quyết các tình huống đó theo policy mà không mở quyền đại trà.
+An "anti-screenshot" mechanism can hinder **users needing assistive devices, screen readers, remote assistance, or lawful copy retention**. Sound security addresses these scenarios by policy without opening blanket permissions.
 
-### 17.1. Cân bằng theo use case
+### 17.1. Balancing by use case
 
-- **Mặc định không gửi dữ liệu thừa** thay vì che bằng một overlay làm văn bản khó đọc.
-- Dùng **contrast, font scaling, focus order, keyboard navigation** phù hợp cho view được phép.
-- Watermark không nên che khuất trường quan trọng hoặc tạo nhiễu quá mức với người có khó khăn thị giác.
-- Với screen reader/assistive technologies, quyết định bảo vệ phải xem xét **quyền truy cập hợp lệ và dữ liệu mà công cụ tiếp nhận**, không mặc định vô hiệu hóa mọi trợ năng.
-- Với nhu cầu biên nhận/chứng cứ hợp lệ, cung cấp **export/attested receipt** theo action/record/purpose thay vì buộc user chụp màn hình.
-- Có đường **review/exception có thẩm quyền** cho trường hợp đặc biệt, có phạm vi và thời hạn.
-- Đo tác vụ hoàn thành, tỉ lệ phải chụp workaround và phản hồi user, không chỉ tỉ lệ bị chặn.
+- **Omit excess data by default** rather than hiding text behind unreadable overlays.
+- Maintain proper **contrast, font scaling, focus order, and keyboard navigation** on permitted views.
+- Watermarks must not obscure critical fields or create excessive noise for visually impaired users.
+- For screen readers/assistive technologies, protection decisions must weigh **legitimate accessibility rights and data received by tools**, rather than disabling accessibility globally.
+- For legitimate receipts/evidence needs, provide **attested exports/receipts** scoped by action/record/purpose instead of forcing users to take screenshots.
+- Maintain **authorized review/exception paths** with bounded scope and duration.
+- Measure task completion, workaround capture rates, and user feedback—not solely block counts.
 
-### 17.2. False sense of security gây tác hại vận hành
+### 17.2. False sense of security causes operational harm
 
-Nếu hệ thống tuyên bố “không ai có thể chụp màn hình” nhưng nhân viên dễ dàng dùng điện thoại chụp, họ có thể hiểu nhầm mức bảo vệ. Thông điệp sản phẩm nên **chính xác**: “Màn hình này hạn chế một số phương thức chụp/ghi trên thiết bị được hỗ trợ; vui lòng không chia sẻ dữ liệu ngoài mục đích được phép.”
+If a system claims "nobody can take screenshots" yet staff easily snap photos with phones, they may misunderstand protection levels. Product messaging should be **accurate**: "This screen restricts specific capture methods on supported devices; do not share data outside approved purposes."
 
-## 18. Ma trận quyết định hiển thị theo actor, dữ liệu và thiết bị
+## 18. Display decision matrix by actor, data, and device
 
-Ma trận sau là **ví dụ để học**, không phải cấp quyền cho mọi tổ chức.
+The following matrix is an **illustrative learning example**, not granted permissions for any organization.
 
-| Actor và tác vụ | Tài sản | Thiết bị/kênh | Quyết định và nghĩa vụ |
+| Actor and Task | Asset | Device/Channel | Decision and Obligations |
 | --- | --- | --- | --- |
-| Khách xem FAQ đã công bố | PUBLIC/published | Trình duyệt thông thường | ALLOW_VIEW, không cần chống capture vì confidentiality |
-| Support xem trạng thái ticket được giao | INTERNAL/CONFIDENTIAL | Browser đã xác thực | ALLOW_MINIMIZED; chỉ các field cần |
-| Support cần liên hệ khách trong ticket | CONFIDENTIAL/personal_contact | Managed browser/desktop | MASK mặc định; reveal có hạn theo task, audit |
-| Reviewer mở ảnh định danh | RESTRICTED/identity_document | Native managed app hỗ trợ policy | Step-up, secure view, hạn capture nếu supported, watermark |
-| Reviewer mở cùng ảnh trên unmanaged device | RESTRICTED/identity_document | BYOD browser | DENY_RAW, offer safe summary/approved device |
-| Finance mở chứng từ theo giao dịch | CONFIDENTIAL/financial_record | Approved workspace | Scope theo record và action; không bulk export |
-| Platform admin sửa hạ tầng | RESTRICTED data trong storage | Admin console | Không mặc nhiên decrypt raw content |
-| User được quyền nhận bản sao hợp lệ của mình | Data subject record | Kênh đã xác thực | Export có phạm vi, không chặn chỉ vì screen policy |
-| AI assistant lấy nội dung RESTRICTED | Sensitive chunk | Tool/RAG | DENY ngoài scope; screenshot flag không liên quan |
-| Nhân viên demo sản phẩm | Trước đây dùng production PII | Meeting screen share | Chuyển sang synthetic/presentation-safe data |
-| Người dùng có quyền reveal nhưng assignment hết hiệu lực | CONFIDENTIAL | Bất kỳ client | Revalidate, từ chối tiếp tục cấp raw data |
-| Unknown label và client tự nói PUBLIC | UNKNOWN | Unmanaged browser | REVIEW_REQUIRED; không tin label client |
+| Guest views published FAQ | `PUBLIC`/published | Standard browser | `ALLOW_VIEW`, no confidentiality capture restriction needed |
+| Support views assigned ticket status | `INTERNAL`/`CONFIDENTIAL` | Authenticated browser | `ALLOW_MINIMIZED`; only required fields |
+| Support needs to contact customer in ticket | `CONFIDENTIAL`/personal_contact | Managed browser/desktop | `MASK` by default; task-limited reveal, audit |
+| Reviewer opens identity document photo | `RESTRICTED`/identity_document | Policy-supporting native managed app | Step-up, secure view, capture restriction if supported, watermark |
+| Reviewer opens same photo on unmanaged device | `RESTRICTED`/identity_document | BYOD browser | `DENY_RAW`, offer safe summary/approved device |
+| Finance opens transaction voucher | `CONFIDENTIAL`/financial_record | Approved workspace | Record and action scope; no bulk export |
+| Platform admin fixes infrastructure | `RESTRICTED` data in storage | Admin console | No default raw content decryption |
+| User entitled to own copy | Data subject record | Authenticated channel | Scoped export, never blocked solely by screen policy |
+| AI assistant retrieves `RESTRICTED` content | Sensitive chunk | Tool/RAG | `DENY` out of scope; screenshot flag irrelevant |
+| Staff demos product | Formerly used production PII | Meeting screen share | Switch to synthetic/presentation-safe data |
+| User holds reveal yet assignment expires | `CONFIDENTIAL` | Any client | Revalidate, deny further raw data |
+| `UNKNOWN` label yet client claims `PUBLIC` | `UNKNOWN` | Unmanaged browser | `REVIEW_REQUIRED`; distrust client label |
 
-### 18.1. Chính sách hỗn hợp
+### 18.1. Mixed policies
 
-Một hệ thống có thể cho **support agent** xem trạng thái đơn trên mọi thiết bị được xác thực, nhưng chỉ cho xem **ảnh giấy tờ** trên managed desktop với quyền riêng. Đây là lý do không áp một chính sách “mọi màn hình phải cấm chụp” một cách máy móc.
+A system can let **support agents** see order status on any authenticated device, yet allow **ID photos** only on managed desktops with dedicated permissions. That is why a rigid "all screens must block capture" policy fails.
 
-### 18.2. Obligation phải thực thi thật
+### 18.2. Obligations must actually be enforced
 
-PDP có thể trả **ALLOW_WITH_MASKING_AND_CAPTURE_RESTRICTION**. Nếu client không hỗ trợ restriction mà policy coi nó là bắt buộc, ứng dụng phải chọn **DENY_RAW hoặc môi trường thay thế**, không tự bỏ obligation rồi tiếp tục gửi dữ liệu.
+A PDP may return `ALLOW_WITH_MASKING_AND_CAPTURE_RESTRICTION`. If the client lacks the restriction yet policy marks it mandatory, the app must return `DENY_RAW` or an alternate environment—never silently drop the obligation and keep sending data.
 
-## 19. Policy-as-code: quy định screenshot protection theo label
+## 19. Policy-as-code: defining label-based screenshot protection
 
-Mẫu YAML dưới đây là **cấu hình chính sách minh họa**, không phải cú pháp của một MDM, DLP hay OS cụ thể. Những trường như approved/reviewed phải được gắn với **registry và phê duyệt thực tế** trước khi áp dụng.
+The YAML below is an **illustrative policy configuration**, not syntax for a specific MDM, DLP, or OS. Fields like `approved`/`reviewed` must connect to **real registries and approvals** prior to enforcement.
 
 ~~~yaml
 policy_id: classification-aware-screen-protection-v3
@@ -460,7 +460,7 @@ version: 3
 state: APPROVED_POLICY
 service: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
 chapter: Data loss prevention
-topic: Ngăn screenshot
+topic: Screenshot prevention
 policy_owner: information-security-and-privacy
 data_owner_registry_ref: trusted-data-catalog
 classification_registry_ref: trusted-effective-labels
@@ -629,17 +629,17 @@ review_triggers:
   - changed_retention_or_backup_workflow
 ~~~
 
-### 19.1. Policy intent khác khả năng thực thi
+### 19.1. Policy intent differs from enforcement capability
 
-Trong YAML, cụm **capture_restriction: REQUIRED** mới là **yêu cầu**, chưa là bằng chứng OS đã thực thi. Cần công cụ hoặc PEP biến nó thành cấu hình thực tế, test kết quả, và nếu không đáp ứng thì **hạn raw display** thay vì tiếp tục gửi dữ liệu rồi đánh dấu PASS.
+In YAML, `capture_restriction: REQUIRED` is only a **requirement**, not proof the OS enforced it. Tooling or PEPs must translate it into real configurations, test outcomes, and **restrict raw display** if unmet rather than serving data and marking `PASS`.
 
 ### 19.2. Conflict precedence
 
-Rule category như **authentication_secret: render_original_by_default=false** phải được xét cùng policy chung của nhãn RESTRICTED. Không tự cho phép viewer có clearance cao mở secrets, hoặc dùng exception không đủ thẩm quyền để vượt điều kiện bắt buộc. Xác định **deny-overrides, exception scope và audit** trong policy engine.
+Category rules such as `authentication_secret: render_original_by_default=false` must be evaluated alongside general `RESTRICTED` rules. Never let high-clearance viewers unlock secrets automatically, or let under-authorized exceptions override mandatory restrictions. Define **deny-overrides, exception scope, and auditing** inside the policy engine.
 
-## 20. Pseudocode: server quyết định view và field reveal
+## 20. Pseudocode: server-side view and field reveal decisions
 
-Pseudocode dưới đây thể hiện **quyết định bắt đầu từ dữ liệu và nhiệm vụ**, không lấy screenshot flag làm điều kiện duy nhất. Các services là trừu tượng, không phải thư viện production.
+The pseudocode below illustrates **decisions starting from data and tasks**, not treating screenshot flags as the sole criterion. Services are abstract, not production libraries.
 
 ~~~python
 def evaluate_sensitive_view(actor, asset_ref, task_ref, action, services):
@@ -708,7 +708,7 @@ def deliver_sensitive_view(actor, ref, task_ref, action, services):
     if grant["decision"] != "ALLOW":
         return services.responses.safe_masked_or_denied(grant)
 
-    # Không serialize toàn bộ entity rồi chỉ làm mờ bằng CSS.
+    # Do not serialize the full entity and merely blur with CSS.
     data = services.data_access.project_authorized_fields(
         asset_ref=ref,
         exact_version=grant["asset_version"],
@@ -727,20 +727,20 @@ def deliver_sensitive_view(actor, ref, task_ref, action, services):
     )
 ~~~
 
-### 20.1. Điểm cần kiểm chứng khi triển khai
+### 20.1. Points to verify during implementation
 
-- Không đưa **raw fields** vào response nếu quyết định là MINIMIZED_ONLY hoặc DENY.
-- Chỉ **trusted server data** quyết định label, asset version, purpose và record scope.
-- Client obligations như screenshot restriction **không thể xác minh tuyệt đối từ web**.
-- Một token reveal có thời hạn không tự bảo đảm bên nhận xóa byte đã lấy trước đó.
-- Sensitive response cache phải xét **principal/tenant/purpose/asset version** hoặc no-store phù hợp.
-- Có kiểm tra lại quyền khi **record chuyển người phụ trách, label tăng, role bị thu hồi**.
-- Mọi endpoint list/search/preview/download/export phải có **action policy riêng**.
-- Pseudocode là mô hình khái niệm, chưa đủ kiểm soát race, distributed caches và tất cả framework behaviors.
+- Omit **raw fields** from responses whenever the decision is `MINIMIZED_ONLY` or `DENY`.
+- Only **trusted server data** determines labels, asset versions, purposes, and record scope.
+- Client obligations like screenshot restrictions **cannot be verified conclusively from the web**.
+- Time-limited reveal tokens do not ensure the recipient erases previously fetched bytes.
+- Sensitive response caches must key on **principal/tenant/purpose/asset version** or enforce `no-store`.
+- Re-check permissions when **record ownership changes, labels escalate, or roles are revoked**.
+- Every list/search/preview/download/export endpoint needs a **separate action policy**.
+- Pseudocode is conceptual and lacks full concurrency, distributed cache, and framework controls.
 
-## 21. Ví dụ Android Kotlin: hạn screenshot của sensitive window
+## 21. Android Kotlin example: restricting screenshots of a sensitive window
 
-Mẫu sau minh họa **bật/tắt FLAG_SECURE** trên một Activity Android được quản lý. Đây là **ví dụ tối giản về API**, không phải một mô-đun bảo mật đủ dùng độc lập; cần xác nhận behavior theo Android SDK và thiết bị mục tiêu.
+The snippet illustrates **toggling `FLAG_SECURE`** on a managed Android Activity. It is a **minimal API illustration**, not a standalone security module; confirm behavior against target Android SDKs and devices.
 
 ~~~kotlin
 import android.os.Bundle
@@ -752,46 +752,46 @@ class SensitiveEvidenceActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Yêu cầu hệ điều hành hạn chế các cơ chế capture hỗ trợ.
+        // Ask the OS to restrict supported capture mechanisms.
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
-        // UI này phải chỉ render dữ liệu server đã cấp theo quyền.
-        // Không truyền file gốc vào Activity nếu không thật sự cần.
+        // This UI must render only server-authorized fields.
+        // Do not pass the original file to the Activity unless truly required.
         setContentView(R.layout.activity_sensitive_evidence)
     }
 
     override fun onDestroy() {
-        // Giữ lifecycle rõ: một window không nhạy cảm không tự
-        // được coi là bảo vệ bởi Activity này.
+        // Keep lifecycle clear: an insensitive window is not automatically
+        // protected by this Activity.
         super.onDestroy()
     }
 }
 ~~~
 
-### 21.1. Những gì mẫu này không làm
+### 21.1. What this snippet does NOT do
 
-- Không kiểm tra danh tính, tenant, case assignment hoặc purpose.
-- Không ngăn **camera ngoài**.
-- Không đảm bảo mọi **popup, dialog, surface, external display và embedded webview** trong mọi thiết bị đều được bảo vệ theo cùng cách.
-- Không xóa plaintext khỏi logs, clipboard, local cache và network responses.
-- Không cung cấp export hợp lệ cho người dùng, UX, accessibility hay audit.
-- Không chứng minh hệ điều hành đã chặn một capture cụ thể mà chưa **test runtime**.
+- Does not check identity, tenant, case assignment, or purpose.
+- Does not stop **external cameras**.
+- Does not guarantee every **popup, dialog, surface, external display, and embedded WebView** on every device receives identical protection.
+- Does not remove plaintext from logs, clipboards, local caches, or network responses.
+- Does not provide legitimate user exports, UX, accessibility, or auditing.
+- Does not prove the OS blocked any capture without **runtime testing**.
 
-### 21.2. Thiết kế đúng điểm đặt flag
+### 21.2. Setting the flag properly
 
-Đặt flag **trước khi render dữ liệu nhạy cảm**. Nếu màn hình chuyển sang một view khác, quản lý lifecycle/window tương ứng; không vô tình làm mất bảo vệ trong animation, dialog hoặc activity navigation. Với sensitive content có thể xuất hiện trong nhiều window, cần **kiểm kê và kiểm thử từng cửa sổ**. Đừng chuyển flag bằng giá trị client tự khai về label.
+Apply the flag **before rendering sensitive data**. When transitioning views, manage window lifecycles carefully; never drop protection accidentally during animations, dialogs, or activity transitions. Where sensitive content appears across multiple windows, **inventory and test each window**. Never toggle the flag based on client-declared labels.
 
-### 21.3. Phân biệt kiểm tra API và thực tế
+### 21.3. API checks vs. real-world testing
 
-Test phải tạo một session trong môi trường được phép và kiểm tra screenshot/recording bằng **các phương pháp đại diện** trên thiết bị/phiên bản trong scope; nếu không thấy nội dung ở ảnh thì kết luận **đường thử được hạn chế**, không kết luận universal prevention.
+Tests must open an authorized session and test screenshots/recordings using **representative methods** on in-scope devices/versions; if content is blanked in captured images, conclude **the tested path was restricted**, not universal prevention.
 
-## 22. Browser và capture event: ví dụ logic hỗ trợ, không phải chặn OS
+## 22. Browsers and capture events: supporting UI logic, not OS blocking
 
-Trên web, có thể thiết kế **sensitive content view state** để ẩn khi user không còn chủ động thực hiện tác vụ, nhưng không nên quảng cáo một đoạn JavaScript là bộ chống screenshot.
+On the web, build **sensitive content view state** to hide when the user is no longer actively working, without advertising JavaScript as a screenshot blocker.
 
 ~~~javascript
-// Pseudocode ý tưởng UI, không thay authorization của backend.
-// Hành vi visibilitychange khác nhau theo browser/OS.
+// UI concept pseudocode; does not replace backend authorization.
+// visibilitychange behavior varies by browser/OS.
 let revealActive = false;
 
 async function requestReveal(taskRef, assetRef) {
@@ -803,7 +803,7 @@ async function requestReveal(taskRef, assetRef) {
     return;
   }
 
-  // Chỉ dùng fields server đã thực sự trả theo quyền.
+  // Use only fields actually returned by server per authorization.
   renderAuthorizedFields(result.allowedFields);
   revealActive = true;
   enableApprovedWatermark(result.safeSessionRef);
@@ -822,20 +822,20 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-// Không có đoạn JS này bảo đảm ngăn screenshot của OS.
+// None of this JS guarantees preventing OS screenshots.
 ~~~
 
-### 22.1. Rủi ro của ứng dụng web
+### 22.1. Web application risks
 
-Đoạn trên không thể “xóa” raw values khỏi network log, browser memory, script state hoặc screenshot đã chụp. Không trả raw JSON trước reveal rồi hy vọng CSS mask đủ. Tình huống **capture khi trang vẫn visible** hoàn toàn có thể xảy ra mà không có visibilitychange.
+This snippet cannot "erase" raw values from network logs, browser memory, script state, or already-taken screenshots. Never return raw JSON pre-reveal hoping CSS masking suffices. Captures **while the page remains visible** occur routinely without firing `visibilitychange`.
 
-### 22.2. Cách cải thiện
+### 22.2. How to improve
 
-Phần backend phải trả **projection theo quyền**; client giảm cache/persistence; watermark chỉ dùng safe references; chuyển focus và session timeout được thử nghiệm trên browser mục tiêu. Với RESTRICTED data yêu cầu chặn OS capture, dùng **môi trường native/managed có khả năng đã xác minh hoặc không hiển thị bản gốc trên web thông thường**.
+Backends must return **authorized projections**; clients minimize caching/persistence; watermarks use safe references; focus loss and session timeouts are tested on target browsers. For `RESTRICTED` data mandating OS capture blocking, require **verified native/managed environments or avoid displaying originals on ordinary web browsers**.
 
-## 23. State machine của sensitive view và capture handling
+## 23. State machine for sensitive views and capture handling
 
-Một state machine giúp phân biệt **view đã được cấp, view đang hiển thị, phát hiện capture và trạng thái thu hồi**.
+A state machine separates **granted view, active display, capture observation, and revocation states**.
 
 ~~~mermaid
 stateDiagram-v2
@@ -852,274 +852,274 @@ stateDiagram-v2
     REVOKED --> [*]
 ~~~
 
-**CAPTURE_OBSERVED không đồng nghĩa CAPTURE_PREVENTED.** Một thông báo có thể đến sau screenshot, hoặc chỉ phản ánh recording state mà không cho biết frame nào đã được lưu.
+**`CAPTURE_OBSERVED` does not mean `CAPTURE_PREVENTED`.** Notifications may arrive post-screenshot, or indicate recording state without revealing which frames were saved.
 
-### 23.1. Khi quyền thay đổi giữa phiên
+### 23.1. Mid-session permission changes
 
-Nếu record được chuyển người phụ trách, label tăng RESTRICTED hoặc thiết bị mất compliance, ứng dụng phải **ngừng cấp raw data mới, invalidate scoped reveal và cập nhật view** trong giới hạn quan sát. Không khẳng định điều này xóa ảnh đã được chụp trước đó. Với long-lived sessions và offline client, cần thiết kế **session expiry, revocation và reconnect check**.
+If a record is reassigned, escalated to `RESTRICTED`, or the device loses compliance, the app must **stop serving new raw data, invalidate scoped reveals, and update the view** within observable limits. Never claim this deletes previously taken photos. For long-lived sessions and offline clients, implement **session expiry, revocation, and reconnect checks**.
 
-### 23.2. Chống race và TOCTOU
+### 23.2. Preventing races and TOCTOU
 
-Chỉ kiểm tra quyền lúc user mở tab không đủ khi một request tải tài liệu gốc hoàn tất vài giây sau và quyền đã bị thu hồi. Cần revalidate ở **điểm giao dữ liệu**, sử dụng asset/label/policy versions; với video streaming/remote view, định nghĩa semantics khi quyền mất giữa phiên.
+Checking rights only when opening a tab fails if an original document fetch finishes seconds later after access was revoked. Revalidate at **data delivery**, binding asset/label/policy versions; for video streams/remote views, define mid-session revocation semantics.
 
-## 24. Các đường bypass không phải screenshot: API, cache, export và AI
+## 24. Non-screenshot bypasses: APIs, caches, exports, and AI
 
-Khi thiết kế chống screenshot, phải kiểm tra **điểm dữ liệu rời ứng dụng qua đường khác**. Một cửa sổ bị giới hạn capture nhưng API vẫn cung cấp dữ liệu raw khiến biện pháp trở nên kém hiệu quả.
+When designing screenshot resistance, check **where data exits via other routes**. Restricting window capture while leaving APIs returning raw data renders the control ineffective.
 
-| Đường dữ liệu | Ví dụ | Biện pháp |
+| Data Path | Example | Control |
 | --- | --- | --- |
-| **GET API** | User đổi object ID để đọc hồ sơ khác | Object-level authorization, tenant/relationship |
-| **GraphQL** | Resolver trường nhạy cảm dù UI không hiển thị | Field-level policy ở resolver |
-| **Search/list** | Snippet hoặc title chứa PII | Metadata ACL, query scoping |
-| **Download endpoint** | Ảnh gốc dù UI chỉ preview | Action riêng, recipient và channel controls |
-| **Export/print** | CSV/PDF chứa hàng loạt record | Bulk entitlement, minimization và lifecycle |
-| **Clipboard** | Copy raw field khi UI đang reveal | Controlled action, không coi copy disable là screenshot blocking |
-| **Browser cache** | Raw response được cache chung user | No-store/scope isolation và TTL |
-| **Mobile local store** | SQLite/cache còn plaintext sau logout | Data minimization, secure storage, deletion |
-| **CDN/presigned URL** | File gốc truy cập ngoài UI | Link TTL/scope, proxy khi cần, access revalidation |
-| **RAG/AI tool** | Agent gọi readAllCustomers thay vì đúng record | Tool gateway theo user/tenant/field/purpose |
-| **Logs/APM** | Raw screenshot hoặc request payload bị ghi | Metadata-only observability |
-| **Meeting recording** | Screen share vào video lưu ở SaaS | Recording control, recipient/retention |
-| **Backup/restore** | Hồi sinh bản đã xóa/quyền cũ | Reapply current label/ACL/deletion ledger |
+| **GET API** | User changes object ID to read another record | Object-level authorization, tenant/relationship |
+| **GraphQL** | Sensitive field resolver despite UI omission | Field-level policy on resolvers |
+| **Search/list** | Snippets or titles containing PII | Metadata ACLs, query scoping |
+| **Download endpoint** | Original photo despite preview-only UI | Separate action, recipient, and channel controls |
+| **Export/print** | CSV/PDF holding bulk records | Bulk entitlements, minimization, and lifecycle |
+| **Clipboard** | Copying raw fields while UI is revealed | Controlled action; never equate copy-disable with screenshot block |
+| **Browser cache** | Raw responses cached across users | `No-store`/scope isolation and TTL |
+| **Mobile local store** | SQLite/cache keeps plaintext post-logout | Data minimization, secure storage, deletion |
+| **CDN/presigned URL** | Original file accessible outside UI | Link TTL/scope, proxy if needed, access revalidation |
+| **RAG/AI tools** | Agent calls `readAllCustomers` instead of exact record | Tool gateway scoped by user/tenant/field/purpose |
+| **Logs/APM** | Raw screenshots or request payloads logged | Metadata-only observability |
+| **Meeting recordings** | Screen shares saved in SaaS video | Recording controls, recipient/retention |
+| **Backup/restore** | Resurrects deleted data/old permissions | Reapply current labels/ACLs/deletion ledger |
 
-### 24.1. Không dùng “no screenshot” để che lỗi truy cập
+### 24.1. Do not use "no screenshot" to mask access flaws
 
-Nếu user có thể đọc toàn bộ dữ liệu qua API, một browser script hoặc network client có thể sao chép dữ liệu **mà không chụp màn hình**. Trọng tâm vẫn là **data classification, need-to-know, least privilege, field projection, purpose và recipient rules**.
+If a user can read all data via APIs, a browser script or HTTP client can copy everything **without taking a screenshot**. The foundation remains **data classification, need-to-know, least privilege, field projection, purpose, and recipient rules**.
 
-### 24.2. Khi user có quyền nhận bản sao
+### 24.2. When users are entitled to copies
 
-Một cá nhân có thể có quyền hợp lệ được cung cấp hồ sơ của chính họ hoặc biên nhận cần lưu. Không nên dùng screenshot restriction làm lý do tự động ngăn các quyền/quy trình hợp lệ. Thiết kế **kênh xuất bản sao có xác thực, bảo vệ và thời hạn** riêng, có thể phù hợp hơn để họ không phải chụp ảnh màn hình.
+An individual may have legitimate rights to receive their own records or savable receipts. Screenshot restrictions must not block lawful rights/workflows. Design dedicated **authenticated, protected, time-bounded copy export channels** so users do not need screenshots.
 
-## 25. Logs, screenshot evidence và quyền riêng tư
+## 25. Logs, screenshot evidence, and privacy
 
-Hệ thống không nên tự động **chụp màn hình toàn bộ phiên** chỉ để kiểm tra người khác có chụp hay không. Một ảnh giám sát thường chứa **nhiều PII, bí mật, thông tin ngoài mục đích** và có thể tạo rủi ro nghiêm trọng hơn bản chụp đang muốn ngăn.
+Systems must not automatically **capture screenshots of entire user sessions** simply to check if someone took a screenshot. Surveillance images often capture **excess PII, secrets, and out-of-purpose info**, creating greater risk than the capture being prevented.
 
-### 25.1. Metadata audit tối thiểu
+### 25.1. Minimum audit metadata
 
-| Sự kiện | Có thể lưu | Không nên mặc định lưu |
+| Event | Acceptable to Store | Avoid Storing by Default |
 | --- | --- | --- |
-| Sensitive view requested | Actor/asset-safe-ref, task/action, label/version, time | Raw hồ sơ |
-| Reveal approved | Policy ID/version, purpose, fields category, TTL | Full giá trị đã reveal |
-| Capture restriction enabled | Platform, capability class, result, OS version band | Toàn màn hình |
-| Capture state observed | Event type, thời điểm, scope/confidence | Ảnh chụp thật hoặc tên file từ thiết bị |
-| Reveal ended/revoked | End reason, asset version và kết quả | Snapshot màn hình cuối phiên |
-| Export/print permitted | Action, scope, recipient, delivery state | Raw file trong audit log |
-| Exception approved | Approver ref, case, purpose, expiry | Bản sao hồ sơ trong ticket chung |
-| Suspected leak | Evidence safe ref, incident scope, reviewer | Bản screenshot không bảo vệ ở APM |
+| Sensitive view requested | Safe actor/asset refs, task/action, label/version, time | Raw record |
+| Reveal approved | Policy ID/version, purpose, field categories, TTL | Full revealed values |
+| Capture restriction enabled | Platform, capability class, result, OS version band | Full screen capture |
+| Capture state observed | Event type, timestamp, scope/confidence | Actual image or arbitrary device filenames |
+| Reveal ended/revoked | End reason, asset version, and outcome | End-of-session screen snapshot |
+| Export/print permitted | Action, scope, recipient, delivery state | Raw file inside audit logs |
+| Exception approved | Approver ref, case, purpose, expiry | Record copy inside general tickets |
+| Suspected leak | Safe evidence ref, incident scope, reviewer | Unprotected screenshots in APM |
 
-### 25.2. Sự kiện screenshot không chứng minh vi phạm
+### 25.2. A screenshot event does not prove a violation
 
-Một user có thể chụp màn hình nội dung không nhạy cảm, cần lưu bằng chứng hỗ trợ hoặc có hành động ngoài ứng dụng. **Capture event không tự chứng minh đã có rò rỉ, người chụp có ý định sai hoặc dữ liệu đã rời thiết bị**. Điều tra phải xét ngữ cảnh, chính sách, quyền và bằng chứng độc lập.
+A user may screenshot non-sensitive content, save support evidence, or act outside the app. **A capture event does not automatically prove a leak occurred, malicious intent, or data left the device.** Investigations must weigh context, policies, permissions, and independent evidence.
 
-### 25.3. Watermark mapping là tài sản nhạy cảm
+### 25.3. Watermark mappings are sensitive assets
 
-Nếu watermark dùng opaque session ID để truy vết, bảng **session ID → identity/case/device** có thể tiết lộ cá nhân và hành vi truy cập. Giới hạn IAM, mục đích, retention và truy vấn bảng; đừng đặt raw email/số nhân viên trên màn hình chỉ để thuận tiện điều tra.
+If watermarks use opaque session IDs for tracing, the mapping table **session ID → identity/case/device** reveals individuals and access behavior. Restrict IAM, purpose, retention, and queries on that table; never put raw emails/employee IDs on screen merely for investigative convenience.
 
-### 25.4. Giám sát người lao động phải có thẩm quyền và giới hạn
+### 25.4. Employee monitoring requires authority and limits
 
-Các biện pháp theo dõi màn hình/recording có thể ảnh hưởng quyền riêng tư. Cần xác định **mục đích, phạm vi công việc, phương thức thông báo, dữ liệu lưu, chủ sở hữu và quyền kiểm tra/điều tra** theo quy định áp dụng. Không biến chương trình DLP thành cơ chế thu thập liên tục mọi nội dung cá nhân trên thiết bị.
+Screen/recording monitoring impacts privacy. Define **purpose, work scope, notice methods, stored data, owners, and inspection/investigation rights** per applicable regulations. Never turn DLP into continuous collection of personal device contents.
 
-## 26. Retention, deletion và bản sao từ capture
+## 26. Retention, deletion, and capture-created copies
 
-Khi có screenshot, file recording hoặc transcript, một **bản sao mới** có thể nằm ngoài data map gốc. Chính sách cần quản lý **trong phạm vi khả năng kiểm soát và nghĩa vụ thực tế**.
+When screenshots, recordings, or transcripts are created, **new copies** may exist outside the original data map. Policies must govern **within realistic control boundaries and obligations**.
 
-| Bản sao | Tài sản cần quản lý |
+| Copy | Asset Requiring Governance |
 | --- | --- |
-| Ảnh screenshot đã được người dùng lưu | Thiết bị, thư mục ảnh, backup/sync cá nhân hoặc doanh nghiệp |
-| Recording từ công cụ họp | Video, âm thanh, transcript, AI meeting notes, thumbnails |
-| Watermark/audit evidence | Event metadata và session mapping |
-| Ticket xử lý sự cố | File đính kèm/chứng cứ có quyền và retention riêng |
-| Sensitive-view screenshot do QA tạo | Test fixture tổng hợp, môi trường test, cleanup |
-| Browser/mobile cache | Bản raw field cũ, local storage, service worker/SQLite |
-| VDI session recording | Data store của giải pháp remote nếu được bật |
-| Export được phép | PDF/CSV và người nhận sau delivery |
-| Backups của nguồn và dẫn xuất | Versions, access policy và restore ledger |
+| User-saved screenshots | Devices, photo folders, personal or corporate backups/syncs |
+| Meeting recordings | Video, audio, transcripts, AI meeting notes, thumbnails |
+| Watermark/audit evidence | Event metadata and session mappings |
+| Incident tickets | Attachments/evidence requiring separate permissions and retention |
+| QA-created sensitive-view screenshots | Synthetic test fixtures, test environments, cleanup |
+| Browser/mobile caches | Stale raw fields, local storage, service workers/SQLite |
+| VDI session recordings | Remote solution stores if enabled |
+| Permitted exports | PDFs/CSVs and post-delivery recipients |
+| Source and derivative backups | Versions, access policies, and restore ledgers |
 
-### 26.1. Không đồng nhất hết hạn quyền với xóa ảnh
+### 26.1. Do not conflate access expiration with image deletion
 
-Tắt account hoặc thu hồi task **không xóa mọi screenshot đã lưu**. Có thể xử lý những bản nằm trong hệ thống/thiết bị quản trị theo công cụ và nghĩa vụ, yêu cầu đối tác/người nhận xóa theo quy trình, nhưng phải ghi **bản nào đã xác minh và bản nào chưa xác minh**.
+Disabling an account or revoking a task **does not delete saved screenshots**. Copies on managed systems/devices can be handled per tooling and obligations, and partners/recipients asked to delete per procedure, while explicitly logging **which copies are verified and which remain unverified**.
 
-### 26.2. Retention theo record class và purpose
+### 26.2. Retention by record class and purpose
 
-Một bản screenshot làm chứng cứ incident, một ảnh biên nhận hợp lệ và một video training có thể có **thời hạn khác nhau**, không suy trực tiếp từ PUBLIC/RESTRICTED. Nếu có legal hold, chỉ áp theo phạm vi và thẩm quyền; không giữ toàn bộ recordings/telemetry vô hạn.
+An incident screenshot, a valid receipt image, and a training video may have **different retention periods**, never derived blindly from `PUBLIC/RESTRICTED`. If under legal hold, scope precisely to authorized records; never keep all recordings/telemetry indefinitely.
 
-### 26.3. Restore phải áp chính sách hiện hành
+### 26.3. Restores must apply current policies
 
-Khi phục hồi backup, dữ liệu RESTRICTED từng bị xóa hoặc đổi nhãn không được tự công khai theo ACL cũ. Trước phục vụ phải áp **current classification, access permissions, correction/deletion ledger và trạng thái retention/hold**, bao gồm các recording và bản dẫn xuất có trong scope.
+When restoring backups, previously deleted or reclassified `RESTRICTED` data must not become public under old ACLs. Before serving, apply **current classification, access permissions, correction/deletion ledgers, and retention/hold states**, including in-scope recordings and derivatives.
 
-## 27. Governance: ai quyết định và vận hành?
+## 27. Governance: who decides and operates?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Data owner** | Xác định nhãn/category, phạm vi use case, quyền xem và xuất |
-| **Data steward** | Inventory/lineage và quản trị bản dẫn xuất từ màn hình |
-| **Product/business owner** | Nhiệm vụ hợp lệ, UX, accessibility và nhu cầu lưu chứng từ |
-| **IAM/Authorization owner** | Identity, case/tenant relationship, least privilege và revocation |
-| **Security/DLP architect** | Threat model, capture control requirements, testing |
-| **Mobile/desktop engineer** | Triển khai OS-supported flags/affinity và lifecycle |
-| **Web/frontend engineer** | Masking/reveal, watermark, browser cache và safe view |
-| **Backend/API engineer** | Server-side field projection và policy enforcement |
-| **UEM/endpoint owner** | Managed devices, posture, restrictions và attestation |
-| **VDI/remote access owner** | Session controls, clipboard, download và recording policy |
-| **Privacy/Legal/Compliance** | Giám sát, purpose, xử lý chứng cứ, retention và quyền hợp lệ |
-| **SRE/Operations** | Monitoring, drift, capture-control failures và availability |
-| **Incident response** | Điều tra rò rỉ, evidence, containment và hậu kiểm |
-| **User support/accessibility** | Hỗ trợ người dùng hợp lệ không dùng workaround |
+| **Data owner** | Defines labels/categories, use-case scope, view and export rights |
+| **Data steward** | Maintains inventory/lineage and governs screen-derived copies |
+| **Product/business owner** | Legitimate tasks, UX, accessibility, and document retention needs |
+| **IAM/Authorization owner** | Identity, case/tenant relationships, least privilege, and revocation |
+| **Security/DLP architect** | Threat models, capture control requirements, testing |
+| **Mobile/desktop engineer** | Implements OS-supported flags/affinity and lifecycles |
+| **Web/frontend engineer** | Masking/reveal, watermarks, browser caching, and safe views |
+| **Backend/API engineer** | Server-side field projection and policy enforcement |
+| **UEM/endpoint owner** | Managed devices, posture, restrictions, and attestation |
+| **VDI/remote access owner** | Session controls, clipboard, download, and recording policies |
+| **Privacy/Legal/Compliance** | Monitoring, purpose, evidence handling, retention, and user rights |
+| **SRE/Operations** | Monitoring, drift, capture-control failures, and availability |
+| **Incident response** | Leak investigation, evidence, containment, and post-hoc review |
+| **User support/accessibility** | Supports legitimate users without workarounds |
 
-### 27.1. Quy trình approval theo loại hành động
+### 27.1. Approval workflows by action type
 
-Đừng chỉ có một role “admin được tắt bảo vệ”. Các thao tác **view original, screen share, export, break-glass, capture restriction override và declassification** cần mức quyền khác nhau và evidence phù hợp. Một người tạo hồ sơ không mặc nhiên tự phê duyệt hạ nhãn hoặc xuất nguyên bản.
+Never rely on one `"admin"` role allowed to disable all protections. **View original, screen share, export, break-glass, capture restriction override, and declassification** require distinct privilege levels and evidence. Record creators must not self-approve downgrades or raw exports.
 
 ### 27.2. Review triggers
 
-- Thêm **label/category, field PII hoặc sensitive record class**.
-- Thêm **OS/platform, browser, managed-device profile, VDI client**.
-- Thay **API/schema, export, download, screen sharing, AI tool/meeting service**.
-- Thay **watermark design, capture event/OS API version hoặc remote display**.
-- Nhãn asset thay, assignment/role bị thu hồi hoặc tenant architecture đổi.
-- Phát hiện **screen capture leak, false capture alarm hoặc client bypass**.
-- Thay **retention, backup, incident evidence, yêu cầu privacy và accessibility**.
+- Adding **labels/categories, PII fields, or sensitive record classes**.
+- Adding **OSes/platforms, browsers, managed-device profiles, VDI clients**.
+- Changing **APIs/schemas, exports, downloads, screen sharing, AI tools/meeting services**.
+- Changing **watermark designs, capture event/OS API versions, or remote displays**.
+- Asset label changes, assignment/role revocations, or tenant architecture shifts.
+- Observing **screen capture leaks, false capture alarms, or client bypasses**.
+- Changing **retention, backups, incident evidence, privacy, and accessibility requirements**.
 
-## 28. Incident response khi ảnh chụp nhạy cảm bị phát tán
+## 28. Incident response when sensitive screenshots are circulated
 
-Một bản ảnh chụp hồ sơ RESTRICTED được gửi ra nhóm chat không được phép có thể là sự cố; cần điều tra theo phạm vi thực và tránh tạo thêm bản sao.
+A screenshot of a `RESTRICTED` record sent to an unauthorized chat group may constitute an incident; investigate within real scope without creating extra copies.
 
-1. **Tiếp nhận tín hiệu** từ người dùng, DLP alert, watermark hoặc báo cáo đối tác.
-2. **Xác minh nội dung thực**: dữ liệu/nhãn/category nào và thời điểm nào, không suy từ tên file.
-3. **Xác định recipient và scope** của việc chia sẻ, những nhóm hoặc hệ thống đã nhận.
-4. **Containment:** ngừng share/link/access mới, yêu cầu hạn tiếp tục phát tán theo thẩm quyền.
-5. **Bảo tồn evidence có kiểm soát:** dùng kho/incident case có quyền hẹp, không phát bản ảnh trong chat chung.
-6. **Đối chiếu watermark + access logs + session evidence**; không dùng watermark duy nhất để quy trách nhiệm.
-7. **Phân biệt dữ liệu đã nhìn thấy và thực sự được gửi**; event screenshot không tự chứng minh delivery.
-8. **Đánh giá lỗ hổng gốc:** API trả quá nhiều, raw view không cần, thiết bị ngoài scope, cache, recorder, user workflow.
-9. **Xem dữ liệu dẫn xuất**: OCR của ảnh chụp, video, AI caption, các bản lưu ở cloud hoặc chat.
-10. **Security/Privacy/Legal đánh giá nghĩa vụ thông báo và hỗ trợ bên liên quan** theo tình huống.
-11. **Khắc phục và thử lại:** chính sách view, OS control, user guidance, device scope, monitoring.
-12. **Ghi giới hạn:** không tuyên bố “đã xóa hoàn toàn” khi bản đã xuất hiện ngoài hệ thống không thể xác minh.
+1. **Receive signal** from users, DLP alerts, watermarks, or partner reports.
+2. **Verify actual content**: which data/label/category and timestamp—never guess from filename.
+3. **Identify recipients and scope** of sharing—which groups or systems received it.
+4. **Containment:** stop new shares/links/access, request halting onward distribution within authority.
+5. **Preserve controlled evidence:** use narrow-access vaults/incident cases; never repost images in general chats.
+6. **Correlate watermarks + access logs + session evidence**; never use watermarks alone for attribution.
+7. **Distinguish viewed data from transmitted data**; screenshot events do not prove delivery.
+8. **Assess root cause:** over-broad APIs, unnecessary raw views, out-of-scope devices, caches, recorders, user workflows.
+9. **Check derived data:** OCR of screenshots, videos, AI captions, copies saved in clouds or chats.
+10. **Security/Privacy/Legal assess notification obligations and stakeholder support** per scenario.
+11. **Remediate and retest:** view policies, OS controls, user guidance, device scope, monitoring.
+12. **Document limits:** never claim "completely deleted" when copies exist externally unverifiable.
 
-### 28.1. Nếu screenshot chứa credential
+### 28.1. If the screenshot contains credentials
 
-Ngoài việc xử lý bản ảnh, phải đánh giá **revocation/rotation của credential đang có hiệu lực**, scope của token và logs liên quan. Chỉ che ảnh trên UI không bảo vệ một secret đã bị lộ ở bản sao.
+Beyond handling the image, evaluate **revocation/rotation of active credentials**, token scopes, and related logs. Masking UI screens does not protect a secret exposed in a saved copy.
 
-### 28.2. Không điều tra bằng cách phát thêm raw PII
+### 28.2. Do not investigate by circulating more raw PII
 
-Cần người được ủy quyền, access logs và artifact handling riêng. Một bản ảnh chụp được share vào incident chat công khai “để mọi người xem” có thể tạo vòng rò rỉ mới. Ưu tiên metadata/thumbnail đã hạn nội dung và kho evidence được quản lý.
+Involve authorized responders, access logs, and dedicated artifact handling. Posting leaked screenshots into public incident chats "for everyone to see" creates a new leak cycle. Prefer content-reduced metadata/thumbnails and governed evidence vaults.
 
-## 29. Negative tests: xác minh từng tuyên bố kỹ thuật
+## 29. Negative tests: verifying every technical claim
 
-| Test | Kỳ vọng |
+| Test | Expected |
 | --- | --- |
-| Browser thông thường cố dùng OS screenshot | Không tuyên bố chặn nếu chỉ có JS/CSS |
-| Web page chặn PrintScreen nhưng dùng OS capture khác | Test cho thấy giới hạn, không coi PASS tuyệt đối |
-| User mở DevTools đọc raw field đã ẩn bằng CSS | Fail để sửa API projection |
-| Role đúng nhưng case thuộc tenant khác | Server DENY trước gửi raw |
-| Label do client khai PUBLIC nhưng catalog RESTRICTED | Dùng effective verified label |
-| Record chuyển assignee khi view đang mở | Ngừng cấp raw dữ liệu mới, mask/revalidate |
-| RESTRICTED view trên unmanaged browser | Không gửi original nếu policy yêu cầu môi trường protected |
-| Android sensitive Activity không bật flag | Test capture phát hiện implementation gap |
-| Android flag bật nhưng dialog/popup khác window | Kiểm tra vùng không được bảo vệ |
-| Android app chuyển task/recent apps | Kiểm tra preview và capture trên thiết bị trong scope |
-| Android casting/external display | Test behavior thật, báo phần ngoài support |
-| iOS screenshot notification đến sau capture | Không ghi “prevented”; xử lý đúng sự kiện |
-| iOS recording/mirroring signal | Mask/pause nếu support, kiểm tra timing |
-| Windows display-affinity API trả lỗi | Không báo capture protection active |
-| Windows window khác/process khác | Không suy window ban đầu bảo vệ mọi UI |
-| macOS/Linux không có cơ chế đáng tin | Không cấp raw nếu mandatory control không đạt |
-| Managed-device attestation quá hạn | Revalidate, không dùng stale compliant status |
-| Client header tự khai “capture-blocked=true” | Không được tin để mở raw |
-| VDI clipboard/download bị hạn nhưng camera ngoài | Ghi giới hạn, không tuyên bố universal |
-| Recording cuộc họp chứa màn hình RESTRICTED | Video/transcript có classification và retention |
-| File screenshot từ người có quyền được đưa lên AI | Recipient/purpose/DLP chặn khi không được duyệt |
-| Nút reveal không có server check | Fail object/action authorization |
-| Reveal trên tab khác session/user | Không cache chung raw response |
-| Download-original còn mở khi UI screenshot protected | Test quyền export riêng phát hiện gap |
-| Watermark nằm ở góc và crop mất | Test nhận biết giới hạn thiết kế |
-| Watermark chứa email/số điện thoại nhân viên | Privacy review FAIL |
-| Screen reader không đọc được phần hợp lệ | Accessibility positive test FAIL |
-| Chặn toàn bộ biên nhận hợp lệ | Positive workflow test FAIL |
-| Chụp camera ngoài | Ghi residual risk, không coi OS control thất bại tuyệt đối |
-| Screenshot event ghi toàn ảnh vào APM | Data minimization test FAIL |
-| Session revoke nhưng image đã được lưu ngoài thiết bị | Không tuyên bố đã xóa bản sao |
-| Restore snapshot làm lộ view cũ | Reapply current ACL/label/deletion trước serve |
-| AI tool lấy record ngoài quyền qua API | Tool gateway DENY trước model context |
-| User share màn hình khi view đang reveal | Có safe mode/mitigation theo khả năng quan sát |
-| Local browser cache giữ raw sau logout | Test cache/storage và hạn dữ liệu |
-| False screenshot alert tạo incident tự động | Cần triage và evidence bổ sung |
+| Standard browser attempts OS screenshot | Never claim blocked if relying solely on JS/CSS |
+| Web page blocks PrintScreen yet other OS capture runs | Test demonstrates limits; do not mark absolute `PASS` |
+| User opens DevTools to read CSS-hidden raw field | Fails to trigger fixing API projection |
+| Correct role yet cross-tenant case | Server `DENY` before sending raw |
+| Client declares `PUBLIC` yet catalog says `RESTRICTED` | Effective verified label enforced |
+| Record reassigned while view is open | Stop serving new raw data, re-mask/revalidate |
+| `RESTRICTED` view on unmanaged browser | Never send originals if policy requires protected environments |
+| Android sensitive Activity omits flag | Capture test catches implementation gap |
+| Android flag on yet dialog/popup in separate window | Inspect unprotected surfaces |
+| Android app switches tasks/recent apps | Test previews and captures on in-scope devices |
+| Android casting/external display | Test real behavior, report unsupported paths |
+| iOS screenshot notification fires post-capture | Never log `"prevented"`; handle event accurately |
+| iOS recording/mirroring signal | Mask/pause if supported; test timing |
+| Windows display-affinity API returns error | Do not report capture protection active |
+| Windows secondary window/process | Never assume main window protects all UI |
+| macOS/Linux lacking reliable mechanism | Deny raw if mandatory control unmet |
+| Stale managed-device attestation | Revalidate; distrust stale compliance status |
+| Client header asserts `capture-blocked=true` | Distrusted for unlocking raw data |
+| VDI clipboard/download restricted yet external camera | Document limit; never claim universal block |
+| Meeting recording shows `RESTRICTED` screen | Video/transcript receive classification and retention |
+| Screenshot file from authorized user uploaded to AI | Recipient/purpose/DLP blocks if unapproved |
+| Reveal button lacks server check | Fails object/action authorization |
+| Reveal across different tab/session/user | Raw responses never shared in cache |
+| Download-original still open while screenshot protected | Separate export permission test catches gap |
+| Watermark placed in corner and cropped off | Test identifies design weakness |
+| Watermark exposes staff email/phone | Privacy review FAILS |
+| Screen reader cannot read permitted portions | Accessibility positive test FAILS |
+| Legitimate receipts completely blocked | Positive workflow test FAILS |
+| External camera photograph | Record residual risk; not absolute failure of OS controls |
+| Screenshot event logs whole image to APM | Data minimization test FAILS |
+| Session revoked yet image already saved off-device | Never claim copies deleted |
+| Snapshot restore exposes old view | Reapply current ACL/label/deletion before serving |
+| AI tool fetches out-of-scope record via API | Tool gateway `DENY` before model context |
+| User screen-shares while view is revealed | Safe mode/mitigation per observable capability |
+| Local browser cache keeps raw post-logout | Test cache/storage and data expiry |
+| False screenshot alert auto-creates incident | Requires triage and supporting evidence |
 
-### 29.1. Test matrix theo platform và capability
+### 29.1. Test matrix by platform and capability
 
-Mỗi test cần ghi:
-- OS, phiên bản, device/OEM hoặc browser/VDI client.
-- Cửa sổ/activity/view và nhãn/category hiện hành.
-- Capture path đã thử: shortcut, OS API, recording, sharing, recent apps.
-- User role, tenant/case, purpose và policy version.
-- Kết quả: **blocked-on-tested-path, detected-after-event, masked, still-visible, unsupported, unknown**.
-- Evidence metadata và người test, không cần giữ raw screenshot chứa production PII.
-- Regression window khi nâng OS hoặc đổi UI/client.
+Each test must record:
+- OS, version, device/OEM, or browser/VDI client.
+- Window/activity/view and current label/category.
+- Capture path attempted: shortcut, OS API, recording, sharing, recent apps.
+- User role, tenant/case, purpose, and policy version.
+- Result: **blocked-on-tested-path, detected-after-event, masked, still-visible, unsupported, unknown**.
+- Evidence metadata and tester, avoiding storing raw screenshots with production PII.
+- Regression window upon OS upgrades or UI/client changes.
 
-### 29.2. Positive tests là bắt buộc
+### 29.2. Positive tests are mandatory
 
-Một giải pháp không cho ai xem hồ sơ sẽ “chặn screenshot” nhưng không phục vụ nghiệp vụ. Cần test **người đúng quyền xem đúng field, người cần biên nhận nhận bản hợp lệ, người khuyết tật dùng trợ năng, support xử lý ticket trong thời gian chấp nhận được**. Security control phải khả thi và đo được.
+A system showing records to nobody "blocks screenshots" yet breaks business operations. Test that **authorized staff see exact needed fields, users needing receipts obtain valid copies, users with disabilities use assistive tech, and support resolves tickets within acceptable times**. Security controls must be workable and measurable.
 
-## 30. Metrics: đo mức kiểm soát mà không giả độ an toàn tuyệt đối
+## 30. Metrics: measuring control without feigning absolute safety
 
-| KPI | Cách đo | Bẫy cần tránh |
+| KPI | How to Measure | Pitfalls to Avoid |
 | --- | --- | --- |
-| **Sensitive-view inventory coverage** | Views/routes/windows được kiểm kê / tổng nguồn đã phát hiện | Shadow endpoint/preview còn thiếu |
-| **Server-side minimization coverage** | Sensitive fields được bảo vệ bằng projection theo policy | Chỉ đếm UI mask không đủ |
-| **Conditional reveal coverage** | Reveals kiểm authz, purpose, scope và TTL | Client-side blur không là reveal control |
-| **Platform protection capability** | Views có OS-supported control được xác minh trong scope | Không tính browser JS là OS capture block |
-| **Capture-path test pass** | Đường capture đã thử bị hạn/che / tổng đường bắt buộc trong test matrix | Không suy toàn thế giới từ một số thiết bị |
-| **Unsupported-platform footprint** | Sessions nhạy cảm ở client thiếu mandatory capability | Không lấy mẫu số chỉ từ thiết bị PASS |
-| **Watermark presence & quality** | Views trong scope có watermark phù hợp | Presence không là leak prevention |
-| **Unmanaged sensitive exposure** | Số phiên/asset RESTRICTED đã hiển thị ngoài scope | Cần audit/authorization thực |
-| **Excessive-field exposure** | Fields raw được render ngoài purpose | Có thể làm tăng rủi ro hơn mọi flag |
-| **Revocation propagation latency** | Từ thay quyền/nhãn đến ngừng cấp raw | Đừng hứa thu hồi ảnh cũ |
-| **Sensitive export exceptions** | Original/print/download exceptions có review | Không dùng cấp quyền tạm vĩnh viễn |
-| **Capture signal incidence** | Event đã quan sát trong phạm vi OS hỗ trợ | Không bằng số vụ rò rỉ |
-| **Incident evidence quality** | Cases có scope/recipient/time và evidence hợp lệ | Không thu raw screen liên tục để nâng score |
-| **User task completion** | Tác vụ hợp lệ hoàn tất cùng kiểm soát | Deny-all có thể cho chỉ số “rò rỉ bằng 0” |
-| **Accessibility impact** | Issues từ screen readers/assistive workflows | Bảo mật làm mất khả năng tiếp cận |
-| **Derived-copy disposition** | Video/screenshot/incident artifacts có owner/retention | Không khẳng định kiểm soát thiết bị ngoài scope |
+| **Sensitive-view inventory coverage** | Inventoried views/routes/windows / total discovered sources | Missing shadow endpoints/previews |
+| **Server-side minimization coverage** | Sensitive fields protected via policy projection | Counting CSS-only UI masks |
+| **Conditional reveal coverage** | Reveals enforcing authz, purpose, scope, and TTL | Client-side blur is not a reveal control |
+| **Platform protection capability** | Views with verified in-scope OS-supported controls | Counting browser JS as OS capture block |
+| **Capture-path test pass** | Tested capture paths restricted/masked / total required matrix paths | Extrapolating universally from a few devices |
+| **Unsupported-platform footprint** | Sensitive sessions on clients lacking mandatory capability | Sampling denominator solely from passing devices |
+| **Watermark presence & quality** | In-scope views carrying proper watermarks | Presence does not equal leak prevention |
+| **Unmanaged sensitive exposure** | `RESTRICTED` sessions/assets displayed out of scope | Requires real audit/authorization |
+| **Excessive-field exposure** | Raw fields rendered out of purpose | Can create higher risk than any flag |
+| **Revocation propagation latency** | From permission/label change to halting raw delivery | Never promise recalling old photos |
+| **Sensitive export exceptions** | Reviewed original/print/download exceptions | Avoid permanent temporary grants |
+| **Capture signal incidence** | Observed events within OS-supported scope | Does not equal leak count |
+| **Incident evidence quality** | Cases with scope/recipient/time and valid evidence | Never record continuous screens to boost scores |
+| **User task completion** | Valid tasks completed alongside controls | Deny-all yields "zero leaks" |
+| **Accessibility impact** | Issues from screen readers/assistive workflows | Security breaking accessibility |
+| **Derived-copy disposition** | Video/screenshot/incident artifacts with owners/retention | Never claim control over out-of-scope devices |
 
-### 30.1. Ví dụ coverage có giới hạn
+### 30.1. Example of bounded coverage
 
-Giả sử có **40 sensitive views** thuộc chính sách kiểm soát: 30 view đã có server-side minimization, 8 view mới chỉ che bằng CSS, 2 view chưa kiểm tra. **Coverage của kiểm soát minimization ở server = 30/40 = 75%**, không được cộng 8 view CSS như đã đạt. Trong 30 view đó, chỉ 12 nằm trên native client có khả năng hạn capture được test; phải **báo riêng OS-capture coverage theo platform**, không gộp thành “75% ngăn screenshot”.
+Suppose **40 sensitive views** are governed by control policy: 30 views have server-side minimization, 8 are masked only with CSS, and 2 are uninspected. **Server-side minimization coverage = 30/40 = 75%**—never count the 8 CSS views as compliant. Among those 30 views, only 12 run on native clients with tested capture restrictions; **report OS-capture coverage separately by platform**, rather than combining into "75% screenshot prevention."
 
-### 30.2. DLP không đo bằng số screenshot ít
+### 30.2. Do not measure DLP by low screenshot counts
 
-Số sự kiện screenshot giảm có thể do ít người dùng, OS không phát tín hiệu, người ta dùng thiết bị ngoài hoặc policy không còn hiển thị raw content. Không có sự kiện capture được ghi nhận **không chứng minh không ai đã chụp**. Đo **kiểm soát nội dung và đường dữ liệu** cùng outcome được xác minh.
+Decreasing screenshot events may reflect fewer users, silent OSes, external devices, or policies hiding raw content. Zero logged capture events **does not prove nobody took photos**. Measure **content and data-path controls** alongside verified outcomes.
 
-## 31. Case study: Support xem giấy tờ khách qua trình duyệt
+## 31. Case study: Support viewing customer documents in a browser
 
-**Bối cảnh.** Một nền tảng thương mại có portal Support. User Support được xem mọi ticket cùng tenant nếu có role SUPPORT. API GET /customers trả toàn bộ CustomerEntity gồm địa chỉ, số điện thoại, lịch sử mua và ảnh định danh. Frontend chỉ che số bằng CSS. Quản lý yêu cầu “cấm screenshot” nên nhóm Frontend chặn phím PrintScreen, chuột phải và hiển thị watermark chứa email nhân viên. Nhân viên dùng browser cá nhân hoặc smartphone chụp màn hình. Một công cụ screen share của bộ phận hỗ trợ ghi video vào SaaS, có transcript do AI tạo. Sau một vụ rò rỉ, team điều tra chụp lại ảnh sự cố rồi đưa vào hệ thống ticket chung; logs lưu raw CustomerEntity vì muốn truy vết.
+**Context.** A commerce platform runs a Support portal. Support users can view any ticket in the same tenant with the `SUPPORT` role. `GET /customers` returns the entire `CustomerEntity` including address, phone number, purchase history, and ID document photos. The frontend masks numbers via CSS only. Management demands "ban screenshots," so Frontend blocks `PrintScreen`, right-click, and adds a watermark displaying the employee's email. Staff use personal browsers or smartphone cameras. Support's screen-sharing tool records videos to SaaS with AI-generated transcripts. After a leak, investigators screenshot the incident and attach it to a public ticket; logs record raw `CustomerEntity` for traceability.
 
-### 31.1. Những ranh giới đang sai
+### 31.1. Broken boundaries
 
-| Ranh giới | Vấn đề | Thiết kế sửa |
+| Boundary | Problem | Remediation Design |
 | --- | --- | --- |
-| Role → record | SUPPORT được xem toàn bộ ticket tenant | Record/case assignment, need-to-know |
-| API → frontend | Raw CustomerEntity dù UI mask | Server projection/field allowlist |
-| Web screenshot | Chặn phím PrintScreen không chặn OS capture | Không tuyên bố web screenshot prevention; giảm raw display |
-| Watermark | Email nhân viên bị đưa vào bản ảnh | Dùng opaque session reference, hạn mapping |
-| BYOD/unmanaged | Không thể xác minh mandatory capture restriction | Không hiển thị original RESTRICTED, offer managed workflow |
-| Giấy tờ | Full-size raw image hiện không điều kiện | Safe summary/preview có scope và step-up khi cần |
-| Screen share | Video SaaS có raw sensitive content | Presentation mode, recipient/recording controls |
-| AI transcript | Dẫn xuất chứa dữ liệu cá nhân | Classify, minimize, retention và deletion |
-| Incident evidence | Bản ảnh gửi ticket chung | Protected evidence store, access scope |
-| Logs | Raw CustomerEntity trong APM | Metadata-only log, incident handling |
+| Role → record | `SUPPORT` views all tenant tickets | Record/case assignment, need-to-know |
+| API → frontend | Raw `CustomerEntity` despite UI masking | Server projection/field allowlists |
+| Web screenshot | Blocking `PrintScreen` does not stop OS capture | Never claim web screenshot prevention; reduce raw display |
+| Watermark | Employee email embedded in images | Use opaque session reference, restrict mapping |
+| BYOD/unmanaged | Cannot verify mandatory capture restriction | Deny original `RESTRICTED`, offer managed workflow |
+| ID documents | Full-size raw image shown unconditionally | Scoped safe summary/preview and step-up when needed |
+| Screen share | SaaS video retains raw sensitive content | Presentation mode, recipient/recording controls |
+| AI transcript | Derived asset contains personal data | Classify, minimize, retention, and deletion |
+| Incident evidence | Screenshots posted in shared tickets | Protected evidence store, access scoping |
+| Logs | Raw `CustomerEntity` in APM | Metadata-only logs, incident handling |
 
-### 31.2. Kiến trúc đích
+### 31.2. Target architecture
 
 ~~~mermaid
 flowchart TD
-    USER[Support agent có task] --> GATE[Identity + current case assignment]
+    USER[Support agent with task] --> GATE[Identity + current case assignment]
     GATE --> POLICY[Classification, purpose, action, device]
-    POLICY -->|DENY| NO[Không gửi raw asset]
+    POLICY -->|DENY| NO[Do not send raw asset]
     POLICY -->|MINIMIZED| SAFE[Safe order status/case summary]
     POLICY -->|Approved sensitive review| NATIVE[Managed secure viewer]
-    SAFE --> WEB[Web portal chỉ fields cần]
-    NATIVE --> CAP[OS capture restriction nếu supported]
+    SAFE --> WEB[Web portal required fields only]
+    NATIVE --> CAP[OS capture restriction if supported]
     NATIVE --> WM[Opaque session watermark]
     NATIVE --> TEMP[Time-bound reveal / step-up]
     WEB --> AUDIT[Metadata audit]
@@ -1129,147 +1129,145 @@ flowchart TD
     AUDIT --> LIFE[Retention/incident evidence controls]
 ~~~
 
-### 31.3. Kế hoạch triển khai theo mức rủi ro
+### 31.3. Risk-based implementation plan
 
-1. **Chặn API lộ ngoài scope:** thêm record-level/tenant/purpose checks, không trả full entity.
-2. **Giảm fields:** status và thông tin đủ hỗ trợ; contact reveal theo nhiệm vụ.
-3. **Tách original evidence:** chỉ trong review workflow với authorization/step-up và managed viewer nếu bắt buộc.
-4. **Định nghĩa capture claims:** browser không thể ngăn OS screenshot chung; native control chỉ trong tested scope.
-5. **Dùng watermark an toàn:** session reference, không đưa raw email hoặc customer name vào watermark.
-6. **Giải quyết nhu cầu hợp lệ:** biên nhận/export theo quyền, UX và accessibility.
-7. **Kiểm soát screen sharing:** demo bằng synthetic data, hạn recording/review recipient.
-8. **Đánh giá derived data:** video, transcript, AI summary, preview và backup.
-9. **Sửa logs/evidence:** không ghi raw CustomerEntity; đánh giá các bản tồn lưu.
-10. **Test và đo:** cross-tenant, web raw bypass, device capabilities, capture paths, watermark, role revoke.
-11. **Incident process:** metadata và secure evidence, xác định bản phát tán, không tạo thêm sao chép.
-12. **Reassess khi OS/client đổi** và khi data category mới được thêm vào.
+1. **Close out-of-scope API exposure:** add record-level/tenant/purpose checks; stop returning full entities.
+2. **Reduce fields:** status and support-essential details; task-scoped contact reveal.
+3. **Separate original evidence:** inside review workflows with authorization/step-up and managed viewers when mandatory.
+4. **Define capture claims:** browsers cannot generally stop OS screenshots; native controls apply only within tested scope.
+5. **Safe watermarks:** session references, omitting raw emails or customer names.
+6. **Support legitimate needs:** authorized receipts/exports, UX, and accessibility.
+7. **Control screen sharing:** demo with synthetic data, limit recording/review recipients.
+8. **Assess derived data:** videos, transcripts, AI summaries, previews, and backups.
+9. **Fix logs/evidence:** stop logging raw `CustomerEntity`; handle legacy copies.
+10. **Test and measure:** cross-tenant, web raw bypass, device capabilities, capture paths, watermarks, role revocation.
+11. **Incident process:** metadata and secure evidence, trace distribution, avoid creating new copies.
+12. **Reassess when OS/clients change** and when new data categories appear.
 
-### 31.4. Điều kết luận có thể khẳng định
+### 31.4. Valid conclusion statements
 
-Sau thay đổi, nhóm có thể báo: “Những màn hình được chọn đã giảm dữ liệu ở server; tài liệu RESTRICTED chỉ mở qua quy trình có quyền trên thiết bị được hỗ trợ, có cơ chế hạn screen capture đã được test; nguy cơ chụp bằng camera và các bản ảnh đã phát tán vẫn tồn tại.”
+Post-change, the team can report: "Selected screens minimize data server-side; `RESTRICTED` documents open only via authorized workflows on supported devices with tested screen-capture restrictions; camera capture risk and previously distributed images remain."
 
-**Không nên báo:** “Ứng dụng đã chống mọi screenshot, mọi rò rỉ bị loại bỏ.”
+**Never report:** "The application prevents all screenshots; all leakage is eliminated."
 
-## 32. Bài tập thực hành và đáp án định hướng
+## 32. Practical exercise and solution guide
 
-### 32.1. Đề bài
+### 32.1. Prompt
 
-Một công ty có hệ thống HR và Support cùng dùng một web portal. Tài sản gồm:
-- **A:** danh sách số điện thoại nhân viên, CONFIDENTIAL/personal_contact.
-- **B:** phiếu lương, CONFIDENTIAL/financial_record.
-- **C:** hồ sơ định danh được tải lên, RESTRICTED/identity_document.
-- **D:** hướng dẫn onboarding nội bộ, INTERNAL/operations.
-- **E:** API token dùng cho một service, RESTRICTED/authentication_secret.
+A company shares one web portal across HR and Support. Assets include:
+- **A:** employee phone directory, `CONFIDENTIAL/personal_contact`.
+- **B:** payslips, `CONFIDENTIAL/financial_record`.
+- **C:** uploaded ID profiles, `RESTRICTED/identity_document`.
+- **D:** internal onboarding guide, `INTERNAL/operations`.
+- **E:** API token for a service, `RESTRICTED/authentication_secret`.
 
-Bộ phận bảo mật muốn “cấm screenshot tất cả màn hình”. Nhân viên sử dụng **Chrome trên Windows, Android native app, iPhone cá nhân, một số VDI client và thiết bị hỗ trợ tiếp cận**. Ứng dụng hiện trả raw API JSON cho mọi user có role HR, che vài trường bằng CSS và dùng watermark là email. Kết quả screen recording của cuộc họp được đưa vào SaaS và AI tóm tắt. Quản lý HR cần gửi phiếu lương cho chính nhân viên theo quy trình hợp lệ; đội Support cần xác minh giấy tờ trong các ticket đã được phân công.
+Security wants to "ban screenshots on all screens." Employees use **Chrome on Windows, Android native apps, personal iPhones, some VDI clients, and assistive accessibility devices**. Currently the app returns raw API JSON to anyone with the `HR` role, blurs a few fields with CSS, and watermarks with emails. Meeting screen recordings go to SaaS and AI summarization. HR managers must deliver payslips to employees via valid workflows; Support must verify IDs inside assigned tickets.
 
-**Yêu cầu:**
-1. Lập ma trận asset–label/category–actor/action–purpose–device–người nhận.
-2. Chỉ ra những tình huống nên **không hiển thị raw data** thay vì cố ngăn screenshot.
-3. Nêu chính xác khả năng và giới hạn của **browser, Android FLAG_SECURE, iOS và Windows display affinity**.
-4. Thiết kế **masked-by-default + reveal có hạn + server authorization** cho A/B/C.
-5. Xử lý E như thế nào để raw secret không xuất hiện trong screenshot?
-6. Chọn watermark không lộ PII và phân tích vì sao watermark không chứng minh người chụp.
-7. Thiết kế path cho người dùng nhận **phiếu lương/biên nhận hợp lệ**.
-8. Vẽ state machine cho sensitive view khi session/assignment đổi hoặc capture signal xuất hiện.
-9. Đề xuất ít nhất 12 negative tests và positive tests về accessibility.
-10. Đề xuất log/incident/retention cho screen recordings, meeting transcripts và ảnh chứng cứ.
-11. Định nghĩa metrics phân biệt **sensitive view protection** với việc “không có screenshot”.
-12. Giải thích nguy cơ của một browser CSS-only solution.
+**Tasks:**
+1. Build an asset–label/category–actor/action–purpose–device–recipient matrix.
+2. Identify situations where **avoiding raw display** beats trying to block screenshots.
+3. State exact capabilities and limits of **browsers, Android `FLAG_SECURE`, iOS, and Windows display affinity**.
+4. Design **masked-by-default + time-bound reveal + server authorization** for A/B/C.
+5. Handle E so raw secrets never appear in screenshots.
+6. Choose PII-free watermarks and analyze why watermarks do not prove the capturer.
+7. Design paths for users to obtain **legitimate payslips/receipts**.
+8. Draw a state machine for sensitive views upon session/assignment changes or capture signals.
+9. Propose at least 12 negative tests plus positive accessibility tests.
+10. Propose logging/incident/retention controls for screen recordings, meeting transcripts, and evidentiary images.
+11. Define metrics separating **sensitive view protection** from "zero screenshots."
+12. Explain the dangers of a browser CSS-only solution.
 
-### 32.2. Đáp án định hướng
+### 32.2. Solution guide
 
-**Câu 1–2:** HR chỉ được xem hồ sơ thuộc nhiệm vụ; Support chỉ được xem case được giao; người nhận lương có quyền nhận đúng phiếu lương của mình qua kênh hợp lệ; A có thể mask số và dùng proxy contact; B có thể có download/export theo quyền, không mặc định raw ở dashboard; C chỉ dùng controlled review; D ít nhạy cảm hơn nhưng vẫn cần scope; E không nên hiện raw token trong giao diện bình thường, dùng secret manager.
+**1–2:** HR views only task-relevant records; Support views only assigned cases; employees receive only their own payslips via valid channels; A can mask numbers and use contact proxies; B can offer authorized downloads/exports instead of default raw dashboards; C uses controlled review only; D is lower risk yet still scoped; E should never display raw tokens in normal UIs—use secret managers.
 
-**Câu 3:** browser JavaScript không có API chung để cấm OS screenshot; Android hỗ trợ hạn capture ở một số đường qua FLAG_SECURE; iOS có detection/capture-state signals tùy phiên bản nhưng không công tắc chung ngăn mọi screenshot; Windows display affinity có điều kiện và không là DRM. Mọi cơ chế đều **không chặn camera ngoài**.
+**3:** Browser JavaScript lacks a general OS screenshot block API; Android restricts certain capture paths via `FLAG_SECURE`; iOS offers version-dependent detection/capture-state signals without a universal screenshot off-switch; Windows display affinity is conditional and not DRM. None **block external cameras**.
 
-**Câu 4:** server trả các trường đã giảm dữ liệu; khi reveal, kiểm actor, record, purpose, label/version, device requirements và TTL; client mask khi timeout/capture state nếu hỗ trợ. Khi raw đã được gửi thì không thể bảo đảm “xóa mọi bản”.
+**4:** Server returns data-reduced fields; on reveal, verify actor, record, purpose, label/version, device requirements, and TTL; client masks on timeout/capture state where supported. Once raw data is sent, "deleting all copies" cannot be guaranteed.
 
-**Câu 5:** dùng workload-secret manager, không log/render raw token; nếu phải rotate/reveal theo ngoại lệ thì identity/approval/TTL/copy restrictions phù hợp. Screenshot control không thay quản trị credential.
+**5:** Use a workload secret manager, never log/render raw tokens; if exceptional rotation/reveal is required, enforce identity/approval/TTL/copy restrictions. Screenshot controls do not replace credential management.
 
-**Câu 6:** dùng opaque session ref hoặc case ref được xem xét, không dùng email, số điện thoại hoặc định danh người thật trong watermark. Nó có thể bị crop và người dùng/tài khoản có thể bị mượn.
+**6:** Use reviewed opaque session refs or case refs—never real emails, phone numbers, or personal IDs in watermarks. Watermarks can be cropped and accounts/devices shared.
 
-**Câu 7:** export đúng phiếu lương của người nhận, có xác thực, quyền, file protection và retention phù hợp. Không bắt user phải chụp ảnh vì sản phẩm chặn export hợp pháp.
+**7:** Export exact employee payslips with authentication, authorization, file protection, and proper retention. Never force users into taking screenshots by blocking lawful exports.
 
-**Câu 8:** MASKED → AUTHORIZING → PROTECTED_VIEW → MASKED/REVOKED; capture event chỉ có thể dẫn tới trạng thái che tiếp theo, không chứng minh capture trước đó đã bị chặn.
+**8:** `MASKED` → `AUTHORIZING` → `PROTECTED_VIEW` → `MASKED/REVOKED`; capture events can transition to subsequent masking, not prove prior captures were blocked.
 
-**Câu 9:** test object-level/tenant, raw JSON, browser, Android OEM/window/dialog, iOS timing, Windows OS/affinity results, VDI camera residual risk, capture/recording, cache/backup, watermark và accessible workflows.
+**9:** Test object-level/tenant isolation, raw JSON, browsers, Android OEMs/windows/dialogs, iOS timing, Windows OS/affinity outcomes, VDI camera residual risk, capture/recording, caches/backups, watermarks, and accessible workflows.
 
-**Câu 10–11:** video/transcript/AI notes là dữ liệu dẫn xuất, cần category, ACL, purpose và retention; incident evidence dùng kho hạn quyền; metrics server-side minimization, tested capture-path coverage, unsupported device footprint, user task completion và residual risk.
+**10–11:** Videos/transcripts/AI notes are derived data needing categories, ACLs, purposes, and retention; incident evidence uses restricted vaults; metrics measure server-side minimization, tested capture-path coverage, unsupported device footprint, user task completion, and residual risk.
 
-**Câu 12:** CSS chỉ che presentation; nếu raw data đã trong DOM/API thì người dùng có thể lấy dữ liệu qua đường khác. Cần **backend projection và authorization** trước.
+**12:** CSS hides only presentation; if raw data exists in the DOM/API, users extract it via other routes. **Backend projection and authorization** must come first.
 
-## 33. Những sai lầm thường gặp
+## 33. Common misconceptions
 
-| Hiểu lầm | Vì sao sai | Cách sửa |
+| Misconception | Why Wrong | Fix |
 | --- | --- | --- |
-| “Tắt PrintScreen là ngăn screenshot.” | OS/công cụ khác/camera vẫn chụp | Mô tả phạm vi kỹ thuật, giảm raw display |
-| “Web JavaScript có API chặn mọi screenshot.” | Không có API chuẩn phổ quát | Server minimization, managed/native workflow khi cần |
-| “FLAG_SECURE ngăn cả camera ngoài.” | Camera đọc pixel vật lý | Không tuyên bố tuyệt đối |
-| “iOS báo screenshot là đã chặn ảnh.” | Notification có thể đến sau event | Phân biệt detect/prevent, hạn display |
-| “Windows affinity là DRM tuyệt đối.” | Chỉ áp theo điều kiện window/OS/capture | Runtime test và caveat |
-| “Chặn screenshot trên UI là đủ.” | API, download, export, cache vẫn lộ | End-to-end authorization |
-| “Blur bằng CSS làm dữ liệu không có ở client.” | DOM/network có thể giữ raw | Server-side projection |
-| “Mọi RESTRICTED luôn phải ẩn không ngoại lệ.” | Có nghiệp vụ/quyền hợp lệ cần bản gốc | Approved controlled review/export |
-| “Watermark chứng minh người chụp.” | Có thể crop/chỉnh, account dùng chung | Evidence bổ sung và điều tra |
-| “Watermark dùng email là vô hại.” | Email thành dữ liệu phát tán mới | Safe opaque refs |
-| “Có screen share thì toàn bộ frame bị phát hiện.” | Platform/app không nhìn mọi capture | Capability-specific claims |
-| “VDI không thể bị chụp ảnh.” | Endpoint hiển thị pixel/camera ngoài | Data minimization và residual risk |
-| “MDM quản trị tức là mọi app bị cấm capture.” | Tùy mode, OS, phiên bản, enrollment | Capability/integration testing |
-| “Một screenshot event là một vụ rò rỉ.” | Có thể là hành vi hợp lệ, thiếu chứng cứ delivery | Triaging theo context |
-| “Số screenshot event bằng 0 = an toàn.” | Có thể không quan sát được | Coverage và access/exposure metrics |
-| “Ẩn sau timeout thì ảnh cũ bị xóa.” | Bản sao vẫn tồn tại | Lifecycle/recipient actions có giới hạn |
-| “Đã mã hóa storage nên ảnh hiển thị an toàn.” | Plaintext render để đọc | View policy và access control |
-| “Cấm screenshot thay quyền nhận bản sao.” | Có thể cản nghĩa vụ/quyền hợp lệ | Separate authorized export path |
-| “Thu cả video user để điều tra tốt hơn.” | Tạo kho PII/surveillance lớn | Metadata-first evidence |
-| “OS API được gọi là kiểm soát đã PASS.” | Có thể lỗi/không hỗ trợ theo window/OS | Runtime verification |
-| “DLP screenshot giải quyết retention.” | Recording/screenshot có vòng đời riêng | Record class/purpose lifecycle |
-| “Mọi accessibility tool đều nguy hiểm.” | Có nhu cầu truy cập hợp lệ | Thiết kế tiếp cận và policy theo rủi ro |
+| "Disabling PrintScreen prevents screenshots." | OS/other tools/cameras still capture | Describe technical scope, reduce raw display |
+| "Web JavaScript has an API blocking all screenshots." | No universal standard API exists | Server minimization, managed/native flows when needed |
+| "`FLAG_SECURE` stops external cameras too." | Cameras capture physical photons | Never make absolute claims |
+| "iOS screenshot event means image blocked." | Notification can arrive post-event | Separate detection/prevention, limit display |
+| "Windows affinity is absolute DRM." | Applies conditionally by window/OS/capture | Runtime testing and caveats |
+| "UI screenshot blocking is enough." | APIs, downloads, exports, caches still leak | End-to-end authorization |
+| "CSS blur keeps data off the client." | DOM/network may hold raw data | Server-side projection |
+| "All `RESTRICTED` data must always be hidden." | Valid operations/rights require originals | Approved controlled review/export |
+| "Watermarks prove who took the screenshot." | Croppable/editable, shared accounts | Corroborating evidence and investigation |
+| "Email watermarks are harmless." | Emails become new leaked data | Safe opaque refs |
+| "Screen sharing detects every frame." | Platforms/apps miss certain captures | Capability-specific claims |
+| "VDI cannot be photographed." | Endpoints display pixels to cameras | Data minimization and residual risk |
+| "MDM management means capture is banned everywhere." | Depends on mode, OS, version, enrollment | Capability/integration testing |
+| "One screenshot event equals a leak." | May be legitimate action, lacks delivery proof | Context-based triage |
+| "Zero screenshot events = safe." | May reflect lack of observability | Coverage and access/exposure metrics |
+| "Hiding after timeout deletes old photos." | Copies remain | Limited lifecycle/recipient actions |
+| "Encrypted storage protects displayed images." | Rendered as plaintext to read | View policies and access control |
+| "Banning screenshots replaces copy rights." | Impedes lawful obligations/rights | Separate authorized export path |
+| "Record all user video for better forensics." | Creates vast PII/surveillance store | Metadata-first evidence |
+| "Calling OS API means control PASSED." | May fail/be unsupported across windows/OSes | Runtime verification |
+| "Screenshot DLP solves retention." | Recordings/screenshots have own lifecycles | Record class/purpose lifecycles |
+| "All accessibility tools are dangerous." | Legitimate access needs exist | Accessible design and risk-based policies |
 
-## 34. Checklist triển khai Ngăn screenshot
+## 34. Checklist for implementing screenshot prevention
 
-- [ ] Threat model liệt kê OS screenshot, recording, screen share, remote display và camera ngoài.
-- [ ] Tuyên bố kỹ thuật theo **platform/capture path**, không dùng ngôn ngữ tuyệt đối.
-- [ ] Có data inventory cho sensitive views, fields, files, preview, exports và recordings.
-- [ ] Nhãn/category được lấy từ **verified effective classification**, không tin client tự khai.
-- [ ] Authorization kiểm subject/action/resource/tenant/purpose và record relationship trước raw render.
-- [ ] API chỉ trả field cần thiết; không chỉ mask bằng CSS.
-- [ ] CONFIDENTIAL/RESTRICTED views có masked/minimized default phù hợp policy.
-- [ ] Reveal có server authorization, scope, TTL và audit metadata.
-- [ ] Raw secret ưu tiên được quản lý tại secret manager, không render nếu không cần.
-- [ ] Download/print/copy/export/screen_share có quyền và điều kiện riêng.
-- [ ] Web không được tuyên bố có khả năng chung chặn OS screenshot.
-- [ ] Browser UI có cache controls, hide state và watermark nếu cần, nêu giới hạn.
-- [ ] Android FLAG_SECURE được áp đúng sensitive window và kiểm thử theo thiết bị/OS.
-- [ ] iOS detection và prevention được phân biệt; test timing/lifecycle.
-- [ ] Windows display affinity được kiểm tra return/runtime trên version hỗ trợ.
-- [ ] macOS/Linux/desktop remote được đánh giá theo compositor/platform thật.
-- [ ] Managed-device attestations có nguồn đáng tin và freshness.
-- [ ] Unsupported client không được nhận raw asset nếu mandatory control không đạt.
-- [ ] VDI/RBI không được coi ngăn được camera ngoài.
-- [ ] Watermark dùng safe session refs, không phát tán email/số định danh.
-- [ ] Watermark có kiểm thử crop, zoom, responsiveness, accessibility và multi-monitor.
-- [ ] Screen sharing/demo có safe presentation mode và synthetic data khi phù hợp.
-- [ ] Recording/transcript/AI notes được phân loại và có retention/deletion riêng.
-- [ ] API, GraphQL, search, cache, CDN, signed URL và AI tools không bypass policy.
-- [ ] Session/case/label change kích hoạt revalidation và ngừng cấp raw mới.
-- [ ] Không hứa xóa ảnh chụp đã rời khỏi thiết bị hoặc tổ chức.
-- [ ] Audit không chứa raw screen/PII/secret theo mặc định.
-- [ ] Capture event được triage, không tự kết luận user vi phạm.
-- [ ] Incident evidence ở kho có quyền hẹp và thời hạn phù hợp.
-- [ ] Backup/restore áp current label/ACL/deletion ledger trước phục vụ.
-- [ ] Có UX/export hợp lệ cho biên nhận và quyền của người dùng.
-- [ ] Accessibility được kiểm thử với các workflow có quyền.
-- [ ] Negative tests bao phủ OS capture, cross-tenant, stale policy, raw API, watermark, logs.
-- [ ] Positive tests bảo đảm người đúng nhiệm vụ hoàn thành công việc.
-- [ ] Metrics phân biệt minimization coverage, capture capability và actual incidents.
-- [ ] Đã ghi residual risk: physical camera, unmanaged device, copies already delivered.
-- [ ] Có owner và review triggers khi OS, client, data category hoặc policy thay đổi.
+- [ ] Threat model covers OS screenshots, recording, screen sharing, remote display, and external cameras.
+- [ ] Technical claims scoped by **platform/capture path**, avoiding absolute language.
+- [ ] Data inventory covers sensitive views, fields, files, previews, exports, and recordings.
+- [ ] Labels/categories come from **verified effective classification**, distrusting client claims.
+- [ ] Authorization checks subject/action/resource/tenant/purpose and record relationship before raw rendering.
+- [ ] APIs return only necessary fields; never rely solely on CSS masking.
+- [ ] `CONFIDENTIAL`/`RESTRICTED` views have policy-matched masked/minimized defaults.
+- [ ] Reveals enforce server authorization, scope, TTL, and audit metadata.
+- [ ] Raw secrets managed in secret managers; unrendered unless needed.
+- [ ] Download/print/copy/export/screen_share enforce separate permissions and conditions.
+- [ ] Web never claims general capability to block OS screenshots.
+- [ ] Browser UI applies cache controls, hide states, and watermarks where needed, documenting limits.
+- [ ] Android `FLAG_SECURE` applied to exact sensitive windows and tested per device/OS.
+- [ ] iOS detection and prevention distinguished; timing/lifecycle tested.
+- [ ] Windows display affinity checked for return values/runtime behavior on supported versions.
+- [ ] macOS/Linux/remote desktops assessed per actual compositor/platform.
+- [ ] Managed-device attestations come from trusted sources with freshness checks.
+- [ ] Unsupported clients denied raw assets when mandatory controls fail.
+- [ ] VDI/RBI never claimed to block external cameras.
+- [ ] Watermarks use safe session refs, avoiding leaking emails/IDs.
+- [ ] Watermarks tested for cropping, zoom, responsiveness, accessibility, and multi-monitor.
+- [ ] Screen sharing/demos use safe presentation mode and synthetic data where appropriate.
+- [ ] Recordings/transcripts/AI notes classified with separate retention/deletion.
+- [ ] APIs, GraphQL, search, caches, CDNs, signed URLs, and AI tools cannot bypass policy.
+- [ ] Session/case/label changes trigger revalidation and stop serving new raw data.
+- [ ] Never promise deleting screenshots that left the device or organization.
+- [ ] Audits omit raw screens/PII/secrets by default.
+- [ ] Capture events triaged without auto-accusing users.
+- [ ] Incident evidence stored in narrow-access vaults with appropriate retention.
+- [ ] Backups/restores apply current labels/ACLs/deletion ledgers before serving.
+- [ ] Valid UX/export paths exist for receipts and user rights.
+- [ ] Accessibility tested across authorized workflows.
+- [ ] Negative tests cover OS capture, cross-tenant, stale policy, raw API, watermarks, logs.
+- [ ] Positive tests confirm authorized users complete tasks.
+- [ ] Metrics separate minimization coverage, capture capabilities, and actual incidents.
+- [ ] Residual risks documented: physical cameras, unmanaged devices, already-delivered copies.
+- [ ] Owners and review triggers assigned for OS, client, data category, or policy changes.
 
-## 35. Tổng kết: điều gì thực sự làm giảm rò rỉ qua screenshot?
+## 35. Summary: what actually reduces screenshot leakage?
 
-Khi một nội dung nhạy cảm đã được hiển thị, người xem hoặc thiết bị xung quanh có thể tạo bản sao bằng nhiều cách. Vì vậy, cách làm bền vững là **giảm nội dung được hiển thị từ đầu, chỉ cho những người đúng quyền thấy đúng trường, hạn thời gian và kênh truy cập, rồi bổ sung OS-supported capture restrictions, watermark, managed environment và audit theo rủi ro**. Thiết kế tốt luôn giữ đường hợp lệ cho người cần bản sao, báo cáo giới hạn kỹ thuật và đo hiệu quả dựa trên bằng chứng thật.
+Once sensitive content is displayed, viewers or nearby devices can copy it in multiple ways. Therefore, the sustainable strategy is **minimizing displayed content from the start, showing exact fields only to authorized users, bounding access windows and channels, and adding OS-supported capture restrictions, watermarks, managed environments, and risk-based auditing**. Good designs preserve valid paths for users needing copies, disclose technical limits honestly, and measure effectiveness with real evidence.
 
-**Ghi nhớ:** **“Ngăn screenshot” không phải một nút bật/tắt phổ quát.** Trên một số nền tảng native, ứng dụng có thể hạn một số đường capture; trong web thông thường không thể bảo đảm cấm OS screenshot; camera ngoài vẫn có thể chụp pixel được hiển thị. Biện pháp nền tảng là **trusted classification, least privilege, purpose limitation, server-side data minimization, masking/reveal có quyền, quản lý thiết bị, watermark thận trọng và kiểm soát bản sao/retention**. Chỉ tuyên bố thành công cho **đúng đường capture, phiên bản nền tảng và điều kiện đã được kiểm chứng**, không hứa loại bỏ hoàn toàn rò rỉ dữ liệu.
-
-
+**Key takeaway:** **"Preventing screenshots" is not a universal on/off switch.** On select native platforms, applications can restrict specific capture paths; in standard browsers, OS screenshots cannot be reliably banned; external cameras can still capture displayed pixels. The foundation consists of **trusted classification, least privilege, purpose limitation, server-side data minimization, authorized masking/reveals, device management, careful watermarks, and copy/retention governance**. Claim success only for **exact tested capture paths, platform versions, and verified conditions**—never promise complete elimination of data leakage.

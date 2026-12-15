@@ -1,159 +1,159 @@
-# Binding token to client context — Ràng buộc token với ngữ cảnh client
+# Binding token to client context
 
-Một liên kết khôi phục có thể bị sao chép từ email, lịch sử trình duyệt, ứng dụng nhắn tin hoặc một nơi ghi log ngoài ý muốn. Nếu chỉ cần sở hữu liên kết là đủ thực hiện hành động, người lấy được token có thể thử sử dụng nó trên client của mình.
+A recovery link can be copied from email, browser history, messaging apps, or unintended logging locations. If merely possessing the link suffices to perform the action, someone who obtains the token can attempt to use it on their own client.
 
-**Ràng buộc token với ngữ cảnh client** là việc máy chủ yêu cầu thêm bằng chứng về ngữ cảnh sử dụng đã được thiết lập cho token hoặc quyền recovery. Ví dụ, yêu cầu có bí mật của phiên bắt đầu recovery, hoặc chứng minh giữ một khóa riêng đã được gắn với quyền đó.
+**Binding token to client context** means the server requires additional proof of the usage context established for the recovery token or grant. For example, requiring the secret of the recovery-initiating session, or proving possession of a private key attached to that grant.
 
-Mục tiêu là thu hẹp nơi một token bị lộ có thể được sử dụng. Ràng buộc này vẫn cần đi cùng xác minh danh tính, giới hạn quyền, thời hạn, dùng một lần và kiểm soát session.
+The goal is to narrow where a leaked token can be used. This binding must still accompany identity verification, permission scoping, expiration, single-use semantics, and session controls.
 
-Các đường dẫn API, tên cookie, schema và luồng dưới đây là thiết kế minh họa cho dịch vụ khôi phục tài khoản. Chúng không phải một giao thức chuẩn để sao chép nguyên trạng vào mọi ứng dụng.
+The API paths, cookie names, schemas, and flows below are an illustrative design for an account recovery service. They are not a standard protocol to copy verbatim into every application.
 
-## 1. “Client context” gồm những gì?
+## 1. What does "client context" include?
 
-Trong một luồng recovery, từ “client” có thể chỉ ứng dụng, phiên trình duyệt hoặc một cặp khóa. Các khái niệm ấy có mức bảo đảm khác nhau.
+In a recovery flow, "client" can refer to an application, a browser session, or a key pair. Those concepts carry different levels of assurance.
 
-| Thành phần ngữ cảnh | Máy chủ biết được gì? | Giới hạn |
+| Context component | What does the server learn? | Limitations |
 | --- | --- | --- |
-| Tenant, tài khoản, hồ sơ và purpose | Token được cấp cho đối tượng và hành động nào | Chưa chứng minh ai đang cầm token |
-| ID phiên hoặc hồ sơ công khai | Request đang nhắc tới phiên hoặc hồ sơ nào | Một ID không bí mật không chứng minh sở hữu |
-| Bí mật ngẫu nhiên trong cookie recovery | Request có bí mật của ngữ cảnh được máy chủ cấp | Cookie có thể bị đánh cắp; không phải định danh phần cứng |
-| Public key đã ràng buộc và proof hợp lệ | Client có thể thực hiện phép ký bằng khóa tương ứng | Chưa tự chứng minh danh tính người sử dụng |
-| IP, User-Agent, ngôn ngữ, múi giờ | Một số đặc điểm của request | Có thể thay đổi, trùng giữa nhiều người hoặc bị giả mạo |
-| Authenticator đã đăng ký trước | Có thể cung cấp bằng chứng theo phương thức xác thực tương ứng | Chỉ có giá trị sau khi thực hiện đầy đủ kiểm tra của phương thức |
+| Tenant, account, case, and purpose | Which target and action the token was issued for | Does not prove who is holding the token |
+| Public session or case ID | Which session or case the request references | A non-secret ID does not prove possession |
+| Random secret in recovery cookie | Request holds the secret of a server-issued context | Cookies can be stolen; not a hardware identifier |
+| Bound public key and valid proof | Client can sign using the corresponding private key | Does not prove the human user's identity by itself |
+| IP, User-Agent, language, timezone | Certain request characteristics | Can change, collide across users, or be spoofed |
+| Pre-registered authenticator | Can provide proof per its authentication method | Only valid after completing all checks of that method |
 
-Không thể thay việc chứng minh sở hữu bằng cách thêm trường `deviceId` vào JSON. Nếu client tự chọn chuỗi và server chỉ so sánh lại chuỗi đó, người biết giá trị cũng có thể gửi nó.
+You cannot replace proof of possession by adding a `deviceId` field to JSON. If the client chooses a string itself and the server merely compares that string again, anyone who knows the value can send it too.
 
-Cần xác định rõ: **binding đang yêu cầu chứng minh điều gì, bằng chứng do ai cấp và kẻ tấn công có thể sao chép bằng cách nào?**
+It must be clearly defined: **what is the binding requiring proof of, who issued the proof, and how could an attacker copy it?**
 
-## 2. Phân biệt ràng buộc bắt buộc với tín hiệu rủi ro
+## 2. Distinguishing mandatory bindings from risk signals
 
-Một thiết kế có thể dùng hai nhóm điều kiện:
+A design can use two groups of conditions:
 
-| Nhóm | Ví dụ trong bài | Cách quyết định |
+| Group | Examples in this article | Decision rule |
 | --- | --- | --- |
-| Điều kiện bắt buộc | Đúng hồ sơ, purpose, bí mật cookie hoặc proof từ khóa đã ràng buộc | Thiếu hoặc sai thì không thực hiện hành động được bảo vệ |
-| Tín hiệu rủi ro | Thay đổi mạng, trình duyệt, vùng địa lý suy đoán | Điều chỉnh đánh giá rủi ro hoặc yêu cầu bằng chứng bổ sung theo policy |
+| Mandatory conditions | Matching case, purpose, cookie secret, or proof from bound key | If missing or wrong, do not execute the protected action |
+| Risk signals | Network change, browser change, inferred geography | Adjust risk evaluation or require additional proof per policy |
 
-Không nên âm thầm biến một điều kiện bắt buộc thành tùy chọn khi nó gây bất tiện. Cũng không nên coi mọi thay đổi tín hiệu rủi ro là bằng chứng người dùng đã bị chiếm tài khoản.
+Do not silently turn a mandatory condition into an optional one when it causes friction. Nor should every risk-signal change be treated as proof that the user's account was compromised.
 
-OWASP lưu ý IP và User-Agent có thể giúp phát hiện bất thường, nhưng kẻ tấn công có thể dùng chung mạng hoặc giả User-Agent. Các thuộc tính này không cung cấp một ràng buộc đáng tin cậy để tự chống mọi cuộc tấn công session. [OWASP Session Management Cheat Sheet, Binding the Session ID to Other User Properties](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#binding-the-session-id-to-other-user-properties)
+OWASP notes that IP and User-Agent can help detect anomalies, yet attackers can share a network or spoof a User-Agent. Those attributes do not provide reliable binding to defend against all session attacks on their own. [OWASP Session Management Cheat Sheet, Binding the Session ID to Other User Properties](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#binding-the-session-id-to-other-user-properties)
 
-Ví dụ, Huy bắt đầu recovery qua Wi-Fi rồi chuyển sang mạng di động. IP mới là thay đổi bình thường có thể xảy ra. Nếu hệ thống khóa cứng token theo IP ban đầu, người dùng thật có thể bị chặn dù vẫn giữ đúng bí mật ngữ cảnh.
+For example, Huy starts recovery over Wi-Fi and then switches to cellular data. A new IP is a normal change that can happen. If the system hard-locks the token to the initial IP, the legitimate user may be blocked despite still holding the right context secret.
 
-Ngược lại, người ở cùng mạng công ty có thể có IP công khai giống nhau. IP không phải một yếu tố sở hữu độc lập.
+Conversely, people on the same corporate network can share the same public IP. IP is not an independent possession factor.
 
-### Tín hiệu phải có nguồn gốc rõ
+### Signals must have clear provenance
 
-Nếu dùng địa chỉ mạng trong đánh giá, máy chủ cần biết proxy nào được phép cung cấp thông tin client. Header `X-Forwarded-For` do một người gửi trực tiếp không tự trở thành địa chỉ đã được xác minh.
+If network addresses are used in evaluation, the server must know which proxies are authorized to supply client information. An `X-Forwarded-For` header sent directly by a caller does not automatically become a verified address.
 
-Thiếu User-Agent hoặc không lấy được một thuộc tính fingerprint nên được biểu diễn là “chưa biết”. Không tự gán một giá trị mặc định rồi coi các request có cùng mặc định là cùng thiết bị.
+A missing User-Agent or unreadable fingerprint attribute should be represented as "unknown." Do not assign a default value and then treat requests sharing that default as the same device.
 
-## 3. Phải chọn thời điểm thiết lập binding
+## 3. Choosing when to establish the binding
 
-Một câu hỏi quyết định sức mạnh của cơ chế là: **token đã gắn với ngữ cảnh trước khi bị lộ, hay ai cầm token trước sẽ được tự chọn ngữ cảnh?**
+A question that determines the mechanism's strength is: **is the token bound to a context before potential exposure, or does whoever presents the token first get to pick the context?**
 
-Xét hai phương án:
+Consider two options:
 
-| Phương án | Diễn biến | Điều được bảo vệ |
+| Option | Progression | What is protected |
 | --- | --- | --- |
-| Ràng buộc từ lúc phát hành | Phiên A được tạo trước; token T được lưu cùng binding của A | Người chỉ lấy được T khó dùng T ở phiên B |
-| Ràng buộc sau lần đổi quyền đầu tiên | Bất kỳ người giữ T hợp lệ nào cũng có thể đổi lấy grant gắn với phiên của họ | Thu hẹp việc dùng lại grant sau exchange; chưa chặn người đánh cắp T đổi quyền trước |
+| Bound at issuance | Session A is created first; token T is stored with A's binding | Harder for someone who only gets T to use T in session B |
+| Bound after first privilege exchange | Any valid holder of T can exchange it for a grant tied to their session | Narrows reuse of the grant post-exchange; does not stop a thief from exchanging T first |
 
-Phương án thứ hai có thể hữu ích, nhưng không được mô tả như đã bảo vệ token gốc khỏi sử dụng trên client khác.
+The second option can be useful, but must not be described as protecting the original token from use on another client.
 
-Một thuộc tính như `client_id` công khai hoặc tên ứng dụng cũng không chứng minh request đến từ bản cài đặt hợp lệ của ứng dụng đó.
+An attribute like a public `client_id` or app name also does not prove a request came from a legitimate installation of that app.
 
-### Binding không tự tạo thêm một yếu tố xác thực
+### Binding does not automatically create an extra authentication factor
 
-Một token gửi qua email và một cookie mới tạo trên trình duyệt cho thấy hai bí mật trong một luồng. Điều đó chưa tự trở thành MFA.
+A token sent via email and a newly created browser cookie represent two secrets in a flow. That does not automatically become MFA.
 
-Kẻ tấn công có thể bắt đầu hồ sơ recovery trên chính trình duyệt của mình. Nếu hắn kiểm soát được kênh nhận token của nạn nhân, hắn có cả ngữ cảnh do mình khởi tạo lẫn token. Binding vẫn khớp nhưng người đó chưa chắc là chủ tài khoản.
+An attacker can initiate a recovery case in their own browser. If they also control the victim's token delivery channel, they possess both their initiated context and the token. The binding still matches, yet that person is not necessarily the account owner.
 
-Vì vậy, khôi phục MFA hoặc passkey cần bằng chứng theo mức rủi ro của hành động. Việc binding khớp chỉ là một điều kiện trong quyết định.
+Therefore, MFA or passkey recovery requires evidence proportional to the action's risk. Matching binding is only one condition in the decision.
 
-## 4. Luồng minh họa: binding với phiên bắt đầu recovery
+## 4. Illustrative flow: binding to the recovery-initiating session
 
-Thiết kế này dùng một bí mật ngữ cảnh do server tạo, lưu trong cookie của trình duyệt bắt đầu recovery.
+This design uses a server-generated context secret stored in a cookie on the browser that starts recovery.
 
-### Bước 1 — Tạo ngữ cảnh trước khi phát hành token
+### Step 1 — Create context before issuing token
 
-1. Người dùng bắt đầu trên trang recovery chính thức.
-2. Server tạo ngữ cảnh C với bí mật ngẫu nhiên khó đoán và thời hạn hữu hạn.
-3. Trình duyệt nhận cookie chứa bí mật của C.
-4. Khi policy cho phép phát hành token T, bản ghi T được liên kết với C, hồ sơ recovery và purpose.
-5. Chỉ T được chuyển qua kênh recovery; bí mật của C không được gửi kèm trong email.
+1. The user starts on the official recovery page.
+2. The server creates context C with an unpredictable random secret and a finite lifetime.
+3. The browser receives a cookie containing C's secret.
+4. When policy permits issuing token T, T's record is linked to C, the recovery case, and purpose.
+5. Only T is sent via the recovery channel; C's secret is not included in the email.
 
-Một header minh họa:
+An illustrative header:
 
 ```http
 Set-Cookie: __Host-recovery_ctx=<opaque-random-value>; Secure; HttpOnly; SameSite=Lax; Path=/
 Cache-Control: no-store
 ```
 
-Với tiền tố `__Host-`, cookie cần `Secure`, `Path=/` và không có `Domain`. `HttpOnly` hạn chế JavaScript đọc giá trị cookie, nhưng script độc hại vẫn có thể gây request mang cookie. [OWASP Session Management Cheat Sheet, Cookies](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#cookies)
+With the `__Host-` prefix, the cookie requires `Secure`, `Path=/`, and no `Domain`. `HttpOnly` restricts JavaScript from reading the cookie value, though malicious scripts can still trigger requests carrying the cookie. [OWASP Session Management Cheat Sheet, Cookies](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#cookies)
 
-`Path=/` không cấp quyền toàn hệ thống. Quyền recovery vẫn được server giới hạn ở các endpoint và thao tác phù hợp. Lựa chọn `SameSite` phải phù hợp luồng mở liên kết; thuộc tính cookie không thay thế thiết kế chống CSRF.
+`Path=/` does not grant system-wide privilege. Recovery permissions remain restricted by the server to appropriate endpoints and operations. `SameSite` choices must fit the link-opening flow; cookie attributes do not replace anti-CSRF design.
 
-### Bước 2 — Mở liên kết để xem trang tiếp tục
+### Step 2 — Open link to view continuation page
 
-Một GET từ liên kết email chỉ phục vụ việc mở trang. Nó không đổi mật khẩu, gỡ MFA, đăng ký passkey hoặc tiêu thụ quyền dùng một lần.
+A GET from an email link only serves to open the page. It does not change passwords, remove MFA, enroll passkeys, or consume single-use authority.
 
-Cần tính đến phần mềm quét liên kết, preview của ứng dụng email và thao tác prefetch. Những request ấy không thể được coi là hành động xác nhận của chủ tài khoản.
+Link scanners, email app previews, and prefetching must be accounted for. Those requests cannot be treated as confirmation actions by the account owner.
 
-Không đưa bí mật cookie C vào URL để “giúp mở ở mọi trình duyệt”. Nếu cả T và C cùng nằm trong một liên kết bị sao chép, lợi ích của việc yêu cầu hai thành phần giảm đáng kể.
+Do not place cookie secret C into the URL to "help open it in any browser." If both T and C appear in one copied link, the benefit of requiring two components drops significantly.
 
-### Bước 3 — Đổi token bằng request được bảo vệ
+### Step 3 — Exchange token via protected request
 
-Khi người dùng chủ động tiếp tục, client gửi POST tới endpoint exchange, gồm token T theo hợp đồng của API. Trình duyệt gửi cookie C theo cơ chế cookie.
+When the user actively continues, the client sends a POST to the exchange endpoint, including token T per the API contract. The browser attaches cookie C per cookie rules.
 
-Server kiểm tra:
+The server verifies:
 
-- Token có định dạng hợp lệ, đúng secret và còn được phép sử dụng.
-- T gắn với đúng tenant, tài khoản, hồ sơ và purpose.
-- Bí mật cookie xác minh được ngữ cảnh C đã lưu.
-- Binding của T đúng với C; hồ sơ không bị hủy hoặc thay thế.
-- Request đáp ứng cơ chế chống CSRF và các điều kiện policy.
-- Hành động không vượt ngân sách thử và giới hạn tài nguyên.
+- The token has a valid format, valid secret, and is still permitted for use.
+- T is linked to the exact tenant, account, case, and purpose.
+- The cookie secret verifies the stored context C.
+- T's binding matches C; the case has not been canceled or superseded.
+- The request satisfies anti-CSRF mechanisms and policy conditions.
+- The action does not exceed attempt budgets and resource limits.
 
-Không lấy một `contextRef` từ body rồi coi nó thay thế bằng chứng cookie. Client có thể khai định danh mong muốn; server mới là nơi xác minh quan hệ và bí mật.
+Do not take a `contextRef` from the body and treat it as a substitute for cookie proof. The client may declare a desired identifier; only the server verifies the relationship and secret.
 
-### Bước 4 — Cấp recovery grant hẹp
+### Step 4 — Issue narrow recovery grant
 
-Nếu kiểm tra thành công, server có thể tiêu thụ T để tạo một grant G chỉ cho phép tiếp tục đúng hồ sơ và hành động đã xác định.
+If checks pass, the server can consume T to create a grant G allowing continuation strictly for the identified case and action.
 
-OWASP mô tả khả năng đổi mã hoặc URL token thành một phiên giới hạn, chẳng hạn chỉ cho phép đặt lại mật khẩu. Token recovery không nên mặc nhiên mở một phiên đăng nhập đầy đủ. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP describes exchanging a code or URL token for a limited session, such as permitting only password reset. A recovery token should not implicitly open a full login session. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Trong ví dụ này, G có bí mật mới do server tạo và gắn với C. Việc tiêu thụ T và tạo G cần có bảo đảm nhất quán; không để một khoảng trống cho hai request cùng đổi T thành hai grant hợp lệ.
+In this example, G has a fresh server-generated secret bound to C. Consuming T and creating G require consistency guarantees; never leave a gap where two requests exchange T for two valid grants.
 
-Grant được cấp sau khi kiểm tra quyền không dùng lại một session identifier do client tự đặt. Ngữ cảnh trước recovery cũng không được tự nâng thành session đăng nhập.
+The grant issued after authorization checks does not reuse a client-supplied session identifier. Nor does the pre-recovery context automatically promote to a login session.
 
-### Bước 5 — Kiểm tra lại ở thao tác cuối
+### Step 5 — Re-verify at the final operation
 
-Khi thực sự đổi mật khẩu hoặc thực hiện bước recovery khác, server kiểm tra lại G, C, hạn dùng, purpose và trạng thái hồ sơ hiện tại.
+When actually changing the password or performing another recovery step, the server re-verifies G, C, expiration, purpose, and current case status.
 
-Một lần binding khớp lúc mở form không giữ quyền vĩnh viễn. Hồ sơ có thể bị thu hồi trong lúc người dùng đang nhập dữ liệu.
+A binding match when opening the form does not hold permanent authority. The case may be revoked while the user is typing data.
 
 ```mermaid
 sequenceDiagram
-    participant A as Trình duyệt bắt đầu
+    participant A as Initiating Browser
     participant S as Recovery service
-    participant M as Kênh recovery
-    A->>S: Bắt đầu recovery
-    S-->>A: Cookie ngữ cảnh C
-    S->>S: Gắn token T với C và hồ sơ
-    S->>M: Gửi T qua kênh được phép
-    A->>S: GET trang tiếp tục
-    S-->>A: Trang chưa thực hiện thay đổi
-    A->>S: POST exchange: T, cookie C, bằng chứng CSRF
-    S->>S: Kiểm tra và đổi T thành grant G nguyên tử
-    S-->>A: Grant hẹp G
-    A->>S: POST hành động với G và C
-    S->>S: Kiểm lại quyền và commit thay đổi
+    participant M as Recovery channel
+    A->>S: Start recovery
+    S-->>A: Context cookie C
+    S->>S: Bind token T to C and case
+    S->>M: Send T via permitted channel
+    A->>S: GET continuation page
+    S-->>A: Page making no state change
+    A->>S: POST exchange: T, cookie C, CSRF proof
+    S->>S: Verify and exchange T for grant G atomically
+    S-->>A: Narrow grant G
+    A->>S: POST action with G and C
+    S->>S: Re-verify permission and commit change
 ```
 
-## 5. Mô hình dữ liệu cần giữ điều gì?
+## 5. What should the data model retain?
 
-Một bản ghi token minh họa có thể mô tả như sau. Các trường `Ref` là tham chiếu nội bộ giả, không phải secret.
+An illustrative token record can be described as follows. The `Ref` fields are placeholder internal references, not secrets.
 
 ```json
 {
@@ -172,135 +172,135 @@ Một bản ghi token minh họa có thể mô tả như sau. Các trường `Re
 }
 ```
 
-Mốc thời gian trên chỉ để minh họa dữ liệu, không phải khuyến nghị TTL cố định.
+The timestamps above are for data illustration only, not a fixed TTL recommendation.
 
-Server lưu dữ liệu xác minh bí mật theo thiết kế phù hợp; không trả verifier cho client. Ngữ cảnh có thời hạn, trạng thái và dữ liệu xác minh riêng. Việc bảo vệ mã ngắn cũng cần xét nguy cơ thử ngoại tuyến nếu dữ liệu xác minh bị lộ.
+The server stores secret verification data per an appropriate design; never return verifiers to the client. Contexts have their own expirations, states, and verification data. Protecting short codes must also account for offline brute-force risk if verification data leaks.
 
-Nếu dùng token tự chứa đã ký, chữ ký bảo vệ tính toàn vẹn claim, không bảo đảm người trình token giữ đúng cookie hoặc khóa riêng. Server vẫn phải kiểm bằng chứng client tương ứng và trạng thái thu hồi cần thiết.
+If using signed self-contained tokens, the signature protects claim integrity—not that the presenter holds the right cookie or private key. The server must still check the corresponding client proof and required revocation state.
 
-### Không cho thay binding bằng request thường
+### Disallowing binding changes via normal requests
 
-Các trường như `bindingMode`, `bindingRef`, tài khoản và purpose do server xác định sau các bước được phép. Client không có quyền sửa chúng chỉ bằng một request hoàn tất.
+Fields such as `bindingMode`, `bindingRef`, account, and purpose are determined by the server after authorized steps. Clients have no right to mutate them simply through a completion request.
 
-Các tình huống phải bị chặn trong mô hình này gồm:
+Scenarios that must be blocked in this model include:
 
-- Token của C1 nhưng client gửi cookie của C2.
-- Token của hồ sơ A nhưng body chỉ định tài khoản B.
-- Token đặt mật khẩu được đưa tới endpoint gỡ MFA.
-- Binding yêu cầu khóa nhưng request xin dùng cookie thay thế.
-- Request đưa public key mới để thay public key đã gắn với token.
+- C1's token, while the client sends C2's cookie.
+- Case A's token, while the body specifies account B.
+- Password-reset token sent to an MFA-removal endpoint.
+- Binding requires a key, yet the request asks to use a cookie instead.
+- Request supplies a new public key to replace the public key bound to the token.
 
-Nếu policy cho phép chuyển binding, đó là một thủ tục riêng có căn cứ cấp quyền, không phải thao tác sửa thuộc tính tùy ý.
+If policy permits transferring a binding, it must be a dedicated procedure with authorization grounds, not an arbitrary attribute edit.
 
-## 6. CSRF và binding bảo vệ những khía cạnh khác nhau
+## 6. CSRF and binding protect different dimensions
 
-Một cookie được trình duyệt gửi tự động có thể giúp xác minh ngữ cảnh, nhưng cũng tạo ra yêu cầu kiểm soát request do website khác kích hoạt.
+A cookie sent automatically by the browser can help verify context, yet also introduces the need to control requests triggered by other websites.
 
-OWASP khuyến nghị bảo vệ request thay đổi trạng thái bằng cơ chế chống CSRF phù hợp và tránh dùng GET cho các thay đổi đó. [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
+OWASP recommends protecting state-changing requests with appropriate anti-CSRF mechanisms and avoiding GET for those changes. [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
 
-Trong luồng minh họa:
+In the illustrative flow:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to answer |
 | --- | --- |
-| Token recovery | Client có bằng chứng recovery được cấp cho hồ sơ này không? |
-| Cookie ngữ cảnh | Request có ngữ cảnh đã gắn với token không? |
-| Cơ chế chống CSRF | Request dùng cookie có đáp ứng hợp đồng về nguồn và sự tương tác không? |
-| Policy recovery | Các bằng chứng hiện có đủ cho hành động này không? |
-| Kiểm tra trạng thái cuối | Quyền còn hiệu lực tại thời điểm thực hiện không? |
+| Recovery token | Does the client have recovery proof issued for this case? |
+| Context cookie | Does the request carry the context bound to the token? |
+| Anti-CSRF mechanism | Does the cookie-bearing request meet the origin and interaction contract? |
+| Recovery policy | Is the currently held evidence sufficient for this action? |
+| Final state check | Is the permission still valid at execution time? |
 
-Không dùng token recovery làm một giá trị chống CSRF dùng chung cho toàn bộ ứng dụng. Hai loại token cần mục đích và vòng đời riêng.
+Do not use the recovery token as an application-wide anti-CSRF value. Both token types need distinct purposes and lifecycles.
 
-Origin và Fetch Metadata có thể tham gia kiểm soát request trình duyệt theo policy. Chúng không tự chứng minh một người hoặc một bản cài đặt ứng dụng native; client ngoài trình duyệt có thể tự tạo nhiều header.
+Origin and Fetch Metadata can participate in browser request controls per policy. They do not by themselves prove a human or a native app installation; non-browser clients can craft many headers.
 
-Nếu kiểm tra Origin, cần so khớp nguồn được phép theo cấu trúc chính xác, bao gồm scheme, host và port. Một chuỗi chứa tên miền tin cậy không đủ để được coi là đúng nguồn.
+When checking Origin, match allowed origins structurally and exactly, including scheme, host, and port. A string merely containing a trusted domain name is insufficient to count as a valid origin.
 
-## 7. Khi cần ràng buộc với khóa của client
+## 7. When binding to a client key is needed
 
-Một ứng dụng có thể giữ cặp khóa riêng và dùng khóa riêng tạo proof. Token hoặc grant được server liên kết với public key tương ứng.
+An application can hold a private key pair and use the private key to generate proof. The token or grant is linked by the server to the corresponding public key.
 
-Ý tưởng là người lấy được token nhưng không dùng được khóa sẽ thiếu bằng chứng cần thiết. Tuy nhiên, binding chỉ có giá trị khi server biết đúng public key nào đã được chấp nhận trong đúng bước cấp quyền.
+The idea is that someone who steals the token without access to the key lacks the required proof. However, binding only has value when the server knows exactly which public key was accepted at the right authorization step.
 
-Một thiết kế cho recovery phải giải quyết ít nhất:
+A recovery design must address at least:
 
-1. Cách thiết lập khóa và chứng minh quyền gắn khóa với hồ sơ.
-2. Cách kiểm tra proof gắn với đúng request và quyền đang trình.
-3. Độ mới của proof, challenge hoặc nonce và kiểm soát phát lại.
-4. Thuật toán được chấp nhận và cách quản lý vòng đời khóa.
-5. Cách xử lý mất khóa và chuyển thiết bị mà không hạ điều kiện cấp quyền.
+1. How the key is established and permission to attach the key to the case is proven.
+2. How proof is verified against the exact request and presented grant.
+3. Proof freshness, challenges or nonces, and replay controls.
+4. Accepted algorithms and key lifecycle management.
+5. Handling key loss and device switching without lowering authorization conditions.
 
-Public key mới tạo chứng minh khả năng dùng một khóa mới. Nó chưa chứng minh người tạo khóa là chủ tài khoản. Đăng ký passkey mới trong recovery cũng cần quyền đăng ký đã được thiết lập trước.
+A newly generated public key proves ability to use a new key. It does not prove the key creator is the account owner. Enrolling a new passkey during recovery also requires pre-established enrollment authority.
 
-### DPoP là một tham chiếu có phạm vi cụ thể
+### DPoP is a specifically scoped reference
 
-RFC 9449 định nghĩa DPoP để ràng buộc OAuth access/refresh token với khóa của client. Proof cần được kiểm tra theo giao thức, gồm quan hệ với khóa đã gắn token, request và chống phát lại. Một proof hợp lệ tự nó không phải cơ chế xác thực hay quyết định quyền truy cập. [RFC 9449, Concept and Checking DPoP Proofs](https://www.rfc-editor.org/rfc/rfc9449.html#section-4.3)
+RFC 9449 defines DPoP to bind OAuth access/refresh tokens to a client key. Proofs must be checked per the protocol, including relationship to the token-bound key, the request, and anti-replay. A valid proof by itself is not an authentication mechanism or access decision. [RFC 9449, Concept and Checking DPoP Proofs](https://www.rfc-editor.org/rfc/rfc9449.html#section-4.3)
 
-Nếu hệ thống dùng OAuth cùng DPoP, nên triển khai đầy đủ hợp đồng của giao thức bằng thành phần phù hợp. Thêm một JWT tự ký vào endpoint recovery không tự biến endpoint đó thành triển khai DPoP.
+If the system uses OAuth with DPoP, implement the protocol contract fully using appropriate components. Adding a self-signed JWT to a recovery endpoint does not turn that endpoint into a DPoP implementation.
 
-DPoP cũng không mặc nhiên bảo vệ toàn bộ request body; bảo vệ đường truyền và xử lý đúng dữ liệu hành động vẫn cần thiết. [RFC 9449, Request Integrity](https://www.rfc-editor.org/rfc/rfc9449.html#section-11.7)
+DPoP also does not inherently protect the entire request body; transport security and proper action-data handling remain necessary. [RFC 9449, Request Integrity](https://www.rfc-editor.org/rfc/rfc9449.html#section-11.7)
 
-Không suy ra khóa “không xuất được” có nghĩa client không thể bị lạm dụng. Script độc hại trong cùng ngữ cảnh có thể gọi chức năng ký hoặc kích hoạt request khi client còn hoạt động. Cần xét khả năng sử dụng khóa trái phép bên cạnh khả năng lấy ra private key.
+Do not infer that a "non-exportable" key means the client cannot be abused. Malicious scripts in the same context can invoke signing functions or trigger requests while the client is active. Unauthorized key usage must be considered alongside private-key extraction.
 
-## 8. Người dùng mở email ở thiết bị khác thì sao?
+## 8. What if the user opens email on another device?
 
-Đây là tình huống cần thiết kế ngay từ đầu, đặc biệt khi module phục vụ người mất thiết bị xác thực.
+This scenario must be designed from the start, especially when the module serves users who lost an authentication device.
 
-Ví dụ, Minh bắt đầu recovery trên laptop A nhưng mở email bằng điện thoại B. B có T nhưng không có C của A.
+For example, Minh starts recovery on laptop A but opens email on phone B. B has T, but does not have A's C.
 
-Một chính sách khóa theo phiên bắt đầu phải xử lý đúng sự thiếu hụt ấy; không được tự tạo C mới rồi sửa token sang C mới chỉ vì T đúng.
+A policy locked to the initiating session must handle that absence properly; never mint a new C and rewrite the token to the new C merely because T is valid.
 
-Các lựa chọn minh họa:
+Illustrative options:
 
-| Lựa chọn | Cách duy trì ý nghĩa bảo mật |
+| Option | How security semantics are preserved |
 | --- | --- |
-| Tiếp tục ở trình duyệt ban đầu | Người dùng nhập mã hoặc tiếp tục trên A; A vẫn giữ C |
-| Bắt đầu hồ sơ mới trên B | B có ngữ cảnh mới và phải hoàn thành bằng chứng recovery của hồ sơ mới |
-| Chuyển ngữ cảnh có phê duyệt | Một thủ tục được bảo vệ xác nhận chuyển từ ngữ cảnh đang có quyền |
-| Luồng thay thế khi mất A | Policy yêu cầu bằng chứng phù hợp khác; không giả định cookie cũ còn tồn tại |
+| Continue in original browser | User enters code or continues on A; A still holds C |
+| Start a new case on B | B gets a new context and must complete the new case's recovery proofs |
+| Approved context transfer | A protected procedure confirms transferring from the currently authorized context |
+| Alternate flow when A is lost | Policy requires other appropriate proof; does not assume old cookie remains |
 
-Nếu cho nhập mã đọc từ email vào A, mã vẫn cần thời hạn, giới hạn thử và dùng một lần theo thiết kế. Không yêu cầu người dùng gửi cả mã và cookie cho nhân viên hỗ trợ.
+If allowing a code read from email to be entered on A, the code still needs expiration, attempt limits, and single-use per design. Never ask users to send both the code and cookie to support staff.
 
-Một QR chứa cả token lẫn bí mật ngữ cảnh chỉ chuyển toàn bộ quyền tới người quét. QR không tự tạo ra sự phê duyệt hoặc bảo đảm đúng người nhận.
+A QR code containing both the token and context secret simply transfers all authority to whoever scans it. A QR code does not by itself create approval or ensure the right recipient.
 
-### Trường hợp mất hẳn thiết bị ban đầu
+### When the original device is completely lost
 
-Recovery không thể luôn phụ thuộc vào một thiết bị mà người dùng đã mất. Nhưng việc có đường thay thế không đồng nghĩa bỏ qua mọi binding khi gặp lỗi.
+Recovery cannot always depend on a device the user lost. Yet having an alternate path does not mean skipping all bindings upon error.
 
-Hệ thống cần một phương án có mức bằng chứng phù hợp với rủi ro: phương thức recovery đã đăng ký, authenticator còn dùng được, hoặc quy trình xác minh danh tính đã được phê duyệt.
+The system needs a path with evidence commensurate to the risk: a registered recovery method, a still-usable authenticator, or an approved identity verification workflow.
 
-Nếu phương án ấy không đạt yêu cầu cho việc gỡ MFA hoặc thêm passkey, chỉ một token đúng và một trình duyệt mới vẫn chưa đủ.
+If that path does not meet requirements for removing MFA or adding a passkey, a valid token and a new browser alone remain insufficient.
 
-## 9. Xử lý mismatch mà không mở đường tắt
+## 9. Handling mismatches without opening shortcuts
 
-Trong ví dụ, một request có binding sai bị từ chối thực hiện hành động. Phản hồi công khai có thể hướng dẫn tiếp tục trên trình duyệt ban đầu hoặc bắt đầu lại theo luồng chính thức.
+In the example, a request with a mismatched binding is denied from performing the action. The public response can guide continuing in the original browser or restarting via the official flow.
 
-Không nên trả:
+Avoid returning:
 
 ```text
-Token đúng, nhưng cookie của bạn thuộc phiên khác.
-Hãy đặt contextRef thành ctx_123 để tiếp tục.
+Token is valid, but your cookie belongs to another session.
+Set contextRef to ctx_123 to continue.
 ```
 
-Thông báo ấy tiết lộ kết quả kiểm tra từng phần và khuyến khích client điều chỉnh một định danh đáng lẽ do server quản lý.
+That message leaks partial check results and encourages the client to manipulate an identifier that should be server-managed.
 
-Một cách diễn đạt an toàn hơn:
+A safer phrasing:
 
-> Chưa thể tiếp tục khôi phục trong ngữ cảnh hiện tại. Hãy làm theo hướng dẫn trên trang khôi phục chính thức.
+> Unable to continue recovery in the current context. Please follow the instructions on the official recovery page.
 
-Chi tiết nội bộ có thể phân biệt `CONTEXT_MISSING`, `CONTEXT_EXPIRED`, `BINDING_MISMATCH` và lỗi phụ thuộc, với quyền xem phù hợp.
+Internal details may distinguish `CONTEXT_MISSING`, `CONTEXT_EXPIRED`, `BINDING_MISMATCH`, and dependency errors, under appropriate viewing permissions.
 
-### Không tiêu thụ token chỉ vì có người gửi binding sai
+### Do not consume the token just because someone sent a wrong binding
 
-Nếu một người ngoài biết token reference nhưng thiếu secret hoặc cookie, việc tự thu hồi token ngay sau một lần thử có thể tạo khả năng làm gián đoạn người thật.
+If an outsider knows a token reference but lacks the secret or cookie, auto-revoking the token on a single mismatch could create a way to disrupt real users.
 
-Policy chống lạm dụng cần phân biệt từ chối request, giới hạn thử và quyết định thu hồi quyền. Không để một endpoint chưa xác thực khóa toàn bộ đăng nhập hay xóa phương thức xác thực của người dùng chỉ bằng cách khai tài khoản.
+Anti-abuse policy must separate rejecting a request, attempt rate-limiting, and revoking grants. Never let an unauthenticated endpoint lock out all logins or delete a user's authentication methods merely by supplying an account identifier.
 
-Ngược lại, không được cho bỏ kiểm tra binding vì kho ngữ cảnh timeout. Không xác minh được điều kiện bắt buộc thì chưa đủ cơ sở cấp quyền.
+Conversely, never skip binding verification because the context store timed out. When a mandatory condition cannot be verified, there is insufficient basis to grant authority.
 
-## 10. Giữ binding đúng qua race, retry và thay đổi trạng thái
+## 10. Keeping binding intact across races, retries, and state changes
 
-Binding cần được cưỡng chế ở điểm đổi quyền và điểm thực hiện hành động, không chỉ trong middleware trước khi đọc dữ liệu.
+Binding must be enforced at the grant-exchange point and the action-execution point, not solely in middleware before reading data.
 
-Pseudo-code minh họa:
+Illustrative pseudocode:
 
 ```text
 exchange(tokenSecret, contextSecret, request):
@@ -331,35 +331,35 @@ exchange(tokenSecret, contextSecret, request):
     return grant through the protected delivery mechanism
 ```
 
-Đây là mô hình logic, không phải code hoàn chỉnh để triển khai. Tra cứu, xác minh secret, xử lý không tìm thấy, rollback và kiểm soát lỗi cần có thiết kế tương ứng.
+This is a logic model, not complete production-ready code. Lookup, secret verification, not-found handling, rollback, and error control require corresponding design.
 
-Nếu trạng thái context hoặc policy có thể thay đổi đồng thời, mức cô lập và cơ chế version phải ngăn quyết định dựa trên dữ liệu đã hết hiệu lực.
+If context state or policy can change concurrently, isolation levels and versioning must prevent decisions based on stale data.
 
-Một proof hoặc một cookie còn đúng không làm token đã tiêu thụ có quyền mới. Retry cùng thao tác cần hợp đồng chống lặp riêng; không dùng retry để cấp lại grant vô hạn hoặc đổi binding.
+A still-valid proof or cookie does not give a consumed token new authority. Retrying the same operation needs a dedicated anti-duplication contract; do not use retries to reissue grants indefinitely or alter bindings.
 
-Các replica có thể có độ trễ. Điều kiện dùng một lần và thu hồi cần dựa trên cơ chế có thẩm quyền đáp ứng bảo đảm của hệ thống, thay vì tùy request đọc được bản sao cũ nào.
+Replicas may have lag. Single-use and revocation conditions must rely on authoritative mechanisms meeting the system's guarantees, rather than whichever stale replica a request happens to read.
 
-## 11. Giới hạn bảo vệ cần nói rõ
+## 11. Protection boundaries to state clearly
 
-Một bảng tình huống giúp diễn đạt đúng giá trị của thiết kế:
+A scenario table helps articulate the design's exact value:
 
-| Tình huống | Binding với cookie C từ lúc phát hành giúp gì? | Giới hạn còn lại |
+| Scenario | How does binding to cookie C at issuance help? | Remaining limitations |
 | --- | --- | --- |
-| Chỉ T bị sao chép sang B | B thiếu C nên không thực hiện được exchange đã bảo vệ | Luồng khác có thể có điều kiện riêng |
-| T và C cùng bị lấy | Không còn phân biệt bằng hai bí mật ấy | Cần giới hạn quyền và kiểm soát bổ sung |
-| Kẻ tấn công cùng IP với nạn nhân | Không tự có C chỉ nhờ cùng mạng | IP chỉ là tín hiệu |
-| Người dùng đổi mạng nhưng giữ C | Có thể tiếp tục nếu policy khác cho phép | Vẫn đánh giá rủi ro hiện tại |
-| XSS trong trang recovery | Không thể dựa vào HttpOnly để ngăn mọi hành động | Script có thể thao tác trong ngữ cảnh trình duyệt |
-| Kẻ tấn công bắt đầu recovery và kiểm soát email | Có thể giữ đúng C của chính hắn và nhận T | Binding không thay xác minh chủ tài khoản |
-| Người dùng mất trình duyệt ban đầu | C có thể không còn | Cần luồng recovery thay thế có bằng chứng phù hợp |
+| Only T is copied to B | B lacks C so protected exchange cannot run | Other flows may have separate conditions |
+| Both T and C are stolen | No longer distinguished by those two secrets | Requires scope limits and additional controls |
+| Attacker shares IP with victim | Does not gain C merely from sharing a network | IP is only a signal |
+| User switches networks while keeping C | Can continue if other policy permits | Still evaluates current risk |
+| XSS on recovery page | Cannot rely on HttpOnly to stop all actions | Scripts can act inside the browser context |
+| Attacker starts recovery and controls email | Can hold their own matching C and receive T | Binding does not replace owner verification |
+| User loses original browser | C may be gone | Needs alternate recovery flow with appropriate proof |
 
-Không mô tả mọi cookie là “device binding”. Một hồ sơ trình duyệt có thể được di chuyển, sao chép hoặc chạy trên nhiều môi trường; tính chất phụ thuộc vào nền tảng và cách bảo vệ dữ liệu.
+Do not describe every cookie as "device binding." A browser profile can be moved, copied, or run across environments; actual properties depend on the platform and data protection.
 
-Tương tự, proof từ khóa mới tạo không bảo đảm một thiết bị cụ thể chưa bị chiếm. Cần mô tả đúng điều đã xác minh, không suy rộng thành mức tin cậy của toàn thiết bị.
+Likewise, proof from a newly generated key does not guarantee a specific device is uncompromised. State accurately what was verified without extrapolating to full-device trust.
 
-## 12. Ghi nhận binding mà không làm lộ quyền recovery
+## 12. Logging binding without exposing recovery authority
 
-Một audit event đề xuất:
+A proposed audit event:
 
 ```json
 {
@@ -374,24 +374,24 @@ Một audit event đề xuất:
 }
 ```
 
-Chỉ ghi các tham chiếu khi máy chủ đã có căn cứ ánh xạ chúng. Request rác có thể chưa thuộc một tài khoản hay hồ sơ được xác định.
+Only log references once the server has a basis to map them. Junk requests may not yet belong to an identified account or case.
 
-Không ghi token, cookie context, grant, private key, proof chứa dữ liệu nhạy cảm hoặc URL recovery đầy đủ. Nếu cần điều tra public-key binding, ưu tiên tham chiếu khóa được quản lý theo mục đích và thời hạn lưu, không thu thập fingerprint thiết bị vô hạn.
+Do not log tokens, context cookies, grants, private keys, proofs containing sensitive data, or full recovery URLs. When public-key binding investigation is needed, prefer key references managed by purpose and retention period rather than collecting unbounded device fingerprints.
 
-Các chỉ số hữu ích có thể là tỷ lệ thiếu context, mismatch theo phiên bản client, số lần phải bắt đầu lại và tỷ lệ người dùng không tiếp tục được khi mở email trên thiết bị khác.
+Useful metrics include missing-context rates, mismatches by client version, restart counts, and rates of users unable to proceed when opening email on another device.
 
-Không dùng một tỷ lệ mismatch cao để kết luận ngay là tấn công. Nó cũng có thể phản ánh cookie bị chặn, ứng dụng mở webview khác hoặc một luồng cross-device chưa được thiết kế đầy đủ.
+Do not use a high mismatch rate to immediately conclude an attack. It may also reflect blocked cookies, email apps opening different webviews, or an incompletely designed cross-device flow.
 
-## 13. Cách lựa chọn cho một luồng recovery cụ thể
+## 13. Choosing for a specific recovery flow
 
-Để lựa chọn binding, cần trả lời các câu hỏi theo đúng hành động đang bảo vệ:
+To select a binding approach, answer these questions for the exact action being protected:
 
-1. Token bị lấy riêng lẻ ở đâu, và kẻ tấn công có thể lấy thêm cookie hoặc dùng khóa không?
-2. Ngữ cảnh được thiết lập trước khi phát hành hay sau khi ai đó trình token?
-3. Luồng bình thường có chuyển giữa email app, webview, trình duyệt và thiết bị không?
-4. Người dùng có thể mất chính client giữ binding không?
-5. Bằng chứng recovery hiện có đủ cho đặt mật khẩu, gỡ MFA hay đăng ký passkey đến mức nào?
-6. Khi binding thiếu, hệ thống có phương án tiếp tục được phê duyệt hay chỉ vô tình hạ điều kiện?
-7. Quyền mới sau exchange có giữ nguyên giới hạn và kiểm tra lại tại thao tác cuối không?
+1. Where could the token be intercepted individually, and could an attacker also obtain the cookie or use the key?
+2. Is the context established before issuance or after someone presents the token?
+3. Does the normal flow transition across email apps, webviews, browsers, and devices?
+4. Could the user lose the very client holding the binding?
+5. To what degree is the available recovery evidence sufficient for password reset, MFA removal, or passkey enrollment?
+6. When binding is missing, does the system have an approved continuation path or does it accidentally weaken conditions?
+7. Does the post-exchange grant preserve restrictions and get re-checked at the final operation?
 
-Ràng buộc token với client context có giá trị khi điều kiện được server thiết lập từ đúng thời điểm, được kiểm tra bằng bằng chứng phù hợp và có đường xử lý mất ngữ cảnh rõ ràng. Cần giữ mục tiêu cụ thể: giảm khả năng sử dụng một quyền recovery bị lấy sang ngữ cảnh khác, trong khi vẫn xác minh đúng chủ tài khoản và đúng phạm vi hành động.
+Binding a token to client context is valuable when conditions are established by the server at the right time, checked with appropriate proof, and paired with clear lost-context handling. Keep the goal concrete: reduce the ability to take a stolen recovery grant into another context, while still verifying the true account owner and exact action scope.

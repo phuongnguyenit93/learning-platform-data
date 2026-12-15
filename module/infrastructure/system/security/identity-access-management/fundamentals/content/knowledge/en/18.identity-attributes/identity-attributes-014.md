@@ -1,238 +1,238 @@
 # Attribute privacy
 
-## 1. Quyền riêng tư của thuộc tính danh tính là gì?
+## 1. What is identity attribute privacy?
 
-Attribute privacy là việc kiểm soát dữ liệu thuộc tính danh tính trong suốt quá trình thu thập, sử dụng, chia sẻ, lưu giữ và loại bỏ. Mục tiêu là để một bên chỉ nhận và xử lý những thông tin phù hợp với nhiệm vụ đã xác định, trong phạm vi và thời gian cần thiết.
+Attribute privacy is controlling identity attribute data throughout collection, usage, sharing, retention, and disposal. The goal is for each party to receive and process only information suited to its defined task, within the necessary scope and duration.
 
-Ví dụ, một cổng học tập của doanh nghiệp cần nhận diện người đăng nhập, biết người đó còn là nhân viên và có được tham gia khóa học hay không. Nó không mặc nhiên cần lương, địa chỉ nhà, ngày sinh đầy đủ hoặc toàn bộ lịch sử nhóm đặc quyền trong directory.
+For example, an enterprise learning portal needs to identify who logged in, know whether that person is still an employee, and check whether they may enroll in a course. It does not inherently need salary, home address, full date of birth, or the entire history of privileged groups in the directory.
 
-Giả sử hệ thống IAM phát hành nguyên hồ sơ nhân sự cho mọi ứng dụng để tiện tích hợp. Token có chữ ký hợp lệ, đường truyền được mã hóa và ứng dụng nhận đúng token. Dữ liệu vẫn có thể bị chia sẻ quá mức: ứng dụng học tập đang nhận những thông tin không phục vụ nhiệm vụ của nó. Vấn đề này không được giải quyết chỉ bằng việc tăng độ mạnh của chữ ký hoặc TLS.
+Suppose the IAM system issues the entire HR profile to every application for integration convenience. The token has a valid signature, transit is encrypted, and the application is the intended recipient. Data is still overshared: the learning application is receiving information that serves none of its tasks. This problem is not solved merely by strengthening signatures or TLS.
 
-Trong IAM, thuộc tính vừa là thông tin về chủ thể vừa có thể là đầu vào của authorization. Quyền riêng tư cần đi cùng tính chính xác, nguồn có thẩm quyền và độ mới của dữ kiện. Không thay một thuộc tính đáng tin bằng một boolean do client tự khai chỉ để giảm số trường được gửi.
+In IAM, attributes are both information about a subject and potential inputs to authorization. Privacy must go hand in hand with accuracy, authoritative sources, and fact freshness. Never replace a trusted attribute with a client-declared boolean just to reduce the number of fields sent.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Nhận diện dữ liệu định danh trực tiếp, dữ liệu có thể liên kết và thông tin suy ra từ thuộc tính.
-- Thiết kế việc phát hành thuộc tính theo bên nhận, mục đích và phạm vi tenant.
-- Dùng dữ kiện dẫn xuất hoặc kết quả quyết định khi không cần toàn bộ giá trị gốc.
-- Hiểu lợi ích và giới hạn của định danh pairwise, che dữ liệu và mã hóa.
-- Kiểm soát các bản sao trong token, cache, log, export và hệ thống downstream.
-- Đọc ví dụ Java tạo response theo danh sách cho phép và chỉ đọc những thuộc tính cần phát hành.
+- Identify direct identifiers, linkable data, and information inferred from attributes.
+- Design attribute release by recipient, purpose, and tenant scope.
+- Use derived facts or decision outcomes when full raw values are unnecessary.
+- Understand benefits and limits of pairwise identifiers, masking, and encryption.
+- Control copies in tokens, caches, logs, exports, and downstream systems.
+- Read a Java example building allowlisted responses and reading only attributes needed for release.
 
-Các schema, ứng dụng, tên trường và chính sách trong ví dụ là thiết kế giả định phục vụ học tập. Chúng không phải một profile giao thức áp dụng chung cho mọi hệ thống.
+Schemas, applications, field names, and policies in the examples are hypothetical designs for learning. They are not a universal protocol profile applicable to every system.
 
-## 2. Privacy không chỉ là giấu mật khẩu
+## 2. Privacy is not just hiding passwords
 
-Mật khẩu, private key hoặc secret OTP cần được bảo vệ như material xác thực. Tuy nhiên, nhiều thuộc tính không phải secret vẫn có tác động tới quyền riêng tư.
+Passwords, private keys, or OTP secrets must be protected as authentication material. However, many non-secret attributes still carry privacy impacts.
 
-| Nhóm dữ liệu | Ví dụ | Điều có thể bị tiết lộ |
+| Data group | Example | What could be disclosed |
 | --- | --- | --- |
-| Định danh trực tiếp | Email cá nhân, số điện thoại, mã nhân sự | Liên hệ thuộc tính với một người cụ thể |
-| Định danh ổn định | Subject ID, user ID toàn doanh nghiệp | Nối hành vi qua nhiều ứng dụng hoặc thời gian |
-| Thuộc tính nhân sự | Bộ phận, chức danh, quản lý trực tiếp | Vị trí và quan hệ trong tổ chức |
-| Membership và role | Nhóm điều tra, nhóm quản trị đặc quyền | Nhiệm vụ hoặc quyền hạn không nên công khai rộng |
-| Dữ kiện xác thực | Loại authenticator, thời điểm đăng nhập, mức bảo đảm | Thói quen truy cập hoặc thông tin về phương tiện bảo mật |
-| Dữ liệu ngữ cảnh | Vị trí, thiết bị, mạng truy cập | Hoạt động và khả năng theo dõi chủ thể |
-| Thuộc tính dẫn xuất | Đủ điều kiện tham gia, đạt yêu cầu độ tuổi | Một kết luận về chủ thể dù không lộ toàn bộ đầu vào |
+| Direct identifiers | Personal email, phone number, employee ID | Linking attributes to a specific person |
+| Stable identifiers | Subject ID, enterprise-wide user ID | Correlating activity across apps or over time |
+| HR attributes | Department, job title, direct manager | Organizational position and relationships |
+| Memberships and roles | Investigation group, privileged admin group | Duties or privileges that should not be widely exposed |
+| Authentication facts | Authenticator type, login time, assurance level | Access habits or security mechanism details |
+| Contextual data | Location, device, access network | Activity and subject-tracking capabilities |
+| Derived attributes | Eligible to participate, meets age requirement | A conclusion about the subject even without raw inputs |
 
-Đây là phân nhóm kỹ thuật để phân tích luồng dữ liệu, không phải bảng phân loại pháp lý. Mức nhạy cảm phụ thuộc context: một tên nhóm có vẻ bình thường có thể tiết lộ dự án kín hoặc một tình trạng đặc biệt của người dùng.
+This is a technical grouping for analyzing data flows, not a legal classification table. Sensitivity depends on context: an ordinary-looking group name can reveal a confidential project or a special user status.
 
-Các trường riêng lẻ cũng có thể ít nhận diện nhưng trở nên nhận diện khi kết hợp. Bộ phận nhỏ, địa điểm làm việc và chức danh hiếm có thể đủ để đoán một người, ngay cả khi response bỏ tên và email.
+Individual fields can also be weakly identifying alone yet become identifying in combination. A small department, office location, and rare job title may suffice to identify someone, even if the response omits name and email.
 
-Vì vậy, câu hỏi cần đặt ra không chỉ là “trường này có phải secret không?” mà còn là “bên nhận có cần biết, có thể kết hợp nó với dữ liệu nào và có được tiếp tục dùng cho mục đích khác không?”.
+Therefore, the question to ask is not just "is this field a secret?" but also "does the recipient need to know it, what data could they join it with, and may they reuse it for other purposes?"
 
-## 3. Theo dõi thuộc tính trên toàn bộ vòng đời
+## 3. Tracking attributes across the entire lifecycle
 
 ```mermaid
 flowchart LR
-    A[Nguồn thuộc tính] --> B[Thu thập và xác minh]
-    B --> C[Kho danh tính]
-    C --> D[Policy sử dụng và phát hành]
-    D --> E[Ứng dụng nhận]
-    E --> F[Cache, log, export, bản sao]
-    F --> G[Hết thời gian lưu và loại bỏ]
+    A[Attribute sources] --> B[Collect and verify]
+    B --> C[Identity store]
+    C --> D[Usage and release policy]
+    D --> E[Receiving application]
+    E --> F[Caches, logs, exports, replicas]
+    F --> G[Retention expiry and disposal]
 ```
 
-Mỗi bước có một câu hỏi khác nhau:
+Each step raises a different question:
 
-| Bước | Câu hỏi thiết kế | Ví dụ kiểm soát |
+| Step | Design question | Example control |
 | --- | --- | --- |
-| Thu thập | Có cần lấy thuộc tính này cho nhiệm vụ đang thực hiện không? | Không yêu cầu ngày sinh nếu chỉ cần trạng thái đủ điều kiện |
-| Xác minh | Nguồn nào được khẳng định giá trị? | Trạng thái nhân viên đến từ nguồn được quản lý |
-| Lưu trữ | Có cần lưu bản sao hay có thể truy vấn khi cần? | Tách hồ sơ nghiệp vụ khỏi dữ kiện đăng nhập tối thiểu |
-| Sử dụng | Luồng nào được phép đọc? | Policy riêng cho đăng nhập và gửi thông báo |
-| Phát hành | Bên nhận nào được thấy trường nào? | Danh sách cho phép theo recipient và purpose |
-| Sao chép | Dữ liệu đi tới những hệ thống phụ nào? | Hạn chế token payload, cache và log |
-| Loại bỏ | Khi nào dữ liệu hoặc bản sao hết mục đích sử dụng? | Quy tắc hết hạn, xóa và xử lý dữ liệu phục hồi |
+| Collection | Is fetching this attribute needed for the task at hand? | Do not ask for date of birth when only eligibility status is needed |
+| Verification | Which source may assert the value? | Employee status comes from a managed source |
+| Storage | Is storing a copy necessary, or can it be queried on demand? | Separate business profiles from minimal login facts |
+| Usage | Which flows are permitted to read it? | Separate policies for login and sending notifications |
+| Release | Which recipient may see which fields? | Allowlists per recipient and purpose |
+| Copying | Which secondary systems receive the data? | Restrict token payloads, caches, and logs |
+| Disposal | When do data or copies reach end of purpose? | Expiration, deletion, and backup-restoration handling rules |
 
-Xóa một trường khỏi giao diện không có tác dụng nếu API vẫn gửi nó trong JSON. Bỏ một claim khỏi token mới cũng không xóa bản sao trong token cũ, log đã ghi hoặc tệp đã xuất.
+Hiding a field in the UI does nothing if the API still sends it in JSON. Removing a claim from new tokens does not delete copies in old tokens, already-written logs, or exported files.
 
-Thiết kế cần biết nơi tạo ra bản sao và người quản lý bản sao đó. Một danh sách thuộc tính trong database trung tâm chưa mô tả toàn bộ phạm vi dữ liệu đã được chia sẻ.
+Designs must know where copies are created and who manages them. An attribute list in the central database does not describe the full scope of data already shared.
 
-## 4. Tối thiểu hóa thuộc tính theo chức năng
+## 4. Function-based attribute minimization
 
-### 4.1. Thu thập ít và phát hành ít là hai việc khác nhau
+### 4.1. Collecting less and releasing less are two different things
 
-Kho nhân sự có thể cần địa chỉ để thực hiện công việc của nó. Điều đó không có nghĩa mọi relying party của IdP đều cần nhận địa chỉ. Tương tự, một ứng dụng có thể không nên lưu một thuộc tính dù nó được phép sử dụng nhất thời để quyết định.
+An HR repository may need home addresses to do its job. That does not mean every relying party of the IdP needs addresses. Similarly, an application should not necessarily store an attribute even if it is permitted to use it transiently for a decision.
 
-NIST SP 800-63C-4 nhấn mạnh trao đổi dữ liệu tối thiểu cần thiết giữa IdP và relying party, đồng thời nêu khả năng dùng thuộc tính dẫn xuất thay cho giá trị đầy đủ khi phù hợp. Đây là cơ sở kỹ thuật cho việc xác định nhu cầu của từng bên nhận thay vì phát hành toàn bộ hồ sơ. [Nguồn: NIST SP 800-63C-4, Data Minimization](https://pages.nist.gov/800-63-4/sp800-63c.html).
+NIST SP 800-63C-4 emphasizes exchanging the minimum necessary data between IdP and relying party, and notes using derived attributes instead of full values where appropriate. This provides the technical basis for determining each recipient's needs rather than releasing the whole profile. [Source: NIST SP 800-63C-4, Data Minimization](https://pages.nist.gov/800-63-4/sp800-63c.html).
 
-Trong ví dụ cổng học tập:
-
-```text
-Chức năng: xác định người dùng có được tham gia một khóa học nội bộ.
-
-Dữ kiện có thể cần:
-    định danh cho ứng dụng học tập;
-    trạng thái nhân viên còn hiệu lực;
-    kết quả đủ điều kiện tham gia khóa học.
-
-Dữ kiện không mặc nhiên cần:
-    lương;
-    địa chỉ nhà;
-    ngày sinh đầy đủ;
-    toàn bộ nhóm đặc quyền;
-    lịch sử hồ sơ nhân sự.
-```
-
-### 4.2. Thuộc tính dẫn xuất cần giữ nguồn và ý nghĩa
-
-Thay vì gửi toàn bộ hợp đồng lao động, hệ thống có thể gửi kết quả `employeeActive`. Thay vì gửi các điều kiện nhân sự chi tiết, một nguồn có thẩm quyền có thể cung cấp `trainingEligible` cho một chương trình cụ thể.
-
-Cần định nghĩa rõ:
-
-- Ai có thẩm quyền tạo kết quả dẫn xuất?
-- Kết quả áp dụng cho khóa học, tenant hoặc mục đích nào?
-- Nó được xác nhận lúc nào và được phép cũ bao lâu?
-- Khi thiếu dữ kiện gốc, kết quả là không xác định hay một giá trị cụ thể?
-- Bên nhận có thực sự cần giá trị, hay chỉ cần quyết định cho phép một hành động?
-
-`trainingEligible=true` do browser tự gửi không thay thế được dữ kiện từ hệ thống quản lý. Một boolean có nguồn tin cậy, một boolean tự khai và một giá trị mặc định đều có cùng kiểu dữ liệu nhưng sức bảo đảm khác nhau.
-
-Giá trị dẫn xuất cũng không mặc nhiên vô danh hoặc không nhạy cảm. Việc biết ai đủ điều kiện cho một chương trình có thể cho phép suy luận về người đó. Nếu một API cho phép hỏi hàng loạt điều kiện rất chi tiết, bên nhận còn có thể khôi phục thông tin gần với đầu vào gốc qua nhiều truy vấn.
-
-### 4.3. Không đưa dữ liệu gốc tới mọi nơi chỉ để ra quyết định
-
-Một phương án là để policy engine hoặc dịch vụ dữ kiện được quản lý xử lý thuộc tính nhạy cảm, rồi trả kết luận với phạm vi và thời hạn phù hợp. Ứng dụng nghiệp vụ chỉ nhận phần cần để thực thi.
-
-Phương án này giảm số nơi nắm dữ liệu gốc nhưng tập trung trách nhiệm tại thành phần ra quyết định. Thành phần đó vẫn cần quyền truy cập tối thiểu, audit, kiểm soát truy vấn và bảo vệ dữ liệu. Chuyển dữ liệu sang một dịch vụ khác không tự loại bỏ rủi ro.
-
-## 5. Policy phát hành thuộc tính
-
-### 5.1. Xét bên nhận, mục đích và phạm vi
-
-Một quyết định phát hành có thể dựa trên:
+In the learning portal example:
 
 ```text
-subject và tenant đã được xác định
-    + danh tính bên nhận
-    + chức năng hoặc mục đích được đăng ký
-    + danh sách thuộc tính được yêu cầu
-    + chính sách nguồn và điều kiện runtime phù hợp
-    -> tập thuộc tính được phép phát hành
+Function: determine whether the user may enroll in an internal course.
+
+Facts likely needed:
+    identifier for the learning application;
+    active employee status;
+    course eligibility outcome.
+
+Facts not inherently needed:
+    salary;
+    home address;
+    full date of birth;
+    all privileged groups;
+    HR profile history.
 ```
 
-Trong ví dụ, bảng chính sách có thể là:
+### 4.2. Derived attributes must keep provenance and meaning
 
-| Bên nhận | Mục đích | Thuộc tính cần thiết | Thuộc tính tùy chọn |
+Instead of sending the entire employment contract, the system can send `employeeActive`. Instead of sending detailed HR criteria, an authoritative source can provide `trainingEligible` for a specific program.
+
+Explicitly define:
+
+- Who has authority to compute the derived result?
+- Which course, tenant, or purpose does the result apply to?
+- When was it confirmed and how stale may it be?
+- When origin facts are missing, is the result indeterminate or a specific value?
+- Does the recipient genuinely need the value, or only an allow decision for an action?
+
+`trainingEligible=true` sent by a browser cannot replace facts from the governance system. A trusted-source boolean, a self-declared boolean, and a default value share the same data type yet carry different assurance.
+
+Derived values are not automatically anonymous or non-sensitive either. Knowing who is eligible for a program can enable inferences about that person. If an API lets callers query many granular conditions repeatedly, a recipient can reconstruct near-raw inputs across multiple queries.
+
+### 4.3. Do not send raw data everywhere just to decide
+
+One approach lets a policy engine or managed fact service process sensitive attributes and return conclusions with appropriate scope and lifetime. Business applications receive only what they need to enforce.
+
+This approach reduces the number of places holding raw data while concentrating responsibility at the decision component. That component still needs least-privilege access, audits, query controls, and data protection. Moving data to another service does not eliminate risk by itself.
+
+## 5. Attribute release policies
+
+### 5.1. Evaluating recipient, purpose, and scope
+
+A release decision can rely on:
+
+```text
+identified subject and tenant
+    + recipient identity
+    + registered function or purpose
+    + requested attribute list
+    + source policy and applicable runtime conditions
+    -> permitted attribute release set
+```
+
+In the example, a policy table might be:
+
+| Recipient | Purpose | Required attributes | Optional attributes |
 | --- | --- | --- | --- |
-| `learning-portal` | Đăng nhập cổng học tập | Định danh theo bên nhận, `employeeActive`, `trainingEligible` | `displayName` |
-| `learning-portal` | Đăng ký nhận thông báo khóa học | Định danh theo bên nhận, `workEmail` | `displayName` |
-| `expense-service` | Đánh giá quyền dùng chức năng chi phí | Định danh theo bên nhận, kết quả điều kiện liên quan | Theo contract riêng |
-| `support-console` | Hỗ trợ một hồ sơ được phân công | Mã tham chiếu hồ sơ và trường phục vụ ca hỗ trợ | Theo policy ca hỗ trợ |
+| `learning-portal` | Learning portal sign-in | Recipient-scoped ID, `employeeActive`, `trainingEligible` | `displayName` |
+| `learning-portal` | Course notification signup | Recipient-scoped ID, `workEmail` | `displayName` |
+| `expense-service` | Evaluate expense feature rights | Recipient-scoped ID, relevant condition outcomes | Per separate contract |
+| `support-console` | Support an assigned ticket | Ticket reference ID and ticket-serving fields | Per support-case policy |
 
-Các hàng là thiết kế giả định. Việc ứng dụng cần email cho gửi thông báo không có nghĩa email phải được thêm vào mọi token đăng nhập của ứng dụng đó.
+These rows are hypothetical designs. That an app needs email for notifications does not mean email must be included in every login token for that app.
 
-### 5.2. Bên nhận không được tự quyết định thẩm quyền của mình
+### 5.2. Recipients must not decide their own authority
 
-Nếu client gửi `purpose=SUPPORT_INVESTIGATION`, server không được coi chuỗi đó là bằng chứng đã có quyền điều tra. Purpose phải được ràng buộc với loại client, endpoint, workflow và phạm vi đã được xác thực.
+If a client sends `purpose=SUPPORT_INVESTIGATION`, the server must not treat that string as proof of investigation rights. Purpose must bind to client type, endpoint, workflow, and authenticated scope.
 
-Tương tự, danh sách `requestedAttributes` chỉ thể hiện yêu cầu. Nó phải được đối chiếu với policy phía server. Một API nhận danh sách field bất kỳ rồi trả mọi trường có trong entity tạo ra đường truy cập rộng ngoài ý định.
+Similarly, `requestedAttributes` only expresses a request. It must be checked against server-side policy. An API accepting an arbitrary field list and returning every field on the entity creates unintended data exposure.
 
-Tenant và subject cũng phải được xác nhận. Một request từ ứng dụng của tenant A không được chuyển sang đọc hồ sơ B chỉ vì thay một ID. Quyền đọc thuộc tính cần bao gồm cả quyền trên đối tượng và trên từng trường.
+Tenant and subject must also be confirmed. A request from a tenant A app must not switch to reading profile B merely by swapping an ID. Reading attributes requires permission on both the object and individual fields.
 
-### 5.3. Phân biệt thông báo, lựa chọn runtime và authorization
+### 5.3. Distinguishing notice, runtime choice, and authorization
 
-Một màn hình giải thích bên nhận sẽ nhận những thuộc tính nào giúp người dùng hiểu giao dịch. Với thuộc tính tùy chọn, hệ thống có thể cho chọn hoặc từ chối trong phạm vi chức năng cho phép.
+A screen explaining which attributes a recipient will receive helps users understand the transaction. For optional attributes, the system may allow opting in or out within permitted feature bounds.
 
-Lựa chọn đó không thay thế authorization: người dùng không thể cấp cho một ứng dụng bất kỳ quyền đọc mọi thuộc tính mà chính họ không có thẩm quyền chia sẻ theo policy. Ngược lại, nhãn “đã đồng ý” cũng không nên được dùng như cờ bỏ qua giới hạn recipient, tenant hoặc mục đích.
+That choice does not replace authorization: users cannot grant any app permission to read attributes they themselves have no policy authority to share. Conversely, an "agreed" label must never serve as a flag bypassing recipient, tenant, or purpose restrictions.
 
-Trong ví dụ, `displayName` có thể được bỏ qua khi người dùng không chọn chia sẻ, còn workflow cần email phải xử lý việc chưa đủ điều kiện nhận email theo contract. Không âm thầm lấy email từ một trường khác để vượt lựa chọn đã áp dụng.
+In the example, `displayName` can be omitted when the user declines to share it, whereas a workflow needing email must handle missing email eligibility per contract. Never silently pull email from another field to bypass an applied choice.
 
-## 6. Định danh, liên kết và pairwise subject
+## 6. Identifiers, correlation, and pairwise subjects
 
-### 6.1. Một ID dùng ở mọi nơi tạo khả năng nối dữ liệu
+### 6.1. One ID used everywhere enables data correlation
 
-Nếu mọi ứng dụng nhận cùng mã nhân sự hoặc email, các bên có thể nối sự kiện của cùng một người dù mỗi hệ thống chỉ giữ một phần dữ liệu. Đổi tên trường thành `anonymousId` không làm mất khả năng liên kết nếu giá trị vẫn ổn định toàn cục.
+If every application receives the same employee ID or email, parties can join events for the same person even if each system holds only part of the data. Renaming the field to `anonymousId` does not remove linkability if the value stays globally stable.
 
-Ngay cả ID ngẫu nhiên cũng có thể phục vụ theo dõi khi được dùng lâu dài trên nhiều dịch vụ. Cần đánh giá phạm vi ổn định của ID, bên nào có thể nhận ra nó và nơi nào giữ bảng ánh xạ.
+Even random IDs enable tracking when used long-term across multiple services. Evaluate an ID's stability scope, who can recognize it, and where mapping tables reside.
 
-### 6.2. Pairwise identifier giảm một số đường tương quan
+### 6.2. Pairwise identifiers reduce certain correlation paths
 
-OpenID Connect phân biệt public và pairwise subject identifier. Với pairwise, OP tính `sub` theo sector identifier; các client cùng sector có thể nhận giá trị nhất quán theo cấu hình. Vì vậy không nên diễn giải cơ chế này là mọi client chắc chắn có một ID khác nhau trong mọi cấu hình. [Nguồn: OpenID Connect Core, mục 8 và 8.1](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes).
+OpenID Connect distinguishes public and pairwise subject identifiers. With pairwise, the OP computes `sub` by sector identifier; clients within the same sector can receive consistent values per configuration. Therefore, do not interpret this mechanism as guaranteeing every client always receives a distinct ID across all configurations. [Source: OpenID Connect Core, Sections 8 and 8.1](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes).
 
-Trong một thiết kế giả định:
+In a hypothetical design:
 
 ```text
-Danh tính nội bộ Lan
-    -> định danh riêng cho learning
-    -> định danh riêng cho expense
+Internal identity Lan
+    -> distinct identifier for learning
+    -> distinct identifier for expense
 ```
 
-Ứng dụng vẫn nhận diện được người dùng trở lại trong phạm vi của mình. Việc nối dữ liệu giữa các phạm vi phải đi qua cơ chế được quản lý thay vì dùng một ID chung mặc định.
+Each application still recognizes returning users within its own scope. Linking data across scopes must go through governed mechanisms rather than defaulting to one shared ID.
 
-Pairwise không loại bỏ mọi khả năng tương quan. Nếu hai ứng dụng vẫn nhận cùng email, số điện thoại, một tổ hợp thuộc tính hiếm hoặc cùng mã phân tích hành vi, chúng có thể liên kết người dùng qua những dữ kiện đó.
+Pairwise does not eliminate all correlation. If two applications still receive the same email, phone number, rare attribute combination, or shared behavioral analytics ID, they can link the user via those facts.
 
-### 6.3. Không tự coi hash email là ẩn danh
+### 6.3. Do not treat email hashes as anonymous
 
-Email và số điện thoại có thể nằm trong tập giá trị mà bên khác đoán được. Hash không khóa của các giá trị đó có thể bị so sánh hoặc thử đoán. Hash dùng chung còn giữ khả năng nối dữ liệu giữa các hệ thống.
+Emails and phone numbers can fall within value spaces another party can guess. Unkeyed hashes of such values can be compared or dictionary-tested. Shared hashes also preserve cross-system linkability.
 
-Khi cần định danh theo bên nhận, ưu tiên cơ chế của hệ thống danh tính hoặc dịch vụ pseudonym được thiết kế và quản lý phù hợp. Cần bảo vệ khóa hoặc bảng ánh xạ, xác định phạm vi tenant và có kế hoạch khi thay đổi cấu hình.
+When recipient-specific identifiers are needed, prefer identity-system mechanisms or properly designed and managed pseudonym services. Protect keys or mapping tables, define tenant scopes, and plan for configuration changes.
 
-Không tự liên kết hai tài khoản chỉ vì email trùng, cũng không kỳ vọng `sub` pairwise giống nhau giữa hai bên nhận. Trong OIDC, context issuer và subject cần được giữ để nhận diện đúng danh tính trong phạm vi giao thức. [Nguồn: OpenID Connect Core, mục 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+Never auto-link two accounts just because emails match, and never expect pairwise `sub` values to match across two recipients. In OIDC, issuer and subject context must be preserved to identify the exact identity within protocol scope. [Source: OpenID Connect Core, Section 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-## 7. Privacy khi phát hành claim và response API
+## 7. Privacy when issuing claims and API responses
 
-### 7.1. Chữ ký không che nội dung JWT
+### 7.1. Signatures do not hide JWT contents
 
-JWT có chữ ký nhưng không được mã hóa có thể để bên nắm token đọc được claims. RFC 9068 nêu các cân nhắc về quyền riêng tư của JWT access token và những lựa chọn như bỏ thuộc tính không cần thiết, mã hóa thích hợp hoặc dùng opaque token. Resource server cuối cùng vẫn nhận được những dữ kiện cần để xử lý, nên quyền nhận dữ liệu của nó phải được đánh giá riêng. [Nguồn: RFC 9068, mục 6](https://www.rfc-editor.org/rfc/rfc9068.html#section-6).
+Signed but unencrypted JWTs let any holder of the token read claims. RFC 9068 notes privacy considerations for JWT access tokens and options such as omitting unnecessary attributes, appropriate encryption, or using opaque tokens. The final resource server still receives the facts needed for processing, so its authority to receive data must be evaluated separately. [Source: RFC 9068, Section 6](https://www.rfc-editor.org/rfc/rfc9068.html#section-6).
 
-Không đưa lương, địa chỉ hoặc toàn bộ groups vào access token chỉ vì payload dễ mở rộng. Mỗi token được lưu trong browser, proxy hoặc hệ thống quan sát có thể làm tăng số bản sao dữ liệu đó.
+Do not pack salary, home address, or all groups into an access token simply because payloads are easy to extend. Every token stored in browsers, proxies, or observability tools multiplies copies of that data.
 
-Trong thiết kế ví dụ, frontend lấy thông tin hiển thị từ endpoint được phép thay vì dựa vào việc tự giải mã access token làm hợp đồng giao diện. Token truy cập được dùng cho đúng mục đích của nó; dữ liệu hồ sơ có contract riêng.
+In the example design, the frontend fetches display information from an authorized endpoint rather than relying on decoding access tokens as a UI contract. Access tokens serve their intended purpose; profile data has its own contract.
 
-### 7.2. Scope rộng không đồng nghĩa mọi claim đều cần thiết
+### 7.2. Broad scopes do not mean all claims are needed
 
-Một integration đăng nhập có thể yêu cầu scope theo thói quen rồi nhận nhiều thông tin hồ sơ hơn nhu cầu thực tế. Cần kiểm tra cấu hình phát hành claims và khả năng provider hỗ trợ, không chỉ nhìn tên scope trong request.
+A login integration may request scopes out of habit and receive far more profile information than actually needed. Inspect claim-issuance configuration and provider support rather than looking only at scope names in requests.
 
-Danh sách claims được yêu cầu cũng không đủ để quyết định phát hành. IdP hoặc dịch vụ thuộc tính còn phải kiểm tra bên nhận, context và policy. Tên trường “bắt buộc” trong một request của client không tự tạo ra quyền đọc giá trị.
+A requested claims list is also insufficient to decide release. The IdP or attribute service must still check recipient, context, and policy. A field marked "essential" in a client request does not create permission to read its value.
 
-### 7.3. API response phải có schema được giới hạn
+### 7.3. API responses must use bounded schemas
 
-Một endpoint `GET /me` không nên serialize nguyên entity của kho danh tính. Entity có thể chứa các trường nội bộ như cờ điều tra, nguồn xác minh, recovery metadata hoặc danh sách role chưa được phép công khai.
+A `GET /me` endpoint must not serialize an entire identity-store entity directly. Entities can contain internal fields like investigation flags, verification sources, recovery metadata, or unreleased role lists.
 
-Response nên dùng DTO hoặc bộ dựng dữ liệu theo danh sách cho phép. Khi entity nguồn thêm một trường mới, trường đó không tự xuất hiện ở API. Với GraphQL, export hoặc batch endpoint, kiểm soát theo trường cũng cần nằm trên đường thực thi thực tế.
+Responses should use DTOs or allowlist-based builders. When an origin entity gains a new field, that field does not automatically appear on the API. For GraphQL, exports, or batch endpoints, field-level controls must also sit on actual execution paths.
 
-Che trường ở giao diện chỉ làm thay đổi hiển thị. Nếu browser đã nhận giá trị gốc trong response hoặc state, việc hiển thị dấu sao không thu hồi được dữ liệu đã chuyển tới client.
+Masking fields in the UI alters only visual display. Once the browser received the raw value in a response or state, rendering asterisks does not retract data already sent to the client.
 
-## 8. Ví dụ Java: policy trước, đọc thuộc tính sau
+## 8. Java example: policy first, read attributes after
 
-### 8.1. Contract của ví dụ
+### 8.1. Example contract
 
-Ví dụ Java 17 trở lên minh họa một dịch vụ phát hành thuộc tính cho `learning-portal` với hai purpose đã đăng ký. Nó không triển khai giao thức OIDC, không tự tạo token và không phải một framework consent hoàn chỉnh.
+This Java 17+ example illustrates an attribute-release service for `learning-portal` with two registered purposes. It does not implement the OIDC protocol, generate tokens, or serve as a complete consent framework.
 
-Tầng tích hợp phải xác thực subject, tenant, bên nhận, workflow và quyền yêu cầu trước khi tạo context. Các record Java chỉ mô tả dữ liệu nội bộ, không phải bằng chứng rằng request đã được xác thực.
+The integration layer must authenticate subject, tenant, recipient, workflow, and requested permissions before constructing the context. Java records describe only internal data, not proof that the request was authenticated.
 
-Thiết kế chọn:
+Design choices:
 
-- Đăng nhập cần `employeeActive`, `trainingEligible`; tên hiển thị là tùy chọn.
-- Đăng ký thông báo cần `workEmail`; tên hiển thị là tùy chọn.
-- Thuộc tính ngoài danh sách cho phép làm request bị từ chối.
-- Thuộc tính tùy chọn chỉ được phát hành khi có trong lựa chọn runtime đã được hệ thống xác nhận.
-- Dữ liệu bắt buộc bị thiếu không tự biến thành `false` hoặc chuỗi rỗng.
-- Dịch vụ chỉ đọc những thuộc tính nằm trong release plan.
+- Sign-in requires `employeeActive`, `trainingEligible`; display name is optional.
+- Notification signup requires `workEmail`; display name is optional.
+- Attributes outside the allowlist cause the request to be rejected.
+- Optional attributes are released only when present in the system-confirmed runtime selection.
+- Missing required data never turns into `false` or empty strings.
+- The service reads only attributes included in the release plan.
 
-### 8.2. Context và danh sách cho phép
+### 8.2. Context and allowlist
 
 ```java
 import java.util.EnumSet;
@@ -327,11 +327,11 @@ final class AttributeReleasePolicy {
 }
 ```
 
-`approvedOptional` là dữ kiện từ một quyết định runtime được quản lý. Cho client gửi tùy ý tập này rồi coi là quyết định đã được xác nhận sẽ làm mất giả định của ví dụ. Dù tập đó chứa `WORK_EMAIL`, nó vẫn không mở rộng rule đăng nhập vốn chỉ cho hai trường bắt buộc và tên hiển thị tùy chọn.
+`approvedOptional` is a fact from a managed runtime decision. Letting clients send this set arbitrarily and treating it as confirmed choices defeats the example's assumption. Even if that set contains `WORK_EMAIL`, it still does not expand the sign-in rule, which allows only two required fields and optional display name.
 
-Không đăng ký purpose tùy ý chỉ vì một client đề nghị. Việc thay đổi bảng policy là một thay đổi phạm vi chia sẻ dữ liệu, cần chủ sở hữu và khả năng đánh giá tác động.
+Never register arbitrary purposes simply because a client asks. Changing the policy table alters data-sharing scope, requiring owners and impact assessment.
 
-### 8.3. Chỉ lấy dữ liệu cần phát hành
+### 8.3. Fetching only data needed for release
 
 ```java
 interface AttributeSource {
@@ -406,60 +406,60 @@ final class AttributeReleaseService {
 }
 ```
 
-`recipientSubject` là trường riêng của ví dụ, không phải cách tự triển khai claim `sub` của OIDC. Provider phải quản lý định danh theo scope và bên nhận; không trả thẳng subject ID nội bộ nếu điều đó trái với thiết kế liên kết dữ liệu.
+`recipientSubject` is a custom field of the example, not a DIY implementation of OIDC's `sub` claim. Providers must manage identifiers by scope and recipient; never return internal subject IDs directly if that violates data-linkability design.
 
-Trong luồng đăng nhập, `workEmail` không nằm trong plan nên phương thức đọc email không được gọi. Điều này rõ hơn việc lấy toàn bộ hồ sơ rồi bỏ vài field trước khi serialize. Triển khai `AttributeSource` vẫn phải giữ giới hạn đó ở tầng truy vấn hoặc adapter, tránh âm thầm nạp toàn hồ sơ trong mỗi getter.
+In the sign-in flow, `workEmail` is not in the plan, so the email-reading method is never called. This is cleaner than loading the entire profile and stripping a few fields before serialization. Implementations of `AttributeSource` must still uphold that bound at the query or adapter layer, avoiding silently loading the full profile inside every getter.
 
-Giá trị `false` của một thuộc tính boolean vẫn được giữ như một giá trị thật. Dữ kiện không tồn tại khác với `false`; ví dụ báo lỗi khi thiếu trường bắt buộc. Nguồn dữ liệu cũng phải đáp ứng contract về độ mới và nguồn có thẩm quyền, điều mà `Optional` hoặc kiểu `Boolean` không tự bảo đảm.
+A `false` value of a boolean attribute is preserved as a genuine value. Missing facts differ from `false`; the example throws an error when required fields are missing. Data sources must also meet freshness and authoritative-source contracts, which `Optional` or `Boolean` types do not guarantee on their own.
 
-`ReleasedAttributes.recipientId` là metadata để tầng tích hợp gửi đúng nơi. Chỉ có trường đó trong object không tự tạo audience binding bằng mật mã hoặc ngăn một API chuyển response cho sai bên nhận. Việc ký, mã hóa, kiểm tra audience và bảo vệ kênh phải theo giao thức thực tế.
+`ReleasedAttributes.recipientId` is metadata for the integration layer to route properly. Having that field in the object does not create cryptographic audience binding or stop an API from sending the response to the wrong recipient. Signing, encryption, audience verification, and channel protection must follow real protocols.
 
-### 8.4. Ranh giới mà ví dụ chưa triển khai
+### 8.4. Boundaries not yet implemented by the example
 
-Ví dụ chưa xử lý giao thức liên kết danh tính, kiểm tra quyền trên subject, trạng thái đồng ý theo workflow, nguồn thuộc tính phân tán, TTL hoặc audit. Những trách nhiệm đó cần được tích hợp rõ; không được coi việc gọi một method public trong Java là bằng chứng đã vượt qua chúng.
+The example does not yet handle identity federation protocols, subject authorization checks, workflow consent state, distributed attribute sources, TTLs, or auditing. Those responsibilities must be integrated explicitly; never treat calling a public Java method as proof they were satisfied.
 
-Policy chỉ được đánh giá một lần để tạo plan cho lần release này. Nếu workflow dài hoặc quyền chia sẻ thay đổi trong khi chạy, hệ thống cần quy tắc kiểm tra lại và tính nhất quán phù hợp. Một plan cũ không nên trở thành giấy phép phát hành dữ liệu vô thời hạn.
+Policy is evaluated only once to build the plan for this release. If workflows are long-lived or sharing permissions change mid-flight, the system needs re-check rules and appropriate consistency. An old plan should not become a perpetual license to release data.
 
-## 9. Cache, độ mới và những bản sao không nhìn thấy
+## 9. Caches, freshness, and invisible copies
 
-### 9.1. Cache không được trộn context chia sẻ
+### 9.1. Caches must not mix sharing contexts
 
-Cache response chỉ theo `subjectId` có thể làm dữ liệu được phép cho support-console xuất hiện trong response dành cho learning-portal. Một khóa phù hợp có thể cần:
+Caching responses by `subjectId` alone can cause data permitted for `support-console` to appear in responses meant for `learning-portal`. A suitable key may need:
 
 ```text
 subject namespace + subject ID + tenant
     + recipient + purpose
-    + tập thuộc tính phát hành
-    + phiên bản policy và quyết định runtime liên quan
+    + released attribute set
+    + policy version and relevant runtime decisions
 ```
 
-Không có công thức khóa cache duy nhất cho mọi hệ thống. Điều cần giữ là tất cả dữ kiện có thể làm thay đổi quyền phát hành phải được phản ánh hoặc được kiểm tra lại. Thêm tên `policyVersion` nhưng không cập nhật khi policy thay đổi không giúp chống dùng kết quả cũ.
+There is no single cache key formula for every system. What must be preserved is that every fact capable of changing release permissions is reflected or re-checked. Adding a `policyVersion` name without updating it when policies change does not prevent serving stale outcomes.
 
-### 9.2. TTL có nhiều ý nghĩa khác nhau
+### 9.2. TTLs have different meanings
 
-Hết hạn cache nghĩa là không tiếp tục tái sử dụng bản cache theo quy tắc đó. Hết hạn token nghĩa là token không còn được chấp nhận theo giao thức. Cả hai không tự xóa dữ liệu mà bên nhận đã sao chép vào database hoặc export.
+Cache expiration means stopping reuse of that cached entry under that rule. Token expiration means the token is no longer accepted per protocol. Neither automatically deletes data a recipient already copied into a database or export.
 
-Ví dụ, một response hồ sơ có cache 5 phút vẫn có thể được lưu trong log một năm nếu cấu hình log giữ nguyên body. Thời hạn của nguồn hoặc token không phải một cơ chế tự lan truyền việc xóa tới mọi bản sao.
+For instance, a profile response cached for 5 minutes may still sit in logs for a year if log config captures full bodies. Source or token lifetimes are not a mechanism that automatically propagates deletion to all copies.
 
-### 9.3. Thay đổi và thu hồi quyền chia sẻ
+### 9.3. Changing and revoking sharing permissions
 
-Khi người dùng đổi lựa chọn cho thuộc tính tùy chọn hoặc policy giảm trường được phép, cần xác định:
+When a user changes optional attribute choices or policy narrows permitted fields, determine:
 
-- Những lần release tiếp theo bắt đầu áp dụng từ khi nào?
-- Cache và session context nào cần vô hiệu hóa?
-- Bản sao downstream được giữ cho nhiệm vụ nào và bao lâu?
-- Các token đã phát hành có cần xử lý theo cơ chế liên quan không?
-- Job đang xếp hàng có phải đánh giá lại trước khi gửi dữ liệu không?
+- When do subsequent releases start applying the change?
+- Which caches and session contexts must be invalidated?
+- For which tasks and how long are downstream copies retained?
+- Do already-issued tokens need handling via relevant mechanisms?
+- Must queued jobs re-evaluate before sending data?
 
-Việc ngừng phát hành trong tương lai và việc loại bỏ dữ liệu đã chia sẻ là hai nhiệm vụ khác nhau. Hệ thống cần theo dõi cả hai theo contract của từng luồng, không tuyên bố một thay đổi cấu hình đã tự thu hồi mọi bản sao.
+Stopping future releases and disposing of already-shared data are two distinct tasks. Systems must track both per each flow's contract rather than claiming one config save revoked every copy.
 
-## 10. Log, telemetry và công cụ hỗ trợ
+## 10. Logs, telemetry, and support tools
 
-### 10.1. Quan sát hệ thống mà không ghi toàn bộ hồ sơ
+### 10.1. Observing systems without logging full profiles
 
-OWASP khuyến nghị tránh ghi trực tiếp access token, mật khẩu, secret và dữ liệu cá nhân nhạy cảm vào log; dữ liệu quan sát cũng cần được giới hạn và xử lý phù hợp. Điều này quan trọng với IAM vì log đăng nhập hoặc trace có thể vô tình trở thành một kho thuộc tính thứ hai. [Nguồn: OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+OWASP recommends avoiding directly logging access tokens, passwords, secrets, and sensitive personal data; observability data must also be scoped and handled appropriately. This matters for IAM because login logs or traces can accidentally become a secondary attribute store. [Source: OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-Một sự kiện release giả định có thể chỉ ghi:
+A hypothetical release event might record only:
 
 ```json
 {
@@ -474,140 +474,140 @@ Một sự kiện release giả định có thể chỉ ghi:
 }
 ```
 
-Các giá trị là dữ liệu giả. Số lượng hai trường trong ví dụ chỉ đếm các thuộc tính nghiệp vụ được policy chọn, không gồm mã tham chiếu chủ thể. Cách đếm và schema audit phải nhất quán trong triển khai.
+Values are mock data. The count of two fields in the example counts only business attributes chosen by policy, excluding the subject reference ID. Counting and audit schemas must remain consistent across implementations.
 
-`subjectAuditRef` vẫn có thể liên kết hoạt động nên không mặc nhiên là dữ liệu vô danh. Nó cần phạm vi sử dụng, quyền đọc và thời gian lưu phù hợp. Nếu audit cần ghi tên thuộc tính, phải xem chính tên đó có tiết lộ điều nhạy cảm không.
+`subjectAuditRef` can still correlate activity and is therefore not implicitly anonymous. It needs appropriate usage scope, read permissions, and retention. If audits must record attribute names, check whether those names themselves reveal sensitive details.
 
-### 10.2. Những đường rò rỉ thường bị bỏ qua
+### 10.2. Leakage paths often overlooked
 
-| Vị trí | Dữ liệu có thể bị ghi ngoài ý định | Cách kiểm soát trong ví dụ |
+| Location | Data that can be logged unintentionally | Control in the example |
 | --- | --- | --- |
-| Access log | Query string chứa email hoặc token | Tránh đặt dữ liệu đó trong URL, lọc trường ghi |
-| Debug log | `toString()` của toàn hồ sơ hoặc context | Ghi sự kiện có schema giới hạn |
-| Distributed tracing | Request/response body, baggage chứa ID toàn cục | Chỉ truyền metadata cần cho quan sát |
-| Error tracker | Payload gây lỗi hoặc snapshot bộ nhớ | Cấu hình redaction và giới hạn thu thập |
-| Support export | Bảng user đầy đủ gửi cho người hỗ trợ | Export theo ca, phạm vi và trường cần thiết |
-| Analytics | Email hoặc subject dùng chung để nối hành vi | Định danh và dữ liệu theo mục đích đã thiết kế |
+| Access logs | Query strings holding emails or tokens | Avoid putting such data in URLs; filter logged fields |
+| Debug logs | `toString()` of full profiles or contexts | Log events with bounded schemas |
+| Distributed tracing | Request/response bodies, baggage holding global IDs | Propagate only metadata needed for observability |
+| Error trackers | Failing payloads or memory snapshots | Configure redaction and limit capture |
+| Support exports | Full user tables sent to support agents | Export per case, scope, and needed fields |
+| Analytics | Shared email or subject joining behavior | Scope identifiers and data per designed purpose |
 
-Redaction sau khi log đã được chuyển tới nhiều hệ thống không làm biến mất bản gốc ở mọi nơi. Nên giảm nội dung nhạy cảm trước khi phát sự kiện, đồng thời giữ lớp kiểm soát bổ sung ở pipeline thu thập.
+Redacting after logs have already shipped to multiple systems does not erase originals everywhere. Minimize sensitive content before emitting events while keeping secondary controls in ingestion pipelines.
 
-Log có cấu trúc giúp kiểm soát trường nhưng không tự bảo vệ privacy. Nếu schema cho phép một trường `details` chứa toàn JSON nguồn thì dữ liệu vẫn bị đưa ra ngoài danh sách giới hạn.
+Structured logging helps control fields yet does not protect privacy automatically. If the schema allows a `details` field holding the entire source JSON, data still escapes the allowlist.
 
-## 11. Lưu giữ, loại bỏ và dữ liệu phục hồi
+## 11. Retention, disposal, and backup data
 
-### 11.1. Xác định thời gian lưu theo nhiệm vụ
+### 11.1. Define retention periods by task
 
-Một thuộc tính dùng một lần để quyết định đăng ký khóa học không nhất thiết cần được lưu nguyên giá trị trong toàn bộ thời gian tồn tại tài khoản. Có thể giữ bằng chứng quyết định, nguồn và thời điểm ở mức cần thiết thay vì toàn bộ hồ sơ đầu vào, tùy yêu cầu của nghiệp vụ.
+An attribute used once to decide course enrollment need not be stored verbatim for the entire lifetime of the account. Evidence of the decision, source, and timestamp can be kept at necessary granularity instead of full input profiles, depending on business needs.
 
-Ngược lại, không xóa tùy tiện mọi dấu vết khiến hệ thống không thể giải thích một thay đổi quyền hoặc xử lý một sự cố. Cần phân biệt dữ liệu vận hành, hồ sơ nghiệp vụ, audit và các bản sao tạm để đặt quy tắc lưu phù hợp.
+Conversely, do not arbitrarily wipe every trail so the system cannot explain a permission change or investigate an incident. Separate operational data, business profiles, audits, and temporary copies to set suitable retention rules.
 
-| Loại bản sao | Câu hỏi cần trả lời |
+| Copy type | Question to answer |
 | --- | --- |
-| Hồ sơ ở ứng dụng | Những trường nào còn cần cho chức năng hiện tại? |
-| Cache | Khi nào bản cache hết hiệu lực và được dọn thực tế? |
-| Token | Khi nào ngừng được chấp nhận và nơi nào có thể đã lưu token? |
-| Export | Ai quản lý tệp, quyền truy cập và thời điểm xóa? |
-| Audit | Dữ kiện tối thiểu nào cần để giải thích sự kiện? |
-| Backup | Khi phục hồi, làm sao tránh phục vụ lại dữ liệu đã được loại bỏ? |
+| App profile | Which fields are still needed for current functions? |
+| Cache | When does the cached entry expire and actually get purged? |
+| Token | When does it stop being accepted and where might tokens be stored? |
+| Export | Who manages files, access permissions, and deletion timing? |
+| Audit | What minimum facts are needed to explain events? |
+| Backup | On restore, how do we avoid re-serving already-disposed data? |
 
-### 11.2. Xóa ở nguồn không đồng nghĩa xóa hết downstream
+### 11.2. Deleting at the source does not mean deleted downstream
 
-Nếu directory bỏ một thuộc tính, một ứng dụng có thể vẫn giữ bản sao đã lấy trước đó. Cần có cơ chế cập nhật hoặc loại bỏ tại đích nếu luồng yêu cầu, cùng cách nhận diện đúng bản sao theo nguồn gốc.
+If the directory removes an attribute, an application may still keep a previously fetched copy. Mechanisms are needed to update or dispose at targets when flows require it, along with provenance to identify the exact copies.
 
-Với backup, dữ liệu cũ có thể xuất hiện lại khi phục hồi. Một thiết kế có thể dùng nhật ký thay đổi hoặc danh sách loại bỏ được bảo vệ để áp dụng lại trước khi dữ liệu được phục vụ. Chính danh sách đó cũng chứa thông tin cần bảo vệ và có vòng đời riêng.
+With backups, old data can reappear upon restoration. A design might use protected change logs or deletion-suppression lists re-applied before serving data. That list itself holds sensitive info and has its own lifecycle.
 
-Không nên mô tả “đã xóa hoàn toàn” khi chỉ mới xóa hàng chính nhưng chưa xử lý cache, tệp xuất hoặc quá trình phục hồi. Báo cáo vận hành cần phản ánh phạm vi thực tế đã hoàn tất.
+Never report "completely deleted" when only the primary row was deleted without handling caches, export files, or backup restoration. Operational reports must reflect the actual scope completed.
 
-### 11.3. Đổi mã định danh và thay khóa không tự xóa thông tin
+### 11.3. Rotating identifiers and keys does not erase information by itself
 
-Đổi pseudonym có thể giảm một số đường liên kết trong tương lai nhưng không xóa các bảng ánh xạ hoặc dữ liệu đã nối trước đó. Thay khóa mã hóa cũng cần một thiết kế quản lý dữ liệu và khóa rõ ràng; không tự có nghĩa mọi bản sao plaintext đã biến mất.
+Rotating pseudonyms can reduce some future correlation paths, yet does not delete mapping tables or previously joined data. Rotating encryption keys also requires an explicit data-and-key management design; it does not automatically mean all plaintext copies vanished.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Cách làm | Hệ quả | Cách thiết kế phù hợp hơn |
+| Practice | Consequence | More suitable design |
 | --- | --- | --- |
-| Gửi toàn bộ profile cho mọi ứng dụng | Bên nhận nắm dữ liệu ngoài nhiệm vụ | Release policy theo recipient và purpose |
-| Chỉ ẩn trường ở giao diện | Client vẫn nhận giá trị gốc | Giới hạn response phía server |
-| Tin rằng JWT có chữ ký là payload bí mật | Claims có thể bị đọc tại nơi giữ token | Giảm claims và chọn cơ chế bảo vệ phù hợp |
-| Cho client tự đặt purpose đặc quyền | Purpose trở thành đường vượt quyền | Ràng buộc purpose với workflow đã xác thực |
-| Hash email dùng chung rồi gọi là anonymous | Vẫn nối dữ liệu hoặc thử đoán được | Định danh có phạm vi và quản lý tương quan |
-| Pairwise ID nhưng vẫn gửi email toàn cục | Hai bên tiếp tục nối cùng người qua email | Đánh giá toàn bộ tập thuộc tính và metadata |
-| Nạp full entity rồi dựa vào blacklist | Trường mới có thể bị lộ khi schema mở rộng | Danh sách cho phép và đọc dữ liệu theo plan |
-| Mất dữ kiện được đổi thành `false` | Tạo kết luận sai về chủ thể | Phân biệt thiếu dữ kiện với giá trị thật |
-| Cache theo subject nhưng bỏ recipient | Dùng response rộng cho bên nhận hẹp hơn | Cache giữ đầy đủ context phát hành |
-| Thuộc tính dẫn xuất bị coi là không nhạy cảm | Kết luận vẫn tiết lộ thông tin hoặc bị hỏi để suy ngược | Giới hạn mục đích, truy vấn và đối tượng nhận |
-| Xóa ở nguồn rồi coi mọi nơi đã xóa | Bản sao downstream tiếp tục tồn tại | Theo dõi lineage và xử lý vòng đời tại đích |
+| Sending full profiles to every application | Recipients hold data outside their tasks | Release policy by recipient and purpose |
+| Hiding fields only in the UI | Clients still receive raw values | Limit responses server-side |
+| Assuming signed JWTs have secret payloads | Claims can be read wherever tokens are held | Minimize claims and pick suitable protection |
+| Letting clients set privileged purposes | Purpose becomes an authorization bypass | Bind purpose to authenticated workflows |
+| Hashing shared emails and calling it anonymous | Still linkable or dictionary-guessable | Scoped identifiers and correlation governance |
+| Pairwise IDs while still sending global email | Two parties still link the same person via email | Assess full attribute set and metadata |
+| Loading full entity and relying on blocklists | New fields leak when schemas grow | Allowlists and plan-driven data reads |
+| Converting missing facts into `false` | Creates wrong conclusions about subjects | Separate missing facts from real values |
+| Caching by subject while omitting recipient | Broad response served to narrower recipient | Cache preserves full release context |
+| Treating derived attributes as non-sensitive | Conclusions still reveal info or get probed | Limit purpose, queries, and recipients |
+| Deleting at source and assuming all places deleted | Downstream copies keep surviving | Track lineage and enforce target lifecycles |
 
-Không có một kỹ thuật đơn lẻ giải quyết toàn bộ bảng này. Mã hóa bảo vệ dữ liệu trong những ranh giới nhất định; allowlist giới hạn phát hành; định danh pairwise giảm một số khả năng tương quan; quản lý vòng đời xử lý các bản sao sau đó. Cần đặt đúng trách nhiệm của từng cơ chế.
+No single technique solves this entire table. Encryption protects data within specific boundaries; allowlists bound release; pairwise identifiers reduce certain correlation paths; lifecycle management handles downstream copies. Assign each mechanism its proper responsibility.
 
-## 13. Kiểm chứng attribute privacy
+## 13. Verifying attribute privacy
 
-### 13.1. Kiểm tra dữ liệu thực sự rời khỏi hệ thống
+### 13.1. Checking what actually leaves the system
 
-| Ca kiểm chứng | Kết quả cần quan sát |
+| Test case | Outcome to observe |
 | --- | --- |
-| Đăng nhập learning-portal | Không đọc hoặc phát hành work email nếu policy không yêu cầu |
-| Thêm một trường nhạy cảm mới vào entity nguồn | Response cũ không tự xuất hiện trường đó |
-| Client yêu cầu trường ngoài allowlist | Không lấy hoặc trả giá trị bị cấm |
-| Client tự đổi purpose thành luồng hỗ trợ | Không tạo quyền mới ngoài workflow được phép |
-| Người dùng không chọn displayName tùy chọn | Response bỏ trường tùy chọn theo contract |
-| `employeeActive=false` từ nguồn đáng tin | Giữ đúng giá trị false, không đánh đồng với thiếu field |
-| Không lấy được trường bắt buộc | Không tạo giá trị giả hoặc fallback sang hồ sơ khác |
-| Cùng subject nhưng khác recipient | Cache và định danh không làm lộ context của bên nhận khác |
-| Request tenant A nhắm subject B | Kiểm soát đối tượng chặn đọc dữ liệu ngoài phạm vi |
-| Token hoặc response gây lỗi | Error tracker và log không giữ nguyên payload nhạy cảm |
-| Policy giảm tập field cho phép | Cache và job tuân theo quy tắc cập nhật đã định nghĩa |
-| Phục hồi backup | Không tự phục vụ lại dữ liệu đã được loại bỏ theo quy trình |
+| `learning-portal` sign-in | Does not read or release work email unless policy requires it |
+| Adding a new sensitive field to origin entity | Old responses do not automatically expose that field |
+| Client requests field outside allowlist | Forbidden value is neither fetched nor returned |
+| Client changes purpose to support flow | Does not gain new permissions outside permitted workflows |
+| User declines optional displayName | Response omits optional field per contract |
+| `employeeActive=false` from trusted source | Preserves `false`, never conflates with missing field |
+| Required field unavailable | Does not synthesize dummy values or fall back to other profiles |
+| Same subject with different recipients | Caches and IDs do not leak another recipient's context |
+| Tenant A request targets subject B | Object controls block out-of-scope data reads |
+| Token or response causes error | Error trackers and logs do not keep raw sensitive payloads |
+| Policy narrows permitted field set | Caches and jobs follow defined update rules |
+| Backup restoration | Does not automatically re-serve procedurally disposed data |
 
-Đối với ví dụ Java, có thể dùng source giả lập ghi nhận những method đã được gọi. Trong luồng đăng nhập, không chỉ kiểm tra JSON không có email mà còn kiểm tra `workEmail()` không được gọi. Điều này kiểm chứng tối thiểu hóa tại thời điểm lấy dữ liệu, không chỉ lúc serialize.
+For the Java example, use a mock source recording which methods were called. In the sign-in flow, verify not only that JSON lacks email, but also that `workEmail()` was never called. That tests minimization at fetch time, not just serialization time.
 
-### 13.2. Theo dõi bản sao trong hệ thống quan sát
+### 13.2. Tracking copies in observability systems
 
-Dùng dữ liệu thử có giá trị nhận diện rõ để kiểm tra response, log, trace, export và cache ở môi trường kiểm thử. Sau đó xác nhận giá trị không xuất hiện tại nơi policy không cho phép. Không dùng hồ sơ thật chỉ để kiểm tra khả năng lọc dữ liệu.
+Use test data with clearly recognizable values to inspect responses, logs, traces, exports, and caches in a test environment. Then confirm values do not appear where policy forbids. Never use real profiles just to test data filtering.
 
-Một kiểm chứng thành công cần nêu phạm vi đã quan sát. Việc không thấy email trong log ứng dụng chưa chứng minh proxy, tracing agent hoặc công cụ support cũng không thu thập email.
+A successful verification must state the scope observed. Seeing no email in application logs does not prove proxies, tracing agents, or support tools are not collecting emails either.
 
-## 14. Bài tập vận dụng
+## 14. Practice exercises
 
-### Tình huống 1: Cổng học tập nhận toàn bộ hồ sơ
+### Scenario 1: Learning portal receives the full profile
 
-IdP gửi lương, địa chỉ nhà, toàn bộ groups và email cá nhân trong mỗi lần đăng nhập. Nhóm phát triển nói đã dùng TLS và chữ ký nên không có vấn đề privacy. Cần sửa cách phân tích nào?
+IdP sends salary, home address, all groups, and personal email on every login. The dev team says TLS and signatures are in place so there is no privacy issue. What needs correcting in their analysis?
 
-**Gợi ý:** kiểm tra nhu cầu của bên nhận và tập dữ liệu tối thiểu. Kênh an toàn và tính toàn vẹn không chứng minh việc chia sẻ mọi trường là phù hợp với chức năng.
+**Hint:** examine recipient needs and minimal dataset. Secure channels and integrity do not prove sharing all fields fits the function.
 
-### Tình huống 2: Pairwise ID nhưng analytics vẫn ghép được người
+### Scenario 2: Pairwise ID yet analytics still links users
 
-Hai ứng dụng nhận subject khác nhau nhưng cùng gửi email vào hệ thống analytics chung. Có thể kết luận pairwise đã bảo đảm không liên kết được hai hoạt động không?
+Two applications receive different subjects yet both send email to a shared analytics system. Can we conclude pairwise ensured the two activities cannot be linked?
 
-**Gợi ý:** đánh giá mọi định danh và thuộc tính có thể dùng làm khóa nối. Thay một ID không loại bỏ các đường tương quan khác.
+**Hint:** evaluate every identifier and attribute usable as a join key. Changing one ID does not eliminate other correlation paths.
 
-### Tình huống 3: Backend bỏ email khỏi response nhưng vẫn đọc toàn profile
+### Scenario 3: Backend drops email from response yet still reads full profile
 
-API response đúng allowlist, nhưng client thư viện nguồn tải cả hồ sơ vào bộ nhớ và interceptor ghi toàn body ở debug. Cần kiểm soát thêm ở đâu?
+API response matches the allowlist, yet the upstream client library loads the entire profile into memory and an interceptor logs full bodies in debug mode. Where else are controls needed?
 
-**Gợi ý:** tối thiểu hóa cả việc đọc dữ liệu, kiểm soát interceptor và nội dung log. Giới hạn cuối response chưa bao phủ các thành phần trước đó.
+**Hint:** minimize data reads as well, control interceptors, and restrict log content. Final response filtering does not cover upstream components.
 
-### Tình huống 4: Một boolean dẫn xuất có thể bị hỏi quá chi tiết
+### Scenario 4: A derived boolean can be probed too finely
 
-Dịch vụ cho phép ứng dụng hỏi liên tục nhiều ngưỡng và nhiều điều kiện về một người. Mỗi câu trả lời chỉ là true hoặc false. Vì sao vẫn có nguy cơ lộ thông tin?
+A service lets applications query many thresholds and conditions repeatedly about one person. Each answer is only true or false. Why is there still an information-disclosure risk?
 
-**Gợi ý:** tổ hợp các kết quả có thể làm hẹp dần giá trị đầu vào hoặc tiết lộ đặc điểm nhạy cảm. Cần giới hạn loại câu hỏi, mục đích và đối tượng nhận, không chỉ số byte của từng response.
+**Hint:** combinations of answers can narrow down input values or reveal sensitive traits. Restrict query types, purposes, and recipients rather than just per-response byte counts.
 
-### Tình huống 5: Người dùng ngừng chia sẻ tên hiển thị
+### Scenario 5: User stops sharing display name
 
-Policy mới bỏ displayName tùy chọn, nhưng một cache theo subject vẫn phục vụ response cũ trong nhiều giờ. Thay đổi đã hoàn tất ở những đâu và còn thiếu gì?
+A new policy drops optional displayName, yet a subject-keyed cache keeps serving old responses for hours. Where is the change complete, and what is still missing?
 
-**Gợi ý:** tách policy nguồn, quyết định release, cache và dữ liệu đã nhận. Xác định mốc áp dụng và cơ chế vô hiệu hóa theo contract, không coi một lần lưu cấu hình là mọi bản sao đã cập nhật.
+**Hint:** separate source policy, release decision, cache, and already-received data. Define effective timing and invalidation mechanisms per contract rather than treating a config save as updating every copy.
 
-## 15. Các câu hỏi cần trả lời trước khi phát hành một thuộc tính
+## 15. Questions to answer before releasing an attribute
 
-1. Chức năng nào cần thuộc tính và có thể dùng dữ kiện ít chi tiết hơn không?
-2. Nguồn nào có thẩm quyền và dữ kiện cần mới tới mức nào?
-3. Bên nhận, purpose, tenant và subject đã được xác nhận ở đâu?
-4. Thuộc tính là bắt buộc hay tùy chọn trong workflow này?
-5. Response có được dựng theo danh sách cho phép và tránh nạp dữ liệu thừa không?
-6. Định danh hoặc tổ hợp thuộc tính nào cho phép nối hành vi ngoài phạm vi mong muốn?
-7. Token, cache, log, trace, export và backup sẽ tạo những bản sao nào?
-8. Khi purpose kết thúc hoặc policy thay đổi, từng bản sao được xử lý ra sao?
+1. Which function needs the attribute, and can less-granular facts be used?
+2. Which source is authoritative and how fresh must the facts be?
+3. Where are recipient, purpose, tenant, and subject confirmed?
+4. Is the attribute required or optional in this workflow?
+5. Are responses built via allowlists while avoiding reading surplus data?
+6. Which identifiers or attribute combinations enable unintended activity correlation?
+7. Which copies will tokens, caches, logs, traces, exports, and backups create?
+8. When the purpose ends or policy changes, how is each copy handled?
 
-Attribute privacy đòi hỏi giữ được mục đích, đối tượng nhận và phạm vi của dữ liệu từ nguồn tới mọi nơi sử dụng. Một hệ thống IAM được thiết kế rõ sẽ phát hành đủ dữ kiện đáng tin để xác thực và phân quyền, đồng thời hạn chế việc một ứng dụng nhận cả hồ sơ danh tính chỉ vì dữ liệu đó sẵn có.
+Attribute privacy requires preserving data purpose, intended recipient, and scope from source to every place of use. A clearly designed IAM system releases enough trustworthy facts for authentication and authorization while preventing an application from receiving an entire identity profile simply because the data is available.

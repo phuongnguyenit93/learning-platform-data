@@ -1,218 +1,218 @@
-# Compliance gap trong Security Assurance: phát hiện, đánh giá và khắc phục khoảng trống tuân thủ
+# Compliance gap in Security Assurance: Detecting, assessing, and remediating compliance gaps
 
-## 1. Compliance gap là gì?
+## 1. What is a compliance gap?
 
-Một tổ chức có thể công bố chính sách “mọi tài khoản quản trị production phải bật xác thực đa yếu tố (MFA)” và vẫn có những tài khoản đặc quyền không bị chặn khi đăng nhập bằng một giao thức cũ. Khi đó, việc **có chính sách** không có nghĩa tổ chức **đáp ứng yêu cầu**. Ngược lại, một nhóm đánh giá có thể không truy xuất được log đăng nhập do thiếu quyền đọc; chỉ từ tình huống này chưa đủ cơ sở khẳng định control MFA bị vi phạm.
+An organization may publish a policy stating "all production administrative accounts must enable multi-factor authentication (MFA)" yet still have privileged accounts left unblocked when signing in via a legacy protocol. In that case, **having a policy** does not mean the organization **meets the requirement**. Conversely, an assessment team might be unable to retrieve sign-in logs due to lacking read permissions; from that situation alone, there is insufficient basis to assert the MFA control was violated.
 
-**Compliance gap (khoảng trống tuân thủ)** là sự khác biệt cần được nhận diện và xử lý giữa **trạng thái tổ chức phải đạt theo một yêu cầu áp dụng** và **trạng thái thiết kế, triển khai hoặc vận hành đã được xác minh**. Gap có thể thể hiện ở thiếu control, cấu hình sai, kiểm soát không vận hành hiệu quả, độ phủ không đầy đủ, sai lệch quy trình hoặc không đáp ứng yêu cầu chứng minh tuân thủ.
+A **compliance gap** is an identifiable discrepancy requiring treatment between **the state an organization must achieve under an applicable requirement** and **the verified state of design, implementation, or operation**. Gaps may manifest as missing controls, misconfigurations, ineffective control execution, incomplete coverage, process deviations, or failure to meet compliance-proof requirements.
 
-Trong chương **Compliance assurance** của module **SECURITY_SECURITY_ASSURANCE**, mục tiêu không phải chỉ lập danh sách những ô “chưa đạt” trên bảng checklist. Mục tiêu là xây dựng khả năng **đánh giá có bằng chứng** rằng hệ thống đáp ứng yêu cầu bảo mật: liên kết phân tích rủi ro, nghĩa vụ áp dụng, security controls, kiểm thử, audit, khắc phục findings và kiểm tra lại liên tục trong phát triển và vận hành.
+In the **Compliance assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the goal is not merely listing "not met" cells on a checklist. The goal is building an **evidence-based assessment** capability demonstrating that systems meet security requirements: connecting risk analysis, applicable obligations, security controls, testing, audits, finding remediation, and continuous re-verification across development and operations.
 
-Câu hỏi cốt lõi luôn là:
+The core question is always:
 
-> **Yêu cầu cụ thể nào áp dụng cho đối tượng nào, trạng thái kỳ vọng ra sao, bằng chứng hiện có chứng minh điều gì và phần chênh lệch cần xử lý là gì?**
+> **Which specific requirement applies to which target, what is the expected state, what does current evidence prove, and what discrepancy requires treatment?**
 
-Một báo cáo compliance gap tốt phải giúp người chịu trách nhiệm **ra quyết định**: cần sửa gì, ưu tiên ra sao, ai xử lý, cần evidence nào để đóng finding và rủi ro nào vẫn tồn tại.
+A good compliance gap report must help accountable owners **make decisions**: what to fix, how to prioritize, who handles it, what evidence closes the finding, and what risk remains.
 
-### Mục tiêu học tập
+### Learning Outcomes
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **compliance requirement, control, gap, finding, evidence gap, exception, residual risk** và nonconformity.
-2. Xây dựng **requirement–control–evidence mapping** từ các nghĩa vụ áp dụng cho một hệ thống cụ thể.
-3. Phân loại **design gap, implementation gap, operating gap, coverage gap** và trường hợp **không đủ bằng chứng**.
-4. Đánh giá ảnh hưởng của gap theo mức rủi ro, phạm vi, yêu cầu bắt buộc và thời hạn.
-5. Lập kế hoạch remediation, biện pháp bù trừ, quyết định ngoại lệ có thẩm quyền và kiểm chứng lại.
-6. Tạo hồ sơ gap assessment có tính truy vết, có thể audit độc lập và dùng được cho assurance liên tục.
+1. Distinguish **compliance requirement, control, gap, finding, evidence gap, exception, residual risk**, and nonconformity.
+2. Build a **requirement–control–evidence mapping** from applicable obligations for a concrete system.
+3. Classify **design gap, implementation gap, operating gap, coverage gap**, and **insufficient evidence** cases.
+4. Assess gap impact by risk level, scope, mandatory requirements, and deadlines.
+5. Plan remediation, compensating measures, authorized exception decisions, and re-verification.
+6. Produce traceable gap assessment records suitable for independent audits and continuous assurance.
 
-## 2. Compliance, security và assurance: liên quan nhưng không đồng nhất
+## 2. Compliance, security, and assurance: related yet not identical
 
-**Compliance** là việc đáp ứng các nghĩa vụ hoặc yêu cầu áp dụng: có thể đến từ luật/quy định, hợp đồng, tiêu chuẩn được tổ chức cam kết áp dụng, chính sách nội bộ và những điều kiện kiểm soát đã phê duyệt. Cần phân biệt **bắt buộc theo pháp luật**, **nghĩa vụ hợp đồng**, **điều kiện chứng nhận** và **mục tiêu nội bộ**; cách xử lý sai lệch và thẩm quyền chấp nhận khác nhau.
+**Compliance** is meeting applicable obligations or requirements: originating from laws/regulations, contracts, standards committed by the organization, internal policies, and approved control conditions. Distinguish **legally mandatory**, **contractual obligation**, **certification condition**, and **internal objective**; deviation handling and acceptance authorities differ.
 
-**Security** liên quan tới việc bảo vệ tính bí mật, toàn vẹn, sẵn sàng và những mục tiêu bảo mật khác trước rủi ro thực tế. Một hệ thống có thể đáp ứng một checklist cụ thể nhưng vẫn có lỗ hổng chưa nằm trong phạm vi checklist. Một hệ thống có control kỹ thuật tốt cũng có thể chưa đáp ứng yêu cầu về chính sách, chứng cứ, thông báo, retention hoặc quyền kiểm toán.
+**Security** concerns protecting confidentiality, integrity, availability, and other security goals against real-world risks. A system can satisfy a specific checklist yet harbor vulnerabilities outside checklist scope. A system with strong technical controls may still fail requirements for policies, evidence, notifications, retention, or audit rights.
 
-**Security assurance** là quy trình sử dụng lập luận và bằng chứng đủ tin cậy để kết luận liệu những mục tiêu/control đã đặt ra được đáp ứng hay chưa, và duy trì kết luận đó khi hệ thống thay đổi.
+**Security assurance** is the process of using sufficiently reliable reasoning and evidence to conclude whether established objectives/controls are met, and maintaining that conclusion as systems change.
 
-| Tình huống | Góc nhìn compliance | Góc nhìn security assurance |
+| Situation | Compliance Perspective | Security Assurance Perspective |
 |---|---|---|
-| Có policy MFA nhưng một đường đăng nhập admin bỏ qua MFA | Có thể không đáp ứng điều khoản yêu cầu thực thi MFA | Cần chứng minh phạm vi, đường bypass, nguyên nhân và mức độ ảnh hưởng |
-| Mọi cấu hình hiện tại đều đáp ứng nhưng không có evidence cho kỳ sáu tháng | Có thể không đáp ứng nghĩa vụ lưu/chứng minh evidence nếu có | Chưa đủ cơ sở kết luận operating effectiveness cho cả kỳ |
-| Nhà cung cấp có chứng nhận nhưng dịch vụ đang dùng nằm ngoài scope | Chứng chỉ không đủ hỗ trợ yêu cầu áp dụng cho dịch vụ | Cần bằng chứng phù hợp hoặc xác định gap/uncertainty |
-| Policy nội bộ yêu cầu review quyền hàng quý, một nhóm không review | Vi phạm control policy nội bộ được áp dụng | Kiểm tra population, ticket và kỳ trước khi kết luận và xếp mức rủi ro |
-| Dịch vụ đạt bộ control đã chọn nhưng còn đường tấn công chưa mô hình hóa | Có thể vẫn đạt các điều khoản đã kiểm | Phải báo rủi ro ngoài coverage, không đồng nhất “compliant” với “secure” |
+| MFA policy exists yet one admin login path bypasses MFA | May fail to meet clause requiring MFA enforcement | Must prove scope, bypass path, root cause, and impact level. |
+| All current configs comply yet no evidence exists for 6-month period | May fail evidence retention/proof obligations if applicable | Insufficient basis to conclude operating effectiveness for full period. |
+| Vendor holds certificate yet service in use sits outside scope | Certificate does not adequately support requirement for the service | Requires suitable evidence or identifying gap/uncertainty. |
+| Internal policy requires quarterly access reviews; one team skipped | Violates applicable internal control policy | Check population, tickets, and period prior to concluding and rating risk. |
+| Service meets selected control set yet unmodeled attack path remains | May still satisfy checked clauses | Must report out-of-coverage risk; never equate "compliant" with "secure." |
 
-**Không tự suy diễn:** một “compliance gap” thuộc luật cụ thể không thể được giải quyết chỉ bằng risk acceptance nội bộ nếu nghĩa vụ pháp lý vẫn phải thực hiện. Các yêu cầu pháp lý và hợp đồng cần được người có thẩm quyền chuyên môn/pháp lý xác nhận trước khi đánh giá và xử lý.
+**Do not improvise:** a "compliance gap" under specific law cannot be resolved solely by internal risk acceptance if the legal obligation remains binding. Legal and contractual requirements must be confirmed by qualified legal/professional authority prior to assessment and treatment.
 
-## 3. Định nghĩa những đơn vị phải quản lý
+## 3. Defining the units to manage
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Obligation/requirement** | Điều kiện bắt buộc hoặc đã cam kết, có nguồn và phiên bản | “Quyền admin được rà soát theo chu kỳ được duyệt” |
-| **Applicability** | Quy tắc xác định yêu cầu áp dụng cho ai/cái gì/khi nào | Áp cho tài khoản đặc quyền ở production tenant |
-| **Control** | Quy trình, cơ chế hoặc biện pháp dùng để đáp ứng yêu cầu | IAM access review + workflow thu hồi quyền |
-| **Expected state** | Trạng thái hoặc tiêu chí đạt được định nghĩa trước | Review có owner, approval, hạn và evidence |
-| **Observed state** | Trạng thái được kiểm tra qua dữ liệu hợp lệ | 3/40 tài khoản không có review record đúng kỳ |
-| **Compliance gap** | Chênh lệch đã xác minh giữa yêu cầu và trạng thái | Thiếu review ở 3 tài khoản thuộc phạm vi |
-| **Finding/nonconformity** | Kết quả được ghi nhận theo quy tắc audit/đánh giá khi yêu cầu không đạt | `GAP-IAM-014` có scope, bằng chứng và khắc phục |
-| **Evidence gap** | Dữ liệu chưa đủ để xác nhận đạt/không đạt | Collector không đọc được 5 tài khoản của tenant B |
-| **Exception/deviation** | Trường hợp được xem xét cho phép khác baseline theo quy trình | Ngoại lệ có owner, thời hạn, bù trừ và điều kiện |
-| **Residual risk** | Rủi ro còn lại sau khi xét các control thực sự hữu hiệu | Quyền quá rộng còn có thể bị lạm dụng trước khi sửa |
-| **Remediation** | Hành động loại bỏ sai lệch hoặc giảm rủi ro | Sửa RBAC và review lại quyền |
-| **Retest/closure** | Đánh giá bằng evidence mới để xác minh sửa xong | Negative test + inventory + decision record |
+| **Obligation/requirement** | Mandatory or committed condition, with source and version. | "Admin rights are reviewed on an approved cadence." |
+| **Applicability** | Rules defining who/what/when a requirement applies to. | Applies to privileged accounts in production tenants. |
+| **Control** | Process, mechanism, or measure used to satisfy a requirement. | IAM access review + revocation workflow. |
+| **Expected state** | Predefined passing state or criterion. | Review has owner, approval, deadline, and evidence. |
+| **Observed state** | State verified via valid data. | 3/40 accounts lack in-period review records. |
+| **Compliance gap** | Verified discrepancy between requirement and state. | Missing reviews on 3 in-scope accounts. |
+| **Finding/nonconformity** | Outcome recorded per audit/assessment rules when unmet. | `GAP-IAM-014` with scope, evidence, and remediation. |
+| **Evidence gap** | Insufficient data to confirm pass/fail. | Collector could not read 5 accounts in tenant B. |
+| **Exception/deviation** | Case reviewed to permit variance from baseline per process. | Exception with owner, expiry, compensating measure, conditions. |
+| **Residual risk** | Risk remaining after considering truly effective controls. | Overly broad rights still abusable prior to fix. |
+| **Remediation** | Action removing deviation or reducing risk. | Fix RBAC and re-review privileges. |
+| **Retest/closure** | Assessment using fresh evidence to verify fix completion. | Negative test + inventory + decision record. |
 
-**Gap không đồng nghĩa một lỗ hổng CVE.** Khoảng trống tuân thủ có thể do tài liệu, trách nhiệm, retention, missing review, khâu giám sát hoặc phản ứng, nhưng vẫn tạo ra rủi ro cần xử lý.
+**A gap does not equate to a CVE vulnerability.** A compliance gap may stem from documentation, accountability, retention, missed reviews, monitoring, or response, yet still creates risk requiring treatment.
 
-Cần tách **gap đã xác minh** và **chưa có đủ dữ liệu**. Việc không tìm được bản ghi không nhất thiết chứng minh control chưa thực hiện; tuy nhiên nếu chính yêu cầu bắt buộc là “phải lưu hồ sơ kiểm toán đầy đủ” và chắc chắn hồ sơ không tồn tại trong kho có thẩm quyền, thì **record-retention control** có thể FAIL. Kết luận luôn gắn với claim đang kiểm.
+Separate **verified gaps** from **insufficient data**. Failing to find a record does not necessarily prove a control failed to run; however, if the mandatory requirement itself is "must retain complete audit records" and records are confirmed absent from the authoritative store, then **the record-retention control** may `FAIL`. Conclusions always bind to the exact claim tested.
 
-## 4. Nguồn hình thành yêu cầu: tránh dùng checklist không rõ thẩm quyền
+## 4. Sources of requirements: avoid checklists with unclear authority
 
-Một tổ chức thường chịu nhiều lớp nghĩa vụ. Không nên đưa tất cả vào một bảng rồi coi chúng tương đương.
+Organizations often carry multiple layers of obligations. Do not drop everything into one table and treat them as equivalent.
 
-| Nguồn yêu cầu | Ví dụ phạm vi | Việc phải xác minh |
+| Requirement Source | Scope Example | What Must Be Verified |
 |---|---|---|
-| **Luật và quy định áp dụng** | Bảo vệ dữ liệu, bảo mật ngành, lưu trữ, thông báo | Phạm vi tài phán, đối tượng chịu nghĩa vụ, thời điểm hiệu lực, cách diễn giải được phê duyệt |
-| **Hợp đồng/cam kết với khách hàng** | Bảo mật thông tin, SLA, audit rights, notification | Hợp đồng, phụ lục, dịch vụ, thời hạn và bên chịu trách nhiệm |
-| **Tiêu chuẩn/chứng nhận cam kết** | ISO/IEC 27001, PCI DSS hoặc tiêu chuẩn theo chương trình cụ thể | Phiên bản, scope, điều khoản kiểm tra, điều kiện áp dụng |
-| **Chính sách/baseline nội bộ** | IAM, mã hóa, change management, logging, backup | Policy ID/version, owner, ngoại lệ được duyệt |
-| **Rủi ro và control objectives nội bộ** | Yêu cầu phát hiện admin change hoặc RPO dịch vụ trọng yếu | Threat model, BIA, risk register và acceptance criteria |
-| **Yêu cầu bên thứ ba** | Nhà cung cấp xử lý dữ liệu hoặc hoạt động theo hợp đồng | Shared responsibility, service scope, subprocessor, bằng chứng vendor |
+| **Applicable laws and regulations** | Data protection, sector security, retention, notification. | Jurisdiction, obligated entities, effective dates, approved interpretation. |
+| **Contracts/customer commitments** | Information security, SLAs, audit rights, notifications. | Contract, addenda, services, deadlines, and liable parties. |
+| **Committed standards/certifications** | ISO/IEC 27001, PCI DSS, or program-specific standards. | Version, scope, audited clauses, applicability conditions. |
+| **Internal policies/baselines** | IAM, encryption, change management, logging, backups. | Policy ID/version, owner, approved exceptions. |
+| **Internal risks and control objectives** | Requirements to detect admin changes or critical service RPO. | Threat model, BIA, risk register, and acceptance criteria. |
+| **Third-party requirements** | Vendors processing data or operating under contracts. | Shared responsibility, service scope, subprocessors, vendor evidence. |
 
-**Ví dụ về framework không phải lời khẳng định pháp lý.** Khi mapping ISO/IEC 27001, SOC 2, PCI DSS hay quy định địa phương, cần dùng **phiên bản yêu cầu thực tế và nguồn có thẩm quyền** do tổ chức áp dụng; số hiệu cụ thể, thời hạn, mẫu chứng cứ và phạm vi có thể thay đổi. Bài học này tập trung vào phương pháp, không thay thế đánh giá pháp lý hoặc hướng dẫn của assessor chuyên ngành.
+**Framework examples are not legal assertions.** When mapping ISO/IEC 27001, SOC 2, PCI DSS, or local rules, use the **actual requirement version and authoritative source** adopted by the organization; exact clause numbers, deadlines, evidence formats, and scopes can change. This lesson focuses on methodology, not replacing legal reviews or specialist assessor guidance.
 
-### Requirement register cần có gì?
+### What should a requirement register contain?
 
-Mỗi requirement nên có: `requirement_id`, nguồn, version, ngày hiệu lực, jurisdiction/contract scope khi áp dụng, business service, data class, asset scope, owner, cách kiểm tra applicability, control mappings, expected result, thời hạn evidence và cơ chế review khi thay đổi. Nếu không biết yêu cầu nào áp dụng thì không nên tự gán `NOT_APPLICABLE`.
+Each requirement should hold: `requirement_id`, source, version, effective date, jurisdiction/contract scope where applicable, business service, data class, asset scope, owner, applicability check method, control mappings, expected result, evidence timeframe, and change-review triggers. If applicability is unknown, do not default to `NOT_APPLICABLE`.
 
-## 5. Xác định applicability trước khi tìm compliance gap
+## 5. Determining applicability before hunting for compliance gaps
 
-Một sai lầm lớn là đánh giá một control cho những hệ thống không thuộc phạm vi, hoặc ngược lại bỏ sót hệ thống vì không nằm trong bảng inventory.
+A major error is assessing a control on out-of-scope systems, or conversely omitting systems absent from an inventory table.
 
-Để xác định applicability, hỏi:
+To determine applicability, ask:
 
-1. **Ai:** pháp nhân, bộ phận, owner, vendor, processor/controller và những vai trò liên quan.
-2. **Cái gì:** tài sản, tài khoản, dữ liệu, ứng dụng, business process, loại giao dịch.
-3. **Ở đâu:** production/staging, cloud account, region, tenant, môi trường vendor.
-4. **Khi nào:** kỳ audit, thời điểm hiệu lực và những ngoại lệ đã được phê duyệt.
-5. **Điều kiện đặc thù:** loại dữ liệu, mức giao dịch, quyền admin, chức năng, ngành, kiến trúc.
-6. **Nghĩa vụ phía nào:** tổ chức, SaaS vendor, đối tác hoặc shared responsibility.
-7. **Ai quyết định:** business/compliance/legal/security owner xác nhận phạm vi cuối cùng.
+1. **Who:** legal entities, units, owners, vendors, processors/controllers, and related roles.
+2. **What:** assets, accounts, data, applications, business processes, transaction types.
+3. **Where:** production/staging, cloud accounts, regions, tenants, vendor environments.
+4. **When:** audit period, effective dates, and approved exceptions.
+5. **Specific conditions:** data classes, transaction volume, admin rights, functions, sector, architecture.
+6. **Whose obligation:** organization, SaaS vendor, partner, or shared responsibility.
+7. **Who decides:** business/compliance/legal/security owners confirming final scope.
 
-Ví dụ baseline yêu cầu MFA cho **tài khoản người dùng có đặc quyền tương tác**. Tài khoản workload dùng chứng thư và chỉ có đường API xác thực máy không nhất thiết tuân theo cùng phương thức MFA của con người; nó phải được đánh giá theo **control identity assurance cho workload**. Không tự loại toàn bộ service accounts ra khỏi chương trình, và cũng không gán FAIL MFA tương tác khi đối tượng không thể tương tác theo định nghĩa.
+For example, a baseline requires MFA for **interactive privileged user accounts**. A workload identity using certificates with strictly machine-to-machine API paths need not follow the same human MFA mechanism; it must be assessed against **workload identity assurance controls**. Do not drop all service accounts from the program, nor mark interactive MFA `FAIL` when the target is non-interactive by definition.
 
-### Ví dụ bảng applicability
+### Example applicability table
 
-| Đối tượng | Yêu cầu | Áp dụng? | Căn cứ |
+| Target | Requirement | Applicable? | Basis |
 |---|---|---|---|
-| Admin human ở production | MFA interactive | Có | Role privilege + policy scope |
-| Standard user không có quyền admin | Admin-only MFA | Không theo claim này | Có thể thuộc baseline MFA chung khác |
-| Workload identity | Admin human MFA | Không theo claim này | Cần control workload authentication |
-| Break-glass admin | MFA interactive | Theo baseline và ngoại lệ được duyệt | Cần review riêng, giám sát và điều kiện emergency |
-| SaaS tenant mới | Audit export cho admin changes | Có nếu thuộc scope production | Phụ thuộc cấu hình/tích hợp phía khách hàng |
+| Production human admin | Interactive MFA | Yes | Role privilege + policy scope. |
+| Standard user without admin rights | Admin-only MFA | No under this claim | May fall under separate general MFA baseline. |
+| Workload identity | Human admin MFA | No under this claim | Requires workload authentication control. |
+| Break-glass admin | Interactive MFA | Per baseline and approved exception | Needs separate review, monitoring, and emergency conditions. |
+| New SaaS tenant | Audit export for admin changes | Yes if in production scope | Depends on customer-side config/integration. |
 
-**NOT_APPLICABLE** chỉ hợp lệ nếu giải thích và xác nhận scope; không dùng như cách che những đối tượng khó kiểm tra.
+**NOT_APPLICABLE** is valid only with documented explanation and scope confirmation; never use it to hide hard-to-verify targets.
 
-## 6. Sơ đồ chuỗi từ obligation tới quyết định
+## 6. Diagram of the chain from obligation to decision
 
 ```mermaid
 flowchart TD
-  A["Requirement nguồn<br/>version + applicability"] --> B["Control objective + owner"]
+  A["Source requirement<br/>version + applicability"] --> B["Control objective + owner"]
   B --> C["Expected state<br/>test criteria"]
   C --> D["System scope + population"]
   D --> E["Evidence collection<br/>effective config + operation"]
   E --> F["Evidence quality<br/>scope / time / provenance"]
-  F --> G{"Có đủ bằng chứng?"}
-  G -->|"Không"| H["INCONCLUSIVE / evidence gap"]
-  G -->|"Có"| I{"Observed đáp ứng expected?"}
-  I -->|"Có"| J["PASS trong scope"]
-  I -->|"Không"| K["FAIL / gap finding"]
+  F --> G{"Sufficient evidence?"}
+  G -->|"No"| H["INCONCLUSIVE / evidence gap"]
+  G -->|"Yes"| I{"Observed meets expected?"}
+  I -->|"Yes"| J["PASS within scope"]
+  I -->|"No"| K["FAIL / gap finding"]
   K --> L["Risk + root cause + remediation"]
-  L --> M["Retest / evidence mới"]
+  L --> M["Retest / fresh evidence"]
   M --> E
   H --> E
 ```
 
-Có thể có quan hệ **nhiều–nhiều**: một requirement yêu cầu nhiều controls, một control hỗ trợ nhiều requirements. Vì vậy, không nên cố tính “số control PASS / số requirement” mà không có mapping, độ phủ và quy tắc đánh giá đã định.
+**Many-to-many** relationships can exist: one requirement needs multiple controls, and one control supports multiple requirements. Therefore, do not try calculating "passing controls / total requirements" without defined mappings, coverage, and evaluation rules.
 
-Một control tương tự ở hai môi trường có thể có kết luận khác nhau vì cấu hình, log, owner và rủi ro khác nhau. Hồ sơ cần định danh cụ thể thay vì chỉ ghi tên policy.
+A similar control across two environments may yield different conclusions because configurations, logs, owners, and risks differ. Records must identify concrete instances rather than just policy names.
 
-## 7. Các loại compliance gap
+## 7. Types of compliance gaps
 
-| Loại | Dấu hiệu | Ví dụ | Cách xử lý ban đầu |
+| Type | Indicator | Example | Initial Handling |
 |---|---|---|---|
-| **Requirement/interpretation gap** | Không rõ điều kiện hoặc phiên bản áp dụng | Dùng bản tiêu chuẩn cũ cho scope mới | Xác nhận nguồn yêu cầu và interpretation với owner |
-| **Design gap** | Control dự kiến không đủ đáp ứng yêu cầu | Chỉ review user admin, bỏ qua service accounts có quyền tương đương | Sửa thiết kế/control coverage |
-| **Implementation gap** | Control đã thiết kế nhưng chưa triển khai đúng | Policy yêu cầu MFA có nhưng tenant B chưa gắn | Triển khai và kiểm tra effective config |
-| **Operating effectiveness gap** | Control tồn tại nhưng thực thi thất bại trong kỳ | 4 trong 30 thay đổi đặc quyền thiếu approval | Phân tích root cause và sửa workflow |
-| **Coverage/scope gap** | Một phần population không được control bao phủ | 8/100 host không gửi audit log bắt buộc | Onboard nguồn và đo coverage |
-| **Process/governance gap** | Thiếu owner, review hoặc escalation | Exception hết hạn mà không được review | Phân vai và bổ sung workflow |
-| **Documentation/record gap** | Bản ghi bắt buộc không tồn tại hoặc không lưu đúng | Không lưu chứng cứ truy cập theo nghĩa vụ | Khắc phục record keeping; đánh giá điều gì chưa chứng minh |
-| **Third-party gap** | Bên thứ ba hoặc shared responsibility không đáp ứng | Vendor chưa có cơ chế incident notice đã cam kết | Kiểm tra hợp đồng, controls và decision gate |
-| **Evidence gap** | Không có dữ liệu đáng tin để kết luận trạng thái | Scanner thiếu quyền đọc một cloud account | `INCONCLUSIVE` cho claim, khắc phục collector/access |
-| **Remediation gap** | Finding trước chưa được xử lý hoặc closure thiếu retest | Ticket đóng khi mới cập nhật policy | Đánh giá lại closure evidence |
-| **Continuous compliance drift** | Cấu hình từng đạt nhưng đã lệch baseline | Deployment mới tạo quyền wildcard | Phát hiện drift, sửa và ngăn tái phát |
+| **Requirement/interpretation gap** | Unclear applicable conditions or version. | Using an old standard version for new scope. | Confirm requirement source and interpretation with owner. |
+| **Design gap** | Intended control is insufficient to meet requirement. | Reviewing only human admins, skipping equivalent-privilege service accounts. | Fix design/control coverage. |
+| **Implementation gap** | Designed control is not properly deployed. | MFA policy exists yet tenant B is unattached. | Deploy and verify effective config. |
+| **Operating effectiveness gap** | Control exists yet failed execution during period. | 4 of 30 privileged changes lacked approval. | Analyze root cause and fix workflow. |
+| **Coverage/scope gap** | Part of population lacks control coverage. | 8/100 hosts do not emit mandatory audit logs. | Onboard sources and measure coverage. |
+| **Process/governance gap** | Missing owner, review, or escalation. | Exception expired without review. | Assign roles and add workflows. |
+| **Documentation/record gap** | Mandatory record missing or improperly stored. | Access evidence not retained per obligation. | Fix recordkeeping; assess what remains unproven. |
+| **Third-party gap** | Third party or shared responsibility unmet. | Vendor lacks committed incident notice mechanism. | Check contracts, controls, and decision gates. |
+| **Evidence gap** | No reliable data to conclude status. | Scanner lacks read rights on a cloud account. | `INCONCLUSIVE` for claim; fix collector/access. |
+| **Remediation gap** | Prior finding unaddressed or closure lacked retest. | Ticket closed when only policy text updated. | Re-evaluate closure evidence. |
+| **Continuous compliance drift** | Previously passing config drifted from baseline. | New deployment introduced wildcard permissions. | Detect drift, fix, and prevent recurrence. |
 
-Một finding có thể có **nhiều nguyên nhân**: policy rộng, quyền thiếu, role owner chưa xác định và kiểm thử không đủ. Nên phân biệt **symptom**, **root cause**, **impact** và **remediation** để tránh chỉ sửa triệu chứng.
+One finding may stem from **multiple causes**: broad policy, missing permissions, unclear role owner, and inadequate testing. Separate **symptom**, **root cause**, **impact**, and **remediation** to avoid patching only symptoms.
 
-## 8. Một điều kiện quan trọng: bằng chứng yếu không nhất thiết đồng nghĩa noncompliance
+## 8. Key principle: weak evidence does not automatically equal noncompliance
 
-Để đánh giá công bằng và chính xác, cần tách hai câu hỏi:
+To assess fairly and accurately, separate two questions:
 
-- **Evidence quality:** có nguồn đáng tin, phạm vi đầy đủ, thời gian phù hợp và phương pháp đủ để đánh giá không?
-- **Control compliance:** trên phần đã xác minh, trạng thái triển khai/vận hành có đáp ứng requirement không?
+- **Evidence quality:** are there reliable sources, full scope, valid timing, and sufficient methods to evaluate?
+- **Control compliance:** across the verified portion, does deployed/operating state meet the requirement?
 
-| Quan sát | Kết luận phù hợp |
+| Observation | Appropriate Conclusion |
 |---|---|
-| Có bằng chứng đọc trực tiếp cho thấy control bị tắt trong tài sản thuộc phạm vi | `FAIL` control theo requirement tương ứng |
-| API kiểm tra trả lỗi permission denied; không biết control thực tế | `INCONCLUSIVE` với evidence gap |
-| Có policy đúng nhưng chưa có dữ liệu vận hành cho kỳ đánh giá | Có thể PASS thiết kế/implementation, `INCONCLUSIVE` operating effectiveness |
-| Tài khoản admin có đường bypass được thử xác nhận | `FAIL` cho control enforcement; điều tra phạm vi còn lại |
-| Không tìm thấy evidence mà requirement **bắt buộc lưu evidence** và đã xác minh record thực sự không được giữ | Có thể `FAIL` control record-retention/documentation |
-| Một system không thuộc requirement theo quy tắc được duyệt | `NOT_APPLICABLE` có reason, không tính là PASS |
+| Direct readback proves control disabled on in-scope asset | `FAIL` control against corresponding requirement. |
+| Check API returns permission denied; actual control state unknown | `INCONCLUSIVE` with evidence gap. |
+| Correct policy exists yet no operational data for assessment period | Design/implementation may `PASS`; operating effectiveness `INCONCLUSIVE`. |
+| Verified test confirms admin bypass path | `FAIL` enforcement control; investigate remaining scope. |
+| Evidence not found where requirement **mandates retaining evidence** and records confirmed absent | Record-retention/documentation control may `FAIL`. |
+| System excluded per approved rule | `NOT_APPLICABLE` with rationale; not counted as `PASS`. |
 
-**Nguyên tắc bất đối xứng:** chỉ một trường hợp vi phạm được xác minh có thể đủ để chứng minh claim “mọi đối tượng trong scope đều đáp ứng” là sai; trong khi một mẫu PASS nhỏ thường không đủ để chứng minh toàn population tuân thủ. Không được loại mẫu FAIL để làm đẹp số liệu.
+**Asymmetry principle:** a single verified violation can disprove the claim "every target in scope complies"; whereas a small passing sample rarely proves the whole population complies. Never drop failing samples to make numbers look good.
 
-## 9. Thiết kế phương pháp gap assessment có thể lặp lại
+## 9. Designing a repeatable gap assessment method
 
-Một đợt gap assessment nên có các bước rõ và có quyền sở hữu:
+A gap assessment should follow clear steps with explicit ownership:
 
-1. **Khóa baseline:** xác định bộ requirement, phiên bản, ngày hiệu lực và điều khoản áp dụng.
-2. **Chốt scope:** business service, tài sản, vùng, tenant, dữ liệu, owner, audit period.
-3. **Tạo control mapping:** yêu cầu nào được kiểm soát bằng thiết kế, quy trình, cấu hình và monitoring nào.
-4. **Xác định acceptance criteria:** expected state, threshold, unit, population, test method và evidence bắt buộc.
-5. **Lập evidence plan:** lấy từ nguồn nào, ai được quyền đọc, thời điểm và độ mới cần thiết.
-6. **Thu và xác minh evidence:** truy xuất raw data, kiểm tra completeness, timestamp, query/filter và quyền truy cập.
-7. **So sánh expected–observed:** ghi PASS/FAIL/INCONCLUSIVE theo từng đối tượng/control.
-8. **Ghi nhận gaps:** phân loại nguyên nhân, phạm vi ảnh hưởng, owner, risk tier và độ ưu tiên.
-9. **Ra quyết định:** sửa trước go-live, bù trừ, xin ngoại lệ hợp lệ, chặn thay đổi hoặc chuyển escalation.
-10. **Retest và giám sát:** xác minh control sau sửa, cập nhật evidence register và các trigger drift.
+1. **Lock baseline:** identify requirement set, version, effective date, and applicable clauses.
+2. **Lock scope:** business services, assets, regions, tenants, data, owners, audit period.
+3. **Build control mapping:** which requirements are addressed by which designs, processes, configs, and monitoring.
+4. **Define acceptance criteria:** expected state, thresholds, units, population, test methods, and mandatory evidence.
+5. **Plan evidence:** which sources, who holds read permissions, timing, and required freshness.
+6. **Collect and verify evidence:** extract raw data, check completeness, timestamps, queries/filters, and access rights.
+7. **Compare expected–observed:** record `PASS/FAIL/INCONCLUSIVE` per target/control.
+8. **Log gaps:** classify cause, blast radius, owner, risk tier, and priority.
+9. **Decide:** fix pre-go-live, compensate, seek valid exception, block change, or escalate.
+10. **Retest and monitor:** verify post-fix control, update evidence register and drift triggers.
 
-**Không cố bấm “PASS all” để hoàn thành kiểm toán.** Mỗi bước nhằm cung cấp bằng chứng và thông tin xử lý, không phải đảm bảo tỷ lệ PASS cao.
+**Do not try clicking "PASS all" to finish an audit.** Every step aims to supply evidence and actionable information, not guarantee a high pass rate.
 
-### Lựa chọn kỳ đánh giá
+### Choosing the assessment period
 
-Đối với **configuration control**, có thể đánh giá trạng thái hiệu lực tại thời điểm. Với **approval process**, phải xem các thay đổi phát sinh trong cả kỳ. Với **continuous monitoring**, nên dùng coverage và trạng thái pipeline theo thời gian; một lần chụp màn hình cuối kỳ không chứng minh control luôn hoạt động.
+For **configuration controls**, effective state can be assessed point-in-time. For **approval processes**, review changes occurring across the entire period. For **continuous monitoring**, use coverage and pipeline health over time; one end-of-period screenshot does not prove continuous operation.
 
-## 10. Xây dựng requirement–control–evidence matrix
+## 10. Building a requirement–control–evidence matrix
 
-Ví dụ nội bộ giả định về hệ thống học tập và vận hành cloud:
+Hypothetical internal example for a learning platform and cloud operations:
 
-| Requirement ID | Expected state | Control ID | Evidence cần | Cách kết luận |
+| Requirement ID | Expected State | Control ID | Required Evidence | How to Conclude |
 |---|---|---|---|---|
-| `REQ-IAM-01` | Admin tương tác production bị yêu cầu MFA | `IAM-01` | Inventory, policy bindings, sign-in/negative test | Đủ scope và enforcement |
-| `REQ-LOG-02` | Thay đổi quyền admin phát sinh audit event và được thu nhận | `LOG-02` | Source event, SIEM ingest, retention/health | Thử từ nguồn đến đích |
-| `REQ-CHG-03` | Production changes có review/approval theo chính sách | `CHG-03` | Change inventory, ticket history, exceptions | Sample hoặc full population theo kế hoạch |
-| `REQ-DATA-04` | Dữ liệu nhạy cảm có mã hóa và quyền key phù hợp | `DATA-04` | Effective storage config, key policy, access test | Xác minh config và đường truy cập |
-| `REQ-DR-05` | Dataset trọng yếu đạt RPO theo BIA được duyệt | `DR-05` | BIA, restore test, transaction watermark | RPO thực đo đạt mục tiêu |
-| `REQ-VEND-06` | Nhà cung cấp có quyền truy cập dữ liệu phải qua due diligence | `TP-06` | Vendor inventory, scope, review, findings/approval | Đầy đủ theo vendor/service tier |
-| `REQ-EVID-07` | Evidence được giữ an toàn và truy vết theo policy | `EVID-07` | Manifest, retention, access log, retrieval test | Record đầy đủ, bảo mật và khả truy |
+| `REQ-IAM-01` | Production interactive admins require MFA | `IAM-01` | Inventory, policy bindings, sign-in/negative tests | Sufficient scope and enforcement. |
+| `REQ-LOG-02` | Admin privilege changes emit audit events and are ingested | `LOG-02` | Source events, SIEM ingest, retention/health | Test source-to-destination. |
+| `REQ-CHG-03` | Production changes have review/approval per policy | `CHG-03` | Change inventory, ticket history, exceptions | Sample or full population per plan. |
+| `REQ-DATA-04` | Sensitive data is encrypted with appropriate key permissions | `DATA-04` | Effective storage config, key policy, access tests | Verify config and access paths. |
+| `REQ-DR-05` | Critical datasets meet BIA-approved RPO | `DR-05` | BIA, restore test, transaction watermarks | Measured RPO meets target. |
+| `REQ-VEND-06` | Vendors accessing data undergo due diligence | `TP-06` | Vendor inventory, scope, reviews, findings/approvals | Complete per vendor/service tier. |
+| `REQ-EVID-07` | Evidence is stored securely and traceably per policy | `EVID-07` | Manifest, retention, access logs, retrieval tests | Complete, secure, retrievable records. |
 
-Đây là **baseline minh họa**, không phải trích dẫn nguyên văn yêu cầu từ luật hay framework cụ thể. Cần dùng bản điều khoản thực tế do tổ chức phê duyệt trước khi áp dụng.
+This is an **illustrative baseline**, not verbatim quotes from specific laws or frameworks. Use actual clauses approved by the organization before applying.
 
-Một yêu cầu không có control mapping không tự động là `FAIL` ngay lập tức nếu chưa làm rõ cách thực hiện thực tế; trước tiên xác minh các control khả dĩ và phạm vi. Nếu đã chứng minh nghĩa vụ bắt buộc không có biện pháp đáp ứng, đó là **design/implementation gap** cần finding.
+A requirement lacking a control mapping is not automatically an instant `FAIL` before clarifying real-world implementation; first verify candidate controls and scope. Once confirmed a mandatory obligation lacks any fulfilling measure, that is a **design/implementation gap** needing a finding.
 
-## 11. Mẫu machine-readable cho một requirement và phép đánh giá
+## 11. Machine-readable template for a requirement and assessment
 
-Hồ sơ cấu trúc giúp hệ thống tự động lập mapping và tránh thất lạc thông tin về scope.
+Structured records enable automated mapping and prevent losing scope context.
 
 ```yaml
 requirement_id: REQ-IAM-01
@@ -245,156 +245,156 @@ evidence_requirements:
   - evidence_integrity_manifest
 ```
 
-Cấu trúc trên mô tả **điều kiện cần kiểm chứng**, chưa có kết quả. Các trường tenant, ngày tháng và control ID chỉ là giả định để minh họa. Trong hệ thống thực, cần thêm dữ liệu theo yêu cầu áp dụng, service principals và break-glass được đánh giá theo phạm vi tương ứng.
+This structure defines **verification conditions**, not yet results. Tenant names, dates, and control IDs are illustrative assumptions. In live systems, include applicable data, with service principals and break-glass evaluated within their respective scopes.
 
-## 12. Xác định population và đo coverage
+## 12. Determining population and measuring coverage
 
-Trước khi tính tỷ lệ compliance, phải có **mẫu số độc lập đáng tin cậy**: tất cả tài khoản, assets, changes, workloads hay vendors thuộc requirement.
+Before calculating compliance rates, establish a **reliable independent denominator**: all accounts, assets, changes, workloads, or vendors subject to the requirement.
 
-Ví dụ: inventory xác nhận có 100 máy chủ production cần gửi security audit logs. Dashboard monitoring nhận log từ 87 máy. Không nên viết “100% hosts đang được theo dõi” chỉ vì danh sách trên dashboard có 87 hosts và tất cả 87 healthy.
+Example: inventory confirms 100 production servers must send security audit logs. Monitoring dashboard receives logs from 87 servers. Never write "100% of hosts are monitored" just because the dashboard lists 87 hosts and all 87 are healthy.
 
 \[
 \text{Verified control coverage}
-=\frac{\text{Đối tượng được kiểm chứng đủ điều kiện}}{\text{Tổng đối tượng thuộc phạm vi}}\times100\%
+=\frac{\text{Targets verified meeting criteria}}{\text{Total in-scope targets}}\times100\%
 \]
 
-Nếu chỉ có 87/100 host được xác minh đủ loại event bắt buộc thì coverage là **87%**. 13 host còn lại phải được phân loại: chưa onboard, mất kết nối, thiếu quyền, lỗi agent, bị loại theo lý do hợp lệ hay chưa có evidence.
+If only 87/100 hosts are verified emitting required event types, coverage is **87%**. The remaining 13 hosts must be classified: not yet onboarded, disconnected, lacking permissions, agent errors, validly excluded, or lacking evidence.
 
-**Phải tách:**
+**Separate:**
 
-- `population_total`: tất cả đối tượng thuộc phạm vi, không gồm đối tượng đã được xác minh N/A.
-- `collected_count`: đối tượng có dữ liệu thu được.
-- `qualified_count`: dữ liệu đủ chất lượng để đánh giá.
-- `pass_count`: đối tượng được chứng minh đạt.
-- `fail_count`: đối tượng có vi phạm được xác minh.
-- `inconclusive_count`: đối tượng trong scope chưa có đủ căn cứ.
-- `exception_count`: đối tượng có risk decision còn hiệu lực, được theo dõi riêng.
+- `population_total`: all in-scope targets, excluding verified N/A targets.
+- `collected_count`: targets with collected data.
+- `qualified_count`: data meeting quality criteria for assessment.
+- `pass_count`: targets proven compliant.
+- `fail_count`: targets with verified violations.
+- `inconclusive_count`: in-scope targets lacking sufficient basis.
+- `exception_count`: targets with active risk decisions, tracked separately.
 
-Không gọi tỷ lệ pass trên những đối tượng được kiểm tra là tỷ lệ tuân thủ toàn hệ thống. Cũng không tính `NOT_APPLICABLE` vào tử số PASS chỉ để tăng compliance rate.
+Do not call the pass rate over checked targets the compliance rate of the whole system. Nor add `NOT_APPLICABLE` into the `PASS` numerator just to raise compliance rates.
 
-## 13. Evidence quality trước khi kết luận compliance gap
+## 13. Evidence quality before concluding a compliance gap
 
-Evidence hỗ trợ một gap phải đủ tin cậy để xác định vấn đề và tránh finding sai.
+Evidence backing a gap must be reliable enough to pinpoint the issue and avoid false findings.
 
-| Đặc tính | Câu hỏi cần kiểm | Lỗi thường gặp |
+| Property | Verification Question | Common Error |
 |---|---|---|
-| **Relevance** | Bằng chứng có đúng clause/control và assertion? | Screenshot backup thay evidence restore |
-| **Scope/completeness** | Đúng tenant, asset, population và kỳ? | Quên một cloud account/region |
-| **Freshness** | Thời điểm thu/kỳ kiểm tra còn hợp lệ? | Dùng scan trước một đợt migration |
-| **Accuracy** | Parser, identifiers, fields, timezone đúng? | Diễn giải một field chuỗi sai kiểu |
-| **Provenance** | Nguồn, collector, quyền, query/filter, version có rõ? | CSV không biết xuất từ đâu |
-| **Integrity** | Raw artifact có được bảo vệ khỏi sửa đổi không? | Bản gốc bị sửa thủ công để làm đẹp |
-| **Reproducibility** | Người khác có thể tái dựng phương pháp? | Chỉ gửi bảng PASS/FAIL không raw refs |
-| **Independence** | Có rủi ro chọn mẫu hoặc đánh giá thiên lệch? | Chỉ gửi 5 trường hợp thuận lợi |
-| **Confidentiality** | Evidence có được phân quyền và giảm dữ liệu nhạy cảm? | Log chứa token được đưa vào ticket công khai |
+| **Relevance** | Does evidence match exact clause/control and assertion? | Backup screenshot used instead of restore evidence. |
+| **Scope/completeness** | Exact tenant, asset, population, and period? | Forgetting a cloud account/region. |
+| **Freshness** | Are collection timestamp/period still valid? | Using a scan from before a migration. |
+| **Accuracy** | Are parser, identifiers, fields, and timezone right? | Parsing a string field with wrong type. |
+| **Provenance** | Are source, collector, permissions, query/filter, version clear? | CSV of unknown origin. |
+| **Integrity** | Is the raw artifact protected from modification? | Original manually edited to look clean. |
+| **Reproducibility** | Can others reproduce the method? | Sending only PASS/FAIL table without raw refs. |
+| **Independence** | Any risk of biased sampling or evaluation? | Submitting only 5 favorable cases. |
+| **Confidentiality** | Is evidence access-controlled with sensitive data minimized? | Logs containing tokens pasted into public tickets. |
 
-**Một evidence gap cũng là kết quả quản trị quan trọng.** Nếu scanner không có quyền đọc một account, cần tạo nhiệm vụ khôi phục evidence collection và ghi `INCONCLUSIVE` cho control liên quan, thay vì tự gán PASS hoặc luôn gán FAIL control không chứng minh được.
+**An evidence gap is also a vital governance outcome.** If a scanner lacks read access to an account, create a task to restore evidence collection and mark `INCONCLUSIVE` for the related control, rather than defaulting to `PASS` or blindly marking an unproven control `FAIL`.
 
-Checksum giúp phát hiện artifact bị sửa khi manifest được bảo vệ tin cậy, nhưng không chứng minh dữ liệu nguồn là chính xác nếu collector/query sai hoặc source bị chiếm quyền.
+Checksums detect artifact tampering when manifests are reliably protected, yet do not prove source data is accurate if the collector/query was flawed or the source was compromised.
 
-## 14. So sánh design, implementation và operating effectiveness
+## 14. Comparing design, implementation, and operating effectiveness
 
-Kết luận gap sẽ sai nếu nhầm ba lớp kiểm soát.
+Gap conclusions fail when mixing three control layers.
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ evidence | Khoảng trống điển hình |
+| Testing Layer | Question | Evidence Examples | Typical Gaps |
 |---|---|---|---|
-| **Design** | Thiết kế control có đáp ứng yêu cầu không? | Policy, architecture, workflow, control mapping | Thiết kế không xét tài khoản break-glass |
-| **Implementation** | Control có được triển khai đúng và áp vào toàn scope? | Effective config, IAM assignments, IaC/live diff | Policy chỉ gắn tenant A, bỏ tenant B |
-| **Operation** | Control có thực thi đúng qua các sự kiện/kỳ yêu cầu? | Sign-in logs, approval records, recovery tests | MFA bị bypass qua legacy client |
-| **Evidence/assessment** | Có thể chứng minh các lớp trên không? | Provenance, sample, test report, manifest | Scanner không có quyền, missing logs |
+| **Design** | Does control design satisfy the requirement? | Policies, architecture, workflows, control mappings. | Design ignores break-glass accounts. |
+| **Implementation** | Is control properly deployed across full scope? | Effective configs, IAM assignments, IaC/live diffs. | Policy attached to tenant A only, skipping tenant B. |
+| **Operation** | Did control execute properly across required events/periods? | Sign-in logs, approval records, recovery tests. | MFA bypassed via legacy client. |
+| **Evidence/assessment** | Can the layers above be proven? | Provenance, samples, test reports, manifests. | Scanner lacks permissions; missing logs. |
 
-**Ví dụ:** SOP quy định backup hàng ngày có thể đủ để nói đã thiết kế control backup; backup job success cho thấy có vận hành một phần; khôi phục dữ liệu thành công với RPO đo được mới hỗ trợ claim có thể phục hồi theo mục tiêu. Nếu RPO không có bằng chứng kiểm thử, không nên mặc định là FAIL hoặc PASS; cần xác định liệu nghĩa vụ yêu cầu **backup, restore testing hay actual recovery** trước khi phân loại.
+**Example:** an SOP stipulating daily backups may prove backup control **design**; backup job success shows partial **operation**; successful data restoration with measured RPO supports the claim of meeting **recovery targets**. If RPO lacks test evidence, do not default to `FAIL` or `PASS`; clarify whether the obligation mandates **backups, restore testing, or actual recovery** prior to classifying.
 
-## 15. Gap analysis theo trạng thái thời gian
+## 15. Gap analysis across time
 
-Compliance không tĩnh. Một control có thể PASS hôm trước và FAIL hôm sau vì deploy, thay quyền, thay nhà cung cấp hoặc thay scope.
+Compliance is not static. A control can `PASS` yesterday and `FAIL` tomorrow due to deployments, privilege changes, vendor changes, or scope shifts.
 
-Cần phân biệt các mốc:
+Distinguish milestones:
 
-- `requirement_effective_at`: khi yêu cầu bắt đầu áp dụng.
-- `asset_added_at`: khi đối tượng vào scope.
-- `config_effective_at`: khi cấu hình/control áp dụng.
-- `event_occurred_at`: khi sự kiện cần kiểm tra xảy ra.
-- `collected_at`: khi thu dữ liệu.
-- `assessed_at`: khi đánh giá.
-- `remediated_at`: khi thay đổi triển khai.
-- `retested_at`: khi kiểm chứng bằng chứng mới.
-- `exception_expires_at`: khi ngoại lệ cần được xem lại hoặc tự hết hiệu lực.
+- `requirement_effective_at`: when requirement takes effect.
+- `asset_added_at`: when target enters scope.
+- `config_effective_at`: when config/control applies.
+- `event_occurred_at`: when audited event happened.
+- `collected_at`: when data was collected.
+- `assessed_at`: when evaluated.
+- `remediated_at`: when fix deployed.
+- `retested_at`: when verified with fresh evidence.
+- `exception_expires_at`: when exception requires review or expires.
 
-Một tài khoản từng không có MFA trong tuần đầu nhưng đã bật MFA vào cuối tháng **không có nghĩa cả tháng PASS**. Báo cáo kỳ phải phản ánh **khoảng thời gian không đáp ứng**, những phiên có liên quan và tiêu chí đã được phê duyệt.
+An account lacking MFA in week one yet enabling MFA by month-end **does not make the whole month PASS**. Period reports must reflect **the non-compliant window**, affected sessions, and approved criteria.
 
-Với framework/cam kết được cập nhật, cần tạo **requirement version transition**: điều khoản thêm, đổi, bỏ; ảnh hưởng mapping và thời hạn áp dụng. Không hồi tố một requirement mới cho kỳ cũ nếu không có căn cứ áp dụng.
+When frameworks/commitments update, create a **requirement version transition**: added, changed, and removed clauses; mapping impacts; and compliance deadlines. Never retroactively apply a new requirement to an old period without valid applicability grounds.
 
-## 16. Phương pháp lựa chọn mẫu và tránh thiên lệch
+## 16. Sampling methods and avoiding bias
 
-Không phải lúc nào cũng cần hoặc có thể đọc tất cả record trong một kỳ. Tuy nhiên, lấy mẫu sai dễ tạo compliance gap giả hoặc che compliance gap thật.
+Reading every record in a period is neither always necessary nor feasible. Yet flawed sampling easily creates false compliance gaps or hides real ones.
 
-1. Xác định population độc lập, đồng nhất theo control.
-2. Chọn đơn vị: tài khoản, change ticket, sự kiện, deployment hoặc backup test.
-3. Định nghĩa sampling: random, stratified (production/region/role), targeted high-risk hoặc full population.
-4. Ghi phương pháp, kỳ, kích thước mẫu và danh sách mẫu **trước khi biết kết quả** khi phù hợp.
-5. Giữ mẫu FAIL và inaccessible; không thay bằng mẫu khác để đạt.
-6. Nếu phát hiện sai lệch, xem xét mở rộng population và kiểm tra nguyên nhân có tính hệ thống.
-7. Chỉ suy luận về toàn population theo mức được phương pháp cho phép.
+1. Establish an independent, consistent population per control.
+2. Pick the unit: account, change ticket, event, deployment, or backup test.
+3. Define sampling: random, stratified (production/region/role), targeted high-risk, or full population.
+4. Document method, period, sample size, and sample list **before knowing outcomes** where appropriate.
+5. Keep `FAIL` and inaccessible samples; never swap them out for passing ones.
+6. If deviations appear, consider expanding population checks and investigating systemic causes.
+7. Extrapolate to the full population only to the extent supported by the method.
 
-Ví dụ 10/10 change tickets mẫu đúng approval không chứng minh 1.000 changes đều tuân thủ; ngược lại một change thuộc scope thiếu approval được xác minh có thể là bằng chứng FAIL cho yêu cầu không có ngoại lệ của control.
+For example, 10/10 sampled change tickets having valid approvals do not prove 1,000 changes comply; conversely, one verified in-scope change lacking approval can serve as `FAIL` evidence for a zero-exception control requirement.
 
-Cần tránh **sampling unit mismatch**: 20 events không tương đương 20 phiên thay đổi nếu một change sinh nhiều events. Không dùng mẫu chỉ gồm những ticket “đã đóng hoàn tất” nếu population requirement bao gồm cả thay đổi khẩn cấp và rollback.
+Avoid **sampling unit mismatch**: 20 events do not equal 20 change sessions if one change emits multiple events. Never draw samples solely from "closed completed" tickets if requirement population covers emergency changes and rollbacks.
 
-## 17. Đánh giá độ nghiêm trọng của gap theo rủi ro và nghĩa vụ
+## 17. Rating gap severity by risk and obligation
 
-Một gap nhỏ về tài liệu và một bypass xác thực đặc quyền không nên có cùng mức ưu tiên. Nhưng cũng không được dùng điểm rủi ro kỹ thuật để bỏ qua một yêu cầu pháp lý/hợp đồng bắt buộc.
+A minor documentation gap and a privileged authentication bypass should not share priority. Yet technical risk scores must not be used to dismiss mandatory legal/contractual requirements.
 
-### Các yếu tố đánh giá
+### Assessment factors
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 |---|---|
-| **Requirement criticality** | Nghĩa vụ có bắt buộc và có thời hạn/điều kiện không? |
-| **Security impact** | Có nguy cơ mất bí mật, toàn vẹn, sẵn sàng, an toàn hoặc fraud không? |
-| **Exposure** | Hệ thống Internet-facing, privileged, dữ liệu nhạy cảm hay chỉ internal test? |
-| **Population & duration** | Bao nhiêu đối tượng bị ảnh hưởng, trong bao lâu? |
-| **Likelihood/attackability** | Có đường khai thác thực tế hoặc đã từng xảy ra tương tự không? |
-| **Compensating control effectiveness** | Biện pháp bù trừ đã được thử và đủ phạm vi chưa? |
-| **Detection/response readiness** | Có giám sát và xử lý kịp thời không? |
-| **Contract/regulatory consequences** | Có nguy cơ vi phạm cam kết, nghĩa vụ thông báo, phạt hoặc mất chứng nhận không? |
-| **Business continuity** | Gián đoạn có tác động lớn và khó thay thế không? |
-| **Evidence confidence** | Quan sát chắc chắn tới đâu, còn những điều chưa biết nào? |
+| **Requirement criticality** | Is the obligation mandatory with strict deadlines/conditions? |
+| **Security impact** | Risk of loss of confidentiality, integrity, availability, safety, or fraud? |
+| **Exposure** | Internet-facing, privileged, sensitive data, or strictly internal test? |
+| **Population & duration** | How many targets affected, and for how long? |
+| **Likelihood/attackability** | Practical exploit path or historical precedent? |
+| **Compensating control effectiveness** | Are mitigating measures tested and covering full scope? |
+| **Detection/response readiness** | Is timely monitoring and response in place? |
+| **Contract/regulatory consequences** | Risk of breaching commitments, notification duties, penalties, or losing certification? |
+| **Business continuity** | Would disruption cause major, hard-to-replace impact? |
+| **Evidence confidence** | How certain is the observation, and what unknowns remain? |
 
-**Không tự động lấy CVSS để chấm compliance gap.** CVSS phù hợp cho lỗ hổng kỹ thuật theo ngữ cảnh, nhưng nhiều gap (thiếu review, không lưu log, data residency, không có audit clause) không thể định lượng chính xác bằng CVSS. Có thể dùng risk matrix nội bộ với tiêu chí và owner được duyệt.
+**Do not blindly use CVSS to score compliance gaps.** CVSS fits contextual technical vulnerabilities, whereas many gaps (missing reviews, absent logs, data residency, missing audit clauses) cannot be accurately quantified via CVSS. Use an internal risk matrix with approved criteria and owners.
 
-### Ví dụ phân mức ưu tiên minh họa
+### Illustrative priority tiers
 
-| Priority | Tình huống ví dụ | Hành động |
+| Priority | Example Scenario | Action |
 |---|---|---|
-| **Critical** | Đường đăng nhập admin production không yêu cầu MFA, đã xác minh exploit path trong test an toàn | Escalate ngay, containment/bù trừ, kế hoạch sửa khẩn |
-| **High** | Dữ liệu nhạy cảm không có mã hóa theo yêu cầu trong một service production | Owner và deadline ngắn, risk review |
-| **Medium** | Một nhóm access reviews quá hạn có bằng chứng nhưng chưa ghi nhận misuse | Khắc phục quy trình, kiểm tra độ phủ và root cause |
-| **Low** | Metadata báo cáo thiếu một trường thứ yếu nhưng evidence chính còn đầy đủ và obligation cho phép | Sửa quy trình evidence và theo dõi kỳ sau |
-| **Inconclusive** | Không truy xuất được log để đo rule effectiveness | Thu bổ sung; đánh giá riêng rủi ro khả năng quan sát |
+| **Critical** | Production admin login path lacks MFA, exploit path verified in safe test | Immediate escalation, containment/compensation, urgent fix plan. |
+| **High** | Sensitive data lacks required encryption in a production service | Owner and short deadline, risk review. |
+| **Medium** | Group of access reviews overdue with evidence yet no misuse observed | Fix process, check coverage, and find root cause. |
+| **Low** | Report metadata lacks secondary field while core evidence is complete and obligation permits | Fix evidence pipeline and track next cycle. |
+| **Inconclusive** | Logs inaccessible to measure rule effectiveness | Collect supplemental data; separately assess observability risk. |
 
-Các mức và phản ứng trên chỉ là ví dụ. **Deadline xử lý và thẩm quyền acceptance phải theo chính sách đã duyệt**, không suy ra từ bài học.
+Tiers and responses above are illustrative. **Remediation deadlines and acceptance authorities must follow approved policy**, not be inferred from this lesson.
 
-## 18. Root cause analysis: vì sao gap tồn tại?
+## 18. Root cause analysis: why does the gap exist?
 
-Một gap có thể quay lại nếu chỉ “đổi cấu hình cho đúng” mà không xử lý nguyên nhân hệ thống.
+A gap can recur if one merely "tweaks config to pass" without addressing systemic causes.
 
-| Dấu hiệu | Root cause khả dĩ | Biện pháp phòng tái phát |
+| Symptom | Possible Root Cause | Recurrence Prevention |
 |---|---|---|
-| Admin role được cấp thủ công ngoài quy trình | Không có policy-as-code/approval gate | JIT workflow, review tự động, kiểm thử privilege |
-| Một region thiếu audit | Provisioning template bỏ logging | IaC baseline, drift scanning, test khi tạo region mới |
-| Change ticket không có approver | Workflow cho phép bypass | Mandatory fields, approval gate, exception path |
-| Sao lưu chạy nhưng không restore được | KMS/backup dependencies chưa được kiểm thử | Restore exercise theo failure model, quyền DR site |
-| Exception tồn tại quá hạn | Không có owner/expiry alert | Exception registry, thông báo và thu hồi |
-| Vendor không gửi incident notices | Hợp đồng không quy định trigger/contact rõ | Contractual control + thử escalation |
-| Findings liên tục tái xuất hiện | Sửa triệu chứng, thiếu regression tests | CI policy checks, control owner và postmortem |
+| Admin role granted manually out-of-process | Lacking policy-as-code/approval gate | JIT workflow, automated review, privilege tests. |
+| One region lacks auditing | Provisioning template omits logging | IaC baseline, drift scanning, test on new region creation. |
+| Change ticket lacks approver | Workflow permits bypass | Mandatory fields, approval gates, exception paths. |
+| Backups run yet fail to restore | KMS/backup dependencies untested | Restore exercises per failure model, DR site permissions. |
+| Exceptions persist past expiry | Missing owner/expiry alerts | Exception registry, alerts, and revocation. |
+| Vendor fails to send incident notices | Contract lacks clear triggers/contacts | Contractual controls + escalation drills. |
+| Findings repeatedly recur | Patching symptoms, lacking regression tests | CI policy checks, control owners, and postmortems. |
 
-Cần phân biệt **điều đã quan sát** và **nguyên nhân đang giả thuyết**. Ví dụ thấy audit log thiếu không thể khẳng định ngay do agent hỏng; có thể do source chưa phát event, network, ingestion filter, retention, quyền đọc hoặc query sai.
+Distinguish **what was observed** from **hypothesized causes**. For instance, seeing missing audit logs does not immediately prove a broken agent; the source might not emit events, or network, ingestion filters, retention, read permissions, or queries could be wrong.
 
-Dùng kỹ thuật như 5 Whys, fault tree, causal timeline khi phù hợp; kết quả phải có bằng chứng hoặc đánh dấu cần điều tra.
+Use techniques like 5 Whys, fault trees, or causal timelines where suitable; outputs must rest on evidence or be flagged needing investigation.
 
-## 19. Quản lý remediation theo vòng đời finding
+## 19. Managing remediation across the finding lifecycle
 
-Một compliance gap cần kết thúc ở **trạng thái đã khắc phục có kiểm chứng**, không chỉ một ticket “resolved”.
+A compliance gap must end in a **verified remediated state**, not merely a "resolved" ticket.
 
 ```mermaid
 flowchart LR
@@ -404,60 +404,60 @@ flowchart LR
   D --> E["Fix / compensating control"]
   E --> F["Independent retest"]
   F --> G{"Acceptance criteria met?"}
-  G -->|"Có"| H["Closed verified + evidence"]
-  G -->|"Chưa"| I["Reopen / further remediation"]
+  G -->|"Yes"| H["Closed verified + evidence"]
+  G -->|"Not yet"| I["Reopen / further remediation"]
   I --> D
 ```
 
-Một hồ sơ remediation cần nêu:
+A remediation record should state:
 
-- `finding_id`, control/requirement và loại gap.
-- Mô tả expected/observed, số assets/accounts, kỳ ảnh hưởng, dữ liệu gốc.
-- Mức độ nghiêm trọng, lý do, business impact và owner.
-- Root cause đã xác minh hoặc giả thuyết cần điều tra.
-- Phương án sửa, dependencies, ticket, change approval và deadline.
-- Biện pháp containment/bù trừ đang áp dụng trước khi sửa.
-- Acceptance criteria cho retest và người đánh giá.
-- Lịch sử thay đổi, kết quả test trước/sau, residual risk.
-- Điều kiện đóng finding và trigger kiểm tra lại.
+- `finding_id`, control/requirement, and gap type.
+- Expected/observed description, asset/account counts, impacted period, raw sources.
+- Severity, rationale, business impact, and owner.
+- Verified root cause or hypothesis needing investigation.
+- Fix plan, dependencies, tickets, change approvals, and deadline.
+- Containment/compensating measures active prior to fix.
+- Retest acceptance criteria and assessor.
+- Change history, before/after test results, residual risk.
+- Closure conditions and re-verification triggers.
 
-**Cần phân biệt “fix deployed” và “control passes retest”.** Ví dụ đã cập nhật policy MFA, nhưng test một giao thức cũ vẫn bypass, finding không được đóng. Chỉ dùng kết quả hiện tại để kết luận kỳ hiện tại; lịch sử gap vẫn cần giữ lại theo nghĩa vụ và audit trail.
+**Separate "fix deployed" from "control passes retest."** For instance, an MFA policy was updated, yet testing a legacy protocol still bypasses it—the finding must stay open. Use current results only to judge the current period; gap history must be retained per obligations and audit trails.
 
-## 20. Compensating controls và quản lý exception
+## 20. Compensating controls and exception management
 
-Có trường hợp không thể sửa ngay: ứng dụng legacy không hỗ trợ một phương thức xác thực mới, nhà cung cấp yêu cầu thời gian phát triển, hoặc hệ thống quan trọng chưa thể dừng để triển khai bản vá.
+Some issues cannot be fixed immediately: legacy apps lacking modern auth support, vendors needing dev cycles, or critical systems unable to take downtime for patching.
 
-**Compensating control** là một hoặc nhiều biện pháp bổ sung nhằm giảm rủi ro của việc không đáp ứng trực tiếp yêu cầu. Một biện pháp chỉ có giá trị khi **đáp ứng mục tiêu bảo vệ, áp đúng phạm vi, có test chứng minh hiệu lực và được bên có thẩm quyền chấp thuận**.
+A **compensating control** is one or more supplemental measures reducing the risk of not directly meeting a requirement. A measure holds value only when it **meets the protective goal, covers the right scope, passes effectiveness testing, and has authorized approval**.
 
-Ví dụ thiếu MFA ở ứng dụng legacy: giải pháp bù trừ có thể gồm access gateway enforce MFA, giới hạn VPN, thiết bị được quản lý, privileged session monitoring và JIT access — **chỉ khi được kiểm chứng không còn đường bypass tương ứng**. Network allowlist đơn lẻ có thể không đủ để thay MFA, tùy yêu cầu và rủi ro.
+Example of missing MFA on a legacy app: compensating solutions might include an MFA-enforcing access gateway, VPN restriction, managed devices, privileged session monitoring, and JIT access—**only when verified no corresponding bypass path remains**. A network allowlist alone may fail to substitute for MFA depending on requirements and risk.
 
-### Exception record nên ghi
+### Exception records should capture
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| Exception ID, requirement/control | Xác định deviation thực sự |
-| Asset/data scope và lý do | Không cho phép ngoại lệ lan rộng |
-| Risk assessment/residual risk | Người duyệt biết rủi ro chưa xử lý |
-| Compensating controls và test | Không dựa trên lời hứa |
-| Approving authority và approval date | Phù hợp phân quyền và nghĩa vụ |
-| Effective/expiry date | Ngoại lệ có thời hạn |
-| Remediation plan và milestones | Không biến ngoại lệ thành vĩnh viễn |
-| Monitoring/review trigger | Phát hiện khi điều kiện thay đổi |
-| Closure/revocation evidence | Chứng minh đã khôi phục baseline |
+| Exception ID, requirement/control | Identify exact deviation. |
+| Asset/data scope and reason | Prevent scope creep of exceptions. |
+| Risk assessment/residual risk | Inform approver of untreated risk. |
+| Compensating controls and tests | Avoid relying on promises. |
+| Approving authority and approval date | Match delegation of authority and obligations. |
+| Effective/expiry date | Time-bound exceptions. |
+| Remediation plan and milestones | Prevent permanent exceptions. |
+| Monitoring/review triggers | Detect when conditions shift. |
+| Closure/revocation evidence | Prove baseline restoration. |
 
-**Quan trọng:** exception có hiệu lực **không tự động biến compliance finding thành PASS**. Trạng thái đo nên phản ánh sai lệch thực; quyết định rủi ro được ghi ở cột riêng. Hơn nữa, một số nghĩa vụ pháp luật/hợp đồng/tiêu chuẩn không cho phép ngoại lệ nội bộ hoặc yêu cầu phê duyệt bên ngoài; phải xác minh điều kiện cụ thể.
+**Important:** an active exception **does not automatically turn a compliance finding into PASS**. Measured status should reflect actual deviation; the risk decision sits in its own column. Furthermore, some statutory/contractual/standard obligations forbid internal exceptions or require external approval; verify specific conditions.
 
-## 21. Ma trận trạng thái: PASS, FAIL, INCONCLUSIVE, NOT_APPLICABLE
+## 21. Status matrix: PASS, FAIL, INCONCLUSIVE, NOT_APPLICABLE
 
-| Kết luận kiểm soát | Khi dùng | Hành động |
+| Control Conclusion | When Used | Action |
 |---|---|---|
-| `PASS` | Phạm vi áp dụng rõ, evidence tin cậy đủ mới, control đáp ứng tiêu chí | Lưu bằng chứng và tiếp tục giám sát |
-| `FAIL` | Có quan sát hợp lệ về không đáp ứng requirement | Tạo finding, risk rating, owner, remediation và retest |
-| `INCONCLUSIVE` | Evidence thiếu hoặc chất lượng chưa đủ để xác nhận trạng thái | Ghi gap bằng chứng, collection issue và follow-up |
-| `NOT_APPLICABLE` | Requirement không áp theo scope/điều kiện được duyệt | Lưu căn cứ và phê duyệt, không tính là PASS |
-| **Accepted exception** | Có quyết định tạm chấp nhận rủi ro trong phạm vi được phép | Giữ trạng thái đo thực tế và quản lý exception riêng |
+| `PASS` | Clear applicability, reliable fresh evidence, control meets criteria. | Save evidence and continue monitoring. |
+| `FAIL` | Valid observation of unmet requirement. | Create finding, risk rating, owner, remediation, and retest. |
+| `INCONCLUSIVE` | Missing or insufficient-quality evidence to confirm status. | Log evidence gap, collection issue, and follow-up. |
+| `NOT_APPLICABLE` | Requirement does not apply per approved scope/conditions. | Save rationale and approval; do not count as `PASS`. |
+| **Accepted exception** | Decision temporarily accepting risk within permitted bounds. | Retain actual measured status and manage exception separately. |
 
-Pseudo-logic minh họa, mỗi tổ chức cần cụ thể hóa theo requirement:
+Illustrative pseudo-logic; each organization must specify per requirement:
 
 ```text
 if requirement_version_unverified or applicability_unknown:
@@ -478,11 +478,11 @@ if accepted_test_method_confirms_all_required_conditions:
 return INCONCLUSIVE with next_evidence_action
 ```
 
-Quy tắc phải được gắn với **claim**: một collector ngừng hoạt động có thể là FAIL đối với control `AUDIT-LOG-HEALTH`, nhưng tình trạng logging của hoạt động khác có thể vẫn INCONCLUSIVE nếu chưa xác định được các event gốc. Một case có thể có nhiều kết luận theo nhiều control.
+Rules must bind to a **claim**: a stopped collector may be `FAIL` for control `AUDIT-LOG-HEALTH`, while logging status of other activities remains `INCONCLUSIVE` until raw events are verified. One case can hold multiple conclusions across multiple controls.
 
-## 22. Hồ sơ compliance gap chuẩn để audit
+## 22. Audit-ready compliance gap record
 
-Một assessment record cần liên kết **requirement → expected → observed → evidence → decision → remediation**. Dưới đây là bản YAML giả định về MFA của tài khoản đặc quyền.
+An assessment record must link **requirement → expected → observed → evidence → decision → remediation**. Below is a hypothetical YAML for privileged account MFA.
 
 ```yaml
 assessment_id: cmp-assurance-20261128-007
@@ -539,42 +539,42 @@ decision:
   production_exception_allowed: false
 ```
 
-Ở ví dụ này, **2 principal vi phạm đã được xác minh** đủ để kết luận `FAIL` cho yêu cầu “mọi admin tương tác production đều được MFA”. Đồng thời, **7 principal chưa đủ evidence** phải tiếp tục được thu thập, không bị xóa khỏi population chỉ vì đã có FAIL.
+In this example, **2 verified violating principals** suffice to conclude `FAIL` for the requirement "all production interactive admins enforce MFA." Simultaneously, **7 principals lacking sufficient evidence** must continue being collected rather than being dropped from the population merely because a `FAIL` already occurred.
 
-Mẫu dùng các giá trị mô phỏng; trong hệ thống thực phải bảo vệ tài khoản, log xác thực và dữ liệu truy cập. `source_permissions: partial` không nhất thiết lý giải toàn bộ 7 missing items, cần điều tra theo ID để tránh suy đoán nguyên nhân.
+The template uses simulated values; live systems must protect accounts, auth logs, and access data. `source_permissions: partial` does not automatically explain all 7 missing items—investigate by ID to avoid guessing causes.
 
-### Metadata tối thiểu của một gap register
+### Minimum metadata for a gap register
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `gap_id`, `requirement_id`, `control_id` | Định danh và truy vết |
-| Source/version/effective date | Biết nghĩa vụ được so với phiên bản nào |
-| Scope/environment/population/kỳ | Tránh kết luận vượt phạm vi |
-| Expected/observed state | Căn cứ chênh lệch |
-| Evidence refs và checksum/source | Chứng minh observation và khả năng tái kiểm |
-| Quality/limitations | Những điều chưa thể kết luận |
-| Severity/impact/priority | Cơ sở phân bổ nguồn lực |
-| Root cause/owner | Gắn trách nhiệm sửa nguyên nhân |
-| Remediation/compensating controls | Biện pháp đã và sẽ thực hiện |
-| Exception ID/approval/expiry | Quyết định rủi ro tách biệt |
-| Retest/reviewer/closure status | Điều kiện đóng finding và audit trail |
+| `gap_id`, `requirement_id`, `control_id` | Identification and traceability. |
+| Source/version/effective date | Know which version the obligation was compared against. |
+| Scope/environment/population/period | Avoid concluding beyond scope. |
+| Expected/observed state | Basis of discrepancy. |
+| Evidence refs and checksum/source | Prove observation and re-checkability. |
+| Quality/limitations | What cannot yet be concluded. |
+| Severity/impact/priority | Basis for resource allocation. |
+| Root cause/owner | Assign accountability for fixing root causes. |
+| Remediation/compensating controls | Measures implemented and planned. |
+| Exception ID/approval/expiry | Separate risk decisions. |
+| Retest/reviewer/closure status | Finding closure conditions and audit trail. |
 
-**Không đưa secret hoặc thông tin cá nhân không cần thiết vào hồ sơ.** Bằng chứng thô có thể được lưu trong kho phân quyền, assessment chỉ tham chiếu ID và bản tóm tắt redacted.
+**Do not place secrets or unnecessary personal data inside records.** Raw evidence can live in access-controlled storage, while assessments reference IDs and redacted summaries.
 
-## 23. Tính compliance coverage đúng mẫu số
+## 23. Calculating compliance coverage with accurate denominators
 
-Giả sử doanh nghiệp có 120 workloads trong phạm vi yêu cầu kiểm tra encryption at rest:
+Suppose an enterprise has 120 workloads in scope for encryption-at-rest verification:
 
-- 100 workloads có evidence được thu.
-- 90 workloads có evidence đủ điều kiện đánh giá.
-- Trong 90 đó, 84 được xác minh đạt, 6 vi phạm.
-- 10 workloads có dữ liệu thu nhưng không đủ chất lượng.
-- 20 workloads chưa thu được evidence.
+- 100 workloads had evidence collected.
+- 90 workloads had evidence qualifying for evaluation.
+- Of those 90, 84 passed verification and 6 violated.
+- 10 workloads had collected data lacking sufficient quality.
+- 20 workloads had no evidence collected yet.
 
-Tỷ lệ cần phân biệt:
+Rates to distinguish:
 
 \[
-\text{Collection coverage}=\frac{100}{120}=83{,}33\%
+\text{Collection coverage}=\frac{100}{120}=83.33\%
 \]
 
 \[
@@ -582,7 +582,7 @@ Tỷ lệ cần phân biệt:
 \]
 
 \[
-\text{Pass rate among assessed}=\frac{84}{90}=93{,}33\%
+\text{Pass rate among assessed}=\frac{84}{90}=93.33\%
 \]
 
 \[
@@ -590,19 +590,19 @@ Tỷ lệ cần phân biệt:
 =\frac{84}{120}=70\%
 \]
 
-**Không được nói “93,33% toàn production compliant”** khi còn 30 workloads chưa có bằng chứng đủ điều kiện. Báo riêng **6 FAIL** và **30 thiếu evidence đạt yêu cầu**; sau đó phân nhóm những missing items theo lý do và mức rủi ro.
+**Never claim "93.33% of all production is compliant"** while 30 workloads lack qualifying evidence. Report **6 FAIL** and **30 lacking qualified evidence** separately; then group missing items by reason and risk level.
 
-Nếu một requirement có hai controls bắt buộc, một PASS một FAIL, không thể tự tính requirement là “50% compliant” trừ khi có logic được phê duyệt giải thích ý nghĩa. Với các điều kiện **AND** bắt buộc, requirement chỉ đạt khi mọi điều kiện cần đều đạt.
+If a requirement has two mandatory controls, one `PASS` and one `FAIL`, one cannot declare the requirement "50% compliant" unless approved logic defines that meaning. Under mandatory **AND** conditions, a requirement passes only when all necessary conditions pass.
 
-### Trường hợp N/A và ngoại lệ
+### Cases of N/A and exceptions
 
-Đối tượng N/A phải bị loại khỏi **mẫu số in scope** sau khi có bằng chứng applicability. Accepted exception vẫn cần được báo riêng; không coi nó là PASS hoặc bỏ ra khỏi mẫu số khi đánh giá sự phù hợp với baseline, trừ khi quy tắc đánh giá của nghĩa vụ cho phép và điều này được công bố rõ.
+N/A targets must be removed from the **in-scope denominator** only after applicability evidence exists. Accepted exceptions must still be reported separately; never treat them as `PASS` or omit them from the denominator when assessing baseline conformance, unless the obligation's evaluation rules permit and disclose this clearly.
 
-## 24. Tự động hóa gap detection và giới hạn của policy-as-code
+## 24. Automating gap detection and limits of policy-as-code
 
-Policy-as-code, CI checks, CSPM, SIEM, asset inventory và compliance scanners có thể rút ngắn thời gian phát hiện drift. Tuy nhiên, tool chỉ đánh giá được **điều nó quan sát và tiêu chí nó được cấu hình để kiểm tra**.
+Policy-as-code, CI checks, CSPM, SIEM, asset inventories, and compliance scanners shorten drift detection times. Still, tools evaluate only **what they observe and the criteria they are configured to check**.
 
-### Pipeline minh họa
+### Illustrative pipeline
 
 ```mermaid
 flowchart LR
@@ -617,179 +617,179 @@ flowchart LR
   I --> D
 ```
 
-**Các kiểm soát cần thiết cho automation:**
+**Controls required for automation:**
 
-- Gắn `requirement_version`, `rule_version` và `collector_version` vào từng run.
-- Đọc đúng account, region, tenant, namespace và population snapshot; xác minh scope.
-- Phân biệt query empty vì thực sự không có assets với lỗi permission/pagination/rate limit.
-- Đánh dấu stale evidence, trường thiếu, schema drift, tool outage và thời gian không đồng bộ.
-- Lưu raw/normalized artifacts theo chính sách để reviewer tính lại.
-- Kiểm tra negative cases, edge cases và regression tests khi đổi evaluator.
-- Không tự đóng finding chỉ khi IaC repository được cập nhật; cần xác minh effective runtime.
-- Gắn quyền truy cập least privilege cho collector và bảo vệ dữ liệu được trích xuất.
-- Có alert khi scanner ngừng hoạt động hoặc coverage giảm đột ngột.
+- Attach `requirement_version`, `rule_version`, and `collector_version` to each run.
+- Read exact accounts, regions, tenants, namespaces, and population snapshots; verify scope.
+- Distinguish empty queries due to genuinely having zero assets from permission/pagination/rate-limit errors.
+- Flag stale evidence, missing fields, schema drift, tool outages, and unsynchronized clocks.
+- Retain raw/normalized artifacts per policy so reviewers can recompute.
+- Check negative cases, edge cases, and regression tests whenever modifying the evaluator.
+- Never auto-close findings just because an IaC repository updated; verify effective runtime.
+- Grant least-privilege read access to collectors and protect extracted data.
+- Alert when scanners stop running or coverage drops abruptly.
 
-Ví dụ policy-as-code có thể phát hiện public object storage, security group mở rộng hoặc workload thiếu security context; nó khó chứng minh nhân viên đã hiểu quy trình incident response nếu không kết hợp diễn tập và dữ liệu vận hành.
+For example, policy-as-code catches public object storage, overly broad security groups, or workloads missing security contexts; it struggles to prove staff understand incident response procedures without exercises and operational data.
 
-## 25. Quản lý requirement drift và thay đổi scope
+## 25. Managing requirement drift and scope changes
 
-Compliance gap mới có thể xuất hiện khi yêu cầu hoặc hệ thống thay đổi, không nhất thiết do ai “sửa sai” control trước đây.
+New compliance gaps can arise when requirements or systems change, even if nobody "broke" an earlier control.
 
-### Trigger cần tái đánh giá
+### Triggers needing reassessment
 
-- Một luật/quy định/hợp đồng hoặc tiêu chuẩn được cập nhật và được xác định áp dụng.
-- Dịch vụ mới, cloud account/region mới, dữ liệu thuộc loại nhạy cảm hơn.
-- Tăng quyền đặc biệt, thay quy trình quản trị danh tính, điều kiện break-glass.
-- Thay đổi vendor, subprocessor, vị trí xử lý hoặc shared responsibility.
-- Thay kiến trúc, deploy pipeline, encryption keys, backup, audit source.
-- Phát hiện sự cố, audit exception, pentest finding hoặc control failure.
-- Mở rộng nhóm người dùng/khách hàng làm thay đổi phạm vi nghĩa vụ.
-- Đến kỳ review, hết hạn exception, remediation quá hạn hoặc người chịu trách nhiệm thay.
+- A law/regulation/contract or standard is updated and determined applicable.
+- New service, new cloud account/region, or more sensitive data class.
+- Elevated privileges, changed identity governance processes, break-glass conditions.
+- Changes in vendors, subprocessors, processing locations, or shared responsibilities.
+- Changes to architecture, deploy pipelines, encryption keys, backups, or audit sources.
+- Incident discovery, audit exceptions, pentest findings, or control failures.
+- Expanding user/customer groups altering obligation scope.
+- Review due dates, exception expiries, overdue remediation, or owner changes.
 
-Quy trình tốt tạo **change-to-requirement impact mapping**: mỗi thay đổi quan trọng cần xác định những requirements và controls bị ảnh hưởng, chạy lại phép kiểm phù hợp và cập nhật evidence. Không nên chỉ quét lại toàn bộ dashboard cuối năm trong khi production thay đổi mỗi ngày.
+Good workflows build **change-to-requirement impact mappings**: each major change identifies affected requirements and controls, re-runs suitable checks, and updates evidence. Never re-scan dashboards only once a year while production changes daily.
 
-### Baseline theo phiên bản
+### Versioned baselines
 
-Lưu cả requirement version và control implementation version. Nếu một control FAIL trên bản cũ, sau sửa PASS trên bản mới, hồ sơ vẫn phải ghi **thời gian vi phạm** và bằng chứng lịch sử. Không viết lại kết quả cũ thành PASS để tạo lịch sử đẹp.
+Save both requirement versions and control implementation versions. If a control `FAIL`s on an old version and later `PASS`es on a new version, records must preserve **the violation period** and historical evidence. Never rewrite past outcomes to `PASS` to fabricate clean history.
 
-## 26. Compliance gap với nhà cung cấp và mô hình trách nhiệm chia sẻ
+## 26. Compliance gaps with vendors and the shared responsibility model
 
-Trong SaaS/Cloud, một yêu cầu có thể gồm phần do provider và phần do khách hàng chịu trách nhiệm.
+In SaaS/Cloud, a requirement may span provider-owned and customer-owned portions.
 
-| Yêu cầu | Vendor/Provider | Khách hàng | Evidence cần kết hợp |
+| Requirement | Vendor/Provider | Customer | Evidence to Combine |
 |---|---|---|---|
-| Mã hóa dữ liệu | Cung cấp cơ chế encryption và vận hành nền tảng theo scope | Chọn key mode, cấu hình tenant, phân quyền key | Independent scope report + customer config |
-| IAM và MFA | Cung cấp tích hợp SSO, support access controls | Enforce IdP MFA, RBAC và offboarding | Vendor evidence + tenant/user tests |
-| Logging | Sinh sự kiện audit và cung cấp API/export | Bật export, lưu log, SIEM/detection | Event catalog + ingestion test |
-| Incident notification | Phát hiện/điều tra và thông báo theo nghĩa vụ | Phân loại tác động, phản ứng tới khách hàng/nhân sự | Contract + IR coordination exercise |
-| Business continuity | Phục hồi platform theo cam kết | Định nghĩa MBCO, workaround, data export và exit | DR exercise + business test |
-| Data deletion/retention | Xử lý bản sao trong scope vendor | Gửi yêu cầu hợp lệ, thu hồi token và kiểm tra data return | DPA + deletion/export test |
+| Data encryption | Supplies encryption mechanisms and operates platform per scope. | Selects key mode, configures tenant, manages key permissions. | Independent scope report + customer config. |
+| IAM and MFA | Supplies SSO integrations, support access controls. | Enforces IdP MFA, RBAC, and offboarding. | Vendor evidence + tenant/user tests. |
+| Logging | Emits audit events and offers APIs/exports. | Enables exports, stores logs, SIEM/detection. | Event catalog + ingestion tests. |
+| Incident notification | Detects/investigates and notifies per obligations. | Classifies impact, responds to customers/staff. | Contract + IR coordination exercises. |
+| Business continuity | Recovers platform per commitments. | Defines MBCO, workarounds, data export, and exit. | DR exercises + business tests. |
+| Data deletion/retention | Handles copies in vendor scope per clauses. | Sends valid requests, revokes tokens, checks data return. | DPA + deletion/export tests. |
 
-Một SOC 2 report có thể chứng minh các controls **trong scope và kỳ đã kiểm tra**, không tự chứng minh tenant configuration của khách hàng hoặc một sản phẩm ngoài scope. Khi evidence vendor bị hạn chế vì bảo mật, có thể sử dụng bản tóm tắt thích hợp, báo cáo độc lập, NDA, test phía khách hàng và quyết định rủi ro theo yêu cầu; không tự cho rằng bên thứ ba đáp ứng mọi control.
+A SOC 2 report can prove controls **within its tested scope and period**, not customer tenant configs or out-of-scope products. Where vendor evidence is restricted for security, use suitable summaries, independent reports, NDAs, customer-side tests, and risk decisions per requirements; never assume a third party meets every control.
 
-**Vendor gap** cần có owner ở cả hai phía nếu phù hợp, điều khoản hợp đồng, thời hạn, quy trình escalation và phương án dự phòng khi bên thứ ba không thể sửa.
+**Vendor gaps** need owners on both sides where appropriate, contract clauses, deadlines, escalation paths, and contingency plans if the third party cannot fix.
 
-## 27. Tình huống thực hành: “Compliant 98%” nhưng có gap trọng yếu
+## 27. Practical scenario: "98% Compliant" with critical gaps
 
-**Bối cảnh:** một hệ thống cung cấp khóa học trực tuyến có baseline nội bộ yêu cầu: MFA cho mọi admin production, log thay đổi quyền quản trị và kiểm thử khôi phục dữ liệu điểm số theo RPO được BIA phê duyệt.
+**Context:** an online course platform has an internal baseline requiring: MFA for all production admins, admin privilege-change logs, and score-data restore tests meeting BIA-approved RPO.
 
-Dashboard compliance hiển thị **98%**. Tuy nhiên, kết quả rà soát có các phát hiện:
+The compliance dashboard displays **98%**. Yet review uncovers these findings:
 
-| Yêu cầu | Observation | Diễn giải |
+| Requirement | Observation | Interpretation |
 |---|---|---|
-| MFA admin production | Một tài khoản break-glass có đường login không enforce MFA và không có exception hợp lệ | Đã có **FAIL** nếu thuộc policy scope |
-| Audit admin changes | 90/100 tài khoản/nguồn được xác minh gửi event; 10 nguồn chưa có evidence | Coverage gap; phân loại thêm FAIL/INCONCLUSIVE theo nguyên nhân |
-| RPO dữ liệu kết quả học tập | Backup job thành công hằng ngày, không có test restore có transaction watermark | **INCONCLUSIVE** cho actual RPO; kiểm tra yêu cầu restore testing |
-| Change approvals | 18/20 sampled changes có approval, 2 thiếu record bắt buộc | Cần xác minh scope và record obligation; có thể FAIL |
-| Audit scanner | Collector không được quyền đọc tenant mới | Evidence collection gap, không tự coi control tenant mới PASS |
-| Exception registry | Một ngoại lệ đã hết hạn nhưng score vẫn loại nó khỏi mẫu số | Báo cáo score sai, cần sửa evaluation rule |
+| Production admin MFA | One break-glass account has a login path without MFA and lacks a valid exception | Already a **FAIL** if in policy scope. |
+| Admin change auditing | 90/100 accounts/sources verified emitting events; 10 sources lack evidence | Coverage gap; further classify `FAIL/INCONCLUSIVE` by cause. |
+| Learning-results data RPO | Daily backup jobs succeed; no restore test with transaction watermarks exists | **INCONCLUSIVE** for actual RPO; check restore-testing requirements. |
+| Change approvals | 18/20 sampled changes have approvals; 2 lack mandatory records | Verify scope and record obligations; potentially `FAIL`. |
+| Audit scanner | Collector lacks read rights on new tenant | Evidence collection gap; do not assume new tenant's controls `PASS`. |
+| Exception registry | One expired exception is still excluded from the score denominator | Wrong score reporting; fix evaluation rule. |
 
-**Phân tích:** 98% là một tỷ lệ không giải thích mẫu số, cách gán trọng số, những control N/A hoặc exception. Một tài khoản break-glass admin không có MFA được xác minh có thể là gap rất nghiêm trọng dù nhiều cấu hình khác PASS. Chưa thử restore không chứng minh RPO thất bại hay đạt; cần kiểm tra điểm dữ liệu thực.
+**Analysis:** 98% is a figure explaining neither denominators, weighting, N/A controls, nor exceptions. A single verified production break-glass admin without MFA can be a critical gap despite other configurations passing. Untested restores prove neither RPO failure nor pass; real data points must be verified.
 
-**Kế hoạch xử lý:**
+**Action plan:**
 
-1. Xác nhận requirement version và applicability của từng đối tượng, đặc biệt break-glass và tenant mới.
-2. Tạo finding riêng cho đường bypass MFA và cho coverage/log health khi có bằng chứng thất bại.
-3. Chuyển RPO actual thành `INCONCLUSIVE`; lập exercise restore an toàn với transaction IDs.
-4. Điều tra 2 change tickets thiếu record và nguyên nhân workflow; phân loại theo tiêu chí đã duyệt.
-5. Sửa rule dashboard không loại ngoại lệ hết hạn; ghi riêng metric collection/qualified/compliant.
-6. Đề xuất priority, owner, deadline, biện pháp giảm rủi ro tạm thời, rồi retest.
-7. Báo cáo **rủi ro trọng yếu còn mở** thay vì chỉ cung cấp một phần trăm tổng hợp.
+1. Confirm requirement version and applicability of each target, especially break-glass and new tenants.
+2. Open separate findings for the MFA bypass path and for coverage/log health where failure evidence exists.
+3. Flip actual RPO to `INCONCLUSIVE`; schedule a safe restore exercise with transaction IDs.
+4. Investigate the 2 change tickets lacking records and workflow causes; classify per approved criteria.
+5. Fix dashboard rules so expired exceptions are not excluded; report collection/qualified/compliant metrics separately.
+6. Propose priorities, owners, deadlines, interim mitigations, and retest.
+7. Report **open material risks** instead of delivering only an aggregate percentage.
 
-**Bài học:** compliance assurance không chỉ là đạt nhiều chỉ tiêu. Nó phải làm rõ **những yêu cầu bắt buộc chưa đáp ứng, nơi chưa có bằng chứng và hậu quả của từng khoảng trống**.
+**Lesson:** compliance assurance isn't just hitting lots of checks. It must surface **unmet mandatory requirements, missing evidence, and the consequences of each gap**.
 
-## 28. Case study: gap do sai mapping, không phải do hệ thống không an toàn
+## 28. Case study: gap from mis-mapping, not an insecure system
 
-Một SaaS vận hành trên cloud và có chứng nhận cho phạm vi dịch vụ A. Nhóm đánh giá muốn dùng chứng chỉ đó cho dịch vụ B khác kiến trúc, chứa dữ liệu nhạy cảm hơn và dùng region mới. Báo cáo tự động đánh dấu “compliant” vì cùng nhà cung cấp.
+A SaaS runs on cloud and holds a certification for Service A's scope. The assessment team wants to reuse that certificate for Service B, which has a different architecture, more sensitive data, and a new region. The automated report marks "compliant" due to sharing the same provider.
 
-**Sai lầm:** chứng nhận một phạm vi không tự mở rộng sang mọi sản phẩm. Compliance gap ở đây trước hết là **scope/evidence mapping gap**. Cần xác định liệu dịch vụ B có control cần thiết, có report tương ứng, có shared responsibilities nào, và vendor có cung cấp evidence bổ sung hay không.
+**Error:** a scoped certification never auto-extends to all products. The compliance gap here is primarily a **scope/evidence mapping gap**. Determine whether Service B has needed controls, matching reports, shared responsibilities, and supplemental vendor evidence.
 
-Nếu sau review phát hiện dịch vụ B thực sự không có access review theo requirement áp dụng, đó là **operating/design control gap** có thể xác minh. Nhưng nếu chỉ chưa nhận được evidence, kết luận cho control là **INCONCLUSIVE** cho tới khi có dữ liệu phù hợp. Sự phân biệt này ngăn việc đánh giá thiếu công bằng đồng thời bảo vệ quyết định mua sắm.
+If review reveals Service B truly lacks access reviews per applicable requirements, that is a verifiable **operating/design control gap**. Yet if evidence simply hasn't arrived yet, the control conclusion is **INCONCLUSIVE** until suitable data arrives. This distinction prevents unfair assessments while safeguarding procurement decisions.
 
-**Retest:** cập nhật vendor/service inventory, report scope, CUECs, tenant integration tests, risk decision và review lại khi subprocessor/region thay đổi. Không đồng nhất tên công ty với đối tượng kiểm toán.
+**Retest:** update vendor/service inventories, report scopes, CUECs, tenant integration tests, risk decisions, and re-review whenever subprocessors/regions change. Never equate company name with audited object.
 
-## 29. Những sai lầm phổ biến trong compliance gap assessment
+## 29. Common mistakes in compliance gap assessments
 
-| Sai lầm | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Chỉ đếm controls FAIL rồi gọi đó là risk profile | Bỏ qua critical requirement chưa được kiểm chứng | Risk mapping và gap theo nghĩa vụ |
-| Dùng tiêu chuẩn/framework khác phiên bản áp dụng | Kết luận sai hoặc bỏ sót điều khoản mới | Requirement source/version control |
-| Tự đánh N/A khi khó kiểm tra | Che tài sản và nghĩa vụ | Quy tắc applicability + approval |
-| Policy có sẵn được xem là control vận hành | False assurance | Evidence effective config và test behavior |
-| Không thu population độc lập | Mẫu số nhỏ giả tạo | Reconcile inventory và tool coverage |
-| Missing evidence được mặc định PASS | Che trạng thái chưa biết | INCONCLUSIVE + evidence gap |
-| Mọi missing evidence đều bị gán FAIL control | Kết luận vượt dữ liệu | Tách record-retention requirement với operational claim |
-| Bỏ các exceptions khỏi báo cáo | Làm đẹp tỷ lệ tuân thủ | Theo dõi measured result và risk decision tách biệt |
-| Một sample PASS được coi full period PASS | Không chứng minh toàn kỳ | Sampling rationale và limitations |
-| Chỉ xem IaC không xem runtime | Bỏ qua drift | Effective configuration check |
-| Không xem shared responsibility cloud/SaaS | Bỏ control phía khách hàng hoặc vendor | RACI và evidence hai phía |
-| Chấm gap chỉ theo mức tiện sửa | Không phản ánh hậu quả/obligation | Risk + regulatory/contractual priority |
-| Bằng chứng là ảnh không nguồn/giờ | Không thể tái kiểm tra | API export, provenance, timestamp |
-| Finding đóng khi ticket ghi “Fixed” | Không có evidence after change | Retest theo acceptance criteria |
-| Dùng risk acceptance để bỏ qua nghĩa vụ bắt buộc | Rủi ro pháp lý/hợp đồng chưa được giải quyết | Legal/compliance approval và phương án tuân thủ |
-| Chỉ audit cuối năm | Không thấy drift mới | Change-triggered/continuous checks |
-| Báo “compliance 95%” không có mẫu số | Kết quả không thể diễn giải | Coverage, qualified/pass/fail/unknown riêng |
+| Counting `FAIL` controls and calling it a risk profile | Misses unverified critical requirements. | Risk mapping and obligation-based gaps. |
+| Using wrong version of standard/framework | Wrong conclusions or missed new clauses. | Requirement source/version control. |
+| Self-marking N/A when hard to check | Masks assets and obligations. | Applicability rules + approvals. |
+| Treating existing policy as operating control | False assurance. | Effective config evidence and behavior tests. |
+| No independent population | Artificially small denominator. | Reconcile inventories and tool coverage. |
+| Defaulting missing evidence to `PASS` | Masks unknown state. | `INCONCLUSIVE` + evidence gap. |
+| Marking every missing evidence as control `FAIL` | Concludes beyond data. | Separate record-retention duty from operational claim. |
+| Dropping exceptions from reports | Inflates compliance rates. | Track measured outcomes and risk decisions separately. |
+| One passing sample treated as full-period `PASS` | Does not prove entire period. | Sampling rationale and limitations. |
+| Inspecting IaC only, skipping runtime | Misses drift. | Effective configuration checks. |
+| Ignoring cloud/SaaS shared responsibility | Skips customer or vendor controls. | RACI and two-sided evidence. |
+| Rating gaps solely by ease of fix | Ignores impact/obligations. | Risk + regulatory/contractual priority. |
+| Evidence screenshots lacking source/time | Unreproducible. | API exports, provenance, timestamps. |
+| Closing findings when ticket says "Fixed" | No post-change evidence. | Retest against acceptance criteria. |
+| Using risk acceptance to skip mandatory obligations | Unresolved legal/contractual exposure. | Legal/compliance approval and compliance plan. |
+| Auditing only at year-end | Misses fresh drift. | Change-triggered/continuous checks. |
+| Reporting "95% compliant" without denominator | Uninterpretable results. | Separate coverage, qualified/pass/fail/unknown. |
 
-## 30. Bài tập xây dựng compliance gap register
+## 30. Exercise: building a compliance gap register
 
-**Bối cảnh giả định:** doanh nghiệp triển khai nền tảng quản lý học tập trên hai cloud accounts production, sử dụng một dịch vụ identity provider, database lưu kết quả bài thi và SaaS gửi email. Baseline đã phê duyệt gồm:
+**Hypothetical context:** an enterprise deploys a learning management platform across two production cloud accounts, using an identity provider, a database storing exam scores, and an email SaaS. Approved baseline mandates:
 
-- Admin interactions phải qua MFA phù hợp.
-- Những thay đổi IAM đặc quyền phải sinh audit events và được lưu trong kỳ.
-- Dữ liệu kết quả kiểm tra phải được khôi phục theo RPO do business owner duyệt.
-- Production deployments phải có phê duyệt theo quy trình thay đổi.
-- Các nhà cung cấp xử lý dữ liệu cá nhân phải qua risk-based due diligence.
+- Admin interactions require suitable MFA.
+- Privileged IAM changes must emit audit events retained during the period.
+- Exam result data must recover within business-owner-approved RPO.
+- Production deployments require approval per change process.
+- Vendors handling personal data must undergo risk-based due diligence.
 
-Đợt đánh giá cho thấy 30 admin principals, 28 có bằng chứng MFA enforcement hợp lệ, một tài khoản bị xác minh bypass, một tài khoản chưa thể đọc log. Trong 12 workloads phải gửi IAM audit, 10 nguồn có event được xác minh; một nguồn collector báo disconnected, nguồn còn lại chưa thể đánh giá do thiếu quyền. Backup dashboard báo thành công nhưng chưa chạy restore test. Một trong ba vendor có chứng nhận cho sản phẩm không đúng scope. Trong 25 deployment tickets, 3 thiếu approval record.
+Assessment reveals 30 admin principals: 28 have valid MFA enforcement evidence, one has a verified bypass, and one has unreadable logs. Across 12 workloads required to emit IAM audits, 10 have verified events; one collector reports disconnected, and one cannot be checked due to missing permissions. Backup dashboard shows success, yet no restore test ran. One of three vendors holds a certificate for the wrong product scope. Out of 25 deployment tickets, 3 lack approval records.
 
-### Yêu cầu
+### Tasks
 
-1. Lập **requirement register** có ID, nguồn, version, applicability, owner, control mappings và acceptance criteria.
-2. Chọn **population và phương pháp kiểm tra** riêng cho MFA, audit, DR, change approvals và vendor due diligence.
-3. Phân biệt những trường hợp `FAIL`, `INCONCLUSIVE`, `NOT_APPLICABLE` và điều kiện còn thiếu để kết luận.
-4. Tính **coverage của MFA** theo bằng chứng hợp lệ và giải thích vì sao kết luận chung có thể là FAIL dù coverage chưa đủ.
-5. Đề xuất **gap register** gồm ID, description, risk/severity, owner, deadline, evidence references, root-cause hypothesis, next action.
-6. Thiết kế một bài negative test được ủy quyền cho đường bypass MFA và một restore test có giao dịch giả để đo RPO.
-7. Xác định các vấn đề thuộc **shared responsibility** khi đánh giá vendor và cloud services.
-8. Lập kế hoạch **remediation, compensating controls, decision approval và retest** có thể audit.
-9. Thiết kế báo cáo điều hành: compliance coverage, pass rate among qualified, known failures, inconclusive và exceptions tách biệt.
-10. Mô tả cách CI/IaC/policy-as-code và evidence collection tự động sẽ nhận biết gap phát sinh lại sau một thay đổi.
+1. Build a **requirement register** with ID, source, version, applicability, owner, control mappings, and acceptance criteria.
+2. Select **population and test methods** separately for MFA, auditing, DR, change approvals, and vendor due diligence.
+3. Distinguish `FAIL`, `INCONCLUSIVE`, `NOT_APPLICABLE` cases and missing conditions required to conclude.
+4. Calculate **MFA coverage** per valid evidence and explain why overall conclusion may be `FAIL` even before complete coverage.
+5. Propose a **gap register** with ID, description, risk/severity, owner, deadline, evidence references, root-cause hypothesis, next action.
+6. Design an authorized negative test for the MFA bypass path and a restore test with synthetic transactions to measure RPO.
+7. Identify **shared responsibility** issues when evaluating vendors and cloud services.
+8. Plan auditable **remediation, compensating controls, decision approvals, and retests**.
+9. Design an executive report separating compliance coverage, pass rate among qualified, known failures, inconclusive, and exceptions.
+10. Describe how CI/IaC/policy-as-code and automated evidence collection will detect gap recurrence after a change.
 
-### Gợi ý phân tích
+### Analysis hints
 
-- MFA: **28/30 tài khoản được chứng minh PASS (93,33% verified pass share)**; một tài khoản có bằng chứng bypass nên **FAIL**, một tài khoản còn `INCONCLUSIVE`. Như vậy **29/30 tài khoản có evidence đủ để kết luận (96,67% qualified coverage)**. Nếu control yêu cầu mọi admin phải có MFA thì claim toàn scope **FAIL** dù chưa đánh giá được tài khoản cuối cùng.
-- Audit source: 10/12 nguồn có telemetry xác minh (**83,33% verified coverage**); nguồn collector disconnected có thể **FAIL** control pipeline health, nguồn thiếu quyền là `INCONCLUSIVE` tới khi thu được.
-- RPO: backup success **chưa đủ kết luận actual RPO**; cần kiểm tra restoration và transaction consistency.
-- Vendor: chứng nhận sai scope **không chứng minh dịch vụ đang dùng tuân thủ**, cần evidence khác và review hợp đồng/luồng dữ liệu.
-- Change approvals: ba ticket thiếu record cần xác minh requirement và lịch sử; nếu thật sự thiếu approval trong trường hợp thuộc scope, có căn cứ **FAIL**.
+- MFA: **28/30 accounts proven PASS (93.33% verified pass share)**; one has bypass evidence so **FAIL**, one remains `INCONCLUSIVE`. Thus **29/30 accounts have sufficient evidence to conclude (96.67% qualified coverage)**. If the control requires every admin to have MFA, the overall scope claim **FAILs** even before evaluating the last account.
+- Audit sources: 10/12 sources have verified telemetry (**83.33% verified coverage**); the disconnected collector may **FAIL** pipeline health control, while the permission-blocked source stays `INCONCLUSIVE` until collected.
+- RPO: backup success **cannot conclude actual RPO**; check restoration and transaction consistency.
+- Vendor: wrong-scope certificate **does not prove the active service complies**; obtain other evidence and review contracts/data flows.
+- Change approvals: three tickets missing records need requirement and history verification; if truly unapproved in scope, grounds exist for **FAIL**.
 
-## 31. Câu hỏi tự đánh giá
+## 31. Self-assessment questions
 
-1. Compliance gap khác evidence gap như thế nào?
-2. Vì sao cần xác nhận applicability và requirement version **trước** khi audit control?
-3. Khi control có một vi phạm đã được xác minh, người đánh giá có phải kiểm tra toàn bộ population rồi mới ghi finding không?
-4. Một chính sách mã hóa đã được ban hành có đủ chứng minh mọi dataset production được mã hóa không?
-5. Có thể dùng risk acceptance nội bộ để hợp thức hóa mọi nghĩa vụ pháp lý không? Vì sao?
-6. Vì sao một tỷ lệ “95% compliant” có thể không phản ánh risk profile thực?
-7. Khi nào dùng PASS, FAIL, INCONCLUSIVE và NOT_APPLICABLE?
-8. Sự khác nhau giữa remediation deployed và finding closed verified là gì?
-9. Vì sao cần lưu cả expected state, observed state, collection method và evidence quality?
-10. Làm thế nào phát hiện lại gap khi service/region/vendor/requirement thay đổi?
+1. How does a compliance gap differ from an evidence gap?
+2. Why must applicability and requirement version be confirmed **before** auditing a control?
+3. Once a control has one verified violation, must assessors check the entire population before logging a finding?
+4. Is an issued encryption policy enough to prove all production datasets are encrypted?
+5. Can internal risk acceptance legitimize skipping every legal obligation? Why?
+6. Why might a "95% compliant" figure fail to reflect the real risk profile?
+7. When do you use `PASS`, `FAIL`, `INCONCLUSIVE`, and `NOT_APPLICABLE`?
+8. What is the difference between remediation deployed and finding closed verified?
+9. Why record expected state, observed state, collection method, and evidence quality together?
+10. How do you re-detect gaps when services/regions/vendors/requirements change?
 
-## 32. Checklist hoàn tất một vòng compliance gap assurance
+## 32. Checklist for completing a compliance gap assurance cycle
 
-Một lượt gap assessment có thể bàn giao cho audit hoặc risk owner khi:
+A gap assessment cycle is ready for handover to audit or risk owners when:
 
-- **Requirements chính xác:** có nguồn áp dụng, phiên bản, thời điểm hiệu lực, owner, điều khoản và applicability.
-- **Scope đầy đủ:** business processes, systems, accounts, tenants, regions, data classes, vendors và population đã xác nhận.
-- **Control mapping rõ:** mỗi yêu cầu có expected state, controls, phương pháp đánh giá và evidence cần có.
-- **Evidence đáng tin:** nguồn, collector, quyền đọc, raw refs, timestamp, integrity, sample strategy và những giới hạn.
-- **Trạng thái tách biệt:** PASS/FAIL/INCONCLUSIVE/NOT_APPLICABLE theo đúng claim; không che missing data.
-- **Coverage minh bạch:** phân biệt population, collected, qualified, verified PASS, FAIL và unknowns.
-- **Gap có khả năng xử lý:** finding ID, expected–observed, scope, impact, severity, root cause, owner và deadline.
-- **Risk decisions hợp lệ:** không đổi sai lệch thành PASS; exception chỉ dùng đúng thẩm quyền, thời hạn và nghĩa vụ cho phép.
-- **Remediation có bằng chứng:** change approval, cấu hình hiệu lực, negative/positive tests và kết quả trước/sau.
-- **Review liên tục:** trigger từ thay đổi hệ thống, framework, vendor, incident, audit cycle, ngoại lệ hết hạn và drift.
-- **Hồ sơ bảo mật:** không lộ credentials, PII, tài liệu audit nhạy cảm; lưu evidence đúng quyền và retention.
+- **Accurate requirements:** applicable source, version, effective date, owner, clauses, and applicability exist.
+- **Complete scope:** business processes, systems, accounts, tenants, regions, data classes, vendors, and populations confirmed.
+- **Clear control mapping:** each requirement has expected state, controls, assessment method, and required evidence.
+- **Trustworthy evidence:** source, collector, read rights, raw refs, timestamps, integrity, sampling strategy, and limitations documented.
+- **Separated statuses:** `PASS/FAIL/INCONCLUSIVE/NOT_APPLICABLE` strictly per claim; missing data never masked.
+- **Transparent coverage:** population, collected, qualified, verified `PASS`, `FAIL`, and unknowns separated.
+- **Actionable gaps:** finding ID, expected–observed, scope, impact, severity, root cause, owner, and deadline.
+- **Valid risk decisions:** deviations never flipped to `PASS`; exceptions used only within permitted authority, duration, and obligations.
+- **Evidenced remediation:** change approvals, effective configs, negative/positive tests, and before/after results.
+- **Continuous review:** triggered by system, framework, vendor, incident, audit cycle, exception expiry, and drift changes.
+- **Secure records:** no leaked credentials, PII, or sensitive audit docs; evidence stored with proper access and retention.
 
-**Compliance gap không chỉ là một ô đỏ trên checklist.** Đó là sự khác biệt có thể chứng minh giữa **nghĩa vụ áp dụng** và **thực tế tổ chức đã triển khai hoặc vận hành**, được diễn giải đúng phạm vi, mức rủi ro, chất lượng bằng chứng và trách nhiệm khắc phục. Một chương trình security assurance đáng tin phải phân biệt điều đã vi phạm với điều chưa biết, theo dõi từng finding tới khi **retest** và cập nhật lại đánh giá khi môi trường thay đổi.
+**A compliance gap is more than a red cell on a checklist.** It is a provable discrepancy between **an applicable obligation** and **what the organization actually deployed or operated**, interpreted within accurate scope, risk level, evidence quality, and remediation accountability. A trustworthy security assurance program distinguishes what is violated from what is unknown, tracks every finding through **retest**, and updates assessments whenever environments change.

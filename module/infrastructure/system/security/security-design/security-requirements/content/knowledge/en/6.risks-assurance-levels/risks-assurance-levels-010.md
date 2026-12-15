@@ -1,590 +1,590 @@
-# Security exception
+# Security Exception
 
-## 1. Mục tiêu và phạm vi bài học
+## 1. Lesson Objectives and Scope
 
-**Security exception**, hay **ngoại lệ bảo mật**, là quyết định có thẩm quyền cho phép một phạm vi xác định tạm thời chưa đáp ứng một yêu cầu hoặc quy tắc bảo mật, với lý do, rủi ro, điều kiện kiểm soát và thời hạn rõ ràng.
+A **security exception** is an authorized decision permitting a defined scope to temporarily not meet a security requirement or rule, with explicit rationale, risks, control conditions, and expiration.
 
-Ví dụ, một tích hợp cũ chưa chuyển audit về kho trung tâm đủ nhanh theo yêu cầu. Tổ chức có thể xem xét cho phép dùng tích hợp đó trong một đợt thử nghiệm giới hạn, nếu cơ chế quản trị cho phép và các điều kiện giảm rủi ro đã được thực hiện. Đây không phải việc tự đánh dấu yêu cầu thành đạt.
+For example, a legacy integration cannot forward audit events to the central store fast enough to meet requirements. The organization might consider permitting that integration during a limited pilot if governance allows and risk-reducing conditions are active. This is not marking the requirement as passed.
 
-Trong bài, thuật ngữ này nói về **quản lý ngoại lệ đối với yêu cầu bảo mật**, không phải lỗi chương trình hoặc lớp ngoại lệ trong một ngôn ngữ lập trình.
+In this lesson, the term refers to **exception management for security requirements**, not software errors or exception classes in a programming language.
 
-Trong chương **Rủi ro và mức đảm bảo** của module yêu cầu bảo mật, quản lý ngoại lệ giúp nối:
+In the **Risks and Assurance Levels** chapter of the security requirements module, exception management links:
 
-- Yêu cầu chưa đáp ứng với tài sản và kịch bản đe dọa.
-- Giới hạn kỹ thuật với hậu quả nghiệp vụ.
-- Biện pháp bù đắp với kiến trúc và bằng chứng kiểm thử.
-- Quyết định chấp nhận với người chịu trách nhiệm, thời hạn và cách kết thúc.
+- Unmet requirements to assets and threat scenarios.
+- Technical limitations to business consequences.
+- Compensating controls to architecture and test evidence.
+- Acceptance decisions to accountable owners, deadlines, and closure mechanisms.
 
-Sau bài học, bạn có thể viết hồ sơ ngoại lệ có thể xem xét, phân biệt ngoại lệ với chấp nhận rủi ro, xác định điều kiện phê duyệt và đặc tả cơ chế theo dõi, hết hạn, thu hồi, đóng ngoại lệ.
+After this lesson, you can write an auditable exception record, distinguish exceptions from risk acceptance, identify approval conditions, and specify tracking, expiration, revocation, and closure mechanisms.
 
-Mọi mức, số lượng và thời gian trong bài là **giả định minh họa**, cần được xác nhận theo bối cảnh tổ chức.
+All levels, counts, and durations in this lesson are **illustrative assumptions** requiring confirmation in organizational context.
 
-## 2. Ngoại lệ bảo mật khác gì các khái niệm gần nhau?
+## 2. How Does a Security Exception Differ from Related Concepts?
 
-### 2.1. Yêu cầu gốc vẫn cần được nhận diện
+### 2.1. The Original Requirement Must Still Be Identified
 
-Một hồ sơ ngoại lệ phải chỉ ra yêu cầu nào chưa đáp ứng và sai lệch chính xác là gì.
+An exception record must specify which requirement is unmet and the exact deviation.
 
-Câu “xin ngoại lệ bảo mật cho hệ thống báo cáo” quá rộng. Câu rõ hơn là:
+Saying "request security exception for reporting system" is too broad. A clearer statement is:
 
-> Xin tạm thời áp dụng giới hạn chuyển audit về kho trung tâm không quá 15 phút thay cho yêu cầu gốc không quá 2 phút, chỉ với các sự kiện của chức năng báo cáo thử nghiệm, trong 14 ngày và với các điều kiện được mô tả.
+> Request temporarily applying an audit-forwarding limit of at most 15 minutes to the central store instead of the baseline 2-minute requirement, solely for events of the pilot reporting feature, for 14 days and under the described conditions.
 
-Cần giữ riêng:
+Keep separate:
 
-- Yêu cầu gốc và phiên bản có hiệu lực.
-- Kết quả thực tế so với yêu cầu.
-- Phạm vi được phép sai lệch.
-- Điều kiện bổ sung để quyết định ngoại lệ có hiệu lực.
+- The original requirement and active version.
+- Actual outcome versus requirement.
+- Permitted deviation scope.
+- Additional conditions for the exception decision to remain valid.
 
-Ngoại lệ không làm thay đổi lịch sử kiểm thử. Nếu kiểm thử cho thấy yêu cầu 2 phút chưa đạt, kết quả đó vẫn là chưa đạt, dù đã có quyết định cho phép vận hành có điều kiện.
+An exception does not rewrite testing history. If tests show the 2-minute requirement failed, that result stays failed despite conditional operational approval.
 
-### 2.2. Bảng phân biệt
+### 2.2. Comparison Table
 
-| Khái niệm | Ý nghĩa | Quan hệ với ngoại lệ |
+| Concept | Meaning | Relationship to Exceptions |
 | --- | --- | --- |
-| Chấp nhận rủi ro | Quyết định cho phép tiếp tục với rủi ro đã được mô tả | Có thể là một phần của ngoại lệ, nhưng không phải mọi chấp nhận đều liên quan yêu cầu chưa đạt |
-| Biện pháp bù đắp | Kiểm soát khác giúp giảm một phần rủi ro do sai lệch | Cần chứng minh tác dụng và giới hạn, không chỉ liệt kê tên |
-| Cách triển khai thay thế | Dùng cơ chế khác nhưng vẫn đáp ứng mục tiêu và tiêu chí của yêu cầu | Có thể không cần ngoại lệ nếu cơ chế đó nằm trong phạm vi cho phép |
-| Phát hiện sai | Kết quả ban đầu không phản ánh vấn đề thực tế | Cần xác minh và sửa kết luận, không tạo ngoại lệ để bỏ qua |
-| Vi phạm chưa được phép | Hoạt động sai yêu cầu mà chưa có quyết định hợp lệ | Không trở thành ngoại lệ chỉ vì đã gửi yêu cầu phê duyệt |
-| Thay đổi yêu cầu hoặc chính sách | Điều chỉnh quy tắc áp dụng theo cơ chế quản trị | Cần xét phạm vi rộng và tác động; không dùng chuỗi gia hạn để thay thế |
-| Ngoại lệ hết hạn | Khoảng cho phép sai lệch đã kết thúc | Không đồng nghĩa yêu cầu đã được đáp ứng hoặc rủi ro đã hết |
+| Risk acceptance | Decision allowing continuation with a described risk | Can be part of an exception, yet not every acceptance involves an unmet requirement |
+| Compensating controls | Alternative controls reducing part of the risk from the deviation | Effectiveness and limits must be proven, not merely listed by name |
+| Alternative implementation | Using a different mechanism that still meets requirement goals and criteria | May not need an exception if that mechanism sits within permitted scope |
+| False positive | Initial finding does not reflect an actual issue | Verify and correct the conclusion rather than creating an exception to ignore it |
+| Unauthorized violation | Operating out of compliance without a valid decision | Does not become an exception merely by submitting an approval request |
+| Requirement or policy change | Adjusting applicable rules through governance | Must evaluate broad scope and impact; never use renewal chains as a substitute |
+| Expired exception | Permitted deviation window has ended | Does not mean the requirement is met or risk is gone |
 
-**Residual risk**, hay rủi ro còn lại, là rủi ro vẫn tồn tại sau khi tính đến kiểm soát có hiệu lực. Một ngoại lệ cần mô tả phần rủi ro này, nhưng hồ sơ ngoại lệ và hồ sơ rủi ro có mục đích khác nhau.
+**Residual risk** is the risk remaining after accounting for active controls. An exception must describe this risk, though exception records and risk records serve different purposes.
 
-### 2.3. Có trường hợp không được cấp ngoại lệ
+### 2.3. Some Cases Cannot Be Granted Exceptions
 
-Không mặc định người quản lý dự án có quyền miễn mọi yêu cầu. Cần biết:
+Do not assume a project manager holds authority to waive every requirement. Determine:
 
-- Quy tắc nào cho phép ngoại lệ.
-- Yêu cầu nào thuộc phạm vi được xem xét.
-- Vai trò nào có thẩm quyền với dữ liệu, chức năng và hậu quả.
-- Điều kiện nào là bắt buộc và không nằm trong quyền miễn của người phê duyệt.
-- Khi vượt thẩm quyền thì phải chuyển quyết định đến đâu.
+- Which policy governs exceptions.
+- Which requirements fall within reviewable scope.
+- Which roles hold authority over the data, feature, and consequences.
+- Which conditions are mandatory and outside the approver's waiver authority.
+- Where decisions must escalate when authority is exceeded.
 
-Nếu cơ chế quản trị không cho phép sai lệch đối với yêu cầu đang xét, một biểu mẫu được điền đủ vẫn không làm ngoại lệ hợp lệ. Các lựa chọn có thể là sửa, giảm phạm vi, đổi phương án hoặc chưa cung cấp chức năng.
+If governance forbids deviations for the requirement under review, a fully filled form does not make the exception valid. Remaining choices are fixing it, narrowing scope, changing approaches, or withholding the feature.
 
-## 3. Khi nào việc xem xét ngoại lệ có cơ sở?
+## 3. When Is Reviewing an Exception Justified?
 
-### 3.1. Lý do cần gắn với bối cảnh cụ thể
+### 3.1. Reasons Must Tie to Specific Context
 
-Các tình huống có thể dẫn đến đề xuất ngoại lệ:
+Situations potentially leading to an exception proposal:
 
-- Hệ thống cũ cần thời gian chuyển đổi sang cơ chế mới.
-- Một thành phần của nhà cung cấp chưa hỗ trợ yêu cầu nhưng có kế hoạch sửa được xác định.
-- Đợt thử nghiệm có phạm vi hẹp cần diễn ra trước khi hoàn tất thay đổi kỹ thuật.
-- Biện pháp bảo vệ bị suy giảm tạm thời trong một sự cố và cần phương án vận hành chuyển tiếp.
+- A legacy system needs transition time to migrate to a new mechanism.
+- A vendor component lacks requirement support yet has a defined remediation roadmap.
+- A narrowly scoped pilot needs to run before technical changes finish.
+- Protection measures are temporarily degraded during an incident, requiring transitional operations.
 
-Đây là lý do để **đánh giá**, không phải lý do tự động phê duyệt.
+These are reasons to **evaluate**, not reasons for automatic approval.
 
-“Không đủ thời gian”, “chỉ dùng nội bộ” hoặc “chưa từng có sự cố” chưa mô tả được rủi ro. Hồ sơ cần giải thích vì sao phương án tuân thủ hiện tại chưa khả thi, tác động của việc chờ và các phương án thay thế đã xem xét.
+"Not enough time," "internal only," or "never had an incident" fail to describe risk. Records must explain why current compliance is unfeasible, the impact of waiting, and alternatives examined.
 
-### 3.2. Thu hẹp phạm vi trước khi xin sai lệch
+### 3.2. Narrow Scope Before Requesting Deviation
 
-Cần xem liệu có thể:
+Consider whether you can:
 
-- Loại bỏ dữ liệu không cần thiết.
-- Giới hạn số người dùng, nhóm hoặc môi trường.
-- Chưa cung cấp chức năng có phạm vi ảnh hưởng lớn.
-- Chuyển một số thao tác sang quy trình được kiểm soát hơn.
-- Dùng giải pháp vẫn đáp ứng yêu cầu gốc.
-- Hoãn phần chưa sẵn sàng thay vì toàn bộ sản phẩm.
+- Drop unnecessary data.
+- Restrict user counts, groups, or environments.
+- Hold functions with large blast radii.
+- Move certain operations to better-controlled workflows.
+- Use a solution that still satisfies the original requirement.
+- Defer only unready parts rather than the entire product.
 
-Giảm phạm vi phải được thực thi trong kiến trúc, quyền hoặc cấu hình. Một lời hứa “chỉ vài người sử dụng” không tương đương danh sách người được cấp quyền có thể kiểm chứng.
+Scope reduction must be enforced in architecture, permissions, or configs. A promise that "only a few people use it" is not equivalent to a verifiable allowlist of granted users.
 
-### 3.3. Ngoại lệ phải có đường kết thúc
+### 3.3. Exceptions Must Have an Exit Path
 
-Một đề xuất cần nêu rõ:
+A proposal must explicitly state:
 
-- Việc gì sẽ đưa hệ thống trở lại đáp ứng yêu cầu.
-- Ai chịu trách nhiệm và khi nào hoàn thành.
-- Bằng chứng nào đủ để xác nhận đã khắc phục.
-- Hệ thống xử lý thế nào nếu đến hạn mà chưa xong.
-- Cách giữ dữ liệu và tính liên tục trong quá trình chuyển đổi.
+- What work brings the system back into compliance.
+- Who is accountable and when it completes.
+- What evidence suffices to confirm remediation.
+- How the system behaves if the deadline passes unfinished.
+- How data and continuity are preserved during transition.
 
-Nếu không có kế hoạch khả thi để kết thúc, tổ chức cần xem xét lại phương án hoặc yêu cầu nền tảng thay vì liên tục gọi trạng thái đó là tạm thời.
+If no feasible exit plan exists, the organization should revisit the approach or baseline requirement rather than endlessly calling the state temporary.
 
-## 4. Hồ sơ ngoại lệ tối thiểu
+## 4. Minimum Exception Record
 
-| Nhóm thông tin | Nội dung cần ghi |
+| Info Group | Content to Record |
 | --- | --- |
-| Định danh | Mã ngoại lệ, phiên bản, người đề nghị và ngày tạo |
-| Yêu cầu gốc | Mã yêu cầu, nội dung, phiên bản và tiêu chí chưa đạt |
-| Phạm vi | Dịch vụ, môi trường, chức năng, tài nguyên, loại dữ liệu và người dùng |
-| Sai lệch | Trạng thái hiện tại khác yêu cầu ở điểm nào, bao nhiêu và bằng chứng |
-| Lý do | Trở ngại, nhu cầu nghiệp vụ và phương án thay thế |
-| Rủi ro | Nguồn đe dọa, sự kiện, điều kiện yếu, hậu quả và bên chịu tác động |
-| Kiểm soát hiện hành | Các biện pháp thực sự đang có hiệu lực |
-| Biện pháp bù đắp | Cơ chế, nơi thực hiện, người vận hành và kết quả cần đạt |
-| Rủi ro còn lại | Phần chưa được xử lý, độ tin cậy và điều chưa biết |
-| Thời hạn | Mốc bắt đầu, hết hạn, múi giờ và thời điểm rà soát |
-| Trách nhiệm | Chủ sở hữu rủi ro, người khắc phục, người theo dõi và người phê duyệt |
-| Điều kiện | Điều kiện có hiệu lực, tín hiệu vi phạm và hành động khi xảy ra |
-| Kế hoạch kết thúc | Hạng mục sửa, thời hạn, phép thử đóng và phương án chuyển tiếp |
-| Quyết định | Người quyết định, thẩm quyền, lý do, phạm vi và giới hạn được duyệt |
-| Bằng chứng | Kết quả kỹ thuật và audit liên quan, không chứa bí mật không cần thiết |
+| Identifier | Exception ID, version, requester, and creation date |
+| Original requirement | Requirement ID, text, version, and unmet criteria |
+| Scope | Services, environments, features, resources, data types, and users |
+| Deviation | How and how much current state differs from requirement, plus evidence |
+| Rationale | Blockers, business need, and alternatives considered |
+| Risk | Threat sources, events, weak conditions, consequences, and affected parties |
+| Existing controls | Measures genuinely active right now |
+| Compensating controls | Mechanisms, enforcement locations, operators, and expected outcomes |
+| Residual risk | Unaddressed portion, confidence level, and unknowns |
+| Duration | Start timestamp, expiration, timezone, and review dates |
+| Accountability | Risk owner, remediator, monitor, and approver |
+| Conditions | Activation prerequisites, breach signals, and actions on breach |
+| Exit plan | Remediation items, deadlines, closure tests, and transition plan |
+| Decision | Decision-maker, authority, rationale, approved scope, and limits |
+| Evidence | Relevant technical and audit results, excluding unnecessary secrets |
 
-Không đưa mật khẩu, khóa riêng, token hoặc dữ liệu người thật vào hồ sơ để “chứng minh”. Hồ sơ có thể chứa thông tin nhạy cảm về điểm yếu, vì vậy chính nó cần được phân quyền và quản lý vòng đời.
+Do not place passwords, private keys, tokens, or live user data into records as "proof." Records can contain sensitive weakness details and therefore require access controls and lifecycle management themselves.
 
-Không nên dùng mô tả phạm vi mơ hồ như “các hệ thống liên quan”. Phạm vi cần đủ cụ thể để biết một yêu cầu truy cập hoặc thay đổi có thuộc ngoại lệ hay không.
+Avoid vague scope phrasing like "related systems." Scope must be concrete enough to tell whether an access request or change falls under the exception.
 
-## 5. Phân tích rủi ro của phần sai lệch
+## 5. Analyzing Risk of the Deviation
 
-### 5.1. Viết kịch bản thay cho nhãn chung
+### 5.1. Write Scenarios Instead of Generic Labels
 
-Ví dụ:
+Example:
 
-> Một người có phiên bị chiếm thực hiện xuất báo cáo trong thời gian audit chưa tới kho trung tâm. Việc phát hiện và điều tra tập trung có thể chậm hơn yêu cầu, làm kéo dài thời gian truy cập trái phép trước khi nhóm vận hành nhận biết.
+> Someone with a compromised session executes report exports while audit events have not yet reached the central store. Centralized detection and investigation may lag behind requirements, extending unauthorized access duration before operations notice.
 
-Ở đây:
+Here:
 
-- Tài sản là nội dung báo cáo, phiên và bằng chứng audit.
-- Sự kiện là sử dụng phiên để thực hiện hành động.
-- Sai lệch là độ trễ chuyển audit.
-- Hậu quả có thể là chậm phát hiện hoặc thiếu thông tin kịp thời.
-- Ngoại lệ về audit không tự cho phép bỏ kiểm tra quyền hoặc thu hồi phiên.
+- Assets are report contents, sessions, and audit evidence.
+- Event is using the session to perform actions.
+- Deviation is audit forwarding latency.
+- Consequences can include delayed detection or missing timely info.
+- An audit exception does not automatically waive authorization checks or session revocation.
 
-Nếu audit chỉ được xem lại định kỳ chứ không dùng để cảnh báo tức thời, cần ghi đúng vai trò của nó. Không gán cho audit khả năng phòng ngừa mà kiến trúc không có.
+If audits are only reviewed periodically rather than powering real-time alerts, record their role accurately. Do not credit auditing with preventive capabilities the architecture lacks.
 
-### 5.2. Tách hiện tại, dự kiến và còn lại
+### 5.2. Separate Current, Projected, and Residual
 
-- **Hiện tại:** kiểm soát và bằng chứng đang có.
-- **Dự kiến:** trạng thái nếu triển khai các điều kiện đề xuất.
-- **Còn lại đã đánh giá:** trạng thái sau khi xác minh các điều kiện thực sự có hiệu lực.
-- **Được chấp nhận:** quyết định theo thẩm quyền đối với phần còn lại.
+- **Current:** active controls and existing evidence.
+- **Projected:** state if proposed conditions are deployed.
+- **Assessed residual:** state after verifying conditions are genuinely active.
+- **Accepted:** authorized decision on the remaining portion.
 
-Một đề xuất “sẽ bật cảnh báo” chưa được tính như cảnh báo đã vận hành. Có thể duyệt có điều kiện về mặt quản trị, nhưng ngoại lệ chỉ được kích hoạt khi điều kiện cần đã đạt theo quyết định.
+A proposal saying "will turn on alerts" does not count as operating alerts. Governance may grant conditional approval, yet the exception activates only once required prerequisites pass per the decision.
 
-### 5.3. Xem xét phạm vi ảnh hưởng và phụ thuộc
+### 5.3. Examining Blast Radius and Dependencies
 
-Cần hỏi:
+Ask:
 
-- Người có quyền hiện tại có thể truy cập hoặc xuất bao nhiêu dữ liệu?
-- Trong thời gian chậm phát hiện, có thể thực hiện những thao tác nào?
-- Có thể làm mất hoặc sửa audit trước khi chuyển đi không?
-- Nếu cơ chế bù đắp hỏng, ai biết và sau bao lâu?
-- Các ngoại lệ khác có dùng chung danh tính, log hoặc đường phục hồi không?
-- Việc giới hạn một nhóm có làm ảnh hưởng dịch vụ dùng chung không?
+- How much data can currently authorized users access or export?
+- During detection lag, what operations can be executed?
+- Could audits be lost or tampered with before forwarding?
+- If compensating controls fail, who knows and how quickly?
+- Do other exceptions share the same identity, logs, or recovery paths?
+- Does restricting one group impact shared services?
 
-Không cộng hoặc lấy trung bình các điểm rủi ro thứ bậc để kết luận tổng thể an toàn. Một số ngoại lệ nhỏ có thể cùng làm suy yếu một ranh giới quan trọng.
+Do not sum or average ordinal risk scores to conclude overall safety. Several minor exceptions can collectively erode a critical boundary.
 
-## 6. Thiết kế biện pháp bù đắp có thể kiểm chứng
+## 6. Designing Verifiable Compensating Controls
 
-Biện pháp bù đắp cần xử lý một phần rõ ràng của đường gây hại hoặc hậu quả. Nó không nhất thiết tương đương hoàn toàn với yêu cầu gốc.
+Compensating controls must address a clear portion of the harm path or consequences. They do not need to be completely equivalent to the original requirement.
 
-| Sai lệch hoặc rủi ro | Biện pháp có thể xem xét | Giới hạn phải nói rõ |
+| Deviation or Risk | Controls to Consider | Limitations to State Clearly |
 | --- | --- | --- |
-| Audit tới trung tâm chậm | Bộ thu trung gian được bảo vệ, có đệm và kiểm tra luồng | Không loại bỏ khoảng chậm quan sát tại trung tâm |
-| Người sử dụng có thể tiếp cận nhiều dữ liệu | Giới hạn nhóm, tập dữ liệu và chức năng xuất | Người được cấp quyền vẫn có thể xem phần được phép |
-| Nguy cơ xóa audit trước khi chuyển | Tách quyền ứng dụng khỏi quyền sửa và xóa kho thu trung gian | Cần kiểm tra cả danh tính quản trị và phụ thuộc |
-| Kéo dài thời gian phát hiện | Giám sát tình trạng bộ thu qua kênh độc lập | Theo dõi tình trạng không thay cho phân tích nội dung sự kiện |
-| Nguy cơ mất dữ liệu audit khi lỗi | Đệm bền vững và diễn tập gửi bù | Phải xét dung lượng, xác nhận nhận, trùng lặp và lỗi kéo dài |
-| Ngoại lệ bị dùng quá phạm vi | Cấp quyền theo danh sách cho phép và điều kiện thời gian | Cần thực thi trên API, tác vụ nền và liên kết tải |
+| Audit arrives late centrally | Protected intermediate collector with buffering and stream checks | Does not eliminate central observation delay |
+| Users can access broad data | Restrict groups, datasets, and export functions | Authorized users can still view permitted portions |
+| Risk of deleting audits pre-transfer | Separate app rights from intermediate store edit/delete rights | Must also verify admin identities and dependencies |
+| Extended detection time | Monitor collector health via independent channel | Health monitoring does not replace analyzing event contents |
+| Risk of losing audit data on error | Durable buffering and backfill drills | Must consider capacity, receipts, duplicates, and prolonged outages |
+| Exception used out of scope | Grant access by allowlist and time conditions | Must enforce at APIs, background jobs, and download links |
 
-Các câu “đã tăng cường giám sát” hoặc “sẽ kiểm tra thủ công” chưa đủ. Phải có đối tượng kiểm tra, chu kỳ, người nhận, điều kiện hành động và bằng chứng.
+Statements like "increased monitoring" or "will check manually" are insufficient. Specify inspected objects, cadence, recipients, action conditions, and evidence.
 
-MFA có thể là điều kiện giữ nguyên hoặc bổ sung để giảm một số đường chiếm tài khoản. Nó không làm audit tới sớm hơn. Khi dùng trong lập luận ngoại lệ, cần mô tả đúng tác dụng đó.
+MFA can be maintained or added to reduce some account compromise paths. It does not make audit events arrive sooner. Describe effects accurately when arguing exceptions.
 
-## 7. Ví dụ xuyên suốt: ngoại lệ cho độ trễ audit
+## 7. End-to-End Example: Exception for Audit Latency
 
-### 7.1. Bối cảnh và yêu cầu gốc
+### 7.1. Context and Original Requirement
 
-Một nền tảng học tập thử nghiệm chức năng báo cáo vận hành. Nhóm thử nghiệm có tối đa 30 người được định danh. Tập dữ liệu PILOT-OPS đã được chủ sở hữu đánh giá phù hợp với phạm vi sử dụng nội bộ của đợt thử nghiệm.
+A learning platform pilots an operational reporting feature. The pilot group has at most 30 named individuals. Dataset PILOT-OPS has been assessed by its owner as suitable for internal pilot usage.
 
-Yêu cầu gốc **SEC-AUD-BASE** quy định sự kiện tạo, sửa, tải báo cáo và truy cập bị từ chối phải tới kho audit trung tâm trong tối đa 2 phút từ lúc phát sinh. Bộ chuyển đổi định dạng của thành phần cũ đang gửi theo lô, nên chưa đáp ứng độ trễ này.
+Original requirement **SEC-AUD-BASE** mandates events for report creation, edits, downloads, and denied access reach the central audit store within at most 2 minutes of occurrence. A legacy component's format adapter sends in batches, failing this latency.
 
-Nhóm đề nghị:
+The team proposes:
 
-- Chỉ sai lệch phần độ trễ chuyển audit, với giới hạn tạm thời không quá 15 phút.
-- Chỉ áp dụng cho chức năng báo cáo thử nghiệm, tập dữ liệu và nhóm người đã xác định.
-- Có hiệu lực trong 14 ngày sau khi các điều kiện được xác minh.
-- Hoàn thành thay đổi kỹ thuật để đáp ứng yêu cầu gốc trước khi kết thúc.
+- Deviating solely on audit forwarding latency, with a temporary limit of at most 15 minutes.
+- Applying strictly to the pilot reporting feature, specified dataset, and named group.
+- Effective for 14 days once prerequisite conditions are verified.
+- Completing technical remediation to meet the original requirement before expiry.
 
-Trong bối cảnh giả định này, quy chế dự án cho phép người có thẩm quyền chấp nhận sai lệch về độ trễ audit cho thử nghiệm giới hạn. Chủ sở hữu nghiệp vụ và người phụ trách an toàn của dự án cùng phải xác nhận. Thẩm quyền đó không bao gồm miễn xác thực, phân quyền hoặc mở dữ liệu ra công khai.
+In this hypothetical context, project governance lets authorized roles accept audit latency deviations for bounded pilots. Both the business owner and project security lead must confirm. That authority excludes waiving authentication, authorization, or opening data publicly.
 
-### 7.2. Các phương án được xem xét
+### 7.2. Options Considered
 
-| Phương án | Lợi ích | Điều phải cân nhắc |
+| Option | Benefits | Considerations |
 | --- | --- | --- |
-| Hoãn thử nghiệm đến khi sửa xong | Tránh vận hành với độ trễ vượt yêu cầu | Chậm thu thập phản hồi và cần bố trí lại lịch |
-| Dùng một giải pháp đã đáp ứng yêu cầu | Có thể không cần ngoại lệ | Phải kiểm tra khả năng tích hợp và hành vi thực tế |
-| Thử nghiệm phạm vi hẹp với ngoại lệ | Có thể thu thập phản hồi trong thời gian khắc phục | Có khoảng chậm quan sát và chi phí theo dõi, kết thúc |
+| Delay pilot until fixed | Avoids operating with excess latency | Delays feedback and requires rescheduling |
+| Use a compliant solution | May avoid needing an exception | Must verify integration feasibility and real behavior |
+| Narrow-scope pilot with exception | Gathers feedback during remediation | Introduces visibility lag plus tracking and closure overhead |
 
-Không chọn phương án chỉ vì “đã làm gần xong”. Quyết định cần cân nhắc giá trị thử nghiệm, hậu quả và khả năng giữ điều kiện.
+Do not pick an option merely because "it is nearly done." Decisions must weigh pilot value, consequences, and ability to uphold conditions.
 
-### 7.3. Kiến trúc của phương án đề xuất
+### 7.3. Architecture of Proposed Option
 
 ```mermaid
 flowchart LR
-    U[Nhóm thử nghiệm] --> G[Cổng kiểm tra danh tính và phạm vi]
-    G --> P[Chức năng báo cáo]
-    P --> D[Tập dữ liệu PILOT-OPS]
-    P --> C[Bộ thu audit trung gian được bảo vệ]
-    C --> B[Bộ chuyển đổi theo lô]
-    B --> A[Kho audit trung tâm]
-    C --> M[Giám sát tình trạng qua kênh độc lập]
-    X[Trạng thái và thời hạn ngoại lệ] --> G
+    U[Pilot group] --> G[Identity and scope gateway]
+    G --> P[Reporting feature]
+    P --> D[Dataset PILOT-OPS]
+    P --> C[Protected intermediate audit collector]
+    C --> B[Batch adapter]
+    B --> A[Central audit store]
+    C --> M[Independent health monitor]
+    X[Exception status and expiry] --> G
     M --> X
 ```
 
-Bộ thu trung gian có miền quyền quản trị tách khỏi danh tính chạy ứng dụng. Danh tính ứng dụng được gửi sự kiện nhưng không được sửa hoặc xóa sự kiện đã nhận.
+The intermediate collector uses an admin permission domain separate from the app runtime identity. The app identity can submit events yet cannot edit or delete received events.
 
-Việc có bộ thu này không chứng minh dữ liệu đã tới trung tâm trong 2 phút. Nó giúp bảo vệ bằng chứng trong khoảng chờ và hỗ trợ gửi bù khi thành phần chuyển tiếp gặp lỗi.
+Having this collector does not prove data reaches center within 2 minutes. It protects evidence during wait windows and supports backfilling when forwarders fail.
 
-### 7.4. Rủi ro và phần còn lại
+### 7.4. Risks and Remaining Portion
 
-| Mã | Kịch bản | Biện pháp dự kiến | Phần còn lại cần chấp nhận hoặc xử lý |
+| ID | Scenario | Planned Controls | Remaining Portion to Accept or Treat |
 | --- | --- | --- | --- |
-| R-EX-01 | Hành vi trái phép chưa được quan sát kịp ở trung tâm | Giới hạn người dùng, dữ liệu, quyền và độ trễ tối đa | Khoảng chậm quan sát vẫn tồn tại |
-| R-EX-02 | Sự kiện mất trước khi chuyển tới trung tâm | Bộ thu bền vững, tách quyền và gửi bù | Vẫn phụ thuộc dung lượng, tính sẵn sàng và quản trị bộ thu |
-| R-EX-03 | Ngoại lệ bị dùng quá thời hạn hoặc ngoài phạm vi | Kiểm tra nhóm, dữ liệu, thời hạn tại điểm truy cập | Cần kiểm tra tác vụ nền, liên kết và khả năng đồng bộ trạng thái |
-| R-EX-04 | Gia hạn nhiều lần thành trạng thái lâu dài | Mốc khắc phục, giới hạn thời gian và quyết định mới | Có áp lực duy trì chức năng nếu sửa chậm |
+| R-EX-01 | Unauthorized action not observed promptly centrally | Limit users, data, rights, and max latency | Observation lag window still exists |
+| R-EX-02 | Events lost prior to central transfer | Durable collector, separated rights, and backfill | Still depends on collector capacity, availability, and governance |
+| R-EX-03 | Exception used past expiry or outside scope | Check group, data, expiry at access points | Must test background jobs, links, and status sync |
+| R-EX-04 | Repeated renewals turn into permanent state | Remediation milestones, time limit, and fresh decision | Pressure to keep feature alive if fix slips |
 
-Không dùng các biện pháp còn ở dạng dự kiến để kết luận ngay rằng rủi ro hiện tại thấp. Mỗi điều kiện phải được xác minh trước khi kích hoạt ngoại lệ.
+Do not use planned controls to immediately conclude current risk is low. Each condition must be verified before activating the exception.
 
-## 8. Đặc tả điều kiện ngoại lệ thành yêu cầu đo được
+## 8. Specifying Exception Conditions as Measurable Requirements
 
-Các yêu cầu dưới đây là một bộ minh họa của tình huống trên. Mã yêu cầu, rủi ro, bên thực hiện và người chấp nhận kết quả cần được giữ liên kết.
+Requirements below are an illustrative set for the scenario above. Requirement IDs, risks, implementers, and outcome accepters must remain linked.
 
-### 8.1. EX-C01 — Xác thực và phạm vi người dùng
+### 8.1. EX-C01 — Authentication and User Scope
 
-Chỉ danh tính có hiệu lực trong danh sách thử nghiệm, tối đa 30 người, được truy cập chức năng thuộc ngoại lệ. Truy cập phải dùng cơ chế xác thực đã được phê duyệt cho nền tảng; các điều kiện xác thực bắt buộc của vai trò quản trị vẫn phải được thực thi.
+Only valid identities on the pilot list, at most 30 people, may access the excepted feature. Access must use platform-approved authentication; mandatory auth conditions for admin roles still apply.
 
-- Rủi ro liên quan: R-EX-01, R-EX-03.
-- Kiểm chứng: thử người chưa đăng nhập, người ngoài danh sách, tài khoản đã thu hồi và việc bổ sung vượt giới hạn.
-- Kết quả đạt: không cung cấp chức năng ngoài phạm vi đã duyệt.
-- Bằng chứng: nguồn danh tính, danh sách có phiên bản và kết quả thử.
-- Bên thực hiện: nhóm danh tính và nhóm phát triển cổng truy cập.
+- Related risks: R-EX-01, R-EX-03.
+- Verification: test unauthenticated users, unlisted users, revoked accounts, and adding beyond the cap.
+- Pass criteria: feature not served outside approved scope.
+- Evidence: identity source, versioned allowlist, and test results.
+- Implementers: identity team and access gateway team.
 
-Có tài khoản công ty chưa đủ để thuộc nhóm thử nghiệm.
+Holding a corporate account is insufficient to belong to the pilot group.
 
-### 8.2. EX-C02 — Phân quyền và giới hạn dữ liệu
+### 8.2. EX-C02 — Authorization and Data Limits
 
-Chức năng chỉ được xử lý PILOT-OPS. Vai trò xem, sửa và quản trị phải tách theo chính sách đã xác nhận. Xuất hàng loạt và chia sẻ ẩn danh không được bật trong phạm vi này.
+The feature may process only PILOT-OPS. Viewer, editor, and admin roles must separate per confirmed policy. Bulk export and anonymous sharing must not be enabled in this scope.
 
-- Rủi ro liên quan: R-EX-01, R-EX-03.
-- Kiểm chứng: gọi API bằng mã tập dữ liệu khác, dùng người chỉ có quyền xem để sửa, gọi thẳng đường xuất và mở liên kết từ phiên không có quyền.
-- Kết quả đạt: thao tác ngoài dữ liệu hoặc hành động được phép bị từ chối.
-- Bằng chứng: ma trận quyền, cấu hình và kết quả trên giao diện, API, tác vụ nền, đường tải.
-- Bên thực hiện: nhóm ứng dụng và lưu trữ.
+- Related risks: R-EX-01, R-EX-03.
+- Verification: call API with another dataset ID, use read-only role to edit, call export path directly, and open links from unauthorized sessions.
+- Pass criteria: operations outside permitted data or actions are denied.
+- Evidence: permission matrix, configs, and results across UI, API, background jobs, and download paths.
+- Implementers: application and storage teams.
 
-Giới hạn dữ liệu phải được thực thi phía máy chủ, không chỉ bằng việc ẩn lựa chọn trên giao diện.
+Data limits must be enforced server-side, not merely by hiding options in the UI.
 
-### 8.3. EX-C03 — Thu nhận và bảo vệ audit trung gian
+### 8.3. EX-C03 — Intermediate Audit Capture and Protection
 
-Sự kiện trong phạm vi phải được bộ thu trung gian ghi nhận bền vững trong tối đa 1 phút từ lúc phát sinh. Danh tính ứng dụng không được sửa hoặc xóa sự kiện đã ghi nhận.
+In-scope events must be durably recorded by the intermediate collector within at most 1 minute of occurrence. Application identities must not edit or delete recorded events.
 
-Bộ thu phải có khả năng giữ và gửi bù dữ liệu của ít nhất 7 ngày ở mức tải cực đại đã được phê duyệt cho thử nghiệm. Mức tải, kích thước sự kiện và giả định dung lượng phải được ghi trong kế hoạch kiểm chứng.
+The collector must retain and backfill at least 7 days of data at the approved peak pilot load. Load level, event size, and capacity assumptions must be recorded in the verification plan.
 
-- Rủi ro liên quan: R-EX-02.
-- Kiểm chứng: phát sự kiện tổng hợp ở mức tải đã xác định, đo thời gian ghi nhận, thử sửa hoặc xóa bằng danh tính ứng dụng.
-- Kết quả đạt: trong giới hạn thời gian, dữ liệu còn sau khởi động lại và thao tác trái quyền bị từ chối.
-- Bằng chứng: chính sách, kết quả đo, thử lưu bền vững và dung lượng.
-- Bên thực hiện: nhóm nền tảng audit.
+- Related risk: R-EX-02.
+- Verification: emit synthetic events at defined load, measure capture latency, attempt edits or deletes using app identity.
+- Pass criteria: within time limit, data survives restarts, and unauthorized operations are denied.
+- Evidence: policies, measurements, durability tests, and capacity checks.
+- Implementer: audit platform team.
 
-Sự kiện phải đủ danh tính tham chiếu, hành động, tài nguyên, thời điểm, kết quả và mã tương quan. Không ghi token, mật khẩu hoặc nội dung báo cáo vượt nhu cầu điều tra.
+Events must include identity reference, action, resource, timestamp, outcome, and correlation ID. Do not log tokens, passwords, or report contents beyond investigation needs.
 
-### 8.4. EX-C04 — Chuyển audit và giám sát
+### 8.4. EX-C04 — Audit Forwarding and Monitoring
 
-Sự kiện phải tới kho trung tâm trong tối đa 15 phút từ lúc phát sinh trong điều kiện vận hành được duyệt. Thời gian được đo theo cùng một cách ở nguồn và đích, với giả định đồng bộ thời gian được kiểm tra.
+Events must reach the central store within at most 15 minutes of occurrence under approved operating conditions. Time is measured identically at source and destination, with clock sync assumptions checked.
 
-Kênh giám sát tình trạng bộ thu phải gửi tín hiệu ít nhất mỗi phút; mất tín hiệu phải tạo cảnh báo trong tối đa 3 phút từ lần tín hiệu dự kiến đầu tiên bị thiếu. Kênh này phải được kiểm tra khi bộ chuyển đổi theo lô không hoạt động.
+The collector health monitor must emit signals at least every minute; missing signals must alert within at most 3 minutes of the first missed heartbeat. This channel must be tested while the batch adapter is down.
 
-- Rủi ro liên quan: R-EX-01, R-EX-02.
-- Kiểm chứng: đo chuỗi sự kiện ở tải đã định; ngừng bộ chuyển đổi và thử mất tín hiệu bộ thu.
-- Kết quả đạt: đáp ứng giới hạn chuyển trong điều kiện bình thường; lỗi được nhận biết qua kênh giám sát.
-- Bằng chứng: mốc sự kiện, kết quả đo và bản ghi cảnh báo.
-- Bên thực hiện: nhóm audit và vận hành.
+- Related risks: R-EX-01, R-EX-02.
+- Verification: measure event sequence under defined load; stop adapter and simulate missing collector heartbeats.
+- Pass criteria: meets transfer limits under normal conditions; failures recognized via health channel.
+- Evidence: event timestamps, measurements, and alert records.
+- Implementers: audit and operations teams.
 
-Giám sát tình trạng không thay thế phân tích nội dung audit tại trung tâm. Phần chậm phân tích vẫn thuộc rủi ro còn lại.
+Health monitoring does not replace central audit content analysis. Delayed analysis remains in residual risk.
 
-### 8.5. EX-C05 — Thực thi thời hạn và thu hồi ngoại lệ
+### 8.5. EX-C05 — Enforcing Expiration and Revoking Exceptions
 
-Mốc bắt đầu và kết thúc phải được lưu bằng thời gian có múi giờ rõ ràng. Ngoại lệ chỉ hoạt động khi quyết định còn hiệu lực và mọi điều kiện kích hoạt đã được xác nhận.
+Start and end timestamps must be stored with explicit timezones. The exception operates only while the decision is valid and all activation conditions are confirmed.
 
-Khi hết hạn hoặc nguồn trạng thái có thẩm quyền ghi nhận thu hồi, hệ thống phải ngừng nhận thao tác mới thuộc phạm vi ngoại lệ trong tối đa 60 giây. Tác vụ đang chạy phải tuân theo phương án chuyển tiếp đã được thử; không cung cấp kết quả ngoài quyền hoặc xóa dữ liệu để thực hiện việc hết hạn.
+When expired or when the authoritative status source records revocation, the system must stop accepting new in-scope operations within at most 60 seconds. In-flight jobs must follow tested transition handling; neither serve out-of-scope results nor delete data just to enforce expiry.
 
-- Rủi ro liên quan: R-EX-03.
-- Kiểm chứng: thử trước và sau mốc hết hạn, thu hồi khi đang hoạt động, dùng phiên cũ và yêu cầu qua tác vụ nền.
-- Kết quả đạt: mọi điểm thực thi đạt giới hạn, dữ liệu và audit được bảo toàn theo phương án.
-- Bằng chứng: mốc trạng thái, kết quả đầu cuối và bản ghi xử lý tác vụ.
-- Bên thực hiện: nhóm ứng dụng và quản lý cấu hình.
+- Related risk: R-EX-03.
+- Verification: test before and after expiry, revoke while active, use old sessions, and test background job requests.
+- Pass criteria: all enforcement points meet limits; data and audits stay preserved per plan.
+- Evidence: status timestamps, end-to-end results, and job handling logs.
+- Implementers: application and configuration management teams.
 
-Độ trễ được đo từ nguồn trạng thái tới điểm thực thi. Thời hạn cache riêng lẻ không tự chứng minh giới hạn đầu cuối đã đạt.
+Latency is measured from status source to enforcement points. Standalone cache TTLs do not prove end-to-end limits are met.
 
-### 8.6. EX-C06 — Xử lý khi điều kiện bị vi phạm
+### 8.6. EX-C06 — Handling Condition Breaches
 
-Trong tình huống này, vi phạm giới hạn 15 phút, mất khả năng lưu bền vững hoặc mở rộng quyền ngoài phạm vi phải đưa ngoại lệ sang trạng thái không cho phép tiếp tục thao tác mới. Quy tắc phát hiện phải xác định nguồn đo, chu kỳ kiểm tra và mốc ghi nhận vi phạm.
+In this scenario, breaching the 15-minute limit, losing durable storage capability, or expanding rights out of scope must move the exception into a state refusing new operations. Detection rules must specify measurement source, check cadence, and breach recording point.
 
-Từ lúc nguồn có thẩm quyền xác nhận vi phạm, giới hạn thực thi 60 giây của EX-C05 được áp dụng. Nhóm vận hành phải có hướng dẫn xác minh, bảo toàn bằng chứng và thông báo tới người chịu trách nhiệm theo quy trình dự án.
+From when an authoritative source confirms a breach, EX-C05's 60-second enforcement limit applies. Operations must hold runbooks to verify, preserve evidence, and notify owners per project workflow.
 
-- Rủi ro liên quan: R-EX-01, R-EX-02, R-EX-03.
-- Kiểm chứng: tạo tín hiệu vi phạm tổng hợp, kiểm tra chuyển trạng thái và việc ngừng nhận thao tác mới.
-- Kết quả đạt: không chỉ gửi cảnh báo mà còn thực thi quyết định đúng phạm vi.
-- Bằng chứng: tín hiệu, mốc xác nhận, sự kiện trạng thái và kết quả truy cập.
-- Bên thực hiện: vận hành cùng nhóm ứng dụng.
+- Related risks: R-EX-01, R-EX-02, R-EX-03.
+- Verification: generate synthetic breach signals, check state transition and stopping new operations.
+- Pass criteria: not just sending alerts, also enforcing decisions properly within scope.
+- Evidence: signals, confirmation timestamps, state events, and access outcomes.
+- Implementers: operations alongside application team.
 
-Khoảng từ khi lỗi phát sinh đến khi được xác nhận vẫn cần được đánh giá. Không mô tả giới hạn 60 giây như thời gian phát hiện mọi lỗi.
+The gap between fault occurrence and confirmation still needs assessment. Do not portray the 60-second limit as the detection time for all faults.
 
-### 8.7. EX-C07 — Phục hồi và gửi bù audit
+### 8.7. EX-C07 — Audit Recovery and Backfill
 
-Khi bộ chuyển đổi hoạt động trở lại, hệ thống phải gửi bù được các sự kiện đã ghi nhận trong bộ thu, đối chiếu theo mã sự kiện hoặc cơ chế tương đương để nhận biết thiếu và trùng.
+When the adapter recovers, the system must backfill events stored in the collector, reconciling by event ID or equivalent to detect gaps and duplicates.
 
-Trước khi cho phép ngoại lệ hoạt động lại, phải xác nhận nguồn audit, hàng đợi và quyền còn đúng. Việc phục hồi không được tự mở lại một ngoại lệ đã hết hạn hoặc bị thu hồi.
+Before re-enabling the exception, confirm audit sources, queues, and permissions remain right. Recovery must not auto-reopen an expired or revoked exception.
 
-- Rủi ro liên quan: R-EX-02, R-EX-03.
-- Kiểm chứng: tạo tập sự kiện tổng hợp có số lượng và mã biết trước, dừng chuyển tiếp, khởi động lại rồi đối chiếu.
-- Kết quả đạt: không mất sự kiện trong phạm vi đã thử; sự kiện trùng được xử lý theo chính sách và thời hạn ngoại lệ vẫn được tôn trọng.
-- Bằng chứng: bảng đối chiếu, mốc thời gian và kết quả thử trạng thái.
-- Bên thực hiện: nhóm nền tảng audit.
+- Related risks: R-EX-02, R-EX-03.
+- Verification: generate synthetic event set with known count and IDs, halt forwarding, restart, then reconcile.
+- Pass criteria: zero lost events in tested scope; duplicates handled per policy and exception expiry respected.
+- Evidence: reconciliation table, timestamps, and state test results.
+- Implementer: audit platform team.
 
-Nếu cần mục tiêu phục hồi hoặc gửi bù theo thời gian, phải đặt thêm ngưỡng dựa trên dung lượng và năng lực xử lý. Không suy ra thời gian gửi bù từ giới hạn 15 phút trong trạng thái bình thường.
+If time targets for recovery or backfill are needed, set added thresholds from capacity and throughput. Never infer backfill time from the 15-minute steady-state limit.
 
-### 8.8. EX-C08 — Khắc phục và đóng
+### 8.8. EX-C08 — Remediation and Closure
 
-Nhóm tích hợp phải sửa cơ chế chuyển audit để đạt SEC-AUD-BASE. Ngoại lệ chỉ được đóng với lý do đã khắc phục sau khi kiểm chứng sự kiện tới kho trung tâm trong tối đa 2 phút trên phạm vi chức năng và tải đã xác định.
+The integration team must fix audit forwarding to meet SEC-AUD-BASE. The exception closes as remediated only after verifying events reach center within at most 2 minutes across defined feature scope and load.
 
-- Rủi ro liên quan: R-EX-04.
-- Kiểm chứng: thử luồng thành công, bị từ chối, khởi động lại và tải đã duyệt; đối chiếu toàn bộ đường sự kiện liên quan.
-- Kết quả đạt: yêu cầu gốc đạt, không phát sinh đường bỏ qua hoặc mất sự kiện.
-- Bằng chứng: phiên bản sửa, cấu hình đang chạy, kết quả đo và quyết định đóng.
-- Bên thực hiện: nhóm tích hợp; bên xác nhận theo phân công đánh giá của dự án.
+- Related risk: R-EX-04.
+- Verification: test allowed, denied, restart, and approved load flows; reconcile entire event path.
+- Pass criteria: original requirement met, introducing no bypass paths or lost events.
+- Evidence: fixed version, running configs, measurements, and closure decision.
+- Implementers: integration team; verified per project review assignments.
 
-Hoàn thành công việc lập trình hoặc hết 14 ngày chưa đủ để đánh dấu đã khắc phục.
+Finishing coding or waiting out 14 days is insufficient to mark remediated.
 
-## 9. Quyết định và bằng chứng trong ví dụ
+## 9. Decisions and Evidence in the Example
 
-### 9.1. Bộ bằng chứng giả định
+### 9.1. Hypothetical Evidence Set
 
-Các mã và kết quả sau chỉ dùng cho minh họa học tập, không phải kết quả kiểm thử thực tế của một hệ thống.
+IDs and results below serve solely for educational illustration, not real test results of a system.
 
-| Mã | Kết quả giả định | Giá trị đối với quyết định |
+| ID | Hypothetical Result | Decision Value |
 | --- | --- | --- |
-| E-01 | Người ngoài nhóm và truy cập sai dữ liệu bị từ chối ở các đường đã thử | Hỗ trợ EX-C01 và EX-C02 trong phạm vi đó |
-| E-02 | Bộ thu ghi nhận trong 40 giây, sự kiện còn sau khởi động lại, ứng dụng không sửa hoặc xóa được | Hỗ trợ các điều kiện đã thử của EX-C03 |
-| E-03 | Độ trễ tới trung tâm lớn nhất trong chuỗi thử là 13 phút | Chưa đạt yêu cầu gốc 2 phút; nằm trong giới hạn ngoại lệ 15 phút của phép thử |
-| E-04 | Mất tín hiệu tạo cảnh báo sau 2 phút; kênh giám sát vẫn hoạt động khi bộ chuyển đổi dừng | Hỗ trợ điều kiện giám sát đã thử |
-| E-05 | Hết hạn và thu hồi ngừng thao tác mới tại các điểm thử trong 45 giây | Hỗ trợ EX-C05 trong phạm vi đã kiểm tra |
-| E-06 | Gửi bù đủ tập sự kiện thử, nhận biết được trùng; ngoại lệ hết hạn không tự hoạt động lại | Hỗ trợ EX-C07 |
+| E-01 | Out-of-group users and wrong-dataset access denied on tested paths | Supports EX-C01 and EX-C02 within that scope |
+| E-02 | Collector captures within 40 seconds, events survive restart, app cannot edit or delete | Supports tested conditions of EX-C03 |
+| E-03 | Max latency to center in test run was 13 minutes | Fails original 2-minute requirement; sits within 15-minute test exception limit |
+| E-04 | Missing heartbeat alerts after 2 minutes; monitor stays up when adapter stops | Supports tested monitoring conditions |
+| E-05 | Expiry and revocation stop new operations at tested points within 45 seconds | Supports EX-C05 within inspected scope |
+| E-06 | Full synthetic event set backfilled, duplicates detected; expired exception stays closed | Supports EX-C07 |
 
-Không kết luận mọi tải, mọi lỗi đều đạt từ một chuỗi thử. Kế hoạch kiểm chứng phải xác định mức tải và điều kiện đủ đại diện cho phạm vi được duyệt.
+Do not conclude all loads and failures pass from one test run. Verification plans must define loads and conditions representative of approved scope.
 
-### 9.2. Nội dung quyết định mẫu
+### 9.2. Sample Decision Content
 
-Một quyết định minh họa có thể ghi:
+An illustrative decision may read:
 
 ```text
-Mã ngoại lệ: EX-AUDIT-PILOT-01
-Yêu cầu gốc: SEC-AUD-BASE, độ trễ audit không quá 2 phút.
-Sai lệch được duyệt: Không quá 15 phút cho sự kiện báo cáo thử nghiệm.
-Phạm vi: Chức năng pilot, tập PILOT-OPS, nhóm tối đa 30 người.
-Thời hạn: 14 ngày từ mốc kích hoạt có thời gian và múi giờ cụ thể.
-Điều kiện kích hoạt: Các yêu cầu EX-C01 đến EX-C07 được xác minh,
-kể cả hành vi khi vi phạm điều kiện.
-Rủi ro còn lại: Trung tâm có thể quan sát muộn; còn phụ thuộc
-bộ thu, giám sát và khoảng thời gian phát hiện vi phạm.
-Khắc phục: Nhóm tích hợp hoàn thành và xác minh EX-C08 trước hạn.
-Người quyết định: Các vai trò có thẩm quyền đã nêu trong tình huống.
-Hết hiệu lực: Theo EX-C05 và phương án chuyển tiếp đã thử.
+Exception ID: EX-AUDIT-PILOT-01
+Original requirement: SEC-AUD-BASE, audit latency at most 2 minutes.
+Approved deviation: At most 15 minutes for pilot reporting events.
+Scope: Pilot feature, PILOT-OPS dataset, group of at most 30 people.
+Duration: 14 days from activation timestamp with explicit date and timezone.
+Activation conditions: Requirements EX-C01 through EX-C07 verified,
+including behavior upon condition breaches.
+Residual risk: Central store may observe late; depends on
+collector, monitoring, and breach detection window.
+Remediation: Integration team completes and verifies EX-C08 before expiry.
+Decision-makers: Authorized roles stated in the scenario.
+Expiration: Per EX-C05 and tested transition plan.
 ```
 
-Hồ sơ thực tế phải có người quyết định cụ thể, thời điểm, phiên bản bằng chứng và nguồn xác định thẩm quyền. Một mẫu chưa được điền và ký nhận không phải quyết định đã có hiệu lực.
+Real records require named decision-makers, timestamps, evidence versions, and authority references. An unfilled, unsigned template is not an active decision.
 
-Kết quả E-03 vẫn là **chưa đạt SEC-AUD-BASE**. Trạng thái quản trị có thể ghi nhận “có ngoại lệ đang có hiệu lực” bên cạnh, thay vì đổi kết quả kiểm thử thành đạt.
+Result E-03 remains **failed SEC-AUD-BASE**. Governance status can record "active exception in effect" alongside it instead of flipping the test result to pass.
 
-Bộ bằng chứng còn phải đủ cho điều kiện xử lý vi phạm và phạm vi dung lượng trước khi kích hoạt. Không chỉ dựa vào vài kết quả thuận lợi trong bảng để bỏ qua điều kiện chưa được xác minh.
+The evidence set must also cover breach handling and capacity scope before activation. Never rely on a few favorable rows in the table to skip unverified conditions.
 
-## 10. Quản lý vòng đời ngoại lệ
+## 10. Managing the Exception Lifecycle
 
-### 10.1. Các trạng thái cần phân biệt
+### 10.1. Statuses to Distinguish
 
-Tên trạng thái có thể khác theo tổ chức. Một mô hình minh họa:
+Status names may vary by organization. One illustrative model:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Nháp | Hồ sơ chưa được gửi, chưa tạo quyền sai lệch |
-| Đang đánh giá | Đang xác minh phạm vi, rủi ro, biện pháp và thẩm quyền |
-| Bị từ chối | Không được phép áp dụng theo đề xuất |
-| Được duyệt, chờ điều kiện | Có quyết định nhưng chưa đủ bằng chứng để kích hoạt |
-| Đang có hiệu lực | Trong thời hạn và các điều kiện kích hoạt còn đúng |
-| Bị thu hồi | Quyết định cho phép đã bị rút lại trước hạn |
-| Hết hạn | Khoảng thời gian cho phép đã kết thúc |
-| Chờ xác minh khắc phục | Đã có thay đổi, cần kiểm tra yêu cầu gốc |
-| Đã đóng do khắc phục | Đã xác nhận yêu cầu gốc được đáp ứng trong phạm vi |
-| Đã đóng do ngừng phạm vi | Chức năng hoặc tài sản không còn trong phạm vi, có bằng chứng xử lý phần còn lại |
+| Draft | Record not yet submitted; grants no deviation rights |
+| Under review | Verifying scope, risks, controls, and authority |
+| Rejected | Not permitted to operate as proposed |
+| Approved, pending conditions | Decision exists, but evidence insufficient to activate |
+| Active | Within duration and activation conditions remain met |
+| Revoked | Permission withdrawn prior to expiration |
+| Expired | Permitted duration has ended |
+| Pending remediation verification | Fix applied; original requirement needs verification |
+| Closed — remediated | Original requirement confirmed met in scope |
+| Closed — scope retired | Feature or asset out of scope, with evidence handling remainder |
 
-Trạng thái hồ sơ và trạng thái kỹ thuật cần được đối chiếu. Nếu hồ sơ hết hạn nhưng hệ thống vẫn cho phép sai lệch, đó là vấn đề cần xử lý, không phải lý do đổi hồ sơ thành đang có hiệu lực.
+Record status and technical state must match. If a record expired yet the system still allows deviation, that is an issue to fix—not a reason to flip the record back to active.
 
-### 10.2. Kích hoạt
+### 10.2. Activation
 
-Trước khi kích hoạt cần kiểm tra:
+Prior to activation, verify:
 
-- Quyết định hợp lệ cho đúng phạm vi và thời điểm.
-- Các điều kiện kỹ thuật đã triển khai.
-- Các phép thử bắt buộc có kết quả và giới hạn rõ ràng.
-- Người theo dõi, tiếp nhận cảnh báo và khắc phục đã được phân công.
-- Cơ chế hết hạn và thu hồi đã được thử.
-- Kế hoạch chuyển tiếp không làm mất dữ liệu hoặc mở quyền ngoài phạm vi.
+- Valid decision for exact scope and timeframe.
+- Technical conditions deployed.
+- Mandatory tests have clear results and limits.
+- Monitoring, alert-handling, and remediation owners assigned.
+- Expiry and revocation mechanisms tested.
+- Transition plan neither loses data nor opens out-of-scope permissions.
 
-Một quyết định “được duyệt nếu hoàn tất các điều kiện” chưa cho phép vận hành trước khi hoàn tất.
+An "approved if conditions are completed" decision does not allow operating before completion.
 
-### 10.3. Rà soát khi đang có hiệu lực
+### 10.3. Reviews While Active
 
-Ngoài lịch định kỳ, cần rà soát ngay khi:
+Beyond periodic schedules, review immediately when:
 
-- Thêm dữ liệu hoặc nhóm người dùng.
-- Tăng quyền, thêm chức năng tải hoặc xuất.
-- Có thay đổi cấu hình, nhà cung cấp, tích hợp hoặc miền quản trị.
-- Biện pháp bù đắp hỏng hoặc không còn quan sát được.
-- Có sự cố hoặc bằng chứng cho thấy tác động lớn hơn dự kiến.
-- Kế hoạch khắc phục chậm đến mức không thể hoàn thành đúng hạn.
+- Adding data or user groups.
+- Expanding permissions, downloads, or exports.
+- Changing configs, vendors, integrations, or admin domains.
+- Compensating controls break or lose observability.
+- Incidents or evidence show larger impact than expected.
+- Remediation slips beyond meeting the deadline.
 
-Phạm vi được duyệt không tự mở rộng theo sản phẩm. Một ngoại lệ cho 30 người và một tập dữ liệu không áp dụng cho mọi người dùng của nền tảng.
+Approved scope does not auto-expand with the product. An exception for 30 people and one dataset does not apply to every platform user.
 
-### 10.4. Gia hạn là một quyết định mới có liên kết
+### 10.4. Renewals Are New Linked Decisions
 
-Gia hạn cần đánh giá lại:
+Renewals require re-evaluating:
 
-- Vì sao chưa khắc phục.
-- Trạng thái kiểm soát và bằng chứng còn đại diện không.
-- Trong thời gian qua có sự cố, vi phạm hoặc thay đổi nào.
-- Phạm vi và hậu quả có tăng không.
-- Phương án thay thế có khả thi hơn chưa.
-- Thời hạn mới và kế hoạch hoàn thành có đáng tin cậy không.
+- Why remediation was not finished.
+- Control status and whether evidence stays representative.
+- Any incidents, breaches, or changes in the interim.
+- Whether scope or consequences grew.
+- Whether compliant alternatives are now feasible.
+- Whether the new deadline and completion plan are credible.
 
-Không gia hạn tự động chỉ vì không có sự cố được báo cáo. Không có báo cáo có thể phản ánh ít sự kiện, nhưng cũng có thể phản ánh khả năng quan sát kém.
+Never auto-renew just because zero incidents were reported. Zero reports may reflect few events, or they may reflect poor visibility.
 
-Yêu cầu gia hạn chưa được duyệt không kéo dài hiệu lực cũ. Nếu có khoảng trống giữa hai quyết định, hệ thống phải xử lý theo phương án hết hiệu lực.
+An unapproved renewal request does not extend old validity. If a gap falls between decisions, the system must execute expiry handling.
 
-### 10.5. Thu hồi và hết hạn
+### 10.5. Revocation and Expiration
 
-Cần tách:
+Separate:
 
-- **Hết hạn:** tới mốc kết thúc đã định.
-- **Thu hồi:** chấm dứt trước mốc vì quyết định hoặc điều kiện thay đổi.
-- **Khắc phục:** yêu cầu gốc đã được đáp ứng.
-- **Đóng hồ sơ:** kết thúc quản lý ngoại lệ theo lý do và bằng chứng.
+- **Expiration:** reaching the defined end timestamp.
+- **Revocation:** terminating early due to a decision or changed conditions.
+- **Remediation:** original requirement is met.
+- **Record closure:** ending exception management with reason and evidence.
 
-Khi hết hạn mà chưa khắc phục, cần thực thi phương án giới hạn hoặc chuyển tiếp đã duyệt, theo dõi phần còn thiếu và chuyển quyết định lên người có thẩm quyền. Không tự coi đã hết rủi ro.
+When expired without remediation, execute approved limiting or transition plans, track remaining gaps, and escalate to authority. Never assume risk vanished.
 
-Không đặt hành vi mặc định “xóa toàn bộ dữ liệu khi hết hạn”. Việc giới hạn chức năng, xử lý tác vụ và giữ bằng chứng phải được thiết kế phù hợp với nghiệp vụ.
+Do not set a default "delete all data upon expiry." Feature restriction, job handling, and evidence preservation must fit business needs.
 
-### 10.6. Đóng ngoại lệ
+### 10.6. Closing Exceptions
 
-Một ngoại lệ được đóng do khắc phục cần có:
+Closing an exception as remediated requires:
 
-1. Phiên bản thay đổi và cấu hình đang chạy.
-2. Kết quả kiểm chứng yêu cầu gốc trên phạm vi liên quan.
-3. Xác nhận không tạo đường bỏ qua hoặc tác dụng phụ quan trọng.
-4. Quyết định đóng của vai trò được phân công.
-5. Xử lý các quyền hoặc cấu hình tạm thời.
-6. Kế hoạch giữ hoặc loại bỏ dữ liệu và bằng chứng theo chính sách.
+1. Change version and running configuration.
+2. Original requirement verification results in relevant scope.
+3. Confirmation no bypass paths or major side effects were created.
+4. Closure decision by assigned role.
+5. Cleanup of temporary permissions or configs.
+6. Plan to retain or dispose of data and evidence per policy.
 
-Nếu chức năng bị ngừng, cần kiểm tra cả liên kết, tác vụ nền, bản xuất, quyền và tài nguyên còn sót. Dừng giao diện chưa đủ để kết luận toàn bộ phạm vi đã kết thúc.
+If a feature is retired, inspect leftover links, background jobs, exports, permissions, and resources. Shutting down UI alone does not mean full scope ended.
 
-## 11. Ngoại lệ trong tình huống khẩn cấp
+## 11. Exceptions in Emergency Situations
 
-Sự cố có thể cần đường quyết định nhanh, chẳng hạn một kiểm soát gặp lỗi làm gián đoạn chức năng thiết yếu. Quy trình khẩn cấp nên được xác định trước:
+Incidents may demand fast decisions—for example, a broken control disrupting essential functions. Emergency processes should be pre-defined:
 
-- Ai có quyền kích hoạt.
-- Những loại sai lệch nào được phép.
-- Thời gian tối đa và phạm vi quyền.
-- Cách ghi nhận quyết định khi công cụ quản lý chính không hoạt động.
-- Cách thông báo, theo dõi và thu hồi.
-- Khi nào phải rà soát sau sự kiện.
+- Who holds trigger authority.
+- Which deviation types are permitted.
+- Maximum duration and permission scope.
+- How decisions are recorded if main management tools are down.
+- How notifications, tracking, and revocation work.
+- When post-event review is mandatory.
 
-“Khẩn cấp” không tạo quyền miễn mọi kiểm soát. Nếu quy trình đã cho phép quyết định nhanh bởi một vai trò trực sự cố, phải ghi nhận ai sử dụng thẩm quyền đó và vì sao.
+"Emergency" does not grant blanket waiver of all controls. If processes allow fast decisions by an incident commander, record who used that authority and why.
 
-Việc xem xét sau sự kiện giúp học hỏi và xác nhận xử lý, nhưng không tự biến hành động trước đó không được phép thành đã được phê duyệt từ đầu. Trạng thái quyết định và dòng thời gian cần giữ đúng sự thật.
+Post-event review supports learning and confirming handling, yet does not retroactively turn unauthorized prior actions into pre-approved ones. Decision status and timelines must stay truthful.
 
-Tài khoản khẩn cấp, quyền tạm thời hoặc đường truy cập phục hồi phải có kiểm soát riêng. Không để ngoại lệ khẩn cấp tồn tại lâu dài vì không ai nhớ thu hồi.
+Break-glass accounts, temporary privileges, or recovery access paths require dedicated controls. Never let emergency exceptions linger indefinitely because nobody remembers to revoke them.
 
-## 12. Truy vết ngoại lệ với yêu cầu, rủi ro và bằng chứng
+## 12. Tracing Exceptions to Requirements, Risks, and Evidence
 
-| Nội dung | Liên kết trong ví dụ | Câu hỏi cần trả lời |
+| Item | Link in Example | Questions to Answer |
 | --- | --- | --- |
-| Yêu cầu gốc | SEC-AUD-BASE | Tiêu chí nào chưa đạt? |
-| Sai lệch | 2 phút thành giới hạn tạm thời 15 phút | Phần nào được phép khác, trong thời gian nào? |
-| Rủi ro | R-EX-01 đến R-EX-04 | Những hậu quả nào vẫn có thể xảy ra? |
-| Biện pháp bù đắp | EX-C01 đến EX-C07 | Điều kiện nào phải triển khai và kiểm chứng? |
-| Bằng chứng | Kết quả thử, cấu hình và phạm vi tải | Có đủ và còn đại diện không? |
-| Quyết định | EX-AUDIT-PILOT-01 | Ai cho phép, theo thẩm quyền nào? |
-| Khắc phục | EX-C08 | Khi nào và bằng cách nào trở lại yêu cầu gốc? |
-| Kết thúc | Kết quả 2 phút và quyết định đóng | Đã đạt hay chỉ hết thời gian cho phép? |
+| Original requirement | SEC-AUD-BASE | Which criterion is unmet? |
+| Deviation | 2 minutes to temporary 15-minute limit | Which part may differ, and for how long? |
+| Risks | R-EX-01 through R-EX-04 | Which consequences can still occur? |
+| Compensating controls | EX-C01 through EX-C07 | Which conditions must deploy and pass verification? |
+| Evidence | Test results, configs, and load scope | Sufficient and still representative? |
+| Decision | EX-AUDIT-PILOT-01 | Who permitted it, under what authority? |
+| Remediation | EX-C08 | When and how does it return to baseline? |
+| Closure | 2-minute result and closure decision | Truly compliant or merely timed out? |
 
-Mức đảm bảo phản ánh độ tin cậy vào kết luận dựa trên bằng chứng. Được cấp ngoại lệ không nâng mức đảm bảo kỹ thuật của một yêu cầu chưa đạt.
+Assurance reflects evidence-based confidence in conclusions. Receiving an exception does not raise technical assurance of an unmet requirement.
 
-Bằng chứng về biện pháp bù đắp có thể làm quyết định có cơ sở hơn, nhưng không được trình bày như bằng chứng rằng yêu cầu gốc đã đáp ứng nếu thực tế chưa đáp ứng.
+Compensating-control evidence can better substantiate the decision, yet must never be presented as proof that the original requirement passes if it actually fails.
 
-## 13. Theo dõi hiệu quả của quy trình ngoại lệ
+## 13. Monitoring Exception Process Effectiveness
 
-Các chỉ báo có thể hữu ích:
+Useful indicators include:
 
-| Chỉ báo | Điều có thể cần xem xét |
+| Indicator | What May Need Attention |
 | --- | --- |
-| Ngoại lệ đang có hiệu lực theo mức hậu quả | Phạm vi rủi ro đang được cho phép |
-| Ngoại lệ hết hạn nhưng kỹ thuật chưa giới hạn | Sai lệch giữa quyết định và vận hành |
-| Số lần và tổng thời gian gia hạn | Khả năng ngoại lệ tạm thời đã thành trạng thái lâu dài |
-| Biện pháp bù đắp bị hỏng hoặc chưa có bằng chứng | Cơ sở quyết định đang suy yếu |
-| Ngoại lệ dùng chung một kiểm soát | Rủi ro tập trung và phụ thuộc chung |
-| Thời gian khắc phục so với kế hoạch | Tính khả thi của đường kết thúc |
-| Ngoại lệ đóng nhưng còn quyền tạm | Khoảng trống thu hồi và dọn cấu hình |
+| Active exceptions by consequence level | Scope of risk currently permitted |
+| Expired exceptions not technically restricted | Drift between governance decisions and runtime |
+| Renewal counts and total duration | Whether temporary exceptions became permanent state |
+| Broken or unverified compensating controls | Eroding basis of active decisions |
+| Exceptions sharing one control | Risk concentration and shared dependencies |
+| Remediation progress versus plan | Credibility of exit paths |
+| Closed exceptions retaining temp rights | Gaps in revocation and config cleanup |
 
-Không dùng mục tiêu “giảm số lượng ngoại lệ” để khuyến khích không ghi nhận sai lệch. Số hồ sơ ít không tự chứng minh hệ thống an toàn hơn.
+Do not set targets like "reduce exception count" in ways that discourage recording deviations. Fewer records do not prove the system is safer.
 
-Không coi một tỷ lệ phê duyệt cao hoặc thấp là bằng chứng chất lượng. Cần xem quyết định có đúng thẩm quyền, đủ căn cứ và được thực thi không.
+Nor treat high or low approval rates as quality proof. Inspect whether decisions hold proper authority, rationale, and runtime enforcement.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Ngoại lệ không chỉ rõ yêu cầu | Không biết điều gì đang được miễn hoặc giới hạn | Gắn mã, phiên bản và tiêu chí sai lệch |
-| “Đã gửi xin” được hiểu là “đã được phép” | Hoạt động trước khi có quyết định | Tách trạng thái đánh giá, duyệt và kích hoạt |
-| Đổi kết quả kiểm thử thành đạt sau phê duyệt | Mất tính trung thực của bằng chứng | Giữ kết quả chưa đạt, liên kết quyết định ngoại lệ riêng |
-| Dùng kiểm soát dự kiến để giảm mức hiện tại | Đánh giá thấp rủi ro thực tế | Xác minh điều kiện trước khi kích hoạt |
-| Chỉ ghi “tăng giám sát” | Không có phạm vi, người nhận hoặc hành động | Đặc tả chỉ báo, ngưỡng, chu kỳ và trách nhiệm |
-| Ngoại lệ áp dụng cho cả nền tảng | Phạm vi ảnh hưởng vượt lý do ban đầu | Thu hẹp chức năng, dữ liệu, nhóm và môi trường |
-| Chỉ đặt ngày hết hạn trên biểu mẫu | Hệ thống vẫn tiếp tục cho phép sai lệch | Thực thi và kiểm thử hết hạn đầu cuối |
-| Tự động gia hạn vì chưa có sự cố | Ngoại lệ trở thành trạng thái lâu dài | Đánh giá lại bằng chứng, lý do và kế hoạch |
-| Người phê duyệt không chịu trách nhiệm về hậu quả | Quyết định vượt thẩm quyền | Xác định chủ sở hữu và cấp quyết định phù hợp |
-| Ngoại lệ này dựa vào một kiểm soát đang có ngoại lệ khác | Rủi ro kết hợp không được nhận diện | Xem các phụ thuộc và kịch bản chung |
-| Hết hạn được coi là đã khắc phục | Che giấu yêu cầu còn thiếu | Tách hết hiệu lực và đóng do khắc phục |
-| Hồ sơ chứa token hoặc dữ liệu thật không cần thiết | Tạo thêm nơi rò rỉ | Dùng tham chiếu và bằng chứng đã lọc dữ liệu |
+| Exception omits exact requirement | Unclear what is waived or bounded | Attach ID, version, and deviation criteria |
+| "Submitted request" treated as "approved" | Operating before decision exists | Separate review, approval, and activation statuses |
+| Flipping failed tests to pass post-approval | Destroys evidence integrity | Keep failed result; link separate exception decision |
+| Using planned controls to lower current risk | Underestimates real risk | Verify conditions before activation |
+| Writing only "increase monitoring" | Lacks scope, recipients, or actions | Specify metrics, thresholds, cadence, and owners |
+| Exception applied platform-wide | Blast radius exceeds original rationale | Restrict feature, data, group, and environment |
+| Expiry date only on paper form | System keeps permitting deviation | Enforce and test expiry end-to-end |
+| Auto-renewing due to zero incidents | Exceptions become permanent state | Re-evaluate evidence, rationale, and plans |
+| Approver unanswerable for consequences | Decision exceeds authority | Identify proper owners and decision levels |
+| Exception relies on another excepted control | Unrecognized compounded risk | Examine dependencies and combined scenarios |
+| Expiration treated as remediated | Masks missing compliance | Separate expiry from remediated closure |
+| Records hold needless tokens or live data | Creates another leak surface | Use references and scrubbed evidence |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Một ứng dụng có yêu cầu thu hồi quyền trong 5 phút trên mọi đường truy cập. API chính đáp ứng, nhưng tệp tải qua một liên kết cũ vẫn có thể truy cập trong 30 phút. Nhóm muốn cho 20 cộng tác viên sử dụng trong 10 ngày để hoàn thành một đợt thử nghiệm.
+An app requires 5-minute permission revocation across all access paths. The main API complies, yet files downloaded via a legacy link stay accessible for 30 minutes. The team wants 20 contractors to use it for 10 days to finish a pilot.
 
-Hãy thực hiện:
+Tasks:
 
-1. Viết chính xác yêu cầu gốc và sai lệch.
-2. Xác định người có thể bị ảnh hưởng và tài sản cần bảo vệ.
-3. Mô tả kịch bản một người đã bị thu hồi quyền vẫn tải được tệp.
-4. Đề xuất phương án tuân thủ hoặc giảm phạm vi trước khi xin ngoại lệ.
-5. Nếu cơ chế quản trị cho phép xem xét, lập hồ sơ ngoại lệ có điều kiện.
-6. Viết một biện pháp bù đắp đo được, nêu đúng giới hạn của nó.
-7. Viết phép thử hết hạn, thu hồi và tác vụ đang chạy.
-8. Xác định người có thẩm quyền, điều kiện kích hoạt và đường kết thúc.
-9. Nêu bằng chứng để đóng ngoại lệ sau khi sửa đường tải.
+1. Write the exact original requirement and deviation.
+2. Identify potentially affected parties and assets needing protection.
+3. Describe a scenario where a revoked user still downloads files.
+4. Propose compliant or scope-reducing options before requesting an exception.
+5. If governance allows review, draft a conditional exception record.
+6. Write one measurable compensating control, stating its limits accurately.
+7. Write tests for expiration, revocation, and in-flight jobs.
+8. Identify proper authority, activation prerequisites, and exit path.
+9. State closure evidence after fixing the download path.
 
-Một phân tích ngắn có thể bắt đầu:
+A brief analysis might begin:
 
-> Sai lệch nằm ở đường tải tệp, không phải mọi cơ chế xác thực. Trong khoảng liên kết cũ còn được chấp nhận, người đã bị thu hồi quyền có thể tiếp tục nhận dữ liệu. Giới hạn 20 người làm hẹp phạm vi nhưng không làm yêu cầu 5 phút tự đạt. Cần xem xét đổi cách cung cấp tệp hoặc tắt đường cũ; nếu vẫn xin ngoại lệ, phải nêu rủi ro của khoảng 30 phút và kiểm chứng việc giới hạn, hết hạn, khắc phục.
+> The deviation lies in the file download path, not all authentication mechanisms. While legacy links stay accepted, revoked users can keep retrieving data. Limiting to 20 people narrows scope yet does not make the 5-minute requirement pass. Consider changing file delivery or turning off the legacy path; if still requesting an exception, state the 30-minute window risk and verify bounds, expiration, and remediation.
 
-Tự kiểm tra:
+Self-check:
 
-- Hồ sơ đã chỉ rõ phần sai lệch và yêu cầu gốc chưa?
-- Phương án vẫn đáp ứng yêu cầu có được xem xét không?
-- Rủi ro được mô tả bằng sự kiện và hậu quả hay chỉ bằng nhãn?
-- Biện pháp bù đắp đã triển khai hay mới được hứa sẽ làm?
-- Người phê duyệt có thẩm quyền với phạm vi và hậu quả không?
-- Quyết định có thể được thực thi trên API, tác vụ nền và liên kết không?
-- Khi hết hạn hoặc điều kiện hỏng, hệ thống sẽ làm gì?
-- Bằng chứng đóng có chứng minh yêu cầu gốc đạt không?
-- Các quyền và cấu hình tạm thời sẽ được xử lý như thế nào?
+- Did the record specify exact deviation and original requirement?
+- Were compliant options evaluated?
+- Is risk described via events and consequences rather than labels alone?
+- Are compensating controls deployed or merely promised?
+- Does the approver hold authority over scope and consequences?
+- Can the decision be enforced across APIs, background jobs, and links?
+- Upon expiration or broken conditions, what does the system do?
+- Does closure evidence prove the original requirement passes?
+- How will temporary privileges and configs be cleaned up?
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key Takeaways
 
-Security exception là một quyết định cho phép sai lệch có giới hạn, gắn với yêu cầu, phạm vi, rủi ro, điều kiện và thời hạn. Nó không biến một kiểm thử thất bại thành đạt và không thay cho thẩm quyền quản trị.
+A security exception is a decision permitting bounded deviation, tied to requirements, scope, risks, conditions, and duration. It never turns a failed test into a pass and never replaces governance authority.
 
-Một ngoại lệ có cơ sở cần biện pháp bù đắp đã được kiểm chứng, người chịu trách nhiệm theo dõi và cơ chế hết hiệu lực có thể thực thi. Ngoại lệ chỉ được đóng do khắc phục khi có bằng chứng yêu cầu gốc đã được đáp ứng; việc hết hạn, thu hồi hoặc ngừng chức năng cần được ghi nhận đúng lý do.
+A sound exception needs verified compensating controls, accountable monitoring owners, and enforceable expiration mechanisms. Exceptions close as remediated only with evidence meeting the original requirement; expiration, revocation, or feature retirement must be recorded with accurate reasons.

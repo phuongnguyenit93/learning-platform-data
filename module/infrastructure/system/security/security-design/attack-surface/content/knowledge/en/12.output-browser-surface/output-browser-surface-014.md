@@ -1,218 +1,218 @@
 # Browser storage
 
-Browser storage là tập hợp cơ chế mà trình duyệt cung cấp để website lưu dữ liệu ở phía client và sử dụng lại giữa các lần điều hướng, tải trang hoặc phiên làm việc. Các cơ chế phổ biến gồm cookie, localStorage, sessionStorage, IndexedDB, Cache API và các vùng lưu trữ do service worker quản lý. Một số ứng dụng còn dùng File System Access API hoặc Origin Private File System (OPFS) để làm việc với dữ liệu lớn và tệp cục bộ.
+Browser storage is the collection of mechanisms provided by browsers for websites to store data on the client side and reuse it across navigations, page loads, or sessions. Common mechanisms include cookies, localStorage, sessionStorage, IndexedDB, the Cache API, and storage areas managed by service workers. Some applications also use the File System Access API or Origin Private File System (OPFS) to work with large datasets and local files.
 
-Browser storage giúp cải thiện hiệu năng, hỗ trợ làm việc ngoại tuyến và duy trì trạng thái giao diện. Tuy nhiên, dữ liệu được lưu ở phía trình duyệt nằm trong một môi trường mà người dùng, extension, mã JavaScript cùng origin và phần mềm trên thiết bị có thể tác động. Nếu ứng dụng lưu token, thông tin cá nhân hoặc dữ liệu nghiệp vụ mà không xác định rõ mục đích, thời hạn và cách thu hồi, browser storage có thể trở thành đường dẫn làm lộ dữ liệu hoặc chiếm phiên.
+Browser storage improves performance, supports offline work, and preserves UI state. However, data stored in the browser resides in an environment accessible to users, extensions, same-origin JavaScript, and device software. If an application stores tokens, personal details, or business data without clearly defining purpose, lifetime, and revocation, browser storage can become a path for data exposure or session hijacking.
 
-Trong quản lý attack surface, browser storage cần được xem như một phần của luồng dữ liệu và ranh giới tin cậy. Câu hỏi không chỉ là dữ liệu nằm trong API lưu trữ nào, mà còn là script nào có thể đọc, dữ liệu được gửi tự động khi nào, người dùng có thể sửa giá trị ra sao, dữ liệu tồn tại bao lâu và điều gì xảy ra khi logout, đổi tài khoản, thu hồi quyền hoặc dùng chung thiết bị.
+In attack surface management, browser storage must be viewed as part of the data flow and trust boundary. The question is not merely which storage API holds data, but which scripts can read it, when data is transmitted automatically, how users can alter values, how long data persists, and what happens upon logout, account switching, privilege revocation, or shared device usage.
 
-Bài học này hướng dẫn cách kiểm kê browser storage, hiểu phạm vi origin và cookie, lựa chọn nơi lưu dữ liệu phù hợp, bảo vệ token và thông tin nhạy cảm, kiểm soát cache cùng service worker, xử lý vòng đời dữ liệu và kiểm thử trong phạm vi được phê duyệt.
+This lesson explains how to inventory browser storage, understand origin and cookie scopes, choose appropriate data storage locations, protect tokens and sensitive data, control caching and service workers, manage data lifecycles, and test within an approved scope.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cookie, localStorage, sessionStorage, IndexedDB, Cache API và các vùng lưu trữ khác.
-- Giải thích phạm vi truy cập dữ liệu theo origin, site, domain, path và browsing context.
-- Xác định dữ liệu nào có thể được lưu ở browser và dữ liệu nào nên giữ ở server.
-- Đánh giá nguy cơ XSS, CSRF, extension, thiết bị dùng chung và token theft.
-- Chọn cơ chế lưu session, access token, refresh token và dữ liệu giao diện phù hợp.
-- Thiết kế thời hạn, xóa dữ liệu, logout và chuyển đổi tài khoản nhất quán.
-- Bảo vệ dữ liệu trong IndexedDB, Cache API và service worker.
-- Hiểu giới hạn của mã hóa phía client và các biện pháp phòng thủ nhiều lớp.
-- Lập kế hoạch kiểm thử browser storage và theo dõi thay đổi trong attack surface inventory.
+- Distinguish cookies, localStorage, sessionStorage, IndexedDB, the Cache API, and other storage areas.
+- Explain data access scope by origin, site, domain, path, and browsing context.
+- Determine which data can be stored in the browser and which should stay on the server.
+- Assess risks of XSS, CSRF, extensions, shared devices, and token theft.
+- Select appropriate mechanisms for storing sessions, access tokens, refresh tokens, and UI data.
+- Design consistent lifetimes, data deletion, logout, and account-switching behavior.
+- Protect data inside IndexedDB, the Cache API, and service workers.
+- Understand the limits of client-side encryption and defense-in-depth measures.
+- Plan browser storage testing and track changes in the attack surface inventory.
 
-## 1. Browser storage trong kiến trúc web
+## 1. Browser Storage in Web Architecture
 
-Website thường dùng browser storage để tránh tải lại dữ liệu, hỗ trợ offline, ghi nhớ tùy chọn hoặc giữ trạng thái giữa các trang. Mỗi API có mô hình truy cập và vòng đời riêng.
+Websites often use browser storage to avoid re-fetching data, support offline usage, remember preferences, or maintain state across pages. Each API has its own access model and lifecycle.
 
-| Cơ chế | Mục đích phổ biến | Đặc điểm bảo mật cần lưu ý |
+| Mechanism | Common purpose | Security traits to note |
 |---|---|---|
-| Cookie | Session ID, tùy chọn nhỏ, tín hiệu server-side | Trình duyệt có thể tự gửi theo request; hỗ trợ Secure, HttpOnly, SameSite |
-| localStorage | Tùy chọn giao diện, dữ liệu nhỏ tồn tại lâu | JavaScript cùng origin có thể đọc/ghi; đồng bộ và không có HttpOnly |
-| sessionStorage | Trạng thái tạm theo tab/browsing context | JavaScript cùng origin truy cập; thường kết thúc khi tab/session đóng |
-| IndexedDB | Dữ liệu có cấu trúc, nhiều bản ghi, offline cache | JavaScript cùng origin truy cập; hỗ trợ transaction và lưu object |
-| Cache API | Lưu Request/Response cho ứng dụng web và service worker | Ứng dụng tự quản lý cache; response riêng tư có thể tồn tại sau logout |
-| Service worker storage | Dữ liệu và tài nguyên phục vụ offline/interception | Script service worker có thể tiếp tục chạy theo vòng đời trình duyệt và scope |
-| OPFS/File System Access | Tệp hoặc dữ liệu cục bộ lớn | Quyền truy cập, vòng đời và dữ liệu còn sót cần được quản lý |
-| HTTP cache | Cache response theo quy tắc HTTP | Cần Cache-Control, Vary và chính sách CDN/browser phù hợp |
+| Cookie | Session IDs, small preferences, server-side signals | Browsers can auto-send on requests; supports Secure, HttpOnly, SameSite |
+| localStorage | UI preferences, small long-lived data | Same-origin JavaScript can read/write; synchronous and lacks HttpOnly |
+| sessionStorage | Temporary per-tab/browsing-context state | Accessible to same-origin JavaScript; typically cleared when tab/session closes |
+| IndexedDB | Structured data, multiple records, offline caches | Accessible to same-origin JavaScript; supports transactions and object storage |
+| Cache API | Stores Request/Response pairs for web apps and service workers | Application manages cache manually; private responses can persist post-logout |
+| Service worker storage | Data and assets serving offline/interception | Service worker scripts can persist per browser lifecycle and scope |
+| OPFS/File System Access | Large local files or datasets | Access permissions, lifecycle, and residual data require management |
+| HTTP cache | Caches responses per HTTP rules | Requires appropriate Cache-Control, Vary, and CDN/browser policies |
 
-Không phải dữ liệu nào cũng cần lưu bền vững. Trạng thái có thể tính lại nên được ưu tiên lấy từ server hoặc tái tạo khi cần. Dữ liệu nhạy cảm cần có lý do rõ ràng nếu lưu trên thiết bị, cùng thời hạn và cơ chế xóa có thể kiểm chứng.
+Not all data needs persistent storage. Recomputable state should preferably be fetched from the server or regenerated as needed. Sensitive data requires explicit justification if stored on devices, alongside verifiable lifetimes and deletion mechanisms.
 
-### 1.1. Luồng dữ liệu tham chiếu
+### 1.1. Reference Data Flow
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> B[Browser]
-    B --> JS[JavaScript cùng origin]
+    U[User] --> B[Browser]
+    B --> JS[Same-origin JavaScript]
     JS --> C[Cookie API]
     JS --> L[localStorage / sessionStorage]
     JS --> I[IndexedDB]
     SW[Service worker] --> CA[Cache API]
     JS --> SW
     B --> H[HTTP request]
-    C -->|Cookie tự động theo policy| H
+    C -->|Automatic cookies per policy| H
     H --> S[Web application / API]
     S --> D[(Server-side data)]
     JS -->|Fetch/XHR| H
 ~~~
 
-Sơ đồ cho thấy browser storage có nhiều đường truy cập. JavaScript cùng origin thường có thể đọc localStorage, sessionStorage, IndexedDB và Cache API. Cookie có thể được cấu hình HttpOnly để JavaScript không đọc trực tiếp, nhưng trình duyệt vẫn gửi cookie theo quy tắc cookie. Vì vậy, cookie HttpOnly giảm khả năng đánh cắp giá trị qua JavaScript nhưng không ngăn XSS thực hiện request bằng phiên hiện tại.
+The diagram illustrates that browser storage has multiple access paths. Same-origin JavaScript can generally read localStorage, sessionStorage, IndexedDB, and the Cache API. Cookies can be configured HttpOnly so JavaScript cannot read them directly, yet browsers still transmit cookies per cookie rules. Therefore, HttpOnly cookies reduce value theft via JavaScript, but do not stop XSS from issuing requests using the active session.
 
-## 2. Ranh giới origin, site và browsing context
+## 2. Origin, Site, and Browsing Context Boundaries
 
-Phạm vi bảo vệ của browser storage phụ thuộc mô hình same-origin policy và các quy tắc riêng của từng API. Cần phân biệt origin với site và domain.
+The protection scope of browser storage relies on the same-origin policy model and rules specific to each API. Distinguish origin from site and domain.
 
 ### 2.1. Origin
 
-Origin được xác định bởi bộ ba scheme, host và port. Ví dụ, https://app.example.com:443 và https://api.example.com:443 là hai origin khác nhau vì host khác nhau. http://app.example.com và https://app.example.com cũng khác origin vì scheme khác.
+An origin is defined by the tuple of scheme, host, and port. For example, https://app.example.com:443 and https://api.example.com:443 are two different origins because hosts differ. http://app.example.com and https://app.example.com are also different origins because schemes differ.
 
-localStorage, sessionStorage và IndexedDB được phân vùng theo origin theo mô hình của trình duyệt. Một script từ origin khác thông thường không thể trực tiếp đọc dữ liệu của origin hiện tại qua các API này.
+localStorage, sessionStorage, and IndexedDB are partitioned by origin under the browser model. A script from another origin ordinarily cannot directly read the current origin's data through these APIs.
 
-Same-origin policy không bảo vệ khỏi script độc hại đã chạy bên trong chính origin của ứng dụng. Nếu XSS hoặc dependency bên thứ ba bị xâm nhập chạy được trong trang, script đó thường có quyền truy cập storage mà ứng dụng có.
+The same-origin policy does not protect against malicious scripts already running inside the application's own origin. If XSS or a compromised third-party dependency runs in the page, that script generally inherits the application's storage access privileges.
 
-### 2.2. Site và cookie
+### 2.2. Site and Cookies
 
-Cookie có quy tắc domain, path, Secure và SameSite. SameSite dựa trên khái niệm site, không hoàn toàn giống origin. Hai subdomain có thể khác origin nhưng vẫn thuộc cùng site theo cách trình duyệt xác định.
+Cookies follow rules for domain, path, Secure, and SameSite. SameSite relies on the concept of site, which is not identical to origin. Two subdomains can be distinct origins yet belong to the same site as defined by the browser.
 
-Nếu đặt cookie với Domain rộng, cookie có thể được gửi tới nhiều subdomain. Một subdomain bị chiếm quyền hoặc có mức tin cậy thấp có thể làm tăng rủi ro cookie injection, lộ dữ liệu hoặc sử dụng nhầm cookie. Với session, ưu tiên host-only cookie bằng cách không đặt Domain.
+Setting cookies with a broad Domain allows them to be sent to many subdomains. A compromised or lower-trust subdomain can increase risks of cookie injection, data leakage, or cookie misuse. For sessions, prefer host-only cookies by omitting Domain.
 
-Path điều khiển những request nào gửi cookie nhưng không phải ranh giới bảo mật mạnh giữa các ứng dụng cùng host. Không dựa vào Path để cô lập ứng dụng không tin cậy.
+Path controls which requests transmit cookies, but is not a strong security boundary between applications on the same host. Never rely on Path to isolate untrusted applications.
 
-### 2.3. Browsing context và sessionStorage
+### 2.3. Browsing Context and sessionStorage
 
-sessionStorage được phân vùng theo origin và top-level browsing context. Dữ liệu thường tồn tại qua reload trong cùng tab nhưng không được chia sẻ như localStorage giữa các tab độc lập. Khi tab hoặc browsing context kết thúc, dữ liệu thường bị loại bỏ; hành vi khôi phục phiên của trình duyệt có thể ảnh hưởng trải nghiệm thực tế.
+sessionStorage is partitioned by origin and top-level browsing context. Data normally survives reloads within the same tab, yet is not shared like localStorage across independent tabs. When a tab or browsing context closes, data is generally discarded; browser session-restore behavior can affect real-world persistence.
 
-Không dùng sessionStorage làm cơ chế bảo vệ bí mật. JavaScript cùng origin vẫn có thể đọc nó, và dữ liệu có thể tồn tại lâu hơn dự kiến trong một số tình huống khôi phục tab hoặc phiên.
+Do not use sessionStorage as a mechanism to protect secrets. Same-origin JavaScript can still read it, and data can survive longer than anticipated in certain tab or session-restore scenarios.
 
-## 3. Mô hình đe dọa cho browser storage
+## 3. Threat Model for Browser Storage
 
-Browser storage là môi trường lưu trữ phía client, do đó cần giả định rằng người dùng có thể xem và sửa dữ liệu của chính họ, còn script chạy trong origin có thể truy cập phần lớn storage không được bảo vệ bằng HttpOnly.
+Browser storage is a client-side storage environment; consequently, assume users can view and alter their own data, and scripts running in the origin can access most storage not protected by HttpOnly.
 
-### 3.1. Tác nhân và nguồn rủi ro
+### 3.1. Threat Actors and Risk Sources
 
-- Script XSS được chèn qua input, template, dependency hoặc nội dung do người dùng tạo.
-- Thư viện bên thứ ba có quyền chạy trong trang và bị xâm nhập.
-- Browser extension có quyền đọc hoặc sửa dữ liệu trang theo quyền đã cấp.
-- Thiết bị dùng chung, bị mất hoặc bị phần mềm độc hại kiểm soát.
-- Người dùng sửa localStorage, IndexedDB hoặc request bằng developer tools.
-- Cache hoặc service worker lưu dữ liệu cũ sau khi logout hoặc đổi tài khoản.
-- Subdomain không được quản lý có thể tương tác với cookie phạm vi rộng.
-- Đồng bộ browser profile hoặc backup thiết bị làm dữ liệu tồn tại ở nơi khác.
-- Một lỗi logic khiến ứng dụng tin dữ liệu role, tenant hoặc quyền do client lưu.
+- XSS scripts injected via input, templates, dependencies, or user-generated content.
+- Compromised third-party libraries permitted to execute in the page.
+- Browser extensions with permissions to read or modify page data per granted rights.
+- Shared, lost, or malware-compromised devices.
+- Users modifying localStorage, IndexedDB, or requests via developer tools.
+- Caches or service workers retaining stale data after logout or account switching.
+- Unmanaged subdomains able to interact with broadly scoped cookies.
+- Browser profile syncing or device backups persisting data elsewhere.
+- Logic flaws causing the application to trust roles, tenants, or permissions stored by the client.
 
-### 3.2. Tài sản cần bảo vệ
+### 3.2. Assets to Protect
 
-- Session ID, access token, refresh token và thông tin xác thực.
-- Thông tin cá nhân, hồ sơ, dữ liệu tài chính và nội dung nghiệp vụ.
-- Dữ liệu tenant và trạng thái phân quyền.
-- Nội dung offline, bản nháp và tệp tải xuống.
-- CSRF token và dữ liệu challenge.
-- Cấu hình ứng dụng, feature flags và trạng thái phiên.
-- Cache response có chứa dữ liệu cá nhân hoặc thông tin nội bộ.
+- Session IDs, access tokens, refresh tokens, and authentication details.
+- Personal data, profiles, financial details, and business content.
+- Tenant data and authorization state.
+- Offline content, drafts, and downloaded files.
+- CSRF tokens and challenge data.
+- Application configuration, feature flags, and session state.
+- Cached responses containing personal or internal data.
 
-### 3.3. Các rủi ro chính
+### 3.3. Primary Risks
 
-| Rủi ro | Nguyên nhân | Tác động |
+| Risk | Cause | Impact |
 |---|---|---|
-| XSS token theft | Token nằm trong storage JavaScript có thể đọc | Chiếm phiên hoặc gọi API |
-| Client-side tampering | Ứng dụng tin role, tenant hoặc giá trị quyền trong storage | Bỏ qua kiểm soát giao diện hoặc gọi API sai quyền |
-| Persistent sensitive data | Dữ liệu riêng tư còn tồn tại sau logout | Người dùng tiếp theo hoặc malware đọc dữ liệu |
-| Cache leakage | Response riêng tư được lưu trong cache không phân tách | Hiển thị dữ liệu sai tài khoản |
-| Cookie scope exposure | Cookie Domain quá rộng | Cookie được gửi tới subdomain không cần thiết |
-| CSRF | Browser tự gửi cookie trong request cross-site | Hành động ngoài ý muốn bằng phiên hợp lệ |
-| Service worker persistence | Worker hoặc cache cũ tiếp tục phục vụ nội dung | Tải script hoặc dữ liệu không còn phù hợp |
-| Extension/device access | Phần mềm có quyền trên browser/profile đọc dữ liệu | Rò rỉ thông tin lưu cục bộ |
-| Storage exhaustion | Lưu quá nhiều dữ liệu hoặc payload lớn | Lỗi ứng dụng, mất khả năng offline hoặc từ chối dịch vụ cục bộ |
+| XSS token theft | Tokens reside in JavaScript-readable storage | Session hijacking or API calls |
+| Client-side tampering | App trusts roles, tenants, or permission values in storage | UI control bypass or unauthorized API calls |
+| Persistent sensitive data | Private data remains after logout | Next user or malware reads data |
+| Cache leakage | Private responses stored in unpartitioned caches | Displays data for the wrong account |
+| Cookie scope exposure | Cookie Domain too broad | Cookies sent to unneeded subdomains |
+| CSRF | Browser auto-sends cookies on cross-site requests | Unintended actions under valid sessions |
+| Service worker persistence | Old worker or cache continues serving content | Loads outdated scripts or data |
+| Extension/device access | Software privileged on browser/profile reads data | Leaks locally stored data |
+| Storage exhaustion | Storing excessive data or huge payloads | App errors, lost offline capability, or local denial of service |
 
-Không phải mọi rủi ro đều được giải quyết bằng cách đổi API lưu trữ. Cần xác định ai có thể đọc dữ liệu, ứng dụng có tin dữ liệu đó hay không, dữ liệu được gửi tự động khi nào và server có kiểm tra quyền độc lập không.
+Not all risks are solved by switching storage APIs. Determine who can read data, whether the application trusts that data, when data is sent automatically, and whether the server enforces permissions independently.
 
-## 4. Phân loại dữ liệu trước khi lưu
+## 4. Classifying Data Before Storage
 
-Trước khi chọn storage, hãy phân loại dữ liệu theo độ nhạy cảm, thời gian cần sử dụng và khả năng tái tạo.
+Before choosing storage, classify data by sensitivity, required retention duration, and regenerability.
 
-| Loại dữ liệu | Ví dụ | Hướng xử lý tham chiếu |
+| Data category | Example | Reference handling |
 |---|---|---|
-| Tùy chọn không nhạy cảm | Ngôn ngữ, theme, trạng thái sidebar | Có thể lưu localStorage hoặc cookie phù hợp |
-| Trạng thái tạm | Tab đang mở, bộ lọc UI, bước wizard | sessionStorage hoặc memory |
-| Dữ liệu offline | Bản nháp, danh mục đã tải, dữ liệu làm việc ngoại tuyến | IndexedDB với phân loại, giới hạn và xóa rõ ràng |
-| Dữ liệu công khai | Asset tĩnh, ảnh, font | HTTP cache hoặc Cache API |
-| Dữ liệu cá nhân | Hồ sơ, lịch sử, tài liệu | Hạn chế lưu; nếu cần thì phân tách theo tài khoản và xóa khi logout |
-| Session credential | Session ID | Cookie Secure, HttpOnly, SameSite phù hợp hoặc mô hình BFF |
-| Access/refresh token | Token gọi API | Tránh lưu dài hạn trong storage JavaScript; cân nhắc BFF hoặc cơ chế token phù hợp |
-| Secret dài hạn | API key, private key, password | Không lưu trong web storage thông thường |
+| Non-sensitive preferences | Language, theme, sidebar state | Can use localStorage or appropriate cookies |
+| Temporary state | Active tab, UI filters, wizard steps | sessionStorage or memory |
+| Offline data | Drafts, downloaded catalogs, offline work data | IndexedDB with classification, limits, and explicit deletion |
+| Public data | Static assets, images, fonts | HTTP cache or Cache API |
+| Personal data | Profiles, history, documents | Limit storage; if needed, partition by account and clear on logout |
+| Session credentials | Session ID | Secure, HttpOnly, appropriate SameSite cookie or BFF model |
+| Access/refresh tokens | Tokens for calling APIs | Avoid long-term storage in JavaScript storage; consider BFF or suitable token models |
+| Long-lived secrets | API keys, private keys, passwords | Never store in standard web storage |
 
-Một nguyên tắc hữu ích là chỉ lưu dữ liệu thực sự cần cho chức năng phía client. Không lưu bản sao toàn bộ hồ sơ hoặc response API chỉ vì có thể dùng lại sau đó. Nếu dữ liệu có thể lấy lại an toàn từ server, hãy cân nhắc không lưu hoặc chỉ lưu một phần đã giảm nhạy cảm.
+A helpful rule is storing only data truly required for client-side features. Do not store copies of entire profiles or API responses simply because they might be reused later. If data can be safely re-fetched from the server, consider not storing it or storing only a reduced-sensitivity subset.
 
-## 5. Cookie cho session và xác thực
+## 5. Cookies for Sessions and Authentication
 
-Cookie có ưu điểm là trình duyệt có thể tự gửi trong request và server có thể đặt các thuộc tính bảo vệ. Với session web, cookie HttpOnly thường phù hợp hơn việc để JavaScript đọc session ID.
+Cookies offer the advantage that browsers can transmit them automatically on requests while servers set protective attributes. For web sessions, HttpOnly cookies are typically safer than letting JavaScript read session IDs.
 
-### 5.1. Thuộc tính quan trọng
+### 5.1. Critical Attributes
 
-- Secure: chỉ gửi cookie qua HTTPS.
-- HttpOnly: ngăn JavaScript thông thường đọc cookie.
-- SameSite: kiểm soát việc gửi cookie trong một số ngữ cảnh cross-site.
-- Domain: nếu bỏ trống, cookie thường chỉ áp dụng cho host đã đặt cookie.
-- Path: giới hạn đường dẫn request gửi cookie; không phải ranh giới bảo mật mạnh.
-- Expires/Max-Age: đặt thời hạn cookie ở browser; server vẫn phải tự kiểm tra session expiry.
+- Secure: transmit cookies exclusively over HTTPS.
+- HttpOnly: prevent ordinary JavaScript from reading cookies.
+- SameSite: govern cookie transmission in certain cross-site contexts.
+- Domain: if omitted, cookies usually apply only to the host that set them.
+- Path: restricts request paths sending cookies; not a strong security boundary.
+- Expires/Max-Age: sets browser-side cookie lifetime; server must still verify session expiry independently.
 
-Ví dụ session cookie host-only:
+Example host-only session cookie:
 
 ~~~http
 Set-Cookie: __Host-session=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Prefix __Host- yêu cầu Secure, Path=/ và không có Domain ở các trình duyệt hỗ trợ. Nó giúp giảm một số rủi ro cookie bị subdomain ghi đè. Cookie vẫn phải được xác minh và thu hồi ở server.
+The __Host- prefix requires Secure, Path=/, and no Domain on supporting browsers. It helps mitigate certain risks of cookies being overwritten by subdomains. Cookies must still be verified and revoked on the server.
 
-### 5.2. Cookie và CSRF
+### 5.2. Cookies and CSRF
 
-Vì browser tự động gửi cookie, endpoint thay đổi trạng thái cần bảo vệ CSRF. Các biện pháp có thể gồm:
+Because browsers attach cookies automatically, state-changing endpoints require CSRF protections. Controls can include:
 
-- CSRF token gắn với session.
-- Kiểm tra Origin hoặc Referer theo chính sách.
-- SameSite phù hợp với luồng ứng dụng.
-- Không dùng GET để thay đổi trạng thái.
-- Hạn chế CORS credentialed request tới origin cần thiết.
+- Session-bound CSRF tokens.
+- Checking Origin or Referer per policy.
+- SameSite aligned with application flows.
+- Never using GET for state-changing operations.
+- Restricting CORS credentialed requests to necessary origins.
 
-SameSite là lớp giảm rủi ro, không thay thế hoàn toàn CSRF protection. Luồng SSO hoặc tích hợp cross-site có thể cần SameSite=None; Secure và phải có kiểm soát state/nonce, Origin và CSRF phù hợp.
+SameSite is a risk-reduction layer, not a complete substitute for CSRF protection. SSO flows or cross-site integrations may require SameSite=None; Secure and must enforce appropriate state/nonce, Origin, and CSRF controls.
 
-### 5.3. Cookie không thay thế authorization
+### 5.3. Cookies Do Not Replace Authorization
 
-Cookie hợp lệ chứng minh browser đang gửi một session credential. Server vẫn cần kiểm tra session còn hiệu lực, tài khoản chưa bị khóa, tenant membership hiện tại và quyền trên từng đối tượng. Không tin role hoặc tenant chỉ vì client gửi kèm trong cookie không được bảo vệ hoặc một storage khác.
+A valid cookie proves the browser is transmitting a session credential. The server must still check that the session remains active, the account is not locked, current tenant membership holds, and permissions exist on each object. Never trust roles or tenants merely because a client sends them in unprotected cookies or another storage mechanism.
 
 ## 6. localStorage
 
-localStorage lưu cặp key/value dạng chuỗi theo origin và thường tồn tại qua nhiều lần mở trang hoặc khởi động lại browser cho tới khi bị xóa hoặc browser loại bỏ dữ liệu.
+localStorage stores string key/value pairs per origin and generally persists across page loads and browser restarts until deleted or evicted by the browser.
 
-Các trường hợp dùng phù hợp:
+Appropriate use cases:
 
-- Ngôn ngữ và theme.
-- Tùy chọn giao diện không nhạy cảm.
-- Trạng thái UI có thể tái tạo.
-- Phiên bản cache hoặc cờ migration không chứa bí mật.
+- Language and theme.
+- Non-sensitive UI preferences.
+- Reconstructible UI state.
+- Cache version markers or migration flags holding no secrets.
 
-Không nên lưu:
+Should not store:
 
-- Password hoặc credential gốc.
-- Refresh token dài hạn.
-- Session ID có quyền cao.
-- API key hoặc secret.
-- Dữ liệu cá nhân không cần tồn tại lâu.
-- Vai trò, quyền hoặc tenant membership mà server dùng làm nguồn thẩm quyền.
+- Passwords or primary credentials.
+- Long-lived refresh tokens.
+- High-privilege session IDs.
+- API keys or secrets.
+- Personal data that does not need long-term persistence.
+- Roles, permissions, or tenant memberships used by the server as an authority.
 
-JavaScript cùng origin có thể đọc localStorage. HttpOnly không áp dụng cho localStorage. Nếu XSS xảy ra, attacker có thể đọc dữ liệu và gửi ra ngoài. Vì vậy, không dùng localStorage cho credential chỉ vì nó tiện hoặc vì ứng dụng mã hóa giá trị trước khi ghi.
+Same-origin JavaScript can read localStorage. HttpOnly does not apply to localStorage. If XSS occurs, attackers can read data and exfiltrate it. Hence, do not use localStorage for credentials simply for convenience or because the application encrypts values before writing.
 
-### 6.1. Kiểm tra và xử lý giá trị
+### 6.1. Validating and Processing Values
 
-Dữ liệu lấy từ localStorage phải được xem là input không tin cậy. Người dùng có thể sửa giá trị qua developer tools hoặc một script khác. Cần parse theo schema, kiểm tra type, version, độ dài và miền giá trị trước khi sử dụng.
+Data retrieved from localStorage must be treated as untrusted input. Users can edit values via developer tools or other scripts. Parse against a schema, validating types, versions, lengths, and value ranges before use.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 const raw = localStorage.getItem("ui-preferences");
 
-let preferences = { theme: "system", language: "vi" };
+let preferences = { theme: "system", language: "en" };
 
 if (raw !== null) {
   try {
@@ -232,337 +232,337 @@ if (raw !== null) {
 }
 ~~~
 
-Đây là kiểm tra dữ liệu giao diện. Không dùng logic tương tự để xác minh quyền truy cập. Server phải tự xác thực và phân quyền mọi thao tác nhạy cảm.
+This validates UI data. Never use similar logic to verify access permissions. The server must independently authenticate and authorize every sensitive operation.
 
 ## 7. sessionStorage
 
-sessionStorage phù hợp với trạng thái tạm theo tab như:
+sessionStorage suits temporary per-tab state such as:
 
-- Bộ lọc tìm kiếm đang dùng.
-- Bước hiện tại của quy trình nhiều bước.
-- ID giao dịch tạm không mang quyền truy cập độc lập.
-- Trạng thái UI cần tồn tại qua reload trong cùng tab.
+- Active search filters.
+- Current step in a multi-step flow.
+- Temporary transaction IDs granting no standalone access rights.
+- UI state needing to survive reloads within the same tab.
 
-Dữ liệu vẫn có thể được đọc và sửa bởi JavaScript cùng origin. Không lưu token, password hoặc dữ liệu nhạy cảm với giả định rằng tab đóng sẽ xóa chắc chắn mọi dấu vết.
+Data remains readable and modifiable by same-origin JavaScript. Do not store tokens, passwords, or sensitive data assuming closing the tab guarantees erasure of all traces.
 
-Nếu ứng dụng mở nhiều tab, cần xác định hành vi đồng bộ trạng thái. sessionStorage không phải cơ chế đồng bộ phiên giữa các tab. Có thể dùng BroadcastChannel hoặc storage event cho thông báo trạng thái không nhạy cảm, nhưng server vẫn là nguồn quyết định phiên và quyền.
+If an application opens multiple tabs, define state synchronization behavior. sessionStorage is not a cross-tab session sync mechanism. BroadcastChannel or storage events can broadcast non-sensitive state notifications, while the server remains the authority for sessions and permissions.
 
-## 8. IndexedDB và dữ liệu offline
+## 8. IndexedDB and Offline Data
 
-IndexedDB là cơ sở dữ liệu phía browser, hỗ trợ object store, index, transaction và dữ liệu có cấu trúc. Nó phù hợp với ứng dụng offline-first, bản nháp, hàng đợi đồng bộ hoặc dữ liệu lớn hơn localStorage.
+IndexedDB is a browser-side database supporting object stores, indexes, transactions, and structured data. It suits offline-first applications, drafts, sync queues, or data exceeding localStorage capacity.
 
-### 8.1. Rủi ro bảo mật
+### 8.1. Security Risks
 
-- JavaScript cùng origin có thể truy cập dữ liệu.
-- Dữ liệu có thể tồn tại sau logout nếu ứng dụng không xóa.
-- Schema cũ có thể giữ field nhạy cảm sau khi ứng dụng nâng version.
-- Dữ liệu do client sửa có thể được đồng bộ lên server.
-- Nhiều tab hoặc worker có thể cập nhật dữ liệu đồng thời.
-- Storage có thể bị quota hoặc eviction.
-- Một XSS có thể đọc hoặc thay đổi record nếu chạy cùng origin.
+- Same-origin JavaScript can access the data.
+- Data can persist post-logout if the application fails to clear it.
+- Legacy schemas can retain sensitive fields after application version upgrades.
+- Client-modified data can be synchronized back to the server.
+- Multiple tabs or workers can update records concurrently.
+- Storage is subject to quotas or eviction.
+- An XSS flaw can read or modify records if executing in the same origin.
 
-### 8.2. Thiết kế dữ liệu offline
+### 8.2. Designing Offline Data
 
-- Chỉ lưu trường cần cho chức năng offline.
-- Phân tách dữ liệu theo account/tenant và gắn owner rõ ràng.
-- Không coi record offline là nguồn xác thực hoặc quyền.
-- Kiểm tra schema version và validate record khi đọc.
-- Dùng transaction cho cập nhật liên quan để tránh trạng thái một phần.
-- Xử lý conflict khi đồng bộ với server.
-- Xóa dữ liệu nhạy cảm khi logout hoặc chuyển tài khoản.
-- Đặt giới hạn dung lượng và thời hạn.
-- Không lưu secret dài hạn hoặc token refresh trong object store thông thường.
+- Store only fields necessary for offline features.
+- Partition data by account/tenant and assign explicit ownership.
+- Never treat offline records as sources of authentication or authorization.
+- Check schema versions and validate records on read.
+- Use transactions for related updates to avoid partial states.
+- Handle conflicts when syncing with the server.
+- Clear sensitive data upon logout or account switching.
+- Enforce storage capacity and expiration limits.
+- Never store long-lived secrets or refresh tokens in ordinary object stores.
 
-### 8.3. Xử lý chuyển đổi tài khoản
+### 8.3. Handling Account Switching
 
-Nếu một browser profile hỗ trợ nhiều tài khoản, mỗi record cần có account/tenant namespace. Khi người dùng đổi tài khoản, ứng dụng phải đảm bảo UI không hiển thị dữ liệu của tài khoản trước và không đồng bộ dữ liệu cũ dưới danh tính mới.
+If a browser profile supports multiple accounts, every record needs an account/tenant namespace. When a user switches accounts, the application must ensure the UI does not display the prior account's data and never syncs stale records under the new identity.
 
-Có thể xóa dữ liệu nhạy cảm theo account khi logout hoặc giữ dữ liệu offline được mã hóa với chính sách rõ ràng. Dù chọn cách nào, server vẫn phải kiểm tra owner và quyền khi nhận dữ liệu đồng bộ. Không tin trường owner_id trong record chỉ vì ứng dụng đã tự ghi nó.
+Applications may delete sensitive per-account data on logout or retain encrypted offline data under explicit policies. Either way, the server must verify owner and permissions upon receiving synced data. Never trust an owner_id field inside a record just because the client application wrote it.
 
-## 9. Cache API và HTTP cache
+## 9. Cache API and HTTP Cache
 
-Cache giúp giảm thời gian tải và hỗ trợ offline. Tuy nhiên, cache response có thể chứa thông tin theo tài khoản hoặc tenant. Nếu cache key, tên cache hoặc quy trình xóa không được thiết kế đúng, dữ liệu của người dùng trước có thể hiển thị cho người dùng sau.
+Caching reduces load times and supports offline access. However, cached responses can contain per-account or per-tenant information. If cache keys, cache names, or deletion workflows are misdesigned, a previous user's data can surface to a subsequent user.
 
 ### 9.1. Cache API
 
-Cache API cho phép website và service worker lưu Request/Response. Ứng dụng tự quản lý việc thêm, đọc, cập nhật và xóa entry. Không giả định Cache API tự động áp dụng mọi chính sách HTTP cache như browser HTTP cache.
+The Cache API lets websites and service workers store Request/Response pairs. Applications manually manage adding, reading, updating, and deleting entries. Do not assume the Cache API automatically enforces all HTTP cache policies like the browser HTTP cache.
 
-Các nguyên tắc:
+Principles:
 
-- Ưu tiên cache asset công khai, có version.
-- Không đưa response riêng tư vào cache dùng chung.
-- Nếu cần cache dữ liệu theo tài khoản, phân vùng rõ ràng và xác minh ownership.
-- Xóa cache phù hợp khi logout, đổi tài khoản hoặc thu hồi quyền.
-- Không lưu token hoặc response chứa secret.
-- Giới hạn kích thước và số lượng cache.
-- Kiểm tra cache key, query string, header và Vary theo thiết kế.
-- Có chiến lược version và dọn cache cũ.
+- Prefer caching versioned public assets.
+- Never place private responses in shared caches.
+- If per-account data must be cached, partition explicitly and verify ownership.
+- Clear caches appropriately upon logout, account switching, or permission revocation.
+- Never store tokens or responses containing secrets.
+- Limit cache size and entry counts.
+- Verify cache keys, query strings, headers, and Vary per design.
+- Maintain a versioning and stale-cache cleanup strategy.
 
-### 9.2. HTTP cache và Cache-Control
+### 9.2. HTTP Cache and Cache-Control
 
-Với response nhạy cảm, server cần chọn Cache-Control phù hợp. no-store thường dùng khi không muốn browser hoặc intermediary lưu response; private cho phép cache riêng của client nhưng ngăn shared cache theo semantics HTTP; public chỉ dùng khi nội dung thực sự công khai và không phụ thuộc danh tính.
+For sensitive responses, the server must choose an appropriate Cache-Control. no-store is commonly used when neither browsers nor intermediaries should store responses; private allows client-specific caching while preventing shared caches per HTTP semantics; public applies only when content is genuinely public and identity-independent.
 
-Không dùng một policy chung cho mọi endpoint. CDN, reverse proxy và browser có thể có nhiều lớp cache. Kiểm thử end-to-end để xác minh response của người dùng A không được trả cho người dùng B.
+Do not apply one blanket policy to every endpoint. CDNs, reverse proxies, and browsers can introduce multiple caching layers. Test end-to-end to confirm user A's response is never returned to user B.
 
-### 9.3. Cache invalidation
+### 9.3. Cache Invalidation
 
-Khi dữ liệu bị thay đổi hoặc thu hồi, cache có thể tiếp tục phục vụ bản cũ. Cần xác định:
+When data changes or is revoked, caches may keep serving stale versions. Determine:
 
-- Sự kiện nào kích hoạt purge hoặc xóa cache.
-- Cache nào do browser, service worker, CDN hay ứng dụng quản lý.
-- Thời gian tối đa dữ liệu cũ có thể còn tồn tại.
-- Hành vi khi purge thất bại.
-- Cách cập nhật version để client ngừng dùng cache cũ.
+- Which events trigger cache purging or deletion.
+- Which caches are managed by browsers, service workers, CDNs, or the application.
+- Maximum duration stale data is tolerated.
+- Behavior when a purge fails.
+- How versions update so clients stop using stale caches.
 
-## 10. Service worker và offline application
+## 10. Service Workers and Offline Applications
 
-Service worker là script chạy trong ngữ cảnh worker, có thể intercept network request, quản lý cache và hỗ trợ offline. Nó có thể tiếp tục hoạt động theo lifecycle của browser dù trang không mở.
+Service workers are scripts running in a worker context that can intercept network requests, manage caches, and support offline mode. They can remain active per browser lifecycle even when the page is closed.
 
-### 10.1. Rủi ro cần xem xét
+### 10.1. Risks to Evaluate
 
-- Service worker cũ tiếp tục phục vụ asset hoặc API response đã lỗi thời.
-- Cache chứa dữ liệu riêng tư không được xóa khi logout.
-- Script bị xâm nhập hoặc cập nhật từ pipeline không an toàn.
-- Scope quá rộng so với ứng dụng cần phục vụ.
-- Logic fetch trả response từ cache cho request của user hoặc tenant khác.
-- Nhiều phiên bản worker hoạt động trong giai đoạn cập nhật.
-- Worker xử lý message hoặc dữ liệu từ page mà không xác minh.
+- Stale service workers continuing to serve outdated assets or API responses.
+- Caches holding private data left uncleared after logout.
+- Compromised scripts or updates pushed from insecure pipelines.
+- Scopes broader than the application requiring service.
+- Fetch logic serving cached responses to another user's or tenant's requests.
+- Multiple worker versions active during rollout transitions.
+- Workers processing messages or data from pages without validation.
 
-### 10.2. Kiểm soát
+### 10.2. Controls
 
-- Chỉ đăng ký service worker từ HTTPS origin đáng tin cậy (ngoại trừ localhost trong môi trường phát triển).
-- Giới hạn scope ở mức cần thiết.
-- Bảo vệ file service worker và quy trình phát hành như mã ứng dụng quan trọng.
-- Version cache và xóa cache cũ trong quy trình activate.
-- Không cache response nhạy cảm theo chiến lược cache-first.
-- Kiểm tra request và response trước khi phục vụ cache.
-- Xóa dữ liệu theo account khi logout hoặc chuyển tài khoản.
-- Theo dõi cập nhật worker và xử lý worker lỗi thời.
-- Không xem service worker scope là ranh giới bảo mật giữa các ứng dụng cùng origin.
+- Register service workers exclusively from trusted HTTPS origins (except localhost in development environments).
+- Restrict scope to necessary bounds.
+- Protect service worker files and release workflows like critical application code.
+- Version caches and delete old caches during the activate phase.
+- Never cache sensitive responses using cache-first strategies.
+- Validate requests and responses prior to serving from cache.
+- Clear per-account data upon logout or account switching.
+- Monitor worker updates and retire outdated workers.
+- Never treat service worker scope as a security boundary between same-origin applications.
 
-## 11. Lưu token ở browser: lựa chọn kiến trúc
+## 11. Storing Tokens in the Browser: Architectural Choices
 
-Lựa chọn lưu token cần dựa trên mô hình ứng dụng, loại client, mức độ nhạy cảm và khả năng bảo vệ khỏi XSS/CSRF.
+Token storage choices must align with application model, client type, sensitivity, and defenses against XSS/CSRF.
 
-### 11.1. localStorage và sessionStorage
+### 11.1. localStorage and sessionStorage
 
-Ưu điểm là API đơn giản, dễ dùng cho SPA và token không tự động được gửi tới mọi request. Nhược điểm là JavaScript cùng origin có thể đọc, nên XSS có thể lấy token và gửi ra ngoài. Token lưu persistent cũng có thể còn sau khi browser đóng.
+Advantages include simple APIs, ease of use for SPAs, and tokens not being sent automatically with every request. Disadvantages are that same-origin JavaScript can read them, allowing XSS to exfiltrate tokens. Persistent tokens can also linger after the browser closes.
 
-Không nên dùng localStorage để lưu refresh token dài hạn hoặc bearer credential có quyền rộng chỉ vì tiện cho frontend.
+Do not use localStorage to store long-lived refresh tokens or broad-privilege bearer credentials merely for frontend convenience.
 
-### 11.2. HttpOnly cookie và Backend-for-Frontend
+### 11.2. HttpOnly Cookies and Backend-for-Frontend
 
-Một mô hình phổ biến là browser chỉ giữ session cookie HttpOnly; backend-for-frontend (BFF) lưu access/refresh token ở phía server và gọi API thay cho browser. Cách này giảm việc token OAuth xuất hiện trong JavaScript.
+A common pattern keeps only an HttpOnly session cookie in the browser while a backend-for-frontend (BFF) holds access/refresh tokens server-side and calls APIs on the browser's behalf. This reduces exposure of OAuth tokens in JavaScript.
 
-Cookie vẫn được browser gửi tự động, nên cần Secure, HttpOnly, SameSite và CSRF protection. BFF cần kiểm tra session và authorization ở server, bảo vệ token server-side, đồng thời giới hạn API mà browser có thể gọi.
+Cookies are still sent automatically by browsers, requiring Secure, HttpOnly, SameSite, and CSRF protection. The BFF must enforce server-side sessions and authorization, protect tokens server-side, and constrain which APIs the browser can invoke.
 
-### 11.3. Token trong memory
+### 11.3. Tokens in Memory
 
-SPA có thể giữ access token trong memory thay vì persistent storage. Điều này giảm thời gian tồn tại qua reload và tránh một số rủi ro dữ liệu còn sót trên thiết bị. Tuy nhiên, XSS đang chạy có thể đọc state trong memory hoặc sử dụng token qua ứng dụng. Không coi memory là ranh giới chống XSS.
+SPAs can hold access tokens in memory rather than persistent storage. This reduces persistence across reloads and mitigates certain residual-data risks on devices. However, active XSS can read in-memory state or invoke tokens through the application. Never treat memory as an anti-XSS boundary.
 
-### 11.4. OAuth/OIDC cho browser application
+### 11.4. OAuth/OIDC for Browser Applications
 
-Với public client, dùng Authorization Code Flow với PKCE theo hướng dẫn của nền tảng. Kiểm tra state, nonce, issuer, audience và redirect URI. Không nhúng client secret vào JavaScript vì mọi người dùng đều có thể lấy được.
+For public clients, use Authorization Code Flow with PKCE per platform guidance. Validate state, nonce, issuer, audience, and redirect URIs. Never embed client secrets in JavaScript because any user can extract them.
 
-Nếu kiến trúc hỗ trợ, BFF thường giúp quản lý refresh token và credential nhạy cảm tập trung hơn. Nếu SPA trực tiếp giữ token, cần giới hạn scope, audience, lifetime và bảo vệ toàn bộ origin khỏi XSS.
+Where architecture permits, BFFs typically centralize management of refresh tokens and sensitive credentials. If an SPA holds tokens directly, restrict scopes, audiences, lifetimes, and harden the entire origin against XSS.
 
-## 12. Mã hóa dữ liệu phía browser và giới hạn của nó
+## 12. Browser-Side Data Encryption and Its Limits
 
-Ứng dụng có thể dùng Web Crypto API để mã hóa dữ liệu trước khi lưu. Việc này có thể hữu ích khi thiết kế mã hóa đầu-cuối hoặc bảo vệ dữ liệu offline theo mô hình khóa riêng. Tuy nhiên, mã hóa phía client không tự bảo vệ khỏi script độc hại chạy trong cùng origin.
+Applications can use the Web Crypto API to encrypt data before storage. This helps in end-to-end encryption designs or protecting offline data under private-key models. However, client-side encryption does not automatically protect against malicious scripts running in the same origin.
 
-Nếu key được lưu cùng storage hoặc có thể được JavaScript lấy khi ứng dụng chạy, XSS có thể đọc dữ liệu sau giải mã hoặc yêu cầu ứng dụng giải mã thay cho attacker. Non-exportable CryptoKey có thể hạn chế việc trích xuất raw key trong một số mô hình, nhưng script cùng origin vẫn có thể gọi thao tác mã hóa/giải mã mà ứng dụng cho phép.
+If keys are stored in the same storage or obtainable by JavaScript at runtime, XSS can read decrypted data or ask the application to decrypt on the attacker's behalf. Non-exportable CryptoKeys can restrict raw key extraction in some models, yet same-origin scripts can still invoke encryption/decryption operations exposed by the application.
 
-Cần trả lời:
+Questions to answer:
 
-- Ai tạo và sở hữu khóa?
-- Khóa được bảo vệ ở đâu và khi nào được mở?
-- Khóa có thể được export hay chỉ sử dụng qua API?
-- XSS hoặc extension có thể gọi thao tác giải mã không?
-- Điều gì xảy ra khi người dùng quên mật khẩu hoặc mất thiết bị?
-- Khóa có được backup hoặc đồng bộ không?
-- Có cơ chế xoay vòng, thu hồi và phục hồi không?
+- Who generates and owns the key?
+- Where is the key protected and when is it unlocked?
+- Can the key be exported or used solely via API?
+- Can XSS or extensions invoke decryption operations?
+- What happens if users forget passwords or lose devices?
+- Are keys backed up or synced?
+- Are rotation, revocation, and recovery mechanisms in place?
 
-Không tự chế thuật toán hoặc giao thức mã hóa. Dùng Web Crypto API và thiết kế mật mã được đánh giá chuyên môn. Mã hóa at rest ở browser có thể giảm rủi ro khi dữ liệu file bị đọc trực tiếp, nhưng không thay thế kiểm soát XSS, quyền truy cập thiết bị hoặc server-side authorization.
+Never invent cryptographic algorithms or protocols. Use the Web Crypto API and professionally reviewed cryptographic designs. Browser-side encryption at rest can reduce risks from direct file reads, yet does not replace XSS controls, device access controls, or server-side authorization.
 
-## 13. XSS, third-party script và supply chain
+## 13. XSS, Third-Party Scripts, and Supply Chain
 
-XSS là một trong những mối đe dọa quan trọng nhất đối với browser storage vì script chạy trong origin có thể đọc hoặc thay đổi phần lớn dữ liệu web storage.
+XSS is among the most critical threats to browser storage because scripts running in the origin can read or modify most web storage data.
 
-Các nguồn XSS gồm:
+XSS sources include:
 
-- Dữ liệu người dùng được đưa vào HTML mà không encode.
-- Template hoặc DOM API không an toàn.
-- Dependency frontend bị xâm nhập.
-- Script bên thứ ba chạy trong trang.
-- Tag manager hoặc analytics có quyền quá rộng.
-- CSP lỏng lẻo hoặc cho phép inline script không cần thiết.
-- DOM-based XSS từ URL, message hoặc storage.
+- User data inserted into HTML unencoded.
+- Unsafe templates or DOM APIs.
+- Compromised frontend dependencies.
+- Third-party scripts running in the page.
+- Over-privileged tag managers or analytics.
+- Loose CSPs permitting unnecessary inline scripts.
+- DOM-based XSS from URLs, messages, or storage.
 
-Biện pháp:
+Controls:
 
-- Encode output theo ngữ cảnh HTML, attribute, URL, JavaScript và CSS.
-- Ưu tiên textContent hoặc API DOM an toàn thay cho innerHTML với dữ liệu không tin cậy.
-- Dùng Content Security Policy với nguồn script được giới hạn.
-- Cân nhắc Trusted Types để giảm DOM XSS trong ứng dụng hỗ trợ.
-- Giảm số lượng script bên thứ ba và quyền của chúng.
-- Pin/version dependency, kiểm tra nguồn gốc và cập nhật có kiểm soát.
-- Dùng Subresource Integrity cho tài nguyên bên ngoài tĩnh khi phù hợp.
-- Không đặt credential vào storage JavaScript nếu có kiến trúc thay thế phù hợp.
-- Rà soát quyền tag manager và script được phép chạy trong production.
+- Contextually encode output for HTML, attributes, URLs, JavaScript, and CSS.
+- Prefer textContent or safe DOM APIs over innerHTML for untrusted data.
+- Deploy Content Security Policy with constrained script sources.
+- Consider Trusted Types to mitigate DOM XSS in supporting applications.
+- Minimize third-party script counts and privileges.
+- Pin/version dependencies, verify provenance, and update deliberately.
+- Use Subresource Integrity for static external assets where appropriate.
+- Avoid placing credentials in JavaScript storage when viable alternative architectures exist.
+- Audit tag manager permissions and scripts permitted in production.
 
-CSP và Trusted Types là lớp giảm rủi ro. Chúng không chứng minh ứng dụng không có XSS và không thay thế xử lý dữ liệu đúng cách.
+CSP and Trusted Types are risk-reduction layers. They do not prove the application lacks XSS and do not replace proper data handling.
 
-## 14. Extension, browser profile và thiết bị dùng chung
+## 14. Extensions, Browser Profiles, and Shared Devices
 
-Browser extension có thể yêu cầu quyền đọc nội dung trang, truy cập website hoặc thay đổi request. Một extension độc hại hoặc bị xâm nhập có thể tác động tới dữ liệu đang hiển thị và một phần dữ liệu browser.
+Browser extensions can request permissions to read page content, access websites, or alter requests. A malicious or compromised extension can affect displayed data and portions of browser data.
 
-Với ứng dụng doanh nghiệp:
+For enterprise applications:
 
-- Quản lý extension bằng policy trên thiết bị được quản trị.
-- Giới hạn cài extension không được phê duyệt.
-- Dùng profile hoặc browser context riêng cho công việc nhạy cảm khi cần.
-- Không lưu credential trong bookmark, clipboard hoặc ghi chú không bảo vệ.
-- Có chính sách khóa màn hình và mã hóa thiết bị.
-- Cung cấp logout và quản lý session từ server.
-- Xóa dữ liệu offline và cache nhạy cảm khi người dùng đăng xuất hoặc thiết bị được thu hồi.
-- Hướng dẫn người dùng không sử dụng browser profile công cộng cho dữ liệu nhạy cảm.
+- Manage extensions via policy on managed devices.
+- Restrict installing unapproved extensions.
+- Use separate profiles or browser contexts for sensitive tasks when needed.
+- Never store credentials in bookmarks, clipboards, or unprotected notes.
+- Enforce screen-lock and device encryption policies.
+- Provide server-side logout and session management.
+- Clear sensitive offline data and caches when users log out or devices are revoked.
+- Instruct users against using public browser profiles for sensitive data.
 
-Trình duyệt có thể đồng bộ bookmark, password, tab hoặc một số dữ liệu khác theo tài khoản người dùng. Không giả định dữ liệu lưu cục bộ chỉ nằm trên một thiết bị. Xác định chính sách sync và backup phù hợp với dữ liệu doanh nghiệp.
+Browsers can sync bookmarks, passwords, tabs, or other data across a user's account. Do not assume locally stored data stays on a single device. Define sync and backup policies appropriate for enterprise data.
 
-## 15. Logout, đổi tài khoản và vòng đời dữ liệu
+## 15. Logout, Account Switching, and Data Lifecycle
 
-Logout cần kết thúc phiên server-side và dọn dữ liệu client theo chính sách. Chỉ xóa cookie không đảm bảo localStorage, IndexedDB hoặc Cache API đã được xóa.
+Logout must terminate server-side sessions and purge client data per policy. Deleting cookies alone does not guarantee localStorage, IndexedDB, or the Cache API have been cleared.
 
-Một quy trình logout có thể gồm:
+A logout flow can include:
 
-1. Gửi request logout tới server với CSRF protection nếu dùng cookie.
-2. Server thu hồi session và token liên quan theo chính sách.
-3. Xóa session cookie bằng Set-Cookie có cùng phạm vi.
-4. Xóa access token khỏi memory.
-5. Xóa localStorage/sessionStorage có chứa dữ liệu của phiên nếu có.
-6. Xóa record IndexedDB liên quan tới account nếu dữ liệu không được giữ offline.
-7. Xóa Cache API entry riêng tư và cache theo user.
-8. Gửi thông báo tới các tab khác để cập nhật UI và xóa trạng thái cục bộ.
-9. Xác minh các API được bảo vệ từ chối request sau logout.
+1. Sending a logout request to the server with CSRF protection if using cookies.
+2. Server revoking sessions and related tokens per policy.
+3. Clearing session cookies via Set-Cookie with matching scope.
+4. Clearing access tokens from memory.
+5. Clearing localStorage/sessionStorage holding session data if applicable.
+6. Deleting account-related IndexedDB records unless preserved offline by policy.
+7. Clearing private Cache API entries and per-user caches.
+8. Notifying other tabs to update UI and purge local state.
+9. Verifying protected APIs reject requests post-logout.
 
-Khi đổi tài khoản, cần thực hiện quy trình tương tự trước khi nạp dữ liệu tài khoản mới. Không tái sử dụng cache của user A trong ngữ cảnh user B. Nếu sản phẩm hỗ trợ nhiều tài khoản đồng thời, dữ liệu phải được namespace rõ ràng và server xác minh ownership.
+When switching accounts, execute the same cleanup before loading new account data. Never reuse user A's cache in user B's context. If the product supports multiple concurrent accounts, namespace data explicitly and verify ownership on the server.
 
-### 15.1. Giới hạn của việc xóa dữ liệu
+### 15.1. Limits of Data Deletion
 
-Ứng dụng có thể xóa dữ liệu qua API browser, nhưng không kiểm soát hoàn toàn screenshot, clipboard, download, extension, backup hệ điều hành hoặc browser sync. Vì vậy, giảm dữ liệu lưu trữ ngay từ đầu và đặt thời hạn ngắn thường hiệu quả hơn việc dựa hoàn toàn vào thao tác xóa cuối phiên.
+Applications can purge data via browser APIs, yet cannot fully control screenshots, clipboards, downloads, extensions, OS backups, or browser syncing. Consequently, minimizing stored data upfront and enforcing short lifetimes is usually more effective than relying entirely on end-of-session cleanup.
 
-## 16. Storage quota, persistence và dữ liệu lỗi thời
+## 16. Storage Quotas, Persistence, and Stale Data
 
-Browser có quota lưu trữ thay đổi theo trình duyệt, thiết bị và dung lượng còn trống. Browser có thể loại bỏ dữ liệu theo cơ chế eviction, đặc biệt khi storage không được đánh dấu persistent hoặc thiết bị thiếu dung lượng.
+Browsers enforce storage quotas varying by browser, device, and free disk space. Browsers can evict data, especially when storage is not marked persistent or devices run low on space.
 
-Các điểm cần xử lý:
+Points to handle:
 
-- Không giả định dữ liệu offline luôn tồn tại.
-- Xử lý QuotaExceededError và lỗi transaction.
-- Dùng navigator.storage.estimate() để quan sát dung lượng khi phù hợp.
-- Chỉ yêu cầu persistent storage nếu chức năng có lý do rõ ràng.
-- Có thể kiểm tra navigator.storage.persisted() để biết trạng thái persistent.
-- Không dùng persistent storage để lưu secret dài hạn.
-- Có chiến lược phục hồi khi cache hoặc IndexedDB bị xóa.
-- Xóa record hết hạn và schema cũ theo migration.
+- Never assume offline data persists indefinitely.
+- Handle QuotaExceededError and transaction failures.
+- Use navigator.storage.estimate() to monitor capacity where appropriate.
+- Request persistent storage only when features have clear justification.
+- Check navigator.storage.persisted() to determine persistence state.
+- Never use persistent storage for long-lived secrets.
+- Maintain recovery strategies when caches or IndexedDB are evicted.
+- Purge expired records and legacy schemas during migrations.
 
-Persistence giúp giảm nguy cơ browser tự eviction trong một số điều kiện; nó không bảo vệ confidentiality, integrity hoặc quyền truy cập dữ liệu.
+Persistence lowers browser eviction risk under certain conditions; it does not protect confidentiality, integrity, or data access control.
 
-## 17. BroadcastChannel, storage event và đồng bộ tab
+## 17. BroadcastChannel, Storage Events, and Tab Synchronization
 
-Ứng dụng nhiều tab có thể dùng storage event hoặc BroadcastChannel để thông báo logout, thay đổi theme hoặc trạng thái dữ liệu. Đây là kênh phối hợp phía client, không phải nguồn thẩm quyền.
+Multi-tab applications can use storage events or BroadcastChannel to broadcast logout, theme changes, or data state updates. This is a client-side coordination channel, not an authority.
 
-Không truyền access token, refresh token, password hoặc secret qua broadcast. Một tab bị XSS có thể nhận hoặc phát message trong phạm vi cùng origin. Chỉ gửi sự kiện tối thiểu như “session state changed” hoặc “clear local account data”, rồi để mỗi tab xác minh trạng thái qua server nếu cần.
+Never transmit access tokens, refresh tokens, passwords, or secrets over broadcasts. An XSS-compromised tab can receive or emit messages within the same origin. Send only minimal signals such as "session state changed" or "clear local account data," and have each tab verify status via the server when needed.
 
-Storage event có hành vi khác nhau tùy API và tab phát sinh thay đổi. Không dùng event như một cơ chế bảo đảm mọi tab đã xóa dữ liệu. Server-side session revocation vẫn là kiểm soát quyết định.
+Storage events behave differently depending on the API and originating tab. Never rely on events as proof that all tabs cleared data. Server-side session revocation remains the decisive control.
 
-## 18. CSP, CORS và Same-Origin Policy
+## 18. CSP, CORS, and the Same-Origin Policy
 
-Ba cơ chế này giải quyết những vấn đề khác nhau:
+These three mechanisms address different problems:
 
-| Cơ chế | Vai trò | Không giải quyết |
+| Mechanism | Role | Does not solve |
 |---|---|---|
-| Same-Origin Policy | Giới hạn script đọc tài nguyên từ origin khác | XSS trong cùng origin, dữ liệu người dùng tự sửa |
-| CORS | Cho phép hoặc từ chối một số cross-origin response được JavaScript đọc | Không phải authentication, không thay CSRF |
-| CSP | Giới hạn nguồn nội dung và script được phép tải/chạy | Không bảo đảm không có XSS hoặc script được phép là an toàn |
-| SameSite cookie | Giảm việc gửi cookie trong một số request cross-site | Không thay thế toàn bộ CSRF protection |
-| HttpOnly | Ngăn JavaScript thông thường đọc cookie | Không ngăn XSS gửi request bằng phiên |
+| Same-Origin Policy | Restricts scripts from reading resources of other origins | Same-origin XSS, user self-tampering |
+| CORS | Permits or denies specific cross-origin responses to be read by JavaScript | Not authentication, does not replace CSRF |
+| CSP | Restricts content and script sources allowed to load/run | Does not guarantee absence of XSS or safety of permitted scripts |
+| SameSite cookies | Reduces cookie transmission in certain cross-site requests | Does not replace full CSRF protection |
+| HttpOnly | Prevents ordinary JavaScript from reading cookies | Does not stop XSS from sending session requests |
 
-Cấu hình CORS quá rộng cùng credential có thể làm lộ response cho origin không mong muốn. Cần allowlist origin cụ thể, không phản chiếu Origin tùy ý và kiểm tra Access-Control-Allow-Credentials phù hợp.
+Overly broad CORS paired with credentials can leak responses to unintended origins. Use exact origin allowlists, never reflect Origin arbitrarily, and validate Access-Control-Allow-Credentials appropriately.
 
-## 19. Kiểm thử browser storage trong phạm vi được duyệt
+## 19. Scoped Browser Storage Testing
 
-Kiểm thử dùng tài khoản thử nghiệm, browser profile và dữ liệu tổng hợp. Không lấy token hoặc dữ liệu của người dùng thật. Mục tiêu là xác minh loại dữ liệu, phạm vi truy cập, vòng đời và hành vi khi có sự kiện bảo mật.
+Testing uses test accounts, browser profiles, and synthetic data. Never extract real users' tokens or data. The objective is verifying data types, access scopes, lifecycles, and behavior during security events.
 
-### 19.1. Inventory và phân loại
+### 19.1. Inventory and Classification
 
-- Liệt kê cookie theo host, Domain, Path, SameSite, Secure, HttpOnly và thời hạn.
-- Kiểm tra localStorage, sessionStorage và IndexedDB có lưu dữ liệu gì.
-- Liệt kê Cache API và service worker registration.
-- Xác định dữ liệu nhạy cảm, token, thông tin cá nhân và dữ liệu có thể tái tạo.
-- Đối chiếu storage với mục đích nghiệp vụ và thời hạn lưu.
+- Enumerate cookies by host, Domain, Path, SameSite, Secure, HttpOnly, and expiration.
+- Inspect what data localStorage, sessionStorage, and IndexedDB store.
+- Enumerate Cache API entries and service worker registrations.
+- Identify sensitive data, tokens, personal information, and regenerable data.
+- Cross-check storage against business purposes and retention lifetimes.
 
-### 19.2. Kiểm tra quyền truy cập và tampering
+### 19.2. Access Control and Tampering Tests
 
-- Sửa giá trị role, tenant hoặc account trong storage thử nghiệm và xác minh server không cấp thêm quyền.
-- Thử record IndexedDB sai schema hoặc sai owner.
-- Kiểm tra ứng dụng từ chối dữ liệu local không hợp lệ.
-- Xác minh một origin khác không thể đọc web storage của origin ứng dụng.
-- Kiểm tra cookie host-only không được gửi tới subdomain ngoài nhu cầu.
-- Kiểm tra script cùng origin có thể đọc dữ liệu nào và liệu dữ liệu nhạy cảm có cần tồn tại ở đó không.
+- Modify role, tenant, or account values in test storage and verify the server grants no extra privileges.
+- Test IndexedDB records with invalid schemas or wrong owners.
+- Verify the application rejects invalid local data.
+- Verify another origin cannot read the application origin's web storage.
+- Verify host-only cookies are not sent to unneeded subdomains.
+- Check which data same-origin scripts can read and whether sensitive data genuinely belongs there.
 
-### 19.3. XSS và script supply chain
+### 19.3. XSS and Script Supply Chain
 
-- Xác minh dữ liệu người dùng không được đưa vào DOM bằng sink không an toàn.
-- Kiểm tra CSP và nguồn script được phép.
-- Rà soát dependency, tag manager và script bên thứ ba.
-- Xác minh session cookie có HttpOnly.
-- Kiểm tra token không nằm trong localStorage hoặc log nếu kiến trúc không yêu cầu.
-- Xác minh dữ liệu offline không thể bị script tùy ý lấy qua API cùng origin.
+- Verify user data never enters the DOM via unsafe sinks.
+- Inspect CSP and permitted script sources.
+- Audit dependencies, tag managers, and third-party scripts.
+- Confirm session cookies carry HttpOnly.
+- Check that tokens do not reside in localStorage or logs unless explicitly required by architecture.
+- Confirm offline data cannot be exfiltrated via arbitrary same-origin scripts through APIs.
 
-### 19.4. Cache và service worker
+### 19.4. Cache and Service Workers
 
-- Đăng nhập bằng tài khoản A, tạo dữ liệu cache thử nghiệm, logout rồi đăng nhập tài khoản B.
-- Xác minh dữ liệu riêng tư của A không hiển thị trong B.
-- Kiểm tra Cache API và IndexedDB được xóa theo chính sách.
-- Kiểm tra service worker cập nhật, cache version và purge cũ.
-- Xác minh response riêng tư không được CDN/shared cache trả nhầm.
-- Kiểm tra ứng dụng xử lý được trường hợp cache bị eviction hoặc storage quota exceeded.
+- Log in with account A, generate test cached data, log out, then log in with account B.
+- Verify A's private data does not appear in B's view.
+- Verify Cache API and IndexedDB are cleared per policy.
+- Test service worker updates, cache versioning, and stale cache purging.
+- Confirm private responses are not mistakenly served by CDNs/shared caches.
+- Verify the app handles cache eviction or storage quota exceeded errors.
 
-### 19.5. Logout và thu hồi
+### 19.5. Logout and Revocation
 
-- Xác minh cookie phiên bị thu hồi phía server.
-- Kiểm tra token trong memory bị xóa.
-- Kiểm tra localStorage/sessionStorage, IndexedDB và Cache API theo chính sách logout.
-- Mở nhiều tab và xác minh trạng thái được cập nhật.
-- Gọi lại API sau logout và xác minh server từ chối.
-- Kiểm tra session bị thu hồi từ một thiết bị khác có hiệu lực theo chính sách.
+- Verify session cookies are revoked server-side.
+- Verify in-memory tokens are cleared.
+- Verify localStorage/sessionStorage, IndexedDB, and Cache API comply with logout policy.
+- Open multiple tabs and verify state updates.
+- Replay API calls post-logout and verify server rejection.
+- Verify sessions revoked from another device take effect per policy.
 
-### 19.6. Điều kiện dừng
+### 19.6. Stop Conditions
 
-Dừng kiểm thử nếu phát hiện dữ liệu thật của người dùng khác, token production, endpoint ngoài scope hoặc hành vi làm mất dữ liệu chưa được phê duyệt. Ghi browser/version, account thử nghiệm, storage API, thời điểm và kết quả; không đưa giá trị token hoặc dữ liệu nhạy cảm vào báo cáo. Báo đầu mối theo Rules of Engagement.
+Stop testing if real data belonging to other users, production tokens, out-of-scope endpoints, or unapproved data-loss behaviors are encountered. Record browser/version, test account, storage API, timestamp, and result; omit token values or sensitive data from reports. Escalate per Rules of Engagement.
 
-## 20. Ví dụ: ứng dụng quản lý công việc có chế độ offline
+## 20. Example: Task Management App with Offline Mode
 
-Một ứng dụng quản lý công việc cho phép nhân viên xem danh sách công việc và chỉnh sửa bản nháp khi mất kết nối. Ứng dụng dùng session cookie để xác thực, IndexedDB để lưu bản nháp và Cache API để lưu asset giao diện.
+A task management application lets employees view task lists and edit drafts while offline. It uses session cookies for authentication, IndexedDB to store drafts, and the Cache API to store UI assets.
 
-Thiết kế tham chiếu:
+Reference design:
 
-| Thành phần | Dữ liệu | Kiểm soát |
+| Component | Data | Controls |
 |---|---|---|
 | Session cookie | Session ID | Secure, HttpOnly, SameSite; server-side revocation |
-| localStorage | Theme và ngôn ngữ | Không lưu token hoặc role |
-| sessionStorage | Trạng thái tab và bộ lọc tạm | Không lưu secret |
-| IndexedDB | Bản nháp chưa đồng bộ | Namespace theo account, validate schema, xóa khi logout theo policy |
-| Cache API | JS/CSS/font và asset công khai | Versioned cache, không cache response cá nhân |
-| Service worker | Điều phối offline và cache | Script được review, scope giới hạn, update/purge có kiểm soát |
-| Server API | Công việc và quyền truy cập | Xác minh session, tenant và quyền trên từng task |
+| localStorage | Theme and language | No tokens or roles stored |
+| sessionStorage | Tab state and temporary filters | No secrets stored |
+| IndexedDB | Unsynced drafts | Namespaced per account, schema-validated, cleared on logout per policy |
+| Cache API | JS/CSS/fonts and public assets | Versioned caches, no caching of personal responses |
+| Service worker | Offline and cache orchestration | Reviewed script, restricted scope, controlled update/purge |
+| Server API | Tasks and access permissions | Validates session, tenant, and per-task permissions |
 
-Khi nhân viên A logout và nhân viên B đăng nhập trên cùng browser profile, ứng dụng phải thu hồi session A, xóa dữ liệu cục bộ của A theo chính sách, tải lại trạng thái từ server và không sử dụng bản nháp của A trong phiên B. Nếu nghiệp vụ yêu cầu giữ bản nháp offline, dữ liệu phải được bảo vệ và chỉ có thể khôi phục khi xác minh đúng account; không chuyển dữ liệu giữa hai danh tính.
+When employee A logs out and employee B logs in on the same browser profile, the app must revoke session A, clear A's local data per policy, reload state from the server, and never load A's drafts inside B's session. If business requirements demand preserving offline drafts, data must be protected and recoverable only upon verifying the exact account; never mix data across identities.
 
-## 21. Mẫu hồ sơ kiểm soát browser storage
+## 21. Browser Storage Control Profile Template
 
-YAML sau minh họa cách ghi nhận một ứng dụng web. Giá trị cần được điều chỉnh theo kiến trúc và phân loại dữ liệu thực tế.
+The YAML below illustrates how to document a web application. Values should be tailored to actual architecture and data classification.
 
 ~~~yaml
 browser_storage:
@@ -626,73 +626,73 @@ browser_storage:
     test_suite: browser-storage-security
 ~~~
 
-Các giá trị như retention, clear_on_logout và scope phải dựa trên yêu cầu offline, mức độ nhạy cảm và thiết kế nhiều tenant. Ví dụ không thay thế cho việc kiểm tra hành vi trên browser được hỗ trợ.
+Values such as retention, clear_on_logout, and scope must match offline requirements, sensitivity, and multi-tenant design. Examples do not substitute for verifying behavior on supported browsers.
 
-## 22. Chỉ số giám sát và quản lý thay đổi
+## 22. Monitoring Metrics and Change Management
 
-Browser storage phần lớn nằm ở client nên server không thể quan sát trực tiếp mọi thao tác đọc/ghi. Có thể giám sát qua telemetry ứng dụng, policy phát hành, kiểm thử browser và sự kiện server-side.
+Because browser storage resides primarily on the client, servers cannot observe every read/write directly. Monitor via application telemetry, release policies, browser testing, and server-side events.
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to observe |
 |---|---|
-| Storage inventory coverage | Tỷ lệ ứng dụng đã khai báo storage API và loại dữ liệu |
-| Sensitive data in web storage | Số phát hiện token hoặc dữ liệu nhạy cảm trong local/session storage |
-| Cookie policy compliance | Tỷ lệ session cookie có thuộc tính yêu cầu |
-| Logout cleanup success | Tỷ lệ kiểm thử xác nhận dữ liệu client được dọn theo policy |
-| Private cache findings | Số response riêng tư bị lưu trong cache không phù hợp |
-| Service worker update failures | Worker lỗi thời hoặc không cập nhật được |
-| Offline data age | Tuổi dữ liệu cục bộ và dữ liệu chưa đồng bộ |
-| Storage quota errors | Tần suất lỗi quota và transaction |
-| CSP violations | Vi phạm policy script hoặc resource |
-| Third-party script changes | Thay đổi dependency, tag manager và nguồn script |
-| Cross-account data incidents | Sự cố dữ liệu tài khoản trước xuất hiện trong phiên tài khoản khác |
+| Storage inventory coverage | Percentage of apps documenting storage APIs and data categories |
+| Sensitive data in web storage | Findings of tokens or sensitive data inside local/session storage |
+| Cookie policy compliance | Percentage of session cookies carrying required attributes |
+| Logout cleanup success | Percentage of tests confirming client data clears per policy |
+| Private cache findings | Private responses stored in improper caches |
+| Service worker update failures | Stale workers or workers failing to update |
+| Offline data age | Age of local data and unsynced payloads |
+| Storage quota errors | Frequency of quota and transaction failures |
+| CSP violations | Violations of script or resource policies |
+| Third-party script changes | Changes to dependencies, tag managers, and script sources |
+| Cross-account data incidents | Incidents where a prior account's data appears in another account's session |
 
-Theo dõi thay đổi ở domain, subdomain, CSP, cookie policy, service worker, frontend dependency và loại dữ liệu lưu trữ. Khi một ứng dụng thêm offline mode hoặc thay đổi token architecture, cần cập nhật inventory và đánh giá lại logout, cache, tenant partitioning cùng khả năng thu hồi.
+Monitor changes across domains, subdomains, CSP, cookie policies, service workers, frontend dependencies, and stored data types. Whenever an app adds offline mode or modifies token architecture, update the inventory and re-evaluate logout, caching, tenant partitioning, and revocation capabilities.
 
-## 23. Sai lầm thường gặp
+## 23. Common Pitfalls
 
-**Lưu refresh token trong localStorage vì dễ triển khai.** XSS cùng origin có thể đọc token và gửi ra ngoài. Ưu tiên BFF hoặc thiết kế token có thời hạn, scope và bảo vệ phù hợp.
+**Storing refresh tokens in localStorage for ease of implementation.** Same-origin XSS can read tokens and exfiltrate them. Prefer BFFs or token designs with appropriate lifetimes, scopes, and protections.
 
-**Cho rằng sessionStorage an toàn hơn localStorage.** Nó chỉ có vòng đời và phạm vi browsing context khác; JavaScript cùng origin vẫn đọc được.
+**Assuming sessionStorage is safer than localStorage.** It merely has a different lifecycle and browsing context scope; same-origin JavaScript can still read it.
 
-**Tin role hoặc tenant trong browser storage.** Người dùng có thể sửa giá trị. Server phải tự xác minh quyền trên từng đối tượng và tenant.
+**Trusting roles or tenants in browser storage.** Users can alter values. The server must independently verify permissions per object and tenant.
 
-**Cho rằng HttpOnly ngăn mọi tác động của XSS.** Script độc hại vẫn có thể thực hiện request bằng cookie tự động được gửi. Cần chống XSS và CSRF.
+**Assuming HttpOnly stops all XSS impacts.** Malicious scripts can still issue requests using automatically attached cookies. Prevent XSS and CSRF alike.
 
-**Dùng SameSite thay toàn bộ CSRF protection.** Một số luồng cross-site cần cookie được gửi và SameSite có giới hạn. Kết hợp token và kiểm tra Origin phù hợp.
+**Using SameSite as the sole CSRF defense.** Some cross-site flows require cookies to be sent, and SameSite has limitations. Combine tokens and appropriate Origin checks.
 
-**Cache response riêng tư trong Cache API.** Dữ liệu có thể còn sau logout hoặc bị hiển thị ở tài khoản khác. Chỉ cache asset công khai hoặc thiết kế phân vùng và xóa nghiêm ngặt.
+**Caching private responses in the Cache API.** Data can linger post-logout or appear to other accounts. Cache only public assets or implement strict partitioning and cleanup.
 
-**Không xóa IndexedDB khi đổi tài khoản.** Bản nháp hoặc hồ sơ của user trước có thể hiển thị cho user sau. Thiết kế namespace theo account và lifecycle cleanup.
+**Failing to clear IndexedDB on account switches.** Drafts or profiles from the previous user can surface to the next user. Design per-account namespacing and lifecycle cleanup.
 
-**Xem mã hóa client-side là bảo vệ khỏi XSS.** Script cùng origin có thể truy cập plaintext hoặc gọi thao tác giải mã. Phân tích vị trí và quyền của khóa.
+**Treating client-side encryption as XSS protection.** Same-origin scripts can access plaintext or trigger decryption operations. Analyze key storage and access privileges.
 
-**Dùng Path cookie để cô lập ứng dụng.** Path không phải ranh giới bảo mật mạnh. Ưu tiên host-only cookie và tách origin khi cần.
+**Using cookie Path to isolate applications.** Path is not a strong security boundary. Prefer host-only cookies and separate origins when needed.
 
-**Không quản lý service worker.** Worker cũ có thể tiếp tục phục vụ asset hoặc response lỗi thời. Version cache, review script và purge có kiểm soát.
+**Neglecting service worker management.** Stale workers can keep serving outdated assets or responses. Version caches, review scripts, and purge deliberately.
 
-**Cho rằng dữ liệu đã xóa khỏi web storage biến mất mọi nơi.** Browser sync, backup, extension, download và hệ điều hành có thể giữ bản sao. Giảm dữ liệu lưu ngay từ đầu.
+**Assuming deleted web storage vanishes everywhere.** Browser sync, backups, extensions, downloads, and OS layers may hold copies. Minimize stored data upfront.
 
-**Không kiểm tra storage tampering.** Dữ liệu local có thể bị sửa. Parse, validate và xem nó là input không tin cậy; không dùng làm nguồn authorization.
+**Skipping storage tampering checks.** Local data can be altered. Parse, validate, and treat it as untrusted input; never use it as an authorization source.
 
-## 24. Quy trình rà soát browser storage
+## 24. Browser Storage Review Process
 
-Một vòng rà soát có thể thực hiện theo trình tự:
+A review cycle can proceed in order:
 
-1. Liệt kê origin, subdomain, browser client, service worker và các storage API được dùng.
-2. Xác định loại dữ liệu, mức phân loại, mục đích và thời hạn lưu cho từng key, store hoặc cache.
-3. Vẽ luồng dữ liệu từ server tới browser storage và từ storage trở lại API.
-4. Xác minh ranh giới origin, cookie Domain/Path/SameSite và quyền truy cập script.
-5. Kiểm tra token, session credential, secret và dữ liệu cá nhân có được lưu không cần thiết hay không.
-6. Rà soát XSS, CSP, third-party script, dependency và extension policy.
-7. Kiểm tra IndexedDB schema, account partitioning, validation, transaction và đồng bộ offline.
-8. Rà soát Cache API, HTTP cache, service worker scope, version và invalidation.
-9. Xác minh logout, account switch, reset mật khẩu và session revocation dọn dữ liệu đúng policy.
-10. Kiểm tra quota, persistence, browser sync, thiết bị dùng chung và khả năng phục hồi.
-11. Thực hiện kiểm thử bằng browser profile và tài khoản thử nghiệm trong scope được duyệt.
-12. Ghi phát hiện, bằng chứng, Owner, mức ưu tiên và thời hạn khắc phục; cập nhật attack surface inventory.
+1. List origins, subdomains, browser clients, service workers, and storage APIs in use.
+2. Identify data types, classification levels, purposes, and retention lifetimes for each key, store, or cache.
+3. Map data flows from server to browser storage and from storage back to APIs.
+4. Verify origin boundaries, cookie Domain/Path/SameSite, and script access privileges.
+5. Inspect whether tokens, session credentials, secrets, or personal data are stored unnecessarily.
+6. Audit XSS, CSP, third-party scripts, dependencies, and extension policies.
+7. Audit IndexedDB schemas, account partitioning, validation, transactions, and offline sync.
+8. Audit Cache API, HTTP caching, service worker scopes, versions, and invalidation.
+9. Verify logout, account switching, password resets, and session revocation clean data per policy.
+10. Inspect quotas, persistence, browser syncing, shared devices, and recovery behavior.
+11. Execute tests using browser profiles and test accounts within approved scope.
+12. Record findings, evidence, Owner, priority, and remediation deadlines; update the attack surface inventory.
 
-Mỗi ứng dụng nên duy trì bản ghi gồm origin, storage API, loại dữ liệu, mục đích, thời hạn, script có quyền truy cập, cache policy, service worker, logout cleanup và bằng chứng kiểm thử. Khi thay đổi kiến trúc frontend, thêm offline support hoặc tích hợp script mới, cần rà soát lại các giả định bảo mật này.
+Every application should maintain a record listing origins, storage APIs, data types, purposes, retention, scripts with access, cache policies, service workers, logout cleanup, and test evidence. Whenever changing frontend architecture, adding offline support, or integrating new scripts, re-evaluate these security assumptions.
 
-## Kết luận
+## Conclusion
 
-Browser storage là một phần của attack surface vì dữ liệu phía client có thể tồn tại lâu, được JavaScript cùng origin truy cập, bị người dùng sửa và được browser gửi hoặc phục vụ lại theo các quy tắc khác nhau. Thiết kế an toàn bắt đầu bằng phân loại dữ liệu và chỉ lưu những gì cần thiết; dùng cookie HttpOnly cho session phù hợp với CSRF protection; tránh lưu credential dài hạn trong web storage; validate dữ liệu local; phân vùng IndexedDB theo account; không cache response riêng tư tùy tiện; quản lý service worker, script bên thứ ba và vòng đời logout. Khi inventory bao phủ origin, storage API, dữ liệu, quyền script và quy trình xóa, tổ chức có thể giảm nguy cơ lộ token, rò rỉ dữ liệu giữa tài khoản và sử dụng lại trạng thái cũ sau khi quyền đã thay đổi.
+Browser storage is part of the attack surface because client-side data can persist long-term, be accessed by same-origin JavaScript, be modified by users, and be transmitted or served back by browsers under various rules. Safe design begins with classifying data and storing only what is needed; using HttpOnly cookies for sessions paired with CSRF defenses; avoiding long-lived credentials in web storage; validating local data; partitioning IndexedDB by account; avoiding arbitrary caching of private responses; and managing service workers, third-party scripts, and logout lifecycles. When inventories cover origins, storage APIs, data, script privileges, and deletion workflows, organizations reduce risks of token exposure, cross-account data leaks, and reuse of stale state after permissions change.

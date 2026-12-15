@@ -1,32 +1,32 @@
-# Gateway và backend — Ranh giới xác thực và ủy quyền trong hệ thống phân tán
+# Gateways and Backends — Authentication and Authorization Boundaries in Distributed Systems
  
-> **Chương:** Authentication trong distributed system  
-> **Chủ đề:** Gateway và backend
+> **Chapter:** Authentication in Distributed Systems  
+> **Topic:** Gateways and backends
 
-Trong hệ thống phân tán, request thường đi qua nhiều thành phần trước khi chạm tới dữ liệu: browser/mobile app, CDN hoặc load balancer, API gateway, backend service, message broker và database. Mỗi thành phần có thể nằm ở một ranh giới tin cậy khác nhau. Vì vậy, xác thực tại gateway là một lớp kiểm soát quan trọng nhưng không tự động chứng minh mọi backend đều có thể tin request, user identity hoặc quyền truy cập mà gateway truyền xuống.
+In distributed systems, requests typically pass through multiple components before reaching data: browser/mobile apps, CDNs or load balancers, API gateways, backend services, message brokers, and databases. Each component may lie within a different trust boundary. Consequently, authentication at the gateway is an important layer of control, yet it does not automatically prove every backend can trust the request, user identity, or access rights propagated by the gateway.
 
-**Gateway** thường là điểm vào tập trung để kết thúc TLS bên ngoài, xác minh access token, giới hạn lưu lượng, định tuyến và áp dụng policy chung. **Backend** thực hiện nghiệp vụ, kiểm tra quyền trên resource và truy cập dữ liệu. Thiết kế an toàn phải xác định rõ gateway chịu trách nhiệm gì, backend phải tự kiểm tra điều gì, danh tính được truyền bằng cơ chế nào và service-to-service call được xác thực ra sao.
+The **gateway** is typically the centralized entry point that terminates external TLS, verifies access tokens, enforces rate limits, routes traffic, and applies common policies. The **backend** executes business logic, checks permissions on resources, and accesses data. Secure design must clearly establish what the gateway is responsible for, what the backend must verify itself, how identity is propagated, and how service-to-service calls are authenticated.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, kết nối authentication, credential, token, session, authorization boundary, tenant context, SSO và workload identity. Người học sẽ mô hình hóa trust boundary giữa gateway và backend, xác minh token đúng audience, truyền principal/delegation an toàn, bảo vệ internal API và xử lý các rủi ro như header spoofing, confused deputy, token replay, stale authorization và request forgery.
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, connecting authentication, credentials, tokens, sessions, authorization boundaries, tenant context, SSO, and workload identity. Learners will model trust boundaries between gateways and backends, verify tokens for the right audience, safely propagate principals/delegation, protect internal APIs, and handle risks such as header spoofing, confused deputy, token replay, stale authorization, and request forgery.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vai trò và giới hạn của API gateway trong authentication của hệ thống phân tán.
-2. Phân biệt xác thực người dùng, xác thực workload/service và authorization trên từng resource.
-3. Thiết kế luồng token validation tại gateway và backend theo issuer, audience, signature, expiry và scope.
-4. Chọn cách truyền identity context bằng token delegation, token exchange hoặc metadata nội bộ có xác thực.
-5. Phân biệt user token, ID token, access token, service token và workload identity.
-6. Thiết lập mTLS hoặc cơ chế workload identity để xác thực gateway với backend.
-7. Ngăn client giả mạo identity header, tenant header hoặc forwarded header.
-8. Áp dụng defense in depth mà không biến gateway thành điểm tin cậy duy nhất.
-9. Xử lý authorization, revocation, cache, retry, asynchronous job và failure mode.
-10. Xây dựng threat model, test plan và checklist production cho gateway/backend authentication.
+1. Explain the role and limits of API gateways in distributed system authentication.
+2. Distinguish user authentication, workload/service authentication, and per-resource authorization.
+3. Design token validation flows at gateways and backends across issuer, audience, signature, expiry, and scope.
+4. Choose how to propagate identity context via token delegation, token exchange, or authenticated internal metadata.
+5. Distinguish user tokens, ID tokens, access tokens, service tokens, and workload identities.
+6. Establish mTLS or workload identity mechanisms to authenticate gateways to backends.
+7. Prevent clients from spoofing identity headers, tenant headers, or forwarded headers.
+8. Apply defense in depth without turning the gateway into a single point of trust.
+9. Handle authorization, revocation, caching, retries, asynchronous jobs, and failure modes.
+10. Build a threat model, test plan, and production checklist for gateway/backend authentication.
 
-## 2. Gateway và backend trong kiến trúc phân tán
+## 2. Gateways and Backends in Distributed Architectures
 
-API gateway là thành phần nhận request từ client và chuyển tiếp tới một hoặc nhiều backend. Nó có thể cung cấp TLS termination, routing, authentication, rate limiting, request size limits, WAF integration và observability. Backend service xử lý logic nghiệp vụ và thường là nơi biết rõ resource, tenant, ownership và điều kiện authorization.
+An API gateway receives requests from clients and forwards them to one or more backends. It can provide TLS termination, routing, authentication, rate limiting, request size limits, WAF integration, and observability. Backend services implement business logic and typically know resource details, tenants, ownership, and authorization conditions.
 
 ~~~mermaid
 flowchart LR
@@ -41,58 +41,58 @@ flowchart LR
     Q --> W["Background worker"]
 ~~~
 
-### 2.1. Những việc gateway thường làm
+### 2.1. What Gateways Typically Do
 
-- Xác minh access token hoặc session theo policy;
-- Chặn request không có authentication hợp lệ;
-- Áp dụng rate limit, quota và giới hạn kích thước;
-- Chuẩn hóa một số metadata của request;
-- Chọn route và backend phù hợp;
-- Ghi correlation ID và security telemetry;
-- Chuyển tiếp identity context theo hợp đồng nội bộ.
+- Verify access tokens or sessions per policy;
+- Block requests lacking valid authentication;
+- Enforce rate limits, quotas, and size limits;
+- Normalize select request metadata;
+- Select appropriate routes and backends;
+- Record correlation IDs and security telemetry;
+- Forward identity context per internal contract.
 
-### 2.2. Những việc backend vẫn phải làm
+### 2.2. What Backends Must Still Do
 
-- Xác thực caller service hoặc gateway;
-- Kiểm tra token/context được phát hành cho đúng backend;
-- Kiểm tra account state, tenant membership và authorization hiện tại;
-- Kiểm tra resource ownership và object-level permission;
-- Xác thực input và trạng thái nghiệp vụ;
-- Kiểm tra lại quyền ở điểm commit với hành động nhạy cảm;
-- Ghi audit theo principal, actor, tenant và action;
-- Không tin dữ liệu identity do client tự gửi.
+- Authenticate the calling service or gateway;
+- Verify tokens/context were issued for that specific backend;
+- Check current account state, tenant membership, and authorization;
+- Check resource ownership and object-level permissions;
+- Validate inputs and business state;
+- Re-check permissions at commit time for sensitive actions;
+- Record audit logs by principal, actor, tenant, and action;
+- Distrust client-supplied identity data.
 
-### 2.3. Gateway không phải authorization oracle
+### 2.3. Gateways Are Not Authorization Oracles
 
-Gateway thường không có đủ dữ liệu nghiệp vụ để biết user có được sửa một bảng điểm cụ thể, xem hồ sơ của một học viên hay phê duyệt một khoản thanh toán hay không. Gateway có thể xác minh token và áp dụng coarse-grained policy, nhưng backend vẫn cần kiểm tra quyền trên resource mà nó quản lý.
+Gateways rarely hold enough business data to know whether a user can edit a specific transcript, view a learner's profile, or approve a payment. A gateway can verify tokens and enforce coarse-grained policies, while the backend must still check permissions on the resources it manages.
 
-## 3. Các danh tính trong một request
+## 3. Identities Involved in a Request
 
-Một request đi qua gateway và backend có thể liên quan tới nhiều principal:
+A request traversing a gateway and backend can involve multiple principals:
 
-| Danh tính | Vai trò | Ví dụ |
+| Identity | Role | Example |
 | --- | --- | --- |
-| **End user** | Người dùng cuối đã đăng nhập | Giảng viên |
-| **Client application** | Ứng dụng gửi request | Web portal hoặc mobile app |
-| **Gateway workload** | Service xử lý và chuyển tiếp request | API gateway instance |
-| **Backend workload** | Service nhận request | Grade service |
-| **Delegated actor** | Danh tính thay mặt user thực hiện hành động | Service A gọi Service B on behalf of user |
-| **Resource owner** | Chủ sở hữu tài nguyên | Tenant/trường học |
+| **End user** | Authenticated end user | Instructor |
+| **Client application** | Application sending the request | Web portal or mobile app |
+| **Gateway workload** | Service handling and forwarding the request | API gateway instance |
+| **Backend workload** | Service receiving the request | Grade service |
+| **Delegated actor** | Identity acting on behalf of the user | Service A calling Service B on behalf of user |
+| **Resource owner** | Owner of the resource | Tenant/school |
 
-Không được gộp các danh tính này thành một trường user ID duy nhất. Backend cần biết ai là người dùng cuối, service nào đang gọi nó, service đó được phép đại diện cho user đến đâu và resource thuộc phạm vi nào.
+Never collapse these identities into a single user ID field. The backend needs to know who the end user is, which service is calling it, how far that service may represent the user, and what scope the resource belongs to.
 
-### 3.1. Subject và actor
+### 3.1. Subject and Actor
 
-- **Subject:** principal mà hành động hướng tới hoặc được thực hiện thay mặt.
-- **Actor:** thực thể trực tiếp gửi request hoặc thực thi hành động.
-- **Client:** ứng dụng OAuth đã yêu cầu token.
-- **Audience:** resource server được phép nhận token.
+- **Subject:** principal toward whom or on whose behalf an action is performed.
+- **Actor:** entity directly sending the request or executing the action.
+- **Client:** OAuth application that requested the token.
+- **Audience:** resource server permitted to receive the token.
 
-Trong delegated call, subject có thể là user, actor là gateway hoặc service A. Nếu backend chỉ thấy user ID mà không xác thực caller service, nó có thể bị một workload khác giả mạo user context.
+In a delegated call, the subject may be the user while the actor is the gateway or service A. If a backend sees only a user ID without authenticating the calling service, another workload could spoof the user context.
 
-## 4. Trust boundary và mô hình tin cậy
+## 4. Trust Boundaries and Trust Models
 
-Một kiến trúc an toàn phải nói rõ thành phần nào được tin, dựa trên bằng chứng nào và trong phạm vi nào.
+A secure architecture must explicitly state which components are trusted, on what evidence, and within what scope.
 
 ~~~mermaid
 flowchart TD
@@ -103,89 +103,89 @@ flowchart TD
     B -->|Authenticated workload identity| I
 ~~~
 
-### 4.1. Không tin mạng nội bộ một cách mặc định
+### 4.1. Do Not Trust the Internal Network by Default
 
-Một service nằm trong private subnet vẫn có thể bị compromise, misconfiguration hoặc bị gọi từ workload không mong muốn. Network location không phải bằng chứng danh tính. Backend cần xác thực service caller và token/context theo policy.
+A service inside a private subnet can still be compromised, misconfigured, or called by an unintended workload. Network location is not proof of identity. Backends must authenticate calling services and verify tokens/context per policy.
 
-### 4.2. TLS termination ở gateway
+### 4.2. TLS Termination at the Gateway
 
-Gateway có thể kết thúc TLS bên ngoài, sau đó tạo kết nối TLS mới tới backend. Nếu gateway gửi HTTP không mã hóa qua mạng nội bộ, request có thể bị nghe lén hoặc sửa đổi khi có kẻ tấn công chiếm được network segment. Với dữ liệu nhạy cảm, dùng TLS nội bộ và mTLS khi cần xác thực hai chiều.
+The gateway can terminate external TLS and then open a new TLS connection to the backend. If the gateway sends unencrypted HTTP over an internal network, requests can be eavesdropped on or tampered with if an attacker compromises a network segment. For sensitive data, use internal TLS, and mTLS when mutual authentication is needed.
 
-### 4.3. Xác định trust theo từng hop
+### 4.3. Defining Trust Per Hop
 
-Client-to-gateway, gateway-to-backend và backend-to-backend là các kết nối khác nhau. Mỗi hop cần:
-- Bên gọi được xác thực;
-- Bên nhận được xác thực;
-- Token có audience phù hợp;
-- Metadata được truyền qua kênh tin cậy;
-- Quyền và phạm vi được giới hạn;
-- Có cơ chế revoke và rotation.
+Client-to-gateway, gateway-to-backend, and backend-to-backend are distinct connections. Each hop requires:
+- The caller is authenticated;
+- The receiver is authenticated;
+- The token has an appropriate audience;
+- Metadata travels over a trusted channel;
+- Permissions and scope are bounded;
+- Revocation and rotation mechanisms exist.
 
-Không suy luận rằng vì hop đầu tiên đã dùng HTTPS thì mọi hop phía sau đều được bảo vệ.
+Never conclude that because the first hop used HTTPS, all subsequent hops are protected.
 
-## 5. Authentication tại gateway
+## 5. Authentication at the Gateway
 
-Gateway có thể đóng vai trò OAuth2 resource server hoặc tích hợp với token introspection/JWKS. Nó cần xác minh access token trước khi định tuyến request.
+The gateway can act as an OAuth2 resource server or integrate with token introspection/JWKS. It must validate access tokens before routing requests.
 
-### 5.1. Các kiểm tra token cơ bản
+### 5.1. Basic Token Checks
 
-Với JWT access token, gateway cần kiểm tra:
-- Chữ ký bằng key được tin cậy từ issuer đã cấu hình;
-- Thuật toán nằm trong allowlist và phù hợp với key;
-- Issuer đúng;
-- Audience bao gồm gateway/API hoặc resource server phù hợp;
-- Thời hạn exp và nbf nếu có;
-- Token type/profile đúng với access token được mong đợi;
-- Scope/permission phù hợp với route coarse-grained;
-- Client, tenant hoặc authentication context nếu policy yêu cầu.
+For JWT access tokens, the gateway must verify:
+- Signature using a trusted key from a configured issuer;
+- Algorithm is on the allowlist and matches the key;
+- Exact issuer;
+- Audience includes the gateway/API or appropriate resource server;
+- `exp` and `nbf` expiration times if present;
+- Token type/profile matches the expected access token;
+- Scope/permissions match the coarse-grained route;
+- Client, tenant, or authentication context if required by policy.
 
-Không chọn thuật toán chỉ dựa trên header của token. Không lấy JWKS từ URL tùy ý do token cung cấp. Cần pin issuer và cấu hình nguồn key đáng tin cậy.
+Never select an algorithm solely from the token header. Never fetch JWKS from an arbitrary URL supplied by the token. Pin the issuer and configure trusted key sources.
 
-### 5.2. JWT access token và ID token
+### 5.2. JWT Access Tokens vs. ID Tokens
 
-ID token chứng minh kết quả đăng nhập cho client OIDC. Access token được cấp để truy cập resource server. API gateway không nên chấp nhận ID token làm bearer credential chỉ vì nó là JWT có chữ ký hợp lệ.
+An ID token proves login results to an OIDC client. An access token is issued to access resource servers. API gateways should never accept an ID token as a bearer credential merely because it is a validly signed JWT.
 
-Token hợp lệ về mặt mật mã nhưng sai loại hoặc sai audience vẫn phải bị từ chối.
+A cryptographically valid token of the wrong type or wrong audience must still be rejected.
 
-### 5.3. Opaque token và introspection
+### 5.3. Opaque Tokens and Introspection
 
-Với opaque access token, gateway có thể gọi introspection endpoint để biết token active, subject, client, scope và audience theo hợp đồng authorization server. Cần bảo vệ kết nối tới introspection service, cache kết quả có TTL phù hợp và xử lý outage theo risk policy.
+For opaque access tokens, the gateway can call an introspection endpoint to determine whether the token is active, along with its subject, client, scope, and audience per the authorization server contract. Secure the connection to the introspection service, cache results with appropriate TTLs, and handle outages per risk policy.
 
-### 5.4. Token validation không thay authorization
+### 5.4. Token Validation Does Not Replace Authorization
 
-Scope như grades:read có thể cho phép truy cập nhóm API, nhưng không chứng minh user có quyền đọc mọi gradebook. Gateway có thể kiểm tra scope thô; backend vẫn kiểm tra tenant, resource ownership, role và trạng thái hiện tại.
+A scope like `grades:read` may allow accessing a group of APIs, yet does not prove a user may read every gradebook. The gateway can check coarse scopes; the backend still checks tenant, resource ownership, roles, and current state.
 
-## 6. Token forwarding: vì sao chuyển nguyên token có thể nguy hiểm?
+## 6. Token Forwarding: Why Passing the Raw Token Can Be Dangerous
 
-Một cách triển khai đơn giản là gateway chuyển tiếp access token do client gửi tới mọi backend. Cách này có thể hoạt động, nhưng cần xem token được cấp cho ai và chứa quyền gì.
+A simple implementation has the gateway forward the client's access token to every backend. This can work, depending on who the token was issued for and what permissions it contains.
 
-Rủi ro:
-- Token có audience dành cho API A nhưng bị gửi sang API B;
-- Backend B chấp nhận token quá rộng;
-- Token của client bị lộ qua log hoặc tracing;
-- Một backend bị compromise có thể dùng token để gọi service khác;
-- Token chứa scope lớn hơn nhu cầu của downstream;
-- Backend không thể phân biệt user gọi trực tiếp hay gateway đại diện.
+Risks:
+- A token with audience for API A gets sent to API B;
+- Backend B accepts overly broad tokens;
+- Client tokens leak into logs or tracing;
+- A compromised backend uses the token to call other services;
+- Tokens carry broader scopes than downstream requires;
+- Backends cannot distinguish direct user calls from gateway delegation.
 
-### 6.1. Khi nào forwarding có thể chấp nhận?
+### 6.1. When Can Forwarding Be Acceptable?
 
-Nếu token được cấp cho đúng resource server, mọi backend nhận token đều thuộc cùng trust boundary và policy cho phép, forwarding có thể phù hợp. Cần giới hạn audience, scope, TTL, network path và secret handling; mỗi backend vẫn xác minh token theo hợp đồng.
+If the token is issued for the exact resource server, all backends receiving it reside in the same trust boundary, and policy permits it, forwarding can be appropriate. Bound audience, scope, TTL, network paths, and secret handling; each backend still validates the token per contract.
 
-### 6.2. Khi nào cần token exchange?
+### 6.2. When Is Token Exchange Needed?
 
-Khi gateway hoặc service A gọi backend B thay mặt user, có thể dùng OAuth 2.0 Token Exchange hoặc cơ chế on-behalf-of đã được IdP hỗ trợ. Token mới có:
-- Audience dành riêng cho backend B;
-- Scope tối thiểu cho nghiệp vụ cần thực hiện;
-- Subject là user gốc;
-- Actor/client thể hiện service gọi;
-- Thời hạn ngắn;
-- Context/tenant được ràng buộc theo policy.
+When a gateway or service A calls backend B on behalf of a user, OAuth 2.0 Token Exchange or an IdP-supported on-behalf-of mechanism can be used. The new token contains:
+- Audience specific to backend B;
+- Minimal scope for the required business operation;
+- Subject as the original user;
+- Actor/client identifying the calling service;
+- Short lifetime;
+- Context/tenant bound per policy.
 
-Không tự tạo token giả hoặc tự ký identity header bằng secret dùng chung nếu đã có cơ chế token exchange/workload identity chuẩn.
+Never fabricate custom tokens or self-sign identity headers with a shared secret when standard token exchange/workload identity mechanisms exist.
 
-## 7. Token exchange và delegation
+## 7. Token Exchange and Delegation
 
-Delegation cho phép một service thực hiện hành động thay mặt user trong phạm vi giới hạn. Nó phải giữ được cả danh tính user gốc và service caller.
+Delegation lets a service perform actions on behalf of a user within bounded scope. It must preserve both the original user identity and the calling service.
 
 ~~~mermaid
 sequenceDiagram
@@ -196,144 +196,144 @@ sequenceDiagram
     C->>G: Request + user access token
     G->>G: Validate issuer, audience, expiry, scope
     G->>AS: Token exchange: subject token + target audience
-    AS-->>G: Token giới hạn cho Backend B
-    G->>B: Request + delegated token qua mTLS
-    B->>B: Validate token và gateway workload
+    AS-->>G: Token scoped to Backend B
+    G->>B: Request + delegated token over mTLS
+    B->>B: Validate token and gateway workload
     B->>B: Authorize user + actor + resource
     B-->>G: Response
     G-->>C: Response
 ~~~
 
-### 7.1. Subject token
+### 7.1. Subject Token
 
-Subject token đại diện user hoặc principal ban đầu. Authorization server xác minh token và policy trước khi phát token mới. Gateway không nên tự tin rằng mọi subject token client gửi đều có thể được exchange.
+The subject token represents the original user or principal. The authorization server validates the token and policy before issuing a new token. The gateway should never assume every subject token sent by a client is eligible for exchange.
 
-### 7.2. Actor token hoặc actor claim
+### 7.2. Actor Token or Actor Claim
 
-Token exchange có thể biểu diễn actor service. Backend cần biết service nào đang thực hiện hành động thay mặt user. Claim actor phải đến từ issuer đáng tin cậy và được xác minh, không phải trường JSON do gateway tự gửi mà backend không kiểm tra.
+Token exchange can represent the actor service. The backend needs to know which service is acting on behalf of the user. The actor claim must come from a trusted issuer and be verified, not be a JSON field inserted by the gateway that the backend skips checking.
 
-### 7.3. Giới hạn delegation
+### 7.3. Delegation Constraints
 
-- Chỉ cho phép target audience đã đăng ký;
-- Scope tối thiểu;
-- TTL ngắn;
-- Không cho delegation chain kéo dài không kiểm soát;
-- Giới hạn số hop hoặc ghi lại delegation chain;
-- Không cho service tự nâng quyền subject;
-- Kiểm tra tenant và resource scope ở backend;
-- Ghi audit actor và subject.
+- Allow only registered target audiences;
+- Minimal scopes;
+- Short TTLs;
+- Disallow uncontrolled delegation chains;
+- Limit hop count or record the delegation chain;
+- Prevent services from elevating subject privileges;
+- Check tenant and resource scope at the backend;
+- Audit actor and subject.
 
-### 7.4. Impersonation và delegation khác nhau
+### 7.4. Impersonation vs. Delegation
 
-Impersonation thường khiến downstream thấy service như thể nó là user. Delegation giữ được thông tin service actor và user subject. Nếu audit cần biết cả người yêu cầu lẫn service thực thi, delegation thường cung cấp ngữ cảnh rõ hơn.
+Impersonation typically makes downstream see the service as if it were the user. Delegation preserves both the service actor and the user subject. When audits require knowing both the requester and the executing service, delegation provides clearer context.
 
-## 8. Xác thực gateway với backend bằng mTLS
+## 8. Authenticating Gateways to Backends with mTLS
 
-mTLS xác thực cả client và server trong TLS handshake. Gateway xác minh certificate của backend; backend xác minh certificate của gateway hoặc workload identity tương ứng.
+mTLS authenticates both client and server during the TLS handshake. The gateway verifies the backend's certificate; the backend verifies the gateway's certificate or corresponding workload identity.
 
-### 8.1. Lợi ích
+### 8.1. Benefits
 
-- Xác thực workload caller dựa trên certificate;
-- Mã hóa dữ liệu trên từng hop;
-- Giảm khả năng workload lạ gọi internal endpoint;
-- Có thể gắn certificate identity với service account/namespace;
-- Hỗ trợ rotation và short-lived certificate trong service mesh/PKI.
+- Authenticates the calling workload via certificates;
+- Encrypts traffic on every hop;
+- Reduces the chance of rogue workloads calling internal endpoints;
+- Can bind certificate identity to service accounts/namespaces;
+- Supports rotation and short-lived certificates in service meshes/PKI.
 
-### 8.2. Những gì mTLS không tự làm
+### 8.2. What mTLS Does Not Do Automatically
 
-mTLS không chứng minh user cuối được phép truy cập resource. Nó chỉ xác thực workload/client certificate và bảo vệ kênh. Backend vẫn cần kiểm tra delegated user context và authorization.
+mTLS does not prove the end user is authorized to access a resource. It only authenticates the workload/client certificate and protects the channel. Backends still must verify delegated user context and authorization.
 
-### 8.3. Certificate identity mapping
+### 8.3. Certificate Identity Mapping
 
-Backend nên ánh xạ certificate identity/SPIFFE ID/SAN vào allowlist service principal hoặc policy. Không chỉ kiểm tra certificate chain tới một CA chung rồi cho mọi certificate trong CA gọi mọi API.
+Backends should map certificate identity/SPIFFE ID/SAN against an allowlist of service principals or policies. Never merely verify the certificate chains to a common CA and then allow every certificate under that CA to call every API.
 
-### 8.4. TLS termination và re-encryption
+### 8.4. TLS Termination and Re-Encryption
 
-Nếu gateway kết thúc TLS client-facing, nó phải mở kết nối TLS/mTLS mới tới backend. Backend không thể coi certificate client ban đầu là peer certificate của kết nối nội bộ nếu gateway đã terminate TLS, trừ khi có một cơ chế proxy attestation riêng được thiết kế và xác minh.
+If the gateway terminates client-facing TLS, it must open a new TLS/mTLS connection to the backend. The backend cannot treat the original client certificate as the peer certificate of the internal connection once the gateway terminates TLS, unless a dedicated, verified proxy attestation mechanism exists.
 
-Không chuyển tiếp certificate subject trong header rồi tin nó như bằng chứng mTLS. Header chỉ là dữ liệu; backend phải xác thực gateway và kiểm tra metadata có nguồn gốc đáng tin.
+Never forward the certificate subject in a header and trust it as mTLS proof. Headers are mere data; the backend must authenticate the gateway and check that metadata comes from a trusted source.
 
-## 9. Workload identity giữa các service
+## 9. Workload Identity Across Services
 
-Trong hệ thống phân tán, service cần danh tính riêng thay vì dùng một API key dùng chung hoặc tin network IP.
+In distributed systems, services need distinct identities rather than relying on a shared API key or trusting network IPs.
 
-### 9.1. Workload identity
+### 9.1. Workload Identity
 
-Workload identity có thể được cấp dựa trên:
-- Service account/namespace;
-- Platform identity của container/VM;
-- SPIFFE ID hoặc hệ thống tương đương;
-- Certificate ngắn hạn;
+Workload identities can be issued based on:
+- Service accounts/namespaces;
+- Container/VM platform identities;
+- SPIFFE IDs or equivalents;
+- Short-lived certificates;
 - Cloud workload identity federation.
 
-Credential cần được cấp tự động, giới hạn audience và có khả năng rotate/revoke.
+Credentials must be provisioned automatically, audience-restricted, and rotatable/revocable.
 
-### 9.2. Least privilege cho service
+### 9.2. Least Privilege for Services
 
-Service A chỉ nên có quyền gọi các operation cần thiết trên service B. Không cấp một token nội bộ có scope admin cho mọi microservice.
+Service A should only hold rights to invoke necessary operations on Service B. Never issue a single internal token with admin scope to every microservice.
 
-### 9.3. Không dùng IP làm danh tính service
+### 9.3. Never Use IPs as Service Identities
 
-IP/hostname có thể thay đổi, được tái sử dụng hoặc chia sẻ qua NAT. Network policy hữu ích như lớp bảo vệ bổ sung, nhưng không thay thế xác thực workload identity.
+IPs/hostnames can change, be reused, or be shared via NAT. Network policies are useful defense in depth, but do not replace workload identity authentication.
 
-## 10. Identity context và internal headers
+## 10. Identity Context and Internal Headers
 
-Một số gateway thêm header như user ID, tenant ID, role hoặc scope để backend đọc. Đây là cách dễ triển khai nhưng có thể nguy hiểm nếu backend không biết header do ai tạo.
+Some gateways inject headers like user ID, tenant ID, role, or scope for backends to read. This is easy to implement yet dangerous if backends cannot tell who created the headers.
 
-### 10.1. Header spoofing
+### 10.1. Header Spoofing
 
-Client có thể gửi trước header:
-- X-User-Id;
-- X-Role;
-- X-Tenant-Id;
-- X-Authenticated-User;
-- X-Forwarded-User.
+Clients can pre-populate headers:
+- `X-User-Id`;
+- `X-Role`;
+- `X-Tenant-Id`;
+- `X-Authenticated-User`;
+- `X-Forwarded-User`.
 
-Nếu gateway chỉ thêm giá trị mới mà không xóa giá trị do client gửi, backend có thể đọc nhầm header attacker kiểm soát.
+If the gateway appends new values without stripping client-supplied values, the backend may mistakenly read an attacker-controlled header.
 
-### 10.2. Quy tắc an toàn
+### 10.2. Safe Rules
 
-- Gateway phải xóa/ghi đè toàn bộ identity header nhận từ client;
-- Backend chỉ nhận traffic từ gateway/service đã xác thực;
-- Kênh nội bộ dùng mTLS hoặc workload identity;
-- Metadata phải theo schema/hợp đồng rõ ràng;
-- Backend xác minh issuer/signature nếu metadata là token/signed assertion;
-- Không coi header tenant/user là bằng chứng duy nhất nếu không có authenticated channel và trust contract;
-- Không cho client gửi role hoặc permission để backend sử dụng.
+- The gateway must strip/overwrite all client-received identity headers;
+- Backends accept traffic only from authenticated gateways/services;
+- Internal channels use mTLS or workload identity;
+- Metadata follows an explicit schema/contract;
+- Backends verify issuer/signature if metadata is a token/signed assertion;
+- Never treat tenant/user headers as sole proof without authenticated channels and trust contracts;
+- Never allow clients to send roles or permissions for backends to honor.
 
-### 10.3. Không tự thiết kế signed header tùy tiện
+### 10.3. Do Not Invent Ad-Hoc Signed Headers
 
-Một header ký bằng HMAC có thể tạo ra một giao thức mới với vấn đề key distribution, rotation, replay, canonicalization, audience, timestamp và downgrade. Ưu tiên access token có audience, token exchange, mTLS hoặc cơ chế assertion tiêu chuẩn. Nếu phải dùng signed context, cần thiết kế và review chuyên môn riêng.
+An HMAC-signed header creates a custom protocol carrying key distribution, rotation, replay, canonicalization, audience, timestamp, and downgrade pitfalls. Prefer audience-scoped access tokens, token exchange, mTLS, or standard assertion mechanisms. If signed context must be used, design and review it rigorously.
 
-## 11. Tenant context qua gateway/backend
+## 11. Tenant Context Across Gateways and Backends
 
-Trong SaaS multi-tenant, tenant selector thường đến từ host, path hoặc request. Gateway có thể resolve tenant sơ bộ, nhưng backend vẫn phải kiểm tra membership và resource ownership.
+In multi-tenant SaaS, the tenant selector often arrives from host, path, or request. The gateway can perform initial tenant resolution, yet the backend must still verify membership and resource ownership.
 
-### 11.1. Tenant context không phải quyền
+### 11.1. Tenant Context is Not Permission
 
-Header tenant đã xác minh chỉ cho biết request đang chọn tenant nào. Nó không chứng minh user là member hoặc resource thuộc tenant đó. Backend cần kiểm tra:
+A verified tenant header only indicates which tenant the request targets. It does not prove the user is a member or the resource belongs to that tenant. The backend must check:
 - Principal subject;
-- Tenant active;
-- Membership active;
-- Role/permission trong tenant;
+- Tenant active status;
+- Membership active status;
+- Role/permissions within the tenant;
 - Resource tenant ownership;
-- Action được phép.
+- Permitted action.
 
-### 11.2. Ràng buộc token với tenant
+### 11.2. Binding Tokens to Tenants
 
-Nếu token chứa tenant claim, backend phải xác minh token và freshness. Một user có thể có role khác nhau trong tenant A và B; không dùng role claim của A khi request nhắm B.
+If a token contains a tenant claim, the backend must verify the token and its freshness. A user can hold different roles in tenants A and B; never apply tenant A's role claims when a request targets tenant B.
 
-### 11.3. Tenant switching
+### 11.3. Tenant Switching
 
-Khi client đổi tenant, gateway/backend phải resolve lại tenant và kiểm tra membership. Không dùng lại cache authorization của tenant trước. Với request song song, context phải được gắn vào từng request hoặc token/session scope cụ thể để tránh lẫn tenant.
+When a client switches tenants, the gateway/backend must re-resolve the tenant and check membership. Never reuse cached authorization from the prior tenant. Under concurrent requests, context must be bound to each request or specific token/session scope to avoid cross-tenant mix-ups.
 
-## 12. Authorization defense in depth
+## 12. Authorization Defense in Depth
 
-Gateway có thể chặn request không có token hợp lệ hoặc scope coarse-grained. Backend là nơi hiểu domain resource nên cần quyết định object-level.
+Gateways can block requests lacking valid tokens or coarse-grained scopes. Backends understand domain resources and must make object-level decisions.
 
 ~~~mermaid
 flowchart TD
-    R["Request đến gateway"] --> G1["Validate access token"]
+    R["Request arrives at gateway"] --> G1["Validate access token"]
     G1 --> G2["Coarse route/scope policy"]
     G2 --> M["mTLS + workload identity"]
     M --> B1["Backend validate delegated token"]
@@ -341,193 +341,193 @@ flowchart TD
     B2 --> B3["Check resource tenant + ownership"]
     B3 --> B4["Check action/role/ABAC"]
     B4 --> D{"Allowed?"}
-    D -->|"Có"| X["Thực hiện nghiệp vụ"]
-    D -->|"Không"| N["DENY + audit"]
+    D -->|"Yes"| X["Execute business logic"]
+    D -->|"No"| N["DENY + audit"]
 ~~~
 
-### 12.1. Authentication và authorization là hai bước riêng
+### 12.1. Authentication and Authorization Are Separate Steps
 
-Gateway xác minh token không có nghĩa request được phép. Backend không nên suy luận quyền từ việc request đến qua gateway. Backend cũng không nên chỉ kiểm tra user ID mà bỏ qua action và resource.
+Token validation at the gateway does not mean the request is authorized. Backends should not infer authorization merely because a request arrived via the gateway. Nor should backends check only the user ID while ignoring action and resource.
 
-### 12.2. Policy enforcement ở backend
+### 12.2. Policy Enforcement at the Backend
 
-Mỗi backend cần xác định:
-- Những issuer/client nào được chấp nhận;
-- Audience nào dành cho service;
-- Service caller nào được gọi endpoint;
-- User subject nào đang được đại diện;
-- Action/resource/tenant nào được phép;
-- Authentication freshness/assurance có đủ không.
+Every backend must determine:
+- Which issuers/clients are accepted;
+- Which audience belongs to the service;
+- Which calling services may invoke endpoints;
+- Which user subject is being represented;
+- Which actions/resources/tenants are permitted;
+- Whether authentication freshness/assurance is sufficient.
 
-### 12.3. Internal endpoint không mặc nhiên an toàn
+### 12.3. Internal Endpoints Are Not Inherently Safe
 
-Endpoint nội bộ có thể bị gọi qua SSRF, compromised workload, misconfigured ingress hoặc service mesh bypass. Mọi endpoint nhạy cảm cần authentication và authorization phù hợp dù không public Internet.
+Internal endpoints can be reached via SSRF, compromised workloads, misconfigured ingress, or service mesh bypasses. Sensitive endpoints require appropriate authentication and authorization even when not exposed to the public Internet.
 
-## 13. API gateway và backend theo mô hình BFF
+## 13. API Gateways and Backends in the BFF Pattern
 
-Backend-for-Frontend (BFF) có thể giữ token ở server-side và cung cấp cookie session cho browser. Browser không nhất thiết nhận access token dùng trực tiếp với mọi API.
+A Backend-for-Frontend (BFF) can hold tokens server-side and issue session cookies to browsers. Browsers do not necessarily receive access tokens usable directly against every API.
 
-### 13.1. Lợi ích
+### 13.1. Benefits
 
-- Giảm exposure của access/refresh token trong browser;
-- Có thể quản lý session server-side;
-- Giới hạn token theo backend và audience;
-- Kiểm soát CSRF, cookie và session lifecycle tập trung.
+- Reduces exposure of access/refresh tokens in the browser;
+- Enables server-side session management;
+- Scopes tokens by backend and audience;
+- Centralizes CSRF, cookie, and session lifecycle controls.
 
-### 13.2. Rủi ro
+### 13.2. Risks
 
-- BFF trở thành thành phần nhạy cảm cần harden;
-- Cookie session cần CSRF protection;
-- BFF phải xác thực downstream service và scope;
-- Không biến BFF thành proxy có quyền rộng không kiểm soát;
-- Session revocation và logout cần đồng bộ.
+- The BFF becomes a sensitive component requiring hardening;
+- Cookie sessions require CSRF protection;
+- The BFF must authenticate downstream services and scopes;
+- Avoid turning the BFF into an uncontrolled broadly privileged proxy;
+- Session revocation and logout must stay synchronized.
 
-### 13.3. BFF vẫn phải bảo vệ backend
+### 13.3. A BFF Must Still Protect Backends
 
-Nếu BFF gọi backend bằng service token rộng, backend có thể mất ngữ cảnh user. Dùng delegation hoặc policy context có xác thực để backend biết hành động được thực hiện thay mặt ai.
+If a BFF calls backends using a broad service token, backends lose user context. Use delegation or verified policy context so backends know on whose behalf the action is performed.
 
-## 14. Request context, tracing và audit
+## 14. Request Context, Tracing, and Auditing
 
-Observability metadata giúp theo dõi request nhưng không phải bằng chứng authentication.
+Observability metadata helps track requests, but is not authentication evidence.
 
-### 14.1. Correlation ID và trace context
+### 14.1. Correlation IDs and Trace Context
 
-Trace ID, span ID và correlation ID phục vụ liên kết log/tracing. Chúng có thể đến từ client và cần được validate/normalize theo policy. Không dùng trace ID làm identity, tenant authorization hoặc secret.
+Trace IDs, span IDs, and correlation IDs link logs/traces. They may originate from clients and must be validated/normalized per policy. Never use trace IDs as identity, tenant authorization, or secrets.
 
-### 14.2. Security audit context
+### 14.2. Security Audit Context
 
-Audit event có thể ghi:
+Audit events can record:
 - Subject/user reference;
 - Actor/workload identity;
 - Client application;
 - Tenant;
-- Action và resource reference;
-- Authentication method/context cần thiết;
+- Action and resource reference;
+- Required authentication method/context;
 - Gateway/backend service;
-- Decision và reason code;
+- Decision and reason code;
 - Correlation ID;
-- Timestamp và policy version.
+- Timestamp and policy version.
 
-Không ghi access token, refresh token, session cookie, password hoặc private key vào log.
+Never log access tokens, refresh tokens, session cookies, passwords, or private keys.
 
-### 14.3. Giữ actor chain
+### 14.3. Preserving the Actor Chain
 
-Trong call chain A -> B -> C, audit nên giữ được:
-- User gốc;
-- Service A là actor đầu tiên;
-- Service B là actor tiếp theo;
-- Token audience và scope được sử dụng;
-- Request/correlation reference.
+In a call chain `A -> B -> C`, audits should preserve:
+- Original user;
+- Service A as first actor;
+- Service B as subsequent actor;
+- Token audiences and scopes used;
+- Request/correlation references.
 
-Không ghi đè subject thành service account rồi làm mất user gốc nếu nghiệp vụ cần accountability.
+Do not overwrite the subject with a service account and lose the original user when business accountability requires it.
 
-## 15. Replay, token theft và sender constraint
+## 15. Replay, Token Theft, and Sender Constraints
 
-Bearer token có thể được dùng bởi bất kỳ ai nắm giữ nó cho tới khi hết hạn hoặc bị revoke. Gateway/backend cần giảm khả năng token bị lấy và tái sử dụng.
+A bearer token can be used by anyone possessing it until it expires or is revoked. Gateways/backends must reduce theft and reuse opportunities.
 
-### 15.1. Giảm rủi ro bearer token
+### 15.1. Reducing Bearer Token Risk
 
-- TLS trên mọi hop;
-- Không log token hoặc đưa token vào URL;
-- TTL ngắn và scope tối thiểu;
-- Bảo vệ secret store và process memory;
-- Revoke token/session khi compromise;
-- Hạn chế audience;
-- Tránh chuyển token tới service không cần nó.
+- TLS on every hop;
+- Never log tokens or place them in URLs;
+- Short TTLs and minimal scopes;
+- Protect secret stores and process memory;
+- Revoke tokens/sessions upon compromise;
+- Restrict audiences;
+- Avoid passing tokens to services that do not need them.
 
-### 15.2. Sender-constrained token
+### 15.2. Sender-Constrained Tokens
 
-Có thể dùng mTLS-bound access token hoặc DPoP theo khả năng hệ sinh thái. Token gắn với key của client/caller khiến việc đánh cắp token đơn lẻ khó tái sử dụng từ một client khác. Resource server phải xác minh proof và binding đúng chuẩn; chỉ bật claim mà không kiểm tra proof là không đủ.
+mTLS-bound access tokens or DPoP can be used depending on ecosystem support. Binding tokens to the client/caller's key makes stolen tokens harder to reuse from another client. Resource servers must properly verify proofs and bindings; enabling the claim without checking the proof is insufficient.
 
-### 15.3. Replay trong service-to-service
+### 15.3. Replay in Service-to-Service Calls
 
-Với request có tác động tài chính hoặc thay đổi trạng thái, có thể cần idempotency key, request nonce hoặc transaction reference. Idempotency không thay thế authentication, nhưng giúp tránh thực hiện cùng một nghiệp vụ nhiều lần khi retry hoặc replay.
+For requests with financial impact or state changes, idempotency keys, request nonces, or transaction references may be needed. Idempotency does not replace authentication, though it prevents executing the same business operation repeatedly on retries or replays.
 
-## 16. Revocation, freshness và cache
+## 16. Revocation, Freshness, and Caching
 
-Trong distributed system, trạng thái token/membership/role có thể thay đổi trong khi request vẫn đang chạy.
+In distributed systems, token/membership/role state can change while a request is in flight.
 
-### 16.1. JWT và stale authorization
+### 16.1. JWTs and Stale Authorization
 
-JWT tự chứa có thể được backend xác minh offline đến exp. Nếu user bị khóa hoặc membership bị revoke sau khi token phát hành, backend có thể tiếp tục chấp nhận claim cũ nếu không có freshness mechanism.
+Self-contained JWTs can be verified offline by backends until `exp`. If a user is locked out or membership is revoked after token issuance, backends may continue accepting old claims unless a freshness mechanism exists.
 
-### 16.2. Cơ chế cập nhật
+### 16.2. Update Mechanisms
 
-- Access token TTL ngắn;
-- Introspection cho token opaque hoặc action nhạy cảm;
-- Session/authorization version;
-- Revocation event và cache invalidation;
-- Online membership/role check;
-- Token exchange với audience/scope ngắn hạn.
+- Short access token TTLs;
+- Introspection for opaque tokens or sensitive actions;
+- Session/authorization versions;
+- Revocation events and cache invalidation;
+- Online membership/role checks;
+- Token exchange with short-lived audience/scope.
 
-### 16.3. Cache policy
+### 16.3. Cache Policy
 
-Cache token validation hoặc authorization decision cần key chứa principal, audience, tenant, action/resource và version liên quan. TTL phải phù hợp với SLA revoke. Không dùng cache key chỉ theo user ID cho mọi backend hoặc tenant.
+Caching token validations or authorization decisions requires keys containing principal, audience, tenant, action/resource, and relevant versions. TTLs must align with revocation SLAs. Never cache solely by user ID across all backends or tenants.
 
-### 16.4. In-flight request
+### 16.4. In-Flight Requests
 
-Nếu role hoặc session bị revoke sau khi gateway đã xác minh nhưng trước khi backend commit, action nhạy cảm cần recheck state tại điểm commit. Định nghĩa rõ request nào được phép hoàn tất sau revoke và request nào phải bị hủy.
+If a role or session is revoked after gateway validation but before backend commit, sensitive actions must re-check state at commit time. Clearly define which requests may finish after revocation and which must abort.
 
-## 17. Failure mode và degraded operation
+## 17. Failure Modes and Degraded Operation
 
-Gateway, identity provider, introspection endpoint, service mesh và backend có thể gặp outage. Fail mode cần dựa trên loại hành động.
+Gateways, identity providers, introspection endpoints, service meshes, and backends can experience outages. Fail modes must depend on the action type.
 
-| Sự cố | Hành động an toàn có thể áp dụng |
+| Incident | Safe Action to Apply |
 | --- | --- |
-| JWKS/issuer không truy cập được | Dùng key cache còn hợp lệ theo policy; không tin key mới chưa xác minh |
-| Introspection outage | Fail closed cho action nhạy cảm; chỉ dùng cache active trong TTL đã phê duyệt |
-| mTLS certificate hết hạn | Từ chối kết nối workload; khôi phục qua PKI/rotation |
-| Gateway unavailable | Failover gateway có cùng trust policy; không bypass authentication |
-| Backend không nhận identity context | Từ chối request, không đoán user từ header khác |
-| Revocation event bị mất | Reconciliation/version check phát hiện stale state |
-| Policy engine outage | Fail closed cho quyền cao; degraded mode chỉ khi đã được phê duyệt |
-| Clock skew | Xử lý exp/nbf với clock sync và leeway nhỏ có kiểm soát |
+| JWKS/issuer unreachable | Use valid cached keys per policy; never trust unverified new keys |
+| Introspection outage | Fail closed for sensitive actions; use cached active entries only within approved TTL |
+| mTLS certificate expired | Reject workload connection; recover via PKI/rotation |
+| Gateway unavailable | Fail over to gateway sharing the same trust policy; never bypass authentication |
+| Backend receives no identity context | Reject request; never guess user from other headers |
+| Revocation event lost | Reconciliation/version checks detect stale state |
+| Policy engine outage | Fail closed for high privileges; degraded mode only where pre-approved |
+| Clock skew | Handle `exp`/`nbf` with clock sync and small controlled leeway |
 
-Không tự động cho phép mọi request khi gateway hoặc identity provider gặp lỗi. Một số thao tác ít rủi ro có thể có degraded mode, nhưng phải định nghĩa rõ phạm vi và audit.
+Do not automatically allow all requests when gateways or identity providers fail. Certain low-risk operations may use degraded modes, provided scope and auditing are explicitly defined.
 
-## 18. Retry, queue và asynchronous delegation
+## 18. Retries, Queues, and Asynchronous Delegation
 
-Một request có thể chuyển thành message hoặc background job. Khi đó, HTTP connection và token gốc có thể đã hết hạn trước khi job chạy.
+A request may turn into a message or background job. By then, the original HTTP connection and token may have expired before the job runs.
 
-### 18.1. Không đưa bearer token nguyên dạng vào queue
+### 18.1. Do Not Place Raw Bearer Tokens in Queues
 
-Token có thể bị lộ qua broker, dead-letter queue, message dump hoặc replay. Thay vào đó, lưu reference tới transaction hoặc phát một delegated job credential ngắn hạn, có audience và scope cụ thể.
+Tokens can leak via brokers, dead-letter queues, message dumps, or replays. Instead, store transaction references or issue short-lived delegated job credentials with specific audiences and scopes.
 
-### 18.2. Job identity
+### 18.2. Job Identity
 
-Job cần xác định:
-- Workload identity của worker;
-- Actor/user đã yêu cầu;
-- Tenant đã xác minh;
-- Action và resource scope;
-- Purpose và thời điểm hết hạn;
-- Authorization policy cần recheck;
-- Idempotency/correlation reference.
+Jobs must identify:
+- Worker's workload identity;
+- Requesting actor/user;
+- Verified tenant;
+- Action and resource scope;
+- Purpose and expiration time;
+- Authorization policies to re-check;
+- Idempotency/correlation references.
 
-### 18.3. Reauthorize khi thực thi
+### 18.3. Reauthorizing on Execution
 
-Nếu membership hoặc quyền user thay đổi trước lúc job chạy, policy phải xác định job tiếp tục, hủy hay yêu cầu approval mới. Với export dữ liệu nhạy cảm, kiểm tra lại account, tenant, resource ownership và authorization trước khi tạo artifact.
+If membership or user permissions change before the job runs, policy must specify whether the job continues, cancels, or requires fresh approval. For sensitive data exports, re-check account, tenant, resource ownership, and authorization before generating artifacts.
 
-## 19. Threat model cho gateway và backend
+## 19. Threat Model for Gateways and Backends
 
-| Threat | Cách xảy ra | Kiểm soát |
+| Threat | How It Happens | Control |
 | --- | --- | --- |
-| Header spoofing | Client gửi X-User-ID/X-Role giả | Gateway xóa header; backend xác thực gateway và token |
-| Wrong audience | Token của API A gửi tới API B | Backend kiểm tra aud chính xác |
-| ID token misuse | API chấp nhận ID token làm access token | Kiểm tra token type/profile và audience |
-| Confused deputy | Gateway/service quyền rộng làm thay caller | Delegation, actor identity và least privilege |
-| Token replay | Bearer token bị đánh cắp và dùng lại | TLS, TTL, audience, sender constraint, revoke |
-| Stale authorization | Role/membership đã thu hồi nhưng token/cache cũ | Version, introspection và online check |
-| Internal network trust | Workload lạ gọi backend private | mTLS/workload identity và service policy |
-| Tenant spoofing | Caller thay tenant header/body | Resolve tenant server-side và membership check |
-| Gateway bypass | Client truy cập backend trực tiếp | Network policy + backend authentication |
-| Token leakage | Token xuất hiện trong log/tracing | Redaction, secret handling và access control |
-| Overbroad service token | Một service gọi mọi backend | Audience/scope riêng cho từng service |
-| Replay/duplicate action | Retry thực hiện giao dịch nhiều lần | Idempotency và transaction binding |
-| Queue context loss | Job thiếu actor/tenant hoặc token hết hạn | Authenticated job identity và reauthorization |
-| JWKS confusion | Tin key URL hoặc kid tùy ý | Pin issuer/JWKS source, validate key selection |
+| Header spoofing | Client sends fake `X-User-ID`/`X-Role` | Gateway strips headers; backend authenticates gateway and tokens |
+| Wrong audience | Token for API A sent to API B | Backend validates exact `aud` |
+| ID token misuse | API accepts ID token as access token | Check token type/profile and audience |
+| Confused deputy | Broadly privileged gateway/service acts for caller | Delegation, actor identity, and least privilege |
+| Token replay | Bearer token stolen and reused | TLS, TTL, audience, sender constraints, revocation |
+| Stale authorization | Revoked role/membership still in old token/cache | Versioning, introspection, and online checks |
+| Internal network trust | Rogue workload calls private backend | mTLS/workload identity and service policies |
+| Tenant spoofing | Caller alters tenant header/body | Server-side tenant resolution and membership checks |
+| Gateway bypass | Client hits backend directly | Network policy + backend authentication |
+| Token leakage | Tokens appear in logs/tracing | Redaction, secret handling, and access controls |
+| Overbroad service token | One service calls every backend | Per-service audiences/scopes |
+| Replay/duplicate action | Retries execute transactions multiple times | Idempotency and transaction binding |
+| Queue context loss | Job lacks actor/tenant or token expired | Authenticated job identity and reauthorization |
+| JWKS confusion | Trusting arbitrary key URLs or `kid` | Pin issuer/JWKS source, validate key selection |
 
-## 20. Pseudocode gateway và backend
+## 20. Gateway and Backend Pseudocode
 
 ### 20.1. Gateway
 
@@ -597,118 +597,118 @@ handle_internal_request(request, peer_identity):
     return execute_with_audit_context()
 ~~~
 
-Pseudocode mô tả nguyên tắc. Thực tế cần thư viện OAuth/OIDC đã được kiểm chứng, kiểm tra token profile, clock skew, key rotation, parsing limits, transaction boundary, error mapping và policy version. Không tự triển khai mật mã hoặc JWT verification bằng code tự viết.
+This pseudocode illustrates principles. Production systems need vetted OAuth/OIDC libraries checking token profiles, clock skew, key rotation, parsing limits, transaction boundaries, error mapping, and policy versions. Never roll custom cryptography or JWT verification code.
 
-## 21. Kiểm thử gateway và backend authentication
+## 21. Testing Gateway and Backend Authentication
 
-Test trong staging với issuer, gateway, backend và workload identity giả lập. Không dùng token production hoặc secret thật.
+Test in staging with simulated issuers, gateways, backends, and workload identities. Never use production tokens or real secrets.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected Result |
 | --- | --- | --- |
-| Valid token | Access token đúng issuer/audience/expiry | Gateway chấp nhận nếu scope hợp lệ |
-| Wrong issuer | Token từ IdP không tin cậy | Gateway từ chối |
-| Wrong audience | Token cho API A gửi API B | Backend từ chối |
-| ID token | Dùng ID token gọi API | Từ chối |
-| Expired token | Token hết hạn | Từ chối |
-| Wrong algorithm | Token dùng alg ngoài allowlist | Từ chối |
-| Unknown key | kid không có trong JWKS tin cậy | Từ chối hoặc refresh JWKS theo policy |
-| JWKS outage | Identity provider tạm lỗi | Dùng cache hợp lệ hoặc fail closed theo policy |
-| Header spoof | Client gửi X-User-ID/X-Role giả | Gateway xóa/ghi đè; backend không tin |
-| Direct backend | Client gọi thẳng internal backend | Network/workload authentication từ chối |
-| mTLS identity | Certificate gateway hợp lệ | Backend xác minh đúng workload |
-| Untrusted workload | Certificate từ workload không allowlist | Backend từ chối |
-| Token forwarding | Token audience API A chuyển sang B | B từ chối |
-| Token exchange | Delegated token audience B, scope tối thiểu | B chấp nhận nếu actor/user/policy hợp lệ |
-| Actor mismatch | Actor claim không khớp workload peer | Từ chối |
-| Confused deputy | Service A yêu cầu quyền ngoài delegation | Từ chối |
-| Tenant spoof | Thay tenant header/body | Membership/resource check từ chối |
-| Stale membership | Membership bị revoke sau token issue | Bị từ chối trong SLA |
-| Replay | Dùng lại request/transaction đã tiêu thụ | Idempotency/nonce ngăn xử lý lặp |
-| Cache leakage | Decision của user/tenant A dùng cho B | Cache key/version ngăn tái sử dụng |
-| Queue token | Message chứa bearer token nhạy cảm | Kiểm tra policy; ưu tiên credential reference |
-| Background job | Actor mất membership trước khi job chạy | Reauthorize hoặc hủy theo policy |
-| In-flight revoke | Revoke xảy ra trước commit action | Recheck tại commit theo SLA |
-| Log redaction | Bật debug/trace | Không log token, cookie hoặc private key |
-| Gateway failover | Chuyển sang gateway instance khác | Trust policy và key configuration nhất quán |
+| Valid token | Access token with valid issuer/audience/expiry | Gateway accepts if scope is valid |
+| Wrong issuer | Token from untrusted IdP | Gateway rejects |
+| Wrong audience | Token for API A sent to API B | Backend rejects |
+| ID token | Using ID token to call API | Rejected |
+| Expired token | Expired token | Rejected |
+| Wrong algorithm | Token uses `alg` outside allowlist | Rejected |
+| Unknown key | `kid` missing from trusted JWKS | Rejected or JWKS refreshed per policy |
+| JWKS outage | Identity provider temporarily fails | Use valid cache or fail closed per policy |
+| Header spoof | Client sends fake `X-User-ID`/`X-Role` | Gateway strips/overwrites; backend does not trust |
+| Direct backend | Client calls internal backend directly | Network/workload authentication rejects |
+| mTLS identity | Valid gateway certificate | Backend verifies exact workload |
+| Untrusted workload | Certificate from non-allowlisted workload | Backend rejects |
+| Token forwarding | Token with API A audience forwarded to B | B rejects |
+| Token exchange | Delegated token with audience B, minimal scope | B accepts if actor/user/policy are valid |
+| Actor mismatch | Actor claim mismatches workload peer | Rejected |
+| Confused deputy | Service A requests permissions outside delegation | Rejected |
+| Tenant spoof | Alter tenant header/body | Membership/resource checks reject |
+| Stale membership | Membership revoked after token issuance | Rejected within SLA |
+| Replay | Reuse consumed request/transaction | Idempotency/nonce prevents duplicate processing |
+| Cache leakage | Decision for user/tenant A used for B | Cache key/version prevents reuse |
+| Queue token | Message contains sensitive bearer token | Policy check; prefer credential references |
+| Background job | Actor loses membership before job executes | Reauthorize or cancel per policy |
+| In-flight revoke | Revocation occurs before action commit | Re-check at commit per SLA |
+| Log redaction | Debug/trace enabled | No tokens, cookies, or private keys logged |
+| Gateway failover | Fail over to another gateway instance | Trust policy and key config remain consistent |
 
-### 21.1. Bất biến bảo mật
+### 21.1. Security Invariants
 
-- Gateway không chuyển tiếp identity header do client tự kiểm soát;
-- Backend xác thực workload caller trên từng hop;
-- Token có đúng issuer, audience, type, expiry và scope;
-- ID token không được dùng thay access token;
-- Backend kiểm tra subject, actor, tenant, resource và action;
-- Token exchange không mở rộng quyền ngoài policy;
-- Direct backend access không bypass gateway/backend authentication;
-- Stale membership, session hoặc role không được dùng vô thời hạn;
-- Log và queue không chứa bearer secret không cần thiết.
+- Gateways never forward client-controlled identity headers;
+- Backends authenticate the calling workload on every hop;
+- Tokens carry exact issuer, audience, type, expiry, and scope;
+- ID tokens are never used in place of access tokens;
+- Backends check subject, actor, tenant, resource, and action;
+- Token exchange does not expand permissions beyond policy;
+- Direct backend access cannot bypass gateway/backend authentication;
+- Stale memberships, sessions, or roles are never honored indefinitely;
+- Logs and queues contain no unnecessary bearer secrets.
 
-## 22. Những lỗi triển khai thường gặp
+## 22. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ xác thực ở gateway | Backend bị gọi trực tiếp hoặc caller giả mạo | Backend authentication và network policy |
-| Backend tin X-User-ID | Client giả danh người dùng | Authenticated context/token |
-| Forward mọi token tới mọi service | Token có audience/scope quá rộng | Token exchange và audience riêng |
-| Chấp nhận ID token làm API token | Nhầm mục đích token | Validate token type/profile và aud |
-| Tin private network | Workload compromise có thể gọi API | mTLS/workload identity |
-| mTLS được xem là user auth | Service hợp lệ truy cập sai user/resource | Delegated user token và authorization |
-| Chỉ kiểm tra scope tại gateway | Không kiểm tra resource ownership | Backend object-level authorization |
-| Không giữ actor chain | Audit không biết service nào thực thi | Subject + actor context |
-| Forwarded header không được làm sạch | Header spoofing | Strip/overwrite ở gateway |
-| Token trong log | Credential leakage | Redaction và secret scanning |
-| Không xử lý token revoke | Token/session cũ còn dùng được | TTL/version/introspection/revocation |
-| Dùng shared service secret | Blast radius lớn và khó attribution | Workload identity riêng |
-| Queue giữ bearer token | Token bị lộ hoặc replay | Job identity và token exchange |
-| Fail open khi IdP outage | Authentication bypass | Risk-based fail mode |
+| Authenticating only at the gateway | Backends called directly or callers spoofed | Backend authentication and network policies |
+| Backends trusting `X-User-ID` | Users impersonated by clients | Authenticated context/tokens |
+| Forwarding all tokens to all services | Tokens hold overly broad audience/scope | Token exchange and dedicated audiences |
+| Accepting ID tokens as API tokens | Token purpose confusion | Validate token type/profile and `aud` |
+| Trusting the private network | Compromised workloads call APIs | mTLS/workload identity |
+| Treating mTLS as user auth | Valid services access wrong users/resources | Delegated user tokens and authorization |
+| Checking scopes only at gateway | Missing resource ownership checks | Backend object-level authorization |
+| Dropping the actor chain | Audits lose track of executing services | Subject + actor context |
+| Unsanitized forwarded headers | Header spoofing | Strip/overwrite at gateway |
+| Tokens in logs | Credential leakage | Redaction and secret scanning |
+| No token revocation handling | Old tokens/sessions remain usable | TTL/version/introspection/revocation |
+| Shared service secrets | Large blast radius and poor attribution | Dedicated workload identities |
+| Queues holding bearer tokens | Token exposure or replay | Job identities and token exchange |
+| Failing open during IdP outages | Authentication bypass | Risk-based fail modes |
 
-## 23. Checklist production
+## 23. Production Checklist
 
-1. **Trust boundary:** Mỗi hop client/gateway/backend/service có trust contract rõ?
-2. **Gateway:** Token được xác minh theo issuer, audience, signature, type, expiry và scope?
-3. **Backend:** Backend có xác thực caller workload và delegated token?
-4. **Audience:** Mỗi resource server có audience riêng hoặc trust domain được xác định?
-5. **Delegation:** Subject và actor được giữ rõ; token exchange có scope/TTL tối thiểu?
-6. **mTLS:** Gateway/backend certificate được xác minh, mapping vào service identity và rotate?
-7. **Headers:** Identity/tenant/forwarded headers từ client bị strip hoặc overwrite?
-8. **Authorization:** Backend kiểm tra membership, tenant, resource ownership và action?
-9. **Direct access:** Backend không thể bị gọi qua đường bypass không được bảo vệ?
-10. **Token lifecycle:** TTL, revocation, refresh, cache và key rotation có SLA?
-11. **Replay:** Sender constraint, nonce hoặc idempotency được dùng khi phù hợp?
-12. **Async:** Queue/job giữ actor/tenant/purpose và reauthorize khi thực thi?
-13. **Observability:** Trace/correlation không bị nhầm là identity; log redaction hoạt động?
-14. **Failure mode:** IdP, JWKS, introspection, gateway hoặc policy outage không làm fail open?
-15. **Tenant:** Tenant context được resolve và kiểm tra ở backend?
-16. **Operations:** Có inventory workload, certificate, service scope và owner?
-17. **Testing:** Có test direct backend, header spoof, wrong audience, stale token, replay và confused deputy?
+1. **Trust boundaries:** Does every client/gateway/backend/service hop have an explicit trust contract?
+2. **Gateway:** Are tokens validated for issuer, audience, signature, type, expiry, and scope?
+3. **Backend:** Do backends authenticate calling workloads and delegated tokens?
+4. **Audience:** Does each resource server have its own audience or defined trust domain?
+5. **Delegation:** Are subject and actor kept distinct, with minimal scope/TTL on token exchange?
+6. **mTLS:** Are gateway/backend certificates verified, mapped to service identities, and rotated?
+7. **Headers:** Are client identity/tenant/forwarded headers stripped or overwritten?
+8. **Authorization:** Do backends verify membership, tenant, resource ownership, and action?
+9. **Direct access:** Can backends be reached via unprotected bypass paths?
+10. **Token lifecycle:** Do TTLs, revocation, refresh, caching, and key rotation have SLAs?
+11. **Replay:** Are sender constraints, nonces, or idempotency used where appropriate?
+12. **Async:** Do queues/jobs retain actor/tenant/purpose and reauthorize on execution?
+13. **Observability:** Are traces/correlations kept distinct from identity, with log redaction active?
+14. **Failure modes:** Do IdP, JWKS, introspection, gateway, or policy outages avoid failing open?
+15. **Tenant:** Is tenant context resolved and verified at the backend?
+16. **Operations:** Is there an inventory of workloads, certificates, service scopes, and owners?
+17. **Testing:** Are direct backend access, header spoofing, wrong audience, stale tokens, replay, and confused deputy tested?
 
-## 24. Bài tập tình huống
+## 24. Scenario Exercise
 
-Một nền tảng học tập có API gateway xác minh JWT từ IdP. Gateway thêm các header X-User-ID, X-Role và X-Tenant-ID rồi gọi ba backend qua HTTP trong private network. Backend chỉ kiểm tra các header này, không xác minh token hoặc caller service. Một service có thể chuyển tiếp nguyên bearer token của user tới mọi backend. JWT có audience chung và TTL 12 giờ. Khi user bị xóa membership, gateway cache role trong 30 phút.
+A learning platform has an API gateway that verifies JWTs from an IdP. The gateway adds `X-User-ID`, `X-Role`, and `X-Tenant-ID` headers and calls three backends over HTTP within a private network. Backends check only these headers without validating tokens or calling services. One service can forward a user's raw bearer token to any backend. JWTs have a shared audience and a 12-hour TTL. When a user's membership is deleted, the gateway caches roles for 30 minutes.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định ít nhất **tám rủi ro** trong trust boundary, header propagation, token audience và authorization.
-2. Thiết kế gateway-to-backend mTLS và xác thực workload identity.
-3. Đề xuất token exchange hoặc delegation token có audience/scope riêng.
-4. Xác định dữ liệu subject, actor, tenant và resource cần backend kiểm tra.
-5. Thiết kế cơ chế loại bỏ identity header do client gửi.
-6. Đề xuất xử lý JWT cũ, cache membership và request đang chạy khi revoke.
-7. Xây dựng test cho direct backend access, header spoofing, wrong audience, actor mismatch và confused deputy.
+1. Identify at least **eight risks** across trust boundaries, header propagation, token audience, and authorization.
+2. Design gateway-to-backend mTLS and workload identity authentication.
+3. Propose token exchange or delegation tokens with separate audiences/scopes.
+4. Identify the subject, actor, tenant, and resource data backends must verify.
+5. Design a mechanism to strip client-sent identity headers.
+6. Propose how to handle old JWTs, cached memberships, and in-flight requests upon revocation.
+7. Build tests for direct backend access, header spoofing, wrong audience, actor mismatch, and confused deputy.
 
-**Gợi ý đối chiếu:** private network không phải identity; backend cần xác thực gateway/service; không tin header identity chưa được bảo vệ; audience riêng và token exchange giới hạn scope; backend kiểm tra tenant/resource; membership freshness và revoke có SLA; không log bearer token.
+**Reference guide:** private networks are not identities; backends must authenticate gateways/services; never trust unprotected identity headers; dedicated audiences and token exchange bound scopes; backends verify tenants/resources; membership freshness and revocation need SLAs; never log bearer tokens.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-- Gateway là điểm kiểm soát đầu vào hữu ích, nhưng không thay thế authentication và authorization ở backend.
-- Mỗi hop cần xác thực caller, xác thực peer, token audience phù hợp và metadata có nguồn gốc đáng tin.
-- Access token dành cho resource server; ID token dành cho client OIDC và không nên dùng thay access token.
-- Forward nguyên bearer token có thể mở rộng blast radius; token exchange/delegation giúp giới hạn audience, scope và giữ actor chain.
-- mTLS xác thực workload và bảo vệ kênh, không chứng minh user có quyền trên resource.
-- Identity header chỉ đáng tin khi được gateway làm sạch, truyền qua authenticated channel và backend xác minh theo trust contract.
-- Backend phải kiểm tra principal, actor, tenant, membership, resource ownership và action.
-- JWT/cache có thể giữ quyền cũ; cần TTL, version, introspection, invalidation và recheck tại commit.
-- Queue/background job cần workload identity, actor/tenant context và reauthorization khi thực thi.
-- Observability metadata không phải authentication evidence; không log token hoặc secret.
+- Gateways are valuable entry-point controls, yet do not replace authentication and authorization at backends.
+- Every hop requires caller authentication, peer authentication, appropriate token audience, and metadata from trusted sources.
+- Access tokens belong to resource servers; ID tokens belong to OIDC clients and must not substitute for access tokens.
+- Forwarding raw bearer tokens widens blast radius; token exchange/delegation scopes audience and permissions while preserving the actor chain.
+- mTLS authenticates workloads and protects channels, not user resource permissions.
+- Identity headers are trustworthy only when sanitized by the gateway, transmitted over authenticated channels, and verified by the backend per trust contract.
+- Backends must check principal, actor, tenant, membership, resource ownership, and action.
+- JWTs/caches can retain stale rights; TTLs, versioning, introspection, invalidation, and commit-time re-checks are required.
+- Queues/background jobs require workload identity, actor/tenant context, and execution-time reauthorization.
+- Observability metadata is not authentication evidence; never log tokens or secrets.
 
-Gateway và backend phối hợp an toàn khi **gateway xác minh danh tính và giới hạn request ở điểm vào, backend xác thực service caller và tự quyết định quyền trên resource, còn token/context truyền giữa chúng có audience, scope, actor và tenant rõ ràng**. Ranh giới tin cậy phải được duy trì qua mọi hop, kể cả queue và background worker, để một thành phần bị compromise không thể tự nhận danh tính hoặc quyền của thành phần khác.
+Gateways and backends cooperate securely when **the gateway verifies identity and constrains requests at ingress, the backend authenticates calling services and makes its own resource permission decisions, and tokens/context propagated between them carry explicit audience, scope, actor, and tenant**. Trust boundaries must be maintained across every hop, including queues and background workers, so no compromised component can assume another's identity or privileges.

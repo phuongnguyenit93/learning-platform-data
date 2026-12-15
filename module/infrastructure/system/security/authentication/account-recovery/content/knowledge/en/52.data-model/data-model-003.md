@@ -1,59 +1,59 @@
-# Recovery factor entity: mô hình thực thể phương tiện khôi phục tài khoản
+# Recovery Factor Entity: Account Recovery Factor Entity Model
 
-Một tài khoản có thể có email khôi phục, số điện thoại đã đăng ký, bộ mã dự phòng hoặc một credential còn sử dụng được trong một quy trình thay thế thông tin xác thực. Nếu hệ thống chỉ lưu một danh sách chuỗi như `["email", "sms", "backup-code"]`, nó không biết phương tiện nào đã được xác minh, phương tiện nào đang chờ đăng ký và phương tiện nào đã bị thu hồi.
+An account may have a recovery email, a registered phone number, a set of backup codes, or a still-usable credential in a credential replacement workflow. If the system only stores a list of strings like `["email", "sms", "backup-code"]`, it does not know which factor has been verified, which is pending enrollment, and which has been revoked.
 
-**Recovery factor entity** là thực thể miền dùng để quản lý một phương tiện khôi phục được liên kết với một tài khoản, bao gồm loại phương tiện, trạng thái vòng đời, nguồn dữ liệu và các mốc cần thiết để áp dụng chính sách.
+A **recovery factor entity** is a domain entity used to manage a recovery method associated with an account, including factor type, lifecycle state, data provenance, and timestamps required to enforce policy.
 
-Trong SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, thực thể này hỗ trợ quyết định phương tiện nào có thể tham gia khôi phục khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị. Bản thân một bản ghi không chứng minh người đang gửi yêu cầu kiểm soát phương tiện đó.
+In SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, this entity supports deciding which factors can participate in recovery when a user loses a password, MFA, passkey, or device. A record by itself does not prove that the requester controls that factor.
 
-## 1. Xác định đúng ý nghĩa của “factor”
+## 1. Defining the Exact Meaning of "Factor"
 
-Trong bài này, `RecoveryFactor` là tên thực thể của một mô hình ứng dụng. Nó không có nghĩa mọi phương tiện khôi phục đều là một yếu tố xác thực độc lập hoặc đều có cùng mức đảm bảo.
+In this article, `RecoveryFactor` is the entity name in an application model. It does not mean every recovery factor is an independent authentication factor or carries the same assurance level.
 
-Ví dụ, hai địa chỉ email có thể cùng thuộc một hộp thư; SMS và email có thể cùng được truy cập từ một điện thoại. Có hai bản ghi không tự chứng minh có hai bằng chứng độc lập.
+For example, two email addresses may belong to the same inbox; SMS and email may both be accessed from the same phone. Having two records does not by itself prove having two independent pieces of evidence.
 
-[NIST SP 800-63B-4 về quản lý sự kiện xác thực](https://pages.nist.gov/800-63-4/sp800-63b/events/) phân biệt các phương thức khôi phục như mã lưu sẵn, mã được phát hành, liên hệ khôi phục và xác minh danh tính lại. Tên thực thể trong ứng dụng cần diễn đạt phạm vi của sản phẩm, không được coi là một schema do NIST quy định.
+[NIST SP 800-63B-4 on Authentication Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/) distinguishes recovery methods such as pre-stored codes, issued codes, recovery contacts, and identity re-proofing. Entity names in an application should express the product's scope and must not be treated as a schema mandated by NIST.
 
-Cũng cần phân biệt:
+It is also necessary to distinguish:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| Recovery factor | Phương tiện đã đăng ký hoặc đang được đăng ký cho tài khoản |
-| Recovery challenge | Một lần yêu cầu chứng minh quyền kiểm soát phương tiện |
-| Recovery evidence | Kết quả xác minh trong một ngữ cảnh và thời hạn cụ thể |
-| Recovery transaction | Lần khôi phục đang diễn ra, với các bước và chính sách |
-| Recovery token | Bí mật hoặc tham chiếu dùng để thực hiện một hành động giới hạn |
-| Recovery session | Phiên có quyền giới hạn sau một hoặc nhiều bước xác minh |
+| Recovery factor | Method registered or being registered for the account |
+| Recovery challenge | A single request to prove control over a factor |
+| Recovery evidence | Verification result within a specific context and validity window |
+| Recovery transaction | Ongoing recovery attempt, with its steps and policies |
+| Recovery token | Secret or reference used to perform a restricted action |
+| Recovery session | Session with restricted privileges after one or more verification steps |
 
-Email khôi phục có thể tồn tại nhiều tháng. Mã gửi đến email đó chỉ có hiệu lực cho một challenge cụ thể. Không đặt hai vòng đời này vào cùng một cột `expiresAt` rồi sử dụng chung.
+A recovery email may exist for many months. A code sent to that email is only valid for a specific challenge. Do not put both lifecycles into the same `expiresAt` column and share it.
 
-## 2. Danh tính và phạm vi sở hữu
+## 2. Identity and Ownership Scope
 
-Một recovery factor cần được gắn rõ với:
+A recovery factor must be explicitly bound to:
 
-- Tenant hoặc phạm vi tổ chức, nếu hệ thống có nhiều tenant.
-- Tài khoản sở hữu.
-- Định danh factor ổn định.
-- Loại phương tiện.
-- Trạng thái hiện tại và phiên bản dữ liệu.
+- Tenant or organizational scope, if the system is multi-tenant.
+- Owning account.
+- Stable factor identifier.
+- Factor kind.
+- Current state and data version.
 
-Có thể hình dung danh tính như:
+Identity can be thought of as:
 
 ```text
 tenantId + accountId + factorId
 ```
 
-Ngay cả khi `factorId` là UUID khó đoán, API vẫn cần kiểm tra quyền trong đúng tenant và tài khoản. Định danh không thay thế phân quyền.
+Even when `factorId` is an unguessable UUID, the API still needs to check permissions within the exact tenant and account. Identifiers do not replace authorization.
 
-Các thao tác như kích hoạt, tạm ngưng hoặc thu hồi không nên chỉ tìm theo `factorId` lấy từ request rồi cập nhật. Phạm vi truy cập phải được xác định từ ngữ cảnh đã được máy chủ xác thực hoặc từ quyền của giao dịch khôi phục.
+Operations such as activation, suspension, or revocation should not look up only by `factorId` taken from the request and update it. Access scope must be determined from a server-authenticated context or from the permissions of the recovery transaction.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
 revokeFactor(request.factorId)
 ```
 
-Chữ ký miền rõ hơn:
+Clearer domain signature:
 
 ```text
 revokeFactor(
@@ -65,76 +65,76 @@ revokeFactor(
 )
 ```
 
-Đây là cách diễn đạt trách nhiệm, không phải bằng chứng rằng một hàm có các tham số này đã thực hiện đầy đủ kiểm tra.
+This is a way of expressing responsibility, not proof that a function with these parameters has already performed all checks.
 
-## 3. Các nhóm thuộc tính cốt lõi
+## 3. Core Attribute Groups
 
-| Nhóm | Thuộc tính minh họa | Mục đích |
+| Group | Illustrative Attributes | Purpose |
 | --- | --- | --- |
-| Danh tính | `tenantId`, `accountId`, `factorId` | Gắn đúng chủ sở hữu |
-| Phân loại | `kind` | Chọn cơ chế xử lý phù hợp |
-| Vòng đời | `state`, `stateReason` | Xác định trạng thái hiện tại |
-| Đăng ký | `createdAt`, `enrollmentExpiresAt` | Quản lý yêu cầu đăng ký chưa hoàn tất |
-| Kích hoạt | `activatedAt`, `bindingEvidenceId` | Ghi nhận việc hoàn tất điều kiện đăng ký |
-| Thu hồi | `revokedAt` | Ghi nhận điểm kết thúc sử dụng |
-| Dữ liệu nền | `materialVersion` | Nhận biết thế hệ credential hoặc liên kết liên quan |
-| Đồng thời | `rowVersion` | Ngăn cập nhật ghi đè từ trạng thái cũ |
-| Trình bày | `displayLabel` | Nhãn cho giao diện trong phạm vi được phép |
+| Identity | `tenantId`, `accountId`, `factorId` | Bind to exact owner |
+| Classification | `kind` | Select appropriate processing mechanism |
+| Lifecycle | `state`, `stateReason` | Determine current status |
+| Enrollment | `createdAt`, `enrollmentExpiresAt` | Manage incomplete enrollment requests |
+| Activation | `activatedAt`, `bindingEvidenceId` | Record completion of enrollment requirements |
+| Revocation | `revokedAt` | Record end of use |
+| Underlying data | `materialVersion` | Identify the generation of related credential or binding |
+| Concurrency | `rowVersion` | Prevent updates overwriting from stale state |
+| Presentation | `displayLabel` | UI label within allowed scope |
 
-`bindingEvidenceId` nên tham chiếu đến kết quả hoặc hồ sơ đăng ký được máy chủ quản lý, có phạm vi tài khoản và mục đích rõ ràng. Không nhận một chuỗi “đã xác minh” từ client rồi lưu như bằng chứng.
+`bindingEvidenceId` should reference a server-managed enrollment result or dossier with clear account and purpose scope. Do not accept a "verified" string from the client and store it as evidence.
 
-`activatedAt` không bảo đảm chủ tài khoản vẫn kiểm soát phương tiện mãi mãi. Một số điện thoại có thể được chuyển cho người khác; email có thể bị xâm nhập. Trạng thái hoạt động chỉ là một phần của quyết định sử dụng tại thời điểm hiện tại.
+`activatedAt` does not guarantee the account owner controls the factor forever. A phone number can be reassigned to someone else; an email can be compromised. Active state is only one part of the usage decision at the current moment.
 
-`displayLabel` như “Email cá nhân” không phải địa chỉ nhận và không phải định danh bảo mật. Không dùng nhãn để tra đích gửi hoặc xác định hai yếu tố có độc lập hay không.
+`displayLabel` such as "Personal Email" is not a delivery address and not a security identifier. Do not use labels to look up delivery destinations or determine whether two factors are independent.
 
-## 4. Vòng đời cần có chuyển trạng thái rõ ràng
+## 4. Lifecycle Needs Clear State Transitions
 
-Một mô hình tối giản có thể dùng bốn trạng thái:
+A minimal model can use four states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `PENDING` | Đã tạo yêu cầu đăng ký nhưng chưa hoàn tất điều kiện |
-| `ACTIVE` | Đã đăng ký thành công và có thể được chính sách xem xét sử dụng |
-| `SUSPENDED` | Tạm dừng sử dụng để xử lý rủi ro hoặc chờ đánh giá |
-| `REVOKED` | Đã thu hồi; bản ghi này không được sử dụng lại |
+| `PENDING` | Enrollment request created but requirements not yet completed |
+| `ACTIVE` | Successfully enrolled and eligible for policy consideration |
+| `SUSPENDED` | Temporarily paused to handle risk or await evaluation |
+| `REVOKED` | Revoked; this record must not be reused |
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> ACTIVE: Hoàn tất đăng ký hợp lệ
-    PENDING --> REVOKED: Hủy hoặc đóng đăng ký
-    ACTIVE --> SUSPENDED: Tạm ngưng theo chính sách
-    SUSPENDED --> ACTIVE: Đánh giá và cho phép lại
-    ACTIVE --> REVOKED: Thu hồi hoặc thay thế
-    SUSPENDED --> REVOKED: Thu hồi
+    PENDING --> ACTIVE: Valid enrollment completed
+    PENDING --> REVOKED: Cancel or close enrollment
+    ACTIVE --> SUSPENDED: Suspend per policy
+    SUSPENDED --> ACTIVE: Evaluate and re-allow
+    ACTIVE --> REVOKED: Revoke or replace
+    SUSPENDED --> REVOKED: Revoke
     REVOKED --> [*]
 ```
 
-Các chuyển trạng thái là quyết định nghiệp vụ cần được kiểm tra, không phải một endpoint cho phép client gán tùy ý `state`.
+State transitions are business decisions that must be checked, not an endpoint letting the client arbitrarily assign `state`.
 
-### Đăng ký chờ không phải phương tiện dự phòng đang dùng được
+### Pending Enrollments Are Not Usable Backup Methods
 
-Nếu người dùng nhập email mới nhưng chưa chứng minh quyền kiểm soát, factor phải ở trạng thái chờ. Nó không được xuất hiện như phương tiện có thể nhận mã khôi phục tài khoản ngay lập tức.
+If a user enters a new email without proving control, the factor must remain in pending state. It must not appear as a method capable of receiving account recovery codes immediately.
 
-Đồng thời, chứng minh có thể đọc email mới chưa đủ để cấp quyền thay đổi factor của một tài khoản đang được bảo vệ. Hệ thống còn cần xác định người đang đăng ký có quyền thay đổi tài khoản đó.
+At the same time, proving the ability to read the new email is not sufficient to grant permission to change factors on a protected account. The system also needs to establish that the person enrolling has permission to modify that account.
 
-### Thu hồi là trạng thái kết thúc
+### Revocation Is a Terminal State
 
-Không biến một factor đã thu hồi trở lại hoạt động chỉ vì người dùng nhập lại cùng địa chỉ. Có thể tạo một bản ghi mới và thực hiện lại quy trình đăng ký theo chính sách.
+Do not turn a revoked factor back to active just because the user re-enters the same address. A new record can be created and the enrollment process repeated per policy.
 
-Cách này giữ được sự phân biệt giữa thế hệ cũ và thế hệ mới, giúp một challenge cũ không được gắn nhầm vào phương tiện vừa đăng ký lại.
+This keeps the distinction between the old generation and the new generation, preventing an old challenge from being mistakenly attached to a newly re-enrolled factor.
 
-### Hết hạn đăng ký có thể được kiểm tra theo thời gian
+### Enrollment Expiration Can Be Checked by Time
 
-Một factor `PENDING` có thể đã vượt `enrollmentExpiresAt` nhưng tác vụ dọn dữ liệu chưa cập nhật trạng thái. Việc kích hoạt vẫn phải bị từ chối theo thời gian máy chủ.
+A `PENDING` factor may have passed `enrollmentExpiresAt` before a cleanup job updates its status. Activation must still be rejected based on server time.
 
-Không phụ thuộc vào lịch cleanup để bảo đảm yêu cầu đăng ký hết hạn không được sử dụng.
+Do not depend on cleanup schedules to ensure expired enrollment requests are not used.
 
-## 5. Tách bản ghi chung khỏi dữ liệu theo loại
+## 5. Separate Shared Record from Type-Specific Data
 
-Không nên tạo một bảng có hàng chục cột như email, điện thoại, public key, mã dự phòng và khóa mã hóa, rồi để phần lớn cột luôn null.
+Do not create a table with dozens of columns such as email, phone, public key, backup codes, and encryption keys, leaving most columns always null.
 
-Một hướng thiết kế là:
+One design direction is:
 
 ```text
 RecoveryFactor
@@ -144,27 +144,27 @@ RecoveryFactor
   └── AuthenticatorReference
 ```
 
-Đây là quan hệ khái niệm: mỗi factor cần dữ liệu đúng loại của nó, không có nghĩa một factor đồng thời sở hữu tất cả các nhánh.
+This is a conceptual relationship: each factor needs data matching its type, not that a single factor simultaneously owns all branches.
 
-### 5.1. Liên kết email hoặc số điện thoại
+### 5.1. Email or Phone Binding
 
-Phần dữ liệu theo loại có thể chứa:
+The type-specific data portion can contain:
 
-- Tham chiếu đến địa chỉ hoặc số điện thoại đã được xác minh.
-- Bản mã của đích liên hệ nếu hệ thống lưu trực tiếp.
-- Thông tin phiên bản khóa mã hóa.
-- Thời điểm xác minh liên kết.
-- Tham chiếu bằng chứng đăng ký.
+- Reference to the verified address or phone number.
+- Ciphertext of the contact destination if stored directly by the system.
+- Encryption key version information.
+- Binding verification timestamp.
+- Enrollment evidence reference.
 
-Khi cần tra cứu trùng đích, có thể thiết kế chỉ mục tra cứu được bảo vệ, chẳng hạn giá trị HMAC với khóa quản lý riêng. Không mặc định một hash công khai của email hoặc số điện thoại ngăn được việc dò từ điển.
+When duplicate-destination lookup is needed, a protected lookup index can be designed, such as an HMAC value using a separately managed key. Do not assume a public hash of an email or phone number prevents dictionary attacks.
 
-Quy tắc chuẩn hóa địa chỉ cần thống nhất với cơ chế nhận và xác minh. Không tự chuyển mọi phần của email thành chữ thường hoặc loại dấu chấm theo quy tắc của một nhà cung cấp rồi áp dụng cho tất cả nhà cung cấp.
+Address normalization rules must be consistent with delivery and verification mechanisms. Do not arbitrarily lowercase all parts of an email or strip dots following one provider's rules and apply them to all providers.
 
-Giá trị đã che như `m***@example.com` phục vụ trình bày. Nó không đủ để gửi thư và không phải nguồn dữ liệu chuẩn.
+Masked values such as `m***@example.com` serve presentation. They are not sufficient for sending mail and are not canonical source data.
 
-### 5.2. Bộ mã dự phòng
+### 5.2. Backup Code Set
 
-Factor có thể đại diện cho một bộ mã. Từng mã là bản ghi con với trạng thái tiêu thụ riêng:
+A factor can represent a set of codes. Each code is a child record with its own consumption state:
 
 ```text
 BackupCodeItem
@@ -178,25 +178,25 @@ BackupCodeItem
   consumedAt
 ```
 
-Không lưu toàn bộ mã thô trong JSON của factor để có thể hiển thị lại tùy ý.
+Do not store all raw codes in the factor's JSON just to be able to display them again arbitrarily.
 
-Thiết kế verifier phải phù hợp với cách sinh mã, entropy và yêu cầu lưu trữ. Không coi một hàm hash nhanh bất kỳ là đủ cho mọi mã, đặc biệt với mã ngắn dễ đoán. Việc thử mã còn cần giới hạn tần suất và số lần thử.
+Verifier design must fit code generation, entropy, and storage requirements. Do not treat an arbitrary fast hash function as sufficient for every code, especially short guessable codes. Code attempts also require rate limiting and attempt limits.
 
-Số mã còn lại có thể được tính từ các bản ghi chưa tiêu thụ hoặc được duy trì bằng cơ chế nhất quán. Một bộ đếm cache không được là bằng chứng duy nhất rằng một mã cụ thể vẫn dùng được.
+Remaining code count can be computed from unconsumed records or maintained by a consistent mechanism. A cached counter must not be the sole proof that a specific code is still usable.
 
-### 5.3. Tham chiếu authenticator
+### 5.3. Authenticator Reference
 
-Nếu sản phẩm cho phép sử dụng một authenticator còn giữ được trong quy trình thay thế credential, factor có thể tham chiếu đến registry credential đã có.
+If the product allows using a retained authenticator during a credential replacement flow, the factor can reference an existing credential registry.
 
-Không sao chép private key vào thực thể. Với credential khóa công khai, dữ liệu kiểm chứng cần theo cơ chế của authenticator; factor chỉ tham chiếu và bổ sung chính sách phù hợp.
+Do not copy private keys into the entity. For public-key credentials, verification data must follow the authenticator's mechanism; the factor only references it and adds appropriate policy.
 
-Nếu registry gốc cho biết credential đã bị thu hồi, bản sao `ACTIVE` trong recovery factor không được làm credential đó hợp lệ trở lại.
+If the source registry indicates the credential has been revoked, an `ACTIVE` copy in recovery factor must not make that credential valid again.
 
-Không phải mọi trường hợp dùng credential còn hoạt động đều là account recovery theo cùng một định nghĩa. Cần phân loại luồng đúng, thay vì gộp việc đổi mật khẩu có xác thực sẵn và mất toàn bộ phương tiện vào một chính sách yếu hơn.
+Not every case of using an active credential is account recovery under the same definition. Flows must be properly classified rather than merging authenticated password changes and total factor loss into a weaker policy.
 
-## 6. Ví dụ bảng dữ liệu quan hệ
+## 6. Relational Data Table Example
 
-Đoạn DDL dưới đây minh họa bảng chung theo cú pháp PostgreSQL. Nó không phải migration hoàn chỉnh. Giả sử bảng `account` có khóa ứng viên `(tenant_id, account_id)`.
+The DDL below illustrates the shared table in PostgreSQL syntax. It is not a complete migration. Assume the `account` table has candidate key `(tenant_id, account_id)`.
 
 ```sql
 CREATE TABLE recovery_factor (
@@ -290,35 +290,35 @@ CREATE INDEX recovery_factor_account_state_idx
     );
 ```
 
-Các ràng buộc giúp loại dữ liệu có cấu trúc mâu thuẫn, nhưng chưa chứng minh việc kích hoạt được phép. Ví dụ, một `binding_evidence_id` khác null chưa chứng minh bằng chứng còn hạn, đúng tài khoản hoặc đúng mục đích.
+Constraints help rule out structurally contradictory data, but do not yet prove that activation is permitted. For example, a non-null `binding_evidence_id` does not prove the evidence is still valid, belongs to the right account, or matches the right purpose.
 
-[Tài liệu PostgreSQL về constraints](https://www.postgresql.org/docs/current/ddl-constraints.html) phân biệt vai trò của `CHECK`, `UNIQUE` và khóa ngoại. `CHECK` không phải cơ chế bảo đảm điều kiện liên bảng hoặc điều kiện thay đổi chỉ vì thời gian trôi qua.
+[PostgreSQL Documentation on Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html) distinguishes the roles of `CHECK`, `UNIQUE`, and foreign keys. `CHECK` is not a mechanism for guaranteeing cross-table conditions or conditions that change merely because time passes.
 
-Vì vậy:
+Therefore:
 
-- Quan hệ tài khoản dùng khóa ngoại theo phạm vi.
-- Bằng chứng đăng ký cần quan hệ và kiểm tra phạm vi tương ứng trong thiết kế đầy đủ.
-- Dữ liệu theo loại cần bảo đảm tương thích với `kind`.
-- Giới hạn thời gian được kiểm tra tại thao tác sử dụng.
-- Chuyển trạng thái và phân quyền được thực hiện trong dịch vụ miền.
+- Account relationships use scoped foreign keys.
+- Enrollment evidence needs corresponding relationships and scope checks in the complete design.
+- Type-specific data must ensure compatibility with `kind`.
+- Time limits are checked at the time of use.
+- State transitions and authorization are enforced in the domain service.
 
-Không dùng `CHECK (enrollment_expires_at > now())` để coi một hàng tự động hết hiệu lực theo thời gian. Cơ sở dữ liệu không tự chạy lại điều kiện đó mỗi giây.
+Do not use `CHECK (enrollment_expires_at > now())` to treat a row as automatically expiring over time. The database does not re-evaluate that condition every second.
 
-## 7. Phiên bản dữ liệu và xử lý đồng thời
+## 7. Data Versioning and Concurrency Handling
 
-### 7.1. Phân biệt row version và material version
+### 7.1. Distinguishing Row Version and Material Version
 
-`rowVersion` thay đổi khi cập nhật bản ghi để phát hiện thao tác đang dựa trên dữ liệu cũ.
+`rowVersion` changes when updating the record to detect operations acting on stale data.
 
-`materialVersion` diễn đạt thế hệ của liên kết hoặc vật liệu xác thực liên quan. Nó giúp nhận biết challenge được phát hành cho thế hệ nào.
+`materialVersion` expresses the generation of the binding or related authentication material. It helps identify which generation a challenge was issued for.
 
-Ví dụ, đổi nhãn “Email cá nhân” không làm người dùng kiểm soát một email khác. Ngược lại, thay đích khôi phục là thay đổi bảo mật cần đăng ký lại hoặc tạo factor mới, không phải sửa một nhãn.
+For example, changing the label "Personal Email" does not give the user control of a different email. Conversely, replacing the recovery destination is a security change requiring re-enrollment or creating a new factor, not editing a label.
 
-Việc mã hóa lại cùng một địa chỉ bằng khóa lưu trữ mới cũng không nhất thiết tạo ra một credential mới. Phiên bản khóa mã hóa và phiên bản vật liệu miền cần được phân biệt.
+Re-encrypting the same address with a new storage key also does not necessarily create a new credential. Encryption key versions and domain material versions must be kept distinct.
 
-### 7.2. Thu hồi có điều kiện
+### 7.2. Conditional Revocation
 
-Một thao tác cập nhật minh họa:
+An illustrative update operation:
 
 ```sql
 UPDATE recovery_factor
@@ -334,23 +334,23 @@ WHERE tenant_id = :tenant_id
 RETURNING factor_id, row_version;
 ```
 
-Phân quyền phải hoàn tất trước và trong phạm vi giao dịch thích hợp. Câu SQL không tự xác định người gọi có quyền thu hồi hay không.
+Authorization must be completed beforehand and within the appropriate transaction scope. The SQL statement does not by itself determine whether the caller has permission to revoke.
 
-Nếu không cập nhật hàng nào, cần phân biệt theo ngữ cảnh được phép: dữ liệu cũ, factor đã thu hồi hoặc không có tài nguyên trong phạm vi. Không retry bằng cách bỏ điều kiện phiên bản.
+If no rows are updated, distinguish within the permitted context: stale data, factor already revoked, or resource not in scope. Do not retry by dropping the version condition.
 
-Idempotency có thể cho phép trả lại kết quả của một lần thu hồi đã hoàn tất, nhưng không được để người ngoài dùng phản hồi đó dò trạng thái factor của tài khoản khác.
+Idempotency may allow returning the result of an already completed revocation, but must not let outsiders use that response to probe factor states of other accounts.
 
-### 7.3. Tiêu thụ mã dự phòng và thu hồi đồng thời
+### 7.3. Backup Code Consumption and Concurrent Revocation
 
-Nếu hai yêu cầu cùng dùng một mã dự phòng, chỉ một yêu cầu được tiêu thụ thành công.
+If two requests attempt to use the same backup code, only one request may consume it successfully.
 
-Ngoài cập nhật có điều kiện cho bản ghi mã, hệ thống còn phải xử lý cuộc đua với việc thu hồi factor cha. Một hướng là các thao tác liên quan cùng khóa bản ghi factor trong giao dịch, kiểm tra trạng thái, rồi tiêu thụ mã hoặc thu hồi theo một thứ tự nhất quán.
+Besides conditional updates on the code record, the system must also handle races with revocation of the parent factor. One approach is for related operations to lock the factor record within the transaction, check state, and then consume the code or revoke in a consistent order.
 
-Quy tắc kiểm tra một lần rồi cập nhật sau ở giao dịch khác là không đủ. Phạm vi khóa và thứ tự khóa cần được thiết kế cùng với thao tác hoàn tất khôi phục để tránh sử dụng bằng chứng đã bị vô hiệu hóa theo chính sách.
+Checking once and updating later in a separate transaction is insufficient. Lock scope and lock ordering must be designed together with recovery completion operations to avoid using evidence invalidated by policy.
 
-## 8. Quan hệ với challenge và bằng chứng khôi phục
+## 8. Relationship with Challenges and Recovery Evidence
 
-Một recovery challenge nên tham chiếu đến đúng phạm vi factor, chẳng hạn:
+A recovery challenge should reference the exact factor scope, for example:
 
 ```text
 RecoveryChallenge
@@ -366,46 +366,46 @@ RecoveryChallenge
   consumedAt
 ```
 
-Khóa ngoại ghép theo `tenantId + accountId + factorId` có thể ngăn challenge trỏ đến factor thuộc tài khoản khác. Nó không tự bảo đảm factor đang `ACTIVE`.
+A composite foreign key on `tenantId + accountId + factorId` can prevent a challenge from pointing to a factor belonging to another account. It does not by itself ensure the factor is `ACTIVE`.
 
-Ở thời điểm xác nhận hoặc sử dụng kết quả xác minh, hệ thống cần áp dụng chính sách về:
+At the time of confirming or using verification results, the system must apply policy regarding:
 
-- Trạng thái hiện tại của factor.
-- Thế hệ vật liệu mà challenge đã gắn với.
-- Trạng thái tài khoản và giao dịch.
-- Thời hạn, mục đích và trạng thái dùng một lần.
-- Các sự kiện thu hồi hoặc thay đổi bảo mật liên quan.
+- Current state of the factor.
+- Material generation to which the challenge was bound.
+- Account and transaction state.
+- Expiration, purpose, and single-use status.
+- Related revocation events or security changes.
 
-Không lấy một receipt “đã xác minh” cũ rồi cấp quyền khôi phục vĩnh viễn. Bằng chứng cần có phạm vi và thời hạn rõ ràng.
+Do not take an old "verified" receipt and grant permanent recovery permission. Evidence requires clear scope and expiration.
 
-Nếu sau khi tiêu thụ challenge hệ thống tạo một phiên khôi phục giới hạn, cần xác định phiên đó còn phụ thuộc vào factor gốc theo cách nào. Khi factor bị thu hồi, chính sách phải quyết định có vô hiệu hóa các phiên và giao dịch liên quan hay không; quyết định đó không nên bị bỏ ngỏ trong mô hình.
+If after consuming a challenge the system creates a limited recovery session, it must define how that session still depends on the original factor. When a factor is revoked, policy must decide whether related sessions and transactions are invalidated; that decision should not be left open in the model.
 
-Có thể dùng cơ chế phiên bản bảo mật tài khoản hoặc dấu mốc thu hồi để phát hiện bằng chứng cũ. Snapshot chính sách và trạng thái đã lưu phục vụ giải thích lịch sử, không tự thay thế kiểm tra hiệu lực hiện tại.
+Account security version mechanisms or revocation timestamps can be used to detect stale evidence. Stored policy and state snapshots serve historical explanation, not as a replacement for checking current validity.
 
-## 9. Đăng ký và thay thế factor là hành động rủi ro
+## 9. Enrolling and Replacing Factors Are High-Risk Actions
 
-Một API thêm email khôi phục mới có thể trở thành đường chiếm đoạt tài khoản nếu chỉ cần một session đã bị đánh cắp.
+An API adding a new recovery email can become an account takeover path if only a stolen session is needed.
 
-[OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) khuyến nghị bảo vệ việc thay đổi yếu tố xác thực bằng xác thực lại phù hợp, kiểm tra rủi ro và thông báo qua kênh khác; không chỉ dựa vào session đang hoạt động.
+[OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) recommends protecting authentication factor changes with appropriate re-authentication, risk checks, and out-of-band notifications; not relying solely on an active session.
 
-Trong mô hình thực thể, điều này dẫn đến một quy trình như:
+In the entity model, this leads to a workflow such as:
 
-1. Xác định người gọi có quyền bắt đầu thay đổi.
-2. Tạo factor mới ở trạng thái `PENDING`.
-3. Xác minh quyền kiểm soát phương tiện mới.
-4. Áp dụng điều kiện bổ sung, thời gian chờ hoặc phê duyệt nếu chính sách yêu cầu.
-5. Kích hoạt bản ghi mới và xử lý factor cũ theo một quyết định nhất quán.
-6. Ghi sự kiện và gửi thông báo đến kênh phù hợp.
+1. Determine that the caller has permission to initiate the change.
+2. Create a new factor in `PENDING` state.
+3. Verify control over the new factor.
+4. Apply additional conditions, waiting periods, or approvals if policy requires.
+5. Activate the new record and handle the old factor in a consistent decision.
+6. Record events and send notifications to appropriate channels.
 
-Đây là quy trình minh họa; không phải mọi hệ thống đều cho phép kích hoạt ngay sau bước chứng minh đọc email mới.
+This is an illustrative workflow; not every system allows immediate activation after proving ability to read the new email.
 
-Một yêu cầu “Tôi mất toàn bộ MFA” cũng không được tự cấp quyền tạo factor hoạt động. Nó cần đi qua quy trình khôi phục được thiết kế cho mức rủi ro tương ứng.
+A claim of "I lost all my MFA" also must not automatically grant permission to create an active factor. It must go through a recovery workflow designed for the corresponding risk level.
 
-Nếu thay thế factor yêu cầu một giao dịch gồm nhiều thay đổi, cần bảo đảm không xuất hiện trạng thái trung gian làm yếu chính sách, chẳng hạn factor mới đã hoạt động nhưng điều kiện phê duyệt chưa hoàn tất.
+If replacing a factor requires a transaction involving multiple changes, ensure no intermediate state appears that weakens policy, such as the new factor already becoming active while approval conditions remain incomplete.
 
-## 10. Audit, quyền truy cập và lưu giữ
+## 10. Auditing, Access Control, and Retention
 
-Sự kiện liên quan có thể gồm:
+Relevant events can include:
 
 ```text
 FACTOR_ENROLLMENT_STARTED
@@ -416,24 +416,24 @@ FACTOR_REVOKED
 FACTOR_MATERIAL_REPLACED
 ```
 
-Mỗi sự kiện nên gắn với định danh factor, phạm vi tài khoản, thời điểm máy chủ, chủ thể thực hiện, lý do và giao dịch liên quan khi cần.
+Each event should be bound to the factor identifier, account scope, server timestamp, acting principal, reason, and related transaction when needed.
 
-Không ghi mã dự phòng thô, token, private key hoặc toàn bộ dữ liệu liên hệ vào log chỉ để có “bằng chứng đầy đủ”. Nhật ký cũng có quyền truy cập và thời gian lưu riêng.
+Do not log raw backup codes, tokens, private keys, or full contact data just to have "complete evidence." Logs also have their own access permissions and retention periods.
 
-Có thể ghi sự kiện thay đổi và thông báo cần phát vào cùng giao dịch bằng một cơ chế như outbox. Sau đó, hệ thống gửi thông báo theo cơ chế xử lý tin nhắn phù hợp, tránh tình trạng dữ liệu đã đổi nhưng không còn dấu vết thông báo cần gửi.
+Change events and notifications to be emitted can be recorded in the same transaction using a mechanism like an outbox. Afterward, the system dispatches notifications via an appropriate message handler, avoiding situations where data changed without any trace of the notification to send.
 
-Khi xóa dữ liệu nhạy cảm của factor đã thu hồi, cần phối hợp chính sách lưu giữ, yêu cầu điều tra và quyền riêng tư. Giữ một bản ghi tối thiểu để không tái sử dụng nhầm định danh cũ không có nghĩa phải giữ bí mật hoặc địa chỉ liên hệ vô hạn.
+When purging sensitive data of a revoked factor, retention policies, investigation requirements, and privacy must be coordinated. Keeping a minimal record to avoid accidentally reusing old identifiers does not mean keeping secrets or contact addresses indefinitely.
 
-API công khai trước xác minh không nên trả danh sách factor đầy đủ của tài khoản. Giao diện quản lý đã xác thực và luồng khôi phục trước đăng nhập có mức thông tin được phép hiển thị khác nhau.
+Public pre-verification APIs should not return the account's full factor list. Authenticated management UIs and pre-login recovery flows have different levels of information allowed to be displayed.
 
-## 11. Ví dụ diễn tiến
+## 11. Progression Example
 
-Một tài khoản có email khôi phục đang hoạt động và một bộ mã dự phòng. Người dùng báo mất quyền truy cập email.
+An account has an active recovery email and a backup code set. The user reports losing access to the email.
 
-Hệ thống tạm ngưng factor email theo quy trình phù hợp. Challenge gửi đến email đó không được tiếp tục như thể factor vẫn hoạt động nếu chính sách yêu cầu đình chỉ bằng chứng liên quan.
+The system suspends the email factor via an appropriate workflow. Challenges sent to that email must not continue as if the factor were still active if policy requires suspending related evidence.
 
-Người dùng sử dụng một mã dự phòng còn hiệu lực trong giao dịch được phép. Mã được tiêu thụ một lần, còn factor bộ mã không nhất thiết bị thu hồi chỉ vì một mã đã dùng.
+The user uses a valid backup code in an authorized transaction. The code is consumed once, while the backup code set factor does not necessarily get revoked merely because one code was used.
 
-Sau khi hoàn tất các điều kiện khôi phục, người dùng đăng ký email mới. Bản ghi mới bắt đầu ở `PENDING`, chỉ được kích hoạt khi đủ điều kiện. Factor email cũ bị thu hồi và không được tái sử dụng bằng cách sửa lại trạng thái từ client.
+After completing recovery requirements, the user enrolls a new email. The new record starts in `PENDING` and is activated only when conditions are met. The old email factor is revoked and cannot be reused by modifying state from the client.
 
-Lịch sử lúc này phân biệt được phương tiện cũ, bằng chứng đã sử dụng và phương tiện mới. Chính sự phân biệt đó giúp thực thể recovery factor trở thành một phần có thể kiểm soát của cơ chế khôi phục, thay vì một danh sách thông tin liên hệ dễ bị sử dụng sai.
+History now distinguishes the old method, the evidence used, and the new method. That very distinction makes the recovery factor entity a controllable part of the recovery mechanism, rather than a contact list easily misused.

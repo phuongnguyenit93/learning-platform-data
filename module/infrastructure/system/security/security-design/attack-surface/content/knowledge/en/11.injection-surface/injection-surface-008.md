@@ -1,247 +1,247 @@
 # Path traversal surface
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích path traversal và xác định các điểm nhập đường dẫn trong ứng dụng, API và quy trình xử lý tệp.
-- Lập bản đồ luồng từ tên tệp hoặc định danh do client gửi tới thao tác đọc, ghi, xóa, tải lên, giải nén và hiển thị.
-- Nhận diện khác biệt giữa đường dẫn logic, đường dẫn tuyệt đối, đường dẫn tương đối và đường dẫn sau chuẩn hóa.
-- Đánh giá rủi ro do traversal, symbolic link, archive extraction và race condition.
-- Thiết kế cách truy cập tệp dựa trên định danh và thư mục gốc được kiểm soát.
-- Kiểm tra đường dẫn an toàn trong phạm vi được phê duyệt bằng dữ liệu thử nghiệm.
-- Phát hiện, khắc phục và theo dõi các đường dẫn có thể vượt khỏi vùng lưu trữ dự kiến.
+- Explain path traversal and identify path entry points across applications, APIs, and file-processing workflows.
+- Map flows from client-submitted filenames or identifiers to read, write, delete, upload, extraction, and display operations.
+- Recognize differences among logical paths, absolute paths, relative paths, and canonicalized paths.
+- Assess risks from traversal, symbolic links, archive extraction, and race conditions.
+- Design file access based on identifiers and controlled root directories.
+- Test path handling safely within approved scope using test data.
+- Detect, remediate, and monitor paths capable of escaping their intended storage area.
 
-## 1. Path traversal là gì?
+## 1. What is path traversal?
 
-**Path traversal (duyệt đường dẫn)** là lỗi xảy ra khi ứng dụng xử lý một đường dẫn do người dùng hoặc hệ thống không tin cậy kiểm soát mà không bảo đảm đường dẫn cuối cùng nằm trong vùng tài nguyên được phép. Kẻ tấn công có thể lợi dụng cách ghép, giải mã hoặc chuẩn hóa đường dẫn để truy cập tệp và thư mục ngoài phạm vi dự kiến.
+**Path traversal** is a flaw that occurs when an application processes a path controlled by a user or untrusted system without ensuring the final resolved path remains within the permitted resource area. Attackers can exploit path concatenation, decoding, or normalization to access files and directories outside the intended scope.
 
-Lỗi này thường xuất hiện khi ứng dụng nhận tên tệp, thư mục, đường dẫn tương đối hoặc một phần đường dẫn từ request rồi dùng trực tiếp trong thao tác đọc, ghi, tải xuống, xóa, giải nén hoặc hiển thị tệp.
+This flaw commonly appears when an application accepts a filename, directory, relative path, or path segment from a request and uses it directly in read, write, download, delete, extract, or display operations.
 
-Ví dụ về tình huống thiết kế rủi ro:
+Example of a risky design scenario:
 
 ~~~text
 GET /download?file=report.pdf
 ~~~
 
-Backend nối trực tiếp giá trị file vào thư mục lưu trữ. Nếu backend không kiểm soát đường dẫn sau khi xử lý, giá trị đầu vào có thể làm đường dẫn trỏ ra ngoài thư mục dự kiến.
+The backend concatenates the `file` value directly onto the storage directory. If the backend fails to validate the resolved path afterward, input values can redirect the path outside the intended directory.
 
-Một ứng dụng an toàn cần bảo đảm mọi thao tác file chỉ tác động tới tài nguyên mà người gọi được phép truy cập. Việc đường dẫn nằm trong một thư mục hợp lệ cũng chưa đủ: cần kiểm tra quyền trên tài nguyên, tenant và hành động cụ thể.
+A secure application must ensure every file operation affects only resources the caller is authorized to access. Ensuring a path stays within a valid directory is still insufficient by itself: verify resource, tenant, and action-level permissions as well.
 
-## 2. Path traversal thuộc attack surface như thế nào?
+## 2. How does path traversal belong to the attack surface?
 
-Điểm nhập đường dẫn có thể xuất hiện trong nhiều chức năng:
+Path entry points can appear across many features:
 
-- Tải tệp đính kèm hoặc tài liệu.
-- Xem ảnh đại diện, ảnh sản phẩm hoặc media.
-- Xuất báo cáo và tải file kết quả.
-- Import dữ liệu hoặc xử lý file upload.
-- Xem log, template, bản dịch hoặc cấu hình.
-- Quản lý tài liệu trong CMS.
-- Giải nén ZIP hoặc archive.
-- Tạo, đổi tên, di chuyển và xóa tệp.
-- Truy cập tài nguyên thông qua API hoặc tác vụ nền.
-- Xử lý đường dẫn trong webhook, queue hoặc công cụ tự động.
+- Downloading attachments or documents.
+- Viewing avatars, product images, or media.
+- Exporting reports and downloading output files.
+- Importing data or handling file uploads.
+- Viewing logs, templates, translations, or configurations.
+- Managing documents in a CMS.
+- Extracting ZIP or archive files.
+- Creating, renaming, moving, and deleting files.
+- Accessing resources via APIs or background jobs.
+- Handling paths in webhooks, queues, or automation tools.
 
-Một đường dẫn có thể đi qua nhiều lớp: client, reverse proxy, framework router, decoder, service nghiệp vụ, thư viện filesystem, container volume và hệ điều hành. Các lớp có thể diễn giải dấu phân cách, encoding hoặc đường dẫn khác nhau.
+A path can traverse multiple layers: client, reverse proxy, framework router, decoder, business service, filesystem library, container volume, and operating system. Each layer may interpret separators, encodings, or paths differently.
 
-Vì vậy, kiểm soát phải được áp dụng ở nơi thực hiện thao tác filesystem và tại ranh giới tin cậy phù hợp. Không nên chỉ dựa vào kiểm tra ở giao diện hoặc API gateway.
+Therefore, controls must be enforced where filesystem operations execute and at appropriate trust boundaries. Do not rely solely on UI or API gateway checks.
 
-## 3. Những khái niệm đường dẫn cần hiểu
+## 3. Path concepts to understand
 
-| Khái niệm | Ý nghĩa | Ví dụ minh họa |
+| Concept | Meaning | Illustrative example |
 |---|---|---|
-| File name | Tên tệp, không nhất thiết chứa thư mục | report.pdf |
-| Relative path | Đường dẫn tương đối với thư mục gốc hoặc thư mục hiện tại | reports/2026/report.pdf |
-| Absolute path | Đường dẫn bắt đầu từ gốc filesystem hoặc volume | /srv/app/files/report.pdf |
-| Path separator | Ký tự phân tách thành phần đường dẫn | / hoặc \ |
-| Canonical path | Đường dẫn đã được chuẩn hóa theo quy tắc hệ thống | Đường dẫn tuyệt đối đã phân giải |
-| Symbolic link | Đường dẫn tham chiếu tới tệp hoặc thư mục khác | Symlink tới thư mục khác |
-| Hard link | Một tên tệp khác trỏ tới cùng dữ liệu inode trên filesystem hỗ trợ | Hai tên cùng tham chiếu một inode |
-| Mount point | Điểm gắn một filesystem hoặc volume vào cây thư mục | /mnt/data |
-| File descriptor/handle | Tham chiếu tới tệp đã được mở bởi hệ điều hành | Handle của tệp đã xác minh |
+| File name | Name of a file, not necessarily containing directories | `report.pdf` |
+| Relative path | Path relative to a root or current directory | `reports/2026/report.pdf` |
+| Absolute path | Path starting from the filesystem or volume root | `/srv/app/files/report.pdf` |
+| Path separator | Character separating path components | `/` or `\` |
+| Canonical path | Path normalized according to system rules | Resolved absolute path |
+| Symbolic link | Path referencing another file or directory | Symlink pointing to another directory |
+| Hard link | Additional filename pointing to the same inode data on supporting filesystems | Two names referencing one inode |
+| Mount point | Point attaching a filesystem or volume into the directory tree | `/mnt/data` |
+| File descriptor/handle | Reference to an open file maintained by the OS | Handle to a verified file |
 
-Cùng một chuỗi đầu vào có thể được diễn giải khác nhau theo hệ điều hành, filesystem, framework hoặc thư viện. Không nên giả định rằng chỉ có một dấu phân cách hoặc một cách biểu diễn đường dẫn.
+The same input string may be interpreted differently depending on the OS, filesystem, framework, or library. Never assume only one separator or one path representation exists.
 
-## 4. Các nguồn đầu vào đường dẫn
+## 4. Sources of path input
 
-### 4.1. Query và path parameter
+### 4.1. Query and path parameters
 
-API có thể nhận tên tệp hoặc thư mục qua query string hay URL path. Ví dụ endpoint tải tài liệu nhận documentId hoặc filename.
+APIs may accept filenames or directories via query strings or URL paths. For example, a document download endpoint might receive `documentId` or `filename`.
 
-Nếu API nhận một định danh, server nên tra cứu định danh đó trong inventory hoặc database để lấy đường dẫn do server quản lý. Tránh biến định danh do client gửi thành một đường dẫn tùy ý.
+When an API accepts an identifier, the server should look up that identifier in an inventory or database to obtain a server-managed path. Avoid turning client-sent identifiers into arbitrary filesystem paths.
 
-### 4.2. Request body và metadata
+### 4.2. Request bodies and metadata
 
-JSON hoặc form data có thể chứa các trường như path, directory, filename, template hoặc attachmentName. Cần xác định trường nào thực sự cần thiết và ai có quyền kiểm soát.
+JSON or form data can contain fields like `path`, `directory`, `filename`, `template`, or `attachmentName`. Identify which fields are genuinely needed and who controls them.
 
-Các trường như tenant ID, owner ID, storage key và trạng thái nội bộ nên được xác định hoặc xác minh ở phía server.
+Fields such as tenant ID, owner ID, storage key, and internal status should be determined or verified server-side.
 
-### 4.3. HTTP header và cookie
+### 4.3. HTTP headers and cookies
 
-Một số hệ thống sử dụng header hoặc cookie để chọn locale, template, file hoặc thư mục. Nếu giá trị được dùng để chọn đường dẫn, nó vẫn là đầu vào không tin cậy trừ khi được xác thực qua một cơ chế đáng tin cậy.
+Some systems use headers or cookies to select locale, template, file, or directory. If a value selects a path, it remains untrusted input unless verified through a trusted mechanism.
 
-### 4.4. File upload
+### 4.4. File uploads
 
-Filename do client cung cấp có thể chứa dấu phân cách, phần mở rộng giả, ký tự điều khiển hoặc cấu trúc đặc biệt. Không nên dùng trực tiếp filename gốc làm đường dẫn lưu trữ.
+Client-supplied filenames can contain separators, fake extensions, control characters, or special constructs. Never use the raw original filename directly as the storage path.
 
-Server có thể tạo storage key ngẫu nhiên hoặc định danh riêng, rồi lưu filename gốc như metadata đã được xử lý.
+Servers can generate a random storage key or dedicated identifier and store the original filename separately as sanitized metadata.
 
-### 4.5. Archive và file import
+### 4.5. Archives and file imports
 
-ZIP, TAR và các archive khác có thể chứa đường dẫn tương đối, đường dẫn tuyệt đối hoặc mục liên kết. Khi giải nén, cần kiểm tra từng entry trước khi ghi ra filesystem.
+ZIP, TAR, and other archives can contain relative paths, absolute paths, or link entries. During extraction, check every entry before writing to the filesystem.
 
-### 4.6. Dữ liệu nội bộ và hệ thống tự động
+### 4.6. Internal data and automated systems
 
-Queue message, webhook event, batch job và tác vụ đồng bộ cũng có thể mang đường dẫn. Dữ liệu do service gửi không mặc nhiên đáng tin; cần xác thực producer và kiểm tra schema, quyền, vùng lưu trữ.
+Queue messages, webhook events, batch jobs, and sync tasks can also carry paths. Service-sent data is not inherently trusted; authenticate producers and verify schemas, permissions, and storage areas.
 
-## 5. Nguyên nhân thường gặp
+## 5. Common root causes
 
-### 5.1. Ghép chuỗi trực tiếp
+### 5.1. Direct string concatenation
 
-Ứng dụng nối thư mục gốc với tên tệp từ request mà không chuẩn hóa và kiểm tra đường dẫn kết quả.
+The application joins a root directory with a request filename without normalizing and validating the resulting path.
 
-### 5.2. Chỉ kiểm tra chuỗi đầu vào
+### 5.2. Checking only the raw input string
 
-Một bộ lọc có thể tìm và từ chối một số chuỗi ký tự nhưng bỏ qua encoding, dấu phân cách khác hoặc cách biểu diễn tương đương. Kiểm tra chuỗi trước khi giải mã và chuẩn hóa có thể không phản ánh đường dẫn mà filesystem thực sự sử dụng.
+A filter may search for and reject certain character sequences while missing encodings, alternate separators, or equivalent representations. Inspecting strings before decoding and normalization may not reflect the path the filesystem actually uses.
 
-### 5.3. Chuẩn hóa sai thứ tự
+### 5.3. Incorrect normalization order
 
-Nếu hệ thống kiểm tra trước, sau đó một lớp khác decode hoặc chuẩn hóa lại, đường dẫn có thể thay đổi sau bước kiểm tra.
+If the system validates first and another layer decodes or re-normalizes afterward, the path can change after validation.
 
-### 5.4. Dùng thư mục hiện hành không cố định
+### 5.4. Relying on an unfixed current working directory
 
-Đường dẫn tương đối phụ thuộc current working directory. Nếu môi trường chạy hoặc vị trí khởi động thay đổi, ứng dụng có thể đọc hoặc ghi ở vùng không dự kiến.
+Relative paths depend on the current working directory. If the runtime environment or startup location shifts, the application may read or write in unintended locations.
 
-### 5.5. Tin filename hoặc Content-Type từ client
+### 5.5. Trusting client filenames or Content-Type
 
-Filename và Content-Type là metadata do client gửi. Chúng không chứng minh loại tệp hoặc vị trí lưu trữ an toàn.
+Filename and `Content-Type` are client-sent metadata. They do not prove file type or safe storage location.
 
-### 5.6. Xử lý symbolic link không đầy đủ
+### 5.6. Incomplete symbolic link handling
 
-Một đường dẫn nhìn bề ngoài nằm trong thư mục gốc vẫn có thể trỏ ra ngoài nếu một thành phần là symbolic link. Kiểm tra chuỗi đường dẫn mà không xét liên kết có thể bỏ sót ranh giới thực tế.
+A path that looks inside the root directory on paper can still point outside if a component is a symbolic link. String-only path checks without resolving links can miss real boundaries.
 
-### 5.7. Race condition
+### 5.7. Race conditions
 
-Nếu ứng dụng kiểm tra đường dẫn, sau đó mở tệp bằng một thao tác riêng, một thành phần đường dẫn có thể bị thay đổi giữa hai bước. Đây là một dạng time-of-check to time-of-use (TOCTOU).
+If an application validates a path and then opens the file in a separate operation, a path component can change between the two steps. This is a form of time-of-check to time-of-use (TOCTOU).
 
-### 5.8. Giải nén archive không an toàn
+### 5.8. Unsafe archive extraction
 
-Một entry trong archive có thể ghi ra ngoài thư mục đích nếu thư viện hoặc ứng dụng không kiểm tra đường dẫn sau khi ghép và chuẩn hóa.
+An archive entry can write outside the target directory if the library or application fails to check the joined and normalized path.
 
-## 6. Các kiểu path traversal thường gặp
+## 6. Common path traversal patterns
 
-### 6.1. Traversal qua đường dẫn tương đối
+### 6.1. Relative path traversal
 
-Đầu vào chứa thành phần điều hướng lên thư mục cha hoặc tương đương. Khi ghép với thư mục gốc, đường dẫn cuối cùng có thể thoát khỏi vùng dự kiến.
+Input contains parent-directory traversal components or equivalents. When joined with the root directory, the final path can escape the intended area.
 
-### 6.2. Đường dẫn tuyệt đối
+### 6.2. Absolute paths
 
-Nếu ứng dụng chấp nhận đường dẫn tuyệt đối do client cung cấp, người gửi có thể chọn trực tiếp vị trí filesystem mà tiến trình có quyền truy cập.
+If an application accepts client-supplied absolute paths, callers can directly select filesystem locations accessible to the process.
 
-### 6.3. Dấu phân cách khác nhau
+### 6.3. Differing path separators
 
-Windows thường sử dụng dấu gạch chéo ngược, trong khi nhiều môi trường Unix dùng dấu gạch chéo xuôi. Một số thư viện chấp nhận cả hai dạng. Kiểm soát cần dựa trên cách nền tảng thực sự diễn giải đường dẫn.
+Windows commonly uses backslashes, whereas Unix-like environments use forward slashes. Some libraries accept both. Controls must reflect how the target platform actually interprets paths.
 
-### 6.4. Encoding và double decoding
+### 6.4. Encoding and double decoding
 
-Đường dẫn có thể được mã hóa trong URL hoặc một định dạng khác. Nếu proxy, framework và ứng dụng giải mã ở các bước khác nhau, một chuỗi bị kiểm tra ở lớp trước có thể trở thành đường dẫn khác ở lớp sau.
+Paths may be URL-encoded or encoded in another format. If proxies, frameworks, and applications decode at different stages, a string checked at an earlier layer can become a different path at a later layer.
 
-Cần xác định rõ thành phần nào chịu trách nhiệm decode và bảo đảm dữ liệu không bị decode nhiều lần theo cách không nhất quán.
+Clearly designate which component performs decoding and ensure data is not decoded inconsistently across multiple passes.
 
-### 6.5. Null byte và ký tự đặc biệt
+### 6.5. Null bytes and special characters
 
-Một số hệ thống cũ hoặc thư viện native có thể xử lý chuỗi kết thúc null khác với lớp ứng dụng. Ký tự điều khiển, dấu hai chấm, dấu chấm cuối hoặc tên thiết bị đặc biệt cũng có thể có ý nghĩa riêng trên một số nền tảng.
+Some legacy systems or native libraries handle null-terminated strings differently from application layers. Control characters, colons, trailing dots, or reserved device names can also carry special meaning on certain platforms.
 
-Không dựa vào một quy tắc lọc chung cho mọi hệ điều hành. Sử dụng API filesystem an toàn và kiểm tra theo nền tảng triển khai.
+Do not rely on a single generic filtering rule across all operating systems. Use safe filesystem APIs and test against the deployment platform.
 
-### 6.6. Unicode và normalization
+### 6.6. Unicode and normalization
 
-Một số ký tự có thể có biểu diễn Unicode tương đương hoặc gây nhầm lẫn về dấu phân cách. Nếu các lớp chuẩn hóa khác nhau, kiểm tra và thao tác file có thể không nhất quán.
+Certain characters have equivalent Unicode representations or introduce separator confusion. If layers normalize differently, checks and file operations can diverge.
 
-Chỉ chấp nhận tên hoặc định danh cần thiết; chuẩn hóa theo quy tắc đã chọn và giữ nguyên bằng chứng đầu vào khi cần điều tra.
+Accept only needed names or identifiers; normalize per chosen rules while preserving original input evidence for investigations.
 
-## 7. Tác động của path traversal
+## 7. Impact of path traversal
 
-### 7.1. Đọc tệp ngoài phạm vi
+### 7.1. Out-of-scope file reads
 
-Nếu tiến trình có quyền đọc, traversal có thể làm lộ cấu hình, log, file tạm, dữ liệu người dùng hoặc thông tin xác thực được lưu trong tệp.
+If the process holds read rights, traversal can expose configurations, logs, temporary files, user data, or credentials stored in files.
 
-### 7.2. Ghi đè hoặc tạo tệp ngoài dự kiến
+### 7.2. Unintended file overwrites or creation
 
-Chức năng upload, export hoặc giải nén có thể ghi vào vị trí không mong muốn nếu đường dẫn đầu ra bị kiểm soát. Tác động có thể gồm phá hỏng dữ liệu, thay đổi nội dung được phục vụ hoặc ảnh hưởng tới cấu hình.
+Upload, export, or extraction features can write to unwanted locations if output paths are controllable. Impacts include data corruption, altering served content, or affecting configurations.
 
-### 7.3. Xóa hoặc di chuyển dữ liệu
+### 7.3. Data deletion or movement
 
-Nếu endpoint hỗ trợ xóa hoặc di chuyển tệp, một lỗi kiểm soát đường dẫn có thể tác động tới tài nguyên ngoài quyền của người dùng.
+If an endpoint supports deleting or moving files, a path control flaw can affect resources beyond the user's authorization.
 
-### 7.4. Lộ thông tin xác thực
+### 7.4. Credential exposure
 
-File cấu hình, biến môi trường được dump, log hoặc file triển khai có thể chứa token, mật khẩu hay khóa. Việc đọc được một tệp có thể mở rộng sự cố sang API, cloud hoặc hệ thống khác.
+Config files, dumped environment variables, logs, or deployment files can contain tokens, passwords, or keys. Reading a single file can escalate an incident into APIs, cloud accounts, or other systems.
 
-### 7.5. Tác động tới ứng dụng và hệ điều hành
+### 7.5. Application and OS impact
 
-Trong một số kiến trúc, ghi tệp vào thư mục được thực thi hoặc được ứng dụng tin cậy có thể gây ảnh hưởng nghiêm trọng. Khả năng này phụ thuộc quyền tiến trình, cấu hình server và vị trí ghi.
+In some architectures, writing files into directories executed or trusted by the application can have severe consequences. Feasibility depends on process privileges, server configuration, and write location.
 
-### 7.6. Vượt ranh giới tenant
+### 7.6. Crossing tenant boundaries
 
-Nếu đường dẫn được xây dựng từ tenant hoặc user ID do client kiểm soát, người dùng có thể tác động tới file thuộc tenant khác nếu server không kiểm tra quyền theo tài nguyên.
+If paths are built from client-controlled tenant or user IDs, users can affect files belonging to other tenants if the server lacks resource-level authorization.
 
-Mức độ nghiêm trọng phụ thuộc quyền filesystem, dữ liệu, khả năng ghi/xóa và phạm vi tenant. Không kết luận mức rủi ro chỉ từ việc một endpoint nhận trường filename.
+Severity depends on filesystem permissions, data sensitivity, write/delete capabilities, and tenant scope. Never infer risk level solely because an endpoint accepts a `filename` field.
 
-## 8. Phân biệt path traversal với các vấn đề liên quan
+## 8. Distinguishing path traversal from related issues
 
-| Vấn đề | Điểm khác biệt |
+| Issue | Key distinction |
 |---|---|
-| Path traversal | Đường dẫn thoát khỏi vùng tài nguyên được phép |
-| Local file inclusion (LFI) | Ứng dụng nạp hoặc diễn giải tệp cục bộ theo đầu vào; có thể liên quan traversal |
-| Arbitrary file read | Người gọi đọc được tệp tùy ý trong phạm vi quyền tiến trình |
-| Arbitrary file write | Người gọi ghi hoặc ghi đè tệp ngoài vùng dự kiến |
-| Zip Slip | Traversal qua tên entry khi giải nén archive |
-| Symlink attack | Lợi dụng symbolic link để chuyển hướng thao tác file |
-| TOCTOU | Trạng thái đường dẫn thay đổi giữa lúc kiểm tra và lúc sử dụng |
-| Insecure direct object reference | Truy cập đối tượng bằng ID mà thiếu kiểm tra quyền; có thể ảnh hưởng file nhưng không nhất thiết là traversal |
+| Path traversal | Path escapes the permitted resource area |
+| Local file inclusion (LFI) | Application loads or evaluates a local file from input; may involve traversal |
+| Arbitrary file read | Caller can read arbitrary files within process permissions |
+| Arbitrary file write | Caller can write or overwrite files outside intended areas |
+| Zip Slip | Traversal via entry names during archive extraction |
+| Symlink attack | Exploiting symbolic links to redirect file operations |
+| TOCTOU | Path state changes between validation time and use time |
+| Insecure direct object reference | Accessing objects by ID without authorization checks; may affect files without traversal |
 
-Một lỗi có thể kết hợp nhiều dạng. Ví dụ, endpoint tải file có thể vừa thiếu kiểm tra quyền trên document ID, vừa dùng đường dẫn lưu trữ không an toàn.
+A single flaw can combine multiple issues. For example, a file download endpoint may lack authorization checks on the document ID while also using unsafe storage path construction.
 
-## 9. Thiết kế truy cập tệp an toàn
+## 9. Designing secure file access
 
-### 9.1. Ưu tiên định danh thay cho đường dẫn
+### 9.1. Prefer identifiers over paths
 
-Thay vì nhận đường dẫn tùy ý, API nên nhận một định danh tài nguyên. Server tra cứu định danh, xác minh tenant và quyền, rồi lấy storage key hoặc vị trí do server quản lý.
+Instead of accepting arbitrary paths, APIs should accept a resource identifier. The server looks up the identifier, verifies tenant and permissions, and retrieves a server-managed storage key or location.
 
-Ví dụ thiết kế:
+Design example:
 
 ~~~http
 GET /v1/documents/doc-8472/download
 Authorization: Bearer [redacted]
 ~~~
 
-doc-8472 là định danh logic. Backend phải xác minh người dùng có quyền tải tài liệu đó trước khi mở file.
+`doc-8472` is a logical identifier. The backend must verify the user has permission to download that document before opening the file.
 
-### 9.2. Thư mục gốc cố định
+### 9.2. Fixed root directories
 
-Mỗi chức năng nên có thư mục gốc được cấu hình rõ ràng. Không dùng current working directory hoặc đường dẫn do client gửi làm gốc.
+Every feature should have an explicitly configured root directory. Never use the current working directory or a client-supplied path as the root.
 
-Tách vùng upload, xử lý tạm, lưu trữ chính thức và file công khai. Chỉ mount những vùng cần thiết vào từng service.
+Separate upload areas, temporary processing, official storage, and public files. Mount only necessary areas into each service.
 
-### 9.3. Canonicalization trước khi kiểm tra containment
+### 9.3. Canonicalization before containment checks
 
-Nếu nghiệp vụ bắt buộc phải nhận đường dẫn tương đối, cần:
+If business requirements force accepting relative paths, you must:
 
-1. Xác định base directory tin cậy.
-2. Decode theo đúng quy tắc giao thức đúng một lần ở ranh giới đã định.
-3. Chuẩn hóa và phân giải đường dẫn theo semantics của hệ điều hành.
-4. Tính đường dẫn tương đối từ base tới candidate.
-5. Từ chối nếu kết quả thoát khỏi base hoặc trở thành đường dẫn tuyệt đối.
-6. Xử lý symbolic link và race condition theo cơ chế filesystem phù hợp.
-7. Kiểm tra quyền tài nguyên trước thao tác.
+1. Define a trusted base directory.
+2. Decode strictly once according to protocol rules at a designated boundary.
+3. Normalize and resolve the path according to OS semantics.
+4. Compute the relative path from base to candidate.
+5. Reject if the result escapes base or resolves to an absolute path.
+6. Handle symbolic links and race conditions with appropriate filesystem mechanisms.
+7. Check resource permissions prior to the operation.
 
-Không chỉ kiểm tra chuỗi kết quả có bắt đầu bằng tên thư mục gốc hay không. So sánh tiền tố chuỗi có thể sai khi hai thư mục có tên gần giống nhau hoặc khi có symlink.
+Never check solely whether the resulting string starts with the base directory name. String prefix comparisons fail when two directories share similar prefixes or when symlinks exist.
 
-### 9.4. Ví dụ kiểm tra containment
+### 9.4. Example containment check
 
-Ví dụ Node.js dưới đây minh họa cách kiểm tra đường dẫn đã phân giải nằm trong thư mục gốc:
+The Node.js example below illustrates checking that a resolved path remains inside a root directory:
 
 ~~~javascript
 import path from "node:path";
@@ -264,277 +264,277 @@ function resolveInside(baseDir, suppliedPath) {
 }
 ~~~
 
-Đây là minh họa cho containment logic, không phải một giải pháp hoàn chỉnh cho mọi filesystem. Nếu có symbolic link, race condition hoặc thao tác tạo tệp, cần xác minh đường dẫn thực tế và dùng API mở tệp có kiểm soát. Với tệp chưa tồn tại, cần kiểm tra thư mục cha đã phân giải trước khi tạo.
+This illustrates containment logic rather than a complete solution for every filesystem. When symlinks, race conditions, or file creation are involved, verify the real resolved path and use controlled file-opening APIs. For files that do not yet exist, verify the resolved parent directory prior to creation.
 
-### 9.5. Tránh TOCTOU
+### 9.5. Avoiding TOCTOU
 
-Không nên chỉ kiểm tra một chuỗi đường dẫn rồi mở lại bằng một thao tác độc lập nếu môi trường có thể thay đổi symlink hoặc thư mục giữa hai bước.
+Do not validate a path string and then re-open it in a separate step if the environment allows symlinks or directories to change between steps.
 
-Tùy nền tảng, có thể dùng directory handle, thao tác tương đối với file descriptor, cờ không theo symlink hoặc API tương đương để mở tệp trong một ranh giới đã xác minh. Hạn chế quyền sửa thư mục cha bởi các tiến trình không tin cậy.
+Depending on the platform, use directory handles, file-descriptor-relative operations, no-follow-symlink flags, or equivalent APIs to open files within a verified boundary. Restrict write permissions on parent directories for untrusted processes.
 
-## 10. Bảo vệ file upload
+## 10. Protecting file uploads
 
-Upload là nguồn phổ biến của tên tệp không tin cậy.
+Uploads are a common source of untrusted filenames.
 
-Các nguyên tắc:
+Principles:
 
-- Server tạo tên lưu trữ hoặc storage key.
-- Lưu filename gốc riêng như metadata đã xử lý.
-- Kiểm tra loại tệp dựa trên nội dung và chính sách, không chỉ phần mở rộng.
-- Giới hạn kích thước, số lượng và tốc độ upload.
-- Lưu file ngoài web root hoặc trong object storage private.
-- Tách vùng quarantine khỏi vùng được phép tải xuống.
-- Quét malware hoặc kiểm tra nội dung theo loại file.
-- Kiểm soát quyền tải lên, xem, tải xuống và xóa.
-- Không dùng filename do client cung cấp làm đường dẫn đích.
+- Server generates storage names or storage keys.
+- Store the original filename separately as sanitized metadata.
+- Validate file type by content and policy, not extension alone.
+- Limit upload size, count, and rate.
+- Store files outside the web root or in private object storage.
+- Separate quarantine zones from downloadable zones.
+- Scan for malware or inspect content according to file type.
+- Enforce permissions on uploading, viewing, downloading, and deleting.
+- Never use client-supplied filenames as destination paths.
 
-Nếu cần giữ tên gốc để hiển thị, encode tên khi đưa vào HTML và xử lý header tải xuống theo chuẩn phù hợp. Không ghép tên gốc vào filesystem path.
+If the original name must be kept for display, encode it for HTML output and format download headers per standards. Never concatenate the original name into filesystem paths.
 
-## 11. Bảo vệ file download và preview
+## 11. Protecting file downloads and previews
 
-### 11.1. Tra cứu tài nguyên qua database
+### 11.1. Look up resources via database
 
-Client gửi document ID hoặc attachment ID. Server tra cứu metadata, xác minh owner/tenant và quyền, sau đó mở file bằng storage key do server quản lý.
+The client sends a document ID or attachment ID. The server looks up metadata, verifies owner/tenant and permissions, and opens the file using the server-managed storage key.
 
-### 11.2. Kiểm soát quyền mỗi lần truy cập
+### 11.2. Enforce authorization on every access
 
-Không coi việc biết URL hoặc ID là bằng chứng quyền. Kiểm tra quyền khi tải xuống, preview, export, chia sẻ và truy cập file thông qua API.
+Never treat knowledge of a URL or ID as proof of authorization. Check permissions on downloads, previews, exports, shares, and API file access.
 
-### 11.3. Content disposition và MIME type
+### 11.3. Content disposition and MIME types
 
-Dùng MIME type đã xác định từ nội dung hoặc metadata tin cậy. Với loại file không cần render trực tiếp, cân nhắc tải xuống thay vì inline preview. Tên file trong header cần được encode đúng chuẩn để tránh header injection.
+Use MIME types determined from content or trusted metadata. For file types that do not need direct rendering, prefer downloading over inline preview. Encode filenames in headers per standards to prevent header injection.
 
-### 11.4. Signed URL
+### 11.4. Signed URLs
 
-Signed URL có thể cấp quyền truy cập tạm thời tới một object. Cần giới hạn thời gian, method, object, quyền và khả năng sử dụng lại theo nhu cầu. Không đưa signed URL vào log hoặc ticket công khai.
+Signed URLs can grant temporary access to an object. Restrict lifetime, HTTP method, target object, permissions, and reuse as needed. Never expose signed URLs in public logs or tickets.
 
-## 12. Archive extraction và Zip Slip
+## 12. Archive extraction and Zip Slip
 
-Khi giải nén archive, tên entry có thể chứa đường dẫn tương đối, đường dẫn tuyệt đối hoặc cấu trúc liên kết. Nếu chương trình ghép tên entry vào thư mục đích mà không kiểm tra, tệp có thể được ghi ra ngoài vùng giải nén.
+When extracting archives, entry names can contain relative paths, absolute paths, or link structures. If a program joins entry names onto the destination directory without checking, files can be written outside the extraction zone.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Giới hạn kích thước archive và số lượng entry.
-2. Đọc tên entry mà không ghi ra filesystem.
-3. Chuẩn hóa và phân giải từng đường dẫn theo thư mục đích.
-4. Từ chối entry nằm ngoài thư mục đích.
-5. Từ chối hoặc xử lý riêng symlink, hard link và entry đặc biệt.
-6. Giới hạn tổng kích thước sau giải nén và độ sâu thư mục.
-7. Tạo file trong vùng tạm cách ly.
-8. Kiểm tra kết quả và nội dung trước khi đưa vào vùng sử dụng.
-9. Xóa vùng tạm theo quy trình nếu giải nén thất bại.
+1. Limit archive size and entry count.
+2. Inspect entry names without writing to the filesystem.
+3. Normalize and resolve each path against the target directory.
+4. Reject entries resolving outside the target directory.
+5. Reject or specially handle symlinks, hard links, and special entries.
+6. Limit total extracted size and directory depth.
+7. Extract files into an isolated temporary area.
+8. Inspect results and content before moving into active use.
+9. Clean up temporary areas per procedure if extraction fails.
 
-### 12.1. Giới hạn archive bomb
+### 12.1. Limiting archive bombs
 
-Một archive nhỏ có thể giải nén thành dữ liệu rất lớn hoặc chứa số lượng entry cực cao. Cần giới hạn tổng byte sau giải nén, tỷ lệ nén, số file, độ sâu và thời gian xử lý.
+A small archive can decompress into huge data or contain massive entry counts. Bound total extracted bytes, compression ratios, file counts, nesting depth, and processing time.
 
-### 12.2. Không tin cấu trúc liên kết
+### 12.2. Do not trust link structures
 
-Nếu thư viện hỗ trợ symlink hoặc hard link trong archive, cần xác định rõ có cho phép không. Mặc định nên từ chối loại entry không cần thiết cho nghiệp vụ.
+If the library supports symlinks or hard links inside archives, explicitly decide whether they are allowed. By default, reject entry types unnecessary for business functionality.
 
-## 13. Khác biệt theo hệ điều hành và filesystem
+## 13. OS and filesystem differences
 
 ### 13.1. Windows
 
-Cần lưu ý:
+Watch for:
 
-- Dấu phân cách \ và /.
-- Drive letter và đường dẫn UNC.
-- Tên thiết bị đặc biệt và namespace của Windows.
-- Quy tắc dấu chấm hoặc dấu cách cuối tên.
-- Case sensitivity khác nhau tùy filesystem.
-- Reparse point và junction có thể chuyển hướng đường dẫn.
+- `\` and `/` separators.
+- Drive letters and UNC paths.
+- Windows reserved device names and namespaces.
+- Trailing dot or trailing space normalization rules.
+- Case sensitivity differences across filesystems.
+- Reparse points and junctions redirecting paths.
 
-### 13.2. Linux và Unix-like
+### 13.2. Linux and Unix-like
 
-Cần lưu ý:
+Watch for:
 
-- Dấu phân cách /.
-- Symbolic link và hard link.
-- Mount point và bind mount.
-- Quyền owner/group/mode.
-- File descriptor và quyền truy cập của tiến trình.
-- Tên tệp có thể chứa nhiều ký tự mà ứng dụng không dự kiến.
+- `/` separator.
+- Symbolic links and hard links.
+- Mount points and bind mounts.
+- Owner/group/mode permissions.
+- File descriptors and process access rights.
+- Filenames containing unexpected characters.
 
-### 13.3. Container và cloud storage
+### 13.3. Containers and cloud storage
 
-Container không tự động ngăn path traversal. Nếu tiến trình có quyền đọc mount chứa secret hoặc dữ liệu khác, traversal có thể tiếp cận những vùng đó.
+Containers do not automatically prevent path traversal. If a process has read access to mounts containing secrets or other data, traversal can reach those areas.
 
-Object storage thường dùng object key thay vì filesystem path. Tuy nhiên, ứng dụng có thể biến key thành đường dẫn hoặc dùng prefix để phân vùng. Cần xác định semantics của key, quyền bucket/container và quy tắc tenant.
+Object storage typically uses object keys instead of filesystem paths. However, applications may convert keys into paths or use prefixes for partitioning. Clarify key semantics, bucket/container permissions, and tenant isolation rules.
 
-### 13.4. Case sensitivity và normalization
+### 13.4. Case sensitivity and normalization
 
-Hai đường dẫn khác nhau về chữ hoa/thường có thể trỏ tới cùng tài nguyên trên một filesystem nhưng là hai tài nguyên khác nhau trên filesystem khác. Không dựa vào so sánh chuỗi đơn giản nếu môi trường có semantics khác nhau.
+Two paths differing only in case may reference the same resource on one filesystem and two distinct resources on another. Do not rely on simple string comparisons when environments have differing semantics.
 
-## 14. Phòng vệ theo chiều sâu
+## 14. Defense in depth
 
-Không có một bộ lọc đầu vào đơn lẻ nào thay thế được thiết kế truy cập file an toàn.
+No single input filter replaces secure file-access design.
 
-| Lớp | Biện pháp |
+| Layer | Measure |
 |---|---|
-| API contract | Nhận resource ID, schema rõ ràng, từ chối trường không hỗ trợ |
-| Authorization | Kiểm tra user, tenant, object và action |
-| Path handling | Base directory cố định, canonicalization và containment |
-| Filesystem | Hạn chế symlink, quyền tối thiểu và thao tác file an toàn |
-| Storage | Tách vùng public/private, quarantine và temporary |
-| Runtime | Chạy service với quyền filesystem tối thiểu |
-| Container/cloud | Mount đúng vùng, tách workload và hạn chế quyền storage |
-| Monitoring | Ghi metadata, phát hiện lỗi truy cập và hành vi bất thường |
-| Testing | Unit, integration và regression test cho path handling |
+| API contract | Accept resource IDs, explicit schemas, reject unsupported fields |
+| Authorization | Verify user, tenant, object, and action |
+| Path handling | Fixed base directory, canonicalization, and containment |
+| Filesystem | Restrict symlinks, least privilege, and safe file operations |
+| Storage | Separate public/private, quarantine, and temporary zones |
+| Runtime | Run service with minimal filesystem privileges |
+| Container/cloud | Mount only required areas, isolate workloads, and restrict storage permissions |
+| Monitoring | Log metadata, detect access errors and anomalous behaviors |
+| Testing | Unit, integration, and regression tests for path handling |
 
 ### 14.1. Least privilege
 
-Service xử lý file chỉ nên có quyền đọc hoặc ghi những thư mục cần thiết. Không chạy tiến trình với quyền quản trị hệ điều hành nếu nghiệp vụ không yêu cầu.
+File-handling services should hold read or write permissions only on necessary directories. Never run processes with OS administrative privileges unless functionally mandatory.
 
-### 14.2. Tách vùng lưu trữ
+### 14.2. Separate storage areas
 
-Tách thư mục upload, file tạm, file đã kiểm duyệt và file công khai. Không cho phép file chưa kiểm tra được thực thi hoặc phục vụ trực tiếp từ vùng lưu trữ nhạy cảm.
+Separate uploads, temporary files, vetted files, and public files. Never allow unvetted files to execute or be served directly from sensitive storage zones.
 
-### 14.3. Giảm thông tin lỗi
+### 14.3. Minimize error disclosure
 
-Không trả đường dẫn tuyệt đối, cấu trúc thư mục, tên mount hoặc stack trace cho người dùng. Ghi chi tiết nội bộ với quyền truy cập phù hợp và trả lỗi chung đủ để client xử lý.
+Never return absolute paths, directory trees, mount names, or stack traces to users. Log details internally with proper access control and return generic errors sufficient for client handling.
 
-### 14.4. Kiểm soát cấu hình
+### 14.4. Configuration control
 
-Rà soát volume mount, shared folder, quyền thư mục, symbolic link và thư mục tạm. Tránh mount toàn bộ filesystem hoặc thư mục chứa secret vào service chỉ cần xử lý một nhóm file.
+Review volume mounts, shared folders, directory permissions, symbolic links, and temporary directories. Avoid mounting entire filesystems or secret directories into services processing only a narrow file set.
 
-## 15. Phát hiện và giám sát path traversal
+## 15. Detecting and monitoring path traversal
 
-### 15.1. Log metadata cần thiết
+### 15.1. Necessary log metadata
 
-Có thể ghi:
+Record:
 
-- Request ID và endpoint.
+- Request ID and endpoint.
 - User/client/service identity.
-- Resource ID và storage area.
-- Loại thao tác: read, write, delete, extract.
-- Kết quả validation và authorization.
-- Loại lỗi filesystem.
-- Thời điểm, môi trường và phiên bản.
-- Số lượng hoặc kích thước file liên quan.
+- Resource ID and storage area.
+- Operation type: read, write, delete, extract.
+- Validation and authorization outcomes.
+- Filesystem error category.
+- Timestamp, environment, and version.
+- Count or size of involved files.
 
-Không ghi nội dung file hoặc secret đầy đủ chỉ để phát hiện traversal.
+Do not log full file contents or secrets solely to detect traversal.
 
-### 15.2. Tín hiệu đáng chú ý
+### 15.2. Signals worth watching
 
-- Request có đường dẫn tuyệt đối khi API chỉ cho phép resource ID.
-- Nhiều lần request bị từ chối vì containment.
-- Filename có encoding hoặc dấu phân cách bất thường.
-- Archive bị từ chối do entry nằm ngoài thư mục đích.
-- Tiến trình truy cập thư mục không nằm trong inventory.
-- Service đọc file cấu hình hoặc secret ngoài chức năng đã định.
-- Lỗi filesystem tăng sau một lần triển khai.
-- Tài khoản truy cập hàng loạt file ngoài mẫu sử dụng bình thường.
+- Requests containing absolute paths when the API expects only resource IDs.
+- Repeated requests rejected by containment checks.
+- Filenames with unusual encodings or separators.
+- Archives rejected due to entries targeting outside the destination directory.
+- Processes accessing directories absent from the inventory.
+- Services reading config files or secrets outside their defined function.
+- Spikes in filesystem errors following a deployment.
+- Accounts accessing batches of files outside normal usage baselines.
 
-Một request bị từ chối không tự động là sự cố thành công. Cần phân tích tần suất, caller, endpoint, kết quả và dấu hiệu truy cập thực tế.
+A rejected request does not automatically mean a successful compromise. Analyze frequency, caller, endpoint, outcome, and evidence of actual access.
 
-### 15.3. Kết hợp với endpoint detection
+### 15.3. Combining with endpoint detection
 
-Với service quan trọng, có thể theo dõi filesystem access từ process, container hoặc workload identity. Đặt baseline cho các thư mục và loại file mà service cần truy cập, rồi điều tra sai lệch.
+For critical services, monitor filesystem access by process, container, or workload identity. Baseline the directories and file types each service legitimately accesses and investigate deviations.
 
-## 16. Quy trình kiểm thử có kiểm soát
+## 16. Controlled testing procedure
 
-Mục tiêu là xác minh đường dẫn cuối cùng, quyền và thao tác filesystem có tuân thủ ranh giới đã định hay không.
+The objective is to verify that final paths, permissions, and filesystem operations respect defined boundaries.
 
-### Bước 1: Xác nhận phạm vi
+### Step 1: Confirm scope
 
-Ghi rõ ứng dụng, endpoint, môi trường, tài khoản, thư mục thử nghiệm, loại thao tác và điều kiện dừng. Không mở rộng sang filesystem hoặc host khác.
+Specify applications, endpoints, environments, accounts, test directories, operation types, and stop conditions. Never expand onto other filesystems or hosts.
 
-### Bước 2: Xác định base directory và quyền tiến trình
+### Step 2: Identify base directory and process privileges
 
-Thu thập cấu hình storage, volume mount, quyền đọc/ghi và cách ứng dụng tạo đường dẫn. Xác định vùng dữ liệu giả được phép dùng.
+Collect storage configs, volume mounts, read/write permissions, and how the application constructs paths. Identify permitted mock data areas.
 
-### Bước 3: Tạo fixture an toàn
+### Step 3: Build safe fixtures
 
-Tạo một thư mục thử nghiệm có tệp mẫu và một tệp đánh dấu bên ngoài thư mục được phép nhưng vẫn nằm trong vùng lab do nhóm kiểm thử kiểm soát. Không dùng file hệ thống, secret hoặc dữ liệu người dùng thật.
+Create a test directory with sample files and a marker file outside the permitted directory—still inside a lab area controlled by the testing team. Never use system files, secrets, or real user data.
 
-### Bước 4: Kiểm tra đầu vào hợp lệ
+### Step 4: Test valid inputs
 
-Xác nhận tên tệp hợp lệ, resource ID hợp lệ và các thao tác đọc/ghi được phép hoạt động đúng.
+Confirm valid filenames, valid resource IDs, and permitted read/write operations work properly.
 
-### Bước 5: Kiểm tra trường hợp biên
+### Step 5: Test edge cases
 
-Dùng các chuỗi thử nghiệm vô hại để kiểm tra:
+Use harmless test strings to verify:
 
-- Thành phần thư mục cha.
-- Đường dẫn tuyệt đối.
-- Dấu phân cách của nền tảng.
-- URL encoding và double decoding.
+- Parent directory traversal components.
+- Absolute paths.
+- Platform-specific separators.
+- URL encoding and double decoding.
 - Unicode normalization.
-- Tên tệp rỗng hoặc quá dài.
-- Ký tự điều khiển và phần mở rộng không được hỗ trợ.
-- Symbolic link trong thư mục lab.
-- Entry archive trỏ ra ngoài thư mục đích.
+- Empty or overly long filenames.
+- Control characters and unsupported extensions.
+- Symbolic links inside the lab directory.
+- Archive entries pointing outside the target directory.
 
-Kết quả mong đợi là request không thể truy cập hoặc thay đổi tệp ngoài vùng được phép; lỗi được xử lý an toàn và có log phù hợp.
+Expected behavior is that requests cannot access or alter files outside permitted areas; errors are handled safely and logged appropriately.
 
-### Bước 6: Kiểm tra quyền tài nguyên
+### Step 6: Test resource permissions
 
-Dùng hai tài khoản và hai tập dữ liệu giả để xác nhận người dùng không thể tải, sửa hoặc xóa file của tenant khác chỉ bằng cách thay ID.
+Use two accounts and two mock datasets to verify users cannot download, modify, or delete another tenant's files simply by changing IDs.
 
-### Bước 7: Kiểm tra TOCTOU và archive
+### Step 7: Test TOCTOU and archives
 
-Nếu hệ thống có xử lý symlink hoặc archive, kiểm tra bằng fixture trong môi trường cô lập. Không tạo race hoặc archive quá tải trên production.
+If the system handles symlinks or archives, test with fixtures in an isolated environment. Never induce races or archive overload in production.
 
-### Bước 8: Ghi bằng chứng và khắc phục
+### Step 8: Record evidence and remediate
 
-Ghi request ID, phiên bản, loại trường hợp thử, kết quả và owner. Không đưa nội dung file nhạy cảm hoặc đường dẫn host không cần thiết vào báo cáo.
+Log request ID, version, test case category, outcome, and owner. Do not include sensitive file contents or unnecessary host paths in reports.
 
-## 17. Ví dụ thực tế: chức năng tải tài liệu
+## 17. Practical example: document download feature
 
-Một ứng dụng cho phép người dùng tải tài liệu đã lưu. API nhận trường filename và backend nối trường này vào thư mục upload.
+An application allows users to download saved documents. The API accepts a `filename` field and the backend appends it to the upload directory.
 
-Quy trình đánh giá:
+Assessment workflow:
 
-1. **Lập bản đồ:** xác định endpoint, thư mục lưu trữ, database metadata và quyền service.
-2. **Xác định đầu vào:** ghi nhận filename, document ID, tenant và các trường client gửi.
-3. **Kiểm tra thiết kế:** xác định filename có được dùng trực tiếp làm filesystem path hay không.
-4. **Kiểm tra quyền:** xác minh caller có quyền tải document trong tenant của mình.
-5. **Kiểm tra containment:** dùng fixture để xác nhận đường dẫn sau chuẩn hóa nằm trong vùng được phép.
-6. **Kiểm tra symlink:** xác định thư mục lưu trữ có cho phép liên kết chuyển hướng ra ngoài không.
-7. **Khắc phục:** thay filename bằng document ID; server tra cứu storage key do server quản lý và mở file trong vùng được kiểm soát.
-8. **Giới hạn quyền:** service chỉ có quyền đọc vùng tài liệu cần thiết.
-9. **Kiểm thử hồi quy:** xác nhận download hợp lệ hoạt động, file ngoài phạm vi bị từ chối và log không tiết lộ đường dẫn nội bộ.
+1. **Map:** identify endpoint, storage directory, database metadata, and service permissions.
+2. **Identify inputs:** record `filename`, `documentId`, tenant, and client-sent fields.
+3. **Inspect design:** verify whether `filename` is used directly as a filesystem path.
+4. **Verify permissions:** confirm caller has rights to download documents in their tenant.
+5. **Test containment:** use fixtures to check whether the normalized path stays inside the permitted zone.
+6. **Check symlinks:** verify whether the storage directory allows links redirecting outside.
+7. **Remediate:** replace `filename` with `documentId`; server looks up a server-managed storage key and opens the file within a controlled zone.
+8. **Restrict privileges:** service holds read permission only for required document zones.
+9. **Regression test:** confirm valid downloads succeed, out-of-scope files are rejected, and logs do not leak internal paths.
 
-Ví dụ này cho thấy kiểm soát đường dẫn và kiểm soát quyền tài nguyên cần được thực hiện đồng thời.
+This example shows that path controls and resource authorization must be implemented together.
 
-## 18. Quy trình khắc phục phát hiện
+## 18. Finding remediation workflow
 
-Khi xác nhận có đường dẫn vượt khỏi vùng được phép:
+Upon confirming a path can escape the permitted area:
 
-1. Ghi nhận endpoint, phiên bản, nguồn đầu vào và thao tác filesystem bị ảnh hưởng.
-2. Xác định tài nguyên có thể đọc, ghi, xóa hoặc giải nén.
-3. Đánh giá quyền của tiến trình và dữ liệu có thể tiếp cận.
-4. Tạm giới hạn chức năng hoặc vùng lưu trữ theo quyết định của owner và quy trình sự cố.
-5. Thay đầu vào đường dẫn tự do bằng resource ID hoặc storage key do server quản lý.
-6. Áp dụng canonicalization, containment và xử lý symlink phù hợp.
-7. Tách vùng lưu trữ và giảm quyền filesystem.
-8. Kiểm tra log để xác định truy cập thực tế và phạm vi ảnh hưởng.
-9. Xóa hoặc cách ly file không hợp lệ theo quy trình được phê duyệt.
-10. Thêm regression test và xác minh sau triển khai.
+1. Record affected endpoint, version, input source, and filesystem operation.
+2. Identify resources readable, writable, deletable, or extractable.
+3. Assess process privileges and reachable data.
+4. Temporarily restrict the feature or storage zone per owner decision and incident workflow.
+5. Replace free-form path inputs with resource IDs or server-managed storage keys.
+6. Apply canonicalization, containment, and proper symlink handling.
+7. Isolate storage zones and reduce filesystem privileges.
+8. Inspect logs to determine actual access and impact scope.
+9. Remove or quarantine invalid files per approved procedures.
+10. Add regression tests and verify post-deployment.
 
-Nếu có bằng chứng file nhạy cảm bị truy cập hoặc dữ liệu bị thay đổi, chuyển sang quy trình ứng phó sự cố và bảo toàn bằng chứng trước khi dọn dẹp.
+If there is evidence sensitive files were accessed or data altered, escalate to incident response and preserve evidence prior to cleanup.
 
-## 19. Mẫu inventory cho path input
+## 19. Inventory template for path inputs
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Input ID | Mã điểm nhập đường dẫn |
-| Application/endpoint | Ứng dụng và API/route |
-| Input source | Query, path, body, header, filename hoặc archive entry |
-| Operation | Read, write, delete, move, extract hoặc preview |
-| Base directory | Thư mục gốc tin cậy |
-| Storage type | Local filesystem, volume hoặc object storage |
-| Path handling | Decode, normalize, canonicalize và containment |
-| Symlink policy | Cho phép, từ chối hoặc xử lý riêng |
-| Authorization | User, tenant, resource và action |
-| Process permissions | Quyền đọc/ghi của service |
-| Size/rate limits | Giới hạn file, archive và tần suất |
-| Logging | Metadata, lỗi và masking |
-| Owner | Nhóm chịu trách nhiệm |
-| Evidence/review | Kết quả kiểm tra và ngày rà soát |
+| Input ID | Path input identifier |
+| Application/endpoint | Application and API/route |
+| Input source | Query, path, body, header, filename, or archive entry |
+| Operation | Read, write, delete, move, extract, or preview |
+| Base directory | Trusted root directory |
+| Storage type | Local filesystem, volume, or object storage |
+| Path handling | Decode, normalize, canonicalize, and containment |
+| Symlink policy | Allow, reject, or special handling |
+| Authorization | User, tenant, resource, and action |
+| Process permissions | Service read/write privileges |
+| Size/rate limits | File, archive, and frequency limits |
+| Logging | Metadata, errors, and masking |
+| Owner | Responsible team |
+| Evidence/review | Verification outcomes and review date |
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ~~~yaml
 input_id: FILE-DOWNLOAD-004
@@ -562,74 +562,73 @@ owner: document-platform
 review_date: "2027-05-01"
 ~~~
 
-Các giá trị chỉ mang tính minh họa. Inventory thật cần phản ánh kiến trúc, cấu hình và owner đã được xác nhận.
+Values are illustrative. Real inventories must reflect confirmed architecture, configuration, and owners.
 
-## 20. Những sai lầm thường gặp
+## 20. Common mistakes
 
-**Chỉ lọc một chuỗi ký tự:** encoding và cách biểu diễn đường dẫn khác nhau có thể làm bộ lọc bỏ sót. Hãy kiểm tra đường dẫn đã phân giải theo semantics của nền tảng.
+**Filtering only a fixed substring:** different encodings and path representations can bypass filters. Validate resolved paths using platform semantics.
 
-**Chỉ dùng kiểm tra prefix:** so sánh chuỗi tiền tố không bảo đảm containment và có thể bị sai bởi tên thư mục gần giống hoặc symlink.
+**Relying solely on prefix checks:** string prefix comparisons do not guarantee containment and fail on similarly named directories or symlinks.
 
-**Tin filename từ client:** tên file không phải storage key đáng tin cậy. Server nên tạo tên lưu trữ riêng.
+**Trusting client filenames:** filenames are not trusted storage keys. Servers should generate independent storage names.
 
-**Chỉ kiểm tra ở frontend hoặc gateway:** các thao tác filesystem có thể được gọi qua API hoặc worker khác. Cần bảo vệ tại service thực hiện thao tác.
+**Validating only at frontend or gateway:** filesystem operations may be invoked via other APIs or workers. Enforce protections inside the executing service.
 
-**Bỏ qua symbolic link:** đường dẫn có thể nằm trong thư mục gốc về mặt chuỗi nhưng trỏ ra ngoài khi filesystem phân giải.
+**Ignoring symbolic links:** a path may look inside the root string-wise yet resolve outside on disk.
 
-**Kiểm tra rồi mở bằng thao tác riêng:** có thể tạo cửa sổ TOCTOU nếu đường dẫn thay đổi giữa hai bước.
+**Validating then opening separately:** creates a TOCTOU window if paths change between steps.
 
-**Giải nén archive trực tiếp:** entry có thể ghi ra ngoài thư mục đích hoặc làm cạn tài nguyên.
+**Extracting archives directly:** entries can write outside target directories or exhaust resources.
 
-**Cho service quyền filesystem quá rộng:** lỗi nhỏ có thể dẫn tới dữ liệu lớn hơn. Hạn chế quyền đọc/ghi theo nhiệm vụ.
+**Granting overly broad filesystem rights to services:** small bugs escalate to larger data exposure. Restrict read/write permissions by role.
 
-**Cho rằng container tự bảo vệ:** mount và quyền của process vẫn quyết định những tệp service có thể tiếp cận.
+**Assuming containers protect automatically:** mounts and process privileges still govern reachable files.
 
-**Trả stack trace cho người dùng:** thông báo lỗi có thể tiết lộ đường dẫn, cấu trúc thư mục và thông tin môi trường.
+**Returning stack traces to users:** error messages can leak paths, directory trees, and environment details.
 
-**Chỉ kiểm thử trường hợp đọc:** upload, delete, move, preview và archive extraction có đường rủi ro khác nhau.
+**Testing only read cases:** upload, delete, move, preview, and archive extraction carry distinct risk paths.
 
-## 21. Checklist rà soát path traversal surface
+## 21. Path traversal surface review checklist
 
-- [ ] Đã liệt kê endpoint và chức năng có sử dụng filesystem hoặc object storage.
-- [ ] Đã xác định nguồn đường dẫn từ query, path, body, header, filename và archive entry.
-- [ ] API ưu tiên resource ID thay vì đường dẫn tùy ý.
-- [ ] Base directory được cấu hình cố định và không phụ thuộc working directory.
-- [ ] Decode và normalization được thực hiện nhất quán.
-- [ ] Đường dẫn cuối được canonicalize và kiểm tra containment.
-- [ ] Không chỉ dựa vào so sánh prefix chuỗi.
-- [ ] Symbolic link, hard link, junction và mount point được xem xét.
-- [ ] Có biện pháp giảm TOCTOU khi môi trường có thể thay đổi đường dẫn.
-- [ ] File upload dùng storage key do server tạo.
-- [ ] File download kiểm tra quyền trên tài nguyên và tenant.
-- [ ] Archive entry được kiểm tra trước khi ghi ra filesystem.
-- [ ] Có giới hạn số entry, kích thước sau giải nén và thời gian xử lý.
-- [ ] File tạm và file chưa kiểm tra được cách ly.
-- [ ] Service chạy với quyền filesystem tối thiểu.
-- [ ] Container chỉ mount vùng cần thiết.
-- [ ] Lỗi không tiết lộ đường dẫn tuyệt đối hoặc stack trace.
-- [ ] Log có request ID, loại thao tác và kết quả validation.
-- [ ] Có kiểm thử fixture cho path, encoding, symlink và archive.
-- [ ] Regression test bao phủ read, write, delete, move và extract.
-- [ ] Owner, bằng chứng và lịch rà soát được ghi nhận.
+- [ ] Listed endpoints and features using filesystems or object storage.
+- [ ] Identified path sources from queries, paths, bodies, headers, filenames, and archive entries.
+- [ ] APIs prefer resource IDs over arbitrary paths.
+- [ ] Base directories are fixed in config and independent of working directory.
+- [ ] Decoding and normalization occur consistently.
+- [ ] Final paths are canonicalized and checked for containment.
+- [ ] Containment does not rely solely on string prefix matching.
+- [ ] Symbolic links, hard links, junctions, and mount points are accounted for.
+- [ ] Mitigations reduce TOCTOU where environments can alter paths.
+- [ ] File uploads use server-generated storage keys.
+- [ ] File downloads enforce resource and tenant authorization.
+- [ ] Archive entries are validated before writing to the filesystem.
+- [ ] Limits bound entry count, decompressed size, and processing time.
+- [ ] Temporary and unvetted files are isolated.
+- [ ] Services run with minimal filesystem privileges.
+- [ ] Containers mount only required paths.
+- [ ] Errors do not disclose absolute paths or stack traces.
+- [ ] Logs include request IDs, operation types, and validation outcomes.
+- [ ] Fixture tests cover paths, encodings, symlinks, and archives.
+- [ ] Regression tests cover read, write, delete, move, and extract.
+- [ ] Owners, evidence, and review schedules are documented.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Path traversal surface bao gồm mọi điểm mà dữ liệu không tin cậy có thể ảnh hưởng tới đường dẫn hoặc thao tác filesystem. Rủi ro có thể xuất hiện trong tải xuống, upload, preview, import, export, giải nén archive và tác vụ nền. Encoding, khác biệt hệ điều hành, symbolic link và race condition khiến việc kiểm tra chuỗi đơn giản không đủ tin cậy.
+The path traversal surface includes every point where untrusted data can affect paths or filesystem operations. Risks arise in downloads, uploads, previews, imports, exports, archive extraction, and background tasks. Encodings, OS differences, symbolic links, and race conditions render simple string checks unreliable.
 
-Thiết kế an toàn nên ưu tiên resource ID và storage key do server quản lý, base directory cố định, kiểm tra quyền theo tài nguyên, canonicalization và containment tại nơi thao tác file. Kết hợp quyền filesystem tối thiểu, vùng lưu trữ cách ly, kiểm soát archive, log có cấu trúc và kiểm thử fixture giúp hạn chế phạm vi ảnh hưởng cũng như phát hiện sớm đường dẫn bất thường.
+Safe design favors server-managed resource IDs and storage keys, fixed base directories, resource-level authorization, and canonicalization plus containment at the file-handling layer. Combining minimal filesystem permissions, isolated storage zones, archive controls, structured logging, and fixture testing contains blast radius and catches anomalous paths early.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **Path traversal:** lỗi cho phép đường dẫn thoát khỏi vùng tài nguyên được phép.
-- **Canonicalization:** chuẩn hóa và phân giải đường dẫn theo quy tắc filesystem.
-- **Containment:** bảo đảm đường dẫn đích nằm trong vùng gốc được phép.
-- **Symbolic link:** liên kết filesystem trỏ tới một đường dẫn khác.
-- **Hard link:** tên tệp bổ sung tham chiếu tới cùng dữ liệu file trên filesystem hỗ trợ.
-- **TOCTOU:** race condition giữa thời điểm kiểm tra và thời điểm sử dụng tài nguyên.
-- **Zip Slip:** path traversal xảy ra khi giải nén archive.
-- **LFI:** tình huống ứng dụng nạp tệp cục bộ theo đầu vào không an toàn.
-- **Storage key:** định danh lưu trữ do hệ thống quản lý cho một đối tượng.
-- **Least privilege:** chỉ cấp quyền tối thiểu cần thiết cho service hoặc người dùng.
-- **Quarantine:** vùng cách ly dữ liệu chưa được xác minh hoặc xử lý.
-- **Resource ID:** định danh logic được server tra cứu và kiểm tra quyền trước khi truy cập tài nguyên.
-
+- **Path traversal:** flaw allowing paths to escape the permitted resource area.
+- **Canonicalization:** normalizing and resolving paths according to filesystem rules.
+- **Containment:** ensuring the destination path stays within the allowed root area.
+- **Symbolic link:** filesystem link pointing to another path.
+- **Hard link:** additional filename referencing the same file data on supporting filesystems.
+- **TOCTOU:** race condition between checking time and resource usage time.
+- **Zip Slip:** path traversal occurring during archive extraction.
+- **LFI:** situation where an application loads a local file from unsafe input.
+- **Storage key:** system-managed storage identifier for an object.
+- **Least privilege:** granting only minimal permissions needed by a service or user.
+- **Quarantine:** zone isolating unverified or unprocessed data.
+- **Resource ID:** logical identifier looked up and authorized server-side before accessing resources.

@@ -1,102 +1,102 @@
-# Thu hồi phiên khác với vô hiệu hóa ngay mọi JWT đã cấp
+# Session Revocation Differs from Immediately Invalidating All Issued JWTs
 
-Một quản trị viên có thể kết thúc phiên của người dùng trong Keycloak nhưng access token đã phát hành vẫn được một API chấp nhận. Hiện tượng này không nhất thiết là lỗi: phiên là trạng thái tại hệ thống danh tính, còn JWT có chữ ký là bằng chứng mà API có thể kiểm tra cục bộ mà không hỏi lại hệ thống đó.
+An administrator may terminate a user's session in Keycloak, yet an already issued access token continues to be accepted by an API. This is not necessarily a bug: a session is state inside the identity system, whereas a signed JWT is proof that an API can verify locally without querying that system again.
 
-**Thu hồi phiên chặn hoặc thay đổi những khả năng gắn với trạng thái phiên; vô hiệu hóa token tại mọi bên nhận đòi hỏi các bên nhận biết và thực thi quyết định thu hồi.** Hai việc liên quan nhưng không tự đồng nhất.
+**Session revocation blocks or alters capabilities tied to session state; invalidating tokens at every recipient requires those recipients to learn about and enforce the revocation decision.** The two are related, not automatically identical.
 
-Bài này giúp xác định phạm vi logout/thu hồi, thiết kế độ trễ chấp nhận được và kiểm chứng hành vi ở Keycloak, ứng dụng, gateway và API.
+This lesson helps define logout/revocation scope, design acceptable latency budgets, and verify behavior across Keycloak, applications, gateways, and APIs.
 
-## 1. Vì sao JWT có thể còn dùng được sau khi phiên bị xóa?
+## 1. Why Can a JWT Still Work After a Session Is Deleted?
 
-Giả sử access token A được phát hành lúc 10:00 và có `exp` lúc 10:05. API xác minh bằng public key của realm, issuer, audience và thời hạn.
+Suppose access token A is issued at 10:00 with `exp` at 10:05. The API verifies using the realm's public key, issuer, audience, and expiration.
 
-Lúc 10:02, phiên Keycloak của người dùng bị kết thúc. Nếu API chỉ có token và public key, nó không tự biết có sự kiện đó.
+At 10:02, the user's Keycloak session is terminated. If the API only holds the token and public key, it does not automatically know that event occurred.
 
 ```text
-Dữ liệu API đang có:
-  token A đã ký
-  public key tin cậy
-  cấu hình issuer/audience/thời gian
+Data the API already has:
+  signed token A
+  trusted public key
+  issuer/audience/time settings
 
-Dữ liệu API chưa chắc có:
-  phiên đã bị thu hồi lúc 10:02
+Data the API may not have:
+  session was revoked at 10:02
 ```
 
-Chữ ký vẫn đúng và `exp` vẫn là 10:05. Thu hồi phiên không chỉnh sửa payload đã ký trong A.
+The signature remains valid and `exp` remains 10:05. Revoking the session does not edit the signed payload inside A.
 
 ```mermaid
 sequenceDiagram
-    participant U as Bên giữ token
+    participant U as Token Holder
     participant K as Keycloak
-    participant A as API xác minh JWT cục bộ
+    participant A as API Verifying JWT Locally
     K-->>U: Token A, exp = 10:05
-    K->>K: Kết thúc phiên lúc 10:02
-    U->>A: Gọi API bằng A lúc 10:03
-    A->>A: Kiểm chữ ký, issuer, audience, exp
-    A-->>U: Có thể vẫn cho phép nếu không có kiểm tra thu hồi bổ sung
+    K->>K: Session terminated at 10:02
+    U->>A: Call API with A at 10:03
+    A->>A: Verify signature, issuer, audience, exp
+    A-->>U: May still allow unless extra revocation checks exist
 ```
 
-Đây là đánh đổi của xác minh cục bộ: nhanh và ít phụ thuộc mạng, nhưng cần thiết kế riêng nếu yêu cầu quyết định thu hồi có hiệu lực trước `exp`.
+This is the trade-off of local verification: fast and low network dependency, yet requiring dedicated design if revocations must take effect before `exp`.
 
-## 2. Những trạng thái nào cần được phân biệt?
+## 2. Which States Must Be Distinguished?
 
-| Đối tượng | Được quản lý ở đâu? | Tác động khi thay đổi |
+| Object | Managed where? | Impact when changed |
 |---|---|---|
-| Phiên SSO | Keycloak | Khả năng tiếp tục SSO và hoạt động gắn với phiên |
-| Client session/grant | Keycloak theo mô hình triển khai | Khả năng tiếp tục grant/refresh của client tương ứng |
-| Phiên ứng dụng | Ứng dụng hoặc kho session riêng | Cookie/phiên của ứng dụng có còn được dùng không |
-| Access token đã phát hành | Bên giữ token và bên nhận | API có tiếp tục chấp nhận bằng chứng đó không |
-| Refresh token | Client và trạng thái grant/server | Có thể xin token mới không |
-| Offline access | Cơ chế offline tương ứng | Khả năng duy trì quyền theo vòng đời riêng |
-| Phiên IdP upstream | Nhà cung cấp danh tính liên kết | Có thể đăng nhập lại qua nguồn bên ngoài không |
+| SSO session | Keycloak | Ability to continue SSO and session-bound activities |
+| Client session/grant | Keycloak per deployment model | Ability for that client to continue grant/refresh |
+| Application session | Application or dedicated session store | Whether application cookies/sessions remain usable |
+| Issued access token | Token holder and recipient | Whether the API keeps accepting that proof |
+| Refresh token | Client and grant/server state | Whether new tokens can be requested |
+| Offline access | Corresponding offline mechanism | Ability to maintain permissions under separate lifecycle |
+| Upstream IdP session | Linked identity provider | Whether re-login can occur via external source |
 
-Kết thúc một lớp không tự chứng minh tất cả lớp khác đã kết thúc. Một app xóa cookie cục bộ có thể không đóng SSO; một SSO logout có thể không làm API ngừng chấp nhận JWT cũ ngay.
+Ending one layer does not prove all other layers ended. An app clearing local cookies may leave SSO open; an SSO logout may not stop APIs from accepting old JWTs immediately.
 
-## 3. “Thu hồi” phải nói rõ thu hồi cái gì
+## 3. "Revocation" Must Specify What Is Being Revoked
 
-Các yêu cầu sau khác nhau:
+The following requirements are distinct:
 
 ```text
-không cho user refresh tiếp
-không cho một browser session tiếp tục dùng ứng dụng
-không cho một access token cụ thể gọi API
-không cho mọi token của một phiên gọi API
-không cho mọi token của một user gọi API
-không cho client tiếp tục xin token mới
-không cho một danh tính truy cập một tài nguyên cụ thể
+prevent user from refreshing further
+prevent one browser session from continuing to use an app
+prevent one specific access token from calling APIs
+prevent all tokens of one session from calling APIs
+prevent all tokens of one user from calling APIs
+prevent a client from requesting new tokens
+prevent an identity from accessing a specific resource
 ```
 
-Mỗi yêu cầu cần một khóa nhận diện và một nơi thực thi phù hợp. Thu hồi toàn user có thể quá rộng khi chỉ cần một phiên thiết bị; thu hồi một `jti` có thể quá hẹp khi cả credential bị lộ.
+Each requirement needs an appropriate identifier key and enforcement point. Revoking an entire user can be overly broad when only one device session needs closing; revoking one `jti` can be too narrow when credentials were leaked.
 
-Trước khi chọn thao tác, cần xác định:
+Before choosing an action, define:
 
-- Đối tượng và phạm vi.
-- Thời điểm quyết định có hiệu lực.
-- API/client nào phải thực thi.
-- Độ trễ tối đa chấp nhận được.
-- Token/phiên cũ được xử lý thế nào.
-- Bằng chứng hoàn thành là gì.
+- Target and scope.
+- Effective time of the decision.
+- Which APIs/clients must enforce it.
+- Maximum acceptable latency.
+- How old tokens/sessions are handled.
+- What constitutes completion evidence.
 
-Không dùng câu “logout ngay” thay cho các điều kiện này trong yêu cầu kỹ thuật.
+Never substitute the phrase "log out immediately" for these conditions in technical requirements.
 
-## 4. Các hành động Keycloak và giới hạn của chúng
+## 4. Keycloak Actions and Their Boundaries
 
-### Kết thúc phiên người dùng
+### Terminating user sessions
 
-Quản trị viên có thể quản lý phiên qua Console hoặc Admin REST API theo quyền được cấp. Ví dụ có tài nguyên logout cho một user:
+Administrators can manage sessions via the Console or Admin REST API with granted permissions. For example, a user logout resource exists:
 
 ```http
 POST /admin/realms/{realm}/users/{user-id}/logout
 Authorization: Bearer <admin-access-token>
 ```
 
-Đây là ví dụ thao tác quản trị có tác động, không phải request kiểm tra trạng thái. Phạm vi cụ thể đối với loại phiên, offline access và notification phải được xác nhận theo phiên bản/cấu hình.
+This is an example of a state-changing admin action, not a status-check request. Exact scope across session types, offline access, and notifications must be confirmed against your version and configuration.
 
-Không coi response thành công là bằng chứng mọi API xác minh JWT cục bộ đã nhận và thực thi một quyết định mới.
+Do not treat a success response as proof that every local-verifying JWT API has received and enforced a new decision.
 
-### Thu hồi token qua endpoint giao thức
+### Revoking tokens via the protocol endpoint
 
-Khi deployment công bố và hỗ trợ revocation endpoint, client có thể gửi credential cần thu hồi theo phương thức phù hợp. Ví dụ ý tưởng cho refresh token:
+When the deployment exposes and supports the revocation endpoint, clients can submit credentials to revoke using the appropriate method. Conceptual example for a refresh token:
 
 ```http
 POST /realms/{realm}/protocol/openid-connect/revoke
@@ -106,299 +106,299 @@ Content-Type: application/x-www-form-urlencoded
 token=<refresh-token-da-form-encode>&token_type_hint=refresh_token
 ```
 
-Đường dẫn và phương thức sử dụng cần được đối chiếu metadata/cấu hình thực tế. `token_type_hint` chỉ là gợi ý loại token, không phải quyền thực hiện thu hồi.
+Exact paths and methods must be checked against live metadata/configuration. `token_type_hint` is only a hint of token type, not authorization to perform revocation.
 
-Theo semantics của giao thức revocation, response thành công không nên được hiểu là bằng chứng mọi bản sao token tại mọi resource server đã bị xóa. Cần biết server xử lý loại token đó và phạm vi grant/phiên ra sao, rồi kiểm chứng tại bên nhận.
+Under revocation protocol semantics, a successful response must not be read as proof that every token copy at every resource server was deleted. Know how the server handles that token type and grant/session scope, then verify at recipients.
 
-### Vô hiệu hóa user/client hoặc bỏ role
+### Disabling users/clients or removing roles
 
-Những thay đổi này có thể ảnh hưởng lần xác thực, cấp mới hoặc refresh tiếp theo. Chúng không tự sửa `iss`, role hay `exp` của JWT cũ.
+These changes can affect subsequent logins, new issuances, or refreshes. They do not retroactively rewrite `iss`, roles, or `exp` inside old JWTs.
 
-Một API chỉ kiểm token đã ký có thể chưa nhìn thấy trạng thái user bị tắt hoặc role vừa bị bỏ. Nguồn trạng thái hiện tại phải được tích hợp nếu API cần quyết định đó có hiệu lực ngay theo mục tiêu.
+An API inspecting only signed tokens may not see a disabled user or newly removed role. Current status sources must be integrated if the API requires that decision immediately per objectives.
 
-### Đổi client secret
+### Rotating client secrets
 
-Secret dùng xác thực client tới Keycloak. Nó không phải private key realm đã ký JWT. Đổi secret không tự làm chữ ký của access token cũ sai.
+Secrets authenticate clients to Keycloak. They are not the realm private key that signed JWTs. Changing a secret does not invalidate signatures on old access tokens.
 
-## 5. Xác minh cục bộ và introspection
+## 5. Local Verification vs. Introspection
 
-### Xác minh JWT cục bộ
+### Local JWT verification
 
-API có thể kiểm chữ ký và claim mà không gọi Keycloak mỗi request.
+APIs verify signatures and claims without calling Keycloak on every request.
 
-Ưu điểm:
+Strengths:
 
-- Độ trễ thấp.
-- Giảm tải và phụ thuộc mạng.
-- Tiếp tục xác minh bằng khóa cache tin cậy trong giới hạn thiết kế.
+- Low latency.
+- Lower load and network dependency.
+- Continues verifying with cached trusted keys within design bounds.
 
-Giới hạn:
+Limitations:
 
-- Không tự biết thay đổi trạng thái sau phát hành.
-- Thu hồi trước `exp` cần thêm cơ chế.
-- Quyền trong token có thể là bản chụp cũ.
+- Does not automatically learn post-issuance state changes.
+- Revocation prior to `exp` requires extra mechanisms.
+- Claims inside the token may be stale snapshots.
 
 ### Introspection
 
-API hoặc thành phần được cấp quyền có thể hỏi endpoint introspection về trạng thái token theo cơ chế hỗ trợ.
+APIs or authorized components can query the introspection endpoint about token status where supported.
 
 ```text
-request tới API
-    -> kiểm tra token/status theo thiết kế
-    -> hỏi Keycloak hoặc dùng kết quả cache còn hợp lệ
-    -> nếu inactive thì từ chối
-    -> nếu active vẫn kiểm tra audience/quyền/tài nguyên
+request arrives at API
+    -> verify token/status per design
+    -> query Keycloak or use valid cached result
+    -> reject if inactive
+    -> if active, still check audience/permissions/resource
 ```
 
-Không suy ra `active=true` có nghĩa mọi hành động đều được phép. Nó không thay role, tenant và policy nghiệp vụ.
+Do not assume `active=true` means every action is permitted. It does not replace roles, tenants, or business policies.
 
-Cũng không hứa introspection tự bảo đảm thu hồi tức thời cho mọi token/grant. Phải kiểm chứng loại token, loại phiên, sự kiện thu hồi và caching thực tế. Luồng service account hoặc token không có cùng trạng thái phiên với browser có thể có hành vi khác.
+Nor promise that introspection guarantees instant revocation for every token/grant. Verify token types, session types, revocation events, and actual caching. Service account flows or tokens without browser-like session state may behave differently.
 
-### Cache introspection
+### Introspection caching
 
-Cache kết quả active giúp giảm tải nhưng tạo khoảng thời gian tiếp tục dùng một quyết định cũ. TTL cache cần gắn với thời hạn token và mục tiêu độ trễ thu hồi.
+Caching active results reduces load yet creates a window where stale decisions remain valid. Cache TTL must align with token lifetimes and revocation latency goals.
 
-Không lưu active lâu hơn giới hạn chính sách rồi vẫn gọi thiết kế là “kiểm tra trực tuyến ngay lập tức”.
+Never cache active results longer than policy limits while still describing the design as "immediate online checking."
 
-## 6. Denylist, session status và cutoff
+## 6. Denylists, Session Status, and Cutoffs
 
-Một lựa chọn khác là bổ sung trạng thái thu hồi tại gateway/API hoặc một nguồn kiểm tra tin cậy.
+Another option is maintaining revocation state at a gateway/API or trusted status store.
 
-| Mô hình | Khóa điển hình | Phù hợp khi |
+| Model | Typical key | Suitable when |
 |---|---|---|
-| Thu hồi token riêng | Issuer và token identifier đã xác minh, như `jti` theo hợp đồng | Biết cần chặn một token |
-| Trạng thái phiên | Issuer và session reference phù hợp | Muốn chặn các token gắn với một phiên |
-| User cutoff/status | Issuer và subject, cùng mốc/quy tắc | Muốn chặn quyền của user theo phạm vi đã định |
-| Client cutoff/status | Issuer và client theo ngữ cảnh đã xác minh | Muốn kiểm soát một client bị ảnh hưởng |
+| Per-token revocation | Issuer and verified token identifier, like `jti` per contract | Need to block a specific token |
+| Session status | Issuer and suitable session reference | Want to block tokens bound to a session |
+| User cutoff/status | Issuer and subject, plus timestamp/rule | Want to block a user's access within defined scope |
+| Client cutoff/status | Issuer and client per verified context | Want to control an impacted client |
 
-Các mô hình này là thiết kế bổ sung, không phải cơ chế được mọi API tự động có khi dùng Keycloak.
+These models are supplemental architectural designs, not capabilities every API automatically possesses simply by using Keycloak.
 
-### Những yêu cầu quan trọng
+### Key requirements
 
-- Quyết định thu hồi đến từ nguồn có thẩm quyền.
-- Token vẫn được xác minh trước khi tin claim dùng cho lookup/quyền.
-- Khóa có issuer để tránh trộn danh tính giữa realm.
-- Trạng thái được truyền và cache với giới hạn độ trễ rõ ràng.
-- Entry được giữ đủ lâu để token cũ không sống lại khi record bị dọn.
-- Hệ thống xử lý được sự kiện lặp, trễ hoặc sai thứ tự.
+- Revocation decisions come from an authoritative source.
+- Tokens are still verified before trusting claims used for lookups/authorization.
+- Keys include issuer to prevent cross-realm identity collisions.
+- State is propagated and cached with explicit latency bounds.
+- Entries are retained long enough so old tokens cannot revive once records are purged.
+- Systems handle duplicate, delayed, or out-of-order events.
 
-Nếu dùng cutoff so với `iat`, phải xác định phép so sánh và hành vi khi nhiều token được phát hành trong cùng độ phân giải thời gian. Không dùng một timestamp mơ hồ như cơ chế thu hồi đã hoàn chỉnh.
+If using a cutoff compared against `iat`, define comparison semantics and behavior when multiple tokens are issued within the same time resolution. Never rely on an ambiguous timestamp as a complete revocation mechanism.
 
-### Phân phối sự kiện không phải thực thi tự động
+### Event distribution is not automatic enforcement
 
-Một event “session revoked” có thể giúp lan truyền quyết định. Consumer vẫn cần nhận, xác thực nguồn, cập nhật trạng thái và kiểm tra nó ở mọi đường truy cập cần bảo vệ.
+A "session revoked" event can propagate decisions. Consumers still must receive it, authenticate its source, update state, and enforce it across all protected paths.
 
-Mất sự kiện hoặc consumer lỗi có thể khiến một replica giữ trạng thái cũ. Cần quan sát độ trễ, khả năng phát lại/đối chiếu và trạng thái của toàn bộ bên nhận.
+Lost events or failing consumers can leave one replica holding stale state. Monitor lag, replay/reconciliation capability, and status across all recipients.
 
-## 7. Not-before policy khác claim `nbf`
+## 7. Not-Before Policy Differs from the `nbf` Claim
 
-Keycloak và một số tích hợp có cơ chế not-before/revocation policy ở phạm vi quản trị tương ứng. Tác dụng phụ thuộc bên nhận có nhận và thực thi chính sách hiện tại hay không.
+Keycloak and some integrations offer administrative not-before/revocation policies at corresponding scopes. Effectiveness depends on whether recipients receive and enforce current policy.
 
-Cần tách:
+Separate:
 
 ```text
-nbf trong JWT:
-  token không được dùng trước một thời điểm đã ký
+nbf inside JWT:
+  token must not be used before a signed timestamp
 
-cutoff/not-before policy hiện tại của hệ thống:
-  từ chối những token không đáp ứng mốc/chính sách thu hồi mới
+system's current cutoff/not-before policy:
+  reject tokens failing to meet the new revocation timestamp/policy
 ```
 
-JWT đã phát hành không tự nhận thêm mốc thu hồi vừa thay đổi. Một thư viện chỉ kiểm `nbf` và `exp` trong token không tự biết policy mới ở Keycloak.
+Already issued JWTs do not automatically receive an updated revocation cutoff. A standard JWT library checking only `nbf` and `exp` inside the token does not know about a new policy in Keycloak.
 
-Tương tự, tải lại JWKS không mặc định cung cấp danh sách mọi phiên hoặc token đã bị thu hồi. Nguồn khóa và nguồn trạng thái là hai loại dữ liệu khác nhau.
+Similarly, reloading JWKS does not provide a list of revoked sessions or tokens. Key sources and status sources are two different data feeds.
 
-Nếu dùng notification/push policy của một integration, kiểm tra đúng consumer hỗ trợ và thực thi. Không suy từ một adapter có chức năng đó sang mọi API dùng JWT library độc lập.
+If using push/notification policies from an integration, confirm exactly which consumers support and enforce them. Never assume every standalone JWT-library API behaves like a dedicated adapter.
 
-## 8. Front-channel và back-channel logout
+## 8. Front-Channel and Back-Channel Logout
 
-Logout có thể có nhiều đường thông báo đến client. Chúng cần được hiểu theo chức năng kết thúc phiên của ứng dụng, không phải phép biến đổi mọi JWT.
+Logout can notify clients through multiple paths. Understand them as mechanisms to terminate application sessions, not ways to mutate existing JWTs.
 
 ### Front-channel
 
-Một phần quá trình dùng trình duyệt để điều hướng hoặc tương tác với các client. Hành vi có thể phụ thuộc cookie, frame policy và khả năng browser hoàn thành chuỗi thao tác.
+Part of the process uses the browser to navigate or interact with clients. Behavior can depend on cookies, frame policies, and the browser completing the sequence.
 
-Không coi browser đã về trang đăng xuất là bằng chứng mọi client đều xử lý xong.
+Never treat the browser landing on a logged-out page as proof all clients finished cleanup.
 
 ### Back-channel
 
-Keycloak có thể gửi thông báo logout tới endpoint client theo cấu hình và giao thức hỗ trợ. Client cần xác minh logout token theo quy tắc riêng và tìm đúng phiên cục bộ để vô hiệu hóa.
+Keycloak can send logout notifications to client endpoints per supported configuration and protocols. Clients must verify logout tokens under dedicated rules and locate the right local session to invalidate.
 
-Cần kiểm tra chữ ký, issuer, audience, thời gian, thông tin sự kiện/phiên và chống dùng lại theo hồ sơ. Không xử lý logout token như một ID token dùng để đăng nhập.
+Verify signature, issuer, audience, timestamps, event/session details, and replay protection per profile. Never treat a logout token like a login ID token.
 
-Một endpoint trả thành công chưa đủ nếu trạng thái chỉ bị xóa trên một replica, trong khi các replica khác hoặc kho session chung vẫn cho phép truy cập.
+An endpoint returning success is insufficient if state was deleted on only one replica while other replicas or shared session stores still permit access.
 
-### Giới hạn vẫn còn
+### Remaining boundary
 
-Back-channel logout có thể kết thúc phiên ứng dụng. Nhưng một access token đã được đưa cho một API độc lập vẫn có thể được API đó xác minh cục bộ nếu API không kiểm trạng thái thu hồi tương ứng.
-
-```text
-notification tới client
-    -> client xóa phiên của mình
-
-API dùng JWT độc lập
-    -> cần cơ chế riêng nếu phải từ chối token trước exp
-```
-
-Hai kết quả phải được kiểm chứng riêng.
-
-## 9. Không dùng rotation khóa ký thay cho thu hồi một phiên
-
-Loại public key cũ khỏi nguồn khóa có thể làm những token ký bằng khóa đó không được một số consumer xác minh sau khi cache thay đổi. Nhưng đây là tác động rộng và không đồng nhất tức thời.
-
-Những vấn đề gồm:
-
-- Ảnh hưởng nhiều user/client không liên quan.
-- Consumer còn cache khóa cũ có thể tiếp tục chấp nhận.
-- Consumer cập nhật sớm có thể từ chối token hợp lệ ngoài phạm vi sự cố.
-- Key lifecycle bị trộn với session lifecycle.
-
-Key compromise có thể cần rotation và kế hoạch phản ứng riêng. Còn việc chặn một phiên người dùng không nên mặc định được xử lý bằng thay khóa toàn realm.
-
-Tương tự, xóa rồi tạo lại client cùng tên không phải một lệnh vô hiệu hóa mọi JWT đã phát hành với tên đó.
-
-## 10. Thiết kế mục tiêu độ trễ thu hồi
-
-“Ngay lập tức” trong hệ thống phân tán cần được chuyển thành một mục tiêu đo được, chẳng hạn từ lúc quyết định thu hồi được ghi nhận đến lúc mọi endpoint trong phạm vi bắt đầu từ chối request mới.
-
-Các thành phần ngân sách có thể gồm:
+Back-channel logout can terminate application sessions. Yet an access token handed to an independent API may still be verified locally by that API unless it checks corresponding revocation state.
 
 ```text
-thời gian ghi và truyền quyết định
-độ trễ source/status ở bên nhận
-positive cache còn hiệu lực
-chu kỳ đồng bộ hoặc xử lý event
-thời gian request đang xử lý
-dung sai thời gian theo thiết kế
+notification to client
+    -> client deletes its session
+
+independent JWT API
+    -> needs separate mechanism if tokens must be rejected before exp
 ```
 
-Ví dụ giả định: nguồn trạng thái phản ánh thu hồi trong tối đa 2 giây và API cache active tối đa 15 giây. Một ngân sách thiết kế có thể phải tính khoảng 17 giây cùng các yếu tố xử lý khác, nếu các giả định đó đã được chứng minh.
+Both outcomes must be verified separately.
 
-Đây không phải công thức hoặc bảo đảm mặc định Keycloak. Nếu consumer có cache khác, một đường đi bỏ qua status check hoặc event không đến, kết quả sẽ khác.
+## 9. Never Use Signing Key Rotation to Revoke One Session
 
-Với xác minh JWT thuần, thời gian còn lại của token cộng dung sai áp dụng là một phần quan trọng của cửa sổ tiếp tục chấp nhận. Token sống ngắn giúp giới hạn cửa sổ nhưng không biến nó thành bằng 0.
+Removing an old public key from the key source can stop some consumers from verifying tokens signed with that key after caches refresh. Yet this has broad, non-instantaneous side effects.
 
-### Request đang xử lý
+Problems include:
 
-Một request được chấp nhận trước mốc thu hồi có thể hoàn thành sau mốc đó. Cần định nghĩa yêu cầu áp dụng cho request mới, quyết định cuối của giao dịch hay cả công việc nền đã được tạo.
+- Impacts many unrelated users/clients.
+- Consumers still caching the old key keep accepting tokens.
+- Consumers updating early may reject valid tokens outside the incident scope.
+- Key lifecycle gets entangled with session lifecycle.
 
-Thu hồi credential không tự đảo ngược hành động đã thực hiện hoặc lấy lại dữ liệu đã được sao chép.
+Key compromise may demand rotation and dedicated incident response. Blocking a single user session should not default to realm-wide key replacement.
 
-## 11. Chọn kiến trúc theo từng loại API
+Likewise, deleting and recreating a client with the same name is not a command that invalidates every JWT issued under that name.
 
-Không nhất thiết mọi endpoint dùng cùng một chiến lược, nhưng ranh giới phải rõ và không có đường đi vòng.
+## 10. Designing a Revocation Latency Budget
 
-| Chiến lược | Điểm mạnh | Điều phải quản lý |
+"Immediately" in distributed systems must translate into a measurable target—for example, from when revocation is recorded to when every in-scope endpoint rejects new requests.
+
+Budget components can include:
+
+```text
+decision write and propagation time
+source/status latency at recipient
+remaining positive cache lifetime
+sync cycle or event processing lag
+in-flight request duration
+time tolerances by design
+```
+
+Hypothetical example: status source reflects revocation within at most 2 seconds, and APIs cache active status up to 15 seconds. A design budget may have to account for around 17 seconds plus processing overhead, assuming those bounds are proven.
+
+This is not a formula or default Keycloak guarantee. If a consumer caches differently, a path skips status checks, or an event drops, results will differ.
+
+With pure JWT verification, remaining token lifetime plus leeway dominates the acceptance window. Short-lived tokens bound that window yet do not make it zero.
+
+### In-flight requests
+
+A request accepted just before the revocation mark may complete after it. Define whether requirements cover new requests, final transaction commits, or spawned background jobs.
+
+Revoking credentials does not undo already executed actions or retrieve already copied data.
+
+## 11. Selecting Architecture per API Type
+
+Not every endpoint needs the same strategy, provided boundaries stay clear with no bypass paths.
+
+| Strategy | Strengths | What must be managed |
 |---|---|---|
-| JWT cục bộ, TTL phù hợp | Nhanh, ít phụ thuộc online | Cửa sổ quyền cũ đến khi token hết hạn/kiểm soát khác có hiệu lực |
-| Introspection theo request | Có thể dùng trạng thái hiện tại theo cơ chế | Độ trễ, khả dụng, quyền gọi và cache |
-| JWT cộng revocation status | Tách xác minh chữ ký và trạng thái thu hồi | Phân phối, nhất quán, cache và vòng đời record |
-| Gateway thực thi tập trung | Tập trung một số kiểm soát | Backend không được truy cập trực tiếp bỏ qua gateway |
-| Kiểm tra bổ sung cho hành động nhạy cảm | Tập trung chi phí nơi tác động cao | Chính sách từng endpoint và trạng thái tài nguyên |
+| Local JWT, appropriate TTL | Fast, minimal online dependency | Stale permission window until token expires or other controls take effect |
+| Per-request introspection | Can use current status per mechanism | Latency, availability, caller permissions, and caching |
+| JWT plus revocation status | Decouples signature verification from revocation state | Distribution, consistency, caching, and record lifecycle |
+| Centralized gateway enforcement | Centralizes certain controls | Backends must not be directly reachable bypassing the gateway |
+| Extra checks for sensitive actions | Focuses cost on high-impact operations | Per-endpoint policy and current resource state |
 
-Nếu gateway truyền danh tính qua header, backend phải chỉ tin nguồn gateway được bảo vệ và không cho request ngoài tự tạo cùng header để đi vòng xác minh.
+If a gateway forwards identity via headers, backends must trust only the protected gateway source and block external callers from forging those headers to bypass verification.
 
-Với hành động nhạy cảm, ngoài token còn có thể cần trạng thái user/ủy quyền hiện tại hoặc điều kiện giao dịch. Đó là quyết định nghiệp vụ, không chỉ là một lookup phiên.
+For sensitive actions, beyond tokens you may need current user/authorization status or transaction conditions. That is a business decision, not just a session lookup.
 
-## 12. Khi nguồn trạng thái không sẵn sàng
+## 12. When the Status Source Is Unavailable
 
-Nguồn trạng thái thu hồi và nguồn public key có thể gặp các loại sự cố khác nhau. Không đồng nhất việc dùng một khóa cache tin cậy còn trong chính sách với việc bỏ qua toàn bộ kiểm tra thu hồi.
+Revocation status sources and public key sources experience different failure modes. Do not equate using a cached trusted key within policy with bypassing all revocation checks.
 
-Thiết kế cần nêu:
+Design must specify:
 
-- Có thể dùng dữ liệu trạng thái cache đến mức độ cũ nào?
-- Endpoint nào phải từ chối khi không bảo đảm độ mới?
-- Có trạng thái đã thu hồi thì có tiếp tục từ chối dù nguồn tạm lỗi không?
-- Cách phục hồi và đối chiếu khi consumer hoạt động lại?
-- Làm sao phát hiện một replica bị tụt cập nhật?
+- How stale cached status data may be used.
+- Which endpoints must fail closed when freshness cannot be guaranteed.
+- Whether known revoked states stay rejected even if the source temporarily fails.
+- How recovery and reconciliation run when consumers reconnect.
+- How to detect a lagging replica.
 
-Nếu yêu cầu là thu hồi trong một giới hạn chặt, tiếp tục cho phép vô hạn khi không hỏi được status sẽ phá chính yêu cầu đó. Cần hành vi thất bại hoặc dữ liệu cache có ranh giới phù hợp với mục tiêu đã chọn.
+If requirements demand tight revocation bounds, failing open indefinitely when status cannot be queried breaks that requirement. Define failure modes or bounded caching aligned with chosen targets.
 
-Không bỏ kiểm chữ ký, issuer hoặc audience để duy trì dịch vụ. Sự cố hạ tầng không làm token ngoài nguồn tin cậy trở thành bằng chứng hợp lệ.
+Never skip signature, issuer, or audience checks just to keep a service up. Infrastructure outages do not turn tokens from untrusted sources into valid proof.
 
-## 13. Cuộc đua giữa refresh, logout và phiên ứng dụng
+## 13. Races Between Refresh, Logout, and Application Sessions
 
-Một refresh có thể đang xử lý khi người dùng logout:
-
-```text
-client bắt đầu refresh
-người dùng logout, ứng dụng xóa session
-refresh response trở về
-code cũ ghi token mới và khôi phục trạng thái đăng nhập
-```
-
-Cần một version/trạng thái phiên để response cũ không hồi sinh phiên đã kết thúc. Điều phối refresh và cập nhật token phải gắn với đúng application session.
-
-Phía server và API cũng có các ranh giới thời gian. Token được phát hành sát mốc thu hồi phải được xử lý theo policy và trạng thái phiên thực tế, không chỉ theo thứ tự response đến client.
-
-Nếu dùng status keyed theo session đã bị thu hồi, cần bảo đảm token mới cùng ngữ cảnh không đi vòng kiểm tra vì consumer chỉ đánh giá `jti` riêng lẻ ngoài kế hoạch.
-
-## 14. Quy trình xử lý một yêu cầu thu hồi
-
-1. Xác định phạm vi: token, session, user, client hay quyền tài nguyên.
-2. Xác định mọi bên nhận và đường truy cập phải bị ảnh hưởng.
-3. Thực hiện thay đổi tại Keycloak/nguồn có thẩm quyền phù hợp.
-4. Kết thúc hoặc cập nhật phiên ứng dụng theo thiết kế.
-5. Truyền trạng thái thu hồi tới các nơi cần kiểm tra.
-6. Xử lý refresh/offline access và credential bị ảnh hưởng riêng.
-7. Gọi các endpoint đại diện bằng bằng chứng cũ để đo kết quả.
-8. Kiểm tra tất cả replica/đường gateway trong phạm vi.
-9. Ghi nhận thời điểm từ chối và sai lệch so với mục tiêu.
-
-Không chỉ kiểm tra rằng nút session biến mất trên Console. Bằng chứng cuối phải đến từ nơi quyết định truy cập tài nguyên.
-
-Với sự cố credential bị lộ, đánh giá thêm token đã xin, quyền đã dùng và những thay đổi bền vững như API key hoặc cấp quyền khác. Thu hồi phiên không tự thu hồi mọi credential mới đã được tạo trong thời gian sự cố.
-
-## 15. Theo dõi và bằng chứng
-
-Có thể ghi nhận:
+A refresh may be in flight when a user logs out:
 
 ```text
-actor quản trị thực hiện thu hồi
-issuer và phạm vi đối tượng
-session/user/client reference phù hợp
-thời điểm quyết định được ghi
-thời điểm consumer nhận/trạng thái cache
-kết quả request kiểm chứng ở API
-thời điểm hoàn tất theo phạm vi
+client starts refresh
+user logs out, app deletes session
+refresh response returns
+old code writes new tokens and restores logged-in state
 ```
 
-Không ghi access/refresh token, cookie hoặc credential client nguyên vẹn. Khi cần liên kết, dùng định danh đã xác minh và tham chiếu nội bộ theo chính sách.
+Maintain a session/logout version so stale responses cannot resurrect terminated sessions. Refresh coordination and token persistence must bind to the exact application session.
 
-Các chỉ số quan trọng gồm độ trễ phân phối trạng thái, consumer lag, lỗi introspection, tỷ lệ dùng cache, notification thất bại và request vẫn được chấp nhận sau mốc mục tiêu.
+Servers and APIs also face timing boundaries. Tokens issued right near a revocation mark must be evaluated against real policy and session state, not just response arrival order at the client.
 
-Một thành công tại Admin API và một thành công tại endpoint logout là bằng chứng thao tác; chúng chưa đủ chứng minh tất cả resource server đã ngừng truy cập.
+If using status keyed by revoked session, ensure new tokens from the same context cannot bypass checks because consumers evaluate isolated `jti` values contrary to plan.
 
-## 16. Tình huống áp dụng
+## 14. Procedure for Handling a Revocation Request
 
-Một doanh nghiệp có Keycloak, portal và ba API. Portal hỗ trợ back-channel logout, còn các API xác minh JWT cục bộ với access token 10 phút.
+1. Define scope: token, session, user, client, or resource permission.
+2. Identify every recipient and access path that must be affected.
+3. Apply the change at Keycloak or the appropriate authoritative source.
+4. End or update application sessions per design.
+5. Propagate revocation status to enforcement points.
+6. Handle refresh/offline access and affected credentials separately.
+7. Test representative endpoints with old proofs to measure results.
+8. Verify all replicas and gateway paths in scope.
+9. Record rejection timestamps and any variance from target.
 
-Khi nhân viên nghỉ việc, quản trị viên kết thúc phiên. Portal đóng cookie đúng, nhưng một access token được lấy trước đó vẫn gọi được API trong thời hạn còn lại. Đây là khoảng trống giữa yêu cầu “chặn API trong 30 giây” và kiến trúc hiện tại.
+Never stop after seeing the session disappear from the Console. Final proof must come from the points enforcing resource access.
 
-Các lựa chọn cần đánh giá gồm rút ngắn thời hạn phù hợp, status check/introspection với cache nằm trong ngân sách hoặc cơ chế thu hồi session/user được các API thực thi. Không chỉ thêm back-channel logout cho portal rồi coi API đã được bảo vệ.
+For compromised credentials, evaluate minted tokens, exercised permissions, and persistent changes like new API keys or grants. Revoking a session does not undo new credentials created during the incident.
 
-Sau thay đổi, cần đo bằng token cũ qua cả ba API và mọi đường gateway, kể cả khi một replica mất kết nối với nguồn trạng thái. Kết quả phải chỉ ra thời điểm và điều kiện từ chối, không chỉ trạng thái session trong Keycloak.
+## 15. Monitoring and Evidence
 
-## 17. Ma trận kiểm chứng thu hồi
+Record:
 
-| Trường hợp | Điều cần xác nhận |
+```text
+admin actor performing revocation
+issuer and target scope
+appropriate session/user/client references
+timestamp decision was recorded
+timestamp consumers received/cache state
+verification request outcomes at APIs
+completion time across scope
+```
+
+Never log raw access/refresh tokens, cookies, or client credentials. Use verified identifiers and internal references per policy when correlating.
+
+Key metrics include status distribution lag, consumer lag, introspection errors, cache hit rates, failed notifications, and requests still accepted past target deadlines.
+
+Success at the Admin API and success at a logout endpoint are operational action logs; they do not yet prove every resource server has stopped accepting access.
+
+## 16. Practical Scenario
+
+An enterprise runs Keycloak, a portal, and three APIs. The portal supports back-channel logout, while APIs verify JWTs locally with 10-minute access tokens.
+
+When an employee offboards, an admin terminates the session. The portal clears cookies cleanly, yet a previously fetched access token still calls APIs for its remaining lifetime. This reveals a gap between the requirement "block APIs within 30 seconds" and the current architecture.
+
+Options to evaluate include shortening lifetimes appropriately, adding status checks/introspection with caching inside the budget, or session/user revocation enforced by the APIs. Do not simply add back-channel logout to the portal and assume APIs are protected.
+
+After changes, measure with old tokens across all three APIs and all gateway routes, including when one replica loses connectivity to the status source. Results must demonstrate rejection timing and conditions, not merely session state in Keycloak.
+
+## 17. Revocation Verification Matrix
+
+| Case | What to confirm |
 |---|---|
-| Xóa session nhưng API chỉ kiểm JWT | Hiểu cửa sổ token cũ còn được chấp nhận |
-| Refresh sau khi trạng thái liên quan bị thu hồi | Hành vi phù hợp loại grant/phiên |
-| Thu hồi token qua endpoint giao thức | Biết phạm vi server xử lý và kiểm tra tại bên nhận |
-| User bị vô hiệu hóa hoặc bỏ role | Không suy JWT cũ tự đổi nội dung |
-| Đổi client secret | Chặn xác thực bằng bản cũ theo policy, đánh giá token cũ riêng |
-| Introspection trả inactive | API từ chối |
-| Introspection trả active nhưng thiếu role/tenant | API vẫn từ chối hành động ngoài quyền |
-| Positive cache còn hạn | Độ trễ không vượt ngân sách thiết kế |
-| Event bị trễ/lặp/sai thứ tự | Trạng thái không mở lại quyền ngoài dự kiến |
-| Back-channel logout | Phiên local bị kết thúc trên mọi replica cần thiết |
-| Front-channel không hoàn tất | Không kết luận mọi client đã logout |
-| Refresh response về sau logout | Không hồi sinh phiên ứng dụng |
-| Not-before policy thay đổi | Consumer thực sự nhận và thực thi, không chỉ đọc nbf cũ |
-| JWKS rotation | Không bị coi là cơ chế thu hồi riêng một phiên |
-| Nguồn trạng thái lỗi | Hành vi độ mới/cache/thất bại đúng yêu cầu |
-| Nhiều tenant/issuer | Không thu hồi hoặc tin nhầm đối tượng khác phạm vi |
-| API có đường đi trực tiếp | Không đi vòng kiểm soát đặt tại gateway |
+| Delete session while API checks JWT only | Understand window where old tokens remain accepted |
+| Refresh after related state revoked | Behavior matches grant/session type |
+| Revoke token via protocol endpoint | Know server scope handled and verify at recipients |
+| User disabled or role removed | Do not assume old JWT payloads auto-update |
+| Rotate client secret | Blocks old-secret auth per policy; evaluate old tokens separately |
+| Introspection returns inactive | API rejects |
+| Introspection returns active yet lacks role/tenant | API still rejects unauthorized actions |
+| Positive cache unexpired | Latency stays within design budget |
+| Events delayed/duplicated/out-of-order | State does not unexpectedly reopen access |
+| Back-channel logout | Local sessions ended across all required replicas |
+| Front-channel incomplete | Do not conclude all clients logged out |
+| Refresh response arrives after logout | Does not resurrect application session |
+| Not-before policy changed | Consumers actually receive and enforce it, not just old `nbf` |
+| JWKS rotation | Not treated as a targeted single-session revocation tool |
+| Status source failure | Freshness/cache/failure behavior meets requirements |
+| Multiple tenants/issuers | No cross-scope mis-revocation or mis-trust |
+| API has direct access path | Cannot bypass controls placed at gateway |
 
-Thu hồi phiên là một quyết định trạng thái; JWT chỉ biết những gì đã được ký vào nó trừ khi bên nhận bổ sung nguồn trạng thái. Muốn vô hiệu hóa truy cập trước khi token hết hạn, phải thiết kế và đo toàn bộ đường thực thi quyết định đó tới từng resource server trong phạm vi.
+Session revocation is a state decision; JWTs only know what was signed into them unless recipients integrate status sources. To invalidate access before token expiration, design and measure the entire enforcement path down to every resource server in scope.

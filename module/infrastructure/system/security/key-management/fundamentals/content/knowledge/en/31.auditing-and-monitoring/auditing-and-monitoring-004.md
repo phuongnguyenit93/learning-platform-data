@@ -1,142 +1,142 @@
 # Key used event
 
-Key used event là sự kiện ghi nhận một thao tác sử dụng khóa mật mã, chẳng hạn mã hóa, giải mã, ký, xác minh chữ ký, bọc hoặc mở khóa dữ liệu. Sự kiện giúp tổ chức trả lời các câu hỏi quan trọng: khóa nào đã được sử dụng, bởi danh tính nào, cho thao tác gì, vào thời điểm nào, request đến từ đâu và kết quả ra sao.
+A key used event records a cryptographic key operation such as encryption, decryption, signing, signature verification, key wrapping, or unwrapping. The event helps an organization answer crucial questions: which key was used, by which identity, for what operation, at what time, where the request originated, and what the outcome was.
 
-Trong quản lý khóa mật mã, vòng đời khóa không kết thúc ở việc tạo, lưu trữ và xoay vòng. Tổ chức còn phải biết khóa đang được sử dụng như thế nào để phát hiện truy cập trái phép, điều tra sự cố, kiểm tra việc tuân thủ policy và chứng minh các thao tác nhạy cảm có thể truy vết. Key used event là một phần của audit trail và monitoring, đặc biệt đối với khóa nằm trong KMS hoặc HSM.
+In cryptographic key management, the key lifecycle does not end at creation, storage, and rotation. Organizations must also know how keys are being used in order to detect unauthorized access, investigate incidents, verify policy compliance, and prove sensitive operations are traceable. Key used events are part of the audit trail and monitoring, particularly for keys held in a KMS or HSM.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích key used event và phân biệt nó với sự kiện quản trị khóa hoặc sự kiện nghiệp vụ của ứng dụng.
-- Xác định các trường cần có trong một audit event về sử dụng khóa.
-- Phân biệt thao tác encrypt, decrypt, sign, verify, wrap, unwrap và generate data key.
-- Thiết kế luồng thu thập, chuẩn hóa, lưu trữ và bảo vệ sự kiện.
-- Kết hợp sự kiện từ KMS/HSM với log ứng dụng và hệ thống định danh.
-- Phát hiện mẫu sử dụng khóa bất thường và xây dựng cảnh báo có thể điều tra.
-- Hiểu giới hạn của audit event khi ứng dụng cache DEK hoặc thực hiện mật mã ngoài KMS.
+- Explain key used events and distinguish them from key administration events or application business events.
+- Identify the fields needed in a key usage audit event.
+- Distinguish between encrypt, decrypt, sign, verify, wrap, unwrap, and generate data key operations.
+- Design an event collection, normalization, storage, and protection flow.
+- Combine KMS/HSM events with application logs and identity systems.
+- Detect anomalous key usage patterns and build investigable alerts.
+- Understand audit event limitations when applications cache DEKs or execute cryptography outside the KMS.
 
-## 2. Key used event là gì?
+## 2. What is a Key used event?
 
-Key used event là bản ghi mô tả một lần hoặc một yêu cầu sử dụng khóa. Trong hệ thống KMS, sự kiện thường được phát ra khi một API thao tác với khóa được gọi, ví dụ Encrypt, Decrypt, Sign, Verify hoặc GenerateDataKey. Trong HSM, sự kiện có thể được ghi tại thiết bị, partition, client library hoặc hệ thống quản lý HSM, tùy sản phẩm.
+A key used event is a record describing an instance or request of using a key. In a KMS, the event is typically emitted when a key operation API is called, such as `Encrypt`, `Decrypt`, `Sign`, `Verify`, or `GenerateDataKey`. In an HSM, events may be logged at the appliance, partition, client library, or HSM management system, depending on the product.
 
-Ví dụ, dịch vụ Billing yêu cầu KMS giải mã một encrypted data key để đọc bản ghi hóa đơn. Một key used event có thể ghi nhận:
+For example, the Billing service calls the KMS to decrypt an encrypted data key to read an invoice record. A key used event can record:
 
-- Khóa hoặc phiên bản khóa được yêu cầu sử dụng.
-- Principal đã xác thực, chẳng hạn workload identity của Billing.
-- Thao tác là decrypt hoặc unwrap.
-- Thời điểm, request ID và nguồn gọi.
-- Context hoặc metadata được phép ghi nhận.
-- Quyết định authorization và kết quả của thao tác.
+- The key or key version requested.
+- The authenticated principal, such as Billing's workload identity.
+- The operation being decrypt or unwrap.
+- Timestamp, request ID, and calling source.
+- Permitted context or metadata.
+- Authorization decision and operation outcome.
 
-Sự kiện không cần và không được chứa plaintext key material, secret xác thực hoặc dữ liệu nhạy cảm được giải mã. Mục tiêu là ghi lại bằng chứng về hoạt động của khóa mà không tạo thêm một nơi lưu trữ bí mật.
+The event neither needs nor is allowed to contain plaintext key material, authentication secrets, or sensitive decrypted data. The goal is to capture evidence of key activity without creating another secret store.
 
-Một key used event có thể tương ứng với một API call, một lần xử lý mật mã hoặc một nhóm thao tác được nhà cung cấp tổng hợp. Cần hiểu chính xác ngữ nghĩa sự kiện của nền tảng đang dùng trước khi xây dựng metric hoặc cảnh báo dựa trên số lượng event.
+A key used event may correspond to one API call, one cryptographic operation, or a batch aggregated by a provider. Understand the exact event semantics of your platform before building metrics or alerts on event counts.
 
-## 3. Vì sao phải ghi nhận việc sử dụng khóa?
+## 3. Why record key usage?
 
-Không có dữ liệu sử dụng, tổ chức khó biết một khóa có còn cần thiết hay không, workload nào đang phụ thuộc vào nó và liệu khóa có bị dùng ngoài mục đích dự kiến hay không.
+Without usage data, an organization cannot easily tell whether a key is still needed, which workloads depend on it, or whether it is being used outside its intended purpose.
 
-Key used event hỗ trợ các mục tiêu:
+Key used events support the following objectives:
 
-1. **Truy vết:** xác định principal, khóa, thao tác và thời điểm khi có sự cố.
-2. **Phát hiện lạm dụng:** nhận diện decrypt hoặc sign tăng đột biến, nguồn gọi lạ hay thao tác ngoài giờ bất thường.
-3. **Kiểm tra phân quyền:** đối chiếu hoạt động thực tế với role và policy được phê duyệt.
-4. **Quản lý vòng đời:** tìm khóa không còn được dùng, consumer còn sử dụng version cũ hoặc khóa có tần suất sử dụng khác thường.
-5. **Điều tra sự cố:** liên kết thao tác KMS với request ứng dụng, người dùng cuối và tài nguyên bị tác động.
-6. **Kiểm toán:** cung cấp bằng chứng về việc sử dụng khóa và quyết định allow/deny.
-7. **Vận hành:** theo dõi lỗi, độ trễ, quota và khả năng sẵn sàng của KMS/HSM.
+1. **Traceability:** identify principal, key, operation, and timestamp during an incident.
+2. **Abuse detection:** recognize spikes in decrypt or sign, unfamiliar callers, or unusual off-hours activity.
+3. **Authorization verification:** compare actual activity against approved roles and policies.
+4. **Lifecycle management:** find unused keys, consumers still on old versions, or keys with unusual call frequencies.
+5. **Incident investigation:** link KMS operations with application requests, end users, and affected resources.
+6. **Auditing:** provide evidence of key usage and allow/deny decisions.
+7. **Operations:** track errors, latency, quotas, and KMS/HSM availability.
 
-Một event đơn lẻ hiếm khi chứng minh được hành vi là hợp lệ hay độc hại. Giá trị của nó tăng lên khi được kết hợp với danh tính, policy, trạng thái khóa, log ứng dụng và baseline sử dụng bình thường.
+A single event rarely proves whether behavior is legitimate or malicious. Its value grows when combined with identity, policy, key state, application logs, and normal usage baselines.
 
-## 4. Phân biệt sự kiện sử dụng khóa với các loại sự kiện khác
+## 4. Distinguishing key used events from other event types
 
-Hệ thống quản lý khóa thường tạo ra nhiều nhóm sự kiện. Không nên gộp chúng thành một loại vì mỗi nhóm trả lời một câu hỏi khác nhau.
+Key management systems generate multiple event groups. They should not be collapsed into one type because each group answers a different question.
 
-| Loại sự kiện | Ví dụ | Câu hỏi chính |
+| Event type | Examples | Primary question |
 |---|---|---|
-| Key lifecycle event | CreateKey, ImportKey, RotateKey, DisableKey, ScheduleDeletion | Khóa được tạo hoặc thay đổi trạng thái như thế nào? |
-| Key used event | Encrypt, Decrypt, Sign, Verify, WrapKey, UnwrapKey | Ai đã yêu cầu sử dụng khóa và thao tác đó có kết quả gì? |
-| Access control event | GrantRole, RevokeRole, SetKeyPolicy, DenyAccess | Ai đã thay đổi quyền truy cập? |
-| Authentication event | Login, AssumeRole, WorkloadIdentityTokenIssued | Danh tính nào đã được xác thực hoặc cấp credential? |
-| Application event | ReadInvoice, ApprovePayment, ExportReport | Ứng dụng đã thực hiện hành động nghiệp vụ nào? |
-| Infrastructure event | HSM restart, KMS outage, policy deployment | Thành phần bảo vệ khóa có thay đổi hoặc gặp sự cố gì? |
+| Key lifecycle event | CreateKey, ImportKey, RotateKey, DisableKey, ScheduleDeletion | How was the key created or how did its state change? |
+| Key used event | Encrypt, Decrypt, Sign, Verify, WrapKey, UnwrapKey | Who requested to use the key and what was the outcome? |
+| Access control event | GrantRole, RevokeRole, SetKeyPolicy, DenyAccess | Who modified access permissions? |
+| Authentication event | Login, AssumeRole, WorkloadIdentityTokenIssued | Which identity authenticated or was issued credentials? |
+| Application event | ReadInvoice, ApprovePayment, ExportReport | Which business action did the application perform? |
+| Infrastructure event | HSM restart, KMS outage, policy deployment | What changed or failed in the key-protecting infrastructure? |
 
-Ví dụ, sự kiện Decrypt cho biết một thao tác giải mã đã được yêu cầu. Nó không tự chứng minh người dùng cuối có quyền đọc hóa đơn. Muốn hiểu hành động nghiệp vụ, cần liên kết event với request ID hoặc trace ID của ứng dụng và kiểm tra authorization tại tầng nghiệp vụ.
+For example, a `Decrypt` event shows a decryption operation was requested. It does not by itself prove the end user was authorized to read the invoice. To understand the business action, correlate the event with the application's request ID or trace ID and check authorization at the business layer.
 
-Ngược lại, log ứng dụng ghi “đã đọc hóa đơn” không đủ để chứng minh KMS đã thực hiện thao tác giải mã nào. Hai nguồn dữ liệu bổ sung cho nhau.
+Conversely, an application log stating "read invoice" is insufficient to prove which KMS decryption occurred. The two data sources complement each other.
 
-## 5. Các thao tác cần theo dõi
+## 5. Operations to monitor
 
-Những thao tác được ghi nhận phụ thuộc loại khóa, dịch vụ và API mà hệ thống cung cấp. Các nhóm thường gặp gồm:
+Which operations are recorded depends on key type, service, and APIs offered by the system. Common groups include:
 
-| Thao tác | Ý nghĩa | Điều cần quan sát |
+| Operation | Meaning | What to observe |
 |---|---|---|
-| Encrypt | Mã hóa plaintext bằng khóa hoặc dịch vụ quản lý khóa | Principal, key ID/version, số request, lỗi và nguồn gọi |
-| Decrypt | Giải mã ciphertext | Phạm vi dữ liệu, principal, tần suất, lỗi và thời điểm |
-| Sign | Tạo chữ ký số hoặc MAC | Khóa ký, thuật toán, workload và khối lượng ký |
-| Verify | Xác minh chữ ký hoặc MAC | Nguồn gọi, kết quả xác minh và mẫu lỗi |
-| WrapKey | Bọc DEK hoặc key material bằng KEK | Khóa bọc, loại vật liệu được bọc và context |
-| UnwrapKey | Mở khóa dữ liệu đã được bọc | Principal, key version và mục đích giải bọc |
-| GenerateDataKey | Sinh DEK, thường trả về plaintext DEK và bản mã hóa của nó | Key ID, encryption context, số lần sinh và caller |
-| ReEncrypt | Chuyển ciphertext từ khóa hoặc context này sang khóa/context khác | Khóa nguồn, khóa đích, caller và kết quả |
-| DeriveKey | Dẫn xuất khóa con từ khóa gốc hoặc secret | Thuật toán dẫn xuất, context và principal |
+| Encrypt | Encrypt plaintext using a key or key management service | Principal, key ID/version, request count, errors, and caller |
+| Decrypt | Decrypt ciphertext | Data scope, principal, frequency, errors, and timing |
+| Sign | Create digital signature or MAC | Signing key, algorithm, workload, and signing volume |
+| Verify | Verify digital signature or MAC | Caller, verification result, and error patterns |
+| WrapKey | Wrap a DEK or key material using a KEK | Wrapping key, type of wrapped material, and context |
+| UnwrapKey | Unwrap wrapped data key material | Principal, key version, and unwrap purpose |
+| GenerateDataKey | Generate a DEK, typically returning plaintext DEK and its encrypted copy | Key ID, encryption context, generation count, and caller |
+| ReEncrypt | Move ciphertext from one key or context to another | Source key, destination key, caller, and outcome |
+| DeriveKey | Derive child key from a base key or secret | Derivation algorithm, context, and principal |
 
-Một số nền tảng không phát ra event riêng cho tất cả thao tác hoặc có thể ghi nhận thao tác ở tên API khác. Hãy lập danh mục event type dựa trên tài liệu và cấu hình audit của nhà cung cấp.
+Some platforms do not emit separate events for all operations or may log them under different API names. Catalog event types based on your vendor's audit documentation and configuration.
 
-Các thao tác nhạy cảm như Decrypt, UnwrapKey, Sign, Export hoặc thay đổi policy thường cần mức giám sát cao hơn. Tuy nhiên, Encrypt hoặc Verify cũng có thể bị lạm dụng để gây tiêu hao tài nguyên hoặc dò thông tin nếu API phản hồi khác nhau theo đầu vào.
+Sensitive operations such as `Decrypt`, `UnwrapKey`, `Sign`, `Export`, or policy modifications generally require higher monitoring levels. However, `Encrypt` or `Verify` can also be abused to exhaust resources or probe information if an API responds differently based on input.
 
-## 6. Cấu trúc của một key used event
+## 6. Structure of a key used event
 
-Một event hữu ích cần đủ thông tin để điều tra và tương quan, đồng thời giới hạn dữ liệu nhạy cảm. Có thể chia trường thành các nhóm:
+A useful event needs enough information for investigation and correlation while limiting sensitive data. Fields can be grouped into:
 
-| Nhóm | Trường ví dụ | Mục đích |
+| Group | Example fields | Purpose |
 |---|---|---|
-| Event identity | event_id, event_type, schema_version | Nhận diện, phân loại và xử lý phiên bản schema |
-| Time | event_time, observed_time | Thời điểm thao tác và thời điểm hệ thống thu thập |
-| Principal | principal_id, principal_type, session_id | Xác định người hoặc workload |
-| Key | key_id, key_version, key_type, key_state | Xác định khóa được sử dụng |
-| Operation | operation, algorithm, mode | Xác định thao tác và thuật toán |
-| Resource | project, account, tenant, region | Xác định phạm vi tài nguyên |
-| Request | request_id, trace_id, source_service | Liên kết với request ứng dụng |
-| Network | source_ip, source_region, user_agent hoặc workload metadata | Điều tra nguồn gọi khi phù hợp |
-| Authorization | decision, policy_id, role hoặc permission context | Giải thích quyết định truy cập |
-| Outcome | result, error_code, latency_ms | Theo dõi kết quả và vận hành |
-| Context | encryption_context hoặc context fingerprint | Phân biệt mục đích sử dụng mà không lộ dữ liệu |
+| Event identity | event_id, event_type, schema_version | Identify, classify, and handle schema versions |
+| Time | event_time, observed_time | Timestamp of operation and timestamp of pipeline collection |
+| Principal | principal_id, principal_type, session_id | Identify person or workload |
+| Key | key_id, key_version, key_type, key_state | Identify the key used |
+| Operation | operation, algorithm, mode | Identify operation and algorithm |
+| Resource | project, account, tenant, region | Identify resource scope |
+| Request | request_id, trace_id, source_service | Link to application request |
+| Network | source_ip, source_region, user_agent, or workload metadata | Investigate caller origin where appropriate |
+| Authorization | decision, policy_id, role, or permission context | Explain access decision |
+| Outcome | result, error_code, latency_ms | Track outcome and operational metrics |
+| Context | encryption_context or context fingerprint | Distinguish usage purpose without exposing data |
 
-Không phải nền tảng nào cũng cung cấp mọi trường. Không nên tự điền giá trị suy đoán nếu nguồn không ghi nhận; dùng null hoặc đánh dấu unavailable theo schema chuẩn hóa.
+Not all platforms supply every field. Do not fabricate speculative values if the source does not record them; use null or mark as unavailable per the normalized schema.
 
-### 6.1. Event time và observed time
+### 6.1. Event time and observed time
 
-Event time là thời điểm thao tác xảy ra theo nguồn phát sự kiện. Observed time là thời điểm pipeline nhận được event. Hai thời điểm có thể khác nhau do độ trễ, retry, hàng đợi hoặc đồng hồ hệ thống lệch nhau.
+Event time is when the operation occurred according to the event source. Observed time is when the pipeline received the event. The two timestamps may differ due to latency, retries, queues, or clock skew between systems.
 
-Giữ cả hai trường giúp phát hiện event đến muộn, tính toán độ trễ thu thập và sắp xếp sự kiện trong điều tra. Hệ thống nên đồng bộ thời gian bằng nguồn đáng tin cậy và lưu múi giờ hoặc chuẩn UTC nhất quán.
+Keeping both fields helps detect late-arriving events, calculate collection lag, and order events during investigation. Systems should synchronize clocks using a trusted source and store consistent time zones or UTC.
 
-### 6.2. Key ID và key version
+### 6.2. Key ID and key version
 
-Key ID xác định khóa logic. Key version xác định phiên bản vật liệu hoặc phiên bản vận hành cụ thể được sử dụng. Hai trường này rất quan trọng khi rotation: một key có thể có nhiều version, trong đó version cũ vẫn cần để giải mã dữ liệu đã mã hóa trước đây.
+Key ID identifies the logical key. Key version identifies the specific material version or operational version used. Both fields are vital during rotation: a key may have multiple versions, where older versions are still needed to decrypt previously encrypted data.
 
-Nếu event chỉ ghi key ID, điều tra viên có thể không biết phiên bản nào đã xử lý request. Khi nền tảng cung cấp version ID, hãy lưu nó cùng trạng thái version tại thời điểm thao tác.
+If an event logs only the key ID, investigators may not know which version handled the request. Whenever the platform provides a version ID, store it alongside the version state at operation time.
 
-### 6.3. Principal và workload identity
+### 6.3. Principal and workload identity
 
-Principal cần được ghi dưới dạng định danh ổn định, có thể liên kết với IAM hoặc identity provider. Tên hiển thị có thể thay đổi và không đủ để xác định duy nhất một danh tính.
+Principal must be recorded as a stable identifier linkable to IAM or an identity provider. Display names can change and are insufficient to uniquely identify an entity.
 
-Đối với workload, nên ghi service identity, service account hoặc workload principal. Nếu một dịch vụ dùng chung credential cho nhiều workload, audit event có thể chỉ nhận diện được credential chung; điều đó làm giảm khả năng quy trách nhiệm.
+For workloads, record the service identity, service account, or workload principal. If a service shares one credential across multiple workloads, the audit event can identify only the shared credential, reducing accountability.
 
-### 6.4. Authorization decision và outcome
+### 6.4. Authorization decision and outcome
 
-Authorization decision cho biết policy engine có cho phép request hay không. Outcome cho biết thao tác thực tế thành công hay thất bại. Hai trường này không giống nhau:
+Authorization decision indicates whether the policy engine allowed the request. Outcome indicates whether the actual operation succeeded or failed. These two fields are not identical:
 
-- Deny: policy không cho phép thao tác.
-- Allow nhưng operation failed: request vượt qua kiểm tra quyền nhưng thao tác thất bại do ciphertext sai định dạng, key version không khả dụng, quota hoặc lỗi dịch vụ.
-- Allow và operation succeeded: thao tác được phép và hoàn thành.
+- Deny: policy forbade the operation.
+- Allow but operation failed: request passed permission checks but the operation failed due to malformed ciphertext, unavailable key version, quota, or service error.
+- Allow and operation succeeded: operation was permitted and completed.
 
-Giữ riêng decision và outcome giúp phân biệt vấn đề bảo mật với vấn đề vận hành.
+Keeping decision and outcome separate helps distinguish security issues from operational issues.
 
-## 7. Ví dụ event schema
+## 7. Event schema example
 
-Một bản ghi minh họa có thể ở dạng JSON:
+An illustrative JSON record:
 
 ~~~json
 {
@@ -178,50 +178,50 @@ Một bản ghi minh họa có thể ở dạng JSON:
 }
 ~~~
 
-Đây là schema minh họa, không phải định dạng chuẩn của một nhà cung cấp cụ thể. Giá trị ID cũng chỉ là dữ liệu ví dụ. Trong hệ thống thực tế, schema cần có quy tắc rõ ràng cho trường bắt buộc, trường tùy chọn, giá trị không có sẵn và phiên bản tương thích.
+This is an illustrative schema, not a standard format of a specific vendor. IDs are sample data as well. In real systems, the schema needs clear rules for required fields, optional fields, unavailable values, and compatible versions.
 
-Không đưa ciphertext, plaintext, khóa, access token, client secret hoặc toàn bộ request payload vào event chỉ để làm giàu dữ liệu điều tra. Nếu cần liên kết với dữ liệu nghiệp vụ, dùng request ID, resource ID hoặc fingerprint được thiết kế an toàn.
+Do not place ciphertext, plaintext, keys, access tokens, client secrets, or entire request payloads into events merely to enrich investigative data. If linking to business data is needed, use a request ID, resource ID, or securely designed fingerprint.
 
-## 8. Encryption context và dữ liệu nhạy cảm
+## 8. Encryption context and sensitive data
 
-Encryption context là tập thuộc tính bổ sung được dùng trong một số hệ thống mã hóa để ràng buộc thao tác với ngữ cảnh, ví dụ tenant, record type hoặc data domain. Context có thể xuất hiện trong audit event và giúp điều tra vì nó cho biết mục đích hoặc miền dữ liệu của thao tác.
+Encryption context is an additional set of attributes used in some encryption systems to bind an operation to a context, such as tenant, record type, or data domain. Context may appear in audit events and aid investigations by indicating the operation's purpose or data domain.
 
-Context thường không phải bí mật và trong một số API được cung cấp dưới dạng plaintext. Do đó, không đưa thông tin nhạy cảm như tên khách hàng, số tài khoản, email, dữ liệu cá nhân hoặc nội dung nghiệp vụ trực tiếp vào context nếu không cần thiết.
+Context is usually not secret and in some APIs is passed in plaintext. Therefore, do not put sensitive info such as customer names, account numbers, emails, personal data, or business content directly into context unless strictly required.
 
-Nên ưu tiên các mã định danh không nhạy cảm, giá trị phân loại hoặc fingerprint có kiểm soát. Nếu context chứa giá trị do client tự cung cấp, phải xem nó là dữ liệu không đáng tin cậy cho đến khi được xác thực và chuẩn hóa.
+Prefer non-sensitive identifiers, classification tags, or controlled fingerprints. If context contains client-supplied values, treat it as untrusted input until validated and normalized.
 
-Encryption context cũng không tự thay thế authorization. Một context có giá trị tenant hợp lệ không chứng minh principal được phép truy cập tenant đó. Policy phải xác minh mối quan hệ giữa principal, resource và context.
+Encryption context does not replace authorization. A context containing a valid tenant value does not prove the principal is allowed to access that tenant. Policies must verify the relationship between principal, resource, and context.
 
-## 9. Nguồn phát sự kiện và mức độ tin cậy
+## 9. Event sources and trust levels
 
-Các nguồn có thể tạo key used event:
+Sources that can generate key used events:
 
-- **KMS control plane hoặc data plane:** ghi lại API request sử dụng khóa, principal, resource và kết quả ở phía dịch vụ quản lý khóa.
-- **HSM audit facility:** ghi nhận thao tác trong thiết bị hoặc partition theo khả năng của nhà cung cấp.
-- **Client library hoặc SDK:** ghi log ứng dụng khi gọi KMS/HSM.
-- **API gateway hoặc service mesh:** ghi nhận request đi qua lớp trung gian.
-- **Ứng dụng nghiệp vụ:** ghi lại lý do nghiệp vụ, người dùng cuối và request/trace ID.
+- **KMS control plane or data plane:** records API requests to use keys, principal, resource, and outcome on the key management service side.
+- **HSM audit facility:** records operations inside the device or partition per vendor capabilities.
+- **Client library or SDK:** writes application logs when calling KMS/HSM.
+- **API gateway or service mesh:** records requests passing through intermediary layers.
+- **Business application:** records business reason, end user, and request/trace ID.
 
-Event do KMS/HSM phát ra thường là bằng chứng quan trọng về thao tác mà dịch vụ quản lý khóa đã nhận hoặc xử lý. Log ứng dụng cung cấp thêm ngữ cảnh nghiệp vụ. Không nên coi log do client tự ghi là nguồn duy nhất để chứng minh khóa đã được sử dụng; một ứng dụng bị xâm nhập có thể sửa hoặc bỏ qua log của chính nó.
+Events emitted by KMS/HSM are typically the primary evidence of operations received or processed by the key management service. Application logs add business context. Client-written logs should not be treated as the sole proof that a key was used; a compromised application can modify or skip its own logging.
 
-Ngược lại, KMS event có thể không chứa đầy đủ người dùng cuối hoặc mục đích nghiệp vụ. Hãy kết hợp các nguồn bằng request ID, trace ID, principal ID và resource ID.
+Conversely, KMS events may lack full end-user or business-purpose information. Combine sources using request ID, trace ID, principal ID, and resource ID.
 
-## 10. Luồng thu thập và xử lý sự kiện
+## 10. Event collection and processing flow
 
-Một pipeline audit có thể gồm các bước:
+An audit pipeline may consist of the following steps:
 
-1. **Phát sinh:** KMS/HSM tạo event khi thao tác được gọi hoặc hoàn tất.
-2. **Chuyển tiếp:** dịch vụ audit, event stream hoặc agent gửi event đến vùng thu thập.
-3. **Xác minh nguồn:** kiểm tra danh tính nguồn, chữ ký hoặc cơ chế bảo vệ kênh theo khả năng nền tảng.
-4. **Chuẩn hóa:** ánh xạ event vào schema chung, chuẩn hóa timestamp, operation, principal và key ID.
-5. **Làm giàu có kiểm soát:** liên kết owner, service, environment, policy và thông tin CMDB cần thiết.
-6. **Lưu trữ:** ghi vào kho audit có kiểm soát truy cập, bảo vệ toàn vẹn và retention phù hợp.
-7. **Phân tích:** tạo metric, baseline, rule phát hiện và cảnh báo.
-8. **Điều tra:** liên kết event với log ứng dụng, identity provider, change record và incident.
+1. **Emission:** KMS/HSM generates an event when an operation is called or completes.
+2. **Forwarding:** audit service, event stream, or agent sends the event to the collection layer.
+3. **Source verification:** verify source identity, signatures, or channel protections per platform capabilities.
+4. **Normalization:** map events to a common schema, normalizing timestamps, operations, principals, and key IDs.
+5. **Controlled enrichment:** link owner, service, environment, policy, and necessary CMDB info.
+6. **Storage:** write to an audit store with access controls, integrity protection, and appropriate retention.
+7. **Analysis:** produce metrics, baselines, detection rules, and alerts.
+8. **Investigation:** correlate events with application logs, identity providers, change records, and incidents.
 
 ~~~mermaid
 flowchart TD
-    A[KMS hoặc HSM] --> B[Audit event source]
+    A[KMS or HSM] --> B[Audit event source]
     C[Application logs] --> D[Event collector]
     B --> D
     D --> E[Verify and normalize]
@@ -232,221 +232,221 @@ flowchart TD
     H --> I[Incident response]
 ~~~
 
-Pipeline cần được giám sát như một dịch vụ bảo mật. Nếu nguồn event ngừng gửi, hàng đợi bị nghẽn hoặc collector mất kết nối, tổ chức có thể mất khả năng quan sát mà không biết. Cần theo dõi heartbeat, event volume, ingestion lag, dropped event và lỗi xác minh nguồn.
+The pipeline must be monitored like a security service. If an event source stops sending, queues clog, or collectors lose connectivity, the organization can lose visibility without realizing it. Monitor heartbeats, event volume, ingestion lag, dropped events, and source verification errors.
 
-## 11. Bảo đảm tính toàn vẹn và độ tin cậy của audit log
+## 11. Ensuring audit log integrity and reliability
 
-Audit log chỉ có giá trị khi có thể tin rằng event không bị sửa hoặc xóa trái phép. Các biện pháp phù hợp có thể gồm:
+Audit logs are only valuable when you can trust that events have not been tampered with or deleted without authorization. Appropriate controls may include:
 
-- Gửi event trực tiếp từ dịch vụ KMS/HSM đến tài khoản hoặc vùng audit riêng.
-- Giới hạn quyền ghi và đọc theo nguyên tắc least privilege.
-- Tách quyền quản trị khóa khỏi quyền quản trị kho audit.
-- Dùng storage có retention lock, immutability hoặc cơ chế WORM khi yêu cầu phù hợp.
-- Bật versioning và kiểm soát xóa đối với kho lưu trữ nếu nền tảng hỗ trợ.
-- Bảo vệ kênh truyền, xác thực nguồn phát và kiểm tra chữ ký hoặc checksum khi có.
-- Theo dõi thay đổi cấu hình audit, subscription, sink, retention và quyền truy cập.
-- Sao lưu và kiểm tra khả năng khôi phục dữ liệu audit.
+- Sending events directly from KMS/HSM services to a separate audit account or zone.
+- Restricting write and read permissions per least privilege.
+- Separating key administration permissions from audit store administration permissions.
+- Using storage with retention lock, immutability, or WORM mechanisms when appropriate.
+- Enabling versioning and delete protections on storage if supported by the platform.
+- Protecting transport channels, authenticating producers, and verifying signatures or checksums when available.
+- Monitoring changes to audit configuration, subscriptions, sinks, retention, and access permissions.
+- Backing up and testing recoverability of audit data.
 
-Hash chain hoặc chữ ký số có thể hỗ trợ phát hiện thay đổi nếu được triển khai đúng, nhưng không tự giải quyết việc kẻ tấn công xóa toàn bộ chuỗi hoặc chiếm quyền khóa ký. Cần bảo vệ cả dữ liệu, khóa xác minh, checkpoint và quyền quản trị.
+Hash chains or digital signatures can help detect tampering if implemented properly, but do not by themselves prevent an attacker from deleting the entire chain or compromising the signing key. Protect data, verification keys, checkpoints, and administrative permissions together.
 
-Nên lưu event gốc hoặc giữ được khả năng truy xuất bản gốc từ nguồn đáng tin cậy. Khi chuẩn hóa hoặc làm giàu, tránh ghi đè dữ liệu gốc; hãy lưu trường đã chuẩn hóa riêng và giữ thông tin nguồn, thời điểm nhận cùng schema version.
+Retain original events or preserve retrievability of originals from a trusted source. When normalizing or enriching, avoid overwriting original data; store normalized fields separately and preserve source info, receipt time, and schema version.
 
-## 12. Xử lý event trùng, đến muộn và mất thứ tự
+## 12. Handling duplicate, late, and out-of-order events
 
-Pipeline phân tán có thể giao event nhiều lần, đến trễ hoặc không theo thứ tự thời gian phát sinh. Điều này thường xảy ra khi có retry, queue, mạng gián đoạn hoặc nhiều vùng xử lý.
+Distributed pipelines can deliver events multiple times, late, or out of chronological order of occurrence. This often happens with retries, queues, network disruptions, or multi-region processing.
 
-Thiết kế xử lý nên:
+Processing design should:
 
-- Dùng event ID ổn định để loại bỏ bản ghi trùng khi tổng hợp.
-- Giữ event time và observed time riêng biệt.
-- Không giả định thứ tự đến là thứ tự thao tác.
-- Dùng cửa sổ thời gian và watermark khi tính metric hoặc phát hiện chuỗi hành động.
-- Có cơ chế phát hiện gap, sequence discontinuity hoặc nguồn ngừng gửi nếu nền tảng hỗ trợ.
-- Giữ raw event để có thể xử lý lại khi parser hoặc schema mapping có lỗi.
+- Use a stable event ID to deduplicate records when aggregating.
+- Keep event time and observed time separate.
+- Never assume arrival order equals operation order.
+- Use time windows and watermarks when computing metrics or detecting action sequences.
+- Implement gap detection, sequence discontinuity checks, or silent-source detection if supported by the platform.
+- Retain raw events so reprocessing is possible if a parser or schema mapping has bugs.
 
-Không nên loại bỏ event chỉ vì nó đến muộn. Một event Decrypt đến muộn có thể là bằng chứng quan trọng trong điều tra, dù nó không còn phù hợp với dashboard thời gian thực.
+Never drop an event simply because it arrived late. A delayed `Decrypt` event can be critical evidence in an investigation, even if it no longer fits a real-time dashboard window.
 
-## 13. Theo dõi baseline sử dụng khóa
+## 13. Tracking key usage baselines
 
-Baseline mô tả hành vi sử dụng thông thường của khóa hoặc workload trong một khoảng thời gian. Baseline có thể dựa trên:
+A baseline describes normal usage behavior of a key or workload over a time period. Baselines can be built on:
 
-- Số request theo key ID, principal, operation và environment.
-- Tỷ lệ Encrypt/Decrypt/Sign/Verify.
-- Phân bố thời gian trong ngày và ngày trong tuần.
-- Nguồn gọi, vùng địa lý, service identity hoặc network zone.
-- Latency, error rate và quota consumption.
-- Key version được sử dụng và thời điểm chuyển version.
-- Encryption context hoặc data domain đã chuẩn hóa.
+- Request count by key ID, principal, operation, and environment.
+- Ratio of Encrypt/Decrypt/Sign/Verify.
+- Distribution by time of day and day of week.
+- Caller origin, geographic region, service identity, or network zone.
+- Latency, error rate, and quota consumption.
+- Key versions used and version transition timing.
+- Normalized encryption context or data domain.
 
-Ví dụ, workload invoice-reader-prod thường gọi Decrypt với lưu lượng ổn định vào giờ làm việc. Một đợt tăng gấp nhiều lần trong thời gian ngắn, nhất là từ một principal hoặc vùng mới, cần được kiểm tra.
+For example, workload `invoice-reader-prod` normally calls `Decrypt` at a steady rate during business hours. A multi-fold spike in a short span, especially from a new principal or region, requires inspection.
 
-Baseline không nên là một con số cố định cho mọi hệ thống. Lưu lượng có thể thay đổi theo mùa, batch job, ngày chốt sổ hoặc đợt migration. Nên kết hợp ngưỡng thống kê, lịch vận hành và thông tin change management để giảm cảnh báo sai.
+Baselines should not be one static number for every system. Traffic can vary by season, batch jobs, month-end close, or migration waves. Combine statistical thresholds, operational schedules, and change management info to reduce false alerts.
 
-## 14. Phát hiện hoạt động bất thường
+## 14. Detecting anomalous activity
 
-Một số mẫu đáng theo dõi:
+Patterns worth monitoring:
 
-### 14.1. Decrypt tăng đột biến
+### 14.1. Decrypt spikes
 
-Một principal thực hiện số lượng Decrypt cao bất thường có thể đang đọc dữ liệu hàng loạt, xử lý batch hợp lệ hoặc bị lạm dụng. Cần so sánh với baseline, job schedule, tenant, key version và log nghiệp vụ.
+A principal performing an unusually high number of `Decrypt` calls may be bulk-reading data, running legitimate batch processing, or abusing credentials. Compare against baseline, job schedules, tenants, key versions, and business logs.
 
-### 14.2. Sử dụng khóa từ danh tính hoặc nguồn lạ
+### 14.2. Key usage from unfamiliar identities or sources
 
-Một key production được gọi bởi workload chưa đăng ký, service account mới hoặc nguồn mạng ngoài vùng dự kiến có thể cho thấy credential bị lộ hoặc policy bị mở rộng sai.
+A production key invoked by an unregistered workload, new service account, or unexpected network source may indicate compromised credentials or overly broad policies.
 
-### 14.3. Truy cập version cũ
+### 14.3. Old version access
 
-Sau rotation, việc tiếp tục sử dụng version cũ có thể hợp lệ khi giải mã dữ liệu lịch sử. Tuy nhiên, nếu workload mã hóa mới vẫn dùng version cũ sau thời điểm cutover, cần kiểm tra cấu hình và quá trình triển khai.
+After rotation, continued use of an old version may be valid when decrypting historical data. However, if a workload performing new encryption still uses the old version past cutover time, inspect configuration and deployment status.
 
-### 14.4. Sign bất thường
+### 14.4. Anomalous signing
 
-Tần suất ký tăng đột ngột, signer mới hoặc request ký ngoài luồng phát hành dự kiến có thể ảnh hưởng đến tính xác thực của token, artifact hoặc giao dịch. Cần liên kết với hệ thống phát hành chữ ký và change record.
+Sudden spikes in signing rate, new signers, or signing requests outside expected release flows can compromise authenticity of tokens, artifacts, or transactions. Correlate with signature-issuing systems and change records.
 
-### 14.5. Thao tác nhạy cảm ngoài lịch thay đổi
+### 14.5. Sensitive operations outside change schedules
 
-Disable, export, import, rotate hoặc thay policy có thể làm gián đoạn hoặc thay đổi mức bảo vệ. Nếu event không gắn với ticket hoặc phê duyệt tương ứng, cần xác minh.
+Disabling, exporting, importing, rotating, or modifying policy can disrupt services or alter protection levels. If an event lacks a corresponding ticket or approval, verify it.
 
-### 14.6. Mẫu lỗi xác thực và authorization
+### 14.6. Authentication and authorization failure patterns
 
-Nhiều request bị deny liên tiếp, lỗi xác thực từ một principal hoặc thử gọi nhiều key ID có thể là dấu hiệu dò quyền hoặc cấu hình sai. Không nên tự động kết luận là tấn công; đối chiếu với rollout, thay đổi IAM và lỗi ứng dụng.
+Repeated consecutive denies, authentication errors from one principal, or attempts against many key IDs may signal permission probing or misconfiguration. Do not jump straight to concluding an attack; cross-check against rollouts, IAM changes, and application bugs.
 
-### 14.7. Khoảng trống telemetry
+### 14.7. Telemetry gaps
 
-Event volume về 0, heartbeat mất, ingestion lag tăng hoặc subscription bị tắt có thể cho thấy pipeline giám sát bị hỏng hoặc bị can thiệp. Đây là một tín hiệu bảo mật cần cảnh báo riêng.
+Event volume dropping to zero, lost heartbeats, rising ingestion lag, or disabled subscriptions may indicate a broken or tampered monitoring pipeline. This is a security signal warranting its own alert.
 
-## 15. Xây dựng rule và cảnh báo
+## 15. Building rules and alerts
 
-Một cảnh báo hữu ích cần xác định rõ điều kiện, mức độ nghiêm trọng, owner và hành động tiếp theo. Ví dụ:
+A useful alert must clearly define conditions, severity, owner, and next steps. Examples:
 
-| Rule | Điều kiện gợi ý | Mức ưu tiên | Hành động ban đầu |
+| Rule | Suggested condition | Priority | Initial action |
 |---|---|---|---|
-| Decrypt spike | Số Decrypt vượt baseline theo principal và key trong cửa sổ ngắn | Cao | Xác minh batch/job, principal, tenant và nguồn gọi |
-| Unknown principal | Key nhạy cảm được gọi bởi principal ngoài inventory được duyệt | Cao | Kiểm tra role binding và identity credential |
-| Unexpected key version | Workload mã hóa mới tiếp tục dùng version cũ sau cutover | Trung bình | Kiểm tra cấu hình, cache và rollout |
-| Unusual signing | Sign tăng mạnh hoặc phát sinh từ service không phải signer dự kiến | Cao | Kiểm tra token/artifact được ký và nguồn request |
-| Policy change without change record | Thay policy hoặc role binding không liên kết change ticket | Cao | Xác minh người thực hiện và khôi phục policy nếu cần |
-| Audit pipeline gap | Heartbeat mất, event volume bất thường hoặc ingestion lag vượt ngưỡng | Cao | Kiểm tra nguồn event, collector, queue và quyền cấu hình |
-| Repeated denied operations | Nhiều lần deny trên cùng principal hoặc nhiều key | Trung bình/Cao | Phân biệt lỗi cấu hình với hành vi dò quyền |
+| Decrypt spike | Decrypt count exceeds baseline by principal and key in short window | High | Verify batch/job, principal, tenant, and caller origin |
+| Unknown principal | Sensitive key invoked by principal outside approved inventory | High | Check role bindings and identity credentials |
+| Unexpected key version | Workload encrypting new data continues using old version post-cutover | Medium | Check config, caches, and rollout |
+| Unusual signing | Sign surges or originates from a non-expected signer service | High | Check signed token/artifact and request source |
+| Policy change without change record | Policy or role binding changed without linked change ticket | High | Verify actor and restore policy if needed |
+| Audit pipeline gap | Lost heartbeat, anomalous event volume, or ingestion lag over threshold | High | Check event source, collector, queue, and config permissions |
+| Repeated denied operations | Multiple denies on same principal or across multiple keys | Medium/High | Distinguish misconfiguration from permission probing |
 
-Ngưỡng trong rule cần được hiệu chỉnh theo tải thực tế. Cảnh báo nên có đường dẫn đến event liên quan, dashboard, owner và runbook. Tránh tạo alert chỉ có một con số mà không có đủ ngữ cảnh để xử lý.
+Rule thresholds must be tuned to actual load. Alerts should link to related events, dashboards, owners, and runbooks. Avoid creating alerts that contain only a number without enough context to act.
 
-## 16. Tương quan KMS event với log ứng dụng
+## 16. Correlating KMS events with application logs
 
-KMS event thường xác định được principal và key nhưng có thể không biết người dùng cuối, bản ghi nghiệp vụ hoặc lý do đọc dữ liệu. Log ứng dụng thường có thông tin nghiệp vụ nhưng có thể không biết chính xác key version hay thao tác KMS đã xảy ra.
+KMS events typically identify principal and key but may not know the end user, business record, or reason for reading data. Application logs typically have business info but may lack exact key version or KMS operation details.
 
-Để liên kết hai nguồn:
+To link both sources:
 
-1. Tạo request ID hoặc trace ID tại biên nhận request.
-2. Truyền ID qua các service call và metadata hỗ trợ của KMS nếu được phép.
-3. Ghi request ID, trace ID, service identity và resource ID trong log ứng dụng.
-4. Giữ các ID tương ứng trong event KMS nếu API hoặc provider hỗ trợ.
-5. Đồng bộ thời gian và chuẩn hóa định dạng ID.
-6. Khi điều tra, nối event theo ID trước; chỉ dùng khoảng thời gian và principal làm điều kiện phụ khi thiếu ID.
+1. Generate a request ID or trace ID at the request ingress boundary.
+2. Propagate the ID across service calls and supported KMS metadata if allowed.
+3. Log request ID, trace ID, service identity, and resource ID in application logs.
+4. Retain corresponding IDs in KMS events if supported by the API or provider.
+5. Synchronize clocks and standardize ID formats.
+6. During investigations, join events by ID first; use time windows and principal only as secondary criteria when IDs are missing.
 
-Không nhồi dữ liệu cá nhân hoặc nội dung nghiệp vụ vào encryption context chỉ để có thể tương quan. Request ID ngẫu nhiên hoặc opaque thường phù hợp hơn.
+Do not stuff personal data or business payloads into encryption context just for correlation. Random or opaque request IDs are usually more appropriate.
 
-## 17. Giới hạn quan sát khi dùng envelope encryption và cache
+## 17. Observability limits with envelope encryption and caching
 
-Một điểm dễ hiểu nhầm là mỗi lần ứng dụng mã hóa dữ liệu đều tạo ra một key used event ở KMS. Điều này không phải lúc nào cũng đúng.
+A common misconception is that every time an application encrypts data, it generates a key used event in the KMS. This is not always true.
 
-Trong envelope encryption, ứng dụng có thể gọi KMS để tạo DEK hoặc mở một encrypted DEK, sau đó sử dụng plaintext DEK trong bộ nhớ để mã hóa nhiều bản ghi cục bộ. Nếu DEK được cache, KMS chỉ ghi nhận các lần GenerateDataKey, Decrypt hoặc UnwrapKey thực sự được gọi. Các phép AES-GCM thực hiện cục bộ có thể không tạo event tại KMS.
+In envelope encryption, an application may call the KMS to generate a DEK or unwrap an encrypted DEK, and then use the plaintext DEK in memory to encrypt many local records. If the DEK is cached, the KMS logs only the actual `GenerateDataKey`, `Decrypt`, or `UnwrapKey` calls made. Local AES-GCM operations will not emit events at the KMS.
 
-Do đó:
+Therefore:
 
-- KMS event cho biết các lần gọi dịch vụ quản lý khóa.
-- Application telemetry có thể ghi nhận số thao tác mã hóa dữ liệu thực tế bằng DEK trong tiến trình.
-- HSM audit có thể ghi nhận thao tác xảy ra trong HSM nếu khóa và thuật toán được thực hiện trong thiết bị.
-- Cache lifetime và số lượng dữ liệu xử lý bằng một DEK cần được quản lý theo chính sách mật mã của hệ thống.
+- KMS events show calls to the key management service.
+- Application telemetry can record actual data encryption operations performed with DEKs in-process.
+- HSM audits can record operations inside the HSM if keys and algorithms execute inside the device.
+- Cache lifetime and volume of data processed per DEK must be managed under the system's cryptographic policy.
 
-Nếu chỉ dùng KMS event để đếm số bản ghi được mã hóa hoặc giải mã, báo cáo có thể thấp hơn thực tế. Hãy ghi rõ metric đo số lần gọi KMS hay số phép mật mã ở ứng dụng.
+If you rely solely on KMS events to count encrypted or decrypted records, reports may undercount reality. Explicitly state whether metrics measure KMS calls or application cryptographic operations.
 
-## 18. Bảo vệ dữ liệu trong event và quyền truy cập audit
+## 18. Protecting event data and audit access permissions
 
-Audit event có thể tiết lộ kiến trúc, tên dịch vụ, danh tính workload, thời điểm truy cập, tần suất xử lý và quan hệ giữa các tenant. Dù không chứa key material, đây vẫn là dữ liệu nhạy cảm.
+Audit events can disclose architecture, service names, workload identities, access times, processing frequency, and tenant relationships. Even without key material, this remains sensitive data.
 
-Áp dụng các biện pháp:
+Apply these measures:
 
-- Chỉ thu thập trường cần thiết cho audit và monitoring.
-- Che hoặc loại bỏ secret, token, plaintext, ciphertext không cần thiết và dữ liệu cá nhân.
-- Giới hạn người đọc event theo vai trò; ứng dụng nghiệp vụ không cần quyền đọc toàn bộ audit log.
-- Tách quyền xem log khỏi quyền sửa retention, xóa hoặc thay đổi pipeline.
-- Mã hóa dữ liệu audit khi lưu và khi truyền.
-- Theo dõi việc truy cập, xuất và thay đổi cấu hình kho audit.
-- Đặt retention theo yêu cầu pháp lý, hợp đồng, điều tra và chính sách nội bộ.
-- Xóa hoặc ẩn danh dữ liệu khi hết thời hạn lưu trữ và được phép theo chính sách.
+- Collect only fields needed for auditing and monitoring.
+- Mask or exclude secrets, tokens, plaintext, unnecessary ciphertext, and personal data.
+- Restrict event readers by role; business applications do not need permission to read all audit logs.
+- Separate log viewing permissions from permissions to modify retention, delete, or alter pipelines.
+- Encrypt audit data at rest and in transit.
+- Monitor access, exports, and configuration changes of the audit store.
+- Set retention per legal, contractual, investigative, and internal policy requirements.
+- Delete or anonymize data when retention expires and deletion is permitted by policy.
 
-Auditor cần đủ dữ liệu để kiểm tra nhưng không mặc nhiên cần quyền truy cập plaintext hoặc quyền sử dụng khóa. Người quản trị kho log cũng không nên có quyền thay đổi policy của khóa chỉ vì họ quản lý dữ liệu audit.
+Auditors need enough data to inspect without automatically needing access to plaintext or key usage rights. Log store administrators should likewise not gain permission to change key policies simply because they manage audit data.
 
-## 19. Điều tra một key used event
+## 19. Investigating a key used event
 
-Khi một event đáng ngờ xuất hiện, có thể điều tra theo trình tự:
+When a suspicious event appears, investigate in sequence:
 
-1. Xác minh event đến từ nguồn đáng tin cậy và kiểm tra event ID, event time, observed time.
-2. Xác định key ID, key version, operation, principal và resource scope.
-3. Kiểm tra authorization decision, policy ID, role binding và thay đổi quyền gần thời điểm đó.
-4. Tra cứu workload owner, deployment, identity session và nguồn mạng.
-5. Tương quan request ID hoặc trace ID với log ứng dụng, API gateway và hệ thống nghiệp vụ.
-6. So sánh tần suất, thời gian, tenant và operation với baseline.
-7. Kiểm tra change ticket, batch schedule, migration hoặc hoạt động vận hành hợp lệ.
-8. Xác định dữ liệu hoặc chức năng có thể bị ảnh hưởng; không suy luận phạm vi chỉ từ số event.
-9. Nếu có dấu hiệu lạm dụng, phối hợp quy trình incident response để giới hạn quyền, thu hồi credential hoặc vô hiệu hóa khóa theo đánh giá tác động.
-10. Bảo toàn event gốc, ghi lại quyết định và kết quả điều tra.
+1. Verify the event comes from a trusted source and inspect event ID, event time, and observed time.
+2. Identify key ID, key version, operation, principal, and resource scope.
+3. Inspect authorization decision, policy ID, role bindings, and recent permission changes around that time.
+4. Look up workload owner, deployment, identity session, and network origin.
+5. Correlate request ID or trace ID with application logs, API gateway, and business systems.
+6. Compare frequency, timing, tenant, and operation against baseline.
+7. Check change tickets, batch schedules, migrations, or legitimate operational activity.
+8. Identify potentially affected data or functions; do not infer scope solely from event count.
+9. If signs of abuse exist, engage incident response procedures to restrict permissions, revoke credentials, or disable keys based on impact assessment.
+10. Preserve original events, document decisions, and record investigative findings.
 
-Không xóa hoặc sửa event đáng ngờ trong quá trình điều tra. Ghi chú phân tích nên nằm ở hệ thống case management riêng và liên kết với event ID.
+Do not delete or modify suspicious events during an investigation. Analysis notes belong in a separate case management system linked by event ID.
 
-## 20. Ví dụ: điều tra một đợt Decrypt bất thường
+## 20. Example: investigating an anomalous Decrypt burst
 
-Một cảnh báo cho biết key customer-record-kek-prod có lượng Decrypt tăng gấp mười lần baseline trong mười phút.
+An alert reports that key `customer-record-kek-prod` saw `Decrypt` volume spike tenfold above baseline within ten minutes.
 
-Nhóm vận hành thực hiện:
+The operations team executes:
 
-1. Nhóm theo key ID, key version và principal để xác định workload tạo ra phần tăng.
-2. Đối chiếu principal với inventory; phát hiện request đến từ report-export-prod.
-3. Tra cứu trace ID và log ứng dụng; thấy một job xuất báo cáo vừa được triển khai.
-4. Kiểm tra change ticket và xác nhận job mới được phê duyệt nhưng cấu hình phân trang bị lỗi, khiến cùng dữ liệu được đọc lặp lại.
-5. Tạm dừng job, xác minh không có truy cập ngoài tenant được phép và kiểm tra các thao tác đã hoàn tất.
-6. Sửa lỗi, chạy lại với giới hạn batch, sau đó theo dõi metric để xác nhận lưu lượng trở về baseline.
-7. Ghi nhận nguyên nhân, phạm vi, quyết định xử lý và thay đổi rule để phân biệt batch đã được phê duyệt với hành vi bất thường trong tương lai.
+1. Group by key ID, key version, and principal to identify the workload causing the increase.
+2. Match the principal against inventory; discover requests come from `report-export-prod`.
+3. Look up trace IDs and application logs; find a newly deployed report export job.
+4. Check change tickets and confirm the new job was approved, but pagination configuration had a bug causing the same data to be read repeatedly.
+5. Pause the job, verify no unauthorized cross-tenant access occurred, and inspect completed operations.
+6. Fix the bug, rerun with batch limits, then monitor metrics to confirm traffic returns to baseline.
+7. Document root cause, scope, remediation decision, and adjust rules to distinguish approved batch runs from anomalous behavior in the future.
 
-Nếu điều tra cho thấy principal không được nhận diện hoặc có dấu hiệu credential bị lộ, phản ứng cần chuyển sang quy trình sự cố bảo mật: giới hạn hoặc thu hồi quyền, bảo toàn log và đánh giá dữ liệu bị ảnh hưởng.
+If the investigation showed an unrecognized principal or signs of compromised credentials, the response would escalate to security incident procedures: restricting or revoking permissions, preserving logs, and assessing affected data.
 
-## 21. Chỉ số vận hành cho audit pipeline
+## 21. Operational metrics for the audit pipeline
 
-Ngoài metric về thao tác khóa, cần theo dõi sức khỏe của pipeline:
+Beyond key operation metrics, monitor the health of the pipeline itself:
 
-| Chỉ số | Ý nghĩa | Dấu hiệu cần xử lý |
+| Metric | Meaning | Sign requiring action |
 |---|---|---|
-| Event ingestion rate | Số event nhận được theo thời gian | Đột ngột về 0 hoặc tăng bất thường |
-| Ingestion lag | Độ trễ từ event time đến observed time | Tăng vượt mục tiêu vận hành |
-| Dropped / rejected events | Event bị mất hoặc không hợp lệ | Tăng liên tục hoặc có nguồn bị loại |
-| Duplicate rate | Tỷ lệ event trùng | Tăng mạnh sau retry hoặc thay đổi queue |
-| Source heartbeat | Nguồn phát event còn hoạt động | Mất heartbeat hoặc không có event dự kiến |
-| Parse failure rate | Tỷ lệ event không chuẩn hóa được | Tăng sau khi provider đổi schema |
-| Storage write failure | Lỗi ghi vào kho audit | Có nguy cơ mất bằng chứng |
-| Alert delivery latency | Thời gian từ event đến cảnh báo | Cảnh báo đến quá muộn để phản ứng |
+| Event ingestion rate | Number of events received over time | Sudden drop to 0 or abnormal spike |
+| Ingestion lag | Latency from event time to observed time | Exceeds operational target |
+| Dropped / rejected events | Events lost or invalid | Rising steadily or an entire source rejected |
+| Duplicate rate | Percentage of duplicate events | Sharp rise after retries or queue changes |
+| Source heartbeat | Whether event producer is active | Lost heartbeat or missing expected events |
+| Parse failure rate | Percentage of events failing normalization | Rises after provider schema changes |
+| Storage write failure | Errors writing to the audit store | Risk of losing evidence |
+| Alert delivery latency | Time from event to alert | Alerts arrive too late to respond |
 
-Đặt mục tiêu về độ trễ và độ đầy đủ dựa trên mức độ quan trọng của hệ thống. Cần có runbook cho trường hợp pipeline không hoạt động, vì khoảng trống audit có thể che giấu hoạt động sử dụng khóa.
+Set latency and completeness targets based on system criticality. Maintain a runbook for pipeline outages, because audit gaps can conceal key usage activity.
 
-## 22. Checklist triển khai Key used event
+## 22. Key used event implementation checklist
 
-- [ ] Đã xác định các thao tác sử dụng khóa cần audit ở KMS/HSM.
-- [ ] Đã hiểu event type và giới hạn telemetry của nhà cung cấp.
-- [ ] Event có event ID, event time, observed time và schema version.
-- [ ] Event xác định được principal, key ID, key version và operation khi nguồn cung cấp.
-- [ ] Có authorization decision và operation outcome riêng biệt.
-- [ ] Có request ID hoặc trace ID để liên kết với ứng dụng.
-- [ ] Không ghi key material, secret, token, plaintext hoặc dữ liệu nghiệp vụ không cần thiết.
-- [ ] Encryption context và metadata đã được rà soát về dữ liệu nhạy cảm.
-- [ ] Event gốc được bảo toàn và pipeline có xác minh nguồn.
-- [ ] Kho audit có kiểm soát quyền, mã hóa, retention và bảo vệ toàn vẹn.
-- [ ] Có xử lý event trùng, đến muộn, mất thứ tự và lỗi schema.
-- [ ] Có baseline theo principal, key, operation và môi trường.
-- [ ] Có rule cho Decrypt spike, principal lạ, Sign bất thường và khoảng trống telemetry.
-- [ ] Có tương quan với log ứng dụng, IAM và change management.
-- [ ] Có dashboard và runbook để điều tra cảnh báo.
-- [ ] Đã phân biệt số lần gọi KMS với số phép mật mã thực hiện cục bộ bằng DEK cache.
-- [ ] Có kiểm tra định kỳ khả năng thu thập và khôi phục audit log.
+- [ ] Identified key usage operations to audit at KMS/HSM.
+- [ ] Understood vendor event types and telemetry limitations.
+- [ ] Events include event ID, event time, observed time, and schema version.
+- [ ] Events identify principal, key ID, key version, and operation when provided by source.
+- [ ] Authorization decision and operation outcome are separate.
+- [ ] Request ID or trace ID present to link with applications.
+- [ ] No key material, secrets, tokens, plaintext, or unnecessary business data logged.
+- [ ] Encryption context and metadata reviewed for sensitive data.
+- [ ] Raw events preserved and pipeline verifies sources.
+- [ ] Audit store has access controls, encryption, retention, and integrity protection.
+- [ ] Handling in place for duplicates, delayed, out-of-order events, and schema errors.
+- [ ] Baselines established per principal, key, operation, and environment.
+- [ ] Rules configured for Decrypt spikes, unfamiliar principals, anomalous Sign, and telemetry gaps.
+- [ ] Correlated with application logs, IAM, and change management.
+- [ ] Dashboards and runbooks available to investigate alerts.
+- [ ] Distinguished KMS calls from local crypto operations using cached DEKs.
+- [ ] Periodic verification of audit log collection and recovery capabilities.
 
-## Kết luận
+## Conclusion
 
-Key used event ghi lại bằng chứng về việc khóa được yêu cầu sử dụng cho thao tác nào, bởi danh tính nào, trên tài nguyên nào và với kết quả ra sao. Sự kiện này hỗ trợ truy vết, kiểm toán, phát hiện lạm dụng và quản lý vòng đời khóa. Một hệ thống audit tốt cần schema nhất quán, event time đáng tin cậy, key ID và version, principal, operation, authorization decision, outcome cùng request ID để tương quan. Event phải được thu thập từ nguồn đáng tin cậy, bảo vệ toàn vẹn, giới hạn dữ liệu nhạy cảm và lưu theo retention phù hợp. Khi phân tích, cần kết hợp KMS/HSM event với log ứng dụng và identity telemetry, đồng thời hiểu rằng DEK cache có thể khiến nhiều phép mã hóa cục bộ không tạo ra một event KMS cho mỗi lần sử dụng dữ liệu.
+Key used events capture evidence that a key was requested for a specific operation, by which identity, on which resource, and with what outcome. These events support traceability, auditing, abuse detection, and key lifecycle management. A sound audit system requires a consistent schema, reliable event times, key ID and version, principal, operation, authorization decision, outcome, and request IDs for correlation. Events must be collected from trusted sources, integrity-protected, stripped of sensitive secrets, and retained per policy. During analysis, combine KMS/HSM events with application logs and identity telemetry, while recognizing that DEK caching means many local encryption operations may not emit a KMS event per data access.

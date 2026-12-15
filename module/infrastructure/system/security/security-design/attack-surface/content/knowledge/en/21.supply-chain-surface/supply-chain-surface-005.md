@@ -1,49 +1,49 @@
 # Base image
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể đánh giá độ tin cậy của base image được dùng để tạo container; xác minh publisher, registry, digest, chữ ký và provenance; lựa chọn image phù hợp với runtime và mức độ tối giản; quản lý OS package, thư viện nền tảng và vòng đời hỗ trợ; đồng thời xây dựng quy trình cập nhật, quét lỗ hổng và promotion có thể truy vết. Bạn cũng sẽ biết cách xử lý image đa kiến trúc, registry mirror, SBOM, ngoại lệ bảo mật và kiểm thử việc sử dụng base image trong phạm vi được phê duyệt.
+After this lesson, you will be able to evaluate the trustworthiness of base images used to build containers; verify publishers, registries, digests, signatures, and provenance; select images suited to the runtime and level of minimality; manage OS packages, foundational libraries, and support lifecycles; and establish traceable update, vulnerability scanning, and promotion processes. You will also learn how to handle multi-architecture images, registry mirrors, SBOMs, security exceptions, and test base image usage within an approved scope.
 
-## 1. Base image là gì?
+## 1. What is a base image?
 
-**Base image** là image nền mà một bước trong container build sử dụng làm điểm khởi đầu. Nó thường cung cấp filesystem root, hệ điều hành hoặc userland tối thiểu, thư viện hệ thống, certificate store, shell, runtime hoặc các công cụ cần thiết để build và chạy ứng dụng.
+A **base image** is the foundational image that a stage in a container build uses as its starting point. It typically provides the root filesystem, operating system or minimal userland, system libraries, certificate store, shell, runtime, or tools required to build and run an application.
 
-Trong Dockerfile, một instruction `FROM` chọn base image cho build stage. Một image có thể dùng nhiều base image trong multi-stage build: stage đầu chứa compiler và tool build; stage cuối dùng một runtime image nhỏ hơn để chạy ứng dụng.
+In a Dockerfile, a `FROM` instruction selects the base image for a build stage. An image can use multiple base images in a multi-stage build: the initial stage contains compilers and build tools; the final stage uses a smaller runtime image to run the application.
 
-Base image có thể đến từ:
+Base images can originate from:
 
-- Image chính thức do dự án/ngôn ngữ hoặc nhà cung cấp phát hành.
-- Image do cloud provider hoặc nền tảng container cung cấp.
-- Image Linux distribution như Debian, Ubuntu, Alpine hoặc Red Hat UBI.
-- Image runtime như Node.js, Python, Java, .NET hoặc Go.
-- Image tối giản như distroless hoặc `scratch`.
-- Image nội bộ do tổ chức tự xây dựng và duy trì.
-- Image chuyên dụng có sẵn agent, certificate, runtime hoặc thư viện nghiệp vụ.
+- Official images published by a project/language or vendor.
+- Images provided by cloud providers or container platforms.
+- Linux distribution images such as Debian, Ubuntu, Alpine, or Red Hat UBI.
+- Runtime images such as Node.js, Python, Java, .NET, or Go.
+- Minimal images such as distroless or `scratch`.
+- Internal images built and maintained by the organization.
+- Specialized images preloaded with agents, certificates, runtimes, or business libraries.
 
-Base image là một thành phần trực tiếp của software supply chain. Nếu image nền bị thay thế, chứa package độc hại hoặc không còn được vá, mọi image downstream kế thừa nó có thể mang theo cùng rủi ro. Một base image phổ biến được dùng bởi hàng trăm service có thể tạo ra blast radius lớn khi có lỗ hổng hoặc sự cố nguồn cung ứng.
+A base image is a direct component of the software supply chain. If a foundational image is substituted, contains malicious packages, or no longer receives patches, every downstream image inheriting from it can carry the same risk. A popular base image used by hundreds of services can create a large blast radius when a vulnerability or supply-chain incident occurs.
 
-## 2. Vì sao base image thuộc attack surface?
+## 2. Why do base images belong to the attack surface?
 
-Base image ảnh hưởng đến code và thành phần chạy bên trong container. Nó có thể chứa package manager, shell, libc, OpenSSL, CA certificates, runtime, user/group, cron, SSH client, debug tool và các thư viện native. Những thành phần này có thể mở rộng bề mặt khai thác ngay cả khi ứng dụng không trực tiếp sử dụng chúng.
+A base image affects the code and components running inside a container. It can contain package managers, shells, libc, OpenSSL, CA certificates, runtimes, users/groups, cron, SSH clients, debug tools, and native libraries. These components can expand the exploit surface even when the application does not directly use them.
 
-Rủi ro thường gặp:
+Common risks:
 
-- **Nguồn không đáng tin:** image được lấy từ namespace hoặc registry giả mạo publisher.
-- **Tag mutable:** cùng một tag có thể trỏ đến nội dung khác vào những thời điểm khác nhau.
-- **Image lỗi thời:** OS package hoặc runtime hết hỗ trợ, không còn nhận bản vá.
-- **Package dư thừa:** image chứa shell, compiler, package manager hoặc service không cần ở runtime.
-- **Supply-chain compromise:** tài khoản publisher, build pipeline hoặc registry bị chiếm.
-- **Dependency confusion/typosquatting:** image có tên gần giống nguồn chính thức nhưng do bên khác kiểm soát.
-- **Platform mismatch:** manifest đa kiến trúc trỏ đến image khác nhau theo CPU/OS mà không được kiểm tra.
-- **Provenance không rõ:** không biết image được build từ source, builder và quy trình nào.
-- **Chữ ký không được xác minh:** image được kéo về và triển khai chỉ dựa trên tên/tag.
-- **Cập nhật không có kiểm soát:** nâng base image gây thay đổi runtime hoặc compatibility mà không được test.
+- **Untrusted source:** images pulled from namespaces or registries impersonating a publisher.
+- **Mutable tags:** the same tag can point to different contents at different times.
+- **Outdated images:** OS packages or runtimes are end-of-life and no longer receive patches.
+- **Excess packages:** images contain shells, compilers, package managers, or services unnecessary at runtime.
+- **Supply-chain compromise:** publisher accounts, build pipelines, or registries are compromised.
+- **Dependency confusion/typosquatting:** images with names closely resembling official sources but controlled by others.
+- **Platform mismatch:** multi-architecture manifests point to different images per CPU/OS without inspection.
+- **Unclear provenance:** unknown which source, builder, and process produced the image.
+- **Unverified signatures:** images pulled and deployed solely based on name/tag.
+- **Uncontrolled updates:** upgrading a base image alters runtime behavior or compatibility without testing.
 
-Base image có thể được tin cậy ở thời điểm build nhưng trở nên không an toàn khi một CVE mới được công bố, support lifecycle kết thúc hoặc publisher thu hồi artifact. Vì vậy, trust phải được duy trì trong suốt vòng đời image, không chỉ kiểm tra một lần khi thêm vào Dockerfile.
+A base image may be trustworthy at build time yet become unsafe when a new CVE is disclosed, its support lifecycle ends, or the publisher revokes the artifact. Therefore, trust must be maintained throughout the image lifecycle, not checked only once when added to a Dockerfile.
 
-## 3. Base image trong chuỗi cung ứng container
+## 3. Base images in the container supply chain
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 flowchart TD
@@ -57,181 +57,181 @@ flowchart TD
     P --> D[Deployment verifies policy]
 ```
 
-Các trust boundary cần xác định:
+Trust boundaries to identify:
 
-- Publisher và hệ thống build image gốc.
-- Registry công khai, private registry và mirror nội bộ.
-- DNS, TLS và authentication khi truy cập registry.
-- Manifest list và image manifest cho từng platform.
-- Digest, signature, provenance và SBOM.
-- Build runner, builder và cache.
-- Dockerfile hoặc build definition tham chiếu base image.
-- Registry lưu application image cuối.
-- Policy gate, promotion và deployment runtime.
+- Publisher and upstream image build system.
+- Public registries, private registries, and internal mirrors.
+- DNS, TLS, and authentication when accessing registries.
+- Manifest lists and image manifests per platform.
+- Digests, signatures, provenance, and SBOMs.
+- Build runners, builders, and caches.
+- Dockerfiles or build definitions referencing the base image.
+- Registries storing the final application image.
+- Policy gates, promotion, and deployment runtime.
 
-Không giả định rằng image nằm trong private registry thì đã được xác minh. Mirror nội bộ có thể chỉ sao chép image mà không xác nhận publisher, signature hoặc digest. Cần kiểm soát nguồn đầu vào trước khi image được phép đi vào build pipeline.
+Do not assume that an image residing in a private registry has already been verified. An internal mirror may simply copy images without verifying publishers, signatures, or digests. Input sources must be controlled before images are permitted into the build pipeline.
 
-## 4. Inventory base image
+## 4. Base image inventory
 
-Tổ chức cần biết những base image nào đang được tham chiếu, image nào đã thực sự được build và workload nào đang chạy image kế thừa chúng.
+Organizations must know which base images are referenced, which images have actually been built, and which workloads are running images derived from them.
 
-| Trường | Nội dung cần ghi nhận |
+| Field | Content to record |
 |---|---|
-| Base image ID | Định danh nội bộ ổn định |
-| Repository/name | Registry, namespace và image name |
-| Tag | Tag dùng trong build, nếu có |
-| Digest | Digest bất biến của manifest hoặc platform image |
-| Publisher | Vendor, project hoặc team nội bộ chịu trách nhiệm |
-| Source/provenance | Repository source, builder và attestation reference |
-| Signature | Signer identity, key/certificate và verification result |
-| OS/distribution | Distribution, release, variant và architecture |
-| Runtime | Ngôn ngữ/runtime và version nếu có |
-| Package inventory | OS package, native library và tool có trong image |
-| Support lifecycle | Ngày phát hành, end-of-life và patch policy |
-| Consumer | Dockerfile, build pipeline, application image và workload |
-| Scan status | CVE, malware/policy result và thời điểm scan |
-| Owner | Team chịu trách nhiệm cập nhật và ngoại lệ |
-| Last verified | Thời điểm xác minh digest, signature và support status |
+| Base image ID | Stable internal identifier |
+| Repository/name | Registry, namespace, and image name |
+| Tag | Tag used in the build, if any |
+| Digest | Immutable digest of the manifest or platform image |
+| Publisher | Responsible vendor, project, or internal team |
+| Source/provenance | Source repository, builder, and attestation reference |
+| Signature | Signer identity, key/certificate, and verification result |
+| OS/distribution | Distribution, release, variant, and architecture |
+| Runtime | Language/runtime and version if applicable |
+| Package inventory | OS packages, native libraries, and tools inside the image |
+| Support lifecycle | Release date, end-of-life, and patch policy |
+| Consumer | Dockerfile, build pipeline, application image, and workload |
+| Scan status | CVEs, malware/policy results, and scan timestamp |
+| Owner | Team responsible for updates and exceptions |
+| Last verified | Timestamp when digest, signature, and support status were verified |
 
-Nguồn khám phá gồm Dockerfile, build manifest, lockfile nếu có, CI build record, image registry, SBOM, provenance, Kubernetes workload spec và runtime inventory. Cần tìm cả base image dùng trong stage build lẫn stage runtime; image build stage cũng có thể tải dependency, xử lý source và truy cập secret.
+Discovery sources include Dockerfiles, build manifests, lockfiles if present, CI build records, image registries, SBOMs, provenance, Kubernetes workload specs, and runtime inventories. Discover base images used in both build stages and runtime stages; build-stage images can also download dependencies, process source code, and access secrets.
 
-## 5. Chọn publisher và nguồn image đáng tin
+## 5. Selecting trustworthy publishers and image sources
 
-Tên image dễ nhận biết không đủ để chứng minh tính xác thực. Có thể tồn tại nhiều repository có tên tương tự, namespace giả mạo hoặc image được cộng đồng duy trì mà không có cam kết support.
+A recognizable image name is insufficient to prove authenticity. Multiple repositories with similar names, spoofed namespaces, or community-maintained images lacking support commitments may exist.
 
-Khi chọn nguồn:
+When selecting a source:
 
-- Xác định publisher chính thức và kênh phân phối được công bố.
-- Kiểm tra tổ chức sở hữu repository, maintainer và quy trình phát hành.
-- Ưu tiên registry và namespace được tổ chức phê duyệt.
-- Xác minh image documentation, release cadence và security policy.
-- Kiểm tra support lifecycle và cách publisher công bố advisory.
-- Xác minh chữ ký/provenance nếu publisher cung cấp.
-- Tránh image không có owner, không có lịch sử phát hành hoặc không có cơ chế nhận bản vá.
-- Không pull image từ URL hoặc registry do PR/user không đáng tin tùy ý chỉ định.
+- Identify the official publisher and published distribution channel.
+- Inspect the organization owning the repository, maintainers, and release process.
+- Prefer registries and namespaces approved by the organization.
+- Verify image documentation, release cadence, and security policy.
+- Check the support lifecycle and how the publisher discloses advisories.
+- Verify signatures/provenance if provided by the publisher.
+- Avoid images without an owner, release history, or patch mechanism.
+- Never pull images from arbitrary URLs or registries specified by untrusted PRs/users.
 
-### 5.1. Official image và verified publisher
+### 5.1. Official images and verified publishers
 
-Nhãn “official”, “verified” hoặc tên tổ chức có thể giúp nhận diện nguồn, nhưng ý nghĩa cụ thể phụ thuộc registry và nền tảng. Cần hiểu registry đã xác minh điều gì: danh tính publisher, quy trình build, chữ ký, hay chỉ thông tin tài khoản. Không xem badge hiển thị là thay thế cho kiểm tra digest và provenance.
+Labels such as "official", "verified", or an organization name help identify sources, though exact meanings depend on the registry and platform. Understand what the registry actually verified: publisher identity, build process, signatures, or merely account details. Do not treat a displayed badge as a substitute for digest and provenance checks.
 
-### 5.2. Image nội bộ
+### 5.2. Internal images
 
-Image nội bộ có thể chuẩn hóa CA, timezone, telemetry agent hoặc runtime. Tuy nhiên, image nội bộ tạo thêm một sản phẩm cần duy trì: Dockerfile, package source, builder, signing identity, patch cadence và owner. Nếu chỉ copy một base image công khai rồi không cập nhật, private registry không làm nó an toàn hơn.
+Internal images can standardize CAs, timezones, telemetry agents, or runtimes. However, an internal image introduces another product to maintain: Dockerfile, package sources, builder, signing identity, patch cadence, and owner. Simply copying a public base image and failing to update it does not make a private registry safer.
 
-### 5.3. Registry mirror
+### 5.3. Registry mirrors
 
-Mirror giúp giảm phụ thuộc Internet, cải thiện availability và kiểm soát nguồn package/image. Cần bảo đảm mirror giữ đúng digest, metadata, signature và provenance; có quy trình đồng bộ, retention, access control và audit. Không cho phép mirror âm thầm thay đổi nội dung dưới cùng một tag.
+Mirrors reduce Internet dependence, improve availability, and control package/image sources. Ensure mirrors preserve exact digests, metadata, signatures, and provenance; enforce synchronization processes, retention, access control, and auditing. Never allow a mirror to silently alter contents under the same tag.
 
-## 6. Tag, digest và tính bất biến
+## 6. Tags, digests, and immutability
 
-Tag là tên tham chiếu có thể thay đổi. Ví dụ `runtime:stable` hoặc `ubuntu:24.04` có thể trỏ đến digest khác khi publisher cập nhật. Điều này thuận tiện cho cập nhật nhưng không bảo đảm build tái lập.
+A tag is a mutable reference name. For example, `runtime:stable` or `ubuntu:24.04` can point to different digests when the publisher updates them. This is convenient for updates but does not guarantee reproducible builds.
 
-Digest định danh nội dung manifest/image cụ thể. Khi Dockerfile tham chiếu digest, builder lấy đúng nội dung tương ứng với digest đó, miễn là registry và transport được xác minh.
+A digest uniquely identifies the exact manifest/image contents. When a Dockerfile references a digest, the builder pulls the exact contents matching that digest, provided the registry and transport are verified.
 
-Ví dụ cú pháp:
+Syntax example:
 
 ```dockerfile
 FROM registry.example.internal/platform/node-runtime:22-slim@sha256:<APPROVED_DIGEST>
 ```
 
-`<APPROVED_DIGEST>` là placeholder minh họa, không phải digest có thể triển khai. Cần lấy digest thật từ registry đã xác minh và quy trình phê duyệt.
+`<APPROVED_DIGEST>` is an illustrative placeholder, not a deployable digest. Retrieve the real digest from a verified registry and approval process.
 
-Nguyên tắc:
+Principles:
 
-- Dùng digest cho build/release cần tái lập và có thể kiểm toán.
-- Ghi tag dễ đọc cùng digest thực tế trong build metadata.
-- Không dựa vào tag `latest`, `stable` hoặc version tag mutable làm bằng chứng duy nhất.
-- Bật tag immutability ở registry khi hỗ trợ.
-- Theo dõi tag mới và digest mới để cập nhật có chủ đích.
-- Không coi digest pinning là giải pháp vá lỗ hổng; digest cũ vẫn có thể chứa CVE.
+- Use digests for builds/releases requiring reproducibility and auditability.
+- Record human-readable tags alongside actual digests in build metadata.
+- Do not rely solely on mutable tags like `latest`, `stable`, or version tags.
+- Enable tag immutability on the registry where supported.
+- Track new tags and new digests to perform intentional updates.
+- Do not treat digest pinning as a vulnerability patch; old digests can still contain CVEs.
 
-### 6.1. Digest của multi-platform image
+### 6.1. Multi-platform image digests
 
-Một tag có thể trỏ đến manifest list/index chứa nhiều image cho `linux/amd64`, `linux/arm64` hoặc platform khác. Digest của index xác định tập hợp manifest; mỗi platform có digest riêng. Cần ghi nhận builder đã chọn platform nào và scan các image tương ứng.
+A single tag can point to a manifest list/index containing multiple images for `linux/amd64`, `linux/arm64`, or other platforms. The index digest identifies the manifest collection; each platform has its own digest. Record which platform the builder selected and scan the corresponding images.
 
-Nếu chỉ kiểm tra một platform, image được triển khai trên kiến trúc khác có thể chứa package hoặc binary khác. Deployment policy nên xác minh đúng platform manifest được sử dụng.
+If only one platform is inspected, images deployed on other architectures may contain different packages or binaries. Deployment policies should verify the exact platform manifest in use.
 
-## 7. Manifest, layer và thành phần bên trong image
+## 7. Manifests, layers, and internal image components
 
-Container image thường gồm manifest, config và một tập layer. Base image đóng góp các layer filesystem cùng metadata như environment, entrypoint, user và history.
+A container image typically consists of a manifest, config, and a set of layers. The base image contributes filesystem layers plus metadata such as environment, entrypoint, user, and history.
 
-Khi đánh giá, xem xét:
+When evaluating, examine:
 
-- OS release và package repository.
-- Kernel-facing userland library như libc và thư viện network/crypto.
-- OpenSSL hoặc TLS library tương đương.
+- OS release and package repositories.
+- Kernel-facing userland libraries such as libc and network/crypto libraries.
+- OpenSSL or equivalent TLS library.
 - CA certificate bundle.
-- Shell, core utilities và package manager.
-- Runtime và native extension.
-- User/group, file permission và default working directory.
-- Entrypoint, CMD, environment và exposed metadata.
-- Setuid/setgid binary hoặc file capability nếu có.
-- Package không được ứng dụng sử dụng nhưng vẫn tồn tại.
+- Shell, core utilities, and package managers.
+- Runtimes and native extensions.
+- Users/groups, file permissions, and default working directory.
+- Entrypoint, CMD, environment, and exposed metadata.
+- Setuid/setgid binaries or file capabilities if present.
+- Packages unused by the application that remain present.
 
-Không phải mọi file có trong image đều có thể khai thác từ ứng dụng; cần đánh giá reachability và runtime exposure. Tuy nhiên, package dư làm tăng số thành phần cần theo dõi, tạo thêm công cụ cho attacker sau khi chiếm container và có thể kéo theo lỗ hổng chưa được vá.
+Not every file in an image is exploitable from the application; evaluate reachability and runtime exposure. However, excess packages increase the number of components to monitor, provide additional tools for attackers post-compromise, and can carry unpatched vulnerabilities.
 
-## 8. Minimal image, slim, distroless và scratch
+## 8. Minimal, slim, distroless, and scratch images
 
-Image nhỏ thường giảm package và công cụ không cần thiết, nhưng lựa chọn phải phù hợp runtime, debug, certificate, timezone, locale và yêu cầu vận hành.
+Smaller images typically reduce unnecessary packages and tools, though choices must fit runtime, debugging, certificates, timezones, locales, and operational needs.
 
-### 8.1. Slim image
+### 8.1. Slim images
 
-Các biến thể `slim` thường loại bớt tài liệu, cache hoặc package phụ so với image đầy đủ. Chúng vẫn có thể chứa shell, package manager và thư viện hệ thống. Cần kiểm tra inventory thực tế thay vì suy luận chỉ từ hậu tố tên.
+`slim` variants typically strip documentation, caches, or auxiliary packages compared to full images. They may still contain shells, package managers, and system libraries. Inspect the actual inventory rather than inferring from the name suffix alone.
 
 ### 8.2. Distroless
 
-Distroless image thường chỉ chứa runtime và thư viện cần thiết để chạy ứng dụng, loại bỏ shell và package manager. Lợi ích là giảm công cụ có thể bị lạm dụng sau khi container bị xâm nhập.
+Distroless images typically contain only the runtime and libraries needed to run the application, removing shells and package managers. The benefit is reducing tools that could be abused after container compromise.
 
-Trade-off:
+Trade-offs:
 
-- Debug trực tiếp trong container khó hơn.
-- Cần hiểu rõ CA certificates, timezone, user và runtime dependencies.
-- Một số ứng dụng cần shell, dynamic linker hoặc native library không có sẵn.
-- Cần quy trình debug riêng bằng ephemeral debug container hoặc môi trường kiểm thử.
-- Image distroless vẫn cần xác minh publisher, digest, signature, CVE và support lifecycle.
+- Direct debugging inside the container is harder.
+- Requires understanding CA certificates, timezones, users, and runtime dependencies.
+- Some applications require a shell, dynamic linker, or native libraries that are absent.
+- Requires a separate debugging workflow via ephemeral debug containers or test environments.
+- Distroless images still require publisher, digest, signature, CVE, and support lifecycle verification.
 
-Không có shell không đồng nghĩa container không thể bị khai thác. Ứng dụng vẫn có thể có lỗi, runtime có thể bị lạm dụng và process vẫn có thể truy cập network/data theo quyền được cấp.
+Having no shell does not mean a container cannot be exploited. The application can still contain flaws, the runtime can be abused, and the process can still access networks/data according to granted privileges.
 
 ### 8.3. Scratch
 
-`scratch` là base rỗng, phù hợp với binary tĩnh hoặc artifact đã đóng gói đầy đủ. Image cần tự mang theo các file runtime cần thiết như CA bundle hoặc timezone data nếu ứng dụng yêu cầu. Một binary động có thể thất bại khi thiếu libc hoặc shared library.
+`scratch` is an empty base, suitable for static binaries or self-contained artifacts. The image must carry required runtime files such as CA bundles or timezone data if needed by the application. A dynamically linked binary can fail when libc or shared libraries are missing.
 
-### 8.4. Chọn theo threat model
+### 8.4. Choosing by threat model
 
-Chọn image nhỏ nhất có thể vận hành và vá được. Nếu debug tool cần thiết, giữ chúng trong build/debug stage hoặc ephemeral debug image riêng, không thêm vào production runtime image theo mặc định.
+Select the smallest image that can be operated and patched. If debugging tools are needed, keep them in build/debug stages or separate ephemeral debug images rather than adding them to production runtime images by default.
 
-## 9. OS package và dependency lifecycle
+## 9. OS packages and dependency lifecycles
 
-Base image có thể chứa nhiều package được phân phối qua package manager của OS. Mỗi package có version, maintainer, advisory và thời hạn hỗ trợ riêng.
+A base image may contain many packages distributed through the OS package manager. Each package has its own version, maintainer, advisories, and support period.
 
-Kiểm soát:
+Controls:
 
-- Xác định OS release và repository được cấu hình.
-- Dùng repository chính thức hoặc mirror đã phê duyệt.
-- Theo dõi package version và security advisory.
-- Cập nhật base image định kỳ và khi có bản vá khẩn cấp.
-- Loại package không cần thiết nếu quy trình build cho phép.
-- Pin package version hoặc repository snapshot khi cần tái lập, nhưng phải có quy trình cập nhật snapshot.
-- Không dùng repository không xác minh hoặc script tải package từ URL tùy ý.
-- Kiểm tra native library và package được cài gián tiếp.
+- Identify the OS release and configured repositories.
+- Use official repositories or approved mirrors.
+- Track package versions and security advisories.
+- Update base images periodically and upon emergency patches.
+- Remove unnecessary packages if the build process permits.
+- Pin package versions or repository snapshots when reproducibility is needed, with a process to update snapshots.
+- Avoid unverified repositories or scripts downloading packages from arbitrary URLs.
+- Inspect native libraries and indirectly installed packages.
 
-### 9.1. Patch và rebuild
+### 9.1. Patching and rebuilding
 
-Container image thường bất biến sau khi build. Khi OS package có bản vá, cách thông thường là cập nhật base image hoặc package đầu vào, build image mới, quét, ký và triển khai image mới. Không dựa vào việc vào container production rồi chạy package manager để vá tại chỗ; trạng thái runtime khi đó lệch khỏi artifact đã kiểm tra và khó tái lập.
+Container images are typically immutable once built. When an OS package receives a patch, the standard approach is updating the base image or input packages, building a new image, scanning, signing, and deploying the new image. Do not rely on entering production containers and running package managers to patch in place; runtime state then diverges from verified artifacts and becomes hard to reproduce.
 
 ### 9.2. Rebuild cadence
 
-Thiết lập lịch rebuild theo mức độ rủi ro, support lifecycle và advisory. Image nền có package critical đang bị khai thác cần quy trình cập nhật nhanh hơn lịch rebuild thông thường. Với image không thay đổi source ứng dụng, vẫn có thể cần rebuild chỉ để nhận bản vá OS.
+Establish a rebuild schedule based on risk, support lifecycle, and advisories. Foundational images with actively exploited critical packages require a faster update process than normal rebuild cadences. Images whose application source has not changed may still require rebuilding solely to pick up OS patches.
 
 ### 9.3. End-of-life
 
-Khi OS distribution hoặc runtime hết hỗ trợ, image có thể không còn nhận security update. Lập kế hoạch migration trước ngày EOL, kiểm tra compatibility và loại bỏ image cũ khỏi allowlist. Exception cần owner, risk acceptance, compensating controls và ngày kết thúc rõ ràng.
+When an OS distribution or runtime reaches end-of-support, the image may stop receiving security updates. Plan migrations prior to the EOL date, test compatibility, and remove old images from allowlists. Exceptions require an owner, risk acceptance, compensating controls, and a clear end date.
 
-## 10. Base image cho build stage và runtime stage
+## 10. Base images for build stages and runtime stages
 
-Build stage và runtime stage có yêu cầu khác nhau. Build stage có thể cần compiler, package manager, Git, header và toolchain; runtime thường chỉ cần binary, runtime library và certificate.
+Build stages and runtime stages have different requirements. A build stage may require compilers, package managers, Git, headers, and toolchains; runtime typically needs only the binary, runtime libraries, and certificates.
 
-Multi-stage build giúp tách hai nhóm này:
+Multi-stage builds separate these two groups:
 
 ```dockerfile
 FROM registry.example.internal/build/go:1.24@sha256:<BUILD_DIGEST> AS build
@@ -247,361 +247,361 @@ USER 65532:65532
 ENTRYPOINT ["/service"]
 ```
 
-Digest trong ví dụ là placeholder. Cần chọn image, digest và platform thực tế đã được phê duyệt; ví dụ chỉ minh họa việc tách build tool khỏi runtime.
+Digests in the example are placeholders. Select real approved images, digests, and platforms; the example only illustrates separating build tools from runtime.
 
 Review:
 
-- Build stage không trở thành runtime image cuối ngoài ý muốn.
-- Chỉ copy artifact cần thiết sang final stage.
-- Không copy `.git`, test fixture, secret hoặc build log sang runtime.
-- Final stage có CA bundle, timezone hoặc thư viện mà ứng dụng thực sự cần.
-- Runtime user không phải root nếu không có lý do.
-- Base image của cả build và runtime đều được inventory và scan.
+- The build stage does not inadvertently become the final runtime image.
+- Only necessary artifacts are copied into the final stage.
+- `.git`, test fixtures, secrets, or build logs are not copied to runtime.
+- The final stage contains the CA bundle, timezone, or libraries the application truly needs.
+- The runtime user is non-root unless justified.
+- Base images of both build and runtime stages are inventoried and scanned.
 
-Không chỉ scan final image rồi bỏ qua build image. Build stage có thể chứa credential, source, dependency và toolchain; cần bảo vệ runner, cache, network và vòng đời của nó.
+Do not scan only the final image while ignoring the build image. The build stage can contain credentials, source code, dependencies, and toolchains; protect its runner, cache, network, and lifecycle.
 
-## 11. User, permission và metadata mặc định
+## 11. Users, permissions, and default metadata
 
-Base image có thể đặt user mặc định là root hoặc tạo user không đặc quyền. Kiểm tra `USER`, UID/GID, home directory, filesystem ownership và quyền trên file runtime.
+A base image may default to root or create an unprivileged user. Inspect `USER`, UID/GID, home directories, filesystem ownership, and runtime file permissions.
 
-Nguyên tắc:
+Principles:
 
-- Chọn image hỗ trợ chạy non-root hoặc tạo user riêng trong final stage.
-- Không giả định UID cố định giữa các image/variant; xác minh theo publisher.
-- Không cấp shell login hoặc home directory có secret nếu không cần.
-- Giữ file binary và config chỉ writable ở vị trí cần thiết.
-- Tránh file setuid/setgid và capability không cần.
-- Xem xét read-only root filesystem ở runtime.
-- Không đưa credential vào `ENV`, `LABEL`, history hoặc default command.
+- Choose images supporting non-root execution or create a dedicated user in the final stage.
+- Do not assume fixed UIDs across images/variants; verify per publisher.
+- Do not grant login shells or home directories containing secrets unless needed.
+- Keep binaries and configs writable only where necessary.
+- Avoid setuid/setgid files and unnecessary capabilities.
+- Consider a read-only root filesystem at runtime.
+- Do not put credentials into `ENV`, `LABEL`, history, or default commands.
 
-Base image không quyết định toàn bộ runtime security. Kubernetes securityContext, container runtime, seccomp, AppArmor/SELinux, capability và volume mount cũng cần được cấu hình. Nhưng image nên hỗ trợ chạy với quyền tối thiểu thay vì buộc deployment phải cấp đặc quyền.
+A base image does not determine all of runtime security. Kubernetes `securityContext`, container runtime, seccomp, AppArmor/SELinux, capabilities, and volume mounts must also be configured. However, the image should support running with least privilege rather than forcing deployments to grant privileges.
 
-## 12. CA certificates, TLS library và trust store
+## 12. CA certificates, TLS libraries, and trust stores
 
-Base image thường cung cấp CA bundle và TLS library mà ứng dụng dùng để xác minh endpoint. CA bundle quá cũ có thể làm kết nối hợp lệ thất bại; CA không cần thiết hoặc không đáng tin có thể mở rộng tập trust.
+Base images typically supply the CA bundle and TLS library applications use to verify endpoints. An outdated CA bundle can break legitimate connections; unnecessary or untrusted CAs expand the trust set.
 
-Kiểm tra:
+Check:
 
-- CA bundle đến từ package nào và được cập nhật ra sao?
-- Image có chứa private CA nội bộ không? Ai quản lý và rotate?
-- Ứng dụng có dùng trust store của OS hay bundle riêng?
-- Có tắt hostname verification hoặc certificate validation để khắc phục lỗi không?
-- TLS library có version được hỗ trợ và nhận bản vá không?
-- Private key/certificate có bị copy vào base image dùng chung không?
+- Which package provides the CA bundle and how is it updated?
+- Does the image contain internal private CAs? Who manages and rotates them?
+- Does the application use the OS trust store or its own bundle?
+- Has hostname verification or certificate validation been disabled to work around errors?
+- Is the TLS library version supported and receiving patches?
+- Are private keys/certificates copied into shared base images?
 
-Không bake private key, service credential hoặc certificate riêng của một môi trường vào base image dùng chung. Nếu cần private CA, quản lý qua một layer cấu hình riêng có owner, version và rotation policy; không biến base image chung thành nơi lưu secret.
+Do not bake private keys, service credentials, or environment-specific certificates into shared base images. If a private CA is required, manage it through a separate configuration layer with an owner, version, and rotation policy; do not turn shared base images into secret stores.
 
-## 13. Multi-architecture và platform variants
+## 13. Multi-architecture and platform variants
 
-Base image có thể cung cấp manifest list cho nhiều kiến trúc như `amd64` và `arm64`. Các platform image có thể khác nhau về package version, build flags, native library và nội dung filesystem.
+Base images can provide manifest lists for multiple architectures such as `amd64` and `arm64`. Platform images can differ in package versions, build flags, native libraries, and filesystem contents.
 
-Kiểm soát:
+Controls:
 
-- Ghi platform mục tiêu trong build pipeline.
-- Xác minh manifest index và platform-specific digest.
-- Quét mọi platform được phát hành.
-- Kiểm tra native dependency và binary compatibility.
-- Test runtime trên từng kiến trúc được hỗ trợ.
-- Không giả định một digest platform đã đại diện cho mọi platform.
-- Kiểm tra builder không âm thầm chọn platform khác với deployment target.
+- Specify target platforms in the build pipeline.
+- Verify manifest indexes and platform-specific digests.
+- Scan every published platform.
+- Check native dependencies and binary compatibility.
+- Test runtime on each supported architecture.
+- Do not assume a single platform digest represents all platforms.
+- Verify builders do not silently select a platform different from the deployment target.
 
-Với cross-build, phân biệt build platform và target platform. Tool chạy trên host builder có thể khác binary/runtime được đưa vào image cuối. Kiểm tra kết quả build và provenance để tránh nhầm lẫn.
+For cross-builds, distinguish build platform and target platform. Tools running on the builder host may differ from binaries/runtimes placed into the final image. Inspect build outputs and provenance to avoid confusion.
 
-## 14. Chữ ký và xác minh base image
+## 14. Signatures and base image verification
 
-Chữ ký giúp xác minh artifact được ký bởi identity/key được tin cậy và nội dung chưa thay đổi kể từ lúc ký. Provenance cung cấp thông tin về source, builder và quy trình tạo artifact.
+Signatures help verify an artifact was signed by a trusted identity/key and contents have not changed since signing. Provenance provides information about the source, builder, and artifact creation process.
 
-Một policy xác minh base image có thể yêu cầu:
+A base image verification policy may require:
 
-- Repository/namespace thuộc publisher được phê duyệt.
-- Digest khớp với nội dung được scan và lưu inventory.
-- Signature hợp lệ theo trust root được cấu hình.
-- Signer identity đúng publisher/project và không bị thu hồi.
-- Provenance đến từ builder và source repository được phép.
-- Build parameters, source ref và dependency phù hợp policy.
-- SBOM hoặc package inventory có sẵn.
-- Image không nằm trong danh sách bị thu hồi hoặc cấm sử dụng.
+- Repository/namespace belongs to an approved publisher.
+- Digest matches scanned and inventoried contents.
+- Signature is valid against the configured trust root.
+- Signer identity matches the publisher/project and is not revoked.
+- Provenance comes from an allowed builder and source repository.
+- Build parameters, source ref, and dependencies comply with policy.
+- SBOM or package inventory is available.
+- Image is not on a revoked or prohibited list.
 
-### 14.1. Key và trust root
+### 14.1. Keys and trust roots
 
-Nếu xác minh chữ ký bằng key/certificate, quản lý trust root và rotation theo publisher. Không nhúng public key pin tùy tiện mà không có kế hoạch cập nhật; không chấp nhận mọi signer chỉ vì chữ ký hợp lệ về mặt mật mã.
+If verifying signatures with keys/certificates, manage trust roots and rotation per publisher. Do not arbitrarily pin embedded public keys without an update plan; do not accept every signer merely because a signature is cryptographically valid.
 
-### 14.2. Chữ ký hợp lệ không đồng nghĩa image an toàn
+### 14.2. A valid signature does not mean an image is safe
 
-Chữ ký chứng minh nội dung được ký bởi identity tương ứng; publisher có thể phát hành image chứa lỗ hổng hoặc package không phù hợp. Cần kết hợp signature, provenance, SBOM, vulnerability scan, support status và runtime policy.
+A signature proves contents were signed by the corresponding identity; a publisher can still release an image containing vulnerabilities or inappropriate packages. Combine signatures, provenance, SBOMs, vulnerability scans, support status, and runtime policies.
 
-### 14.3. Kiểm tra trước build và trước deploy
+### 14.3. Pre-build and pre-deploy verification
 
-Xác minh base image trước khi builder sử dụng để tránh kéo image không được duyệt. Sau khi tạo application image, ký và xác minh artifact cuối trước deploy. Hai bước bảo vệ hai ranh giới khác nhau: nguồn đầu vào và artifact phát hành.
+Verify base images before the builder uses them to avoid pulling unapproved images. After creating the application image, sign and verify the final artifact prior to deployment. The two steps protect different boundaries: input sources and released artifacts.
 
-## 15. SBOM và vulnerability scanning
+## 15. SBOM and vulnerability scanning
 
-SBOM (Software Bill of Materials) liệt kê các thành phần phần mềm trong image. Với base image, SBOM giúp xác định package, version, supplier và dependency để đối chiếu advisory.
+An SBOM (Software Bill of Materials) lists software components in an image. For base images, an SBOM helps identify packages, versions, suppliers, and dependencies for advisory matching.
 
-Nên:
+Recommendations:
 
-- Tạo hoặc lấy SBOM gắn với digest cụ thể.
-- Bao gồm OS package, runtime, native library và application dependency khi có thể.
-- Lưu thông tin platform/architecture.
-- Theo dõi CVE và vendor advisory theo package version.
-- Scan image đầu vào và application image cuối.
-- Quét lại khi advisory mới được công bố, kể cả image chưa rebuild.
-- Giữ lịch sử scan gắn với digest và thời điểm.
+- Generate or retrieve SBOMs bound to specific digests.
+- Include OS packages, runtimes, native libraries, and application dependencies where possible.
+- Store platform/architecture metadata.
+- Track CVEs and vendor advisories by package version.
+- Scan both input images and final application images.
+- Rescan when new advisories are disclosed, even for un-rebuilt images.
+- Retain scan history bound to digests and timestamps.
 
-### 15.1. Ưu tiên CVE
+### 15.1. Prioritizing CVEs
 
-Không chỉ dựa vào CVSS. Xem xét:
+Do not rely solely on CVSS. Consider:
 
-- Có exploit công khai hoặc dấu hiệu khai thác thực tế không?
-- Package có được nạp hoặc reachable trong runtime không?
-- Service có public exposure hoặc quyền cao không?
-- Lỗ hổng nằm ở parser, TLS, libc, runtime hay công cụ không cần thiết?
-- Publisher đã phát hành bản vá hoặc hướng dẫn mitigation chưa?
-- Image được dùng ở bao nhiêu workload và môi trường?
-- Có thể rebuild và deploy bản vá trong thời gian nào?
+- Is there a public exploit or evidence of active exploitation?
+- Is the package loaded or reachable at runtime?
+- Does the service have public exposure or high privileges?
+- Is the flaw in a parser, TLS library, libc, runtime, or an unnecessary tool?
+- Has the publisher released a patch or mitigation guidance?
+- Across how many workloads and environments is the image used?
+- Within what timeframe can patches be rebuilt and deployed?
 
-Không bỏ qua CVE chỉ vì package được cho là không sử dụng nếu chưa xác minh khả năng reachability và cách runtime nạp thư viện. Cũng không cần coi mọi CVE trong build-only package có cùng mức rủi ro với thư viện chạy trong production.
+Do not ignore a CVE merely because a package is assumed unused without verifying reachability and how the runtime loads libraries. Nor should every CVE in a build-only package automatically carry the same risk as a library running in production.
 
-### 15.2. Scanner có giới hạn
+### 15.2. Scanners have limitations
 
-Scanner có thể thiếu package database, không nhận diện custom binary hoặc báo false positive. SBOM cũng có thể không đầy đủ. Kết hợp scanner với provenance, package manager metadata, image inspection, vendor advisory và runtime inventory.
+Scanners may lack package databases, fail to identify custom binaries, or report false positives. SBOMs can also be incomplete. Combine scanners with provenance, package manager metadata, image inspection, vendor advisories, and runtime inventory.
 
-## 16. Cập nhật base image và quản lý phiên bản
+## 16. Updating base images and version management
 
-Digest pinning tạo tính ổn định, nhưng cần quy trình cập nhật có chủ đích. Một quy trình tốt:
+Digest pinning creates stability, yet requires an intentional update process. A solid workflow:
 
-1. Theo dõi release, security advisory và EOL của publisher.
-2. Xác định digest mới và xác minh publisher/signature/provenance.
-3. Tạo diff package giữa digest cũ và mới.
-4. Quét CVE và kiểm tra thay đổi runtime/CA/TLS library.
-5. Cập nhật tham chiếu base image trong source/IaC.
-6. Chạy build, unit/integration test và compatibility test.
-7. Tạo SBOM/provenance cho image mới.
-8. Review policy gate và exception còn tồn tại.
-9. Ký, lưu registry và promote digest mới.
-10. Theo dõi deployment và loại bỏ image cũ theo retention policy.
+1. Monitor publisher releases, security advisories, and EOL dates.
+2. Identify new digests and verify publisher/signature/provenance.
+3. Generate a package diff between old and new digests.
+4. Scan for CVEs and check changes to runtimes/CAs/TLS libraries.
+5. Update base image references in source/IaC.
+6. Run builds, unit/integration tests, and compatibility tests.
+7. Generate SBOM/provenance for the new image.
+8. Review policy gates and remaining exceptions.
+9. Sign, store in registry, and promote the new digest.
+10. Monitor deployments and retire old images per retention policy.
 
-### 16.1. Security update khẩn cấp
+### 16.1. Emergency security updates
 
-Khi có CVE critical hoặc exploit đang bị khai thác, cần xác định image nào bị ảnh hưởng qua SBOM và base-image lineage. Ưu tiên rebuild các image có package vulnerable, test tối thiểu theo mức rủi ro và triển khai theo quy trình khẩn cấp. Không chỉ cập nhật tag ở Dockerfile rồi cho rằng workload hiện tại đã được vá; image đang chạy phải được rebuild và redeploy.
+When a critical CVE or actively exploited flaw arises, identify affected images via SBOMs and base-image lineage. Prioritize rebuilding images with vulnerable packages, run risk-appropriate minimal testing, and deploy via emergency procedures. Do not merely update the tag in the Dockerfile and assume running workloads are patched; running images must be rebuilt and redeployed.
 
-### 16.2. Pinning và tự động update
+### 16.2. Pinning and automated updates
 
-Có thể dùng bot để mở PR cập nhật digest. Bot cần tạo diff có package change, advisory và support information. PR vẫn cần kiểm tra và approval phù hợp; không tự động merge mọi digest mới nếu image hoặc publisher có rủi ro.
+Bots can open PRs to update digests. Bots should generate diffs showing package changes, advisories, and support information. PRs still require appropriate checks and approvals; do not auto-merge all new digests if the image or publisher carries risk.
 
-## 17. Custom base image và golden image
+## 17. Custom base images and golden images
 
-Tổ chức có thể tạo custom/golden base image để chuẩn hóa runtime, CA, timezone, telemetry hoặc policy. Đây là lựa chọn hữu ích khi có nhiều ứng dụng cùng yêu cầu, nhưng làm tổ chức chịu trách nhiệm duy trì một artifact nền.
+Organizations can create custom/golden base images to standardize runtimes, CAs, timezones, telemetry, or policies. This is useful when many applications share requirements, though it makes the organization responsible for maintaining a foundational artifact.
 
-Quy trình quản lý nên có:
+The management process should include:
 
-- Owner và mục đích rõ ràng.
-- Source Dockerfile/build definition có version control.
-- Danh sách package được phê duyệt và lý do cần thiết.
-- Builder cô lập và dependency source đáng tin.
-- Build provenance, SBOM và signature.
-- Scan và policy gate trước phát hành.
-- Release cadence và security patch SLA.
-- Versioning và deprecation policy.
-- Compatibility test với consumer.
-- Quy trình thu hồi image và thông báo tới team sử dụng.
+- Clear owner and purpose.
+- Version-controlled Dockerfile/build definition source.
+- Approved package list and justification for necessity.
+- Isolated builder and trusted dependency sources.
+- Build provenance, SBOM, and signatures.
+- Pre-release scans and policy gates.
+- Release cadence and security patch SLA.
+- Versioning and deprecation policy.
+- Compatibility testing with consumers.
+- Image revocation and consumer notification procedures.
 
-Không dùng custom base image để gom mọi công cụ tiện lợi vào một image chung. Mỗi package thêm vào làm tăng chi phí patch và bề mặt khai thác cho tất cả consumer.
+Do not use custom base images to bundle every convenience tool into a single shared image. Every added package increases patching costs and the exploit surface for all consumers.
 
-### 17.1. Golden image không có nghĩa immutable forever
+### 17.1. Golden image does not mean immutable forever
 
-Một golden image được chuẩn hóa vẫn phải được cập nhật. Nếu team pin digest cũ nhưng không có cảnh báo khi hết hỗ trợ, chuẩn hóa sẽ vô tình làm lỗ hổng lan rộng. Cần đo lường consumer đang dùng digest nào và đặt deadline migration.
+A standardized golden image must still be updated. If teams pin old digests without alerts upon end-of-support, standardization inadvertently spreads vulnerabilities. Measure which consumers use which digests and enforce migration deadlines.
 
-## 18. Registry, mirror và quyền truy cập
+## 18. Registries, mirrors, and access control
 
-Registry là nơi phân phối base image và application image. Kiểm soát registry ảnh hưởng đến tính sẵn sàng, nguồn gốc và tính toàn vẹn artifact.
+Registries distribute base images and application images. Registry controls affect artifact availability, origin, and integrity.
 
-Kiểm soát:
+Controls:
 
-- Authentication và TLS cho pull/push.
-- Tách quyền pull, push, delete, overwrite và admin.
-- Giới hạn repository theo team và purpose.
-- Không cho anonymous push vào registry nội bộ.
-- Bảo vệ robot account, deploy token và replication credential.
-- Bật audit cho manifest/tag update, delete và replication.
-- Dùng immutable tag nếu hỗ trợ; deployment tham chiếu digest.
-- Giới hạn nguồn mirror và quy trình đồng bộ.
-- Kiểm tra registry không thay đổi digest hoặc metadata chữ ký.
-- Có retention/cleanup policy không xóa image cần cho rollback và điều tra.
+- Authentication and TLS for pull/push.
+- Separate pull, push, delete, overwrite, and admin permissions.
+- Scope repositories by team and purpose.
+- Prohibit anonymous pushes to internal registries.
+- Protect robot accounts, deploy tokens, and replication credentials.
+- Enable auditing for manifest/tag updates, deletions, and replication.
+- Use immutable tags if supported; deployments reference digests.
+- Restrict mirror sources and synchronization workflows.
+- Verify registries do not alter digests or signature metadata.
+- Maintain retention/cleanup policies that preserve images needed for rollback and investigations.
 
-Nếu mirror đồng bộ từ nhiều upstream, mỗi nguồn cần policy riêng. Không để namespace tùy ý ghi đè một base image có tên giống image chính thức.
+If a mirror syncs from multiple upstreams, give each source a dedicated policy. Never allow an arbitrary namespace to overwrite a base image named like an official image.
 
-## 19. Runtime hardening liên quan base image
+## 19. Runtime hardening related to base images
 
-Base image là một phần của runtime security. Image nên hỗ trợ deployment với quyền tối thiểu:
+Base images are part of runtime security. Images should support deployments with least privilege:
 
-- Non-root user mặc định hoặc cấu hình rõ UID/GID.
-- Không chứa SSH daemon, package manager hoặc debug tool nếu không cần.
-- Entrypoint trực tiếp, hạn chế shell wrapper không cần thiết.
-- Filesystem permission tối thiểu và hỗ trợ read-only root filesystem.
-- Không chứa secret, private key hoặc config môi trường cụ thể.
-- CA bundle và TLS library được duy trì.
-- Không có setuid/setgid binary hoặc capability không cần thiết.
-- Package và service không cần thiết được loại bỏ.
+- Default non-root user or explicitly configured UID/GID.
+- Exclude SSH daemons, package managers, or debug tools unless required.
+- Direct entrypoint, minimizing unnecessary shell wrappers.
+- Minimal filesystem permissions and support for a read-only root filesystem.
+- No secrets, private keys, or environment-specific configs.
+- Maintained CA bundle and TLS library.
+- No unnecessary setuid/setgid binaries or capabilities.
+- Unnecessary packages and services removed.
 
-Runtime platform vẫn cần cấu hình `allowPrivilegeEscalation`, capability drop, seccomp, AppArmor/SELinux, network policy, read-only filesystem và resource limit. Base image non-root không tự ngăn container được chạy privileged hoặc mount host filesystem.
+The runtime platform still needs `allowPrivilegeEscalation`, capability drops, seccomp, AppArmor/SELinux, network policies, read-only filesystems, and resource limits configured. A non-root base image does not by itself prevent containers from running privileged or mounting the host filesystem.
 
-## 20. Xử lý image bị thu hồi hoặc nghi compromise
+## 20. Handling revoked or suspected compromised images
 
-Nếu publisher thông báo image bị compromise, chữ ký bị thu hồi hoặc registry có dấu hiệu bị can thiệp:
+If a publisher announces an image is compromised, a signature is revoked, or a registry shows signs of tampering:
 
-1. Xác định repository, tag, digest, platform và thời gian image được pull.
-2. Tìm mọi application image kế thừa base image đó qua SBOM/provenance/lineage.
-3. Tạm dừng pull, build và promotion image bị ảnh hưởng theo quy trình incident.
-4. Đưa digest vào denylist hoặc policy block có kiểm soát.
-5. Bảo toàn registry audit, build log đã redact, provenance và image metadata.
-6. Xác định builder, mirror, credential hoặc signing identity có thể đã bị xâm nhập.
-7. Thu hồi/rotate credential liên quan nếu có dấu hiệu lộ.
-8. Chọn base image thay thế đã xác minh hoặc rebuild từ source tin cậy.
-9. Scan, tạo SBOM/provenance, ký và phát hành digest mới.
-10. Redeploy workload bị ảnh hưởng và xác minh digest runtime.
-11. Theo dõi hành vi bất thường của workload đã chạy image nghi compromise.
-12. Cập nhật allowlist, policy và thông báo tới mọi consumer.
+1. Identify repository, tag, digest, platform, and pull timestamps.
+2. Find all application images inheriting that base image via SBOM/provenance/lineage.
+3. Halt pulls, builds, and promotions of affected images per incident procedures.
+4. Place the digest on a denylist or controlled policy block.
+5. Preserve registry audits, redacted build logs, provenance, and image metadata.
+6. Identify builders, mirrors, credentials, or signing identities that may have been compromised.
+7. Revoke/rotate related credentials if there are signs of exposure.
+8. Select a verified replacement base image or rebuild from trusted source.
+9. Scan, generate SBOM/provenance, sign, and release a new digest.
+10. Redeploy affected workloads and verify runtime digests.
+11. Monitor anomalous behavior of workloads that ran the suspected image.
+12. Update allowlists, policies, and notify all consumers.
 
-Không chỉ xóa tag khỏi registry rồi coi sự cố đã kết thúc. Image có thể đã được cache ở node, mirror hoặc runtime; workload đang chạy vẫn tiếp tục sử dụng filesystem cũ cho đến khi được thay thế.
+Do not merely delete the tag from the registry and consider the incident closed. Images may remain cached on nodes, mirrors, or runtimes; running workloads continue using the old filesystem until replaced.
 
-## 21. Kiểm thử base image có kiểm soát
+## 21. Controlled base image testing
 
-Kiểm thử cần xác định repository, base image, digest, platform, builder, registry, application image và môi trường. Không kéo image độc hại thật hoặc chạy thử payload không an toàn trên máy/cluster production.
+Testing must define repositories, base images, digests, platforms, builders, registries, application images, and environments. Do not pull real malicious images or execute unsafe payloads on production machines/clusters.
 
-Quy trình tham khảo:
+Reference process:
 
-1. **Xác nhận scope:** liệt kê Dockerfile, stage, repository, platform và owner.
-2. **Inventory nguồn:** kiểm tra registry, namespace, publisher và support lifecycle.
-3. **Xác minh digest:** so sánh digest được khai báo với digest builder thực sự sử dụng.
-4. **Xác minh signature/provenance:** dùng test policy để kiểm tra signer, source và builder identity.
-5. **Kiểm tra manifest đa kiến trúc:** xác minh platform index và từng platform digest được phát hành.
-6. **Kiểm tra package inventory:** tạo SBOM và đối chiếu OS/runtime/native package.
-7. **Kiểm tra CVE:** xác minh scanner nhận diện package, version và advisory bằng image test có kết quả đã biết.
-8. **Kiểm tra support:** đối chiếu release/EOL và quy trình cập nhật.
-9. **Kiểm tra minimality:** xác minh shell, package manager, compiler và debug tool có cần trong runtime không.
-10. **Kiểm tra non-root:** chạy image trong môi trường thử nghiệm với user và filesystem policy dự kiến.
-11. **Kiểm tra CA/TLS:** xác minh trust store, certificate chain và hostname behavior.
-12. **Kiểm tra mirror:** so sánh digest và metadata trước/sau đồng bộ.
-13. **Kiểm tra update flow:** cập nhật digest thử nghiệm, chạy test và tạo SBOM/provenance mới.
-14. **Kiểm tra deployment policy:** xác minh runtime từ chối digest chưa ký, bị thu hồi hoặc ngoài allowlist.
-15. **Retest:** xác minh image được build, ký và triển khai đúng digest đã phê duyệt.
+1. **Confirm scope:** list Dockerfiles, stages, repositories, platforms, and owners.
+2. **Source inventory:** check registries, namespaces, publishers, and support lifecycles.
+3. **Verify digests:** compare declared digests against digests actually used by the builder.
+4. **Verify signatures/provenance:** use test policies to inspect signer, source, and builder identities.
+5. **Check multi-architecture manifests:** verify platform indexes and each published platform digest.
+6. **Check package inventory:** generate SBOMs and reconcile OS/runtime/native packages.
+7. **Check CVEs:** verify scanners detect packages, versions, and advisories using test images with known results.
+8. **Check support:** reconcile release/EOL dates and update workflows.
+9. **Check minimality:** verify whether shells, package managers, compilers, and debug tools are needed at runtime.
+10. **Check non-root:** run the image in a test environment with expected user and filesystem policies.
+11. **Check CA/TLS:** verify trust store, certificate chains, and hostname behavior.
+12. **Check mirrors:** compare digests and metadata before/after synchronization.
+13. **Check update flow:** update a test digest, run tests, and generate new SBOM/provenance.
+14. **Check deployment policy:** verify runtime rejects unsigned, revoked, or non-allowlisted digests.
+15. **Retest:** verify images are built, signed, and deployed using exact approved digests.
 
-Ưu tiên metadata, SBOM, test image và staging. Không cần thực thi image không rõ nguồn trên host đặc quyền để chứng minh nguồn không đáng tin; có thể chặn nó bằng policy và xác minh bằng manifest/signature. Nếu cần thử runtime behavior, dùng sandbox cô lập, không có secret và không có quyền truy cập mạng nhạy cảm.
+Prioritize metadata, SBOMs, test images, and staging. There is no need to execute unknown-source images on privileged hosts to prove a source is untrusted; block them by policy and verify via manifests/signatures. If runtime behavior testing is needed, use an isolated sandbox without secrets or sensitive network access.
 
-## 22. Ghi nhận phát hiện và ưu tiên xử lý
+## 22. Recording findings and prioritizing remediation
 
-Một finding base image nên ghi repository/tag/digest, platform, publisher, provenance, package/CVE, consumer workload, exposure, owner và bằng chứng. Không chỉ ghi tên tag vì tag có thể thay đổi.
+A base image finding should document repository/tag/digest, platform, publisher, provenance, packages/CVEs, consumer workloads, exposure, owner, and evidence. Do not record only tag names because tags can change.
 
-| Phát hiện | Tác động có thể có | Hướng xử lý |
+| Finding | Potential impact | Remediation guidance |
 |---|---|---|
-| Base image từ publisher không xác minh | Image giả mạo hoặc bị thay thế | Chỉ cho phép nguồn và signer được duyệt |
-| Dockerfile dùng tag mutable | Build không tái lập, khó truy vết | Pin digest và ghi metadata |
-| Image đã EOL | Không còn bản vá bảo mật | Migration sang release được hỗ trợ |
-| Runtime image chứa compiler/debug tool dư | Tăng attack surface sau compromise | Dùng runtime image tối giản/multi-stage |
-| OS package có CVE nghiêm trọng | Khai thác library hoặc tool nền | Rebuild từ digest đã vá và redeploy |
-| Chữ ký/provenance không được xác minh | Không biết ai tạo artifact | Verification gate trước build |
-| Mirror thay đổi nội dung dưới tag | Artifact substitution | So sánh digest, audit và immutable reference |
-| Chỉ scan amd64, deploy arm64 | Bỏ sót lỗ hổng platform-specific | Scan/test mọi platform được phát hành |
-| Golden image không có owner | Không cập nhật và không xử lý advisory | Gán owner, cadence và deprecation policy |
-| Base image chứa private key/secret | Lộ credential cho mọi consumer | Loại secret, rotate và rebuild |
-| Runtime chạy root do image mặc định | Tăng tác động khi ứng dụng bị khai thác | Non-root và runtime securityContext |
+| Base image from unverified publisher | Counterfeit or substituted image | Allow only approved sources and signers |
+| Dockerfile uses mutable tag | Unreproducible builds, hard to trace | Pin digests and record metadata |
+| Image is EOL | No further security patches | Migrate to a supported release |
+| Runtime image contains excess compilers/debug tools | Larger post-compromise attack surface | Use minimal runtime images/multi-stage builds |
+| OS package has critical CVE | Exploitation of foundational library or tool | Rebuild from patched digest and redeploy |
+| Signatures/provenance unverified | Unknown who produced artifact | Pre-build verification gate |
+| Mirror alters contents under tag | Artifact substitution | Compare digests, audit, and use immutable references |
+| Only amd64 scanned, arm64 deployed | Platform-specific vulnerabilities missed | Scan/test all published platforms |
+| Golden image lacks owner | Updates and advisories unhandled | Assign owner, cadence, and deprecation policy |
+| Base image contains private keys/secrets | Credential exposure across all consumers | Remove secrets, rotate, and rebuild |
+| Runtime runs as root by image default | Amplified impact when app is exploited | Non-root and runtime `securityContext` |
 
-Ưu tiên theo mức độ phơi lộ, package có thể được thực thi, quyền của container, số workload kế thừa image và khả năng khai thác thực tế. Một CVE trong thư viện TLS được nạp bởi mọi service public có thể cần ưu tiên cao hơn package chỉ tồn tại trong build stage đã bị loại khỏi runtime, nhưng vẫn phải xem xét rủi ro của build pipeline.
+Prioritize by exposure, whether packages are executable, container privileges, number of inheriting workloads, and real-world exploitability. A CVE in a TLS library loaded by all public services may take higher priority than a package existing only in a build stage stripped from runtime, though build-pipeline risk must still be evaluated.
 
-## 23. Ví dụ: chuẩn hóa base image cho nền tảng SaaS
+## 23. Example: standardizing base images for a SaaS platform
 
-Một tổ chức có nhiều service Node.js và Go chạy trên Kubernetes. Trước đây mỗi team tự chọn image, một số dùng tag `latest`, một số dùng image đầy đủ có compiler và shell. Khi có advisory mới, nhóm platform không biết service nào kế thừa package bị ảnh hưởng.
+An organization operates many Node.js and Go services on Kubernetes. Previously each team chose images independently; some used `latest`, and others used full images containing compilers and shells. When a new advisory arrived, the platform team could not tell which services inherited the affected package.
 
-Tổ chức thiết lập quy trình:
+The organization establishes a workflow:
 
-- Tạo catalog base image được phê duyệt theo runtime và platform.
-- Mỗi image có owner, support lifecycle, digest, signature, provenance và SBOM.
-- Dùng registry mirror nội bộ nhưng giữ nguyên digest và metadata nguồn.
-- Dockerfile pin digest; bot mở PR khi có release hoặc security update.
-- Build stage dùng image có toolchain riêng; runtime stage dùng slim/distroless phù hợp.
-- Runtime image chạy non-root và không chứa secret hoặc debug tool dư.
-- CI xác minh publisher/signature trước khi build và scan image cuối.
-- SBOM/provenance liên kết application image với base digest.
-- Policy gate chặn image EOL, digest ngoài allowlist hoặc chữ ký không hợp lệ.
-- Runtime inventory liên kết digest đang chạy với catalog để tìm workload bị ảnh hưởng khi có CVE.
+- Create an approved base image catalog by runtime and platform.
+- Each image has an owner, support lifecycle, digest, signature, provenance, and SBOM.
+- Use an internal registry mirror while preserving upstream digests and metadata.
+- Dockerfiles pin digests; a bot opens PRs for releases or security updates.
+- Build stages use dedicated toolchain images; runtime stages use appropriate slim/distroless images.
+- Runtime images run non-root and contain no secrets or excess debug tools.
+- CI verifies publisher/signature before building and scans the final image.
+- SBOM/provenance links application images to base digests.
+- Policy gates block EOL images, digests outside the allowlist, or invalid signatures.
+- Runtime inventory links running digests to the catalog to locate affected workloads when CVEs appear.
 
-Trong một đợt review, nhóm phát hiện tag của base image đã trỏ đến digest mới ở mirror nhưng một pipeline vẫn build từ cache cũ. Họ so sánh digest upstream, mirror và build record, sau đó làm mới mirror có kiểm soát, rebuild image và xác minh SBOM. Họ cũng bổ sung cảnh báo khi build dùng digest không còn nằm trong catalog được phê duyệt.
+During a review, the team discovers a base image tag pointed to a new digest on the mirror while a pipeline still built from a stale cache. They compare upstream, mirror, and build-record digests, then refresh the mirror in a controlled manner, rebuild images, and verify SBOMs. They also add an alert whenever a build uses a digest no longer in the approved catalog.
 
-## 24. Theo dõi thay đổi base image
+## 24. Monitoring base image changes
 
-Base image thay đổi khi publisher phát hành digest mới, OS package được vá, runtime nâng version, support lifecycle thay đổi hoặc registry/namespace được di chuyển.
+Base images change when publishers release new digests, OS packages are patched, runtimes upgrade versions, support lifecycles change, or registries/namespaces migrate.
 
-Nên theo dõi:
+Monitor:
 
-- Digest/tag mới và thay đổi manifest list.
-- Publisher, repository, namespace hoặc registry endpoint thay đổi.
-- Signature, signer identity, provenance hoặc trust root thay đổi.
-- OS release, runtime version và package inventory thay đổi.
-- CVE/advisory mới và package được vá.
-- Support/EOL date và deprecation notice.
-- CA bundle, TLS library và native library thay đổi.
-- Platform/architecture variant mới hoặc bị ngừng hỗ trợ.
-- Registry mirror, replication và access policy thay đổi.
-- Consumer Dockerfile pin digest cũ hoặc dùng image ngoài catalog.
-- Runtime workload còn chạy digest bị thu hồi hoặc không còn được hỗ trợ.
+- New digests/tags and manifest list changes.
+- Publisher, repository, namespace, or registry endpoint changes.
+- Signature, signer identity, provenance, or trust root changes.
+- OS release, runtime version, and package inventory changes.
+- New CVEs/advisories and patched packages.
+- Support/EOL dates and deprecation notices.
+- CA bundle, TLS library, and native library changes.
+- New or discontinued platform/architecture variants.
+- Registry mirror, replication, and access policy changes.
+- Consumer Dockerfiles pinning stale digests or using non-catalog images.
+- Runtime workloads still running revoked or unsupported digests.
 
-Đưa base image catalog và allowlist vào version control. Có thể dùng policy-as-code để chặn `latest`, registry không được phép, digest chưa xác minh, image EOL hoặc thiếu provenance. Bot update cần mở PR có diff package và advisory để owner review.
+Place the base image catalog and allowlist under version control. Use policy-as-code to block `latest`, disallowed registries, unverified digests, EOL images, or missing provenance. Update bots must open PRs with package diffs and advisories for owner review.
 
-Chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ workload dùng base image có owner và support status.
-- Tỷ lệ build pin digest và xác minh signature/provenance.
-- Số digest ngoài catalog được phê duyệt.
-- Số image EOL đang được sử dụng.
-- Số CVE critical/high theo consumer và thời gian tồn tại.
-- Thời gian từ advisory đến rebuild và redeploy.
-- Tỷ lệ platform image được scan đầy đủ.
-- Tỷ lệ runtime image chạy non-root và không có package dư.
-- Số mirror digest mismatch hoặc registry policy violation.
-- Số workload còn chạy digest đã bị thu hồi.
+- Percentage of workloads using base images with owners and support status.
+- Percentage of builds pinning digests and verifying signatures/provenance.
+- Count of digests outside the approved catalog.
+- Count of EOL images in active use.
+- Count of critical/high CVEs by consumer and age.
+- Time from advisory to rebuild and redeploy.
+- Percentage of platform images fully scanned.
+- Percentage of runtime images running non-root without excess packages.
+- Count of mirror digest mismatches or registry policy violations.
+- Count of workloads still running revoked digests.
 
-## 25. Những hiểu lầm thường gặp
+## 25. Common misconceptions
 
-- **“Image phổ biến chắc chắn đáng tin.”** Tên phổ biến không chứng minh publisher, digest hay provenance.
-- **“Private registry đồng nghĩa image an toàn.”** Registry riêng có thể lưu image không được xác minh hoặc đã lỗi thời.
-- **“Pin digest là đủ.”** Digest bảo đảm tham chiếu nội dung cố định, không bảo đảm nội dung không có lỗ hổng.
-- **“Tag version không thay đổi.”** Registry có thể cho phép tag trỏ đến digest khác.
-- **“Image nhỏ không có lỗ hổng.”** Minimal image vẫn chứa runtime và thư viện cần được vá.
-- **“Distroless không thể bị khai thác.”** Ứng dụng và runtime vẫn có thể có lỗi; không có shell chỉ giảm một phần công cụ.
-- **“CVE trong package không dùng đến có thể bỏ qua.”** Cần xác minh package có reachable/nạp ở runtime và đánh giá khả năng khai thác.
-- **“Build stage không cần bảo vệ.”** Build stage có source, dependency, credential và network access.
-- **“Golden image dùng chung không cần owner.”** Image nền dùng chung có blast radius lớn và cần lifecycle riêng.
-- **“Scan pass nghĩa image đáng tin.”** Scanner không chứng minh publisher, provenance hoặc tính toàn vẹn.
-- **“Mirror có thể thay tag mà không cần kiểm tra.”** Nội dung phải được đối chiếu digest và metadata nguồn.
-- **“Cập nhật Dockerfile là đã vá workload.”** Cần rebuild, phát hành và redeploy digest mới.
-- **“Non-root trong image ngăn mọi privilege escalation.”** Runtime securityContext và host/container configuration vẫn quan trọng.
-- **“Một digest bao phủ mọi kiến trúc.”** Manifest index có thể tham chiếu platform image khác nhau.
+- **"Popular images are definitely trustworthy."** Popular names do not prove publisher, digest, or provenance.
+- **"A private registry means images are safe."** Private registries can hold unverified or outdated images.
+- **"Pinning a digest is enough."** Digests guarantee fixed content references, not vulnerability-free contents.
+- **"Version tags do not change."** Registries may allow tags to point to different digests.
+- **"Small images have no vulnerabilities."** Minimal images still contain runtimes and libraries requiring patches.
+- **"Distroless cannot be exploited."** Applications and runtimes can still have flaws; lacking a shell only removes part of an attacker's toolkit.
+- **"CVEs in unused packages can be ignored."** Verify whether packages are reachable/loaded at runtime and assess exploitability.
+- **"Build stages need no protection."** Build stages hold source code, dependencies, credentials, and network access.
+- **"Shared golden images need no owner."** Shared foundational images carry a large blast radius and require dedicated lifecycles.
+- **"Passing a scan means an image is trustworthy."** Scanners do not prove publisher, provenance, or integrity.
+- **"Mirrors can change tags without verification."** Contents must be reconciled against source digests and metadata.
+- **"Updating the Dockerfile patches workloads."** New digests must be rebuilt, released, and redeployed.
+- **"Non-root in the image prevents all privilege escalation."** Runtime `securityContext` and host/container configurations remain vital.
+- **"One digest covers every architecture."** A manifest index can reference distinct platform images.
 
-## 26. Checklist base image review
+## 26. Base image review checklist
 
-- [ ] Base image được inventory ở mọi build stage và runtime stage chưa?
-- [ ] Publisher, namespace, registry và source có được xác minh không?
-- [ ] Image có owner, release cadence, security policy và support lifecycle không?
-- [ ] Dockerfile có pin digest cho build cần tái lập không?
-- [ ] Digest được đối chiếu với nội dung registry/mirror thực tế không?
-- [ ] Signature, signer identity và provenance được xác minh trước khi sử dụng không?
-- [ ] Multi-platform manifest và từng platform digest được inventory/scan chưa?
-- [ ] OS release, runtime, CA bundle, TLS library và native package có được theo dõi không?
-- [ ] Image có package, shell, compiler, package manager hoặc debug tool dư không?
-- [ ] Có dùng slim/distroless/scratch phù hợp mà vẫn bảo đảm vận hành và patch không?
-- [ ] Final runtime image có chạy non-root và hỗ trợ quyền filesystem tối thiểu không?
-- [ ] Không có secret, private key hoặc cấu hình môi trường cụ thể trong base image chứ?
-- [ ] Package source, mirror và replication có authentication, TLS, audit và digest verification không?
-- [ ] SBOM gắn với digest và bao gồm OS/runtime/native dependency chưa?
-- [ ] Vulnerability scan được chạy trên base image và application image cuối chưa?
-- [ ] CVE được ưu tiên theo exploitability, reachability, exposure và consumer count không?
-- [ ] Có lịch rebuild, security patch SLA và quy trình EOL/migration không?
-- [ ] Custom/golden image có owner, build provenance, signature và deprecation policy không?
-- [ ] Deployment xác minh digest/signature và chặn image bị thu hồi hoặc ngoài allowlist không?
-- [ ] Runtime inventory có thể tìm workload đang dùng digest cũ hoặc bị ảnh hưởng không?
-- [ ] Kiểm thử được thực hiện bằng test image/staging và trong phạm vi được phê duyệt chưa?
+- [ ] Are base images inventoried across all build stages and runtime stages?
+- [ ] Are publishers, namespaces, registries, and sources verified?
+- [ ] Do images have owners, release cadences, security policies, and support lifecycles?
+- [ ] Do Dockerfiles pin digests for builds requiring reproducibility?
+- [ ] Are digests reconciled against actual registry/mirror contents?
+- [ ] Are signatures, signer identities, and provenance verified before use?
+- [ ] Are multi-platform manifests and individual platform digests inventoried/scanned?
+- [ ] Are OS releases, runtimes, CA bundles, TLS libraries, and native packages tracked?
+- [ ] Do images contain excess packages, shells, compilers, package managers, or debug tools?
+- [ ] Are slim/distroless/scratch images used appropriately while maintaining operations and patching?
+- [ ] Do final runtime images run non-root and support minimal filesystem permissions?
+- [ ] Are base images free of secrets, private keys, or environment-specific configs?
+- [ ] Do package sources, mirrors, and replication enforce authentication, TLS, audits, and digest verification?
+- [ ] Are SBOMs bound to digests and inclusive of OS/runtime/native dependencies?
+- [ ] Are vulnerability scans run on base images and final application images?
+- [ ] Are CVEs prioritized by exploitability, reachability, exposure, and consumer count?
+- [ ] Are rebuild schedules, security patch SLAs, and EOL/migration processes in place?
+- [ ] Do custom/golden images have owners, build provenance, signatures, and deprecation policies?
+- [ ] Do deployments verify digests/signatures and block revoked or non-allowlisted images?
+- [ ] Can the runtime inventory locate workloads still running stale or affected digests?
+- [ ] Is testing conducted using test images/staging and within approved scope?
 
-## Kết luận
+## Conclusion
 
-Base image là nền tảng phần mềm được kế thừa bởi mọi image downstream và workload sử dụng nó. Quản lý an toàn cần xác minh publisher, registry, digest, chữ ký và provenance; hiểu rõ package/runtime bên trong; chọn image tối giản nhưng còn được hỗ trợ; cập nhật và rebuild theo advisory; đồng thời gắn SBOM, scan, policy và runtime inventory với digest cụ thể. Khi tổ chức quản lý base image như một artifact có owner và vòng đời rõ ràng, rủi ro từ image giả mạo, package lỗi thời, dependency dư thừa và thay đổi nguồn cung ứng có thể được phát hiện và xử lý trước khi lan rộng đến production.
+A base image is the software foundation inherited by every downstream image and workload using it. Safe management requires verifying publishers, registries, digests, signatures, and provenance; understanding internal packages/runtimes; choosing minimal yet supported images; updating and rebuilding per advisories; and binding SBOMs, scans, policies, and runtime inventories to specific digests. When an organization manages base images as artifacts with clear owners and lifecycles, risks from counterfeit images, outdated packages, excess dependencies, and supply-source changes can be detected and addressed before spreading to production.

@@ -1,85 +1,85 @@
-# Host, interface, subnet và route
+# Host, interface, subnet, and route
 
-Trong một mạng, máy tính không gửi gói tin trực tiếp đến mọi địa chỉ IP mà nó biết. Máy phải xác định địa chỉ nào thuộc mạng kết nối trực tiếp, địa chỉ nào cần đi qua bộ định tuyến, và gửi khung dữ liệu ra giao diện nào. Bốn khái niệm **host**, **interface**, **subnet** và **route** mô tả các quyết định đó.
+In a network, a computer does not send packets directly to every IP address it knows. The machine must determine which addresses belong to a directly connected network, which ones need to go through a router, and which interface to send the data frame out of. The four concepts **host**, **interface**, **subnet**, and **route** describe those decisions.
 
-Đây là nền tảng của **SECURITY_NETWORK_SECURITY**: muốn phân đoạn hệ thống, triển khai firewall/VPN/IDS/IPS, xác thực kết nối, bảo vệ DNS, Wi-Fi hay mạng đám mây, trước hết phải biết một luồng lưu lượng đi từ host nào, qua các interface và subnet nào, theo route nào. Khi phân tích gói tin hoặc mô hình hóa mối đe dọa, bốn khái niệm này cũng giúp xác định ranh giới tin cậy và vị trí đặt điểm kiểm soát.
+This is the foundation of **SECURITY_NETWORK_SECURITY**: to segment a system, deploy a firewall/VPN/IDS/IPS, authenticate connections, or protect DNS, Wi-Fi, or cloud networks, you must first know which host a traffic flow originates from, which interfaces and subnets it traverses, and which route it follows. When analyzing packets or threat modeling, these four concepts also help identify trust boundaries and where to place control points.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt host, interface, địa chỉ IP, subnet, gateway và route.
-- Đọc ký hiệu CIDR, nhận biết hai địa chỉ có cùng subnet hay không.
-- Giải thích đường đi của gói tin trong cùng subnet và giữa các subnet.
-- Đọc bảng định tuyến cơ bản, hiểu quy tắc chọn prefix cụ thể nhất và default route.
-- Dùng kiến thức định tuyến để thiết kế phân đoạn mạng và khoanh vùng lỗi kết nối.
+- Distinguish between host, interface, IP address, subnet, gateway, and route.
+- Read CIDR notation and recognize whether two addresses are in the same subnet.
+- Explain the path of a packet within the same subnet and across subnets.
+- Read a basic routing table and understand longest-prefix match and the default route.
+- Use routing knowledge to design network segmentation and isolate connectivity faults.
 
-## 1. Bốn khái niệm và mối quan hệ
+## 1. The four concepts and their relationships
 
-| Khái niệm | Ý nghĩa | Ví dụ | Góc nhìn bảo mật |
+| Concept | Meaning | Example | Security perspective |
 | --- | --- | --- | --- |
-| **Host** | Thiết bị hoặc hệ thống tham gia truyền thông trên mạng; có thể có nhiều giao diện | Laptop, máy chủ, VM, container | Nguồn/đích của luồng, danh tính và mức độ tin cậy |
-| **Interface** | Điểm kết nối mạng của host hoặc router, vật lý hay ảo | Ethernet eth0, Wi-Fi wlan0, loopback lo, interface VLAN, tunnel VPN | Điểm vào/ra lưu lượng và nơi gắn cấu hình, quy tắc lọc |
-| **Subnet** | Phạm vi địa chỉ IP được xác định bởi network prefix và độ dài prefix | 10.10.10.0/24 | Đơn vị lập kế hoạch địa chỉ và phân đoạn ở lớp IP |
-| **Route** | Quy tắc chỉ đường tới một prefix đích qua interface, có thể qua next hop | default via 10.10.10.1 dev eth0 | Xác định luồng sẽ đi qua thiết bị kiểm soát nào |
+| **Host** | Device or system participating in network communication; may have multiple interfaces | Laptop, server, VM, container | Source/destination of a flow, identity, and trust level |
+| **Interface** | Network connection point of a host or router, physical or virtual | Ethernet eth0, Wi-Fi wlan0, loopback lo, VLAN interface, VPN tunnel | Traffic entry/exit point and where configurations and filtering rules are attached |
+| **Subnet** | IP address range defined by a network prefix and prefix length | 10.10.10.0/24 | Unit of address planning and segmentation at the IP layer |
+| **Route** | Rule pointing the path to a destination prefix via an interface, optionally via a next hop | default via 10.10.10.1 dev eth0 | Determines which control devices a flow will pass through |
 
-Một host có thể có nhiều interface; một interface có thể mang nhiều địa chỉ IP. Địa chỉ của interface thường nằm trong một subnet đã được cấu hình. Host dựa vào bảng định tuyến để quyết định interface ra và, khi cần, **next hop** (router kế tiếp). Router bản thân cũng là một host theo nghĩa có giao diện và địa chỉ, nhưng thực hiện thêm chức năng chuyển tiếp lưu lượng giữa các mạng.
+A host can have multiple interfaces; an interface can carry multiple IP addresses. An interface's address usually lies within a configured subnet. A host relies on its routing table to decide the outgoing interface and, when needed, the **next hop** (the next router). A router itself is also a host in the sense that it has interfaces and addresses, while additionally performing the function of forwarding traffic between networks.
 
-**Phân biệt quan trọng:** subnet là khái niệm lớp 3 (IP); VLAN là cơ chế phân tách ở lớp 2 (Ethernet). Trong thiết kế thông thường, mỗi VLAN gắn với một subnet riêng, nhưng chúng không đồng nghĩa và không tự động tạo ra nhau.
+**Important distinction:** a subnet is a Layer 3 (IP) concept; a VLAN is a separation mechanism at Layer 2 (Ethernet). In typical designs, each VLAN is paired with a dedicated subnet, but they are not synonymous and do not automatically create each other.
 
-## 2. Host và interface: địa chỉ được gắn ở đâu?
+## 2. Host and interface: where is an address attached?
 
-Giả sử một laptop dùng card Ethernet với cấu hình:
+Suppose a laptop uses an Ethernet card with the following configuration:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative value |
 | --- | --- |
-| Host | Laptop của nhân viên |
+| Host | Employee's laptop |
 | Interface | eth0 |
 | IPv4/prefix | 10.10.10.25/24 |
 | Default gateway | 10.10.10.1 |
-| MAC của eth0 | 02:00:00:00:10:25 |
+| MAC of eth0 | 02:00:00:00:10:25 |
 
-**Host** là toàn bộ laptop, còn **eth0** là một đường nối mạng cụ thể của laptop. **10.10.10.25** là địa chỉ IPv4 gắn với interface đó; **/24** là độ dài network prefix. Địa chỉ MAC thuộc lớp liên kết dữ liệu và được dùng để chuyển khung trong một miền lớp 2, khác vai trò của địa chỉ IP.
+**Host** is the entire laptop, whereas **eth0** is a specific network connection of the laptop. **10.10.10.25** is the IPv4 address bound to that interface; **/24** is the network prefix length. A MAC address belongs to the data link layer and is used to forward frames within a Layer 2 domain, which differs from the role of an IP address.
 
-Một máy chủ có thể đồng thời có eth0 nối mạng nội bộ, eth1 nối mạng quản trị, lo dùng giao tiếp nội bộ và tun0 phục vụ VPN. Đường đi đến một đích có thể thay đổi tùy bảng route, chính sách định tuyến và trạng thái các interface. Vì vậy, chỉ biết tên máy chưa đủ để kết luận lưu lượng xuất phát từ địa chỉ nào hoặc đi qua mạng nào.
+A server may simultaneously have eth0 connected to the internal network, eth1 connected to the management network, lo for internal loopback communication, and tun0 for VPN. The path to a destination can change depending on the routing table, routing policies, and interface states. Therefore, knowing only the hostname is not enough to conclude which address traffic originates from or which network it traverses.
 
-Hai lưu ý thực tế:
+Two practical notes:
 
-- Interface **UP** không đảm bảo truy cập được đích: địa chỉ, VLAN, ARP/Neighbor Discovery, route, firewall và dịch vụ đích đều có thể gây lỗi.
-- Một interface có thể mang nhiều địa chỉ IP; một hệ thống nhiều interface có thể có nhiều đường ra. Khi viết chính sách bảo mật, cần xem cả địa chỉ nguồn và đường đi thực tế.
+- An **UP** interface does not guarantee the destination is reachable: addressing, VLAN, ARP/Neighbor Discovery, routes, firewalls, and the destination service can all cause failures.
+- An interface can carry multiple IP addresses; a multi-interface system can have multiple egress paths. When writing security policies, you need to inspect both the source address and the actual path.
 
-## 3. Subnet và CIDR: đâu là mạng kết nối trực tiếp?
+## 3. Subnet and CIDR: what is a directly connected network?
 
-**CIDR** viết địa chỉ theo dạng **địa-chỉ/độ-dài-prefix**. Với IPv4, prefix dài từ /0 đến /32; số bit đầu tiên xác định phần mạng. Chẳng hạn:
+**CIDR** writes an address in the form **address/prefix-length**. For IPv4, the prefix length ranges from /0 to /32; the leading bits determine the network portion. For example:
 
-- **10.10.10.25/24** thuộc subnet **10.10.10.0/24**; subnet mask tương ứng là **255.255.255.0**.
-- Subnet /24 có **256** địa chỉ IPv4. Trong mô hình subnet Ethernet thông thường, địa chỉ mạng 10.10.10.0 và địa chỉ broadcast 10.10.10.255 không gán cho host; còn **254** địa chỉ unicast khả dụng.
-- **10.10.11.20/24** thuộc **10.10.11.0/24**, nên không cùng subnet với 10.10.10.25/24.
+- **10.10.10.25/24** belongs to subnet **10.10.10.0/24**; the corresponding subnet mask is **255.255.255.0**.
+- A /24 subnet has **256** IPv4 addresses. In the standard Ethernet subnet model, the network address 10.10.10.0 and the broadcast address 10.10.10.255 are not assigned to hosts; **254** usable unicast addresses remain.
+- **10.10.11.20/24** belongs to **10.10.11.0/24**, so it is not in the same subnet as 10.10.10.25/24.
 
-Không thể kiểm tra hai địa chỉ có cùng mạng chỉ bằng cách đếm các nhóm số giống nhau. Phải áp dụng prefix:
+You cannot check whether two addresses are on the same network merely by counting matching octets. You must apply the prefix:
 
-| Địa chỉ/prefix | Network | Ghi chú |
+| Address/prefix | Network | Notes |
 | --- | --- | --- |
-| 192.0.2.10/25 | 192.0.2.0/25 | Dải .0 đến .127 |
-| 192.0.2.100/25 | 192.0.2.0/25 | Cùng subnet với .10/25 |
-| 192.0.2.130/25 | 192.0.2.128/25 | Khác subnet dù cùng ba octet đầu |
+| 192.0.2.10/25 | 192.0.2.0/25 | Range .0 to .127 |
+| 192.0.2.100/25 | 192.0.2.0/25 | Same subnet as .10/25 |
+| 192.0.2.130/25 | 192.0.2.128/25 | Different subnet despite sharing the first three octets |
 
-Các địa chỉ **192.0.2.0/24** và **2001:db8::/32** trong ví dụ kỹ thuật được dành cho tài liệu; không phải địa chỉ để dùng trực tiếp trên Internet.
+The addresses **192.0.2.0/24** and **2001:db8::/32** in technical examples are reserved for documentation; they are not addresses for direct use on the Internet.
 
-Mặc dù /24 phổ biến, không phải subnet nào cũng có 254 host: **/30** thường xuất hiện trong ví dụ đường nối router, **/31** được dùng cho một số liên kết point-to-point, còn **/32** biểu diễn một địa chỉ IPv4 đơn lẻ. Quy tắc trừ hai địa chỉ không áp dụng máy móc cho mọi loại prefix.
+Although /24 is common, not every subnet has 254 hosts: **/30** often appears in router-link examples, **/31** is used for some point-to-point links, and **/32** represents a single IPv4 address. The rule of subtracting two addresses does not apply mechanically to every prefix length.
 
-### Cùng subnet chưa chắc đã giao tiếp được
+### Being in the same subnet does not guarantee communication
 
-Thông thường, các host trong cùng subnet Ethernet có thể trao đổi trực tiếp qua switch sau khi phân giải địa chỉ lớp 2. Tuy nhiên, **VLAN khác nhau, private VLAN, client isolation, port ACL hoặc host firewall** vẫn có thể ngăn giao tiếp. Ngược lại, cấu hình subnet chồng lấn, proxy ARP hoặc mạng ảo có thể làm đường đi khác với trực giác. Hãy xem cấu hình và route thực tế thay vì suy ra kết nối chỉ từ địa chỉ IP.
+Normally, hosts in the same Ethernet subnet can communicate directly through a switch after Layer 2 address resolution. However, **different VLANs, private VLANs, client isolation, port ACLs, or host firewalls** can still prevent communication. Conversely, overlapping subnet configurations, proxy ARP, or virtual networks can make the path differ from intuition. Check the actual configuration and routes instead of inferring connectivity solely from IP addresses.
 
-## 4. Route: host chọn đường đi như thế nào?
+## 4. Route: how does a host choose a path?
 
-Một route thường có các thông tin:
+A route typically includes the following information:
 
-- **Destination prefix:** tập địa chỉ IP mà route áp dụng, ví dụ 10.20.20.0/24.
-- **Next hop/gateway:** địa chỉ router kế tiếp nếu đích không trực tiếp trên liên kết.
-- **Outgoing interface:** giao diện sẽ gửi gói tin ra.
-- **Metric/ưu tiên và nguồn học route:** giúp chọn đường khi có các route phù hợp theo quy tắc của hệ điều hành; route có thể là connected, static hoặc học từ giao thức định tuyến.
+- **Destination prefix:** the set of IP addresses to which the route applies, e.g., 10.20.20.0/24.
+- **Next hop/gateway:** the address of the next router if the destination is not directly on-link.
+- **Outgoing interface:** the interface out of which the packet will be sent.
+- **Metric/preference and route source:** helps select a path when multiple matching routes exist according to OS rules; a route may be connected, static, or learned from a routing protocol.
 
-Một host có IP 10.10.10.25/24 và gateway 10.10.10.1 thường có bảng IPv4 tương tự:
+A host with IP 10.10.10.25/24 and gateway 10.10.10.1 typically has an IPv4 table similar to:
 
 ~~~text
 Destination        Next hop       Interface
@@ -87,9 +87,9 @@ Destination        Next hop       Interface
 0.0.0.0/0          10.10.10.1     eth0
 ~~~
 
-**On-link/connected route** cho biết subnet đã nối trực tiếp qua eth0; khi cần gửi tới 10.10.10.50, host phân giải MAC của chính 10.10.10.50. **Default route (0.0.0.0/0)** áp dụng khi không có route cụ thể hơn; với 10.20.20.20, host gửi khung lớp 2 đến MAC của gateway **10.10.10.1**, trong khi **địa chỉ IP đích của gói vẫn là 10.20.20.20**.
+The **on-link/connected route** indicates that the subnet is directly attached via eth0; when sending to 10.10.10.50, the host resolves the MAC of 10.10.10.50 itself. The **default route (0.0.0.0/0)** applies when no more specific route exists; for 10.20.20.20, the host sends the Layer 2 frame to the MAC of gateway **10.10.10.1**, while **the packet's destination IP address remains 10.20.20.20**.
 
-Trong một bảng route thông thường, **longest-prefix match** ưu tiên prefix khớp đích dài nhất. Xét bảng minh họa có hai router khác nhau trên cùng LAN:
+In a standard routing table, **longest-prefix match** prefers the longest prefix matching the destination. Consider an illustrative table with two different routers on the same LAN:
 
 ~~~text
 10.10.10.0/24    dev eth0
@@ -98,113 +98,113 @@ Trong một bảng route thông thường, **longest-prefix match** ưu tiên pr
 default          via 10.10.10.1   dev eth0
 ~~~
 
-- Đích **10.20.20.20** khớp /24, /16 và default, nên chọn **10.20.20.0/24 qua .1**.
-- Đích **10.20.30.20** khớp /16 và default, nên chọn **10.20.0.0/16 qua .254**.
-- Đích **8.8.8.8** chỉ khớp default trong bảng này, nên đi qua **.1**.
+- Destination **10.20.20.20** matches /24, /16, and default, so it selects **10.20.20.0/24 via .1**.
+- Destination **10.20.30.20** matches /16 and default, so it selects **10.20.0.0/16 via .254**.
+- Destination **8.8.8.8** matches only default in this table, so it goes via **.1**.
 
-Ví dụ trên giả định hai next hop **10.10.10.1** và **10.10.10.254** đều có thể truy cập trên subnet local. Trong hệ thống có **policy routing**, quy tắc chọn bảng route theo nguồn, interface, đánh dấu gói tin hoặc tiêu chí khác có thể tác động trước bước so prefix. Route không đồng nghĩa với quyền truy cập: firewall và các chính sách khác có thể tiếp tục chặn gói tin dù có đường đi hợp lệ.
+The example above assumes both next hops **10.10.10.1** and **10.10.10.254** are reachable on the local subnet. On systems with **policy routing**, rules that select routing tables by source, interface, packet mark, or other criteria can take effect before the prefix-matching step. A route does not imply access permission: firewalls and other policies can still block the packet even when a valid path exists.
 
-### Các bước gửi một gói tin IPv4
+### Steps to send an IPv4 packet
 
-1. Ứng dụng xác định **IP đích**; nếu người dùng nhập tên miền, quá trình phân giải DNS thường diễn ra trước.
-2. Host tra bảng route và chọn **interface ra**, **địa chỉ nguồn phù hợp** và **next hop**, nếu cần.
-3. Trên Ethernet, host sử dụng **ARP** để tìm MAC của IP next hop: MAC của đích nếu on-link, hoặc MAC của gateway nếu đi ra mạng khác.
-4. Switch chuyển tiếp khung Ethernet tới cổng thích hợp. Router kiểm tra gói IP, chọn chặng tiếp theo, giảm **TTL** và đóng gói lại trong khung lớp 2 phù hợp với mạng kế tiếp.
-5. Các thiết bị firewall, VPN gateway, IDS/IPS hoặc chính sách trên host có thể cho phép, chặn, ghi log hoặc xử lý luồng tại những điểm tương ứng. Đích trả lời theo **bảng route của chính nó**; kết nối hai chiều đòi hỏi đường về và chính sách cho chiều trả lời.
+1. The application determines the **destination IP**; if the user enters a domain name, DNS resolution usually happens first.
+2. The host looks up its routing table and selects the **outgoing interface**, an **appropriate source address**, and the **next hop**, if needed.
+3. On Ethernet, the host uses **ARP** to find the MAC of the next-hop IP: the destination's MAC if on-link, or the gateway's MAC if going to another network.
+4. The switch forwards the Ethernet frame to the appropriate port. The router inspects the IP packet, selects the next hop, decrements **TTL**, and re-encapsulates it in a Layer 2 frame suitable for the next network.
+5. Firewalls, VPN gateways, IDS/IPS, or host-level policies may allow, block, log, or process the flow at the corresponding points. The destination replies according to **its own routing table**; two-way connectivity requires a return path and policy permitting the return direction.
 
-ARP chỉ phân giải IP sang MAC trong phạm vi liên kết IPv4; nó không tìm trực tiếp MAC của server ở subnet xa. Trong IPv6, **Neighbor Discovery (ND)** qua ICMPv6 đảm nhiệm vai trò tương tự và còn tham gia tìm router.
+ARP only resolves IP to MAC within the scope of an IPv4 link; it does not directly find the MAC of a server in a remote subnet. In IPv6, **Neighbor Discovery (ND)** over ICMPv6 performs a similar role and also participates in router discovery.
 
-## 5. Mô hình thực tế: phân đoạn Users, App và Database
+## 5. Practical model: Users, App, and Database segmentation
 
-Giả sử doanh nghiệp tổ chức ba subnet, mỗi subnet đi với một VLAN, và mọi lưu lượng liên subnet phải qua firewall kiêm router:
+Suppose an enterprise organizes three subnets, each paired with a VLAN, and all inter-subnet traffic must pass through a firewall acting as a router:
 
 ~~~mermaid
 flowchart LR
-    U["Host người dùng<br/>10.10.10.25/24"] --> V10["VLAN Users<br/>10.10.10.0/24"]
-    V10 --> FW["Firewall / Router L3"]
+    U["User host<br/>10.10.10.25/24"] --> V10["VLAN Users<br/>10.10.10.0/24"]
+    V10 --> FW["Firewall / L3 Router"]
     FW --> V20["VLAN App<br/>10.20.20.0/24"]
     V20 --> A["App server<br/>10.20.20.20"]
     FW --> V30["VLAN DB<br/>10.30.30.0/24"]
     V30 --> DB["Database<br/>10.30.30.30"]
 ~~~
 
-| Vùng | Subnet | Gateway trên firewall | Tài nguyên |
+| Zone | Subnet | Gateway on firewall | Resource |
 | --- | --- | --- | --- |
 | Users | 10.10.10.0/24 | 10.10.10.1 | Laptop 10.10.10.25 |
 | App | 10.20.20.0/24 | 10.20.20.1 | Web/API 10.20.20.20 |
 | DB | 10.30.30.0/24 | 10.30.30.1 | Database 10.30.30.30 |
 
-Các gateway ở bảng trên là địa chỉ interface lớp 3 của firewall trong từng subnet. Mỗi server cần route phù hợp để gửi phản hồi về subnet nguồn; thường là default route qua gateway của subnet mình.
+The gateways in the table above are the Layer 3 interface addresses of the firewall in each subnet. Every server needs an appropriate route to send responses back to the source subnet; typically this is a default route via its own subnet's gateway.
 
-### Theo dõi một yêu cầu HTTPS
+### Tracing an HTTPS request
 
-1. Laptop **10.10.10.25** muốn kết nối **10.20.20.20:443**. IP đích nằm ngoài **10.10.10.0/24**, nên laptop chọn default route qua **10.10.10.1**.
-2. Laptop gửi khung Ethernet đến MAC của interface Users trên firewall. Địa chỉ IP nguồn/đích vẫn là **10.10.10.25 → 10.20.20.20** nếu chưa có NAT.
-3. Firewall kiểm tra policy **Users → App**, xác định route đến **10.20.20.0/24** qua interface App rồi chuyển tiếp nếu được phép.
-4. Server App nhận yêu cầu, trả lời về **10.10.10.25** qua gateway **10.20.20.1**. Một firewall có trạng thái thường cho phép gói phản hồi thuộc kết nối đã được cho phép theo bảng trạng thái của nó.
+1. Laptop **10.10.10.25** wants to connect to **10.20.20.20:443**. The destination IP is outside **10.10.10.0/24**, so the laptop selects the default route via **10.10.10.1**.
+2. The laptop sends an Ethernet frame to the MAC of the Users interface on the firewall. Source/destination IP addresses remain **10.10.10.25 → 10.20.20.20** if no NAT is applied.
+3. The firewall evaluates the **Users → App** policy, determines the route to **10.20.20.0/24** via the App interface, and forwards the packet if permitted.
+4. The App server receives the request and replies to **10.10.10.25** via gateway **10.20.20.1**. A stateful firewall typically permits return packets belonging to an already-allowed connection according to its state table.
 
-Một bộ quy tắc tối thiểu theo nguyên tắc **least privilege** có thể là:
+A minimal rule set following the **least privilege** principle might look like:
 
-| Luồng | Chính sách ví dụ | Lý do |
+| Flow | Example policy | Reason |
 | --- | --- | --- |
-| Users → App, TCP 443 | Cho phép theo nhu cầu nghiệp vụ | Người dùng truy cập ứng dụng |
-| App → DB, TCP 5432 | Chỉ cho phép từ App được cấp quyền | Ứng dụng truy cập PostgreSQL |
-| Users → DB, mọi cổng | Từ chối | Tránh truy cập trực tiếp cơ sở dữ liệu |
-| Các luồng liên vùng khác | Từ chối mặc định, mở theo yêu cầu | Giảm khả năng di chuyển ngang |
+| Users → App, TCP 443 | Allow per business need | Users access the application |
+| App → DB, TCP 5432 | Allow only from authorized App | Application accesses PostgreSQL |
+| Users → DB, all ports | Deny | Prevent direct access to the database |
+| Other inter-zone flows | Default deny, open on request | Reduce lateral movement |
 
-**Các port chỉ là ví dụ**, cần thay theo dịch vụ thực tế. Nên xác thực ở lớp ứng dụng và tại database; chính sách IP/port không thay thế xác thực và phân quyền. Nếu không có gateway, route hoặc chính sách cho luồng App → DB thì việc hai subnet tồn tại trên cùng firewall không tự bảo đảm ứng dụng truy cập được database.
+**Ports are illustrative only** and should be replaced with those of the actual services. Authentication should be enforced at the application layer and at the database; IP/port policies do not replace authentication and authorization. Without a gateway, route, or policy for the App → DB flow, having both subnets present on the same firewall does not automatically ensure the application can reach the database.
 
-### Vì sao ranh giới ở đây là quan trọng?
+### Why are boundaries important here?
 
-- **VLAN** hạn chế phạm vi broadcast/ARP của Ethernet và cô lập các miền lớp 2 khi được cấu hình đúng.
-- **Router/firewall** là điểm kiểm soát liên subnet, nơi có thể áp dụng ACL, kiểm tra trạng thái, ghi log và giám sát IDS/IPS.
-- **Host firewall** vẫn cần thiết vì hai host cùng subnet có thể giao tiếp mà không đi qua firewall liên subnet.
-- **IDS/IPS** chỉ quan sát hoặc xử lý được luồng nằm trên đường đi của nó; lưu lượng nội bộ cùng VLAN có thể không đi qua cảm biến đặt tại firewall.
-- **VPN** tạo interface/tunnel và có thể thêm các route riêng; route quyết định lưu lượng nào đi vào tunnel, còn chính sách phân quyền quyết định đích nào được phép truy cập.
+- **VLANs** limit Ethernet broadcast/ARP scope and isolate Layer 2 domains when configured properly.
+- **Routers/firewalls** are inter-subnet control points where ACLs, stateful inspection, logging, and IDS/IPS monitoring can be applied.
+- **Host firewalls** are still necessary because two hosts in the same subnet can communicate without traversing the inter-subnet firewall.
+- **IDS/IPS** can only observe or act on flows along its path; intra-VLAN traffic may not pass through a sensor placed at the firewall.
+- **VPNs** create interfaces/tunnels and can add dedicated routes; routes determine which traffic enters the tunnel, while authorization policies determine which destinations may be accessed.
 
-Hãy kiểm tra cả **đường đi chiều về**: thiếu return route hoặc đường đi bất đối xứng qua các firewall có trạng thái có thể làm phiên kết nối thất bại dù chiều đi có route và rule hợp lệ.
+Always check the **return path**: a missing return route or asymmetric path through stateful firewalls can cause connections to fail even when the forward route and rule are valid.
 
-## 6. IPv6: cùng mô hình, một số cơ chế khác
+## 6. IPv6: same model, some different mechanisms
 
-IPv6 vẫn có host, interface, subnet và route. Ví dụ interface có địa chỉ **2001:db8:10::25/64** thuộc subnet **2001:db8:10::/64**. /64 phổ biến trên LAN IPv6, nhưng không phải mọi liên kết đều bắt buộc dùng /64; một số kết nối point-to-point sử dụng prefix khác.
+IPv6 still has hosts, interfaces, subnets, and routes. For example, an interface with address **2001:db8:10::25/64** belongs to subnet **2001:db8:10::/64**. /64 is common on IPv6 LANs, though not every link is strictly required to use /64; some point-to-point links use other prefix lengths.
 
-So với IPv4:
+Compared with IPv4:
 
-| Nội dung | IPv4 | IPv6 |
+| Item | IPv4 | IPv6 |
 | --- | --- | --- |
-| Độ dài địa chỉ | 32 bit | 128 bit |
-| Ví dụ default route | 0.0.0.0/0 | ::/0 |
-| Tìm địa chỉ MAC của neighbor | ARP | Neighbor Discovery dùng ICMPv6 |
-| Cơ chế broadcast | Có broadcast IPv4 | Không có broadcast IPv4-style; dùng multicast |
-| Khám phá router và tự cấu hình | Thường dùng DHCPv4 hoặc cấu hình tĩnh | Router Advertisement, SLAAC, DHCPv6 hoặc cấu hình tĩnh tùy môi trường |
+| Address length | 32 bits | 128 bits |
+| Example default route | 0.0.0.0/0 | ::/0 |
+| Finding a neighbor's MAC address | ARP | Neighbor Discovery using ICMPv6 |
+| Broadcast mechanism | Has IPv4 broadcast | No IPv4-style broadcast; uses multicast |
+| Router discovery and autoconfiguration | Typically DHCPv4 or static configuration | Router Advertisement, SLAAC, DHCPv6, or static configuration depending on environment |
 
-IPv6 có **link-local address** (thường thuộc fe80::/10), được dùng trên chính liên kết; route tới router IPv6 có thể tham chiếu gateway link-local gắn với interface cụ thể. Đừng chặn toàn bộ ICMPv6 vì Neighbor Discovery và một số thông báo lỗi thiết yếu của IPv6 phụ thuộc vào nó. Mọi phân đoạn và rule IPv4 nên được rà soát tương ứng cho IPv6 nếu hệ thống bật dual-stack.
+IPv6 has **link-local addresses** (typically within fe80::/10), used on the link itself; a route to an IPv6 router may reference a link-local gateway tied to a specific interface. Do not block all ICMPv6, because Neighbor Discovery and essential IPv6 error messages depend on it. All IPv4 segmentation and rules should be reviewed equivalently for IPv6 if dual-stack is enabled.
 
-Về bảo mật, **RA spoofing** và **ND spoofing** là các rủi ro cần xét ở lớp liên kết; các biện pháp như RA Guard có thể hữu ích khi phần cứng, topology và cấu hình phù hợp.
+From a security perspective, **RA spoofing** and **ND spoofing** are risks to consider at the link layer; controls such as RA Guard can be helpful when hardware, topology, and configuration support them.
 
-## 7. Đọc trạng thái mạng trên Linux
+## 7. Inspecting network state on Linux
 
-Các lệnh sau chỉ **xem thông tin** và phù hợp cho việc khám phá hoặc khắc phục sự cố trong môi trường được phép:
+The following commands are **read-only** and suitable for discovery or troubleshooting in authorized environments:
 
 ~~~bash
-# Liệt kê interface và IP gắn với chúng
+# List interfaces and their assigned IPs
 ip -br addr
 
-# Bảng định tuyến IPv4 và IPv6
+# IPv4 and IPv6 routing tables
 ip -4 route show
 ip -6 route show
 
-# Xem hệ điều hành dự kiến đi đâu để tới một đích
+# See how the OS expects to reach a destination
 ip -4 route get 10.20.20.20
 
-# Xem cache neighbor: ARP (IPv4) hoặc ND (IPv6)
+# View neighbor cache: ARP (IPv4) or ND (IPv6)
 ip neigh show
 
-# Kiểm tra có quy tắc policy routing nào được áp dụng
+# Check whether any policy routing rules apply
 ip rule show
 ~~~
 
-Trong mô hình ba VLAN bên trên, laptop có thể hiển thị đầu ra tương tự:
+In the three-VLAN model above, the laptop might show output similar to:
 
 ~~~text
 $ ip -br addr
@@ -218,50 +218,50 @@ $ ip -4 route get 10.20.20.20
 10.20.20.20 via 10.10.10.1 dev eth0 src 10.10.10.25
 ~~~
 
-Đây là **đầu ra minh họa**, không phải kết quả thực thi trên máy của bạn. Tên interface, metric, route bổ sung và định dạng có thể khác theo hệ điều hành hoặc phiên bản công cụ.
+This is **illustrative output**, not execution output from your machine. Interface names, metrics, additional routes, and formatting may differ by OS or tool version.
 
-Để phân tích từng tầng, có thể kết hợp **ping** hoặc **traceroute** với log firewall, thông tin DHCP và lưu lượng bắt được bằng **tcpdump/Wireshark** trong phạm vi được cấp phép. Ping không chứng minh rằng TCP/UDP của ứng dụng hoạt động; nhiều thiết bị lọc ICMP. Traceroute cũng có thể không hiển thị toàn bộ các router do chính sách lọc hoặc cách mạng xử lý TTL.
+To analyze across layers, you can combine **ping** or **traceroute** with firewall logs, DHCP info, and packet captures via **tcpdump/Wireshark** within authorized scope. Ping does not prove that application TCP/UDP works; many devices filter ICMP. Traceroute may also omit some routers due to filtering policies or how networks handle TTL.
 
-## 8. Sự cố thường gặp và cách khoanh vùng
+## 8. Common issues and how to isolate them
 
-| Triệu chứng | Nghi vấn cần kiểm tra | Bằng chứng hữu ích |
+| Symptom | Suspects to check | Useful evidence |
 | --- | --- | --- |
-| Không tới được host cùng subnet | Sai subnet mask, VLAN/port, trùng IP, ARP/ND hoặc host firewall | IP/prefix của hai host, switch VLAN, bảng neighbor |
-| Tới gateway nhưng không tới mạng khác | Thiếu route, firewall chặn, router không chuyển tiếp hoặc mất route chiều về | Bảng route hai đầu, log firewall, trace |
-| Ping được IP nhưng mở ứng dụng thất bại | Policy cổng/protocol, dịch vụ không lắng nghe, TLS hoặc xác thực lỗi | Kết nối TCP đến port đích, log dịch vụ và firewall |
-| Truy cập bằng IP được nhưng bằng tên miền không được | DNS resolver, bản ghi DNS hoặc chính sách DNS | Kết quả phân giải tên và IP đích thực tế |
-| Chỉ lỗi sau khi kết nối VPN | Route VPN/split tunnel, subnet trùng, policy qua tunnel | Interface VPN, ip route get, DNS qua VPN |
-| IPv4 chạy nhưng IPv6 lỗi hoặc đi ngoài dự kiến | Default route IPv6, RA/ND, rule IPv6 thiếu hoặc khác IPv4 | ip -6 route, ip -6 addr, log firewall IPv6 |
+| Cannot reach a host in the same subnet | Wrong subnet mask, VLAN/port, duplicate IP, ARP/ND, or host firewall | IP/prefix of both hosts, switch VLAN, neighbor table |
+| Reaches gateway but not another network | Missing route, firewall block, router not forwarding, or missing return route | Routing tables at both ends, firewall logs, trace |
+| Can ping IP but application fails | Port/protocol policy, service not listening, TLS or auth failure | TCP connection to destination port, service and firewall logs |
+| Reachable by IP but not by domain name | DNS resolver, DNS records, or DNS policy | Name resolution output and actual destination IP |
+| Fails only after connecting VPN | VPN routes/split tunnel, overlapping subnets, tunnel policy | VPN interface, ip route get, DNS over VPN |
+| IPv4 works but IPv6 fails or takes unexpected path | IPv6 default route, RA/ND, missing or differing IPv6 rules | ip -6 route, ip -6 addr, IPv6 firewall logs |
 
-Quy trình chẩn đoán có thể thực hiện theo thứ tự:
+A diagnostic workflow can proceed in order:
 
-1. **Xác định luồng:** IP nguồn, IP đích, protocol/port, interface và thời điểm; tránh kết luận từ tên miền khi chưa biết IP đã phân giải.
-2. **Kiểm tra interface và địa chỉ:** interface có hoạt động không, IP/prefix và VLAN có đúng không?
-3. **Kiểm tra route ở nguồn:** đích được xem là on-link hay đi gateway nào? Lệnh tra route phải khớp với đích đang kiểm tra.
-4. **Kiểm tra từng chặng và điểm lọc:** route của router, NAT nếu có, firewall ACL/state, host firewall, dịch vụ đích và vị trí cảm biến giám sát.
-5. **Kiểm tra chiều về:** server chọn gateway nào để trả lời, route có đối xứng hợp lý không và policy có cho phép phản hồi không?
+1. **Identify the flow:** source IP, destination IP, protocol/port, interface, and timestamp; avoid drawing conclusions from a domain name before knowing the resolved IP.
+2. **Check interface and addressing:** is the interface up, and are the IP/prefix and VLAN correct?
+3. **Check route at the source:** is the destination treated as on-link or sent to a gateway? The route lookup command must match the destination being tested.
+4. **Check each hop and filtering point:** router routes, NAT if present, firewall ACL/state, host firewall, destination service, and monitoring sensor placement.
+5. **Check the return path:** which gateway does the server use to reply, is routing reasonably symmetric, and does policy allow the response?
 
-Lưu ý **NAT không thay thế định tuyến**: NAT thay đổi thông tin địa chỉ/cổng theo quy tắc, còn bảng route vẫn cần thiết để chuyển gói tới mạng kế tiếp. Một route thành công cũng không đồng nghĩa các firewall cho phép truy cập.
+Note that **NAT does not replace routing**: NAT translates address/port information according to rules, while the routing table is still required to forward the packet to the next network. A successful route likewise does not mean firewalls allow access.
 
-## 9. Áp dụng khi thiết kế mạng an toàn
+## 9. Applying this when designing secure networks
 
-Khi xây dựng kiến trúc mạng, hãy lập bảng **nguồn → đích → giao thức/cổng → subnet/VLAN → next hop → điểm kiểm soát → luồng trả lời** trước khi cấu hình rule. Cách biểu diễn này giúp phát hiện đường đi bỏ qua firewall, các subnet chồng lấn, hoặc quyền truy cập rộng hơn nhu cầu.
+When building a network architecture, draft a table of **source → destination → protocol/port → subnet/VLAN → next hop → control point → return flow** before configuring rules. This representation helps uncover paths that bypass the firewall, overlapping subnets, or access broader than needed.
 
-Một số nguyên tắc thực hành:
+Practical principles:
 
-- **Phân tách vùng tin cậy:** thiết bị nhân viên, server ứng dụng, database, hệ thống quản trị và khách Wi-Fi nên có phạm vi địa chỉ và policy phù hợp với nhu cầu truy cập.
-- **Kiểm soát ở đúng nơi lưu lượng đi qua:** firewall liên subnet không thấy mọi luồng cùng VLAN; kết hợp host firewall, kiểm soát cổng switch và giám sát bên trong khi cần.
-- **Bảo vệ lớp liên kết:** cân nhắc DHCP snooping, Dynamic ARP Inspection và phòng chống rogue RA theo khả năng thiết bị để giảm giả mạo gateway/neighbor.
-- **Kiểm soát route và thay đổi cấu hình:** tránh route quá rộng, default gateway ngoài dự kiến, route chồng lấn và subnet trùng giữa mạng nội bộ, VPN, đối tác.
-- **Thiết kế cho mạng đám mây:** trong VPC/VNet, subnet, route table, gateway, security group và network ACL là các cơ chế riêng biệt; phải kiểm tra cả đường đi lẫn policy của từng nền tảng.
-- **Duy trì quan sát và kiểm chứng:** đối chiếu bảng route, flow log, firewall log, DNS và sensor IDS/IPS với các luồng thật; đo cả chiều đi và chiều về.
+- **Separate trust zones:** employee devices, application servers, databases, management systems, and guest Wi-Fi should have address ranges and policies matched to access requirements.
+- **Enforce controls where traffic actually passes:** an inter-subnet firewall does not see all intra-VLAN flows; combine host firewalls, switch port controls, and internal monitoring where needed.
+- **Protect the link layer:** consider DHCP snooping, Dynamic ARP Inspection, and rogue RA mitigation according to device capabilities to reduce gateway/neighbor spoofing.
+- **Control routes and configuration changes:** avoid overly broad routes, unexpected default gateways, overlapping routes, and duplicate subnets across internal networks, VPNs, and partners.
+- **Design for cloud networks:** in a VPC/VNet, subnets, route tables, gateways, security groups, and network ACLs are distinct mechanisms; you must inspect both the path and each platform's policy.
+- **Maintain visibility and verification:** reconcile routing tables, flow logs, firewall logs, DNS, and IDS/IPS sensors against real flows; verify both forward and return paths.
 
-### Ví dụ suy luận cuối bài
+### Closing reasoning example
 
-Máy A là **10.10.10.25/24**, máy B là **10.10.10.80/24**, máy C là **10.20.20.20/24**. A có default gateway **10.10.10.1**.
+Host A is **10.10.10.25/24**, host B is **10.10.10.80/24**, and host C is **10.20.20.20/24**. A has default gateway **10.10.10.1**.
 
-- **A → B:** A nhận biết B thuộc 10.10.10.0/24, nên thử gửi trực tiếp trên liên kết qua MAC của B. Nếu switch hoặc policy cô lập client thì kết nối vẫn có thể bị chặn.
-- **A → C:** C nằm ngoài subnet của A, nên A gửi gói tới MAC của gateway 10.10.10.1. Router/firewall phải có route và policy thích hợp đến subnet của C.
-- **C → A:** C không tự dùng route của A; nó cần gateway/route của chính mình và các chính sách cho phép trả lời. Chỉ nhìn route chiều A → C sẽ chưa đủ để xác nhận kết nối thành công.
+- **A → B:** A recognizes B belongs to 10.10.10.0/24, so it attempts to send directly on the link using B's MAC. If the switch or policy enforces client isolation, the connection can still be blocked.
+- **A → C:** C is outside A's subnet, so A sends the packet to the MAC of gateway 10.10.10.1. The router/firewall must have an appropriate route and policy to C's subnet.
+- **C → A:** C does not automatically use A's route; it needs its own gateway/route and policies permitting the reply. Inspecting only the A → C route is insufficient to confirm successful connectivity.
 
-Nắm được bốn khái niệm này cho phép bạn chuyển một câu hỏi mơ hồ như “vì sao server không kết nối được?” thành các kiểm tra cụ thể: **host nào, interface nào, subnet nào, route nào và policy nào đang quyết định đường đi của luồng đó?**
+Mastering these four concepts lets you turn a vague question like "why can't the server connect?" into concrete checks: **which host, which interface, which subnet, which route, and which policy is governing that flow's path?**

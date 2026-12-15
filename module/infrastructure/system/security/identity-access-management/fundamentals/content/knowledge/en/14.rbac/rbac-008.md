@@ -1,193 +1,193 @@
 # Privileged role
 
-## 1. Khi nào một vai trò được xem là đặc quyền?
+## 1. When is a role considered privileged?
 
-Một nhân viên có thể xem lịch làm việc của mình. Một quản trị viên có thể thay đổi chính sách đăng nhập cho toàn tổ chức. Cả hai đều nhận quyền thông qua vai trò, nhưng hậu quả khi quyền bị sử dụng sai khác nhau rất lớn.
+An employee can view their work schedule. An administrator can change the sign-in policy for the entire organization. Both receive permissions through roles, yet the consequences of misuse differ enormously.
 
-**Privileged role**, hay vai trò đặc quyền, là vai trò mang những năng lực nhạy cảm có thể tác động đáng kể tới danh tính, quyền truy cập, cơ chế bảo vệ, hoạt động hệ thống hoặc dữ liệu quan trọng. Tính đặc quyền xuất phát từ permission thực tế và phạm vi ảnh hưởng, không chỉ từ tên gọi như `ADMIN`, `OWNER` hay `SUPERUSER`.
+A **privileged role** is a role carrying sensitive capabilities that can significantly impact identities, access permissions, protective mechanisms, system operations, or critical data. Privileged status stems from actual permissions and blast radius, not just labels such as `ADMIN`, `OWNER`, or `SUPERUSER`.
 
-Một role tên `SupportAgent` vẫn có thể là role đặc quyền nếu nó cho phép đặt lại thông tin xác thực của người khác. Một role chỉ đọc cũng có thể rất nhạy cảm nếu cho phép lấy toàn bộ bản sao dữ liệu, bí mật hoặc thông tin kiểm toán có giá trị cao.
+A role named `SupportAgent` can still be a privileged role if it allows resetting other people's credentials. A read-only role can also be highly sensitive if it allows extracting full data dumps, secrets, or high-value audit information.
 
-Trong hệ thống IAM, cần đặt câu hỏi: nếu danh tính đang giữ role này bị chiếm quyền hoặc thao tác sai, nó có thể thay đổi điều gì, ảnh hưởng tới ai và tạo thêm quyền cho chủ thể nào?
+In an IAM system, ask: if the identity holding this role is compromised or misbehaves, what can it change, whom can it affect, and which subjects can it grant new permissions to?
 
-Microsoft Entra mô tả các quyền nhạy cảm như quản lý thông tin xác thực, thay đổi chính sách xác thực hoặc authorization và truy cập dữ liệu hạn chế. Đây là một ví dụ phân loại của sản phẩm; nhãn và danh sách cụ thể không thay thế việc phân tích permission của ứng dụng đang thiết kế. [Microsoft Learn — Privileged roles and permissions](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/privileged-roles-permissions).
+Microsoft Entra describes sensitive permissions such as credential management, modifying authentication or authorization policies, and accessing restricted data. This is one product's classification example; specific labels and lists do not replace analyzing the permissions of the application you are designing. [Microsoft Learn — Privileged roles and permissions](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/privileged-roles-permissions).
 
-## 2. Nhận diện đặc quyền theo năng lực thực tế
+## 2. Identifying privilege by actual capability
 
-### 2.1. Quản lý danh tính và thông tin xác thực
+### 2.1. Managing identities and credentials
 
-Các năng lực cần xem xét gồm tạo hoặc vô hiệu hóa tài khoản, đặt lại mật khẩu, thay đổi phương thức MFA, đăng ký credential mới, thay khóa của workload và thay đổi quan hệ liên kết danh tính.
+Capabilities to examine include creating or disabling accounts, resetting passwords, changing MFA methods, registering new credentials, rotating workload keys, and altering identity federation relationships.
 
-Quyền đặt lại thông tin xác thực có thể trở thành đường chiếm quyền nếu sau đó người thao tác có thể đăng nhập thay tài khoản đích và vượt qua các kiểm soát còn lại. Mức rủi ro phụ thuộc ai có thể bị tác động và cơ chế khôi phục được bảo vệ ra sao.
+Credential-reset permission can become an account-takeover path if the operator can subsequently sign in as the target account and bypass remaining controls. Risk level depends on who can be targeted and how recovery flows are protected.
 
-Vì vậy, cần phân biệt role hỗ trợ người dùng thông thường với role có thể can thiệp tài khoản quản trị. Không nên cho một role hỗ trợ giới hạn vô tình sửa được thông tin xác thực của danh tính nắm toàn quyền hệ thống.
+Therefore, separate regular-user support roles from roles able to touch administrative accounts. A limited support role should not inadvertently modify credentials of identities holding full system privileges.
 
-### 2.2. Cấp, sửa hoặc mở rộng quyền
+### 2.2. Granting, modifying, or expanding permissions
 
-Một role có thể không đọc dữ liệu nghiệp vụ trực tiếp nhưng lại được gán role đọc dữ liệu đó cho người khác. Nó nắm một năng lực quản trị quyền và cần được đánh giá theo các quyền mà nó có thể tạo ra.
+A role might not read business data directly yet be able to assign a role that reads that data to someone else. It holds access-governance capability and must be evaluated by the permissions it can create.
 
-Các đường mở rộng quyền có thể bao gồm:
+Privilege-expansion paths can include:
 
-- Tạo, gia hạn hoặc thay đổi assignment của role nhạy cảm.
-- Sửa permission trong định nghĩa role.
-- Thêm thành viên vào nhóm đang nhận role đặc quyền.
-- Sửa mapping từ nhóm hoặc claim bên ngoài sang role nội bộ.
-- Thay người phê duyệt hoặc chính sách kích hoạt role.
-- Cấp credential cho một danh tính workload vốn đã có quyền cao.
+- Creating, renewing, or modifying assignments of sensitive roles.
+- Editing permissions inside role definitions.
+- Adding members to groups receiving privileged roles.
+- Editing mappings from external groups or claims to internal roles.
+- Changing approvers or role activation policies.
+- Issuing credentials for a workload identity that already holds high privileges.
 
-Nếu một quản trị viên chỉ được gán role `VIEWER` nhưng lại được sửa `VIEWER` thành role chứa mọi permission, giới hạn danh sách role được gán không còn bảo vệ được hệ thống.
+If an administrator can only assign the `VIEWER` role yet is allowed to edit `VIEWER` into a role containing all permissions, restricting the assignable role list no longer protects the system.
 
-### 2.3. Điều khiển hạ tầng và đường thực thi
+### 2.3. Controlling infrastructure and execution paths
 
-Quyền triển khai code, sửa pipeline, thay image hoặc chạy lệnh trên máy chủ có thể cho phép thực thi dưới danh tính runtime của ứng dụng. Nếu runtime có quyền đọc bí mật hoặc truy cập cơ sở dữ liệu, người điều khiển đường triển khai có thể tác động gián tiếp tới các tài nguyên đó.
+Permission to deploy code, edit pipelines, replace images, or run commands on hosts can enable executing under the application's runtime identity. If runtime can read secrets or access databases, whoever controls the deployment path can indirectly reach those resources.
 
-Điều này không có nghĩa mọi quyền triển khai luôn tương đương quyền quản trị toàn hệ thống. Cần kiểm tra môi trường, ranh giới thực thi, quyền runtime, phê duyệt thay đổi và khả năng truy cập credential thực tế.
+This does not mean every deployment permission is equivalent to full system administration. Inspect the environment, execution boundaries, runtime permissions, change approvals, and actual credential accessibility.
 
-### 2.4. Kiểm soát bảo vệ, dữ liệu và khả năng phục hồi
+### 2.4. Protective controls, data, and resilience
 
-Một số permission nhạy cảm khác là tắt logging, đổi nơi gửi log, thay chính sách xác thực, xuất dữ liệu hàng loạt, khôi phục bản sao lưu, xóa tài nguyên hoặc thay cơ chế mã hóa.
+Other sensitive permissions include disabling logging, redirecting log sinks, altering authentication policies, bulk-exporting data, restoring backups, deleting resources, or altering encryption mechanisms.
 
-Quyền chỉ đọc bản sao lưu có thể tiết lộ nhiều dữ liệu hơn quyền đọc từng bản ghi trong ứng dụng. Quyền sửa chính sách lưu giữ hoặc xóa bản sao lưu có thể ảnh hưởng khả năng phục hồi, ngay cả khi người đó không được sửa dữ liệu đang vận hành.
+Read-only access to backups can expose far more data than reading individual records inside the application. Permission to alter retention policies or delete backups can impair recovery even if that person cannot edit live operational data.
 
-| Nhóm năng lực | Ví dụ | Vì sao cần kiểm soát đặc quyền? |
+| Capability category | Example | Why privileged control is needed |
 | --- | --- | --- |
-| Danh tính | Đăng ký credential thay người dùng | Có thể thay đổi ai kiểm soát tài khoản |
-| Quản trị quyền | Gán role hoặc sửa role definition | Có thể tạo ra quyền truy cập mới |
-| Đường thực thi | Triển khai code production | Có thể chạy tác vụ dưới danh tính runtime |
-| Chính sách bảo vệ | Đổi yêu cầu MFA hoặc điều kiện đăng nhập | Có thể làm yếu ranh giới xác thực |
-| Dữ liệu nhạy cảm | Xuất toàn bộ dữ liệu khách hàng | Có thể làm lộ dữ liệu trên phạm vi lớn |
-| Khả năng phục hồi | Xóa backup hoặc sửa chính sách giữ bản sao | Có thể ngăn khôi phục sau sự cố |
-| Kiểm toán | Tắt hoặc đổi cấu hình log | Có thể làm mất dấu vết thao tác |
+| Identity | Registering credentials on behalf of users | Can change who controls an account |
+| Access governance | Assigning roles or editing role definitions | Can create new access rights |
+| Execution path | Deploying production code | Can run tasks under runtime identity |
+| Protective policy | Changing MFA requirements or sign-in conditions | Can weaken authentication boundaries |
+| Sensitive data | Exporting all customer records | Can expose data at large scale |
+| Resilience | Deleting backups or altering retention policies | Can prevent recovery after an incident |
+| Auditing | Disabling or reconfiguring logs | Can destroy operational trails |
 
-## 3. Phạm vi ảnh hưởng quan trọng hơn nhãn quản trị
+## 3. Impact scope matters more than administrative labels
 
-Hai người cùng có role `ServiceOperator` nhưng một người chỉ quản lý service thử nghiệm, người còn lại quản lý mọi service production. Không thể coi hai assignment có mức ảnh hưởng giống nhau chỉ vì trùng role ID.
+Two people both hold the `ServiceOperator` role, yet one manages only test services while the other manages all production services. Two assignments cannot be treated as having the same impact merely because their role IDs match.
 
-Khi phân tích một role đặc quyền, nên xét đồng thời:
+When analyzing a privileged role, evaluate simultaneously:
 
-1. **Năng lực:** được đọc, sửa, xóa, cấp quyền hoặc thực thi những gì?
-2. **Phạm vi:** một tài nguyên, một dự án, một tenant hay toàn nền tảng?
-3. **Đối tượng đích:** có tác động tới tài khoản quản trị, dữ liệu nhạy cảm hoặc hệ thống cốt lõi không?
-4. **Thời gian:** quyền hoạt động thường trực hay chỉ trong một cửa sổ được kiểm soát?
-5. **Khả năng tạo quyền khác:** có thể cấp role, thêm credential hoặc điều khiển một danh tính mạnh hơn không?
-6. **Kiểm soát kèm theo:** có phê duyệt, giới hạn thao tác và cơ chế phát hiện phù hợp không?
+1. **Capabilities:** what can it read, modify, delete, grant, or execute?
+2. **Scope:** one resource, one project, one tenant, or the entire platform?
+3. **Target objects:** does it affect admin accounts, sensitive data, or core systems?
+4. **Duration:** is access standing or only active within a controlled window?
+5. **Ability to create other rights:** can it grant roles, add credentials, or control a stronger identity?
+6. **Accompanying controls:** are approvals, operational limits, and detection mechanisms in place?
 
-Đây là các chiều phân tích, không phải công thức số học để cộng điểm rủi ro một cách máy móc. Hai permission riêng lẻ có vẻ hẹp có thể tạo ra năng lực mạnh khi kết hợp.
+These are analytical dimensions, not an arithmetic formula for mechanically summing risk scores. Two seemingly narrow individual permissions can yield strong capability when combined.
 
-Ví dụ, quyền thêm thành viên vào nhóm X kết hợp với quyền gán X vào một role đặc quyền có thể tạo ra đường tự nâng quyền. Vì vậy, việc rà soát phải xét cả chuỗi quan hệ giữa danh tính, nhóm, role, credential và tài nguyên.
+For example, permission to add members to group X combined with permission to assign X to a privileged role can form a self-escalation path. Reviews must therefore inspect relationship chains across identities, groups, roles, credentials, and resources.
 
 ```mermaid
 flowchart LR
-    A[Danh tính bị chiếm quyền] --> B[Sửa thành viên nhóm vận hành]
-    B --> C[Nhận role của nhóm]
-    C --> D[Điều khiển workload production]
-    D --> E[Dùng quyền runtime với dữ liệu]
+    A[Compromised identity] --> B[Edit ops group membership]
+    B --> C[Receive group role]
+    C --> D[Control production workload]
+    D --> E[Use runtime rights against data]
 ```
 
-Sơ đồ mô tả một chuỗi khả năng có điều kiện. Mỗi cạnh phải được xác minh trong cấu hình thực tế. Nếu nhóm không nhận role, assignment bị giới hạn scope hoặc runtime không có quyền dữ liệu tương ứng, chuỗi có thể bị chặn.
+The diagram depicts a conditional capability chain. Each edge must be verified in real configuration. If the group receives no role, assignments are scope-limited, or runtime lacks corresponding data permissions, the chain can be blocked.
 
-## 4. Thiết kế role đặc quyền theo nhiệm vụ
+## 4. Designing duty-aligned privileged roles
 
-NIST diễn giải least privilege là giới hạn quyền và tài nguyên ở mức cần thiết cho chức năng được giao. Với role đặc quyền, điều này đòi hỏi tách rõ nhiệm vụ, phạm vi và thời gian sử dụng, thay vì gom mọi việc quản trị vào một role chung. [NIST Glossary — Least privilege](https://csrc.nist.gov/glossary/term/least_privilege).
+NIST interprets least privilege as restricting permissions and resources to the minimum needed for assigned functions. For privileged roles, this demands separating duties, scope, and usage windows rather than lumping all administration into a single catch-all role. [NIST Glossary — Least privilege](https://csrc.nist.gov/glossary/term/least_privilege).
 
-Một hệ thống nhiều tenant có thể thiết kế các role như sau:
+A multi-tenant system might design roles such as:
 
-| Role minh họa | Nhiệm vụ được cấp | Giới hạn cần thể hiện rõ |
+| Illustrative role | Granted duty | Limits to make explicit |
 | --- | --- | --- |
-| `HELPDESK_OPERATOR` | Hỗ trợ khôi phục một nhóm tài khoản thông thường | Không can thiệp tài khoản đặc quyền ngoài phạm vi được giao |
-| `SCOPED_ROLE_ADMIN` | Quản lý một danh sách role tại tenant được chỉ định | Không sửa role definition hoặc cấp role ngoài danh sách |
-| `SERVICE_RESTART_OPERATOR` | Khởi động lại các service được chỉ định | Không triển khai code mới, xóa service hay cấp credential |
-| `SECURITY_POLICY_ADMIN` | Quản lý một nhóm chính sách bảo vệ | Thay đổi nhạy cảm có quy trình kiểm soát tương ứng |
-| `AUDIT_READER` | Đọc dấu vết phục vụ điều tra | Không tắt logging hoặc sửa dữ liệu kiểm toán |
-| `DATA_EXPORT_OPERATOR` | Xuất dữ liệu theo phạm vi được phê duyệt | Không mặc định truy cập mọi tenant hoặc mọi loại dữ liệu |
+| `HELPDESK_OPERATOR` | Assist recovery for a group of regular accounts | Cannot touch privileged accounts outside assigned scope |
+| `SCOPED_ROLE_ADMIN` | Manage a list of roles in designated tenants | Cannot edit role definitions or grant roles outside the list |
+| `SERVICE_RESTART_OPERATOR` | Restart designated services | Cannot deploy new code, delete services, or issue credentials |
+| `SECURITY_POLICY_ADMIN` | Manage a set of protective policies | Sensitive changes go through matching control workflows |
+| `AUDIT_READER` | Read trails for investigation | Cannot disable logging or modify audit data |
+| `DATA_EXPORT_OPERATOR` | Export data within approved scope | Cannot implicitly access all tenants or all data types |
 
-Các role trên là ví dụ thiết kế ứng dụng, không phải bộ role tích hợp của một nền tảng cụ thể. Permission phải được triển khai và kiểm tra đúng như mô tả; tên role không tự tạo ra ranh giới.
+These roles are application design examples, not built-in roles of a specific platform. Permissions must be implemented and checked as described; a role name does not enforce boundaries on its own.
 
-### 4.1. Tách quyền quản trị và quyền dữ liệu
+### 4.1. Separating administrative and data rights
 
-Có thể thiết kế người quản lý cấu hình hạ tầng không mặc định đọc dữ liệu nghiệp vụ. Tuy nhiên, phải xét những đường gián tiếp như snapshot, backup, credential, code deployment và quyền đổi chính sách.
+You can design infrastructure managers not to read business data by default. However, indirect paths such as snapshots, backups, credentials, code deployment, and policy changes must be evaluated.
 
-Nếu người quản lý hạ tầng có thể tự lấy khóa dữ liệu hoặc chạy code dưới danh tính được phép đọc dữ liệu, việc thiếu một permission `data:read` trong role không chứng minh đã tách biệt quyền hiệu quả.
+If infrastructure managers can fetch data encryption keys or run code under an identity permitted to read data, lacking a `data:read` permission on the role does not prove effective separation.
 
-### 4.2. Tách quản lý role khỏi sử dụng role
+### 4.2. Separating role management from role usage
 
-Người vận hành được restart service không nhất thiết được cấp quyền restart cho người khác. Người quản trị assignment cũng không nên mặc định được thay đổi nội dung role, duyệt yêu cầu của chính mình hoặc quản trị mọi tenant.
+An operator allowed to restart a service does not automatically get to grant restart rights to others. An assignment administrator also should not automatically modify role contents, approve their own requests, or administer all tenants.
 
-Khi cho phép ủy quyền, cần quy định role nào được cấp, scope nào được quản lý, điều kiện nào phải đạt và giới hạn thời gian ra sao. Bất kỳ thay đổi nào làm tăng các giới hạn này cũng phải được bảo vệ tương xứng.
+When allowing delegation, specify which roles can be granted, which scopes managed, which conditions must pass, and what time limits apply. Any change raising these limits must be protected commensurately.
 
-### 4.3. Kiểm soát thay đổi định nghĩa role
+### 4.3. Controlling role definition changes
 
-Thêm một permission nhạy cảm vào role đang được gán cho nhiều người có thể mở quyền trên diện rộng mà không tạo assignment mới.
+Adding a sensitive permission to a role assigned to many users can widen privileges broadly without creating any new assignment.
 
-Quy trình thay đổi nên thể hiện nội dung trước–sau, những assignment bị ảnh hưởng, các quan hệ kế thừa và người có thẩm quyền phê duyệt. Không chỉ kiểm tra việc cấp role mới rồi bỏ qua việc sửa một role đã tồn tại.
+Change workflows should show before-and-after contents, affected assignments, inheritance relations, and authorized approvers. Do not inspect only new role grants while ignoring edits to existing roles.
 
-## 5. Quyền thường trực và quyền kích hoạt khi cần
+## 5. Standing privilege vs. just-in-time activation
 
-**Standing privilege** là quyền có thể được sử dụng thường xuyên mà không cần một bước nâng quyền riêng cho từng khoảng công việc. **Just-in-time access** hướng tới việc chỉ bật quyền nhạy cảm khi có nhu cầu hợp lệ và giới hạn thời gian hiệu lực.
+**Standing privilege** is permission usable continuously without a separate elevation step for each work window. **Just-in-time access** aims to turn on sensitive permissions only when there is a valid need and for a bounded duration.
 
-Trong mô hình có kích hoạt role, có thể phân biệt:
+In models with role activation, distinguish:
 
-- **Eligible:** người dùng đủ điều kiện yêu cầu sử dụng một role theo chính sách.
-- **Active:** role đã có hiệu lực sử dụng, có thể do assignment hoạt động trực tiếp hoặc do một lần kích hoạt được chấp nhận.
-- **Expired hoặc revoked:** quyền sử dụng đã hết thời gian hoặc bị thu hồi theo mô hình của hệ thống.
+- **Eligible:** the user qualifies to request using a role per policy.
+- **Active:** the role is currently effective for use, either via a direct active assignment or an accepted activation.
+- **Expired or revoked:** usage rights have timed out or been revoked under the system's model.
 
-Microsoft Entra PIM là một ví dụ triển khai assignment và activation có thời hạn, phê duyệt, MFA và dấu vết kiểm toán. Khả năng cụ thể phụ thuộc loại tài nguyên và nhà cung cấp được quản lý. [Microsoft Learn — Privileged Identity Management](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-configure).
+Microsoft Entra PIM is an example implementation of assignment and activation with time bounds, approvals, MFA, and audit trails. Specific capabilities depend on the managed resource type and provider. [Microsoft Learn — Privileged Identity Management](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-configure).
 
-Việc chuyển một role sang eligible làm giảm thời gian quyền đang bật, nhưng vẫn phải bảo vệ quyền yêu cầu kích hoạt và chính sách kích hoạt. Nếu người dùng có thể tự bỏ điều kiện phê duyệt rồi kích hoạt, trạng thái eligible không tạo được kiểm soát dự kiến.
+Moving a role to eligible reduces the time privileges stay active, yet activation requests and activation policies must still be protected. If users can disable approval requirements themselves and activate, eligible status fails to provide the intended control.
 
-Một luồng khái niệm:
+A conceptual flow:
 
 ```text
-Được phê duyệt đủ điều kiện cho role và scope
-  -> yêu cầu kích hoạt cho một nhiệm vụ
-  -> kiểm tra danh tính, điều kiện và phê duyệt cần thiết
-  -> tạo activation có giới hạn
-  -> thực thi từng thao tác qua authorization
-  -> hết hạn hoặc thu hồi activation
-  -> rà soát các thay đổi và quyền phát sinh
+Approved as eligible for role and scope
+  -> request activation for a task
+  -> verify identity, conditions, and required approvals
+  -> create time-bounded activation
+  -> execute each operation through authorization
+  -> expire or revoke activation
+  -> review changes and resulting permissions
 ```
 
-Không nên coi activation là giấy phép làm mọi việc trong toàn hệ thống. Mỗi thao tác vẫn cần khớp action, resource, scope và điều kiện của role đang được sử dụng.
+Do not treat activation as a blank check to do anything system-wide. Each operation must still match the action, resource, scope, and conditions of the role in use.
 
-Thời hạn phù hợp phụ thuộc nhiệm vụ, độ nhạy cảm, yêu cầu thu hồi và cơ chế nền tảng. Không có một số phút chung bảo đảm an toàn cho mọi role và mọi hệ thống.
+Appropriate duration depends on the task, sensitivity, revocation requirements, and platform mechanics. No universal minute count guarantees safety for every role and every system.
 
-## 6. Bảo vệ đường vào và phiên quản trị
+## 6. Protecting entry paths and administrative sessions
 
-### 6.1. Danh tính quản trị phải truy nguyên được
+### 6.1. Administrative identities must be attributable
 
-Với công việc thông thường, nên có cách liên hệ thao tác đặc quyền với người chịu trách nhiệm. Một tài khoản quản trị dùng chung cho cả đội làm giảm khả năng giải thích ai đã yêu cầu, ai đã sử dụng và ai đã thay đổi cấu hình.
+For normal work, privileged operations should be traceable to an accountable individual. An admin account shared by an entire team undermines explaining who requested, who used, and who modified configuration.
 
-Việc tách tài khoản thường ngày và tài khoản quản trị có thể giảm khả năng dùng nhầm quyền cao trong các hoạt động không cần thiết. Tuy nhiên, hai tài khoản trên cùng một môi trường đã bị kiểm soát không tự tạo ra ranh giới an toàn; cần xét cả thiết bị, phiên trình duyệt, credential và đường thao tác.
+Separating day-to-day accounts from administrative accounts can reduce accidental misuse of high privileges during routine activity. However, two accounts in the same compromised environment do not create a security boundary on their own; consider devices, browser sessions, credentials, and execution paths.
 
-Với workload, dùng danh tính chuyên biệt cho nhiệm vụ và môi trường. Không biến tài khoản quản trị cá nhân hoặc một khóa dùng chung toàn công ty thành credential mặc định của pipeline.
+For workloads, use dedicated identities per duty and environment. Never turn personal admin accounts or a company-wide shared key into default pipeline credentials.
 
-### 6.2. Xác thực mạnh không thay thế authorization
+### 6.2. Strong authentication does not replace authorization
 
-Tùy mức rủi ro, hệ thống có thể yêu cầu xác thực tăng cường, phương thức chống lừa đảo phù hợp hoặc thiết bị quản trị được kiểm soát khi sử dụng role nhạy cảm.
+Depending on risk, systems may require step-up authentication, appropriate phishing-resistant methods, or managed admin devices when using sensitive roles.
 
-MFA giúp tăng độ tin cậy của xác thực nhưng không tự quyết định người dùng được quản trị tenant nào. Người dùng hoàn thành MFA vẫn phải có assignment, activation và scope hợp lệ.
+MFA raises authentication assurance but does not determine which tenants a user may administer. A user completing MFA must still hold a valid assignment, activation, and scope.
 
-Một phiên đã xác thực cũng có thể bị đánh cắp hoặc bị sử dụng từ môi trường không an toàn. Vì vậy, cần bảo vệ token, giới hạn phiên và có cơ chế thu hồi phù hợp, thay vì coi việc đã MFA một lần là căn cứ mở mọi thao tác về sau.
+An authenticated session can also be stolen or used from an unsafe environment. Protect tokens, bound sessions, and support revocation rather than treating one-time MFA completion as blanket authorization for all subsequent operations.
 
-### 6.3. Phê duyệt phải gắn với yêu cầu cụ thể
+### 6.3. Approvals must bind to specific requests
 
-Yêu cầu được phê duyệt cho role vận hành service A không được dùng để thao tác service B hoặc đổi sang role quản trị quyền. Nội dung phê duyệt cần gắn với subject, role, scope, thời hạn và mục đích đã được xem xét.
+An approval granted for an operations role on service A must not be usable to operate service B or switch to a permission-administration role. Approval contents should bind to the reviewed subject, role, scope, duration, and purpose.
 
-Với thao tác rủi ro cao, có thể cần tách người yêu cầu và người duyệt. Quy tắc này phải được thực thi ở server và phải xét người dùng nhận quyền qua các tài khoản liên quan nếu chính sách yêu cầu kiểm soát ở mức con người.
+For high-risk operations, separating requester and approver may be needed. This rule must be enforced on the server and account for linked accounts if policy requires human-level control.
 
-Một trường `approved=true` do client gửi không chứng minh đã có phê duyệt. Tương tự, việc chỉ nhập một số ticket không chứng minh ticket tồn tại, còn hiệu lực hoặc được duyệt cho đúng thay đổi.
+A client-sent `approved=true` field does not prove approval. Similarly, merely typing a ticket number does not prove the ticket exists, is valid, or was approved for that exact change.
 
-### 6.4. Sự cố dependency không được biến thành mở quyền
+### 6.4. Dependency failures must not turn into granting access
 
-Nếu không xác minh được activation hoặc chính sách quyền, không nên cho thao tác đặc quyền đi qua chỉ để tránh gián đoạn. Cần phân biệt lỗi vận hành với thiếu quyền, nhưng cả hai đều không tạo ra căn cứ cho phép mới.
+If activation or permission policy cannot be verified, do not let privileged operations pass merely to avoid disruption. Distinguish operational errors from missing permissions, as neither creates a new basis to allow.
 
-Nếu tổ chức cần đường truy cập khi hệ thống quyền gặp sự cố, đó phải là cơ chế khẩn cấp được thiết kế và bảo vệ riêng. Một nhánh `catch -> allow` không tương đương quy trình truy cập khẩn cấp.
+If an organization needs access when the permission system is down, that must be a separately designed and protected emergency mechanism. A `catch -> allow` branch is not equivalent to an emergency access procedure.
 
-## 7. Ví dụ Java: cổng thực thi một vai trò vận hành đặc quyền
+## 7. Java example: enforcement gate for a privileged operational role
 
-Ví dụ sau dùng Java 17 để minh họa role `SERVICE_OPERATOR`, chỉ được đọc tình trạng hoặc restart một service trong đúng tenant, trong cửa sổ activation và với bằng chứng xác thực tăng cường còn đủ mới theo chính sách.
+The following Java 17 example illustrates the `SERVICE_OPERATOR` role, allowed only to read health or restart a service within the right tenant, within an activation window, and with sufficiently fresh step-up authentication evidence per policy.
 
-`Session` và `Activation` phải được dựng từ trạng thái đã được server xác minh. Đặc biệt, `strongAuthVerified`, `revoked` và thời hạn không được lấy từ các field tự khai báo của request. Ví dụ không triển khai xác thực, luồng phê duyệt, cơ sở dữ liệu hoặc thao tác restart thật.
+`Session` and `Activation` must be built from server-verified state. In particular, `strongAuthVerified`, `revoked`, and time windows must never come from self-declared request fields. The example does not implement authentication, approval flows, databases, or real restart actions.
 
 ```java
 import java.time.Duration;
@@ -286,7 +286,7 @@ public final class PrivilegedRoleDemo {
                 Instant.parse("2026-12-01T08:00:00Z"),
                 Instant.parse("2026-12-01T08:30:00Z"), false);
 
-        // Giá trị minh họa của policy, không phải thời hạn chuẩn chung.
+        // Illustrative policy value, not a universal standard duration.
         Duration maxAuthAge = Duration.ofMinutes(10);
         Target allowedTarget = new Target("tenant-a", "billing-api");
 
@@ -302,7 +302,7 @@ public final class PrivilegedRoleDemo {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 true
@@ -311,80 +311,80 @@ false
 false
 ```
 
-Role vận hành không có quyền xóa. Cùng một tên service nhưng khác tenant vẫn bị chặn. Đúng tại `validUntil`, activation hết hiệu lực. Bằng chứng xác thực quá cũ hoặc nằm ở tương lai so với thời điểm server đánh giá cũng không được chấp nhận trong mô hình này.
+The operator role lacks delete permissions. The same service name in a different tenant is still blocked. Exactly at `validUntil`, the activation expires. Authentication evidence that is too old or lies in the future relative to server evaluation time is also rejected in this model.
 
-Trong lớp thực thi, chỉ gọi thao tác sau khi quyết định cho phép đã được xác lập. Không gọi restart trước rồi mới đánh giá quyền để quyết định trả thông báo gì.
+In the execution layer, invoke the operation only after the allow decision is established. Never execute restart first and only then evaluate permissions to decide which message to return.
 
-Đối với thao tác có thay đổi đồng thời, cần bảo đảm service thực tế vẫn là tài nguyên thuộc scope đã kiểm tra. Ví dụ chỉ đánh giá một snapshot đầu vào; nó chưa giải quyết việc trạng thái tài khoản hoặc activation bị thu hồi giữa bước kiểm tra và thực thi.
+For operations involving concurrent changes, ensure the actual service remains a resource within the checked scope. The example only evaluates an input snapshot; it does not address account status or activation being revoked between the check and execution steps.
 
-## 8. Hết hạn role không tự xóa mọi tác động đã tạo
+## 8. Role expiration does not automatically erase all created effects
 
-### 8.1. Token và cache có thể giữ quyền cũ
+### 8.1. Tokens and caches can hold stale privileges
 
-Activation hết hạn tại hệ thống quản trị không bảo đảm mọi ứng dụng lập tức ngừng chấp nhận quyền nếu chúng chỉ dùng token hoặc cache còn chứa role cũ.
+Activation expiring in the admin system does not guarantee all applications immediately stop accepting the role if they rely only on tokens or caches still carrying old roles.
 
-Cần xác định thời gian quyền cũ có thể tiếp tục được sử dụng theo thiết kế, cách truyền thay đổi, thời hạn token và cache, cùng cơ chế kiểm tra trực tuyến nếu có. Thời hạn activation và thời hạn token là hai thông tin liên quan nhưng không mặc nhiên đồng nhất.
+Determine how long stale permissions may remain usable by design, how changes propagate, token and cache lifetimes, and online verification mechanisms if any. Activation duration and token duration are related parameters, not automatically identical.
 
-Nếu một ứng dụng dùng token tự chứa mà không đối chiếu thêm trạng thái quyền, yêu cầu thu hồi tức thời cần một cơ chế bổ sung phù hợp. Không nên hứa thu hồi ngay chỉ vì endpoint quản trị đã trả thành công.
+If an application uses self-contained tokens without checking live permission state, immediate revocation needs an appropriate supplemental mechanism. Do not promise instant revocation merely because an admin endpoint returned success.
 
-### 8.2. Quyền đặc quyền có thể tạo ra quyền tồn tại lâu hơn
+### 8.2. Privileged access can create longer-lived rights
 
-Trong một cửa sổ quản trị ngắn, người dùng có thể tạo assignment mới, thêm credential, phát hành API key hoặc sửa pipeline. Các đối tượng mới có thể còn hiệu lực sau khi role ban đầu hết hạn.
+During a short administrative window, a user can create new assignments, add credentials, issue API keys, or edit pipelines. Newly created objects can remain valid after the original role expires.
 
-Vì thế, giảm thời gian role đang bật không tự giới hạn tuổi thọ của mọi quyền được tạo ra trong thời gian đó. Hệ thống cần hạn chế những gì role có thể tạo và kiểm toán các thay đổi có tác dụng kéo dài.
+Therefore, shortening active role duration does not automatically cap the lifetime of every entitlement created during that window. The system needs to restrict what the role can create and audit changes with persistent effects.
 
-Ví dụ, role chỉ dùng để restart service không nên có thêm permission tạo service account hoặc sửa credential. Nếu nhiệm vụ thực sự cần cấp quyền tạm thời cho workload, thời hạn và quy trình thu hồi của quyền workload phải được quản lý riêng.
+For instance, a role meant only to restart services should not carry permission to create service accounts or alter credentials. If a task genuinely requires granting temporary workload access, the workload permission's lifetime and revocation workflow must be governed separately.
 
-### 8.3. Tác vụ đang chạy và phiên đã mở
+### 8.3. In-flight tasks and open sessions
 
-Một truy vấn dữ liệu, phiên remote hoặc job nền có thể đã bắt đầu khi quyền còn hiệu lực. Khi activation kết thúc, hệ thống cần có hợp đồng rõ về việc ngăn yêu cầu mới, đóng phiên hoặc dừng công việc đang chạy.
+A data query, remote session, or background job may have started while permissions were still effective. When activation ends, the system needs a clear contract for blocking new requests, closing sessions, or halting running work.
 
-Không phải nền tảng nào cũng có khả năng ngắt tức thời một thao tác đã bắt đầu. Với nhiệm vụ dài, có thể cần kiểm tra quyền tại các mốc quan trọng, đặc biệt trước khi phát hành kết quả nhạy cảm hoặc thực hiện bước không thể hoàn tác.
+Not every platform can interrupt an already-started operation immediately. For long tasks, re-checking permissions at critical milestones may be needed, especially before releasing sensitive output or executing irreversible steps.
 
-Quyền đã thu hồi cũng không xóa một file dữ liệu mà người dùng đã tải xuống. Việc giới hạn đầu ra và bảo vệ dữ liệu phải được thiết kế trước khi thực thi thao tác.
+Revoked access also does not delete a data file a user already downloaded. Output restrictions and data protection must be designed before execution.
 
-## 9. Danh tính workload và đặc quyền không tương tác
+## 9. Workload identities and non-interactive privileges
 
-Pipeline, agent triển khai, bộ điều phối và service nền có thể nắm đặc quyền cao dù không có người dùng đăng nhập tương tác.
+Pipelines, deployment agents, orchestrators, and background services can hold high privileges without interactive human logins.
 
-Các câu hỏi cần trả lời gồm:
+Questions that must be answered include:
 
-- Workload dùng danh tính riêng hay dùng credential của một cá nhân?
-- Danh tính đó có quyền trên môi trường nào và tài nguyên nào?
-- Ai có thể sửa code, cấu hình hoặc lịch chạy của workload?
-- Ai có thể lấy hoặc thay credential của danh tính đó?
-- Credential và quyền có thời hạn, nguồn cấp và cách thu hồi nào?
-- Khi workload ngừng hoạt động, ai chịu trách nhiệm chấm dứt quyền?
+- Does the workload use its own identity or an individual's credentials?
+- Which environments and resources does that identity have permissions on?
+- Who can modify the workload's code, configuration, or schedule?
+- Who can retrieve or rotate that identity's credentials?
+- What expiration, grant source, and revocation mechanisms govern those credentials and permissions?
+- When the workload is decommissioned, who is responsible for terminating its permissions?
 
-Một service account chỉ dùng để deploy tenant A không nên mặc nhiên triển khai tenant B hoặc sửa quyền toàn tổ chức. Tách danh tính theo nhiệm vụ và môi trường giúp giảm phạm vi ảnh hưởng, nhưng vẫn cần kiểm soát người có thể điều khiển chúng.
+A service account meant only to deploy tenant A should not automatically deploy tenant B or alter organization-wide permissions. Separating identities by duty and environment reduces blast radius, yet still requires controlling who can steer them.
 
-MFA của con người không thể được gắn máy móc vào mọi lời gọi tự động. Với workload, cần dùng cơ chế xác thực phù hợp với nền tảng và ràng buộc danh tính nguồn, tài nguyên đích cùng quyền được cấp. Điểm chung vẫn là không để một credential mạnh, dài hạn, dùng chung trở thành đường mở rộng quyền ngoài nhiệm vụ.
+Human MFA cannot be mechanically bolted onto automated calls. For workloads, use platform-appropriate authentication mechanisms and constrain source identity, target resources, and granted permissions. The shared principle remains never letting a strong, long-lived, shared credential become a privilege-expansion path beyond the workload's duty.
 
-## 10. Truy cập khẩn cấp phải được thiết kế riêng
+## 10. Emergency access must be designed separately
 
-Một hệ thống chỉ có role eligible có thể bị khóa quản trị nếu cơ chế kích hoạt hoặc đường phê duyệt gặp sự cố. Vì vậy, tổ chức cần cân nhắc cách khôi phục quyền quản trị mà không phụ thuộc hoàn toàn vào chính thành phần đang hỏng.
+A system relying solely on eligible roles could suffer administrative lockout if the activation mechanism or approval path fails. Organizations must therefore consider how to recover administrative access without depending entirely on the failing component itself.
 
-**Emergency access** hoặc **break-glass access** là cơ chế dành cho những trường hợp khẩn cấp đã được xác định. Nó không phải tài khoản dùng hằng ngày và không phải lý do để bỏ bảo vệ mọi tài khoản quản trị.
+**Emergency access** or **break-glass access** is a mechanism reserved for defined emergencies. It is not a daily-use account and not an excuse to strip protections from all administrative accounts.
 
-Các thuộc tính cần thiết kế gồm:
+Properties to design include:
 
-1. Điều kiện nào được sử dụng và ai có thẩm quyền quyết định sử dụng?
-2. Đường xác thực còn hoạt động khi dependency thông thường không sẵn sàng là gì?
-3. Credential và phương tiện xác thực được bảo vệ, kiểm tra và bàn giao thế nào?
-4. Ai được cảnh báo khi đăng nhập hoặc sử dụng quyền khẩn cấp?
-5. Sau sự cố, cần rà soát và thu hồi những thay đổi, phiên hoặc credential nào?
+1. Which conditions trigger use, and who holds authority to decide to use it?
+2. Which authentication path stays operational when normal dependencies are unavailable?
+3. How are credentials and authenticators protected, tested, and handed over?
+4. Who gets alerted when emergency access is signed into or used?
+5. After an incident, which changes, sessions, or credentials must be reviewed and revoked?
 
-Trong hướng dẫn riêng cho Microsoft Entra, Microsoft khuyến nghị tài khoản khẩn cấp được bảo vệ bằng xác thực mạnh và tránh phụ thuộc vào đường xác thực thông thường có thể gặp sự cố. Hướng dẫn còn yêu cầu assignment Global Administrator của tài khoản khẩn cấp là active permanent, thay vì eligible. Đây là ngoại lệ có mục đích khôi phục, không phải chính sách áp dụng cho mọi quản trị viên. [Microsoft Learn — Manage emergency access accounts](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access).
+In its specific guidance for Microsoft Entra, Microsoft recommends protecting emergency access accounts with strong authentication and avoiding dependencies on regular authentication paths that could fail. The guidance also calls for the emergency account's Global Administrator assignment to be active permanent rather than eligible. This is a recovery-focused exception, not a policy for all administrators. [Microsoft Learn — Manage emergency access accounts](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access).
 
-Với nền tảng khác, cần thiết kế theo khả năng và yêu cầu của nền tảng đó. Không sao chép danh sách ngoại lệ hay quy tắc tài khoản từ một sản phẩm sang toàn bộ hệ thống IAM.
+For other platforms, design according to that platform's capabilities and requirements. Do not copy an exception list or account rule from one product onto your entire IAM ecosystem.
 
-Việc thử nghiệm đường khẩn cấp cần có phạm vi và quy trình kiểm soát. Một tài khoản được tạo nhiều năm nhưng không còn đăng nhập được không tạo ra khả năng phục hồi thực tế.
+Testing emergency paths needs bounded scope and controlled procedures. An account created years ago that can no longer sign in provides no real resilience.
 
-## 11. Kiểm toán thao tác đặc quyền
+## 11. Auditing privileged operations
 
-Chỉ ghi rằng người dùng đã nhận role chưa đủ để giải thích họ đã làm gì. Cần liên hệ yêu cầu cấp quyền, activation, phiên và thao tác cụ thể.
+Recording only that a user received a role is not enough to explain what they did. Access requests, activations, sessions, and specific operations must be correlated.
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```json
 {
@@ -405,75 +405,75 @@ Một sự kiện minh họa:
 }
 ```
 
-`PERMIT` là quyết định authorization; `SUCCESS` là kết quả thao tác. Một thao tác được cho phép nhưng thất bại kỹ thuật phải được phân biệt với một thao tác bị từ chối trước khi thực hiện.
+`PERMIT` is the authorization decision; `SUCCESS` is the operation result. A permitted operation that fails technically must be distinguished from an operation denied prior to execution.
 
-Đối với thay đổi chính sách, assignment hoặc credential, cần ghi thông tin trước–sau phù hợp, danh tính yêu cầu, người duyệt và danh tính thực thi. Không ghi giá trị mật khẩu, private key hoặc token vào log.
+For policy, assignment, or credential changes, record appropriate before-and-after details, requester identity, approver, and executing identity. Do not log passwords, private keys, or token values.
 
-Người sử dụng role vận hành không nên mặc định được sửa hoặc xóa chính dấu vết của mình. Nếu một role quản trị cấp cao có khả năng tác động cấu hình logging, cần có cách lưu và giám sát dấu vết ngoài phạm vi mà role đó dễ dàng can thiệp.
+Users of operational roles should not by default be allowed to edit or delete their own trails. If a high-level admin role can alter logging configuration, trails must be stored and monitored outside the scope that role can easily tamper with.
 
-Một số tín hiệu đáng xem xét là kích hoạt ngoài nhiệm vụ dự kiến, mở rộng scope, thêm credential cho danh tính mạnh, thay người phê duyệt và sử dụng tài khoản khẩn cấp. Tín hiệu cần được liên hệ với bối cảnh công việc; nhiều lần đăng nhập không tự chứng minh có hành vi sai.
+Signals worth reviewing include activations outside expected duties, scope expansion, adding credentials to strong identities, changing approvers, and emergency account usage. Signals must be interpreted in operational context; multiple sign-ins do not by themselves prove wrongdoing.
 
-## 12. Rà soát role và đo khả năng kiểm soát
+## 12. Role reviews and measuring control effectiveness
 
-Việc rà soát cần bao gồm cả người đang có quyền hoạt động, người đủ điều kiện kích hoạt và các danh tính workload liên quan. Chỉ đếm role tên `ADMIN` sẽ bỏ sót role tùy biến, nhóm và các đường cấp quyền gián tiếp.
+Reviews must include active privilege holders, eligible activators, and related workload identities. Counting only roles named `ADMIN` misses custom roles, groups, and indirect grant paths.
 
-Các thông tin có ích cho quản trị gồm:
+Useful governance information includes:
 
-- Những danh tính đang có đặc quyền thường trực và căn cứ của từng trường hợp.
-- Role có scope rộng hơn nhiệm vụ được giao.
-- Assignment không còn chủ sở hữu, không có căn cứ hoặc đã hết nhu cầu.
-- Quan hệ cho phép tự cấp quyền hoặc tự sửa điều kiện kích hoạt.
-- Thời gian thay đổi thu hồi đi tới các điểm thực thi.
-- Các thay đổi tạo credential hoặc assignment tồn tại lâu hơn activation.
-- Tình trạng sẵn sàng của đường truy cập khẩn cấp.
+- Identities holding standing privileges and the justification for each.
+- Roles whose scope exceeds assigned duties.
+- Assignments lacking an owner, lacking justification, or no longer needed.
+- Relationships allowing self-granting of permissions or self-editing activation conditions.
+- Propagation time for revocation changes to reach enforcement points.
+- Changes creating credentials or assignments outlasting an activation.
+- Readiness status of emergency access paths.
 
-Không nên đánh giá an toàn chỉ bằng tỷ lệ role được chuyển sang eligible. Nếu role vẫn cho phép tạo credential dài hạn hoặc nếu điều kiện kích hoạt dễ bị tự sửa, tỷ lệ đó chưa phản ánh đầy đủ khả năng mở rộng quyền.
+Safety should not be judged solely by the percentage of roles converted to eligible. If a role still allows creating long-lived credentials or if activation rules are easy to self-edit, that ratio fails to reflect real privilege-expansion risk.
 
-Tương tự, không sử dụng role gần đây là căn cứ để xem xét, không phải bằng chứng tuyệt đối rằng role không cần thiết. Một quyền phục hồi hiếm khi dùng vẫn có thể cần duy trì theo thiết kế đã được kiểm tra.
+Likewise, lack of recent role usage is a trigger to review, not absolute proof the role is unnecessary. A rarely used recovery capability may still need to be maintained under a verified design.
 
-## 13. Các tình huống cần kiểm thử
+## 13. Scenarios to test
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Người dùng thường gửi request có `role=ADMIN` | Server không chấp nhận role tự khai báo |
-| Có activation nhưng khác subject | Không sử dụng activation của người khác |
-| Có role đúng nhưng sai tenant hoặc tài nguyên | Không vượt scope |
-| Role chỉ cho restart nhưng người gọi yêu cầu xóa | Không thực hiện action ngoài role |
-| Đủ điều kiện nhưng chưa kích hoạt theo chính sách | Không có quyền sử dụng đặc quyền đang yêu cầu |
-| Activation hết hạn hoặc đã bị thu hồi | Không nhận yêu cầu đặc quyền mới dựa trên activation đó |
-| Bằng chứng xác thực không đạt hoặc quá cũ | Không tự coi là đã thỏa điều kiện tăng cường |
-| Sửa payload sau khi đã được phê duyệt | Không áp dụng role, scope hoặc thời hạn khác nội dung đã duyệt |
-| Không đọc được trạng thái quyền | Không mở quyền qua nhánh xử lý lỗi |
-| Token hoặc cache còn chứa role cũ | Hành vi đúng với yêu cầu và giới hạn thu hồi đã thiết kế |
-| Người quản trị nhóm thêm mình vào nhóm đặc quyền | Được kiểm soát như một đường cấp quyền nhạy cảm |
-| Role definition được thêm permission mới | Phát hiện và kiểm soát phạm vi quyền bị mở rộng |
-| Activation kết thúc sau khi đã tạo credential mới | Credential phát sinh không bị bỏ quên trong rà soát |
-| Danh tính vận hành tìm cách sửa log của mình | Không vượt quyền kiểm toán đã được thiết kế |
-| Đường kích hoạt thông thường không hoạt động | Cơ chế khẩn cấp hoạt động theo thiết kế và có dấu vết |
+| Regular user sends request with `role=ADMIN` | Server rejects self-declared role |
+| Valid activation belonging to another subject | Cannot use someone else's activation |
+| Right role but wrong tenant or resource | Does not exceed scope |
+| Role permits restart only, caller requests delete | Does not execute action outside the role |
+| Eligible but not yet activated per policy | Lacks privilege to execute requested privileged operation |
+| Expired or revoked activation | Rejects new privileged requests based on that activation |
+| Authentication evidence insufficient or too stale | Not treated as satisfying step-up conditions |
+| Payload modified after approval | Does not apply role, scope, or duration differing from approved content |
+| Unable to read permission state | Does not open access through error-handling branch |
+| Token or cache retains old role | Behavior matches designed requirements and revocation limits |
+| Group manager adds self to privileged group | Controlled as a sensitive grant path |
+| Role definition gets a new permission added | Expanded scope detected and controlled |
+| Activation ends after creating a new credential | Resulting credential is not missed in reviews |
+| Operational identity attempts to alter its own logs | Cannot bypass designed audit protections |
+| Normal activation path fails | Emergency mechanism operates as designed and leaves trails |
 
-Kiểm thử âm cần quan sát cả tác dụng thực tế: một API trả lỗi nhưng đã restart service, tạo credential hoặc sửa assignment vẫn là thất bại. Đối với quyền đọc, cần kiểm tra nội dung phản hồi và các đường tải phụ không tiết lộ dữ liệu ngoài phạm vi.
+Negative tests must observe real side effects as well: an API returning an error after already restarting a service, creating a credential, or editing an assignment is still a failure. For read permissions, verify response contents and side-loading channels do not leak out-of-scope data.
 
-## 14. Bài tập tình huống
+## 14. Case study exercise
 
-Một công ty tạo role `ProductionSupport` cho đội hỗ trợ. Role được kích hoạt có thời hạn và yêu cầu MFA. Tuy nhiên, nó đồng thời có quyền restart service, lấy credential của service account và sửa thành viên nhóm triển khai.
+A company creates a `ProductionSupport` role for its support team. The role is activated with a time limit and requires MFA. However, it simultaneously carries permission to restart services, retrieve service account credentials, and edit deployment group memberships.
 
-Sau khi xử lý sự cố, activation hết hạn. Đội vận hành kết luận đặc quyền đã chấm dứt hoàn toàn vì người dùng không còn thấy role trên giao diện.
+After handling an incident, the activation expires. The operations team concludes privileges have terminated completely because the user no longer sees the role in the UI.
 
-Hãy phân tích kết luận này và đề xuất ranh giới quyền phù hợp với nhiệm vụ hỗ trợ.
+Analyze this conclusion and propose permission boundaries aligned with support duties.
 
-### Gợi ý phân tích
+### Analysis hints
 
-Đầu tiên, cần xét năng lực thực tế của từng permission. Nhiệm vụ restart không tự cần quyền lấy credential hoặc quản trị nhóm triển khai. Hai quyền bổ sung có thể mở đường sử dụng danh tính workload hoặc nhận quyền qua nhóm, tùy cấu hình cụ thể.
+First, examine the actual capability of each permission. Restart duties do not inherently require retrieving credentials or administering deployment group memberships. Those two extra permissions can open paths to using workload identities or gaining privileges via groups, depending on specific configurations.
 
-Tiếp theo, hết hạn activation chỉ chấm dứt một nguồn quyền theo cơ chế đã thiết kế. Cần kiểm tra phiên, token, credential đã lấy, assignment hoặc membership đã tạo và các thay đổi pipeline nếu có. Việc role biến mất khỏi giao diện không chứng minh mọi điểm thực thi đã thu hồi quyền.
+Next, activation expiration only ends one permission source under the designed mechanism. Inspect sessions, tokens, retrieved credentials, created assignments or memberships, and pipeline modifications if any. A role disappearing from the UI does not prove every enforcement point has revoked access.
 
-Một thiết kế hẹp hơn có thể dùng role chỉ restart các service được chỉ định. Nhiệm vụ thật sự cần thao tác credential hoặc triển khai nên có quyền và điều kiện sử dụng riêng, cùng dấu vết đủ để rà soát tác động sau phiên.
+A narrower design can use a role restricted to restarting designated services. Duties genuinely needing credential or deployment operations should have separate permissions and usage conditions, plus trails sufficient to review post-session effects.
 
-Điều cần chứng minh là mỗi năng lực đặc quyền có nhiệm vụ rõ, phạm vi đúng, thời gian phù hợp và cơ chế thực thi kiểm soát được cả quyền trực tiếp lẫn các quyền mới mà nó có thể tạo ra.
+What must be demonstrated is that every privileged capability has a clear duty, right scope, appropriate duration, and enforcement controlling both direct rights and new rights it can create.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [NIST Glossary — Least privilege](https://csrc.nist.gov/glossary/term/least_privilege): nguyên tắc giới hạn quyền và tài nguyên theo nhiệm vụ.
-- [Microsoft Learn — Privileged roles and permissions](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/privileged-roles-permissions): ví dụ nhận diện năng lực nhạy cảm trong một nền tảng IAM; tính năng gắn nhãn trên trang được mô tả là preview tại thời điểm tham khảo.
-- [Microsoft Learn — Privileged Identity Management](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-configure): assignment và kích hoạt quyền có điều kiện, thời hạn và kiểm toán.
-- [Microsoft Learn — Manage emergency access accounts](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access): thiết kế và bảo vệ đường truy cập khẩn cấp trong Microsoft Entra.
+- [NIST Glossary — Least privilege](https://csrc.nist.gov/glossary/term/least_privilege): principle of limiting permissions and resources by duty.
+- [Microsoft Learn — Privileged roles and permissions](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/privileged-roles-permissions): example of identifying sensitive capabilities in an IAM platform; labeling features on that page are described as preview at the time of reference.
+- [Microsoft Learn — Privileged Identity Management](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-configure): conditional, time-bound, and audited role assignment and activation.
+- [Microsoft Learn — Manage emergency access accounts](https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/security-emergency-access): designing and protecting emergency access paths in Microsoft Entra.

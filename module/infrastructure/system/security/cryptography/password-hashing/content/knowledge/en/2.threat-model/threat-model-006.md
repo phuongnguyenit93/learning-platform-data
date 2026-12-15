@@ -1,92 +1,92 @@
-# Insider có quyền đọc dữ liệu
+# Insiders with Data Read Access
 
-Trong một hệ thống thực tế, người có thể đọc dữ liệu tài khoản không chỉ là người dùng cuối hoặc kẻ tấn công từ Internet. Quản trị viên cơ sở dữ liệu, kỹ sư vận hành, nhà phát triển được cấp quyền hỗ trợ sự cố, nhân viên phân tích, đối tác xử lý dữ liệu và tài khoản dịch vụ đều có thể tiếp cận một phần thông tin lưu trữ. Nếu một trong các chủ thể này lạm dụng quyền, bị chiếm tài khoản hoặc vô tình làm rò rỉ bản xuất dữ liệu, thiết kế lưu mật khẩu có còn bảo vệ được người dùng không?
+In a real-world system, the people who can read account data are not limited to end users or external attackers on the Internet. Database administrators, operations engineers, developers granted incident-support access, analysts, data-processing partners, and service accounts can all access parts of stored information. If one of these actors abuses their privileges, has their account compromised, or accidentally leaks a data export, does the password storage design still protect users?
 
-Đó là câu hỏi của mô hình đe dọa **“Insider có quyền đọc dữ liệu”** trong module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Phạm vi module là lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, lựa chọn Argon2id/bcrypt/scrypt/PBKDF2, quản lý salt, chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập. Trong bài này, chúng ta xét cụ thể **quyền đọc dữ liệu được cấp hợp lệ nhưng có thể bị dùng sai mục đích**, và cách thiết kế sao cho việc đọc bảng tài khoản không đồng nghĩa với đọc được mật khẩu.
+That is the question posed by the **"Insiders with Data Read Access"** threat model in the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The module scope covers storing and verifying passwords securely against offline guessing, distinguishing password hashing from regular encryption, choosing Argon2id/bcrypt/scrypt/PBKDF2, managing salts, compute cost, hash upgrades, and protecting the login flow. In this lesson, we examine specifically **legitimately granted read access that may be misused**, and how to design systems so that reading the accounts table does not mean reading passwords.
 
-## 1. Xác định insider và quyền mà họ thực sự có
+## 1. Defining Insiders and the Permissions They Actually Hold
 
-*Insider* trong mô hình đe dọa không nhất thiết là một nhân viên có ý đồ xấu. Đó là bất kỳ chủ thể nào đã nằm trong một ranh giới tin cậy của tổ chức: nhân viên, nhà thầu, nhân sự hỗ trợ, hệ thống tự động hoặc người đã chiếm được thông tin đăng nhập của một chủ thể nội bộ. Cần mô tả **năng lực truy cập**, không suy đoán động cơ hay coi tất cả nhân viên là kẻ tấn công.
+An *insider* in a threat model is not necessarily a malicious employee. It is any actor already inside an organizational trust boundary: employees, contractors, support staff, automated systems, or anyone who has compromised an internal actor's credentials. You must describe **access capabilities**, without speculating on motives or treating all staff as attackers.
 
-Xét ứng dụng giả định có một triệu tài khoản và một bảng `users` phục vụ đăng nhập. Một tài khoản vận hành được cấp quyền `SELECT` để kiểm tra sự cố đồng bộ dữ liệu. Tài khoản này có thể đọc cột `password_hash` cùng các trường tài khoản, nhưng không có quyền `UPDATE`, không đăng nhập được vào máy chủ ứng dụng và không truy cập được kho bí mật. Đây là **đường cơ sở** của kịch bản bài học.
+Consider a hypothetical application with one million accounts and a `users` table serving logins. An operations account is granted `SELECT` access to investigate a data-sync incident. This account can read the `password_hash` column along with account fields, but has no `UPDATE` privilege, cannot log into application servers, and cannot access the secret store. This serves as the **baseline** for our lesson scenario.
 
-| Giả định | Phạm vi của insider trong kịch bản cơ sở | Hệ quả cần phân tích |
+| Assumption | Insider scope in baseline scenario | Consequence to analyze |
 | --- | --- | --- |
-| Đọc dữ liệu tài khoản | Có thể đọc `users`, bản xuất hoặc một bản sao lưu chứa verifier | Có thể sao chép hash, salt và tham số hash để thử đoán offline |
-| Ghi dữ liệu tài khoản | **Không có** quyền sửa mật khẩu, hash hoặc cờ quản trị | Chưa thể tự đặt mật khẩu mới hay cấp quyền cho mình chỉ bằng truy cập DB hiện có |
-| Truy cập máy chủ ứng dụng | **Không có** quyền đọc bộ nhớ tiến trình, thay mã, đọc biến môi trường | Không trực tiếp quan sát được mật khẩu trong lúc người dùng đăng nhập |
-| Truy cập kho bí mật/KMS/HSM | **Không có** quyền lấy pepper hay khóa khác | Pepper được lưu cách ly có thể là lớp phòng vệ bổ sung |
-| Gọi API đăng nhập công khai | Có thể như mọi người dùng khác | Vẫn chịu các kiểm soát online, chẳng hạn rate limiting và MFA |
+| Reading account data | Can read `users`, an export, or a backup containing verifiers | Can copy hashes, salts, and hash parameters for offline guessing |
+| Writing account data | **Cannot** modify passwords, hashes, or admin flags | Cannot set new passwords or grant privileges to themselves using current DB access alone |
+| Application server access | **Cannot** read process memory, modify code, or read environment variables | Cannot directly observe passwords while users log in |
+| Secret store / KMS / HSM access | **Cannot** retrieve pepper or other keys | An isolated pepper can provide an additional defensive layer |
+| Calling public login API | Can do so like any other user | Still subject to online controls such as rate limiting and MFA |
 
-Khi đánh giá một hệ thống thật, phải kiểm chứng từng quyền thay vì mặc định bảng trên đúng. Một tài khoản DBA có thể có quyền rộng hơn `SELECT`; nhân sự vận hành có thể đọc log chứa token; bản sao lưu có thể kèm cấu hình ứng dụng; một vai trò hỗ trợ có thể khởi tạo đặt lại mật khẩu. **Quyền càng mở rộng, kết luận về tác dụng của từng lớp bảo vệ càng thay đổi.**
+When evaluating a real system, verify each permission rather than assuming the table above holds. A DBA account may have broader rights than `SELECT`; operations staff may read logs containing tokens; backups may include application config; a support role may trigger password resets. **The broader the permissions, the more the conclusions about each defensive layer change.**
 
-### Tài sản cần bảo vệ
+### Assets to Protect
 
-Tài sản chính là **mật khẩu gốc** và khả năng xác thực với tư cách người dùng. Các tài sản liên quan gồm password verifier đã lưu (hash, salt, tham số), mã khôi phục, token đặt lại mật khẩu, phiên đăng nhập, bản sao lưu, log và bí mật vận hành như pepper. Mục tiêu không chỉ là giữ bí mật cột `password_hash`, mà còn là **ngăn một bản sao dữ liệu trở thành quyền đăng nhập hàng loạt**.
+The primary asset is **raw passwords** and the ability to authenticate as users. Related assets include stored password verifiers (hashes, salts, parameters), recovery codes, password reset tokens, login sessions, backups, logs, and operational secrets like a pepper. The goal is not just keeping the `password_hash` column secret, but **preventing a copy of data from turning into bulk login access**.
 
-## 2. Sơ đồ luồng dữ liệu và ranh giới tin cậy
+## 2. Data Flow Diagram and Trust Boundaries
 
 ```mermaid
 flowchart TB
-    U[Người dùng] -->|Mật khẩu qua TLS| API[Ứng dụng xác thực]
-    API -->|Hash và verify với thư viện chuyên dụng| AUTH[Password hasher]
-    AUTH -->|Lưu hoặc đọc verifier| DB[(Cơ sở dữ liệu tài khoản)]
-    DB -->|Sao lưu theo chính sách| BACKUP[(Kho backup)]
-    API -->|Sự kiện đã loại dữ liệu nhạy cảm| LOG[(Hệ thống log)]
-    SEC[(Kho bí mật được phân quyền riêng)] -.->|Pepper nếu sử dụng| AUTH
-    INS[Insider có quyền đọc] -->|SELECT hoặc xuất dữ liệu| DB
-    INS -.->|Có thể được cấp riêng| BACKUP
+    U[User] -->|Password over TLS| API[Authentication application]
+    API -->|Hash and verify with dedicated library| AUTH[Password hasher]
+    AUTH -->|Store or read verifier| DB[(Accounts database)]
+    DB -->|Back up per policy| BACKUP[(Backup store)]
+    API -->|Events stripped of sensitive data| LOG[(Logging system)]
+    SEC[(Separately permissioned secret store)] -.->|Pepper if used| AUTH
+    INS[Insider with read access] -->|SELECT or data export| DB
+    INS -.->|May be granted separately| BACKUP
 ```
 
-Sơ đồ phân biệt **dữ liệu xác minh** trong DB với **mật khẩu vừa nhập** trong luồng xác thực. Máy chủ phải nhận và xử lý mật khẩu tạm thời để kiểm tra; ứng dụng không cần lưu mật khẩu đó ở dạng đọc lại được. `password_hash`, salt và tham số có thể nằm trong bản ghi DB. Nếu dùng pepper, bí mật này phải được bảo vệ bằng ranh giới quyền riêng, không nằm trong cùng bản sao dữ liệu mà insider có quyền lấy.
+The diagram distinguishes **verification data** in the DB from **just-entered passwords** in the authentication flow. The server must temporarily receive and process the password to verify it; the application never needs to store that password in a readable form. `password_hash`, salt, and parameters can reside in the DB record. If a pepper is used, that secret must be protected by a separate permission boundary, never included in the same data copy an insider can read.
 
-Các điểm cần xem xét khi kẻ tấn công ở **bên trong** ranh giới mạng:
+Points to consider when the adversary is **inside** the network perimeter:
 
-- Quyền đọc DB không giống quyền đọc bộ nhớ, nhưng có thể đủ để thực hiện **tấn công đoán mật khẩu ngoại tuyến** nếu có verifier.
-- Kết nối nội bộ hoặc ổ đĩa mã hóa không ngăn người dùng có quyền hợp lệ `SELECT` nhìn thấy dữ liệu đã giải mã.
-- Bản sao lưu, bản dump dùng hỗ trợ kỹ thuật và kho phân tích có thể làm tăng số bản sao chứa cùng tài sản, với quyền truy cập khác DB sản xuất.
-- Log và hệ thống theo dõi có thể vô tình chứa mật khẩu rõ hoặc token nếu ứng dụng ghi toàn bộ request body, header hoặc dữ liệu lỗi.
-- Insider có thể chỉ xem một phần dữ liệu; phân quyền theo nhiệm vụ, trường và phạm vi dữ liệu giúp giảm số tài khoản bị ảnh hưởng.
+- DB read access is not the same as memory read access, yet it can suffice for **offline password guessing** if verifiers are present.
+- Internal connections or disk encryption do not hide decrypted data from a user authorized to run `SELECT`.
+- Backups, support dumps, and analytics warehouses can multiply the number of copies holding the same asset, often with different access permissions than the production DB.
+- Logs and monitoring systems can accidentally contain plaintext passwords or tokens if the app logs full request bodies, headers, or error payloads.
+- An insider may only view part of the data; scoping permissions by task, column, and dataset limits the number of affected accounts.
 
-## 3. Đường tấn công khi insider chỉ có quyền đọc DB
+## 3. Attack Path When an Insider Only Has DB Read Access
 
-Hãy theo dõi một chuỗi sự kiện giả định. Chuỗi này mô tả **hậu quả của một quyền đọc hợp lệ bị lạm dụng**, không đòi hỏi một lỗ hổng SQL injection hay vượt qua màn hình đăng nhập.
+Consider a hypothetical sequence of events. This sequence describes the **consequence of abusing legitimate read access**, requiring neither a SQL injection flaw nor a login screen bypass.
 
-1. **Tiếp cận:** một tài khoản hỗ trợ có quyền đọc bảng người dùng; quyền này được cấp để xử lý một yêu cầu nghiệp vụ.
-2. **Thu thập:** người dùng tài khoản đó lấy một bản xuất gồm định danh, password verifier và các tham số tương ứng. Nếu dữ liệu bị sao chép ra thiết bị khác, các kiểm soát trực tuyến của ứng dụng không còn kiểm soát bản sao.
-3. **Phân tích ngoại tuyến:** bên nắm bản sao lựa chọn những mật khẩu phổ biến hoặc các ứng viên có xác suất cao, tính lại password hash theo thuật toán, salt và tham số ghi trong verifier, rồi so sánh kết quả.
-4. **Khai thác kết quả:** mật khẩu nào bị đoán đúng có thể được thử trên ứng dụng hoặc các dịch vụ khác nếu người dùng sử dụng lại mật khẩu. MFA và giám sát đăng nhập có thể cản trở bước chiếm tài khoản, nhưng không xóa việc mật khẩu gốc đã bị đoán ra.
+1. **Access:** a support account holds read access to the users table, granted to handle an operational request.
+2. **Collection:** the holder of that account obtains an export containing identifiers, password verifiers, and corresponding parameters. Once data is copied to another device, the application's online controls no longer govern that copy.
+3. **Offline analysis:** the holder of the copy selects common passwords or high-probability candidates, recomputes password hashes using the algorithm, salt, and parameters recorded in the verifier, and compares results.
+4. **Exploitation:** any guessed passwords can be tried on the application or on other services if users reuse passwords. MFA and login monitoring can impede account takeover, but cannot undo the fact that the original password was guessed.
 
 ```mermaid
 flowchart TD
-    A[Insider đọc bản ghi tài khoản] --> B{Dữ liệu mật khẩu được lưu ra sao?}
-    B -->|Plaintext hoặc mã hóa đảo ngược và có khóa| C[Có thể lấy mật khẩu gốc]
-    B -->|Hash nhanh không có salt| D[Dò đoán offline với chi phí thấp]
-    B -->|Password hash có salt và chi phí phù hợp| E[Dò đoán vẫn có thể xảy ra nhưng tốn tài nguyên hơn]
-    E --> F{Đoán đúng mật khẩu?}
-    F -->|Không| G[Chưa chiếm được bí mật bằng thử đoán đó]
-    F -->|Có| H[Nguy cơ dùng mật khẩu trên các dịch vụ]
+    A[Insider reads account records] --> B{How is password data stored?}
+    B -->|Plaintext or reversible encryption with key| C[Original password can be obtained]
+    B -->|Fast unsalted hash| D[Low-cost offline guessing]
+    B -->|Salted password hash with proper cost| E[Guessing still possible but more resource-intensive]
+    E --> F{Password guessed?}
+    F -->|No| G[Secret not compromised by that guess]
+    F -->|Yes| H[Risk of password use across services]
     C --> H
     D --> F
 ```
 
-Điểm khác biệt quan trọng: một hệ thống chỉ giới hạn **số lần thử đăng nhập vào API** không thể giới hạn số lần tính hash trên máy của người giữ bản sao. Sau khi dữ liệu bị sao chép, người phòng thủ không thể buộc kẻ tấn công giảm tốc độ thử đoán offline. Các biện pháp lưu trữ phải làm mỗi phép thử trở nên tốn kém ngay từ đầu.
+Crucial distinction: a system that only limits **login attempts against an API** cannot limit how many hashes are computed on the machine of someone holding a copy. Once data is copied, defenders cannot force an attacker to slow down offline guessing. Storage controls must make every guess expensive from the start.
 
-### Nếu DB lưu plaintext hoặc mật khẩu mã hóa giải được
+### If the DB Stores Plaintext or Decryptable Passwords
 
-Với cột `password = "mat-khau-vi-du"`, quyền `SELECT` đã đủ để đọc mật khẩu. Nếu ứng dụng mã hóa mật khẩu bằng khóa đối xứng, chỉ lộ DB có thể chưa đủ để giải mã khi khóa được bảo vệ riêng; nhưng một chủ thể vừa đọc được dữ liệu vừa lấy được khóa có thể giải mã hàng loạt. **Xác minh mật khẩu không đòi hỏi lấy lại mật khẩu gốc**, nên lưu trữ bằng mã hóa hai chiều thường tạo thêm bề mặt rủi ro không cần thiết.
+With a column `password = "example-password"`, `SELECT` alone suffices to read passwords. If the app encrypts passwords with a symmetric key, DB exposure alone might not allow decryption if the key is protected separately; however, an actor who can read both the data and the key can decrypt in bulk. **Password verification does not require recovering the original password**, so two-way encryption creates unnecessary attack surface.
 
-### Nếu DB lưu SHA-256 trực tiếp
+### If the DB Stores Direct SHA-256
 
-Một giá trị như `SHA-256(password)` không thể giải mã bằng thao tác trực tiếp, nhưng đây là hàm hash nhanh. Insider có thể thử nhiều ứng viên với chi phí nhỏ; nếu không có salt, các tài khoản dùng cùng mật khẩu cho kết quả hash giống nhau và có thể bị tấn công bằng các tập kết quả tính sẵn. **Hash một chiều không đồng nghĩa với hash phù hợp để lưu mật khẩu.**
+A value like `SHA-256(password)` cannot be directly decrypted, yet it is a fast hash function. An insider can test many candidates at low cost; without a salt, accounts with the same password produce identical hashes and are vulnerable to precomputed lookup sets. **A one-way hash is not automatically a suitable password storage hash.**
 
-### Nếu DB lưu password hash chuyên dụng
+### If the DB Stores Dedicated Password Hashes
 
-Khi ứng dụng dùng Argon2id, scrypt, bcrypt hoặc PBKDF2 với salt riêng và chi phí đủ cao, insider vẫn có thể chép verifier và thử đoán offline. Tuy nhiên, mỗi lần thử phải trải qua phép tính tốn thời gian và/hoặc bộ nhớ. Salt riêng khiến các tài khoản cùng mật khẩu cũng có verifier khác nhau và hạn chế việc dùng một kết quả đoán cho nhiều tài khoản. **Lớp bảo vệ này giảm hiệu quả của tấn công, không cam kết mật khẩu yếu sẽ không bị đoán ra.**
+When an application uses Argon2id, scrypt, bcrypt, or PBKDF2 with per-record salts and adequate cost, an insider can still copy verifiers and attempt offline guessing. However, each attempt must go through a time- and/or memory-intensive computation. Per-record salts give accounts with identical passwords different verifiers and curb reusing one guess across many accounts. **This defense reduces attack efficiency; it does not guarantee weak passwords won't be guessed.**
 
-## 4. Verifier được lưu thế nào để hạn chế thiệt hại?
+## 4. How Should Verifiers Be Stored to Limit Damage?
 
-Ví dụ dưới đây mô tả **cấu trúc**, không phải hash có giá trị xác thực. Phần giữa các dấu `<...>` chỉ là chỗ giữ chỗ để minh họa:
+The example below shows **structure**, not valid authentication hashes. Anything between `<...>` is an illustrative placeholder only:
 
 ```text
 users
@@ -94,126 +94,126 @@ users
   email: user42@example.test
   password_hash: "$argon2id$v=19$m=<memory>,t=<iterations>,p=<parallelism>$<salt>$<hash>"
 
-secrets-service (nếu triển khai pepper)
-  password_pepper: <bí mật lưu ngoài DB, quyền truy cập tách biệt>
+secrets-service (if pepper is deployed)
+  password_pepper: <secret stored outside DB, separately scoped permissions>
 ```
 
-Những thuộc tính cần kiểm tra:
+Properties to check:
 
-| Thành phần | Có cần giữ bí mật khỏi người đọc DB? | Tác dụng và giới hạn |
+| Component | Must it be kept secret from DB readers? | Purpose and limitations |
 | --- | --- | --- |
-| **Salt ngẫu nhiên riêng cho từng hash** | Không | Ngăn hash trùng nhau giữa các tài khoản và hạn chế bảng tra cứu/tính sẵn; không thay thế work factor |
-| **Thuật toán, phiên bản và tham số chi phí** | Không | Cho phép verify, quản trị và nâng cấp cấu hình; không phải bí mật để “giấu thuật toán” |
-| **Giá trị password hash** | Nên hạn chế đọc | Là verifier; nếu lộ có thể bị dùng để đoán offline, nên cần chống dò đoán từ thiết kế |
-| **Pepper** (tùy chọn) | **Có** | Bí mật bảo vệ thêm, phải giữ ngoài DB và phân quyền riêng; lộ cùng DB sẽ mất lợi ích bổ sung |
-| **Mật khẩu gốc** | Không được lưu lâu dài | Chỉ xử lý tạm thời trong luồng đăng ký/xác thực; tuyệt đối tránh lưu trong DB, backup, log |
+| **Per-hash unique random salt** | No | Prevents matching hashes across accounts and blocks precomputed/lookup tables; does not replace work factor |
+| **Algorithm, version, and cost parameters** | No | Enables verification, management, and configuration upgrades; not a secret for "security through obscurity" |
+| **Password hash value** | Should restrict read access | It is the verifier; if exposed it enables offline guessing, so it must resist guessing by design |
+| **Pepper** (optional) | **Yes** | Additional protective secret, must stay outside DB with separate permissions; loses added value if exposed with DB |
+| **Original password** | Must not be stored long-term | Processed only transiently during registration/authentication; strictly avoid storing in DB, backups, or logs |
 
-Về chọn thuật toán: **Argon2id** thường được ưu tiên cho hệ thống mới khi hạ tầng và thư viện hỗ trợ; nó cho phép điều chỉnh chi phí bộ nhớ và thời gian. **scrypt** là lựa chọn dùng nhiều bộ nhớ khác. **bcrypt** có lịch sử triển khai rộng nhưng cần lưu ý giới hạn đầu vào, thường là 72 byte; phải biết cách thư viện xử lý mật khẩu dài và cấu hình cost. **PBKDF2** chủ yếu tăng chi phí tính toán qua số vòng lặp và có thể cần trong những môi trường yêu cầu thuật toán/triển khai cụ thể. Các khuyến nghị tham số phụ thuộc thời điểm, tài nguyên và hoàn cảnh tuân thủ; hãy tham khảo tài liệu hiện hành và benchmark trước khi đưa vào sản xuất.
+On algorithm choice: **Argon2id** is generally preferred for new systems when infrastructure and libraries support it; it lets you tune memory and time cost. **scrypt** is another memory-hard option. **bcrypt** has wide deployment history, though you must mind its input limit—commonly 72 bytes—and verify how the library handles long passwords and cost config. **PBKDF2** primarily raises compute cost via iteration counts and may be required in environments mandating specific algorithms/implementations. Parameter guidance varies over time, resources, and compliance context; consult current documentation and benchmark before production deployment.
 
-Với mọi thuật toán, thư viện uy tín nên đảm nhiệm sinh salt, mã hóa verifier, xác minh và phát hiện hash cần nâng cấp. Không tự thiết kế cơ chế ghép chuỗi, không xem Base64 hay nhiều vòng SHA-256 tự viết là một giải pháp password hashing phù hợp.
+For any algorithm, a reputable library should handle salt generation, verifier encoding, verification, and detecting hashes needing upgrades. Never invent custom concatenation schemes, nor treat Base64 or self-written multiple rounds of SHA-256 as a valid password hashing solution.
 
-**Pepper** đòi hỏi thiết kế cẩn thận. Nó có thể được áp dụng thông qua cơ chế đã được đánh giá, chẳng hạn một bước HMAC bằng khóa bí mật được bảo vệ riêng theo kiến trúc của hệ thống. Cần tính đến cách thay đổi/thu hồi pepper và ảnh hưởng đến đăng nhập khi khóa mất hoặc bị lộ. Nếu insider đồng thời đọc được pepper từ biến môi trường, file cấu hình, backup hoặc dịch vụ quản lý bí mật, lợi ích của việc tách riêng sẽ bị vô hiệu hóa. Pepper **không** thay salt, không thay work factor, và không được mặc định là có trong mọi thư viện.
+**Pepper** requires careful engineering. It may be applied via a vetted mechanism, such as an HMAC step using a secret key protected separately under the system's architecture. Account for how to rotate/revoke the pepper and the login impact if the key is lost or exposed. If an insider can also read the pepper from environment variables, config files, backups, or the secret manager, the benefit of separation is negated. A pepper **does not** replace salts or work factors, and should not be assumed to exist natively in every library.
 
-## 5. Kiểm soát rủi ro theo từng lớp
+## 5. Layer-by-Layer Risk Controls
 
-Password hashing xử lý phần **giá trị mật khẩu khi verifier bị đọc trái phép**. Mô hình đe dọa insider còn cần các lớp bảo vệ làm giảm khả năng đọc, sao chép, lan truyền và lạm dụng dữ liệu.
+Password hashing addresses **the password value when a verifier is read without authorization**. The insider threat model also needs layers that reduce the likelihood of reading, copying, spreading, and misusing data.
 
-### Lớp 1 — Phân quyền và giới hạn dữ liệu
+### Layer 1 — Permissions and Data Minimization
 
-- Áp dụng **least privilege**: dịch vụ đăng nhập cần quyền đọc/ghi verifier phù hợp; công cụ hỗ trợ khách hàng hoặc phân tích nghiệp vụ không nên mặc định thấy cột `password_hash`.
-- Tách vai trò đọc số liệu, quản trị DB, vận hành hệ thống và quản lý bí mật. Tránh một tài khoản có thể đồng thời lấy bản xuất verifier, đọc kho pepper và thao tác đặt lại mật khẩu.
-- Hạn chế **cột, hàng và khoảng thời gian** theo nhu cầu công việc; ưu tiên view hoặc API hỗ trợ trả về đúng thông tin cần dùng, loại bỏ trường xác thực.
-- Dùng quyền truy cập có thời hạn cho tình huống khẩn cấp (*break-glass*), có lý do, phê duyệt và ghi nhận rõ ràng khi phù hợp với tổ chức.
-- Quản lý quyền trên bản sao lưu, ảnh chụp DB và môi trường thử nghiệm chặt như trên dữ liệu sản xuất; giảm số bản sao tồn tại và hạn chế xuất dữ liệu không cần thiết.
+- Apply **least privilege**: the login service needs appropriate read/write access to verifiers; customer support or business analytics tools should not see the `password_hash` column by default.
+- Separate roles for metrics reading, DB administration, system operations, and secret management. Avoid letting a single account export verifiers, read the pepper store, and perform password resets.
+- Restrict **columns, rows, and time windows** to job requirements; prefer views or support APIs returning only necessary fields, excluding authentication columns.
+- Use time-bound emergency (*break-glass*) access with justification, approval, and clear audit logging where appropriate for the organization.
+- Govern permissions on backups, DB snapshots, and test environments as strictly as production data; minimize the number of copies and restrict unnecessary exports.
 
-Tách dữ liệu xác thực khỏi dữ liệu phân tích là biện pháp có hiệu quả thực tế: nhiều nhóm cần biết số người dùng đăng nhập hoặc trạng thái tài khoản, nhưng **không cần** cột chứa verifier để làm việc đó.
+Separating authentication data from analytics data is a practical, effective control: many teams need to know how many users logged in or account status, yet **do not need** the verifier column to do so.
 
-### Lớp 2 — Chống dò đoán ngoại tuyến ở bản ghi đã lộ
+### Layer 2 — Offline Guessing Resistance on Exposed Records
 
-- Lưu bằng password hashing chuyên dụng cùng **salt ngẫu nhiên riêng** cho từng hash; lưu tham số/phiên bản để xác minh đúng và hỗ trợ chuyển đổi về sau.
-- Đo thời gian và mức tiêu thụ bộ nhớ của mỗi phép hash trên máy chủ thực tế; chọn chi phí đủ lớn trong giới hạn tải đăng ký, đăng nhập, đổi mật khẩu và nguy cơ từ chối dịch vụ.
-- Có quy trình **rehash sau xác minh thành công** khi thuật toán hoặc tham số cũ không còn phù hợp. Nếu một tài khoản không đăng nhập lâu, cân nhắc yêu cầu đặt lại mật khẩu theo kế hoạch thay vì giữ cấu hình yếu mãi mãi.
-- Nếu dùng pepper, đặt trong ranh giới quyền riêng, quản lý vòng đời khóa và đánh giá rõ đối tượng nào có thể lấy được pepper trong từng sự cố.
+- Store using dedicated password hashing with a **unique random salt** per hash; record parameters/version for accurate verification and future migration.
+- Benchmark runtime and memory consumption per hash on real servers; choose a cost high enough within registration, login, password-change, and denial-of-service limits.
+- Establish a **rehash-after-successful-verification** process when older algorithms or parameters no longer meet policy. If an account has been inactive for a long time, consider a planned password reset rather than leaving weak settings indefinitely.
+- If using a pepper, place it behind a separate permission boundary, manage key lifecycle, and clearly evaluate who could obtain the pepper in each incident scenario.
 
-### Lớp 3 — Giới hạn truy cập vào bản sao và hệ thống phụ trợ
+### Layer 3 — Restricting Access to Copies and Auxiliary Systems
 
-- Loại bỏ mật khẩu gốc, token đặt lại mật khẩu, phiên đăng nhập và bí mật khỏi log request, telemetry, traceback, cảnh báo và các bản xuất hỗ trợ.
-- Bảo vệ backup bằng quyền truy cập tách biệt, giới hạn sao chép/tải xuống, mã hóa dữ liệu lưu trữ và quy trình xóa bản sao hết hạn.
-- Sử dụng mã hóa khi truyền và mã hóa khi lưu như lớp bổ trợ. Nhớ rằng **mã hóa ổ đĩa hoặc TDE không che dữ liệu khỏi người đã được quyền đọc qua DB**.
-- Giám sát việc xuất dữ liệu hàng loạt, truy vấn bất thường, truy cập ngoài giờ hoặc truy cập từ nguồn lạ; đưa log kiểm toán vào hệ thống hạn chế quyền sửa/xóa.
+- Strip raw passwords, password reset tokens, login sessions, and secrets from request logs, telemetry, tracebacks, alerts, and support exports.
+- Protect backups with separate access permissions, download/copy restrictions, encryption at rest, and expiration deletion policies.
+- Use encryption in transit and encryption at rest as supporting layers. Remember that **disk encryption or TDE does not hide data from someone authorized to query through the DB**.
+- Monitor bulk data exports, anomalous queries, off-hours access, or access from unfamiliar sources; send audit logs to a tamper-resistant/append-restricted store.
 
-### Lớp 4 — Bảo vệ bước chiếm tài khoản nếu mật khẩu bị đoán đúng
+### Layer 4 — Protecting Against Account Takeover If a Password Is Guessed
 
-- Áp dụng MFA hoặc cơ chế xác thực mạnh hơn cho các tài khoản phù hợp; cân nhắc phương án chống lừa đảo khi yêu cầu mức bảo đảm cao.
-- Giới hạn tốc độ và theo dõi đăng nhập bất thường để ngăn thử mật khẩu **online** và phát hiện dấu hiệu chiếm tài khoản.
-- Trả thông báo lỗi đăng nhập không tiết lộ có tồn tại tài khoản hay không; thiết kế quy trình đặt lại mật khẩu bằng token ngẫu nhiên, có hạn sử dụng, sử dụng một lần và lưu bảo vệ thích hợp.
-- Quản lý phiên, thiết bị và thông báo hoạt động bất thường. Nếu mật khẩu đã lộ, xem xét thu hồi phiên đang tồn tại theo phạm vi và chính sách ứng phó.
+- Enforce MFA or stronger authentication mechanisms for appropriate accounts; consider phishing-resistant methods when higher assurance is required.
+- Apply rate limiting and anomalous login monitoring to stop **online** password guessing and detect takeover indicators.
+- Return login error messages that do not reveal account existence; design password reset flows with random, short-lived, single-use tokens stored safely.
+- Manage sessions and devices and notify on unusual activity. If passwords were exposed, evaluate revoking active sessions according to scope and response policy.
 
-Không có lớp nào ở trên tự thay thế toàn bộ các lớp khác. Chẳng hạn, MFA có thể chặn đăng nhập bằng mật khẩu đã đoán ra, nhưng không làm việc thử đoán hash ngoại tuyến trở nên tốn kém hơn. Tương tự, Argon2id không ngăn một vai trò hỗ trợ có quyền quản trị đặt lại mật khẩu cho người khác thông qua một luồng nghiệp vụ sai.
+None of the layers above fully replaces the others. For instance, MFA can block login with a guessed password, but does not make offline hash guessing more expensive. Likewise, Argon2id does not stop a support role with administrative rights from resetting someone else's password through a flawed business workflow.
 
-## 6. Phân tích ba trường hợp mở rộng quyền
+## 6. Analyzing Three Privilege-Escalation Cases
 
-**Trường hợp A — Insider chỉ có quyền đọc `users.password_hash`.** Đây là trường hợp nền. Khả năng chính là mang verifier đi để thử đoán ngoại tuyến. Password hashing với salt và chi phí phù hợp có tác dụng trực tiếp; least privilege, giới hạn bản xuất và audit làm giảm khả năng lấy dữ liệu. Nếu có pepper nằm ngoài quyền của insider, nó tạo thêm rào cản, tùy cách triển khai.
+**Case A — Insider only has read access to `users.password_hash`.** This is the baseline scenario. The primary capability is taking verifiers for offline guessing. Password hashing with per-record salts and proper cost acts directly; least privilege, export limits, and auditing reduce extraction likelihood. If a pepper exists outside the insider's permissions, it adds another hurdle depending on implementation.
 
-**Trường hợp B — Insider đọc DB và log của ứng dụng.** Nếu log có mật khẩu gốc hoặc token đặt lại, người đó có thể không cần đoán hash. Ưu tiên là loại bỏ thông tin nhạy cảm khỏi đường đi của log và kiểm soát các quyền đọc log. Chỉ cải thiện work factor của Argon2id không giải quyết được đường rò rỉ này.
+**Case B — Insider reads both the DB and application logs.** If logs contain raw passwords or reset tokens, the actor may not need to guess hashes at all. Priority is stripping sensitive data from logging pipelines and locking down log read permissions. Merely raising Argon2id's work factor does not close this leak path.
 
-**Trường hợp C — Insider có quyền vào tiến trình ứng dụng hoặc kho bí mật.** Đối tượng có thể lấy pepper, sửa mã xác thực, truy cập mật khẩu khi người dùng đang nhập hoặc thao tác các luồng phục hồi. Mô hình đe dọa lúc này khác trường hợp chỉ đọc DB, phải bổ sung phân quyền triển khai, kiểm soát thay đổi, quản lý bí mật, cách ly runtime, phê duyệt thay đổi nhạy cảm và giám sát. Hash vẫn là lớp bảo vệ quan trọng, nhưng **không thể cam kết bảo vệ trước chủ thể kiểm soát toàn bộ luồng xác thực**.
+**Case C — Insider has access to the application runtime or secret store.** The actor can retrieve the pepper, alter authentication code, capture passwords as users log in, or manipulate recovery flows. The threat model here differs from DB-read-only, requiring deployment access controls, change management, secret management, runtime isolation, approval for sensitive changes, and monitoring. Hashes remain an important defense, yet **cannot guarantee protection against an actor controlling the entire authentication pipeline**.
 
-| Năng lực của insider | Biện pháp bảo vệ có tác dụng đáng kể | Điều còn phải lo |
+| Insider capability | Controls with significant effect | Remaining concerns |
 | --- | --- | --- |
-| Chỉ đọc bảng tài khoản | Argon2id/scrypt/bcrypt/PBKDF2 cấu hình đúng, salt riêng, hạn chế quyền đọc, audit | Mật khẩu yếu vẫn có thể bị đoán offline; bản sao đã xuất có thể tồn tại lâu |
-| Đọc DB và kho backup | Phân quyền backup riêng, quản lý bản xuất, mã hóa và lưu giữ có kiểm soát | Rủi ro lan rộng qua nhiều bản sao, dữ liệu cũ có cấu hình hash yếu |
-| Đọc DB và log chứa dữ liệu nhạy cảm | Loại bỏ/masking dữ liệu nhạy cảm, quyền đọc log tối thiểu | Có thể lộ mật khẩu hoặc token trực tiếp dù password hash mạnh |
-| Đọc DB và pepper | Phân tách quyền quản lý bí mật, giám sát truy cập khóa, kế hoạch xoay khóa | Lợi ích phòng vệ bổ sung của pepper có thể mất |
-| Điều khiển máy chủ xác thực hoặc luồng đặt lại | Phân quyền triển khai, kiểm soát thay đổi, giám sát, bảo vệ runtime và recovery | Có thể vượt qua những giả định của mô hình chỉ đọc DB |
+| Read-only access to accounts table | Properly configured Argon2id/scrypt/bcrypt/PBKDF2, per-record salt, read restrictions, audit | Weak passwords can still be guessed offline; exported copies can persist long-term |
+| Reads DB and backup store | Separate backup permissions, export controls, encryption, controlled retention | Spread across multiple copies, legacy data with weak hash configs |
+| Reads DB and logs with sensitive data | Stripping/masking sensitive fields, minimal log read permissions | Direct exposure of passwords or tokens despite strong password hashes |
+| Reads DB and pepper | Separation of secret-management roles, key access monitoring, rotation plan | Additional protective benefit of pepper may be lost |
+| Controls authentication server or reset flow | Deployment permissions, change control, monitoring, runtime and recovery protection | Can bypass assumptions of the DB-read-only model |
 
-### Ví dụ tự kiểm tra mô hình đe dọa
+### Threat Model Self-Check Example
 
-Giả sử đội hỗ trợ muốn xuất danh sách 20.000 tài khoản để xử lý lỗi email. Bản xuất được đề nghị gồm `user_id`, `email`, `created_at`, `password_hash` và `last_login_at`. Một thiết kế tốt nên trả lời:
+Suppose the support team wants to export a list of 20,000 accounts to troubleshoot email delivery issues. The proposed export includes `user_id`, `email`, `created_at`, `password_hash`, and `last_login_at`. A sound design answers:
 
-1. Công việc hỗ trợ email có cần `password_hash` không? **Không**. Loại bỏ cột này trong view/API xuất dữ liệu.
-2. Nếu một bản xuất cũ đã chứa verifier thì sao? **Đánh giá phạm vi truy cập, nơi lưu bản sao và khả năng dò đoán offline**; không mặc định mật khẩu đã an toàn chỉ vì dữ liệu là hash.
-3. Nếu hash hiện tại là SHA-256 không salt? **Ưu tiên chuyển đổi sang password hasher chuyên dụng**, đánh giá khả năng phải đặt lại mật khẩu hoặc xử lý theo chính sách sự cố, thay vì chỉ siết giao diện đăng nhập.
-4. Nếu đang dùng Argon2id, có thể bỏ qua sự cố không? **Không**. Cần kiểm tra độ mạnh của cấu hình, phạm vi tài khoản, quyền đọc liên quan, dấu hiệu lạm dụng và thời gian tồn tại bản sao.
+1. Does email support need `password_hash`? **No**. Omit this column from the export view/API.
+2. What if an older export already contained verifiers? **Assess access scope, copy storage locations, and offline guessing feasibility**; never assume passwords are safe merely because the data is hashed.
+3. What if current hashes are unsalted SHA-256? **Prioritize migrating to a dedicated password hasher**, and evaluate requiring password resets or handling per incident policy, rather than only tightening the login UI.
+4. If Argon2id is already in use, can the incident be ignored? **No**. Verify configuration strength, account scope, related read permissions, signs of abuse, and copy retention duration.
 
-## 7. Phát hiện và phản ứng khi nghi ngờ lạm dụng quyền đọc
+## 7. Detecting and Responding to Suspected Read-Access Abuse
 
-Khả năng phát hiện và phản ứng quyết định mức độ thiệt hại sau khi một insider đọc dữ liệu. Các tín hiệu đáng chú ý gồm truy vấn hoặc bản xuất với số lượng tài khoản không phù hợp nhiệm vụ, truy cập bảng xác thực từ công cụ phân tích, tải backup không thuộc ca trực, yêu cầu quyền vượt nhu cầu và thay đổi bất thường trên tài khoản vận hành.
+Detection and response determine the extent of damage after an insider reads data. Notable signals include queries or exports covering account volumes mismatched to job duties, access to authentication tables from analytics tools, off-shift backup downloads, excessive permission requests, and unusual activity on operational accounts.
 
-Một quy trình ứng phó có thể theo thứ tự:
+A response workflow can follow this sequence:
 
-1. **Khoanh vùng và bảo toàn chứng cứ:** xác định tài khoản, quyền đã sử dụng, các bảng/cột, khoảng thời gian, log truy cập và đường đi của bản xuất; bảo toàn log đáng tin cậy theo quy trình điều tra.
-2. **Ngăn tiếp diễn:** thu hồi hoặc giới hạn quyền bị lạm dụng, vô hiệu hóa thông tin truy cập bị chiếm, hạn chế tải bản sao lưu và chặn đường xuất dữ liệu tương ứng.
-3. **Đánh giá dữ liệu bị lộ:** phân biệt plaintext, hash nhanh không salt, password hash có salt và cấu hình mạnh; xác minh việc có lộ pepper, token, log hoặc khóa liên quan hay không.
-4. **Giảm hậu quả cho tài khoản:** tùy mức độ rủi ro, yêu cầu đặt lại mật khẩu, thu hồi phiên, tăng kiểm tra đăng nhập, thông báo cho các bên bị ảnh hưởng theo quy trình phù hợp; khuyến nghị đổi mật khẩu ở dịch vụ khác nếu có nguy cơ dùng lại.
-5. **Khắc phục nguyên nhân:** giới hạn quyền lâu dài, bỏ cột nhạy cảm khỏi báo cáo, kiểm soát log/backup, nâng cấp password hasher và kiểm tra rằng các bản sao không cần thiết đã được xử lý.
+1. **Contain and preserve evidence:** identify the account, permissions used, tables/columns, time window, access logs, and export path; preserve trustworthy logs per investigation procedures.
+2. **Stop ongoing access:** revoke or restrict abused privileges, disable compromised credentials, block backup downloads, and close the corresponding export path.
+3. **Assess exposed data:** distinguish plaintext, fast unsalted hashes, salted password hashes, and strong configurations; determine whether peppers, tokens, logs, or related keys were also exposed.
+4. **Mitigate account impact:** based on risk, require password resets, revoke sessions, tighten login checks, and notify affected parties per proper procedures; advise changing passwords on other services if reuse is plausible.
+5. **Remediate root cause:** enforce lasting permission limits, drop sensitive columns from reports, lock down logs/backups, upgrade the password hasher, and verify unnecessary copies have been purged.
 
-Không thể “rút lại” một bản sao dữ liệu đã bị tải ra ngoài. Việc đổi quyền DB sau sự cố chỉ chặn những lần đọc mới. Nếu trước đó mật khẩu được lưu ở dạng rõ, phải giả định bí mật có thể đã bị tiết lộ và đưa việc đặt lại mật khẩu vào kế hoạch phản ứng. Nếu là password hash, mức độ khẩn cấp phụ thuộc thuật toán, tham số, chất lượng mật khẩu, phạm vi dữ liệu và dấu hiệu thực tế, chứ không chỉ dựa vào tên thuật toán.
+A copy of data already exfiltrated cannot be "recalled." Changing DB permissions after an incident only blocks new reads. If passwords were stored in plaintext beforehand, assume secrets may have been revealed and include password resets in the response plan. For password hashes, urgency depends on algorithm, parameters, password quality, data scope, and real indicators—not just the algorithm name.
 
-## 8. Bảng kiểm đánh giá thiết kế trước khi triển khai
+## 8. Pre-Deployment Design Review Checklist
 
-| Câu hỏi đánh giá | Dấu hiệu thiết kế đã xử lý tốt |
+| Assessment question | Sign of well-addressed design |
 | --- | --- |
-| Ai có quyền đọc verifier trong DB, backup, log, môi trường thử nghiệm? | Danh sách vai trò, lý do truy cập và phạm vi dữ liệu được ghi nhận; quyền không cần thiết đã loại bỏ |
-| Nếu toàn bộ bảng `users` bị sao chép, mật khẩu gốc có lộ ngay không? | Không lưu plaintext hay mật khẩu mã hóa có thể giải mã như cơ chế xác minh mặc định |
-| Verifier đang dùng loại hash nào? | Có password hasher chuyên dụng, salt riêng, tham số phù hợp và thư viện được duy trì |
-| Chi phí tính toán được chọn như thế nào? | Có benchmark theo tải hệ thống, quan sát chi phí CPU/bộ nhớ và lộ trình nâng cấp |
-| Nếu dùng pepper, ai có thể đọc được? | Bí mật nằm ngoài DB, quyền tách biệt và có kế hoạch xử lý mất/lộ khóa |
-| Có trường nhạy cảm trong log hoặc bản xuất hỗ trợ không? | Có cơ chế giảm dữ liệu, kiểm tra nội dung log, giới hạn quyền và thời gian giữ |
-| Có phát hiện được hành vi đọc/xuất lượng lớn bất thường không? | Có audit đáng tin cậy, cảnh báo theo bối cảnh và quy trình phản ứng |
-| Nếu mật khẩu bị đoán đúng, còn kiểm soát nào? | MFA/biện pháp xác thực bổ sung, rate limiting, theo dõi phiên và phục hồi tài khoản an toàn |
+| Who can read verifiers in DB, backups, logs, and test environments? | Roles, access justification, and data scope are documented; unnecessary permissions removed |
+| If the entire `users` table is copied, are original passwords immediately exposed? | No plaintext or decryptable encrypted passwords stored as the default verification mechanism |
+| What kind of hash do verifiers use? | Dedicated password hasher, per-record salts, suitable parameters, and maintained library |
+| How was computational cost chosen? | Benchmarked against system load, CPU/memory footprint monitored, upgrade path defined |
+| If a pepper is used, who can read it? | Secret sits outside DB, separate permissions, loss/exposure handling plan exists |
+| Are sensitive fields present in logs or support exports? | Data minimization in place, log content audited, access and retention restricted |
+| Can anomalous bulk reads/exports be detected? | Reliable audit logs, context-aware alerts, and response procedure |
+| If a password is guessed, what controls remain? | MFA/additional authentication factors, rate limiting, session monitoring, and secure account recovery |
 
-## 9. Điều cần ghi nhớ
+## 9. Key Takeaways
 
-- **Đừng chỉ hỏi “DB có bị hack không?”** Hãy hỏi ai có quyền đọc DB một cách hợp lệ, họ có thể lấy được cột nào và dữ liệu được sao chép đến đâu.
-- **Password hashing giảm hậu quả khi verifier bị đọc.** Salt riêng và work factor phù hợp cản trở việc dò đoán ngoại tuyến; không loại bỏ hoàn toàn rủi ro từ mật khẩu yếu.
-- **Phân quyền giảm phạm vi tiếp cận.** Người hỗ trợ nghiệp vụ thường không cần đọc verifier; giảm quyền theo cột, bản sao và nhiệm vụ giúp giảm số tài khoản chịu tác động.
-- **Pepper chỉ hữu ích khi ranh giới quyền thực sự tách biệt.** Đặt pepper cùng DB, log hoặc cùng bộ backup mà insider đọc được sẽ phá vỡ giả định bảo vệ.
-- **Không nhầm các lớp kiểm soát.** TLS/TDE, MFA, rate limiting, audit, password hashing và quản lý bí mật bảo vệ những đường tấn công khác nhau và cần phối hợp.
-- **Luôn cập nhật mô hình khi quyền thay đổi.** Người chỉ đọc DB, người đọc cả log và người điều khiển runtime ứng dụng là ba năng lực khác nhau, với rủi ro và biện pháp giảm thiểu khác nhau.
+- **Don't only ask "Can the DB be hacked?"** Ask who has legitimate read access to the DB, which columns they can pull, and where copies of the data end up.
+- **Password hashing reduces damage when verifiers are read.** Per-record salts and proper work factors hinder offline guessing; they do not eliminate risk from weak passwords entirely.
+- **Permission scoping shrinks exposure surface.** Business support staff rarely need verifiers; restricting access by column, copy, and role limits affected accounts.
+- **A pepper only helps when permission boundaries are genuinely separate.** Putting the pepper in the same DB, logs, or backups readable by an insider breaks the security assumption.
+- **Do not confuse control layers.** TLS/TDE, MFA, rate limiting, auditing, password hashing, and secret management defend against different attack paths and must work together.
+- **Keep the model updated as permissions change.** Someone reading only the DB, someone reading logs as well, and someone controlling the app runtime represent three distinct capability levels with different risks and mitigations.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): thuật toán lưu mật khẩu, salt, pepper, work factor và nâng cấp hash.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): giới hạn dữ liệu nhạy cảm trong log, kiểm soát truy cập và bảo vệ nhật ký.
-- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b/): password verifier, yêu cầu chống dò đoán offline và quản lý xác thực.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password storage algorithms, salt, pepper, work factors, and hash upgrades.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): limiting sensitive data in logs, access control, and log protection.
+- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b/): password verifiers, offline guessing resistance requirements, and authentication management.

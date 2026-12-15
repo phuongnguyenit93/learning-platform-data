@@ -1,126 +1,126 @@
-# Records manager role: Vai trò quản trị hồ sơ trong phân loại và tối thiểu hóa dữ liệu
+# Records manager role: The role of records governance in data classification and minimization
 
-Một hệ thống đặt lịch đa tenant lưu thông tin khách hàng, xác nhận giao dịch, yêu cầu hỗ trợ, logs, exports, message events và backups. Nhóm kỹ thuật muốn xóa hồ sơ giao dịch sau một khoảng thời gian để giảm rủi ro; nhóm chăm sóc khách hàng muốn giữ lịch sử để tra cứu; bảo mật muốn giữ một tập audit tối thiểu; pháp chế thông báo một số hồ sơ liên quan đến tranh chấp phải được bảo toàn; BI muốn tái sử dụng dữ liệu cũ cho báo cáo; và vendor có các bản sao riêng. Ai xác định **thời điểm bắt đầu tính thời hạn**, **căn cứ giữ hồ sơ**, **hồ sơ nào cần bảo toàn**, **khi nào được hủy**, **bằng chứng phải lưu**, và **ai chịu trách nhiệm phối hợp các bản sao**?
+A multi-tenant booking system stores customer information, transaction confirmations, support requests, logs, exports, message events, and backups. Engineering wants to delete transaction records after a period to lower risk; customer support wants to retain history for lookups; security wants to keep a minimal audit set; legal notifies teams that certain dispute-related records must be preserved; BI wants to reuse older data for reporting; and vendors hold their own copies. Who determines **when the retention clock starts**, **the legal basis for keeping records**, **which records require preservation**, **when destruction is permitted**, **what evidence must be saved**, and **who coordinates across copies**?
 
-Đó là một phần trọng yếu của **Records Manager** — người hoặc chức năng quản trị hồ sơ, thiết kế và duy trì **chính sách, lịch lưu giữ, cấu trúc hồ sơ, tiêu chí bảo quản/hủy, trách nhiệm, bằng chứng và khả năng truy xuất** theo các yêu cầu kinh doanh, pháp lý, hợp đồng và rủi ro đã được xác định bởi các bên có thẩm quyền. Records Manager không đồng nghĩa với quản trị viên database, và không mặc định có quyền đọc tất cả dữ liệu cá nhân.
+That forms a core part of the **Records Manager** role—the individual or function that designs and maintains **policies, retention schedules, record structures, preservation/destruction criteria, accountabilities, evidence, and retrievability** aligned with business, statutory, contractual, and risk requirements defined by authorized parties. A Records Manager is not a database administrator and does not automatically hold permission to read all personal data.
 
-Bài học thuộc chương **Governance** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**: thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ inventory và nhãn nhạy cảm đến mục đích, chia sẻ, masking, giới hạn thu thập, retention, xóa và bảo vệ logs, bản sao, dữ liệu test. **Records manager role** là đề bài trực tiếp: mô tả quyền hạn, ranh giới, RACI, quy trình ra quyết định, phối hợp thực thi, cách chứng minh và bài tập thực hành khi tổ chức có nhiều loại hồ sơ và nơi lưu trữ.
+This lesson belongs to the **Governance** chapter of module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**: designing data classification and minimization policies from inventory and sensitivity labels through purpose definition, sharing limits, masking, collection minimization, retention, deletion, and safeguarding logs, copies, and test data. **Records manager role** addresses this directly: defining powers, boundaries, RACI, decision workflows, execution coordination, proof requirements, and hands-on exercises across diverse record types and storage systems.
 
-> **Lưu ý phạm vi:** Chức danh Records Manager và thẩm quyền cuối cùng khác nhau giữa tổ chức/ngành/quốc gia. Các vai trò, thời hạn, số ngưỡng, danh mục và API trong tài liệu là **mô hình minh họa**, không phải ý kiến pháp lý hoặc retention schedule áp dụng sẵn. Các yêu cầu luật định, hold, bảo quản hoặc tiêu hủy phải do bộ phận có thẩm quyền xác nhận; không tự xóa dữ liệu production để thử quy trình.
+> **Scope note:** The Records Manager title and final decision authority vary across organizations, industries, and jurisdictions. All roles, durations, thresholds, catalogs, and APIs in this lesson are **illustrative models**, not legal advice or ready-made statutory retention schedules. Statutory mandates, holds, preservation orders, and destruction approvals must be confirmed by qualified internal authorities; never delete production data to test workflows.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **record** là bằng chứng của hoạt động với nội dung, ngữ cảnh và cấu trúc; phân biệt record với DB row, operational copy, working draft, dữ liệu cá nhân và audit log.
-- Thiết kế **Records Management Policy, File Plan, Records Classification Scheme, Retention and Disposition Schedule, Record Series Inventory** có version và owner.
-- Phân định trách nhiệm của **Records Manager, Data Owner, Privacy/DPO, Legal, Security, DBA/Platform, Service Owner, Archivist, Auditor và Vendor Owner**.
-- Xác định **business event T0, căn cứ bảo toàn, retention rule, legal hold, restriction of use, approved disposal và evidence requirements**.
-- Điều phối **paper/digital records, DB, queues, search/RAG, logs/APM, export files, object versions, backups, vendors và test data** với giới hạn kỹ thuật riêng.
-- Thiết kế **RACI, segregation of duties, dual approval, hold override prevention, records declaration, disposition review, transfer of custody và incident escalation**.
-- Viết và đọc **YAML governance contract, JSON decision/evidence, SQL metadata tables, Java/Spring Boot policy integration, pseudocode, Mermaid**.
-- Xây bộ **KPI, 100 tình huống kiểm thử, runbooks, case study đa tenant, bài tập và checklist** không gây leak qua hệ thống quản trị hồ sơ.
+- Explain a **record** as evidence of an activity carrying content, context, and structure; distinguish a record from a database row, operational copy, working draft, personal data, and audit logs.
+- Design a versioned and owned **Records Management Policy, File Plan, Records Classification Scheme, Retention and Disposition Schedule, and Record Series Inventory**.
+- Partition responsibilities across **Records Manager, Data Owner, Privacy/DPO, Legal, Security, DBA/Platform, Service Owner, Archivist, Auditor, and Vendor Owner**.
+- Determine **business event T0, preservation basis, retention rules, legal holds, restrictions on use, approved disposition, and evidence requirements**.
+- Coordinate across **paper/digital records, DBs, queues, search/RAG, logs/APM, export files, object versions, backups, vendors, and test data** respecting each system's technical limits.
+- Design **RACI, segregation of duties, dual approvals, hold override guards, record declaration, disposition reviews, custody transfers, and incident escalation**.
+- Write and interpret **YAML governance contracts, JSON decisions/evidence, SQL metadata tables, Java/Spring Boot policy integrations, pseudocode, and Mermaid diagrams**.
+- Build **KPIs, 100 test scenarios, runbooks, a multi-tenant case study, exercises, and checklists** without creating leaks through the records governance system itself.
 
-## 1. “Record” là gì và vì sao cần người quản trị?
+## 1. What Is a “Record” and Why Does It Need Governance?
 
-Trong quản trị hồ sơ, **record** thường là thông tin được tạo, nhận và duy trì làm bằng chứng và tài sản thông tin của một hoạt động hoặc nghĩa vụ. Nó cần **nội dung + ngữ cảnh + cấu trúc** để có thể hiểu, tin cậy và sử dụng đúng mục đích. Một record có thể là tài liệu giấy, tệp điện tử, tập bản ghi hệ thống, thông điệp giao dịch, hợp đồng có chữ ký, ticket quyết định hoặc audit event.
+In records management, a **record** is typically information created, received, and maintained as evidence and an information asset of an activity or obligation. It needs **content + context + structure** to remain understandable, trustworthy, and usable for its intended purpose. A record may take the form of a paper document, electronic file, structured system record set, transaction message, signed contract, decision ticket, or audit event.
 
-### 1.1. Record khác một DB row
+### 1.1. A Record Differs from a Database Row
 
-Một dòng bảng booking có thể là một thành phần của record giao dịch; evidence đầy đủ có thể gồm xác nhận đặt lịch, thời điểm, trạng thái, phê duyệt, điều kiện hợp đồng và bản sửa đổi. Ngược lại, một cache key tạm có thể chỉ là bản sao operational, không phải record of authority độc lập, nhưng vẫn là **dữ liệu phải quản lý lifecycle** nếu chứa thông tin nhạy cảm.
+A booking table row may be one component of a transaction record; complete evidence might include the booking confirmation, timestamp, status, approvals, contract terms, and revisions. Conversely, a transient cache key may be merely an operational copy rather than an authoritative record of its own—yet it remains **data requiring lifecycle governance** if it holds sensitive values.
 
-### 1.2. Record khác “mọi dữ liệu đều phải giữ”
+### 1.2. A Record Does Not Mean “Keep Every Byte”
 
-Không phải mọi event trace, debug screenshot hoặc intermediate ETL Parquet đều phải giữ lâu như business record. Nguyên tắc **records management** không cho phép “giữ mọi thứ phòng khi cần”. Cần xác định nhóm hồ sơ nào có giá trị làm bằng chứng, mục đích bảo quản và schedule đã phê duyệt; dữ liệu không còn cần hoặc không có căn cứ lưu phải được hạn chế/xử lý theo chính sách.
+Not every event trace, debug screenshot, or intermediate ETL Parquet file warrants business-record retention. **Records management** principles forbid “keeping everything just in case”. Teams must define which record groups possess evidential value, their preservation purpose, and approved schedules; data lacking retention basis or active purpose must be restricted or disposed per policy.
 
-### 1.3. Record có thể chứa PII, secrets hoặc dữ liệu bí mật kinh doanh
+### 1.3. Records Can Contain PII, Secrets, or Trade Secrets
 
-Một hồ sơ có retention dài không vì vậy được công khai. Classification, access policy và minimization tiếp tục áp dụng trong thời gian bảo toàn. Một record giữ để giải quyết tranh chấp có thể **RETENTION_ONLY** và bị cấm dùng lại cho marketing hoặc AI training.
+A long retention period never turns a record public. Classification, access policies, and minimization remain active throughout preservation. A record kept for dispute resolution may shift to **`RETENTION_ONLY`** and be barred from marketing or AI training.
 
-### 1.4. Tính chất hồ sơ cần bảo vệ
+### 1.4. Record Qualities Requiring Protection
 
-| Tính chất | Câu hỏi | Ví dụ kiểm soát |
+| Property | Question | Example control |
 |---|---|---|
-| Authenticity | Có thể xác minh nguồn gốc/authority? | Trusted actor/source metadata |
-| Reliability | Có đáng tin để phản ánh sự kiện? | Business event controls |
-| Integrity | Có bị thay đổi trái phép? | Versioning, approval, checksums |
-| Usability | Có thể tìm, hiểu và truy xuất khi được phép? | File plan, metadata, format preservation |
-| Confidentiality | Ai được xem và dùng? | Label, RBAC/ABAC, encryption |
-| Retention integrity | Có giữ đúng hạn và hủy đúng điều kiện? | Trigger, schedule, holds, disposition evidence |
+| Authenticity | Can origin and authority be verified? | Trusted actor/source metadata |
+| Reliability | Does it faithfully represent the event? | Business event controls |
+| Integrity | Has it suffered unauthorized alteration? | Versioning, approvals, checksums |
+| Usability | Can authorized users locate, read, and retrieve it? | File plan, metadata, format preservation |
+| Confidentiality | Who may view and use it? | Labels, RBAC/ABAC, encryption |
+| Retention integrity | Is it preserved on schedule and disposed cleanly? | Triggers, schedules, holds, disposition proof |
 
-Records Manager phối hợp thiết kế các yêu cầu này, nhưng công cụ kỹ thuật và cơ quan quyền hạn thực thi có thể do nhiều nhóm khác quản lý.
+The Records Manager helps specify these requirements, while technical teams and authorized governance bodies enforce them across platforms.
 
-## 2. Charter của Records Manager
+## 2. The Records Manager Charter
 
-Một **role charter** cần mô tả mục tiêu, scope, thẩm quyền, giới hạn, kết quả giao nộp, escalation và kiểm tra độc lập.
+A **role charter** specifies objectives, scope, authority, limitations, deliverables, escalation paths, and independent verification.
 
-### 2.1. Mục tiêu
+### 2.1. Objectives
 
-Đảm bảo hồ sơ:
-1. Được **nhận diện và khai báo** đúng loại.
-2. Có **metadata/owner/classification** đủ theo policy.
-3. Được **duy trì nguyên vẹn, truy xuất có kiểm soát** trong thời hạn phù hợp.
-4. Không bị giữ hoặc sử dụng ngoài mục đích/hạn nếu thiếu căn cứ.
-5. Được **chuyển kho, bảo toàn khi hold, review và disposition** đúng thẩm quyền.
-6. Có **bằng chứng kiểm tra/tiêu hủy/ngoại lệ** đủ để giải trình.
-7. Không tạo bản sao nhạy cảm mới không cần thiết khi quản trị.
+Ensure records:
+1. Are accurately **identified and declared** by category.
+2. Carry complete **metadata, owners, and classifications** per policy.
+3. Remain **intact and access-controlled** for their required duration.
+4. Are never retained or reused outside approved purposes and clocks.
+5. Undergo **transfer, hold preservation, review, and disposition** under proper authority.
+6. Retain sufficient **inspection, destruction, and exception evidence** for accountability.
+7. Never spawn unnecessary sensitive copies via the governance process itself.
 
-### 2.2. Trách nhiệm thường thuộc Records Manager
+### 2.2. Typical Records Manager Duties
 
-- Duy trì **records taxonomy / record series / file plan**.
-- Điều phối **records inventory**, hệ thống nguồn và custodian.
-- Chủ trì quy trình xây và rà soát **retention schedule** với business, pháp lý, privacy và security.
-- Định nghĩa **triggers, hold handling, disposition review, evidence requirements**, không tự đặt luật.
-- Hướng dẫn **record declaration, metadata, versioning, preservation, retrieval và approved access**.
-- Quản lý hoặc điều phối **disposition review queues, exceptions, legal hold integration, transfer/custody**.
-- Đào tạo nhân viên/custodians, kiểm tra độ đầy đủ, phát hiện shadow archives.
-- Phối hợp kiểm toán và lập báo cáo **compliance theo scope/evidence**, không tô xanh những bản sao chưa xác minh.
+- Maintain the **records taxonomy / record series / file plan**.
+- Coordinate the **records inventory**, source systems, and custodians.
+- Lead creation and periodic review of **retention schedules** with business, legal, privacy, and security.
+- Specify **triggers, hold workflows, disposition reviews, and evidence standards**—without inventing laws.
+- Guide **record declaration, metadata, versioning, preservation, retrieval, and approved access**.
+- Manage or coordinate **disposition review queues, exceptions, legal hold integration, and custody transfers**.
+- Train staff and custodians, audit completeness, and uncover shadow archives.
+- Partner with auditors and report **evidence-scoped compliance**, avoiding painting unverified copies green.
 
-### 2.3. Những điều role này không tự có
+### 2.3. What This Role Does Not Hold Automatically
 
-- Không mặc định có quyền **superuser SELECT toàn DB hoặc truy raw PII**.
-- Không tự phê duyệt thay bộ phận pháp lý các legal holds, legal basis hoặc disclosure obligations.
-- Không đơn phương đưa retention duration giống nhau cho mọi loại tài sản.
-- Không thay Data Owner quyết định purpose, scope hoặc business access.
-- Không thay Security Team thiết kế IAM, encryption, incident technical containment.
-- Không trực tiếp chạy destructive SQL/S3 purge ngoài change control được duyệt.
-- Không được bỏ qua preservation hold chỉ vì dashboard báo quá hạn.
+- Does not default to **SQL superuser `SELECT` across all DBs or raw PII access**.
+- Does not self-approve legal holds, lawful bases, or disclosure duties on behalf of Legal.
+- Does not unilaterally force identical retention periods across every asset type.
+- Does not replace Data Owners in defining business purpose, scope, or business access.
+- Does not replace Security in designing IAM, encryption, or technical incident containment.
+- Does not directly execute destructive SQL/S3 purges outside approved change control.
+- Must never bypass an active preservation hold merely because a dashboard flags an overdue item.
 
-### 2.4. Vai trò phải có quyền chặn quy trình không đủ điều kiện
+### 2.4. Authority to Block Non-Compliant Disposal Workflows
 
-Nếu một job yêu cầu hủy record nhưng thiếu **approved schedule, current hold decision, source version, custodian/owner và verification plan**, Records Manager có trách nhiệm kích hoạt quy trình **REVIEW/BLOCK** theo authority. Quyền chặn destructive action có thể nằm tại policy gate hoặc change approver khác tùy thiết kế tổ chức, không nên dựa vào email khẩn cấp hay thiện chí.
+If a purge job requests destroying records while missing an **approved schedule, live hold check, source version, custodian/owner, or verification plan**, the Records Manager has authority to trigger **`REVIEW`/`BLOCK`** under the charter. Actual technical blocking of destructive actions may sit at a policy gate or separate change approver rather than relying on urgent emails or goodwill.
 
-## 3. Phân biệt Records Manager với các vai trò dễ nhầm
+## 3. Distinguishing Records Manager from Easily Confused Roles
 
-| Vai trò | Trọng tâm | Quyền và giới hạn |
+| Role | Focus | Powers and bounds |
 |---|---|---|
-| Records Manager | Records lifecycle, retention/disposition process, evidence | Governance, coordination, approval theo charter |
-| Business/Data Owner | Giá trị/mục đích dữ liệu, business use, access scope | Owner of purpose và business classifications |
-| Data Steward | Data metadata, quality, lineage/custodians | Hỗ trợ inventory và data classification |
-| Privacy Officer/DPO | Privacy obligations, data subject rights, processing purpose | Kiểm soát privacy; không tự thay mọi records policies |
-| Legal/Legal Hold Authority | Nghĩa vụ lưu giữ, tranh chấp, hold/release | Quyết định preservation/litigation holds theo thẩm quyền |
-| Security | Confidentiality, threat response, IAM/DLP | Thiết kế controls, xử lý incidents |
-| DBA | DB schema, retention jobs, backup/restore | Thực thi kỹ thuật theo approved workflow |
-| Platform/Cloud Owner | Queues, object versions, archive, IAM, recovery | Vận hành copy lifecycle/restore |
-| Application Owner | DTO, source events, record declaration hooks | Tích hợp business policy |
-| Archivist | Long-term preservation/discovery/cultural/historical value | Có thể quản chuyển lưu trữ vĩnh viễn |
-| Internal Auditor | Kiểm tra thiết kế/hiệu quả và evidence | Độc lập, không tự duyệt việc mình kiểm |
-| Vendor Owner/Procurement | Bên xử lý/subprocessor/contractual controls | Gắn retention/return-delete clauses và attestations |
-| Data Subject Support | Tiếp nhận yêu cầu cá nhân | Route đến privacy/legal/records workflow |
+| Records Manager | Records lifecycle, retention/disposition workflows, evidence | Governance, coordination, chartered approvals |
+| Business/Data Owner | Business value/purpose, operational use, access scope | Owns purpose and business classifications |
+| Data Steward | Metadata standards, quality, lineage/custodians | Supports inventory and classification |
+| Privacy Officer/DPO | Privacy obligations, subject rights, processing purposes | Privacy oversight; never replaces all records rules |
+| Legal / Legal Hold Authority | Statutory retention, disputes, hold issuance/release | Decides preservation and litigation holds |
+| Security | Confidentiality, threat response, IAM/DLP | Designs controls, handles security incidents |
+| DBA | Database schemas, retention jobs, backup/restore | Executes technical tasks per approved workflow |
+| Platform/Cloud Owner | Queues, object versions, archives, IAM, DR | Runs copy lifecycle and restore workflows |
+| Application Owner | DTOs, source events, declaration hooks | Integrates policy into applications |
+| Archivist | Long-term historical/cultural preservation and discovery | Manages permanent archival custody transfers |
+| Internal Auditor | Assesses governance design and control effectiveness | Independent; never approves controls it audits |
+| Vendor Owner / Procurement | Processors, subprocessors, contractual controls | Embeds retention, return/delete, and attestations |
+| Data Subject Support | Intakes individual privacy requests | Routes into privacy/legal/records workflows |
 
-### 3.1. Các vai trò có thể cùng một người ở tổ chức nhỏ
+### 3.1. Shared Hats in Small Organizations
 
-Tuy nhiên phải có **segregation of duties**: người yêu cầu purge, người phê duyệt hold check, người thực thi và người xác minh không nên đều không có kiểm soát độc lập. Nếu thiếu nhân lực, bù bằng dual approval, time-bound privileges và immutable audit.
+Small teams may combine roles, yet **segregation of duties** must remain: requesting a purge, verifying holds, executing deletion, and verifying results must not lack independent checks. Compensate via dual approval, time-bound privileges, and immutable logs.
 
-### 3.2. Data Owner khác Custodian
+### 3.2. Data Owner vs. Custodian
 
-Data Owner quyết định mục đích, mức độ nhạy cảm và approved business use; Custodian quản vị trí/cơ chế kỹ thuật. Records Manager xác định governance lifecycle/retention và tập hợp bằng chứng, không ép custodian tự định luật.
+The Data Owner decides purpose, sensitivity, and approved business uses; the Custodian manages storage locations and technical execution. The Records Manager establishes lifecycle/retention governance and gathers evidence—never forcing custodians to invent legal schedules.
 
-### 3.3. Legal hold không phải trường boolean do Records Manager thích bật/tắt
+### 3.3. A Legal Hold Is Not a Boolean Flag Toggled by the Records Manager
 
-Hold phải do authority được công nhận, có matterRef, scope, effective dates, approver và release workflow. Records Manager có thể vận hành register và dispatch thông báo, nhưng **legal authority** quyết định nghĩa vụ bảo toàn.
+Holds require recognized authority, `matterRef`, scope, effective dates, approvers, and formal release workflows. The Records Manager operates the register and dispatches notices, while **legal authority** determines preservation duties.
 
-## 4. Mô hình Records Governance: policy, controls, evidence
+## 4. Records Governance Model: Policy, Controls, Evidence
 
 ~~~mermaid
 flowchart TD
@@ -144,203 +144,203 @@ flowchart TD
     Q --> M
 ~~~
 
-### 4.1. Policy không bằng execution
+### 4.1. Policy Does Not Equal Execution
 
-Một YAML rule nói giữ hồ sơ 36 tháng không khiến Kafka DLQ tự expunge hoặc paper archive tự hủy. Các hệ cần trigger, owner, permission, job, verification method và escalation. Records Manager đảm bảo **truyền policy và thiết kế kiểm soát**, đội kỹ thuật thực thi.
+A YAML rule specifying 36-month retention does not magically purge Kafka DLQs or shred paper binders. Systems need triggers, owners, permissions, jobs, verification methods, and escalations. The Records Manager ensures **policy translation and control design**, while engineering executes.
 
-### 4.2. Bằng chứng không cần full record payload
+### 4.2. Evidence Does Not Need Full Record Payloads
 
-Audit có thể lưu safe recordRef, seriesRef, decision version, hold verdict, disposition, sink, timestamp, approver và verification method. Copy raw customer record vào audit log để chứng minh đã xóa chính là nhân thêm một bản sao khó quản lý.
+Audits store safe `recordRef`, `seriesRef`, decision version, hold verdict, disposition, sink, timestamp, approver, and verification method. Copying raw customer records into audit logs just to prove erasure only spawns another sensitive copy.
 
-### 4.3. Chính sách có nhiều tầng
+### 4.3. Multi-Tier Policy Stack
 
-- Enterprise Records Management Policy: nguyên tắc chung.
-- Record Series Taxonomy/File Plan: loại hồ sơ và business context.
-- Retention and Disposition Schedule: trigger/duration/authority/disposition.
-- Classification and Handling Standard: mức bảo mật và treatment.
-- Legal Hold/Preservation Procedure: điều kiện và lệnh bảo toàn.
-- Operational Runbooks: DB, object storage, broker, physical media, vendor.
-- Evidence and Audit Standard: chứng cứ, retention của evidence.
-- Exception/Change Control: phê duyệt ngoài thông lệ, expiry và review.
+- Enterprise Records Management Policy: overarching principles.
+- Record Series Taxonomy / File Plan: record classes and business contexts.
+- Retention and Disposition Schedule: triggers, durations, authorities, dispositions.
+- Classification and Handling Standard: sensitivity tiers and protections.
+- Legal Hold / Preservation Procedure: rules and preservation orders.
+- Operational Runbooks: DBs, object stores, brokers, physical media, vendors.
+- Evidence and Audit Standard: proof tiers and retention of evidence itself.
+- Exception / Change Control: non-standard approvals, expiries, and reviews.
 
-## 5. Records Management Policy và governance artifacts
+## 5. Records Management Policy and Governance Artifacts
 
-### 5.1. Một chính sách tốt trả lời các câu hỏi
+### 5.1. Questions a Sound Policy Answers
 
-- **What:** Nhóm record/field/record series là gì?
-- **Why:** Căn cứ business, pháp lý, hợp đồng, accountability?
-- **Who:** Data owner, records owner, custodian, approver, verifier?
-- **Where:** System of record, copies, backups, regions, vendors?
-- **When:** T0, retention span/cutoff, review cadence, hold transitions?
-- **How:** Capture, label, protect, preserve, transfer, restrict, dispose?
-- **Proof:** Evidence method, audit path, scope limitations?
-- **Exceptions:** Legal hold, dispute, archive, retention-only, unknown?
+- **What:** Which records, fields, or record series are governed?
+- **Why:** What business, statutory, contractual, or accountability basis applies?
+- **Who:** Who are Data Owner, Records Owner, Custodian, Approver, Verifier?
+- **Where:** Systems of record, copies, backups, regions, vendors?
+- **When:** `T0`, retention duration/cutoff, review cadence, hold transitions?
+- **How:** Capture, labeling, protection, preservation, transfer, restriction, disposal?
+- **Proof:** Verification methods, audit trails, scope limits?
+- **Exceptions:** Legal holds, disputes, archives, `retention-only`, unknowns?
 
-### 5.2. File Plan / record series
+### 5.2. File Plan / Record Series
 
-Một **record series** là nhóm hồ sơ cùng chức năng/quy trình và cách quản lý. Ví dụ minh họa:
-- BOOKING_CONFIRMATION_RECORD.
-- SUPPORT_CASE_RECORD.
-- BILLING_TRANSACTION_RECORD.
-- SECURITY_ACCESS_AUDIT_RECORD.
-- VENDOR_PROCESSING_AGREEMENT.
-- QA_SYNTHETIC_TEST_EVIDENCE.
+A **record series** groups records sharing business function and management rules. Illustrative series:
+- `BOOKING_CONFIRMATION_RECORD`
+- `SUPPORT_CASE_RECORD`
+- `BILLING_TRANSACTION_RECORD`
+- `SECURITY_ACCESS_AUDIT_RECORD`
+- `VENDOR_PROCESSING_AGREEMENT`
+- `QA_SYNTHETIC_TEST_EVIDENCE`
 
-Một series không đồng nghĩa một bảng DB; thông tin có thể nằm ở PDF/object store/row/event và bản sao.
+One series does not map 1:1 to a single DB table; its records can span PDFs, object stores, rows, events, and copies.
 
-### 5.3. Retention schedule là artifact có thẩm quyền
+### 5.3. Retention Schedules Are Authoritative Artifacts
 
-Nên có **scheduleRef, version, record series, purpose/basis, T0, period/calendar semantics, event logic, disposition action, holds/precedence, locations, owners, approvals và review date**. Thời hạn không được đoán từ một blog hay default cloud TTL.
+Include **`scheduleRef`, version, record series, purpose/basis, T0, period/calendar semantics, event logic, disposition action, hold precedence, locations, owners, approvals, and review dates**. Never guess durations from blog posts or cloud default TTLs.
 
-### 5.4. Không lưu “đến vô thời hạn” vì thiếu T0
+### 5.4. Never Default to “Retain Forever” Because T0 Is Missing
 
-Nếu không biết trigger hoặc legal basis, ghi **REVIEW_REQUIRED**, tạm hạn destructive action và unauthorized use theo policy, gán owner/deadline để làm rõ. Không biến UNKNOWN thành forever hoặc immediate deletion một cách tùy tiện.
+When trigger or legal basis is unknown, mark **`REVIEW_REQUIRED`**, halt destructive automation and unauthorized use per policy, and assign an owner and deadline to clarify. Never flip `UNKNOWN` arbitrarily to “forever” or “delete immediately”.
 
-### 5.5. Kế thừa tài liệu nhưng không kế thừa thẩm quyền mù quáng
+### 5.5. Inherit Structure, Never Blindly Inherit Authority
 
-Business process có thể thay đổi; copy từ một record series cũ sang sản phẩm/tenant mới chưa chắc có cùng retention, recipients hoặc legal obligations. Khi thay purpose, schema, jurisdiction hoặc vendor, Records Manager kích hoạt review.
+Business processes evolve; copying a legacy record series into a new product or tenant rarely carries identical retention, recipients, or statutory rules. Changes to purpose, schema, jurisdiction, or vendor must trigger Records Manager review.
 
-## 6. Records inventory: biết tài sản nào là record
+## 6. Records Inventory: Knowing Which Assets Are Records
 
-### 6.1. Nguồn inventory cần nhìn
+### 6.1. Inventory Sources to Inspect
 
-- Business system of record và transactional DB.
-- Document management/EDRMS, email/chat/tickets.
-- Kafka/RabbitMQ/SQS events, outbox, retry, DLQ.
-- Object storage, exports, PDFs, CSV/XLSX/ZIP, file shares.
-- Read replicas, CDC, warehouse/BI, search/RAG/vector.
-- Local/container logs, SIEM/APM, alert/tickets.
-- Backup snapshots, archive/WORM media, physical paper.
-- SaaS vendors/subprocessors, cross-region mirrors.
-- Development, staging, QA/CI artifacts và test backups.
+- Authoritative business systems and transactional DBs.
+- EDRMS/DMS stores, email, chat, and ticketing systems.
+- Kafka/RabbitMQ/SQS events, outboxes, retries, and DLQs.
+- Object storage, exports, PDFs, CSV/XLSX/ZIPs, and file shares.
+- Read replicas, CDC streams, warehouses/BI, search/RAG/vectors.
+- Local/container logs, SIEM/APM, alerts, and incident tickets.
+- Backup snapshots, WORM archives, and physical paper boxes.
+- SaaS vendors, subprocessors, and cross-region mirrors.
+- Dev, staging, QA/CI artifacts, and test snapshots.
 
-### 6.2. Phân loại inventory theo bản chính và copies
+### 6.2. Classifying Originals vs. Copies
 
-| Loại | Ý nghĩa | Cách nhìn của Records Manager |
+| Category | Meaning | Records Manager view |
 |---|---|---|
-| System of record | Nơi quản current authoritative state | Business owner, trusted triggers |
-| Official record | Bằng chứng được khai báo/duy trì | Series, authenticity/integrity |
-| Derived data | BI/view/aggregate/search/RAG | Linkage/purpose/retention review |
-| Operational copy | Cache/retry/temporary export | Limited lifecycle, no uncontrolled reuse |
-| Preservation copy | Backup/WORM archive | Recovery/hold/expiry and restore guards |
-| External copy | Vendor/partner/device download | Data sharing contracts and limitations |
-| Audit/evidence | Log/hold/disposition ledger | Minimal independent retention basis |
+| System of record | Stores authoritative live state | Business owner, trusted triggers |
+| Official record | Declared and preserved evidence | Series, authenticity/integrity |
+| Derived data | BI, views, aggregates, search, RAG | Linkage, purpose, and retention review |
+| Operational copy | Caches, retries, temporary exports | Short lifecycle, no uncontrolled reuse |
+| Preservation copy | Backups, WORM archives | Recovery, holds, expiries, restore guards |
+| External copy | Vendors, partners, user downloads | Sharing contracts and visibility limits |
+| Audit/evidence | Logs, holds, disposition ledgers | Minimal separate retention basis |
 
-### 6.3. Không đếm clone như record mới theo nghĩa vụ
+### 6.3. Do Not Count Clones as Separate Obligations
 
-Một booking confirmation có 5 replicas có thể vẫn là một business record với 5 tồn tại vật lý/logic. **Record series count** và **copy inventory count** khác nhau. Không xóa copy khỏi data map chỉ vì nó không phải authoritative original.
+One booking confirmation across five replicas remains one business record with five physical/logical instances. **Record series count** differs from **copy inventory count**. Never drop a copy from the data map simply because it is not the authoritative master.
 
-### 6.4. Unknown copy là governance gap
+### 6.4. Unknown Copies Are Governance Gaps
 
-Khi không biết vendor giữ logs lâu bao nhiêu, không tự gán “deleted” sau khi local source cleanup. Ghi **UNKNOWN/PARTIAL**, contract follow-up, owner và hạn đánh giá. Nếu không thể giám sát trực tiếp external recipient, governance evidence vẫn phải giới hạn claim.
+If vendor log retention is unknown, never mark “deleted” when local rows purge. Record **`UNKNOWN`/`PARTIAL`**, contract follow-up, an owner, and a review deadline. Where external recipients remain unobservable, bound governance claims accordingly.
 
-## 7. Record declaration: lúc nào dữ liệu trở thành hồ sơ chính thức?
+## 7. Record Declaration: When Data Becomes an Official Record
 
-**Record declaration/capture** là hành động nhận diện/cố định một tập thông tin với metadata đáng tin theo policy, nhằm phục vụ bằng chứng và lifecycle. Không phải mọi app row có boolean isRecord=true là hồ sơ đã được quản trị đầy đủ.
+**Record declaration/capture** fixes a dataset with trusted metadata under policy to serve as reliable evidence across its lifecycle. Simply flipping `isRecord=true` on an app row does not make it governed.
 
-### 7.1. Metadata capture
+### 7.1. Capture Metadata
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| recordRef | Reference ổn định trong scope, không raw PII |
-| seriesRef/version | Chính sách nào áp dụng |
-| sourceSystemRef | Nguồn/custodian |
-| trustedEventRef | Event khai báo/hoàn tất nghiệp vụ |
-| sourceVersion | Revision/content version tại capture |
-| declaredAt | Thời điểm được khai báo |
-| businessEventAt | T0 candidate theo rule |
-| classificationRef | Sensitivity/handling |
-| owner/custodianRef | Trách nhiệm |
-| purposeRef | Mục đích xử lý |
-| approvedRecipients | Phạm vi phân phối |
-| integrityEvidenceRef | Hash/signature/version metadata theo policy |
-| retentionScheduleRef | Căn cứ và expiry computation |
-| holdRefs | Scoped preservation decisions |
-| lifecycleState | ACTIVE, RETENTION_ONLY, etc. |
+| `recordRef` | Stable scoped reference, zero raw PII |
+| `seriesRef`/`version` | Governing schedule policy |
+| `sourceSystemRef` | Origin system and custodian |
+| `trustedEventRef` | Validated business completion event |
+| `sourceVersion` | Content revision at declaration |
+| `declaredAt` | Timestamp of declaration |
+| `businessEventAt` | Candidate `T0` per rule |
+| `classificationRef` | Sensitivity and handling rules |
+| `owner`/`custodianRef` | Assigned accountabilities |
+| `purposeRef` | Authorized processing purpose |
+| `approvedRecipients` | Permitted distribution boundaries |
+| `integrityEvidenceRef` | Hash, signature, or version proof |
+| `retentionScheduleRef` | Governing schedule and expiry math |
+| `holdRefs` | Scoped preservation rulings |
+| `lifecycleState` | `ACTIVE`, `RETENTION_ONLY`, etc. |
 
-### 7.2. Một record có thể có các phiên bản hợp lệ
+### 7.2. Records Can Maintain Valid Revisions
 
-Correction không có nghĩa viết đè history vô kiểm soát; tùy loại record, cần preserved original/append-only audit hoặc current snapshot. Records Manager định nghĩa **tính toàn vẹn và lịch sử cần giữ**, kỹ thuật implement version control và access separation.
+Corrections must not silently overwrite history without controls; depending on series type, preserve originals, append-only audit trails, or current snapshots. The Records Manager specifies **integrity and history rules**, while engineering builds versioning and access separation.
 
-### 7.3. T0 không nhất thiết là declaredAt
+### 7.3. T0 Does Not Always Equal `declaredAt`
 
-Hợp đồng có thể tính retention từ **contract termination**, case từ **case closed**, audit từ **event time** theo schedule. Nếu dùng createdAt vì tiện SQL, có thể xóa trước hạn hoặc giữ quá lâu. Records Manager xác nhận business trigger với Data Owner/Legal.
+Contracts may measure retention from **contract termination**, cases from **case closed**, and audits from **event time** per schedule. Using `createdAt` for SQL convenience risks premature purge or illegal over-retention. Confirm business triggers with Data Owners and Legal.
 
-### 7.4. Discovery và capture có gap
+### 7.4. Closing Discovery and Capture Gaps
 
-Một email xác nhận khách hàng, PDF invoice hoặc paper signature có thể là record nhưng app chỉ lưu DB summary; phải map authoritative evidence và custody. Không tự coi UI screenshot là original record.
+Customer confirmation emails, PDF invoices, or paper signatures may constitute official records even when the app DB only holds summaries; map authoritative custody cleanly rather than treating UI screenshots as original records.
 
-## 8. Classification và minimization khi quản trị hồ sơ
+## 8. Classification and Minimization in Records Governance
 
-### 8.1. Classification bảo vệ, không tự quyết định retention
+### 8.1. Classification Governs Protection, Not Duration Alone
 
-Một hồ sơ SECRET không mặc định giữ lâu hơn PUBLIC; thời hạn phụ thuộc purpose/basis/hold. Mức phân loại quyết định **access, handling, encryption, sharing, redaction** và rủi ro của các copies.
+A `SECRET` record does not automatically require longer retention than a `PUBLIC` one; duration stems from purpose, legal basis, and holds. Classification sets **access, handling, encryption, sharing, redaction**, and copy risk controls.
 
-### 8.2. Records Manager phối hợp data classification
+### 8.2. Collaborating on Classification
 
-Records Manager cần biết record series chứa categories nào: direct identifiers, linkable IDs, financial details, confidential case notes, credentials, inferred attributes. Data Owner/Security/Privacy xác nhận label và rules. Có thể yêu cầu field-level classification cho masking và retention selective.
+The Records Manager needs clarity on which categories inhabit each record series: direct identifiers, linkable IDs, financial data, confidential case notes, credentials, or inferred traits. Data Owners, Security, and Privacy validate labels and rules, requesting field-level tagging where selective masking or retention applies.
 
-### 8.3. Tối thiểu ngay lúc tạo hồ sơ
+### 8.3. Minimize at Record Creation
 
-Không ghi mọi HTTP headers, full CustomerDTO và debug traces vào official record nếu chỉ cần booking confirmation, timestamp và approved fields. Retention dài cho một official record không phải lý do nhân thêm raw PII vào archives.
+Do not stuff HTTP headers, entire `CustomerDTO` blobs, and debug stack traces into official records when only booking confirmation details, timestamps, and approved fields matter. Long retention for official evidence is never an excuse to archive bloated raw PII.
 
-### 8.4. Redaction khác visual masking
+### 8.4. True Redaction vs. Visual Masking
 
-Nếu phát hành bản sao hợp đồng/bằng chứng cho nhóm ít quyền, phải dùng **approved redaction** loại bỏ nội dung bị cấm khỏi file thực (bao gồm PDF text layer, attachments, metadata), không chỉ phủ hình chữ nhật đen. Original còn được preserve theo quyền riêng khi policy yêu cầu.
+When sharing contract or evidence copies with lower-privilege viewers, apply **approved redaction** stripping restricted bytes (including PDF text layers, attachments, and metadata) rather than drawing black boxes visually. Preserve unredacted originals separately under strict access if required by policy.
 
-### 8.5. Bản ghi audit phải tối thiểu
+### 8.5. Keep Audit Records Minimal
 
-Evidence có thể cần actor type, action, eventRef, policyVersion và disposition, không cần email khách hàng/notes. Stable references vẫn có thể linkable nên phải có access control và retention riêng.
+Audit entries may need actor type, action, `eventRef`, `policyVersion`, and disposition—not customer emails or notes. Stable refs remain potentially linkable and require dedicated access controls and retention.
 
-## 9. Retention schedule: xác định thời hạn có căn cứ
+## 9. Retention Schedules: Grounding Timeframes in Authority
 
-Một retention schedule tốt không chỉ có cột **days**.
+A sound retention schedule contains far more than a **days** column.
 
-### 9.1. Nội dung chuẩn của một rule
+### 9.1. Essential Rule Attributes
 
-| Field | Câu hỏi |
+| Field | Question |
 |---|---|
-| recordSeries | Nhóm hồ sơ nào? |
-| purpose/basis | Vì sao được lưu? |
-| retentionTrigger | T0 bắt đầu khi nào? |
-| periodRule | Fixed duration hay calendar period? |
-| timezone/calendar | Hết ngày/tháng theo timezone nào? |
-| expiryCondition | So sánh inclusive/exclusive và grace được duyệt? |
-| disposition | Destroy, transfer, archive, reclassify, restrict? |
-| holdPrecedence | Hold/other obligations xử lý ra sao? |
-| systemCopies | Nơi nào có active và derived copies? |
-| evidenceMethod | Bằng chứng gì chứng minh xử lý đúng? |
-| owner/approver | Ai chịu trách nhiệm quyết định và thực thi? |
-| scheduleVersion | Bản policy nào có hiệu lực? |
+| `recordSeries` | Which record group? |
+| `purpose`/`basis` | Why is it retained? |
+| `retentionTrigger` | When does `T0` start? |
+| `periodRule` | Fixed duration or calendar period? |
+| `timezone`/`calendar` | Which timezone governs day/month cutoffs? |
+| `expiryCondition` | Inclusive/exclusive math and approved grace rules? |
+| `disposition` | Destroy, transfer, archive, reclassify, or restrict? |
+| `holdPrecedence` | How do holds/other duties take priority? |
+| `systemCopies` | Where do live and derived copies sit? |
+| `evidenceMethod` | How is execution proven? |
+| `owner`/`approver` | Who decides and executes? |
+| `scheduleVersion` | Which policy revision applies? |
 
-### 9.2. Ví dụ thời hạn chỉ để diễn giải
+### 9.2. Illustrative Duration Example
 
-Một synthetic support case được đóng vào T0, schedule trong bài tập yêu cầu giữ **12 tháng lịch** tính từ ngày đóng theo một timezone đã xác định. Đây không phải “12 × 30 ngày” hoặc “365 ngày” tự động; phải kiểm cutoff tháng, ngày nhuận và DST nếu timezone áp dụng. Policy thật cần thẩm quyền xác nhận.
+Suppose a synthetic support case closes at `T0`, and a lab schedule calls for **12 calendar months** from closure in a designated timezone. That does not automatically convert into `12 * 30` days or `365` days; month-end cutoffs, leap days, and DST (where relevant) must be specified. Real deployments require authoritative sign-off on durations.
 
-### 9.3. Retention trigger phải tin cậy
+### 9.3. Retention Triggers Must Come from Trusted Sources
 
-Client submitted timestamps, auto-updatedAt hoặc Kafka ingestionAt không tự là T0 đúng; business source phải xác định trusted close/termination/approval event. Records Manager phối hợp hệ thống cung cấp eventRef/sourceVersion.
+Client-submitted timestamps, automatic `updatedAt` columns, or Kafka ingestion timestamps are unreliable `T0` anchors; the authoritative business system must emit trusted close, termination, or approval events carrying `eventRef` and `sourceVersion`.
 
-### 9.4. Nhiều nghĩa vụ có thể chồng lên một record
+### 9.4. Overlapping Obligations on One Record
 
-Một record có booking confirmation và billing details có thể thuộc nhiều obligations. Không tự lấy “shortest” để xóa trước nghĩa vụ, cũng không giữ mọi field quá lâu chỉ vì một trường cần audit. Thiết kế **field/purpose-specific retention** hoặc split record khi khả thi, cần Legal/Privacy review.
+One record holding booking confirmations and billing lines can sit under multiple rules. Neither pick the shortest window blindly and destroy required financial records early, nor retain marketing profiles indefinitely because tax records need years. Separate **field/purpose-specific retention** or split records where feasible under Legal/Privacy review.
 
-### 9.5. Retention được tính lại khi lifecycle đổi
+### 9.5. Recalculating Retention on Lifecycle Shifts
 
-Case reopened, contract renewed, record corrected, consent revoked, legal hold applied/released có thể làm thay đổi use/retention. Không reset T0 sau mọi update nếu không có rule; policy transitions cần version and audit.
+Reopened cases, renewed contracts, corrections, withdrawn consent, and issued/lifted holds shift permitted use and retention. Never reset `T0` on every minor edit unless rules mandate it; version and audit every state transition.
 
-## 10. Đồng hồ retention: Records Manager xác nhận rule, không viết hàm ngày tùy ý
+## 10. Retention Clocks: Records Manager Validates Rules Rather Than Improvising Dates
 
-Một rule “giữ 6 tháng từ ngày đóng hồ sơ” đòi trả lời **đóng theo sự kiện nào, tính tháng lịch hay số giờ cố định, timezone, cutoff và điều kiện hold**.
+“Keep 6 months after case closure” demands answering **which closure event, calendar months vs. fixed hours, timezone, cutoff boundary, and hold checks**.
 
-### 10.1. Hai loại time semantics
+### 10.1. Two Time Semantics Models
 
-- **Fixed duration:** 90 × 24 giờ từ trusted instant, nếu được duyệt như vậy.
-- **Calendar-based period:** 3 tháng kể từ ngày nghiệp vụ theo ZoneId có thể có số ngày khác nhau; 31/01 và ngày nhuận cần quy tắc rõ.
+- **Fixed duration:** e.g., `90 * 24` hours from a trusted instant, when authorized.
+- **Calendar period:** e.g., 3 calendar months from a business date in a specified `ZoneId`, requiring explicit rules for Jan 31 and leap years.
 
-Các ngày/giờ minh họa không phải thời hạn bắt buộc. Records Manager cùng Legal/Data Owner xác nhận semantics; kỹ thuật cài Java Clock/Instant/Period phù hợp.
+Illustrative figures are not universal laws. Records Manager, Legal, and Data Owners approve semantics; engineering implements deterministic Java `Clock`/`Instant`/`Period` logic.
 
-### 10.2. T0 phải có nguồn
+### 10.2. Anchor T0 to Authoritative Provenance
 
 ~~~text
 recordSeries      = SUPPORT_CASE_RECORD
@@ -353,31 +353,31 @@ holdState         = NONE / ACTIVE / UNKNOWN
 sourceVersion     = 19
 ~~~
 
-Mỗi field có authority: một user-provided closeAt không được tự chấp nhận để hủy nếu không được server xác minh.
+Each attribute demands provenance: a user-supplied `closeAt` cannot trigger disposal without server verification.
 
-### 10.3. Các phép kiểm bắt buộc
+### 10.3. Mandatory Clock Checks
 
-- Trước thời hạn: không xóa sớm.
-- Đúng cutoff: trạng thái theo inclusive/exclusive rule đã review.
-- Sau cutoff: use restriction/eligible disposal theo chính sách.
-- Hold active: bảo toàn nhưng không mở mọi mục đích sử dụng.
-- Hold UNKNOWN: chặn destructive automation và review.
-- Reopen/correction: xác minh rule có reset hay không.
-- Restore/replay: không tái phục vụ dữ liệu đã bị restrict/deleted.
+- Prior to expiry: never purge prematurely.
+- At exact cutoff: enforce reviewed inclusive/exclusive logic.
+- Post-cutoff: restrict ordinary use or queue approved disposal per policy.
+- Active hold: preserve safely while blocking unauthorized processing.
+- Hold `UNKNOWN`: halt destructive automation and escalate for review.
+- Reopen/correction: enforce explicit clock-reset or preservation semantics.
+- Restore/replay: prevent deleted or restricted records from resurfacing.
 
-### 10.4. Expiry khác disposal completion
+### 10.4. Expiry Differs from Disposal Completion
 
-Một record đến hạn 00:00, janitor chạy 02:00. Nếu policy yêu cầu ngừng sử dụng từ 00:00 thì không được tiếp tục gửi marketing trong khoảng đó. Records Manager đo **business use restriction** và **approved disposal execution window** riêng, không coi queue pending = đã xóa.
+Suppose expiry hits at `00:00` and the janitor runs at `02:00`. If policy bars marketing use once expired at `00:00`, promotional sends must halt immediately rather than waiting two hours. Track **business use restriction** separately from **disposal job execution**—never mark queued work as deleted.
 
-### 10.5. Chênh lệch DB và ứng dụng
+### 10.5. DB vs. Application Time Discrepancies
 
-PostgreSQL TIMESTAMPTZ, Java Instant, browser local date và vendor retention schedule có precision/timezone khác nhau. Test cần fixed Clock/controlled scenarios; một cron schedule ở timezone hệ điều hành không đủ thành bằng chứng đúng.
+PostgreSQL `TIMESTAMPTZ`, Java `Instant`, browser local dates, and vendor retention clocks differ in granularity and zones. Test with deterministic `Clock.fixed(...)` scenarios rather than relying on OS cron timezones as proof.
 
-## 11. Legal hold, preservation order và ngoại lệ
+## 11. Legal Holds, Preservation Orders, and Exceptions
 
-**Legal hold/preservation requirement** là nghĩa vụ bảo toàn trong một phạm vi/tình huống được công nhận. Records Manager phải làm việc với Legal/Privacy và các custodians, nhưng không tự ý chấm dứt hold.
+A **legal hold / preservation obligation** requires protecting records within a defined matter and scope. The Records Manager coordinates across Legal, Privacy, and custodians—never lifting holds unilaterally.
 
-### 11.1. Vòng đời hold
+### 11.1. Hold Lifecycle
 
 ~~~mermaid
 sequenceDiagram
@@ -400,111 +400,111 @@ sequenceDiagram
     J->>A: Scoped disposition or continued preservation
 ~~~
 
-### 11.2. Hold metadata tối thiểu
+### 11.2. Minimum Hold Metadata
 
-HoldRef, matterRef, authorityRef, effectiveAt, releaseAt (nếu có), scope predicate, custodians, record series, approved recipients, confidentiality, status, sourceVersion và evidenceRef. Free-form notes không được chứa raw customer payload không cần.
+Capture `HoldRef`, `matterRef`, `authorityRef`, `effectiveAt`, `releaseAt` (when lifted), scope predicate, custodians, record series, approved viewers, confidentiality, status, `sourceVersion`, and `evidenceRef`. Free-text notes must omit unnecessary raw customer data.
 
-### 11.3. Không biến hold thành vô hạn
+### 11.3. Never Let Holds Turn Perpetual by Default
 
-Một legal hold chỉ áp scope nhất định, có review ownership/cadence. Records ngoài scope tiếp tục lịch retention theo policy. Khi hold được lift, re-evaluate còn nghĩa vụ nào khác; không auto purge mọi vật liệu ngay khi release.
+Apply holds narrowly to in-scope matters with review owners and cadences. Out-of-scope records follow standard retention. Once a hold releases, re-evaluate remaining statutory or contractual duties rather than blindly wiping everything immediately.
 
-### 11.4. Ranh giới “preserve” và “process”
+### 11.4. “Preserve” Differs from “Process Freely”
 
-Nếu record được bảo toàn vì tranh chấp, có thể hạn access và cấm dùng marketing/training. Kỹ thuật nên có purpose/actor gate riêng; status HELD không có nghĩa mọi team được đọc.
+Records kept for litigation may require locking down access and blocking marketing or model training. Enforce separate purpose/actor gates so `HELD` never invites arbitrary browsing.
 
-### 11.5. Race condition nguy hiểm
+### 11.5. Dangerous Concurrency Races
 
-Janitor SELECT record expired lúc T, Legal áp hold lúc T+ε, janitor DELETE ở T+2ε. Nếu chỉ check trước SELECT và không revalidate tại mutation, dữ liệu có thể bị hủy trái nghĩa vụ. Records Manager yêu cầu technical design có **current hold/version guard** và audit; DBA implement transaction và retry phù hợp.
+Suppose the janitor `SELECT`s an expired record at `T`, Legal issues a hold at `T+ε`, and the janitor runs `DELETE` at `T+2ε`. Checking holds only prior to the batch read leaks deletions past the guard. Require **atomic mutation-time hold/version guards** with safe retries.
 
-### 11.6. Không ghi FALSE khi registry hold mất kết nối
+### 11.6. Never Default Hold Status to FALSE on Service Outage
 
-Nếu legal hold authority không phản hồi, trạng thái là UNKNOWN, xử lý theo fail-safe policy đã được phê duyệt. Không thay bằng “không có hold” vì service unavailable; đồng thời phải có owner giải quyết chứ không để backlog vĩnh viễn.
+If the hold registry times out, treat status as `UNKNOWN` and block destructive jobs per fail-safe policy. Assign an owner to resolve connectivity rather than silently assuming no hold exists.
 
-## 12. Disposition: hủy, chuyển giao, bảo quản lâu dài hay hạn chế sử dụng
+## 12. Disposition: Destruction, Transfer, Archival, or Restriction
 
-**Disposition** không chỉ là DELETE. Nó có thể là **destruction, archival transfer, long-term preservation, restriction, return to provider, controlled conversion** hoặc event khác theo schedule.
+**Disposition** spans more than `DELETE`. It covers **destruction, archival custody transfer, long-term preservation, processing restriction, vendor return, controlled sanitization**, or scheduled conversions.
 
-### 12.1. Ma trận quyết định disposition
+### 12.1. Disposition Decision Matrix
 
-| Điều kiện | Quyết định khả thi | Cần evidence gì? |
+| Condition | Candidate decision | Required evidence |
 |---|---|---|
-| Chưa đến hạn | KEEP/ACTIVE hoặc RESTRICTED theo purpose | T0, policy, sourceVersion |
-| Đến hạn, không hold/obligation | ELIGIBLE_FOR_REVIEW/DISPOSAL | Current authority and scope |
-| Đến hạn, active hold | PRESERVE, restrict use | HoldRef/version |
-| Hold vừa lift | RE-EVALUATE | Release and other obligations |
-| Archive có giá trị lâu dài | APPROVED_TRANSFER | Chain of custody/receipts |
-| External recipient | DELETE_OR_RETURN_REQUEST | Contract/copy scope |
-| Immutable backup | RETENTION_PENDING_WITH_RESTORE_GUARD | Backup schedule and limitations |
-| Unknown current policy | BLOCK_DESTRUCTIVE_REVIEW | Owner/escalation |
-| Destruction execution done at one sink | VERIFIED_FOR_SCOPE | Method/verifier/time |
+| Prior to expiry | `KEEP`/`ACTIVE` or purpose-`RESTRICTED` | `T0`, policy, `sourceVersion` |
+| Expired, zero holds/duties | `ELIGIBLE_FOR_REVIEW`/`DISPOSAL` | Current authority and scope |
+| Expired, active hold | `PRESERVE`, restrict use | `HoldRef`/version |
+| Hold recently lifted | `RE-EVALUATE` | Release order and remaining duties |
+| Long-term archival value | `APPROVED_TRANSFER` | Chain of custody and receipts |
+| External recipient | `DELETE_OR_RETURN_REQUEST` | Contract and copy scope |
+| Immutable backup | `RETENTION_PENDING_WITH_RESTORE_GUARD` | Backup rotation and limits |
+| Unknown policy | `BLOCK_DESTRUCTIVE_REVIEW` | Owner and escalation |
+| Destroyed at single sink | `VERIFIED_FOR_SCOPE` | Method, verifier, timestamp |
 
-### 12.2. Records Manager có thể điều phối nhiều bước
+### 12.2. Multi-Step Disposition Coordination
 
-1. Đề xuất batch theo approved schedule.
-2. Đối chiếu business source/current state và holds.
-3. Gửi **review notice** cho Data Owner/Legal/Privacy khi cần.
-4. Ghi decisionRef và approvers đúng quyền.
-5. Yêu cầu custodian chạy approved technical workflow theo scope.
-6. Thu event/receipt/evidence từng sink.
-7. Đánh dấu VERIFIED_FOR_SCOPE/PARTIAL/UNKNOWN, không overwrite uncertainty.
-8. Chạy post-disposition review và lập backlog cho historical copies.
-9. Kiểm records audit của quá trình theo retention riêng.
+1. Propose eligible batch under approved schedule.
+2. Reconcile authoritative state and active holds.
+3. Send **review notices** to Data Owner, Legal, and Privacy where required.
+4. Record `decisionRef` and authorized approvers.
+5. Dispatch scoped custodian workflows per sink.
+6. Gather per-sink events, receipts, and proof.
+7. Record `VERIFIED_FOR_SCOPE`/`PARTIAL`/`UNKNOWN`—never masking gaps.
+8. Run post-disposition reviews and open copy-remediation backlogs.
+9. Archive audit records under governance retention rules.
 
-### 12.3. Disposition authorization phải độc lập
+### 12.3. Disposition Authorization Must Be Independent
 
-Không để developer có quyền tự tạo rule, approve và hủy production bằng một service account không bị kiểm tra. Có thể dùng **four-eyes approval** hoặc policy-as-code release gate, kết hợp least privilege.
+Never let a developer write rules, self-approve batches, and wipe production using one unchecked service account. Require **four-eyes approval** or reviewed policy-as-code gates paired with least privilege.
 
-### 12.4. Bằng chứng tiêu hủy không cần nội dung đã tiêu hủy
+### 12.4. Destruction Evidence Needs Zero Destroyed Content
 
-Certificate of destruction cho giấy/thiết bị có thể ghi lotRef, method, provider, chain-of-custody, date, witness/approver và scope. Không đính raw PII hoặc bản scan tài liệu nhạy cảm vào ticket để “chứng minh trước khi hủy”.
+Paper or media certificates record `lotRef`, method, vendor, chain of custody, timestamp, witness/approver, and scope. Never attach raw PII or document scans to tickets to “prove what was destroyed”.
 
-### 12.5. Disposal fail vẫn phải báo
+### 12.5. Failed Disposals Must Remain Visible
 
-Nếu vendor không phản hồi, archive locked hoặc DB version conflict, trạng thái PENDING/FAILED/UNKNOWN; không auto close toàn case vì primary source DELETE thành công.
+Vendor timeouts, Object Locks, pending broker compaction, wrong-scope verifiers, or DB version conflicts stay `PENDING`/`FAILED`/`UNKNOWN`—never closing the whole workflow simply because the primary `DELETE` succeeded.
 
-## 13. RACI: phân công thực tế qua vòng đời hồ sơ
+## 13. RACI: Practical Lifecycle Division of Labor
 
-R = Responsible (thực hiện), A = Accountable (chịu trách nhiệm cuối theo charter), C = Consulted, I = Informed. Bảng dưới chỉ là ví dụ; **mỗi quyết định nên có một A rõ**, tổ chức có thể thay quyền theo luật/structure.
+**R** = Responsible (executes), **A** = Accountable (single charter-designated decision owner), **C** = Consulted, **I** = Informed. This table is illustrative; **each decision needs exactly one A**, adapted to organizational bylaws and law.
 
-| Hoạt động | RM | Data Owner | Legal/Privacy | Security | Platform/Custodian | Audit |
+| Activity | RM | Data Owner | Legal/Privacy | Security | Platform/Custodian | Audit |
 |---|---|---|---|---|---|---|
-| Record series/file plan | A/R | C | C | C | C | I |
-| Business purpose identification | C | A/R | C | C | I | I |
+| Record series / file plan | A/R | C | C | C | C | I |
+| Business purpose definition | C | A/R | C | C | I | I |
 | Classification rule approval | C | A/R | C | R/C | I | I |
 | Retention schedule drafting | R | C | A/C | C | C | I |
 | Retention schedule final approval | R/C | C | A | C | I | I |
-| Legal hold issue/release | R/C | C | A/R | I | I | I |
-| Hold implementation in systems | C | C | A/C | C | R | I |
+| Legal hold issue / release | R/C | C | A/R | I | I | I |
+| System hold enforcement | C | C | A/C | C | R | I |
 | Candidate disposal review | R | A/C | C | C | C | I |
-| Technical purge/archive transfer | C | I | C | C | A/R | I |
+| Technical purge / archival move | C | I | C | C | A/R | I |
 | Per-sink verification | R/C | C | C | C | R | A/C |
 | Independent audit | I | I | C | C | C | A/R |
 | Vendor deletion attestation | R/C | C | C | C | A/R (vendor owner) | I |
-| Policy exception/time-bound | R | C | A/C | C | C | I |
+| Time-bound policy exception | R | C | A/C | C | C | I |
 
-### 13.1. RACI không phải giấy ủy quyền tuyệt đối
+### 13.1. RACI Is Not Absolute Legal Delegation
 
-Bảng mẫu không thay legal delegation, DPO independence hay local sign-off requirements. Trong thực tế, Legal có thể chỉ được Consulted ở policy retention non-legal; Records Governance Committee có thể là A. Luôn kiểm org charter.
+This matrix does not replace formal legal delegations, DPO independence, or statutory sign-offs. In some companies Legal sits as Consulted on operational schedules while a Records Governance Committee holds **A**. Always verify against your charter.
 
-### 13.2. RACI có thể có nhiều người R, nhưng cần decision owner
+### 13.2. Multiple Rs Allowed, Yet One Clear Decision Owner
 
-Nếu Data Owner, Records Manager và Platform đều “phụ trách” mà không biết ai ra quyết định cuối, khi release hold/destroy sẽ xảy ra deadlock hoặc tự ý làm. Thể hiện approverRef trong workflow và test no-owner failure.
+If Data Owner, Records Manager, and Platform all look “involved” without naming who signs final releases, holds or purges will deadlock or run unchecked. Bind `approverRef` explicitly and test missing-owner failures.
 
-### 13.3. Kiểm soát SoD ở mức hệ thống
+### 13.3. System-Level SoD Controls
 
-- Requester không tự approve request của mình khi policy yêu cầu dual control.
-- Technical executor không tự sửa hold ledger.
-- Independent verifier không chỉ đọc log do chính executor có thể sửa.
-- Sensitive evidence access được time-bound/case-scoped.
-- Emergency break-glass có reason, approval path, audit và review.
+- Requesters cannot self-approve requests when dual control applies.
+- Technical executors cannot alter hold ledgers directly.
+- Independent verifiers cannot rely solely on mutable executor logs.
+- Raw content access stays time-bound and case-scoped.
+- Emergency overrides carry justification, approval trails, logging, and post-review.
 
-## 14. Quy trình phê duyệt schedule và policy exceptions
+## 14. Schedule Approval and Exception Workflows
 
-### 14.1. Schedule versioning
+### 14.1. Versioning Schedules
 
-Một rule được phê duyệt nên có **effectiveFrom, scope, supersedes, approver, time semantics, migration impact và sunset review**. Không chỉ sửa cột duration trực tiếp trong production database rồi để batch janitor áp ngay với historical records.
+Approved rules require **`effectiveFrom`, scope, `supersedes`, approver, time semantics, migration impact, and sunset review**. Never edit retention days directly in a production DB row and let batch janitors immediately erase historical records.
 
-### 14.2. Quy trình change request
+### 14.2. Change Request Flow
 
 ~~~mermaid
 flowchart LR
@@ -518,152 +518,152 @@ flowchart LR
     H --> I["Periodical recertification"]
 ~~~
 
-### 14.3. Ngoại lệ phải có hết hạn
+### 14.3. Exceptions Must Expire
 
-Ví dụ một support team cần giữ một subset lâu hơn do exception được duyệt; record exception phải có **exact series/scope, basis, owner, authority, effectiveAt, expiry/review deadline, handling restrictions và technical mapping**. Không có exception “mãi mãi” chỉ để né cleanup.
+Suppose support receives an approved exception keeping one subset longer; capture **exact series/scope, basis, owner, authority, `effectiveAt`, expiry/review date, usage restrictions, and technical mappings**. Never grant open-ended exceptions just to dodge cleanup.
 
-### 14.4. Policy migration ngược thời gian
+### 14.4. Retroactive Schedule Migrations
 
-Nếu schedule đổi từ 2 năm sang 1 năm, không tự xóa tức thì toàn historical copies mà không legal/hold/contract review. Records Manager tổ chức impact assessment, safe staging, re-evaluation, approvals và audit; không áp migration mù quáng.
+Shortening retention from 2 years to 1 year must never instantly purge historical datasets without legal, hold, and contract checks. Run impact assessments, isolated staging, re-evaluation, approvals, and auditing before applying changes backward.
 
-### 14.5. Lưu bản lịch sử
+### 14.5. Retaining Policy History
 
-Audit cần biết một record tại T thuộc schedule version nào, vì sao disposition được cho phép lúc đó. Đừng ghi đè old policy và làm mất khả năng giải thích decisions.
+Auditors must reconstruct which schedule version governed a record at `T` and why disposal occurred. Never overwrite prior rules and erase historical decision provenance.
 
-## 15. Phối hợp Data Subject Rights, privacy và hồ sơ cần bảo toàn
+## 15. Coordinating Data Subject Rights, Privacy, and Records Preservation
 
-Một cá nhân có thể yêu cầu truy cập, sửa hoặc xóa dữ liệu. Records Manager tham gia đánh giá **vị trí hồ sơ, retention/hold/record categories và disposition**, nhưng Privacy/Legal quyết định căn cứ và nghĩa vụ cụ thể.
+Individuals may request access, rectification, or erasure. The Records Manager maps **record locations, series, retention, holds, and disposition**, while Privacy and Legal determine statutory applicability and duties.
 
-### 15.1. Không đồng nhất “quyền xóa” với xóa mọi dữ liệu tức thì
+### 15.1. Do Not Equate Erasure Rights with Instant Blanket Wiping
 
-Một yêu cầu xóa có thể có exemptions/obligations tùy luật và loại hồ sơ. Phải xác định policy hợp lệ, còn xử lý purpose nào và dữ liệu nào cần hạn dùng, cần xóa hoặc cần bảo toàn theo thẩm quyền. Không dùng câu “records policy bắt giữ” để giữ mọi marketing copy một cách không phân biệt.
+Erasure requests can intersect statutory retention obligations. Confirm valid policy rules, which purposes remain lawful, and which records must be restricted, purged, or preserved—never hiding marketing copies behind a blanket “records policy says keep everything”.
 
-### 15.2. Phân loại theo mục đích và bản sao
+### 15.2. Differentiating Copies and Purposes
 
-| Data copy | Câu hỏi Records Manager cần phối hợp |
+| Data copy | Questions the Records Manager coordinates |
 |---|---|
-| Official transaction record | Có preservation obligation riêng? |
-| Marketing profile | Purpose/consent còn hiệu lực? |
-| Security audit | Evidence tối thiểu cần giữ bao lâu theo policy? |
-| Support case notes | Case lifecycle, sensitive fields, restricted access? |
-| BI/warehouse | Raw PII có cần tồn hay aggregate đủ? |
-| Search/RAG | Deletion/correction propagation tới chunks? |
-| DLQ/retry | Có stale side effects từ old data? |
-| Backup/immutable archive | Recovery policy và restore restrictions? |
-| Vendor copies | Data return/delete and subprocessor status? |
+| Official transaction record | Does a specific preservation duty apply? |
+| Marketing profile | Is consent/purpose still active? |
+| Security audit | What minimal evidence window does policy demand? |
+| Support case notes | Case lifecycle, sensitive notes, restricted viewers? |
+| BI / warehouse | Is raw PII needed or do aggregates suffice? |
+| Search / RAG | Do deletions/corrections reach indexed chunks? |
+| DLQ / retry | Could old retries fire stale side effects? |
+| Backups / WORM archives | Recovery policies and restore restrictions? |
+| Vendor copies | Data return/deletion and subprocessor status? |
 
-### 15.3. Record preservation không cho phép dùng marketing
+### 15.3. Preservation Never Authorizes Marketing Reuse
 
-Nếu business record còn được giữ theo một căn cứ riêng, các purpose không còn hợp lệ phải bị chặn. Test RBAC/ABAC, source version, export/recipient boundaries độc lập với physical erase.
+If records stay preserved on statutory grounds, invalid commercial purposes must stop. Verify RBAC/ABAC, `sourceVersion`, and egress restrictions independently of physical deletion.
 
-### 15.4. Cần kết quả diễn giải có scope
+### 15.4. Scope Responses Honestly
 
-Một trả lời privacy request không nên tuyên bố all copies erased khi vendor backup hoặc client downloads chưa được xác minh. Có thể báo actions completed, preserved categories/basis (khi appropriate), outstanding sinks và review path theo policy/luật áp dụng.
+Privacy replies must never claim every copy vanished if vendor backups or user downloads remain unverified. Report completed actions, preserved categories/bases (where appropriate), pending sinks, and review channels accurately.
 
-## 16. Quản trị hồ sơ điện tử: EDRMS/DMS và hệ thống nghiệp vụ
+## 16. Electronic Records Governance: EDRMS/DMS and Business Applications
 
-Một **Electronic Document and Records Management System (EDRMS)** hoặc DMS có thể cung cấp declaration, version control, file plan, metadata, search, holds, archive và disposal workflow. Nhưng app database, queue và SaaS vẫn có data lifecycle riêng.
+An **Electronic Document and Records Management System (EDRMS)** or DMS manages declaration, versioning, file plans, metadata, search, holds, archiving, and disposal—yet app databases, message brokers, and SaaS tools retain separate copy lifecycles.
 
-### 16.1. Thiết kế record container
+### 16.1. Record Container Design
 
-- SeriesRef, logicalRecordRef, sourceSystemRef.
-- Version, declaredAt, trusted business event.
-- Classification/purpose/owner/custodian.
+- `SeriesRef`, `logicalRecordRef`, `sourceSystemRef`.
+- Version, `declaredAt`, trusted business event.
+- Classification, purpose, owner, custodian.
 - Document manifest: approved file refs and attachment types.
-- Integrity metadata: checksum algorithm and signature/verifier.
-- Retention scheduleRef/expiry rule.
+- Integrity metadata: hash algorithm and signature/verifier.
+- Retention `scheduleRef` and expiry rule.
 - Legal hold register refs.
-- Access policy and approved recipients.
-- Disposal status/evidence and archive transfer receipts.
+- Access policies and approved recipients.
+- Disposal status/evidence and archival transfer receipts.
 
-### 16.2. Checksum không phải chữ ký/phép xác minh nội dung mọi nơi
+### 16.2. Checksums Do Not Prove Origin or Absence of Hidden Metadata
 
-Hash giúp phát hiện bytes thay đổi khi có baseline đáng tin; không chứng minh tác giả, thời điểm phát sinh hợp lệ hoặc không có hidden PDF metadata. Digital signatures/secure timestamps chỉ cung cấp assurance theo trust model cụ thể.
+Hashes detect byte tampering against trusted baselines; they neither prove authorship nor strip hidden PDF metadata. Digital signatures and timestamps provide assurance strictly within their trust model.
 
-### 16.3. Định dạng bảo quản lâu dài
+### 16.3. Long-Term Preservation Formats
 
-Nếu cần đọc record sau nhiều năm, phải xét format migration, encoding, metadata, signatures, software compatibility, encryption keys, storage durability và quyền truy cập. Records Manager phối hợp Archivist/IT Preservation Specialist, không tự hứa mọi PDF hiện tại đọc được vĩnh viễn.
+Multi-year readability demands reviewing format migration, character encodings, metadata, expiring signatures, software support, encryption keys, storage durability, and access controls alongside Archivists—never assuming today's PDF opens cleanly forever.
 
-### 16.4. Chuyển giao/custody
+### 16.4. Custody Transfers
 
-Khi chuyển hồ sơ giấy sang kho lưu trữ hoặc records điện tử sang archive, cần batch manifest, checksum/chain-of-custody (khi appropriate), recipient authority và receipts. Không copy full personal content vào transfer spreadsheet.
+Moving paper boxes to offsite vaults or digital files to archives requires batch manifests, checksums/chain-of-custody (where relevant), recipient authority, and signed receipts—never pasting raw personal records into transfer spreadsheets.
 
-### 16.5. “Archive” không có nghĩa “xóa”
+### 16.5. “Archived” Does Not Mean “Deleted”
 
-Chuyển sang cold storage, archive tier hoặc paper vault là giữ dưới điều kiện khác; vẫn cần classification, access, retention và eventual disposition, trừ khi có căn cứ bảo quản lâu dài.
+Moving files to cold tiers or paper vaults merely changes storage conditions; classification, access, holds, retention, and eventual disposition still govern unless permanent archival authority applies.
 
-## 17. Hồ sơ giấy và vật mang tin: chain of custody
+## 17. Paper Records and Physical Media: Chain of Custody
 
-Records Manager không chỉ quản DB tables. Paper invoices/contracts, removable media, signed forms và printed reports có rủi ro mất, sao chép và sai thời điểm hủy.
+Records governance covers more than databases. Paper contracts, invoices, removable drives, signed forms, and printouts risk loss, silent copying, and mistimed destruction.
 
-### 17.1. Từ tiếp nhận đến archive
+### 17.1. From Intake to Disposal
 
-- Nhận, xác nhận nguồn và series.
-- Gán ref/containerID/classification, không để lộ subject identity trên nhãn kệ.
-- Lưu kho có restricted access và kiểm soát điều kiện bảo quản phù hợp.
-- Ghi check-out/check-in với actor, purpose và thời gian.
-- Scan/digitize theo approved process; bản scan là copy/record tùy quy định.
-- Review holds và schedule trước khi chuyển/hủy.
-- Dùng provider destruction được phê duyệt với custody evidence.
-- Verify manifest/reconciliation, ghi exceptions and missing boxes.
+- Receive and verify origin and series.
+- Assign ref/`containerID`/classification without printing subject names on shelf labels.
+- Store behind physical access controls and suitable environmental protections.
+- Log check-out/check-in with actor, purpose, and timestamps.
+- Digitize via approved workflows; scanned copies become governed records/copies per policy.
+- Check holds and schedules prior to transfers or destruction.
+- Engage vetted destruction vendors with documented chain of custody.
+- Reconcile manifests and log missing boxes or exceptions.
 
-### 17.2. Scanning tạo một bản sao mới
+### 17.2. Scanning Spawns New Copies
 
-Scan tài liệu giấy sang PDF/OCR có thể chứa hidden text/metadata và được lưu trên scanner spool/network share/cloud email. Đưa những copies vào inventory; không cho rằng hồ sơ giấy đã hết khi bản điện tử được tạo.
+Digitizing paper to PDF/OCR embeds searchable text and metadata while leaving copies on scanner spools, network shares, and emails. Inventory every copy—paper does not automatically vanish once scanned.
 
-### 17.3. Shredding certificate không chứng minh tất cả
+### 17.3. Shredding Certificates Have Scope Limits
 
-Một certificate chỉ xác nhận container/lot được nhà cung cấp xử lý trong scope và phương pháp đã nêu. Nếu nhân viên đã chụp ảnh/email, chứng chỉ hủy giấy không xóa digital copies.
+A destruction certificate covers strictly the boxes/lots processed by that vendor under stated methods; it never purges photos or emails staff made earlier.
 
-### 17.4. Tránh over-sharing qua print/transfer
+### 17.4. Curb Over-Sharing in Printouts
 
-Khi xuất report in giấy phục vụ audit, dùng minimized fields, secure print release, custodian và approved recipient. Không đưa toàn bộ customer list vào binder nếu chỉ cần số tổng hợp.
+For physical audit packs, print minimal fields via secure release, tracking custodians and approved viewers rather than binding full customer directories for summary counts.
 
-## 18. Records Manager và bảo mật truy cập: least privilege
+## 18. Records Manager and Access Security: Least Privilege
 
-### 18.1. Quyền quản trị metadata khác quyền đọc nội dung
+### 18.1. Metadata Governance Differs from Content Reading
 
-Một Records Manager thường cần xem **record series, owner, schedule, status, holds và disposition evidence**, không nhất thiết thấy raw contact/notes. Tách **records metadata view** và **case-scoped content review**.
+A Records Manager generally needs **record series, owners, schedules, statuses, holds, and disposition proof**—not raw contact notes. Split **metadata governance views** from **case-scoped content access**.
 
-### 18.2. Một permission matrix
+### 18.2. Example Permission Matrix
 
-| Hành động | RM | Data Owner | Technical Custodian | Legal Hold Authority |
+| Action | RM | Data Owner | Technical Custodian | Legal Hold Authority |
 |---|---|---|---|---|
-| Xem file plan/record series | Theo phạm vi | Theo phạm vi | Theo phạm vi | Theo matter |
-| Xem safe retention metadata | Có quyền governance | Theo ownership | Theo system | Theo matter |
-| Đề xuất schedule change | Có | Có | Đóng góp kỹ thuật | Có |
-| Phê duyệt căn cứ legal hold | Không tự mặc định | Không tự mặc định | Không | Theo delegation |
-| Thay đổi hold state | Chỉ qua approved workflow | Không tự | Chỉ apply trusted decision | Approved authority |
-| Xem raw record contents | Theo case được duyệt | Theo purpose | Tối thiểu cần thiết | Theo case/authority |
-| Execute production purge | Không mặc định | Không mặc định | Sau authorization | Không mặc định |
-| Verify deletion | Review metadata/receipts | Xác nhận scope | Technical verifier | Hold confirmation |
-| Approve own destruction request | Hạn chế theo SoD | Hạn chế | Không mặc định | Theo charter |
+| View file plan / record series | Within scope | Within scope | Within scope | Within matter |
+| View safe retention metadata | Governed access | Per ownership | Per system | Within matter |
+| Propose schedule update | Yes | Yes | Technical input | Yes |
+| Approve legal hold basis | Not by default | Not by default | No | Per delegation |
+| Alter hold state | Approved workflow only | No | Applies trusted order | Approved authority |
+| Read raw record content | Case-approved scope | Per purpose | Minimal necessary | Case/authority scope |
+| Run production purge | Not by default | Not by default | Post-authorization | Not by default |
+| Verify deletion | Reviews metadata/receipts | Confirms scope | Technical verifier | Hold verification |
+| Approve own purge request | Restricted per SoD | Restricted | Not by default | Per charter |
 
-### 18.3. Attribute-based authorization
+### 18.3. Attribute-Based Authorization
 
-Có thể xét **role, purpose, data classification, tenant/record scope, matter/hold, system, time, recipient**. Một RM là admin catalog không tự được đọc hàng triệu raw records của mọi tenant.
+Evaluate **role, purpose, classification, tenant/record scope, matter/hold, system, time, and recipient**. Being catalog administrator never grants browsing rights across millions of customer rows.
 
-### 18.4. Emergency access
+### 18.4. Emergency Access
 
-Break-glass cần reason, time bound, reviewer, alert và post-event audit; không dùng như cách thường trực để lấy dữ liệu làm bằng chứng retention.
+Break-glass sessions require reasons, strict TTLs, independent reviewers, real-time alerts, and post-event audits—never becoming routine shortcuts to inspect records.
 
-## 19. Governance trong ứng dụng Spring Boot: source events và policy gates
+## 19. Governance Inside Spring Boot: Source Events and Policy Gates
 
-Một tổ chức có thể có records schedule được duyệt nhưng ứng dụng không phát sự kiện **case closed**, không gắn seriesRef vào export và không recheck hold khi janitor chạy. Records Manager phải thống nhất **domain event contract** với application team.
+An approved schedule achieves nothing if applications omit **case closed** events, drop `seriesRef` on exports, or skip hold checks during janitors. Align on a concrete **domain event contract**.
 
-### 19.1. Các điểm tích hợp
+### 19.1. Integration Points
 
-- **Data capture:** khai báo record series, purpose, classification và trusted source.
-- **Business event:** close/reopen/terminate/transfer/correction/consent revocation.
-- **Authorized access:** record class/tenant/purpose/role checks.
-- **Data minimization:** explicit DTO/field allowlist trước export/vendor.
-- **Retention eligibility:** schedule resolver, calendar/trigger, other obligations.
-- **Hold authority:** current scoped hold check và fail-safe handling.
-- **Disposition dispatcher:** versioned, idempotent per-sink tasks.
-- **Evidence collector:** metadata-only receipts, partial/unknown status.
-- **Restore gate:** reapply current hold/deletion decisions trước khi mở consumers.
+- **Data capture:** Record series, purpose, classification, and trusted origin.
+- **Business events:** Close, reopen, termination, transfer, rectification, consent withdrawal.
+- **Access control:** Record class, tenant, purpose, and role enforcement.
+- **Data minimization:** Explicit DTO/field allowlists before vendor/export egress.
+- **Retention eligibility:** Schedule resolvers, calendar/trigger evaluators, competing duties.
+- **Hold authority:** Live scoped hold validation and fail-safe degradation.
+- **Disposition dispatchers:** Versioned, idempotent per-sink tasks.
+- **Evidence collectors:** Metadata-only receipts capturing `PARTIAL`/`UNKNOWN`.
+- **Restore gates:** Re-apply live holds and deletions before opening traffic.
 
-### 19.2. Sự kiện bản ghi phải có đủ ngữ cảnh
+### 19.2. Lifecycle Events Need Rich Metadata
 
 ~~~json
 {
@@ -683,21 +683,21 @@ Một tổ chức có thể có records schedule được duyệt nhưng ứng d
 }
 ~~~
 
-Một recordRef ổn định có thể linkable: đặt nó trong restricted event store, không dùng làm Prometheus label. Không broadcast full supportNotes chỉ để downstream biết T0.
+Stable `recordRef` values can still be linkable: keep them in restricted stores and omit them from Prometheus labels. Never broadcast raw `supportNotes` merely to signal `T0`.
 
-### 19.3. Event đến muộn hoặc trùng lặp
+### 19.3. Out-of-Order or Duplicate Events
 
-Case v19 close, v20 reopen, sau đó message v19 đến trễ qua retry. Consumer phải dùng current business sourceVersion/state để tránh chọn expiry cũ và hủy record active. Records Manager đặt **acceptance tests**, platform đội kỹ thuật implement ordering/idempotency.
+Case v19 closes, v20 reopens, then v19 arrives late on retry. Consumers must enforce current `sourceVersion`/state checks so stale closes never purge reopened records. Records Manager defines acceptance criteria; engineering ensures ordering and idempotency.
 
-### 19.4. Mọi loại record có thể không có cùng adapter
+### 19.4. Different Record Types Require Different Adapters
 
-Paper custody, structured SQL record và AI prompt log có evidence/retention capabilities khác nhau. Governance định outcome contract, không ép một Java service hủy được mọi vật mang tin.
+Paper custody, SQL rows, and AI prompt logs exhibit distinct retention and proof mechanics. Governance sets the outcome contract rather than forcing one Java microservice to dispose of physical boxes.
 
-## 20. Database/SQL: quản metadata và disposition không nhân PII
+## 20. Database/SQL: Managing Metadata and Dispositions Without Cloning PII
 
-Records Manager cần dashboard theo **series, policies, holds, copies, owner và decisions**. Không cần SELECT * từ bảng khách hàng để đếm hồ sơ.
+Dashboards require **series, policies, holds, copies, owners, and decisions**—never `SELECT *` on customer tables just to count records.
 
-### 20.1. Lược đồ metadata minh họa
+### 20.1. Illustrative Metadata Schema
 
 ~~~sql
 CREATE TABLE record_series_governance (
@@ -748,11 +748,11 @@ CREATE TABLE record_copy_disposition (
 );
 ~~~
 
-### 20.2. Những phần chưa được thể hiện
+### 20.2. What Remains Omitted
 
-Đây là **SQL ví dụ, không đầy đủ cho production**. Cần legal holds với scope predicates/authority/history, owners changes, multi-purpose obligations, event versions, canonical copy references, RBAC/RLS, audit trails, immutable evidence, encryption, migrations và transaction strategy.
+This **sample SQL lacks full production hardening**: scoped hold predicates/histories, owner changes, multi-purpose duties, event versions, canonical copy pointers, RBAC/RLS, tamper-evident audit logs, encryption, migrations, and concurrency guards.
 
-### 20.3. Safe backlog query
+### 20.3. Safe Backlog Query
 
 ~~~sql
 SELECT
@@ -772,72 +772,72 @@ GROUP BY s.series_ref, c.sink_type, c.disposition_state
 ORDER BY s.series_ref, c.sink_type, c.disposition_state;
 ~~~
 
-Một aggregate query không chứng minh mọi external copies đã inventory. Report must include known-sink scope, discovery health và owner. Đối với nhóm rất nhỏ, ngay counts cũng có thể có disclosure risk; phân quyền và reporting threshold theo policy.
+Aggregate counts never prove every external sink was discovered. Include known-sink scope, discovery health, and owners—and guard tiny-cohort counts where inference risk arises.
 
-### 20.4. Ràng buộc quyền query
+### 20.4. Query Permission Bounds
 
-Gán quyền Records Manager trên **governance views** đã sanitize, không cấp SELECT customer notes chỉ vì cùng database. Technical custodian có thể dùng privileged controlled verifier trong case được duyệt.
+Restrict Records Managers to sanitized **governance views** rather than granting `SELECT` on customer notes inside a shared database. Privileged technical verifiers run within bounded, authorized cases.
 
-### 20.5. Không dựa vào updated_at làm expiry mặc định
+### 20.5. Never Use `updated_at` as a Default Expiry Anchor
 
-Updated_at trong records metadata thay vì case closure event có thể làm T0 bị reset mỗi khi reviewer sửa note. Retention rule phải dùng trusted trigger và business event semantics.
+Updating metadata rows resets `updated_at`, shifting retention endlessly if used as `T0`. Always anchor retention clocks on verified business lifecycle events.
 
-## 21. Kafka, outbox, retry/DLQ và records governance
+## 21. Kafka, Outboxes, Retries/DLQs, and Records Governance
 
-Một record chính thức có thể được lan qua event bus. Không phải mọi event copy trở thành official record nhưng raw sensitive content vẫn cần quản retention và access.
+Official records emit event streams. Even transient messages carry real lifecycle and access duties when they carry sensitive payloads.
 
-### 21.1. Governing message envelope
+### 21.1. Governing Message Envelopes
 
-Một data contract tốt có thể gồm seriesRef/purposeRef/classificationRef/sourceVersion, approved fields và recipient registry. Không đưa raw customer profile vào header để “lưu đủ bằng chứng”.
+Contracts should track `seriesRef`, `purposeRef`, `classificationRef`, `sourceVersion`, approved fields, and recipient registries—never cramming full customer profiles into Kafka headers just to keep “complete evidence”.
 
-### 21.2. Broker-specific semantics
+### 21.2. Broker-Specific Semantics
 
-| Hệ | Hành vi cần phân biệt |
+| System | Distinctions to maintain |
 |---|---|
-| Kafka | Offset commit không xóa log; retention/compaction/tombstone có delay và copy khác |
-| RabbitMQ | ACK/NACK/TTL/DLX có thể chuyển sang DLQ, không là global erase |
-| SQS | Visibility timeout/DeleteMessage/DLQ có semantics riêng |
-| CDC/Connect | Snapshot/before-after images và sink connectors tạo copies mới |
-| Outbox | Transaction source + dispatch, duplicate delivery/idempotency |
-| Retry/DLQ | Original value/key/headers/error envelope có thể nhạy cảm |
+| Kafka | Offset commits do not erase logs; retention/compaction/tombstones carry delays and segments |
+| RabbitMQ | ACK/NACK/TTL/DLX route to DLQs rather than performing global wipe |
+| SQS | Visibility timeouts, `DeleteMessage`, and DLQs have distinct persistence |
+| CDC / Connect | Snapshots, before/after images, and sink connectors spawn new copies |
+| Outbox | Transactional dispatch, duplicate delivery, idempotency |
+| Retry / DLQ | Stored payloads, keys, headers, and stack traces stay sensitive |
 
-### 21.3. Records Manager kiểm gì?
+### 21.3. What Must the Records Manager Verify?
 
-- Broker topics/queues có custodian và classification.
-- Bản sao original PII trong retry/DLQ có mục đích/retention hợp lệ.
-- New consumer/subscriber/connector có approved recipient/purpose.
-- Replay old events không thực hiện unauthorized side effects.
-- Retention config khác nhau được map vào records schedule/copy policy.
-- Pending cleanup và evidence giới hạn từ broker API.
-- Không coi ACK/offset là physical erasure across replicas/backups.
+- Topics and queues assign custodians and classifications.
+- Raw PII inside retry/DLQ topics holds valid purpose and bounded retention.
+- New consumers, subscribers, and connectors register approved purposes and recipients.
+- Historical replays cannot fire unauthorized notifications or state mutations.
+- Broker TTLs align with records schedules and copy policies.
+- Cleanup queues report broker API verification limits honestly.
+- Offset commits or ACKs are never equated with replica/backup erasure.
 
-### 21.4. Redrive sau yêu cầu xóa
+### 21.4. Redrives Following Erasure Requests
 
-Consumer phải recheck sourceVersion/current lifecycle decision/consent trước gửi notification. Nếu old customer contact đã revoked, Records Manager yêu cầu test **SUPPRESSED_STALE** thay dựa trên payload historical event.
+Consumers must re-verify `sourceVersion`, live lifecycle status, and consent prior to sending external notices. If contact rights were revoked, verify synthetic `SUPPRESSED_STALE` handling rather than trusting old event payloads.
 
-### 21.5. Streaming là data processor
+### 21.5. Streaming Pipes Process Data Too
 
-Mirror topic cross-region hoặc BI sink mới có thể cần data transfer review; Kafka ACL chỉ cấp quyền đọc, không tự duyệt purpose. Record series classification/purpose contract phải đi cùng data-flow inventory.
+Cross-region mirror topics or BI sinks trigger data transfer reviews; Kafka ACLs grant transport reads, not business purpose authorization.
 
-## 22. Logs/APM/audit: nguy cơ “giữ chứng cứ” thành rò rỉ
+## 22. Logs, APM, and Audits: Preventing Evidence Gathering from Becoming a Leak
 
-### 22.1. Không lưu mọi thứ vào audit
+### 22.1. Do Not Dump Everything into Audit Logs
 
-Một exception handler ghi full HTTP body, headers, auth tokens, customer email và SQL parameters vào log “phục vụ pháp lý” đã tạo thêm repository nhạy cảm. Records Manager xác định **evidence cần**, Data Owner/Privacy/Security review data minimization và access.
+Exception handlers dumping full HTTP bodies, headers, tokens, customer emails, and SQL parameters “for legal audit” create unregulated sensitive stores. Records Managers define **minimal needed proof**, while Data Owners, Privacy, and Security guard minimization and access.
 
-### 22.2. Log types có retention riêng
+### 22.2. Distinct Retention Across Log Classes
 
-- Application debug log.
-- Security audit/access record.
-- Gateway/WAF/load balancer log.
-- APM traces/span attributes/baggage.
-- CI/test logs và crash dumps.
-- SIEM findings, incident tickets, notifications.
-- Vendor support/log systems.
+- Application debug logs.
+- Security audit and access trails.
+- Gateway, WAF, and load balancer logs.
+- APM traces, span tags, and baggage.
+- CI/test logs and crash dumps.
+- SIEM findings, incident tickets, and alerts.
+- Vendor support and telemetry stores.
 
-Không mặc định mọi log có retention bằng official business records. Với log chứa PII/credentials, ưu tiên **redaction tại source** thay vì “thu rồi xóa sau”.
+Never inherit multi-year business-record schedules across noisy debug logs; strip PII/secrets at log emission instead of collecting and purging later.
 
-### 22.3. Audit metadata tối thiểu
+### 22.3. Minimum Safe Audit Metadata
 
 ~~~json
 {
@@ -856,39 +856,39 @@ Không mặc định mọi log có retention bằng official business records. V
 }
 ~~~
 
-### 22.4. Không dùng log để chứng minh global deletion
+### 22.4. Never Cite Single-Sink Logs as Global Deletion Proof
 
-Một log entry “delete success” là **technical event tại một sink**. Bản khác có thể còn trong DB replica, broker segment, backup, vendor hoặc user download. Records Manager ghi evidence **per sink + limitations**, không biến status một job thành toàn hệ erased.
+A log entry reading “delete success” covers **that single sink**. Replicas, broker segments, backups, vendors, and user downloads may retain data. Report **per-sink evidence plus explicit limits**.
 
-### 22.5. Chính evidence cũng cần retention
+### 22.5. Govern Retention of Evidence Itself
 
-Disposition journal, legal hold notices và audit outcomes có mục đích accountability riêng. Cần retention/bảo mật phù hợp, không lưu vĩnh viễn toàn bộ subjectRefs không cần thiết.
+Disposition journals, hold notices, and audit outcomes carry their own accountability lifespan—secure them appropriately without saving `subjectRefs` forever unnecessarily.
 
-## 23. Cloud object storage, immutable archives và backup/restore
+## 23. Cloud Object Storage, Immutable Archives, and Backup/Restore
 
-### 23.1. Current object vs versions
+### 23.1. Current Objects vs. Historical Versions
 
-S3-like versioned storage có delete markers, previous object versions, replication, archive tiers và lifecycle rules. Một DELETE current key không chứng minh old versions hoặc remote copies đã xóa. Records Manager cần version-aware copy inventory/evidence.
+S3-style versioned buckets hold delete markers, prior versions, replication targets, cold tiers, and lifecycle rules. Deleting the current key never removes prior versions or replicas automatically; maintain version-aware copy tracking.
 
-### 23.2. Archive tier không là disposition destruction
+### 23.2. Archive Tiers Are Not Destruction
 
-Chuyển object sang cold storage giảm chi phí nhưng vẫn giữ. Classification/access/hold/retention áp dụng theo lifecycle; không đánh dấu ERASED khi chỉ thấy ARCHIVED.
+Moving objects to Glacier/cold tiers cuts cost while retaining every byte. Apply classifications, holds, and schedules transparently—never report `ERASED` upon seeing `ARCHIVED`.
 
-### 23.3. Immutable/WORM storage
+### 23.3. Immutable / WORM Storage
 
-Object Lock/WORM và legal hold có thể ngăn xóa trước thời điểm được phép. Không override bằng privileged credentials để một job KPI PASS. Records Manager làm rõ approved preservation duties và disposal-after-lock workflow.
+Object Lock/WORM and legal holds intentionally block early deletion. Never abuse elevated credentials to bypass locks solely to hit cleanup metrics. Clarify preservation obligations and post-lock disposal paths cleanly.
 
-### 23.4. Backups có legitimate recovery lifecycle
+### 23.4. Backups Follow Recovery Lifecycles
 
-Một backup có thể giữ historical bytes sau source deletion theo approved DR schedule. Phải:
-- Ghi system/region/owner và retention/rotation.
-- Hạn quyền restore và browsing.
-- Gắn backup vào classification.
-- Có **pre-reopen restore gate** reapply current deletion/hold/purpose/consent state.
-- Test synthetic stale records và old event replay.
-- Báo physical erase limitations đúng.
+Backups legitimately hold bytes past source deletion under approved DR policies. Ensure you:
+- Register system, region, owner, and rotation schedule.
+- Restrict restore and browsing permissions tightly.
+- Bind backups to classifications.
+- Enforce **pre-reopen restore gates** re-applying live deletions, holds, purposes, and consent.
+- Test stale record and replay suppression cleanly.
+- Document physical erasure limitations honestly.
 
-### 23.5. Không coi “restore xong” là được mở API ngay
+### 23.5. Never Open APIs Immediately After Restore
 
 ~~~mermaid
 flowchart TD
@@ -902,87 +902,87 @@ flowchart TD
     H --> I["Capture per-sink evidence and copy inventory"]
 ~~~
 
-Nếu deleted record từ snapshot cũ được reinsert rồi marketing worker gửi notification trước reconciliation, restore đã gây phơi lộ dù nguồn mới đã sửa. Đây là một kiểm thử Records Manager nên bắt buộc trong DR runbook.
+If restored old rows re-trigger marketing notifications prior to reconciliation, DR caused an unauthorized exposure despite source cleanup. Mandate this test in DR runbooks.
 
-## 24. Vendor, SaaS, partner và external records custody
+## 24. Vendors, SaaS, Partners, and External Records Custody
 
-Records Manager quản **governance obligations and evidence**, Vendor Owner/Legal/Privacy ký hoặc review contractual terms, Platform quản local data transfer adapter.
+Records Managers own **governance duties and evidence standards**, Vendor Owners/Legal/Privacy handle contracts, and Platform runs integration adapters.
 
-### 24.1. Records management clauses nên xác định
+### 24.1. Key Contractual Clauses for Records Governance
 
-- Record/data categories, official copy vs transient processing.
-- Processing purpose, approved recipients/subprocessors.
-- Retention trigger, duration and end-of-contract handling.
-- Return/delete/disposal workflow, backups/archives exceptions.
-- Access restrictions, region/cross-border responsibilities.
-- Legal hold/preservation communication and authority.
-- Incident cooperation và evidence/attestation.
-- Audit rights, verification method and escalation.
-- Format/portability, chain-of-custody at transfer.
+- Record/data categories, official copies vs. transient processing.
+- Approved purposes, recipients, and subprocessors.
+- Retention triggers, durations, and exit procedures.
+- Return, deletion, disposal workflows, and backup/archive limits.
+- Access controls, locations, and cross-border duties.
+- Legal hold notifications and preserving authority.
+- Incident assistance and auditable attestations.
+- Inspection rights, proof formats, and escalation.
+- Export portability and transfer chain of custody.
 
-### 24.2. Vendor ACK khác verified disposal
+### 24.2. Vendor ACK Differs from Verified Disposal
 
-HTTP 200/202 hoặc một ticket closed có thể chỉ xác nhận request, chưa chứng minh subprocessor/backup đã purge. Trạng thái nên phân biệt **REQUESTED, ACKNOWLEDGED, VERIFIED_FOR_SCOPE, RETENTION_PENDING, PARTIAL, UNKNOWN**.
+HTTP 200/202 or a closed vendor ticket merely acknowledges intake—never proving subprocessors or backups purged. Track **`REQUESTED`, `ACKNOWLEDGED`, `VERIFIED_FOR_SCOPE`, `RETENTION_PENDING`, `PARTIAL`, `UNKNOWN`**.
 
-### 24.3. Outsourcing không chuyển hết accountability
+### 24.3. Outsourcing Never Eliminates Accountability
 
-Một vendor có thể chịu trách nhiệm thực thi hợp đồng; data controller/business owner và tổ chức vẫn cần governance evidence theo vai trò tương ứng. Records Manager không tự chấp nhận status VERIFIED nếu không đáp ứng approved evidence standard.
+Vendors execute contract tasks while business owners and organizations retain governance obligations. Never upgrade evidence to `VERIFIED` unless proof meets approved standards.
 
-### 24.4. Không lấy canary là dữ liệu production
+### 24.4. Never Canary with Live Production Data
 
-Để test adapter, dùng fake provider/isolated environment và synthetic refs; không gửi sensitive records tới endpoint ngoài hợp đồng chỉ để kiểm deletion API.
+Validate deletion adapters using isolated mock sinks and synthetic refs—never sending live customer rows to unapproved endpoints.
 
-### 24.5. Exit/termination là lifecycle trigger quan trọng
+### 24.5. Offboarding Is a Major Lifecycle Event
 
-Khi kết thúc SaaS contract, cần return/export records chính thức theo format/authorship/integrity, revoke access/credentials, delete temporary copies theo approved schedule và đánh historical backup limits; giữ chain-of-custody và receipts.
+Upon SaaS contract exit, retrieve official records cleanly with format/integrity guarantees, revoke credentials, purge temporary stores per schedule, assess backup limits, and retain chain-of-custody receipts.
 
-## 25. Analytics, data lakes, search và AI/RAG
+## 25. Analytics, Data Lakes, Search, and AI/RAG
 
-### 25.1. Raw data product khác aggregate
+### 25.1. Raw Data Products Differ from Aggregates
 
-Nếu BI chỉ cần tổng booking theo ngày, có thể tạo aggregate không chứa direct identifier. Nhưng raw staging Parquet, materialized views, scheduled exports và query result caches vẫn tồn nếu pipeline tạo chúng. Records Manager yêu cầu inventory retention/purpose cho các copies thay vì chỉ final report.
+Even when BI dashboards display clean daily booking counts, intermediate staging Parquet files, materialized views, scheduled exports, and query caches often keep raw identifiers. Inventory and schedule every intermediate copy.
 
-### 25.2. Search/RAG có thể tạo record-like copies
+### 25.2. Search and RAG Create Record-Like Copies
 
-Support note được index thành search document/chunk/vector embeddings; source closed/deleted không tự cleanup index hoặc provider prompt logs. Cần lineage **source recordRef/version → document → chunk → index → authorized retrieval/prompt recipients**.
+Indexing support notes creates chunks and vector embeddings that persist even after source records close or purge. Track lineage: **`source recordRef/version → document → chunk → index → authorized retrieval/prompt recipients`**.
 
-### 25.3. Embedding không tự làm anonymous
+### 25.3. Embeddings Are Not Automatically Anonymous
 
-Vector representation có thể giữ thông tin suy luận hoặc linkage. Không tự hạ classification xuống PUBLIC; reviewed data transformation and risk assessment cần đủ điều kiện, và model/provider retention là copy lifecycle riêng.
+Vectors still support linkage and attribute inference. Never downgrade embeddings to `PUBLIC` automatically; require reviewed transformations, risk assessments, and explicit provider retention tracking.
 
-### 25.4. AI prompt/response retention
+### 25.4. AI Prompt and Response Retention
 
-Nếu hồ sơ confidential được đưa vào prompt của external model provider, phải có approved purpose, recipient, logging/retention settings và authorization. Records Manager phối hợp data sharing/Privacy/Security; không đơn phương sửa model prompt rồi cho rằng đã xóa mọi provider logs.
+Sending confidential records to external LLM prompts demands approved purposes, recipients, provider logging/retention settings, and authorization. Coordinate with Privacy and Security rather than editing prompts unilaterally and assuming logs cleared.
 
-### 25.5. Records Manager không biến hồ sơ thành training dataset mặc định
+### 25.5. Never Default Official Records into AI Training Sets
 
-Một record được lưu vì bằng chứng giao dịch không tự cho phép reuse cho ML training/test. **Purpose limitation** tiếp tục chi phối dù retention còn dài, kể cả khi dataset được pseudonymized.
+Keeping records for transaction evidence never authorizes reusing them for model training or tuning—**purpose limitation** governs even under long retention or pseudonymization.
 
-### 25.6. Hold và RAG index
+### 25.6. Holds vs. RAG Indexes
 
-Nếu source đang legal hold, có thể phải giữ original nhưng chặn dùng nó trong general-purpose RAG. Test independent preservation và retrieval ACL; không được coi source held = always retrievable.
+Records under legal hold may require preserving raw sources while blocking retrieval inside general-purpose RAG assistants. Test preservation and retrieval ACLs separately.
 
-## 26. Test/dev/CI và dữ liệu đã được tuyên bố là hồ sơ
+## 26. Test/Dev/CI and Declared Records
 
-### 26.1. Dữ liệu kiểm thử cũng có lifecycle
+### 26.1. Test Artifacts Carry Lifecycles Too
 
-CI build logs, screenshots, JUnit XML, coverage reports, test DB snapshots, browser traces và temporary export files có thể chứa identifiers hoặc credentials. Records Manager phối hợp QA và Platform để xác định **test-data provenance, retention, disposition và evidence**, nhưng không cho mọi synthetic artifact thời hạn bằng official contract record.
+CI logs, failure screenshots, JUnit XMLs, coverage bundles, test DB dumps, browser traces, and temp exports can leak identifiers or tokens. Define **provenance, retention, disposal, and proof** with QA and Platform without forcing official multi-year legal schedules onto synthetic build logs.
 
-### 26.2. Production-derived test data là trường hợp cần review đặc biệt
+### 26.2. Production-Derived Test Data Requires Exceptional Review
 
-Không copy production customer database sang staging vì “Records Manager muốn test cleanup”. Ưu tiên synthetic fixtures hoặc transformation/policy được duyệt. Nếu có căn cứ dùng production-derived data, phải có authority, minimization, restricted access, location và retention rõ.
+Never clone production customer DBs into staging just to “test Records Manager purges”. Default to synthetic fixtures; if production-derived extracts hold documented approval, enforce minimization, isolation, residency, and strict cleanup.
 
-### 26.3. CI failure path thường bị bỏ sót
+### 26.3. Cancelled CI Jobs Often Leak Artifacts
 
-Một test run thành công có cleanup, nhưng build bị hủy giữa chừng vẫn để volumes, caches và artifact archives. Cần test **success, failure, cancellation, runner crash và retention job outage**.
+Successful pipelines clean temp storage; aborted builds often orphan volumes, caches, and archives. Test **success, failure, cancellation, runner crash, and cleanup-job outage**.
 
-### 26.4. Secret scanning không đủ
+### 26.4. Secret Scanners Do Not Replace Records Governance
 
-Một code scanner tìm tokens không thay classification của free-text notes, PDF hoặc DB snapshots. Records Manager kiểm purpose/data class/inventory cho test copies, không coi “secret scan PASS” là mọi dữ liệu đã được quản trị.
+Regex token scanning misses unstructured case notes, PDFs, and DB snapshots. Verify purpose, classification, and copy inventories directly.
 
-## 27. Policy-as-code: YAML cho governance Records Manager
+## 27. Policy-as-Code: YAML for Records Manager Governance
 
-YAML sau mô tả một **schema minh họa**, không phải cấu hình native Spring Boot, Microsoft Purview, OpenText, AWS, PostgreSQL hay mọi EDRMS. Để dùng thật phải có authority, validator, approval workflow và test ngăn fail-open.
+This YAML illustrates a **conceptual schema**, not native syntax for Spring Boot, Microsoft Purview, OpenText, AWS, PostgreSQL, or EDRMS suites. Real systems require authority bindings, validation, approval workflows, and fail-closed enforcement tests.
 
 ~~~yaml
 policy_id: RECORDS_MANAGER_GOVERNANCE_EXAMPLE_V1
@@ -1103,21 +1103,21 @@ review_triggers:
   - UNSUPPORTED_DISPOSITION_OR_INCIDENT
 ~~~
 
-### 27.1. Có YAML không chứng minh đã có control
+### 27.1. Having YAML Does Not Prove Live Control
 
-Policy file là **intended governance contract**. Phải verify implementation: record series mapping, actual holds, DB conditional mutation, broker replay guard, vendor contract và evidence. Một key **require_per_sink_tasks: true** không tự xóa files.
+YAML reflects **intended governance**. Verify series mappings, live holds, atomic DB mutations, replay guards, vendor contracts, and proof pipelines—`require_per_sink_tasks: true` erases nothing by itself.
 
-### 27.2. Không tự nhét legal duration vào YAML giáo dục
+### 27.2. Never Embed Fake Statutory Durations in Educational YAML
 
-Duration thật phải đến từ approved schedule. Nếu demo cần 30 ngày, ghi test-only minh họa; không dùng làm policy cho một jurisdiction/industry chưa xác định.
+Real durations belong solely in approved schedules; mark any test values clearly as lab examples rather than universal law.
 
-### 27.3. Policy-as-code cần code review
+### 27.3. Policy-as-Code Requires Code Review
 
-Khi đổi hold logic hoặc scope exclusions, require tested change approval; không cho requester tự đổi YAML rồi chạy purge ngay. Governance config cũng phải version/audit, không hardcode business policy trong source code không review.
+Changes to hold rules or scope exclusions demand tested approvals—never letting requesters edit YAML and run immediate purges. Version and audit configuration cleanly instead of hiding business policy in unreviewed application code.
 
-## 28. JSON evidence: quyết định quản trị hồ sơ không chứa nội dung thừa
+## 28. JSON Evidence: Governance Decisions Without Excess Content
 
-Một disposition request có nhiều giai đoạn. Ví dụ synthetic, **không xác nhận all bytes erased**:
+Disposition spans stages. This synthetic example **explicitly avoids claiming every byte was erased**:
 
 ~~~json
 {
@@ -1174,25 +1174,25 @@ Một disposition request có nhiều giai đoạn. Ví dụ synthetic, **không
 }
 ~~~
 
-### 28.1. Evidence là claim theo scope
+### 28.1. Evidence Claims Are Bound by Scope
 
-Một verifier thấy record absent qua approved query chỉ chứng minh **trong snapshot/role/scope/method đó**. Không suy data gone from WAL, replica, backups hoặc user downloads. Records Manager phải giữ limitations.
+Finding a row absent via an authorized query proves absence **strictly within that snapshot, role, scope, and method**—not erasure across WALs, replicas, backups, or downloads. Keep limitations explicit.
 
-### 28.2. Kết quả “bị hold” có thể là compliant
+### 28.2. “Blocked by Hold” Can Be Compliant
 
-Nếu record đang hold, disposition BLOCKED_BY_HOLD không là job failure. KPI cần phân biệt **preserved correctly vs cleanup overdue**; không ép destroy held records để dashboard đẹp.
+When records sit under active holds, `BLOCKED_BY_HOLD` is healthy compliance, not job failure. Separate **lawful preservation** from **overdue cleanup** so metrics never push teams to destroy held records.
 
-### 28.3. EvidenceRef còn có thể linkable
+### 28.3. `evidenceRef` Values Can Still Be Linkable
 
-Một safe recordRef có thể tra lại subject identity. Hạn quyền, expiry và audit logs cho evidence store; không đưa vào public dashboards/Prometheus labels.
+Even opaque `recordRef` tokens can correlate back to people; restrict access, set expiries, audit reads, and keep them off public dashboards and Prometheus labels.
 
-### 28.4. Nếu không quan sát được sink, dùng UNKNOWN
+### 28.4. Use `UNKNOWN` for Unobservable Sinks
 
-Không lấy “vendor ACK” hoặc “broker offset commit” làm state VERIFIED. Một evidence standard tốt có các state **REQUESTED, ACKNOWLEDGED, IN_PROGRESS, VERIFIED_FOR_SCOPE, RETENTION_PENDING, PARTIAL, UNKNOWN**.
+Never convert vendor ACKs or broker commits into `VERIFIED`. Distinguish `REQUESTED`, `ACKNOWLEDGED`, `IN_PROGRESS`, `VERIFIED_FOR_SCOPE`, `RETENTION_PENDING`, `PARTIAL`, and `UNKNOWN`.
 
-## 29. Spring Boot/Java: Records Governance Service không tự làm legal oracle
+## 29. Spring Boot / Java: Governance Service Without Self-Appointed Legal Authority
 
-Đoạn skeleton sau minh họa **ủy quyền, chốt version và tách request khỏi purge**. Các interfaces domain là giả định; không thể copy-paste chạy production nếu chưa implement authorities và repository transaction đúng.
+This skeleton demonstrates **authorization checks, version pinning, and separating requests from purges**. Domain interfaces are conceptual and must never deploy to production without real authorities and transactional guarantees.
 
 ~~~java
 @Service
@@ -1271,8 +1271,8 @@ public final class RecordsDispositionCoordinator {
                 record.safeRef(),
                 schedule.version());
 
-        // Database mutation phải atomic recheck current version,
-        // scope, obligations và hold state theo thiết kế thực.
+        // Database mutation must atomically recheck current version,
+        // scope, obligations and hold state in real design.
         boolean marked = records.markPendingIfStillEligible(
                 record.safeRef(),
                 expectedSourceVersion,
@@ -1283,8 +1283,8 @@ public final class RecordsDispositionCoordinator {
             return DispositionVerdict.REVIEW_REQUIRED;
         }
 
-        // Outbox task chỉ chứa safe recordRef + policy/version,
-        // không đính original CustomerDTO.
+        // Outbox task carries only safe recordRef + policy/version,
+        // without attaching original CustomerDTO.
         outbox.enqueueScopedPerSinkWork(
                 record.safeRef(), schedule.version());
 
@@ -1296,27 +1296,27 @@ public final class RecordsDispositionCoordinator {
 }
 ~~~
 
-### 29.1. Transaction DB không cover legal hold service atomicity
+### 29.1. DB Transactions Do Not Span External Hold Services Atomically
 
-Vì legalHolds có thể là hệ ngoài DB, có race giữa lần kiểm hold và mutation. Hệ thực cần **authoritative synchronized hold state/version, transaction-safe final guard, lease/barrier hoặc design fail-safe được review**. Chỉ gắn @Transactional không đảm bảo hold status external không đổi.
+Because `legalHolds` may live outside the database, races exist between hold checks and DB mutations. Real systems require **authoritative synchronized hold states/versions, transaction-safe final guards, leases/barriers, or reviewed fail-safe designs**. `@Transactional` alone cannot protect external state consistency.
 
-### 29.2. SoD/approval không chỉ là role name
+### 29.2. SoD and Approvals Require More Than a Role Name
 
-Một actor có ROLE_RECORDS_MANAGER chưa chắc được approve hồ sơ của mình. Approval phải gắn **exact record scope, schedule version, reviewer, effective time và evidence**. Không dùng string authorizationRef của client như giấy phép mà không verify server-side.
+Holding `ROLE_RECORDS_MANAGER` does not authorize approving one's own request. Bind approvals to **exact record scope, schedule version, reviewer identity, effective window, and evidence**—never accepting client `authorizationRef` strings without server checks.
 
-### 29.3. Kết quả REQUESTED_NOT_VERIFIED rất quan trọng
+### 29.3. `REQUESTED_NOT_VERIFIED` Status Is Crucial
 
-Outbox mới tạo downstream jobs. DB, broker, vendor, backups/archives có execution và verification riêng. Records Manager dashboard không được hiển thị ERASED ngay.
+The outbox only schedules downstream work. Databases, brokers, vendors, and backups each execute and verify independently—never render `ERASED` immediately on dashboards.
 
-### 29.4. Clock injection giúp test nhưng không tự chọn policy
+### 29.4. `Clock` Injection Aids Testing Without Choosing Policy
 
-Duration/calendar semantics của schedule cần do governance xác nhận. Java Clock hỗ trợ deterministic tests; không thể lấy UTC instant rồi kết luận mọi calendar-month retention tự đúng.
+Governance selects schedule durations and calendar rules; `Clock` merely enables deterministic testing. Never assume a UTC `Instant` handles calendar months cleanly everywhere.
 
-### 29.5. Định nghĩa interface là bài tập, không là implementation production
+### 29.5. Interface Definitions Are Study Exercises, Not Production Code
 
-Cần validate actual Spring version, persistence boundaries, authorization, distributed hold consistency, retries, idempotency, dedup và audit integrity; không giả định skeleton đã bảo đảm toàn bộ.
+Verify Spring runtime behavior, persistence boundaries, authorization, distributed hold races, retries, idempotency, deduplication, and audit integrity thoroughly on real deployments.
 
-## 30. Pseudocode: records lifecycle governance end-to-end
+## 30. Pseudocode: End-to-End Records Lifecycle Governance
 
 ~~~text
 declareRecord(source, event, actor):
@@ -1388,21 +1388,21 @@ restoreHistoricRecords(snapshot):
     reportBackupPhysicalCopyLimits()
 ~~~
 
-### 30.1. Governance orchestrator không phải data hoarder
+### 30.1. Governance Orchestrators Must Not Hoard Data
 
-Các APIs nhận safe refs, policy/version và metadata, không gom toàn bộ record contents. Nếu cần legal eDiscovery/forensic inspection, phải có **case-scoped process** và quyền riêng, không bật common record management exporter toàn data.
+APIs exchange safe refs, versions, and metadata—never full record bodies. Legal eDiscovery or forensic inspection requires dedicated **case-scoped workflows** and tight authorizations.
 
-### 30.2. UNKNOWN là kết quả đáng dùng
+### 30.2. `UNKNOWN` Is an Honest, Actionable State
 
-Thiếu vendor attestation, backup copy visibility hoặc current hold state phải được ghi UNKNOWN/PARTIAL có owner, không được gán TRUE/FALSE theo tiện lợi của hệ thống.
+Missing vendor attestations, unobservable backups, or offline hold registries stay `UNKNOWN`/`PARTIAL` with assigned owners—never coerced to booleans for workflow convenience.
 
-### 30.3. Audit phải không thể bị sửa tùy tiện
+### 30.3. Audit Trails Must Resist Arbitrary Edits
 
-Disposition evidence nên có authorized append history/integrity controls phù hợp; technical executor không thể đơn phương viết lại mọi quyết định để che purge nhầm. Bảo vệ audit chain theo data classification/retention.
+Disposition evidence requires append-oriented history and integrity protections so technical operators cannot rewrite decisions to cover accidental purges. Protect audit logs under fitting classification and retention.
 
-## 31. Approval workflow và sự kiện thay đổi trạng thái
+## 31. Approval Workflows and State Transitions
 
-### 31.1. State machine
+### 31.1. State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -1424,72 +1424,72 @@ stateDiagram-v2
     VERIFIED_FOR_SCOPE --> [*]
 ~~~
 
-### 31.2. Approval before side effects
+### 31.2. Approval Precedes Side Effects
 
-Đảm bảo **request → purpose/scope check → hold check → owner approval → conditional mutation → per-sink tasks → verification**. Không chạy SQL DELETE trước rồi nhờ Records Manager “ký xác nhận hồi tố”.
+Follow **request → purpose/scope check → hold check → owner approval → conditional mutation → per-sink tasks → verification**. Never run SQL `DELETE` first and ask the Records Manager to sign off retroactively.
 
-### 31.3. Trạng thái không đồng nghĩa mức dữ liệu còn
+### 31.3. Statuses Differ from Physical Data Presence
 
-RESTRICTED có thể còn physical bytes. VERIFIED_FOR_SCOPE có thể có bản lưu ở legal archive/backup theo approved policy. Một overall status cần **per-sink evidence** để giải thích, không chỉ một boolean.
+`RESTRICTED` preserves physical bytes. Even `VERIFIED_FOR_SCOPE` can retain copies in approved legal archives or DR backups. Overall summaries require **per-sink evidence**, not one boolean.
 
-### 31.4. Công việc bị lỗi phải còn owner
+### 31.4. Failed Jobs Must Keep an Owner
 
-Vendor timeout, Object Lock, broker retention pending, wrong-scope verifier và failed migration không nên tự biến COMPLETED sau retry. Gắn backlog, SLA theo policy và escalation.
+Vendor timeouts, Object Locks, pending broker compaction, wrong-scope verifiers, and failed migrations never turn `COMPLETED` automatically after retries; track backlogs, SLAs, and escalations.
 
-### 31.5. Tài liệu đào tạo cũng cần QA
+### 31.5. Training Content Requires Independent QA Too
 
-Records Manager thường là content domain expert trong review acceptance, nhưng ghi xong một Markdown không đồng nghĩa đã qua **academic Content QA**, legal approval hoặc live system compliance.
+Drafting domain markdown does not constitute **academic content QA**, legal clearance, or live system compliance.
 
-## 32. KPI và SLI: đo Records Governance thay vì đếm số tài liệu đã xóa
+## 32. KPIs and SLIs: Measuring Records Governance Instead of Counting Deletions
 
-Một dashboard Records Manager cần đo **coverage, đúng policy, hold safety, tiến độ disposition, copy inventory và evidence quality**. Không tối ưu chỉ bằng số records được purge vì có thể khuyến khích xóa sớm hoặc phá hold.
+Measure **coverage, policy fidelity, hold safety, disposition progress, copy inventory, and evidence integrity**—never optimizing strictly for raw deletion volume, which incentivizes premature wipes or breaking holds.
 
-### 32.1. Bộ chỉ số đề xuất
+### 32.1. Recommended Metric Suite
 
-| KPI/SLI | Cách định nghĩa | Giới hạn/diễn giải |
+| KPI / SLI | Definition | Caveat / interpretation |
 |---|---|---|
-| Record series ownership coverage | Series có owner/Records Manager / known in-scope series | Discovery chưa chắc đầy đủ |
-| Approved schedule mapping | Records/series có schedule effective / eligible | Chỉ mapping, chưa thực thi |
-| Trusted trigger completeness | Records có T0 evidence được chấp nhận | Không tự lấy updatedAt |
-| Classification mapping coverage | Series/copies có current class | Không chứng minh accuracy |
-| Purpose mapping coverage | Record flows có approved purpose | Không chứng minh enforcement |
-| Legal hold reconciliation | Holds issued/applied/verified for scoped custodians | Không chỉ có notice sent |
-| Hold safety incidents | Destructive attempts blocked/misses on active hold | Severity cao dù count ít |
-| On-time use restriction | Expired-purpose accesses blocked within approved window | Physical data có thể còn |
-| Eligible disposition backlog | Eligible non-held records pending by age | Không coi held records quá hạn |
-| Approved disposition completion | Validly approved tasks verified for scope | Một sink success không all erased |
-| Copy inventory coverage | Known source→sink copies with owner/policy | Shadow copies UNKNOWN |
-| Unknown sink backlog | Copies thiếu evidence/owner | 0 có thể do blind discovery |
-| Vendor disposition evidence | Attestations/verification in approved scope | ACK không là erase |
-| Restore reconciliation test coverage | Restore flows reapply current lifecycle ledger | Không chứng minh backup bytes gone |
-| Records retrieval compliance | Approved retrieval succeeds, unauthorized denied | Không dùng raw payload trong metric |
-| Audit evidence completeness | Decisions có requester/approver/time/policy/method | Hoàn chỉnh không bảo đảm quyết định đúng |
-| Schedule review freshness | Rules còn review/approval current | Business change có thể đòi review sớm |
-| Exception expiry compliance | Exceptions được rà đúng hạn | Không suy mọi exception hợp lệ |
-| Training/compliance review | Custodians hoàn thành training theo policy | Attendance không là technical enforcement |
-| Incident triage latency | Finding → owner acknowledgement | Không phải recovery completed |
-| Premature destruction rate | Confirmed violations per scope | Nhóm có thể báo 0 do thiếu visibility |
-| Classification/retention drift | Changes unresolved by age/severity | Việc thêm discovery có thể làm KPI tạm giảm |
-| Safe evidence conformance | Audit/metrics/ticket no raw PII in sampled tests | Sampling blind spots |
-| Records archive usability | Approved preservation records retrievable/legible | Không mở quyền đọc đại trà |
+| Record series ownership coverage | Series with owner + RM / known in-scope series | Discovery may remain incomplete |
+| Approved schedule mapping | Records/series with live schedule / eligible | Mapping != enforcement |
+| Trusted trigger completeness | Records holding validated `T0` proof | Never substitute `updatedAt` |
+| Classification mapping coverage | Series/copies with current labels | Does not prove accuracy |
+| Purpose mapping coverage | Record flows holding approved purpose | Does not prove runtime blocking |
+| Legal hold reconciliation | Holds issued, applied, and verified across custodians | Sent notice != applied guard |
+| Hold safety incidents | Blocked/missed destruction attempts on active holds | High severity even at low counts |
+| On-time use restriction | Expired-purpose accesses blocked within window | Physical bytes may persist |
+| Eligible disposition backlog | Eligible unheld records queued by age | Exclude held records |
+| Approved disposition completion | Approved tasks verified per scope | Single-sink PASS != all erased |
+| Copy inventory coverage | Known source → sink copies with owner and policy | Shadow copies stay `UNKNOWN` |
+| Unknown sink backlog | Copies lacking proof or owners | Zero may indicate blind discovery |
+| Vendor disposition evidence | Scoped attestations and verifications | ACK != erasure |
+| Restore reconciliation coverage | Restore pipelines re-applying live ledgers | Does not erase backup bytes |
+| Records retrieval compliance | Valid retrievals work; unauthorized denied | Omit raw payloads from metrics |
+| Audit evidence completeness | Decisions holding requester, approver, time, policy, method | Complete != correct decision |
+| Schedule review freshness | Rules staying within review cadence | Business shifts trigger earlier reviews |
+| Exception expiry compliance | Exceptions reviewed on time | Never assume all exceptions valid |
+| Training / compliance review | Custodians completing role training | Attendance != enforcement |
+| Incident triage latency | Detection → owner acknowledgment | Not full recovery |
+| Premature destruction rate | Confirmed early-wipe violations per scope | Blindness can yield false zeros |
+| Classification / retention drift | Unresolved shifts by age and severity | Wider scanning can dip KPIs briefly |
+| Safe evidence conformance | Audits/metrics/tickets free of raw PII in tests | Sampling has blind spots |
+| Archive usability | Approved preserved files remain readable/retrievable | Guard against broad browsing |
 
-### 32.2. Không so sánh tỷ lệ thiếu mẫu số
+### 32.2. Never Compare Percentages Without Denominators
 
-Một team có 10/10 official contract records labeled = 100%, team khác 900/1.000 = 90%. Trung bình hai phần trăm thành 95% là sai nếu mục tiêu là toàn bộ: (10+900)/(10+1000) = 910/1010 ≈ 90,1%. Nêu scope, unit, denominator và snapshot.
+Team A at 10/10 (100%) and Team B at 900/1,000 (90%) do not average to 95% overall: `(10 + 900) / (10 + 1000) = 910 / 1010 ≈ 90.1%`. Publish scope, units, denominators, and timestamps cleanly.
 
-### 32.3. Metrics về holds phải hai chiều
+### 32.3. Measure Hold Controls Bidirectionally
 
-Đo **hold notice delivered/applied** và **destructive actions prevented**, đồng thời kiểm **hold quá rộng/đã release nhưng chưa re-evaluate**. Không tính càng nhiều record bị giữ càng tốt.
+Track both **hold delivery and blocked purges** alongside **overbroad holds or unreviewed lifted holds**—more held records is not inherently better.
 
-### 32.4. Metrics về disposal phải theo sink
+### 32.4. Track Disposal Progress per Sink
 
-Có thể có 100 records source DB verified absent nhưng 20 DLQ pending và 5 vendor unknown. Không báo completion=100% all copies, mà hiển thị per-sink statuses kèm owner, age và approval.
+If 100 records cleared in primary DB while 20 sit pending in DLQs and 5 remain unknown at vendors, report per-sink counts, owners, age, and approvals—never 100% erased.
 
-### 32.5. Không dùng PII trong metric labels
+### 32.5. Exclude PII from Metric Labels
 
-Prometheus/Micrometer labels nên gồm **series_code, sink_type, outcome, policy_code, environment, severity** lấy từ enums. Không gắn subject ID/email, full storage path hoặc case notes; cardinality và data leakage tăng.
+Restrict Prometheus/Micrometer tags to low-cardinality enums such as `series_code`, `sink_type`, `outcome`, `policy_code`, `environment`, and `severity`—never `subjectId`, emails, full object keys, or notes.
 
-### 32.6. PromQL ví dụ với aggregate metrics
+### 32.6. Illustrative PromQL over Aggregate Metrics
 
 ~~~promql
 sum by (series_code, sink_type) (
@@ -1499,7 +1499,7 @@ sum by (series_code, sink_type) (
 )
 ~~~
 
-Đây là gauge giả định được cấp từ metadata inventory. Không dùng series per recordRef. Kiểm **metric existence/snapshot health**: không có series có thể là collector fail, không có nghĩa unknownCount=0.
+This gauge draws from metadata inventory without per-`recordRef` time series. Verify **series existence and snapshot health**: missing data may reflect a broken collector rather than `unknownCount=0`.
 
 ~~~promql
 sum by (series_code, reason_code) (
@@ -1511,410 +1511,410 @@ sum by (series_code, reason_code) (
 )
 ~~~
 
-Counter “blocked” có thể phản ánh controls đang làm đúng; phân biệt hold safety vs unauthorized request attempts. Không gọi block=incident theo mặc định.
+Blocked counters can demonstrate healthy hold protections; separate hold guards from unauthorized disposal attempts before firing incident pages.
 
-### 32.7. KPI không thể độc lập với governance
+### 32.7. KPIs Depend on Governance Policies
 
-Ngưỡng/SLAs/retention durations phải lấy từ approved policies. Records Manager không tự áp standard 30/90/365 days cho mọi loại vì một blog cho biết như vậy.
+Thresholds, SLAs, and retention periods must derive from approved policies rather than arbitrary `30`/`90`/`365`-day rules copied from articles.
 
-## 33. Governance assurance: audits, evidence và change control
+## 33. Governance Assurance: Audits, Evidence, and Change Control
 
-### 33.1. Audit theo vòng đời
+### 33.1. Lifecycle Audit Scope
 
-Một audit có ý nghĩa cần đánh giá:
-1. File plan/series và scope của inventory.
-2. Schedule approval authority và effective version.
-3. Data classification/owner/purpose mappings.
-4. Trusted trigger events và time semantics.
-5. Hold register scope, issuance/receipt và release chain.
-6. Disposition approval và SoD.
-7. Actual per-sink execution/verification.
-8. Unknown/failed copies, vendor/backup limitations.
-9. Retention của audit evidence chính nó.
-10. Corrective action/owners và re-test.
+Meaningful audits assess:
+1. File plans, series taxonomy, and inventory coverage.
+2. Schedule approval authority and active versions.
+3. Classification, owner, and purpose links.
+4. Trusted triggers and time-rule accuracy.
+5. Hold register scoping, delivery receipts, and releases.
+6. Disposition sign-offs and SoD controls.
+7. Actual per-sink execution and verification.
+8. Unknown/failed copies and vendor/backup constraints.
+9. Retention of audit evidence itself.
+10. Remediation owners and re-verification tests.
 
-### 33.2. Evidence hierarchy
+### 33.2. Evidence Hierarchy
 
-| Evidence | Khả năng chứng minh | Không chứng minh |
+| Evidence | What it proves | What it omits |
 |---|---|---|
-| Approved schedule | Intent/authority | DB thực sự dọn |
-| Record declaration | Capture happened | Tất cả copies inventory |
-| Janitor job log success | Execution step reported | Record không bị giữ trong backup |
-| DB scoped verifier | Absence trong DB scope/method | Kafka/vendor/physical wipe |
-| Object version listing | Known versions in bucket scope | Client downloads |
-| Vendor attestation | Claim theo contract/copy scope | Tất cả subprocessors nếu không được nêu |
-| Restore rehearsal | Current ledger gate trong test | Mọi future restore |
-| Destruction certificate | Paper lot/media xử lý theo method | Ảnh scan/email copies đã mất |
-| Independent audit | Evidence design/control review | Tuyệt đối không có incident |
+| Approved schedule | Intent and authority | Actual DB cleanup |
+| Record declaration | Capture occurred | Full copy inventory |
+| Janitor job log | Step ran cleanly | Whether backups keep copies |
+| Scoped DB verifier | Absent in queried scope/method | Kafka, vendors, physical wipes |
+| Object version list | Known bucket versions | User downloads |
+| Vendor attestation | Contractual/scoped claim | Unlisted subprocessors |
+| Restore drill | Ledger gate passed in test | All future restores |
+| Destruction certificate | Paper/media lot destroyed per method | Scanned copies or emails |
+| Independent audit | Governance/control review | Zero-incident guarantee |
 
-### 33.3. Records Manager phải quản các khẳng định
+### 33.3. Discipline Your Assertions
 
-Dùng **VERIFIED_FOR_SCOPE** thay “xóa hết”, **ACKNOWLEDGED_NOT_VERIFIED** thay “vendor đã xóa”, **RETAINED_UNDER_APPROVED_POLICY** thay “vi phạm” khi backup/hold còn hợp lệ, và **UNKNOWN/PARTIAL** thay kết luận khi source không quan sát được.
+Use **`VERIFIED_FOR_SCOPE`** instead of “all erased”, **`ACKNOWLEDGED_NOT_VERIFIED`** instead of “vendor deleted”, **`RETAINED_UNDER_APPROVED_POLICY`** when backups or holds legitimately apply, and **`UNKNOWN`/`PARTIAL`** whenever sinks stay unobservable.
 
-### 33.4. Kỳ review và change triggers
+### 33.4. Review Cadences and Change Triggers
 
-Khi có new product/record series, vendor, data class, sensitive field, purpose, jurisdiction, retention rule, hold release, backup region hoặc AI pipeline, schedule/lineage/contracts và runbooks cần đánh giá lại. Không cần đợi đến kỳ annual review nếu thay đổi làm chính sách cũ không còn phù hợp.
+New products, record series, vendors, data classes, fields, purposes, jurisdictions, retention rules, lifted holds, backup regions, or AI pipelines invalidate stale baselines immediately—trigger reviews at change time rather than awaiting annual cycles.
 
-### 33.5. Truy xuất hồ sơ cho audit có thể làm lộ dữ liệu
+### 33.5. Avoid Turning Audit Evidence Requests into Leaks
 
-Nếu auditor chỉ cần proof disposition, cung cấp safe metadata/receipts; khi cần xem nội dung, áp restricted case scope và log access. Không gửi full customer records như attachment email vì “kiểm toán cần bằng chứng”.
+Provide safe metadata and receipts for proof; enforce case-scoped authorizations and audit logs whenever raw inspection is strictly justified. Never email full customer exports because “auditors asked for proof”.
 
-### 33.6. Records governance không kết thúc ở thanh tra
+### 33.6. Remediation Continues Beyond Audit Sign-Off
 
-Findings cần backlog, root cause, control owner, due date theo approved SLA và re-verification. Nếu sau remediation có new copies hoặc policy version đổi, phải đánh phạm vi lại.
+Track findings through root cause, control owners, approved SLAs, and re-verification—re-scoping whenever copies or policies change afterward.
 
-## 34. Threat model: rủi ro nếu thiếu Records Manager hoặc giao quyền sai
+## 34. Threat Model: Risks When Records Governance Fails or Misallocates Authority
 
-| Failure/threat | Cơ chế | Kiểm soát/trách nhiệm |
+| Failure / threat | Mechanism | Control / accountability |
 |---|---|---|
-| Không khai báo official record | System không có source event | Record declaration/data map |
-| Giữ vô hạn vì không biết duration | Schedule thiếu authority | Review/owner, not guessed forever |
-| Xóa sớm vì T0 sai | Dùng createdAt thay case closed | Trusted trigger acceptance |
-| Xóa record đang hold | Hold chưa propagate tới janitor | Current hold/version gate |
-| Hold quá rộng giữ mọi data | Không scoped matter | Periodic scope review |
-| Hold lifted nhưng processing vẫn mở rộng | Nhầm preserve với purpose | Purpose restriction tests |
-| Data owner tự approve purge | SoD thiếu | Four-eyes/approval scope |
-| Technical admin sửa evidence | Same actor controls journal | Independent audit/integrity |
-| Partition drop xóa mixed records | Không kiểm series/hold | Partition eligibility tests |
-| FK cascade làm mất required record | Không rà dependencies | Retention dependency matrix |
-| SQL DELETE success được gọi all erased | Misinterpreted evidence | Per-sink disposition status |
-| Old Kafka replay hồi sinh PII | No current lifecycle check | Version/tombstone barrier |
-| DLQ giữ raw personal data lâu | Message lifecycle unknown | Broker copy inventory |
-| Object delete marker còn old versions | S3 versioning | Version-aware inspection |
-| Backup restore mở services quá sớm | Old state flows out | Pre-reopen ledger reconciliation |
-| Vendor ACK coi như wipe | No attestation | Contract/state semantics |
-| Archive file không đọc được sau nhiều năm | Format/key obsolescence | Preservation format/readability tests |
-| Records Manager xem raw data toàn tenant | Overprivileged catalog role | Metadata-only least privilege |
-| Auditor nhận full customer dump | Evidence overcollection | Scoped safe audit process |
-| Paper scan bỏ lại network share | Scanning creates copy | Device/spool lifecycle map |
-| Destruction certificate sai lot | Weak chain of custody | Reconciliation/witness |
-| Retention schedule rule không version | Silent policy change | Effective version and audit |
-| Exception vĩnh viễn | No expiry/owner | Exception review and alerts |
-| Marketing dùng record đang held | Hold confused with legal use | Purpose enforcement |
-| Export/redaction chỉ che hình ảnh | PDF hidden text persists | True redaction validation |
-| Secrets nằm trong debug logs | Unsafe evidence logging | Structured metadata-only events |
-| RAG index stale sau source delete | Missing lineage | Source version and ACL gate |
-| CI artifact chứa production PII | Uncontrolled test copies | Synthetic/provenance/retention |
-| AI prompt provider được phép đọc lịch sử rộng | Implicit purpose widening | Recipient/tool authorization |
-| Cloud region mới ngoài policy | Copy inventory incomplete | Topology/vendor review |
-| Classification labels default PUBLIC | Incorrect handling/retention | Owner review and detector QA |
-| Record count zero vì RLS deny | Wrong verifier | Authorized positive control |
-| Backlog UNKNOWN bị coi 0 | Sensor missing | Monitor discovery health |
-| KPI xóa càng nhiều càng tốt | Destructive incentive | Preservation and quality metrics |
-| Legal hold notice không tới custodian | Workflow/receipt gap | Hold delivery proof |
-| Role bị vô hiệu mà schedule cũ còn active | Ownership drift | Governance recertification |
-| Business change không update record series | Outdated file plan | Change review triggers |
-| Cleanup job silent error | Retry/disposition journal missing | Reconciliation/incident runbook |
-| Multiple purposes one record | One global TTL | Per-purpose/field obligations |
-| Copy classification không theo source | Wrong inherited class | Lineage/classification review |
-| No independent QA | Test matches same buggy code | Reviewed policy oracle |
+| Undeclared official records | Missing source declaration events | Declaration hooks and data maps |
+| Perpetual retention due to missing clock | Unowned or absent schedule | Escalate/review rather than guessing forever |
+| Premature wipe from bad `T0` | Using `createdAt` over closure event | Trusted trigger enforcement |
+| Purging held records | Hold missing in janitor path | Mutation-time hold/version guard |
+| Overbroad holds hoarding all data | Unscoped matter predicates | Periodic hold scope reviews |
+| Lifted hold opens unauthorized reuse | Confusing preservation with purpose | Purpose-restriction tests |
+| Data owner self-approves purge | Missing SoD | Four-eyes and approval scoping |
+| Admin alters audit journal | Unprotected ledger | Independent audit and integrity controls |
+| Partition drop wipes mixed records | Blind date partitioning | Series/hold eligibility tests |
+| FK cascades delete preserved rows | Unmapped schema links | Retention dependency matrix |
+| SQL `DELETE` reported as all erased | Flawed proof semantics | Per-sink disposition statuses |
+| Replayed Kafka events resurrect PII | Unchecked consumers | Version and tombstone guards |
+| DLQ hoards sensitive raw payloads | Unmanaged broker lifecycle | Broker copy inventory |
+| S3 delete markers leave old versions | Versioning overlooked | Version-aware verification |
+| DR restore exposes services early | Old snapshots served live | Pre-reopen ledger reconciliation |
+| Vendor ACK treated as wipe | Missing proof | Strict state semantics |
+| Long-term archives turn unreadable | Format/key obsolescence | Format/key migration tests |
+| RM reads raw tenant tables | Overbroad catalog rights | Metadata-only least privilege |
+| Auditor mailed full customer dumps | Evidence overcollection | Scoped safe audit workflows |
+| Paper scans stranded on SMB shares | Spool/share blind spots | Device/spool copy maps |
+| Destruction certificate lists wrong lot | Broken chain of custody | Manifest/witness reconciliation |
+| Unversioned retention edits | Silent retroactive wipes | Versioned rules and migration reviews |
+| Perpetual exceptions | Missing expiry/owner | Exception alerts and reviews |
+| Marketing queries held records | Hold != processing permission | Purpose enforcement gates |
+| PDF black boxes fail redaction | Hidden text layers remain | Content-level redaction validation |
+| Secrets dumped to debug logs | Unsafe logging | Structured metadata events |
+| Stale RAG index after source wipe | Missing copy lineage | Source version and retrieval ACLs |
+| CI artifacts capture production PII | Unsafe fixtures | Synthetic provenance and cleanup |
+| AI tools query broad history | Implicit purpose drift | Tool and recipient authz |
+| Unmapped cloud backup regions | Incomplete copy graph | Topology and vendor reviews |
+| Unclassified fields default `PUBLIC` | Fail-open defaults | Owner reviews and QA |
+| RLS returns 0 rows to wrong verifier | False absence check | Positive authorized verification |
+| `UNKNOWN` backlog masked as zero | Telemetry outage | Collector health alerts |
+| KPI rewards deletion volume | Destructive incentives | Hold safety and quality metrics |
+| Hold notice misses custodians | Broken routing | Delivery receipts and ACKs |
+| Stale approvals survive role departure | Unrevoked access | Ownership recertification |
+| Business change skips file plan | Stale taxonomy | Change triggers |
+| Silent purge failures | Missing outbox journals | Reconciliation and runbooks |
+| Multi-purpose records hit single TTL | Oversimplified schedule | Field/purpose-specific retention |
+| Copies lose source classification | Broken propagation | Lineage label reviews |
+| Same buggy logic used as test oracle | Circular verification | Independent reviewed policy oracle |
 
-### 34.1. Rủi ro bảo toàn và xóa đều nghiêm trọng
+### 34.1. Under-Preservation and Over-Retention Both Harm
 
-Một official record bị xóa trước nghĩa vụ có thể phá accountability; raw contact giữ quá lâu hoặc bị đưa vào vendor có thể vi phạm privacy/security. Records Manager phải cân bằng **preservation and minimization**, không chọn “keep everything” hoặc “delete everything” làm chính sách.
+Destroying official records early undermines legal accountability; hoarding contact profiles or shipping them to vendors creates privacy and security breaches. Balance **preservation against minimization** instead of defaulting to “keep everything” or “wipe everything”.
 
-### 34.2. Rủi ro physical và digital liên quan nhau
+### 34.2. Physical and Digital Risks Intersect
 
-Một hợp đồng giấy hủy đúng nhưng file scan còn trong SMB share; một database purged nhưng vendor support ticket có attachment. Governance cần **copy inventory + custody + per-sink evidence**.
+Shredding paper contracts cleanly fails if scanned PDFs sit on shared drives; wiping SQL tables fails if vendor support tickets hold attachments. Maintain unified **copy inventories, custody chains, and per-sink proof**.
 
-### 34.3. Không có chứng cứ không đồng nghĩa không có dữ liệu
+### 34.3. Absence of Proof Never Equals Absence of Data
 
-Một archived bucket hoặc vendor không kiểm được cần report UNKNOWN; không dùng absence of log/event làm bằng chứng không còn record.
+Report `UNKNOWN` on unreachable buckets or opaque vendors—never treat missing telemetry as proof zero copies survive.
 
-## 35. Bộ 100 tình huống kiểm thử Records Manager role
+## 35. 100-Scenario Records Manager Role Test Matrix
 
-Các test sử dụng **synthetic records, fake legal hold decisions, approved test schedules, isolated DB/broker/object stores, mock vendors và paper manifest giả**. Không cần đưa production PII/secret vào CI, không chạy purge live chỉ để chứng minh policy.
+Execute tests using **synthetic records, mock legal holds, lab schedules, isolated DB/broker/object stores, fake vendors, and mock paper manifests**. Keep production PII and real secrets out of CI, and never test purges against live data.
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| T01 | Business process mới chưa có record series | Declaration REVIEW |
-| T02 | Series đã có nhưng không có Records Manager owner | Ownership gap/escalation |
-| T03 | Data Owner và custodian không được phân biệt | RACI review |
-| T04 | One person requests and approves purge trái SoD | Authorization DENY |
-| T05 | Auditing role cấp raw SELECT toàn khách hàng | Least-privilege FAIL |
-| T06 | Source recordRef chứa customer email | Safe reference policy FAIL |
-| T07 | SeriesRef không nằm taxonomy hiện hành | Invalid declaration |
-| T08 | Không có purposeRef | RESTRICT/REVIEW |
-| T09 | Official record vs cache copy được nhận nhầm | Record/copy mapping correction |
-| T10 | New physical paper archive không inventory | Custody gap |
-| T11 | Case closed event được xác minh | Trusted T0 accepted |
-| T12 | Client tự gửi closedAt để kéo dài retention | Untrusted trigger rejected |
-| T13 | UpdatedAt sau note edit reset expiry | Governance regression detected |
-| T14 | ScheduleRef không được phê duyệt | No destructive action |
-| T15 | Schedule version thay không ghi hiệu lực | Change control FAIL |
-| T16 | Calendar months bị chuyển thành fixed days | Time-rule regression |
-| T17 | Expiry minus epsilon | No early purge |
-| T18 | Exactly at cutoff | Correct inclusive/exclusive semantics |
-| T19 | After cutoff, no obligations | Eligible for review, not auto deleted |
-| T20 | Multiple business obligations on one record | Per-purpose retention check |
-| T21 | Legal issues hold scoped to record A | Preserve A |
-| T22 | Hold A không áp cho record B | B evaluated normally |
-| T23 | Hold authority offline | REVIEW, no assumed NONE |
-| T24 | Hold applied after candidate list | Mutation guarded |
-| T25 | Hold released but second hold remains | Continue preservation |
-| T26 | Release notice duplicate/out of order | Idempotent, versioned workflow |
-| T27 | Hold active, marketing consumer reads notes | Purpose DENY |
-| T28 | Legal matter closed but no authorized release | No automatic hold lift |
-| T29 | Hold notice sent, custodian chưa ACK | Incomplete propagation alarm |
-| T30 | Records Manager self-releases legal hold | Role separation DENY |
-| T31 | Applicant self-approves disposition | SoD control failure |
-| T32 | Approval refers wrong record series | No authorization |
-| T33 | Approval expired before execution | Recheck/block |
-| T34 | Approval policy version stale | RE-APPROVAL |
-| T35 | Disposal request lacks trusted T0 | REVIEW |
-| T36 | System schedules purge before approved review | No destructive dispatch |
-| T37 | Current sourceVersion differs from candidate | No stale mutation |
-| T38 | Hold added concurrently with DELETE | Atomic/version guard |
-| T39 | Two cleaners process same candidate | Idempotent/no double side effect |
-| T40 | Job crashes after PENDING mark | Resumable journal state |
-| T41 | SQL DELETE row success | VERIFIED only for DB scoped method |
-| T42 | RLS hides present row from verifier | Not proof of erase |
-| T43 | Parent FK cascade deletes preserved child | Test FAIL/change review |
-| T44 | Partition contains held and expired records | Cannot blindly drop partition |
-| T45 | Read replica still has stale old data | Freshness/version review |
-| T46 | Backup contains record after source delete | Backup policy + restore gate |
-| T47 | Audit journal holds raw deleted body | Evidence minimization FAIL |
-| T48 | Unknown DB copy in another region | PARTIAL inventory |
-| T49 | Schedule change affects historical records | Migration impact review |
-| T50 | Data subject erasure request overlaps hold | Privacy/legal coordinated outcome |
-| T51 | Kafka offset commit | Not all broker bytes erased |
-| T52 | Kafka tombstone issued | Compaction/backup not assumed complete |
-| T53 | Retry/DLQ retains original contact payload | Independent copy policy |
-| T54 | Old event redrive after revoke | Current purpose/version check |
-| T55 | RabbitMQ TTL message dead-letters | DLQ lifecycle retained |
-| T56 | SQS DeleteMessage successful | No vendor-copy erasure claim |
-| T57 | New unapproved consumer group | Recipient review |
-| T58 | CDC snapshot exports raw customer fields | Minimization/flow review |
-| T59 | Message key contains direct identifier | Classification/handling finding |
-| T60 | Async vendor cleanup times out | UNKNOWN/RETRY, not verified |
-| T61 | S3 current key returns 404 with old versions | Partial status |
-| T62 | Object lock blocks premature delete | Preserve correctly |
-| T63 | Archive cold-tier transition | Still retained |
-| T64 | Cross-region replica not in copy inventory | Discovery gap |
-| T65 | Signed URL shared beyond recipient scope | Access/handling incident |
-| T66 | PDF black overlay leaves text layer | Redaction test FAIL |
-| T67 | Paper box lot mismatches destruction certificate | Chain-of-custody review |
-| T68 | Paper-to-PDF scan leaves network spool | Copy inventory gap |
-| T69 | Digital archive file format unreadable | Usability/preservation issue |
-| T70 | Hash baseline changed without authorized revision | Integrity investigation |
-| T71 | App log contains raw supportNotes | Safe logging FAIL |
-| T72 | APM span attribute contains customer email | Observability copy review |
-| T73 | SIEM audit search by caseRef lacks permission | Least-privilege gate |
-| T74 | CI artifact contains production-derived dump | Provenance/retention finding |
-| T75 | Test teardown leaves DB volume | QA copy status PARTIAL |
-| T76 | Security audit has separate retention purpose | Do not blanket delete |
-| T77 | Metadata-only destruction event | Safe evidence PASS |
-| T78 | EvidenceRef maps to person, dashboard public | Restricted-link risk |
-| T79 | Audit log says “all erased” after DB delete | Unsupported claim FAIL |
-| T80 | Incident ticket auto-attaches raw record | Evidence self-leak FAIL |
-| T81 | RAG vector store retains old deleted chunk | Lineage/disposition gap |
-| T82 | RAG retriever reads held data for marketing | Purpose DENY |
-| T83 | Provider prompt logs have unknown retention | Vendor copy UNKNOWN |
-| T84 | BI final aggregate clean but raw staging exists | Source minimization gap |
-| T85 | Hash of customerRef treated PUBLIC | Linkability classification review |
-| T86 | Vendor returns HTTP 202 on deletion request | ACKNOWLEDGED_NOT_VERIFIED |
-| T87 | Vendor backup not covered by attestation | PARTIAL per-sink status |
-| T88 | Contract termination missing data return procedure | Exit plan review |
-| T89 | New subprocessor/region created | Governance change trigger |
-| T90 | External eDiscovery request for all data without scope | Legal/authorization review |
-| T91 | Governance inventory 80/100 complete | Report 80% known scope |
-| T92 | Discovery connector down, no new records found | PARTIAL, not “all covered” |
-| T93 | Hold preservation success increases pending disposal | KPI interpretation correct |
-| T94 | Unknown copies metric suppressed to zero | Data-quality alert |
-| T95 | One critical premature destruction among 99 PASS tests | Critical gate FAIL |
-| T96 | Release approval signed after purge | Retroactive approval rejected |
-| T97 | Archived record restored without deletion ledger | Restore gate blocks reopen |
-| T98 | Verification under wrong tenant/role returns 404 | UNKNOWN, not erased |
-| T99 | Records Manager retires and ownership no longer valid | Ownership recertification |
-| T100 | Primary DB clean, DLQ/vendor/backups unknown | Honest overall PARTIAL |
+| T01 | New business flow lacks record series | Declaration routed to `REVIEW` |
+| T02 | Series lacks assigned Records Manager owner | Ownership gap and escalation |
+| T03 | Data Owner and Custodian conflated | RACI correction required |
+| T04 | Single actor requests and approves purge breaching SoD | Authorization `DENY` |
+| T05 | Governance role granted raw `SELECT` across customers | Least-privilege `FAIL` |
+| T06 | `recordRef` embeds customer email | Safe-reference policy `FAIL` |
+| T07 | `seriesRef` absent from active taxonomy | Declaration rejected |
+| T08 | Missing `purposeRef` | `RESTRICT`/`REVIEW` |
+| T09 | Official record vs. cache copy confused | Record/copy taxonomy fix |
+| T10 | Physical archive omitted from inventory | Custody gap raised |
+| T11 | Verified case closure emitted | Trusted `T0` accepted |
+| T12 | Client sends forged `closedAt` to extend retention | Untrusted trigger rejected |
+| T13 | Editing notes bumps `updatedAt` and shifts expiry | Lifecycle clock regression caught |
+| T14 | Unapproved `scheduleRef` referenced | Destructive execution blocked |
+| T15 | Schedule revised without effective date | Change control `FAIL` |
+| T16 | Calendar months swapped for fixed days | Time-semantics regression caught |
+| T17 | `expiry - epsilon` evaluated | Preserved cleanly |
+| T18 | Exact cutoff boundary evaluated | Inclusive/exclusive rules match |
+| T19 | Past cutoff with zero remaining duties | Moves to eligible review, not blind wipe |
+| T20 | Multiple obligations on single record | Per-purpose checks enforced |
+| T21 | Legal hold scoped to record A | Record A preserved |
+| T22 | Hold A excludes unrelated record B | Record B follows normal schedule |
+| T23 | Hold registry unreachable | `REVIEW`, never assumed `NONE` |
+| T24 | Hold issued after candidate scan | Mutation-time guard blocks purge |
+| T25 | First hold lifts while second hold stays | Record remains preserved |
+| T26 | Duplicate or out-of-order release event | Idempotent version-aware handling |
+| T27 | Held record queried by marketing job | Purpose check returns `DENY` |
+| T28 | Case settles without authorized release order | Hold does not lift silently |
+| T29 | Hold notice dispatched without custodian ACK | Propagation alarm fires |
+| T30 | Records Manager attempts releasing legal hold solo | Authority separation `DENY` |
+| T31 | Requester self-approves disposition batch | SoD guard fails/blocks |
+| T32 | Approval specifies wrong record series | Authorization denied |
+| T33 | Approval expires prior to execution | Re-check blocks dispatch |
+| T34 | Approval binds to stale policy version | Forces re-approval |
+| T35 | Disposal requested without trusted `T0` | Routed to `REVIEW` |
+| T36 | Purge scheduled prior to approved review | Blocks destructive dispatch |
+| T37 | Live `sourceVersion` outdates scan snapshot | Blocks stale mutation |
+| T38 | Concurrent hold arrives mid-`DELETE` transaction | Atomic version guard protects record |
+| T39 | Concurrent cleaners claim same record | Idempotent, zero double side effects |
+| T40 | Worker crashes after marking `PENDING` | Resumable journal recovers cleanly |
+| T41 | SQL `DELETE` succeeds | `VERIFIED` scoped strictly to SQL check |
+| T42 | RLS hides row from wrong verifier | Not counted as erasure |
+| T43 | Parent FK cascade wipes held child rows | Schema/retention test fails |
+| T44 | Time partition mixes held and expired rows | Blocks blind `DROP PARTITION` |
+| T45 | Read replica shows stale pre-purge rows | Replication lag/freshness noted |
+| T46 | Backup retains row past source deletion | Backup policy + restore gate verified |
+| T47 | Audit log records deleted personal payload | Evidence minimization `FAIL` |
+| T48 | Uninventoried replica found in second region | Status drops to `PARTIAL` |
+| T49 | Schedule change hits historical datasets | Migration impact review enforced |
+| T50 | Subject erasure request meets active legal hold | Coordinated Privacy/Legal/Records ruling |
+| T51 | Kafka consumer commits offset | Never implies broker bytes purged |
+| T52 | Kafka tombstone published | Compaction/backups not marked instant wipe |
+| T53 | Retry/DLQ keeps original contact payload | Broker copy policy enforced |
+| T54 | Stale event replays after revocation | Consumer rechecks live version/purpose |
+| T55 | RabbitMQ TTL dead-letters message | DLQ lifecycle retains coverage |
+| T56 | SQS `DeleteMessage` succeeds | Makes zero claims about vendor copies |
+| T57 | Unapproved consumer group subscribes | Recipient review triggered |
+| T58 | CDC snapshot captures raw fields | Minimization/lineage gate triggered |
+| T59 | Kafka key embeds direct identifier | Classification/handling alert |
+| T60 | Async vendor purge times out | Stays `UNKNOWN`/`RETRY` |
+| T61 | S3 `GET` returns 404 while versions linger | Reported `PARTIAL` |
+| T62 | Object Lock blocks premature purge | Preserved cleanly |
+| T63 | Object moves to Glacier cold storage | Remains retained |
+| T64 | Cross-region bucket replica unmapped | Inventory gap logged |
+| T65 | Presigned URL leaks outside approved viewers | Access/handling incident |
+| T66 | Black-boxed PDF retains underlying text | Redaction validation `FAIL` |
+| T67 | Paper lot count mismatches vendor receipt | Chain-of-custody investigation |
+| T68 | Paper scan remains on network spool | Copy discovery gap logged |
+| T69 | Old archival file turns unreadable | Format preservation issue raised |
+| T70 | Checksum mismatches baseline unapproved | Integrity investigation launched |
+| T71 | App log prints raw `supportNotes` | Safe-logging `FAIL` |
+| T72 | APM span tags record customer email | Observability minimization review |
+| T73 | Broad SIEM search by `caseRef` unguarded | Least-privilege check enforced |
+| T74 | CI artifact packs production-derived dump | Provenance/cleanup finding |
+| T75 | Failed CI test orphans DB volume | QA copy reported `PARTIAL` |
+| T76 | Security audit holds separate retention | Exempt from blind deletion |
+| T77 | Metadata-only disposition event emitted | Safe evidence `PASS` |
+| T78 | Linkable `evidenceRef` exposed on open dashboard | Restricted-reference control enforced |
+| T79 | Audit log claims “all erased” from DB delete | Overclaimed report `FAIL` |
+| T80 | Incident ticket auto-attaches raw rows | Evidence self-leak `FAIL` |
+| T81 | RAG vector store keeps deleted chunk | Lineage/sync gap raised |
+| T82 | RAG queries held case for marketing bot | Purpose `DENY` |
+| T83 | LLM prompt log retention unstated | Vendor copy marked `UNKNOWN` |
+| T84 | BI dashboard aggregated while raw staging lingers | Source minimization gap |
+| T85 | Hashed `customerRef` tagged `PUBLIC` | Linkability classification fix |
+| T86 | Vendor replies HTTP 202 to delete call | Marked `ACKNOWLEDGED_NOT_VERIFIED` |
+| T87 | Vendor attestation omits internal backups | Reported `PARTIAL` per sink |
+| T88 | Vendor exit misses data return format | Exit plan remediation |
+| T89 | Vendor introduces new subprocessor/region | Governance change trigger fires |
+| T90 | Broad eDiscovery dump demanded without scope | Legal/authorization gate blocks |
+| T91 | Inventory covers 80/100 known stores | Reported cleanly as 80% of known scope |
+| T92 | Discovery scanner fails and logs zero gaps | Reported `PARTIAL`, never “all covered” |
+| T93 | Active holds raise pending disposal count | Interpreted accurately as hold safety |
+| T94 | Unknown copy count forced to zero | Data-quality alert fires |
+| T95 | Single early destruction amidst 99 passes | Release gate `FAIL` |
+| T96 | Disposal approved post-execution | Retroactive sign-off rejected |
+| T97 | Restored archive skips deletion ledger | Restore gate blocks live traffic |
+| T98 | Wrong-tenant verifier sees 404 | Marked `UNKNOWN`, never erased |
+| T99 | Retiring RM leaves stale approvals active | Recertification revokes authority |
+| T100 | DB wiped while DLQ/vendor/backups stay unknown | Overall state stays `PARTIAL` |
 
-### 35.1. Nhóm test
+### 35.1. Test Categories
 
-- **T01–T10:** Role charter, inventory, RACI và classification.
-- **T11–T20:** Trusted business trigger, schedule/time semantics, obligations.
-- **T21–T30:** Legal hold issue/scope/release and use restriction.
-- **T31–T40:** Authorization, SoD, version, concurrency, failure recovery.
-- **T41–T50:** PostgreSQL, verification, backups và privacy requests.
-- **T51–T60:** Kafka/RabbitMQ/SQS, retry/DLQ, vendor lifecycle.
-- **T61–T70:** Object versions, physical custody, archive integrity.
-- **T71–T80:** Logging/APM, CI artifacts, safe evidence và audit claims.
+- **T01–T10:** Role charter, inventory, RACI, and classification.
+- **T11–T20:** Trusted triggers, time semantics, overlapping duties.
+- **T21–T30:** Legal hold issuance, scoping, release, and use locks.
+- **T31–T40:** Authorization, SoD, versioning, concurrency, crash recovery.
+- **T41–T50:** PostgreSQL, verification, backups, and privacy rights.
+- **T51–T60:** Kafka/RabbitMQ/SQS, retries/DLQs, vendor lifecycles.
+- **T61–T70:** Object versioning, physical custody, archival integrity.
+- **T71–T80:** Logs/APM, CI artifacts, safe evidence, and honest reporting.
 - **T81–T90:** RAG/BI/AI, vendor/supplier/contract governance.
-- **T91–T100:** KPIs, blind spots, hold safety, honest scope reporting.
+- **T91–T100:** KPIs, blind spots, hold safety, scoped claims.
 
-### 35.2. Cần positive controls
+### 35.2. Positive Controls Are Mandatory
 
-Nếu test GET không thấy record vì actor thiếu quyền hoặc fixture chưa được seed, không kết luận physical erasure. Verify record presence/visibility bằng **authorized scoped test verifier** trước action, sau đó kiểm outcome và copies theo method.
+If a test `GET` fails because the verifier lacks permissions or the fixture never existed, you proved nothing about erasure. Always verify record existence via an **authorized scoped verifier** beforehand, then validate per-sink changes using explicit methods.
 
-### 35.3. Tester không được sửa policy để PASS
+### 35.3. Testers Must Never Edit Policy to Force Passes
 
-Nếu một hold test fail, không tắt hold hoặc đổi approved schedule nhằm làm test xanh. Test expected behavior từ reviewed oracle độc lập với implementation.
+If a hold test fails, never disable the hold or tweak schedules to make CI green. Drive expectations from an independently reviewed oracle.
 
-### 35.4. Test technical và legal/role scenarios khác nhau
+### 35.4. Technical vs. Legal/Role Verification
 
-Technical integration test có thể xác minh DB version guard; không tự xác minh một legal hold thật là hợp lệ. Phải có **mock legally authorized decision** trong QA, và tổ chức kiểm approval workflow riêng trong governance audit.
+Integration tests verify database version guards; they never confirm whether a real legal hold holds statutory validity. Mock legal rulings cleanly in QA while auditing real approval workflows separately.
 
-### 35.5. Limitations phải vào test report
+### 35.5. Include Limitations in Test Reports
 
-Một test mock vendor ACK không chứng minh provider thực đã purge; một isolated restore không chứng minh mọi production backups. Báo environment, authority, scope, source/policy version, real vs synthetic, evidence method và UNKNOWN.
+Mock vendor ACKs prove nothing about real vendor purges; isolated restores prove nothing about every production snapshot. Document environment, authority, scope, policy versions, synthetic provenance, proof methods, and `UNKNOWN`s.
 
-## 36. Runbook xử lý sự cố Records Governance
+## 36. Records Governance Incident Runbooks
 
-### 36.1. Runbook A — Đội kỹ thuật sắp hủy hồ sơ không có approved schedule
+### 36.1. Runbook A — Engineering Is About to Purge Records Without an Approved Schedule
 
-1. Tạm dừng đúng **destructive action** trong phạm vi rủi ro; không shutdown broad system tùy tiện.
-2. Xác minh candidate series/source/purpose/owner và file plan.
-3. Xác định policyRef/version có hiệu lực hay UNKNOWN.
-4. Kiểm hold/current preservation obligations trước bất kỳ thao tác nào.
-5. Không dùng duration mặc định vì “trước giờ vẫn vậy”.
-6. Xin Records Manager + Data Owner + Legal/Privacy review theo charter.
-7. Lập change approval và scope-restricted disposal plan.
-8. Test synthetic candidates trước/đúng/sau cutoff, hold và concurrency.
-9. Chạy theo custodian quyền phù hợp, thu per-sink evidence.
-10. Báo trạng thái REVIEW/BLOCKED/PARTIAL cho những records chưa đủ thẩm quyền.
+1. Pause strictly the unapproved **destructive job** within the risk boundary; avoid shutting down unrelated systems.
+2. Identify series, source, purpose, owner, and file plan.
+3. Determine valid `policyRef`/version or flag `UNKNOWN`.
+4. Inspect holds and preservation obligations prior to any mutation.
+5. Reject default timers based on “how we always did it”.
+6. Route for Records Manager, Data Owner, and Legal/Privacy review per charter.
+7. Secure change approval and a tightly scoped disposal plan.
+8. Test synthetic fixtures before/at/after cutoff, holds, and concurrency.
+9. Execute via least-privilege custodian jobs and gather per-sink receipts.
+10. Report `REVIEW`/`BLOCKED`/`PARTIAL` wherever authority remains incomplete.
 
-### 36.2. Runbook B — Hủy nhầm hồ sơ đang legal hold
+### 36.2. Runbook B — Mistaken Destruction of Records Under Legal Hold
 
-1. Ngăn further destructive actions liên quan hold scope.
-2. Thu approved hold effectiveAt, matterRef, sourceVersion và job decision audit.
-3. Kích hoạt Legal/Records/Security incident theo authority; không suy compliance tự động.
-4. Đánh giá data integrity và khả năng restoration qua controlled backup, không mở old data công khai.
-5. Kiểm hold propagation, stale cache, batch race, wrong-scope predicates.
-6. Không thao tác khôi phục/xóa tiếp khi chưa có thẩm quyền và preservation plan.
-7. Sửa final hold/version guard ở mutation boundary.
-8. Test synthetic hold applied between scan and delete.
-9. Reconcile replicas, archives, physical copies và evidence provenance.
-10. Ghi ảnh hưởng, unknowns, corrective owner và independent reviewer signoff.
+1. Halt further destructive activity touching the hold scope.
+2. Collect hold `effectiveAt`, `matterRef`, `sourceVersion`, and job decision logs.
+3. Trigger Legal/Records/Security incident workflows per authority—avoid assuming compliance outcomes.
+4. Assess recoverability from controlled backups without exposing snapshots broadly.
+5. Inspect hold propagation, stale caches, batch races, and faulty predicates.
+6. Touch nothing further until legal/preservation plans are approved.
+7. Patch atomic hold/version checks directly at the mutation boundary.
+8. Add synthetic regression tests applying holds mid-scan.
+9. Reconcile replicas, archives, paper files, and evidence provenance.
+10. Record impacts, unknowns, corrective owners, and independent reviewer sign-offs.
 
-### 36.3. Runbook C — Bộ phận kinh doanh muốn giữ dữ liệu vô thời hạn “để tiện”
+### 36.3. Runbook C — Business Demands Indefinite Retention “For Convenience”
 
-1. Xác định chính xác record series và dữ liệu muốn giữ.
-2. Yêu cầu **purpose và basis/obligation** cụ thể từ Business/Legal/Privacy.
-3. Phân biệt official record và marketing/debug/test copies.
-4. Đánh giá khả năng đáp ứng bằng aggregate/minimal evidence thay raw PII.
-5. Kiểm classification, access/recipient và hold conditions.
-6. Không bật blanket “FOREVER” cho mọi record vì thiếu decision.
-7. Nếu exception hợp lệ, tạo approved scope/expiry/reviewer.
-8. Cập nhật schedule/version và downstream copies/contracts.
-9. Tạo review trigger khi business purpose đổi.
-10. Ghi unapproved uses bị hạn, owners và data minimization actions.
+1. Identify exact record series and data categories requested.
+2. Require concrete **purpose and legal/business basis** from Business/Legal/Privacy.
+3. Separate official evidence from marketing, debug, and test copies.
+4. Evaluate aggregates or minimized evidence instead of raw PII.
+5. Check classification, access/recipient scope, and active holds.
+6. Block blanket `FOREVER` settings lacking formal decisions.
+7. If an exception holds merit, set narrow scope, expiry, and reviewer.
+8. Version schedules and update copy contracts downstream.
+9. Wire review triggers for future purpose shifts.
+10. Document restricted uses, owners, and minimization steps.
 
-### 36.4. Runbook D — Records Manager bị yêu cầu truy raw PII của tất cả tenant
+### 36.4. Runbook D — Records Manager Asked to Read Raw PII Across All Tenants
 
-1. Xác nhận task: audit schedule, policy mapping hay case-specific investigation.
-2. Kiểm metadata-only view đủ cho mục tiêu không.
-3. Phân tích sensitivity, tenant scope, legal/privacy constraints.
-4. Từ chối/route broad unscoped SELECT nếu không có thẩm quyền.
-5. Nếu cần content, dùng case-scoped approved access, time-bound.
-6. Hạn exports, copy/paste, logs/APM và viewer devices.
-7. Ghi safe access audit event theo purpose.
-8. Dùng synthetic sample cho test/report thông thường.
-9. Revoke temporary permissions sau task.
-10. Báo evidence method và giới hạn, không đính raw customer list.
+1. Clarify objective: schedule audit, policy check, or specific case investigation.
+2. Confirm whether metadata-only views satisfy the goal.
+3. Evaluate sensitivity, tenant isolation, and privacy rules.
+4. Refuse or reroute broad unscoped `SELECT` queries lacking authority.
+5. If content access is strictly justified, authorize narrow time-bound case access.
+6. Block exports, clipboard copies, log capture, and unmanaged devices.
+7. Emit safe access audit metadata under purpose scope.
+8. Keep routine tests and reports on synthetic samples.
+9. Revoke temporary grants immediately post-task.
+10. Report methods and limits cleanly without attaching raw customer lists.
 
-### 36.5. Runbook E — Kafka DLQ giữ original PII quá hạn và có người redrive
+### 36.5. Runbook E — Kafka DLQ Retains Expired PII and Operators Prepare a Redrive
 
-1. Inventory main/retry/DLQ topics và owners/recipients.
-2. Kiểm broker-specific retention/compaction/ACL và replica/mirror destinations.
-3. Hạn unapproved redrive; kiểm current sourceVersion/purpose/hold/deletion ledger.
-4. Không download full DLQ messages vào incident ticket.
-5. Phân biệt ACK/offset với actual broker retention.
-6. Sửa producer minimized event + safe error metadata.
-7. Thiết kế bounded retry, version-aware consumer và queue cleanup theo policy.
-8. Test synthetic poison message/replay after deletion.
-9. Ghi per-copy backlog, vendor/backup UNKNOWN nếu có.
-10. Nhắc legal/privacy owner về incident/retention assessment theo scope.
+1. Inventory main, retry, and DLQ topics with owners and consumers.
+2. Check broker retention, compaction, ACLs, and cross-region mirrors.
+3. Block unapproved redrives; inspect live `sourceVersion`, purpose, holds, and deletions.
+4. Never paste raw DLQ messages into incident tickets.
+5. Distinguish offset commits from physical broker log expiry.
+6. Patch producers toward minimal events and safe error metadata.
+7. Enforce bounded retries, version checks, and policy-aligned topic cleanup.
+8. Add synthetic poison/replay tests post-deletion.
+9. Track per-copy backlogs alongside vendor/backup `UNKNOWN`s.
+10. Alert Legal/Privacy owners for retention/incident review as applicable.
 
-### 36.6. Runbook F — Báo “đã xóa” nhưng S3 còn old versions
+### 36.6. Runbook F — Marked “Deleted” While S3 Retains Old Versions
 
-1. Xác minh exact object/bucket/region/versioning and owner.
-2. Phân biệt current key, delete marker, old versions, archive tiers.
-3. Kiểm object lock/legal hold/WORM trước delete.
-4. Dùng approved scoped provider APIs/permissions để xác minh.
-5. Không dùng GET 404 của user role làm proof all versions absent.
-6. Kiểm replication, signed URLs và client/vendor downloads.
-7. Lập disposition plan theo đúng policy, tránh delete trái preservation.
-8. Bổ sung test isolated versioned bucket.
-9. Ghi VERIFIED_FOR_SCOPE/PARTIAL/UNKNOWN theo từng copy.
-10. Sửa report/exceptions nếu đã công bố unsupported global claim.
+1. Identify exact object key, bucket, region, versioning state, and owner.
+2. Distinguish live pointers, delete markers, prior versions, and archive tiers.
+3. Verify Object Lock, legal holds, and WORM guards before modifying versions.
+4. Inspect using authorized scoped cloud APIs rather than app roles.
+5. Reject user-role `GET 404` responses as proof all versions purged.
+6. Trace cross-region replication, signed URLs, and client/vendor downloads.
+7. Execute version-aware disposal compliant with holds.
+8. Add isolated versioned-bucket tests to CI.
+9. Record `VERIFIED_FOR_SCOPE`/`PARTIAL`/`UNKNOWN` per copy.
+10. Retract overclaimed global erasure statements if previously published.
 
-### 36.7. Runbook G — Restore làm hồi sinh record đã hết purpose
+### 36.7. Runbook G — Restore Resurrects Expired-Purpose Records
 
-1. Cách ly restored workload trước API/consumers.
-2. Xác định backup time và trusted current lifecycle ledger.
-3. Reapply current correction/deletion/hold/consent decisions.
-4. Ngăn stale Kafka upserts/notifications từ snapshot cũ.
-5. Test synthetic record v19 restored vs current v22 deletion.
-6. Kiểm cache/search/RAG/BI downstream rehydration.
-7. Không purge DR backup đang phải giữ theo policy.
-8. Verify negative read/use tests với correct authorized identities.
-9. Controlled reopen sau reviewer approval.
-10. Báo active restriction vs physical copies retained theo DR schedule.
+1. Isolate restored workloads from live APIs and consumers.
+2. Identify backup timestamp and fetch live lifecycle/hold ledgers.
+3. Re-apply current rectifications, deletions, holds, and consent states.
+4. Block stale Kafka upserts or notifications originating from snapshot state.
+5. Test synthetic v19 restored vs. live v22 erased records.
+6. Reconcile caches, search indexes, RAG stores, and BI feeds.
+7. Leave legitimate DR backups untouched under approved policy.
+8. Verify negative read/use checks with real role contexts.
+9. Reopen consumers selectively only after reviewer approval.
+10. Document live restrictions separately from physical DR retention.
 
-### 36.8. Runbook H — Nhà cung cấp gửi certificate of destruction nhưng thiếu scope
+### 36.8. Runbook H — Vendor Supplies Destruction Certificate Lacking Scope
 
-1. Kiểm certificate/attestation ref, lot/asset ids, dates và method.
-2. Xem covers active copies, backups, subprocessors và data categories nào.
-3. Đối chiếu transfer/custody manifest và contract clauses.
-4. Không coi một signed PDF là evidence tất cả clients/devices đã xóa.
-5. Yêu cầu clarification/per-copy proof qua Vendor Owner/Legal.
-6. Kiểm local copies và vendor data return/exit status riêng.
-7. Nếu dùng external disposal provider, kiểm approved handling và access.
-8. Ghi ACKNOWLEDGED/PARTIAL/UNKNOWN cho phần thiếu.
-9. Sửa future contract/evidence requirements.
-10. Audit close chỉ khi scope of claim phù hợp evidence.
+1. Inspect certificate/attestation ref, lot/asset IDs, timestamps, and methods.
+2. Check whether active storage, backups, subprocessors, and target categories appear.
+3. Cross-check transfer manifests and contractual commitments.
+4. Reject signed PDFs as proof every endpoint or user download disappeared.
+5. Request per-copy clarification through Vendor Owner and Legal.
+6. Audit local copies and contract exit transfers independently.
+7. Review external disposal vendors' handling and access controls.
+8. Record `ACKNOWLEDGED`/`PARTIAL`/`UNKNOWN` for unverified gaps.
+9. Tighten future vendor contracts and attestation formats.
+10. Close audits strictly within proven boundaries.
 
-### 36.9. Runbook I — Hồ sơ giấy thất lạc sau khi scan hoặc chuyển kho
+### 36.9. Runbook I — Paper Records Misplaced After Scanning or Warehouse Move
 
-1. Kích hoạt physical custody incident procedure.
-2. Xác minh last check-in/check-out, container/boxRef, recipient signatures.
-3. Phân tích data classification, subject scope, potential disclosures.
-4. Không đưa raw scans vào incident chat làm bằng chứng.
-5. Kiểm bản scan, scanner spool, network share, cloud storage và email.
-6. Điều tra missing lot/provider transfer chain.
-7. Hạn unauthorized access và phục hồi chain-of-custody records.
-8. Review secure scanning/print handling, access, retention.
-9. Test fake manifest/lot reconciliation.
-10. Báo incident impact, known/unknown copies, owner and remediation.
+1. Trigger physical custody incident workflow.
+2. Audit last check-in/out logs, container/box refs, and handover signatures.
+3. Assess sensitivity, subject scope, and exposure risk.
+4. Keep raw scans out of open incident chats.
+5. Check scanner spools, shared folders, cloud buckets, and email drafts.
+6. Trace logistics providers and missing container manifests.
+7. Lock down digital copies and rebuild custody logs.
+8. Tighten scan/print release controls and retention.
+9. Test mock manifest reconciliation.
+10. Report confirmed impacts, unknown copies, owners, and fixes.
 
-### 36.10. Runbook J — Vendor/BI/AI vẫn dùng hồ sơ đã chuyển retention-only
+### 36.10. Runbook J — Vendors, BI, or AI Still Consume `RETENTION_ONLY` Records
 
-1. Kiểm business purpose kết thúc và current policy/version.
-2. Hạn future unauthorized transfer/retrieval theo authority.
-3. Phân biệt record cần **preserve** với processing purposes phải **stop**.
-4. Inventory BI staging, RAG chunks, prompts, vendor recipients, logs.
-5. Xem actual access/egress evidence, không tự gọi mọi permission gap là confirmed disclosure.
-6. Sửa source projection/consumer ACL/recipient contract.
-7. Lập per-sink correction/deletion/restriction plan và owners.
-8. Test synthetic source ACL/purpose revocation and stale replay.
-9. Đánh backup/provider retention/attestation separately.
-10. Closure nêu observed vs unknown và không claim all bytes erased.
+1. Verify business purpose expiry and active policy version.
+2. Halt unauthorized future transfers and retrievals via authorized gates.
+3. Separate records requiring **preservation** from uses requiring **termination**.
+4. Inventory BI staging, RAG chunks, prompts, vendor feeds, and logs.
+5. Verify actual egress evidence rather than equating broad grants with confirmed breaches.
+6. Tighten source projections, retrieval ACLs, and recipient contracts.
+7. Execute scoped per-sink cleanup/restriction plans with owners.
+8. Test source ACL/purpose revocation and replay rejection synthetically.
+9. Track backups and vendor attestations independently.
+10. Close noting observed vs. unknown paths without claiming universal byte deletion.
 
-### 36.11. Mẫu kết luận runbook có trách nhiệm
+### 36.11. Model Responsible Incident Closure Note
 
-> Đã tạm dừng luồng hủy không có approved schedule version, xác minh source records và hold authority, và bổ sung final version guard trước mutation. Test synthetic PostgreSQL đã PASS cho selected record series. Một phần DLQ và vendor backup chưa có bằng chứng disposition; các nguồn này ở trạng thái **PARTIAL/UNKNOWN** với owner và review deadline. Không có cơ sở kết luận tất cả historical copies đã bị xóa vật lý.
+> Paused the unscheduled purge job lacking an approved schedule version, confirmed source state and hold authority, and installed mutation-time version guards. Synthetic PostgreSQL tests PASS for the target record series. Portion of DLQ retention and external vendor backups lack verified disposition proof and remain **`PARTIAL`/`UNKNOWN`** with named owners and review deadlines. There is no basis to conclude all historical copies were physically erased.
 
-## 37. Case study: Records Manager trong hệ thống đặt lịch đa tenant
+## 37. Case Study: Records Manager in a Multi-Tenant Booking Platform
 
-### 37.1. Bối cảnh
+### 37.1. Context
 
-Một tổ chức triển khai Spring Boot Booking API, PostgreSQL primary/read replicas, Redis, Kafka outbox/retry/DLQ, object storage cho PDF/CSV, BI warehouse, support RAG, notification SaaS và backups. Dữ liệu có **booking confirmation, support case, invoices, security audit, export jobs và test artifacts**, thuộc tenant A và B.
+An organization operates a Spring Boot Booking API, PostgreSQL primary/read replicas, Redis, Kafka outbox/retry/DLQ, object storage (PDF/CSV), a BI warehouse, support RAG, notification SaaS, and DR backups. Data spans **booking confirmations, support cases, invoices, security audits, export jobs, and test artifacts** across tenants A and B.
 
-Nhóm kinh doanh muốn tra cứu lâu; Legal ra hold cho một số giao dịch; Privacy yêu cầu dừng marketing sau revoke; Security giữ audit metadata; Platform quản backup; SaaS vendor có các bản sao. Records Manager cần thiết kế workflow governance, không đơn giản “DELETE FROM bookings WHERE age > N”.
+Business wants long lookup history; Legal places holds on selected disputes; Privacy enforces marketing opt-outs; Security keeps audit metadata; Platform manages backups; SaaS vendors hold copies. The Records Manager must govern the entire graph rather than executing `DELETE FROM bookings WHERE age > N`.
 
-### 37.2. Record series và owners
+### 37.2. Record Series and Owners
 
-| Record series | Bằng chứng cần thiết | Owner phối hợp | Copies |
+| Record series | Required evidence | Coordinating owner | Copies |
 |---|---|---|---|
-| BOOKING_CONFIRMATION | Xác nhận giao dịch theo policy | Booking Data Owner | DB, PDF, notification |
-| SUPPORT_CASE_RECORD | Case decision/notes được phép | Support Data Owner | SaaS ticket, RAG, search |
-| BILLING_EVIDENCE | Transaction/billing evidence | Finance | Invoices, payment partner |
-| SECURITY_AUDIT_RECORD | Minimal access/decision metadata | Security | SIEM, backups |
-| LEGAL_HOLD_NOTICE | Hold scope/issue/release | Legal + Records | Custodians, hold registry |
-| QA_TEST_EVIDENCE | Synthetic test/report refs | QA | CI, object artifacts |
+| `BOOKING_CONFIRMATION` | Validated transaction proof | Booking Data Owner | DB, PDF, notification |
+| `SUPPORT_CASE_RECORD` | Approved case notes/decisions | Support Data Owner | SaaS tickets, RAG, search |
+| `BILLING_EVIDENCE` | Transaction/billing records | Finance | Invoices, payment partners |
+| `SECURITY_AUDIT_RECORD` | Minimal access/decision metadata | Security | SIEM, backups |
+| `LEGAL_HOLD_NOTICE` | Hold scope/issue/release logs | Legal + Records | Custodians, hold registry |
+| `QA_TEST_EVIDENCE` | Synthetic test/report refs | QA | CI, object artifacts |
 
-Mỗi series có retention schedule version/trigger/authority riêng, không áp “giữ 30 ngày cho mọi thứ”. Record series không phải một DB table; có thể chứa bản giấy, PDF và event evidence.
+Each series carries its own schedule version, trigger, and authority—never “30 days for everything”. Nor is a series a single DB table; it spans paper, PDFs, and events.
 
-### 37.3. Data map cho một booking giả lập
+### 37.3. Data Map for a Synthetic Booking
 
 ~~~text
 recordRef: synthetic-booking-017
@@ -1937,9 +1937,9 @@ preservationCopies:
   - backup/test-dr
 ~~~
 
-**Không phải mọi copy là official record**, nhưng mọi copy chứa dữ liệu đều phải có classification, purpose, access và lifecycle phù hợp. Những external/device copies chưa quan sát được phải ghi UNKNOWN.
+**Not every copy is an official record**, yet every copy holding data requires classification, purpose, access controls, and lifecycle rules. Unobservable external/device copies stay `UNKNOWN`.
 
-### 37.4. Governance workflow thực hiện disposition
+### 37.4. Governance Workflow for Disposition
 
 ~~~mermaid
 sequenceDiagram
@@ -1963,35 +1963,35 @@ sequenceDiagram
     RM->>RM: Record PARTIAL with owner; avoid global erased claim
 ~~~
 
-### 37.5. Tình huống 1: Data Owner muốn giữ mọi email lâu để chăm sóc khách hàng
+### 37.5. Scenario 1: Data Owner Wants Long Email Retention for Customer Care
 
-Records Manager phân biệt business record phải preserve với **contact cache, support note, marketing list và BI exports**. Ngay cả khi official booking record cần giữ, không có nghĩa giữ full CustomerDTO/log request body hoặc tiếp tục marketing. Kết quả là field/purpose-based retention và purpose restriction.
+The Records Manager separates preserved official transaction evidence from **contact caches, support notes, marketing lists, and BI extracts**. Keeping a booking record never authorizes hoarding full `CustomerDTO` blobs, request logs, or ongoing marketing. Apply field/purpose-specific retention and strict purpose locks.
 
-### 37.6. Tình huống 2: Hold đến sau khi janitor đã scan
+### 37.6. Scenario 2: Hold Arrives Mid-Janitor Scan
 
-Janitor thấy record v19 expired, nhưng Legal áp hold mới trước mutation. Conditional mark phải kiểm current source/hold version, không tạo downstream destructive task. Nếu code DELETE by ID không revalidate, governance control FAIL; Records Manager phối hợp Legal và Platform xử lý race.
+The janitor spots expired record v19, yet Legal places a hold before mutation. Conditional updates check current source and hold versions and block downstream purge jobs. Deleting solely by ID without rechecking fails governance; Records Manager partners with Legal and Platform to seal the race.
 
-### 37.7. Tình huống 3: Retry gửi liên lạc tới thông tin cũ
+### 37.7. Scenario 3: Stale Retries Message Old Contacts
 
-Source đã sửa contact ở v22, Kafka DLQ còn event v19. Consumer redrive không được gửi reminder theo dữ liệu stale; cần current state/purpose check, đồng thời broker retention của old event là lifecycle riêng. Test synthetic SUPPRESSED_STALE.
+Source contact updates at v22 while Kafka DLQ holds v19. Replay consumers must check live state and purpose before sending reminders—yielding `SUPPRESSED_STALE` tests—while topic retention manages the queued copy lifecycle independently.
 
-### 37.8. Tình huống 4: Object current đã xóa nhưng historical versions còn
+### 37.8. Scenario 4: Live Key Deleted While Object Versions Remain
 
-GET current key trả 404, nhưng S3-like object store vẫn giữ old versions, replication và backups. Records Manager ghi **VERIFIED_CURRENT_ABSENT**, **OLDER_VERSIONS_PENDING** và **BACKUP_RETAINED_BY_APPROVED_POLICY** theo thực tế, không “ALL_ERASED”.
+`GET` on the current key returns 404, yet S3 versioning, replication, and backups retain older bytes. Record **`VERIFIED_CURRENT_ABSENT`**, **`OLDER_VERSIONS_PENDING`**, and **`BACKUP_RETAINED_BY_APPROVED_POLICY`** rather than `ALL_ERASED`.
 
-### 37.9. Tình huống 5: Vendor xác nhận HTTP 202
+### 37.9. Scenario 5: Vendor Replies HTTP 202
 
-Fake vendor nhận deletion request. Status đúng là **ACKNOWLEDGED_NOT_VERIFIED**, cần evidence theo hợp đồng cho active store và subprocessors/backups. Nếu không thể kiểm, ghi UNKNOWN có Vendor Owner; không dùng ACK làm certificate all copies gone.
+A mock vendor acknowledges deletion. Record **`ACKNOWLEDGED_NOT_VERIFIED`** while tracking contractual proof across live storage, subprocessors, and backups—keeping unobservable tiers `UNKNOWN` under the Vendor Owner.
 
-### 37.10. Tình huống 6: RAG chứa note đã sửa
+### 37.10. Scenario 6: RAG Retains Pre-Correction Notes
 
-Support source v21 được corrected; vector index vẫn có chunk v19. AI owner phải review lineage, current source ACL/tenant scope và prompt-to-provider. Test synthetic retrieval và fake provider context; answer không chứa marker chưa chứng minh prompt không lộ.
+Support record v21 updated while the vector index holds v19 chunks. AI owners verify lineage, live ACLs, tenant bounds, and provider prompts cleanly—remembering clean answers never prove prompts avoided stale context.
 
-### 37.11. Tình huống 7: Audit cần thông tin, nhưng không cần raw data
+### 37.11. Scenario 7: Auditors Request Proof Without Needing Raw PII
 
-Auditor hỏi “bao nhiêu records đã xử lý đúng schedule?”. Records Manager trả aggregate theo series/sink/evidence với metadata-only permissions, không export toàn customer table. Nếu kiểm từng hồ sơ phải có case-scoped authorization và hạn access.
+Auditors ask “how many records followed schedules cleanly?” Deliver series/sink/proof aggregates with metadata-only roles rather than exporting customer tables. Individual case reviews use narrow, logged permissions.
 
-### 37.12. Case study result
+### 37.12. Case Study Output
 
 ~~~json
 {
@@ -2012,415 +2012,415 @@ Auditor hỏi “bao nhiêu records đã xử lý đúng schedule?”. Records M
 }
 ~~~
 
-### 37.13. Kết quả quản trị quan trọng
+### 37.13. Key Governance Takeaway
 
-Một Records Manager làm tốt không phải người tự xóa được mọi dữ liệu. Chức năng này đảm bảo **mục đích và căn cứ rõ, lịch giữ được duyệt, holds không bị phá, dữ liệu không tiếp tục dùng sai, các bản sao có owner, disposition có thẩm quyền và evidence không vượt scope**. Tổ chức cần chấp nhận status PARTIAL khi broker, backup, vendor hoặc thiết bị tải về không thể xác minh đầy đủ.
+A capable Records Manager does not wipe data personally. The role guarantees **clear purposes and bases, authorized schedules, unbroken holds, halted expired reuse, owned copies, SoD-checked dispositions, and strictly scoped evidence**—accepting `PARTIAL` candidly whenever brokers, backups, vendors, or user devices resist full verification.
 
-## 38. Năm mươi sai lầm phổ biến về Records Manager role
+## 38. Fifty Common Mistakes About the Records Manager Role
 
-1. **Đồng nhất Records Manager với DBA có quyền hủy mọi database.**
-2. **Cho rằng mọi DB row là official record và giữ cùng thời hạn.**
-3. **Cho rằng cache/retry/log không cần quản vì không phải official record.**
-4. **Lấy thời hạn retention từ cloud defaults thay approved schedule.**
-5. **Tự ấn định 30/90/365 ngày như quy định pháp lý phổ quát.**
-6. **Đặt T0 bằng createdAt cho mọi loại record.**
-7. **Reset retention vì unrelated updatedAt hoặc lần truy cập cuối.**
-8. **Không xác định calendar month/timezone/DST/cutoff.**
-9. **Không test preservation trước expiry.**
-10. **Coi expiry là physical erase đã hoàn tất.**
-11. **Records Manager tự quyết legal hold issue/release ngoài authority.**
-12. **Coi hold như một boolean không có matter, scope hay effective time.**
-13. **Hold một record nhưng giữ cả table/bucket vô thời hạn.**
-14. **Sau release hold tự động purge dù còn nghĩa vụ khác.**
-15. **Giữ record theo legal hold rồi dùng lại cho marketing/training.**
-16. **Nếu hold registry offline thì mặc định không hold.**
-17. **Không recheck hold/version ngay tại mutation.**
-18. **Requester tự approve destruction request trái SoD.**
-19. **Technical executor được sửa toàn bộ audit journal để che lỗi.**
-20. **Cấp SELECT raw data của mọi tenant cho RM vì cần governance.**
-21. **Không có owner cho record series, source và copies.**
-22. **Không inventory source→broker→vendor→backup lineage.**
-23. **Gắn classification UNKNOWN thành PUBLIC cho tiện export.**
-24. **Coi record class SECRET nghĩa tự giữ lâu hơn PUBLIC.**
-25. **Dùng full CustomerDTO làm official record dù chỉ cần vài fields.**
-26. **Phủ ô đen PDF và coi đã redacted dù text layer còn.**
-27. **Scan hồ sơ giấy rồi quên scanner spool/network share.**
-28. **Coi destruction certificate giấy chứng minh email/file copies đã xóa.**
-29. **Coi archive tier là destruction.**
-30. **Coi PostgreSQL DELETE hoặc RLS 404 là physical erase toàn hệ.**
-31. **Coi Kafka offset commit/tombstone là immediate secure erase.**
-32. **Coi RabbitMQ ACK hoặc SQS DeleteMessage là đã xóa vendor copies.**
-33. **Không quản DLQ, retry, CDC before-images và BI staging.**
-34. **Không recheck current state khi old event replay sau correction.**
-35. **Không quản S3 previous versions/delete markers và replication.**
-36. **Không quản Object Lock/WORM/immutable backup đúng authority.**
-37. **Restore old snapshot rồi mở API trước khi reapply current ledger.**
-38. **Coi vendor HTTP 200/202 là verified all-copy deletion.**
-39. **Không quy định data return/format/custody khi vendor contract kết thúc.**
-40. **Không phân loại RAG chunks/embeddings/prompt logs như copies có rủi ro.**
-41. **Cho rằng hashed identifier luôn anonymous và thoát retention.**
-42. **Dùng dữ liệu production thật làm fixture để kiểm lịch hủy.**
-43. **Không quản CI failure screenshots, JUnit XML và container volumes.**
-44. **Log full record/personal content vào audit để chứng minh disposal.**
-45. **Xóa hoặc sửa historical schedule version làm mất lý do quyết định.**
-46. **Scope exclusions/retention exceptions không có owner và expiry.**
-47. **Chỉ đo số records đã delete mà không đo premature destruction.**
-48. **Đánh dấu UNKNOWN/PARTIAL là PASS vì thiếu quyền kiểm vendor/backup.**
-49. **Coi role title là authorization thay vì kiểm exact scope/approval.**
-50. **Đồng nhất records governance checklist với bằng chứng compliance thực tế.**
+1. **Equating Records Managers with DBAs empowered to drop databases.**
+2. **Treating every DB row as an official record sharing one clock.**
+3. **Ignoring caches, retries, and logs as ungoverned transient noise.**
+4. **Pulling retention durations from cloud defaults instead of approved schedules.**
+5. **Treating 30/90/365 days as universal statutory rules.**
+6. **Setting `T0` to `createdAt` across every record type.**
+7. **Resetting retention on unrelated `updatedAt` or read timestamps.**
+8. **Omitting calendar-month, timezone, DST, and cutoff rules.**
+9. **Skipping pre-expiry preservation tests.**
+10. **Assuming expiry triggers instant physical byte erasure.**
+11. **Letting Records Managers issue or lift legal holds outside authority.**
+12. **Modeling holds as naked booleans lacking matters, scopes, or dates.**
+13. **Letting one-record holds freeze entire buckets forever.**
+14. **Auto-purging records immediately upon hold lift while other duties remain.**
+15. **Reusing legally held records for marketing or model training.**
+16. **Defaulting offline hold registries to “no hold active”.**
+17. **Skipping atomic hold/version rechecks at mutation time.**
+18. **Letting requesters self-approve destruction batches bypassing SoD.**
+19. **Allowing admins to edit audit journals to mask accidental purges.**
+20. **Granting Records Managers tenant-wide raw `SELECT` rights.**
+21. **Leaving record series, sources, and copies unowned.**
+22. **Omitting source → broker → vendor → backup lineage maps.**
+23. **Flipping `UNKNOWN` classifications to `PUBLIC` for easy export.**
+24. **Assuming `SECRET` records automatically stay longer than `PUBLIC` ones.**
+25. **Archiving entire `CustomerDTO` payloads as official records.**
+26. **Drawing black boxes on PDFs while leaving underlying text intact.**
+27. **Scanning paper files and abandoning copies on scanner spools/shares.**
+28. **Treating paper shredding certificates as erasure of emails/scans.**
+29. **Calling cold archive tiers “destroyed”.**
+30. **Treating SQL `DELETE` or RLS 404s as global erasure.**
+31. **Treating Kafka offset commits or tombstones as instant wipe.**
+32. **Treating RabbitMQ ACKs or SQS `DeleteMessage` as vendor cleanup.**
+33. **Ignoring DLQs, retries, CDC before-images, and BI staging.**
+34. **Skipping live-state checks during stale event replays.**
+35. **Ignoring S3 prior versions, delete markers, and replication.**
+36. **Mishandling Object Lock, WORM, and immutable backups.**
+37. **Opening APIs after restore prior to replaying deletion ledgers.**
+38. **Equating vendor HTTP 200/202 with universal copy disposal.**
+39. **Omitting data return format and custody specs on vendor exit.**
+40. **Excluding RAG chunks, embeddings, and prompt logs from copy maps.**
+41. **Assuming hashed IDs are anonymous and exempt from lifecycles.**
+42. **Running destruction tests on live production customer data.**
+43. **Overlooking CI failure screenshots, JUnit XMLs, and volumes.**
+44. **Dumping deleted personal payloads inside audit trails as proof.**
+45. **Overwriting historical schedule versions and erasing past rationale.**
+46. **Granting retention exceptions lacking owners or expiries.**
+47. **Measuring deletion throughput while ignoring premature destruction.**
+48. **Forcing `UNKNOWN`/`PARTIAL` statuses to `PASS` for clean dashboards.**
+49. **Treating role titles as authorization instead of scoped checks.**
+50. **Equating governance checklists with real legal compliance evidence.**
 
-### 38.1. Vì sao “giữ tất cả” không phải mặc định an toàn?
+### 38.1. Why “Keep Everything” Is Unsafe by Default
 
-Giữ raw data không cần thiết tăng bề mặt rò rỉ, nghĩa vụ privacy, chi phí và khó kiểm soát recipients. Records Manager phải phân loại official evidence nào cần bảo toàn và data copies nào không còn purpose. Trường hợp retention-only vẫn phải hạn processing.
+Unnecessary raw data expands breach blast radius, privacy duties, storage cost, and recipient risks. Separate official preservation evidence from stale operational copies, and enforce strict purpose limits on `RETENTION_ONLY` data.
 
-### 38.2. Vì sao “xóa tất cả” cũng không an toàn?
+### 38.2. Why “Delete Everything” Is Unsafe Too
 
-Một held transaction, security audit theo nghĩa vụ hoặc record có giá trị pháp lý có thể phải giữ; xóa sớm làm mất accountability. Quyết định cần current schedule/hold/other obligations và approver có thẩm quyền, không một janitor time condition đơn giản.
+Destroying active held records, required security trails, or evidential contracts erases accountability. Every purge demands valid schedules, live hold/obligation checks, and authorized approval—never a naive timer alone.
 
-### 38.3. Lỗi nguy hiểm nhất là kết luận vượt evidence
+### 38.3. The Most Dangerous Error: Claims Exceeding Proof
 
-Một database row absent nhưng backup, vendor và clients chưa kiểm thì status toàn bộ phải PARTIAL/UNKNOWN. Records Manager cần **định nghĩa evidence claims theo sink** và chống “all data erased” sai, không chỉ tạo báo cáo trông đầy đủ.
+When DB rows clear while backups, vendors, and user devices stay unchecked, overall status stays `PARTIAL`/`UNKNOWN`. Enforce **per-sink claim bounds** against false “all erased” reports.
 
-## 39. Hai mươi lăm bài tập thực hành Records Governance
+## 39. Twenty-Five Practical Records Governance Labs
 
-**Bối cảnh chung:** Hệ thống Spring Boot đa tenant quản booking, support, billing, audit; dữ liệu chạy qua PostgreSQL, Kafka, Redis, object storage, logs/APM, BI, RAG, backups và notification vendor. Tất cả fixtures phải **synthetic**, policies về thời hạn/hold đều **giả lập cho bài tập**, không có quyền tự xử lý destructive trong production.
+**Shared Context:** A multi-tenant Spring Boot platform manages bookings, support, billing, and audits across PostgreSQL, Kafka, Redis, object storage, logs/APM, BI, RAG, backups, and notification vendors. Use exclusively **synthetic fixtures** and **mock schedules/holds**, with zero destructive production operations.
 
-### Bài tập 1 — Viết role charter
+### Lab 1 — Draft Role Charter
 
-Soạn charter cho Records Manager: mục tiêu, scope, quyền hạn, việc được phép, việc không được phép, escalation, evidence và thẩm quyền khác cần tham vấn. Giải thích vì sao metadata governance access không đồng nghĩa raw data access.
+Write a Records Manager charter covering objectives, scope, authority, permitted/prohibited actions, escalation, evidence, and required consultations—explaining why metadata governance avoids raw data reading.
 
-### Bài tập 2 — Phân biệt record và operational copy
+### Lab 2 — Record vs. Operational Copy
 
-Cho booking confirmation, DB row, Redis cache, Kafka retry, support note, PDF export, audit event và backup snapshot. Xác định official record, part of record, operational/derived copy và nghĩa vụ lifecycle tương ứng.
+Classify a booking confirmation, DB row, Redis entry, Kafka retry, support note, PDF export, audit event, and backup snapshot into official record, record component, operational/derived copy, and matching lifecycle duties.
 
-### Bài tập 3 — Records taxonomy/File Plan
+### Lab 3 — Records Taxonomy / File Plan
 
-Thiết kế các record series BOOKING_CONFIRMATION, SUPPORT_CASE, BILLING_EVIDENCE, SECURITY_AUDIT và QA_EVIDENCE. Gắn purpose, owner, custodian, classification và authority; không đưa duration pháp lý không được duyệt.
+Design record series `BOOKING_CONFIRMATION`, `SUPPORT_CASE`, `BILLING_EVIDENCE`, `SECURITY_AUDIT`, and `QA_EVIDENCE` with purposes, owners, custodians, classes, and authorities—omitting unapproved statutory durations.
 
-### Bài tập 4 — RACI có một accountable owner
+### Lab 4 — Single-Accountable RACI
 
-Lập RACI cho schedule creation, legal hold issue/release, disposition review, technical purge, external vendor attestation và independent verification. Phát hiện chỗ requester có thể tự approve.
+Build a RACI spanning schedule drafting, legal hold issue/release, disposition review, technical purge, vendor attestation, and independent verification—flagging where requesters might self-approve.
 
-### Bài tập 5 — Record declaration event
+### Lab 5 — Record Declaration Event
 
-Viết JSON event từ trusted booking close bao gồm recordRef, seriesRef, sourceVersion, T0, classification, purpose và scheduleRef. Không chứa raw contact notes, token hoặc full DTO.
+Author a JSON declaration emitted on trusted booking closure containing `recordRef`, `seriesRef`, `sourceVersion`, `T0`, classification, purpose, and `scheduleRef`—excluding notes, tokens, and full DTOs.
 
-### Bài tập 6 — Retention schedule
+### Lab 6 — Retention Schedule
 
-Tạo một schedule **test-only** với event-based T0, calendar month semantics, timezone, cutoff, hold/other obligations và approved disposal review. Giải thích khác fixed 24-hour duration.
+Define a **test-only** schedule featuring event-based `T0`, calendar-month semantics, timezone, cutoffs, holds/duties, and approved disposal review—contrasting against fixed 24-hour durations.
 
-### Bài tập 7 — T0 và ngày lịch
+### Lab 7 — T0 and Calendar Math
 
-Test 31/01 + một tháng, 29/02, DST và local midnight Asia/Ho_Chi_Minh nếu policy liên quan. Dùng Clock.fixed và expected instants được review; không sleep.
+Test Jan 31 + 1 month, Feb 29, DST shifts, and local midnight in `Asia/Ho_Chi_Minh` where relevant, using deterministic `Clock.fixed` expectations instead of sleeps.
 
-### Bài tập 8 — Multiple purpose records
+### Lab 8 — Multi-Purpose Records
 
-Một customer có booking record, marketing preference và security audit. Thiết kế chính sách theo từng purpose/field thay vì retention dài nhất cho mọi copy hoặc xóa toàn account.
+Given a customer holding booking records, marketing flags, and security audits, split policies per purpose/field rather than retaining everything for the longest timer or deleting the entire account.
 
-### Bài tập 9 — Legal hold authority
+### Lab 9 — Legal Hold Authority
 
-Mô phỏng hold ACTIVE, UNKNOWN, RELEASED và wrong-scope. Xác định kết quả preserve/review/evaluate; không dùng Records Manager role như authority tự ban hành hold.
+Simulate `ACTIVE`, `UNKNOWN`, `RELEASED`, and out-of-scope holds—verifying preserve/review/re-evaluate states without treating the Records Manager as hold issuer.
 
-### Bài tập 10 — Hold race
+### Lab 10 — Hold Concurrency Race
 
-Janitor SELECT record v19, hold được áp tại v20, rồi janitor cố DELETE. Thiết kế conditional mutation, fail-safe unknown service và assertion không dispatch destructive downstream.
+Janitor scans v19, legal applies hold at v20, then janitor attempts `DELETE`. Implement conditional mutations, fail-safe offline behavior, and confirm zero destructive downstream messages dispatch.
 
-### Bài tập 11 — Approval và segregation of duties
+### Lab 11 — Authorization and SoD
 
-Một user yêu cầu và tự phê duyệt xóa 1.000 records. Xây rule chặn self-approval; mô tả time-bound dual approval hoặc compensating control nếu tổ chức nhỏ.
+A user requests and self-approves purging 1,000 rows. Implement anti-self-approval checks and specify time-bound dual control or small-team compensating reviews.
 
-### Bài tập 12 — SQL metadata schema
+### Lab 12 — SQL Metadata Schema
 
-Dùng schema ở mục 20, thêm test fixtures cho record series, schedule version, lifecycle state và per-sink disposition. Viết query aggregate backlog theo series/sink không SELECT raw PII.
+Populate section 20 tables with synthetic series, schedules, lifecycles, and per-sink statuses, then run an aggregate backlog query without reading raw PII.
 
-### Bài tập 13 — Java disposition coordinator
+### Lab 13 — Java Disposition Coordinator
 
-Thiết kế interfaces CurrentRecordsPolicy, HoldAuthority, ApprovalService, Repository, Outbox và Audit. Test schedule invalid, current version changed, hold unknown, unapproved actor và request created but not verified.
+Implement contracts for `CurrentRecordsPolicy`, `HoldAuthority`, `ApprovalService`, `Repository`, `Outbox`, and `Audit`, testing bad schedules, stale versions, unknown holds, unauthorized callers, and `REQUESTED_NOT_VERIFIED`.
 
-### Bài tập 14 — Paper custody
+### Lab 14 — Physical Custody
 
-Mô phỏng 20 hộp hồ sơ giả, check-out, transfer và certificate for a 10-box batch. Kiểm missing boxRef, chain-of-custody, scope mismatch và bản scan còn trên spool.
+Simulate 20 mock paper boxes, check-outs, transfers, and a 10-box destruction certificate—catching missing `boxRef`, chain-of-custody errors, mismatched counts, and stray scanner spool copies.
 
-### Bài tập 15 — EDRMS record capture
+### Lab 15 — EDRMS Record Manifest
 
-Thiết kế manifest với docRef, source, signature/checksum, classification, schedule, hold, access policy, retention và archive transfer receipt. Test version change và unauthorized overwrite.
+Design a manifest tracking `docRef`, origin, checksum/signature, classification, schedule, holds, ACLs, retention, and archival receipt—testing version shifts and blocked overwrites.
 
-### Bài tập 16 — Kafka/RabbitMQ/SQS
+### Lab 16 — Kafka / RabbitMQ / SQS
 
-Cho record event đi qua outbox/main/retry/DLQ. Phân biệt ACK, offset, visibility và compaction; test old message replay sau source deletion, không gọi broker cleanup là universal erase.
+Trace record events across outbox, main, retry, and DLQ topics—testing ACK vs. compaction vs. replay suppression post-deletion without equating broker cleanup with universal erasure.
 
-### Bài tập 17 — Object versions và WORM
+### Lab 17 — Object Versions and WORM
 
-Trong isolated bucket, tạo old/new versions, delete marker và object lock giả lập. Kiểm current absence khác old version retention; không bypass preservation lock chỉ để test pass.
+Inside an isolated bucket, test prior versions, delete markers, and mock Object Locks—proving current 404 differs from old-version retention without bypassing preservation locks.
 
-### Bài tập 18 — Backup restore
+### Lab 18 — Backup Restore Reconciliation
 
-Tạo synthetic snapshot chứa record v19 rồi current deletion v22. Restore trong isolated environment, reapply current ledger và chứng minh stale event không mở API/notification trước gate.
+Snapshot v19 then record live deletion v22. Restore into isolation, replay the deletion ledger, and verify stale notifications stay blocked before reopening APIs.
 
-### Bài tập 19 — SaaS/vendor termination
+### Lab 19 — SaaS / Vendor Exit
 
-Thiết kế data return/delete checklist cho notification/support vendor với active store, backups, subprocessors, evidence, recipients và contract owner. Fake deletion API trả 202; status phải ACKNOWLEDGED_NOT_VERIFIED.
+Build a return/purge checklist across active stores, backups, subprocessors, proofs, recipients, and vendor owners; assert HTTP 202 deletion replies stay `ACKNOWLEDGED_NOT_VERIFIED`.
 
-### Bài tập 20 — Privacy rights phối hợp Records Manager
+### Lab 20 — Privacy Rights Meets Preservation
 
-Người dùng yêu cầu xóa contact, nhưng một official transaction record còn preservation obligation. Mô tả decision workflow Privacy/Legal/Data Owner/Records/Custodian, use restriction và per-sink result.
+A customer requests contact erasure while official transactions retain legal preservation rules. Design the Privacy/Legal/Data Owner/Records/Custodian workflow, purpose lock, and per-sink output.
 
-### Bài tập 21 — AI/RAG và purpose limitation
+### Lab 21 — AI/RAG Purpose Bounds
 
-Một support note được giữ để giải quyết tranh chấp nhưng không được đưa vào general-purpose RAG/training. Test retrieval ACL, sourceVersion và prompt-to-mock-provider; phân biệt preserve và process.
+Support notes retained for disputes must stay out of general RAG and training. Test retrieval ACLs, `sourceVersion`, and mock LLM prompts cleanly—separating preservation from reuse.
 
-### Bài tập 22 — Metrics và audit evidence
+### Lab 22 — Metrics and Safe Evidence
 
-Thiết kế aggregate KPIs cho schedule coverage, hold safety, pending disposition, vendor unknown, restore gate và unsafe evidence. Chỉ dùng low-cardinality labels; nêu cách kiểm collector health.
+Design aggregate KPIs tracking schedule coverage, holds, pending purges, unknown vendors, restore gates, and evidence hygiene using low-cardinality labels and collector health checks.
 
-### Bài tập 23 — Incident roleplay
+### Lab 23 — Incident Tabletop
 
-Chọn một trong ba tình huống: hủy nhầm held record, leak raw PII trong audit journal, hoặc vendor retention chưa xác minh. Viết containment, roles/RACI, decision authority, case-scoped evidence, copy inventory, remediation, limitations.
+Pick one scenario: broken hold purge, PII leaked in audit logs, or unverified vendor retention. Specify containment, RACI, authority, scoped evidence, copy maps, remediation, and limits.
 
-### Bài tập 24 — Regression plan 100 cases
+### Lab 24 — 100-Case Regression Suite
 
-Chọn tối thiểu 30 trong T01–T100, bắt buộc bao phủ role/SoD, T0/time, hold, DB version, broker/DLQ, paper, object versions, backups, vendor, AI, logging, permission và evidence. Nêu environment, policy version, synthetic fixture, expected status và positive control.
+Execute at least 30 scenarios across `T01–T100` spanning roles/SoD, `T0`, holds, DB versions, brokers, paper, object versions, backups, vendors, AI, logging, permissions, and reporting with positive controls.
 
-### Bài tập 25 — Governance acceptance memo
+### Lab 25 — Governance Acceptance Memo
 
-Soạn memo trình Records Governance Committee gồm file plan, record series/owners, approved schedule, legal hold workflow, copy inventory, classification/purpose, disposition controls, SQL/Java evidence, test results, unknown suppliers, backlog, reviewers và go/no-go. Không tuyên bố all records erased khi chỉ DB query pass.
+Draft a committee memo packaging file plan, series/owners, approved schedules, hold workflows, copy maps, classes/purposes, disposal controls, SQL/Java proof, test runs, unknowns, backlogs, reviewers, and go/no-go bounds without stretching DB pass into global erasure.
 
-### 39.1. Rubric gợi ý
+### 39.1. Grading Rubric
 
-| Tiêu chí | Yêu cầu |
+| Criterion | Expectation |
 |---|---|
-| Role charter | Chính xác quyền, giới hạn và escalation |
-| Ownership | Record series, business owner và custodian rõ |
-| Authorization | Legal authority, SoD, exact scope/version |
-| Policy | Retention T0, calendar, exceptions, hold |
-| Minimization | Tránh thu/log/copy raw data thừa |
-| Technology | DB, broker, object, backup, vendor constraints |
-| Verification | Per-sink method, positive controls |
-| Security | Metadata-only dashboards, case-scoped access |
-| Incident | Honest confirmed/unknown states |
-| Governance | Approved schedule, RACI, change control |
-| Quality | Synthetic data, negative tests, audit trail |
-| Conclusion | PARTIAL/UNKNOWN khi evidence thiếu |
+| Role charter | Precise authority, limits, escalation |
+| Ownership | Explicit series, business owners, custodians |
+| Authorization | Legal basis, SoD, exact scope/version |
+| Policy | `T0`, calendars, exceptions, holds |
+| Minimization | Avoid excess collection, logging, and copies |
+| Technology | Respects DB, broker, object, backup, vendor limits |
+| Verification | Per-sink methods paired with positive controls |
+| Security | Metadata-only views, case-scoped reads |
+| Incidents | Candid confirmed vs. unknown states |
+| Governance | Approved schedules, RACI, change controls |
+| Quality | Synthetic fixtures, negative tests, audit trails |
+| Conclusions | Marks `PARTIAL`/`UNKNOWN` honestly when proof lacks |
 
-### 39.2. Các thao tác không được thực hiện trong bài tập
+### 39.2. Off-Limits Actions in Labs
 
-Không truy full production customer data ngoài quyền, không yêu cầu hủy backup/WORM/held records thực, không gửi canary sang endpoint bên ngoài chưa duyệt và không dùng real secrets làm marker. Nếu môi trường thiếu approval/policy, trả **BLOCKED/REVIEW/UNKNOWN**, không nâng quyền hoặc đổi retention chỉ để hoàn thành bài.
+Never browse live customer records out of scope, purge live backups/WORM/held rows, ping unapproved live endpoints with canaries, or plant real secrets as markers. Return `BLOCKED`/`REVIEW`/`UNKNOWN` cleanly when missing approvals rather than inventing overrides to finish faster.
 
-## 40. Lộ trình vận hành Records Manager trong tổ chức
+## 40. Operational Roadmap for Records Management
 
-Mục tiêu của lộ trình không phải triển khai một phần mềm EDRMS trước rồi mới nghĩ đến chính sách. Hãy bắt đầu bằng **authority, known records, critical flows, hold safety và evidence**, sau đó mở rộng automation.
+Do not deploy an EDRMS suite first and worry about policy later. Start with **authority, known records, critical flows, hold safety, and evidence**, then scale automation carefully.
 
-### 40.1. Giai đoạn 1 — Quy định thẩm quyền và chốt những rủi ro lớn nhất
+### 40.1. Phase 1 — Establish Authority and Lock Down Top Risks
 
-- Xác định Records Manager charter, Records Governance Committee và legal/privacy/security counterparts.
-- Inventory record series trọng yếu, physical archives và official systems of record.
-- Chốt schedule owner, legal hold authority và quy trình chặn destructive action khi thiếu thông tin.
-- Phân biệt mandatory preservation với over-retention và unauthorized reuse.
-- Đăng ký high-risk copies: external vendors, DLQ, backups, logs/APM, data exports, RAG.
-- Tạo safe incident/escalation process cho premature destruction và unknown copies.
-- Ban hành RACI và SoD cho requester, approver, executor, verifier.
-- Chạy synthetic hold/no-hold/unknown-hold negative tests trước automated purge.
+- Confirm Records Manager charter, Governance Committee, and Legal/Privacy/Security partners.
+- Inventory critical record series, paper vaults, and authoritative systems.
+- Assign schedule owners, hold authorities, and gates blocking unscheduled wipes.
+- Separate required preservation from hoarding and unauthorized reuse.
+- Register high-risk copies: vendors, DLQs, backups, logs/APM, exports, RAG.
+- Launch incident/escalation paths for early wipes and unknown copies.
+- Publish RACI and SoD separating requesters, approvers, executors, and verifiers.
+- Verify hold `ACTIVE`/`NONE`/`UNKNOWN` negative tests prior to automated purges.
 
-**Deliverables:** Role charter, draft file plan, owner register, candidate schedule matrix, hold workflow, critical asset map, initial control gaps.
+**Deliverables:** Charter, draft file plan, owner registry, candidate schedules, hold flow, critical map, initial gap log.
 
-### 40.2. Giai đoạn 2 — Chính thức hóa lifecycle và tích hợp ứng dụng
+### 40.2. Phase 2 — Formalize Lifecycles and Integrate Apps
 
-- Review/approve retention schedules theo series/purpose và time semantics.
-- Tích hợp trusted lifecycle events từ Spring Boot/DB/custodians.
-- Thiết kế records declaration, classification, current sourceVersion và safe refs.
-- Kết nối legal hold registry tới disposition eligibility gate.
-- Thêm conditional DB mutation, outbox-per-sink cleanup và idempotent retries.
-- Cập nhật policy mapping cho Kafka retry/DLQ, object versions, cloud backups, SaaS copies.
-- Thiết kế metadata-only audit/evidence và independent verification process.
-- Dùng synthetic fixtures để test T0, cutoff, hold race, restore reappearance và per-sink statuses.
-- Train Records Custodians/Data Owners và cải thiện physical custody.
+- Review and approve versioned schedules per series, purpose, and calendar rule.
+- Wire trusted lifecycle events from Spring Boot, DBs, and custodians.
+- Enforce declaration, classification, live `sourceVersion`, and safe refs.
+- Connect legal hold registries to disposition eligibility gates.
+- Implement atomic conditional DB updates, per-sink outboxes, and idempotent retries.
+- Align Kafka retries/DLQs, object versions, backups, and SaaS copy policies.
+- Build metadata-only auditing and independent verification.
+- Verify `T0`, cutoffs, hold races, restore resurrections, and per-sink outputs synthetically.
+- Train custodians and owners while hardening physical custody.
 
-**Deliverables:** Approved schedule versions, validated policy engine, test suites, disposition journal, scoped reports, vendor evidence contract.
+**Deliverables:** Approved schedule versions, tested policy engines, test suites, disposition journals, scoped reports, vendor proof clauses.
 
-### 40.3. Giai đoạn 3 — Đo và liên tục cải thiện
+### 40.3. Phase 3 — Measure and Continuously Improve
 
-- Đo classification, schedule, owner và purpose coverage trên known inventory với denominator rõ.
-- Kiểm legal hold delivery/ack và applied controls ở critical sources.
-- Theo dõi UNKNOWN/PARTIAL copies theo owner/age và approved escalation.
-- Kiểm source/copy lifecycle drift khi thêm product, schema, vendor, broker hoặc AI pipeline.
-- Rehearse backup restore gate và paper custody/disposition certificates.
-- Thực hiện independent audit sampling và kiểm hiệu quả SoD.
-- Review artifacts retention của chính governance/audit/testing systems.
-- Thường xuyên kiểm false claim “all erased” từ single-sink events.
+- Track classification, schedule, owner, and purpose coverage against honest denominators.
+- Audit live hold delivery, ACKs, and system enforcement.
+- Work down `UNKNOWN`/`PARTIAL` backlogs by owner, age, and escalation.
+- Catch lifecycle drift on every new product, schema, vendor, topic, or AI pipe.
+- Rehearse restore gates and physical chain-of-custody audits.
+- Conduct independent sampling and test SoD boundaries.
+- Enforce retention across governance, audit, and QA stores themselves.
+- Guard continuously against overstated single-sink deletion claims.
 
-**Deliverables:** Governance dashboard với limits, risk-based backlog, evidence quality reviews, corrective-action log, updated file plan/retention schedule.
+**Deliverables:** Honest governance dashboards with caveats, prioritized backlogs, proof quality audits, remediation logs, updated file plans/schedules.
 
-### 40.4. Governance meeting cần quyết định điều gì?
+### 40.4. What Governance Meetings Should Decide
 
-Một buổi review hiệu quả nên có:
-1. Các record series/purpose/schedule mới cần approval.
-2. Holds/records đang UNKNOWN và preservation risks.
-3. Các trường hợp đề nghị destruction/transfer ngoài pattern.
-4. New copies/vendors/regions/AI sinks chưa có data map.
-5. Premature deletion hoặc use after expiry findings.
-6. Backlog PENDING/FAILED/UNKNOWN per sink, owner và deadline.
-7. Changes to approved time semantics hoặc file plan.
-8. Auditor findings/corrective actions and evidence gaps.
+Effective reviews cover:
+1. New record series, purposes, and schedules awaiting approval.
+2. `UNKNOWN` holds/records and preservation risks.
+3. Non-standard destruction or transfer requests.
+4. Unmapped new copies, vendors, regions, or AI sinks.
+5. Premature purges or post-expiry processing breaches.
+6. `PENDING`/`FAILED`/`UNKNOWN` sink backlogs by owner and SLA.
+7. Time-rule or file-plan revisions.
+8. Audit findings, fixes, and proof gaps.
 
-Không dùng buổi họp để đọc raw hồ sơ khách hàng không liên quan; xem safe metadata và approved restricted case links nếu cần.
+Never turn meetings into browsing unrelated customer records; inspect metadata and narrow case links only if justified.
 
-### 40.5. Tài liệu nào cần version và review định kỳ?
+### 40.5. Artifacts Requiring Versioning and Periodic Review
 
-| Artifact | Owner điển hình | Trigger rà soát |
+| Artifact | Typical owner | Review trigger |
 |---|---|---|
-| Role charter/RACI | Governance lead | Org restructure/SoD concern |
-| File plan/series taxonomy | Records Manager | New business process |
-| Classification scheme | Data Owner/Security | New data class/incident |
-| Purpose and recipient register | Business/Privacy | New sharing/AI/provider |
-| Retention schedule | Records/Legal | New obligation/contract |
-| Legal hold procedure | Legal + Records | New case/hold-system change |
-| Disposition runbooks | Custodian + Records | Storage/queue/backup change |
-| Vendor data schedule | Vendor Owner/Legal | Renewal/subprocessor/termination |
-| Evidence handling policy | Security/Records | New audit sink/access risk |
-| Restore/DR governance | Platform + Records | New backup/region architecture |
-| QA/CI data handling policy | QA/Security | New runner/fixture/archive |
+| Role charter / RACI | Governance lead | Reorg or SoD issue |
+| File plan / series taxonomy | Records Manager | New business process |
+| Classification scheme | Data Owner / Security | New data class or incident |
+| Purpose & recipient register | Business / Privacy | New sharing, AI, or vendor |
+| Retention schedule | Records / Legal | New duty or contract |
+| Legal hold procedure | Legal + Records | Case or hold-system update |
+| Disposition runbooks | Custodian + Records | Storage, queue, or backup update |
+| Vendor data schedule | Vendor Owner / Legal | Renewal, subprocessor, or exit |
+| Evidence handling policy | Security / Records | New audit sink or access risk |
+| Restore / DR governance | Platform + Records | New backup or region topology |
+| QA / CI data policy | QA / Security | New runner, fixture, or archive |
 
-### 40.6. Định nghĩa DONE của một hoạt động governance
+### 40.6. Definition of Done for a Governance Action
 
-Một đề nghị disposition chỉ có thể **closed for scope** nếu:
-- Series và schedule có authority/current version.
-- Business trigger và preservation/hold check hợp lệ.
-- Actor/approver/executor có quyền đúng.
-- Các sink trong phạm vi đã biết được lập plan và kết quả.
-- Evidence có thời gian, method, signer/reviewer phù hợp.
-- Partial/unknown copies có owner và kế hoạch review, không bị lờ đi.
-- Báo cáo tránh overclaim deletion/retention compliance toàn hệ.
+Close a disposition request **for scope** only when:
+- Series and schedule carry authoritative active versions.
+- Business trigger and hold checks validate cleanly.
+- Requester, approver, and executor permissions match bounds.
+- Known sinks hold documented plans and verified outcomes.
+- Proof captures timestamps, methods, and reviewers.
+- Partial/unknown copies hold owners and active follow-up—never ignored.
+- Summary avoids overclaiming enterprise-wide erasure.
 
-Đây là governance process quality, không phải lời cam kết không thể có data loss hoặc rò rỉ trong hệ thống.
+This defines process integrity—not an impossible promise of zero system leaks.
 
-## 41. Checklist nghiệm thu Records Manager role
+## 41. Records Manager Role Acceptance Checklist
 
-Một checklist không thay legal approval hoặc independent audit. Ghi **PASS_FOR_SCOPE, REVIEW_REQUIRED, BLOCKED, PARTIAL, UNKNOWN**, kèm policy version, snapshot, identity và method theo nơi được kiểm.
+Checklists never replace legal sign-offs or independent audits. Mark **`PASS_FOR_SCOPE`, `REVIEW_REQUIRED`, `BLOCKED`, `PARTIAL`, or `UNKNOWN`** alongside exact policy version, snapshot, identity, and verification method.
 
-### 41.1. Charter, ownership, policy
+### 41.1. Charter, Ownership, and Policy
 
-- [ ] Records Manager có charter, objective, quyền và giới hạn rõ.
-- [ ] RACI phân biệt Records Manager, Data Owner, Legal/Privacy, Security và Custodian.
-- [ ] Requester, approver, executor, verifier có SoD theo charter.
-- [ ] Có quy trình emergency access và post-event independent review.
-- [ ] File plan/records taxonomy có version và approver.
-- [ ] Mọi critical record series có owner, source system và custodians.
-- [ ] Classification/purpose/recipient registry liên kết records inventory.
-- [ ] Có quy trình record declaration/trusted source event.
-- [ ] Records Manager không mặc định có raw PII read-all permission.
-- [ ] Không mặc định mọi DB row hoặc cache key là official record.
-- [ ] Exclusions và exceptions có reason, approver, expiry và review.
-- [ ] New record series/AI/vendor/region là trigger governance change review.
+- [ ] Records Manager charter defines clear mission, rights, and limits.
+- [ ] RACI distinguishes Records Manager, Data Owner, Legal/Privacy, Security, and Custodian.
+- [ ] Requester, approver, executor, and verifier follow chartered SoD.
+- [ ] Emergency access carries approval workflow and post-event independent review.
+- [ ] File plan and taxonomy maintain versions and approvers.
+- [ ] Every critical series assigns an owner, system of record, and custodians.
+- [ ] Classification, purpose, and recipient catalogs link to records inventory.
+- [ ] Record declaration binds to trusted source events.
+- [ ] Records Manager lacks blanket raw PII read-all privileges.
+- [ ] DB rows and cache keys are not conflated with official records.
+- [ ] Exceptions record rationale, approvers, expiries, and reviews.
+- [ ] New series, AI, vendors, or regions trigger governance change review.
 
-### 41.2. Record capture và data minimization
+### 41.2. Record Capture and Data Minimization
 
-- [ ] Official record có content/context/structure để hiểu và sử dụng đúng.
-- [ ] RecordRef/sourceVersion/seriesRef/purposeRef được lưu an toàn.
-- [ ] Trusted T0 không lấy từ client timestamp không xác minh.
-- [ ] Classification label và owner còn current với schema/purpose.
-- [ ] Record declaration không nhân full CustomerDTO khi không cần.
-- [ ] Field/record scope và tenant segregation được review.
-- [ ] Working drafts, exports, temporary copies có lifecycle riêng.
-- [ ] EDRMS/DMS/versioning có access/custody/integrity controls.
-- [ ] Scanned PDFs được xét OCR/text layer/metadata và spool copies.
-- [ ] Restricted redaction xóa đúng bytes/metadata ngoài quyền.
-- [ ] Paper media có box/lot manifest và chain of custody.
-- [ ] Business record và audit evidence có retention/purpose phân biệt.
+- [ ] Official records preserve content, context, and structure for authorized use.
+- [ ] `recordRef`, `sourceVersion`, `seriesRef`, and `purposeRef` stay protected.
+- [ ] Trusted `T0` never accepts unverified client timestamps.
+- [ ] Labels and owners stay synced with schema and purpose shifts.
+- [ ] Declarations omit bloating full `CustomerDTO` objects unnecessarily.
+- [ ] Field/record scopes and tenant isolation undergo review.
+- [ ] Working drafts, exports, and temp files carry separate lifecycles.
+- [ ] EDRMS/DMS versioning enforces access, custody, and integrity guards.
+- [ ] Scanned PDFs account for OCR layers, metadata, and spool copies.
+- [ ] True redaction removes restricted bytes and metadata beneath visuals.
+- [ ] Physical media maintains container manifests and chains of custody.
+- [ ] Business records and audit trails carry distinct retention and purpose policies.
 
-### 41.3. Retention schedule và T0
+### 41.3. Retention Schedules and T0
 
-- [ ] ScheduleRef/version có approval, effectiveAt, series và owner.
-- [ ] Retention trigger dựa business event có provenance.
-- [ ] Fixed duration khác calendar period được định nghĩa theo policy.
-- [ ] Timezone, cutoff, leap/DST/precision được test nếu liên quan.
-- [ ] Before-expiry tests bảo toàn record đúng hạn.
-- [ ] After-expiry tests chặn use ngoài purpose và xử lý theo approved window.
-- [ ] Unrelated update không tự reset T0.
-- [ ] Case reopen/correction/termination có transition semantics.
-- [ ] Nhiều obligations trên một record không bị quy thành một TTL mù.
-- [ ] Schedule change migration có impact review/history.
-- [ ] UNKNOWN schedule/T0 dẫn tới safe REVIEW, không guessed DELETE.
-- [ ] Retention-only record không được dùng tự do cho marketing/AI.
+- [ ] `scheduleRef`/version includes approval, effective dates, series, and owner.
+- [ ] Triggers anchor on verified business events with clear provenance.
+- [ ] Fixed durations and calendar periods define explicit timezone/cutoff rules.
+- [ ] Month-end, leap year, DST, and boundary conditions pass tests.
+- [ ] Pre-expiry checks prevent premature erasure.
+- [ ] Post-expiry tests halt expired uses and execute within approved windows.
+- [ ] Routine edits never shift `T0` unintentionally.
+- [ ] Reopened cases, corrections, and terminations follow explicit transition logic.
+- [ ] Overlapping obligations evaluate per purpose/field instead of one blind TTL.
+- [ ] Schedule updates assess historical migration impacts safely.
+- [ ] Unknown schedules or `T0` trigger `REVIEW`, never guessed deletion.
+- [ ] `RETENTION_ONLY` records remain locked out of marketing and AI.
 
-### 41.4. Legal hold và preservation
+### 41.4. Legal Holds and Preservation
 
-- [ ] Hold authority có delegation/approval process rõ.
-- [ ] Hold có matterRef, scope, effective/release dates và recipients/custodians.
-- [ ] Hold notice delivery/ACK/implementation evidence được kiểm.
-- [ ] Hold ACTIVE ngăn destructive cleanup trong exact scope.
-- [ ] Hold UNKNOWN không bị coi NONE vì service lỗi.
-- [ ] Wrong-scope hold không chặn cả hệ vô thời hạn.
-- [ ] Multiple overlapping holds/obligations được re-evaluate.
-- [ ] Hold released chỉ bởi authority và event version hợp lệ.
-- [ ] Legal hold và permission to process được tách.
-- [ ] Mutation/cleanup guard rechecks current hold/sourceVersion.
-- [ ] Test concurrent hold apply vs janitor mutation.
-- [ ] Backup/WORM/paper preservation giữ đúng khi hold có hiệu lực.
+- [ ] Hold authority defines explicit delegation and approval flows.
+- [ ] Holds specify `matterRef`, scope, effective/release dates, and custodians.
+- [ ] Notice delivery, custodian ACKs, and live locks are verified.
+- [ ] `ACTIVE` holds halt destructive cleanup within exact scope.
+- [ ] `UNKNOWN` hold status never degrades to `NONE` on outages.
+- [ ] Scoped holds never hoard entire unrelated systems forever.
+- [ ] Multiple overlapping holds/duties re-evaluate cleanly.
+- [ ] Holds release exclusively through authorized orders and versions.
+- [ ] Legal hold status remains distinct from processing permissions.
+- [ ] Mutation boundaries re-verify current hold and `sourceVersion`.
+- [ ] Concurrent hold issuance vs. janitor deletion tests pass.
+- [ ] Backups, WORM locks, and paper archives preserve held material properly.
 
-### 41.5. Disposition, authorization và evidence
+### 41.5. Disposition, Authorization, and Evidence
 
-- [ ] Disposition request có recordScope, series, requester, schedule version.
-- [ ] Reviewer/approver kiểm exact scope, self-approval bị chặn nếu cần.
-- [ ] Custodian execute theo workload permission tối thiểu.
-- [ ] Job mark PENDING không bị coi ERASED.
-- [ ] Conditional mutation kiểm current source/version/eligibility.
-- [ ] Outbox/retry/idempotency/reconciliation có negative tests.
-- [ ] Foreign keys/partitions/dependencies không xóa nhầm records cần giữ.
-- [ ] Verification dùng đúng role/method và có positive control.
-- [ ] Row 404 do RLS không bị coi physical erasure.
-- [ ] Disposition journal metadata-only có integrity/access/retention.
-- [ ] Evidence claims giới hạn từng sink và time/method.
-- [ ] UNKNOWN/PARTIAL/FAILED tasks có owner/remediation.
-- [ ] Certificate paper/media disposal gắn exact lot/chain-of-custody.
-- [ ] Không có retroactive approval để hợp thức hóa purge sai.
+- [ ] Requests carry `recordScope`, series, requester, and schedule version.
+- [ ] Approvers check exact scope with self-approval blocked per SoD.
+- [ ] Custodians execute strictly with least-privilege workload roles.
+- [ ] `PENDING` jobs are never marked `ERASED`.
+- [ ] Mutations validate current source version and eligibility atomically.
+- [ ] Outbox, retries, idempotency, and reconciliation cover negative paths.
+- [ ] Foreign keys and partition drops never wipe held dependencies.
+- [ ] Verification uses authorized roles paired with positive existence checks.
+- [ ] 404 results masked by RLS never pose as physical erasure.
+- [ ] Metadata-only disposition logs maintain integrity, ACLs, and retention.
+- [ ] Proof statements bind strictly to sink, timestamp, and verification method.
+- [ ] `UNKNOWN`/`PARTIAL`/`FAILED` sinks carry remediation owners.
+- [ ] Paper/media destruction certificates tie cleanly to lots and custody chains.
+- [ ] Retroactive sign-offs cannot whitewash improper purges.
 
-### 41.6. Database, brokers, logs, copies và restore
+### 41.6. Databases, Brokers, Logs, Copies, and Restores
 
-- [ ] DB primary/read replicas/CDC và physical backup mapped.
-- [ ] Kafka main/retry/DLQ, RabbitMQ/SQS semantics được phân biệt.
-- [ ] Offset/ACK/tombstone không bị coi all-copy erase.
-- [ ] Old event replay bị chặn nếu current purpose/version đã đổi.
-- [ ] Redis/cache/CDN/search/RAG có classification/retention owner.
-- [ ] BI/export staging raw data được hạn tối thiểu và inventory.
-- [ ] Logs/APM/metrics/tickets không chứa raw content/secret không cần.
-- [ ] Object store current/old versions/delete markers/replicas được xét.
-- [ ] Archive/cold tier không được ghi DELETED.
-- [ ] Backup/DR retention và IAM có approved owner.
-- [ ] Restore isolation, current ledger reconciliation và pre-reopen gate được test.
-- [ ] Immutability/WORM/hold không bị bypass vì cleanup KPI.
-- [ ] CI/test/preview screenshots/volumes có cleanup và provenance.
-- [ ] AI/RAG chunks/embeddings/prompts/provider logs được inventory.
-- [ ] Paper scan và physical custody không tạo copies vô chủ.
+- [ ] Primary DBs, read replicas, CDC, and physical backups appear in maps.
+- [ ] Kafka, RabbitMQ, and SQS persistence and DLQs are handled accurately.
+- [ ] Offset commits, ACKs, and tombstones never claim full-system erasure.
+- [ ] Historical replays respect live purpose and deletion versions.
+- [ ] Redis, caches, CDNs, search, and RAG maintain class/retention owners.
+- [ ] BI staging raw tables stay minimized and inventoried.
+- [ ] Logs, APM, metrics, and tickets strip unneeded raw content/secrets.
+- [ ] Object stores track live objects, prior versions, delete markers, and mirrors.
+- [ ] Cold archive tiers are never reported as `DELETED`.
+- [ ] Backup/DR retention and IAM maintain clear owners.
+- [ ] Restores isolate traffic, replay ledgers, and verify pre-reopen gates.
+- [ ] WORM and holds are never bypassed to beautify cleanup KPIs.
+- [ ] CI/test screenshots and orphaned volumes enforce provenance and cleanup.
+- [ ] AI/RAG chunks, embeddings, prompts, and vendor logs stay inventoried.
+- [ ] Scans and physical boxes avoid spawning unowned copies.
 
-### 41.7. Vendors, privacy và audit
+### 41.7. Vendors, Privacy, and Audits
 
-- [ ] Vendor contracts có data categories, purpose/recipients/subprocessors.
-- [ ] Data return/delete, termination, backup limitations được mô tả.
-- [ ] Vendor ACK và verified disposition không bị đồng nhất.
-- [ ] External UNKNOWN copies có owner và review.
-- [ ] Privacy rights được phối hợp Data Owner/Legal/Records và technical teams.
-- [ ] Preservation obligations không bị dùng làm lý do tái xử lý marketing.
-- [ ] Independent audit có metadata/approval/evidence đủ mà không đòi raw dump.
-- [ ] Metrics có denominator/scope/snapshot/owner/limitations.
-- [ ] Hold safety và premature destruction được ưu tiên hơn throughput deletion.
-- [ ] Training cho custodians/owners có review và effectiveness test.
-- [ ] Policy change có version, migration impact và review.
-- [ ] High-risk findings không bị che bởi pass percentage.
-- [ ] Report không hứa “zero leak” hoặc “all erased” khi thiếu evidence.
+- [ ] Vendor agreements cover data classes, purposes, recipients, and subprocessors.
+- [ ] Return/delete steps, exit terms, and backup limits appear explicitly.
+- [ ] Vendor ACKs never masquerade as verified disposition.
+- [ ] External `UNKNOWN` copies hold owners and active follow-ups.
+- [ ] Subject requests coordinate cleanly across Privacy, Legal, Data Owners, Records, and Platform.
+- [ ] Preservation obligations never serve as excuses for marketing reuse.
+- [ ] Independent audits work off safe metadata and proofs without bulk raw dumps.
+- [ ] Metrics expose denominators, scopes, snapshots, owners, and limits.
+- [ ] Hold safety and early-wipe prevention outrank deletion throughput.
+- [ ] Custodians and owners complete role-specific training with effectiveness checks.
+- [ ] Policy changes track versions, migration impacts, and reviews.
+- [ ] High-risk defects stay visible regardless of aggregate pass percentages.
+- [ ] Reports avoid promising “zero leaks” or “all erased” beyond evidence.
 
-### 41.8. Kiểm thử, rollout và accountability
+### 41.8. Testing, Rollout, and Accountability
 
-- [ ] Synthetic fixtures là mặc định cho unit/integration/DR rehearsals.
-- [ ] Có test cho T01–T100 theo risk và known environment scope.
-- [ ] Cần cases hold ACTIVE/UNKNOWN, SoD, sourceVersion, broker replay và vendor ACK.
-- [ ] Positive control xác nhận record có tồn tại trước negative absence assertion.
-- [ ] Không purge production backups, held records hoặc external storage ngoài quyền.
-- [ ] Security events không chép raw payload vào common metric/alert/CI report.
-- [ ] Monitoring collector/connector health được test; missing data không là PASS.
-- [ ] Findings có owner, severity, risk, deadline theo approved policy.
-- [ ] Scope và limits được ghi cho mỗi VERIFIED_FOR_SCOPE evidence.
-- [ ] Content QA, pháp lý review và publish approvals tách khỏi việc hoàn thành bản thảo.
-- [ ] Sau deployment có change-triggered revalidation, periodic recertification.
-- [ ] Worker/tool thực hiện đúng file/role scope đã được giao.
+- [ ] Synthetic fixtures anchor unit, integration, and DR drills.
+- [ ] Scenarios across `T01–T100` match environment risk and scope.
+- [ ] Tests cover `ACTIVE`/`UNKNOWN` holds, SoD, `sourceVersion`, broker replays, and vendor ACKs.
+- [ ] Positive controls confirm record presence before asserting absence.
+- [ ] Zero destruction tests run against live backups, held files, or unapproved external sinks.
+- [ ] Security/audit alerts exclude raw payloads from shared channels and CI logs.
+- [ ] Collector/connector health monitors alert—missing scans never turn PASS.
+- [ ] Findings carry owners, severities, risk ratings, and SLAs.
+- [ ] Every `VERIFIED_FOR_SCOPE` claim specifies scope and limits.
+- [ ] Content QA, legal review, and release sign-offs stay separate from drafting.
+- [ ] Post-deployment operations keep change triggers and periodic recertification live.
+- [ ] Execution stays strictly inside authorized files and roles.
 
-**Ghi nhớ:** **Records Manager** là vai trò **quản trị hồ sơ và evidence xuyên suốt vòng đời**, không phải một tài khoản DBA có quyền đọc/xóa mọi bản ghi. Người này đảm bảo **record series và file plan có nghĩa, lịch retention có thẩm quyền, T0 đáng tin, data classification/purpose rõ, legal holds được áp đúng scope, disposition có phê duyệt và kiểm soát SoD, bản sao được inventory và kết quả xác minh trung thực**. Phải phối hợp Data Owner, Legal/Privacy, Security, kỹ thuật, auditor và vendor. Một **SQL DELETE, Kafka ACK, S3 404, giấy chứng nhận hủy hộp tài liệu hoặc vendor HTTP 200** chỉ có thể là evidence cho bước và phạm vi nhất định, **không chứng minh mọi bản sao đã bị xóa**. Khi nơi lưu trữ, backup, DLQ, AI hoặc external recipient chưa thể quan sát, hãy ghi **PARTIAL/UNKNOWN có owner và phương án review**, không đưa ra lời cam kết vượt bằng chứng. Quản trị hồ sơ đúng nghĩa vừa bảo toàn những gì có căn cứ phải giữ, vừa tối thiểu hóa và hạn chế xử lý phần dữ liệu không còn mục đích hợp lệ.
+**Remember:** The **Records Manager** governs **records and lifecycle evidence end-to-end**—never acting as an unchecked DBA wiping every table. This function ensures **coherent record series and file plans, authoritative schedules, reliable `T0` anchors, aligned classifications and purposes, tightly scoped legal holds, SoD-governed dispositions, mapped copies, and honest proof** alongside Data Owners, Legal/Privacy, Security, engineering, auditors, and vendors. A **SQL `DELETE`, Kafka ACK, S3 404, box shredding receipt, or vendor HTTP 200** proves only a single step within bounded scope—**never enterprise-wide copy erasure**. Whenever storage tiers, backups, DLQs, AI tools, or vendors remain unobservable, report **`PARTIAL`/`UNKNOWN` with an owner and review date** rather than stretching claims past proof. True records governance simultaneously protects what must stay and strips away data whose valid purpose has ended.

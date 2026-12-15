@@ -1,125 +1,125 @@
-# Giới hạn đặc quyền khi gọi Admin REST API
+# Limiting Privileges When Calling the Admin REST API
 
-## 1. Vì sao service account cần một ranh giới quyền riêng?
+## 1. Why Does a Service Account Need Its Own Permission Boundary?
 
-Một tiến trình đồng bộ danh bạ chỉ cần tìm người dùng, nhưng nếu được cấp `realm-admin`, nó có thể sở hữu nhiều quyền thay đổi cấu hình xác thực, client và danh tính. Khi bí mật của tiến trình bị lộ, sự cố không còn giới hạn ở dữ liệu danh bạ.
+A directory synchronization process only needs to look up users, yet if granted `realm-admin`, it could hold broad rights to alter authentication settings, clients, and identities. When the process's secret is exposed, the incident is no longer confined to directory data.
 
-Trong Keycloak, **service account là danh tính của một client khi client thực hiện công việc với tư cách chính nó**. Service account thường lấy access token bằng grant `client_credentials`, sau đó dùng token để gọi Admin REST API. Đây là quyền của tiến trình, không phải quyền của người vừa đăng nhập vào một ứng dụng.
+In Keycloak, **a service account is a client's identity when the client performs work on its own behalf**. Service accounts typically obtain access tokens via the `client_credentials` grant, then use the token to call the Admin REST API. These are the process's permissions, not the permissions of a person who just logged into an application.
 
-Mục tiêu của bài học là thiết kế một tài khoản máy có đủ quyền cho tác vụ được giao, chứng minh các thao tác ngoài nhiệm vụ bị từ chối, và giữ giới hạn đó khi vận hành. Các nguyên tắc áp dụng cho mọi nền tảng gọi HTTP, không phụ thuộc ngôn ngữ lập trình hay framework.
+The goal of this lesson is to design a machine account with sufficient permissions for its assigned task, prove out-of-scope operations are rejected, and preserve those boundaries in operations. The principles apply to any HTTP calling platform, independent of programming language or framework.
 
-Ví dụ xuyên suốt: `directory-reader` đọc danh sách người dùng trong realm `training`. Tác vụ không cần tạo tài khoản, sửa thông tin, đặt lại mật khẩu, quản lý client hoặc thay đổi realm.
+Running example: `directory-reader` reads user lists in the `training` realm. The job does not need to create accounts, edit profiles, reset passwords, manage clients, or modify the realm.
 
-## 2. Phân biệt các lớp kiểm soát
+## 2. Distinguishing Layers of Control
 
-Một lời gọi thành công phải đi qua nhiều lớp:
+A successful call must pass through multiple layers:
 
 ```mermaid
 flowchart LR
-    A[Tiến trình directory-reader] --> B[Xác thực client tại token endpoint]
-    B --> C[Access token của service account]
-    C --> D[Admin REST API của realm training]
-    D --> E[Kiểm tra quyền cho thao tác và tài nguyên]
-    E --> F[Kết quả được phép]
+    A[directory-reader process] --> B[Client authentication at token endpoint]
+    B --> C[Service account access token]
+    C --> D[training realm Admin REST API]
+    D --> E[Permission check for operation and resource]
+    E --> F[Permitted outcome]
 ```
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to Answer | Example |
 | --- | --- | --- |
-| Xác thực client | Tiến trình nào đang xin token? | Client `directory-reader` chứng minh danh tính bằng cơ chế xác thực đã cấu hình |
-| Quyền được cấp | Service account có những role nào? | Các client role quản trị thuộc `realm-management` |
-| Quyền có hiệu lực trong token | Role nào thực sự được đưa vào access token? | Kết quả của role assignment, role scope mapping và protocol mapper |
-| Kiểm tra quản trị | Token có được thực hiện thao tác này trên tài nguyên này không? | Được đọc người dùng nhưng không được xóa người dùng |
-| Kiểm soát bổ sung | Mạng, gateway hoặc dịch vụ trung gian giới hạn gì nữa? | Chỉ workload đã định danh được kết nối tới đường quản trị |
+| Client authentication | Which process is requesting a token? | Client `directory-reader` proves identity via configured authentication mechanism |
+| Granted permissions | Which roles does the service account have? | Administrative client roles belonging to `realm-management` |
+| Effective permissions in token | Which roles actually enter the access token? | Result of role assignment, role scope mapping, and protocol mappers |
+| Administrative check | Is the token allowed to perform this operation on this resource? | Permitted to read users, denied deleting users |
+| Additional controls | What else do networks, gateways, or intermediaries restrict? | Only identified workloads may connect to admin endpoints |
 
-**Xác thực client thành công không đồng nghĩa được quản trị realm.** Tương tự, lấy được token với HTTP `200` chỉ chứng minh việc cấp token thành công; nó chưa chứng minh lời gọi Admin REST API sẽ được chấp nhận.
+**Successful client authentication does not mean permission to administer the realm.** Likewise, obtaining a token with HTTP `200` proves only that token issuance succeeded; it does not prove an Admin REST API call will be accepted.
 
-Một role như `catalog-reader` của ứng dụng cũng không tự trở thành quyền quản trị Keycloak. Cần phân biệt role nghiệp vụ trong ứng dụng với các quyền mà Admin REST API thực sự kiểm tra.
+An application role like `catalog-reader` also does not automatically become a Keycloak administrative permission. Distinguish business roles in applications from the permissions the Admin REST API actually checks.
 
-## 3. Bắt đầu từ hợp đồng thao tác, không bắt đầu từ role lớn nhất
+## 3. Start from the Operation Contract, Not the Largest Role
 
-Trước khi cấu hình Keycloak, lập danh sách tác vụ cụ thể. Không mô tả chung chung là “tích hợp IAM” hoặc “đồng bộ người dùng”.
+Before configuring Keycloak, list concrete tasks. Avoid vague descriptions such as "IAM integration" or "user sync".
 
-| Tác vụ nghiệp vụ | Lời gọi dự kiến | Có được phép? |
+| Business Task | Expected Call | Allowed? |
 | --- | --- | --- |
-| Tìm người dùng theo tên chính xác | `GET /admin/realms/training/users?username=alice&exact=true` | Có |
-| Đọc hồ sơ một người dùng | `GET /admin/realms/training/users/{id}` | Có |
-| Phân trang danh sách người dùng | `GET /admin/realms/training/users?first=0&max=50` | Có, nếu hợp đồng yêu cầu |
-| Tạo hoặc sửa người dùng | `POST /users`, `PUT /users/{id}` dưới đường dẫn quản trị realm | Không |
-| Đặt lại thông tin xác thực | `PUT /users/{id}/reset-password` | Không |
-| Xóa người dùng | `DELETE /users/{id}` | Không |
-| Gán role hoặc thêm vào group | Các endpoint role mapping, group membership tương ứng | Không |
-| Quản lý client, identity provider hoặc realm | Các endpoint quản trị tài nguyên tương ứng | Không |
+| Search user by exact username | `GET /admin/realms/training/users?username=alice&exact=true` | Yes |
+| Read a single user's profile | `GET /admin/realms/training/users/{id}` | Yes |
+| Paginate user list | `GET /admin/realms/training/users?first=0&max=50` | Yes, if required by contract |
+| Create or edit users | `POST /users`, `PUT /users/{id}` under realm admin path | No |
+| Reset credentials | `PUT /users/{id}/reset-password` | No |
+| Delete users | `DELETE /users/{id}` | No |
+| Assign roles or add to groups | Corresponding role mapping, group membership endpoints | No |
+| Manage clients, identity providers, or realm | Corresponding resource management endpoints | No |
 
-Các đường dẫn viết tắt trong bảng đều thuộc `/admin/realms/training`. `{id}` là ID nội bộ của tài nguyên, không nhất thiết là username.
+Abbreviated paths in the table are all under `/admin/realms/training`. `{id}` is the resource's internal ID, not necessarily the username.
 
-Hợp đồng còn cần nêu **phạm vi dữ liệu**. “Đọc mọi người dùng trong realm” khác với “chỉ đọc người dùng của tenant A”. Nếu chỉ được đọc một tập con, quyền đọc toàn realm có thể đã vượt nhu cầu dù không có quyền ghi.
+The contract must also state **data scope**. "Read all users in the realm" differs from "read only users of tenant A". If only a subset may be read, realm-wide read access already exceeds needs even without write permissions.
 
-Tham số tìm kiếm do client tự gửi không tạo thành ranh giới bảo mật. Nếu một token được đọc cả realm, tiến trình có thể bỏ `username=alice`, đổi ID hoặc phân trang để lấy dữ liệu khác.
+Search parameters sent by the client do not establish a security boundary. If a token can read the whole realm, the process can omit `username=alice`, swap IDs, or paginate to fetch other data.
 
-## 4. Chọn quyền quản trị phù hợp
+## 4. Choosing Appropriate Administrative Permissions
 
-Đối với mô hình thông thường, một service account trong realm đích được gán các client role của client quản trị dựng sẵn `realm-management` trong chính realm đó. Tên màn hình cấu hình có thể thay đổi theo phiên bản, nhưng cần xác định đúng client chứa role và đúng realm.
+In the typical model, a service account in the target realm is assigned client roles from the built-in management client `realm-management` within that same realm. Config screen names may change across versions, so verify both the client holding the roles and the realm.
 
-Một số role thường gặp:
+Common roles:
 
-| Role | Ý nghĩa khái quát | Điểm cần thận trọng |
+| Role | General Meaning | Caution Points |
 | --- | --- | --- |
-| `query-users` | Cho phép các hoạt động truy vấn người dùng theo cơ chế quyền quản trị | Không mặc định tương đương toàn bộ quyền xem hoặc sửa hồ sơ |
-| `view-users` | Quyền xem thông tin người dùng theo mô hình quyền tích hợp | Có thể mở quyền đọc rất rộng trong realm |
-| `manage-users` | Quyền quản lý người dùng | Rộng hơn nhiều so với cập nhật một thuộc tính đơn lẻ |
-| `query-clients`, `view-clients` | Truy vấn hoặc xem client theo cơ chế quyền quản trị | Chỉ cấp nếu tác vụ thực sự cần dữ liệu client |
-| `manage-clients` | Quản lý client | Có thể ảnh hưởng redirect URI, cấu hình token và thông tin xác thực |
-| `view-realm`, `manage-realm` | Xem hoặc quản lý cấu hình realm | Thay đổi realm có thể tác động toàn bộ người dùng |
-| `impersonation` | Liên quan khả năng mạo danh người dùng | Là năng lực riêng, không thuộc nhu cầu đọc danh bạ |
-| `realm-admin` | Composite role quản trị realm rất rộng | Không dùng làm mặc định cho tiến trình tích hợp |
+| `query-users` | Allows user query operations per admin permission model | Does not automatically equal full profile viewing or editing rights |
+| `view-users` | Permission to view user information per built-in permission model | Can open very broad read access across the realm |
+| `manage-users` | User management permission | Far broader than updating a single attribute |
+| `query-clients`, `view-clients` | Query or view clients per admin permission model | Grant only if the job genuinely needs client data |
+| `manage-clients` | Manage clients | Can affect redirect URIs, token settings, and credentials |
+| `view-realm`, `manage-realm` | View or manage realm settings | Realm changes can impact all users |
+| `impersonation` | Related to user impersonation capability | Separate capability, outside directory-reading needs |
+| `realm-admin` | Very broad realm-administration composite role | Never use as default for integration processes |
 
-Bảng giúp định hướng; nó không thay thế kiểm tra quyền của từng endpoint trên phiên bản đang triển khai. Một thao tác có thể cần quyền truy vấn, quyền xem và các kiểm tra tài nguyên liên quan. Quyền quản trị chi tiết cũng có thể thay đổi cách trả về danh sách và quyền truy cập từng tài nguyên.
+This table guides orientation; it does not replace checking endpoint permissions on the deployed version. An operation may require query permission, view permission, and related resource checks. Fine-grained admin permissions can also alter how lists are filtered and individual resources accessed.
 
-Với ví dụ đọc danh bạ toàn realm, `query-users` và `view-users` là **bộ quyền ứng viên để xác minh**. Sau khi kiểm tra các lời gọi cần thiết, loại role nào không cần thiết và chạy lại kiểm thử. Không thêm `manage-users` chỉ vì gặp một lỗi `403` chưa được chẩn đoán.
+For the realm-wide directory reader example, `query-users` and `view-users` are **candidate permissions to verify**. After testing required calls, remove any unneeded role and re-test. Do not add `manage-users` just because an undiagnosed `403` error occurred.
 
-### Role trực tiếp chưa phản ánh hết quyền
+### Direct Roles Do Not Reflect All Permissions
 
-Quyền có thể đến từ role trực tiếp, composite role, group hoặc các cấu hình mặc định có liên quan. Một role có tên dễ hiểu như `integration-reader` vẫn có thể chứa role quản trị rộng bên trong.
+Permissions can come from direct roles, composite roles, groups, or related default settings. A benign-sounding role like `integration-reader` can still contain broad admin roles inside.
 
-Khi kiểm tra, cần mở rộng cây composite và xem quyền thực tế của service account. Việc chỉ nhìn danh sách role được gán trực tiếp có thể bỏ sót một đường cấp quyền khác.
+When auditing, expand the composite tree and check the service account's effective permissions. Looking solely at directly assigned roles can miss another permission-granting path.
 
-Không tạo một composite chung chứa quyền đọc lẫn ghi rồi dùng nó cho mọi tích hợp. Việc thêm role con vào composite đó trong tương lai có thể âm thầm tăng quyền cho nhiều service account.
+Do not create a shared composite containing both read and write permissions and reuse it across integrations. Adding a child role to that composite in the future can silently escalate permissions for many service accounts.
 
-## 5. Cấu hình một service account chuyên dụng
+## 5. Configuring a Dedicated Service Account
 
-Một quy trình cấu hình có thể thực hiện qua Admin Console hoặc quy trình tự động tương đương:
+A setup procedure can be performed via the Admin Console or equivalent automation:
 
-1. Chọn realm đích, ví dụ `training`.
-2. Tạo client riêng cho workload `directory-reader` và môi trường tương ứng.
-3. Bật xác thực client và khả năng sử dụng service account. Với tác vụ chỉ chạy nền, tắt các luồng đăng nhập tương tác hoặc grant khác không cần dùng.
-4. Chọn cơ chế xác thực client được tổ chức hỗ trợ; bảo vệ bí mật hoặc khóa bằng hệ thống quản lý secret.
-5. Trong phần role của service account, gán bộ quyền quản trị nhỏ nhất dự kiến từ `realm-management` của realm `training`.
-6. Kiểm tra role có hiệu lực qua composite, group, role scope mapping và các client scope đang gắn với client.
-7. Xin token mới và kiểm thử các endpoint được phép lẫn bị cấm.
+1. Select the target realm, e.g., `training`.
+2. Create a dedicated client for the `directory-reader` workload and its environment.
+3. Enable client authentication and service account capability. For background-only jobs, turn off interactive login flows or other unneeded grants.
+4. Choose an organization-supported client authentication mechanism; protect secrets or keys using a secret management system.
+5. In the service account's roles section, assign the smallest expected admin role set from `realm-management` in the `training` realm.
+6. Check effective roles across composites, groups, role scope mappings, and client scopes attached to the client.
+7. Request a new token and test both allowed and disallowed endpoints.
 
-Tách client theo tác vụ và mức tin cậy. Ví dụ, một client đọc danh bạ và một client xử lý cấp quyền không nên dùng chung secret chỉ vì cùng thuộc hệ thống nhân sự.
+Separate clients by task and trust level. For example, a directory-reading client and a privilege-provisioning client should not share a secret merely because both belong to HR systems.
 
-Cũng nên tách môi trường phát triển, kiểm thử và sản xuất. Client ID giống nhau giữa hai realm không làm hai service account trở thành cùng một danh tính hoặc có cùng quyền.
+Also separate development, testing, and production environments. Identical Client IDs across two realms do not make two service accounts the same identity or give them the same permissions.
 
-### Ưu tiên realm đích cho tác vụ giới hạn trong realm
+### Prefer the Target Realm for Realm-Bounded Jobs
 
-Một tích hợp chỉ quản lý `training` nên dùng danh tính và quyền giới hạn tại realm đó khi mô hình triển khai cho phép. Không chọn tài khoản trong `master` hoặc danh tính có khả năng quản trị nhiều realm chỉ để tiện cấu hình.
+An integration managing only `training` should use an identity and permissions confined to that realm when the deployment model allows. Do not pick an account in `master` or a multi-realm admin identity just for setup convenience.
 
-Mô hình quản trị xuyên realm có cơ chế quyền riêng. Không suy rằng gán một role tên giống nhau ở realm bất kỳ sẽ cấp quyền cho realm đích. Luôn kiểm thử đường dẫn có tên realm cụ thể và kiểm tra issuer của token.
+Cross-realm administration has its own permission model. Do not assume assigning a similarly named role in an arbitrary realm grants permissions in the target realm. Always test paths naming the exact realm and verify the token's issuer.
 
-## 6. Giới hạn role có hiệu lực trong access token
+## 6. Limiting Effective Roles in the Access Token
 
-Đối với token service account, cần kiểm tra đồng thời:
+For service account tokens, check simultaneously:
 
-- Những role service account thực sự được cấp, kể cả role kế thừa.
-- Những role được phép qua role scope mapping của client và các client scope liên quan.
-- Các protocol mapper có đưa thông tin role vào vị trí mà dịch vụ nhận token sử dụng hay không.
+- Roles actually granted to the service account, including inherited roles.
+- Roles permitted via role scope mappings of the client and related client scopes.
+- Whether protocol mappers put role info where the receiving service reads it.
 
-Khi `Full Scope Allowed` được bật, bộ lọc role scope có thể rất rộng. Với client cần kiểm soát chặt, cân nhắc tắt tùy chọn này và cấu hình role scope mapping rõ ràng cho những role cần sử dụng. Sau đó phải lấy token mới để kiểm tra lại.
+When `Full Scope Allowed` is enabled, the role scope filter can be very broad. For tightly controlled clients, consider disabling this option and configuring explicit role scope mappings for required roles. Afterward, obtain a new token to re-verify.
 
-Tắt `Full Scope Allowed` không tự thu hồi các role đã gán, cũng không tự xác định bộ quyền tối thiểu. Nếu vẫn cho phép một composite role rộng trong scope, quyền token có thể vẫn rộng. Ngược lại, gán đúng role nhưng không đưa qua role scope mapping có thể khiến API từ chối.
+Disabling `Full Scope Allowed` does not revoke assigned roles, nor does it automatically identify the minimum permission set. If a broad composite role remains allowed in scope, token permissions stay broad. Conversely, assigning the right roles without passing them through role scope mapping can cause API rejections.
 
-Ví dụ phần payload của token sau khi giải mã có thể có dạng:
+An example decoded token payload might look like:
 
 ```json
 {
@@ -134,17 +134,17 @@ Ví dụ phần payload của token sau khi giải mã có thể có dạng:
 }
 ```
 
-Đây chỉ là trích đoạn minh họa; token thực tế có thêm claim và có thể chịu ảnh hưởng của mapper. `sub` biểu diễn danh tính service account; `azp` giúp nhận diện client được ủy quyền trong định dạng token này.
+This is an illustrative excerpt; real tokens carry additional claims and can be affected by mappers. `sub` represents the service account identity; `azp` helps identify the authorized client in this token format.
 
-Giải mã JWT chỉ phục vụ quan sát, **không xác minh chữ ký hoặc chứng minh token hợp lệ**. Không đưa token sản xuất lên website giải mã công cộng. Khi có dịch vụ trung gian tự kiểm tra token, dịch vụ đó phải xác minh chữ ký, issuer, thời hạn và audience theo hợp đồng của chính nó.
+Decoding a JWT is for inspection only—**it does not verify signatures or prove token validity**. Never upload production tokens to public decoder websites. When an intermediary service validates tokens itself, it must verify signature, issuer, expiration, and audience per its own contract.
 
-Không dùng việc ẩn một claim hoặc bỏ mapper làm biện pháp chính để quản lý đặc quyền. Hãy giảm quyền tại nguồn cấp, giới hạn scope phù hợp, rồi kiểm tra cách Admin REST API xử lý token thực tế.
+Do not rely on hiding a claim or removing a mapper as the primary privilege control. Reduce permissions at the source, constrain scopes properly, and then verify how the Admin REST API handles the live token.
 
-Chuỗi `scope` trong yêu cầu OAuth cũng không phải danh sách quyền quản trị tùy ý. Gửi `scope=manage-users` không tự tạo ra role `manage-users`; quyền phải được cấu hình và được cấp hợp lệ.
+The `scope` string in an OAuth request is also not an arbitrary admin permission list. Sending `scope=manage-users` does not create a `manage-users` role; permissions must be configured and legitimately granted.
 
-## 7. Gọi API mà không làm lộ thông tin xác thực
+## 7. Calling the API Without Exposing Credentials
 
-Yêu cầu lấy token về mặt giao thức:
+Protocol-level token request:
 
 ```http
 POST /realms/training/protocol/openid-connect/token HTTP/1.1
@@ -154,9 +154,9 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&client_id=directory-reader&client_secret=<client-secret>
 ```
 
-Ví dụ trên giả định client dùng phương thức xác thực bằng secret phù hợp. Nếu triển khai sử dụng phương thức khác, chẳng hạn xác thực bằng khóa, phải dùng đúng yêu cầu tương ứng. Mọi lời gọi phải đi qua HTTPS hợp lệ.
+The example above assumes the client uses an appropriate secret-based authentication method. If the deployment uses another method, such as key-based authentication, use the matching request. All calls must go over valid HTTPS.
 
-Trong ví dụ shell dưới đây, secret đã được hệ thống quản lý secret gắn vào file chỉ workload được đọc. Không ghi secret thật vào mã nguồn, lệnh triển khai hoặc lịch sử terminal.
+In the shell example below, the secret is mounted by the secret management system into a file readable only by the workload. Never put real secrets into source code, deployment commands, or terminal history.
 
 ```bash
 set +x
@@ -178,123 +178,123 @@ printf 'Authorization: Bearer %s\n' "$ACCESS_TOKEN" |
 unset ACCESS_TOKEN TOKEN_RESPONSE
 ```
 
-Ví dụ dùng `curl` có hỗ trợ đọc header từ đầu vào chuẩn và `jq`. Token được truyền qua đầu vào chuẩn cho header để tránh đưa giá trị token trực tiếp vào danh sách tham số của tiến trình `curl`. Tắt shell tracing trước khi xử lý secret hoặc token; không bật verbose HTTP khi có thể ghi lại header `Authorization`.
+The example uses `curl` with stdin header support and `jq`. The token is passed via stdin for the header to avoid placing the token value directly in the `curl` process argument list. Disable shell tracing before handling secrets or tokens; do not enable verbose HTTP output when it could record `Authorization` headers.
 
-`unset` giúp giảm thời gian giữ biến trong shell, không phải bảo đảm xóa bí mật khỏi mọi vùng nhớ. Workload cần môi trường chạy, quyền đọc secret và cơ chế logging phù hợp. Kết quả tìm kiếm người dùng cũng có thể chứa dữ liệu cá nhân; không đẩy toàn bộ phản hồi vào log chung.
+`unset` reduces how long variables remain in the shell, though it does not guarantee wiping secrets from all memory regions. Workloads need an appropriate runtime environment, secret read permissions, and logging hygiene. User search results can also contain personal data; do not dump full responses into shared logs.
 
-Service account thường lấy access token mới bằng `client_credentials` khi cần. Không thiết kế ứng dụng dựa trên giả định luôn có refresh token. Dùng `expires_in` hoặc thời hạn token để quản lý bộ nhớ đệm và tránh xin token cho từng lời gọi không cần thiết.
+Service accounts typically obtain new access tokens via `client_credentials` when needed. Do not design applications assuming a refresh token is always present. Use `expires_in` or token lifetimes to manage caching and avoid requesting tokens unnecessarily per call.
 
-## 8. Chứng minh quyền tối thiểu bằng kiểm thử phủ định
+## 8. Proving Least Privilege with Negative Testing
 
-Một ca kiểm thử được phép chỉ chứng minh client làm được việc. Các ca bị cấm mới giúp chứng minh ranh giới quyền.
+Allowed test cases only prove the client can do its job. Forbidden test cases prove the permission boundary.
 
-Với profile đọc danh bạ, thực hiện trên realm kiểm thử với tài nguyên dùng riêng:
+For the directory-reading profile, execute in a test realm with dedicated test resources:
 
-| Ca kiểm thử | Kết quả mong muốn |
+| Test Case | Expected Result |
 | --- | --- |
-| Xin token bằng thông tin xác thực hợp lệ | Thành công; token thuộc đúng client và realm |
-| Tìm hoặc đọc người dùng theo hợp đồng | Thành công và chỉ trả dữ liệu trong phạm vi đã cam kết |
-| Tạo, sửa hoặc xóa người dùng | Bị từ chối; không có thay đổi dữ liệu |
-| Đặt lại mật khẩu hoặc thao tác thông tin xác thực | Bị từ chối; thông tin xác thực không thay đổi |
-| Gán role hoặc thêm người dùng vào group | Bị từ chối; không có thay đổi quyền |
-| Liệt kê hoặc quản lý client ngoài hợp đồng | Bị từ chối theo chính sách |
-| Sửa realm hoặc identity provider | Bị từ chối |
-| Dùng token với realm khác | Bị từ chối; không có dữ liệu ngoài phạm vi |
-| Gọi khi thiếu token hoặc token không hợp lệ | Bị từ chối xác thực |
+| Request token with valid credentials | Succeeds; token belongs to right client and realm |
+| Search or read user per contract | Succeeds and returns only data within committed scope |
+| Create, edit, or delete user | Rejected; no data modified |
+| Reset password or manipulate credentials | Rejected; credentials unchanged |
+| Assign role or add user to group | Rejected; permissions unchanged |
+| List or manage out-of-contract clients | Rejected per policy |
+| Edit realm or identity providers | Rejected |
+| Use token against another realm | Rejected; no out-of-scope data returned |
+| Call without token or with invalid token | Authentication rejected |
 
-Không thử xóa hay đặt lại mật khẩu một tài khoản thật chỉ để kiểm tra quyền. Chuẩn bị dữ liệu kiểm thử và xác minh trạng thái trước/sau, vì một cấu hình sai có thể khiến thao tác đáng lẽ bị cấm lại thành công.
+Never attempt to delete or reset the password of a real account just to test permissions. Prepare test data and verify before/after state, since a misconfiguration might let a supposedly forbidden operation succeed.
 
-Các dấu hiệu thường gặp:
+Common signals:
 
-- `401`: cần kiểm tra token, issuer, chữ ký, thời hạn và cách truyền thông tin xác thực.
-- `403`: thường là đã có danh tính nhưng thiếu quyền cần thiết.
-- `404`: có thể do ID sai, realm sai hoặc cơ chế không tiết lộ tài nguyên; không tự kết luận là đã thiết kế quyền đúng.
-- `200` kèm danh sách rỗng: có thể là không có dữ liệu phù hợp hoặc kết quả đã được lọc; cần thêm tài nguyên kiểm thử xác định trước.
+- `401`: inspect token, issuer, signature, lifetime, and how credentials were sent.
+- `403`: typically authenticated identity lacking required permission.
+- `404`: could indicate wrong ID, wrong realm, or resource-hiding behavior; do not assume permissions are designed properly from this alone.
+- `200` with empty list: could mean no matching data or filtered results; add known test resources beforehand.
 
-Không dựa duy nhất vào mã HTTP. Cần xác minh nội dung trả về và trạng thái tài nguyên. Ví dụ, việc API trả `200` nhưng trả cả người dùng ngoài tenant vẫn là thất bại về phân quyền.
+Do not rely solely on HTTP status codes. Inspect response payloads and resource state. For example, an API returning `200` while exposing users from another tenant is still an authorization failure.
 
-Sau mỗi lần đổi role, scope hoặc mapper, lấy token mới và ghi nhận thời điểm kiểm thử. Token đã cấp trước thay đổi có thể mang bộ claim cũ; dùng nhầm token làm kết quả khó giải thích.
+After every change to roles, scopes, or mappers, fetch a new token and record the test timestamp. Tokens issued prior to changes may carry old claims; using a stale token makes results hard to explain.
 
-## 9. Khi role tích hợp vẫn quá rộng
+## 9. When Built-In Roles Are Still Too Broad
 
-Nhu cầu “chỉ cập nhật số điện thoại của người dùng thuộc nhóm nhân viên” có ba giới hạn: thao tác cập nhật, tập người dùng và tập thuộc tính. Một role quản lý người dùng toàn realm không tự thể hiện đầy đủ ba giới hạn đó.
+The requirement "update only the phone number of users in the employee group" has three constraints: update operation, user subset, and attribute subset. A realm-wide user management role cannot natively express all three constraints on its own.
 
-Keycloak có cơ chế quản trị chi tiết trong các phiên bản và cấu hình phù hợp. Tuy nhiên, phạm vi tài nguyên, loại permission, cách đánh giá policy và khả năng áp dụng cho service account phụ thuộc phiên bản cũng như thế hệ tính năng quản trị chi tiết đang sử dụng.
+Keycloak offers fine-grained administrative permission mechanisms in applicable versions and configurations. However, supported resource types, permission types, policy evaluation, and applicability to service accounts depend on the version and the generation of fine-grained admin features in use.
 
-Khi cân nhắc cơ chế này, cần xác minh trực tiếp trên phiên bản triển khai:
+When considering this mechanism, verify directly on the deployed version:
 
-1. Loại tài nguyên và thao tác cần giới hạn có được hỗ trợ không?
-2. Policy có nhận diện và áp dụng đúng cho danh tính service account không?
-3. Endpoint danh sách có lọc kết quả đúng không, và endpoint truy cập theo ID có chặn tài nguyên ngoài phạm vi không?
-4. Quyền quản trị rộng đã cấp trước đó có làm policy chi tiết mất ý nghĩa trong đường đánh giá hiện tại không?
-5. Có giới hạn được trường dữ liệu cần sửa hay chỉ giới hạn thao tác cập nhật toàn bộ tài nguyên?
+1. Are the target resource type and operation supported for restriction?
+2. Does the policy recognize and apply properly to service account identities?
+3. Does the list endpoint filter results properly, and does the by-ID endpoint block out-of-scope resources?
+4. Do previously granted broad admin roles override or bypass the narrow policy in the current evaluation path?
+5. Can specific editable fields be restricted, or only full-resource update operations?
 
-Không cấp `realm-admin` rồi kỳ vọng một policy hẹp sẽ tự tước mọi quyền rộng đó. Cũng không giả định mọi endpoint đều có cùng mức hỗ trợ kiểm soát chi tiết.
+Do not grant `realm-admin` expecting a narrow policy to strip away all those broad powers. Nor assume every endpoint shares the same level of fine-grained control.
 
-Nếu nền tảng không biểu diễn đúng ranh giới cần thiết, có thể đặt một dịch vụ quản trị trung gian trước Keycloak. Dịch vụ này xác thực workload, kiểm tra tenant, cho phép đúng nghiệp vụ và kiểm soát trường được cập nhật. Token quản trị Keycloak phải nằm trong dịch vụ trung gian, không phát cho caller.
+If the platform cannot express the exact boundary required, place an intermediary management service in front of Keycloak. This service authenticates workloads, checks tenants, authorizes exact business operations, and controls which fields get updated. The Keycloak admin token stays inside the intermediary service and is never handed to callers.
 
-Dịch vụ trung gian trở thành một thành phần có đặc quyền: cần kiểm thử phân quyền, chống sửa ID để truy cập chéo tenant, kiểm tra dữ liệu đầu vào và bảo vệ secret. Việc kiểm tra phải áp dụng cho từng tài nguyên và từng thao tác, không chỉ dựa vào URL.
+That intermediary service becomes a privileged component: test its authorization, guard against ID tampering for cross-tenant access, validate inputs, and protect secrets. Checks must apply per resource and per operation, not solely by URL.
 
-## 10. Những quyền gián tiếp có thể mở rộng ảnh hưởng
+## 10. Indirect Permissions That Can Widen Impact
 
-Đánh giá đặc quyền cần đi xa hơn tên role:
+Privilege reviews must look beyond role names:
 
-- **Quyền sửa thông tin xác thực người dùng:** có thể giúp chiếm tài khoản có quyền cao tùy các cơ chế bảo vệ hiện hành. Phải kiểm thử riêng thao tác với tài khoản quản trị.
-- **Quyền gán role hoặc sửa group:** có thể mở đường nâng quyền nếu đối tượng đích được nhận role hoặc membership đặc quyền.
-- **Quyền quản lý client:** có thể ảnh hưởng đường đăng nhập, bí mật, mapper và nội dung token.
-- **Quyền quản lý identity provider hoặc cấu hình xác thực:** có thể thay đổi cách danh tính được tin cậy hoặc cách người dùng chứng minh danh tính.
-- **Quyền xem dữ liệu rộng:** dù không sửa cấu hình, vẫn có thể gây rò rỉ danh bạ và dữ liệu cá nhân.
+- **Permission to edit user credentials:** may allow taking over privileged accounts depending on active safeguards. Test operations targeting admin accounts specifically.
+- **Permission to assign roles or edit groups:** can open escalation paths if targets receive privileged roles or memberships.
+- **Permission to manage clients:** can affect login flows, secrets, mappers, and token contents.
+- **Permission to manage identity providers or authentication config:** can alter how identities are trusted or how users prove identity.
+- **Broad data read permissions:** even without modifying config, can leak directories and personal data.
 
-Không suy luận rằng “không có `realm-admin`” đồng nghĩa “không thể gây tác động quản trị lớn”. Phân tích những thay đổi mà service account thực sự được thực hiện, bao gồm tác động gián tiếp qua tài khoản, group và cấu hình khác.
+Do not infer that "lacking `realm-admin`" means "unable to cause major administrative impact". Analyze every change the service account can actually perform, including indirect effects through accounts, groups, and other settings.
 
-Nếu thiết kế đòi hỏi nhiều tác vụ nhạy cảm, tách chúng thành các workload và service account có vòng đời riêng. Ví dụ, tiến trình đọc danh bạ không cần giữ thông tin xác thực của tiến trình cấp quyền đặc biệt.
+If designs require multiple sensitive tasks, split them into separate workloads and service accounts with independent lifecycles. For instance, a directory reader process does not need to hold credentials for a special privilege-granting process.
 
-## 11. Token, secret và thu hồi quyền
+## 11. Tokens, Secrets, and Permission Revocation
 
-Quyền tối thiểu còn phụ thuộc thời gian mà thông tin xác thực bị lộ có thể sử dụng được.
+Least privilege also depends on how long exposed credentials remain usable.
 
-- Chọn thời hạn access token phù hợp với rủi ro và khả năng tải của hệ thống; tránh kéo dài chỉ để giảm số lần xin token.
-- Bảo vệ secret hoặc khóa trong kho bí mật, giới hạn workload được đọc và luân chuyển theo quy trình có kiểm chứng.
-- Không gắn secret, token hay nội dung nhạy cảm vào log, chỉ số giám sát, URL hoặc thông báo lỗi.
-- Kiểm tra token mới sau khi luân chuyển và kiểm tra việc dùng thông tin xác thực cũ theo chính sách mong muốn.
-- Dùng danh tính riêng để có thể dừng một tích hợp mà không làm gián đoạn các tác vụ không liên quan.
+- Choose access token lifetimes suited to risk and system load; avoid extending them merely to cut token fetches.
+- Protect secrets or keys in a secret vault, restrict which workloads can read them, and rotate under a verified process.
+- Never include secrets, tokens, or sensitive content in logs, metrics, URLs, or error messages.
+- Verify new tokens after rotation and test old credential rejection per desired policy.
+- Use distinct identities so one integration can be halted without disrupting unrelated tasks.
 
-Luân chuyển client secret nhằm ngăn hoặc giới hạn việc xin token bằng thông tin xác thực cũ theo cấu hình thực tế. **Không giả định rằng luân chuyển secret, xóa role hoặc tắt client sẽ lập tức làm mọi access token đã cấp mất hiệu lực tại mọi nơi.** Hiệu quả phụ thuộc cách endpoint kiểm tra token, các cơ chế thu hồi hoặc not-before được áp dụng, và thời gian sống của token.
+Rotating a client secret aims to stop or limit token issuance using old credentials per actual configuration. **Do not assume rotating secrets, removing roles, or disabling a client immediately invalidates all issued access tokens everywhere.** Effectiveness depends on how endpoints validate tokens, applied revocation or not-before mechanisms, and token lifetimes.
 
-Trong kế hoạch ứng phó sự cố, thử cả hai tình huống: xin token mới bằng thông tin xác thực cũ và gọi API bằng token đã cấp trước thay đổi. Đo khoảng thời gian còn truy cập được. Nếu cần chặn khẩn cấp, chuẩn bị biện pháp phù hợp tại tầng mạng, gateway hoặc nền tảng, đồng thời xử lý danh tính bị lộ.
+In incident response plans, test both scenarios: requesting new tokens with old credentials and calling APIs with tokens issued before the change. Measure how long access remains open. If emergency blocking is needed, prepare appropriate controls at the network, gateway, or platform layer alongside handling the exposed identity.
 
-Việc hạn chế đường quản trị trên mạng giúp giảm bề mặt tấn công nhưng không thay thế kiểm tra quyền trong Keycloak. Một workload đã kết nối được vẫn phải bị từ chối khi thực hiện thao tác ngoài hợp đồng.
+Restricting admin paths on the network reduces attack surface but does not replace permission checks inside Keycloak. A workload that can reach the network endpoint must still be denied when attempting out-of-contract operations.
 
-## 12. Theo dõi và rà soát quyền khi vận hành
+## 12. Monitoring and Reviewing Permissions in Operations
 
-Với mỗi service account quản trị, nên có các thông tin sau:
+Each administrative service account should have the following documented:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 | --- | --- |
-| Chủ sở hữu và tác vụ | Có người chịu trách nhiệm và giải thích được lý do cấp quyền |
-| Realm, client ID, môi trường | Xác định chính xác danh tính và phạm vi |
-| Endpoint, tài nguyên và dữ liệu cần dùng | Làm cơ sở so sánh quyền với nhu cầu thực tế |
-| Role trực tiếp, composite và scope liên quan | Phát hiện quyền tăng thêm qua đường kế thừa |
-| Cơ chế xác thực và nơi quản lý secret | Hỗ trợ luân chuyển, thu hồi và ứng phó sự cố |
-| Thời điểm kiểm thử và phiên bản Keycloak | Giải thích kết quả và lập kế hoạch kiểm thử lại |
+| Owner and task | Establishes accountability and justifies granted permissions |
+| Realm, client ID, environment | Precisely identifies the identity and scope |
+| Required endpoints, resources, and data | Provides baseline to compare granted permissions against real needs |
+| Direct roles, composites, and related scopes | Detects inherited privilege creep |
+| Authentication method and secret management location | Supports rotation, revocation, and incident response |
+| Last test date and Keycloak version | Contextualizes test results and schedules re-testing |
 
-Theo dõi bất thường như client vốn chỉ đọc nhưng bắt đầu gọi endpoint ghi, truy cập realm khác, tăng mạnh số bản ghi tải xuống hoặc phát sinh nhiều lỗi quyền.
+Monitor anomalies such as a read-only client starting to hit write endpoints, accessing other realms, spikes in downloaded records, or elevated permission errors.
 
-Admin Events có ích cho việc theo dõi các thao tác quản trị được hệ thống ghi nhận, nhưng không mặc định bao phủ mọi lần đọc dữ liệu. Cần kiểm tra phạm vi sự kiện thực tế và bổ sung access log hoặc telemetry từ dịch vụ gọi khi cần. Không bật ghi toàn bộ request/response mà chưa kiểm soát dữ liệu nhạy cảm.
+Admin Events help track system-recorded admin operations, yet do not automatically cover every data read. Check actual event coverage and supplement with access logs or caller telemetry where needed. Never log full requests/responses without sensitive-data controls.
 
-Rà soát lại quyền khi thêm chức năng, đổi composite role, thay client scope, thay cơ chế quản trị chi tiết hoặc nâng cấp Keycloak. Một bộ kiểm thử quyền đã chạy thành công trước đây cần được thực thi lại khi những yếu tố này thay đổi.
+Re-review permissions when adding features, editing composite roles, modifying client scopes, changing fine-grained admin mechanisms, or upgrading Keycloak. A previously passing permission test suite must be re-run whenever these factors change.
 
-## 13. Mẫu quyết định cho ví dụ đọc danh bạ
+## 13. Decision Checklist for the Directory Reader Example
 
-Một cấu hình có thể được chấp nhận khi có đủ bằng chứng sau:
+A configuration is acceptable when backed by the following evidence:
 
-1. `directory-reader` dùng danh tính service account riêng trong realm `training`, với cơ chế xác thực client được quản lý.
-2. Bộ role quản trị đã được thu nhỏ từ nhu cầu đọc thực tế; không có `realm-admin`, `manage-users`, `manage-clients` hoặc role đặc quyền ngoài hợp đồng qua bất kỳ đường kế thừa nào.
-3. Role scope mapping và token mới phản ánh đúng bộ quyền dự kiến.
-4. Các ca đọc được phép trả đúng dữ liệu; các ca ghi, thay đổi quyền và truy cập ngoài phạm vi bị chặn.
-5. Secret và token được bảo vệ, có chủ sở hữu, có cách luân chuyển và có kịch bản thu hồi được kiểm chứng.
-6. Thay đổi quyền và phiên bản triển khai đều có kiểm thử lại phù hợp.
+1. `directory-reader` uses a dedicated service account identity in the `training` realm with managed client authentication.
+2. Admin roles are minimized to real read needs; no `realm-admin`, `manage-users`, `manage-clients`, or out-of-contract privileged roles exist through any inheritance path.
+3. Role scope mappings and fresh tokens reflect the exact intended role set.
+4. Allowed read cases return expected data; write, permission-change, and out-of-scope calls are blocked.
+5. Secrets and tokens are protected, assigned an owner, rotatable, and covered by verified revocation scenarios.
+6. Permission changes and deployment upgrades trigger appropriate re-testing.
 
-Nếu yêu cầu thực tế chỉ cho phép đọc một tập người dùng, cấu hình đọc toàn realm chưa đạt tiêu chí, dù mọi lời gọi ghi đều bị từ chối. Khi đó phải thu hẹp ranh giới dữ liệu bằng khả năng phân quyền phù hợp hoặc bằng một tầng nghiệp vụ được kiểm soát.
+If real requirements allow reading only a subset of users, a realm-wide read configuration fails the criterion even if all write calls are denied. In that case, narrow the data boundary via appropriate authorization capabilities or a controlled business service layer.
 
-Giới hạn đặc quyền cho Admin REST API là giữ cho quyền của tiến trình khớp với nhiệm vụ, tài nguyên và thời gian cần thiết. Kết quả cần được chứng minh bằng hành vi của API, không chỉ bằng danh sách role trên màn hình cấu hình.
+Limiting privileges for the Admin REST API means matching a process's permissions to its exact task, resources, and required duration. Results must be proven by API behavior, not merely by reading a role list on a configuration screen.

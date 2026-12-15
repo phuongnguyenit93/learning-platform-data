@@ -1,141 +1,141 @@
 # Step-up authentication
 
-## 1. Step-up authentication giải quyết vấn đề gì?
+## 1. What problem does step-up authentication solve?
 
-Một phiên đăng nhập hợp lệ không có nghĩa người đang sử dụng phiên được thực hiện mọi thao tác nhạy cảm mà không cần xác minh thêm. Phiên có thể đã tồn tại quá lâu, được tạo bằng phương thức chưa đủ mạnh cho hành động sắp diễn ra hoặc bị người khác sử dụng sau khi thiết bị mất kiểm soát.
+A valid sign-in session does not mean the user operating that session is permitted to perform every sensitive operation without additional verification. The session may have existed for too long, been created with a method not strong enough for the upcoming action, or be used by someone else after device control was lost.
 
-**Step-up authentication** là quá trình yêu cầu chủ thể cung cấp bằng chứng xác thực đáp ứng điều kiện cao hơn hoặc cụ thể hơn trước khi hệ thống cho phép tiếp tục một hành động. Điều kiện đó có thể liên quan đến phương thức xác thực, độ mới của lần xác thực, việc người dùng hiện diện hoặc sự gắn kết giữa bằng chứng với một thao tác xác định.
+**Step-up authentication** is the process of requiring a subject to provide authentication evidence satisfying higher or more specific conditions before the system allows an action to proceed. Those conditions may relate to the authentication method, freshness of the authentication, user presence, or binding between the evidence and a specific operation.
 
-Ví dụ, một hệ thống cho phép nhân viên đọc tài liệu sau khi đăng nhập bằng mật khẩu và mã xác thực. Khi nhân viên muốn thay tài khoản ngân hàng nhận thanh toán, hệ thống yêu cầu xác thực lại bằng một phương thức được phê duyệt cho thao tác đó và chỉ chấp nhận kết quả cho đúng thay đổi đang chờ.
+For example, a system allows staff to read documents after signing in with a password and a verification code. When a staff member wants to change the payout bank account, the system requires reauthentication using a method approved for that operation and accepts the result only for that exact pending change.
 
-Yêu cầu bảo mật không nên dừng ở câu “thao tác quan trọng phải có MFA”. Cần đặc tả rõ:
+Security requirements should not stop at "critical actions must have MFA." Clearly specify:
 
-- Thao tác hoặc điều kiện nào kích hoạt yêu cầu bổ sung?
-- Bằng chứng nào được chấp nhận, và điều gì khiến bằng chứng đó đủ cho mục đích này?
-- Bằng chứng được phép cũ bao lâu?
-- Kết quả áp dụng cho chủ thể, phiên, tenant và thao tác nào?
-- Kết quả được dùng bao nhiêu lần, trong thời hạn nào?
-- Hệ thống xử lý thế nào khi không thể xác minh, khi rủi ro thay đổi hoặc khi dịch vụ phụ thuộc lỗi?
-- Dữ liệu, log và ca kiểm thử nào chứng minh yêu cầu đã được thực hiện?
+- Which operations or conditions trigger the additional requirement?
+- Which evidence is accepted, and what makes that evidence sufficient for this purpose?
+- How old is the evidence allowed to be?
+- Which subject, session, tenant, and operation does the result apply to?
+- How many times and for how long can the result be used?
+- How does the system handle inability to verify, risk changes, or dependent service failures?
+- What data, logs, and test cases prove the requirement was enforced?
 
-Trong thiết kế yêu cầu bảo mật, step-up là một điểm kiểm soát nối rủi ro chiếm dụng danh tính với quyết định thực thi. Nó phải có điều kiện kiểm chứng được và phải được bảo vệ trên mọi đường thực hiện thao tác.
+In security requirements engineering, step-up is a checkpoint connecting identity-misuse risk to execution decisions. It must have verifiable conditions and must be protected across every execution path for the operation.
 
-## 2. Phân biệt những khái niệm dễ bị trộn lẫn
+## 2. Distinguishing concepts easily confused
 
-| Khái niệm | Câu hỏi chính | Quan hệ với step-up |
+| Concept | Core question | Relationship to step-up |
 |---|---|---|
-| Xác thực ban đầu | Ai đang thiết lập phiên, dựa trên bằng chứng nào? | Tạo ngữ cảnh xác thực ban đầu để chính sách so sánh |
-| Xác thực nhiều yếu tố, MFA | Những loại yếu tố độc lập nào đã được kiểm tra? | Có thể là một yêu cầu của step-up, nhưng không mô tả đầy đủ độ mới và phạm vi sử dụng |
-| Xác thực lại, reauthentication | Chủ thể có thể chứng minh lại danh tính ở thời điểm này không? | Có thể đáp ứng yêu cầu về độ mới; nhập lại cùng mật khẩu không tự nâng sức chống chịu của phương thức |
-| Step-up authentication | Ngữ cảnh hiện tại còn thiếu bằng chứng gì để thực hiện hành động này? | Bổ sung hoặc làm mới bằng chứng theo một chính sách xác định |
-| Phân quyền | Chủ thể có quyền thực hiện hành động trên tài nguyên này không? | Vẫn bắt buộc, dù step-up thành công |
-| Phê duyệt nghiệp vụ | Hành động đã được người có trách nhiệm chấp thuận chưa? | Là điều kiện riêng; có thể yêu cầu người phê duyệt cũng step-up |
-| Xác nhận ý định giao dịch | Người dùng đang xác nhận chính xác nội dung nào? | Cần thiết kế riêng nếu phải bảo vệ số tiền, người nhận hoặc dữ liệu cụ thể |
+| Initial authentication | Who is establishing a session, based on what evidence? | Establishes the initial authentication context for policy comparison |
+| Multi-factor authentication, MFA | Which independent factor categories were verified? | Can be a step-up requirement, but does not fully describe freshness or usage scope |
+| Reauthentication | Can the subject re-prove identity at this moment? | Can satisfy freshness requirements; re-entering the same password does not upgrade method strength |
+| Step-up authentication | What evidence does the current context lack to perform this action? | Supplements or refreshes evidence according to a defined policy |
+| Authorization | Does the subject have permission to perform this action on this resource? | Still mandatory, even if step-up succeeds |
+| Business approval | Has the action been approved by an accountable person? | A separate condition; may require the approver to step up as well |
+| Transaction intent confirmation | What exact content is the user confirming? | Requires separate design if protecting specific amounts, recipients, or data |
 
-Nhập hai mật khẩu hoặc nhập cùng một mật khẩu hai lần không tự tạo thành hai yếu tố độc lập. Một lần xác thực bằng nhiều yếu tố từ nhiều giờ trước cũng không tự thỏa yêu cầu “xác thực trong vòng năm phút gần nhất”.
+Entering two passwords or entering the same password twice does not form two independent factors. Multi-factor authentication performed hours earlier also does not satisfy a requirement for "authentication within the last five minutes."
 
-Tương tự, người dùng có thể hoàn thành step-up nhưng vẫn không có quyền xóa dữ liệu của tenant khác. Xác thực mạnh hơn không tạo thêm vai trò hoặc mở rộng phạm vi quyền.
+Similarly, a user may complete step-up yet still lack permission to delete another tenant's data. Stronger authentication does not create extra roles or expand permission scope.
 
-## 3. Bắt đầu từ tài sản, rủi ro và hành động cần bảo vệ
+## 3. Starting from assets, risks, and actions to protect
 
-Không nên quyết định step-up chỉ dựa trên tên màn hình. Cần liệt kê thao tác thực tế và hậu quả nếu phiên bị chiếm dụng hoặc bằng chứng xác thực bị sử dụng sai.
+Do not decide step-up solely based on screen names. Enumerate actual operations and consequences if a session is hijacked or authentication evidence is misused.
 
-| Tài sản hoặc tình huống | Đe dọa cần xử lý | Điều kiện bảo vệ cần đặc tả |
+| Asset or scenario | Threat to address | Protective condition to specify |
 |---|---|---|
-| Email khôi phục và phương thức MFA | Kẻ giữ phiên thay đường khôi phục rồi chiếm tài khoản lâu dài | Xác minh bằng phương thức đã tin cậy; kiểm soát thay đổi và thông báo phù hợp |
-| Tài khoản nhận thanh toán | Người dùng bị dẫn dắt hoặc kẻ chiếm phiên đổi người nhận | Yêu cầu bằng chứng mới và ràng buộc kết quả với nội dung thay đổi |
-| Xuất dữ liệu khách hàng | Phiên bị lấy cắp được dùng để tải dữ liệu nhạy cảm hàng loạt | Kiểm tra quyền, độ mới và phương thức trước khi tạo bản xuất hoặc cấp quyền tải |
-| Cấp vai trò quản trị | Phiên thông thường bị dùng để nâng đặc quyền | Step-up của người thực hiện, kiểm tra quyền cấp vai trò và quy trình phê duyệt nếu có |
-| Xóa hoặc khôi phục dữ liệu quan trọng | Hành động khó đảo ngược hoặc làm thay đổi trạng thái bảo vệ | Xác thực phù hợp và ràng buộc với tập dữ liệu, phiên bản, phạm vi thao tác |
-| Tạo khóa truy cập dịch vụ | Phiên bị chiếm dụng được đổi thành quyền truy cập dài hạn | Bảo vệ khâu cấp khóa, phạm vi khóa, thời hạn và khả năng thu hồi |
+| Recovery email and MFA methods | Session holder swaps recovery path to seize long-term control | Verify with a trusted method; appropriate change controls and notifications |
+| Payout bank account | User is misled or session hijacker changes recipient | Require fresh evidence and bind the result to change content |
+| Customer data export | Stolen session is used to download sensitive data in bulk | Check permissions, freshness, and method before generating export or granting download |
+| Granting admin roles | Regular session is used to elevate privileges | Step-up for actor, role-granting permission check, and approval workflow if applicable |
+| Deleting or restoring critical data | Irreversible actions or actions altering protection state | Appropriate authentication bound to target dataset, version, and operation scope |
+| Creating service access keys | Hijacked session is converted into long-lived access | Protect key issuance, key scope, lifetime, and revocation capability |
 
-Tín hiệu như thiết bị mới, hành vi bất thường hoặc vị trí truy cập thay đổi có thể làm chính sách yêu cầu thêm bằng chứng. Chúng không tự chứng minh danh tính và không thay thế các yêu cầu cố định cho thao tác nhạy cảm.
+Signals such as a new device, anomalous behavior, or changed access location can cause policy to demand extra evidence. They do not themselves prove identity and do not replace fixed requirements for sensitive operations.
 
-Đặc tả nên xác định trường hợp nào được step-up và trường hợp nào phải từ chối, khóa luồng hoặc chuyển sang quy trình phục hồi. Một phiên đã bị xác định là không đáng tin có thể cần chấm dứt thay vì chỉ hiện thêm một thử thách.
+The specification should define which cases allow step-up and which must deny, lock the flow, or transition to a recovery workflow. A session identified as untrustworthy may need termination rather than merely presenting another challenge.
 
-## 4. Mô hình hóa ngữ cảnh và kết quả quyết định
+## 4. Modeling context and decision outcomes
 
-### 4.1. Những dữ liệu chính sách cần biết
+### 4.1. Data policy needs to know
 
-Một quyết định step-up thường phụ thuộc vào:
+A step-up decision typically depends on:
 
-- **Chủ thể:** mã danh tính nội bộ ổn định, trạng thái tài khoản và phương thức được phép sử dụng.
-- **Phiên:** mã phiên hoặc họ phiên, thời điểm tạo, trạng thái thu hồi và liên kết với thiết bị nếu thiết kế có hỗ trợ.
-- **Tenant:** miền tổ chức và quan hệ thành viên đang áp dụng.
-- **Hành động:** loại thao tác, tài nguyên đích, phiên bản và các tham số nhạy cảm.
-- **Bằng chứng đã có:** phương thức, các thuộc tính bảo đảm đã được xác minh và thời điểm thực sự xác thực.
-- **Tín hiệu rủi ro:** nguồn, độ tin cậy, thời điểm cập nhật và trạng thái thiếu dữ liệu.
-- **Chính sách:** phiên bản quy tắc, tập phương thức chấp nhận, độ mới và phạm vi sử dụng kết quả.
+- **Subject:** stable internal identity ID, account status, and permitted methods.
+- **Session:** session ID or session family, creation time, revocation status, and device binding if supported by design.
+- **Tenant:** organizational domain and active membership relation.
+- **Action:** operation type, target resource, version, and sensitive parameters.
+- **Existing evidence:** method, verified assurance properties, and actual authentication timestamp.
+- **Risk signals:** source, reliability, update timestamp, and missing-data state.
+- **Policy:** rule version, accepted method set, freshness, and result usage scope.
 
-Không lấy `userId`, vai trò, mức bảo đảm hoặc thời điểm xác thực từ dữ liệu do trình duyệt tự khai rồi coi là bằng chứng. Các thuộc tính ảnh hưởng đến quyết định phải được tạo, xác minh hoặc tra cứu qua thành phần được tin cậy.
+Never take `userId`, roles, assurance levels, or authentication timestamps from browser-declared data and treat them as evidence. Attributes influencing decisions must be generated, verified, or looked up via trusted components.
 
-### 4.2. Ba kết quả cần phân biệt
+### 4.2. Three outcomes to distinguish
 
-Có thể mô hình hóa kết quả của chính sách như sau:
+Policy outcomes can be modeled as follows:
 
 ```text
 DENY
-    Chủ thể không đủ quyền, tài khoản bị khóa, phiên bị thu hồi
-    hoặc trạng thái không cho phép tiếp tục theo chính sách.
+    Subject lacks permissions, account is locked, session is revoked,
+    or state forbids proceeding per policy.
 
 REQUIRE_STEP_UP
-    Chủ thể có thể tiếp tục luồng nhưng đang thiếu bằng chứng
-    đáp ứng phương thức, độ mới hoặc phạm vi bắt buộc.
+    Subject may proceed with the flow but currently lacks evidence
+    satisfying required method, freshness, or scope.
 
 ALLOW
-    Quyền hiện tại và các điều kiện xác thực đều đã được đáp ứng
-    cho đúng hành động, tài nguyên và ngữ cảnh.
+    Current permissions and all authentication conditions are satisfied
+    for the exact action, resource, and context.
 ```
 
-Tên kết quả là ví dụ thiết kế, không phải giao thức bắt buộc. Điều quan trọng là không đánh đồng “chưa xác thực bổ sung” với “không có quyền”, và không cho phép một bước xác thực bổ sung tự biến `DENY` thành `ALLOW`.
+Outcome names are design examples, not a mandatory protocol. What matters is not conflating "not yet additionally authenticated" with "unauthorized," and never allowing an additional authentication step to turn `DENY` into `ALLOW`.
 
-Nếu tài khoản đã có bằng chứng đáp ứng đầy đủ chính sách, hệ thống có thể không hỏi lại. Tuy nhiên, chính sách có thể bắt buộc bằng chứng mới cho từng giao dịch; khi đó một kết quả dùng chung trong cửa sổ thời gian không đủ.
+If the account already holds evidence fully satisfying policy, the system may skip re-prompting. However, policy may mandate fresh evidence per transaction; in that case, a shared result within a time window is insufficient.
 
-## 5. Đặc tả phương thức, độ mới và phạm vi hiệu lực
+## 5. Specifying method, freshness, and validity scope
 
-### 5.1. Phương thức được chấp nhận
+### 5.1. Accepted methods
 
-Không nên chỉ lưu một biến `mfaDone=true`. Cần biết phương thức nào đã được kiểm tra, các thuộc tính bảo đảm liên quan và nguồn phát hành bằng chứng.
+Do not store only a boolean `mfaDone=true`. You need to know which method was verified, relevant assurance properties, and the evidence issuer.
 
-Ví dụ, dự án có thể chấp nhận mật khẩu kết hợp mã từ ứng dụng xác thực cho một số thay đổi hồ sơ, nhưng yêu cầu phương thức có khả năng chống giả mạo trang đăng nhập và có xác minh người dùng cho hành động quản trị nhạy cảm. Hai tập điều kiện này cần được ghi riêng, không suy ra từ số lượng màn hình đã đi qua.
+For example, a project might accept password plus authenticator app code for certain profile edits, while requiring a login-spoofing-resistant method with user verification for sensitive admin actions. These two condition sets must be documented separately rather than inferred from the number of screens traversed.
 
-Nếu cho phép passkey hoặc khóa bảo mật, phải đặc tả những thuộc tính thực tế cần kiểm tra, chẳng hạn ngữ cảnh dịch vụ phù hợp và kết quả xác minh người dùng. Không giả định mọi cách cấu hình cùng một tên phương thức đều đáp ứng chính sách giống nhau.
+If allowing passkeys or security keys, specify the actual properties to verify, such as matching service context and user verification result. Do not assume all configurations sharing a method name satisfy the same policy.
 
-Yêu cầu cũng phải bao phủ việc đăng ký phương thức. Không cho phép kẻ chỉ giữ phiên mức thấp tự thêm một phương thức mới rồi dùng ngay phương thức đó để vượt qua step-up bảo vệ tài khoản. Việc đăng ký, thay thế và phục hồi phương thức cần một đường tin cậy riêng.
+Requirements must also cover method enrollment. Never allow an attacker holding only a low-assurance session to enroll a new method and immediately use that method to satisfy step-up protecting the account. Enrolling, replacing, and recovering methods need a dedicated trust path.
 
-### 5.2. Độ mới của lần xác thực
+### 5.2. Authentication freshness
 
-Cần phân biệt ít nhất ba thời điểm:
+Distinguish at least three timestamps:
 
-| Thời điểm | Ý nghĩa | Lỗi thường gặp |
+| Timestamp | Meaning | Common mistake |
 |---|---|---|
-| `authenticated_at` | Lần kiểm tra bằng chứng đáp ứng chính sách đã diễn ra khi nào | Dùng thời điểm đăng nhập ban đầu cho mọi phương thức bổ sung |
-| `issued_at` | Kết quả hoặc token được phát hành khi nào | Làm mới token rồi coi như vừa xác thực lại |
-| `expires_at` | Kết quả hết hiệu lực khi nào | Chấp nhận kết quả chưa hết hạn dù lần xác thực đã quá cũ |
+| `authenticated_at` | When policy-compliant evidence was verified | Using initial sign-in time for all supplemental methods |
+| `issued_at` | When the result or token was issued | Refreshing a token and treating it as just reauthenticated |
+| `expires_at` | When the result expires | Accepting an unexpired result even though authentication is too old |
 
-Một yêu cầu có thể quy định: tại thời điểm thực thi hành động, thời gian kể từ lần xác thực phù hợp không vượt quá 300 giây. Khi đó, việc cấp lại token sau một phút không được đặt lại `authenticated_at` nếu không có lần xác thực mới.
+A requirement may stipulate: at action execution time, elapsed time since compliant authentication does not exceed 300 seconds. Then, reissuing a token a minute later must not reset `authenticated_at` without a fresh authentication.
 
-Các phép so sánh thời gian phải dùng nguồn thời gian phía máy chủ. Nếu các dịch vụ có độ lệch đồng hồ được chấp nhận, cần ghi giới hạn và cách tính để không vô tình kéo dài cửa sổ sử dụng. Thời điểm xác thực bất hợp lý trong tương lai phải bị xử lý theo chính sách, không mặc định là “rất mới”.
+Time comparisons must use server-side time sources. If services have an accepted clock skew, document the limit and calculation so usage windows are not accidentally extended. Implausible future authentication timestamps must be handled per policy rather than defaulted to "very fresh."
 
-### 5.3. Phạm vi hiệu lực
+### 5.3. Validity scope
 
-Có ba mô hình phổ biến, và dự án phải chọn rõ cho từng hành động:
+There are three common models, and the project must choose explicitly for each action:
 
-1. **Theo phiên trong một cửa sổ ngắn:** kết quả được tái sử dụng cho một tập hành động xác định trong cùng phiên.
-2. **Theo nhóm thao tác:** kết quả chỉ hợp lệ cho một nhóm quyền hoặc tài nguyên đã khai báo.
-3. **Theo một thao tác cụ thể:** kết quả gắn với một yêu cầu đang chờ, nội dung xác định và số lần sử dụng giới hạn.
+1. **Per-session within a short window:** the result is reused for a defined set of actions within the same session.
+2. **Per operation group:** the result is valid only for a declared set of permissions or resources.
+3. **Per specific operation:** the result binds to one pending request, specific content, and a limited usage count.
 
-Thời hạn và phạm vi là hai điều kiện độc lập. Kết quả còn hạn cho thao tác “xem thông tin nhạy cảm” không tự hợp lệ để “tạo khóa quản trị”. Chuyển tenant cũng không được mang theo kết quả nếu chính sách không cho phép rõ ràng.
+Lifetime and scope are two independent conditions. A still-valid result for "view sensitive info" is not automatically valid to "create admin key." Switching tenants must also not carry over the result unless policy explicitly permits it.
 
-## 6. Ràng buộc step-up với thao tác thực sự được thực thi
+## 6. Binding step-up to the operation actually executed
 
-### 6.1. Vì sao chỉ xác thực đúng người vẫn có thể chưa đủ?
+### 6.1. Why authenticating the right person may still be insufficient
 
-Giả sử người dùng bắt đầu đổi tài khoản nhận tiền từ A sang B, hoàn thành step-up, rồi yêu cầu cuối cùng lại chứa C. Nếu hệ thống chỉ kiểm tra biến “đã step-up”, việc xác thực có thể bị dùng để thực hiện một thay đổi khác với thay đổi đã được bảo vệ.
+Suppose a user initiates changing the payout account from A to B, completes step-up, and the final request contains C. If the system only checks a "stepped up" flag, the authentication may be used to execute a different change than the one protected.
 
-Với thao tác cần bảo vệ nội dung, máy chủ phải giữ một bản mô tả có thẩm quyền của thao tác đang chờ. Bằng chứng hoặc quyền thực thi sau step-up phải gắn với bản mô tả đó.
+For operations requiring content protection, the server must hold an authoritative description of the pending operation. Post-step-up evidence or execution rights must bind to that description.
 
-Các trường ràng buộc có thể gồm:
+Binding fields may include:
 
 ```text
 subject_id
@@ -151,163 +151,163 @@ authenticated_at
 expires_at
 ```
 
-`tenant_id` là trường riêng, không được suy tùy tiện từ tài nguyên do người gọi gửi.
+`tenant_id` is a dedicated field, never arbitrarily inferred from caller-supplied resources.
 
-`parameters_digest` biểu diễn dấu kiểm tra của các tham số quan trọng theo cách mã hóa chuẩn đã thống nhất. Một giá trị hash tự nó không chứng minh ai đã chấp thuận nội dung. Nó chỉ giúp phát hiện nội dung thay đổi khi nằm trong một bản ghi hoặc thông điệp đã được bảo vệ tính toàn vẹn.
+`parameters_digest` represents a checksum of critical parameters computed according to an agreed canonical encoding. A hash value alone does not prove who approved the content. It only helps detect tampering when contained within an integrity-protected record or message.
 
-Kết quả step-up có thể được lưu hoàn toàn ở máy chủ hoặc được biểu diễn bằng một thông điệp được bảo vệ. Nếu dùng thông điệp ký, chữ ký không tự ngăn phát lại; vẫn cần cơ chế kiểm soát trạng thái hoặc số lần sử dụng khi chính sách yêu cầu dùng một lần.
+The step-up result can reside entirely server-side or be represented by a protected message. If using signed messages, a signature does not inherently prevent replay; state tracking or usage counters are still required when policy mandates single-use.
 
-### 6.2. Xác thực bổ sung khác với xác nhận ý định giao dịch
+### 6.2. Step-up differs from transaction intent confirmation
 
-Một thử thách xác thực thông thường có thể chứng minh người dùng vừa sử dụng phương thức hợp lệ, nhưng chưa chắc chứng minh họ đã thấy và xác nhận đúng số tiền hoặc người nhận.
+A normal authentication challenge may prove the user just used a valid method, yet may not prove they saw and confirmed the exact amount or recipient.
 
-Nếu mô hình đe dọa bao gồm việc sửa nội dung giao dịch, đặc tả phải nêu cách hiển thị các dữ liệu quan trọng, cách gắn chúng với bằng chứng và thành phần nào được tin để hiển thị. Chỉ thêm một màn hình “Bạn có chắc?” trong cùng trình duyệt bị kiểm soát không tự tạo được kênh xác nhận đáng tin cậy.
+If the threat model includes tampering with transaction contents, the specification must state how critical data is displayed, how it binds to evidence, and which component is trusted to display it. Merely adding an "Are you sure?" screen inside the same compromised browser does not create a trustworthy confirmation channel.
 
-Không tuyên bố step-up xử lý được mọi tình huống trình duyệt hoặc thiết bị đã bị chiếm quyền. Phải xác định giới hạn bảo vệ và bổ sung cơ chế xác nhận giao dịch khi rủi ro đòi hỏi.
+Never claim step-up handles every scenario where the browser or device is already compromised. Define protection limits and add transaction confirmation mechanisms when risk demands it.
 
-### 6.3. Thay đổi nội dung làm mất hiệu lực kết quả cũ
+### 6.3. Content changes invalidate old results
 
-Nếu người nhận, số tiền, quyền được cấp, tài nguyên đích hoặc phiên bản dữ liệu thay đổi, hệ thống phải đánh giá lại theo chính sách. Với mô hình ràng buộc từng thao tác, thay đổi trường được bảo vệ làm kết quả cũ không còn hợp lệ cho thao tác mới.
+If the recipient, amount, granted permissions, target resource, or data version changes, the system must re-evaluate against policy. Under a per-operation binding model, changing protected fields invalidates the old result for the new operation.
 
-Không để trình duyệt gửi một mã thao tác đã xác thực cùng một bộ tham số tùy ý. Máy chủ phải đối chiếu hoặc thực thi từ dữ liệu đang chờ do chính mình quản lý.
+Never let the browser send an authenticated operation ID alongside an arbitrary parameter set. The server must match against or execute from pending data it manages itself.
 
-## 7. Luồng tham chiếu và ranh giới kiến trúc
+## 7. Reference flow and architectural boundaries
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant UI as Giao diện
-    participant API as API nghiệp vụ
-    participant P as Chính sách và phân quyền
-    participant A as Dịch vụ xác thực
-    participant DB as Kho trạng thái
-    U->>UI: Yêu cầu thao tác nhạy cảm
-    UI->>API: Gửi yêu cầu
-    API->>P: Kiểm tra quyền và điều kiện xác thực
-    P-->>API: Cần step-up theo chính sách
-    API->>DB: Lưu thao tác đang chờ và nội dung bảo vệ
-    API-->>UI: Trả tham chiếu thao tác và yêu cầu xác thực
-    UI->>A: Bắt đầu thử thách cho thao tác
-    A->>DB: Kiểm tra chủ thể, phiên và trạng thái thử thách
-    A-->>UI: Thử thách phù hợp
-    U->>UI: Cung cấp bằng chứng
-    UI->>A: Gửi kết quả thử thách
-    A->>A: Xác minh bằng chứng và độ mới
-    A->>DB: Đóng thử thách, tạo kết quả có phạm vi
-    A-->>UI: Xác thực bổ sung thành công
-    UI->>API: Yêu cầu tiếp tục đúng thao tác
-    API->>P: Kiểm tra lại quyền và chính sách hiện tại
-    API->>DB: Kiểm tra ràng buộc, tiêu thụ quyền thực thi và ghi thay đổi
-    API-->>UI: Kết quả thực thi
+    actor U as User
+    participant UI as UI
+    participant API as Business API
+    participant P as Policy & Authorization
+    participant A as Auth Service
+    participant DB as State Store
+    U->>UI: Request sensitive operation
+    UI->>API: Send request
+    API->>P: Check permissions and auth conditions
+    P-->>API: Step-up required per policy
+    API->>DB: Store pending operation and protected content
+    API-->>UI: Return operation reference and auth requirement
+    UI->>A: Initiate challenge for operation
+    A->>DB: Verify subject, session, and challenge state
+    A-->>UI: Appropriate challenge
+    U->>UI: Provide evidence
+    UI->>A: Submit challenge response
+    A->>A: Verify evidence and freshness
+    A->>DB: Close challenge, create scoped result
+    A-->>UI: Step-up authentication succeeded
+    UI->>API: Request continuation of exact operation
+    API->>P: Re-check current permissions and policy
+    API->>DB: Verify binding, consume execution right, and write change
+    API-->>UI: Execution result
 ```
 
-Sơ đồ thể hiện luồng thành công. Mọi điểm lỗi vẫn cần hành vi xác định. API nghiệp vụ là nơi quyết định cho phép thực thi; giao diện chỉ hướng dẫn người dùng hoàn tất yêu cầu.
+The diagram shows the success flow. Every failure point still needs deterministic behavior. The business API decides whether execution is allowed; the UI merely guides the user to satisfy requirements.
 
-Các yêu cầu kiến trúc quan trọng gồm:
+Key architectural requirements include:
 
-- Không bảo vệ riêng màn hình trong khi API trực tiếp, API cũ hoặc giao diện quản trị vẫn thực hiện được thao tác mà không kiểm tra.
-- Không chấp nhận cờ `stepUp=true`, mức bảo đảm hoặc thời điểm xác thực do phía gọi tự đặt.
-- Kiểm tra tính hợp lệ, nguồn tin cậy, đích sử dụng, phạm vi và thời hạn của kết quả trước khi dùng.
-- Kiểm tra lại quyền và trạng thái tài khoản tại thời điểm thực thi, vì chúng có thể thay đổi trong lúc người dùng xác thực.
-- Chống giả mạo yêu cầu và bảo vệ phiên theo mô hình ứng dụng; màn hình step-up không tự thay thế các kiểm soát đó.
-- Ràng buộc kết quả với phiên hoặc ngữ cảnh thực thi thích hợp, tránh dùng kết quả của một phiên để mở quyền cho phiên khác.
+- Do not protect only the screen while direct APIs, legacy APIs, or admin interfaces perform the operation unchecked.
+- Never accept `stepUp=true` flags, assurance levels, or authentication timestamps self-set by the caller.
+- Verify validity, trusted source, intended audience, scope, and expiration of the result before use.
+- Re-check permissions and account status at execution time, as they may change while the user authenticates.
+- Protect against request forgery and protect sessions per application model; step-up screens do not replace those controls.
+- Bind results to the appropriate session or execution context, preventing one session's result from unlocking another session.
 
-Nếu dùng nguồn danh tính ngoài, phải quy định bằng chứng nào đủ để suy ra phương thức và độ mới. Không mặc định một lần chuyển hướng đăng nhập thành công luôn có nghĩa nguồn ngoài vừa hỏi lại người dùng. Hệ thống phải xác minh kết quả từ nguồn đã cấu hình tin cậy và có quy tắc ánh xạ vào chính sách nội bộ.
+If using external identity sources, specify which evidence suffices to infer method and freshness. Never assume a successful sign-in redirect always means the external source re-prompted the user. The system must verify results from configured trusted sources and have rules mapping them to internal policy.
 
-## 8. Vòng đời thử thách, kết quả và thao tác
+## 8. Lifecycle of challenges, results, and operations
 
-### 8.1. Không trộn ba loại trạng thái
+### 8.1. Do not mix three state types
 
-| Đối tượng | Vòng đời ví dụ | Điều cần bảo vệ |
+| Object | Example lifecycle | What to protect |
 |---|---|---|
-| Thử thách xác thực | Tạo → chờ → xác minh thành công, hết hạn hoặc hủy | Đúng chủ thể, phiên, mục đích, giới hạn thử và chống dùng lại |
-| Kết quả cho phép tiếp tục | Phát hành → còn hiệu lực → đã dùng, hết hạn hoặc bị thu hồi | Phạm vi, ràng buộc, số lần dùng và tính toàn vẹn |
-| Thao tác nghiệp vụ | Đang chờ → được thực thi hoặc bị hủy | Nội dung, quyền hiện tại, tính nhất quán và chống thực hiện trùng |
+| Authentication challenge | Created → pending → verified, expired, or cancelled | Exact subject, session, purpose, attempt limit, and anti-reuse |
+| Continuation result | Issued → valid → used, expired, or revoked | Scope, binding, usage count, and integrity |
+| Business operation | Pending → executed or cancelled | Content, current permissions, consistency, and anti-duplication |
 
-Một thử thách đã được xác minh không nên tiếp tục tạo thêm nhiều kết quả độc lập. Một kết quả chỉ dùng một lần không được phục hồi thành chưa dùng chỉ vì máy khách không nhận được phản hồi.
+An already-verified challenge should not keep generating multiple independent results. A single-use result must not revert to unused merely because the client missed a response.
 
-### 8.2. Đồng thời, phát lại và retry
+### 8.2. Concurrency, replay, and retries
 
-Hai yêu cầu gửi cùng một kết quả có thể tới hai máy chủ gần như cùng lúc. Mô hình “kiểm tra chưa dùng, thực hiện, rồi đánh dấu đã dùng” bằng các bước rời rạc có thể cho phép cả hai cùng vượt qua.
+Two requests carrying the same result may reach two servers nearly simultaneously. A "check unused, execute, then mark used" pattern across discrete steps can let both pass.
 
-Với dữ liệu trong cùng một kho giao dịch, có thể tiêu thụ quyền thực thi và ghi thay đổi nghiệp vụ trong một giao dịch nguyên tử, kèm điều kiện trạng thái phù hợp. Mục tiêu là chỉ một lần chuyển trạng thái hợp lệ tạo ra tác dụng nghiệp vụ.
+When data resides in a single transactional store, execution rights can be consumed and business changes written in one atomic transaction with proper state predicates. The goal is ensuring at most one valid state transition produces a business side effect.
 
-Nếu hành động trải qua nhiều dịch vụ hoặc có tác dụng bên ngoài, phải đặc tả cơ chế phối hợp trạng thái, khóa chống lặp và xử lý lỗi từng phần. Không giả định có thể bao mọi hệ thống trong một giao dịch cơ sở dữ liệu duy nhất.
+If the action spans multiple services or has external effects, specify state coordination, idempotency locks, and partial-failure handling. Never assume every system fits inside a single database transaction.
 
-Yêu cầu retry cần phân biệt:
+Retry requirements must distinguish:
 
-- Gửi lại đúng thao tác đã hoàn tất: trả trạng thái hoặc kết quả đã lưu theo chính sách mà không thực thi thêm.
-- Gửi một thao tác khác bằng kết quả cũ: từ chối do sai phạm vi hoặc đã tiêu thụ.
-- Không rõ lần thực thi trước đã thành công chưa: tra cứu trạng thái có thẩm quyền thay vì tự cấp lại quyền hoặc tự chạy lại tác dụng bên ngoài.
+- Resubmitting the exact completed operation: return stored status or result per policy without executing again.
+- Submitting a different operation using an old result: reject due to scope mismatch or prior consumption.
+- Uncertain whether prior execution succeeded: query authoritative state rather than reissuing rights or re-running external effects blindly.
 
-### 8.3. Thu hồi và thay đổi trạng thái
+### 8.3. Revocation and state changes
 
-Chính sách phải xác định tác động của đăng xuất, thu hồi phiên, khóa tài khoản, mất phương thức xác thực, thay đổi quyền và thay đổi chính sách đối với kết quả đang còn hạn.
+Policy must specify the impact of sign-out, session revocation, account lock, lost authentication method, permission changes, and policy changes on unexpired results.
 
-Với hành động yêu cầu vô hiệu hóa ngay khi phiên bị thu hồi, việc chỉ kiểm tra chữ ký của một token còn hạn có thể chưa đủ. Thành phần thực thi cần cách biết trạng thái thu hồi hoặc một thiết kế khác đáp ứng được thời hạn vô hiệu hóa đã cam kết.
+For actions requiring immediate invalidation when a session is revoked, checking only the signature of an unexpired token may fall short. The executing component needs a way to know revocation state or an alternate design meeting the committed invalidation deadline.
 
-Đối với tác vụ chạy nền, cần chỉ rõ quyền và điều kiện xác thực được kiểm tra khi đưa vào hàng đợi hay khi thực sự tạo tác dụng. Nếu tác dụng xảy ra sau nhiều giờ, không nên vô tình diễn giải bằng chứng cũ thành một lần xác thực mới.
+For background jobs, clarify whether permissions and authentication conditions are checked at enqueue time or when effects actually occur. If effects happen hours later, old evidence should not be inadvertently treated as fresh authentication.
 
-## 9. Bộ yêu cầu mẫu có thể đo và kiểm chứng
+## 9. Sample measurable and verifiable requirement set
 
-Bối cảnh ví dụ: một cổng quản trị nhiều tenant cho phép quản trị viên đổi tài khoản ngân hàng nhận thanh toán. Mục tiêu là hạn chế việc dùng phiên bị chiếm dụng để thay đổi người nhận và ngăn dùng lại kết quả cho thao tác khác.
+Example context: a multi-tenant admin portal allowing administrators to change payout bank accounts. The goal is limiting use of hijacked sessions to alter recipients and preventing result reuse across other operations.
 
-Các mốc thời gian dưới đây là **quyết định minh họa của hệ thống giả định**, không phải giá trị mặc định bắt buộc cho mọi sản phẩm. Dự án thực tế phải chọn theo rủi ro, tác động và khả năng vận hành.
+Timeframes below are **illustrative decisions for the hypothetical system**, not mandatory defaults for every product. Real projects must choose based on risk, impact, and operational capability.
 
-| Mã | Yêu cầu đặc tả | Bằng chứng chấp nhận |
+| ID | Specification requirement | Acceptance evidence |
 |---|---|---|
-| SU-01 | Mọi đường gọi thực hiện `CHANGE_PAYOUT_ACCOUNT` phải kiểm tra điều kiện step-up tại máy chủ, bao gồm API trực tiếp và luồng quản trị | Kiểm thử bỏ qua giao diện không thay đổi được dữ liệu khi thiếu bằng chứng |
-| SU-02 | Người thực hiện phải có quyền đổi tài khoản nhận thanh toán trong đúng tenant tại thời điểm thực thi | Thu hồi quyền sau khi tạo thử thách làm thao tác cuối bị từ chối |
-| SU-03 | Chính sách hành động phải có danh sách phương thức và thuộc tính bảo đảm được chấp nhận; phương thức yếu hơn không được tự động thay thế khi có lỗi | Kiểm thử từng phương thức và từng đường dự phòng cho kết quả đúng bảng chính sách |
-| SU-04 | Lần xác thực đáp ứng chính sách phải cách thời điểm thực thi không quá 300 giây; việc làm mới token không đổi thời điểm này | Bằng chứng ở 300 giây được xét theo giới hạn đã quy định; ở 301 giây bị từ chối |
-| SU-05 | Thử thách phải gắn với chủ thể, phiên và thao tác; hết hiệu lực sau 120 giây kể từ lúc tạo nếu chưa được hoàn tất | Đổi phiên, đổi chủ thể hoặc gửi sau hạn không tạo được kết quả thành công |
-| SU-06 | Kết quả step-up chỉ hợp lệ cho một `operation_id`, tenant, tài nguyên và nội dung thay đổi đã lưu; hết hạn sau 60 giây kể từ lúc phát hành và vẫn phải thỏa SU-04 | Đổi người nhận, tenant hoặc mã thao tác làm kết quả bị từ chối dù còn hạn |
-| SU-07 | Mỗi kết quả chỉ cho phép một lần thực thi có tác dụng; việc tiêu thụ và thay đổi dữ liệu phải chống tranh chấp đồng thời | Hai yêu cầu đồng thời không tạo hai lần thay đổi có tác dụng |
-| SU-08 | Mỗi thử thách cho phép tối đa 5 lần nộp bằng chứng không hợp lệ; sau đó hủy thử thách; đồng thời áp dụng giới hạn tích lũy trên chủ thể để việc tạo thử thách mới không đặt lại toàn bộ ngân sách thử | Lần sai thứ 6 không được kiểm tra tiếp bằng thử thách đó; nhiều thử thách liên tiếp vẫn chịu giới hạn tích lũy đã cấu hình |
-| SU-09 | Khi không thể xác minh bằng chứng hoặc không thể xác định chính sách bắt buộc, hệ thống không thực thi thay đổi | Giả lập lỗi phụ thuộc cho thấy dữ liệu không bị thay đổi và có kết quả lỗi xác định |
-| SU-10 | Trước khi thực thi, hệ thống phải kiểm tra phiên chưa bị thu hồi và tài khoản còn được phép sử dụng | Thu hồi phiên sau step-up khiến thao tác cuối bị từ chối |
-| SU-11 | Phải ghi sự kiện yêu cầu, thành công, thất bại, hết hạn, từ chối thực thi và thực thi thành công với mã liên kết phù hợp | Có thể lần theo một thao tác từ quyết định chính sách đến kết quả cuối mà không ghi bí mật xác thực |
-| SU-12 | Nếu nội dung hoặc phiên bản dữ liệu được bảo vệ thay đổi trước lúc thực thi, kết quả cũ không được áp dụng cho nội dung mới | Thay đổi song song tài nguyên làm thao tác phải được đánh giá lại và xác thực bổ sung lại khi cần |
+| SU-01 | All paths invoking `CHANGE_PAYOUT_ACCOUNT` must check step-up conditions server-side, including direct APIs and admin flows | UI-bypass tests fail to alter data when evidence is missing |
+| SU-02 | The actor must hold permission to change payout accounts in the target tenant at execution time | Revoking permission after challenge creation causes final execution to fail |
+| SU-03 | Action policy must list accepted methods and assurance properties; weaker methods must not auto-substitute upon error | Testing each method and fallback yields results matching the policy table |
+| SU-04 | Policy-compliant authentication must occur no more than 300 seconds before execution; token refreshes do not alter this timestamp | Evidence at 300 seconds is evaluated against defined boundary; at 301 seconds is rejected |
+| SU-05 | Challenges must bind to subject, session, and operation; expire 120 seconds after creation if incomplete | Switching session, subject, or submitting past deadline fails to yield a success result |
+| SU-06 | Step-up results are valid only for one `operation_id`, tenant, resource, and stored change payload; expire 60 seconds after issuance while still subject to SU-04 | Changing recipient, tenant, or operation ID causes rejection even before expiry |
+| SU-07 | Each result allows only one effective execution; consumption and data mutation must prevent concurrency races | Two concurrent requests do not produce two effective mutations |
+| SU-08 | Each challenge allows at most 5 invalid evidence submissions before cancellation; simultaneously apply cumulative per-subject limits so creating new challenges does not reset the entire attempt budget | A 6th failure cannot be checked against that challenge; consecutive challenges remain bound by configured cumulative limits |
+| SU-09 | When evidence cannot be verified or mandatory policy cannot be determined, the system executes no change | Simulating dependency failures shows data unchanged and a deterministic error result |
+| SU-10 | Before execution, the system must verify the session is unrevoked and the account remains permitted | Revoking the session post-step-up causes final execution to fail |
+| SU-11 | Must log request, success, failure, expiration, execution denial, and execution success events with appropriate correlation IDs | Trace an operation from policy decision to final outcome without logging authentication secrets |
+| SU-12 | If protected content or data version changes before execution, old results must not apply to the new content | Parallel resource modification requires re-evaluation and re-authentication as needed |
 
-SU-08 cần được bổ sung bằng cấu hình giới hạn tích lũy cụ thể trước khi triển khai, ví dụ tối đa 10 lần sai trong cửa sổ trượt 15 phút trên mỗi chủ thể. Giới hạn theo mạng hoặc thiết bị có thể hỗ trợ, nhưng không nên là lớp duy nhất vì nhiều người có thể dùng chung mạng và người tấn công có thể đổi địa chỉ.
+SU-08 must be supplemented by concrete cumulative limit settings before deployment, e.g., at most 10 failures in a 15-minute sliding window per subject. Network or device limits may assist, yet should not be the sole layer since multiple users share networks and attackers rotate addresses.
 
-Đối với phương thức có giới hạn hoặc cách xác minh riêng, phải thống nhất ngân sách thử giữa các thành phần. Một giới hạn ở giao diện không bảo vệ được API xác minh trực tiếp.
+For methods with dedicated limits or verification schemes, unify attempt budgets across components. A UI-only limit cannot protect a direct verification API.
 
-## 10. Dự phòng, mất phương thức và khả năng sử dụng
+## 10. Fallbacks, lost methods, and usability
 
-### 10.1. Đường dự phòng là một phần của cùng yêu cầu bảo mật
+### 10.1. Fallbacks are part of the same security requirement
 
-Nếu hành động bắt buộc bằng chứng có thuộc tính bảo đảm cụ thể, không được tự hạ yêu cầu sang một phương thức khác chỉ vì người dùng không hoàn tất được phương thức chính.
+If an action mandates evidence with specific assurance properties, never silently downgrade to another method merely because the user cannot complete the primary one.
 
-Ví dụ, đường “không dùng được khóa bảo mật” rồi cho đổi tài khoản nhận tiền chỉ bằng email có thể làm mất mục tiêu của chính sách ban đầu. Đường thay thế chỉ hợp lệ nếu đã được đánh giá và quy định cho đúng hành động hoặc thuộc một quy trình phục hồi có kiểm soát riêng.
+For example, a "cannot use security key" path allowing payout account changes via email alone can defeat the original policy objective. Alternate paths are valid only if evaluated and specified for that exact action or part of a separately controlled recovery workflow.
 
-Cần xem xét mọi đường thay thế: ứng dụng khác, thiết bị cũ, mã dự phòng, hỗ trợ khách hàng, tài khoản quản trị và cơ chế khẩn cấp. Đường vận hành thủ công cũng phải có quyền, bằng chứng và log phù hợp; nhân viên hỗ trợ không nên có một nút bỏ qua không chịu chính sách.
+Consider all alternate paths: other apps, old devices, backup codes, customer support, admin accounts, and emergency mechanisms. Manual operational paths must also have proper permissions, evidence, and logs; support staff should not have an unpolicied bypass button.
 
-### 10.2. Phục hồi không đồng nghĩa với cho phép hành động ngay
+### 10.2. Recovery does not mean immediate action permission
 
-Quy trình mất phương thức có thể gồm xác minh bổ sung, phê duyệt độc lập, thông báo và thời gian chờ nếu rủi ro đòi hỏi. Dự án phải quy định những hành động nào còn bị hạn chế sau phục hồi và khi nào trạng thái tin cậy được thiết lập lại.
+Lost-method workflows may involve supplemental verification, independent approval, notifications, and waiting periods if risk demands. Projects must define which actions remain restricted post-recovery and when trusted status is restored.
 
-Kết quả phục hồi cần thu hồi hoặc đánh giá lại những phiên, thử thách và quyền thực thi có thể không còn đáng tin. Không tự xem phương thức vừa đăng ký trong một quy trình yếu hơn là đủ để thực hiện ngay mọi hành động nhạy cảm.
+Recovery results must revoke or re-evaluate sessions, challenges, and execution rights that may no longer be trustworthy. Never automatically treat a method just enrolled during a weaker flow as sufficient to immediately execute every sensitive action.
 
-### 10.3. Trải nghiệm người dùng phải hỗ trợ đúng hành vi
+### 10.3. User experience must support right behavior
 
-Giao diện nên nêu thao tác đang được bảo vệ, thời gian còn lại khi có ích và cách tiếp tục hợp lệ. Khi thử thách hết hạn, người dùng cần biết liệu thao tác đang chờ còn được giữ hay phải bắt đầu lại.
+The UI should state the protected operation, remaining time when helpful, and valid ways to proceed. When a challenge expires, users need to know whether the pending operation is preserved or must be restarted.
 
-Các yêu cầu về khả năng tiếp cận và phương thức thay thế cần được thiết kế từ đầu. Điều này giúp tránh việc người vận hành tạo một đường bỏ qua tùy tiện để xử lý người dùng không thể hoàn tất giao diện mặc định.
+Accessibility requirements and alternate methods should be designed from the start. This avoids operators building ad-hoc bypasses to handle users unable to complete the default interface.
 
-Không gửi thử thách xác nhận lặp vô hạn. Cần kiểm soát tần suất và cho phép hủy để hạn chế việc người dùng bị thúc ép chấp thuận một yêu cầu mà họ không khởi tạo.
+Do not send verification challenges in an infinite loop. Throttle prompts and allow cancellation to limit users being pressured into approving requests they did not initiate.
 
-## 11. Dữ liệu, logging và giám sát
+## 11. Data, logging, and monitoring
 
-### 11.1. Dữ liệu tối thiểu phục vụ quyết định
+### 11.1. Minimal data for decision-making
 
-Hệ thống có thể cần giữ bản ghi thao tác đang chờ, chủ thể, phạm vi, thời điểm xác thực, phương thức, phiên bản chính sách, trạng thái sử dụng và thời hạn. Cần quy định quyền truy cập, thời gian lưu và việc dọn dữ liệu hết hạn.
+The system may need to retain pending operation records, subject, scope, authentication time, method, policy version, usage status, and expiration. Specify access rights, retention durations, and cleanup of expired data.
 
-Nếu thao tác chứa dữ liệu nhạy cảm, chỉ lưu phần cần thiết để thực thi và chứng minh ràng buộc. Không sao chép toàn bộ nội dung sang log chỉ để tiện điều tra.
+If an operation carries sensitive data, store only what is needed to execute and prove binding. Do not copy entire payloads into logs merely for debugging convenience.
 
-### 11.2. Sự kiện kiểm toán cần trả lời được gì?
+### 11.2. What must audit events answer?
 
-Một sự kiện có thể gồm:
+An event may include:
 
 ```json
 {
@@ -323,57 +323,57 @@ Một sự kiện có thể gồm:
 }
 ```
 
-Đây là ví dụ cấu trúc sự kiện. Các mã minh họa không phải token sử dụng thật. Với thông tin liên kết tới phiên, có thể dùng mã tham chiếu kiểm toán riêng hoặc giá trị dẫn xuất phù hợp thay vì ghi cookie hay bearer token.
+This is an example event structure. Illustrative IDs are not real usable tokens. For session linkage, use dedicated audit reference IDs or appropriately derived values instead of logging cookies or bearer tokens.
 
-Không ghi mật khẩu, mã dùng một lần, khóa bí mật, token có thể phát lại hoặc toàn bộ bằng chứng chứa dữ liệu nhạy cảm. Quyền đọc log và khả năng sửa/xóa log cũng phải được kiểm soát.
+Never log passwords, one-time codes, secret keys, replayable tokens, or full evidence containing sensitive data. Log read access and modification/deletion controls must also be enforced.
 
-Mã lỗi nội bộ nên đủ để phân biệt sai phương thức, sai phạm vi, quá hạn, đã dùng và lỗi phụ thuộc. Thông báo cho người dùng phải có mức chi tiết phù hợp với khả năng lộ thông tin hoặc bị lợi dụng để dò tìm.
+Internal error codes should distinguish wrong method, wrong scope, expired, already used, and dependency failure. User-facing messages should carry appropriate detail without risking information leakage or enumeration abuse.
 
-### 11.3. Chỉ số vận hành không được làm hạ chính sách
+### 11.3. Operational metrics must not weaken policy
 
-Có thể theo dõi tỷ lệ kích hoạt, hoàn tất, hết hạn, bị từ chối, số lần thử sai và độ trễ của dịch vụ xác thực. Phải phân biệt người dùng hủy với bằng chứng không hợp lệ hoặc lỗi dịch vụ.
+Track trigger rates, completion rates, expirations, denials, failed attempts, and authentication service latency. Distinguish user cancellations from invalid evidence or service errors.
 
-Nếu tỷ lệ hoàn tất thấp, cần xác định nguyên nhân trong phương thức, giao diện hoặc vận hành. Không tự giảm yêu cầu bảo đảm để cải thiện tỷ lệ thành công mà chưa đánh giá lại rủi ro và phê duyệt thay đổi chính sách.
+If completion rates are low, diagnose causes in the method, UI, or operations. Never lower assurance requirements to boost success rates without reassessing risk and approving a policy change.
 
-## 12. Liên kết yêu cầu với kiến trúc và kiểm thử
+## 12. Linking requirements to architecture and testing
 
-Một yêu cầu step-up có thể truy vết theo chuỗi:
+A step-up requirement can be traced along this chain:
 
 ```text
-Rủi ro
-  → Hành động và tài sản cần bảo vệ
-  → Điều kiện phương thức, độ mới và phạm vi
-  → Thành phần ra quyết định và thành phần thực thi
-  → Trạng thái, bằng chứng và log
-  → Ca kiểm thử chấp nhận
+Risk
+  → Action and asset to protect
+  → Method, freshness, and scope conditions
+  → Decision component and enforcement component
+  → State, evidence, and logs
+  → Acceptance test cases
 ```
 
-Ví dụ rủi ro “kẻ lấy được phiên đổi tài khoản nhận tiền” dẫn tới SU-01, SU-03, SU-04 và SU-06. API nghiệp vụ phải chặn đường gọi thiếu bằng chứng; dịch vụ xác thực phải tạo bằng chứng phù hợp; kho trạng thái phải giữ ràng buộc; kiểm thử phải chứng minh một phiên cơ bản không đủ để thực thi thay đổi.
+For example, the risk "session hijacker changes payout account" leads to SU-01, SU-03, SU-04, and SU-06. The business API must block unauthenticated call paths; the authentication service must produce compliant evidence; the state store must hold bindings; tests must prove a basic session cannot execute the change.
 
-| Ca kiểm thử | Thao tác kiểm tra | Kết quả mong đợi |
+| Test case | Verification action | Expected result |
 |---|---|---|
-| Đường hợp lệ | Đúng quyền, phương thức, độ mới, tenant và nội dung | Thực thi đúng một lần, có sự kiện liên kết |
-| Gọi API trực tiếp | Bỏ qua màn hình step-up | Không có tác dụng nghiệp vụ |
-| Giả mạo kết quả | Gửi `stepUp=true` hoặc thời điểm mới do máy khách tự đặt | Không được coi là bằng chứng xác thực |
-| Sai phương thức | Có bằng chứng mới nhưng thiếu thuộc tính bắt buộc | Yêu cầu phương thức phù hợp hoặc từ chối theo chính sách |
-| Sai độ mới | Kết quả vừa được cấp lại nhưng xác thực đã quá cũ | Không thực thi; yêu cầu bằng chứng mới nếu còn được phép tiếp tục |
-| Sai chủ thể hoặc phiên | Dùng kết quả của A trong yêu cầu của B, hoặc chuyển sang phiên khác | Từ chối do ràng buộc không khớp |
-| Chuyển tenant | Dùng kết quả ở tenant A cho tài nguyên tenant B | Từ chối; không mở rộng phạm vi |
-| Đổi tham số | Đổi người nhận sau khi hoàn tất step-up | Kết quả cũ không áp dụng cho nội dung mới |
-| Phát lại và đồng thời | Gửi cùng kết quả nhiều lần và từ nhiều máy chủ | Chỉ một tác dụng nghiệp vụ hợp lệ; retry không tạo thêm tác dụng |
-| Quyền thay đổi giữa luồng | Thu hồi quyền sau lúc tạo thử thách | Kiểm tra cuối từ chối thực thi |
-| Phiên bị thu hồi | Thu hồi phiên sau lúc nhận kết quả | Không thực thi theo yêu cầu SU-10 |
-| Phụ thuộc lỗi | Dịch vụ xác minh hoặc chính sách không trả kết quả tin cậy | Không tự bỏ qua step-up, dữ liệu không thay đổi |
-| Phục hồi và dự phòng | Thử đi qua đường mất phương thức hoặc hỗ trợ thủ công | Áp dụng đúng chính sách phục hồi, không mở đường yếu hơn ngoài đặc tả |
-| Hết hạn và biên thời gian | Kiểm tra ngay trước, tại và sau giới hạn bằng thời gian máy chủ được kiểm soát | Phù hợp quy tắc so sánh; không dựa vào đồng hồ trình duyệt |
-| Dữ liệu kiểm toán | Kiểm tra sự kiện qua toàn bộ luồng | Truy vết được quyết định và kết quả, không có bí mật xác thực |
+| Happy path | Valid permissions, method, freshness, tenant, and content | Executes exactly once, with linked events |
+| Direct API call | Bypass step-up screen | Zero business side effects |
+| Spoofed result | Submit `stepUp=true` or client-set fresh timestamp | Not treated as authentication evidence |
+| Wrong method | Fresh evidence missing required properties | Prompts for compliant method or denies per policy |
+| Stale freshness | Result just reissued but authentication is too old | Does not execute; requires fresh evidence if allowed to continue |
+| Wrong subject or session | Use A's result in B's request, or switch sessions | Rejected due to binding mismatch |
+| Tenant switch | Use tenant A result on tenant B resource | Rejected; scope not expanded |
+| Parameter swap | Change recipient after completing step-up | Old result does not apply to new content |
+| Replay and concurrency | Submit same result multiple times and across servers | At most one valid business effect; retries create no extra effect |
+| Mid-flow permission change | Revoke permission after challenge creation | Final check denies execution |
+| Revoked session | Revoke session after receiving result | Does not execute per SU-10 |
+| Dependency failure | Verification or policy service fails to return trusted answer | Step-up not bypassed; data unchanged |
+| Recovery and fallback | Attempt lost-method path or manual support | Enforces recovery policy; opens no weaker unspecified path |
+| Expiration and time bounds | Test right before, at, and after limit with controlled server time | Matches comparison rules; never relies on browser clock |
+| Audit data | Inspect events across entire flow | Decisions and outcomes traceable without authentication secrets |
 
-Trong vòng đời phát triển, cần rà soát lại tập yêu cầu khi thêm API, tích hợp nguồn danh tính mới, thay phương thức, đổi quy tắc phục hồi hoặc chuyển thao tác sang xử lý bất đồng bộ. Một thay đổi tưởng chỉ liên quan giao diện có thể làm xuất hiện đường thực thi chưa được bảo vệ.
+Across the development lifecycle, review the requirement set when adding APIs, integrating new identity sources, swapping methods, changing recovery rules, or moving operations to async processing. A seemingly UI-only change can expose an unprotected execution path.
 
-## 13. Mẫu đặc tả để áp dụng cho một hành động
+## 13. Specification template for an action
 
-Thay vì ghi “yêu cầu xác thực mạnh”, có thể viết theo mẫu sau:
+Instead of writing "require strong authentication," use the following template:
 
-> Trước khi thực thi hành động **[action]** trên **[tài nguyên]** trong **[phạm vi tenant]**, hệ thống phải kiểm tra quyền hiện tại của chủ thể và bằng chứng xác thực đáp ứng **[phương thức cùng thuộc tính bảo đảm]**. Lần xác thực đó phải nằm trong **[cửa sổ độ mới]** tại thời điểm **[điểm kiểm tra]**. Kết quả chỉ hợp lệ cho **[chủ thể, phiên, thao tác và nội dung được ràng buộc]**, có thời hạn **[TTL]** và được dùng **[số lần/phạm vi tái sử dụng]**. Khi thiếu, sai, hết hạn, bị thu hồi hoặc không thể xác minh bằng chứng, hệ thống phải **[hành vi không tạo tác dụng và cách tiếp tục]**. Việc thực thi phải tạo **[sự kiện kiểm toán]** và được chứng minh bằng **[ca kiểm thử]**.
+> Before executing action **[action]** on **[resource]** within **[tenant scope]**, the system must verify the subject's current permissions and authentication evidence satisfying **[method and assurance properties]**. That authentication must fall within **[freshness window]** at **[checkpoint]**. The result is valid only for **[bound subject, session, operation, and content]**, has lifetime **[TTL]**, and may be used **[usage count / reuse scope]**. When evidence is missing, wrong, expired, revoked, or unverifiable, the system must **[no-effect behavior and how to proceed]**. Execution must emit **[audit event]** and be proved by **[test cases]**.
 
-Đặc tả hoàn chỉnh còn phải nêu đường dự phòng, tác động của thay đổi quyền và phiên, giới hạn thử, cơ chế chống thực thi trùng và yêu cầu bảo vệ dữ liệu. Khi các điều kiện này có giá trị cụ thể và được gắn với rủi ro, kiến trúc cùng kiểm thử, step-up mới trở thành một yêu cầu bảo mật có thể triển khai và kiểm chứng.
+A complete specification must also define fallback paths, effects of permission and session changes, attempt limits, duplicate-execution prevention, and data protection requirements. Only when these conditions have concrete values linked to risks, architecture, and tests does step-up become an implementable and verifiable security requirement.

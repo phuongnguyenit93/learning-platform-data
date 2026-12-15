@@ -1,19 +1,19 @@
-# Path canonicalization: Chuẩn hóa đường dẫn đúng ngữ cảnh để ngăn traversal và truy cập file trái quyền
+# Path canonicalization: Context-aware path normalization to prevent traversal and unauthorized file access
 
-## 1. Vì sao đường dẫn không chỉ là một chuỗi?
+## 1. Why is a path not just a string?
 
-Một ứng dụng có thể nhận tên tài liệu, mã ảnh, đường dẫn báo cáo, tên file upload, tên thư mục hoặc một entry trong tệp ZIP. Dữ liệu này thường được chuyển thành đường dẫn hệ thống file:
+An application may receive a document name, image code, report path, uploaded filename, folder name, or an entry inside a ZIP file. This data is often converted into a filesystem path:
 
 ```text
 /srv/app/documents/report.pdf
 ```
 
-Vấn đề là dấu `/`, `\`, `.`, `..`, ký tự ổ đĩa, symbolic link và những quy tắc của filesystem **có ý nghĩa cấu trúc**. Nếu ứng dụng cho người dùng cung cấp một đoạn path rồi ghép trực tiếp vào root directory, input có thể thay đổi **file thực sự được mở**, chứ không chỉ là tên hiển thị.
+The problem is that `/`, `\`, `.`, `..`, drive letters, symbolic links, and filesystem rules carry **structural meaning**. If an application lets a user supply a path segment and concatenates it directly onto a root directory, the input can alter **which actual file is opened**, not just a display name.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```python
-# KHÔNG AN TOÀN khi requested_name đến từ HTTP.
+# UNSAFE when requested_name comes from HTTP.
 from pathlib import Path
 
 ROOT = Path("/srv/app/reports")
@@ -21,151 +21,151 @@ candidate = ROOT / requested_name
 payload = candidate.read_bytes()
 ```
 
-Với dữ liệu chứa `../`, phép nối trên không có nghĩa “chỉ được đọc trong `reports`”. Sau khi đường dẫn được hệ điều hành phân giải, thành phần `..` có thể đưa phép truy cập ra ngoài thư mục dự kiến. Ngay cả khi cấm `..` dưới dạng chuỗi, **symbolic link** bên trong root vẫn có thể trỏ ra một vị trí khác.
+With input containing `../`, that join does not mean "read only inside `reports`." Once the path is resolved by the operating system, the `..` component can direct access outside the intended directory. Even when `..` is blocked as a string, a **symbolic link** inside root can still point elsewhere.
 
-**Path canonicalization** là quá trình đưa một đường dẫn về cách biểu diễn được xác định theo **ngữ nghĩa của môi trường phân giải đường dẫn**. Nó thường bao gồm xử lý dấu `.`, `..`, separator, đường dẫn tuyệt đối/tương đối và, khi cần, **phân giải symbolic links hoặc reparse points**.
+**Path canonicalization** is the process of bringing a path to a determined representation according to the **semantics of the path-resolution environment**. It typically includes handling `.`, `..`, separators, absolute/relative paths, and, when required, **resolving symbolic links or reparse points**.
 
-Tuy nhiên, một điểm rất quan trọng:
+However, one critical point:
 
-> **Canonicalization không tự động bảo đảm authorization hoặc khả năng chống race condition.** Một path được xác định chính xác vẫn có thể trỏ đến file mà người gọi không được phép xem; và kiểm tra path trước rồi mở sau vẫn có thể bị thay đổi đối tượng thông qua symlink hoặc rename.
+> **Canonicalization does not automatically guarantee authorization or immunity to race conditions.** A precisely resolved path can still point to a file the caller is not permitted to view; and checking a path before opening later can still have the object swapped via a symlink or rename.
 
-Bài thuộc chương **File và path** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module tìm hiểu các lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi trong SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, đồng thời trình bày kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Trong bài này, **sink** là **filesystem path resolver** và những API thực hiện thao tác đọc, ghi, xóa, giải nén, di chuyển hoặc tải file.
+This lesson belongs to the **Files and paths** chapter of the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module explores injection vulnerabilities when untrusted data is interpreted as commands, queries, or execution syntax in SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, while presenting parameterization, output encoding, testing, and context-aware defense. In this lesson, the **sink** is the **filesystem path resolver** and APIs performing read, write, delete, extract, move, or file download operations.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **lexical normalization**, **canonical path resolution**, URL decoding và kiểm tra **path containment**.
-2. Giải thích path traversal qua `..`, absolute paths, symlinks/junctions, separator khác nhau và các dạng encoding.
-3. Hiểu vì sao `startsWith` trên chuỗi, `normalize` đơn lẻ hoặc cấm hai dấu chấm không phải giải pháp đầy đủ.
-4. Áp dụng mô hình **resource ID → metadata → authorized storage key** thay vì nhận arbitrary filesystem path.
-5. Dùng `Path.resolve`/`realpath` để kiểm tra **file đang tồn tại** và nêu rõ giới hạn **TOCTOU**.
-6. Hiểu cách **directory file descriptor + descriptor-relative open** hoặc API giới hạn root giảm nguy cơ symlink races.
-7. Cân nhắc khác biệt giữa POSIX/Linux, Windows, UNC, NTFS alternate data streams và các thao tác archive extraction.
-8. Thiết kế upload/download/file-write an toàn với authorization, byte quota, file type checks và kiểm thử.
-9. Kết hợp kiểm tra path với quyền filesystem tối thiểu, sandbox, logging và quy tắc output ở những sink tiếp theo.
+1. Distinguish **lexical normalization**, **canonical path resolution**, URL decoding, and **path containment** checks.
+2. Explain path traversal via `..`, absolute paths, symlinks/junctions, differing separators, and encoding forms.
+3. Understand why string `startsWith`, standalone `normalize`, or banning two dots are not complete solutions.
+4. Apply the **resource ID → metadata → authorized storage key** model instead of accepting arbitrary filesystem paths.
+5. Use `Path.resolve`/`realpath` to inspect **existing files** and explicitly state **TOCTOU** limitations.
+6. Understand how **directory file descriptors + descriptor-relative open** or root-confined APIs reduce symlink race risks.
+7. Account for differences across POSIX/Linux, Windows, UNC, NTFS alternate data streams, and archive extraction operations.
+8. Design safe upload/download/file-write flows with authorization, byte quotas, file type checks, and testing.
+9. Combine path checks with least-privilege filesystem permissions, sandboxes, logging, and output rules at downstream sinks.
 
-## 2. Mô hình cơ bản: lexical path khác file thực sự
+## 2. Core model: lexical path differs from actual file
 
-Một **path string** gồm những ký tự mà ứng dụng hoặc filesystem API sẽ diễn giải. Nhưng chuỗi đó không nhất thiết định danh duy nhất một đối tượng trên đĩa.
+A **path string** consists of characters that the application or filesystem API will interpret. Yet that string does not necessarily uniquely identify a single object on disk.
 
-Ví dụ POSIX:
+POSIX example:
 
 ```text
 /srv/app/reports/2026/../2025/q4.pdf
 ```
 
-Lexical normalization có thể rút gọn thành:
+Lexical normalization can collapse this to:
 
 ```text
 /srv/app/reports/2025/q4.pdf
 ```
 
-Còn khi `/srv/app/reports/current` là symlink, biểu thức:
+Whereas when `/srv/app/reports/current` is a symlink, the expression:
 
 ```text
 /srv/app/reports/current/q4.pdf
 ```
 
-có thể được filesystem resolver đưa đến một thư mục khác tùy **đích của symlink**. Trong khi đó, hai chuỗi nhìn rất giống nhau có thể trỏ đến file khác nếu có **case sensitivity**, mount point, junction hoặc quy tắc Unicode khác nhau.
+can be routed by the filesystem resolver to another directory depending on **the symlink's target**. Meanwhile, two very similar-looking strings can point to different files due to **case sensitivity**, mount points, junctions, or differing Unicode rules.
 
-### 2.1. Bốn khái niệm dễ bị dùng lẫn
+### 2.1. Four concepts easily confused
 
-| Khái niệm | Nó làm gì? | Điều nó không bảo đảm |
+| Concept | What does it do? | What does it not guarantee? |
 | --- | --- | --- |
-| **Lexical normalization** | Xử lý dấu phân cách, `.`, một số `..` trên chuỗi path | Không bắt buộc truy vấn filesystem/symlink |
-| **Canonical path resolution** | Phân giải theo filesystem hiện tại, có thể theo symlink | Không cấp quyền; có thể bị TOCTOU sau check |
-| **Containment validation** | Kiểm tra path/object có thuộc root dự kiến không | Không bảo đảm user có quyền với file trong root |
-| **Authorization** | Kiểm tra subject/action/resource/tenant | Không tự chống traversal hoặc symlink swap |
-| **Descriptor-relative open** | Truy cập dựa trên directory handle đã mở | Còn cần policy symlink, file type, mount và quyền |
-| **URL canonicalization** | Parse/serialize URL theo quy tắc URL | Không phải filesystem canonicalization |
+| **Lexical normalization** | Handles separators, `.`, some `..` on the path string | Does not necessarily query filesystem/symlinks |
+| **Canonical path resolution** | Resolves against current filesystem, possibly following symlinks | Does not grant permission; subject to TOCTOU after check |
+| **Containment validation** | Checks whether path/object belongs to intended root | Does not ensure user has permission on files inside root |
+| **Authorization** | Checks subject/action/resource/tenant | Does not inherently prevent traversal or symlink swaps |
+| **Descriptor-relative open** | Accesses relative to an already-opened directory handle | Still requires symlink, file type, mount, and permission policies |
+| **URL canonicalization** | Parses/serializes URLs per URL rules | Not filesystem canonicalization |
 
-Ví dụ `path.normalize`, `os.path.normpath` hoặc `Path.normalize()` (tùy ngôn ngữ) thường là **lexical operations**. `realpath` hoặc `Path.resolve` có thể xử lý symbolic links dựa trên filesystem. Không thể thay thế một thao tác bằng thao tác khác chỉ vì cả hai thường được gọi là “chuẩn hóa path”.
+For example, `path.normalize`, `os.path.normpath`, or `Path.normalize()` (depending on language) are usually **lexical operations**. `realpath` or `Path.resolve` can resolve symbolic links against the filesystem. One cannot substitute for the other merely because both are commonly called "path normalization."
 
-### 2.2. Không có một canonical path phổ quát
+### 2.2. There is no single universal canonical path
 
-Kết quả phụ thuộc:
-- Hệ điều hành (POSIX, Windows, macOS).
+Results depend on:
+- Operating system (POSIX, Windows, macOS).
 - Filesystem (case-sensitive, case-insensitive, Unicode normalization).
-- Mount points, symlinks, reparse points và bind mounts.
-- Directory hiện tại hoặc root được cấu hình.
-- Quyền của process, file đang tồn tại hay chưa.
-- Cách URL/router/middleware decode trước khi truyền path cho filesystem.
-- Những thao tác tiếp theo: `open`, `rename`, `unlink`, `stat`, `extract`, `exec`.
+- Mount points, symlinks, reparse points, and bind mounts.
+- Current working directory or configured root.
+- Process privileges, whether the file already exists or not.
+- How URLs/routers/middleware decode before passing the path to the filesystem.
+- Downstream operations: `open`, `rename`, `unlink`, `stat`, `extract`, `exec`.
 
-Vì vậy, **đừng chuẩn hóa một chuỗi theo quy tắc Windows rồi dùng nó như đã kiểm tra cho Linux**, hoặc ngược lại.
+Therefore, **never normalize a string using Windows rules and treat it as verified for Linux**, or vice versa.
 
-## 3. Path traversal và biểu diễn `..`
+## 3. Path traversal and `..` representations
 
-Giả sử service chỉ được đọc báo cáo bên dưới:
+Suppose a service may only read reports under:
 
 ```text
 /srv/app/reports/
 ```
 
-Client cung cấp một tên tương đối:
+The client supplies a relative name:
 
 ```text
 2026/january.pdf
 ```
 
-Ứng dụng ghép:
+The application joins:
 
 ```text
 /srv/app/reports/2026/january.pdf
 ```
 
-Nhưng nếu người dùng cung cấp:
+But if the user supplies:
 
 ```text
 ../private/example.txt
 ```
 
-thì đường dẫn cuối có thể được phân giải về nơi **không còn nằm dưới reports**. Đây là **path traversal** (thường được gọi là directory traversal).
+the final path may resolve to a location **no longer beneath reports**. This is **path traversal** (often called directory traversal).
 
-Các dạng liên quan:
+Related forms:
 
-- `../` và nhiều đoạn `../`.
-- `./` hoặc dấu phân cách lặp.
-- Đường dẫn tuyệt đối làm root bị bỏ qua hoặc thay thế.
-- Dấu `\` trên Windows và trên những tầng có xử lý cả hai separator.
-- Dạng URL-encoded như `%2e%2e` hoặc `%2f` sau khi được decode.
-- Input được decode nhiều lần bởi proxy/framework/application.
-- Symbolic links, junctions hoặc những cơ chế alias filesystem.
-- Archive entries trỏ ra ngoài thư mục extraction.
+- `../` and multiple `../` segments.
+- `./` or repeated separators.
+- Absolute paths overriding or replacing the root.
+- `\` on Windows and in layers that accept both separators.
+- URL-encoded forms such as `%2e%2e` or `%2f` after decoding.
+- Inputs decoded multiple times by proxies/frameworks/applications.
+- Symbolic links, junctions, or filesystem aliasing mechanisms.
+- Archive entries pointing outside the extraction directory.
 
-**Không cần có một ký tự nguy hiểm duy nhất xuất hiện nguyên văn trong raw request**. Vấn đề là đường dẫn **được sink cuối cùng diễn giải thành đối tượng nào**.
+**A single dangerous character need not appear literally in the raw request.** What matters is **which object the final sink interprets the path as**.
 
-### 3.1. Hai kiểu tấn công cần tách biệt
+### 3.1. Two attack patterns to separate
 
-**Kiểu A — Lexical traversal:** client dùng các thành phần như `..` hoặc path tuyệt đối để đổi đường dẫn.
+**Pattern A — Lexical traversal:** the client uses components like `..` or absolute paths to change the path.
 
-**Kiểu B — Filesystem indirection:** client chọn một đường dẫn nhìn có vẻ nằm trong root, nhưng symlink/junction/mount trỏ tới nơi khác.
+**Pattern B — Filesystem indirection:** the client picks a path that appears inside root, while a symlink/junction/mount points elsewhere.
 
-Chặn ký tự `..` chỉ có thể giảm một phần kiểu A; nó không giải quyết kiểu B.
+Blocking the characters `..` only partially mitigates Pattern A; it does nothing for Pattern B.
 
-## 4. Vì sao kiểm tra chuỗi bằng `startsWith` là sai?
+## 4. Why checking strings with `startsWith` is wrong
 
-Một anti-pattern:
+An anti-pattern:
 
 ```python
 root = "/srv/app/reports"
 target = "/srv/app/reports-private/secret.txt"
 
 if target.startswith(root):
-    # Sai: đây không chứng minh target nằm dưới root.
+    # Wrong: this does not prove target is beneath root.
     allow()
 ```
 
-Chuỗi `/srv/app/reports-private` có chung prefix với `/srv/app/reports` nhưng **không phải thư mục con**.
+The string `/srv/app/reports-private` shares a prefix with `/srv/app/reports` yet **is not a subdirectory**.
 
-Đây là vấn đề ranh giới **path segment**, không phải prefix ký tự.
+This is a **path segment** boundary problem, not a character prefix problem.
 
-Tương tự, việc thêm dấu `/` phía sau root rồi dùng string prefix có thể giảm một số false positive nhưng vẫn không xử lý **symlinks, normalization, filesystem-specific paths, Windows case handling hoặc race**.
+Similarly, appending a `/` after root and using string prefix matching can reduce some false positives, yet still fails to handle **symlinks, normalization, filesystem-specific paths, Windows case handling, or races**.
 
-**Dùng path-aware APIs** như `Path.relative_to` sau khi phân giải theo chính sách, `os.path.commonpath` với canonical paths hoặc `path.relative` được kiểm tra đúng. Nhưng ngay cả kiểm tra theo path segment vẫn chỉ là một **snapshot** trước khi mở file.
+**Use path-aware APIs** such as `Path.relative_to` after policy-compliant resolution, `os.path.commonpath` on canonical paths, or properly checked `path.relative`. Even path-segment checks remain only a **snapshot** before opening the file.
 
-### 4.1. `commonprefix` không phải `commonpath`
+### 4.1. `commonprefix` is not `commonpath`
 
 Python:
 
@@ -176,57 +176,57 @@ a = "/srv/app/reports"
 b = "/srv/app/reports-private/demo.txt"
 
 print(os.path.commonprefix([a, b]))
-# Có thể trả "/srv/app/reports": prefix chuỗi.
+# Can return "/srv/app/reports": character prefix.
 
 print(os.path.commonpath([a, b]))
-# Trả common ancestor path, ví dụ "/srv/app".
+# Returns common ancestor path, e.g. "/srv/app".
 ```
 
-`os.path.commonprefix` làm việc theo ký tự. `os.path.commonpath` làm việc theo các thành phần đường dẫn.
+`os.path.commonprefix` operates character-by-character. `os.path.commonpath` operates on path components.
 
-Tuy nhiên, `commonpath` không tự **resolve symlink**. Để kiểm tra filesystem object đang tồn tại, cần quyết định chính sách symlink và phân giải trước bằng API phù hợp. Với root và candidate ở ổ đĩa khác nhau trên Windows, `commonpath` có thể báo lỗi; không được coi lỗi ấy là “được phép”.
+However, `commonpath` does not automatically **resolve symlinks**. To check an existing filesystem object, decide the symlink policy and resolve beforehand with an appropriate API. When root and candidate lie on different drives on Windows, `commonpath` can raise an error; never treat that error as "permitted."
 
-## 5. Thứ tự phòng vệ: parse → canonicalize → containment → access
+## 5. Defense order: parse → canonicalize → containment → access
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```mermaid
 flowchart TD
-    A["HTTP/upload/archive/DB path input"] --> B["Decode đúng định dạng đầu vào"]
-    B --> C["Validate schema path hoặc resource ID"]
-    C --> D{"Ứng dụng cần filesystem path tùy ý?"}
-    D -->|"Không"| E["Resource ID -> lookup authorized metadata"]
-    D -->|"Có, tương đối và giới hạn"| F["Path normalization/resolution theo OS"]
-    E --> G["Root hoặc directory handle đáng tin"]
+    A["HTTP/upload/archive/DB path input"] --> B["Decode per exact input format"]
+    B --> C["Validate path schema or resource ID"]
+    C --> D{"Does app need arbitrary filesystem paths?"}
+    D -->|"No"| E["Resource ID -> lookup authorized metadata"]
+    D -->|"Yes, relative and bounded"| F["OS-appropriate path normalization/resolution"]
+    E --> G["Trusted root or directory handle"]
     F --> G
-    G --> H["Containment và symlink policy"]
-    H --> I["Open/operate qua handle hoặc API root-confined"]
+    G --> H["Containment and symlink policy"]
+    H --> I["Open/operate via handle or root-confined API"]
     I --> J["fstat/type/size/quota + authorization"]
-    J --> K["Đọc/ghi/trả output an toàn"]
+    J --> K["Read/write/return output safely"]
     L["Least privilege / mount policy / quotas"] --> I
 ```
 
-**Các bất biến quan trọng:**
+**Key invariants:**
 
-1. Người dùng không được tự chọn **toàn bộ filesystem namespace** nếu nghiệp vụ chỉ cần một file ID.
-2. Root directory và storage key do server xác định.
-3. Nếu path là input, phải có **hợp đồng cú pháp và hành vi symlink** rõ.
-4. Kiểm tra được áp dụng trên **đúng dạng dữ liệu mà filesystem API nhận**.
-5. File access xảy ra qua API giữ được ranh giới root khi có attacker concurrency.
-6. Server phải kiểm tra **quyền đối với tài nguyên** độc lập với containment.
-7. Nếu file có thể đổi trong lúc xử lý, giữ **file handle đã mở**, không validate một tên rồi mở lại bằng tên đó.
-8. Thao tác archive extraction, file write và delete có chính sách riêng, không chỉ dùng hàm đọc file.
+1. Users must not pick across the **entire filesystem namespace** when the business logic only needs a file ID.
+2. Root directories and storage keys are determined by the server.
+3. If a path is accepted as input, there must be a clear **syntax and symlink-behavior contract**.
+4. Checks run on the **exact data representation the filesystem API receives**.
+5. File access occurs through APIs that enforce root boundaries under attacker concurrency.
+6. The server must check **resource permissions** independently of containment.
+7. If a file can change during processing, hold an **opened file handle** rather than validating a name and reopening by name.
+8. Archive extraction, file write, and delete operations need dedicated policies rather than reusing file-read helpers.
 
-## 6. Lexical normalization: cần thiết nhưng không đủ
+## 6. Lexical normalization: necessary but insufficient
 
-Các thao tác lexical phổ biến:
-- Gộp nhiều dấu `/` trong một số môi trường.
-- Loại `.` segment.
-- Rút gọn `dir/../` ở mức chuỗi.
-- Chuyển path tương đối thành path tuyệt đối dựa trên thư mục gốc.
-- Chuẩn hóa separator theo platform.
+Common lexical operations:
+- Collapsing multiple `/` characters in some environments.
+- Removing `.` segments.
+- Reducing `dir/../` at the string level.
+- Converting relative paths to absolute paths against a base directory.
+- Normalizing separators per platform.
 
-Ví dụ Node.js:
+Node.js example:
 
 ```javascript
 import path from "node:path";
@@ -234,11 +234,11 @@ import path from "node:path";
 const root = "/srv/app/reports";
 const candidate = path.resolve(root, "2026", "..", "2025", "q4.pdf");
 
-// path.resolve chỉ tính đường dẫn trên chuỗi/OS path grammar.
-// Nó không kiểm tra quyền, sự tồn tại hoặc symlink target.
+// path.resolve only computes a path from strings/OS path grammar.
+// It does not check permissions, existence, or symlink targets.
 ```
 
-Ví dụ Python:
+Python example:
 
 ```python
 import os
@@ -247,51 +247,51 @@ print(os.path.normpath("/srv/app/reports/2026/../2025/q4.pdf"))
 # /srv/app/reports/2025/q4.pdf
 ```
 
-**Tại sao không dừng ở đây?** Một path sau `normalize` vẫn có thể chứa segment trỏ qua **symlink** đến nơi ngoài root; hoặc có thể được mở sau khi attacker thay đối tượng filesystem.
+**Why not stop here?** A path after `normalize` can still contain segments pointing through a **symlink** outside root, or be opened after an attacker swaps filesystem objects.
 
-### 6.1. Đường dẫn chưa tồn tại
+### 6.1. Non-existent paths
 
-Trong upload/write flow, file đích có thể chưa tồn tại. `realpath`/`resolve(strict=True)` thường cần các path components thực sự tồn tại; `strict=False` hoặc normalize lexical có thể cho ra một tên dự kiến nhưng **không chứng minh file tương lai sẽ nằm trong root tại thời điểm ghi**.
+In upload/write flows, the target file may not exist yet. `realpath`/`resolve(strict=True)` normally require existing path components; `strict=False` or lexical normalize can yield an intended name, yet **cannot prove the future file will reside inside root at write time**.
 
-Với file cần tạo mới, nên **mở parent directory an toàn rồi tạo file tương đối với directory handle**, hoặc dùng API root-confined tương đương. Không “canonicalize một file chưa tồn tại” rồi cho rằng đã chống race.
+For newly created files, **open the parent directory safely and create the file relative to the directory handle**, or use an equivalent root-confined API. Never "canonicalize a non-existent file" and assume race safety.
 
-## 7. URL decoding không phải filesystem canonicalization
+## 7. URL decoding is not filesystem canonicalization
 
-Một endpoint tải tài liệu có thể nhận URL:
+A document download endpoint may receive a URL:
 
 ```text
 GET /download?name=2026%2Fjanuary.pdf
 ```
 
-Framework có thể percent-decode query parameter thành:
+The framework might percent-decode the query parameter to:
 
 ```text
 2026/january.pdf
 ```
 
-Nếu input có `%2e%2e`, `%2f` hoặc `%5c`, bộ giải mã có thể tạo các ký tự có nghĩa với path parser phía sau. Nhưng cách decode phụ thuộc **query, URL path, proxy và framework**.
+If the input has `%2e%2e`, `%2f`, or `%5c`, decoding can produce characters significant to a downstream path parser. Yet decoding behavior depends on **query, URL path, proxies, and frameworks**.
 
-### 7.1. Lỗi “check trước, decode sau”
+### 7.1. The "check first, decode later" mistake
 
 ```text
 Raw HTTP parameter
-    -> kiểm tra không có dấu "../"
+    -> check absence of "../"
     -> URL decode
     -> filesystem open
 ```
 
-Nếu validation được chạy trên raw bytes nhưng filesystem nhận path sau decode, hai tầng đang hiểu **hai chuỗi khác nhau**.
+If validation runs on raw bytes while the filesystem receives the decoded path, two layers interpret **two different strings**.
 
-Cách đúng:
-1. Dùng framework request parser theo hợp đồng rõ.
-2. Xác định server nhận **resource ID hay relative path**.
-3. Validate giá trị cuối đã parse trước khi ánh xạ tới file.
-4. Không decode lặp lại một cách tùy tiện sau khi validation.
-5. Thao tác file qua đường truy cập bảo vệ root/symlink policy.
+Correct approach:
+1. Use the framework's request parser under a clear contract.
+2. Decide whether the server accepts a **resource ID or a relative path**.
+3. Validate the final parsed value before mapping it to a file.
+4. Never arbitrarily decode again after validation.
+5. Perform file operations through an access path enforcing root/symlink policies.
 
-### 7.2. Không có quy tắc “decode cho tới khi hết phần trăm”
+### 7.2. There is no "decode until no percent signs remain" rule
 
-Ví dụ:
+Example:
 
 ```text
 Raw input:  %252e%252e%252f
@@ -299,19 +299,19 @@ Decode 1:   %2e%2e%2f
 Decode 2:   ../
 ```
 
-Đây là ví dụ về **nhiều tầng decode**, không phải hướng dẫn ứng dụng tự decode hai lần. Thực tế cần **một contract decode** theo format và tránh consumer decode lại. Nếu có nhiều proxy/adapter, test behavior thực tế và từ chối input mơ hồ khi cần.
+This illustrates **multi-layer decoding**, not a recommendation for the application to decode twice. In practice, enforce **one decoding contract** per format and prevent consumers from re-decoding. Across multiple proxies/adapters, test actual behavior and reject ambiguous input where appropriate.
 
-### 7.3. URL path và file path là hai grammar khác nhau
+### 7.3. URL paths and file paths are two different grammars
 
-Một URL sử dụng slash, scheme, query và fragment. Filesystem có luật của OS, root và symlink. `new URL(...)` có thể chuẩn hóa dot-segments ở URL, nhưng **không chứng minh một file ở trong storage root**.
+A URL uses slashes, schemes, queries, and fragments. Filesystems follow OS, root, and symlink rules. `new URL(...)` can normalize URL dot-segments, yet **does not prove a file lies inside a storage root**.
 
-Đừng dùng `encodeURIComponent` hoặc HTML escaping như một phép kiểm tra an toàn filesystem path. URL encoding có nhiệm vụ giữ **cấu trúc URL**, không phải giới hạn quyền đọc file.
+Do not use `encodeURIComponent` or HTML escaping as a filesystem path safety check. URL encoding preserves **URL structure**, not file-reading boundaries.
 
-## 8. Unix/POSIX: symlinks và mount points
+## 8. Unix/POSIX: symlinks and mount points
 
-Trên POSIX, slash `/` ngăn cách path components; `.` là thư mục hiện tại và `..` thường trỏ tới parent. Symbolic link là một filesystem object chứa đường dẫn đích; khi được follow, path resolution có thể đi nơi khác.
+On POSIX, `/` separates path components; `.` is the current directory and `..` typically points to the parent. A symbolic link is a filesystem object holding a target path; when followed, path resolution can go elsewhere.
 
-Ví dụ:
+Example:
 
 ```text
 /srv/app/reports/
@@ -319,60 +319,60 @@ Ví dụ:
     latest -> /srv/app/private/financial.pdf
 ```
 
-Một request `latest` nhìn giống tên file hợp lệ ở trong root. Nhưng nếu API file open **follow symlink**, object cuối có thể ở `/srv/app/private`.
+A request for `latest` looks like a valid filename inside root. Yet if the file-open API **follows symlinks**, the final object can reside in `/srv/app/private`.
 
-### 8.1. Symlink ở đoạn giữa
+### 8.1. Symlinks in intermediate segments
 
-Không chỉ leaf file mới nguy hiểm:
+It is not only the leaf file that can be risky:
 
 ```text
 /srv/app/reports/current -> /srv/app/private
 /srv/app/reports/current/report.pdf
 ```
 
-Nếu chỉ từ chối symlink ở **final component**, một symlink ở **parent component** vẫn có thể đổi nghĩa path. Với thao tác nhiều cấp, cần policy áp dụng toàn bộ đường phân giải.
+If only the **final component** rejects symlinks, a symlink in a **parent component** can still redirect the path. For multi-level operations, policies must cover the entire resolution chain.
 
-### 8.2. Hard links và mount points
+### 8.2. Hard links and mount points
 
-- **Hard link** là nhiều tên trỏ cùng inode; nó không cần symlink resolution. Nếu attacker có quyền tạo hard link tới một file mà policy không dự kiến, lexical containment **không đủ để diễn đạt ownership của nội dung**.
-- **Mount point/bind mount** có thể làm một thư mục bên dưới root ánh xạ tới filesystem khác. Một root boundary dạng “không thoát path” và policy “không đi qua mount” là **hai yêu cầu khác nhau**.
-- Filesystem permissions, namespace/mount configuration và khả năng tạo hard link quyết định tác động.
+- **Hard links** are multiple names pointing to the same inode; they require no symlink resolution. If an attacker can create a hard link to a file outside intended policy, lexical containment **cannot express content ownership**.
+- **Mount points/bind mounts** can map a directory beneath root to another filesystem. A root boundary meaning "do not escape path" and a policy meaning "do not cross mounts" are **two different requirements**.
+- Filesystem permissions, namespace/mount configuration, and hard-link creation privileges determine the impact.
 
-Một chính sách **root-confined path resolution** không tự đảm bảo tất cả dữ liệu bên dưới root thuộc đúng tenant. Để bảo vệ nội dung riêng, cần **authorization gắn với resource ID/ACL**.
+A **root-confined path resolution** policy does not automatically guarantee all data beneath root belongs to the right tenant. Protecting private content requires **authorization bound to resource IDs/ACLs**.
 
-## 9. TOCTOU: canonicalize rồi mở vẫn có race
+## 9. TOCTOU: canonicalize then open can still race
 
-**TOCTOU (Time of Check to Time of Use)** là khoảng thời gian giữa:
-1. Kiểm tra path có vẻ hợp lệ.
-2. Sử dụng path để mở/ghi/xóa file.
+**TOCTOU (Time of Check to Time of Use)** is the window between:
+1. Checking that a path looks valid.
+2. Using the path to open/write/delete the file.
 
-Trong khoảng đó, một actor có quyền sửa thư mục có thể **đổi symlink, rename file hoặc thay đổi directory entry**.
+In that window, an actor with directory write permissions can **swap symlinks, rename files, or alter directory entries**.
 
 ```text
 t0: candidate.resolve() -> /srv/app/reports/allowed.txt
-t1: kiểm tra candidate nằm trong root
-t2: attacker thay allowed.txt hoặc một parent bằng symlink
-t3: open(candidate) follow đối tượng mới
+t1: verify candidate is within root
+t2: attacker replaces allowed.txt or a parent with a symlink
+t3: open(candidate) follows the new object
 ```
 
-Nếu mở lại bằng path string ở t3, file được mở có thể **khác đối tượng đã kiểm tra** tại t0.
+If reopened by path string at t3, the opened file can **differ from the object checked** at t0.
 
-**Kết luận:** với thư mục có khả năng bị tác động đồng thời, kiểm tra `realpath` rồi gọi `open(original_path)` **không đủ để loại bỏ symlink race**.
+**Conclusion:** in directories subject to concurrent modification, checking `realpath` and then calling `open(original_path)` **is insufficient to eliminate symlink races**.
 
-### 9.1. Giữ file descriptor của đối tượng đã được mở
+### 9.1. Holding the file descriptor of the opened object
 
-Thay vì validate một path rồi mở lại path đó, hệ thống có thể:
-- Mở **trusted root directory handle**.
-- Duyệt những path components tương đối với handle đó.
-- Từ chối symlinks theo policy, hoặc dùng primitive root-confined hỗ trợ symlinks an toàn.
-- Mở final file và kiểm tra kiểu/metadata qua **handle đã mở** (`fstat`).
-- Đọc/ghi qua **cùng handle**, không tra lại tên file.
+Instead of validating a path and reopening that path, the system can:
+- Open a **trusted root directory handle**.
+- Traverse path components relative to that handle.
+- Reject symlinks per policy, or use root-confined primitives that safely handle symlinks.
+- Open the final file and inspect type/metadata on the **opened handle** (`fstat`).
+- Read/write through the **same handle**, without re-looking up the filename.
 
-Đây là cách giảm sự lệch đối tượng giữa check và use. Nó đòi hỏi API đúng platform; `O_NOFOLLOW` trên **final component** không tự bảo vệ các symlinks ở parent nếu các parent được phân giải lại bằng path string.
+This reduces object drift between check and use. It requires platform-specific APIs; `O_NOFOLLOW` on the **final component** does not protect parent symlinks if parents are resolved via path strings.
 
-## 10. Python: `Path.resolve()` và kiểm tra containment tại một thời điểm
+## 10. Python: `Path.resolve()` and point-in-time containment checks
 
-Với một ứng dụng có **thư mục lưu trữ đáng tin**, không có actor sửa tên/symlink giữa check và open, có thể dùng `pathlib`:
+For an application with a **trusted storage directory**, where no external actor modifies names/symlinks between check and open, `pathlib` can be used:
 
 ```python
 from pathlib import Path
@@ -385,7 +385,7 @@ def checked_existing_file(relative_name: str) -> Path:
 
     candidate = (ROOT / relative_name).resolve(strict=True)
 
-    # Path.is_relative_to kiểm tra theo path components.
+    # Path.is_relative_to checks by path components.
     if not candidate.is_relative_to(ROOT):
         raise PermissionError("Path outside allowed root")
 
@@ -395,37 +395,37 @@ def checked_existing_file(relative_name: str) -> Path:
     return candidate
 ```
 
-Điểm đúng:
-- `resolve(strict=True)` phân giải đường dẫn cho object **đang tồn tại**, bao gồm symlinks theo platform.
-- `is_relative_to(ROOT)` dựa trên **path components**, không phải so khớp prefix ký tự.
-- File nằm ngoài root sau symlink resolution sẽ bị từ chối ở thời điểm kiểm tra.
-- Nếu file không tồn tại, phương thức có thể báo lỗi; nên từ chối hoặc chuyển sang policy file creation riêng.
+What is right here:
+- `resolve(strict=True)` resolves the path for an **existing** object, including symlinks per platform.
+- `is_relative_to(ROOT)` checks **path components**, not character prefix matching.
+- Files outside root after symlink resolution are rejected at check time.
+- If the file does not exist, an error is raised; reject or handle via a separate file-creation policy.
 
-**Giới hạn thiết yếu:** hàm trả về một **path string**, không khóa object. Nếu một attacker có quyền đổi entry trước `candidate.open()`, **TOCTOU vẫn tồn tại**. Với kho do hệ thống quản lý và chỉ service account có quyền sửa, rủi ro thấp hơn; với thư mục share/upload/temp không tin cậy, cần phương pháp handle-based mạnh hơn.
+**Essential limitation:** this function returns a **path string**, not an object lock. If an attacker can swap entries before `candidate.open()`, **TOCTOU still exists**. For system-managed stores writable only by the service account, risk is lower; for shared/upload/temp untrusted directories, stronger handle-based approaches are needed.
 
-### 10.1. `Path.is_relative_to` không tự resolve symlink
+### 10.1. `Path.is_relative_to` does not resolve symlinks itself
 
-`Path.is_relative_to` kiểm tra quan hệ path dựa trên cách biểu diễn lexical của hai `Path`. Vì vậy:
+`Path.is_relative_to` checks path relationships based on the lexical representation of two `Path` objects. Thus:
 
 ```python
-# Không dùng riêng điều này để bảo vệ filesystem path.
+# Do not use this alone to protect filesystem paths.
 if (ROOT / user_path).is_relative_to(ROOT):
     allow()
 ```
 
-Một path có symlink nằm trong root vẫn có thể follow ra ngoài. Nếu dùng cách `resolve` + `is_relative_to`, phải hiểu policy về symlink và giới hạn race.
+A path containing a symlink inside root can still follow outside. If using `resolve` + `is_relative_to`, understand symlink policies and race limits.
 
-### 10.2. Không dùng `resolve(strict=False)` để xác nhận file tương lai
+### 10.2. Do not use `resolve(strict=False)` to validate future files
 
-`strict=False` có thể chuẩn hóa các thành phần hiện có và giữ những phần chưa tồn tại. Nó hữu ích cho tính toán đường dẫn dự kiến nhưng không phải bằng chứng file được tạo tại đó **sẽ không bị chuyển hướng khi mở**.
+`strict=False` normalizes existing components while keeping non-existent ones. It is useful for computing expected paths, not as proof that a file created there **will not be redirected on open**.
 
-Với upload, tạo file bằng API trên **parent directory đã được giữ handle** và dùng tên do server tạo.
+For uploads, create files using APIs on a **held parent directory handle** with server-generated names.
 
-## 11. Python trên POSIX: duyệt từ directory file descriptor
+## 11. Python on POSIX: traversing from a directory file descriptor
 
-Một cách mạnh hơn khi ứng dụng chỉ cần **đọc file thường** và **không cho symlink ở bất kỳ path component nào** là mở từng segment tương đối với directory handle.
+A stronger approach when the application only needs to **read regular files** and **forbids symlinks in every path component** is opening each segment relative to a directory handle.
 
-Ví dụ minh họa cho POSIX hỗ trợ `dir_fd`, `O_DIRECTORY` và `O_NOFOLLOW`:
+Illustrative POSIX example supporting `dir_fd`, `O_DIRECTORY`, and `O_NOFOLLOW`:
 
 ```python
 import os
@@ -439,8 +439,8 @@ def parse_relative_segments(value: object) -> list[str]:
     if type(value) is not str or not value or len(value) > 512:
         raise ValueError("Invalid relative file name")
 
-    # API chỉ nhận POSIX-style relative names; không nhận Windows slash,
-    # absolute path hoặc colon syntax. Quy tắc này là hợp đồng ứng dụng.
+    # API accepts POSIX-style relative names only; rejects Windows slashes,
+    # absolute paths, or colon syntax. This rule is an application contract.
     if value.startswith("/") or "\\" in value or ":" in value:
         raise ValueError("Unsupported path syntax")
 
@@ -502,47 +502,47 @@ def read_regular_file_beneath(root_dir: str, user_relative: str) -> bytes:
         os.close(current_fd)
 ```
 
-### 11.1. Tại sao thiết kế này khác `resolve` rồi `open`?
+### 11.1. Why does this design differ from `resolve` then `open`?
 
-- `parse_relative_segments` **không cho** `.`, `..`, empty segment hoặc separators ngoài contract.
-- `os.open(root_dir, ...)` mở một directory descriptor làm điểm neo.
-- Mỗi parent segment được mở **tương đối với descriptor trước đó**, dùng `O_DIRECTORY | O_NOFOLLOW`.
-- Final component được mở bằng `O_NOFOLLOW`, tránh follow **symlink ở leaf**.
-- `os.fstat` xác nhận **đối tượng đã mở** là regular file.
-- `read(MAX_FILE_BYTES + 1)` còn bảo vệ khi file tăng kích thước sau khi đã đọc metadata.
-- `O_NONBLOCK` giúp tránh bị kẹt khi một entry là FIFO trước khi `fstat` từ chối. Nó **không thay thế kiểm soát device files hoặc một sandbox**.
+- `parse_relative_segments` **disallows** `.`, `..`, empty segments, or out-of-contract separators.
+- `os.open(root_dir, ...)` opens an anchor directory descriptor.
+- Every parent segment is opened **relative to the previous descriptor** using `O_DIRECTORY | O_NOFOLLOW`.
+- The final component is opened with `O_NOFOLLOW`, preventing **leaf symlink** following.
+- `os.fstat` confirms the **already-opened object** is a regular file.
+- `read(MAX_FILE_BYTES + 1)` also guards against the file growing after metadata was read.
+- `O_NONBLOCK` prevents blocking if an entry is a FIFO before `fstat` rejects it. It **does not replace device file controls or sandboxing**.
 
-Nhờ các parent directories cũng được giữ bằng descriptor, một thao tác rename ngoài tiến trình không dễ chuyển chuỗi path mới vào bước open kế tiếp theo kiểu **validate rồi resolve lại từ tên gốc**.
+Because parent directories are also held via descriptors, an external rename cannot easily inject a new path chain into the next open step like **validate then re-resolve by original name**.
 
-### 11.2. Những giới hạn cần tuyên bố rõ
+### 11.2. Limitations to state explicitly
 
-- Đây là code minh họa **POSIX/Linux**, không chạy nguyên trạng trên Windows; `dir_fd` và flags có thể không được hỗ trợ bởi platform khác.
-- Nó cố tình **cấm mọi symlink**, kể cả symlink hợp lệ vẫn nằm trong root. Nếu ứng dụng cần cho symlink nội bộ, dùng primitive root-confined thích hợp.
-- Các root/ancestor paths khi `os.open(root_dir)` được gọi vẫn phải được quản lý đáng tin; root directory không được attacker tự thay thế.
-- Cần **filesystem permissions** ngăn user khác sửa trực tiếp kho tài liệu nếu policy không cho.
-- Một regular file có thể là hard link hoặc nằm trên mount point; nếu chính sách cần không đi qua mount/hardlink, phải bảo vệ bổ sung.
-- Một process được cấp quyền đọc toàn bộ hệ thống vẫn có thể có nhiều con đường truy cập ngoài root ở nơi khác; **least privilege** là phòng vệ cần thiết.
-- Giới hạn file size không phải thời gian đọc tuyệt đối; cần timeout và request/job quotas.
-- Nếu quy trình đọc dữ liệu theo encoding/text khác, thêm validation phù hợp sau khi đọc bytes.
-- Nếu root bị thay thế **trước thời điểm mở**, ví dụ bởi quyền OS của attacker, bài toán trust root chưa được giải quyết.
+- This is illustrative **POSIX/Linux** code and does not run as-is on Windows; `dir_fd` and flags may be unsupported on other platforms.
+- It intentionally **forbids all symlinks**, even valid symlinks staying within root. If internal symlinks must be allowed, use appropriate root-confined primitives.
+- Root/ancestor paths when `os.open(root_dir)` is called must still be reliably managed; attackers must not be able to swap the root directory itself.
+- **Filesystem permissions** are still needed to prevent other users from modifying the document store directly if policy forbids it.
+- A regular file can still be a hard link or reside on a mount point; if policy forbids crossing mounts/hardlinks, add extra protections.
+- A process granted read access across the whole system can still have other out-of-root paths elsewhere; **least privilege** is an essential defense.
+- File size limits are not absolute read-time limits; timeouts and request/job quotas are needed.
+- If the workflow parses text/encodings, apply appropriate validation after reading bytes.
+- If root is swapped **before open time**, e.g., via OS attacker privileges, the root-trust problem remains unsolved.
 
-**Quan trọng:** API này bảo vệ một loại file read. Upload/write/delete/archive extraction cần những thao tác handle-based riêng, không tự động an toàn chỉ vì hàm đọc trên tồn tại.
+**Important:** This API protects one kind of file read. Upload/write/delete/archive extraction need dedicated handle-based operations and are not automatically safe simply because this read function exists.
 
-## 12. Linux `openat2`: giới hạn path resolution ở kernel
+## 12. Linux `openat2`: enforcing path resolution constraints in the kernel
 
-Trên Linux hỗ trợ `openat2(2)` (được giới thiệu ở Linux 5.6), ứng dụng có thể yêu cầu kernel áp dụng những ràng buộc path resolution đối với một directory file descriptor.
+On Linux supporting `openat2(2)` (introduced in Linux 5.6), applications can instruct the kernel to enforce path resolution constraints relative to a directory file descriptor.
 
-Những flags thường liên quan:
+Commonly relevant flags:
 
-| Cờ `openat2` | Ý nghĩa ở mức khái niệm | Khi hữu ích |
+| `openat2` flag | Conceptual meaning | When useful |
 | --- | --- | --- |
-| `RESOLVE_BENEATH` | Không cho path resolution thoát ra khỏi directory fd | Root-confined relative access |
-| `RESOLVE_IN_ROOT` | Diễn giải root directory như root tạm cho lookup | Một kiểu hạn chế đường phân giải khác |
-| `RESOLVE_NO_SYMLINKS` | Cấm symlinks trong các thành phần được phân giải | Policy không cho symlinks |
-| `RESOLVE_NO_MAGICLINKS` | Cấm magic links như một số đường `/proc` | Defense in depth |
-| `RESOLVE_NO_XDEV` | Không đi qua mount points trong path resolution | Khi policy không cho mount crossing |
+| `RESOLVE_BENEATH` | Disallow path resolution escaping directory fd | Root-confined relative access |
+| `RESOLVE_IN_ROOT` | Treat directory fd as temporary root for lookup | Alternative resolution-confinement mode |
+| `RESOLVE_NO_SYMLINKS` | Forbid symlinks in resolved components | Policy forbids symlinks |
+| `RESOLVE_NO_MAGICLINKS` | Forbid magic links such as certain `/proc` links | Defense in depth |
+| `RESOLVE_NO_XDEV` | Do not cross mount points during path resolution | When policy forbids mount crossing |
 
-Ví dụ **minh họa Linux-specific**, chưa bao gồm toàn bộ xử lý lỗi, quyền và resource limits:
+**Linux-specific illustrative** example, omitting full error handling, permissions, and resource limits:
 
 ```c
 #define _GNU_SOURCE
@@ -570,31 +570,31 @@ int open_beneath_root(int root_fd, const char *relative_name) {
 }
 ```
 
-`root_fd` phải trỏ đến **directory đáng tin đã mở**. Code gọi phải kiểm tra:
-- `relative_name` theo contract, không nhận path tùy ý.
-- Return code và `errno`; **fail-closed** nếu syscall/flag không hỗ trợ.
-- Type/size/permissions trên file descriptor đã mở.
-- Authorization theo resource ID, không chỉ check path.
-- CPU/IO quota, network/filesystem namespace khi cần.
+`root_fd` must point to an **already-opened trusted directory**. Calling code must verify:
+- `relative_name` conforms to contract, never accepting arbitrary paths.
+- Return codes and `errno`; **fail closed** if syscall/flags are unsupported.
+- Type/size/permissions on the opened file descriptor.
+- Authorization by resource ID, not just path checks.
+- CPU/IO quotas and network/filesystem namespaces where needed.
 
-**Không coi `RESOLVE_BENEATH` và `RESOLVE_IN_ROOT` là các cờ nên bật đồng thời một cách mặc định.** Chúng biểu đạt hai cách policy khác nhau và có giới hạn kết hợp/khả năng hỗ trợ tùy kernel; phải dùng đúng Linux API và kiểm thử.
+**Do not treat `RESOLVE_BENEATH` and `RESOLVE_IN_ROOT` as flags to enable together by default.** They express two distinct policy modes with kernel-dependent combination rules and support; use the proper Linux API and test thoroughly.
 
-### 12.1. Nếu ứng dụng cần symlinks nội bộ
+### 12.1. If the application requires internal symlinks
 
-Có trường hợp symlink bên trong root trỏ đến file khác **vẫn ở trong root**. Một chính sách root-confined có thể cho phép điều này với `RESOLVE_BENEATH` hoặc `RESOLVE_IN_ROOT` khi được cấu hình đúng, thay vì cấm mọi symlink.
+Sometimes a symlink inside root points to another file **also inside root**. A root-confined policy can permit this using `RESOLVE_BENEATH` or `RESOLVE_IN_ROOT` when configured properly, instead of banning all symlinks.
 
-Nhưng phải xác định:
-- Có cho absolute symlinks không?
-- Có cho magic links không?
-- Có cho mount crossing không?
-- File đích thuộc resource/tenant nào?
-- Có đủ kernel/platform support và negative tests không?
+However, decide explicitly:
+- Are absolute symlinks permitted?
+- Are magic links permitted?
+- Is mount crossing permitted?
+- Which resource/tenant owns the target file?
+- Are kernel/platform support and negative tests adequate?
 
-Nếu không cần symlinks, **cấm symlinks** thường dễ review và ít nhập nhằng hơn.
+If symlinks are not needed, **forbidding symlinks** is simpler to review and less ambiguous.
 
-## 13. Go: `filepath.Clean` khác cơ chế root-confined open
+## 13. Go: `filepath.Clean` vs. root-confined open mechanisms
 
-Trong Go, `filepath.Clean` xử lý đường dẫn ở mức lexical. Nó không tự xác minh symlink hoặc quyền.
+In Go, `filepath.Clean` processes paths lexically. It does not verify symlinks or permissions.
 
 ```go
 package example
@@ -606,11 +606,11 @@ func CleanName(userInput string) string {
 }
 ```
 
-Đây **không** phải hàm chống path traversal: `Clean("a/../../b")` có thể cho ra tên nằm ngoài cấu trúc dự kiến, và symlinks có thể dẫn tới object khác.
+This is **not** an anti-path-traversal function: `Clean("a/../../b")` can yield a name outside the intended structure, and symlinks can point to other objects.
 
-### 13.1. Go `os.OpenRoot` (Go 1.24 trở lên)
+### 13.1. Go `os.OpenRoot` (Go 1.24+)
 
-Các phiên bản Go mới cung cấp `os.OpenRoot` và đối tượng `Root` để thực hiện filesystem operations giới hạn trong một thư mục gốc.
+Recent Go releases provide `os.OpenRoot` and the `Root` type to perform filesystem operations confined within a root directory.
 
 ```go
 package storage
@@ -642,7 +642,7 @@ func ReadReport(rootPath string, filename string) ([]byte, error) {
     }
     defer file.Close()
 
-    // Hạn chế lượng dữ liệu và kiểm tra kiểu đối tượng.
+    // Bound data read and check object type.
     st, err := file.Stat()
     if err != nil || !st.Mode().IsRegular() {
         return nil, errors.New("not a regular file")
@@ -661,20 +661,20 @@ func ReadReport(rootPath string, filename string) ([]byte, error) {
 }
 ```
 
-**Phạm vi:** ví dụ chỉ dùng một filename segment và API root-confined theo phiên bản Go hỗ trợ. Cần kiểm tra hành vi symlink, mount points và hệ điều hành cụ thể, vì “không thoát root” không đồng nghĩa “cấm mọi symlink”. Với các bản Go cũ, không thể gọi `os.OpenRoot`; phải sử dụng cơ chế tương ứng đã kiểm chứng hoặc thư viện hỗ trợ root-confined operations.
+**Scope:** this example uses a single filename segment and the Go version's root-confined API. Verify symlink behavior, mount points, and OS specifics, since "not escaping root" does not automatically mean "forbidding all symlinks." On older Go versions, `os.OpenRoot` is unavailable; use a verified equivalent mechanism or a root-confined library.
 
-Việc root-confined open giúp kiểm soát namespace filesystem, nhưng **không biết file thuộc quyền của user nào**. Authorization và permissions vẫn tách biệt.
+Root-confined open controls the filesystem namespace, yet **does not know which user owns the file**. Authorization and permissions remain separate.
 
-## 14. Node.js: `path.resolve`, `fs.realpath` và giới hạn của check trước open
+## 14. Node.js: `path.resolve`, `fs.realpath`, and pre-open check limits
 
-Trong Node.js:
+In Node.js:
 
-- `path.resolve` và `path.normalize` chủ yếu làm việc ở mức lexical path.
-- `fs.realpath`/`fs.promises.realpath` có thể phân giải symlink cho file đang tồn tại.
-- `path.relative` hỗ trợ kiểm tra quan hệ path theo segments trên platform đang chạy.
-- `fs.open` mở file, nhưng không tự có cùng mô hình “root confined” như một API kernel chuyên dụng nếu chỉ nhận raw path string.
+- `path.resolve` and `path.normalize` operate primarily at the lexical path level.
+- `fs.realpath`/`fs.promises.realpath` can resolve symlinks for existing files.
+- `path.relative` helps verify path relationships by segments on the running platform.
+- `fs.open` opens files, without inherently providing the same "root confined" model as a dedicated kernel API when given only a raw path string.
 
-Ví dụ **kiểm tra snapshot**, phù hợp với thư mục chỉ được dịch vụ đáng tin chỉnh sửa:
+**Snapshot check** example, suited for directories writable only by trusted services:
 
 ```javascript
 import fs from "node:fs/promises";
@@ -709,21 +709,21 @@ async function checkedExistingPath(rootDir, userRelative) {
 }
 ```
 
-**Cách đọc đúng:** nó kiểm tra vị trí file **tại thời điểm `realpath` trả kết quả**. Không dùng hàm này làm bằng chứng chống race nếu file/directory có thể bị thay đổi trước khi gọi `fs.open`. Nó cũng không tự từ chối alternate streams hoặc reparse point behaviors trên Windows nếu contract không xử lý các trường hợp đó.
+**Proper interpretation:** this checks the file's location **at the time `realpath` returns**. Do not use this function as race protection if files/directories can be modified before calling `fs.open`. It also does not automatically reject Windows alternate streams or reparse point behaviors unless the contract explicitly handles them.
 
-### 14.1. `O_NOFOLLOW` cho final component không đủ cho toàn path
+### 14.1. `O_NOFOLLOW` on the final component is insufficient for the whole path
 
-Node.js có thể cung cấp các file open flags tương ứng với OS, nhưng một chế độ từ chối symlink ở **leaf** không tự từ chối symlinks ở **parent path components** nếu các parent vẫn được giải quyết từ một path string.
+Node.js can pass OS file-open flags, yet rejecting symlinks at the **leaf** does not automatically reject symlinks in **parent path components** if parents are still resolved from a path string.
 
-Khi cần bảo đảm root confinement dưới concurrent attacker changes:
-- Dùng một service/worker không cho attacker sửa trực tiếp directory tree.
-- Hoặc dùng **native root-confined filesystem APIs** có support trên platform/Node runtime tương ứng.
-- Hoặc chuyển thao tác tới backend hỗ trợ directory descriptors/openat2.
-- Không suy rằng `realpath` + `open` đã loại bỏ TOCTOU.
+When root confinement must hold under concurrent attacker changes:
+- Use a service/worker where attackers cannot directly modify the directory tree.
+- Or use **native root-confined filesystem APIs** supported by the platform/Node runtime.
+- Or delegate operations to a backend supporting directory descriptors/`openat2`.
+- Never infer that `realpath` + `open` eliminates TOCTOU.
 
-## 15. Java `Path.normalize`, `toRealPath` và `SecureDirectoryStream`
+## 15. Java `Path.normalize`, `toRealPath`, and `SecureDirectoryStream`
 
-Trong Java NIO:
+In Java NIO:
 
 ```java
 import java.nio.file.Path;
@@ -733,7 +733,7 @@ Path root = Paths.get("/srv/app/reports");
 Path lexical = root.resolve("../private/example.txt").normalize();
 ```
 
-`normalize` là lexical. Để làm việc với file tồn tại, `toRealPath` có thể phân giải filesystem path và symlinks:
+`normalize` is lexical. For existing files, `toRealPath` can resolve filesystem paths and symlinks:
 
 ```java
 import java.nio.file.Files;
@@ -753,30 +753,30 @@ if (!Files.isRegularFile(candidateReal)) {
 }
 ```
 
-`Path.startsWith(Path)` kiểm tra các components theo semantics của provider, khác với `String.startsWith`. Tuy nhiên:
-- `toRealPath` cần xử lý lỗi file không tồn tại.
-- Symlink đích có thể thay đổi giữa `toRealPath` và thao tác file.
-- `Files.isRegularFile` là một phép check khác, cũng có thể chịu race.
-- Authorization theo user/tenant vẫn cần.
-- Windows và POSIX có provider semantics khác nhau.
+`Path.startsWith(Path)` checks components per provider semantics, unlike `String.startsWith`. However:
+- `toRealPath` must handle missing-file errors.
+- Symlink targets can change between `toRealPath` and file operations.
+- `Files.isRegularFile` is a separate check, also subject to races.
+- User/tenant authorization is still required.
+- Windows and POSIX have different provider semantics.
 
 ### 15.1. `SecureDirectoryStream`
 
-Java NIO có `SecureDirectoryStream` cho một số filesystem providers, hỗ trợ thao tác tương đối với directory stream trong bối cảnh cần giảm race. Không phải provider nào cũng trả về loại này và cách thao tác phải được thiết kế đúng cho **mỗi component**.
+Java NIO offers `SecureDirectoryStream` on certain filesystem providers, enabling operations relative to a directory stream to mitigate races. Not every provider returns this type, and operations must be carefully designed for **every component**.
 
-Nếu yêu cầu bảo mật nghiêm ngặt:
-1. Kiểm tra provider hỗ trợ `SecureDirectoryStream`.
-2. Sử dụng relative operations trên directory stream.
-3. Xác định rõ policy symlinks với `LinkOption.NOFOLLOW_LINKS` khi phù hợp.
-4. Kiểm tra file type và thao tác bằng handle/open channel.
-5. **Fail-closed** nếu provider không hỗ trợ cơ chế bắt buộc.
-6. Test symlink swaps và move/rename trong sandbox.
+Where strict security is required:
+1. Verify the provider supports `SecureDirectoryStream`.
+2. Perform relative operations on the directory stream.
+3. Explicitly enforce symlink policies with `LinkOption.NOFOLLOW_LINKS` where appropriate.
+4. Check file types and operate via open handles/channels.
+5. **Fail closed** if the provider lacks the mandatory capability.
+6. Test symlink swaps and moves/renames in a sandbox.
 
-Không thể chỉ thêm `normalize` hoặc `toRealPath` vào đầu phương thức rồi khẳng định Java code đã an toàn trước TOCTOU.
+One cannot simply prepend `normalize` or `toRealPath` to a method and claim Java code is safe against TOCTOU.
 
-## 16. Windows: drive, UNC, reparse point và tên file đặc biệt
+## 16. Windows: drives, UNC, reparse points, and special filenames
 
-Windows có path grammar và aliasing riêng. Ví dụ:
+Windows has its own path grammar and aliasing. Examples:
 
 ```text
 C:\App\Data\Reports\report.pdf
@@ -786,77 +786,77 @@ C:relative-to-drive-current-directory.txt
 \\?\C:\App\Data\file.txt
 ```
 
-Những dạng này có ngữ nghĩa khác nhau:
-- `C:\...` là drive-qualified absolute path thông thường.
-- `C:foo` là **drive-relative path**, không giống `C:\foo`.
-- `\foo` là rooted path trên drive context phù hợp.
-- `\\server\share\...` là UNC network path.
-- `\\?\...` liên quan Windows extended-length/device namespace semantics.
+These forms carry different semantics:
+- `C:\...` is a standard drive-qualified absolute path.
+- `C:foo` is a **drive-relative path**, distinct from `C:\foo`.
+- `\foo` is a rooted path on the current drive context.
+- `\\server\share\...` is a UNC network path.
+- `\\?\...` involves Windows extended-length/device namespace semantics.
 
-Ngoài ra cần lưu ý:
-- **Junctions và reparse points** có thể chuyển hướng resolution như symlinks ở nhiều tình huống.
-- **Alternate Data Streams (ADS)** trên NTFS có syntax dạng `name:stream`; nên từ chối colon trong filename nếu không có nhu cầu.
-- **Trailing spaces/dots** có thể được chuẩn hóa khác nhau tùy Windows API/namespace.
-- Một số **reserved device names** như `CON`, `NUL`, `PRN`, `AUX`, `COM1` và `LPT1` cần policy riêng.
-- Case-insensitive comparison có thể áp dụng ở nhiều filesystem/directory configurations nhưng không phải toàn Windows đồng nhất.
-- Mạng share, mapped drives và filesystem ACL có thể ảnh hưởng quyền truy cập.
+Also note:
+- **Junctions and reparse points** can redirect resolution much like symlinks in many scenarios.
+- **Alternate Data Streams (ADS)** on NTFS use `name:stream` syntax; reject colons in filenames when unnecessary.
+- **Trailing spaces/dots** can be normalized differently depending on Windows APIs/namespaces.
+- Certain **reserved device names** like `CON`, `NUL`, `PRN`, `AUX`, `COM1`, and `LPT1` require dedicated policies.
+- Case-insensitive comparison applies across many filesystem/directory setups, though not uniformly across all of Windows.
+- Network shares, mapped drives, and filesystem ACLs can affect access rights.
 
-**Không nên tự viết một “Windows canonicalizer” bằng replace backslash/lowercase.** Sử dụng APIs có semantics Windows rõ, deny những dạng path ngoài contract, và khi cần chống race, dùng handle-based operations cùng reparse-point policy tương ứng.
+**Do not hand-roll a "Windows canonicalizer" using backslash replacement and lowercasing.** Use APIs with explicit Windows semantics, deny out-of-contract path forms, and when race resistance is required, use handle-based operations with an explicit reparse-point policy.
 
-### 16.1. Một regex filename cho Windows không tự đủ
+### 16.1. A single filename regex on Windows is insufficient
 
-Ví dụ `^[A-Za-z0-9._-]+$` có thể chặn slash và colon, nhưng nó vẫn cho:
-- `.` và `..` nếu không kiểm tra riêng.
-- `CON` hoặc `NUL` là những tên nhạy cảm theo Windows.
-- Tên kết thúc bằng dấu chấm có thể bị API xử lý khác.
-- Tên quá dài hoặc không hợp policy sản phẩm.
+For instance, `^[A-Za-z0-9._-]+$` blocks slashes and colons, yet still permits:
+- `.` and `..` unless checked separately.
+- `CON` or `NUL`, which are Windows-sensitive names.
+- Names ending with dots that APIs may handle unexpectedly.
+- Overly long names or names violating product policy.
 
-Nếu ứng dụng cần cross-platform filename, một **server-generated opaque name** như UUID/asset ID thường ít nhập nhằng hơn chấp nhận filename tùy ý trên mọi OS.
+If an application needs cross-platform filenames, a **server-generated opaque name** like a UUID/asset ID is far less ambiguous than accepting arbitrary filenames across all OSes.
 
-## 17. Case sensitivity, Unicode và canonical identity
+## 17. Case sensitivity, Unicode, and canonical identity
 
-Một số filesystem là case-sensitive, một số case-insensitive hoặc cho cấu hình khác nhau. Unicode cũng có nhiều cách biểu diễn những ký tự nhìn tương tự.
+Some filesystems are case-sensitive, others case-insensitive or configurable. Unicode also allows multiple encodings for visually identical characters.
 
-Ví dụ hai filename có thể trông giống nhau nhưng khác:
-- Cách kết hợp Unicode code points (NFC/NFD).
-- Case folding của chữ cái.
-- Dấu cách không phá vỡ (non-breaking space).
-- Dấu chấm/ký tự gần giống dấu chấm.
-- Ký tự separator có vẻ giống slash nhưng không phải slash theo parser.
+For instance, two filenames can look identical yet differ in:
+- Unicode code point composition (NFC/NFD).
+- Character case folding.
+- Non-breaking spaces.
+- Dot characters or dot-like homoglyphs.
+- Slash-like characters that are not separators to the parser.
 
-**Không có phép Unicode normalization phổ quát để biến mọi filename thành một object duy nhất trên mọi filesystem**. Ứng dụng cần:
-1. Chọn policy canonical text cho **identifiers** nếu cần, không tự động sửa tùy ý tên đã lưu.
-2. Dựa vào **filesystem API thực tế** khi thao tác file.
-3. Dùng **opaque storage keys** để tránh xung đột tên hiển thị.
-4. Kiểm tra uniqueness/ACL tại database/metadata layer.
-5. Không dùng lowercase string prefix để xác minh containment trên hệ thống hỗn hợp.
+**There is no universal Unicode normalization that maps every filename to a single unique object across all filesystems.** Applications must:
+1. Choose a canonical text policy for **identifiers** if needed, without arbitrarily altering stored names.
+2. Rely on the **actual filesystem API** when operating on files.
+3. Use **opaque storage keys** to prevent display-name collisions.
+4. Enforce uniqueness/ACLs at the database/metadata layer.
+5. Never use lowercased string prefixes to verify containment on mixed systems.
 
-### 17.1. Tên hiển thị khác tên lưu trên đĩa
+### 17.1. Display names differ from on-disk storage names
 
-Với upload:
-- `original_filename` là metadata chưa tin cậy để hiển thị.
-- `storage_key` là giá trị server tạo, dùng để lưu.
-- `asset_id` là khóa tài nguyên trong database, gắn với owner/tenant.
-- `download_name` là tên được format cho Content-Disposition.
-- `storage_path` là vị trí nội bộ do service quản lý.
+For uploads:
+- `original_filename` is untrusted metadata for display.
+- `storage_key` is a server-generated value used for storage.
+- `asset_id` is the database resource key bound to owner/tenant.
+- `download_name` is the name formatted for `Content-Disposition`.
+- `storage_path` is an internal location managed by the service.
 
-Trộn các giá trị này làm tăng rủi ro: một filename có ký tự path control trở thành storage path; một storage path bị lộ qua response; một download name được dùng để đọc file mà client không được phép xem.
+Conflating these increases risk: a filename with path-control characters becomes a storage path; an internal storage path leaks in responses; or a download name is used to read files the client may not access.
 
-## 18. Phòng vệ ưu tiên: không nhận path tùy ý nếu chỉ cần resource ID
+## 18. Preferred defense: avoid arbitrary paths when only a resource ID is needed
 
-Một thiết kế thường tốt hơn:
+A typically better design:
 
 ```text
 GET /files/FILE-42/download
-    -> xác thực principal
+    -> authenticate principal
     -> DB lookup FILE-42
-    -> kiểm tra owner/tenant/action
-    -> storage key do server tạo
-    -> mở tài nguyên qua trusted storage API
-    -> stream file với Content-Disposition riêng
+    -> check owner/tenant/action
+    -> server-generated storage key
+    -> open resource via trusted storage API
+    -> stream file with separate Content-Disposition
 ```
 
-Code nghiệp vụ có thể làm:
+Business code can look like:
 
 ```python
 def download_file(user, file_id):
@@ -871,182 +871,182 @@ def download_file(user, file_id):
         resource=record,
     )
 
-    # record.storage_key do service tạo và kiểm soát.
+    # record.storage_key is service-generated and controlled.
     stream = storage.open_by_key(record.storage_key)
     return stream
 ```
 
-`NotFound`, `authorize` và `storage.open_by_key` là các abstractions minh họa. Điểm cốt lõi:
-- Client gửi **ID**, không gửi `/srv/app/secret`.
-- Metadata liên kết ID với owner và storage key đáng tin.
-- Storage backend không lấy raw input làm path.
-- Authorization chạy trước khi stream dữ liệu.
-- Có thể thay local disk bằng object storage mà không đổi giao thức client.
+`NotFound`, `authorize`, and `storage.open_by_key` are illustrative abstractions. Core points:
+- Clients send an **ID**, not `/srv/app/secret`.
+- Metadata links the ID to owner and a trusted storage key.
+- The storage backend never takes raw input as a path.
+- Authorization runs before streaming data.
+- Local disk can be swapped for object storage without changing client protocols.
 
-### 18.1. Resource ID vẫn phải được kiểm tra quyền
+### 18.1. Resource IDs must still undergo permission checks
 
-Ngay cả một `FILE-42` match regex hoàn hảo cũng có thể là tài liệu của người khác. **Path validation, canonicalization và ID syntax không thay thế BOLA/IDOR protection**.
+Even a `FILE-42` matching a regex perfectly can belong to someone else. **Path validation, canonicalization, and ID syntax do not replace BOLA/IDOR protection.**
 
-Một app dùng URL có mã tài liệu đoán được phải luôn đối chiếu owner/ACL tại server. Không tự coi folder `tenant-42` do request cung cấp là bằng chứng user thuộc tenant đó.
+An app with predictable document IDs in URLs must always verify owner/ACL on the server. Never treat a request-supplied `tenant-42` folder as proof the user belongs to that tenant.
 
-## 19. Upload file an toàn: không lưu theo original filename
+## 19. Safe file upload: never store by original filename
 
-Mẫu sai:
+Wrong pattern:
 
 ```python
-# KHÔNG NÊN.
+# DO NOT.
 destination = upload_root / uploaded_file.filename
 with destination.open("wb") as stream:
     stream.write(uploaded_file.read())
 ```
 
-Nguy cơ:
-- Filename có path separators hoặc `..`.
-- Absolute path hoặc Windows-specific path.
-- Filename trùng file khác, gây overwrite.
-- Symlink/rename trong upload folder.
-- File rất lớn hoặc nén quá mạnh.
-- Nội dung file không đúng loại công bố.
-- User có thể ghi file vào vị trí được phục vụ/thực thi ngoài ý định.
+Risks:
+- Filename contains path separators or `..`.
+- Absolute path or Windows-specific path.
+- Filename collides with another file, causing overwrite.
+- Symlink/rename inside the upload folder.
+- Oversized file or extreme compression ratio.
+- File content does not match declared type.
+- User can write files into locations that are unintentionally served or executed.
 
-### 19.1. Pipeline upload đề xuất
+### 19.1. Recommended upload pipeline
 
 ```mermaid
 flowchart TD
-    A["User upload: bytes + display filename"] --> B["Authentication + quyền upload"]
+    A["User upload: bytes + display filename"] --> B["Authentication + upload permission"]
     B --> C["Request/body size quota"]
     C --> D["Validate actual content/media type"]
     D --> E["Generate random storage key"]
-    E --> F["Create file qua directory handle / private storage API"]
-    F --> G["O_EXCL/no overwrite + permissions tối thiểu"]
-    G --> H["Write bounded bytes + fsync theo yêu cầu"]
+    E --> F["Create file via directory handle / private storage API"]
+    F --> G["O_EXCL/no overwrite + least-privilege permissions"]
+    G --> H["Write bounded bytes + fsync as required"]
     H --> I["Persist owner/tenant/ACL metadata"]
-    I --> J["Trả asset ID, không trả raw storage path"]
-    K["Filename chỉ là metadata hiển thị"] --> I
+    I --> J["Return asset ID, never return raw storage path"]
+    K["Filename as display metadata only"] --> I
 ```
 
-Tên file gốc có thể được lưu riêng sau khi áp dụng giới hạn, chuẩn hóa hợp đồng hiển thị và loại bỏ control characters. **Không dùng nó để tự tạo đường dẫn lưu trữ**.
+The original filename can be stored separately after applying limits, normalizing per display contract, and stripping control characters. **Never use it to construct storage paths.**
 
-### 19.2. Tạo mới thay vì ghi đè
+### 19.2. Create new rather than overwrite
 
-Với file upload, `O_CREAT | O_EXCL` (hoặc primitive “create only”) có thể giúp từ chối một tên đã tồn tại, thay vì vô tình overwrite file hoặc follow một entry ngoài ý định. Nhưng cần:
-- Directory handle/root an toàn.
-- Filename do server tạo.
-- Permissions phù hợp (ví dụ file riêng tư).
-- Hạn chế symlink/hardlink và untrusted directory mutation.
-- Đảm bảo không có bước rename/move sau đó vượt root.
+For uploaded files, `O_CREAT | O_EXCL` (or "create only" primitives) rejects an existing name rather than silently overwriting a file or following an unintended entry. Still required:
+- Safe directory handle/root.
+- Server-generated filename.
+- Appropriate permissions (e.g., private files).
+- Controls against symlinks/hardlinks and untrusted directory mutations.
+- Ensuring no subsequent rename/move escapes root.
 
-Không chỉ thêm `"x"` vào mode file rồi coi toàn bộ upload flow an toàn; mọi parent directory và authority của process vẫn quan trọng.
+Do not merely add `"x"` to file open mode and assume the entire upload flow is safe; parent directories and process privileges still matter.
 
-## 20. File write an toàn và atomic replacement
+## 20. Safe file writes and atomic replacement
 
-Ghi file khác đọc file. Một path check sai có thể khiến hệ thống:
-- Ghi đè tài liệu khác.
-- Sửa cấu hình/asset thuộc ứng dụng.
-- Ghi vào file ngoài thư mục dự kiến.
-- Thay file sau khi validation, hoặc tạo link thay vì file.
-- Làm hỏng dữ liệu đồng thời khi nhiều worker cập nhật.
+Writing files differs from reading files. A flawed path check can cause the system to:
+- Overwrite another document.
+- Modify application configs/assets.
+- Write outside the intended directory.
+- Swap the file after validation, or create a link instead of a file.
+- Corrupt data concurrently when multiple workers update.
 
-### 20.1. Mô hình ghi theo directory handle
+### 20.1. Directory-handle write pattern
 
-Trong môi trường POSIX, một thiết kế có thể:
-1. Mở root directory đáng tin và giữ file descriptor.
-2. Chọn tên file **server-generated** không chứa separator.
-3. Dùng `openat` tương đương với `O_CREAT | O_EXCL | O_NOFOLLOW` và permission mode chặt.
-4. Chỉ ghi bytes đã giới hạn và đúng nội dung được phép.
-5. `fsync` khi yêu cầu durability.
-6. Dùng `renameat`/`renameat2` hoặc primitive tương đương với source/destination directory handles nếu cần atomic publish.
-7. Đảm bảo name collision và overwrite policy rõ.
-8. Đóng descriptors đúng, dọn temporary artifacts khi lỗi.
+On POSIX, a design might:
+1. Open the trusted root directory and hold the file descriptor.
+2. Pick a **server-generated** filename with no separators.
+3. Use `openat`-equivalent with `O_CREAT | O_EXCL | O_NOFOLLOW` and a strict permission mode.
+4. Write only bounded, policy-compliant bytes.
+5. `fsync` when durability requires it.
+6. Use `renameat`/`renameat2` or equivalent with source/destination directory handles if atomic publishing is needed.
+7. Ensure clear name-collision and overwrite policies.
+8. Close descriptors properly and clean up temporary artifacts on error.
 
-**Atomic rename chỉ bảo đảm một nhóm tính chất nhất quán nhất định; nó không tự bảo đảm quyền, root containment hoặc bí mật dữ liệu** nếu tên và directory không được kiểm soát.
+**Atomic rename guarantees only specific consistency properties; it does not guarantee permissions, root containment, or confidentiality** if names and directories are uncontrolled.
 
-### 20.2. Tránh `check exists → open for write`
+### 20.2. Avoid `check exists → open for write`
 
 ```python
-# KHÔNG NÊN nếu folder có actor khác sửa entry.
+# DO NOT if another actor can modify entries in the folder.
 if not target.exists():
     with target.open("wb") as f:
         f.write(data)
 ```
 
-Giữa `exists` và `open`, file khác có thể xuất hiện. Với file creation, dùng **atomic create** (`O_EXCL` hoặc API tương đương) và xử lý lỗi “already exists” thay vì kiểm tra rồi hành động.
+Between `exists` and `open`, another file can appear. For file creation, use **atomic create** (`O_EXCL` or equivalent) and handle "already exists" errors rather than check-then-act.
 
-## 21. Archive extraction và Zip Slip
+## 21. Archive extraction and Zip Slip
 
-Một archive chứa nhiều entry names. Nếu mỗi entry được nối vào extraction root mà không kiểm tra, một entry có `../` hoặc absolute path có thể hướng ghi ra ngoài thư mục đích. Đây thường được gọi là **Zip Slip**.
+An archive contains multiple entry names. If each entry is joined onto the extraction root without validation, an entry with `../` or an absolute path can direct writes outside the destination directory. This is commonly called **Zip Slip**.
 
-Ví dụ logic sai:
+Wrong logic example:
 
 ```python
-# KHÔNG NÊN: pseudocode.
+# DO NOT: pseudocode.
 for member in archive:
     target = extract_root / member.name
     write_bytes(target, member.data)
 ```
 
-Đầu vào thực tế có thể đến từ ZIP, TAR hoặc những định dạng backup/attachment khác; **mỗi loại có semantics và special entries riêng**.
+Real inputs can come from ZIP, TAR, or other backup/attachment formats; **each format has its own semantics and special entries**.
 
-### 21.1. Những vấn đề cần kiểm tra
+### 21.1. Issues to check
 
-- Path entry là absolute hay relative?
-- Có `..` hoặc separator trái policy?
-- Windows-style `\` có được importer/OS diễn giải là separator không?
-- Có symlink, hardlink, directory link, device file hoặc special type không?
-- Một entry có thể tạo symlink, rồi entry sau dùng symlink đó để đi ra ngoài root không?
-- Có file trùng tên sau normalization/case folding?
-- Có zip/tar bomb từ compressed size nhỏ nhưng expanded size lớn không?
-- Có quá nhiều entries hoặc nesting quá sâu không?
-- Có metadata permission/owner/timestamp nào cần loại bỏ không?
-- File có đuôi/thực thể được thực thi bởi hệ thống sau extraction không?
+- Is the entry path absolute or relative?
+- Are there `..` or out-of-policy separators?
+- Can Windows-style `\` be interpreted as a separator by the importer/OS?
+- Are there symlinks, hardlinks, directory links, device files, or special types?
+- Can an earlier entry create a symlink that a later entry follows outside root?
+- Are there colliding filenames after normalization/case folding?
+- Is there a zip/tar bomb with tiny compressed size and huge expanded size?
+- Are there excessive entry counts or nesting depth?
+- Should permission/owner/timestamp metadata be stripped?
+- Do extracted files have extensions/types the system might execute later?
 
-### 21.2. Quy trình extraction được kiểm soát
+### 21.2. Controlled extraction workflow
 
-1. Parse archive bằng library phù hợp; không sử dụng raw member names làm filesystem paths.
-2. Giới hạn **số entries, tổng expanded bytes, bytes mỗi file, độ sâu và thời gian**.
-3. Định nghĩa contract entry paths, ví dụ POSIX-style relative segments và không có `..`.
-4. Từ chối absolute/drive-relative/UNC/devices và separators ngoài contract.
-5. Chỉ chấp nhận regular files và directories nếu nghiệp vụ không cần links.
-6. Tạo directories/files **relative to root directory handle** bằng primitive an toàn.
-7. Không để entry trong archive tạo symlink/hardlink được các entries sau lợi dụng.
-8. Đặt permissions và ownership do server quyết định.
-9. Không ghi đè các file/metadata ngoài policy.
-10. Chạy scan/validation file type sau extraction khi nghiệp vụ cần.
-11. Dùng thư mục extraction cô lập, không dùng root chứa cấu hình/secret.
-12. Chỉ publish dữ liệu qua một bước xác minh/authorization.
+1. Parse the archive with an appropriate library; never use raw member names directly as filesystem paths.
+2. Cap **entry count, total expanded bytes, bytes per file, depth, and time**.
+3. Define an entry path contract, e.g., POSIX-style relative segments without `..`.
+4. Reject absolute/drive-relative/UNC/device paths and out-of-contract separators.
+5. Accept only regular files and directories unless links are strictly required.
+6. Create directories/files **relative to the root directory handle** with safe primitives.
+7. Never let archive entries create symlinks/hardlinks exploitable by subsequent entries.
+8. Set server-defined permissions and ownership.
+9. Never overwrite out-of-policy files/metadata.
+10. Run post-extraction scans/file-type checks when required.
+11. Use an isolated extraction directory, never a root holding configs/secrets.
+12. Publish data only through an authorization/verification step.
 
-**Không suy rằng gọi `extractall` của một thư viện là đã áp đúng mọi policy của sản phẩm.** Có thư viện thực hiện một số normalization/traversal protections, nhưng khả năng hỗ trợ symlink/hardlink, limits, overwrites và behavior khác nhau theo phiên bản. Cần test chính implementation.
+**Never assume calling a library's `extractall` enforces every product policy.** Some libraries apply certain normalization/traversal checks, yet symlink/hardlink handling, limits, overwrites, and behavior vary by version. Test the actual implementation.
 
-## 22. Đường dẫn file trong HTML, URL, SQL và shell: nhiều sink liên tiếp
+## 22. File paths in HTML, URL, SQL, and shell: chained sinks
 
-Một filename có thể đi qua:
+A filename can pass through:
 1. HTTP request parameter.
 2. URL decoder.
 3. Filesystem path builder.
 4. Database metadata.
 5. Download response header `Content-Disposition`.
-6. HTML/JavaScript dùng làm link.
-7. Log collector hoặc email.
+6. HTML/JavaScript links.
+7. Log collectors or emails.
 
-Các ranh giới khác nhau:
+Distinct boundaries:
 
-| Sink | Lỗi có thể xảy ra | Phòng vệ |
+| Sink | Possible vulnerability | Defense |
 | --- | --- | --- |
-| Filesystem path | Traversal, symlink, TOCTOU | Root confinement + directory handles |
-| Database query | SQL injection | Parameterized query/ORM |
+| Filesystem path | Traversal, symlinks, TOCTOU | Root confinement + directory handles |
+| Database query | SQL injection | Parameterized queries/ORM |
 | HTML text/attribute | XSS/HTML injection | Context-specific output encoding |
 | URL path/query | URL structure injection | URL builder + component encoding |
-| HTTP download header | Header/CRLF injection | Content-Disposition builder |
-| Shell command | Option/command injection | Tránh shell; argument list/option policy |
-| Log record | Log forging | Structured logging, control chars handling |
+| HTTP download header | Header/CRLF injection | `Content-Disposition` builder |
+| Shell command | Option/command injection | Avoid shell; argument list/option policy |
+| Log record | Log forging | Structured logging, control-char handling |
 | Object storage key | Cross-tenant access | Key mapping + ACL + storage policy |
 | Archive extraction | Zip Slip, special entries | Safe entry parsing + handle-based extraction |
 
-**Một bước `Path.resolve` không làm dữ liệu an toàn cho các parser sau đó.** File đã được đọc an toàn nhưng nội dung được đưa vào `innerHTML` vẫn có thể gây HTML injection; metadata được dùng làm command argument có thể gây argument injection nếu thiếu `--`/option policy.
+**A single `Path.resolve` does not make data safe for downstream parsers.** Even a safely read file can cause HTML injection if its name/contents flow into `innerHTML`; metadata used as a command argument can cause argument injection without `--`/option policies.
 
-## 23. Kiểm tra quyền theo tài nguyên, không theo “path nằm dưới root”
+## 23. Authorize by resource, not by "path lies under root"
 
-Hai người dùng có thể lưu file dưới cùng một thư mục root:
+Two users can store files under the same root directory:
 
 ```text
 /srv/app/tenant-files/
@@ -1054,68 +1054,68 @@ Hai người dùng có thể lưu file dưới cùng một thư mục root:
     tenant-B/
 ```
 
-Nếu ứng dụng chỉ xác nhận candidate nằm dưới `/srv/app/tenant-files`, user A có thể yêu cầu file của B nếu được phép chỉ định `tenant-B`. **Containment theo root chung không chứng minh quyền tenant**.
+If the application only verifies the candidate is beneath `/srv/app/tenant-files`, User A can request B's file if allowed to specify `tenant-B`. **Shared-root containment does not prove tenant authorization.**
 
-Cần:
-- Subject được xác thực, role/tenant từ nguồn đáng tin.
-- Metadata record xác định file và owner/ACL.
-- Action như read/download/write/delete/share phải được kiểm tra riêng.
-- Server mapping file ID → storage key không do client tùy ý dựng.
-- Không tin tenant ID, directory hoặc URL do client cung cấp như proof of membership.
-- Với shared files, kiểm tra capability/signed URL và TTL/scope.
-- Không lộ filesystem path/secret trong errors/logs.
+Requirements:
+- Authenticated subject, with role/tenant from a trusted source.
+- Metadata record identifying the file and owner/ACL.
+- Specific action checks for read/download/write/delete/share.
+- Server mapping file ID → storage key never arbitrarily constructed by clients.
+- Never trust client-supplied tenant IDs, directories, or URLs as proof of membership.
+- For shared files, verify capabilities/signed URLs and TTL/scope.
+- Never leak filesystem paths/secrets in errors/logs.
 
-**Path canonicalization bảo vệ ranh giới namespace. Authorization bảo vệ ranh giới quyền.**
+**Path canonicalization protects namespace boundaries. Authorization protects permission boundaries.**
 
-## 24. Least privilege và isolation của filesystem
+## 24. Filesystem least privilege and isolation
 
-Một lỗi canonicalization nguy hiểm hơn nếu process chạy với quyền đọc/ghi nhiều thư mục. Vì vậy cần:
+A canonicalization bug becomes far more severe if the process can read/write many directories. Therefore:
 
-- Service account chỉ có quyền với những thư mục cần thiết.
-- Upload/extraction directories tách khỏi source code, executable paths, configs và secrets.
-- Thư mục tạm có ownership/permissions phù hợp, không chia sẻ tên dễ đoán giữa tenants.
-- Không để user tạo symlink/hardlink tùy ý trong root nhạy cảm.
-- Mount read-only khi có thể.
-- Container/mount namespace, chroot hoặc sandbox có chính sách đúng và được kiểm thử nếu phù hợp.
-- Resource limits cho bytes, file count, open descriptors và I/O.
-- Dọn stale temporary files và hạn thời gian lưu trữ.
+- Service accounts hold permissions only on required directories.
+- Upload/extraction directories are separated from source code, executables, configs, and secrets.
+- Temporary directories have proper ownership/permissions without predictable cross-tenant names.
+- Disallow arbitrary user symlink/hardlink creation inside sensitive roots.
+- Mount read-only whenever possible.
+- Use container/mount namespaces, chroot, or sandboxes with proper tested policies where appropriate.
+- Enforce resource limits on bytes, file count, open descriptors, and I/O.
+- Clean up stale temporary files and enforce retention limits.
 
-**Chroot/container không tự thay thế path validation hoặc authorization**: nếu process có quyền nội bộ quá rộng, nó vẫn có thể đọc file không dành cho người gọi trong vùng nhìn thấy.
+**Chroot/containers do not replace path validation or authorization**: if a process holds overly broad internal privileges, it can still read unauthorized files within its visible tree.
 
-### 24.1. Không chạy parser hoặc converter với quyền không cần thiết
+### 24.1. Do not run parsers or converters with unnecessary privileges
 
-File upload có thể được gửi cho image converter, PDF renderer, archive extractor hoặc document parser. Những thành phần này có thể dùng tài nguyên ngoài hoặc ghi temporary files. Hãy cô lập chúng với quyền file/network hạn chế và không truyền raw filenames như shell commands.
+Uploaded files may be handed to image converters, PDF renderers, archive extractors, or document parsers. These components may access external resources or write temporary files. Isolate them with restricted file/network rights and never pass raw filenames as shell commands.
 
-## 25. Những anti-pattern thường gặp
+## 25. Common anti-patterns
 
-| Anti-pattern | Vì sao sai? | Phòng vệ phù hợp |
+| Anti-pattern | Why is it wrong? | Appropriate defense |
 | --- | --- | --- |
-| Ghép `root + "/" + userPath` | User có thể đổi cấu trúc path | Resource ID hoặc strict relative path |
-| Chỉ chặn chuỗi `../` | Bỏ sót absolute, symlink, encoding, platform | Parser/path policy theo sink |
-| Dùng `String.startsWith(root)` | Nhầm prefix ký tự với directory boundary | Path-component-aware comparison |
-| Dùng `normalize` làm containment | Chỉ lexical, không xử lý symlink | Root-confined operations |
-| Dùng `realpath` rồi mở lại tên gốc | TOCTOU | Handle-based open |
-| Chỉ `O_NOFOLLOW` ở leaf | Parent vẫn có thể là symlink | Kiểm soát từng component hoặc openat2 |
-| Tin `Path.is_relative_to` tự resolve | Lexical check không follow symlink | Resolve đúng policy, hiểu race |
-| Cho user chọn absolute path | Mở toàn bộ filesystem namespace | Server-generated storage key |
-| Dùng original filename để lưu | Traversal/overwrite/collision | Opaque storage name |
-| `exists` rồi `open("wb")` | Check/use race | Atomic create và dirfd |
-| Tự extract mọi archive entries | Zip Slip, symlink, bomb | Safe extraction pipeline |
-| Đặt mọi tenant chung root và chỉ check root | Thiếu authz | Owner/tenant/action ACL |
-| Tin `encodeURIComponent` đủ cho file path | URL encoder khác FS resolver | Đúng parser, rooted access |
-| Coi regex filename là mọi bảo vệ | Không xử lý symlink/TOCTOU | Schema + handle policy |
-| Dùng path string làm ACL | Rename/alias/case issues | Metadata identity + handles |
-| Log raw path với secret | Lộ đường dẫn và data | Safe structured logs |
-| Bỏ qua lỗi canonicalization | Fail-open | Reject, audit cấu hình |
-| Coi Windows và POSIX giống nhau | Drive/UNC/reparse/ADS khác nhau | Platform-specific policy |
+| Concatenating `root + "/" + userPath` | User can alter path structure | Resource ID or strict relative path |
+| Blocking only `../` string | Misses absolutes, symlinks, encodings, platforms | Sink-specific parser/path policy |
+| Using `String.startsWith(root)` | Confuses character prefixes with directory boundaries | Path-component-aware comparison |
+| Using `normalize` for containment | Lexical only; does not handle symlinks | Root-confined operations |
+| Using `realpath` then reopening original name | TOCTOU | Handle-based open |
+| `O_NOFOLLOW` on leaf only | Parents can still be symlinks | Control every component or `openat2` |
+| Assuming `Path.is_relative_to` resolves | Lexical check does not follow symlinks | Resolve per policy, understand races |
+| Letting users choose absolute paths | Opens entire filesystem namespace | Server-generated storage keys |
+| Saving under original filename | Traversal/overwrite/collision | Opaque storage names |
+| `exists` then `open("wb")` | Check/use race | Atomic create and `dirfd` |
+| Extracting all archive entries blindly | Zip Slip, symlinks, bombs | Safe extraction pipeline |
+| Sharing one root across tenants, checking root only | Missing authz | Owner/tenant/action ACLs |
+| Trusting `encodeURIComponent` for file paths | URL encoder differs from FS resolver | Proper parser, rooted access |
+| Treating filename regex as complete defense | Does not cover symlinks/TOCTOU | Schema + handle policy |
+| Using path strings as ACLs | Rename/alias/case issues | Metadata identity + handles |
+| Logging raw paths with secrets | Leaks paths and data | Safe structured logs |
+| Ignoring canonicalization errors | Fail-open | Reject, audit configuration |
+| Treating Windows and POSIX identically | Drive/UNC/reparse/ADS differ | Platform-specific policy |
 
-## 26. Kiểm thử: path semantics phải được xác minh với filesystem thật
+## 26. Testing: path semantics must be verified against a real filesystem
 
-Unit tests cho path strings hữu ích nhưng chưa đủ. Cần integration tests trên **filesystem/platform của production** để kiểm tra symlink, rename và file operations.
+Unit tests on path strings are helpful but insufficient. Integration tests on the **production filesystem/platform** are needed to verify symlinks, renames, and file operations.
 
-### 26.1. Unit tests Python cho relative path schema
+### 26.1. Python unit tests for relative path schemas
 
-Với `parse_relative_segments` ở mục 11:
+For `parse_relative_segments` from Section 11:
 
 ```python
 import pytest
@@ -1148,9 +1148,9 @@ def test_reject_invalid_relative_segments(value):
         parse_relative_segments(value)
 ```
 
-Bộ test này kiểm tra **hợp đồng path theo ứng dụng**, không tự chứng minh một file tương ứng được phép đọc. Đây là bước đầu trước khi root-confined open và authorization.
+This suite tests the **application's path contract**; it does not by itself prove an underlying file is authorized to be read. It is the first step before root-confined open and authorization.
 
-### 26.2. Unit test prefix confusion
+### 26.2. Prefix confusion unit test
 
 ```python
 from pathlib import Path
@@ -1163,18 +1163,18 @@ def test_path_prefix_is_not_containment():
     assert not sibling.is_relative_to(root)
 ```
 
-Ví dụ này minh họa sự khác biệt giữa string prefix và path components; không tương tác filesystem thật.
+This illustrates the difference between string prefixes and path components; it does not touch a real filesystem.
 
-### 26.3. Integration test symlink ra ngoài root
+### 26.3. Integration test for symlink pointing outside root
 
-Trên POSIX, trong thư mục test có quyền:
+On POSIX, inside an authorized test directory:
 
-1. Tạo temporary root riêng.
-2. Tạo file canary bên ngoài root chứa nội dung giả.
-3. Tạo symlink trong root trỏ tới canary.
-4. Gọi file reader dùng root-confined open.
-5. Xác nhận **từ chối symlink** và không đọc canary.
-6. Dọn file/symlink tự tạo sau test.
+1. Create an isolated temporary root.
+2. Create a canary file outside root containing dummy content.
+3. Create a symlink inside root pointing to the canary.
+4. Invoke the file reader using root-confined open.
+5. Confirm **the symlink is rejected** and the canary is not read.
+6. Clean up created files/symlinks afterward.
 
 ```python
 import os
@@ -1193,9 +1193,9 @@ def test_reject_symlink_to_outside(tmp_path):
         read_regular_file_beneath(str(root), "link.txt")
 ```
 
-Test yêu cầu POSIX hỗ trợ flags và quyền tạo symlink; **không chạy nguyên trạng trên Windows**. Nếu code sản phẩm bọc lỗi thành một loại exception nghiệp vụ, test nên assert loại lỗi tương ứng.
+This test requires POSIX flags and symlink-creation privileges; **it does not run as-is on Windows**. If production code wraps errors into a domain exception, assert that specific exception type.
 
-### 26.4. Integration test parent symlink
+### 26.4. Integration test for parent symlinks
 
 ```python
 import pytest
@@ -1214,9 +1214,9 @@ def test_reject_symlink_parent(tmp_path):
         read_regular_file_beneath(str(root), "alias/secret.txt")
 ```
 
-Ví dụ này kiểm tra **symlink ở parent component**, nơi việc chỉ bật `O_NOFOLLOW` cho leaf chưa đủ.
+This tests a **symlink in a parent component**, where setting `O_NOFOLLOW` on the leaf alone is insufficient.
 
-### 26.5. Positive test file thường
+### 26.5. Positive test for regular files
 
 ```python
 def test_read_regular_file(tmp_path):
@@ -1230,71 +1230,71 @@ def test_read_regular_file(tmp_path):
     ) == b"hello"
 ```
 
-**Positive tests rất cần thiết**: nếu mọi input đều bị từ chối do permission/configuration sai, negative tests “pass” không chứng minh cơ chế an toàn hoạt động đúng.
+**Positive tests are essential**: if misconfigured permissions cause every input to fail, passing negative tests does not prove the security mechanism works properly.
 
 ### 26.6. Race tests
 
-Một integration harness có thể thay/rename một directory entry trong lúc service mở file. Mục tiêu là xác minh:
-- Không có lần đọc nào lộ nội dung ngoài root.
-- Nếu entry đổi trong lúc mở, thao tác bị từ chối hoặc mở object hợp lệ đã được giữ descriptor.
-- Không treo, crash hoặc rò file descriptors.
-- Không phụ thuộc vào việc “rất khó canh đúng timing” làm bằng chứng an toàn.
+An integration harness can swap/rename a directory entry while the service opens a file. Verify:
+- No read exposes out-of-root contents.
+- If an entry changes during open, the operation is rejected or accesses the valid descriptor-held object.
+- No hangs, crashes, or leaked file descriptors.
+- Never rely on "hard-to-hit timing" as proof of safety.
 
-Race tests có thể không tái hiện được mọi interleaving. **Dùng primitive có đảm bảo từ OS và static review**, không dựa duy nhất vào một stress test không thấy lỗi.
+Race tests may not reproduce every interleaving. **Use OS-guaranteed primitives and static review**, rather than relying solely on a stress test showing no errors.
 
-## 27. Ma trận kiểm thử tổng hợp
+## 27. Comprehensive test matrix
 
-| Input/tình huống | Ranh giới | Kỳ vọng |
+| Input/scenario | Boundary | Expectation |
 | --- | --- | --- |
-| `report.pdf` | Relative segment | Chấp nhận nếu resource có quyền |
-| `2026/q4.pdf` | Nested path | Được phép khi policy hỗ trợ |
-| `../private.txt` | Traversal | Từ chối |
-| `a/../../b` | Traversal | Từ chối |
-| Absolute POSIX path | Path schema | Từ chối |
-| Windows drive-absolute `C:\...` | Cross-platform path policy | Từ chối nếu không cho Windows paths |
-| Windows drive-relative `C:foo` | Path policy | Từ chối nếu không cho |
-| UNC `\\server\share` | Path policy | Từ chối nếu không cho |
-| Mixed slash và backslash | Separator policy | Không đổi nghĩa ngoài hợp đồng |
-| URL `%2e%2e%2f` | URL decode → path | Từ chối sau decode |
-| Double-encoded path | Multi-stage decode | Không bị decode lại ngoài contract |
-| Path có `.`/`..` components | Lexical policy | Từ chối theo schema |
-| Path sibling có prefix tương tự root | Containment | Từ chối |
-| Leaf symlink ra ngoài | FS resolution | Từ chối theo symlink policy |
-| Parent symlink ra ngoài | FS resolution | Từ chối |
-| Symlink nội bộ | FS policy | Từ chối nếu policy cấm symlinks |
-| Hard link tới file khác | Filesystem identity | Không coi tên path là owner |
-| Bind mount bên dưới root | Mount policy | Kiểm soát nếu không cho crossing |
-| File đổi tên khi request đang xử lý | TOCTOU | Operate trên handle hoặc từ chối |
-| Target chưa tồn tại | File creation | Atomic create trong root |
-| Upload filename chứa separator | Storage naming | Không dùng làm storage key |
-| Upload trùng tên | Overwrite | Không ghi đè ngoài policy |
-| File không phải regular | Type validation | Từ chối |
-| File lớn bất thường | Resource limit | Từ chối/stream theo budget |
-| ZIP entry có `../` | Archive extraction | Từ chối |
-| Archive tạo symlink trước file | Extraction ordering | Không cho escape |
-| TAR hardlink hoặc special entry | Archive policy | Từ chối nếu không cần |
-| Archive decompression bomb | Quota | Từ chối |
-| User A tải file user B | Authorization | Từ chối |
-| ID hợp lệ, file thiếu ACL | Authorization | Từ chối |
-| Filename có CRLF | Download header | Serializer không cho header injection |
-| File contents đưa vào HTML | Output sink | HTML encoding riêng |
-| Path ghi vào log | Logging | Không lộ secret/PII/raw controls |
-| Windows reserved name/ADS | Win32/NTFS | Từ chối theo contract |
-| Case/Unicode collision | File identity | Không overwrite ngoài policy |
-| Process thiếu quyền OS | Defense in depth | OS từ chối thao tác ngoài phạm vi |
-| Nâng OS/FS/runtime | Regression | Chạy lại tests platform |
+| `report.pdf` | Relative segment | Accepted if authorized for resource |
+| `2026/q4.pdf` | Nested path | Permitted when supported by policy |
+| `../private.txt` | Traversal | Rejected |
+| `a/../../b` | Traversal | Rejected |
+| Absolute POSIX path | Path schema | Rejected |
+| Windows drive-absolute `C:\...` | Cross-platform path policy | Rejected if Windows paths disallowed |
+| Windows drive-relative `C:foo` | Path policy | Rejected if disallowed |
+| UNC `\\server\share` | Path policy | Rejected if disallowed |
+| Mixed slashes and backslashes | Separator policy | Does not alter meaning out of contract |
+| URL `%2e%2e%2f` | URL decode → path | Rejected after decoding |
+| Double-encoded path | Multi-stage decode | Not decoded again out of contract |
+| Path with `.`/`..` components | Lexical policy | Rejected by schema |
+| Sibling path sharing prefix with root | Containment | Rejected |
+| Leaf symlink pointing outside | FS resolution | Rejected per symlink policy |
+| Parent symlink pointing outside | FS resolution | Rejected |
+| Internal symlink | FS policy | Rejected if policy forbids symlinks |
+| Hard link to another file | Filesystem identity | Path name not treated as ownership |
+| Bind mount beneath root | Mount policy | Controlled if mount crossing disallowed |
+| File renamed while request runs | TOCTOU | Operate on handle or reject |
+| Target does not exist yet | File creation | Atomic create inside root |
+| Upload filename with separators | Storage naming | Never used as storage key |
+| Duplicate upload name | Overwrite | No out-of-policy overwrite |
+| Non-regular file | Type validation | Rejected |
+| Unusually large file | Resource limit | Rejected/streamed within budget |
+| ZIP entry with `../` | Archive extraction | Rejected |
+| Archive creates symlink before file | Extraction ordering | Cannot escape |
+| TAR hardlink or special entry | Archive policy | Rejected if unnecessary |
+| Archive decompression bomb | Quota | Rejected |
+| User A downloads User B's file | Authorization | Rejected |
+| Valid ID, file lacks ACL | Authorization | Rejected |
+| Filename with CRLF | Download header | Serializer prevents header injection |
+| File contents placed in HTML | Output sink | Separate HTML encoding |
+| Path written to logs | Logging | Leaks no secrets/PII/raw controls |
+| Windows reserved name/ADS | Win32/NTFS | Rejected per contract |
+| Case/Unicode collision | File identity | No out-of-policy overwrite |
+| Process lacks OS permission | Defense in depth | OS denies out-of-scope operations |
+| OS/FS/runtime upgrade | Regression | Re-run platform tests |
 
-**Không nên chỉ test chuỗi `../`.** Những trường hợp quan trọng nhất trong thực tế thường liên quan **file system indirection, race, khác biệt OS và quyền truy cập**.
+**Do not test only `../` strings.** The most consequential real-world cases often involve **filesystem indirection, races, OS differences, and access permissions**.
 
-## 28. Tình huống vận dụng: dịch vụ lưu và tải tài liệu nhiều tenant
+## 28. Applied scenario: multi-tenant document storage and download service
 
-Một nền tảng quản lý tài liệu có các chức năng:
-- Nhân viên tải file lên một workspace.
-- Người quản lý tải lại PDF và bảng tính.
-- Hệ thống sinh thumbnail và báo cáo.
-- Tài liệu được chia sẻ có thời hạn.
+A document management platform provides:
+- Employees uploading files to a workspace.
+- Managers downloading PDFs and spreadsheets.
+- Background generation of thumbnails and reports.
+- Time-limited document sharing.
 
-### 28.1. Thiết kế ban đầu có rủi ro
+### 28.1. Risky initial design
 
 ```python
 from pathlib import Path
@@ -1310,26 +1310,26 @@ def download_file(tenant_id, name):
     return (BASE / tenant_id / name).read_bytes()
 ```
 
-Các vấn đề:
-1. `tenant_id` có thể bị client tự chọn.
-2. `uploaded.filename` chứa path syntax và có thể overwrite.
-3. `mkdir`/`write_bytes`/`read_bytes` không có root-confined policy.
-4. Symlink/rename có thể dẫn tới object ngoài dự kiến.
-5. Không có content type, byte/pixel/page limits.
-6. Không có subject/action/resource authorization.
-7. Không có audit/retention/signed link policy.
-8. Mọi file dùng chung một process credential có thể truy cập quá rộng.
-9. Một converter hoặc ZIP extractor có thể tạo path khác trong cùng folder.
-10. Download name có thể bị dùng làm HTTP header thô.
+Issues:
+1. `tenant_id` might be client-selectable.
+2. `uploaded.filename` can contain path syntax and overwrite files.
+3. `mkdir`/`write_bytes`/`read_bytes` lack root-confined policies.
+4. Symlinks/renames can point to unintended objects.
+5. No content type or byte/pixel/page limits.
+6. No subject/action/resource authorization.
+7. No audit/retention/signed-link policies.
+8. All files share one process credential with overly broad access.
+9. A converter or ZIP extractor can create other paths in the same folder.
+10. Download name might be used raw in HTTP headers.
 
-### 28.2. Thiết kế đề xuất
+### 28.2. Recommended design
 
 **Upload flow:**
 
 ```text
 POST /workspaces/{workspaceId}/files
     -> Authenticate
-    -> Authorize upload vào workspaceId
+    -> Authorize upload into workspaceId
     -> Limit bytes + validate file type
     -> Generate opaque storage key (server-owned)
     -> Root-confined create-only write
@@ -1362,115 +1362,115 @@ file_id
     -> no raw path/filename from user in command shell
 ```
 
-### 28.3. Vì sao không dùng “đã canonicalize tên” làm bằng chứng an toàn?
+### 28.3. Why not use "name was canonicalized" as proof of safety?
 
-Tên hiển thị `report.pdf` có thể hoàn toàn hợp lệ nhưng vẫn là file của tenant khác. Một file nằm dưới root đúng có thể là symlink được thay trước khi open. Một object được tạo trong root đúng có thể là file executable mà một service khác vô tình nạp. Phải kết hợp **resource authorization, root-confined operations, content validation và deployment isolation**.
+The display name `report.pdf` can be completely valid yet still belong to another tenant. A file inside the right root can be a symlink swapped before open. An object created inside the right root can be an executable unintentionally loaded by another service. You must combine **resource authorization, root-confined operations, content validation, and deployment isolation**.
 
-### 28.4. Bộ test tối thiểu cho tình huống
+### 28.4. Minimum test suite for the scenario
 
-- Upload/download bình thường thành công với đúng file ID.
-- Path traversal ở filename, upload path hoặc archive entry bị từ chối.
-- Absolute path, Windows path, UNC và mixed separators không vượt contract.
-- Symlink leaf và parent không đưa tới canary bên ngoài root.
-- File cùng tên ở hai tenants không bị ghi đè.
-- User A không tải được file của B bằng cách đoán ID.
-- File quá lớn/special file không được đưa qua normal download flow.
-- Concurrent rename/symlink tests không lộ file ngoài root.
-- File được tải có đúng Content-Disposition; tên file không tạo CRLF headers.
-- Converter/thumbnail jobs không được cấp quyền sửa code/config/secrets.
-- Các thao tác log không tiết lộ raw filesystem path hoặc nội dung riêng.
-- Khi thay OS/FS/storage provider, integration tests được chạy lại.
+- Normal upload/download succeeds with valid file IDs.
+- Path traversal in filenames, upload paths, or archive entries is rejected.
+- Absolute paths, Windows paths, UNC, and mixed separators cannot break the contract.
+- Leaf and parent symlinks cannot expose a canary outside root.
+- Files with identical names across two tenants do not overwrite each other.
+- User A cannot download User B's file by guessing IDs.
+- Oversized/special files cannot pass through the normal download flow.
+- Concurrent rename/symlink tests do not leak files outside root.
+- Downloaded files carry proper `Content-Disposition`; filenames never inject CRLF headers.
+- Converter/thumbnail jobs have no permission to alter code/configs/secrets.
+- Logging operations reveal no raw filesystem paths or private contents.
+- Integration tests are re-run whenever OS/FS/storage provider changes.
 
-## 29. Những hiểu lầm thường gặp
+## 29. Common misconceptions
 
-**“Dùng `normalize` là đã chặn traversal.”** Không đúng: normalize lexical không nhất thiết xử lý symlink, filesystem permissions hoặc TOCTOU.
+**"Calling `normalize` blocks traversal."** False: lexical normalization does not necessarily address symlinks, filesystem permissions, or TOCTOU.
 
-**“Chỉ cần cấm `../`.”** Không đủ khi input có absolute paths, encoding nhiều tầng, Windows separators, symlinks hoặc archive entries.
+**"Just block `../`."** Insufficient when inputs carry absolute paths, multi-layer encodings, Windows separators, symlinks, or archive entries.
 
-**“Dùng string `startsWith(root)` là kiểm tra trong thư mục.”** Không đúng, sibling path có prefix tương tự vẫn match.
+**"String `startsWith(root)` checks directory containment."** False; sibling paths sharing a similar prefix still match.
 
-**“Dùng `resolve()` rồi `open()` là không thể race.”** Không đúng nếu directory entries có thể bị attacker sửa giữa check và use.
+**"Using `resolve()` then `open()` cannot race."** False if directory entries can be altered by an attacker between check and use.
 
-**“`O_NOFOLLOW` ở file cuối sẽ chặn mọi symlink.”** Không đúng nếu parent path vẫn được follow ngoài chính sách.
+**"`O_NOFOLLOW` on the final file blocks all symlinks."** False if parent paths are still followed outside policy.
 
-**“File dưới root thì mọi user đều được phép tải.”** Không đúng: quyền theo owner/tenant/action phải được kiểm tra độc lập.
+**"Any user may download files inside root."** False: owner/tenant/action permissions must be checked independently.
 
-**“Tên upload hợp lệ nên là storage key tốt.”** Không hẳn: còn collision, overwrite, Unicode/case và dữ liệu user-controlled.
+**"A valid upload filename makes a good storage key."** Not necessarily: collisions, overwrites, Unicode/case rules, and user-controlled data still pose issues.
 
-**“URL đã percent-encode nên là filesystem path an toàn.”** Không đúng: URL encoding và filesystem resolution là hai ngữ pháp khác nhau.
+**"A percent-encoded URL is a safe filesystem path."** False: URL encoding and filesystem resolution are two distinct grammars.
 
-**“ZIP library đã giải nén được thì không có Zip Slip.”** Không đúng: cần xét entry names, symlink/hardlink, overwrite và quota cụ thể.
+**"If the ZIP library extracted it, there is no Zip Slip."** False: entry names, symlinks/hardlinks, overwrites, and specific quotas must be evaluated.
 
-**“Filesystem sandbox đủ để không cần kiểm tra quyền dữ liệu.”** Không đúng: tenant isolation và authorization vẫn là ranh giới nghiệp vụ.
+**"A filesystem sandbox is enough without data permission checks."** False: tenant isolation and authorization remain business boundaries.
 
-**“Một file ID đúng regex chứng minh file thuộc user.”** Không đúng: cú pháp ID không là authorization.
+**"A file ID matching a regex proves the file belongs to the user."** False: ID syntax is not authorization.
 
-## 30. Checklist code review: Path canonicalization
+## 30. Code review checklist: Path canonicalization
 
-Khi review một API hoặc job xử lý file/path:
+When reviewing an API or job handling files/paths:
 
-1. **Source:** HTTP query, JSON, upload filename, DB, queue, archive member hay config?
-2. **Hợp đồng:** user nhập file ID, một filename segment hay relative path nhiều cấp?
-3. **Root:** do server quản lý, được mở/khóa quyền bởi OS, hay user có thể thay?
-4. **Decode:** query/URL/JSON encoding đã được xử lý theo hợp đồng, không double-decode?
-5. **Path grammar:** POSIX hay Windows; absolute, drive-relative, UNC và mixed separators xử lý ra sao?
-6. **Schema:** có từ chối empty segment, `.`, `..` và ký tự ngoài nhu cầu?
-7. **Normalize:** có nhầm lexical normalization với realpath?
-8. **Containment:** có dùng path components, không dùng string prefix?
-9. **Symlink policy:** cho/cấm symlink ở leaf và parent? Có junction/reparse points trên Windows?
-10. **TOCTOU:** validation và open có dựa trên cùng directory/file handles không?
-11. **Root confinement:** có openat2, directory fd walk hoặc API root-confined được kiểm chứng không?
-12. **Hard links/mounts:** policy có cần không vượt filesystem hoặc không dùng hardlinks không?
-13. **File creation:** có server-generated name, exclusive create, permission mode và overwrite policy?
-14. **File delete/move:** có handle-based operation và authz theo action không?
-15. **Upload:** original filename có chỉ là metadata, không làm storage key không?
-16. **Archive:** entry names, symlink/hardlink/special file, expanded bytes và concurrency được kiểm tra?
-17. **Authorization:** principal/tenant/owner/action/resource được đối chiếu với metadata đáng tin?
-18. **File type:** regular file hay device/FIFO/socket? Có checks phù hợp không?
-19. **Quotas:** bytes, file count, read/write time, descriptor count và job queue?
-20. **Content validation:** file parser/converter có chính sách media type và isolation?
-21. **Output:** HTTP download header, URL, HTML, SQL, shell và logs có encoding/builder đúng sink?
-22. **Permissions:** service account có chỉ quyền tối thiểu và upload folder tách secrets/code?
-23. **Errors:** path resolution failures có bị bỏ qua để fallback sang unsafe open không?
-24. **Tests:** unit schema, symlink parent/leaf, race harness và integration trên OS/FS thật?
-25. **Deployment:** thay runtime/Windows/Linux/mount/storage có kiểm thử lại không?
+1. **Source:** HTTP query, JSON, upload filename, DB, queue, archive member, or config?
+2. **Contract:** does the user supply a file ID, a single filename segment, or a multi-level relative path?
+3. **Root:** server-managed and OS-locked, or mutable by users?
+4. **Decoding:** query/URL/JSON decoding handled per contract with no double-decoding?
+5. **Path grammar:** POSIX or Windows; how are absolute, drive-relative, UNC, and mixed separators handled?
+6. **Schema:** are empty segments, `.`, `..`, and unneeded characters rejected?
+7. **Normalize:** is lexical normalization confused with `realpath`?
+8. **Containment:** using path components rather than string prefixes?
+9. **Symlink policy:** allowed or forbidden on leaf and parents? What about Windows junctions/reparse points?
+10. **TOCTOU:** do validation and open operate on the same directory/file handles?
+11. **Root confinement:** using `openat2`, directory fd walks, or verified root-confined APIs?
+12. **Hard links/mounts:** does policy forbid crossing filesystems or using hardlinks?
+13. **File creation:** server-generated name, exclusive create, permission mode, and overwrite policy?
+14. **File delete/move:** handle-based operations and action-specific authz?
+15. **Upload:** is original filename metadata-only rather than a storage key?
+16. **Archive:** are entry names, symlinks/hardlinks/special files, expanded bytes, and concurrency checked?
+17. **Authorization:** principal/tenant/owner/action/resource verified against trusted metadata?
+18. **File type:** regular file vs. device/FIFO/socket? Appropriate checks in place?
+19. **Quotas:** bytes, file count, read/write timeouts, descriptor count, and job queues?
+20. **Content validation:** do file parsers/converters enforce media-type policies and isolation?
+21. **Output:** do HTTP download headers, URLs, HTML, SQL, shell, and logs use sink-appropriate encoding/builders?
+22. **Permissions:** least-privilege service account and upload folders separated from secrets/code?
+23. **Errors:** are path resolution failures kept from falling back to unsafe opens?
+24. **Tests:** unit schemas, parent/leaf symlinks, race harnesses, and integration on real OS/FS?
+25. **Deployment:** re-tested when runtime/Windows/Linux/mount/storage changes?
 
-**Một câu trả lời code review tốt không chỉ là “đã gọi `realpath`”.** Cần biết **object nào được mở, root nào được bảo vệ, ai có thể đổi directory entries, và user nào được phép thao tác với object đó**.
+**A good code review answer is not just "it calls `realpath`."** You must know **which object is opened, which root is protected, who can modify directory entries, and which user is permitted to act on that object**.
 
-## 31. Câu hỏi tự đánh giá
+## 31. Self-assessment questions
 
-1. Lexical normalization khác canonical path resolution ở điểm nào?
-2. Vì sao `/srv/app/reports-private` có thể vượt kiểm tra string `startsWith("/srv/app/reports")`?
-3. `os.path.commonpath` khác `commonprefix` thế nào?
-4. Tại sao `Path.is_relative_to` riêng lẻ không giải quyết symlink?
-5. Vì sao `realpath` rồi `open` có thể bị TOCTOU nếu attacker sửa directory?
-6. Cấm `..` có bảo vệ khỏi symlink ở leaf hoặc parent không?
-7. `O_NOFOLLOW` chỉ đặt ở leaf có đủ chống symlink parent không?
-8. Tại sao directory file descriptor giúp giảm lookup race?
-9. `RESOLVE_BENEATH`, `RESOLVE_NO_SYMLINKS` và `RESOLVE_NO_XDEV` giải quyết những chính sách khác nhau nào?
-10. Vì sao hardlink và bind mount làm policy “path nằm dưới root” chưa nói hết về dữ liệu?
-11. `Path.resolve(strict=False)` có đủ bảo vệ file chưa tồn tại không?
-12. Dạng `C:foo` trên Windows khác `C:\foo` ra sao?
-13. UNC, reparse points và NTFS ADS liên quan gì tới path policy?
-14. Vì sao URL percent-decoding phải được phân biệt với filesystem canonicalization?
-15. Tại sao không nên decode percent sequences vô hạn?
-16. Original upload filename nên được dùng làm storage path hay metadata?
-17. Vì sao atomic create có giá trị hơn `exists` rồi `open("wb")`?
-18. Zip Slip có thể xuất hiện ở bước nào khi giải nén archive?
-19. Vì sao entry symlink trong archive có thể ảnh hưởng entry được extract sau nó?
-20. Một file nằm trong root đúng có mặc nhiên thuộc quyền user A không?
-21. Với ứng dụng nhiều tenant, vì sao resource ID → metadata/ACL → storage key tốt hơn nhận raw path?
-22. Một filename được filesystem chấp nhận có thể vẫn nguy hiểm khi đi vào Content-Disposition như thế nào?
-23. Tại sao file upload cần byte/expanded size quotas và isolated parser?
-24. Tại sao chỉ pass unit tests `../` không chứng minh chống TOCTOU?
-25. Khi đổi filesystem/provider, những behavior nào cần regression tests?
+1. How does lexical normalization differ from canonical path resolution?
+2. Why can `/srv/app/reports-private` bypass a string check `startsWith("/srv/app/reports")`?
+3. How does `os.path.commonpath` differ from `commonprefix`?
+4. Why does `Path.is_relative_to` alone fail to resolve symlinks?
+5. Why can `realpath` followed by `open` suffer from TOCTOU if an attacker modifies directories?
+6. Does banning `..` protect against leaf or parent symlinks?
+7. Is setting `O_NOFOLLOW` on the leaf alone sufficient against parent symlinks?
+8. Why do directory file descriptors reduce lookup races?
+9. Which distinct policies do `RESOLVE_BENEATH`, `RESOLVE_NO_SYMLINKS`, and `RESOLVE_NO_XDEV` enforce?
+10. Why do hardlinks and bind mounts mean "path under root" does not tell the whole story about data?
+11. Is `Path.resolve(strict=False)` sufficient protection for files that do not exist yet?
+12. How does `C:foo` on Windows differ from `C:\foo`?
+13. How do UNC, reparse points, and NTFS ADS relate to path policies?
+14. Why must URL percent-decoding be kept distinct from filesystem canonicalization?
+15. Why should percent sequences not be decoded infinitely?
+16. Should original upload filenames be used as storage paths or metadata?
+17. Why is atomic create more valuable than `exists` followed by `open("wb")`?
+18. At which step during archive extraction can Zip Slip occur?
+19. Why can a symlink entry in an archive affect entries extracted after it?
+20. Does a file inside the right root automatically belong to User A?
+21. In multi-tenant applications, why is resource ID → metadata/ACL → storage key better than accepting raw paths?
+22. How can a filesystem-accepted filename still become dangerous when entering `Content-Disposition`?
+23. Why do file uploads need byte/expanded-size quotas and isolated parsers?
+24. Why does passing `../` unit tests not prove immunity to TOCTOU?
+25. When changing filesystem/provider, which behaviors require regression tests?
 
-## 32. Tổng kết
+## 32. Summary
 
-**Path canonicalization** giúp ứng dụng hiểu **một path có nghĩa gì sau khi được phân giải**, nhưng không tự biến dữ liệu người dùng thành quyền truy cập filesystem. Phải phân biệt **lexical normalization**, **filesystem resolution**, **containment** và **authorization**.
+**Path canonicalization** helps an application determine **what a path means after resolution**, yet does not turn user data into filesystem access rights. You must distinguish **lexical normalization**, **filesystem resolution**, **containment**, and **authorization**.
 
-Để ngăn path traversal, ưu tiên **resource ID và storage key do server kiểm soát** thay vì cho client chọn path. Nếu buộc phải hỗ trợ relative paths, thiết kế schema nghiêm, giải mã đúng ranh giới, kiểm tra path components thay vì string prefix, và áp policy symlink/reparse points theo OS. Khi có actor có thể sửa directory entries đồng thời, **canonicalize rồi mở bằng tên có nguy cơ TOCTOU**; cần dùng **directory-handle/root-confined operations** và giữ file handle đã mở. Cùng với đó là **least privilege, upload/download authorization, archive limits, content validation và logging an toàn**.
+To prevent path traversal, prefer **server-controlled resource IDs and storage keys** rather than letting clients pick paths. If relative paths must be supported, enforce strict schemas, decode at the right boundary, check path components instead of string prefixes, and apply OS-specific symlink/reparse-point policies. When actors can modify directory entries concurrently, **canonicalize-then-open-by-name risks TOCTOU**; use **directory-handle/root-confined operations** and keep opened file handles. Pair this with **least privilege, upload/download authorization, archive limits, content validation, and safe logging**.
 
-Không thể copy một thuật toán `normalize` cho mọi POSIX, Windows, URL và archive format. Kiểm thử phải diễn ra trên **filesystem và API thực tế**, gồm các trường hợp symlink parent/leaf, race, absolute paths, encoded paths, cross-tenant access và upload/extraction.
+One `normalize` algorithm cannot be copied across POSIX, Windows, URLs, and archive formats. Testing must run against the **actual filesystem and APIs**, covering parent/leaf symlinks, races, absolute paths, encoded paths, cross-tenant access, and upload/extraction.
 
-Câu hỏi cốt lõi khi review: **“Đường dẫn mà ta đã kiểm tra có thực sự dẫn đến *cùng đối tượng* khi thao tác hay không, đối tượng ấy có còn nằm trong *phạm vi root* mà OS cưỡng chế, và người gọi có *quyền* với nó hay không?”**
+Core review question: **"Does the path we checked actually lead to the *same object* when acted upon, does that object remain inside an OS-enforced *root scope*, and is the caller *authorized* for it?"**

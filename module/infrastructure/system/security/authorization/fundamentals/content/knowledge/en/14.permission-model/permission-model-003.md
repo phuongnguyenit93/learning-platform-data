@@ -1,32 +1,32 @@
-# Permission theo scope — Giới hạn quyền theo phạm vi tài nguyên
+# Scope-Based Permissions — Limiting Access by Resource Boundary
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong mô-đun **SECURITY_AUTHORIZATION_FUNDAMENTALS**, một quyết định cấp quyền phải gắn với **principal**, **action**, **resource** và **context**. Chương **Permission model** giải thích cách biểu diễn quyền sao cho hệ thống không chỉ biết *được làm gì*, mà còn biết *được làm trên phần nào của hệ thống*. Bài **Permission theo scope** tập trung vào yếu tố **phạm vi hiệu lực của permission** (*permission scope*).
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, an authorization decision must bind to **principal**, **action**, **resource**, and **context**. The **Permission model** chapter explains how to represent permissions so the system knows not only *what can be done*, but also *on which part of the system it can be done*. The **Scope-Based Permissions** lesson focuses on the **effective boundary of a permission** (*permission scope*).
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt tên permission, grant, role binding và **scope**; giải thích vì sao permission không có phạm vi dễ tạo quyền vượt nhu cầu.
-2. Thiết kế phạm vi quyền cho **tenant, workspace, project, folder và một đối tượng cụ thể**, nhận biết quan hệ cha–con và giới hạn của kế thừa.
-3. Kết hợp scope với **RBAC**, **ABAC**, ACL cấp đối tượng, chủ sở hữu và context mà không làm nhầm lẫn quyền ở tenant khác.
-4. Xây dựng kiểm tra quyền tại server cho từng resource và truy vấn danh sách, bảo vệ trước BOLA/IDOR, sửa ID trên URL, thay đổi cây tài nguyên và TOCTOU.
-5. Kiểm thử, audit, thu hồi và rà soát permission theo scope trong cả request đồng bộ lẫn service principal hoặc job bất đồng bộ.
+1. Distinguish permission names, grants, role bindings, and **scope**; explain why unscoped permissions easily create excessive privileges.
+2. Design permission scopes for **tenant, workspace, project, folder, and specific object instances**, recognizing parent–child relationships and the limits of inheritance.
+3. Combine scope with **RBAC**, **ABAC**, object-level ACLs, ownership, and context without conflating permissions across different tenants.
+4. Build server-side authorization checks for individual resources and list queries, protecting against BOLA/IDOR, URL ID tampering, resource tree moves, and TOCTOU.
+5. Test, audit, revoke, and review scope-based permissions in both synchronous requests and service principals or asynchronous jobs.
 
-## 1. Scope trả lời câu hỏi nào?
+## 1. What Question Does Scope Answer?
 
-**Permission** mô tả một hành động có thể được thực hiện, ví dụ **document.read** hoặc **document.delete**. **Scope** mô tả ranh giới tài nguyên mà một grant hoặc role binding có hiệu lực.
+A **Permission** describes an action that can be performed, such as **document.read** or **document.delete**. **Scope** describes the resource boundary within which a grant or role binding is effective.
 
-Ví dụ: Minh được gán role **editor** trong **project-7** của tenant **north**. Dù role editor có permission **document.update**, không thể kết luận Minh có thể sửa mọi tài liệu trong tenant north hay ở tenant south.
+Example: Minh is assigned the **editor** role in **project-7** of tenant **north**. Even though the editor role has the **document.update** permission, we cannot conclude Minh can edit every document in tenant north or in tenant south.
 
 ~~~text
-Ai?       principal = usr-minh
-Làm gì?    action = document.update
-Trên đâu?  scope = project:project-7 thuộc tenant:north
-Đối tượng? resource = document:doc-42 thuộc project-7
-Bối cảnh?  account active, membership hợp lệ, policy hiện hành, ...
+Who?       principal = usr-minh
+What?      action = document.update
+Where?     scope = project:project-7 in tenant:north
+Object?    resource = document:doc-42 belonging to project-7
+Context?   account active, valid membership, current policy, ...
 ~~~
 
-Một grant minh họa có thể được biểu diễn:
+An illustrative grant can be represented as:
 
 ~~~json
 {
@@ -41,49 +41,49 @@ Một grant minh họa có thể được biểu diễn:
 }
 ~~~
 
-Grant trên có nghĩa principal nhận các permission của role trong scope được định nghĩa, **không có nghĩa** principal được gán một role editor trên mọi project.
+This grant means the principal receives the role's permissions within the defined scope; it **does not mean** the principal has an editor role on every project.
 
-**Công thức tư duy:**
+**Mental formula:**
 
 ~~~text
-Permission hiệu lực =
-  principal và grant hợp lệ
-  AND action nằm trong permission của grant
-  AND resource nằm trong scope được grant bao phủ
-  AND tenant và quan hệ đối tượng được xác minh
-  AND mọi điều kiện policy/context liên quan đều thỏa
-  AND không có quy tắc từ chối ưu tiên
+Effective permission =
+  principal and grant are valid
+  AND action is in the grant's permissions
+  AND resource falls within the scope covered by the grant
+  AND tenant and object relationships are verified
+  AND all relevant policy/context conditions are satisfied
+  AND no overriding deny rule applies
 ~~~
 
-Không có bằng chứng **ALLOW** hợp lệ thì **DENY** (*deny by default*); khi không xác minh được dữ liệu cần thiết thì **fail closed**.
+Without valid **ALLOW** evidence, **DENY** (*deny by default*); when required data cannot be verified, **fail closed**.
 
-## 2. Phân biệt permission, role, binding và scope
+## 2. Distinguishing Permission, Role, Binding, and Scope
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Permission / action** | Khả năng nghiệp vụ được xét | document.read, document.update, document.delete |
-| **Role** | Nhóm permission theo nhiệm vụ | viewer, editor, project_admin |
-| **Role binding** | Gán role cho principal trong một scope | usr-minh là editor ở project-7 |
-| **Direct grant / ACL** | Cấp một action hoặc vai trò trực tiếp trên resource | usr-lan được đọc doc-42 |
-| **Scope** | Phạm vi tài nguyên mà grant áp dụng | tenant:north, project:project-7, document:doc-42 |
-| **Condition / ABAC** | Điều kiện bổ sung để được phép | account active, MFA, classification, thời hạn |
-| **Effective permission** | Kết quả sau khi kết hợp tất cả nguồn quyền | Có thể cập nhật doc-42, không thể cập nhật doc-99 |
+| **Permission / action** | Business capability under consideration | document.read, document.update, document.delete |
+| **Role** | Group of permissions by responsibility | viewer, editor, project_admin |
+| **Role binding** | Assignment of a role to a principal within a scope | usr-minh is editor at project-7 |
+| **Direct grant / ACL** | Granting an action or role directly on a resource | usr-lan can read doc-42 |
+| **Scope** | Resource boundary to which a grant applies | tenant:north, project:project-7, document:doc-42 |
+| **Condition / ABAC** | Additional conditions required for access | account active, MFA, classification, expiration |
+| **Effective permission** | Outcome after combining all permission sources | Can update doc-42, cannot update doc-99 |
 
-Một role có thể được định nghĩa giống nhau cho nhiều tenant nhưng các **binding** khác nhau sẽ mang phạm vi khác nhau. Do đó:
+A role may be defined identically across many tenants, but different **bindings** carry different scopes. Thus:
 
 ~~~text
 role = editor
-khác với
+is different from
 roleBinding = (usr-minh, editor, tenant:north/project:project-7)
 ~~~
 
-Không thể suy từ tên role **admin**, **owner** hay **editor** rằng có quyền toàn hệ thống. Cần biết role đó gắn ở **đâu**, permission nào thật sự thuộc role và chính sách đang dùng thuật toán kết hợp nào.
+Do not infer system-wide privileges from role names like **admin**, **owner**, or **editor**. You must know **where** the role is bound, which permissions truly belong to the role, and which combining algorithm the policy uses.
 
-### 2.1. Scope không giống context
+### 2.1. Scope Is Not Context
 
-Scope thường biểu diễn **tập tài nguyên**. Context là dữ liệu dùng để quyết định quyền tại thời điểm yêu cầu như MFA, thời gian, mục đích truy cập, trạng thái tài khoản hoặc thuộc tính của tài nguyên.
+Scope typically represents a **set of resources**. Context is data used to decide permissions at request time, such as MFA, timestamp, access purpose, account state, or resource attributes.
 
-Ví dụ:
+Example:
 
 ~~~text
 grant scope = project:project-7
@@ -93,17 +93,17 @@ condition = resource.classification != "restricted"
             AND context.mfaVerified == true
 ~~~
 
-Scope project-7 cho biết ứng viên đối tượng nào được xét; điều kiện ABAC còn có thể ngăn export một tài liệu nhạy cảm **ngay trong project-7**.
+Scope project-7 determines which candidate objects are eligible; ABAC conditions can still prevent exporting a sensitive document **even within project-7**.
 
-Cũng không nên dùng cột **ownerUserId** như bằng chứng scope duy nhất: quyền sở hữu có thể là một điều kiện policy riêng, có thể thay đổi và cần được truy xuất từ server.
+Likewise, do not use an **ownerUserId** column as sole proof of scope: ownership may be a separate policy condition, can change, and must be retrieved from the server.
 
-## 3. Các cấp scope thường gặp
+## 3. Common Scope Levels
 
-Một nền tảng SaaS có thể tổ chức tài nguyên theo thứ bậc:
+A SaaS platform might organize resources hierarchically:
 
 ~~~mermaid
 flowchart TD
-    S["Hệ thống"]
+    S["System"]
     S --> A["Tenant: north"]
     S --> B["Tenant: south"]
     A --> W1["Workspace: research"]
@@ -117,66 +117,66 @@ flowchart TD
     P3 --> D3["Document: doc-201"]
 ~~~
 
-| Scope | Phạm vi ví dụ | Khi sử dụng |
+| Scope | Example boundary | When used |
 | --- | --- | --- |
-| **System / global** | Một tập chức năng toàn hệ thống được định nghĩa rõ | Quản trị hạ tầng chuyên biệt, rất hạn chế |
-| **Tenant / organization** | Tài nguyên thuộc tenant north | Quản lý nội dung và membership của một tổ chức |
-| **Workspace** | Các project trong workspace research | Cộng tác theo nhóm/phòng ban |
-| **Project** | Tài nguyên trong project-7 | Quyền theo dự án |
-| **Folder / subtree** | Folder và hậu duệ được policy cho kế thừa | Tài liệu có cấu trúc cây |
-| **Object / resource instance** | Chỉ document doc-42 | Chia sẻ hoặc cấp quyền chính xác cho một đối tượng |
-| **Field / operation-specific** | Chỉ đọc trường công khai hoặc chỉ xem báo cáo tổng hợp | Bảo vệ dữ liệu nhạy cảm, yêu cầu policy/obligation cụ thể |
+| **System / global** | A well-defined set of system-wide functions | Specialized infrastructure administration, very restricted |
+| **Tenant / organization** | Resources belonging to tenant north | Managing an organization's content and memberships |
+| **Workspace** | Projects within workspace research | Team/department-level collaboration |
+| **Project** | Resources within project-7 | Project-based permissions |
+| **Folder / subtree** | Folder and descendants allowed to inherit by policy | Tree-structured documents |
+| **Object / resource instance** | Only document doc-42 | Sharing or granting permissions to an exact object |
+| **Field / operation-specific** | Reading only public fields or viewing only aggregate reports | Protecting sensitive data, requiring specific policies/obligations |
 
-**Tên scope và phạm vi không phải tiêu chuẩn chung của mọi framework.** Ứng dụng phải định nghĩa chính xác loại tài nguyên nào thuộc mỗi scope, cách xác định quan hệ và action nào được hỗ trợ.
+**Scope names and boundaries are not universal standards across all frameworks.** Each application must precisely define which resource types belong to each scope, how relationships are resolved, and which actions are supported.
 
-Một quyền system/global cũng **không đồng nghĩa bỏ qua mọi ràng buộc tenant hoặc bảo mật**. Nếu có super-admin, cần quy tắc rõ, đặc quyền tối thiểu, audit và cơ chế kiểm soát riêng.
+A system/global permission also **does not imply bypassing all tenant or security constraints**. If a super-admin exists, clear rules, least privilege, auditing, and separate controls are required.
 
-## 4. Quan hệ scope: bao phủ không tự động có nghĩa kế thừa
+## 4. Scope Relationships: Containment Does Not Automatically Mean Inheritance
 
-Có hai câu hỏi tách biệt:
+There are two separate questions:
 
-1. Tài nguyên **có thuộc** một phạm vi không? Ví dụ doc-42 nằm trong project-7.
-2. Permission được gán ở scope cha **có được áp dụng xuống** tài nguyên con không?
+1. Does the resource **belong** to a scope? For example, doc-42 is inside project-7.
+2. Do permissions assigned at a parent scope **apply downward** to child resources?
 
-Câu trả lời cho (2) là **do chính sách định nghĩa**, không tự suy ra từ (1).
+The answer to (2) is **defined by policy**, not automatically inferred from (1).
 
-Ví dụ một hệ thống có quy tắc:
+For example, a system might have these rules:
 
-- Role **project_editor** ở project-7 được cấp **document.update** trên mọi document thuộc project đó, trừ các điều kiện chặn.
-- Role **workspace_viewer** ở research được cấp **document.read** trên tài liệu thuộc mọi project trong research.
-- Grant **document.read** trực tiếp tại doc-42 không được tự suy ngược thành quyền đọc project-7, workspace research hoặc doc-99.
+- Role **project_editor** at project-7 grants **document.update** on all documents in that project, barring blocking conditions.
+- Role **workspace_viewer** at research grants **document.read** on documents across all projects in research.
+- Direct grant **document.read** on doc-42 must not automatically propagate upward to read project-7, workspace research, or doc-99.
 
 ~~~text
 Binding: editor @ project-7
-    -> Có thể áp dụng xuống doc-42 nếu rule cho phép
-    -> Không áp dụng lên doc-99 ở project-8
-    -> Không áp dụng lên project-7 của tenant khác
+    -> May apply downward to doc-42 if rules allow
+    -> Does not apply to doc-99 in project-8
+    -> Does not apply to project-7 of another tenant
 ~~~
 
-### 4.1. Không nhầm containment với các quan hệ khác
+### 4.1. Do Not Confuse Containment with Other Relationships
 
-| Quan hệ | Ví dụ | Có tự mở rộng scope không? |
+| Relationship | Example | Automatically expands scope? |
 | --- | --- | --- |
-| **Containment (chứa)** | Project chứa document | Chỉ khi policy cho quyền cha áp xuống con |
-| **Ownership (sở hữu)** | User là owner của document | Không tự áp dụng các quyền của role; là một nguồn/điều kiện khác |
-| **Reference/link** | Task tham chiếu document | Không; link không tự cấp quyền |
-| **Membership** | User thuộc group | Có thể mang grant qua group theo policy, không phải chứa tài nguyên |
-| **Share/delegation** | Document chia sẻ trực tiếp cho user | Chỉ action/resource/scope được cấp rõ |
-| **Dependency** | Document có attachment | Chỉ liên quan xử lý nghiệp vụ; không tự mở quyền đọc attachment |
+| **Containment** | Project contains document | Only when policy lets parent rights flow down to children |
+| **Ownership** | User is owner of document | Does not automatically apply role permissions; is another source/condition |
+| **Reference/link** | Task references document | No; links do not automatically grant permissions |
+| **Membership** | User belongs to group | Can carry grants via group per policy, not resource containment |
+| **Share/delegation** | Document shared directly with user | Only the explicitly granted action/resource/scope |
+| **Dependency** | Document has attachment | Relevant only to business processing; does not automatically grant attachment read |
 
-Với mô hình graph/DAG (một tài nguyên có nhiều quan hệ cha), phải định nghĩa **cạnh quan hệ nào cho phép kế thừa permission**. Không chạy tìm tất cả tổ tiên rồi coi mọi mối liên kết đều cấp quyền.
+In graph/DAG models (where a resource has multiple parent relationships), define **which relationship edges permit permission inheritance**. Do not traverse all ancestors and treat every link as granting access.
 
-### 4.2. Điểm dừng kế thừa và từ chối tường minh
+### 4.2. Inheritance Breaks and Explicit Denies
 
-Một số hệ thống cho phép ngắt kế thừa ở thư mục nhạy cảm. Ví dụ folder **HR-private** dưới workspace research có chính sách **inheritPermissions=false**, lúc này quyền workspace_viewer không áp dụng xuống folder và tài liệu của nó nếu policy quy định như vậy.
+Some systems allow breaking inheritance on sensitive folders. For instance, folder **HR-private** under workspace research has **inheritPermissions=false**, in which case workspace_viewer permissions do not apply to that folder and its documents if policy specifies so.
 
-Nếu có rule **DENY tường minh** ở resource hoặc policy bắt buộc theo tenant, hệ thống cần xác định thuật toán kết hợp, ví dụ **deny-overrides**. Với policy đó, dù có ALLOW từ role scope cha thì DENY liên quan vẫn chặn.
+If an **explicit DENY** rule exists on the resource or via mandatory tenant policy, the system must define a combining algorithm, such as **deny-overrides**. Under that policy, even with an ALLOW from a parent-scoped role, the relevant DENY still blocks access.
 
-Không được giả định **ALLOW ở scope gần đối tượng nhất luôn thắng**, hay **quyền ở cha luôn thắng quyền ở con**. Đây là lựa chọn của permission model, phải ghi rõ và kiểm thử.
+Never assume **ALLOW at the closest scope always wins**, or **parent permissions always override child permissions**. This is a permission model choice that must be explicitly documented and tested.
 
-## 5. Tenant là ranh giới bảo vệ độc lập
+## 5. Tenant as an Independent Protection Boundary
 
-Trong nhiều hệ thống SaaS, tenant là ranh giới dữ liệu và quản trị bắt buộc. Một binding:
+In many SaaS systems, the tenant is a mandatory data and administrative boundary. A binding:
 
 ~~~text
 principal = usr-minh
@@ -184,115 +184,115 @@ role = tenant_admin
 scope = tenant:north
 ~~~
 
-không tự tạo quyền với resource thuộc tenant **south**.
+does not automatically create access to resources belonging to tenant **south**.
 
-Server phải xác định **tenant thực của resource** từ database/PIP có thẩm quyền. URL, header hay body như **X-Tenant-Id: north** chỉ là dữ liệu request, không đủ để chứng minh resource thuộc north hoặc caller là thành viên hợp lệ.
+The server must determine the **actual tenant of the resource** from an authoritative database/PIP. URLs, headers, or bodies like **X-Tenant-Id: north** are merely request inputs, insufficient to prove the resource belongs to north or that the caller is a valid member.
 
-| Tình huống | Kết quả đúng |
+| Situation | Correct outcome |
 | --- | --- |
-| User là editor ở north, document thuộc north, trong project được cấp | Có thể PERMIT nếu các điều kiện khác thỏa |
-| User là editor ở north, document thuộc south | DENY trừ policy chia sẻ xuyên tenant được thiết kế rõ |
-| Client đặt đường dẫn north nhưng ID trỏ đến document của south | Không áp dụng role north cho document south |
-| User có admin ở north và viewer ở south | Không dùng admin north để sửa document south |
-| Service nhận tenantId từ job do client gửi | Phải xác minh tenant và scope từ nguồn tin cậy |
+| User is editor in north, document belongs to north, inside granted project | Can PERMIT if other conditions are satisfied |
+| User is editor in north, document belongs to south | DENY unless an explicitly designed cross-tenant sharing policy exists |
+| Client puts north in path, but ID points to a south document | Do not apply north role to south document |
+| User has admin in north and viewer in south | Do not use north admin to edit south document |
+| Service receives tenantId from a client-submitted job | Must verify tenant and scope from trusted sources |
 
-Nếu ứng dụng hỗ trợ **chia sẻ xuyên tenant**, cần một **mô hình rõ ràng về đối tượng chia sẻ, hành động, principal nhận và giới hạn dữ liệu**. Không được coi khả năng đổi tenant trên URL là cơ chế chia sẻ.
+If an application supports **cross-tenant sharing**, it needs an **explicit model for shared objects, actions, recipient principals, and data limits**. Never treat changing the tenant in a URL as a sharing mechanism.
 
-### 5.1. Tenant có thể chứa nhiều workspace và project
+### 5.1. A Tenant Can Contain Multiple Workspaces and Projects
 
-Không nên chỉ kiểm tra principal có membership trong tenant là đủ để xem mọi project. Một người có thể là **member** của north nhưng chỉ có **project_editor** ở project-7. Membership chứng minh thuộc tổ chức; role/project binding mới quyết định hành động trong phạm vi cụ thể.
+Do not check only whether a principal has membership in a tenant and allow viewing all projects. Someone may be a **member** of north while only holding **project_editor** in project-7. Membership proves belonging to the organization; role/project bindings determine actions within specific scopes.
 
-Một số sản phẩm cấp role **tenant_viewer** có quyền đọc mọi project của tenant. Đó phải là rule đã được phê duyệt, không phải giả định chung.
+Some products grant a **tenant_viewer** role that can read every project in the tenant. That must be an approved rule, not a general assumption.
 
-## 6. RBAC scoped binding: cùng role, khác phạm vi
+## 6. RBAC Scoped Bindings: Same Role, Different Boundaries
 
-Xét ứng dụng tài liệu có role:
+Consider a document app with roles:
 
-| Role | Các permission minh họa |
+| Role | Illustrative permissions |
 | --- | --- |
 | viewer | document.read |
 | editor | document.read, document.update |
 | project_admin | document.read, document.update, project.manage |
-| compliance_reader | document.read với điều kiện compliance riêng |
+| compliance_reader | document.read with specific compliance conditions |
 
-Các binding:
+Bindings:
 
 | Principal | Role | Scope |
 | --- | --- | --- |
-| usr-minh | editor | project:project-7 của north |
-| usr-minh | viewer | project:project-8 của north |
-| usr-lan | project_admin | project:project-8 của north |
+| usr-minh | editor | project:project-7 of north |
+| usr-minh | viewer | project:project-8 of north |
+| usr-lan | project_admin | project:project-8 of north |
 | usr-lan | viewer | tenant:south |
 
-Kết quả minh họa:
+Illustrative outcomes:
 
-| Yêu cầu | Quyết định dự kiến |
+| Request | Expected decision |
 | --- | --- |
-| Minh sửa doc-42 thuộc project-7 | Có thể PERMIT |
-| Minh sửa doc-99 thuộc project-8 | DENY nếu không có grant khác |
-| Minh đọc doc-99 ở project-8 | Có thể PERMIT |
-| Lan quản lý project-8 ở north | Có thể PERMIT |
-| Lan sửa document ở south khi chỉ có viewer | DENY |
-| Minh sửa doc-201 ở south | DENY |
+| Minh edits doc-42 in project-7 | Can PERMIT |
+| Minh edits doc-99 in project-8 | DENY unless another grant exists |
+| Minh reads doc-99 in project-8 | Can PERMIT |
+| Lan manages project-8 in north | Can PERMIT |
+| Lan edits document in south while only viewer | DENY |
+| Minh edits doc-201 in south | DENY |
 
-Từ **có thể PERMIT** được dùng vì role và scope chỉ là điều kiện cần trong nhiều hệ thống: resource có thể bị khóa, ACL có DENY, ABAC yêu cầu MFA hoặc account không còn active.
+The phrase **can PERMIT** is used because role and scope are only necessary conditions in many systems: the resource may be locked, ACLs may contain a DENY, ABAC may require MFA, or the account may no longer be active.
 
-## 7. ABAC bổ sung điều kiện cho scope
+## 7. ABAC Adds Conditions on Top of Scope
 
-Scope quyết định **một nhóm tài nguyên đủ điều kiện xét quyền**. ABAC quyết định request cụ thể có thỏa các thuộc tính và điều kiện hay không.
+Scope determines **which group of resources is eligible for evaluation**. ABAC determines whether the specific request satisfies the required attributes and conditions.
 
-Ví dụ một policy dành cho xuất tài liệu:
+Example policy for document export:
 
 ~~~text
-PERMIT document.export khi:
-  principal có grant export với scope bao phủ resource
+PERMIT document.export when:
+  principal has export grant whose scope covers resource
   AND principal.active == true
   AND resource.tenantId == principal.allowedTenantId
   AND resource.classification != "restricted"
   AND context.mfaVerified == true
-  AND grant.expiresAt > now (nếu có thời hạn)
+  AND grant.expiresAt > now (if expiration exists)
 ~~~
 
-Một user có role **exporter** tại workspace research nhưng không bật MFA vẫn có thể bị DENY. Tài liệu classification restricted trong workspace cũng có thể không được xuất.
+A user with the **exporter** role in workspace research who has not completed MFA can still be DENIED. Restricted documents inside the workspace may also be disallowed from export.
 
-**Các thuộc tính phải đáng tin:** owner, classification, legalHold, tenant, trạng thái membership và policy version được đọc từ server hoặc PIP đã xác thực. Không cho client gửi **classification=public**, **ownerId=me** hay **mfaVerified=true** để thay đổi quyền.
+**Attributes must be trusted:** owner, classification, legalHold, tenant, membership state, and policy version are read from the server or a verified PIP. Do not let clients submit **classification=public**, **ownerId=me**, or **mfaVerified=true** to alter access.
 
-## 8. Scope trong policy decision: quy trình xét quyền
+## 8. Scope in Policy Decisions: Evaluation Workflow
 
-Một PEP/PDP có thể xử lý như sau:
+A PEP/PDP can process requests as follows:
 
 ~~~mermaid
 flowchart TD
-    A["PEP nhận request"] --> B["Xác thực principal"]
-    B --> C["Chuẩn hóa action"]
-    C --> D["Tải resource + tenant + ancestry thật"]
-    D --> E["Kiểm tra membership/ủy quyền trong tenant"]
-    E --> F["Lấy role binding, grant, ACL liên quan"]
-    F --> G["Lọc các grant có scope bao phủ resource"]
-    G --> H["Đánh giá ABAC, DENY và policy combining"]
-    H --> I{"PERMIT hợp lệ?"}
-    I -->|"Không / không đủ dữ liệu"| N["Deny by default, fail closed"]
-    I -->|"Có"| J["PEP thực thi action có điều kiện"]
+    A["PEP receives request"] --> B["Authenticate principal"]
+    B --> C["Normalize action"]
+    C --> D["Load real resource + tenant + ancestry"]
+    D --> E["Verify membership/authorization in tenant"]
+    E --> F["Fetch relevant role bindings, grants, ACLs"]
+    F --> G["Filter grants whose scope covers resource"]
+    G --> H["Evaluate ABAC, DENY, and policy combining"]
+    H --> I{"Valid PERMIT?"}
+    I -->|"No / insufficient data"| N["Deny by default, fail closed"]
+    I -->|"Yes"| J["PEP executes action conditionally"]
     J --> K["Audit principal/action/resource/scope/outcome"]
     N --> K
 ~~~
 
-Thứ tự các kiểm tra có thể được tối ưu khác nhau, nhưng bất biến không đổi:
+The order of checks may be optimized differently, but the invariants remain unchanged:
 
-1. Principal phải được xác thực (trừ action công khai được cho phép rõ ràng).
-2. Action phải đúng ngữ nghĩa nghiệp vụ, không chỉ phương thức HTTP.
-3. Resource và tenant thực phải được xác minh từ nguồn có thẩm quyền.
-4. Grant/role binding phải **bao phủ đúng resource** và còn hiệu lực.
-5. Mọi giới hạn ABAC/deny/obligation bắt buộc phải được thực thi.
-6. Không có PERMIT hợp lệ hoặc thiếu dữ liệu quan trọng thì không được thực hiện action.
+1. Principal must be authenticated (except for explicitly allowed public actions).
+2. Action must reflect business semantics, not just HTTP method.
+3. Actual resource and tenant must be verified from an authoritative source.
+4. Grant/role binding must **cover the exact resource** and still be active.
+5. All mandatory ABAC/deny/obligation constraints must be enforced.
+6. Without a valid PERMIT or when critical data is missing, the action must not execute.
 
-**Đừng đưa kết quả PERMIT của một resource khác vào cache rồi tái sử dụng cho object mới.** Request xét quyền luôn cần ràng buộc với principal, action, resource, tenant và context.
+**Do not cache a PERMIT result from another resource and reuse it for a new object.** Every authorization request must bind to the principal, action, resource, tenant, and context.
 
-## 9. Ví dụ TypeScript: đánh giá grant theo scope
+## 9. TypeScript Example: Evaluating Grants by Scope
 
-Giả định sản phẩm có cây **tenant → workspace → project → document** và quy tắc rõ: grant document.read/update/delete ở tenant bao phủ document của tenant; grant workspace bao phủ document trong workspace; grant project bao phủ document trong project; grant object chỉ bao phủ document có ID khớp. Đây là **semantics minh họa của ứng dụng**, không phải mặc định của tất cả hệ thống.
+Assume the product has a **tenant -> workspace -> project -> document** tree and explicit rules: a tenant-level document.read/update/delete grant covers documents in that tenant; a workspace grant covers documents in that workspace; a project grant covers documents in that project; an object grant covers only the document with matching ID. These are **illustrative application semantics**, not universal defaults across all systems.
 
-Hàm dưới đây giả định principal, membership, metadata document và grant đã được **server kiểm chứng**. Mỗi grant đã được **materialize thành action cụ thể** từ role/ACL; không cho client tự tạo mảng grant.
+The functions below assume principal, membership, document metadata, and grants have already been **verified by the server**. Each grant has already been **materialized into concrete actions** from roles/ACLs; never let clients fabricate the grant array.
 
 ~~~typescript
 type Action = "document.read" | "document.update" | "document.delete";
@@ -383,7 +383,7 @@ function decideDocumentAction(
   grants: readonly Grant[],
   context: TrustedContext
 ): Decision {
-  // Từ chối các trạng thái và ranh giới chung trước.
+  // Reject general invalid states and boundaries first.
   if (!principal.active || document.deleted) return "DENY";
   if (principal.activeTenantId !== document.tenantId) return "DENY";
 
@@ -393,7 +393,7 @@ function decideDocumentAction(
     membership.tenantId !== document.tenantId
   ) return "DENY";
 
-  // Ràng buộc ABAC có hiệu lực trên mọi grant trong ví dụ.
+  // ABAC constraints apply across all grants in this example.
   if (
     document.classification === "restricted" &&
     !context.mfaVerified
@@ -407,53 +407,53 @@ function decideDocumentAction(
     isApplicableGrant(grant, principal, action, document, context)
   );
 
-  // Quy tắc kết hợp được chọn: DENY tường minh thắng ALLOW.
+  // Chosen combining rule: explicit DENY overrides ALLOW.
   if (matches.some(grant => grant.effect === "DENY")) return "DENY";
   if (matches.some(grant => grant.effect === "ALLOW")) return "PERMIT";
 
-  return "DENY"; // Không có grant phù hợp: deny by default.
+  return "DENY"; // No matching grant: deny by default.
 }
 ~~~
 
-### 9.1. Kết quả với cùng principal và khác scope
+### 9.1. Results with Same Principal and Different Scopes
 
-Giả sử usr-minh có grant ALLOW document.update ở **project-7 của north**, còn doc-42 thuộc project-7 và doc-99 thuộc project-8.
+Suppose usr-minh has an ALLOW grant for document.update in **project-7 of north**, while doc-42 belongs to project-7 and doc-99 belongs to project-8.
 
 ~~~text
-decide(document.update, doc-42) -> PERMIT nếu điều kiện khác hợp lệ
+decide(document.update, doc-42) -> PERMIT if other conditions are valid
 decide(document.update, doc-99) -> DENY
-decide(document.update, doc-201 của south) -> DENY
+decide(document.update, doc-201 of south) -> DENY
 ~~~
 
-Giả sử doc-42 có classification **restricted** và principal chưa có MFA hợp lệ, cả ba yêu cầu trên đều bị DENY theo ràng buộc ABAC của ví dụ.
+Suppose doc-42 has classification **restricted** and the principal lacks valid MFA; all three requests above are DENIED by the example's ABAC constraint.
 
-**Giới hạn quan trọng của code:**
+**Important code limitations:**
 
-- Nó chỉ xét loại resource **document**, bốn loại scope và quy tắc kế thừa minh họa. Không tự áp dụng cho project.manage, billing hoặc object có nhiều parent.
-- Quan hệ workspaceId/projectId của document phải được lấy từ nguồn đáng tin và kiểm tra đúng tenant, đúng hierarchy. Nếu metadata/ancestry thiếu hoặc mâu thuẫn, phải **fail closed**; không biến chuỗi rỗng thành một scope hợp lệ.
-- Dữ liệu runtime phải được validate schema. TypeScript chỉ mô tả kiểu ở thời điểm biên dịch, không xác thực dữ liệu mạng.
-- Không có explicit allow nào được suy từ ownership hoặc tên role; những quyền đó cần được materialize thành grant hoặc đánh giá bằng policy riêng.
-- Rule DENY ưu tiên và ABAC được chọn **theo thiết kế ví dụ**. Engine khác có thể dùng policy combining khác; phải cố định và kiểm thử semantics.
-- Chưa thể hiện obligation (lọc field), authz epoch, delegated scopes hoặc xử lý TOCTOU ở database.
-- Không cho client gửi principal, membership, grants hoặc context.mfaVerified để PDP coi là nguồn tin cậy.
+- It only handles the **document** resource type, four scope types, and illustrative inheritance rules. Do not apply it blindly to project.manage, billing, or multi-parent objects.
+- The document's workspaceId/projectId relationships must come from a trusted source and be checked for valid tenant and hierarchy. If metadata/ancestry is missing or inconsistent, **fail closed**; do not turn empty strings into a valid scope.
+- Runtime data must undergo schema validation. TypeScript only checks types at compile time, not network payloads.
+- No explicit allow is inferred from ownership or role names; those rights must be materialized into grants or evaluated by a separate policy.
+- The DENY-override and ABAC rules are chosen **by example design**. Other engines may use different policy combining rules; fix and test those semantics.
+- Obligations (field filtering), authz epochs, delegated scopes, or database-level TOCTOU handling are not shown yet.
+- Never allow clients to send principal, membership, grants, or context.mfaVerified for the PDP to treat as trusted inputs.
 
-## 10. Ví dụ PostgreSQL: truy vấn được lọc theo tenant và scope
+## 10. PostgreSQL Example: Query Filtered by Tenant and Scope
 
-Giả sử database lưu:
+Suppose the database stores:
 
 - **documents**: id, tenant_id, workspace_id, project_id, title, deleted_at.
 - **tenant_memberships**: user_id, tenant_id, status.
 - **role_bindings**: user_id, tenant_id, role_id, scope_type, scope_id, active.
 - **role_permissions**: role_id, resource_type, action.
 
-Role binding scoped ở tenant/workspace/project/document; mọi ID scope phải được validate thuộc đúng tenant khi cấp binding.
+Role bindings are scoped at tenant/workspace/project/document; every scope ID must be validated as belonging to the exact tenant when assigning a binding.
 
-Ví dụ sau truy xuất tài liệu **nếu** user có một role cho phép **document.read** với phạm vi bao phủ tài liệu.
+The following example retrieves a document **if** the user has a role allowing **document.read** with a scope covering the document.
 
 ~~~sql
--- $1: verified_user_id từ session/token hợp lệ
+-- $1: verified_user_id from valid session/token
 -- $2: requested_document_id
--- $3: verified_active_tenant_id được server xác minh
+-- $3: verified_active_tenant_id verified by server
 
 SELECT d.id, d.tenant_id, d.title
 FROM documents AS d
@@ -493,60 +493,60 @@ WHERE d.id = $2
   );
 ~~~
 
-**Chú ý:** Query trên chỉ mô tả phần **tìm grant ALLOW qua RBAC**. Nó **chưa thực thi** explicit DENY, ABAC, quyền trực tiếp không qua role, trạng thái khóa dữ liệu, điều kiện thời hạn grant, hierarchy đặc biệt hay obligation. Vì vậy chỉ dùng được nếu chính sách ứng dụng đã xác định các điều kiện đó không liên quan, hoặc bước PDP/PEP khác kiểm tra đầy đủ trước khi trả dữ liệu. Không copy query này như một authorization engine hoàn chỉnh.
+**Note:** This query only illustrates the part of **finding an ALLOW grant via RBAC**. It **does not enforce** explicit DENY, ABAC, direct non-role grants, data lock state, grant expiration conditions, special hierarchies, or obligations. Thus, it is only usable if application policy specifies those conditions do not apply, or another PDP/PEP step checks them thoroughly before returning data. Do not copy this query as a complete authorization engine.
 
-**Ràng buộc tenant phải xuất hiện ở mọi quan hệ cần bảo vệ.** Điều kiện b.tenant_id = d.tenant_id giúp ngăn một role binding của tenant khác được dùng cho tài liệu hiện tại, nhưng **chưa đủ** nếu hệ thống cho phép dữ liệu workspace/project sai tenant. Cần bảo vệ các foreign key, ownership relation và kiểm tra khi tạo/move resource.
+**Tenant constraints must appear on every protected relationship.** The `b.tenant_id = d.tenant_id` clause prevents a role binding from another tenant from being used on the current document, but it is **not enough** if the system allows workspace/project data with mismatched tenants. Foreign keys, ownership relationships, and checks during resource creation/movement must be protected.
 
-### 10.1. Truy vấn danh sách cần giới hạn tại nguồn
+### 10.1. List Queries Must Filter at the Source
 
-Với endpoint **GET /documents**, không nên lấy mọi tài liệu rồi để UI tự ẩn tài liệu ngoài quyền. Tùy mô hình, hãy:
+For a **GET /documents** endpoint, do not fetch all documents and let the UI hide unauthorized ones. Depending on the model, you should:
 
-- Truy vấn với **predicate theo tenant và scope** ngay trong database, hoặc
-- Lấy một tập ứng viên được giới hạn an toàn rồi đánh giá policy từng resource trước khi trả, hoặc
-- Sử dụng bộ lọc được PDP tạo và PEP áp dụng, có kiểm soát về độ chính xác và version.
+- Query with **tenant and scope predicates** directly in the database, or
+- Fetch a safely bounded candidate set and evaluate per-resource policy before returning, or
+- Use PDP-generated and PEP-applied filters with accuracy and version controls.
 
-Không được suy rằng vì user được đọc **một document** nên được liệt kê tất cả. Permission **document.list** và **document.read** có thể khác nhau; số lượng bản ghi, metadata và cursor cũng có thể làm lộ tài nguyên.
+Never infer that because a user can read **one document**, they can list all of them. **document.list** and **document.read** permissions can differ; record counts, metadata, and cursors can also leak resources.
 
-Nếu có phân trang, luôn kết hợp predicate quyền **trước khi** công bố dữ liệu. Tính toán tổng số, thống kê và search index cũng phải bảo vệ cùng scope.
+When paginating, always apply authorization predicates **before** publishing data. Totals, statistics, and search indexes must also protect the same scope.
 
-## 11. Vai trò của PEP, PDP, PAP và PIP
+## 11. Roles of PEP, PDP, PAP, and PIP
 
-Mỗi thành phần có trách nhiệm với scope:
+Each component has responsibilities regarding scope:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **PEP** | Chặn request, xác định action và resource cụ thể, thực thi quyết định tại server |
-| **PDP** | Kết hợp grant, scope, ABAC, DENY và policy để trả quyết định |
-| **PIP** | Cung cấp membership, ACL, parent relationship, tenant và trạng thái resource từ nguồn tin cậy |
-| **PAP** | Quản lý role definition, binding, scope grant, phê duyệt, version và thu hồi |
+| **PEP** | Intercepts requests, identifies specific action and resource, enforces decisions on server |
+| **PDP** | Combines grants, scope, ABAC, DENY, and policies to return a decision |
+| **PIP** | Supplies memberships, ACLs, parent relationships, tenant, and resource state from trusted sources |
+| **PAP** | Manages role definitions, bindings, scope grants, approvals, versioning, and revocation |
 
-Một PEP gọi PDP với documentId do client gửi cần đảm bảo **PDP hoặc PIP tra cứu đúng resource và tenant thực**. Nếu PEP gửi tenantId lấy nguyên từ URL và PDP tin trường ấy vô điều kiện, việc thay ID có thể gây truy cập chéo tenant.
+A PEP calling a PDP with a client-sent documentId must ensure the **PDP or PIP looks up the real resource and tenant**. If the PEP passes a tenantId taken verbatim from the URL and the PDP trusts that field unconditionally, ID tampering can cause cross-tenant access.
 
-PEP phải kiểm tra kết quả gắn với **đúng principal, action, resource, tenant, phiên bản và các obligation**. Kết quả PERMIT dành cho doc-42 không được dùng cho doc-99 hoặc cho action delete.
+The PEP must verify that the result is bound to the **exact principal, action, resource, tenant, version, and obligations**. A PERMIT result for doc-42 must never be used for doc-99 or for a delete action.
 
-## 12. Scope trong mutation, di chuyển tài nguyên và TOCTOU
+## 12. Scope During Mutations, Resource Moves, and TOCTOU
 
-Quyền hiệu lực có thể thay đổi khi resource được di chuyển.
+Effective permissions can change when a resource is moved.
 
-Ví dụ doc-42 đang ở project-7 (Minh có editor), sau đó được chuyển sang project-8 (Minh chỉ là viewer). Quyền **document.update** của Minh cần được xét theo vị trí và chính sách **hiện hành**, không giữ nguyên PERMIT của project-7.
+For example, doc-42 is in project-7 (where Minh is an editor), and is later moved to project-8 (where Minh is only a viewer). Minh's **document.update** permission must be evaluated against the **current** location and policy, not by retaining the PERMIT from project-7.
 
-Khi move resource:
+When moving a resource:
 
-1. Kiểm tra quyền **di chuyển ở nguồn** và **tạo/đưa vào nơi đích** theo action riêng đã định nghĩa.
-2. Xác minh source/destination có cùng tenant hay cho phép chuyển xuyên tenant theo một quy trình được kiểm soát.
-3. Cập nhật quan hệ parent/workspace/project trong transaction phù hợp; kiểm tra chu trình nếu hierarchy cho phép parent-child.
-4. Tính lại/invalidate quyền hiệu lực và cache liên quan.
-5. Audit actor, resource, nguồn/đích và hậu quả thay đổi quyền.
+1. Check permission to **move out of source** and **create/place into destination** per defined separate actions.
+2. Verify whether source/destination share the same tenant or whether cross-tenant transfer is allowed via a controlled process.
+3. Update parent/workspace/project relationships within an appropriate transaction; check for cycles if the hierarchy allows parent-child links.
+4. Recompute/invalidate effective permissions and related caches.
+5. Audit actor, resource, source/destination, and resulting permission changes.
 
-**TOCTOU:** Nếu PEP xét quyền update khi document ở project-7 nhưng trước câu lệnh UPDATE document đã chuyển sang project-8, quyết định cũ có thể không hợp lệ. Với mutation nhạy cảm, dùng transaction, locking, optimistic concurrency hoặc conditional write kiểm tra scope và resource version phù hợp với cam kết nhất quán.
+**TOCTOU:** If the PEP checks update permission while the document is in project-7, but before the UPDATE statement runs the document is moved to project-8, the old decision may be invalid. For sensitive mutations, use transactions, locking, optimistic concurrency, or conditional writes checking scope and resource version matching consistency guarantees.
 
-Một version của document có thể hỗ trợ chống race trên resource nhưng chưa tự giải quyết thay đổi **role binding hoặc grant** diễn ra đồng thời ở nơi khác. Với yêu cầu thu hồi tức thì, cần thêm đồng bộ permission version/epoch hoặc cơ chế tương đương.
+A document version can help guard against resource races, but does not by itself resolve concurrent changes to **role bindings or grants** happening elsewhere. For immediate revocation requirements, add permission version/epoch synchronization or an equivalent mechanism.
 
-## 13. Scope cho service principal, token và job bất đồng bộ
+## 13. Scope for Service Principals, Tokens, and Asynchronous Jobs
 
-Service principal cũng cần permission theo scope, không phải mặc định toàn hệ thống.
+Service principals also need scoped permissions, not system-wide defaults.
 
-Ví dụ job **report-worker** chỉ cần:
+For example, a **report-worker** job only needs:
 
 ~~~json
 {
@@ -560,85 +560,85 @@ Ví dụ job **report-worker** chỉ cần:
 }
 ~~~
 
-Số liệu ngày và ID chỉ là ví dụ. Service không cần **tenant.admin** hoặc **document.delete** chỉ vì chạy trong backend.
+Dates and IDs are only examples. A service does not need **tenant.admin** or **document.delete** just because it runs in the backend.
 
-Khi service làm thay người dùng:
+When a service acts on behalf of a user:
 
-- **Actor:** danh tính service thực thi.
-- **Effective principal:** user được đại diện, nếu có.
-- **Delegated scope:** những action/resource/tenant được user và hệ thống ủy quyền hợp lệ.
-- **Execution context:** trạng thái quyền và tài nguyên tại thời điểm job chạy hoặc bằng chứng ủy quyền chốt trước có thời hạn.
+- **Actor:** executing service identity.
+- **Effective principal:** represented user, if any.
+- **Delegated scope:** actions/resources/tenants validly delegated by the user and system.
+- **Execution context:** permission and resource state when the job runs, or pre-sealed time-limited delegation proof.
 
-Không cho worker có quyền kỹ thuật rộng dùng quyền đó để vượt hạn chế của user (*confused deputy*). Nếu job được queue khi user còn quyền rồi thực thi sau khi grant bị thu hồi, chính sách phải quy định **kiểm tra lại tại lúc chạy** hay sử dụng delegation đã phê duyệt có scope, expiry và revocation rõ.
+Do not let a worker with broad technical privileges use them to bypass user restrictions (*confused deputy*). If a job is queued while the user still has access and executes after the grant is revoked, policy must specify whether to **recheck at runtime** or rely on approved delegation with clear scope, expiration, and revocation.
 
-### 13.1. Scope trong token không thay thế mọi kiểm tra
+### 13.1. Scope in Tokens Does Not Replace All Checks
 
-Một JWT có claim **scope=project-7** có thể hợp lệ về chữ ký nhưng thông tin grant đã cũ sau revoke hoặc resource move. Để đạt yêu cầu độ mới, có thể dùng TTL ngắn, online authorization, introspection, authz epoch hoặc cache invalidation; chọn theo rủi ro.
+A JWT with a **scope=project-7** claim may have a valid signature while grant info has gone stale after a revocation or resource move. To achieve required freshness, use short TTLs, online authorization, introspection, authz epochs, or cache invalidation, chosen according to risk.
 
-**Không lấy scope tự khai từ query/body** làm quyền. Ngay cả scope trong token đã ký cũng chỉ có ý nghĩa trong **issuer, audience, thời hạn và chính sách quyền** tương ứng.
+**Do not take self-declared scope from query/body** as authorization. Even scope inside a signed token only has meaning within its corresponding **issuer, audience, expiration, and authorization policy**.
 
-## 14. Cache quyết định phải bao gồm scope
+## 14. Decision Caches Must Include Scope
 
-Một kết quả authorization cache thường phụ thuộc principal, action, resource, tenant, context, policy version và các grant/quan hệ.
+An authorization cache entry typically depends on principal, action, resource, tenant, context, policy version, and grants/relationships.
 
 ~~~text
-KHÔNG AN TOÀN:
+UNSAFE:
   cache["document.read"] = PERMIT
 
-CŨNG KHÔNG ĐỦ:
+ALSO INSUFFICIENT:
   cache["doc-42"] = PERMIT
 
-CẦN RÀNG BUỘC:
+MUST BIND:
   cache[principal, action, resourceId, tenantId,
         resourceVersion, policyVersion, relevantContext,
         authorizationEpoch] = decision
 ~~~
 
-Ngay cả key đầy đủ vẫn cần **TTL và invalidation** khi role binding, nhóm, ACL, tenant membership hoặc quan hệ resource thay đổi. Một permit cũ ở project-7 có thể trở nên sai ngay khi document chuyển sang project-8.
+Even with a complete key, **TTL and invalidation** are still needed when role bindings, groups, ACLs, tenant memberships, or resource relationships change. An old permit in project-7 can become wrong the moment the document moves to project-8.
 
-Với action xóa, export nhạy cảm hoặc quản trị, không tiếp tục dùng cached PERMIT khi không thể kiểm chứng độ mới bắt buộc. **Fail closed** khi không có quyết định đáng tin.
+For delete, sensitive export, or administrative actions, do not continue using a cached PERMIT when required freshness cannot be verified. **Fail closed** without a trustworthy decision.
 
-## 15. Vòng đời cấp, giảm và thu hồi scope
+## 15. Lifecycle of Granting, Reducing, and Revoking Scope
 
-Một binding nên có owner, lý do, thời điểm cấp, người phê duyệt, thời hạn và phạm vi resource được kiểm chứng.
+A binding should have an owner, reason, grant timestamp, approver, expiration, and verified resource scope.
 
-| Thay đổi | Cần thực hiện |
+| Change | Required action |
 | --- | --- |
-| **Grant** | Kiểm tra actor có quyền cấp trên scope đó; tránh grant rộng hơn quyền được ủy quyền |
-| **Expand scope** | Coi như mở rộng đặc quyền; yêu cầu phê duyệt và impact analysis |
-| **Reduce scope** | Thu hẹp từ tenant xuống project hoặc từ project xuống object khi nghiệp vụ cho phép |
-| **Revoke** | Gỡ grant/binding ở đúng nguồn; kiểm tra đường cấp khác vẫn ALLOW không |
-| **Role permission change** | Tính lại effective permissions của mọi binding có cùng role |
-| **Resource move** | Tính lại phạm vi dựa trên ancestry và policy hiện hành |
-| **Tenant offboarding** | Thu hồi membership và các delegation/credential liên quan theo chính sách |
+| **Grant** | Check actor has permission to grant on that scope; avoid granting broader than delegated rights |
+| **Expand scope** | Treat as privilege escalation; require approval and impact analysis |
+| **Reduce scope** | Narrow from tenant to project or project to object when business allows |
+| **Revoke** | Remove grant/binding at exact source; check if other grant paths still ALLOW |
+| **Role permission change** | Recompute effective permissions of all bindings sharing that role |
+| **Resource move** | Recompute scope based on current ancestry and policy |
+| **Tenant offboarding** | Revoke memberships and related delegations/credentials per policy |
 
-Không đánh đồng **revoke một grant** với **mất quyền hiệu lực**: user có thể còn cùng permission qua group, role khác, ACL trực tiếp hoặc grant cha. Phải đánh giá lại trên đúng principal/action/resource/context.
+Do not equate **revoking one grant** with **losing effective permission**: a user might retain the same permission via a group, another role, a direct ACL, or a parent grant. Effective access must be re-evaluated for the exact principal/action/resource/context.
 
-Audit mỗi thay đổi scope cần lưu actor, target principal, action, old/new scope, tenant, policy version, thời điểm và kết quả lan truyền. Chính API quản lý grant cũng phải thực thi quyền tại server.
+Auditing each scope change should record actor, target principal, action, old/new scope, tenant, policy version, timestamp, and propagation outcome. The grant management API itself must enforce permissions on the server.
 
-## 16. Lỗ hổng khi mô hình hóa scope sai
+## 16. Vulnerabilities from Incorrect Scope Modeling
 
-| Lỗi | Hậu quả | Cách phòng ngừa |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ kiểm tra tên role | Editor project A sửa document project B | Kiểm tra role binding scope và resource thực |
-| Tin tenantId từ client | Truy cập xuyên tenant | Tra tenant thực, membership và scope server-side |
-| Role ở tenant A được dùng tại B | Phá tenant isolation | Ràng buộc mọi grant với tenant và resource tenant |
-| Kế thừa theo mọi liên kết graph | Quyền lan qua reference/share không hợp lệ | Chỉ dùng quan hệ có semantics kế thừa đã định |
-| Quyền đọc suy thành update/delete | Leo thang tác động | Tách action rõ ràng, không suy permission theo HTTP method |
-| Grant object dùng cho toàn project | BOLA/IDOR | So khớp scope type và ID chính xác |
-| Không kiểm tra ABAC sau scope match | Xuất tài liệu restricted hoặc đang legal hold | Ràng buộc chính sách context/attribute |
-| Admin global không có ranh giới | Tài khoản bị lộ có ảnh hưởng toàn hệ thống | Scope tối thiểu, kiểm soát riêng, audit |
-| Move resource nhưng cache PERMIT cũ còn | Quyền không đúng theo parent/tenant mới | Version và invalidation khi chuyển tài nguyên |
-| Chỉ lọc ở UI | API list/download lộ dữ liệu | Filter/enforce ở server |
-| Chỉ kiểm tra tài liệu đầu tiên của batch | Tài liệu còn lại ngoài quyền vẫn được xử lý | Kiểm tra từng resource hoặc policy toàn bộ tập |
-| Token scope cũ còn hiệu lực sau revoke | Vượt hạn quyền sau thu hồi | TTL, version, introspection hoặc online PDP |
-| Thiếu dữ liệu ancestry vẫn ALLOW | Sai phạm vi do parent chain hỏng | Fail closed khi thiếu/mâu thuẫn thuộc tính |
+| Checking only role name | Editor of project A edits document in project B | Verify role binding scope and actual resource |
+| Trusting client `tenantId` | Cross-tenant access | Resolve real tenant, membership, and scope server-side |
+| Role from tenant A used in B | Breaks tenant isolation | Bind every grant to tenant and resource tenant |
+| Inheriting across all graph links | Permissions leak across invalid references/shares | Only traverse relationships with defined inheritance semantics |
+| Read permission inferred as update/delete | Impact escalation | Separate clear actions, never infer from HTTP method |
+| Object grant applied to whole project | BOLA/IDOR | Match scope type and ID exactly |
+| Skipping ABAC after scope match | Exports restricted or legally held documents | Bind context/attribute policies |
+| Unbounded global admin | Compromised account affects whole system | Minimal scope, separate controls, audit |
+| Resource moved while old PERMIT cached | Access doesn't match new parent/tenant | Versioning and invalidation on resource moves |
+| Filtering only in UI | List/download APIs leak data | Filter/enforce on server |
+| Checking only first document of batch | Unauthorized remaining items still processed | Check every resource or full-set policy |
+| Old token scope remains valid after revoke | Post-revocation privilege bypass | TTL, versioning, introspection, or online PDP |
+| Missing ancestry data still ALLOWs | Wrong scope due to broken parent chain | Fail closed on missing/conflicting attributes |
 
-**BOLA/IDOR** thường là hậu quả trực tiếp của việc authorization chỉ kiểm tra action mà không ràng buộc với **đối tượng và scope thật**.
+**BOLA/IDOR** is often the direct consequence of authorization checking only the action without binding to the **real object and scope**.
 
-## 17. Audit và ma trận kiểm thử permission theo scope
+## 17. Auditing and Test Matrix for Scope-Based Permissions
 
-Một audit event hữu ích có thể lưu:
+A useful audit event can store:
 
 ~~~json
 {
@@ -655,86 +655,86 @@ Một audit event hữu ích có thể lưu:
 }
 ~~~
 
-Trường **matchedScope** giúp điều tra vì sao một ALLOW được áp dụng; khi DENY do không có grant thì có thể là null. Không log nguyên token, grant secret hay nội dung tài liệu.
+The **matchedScope** field helps investigate why an ALLOW applied; on a DENY due to missing grants, it can be null. Do not log raw tokens, grant secrets, or document contents.
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test Matrix
 
-Thiết lập tenant **north/south**, workspace **research/finance**, project **project-7/project-8** và document **doc-42/doc-99/doc-201** như sơ đồ mục 3.
+Set up tenants **north/south**, workspaces **research/finance**, projects **project-7/project-8**, and documents **doc-42/doc-99/doc-201** as in the section 3 diagram.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Editor project-7 update doc-42 thuộc project-7 | Có thể PERMIT nếu điều kiện policy thỏa |
-| Editor project-7 update doc-99 thuộc project-8 | DENY |
-| Viewer project-8 read doc-99 | Có thể PERMIT |
-| Viewer project-8 delete doc-99 | DENY |
-| Admin north thử update doc-201 thuộc south | DENY nếu không có grant xuyên tenant rõ |
-| Client đổi URL tenant north nhưng ID tài liệu của south | DENY theo tenant thực |
-| Grant object doc-42 thử đọc doc-99 | DENY |
-| Workspace viewer đọc document thuộc workspace khác | DENY |
-| Direct DENY tại doc-42 và ALLOW từ project-7 | DENY nếu policy chọn deny-overrides |
-| Folder bị ngắt kế thừa | Grant ở cha không cấp quyền xuống folder theo policy |
-| Document restricted, grant trong scope nhưng chưa MFA | DENY theo ABAC minh họa |
-| Batch gồm doc-42 và doc-201 | Không xử lý đối tượng ngoài scope; theo chính sách atomic/partial rõ |
-| Resource chuyển project trong khi đang UPDATE | Không dùng quyền theo project cũ nếu điều kiện đã thay đổi |
-| Thu hồi role assignment nhưng grant qua group còn | Kiểm tra effective permissions, không mặc định DENY |
-| Service ở north dùng delegated scope đọc tài liệu của south | DENY nếu không được ủy quyền xuyên tenant |
-| PDP/PIP thiếu tenant thật hoặc hierarchy | Fail closed, không suy PERMIT |
-| API list tài liệu tenant south với role ở north | Không trả record/metadata ngoài scope |
-| Cache PERMIT của doc-42 được dùng cho doc-99 | Bị phát hiện và chặn |
-| Người không có grant.manage sửa scope lên tenant | API quản lý quyền ở server DENY |
-| Role editor bị bổ sung permission delete | Review tất cả binding và impact trước khi áp dụng |
+| Editor project-7 updates doc-42 in project-7 | Can PERMIT if policy conditions hold |
+| Editor project-7 updates doc-99 in project-8 | DENY |
+| Viewer project-8 reads doc-99 | Can PERMIT |
+| Viewer project-8 deletes doc-99 | DENY |
+| Admin north tries to update doc-201 in south | DENY unless explicit cross-tenant grant exists |
+| Client switches URL to tenant north with south document ID | DENY per real tenant |
+| Object grant for doc-42 tries to read doc-99 | DENY |
+| Workspace viewer reads document in another workspace | DENY |
+| Direct DENY on doc-42 and ALLOW from project-7 | DENY if policy chooses deny-overrides |
+| Folder with inheritance disabled | Parent grant does not flow down to folder per policy |
+| Restricted document, grant in scope, no MFA | DENY per illustrative ABAC |
+| Batch with doc-42 and doc-201 | Do not process out-of-scope objects; follow clear atomic/partial policy |
+| Resource moves project during UPDATE | Do not use old project permission if conditions changed |
+| Role assignment revoked while group grant remains | Check effective permissions, do not assume DENY |
+| Service in north uses delegated scope to read south document | DENY unless cross-tenant delegated |
+| PDP/PIP missing real tenant or hierarchy | Fail closed, never infer PERMIT |
+| API lists tenant south documents with north role | Do not return out-of-scope records/metadata |
+| Cached PERMIT of doc-42 used for doc-99 | Detected and blocked |
+| User without grant.manage changes scope to tenant | Server permission management API DENYs |
+| Editor role gets delete permission added | Review all bindings and impact before applying |
 
-Kiểm thử cần thực thi ở API/server hoặc policy engine tích hợp với **đúng dữ liệu tài nguyên**, không chỉ kiểm tra nút UI bị ẩn. Bổ sung các endpoint export, download, GraphQL, search, job queue, webhook và file storage khi hệ thống có sử dụng.
+Tests must execute against the real API/server or integrated policy engine with **actual resource data**, not just checking that a UI button is hidden. Include export, download, GraphQL, search, job queue, webhook, and file storage endpoints where used by the system.
 
-## 18. Tình huống thực hành: quyền theo project và tenant
+## 18. Practical Scenario: Project and Tenant Permissions
 
-**Bối cảnh:** Nền tảng SaaS gồm tenant **atlas** và **nova**. Trong atlas có workspace **engineering** với hai project **core** và **mobile**.
+**Context:** A SaaS platform has tenants **atlas** and **nova**. Inside atlas, workspace **engineering** contains two projects **core** and **mobile**.
 
-- An là **editor** ở project core và **viewer** ở project mobile.
-- Bình là **tenant_admin** của atlas nhưng không có membership ở nova.
-- Tài liệu **core-spec** thuộc project core; **mobile-plan** thuộc project mobile.
-- Tài liệu **payroll** thuộc tenant nova, có ID mà client có thể đoán.
-- **core-secret** nằm trong project core nhưng có classification restricted và yêu cầu MFA để đọc.
-- Service **sync-worker** có quyền document.read chỉ trong project core.
+- An is **editor** in project core and **viewer** in project mobile.
+- Binh is **tenant_admin** of atlas but has no membership in nova.
+- Document **core-spec** belongs to project core; **mobile-plan** belongs to project mobile.
+- Document **payroll** belongs to tenant nova, with an ID guessable by clients.
+- **core-secret** is in project core but has restricted classification and requires MFA to read.
+- Service **sync-worker** has document.read permission only in project core.
 
-Hãy phân tích:
+Analyze:
 
-1. An có được cập nhật **core-spec** không? Còn **mobile-plan**?
-2. Nếu An được chia sẻ riêng quyền **document.read** trên mobile-plan, việc chia sẻ có cấp thêm quyền delete hay sửa cả project mobile không?
-3. Bình có thể sửa payroll bằng cách gửi đường dẫn atlas và đổi document ID không?
-4. Sync-worker có được dùng quyền read của project core để đọc payroll hoặc xóa core-spec không?
-5. An có thể đọc core-secret khi chưa MFA, dù là editor ở core không?
-6. Nếu core-spec được chuyển từ core sang mobile giữa lúc PEP kiểm tra và thực thi update, phải làm gì?
-7. Nếu một admin muốn cấp An role editor ở toàn tenant atlas thay vì riêng project core, vì sao đây là mở rộng quyền cần đánh giá?
-8. Cần audit những trường nào để giải thích một request bị DENY vì scope?
+1. Can An update **core-spec**? What about **mobile-plan**?
+2. If An is explicitly shared **document.read** on mobile-plan, does that share grant delete rights or edit access to the entire project mobile?
+3. Can Binh edit payroll by sending an atlas path and swapping the document ID?
+4. Can sync-worker use its read permission in project core to read payroll or delete core-spec?
+5. Can An read core-secret without MFA, despite being an editor in core?
+6. If core-spec moves from core to mobile between PEP check and update execution, what must happen?
+7. If an admin wants to grant An the editor role across all of tenant atlas instead of just project core, why is this a privilege expansion requiring review?
+8. What fields should be audited to explain why a request was DENIED due to scope?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. An có thể được PERMIT update core-spec nếu thỏa các điều kiện khác; update mobile-plan bị DENY nếu chỉ có viewer tại mobile.
-2. Không. ACL theo object và action chỉ cho đọc mobile-plan; không suy thành delete, update hoặc quyền trên project.
-3. Không. Resource thật thuộc nova; role tenant_admin của atlas không tự áp dụng cho nova.
-4. Không. Scope của service là core và action read; không bao phủ nova hay action delete.
-5. Không nếu policy ABAC yêu cầu MFA cho restricted document.
-6. Phải bảo đảm quyết định dựa trên vị trí và version hiện hành bằng transaction/conditional mutation hoặc kiểm tra lại có đồng bộ; không dùng PERMIT từ scope cũ.
-7. Vì từ một project được mở sang toàn bộ tenant, tăng số đối tượng có thể bị tác động; cần phê duyệt, least privilege và impact analysis.
-8. Ghi principal, action, resource ID, tenant thực, scope được xét/khớp, policy version, decision/reason, PEP enforcement, request ID và thời điểm; không ghi secret.
+1. An can receive PERMIT to update core-spec if other conditions hold; updating mobile-plan is DENIED if only holding viewer in mobile.
+2. No. Object- and action-level ACL only allows reading mobile-plan; it does not imply delete, update, or project-wide permissions.
+3. No. The real resource belongs to nova; atlas's tenant_admin role does not automatically apply to nova.
+4. No. The service's scope is core and action read; it does not cover nova or the delete action.
+5. No, if ABAC policy requires MFA for restricted documents.
+6. Ensure the decision relies on current location and version using transactions/conditional mutations or synchronized rechecks; do not use a PERMIT from the old scope.
+7. Because expanding from one project to the entire tenant increases the number of affected objects; it requires approval, least privilege, and impact analysis.
+8. Record principal, action, resource ID, real tenant, evaluated/matched scope, policy version, decision/reason, PEP enforcement, request ID, and timestamp; do not record secrets.
 
-## 19. Checklist thiết kế permission theo scope
+## 19. Scope-Based Permission Design Checklist
 
-- [ ] Mỗi role binding/grant có **scope type, scope ID và tenant** đáng tin cậy.
-- [ ] Permission được chuẩn hóa theo **action** nghiệp vụ, không suy quyền từ tên role.
-- [ ] Quy tắc **scope bao phủ resource** được viết và kiểm thử cho từng resource type.
-- [ ] Chỉ các quan hệ đã định nghĩa mới cho kế thừa; không nhầm reference với containment.
-- [ ] Tenant thực của resource được xác minh server-side, độc lập với client input.
-- [ ] RBAC, ABAC, ACL và DENY được kết hợp theo semantics rõ ràng.
-- [ ] Không có ALLOW phù hợp hoặc thiếu dữ liệu thì **deny by default / fail closed**.
-- [ ] PEP thực thi ở server cho read, update, delete, export và danh sách.
-- [ ] Bulk/job/delegation kiểm tra từng đối tượng và tenant theo chính sách.
-- [ ] Cache, token, resource move và revoke có version/invalidation phù hợp.
-- [ ] API cấp/thu hồi grant cũng có permission quản trị theo scope.
-- [ ] Audit ghi principal/action/resource/tenant/scope và kết quả thực thi.
-- [ ] Test BOLA/IDOR, cross-tenant, hierarchy, cache cũ và TOCTOU.
+- [ ] Does every role binding/grant have trusted **scope type, scope ID, and tenant**?
+- [ ] Are permissions standardized by business **action**, never inferred from role names?
+- [ ] Are **scope covers resource** rules written and tested for each resource type?
+- [ ] Do only defined relationships permit inheritance, without confusing references with containment?
+- [ ] Is the resource's true tenant verified server-side, independent of client input?
+- [ ] Are RBAC, ABAC, ACL, and DENY combined under clear semantics?
+- [ ] Without a matching ALLOW or when data is missing, does it **deny by default / fail closed**?
+- [ ] Does the PEP enforce on the server for read, update, delete, export, and list operations?
+- [ ] Do bulk/job/delegation paths check every object and tenant per policy?
+- [ ] Do caches, tokens, resource moves, and revocations have appropriate versioning/invalidation?
+- [ ] Do APIs for granting/revoking grants also enforce scoped administrative permissions?
+- [ ] Do audits record principal/action/resource/tenant/scope and enforcement outcomes?
+- [ ] Are BOLA/IDOR, cross-tenant, hierarchy, stale cache, and TOCTOU tested?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Permission theo scope kết hợp câu hỏi “được làm gì?” với “được làm trên tài nguyên nào?”** Một role hoặc grant chỉ tạo quyền trong **phạm vi và điều kiện đã được định nghĩa**, không mặc nhiên mở ra toàn tenant hay toàn hệ thống. Để quyết định đúng, server phải xác minh **principal, action, resource, context**, tenant thực, quan hệ cha–con, RBAC/ABAC, ACL cấp đối tượng và các chính sách hạn chế. Quyền ở scope cha chỉ được áp dụng xuống con khi policy cho phép; quyền ở tenant này không tự chuyển sang tenant khác. **Deny by default, fail closed, least privilege, thực thi tại PEP và kiểm thử object-level** là những nền tảng giúp mô hình scope tránh biến thành lỗ hổng truy cập.
+**Scope-based permissions combine the question "what can be done?" with "on which resources can it be done?"** A role or grant only creates permissions within **defined boundaries and conditions**, never automatically opening an entire tenant or the entire system. To decide accurately, the server must verify **principal, action, resource, context**, the true tenant, parent–child relationships, RBAC/ABAC, object-level ACLs, and restrictive policies. Permissions at a parent scope only apply downward when policy allows; permissions in one tenant never carry over to another tenant. **Deny by default, fail closed, least privilege, server-side PEP enforcement, and object-level testing** are the foundations that keep the scope model from turning into access vulnerabilities.

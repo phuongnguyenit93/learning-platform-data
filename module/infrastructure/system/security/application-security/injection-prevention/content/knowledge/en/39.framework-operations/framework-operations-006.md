@@ -1,39 +1,39 @@
-# JSON parser limits: Giới hạn xử lý JSON an toàn trong framework
+# JSON parser limits: safe JSON processing boundaries in frameworks
 
-## 1. JSON parser limits là gì?
+## 1. What are JSON parser limits?
 
-**JSON parser limits** là tập hợp những ràng buộc về **dung lượng, độ sâu, số phần tử, độ dài token, thời gian và tài nguyên** được áp dụng khi hệ thống tiếp nhận và diễn giải JSON. Mục đích là bảo đảm dữ liệu từ nguồn ít tin cậy không thể buộc ứng dụng tiêu tốn tài nguyên vô hạn, vượt hợp đồng dữ liệu hoặc len vào những interpreter phía sau dưới dạng cấu trúc điều khiển.
+**JSON parser limits** are the set of constraints on **size, depth, element counts, token lengths, time, and resources** enforced when a system ingests and interprets JSON. Their purpose is to ensure data from less-trusted sources cannot force the application into unbounded resource consumption, violate the data contract, or slip into downstream interpreters as control structures.
 
-Trong chương **Framework operations** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**, việc đặt JSON parser limits là một biện pháp **phòng vệ theo lớp** cho những API nhận JSON, song hành với **typed schema validation, parameterization, output encoding và authorization**. Module nghiên cứu injection khi dữ liệu chưa tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi, bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. JSON có thể chỉ là **vật mang dữ liệu**; nó trở thành nguy hiểm khi object, key hoặc string tiếp tục bị dùng như query syntax, template source, lệnh hoặc chỉ thị.
+Within the **Framework operations** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module, setting JSON parser limits is a **defense-in-depth** measure for JSON-accepting APIs alongside **typed schema validation, parameterization, output encoding, and authorization**. The module studies injection when untrusted data is interpreted as commands, queries, or executable syntax—covering SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection. JSON may simply be a **data carrier**; it turns dangerous when an object, key, or string subsequently serves as query syntax, template source, commands, or instructions.
 
-Một lỗi thường gặp là chỉ đặt `Content-Length` limit hoặc chỉ cấu hình `maxDepth` rồi kết luận API an toàn. Một document JSON có thể:
+A common mistake is setting only a `Content-Length` cap or `maxDepth` and declaring the API safe. A JSON document can be:
 
-- **Nhỏ nhưng rất sâu**, làm parser/validator/traversal lặp đệ quy.
-- **Nông nhưng rất rộng**, tạo nhiều object/array entries và làm cạn RAM.
-- Chứa **một string hoặc number token rất dài**, khiến parser tạo allocation tốn kém.
-- Nằm trong HTTP body **đã nén**, có wire size nhỏ nhưng size sau giải nén lớn.
-- Hợp lệ theo JSON grammar nhưng **sai schema, sai quyền hoặc có dynamic query operators**.
-- Được giải mã nhiều lần qua gateway, framework, service và database adapter với **các nghĩa khác nhau**.
-- Kích hoạt **DB fan-out, batch side effects, logging hoặc serialization** lớn dù parse thành công.
+- **Small yet very deep**, driving recursive parsing/validation/traversal.
+- **Shallow yet very wide**, creating vast object/array entries and exhausting RAM.
+- Containing **one huge string or number token**, forcing expensive parser allocations.
+- Carried inside a **compressed** HTTP body with a small wire size yet huge decompressed size.
+- Valid under JSON grammar yet **invalid in schema, unauthorized, or carrying dynamic query operators**.
+- Decoded repeatedly across gateway, framework, service, and database adapter with **differing interpretations**.
+- Triggering heavy **DB fan-out, batch side effects, logging, or serialization** even when parsing succeeds.
 
-> **Nguyên tắc:** Giới hạn phải được áp dụng **trước và trong khi** hệ thống tiêu thụ tài nguyên, và phải tiếp tục được enforce **sau parse theo schema/nghiệp vụ**. Không có một giá trị `maxJsonSize` duy nhất đủ bảo vệ mọi đường xử lý JSON.
+> **Principle:** Limits must apply **before and during** resource consumption, and must continue to be enforced **post-parse by schema/business rules**. No single `maxJsonSize` value adequately protects every JSON processing path.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xây dựng một **limit budget** cho raw bytes, decompressed bytes, depth, nodes, width, strings, keys, numbers và thời gian xử lý.
-2. Phân biệt **HTTP ingress limits**, **JSON parser limits**, **schema limits** và **business/query budgets**.
-3. Biết giới hạn nào **ngăn chi phí trước parse**, giới hạn nào chỉ kiểm được **sau khi parse**.
-4. Cấu hình hoặc kiểm tra các framework phổ biến: **Express/Node.js, Python/Flask/FastAPI, Java/Jackson/Spring, .NET, Go và PHP**.
-5. Phân biệt **JSON syntax**, media type, charset, duplicate keys, numeric precision và parser differential.
-6. Chặn nested JSON được dùng làm **NoSQL operators, mass assignment hoặc resource-intensive query AST**.
-7. Viết test oracle đo **status, side effects, resource usage và error disclosure** thay vì chỉ tìm HTTP 500.
-8. Thiết kế metrics, alert, rollout, exception policy và regression tests cho parser limits.
-9. Tìm các **đường parse ẩn** trong middleware, queues, log collectors và dependencies.
-10. Giải thích tại sao limit là **defense in depth**, không thay parameterization, authentication/authorization và output encoding.
+1. Construct a **limit budget** covering raw bytes, decompressed bytes, depth, nodes, width, strings, keys, numbers, and processing time.
+2. Distinguish **HTTP ingress limits**, **JSON parser limits**, **schema limits**, and **business/query budgets**.
+3. Identify which limits **prevent pre-parse costs** and which can only be checked **post-parse**.
+4. Configure or inspect popular frameworks: **Express/Node.js, Python/Flask/FastAPI, Java/Jackson/Spring, .NET, Go, and PHP**.
+5. Distinguish **JSON syntax**, media types, charsets, duplicate keys, numeric precision, and parser differentials.
+6. Block nested JSON from serving as **NoSQL operators, mass assignment, or resource-intensive query ASTs**.
+7. Write test oracles measuring **status, side effects, resource usage, and error disclosure** rather than checking only for HTTP 500.
+8. Design metrics, alerts, rollouts, exception policies, and regression tests for parser limits.
+9. Locate **hidden parsing paths** in middleware, queues, log collectors, and dependencies.
+10. Explain why limits are **defense in depth**, never replacing parameterization, authentication/authorization, or output encoding.
 
-## 2. Ranh giới tin cậy và pipeline thực thi JSON
+## 2. Trust boundaries and the JSON execution pipeline
 
 ~~~mermaid
 flowchart TD
@@ -50,59 +50,59 @@ flowchart TD
     I --> L["DB/resource budgets"]
     J --> L
     K --> M["Output/serialization budgets"]
-    B -. "vượt giới hạn" .-> R["Safe reject; no side effects"]
-    D -. "vượt giới hạn" .-> R
-    E -. "vượt giới hạn" .-> R
-    F -. "vượt giới hạn" .-> R
+    B -. "limit exceeded" .-> R["Safe reject; no side effects"]
+    D -. "limit exceeded" .-> R
+    E -. "limit exceeded" .-> R
+    F -. "limit exceeded" .-> R
 ~~~
 
-### 2.1. Vì sao phải chia nhiều tầng?
+### 2.1. Why divide across multiple layers?
 
-Một reverse proxy có thể giới hạn **độ dài HTTP body** nhưng không biết cấu trúc JSON. Parser có thể giới hạn nesting depth nhưng không biết **user có quyền sửa `role` không**. Schema có thể giới hạn `items` tối đa 100 nhưng không biết mỗi item khiến ứng dụng chạy **10 truy vấn DB hoặc 5 network calls**. Mỗi lớp cần một **ngân sách đo được**.
+A reverse proxy can cap **HTTP body length** without knowing JSON structure. A parser can cap nesting depth without knowing **whether the user may edit `role`**. A schema can cap `items` at 100 without knowing each item triggers **10 DB queries or 5 network calls**. Each layer needs a **measurable budget**.
 
-### 2.2. Các nguồn ít tin cậy
+### 2.2. Less-trusted sources
 
-- HTTP JSON APIs và GraphQL-over-HTTP JSON envelope.
-- JSON trong một trường form, multipart upload hoặc WebSocket message.
-- Webhook và third-party API responses mà app gọi ra.
-- Queue/kafka jobs chứa JSON do user/partner khởi tạo.
-- JSON cất trong database, Redis, object storage rồi deserialize sau.
-- JSON trong file import, ZIP package, test fixture hoặc serialized log.
-- JSON được tạo bởi LLM/tool và truyền vào command handlers.
+- HTTP JSON APIs and GraphQL-over-HTTP JSON envelopes.
+- JSON inside a form field, multipart upload, or WebSocket message.
+- Webhooks and third-party API responses fetched by the app.
+- Queue/Kafka jobs containing JSON initiated by users/partners.
+- JSON stored in databases, Redis, or object storage and deserialized later.
+- JSON inside import files, ZIP packages, test fixtures, or serialized logs.
+- JSON generated by LLMs/tools and passed to command handlers.
 
-**Lấy từ service nội bộ hoặc database không làm dữ liệu tự trở nên tin cậy.** Một giá trị ít tin cậy có thể được **lưu và parse lại** ở worker có quyền cao hơn.
+**Reading from an internal service or database does not make data inherently trusted.** Untrusted values can be **stored and re-parsed** inside a higher-privilege worker.
 
-### 2.3. Tài nguyên bị ảnh hưởng
+### 2.3. Affected resources
 
-| Tài nguyên | Đường tiêu thụ | Nguy cơ |
+| Resource | Consumption path | Risk |
 | --- | --- | --- |
 | Network | Wire upload/decompression | Bandwidth, memory, slow-body saturation. |
-| CPU | Unicode decoding, tokenize, numeric parse | Long tokens, repeated work, request storms. |
-| Heap | Tree build, DTO mapping, JSON copies | Large strings, many nodes, buffering. |
+| CPU | Unicode decoding, tokenizing, numeric parsing | Long tokens, repeated work, request storms. |
+| Heap | Tree building, DTO mapping, JSON copies | Large strings, many nodes, buffering. |
 | Stack | Recursive parser/validator/serializer | Deeply nested arrays/objects. |
 | DB | Nested filters, joins, batch operations | Query-cost amplification, unauthorized scope. |
-| Worker pool | Validation, retry, queue processing | Concurrency exhaustion, retry storms. |
-| Logs/APM | Dump raw body/error context | PII leakage, high cardinality, storage exhaustion. |
-| Response | Serialization/HTML rendering | Large output, cache errors, secondary injection. |
+| Worker pool | Validation, retries, queue processing | Concurrency exhaustion, retry storms. |
+| Logs/APM | Dumping raw bodies/error context | PII leakage, high cardinality, storage exhaustion. |
+| Response | Serialization/HTML rendering | Huge outputs, cache errors, secondary injection. |
 
-## 3. Bảng phân loại giới hạn theo thời điểm
+## 3. Classification table of limits by enforcement timing
 
-| Limit | Nơi áp dụng tốt nhất | Tránh hiểu nhầm |
+| Limit | Best enforcement point | Misconceptions to avoid |
 | --- | --- | --- |
-| **Wire body bytes** | Edge/load balancer/web server trước buffer. | Không tự bằng decompressed bytes. |
-| **Decoded/decompressed body bytes** | Bounded streaming decoder trước JSON parse. | Không chỉ tin `Content-Length` do client khai. |
-| **Character/UTF-8 policy** | Decoder/parser theo media type. | Bytes khác Unicode scalar/code-unit count. |
-| **Nesting depth** | Streaming JSON parser/tokenizer nếu hỗ trợ. | Post-parse depth check không bảo vệ parser trước đó. |
-| **Max string/number token** | Tokenizer/parser có built-in constraints. | Tổng body nhỏ không thay token constraints ở workload lớn. |
-| **Object key/array width** | Streaming parser hoặc DTO/schema traversal. | Depth cap không giới hạn width. |
-| **Total nodes/fields** | Parser token budget hoặc bounded traversal. | Một triệu node vẫn có thể nằm ở depth 2. |
-| **Schema field/range/enum** | Typed schema validator. | JSON syntax hợp lệ không phải business-valid. |
-| **Operation/query cost** | Query builder, service layer, DB. | Limit JSON size không chặn N+1 queries. |
-| **Total work/time** | Worker deadline + cancellation + quotas. | HTTP timeout không luôn dừng worker. |
-| **Response bytes** | Renderer/serializer/proxy. | Input nhỏ có thể sinh output lớn. |
-| **Per-actor throughput** | Gateway/rate limiter/queue. | Per-request cap không chặn request flood. |
+| **Wire body bytes** | Edge/load balancer/web server before buffering. | Not equal to decompressed bytes. |
+| **Decoded/decompressed body bytes** | Bounded streaming decoder before JSON parse. | Never trust client-declared `Content-Length` alone. |
+| **Character/UTF-8 policy** | Decoder/parser per media type. | Bytes differ from Unicode scalar/code-unit counts. |
+| **Nesting depth** | Streaming JSON parser/tokenizer if supported. | Post-parse depth check does not protect the parser beforehand. |
+| **Max string/number token** | Tokenizer/parser with built-in constraints. | Small total body does not replace token constraints under heavy load. |
+| **Object key/array width** | Streaming parser or DTO/schema traversal. | Depth caps do not restrict width. |
+| **Total nodes/fields** | Parser token budget or bounded traversal. | A million nodes can still sit at depth 2. |
+| **Schema field/range/enum** | Typed schema validator. | Valid JSON syntax is not business-valid. |
+| **Operation/query cost** | Query builder, service layer, DB. | JSON size limits do not stop N+1 queries. |
+| **Total work/time** | Worker deadline + cancellation + quotas. | HTTP timeouts do not always halt workers. |
+| **Response bytes** | Renderer/serializer/proxy. | Tiny inputs can produce huge outputs. |
+| **Per-actor throughput** | Gateway/rate limiter/queue. | Per-request caps do not stop request floods. |
 
-### 3.1. Một budget phải bao phủ cả quá trình
+### 3.1. Budgets must cover the full lifecycle
 
 ~~~text
 wire bytes → decoded bytes → parser tokens → validated DTO
@@ -110,24 +110,24 @@ wire bytes → decoded bytes → parser tokens → validated DTO
           → response bytes → logging / APM
 ~~~
 
-Nếu chỉ giới hạn đoạn giữa, hệ thống vẫn có thể bị **decompression bomb**, **query fan-out** hoặc **response amplification**. Các ngân sách không nhất thiết dùng cùng một ngưỡng hoặc đơn vị.
+Capping only the middle leaves the system exposed to **decompression bombs**, **query fan-out**, or **response amplification**. Budgets need not share identical thresholds or units.
 
-### 3.2. Bản đồ các failure modes
+### 3.2. Failure mode mapping
 
-- `413 Payload Too Large`: body vượt request size theo contract.
-- `400 Bad Request`: malformed JSON hoặc HTTP/media-type parse error phù hợp.
-- `415 Unsupported Media Type`: Content-Type/Content-Encoding không được hỗ trợ theo API.
-- `422 Unprocessable Content`: JSON đúng syntax nhưng sai kiểu/schema/business contract nếu API dùng mã này.
-- `429 Too Many Requests`: vượt request rate/quota.
-- `503 Service Unavailable` hoặc lỗi phù hợp: service quá tải thật; không nên biến mọi input không hợp lệ thành 503.
+- `413 Payload Too Large`: body exceeds request size contract.
+- `400 Bad Request`: malformed JSON or appropriate HTTP/media-type parse error.
+- `415 Unsupported Media Type`: unsupported Content-Type/Content-Encoding per API.
+- `422 Unprocessable Content`: syntactically valid JSON violating types/schema/business contract where the API uses this code.
+- `429 Too Many Requests`: request rate/quota exceeded.
+- `503 Service Unavailable` or appropriate error: genuine service overload; never turn every invalid input into 503.
 
-**HTTP status cụ thể là API contract**, không phải mã cứng phổ quát. Quan trọng là reject có kiểm soát, không lộ internal parser details và **không có side effects ngoài ý định**.
+**Exact HTTP status codes are API contracts**, not universal hardcoded constants. What matters is controlled rejection, zero internal parser leakage, and **zero unintended side effects**.
 
-## 4. Raw bytes, decoded bytes và ký tự: không cùng một số
+## 4. Raw bytes, decoded bytes, and characters are not the same number
 
-### 4.1. Content-Length không phải oracle tuyệt đối
+### 4.1. Content-Length is not an infallible oracle
 
-HTTP `Content-Length` mô tả kích thước body trong một dạng truyền cụ thể. Header có thể thiếu, sai hoặc request có transport semantics khác; không sử dụng nó như bằng chứng duy nhất. Server cần **đếm bytes thực đọc** và xử lý request framing theo HTTP implementation an toàn.
+HTTP `Content-Length` describes body size in one specific transfer form. The header may be missing, wrong, or subject to different transport semantics; never use it as sole proof. The server must **count actual bytes read** and handle request framing via a secure HTTP implementation.
 
 ### 4.2. Compressed request bodies
 
@@ -138,9 +138,9 @@ decompressed JSON:  200 KiB
 parser allocations: potentially more
 ~~~
 
-Con số minh họa, không phải compression ratio của một payload cụ thể. Nếu edge chỉ giới hạn **compressed input bytes** còn framework tự giải nén sau đó, ngân sách sau giải nén có thể bị vượt. Cần **reject compressed requests nếu không cần**, hoặc limit **compressed bytes + decompressed bytes + decompression time/ratio** trong pipeline được kiểm soát.
+Numbers are illustrative, not a specific payload's compression ratio. If the edge caps only **compressed input bytes** while the framework auto-decompresses afterward, the post-decompression budget can be blown. Either **reject compressed requests when unnecessary**, or bound **compressed bytes + decompressed bytes + decompression time/ratio** inside a controlled pipeline.
 
-### 4.3. Mỗi lần copy có thể tăng peak memory
+### 4.3. Every copy multiplies peak memory
 
 ~~~text
 request buffer
@@ -151,21 +151,21 @@ request buffer
  + serialized log/error body
 ~~~
 
-Một request 64 KiB **không đảm bảo** chỉ dùng 64 KiB heap; allocation/GC pressure có thể lớn hơn vì nhiều bản biểu diễn. Chọn ngưỡng dựa trên **profiling và concurrency**, không lấy wire size làm RAM estimate.
+A 64 KiB request **is not guaranteed** to consume only 64 KiB of heap; allocations/GC pressure can be much larger across representations. Pick thresholds from **profiling and concurrency**, not wire size as a RAM estimate.
 
-### 4.4. UTF-8 và Unicode code points
+### 4.4. UTF-8 and Unicode code points
 
-`"café"` có số UTF-8 bytes khác số characters tùy representation; JavaScript string `length` đếm UTF-16 code units, Python `len` đếm code points, Go `len(string)` đếm bytes. Nếu contract nói **tối đa 100 characters**, phải định nghĩa **byte, Unicode scalar, grapheme cluster hay code units**, và dùng đúng validator. Parser limit và business UI length limit có thể khác đơn vị.
+`"café"` has differing UTF-8 byte counts vs character counts depending on representation; JavaScript string `length` counts UTF-16 code units, Python `len` counts code points, and Go `len(string)` counts bytes. If a contract states **maximum 100 characters**, specify **bytes, Unicode scalars, grapheme clusters, or code units**, and use the matching validator. Parser limits and business UI length limits may use different units.
 
-### 4.5. Không tự động decode lặp nhiều lần
+### 4.5. Never decode repeatedly in a loop
 
-Một JSON string chứa `"\\u003c"` ở raw text có một quá trình **JSON escape decoding** theo parser; nếu code lại HTML decode hoặc URL decode bất chấp ngữ cảnh, data có thể chuyển nghĩa. Limit và validation phải gắn với **representation stage**. Không dùng loop “decode đến khi không đổi” rồi gọi đó là sanitizer.
+A JSON string containing `"\\u003c"` in raw text undergoes one **JSON escape decoding** pass in the parser; if code then runs HTML decoding or URL decoding regardless of context, data can shift meaning. Limits and validation must bind to the **representation stage**. Never loop “decode until unchanged” and call that a sanitizer.
 
-## 5. Giới hạn độ sâu lồng nhau (nesting depth)
+## 5. Nesting depth limits
 
-JSON cho phép object và array được lồng nhau. Một document có rất ít bytes vẫn có thể gây **đệ quy sâu** trong parser, mapper, validator, renderer hoặc generic tree traversal.
+JSON allows nested objects and arrays. A tiny-byte document can still cause **deep recursion** inside parsers, mappers, validators, renderers, or generic tree traversals.
 
-### 5.1. Định nghĩa độ sâu phải rõ
+### 5.1. Depth must be defined clearly
 
 ~~~json
 {
@@ -179,30 +179,30 @@ JSON cho phép object và array được lồng nhau. Một document có rất �
 }
 ~~~
 
-Nếu root object tính là depth 1, hai object bên trong và array có thể làm depth lớn hơn các giới hạn nhỏ. **Libraries không nhất thiết đếm depth giống hệt nhau**; hãy kiểm semantics/version và test boundary `N-1, N, N+1`.
+If the root object counts as depth 1, two inner objects plus an array can exceed tight limits. **Libraries do not necessarily count depth identically**; inspect version semantics and test boundaries `N-1, N, N+1`.
 
-### 5.2. Kiểm trước và sau parser
+### 5.2. Enforce both pre-parse and post-parse
 
-- **Parser-level max depth**: có giá trị mạnh hơn vì chặn khi token nesting vượt ngưỡng.
-- **Schema-level max depth**: cần khi contract có cấu trúc tự đệ quy hoặc field dạng JSON tùy ý.
-- **Business operation depth**: ví dụ một filter tree có thể cho tối đa hai nhóm AND/OR dù parser nhận depth 32.
+- **Parser-level max depth**: stronger defense because it aborts as token nesting crosses the limit.
+- **Schema-level max depth**: needed when contracts allow recursive structures or arbitrary JSON fields.
+- **Business operation depth**: e.g., a filter tree may permit at most two AND/OR groups even if the parser allows depth 32.
 
-### 5.3. Ngưỡng không phải “càng cao càng tốt”
+### 5.3. Thresholds are not “higher is better”
 
-Một endpoint profile update có object cố định 3 tầng không cần nhận depth 1.000. Một endpoint import document tree có thể cần sâu hơn nhưng phải có **budget và worker isolation riêng**. Chọn ngưỡng từ **dữ liệu hợp lệ, peak workload, parser behavior và rủi ro**, rồi test compatibility.
+A profile update endpoint with a fixed 3-level object has no reason to accept depth 1,000. A document-tree import endpoint may need deeper nesting, yet must have its own **dedicated budget and worker isolation**. Pick thresholds from **valid data, peak workload, parser behavior, and risk**, then test compatibility.
 
-### 5.4. Limit sau parse có điểm mù
+### 5.4. Post-parse limits have a blind spot
 
 ~~~text
 parse(raw)  -> parsed tree already allocated
 checkDepth(tree) -> reject
 ~~~
 
-Dù reject đúng schema, **chi phí parsing đã phát sinh**. Với bodies nhỏ có byte cap cứng, hậu kiểm có thể phù hợp như một lớp thêm; với input lớn, ưu tiên parser/tokenizer có **depth enforcement trước khi xây toàn bộ cây**.
+Even when the schema rejects properly, **parsing cost has already been paid**. For small bodies under hard byte caps, post-checks may suffice as an extra layer; for larger inputs, prefer parsers/tokenizers enforcing **depth before building the full tree**.
 
-## 6. Độ rộng, số nodes và độ dài arrays/objects
+## 6. Width, node counts, and array/object lengths
 
-### 6.1. Depth 2 vẫn có thể rất lớn
+### 6.1. Depth 2 can still be huge
 
 ~~~json
 {
@@ -210,28 +210,28 @@ Dù reject đúng schema, **chi phí parsing đã phát sinh**. Với bodies nh�
 }
 ~~~
 
-Bản ví dụ nhỏ; thực tế một array có thể có rất nhiều phần tử nhưng depth không đổi. Nếu mỗi phần tử dẫn tới DB lookup, **`maxDepth` không chặn batch fan-out**.
+This example is tiny; in practice an array can hold vast numbers of items at constant depth. If each element triggers a DB lookup, **`maxDepth` does not stop batch fan-out**.
 
-### 6.2. Đếm theo nhiều chiều
+### 6.2. Measure across multiple dimensions
 
-- `maxArrayItems` trên từng array.
-- `maxObjectMembers` trên từng object.
-- `maxTotalNodes` trên cả tree.
-- `maxTotalKeys` hoặc tổng byte của keys.
-- `maxDistinctItems` nếu operation yêu cầu IDs duy nhất.
-- `maxBatchOperations` và `maxRowsAffected` trong tầng nghiệp vụ.
+- `maxArrayItems` per array.
+- `maxObjectMembers` per object.
+- `maxTotalNodes` across the whole tree.
+- `maxTotalKeys` or total key bytes.
+- `maxDistinctItems` when operations require unique IDs.
+- `maxBatchOperations` and `maxRowsAffected` in the business layer.
 
-### 6.3. Những sự khác nhau cần test
+### 6.3. Differences that must be tested
 
-Một array 100 items có thể hợp lệ cho bulk import nhưng **không hợp lệ** cho `filter.roles` chỉ nhận tối đa 3 giá trị. Các limits cần **schema-path-specific** ngoài budget toàn cục.
+A 100-item array may be valid for bulk import yet **invalid** for `filter.roles` capped at 3 values. Limits must be **schema-path-specific** in addition to global budgets.
 
-### 6.4. Duplicates và array amplification
+### 6.4. Duplicates and array amplification
 
-Một request có thể chứa lặp cùng ID hoặc object nhiều lần; uniqueness policy có thể giảm duplicate side effects nhưng **không thay raw size, count và per-actor rate controls**. Không nên gom/khử trùng lặp rồi bỏ qua việc client gửi 100.000 items ngoài contract.
+A request may repeat the same ID or object thousands of times; deduplication reduces duplicate side effects yet **does not replace raw size, count, and per-actor rate controls**. Never deduplicate silently and ignore a client sending 100,000 out-of-contract items.
 
-## 7. String và property-name limits
+## 7. String and property-name limits
 
-### 7.1. Một string token dài là một kiểu tấn công tài nguyên
+### 7.1. One long string token is a resource attack vector
 
 ~~~json
 {
@@ -239,29 +239,29 @@ Một request có thể chứa lặp cùng ID hoặc object nhiều lần; uniqu
 }
 ~~~
 
-Một trường `message` có thể dài vượt hàng MB dù tree chỉ có hai nodes. Parser sẽ cần đọc/giải mã escaped content; serializer/logging có thể copy string thêm lần nữa.
+A single `message` field can span megabytes while the tree has just two nodes. The parser still reads/decodes escaped contents; serializers/loggers may copy the string again.
 
-### 7.2. Phân biệt ba loại ngưỡng
+### 7.2. Distinguish three threshold types
 
-1. **Tokenizer max string token length:** bảo vệ giai đoạn parse, tùy parser có hỗ trợ.
-2. **Business field length:** `displayName` tối đa 80 chars, `comment` tối đa 2.000 chars.
-3. **Total string bytes/chars:** ngăn quá nhiều strings riêng lẻ nhưng tổng content lớn.
+1. **Tokenizer max string token length:** protects the parse stage where supported by the parser.
+2. **Business field length:** `displayName` max 80 chars, `comment` max 2,000 chars.
+3. **Total string bytes/chars:** prevents many modest strings aggregating into huge content.
 
-### 7.3. Object property names cũng là input
+### 7.3. Object property names are input too
 
-Một tên key rất dài hoặc chứa Unicode phức tạp có thể tiêu tốn hashing/lookup memory và gây log cardinality nếu được dùng như label. Với DTO cố định, **reject unknown properties** và đặt limits lên tên key. Với dictionary dynamic, giới hạn **key count, key length, allowed grammar và value types**.
+Very long keys or complex Unicode keys consume hashing/lookup memory and inflate log cardinality if emitted as labels. For fixed DTOs, **reject unknown properties** and cap key lengths. For dynamic dictionaries, limit **key count, key length, allowed grammar, and value types**.
 
-### 7.4. Unicode escape và decoded length
+### 7.4. Unicode escapes and decoded length
 
-Raw `"\\u0061"` và decoded `"a"` có độ dài bytes khác nhau. Đừng suy rằng body nhỏ hoặc byte-count raw tương đương decoded char-count. Một số engines có giới hạn token length sau decode; test **đúng thứ mà phiên bản thư viện đó đo**.
+Raw `"\\u0061"` and decoded `"a"` differ in byte length. Never assume small raw body/byte counts equal decoded character counts. Some engines apply token-length limits after decoding; test **exactly what your library version measures**.
 
-### 7.5. Error response không nên echo nguyên trường dài
+### 7.5. Error responses must not echo long fields
 
-Khi validation fail, không trả `"invalid value: ..."` với full string hoặc serialize raw object vào stack/log. Dùng **field path code (đã kiểm), reason code, request ID và bounded metadata**; không tạo **response amplification và data leakage** trong error handler.
+On validation failure, never return `"invalid value: ..."` with the full string or serialize the raw object into stacks/logs. Emit a **validated field path code, reason code, request ID, and bounded metadata**; avoid **response amplification and data leakage** in error handlers.
 
-## 8. JSON numbers, precision và token length
+## 8. JSON numbers, precision, and token length
 
-### 8.1. JSON number grammar khác kiểu số của runtime
+### 8.1. JSON number grammar differs from runtime numeric types
 
 ~~~json
 {
@@ -271,26 +271,26 @@ Khi validation fail, không trả `"invalid value: ..."` với full string hoặ
 }
 ~~~
 
-JSON grammar cho phép integer/fraction/exponent nhưng **ứng dụng** có thể chỉ chấp nhận positive integer nhỏ. Một parser dùng IEEE-754 `Number`, một parser dùng 64-bit integer, parser khác dùng arbitrary precision: cùng bytes có thể được xử lý khác nhau.
+JSON grammar permits integers/fractions/exponents, yet **applications** often accept only small positive integers. One parser uses IEEE-754 `Number`, another 64-bit integers, and another arbitrary precision: identical bytes can be handled differently.
 
-### 8.2. Number token quá dài
+### 8.2. Overlong number tokens
 
-Một dãy hàng nghìn digits có thể khiến parser/arbitrary precision converter tốn CPU/RAM. Nếu parser hỗ trợ `maxNumberLength`, nên cấu hình. Ngoài ra **raw body limit, per-field numeric type/range, fixed decimal precision** rất quan trọng.
+A digit sequence thousands of characters long can make parsers/arbitrary-precision converters burn CPU/RAM. Configure `maxNumberLength` if supported. Additionally, enforce **raw body limits, per-field numeric types/ranges, and fixed decimal precision**.
 
-### 8.3. Numeric coercion và security
+### 8.3. Numeric coercion and security
 
-- `true` không được coi là số 1 khi field yêu cầu integer.
-- `"100"` không tự thành integer nếu contract dùng strict type.
-- `1.9` không nên bị truncate thành 1 để vượt check.
-- Number ID lớn có thể mất precision trong JavaScript.
-- `-0` có thể có representation khác qua runtimes.
-- `1e100` có thể ngoài business range dù JSON syntax hợp lệ.
+- `true` must not count as 1 when a field requires an integer.
+- `"100"` must not silently become an integer if the contract enforces strict types.
+- `1.9` must not truncate to 1 to pass a check.
+- Large numeric IDs lose precision in JavaScript.
+- `-0` may serialize differently across runtimes.
+- `1e100` may fall outside business ranges even though JSON syntax is valid.
 
 ### 8.4. Nonstandard literals
 
-`NaN`, `Infinity` và comments không thuộc **JSON grammar chuẩn**, dù một số parsers có chế độ mở rộng hoặc mặc định riêng. Định nghĩa strict mode rõ và test parser implementation thực tế; **không silently accept extensions** ở endpoint security-sensitive nếu contract không cho.
+`NaN`, `Infinity`, and comments are not part of **standard JSON grammar**, though some parsers offer extensions or permissive defaults. Enforce strict mode explicitly and test the real parser implementation; **never silently accept extensions** on security-sensitive endpoints unless contracted.
 
-## 9. Duplicate keys, casing và parser differentials
+## 9. Duplicate keys, casing, and parser differentials
 
 ### 9.1. Duplicate member names
 
@@ -301,56 +301,56 @@ Một dãy hàng nghìn digits có thể khiến parser/arbitrary precision conv
 }
 ~~~
 
-Tài liệu có duplicate names là **một trường hợp cần policy rõ**. Parsers có thể first-wins, last-wins, reject hoặc giữ các pairs. Nếu gateway kiểm một nghĩa còn backend sử dụng nghĩa khác, authorization/validation có thể bị vô hiệu.
+Documents with duplicate names **require explicit policy**. Parsers may apply first-wins, last-wins, rejection, or keep pairs. If the gateway inspects one value while the backend uses another, authorization/validation can fail.
 
-### 9.2. Reject duplicate keys tại ingress khi cần
+### 9.2. Reject duplicate keys at ingress when necessary
 
-Với những API thay role, quyền, thanh toán hoặc filter, policy **từ chối duplicate members trong từng object** dễ review hơn so với mơ hồ first/last-wins. Nếu parser đã tạo map, thông tin duplicate có thể **biến mất**; schema validator chạy sau đó không thể tự phát hiện raw duplicates.
+For APIs altering roles, permissions, payments, or filters, **rejecting duplicate members in every object** is easier to audit than first/last-wins ambiguity. Once a parser builds a map, duplicate information **vanishes**; post-parse schema validators cannot detect raw duplicates afterward.
 
-### 9.3. Tên trường và case-insensitive binding
+### 9.3. Field names and case-insensitive binding
 
-`"isAdmin"`, `"isadmin"` và `"ISADMIN"` có thể khác nhau hoặc được mapper coi tương đương, tùy framework/config. Một reverse proxy dùng exact-match allowlist nhưng DTO binder dùng case-insensitive names có thể tạo mismatch. Hãy kiểm **tên keys trong raw JSON và field binding thực tế**, không giả định mọi stack dùng cùng policy.
+`"isAdmin"`, `"isadmin"`, and `"ISADMIN"` may be treated as distinct or equivalent depending on framework/config. A reverse proxy enforcing a case-sensitive allowlist while a DTO binder matches case-insensitively creates a mismatch. Inspect **raw JSON key names and actual field binding**, rather than assuming every stack follows the same policy.
 
 ### 9.4. Unicode normalization
 
-Hai property names có thể giống nhau về hiển thị nhưng khác Unicode code points. JSON parser không phải Unicode normalization service. Nếu hệ thống canonicalize names trước validation nhưng mapping lại diễn giải bằng cách khác, có thể sinh alias confusion. Với security-sensitive DTO, ưu tiên **fixed ASCII property names và reject unknown keys** thay vì hỗ trợ tùy tiện nhiều aliases.
+Two property names can look identical while having different Unicode code points. JSON parsers are not Unicode normalization services. If one layer canonicalizes names before validation while a mapper interprets differently, alias confusion can occur. For security-sensitive DTOs, prefer **fixed ASCII property names and reject unknown keys** instead of supporting arbitrary aliases.
 
-### 9.5. Không phải mọi khác biệt đều là exploit
+### 9.5. Not every discrepancy is an exploit
 
-Một tầng chọn first value và tầng khác chọn last value chưa tự chứng minh privilege bypass. Cần chỉ ra **tầng validate A → tầng execute B**, request reachability và side effects. Ghi `PARSER_DIFFERENTIAL_CANDIDATE` nếu chưa có bằng chứng về impact.
+One layer picking first and another picking last does not automatically prove privilege bypass. You must demonstrate **layer A validates → layer B executes**, reachability, and side effects. Record `PARSER_DIFFERENTIAL_CANDIDATE` until impact is evidenced.
 
-## 10. Strict JSON grammar và Content-Type policy
+## 10. Strict JSON grammar and Content-Type policy
 
-### 10.1. Chỉ nhận media types được contract công nhận
+### 10.1. Accept only contracted media types
 
-Một endpoint JSON có thể dùng `application/json` hoặc media type dạng `application/*+json` nếu contract cho phép. Không tự parse body như JSON khi client gửi `text/plain`, multipart, XML hoặc một type không được hỗ trợ, trừ khi route được thiết kế rõ ràng như vậy.
+A JSON endpoint can accept `application/json` or `application/*+json` if contracted. Never auto-parse a body as JSON when clients send `text/plain`, multipart, XML, or an unsupported type, unless the route is explicitly designed for it.
 
-### 10.2. Kiểm Content-Encoding riêng
+### 10.2. Check Content-Encoding separately
 
-`Content-Type` mô tả media type, còn `Content-Encoding` mô tả encoding như gzip/br. Một API không hỗ trợ compressed request bodies nên **từ chối encoding đó** hoặc yêu cầu edge giải nén theo quota được kiểm soát. Không để client chọn decode chain không giới hạn.
+`Content-Type` describes the media type, whereas `Content-Encoding` describes encodings like gzip/br. An API not supporting compressed request bodies should **reject those encodings** or require the edge to decompress under controlled quotas. Never let clients chain arbitrary decode layers.
 
-### 10.3. Charset và BOM
+### 10.3. Charset and BOM
 
-JSON trao đổi qua mạng thường dùng UTF-8. Tránh “thử mọi charset” khác nhau giữa proxy/backend; quy định charset/Unicode behavior và xử lý BOM theo parser/standard/API version. Invalid encoding phải **reject có kiểm soát**, không tự thay thế bytes mất mát rồi làm authentication/query khác nghĩa.
+Network JSON normally uses UTF-8. Avoid “trying every charset” inconsistently between proxy and backend; standardize charset/Unicode behavior and BOM handling per parser/standard/API version. Invalid encodings must **fail cleanly**, never substituting lossy replacement bytes that alter authentication/queries.
 
 ### 10.4. Top-level scalars
 
-JSON grammar có thể cho top-level string, number, boolean hoặc null nhưng một API business thường chỉ nhận **object**. Parser chấp nhận syntax không có nghĩa DTO contract cho phép. Ví dụ `"hello"` là JSON hợp lệ nhưng sai endpoint yêu cầu `{"filter":...}`.
+JSON grammar allows top-level strings, numbers, booleans, or null, yet business APIs usually expect an **object**. Syntactic acceptance does not mean the DTO contract permits it. For example, `"hello"` is valid JSON yet invalid on an endpoint expecting `{"filter":...}`.
 
-### 10.5. Trailing data và extension syntax
+### 10.5. Trailing data and extension syntax
 
 ~~~text
 {"a":1}{"b":2}
 {"a":1} trailing-junk
 ~~~
 
-Một API nhận **một JSON document** phải từ chối khi có giá trị thứ hai hoặc non-whitespace trailing bytes. Với NDJSON hoặc streaming multiple records, đó là **format khác** cần parser/budgets riêng, không nên lẫn với JSON endpoint.
+An API expecting **a single JSON document** must reject a second value or non-whitespace trailing bytes. For NDJSON or multi-record streams, that is a **different format** requiring its own parser/budgets, never mixed into single-JSON endpoints.
 
-## 11. Thiết kế limit budget theo API contract
+## 11. Designing limit budgets from the API contract
 
-### 11.1. Bắt đầu từ dữ liệu hợp lệ, không từ con số bất kỳ
+### 11.1. Start from valid data, not arbitrary numbers
 
-Giả sử một API nhận profile settings:
+Suppose an API accepts profile settings:
 
 ~~~json
 {
@@ -362,34 +362,34 @@ Giả sử một API nhận profile settings:
 }
 ~~~
 
-Một profile settings endpoint không có lý do hợp lệ để nhận hàng chục MB, hàng nghìn phần tử hoặc nested structure tự đệ quy. Ngược lại, một endpoint import catalog có thể cần nhiều dữ liệu nhưng nên chạy trong **worker/batch flow tách biệt**, không dùng limits của route profile.
+A profile settings endpoint has no valid reason to accept tens of MB, thousands of elements, or recursive nesting. Conversely, a catalog import endpoint may need larger payloads and should run in a **separate worker/batch flow** rather than loosening the profile route's limits.
 
-### 11.2. Ví dụ budget minh họa cho một route nhỏ
+### 11.2. Illustrative budget for a small route
 
-| Chiều | Ví dụ giới hạn cho test profile | Điều bảo vệ |
+| Dimension | Example test-profile limit | What it protects |
 | --- | --- | --- |
-| Body sau decode | 32 KiB | Không buffer input quá lớn. |
-| Object/array depth | 8 | Không parse/validate cây quá sâu. |
-| Total nodes | 256 | Ngăn tree nhiều elements. |
-| Members/object | 32 | Giới hạn dynamic properties. |
-| Items/array | 32 | Chặn batch fan-out ngoài hợp đồng. |
-| Property name | 64 code units | Chặn keys dài; schema còn chặt hơn. |
-| String field | Theo field, ví dụ 80 hoặc 2.000 chars | Hợp đồng và render bounds. |
-| Number | Integer/range theo field | Không nhận enormous/exponent values. |
-| Requests/actor | Theo hành vi hợp lệ và rate SLO | Chặn flood nhiều request nhỏ. |
-| Work deadline | Theo service/DB SLO | Bounded latency/cleanup. |
+| Post-decode body | 32 KiB | Prevents buffering huge inputs. |
+| Object/array depth | 8 | Prevents parsing/validating overly deep trees. |
+| Total nodes | 256 | Prevents trees with excessive elements. |
+| Members/object | 32 | Caps dynamic properties. |
+| Items/array | 32 | Blocks out-of-contract batch fan-out. |
+| Property name | 64 code units | Blocks long keys; schema is stricter still. |
+| String field | Per field, e.g. 80 or 2,000 chars | Contract and rendering bounds. |
+| Number | Integer/range per field | Blocks enormous/exponent values. |
+| Requests/actor | Per valid traffic and rate SLO | Stops floods of small requests. |
+| Work deadline | Per service/DB SLO | Bounded latency/cleanup. |
 
-Các giá trị là **minh họa để học thiết kế**, không phải tiêu chuẩn áp dụng cho mọi API. Khi triển khai cần **benchmark với payload hợp lệ, peak concurrency, memory overhead và các clients hiện có**.
+These values are **illustrative for learning design**, not universal defaults for every API. In deployment, **benchmark against valid payloads, peak concurrency, memory overhead, and existing clients**.
 
-### 11.3. Chính sách chung và chính sách theo route
+### 11.3. Global policy vs per-route policy
 
-Một framework có thể đặt `maxBodyBytes` global để bảo vệ ingress, nhưng những routes như file import, GraphQL batch hoặc telemetry ingestion có nhu cầu riêng. Cân nhắc **global hard ceiling** cộng **route-specific ceilings** rõ ràng, không vô tình mở cả ứng dụng chỉ vì một endpoint cần import lớn.
+A framework can set a global `maxBodyBytes` to guard ingress, while routes like file imports, GraphQL batches, or telemetry ingestion have unique needs. Use a **global hard ceiling** plus explicit **route-specific ceilings**, avoiding widening the whole app just because one endpoint handles large imports.
 
-### 11.4. Explicit exceptions cần owner và expiry
+### 11.4. Explicit exceptions need owners and expiry
 
-Nếu một partner cần JSON 2 MiB thay vì 32 KiB, không tắt limits toàn cục. Tạo **route/profile riêng** với resource/cost quotas, xác thực, egress controls, monitoring, owner và test coverage. Không thêm ngoại lệ vô thời hạn từ header `X-Ignore-Limit` do client gửi.
+If a partner requires 2 MiB JSON instead of 32 KiB, never disable limits globally. Define a **dedicated route/profile** with resource/cost quotas, authentication, egress controls, monitoring, an owner, and test coverage. Never grant permanent exceptions from a client-sent `X-Ignore-Limit` header.
 
-## 12. Streaming parser và việc chặn trước khi cây được xây dựng
+## 12. Streaming parsers and stopping before building the tree
 
 ### 12.1. Tree parsing
 
@@ -397,7 +397,7 @@ Nếu một partner cần JSON 2 MiB thay vì 32 KiB, không tắt limits toàn 
 read entire body -> parse into object/tree -> validate -> execute
 ~~~
 
-Dễ phát triển nhưng có **peak-memory cost** do buffer cộng object graph. Với body small và strict ingress limits, cách này có thể chấp nhận. Không thích hợp để tin rằng một post-parse depth walker tự ngăn parser-level CPU/stack exhaustion.
+Easy to develop, yet incurs **peak-memory cost** from buffering plus the object graph. Acceptable for small bodies with strict ingress limits. Unsafe if relying on a post-parse depth walker to prevent parser-level CPU/stack exhaustion.
 
 ### 12.2. Streaming tokenization
 
@@ -408,26 +408,26 @@ bounded reader
   -> typed field handler or bounded DTO
 ~~~
 
-Nếu library hỗ trợ giới hạn **trong quá trình tokenizer** trước allocation lớn, đó là lớp mạnh hơn. Tuy nhiên handler của streaming parser có thể tự tạo một list không giới hạn hoặc chạy query trên từng token; cần **per-operation budgets**.
+If the library enforces limits **inside the tokenizer** before large allocations, that is a stronger boundary. Still, a streaming handler might build an unbounded list or run a query per token; enforce **per-operation budgets**.
 
-### 12.3. Một bộ đếm phải nhìn tất cả token
+### 12.3. Token counters must cover all tokens
 
-Một nested array có thể có depth 2 nhưng một triệu scalar items. Nếu parser chỉ dừng theo depth và string length, count/token limit hoặc **raw byte budget** vẫn cần thiết. Đối với JSON có whitespace rất nhiều, **raw bytes limit** là ranh giới trực tiếp tốt.
+A nested array can sit at depth 2 with a million scalar items. If the parser checks only depth and string length, a total count/token limit or **raw byte budget** is still required. For whitespace-padded JSON, a **raw bytes limit** is a solid direct boundary.
 
-### 12.4. Deserialization streaming không tự “không bao giờ buffer”
+### 12.4. Streaming deserializers do not automatically “never buffer”
 
-Nhiều framework vẫn dùng parser streaming bên trong rồi **tạo toàn bộ DTO/tree**. Chỉ khi ứng dụng thật sự xử lý theo stream và có **bounded state**, memory mới được giới hạn theo workflow. Cần review actual implementation, không suy từ tên `JsonReader` hoặc `JsonParser`.
+Many frameworks use a streaming parser internally only to **materialize the entire DTO/tree**. Memory stays bounded only if the app truly processes streaming records with **bounded state**. Inspect the real implementation rather than assuming from names like `JsonReader` or `JsonParser`.
 
-## 13. Node.js/Express: body size trước JSON parse
+## 13. Node.js/Express: body size before JSON parse
 
-### 13.1. Ví dụ middleware có body limit và media type
+### 13.1. Middleware example with body limit and media type
 
 ~~~javascript
 import express from "express";
 
 const app = express();
 
-// Trên route JSON này: từ chối compressed request bodies nếu không cần.
+// On this JSON route: reject compressed request bodies when unneeded.
 const jsonBody = express.json({
   limit: "32kb",
   strict: true,
@@ -436,21 +436,21 @@ const jsonBody = express.json({
 });
 
 app.post("/api/profile", jsonBody, (req, res) => {
-  // Body đã được parse theo JSON grammar của middleware.
-  // Tiếp tục validate DTO, depth/nodes, identity và quyền.
+  // Body has been parsed per middleware's JSON grammar.
+  // Proceed to validate DTO, depth/nodes, identity, and permissions.
   return res.status(200).json({ accepted: true });
 });
 ~~~
 
-### 13.2. Điều ví dụ làm và không làm
+### 13.2. What the example does and does not do
 
-- `limit` của body-parser/Express giới hạn **request body được middleware tiếp nhận** theo cách library xử lý. Không phải `maxDepth`, `maxArrayItems` hoặc query-cost limit.
-- `strict:true` yêu cầu root JSON thuộc kiểu object/array theo hành vi của middleware, nhưng không chứng minh **root object đúng schema** hoặc loại bỏ unknown fields.
-- `inflate:false` trong body parser được chọn để **không tự decompress compressed bodies** cho route; caller/proxy phải được cấu hình nhất quán. Nếu API cần gzip, áp **bounded decoding** trước parser và test cả wire/inflated budgets.
-- Middleware không tự reject duplicate JSON keys theo security-sensitive policy; `JSON.parse`-style object mapping có thể làm mất duplicates.
-- `type` chỉ mô tả media type được parse bởi middleware đó. Nếu request có Content-Type khác, `req.body` có thể không là parsed JSON. Handler phải **reject wrong content type**, không coi `undefined` là “object rỗng hợp lệ”.
+- Express/body-parser's `limit` caps the **request body accepted by the middleware** per library behavior. It is not `maxDepth`, `maxArrayItems`, or a query-cost limit.
+- `strict:true` requires root JSON to be an object/array per middleware semantics; it does not prove the **root object matches the schema** or reject unknown fields.
+- `inflate:false` prevents automatically decompressing compressed bodies on this route; callers/proxies must align. If gzip is required, enforce **bounded decoding** before the parser and test both wire and inflated budgets.
+- Middleware does not reject duplicate JSON keys under security-sensitive policies; `JSON.parse`-style object mapping drops duplicates.
+- `type` specifies only which media type this middleware parses. For other Content-Types, `req.body` may not be parsed JSON. Handlers must **reject wrong content types**, never treating `undefined` as a “valid empty object”.
 
-### 13.3. Bản route có kiểm tra content type và post-parse validation
+### 13.3. Route version checking content type and post-parse validation
 
 ~~~javascript
 app.post(
@@ -466,7 +466,7 @@ app.post(
     try {
       validateJsonBudget(req.body);
       const dto = validatePreferencesDto(req.body);
-      // Identity/tenant lấy từ authentication middleware.
+      // Identity/tenant comes from authentication middleware.
       // usePreferencesService(dto, req.authenticatedActor)
       return res.status(200).json({
         accepted: true,
@@ -478,33 +478,33 @@ app.post(
           error: { code: "INVALID_REQUEST" }
         });
       }
-      // Unexpected errors đi vào generic error handler.
+      // Unexpected errors go to the generic error handler.
       throw err;
     }
   }
 );
 ~~~
 
-`validateJsonBudget`, `validatePreferencesDto` và `InputContractError` là helpers **được định nghĩa ở ứng dụng**, không phải built-ins của Express. Đoạn mã ở đây minh họa **thứ tự kiểm soát**, chưa cấu hình authentication, rate limiting hoặc error middleware đầy đủ.
+`validateJsonBudget`, `validatePreferencesDto`, and `InputContractError` are **application-defined helpers**, not Express built-ins. This code illustrates **control ordering**; it does not yet include full authentication, rate limiting, or error middleware.
 
-### 13.4. Error handling cho parser errors
+### 13.4. Error handling for parser errors
 
-Nếu body parser ném lỗi trước route, cần generic error handler ánh xạ **size exceeded → 413, syntax error → 400, unsupported encoding/media type → 415 khi phù hợp**, trả **stable code**. Không trả raw `err.stack`, request body hoặc parser-internal paths cho client; không log body theo mặc định.
+When the body parser throws before the route, a generic error handler should map **size exceeded → 413, syntax error → 400, unsupported encoding/media type → 415 as appropriate**, returning a **stable code**. Never return raw `err.stack`, request body, or parser-internal paths to clients; never log bodies by default.
 
-### 13.5. Điểm dễ bỏ sót trong Express
+### 13.5. Common Express oversights
 
-- `express.raw()`/`express.text()` ở route khác có limits khác.
-- Middleware order: nếu một logger/body parser không bounded đã đọc body trước, `express.json(limit)` đặt sau không còn bảo vệ giai đoạn đầu.
-- Proxy/decompression ở phía trước có thể làm bytes mà app nhìn thấy khác wire bytes.
-- `req.body` có thể đến từ middleware khác, không phải JSON parser được review.
-- Một endpoint GraphQL/webhook có parser riêng hoặc batched operations.
-- Không đồng nghĩa `strict:true` là **strict schema/strict duplicate-key policy**.
+- `express.raw()`/`express.text()` on other routes having different limits.
+- Middleware order: if an unbounded logger/body parser reads the body first, `express.json(limit)` later no longer protects early ingestion.
+- Upstream proxy decompression changing the bytes seen by the app relative to wire bytes.
+- `req.body` populated by a different middleware than the reviewed JSON parser.
+- GraphQL/webhook endpoints using separate parsers or batched operations.
+- Confusing `strict:true` with **strict schema/strict duplicate-key policies**.
 
-## 14. Node.js: bounded traversal sau parse, có giới hạn rõ
+## 14. Node.js: bounded post-parse traversal with explicit limits
 
-Post-parse traversal giúp áp **tree business budgets** ngay cả khi framework parser không có options depth/nodes. Nó **không thay ingress byte cap hoặc parser-level constraints**, vì cây đã được tạo.
+Post-parse traversal enforces **tree business budgets** even when the framework parser lacks depth/node options. It **does not replace ingress byte caps or parser-level constraints**, since the tree is already constructed.
 
-### 14.1. Thuật toán iterative để tránh tự đệ quy sâu
+### 14.1. Iterative algorithm to avoid deep recursion
 
 ~~~javascript
 class InputContractError extends Error {}
@@ -574,21 +574,21 @@ function validateJsonBudget(root) {
 }
 ~~~
 
-### 14.2. Tại sao dùng stack thay recursion?
+### 14.2. Why use a stack instead of recursion?
 
-Recursive validation tự nó có thể bị **call stack exhaustion** nếu parser cho phép tree sâu. Một explicit worklist cộng **depth/nodes budget** có điểm dừng rõ. Tuy nhiên một array rất rộng vẫn tạo worklist lớn trước khi một số nodes được duyệt; **kiểm array length trước khi push** như ví dụ là quan trọng.
+Recursive validation itself risks **call stack exhaustion** if the parser permitted a deep tree. An explicit worklist with **depth/node budgets** enforces a hard bound. However, a very wide array still allocates a large worklist before items are popped; **checking array length before pushing** as shown is essential.
 
-### 14.3. Những giới hạn của hàm
+### 14.3. Limitations of this function
 
-- Nó đo `string.length` và `key.length` theo **UTF-16 code units**, không phải UTF-8 bytes hoặc grapheme clusters.
-- `Object.keys` nhìn own enumerable properties; nếu downstream dùng object với inherited properties, chính downstream cũng cần **safe mapping**, không for-in tùy tiện.
-- Hàm không phát hiện **duplicate raw JSON member names** vì parser đã làm mất thông tin.
-- Chặn `__proto__`/`constructor` là **policy minh họa** phù hợp route settings; không tự là phương thuốc chữa mọi prototype pollution. Cách an toàn nhất khi cập nhật config là **map field names được server định nghĩa**.
-- Không validate `NaN`/`Infinity` nếu các values được đưa vào bằng **non-JSON source** thay vì parse JSON; khi xử lý dữ liệu hỗn hợp, cần type/range checks.
-- `LIMIT.depth` áp lên cả scalar leaves, không chỉ containers. Khi chuyển sang production cần định nghĩa semantics/test boundary cho đúng hợp đồng.
-- Quan trọng nhất: nó được gọi **sau `express.json`**, nên không thay parser-level depth/CPU protection.
+- It measures `string.length` and `key.length` in **UTF-16 code units**, not UTF-8 bytes or grapheme clusters.
+- `Object.keys` inspects own enumerable properties; if downstream code uses objects with inherited properties, downstream also needs **safe mapping**, never arbitrary `for...in`.
+- It cannot detect **duplicate raw JSON member names** because the parser already dropped them.
+- Blocking `__proto__`/`constructor` is an **illustrative policy** for settings routes; it is not a universal cure for prototype pollution. The safest approach for updating config is **mapping server-defined field names**.
+- It does not reject `NaN`/`Infinity` if values originate from **non-JSON sources** rather than JSON parsing; mixed sources need type/range checks.
+- `LIMIT.depth` applies to scalar leaves as well as containers. When moving to production, align boundary semantics and tests with the contract.
+- Most importantly: it runs **after `express.json`**, so it does not replace parser-level depth/CPU guards.
 
-### 14.4. DTO validation phải theo field, không chỉ đếm cấu trúc
+### 14.4. DTO validation must check fields, not just structure counts
 
 ~~~javascript
 function validatePreferencesDto(body) {
@@ -610,9 +610,9 @@ function validatePreferencesDto(body) {
 }
 ~~~
 
-Trả **DTO mới** gồm fields do code sở hữu, không dùng raw `req.body` để deep-merge vào entity/server config. `VALIDATED` không có nghĩa được phép tự sửa `tenantId`/`role` nếu body truyền các fields đó.
+Return a **new DTO** built from code-owned fields; never deep-merge raw `req.body` into entities/server config. `VALIDATED` does not authorize modifying `tenantId`/`role` if supplied in the body.
 
-## 15. Python/Flask: MAX_CONTENT_LENGTH và parse contract
+## 15. Python/Flask: MAX_CONTENT_LENGTH and parse contract
 
 ### 15.1. Flask request limit
 
@@ -630,8 +630,8 @@ def update_preferences():
             error={"code": "UNSUPPORTED_MEDIA_TYPE"}
         ), 415
 
-    # Flask/Werkzeug kiểm body size theo config khi đọc.
-    # Đây vẫn là bounded buffer, không streaming JSON token policy.
+    # Flask/Werkzeug checks body size per config while reading.
+    # Still a bounded buffer, not a streaming JSON token policy.
     raw = request.get_data(cache=False)
 
     try:
@@ -649,32 +649,32 @@ def update_preferences():
     ), 200
 ~~~
 
-`validate_json_shape` và `validate_preferences` là helpers ứng dụng, ví dụ sẽ được mô tả tiếp. Lưu ý **invalid JSON syntax** thường nên map 400 thay vì 422 theo API contract; ví dụ gộp chúng để tập trung vào size policy, không phải mẫu error handling cuối cùng.
+`validate_json_shape` and `validate_preferences` are application helpers shown next. Note that **invalid JSON syntax** should typically map to 400 rather than 422 per API contract; the example combines them to focus on size policy rather than serving as a final error-handling pattern.
 
-### 15.2. MAX_CONTENT_LENGTH bảo vệ tầng nào?
+### 15.2. Which layer does MAX_CONTENT_LENGTH protect?
 
-`MAX_CONTENT_LENGTH` giới hạn kích thước request content mà Flask/Werkzeug cho phép xử lý qua request APIs. Khi vượt mức có thể phát sinh **`RequestEntityTooLarge`/413** theo runtime. Reverse proxy/WSGI server vẫn cần **body bytes limit, timeouts và concurrency controls**, không nên chỉ dựa vào Flask config.
+`MAX_CONTENT_LENGTH` caps request content size accepted by Flask/Werkzeug request APIs. Exceeding it typically raises **`RequestEntityTooLarge`/413** per runtime. Reverse proxies/WSGI servers still need **body byte limits, timeouts, and concurrency controls** rather than relying solely on Flask config.
 
-### 15.3. Không dùng `request.get_json(silent=True)` để giấu lỗi
+### 15.3. Never use `request.get_json(silent=True)` to hide errors
 
-`silent=True` có thể trả `None` cho lỗi parse/media type tùy version. Nếu handler coi `None` là “không filter”, API có thể **bỏ điều kiện dữ liệu hoặc mở truy vấn**. Dùng error handling explicit, không biến parse failure thành default rộng hơn.
+`silent=True` may return `None` on parse/media-type errors depending on version. If the handler treats `None` as “no filter”, the API might **drop query conditions or widen data access**. Use explicit error handling instead of turning parse failures into broader defaults.
 
-### 15.4. Không parse hai lần
+### 15.4. Never parse twice
 
-Đừng gọi `request.get_json`, rồi `json.loads(request.get_data())` để “xác nhận” một lần nữa mà không cần thiết. Việc parse lặp tiêu CPU và có thể gây **differential behavior** nếu parser/config khác nhau; nên chọn **một đường validated DTO** cho business layer.
+Avoid calling `request.get_json` and then `json.loads(request.get_data())` to “double-check” unnecessarily. Double parsing wastes CPU and risks **differential behavior** if parser/config options differ; choose **one validated DTO path** for the business layer.
 
-### 15.5. Tests bắt buộc
+### 15.5. Mandatory tests
 
-- Body đúng 32 KiB, 32 KiB + 1 và thiếu/invalid Content-Length.
-- JSON malformed, top-level scalar/array nếu contract chỉ cho object.
-- Deep/wide tree nhưng vẫn trong raw byte cap.
-- Duplicate names, `NaN`/`Infinity` (Python JSON parser có extension).
-- Wrong media type, compressed bodies và logging disclosure.
-- Không có DB side effects khi body bị reject.
+- Body of exact 32 KiB, 32 KiB + 1, and missing/invalid Content-Length.
+- Malformed JSON, top-level scalar/array if contract demands object.
+- Deep/wide tree still within raw byte cap.
+- Duplicate names, `NaN`/`Infinity` (Python's JSON parser supports extensions).
+- Wrong media type, compressed bodies, and logging disclosure.
+- Zero DB side effects when body is rejected.
 
-## 16. Python: strict decoder và tree budget sau parse
+## 16. Python: strict decoder and post-parse tree budget
 
-### 16.1. Chặn duplicate keys và nonstandard numbers
+### 16.1. Rejecting duplicate keys and nonstandard numbers
 
 ~~~python
 import json
@@ -705,7 +705,7 @@ def strict_json_loads(raw: bytes):
     )
 ~~~
 
-`object_pairs_hook` giữ được duplicate names **khi parser dựng từng object**, trước khi biến thành dict, còn `parse_constant` giúp reject những nonstandard tokens như `NaN`/`Infinity` được Python decoder hỗ trợ mặc định. Tuy vậy **hook được gọi sau phần tokenization**; nó không phải hard stop cho độ sâu, thời gian hay allocation trước parser.
+`object_pairs_hook` captures duplicate names **as the parser builds each object**, before collapsing into a dict, while `parse_constant` rejects nonstandard tokens like `NaN`/`Infinity` accepted by Python's decoder by default. Note that **the hook runs during/after tokenization**; it is not a hard pre-parser stop for depth, time, or allocations.
 
 ### 16.2. Iterative tree budget validator
 
@@ -746,7 +746,7 @@ def validate_json_shape(root):
                 queue.append((item, depth + 1))
 ~~~
 
-**Chú ý:** Limit post-parse này dùng Python `len` (số code points đối với `str`). JSON object keys từ standard parser là strings; nếu hàm được gọi với dict tạo bằng code khác, cần type checks riêng. Giới hạn array/object trước khi push vào worklist. Nó **không thay parser-level resource guard**, và không phân biệt semantic query-cost của `filter`.
+**Note:** This post-parse limit uses Python `len` (code points for `str`). JSON object keys from the standard parser are strings; if called on code-constructed dicts, add type checks. Array/object lengths are bounded before pushing onto the worklist. This **does not replace parser-level resource guards**, and does not measure semantic query-cost of `filter`.
 
 ### 16.3. DTO validation
 
@@ -761,19 +761,19 @@ def validate_preferences(data):
     return {"language": data["language"]}
 ~~~
 
-Một command không nên lấy JSON dict đã parse rồi làm `user.__dict__.update(data)`. DTO được dựng **từ keys rõ ràng** và authorization kiểm ở business layer.
+Commands must never take a parsed JSON dict and run `user.__dict__.update(data)`. Build the DTO **from explicit keys** and enforce authorization in the business layer.
 
-### 16.4. Number parsing và precision
+### 16.4. Number parsing and precision
 
-`json.loads` mặc định dùng `float` cho decimals và có thể tạo `int` lớn; Python runtime có những limit riêng đối với integer conversion tùy version/cấu hình, nhưng không nên dựa vào chúng làm toàn bộ business contract. Kiểm numeric fields bằng **strict type, range, scale và schema**, không để float/boolean hoặc huge values quyết định limit/permission.
+`json.loads` uses `float` for decimals and can produce huge `int`s by default; Python runtimes have integer-conversion limits depending on version/config, yet never rely on those as your business contract. Validate numeric fields with **strict types, ranges, scale, and schemas** so floats/booleans or huge numbers never govern limits/permissions.
 
-## 17. FastAPI/Starlette: kiểm body streaming khi không dùng auto-parse
+## 17. FastAPI/Starlette: manual body streaming when not using auto-parse
 
-### 17.1. Tại sao một route auto-bind có điểm mù?
+### 17.1. Why does an auto-bind route have a blind spot?
 
-Với tham số Pydantic model, framework sẽ **đọc và parse request JSON trước khi vào handler**. Validation của model diễn ra sau parser. Nếu threat model yêu cầu **byte cap trước parse**, phải đặt ingress middleware/server limit hoặc tạo **streaming body route** có budget riêng; không đợi handler nhận model mới kiểm `len(str(model))`.
+With a Pydantic model parameter, the framework **reads and parses request JSON before entering the handler**. Model validation runs post-parser. If the threat model requires a **pre-parse byte cap**, enforce ingress middleware/server limits or use a **streaming body route** with its own budget instead of waiting until the handler receives the model to check `len(str(model))`.
 
-### 17.2. Ví dụ manual bounded body reading
+### 17.2. Manual bounded body reading example
 
 ~~~python
 import json
@@ -826,26 +826,26 @@ async def manual_json(request: Request):
     return {"accepted": True, "language": dto["language"]}
 ~~~
 
-### 17.3. Những giới hạn của ví dụ
+### 17.3. Limitations of the example
 
-- `Request.stream()` cho phép route tiêu thụ body theo chunks **nếu middleware trước đó chưa buffer/parse body**. Ingress proxy/ASGI server vẫn phải có body/slow-client limits và rate/time budget.
-- Body được copy tối đa `MAX_JSON_BYTES` vào bộ nhớ trong route. Bản code không xử lý `Content-Length` precheck hay toàn bộ API error details; đó là **defense in depth**, không phải endpoint production đầy đủ.
-- Đưa exception 413 từ trong vòng đọc có thể khiến connection/draining behavior phụ thuộc ASGI server/proxy; cần **test request cancellation và backend resource release**.
-- FastAPI/Starlette không tự áp parser-depth limit trong snippet này; `strict_json_loads` và `validate_json_shape` ở mục 16 có giới hạn, nhưng **depth checker chạy sau decode**.
-- Một số deployments giải nén request ở reverse proxy trước ASGI; khi đó body đã giải nén phải được đo tại ranh giới tương ứng, không chỉ tin header nhìn thấy ở app.
-- JSON parsing error thường có thể trả `400` thay `422` theo contract; code gộp cho ngắn, cần tùy chỉnh nếu public API phân biệt.
+- `Request.stream()` lets the route consume chunks **provided prior middleware has not buffered/parsed the body**. Ingress proxy/ASGI server still need body/slow-client limits and rate/time budgets.
+- The body is buffered up to `MAX_JSON_BYTES` in memory in the route. The snippet omits `Content-Length` prechecks and full API error details; it is **defense in depth**, not a complete production endpoint.
+- Raising 413 mid-stream can make connection/draining behavior depend on ASGI server/proxy; **test request cancellation and backend resource release**.
+- FastAPI/Starlette does not enforce a parser-depth limit itself here; `strict_json_loads` and `validate_json_shape` from section 16 cap it, yet **the depth check runs post-decode**.
+- Some deployments decompress requests in a reverse proxy before ASGI; measure decompressed body size at that boundary rather than trusting headers visible to the app.
+- JSON parse errors can typically return `400` instead of `422` per contract; the snippet merges them for brevity and should be split if the public API distinguishes them.
 
-### 17.4. Pydantic schema vẫn rất cần thiết
+### 17.4. Pydantic schemas remain essential
 
-Với API không cần custom manual reading, một Pydantic model có **`extra="forbid"`, strict types, string lengths, list `max_length` và nested models** là lớp contract tốt. Nhưng **Pydantic validation không phải giới hạn byte/decompression trước parser**; dùng chung với gateway/ASGI limit và kiểm actual framework stack.
+For APIs not needing custom manual reading, a Pydantic model with **`extra="forbid"`, strict types, string lengths, list `max_length`, and nested models** provides a strong contract. Yet **Pydantic validation is not a pre-parser byte/decompression limit**; combine it with gateway/ASGI limits and verify the actual framework stack.
 
-## 18. Java/Jackson: StreamReadConstraints tại tokenizer
+## 18. Java/Jackson: StreamReadConstraints at the tokenizer
 
-### 18.1. Vì sao Jackson hữu ích cho parser-level guard?
+### 18.1. Why is Jackson useful for parser-level guards?
 
-Những phiên bản Jackson mới cung cấp `StreamReadConstraints` để giới hạn một số hành vi **trong quá trình đọc JSON stream** (ví dụ nesting depth, string length, numeric token length). Đây là lớp bảo vệ **trước hoặc trong parser**, khác với traversal sau khi đã tạo object.
+Recent Jackson versions provide `StreamReadConstraints` to cap certain behaviors **while reading the JSON stream** (e.g., nesting depth, string length, numeric token length). This protects **before or during parsing**, unlike traversing an already constructed object.
 
-### 18.2. Factory và ObjectMapper dùng cùng cấu hình
+### 18.2. Factory and ObjectMapper sharing one configuration
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -884,62 +884,62 @@ public final class SafeJsonMapper {
 }
 ~~~
 
-### 18.3. Cách hiểu các settings
+### 18.3. Interpreting these settings
 
-- `maxNestingDepth` bảo vệ nesting theo semantics của Jackson parser.
-- `maxStringLength`, `maxNumberLength` bảo vệ những token types có liên quan; **không phải total document bytes**.
-- `STRICT_DUPLICATE_DETECTION` giúp phát hiện duplicate object field names **ở streaming parser** (có performance cost cần benchmark).
-- `FAIL_ON_UNKNOWN_PROPERTIES` hữu ích khi deserialize vào typed POJO phù hợp; nó **không tự reject mọi unknown key nếu đọc vào Map/JsonNode hoặc có annotations làm ignore**.
-- `FAIL_ON_TRAILING_TOKENS` chặn trailing second JSON value/junk ở đường `readValue` phù hợp.
-- `ACCEPT_FLOAT_AS_INT` cần được vô hiệu khi field integer không được nhận decimal coercion; có thể cần **thêm CoercionConfig** để chặn string-to-number và aliases theo version.
+- `maxNestingDepth` bounds nesting per Jackson parser semantics.
+- `maxStringLength` and `maxNumberLength` bound their respective token types; **not total document bytes**.
+- `STRICT_DUPLICATE_DETECTION` catches duplicate object field names **at the streaming parser** (benchmark its performance cost).
+- `FAIL_ON_UNKNOWN_PROPERTIES` helps when deserializing into an appropriate typed POJO; it **does not automatically reject unknown keys when reading into a Map/JsonNode or when annotations ignore them**.
+- `FAIL_ON_TRAILING_TOKENS` rejects trailing second JSON values/junk on suitable `readValue` calls.
+- `ACCEPT_FLOAT_AS_INT` must be disabled when integer fields must reject decimal coercion; **additional CoercionConfig** may be needed to block string-to-number and aliases per version.
 
-### 18.4. Version và effective configuration
+### 18.4. Versions and effective configuration
 
-`StreamReadConstraints` là API của các Jackson 2.x phiên bản hỗ trợ (xuất hiện từ dòng 2.15); một code base cũ có thể chưa có hoặc có options khác. **Xác nhận version/package** và các giới hạn default cụ thể theo tài liệu phiên bản đang triển khai, không sao chép giả định từ môi trường khác.
+`StreamReadConstraints` is an API in supported Jackson 2.x releases (introduced in 2.15); older codebases may lack it or expose different options. **Verify package/version** and exact defaults in your deployed version's docs rather than copying assumptions from another environment.
 
-### 18.5. Chưa đủ để bảo vệ toàn bộ pipeline
+### 18.5. Not yet enough to protect the whole pipeline
 
-- Thêm **HTTP request bytes/decompression limit** trước khi body được chuyển sang `ObjectMapper`.
-- Giới hạn **array length, total fields/nodes và business counts** bằng schema/streaming handler phù hợp.
-- Nếu app dùng `new ObjectMapper()` ở nơi khác, mapper tại đây **không ảnh hưởng** instance đó.
-- Nếu framework converter sử dụng factory riêng, các flags ở mapper không áp vào HTTP path.
-- Kiểm **serialization output** và downstream NoSQL/SQL query builder; parser không thay authorization.
-- StreamReadConstraints không được hiểu là **absolute CPU/memory deadline**; worker/resource budgets vẫn cần.
+- Add **HTTP request bytes/decompression limits** before bodies reach `ObjectMapper`.
+- Bound **array length, total fields/nodes, and business counts** via appropriate schemas/streaming handlers.
+- If the app calls `new ObjectMapper()` elsewhere, this mapper **does not affect** those instances.
+- If a framework converter uses its own factory, flags on another mapper do not apply to the HTTP path.
+- Inspect **serialization output** and downstream NoSQL/SQL query builders; parsers do not replace authorization.
+- `StreamReadConstraints` is not an **absolute CPU/memory deadline**; worker/resource budgets are still required.
 
-## 19. Spring Boot/Spring MVC: kiểm JSON converter thực sự đang dùng
+## 19. Spring Boot/Spring MVC: inspect the JSON converter actually in use
 
-### 19.1. Framework integration có thể làm parser ẩn
+### 19.1. Framework integration can hide parsers
 
-Trong Spring MVC, `@RequestBody` thường đưa body qua một `HttpMessageConverter`/Jackson mapper trước khi controller method chạy. Nếu chỉ validate depth trong controller, application đã chịu parser cost; nếu chỉ tạo một hardened mapper trong utility nhưng converter vẫn dùng mapper khác, giới hạn **không có hiệu lực**.
+In Spring MVC, `@RequestBody` typically routes bodies through an `HttpMessageConverter`/Jackson mapper before the controller method runs. Validating depth only in the controller means the app already paid parser cost; creating a hardened mapper in a utility while the converter uses another mapper leaves limits **ineffective**.
 
-### 19.2. Những điểm phải kiểm
+### 19.2. Checkpoints
 
-1. `RequestMapping` nào nhận `application/json` hoặc vendor `+json`.
-2. `MappingJackson2HttpMessageConverter` hay JSON provider khác được đăng ký.
-3. ObjectMapper/JsonFactory **đúng instance được converter dùng**.
-4. `StreamReadConstraints` và duplicate fields được áp dụng **khi converter parse HTTP**.
-5. Servlet container/gateway giới hạn **raw request body**, HTTP timeouts và concurrency.
-6. `@Valid`/Bean Validation, DTO nesting, fields, array/item limits.
-7. Error mapper có phân biệt parser/size/schema errors và không lộ stack.
-8. Background jobs hoặc WebClient responses có **một parser khác** cần config riêng.
+1. Which `RequestMapping` accepts `application/json` or vendor `+json`?
+2. Is `MappingJackson2HttpMessageConverter` or another JSON provider registered?
+3. Which exact `ObjectMapper`/`JsonFactory` instance does the converter use?
+4. Are `StreamReadConstraints` and duplicate-field checks active **when the converter parses HTTP**?
+5. Do the servlet container/gateway limit **raw request body**, HTTP timeouts, and concurrency?
+6. Are `@Valid`/Bean Validation, DTO nesting, fields, and array/item limits applied?
+7. Does the error mapper distinguish parser/size/schema errors without leaking stack traces?
+8. Do background jobs or WebClient responses use a **different parser** needing separate config?
 
-### 19.3. Không nhầm form limits với JSON limits
+### 19.3. Do not confuse form limits with JSON limits
 
-Một cấu hình tên có `max-http-request-post-size` hoặc số field cho `application/x-www-form-urlencoded` có thể chỉ bảo vệ **form parameter parsing**, không phải arbitrary JSON body. Tương tự, multipart limits không thay giới hạn raw JSON. Kiểm **phạm vi tác dụng thật của từng container/framework property** và dùng integration tests qua actual HTTP stack.
+Properties like `max-http-request-post-size` or parameter counts for `application/x-www-form-urlencoded` may protect only **form parameter parsing**, not arbitrary JSON bodies. Similarly, multipart limits do not replace raw JSON bounds. Verify **the true scope of each container/framework property** and test through the real HTTP stack.
 
-### 19.4. Schema validation vẫn đặt ngoài parser constraints
+### 19.4. Schema validation sits beyond parser constraints
 
-Một DTO chứa `List<Item>` có thể parse ở depth 3 với 20.000 items. Cần `@Size(max=...)` hoặc rule tương đương và **per-operation batch/quota controls**. Nếu server dùng một map động `Map<String,Object>`, Bean Validation kiểu fixed DTO có thể không bảo vệ keys/operators như mong muốn.
+A DTO with `List<Item>` can parse at depth 3 with 20,000 items. Enforce `@Size(max=...)` or equivalents plus **per-operation batch/quota controls**. If the server accepts a dynamic `Map<String,Object>`, fixed-DTO Bean Validation will not guard keys/operators as intended.
 
-### 19.5. Test khi nâng Jackson/Spring
+### 19.5. Test when upgrading Jackson/Spring
 
-Một upgrade có thể thay parser defaults, error classification, provider selection hoặc constraints support. Thêm regression tests qua **Spring MVC/WebFlux path đang deploy**, không chỉ test `SafeJsonMapper.newMapper()` trong unit test.
+Upgrades can alter parser defaults, error classification, provider selection, or constraint support. Run regression tests through the **deployed Spring MVC/WebFlux path**, not solely unit tests on `SafeJsonMapper.newMapper()`.
 
-## 20. .NET/ASP.NET Core: JsonSerializerOptions và request budgets
+## 20. .NET/ASP.NET Core: JsonSerializerOptions and request budgets
 
-### 20.1. Giới hạn trong System.Text.Json
+### 20.1. Limits in System.Text.Json
 
-`System.Text.Json` cung cấp `JsonSerializerOptions.MaxDepth` và `JsonReaderOptions.MaxDepth` để kiểm nesting depth. Cấu hình parser/deserializer phải là **đúng options được HTTP binder/serializer sử dụng**, không chỉ một instance được tạo nhưng không dùng.
+`System.Text.Json` provides `JsonSerializerOptions.MaxDepth` and `JsonReaderOptions.MaxDepth` to bound nesting depth. The options configured must be the **exact options used by the HTTP binder/serializer**, not an unused standalone instance.
 
 ~~~csharp
 using System.Text.Json;
@@ -952,13 +952,13 @@ var options = new JsonSerializerOptions
     ReadCommentHandling = JsonCommentHandling.Disallow
 };
 
-// raw phải đi qua body byte cap trước khi gọi.
+// raw must pass a body byte cap before calling.
 var profile = JsonSerializer.Deserialize<ProfileDto>(
     raw, options
 );
 ~~~
 
-`ProfileDto` là kiểu DTO do ứng dụng định nghĩa, với validation/range/authorization tương ứng. `MaxDepth` không phải max body length, max array items hoặc max query cost. Với dynamic `Dictionary<string, object>` hay `JsonDocument`, vẫn cần **post-parse schema limits**.
+`ProfileDto` is an application-defined DTO with appropriate validation/ranges/authorization. `MaxDepth` is not max body length, max array items, or max query cost. For dynamic `Dictionary<string, object>` or `JsonDocument`, **post-parse schema limits** are still needed.
 
 ### 20.2. JsonDocument/Utf8JsonReader
 
@@ -972,25 +972,25 @@ var documentOptions = new JsonDocumentOptions
     CommentHandling = JsonCommentHandling.Disallow
 };
 
-// rawUtf8 đã được giới hạn bytes ở ingress.
+// rawUtf8 is already byte-bounded at ingress.
 using var document = JsonDocument.Parse(
     rawUtf8, documentOptions
 );
 ~~~
 
-`JsonDocument` tạo DOM và có memory cost theo input. `Utf8JsonReader` cho phép đọc tokens theo stream/buffer và cung cấp depth info; nếu tự viết handler, vẫn phải tính **total tokens/strings/arrays và số records tạo ra**.
+`JsonDocument` builds a DOM and incurs memory cost proportional to input. `Utf8JsonReader` reads tokens in a stream/buffer and exposes depth info; if writing a custom handler, still bound **total tokens/strings/arrays and created records**.
 
-### 20.3. ASP.NET Core cần chọn đúng JSON options pipeline
+### 20.3. ASP.NET Core requires selecting the right JSON options pipeline
 
 ~~~csharp
-// Minimal APIs / HTTP JSON defaults (ASP.NET Core phiên bản hỗ trợ).
+// Minimal APIs / HTTP JSON defaults (supported ASP.NET Core versions).
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.MaxDepth = 32;
     options.SerializerOptions.PropertyNameCaseInsensitive = false;
 });
 
-// MVC controllers dùng pipeline options riêng.
+// MVC controllers use separate pipeline options.
 builder.Services.AddControllers().AddJsonOptions(options =>
 {
     options.JsonSerializerOptions.MaxDepth = 32;
@@ -998,7 +998,7 @@ builder.Services.AddControllers().AddJsonOptions(options =>
 });
 ~~~
 
-**Quan trọng:** Đây là hai cách cấu hình cho **hai pipeline khác nhau**. Không nhất thiết cần cả hai nếu ứng dụng chỉ dùng một loại endpoint. Trong hệ có custom formatters/converters, phải kiểm **instance thực** và tùy chỉnh đúng converter.
+**Important:** These configure **two different pipelines**. You do not necessarily need both if the app uses only one endpoint model. With custom formatters/converters, inspect the **real instance** and configure each converter.
 
 ### 20.4. Kestrel request body limits
 
@@ -1009,23 +1009,23 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 ~~~
 
-Ví dụ **server-level request-body limit**; hosting qua IIS/reverse proxy hoặc per-endpoint override có thể tạo giới hạn khác. Cần test actual deployment request path. `MaxRequestBodySize` không tự chặn app-level decompression, nested arrays hoặc N+1 database queries.
+This is a **server-level request-body limit**; hosting behind IIS/reverse proxies or per-endpoint overrides can impose different limits. Test the actual deployment request path. `MaxRequestBodySize` does not automatically block app-level decompression, nested arrays, or N+1 database queries.
 
-### 20.5. Duplicate keys và DTO binding
+### 20.5. Duplicate keys and DTO binding
 
-Một parser có thể bind duplicate properties theo behavior riêng; `PropertyNameCaseInsensitive=false` hạn chế case-insensitive matching nhưng **không tự reject duplicate members**. Nếu policy cấm duplicate keys, cần parser/token-level rule được xác minh bằng tests trước khi dữ liệu thành model.
+Parsers may bind duplicate properties with specific behavior; `PropertyNameCaseInsensitive=false` curbs case-insensitive matching yet **does not automatically reject duplicate members**. If policy forbids duplicate keys, enforce a parser/token-level rule verified by tests before data becomes a model.
 
-### 20.6. Với identity/security DTO
+### 20.6. For identity/security DTOs
 
-Không tạo lệnh từ `JsonElement` rồi copy toàn bộ properties vào entity. Dùng DTO rõ fields, kiểm actor trong auth context, kiểm object-level authorization trước write và giới hạn batch count; JSON depth config không giải quyết **mass assignment**.
+Never build commands from `JsonElement` and copy all properties onto an entity. Use explicit-field DTOs, resolve actor from auth context, enforce object-level authorization before writes, and cap batch counts; JSON depth settings do not solve **mass assignment**.
 
-## 21. Go/net/http: MaxBytesReader, Decoder và strict DTO
+## 21. Go/net/http: MaxBytesReader, Decoder, and strict DTOs
 
-### 21.1. Giới hạn bytes khi đọc request
+### 21.1. Limiting bytes while reading requests
 
-Go standard library có `http.MaxBytesReader` để giới hạn bytes được đọc từ `Request.Body`. `encoding/json.Decoder` giúp đọc một document từ `io.Reader`, nhưng không cung cấp một bộ **configurable per-API depth/node limits** tương đương mọi parsers khác.
+Go's standard library provides `http.MaxBytesReader` to limit bytes read from `Request.Body`. `encoding/json.Decoder` reads a document from an `io.Reader`, yet does not offer a full suite of **configurable per-API depth/node limits** matching every other parser.
 
-### 21.2. Ví dụ handler bounded
+### 21.2. Bounded handler example
 
 ~~~go
 package example
@@ -1095,32 +1095,32 @@ func updateProfile(w http.ResponseWriter, r *http.Request) {
         return
     }
 
-    // Authorization và side effects theo actor đã xác thực,
-    // không lấy identity/tenant từ JSON.
+    // Authorization and side effects per authenticated actor,
+    // never taking identity/tenant from JSON.
     w.WriteHeader(http.StatusNoContent)
 }
 ~~~
 
-### 21.3. Những điểm quan trọng
+### 21.3. Key details
 
-- `MaxBytesReader` trả lỗi khi body được đọc vượt limit, và code ánh xạ sang 413. Không chỉ kiểm `Content-Length` vì header có thể không có hoặc không đáng tin.
-- Lần `Decode` thứ hai phải trả `io.EOF`; nếu nó thành công với value thứ hai hoặc gặp garbage, request không là **một JSON document đơn lẻ**.
-- `DisallowUnknownFields` hữu ích khi decode vào **struct**; không tự chặn unknown properties bên trong arbitrary `map[string]any` hoặc tất cả trường đặc biệt.
-- Standard decoding có behavior riêng về duplicate keys/case-insensitive matching; cần test nếu policy nghiêm ngặt yêu cầu reject.
-- Byte cap không tạo **absolute nesting depth/time budget**. Thêm bounded parser/handler hoặc resource isolation theo threat model.
-- Middleware khác hoặc reverse proxy có thể đã đọc/giải nén body; đặt giới hạn ở **đúng stage**.
+- `MaxBytesReader` returns an error once reads exceed the limit, mapped by code to 413. Never check only `Content-Length`, as the header may be absent or untrusted.
+- The second `Decode` call must return `io.EOF`; if it succeeds on a second value or hits garbage, the request is not **a single JSON document**.
+- `DisallowUnknownFields` works when decoding into a **struct**; it does not block unknown properties inside arbitrary `map[string]any` or all special cases.
+- Standard decoding has specific behaviors for duplicate keys/case-insensitive matching; test if strict policy demands rejection.
+- A byte cap does not establish an **absolute nesting depth/time budget**. Add bounded parsers/handlers or resource isolation per threat model.
+- Other middleware or reverse proxies may already have read/decompressed the body; enforce limits at the **right stage**.
 
-### 21.4. Streaming JSON không phải NDJSON
+### 21.4. Streaming JSON is not NDJSON
 
-`json.Decoder` có thể decode nhiều values liên tiếp. Đoạn mã trên **cố tình từ chối value thứ hai**. Nếu endpoint là NDJSON, cần giới hạn **per-line/per-record, total bytes, records, processing work và transaction behavior**.
+`json.Decoder` can decode consecutive values. The code above **intentionally rejects a second value**. If an endpoint is NDJSON, cap **per-line/per-record sizes, total bytes, record counts, processing work, and transaction behavior**.
 
 ### 21.5. Numeric types
 
-Khi decode vào `interface{}`/`any`, các JSON numbers có thể trở thành `float64` theo chế độ mặc định; `Decoder.UseNumber()` có thể giữ dạng `json.Number` để validate chính xác hơn. Với IDs/money/limits, ưu tiên typed structs/ranges thay vì chuyển tùy tiện float thành int.
+When decoding into `interface{}`/`any`, JSON numbers default to `float64`; `Decoder.UseNumber()` preserves `json.Number` for stricter validation. For IDs/money/limits, prefer typed structs/ranges over converting floats to ints arbitrarily.
 
-## 22. PHP: giới hạn đọc input và json_decode depth
+## 22. PHP: bounded input reading and json_decode depth
 
-### 22.1. PHP json_decode có tham số depth
+### 22.1. PHP json_decode depth parameter
 
 ~~~php
 <?php
@@ -1132,7 +1132,7 @@ if ($stream === false) {
     exit;
 }
 
-// Đọc tối đa limit + 1 byte để phát hiện overflow.
+// Read at most limit + 1 byte to detect overflow.
 $raw = stream_get_contents($stream, $maxBytes + 1);
 fclose($stream);
 
@@ -1148,7 +1148,7 @@ if (strlen($raw) > $maxBytes) {
 try {
     $value = json_decode(
         $raw,
-        false, // stdClass cho object, array cho JSON array.
+        false, // stdClass for objects, array for JSON arrays.
         32,    // JSON parser nesting depth limit.
         JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING
     );
@@ -1162,27 +1162,27 @@ if (!is_object($value)) {
     exit;
 }
 
-// Validate allowlisted properties, types và quyền
-// trước khi gọi service hoặc cập nhật records.
+// Validate allowlisted properties, types, and permissions
+// before calling services or updating records.
 ~~~
 
-### 22.2. Vì sao chọn associative=false?
+### 22.2. Why set associative=false?
 
-`json_decode(..., true)` biến JSON object thành associative array và JSON array thành indexed array. Với empty object/array, code có thể khó phân biệt `{}` và `[]` sau decode. `associative=false` giữ phân biệt **stdClass object vs PHP array**, hữu ích cho strict schema validation.
+`json_decode(..., true)` converts both JSON objects into associative arrays and JSON arrays into indexed arrays. For empty `{}` vs `[]`, code can struggle to distinguish them post-decode. `associative=false` preserves **stdClass object vs PHP array**, aiding strict schema validation.
 
-### 22.3. Mức bảo vệ của PHP depth argument
+### 22.3. Coverage of PHP's depth argument
 
-`depth=32` giới hạn nesting trong `json_decode` theo semantics của PHP JSON extension. Nó **không giới hạn raw request bytes**, số sibling keys, độ dài một string hoặc số DB calls. Byte cap ở ví dụ chỉ đo bytes **từ `php://input` mà code thực đọc**; web server/php-fpm cũng cần request/timeout/concurrency limits.
+`depth=32` bounds nesting in `json_decode` per PHP's JSON extension semantics. It **does not cap raw request bytes**, sibling key counts, single-string lengths, or DB calls. The byte cap in the snippet measures only bytes **actually read from `php://input`**; web server/php-fpm also need request/timeout/concurrency limits.
 
-### 22.4. Duplicate member names và numbers
+### 22.4. Duplicate member names and numbers
 
-`JSON_BIGINT_AS_STRING` giúp giữ một số large integer tokens dưới dạng string để tránh precision loss trong trường hợp phù hợp, nhưng application phải **validate typed numeric contract**. `json_decode` không có lựa chọn reject duplicate member names phổ quát trong ví dụ; nếu API cần điều đó, phải dùng parser/token validation có capability phù hợp.
+`JSON_BIGINT_AS_STRING` keeps certain large integer tokens as strings to avoid precision loss where appropriate, yet the application must **validate its typed numeric contract**. `json_decode` offers no universal option to reject duplicate member names here; if required by the API, use a parser/token validator with that capability.
 
-### 22.5. Xử lý errors
+### 22.5. Error handling
 
-`JSON_THROW_ON_ERROR` cho phép phân biệt lỗi parse qua exception; không đưa raw `JsonException` message/body vào public error, chỉ stable error code và request ID. Nếu request đã bị hạn chế bytes, không log toàn bộ `$raw` để “debug”.
+`JSON_THROW_ON_ERROR` lets parse failures be caught cleanly; never emit raw `JsonException` messages/bodies in public errors—only stable error codes and request IDs. Even with byte-capped requests, do not log full `$raw` for “debugging”.
 
-## 23. Ruby/Rails và các framework khác: kiểm đúng parser options
+## 23. Ruby/Rails and other frameworks: verify exact parser options
 
 ### 23.1. Ruby JSON.parse
 
@@ -1206,35 +1206,35 @@ def parse_preferences(raw)
 end
 ~~~
 
-`max_nesting` là giới hạn liên quan JSON parse depth trong Ruby JSON implementation; không áp tự động cho mọi parser gem, batch, Rack middleware hoặc entity mapper. `allow_nan:false` chặn nonstandard number literals theo config. Phải thêm strict DTO, key length, array budget, rate limiting và error mapping.
+`max_nesting` caps JSON parse depth in Ruby's JSON implementation; it does not apply automatically to every parser gem, batch, Rack middleware, or entity mapper. `allow_nan:false` blocks nonstandard number literals per config. Still add strict DTOs, key length caps, array budgets, rate limiting, and error mapping.
 
-### 23.2. Rails parameter parsing có bề mặt khác
+### 23.2. Rails parameter parsing is a distinct surface
 
-Rails/Rack có middleware/parameter parsing ở tầng HTTP; một route có thể đã tiêu tốn work trước controller. Form query parameter nesting limits khác với JSON parser semantics. Không nhầm **Rails params depth** cho tất cả JSON request bodies; kiểm **actual Rack middleware và JSON backend**.
+Rails/Rack runs middleware/parameter parsing at the HTTP layer; a route can burn work before the controller. Form/query parameter nesting limits differ from JSON parser semantics. Never confuse **Rails params depth** with all JSON request bodies; inspect **actual Rack middleware and JSON backends**.
 
-### 23.3. Hệ khác theo cùng mẫu
+### 23.3. Other ecosystems follow the same pattern
 
-Dù dùng Kotlin/Jackson, Rust/serde_json, Elixir/Jason, Django REST Framework, Laravel hoặc một custom gateway, hãy xác minh:
+Whether using Kotlin/Jackson, Rust/serde_json, Elixir/Jason, Django REST Framework, Laravel, or a custom gateway, verify:
 
-1. Framework bắt đầu đọc body ở đâu?
-2. Có raw/inflated bytes limit **trước buffer** không?
-3. Parser version có hỗ trợ depth/string/token limit không?
-4. Một DTO/schema nào được áp sau parse và có coercion không?
-5. Có separate parser cho GraphQL, logging, webhooks, queues không?
-6. Limit violations được map sang public safe errors và cleanup thế nào?
+1. Where does the framework begin reading the body?
+2. Is there a raw/inflated bytes limit **before buffering**?
+3. Does the parser version support depth/string/token limits?
+4. Which DTO/schema runs post-parse, and does it coerce types?
+5. Are there separate parsers for GraphQL, logging, webhooks, and queues?
+6. How are limit violations mapped to public-safe errors and cleaned up?
 
-Không suy **một framework mặc định an toàn hoặc nguy hiểm** chỉ từ tên thư viện. Cần kiểm version, configuration và actual tests.
+Never declare **a framework safe or unsafe by default** from its library name alone. Verify version, configuration, and real tests.
 
-## 24. Query budgets: JSON nhỏ vẫn có thể tạo công việc khổng lồ
+## 24. Query budgets: tiny JSON can still trigger massive work
 
 ### 24.1. NoSQL operator/query injection
 
 ~~~javascript
-// KHÔNG NÊN: user JSON quyết định trực tiếp DB query grammar.
+// DO NOT: let user JSON dictate DB query grammar directly.
 const rows = await collection.find(req.body.filter).toArray();
 ~~~
 
-Một JSON object có thể nhỏ và nông nhưng chứa operator-like keys hoặc nested conditions mà DB hiểu như **query AST**. Nếu API chỉ cho `status` là enum string, input object vào field đó phải bị từ chối **trước DB**.
+A JSON object can be tiny and shallow yet contain operator-like keys or nested conditions interpreted by the DB as a **query AST**. If the API permits only an enum string for `status`, passing an object in that field must be rejected **before hitting the DB**.
 
 ### 24.2. Server-owned query shape
 
@@ -1255,7 +1255,7 @@ function buildOrderQuery(filter, actor) {
     throw new InputContractError("Invalid status");
   }
 
-  // Actor từ authentication; không từ JSON body.
+  // Actor comes from authentication; never from JSON body.
   return {
     tenantId: actor.tenantId,
     status: filter.status
@@ -1263,7 +1263,7 @@ function buildOrderQuery(filter, actor) {
 }
 ~~~
 
-`InputContractError` là exception class của ứng dụng. Query builder **không cho client quyết định operators hoặc tenant predicate**. Cần DB indexes, max rows, execution timeout và object-level authorization.
+`InputContractError` is an application exception class. The query builder **never lets clients select operators or tenant predicates**. Enforce DB indexes, max rows, execution timeouts, and object-level authorization.
 
 ### 24.3. SQL sort/column identifiers
 
@@ -1273,36 +1273,36 @@ JSON: { "sort": { "field": "createdAt" } }
   -> parameterized SQL for values + tenant scope
 ~~~
 
-SQL values phải được bind qua driver, còn column/direction cần map từ **server-owned allowlist**. Một JSON parser có depth=16 không chặn SQL injection nếu app nối `sort.field` vào query source.
+SQL values must be bound via the driver, while columns/directions map from a **server-owned allowlist**. A JSON parser with `depth=16` will not stop SQL injection if the app concatenates `sort.field` into query source.
 
-### 24.4. Nested filter cost
+### 24.4. Nested filter costs
 
-Một API cho filter trees có thể cần:
+An API accepting filter trees may require:
 
-- `maxPredicates` và `maxBooleanGroups`.
-- `maxFilterDepth` thấp hơn JSON parse depth.
+- `maxPredicates` and `maxBooleanGroups`.
+- `maxFilterDepth` lower than JSON parse depth.
 - `maxDisjunctionWidth`/`maxSortFields`/`maxJoinDepth`.
 - `maxDbRows`, `maxScanCost`, `maxQueryTimeout`.
-- `maxPaginationSize` và `maxOffset` theo DB/index design.
+- `maxPaginationSize` and `maxOffset` matching DB/index design.
 
-Một body dưới 2 KiB vẫn có thể yêu cầu query cực tốn công nếu cho phép arbitrary nested conditions. Parser limit chỉ chặn một **phần** của vấn đề.
+A body under 2 KiB can still trigger an overwhelmingly expensive query if arbitrary nested conditions are allowed. Parser limits stop only **part** of the risk.
 
-## 25. Mass assignment, prototype pollution và quyền trên nested JSON
+## 25. Mass assignment, prototype pollution, and permissions on nested JSON
 
-### 25.1. Anti-pattern cập nhật entity từ raw object
+### 25.1. Anti-pattern updating entities from raw objects
 
 ~~~javascript
-// KHÔNG NÊN:
+// DO NOT:
 Object.assign(userEntity, req.body);
 ~~~
 
-Một request nhỏ như `{"isAdmin":true}` có thể thay trường privileged nếu entity có field đó. Nếu deep merge arbitrary maps, các reserved keys cũng có thể liên quan **prototype pollution** tùy implementation.
+A tiny request like `{"isAdmin":true}` can alter privileged fields if the entity exposes them. Deep-merging arbitrary maps can also involve reserved keys tied to **prototype pollution** depending on implementation.
 
-### 25.2. Parser và mapper là hai trust boundaries
+### 25.2. Parser and mapper are two trust boundaries
 
-`JSON.parse` tạo dữ liệu; việc **deep merge, field binding hoặc dùng keys như commands** mới có thể biến JSON thành thay đổi privileged state. Không khẳng định parse một object có `__proto__` luôn tự làm prototype pollution, cũng không coi JSON parser constraints là cách chặn thay đổi quyền.
+`JSON.parse` produces data; **deep merging, field binding, or treating keys as commands** is what turns JSON into privileged state changes. Neither assume parsing `__proto__` always causes prototype pollution automatically, nor rely on JSON parser constraints to prevent privilege modification.
 
-### 25.3. Dùng DTO allowlist
+### 25.3. Use a DTO allowlist
 
 ~~~text
 Accepted command fields:
@@ -1315,19 +1315,19 @@ Always server-owned:
   billingOwnerId, systemConfig
 ~~~
 
-Trong service, dựng DTO mới từ field names cố định, kiểm authorization và chỉ update các fields được phép. Fuzz nested keys, parent-object replacement và `null` semantics, không chỉ root-level fields.
+In the service, construct a fresh DTO from fixed field names, check authorization, and update only permitted fields. Fuzz nested keys, parent-object replacement, and `null` semantics—not solely root-level fields.
 
-### 25.4. JSON Patch là ngôn ngữ khác
+### 25.4. JSON Patch is a different language
 
-Một endpoint nhận JSON Patch hoặc Merge Patch cần **path/operation allowlist, canonical pointer parsing, atomicity và authorization**; limit JSON depth không ngăn patch ngắn thay `/role` hoặc `/tenantId`. Với Merge Patch, `null` có ý nghĩa xóa trường trong nhiều tình huống.
+An endpoint accepting JSON Patch or Merge Patch needs **path/operation allowlists, canonical pointer parsing, atomicity, and authorization**; JSON depth limits do not prevent a short patch from altering `/role` or `/tenantId`. Under Merge Patch, `null` carries field-deletion semantics in many cases.
 
-### 25.5. Business limit độc lập parser limit
+### 25.5. Business limits independent of parser limits
 
-Với một command có 1000 items và mỗi item gửi email, body có thể vẫn dưới size cap. Áp `maxBatchItems`, per-actor quota, idempotency, transaction semantics và async job budget để tránh side effects không mong muốn.
+A command with 1,000 items where each item sends an email can still fit under a byte cap. Enforce `maxBatchItems`, per-actor quotas, idempotency, transaction semantics, and async job budgets to prevent unintended side effects.
 
-## 26. Response-side limits: input nhỏ, output rất lớn
+## 26. Response-side limits: small input, huge output
 
-### 26.1. Search query có thể trả hàng triệu records
+### 26.1. A search query can return millions of records
 
 ~~~text
 input JSON = 40 bytes
@@ -1337,23 +1337,23 @@ query without pagination or tenant predicate
   -> memory/network/logging exhaustion
 ~~~
 
-Giới hạn request không chặn **response amplification**. Cần pagination, max page size, DB execution limits, output bytes budget và cache/timeout policy.
+Request limits do not stop **response amplification**. Enforce pagination, max page size, DB execution limits, output byte budgets, and cache/timeout policies.
 
-### 26.2. Serialization có thể đệ quy
+### 26.2. Serialization can recurse
 
-Object graph bên trong ORM có thể có cycles/relations hoặc depth lớn. JSON serializer có max depth/cycle-handling settings tùy library; cần kiểm **output DTO** không chứa toàn bộ entity graph, secrets hoặc permissions ngoài quyền.
+ORM object graphs may contain cycles/relations or deep nesting. JSON serializers have max depth/cycle-handling settings depending on library; verify **output DTOs** never expose full entity graphs, secrets, or out-of-scope permissions.
 
-### 26.3. JSON embedded trong HTML
+### 26.3. JSON embedded in HTML
 
-Nếu server đưa serialized JSON vào `<script>` block hoặc HTML attribute, JSON escaping đơn thuần có thể không đủ đối với **HTML parser context**. Hãy dùng framework-safe bootstrap serialization và contextual escaping, đặc biệt HTML script termination; không nối raw JSON string vào HTML source.
+When the server places serialized JSON inside a `<script>` block or HTML attribute, JSON escaping alone can fail at the **HTML parser boundary**. Use framework-safe bootstrap serialization and contextual escaping, especially for HTML script termination; never concatenate raw JSON strings into HTML source.
 
-### 26.4. Logging cũng là serialization
+### 26.4. Logging is serialization too
 
-Không log nguyên `req.body`, DTO hoặc full response khi parser fail. Một request bất thường có thể làm **log amplification**, lộ PII/secrets hoặc đưa text nguy hiểm vào log viewer. Dùng structured reason code, route template, field code, bounded counts và request ID.
+Never log raw `req.body`, DTOs, or full responses when a parser fails. Abnormal requests can trigger **log amplification**, leak PII/secrets, or inject dangerous text into log viewers. Emit structured reason codes, route templates, field codes, bounded counts, and request IDs.
 
-## 27. Bounded decompression và multi-stage encoding
+## 27. Bounded decompression and multi-stage encoding
 
-### 27.1. Có ít nhất hai con số cần đo
+### 27.1. At least two numbers must be measured
 
 ~~~text
 wire bytes --(gzip/br decode)--> inflated bytes
@@ -1361,25 +1361,25 @@ wire bytes --(gzip/br decode)--> inflated bytes
         ingress budget          body/parser budget
 ~~~
 
-Nếu app hỗ trợ `Content-Encoding:gzip`, cần bảo đảm decoder **dừng khi vượt inflated limit**, không chỉ đo size sau khi đã tạo buffer lớn. Một số reverse proxies không tự giải nén request body, một số pipeline ứng dụng có middleware làm việc đó; kiểm **deployment thật**.
+If the app supports `Content-Encoding:gzip`, ensure the decoder **halts as soon as the inflated limit is exceeded**, rather than checking size only after allocating a huge buffer. Some reverse proxies do not decompress request bodies automatically while some app middleware does; verify the **real deployment**.
 
-### 27.2. Expansion ratio không thay hard output cap
+### 27.2. Expansion ratios do not replace hard output caps
 
-Chỉ dùng `inflated/compressed ratio` có thể bỏ sót payload với ratio thấp nhưng output rất lớn; ratio thấp hay cao cũng có thể xuất hiện trong use case hợp lệ. Ưu tiên **hard inflated byte cap và CPU/time budget**, còn ratio là tín hiệu/quota bổ sung.
+Relying solely on `inflated/compressed ratio` can miss low-ratio payloads with huge outputs, while legitimate payloads can have high ratios. Prefer **hard inflated byte caps and CPU/time budgets**, using ratio as a supplemental signal/quota.
 
-### 27.3. Chồng nhiều encodings
+### 27.3. Chained encodings
 
-Không cho client tự chọn chuỗi `gzip, br, gzip,...` tùy ý nếu API không thiết kế hỗ trợ; giới hạn loại, số lớp và độ dài input, và kiểm actual decoder có chấp nhận không. Với API business thông thường, **từ chối compressed request** có thể là lựa chọn đơn giản nhất.
+Never let clients choose arbitrary chains like `gzip, br, gzip,...` unless explicitly supported by API design; cap encoding types, layer count, and input length, and test what the real decoder accepts. For ordinary business APIs, **rejecting compressed requests** is often the simplest choice.
 
-### 27.4. Charset và BOM sau giải nén
+### 27.4. Charset and BOM after decompression
 
-Nếu decompression đúng nhưng charset không hợp đồng, parser vẫn có thể hiểu string sai hoặc thay bytes. Định nghĩa UTF-8 behavior và malformed Unicode rejection. Không dùng lossy normalization ở gateway khiến validator và backend xử lý hai văn bản khác nhau.
+If decompression succeeds yet charset violates contract, the parser may misread strings or replace bytes. Define UTF-8 behavior and malformed Unicode rejection. Avoid lossy normalization at the gateway that makes validator and backend see two different texts.
 
-### 27.5. Test theo representation stage
+### 27.5. Test by representation stage
 
-Khi regression, ghi rõ **wire bytes, inflated bytes, JSON token/depth budget và DTO schema**. Đừng gọi một test “max body 32 KiB” nếu thực chất mới giới hạn compressed bytes ở edge.
+In regressions, record **wire bytes, inflated bytes, JSON token/depth budgets, and DTO schema**. Never label a test “max body 32 KiB” if it actually capped only compressed bytes at the edge.
 
-## 28. GraphQL-over-HTTP JSON: parser limit chưa chặn query complexity
+## 28. GraphQL-over-HTTP JSON: JSON parser limits do not stop query complexity
 
 ### 28.1. GraphQL JSON envelope
 
@@ -1391,21 +1391,21 @@ Khi regression, ghi rõ **wire bytes, inflated bytes, JSON token/depth budget v�
 }
 ~~~
 
-Body nhỏ có thể chứa GraphQL query string có **fragment nesting, field repetition, aliases hoặc nested resolvers** gây việc thực thi tốn kém. Cần ít nhất **JSON body budget + GraphQL parser/validation budget + query depth/complexity budget + resolver/DB quotas**.
+A small body can hold a GraphQL query string with **fragment nesting, field repetition, aliases, or nested resolvers** driving expensive execution. Enforce at least **JSON body budget + GraphQL parser/validation budget + query depth/complexity budget + resolver/DB quotas**.
 
-### 28.2. Variables là JSON nhưng schema GraphQL kiểm kiểu
+### 28.2. Variables are JSON, yet GraphQL schema checks types
 
-Một `variables` object có thể sâu/rộng dù `query` ngắn. Giới hạn JSON body, validate variable types/lengths/arrays, chặn unknown/deprecated input fields theo GraphQL schema, và không chuyển variable object trực tiếp thành NoSQL operators.
+A `variables` object can be deep/wide even when `query` is short. Cap the JSON body, validate variable types/lengths/arrays, reject unknown/deprecated input fields per GraphQL schema, and never pass variable objects straight into NoSQL operators.
 
-### 28.3. Batching và persisted queries
+### 28.3. Batching and persisted queries
 
-GraphQL batching (nếu được bật) có thể nhân số operations trong một body; persisted query ID giúp quản lý query shapes nhưng **không tự giới hạn variable sizes hoặc resolver cost**. Cần max operations/batch, cost per operation và tổng cost per request/actor.
+GraphQL batching (when enabled) multiplies operations inside one body; persisted query IDs govern query shapes yet **do not bound variable sizes or resolver cost**. Enforce max operations/batch, cost per operation, and total cost per request/actor.
 
-### 28.4. Không dùng `maxDepth` của JSON cho GraphQL AST
+### 28.4. Never use JSON `maxDepth` for GraphQL ASTs
 
-JSON envelope có thể chỉ depth=2 trong khi GraphQL selection tree sâu. **Hai ngôn ngữ có hai parser và budgets khác nhau**; không nhập nhằng cấu hình JSON decoder với depth/complexity rules của GraphQL engine.
+The JSON envelope may sit at depth=2 while the GraphQL selection tree is very deep. **Two languages mean two separate parsers and budgets**; never confuse JSON decoder limits with GraphQL engine depth/complexity rules.
 
-## 29. NDJSON, JSON streams, multipart và WebSocket messages
+## 29. NDJSON, JSON streams, multipart, and WebSocket messages
 
 ### 29.1. NDJSON
 
@@ -1415,30 +1415,30 @@ JSON envelope có thể chỉ depth=2 trong khi GraphQL selection tree sâu. **H
 {"id":3,"status":"open"}
 ~~~
 
-Newline-delimited JSON là **nhiều records**, không phải một JSON document chuẩn duy nhất. Đặt:
+Newline-delimited JSON consists of **multiple records**, not a single standard JSON document. Enforce:
 
 - Max bytes/line/record.
 - Max records/batch.
 - Max total stream bytes.
 - Max per-record depth/tokens/schema fields.
-- Max transaction/DB side effects và processing time.
-- Bounded error reporting/partial failure contract.
+- Max transaction/DB side effects and processing time.
+- Bounded error reporting/partial-failure contract.
 
-### 29.2. Multipart có field chứa JSON
+### 29.2. Multipart containing a JSON field
 
-Một upload có file ảnh và JSON metadata field cần **multipart total bytes, per-part bytes, file limits, JSON metadata parser limits và image processing budgets**. Đừng chỉ kiểm `maxJsonBody` trên route `application/json` rồi nghĩ multipart metadata được bao phủ.
+An upload with an image file and a JSON metadata field requires **multipart total bytes, per-part bytes, file limits, JSON metadata parser limits, and image processing budgets**. Never configure `maxJsonBody` solely on `application/json` routes and assume multipart metadata is covered.
 
 ### 29.3. WebSocket/Socket.IO messages
 
-HTTP request limits của `express.json` không tự áp lên **WebSocket frames/messages**. Cấu hình max message/payload size ở transport, parse JSON có limits, schema validation, per-connection rate và backpressure. Một connection có thể gửi hàng nghìn messages nhỏ, vượt total work budget.
+HTTP request limits in `express.json` do not apply automatically to **WebSocket frames/messages**. Enforce max message/payload sizes at transport, bounded JSON parsing, schema validation, per-connection rates, and backpressure. A single connection can send thousands of tiny messages, blowing total work budgets.
 
 ### 29.4. gRPC gateway/JSON transcoding
 
-Một gateway có thể nhận JSON rồi chuyển sang protobuf, hoặc nhận protobuf rồi ánh xạ sang JSON cho logs/tools. Mỗi parser có **message size, nesting/repeated field và numeric semantics** khác nhau. Kiểm **transcoding boundary**, không coi protobuf message limits tương đương JSON byte limits.
+A gateway may accept JSON and transcode to protobuf, or accept protobuf and map to JSON for logs/tools. Each parser has distinct **message size, nesting/repeated field, and numeric semantics**. Inspect the **transcoding boundary** rather than assuming protobuf limits equal JSON byte limits.
 
 ### 29.5. Query/body double parsing
 
-Một framework có thể nhận JSON string trong query parameter hoặc JSON string field:
+A framework might receive a JSON string inside a query parameter or JSON string field:
 
 ~~~json
 {
@@ -1446,28 +1446,28 @@ Một framework có thể nhận JSON string trong query parameter hoặc JSON s
 }
 ~~~
 
-Nếu application gọi `JSON.parse(payload)` lần hai, inner document là **một parser boundary riêng** cần size/depth/schema limits và authorization. Không tự cho trusted label chỉ vì outer JSON đã được xác thực.
+If the app calls `JSON.parse(payload)` a second time, the inner document is a **separate parser boundary** needing its own size/depth/schema limits and authorization. Never mark it trusted merely because the outer JSON passed validation.
 
-## 30. Test oracle: làm sao biết parser limit thật sự hoạt động?
+## 30. Test oracles: how do you know parser limits actually work?
 
-Một **test oracle** là bất biến rõ ràng dùng để quyết định pass/fail. Với JSON parser limits, chỉ assert `status != 500` hoặc “request bị chặn” là **chưa đủ**.
+A **test oracle** is an unambiguous invariant determining pass/fail. For JSON parser limits, asserting only `status != 500` or “request blocked” is **insufficient**.
 
-### 30.1. Các nhóm oracle
+### 30.1. Oracle categories
 
-| Oracle | Câu hỏi cần chứng minh |
+| Oracle | Question to prove |
 | --- | --- |
-| **Ingress** | Có ngừng nhận bytes khi vượt cap, kể cả khi thiếu/sai Content-Length? |
-| **Decompression** | Compressed body nhỏ nhưng inflated body lớn có bị chặn trước large allocation? |
-| **Parser** | Depth/token/number/duplicate/trailing data đúng policy trên parser thật? |
-| **Schema** | Unknown keys, wrong types, arrays ngoài giới hạn có bị từ chối? |
-| **Authorization** | Client JSON không thay actor/tenant/role hoặc quyền trên object? |
-| **Query work** | DB predicates, rows, execution time và batch fan-out có giới hạn? |
-| **Side effects** | Reject không để lại DB writes, jobs, notifications hoặc external calls? |
-| **Response** | Stable status/code, không raw payload, stack hoặc secret? |
-| **Availability** | CPU/RAM/threads/backlog phục hồi, không retry storm? |
-| **Compatibility** | JSON hợp lệ sát ngưỡng vẫn được nhận đúng? |
+| **Ingress** | Does reading stop once the cap is crossed, even with missing/wrong Content-Length? |
+| **Decompression** | Are small-wire/large-inflated compressed bodies blocked before huge allocations? |
+| **Parser** | Are depth/token/number/duplicate/trailing-data rules enforced on the real parser? |
+| **Schema** | Are unknown keys, wrong types, and out-of-bounds arrays rejected? |
+| **Authorization** | Does client JSON fail to alter actor/tenant/role or object permissions? |
+| **Query work** | Are DB predicates, rows, execution time, and batch fan-out bounded? |
+| **Side effects** | Do rejections leave zero DB writes, jobs, notifications, or external calls? |
+| **Response** | Stable status/code, no raw payload, stack, or secret? |
+| **Availability** | Do CPU/RAM/threads/backlog recover with no retry storms? |
+| **Compatibility** | Is valid JSON right at the boundary still accepted properly? |
 
-### 30.2. Fail-closed phải xảy ra đúng thời điểm
+### 30.2. Fail-closed must happen at the right time
 
 ~~~text
 BAD:
@@ -1485,21 +1485,21 @@ BETTER:
   -> bounded business work
 ~~~
 
-Một `4xx` sau khi dữ liệu đã được ghi hoặc external request đã được gửi **không chứng minh request được xử lý an toàn**.
+A `4xx` returned after data was already written or an external request was sent **does not prove the request was handled safely**.
 
-### 30.3. Không lấy exact exception message làm oracle
+### 30.3. Never use exact exception messages as oracles
 
-Messages có thể đổi theo parser version, thậm chí chứa source fragments. Tests nên assert **error category/status/public code và absence of side effects**, không so nguyên stack/line/column. Một public API cần stable error contract.
+Messages vary across parser versions and can even leak source fragments. Tests should assert **error category/status/public code and absence of side effects**, not exact stack/line/column strings. Public APIs need stable error contracts.
 
-### 30.4. Phân biệt FAIL và INCONCLUSIVE
+### 30.4. Distinguish FAIL from INCONCLUSIVE
 
-Nếu test DB không hoạt động, timeout do mạng test hoặc CI runner thiếu RAM, không vội quy lỗi parser. Ghi `INCONCLUSIVE`, reset fixture và chạy case đơn lẻ trong môi trường ổn định trước khi phân loại.
+If the test DB is down, test network times out, or CI runner runs out of RAM, do not rush to blame the parser. Mark `INCONCLUSIVE`, reset fixtures, and run the isolated case in a stable environment before classifying.
 
-## 31. Unit tests cho strict parser và shape budgets
+## 31. Unit tests for strict parsers and shape budgets
 
-Sử dụng `strict_json_loads`, `validate_json_shape` và `validate_preferences` ở mục 16. Các fixtures chỉ là dữ liệu tổng hợp, không truy cập server thật.
+Using `strict_json_loads`, `validate_json_shape`, and `validate_preferences` from section 16. Fixtures are synthetic data only, never hitting live servers.
 
-### 31.1. Test parser reject duplicate keys
+### 31.1. Testing duplicate-key rejection in parser
 
 ~~~python
 import pytest
@@ -1511,9 +1511,9 @@ def test_reject_duplicate_members():
         strict_json_loads(raw)
 ~~~
 
-Nếu dùng `json.loads` trực tiếp thay strict helper, test này có thể fail vì parser giữ last value. Cần test **actual decoder path**, không chỉ test một helper chưa gắn vào request handling.
+Calling `json.loads` directly instead of the strict helper would fail this test because it keeps the last value. Test the **actual decoder path**, not an unwired helper.
 
-### 31.2. Test raw bytes cap
+### 31.2. Testing raw bytes cap
 
 ~~~python
 def test_reject_large_raw_json():
@@ -1522,9 +1522,9 @@ def test_reject_large_raw_json():
         strict_json_loads(large)
 ~~~
 
-Test chứng minh helper reject size sau khi nhận `bytes`, **không đo** proxy/WSGI/ASGI đã buffer bao nhiêu trước đó. Cần integration tests ở ingress thật.
+This test proves the helper rejects oversized `bytes`, yet **does not measure** how much the proxy/WSGI/ASGI buffered beforehand. Integration tests at real ingress are required.
 
-### 31.3. Test depth và width ở tree validator
+### 31.3. Testing depth and width in the tree validator
 
 ~~~python
 def test_reject_excessive_depth():
@@ -1542,9 +1542,9 @@ def test_reject_array_width():
         validate_json_shape(value)
 ~~~
 
-Các input được dựng trong bộ nhớ để test budget hậu kiểm, không tạo payload vô hạn. `MAX_ARRAY=32` ở ví dụ validator; nếu API thật cho batches lớn hơn, cần policy khác.
+Inputs are built in memory to test the post-check budget without creating unbounded payloads. `MAX_ARRAY=32` in the example validator; real APIs accepting larger batches require their own policy.
 
-### 31.4. Test strict DTO
+### 31.4. Testing strict DTO
 
 ~~~python
 def test_only_approved_preferences():
@@ -1561,9 +1561,9 @@ def test_only_approved_preferences():
             validate_preferences(invalid)
 ~~~
 
-Test này chỉ chứng minh DTO không chứa privileged fields. Integration test cần **assert actor context và DB state**.
+This proves only that the DTO excludes privileged fields. Integration tests must **assert actor context and DB state**.
 
-### 31.5. Test malformed grammar và nonstandard numbers
+### 31.5. Testing malformed grammar and nonstandard numbers
 
 ~~~python
 def test_reject_nonstandard_number():
@@ -1575,9 +1575,9 @@ def test_reject_bad_syntax():
         strict_json_loads(b'{"value":[1,2}')
 ~~~
 
-`json.JSONDecodeError` và `JsonContractError` đều thuộc nhóm `ValueError` trong ví dụ. Không đưa raw exception message vào public response.
+Both `json.JSONDecodeError` and `JsonContractError` inherit from `ValueError` in the example. Never emit raw exception messages in public responses.
 
-### 31.6. Bổ sung tests query/side effects
+### 31.6. Adding query/side-effect tests
 
 ~~~text
 Given:
@@ -1592,69 +1592,69 @@ Expect:
   no raw JSON in response/log
 ~~~
 
-Không chấp nhận `200` rồi bỏ qua `tenantId` nếu contract yêu cầu reject unknown fields.
+Never accept `200` and silently ignore `tenantId` if the contract requires rejecting unknown fields.
 
-## 32. Ma trận kiểm thử JSON parser limits
+## 32. JSON parser limits test matrix
 
-| Nhóm | Fixture/điều kiện | Expected behavior |
+| Category | Fixture/condition | Expected behavior |
 | --- | --- | --- |
-| Valid minimum | JSON object nhỏ đúng schema | Accepted, no extra work. |
-| Valid boundary | String/item/count đúng max | Accepted theo contract. |
-| Body max+1 byte | JSON đúng syntax nhưng quá size | 413 trước costly work. |
-| Missing Content-Length | Chunked/stream request | Đếm bytes thực đọc. |
-| Mismatched Content-Length | Transport/server handling | Không tin header để bypass byte cap. |
-| Compressed small wire/large inflated | Gzip trong sandbox | Inflated cap hoặc 415 nếu unsupported. |
-| Unsupported encoding | Content-Encoding ngoài allowlist | Reject, không tự giải nén chain. |
-| Wrong Content-Type | XML/text/plain vào JSON route | 415 theo contract. |
-| Top-level string/array/null | JSON syntax hợp lệ | Reject nếu root phải object. |
-| Malformed JSON | Sai quote/bracket | 400, no side effects. |
-| Extra trailing JSON | Hai JSON values liền nhau | Reject single-document endpoint. |
-| Whitespace padding | Body phần lớn là spaces | Chịu raw bytes cap. |
-| Comments/trailing commas | Extension syntax | Reject strict JSON route. |
-| Unicode escapes | Escaped string hợp lệ | Parse một lần, validate field. |
-| Invalid UTF-8 | Bytes sai charset | Reject, no lossy rewrite. |
-| `NaN`/`Infinity` | Nonstandard numbers | Reject strict grammar. |
-| Huge exponent/integer | Vượt numeric range/precision | Fail controlled, no query. |
-| Fractional integer | `pageSize:1.5` | Strict schema reject. |
-| Boolean integer | `pageSize:true` | Strict schema reject. |
-| Depth N-1/N/N+1 | Nested object/array | Boundary theo parser semantics. |
-| Wide array | Nhiều items ở depth 2 | Array/node cap. |
-| Wide object | Nhiều keys ở depth 2 | Object/node cap. |
-| Long string | Value vượt token cap | Fail without log amplification. |
-| Long property name | Key vượt contract | Reject. |
-| Many short strings | Tổng lớn, tokens nhỏ | Byte/node budget. |
-| Duplicate root keys | Một name hai lần | Reject nếu policy cấm. |
-| Duplicate nested keys | Names trùng trong child object | Reject mọi levels. |
+| Valid minimum | Small valid JSON object matching schema | Accepted, no extra work. |
+| Valid boundary | String/item/count at exact max | Accepted per contract. |
+| Body max+1 byte | Syntactically valid JSON over size | 413 before costly work. |
+| Missing Content-Length | Chunked/streamed request | Counts actual bytes read. |
+| Mismatched Content-Length | Transport/server handling | Header not trusted to bypass byte cap. |
+| Compressed small wire/large inflated | Sandbox gzip | Inflated cap or 415 if unsupported. |
+| Unsupported encoding | Out-of-allowlist Content-Encoding | Rejected, no automatic chain decode. |
+| Wrong Content-Type | XML/text/plain to JSON route | 415 per contract. |
+| Top-level string/array/null | Valid JSON syntax | Rejected if root must be object. |
+| Malformed JSON | Bad quotes/brackets | 400, no side effects. |
+| Extra trailing JSON | Two consecutive JSON values | Rejected on single-document endpoint. |
+| Whitespace padding | Body mostly spaces | Governed by raw bytes cap. |
+| Comments/trailing commas | Extension syntax | Rejected on strict JSON route. |
+| Unicode escapes | Valid escaped string | Parsed once, field validated. |
+| Invalid UTF-8 | Bad charset bytes | Rejected, no lossy rewrite. |
+| `NaN`/`Infinity` | Nonstandard numbers | Rejected under strict grammar. |
+| Huge exponent/integer | Exceeds numeric range/precision | Controlled failure, no query. |
+| Fractional integer | `pageSize:1.5` | Strict schema rejects. |
+| Boolean integer | `pageSize:true` | Strict schema rejects. |
+| Depth N-1/N/N+1 | Nested object/array | Boundary matches parser semantics. |
+| Wide array | Many items at depth 2 | Array/node cap. |
+| Wide object | Many keys at depth 2 | Object/node cap. |
+| Long string | Value over token cap | Fails without log amplification. |
+| Long property name | Key exceeds contract | Rejected. |
+| Many short strings | Large total, small tokens | Byte/node budget. |
+| Duplicate root keys | Same name twice | Rejected if forbidden by policy. |
+| Duplicate nested keys | Duplicate names in child object | Rejected at all levels. |
 | Case variants | `role`/`Role` | No mapper alias bypass. |
-| Unknown nested field | Extra key trong child DTO | Reject theo schema. |
-| Nested NoSQL-like object | Object ở scalar field | Không dùng làm query AST. |
-| Prototype-sensitive keys | `__proto__`/`constructor` | Không deep merge privileged state. |
-| JSON Patch privileged path | `/role`, `/tenantId` | Path authz reject. |
-| Batch items exceed max | Items tuy body nhỏ | Reject before side effects. |
-| Large GraphQL query string | Envelope JSON nhỏ | AST cost limit. |
-| GraphQL batching | Nhiều operations | Per-batch/per-actor budget. |
-| NDJSON | Nhiều records | Record/total caps. |
+| Unknown nested field | Extra key in child DTO | Rejected per schema. |
+| Nested NoSQL-like object | Object in scalar field | Never used as query AST. |
+| Prototype-sensitive keys | `__proto__`/`constructor` | Never deep-merged into privileged state. |
+| JSON Patch privileged path | `/role`, `/tenantId` | Path authz rejects. |
+| Batch items exceed max | Many items inside small body | Rejected before side effects. |
+| Large GraphQL query string | Small JSON envelope | AST cost limit. |
+| GraphQL batching | Multiple operations | Per-batch/per-actor budget. |
+| NDJSON | Multiple records | Record/total caps. |
 | WebSocket JSON | Many small frames | Message/rate quotas. |
-| Queue payload | Stored JSON parse muộn | Worker có policy riêng. |
+| Queue payload | Stored JSON parsed late | Worker enforces its own policy. |
 | Unexpected parse error | Invalid document | Stable error, no raw stack. |
-| Slow stream | Body gửi chậm trong lab | Deadline/cleanup. |
-| Retry storm | Repeated invalid command | Rate/queue/alert budget. |
-| Legitimate import | Route riêng với higher cap | Pass; không mở route khác. |
-| Upgrade | Parser/framework version mới | Regression tests vẫn đúng. |
+| Slow stream | Slow body delivery in lab | Deadline/cleanup. |
+| Retry storm | Repeated invalid commands | Rate/queue/alert budget. |
+| Legitimate import | Separate route with higher cap | Passes; opens no other route. |
+| Upgrade | New parser/framework version | Regression tests stay accurate. |
 
-### 32.1. Positive tests là bắt buộc
+### 32.1. Positive tests are mandatory
 
-Nếu cấu hình parser reject **tất cả request**, test “không crash” có thể vẫn xanh nhưng sản phẩm hỏng. Giữ valid corpus theo use case và test boundary `N-1/N/N+1`, Unicode và request hợp lệ từ clients.
+If a parser config rejects **every request**, “never crashes” tests might stay green while the product is broken. Maintain a valid corpus per use case testing `N-1/N/N+1` boundaries, Unicode, and valid client payloads.
 
 ### 32.2. Test actual ingress
 
-Unit test `validateJsonBudget` không kiểm Express middleware; unit test `ObjectMapper` không kiểm Spring converter; `json.loads` test không kiểm WSGI size cap. Cần **integration tests qua HTTP stack thật**.
+Unit-testing `validateJsonBudget` does not verify Express middleware; unit-testing `ObjectMapper` does not verify the Spring converter; testing `json.loads` does not verify the WSGI size cap. Run **integration tests across the real HTTP stack**.
 
-### 32.3. Test với dữ liệu giả
+### 32.3. Test with synthetic data
 
-Dùng synthetic strings, nested arrays nhỏ và compressed fixture với hard caps. Không tạo decompression bomb không giới hạn, gửi tới production hoặc test trên shared database không được phép.
+Use synthetic strings, small nested arrays, and bounded compressed fixtures. Never generate unbounded decompression bombs, send them to production, or run against unauthorized shared databases.
 
-## 33. Error handling, logging và observability
+## 33. Error handling, logging, and observability
 
 ### 33.1. Public error contract
 
@@ -1668,7 +1668,7 @@ Dùng synthetic strings, nested arrays nhỏ và compressed fixture với hard c
 }
 ~~~
 
-`requestId` là ID do trusted middleware cấp, không lấy nguyên header chưa xác minh. Không đưa raw parser exception, source frame, DTO contents hay full request body vào public error.
+`requestId` is issued by trusted middleware, never taken raw from an unverified header. Never put raw parser exceptions, source frames, DTO contents, or full request bodies into public errors.
 
 ### 33.2. Event metadata
 
@@ -1685,30 +1685,30 @@ Dùng synthetic strings, nested arrays nhỏ và compressed fixture với hard c
 }
 ~~~
 
-Values là **minh họa**. Metric labels dùng fixed enums như `operation`/`reasonCode`, không full URL/user fields.
+Values are **illustrative**. Metric labels use fixed enums such as `operation`/`reasonCode`, never full URLs/user fields.
 
-### 33.3. Metrics nên đo
+### 33.3. Metrics to measure
 
-- Rejection rate/second theo route, actor cohort, policy version.
-- Wire/decoded byte distributions của valid requests.
-- Parser rejection cause: depth, syntax, tokens, duplicate, body.
-- CPU/heap allocation/GC và p95/p99 parse latency.
+- Rejection rate/second by route, actor cohort, policy version.
+- Wire/decoded byte distributions of valid requests.
+- Parser rejection causes: depth, syntax, tokens, duplicates, body.
+- CPU/heap allocations/GC and p95/p99 parse latency.
 - Queue backlog/worker saturation/DB query latency/failed jobs.
-- Compatibility regressions của clients sau rollout.
+- Client compatibility regressions after rollout.
 
-### 33.4. Zero events không đồng nghĩa an toàn
+### 33.4. Zero events does not mean safe
 
-Không có rejection có thể do traffic giảm hoặc collector lỗi. Kiểm **health, coverage và sampling** trước khi kết luận limits đang hoạt động.
+Zero rejections could mean dropped traffic or a broken collector. Verify **health, coverage, and sampling** before concluding limits are working.
 
-### 33.5. Log amplification và log XSS
+### 33.5. Log amplification and log XSS
 
-Một invalid body dài có thể sinh stack/raw body log còn lớn hơn chính body. Không ghi raw JSON mặc định, chỉ stable code, bounded counts và request ID, với RBAC/retention. Nếu dashboard dùng `innerHTML` để hiển thị payload trong log, giám sát tự tạo **stored XSS sink**; hiển thị như text.
+A long invalid body can produce stack/raw-body logs larger than the body itself. Never log raw JSON by default; log only stable codes, bounded counts, and request IDs with RBAC/retention. If a dashboard uses `innerHTML` to show logged payloads, monitoring creates a **stored XSS sink**; render strictly as text.
 
-## 34. Case study: body nén nhỏ vượt budget sau giải nén
+## 34. Case study: small compressed body blows budget after decompression
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-Gateway chỉ nhìn `Content-Length` của compressed request, trong khi backend có middleware tự động inflate trước khi JSON parse:
+The gateway inspects only `Content-Length` of a compressed request, while the backend runs middleware that auto-inflates before JSON parsing:
 
 ~~~text
 POST /api/preferences
@@ -1719,27 +1719,27 @@ backend inflated body: above route budget
   -> validator finally rejects
 ~~~
 
-### 34.2. Vì sao đây là defect?
+### 34.2. Why is this a defect?
 
-Input bị reject **sau khi** decoder/parser đã tiêu tốn tài nguyên ngoài policy. Lặp nhiều requests có thể gây CPU/RAM pressure dù final status là 422.
+Input is rejected **after** the decoder/parser already spent out-of-policy resources. Repeated requests can create CPU/RAM pressure despite returning 422.
 
-### 34.3. Cách sửa
+### 34.3. Fix
 
-Nếu không cần request compression, **từ chối Content-Encoding ngoài identity** và test 415. Nếu cần, áp **compressed bytes + streaming inflated bytes + time budget**, rồi JSON parser depth/token constraints và schema.
+If request compression is unneeded, **reject Content-Encoding other than identity** and test 415. If needed, enforce **compressed bytes + streaming inflated bytes + time budget**, followed by JSON parser depth/token constraints and schema.
 
-### 34.4. Oracle đúng
+### 34.4. Proper oracle
 
-Trong test sandbox, gửi fixture nén có size nằm trong wire cap nhưng inflated bytes vượt budget; xác minh decoder **dừng trước khi tạo full inflated buffer**, không DB side effects, không raw body logging, request/worker cleanup đúng. Đo peak memory/latency, không chỉ status.
+In a test sandbox, send a compressed fixture within the wire cap whose inflated bytes exceed the budget; verify the decoder **aborts before allocating the full inflated buffer**, with zero DB side effects, zero raw body logging, and clean request/worker cleanup. Measure peak memory/latency, not just status.
 
-### 34.5. Đánh giá tương thích
+### 34.5. Compatibility evaluation
 
-Một partner hợp lệ có thể đang gửi gzip. Không đổi global policy mù quáng; tạo route/partner exception được bảo vệ và đo impact. Quan trọng là **không để exception mở toàn bộ ứng dụng**.
+A valid partner might be sending gzip. Never drop global policy blindly; create a protected route/partner exception and measure impact. Critically, **never let an exception widen the whole application**.
 
-## 35. Case study: JSON sâu và array rộng đánh bại một giới hạn đơn lẻ
+## 35. Case study: deep JSON and wide arrays defeat a single limit
 
-### 35.1. Bối cảnh
+### 35.1. Context
 
-Ứng dụng có `maxDepth=64` nhưng không giới hạn array length/total nodes. Một request body đúng JSON chứa array nhiều items; mỗi item dẫn đến DB write.
+An application sets `maxDepth=64` without limiting array length/total nodes. A valid JSON body contains a massive array where each element triggers a DB write.
 
 ~~~text
 "JSON depth is below 64"
@@ -1749,30 +1749,30 @@ Một partner hợp lệ có thể đang gửi gzip. Không đổi global policy
   -> DB writes / events flood
 ~~~
 
-Parser làm đúng theo cấu hình; thiếu **schema maxItems** và **business batch quota** mới là ranh giới chưa được bảo vệ.
+The parser behaved as configured; missing **schema `maxItems`** and **business batch quotas** left the boundary unprotected.
 
-### 35.2. Giải pháp nhiều tầng
+### 35.2. Multi-layer solution
 
-- Byte cap trước parser và token/depth limits khi parser hỗ trợ.
-- Schema yêu cầu `items` ≤ allowed max, per-item types/ranges.
-- Per-item authorization và tổng cost budget.
-- Transaction/idempotency/partial failure semantics rõ.
-- Rate/concurrency quotas cho actor và DB.
-- Output size budget và logging đã giảm thiểu.
+- Pre-parse byte cap and parser token/depth limits where supported.
+- Schema enforcing `items` ≤ allowed max, plus per-item types/ranges.
+- Per-item authorization and total cost budget.
+- Clear transaction/idempotency/partial-failure semantics.
+- Rate/concurrency quotas for actors and the DB.
+- Output size budgets and minimized logging.
 
-### 35.3. Test cả deep lẫn wide
+### 35.3. Test both deep and wide
 
-Sinh **hai fixtures độc lập**: JSON sâu nhưng ít nodes, JSON nông nhưng nhiều items. Test trên runtime thật, xác nhận reject an toàn **trước DB writes**. Đừng coi pass ở depth test là bằng chứng width được bảo vệ.
+Build **two independent fixtures**: deep JSON with few nodes, and shallow JSON with many items. Test on the real runtime, verifying safe rejection **before DB writes**. Never treat passing a depth test as proof width is bounded.
 
-### 35.4. Worker async làm thay đổi oracle
+### 35.4. Async workers change the oracle
 
-Một API có thể trả `202 Accepted` rồi mới xử lý batch. Test cần chờ job hoàn tất trong thời hạn, kiểm queue/side effects, không đánh PASS ngay vì HTTP request đã trả response thành công.
+An API might return `202 Accepted` and process the batch later. Tests must wait for job completion within timeout and inspect queues/side effects rather than marking PASS solely because HTTP returned success.
 
-## 36. Case study: duplicate keys và sai khác gateway/backend
+## 36. Case study: duplicate keys and gateway/backend divergence
 
-### 36.1. Bối cảnh
+### 36.1. Context
 
-Gateway kiểm JSON request nhưng backend parse cùng raw bytes bằng parser/config khác:
+The gateway inspects a JSON request while the backend parses the same raw bytes using a different parser/config:
 
 ~~~json
 {
@@ -1781,206 +1781,206 @@ Gateway kiểm JSON request nhưng backend parse cùng raw bytes bằng parser/c
 }
 ~~~
 
-Nếu một tầng kiểm `viewer` nhưng tầng thực thi dùng `admin`, trust boundary có thể bị phá. **Đây là kịch bản kiểm thử**, không khẳng định một runtime cụ thể chắc chắn thực thi theo hướng đó.
+If one layer sees `viewer` while the execution layer sees `admin`, the trust boundary can break. **This is a test scenario**, not an assertion that any specific runtime behaves that way unconditionally.
 
-### 36.2. Phát hiện
+### 36.2. Detection
 
-Dùng exact raw JSON bytes trong staging, **không serialize từ map** vì duplicate members sẽ biến mất. So **parser A output, parser B output, schema validation, actor permissions và side effects**.
+Send exact raw JSON bytes in staging; **never reserialize from a map**, because duplicate members vanish. Compare **parser A output, parser B output, schema validation, actor permissions, and side effects**.
 
-### 36.3. Sửa
+### 36.3. Fix
 
-Reject duplicate fields ở **ingress/parser tokenization** cho security-sensitive routes và bảo đảm downstream không parse lại bytes theo chính sách khác; dùng **typed DTO + server-owned authorization context**. Chặn duplicates không thay object-level authorization.
+Reject duplicate fields at **ingress/parser tokenization** on security-sensitive routes and ensure downstream does not re-parse bytes with a different policy; use **typed DTOs + server-owned authorization context**. Blocking duplicates does not replace object-level authorization.
 
 ### 36.4. Test oracle
 
-Expected là safe rejection trước DB, stable reason code và không có privilege changes. Nếu một API thật sự cho duplicates, phải chứng minh **tất cả layers thống nhất một representation và không có quyền nào được quyết định từ raw body**.
+Expected outcome is safe rejection before DB, stable reason code, and zero privilege changes. If an API genuinely must accept duplicates, prove **all layers agree on one representation and no permissions are ever read from the raw body**.
 
-## 37. Triển khai JSON parser limits từng bước
+## 37. Implementing JSON parser limits step by step
 
-### Bước 1 — Inventory mọi JSON parse path
+### Step 1 — Inventory all JSON parse paths
 
-Tìm HTTP controllers, GraphQL endpoints, API gateway conversions, queue consumers, webhook signature verifiers, WebSocket messages, logs và các field JSON string lồng trong form/query. Đừng chỉ tìm `JSON.parse`; framework binders có thể parse trước handler.
+Find HTTP controllers, GraphQL endpoints, API gateway conversions, queue consumers, webhook signature verifiers, WebSocket messages, logs, and JSON strings nested inside form/query fields. Do not grep only for `JSON.parse`; framework binders parse prior to handlers.
 
-### Bước 2 — Thu thập baseline hợp lệ
+### Step 2 — Collect valid baselines
 
-Đo body wire/decoded bytes, nesting depth, array/item counts, field lengths, parse latency và memory trên **dữ liệu có chính sách privacy**. Không log raw bodies của khách chỉ để tính percentile.
+Measure wire/decoded bytes, nesting depth, array/item counts, field lengths, parse latency, and memory on **privacy-compliant data**. Never log raw customer bodies just to compute percentiles.
 
-### Bước 3 — Phân loại endpoint theo workflow
+### Step 3 — Classify endpoints by workflow
 
-Tách profile/search, bulk import, GraphQL, webhook, telemetry và file upload. Chọn per-route budgets có owner; đặt **global ceiling** bảo vệ hệ thống và exceptions có bằng chứng.
+Separate profile/search, bulk import, GraphQL, webhook, telemetry, and file upload. Pick per-route budgets with owners; enforce a **global ceiling** protecting the system and documented exceptions.
 
-### Bước 4 — Cấu hình ingress trước body parser
+### Step 4 — Configure ingress before body parsers
 
-Giới hạn bytes thực, slow-client timeouts, concurrency/rate. Xác định bên nào xử lý gzip/br, làm sao đo inflated bytes và khi nào reject. Test actual proxy/server path.
+Limit actual bytes, slow-client timeouts, and concurrency/rates. Decide which layer handles gzip/br, how inflated bytes are measured, and when to reject. Test the real proxy/server path.
 
-### Bước 5 — Áp parser-level constraints
+### Step 5 — Apply parser-level constraints
 
-Khi parser hỗ trợ, đặt max nesting/token/number length và duplicate field policy trước parse. Không bỏ qua exception cấu hình “unsupported” rồi chạy parser mặc định **nếu constraint đó bắt buộc cho trust boundary**.
+Where parsers support them, set max nesting/token/number lengths and duplicate-field policies before parsing. Never ignore an “unsupported” configuration exception and fall back to the default parser **if that constraint is mandatory for the trust boundary**.
 
-### Bước 6 — Typed DTO và schema
+### Step 6 — Typed DTOs and schemas
 
-Đặt `additionalProperties:false` hoặc tương đương theo từng nested object, strict types, strings, enum, arrays, numeric range và child-depth limits. Không dùng raw request body sau validation để ghi ORM/DB.
+Set `additionalProperties:false` or equivalents on every nested object, strict types, strings, enums, arrays, numeric ranges, and child-depth limits. Never pass the raw request body post-validation into ORM/DB writes.
 
-### Bước 7 — Giới hạn downstream operations
+### Step 7 — Cap downstream operations
 
-Thêm query predicate count, max rows, batch quotas, per-actor authorization, worker deadlines, DB timeout, idempotency và response size limits. Một JSON body nhỏ vẫn có thể tạo work lớn.
+Add query predicate counts, max rows, batch quotas, per-actor authorization, worker deadlines, DB timeouts, idempotency, and response size limits. A small JSON body can still create huge work.
 
-### Bước 8 — Tạo positive và negative corpus
+### Step 8 — Build positive and negative corpuses
 
-Kiểm valid boundary, syntactic rejects, duplicate/raw bytes, deep/wide, large token, gzip expansion, GraphQL complexity và nested patch permissions. Dùng test tenants/fixtures và network isolation.
+Test valid boundaries, syntactic rejections, duplicate/raw bytes, deep/wide trees, large tokens, gzip expansion, GraphQL complexity, and nested patch permissions. Use test tenants/fixtures and network isolation.
 
-### Bước 9 — Canary/rollout có đo compatibility
+### Step 9 — Canary/rollout measuring compatibility
 
-Theo dõi 413/400/422, latency, heap/GC, rejection theo policy version và legitimate clients bị ảnh hưởng. Không tắt global limits để chữa một compatibility issue; tạo **exception có giới hạn/owner** nếu thực sự cần.
+Watch 413/400/422 rates, latency, heap/GC, rejections by policy version, and impacted legitimate clients. Never disable global limits to solve one compatibility issue; create a **scoped/owned exception** if truly required.
 
-### Bước 10 — Duy trì theo phiên bản
+### Step 10 — Maintain across versions
 
-Khi nâng framework/parser/serializer, API schema hoặc thêm endpoint mới, chạy lại regression tests và kiểm **effective instance**. Một JSON parser được cấu hình an toàn trong utility không chứng minh framework converter, queue consumer và logger dùng cùng chính sách.
+Whenever upgrading frameworks/parsers/serializers, API schemas, or adding endpoints, re-run regression tests and verify the **effective instance**. A safely configured JSON parser in a utility does not prove the framework converter, queue consumer, and logger share the same policy.
 
-### 37.1. Bảng quyết định cho operations team
+### 37.1. Decision table for operations teams
 
-| Tình huống | Hướng xử lý |
+| Situation | Action |
 | --- | --- |
-| Valid requests bị 413 nhiều sau release | Xác minh route/size histogram/encoding; điều chỉnh có phạm vi, không bỏ cap toàn hệ thống. |
-| Gzip inflates quá nhiều | Reject compressed bodies hoặc bounded inflater. |
-| Parser depth errors bất thường | Kiểm feature mới, nested content source và capacity; không tăng lên vô hạn. |
-| 500 do parser exception | Map safe errors, thêm tests, kiểm cấu hình và resource exhaustion. |
-| 200 nhưng query rất đắt | Sửa query-cost/business limits; parser size không phải root cause. |
-| Legitimate bulk job cần size lớn | Dedicated endpoint/job, async chunks/NDJSON, per-operation quotas. |
-| Không thấy rejection metrics | Kiểm instrumentation/traffic/collector health trước khi kết luận. |
+| Many valid requests hit 413 after release | Inspect route/size histogram/encoding; adjust in scope without removing global caps. |
+| Gzip inflates too much | Reject compressed bodies or enforce a bounded inflater. |
+| Unusual parser depth errors | Inspect new features, nested content sources, and capacity; never raise to infinity. |
+| 500 from parser exception | Map safe errors, add tests, inspect config and resource exhaustion. |
+| 200 yet very expensive queries | Fix query-cost/business limits; parser size is not the root cause. |
+| Legitimate bulk job needs large size | Dedicated endpoint/job, async chunks/NDJSON, per-operation quotas. |
+| Zero rejection metrics visible | Check instrumentation/traffic/collector health before concluding. |
 
-## 38. Các ngộ nhận phổ biến về JSON parser limits
+## 38. Common misconceptions about JSON parser limits
 
-**“Đặt `Content-Length` tối đa 32 KiB là đủ.”** Không. Header không thay việc đếm bytes thực; gzip hoặc middleware có thể tạo representation sau decode lớn hơn nhiều.
+**“Setting max `Content-Length` to 32 KiB is enough.”** No. The header does not replace counting actual bytes; gzip or middleware can yield far larger post-decode representations.
 
-**“Giới hạn body bytes bảo đảm không hết RAM.”** Không tuyệt đối. Parser/DTO tạo object graph, copies và logs; peak memory có thể lớn hơn nhiều wire bytes.
+**“Capping body bytes guarantees we won't run out of RAM.”** Not strictly. Parsers/DTOs create object graphs, copies, and logs; peak memory can exceed wire bytes substantially.
 
-**“Chỉ cần `maxDepth` để chống JSON DoS.”** Không. Array/object nông nhưng rộng, string cực dài hoặc nhiều requests nhỏ vẫn có thể gây tải lớn.
+**“Only `maxDepth` is needed to prevent JSON DoS.”** No. Shallow wide arrays/objects, huge strings, or floods of small requests can still exhaust resources.
 
-**“Post-parse validation bảo vệ giai đoạn parser.”** Không. Depth/node checks sau `JSON.parse` chỉ chạy khi parser đã tiêu tốn công tạo tree. Cần ingress/tokenizer limits.
+**“Post-parse validation protects the parser stage.”** No. Depth/node checks after `JSON.parse` run only after the parser spent resources building the tree. Ingress/tokenizer limits are needed.
 
-**“Parser streaming nghĩa là toàn hệ thống không buffer.”** Không. Serializer/DTO mapper hoặc handler có thể build full tree/list; phải review actual data flow.
+**“Streaming parser means the whole system never buffers.”** No. Serializers/DTO mappers or handlers may still materialize full trees/lists; inspect actual dataflow.
 
-**“Body lớn luôn nguy hiểm, body nhỏ luôn an toàn.”** Không. Query filter phức tạp, batch actions hoặc GraphQL query có thể rất nhỏ nhưng tạo nhiều DB/worker operations.
+**“Large bodies are always dangerous; small bodies are always safe.”** No. Complex query filters, batch actions, or GraphQL queries can be tiny yet trigger massive DB/worker work.
 
-**“JSON là data format, không thể injection.”** Không. Nested object có thể bị dùng làm NoSQL operators, string thành SQL identifier, URL, template source hoặc HTML sink.
+**“JSON is a data format, so injection is impossible.”** No. Nested objects can become NoSQL operators, strings can become SQL identifiers, URLs, template source, or HTML sinks.
 
-**“Parser đã parse JSON hợp lệ thì input đã được validate.”** Không. JSON grammar không kiểm role, tenant, query-cost, enum, null semantics hoặc unknown fields.
+**“The parser already parsed valid JSON, so input is validated.”** No. JSON grammar checks neither role, tenant, query-cost, enums, null semantics, nor unknown fields.
 
-**“`strict:true` của Express tương đương strict JSON Schema.”** Không. Nó chỉ liên quan root parsing behavior của middleware; không bảo vệ nested types, size từng field hoặc authz.
+**“Express `strict:true` equals strict JSON Schema.”** No. It governs only root parsing behavior in middleware; it does not guard nested types, per-field sizes, or authz.
 
-**“`express.json({limit})` áp lên WebSocket và multipart.”** Không. WebSocket messages và multipart file/field parsing là những pipelines riêng.
+**“`express.json({limit})` applies to WebSockets and multipart.”** No. WebSocket messages and multipart file/field parsing are separate pipelines.
 
-**“Bật `inflate:true` và đặt wire-size limit là đủ.”** Không. Cần biết library đo limit ở representation nào, có hard inflated-size cap hay không và đo actual pipeline.
+**“Enabling `inflate:true` with a wire-size limit is enough.”** No. Know which representation the library measures, whether a hard inflated-size cap exists, and test the real pipeline.
 
-**“`MAX_CONTENT_LENGTH` của Flask tự giới hạn JSON nesting.”** Không. Nó giới hạn request content size, không phải cây JSON hoặc query AST.
+**“Flask `MAX_CONTENT_LENGTH` caps JSON nesting automatically.”** No. It limits request content size, not JSON trees or query ASTs.
 
-**“Pydantic validation đã bảo vệ parser trước khi body được đọc.”** Không. Với auto-bind route, framework thường parse JSON trước model validation; cần ingress/stream budget.
+**“Pydantic validation protects the parser before reading the body.”** No. On auto-bind routes, frameworks generally parse the body before model validation; add ingress/stream budgets.
 
-**“JSON trong Python luôn nghiêm ngặt với NaN/Infinity.”** Không. `json.loads` có behaviors/extensions cần kiểm; có thể dùng `parse_constant` để reject.
+**“Python JSON is always strict on NaN/Infinity.”** No. `json.loads` has behaviors/extensions to check; use `parse_constant` to reject.
 
-**“Jackson `maxStringLength` đồng nghĩa tổng JSON size.”** Không. Nó là giới hạn token thuộc class tương ứng, không thay raw/inflated document bytes cap.
+**“Jackson `maxStringLength` equals total JSON size.”** No. It caps single tokens of that class, not replacing raw/inflated document byte caps.
 
-**“Một ObjectMapper hardened áp cho mọi Spring API.”** Không nếu converters/clients/jobs dùng instances khác; phải xác minh effective ObjectMapper/JsonFactory.
+**“One hardened `ObjectMapper` applies to every Spring API.”** Not if converters/clients/jobs use separate instances; verify effective ObjectMapper/JsonFactory.
 
-**“ASP.NET Core có `MaxDepth` thì mọi `Dictionary` đều được validate schema.”** Không. MaxDepth là parser setting; DTO/unknown fields và business rules là tầng khác.
+**“ASP.NET Core has `MaxDepth`, so every `Dictionary` is schema-validated.”** No. `MaxDepth` is a parser setting; DTOs/unknown fields and business rules sit at another layer.
 
-**“Go `DisallowUnknownFields` tự chặn duplicate keys.”** Không. Nó được dùng để reject unknown struct fields trong context phù hợp; duplicate behavior phải kiểm riêng.
+**“Go `DisallowUnknownFields` blocks duplicate keys automatically.”** No. It rejects unknown struct fields in matching contexts; test duplicate handling separately.
 
-**“`json_decode(depth)` của PHP giới hạn số array items.”** Không. Nó nhắm nesting depth theo parser semantics, không phải width/items/bytes.
+**“PHP `json_decode(depth)` limits array item count.”** No. It targets nesting depth per parser semantics, not width/items/bytes.
 
-**“Một HTTP 413 chứng minh không có tài nguyên nào bị dùng.”** Không. Có thể body đã được buffer/decompress trước khi limit được kiểm; cần đo stage và memory/CPU.
+**“An HTTP 413 proves zero resources were consumed.”** No. Bodies might be buffered/decompressed before the limit triggers; measure stage and memory/CPU.
 
-**“Một HTTP 422 chứng minh không có side effect.”** Không. Validate quá muộn có thể sau DB write/queue event; test trạng thái trước/sau.
+**“An HTTP 422 proves zero side effects.”** No. Late validation can follow DB writes/queue events; assert pre/post state.
 
-**“Status 200 nghĩa là input đã hợp lệ.”** Không. Một request ngoài contract có thể làm query rộng hơn hoặc mutate privileged field nhưng vẫn trả 200.
+**“Status 200 means input was valid.”** No. Out-of-contract requests can widen queries or mutate privileged fields while still returning 200.
 
-**“Chỉ cần reject `__proto__` là hết prototype pollution.”** Không. Rủi ro phụ thuộc deep merge/mapping, reserved keys và object model; dùng typed DTO và approved properties.
+**“Rejecting `__proto__` eliminates prototype pollution.”** No. Risk depends on deep merge/mapping, reserved keys, and object models; use typed DTOs and approved properties.
 
-**“Chỉ blacklist `$ne` là ngăn NoSQL injection.”** Không. Tránh đưa raw object vào query grammar; server phải build filter từ enum/typed fields.
+**“Blacklisting `$ne` prevents NoSQL injection.”** No. Keep raw objects out of query grammar; construct filters on the server from enums/typed fields.
 
-**“`Content-Type:application/json` chứng minh bytes là JSON hợp lệ.”** Không. Media type chỉ là client claim; parser và schema phải kiểm.
+**“`Content-Type:application/json` proves bytes are valid JSON.”** No. Media type is merely a client claim; parser and schema must verify.
 
-**“GraphQL query depth trùng JSON nesting depth.”** Không. GraphQL query AST và JSON envelope/variables là hai parsers/limits khác nhau.
+**“GraphQL query depth equals JSON nesting depth.”** No. GraphQL query ASTs and JSON envelopes/variables use separate parsers and limits.
 
-**“Nếu request JSON bị giới hạn thì response chắc chắn nhỏ.”** Không. Input ngắn có thể trả rất nhiều rows hoặc tạo huge entity graph.
+**“If request JSON is bounded, the response is guaranteed small.”** No. Short inputs can return vast row counts or build huge entity graphs.
 
-**“JSON từ DB/queue đã trusted.”** Không. Nó có thể bắt nguồn từ một upload/partner trước đó và được parse lại ở worker nhiều quyền.
+**“JSON from DB/queues is already trusted.”** No. It may originate from an earlier upload/partner and be re-parsed inside a higher-privilege worker.
 
-**“Không có 500 trong fuzz tests nghĩa là an toàn.”** Không. Phải kiểm 4xx đúng lúc, positive behavior, authz, query AST và side effects.
+**“Zero 500s in fuzz tests means safe.”** No. Verify timely 4xx, positive behavior, authz, query ASTs, and zero side effects.
 
-**“Cứ tăng limits nếu khách gặp lỗi.”** Không. Cần đo legitimate workload, phân biệt route và mở có owner/monitoring/quotas, tránh tắt global protection.
+**“Just raise limits when customers hit errors.”** No. Measure legitimate workloads, isolate routes, and grant owned/monitored/quota-bounded exceptions rather than turning off global protections.
 
-**“Dùng raw JSON body làm metrics label sẽ giúp điều tra tốt hơn.”** Không. Nó có thể chứa PII/secrets, tạo cardinality cao, log amplification và stored XSS ở dashboard.
+**“Using raw JSON body as a metric label aids debugging.”** No. It leaks PII/secrets, blows up cardinality, causes log amplification, and risks stored XSS in dashboards.
 
-**“Một parser limit policy có thể dùng mọi phiên bản thư viện mà không test.”** Không. Defaults, tính năng và semantics có thể đổi; phải gắn config với deployed version và regression suite.
+**“One parser limit policy works across all library versions without testing.”** No. Defaults, capabilities, and semantics change; tie configs to deployed versions and regression suites.
 
-**“Timeout của HTTP bảo đảm DB/parser đã dừng.”** Không. Cần cancellation thật, worker deadlines và cleanup; client disconnect có thể không dừng background job.
+**“HTTP timeouts ensure DB/parser execution stopped.”** No. Enforce real cancellation, worker deadlines, and cleanup; client disconnects may not stop background work.
 
-## 39. Checklist trước khi merge và triển khai
+## 39. Pre-merge and deployment checklist
 
-1. **Ownership:** API/route có owner, policy version và target deployment rõ?
-2. **Sources:** Đã liệt kê HTTP, GraphQL, multipart, WebSocket, queues, logs, JSON-in-string?
-3. **Contract:** Root JSON type, required fields và media type được ghi rõ?
-4. **Content-Encoding:** Có chặn hoặc hỗ trợ gzip/br theo policy có giới hạn?
-5. **Wire bytes:** Edge/server có giới hạn bytes thực, không chỉ dựa header?
-6. **Inflated bytes:** Giải nén có hard output cap trước full allocation?
-7. **Slow clients:** Có body read/deadline và request concurrency limits?
-8. **Parser instance:** Xác định đúng parser/converter đang parse runtime?
-9. **Parser version:** Biết version/dependency options, defaults và behavior?
-10. **Parser depth:** Max depth được cấu hình khi parser hỗ trợ?
-11. **Token limits:** Max string/number/name tokens được áp nếu có?
-12. **Total nodes:** Có node/field count budget ở lớp phù hợp?
-13. **Array width:** `maxItems` và per-route batch limits rõ?
-14. **Object width:** `maxProperties`/unknown-key policy cho nested objects?
-15. **Key length:** Property-name length/grammar bounded?
-16. **String length:** Field-specific lengths và total encoded size bounded?
-17. **Unicode:** UTF-8/invalid sequences và normalization stage rõ?
-18. **Numbers:** Integer strictness, precision/scale, ranges và exponent handling?
-19. **Nonstandard syntax:** Comments/trailing commas/NaN/Infinity theo contract?
-20. **Duplicate keys:** Parser ingress reject nếu policy yêu cầu?
-21. **Casing:** Field aliases/case-insensitive binding không bypass DTO?
-22. **Trailing content:** Single JSON document endpoint reject extra values?
-23. **Parse-once:** Không có double parse âm thầm với parser/config khác?
-24. **DTO:** Dùng typed schema và dựng command từ approved fields?
-25. **Unknown fields:** Reject/ignore policy có kiểm ở tất cả nested nodes?
-26. **Strict types:** Không coercion boolean/string/float thành privileged integer?
-27. **Missing/null:** Defaults không tạo query unlimited hoặc bỏ permissions?
-28. **Authentication:** Actor identity không lấy từ raw JSON?
-29. **Authorization:** Role/tenant/resource scope được check độc lập schema?
-30. **Mass assignment:** Không deep-merge raw JSON vào entity/config?
-31. **Prototype pollution:** Reserved keys và actual merge paths được test?
-32. **JSON Patch:** Canonical paths/operations có authz và atomicity?
-33. **NoSQL:** User không quyết định raw operator/query AST?
-34. **SQL:** Values bound, identifiers/directions server allowlist?
-35. **GraphQL:** Separate query depth/complexity/batch budgets?
-36. **DB budgets:** Max rows, query time, predicate/joins/scan cost?
-37. **Jobs:** Per-request/actor side effects, concurrency và retries bounded?
-38. **Response:** Serialization depth/size và pagination/quota phù hợp?
-39. **Output encoding:** JSON-to-HTML/script/URL được xử lý đúng ngữ cảnh?
-40. **Error mapping:** 400/413/415/422/429 đúng public API contract?
-41. **No disclosure:** Errors/logs không raw input, secrets hoặc stack?
-42. **Observability:** Reason code/policy version, bytes, depths, rates được đo?
-43. **Metrics privacy:** Không dùng full URL/user input làm labels?
-44. **Health:** Collector/gateway limits có monitoring và alert khi hỏng?
-45. **Unit tests:** Strict parser/shape/schema và numeric boundary được test?
-46. **Integration tests:** Actual ingress/middleware/converter được gọi?
-47. **Decompression tests:** Wire vs inflated limits được xác minh trong lab?
-48. **Parser differential:** Gateway/backend cùng hiểu security fields?
-49. **Side-effect oracle:** Rejected requests không DB write/job/network effects?
-50. **Positive corpus:** JSON hợp lệ ở gần ngưỡng vẫn được chấp nhận?
-51. **Resource tests:** CPU/heap/GC/timeout behavior được đo trong budget?
-52. **Failure cleanup:** Client abort/parser error không để worker treo?
-53. **Rollout:** Canary, compatibility, rollback và exception policy?
-54. **Dependency upgrade:** Parser/framework changes có regression suite?
-55. **Documentation:** Có bảng giới hạn, đơn vị và semantics theo route?
-56. **Defense in depth:** Limits không bị xem là thay authorization và injection-safe APIs?
+1. **Ownership:** Do APIs/routes have clear owners, policy versions, and deployment targets?
+2. **Sources:** Are HTTP, GraphQL, multipart, WebSocket, queues, logs, and JSON-in-string all inventoried?
+3. **Contract:** Are root JSON type, required fields, and media types documented?
+4. **Content-Encoding:** Is gzip/br either blocked or bounded by policy?
+5. **Wire bytes:** Do edge/server enforce real byte caps rather than trusting headers?
+6. **Inflated bytes:** Does decompression enforce a hard output cap before full allocation?
+7. **Slow clients:** Are body read deadlines and request concurrency limits configured?
+8. **Parser instance:** Is the exact runtime parser/converter instance identified?
+9. **Parser version:** Are dependency version options, defaults, and behaviors known?
+10. **Parser depth:** Is max depth configured where supported by the parser?
+11. **Token limits:** Are max string/number/name tokens enforced where available?
+12. **Total nodes:** Is a node/field count budget enforced at the proper layer?
+13. **Array width:** Are `maxItems` and per-route batch limits defined?
+14. **Object width:** Are `maxProperties`/unknown-key policies set for nested objects?
+15. **Key length:** Are property-name length/grammar bounded?
+16. **String length:** Are per-field lengths and total encoded size bounded?
+17. **Unicode:** Are UTF-8/invalid sequences and normalization stages defined?
+18. **Numbers:** Are integer strictness, precision/scale, ranges, and exponent handling checked?
+19. **Nonstandard syntax:** Are comments/trailing commas/`NaN`/`Infinity` governed by contract?
+20. **Duplicate keys:** Does parser ingress reject them if required by policy?
+21. **Casing:** Are field aliases/case-insensitive binding prevented from bypassing DTOs?
+22. **Trailing content:** Do single-JSON-document endpoints reject extra values?
+23. **Parse-once:** Is there no hidden double parsing with differing parser/config?
+24. **DTO:** Are typed schemas used and commands built solely from approved fields?
+25. **Unknown fields:** Is the reject/ignore policy tested across all nested nodes?
+26. **Strict types:** Are boolean/string/float coercions blocked for privileged integers?
+27. **Missing/null:** Do defaults avoid unbounded queries or dropped permissions?
+28. **Authentication:** Is actor identity never read from raw JSON?
+29. **Authorization:** Are role/tenant/resource scopes checked independently of schema?
+30. **Mass assignment:** Are raw JSON objects never deep-merged into entities/config?
+31. **Prototype pollution:** Are reserved keys and actual merge paths tested?
+32. **JSON Patch:** Do canonical paths/operations enforce authz and atomicity?
+33. **NoSQL:** Are users barred from choosing raw operators/query ASTs?
+34. **SQL:** Are values bound and identifiers/directions server-allowlisted?
+35. **GraphQL:** Are separate query depth/complexity/batch budgets configured?
+36. **DB budgets:** Are max rows, query time, and predicate/join/scan costs bounded?
+37. **Jobs:** Are per-request/actor side effects, concurrency, and retries bounded?
+38. **Response:** Are serialization depth/size and pagination/quotas appropriate?
+39. **Output encoding:** Is JSON-to-HTML/script/URL handled in context?
+40. **Error mapping:** Do 400/413/415/422/429 match the public API contract?
+41. **No disclosure:** Do errors/logs omit raw input, secrets, and stack traces?
+42. **Observability:** Are reason codes/policy versions, bytes, depths, and rates measured?
+43. **Metrics privacy:** Are full URLs/user inputs excluded from labels?
+44. **Health:** Are collectors/gateway limits monitored and alerted if broken?
+45. **Unit tests:** Are strict parser/shape/schema and numeric boundaries tested?
+46. **Integration tests:** Are actual ingress/middleware/converters exercised?
+47. **Decompression tests:** Are wire vs inflated limits verified in the lab?
+48. **Parser differentials:** Do gateway and backend interpret security fields identically?
+49. **Side-effect oracle:** Do rejected requests produce zero DB writes/jobs/network calls?
+50. **Positive corpus:** Is valid JSON near thresholds still accepted?
+51. **Resource tests:** Are CPU/heap/GC/timeout behaviors measured within budget?
+52. **Failure cleanup:** Do client aborts/parser errors avoid leaving hung workers?
+53. **Rollout:** Are canary, compatibility, rollback, and exception policies defined?
+54. **Dependency upgrades:** Do parser/framework changes trigger the regression suite?
+55. **Documentation:** Are limits, units, and semantics documented per route?
+56. **Defense in depth:** Are limits never treated as replacements for authorization and injection-safe APIs?
 
-### 39.1. Checklist cần gắn với bằng chứng
+### 39.1. Checklists must cite evidence
 
-Trong pull request, với các trường rủi ro cao ghi **route/path, giới hạn và đơn vị, parser/config instance, test name, policy version và trạng thái**. Nếu không có bằng chứng thực nghiệm cho compressed request, không tick “Inflated bytes: PASS” chỉ vì gateway đặt `maxBodySize`.
+In pull requests, for high-risk fields record **route/path, limit and unit, parser/config instance, test name, policy version, and status**. Without empirical proof for compressed requests, never tick “Inflated bytes: PASS” just because the gateway configured `maxBodySize`.
 
-### 39.2. Mẫu mini-review comment
+### 39.2. Sample mini-review comment
 
 ~~~text
 Concern: Profile JSON route has 32 KiB request cap, but no
@@ -1992,94 +1992,94 @@ Action: Verify effective converter, add strict DTO and
 Status: NEEDS_VERIFICATION, not "exploited".
 ~~~
 
-Comment nêu một giả định cần kiểm; không gán mức độ sự cố hay exploit khi chưa có bằng chứng về behavior/impact.
+The comment notes a hypothesis needing verification; never assign incident severity or claim exploitation without evidence of behavior/impact.
 
-## 40. Câu hỏi tự đánh giá
+## 40. Self-assessment questions
 
-**Câu 1.** Vì sao giới hạn JSON body 32 KiB không tự bảo vệ RAM khỏi mọi trường hợp?
+**Question 1.** Why does a 32 KiB JSON body limit not automatically protect RAM in all cases?
 
-**Trả lời:** Parser và framework có thể giữ nhiều bản sao, decoded string, object graph, DTO và logs; compressed body có thể inflate lớn hơn. Cần nhiều budgets và đo memory theo concurrency.
+**Answer:** Parsers and frameworks may retain multiple copies, decoded strings, object graphs, DTOs, and logs; compressed bodies can also inflate much larger. Multiple budgets and concurrency-aware memory profiling are needed.
 
-**Câu 2.** Giới hạn depth và array length khác nhau như thế nào?
+**Question 2.** How do depth limits and array length limits differ?
 
-**Trả lời:** Depth giới hạn mức lồng object/array, còn array length giới hạn số children ở một cấp. JSON nông và rộng vẫn có thể tiêu tốn nhiều tài nguyên.
+**Answer:** Depth caps nesting levels of objects/arrays, whereas array length caps sibling children at one level. Shallow, wide JSON can still consume massive resources.
 
-**Câu 3.** Vì sao post-parse tree walker không thay parser-level depth guard?
+**Question 3.** Why does a post-parse tree walker not replace a parser-level depth guard?
 
-**Trả lời:** Khi walker chạy, parser đã tạo tree và tiêu CPU/RAM. Parser-level limits có thể dừng sớm hơn trước khi allocation sâu hoặc token quá lớn.
+**Answer:** By the time the walker runs, the parser has already built the tree and spent CPU/RAM. Parser-level limits halt earlier before deep allocations or oversized tokens occur.
 
-**Câu 4.** `Content-Length` có đủ tin cậy làm giới hạn duy nhất không?
+**Question 4.** Is `Content-Length` trustworthy enough as the sole limit?
 
-**Trả lời:** Không. Header có thể vắng hoặc transport behavior khác; cần đếm bytes thực đọc và đặt limits theo representation thực.
+**Answer:** No. The header may be missing or transport behavior may differ; count actual bytes read and enforce limits per real representation.
 
-**Câu 5.** Khi hỗ trợ gzip request, phải kiểm những budgets nào?
+**Question 5.** When supporting gzip requests, which budgets must be checked?
 
-**Trả lời:** Compressed wire bytes, decompressed bytes trước full buffer, CPU/time, JSON parser tokens/depth và schema/business work. Không chỉ dựa expansion ratio.
+**Answer:** Compressed wire bytes, decompressed bytes before full buffering, CPU/time, JSON parser tokens/depth, and schema/business work. Never rely solely on expansion ratio.
 
-**Câu 6.** Express `strict:true` có chặn unknown nested fields không?
+**Question 6.** Does Express `strict:true` block unknown nested fields?
 
-**Trả lời:** Không. Nó điều khiển root parsing behavior theo middleware; unknown fields phải được DTO/schema validator kiểm và không được copy raw body vào entity.
+**Answer:** No. It governs root parsing behavior in middleware; unknown fields must be checked by a DTO/schema validator, and raw bodies must never be copied onto entities.
 
-**Câu 7.** Flask `MAX_CONTENT_LENGTH` giải quyết những gì?
+**Question 7.** What does Flask `MAX_CONTENT_LENGTH` address?
 
-**Trả lời:** Hạn chế request content size qua Flask/Werkzeug request APIs; không đặt max JSON depth, array count, numeric ranges hoặc query cost.
+**Answer:** It caps request content size across Flask/Werkzeug request APIs; it does not set max JSON depth, array counts, numeric ranges, or query costs.
 
-**Câu 8.** FastAPI Pydantic model có bảo vệ parser trước khi đọc body không?
+**Question 8.** Does a FastAPI Pydantic model protect the parser before reading the body?
 
-**Trả lời:** Với auto-bind, framework thường parse body trước model validation. Muốn early byte cap cần proxy/ASGI middleware/stream handler phù hợp.
+**Answer:** With auto-binding, the framework normally parses the body before model validation. Early byte caps require proxy/ASGI middleware or a streaming handler.
 
-**Câu 9.** Jackson `StreamReadConstraints` dùng khi nào?
+**Question 9.** When is Jackson `StreamReadConstraints` effective?
 
-**Trả lời:** Trên các phiên bản hỗ trợ, nó đặt giới hạn tokenizer như depth/string/number token length. Phải gắn vào `JsonFactory` thực sự được `ObjectMapper`/HTTP converter dùng.
+**Answer:** On supported versions, it sets tokenizer limits such as depth/string/number token length. It must be attached to the `JsonFactory` actually used by the `ObjectMapper`/HTTP converter.
 
-**Câu 10.** `MaxDepth` của System.Text.Json có thay object property-count limit không?
+**Question 10.** Does System.Text.Json's `MaxDepth` replace object property-count limits?
 
-**Trả lời:** Không. Depth không giới hạn số siblings hoặc business batch operations; cần DTO/schema/array/node quotas.
+**Answer:** No. Depth does not limit sibling counts or business batch operations; DTO/schema/array/node quotas are still needed.
 
-**Câu 11.** Tại sao Go handler phải decode lần hai rồi kỳ vọng `io.EOF`?
+**Question 11.** Why must the Go handler decode a second time and expect `io.EOF`?
 
-**Trả lời:** Để bảo đảm request chứa đúng một JSON document, không có value thứ hai hoặc trailing non-whitespace garbage. Đường đọc cũng giúp thực thi total body byte cap.
+**Answer:** To ensure the request contains exactly one JSON document without a second value or trailing non-whitespace garbage. Reading through the bounded reader also enforces the total body byte cap.
 
-**Câu 12.** PHP `json_decode($raw, true, ...)` có điểm cần chú ý với empty arrays/objects?
+**Question 12.** What caution applies to PHP `json_decode($raw, true, ...)` with empty arrays/objects?
 
-**Trả lời:** Khi assoc=true, cả JSON object và array thành PHP arrays; nếu cần phân biệt root `{}` và `[]`, dùng stdClass mode hoặc parser/schema phù hợp.
+**Answer:** With `assoc=true`, both JSON objects and arrays become PHP arrays; if distinguishing root `{}` from `[]` is required, use `stdClass` mode or an appropriate parser/schema.
 
-**Câu 13.** Vì sao duplicate keys có thể nguy hiểm?
+**Question 13.** Why can duplicate keys be dangerous?
 
-**Trả lời:** Gateway/backend hoặc validator/mapper có thể chọn giá trị khác nhau. Một tầng kiểm một permission field nhưng tầng sau thực thi giá trị khác tạo parser differential và có thể vượt trust boundary.
+**Answer:** Gateway/backend or validator/mapper may pick different values. One layer validates a permission field while a later layer executes another value, creating a parser differential that can breach trust boundaries.
 
-**Câu 14.** `JSON.parse` tự gây prototype pollution không?
+**Question 14.** Does `JSON.parse` inherently cause prototype pollution?
 
-**Trả lời:** Không phải kết luận chung. Rủi ro thường ở bước tiêu thụ/deep merge/assignment object keys; cần typed DTO và kiểm actual mapping path.
+**Answer:** Not as a blanket rule. Risk typically lies in downstream consumption/deep merging/assigning object keys; use typed DTOs and inspect actual mapping paths.
 
-**Câu 15.** Vì sao body nhỏ không có nghĩa DB request rẻ?
+**Question 15.** Why does a tiny body not mean a cheap DB request?
 
-**Trả lời:** Một nested filter, GraphQL query hoặc batch operation ngắn có thể sinh nhiều DB scans/resolver calls. Cần query/operation cost budgets riêng.
+**Answer:** A short nested filter, GraphQL query, or batch operation can trigger extensive DB scans/resolver calls. Separate query/operation cost budgets are needed.
 
-**Câu 16.** HTTP 422 có chứng minh không có thay đổi trái phép không?
+**Question 16.** Does HTTP 422 prove zero unauthorized changes occurred?
 
-**Trả lời:** Không. Nếu validation diễn ra sau DB/queue side effects, lỗi vẫn có thể xảy ra. Integration tests phải kiểm state/side effects.
+**Answer:** No. If validation runs after DB/queue side effects, mutation can still occur. Integration tests must verify pre/post state and side effects.
 
-**Câu 17.** Vì sao GraphQL cần limits ngoài JSON parser?
+**Question 17.** Why does GraphQL require limits beyond the JSON parser?
 
-**Trả lời:** JSON envelope/variables là một parser, nhưng GraphQL query string có AST/selection/resolver complexity riêng. JSON depth thấp không ngăn GraphQL query tốn kém.
+**Answer:** The JSON envelope/variables hit one parser, while the GraphQL query string has its own AST/selection/resolver complexity. Low JSON depth does not prevent expensive GraphQL queries.
 
-**Câu 18.** Nếu một import hợp lệ cần body lớn hơn global cap nên làm gì?
+**Question 18.** What should be done if a valid import needs a body larger than the global cap?
 
-**Trả lời:** Dùng route/job profile riêng với authorization, bounded decoding, batch/node/query limits, async processing, monitoring và owner; không tắt cap cho mọi endpoint.
+**Answer:** Use a dedicated route/job profile with authorization, bounded decoding, batch/node/query limits, async processing, monitoring, and an owner; never disable caps across all endpoints.
 
-**Câu 19.** Trong logs của parser errors, nên giữ gì?
+**Question 19.** What should be kept in parser error logs?
 
-**Trả lời:** Request ID, operation/route template, reason/policy version, bounded counts và status. Không mặc định log full malformed JSON, stack, secrets hoặc user PII.
+**Answer:** Request ID, operation/route template, reason/policy version, bounded counts, and status. Never log full malformed JSON, stacks, secrets, or user PII by default.
 
-**Câu 20.** Vì sao cần test trên HTTP stack thật?
+**Question 20.** Why must tests run against the real HTTP stack?
 
-**Trả lời:** Unit test một parser helper không chứng minh proxy, framework middleware hoặc model binder thực sự dùng helper và limit. Test actual ingress sẽ kiểm hiệu lực ở đúng thời điểm.
+**Answer:** Unit-testing a parser helper does not prove proxies, framework middleware, or model binders actually invoke that helper and limit. Testing real ingress verifies enforcement at the right stage.
 
-## 41. Ghi nhớ
+## 41. Summary
 
-**JSON parser limits** không chỉ là một con số tối đa cho HTTP body. Một chính sách đủ mạnh phải bao phủ **bytes trên dây và sau giải nén, độ sâu, token lengths, keys/arrays/nodes, numeric semantics, duplicate members, parser timing và downstream work**. Limit nào chỉ chạy sau parse phải được hiểu đúng điểm mù của nó; limit nào nằm ở framework phải được kiểm **effective parser instance và middleware order**.
+**JSON parser limits** are not a single maximum byte figure for HTTP bodies. A sufficiently strong policy must cover **bytes on the wire and after decompression, depth, token lengths, keys/arrays/nodes, numeric semantics, duplicate members, parser timing, and downstream work**. Limits enforced only post-parse must be understood with their blind spots; framework limits must be verified on the **effective parser instance and middleware ordering**.
 
-**Quy trình triển khai:** xác định API contract và dữ liệu hợp lệ → đặt ingress/decompression cap trước parser → dùng parser-level depth/token constraints khi hỗ trợ → validate strict typed DTO theo nested fields → authorize actor/resource → xây query/operation bằng server-owned grammar → giới hạn DB, worker, response và log → test bằng synthetic boundary fixtures và side-effect oracles → rollout có quan sát compatibility và kiểm lại khi nâng framework.
+**Implementation workflow:** define the API contract and valid data → enforce ingress/decompression caps before parsing → apply parser-level depth/token constraints where supported → validate strict typed DTOs across nested fields → authorize actor/resource → construct queries/operations using server-owned grammar → bound DB, workers, responses, and logs → test with synthetic boundary fixtures and side-effect oracles → roll out while watching compatibility and re-verify on framework upgrades.
 
-Đây là sự vận dụng nguyên tắc của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**: **dữ liệu ít tin cậy không được tự quyết định cú pháp, quyền hoặc khối lượng công việc vô hạn của interpreter**. Parser limits cung cấp **hàng rào tài nguyên**, còn **parameterization, strict schema, authorization và output encoding theo ngữ cảnh** bảo vệ ranh giới injection; cả hai nhóm biện pháp phải được kiểm chứng trên luồng xử lý thực tế.
+This applies the principle of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module: **less-trusted data must never dictate interpreter syntax, privileges, or unbounded workload**. Parser limits supply **resource guardrails**, while **parameterization, strict schemas, authorization, and context-aware output encoding** defend the injection boundary; both groups of controls must be verified on real execution flows.

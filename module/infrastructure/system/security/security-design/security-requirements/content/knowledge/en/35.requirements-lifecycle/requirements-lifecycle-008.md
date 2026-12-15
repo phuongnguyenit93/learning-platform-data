@@ -1,489 +1,489 @@
-# Review requirement: rà soát yêu cầu bảo mật trong vòng đời phát triển
+# Reviewing Requirements: Inspecting Security Requirements in the Development Lifecycle
 
-## 1. Rà soát yêu cầu nhằm quyết định điều gì?
+## 1. What Does Requirement Review Aim to Decide?
 
-Một yêu cầu bảo mật có thể nghe hợp lý nhưng vẫn không đủ để triển khai hoặc kiểm chứng:
+A security requirement can sound reasonable yet still be insufficient to implement or verify:
 
-> Hệ thống phải phân quyền chặt chẽ, ghi log đầy đủ và thu hồi quyền nhanh chóng.
+> The system must enforce strict authorization, log comprehensively, and revoke permissions quickly.
 
-Câu này chưa xác định ai được làm gì, quyền áp dụng trên đối tượng nào, log cần trường nào, “nhanh chóng” là bao lâu và điều gì xảy ra khi một thành phần gặp lỗi. Hai nhóm có thể triển khai hai hành vi khác nhau mà đều cho rằng mình đã đáp ứng.
+This sentence fails to state who can do what, which objects permissions govern, which fields logs require, how fast "quickly" is, and what happens when a component fails. Two teams could implement two completely different behaviors and both claim compliance.
 
-Review requirement là hoạt động rà soát có cấu trúc để đánh giá liệu yêu cầu có phản ánh đúng nhu cầu bảo vệ, diễn đạt đủ rõ, phù hợp với các yêu cầu khác và có thể được thực hiện, kiểm chứng hay chưa.
+Requirement review is a structured inspection to evaluate whether requirements reflect true protection needs, are phrased clearly enough, align with other requirements, and can be implemented and verified.
 
-Đối với yêu cầu bảo mật, người rà soát cần trả lời đồng thời:
+For security requirements, reviewers must answer simultaneously:
 
-- Yêu cầu đang xử lý rủi ro hoặc nghĩa vụ nào?
-- Hành vi bắt buộc có rõ trong các trường hợp hợp lệ, bị cấm và lỗi không?
-- Các giả định về danh tính, dữ liệu, kiến trúc và ranh giới tin cậy có hợp lý không?
-- Đã có tiêu chí và phương pháp đủ để kết luận đạt hoặc chưa đạt chưa?
-- Phần chưa giải quyết được có chủ sở hữu và quyết định phù hợp chưa?
+- Which risk or obligation does the requirement address?
+- Is mandatory behavior clear across valid, prohibited, and failure cases?
+- Are assumptions about identity, data, architecture, and trust boundaries reasonable?
+- Do criteria and methods suffice to conclude pass or fail?
+- Do unresolved parts have owners and suitable decisions?
 
-Đầu ra là một quyết định đối với phiên bản yêu cầu cụ thể, cùng các phát hiện và hành động cần thiết. Không nên kết luận “đã review” chỉ vì một cuộc họp đã diễn ra.
+The output is a decision on a specific requirement version, alongside findings and required actions. Never conclude "reviewed" merely because a meeting occurred.
 
-Sau bài học, người học có thể chuẩn bị một gói rà soát, phát hiện yêu cầu mơ hồ hoặc mâu thuẫn, ghi phát hiện có thể xử lý và chốt một phiên bản đủ cơ sở để thiết kế, triển khai và kiểm chứng.
+After this lesson, learners can prepare a review package, spot vague or conflicting requirements, write actionable findings, and lock a version grounded enough to design, implement, and verify.
 
-## 2. Review requirement nằm ở đâu trong vòng đời?
+## 2. Where Does Requirement Review Sit in the Lifecycle?
 
-Một luồng làm việc minh họa:
+An illustrative workflow:
 
-**Nguồn nhu cầu → đặc tả bản nháp → rà soát → sửa và giải quyết phát hiện → chốt phiên bản → triển khai và kiểm chứng → rà soát lại khi thay đổi.**
+**Need source → draft specification → review → revise and resolve findings → lock version → implement and verify → re-review on change.**
 
-Rà soát có thể diễn ra nhiều lần:
+Reviews can occur multiple times:
 
-- Khi chuyển mục tiêu bảo mật hoặc tình huống đe dọa thành yêu cầu.
-- Khi kiến trúc đã rõ hơn và xuất hiện giả định mới.
-- Trước khi đưa yêu cầu quan trọng vào một phạm vi phát hành.
-- Khi thay đổi quyền, luồng dữ liệu, bên tích hợp hoặc cách vận hành.
-- Khi sự cố hoặc kiểm thử cho thấy yêu cầu cũ thiếu hoặc sai.
+- When translating security objectives or threat scenarios into requirements.
+- When architecture clarifies and new assumptions emerge.
+- Before admitting critical requirements into a release scope.
+- When permissions, data flows, integration partners, or operations change.
+- When incidents or tests reveal old requirements are missing pieces or wrong.
 
-Cần phân biệt các hoạt động liên quan:
+Distinguish related activities:
 
-| Hoạt động | Câu hỏi chính |
+| Activity | Primary Question |
 | --- | --- |
-| Review requirement | Yêu cầu này có đúng nhu cầu, đủ rõ, nhất quán và kiểm chứng được không? |
-| Rà soát thiết kế | Thiết kế có khả năng đáp ứng yêu cầu trong các điều kiện đã xác định không? |
-| Rà soát mã và cấu hình | Cách triển khai có tuân theo thiết kế và yêu cầu không? |
-| Kiểm chứng hành vi | Hệ thống thực tế có đáp ứng tiêu chí trên phiên bản và môi trường được kiểm tra không? |
-| Quyết định rủi ro | Ai có thẩm quyền cho phép phần rủi ro còn lại tồn tại, trong điều kiện nào? |
+| Requirement review | Is this requirement accurate to need, clear enough, consistent, and verifiable? |
+| Design review | Can the design meet the requirement under defined conditions? |
+| Code and config review | Does implementation follow the design and requirements? |
+| Behavioral verification | Does the actual system meet criteria on tested version and environment? |
+| Risk decision | Who holds authority to permit residual risk, under what conditions? |
 
-Một yêu cầu đã được phê duyệt chưa có nghĩa là hệ thống đã đáp ứng. Tương tự, mã chạy đúng một yêu cầu mơ hồ chưa chứng minh nhu cầu bảo vệ đã được xử lý đầy đủ.
+An approved requirement does not mean the system already fulfills it. Likewise, code correctly running a vague requirement does not prove protection needs were fully met.
 
-## 3. Chuẩn bị gói đầu vào đủ để rà soát
+## 3. Preparing a Review Input Package
 
-Không cần một bộ tài liệu dài cho mọi thay đổi. Tuy nhiên, người rà soát phải có đủ ngữ cảnh để hiểu điều đang được quyết định.
+A lengthy document set is unnecessary for every change. However, reviewers need enough context to understand what is being decided.
 
-Một gói đầu vào hữu ích gồm:
+A useful input package includes:
 
-| Đầu vào | Nội dung tối thiểu |
+| Input | Minimum Content |
 | --- | --- |
-| Định danh yêu cầu | ID ổn định, phiên bản, tác giả và chủ sở hữu |
-| Mục đích | Tài sản, mục tiêu bảo vệ và tác động cần tránh |
-| Nguồn | Rủi ro, tình huống đe dọa, nghĩa vụ hoặc yêu cầu nghiệp vụ liên quan |
-| Phạm vi | Thành phần, vai trò, dữ liệu, tenant, đường truy cập và môi trường liên quan |
-| Nội dung bắt buộc | Điều kiện, hành vi, kết quả và ngưỡng nếu có |
-| Ngữ cảnh kiến trúc | Luồng dữ liệu, ranh giới tin cậy, danh tính và phụ thuộc cần biết |
-| Giả định và ngoại lệ | Điều đang được coi là đúng; trường hợp được phép khác với hành vi thông thường |
-| Tiêu chí nghiệm thu | Điều quan sát được để kết luận đạt hoặc không đạt |
-| Phương pháp kiểm chứng | Kiểm thử, kiểm tra cấu hình, rà soát, diễn tập hoặc quan sát phù hợp |
-| Thay đổi so với bản trước | Phần thay đổi và tác động dự kiến |
-| Câu hỏi còn mở | Quyết định chưa có, người xử lý và thời hạn |
+| Requirement identifier | Stable ID, version, author, and owner |
+| Purpose | Assets, protection goals, and impacts to avoid |
+| Sources | Related risks, threat scenarios, obligations, or business needs |
+| Scope | Components, roles, data, tenants, access paths, and environments |
+| Mandatory content | Conditions, behavior, outcomes, and thresholds if any |
+| Architectural context | Data flows, trust boundaries, identities, and key dependencies |
+| Assumptions and exceptions | What is treated as true; cases permitted to differ from normal behavior |
+| Acceptance criteria | Observable conditions to conclude pass or fail |
+| Verification method | Suitable tests, config checks, reviews, drills, or observations |
+| Changes from prior version | What changed and expected impact |
+| Open questions | Unmade decisions, owners, and deadlines |
 
-Nếu yêu cầu phụ thuộc một thuật ngữ như “quản trị viên hợp lệ”, người rà soát phải biết thuật ngữ đó được định nghĩa ở đâu và trong phiên bản nào. Không dùng một khái niệm chưa được thống nhất làm nền cho nhiều yêu cầu khác.
+If a requirement relies on a term like "valid administrator," reviewers must know where that term is defined and in which version. Do not base multiple requirements on an unagreed concept.
 
-Ở giai đoạn yêu cầu, có thể chưa có bằng chứng triển khai. Cần có kế hoạch kiểm chứng đủ khả thi; không ép tác giả tạo ra một báo cáo test chưa tồn tại để chứng minh yêu cầu đã được viết tốt.
+At the requirements stage, implementation evidence may not exist yet. A feasible verification plan suffices; do not force authors to fabricate nonexistent test reports to prove a requirement was written well.
 
-## 4. Các chiều chất lượng cần rà soát
+## 4. Quality Dimensions to Review
 
-### 4.1. Cần thiết và có nguồn
+### 4.1. Necessary and Sourced
 
-Mỗi yêu cầu nên có lý do tồn tại. Câu “vì bảo mật” không giúp xác định tác động khi yêu cầu không được đáp ứng.
+Every requirement needs a reason to exist. Saying "for security" fails to identify impact when unmet.
 
-Ví dụ:
+Example:
 
-- Rủi ro: người dùng thuộc workspace B có thể sửa quyền thành viên workspace A.
-- Mục tiêu: bảo vệ ranh giới phân quyền giữa các workspace.
-- Yêu cầu: kiểm tra danh tính, quyền trên workspace và đối tượng thành viên ở phía máy chủ.
+- Risk: a user in workspace B can alter member permissions in workspace A.
+- Objective: protect authorization boundaries across workspaces.
+- Requirement: verify identity, workspace permission, and member target server-side.
 
-Nguồn có thể là nghĩa vụ bắt buộc hoặc rủi ro đặc thù. Không cần chờ có một dòng checklist tuân thủ mới được tạo yêu cầu từ rủi ro. Ngược lại, đánh giá rủi ro nội bộ không tự cho phép bỏ một nghĩa vụ đã được xác định là bắt buộc.
+Sources may be mandatory obligations or specific risks. Do not wait for a compliance checklist line before creating risk-driven requirements. Conversely, internal risk assessments do not automatically permit dropping a confirmed mandatory obligation.
 
-### 4.2. Rõ nghĩa và thống nhất thuật ngữ
+### 4.2. Unambiguous and Consistent Terminology
 
-Các từ như “an toàn”, “đầy đủ”, “hợp lý”, “sớm nhất”, “ngay lập tức” và “khi cần” thường cần được cụ thể hóa.
+Words like "secure," "comprehensive," "reasonable," "promptly," "immediately," and "as needed" generally need concrete specification.
 
-Thay vì chỉ yêu cầu “thu hồi quyền ngay”, cần làm rõ:
+Instead of merely requiring "revoke permissions immediately," clarify:
 
-- Quyền nào bị thu hồi?
-- Mốc bắt đầu tính là gì?
-- Ngưỡng trễ cho phép là bao nhiêu?
-- Bao phủ API, giao diện, công việc nền hay các đường truy cập nào?
-- Có xử lý thao tác đã bắt đầu trước khi thu hồi không?
-- Đo bằng cách nào và sai số được xử lý ra sao?
+- Which permissions are revoked?
+- What starts the clock?
+- What latency threshold is permitted?
+- Does it cover APIs, UI, background jobs, or which access paths?
+- Are operations started before revocation handled?
+- How is it measured and how is measurement error handled?
 
-Không phải yêu cầu nào cũng cần con số. “Không trả nội dung tài liệu cho người không có quyền” có tiêu chí nhị phân rõ. Không nên gắn một tỷ lệ tùy ý vào yêu cầu chỉ để nó trông có vẻ đo được.
+Not every requirement needs numbers. "Return no document content to unauthorized users" has a clear binary criterion. Do not bolt an arbitrary percentage onto a requirement merely to make it look measurable.
 
-### 4.3. Có một mệnh đề kiểm chứng rõ
+### 4.3. One Clear Verifiable Statement
 
-Một đoạn có thể gom quá nhiều hành vi:
+One paragraph can cram too many behaviors:
 
-> Người dùng phải đăng nhập an toàn, chỉ xem dữ liệu được phép, mọi truy cập được ghi log và dữ liệu phục hồi trong thời gian phù hợp.
+> Users must log in securely, view only permitted data, all access is logged, and data recovers within an appropriate time.
 
-Khi chỉ một phần thất bại, không biết nên đánh dấu toàn đoạn ra sao hoặc ai phụ trách.
+When only one part fails, it is unclear how to mark the whole paragraph or who owns remediation.
 
-Nên tách thành những yêu cầu có kết luận kiểm chứng và chủ sở hữu rõ, đồng thời giữ liên kết giữa chúng. “Tách yêu cầu” không có nghĩa là chia mọi trường dữ liệu thành một yêu cầu riêng; đơn vị phù hợp là một nghĩa vụ hành vi có thể đánh giá độc lập.
+Split into requirements with clear verification conclusions and owners while keeping links between them. "Splitting requirements" does not mean turning every data field into its own requirement; the right unit is one independently assessable behavioral obligation.
 
-### 4.4. Đủ điều kiện và trường hợp biên
+### 4.4. Sufficient Conditions and Boundary Cases
 
-Một yêu cầu phân quyền thường cần xét:
+An authorization requirement typically needs consideration of:
 
-- Người dùng chưa xác thực.
-- Người dùng đúng vai trò nhưng sai tenant hoặc sai đối tượng.
-- Quyền vừa bị thu hồi.
-- Hai thao tác diễn ra đồng thời.
-- Tài nguyên đã đổi trạng thái.
-- Thành phần kiểm tra quyền không sẵn sàng.
-- Đường truy cập khác ngoài giao diện chính.
-- Danh tính dịch vụ thực hiện thay người dùng.
+- Unauthenticated users.
+- Users with the right role in the wrong tenant or wrong object.
+- Permissions just revoked.
+- Two concurrent operations.
+- Resources whose state changed.
+- Permission-checking component unavailable.
+- Access paths outside the main UI.
+- Service identities acting on behalf of users.
 
-Không nhất thiết viết mọi trường hợp trong một câu. Có thể dùng bảng quyết định, trạng thái hoặc tiêu chí nghiệm thu đi kèm, miễn phạm vi và quan hệ được giữ rõ.
+Not every case must sit in a single sentence. Decision tables, state models, or accompanying acceptance criteria work well, provided scope and relationships stay clear.
 
-### 4.5. Nhất quán với các yêu cầu khác
+### 4.5. Consistent with Other Requirements
 
-Những yêu cầu nghe đúng riêng lẻ vẫn có thể xung đột:
+Requirements that sound fine individually can still conflict:
 
-| Cặp yêu cầu | Vấn đề cần làm rõ |
+| Requirement Pair | Issue to Clarify |
 | --- | --- |
-| Ghi toàn bộ request để điều tra và không ghi bí mật | Trường nào được phép thu, phải loại hoặc phải che? |
-| Không cho thao tác đặc quyền khi thiếu audit và luôn cho thao tác thành công khi kho audit lỗi | Hành vi khi lỗi nào được chọn cho thao tác cụ thể? |
-| Thu hồi quyền trong 60 giây và tin bản sao quyền không làm mới trong nhiều phút | Thiết kế hoặc yêu cầu nào cần thay đổi? |
-| Khôi phục dữ liệu từ backup và không khôi phục quyền đã bị thu hồi | Nguồn đối soát quyền sau phục hồi là gì? |
-| Giữ hồ sơ lâu dài và xóa dữ liệu theo vòng đời đã xác định | Phân loại, phạm vi dữ liệu và điều kiện lưu giữ là gì? |
+| Log full requests for investigation vs. never log secrets | Which fields are allowed, must be omitted, or masked? |
+| Block privileged ops if audit fails vs. always allow ops when audit store fails | Which failure behavior is chosen for specific operations? |
+| Revoke permissions in 60 sec vs. trust cached permission copies unrefreshed for minutes | Which design or requirement must change? |
+| Restore data from backup vs. never restore revoked permissions | What is the authoritative permission reconciliation source post-restore? |
+| Retain records long-term vs. delete data per lifecycle | What are data classification, scope, and retention conditions? |
 
-Người rà soát cần ghi lại xung đột và quyết định giải quyết. Không để nhóm triển khai tự chọn một cách hiểu khác nhau ở mỗi thành phần.
+Reviewers must record conflicts and resolution decisions. Never leave implementation teams to invent different interpretations per component.
 
-### 4.6. Khả thi trong kiến trúc và vận hành
+### 4.6. Architecturally and Operationally Feasible
 
-Một yêu cầu có thể đúng về mục tiêu nhưng chưa khả thi với phụ thuộc hiện tại.
+A requirement can have the right goal yet be infeasible under current dependencies.
 
-Ví dụ, hệ thống muốn thu hồi quyền trên mọi đường truy cập trong 60 giây, trong khi một đường truy cập nhận quyền dùng độc lập trong thời gian dài mà không kiểm tra lại.
+For instance, the system wants 60-second permission revocation across all access paths, while one access path uses long-lived standalone tokens without re-checking.
 
-Khi đó cần xem xét thay đổi thiết kế, cách cấp quyền, phạm vi tính năng hoặc phương án được phép khác. Không âm thầm làm yếu yêu cầu để phù hợp với việc đã triển khai.
+In that case, evaluate changing design, grant mechanisms, feature scope, or other permitted approaches. Never silently weaken requirements to fit existing implementation.
 
-Review không cần quyết định mọi chi tiết công nghệ. Tuy nhiên, phải có cơ sở rằng có thể thực hiện và vận hành được hành vi bắt buộc, hoặc phải ghi rõ vấn đề chưa giải quyết.
+Review does not need to decide every technical detail. Still, there must be basis that mandatory behavior can be built and operated, or unresolved issues must be logged clearly.
 
-### 4.7. Kiểm chứng được và truy vết được
+### 4.7. Verifiable and Traceable
 
-Một yêu cầu kiểm chứng được cần có kết quả quan sát và cách đối chiếu với tiêu chí.
+A verifiable requirement needs observable outcomes and a way to match against criteria.
 
-Đối với yêu cầu “người không có quyền không được sửa vai trò”, chỉ kiểm tra mã HTTP là chưa đủ. Cần xác nhận trạng thái quyền không đổi và không có hiệu ứng phụ trái phép.
+For "unauthorized users cannot modify roles," checking HTTP status codes alone is insufficient. Confirm permission states did not change and no unauthorized side effects occurred.
 
-Đối với yêu cầu logging, “có log” chưa đủ nếu không biết nguồn, trường bắt buộc, thời gian xuất hiện và quyền truy cập.
+For logging requirements, "logs exist" is insufficient without knowing sources, mandatory fields, appearance latency, and access rights.
 
-Mỗi tiêu chí nên liên kết được đến yêu cầu, phương pháp và bằng chứng dự kiến. Khi yêu cầu thay đổi, nhóm phải biết những test, cấu hình, thiết kế và tài liệu nào có thể bị ảnh hưởng.
+Each criterion should link to requirements, methods, and expected evidence. When requirements change, the team must know which tests, configs, designs, and documents might be affected.
 
-## 5. Ai cần tham gia và tham gia đến mức nào?
+## 5. Who Should Participate and to What Extent?
 
-Rà soát yêu cầu là công việc phối hợp. Không nên giao toàn bộ quyết định cho người viết hoặc coi nhóm bảo mật là người duy nhất hiểu được mọi nhu cầu.
+Requirement review is collaborative. Never hand all decisions to the author or assume security alone understands every need.
 
-| Trách nhiệm | Đóng góp trong rà soát |
+| Responsibility | Contribution in Review |
 | --- | --- |
-| Tác giả và chủ sở hữu yêu cầu | Giải thích mục đích, đề xuất sửa và duy trì phiên bản |
-| Đại diện nghiệp vụ | Xác nhận hành vi được phép, bị cấm và tác động khi sai |
-| Kiến trúc và phát triển | Phát hiện phụ thuộc, điểm thực thi, giới hạn và xung đột triển khai |
-| Bảo mật | Phân tích ranh giới tin cậy, tình huống lạm dụng và rủi ro còn lại |
-| Kiểm thử | Đánh giá khả năng quan sát, tiêu chí và trường hợp biên |
-| Vận hành | Đánh giá cấu hình thực tế, logging, lỗi phụ thuộc và phục hồi |
-| Chủ sở hữu dữ liệu hoặc nghĩa vụ | Xác nhận phân loại, vòng đời, quyền xử lý và yêu cầu áp dụng |
-| Người có thẩm quyền quyết định | Chốt các lựa chọn, ngoại lệ hoặc rủi ro trong phạm vi được giao |
+| Author and requirement owner | Explains intent, proposes edits, maintains versions |
+| Business representative | Confirms allowed/prohibited behavior and failure impacts |
+| Architecture and development | Spots dependencies, enforcement points, limits, and implementation conflicts |
+| Security | Analyzes trust boundaries, abuse scenarios, and residual risks |
+| Testing | Evaluates observability, criteria, and boundary cases |
+| Operations | Evaluates real configs, logging, dependency failures, and recovery |
+| Data or obligation owner | Confirms classification, lifecycle, processing rights, and applicable rules |
+| Authorized decision-maker | Locks choices, exceptions, or risks within delegated bounds |
 
-Với thay đổi nhỏ, một người có thể đảm nhiệm nhiều trách nhiệm. Với thay đổi tác động lớn, cần mức độc lập và sự tham gia phù hợp.
+For small changes, one person can cover multiple responsibilities. For high-impact changes, ensure appropriate independence and participation.
 
-Mức độ rà soát nên dựa trên tác động, phạm vi và loại thay đổi. Sửa lỗi diễn đạt không làm đổi nghĩa có thể được xử lý gọn. Thay đổi quyền quản trị, đường xuất dữ liệu hoặc cách phục hồi cần sự xem xét sâu hơn.
+Review depth should scale with impact, scope, and change type. Typo fixes not altering meaning can move lightly. Changes to admin permissions, data export paths, or recovery require deeper scrutiny.
 
-## 6. Quy trình rà soát từ bản nháp đến quyết định
+## 6. Review Process from Draft to Decision
 
-### Bước 1: Chốt phạm vi phiên rà soát
+### Step 1: Lock Review Session Scope
 
-Ghi ID và phiên bản yêu cầu, các phần đang thay đổi, mục tiêu quyết định và người cần tham gia. Xác nhận bộ đầu vào có đủ để đánh giá không.
+Record requirement ID and version, changed parts, decision target, and required participants. Confirm the input package suffices to assess.
 
-Nếu thiếu định nghĩa ảnh hưởng trực tiếp đến hành vi, ghi phát hiện thiếu đầu vào. Không giả định mỗi người đang hiểu giống nhau.
+If missing definitions directly affect behavior, log a missing-input finding. Do not assume everyone shares the same understanding.
 
-### Bước 2: Rà soát độc lập trước khi thảo luận
+### Step 2: Independent Review Before Discussion
 
-Người tham gia đọc và ghi phát hiện theo các chiều chất lượng. Cách này giúp phát hiện vấn đề trước khi cuộc thảo luận tập trung vào một phương án có sẵn.
+Participants read and log findings against quality dimensions. This catches issues before discussion anchors on one existing approach.
 
-Phát hiện nên nói rõ vị trí, vấn đề, tình huống thể hiện vấn đề và tác động. Đề xuất sửa hữu ích nhưng không thay thế việc giải thích vì sao cần sửa.
+Findings should specify location, problem, scenario showing the issue, and impact. Suggested fixes help, yet do not replace explaining why a fix is needed.
 
-### Bước 3: Phân loại và hợp nhất phát hiện
+### Step 3: Categorize and Consolidate Findings
 
-Gộp các phát hiện trùng, phân biệt:
+Merge duplicate findings and distinguish:
 
-- Lỗi diễn đạt không làm đổi hành vi.
-- Thiếu hoặc mơ hồ có thể dẫn đến các triển khai khác nhau.
-- Mâu thuẫn giữa yêu cầu.
-- Thiếu cơ sở về rủi ro, nghĩa vụ hoặc tính khả thi.
-- Thiếu tiêu chí kiểm chứng.
-- Quyết định cần người có thẩm quyền.
+- Phrasing issues not altering behavior.
+- Omissions or ambiguities that can lead to divergent implementations.
+- Contradictions across requirements.
+- Missing rationale on risk, obligations, or feasibility.
+- Missing verification criteria.
+- Decisions requiring an authorized person.
 
-Mức nghiêm trọng phụ thuộc tác động của việc hiểu sai hoặc thiếu yêu cầu. Không chỉ dựa vào số dòng cần sửa.
+Severity depends on the impact of misinterpreting or missing the requirement, not merely how many lines need editing.
 
-### Bước 4: Giải quyết vấn đề và câu hỏi quyết định
+### Step 4: Resolve Issues and Decision Questions
 
-Dùng tình huống cụ thể để thảo luận: ai gọi, gọi vào đâu, dữ liệu ở trạng thái nào, điều gì phải xảy ra và điều gì không được xảy ra.
+Use concrete scenarios to discuss: who calls, calls what, data state, what must happen, and what must not happen.
 
-Nếu có nhiều lựa chọn hợp lệ, ghi lựa chọn được chốt cùng lý do và hệ quả. Nếu chưa thể chốt, xác định người xử lý và thời hạn; không chuyển câu hỏi mở thành một giả định ngầm.
+If multiple valid options exist, record the chosen option with rationale and consequences. If unable to lock yet, assign an owner and deadline; do not turn open questions into silent assumptions.
 
-### Bước 5: Sửa yêu cầu và liên kết tiêu chí
+### Step 5: Revise Requirements and Link Criteria
 
-Tác giả cập nhật nội dung, bảng quyết định, phạm vi và tiêu chí liên quan. Nếu việc sửa làm thay đổi ý nghĩa, phải kiểm tra tác động đến các yêu cầu và bên sử dụng khác.
+Authors update text, decision tables, scope, and related criteria. If edits alter meaning, check impacts on other requirements and consumers.
 
-Người rà soát cần xem phần đã sửa trong ngữ cảnh đầy đủ. Một thay đổi làm rõ câu này vẫn có thể tạo mâu thuẫn với câu khác.
+Reviewers must inspect revised portions in full context. Clarifying one sentence can still create a conflict with another.
 
-### Bước 6: Đóng phát hiện bằng cơ sở rõ ràng
+### Step 6: Close Findings on Clear Grounds
 
-Một phát hiện được đóng khi đã có bằng chứng giải quyết phù hợp, chẳng hạn nội dung mới, quyết định phạm vi hoặc phương án đã được người có thẩm quyền chấp thuận.
+A finding closes when proper resolution evidence exists, such as updated text, a scope decision, or an approach accepted by an authorized person.
 
-“Đã trao đổi” hay “sẽ xử lý khi code” chưa phải cơ sở đóng một vấn đề đang quyết định hành vi bắt buộc.
+"Discussed" or "will handle in code" is not grounds to close an issue deciding mandatory behavior.
 
-### Bước 7: Chốt phiên bản và truyền đạt
+### Step 7: Lock Version and Communicate
 
-Ghi quyết định, người quyết định, phiên bản, ngày và giới hạn. Thông báo cho các bên thiết kế, triển khai, kiểm thử và vận hành về nội dung tác động đến họ theo quy trình dự án.
+Record decision, decision-maker, version, date, and limits. Notify design, implementation, testing, and operations of content affecting them per project workflow.
 
-Việc chốt phiên bản tạo mốc để quản lý thay đổi. Nó không biến yêu cầu thành bất biến; các thay đổi sau đó cần có lịch sử và đánh giá tác động.
+Locking a version creates a milestone for change management. It does not make requirements immutable; subsequent changes require history and impact assessment.
 
-## 7. Ví dụ xuyên suốt: rà soát yêu cầu quản trị quyền workspace
+## 7. Running Example: Reviewing Workspace Permission Administration Requirements
 
-### 7.1. Bối cảnh và bản nháp
+### 7.1. Context and Draft
 
-Một ứng dụng quản lý tài liệu có nhiều workspace. Trong ví dụ này:
+A document management app has multiple workspaces. In this example:
 
-- `owner` được quản trị thành viên của workspace.
-- `editor` được sửa tài liệu nhưng không được quản trị thành viên.
-- `viewer` được đọc tài liệu nhưng không được sửa hoặc quản trị thành viên.
-- Workspace đang hoạt động phải có ít nhất một owner đang hoạt động.
-- Giao diện quản trị gọi API phía máy chủ; ẩn nút trên giao diện không phải cơ chế cấp quyền.
-- Đường sửa tài liệu có thể dùng bản sao quyền tạm thời; đường quản trị thành viên cần kiểm tra quyền hiện hành tại điểm quyết định thay đổi.
+- `owner` manages workspace members.
+- `editor` edits documents but cannot manage members.
+- `viewer` reads documents but cannot edit or manage members.
+- An active workspace must retain at least one active owner.
+- The admin UI calls server-side APIs; hiding UI buttons is not an authorization mechanism.
+- Document editing paths may use temporary permission copies; member administration paths must check current permissions at the change-decision point.
 
-Bản nháp:
+Draft:
 
-> Quản trị viên có thể thay đổi quyền người dùng an toàn. Quyền bị thu hồi phải mất hiệu lực nhanh chóng, mọi thay đổi phải được ghi log đầy đủ và có thể phục hồi khi xảy ra lỗi.
+> Administrators can change user permissions safely. Revoked permissions must expire quickly, all changes must be logged comprehensively, and recovery must work when errors occur.
 
-Đoạn này chứa nhiều nghĩa vụ với các tiêu chí khác nhau. Người rà soát không nên chỉ thay “nhanh chóng” bằng một con số rồi coi công việc đã xong.
+This paragraph packs multiple obligations with different criteria. Reviewers should not simply swap "quickly" for a number and call the job done.
 
-### 7.2. Phát hiện trong phiên rà soát
+### 7.2. Findings During the Review Session
 
-| ID phát hiện | Vấn đề | Tình huống thể hiện | Hành động cần có |
+| Finding ID | Problem | Demonstrating Scenario | Required Action |
 | --- | --- | --- | --- |
-| RV-01 | “Quản trị viên” chưa xác định phạm vi | Owner workspace A gửi mã thành viên workspace B | Đặc tả quyền trên workspace và thành viên |
-| RV-02 | Chưa có quy tắc giữ owner | Hai owner đồng thời hạ quyền của chính mình | Đặc tả điều kiện sau chuyển trạng thái và thử cạnh tranh |
-| RV-03 | Thu hồi “nhanh chóng” chưa kiểm chứng được | Editor dùng phiên cũ tiếp tục sửa tài liệu | Chốt phạm vi, mốc tính, ngưỡng và hành vi đang xử lý |
-| RV-04 | “Log đầy đủ” chưa rõ dữ liệu và độ bền | Quyền đã đổi nhưng tiến trình lỗi trước khi ghi audit | Đặc tả quan hệ giữa thay đổi đã commit và sự kiện audit |
-| RV-05 | Chính sách audit có thể làm lộ bí mật | Middleware ghi token và toàn bộ request | Đặc tả trường cho phép, trường cấm và kiểm chứng |
-| RV-06 | Phục hồi chưa xét quyền đã thu hồi | Backup cũ chứa vai trò owner đã bị hạ quyền | Chọn nguồn đối soát và điều kiện mở lại thao tác nhạy cảm |
+| RV-01 | "Administrators" lacks scope | Owner of workspace A submits member ID from workspace B | Specify permissions over workspace and member |
+| RV-02 | Missing rule to keep an owner | Two owners simultaneously demote themselves | Specify post-transition condition and concurrency test |
+| RV-03 | "Quickly" revoked is unverifiable | Editor uses old session to continue editing documents | Lock scope, start mark, threshold, and in-flight behavior |
+| RV-04 | "Comprehensive logs" lacks data and durability | Permission changed yet process crashed before writing audit | Specify relation between committed change and audit event |
+| RV-05 | Audit policy might leak secrets | Middleware logs tokens and full requests | Specify allowed fields, banned fields, and verification |
+| RV-06 | Recovery overlooks revoked permissions | Old backup holds owner role that was demoted | Pick reconciliation source and conditions to reopen sensitive ops |
 
-Mỗi phát hiện cho thấy một hành vi hoặc quyết định còn thiếu. Không có phát hiện nào được giải quyết chỉ bằng câu “đội phát triển sẽ xử lý đúng”.
+Each finding highlights missing behavior or decisions. None is resolved by saying "dev team will handle properly."
 
-### 7.3. SEC-WS-01: quyền thay đổi vai trò được kiểm tra phía máy chủ
+### 7.3. SEC-WS-01: Role Change Permissions Checked Server-Side
 
-**Yêu cầu minh họa:**
+**Illustrative requirement:**
 
-> Với workspace ở trạng thái hoạt động, API thay đổi vai trò thành viên chỉ chấp nhận yêu cầu từ người dùng đã xác thực có vai trò owner còn hiệu lực trong chính workspace đó tại điểm quyết định chuyển trạng thái. Thành viên đích phải thuộc cùng workspace. Người không thỏa điều kiện phải bị từ chối và không làm thay đổi quyền.
+> For an active workspace, the member role-change API must accept requests only from authenticated users holding an active `owner` role in that exact workspace at the state-transition decision point. The target member must belong to the same workspace. Users failing conditions must be denied without changing permissions.
 
-Trong ví dụ, điểm vào của thao tác là:
+In the example, the entry point is:
 
 ```text
 PATCH /workspaces/{workspaceId}/members/{memberId}/role
 ```
 
-Phải liệt kê thêm các điểm vào nếu sản phẩm có import, bulk API, công việc nền hoặc kênh quản trị khác thực hiện cùng hành vi. Không tự suy ra rằng kiểm tra endpoint này bao phủ các điểm vào chưa được mô tả.
+List additional entry points if the product has imports, bulk APIs, background jobs, or other admin channels performing the same behavior. Do not infer that testing this endpoint covers undocumented entry points.
 
-**Tiêu chí nghiệm thu:**
+**Acceptance criteria:**
 
-- Owner đúng workspace đổi được vai trò khi các điều kiện nghiệp vụ khác đều thỏa.
-- Editor và viewer bị từ chối khi gọi API trực tiếp.
-- Owner workspace A không đổi được quyền thành viên workspace B.
-- Thay đổi `workspaceId` hoặc `memberId` không vượt qua kiểm tra đối tượng.
-- Một người vừa mất quyền owner không dùng được quyền cũ để đổi vai trò ở đường quản trị thành viên.
-- Khi bị từ chối, dữ liệu quyền và hiệu ứng nghiệp vụ không bị thay đổi trái phép.
+- Owner in the right workspace changes roles when other business rules hold.
+- Editors and viewers are denied when calling the API directly.
+- Workspace A's owner cannot change permissions of workspace B's members.
+- Tampering with `workspaceId` or `memberId` fails object checks.
+- Someone who just lost owner rights cannot use old rights on the member administration path.
+- When denied, permission data and business effects undergo no unauthorized changes.
 
-Ở đây, “quyền còn hiệu lực” phải dựa vào nguồn quyền có thẩm quyền của hệ thống. Một claim cũ trong phiên không tự chứng minh người dùng vẫn là owner tại điểm ra quyết định.
+Here, "active permission" must rely on the system's authoritative permission source. An old session claim alone does not prove the user remains an owner at decision time.
 
-### 7.4. SEC-WS-02: không làm mất owner cuối cùng
+### 7.4. SEC-WS-02: Never Lose the Last Owner
 
-**Yêu cầu minh họa:**
+**Illustrative requirement:**
 
-> Sau mỗi thay đổi vai trò thành viên được commit trên workspace đang hoạt động, workspace phải còn ít nhất một owner đang hoạt động. Điều kiện này phải được giữ khi nhiều thay đổi diễn ra đồng thời.
+> After every committed member role change on an active workspace, the workspace must retain at least one active owner. This condition must hold when multiple changes execute concurrently.
 
-**Tiêu chí nghiệm thu:**
+**Acceptance criteria:**
 
-1. Workspace có một owner: hạ quyền owner đó phải bị từ chối.
-2. Workspace có hai owner: một owner có thể được hạ quyền nếu điều kiện quyền gọi hợp lệ.
-3. Hai yêu cầu đồng thời hạ quyền hai owner không được làm kết quả cuối cùng có số owner bằng không.
-4. Sau lỗi hoặc thử lại, dữ liệu và audit phản ánh đúng thay đổi thực sự đã được commit.
+1. Workspace with one owner: demoting that owner must be denied.
+2. Workspace with two owners: one owner can be demoted if caller permissions are valid.
+3. Two concurrent requests demoting both owners must never leave zero owners.
+4. After errors or retries, data and audit reflect exact changes actually committed.
 
-Yêu cầu này xác định điều kiện phải giữ, không buộc chọn sẵn một cơ chế khóa hay một loại cơ sở dữ liệu.
+This requirement sets the invariant to preserve without mandating a specific locking mechanism or database type upfront.
 
-Người rà soát cũng cần phân biệt trường hợp workspace đang hoạt động với quy trình đóng workspace. Ví dụ này không đặc tả quy trình đóng; không được dùng ngoại lệ chưa xác định để bỏ quy tắc trên workspace đang hoạt động.
+Reviewers must also distinguish active workspaces from a workspace-closure workflow. This example does not specify closure; never use undefined exceptions to bypass the rule on active workspaces.
 
-### 7.5. SEC-WS-03: giới hạn độ trễ thu hồi quyền sửa tài liệu
+### 7.5. SEC-WS-03: Latency Limit for Revoking Document Edit Permissions
 
-Giả sử nhóm đã chấp thuận ngưỡng 60 giây cho đường sửa tài liệu có bản sao quyền tạm thời. Đây là giá trị minh họa của sản phẩm, không phải ngưỡng chung cho mọi hệ thống.
+Suppose the team agreed on a 60-second threshold for document-editing paths using temporary permission copies. This is an illustrative product value, not a universal threshold for every system.
 
-**Yêu cầu minh họa:**
+**Illustrative requirement:**
 
-> Khi vai trò của một thành viên chuyển từ editor sang viewer, mọi yêu cầu sửa tài liệu mới đi tới điểm kiểm tra quyền từ thời điểm t0 + 60 giây trở đi phải bị từ chối theo vai trò viewer. t0 là thời điểm thay đổi vai trò được commit tại nguồn quyền có thẩm quyền.
+> When a member's role shifts from editor to viewer, all new document-edit requests reaching the permission check point from t0 + 60 seconds onward must be denied per the viewer role. t0 is when the role change commits at the authoritative permission source.
 
-Phạm vi của yêu cầu này là các đường sửa tài liệu đã liệt kê cho sản phẩm. Nó không cho phép tiếp tục dùng quyền owner cũ trên API quản trị thành viên của SEC-WS-01.
+This requirement scopes to listed document-edit paths for the product. It does not permit continuing to use old owner rights on the member administration API of SEC-WS-01.
 
-Trong ví dụ, nhóm cũng chốt: yêu cầu sửa đã qua điểm kiểm tra quyền trước hạn có thể hoàn tất theo quyết định đã cấp. Nếu nghiệp vụ cần hủy cả thao tác đang xử lý, phải có yêu cầu bổ sung về điểm kiểm tra lại và hành vi khi hủy.
+In the example, the team also locked: edit requests that passed the permission check before the deadline may complete per granted decision. If the business needs to cancel in-flight operations too, add a requirement for re-check points and cancellation behavior.
 
-**Tiêu chí nghiệm thu:**
+**Acceptance criteria:**
 
-- Dùng phiên đã tồn tại trước khi hạ quyền để thử sửa tài liệu.
-- Thực hiện trên từng đường sửa trong phạm vi, gồm các nút dịch vụ có bản sao quyền nếu có.
-- Đối chiếu t0 và thời điểm quyết định quyền bằng phép đo kiểm soát được sai số.
-- Từ hạn đã chốt, yêu cầu mới bị từ chối và không sửa nội dung tài liệu.
-- Quyền đọc của viewer vẫn hoạt động đúng; không nhầm thu hồi quyền sửa với thu hồi mọi quyền.
-- Kiểm tra cả khi nguồn làm mới quyền bị lỗi theo hành vi lỗi đã đặc tả.
+- Test document edits using a session existing prior to demotion.
+- Run across each edit path in scope, including service nodes holding permission copies if any.
+- Reconcile t0 and decision time with error-controlled measurement.
+- From the agreed deadline, new requests are denied and leave document content unaltered.
+- Viewer's read permissions continue working properly; do not confuse revoking edit rights with revoking all rights.
+- Test also when the permission refresh source fails per specified failure behavior.
 
-Nếu phép đo phải ghép đồng hồ từ nhiều hệ thống, cần biết sai lệch và cách xử lý sai số. Một kết quả sát ngưỡng nhưng không kiểm soát được sai số chưa đủ cơ sở để kết luận đạt.
+If measurement must align clocks across systems, know skew and how error is handled. A borderline result with uncontrolled measurement error is insufficient to conclude pass.
 
-Tình huống lỗi làm mới quyền không được để mở. Nhóm phải xác định liệu việc kiểm tra dùng bản sao nào còn được phép, đến thời điểm nào phải từ chối và tác động đến khả dụng.
+Permission refresh failure cannot stay open-ended. Teams must decide whether stale copies remain allowed, for how long before denying, and availability impact.
 
-### 7.6. SEC-WS-04: audit gắn với thay đổi quyền đã commit
+### 7.6. SEC-WS-04: Audit Bound to Committed Permission Changes
 
-**Yêu cầu minh họa:**
+**Illustrative requirement:**
 
-> Mỗi thay đổi vai trò đã commit phải có một sự kiện audit bền vững tương ứng, chứa actor, workspace, thành viên đích, vai trò trước và sau, thời điểm, kết quả và correlation ID. Hệ thống không được commit thay đổi quyền nếu không bảo đảm được ràng buộc này.
+> Every committed role change must have a corresponding durable audit event containing actor, workspace, target member, before and after roles, timestamp, outcome, and correlation ID. The system must not commit permission changes if this constraint cannot be guaranteed.
 
-Trong ví dụ, độ bền tối thiểu phải bao phủ lỗi dừng tiến trình ứng dụng: sau khi tiến trình khởi động lại, cả thay đổi đã commit và sự kiện tương ứng vẫn đối chiếu được. Các mức lỗi hạ tầng khác cần được xác định trong yêu cầu vận hành liên quan.
+In the example, minimum durability must survive application process crashes: after the process restarts, both committed changes and corresponding events remain reconcilable. Other infrastructure failure levels must be defined in related operational requirements.
 
-Bản ghi không được chứa password, token phiên, bí mật tích hợp hoặc nội dung tài liệu. Quyền đọc và thay đổi kho audit phải được đặc tả riêng.
+Records must not contain passwords, session tokens, integration secrets, or document contents. Audit store read and modify permissions must be specified separately.
 
-**Tiêu chí nghiệm thu:**
+**Acceptance criteria:**
 
-- Với mỗi thay đổi thành công, đối chiếu đủ các trường và đúng vai trò trước/sau.
-- Gây lỗi tại các điểm trước và sau commit, rồi kiểm tra lại sau khi khởi động tiến trình.
-- Xác nhận không có thay đổi đã commit bị thiếu sự kiện tương ứng.
-- Dùng marker tổng hợp để phát hiện trường dữ liệu bị cấm trong các nguồn log thuộc phạm vi.
-- Xác nhận nơi tiếp nhận audit tập trung có thể chậm hoặc gián đoạn mà không làm mất sự kiện đã được lưu bền vững.
+- For each successful change, reconcile all fields and exact before/after roles.
+- Inject faults before and after commit, then re-inspect after process restart.
+- Confirm no committed change lacks a corresponding event.
+- Use synthetic markers to detect banned data fields across in-scope log sources.
+- Confirm centralized audit ingestion can lag or drop offline without losing durably saved events.
 
-Ràng buộc này không bắt buộc hệ thống phải gọi đồng bộ một kho log tập trung trong mỗi request. Thiết kế có thể chọn cách lưu và chuyển tiếp phù hợp, miễn đáp ứng hành vi và độ bền đã được chốt.
+This constraint does not force synchronous HTTP calls to a central log store during every request. Design may choose suitable store-and-forward approaches, provided agreed behavior and durability are met.
 
-Yêu cầu audit cho các lần bị từ chối, thời hạn chuyển tiếp, quyền xem và thời hạn lưu giữ cần có tiêu chí riêng trong đặc tả đầy đủ. Bốn yêu cầu minh họa ở đây không phải toàn bộ đặc tả của tính năng.
+Audit requirements for denied attempts, forwarding latency, viewing permissions, and retention periods need separate criteria in the full specification. These four illustrative requirements are not the entire feature spec.
 
-### 7.7. Phát hiện phục hồi chưa đủ cơ sở để đóng
+### 7.7. Recovery Finding Lacks Basis to Close
 
-Sau khi sửa các yêu cầu quyền và audit, nhóm vẫn chưa xác định nguồn nào đáng tin cậy để đối soát vai trò sau khi khôi phục backup cũ.
+After revising permission and audit requirements, the team still has not identified a trusted source to reconcile roles after restoring an old backup.
 
-Không nên đóng RV-06 chỉ bằng câu “sẽ kiểm tra lại quyền sau restore”. Cần chốt:
+Do not close RV-06 with "will re-check permissions after restore." Lock down:
 
-- Nguồn lịch sử hoặc trạng thái nào còn tồn tại độc lập với dữ liệu đang phục hồi.
-- Ai chịu trách nhiệm đối soát và cách xác định quyền hiệu lực.
-- Điểm nào phải giữ đóng trước khi xác nhận dữ liệu quyền đủ tin cậy.
-- Hành vi khi không có đủ thông tin để tái lập quyền.
-- Kịch bản diễn tập chứng minh quyền đã thu hồi không tự trở lại.
+- Which history or state source exists independently of the data being restored.
+- Who owns reconciliation and how effective permissions are determined.
+- Which entry points must stay closed until permission data is confirmed trustworthy.
+- Behavior when insufficient info exists to reconstruct permissions.
+- Drill scenario proving revoked permissions do not automatically return.
 
-Kết quả rà soát có thể xác nhận một số yêu cầu đã rõ, nhưng gói đầy đủ vẫn cần sửa nếu vấn đề phục hồi ảnh hưởng trực tiếp đến mục tiêu bảo vệ.
+Reviews may confirm some requirements are clear while concluding the full package still needs revision if recovery issues directly affect protection goals.
 
-Đây là quyết định về chất lượng và độ đầy đủ của đặc tả. Nó không phải kết luận hệ thống đã được kiểm thử hoặc phục hồi thành công.
+This is a decision on specification quality and completeness. It is not a conclusion that the system has been tested or successfully recovered.
 
-## 8. Ghi phát hiện để người khác có thể xử lý
+## 8. Writing Findings So Others Can Act on Them
 
-Một phát hiện tốt mô tả được vấn đề mà không cần người đọc nhớ nội dung cuộc họp.
+A good finding describes the issue without needing readers to remember meeting chatter.
 
-Mẫu minh họa:
+Illustrative template:
 
 ```yaml
 reviewFindingId: RV-03
 requirementId: SEC-WS-03
 reviewedVersion: "0.2"
-category: "Thiếu tiêu chí và hành vi lỗi"
-problem: "Chưa định nghĩa hành vi khi không làm mới được bản sao quyền"
-scenario: "Editor bị hạ quyền nhưng một nút dịch vụ không kết nối được nguồn quyền"
-impact: "Nút dịch vụ có thể cho sửa tài liệu quá thời hạn thu hồi"
+category: "Missing criteria and failure behavior"
+problem: "Behavior undefined when cached permission copy fails to refresh"
+scenario: "Editor is demoted yet one service node cannot reach the permission source"
+impact: "That node may allow document edits beyond the revocation deadline"
 requiredDecision:
-  - "Giới hạn sử dụng bản sao quyền"
-  - "Hành vi khi quá giới hạn mà chưa làm mới được"
-owner: "Chủ sở hữu yêu cầu quyền"
+  - "Limit on using cached permission copy"
+  - "Behavior when past limit without refresh"
+owner: "Permission requirement owner"
 status: OPEN
 resolution: null
 closureBasis: null
 ```
 
-Các trạng thái ở đây chỉ là quy ước minh họa cho hồ sơ rà soát yêu cầu.
+Statuses here are illustrative conventions for requirement review records.
 
-Khi đóng phát hiện, cần bổ sung quyết định và cơ sở:
+When closing a finding, add resolution and basis:
 
 ```text
 Resolution:
-  Đã bổ sung thời hạn sử dụng bản sao và hành vi từ chối khi quá hạn.
-  Tiêu chí nghiệm thu có kịch bản mất kết nối nguồn quyền.
+  Added cache usage time limit and deny behavior when expired.
+  Acceptance criteria include scenario of lost connection to permission source.
 
 Closure basis:
-  Phiên bản SEC-WS-03 v0.3 và tiêu chí AC-WS-03-FAILURE
-  đã được các bên chịu trách nhiệm xác nhận.
+  SEC-WS-03 v0.3 and criterion AC-WS-03-FAILURE
+  confirmed by accountable parties.
 ```
 
-Nếu có người phản đối hoặc giới hạn chưa xử lý, hồ sơ phải phản ánh điều đó. Không ghi “đồng thuận” khi chỉ có tác giả phản hồi mà chưa có xác nhận cần thiết.
+If objections or unaddressed limits remain, records must reflect them. Never write "consensus" when only the author replied without required confirmations.
 
-## 9. Quyết định rà soát và quản lý phiên bản
+## 9. Review Decisions and Version Management
 
-Dự án có thể chọn trạng thái riêng. Một mô hình đơn giản:
+Projects can pick their own statuses. A simple model:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| DRAFT | Đang soạn, chưa đủ cơ sở chốt |
-| IN_REVIEW | Phiên bản cụ thể đang được rà soát |
-| CHANGES_REQUESTED | Có phát hiện phải giải quyết trước khi chốt |
-| ACCEPTED | Nội dung đã được chấp thuận trong phạm vi ghi nhận |
-| BASELINED | Phiên bản đã được đưa vào mốc quản lý thay đổi |
-| SUPERSEDED | Đã có phiên bản thay thế, cần giữ lịch sử |
+| DRAFT | Drafting, not yet ready to lock |
+| IN_REVIEW | Specific version currently under review |
+| CHANGES_REQUESTED | Findings must be resolved before locking |
+| ACCEPTED | Content accepted within recorded scope |
+| BASELINED | Version placed under change-management milestone |
+| SUPERSEDED | Replacement version exists, keep history |
 
-ACCEPTED hoặc BASELINED là trạng thái của đặc tả trong ví dụ này. Trạng thái hệ thống đã đáp ứng yêu cầu phải được quản lý bằng kết quả kiểm chứng riêng.
+ACCEPTED or BASELINED are specification statuses in this example. Whether the system meets the requirement must be managed via separate verification results.
 
-Không nên dùng “chấp thuận có điều kiện” để làm mờ một vấn đề đang quyết định hành vi bảo mật cốt lõi. Nếu dự án dùng loại quyết định này, phải ghi rõ điều kiện, phần việc được phép tiếp tục, người phụ trách, thời hạn và điểm phải kiểm tra lại.
+Avoid using "conditional approval" to paper over an issue deciding core security behavior. If a project uses that decision type, record exact conditions, work allowed to proceed, owners, deadlines, and re-check gates.
 
-Đối với ví dụ workspace, nếu nguồn đối soát sau phục hồi chưa được chọn và mục tiêu bảo vệ vẫn yêu cầu xử lý tình huống đó, không được tuyên bố toàn bộ gói đã đủ. Có thể cho phép một phần thiết kế tiếp tục trong phạm vi được quyết định, đồng thời giữ phát hiện mở.
+In the workspace example, if the post-recovery reconciliation source remains unchosen while protection goals still require handling that case, do not declare the full package complete. One design slice may proceed within decided bounds while keeping the finding open.
 
-Một bản ghi quyết định nên có:
+A decision record should include:
 
-- Danh sách yêu cầu và phiên bản được xét.
-- Người tham gia, người quyết định và thẩm quyền tương ứng.
-- Kết quả, lý do và giới hạn.
-- Phát hiện đã đóng, còn mở hoặc được xử lý qua quyết định khác.
-- Các hành động, chủ sở hữu và thời hạn.
-- Liên kết tới phiên bản thay thế hoặc điều kiện rà soát lại.
+- List of reviewed requirements and versions.
+- Participants, decision-makers, and corresponding authorities.
+- Outcome, rationale, and limits.
+- Closed findings, open findings, or findings handled via separate decisions.
+- Action items, owners, and deadlines.
+- Links to superseding versions or re-review conditions.
 
-## 10. Rà soát lại khi thay đổi
+## 10. Re-Reviewing on Change
 
-Một thay đổi nhỏ về câu chữ có thể làm đổi phạm vi bảo vệ. Cần xem tác động về nghĩa, không chỉ số dòng thay đổi.
+A small wording edit can shift protection scope. Examine semantic impact, not just changed line counts.
 
-Ví dụ:
+Examples:
 
-| Thay đổi | Câu hỏi cần rà soát lại |
+| Change | Question Requiring Re-Review |
 | --- | --- |
-| “Mọi yêu cầu sửa” thành “yêu cầu từ giao diện web” | API trực tiếp, client khác hoặc công việc nền có bị bỏ ngoài không? |
-| “Quyền hiện hành” thành “quyền trong phiên” | Vai trò đã bị thu hồi còn được dùng bao lâu? |
-| Tăng thời hạn bản sao quyền | Có xung đột với ngưỡng thu hồi không? |
-| Thêm thao tác thay đổi hàng loạt | Quy tắc owner cuối cùng và audit áp dụng từng phần hay toàn bộ? |
-| Thêm danh tính dịch vụ | Ai cấp quyền, giới hạn theo đối tượng và ai chịu trách nhiệm? |
-| Chuyển audit sang bất đồng bộ | Sự kiện có được lưu bền vững trước khi báo thành công không? |
-| Thay luồng phục hồi | Có làm quyền cũ hoặc bí mật cũ hoạt động trở lại không? |
+| "All edit requests" to "requests from web UI" | Are direct APIs, other clients, or background jobs left uncovered? |
+| "Current permissions" to "session permissions" | How long can revoked roles still be used? |
+| Increasing permission-copy TTL | Does it conflict with revocation thresholds? |
+| Adding bulk change operations | Do last-owner and audit rules apply per item or overall? |
+| Adding service identities | Who grants permissions, limits by target, and owns accountability? |
+| Switching audit to async | Are events durably stored before reporting success? |
+| Changing recovery flow | Can old permissions or old secrets reactivate? |
 
-Sau khi xác định tác động, cập nhật liên kết đến rủi ro, thiết kế, tiêu chí, kiểm thử, kế hoạch bằng chứng và tài liệu vận hành liên quan.
+After assessing impact, update links to risks, designs, criteria, tests, evidence plans, and operational docs.
 
-Các kết quả kiểm chứng cũ không tự áp dụng cho hành vi mới. Cần xác định phần nào vẫn còn giá trị và phần nào phải kiểm tra lại.
+Old verification results do not automatically carry over to new behavior. Identify what remains valid and what must be re-tested.
 
-## 11. Những lỗi làm review trở thành hình thức
+## 11. Mistakes That Turn Reviews into Mere Formality
 
-| Lỗi | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Chỉ kiểm tra chính tả và mẫu trình bày | Bỏ qua hành vi mơ hồ hoặc thiếu | Dùng tình huống hợp lệ, bị cấm, lỗi và đồng thời |
-| Chốt công nghệ trước khi rõ mục tiêu | Chứng minh có công cụ thay vì có bảo vệ | Làm rõ hành vi và tiêu chí trước, rồi đánh giá phương án |
-| Chỉ hỏi “có làm được không?” | Yêu cầu có thể khả thi nhưng không xử lý đúng rủi ro | Kiểm tra nguồn, tác động và tình huống đe dọa |
-| Dùng một ngưỡng cho mọi hệ thống | Không phù hợp mức rủi ro và kiến trúc | Chốt giá trị có cơ sở và phạm vi đo |
-| Để kiểm thử tự suy ra tiêu chí | Triển khai và kiểm thử dùng hai cách hiểu | Viết tiêu chí trong quá trình rà soát |
-| Đóng phát hiện vì có ticket | Chưa có quyết định hoặc nội dung sửa | Yêu cầu cơ sở đóng gắn với phiên bản |
-| Đồng nhất phê duyệt yêu cầu với nghiệm thu hệ thống | Kết luận vượt mức bằng chứng | Quản lý riêng trạng thái đặc tả và kết quả kiểm chứng |
-| Giao vấn đề phục hồi cho “vận hành xử lý” | Không có nguồn hoặc quy tắc tái lập an toàn | Chốt điều kiện và trách nhiệm ngay trong yêu cầu liên quan |
-| Tự bỏ nghĩa vụ vì khó triển khai | Tạo khoảng trống không có thẩm quyền | Đưa ra quyết định đúng cấp và phương án được phép |
-| Không ghi lý do quyết định | Nhóm sau phải tranh luận lại hoặc sửa sai | Lưu cơ sở, giới hạn và phiên bản |
+| Checking only spelling and formatting | Misses vague or missing behaviors | Walk through valid, denied, fault, and concurrent cases |
+| Locking technology before clarifying goals | Proves having a tool instead of protection | Clarify behavior and criteria first, then evaluate options |
+| Asking only "can we build it?" | Requirement may be feasible yet fail to address risk | Check sources, impacts, and threat scenarios |
+| Using one threshold across all systems | Mismatches risk levels and architecture | Lock grounded values and measurement scope |
+| Letting testing infer criteria on its own | Implementation and testing use divergent interpretations | Write criteria during the review process |
+| Closing findings because a ticket exists | No decision or actual fix yet | Require closure basis tied to a version |
+| Equating requirement approval with system acceptance | Concludes beyond evidence | Manage spec status and verification results separately |
+| Offloading recovery to "ops will handle" | No authoritative source or safe reconstruction rules | Lock conditions and accountability right inside relevant requirements |
+| Dropping obligations because hard to build | Creates unauthorized gaps | Escalate to right authority for permitted options |
+| Not logging decision rationale | Later teams re-argue or break safeguards | Store rationale, limits, and versions |
 
-Số lượng bình luận không phản ánh trực tiếp chất lượng rà soát. Một phát hiện đúng về ranh giới quyền có thể quan trọng hơn nhiều chỉnh sửa hình thức. Cũng không nên dùng số phát hiện ít để kết luận quy trình tốt nếu người rà soát chưa có đủ đầu vào.
+Comment count does not directly reflect review quality. One sharp finding on a permission boundary can outweigh dozens of stylistic edits. Also never use low comment counts to conclude a strong process if reviewers lacked adequate inputs.
 
-## 12. Checklist trước khi chốt phiên bản yêu cầu
+## 12. Checklist Before Locking a Requirement Version
 
-- [ ] Có ID, phiên bản, chủ sở hữu và nguồn nhu cầu rõ.
-- [ ] Mục tiêu bảo vệ và tác động cần tránh được giải thích.
-- [ ] Thuật ngữ, vai trò, dữ liệu và trạng thái quan trọng được định nghĩa.
-- [ ] Phạm vi gồm các đường truy cập và thành phần thực sự liên quan.
-- [ ] Mỗi yêu cầu có mệnh đề hành vi đủ rõ để đánh giá.
-- [ ] Trường hợp được phép và bị cấm đều có tiêu chí phù hợp.
-- [ ] Điều kiện lỗi, đồng thời, thử lại và chuyển trạng thái được xét theo kiến trúc.
-- [ ] Ngưỡng có đơn vị, mốc đo, phạm vi và cách xử lý sai số khi cần.
-- [ ] Không có mâu thuẫn chưa giải quyết với logging, dữ liệu, khả dụng hoặc phục hồi.
-- [ ] Giả định quan trọng có cơ sở và người chịu trách nhiệm.
-- [ ] Có phương pháp kiểm chứng khả thi cùng bằng chứng dự kiến.
-- [ ] Các phát hiện có cơ sở đóng hoặc được giữ mở theo quyết định rõ.
-- [ ] Quyết định đúng thẩm quyền và không thay thế kết quả kiểm chứng hệ thống.
-- [ ] Lịch sử, tác động thay đổi và điều kiện rà soát lại được giữ.
+- [ ] Has clear ID, version, owner, and need source.
+- [ ] Protection goals and impacts to avoid are explained.
+- [ ] Key terms, roles, data, and states are defined.
+- [ ] Scope includes actually relevant access paths and components.
+- [ ] Each requirement has a behavioral clause clear enough to evaluate.
+- [ ] Allowed and prohibited cases both have suitable criteria.
+- [ ] Fault, concurrency, retry, and state-transition cases are examined per architecture.
+- [ ] Thresholds carry units, measurement marks, scope, and error-handling as needed.
+- [ ] No unresolved conflicts with logging, data, availability, or recovery.
+- [ ] Major assumptions have grounds and accountable owners.
+- [ ] Has feasible verification methods alongside expected evidence.
+- [ ] Findings have closure bases or remain open under explicit decisions.
+- [ ] Decisions match authority and do not substitute for system verification.
+- [ ] History, change impact, and re-review conditions are preserved.

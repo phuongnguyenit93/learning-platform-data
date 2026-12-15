@@ -1,154 +1,154 @@
-# Tối giản ở thời điểm thiết kế
+# Minimization at Design Time
 
-**Tối giản ở thời điểm thiết kế** (design-time data minimization) là việc xác định từ trước **dữ liệu nào thật sự cần thu thập, xử lý, chia sẻ và lưu giữ**, ở mức chi tiết nào, cho mục đích nào và trong bao lâu, rồi biến các quyết định đó thành yêu cầu sản phẩm, hợp đồng API, thiết kế dữ liệu và tiêu chí nghiệm thu. Thay vì đợi hệ thống có nhiều dữ liệu rồi mới dọn dẹp, nhóm xây dựng chủ động giới hạn dữ liệu ngay từ bản thiết kế.
+**Design-time data minimization** means determining upfront **which data genuinely needs to be collected, processed, shared, and retained**, at what granularity, for what purpose, and for how long, then translating those decisions into product requirements, API contracts, data designs, and acceptance criteria. Instead of waiting until a system accumulates excessive data and cleaning up afterward, the engineering team proactively bounds data right from the design stage.
 
-Bài này thuộc chương **Khái niệm tối giản** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Trong phạm vi bảo vệ dữ liệu, quyết định tối giản phải đi cùng kiểm kê, phân loại và gắn nhãn nhạy cảm, giới hạn mục đích và chia sẻ, masking, retention (thời hạn lưu giữ), xóa dữ liệu, cùng thiết kế bảo vệ log, backup và môi trường kiểm thử.
+This lesson belongs to the **Minimization Concepts** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. Within data protection, minimization decisions must go hand-in-hand with inventory, sensitivity classification and labeling, purpose and sharing limits, masking, retention, deletion, and protective design for logs, backups, and test environments.
 
-## 1. Tại sao phải bắt đầu trước khi viết code?
+## 1. Why Start Before Writing Code?
 
-Một trường dữ liệu xuất hiện trong form thường sẽ lan ra nhiều nơi: API, cơ sở dữ liệu, bộ nhớ đệm, sự kiện hàng đợi, log, kho phân tích, bản sao lưu và dữ liệu kiểm thử. Khi đã tích hợp vào nhiều thành phần, việc bỏ trường này có thể đòi hỏi migration, cập nhật hợp đồng với đối tác, sửa dashboard và xử lý bản sao lịch sử.
+A field introduced in a form quickly spreads to many places: APIs, databases, caches, queue events, logs, analytics warehouses, backups, and test data. Once integrated across multiple components, removing that field can require migrations, partner contract updates, dashboard fixes, and historical copy cleanup.
 
-Thiết kế tối giản từ đầu giúp:
+Minimizing at design time helps:
 
-- **Ngăn dữ liệu dư thừa đi vào hệ thống:** yêu cầu chức năng chỉ định rõ trường nào cần và vì sao.
-- **Giảm mức độ phơi lộ:** ít bản sao và ít thuộc tính nhạy cảm hơn khiến một sự cố khó ảnh hưởng đến quá nhiều dữ liệu.
-- **Giảm chi phí thay đổi:** tránh việc phụ thuộc lâu dài vào trường chưa được chứng minh là cần thiết.
-- **Tạo căn cứ kiểm toán:** người phụ trách có thể giải thích mục đích, nơi xử lý, thời hạn và cách xóa mỗi loại dữ liệu.
-- **Cải thiện khả năng vận hành:** hợp đồng API rõ ràng hơn, log ít dữ liệu nhạy cảm hơn, thử nghiệm dễ dùng dữ liệu giả hơn.
+- **Prevent excess data from entering the system:** functional specs explicitly state which fields are needed and why.
+- **Reduce exposure:** fewer copies and fewer sensitive attributes make it harder for an incident to compromise massive amounts of data.
+- **Lower cost of change:** avoids long-term dependencies on fields never proven necessary.
+- **Establish audit evidence:** owners can explain the purpose, processing locations, retention, and deletion path for each data type.
+- **Improve operability:** cleaner API contracts, less sensitive data in logs, and easier use of synthetic test data.
 
-Tối giản không có nghĩa là bỏ dữ liệu cần để giao dịch hoạt động, bảo vệ hệ thống hay đáp ứng nghĩa vụ hợp lệ. Quyết định tốt phải đạt được mục đích đã định với **ít dữ liệu nhất trong phạm vi vẫn bảo đảm chất lượng, an toàn và nghĩa vụ áp dụng**.
+Minimization does not mean stripping out data needed to run transactions, secure the system, or meet valid obligations. Sound decisions achieve the defined purpose with **the least data that still preserves quality, security, and applicable obligations**.
 
-## 2. Năm quyết định phải có trong bản thiết kế
+## 2. Five Decisions Required in Every Design
 
-Với mỗi trường hoặc tập dữ liệu, nhóm phát triển cần trả lời năm câu hỏi trước khi triển khai:
+For each field or dataset, the development team must answer five questions before implementation:
 
-| Quyết định | Câu hỏi cần trả lời | Ví dụ |
+| Decision | Question to Answer | Example |
 | --- | --- | --- |
-| **Mục đích** | Chức năng hoặc nghĩa vụ cụ thể nào cần dữ liệu? | Tính phí giao hàng dự kiến theo khu vực. |
-| **Tính cần thiết** | Nếu không có trường này, bước nào không thực hiện được? | Cần mã khu vực, nhưng chưa cần số nhà của người nhận. |
-| **Độ chi tiết** | Có thể dùng giá trị suy ra, nhóm, cờ hoặc tổng hợp không? | Dùng `shipping_zone` thay cho tọa độ GPS chính xác. |
-| **Phạm vi xử lý** | Thành phần, người dùng nội bộ và bên thứ ba nào thực sự phải nhận dữ liệu? | Dịch vụ báo giá chỉ nhận khu vực và thông tin kiện hàng; hãng vận chuyển nhận địa chỉ khi giao. |
-| **Vòng đời** | Khi nào cần ngừng dùng, xóa, rút gọn hoặc giữ lại vì nghĩa vụ hợp lệ? | Bản báo giá tạm hết hạn; dữ liệu đơn hàng có quy tắc riêng sau giao. |
+| **Purpose** | Which specific feature or obligation needs the data? | Estimate shipping fee by zone. |
+| **Necessity** | Without this field, which step cannot execute? | Zone code is needed, not the recipient's street number yet. |
+| **Granularity** | Can a derived value, bucket, flag, or aggregate be used? | Use `shipping_zone` instead of exact GPS coordinates. |
+| **Processing scope** | Which components, internal users, and third parties truly must receive it? | Quoting service receives zone and parcel info; carrier receives address at delivery. |
+| **Lifecycle** | When should use stop, or data be deleted, reduced, or kept for valid obligations? | Temporary quote expires; order data has separate post-delivery rules. |
 
-Nếu không thể nêu mục đích hoặc bằng chứng cần thiết cho một trường, **không đưa trường đó vào hợp đồng thu thập mặc định**. Nhu cầu mới trong tương lai phải trải qua đánh giá mới; “để dành cho phân tích/AI” chưa phải mục đích đủ cụ thể.
+If a clear purpose or necessity evidence cannot be stated for a field, **do not include that field in the default collection contract**. Future needs must go through a fresh evaluation; "save for analytics/AI" is not a concrete enough purpose.
 
-### Tối giản là thuộc tính của cả luồng xử lý
+### Minimization Is a Property of the Entire Flow
 
-Một dữ liệu có thể cần ở thời điểm này nhưng không cần ở thời điểm khác. Ví dụ:
+A piece of data may be needed at one point yet unnecessary at another. For example:
 
-1. **Trước khi đặt hàng:** ước tính phí giao hàng có thể chỉ cần vùng nhận và thông tin gói hàng.
-2. **Khi xác nhận đơn:** việc giao hàng có thể cần địa chỉ đủ chi tiết và thông tin người nhận phù hợp với phương thức giao.
-3. **Khi theo dõi đơn:** giao diện có thể chỉ cần trạng thái và mã đơn.
-4. **Khi thống kê:** báo cáo số lượng giao theo khu vực có thể dùng tổng hợp theo ngày, không cần tên hoặc số điện thoại.
-5. **Khi hết mục đích:** trường không còn cần thiết phải đi vào quy trình xóa/rút gọn theo chính sách.
+1. **Before ordering:** estimating shipping fees may only need destination zone and parcel details.
+2. **At order confirmation:** delivery may need a detailed address and recipient details suited to the shipping method.
+3. **During tracking:** the UI may only need order status and order ID.
+4. **In analytics:** regional delivery count reports can use daily aggregates without names or phone numbers.
+5. **When purpose ends:** fields no longer needed must enter policy-driven deletion or reduction workflows.
 
-Như vậy, “cần dữ liệu” luôn phải gắn với **một bước xử lý và một thời điểm**; không suy ra mọi thành phần được lưu hoặc xem dữ liệu đó.
+Thus, "needing data" must always be tied to **a processing step and a point in time**; never infer that every component may store or view that data.
 
-## 3. Quy trình thiết kế theo từng bước
+## 3. Step-by-Step Design Process
 
-### Bước 1 — Chốt mục đích và kết quả nghiệp vụ
+### Step 1 — Lock Purpose and Business Outcomes
 
-Chuyển yêu cầu chung chung thành mục tiêu có thể kiểm chứng.
+Convert vague requirements into verifiable goals.
 
-| Yêu cầu mơ hồ | Mục đích đủ cụ thể để đánh giá |
+| Vague Requirement | Purpose Specific Enough to Assess |
 | --- | --- |
-| “Cải thiện trải nghiệm mua hàng” | “Hiển thị phí giao hàng dự kiến trước khi người mua xác nhận đơn.” |
-| “Thu thập sự kiện để phân tích” | “Đếm số lần người dùng xem báo giá theo ngày và khu vực.” |
-| “Lưu thông tin phòng khi hỗ trợ cần” | “Tra cứu trạng thái vận đơn khi khách cung cấp mã đơn trong thời hạn hỗ trợ.” |
-| “Giữ log để bảo mật” | “Phát hiện số lần gọi API báo giá bất thường trong cửa sổ giám sát đã xác định.” |
+| "Improve shopping experience" | "Display estimated shipping fee before the buyer confirms the order." |
+| "Collect events for analytics" | "Count daily quote views by day and region." |
+| "Store info in case support needs it" | "Look up shipment status when a customer provides an order ID within the support window." |
+| "Keep logs for security" | "Detect abnormal quote API call bursts within a defined monitoring window." |
 
-Mỗi mục đích cần có **chủ sở hữu nghiệp vụ**, **đầu ra**, **điều kiện chấp nhận** và **giới hạn sử dụng**. Nếu có mục đích vận hành, chống gian lận hoặc nghĩa vụ lưu trữ riêng, hãy ghi thành mục đích riêng để đánh giá đúng dữ liệu và thời hạn của nó.
+Each purpose needs a **business owner**, **outputs**, **acceptance criteria**, and **usage limits**. If operational, anti-fraud, or separate retention obligations exist, document them as distinct purposes to evaluate their data and lifespans accurately.
 
-### Bước 2 — Liệt kê dữ liệu ứng viên, rồi chất vấn từng trường
+### Step 2 — List Candidate Data, Then Challenge Every Field
 
-Nhóm sản phẩm thường liệt kê toàn bộ dữ liệu có thể hữu ích. Nhóm thiết kế cần đặt câu hỏi ngược lại: *Nếu loại trường này, việc nào thực sự hỏng?* Phân biệt **dữ liệu bắt buộc**, **dữ liệu tùy chọn do người dùng chủ động cung cấp** và **dữ liệu chưa có căn cứ thu thập**.
+Product teams often list every potentially useful field. Design teams must ask the inverse question: *If we drop this field, what actually breaks?* Distinguish between **mandatory data**, **optional data voluntarily supplied by users**, and **data lacking collection justification**.
 
-Mẫu ma trận dùng trong review thiết kế:
+Matrix template for design reviews:
 
-| Trường dự kiến | Nguồn | Mục đích và nơi dùng | Quyết định | Lý do |
+| Proposed Field | Source | Purpose and Consumer | Decision | Rationale |
 | --- | --- | --- | --- | --- |
-| `shipping_zone` | Người mua chọn | Dịch vụ báo giá | Giữ | Mức khu vực đủ để tính báo giá dự kiến theo chính sách giá. |
-| `package_weight_band` | Giỏ hàng/hệ thống | Dịch vụ báo giá | Giữ nếu cần | Chỉ dùng nhóm khối lượng nếu bảng giá dựa trên nhóm. |
-| `full_address` | Người mua | Dịch vụ báo giá | Loại khỏi bước này | Địa chỉ cụ thể chưa cần cho báo giá theo vùng; hỏi ở bước giao hàng. |
-| `customer_phone` | Người mua | Dịch vụ báo giá | Loại | Không tham gia thuật toán báo giá. |
-| `gps_latitude/longitude` | Thiết bị | Dịch vụ báo giá | Tránh thu thập | Không cần vị trí chính xác nếu vùng nhận đã đủ. |
-| `session_id` | Ứng dụng | Theo dõi trải nghiệm | Xem xét riêng | Chỉ thêm nếu có mục đích đã phê duyệt; ưu tiên thống kê không định danh khi đáp ứng yêu cầu. |
+| `shipping_zone` | Buyer selection | Quoting service | Keep | Zone level suffices to calculate estimated rate per pricing table. |
+| `package_weight_band` | Cart/system | Quoting service | Keep if needed | Use weight band only if rate card is tiered by bands. |
+| `full_address` | Buyer | Quoting service | Exclude from this step | Exact street address unneeded for zone quotes; ask at shipping step. |
+| `customer_phone` | Buyer | Quoting service | Exclude | Not part of quoting algorithm. |
+| `gps_latitude/longitude` | Device | Quoting service | Avoid collecting | Precise location unneeded when zone suffices. |
+| `session_id` | Application | Experience tracking | Review separately | Add only with approved purpose; prefer non-identifying stats where requirements allow. |
 
-Ma trận phải được cập nhật khi quy tắc báo giá thay đổi. Ví dụ, nếu báo giá chính xác cần vị trí theo tuyến đường, có thể phải xử lý địa chỉ hoặc tọa độ ở bước thích hợp; lúc đó phải giới hạn độ chính xác, nơi truy cập và thời hạn thay vì mặc nhiên giữ mọi dữ liệu gốc.
+The matrix must be updated when pricing rules change. For example, if exact quoting requires route-based location, addresses or coordinates may need processing at the appropriate step; at that point, restrict precision, access locations, and retention rather than keeping raw data by default.
 
-### Bước 3 — So sánh các phương án thiết kế ít dữ liệu hơn
+### Step 3 — Compare Lower-Data Design Alternatives
 
-Hãy xét ít nhất một phương án thay thế trước khi quyết định lưu dữ liệu chi tiết:
+Consider at least one alternative before deciding to store detailed data:
 
-| Mẫu thiết kế | Khi phù hợp | Lưu ý |
+| Design Pattern | When Appropriate | Caveats |
 | --- | --- | --- |
-| **Chỉ lưu kết quả suy ra** | Chỉ cần biết “đủ điều kiện” hoặc “không đủ điều kiện”. | Phải xác định cách chứng minh kết quả và độ tin cậy cần thiết. |
-| **Làm tròn/nhóm giá trị** | Báo cáo theo ngày, vùng, nhóm tuổi, nhóm trọng lượng. | Nhóm quá nhỏ vẫn có thể bộc lộ thông tin cá nhân. |
-| **Tổng hợp trước khi lưu** | Chỉ cần số lượng, tỷ lệ hoặc xu hướng. | Kiểm soát khả năng tái nhận diện qua nhiều nhóm/thời điểm. |
-| **Xử lý cục bộ hoặc tạm thời** | Không cần gửi hay lưu dữ liệu gốc trên máy chủ. | Cần bảo vệ thiết bị, bộ nhớ tạm và thông tin lỗi. |
-| **Token/mã tham chiếu** | Bên nhận chỉ cần định danh giao dịch để tra cứu qua dịch vụ có kiểm soát. | Token vẫn có thể liên kết với cá nhân; cần quản lý quyền và vòng đời. |
-| **Yêu cầu khi phát sinh nhu cầu** | Chỉ cần địa chỉ chi tiết ở bước thanh toán hoặc thông tin bổ sung khi tạo yêu cầu hỗ trợ. | Tránh hỏi sớm để tăng tỷ lệ “đã có sẵn”. |
-| **Dữ liệu giả/tổng hợp** | Phát triển, demo, kiểm thử chức năng. | Dữ liệu thật đã mask một phần vẫn có thể tái nhận diện. |
+| **Store derived outcome only** | Only need to know "eligible" or "ineligible." | Must define how outcomes are evidenced and required assurance level. |
+| **Rounding/bucketing values** | Reporting by day, region, age bracket, weight band. | Overly small buckets can still reveal personal details. |
+| **Aggregate before storing** | Only counts, rates, or trends are needed. | Control re-identification across multiple buckets/timeframes. |
+| **Local or transient processing** | No need to send or store raw data on servers. | Must protect device, temporary memory, and error payloads. |
+| **Tokens/reference codes** | Recipient only needs a transaction ID to look up via a controlled service. | Tokens can still link to individuals; govern permissions and lifecycle. |
+| **Just-in-time prompting** | Detailed address needed only at checkout, or extra details when filing a support ticket. | Avoid asking early just to boost "already available" coverage. |
+| **Dummy/synthetic data** | Development, demos, functional testing. | Partially masked real data can still be re-identified. |
 
-Không nhất thiết chọn kỹ thuật “cao cấp” nhất. Nếu bỏ hẳn trường dữ liệu mà chức năng vẫn đúng, đó thường là cách tối giản mạnh nhất.
+Choosing the most "advanced" technique is not required. If removing a field keeps functionality accurate, that is usually the strongest minimization.
 
-### Bước 4 — Vẽ đường đi của dữ liệu trước khi tạo tích hợp
+### Step 4 — Map the Data Path Before Building Integrations
 
-Bản thiết kế phải chỉ ra mọi **điểm nhận**, **biến đổi**, **lưu**, **xuất** và **xóa**, kể cả các nhánh thường bị bỏ quên: log, trace, hàng đợi lỗi, cache, tìm kiếm, báo cáo, backup, bản sao ở đối tác và môi trường kiểm thử.
+Design docs must pinpoint all **ingestion**, **transformation**, **storage**, **export**, and **deletion** points, including commonly forgotten branches: logs, traces, dead-letter queues, caches, search indexes, reports, backups, partner copies, and test environments.
 
 ```mermaid
 flowchart LR
-    U["Người mua"] --> A["API ước tính phí: vùng + thông tin kiện"]
-    A --> C["Dịch vụ báo giá"]
-    C --> R["Phí dự kiến"]
+    U["Buyer"] --> A["Fee estimate API: zone + parcel info"]
+    A --> C["Quoting service"]
+    C --> R["Estimated fee"]
     R --> U
-    A --> L["Log tối thiểu: mã yêu cầu, kết quả, độ trễ"]
-    U --> P["Xác nhận đơn: địa chỉ khi thực sự cần"]
-    P --> O["Dịch vụ đơn hàng"]
-    O --> S["Đối tác vận chuyển: trường cần cho giao"]
-    O --> D["Kho đơn có retention"]
-    O --> E["Sự kiện trạng thái theo mã đơn"]
-    E --> G["Báo cáo tổng hợp"]
+    A --> L["Minimal log: request ID, outcome, latency"]
+    U --> P["Order confirmation: address when genuinely needed"]
+    P --> O["Order service"]
+    O --> S["Shipping partner: fields needed for delivery"]
+    O --> D["Order store with retention"]
+    O --> E["Status event by order ID"]
+    E --> G["Aggregated reports"]
 ```
 
-Với mỗi mũi tên, hãy hỏi: “Bên nhận cần *toàn bộ bản ghi* hay chỉ vài thuộc tính?”. Nếu chỉ cần mã đơn và trạng thái, sự kiện không nên chứa cả địa chỉ và số điện thoại. Nếu cần điều tra lỗi, log không nên chép nguyên request body để thuận tiện.
+For each arrow, ask: "Does the recipient need *the whole record* or only a few attributes?" If only order ID and status are needed, events should not carry addresses and phone numbers. If troubleshooting is needed, logs should not copy entire request bodies for convenience.
 
-### Bước 5 — Đóng quyết định thành hợp đồng kỹ thuật
+### Step 5 — Lock Decisions into Technical Contracts
 
-Thiết kế tối giản chỉ có hiệu lực khi hợp đồng dữ liệu và triển khai phản ánh nó. Áp dụng những nguyên tắc sau:
+A minimal design only works when data contracts and implementations reflect it. Apply these principles:
 
-- **API request:** khai báo rõ thuộc tính được phép; không “nhận hết” những trường mà client gửi. Server kiểm tra và có chiến lược xử lý từ chối trường không thuộc hợp đồng.
-- **API response:** chỉ trả dữ liệu cần cho màn hình/tác vụ; không trả nguyên bản ghi rồi trông cậy vào frontend ẩn trường.
-- **Event/queue:** tạo payload riêng theo mục đích của từng người nhận, tránh phát nguyên entity nội bộ cho mọi subscriber.
-- **Database:** chỉ thêm cột khi có căn cứ và chủ sở hữu; tránh bảng chung chứa mọi thuộc tính “dự phòng”.
-- **Analytics/AI:** thiết kế feature/metric cụ thể; ưu tiên biểu diễn tổng hợp hoặc rút gọn, đánh giá riêng trước khi đưa PII vào prompt, dữ liệu huấn luyện hoặc vector store.
-- **Telemetry:** mặc định không ghi thông tin xác thực, request body hoặc dữ liệu nhạy cảm; dùng mã lỗi, mã yêu cầu và số đo phù hợp.
+- **API requests:** explicitly declare allowed properties; do not "accept everything" clients send. Servers validate and enforce strategies rejecting out-of-contract fields.
+- **API responses:** return only data needed for the screen/task; do not return whole records and rely on the frontend to hide fields.
+- **Events/queues:** create per-recipient, purpose-tailored payloads; avoid broadcasting raw internal entities to all subscribers.
+- **Databases:** add columns only with rationale and an owner; avoid catch-all tables storing "spare" attributes.
+- **Analytics/AI:** design specific features/metrics; prefer aggregated or reduced representations, and perform separate assessments before feeding PII into prompts, training data, or vector stores.
+- **Telemetry:** never log credentials, request bodies, or sensitive data by default; use error codes, request IDs, and suitable metrics.
 
-Về mặt kiểm soát, có thể kết hợp validation schema, giới hạn quyền truy cập, kiểm tra payload và công cụ phát hiện dữ liệu nhạy cảm trong log. Tuy nhiên, **masking, mã hóa hoặc phân quyền không thay thế lý do cần thu thập dữ liệu**.
+For controls, combine schema validation, access restrictions, payload checks, and sensitive-data log scanners. However, **masking, encryption, or authorization does not substitute for a valid collection rationale**.
 
-### Bước 6 — Thiết kế vòng đời trước khi dữ liệu được tạo
+### Step 6 — Design Lifecycle Rules Before Data Is Created
 
-Mỗi loại dữ liệu cần một quy tắc về:
+Every data category needs rules for:
 
-1. **Sự kiện bắt đầu:** dữ liệu xuất hiện khi nào?
-2. **Mục đích và thời hạn:** kết thúc khi nào, ai phê duyệt và căn cứ vào đâu?
-3. **Hành động hết hạn:** xóa, rút gọn, tổng hợp, hoặc giữ phần tối thiểu vì nghĩa vụ/ngoại lệ đã xác định?
-4. **Phạm vi xóa:** bảng chính, cache, index, bản sao ở công cụ phân tích, đối tác, export, log và backup được xử lý thế nào?
-5. **Khả năng kiểm chứng:** dấu vết thực thi, cảnh báo thất bại và quy trình xử lý sau khi phục hồi backup.
+1. **Start event:** when does the data first appear?
+2. **Purpose and duration:** when does it end, who approves it, and on what basis?
+3. **Expiration action:** delete, reduce, aggregate, or keep a minimal subset due to defined obligations/exceptions?
+4. **Deletion scope:** how are primary tables, caches, indexes, analytics copies, partners, exports, logs, and backups handled?
+5. **Verifiability:** execution trails, failure alerts, and post-backup-restore procedures.
 
-Thời hạn cụ thể cần dựa trên nghiệp vụ, yêu cầu vận hành, nghĩa vụ pháp lý và chính sách đã được phê duyệt. Không áp đặt một TTL chung cho mọi dữ liệu.
+Specific timeframes must reflect business processes, operational needs, legal obligations, and approved policies. Never impose a single TTL across all data.
 
-### Bước 7 — Biến thiết kế thành điều kiện nghiệm thu
+### Step 7 — Turn Design into Acceptance Criteria
 
-Các tiêu chí cần kiểm tra trong review tính năng và pull request: form chỉ hỏi trường cần thiết; API từ chối trường ngoài hợp đồng khi đó là chính sách đã chọn; event và response không chứa dữ liệu thừa; log không lộ PII/secret; job xóa được thiết kế và có người sở hữu; dữ liệu kiểm thử không phụ thuộc bản sao production đầy đủ.
+Criteria to check in feature reviews and pull requests: forms ask only for needed fields; APIs reject out-of-contract fields where chosen by policy; events and responses carry no excess data; logs leak no PII/secrets; deletion jobs are designed with assigned owners; test data does not depend on full production clones.
 
-## 4. Ví dụ triển khai: báo phí giao hàng trước thanh toán
+## 4. Implementation Example: Pre-Checkout Shipping Fee Quote
 
-### 4.1. Nêu rõ giả định
+### 4.1. State Assumptions Clearly
 
-Giả định hệ thống chỉ tính **phí ước lượng theo vùng** và **nhóm trọng lượng**. Mục đích này không đòi hỏi biết số nhà hoặc GPS. Phí chính xác và điều kiện vận chuyển có thể được tính lại ở bước xác nhận đơn nếu yêu cầu nghiệp vụ khác.
+Assume the system only calculates **estimated fees by zone** and **weight band**. This purpose does not require street numbers or GPS. Exact fees and shipping conditions can be recalculated at order confirmation if business rules differ.
 
-**Thiết kế dễ gây dư thừa:**
+**Design prone to excess data:**
 
 ```json
 {
@@ -164,9 +164,9 @@ Giả định hệ thống chỉ tính **phí ước lượng theo vùng** và *
 }
 ```
 
-Dịch vụ báo giá này chỉ dùng khu vực và khối lượng, nhưng request đã chứa thông tin cá nhân ở độ chi tiết không cần thiết. Ngoài server, payload có thể xuất hiện trong trace, debug log hoặc lịch sử lỗi.
+This quoting service only uses zone and weight, yet the request already carries personal details at unnecessary granularity. Beyond the server, this payload can surface in traces, debug logs, or error histories.
 
-**Thiết kế đáp ứng mục đích đã nêu:**
+**Design matching the stated purpose:**
 
 ```http
 POST /shipping/estimates
@@ -186,11 +186,11 @@ Content-Type: application/json
 }
 ```
 
-Ví dụ trên chỉ minh họa cấu trúc; vùng và nhóm khối lượng phải phản ánh cách tính giá thực tế. Báo giá tạm thời không cần lưu định danh khách hàng nếu nghiệp vụ không yêu cầu gắn với tài khoản.
+The example above illustrates structure only; zones and weight bands must reflect actual pricing logic. Temporary quotes do not need to store customer IDs if the business flow does not require linking them to accounts.
 
-### 4.2. Khóa schema để dữ liệu thừa không vô tình đi qua
+### 4.2. Lock the Schema Against Accidental Excess Data
 
-Ví dụ JSON Schema cho request báo giá:
+JSON Schema example for the quote request:
 
 ```json
 {
@@ -211,15 +211,15 @@ Ví dụ JSON Schema cho request báo giá:
 }
 ```
 
-Khi máy chủ thực sự thực thi schema với `additionalProperties: false`, yêu cầu chứa `phone_number`, `full_address` hoặc trường khác ngoài hợp đồng sẽ bị từ chối. Chỉ viết schema trong tài liệu mà không áp dụng validation ở runtime thì chưa đủ. Ví dụ mang tính minh họa; điều kiện `pattern`, `enum` phải phù hợp mô hình giá được phê duyệt.
+When the server enforces the schema with `additionalProperties: false`, requests containing `phone_number`, `full_address`, or other out-of-contract fields are rejected. Writing schemas in documentation without runtime validation is insufficient. The example is illustrative; `pattern` and `enum` constraints must match the approved pricing model.
 
-Trường hợp API cần chống lạm dụng, có thể áp dụng rate limit theo token hoặc dấu hiệu kỹ thuật cần thiết. Hãy tách mục đích bảo vệ khỏi mục đích báo giá, giới hạn nơi lưu và thời hạn của tín hiệu này; không tự động đưa danh tính hoặc IP của mọi yêu cầu vào kho báo giá vĩnh viễn.
+Where the API requires abuse protection, apply rate limiting using tokens or necessary technical signals. Separate the protection purpose from the quoting purpose, bound storage locations and lifespans of these signals, and never feed identities or IPs of every request into the permanent quote store.
 
-### 4.3. Đưa dữ liệu chi tiết vào đúng bước
+### 4.3. Introduce Detailed Data at the Right Step
 
-Địa chỉ và thông tin liên hệ có thể cần khi người mua chọn giao hàng tận nơi. Ở bước **tạo đơn**, yêu cầu từng trường theo phương thức giao và yêu cầu thực tế của đối tác vận chuyển; ví dụ, điểm nhận hàng có thể cần dữ liệu khác giao tận nhà.
+Address and contact info may be needed when the buyer chooses home delivery. At **order creation**, request individual fields according to the delivery method and carrier requirements; for instance, pickup lockers may require different data than home delivery.
 
-Thay vì chia sẻ nguyên entity người mua:
+Instead of sharing the whole buyer entity:
 
 ```json
 {
@@ -229,11 +229,11 @@ Thay vì chia sẻ nguyên entity người mua:
 }
 ```
 
-Đây là **payload minh họa**, không phải bộ trường bắt buộc cho mọi hãng vận chuyển. Nếu cần số điện thoại để giao thành công, thêm vì mục đích đó và đánh giá phạm vi chia sẻ. Nếu đối tác chỉ cần mã điểm nhận và mã vận đơn, có thể giảm dữ liệu hơn nữa. Trước khi gửi, cần chính sách truy cập, bảo vệ đường truyền và thỏa thuận xử lý dữ liệu phù hợp.
+This is an **illustrative payload**, not a universal field set for all carriers. If a phone number is needed for successful delivery, add it for that purpose and evaluate sharing scope. If the partner only needs a pickup-point code and tracking ID, data can be reduced further. Before sending, ensure access policies, transport security, and appropriate data processing agreements are in place.
 
-### 4.4. Thiết kế sự kiện và log theo nhu cầu của người nhận
+### 4.4. Design Events and Logs for Recipient Needs
 
-Tác vụ thống kê số lượt báo giá cần đếm theo ngày và vùng. Nếu không cần phân tích từng cá nhân, sự kiện có thể chỉ gồm thuộc tính phục vụ phép đếm:
+Quote-volume statistics need daily counts by zone. If per-individual analysis is unnecessary, events need only counting attributes:
 
 ```json
 {
@@ -244,138 +244,137 @@ Tác vụ thống kê số lượt báo giá cần đếm theo ngày và vùng. 
 }
 ```
 
-Hệ thống analytics có thể tổng hợp rồi loại bỏ sự kiện chi tiết theo chính sách. Nếu nhóm khu vực có ít người hoặc có khả năng kết hợp với dữ liệu khác để nhận diện, cần đánh giá thêm trước khi công bố báo cáo. Log vận hành của API có thể ghi `request_id`, `status_code`, `latency_ms` và mã lỗi; không cần chụp lại toàn bộ request.
+Analytics can aggregate and discard detailed events per policy. If a regional bucket has few users or can be combined with other data to identify individuals, perform further assessment before publishing reports. Operational API logs can record `request_id`, `status_code`, `latency_ms`, and error codes without capturing full requests.
 
-### 4.5. Bản thiết kế retention tối thiểu
+### 4.5. Minimal Retention Design Table
 
-| Loại dữ liệu | Chỉ dùng cho mục đích | Hướng xử lý khi hết nhu cầu |
+| Data Type | Purpose Only | Handling When Need Ends |
 | --- | --- | --- |
-| Yêu cầu báo giá | Tính phí tức thời | Không lưu payload gốc nếu không cần; kết quả tạm tự hết hiệu lực. |
-| Tín hiệu giới hạn tần suất | Bảo vệ API khỏi lạm dụng | Chỉ giữ trong cửa sổ giám sát cần thiết, có TTL và kiểm soát truy cập. |
-| Log kỹ thuật | Chẩn đoán lỗi/giám sát | Không ghi giá trị nhạy cảm; retention theo chính sách vận hành. |
-| Địa chỉ tạo đơn | Giao hàng và nhiệm vụ liên quan | Rà soát lại sau khi hoàn tất nghĩa vụ, xóa/rút gọn theo chính sách. |
-| Sự kiện thống kê | Đếm lượt theo ngày/vùng | Tổng hợp rồi xử lý bản ghi chi tiết theo thời hạn đã xác định. |
-| Backup | Phục hồi hệ thống | Chu kỳ luân chuyển, quyền truy cập và quy trình xử lý dữ liệu đã xóa sau restore. |
+| Quote request | Instant fee calculation | Do not persist raw payload if unneeded; temporary result auto-expires. |
+| Rate-limiting signals | Protect API from abuse | Keep only within needed monitoring window, with TTL and access control. |
+| Technical logs | Error diagnostics / monitoring | Do not record sensitive values; retain per operational policy. |
+| Order creation address | Delivery and related tasks | Re-evaluate after obligations complete; delete/reduce per policy. |
+| Statistical events | Daily/regional counts | Aggregate then process detailed records per defined timeline. |
+| Backups | System recovery | Rotation cycles, access permissions, and post-restore deleted-data handling. |
 
-Không thể lấy một khoảng thời gian lưu cụ thể từ ví dụ này vì còn phụ thuộc nghĩa vụ áp dụng, chính sách và cách vận hành hệ thống. Điều bắt buộc ở bước thiết kế là **quy định rõ ai quyết định mốc và cơ chế thực thi**, không để trống cho tới khi lên production.
+Specific retention durations cannot be taken from this example, as they depend on applicable obligations, policies, and system operations. What is mandatory at design time is **explicitly defining who decides the milestones and enforcement mechanisms**, rather than leaving them blank until production.
 
-## 5. Những quyết định kiến trúc thường tạo dữ liệu thừa
+## 5. Architectural Choices That Commonly Create Excess Data
 
-| Lựa chọn dễ thực hiện | Nguy cơ | Phương án thiết kế tối giản |
+| Easy-to-Implement Choice | Risk | Minimal Design Alternative |
 | --- | --- | --- |
-| Dùng chung DTO `User` cho mọi API/event. | Lộ những trường bên nhận không sử dụng. | DTO riêng theo use case, response projection và event schema tối thiểu. |
-| Ghi toàn bộ request/response khi debug. | Log giữ PII, token hoặc bí mật. | Log metadata cần thiết, mặc định redact; debug có kiểm soát khi được duyệt. |
-| Thu ngày sinh rồi mới tính tuổi. | Giữ ngày sinh dù chỉ cần điều kiện đủ tuổi. | Xác minh và dùng cờ kết quả khi đáp ứng mức bảo đảm cần thiết. |
-| Mọi báo cáo đều truy cập dữ liệu giao dịch gốc. | Bản sao rộng và quyền truy cập khó quản lý. | Tạo aggregate/metric phù hợp với câu hỏi báo cáo. |
-| Copy database production sang staging. | Mở rộng phạm vi dữ liệu nhạy cảm. | Dữ liệu giả, dữ liệu tổng hợp hoặc mẫu đã xử lý với kiểm soát riêng. |
-| Giữ mọi sự kiện để “có thể làm AI”. | Tích lũy dữ liệu không có mục đích rõ. | Xác định trước bài toán và bộ thuộc tính tối thiểu; đánh giá lại khi có mục đích mới. |
-| Chụp backup nhưng không định nghĩa vòng đời. | Dữ liệu còn lâu sau khi đã xóa tại hệ thống chính. | Xác định kỳ backup, giới hạn truy cập, xử lý dữ liệu đã xóa khi khôi phục. |
+| Sharing a single `User` DTO across all APIs/events. | Exposes fields unused by recipients. | Use-case-specific DTOs, response projections, and minimal event schemas. |
+| Logging full requests/responses during debugging. | Logs retain PII, tokens, or secrets. | Log needed metadata, redact by default; controlled debugging when approved. |
+| Collecting birth date then computing age later. | Retains birth date when only age threshold is needed. | Verify and use a boolean result flag when meeting required assurance. |
+| Every report reads raw transaction data. | Broad copies and hard-to-manage permissions. | Build aggregates/metrics tailored to reporting questions. |
+| Cloning production DB to staging. | Expands sensitive data exposure. | Dummy data, synthetic data, or processed samples with separate controls. |
+| Keeping every event "for possible AI." | Data accumulates without clear purpose. | Define problem and minimal feature set first; re-evaluate on new purposes. |
+| Taking backups without defining lifecycles. | Data persists long after primary deletion. | Define backup cycles, restrict access, handle deleted data on restore. |
 
-### Phân loại và gắn nhãn là đầu vào của thiết kế
+### Classification and Labeling as Design Inputs
 
-Nhãn như *công khai*, *nội bộ*, *bí mật*, *dữ liệu cá nhân nhạy cảm* tùy theo hệ thống phân loại được tổ chức ban hành giúp nhận biết tác động nếu dữ liệu bị lộ và mức kiểm soát cần thiết. Tuy nhiên:
+Labels such as *public*, *internal*, *confidential*, or *sensitive personal data*—depending on the organization's classification scheme—help identify exposure impact and needed controls. However:
 
-- Dữ liệu **ít nhạy cảm** vẫn có thể **thừa** so với mục đích.
-- Dữ liệu **rất nhạy cảm** vẫn có thể **cần thiết** cho một nghiệp vụ cụ thể nhưng phải bảo vệ và giới hạn chặt hơn.
-- Dữ liệu **đã che hoặc băm** không tự động thành dữ liệu ẩn danh; khả năng liên kết/tái nhận diện phải được xem xét theo bối cảnh.
+- **Low-sensitivity** data can still be **excessive** for a purpose.
+- **Highly sensitive** data may still be **necessary** for a specific business flow, requiring tighter protection and limits.
+- **Masked or hashed** data is not automatically anonymous; linkability/re-identification must be assessed in context.
 
-Bởi vậy, ma trận dữ liệu nên ghi **cả nhãn nhạy cảm lẫn lý do cần thu thập**, không dùng nhãn làm điều kiện duy nhất để chấp nhận một trường.
+Therefore, data matrices should record **both sensitivity labels and collection rationale**, never treating labels as the sole condition for accepting a field.
 
-## 6. Cách xử lý ngoại lệ ở thời điểm thiết kế
+## 6. Handling Exceptions at Design Time
 
-**Cần dữ liệu để phát hiện gian lận hoặc điều tra sự cố.** Xác định sự kiện bất thường, tín hiệu tối thiểu để phát hiện, nhóm được phép truy cập và thời gian cần giữ. Có thể dùng dữ liệu phát sinh tạm thời và chỉ lưu chi tiết hơn khi điều kiện điều tra đã xác định xảy ra. Việc giữ lại vì an toàn hoặc nghĩa vụ cần có căn cứ, kiểm soát và thời hạn riêng.
+**Need data for fraud detection or incident investigation.** Define anomalous events, minimal detection signals, authorized groups, and retention periods. Generate transient signals and store deeper details only when defined investigation conditions occur. Retaining data for security or obligations requires distinct justification, controls, and time limits.
 
-**Sản phẩm có kế hoạch thêm chức năng tương lai.** Không thu thập trước chỉ vì dự kiến sau này có thể dùng. Khi có yêu cầu cụ thể, cập nhật mục đích, giao diện thu thập, thông báo/cơ sở xử lý phù hợp và đánh giá dữ liệu mới.
+**Product plans future features.** Do not collect upfront just because it might be used later. When concrete requirements arrive, update purposes, collection UIs, notices/legal bases, and assess the new data.
 
-**Một trường phục vụ nhiều mục đích.** Lập ma trận từng mục đích, người nhận và retention. Khi một mục đích kết thúc, kiểm tra xem còn căn cứ hợp lệ cho mục đích khác không. Tránh dùng “đã có dữ liệu” làm lý do tự động mở rộng quyền sử dụng.
+**One field serves multiple purposes.** Map each purpose, recipient, and retention rule. When one purpose ends, check whether valid grounds remain for another. Avoid using "we already have the data" to automatically expand usage rights.
 
-**Phải lưu dữ liệu vì nghĩa vụ áp dụng.** Ghi rõ loại dữ liệu cần giữ, căn cứ, thời hạn và hạn chế sử dụng. Không suy rộng nghĩa vụ lưu một tài liệu thành nghĩa vụ lưu mọi bản sao hay mọi trường không liên quan.
+**Must retain data due to applicable obligations.** Specify exact data types required, basis, duration, and usage restrictions. Do not extrapolate an obligation to keep one record into keeping every copy or unrelated field.
 
-**Xóa một bản ghi có thể ảnh hưởng dữ liệu tổng hợp.** Cần thiết kế chiến lược cập nhật số liệu, định nghĩa ngưỡng ẩn danh/tổng hợp và quan hệ giữa dữ liệu nguồn với kết quả. Chỉ gọi dữ liệu là “ẩn danh” khi rủi ro tái nhận diện đã được xem xét phù hợp.
+**Deleting a record may affect aggregated data.** Design metric-update strategies, define anonymization/aggregation thresholds, and map relationships between source data and outputs. Only call data "anonymous" after re-identification risks have been properly reviewed.
 
-**Bản sao lưu không hỗ trợ xóa từng trường.** Đặt retention, kiểm soát truy cập và quy trình reapply thay đổi/xóa khi restore; không cho dữ liệu đã hết căn cứ quay lại các luồng xử lý bình thường sau phục hồi.
+**Backups do not support per-field deletion.** Set retention, access restrictions, and post-restore replay procedures for updates/deletions; never allow expired data to re-enter normal processing flows after a restore.
 
-## 7. Các tài liệu nên tạo ngay từ thiết kế
+## 7. Artifacts to Produce at Design Time
 
-Không cần tài liệu dài dòng cho mọi thay đổi nhỏ; nhưng quyết định phải truy vết được. Một bộ hồ sơ ngắn cho tính năng có dữ liệu cá nhân có thể gồm:
+Not every small change needs lengthy documents, yet decisions must be traceable. A concise package for a feature handling personal data can include:
 
-| Đầu ra thiết kế | Nội dung tối thiểu | Ai dùng |
+| Design Output | Minimum Content | Audience |
 | --- | --- | --- |
-| **Bảng mục đích** | Mục tiêu, đầu ra, chủ sở hữu, điều kiện hoàn thành. | Product, nghiệp vụ, bảo mật. |
-| **Data inventory / data dictionary** | Từng trường, nguồn, phân loại, mục đích, nơi dùng. | Backend, data, kiến trúc. |
-| **Ma trận cần thiết** | Giữ/bỏ/biến đổi/tùy chọn; giải thích phương án ít dữ liệu hơn. | Người review API/schema. |
-| **Sơ đồ luồng dữ liệu** | Nơi nhận, kho lưu, bên thứ ba, log, backup, môi trường test. | Security, privacy, vận hành. |
-| **Hợp đồng dữ liệu** | Request/response/event schema và validation. | Backend, frontend, đối tác. |
-| **Bảng vòng đời** | Điều kiện hết nhu cầu, retention, hành động xóa, owner, ngoại lệ. | Data owner, SRE, compliance. |
-| **Tiêu chí kiểm chứng** | Trường được phép, log redaction, thời hạn và đường xóa. | QA, người duyệt triển khai. |
+| **Purpose table** | Goal, outputs, owner, completion conditions. | Product, business, security. |
+| **Data inventory / data dictionary** | Each field, source, classification, purpose, consumers. | Backend, data, architecture. |
+| **Necessity matrix** | Keep/drop/transform/optional; rationale for lower-data alternatives. | API/schema reviewers. |
+| **Data flow diagram** | Recipients, stores, third parties, logs, backups, test environments. | Security, privacy, operations. |
+| **Data contracts** | Request/response/event schemas and validation. | Backend, frontend, partners. |
+| **Lifecycle table** | End-of-need triggers, retention, deletion actions, owner, exceptions. | Data owner, SRE, compliance. |
+| **Verification criteria** | Allowed fields, log redaction, deadlines, and deletion paths. | QA, release approvers. |
 
-Một bản ghi quyết định ngắn:
+A concise decision record:
 
 ```yaml
 feature: shipping-estimate
-purpose: "Hiển thị phí giao hàng dự kiến theo vùng và nhóm trọng lượng"
+purpose: "Display estimated shipping fee by zone and weight band"
 owner: "shipping-product-team"
 data:
   - field: shipping_zone
     classification: "internal"
-    necessity: "Để áp dụng bảng giá theo vùng"
+    necessity: "To apply zone-based pricing table"
     decision: "collect"
   - field: weight_band
     classification: "internal"
-    necessity: "Để áp dụng bậc trọng lượng"
+    necessity: "To apply weight tier"
     decision: "derive"
   - field: full_address
     classification: "personal"
-    necessity: "Không cần ở bước báo giá"
+    necessity: "Not needed at quoting step"
     decision: "exclude"
 runtime:
   log_request_body: false
   reject_unknown_fields: true
 retention:
   raw_estimate_request: "not_persisted"
-  operational_logs: "theo chính sách được phê duyệt"
-review_trigger: "Khi thay đổi cách tính phí hoặc thêm nơi nhận dữ liệu"
+  operational_logs: "per approved policy"
+review_trigger: "When pricing logic changes or new data recipients are added"
 ```
 
-Đây là ví dụ tài liệu thiết kế, không phải cấu hình chạy trực tiếp. Nhãn phân loại, chính sách và chủ sở hữu phải được thay bằng giá trị thực tế. Ma trận này nên được review cùng thay đổi schema để tránh tài liệu và triển khai lệch nhau.
+This is a design documentation example, not an executable config. Classification labels, policies, and owners must be replaced with real values. This matrix should be reviewed alongside schema changes so documentation and implementation do not drift.
 
-## 8. Kiểm tra thiết kế bằng tình huống phản ví dụ
+## 8. Stress-Testing Designs with Counterexamples
 
-Trước khi bắt đầu triển khai, đặt các câu hỏi kiểm tra có thể làm lộ dữ liệu thừa:
+Before starting implementation, ask probing questions that expose excess data:
 
-1. **Client gửi thêm số điện thoại vào API báo giá thì chuyện gì xảy ra?** Server phải xử lý theo hợp đồng; với ví dụ này là từ chối thuộc tính không được khai báo.
-2. **Bật chế độ debug khi lỗi 500 thì có xuất hiện địa chỉ/tokens trong log không?** Cấu hình quan sát phải giới hạn thông tin trước khi ghi.
-3. **Event đơn hàng được thêm trường mới thì mọi subscriber có tự nhận được không?** Event schema theo người nhận phải ngăn lan truyền không có chủ đích.
-4. **Nhân bản production sang test để tái hiện bug có được không?** Thiết kế test phải ưu tiên dữ liệu giả và quy trình được kiểm soát cho ngoại lệ thật sự cần.
-5. **Người dùng đã xóa địa chỉ nhưng backup cũ được phục hồi thì sao?** Quy trình phục hồi cần đưa trạng thái xóa trở lại đúng mức trước khi hệ thống cho phép sử dụng.
-6. **Nhóm phân tích muốn xem vị trí chính xác của từng khách khi chỉ báo cáo theo khu vực?** Kiểm tra liệu số liệu tổng hợp đã đáp ứng mục tiêu; truy cập dữ liệu gốc phải có lý do riêng.
+1. **What happens if a client sends a phone number to the quoting API?** The server must handle it per contract; in this example, rejecting undeclared attributes.
+2. **If debug mode is enabled on HTTP 500 errors, do addresses or tokens appear in logs?** Observability configs must restrict logged info beforehand.
+3. **If a new field is added to an order event, do all subscribers automatically receive it?** Per-recipient event schemas must prevent unintended sprawl.
+4. **Can production be cloned to test to reproduce a bug?** Test design must prefer dummy data and controlled procedures for genuinely needed exceptions.
+5. **What if a user deleted their address, then an old backup is restored?** Restore procedures must re-apply deletion states properly before letting the system serve traffic.
+6. **What if analytics wants exact customer locations when reporting only by region?** Verify whether aggregated numbers already meet the goal; raw data access requires separate justification.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Mục đích mỗi tập dữ liệu được mô tả cụ thể, có chủ sở hữu.
-- [ ] Từng trường đã được đánh giá **cần/không cần**, **độ chi tiết** và **thời điểm thu thập**.
-- [ ] Đã cân nhắc cờ kết quả, mã tham chiếu, nhóm, dữ liệu tổng hợp hoặc xử lý tạm thay thế bản gốc.
-- [ ] API/event/response chỉ chứa trường cần dùng, có cơ chế kiểm tra hợp đồng.
-- [ ] Luồng chia sẻ và các bản sao (log, trace, cache, queue, backup, export, test) đều được mô tả.
-- [ ] Nhãn phân loại và quyền truy cập phù hợp với nơi xử lý.
-- [ ] Quy tắc retention, xóa/rút gọn và ngoại lệ được xác định trước khi ghi dữ liệu.
-- [ ] Có tiêu chí kiểm chứng được khi review và triển khai, bao gồm thay đổi mục đích sau này.
+- [ ] Every dataset's purpose is concretely described with an assigned owner.
+- [ ] Every field is evaluated for **necessity**, **granularity**, and **collection timing**.
+- [ ] Outcome flags, reference IDs, buckets, aggregates, or transient processing have been considered as replacements for raw data.
+- [ ] APIs/events/responses carry only needed fields, with contract enforcement.
+- [ ] Sharing flows and copies (logs, traces, caches, queues, backups, exports, tests) are documented.
+- [ ] Classification labels and access rights match processing locations.
+- [ ] Retention, deletion/reduction rules, and exceptions are defined before writing data.
+- [ ] Criteria are verifiable at review and deployment, including future purpose changes.
 
-## 9. Bài tập thực hành thiết kế
+## 9. Practical Design Exercise
 
-**Bối cảnh:** Ứng dụng muốn hiển thị số lượt sử dụng chức năng “Theo dõi đơn hàng” theo ngày để biết tính năng có được dùng hay không. Nhóm đề xuất gửi sự kiện chứa `user_id`, `full_name`, `phone`, `order_id`, `timestamp_ms`, `device_id`, `current_location` lên kho analytics.
+**Context:** An app wants to display daily usage counts of the "Track Order" feature to see whether it is being adopted. The team proposes sending events containing `user_id`, `full_name`, `phone`, `order_id`, `timestamp_ms`, `device_id`, and `current_location` to the analytics warehouse.
 
-**Yêu cầu:** (a) Viết mục đích cụ thể; (b) nêu những trường có thể bỏ; (c) đề xuất payload tối giản; (d) chỉ ra các hệ thống có thể vô tình lưu dữ liệu thừa; (e) nêu quyết định retention cần đưa vào review.
+**Requirements:** (a) Write a concrete purpose; (b) identify fields that can be dropped; (c) propose a minimal payload; (d) pinpoint systems that might inadvertently store excess data; (e) specify retention decisions needed for review.
 
-**Lời giải tham khảo:**
+**Reference solution:**
 
-- Mục đích: “Đếm lượt truy cập tính năng theo ngày” nếu chỉ quan tâm số lượt, không cần xác định người sử dụng cụ thể.
-- Có thể bỏ `full_name`, `phone`, `user_id`, `order_id`, `device_id`, `current_location`. Không cần độ chính xác mili giây nếu chỉ thống kê theo ngày.
-- Payload sự kiện có thể là `{"event": "order_tracking_opened", "day": "2026-11-30", "count": 1}`, sau đó cộng dồn theo ngày. Nếu mục đích thật sự là số **người dùng duy nhất**, đây là bài toán khác và cần đánh giá dữ liệu nhận diện/tính duy nhất riêng.
-- Kiểm tra SDK analytics, queue, telemetry, log collector, cache, data warehouse, dashboard và file export.
-- Thiết kế thời hạn giữ sự kiện chi tiết, điều kiện tổng hợp, quy tắc xóa bản ghi gốc và thời hạn giữ kết quả tổng hợp theo nhu cầu phân tích được duyệt.
+- Purpose: "Count daily feature opens" if only visit counts matter, without needing to identify specific users.
+- `full_name`, `phone`, `user_id`, `order_id`, `device_id`, and `current_location` can be dropped. Millisecond precision is unnecessary if only aggregating by day.
+- The event payload could be `{"event": "order_tracking_opened", "day": "2026-11-30", "count": 1}`, summed by day. If the true goal is **unique users**, that is a different problem requiring separate evaluation of identifying/uniqueness data.
+- Audit analytics SDKs, queues, telemetry, log collectors, caches, data warehouses, dashboards, and CSV exports.
+- Design retention limits for detailed events, aggregation conditions, raw-record deletion rules, and retention periods for aggregated results per approved analytics needs.
 
-**Điểm cần tự kiểm tra:** Nếu hệ thống có ít người dùng, một mốc ngày đơn lẻ hoặc kết hợp với dữ liệu khác vẫn có khả năng tiết lộ hành vi của một cá nhân. Dùng “tổng hợp” chỉ làm giảm rủi ro khi có đánh giá về nhóm nhỏ và khả năng liên kết.
+**Self-check point:** If a system has few users, a single date or combination with other data can still reveal an individual's behavior. Using "aggregation" only lowers risk when small-group sizes and linkability are evaluated.
 
-Tối giản ở thời điểm thiết kế là một quyết định **có thể kiểm chứng qua sơ đồ luồng, schema, quy tắc retention và tiêu chí nghiệm thu**. Khi mỗi trường dữ liệu đều có lý do tồn tại, thời điểm xuất hiện và điểm kết thúc rõ ràng, ứng dụng dễ vận hành hơn và bảo vệ dữ liệu hiệu quả hơn ngay từ cấu trúc ban đầu.
-
+Design-time minimization is a decision **verifiable via flow diagrams, schemas, retention rules, and acceptance criteria**. When every field has a clear reason to exist, time of appearance, and endpoint, applications are easier to operate and protect data more effectively from the ground up.

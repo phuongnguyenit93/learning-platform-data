@@ -1,52 +1,52 @@
-# Contact detail privacy: bảo vệ thông tin liên hệ trong khôi phục tài khoản
+# Contact detail privacy: protecting contact information in account recovery
 
-## 1. Vì sao thông tin liên hệ cần một ranh giới riêng?
+## 1. Why does contact information need a separate boundary?
 
-Email và số điện thoại vừa giúp người dùng khôi phục tài khoản, vừa có thể trở thành dữ liệu để dò tìm, theo dõi hoặc giả mạo họ. Luồng khôi phục thường hoạt động trước khi người yêu cầu đăng nhập, nên không thể mặc định người nhập đúng tên tài khoản có quyền xem các kênh liên hệ đã đăng ký.
+Email addresses and phone numbers both help users recover accounts and can become data for looking up, tracking, or impersonating them. Recovery flows typically operate before the requester signs in, so it cannot be assumed that someone entering a valid account name has the right to view registered contact channels.
 
-**Contact detail privacy** là việc kiểm soát thông tin liên hệ nào được thu thập, sử dụng, hiển thị, truyền đi và lưu lại trong từng bước khôi phục. Mục tiêu là giúp người dùng hợp lệ tiếp tục quy trình mà không biến chức năng quên mật khẩu thành công cụ tra cứu dữ liệu cá nhân.
+**Contact detail privacy** is controlling which contact information is collected, used, displayed, transmitted, and stored at each recovery step. The goal is to help legitimate users continue the workflow without turning the forgot-password feature into a personal data lookup tool.
 
-Ví dụ, một người biết tên đăng nhập của Linh thử chức năng khôi phục. Nếu hệ thống trả về email công việc, đuôi số điện thoại và địa chỉ email dự phòng, họ có thể liên kết tài khoản với nơi làm việc và danh tính của Linh dù chưa chứng minh bất kỳ quyền truy cập nào.
+For example, someone who knows Linh's username tries the recovery feature. If the system returns a work email, phone number suffix, and backup email address, they can link the account to Linh's workplace and identity without having proven any access rights.
 
-Thông tin bị lộ không chỉ là địa chỉ đầy đủ. Một miền email hiếm, mã quốc gia, vài chữ số cuối, số lượng kênh khôi phục hoặc việc một tài khoản tồn tại đều có thể hữu ích khi kết hợp với dữ liệu bên ngoài.
+Leaked information is not limited to full addresses. A rare email domain, country code, last few digits, number of recovery channels, or the fact that an account exists can all be useful when combined with external data.
 
-## 2. Phân biệt bốn loại thông tin
+## 2. Distinguishing four types of information
 
-Một thiết kế rõ ràng cần tách dữ liệu dùng để nhận diện, dữ liệu dùng để chuyển phát, gợi ý hiển thị và bằng chứng xác minh.
+A clear design needs to separate data used for identification, data used for delivery, display hints, and verification evidence.
 
-| Loại | Ví dụ | Mục đích | Giới hạn |
+| Type | Example | Purpose | Limit |
 | --- | --- | --- | --- |
-| Định danh người dùng nhập | Tên đăng nhập hoặc email được khai báo | Tìm quy trình phù hợp | Chưa chứng minh người nhập là chủ tài khoản |
-| Địa chỉ chuyển phát | Email hoặc số điện thoại đầy đủ đã đăng ký | Gửi thông điệp tới kênh được phép | Không cần trả lại đầy đủ cho trình duyệt |
-| Gợi ý nhận biết | Một phần địa chỉ đã được che | Giúp chọn đúng kênh khi được phép | Vẫn có thể tiết lộ thông tin |
-| Bằng chứng kiểm soát | Kết quả xác minh một challenge hợp lệ | Hỗ trợ quyết định khôi phục | Chỉ có giá trị trong phạm vi chính sách và giao dịch |
+| User-entered identifier | Declared username or email | Find the appropriate workflow | Does not prove the requester is the account owner |
+| Delivery address | Full registered email or phone number | Send messages to an approved channel | Does not need to be returned in full to the browser |
+| Recognition hint | Partially masked address | Help choose the right channel when permitted | Can still disclose information |
+| Proof of control | Verification result of a valid challenge | Support the recovery decision | Only valid within policy and transaction scope |
 
-Một người đọc được gợi ý “số điện thoại kết thúc bằng 42” chưa chứng minh họ kiểm soát số đó. Việc đọc lại đúng địa chỉ mà hệ thống vừa tiết lộ cũng không tạo ra bằng chứng độc lập.
+Someone who reads the hint "phone number ending in 42" has not proven they control that number. Repeating back the exact address the system just disclosed does not create independent evidence either.
 
-Ngược lại, một kết quả xác minh hợp lệ không tự cấp quyền xem toàn bộ hồ sơ liên hệ. Người dùng có thể chỉ được phép hoàn tất một hành động đặt lại mật khẩu, chưa được phép xem hoặc thay mọi kênh khôi phục.
+Conversely, a valid verification result does not automatically grant permission to view the entire contact profile. The user may only be permitted to complete a password reset action, not yet permitted to view or change all recovery channels.
 
-## 3. Ai được xem gì ở từng giai đoạn?
+## 3. Who gets to see what at each stage?
 
-Có thể xây dựng chính sách tiết lộ theo trạng thái và mục đích của phiên. Bảng sau là một thiết kế minh họa, cần điều chỉnh theo mức bảo đảm và loại tài khoản.
+A disclosure policy can be built based on session state and purpose. The following table is an illustrative design that must be adjusted according to assurance level and account type.
 
-| Bối cảnh | Dữ liệu có thể cần trả về | Dữ liệu cần hạn chế |
+| Context | Data that may need to be returned | Data to restrict |
 | --- | --- | --- |
-| Chưa xác minh, mới nhập định danh | Thông báo tiếp nhận chung và hướng dẫn công khai | Danh sách kênh, địa chỉ đầy đủ, miền email riêng, số kênh thật |
-| Có quyền tiếp tục một giao dịch khôi phục | Những lựa chọn được chính sách cho phép trong giao dịch đó | Các kênh không liên quan hoặc dữ liệu hồ sơ khác |
-| Đang xác minh một kênh đã chọn | Loại phương thức, trạng thái challenge và gợi ý tối thiểu nếu được phép | Danh sách địa chỉ còn lại hoặc thông tin chủ kênh |
-| Đã xác thực để quản lý bảo mật | Thông tin cần thiết trong trang cài đặt của chính tài khoản | Dữ liệu vượt mục đích và quyền hiện tại |
-| Nhân viên hỗ trợ xử lý một hồ sơ | Thông tin tối thiểu theo vai trò và hồ sơ được giao | Tra cứu hàng loạt, xuất danh sách hoặc xem rõ không có lý do nghiệp vụ |
-| Dịch vụ chuyển phát | Địa chỉ đầy đủ của thông điệp được phép gửi | Toàn bộ danh bạ hoặc lịch sử không cần thiết |
+| Unverified, identifier only entered | Generic intake message and public instructions | Channel list, full addresses, private email domains, actual channel count |
+| Authorized to continue a recovery transaction | Options permitted by policy within that transaction | Unrelated channels or other profile data |
+| Verifying a selected channel | Method type, challenge status, and minimal hint if permitted | Remaining address list or channel owner details |
+| Authenticated for security management | Information needed in the account's own settings page | Data exceeding the current purpose and permission |
+| Support agent handling a case | Minimal information per role and assigned case | Bulk lookup, list export, or plaintext viewing without business justification |
+| Delivery service | Full address of the message authorized to be sent | Full contact directory or unnecessary history |
 
-“Đã qua một bước xác minh” không phải trạng thái cấp mọi quyền. Backend nên đánh giá quyền cụ thể như VIEW_RECOVERY_OPTIONS, SEND_RECOVERY_CHALLENGE hoặc CHANGE_RECOVERY_CONTACT.
+"Passed a verification step" is not a state that grants all permissions. The backend should evaluate specific permissions such as VIEW_RECOVERY_OPTIONS, SEND_RECOVERY_CHALLENGE, or CHANGE_RECOVERY_CONTACT.
 
-Nếu chính sách yêu cầu một bằng chứng độc lập trước khi hiển thị lựa chọn khôi phục, việc tạo một transactionId không thay thế bằng chứng đó. Một định danh giao dịch chỉ giúp tìm giao dịch; quyền truy cập còn phụ thuộc vào cơ chế bảo vệ và trạng thái của nó.
+If policy requires independent evidence before displaying recovery options, generating a transactionId does not substitute for that evidence. A transaction identifier only helps locate the transaction; access rights still depend on its protection mechanisms and state.
 
-## 4. Phản hồi công khai phải hạn chế dò tài khoản
+## 4. Public responses must limit account enumeration
 
-OWASP khuyến nghị thông điệp nhất quán cho tài khoản tồn tại và không tồn tại, xử lý thời gian phản hồi để hạn chế dò tìm và chống gửi yêu cầu tự động quá mức. Đây là nền tảng cho việc bảo vệ quan hệ giữa định danh và thông tin liên hệ. [OWASP, Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request)
+OWASP recommends consistent messages for existing and non-existing accounts, handling response timing to limit enumeration, and preventing excessive automated requests. This is the foundation for protecting the relationship between identifiers and contact information. [OWASP, Forgot Password Request](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request)
 
-Ví dụ phản hồi công khai:
+Example public response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -54,57 +54,57 @@ Content-Type: application/json
 Cache-Control: no-store
 
 {
-  "message": "Nếu thông tin phù hợp, hướng dẫn sẽ được gửi qua phương thức đã đăng ký."
+  "message": "If the information matches, instructions will be sent via a registered method."
 }
 ~~~
 
-Thông báo này mô tả việc tiếp nhận yêu cầu, không khẳng định thư đã gửi hoặc tài khoản có tồn tại. Backend không cần trả thêm accountExists, contactCount hoặc recoveryEmail để giao diện hiển thị thông báo chung.
+This message describes request intake; it does not assert that a message was sent or that the account exists. The backend does not need to return extra fields like accountExists, contactCount, or recoveryEmail for the UI to display a generic message.
 
-Cần xem cả hành vi của các endpoint liên quan. Nếu bước đầu trả thông báo chung nhưng endpoint kiểm tra trạng thái trả “email không tồn tại”, dữ liệu vẫn bị tiết lộ. Khác biệt ở mã lỗi, chuyển hướng, cấu trúc JSON hoặc trạng thái gửi lại cũng có thể làm lộ kết quả tra cứu.
+The behavior of related endpoints must also be examined. If the initial step returns a generic message but a status-check endpoint returns "email does not exist", data is still disclosed. Differences in error codes, redirects, JSON structure, or resend status can also leak lookup results.
 
-Sử dụng xử lý bất đồng bộ có thể giúp tách phản hồi công khai khỏi tác vụ tra cứu và chuyển phát. Tuy nhiên, thêm một khoảng chờ cố định không tự làm mọi đường xử lý có phân bố thời gian giống nhau. Cần thiết kế nhất quán cả nhánh lỗi và tác vụ phụ.
+Using asynchronous processing can help decouple the public response from lookup and delivery tasks. However, adding a fixed wait does not automatically give all processing paths the same timing distribution. Both error branches and background tasks need consistent design.
 
-Giới hạn tốc độ nên hỗ trợ chống dò tìm mà không biến chính phản hồi giới hạn theo tài khoản thành dấu hiệu xác nhận tài khoản tồn tại. Cũng cần tránh cho phép người ngoài làm nghẽn hộp thư hoặc chặn người dùng hợp lệ chỉ bằng cách gửi nhiều yêu cầu khôi phục.
+Rate limiting should help prevent enumeration without turning the per-account rate-limit response itself into a signal confirming account existence. It is also necessary to avoid allowing outsiders to flood an inbox or lock out legitimate users simply by sending many recovery requests.
 
-## 5. Che một phần địa chỉ chưa đủ để bảo vệ quyền riêng tư
+## 5. Partial address masking is not enough to protect privacy
 
-Giả sử địa chỉ minh họa là linh.nguyen@example.net. Gợi ý l***@example.net vẫn tiết lộ miền và ký tự đầu. Với email ở một tổ chức nhỏ, miền có thể là phần nhạy cảm nhất.
+Suppose the illustrative address is linh.nguyen@example.net. The hint l***@example.net still reveals the domain and the first character. For an email at a small organization, the domain can be the most sensitive part.
 
-Tương tự, bốn chữ số cuối của điện thoại có thể giúp người ngoài đối chiếu với danh sách bị lộ. Mã quốc gia còn có thể cho biết khu vực liên hệ. Rủi ro phụ thuộc dữ liệu bên ngoài mà người quan sát đã có.
+Similarly, the last four digits of a phone number can help an outsider cross-reference leaked lists. A country code can also indicate the contact region. The risk depends on external data the observer already possesses.
 
-Một số nguyên tắc thiết kế gợi ý:
+Some hint design principles:
 
-- Chỉ hiển thị gợi ý khi người yêu cầu đã đạt điều kiện xem lựa chọn.
-- Tiết lộ lượng thông tin tối thiểu giúp phân biệt các lựa chọn cần thiết.
-- Không mặc định email cần giữ nguyên miền hoặc điện thoại cần giữ nguyên mã quốc gia.
-- Với chuỗi ngắn hoặc dữ liệu không thể che an toàn, dùng nhãn chung như “Email khôi phục đã đăng ký”.
-- Không dùng số dấu sao để vô tình mô tả chính xác chiều dài địa chỉ gốc.
-- Áp dụng cùng chính sách trên web, ứng dụng di động và kênh hỗ trợ.
+- Only display hints when the requester has met the conditions to view options.
+- Disclose the minimum amount of information needed to distinguish necessary options.
+- Do not assume emails must keep the full domain or phones must keep the country code.
+- For short strings or data that cannot be safely masked, use a generic label such as "Registered recovery email".
+- Do not use the number of asterisks to inadvertently reveal the exact length of the original address.
+- Apply the same policy across web, mobile apps, and support channels.
 
-Nhãn chung vẫn có thể tiết lộ rằng tài khoản có email khôi phục. Vì vậy, quyết định được hiển thị lựa chọn nào phải đi trước việc áp dụng hàm che.
+Even a generic label can reveal that an account has a recovery email. Therefore, the decision of which options may be displayed must precede applying any masking function.
 
-Không có một số lượng ký tự cố định bảo đảm riêng tư cho mọi trường hợp. Thiết kế nên bắt đầu từ nhu cầu nhận biết của người dùng và rủi ro suy luận, thay vì chỉ chọn một mẫu che trông quen thuộc.
+There is no fixed number of characters that guarantees privacy in all cases. Design should start from the user's recognition needs and inference risks, rather than simply picking a familiar-looking masking pattern.
 
-## 6. Backend quyết định dữ liệu trả về
+## 6. The backend decides what data is returned
 
-Một lỗi phổ biến là API trả toàn bộ danh sách liên hệ rồi JavaScript mới che trước khi hiển thị. Người quan sát vẫn có thể đọc dữ liệu trong phản hồi mạng, trạng thái ứng dụng hoặc HTML ban đầu.
+A common mistake is for the API to return the full contact list and let JavaScript mask it before rendering. An observer can still read the data in the network response, application state, or initial HTML.
 
-Ranh giới riêng tư cần nằm ở phía máy chủ:
+The privacy boundary needs to live on the server side:
 
 ~~~mermaid
 flowchart LR
-    A["Trình duyệt với quyền giới hạn"] --> B["API khôi phục"]
-    B --> C["Kiểm tra quyền và mục đích"]
-    C --> D["Bản chiếu dữ liệu tối thiểu"]
+    A["Browser with limited permissions"] --> B["Recovery API"]
+    B --> C["Permission and purpose check"]
+    C --> D["Minimal data projection"]
     D --> A
-    C --> E["Kho thông tin liên hệ được bảo vệ"]
-    E --> F["Dịch vụ chuyển phát được phép"]
-    F --> G["Nhà cung cấp email hoặc SMS"]
+    C --> E["Protected contact store"]
+    E --> F["Authorized delivery service"]
+    F --> G["Email or SMS provider"]
 ~~~
 
-Bản chiếu dữ liệu là tập trường được chủ động cho phép trả ra. Không nên tuần tự hóa trực tiếp đối tượng hồ sơ tài khoản rồi cố loại vài trường nhạy cảm ở cuối.
+A data projection is an explicitly allowlisted set of fields returned. You should not serialize the account profile object directly and try to strip a few sensitive fields at the end.
 
-Ví dụ phản hồi sau khi đã đạt điều kiện xem lựa chọn:
+Example response after meeting the conditions to view options:
 
 ~~~json
 {
@@ -112,17 +112,17 @@ Ví dụ phản hồi sau khi đã đạt điều kiện xem lựa chọn:
     {
       "optionHandle": "opaque-handle-for-this-transaction",
       "type": "EMAIL",
-      "label": "Email khôi phục đã đăng ký"
+      "label": "Registered recovery email"
     }
   ]
 }
 ~~~
 
-optionHandle trong ví dụ là định danh khó đoán, chỉ dùng trong giao dịch hiện tại và có thời hạn. Nó không chứa email đã mã hóa bằng Base64 và không phải ID toàn cục có thể dùng để dò các tài khoản khác.
+In this example, optionHandle is an unpredictable identifier scoped only to the current transaction and time-limited. It does not contain a Base64-encoded email and is not a global ID that can be used to probe other accounts.
 
-Tên trường hoặc cấu trúc JSON không tự tạo ra bảo vệ. Backend vẫn phải kiểm tra quyền sở hữu giao dịch, phạm vi hành động, trạng thái xác minh, thời hạn và sự ràng buộc giữa lựa chọn với tài khoản.
+Field names or JSON structure do not create protection on their own. The backend must still verify transaction ownership, action scope, verification state, expiration, and the binding between the option and the account.
 
-Một cách mô tả việc tạo phản hồi bằng mã giả:
+One way to describe response construction in pseudocode:
 
 ~~~text
 getRecoveryOptions(recoveryContext):
@@ -146,13 +146,13 @@ getRecoveryOptions(recoveryContext):
     return options
 ~~~
 
-Đây là mã giả về quyền tiết lộ, chưa phải triển khai hoàn chỉnh. Chỉ gọi hàm buildPermittedLabel sau khi chính sách đã cho phép xem lựa chọn; một hàm che đúng không sửa được lỗi kiểm soát truy cập ở phía trước.
+This is pseudocode for disclosure permissions, not a complete implementation. Only call buildPermittedLabel after policy has permitted viewing the options; a proper masking function does not fix an access control flaw upstream.
 
-## 7. Chọn kênh gửi bằng ràng buộc máy chủ
+## 7. Selecting the delivery channel with server-side binding
 
-Ở bước gửi challenge, trình duyệt nên gửi lựa chọn được cấp cho giao dịch, thay vì tự cung cấp địa chỉ đích thay thế.
+At the challenge-sending step, the browser should send the option issued for the transaction, rather than supplying an alternative destination address itself.
 
-Ví dụ yêu cầu:
+Example request:
 
 ~~~json
 {
@@ -160,22 +160,22 @@ Ví dụ yêu cầu:
 }
 ~~~
 
-Máy chủ đối chiếu handle với giao dịch, tài khoản, contactId và phiên bản kênh. Dịch vụ chuyển phát chỉ nhận địa chỉ đầy đủ sau khi những kiểm tra đó thành công.
+The server validates the handle against the transaction, account, contactId, and channel version. The delivery service receives the full address only after those checks succeed.
 
-Nếu endpoint cho phép gửi tới một email bất kỳ do trình duyệt cung cấp, người yêu cầu có thể chuyển bí mật khôi phục sang địa chỉ của họ. Nếu endpoint chỉ kiểm tra contactId có tồn tại mà không kiểm tra nó thuộc đúng tài khoản và giao dịch, dữ liệu của người khác cũng có thể bị sử dụng sai phạm vi.
+If the endpoint allows sending to an arbitrary email supplied by the browser, the requester can redirect the recovery secret to their own address. If the endpoint only checks whether contactId exists without verifying it belongs to the right account and transaction, someone else's data can also be used out of scope.
 
-Nên phân biệt rõ:
+A clear distinction should be made:
 
-- **Xác minh một địa chỉ mới:** chứng minh bên yêu cầu nhận được thông điệp ở địa chỉ đó.
-- **Dùng kênh để khôi phục tài khoản cũ:** cần địa chỉ được ràng buộc hợp lệ với tài khoản theo chính sách.
+- **Verifying a new address:** proving the requester receives messages at that address.
+- **Using a channel to recover an existing account:** requires an address validly bound to the account per policy.
 
-Khả năng nhận email mới không tự chứng minh quyền thay email khôi phục của một tài khoản đã tồn tại.
+Being able to receive a new email does not automatically prove the right to change the recovery email of an existing account.
 
-Khi kênh thay đổi giữa lúc lựa chọn được hiển thị và lúc gửi, phiên bản ràng buộc giúp phát hiện quyết định đã cũ. Máy chủ có thể yêu cầu bắt đầu lại hoặc đánh giá lại theo chính sách; không âm thầm chuyển thông điệp sang một địa chỉ khác với lựa chọn đã được cho phép.
+When a channel changes between the time options are displayed and the time of sending, version binding helps detect stale decisions. The server can require starting over or re-evaluating per policy; do not silently redirect the message to an address different from the approved selection.
 
-## 8. Bảo vệ dữ liệu khi lưu trữ và chuyển phát
+## 8. Protecting data at rest and during delivery
 
-Có thể tách bản ghi liên hệ thành các trường phục vụ mục đích riêng:
+Contact records can be separated into fields serving distinct purposes:
 
 ~~~text
 RecoveryContact
@@ -189,23 +189,23 @@ RecoveryContact
   state
 ~~~
 
-encryptedDestination chứa địa chỉ cần khôi phục khi gửi. lookupReference là tham chiếu phục vụ tra cứu theo thiết kế đã chọn, không phải dữ liệu để trả về công khai. verifiedAt ghi nhận thời điểm xác minh trong quá khứ, không bảo đảm kênh hiện vẫn an toàn.
+encryptedDestination holds the address needed when sending recovery messages. lookupReference is a reference used for lookups per the chosen design, not data to be returned publicly. verifiedAt records a past verification timestamp and does not guarantee the channel is still secure now.
 
-Nếu dùng giá trị dẫn xuất để tra cứu email hoặc điện thoại, cần nhớ rằng không gian đầu vào có thể đoán được. Hash không khóa của số điện thoại có thể bị đối chiếu bằng danh sách ứng viên. Một phương án dùng HMAC với khóa riêng có thể giảm khả năng đối chiếu khi chỉ một bảng dữ liệu bị lộ, nhưng vẫn cần bảo vệ khóa và không biến dữ liệu thành vô danh.
+If a derived value is used to look up emails or phone numbers, keep in mind that the input space may be guessable. An unkeyed hash of a phone number can be matched against a candidate list. An approach using HMAC with a secret key can reduce matching ability when only a single data table is leaked, but the key still needs protection and it does not make the data anonymous.
 
-OWASP khuyến nghị bảo vệ thông tin riêng tư trong truyền tải và lưu trữ bằng cơ chế mật mã phù hợp cùng kiểm soát truy cập. Mã hóa cần đi cùng phân quyền: một dịch vụ có quyền giải mã toàn bộ dữ liệu vẫn có thể làm lộ dữ liệu nếu endpoint của nó bị sử dụng sai. [OWASP, User Privacy Protection — Strong Cryptography](https://cheatsheetseries.owasp.org/cheatsheets/User_Privacy_Protection_Cheat_Sheet.html#strong-cryptography)
+OWASP recommends protecting private information in transit and at rest using appropriate cryptographic mechanisms alongside access control. Encryption must be paired with authorization: a service authorized to decrypt all data can still leak data if its endpoints are misused. [OWASP, User Privacy Protection — Strong Cryptography](https://cheatsheetseries.owasp.org/cheatsheets/User_Privacy_Protection_Cheat_Sheet.html#strong-cryptography)
 
-Trong kiến trúc có hàng đợi, có thể gửi contactId và phiên bản kênh tới dịch vụ chuyển phát thay vì sao chép địa chỉ vào mọi sự kiện. Dịch vụ gửi cần kiểm tra lại quyền và trạng thái trước khi phân giải địa chỉ. Thiết kế này phải quy định rõ việc xử lý khi kênh thay đổi hoặc tác vụ retry đến muộn.
+In a queue-based architecture, contactId and channel version can be sent to the delivery service instead of copying the address into every event. The delivery service must re-check permissions and status before resolving the address. This design must clearly specify handling when a channel changes or a retry arrives late.
 
-Nhà cung cấp email hoặc SMS vẫn cần dữ liệu đích để thực hiện chuyển phát. Cần giới hạn dữ liệu gửi cho họ, phạm vi truy cập vào dashboard, log trả về và bản sao lưu trong hệ thống tích hợp. Một địa chỉ đã được loại khỏi log ứng dụng vẫn có thể xuất hiện trong lỗi của SDK hoặc payload hàng đợi.
+Email or SMS providers still need the destination data to perform delivery. It is necessary to limit the data sent to them, dashboard access scope, returned logs, and backups in integrated systems. An address already excluded from application logs can still appear in SDK errors or queue payloads.
 
-## 9. Log, trace, analytics và công cụ hỗ trợ
+## 9. Logs, traces, analytics, and support tools
 
-Thông tin liên hệ thường bị nhân bản qua các đường phụ: log request, công cụ theo dõi lỗi, ghi lại phiên giao diện, ticket hỗ trợ hoặc ảnh chụp màn hình.
+Contact information is often replicated through side channels: request logs, error trackers, UI session replay, support tickets, or screenshots.
 
-OWASP lưu ý token, thông tin phiên và dữ liệu cá nhân cần được loại bỏ hoặc xử lý phù hợp trước khi ghi log; email và số điện thoại cũng có thể cần xử lý riêng. Vì vậy, việc ghi nguyên request hoặc response của API khôi phục là một lựa chọn cần tránh khi không cần dữ liệu đó. [OWASP, Logging — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
+OWASP notes that tokens, session information, and personal data need to be excluded or handled appropriately before logging; emails and phone numbers may also require special handling. Therefore, logging raw recovery API requests or responses is a choice to avoid when that data is not needed. [OWASP, Logging — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
 
-Ví dụ một sự kiện vận hành tối thiểu:
+Example of a minimal operational event:
 
 ~~~json
 {
@@ -218,83 +218,83 @@ Ví dụ một sự kiện vận hành tối thiểu:
 }
 ~~~
 
-Các tham chiếu vẫn có thể liên kết với một người qua hệ thống khác. Chúng cần được phân quyền và quản lý lưu giữ; không nên gọi dữ liệu này là hoàn toàn vô danh.
+References can still be linked to an individual through other systems. They need authorization controls and retention management; this data should not be called completely anonymous.
 
-Không đưa địa chỉ email hoặc số điện thoại làm nhãn metric. Việc đó vừa mở rộng dữ liệu cá nhân sang hệ thống quan sát, vừa có thể tạo số lượng nhãn rất lớn. Chỉ số tổng hợp theo loại kênh và kết quả thường đủ cho nhu cầu vận hành cơ bản.
+Do not put email addresses or phone numbers into metric labels. Doing so both expands personal data into observability systems and can create high cardinality. Aggregated metrics by channel type and outcome are usually sufficient for basic operational needs.
 
-Công cụ hỗ trợ nên hiển thị nhãn hạn chế mặc định. Khi thật sự cần xem rõ, quyền đó cần gắn với vai trò, hồ sơ xử lý, lý do và dấu vết truy cập. Việc hỗ trợ một tài khoản không đồng nghĩa nhân viên được phép tra cứu mọi địa chỉ hoặc xuất toàn bộ danh sách.
+Support tools should display restricted labels by default. When plaintext viewing is genuinely required, that access must be tied to role, active case, reason, and an access audit trail. Supporting one account does not mean an agent is allowed to look up any address or export entire lists.
 
-Trong trao đổi hỗ trợ, cần tránh đọc đầy đủ email dự phòng hoặc số điện thoại cho một người chưa được xác minh. Không dùng chính dữ liệu nhân viên vừa tiết lộ làm câu hỏi xác minh tiếp theo.
+In support interactions, avoid reading out full backup emails or phone numbers to an unverified person. Do not use the very data an agent just disclosed as the next verification question.
 
-## 10. Những đường tiết lộ dễ bị bỏ sót
+## 10. Disclosure paths easily overlooked
 
-### 10.1. URL và token
+### 10.1. URLs and tokens
 
-Không đặt email, số điện thoại hoặc địa chỉ dự phòng trong query string chỉ để tiện chuyển trang. URL có thể xuất hiện trong lịch sử trình duyệt, log máy chủ, công cụ phân tích hoặc các thành phần trung gian.
+Do not put email addresses, phone numbers, or backup addresses in query strings just for convenient page navigation. URLs can appear in browser history, server logs, analytics tools, or intermediate components.
 
-Một token có chữ ký không mặc nhiên che nội dung. Nếu cần biểu diễn một quyền khôi phục, nên hạn chế dữ liệu trong token và chọn cơ chế bảo mật phù hợp. Định danh ngẫu nhiên tham chiếu tới trạng thái máy chủ thường giúp tránh mang trực tiếp thông tin liên hệ ra phía người dùng.
+A signed token does not inherently hide its contents. If a recovery capability needs to be represented, limit data inside the token and choose an appropriate security mechanism. Random identifiers referencing server-side state often help avoid carrying contact information directly to the client side.
 
-### 10.2. Cache và trạng thái giao diện
+### 10.2. Caches and UI state
 
-Phản hồi chứa thông tin khôi phục cần chính sách cache phù hợp, chẳng hạn Cache-Control: no-store. Đồng thời cần quản lý dữ liệu trong bộ nhớ ứng dụng, localStorage, service worker và các công cụ ghi lại phiên; một header không tự xóa các bản sao đã được ứng dụng lưu riêng.
+Responses containing recovery information need appropriate cache policies, such as Cache-Control: no-store. Data in application memory, localStorage, service workers, and session replay tools must also be managed; a single header does not erase copies stored separately by the application.
 
-Trên máy dùng chung, trang khôi phục không nên để lại danh sách kênh liên hệ trong lịch sử điều hướng hoặc màn hình sau khi kết thúc phiên. Giao diện cần xử lý trạng thái hết hạn và đóng phiên giới hạn rõ ràng.
+On shared devices, the recovery page should not leave contact channel lists in navigation history or on screen after the session ends. The UI needs to clearly handle expiration states and closing limited sessions.
 
-### 10.3. Khả năng truy cập và nhiều giao diện
+### 10.3. Accessibility and multiple interfaces
 
-Nếu chữ trên màn hình đã che nhưng thuộc tính aria-label chứa địa chỉ đầy đủ, thông tin vẫn bị đưa tới máy khách. Các trường ẩn, tooltip, thuộc tính HTML và dữ liệu dựng trang cũng cần tuân cùng chính sách.
+If on-screen text is masked but the aria-label attribute contains the full address, the information is still sent to the client. Hidden fields, tooltips, HTML attributes, and page-rendering data must follow the same policy.
 
-Không để ứng dụng di động trả email đầy đủ trong khi web chỉ trả nhãn chung. Mức tiết lộ là quyết định của dịch vụ và quyền hiện tại, không phải sở thích của từng giao diện.
+Do not let the mobile app return full emails while the web only returns generic labels. The disclosure level is a decision of the service and current permissions, not a preference of each interface.
 
-### 10.4. Thông báo thay đổi kênh
+### 10.4. Channel change notifications
 
-Thông báo xác nhận thay email hoặc số điện thoại có thể cần đến kênh cũ và kênh mới theo chính sách an toàn. Tuy nhiên, không cần gửi toàn bộ địa chỉ cũ cho người kiểm soát địa chỉ mới hoặc liệt kê tất cả kênh khác trong một thông báo.
+Confirmation notifications for email or phone changes may need to go to both the old and new channels per security policy. However, there is no need to send the full old address to whoever controls the new address, or list all other channels in a single notification.
 
-Nội dung thông báo nên giúp người nhận nhận ra hành động và biết cách xử lý khi không yêu cầu thay đổi, đồng thời tránh tiết lộ thêm các mối liên hệ cá nhân không cần thiết.
+Notification content should help the recipient recognize the action and know how to respond if they did not request the change, while avoiding disclosing additional unnecessary personal associations.
 
-## 11. Tình huống thiết kế: mất điện thoại nhưng còn khóa bảo mật
+## 11. Design scenario: lost phone while still having a security key
 
-Linh mất điện thoại có ứng dụng MFA, nhưng vẫn giữ một khóa bảo mật đã đăng ký. Tài khoản có email chính và email dự phòng.
+Linh lost the phone with the MFA app, but still has a registered security key. The account has a primary email and a backup email.
 
-Một luồng minh họa có thể thực hiện như sau:
+An illustrative flow can proceed as follows:
 
-1. Người chưa xác minh nhập định danh và nhận thông báo chung.
-2. Hệ thống cung cấp đường tiếp tục bằng phương thức bảo mật còn khả dụng mà không liệt kê dữ liệu liên hệ riêng.
-3. Linh thực hiện xác minh bằng khóa bảo mật theo chính sách của tài khoản.
-4. Máy chủ cấp quyền giới hạn cho việc quản lý phương thức bị mất.
-5. Nếu cần chọn kênh liên hệ, máy chủ chỉ trả các lựa chọn được phép với nhãn tối thiểu.
-6. Thông điệp được gửi đến kênh ràng buộc trong dữ liệu máy chủ.
-7. Sau khi hoàn tất, quyền khôi phục giới hạn kết thúc và các thay đổi được thông báo theo chính sách.
+1. The unverified user enters an identifier and receives a generic message.
+2. The system provides a continuation path using the remaining available security method without listing private contact data.
+3. Linh verifies using the security key according to account policy.
+4. The server grants limited permission to manage the lost method.
+5. If a contact channel must be chosen, the server returns only permitted options with minimal labels.
+6. The message is sent to the channel bound in server data.
+7. Upon completion, the limited recovery permission ends and changes are notified per policy.
 
-Trong luồng này, khóa bảo mật không tự cho phép bỏ qua mọi yêu cầu để thay MFA. Chính sách vẫn phải xác định bằng chứng và quyền cần thiết cho hành động đó. Điểm về quyền riêng tư là hệ thống không cần công khai các địa chỉ chỉ để bắt đầu xử lý yêu cầu.
+In this flow, the security key does not automatically bypass all requirements to replace MFA. Policy still determines the evidence and permissions required for that action. The privacy point is that the system does not need to expose addresses just to begin processing the request.
 
-Nếu Linh không còn phương thức độc lập, hệ thống cần đường hỗ trợ hoặc xác minh khác phù hợp. Việc người dùng gặp khó không phải lý do để công bố toàn bộ danh sách liên hệ cho bất kỳ ai biết tên đăng nhập.
+If Linh has no independent method left, the system needs an appropriate support or alternative verification path. A user's difficulty is not a reason to publish the entire contact list to anyone who knows the username.
 
-## 12. Bài tập phân tích ranh giới dữ liệu
+## 12. Data boundary analysis exercise
 
-Một API nhận tên đăng nhập rồi trả về:
+An API accepts a username and returns:
 
 ~~~json
 {
   "accountExists": true,
   "email": "linh.nguyen@example.net",
   "backupEmail": "linh.private@example.org",
-  "phoneHint": "Số điện thoại kết thúc bằng 42",
+  "phoneHint": "Phone number ending in 42",
   "canRemoveMfa": true
 }
 ~~~
 
-Giao diện chỉ hiển thị “Hướng dẫn đã được gửi” và che hai email trước khi vẽ lên màn hình.
+The UI only displays "Instructions have been sent" and masks both emails before rendering on screen.
 
-Hãy phân tích:
+Analyze:
 
-1. Người chưa xác minh thực sự nhận được những dữ liệu nào?
-2. Che ở giao diện có ngăn việc đọc dữ liệu qua phản hồi API không?
-3. Những trường nào không cần cho thông báo tiếp nhận chung?
-4. Trạng thái nào mới được phép xem lựa chọn khôi phục?
-5. Backend cần ràng buộc optionHandle với những đối tượng và phiên bản nào?
-6. Nếu email vừa thay đổi trước lúc gửi challenge, tác vụ chuyển phát phải xử lý ra sao?
-7. Log nào vẫn đủ để điều tra yêu cầu mà không ghi địa chỉ và token?
-8. Công cụ hỗ trợ cần giới hạn gì để tránh đọc thông tin riêng cho người giả mạo?
+1. What data does an unverified requester actually receive?
+2. Does UI masking prevent reading the data via the API response?
+3. Which fields are unnecessary for the generic intake message?
+4. In what state should viewing recovery options be permitted?
+5. Which objects and versions does the backend need to bind optionHandle to?
+6. If the email changed right before sending the challenge, how should the delivery task handle it?
+7. What logs are sufficient to investigate the request without recording addresses and tokens?
+8. What restrictions do support tools need to avoid reading private information to an impersonator?
 
-Một phương án thiết kế đầy đủ phải chỉ ra quyền xem dữ liệu ở mỗi bước, dữ liệu tối thiểu trả về và các bản sao nằm ngoài giao diện. Bảo vệ thông tin liên hệ là kiểm soát xuyên suốt luồng khôi phục, từ API công khai đến dịch vụ gửi và công cụ vận hành.
+A complete design proposal must specify data viewing permissions at each step, minimal data returned, and copies residing outside the UI. Protecting contact information is an end-to-end control across the recovery flow, from public APIs to delivery services and operational tools.

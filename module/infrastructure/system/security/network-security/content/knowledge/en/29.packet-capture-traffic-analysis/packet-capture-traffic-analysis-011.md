@@ -1,151 +1,151 @@
-# Phân biệt lỗi ứng dụng với lỗi network bằng packet capture và phân tích lưu lượng
+# Distinguishing Application Errors from Network Errors Using Packet Capture and Traffic Analysis
 
-## 1. Mục tiêu và vấn đề thực tế
+## 1. Objective and Practical Problem
 
-Khi người dùng báo “ứng dụng chậm”, “không đăng nhập được” hoặc “API timeout”, triệu chứng quan sát ở màn hình chưa cho biết nguyên nhân nằm ở mạng hay ở ứng dụng. Một lần truy cập có thể đi qua DNS, firewall, NAT, load balancer, VPN, reverse proxy, TLS termination, máy chủ ứng dụng, database và dịch vụ bên thứ ba. Lỗi tại một khâu có thể xuất hiện ở khâu khác dưới dạng `connection reset`, `502`, `504` hoặc `timeout`.
+When users report "the app is slow," "cannot log in," or "API timeout," screen symptoms alone do not tell whether the root cause sits in the network or the application. A single request can traverse DNS, firewalls, NAT, load balancers, VPNs, reverse proxies, TLS termination, application servers, databases, and third-party services. A failure at one stage can surface at another as `connection reset`, `502`, `504`, or `timeout`.
 
-Bài học thuộc chương **Packet capture và phân tích lưu lượng** của module **SECURITY_NETWORK_SECURITY**. Việc phân biệt sự cố là kỹ năng quan trọng khi vận hành mạng an toàn: giám sát IDS/IPS, firewall, phân đoạn mạng, VPN, DNS, lưu lượng đám mây và các kết nối có xác thực. Packet capture (PCAP) hỗ trợ dựng lại diễn biến gói tin; kết luận đáng tin cần đặt PCAP bên cạnh metric, log và distributed tracing.
+This lesson belongs to the **Packet Capture and Traffic Analysis** chapter of the **SECURITY_NETWORK_SECURITY** module. Distinguishing fault layers is a core skill for operating secure networks: monitoring IDS/IPS, firewalls, network segmentation, VPNs, DNS, cloud traffic, and authenticated connections. Packet capture (PCAP) reconstructs packet sequences; reliable conclusions pair PCAP with metrics, logs, and distributed tracing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định lỗi xảy ra **ở giai đoạn nào** của một yêu cầu từ client đến ứng dụng.
-- Dùng thông tin TCP/UDP, DNS, TLS, HTTP, ICMP và thời gian phản hồi để phân biệt một số nhóm nguyên nhân.
-- Đọc các dấu hiệu retransmission, RST, zero window, handshake failure, 4xx/5xx và request latency đúng ngữ cảnh.
-- Lựa chọn vị trí bắt gói và đối chiếu hai đầu kết nối để kiểm chứng giả thuyết.
-- Biết giới hạn của PCAP với HTTPS, HTTP/2, HTTP/3 (QUIC), NAT, offload và capture loss.
-- Viết kết luận có bằng chứng, mức độ chắc chắn và nhóm cần phối hợp xử lý.
+- Pinpoint **at which phase** of a client-to-application request an error occurs.
+- Use TCP/UDP, DNS, TLS, HTTP, ICMP, and response timing to separate major cause categories.
+- Interpret retransmissions, RSTs, zero windows, handshake failures, 4xx/5xxs, and request latency in context.
+- Choose capture locations and compare both ends of a connection to test hypotheses.
+- Understand PCAP limitations across HTTPS, HTTP/2, HTTP/3 (QUIC), NAT, offloads, and capture loss.
+- Write evidence-backed conclusions stating confidence levels and responsible remediation teams.
 
-> **Tư duy quan trọng:** “Lỗi network” và “lỗi ứng dụng” không phải hai hộp hoàn toàn tách biệt. Sự cố ứng dụng có thể làm đầy hàng đợi và gây timeout ở tầng vận chuyển; chính sách firewall hoặc load balancer có thể tạo HTTP 503. Hãy xác định **điểm đầu tiên xuất hiện hành vi sai** và phạm vi ảnh hưởng thay vì quy lỗi theo thông báo cuối cùng.
+> **Key mindset:** "Network error" and "application error" are not two completely isolated boxes. An application stall can fill queues and trigger transport-layer timeouts; a firewall policy or load balancer can return HTTP 503. Identify the **first point where abnormal behavior appears** and its scope rather than blaming the final error message.
 
-## 2. Mô hình một yêu cầu đi từ client tới ứng dụng
+## 2. Model of a Request from Client to Application
 
 ~~~mermaid
 flowchart LR
     C["Client / Browser"] --> R["DNS resolver"]
     C --> E["LAN / Wi-Fi / VPN / Firewall"]
     E --> L["LB / Proxy / TLS gateway"]
-    L --> S["Ứng dụng / API"]
-    S --> D["Database / Cache / Dịch vụ ngoài"]
+    L --> S["Application / API"]
+    S --> D["Database / Cache / External service"]
     D --> S
     S --> L
     L --> E
     E --> C
 ~~~
 
-Luồng này có thể giản lược hoặc thay đổi: DNS thường xảy ra trước khi kết nối, ứng dụng có thể dùng kết nối đã mở, proxy có thể giải mã TLS rồi mở kết nối TLS mới đến backend. Khi điều tra, cần ghi rõ **điểm quan sát** vì mỗi điểm thấy tập gói và địa chỉ khác nhau.
+This flow can be shortened or modified: DNS often precedes connections, apps reuse pooled sockets, and proxies may terminate TLS and open new TLS connections to backends. During investigations, always state the **observation point**, since each point sees different packet sets and addresses.
 
-| Giai đoạn | Client muốn làm gì? | Bằng chứng có thể quan sát | Nhóm nguyên nhân thường gặp |
+| Phase | What Is the Client Trying to Do? | Observable Evidence | Common Root-Cause Groups |
 |---|---|---|---|
-| 1. Phân giải tên | Có IP cho tên dịch vụ | DNS query/response, mã kết quả, độ trễ, cache | DNS, cấu hình tên miền, resolver, chính sách chặn |
-| 2. Kết nối mạng/vận chuyển | Thiết lập TCP hoặc trao đổi QUIC/UDP | SYN/SYN-ACK/ACK, ICMP, UDP, thay đổi đường đi | Routing, ACL, firewall, NAT, mất gói, endpoint không lắng nghe |
-| 3. Thiết lập bảo mật | TLS handshake và xác thực server | TLS ClientHello/ServerHello/Alert khi thấy được; lỗi ở client | Chứng chỉ, CA, SNI, ALPN, cipher/version, proxy TLS |
-| 4. Gửi yêu cầu | Chuyển request đến endpoint đúng | HTTP headers khi quan sát được; proxy/access log | Sai URL, xác thực, header, body, định tuyến L7 |
-| 5. Xử lý | Ứng dụng thực thi logic và gọi dependency | App logs, spans, DB metrics, server timing | Code, pool, CPU, GC, lock, DB, cache, dịch vụ phụ thuộc |
-| 6. Trả kết quả | Truyền response về client | ACK, window, retransmission, response status/bytes nếu đọc được | Mất gói, nghẽn, client đọc chậm, response lớn, lỗi app |
-| 7. Đóng/tái sử dụng | Giải phóng hoặc giữ kết nối | FIN, RST, idle timeouts, keep-alive | Timeout, cấu hình pool/LB, giới hạn kết nối |
+| 1. Name resolution | Obtain an IP for a service name | DNS query/response, result codes, latency, cache | DNS, domain config, resolvers, blocking policies |
+| 2. Network/transport connect | Establish TCP or exchange QUIC/UDP | SYN/SYN-ACK/ACK, ICMP, UDP, path changes | Routing, ACLs, firewalls, NAT, packet loss, no listener |
+| 3. Security setup | TLS handshake and server auth | TLS ClientHello/ServerHello/Alert when visible; client errors | Certificates, CA, SNI, ALPN, cipher/version, TLS proxy |
+| 4. Request transmission | Deliver request to right endpoint | HTTP headers when visible; proxy/access logs | Wrong URL, auth, headers, body, L7 routing |
+| 5. Processing | App executes logic and calls dependencies | App logs, spans, DB metrics, server timings | Code, pools, CPU, GC, locks, DB, cache, dependencies |
+| 6. Response delivery | Transmit response back to client | ACKs, windows, retransmissions, status/bytes if readable | Packet loss, congestion, slow client reads, large replies, app errors |
+| 7. Close/reuse | Release or keep connection alive | FIN, RST, idle timeouts, keep-alive | Timeouts, pool/LB configs, connection limits |
 
-Không nên mặc định mọi request phải trải qua đầy đủ các bước: DNS có thể được cache, TCP và TLS có thể được tái sử dụng, QUIC gom nhiều pha kết nối và TLS 1.3, HTTP/2 hoặc HTTP/3 có thể multiplex nhiều request trên một kết nối.
+Never assume every request executes all steps from scratch: DNS may be cached, TCP and TLS reused, QUIC merges transport and TLS 1.3 setup, and HTTP/2 or HTTP/3 multiplexes many requests over one connection.
 
-### 2.1. Xác định ranh giới cần kiểm tra
+### 2.1. Defining Boundaries to Check
 
-Đối với sự cố “đăng nhập chậm”, cần tách những câu hỏi:
+For a "slow login" incident, split the questions:
 
-1. Client có phân giải đúng IP theo môi trường (prod/staging, IPv4/IPv6, DNS split-horizon) không?
-2. Có thiết lập được kết nối đến điểm cuối tiếp nhận, hay gặp SYN timeout/RST?
-3. TLS handshake thành công không; nếu thất bại, lỗi xác thực chứng chỉ hay đường truyền?
-4. Request có tới reverse proxy/backend không; backend có bắt đầu xử lý không?
-5. Nếu request tới app, phần thời gian chậm nằm ở ứng dụng, database hay chờ truyền response?
-6. Client nhận đủ byte và hiển thị chậm, hay server thực sự chưa trả nội dung?
+1. Did the client resolve the right IP for the environment (prod/staging, IPv4/IPv6, split-horizon DNS)?
+2. Did transport connect to the receiving endpoint, or hit SYN timeouts/RSTs?
+3. Did the TLS handshake succeed; if it failed, was it certificate validation or transport?
+4. Did the request reach the reverse proxy/backend; did the backend begin processing?
+5. If the request reached the app, was time spent in app code, database, or response transfer?
+6. Did the client receive all bytes and render slowly, or did the server truly delay sending?
 
-Trả lời từng câu bằng bằng chứng giúp tránh suy luận “ping thành công nên network tốt” hoặc “HTTP 500 nên chắc chắn lỗi code”.
+Answering each question with evidence prevents leaps like "ping works so the network is fine" or "HTTP 500 so it must be a code bug."
 
-## 3. Lập baseline và thu thập bằng chứng đa nguồn
+## 3. Establishing Baselines and Multi-Source Evidence
 
-**Baseline** là hành vi khi hệ thống hoạt động bình thường: latency p50/p95/p99, tỷ lệ lỗi, lưu lượng, RTT, retransmission, HTTP status theo endpoint, DNS latency và thời gian xử lý server. So sánh với baseline ở cùng khu vực, thời điểm, phiên bản và lượng tải để tránh đánh giá sai.
+A **baseline** captures normal system behavior: p50/p95/p99 latency, error rates, traffic volumes, RTT, retransmissions, per-endpoint HTTP statuses, DNS latency, and server processing times. Compare against baselines from the same region, time-of-day, release version, and load to avoid false alarms.
 
-Các nguồn chứng cứ bổ trợ cho nhau:
+Evidence sources complement each other:
 
-| Nguồn | Giúp trả lời | Giới hạn |
+| Source | Helps Answer | Limitations |
 |---|---|---|
-| **PCAP tại client** | Client gửi/nhận packet gì, mốc thời gian và thứ tự | Có thể không thấy nội dung TLS; NIC offload và packet drop có thể làm sai biểu hiện |
-| **PCAP tại server/LB** | Gói thực sự đến đâu, phản hồi từ điểm đó | NAT/proxy đổi tuple; capture ở proxy không đại diện cho backend |
-| **DNS logs** | Resolver dùng kết quả nào, TTL, NXDOMAIN/SERVFAIL | Cache của client có thể khiến không có DNS query mới |
-| **Firewall/VPN/NAT logs, flow telemetry** | Session bị deny, SNAT hết port, route change, volume | Chỉ nhìn thấy flow/metadata; log có thể không đầy đủ |
-| **HTTP proxy/access logs** | Status, upstream target, request time, upstream response time | Tên metric khác nhau giữa các proxy; status có thể do proxy tạo |
-| **App logs + distributed tracing** | Request ID, handler, dependency span, exception | Instrumentation chưa phủ kín hoặc sampling làm mất trace |
-| **Host và DB metrics** | CPU, memory, GC, connection pool, queue, locks, slow query | Không trực tiếp chứng minh đường truyền tốt hay xấu |
-| **Synthetic test/APM** | Khác biệt theo vùng, endpoint, HTTP phase | Test có thể đi đường khác với user thật |
+| **Client-side PCAP** | What packets the client sent/received, timings, and order | Blind inside TLS; NIC offloads and drops can skew appearance |
+| **Server/LB PCAP** | What packets actually reached and left that point | NAT/proxies alter tuples; proxy captures don't represent backends |
+| **DNS logs** | Which answers resolvers returned, TTLs, NXDOMAIN/SERVFAIL | Client caches may suppress new DNS queries |
+| **Firewall/VPN/NAT logs, flow telemetry** | Denied sessions, SNAT port exhaustion, route shifts, volumes | Sees flows/metadata only; logging may be incomplete |
+| **HTTP proxy/access logs** | Status, upstream target, request time, upstream response time | Metric names vary by proxy; statuses may be proxy-generated |
+| **App logs + distributed tracing** | Request IDs, handlers, dependency spans, exceptions | Incomplete instrumentation or sampling drops traces |
+| **Host and DB metrics** | CPU, memory, GC, connection pools, queues, locks, slow queries | Do not directly prove network health |
+| **Synthetic tests/APM** | Differences by region, endpoint, HTTP phase | Synthetics may take different paths from real users |
 
-Trước khi bắt gói, ghi tối thiểu: thời điểm UTC và múi giờ, client IP, tên miền, IP/cổng đích (nếu biết), giao thức, request ID hoặc correlation ID, loại lỗi, số lần lặp, thiết bị/mạng truy cập, và có hay không dùng VPN, proxy, CDN. Dùng **đồng bộ thời gian NTP** để đối chiếu; timestamp lệch vài giây có thể phá hỏng kết luận về ai chờ ai.
+Before capturing, record at minimum: UTC time and timezone, client IP, domain name, target IP/port (if known), protocol, request/correlation ID, error type, recurrence count, client network/device, and presence of VPN/proxy/CDN. Use **NTP clock sync** for correlation; a few seconds of skew can invert conclusions about who waited on whom.
 
-Cần ưu tiên **tính tương quan** hơn số lượng log: một request ID xuất hiện ở proxy và ứng dụng thường hữu ích hơn hàng triệu packet thiếu ngữ cảnh. Đảm bảo request ID không chứa dữ liệu nhạy cảm hoặc token.
+Prioritize **correlatability** over raw volume: one request ID traced across proxy and app often beats millions of uncontextualized packets. Ensure request IDs never contain sensitive data or tokens.
 
-## 4. Bảng triệu chứng → giả thuyết → cách xác nhận
+## 4. Symptom → Hypothesis → Verification Table
 
-| Dấu hiệu | Giả thuyết cần xem xét | Bằng chứng để phân định |
+| Symptom | Hypotheses to Consider | Evidence to Discriminate |
 |---|---|---|
-| DNS timeout hoặc `SERVFAIL` | Resolver không phản hồi, lỗi upstream DNS, cấu hình/ACL | Query đi/đến resolver, log resolver, kiểm tra qua resolver khác được phép |
-| DNS trả IP không mong đợi | Bản ghi/caching/split DNS hoặc DNS hijack | So sánh truy vấn theo resolver, TTL, môi trường và câu trả lời thực tế |
-| SYN lặp, không thấy SYN-ACK tại client | Mất gói, đường đi/ACL/firewall, server/LB không phản hồi | Bắt ở hai điểm, xem route, firewall drop, SYN backlog, LB health |
-| Nhận RST ngay sau SYN | Port không lắng nghe hoặc thiết bị chủ động từ chối | Nguồn RST, log host/firewall/LB, kiểm tra listening socket |
-| Bắt tay TCP thành công, TLS thất bại | Chứng chỉ/SNI/ALPN/version/policy TLS hoặc giữa đường | TLS alert nếu quan sát được, lỗi chứng chỉ từ client, TLS logs ở gateway |
-| TCP/TLS tốt, request chờ rất lâu trước byte response đầu | App/DB/queue/upstream chậm, hoặc mạng/luồng giữa các tầng | Access log upstream timing, tracing, capture tại nhiều điểm |
-| Tăng retransmission khi tải tăng | Mất gói, congestion, queue, host quá tải, offload/capture artifact | So sánh hai đầu, interface drops, RTT, CPU, TCP stats |
-| `TCP Zero Window` kéo dài | Bên nhận không đọc nhanh hoặc buffer đầy | Cửa sổ do endpoint nào quảng bá, app đọc socket, CPU/memory/GC |
-| HTTP 400/401/403 | Request, auth, authorization, WAF/proxy/policy | Response tạo ở tầng nào, access/security logs, correlation ID |
-| HTTP 500 | App/backend thất bại; đôi khi proxy tạo mã lỗi | Log ứng dụng, exception, response origin, upstream logs |
-| HTTP 502/503/504 | LB/proxy/upstream, health check, capacity hoặc timeout | Phân biệt `upstream_connect_time`, `upstream_response_time`, backend logs |
-| Download chậm sau khi response bắt đầu | TCP throughput, receive window, packet loss, client đọc/ghi chậm, máy chủ gửi chậm | TCP stream và tốc độ hai đầu, app send metrics, disk/client metrics |
-| Chỉ một ISP/vùng lỗi | Đường đi, DNS/CDN, peering, firewall policy theo địa lý | So sánh endpoint và route trên cùng phiên bản dịch vụ |
+| DNS timeout or `SERVFAIL` | Unresponsive resolver, upstream DNS fault, config/ACL | Queries leaving/reaching resolver, resolver logs, authorized alternate resolver check |
+| DNS returns unexpected IP | Record/caching/split DNS or DNS hijacking | Compare queries across resolvers, TTLs, environments, actual replies |
+| Repeated SYNs, no SYN-ACK at client | Packet loss, path/ACL/firewall, silent server/LB | Dual-point capture, routes, firewall drops, SYN backlog, LB health |
+| Immediate RST after SYN | Closed port or active device reject | RST origin, host/firewall/LB logs, check listening sockets |
+| TCP handshake succeeds, TLS fails | Certificate/SNI/ALPN/version/TLS policy or middlebox | Visible TLS alerts, client cert errors, gateway TLS logs |
+| TCP/TLS fine, long wait before first response byte | Slow app/DB/queue/upstream, or path/flow stalls | Access log upstream timings, traces, multi-point captures |
+| Retransmissions spike under load | Packet loss, congestion, queueing, overloaded host, offload/capture artifact | Compare both ends, interface drops, RTT, CPU, TCP stats |
+| Sustained `TCP Zero Window` | Receiver reading too slowly or full buffer | Which endpoint advertised zero, app socket reads, CPU/memory/GC |
+| HTTP 400/401/403 | Request format, auth, authorization, WAF/proxy/policy | Which layer generated status, access/security logs, correlation ID |
+| HTTP 500 | App/backend failure; occasionally proxy-generated | App logs, exceptions, response origin, upstream logs |
+| HTTP 502/503/504 | LB/proxy/upstream, health checks, capacity, or timeouts | Separate `upstream_connect_time`, `upstream_response_time`, backend logs |
+| Slow download after response starts | TCP throughput, receive window, loss, slow client read/write, slow server send | Stream speed at both ends, app send metrics, disk/client metrics |
+| Only one ISP/region fails | Path, DNS/CDN, peering, geo firewall policies | Compare endpoints and routes on same service version |
 
-**Chú ý:** đây là bảng **đặt giả thuyết**, không phải thuật toán kết luận tự động. Chẳng hạn `504 Gateway Timeout` thường do gateway/proxy hết hạn chờ upstream, nhưng upstream có thể chậm do database, socket backlog hoặc đường mạng giữa proxy và backend.
+**Caution:** this is a **hypothesis table**, not an automated root-cause engine. For instance, `504 Gateway Timeout` means a gateway/proxy timed out waiting on upstream, yet upstream might be stalled on a database, socket backlog, or the proxy-to-backend network.
 
-## 5. Phương pháp điều tra có thứ tự
+## 5. Ordered Investigation Methodology
 
-Một quy trình thực dụng gồm sáu pha:
+A practical six-phase workflow:
 
-1. **Chuẩn hóa triệu chứng:** URL/API, operation, mã lỗi, thời điểm, thời lượng, phạm vi user, tần suất. Phân biệt “không kết nối được”, “không có response”, “có response lỗi” và “response đúng nhưng giao diện chậm”.
-2. **So sánh phạm vi:** tất cả client hay chỉ một site? Chỉ IPv6, Wi-Fi, VPN hay một route? Chỉ một endpoint hay toàn bộ ứng dụng? Đặt baseline và so với lần thành công.
-3. **Tách từng pha giao tiếp:** DNS → kết nối → TLS → request → xử lý → response; dùng công cụ hỗ trợ thời gian pha.
-4. **Đối chiếu nhiều nguồn:** PCAP hai đầu, firewall/LB logs, app trace, metrics cùng cửa sổ UTC và correlation ID.
-5. **Thử giả thuyết có kiểm soát:** chẳng hạn kiểm tra một resolver khác, chạy từ client tại vùng khác, so sánh request đơn giản và request chậm, kiểm tra health backend. Không thay đổi production tùy tiện để “xem có hết lỗi không”.
-6. **Ghi kết luận và kiểm chứng khắc phục:** mô tả packet/log cụ thể, vấn đề còn chưa chứng minh, chủ sở hữu xử lý, tiêu chí hồi phục và kết quả theo dõi.
+1. **Standardize the symptom:** URL/API, operation, error code, timestamp, duration, user scope, frequency. Separate "cannot connect," "no response," "error response," and "valid response yet slow UI."
+2. **Compare scope:** all clients or one site? IPv6, Wi-Fi, VPN, or one route only? One endpoint or the whole app? Establish baseline and compare against a working run.
+3. **Break down communication phases:** DNS → connect → TLS → request → processing → response; use phase-timing tools.
+4. **Correlate multiple sources:** dual-sided PCAPs, firewall/LB logs, app traces, metrics aligned by UTC window and correlation ID.
+5. **Test hypotheses safely:** e.g., test another approved resolver, run from another region, compare fast vs. slow endpoints, check backend health. Never tweak production arbitrarily "to see if the error disappears."
+6. **Document conclusions and verify fixes:** cite specific packets/logs, list unproven gaps, assign owners, define recovery criteria, and record post-fix metrics.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng báo timeout / chậm / lỗi"] --> B{"DNS trả lời phù hợp?"}
-    B -->|"Không"| BD["Kiểm tra DNS resolver, cache, ACL, record"]
-    B -->|"Có"| C{"TCP/QUIC đến được điểm cuối?"}
-    C -->|"Không"| CN["Đối chiếu client/server PCAP, route, firewall, LB"]
-    C -->|"Có"| D{"TLS và xác thực thành công?"}
-    D -->|"Không"| TL["Xem cert, SNI, ALPN, TLS logs, middlebox"]
-    D -->|"Có"| E{"Request đến app và response hợp lệ?"}
-    E -->|"Không hoặc lỗi L7"| AP["Đối chiếu proxy log, trace, app/dependency"]
-    E -->|"Có nhưng chậm"| F["Phân rã TTFB và thời gian tải dữ liệu"]
-    F --> G["So sánh app span, throughput, RTT, retransmission, window"]
-    BD --> H["Kiểm chứng kết luận và khắc phục"]
+    A["User reports timeout / slowness / error"] --> B{"Did DNS return an appropriate answer?"}
+    B -->|"No"| BD["Check DNS resolver, cache, ACL, records"]
+    B -->|"Yes"| C{"Did TCP/QUIC reach endpoint?"}
+    C -->|"No"| CN["Compare client/server PCAPs, routes, firewalls, LB"]
+    C -->|"Yes"| D{"Did TLS and authentication succeed?"}
+    D -->|"No"| TL["Inspect cert, SNI, ALPN, TLS logs, middleboxes"]
+    D -->|"Yes"| E{"Did request reach app and return valid response?"}
+    E -->|"No or L7 error"| AP["Correlate proxy logs, traces, app/dependencies"]
+    E -->|"Yes, yet slow"| F["Decompose TTFB and payload transfer time"]
+    F --> G["Compare app spans, throughput, RTT, retransmissions, windows"]
+    BD --> H["Verify conclusion and remediate"]
     CN --> H
     TL --> H
     AP --> H
     G --> H
 ~~~
 
-### 5.1. Tránh kết luận từ một điểm quan sát
+### 5.1. Avoid Concluding from One Observation Point
 
-Nếu PCAP ở client thấy ba SYN và không có SYN-ACK, điều đó chỉ chứng minh **client không quan sát được phản hồi** tại điểm capture ấy. Chưa đủ để khẳng định “router làm mất SYN”: có thể SYN không rời NIC, ACL ở tầng khác chặn, server quá tải, hoặc SYN-ACK đi theo đường bất đối xứng và bị chặn.
+If a client PCAP shows three SYNs without SYN-ACK, that proves only that **the client observed no reply** at that capture point. It cannot prove "the router dropped SYN": SYN may never have left the NIC, another ACL blocked it, the server is overloaded, or SYN-ACK took an asymmetric path and was dropped.
 
-Để mạnh hơn, đối chiếu theo hướng:
+Cross-check directionally:
 
-- **Client thấy SYN → server không thấy SYN:** xem đường đi, firewall, NAT, routing, các điểm trung gian và liệu đúng interface/địa chỉ sau NAT được bắt hay chưa.
-- **Server thấy SYN và gửi SYN-ACK → client không thấy SYN-ACK:** kiểm tra đường về, ACL, định tuyến bất đối xứng, NAT mapping.
-- **Server nhận và ACK đầy đủ request → app chưa bắt đầu xử lý:** xem load balancer, socket accept queue, worker pool hoặc proxy. TCP ACK chỉ xác nhận byte đã đến TCP stack, **không chứng minh app đã đọc hoặc xử lý**.
-- **App xử lý nhanh, server đã gửi response → client nhận thiếu/chậm:** ưu tiên đường truyền, window và tốc độ đọc phía client; nhưng xem thêm proxy buffering và server kernel send queue.
+- **Client sees SYN → server misses SYN:** check paths, firewalls, NAT, routing, middleboxes, and whether the server capture used the right interface/post-NAT address.
+- **Server sees SYN and sends SYN-ACK → client misses SYN-ACK:** check return path, ACLs, asymmetric routing, and NAT mappings.
+- **Server receives and ACKs full request → app never starts:** check load balancer, socket accept queue, worker pool, or proxy. TCP ACK confirms only TCP-stack receipt, **not that the app read or processed it**.
+- **App processes fast, server sends response → client receives slowly/incompletely:** examine network path, windows, and client read speed, plus proxy buffering and server send queues.
 
-Với NAT/LB/proxy, tuple `(src IP, src port, dst IP, dst port, protocol)` có thể đổi giữa các hop. Phải có ánh xạ từ NAT logs hoặc request ID và hiểu ranh giới **TCP được kết thúc ở đâu** trước khi so sánh seq/ack.
+Across NAT/LB/proxies, the `(src IP, src port, dst IP, dst port, protocol)` tuple changes per hop. Map via NAT logs or request IDs and understand **where TCP terminates** before comparing seq/ack.
 
-## 6. Đọc TCP đúng cách: từ handshake đến kết thúc phiên
+## 6. Reading TCP Properly: From Handshake to Teardown
 
-### 6.1. TCP three-way handshake và từ chối kết nối
+### 6.1. TCP Three-Way Handshake and Connection Rejection
 
 ~~~text
 Client                       Server
@@ -155,195 +155,195 @@ Client                       Server
   |        TCP established      |
 ~~~
 
-Trong bắt tay bình thường, SYN, SYN-ACK, ACK xuất hiện đúng thứ tự nếu góc quan sát và thời điểm capture bao phủ cả phiên. Dấu hiệu cần phân biệt:
+In normal handshakes, SYN, SYN-ACK, and ACK appear in order when capture vantage and timing span the start. Patterns to separate:
 
-| Mẫu gói | Diễn giải hợp lý | Việc cần xác minh |
+| Packet Pattern | Reasonable Interpretation | What to Verify |
 |---|---|---|
-| SYN, SYN, SYN, không thấy SYN-ACK | TCP setup thất bại từ góc nhìn client | Có SYN ở server chưa? ACL/routing/LB/SYN backlog? |
-| SYN → RST-ACK | Có thiết bị/chủ thể từ chối chủ động | RST từ máy chủ, firewall hay proxy? Port có listener? |
-| SYN ↔ SYN-ACK nhưng thiếu ACK cuối | Bên gửi SYN-ACK có thể chưa thấy ACK | Bắt hai chiều, packet loss hoặc thiết bị lọc |
-| Kết nối established rồi RST | Bị reset sau thiết lập | Bên nào gửi? Timeout, app close/reset, proxy, lỗi protocol? |
-| FIN/ACK hợp lệ | Đóng kết nối có thứ tự | Có phải kỳ vọng của protocol và thời điểm kết thúc? |
+| SYN, SYN, SYN, no SYN-ACK | TCP setup failed from client view | Did SYN reach server? ACL/routing/LB/SYN backlog? |
+| SYN → RST-ACK | Active rejection by device/host | RST from host, firewall, or proxy? Listener open? |
+| SYN ↔ SYN-ACK, missing final ACK | SYN-ACK sender may never have seen ACK | Bidirectional capture, packet loss, or filtering device |
+| Established then RST | Reset mid-session | Who sent it? Timeout, app close/reset, proxy, protocol error? |
+| Valid FIN/ACK | Orderly connection teardown | Matches expected protocol and timing? |
 
-**RST không đồng nghĩa “lỗi mạng”.** Ứng dụng đóng socket theo cách gây reset, kernel từ chối cổng, proxy timeout hoặc firewall có thể sinh RST. Hãy xác định **điểm đầu tiên phát ra hoặc đưa RST vào luồng** bằng capture gần từng đầu và log tương ứng. IP nguồn của RST không đủ để chứng minh tác nhân thật vì thiết bị trung gian có thể thay/giả địa chỉ nguồn.
+**RST does not automatically mean "network fault."** Apps aborting sockets, kernels rejecting closed ports, proxy timeouts, or firewalls can all emit RST. Locate the **first hop emitting or injecting RST** via near-endpoint captures and logs. RST source IP alone is insufficient because middleboxes can spoof/reuse flow addresses.
 
-### 6.2. Retransmission, duplicate ACK và RTT
+### 6.2. Retransmissions, Duplicate ACKs, and RTT
 
-TCP retransmit khi chưa xác nhận được dữ liệu theo kỳ vọng. Có thể do packet data/ACK bị mất, trễ, tái sắp xếp, timeout hoặc quan sát packet capture thiếu gói. Các nhãn `tcp.analysis.retransmission`, `fast_retransmission`, `duplicate_ack` của Wireshark là **phân tích suy ra từ trace**, không phải nhãn do TCP trên mạng gửi.
+TCP retransmits when expected data remains unacknowledged. Causes include lost/delayed data or ACK packets, reordering, timeouts, or capture packet loss. Wireshark labels like `tcp.analysis.retransmission`, `fast_retransmission`, and `duplicate_ack` are **trace-derived heuristics**, not flags sent on the wire.
 
-Ví dụ:
+Example:
 
 ~~~text
 t=0 ms     Client -> Server : Data seq=1001 len=1000
 t=20 ms    Client <- Server : ACK=2001
 t=40 ms    Client -> Server : Data seq=2001 len=1000
-t=90 ms    Client -> Server : Data seq=2001 len=1000 (gửi lại)
+t=90 ms    Client -> Server : Data seq=2001 len=1000 (resent)
 t=105 ms   Client <- Server : ACK=3001
 ~~~
 
-Từ một trace phía client, chỉ thấy dữ liệu `seq=2001` đã được gửi lại; **chưa đủ khẳng định** packet đầu bị rớt ở đâu. Capture ở server có thể chỉ thấy bản gửi lần hai, hoặc thấy cả hai bản (ACK trên đường về bị mất/trễ). RTT tăng, queueing và congestion cũng khiến ứng dụng chậm dù không mất kết nối hoàn toàn.
+From a client trace alone, you only see `seq=2001` was resent; you **cannot pinpoint** where the first packet dropped. Server captures may show only the second copy, or both copies (if return ACKs were lost/delayed). Rising RTT, queueing, and congestion slow apps down even without complete disconnects.
 
-Các kiểm tra bổ sung:
+Additional checks:
 
-- Vẽ **I/O graph** về retransmission, throughput và RTT theo thời gian; so với cửa sổ không có lỗi.
-- Đối chiếu retransmission theo hướng client→server và server→client.
-- Xem counters NIC/interface (drops/errors), firewall sessions, tunnel loss, congestion, host CPU và socket buffers.
-- Kiểm tra TCP receive window, window scaling, ECN và thông tin congestion nếu có.
-- Đừng nhầm **capture dropped packets** do công cụ hoặc packet offload (GRO/LRO/TSO/GSO/checksum offload) với lỗi thực trên dây.
+- Plot **I/O graphs** of retransmissions, throughput, and RTT over time; compare against healthy windows.
+- Separate retransmissions by direction: client→server vs. server→client.
+- Check NIC/interface counters (drops/errors), firewall sessions, tunnel loss, congestion, host CPU, and socket buffers.
+- Check TCP receive window, window scaling, ECN, and congestion signals.
+- Never confuse **capture tool drops** or **offload artifacts** (GRO/LRO/TSO/GSO/checksum offload) with wire faults.
 
-Nếu máy nhận quảng bá `Zero Window`, sender phải ngừng gửi dữ liệu thường (ngoại trừ cơ chế kiểm tra cửa sổ). Nguyên nhân có thể do **ứng dụng bên nhận đọc socket chậm**, worker pool không xử lý kịp, CPU hoặc memory pressure; không nên quy ngay về thiết bị mạng.
+If a receiver advertises **`Zero Window`**, the sender pauses normal data transmission (aside from window probes). Causes include **the receiving app reading sockets slowly**, saturated worker pools, CPU, or memory pressure—not necessarily network equipment.
 
-### 6.3. MTU, fragmentation và đường truyền bất đối xứng
+### 6.3. MTU, Fragmentation, and Asymmetric Paths
 
-Một ứng dụng có thể kết nối/TLS được nhưng treo khi truyền request/response lớn. Khi đó kiểm tra MTU, PMTUD, firewall chặn ICMP cần thiết, tunneling/VPN overhead và IPv6 Packet Too Big. Dấu hiệu “gói nhỏ thành công, gói lớn lỗi” là manh mối, không đủ để kết luận MTU black hole: app cũng có thể giới hạn body hoặc xử lý file lớn chậm.
+An app may connect and complete TLS yet hang during large requests/responses. Check MTU, PMTUD, firewalls blocking required ICMP, tunnel/VPN overhead, and IPv6 Packet Too Big. "Small packets work, large fail" is a clue, not proof of an MTU black hole: apps can also cap body sizes or process large files slowly.
 
-Khuyến nghị kiểm tra bằng công cụ có kiểm soát trên đúng đường đi và kết hợp counters/path logs; đừng tắt cơ chế an toàn hoặc thay MTU toàn mạng chỉ dựa trên một capture.
+Test safely along the exact path alongside counters/logs; never disable security controls or change network-wide MTUs from a single capture.
 
-## 7. DNS, TLS, HTTP và QUIC: lỗi tầng nào?
+## 7. DNS, TLS, HTTP, and QUIC: Which Layer Failed?
 
-### 7.1. DNS: sai tên, sai câu trả lời hay không có câu trả lời
+### 7.1. DNS: Wrong Name, Wrong Answer, or No Answer
 
-Trình tự điều tra:
+Investigation order:
 
-1. Client thực sự dùng resolver nào, IPv4/IPv6 có được bật và có cache nội bộ không?
-2. Query có gửi ra không; có response không; `NOERROR`, `NXDOMAIN`, `SERVFAIL` hay timeout?
-3. IP trong câu trả lời có đúng môi trường và khớp với CDN/LB policy không?
-4. TTL, record CNAME/AAAA/A, split-horizon, resolver cache và chính sách DNS bảo vệ có liên quan không?
+1. Which resolver does the client actually use; are IPv4/IPv6 enabled and are local caches active?
+2. Did queries leave; did responses return; was it `NOERROR`, `NXDOMAIN`, `SERVFAIL`, or timeout?
+3. Do returned IPs match the right environment and CDN/LB policies?
+4. Are TTLs, CNAME/AAAA/A records, split-horizon views, resolver caches, or protective DNS policies involved?
 
-PCAP thông thường có thể không hiển thị DNS query trong hệ thống dùng DNS over HTTPS/TLS hoặc cache; “không có DNS packet” **không có nghĩa** DNS không được dùng. Cần dùng resolver/client logs thích hợp.
+Standard PCAPs miss DNS queries when clients use DNS-over-HTTPS/TLS or caches; "zero DNS packets" **does not mean** DNS wasn't used. Check appropriate resolver/client logs.
 
-### 7.2. TLS: network reachable nhưng xác thực hoặc cấu hình bị lỗi
+### 7.2. TLS: Network Reachable, Authentication or Config Failed
 
-Một TCP handshake thành công chỉ chứng minh TCP đã kết nối đến endpoint tại thời điểm đó. TLS có thể lỗi do:
+TCP handshake completion proves only that TCP connected to an endpoint then. TLS fails due to:
 
-- Chứng chỉ hết hạn, sai hostname, CA không được tin cậy, thiếu intermediate chain, sai đồng hồ client.
-- Không khớp protocol version/cipher, SNI, ALPN hoặc yêu cầu mTLS/client certificate.
-- TLS inspection, proxy cấu hình sai hoặc firewall/IDS/IPS can thiệp phiên.
-- Timeout/mất gói trong TLS handshake hoặc backend TLS khác với frontend TLS.
+- Expired cert, hostname mismatch, untrusted CA, missing intermediate chain, or skewed client clock.
+- Mismatched protocol versions/ciphers, SNI, ALPN, or mTLS client certificate requirements.
+- TLS inspection, misconfigured proxies, or firewall/IDS/IPS interference.
+- Timeouts/drops during TLS handshake, or frontend vs. backend TLS differences.
 
-PCAP có thể cho thấy **một số** bản tin TLS handshake/alert, nhưng với TLS 1.3, nhiều thông điệp sau ServerHello được mã hóa; không phải alert hay chi tiết nào cũng thấy nếu không có khóa phiên. Đối chiếu thông báo xác thực của client và log TLS ở nơi kết thúc kết nối. Không dùng tùy chọn bỏ xác minh chứng chỉ như giải pháp sửa lỗi.
+PCAPs show **some** TLS handshake/alert messages, yet TLS 1.3 encrypts most messages after ServerHello; alerts and details stay hidden without session keys. Correlate client validation errors and TLS logs at the termination endpoint. Never disable certificate verification as a fix.
 
-### 7.3. HTTP status không tự xác định chủ thể gây lỗi
+### 7.3. HTTP Status Codes Alone Do Not Name the Failing Component
 
-- **400/422:** request không phù hợp schema/validation hoặc bị proxy/WAF kiểm tra.
-- **401/403:** xác thực/phân quyền/token/policy; có thể do app, API gateway hoặc WAF trả.
-- **404:** route ở app, proxy hoặc triển khai sai cấu hình.
-- **429:** rate limiting có thể xảy ra tại gateway hoặc app.
-- **500:** lỗi nội bộ của thành phần tạo response; cần biết thành phần nào.
-- **502:** gateway/proxy không nhận được upstream response hợp lệ; có thể upstream reset hoặc sai giao thức.
-- **503:** dịch vụ không sẵn sàng, maintenance, backend unhealthy, saturation hoặc chính sách giới hạn.
-- **504:** gateway/proxy chờ upstream quá thời hạn; cần xác định là app chậm, upstream network chậm hay các lần retry/circuit-breaker.
+- **400/422:** malformed schema/validation or proxy/WAF rejection.
+- **401/403:** auth/authorization/token/policy; may originate from app, API gateway, or WAF.
+- **404:** misconfigured route in app, proxy, or deployment.
+- **429:** rate limiting at gateway or app.
+- **500:** internal error in whichever component emitted the response; identify which one.
+- **502:** gateway/proxy received an invalid upstream response; could be upstream reset or protocol mismatch.
+- **503:** service unavailable, maintenance, unhealthy backend, saturation, or concurrency limits.
+- **504:** gateway/proxy timed out waiting on upstream; separate slow app, slow upstream network, and retries/circuit breakers.
 
-Response mã lỗi có thể là **phản hồi hợp lệ trên mạng** dù nghiệp vụ thất bại. HTTP 200 cũng chưa bảo đảm ứng dụng thành công: body có thể chứa `{"ok":false}`, trả dữ liệu sai hoặc UI render lỗi. Phân tích ở nhiều tầng, đặc biệt khi LB/CDN chèn thêm header hoặc mã lỗi riêng.
+Error status codes are **valid network-level replies** even when the business action failed. HTTP 200 also doesn't guarantee success: bodies can hold `{"ok":false}`, wrong data, or UI render bugs. Inspect multiple layers, especially when LBs/CDNs inject custom headers or statuses.
 
-### 7.4. UDP và QUIC/HTTP/3
+### 7.4. UDP and QUIC/HTTP/3
 
-QUIC chạy trên UDP, tích hợp bảo mật TLS 1.3, multiplex stream, quản lý loss và congestion. Không thể áp quy tắc “không thấy SYN/SYN-ACK” để kết luận QUIC bị chặn. Với QUIC, cần kiểm tra:
+QUIC runs over UDP, integrating TLS 1.3 security, multiplexed streams, loss recovery, and congestion control. You cannot apply "no SYN/SYN-ACK" to claim QUIC is blocked. For QUIC, check:
 
-- Lưu lượng UDP/cổng 443, reachability hai chiều, chính sách chặn UDP ở firewall/VPN.
-- QUIC Initial/Handshake nếu quan sát được, phiên có tiếp tục hay fallback sang HTTP/2/TCP.
-- Loss/RTT/stream metrics ở client và server, các QUIC transport errors, idle timeouts, conn migration.
-- Endpoint có hỗ trợ HTTP/3 thực sự không; trình duyệt có reuse connection hay chuyển protocol theo điều kiện mạng không.
+- Bidirectional UDP/443 reachability and firewall/VPN UDP policies.
+- QUIC Initial/Handshake visibility, whether sessions continue or fall back to HTTP/2/TCP.
+- Client/server loss/RTT/stream metrics, QUIC transport errors, idle timeouts, and connection migration.
+- Whether the endpoint actually supports HTTP/3, and whether browsers reuse connections or switch protocols dynamically.
 
-Không có QUIC response tại một sensor không xác nhận UDP bị chặn: có thể điểm bắt sai, NAT path khác, browser fallback hoặc server không hỗ trợ. Để nhìn request HTTP/3 cụ thể, cần logs/tracing hoặc giải mã có thẩm quyền; PCAP ciphertext chủ yếu cho thấy metadata, timing và kích thước.
+Missing QUIC replies at one sensor do not confirm UDP blocking: could be wrong capture point, alternate NAT path, browser fallback, or server lack of support. Inspecting specific HTTP/3 requests requires authorized logs/tracing or decryption; ciphertext PCAPs expose mostly metadata, timings, and sizes.
 
-## 8. Công cụ và ví dụ có thể thực hành
+## 8. Practical Tools and Exercises
 
-Các ví dụ dưới đây dùng **địa chỉ tài liệu TEST-NET** `192.0.2.10` và tên miền minh họa `api.example.test`; phải thay bằng hệ thống thử nghiệm được phép, không dùng lệnh thu thập lên mạng của người khác.
+The examples below use **TEST-NET documentation IP** `192.0.2.10` and illustrative domain `api.example.test`; replace with authorized test targets and never run capture commands against third-party networks.
 
-### 8.1. Đo thời gian từ phía client bằng curl
+### 8.1. Measuring Client-Side Phase Timings with `curl`
 
 ~~~bash
-# In thời gian tích lũy tính từ lúc bắt đầu transfer; API có thể cần auth.
+# Prints cumulative elapsed timings from transfer start; API may require auth.
 curl --silent --show-error --output /dev/null \
   --write-out 'HTTP=%{http_code}\nDNS=%{time_namelookup}s\nTCP=%{time_connect}s\nTLS=%{time_appconnect}s\nTTFB=%{time_starttransfer}s\nTOTAL=%{time_total}s\n' \
   https://api.example.test/health
 ~~~
 
-Các thời điểm `time_namelookup`, `time_connect`, `time_appconnect`, `time_starttransfer`, `time_total` là **mốc cộng dồn** (tính từ đầu giao dịch), không cộng tất cả số này lại. Ước lượng khi thiết lập TCP/TLS mới, không qua redirect và không dùng proxy:
+`time_namelookup`, `time_connect`, `time_appconnect`, `time_starttransfer`, and `time_total` are **cumulative timestamps** from transaction start—never sum them together. For a fresh TCP/TLS connection without redirects or proxies:
 
 ~~~text
-Thời gian DNS                ≈ time_namelookup
-Thời gian TCP sau DNS        ≈ time_connect - time_namelookup
-Thời gian TLS sau TCP        ≈ time_appconnect - time_connect
-Thời gian đến byte đầu sau TLS ≈ time_starttransfer - time_appconnect
-Thời gian tải còn lại        ≈ time_total - time_starttransfer
+DNS duration                  ≈ time_namelookup
+TCP duration after DNS        ≈ time_connect - time_namelookup
+TLS duration after TCP        ≈ time_appconnect - time_connect
+Wait to first byte after TLS  ≈ time_starttransfer - time_appconnect
+Remaining download time       ≈ time_total - time_starttransfer
 ~~~
 
-**Cảnh báo diễn giải:** `time_starttransfer - time_appconnect` bao gồm truyền request, thời gian chờ/xử lý qua các tầng và đường truyền về byte đầu tiên. Nó **không phải** phép đo riêng thời gian xử lý business logic. Với HTTP keep-alive, kết nối tái sử dụng, proxy, DNS cache, HTTP/3, redirect hoặc nhiều connect attempt, một số mốc có thể bằng 0 hoặc không chia được theo công thức trên; phải xét cách request cụ thể được thực hiện. `time_appconnect` phản ánh mốc hoàn tất TLS/SSH handshake khi áp dụng.
+**Interpretation warning:** `time_starttransfer - time_appconnect` covers request transmission, processing/waiting across all layers, and return transit of the first byte. It is **not** isolated business-logic execution time. With HTTP keep-alive, connection reuse, proxies, DNS cache, HTTP/3, redirects, or multi-attempt connects, some milestones read 0 or deviate from simple subtraction; check exact request mechanics. `time_appconnect` marks TLS/SSH handshake completion where applicable.
 
-Ví dụ giả định một request có các mốc:
+Hypothetical request timings:
 
-| Metric của curl | Giá trị |
+| curl Metric | Value |
 |---|---:|
-| `time_namelookup` | 0,010 s |
-| `time_connect` | 0,030 s |
-| `time_appconnect` | 0,070 s |
-| `time_starttransfer` | 2,470 s |
-| `time_total` | 2,520 s |
+| `time_namelookup` | 0.010 s |
+| `time_connect` | 0.030 s |
+| `time_appconnect` | 0.070 s |
+| `time_starttransfer` | 2.470 s |
+| `time_total` | 2.520 s |
 
-Suy ra DNS ~10 ms, TCP sau DNS ~20 ms, TLS sau TCP ~40 ms, **khoảng chờ tới byte đầu sau TLS ~2,40 s** và tải phần còn lại ~50 ms. Chưa đủ để quy 2,40 giây này cho backend: cần so sánh với proxy upstream timing, app span và đường truyền giữa proxy với server.
+Derived phases: DNS ~10 ms, TCP ~20 ms, TLS ~40 ms, **post-TLS wait to first byte ~2.40 s**, and remaining transfer ~50 ms. You still cannot blame all 2.40 seconds on the backend without comparing proxy upstream timings, app spans, and proxy-to-server transit.
 
-Có thể kiểm tra IP trong một thử nghiệm có kiểm soát bằng `--resolve api.example.test:443:192.0.2.10` để ánh xạ tên→IP cho lệnh curl mà vẫn dùng hostname cho TLS SNI/xác minh chứng chỉ. Tuy vậy, thao tác này có thể **đi đường khác CDN/LB**, và IP phải thực sự phục vụ chứng chỉ/hostname tương ứng; không dùng để kết luận về DNS thật nếu chưa xác định điều kiện kiểm thử.
+In controlled tests, `--resolve api.example.test:443:192.0.2.10` maps hostname→IP for curl while preserving hostname for TLS SNI and cert verification. Note this can **route differently from CDN/LB**, and the target IP must serve the matching cert/hostname; do not use it to draw conclusions about live DNS without documenting test conditions.
 
-### 8.2. Bắt gói phạm vi hẹp với tcpdump
+### 8.2. Narrow Packet Capture with `tcpdump`
 
 ~~~bash
-# Chỉ thực hiện trên sensor/test host được quản lý và có quyền.
-# Thư mục phải đặt trên vùng lưu mã hóa, hạn chế quyền truy cập.
+# Run only on a managed, authorized sensor/test host.
+# Directory must reside on encrypted, access-controlled storage.
 sudo install -d -m 0700 /var/secure-pcap
 
-# Ví dụ Linux: tối đa 120 giây hoặc 50.000 packet.
+# Linux example: cap at 120 seconds or 50,000 packets.
 sudo timeout --signal=INT 120s tcpdump \
   -i eth0 -nn -s 128 -c 50000 \
   -w /var/secure-pcap/diagnose-api.pcap \
   'host 192.0.2.10 and (tcp port 443 or udp port 443)'
 
-# Kiểm tra định dạng/bản ghi trên một bản capture của bạn:
+# Inspect format/records on your own capture:
 sudo tcpdump -nn -r /var/secure-pcap/diagnose-api.pcap -c 20
 ~~~
 
-Diễn giải:
+Notes:
 
-- `-i eth0` chỉ là interface ví dụ. Với mạng chứa VLAN, tunnel và proxy cần xác nhận bắt đúng điểm; `host` chỉ áp dụng cho địa chỉ có thể quan sát tại sensor (trước/sau NAT có thể khác).
-- `-s 128` ghi tối đa 128 byte mỗi packet từ vị trí bắt; không bảo đảm chỉ giữ header vì VLAN, IPv6 extension và encapsulation có kích thước khác nhau. Nếu cần phân tích payload/HTTP plaintext phải xem xét mức bảo vệ dữ liệu và phê duyệt.
-- `-c` và `timeout` khống chế tài nguyên. Mã thoát 124 của GNU timeout có thể biểu thị hết hạn mặc dù PCAP đã được ghi; kiểm tra file và log.
-- Lệnh chỉ lọc cổng 443, không bắt DNS hoặc lưu lượng backend cổng khác; điều tra DNS có thể cần capture riêng đúng resolver/cổng và quyền.
-- Tránh lưu PCAP plaintext vào Downloads, ticket hoặc thư mục chia sẻ; giới hạn retention và quyền truy cập vì IP, timing, SNI hiện diện tùy giao thức, đôi khi cả token/payload.
+- `-i eth0` is an example interface. With VLANs, tunnels, and proxies, verify the right capture point; `host` applies only to addresses visible at that sensor (pre/post-NAT may differ).
+- `-s 128` captures at most 128 bytes per packet from the capture point; does not guarantee headers-only since VLANs, IPv6 extensions, and encapsulation vary. Inspecting plaintext payloads/HTTP requires data protection review and approval.
+- `-c` and `timeout` bound resources. GNU `timeout` exit code 124 marks timer expiry even when the PCAP wrote cleanly; verify file and logs.
+- This filter covers port 443 only, omitting DNS or alternate backend ports; DNS investigations need scoped resolver captures.
+- Never drop plaintext PCAPs into Downloads, tickets, or shared folders; enforce retention and access controls since IPs, timing, visible SNI, and sometimes tokens/payloads remain sensitive.
 
-**Không thay full capture bằng lệnh chụp toàn bộ phân đoạn mạng không giới hạn thời gian.** Nếu điểm quan sát không có quyền thấy nội dung mã hóa, hãy dùng metadata và logs, đừng tự ý thu thập khóa TLS.
+**Never replace narrow captures with unbounded full-segment captures.** Where encryption blocks payload visibility, use metadata and logs rather than harvesting TLS keys.
 
-### 8.3. Display filters hữu ích trong Wireshark
+### 8.3. Useful Display Filters in Wireshark
 
-| Mục đích | Display filter (Wireshark) | Cần nhớ |
+| Purpose | Display Filter (Wireshark) | Watch-Outs |
 |---|---|---|
-| TCP đến/từ host IPv4 | `ip.addr == 192.0.2.10 && tcp` | Với IPv6 dùng `ipv6.addr`; host NAT có thể đổi |
-| Chỉ SYN khởi đầu | `tcp.flags.syn == 1 && tcp.flags.ack == 0` | Không bắt được phiên đã mở trước lúc capture |
-| TCP reset | `tcp.flags.reset == 1` | Phải xác minh bên thực sự phát RST |
-| Retransmission gợi ý | `tcp.analysis.retransmission` | Heuristic phụ thuộc độ đầy đủ và góc capture |
-| Fast retransmission | `tcp.analysis.fast_retransmission` | Không chứng minh điểm rơi packet |
-| Zero Window | `tcp.analysis.zero_window` | Có thể do app ở đầu nhận không đọc nhanh |
-| DNS response không thành công | `dns.flags.response == 1 && dns.flags.rcode != 0` | Timeout không tạo response; dùng thêm timeline |
-| TLS alert thấy được | `tls.alert_message` | Một số TLS 1.3 alert bị mã hóa |
-| HTTP 5xx đọc được | `http.response.code >= 500` | Chỉ áp dụng nếu traffic HTTP được dissector giải mã/hiển thị |
-| QUIC packet | `quic` | Không có nghĩa đọc được stream HTTP/3 |
+| TCP to/from IPv4 host | `ip.addr == 192.0.2.10 && tcp` | Use `ipv6.addr` for IPv6; NAT changes IPs |
+| Initial SYN only | `tcp.flags.syn == 1 && tcp.flags.ack == 0` | Misses sessions opened before capture |
+| TCP reset | `tcp.flags.reset == 1` | Must verify which side actually sent RST |
+| Suggested retransmission | `tcp.analysis.retransmission` | Heuristic dependent on capture completeness/vantage |
+| Fast retransmission | `tcp.analysis.fast_retransmission` | Does not pinpoint drop location |
+| Zero Window | `tcp.analysis.zero_window` | May reflect slow socket reads by receiving app |
+| Unsuccessful DNS response | `dns.flags.response == 1 && dns.flags.rcode != 0` | Timeouts emit no response; pair with timeline |
+| Visible TLS alert | `tls.alert_message` | TLS 1.3 alerts may be encrypted |
+| Readable HTTP 5xx | `http.response.code >= 500` | Works only when HTTP is decoded/visible |
+| QUIC packets | `quic` | Does not imply readable HTTP/3 streams |
 
-Đây là **display filter** sau khi đã capture: không xóa dữ liệu khỏi file gốc. Với TCP, chọn một flow rồi dùng **Follow → TCP Stream**, **Statistics → TCP Stream Graphs** và **Statistics → I/O Graphs** để xem thứ tự, RTT và diễn biến. Khi TLS mã hóa, Follow TCP Stream thường chỉ cho thấy ciphertext.
+These are post-capture **display filters** that never delete data from the original file. For TCP, select a flow and inspect **Follow → TCP Stream**, **Statistics → TCP Stream Graphs**, and **Statistics → I/O Graphs** to review order, RTT, and trends. Under TLS encryption, Follow TCP Stream shows ciphertext.
 
-Kết quả phân tích TCP có thể sai khi trace chỉ ghi một chiều, bắt giữa phiên, có packet drop tại sensor hoặc bị checksum/segmentation offload. Kiểm tra thống kê packet dropped của tcpdump/Wireshark và vị trí capture trước khi kết luận mất gói.
+TCP analysis can mislead on one-way traces, mid-session starts, sensor drops, or checksum/segmentation offloads. Check `tcpdump`/Wireshark drop stats and capture location before claiming packet loss.
 
-## 9. Phân tích thời gian: chậm do app hay do đường truyền?
+## 9. Timing Analysis: App Slowdown vs. Network Slowdown
 
-Hai loại latency dễ bị nhầm:
+Two frequently confused metrics:
 
-- **Time to first byte (TTFB):** thời gian phía client chờ đến byte đầu tiên của response. Nó bao gồm nhiều pha tùy cách đo và không chỉ là thời gian server xử lý.
-- **Backend processing latency:** thời gian xử lý business logic đo trong backend/tracing, có thể loại trừ hoặc bao gồm database/network calls tùy instrumentation.
+- **Time to first byte (TTFB):** time the client waits for the first byte of the response. Spans multiple phases depending on measurement tool, not purely server execution time.
+- **Backend processing latency:** business-logic duration measured inside backend/tracing, which may exclude or include DB/network calls depending on instrumentation.
 
-### 9.1. Cùng một request, nhiều đồng hồ
+### 9.1. One Request, Multiple Clocks
 
-Giả sử tại client, kết nối TLS hoàn thành vào 10:00:00.100, request được gửi xong vào 10:00:00.120 và byte response đầu tiên nhận vào 10:00:02.500. Khoảng chờ sau khi gửi request là **2,380 giây**.
+Suppose at the client, TLS finishes at `10:00:00.100`, the request finishes sending at `10:00:00.120`, and the first response byte arrives at `10:00:02.500`. Post-request wait is **2.380 seconds**.
 
-Tại proxy, access log cho biết:
+At the proxy, access logs report:
 
 ~~~text
 request_id=abc-123
@@ -353,7 +353,7 @@ upstream_response_wait=2.300s
 response_sent=10:00:02.490Z
 ~~~
 
-Ở app, trace cùng `request_id` ghi:
+At the app, the trace for `request_id` shows:
 
 ~~~text
 handler_total=2.290s
@@ -363,167 +363,167 @@ handler_total=2.290s
   other=0.055s
 ~~~
 
-Trong ví dụ này, **DB query là giả thuyết mạnh nhất** vì một span 2,2 s giải thích gần như toàn bộ khoảng chờ. TCP handshake/TLS ngắn và proxy không ghi upstream connect chậm. Tuy vậy vẫn cần kiểm tra DB span đo gì, có network giữa app và database hay không, và app có queue trước khi nhận request không.
+Here, the **DB query is the strongest hypothesis** since one 2.2 s span explains nearly the entire wait. TCP/TLS setup was brief, and upstream connect was fast. Still verify what the DB span measures, whether a network link sits between app and DB, and whether the app queued before starting the handler.
 
-**Ví dụ đối lập:** nếu app trace chỉ ~20 ms, proxy response_sent sớm nhưng client nhận response sau vài giây, cần xem capture ở proxy/client, đường về, retransmission/receive window, CDN buffering và thiết bị client. Không được dùng phép trừ giữa timestamp hai máy khi đồng hồ chưa đồng bộ; ưu tiên thời lượng đo bởi cùng một hệ thống và kiểm tra độ lệch UTC.
+**Counter-example:** if app traces show ~20 ms and proxy `response_sent` is fast while the client waits seconds, inspect proxy/client captures, return paths, retransmissions/receive windows, CDN buffering, and client devices. Never subtract timestamps across two hosts with unsynchronized clocks; prefer same-host durations and check UTC drift.
 
-### 9.2. Lưu ý với proxy và HTTP/2 multiplexing
+### 9.2. Notes on Proxies and HTTP/2 Multiplexing
 
-Ở proxy, `request_time` và `upstream_response_time` có định nghĩa cụ thể theo sản phẩm/cấu hình, có thể bao gồm thời gian gửi/nhận nội dung và retry. Không được mặc định tất cả đều đo “thời gian CPU của app”. Khi proxy buffer response, thời điểm upstream trả xong có thể khác thời điểm client nhận xong.
+In proxies, `request_time` and `upstream_response_time` carry product-specific definitions that may include body transfer and retries. Never assume they measure "pure app CPU." When proxies buffer responses, upstream completion differs from client delivery completion.
 
-Với HTTP/2, nhiều request chạy đồng thời trong cùng TCP connection; thấy một TCP retransmission chưa xác định request cụ thể bị ảnh hưởng nếu không có khung HTTP/2 đã giải mã hoặc trace. Với QUIC, các stream được vận chuyển trên cùng connection nhưng có cơ chế phục hồi loss khác TCP; cần app metrics và QUIC logs để quy về một request.
+In HTTP/2, many requests share one TCP connection concurrently; a TCP retransmission does not identify which HTTP/2 request suffered without decrypted frames or traces. In QUIC, streams share a connection with different loss recovery; correlate app metrics and QUIC logs to attribute per-request impact.
 
-## 10. Đối chiếu PCAP hai đầu để xác định nơi mất/chậm
+## 10. Comparing Dual-Ended PCAPs to Pinpoint Loss/Delay
 
-Lập một bảng sự kiện tối thiểu từ client và server. Không cần lấy toàn bộ lưu lượng nếu chỉ có một flow đang lỗi.
+Build a concise event table from client and server—no need to capture all traffic when one flow is failing.
 
-| Thời điểm tương đối | Client PCAP | Server/LB PCAP | Nhận định |
+| Relative Time | Client PCAP | Server/LB PCAP | Assessment |
 |---|---|---|---|
-| 0 ms | Gửi SYN | Nhận SYN | SYN đã đến điểm B |
-| 10 ms | Nhận SYN-ACK | Gửi SYN-ACK | Đường đi về có phản hồi |
-| 20 ms | Gửi request data | Nhận data và ACK | TCP stack B nhận byte |
-| 30–2.030 ms | Chờ, không thấy response | Không có response từ B | Kiểm tra app/proxy queue, backend, chưa kết luận mạng tốt hoàn toàn |
-| 2.040 ms | Nhận data response | B gửi data response | Thời gian chờ nằm trước thời điểm server gửi response |
+| 0 ms | Sends SYN | Receives SYN | SYN reached point B |
+| 10 ms | Receives SYN-ACK | Sends SYN-ACK | Return path responds |
+| 20 ms | Sends request data | Receives data and ACKs | B's TCP stack received bytes |
+| 30–2,030 ms | Waits, sees no response | Emits no response from B | Check app/proxy queues, backend; don't declare network 100% healthy yet |
+| 2,040 ms | Receives response data | B sends response data | Wait occurred before server emitted response |
 
-Khi so sánh, phải cân nhắc:
+When comparing, verify:
 
-- PCAP đã bắt từ đầu phiên chưa; sensor có bị drop packet không?
-- Timestamp hai đầu có lệch và có cùng độ chính xác không? Nên dựa trên trình tự và mốc đồng hồ đồng bộ.
-- TCP có bị kết thúc ở LB/proxy không? Nếu có, tạo **hai bảng riêng**: client↔proxy và proxy↔app.
-- NAT, TCP seq translation, tunneling, load balancing, IPv6 và đường đi bất đối xứng có làm thay đổi cách xác định cùng flow không?
-- Host TCP stack ACK dữ liệu trước khi ứng dụng xử lý; ACK chỉ khẳng định ở tầng TCP.
-- Bên nhận quảng bá window và app socket reads có chỉ ra nghẽn nội bộ không?
+- Did captures start from session open; did sensors drop packets?
+- Are timestamps skewed or at different precision? Rely on ordering and synchronized clocks.
+- Does an LB/proxy terminate TCP? If so, build **two separate tables**: client↔proxy and proxy↔app.
+- Do NAT, TCP seq translation, tunnels, load balancing, IPv6, or asymmetric routing alter flow matching?
+- Host TCP stacks ACK bytes before app processing; ACK confirms TCP layer only.
+- Do receiver windows and app socket reads show internal stalls?
 
-Khi packet được gửi tại A nhưng không thấy tại B, cần xác nhận cảm biến ở B chắc chắn quan sát đúng hướng/flow. Sau đó mới khoanh vùng từ A tới B, thu thêm firewall/session logs hoặc bắt tại một điểm trung gian có thẩm quyền.
+When packets leave A yet miss B, first verify B's sensor monitors the right direction/flow. Then narrow between A and B using firewall/session logs or authorized intermediate captures.
 
-## 11. Các tình huống chẩn đoán mẫu
+## 11. Sample Diagnostic Scenarios
 
-### Tình huống A — API trả HTTP 504 sau đúng 30 giây
+### Scenario A — API Returns HTTP 504 After Exactly 30 Seconds
 
-**Hiện tượng:** client mở TCP/TLS nhanh, gọi `POST /orders` rồi nhận 504 sau khoảng 30 giây. PCAP tại client không thấy retransmission đáng kể.
+**Symptom:** client opens TCP/TLS fast, calls `POST /orders`, and gets 504 after ~30 seconds. Client PCAP shows negligible retransmissions.
 
-**Điều tra:** proxy log ghi upstream timed out sau 30 s; trace ở app ghi một truy vấn SQL chờ khóa 45 s. Kết luận phù hợp: proxy trả timeout do upstream xử lý lâu, nguyên nhân sâu có thể là database lock. Firewall không mất gói ở flow client↔proxy **không chứng minh** flow app↔DB không có sự cố; cần xác minh dependency span và DB.
+**Investigation:** proxy logs show upstream timed out at 30 s; app traces show a SQL query blocked on a lock for 45 s. Sound conclusion: proxy timed out waiting on slow upstream, rooted in a database lock. Clean client↔proxy firewall flows **do not prove** app↔DB is healthy; check dependency spans and DB metrics.
 
-**Hành động:** nhóm ứng dụng/DB kiểm tra transaction và contention; nhóm proxy đối chiếu timeout, retry policy và circuit breaker, tránh chỉ tăng timeout để che vấn đề.
+**Action:** app/DB teams inspect transactions and contention; proxy team reviews timeouts, retry policies, and circuit breakers rather than masking the issue by raising timeouts.
 
-### Tình huống B — Chỉ người dùng qua VPN bị time out kết nối
+### Scenario B — Only VPN Users Hit Connection Timeouts
 
-**Hiện tượng:** cùng API, thiết bị ngoài VPN thành công, thiết bị qua VPN gửi SYN lặp nhiều lần và không thấy SYN-ACK.
+**Symptom:** same API works off-VPN, while VPN devices emit repeated SYNs with no SYN-ACK.
 
-**Điều tra:** PCAP ở ứng dụng không thấy SYN của client VPN, nhưng VPN firewall log có deny theo dải IP sau khi thay đổi chính sách. Kết luận có căn cứ: traffic bị chặn ở chính sách mạng/đường VPN trước khi đến dịch vụ.
+**Investigation:** app PCAP sees zero SYNs from VPN clients, while VPN firewall logs show IP-range denies after a policy change. Sound conclusion: traffic is blocked by VPN/network policy before reaching the service.
 
-**Hành động:** kiểm tra đúng policy, route và rule precedence; sửa theo quy trình thay đổi đã được phê duyệt. Sau sửa, capture ở client/server chứng minh TCP setup và request thành công; kiểm tra IDS/IPS không phát sinh cảnh báo bất thường.
+**Action:** inspect policies, routes, and rule precedence; remediate via approved change control. Afterward, verify client/server captures show clean TCP setup and requests, and IDS/IPS emits no false alerts.
 
-### Tình huống C — Trang web tải chậm dù backend xử lý nhanh
+### Scenario C — Web Page Downloads Slowly Despite Fast Backend
 
-**Hiện tượng:** app trace chỉ 50 ms; proxy bắt đầu gửi response sau 80 ms nhưng client mất 8 giây để tải file 20 MB.
+**Symptom:** app trace takes 50 ms; proxy begins replying at 80 ms, yet the client needs 8 seconds to download 20 MB.
 
-**Điều tra:** PCAP thấy tốc độ thấp, nhiều retransmission phía proxy, RTT biến động; interface metrics ở đường WAN có packet drops. Đồng thời cần loại trừ client đọc chậm (zero window), proxy throttling hoặc disk bottleneck.
+**Investigation:** PCAP shows low throughput, heavy proxy-side retransmissions, and fluctuating RTT; WAN interface metrics show packet drops. Also rule out slow client reads (zero window), proxy throttling, or disk bottlenecks.
 
-**Kết luận:** có bằng chứng nghiêng về nghẽn/mất gói trên đường truyền response; chỉ kết luận khi đối chiếu điểm phát/nhận, counters và giai đoạn có loss.
+**Conclusion:** evidence points toward congestion/packet loss on the response path; confirm by comparing send/receive points, counters, and loss phase.
 
-### Tình huống D — TLS lỗi sau khi thay chứng chỉ
+### Scenario D — TLS Fails After Certificate Rotation
 
-**Hiện tượng:** TCP connection thành công nhưng client báo certificate verify failed; một số thiết bị vẫn truy cập được.
+**Symptom:** TCP connects cleanly, yet clients fail certificate verification; a few devices still work.
 
-**Điều tra:** kiểm tra certificate chain, SAN/hostname, client trust store, đồng hồ và TLS termination point. PCAP cho thấy handshake chưa đi tới dữ liệu ứng dụng; log gateway cho biết missing intermediate certificate.
+**Investigation:** check certificate chain, SAN/hostname, client trust stores, clocks, and TLS termination points. PCAP shows handshake stalling before app data; gateway logs report a missing intermediate certificate.
 
-**Kết luận:** lỗi cấu hình chứng chỉ ở tầng TLS, không phải mất IP connectivity. Thay đúng chain, xác minh các client đại diện; không tắt xác minh chứng chỉ.
+**Conclusion:** TLS-layer certificate misconfiguration, not lost IP connectivity. Deploy the full chain and test representative clients—never disable verification.
 
-### Tình huống E — Retransmission nhưng root cause không nằm ở router
+### Scenario E — Retransmissions Rooted Outside Routers
 
-**Hiện tượng:** người dùng gọi API hàng loạt; response chậm, Wireshark hiện `Zero Window` và retransmissions.
+**Symptom:** burst API calls slow down; Wireshark shows `Zero Window` and retransmissions.
 
-**Điều tra:** backend bị GC pause, tiến trình đọc socket không kịp; receive buffer đầy, cửa sổ đóng. Một số gói được gửi lại do timeout. Sau khi sửa GC/worker sizing, cửa sổ nhận bình thường và response latency giảm.
+**Investigation:** backend suffers GC pauses, stalling socket reads; receive buffers fill and windows close. Timeouts trigger some retransmissions. Fixing GC/worker sizing restores open windows and lowers latency.
 
-**Kết luận:** PCAP chứng minh hiện tượng ở tầng transport nhưng phối hợp với host/app metrics mới chỉ ra nguyên nhân ở xử lý ứng dụng. Đừng tự động quy mọi retransmission cho “mạng yếu”.
+**Conclusion:** PCAP reveals transport symptoms, while pairing host/app metrics pinpoints application processing. Never blame every retransmission on "bad network."
 
-### Tình huống F — DNS phân giải được nhưng dẫn đến sai môi trường
+### Scenario F — DNS Resolves, Yet Routes to Wrong Environment
 
-**Hiện tượng:** một nhóm người dùng nhận giao diện cũ, API trả 404; những người khác bình thường.
+**Symptom:** one user group sees an old UI and API 404s; others succeed.
 
-**Điều tra:** so sánh A/AAAA records, TTL, resolver cache, split-horizon DNS và hostname cấu hình trên client. Một resolver trả IP staging trong khi resolver khác trả production.
+**Investigation:** compare A/AAAA records, TTLs, resolver caches, split-horizon DNS, and client hostnames. One resolver serves staging IPs while another serves production.
 
-**Kết luận:** nguyên nhân nằm ở cấu hình/phân phối DNS; HTTP 404 là triệu chứng của việc truy cập sai backend. Sau sửa, theo dõi TTL và cache trước khi tuyên bố toàn bộ client đã hồi phục.
+**Conclusion:** DNS configuration/distribution issue; HTTP 404 is merely a symptom of hitting the wrong backend. After fixing, watch TTLs and cache expiry before declaring full recovery.
 
-## 12. Phân công xử lý dựa trên bằng chứng
+## 12. Evidence-Based Escalation and Handoff
 
-Khi cần chuyển vụ việc giữa nhóm network, security và application, một phiếu điều tra nên đủ thông tin để người tiếp nhận kiểm chứng độc lập:
+When transferring incidents across network, security, and application teams, tickets should let recipients verify findings independently:
 
 ~~~text
 Incident ID: INC-2026-115
-Triệu chứng: POST /orders trả 504, p95=30s, xảy ra từ 10:00Z
-Phạm vi: chỉ vùng B, 12% requests, client qua VPN
-Điểm quan sát: client VPN, ingress LB, application trace
-Dấu hiệu: TCP/TLS thành công; proxy tạo 504 sau upstream timeout
+Symptom: POST /orders returns 504, p95=30s, started 10:00Z
+Scope: region B only, 12% of requests, VPN clients
+Observation points: VPN client, ingress LB, application trace
+Signals: TCP/TLS succeed; proxy returns 504 after upstream timeout
 Evidence: trace abc-123, firewall session 456, PCAP ID cap-789
-Giả thuyết: upstream backend đợi DB lock
-Chưa xác minh: app-to-DB RTT tại thời điểm lỗi
-Owner phối hợp: App + DB; Network kiểm tra path dependency
-Biện pháp/đánh giá: kiểm tra lock, so sánh trace và latency sau sửa
+Hypothesis: upstream backend waiting on DB lock
+Unverified: app-to-DB RTT during failure window
+Coordinating owners: App + DB; Network verifies path dependencies
+Next steps/validation: inspect locks, compare post-fix traces and latency
 ~~~
 
-Không đính kèm PCAP thô hoặc access token vào ticket công khai. Lưu capture trong kho được mã hóa, chỉ cấp quyền theo vụ việc, giới hạn thời gian, xóa bản sao đúng chính sách retention; chỉ dẫn tham chiếu tới evidence khi chuyển việc.
+Never attach raw PCAPs or access tokens to public tickets. Store captures in encrypted vaults with case-scoped access, bounded retention, and policy-compliant deletion; reference evidence IDs in handoffs.
 
-### 12.1. Mức độ tự tin của kết luận
+### 12.1. Conclusion Confidence Levels
 
-Một báo cáo tốt tách ba mức:
+Strong reports separate three tiers:
 
-- **Quan sát:** “client gửi SYN ba lần trong PCAP và không ghi nhận SYN-ACK.”
-- **Giả thuyết:** “đường VPN hoặc ACL có thể làm mất phản hồi.”
-- **Xác nhận:** “log firewall tại gateway ghi deny đúng flow và timestamp; sau cập nhật rule đã được phê duyệt, SYN/SYN-ACK/ACK và API request thành công.”
+- **Observed:** "Client sent three SYNs in PCAP with no SYN-ACK recorded."
+- **Hypothesis:** "VPN path or ACL may be dropping return traffic."
+- **Confirmed:** "Gateway firewall logs show deny matching flow and timestamp; after approved rule update, SYN/SYN-ACK/ACK and API requests succeeded."
 
-Cụm từ “không thấy” trong một capture nên đi cùng **tên sensor, chiều traffic và giới hạn thu thập**, tránh trình bày như chứng cứ tuyệt đối về điều không xảy ra trên hệ thống.
+Phrases like "not seen" in a capture should cite **sensor name, traffic direction, and capture limits**, never presented as absolute proof of system-wide absence.
 
-## 13. Những ngộ nhận phổ biến
+## 13. Common Misconceptions
 
-1. **Ping chạy được nên network không lỗi.** ICMP echo có thể đi đường và chính sách khác TCP/UDP, lại không kiểm tra TLS, HTTP, path MTU hoặc tình trạng proxy.
-2. **TCP ACK nghĩa là ứng dụng đã xử lý.** ACK xác nhận tầng vận chuyển nhận byte; request có thể còn ở kernel buffer, proxy queue hoặc app queue.
-3. **Có RST chắc chắn firewall cắt.** RST có thể xuất phát từ kernel, application, proxy, gateway hoặc thiết bị khác.
-4. **Retransmission luôn do packet loss trên dây.** Còn có ACK loss, reorder, host overload, capture artifacts và retransmission không cần thiết.
-5. **HTTP 500/504 là lỗi ứng dụng hoặc lỗi mạng một cách tuyệt đối.** Cần biết thành phần phát status và nguyên nhân ở upstream/dependency.
-6. **Không thấy HTTP request trong PCAP nghĩa là client không gửi.** Có thể bị TLS mã hóa, dùng HTTP/2 hoặc HTTP/3, bắt sai interface hoặc file bị cắt gói.
-7. **Client TTFB bằng thời gian xử lý backend.** TTFB chứa nhiều pha và có thể bị proxy buffer, network và connection setup tác động.
-8. **Thử bằng curl thành công chứng minh browser không lỗi.** Browser có cookie/auth, HTTP/3, proxy settings, cache, CORS, JavaScript và connection reuse khác.
-9. **Chỉ capture tại LB là đủ.** TLS termination, NAT, backend network và proxy buffering làm khác biệt client↔LB và LB↔server.
-10. **Đổi timeout lớn hơn tức là đã sửa sự cố.** Có thể chỉ trì hoãn lỗi và tăng số kết nối chờ; phải điều tra nút thắt và giới hạn tài nguyên.
+1. **Ping works, so the network is healthy.** ICMP echo can traverse different paths/policies from TCP/UDP and tests neither TLS, HTTP, path MTU, nor proxy states.
+2. **TCP ACK means the app processed the request.** ACK confirms transport receipt; requests may still sit in kernel buffers, proxy queues, or app queues.
+3. **RST guarantees a firewall cut the connection.** RSTs can come from kernels, applications, proxies, gateways, or other devices.
+4. **Retransmissions always mean wire packet loss.** ACK loss, reordering, host overload, capture artifacts, and spurious retransmits also occur.
+5. **HTTP 500/504 are purely app or purely network errors.** Identify which component emitted the status and inspect upstream/dependencies.
+6. **No HTTP request in PCAP means the client never sent one.** Traffic may be TLS-encrypted, HTTP/2 or HTTP/3, on another interface, or truncated.
+7. **Client TTFB equals backend processing time.** TTFB spans multiple phases and shifts with proxy buffering, network transit, and connection setup.
+8. **Successful `curl` proves browsers work too.** Browsers differ in cookies/auth, HTTP/3, proxy configs, caches, CORS, JavaScript, and connection reuse.
+9. **Capturing only at the LB is enough.** TLS termination, NAT, backend networks, and proxy buffering separate client↔LB from LB↔server.
+10. **Raising timeouts fixes the incident.** It often merely delays errors and exhausts socket pools; fix the underlying bottleneck and resource limits.
 
-## 14. Checklist điều tra nhanh
+## 14. Quick Investigation Checklist
 
-- [ ] Đã có thời điểm, endpoint, request ID, phạm vi user và cách tái hiện.
-- [ ] Đã ghi baseline: error rate, p95/p99, DNS/TCP/TLS/TTFB/total, theo vùng và giao thức.
-- [ ] Đã kiểm tra DNS/cache/IPv4/IPv6 và tên dịch vụ đích chính xác.
-- [ ] Đã phân biệt không thiết lập kết nối, TLS lỗi, HTTP lỗi và response chậm.
-- [ ] Đã xác định điểm kết thúc TCP/TLS, LB/proxy/NAT và điểm capture.
-- [ ] Đã kiểm tra SYN/SYN-ACK/ACK, RST/FIN, retransmission, RTT, zero window và packet drops.
-- [ ] Đã đối chiếu PCAP, firewall logs, proxy timings, app trace và dependency metrics với timestamp đồng bộ.
-- [ ] Đã kiểm tra các yếu tố QUIC, HTTP/2, MTU, proxy buffering hoặc offload khi liên quan.
-- [ ] Đã phân tách quan sát, giả thuyết, bằng chứng xác nhận và phạm vi chưa xác minh.
-- [ ] Đã ghi owner khắc phục, cách kiểm tra hồi phục và lịch theo dõi sau sửa.
-- [ ] Đã giới hạn phạm vi thu thập và bảo vệ PCAP theo chính sách dữ liệu nhạy cảm.
+- [ ] Recorded exact timestamps, endpoint, request ID, user scope, and reproduction steps.
+- [ ] Captured baseline: error rate, p95/p99, DNS/TCP/TLS/TTFB/total by region and protocol.
+- [ ] Verified DNS/caches/IPv4/IPv6 and exact target service name.
+- [ ] Separated connection failures, TLS errors, HTTP errors, and slow responses.
+- [ ] Identified TCP/TLS termination points, LB/proxy/NAT hops, and capture vantages.
+- [ ] Inspected SYN/SYN-ACK/ACK, RST/FIN, retransmissions, RTT, zero windows, and packet drops.
+- [ ] Correlated PCAPs, firewall logs, proxy timings, app traces, and dependency metrics with synchronized timestamps.
+- [ ] Checked QUIC, HTTP/2, MTU, proxy buffering, or offloading where relevant.
+- [ ] Separated observations, hypotheses, corroborating evidence, and unverified scope.
+- [ ] Assigned remediation owner, recovery verification tests, and post-fix monitoring schedule.
+- [ ] Bounded collection scope and protected PCAPs per sensitive-data policies.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Client gửi SYN nhưng không thấy SYN-ACK. Có thể kết luận server không phản hồi không?
+**Question 1.** Client sends SYN yet sees no SYN-ACK. Can you conclude the server is unresponsive?
 
-*Gợi ý:* Chưa. Bắt tại server/LB, kiểm tra routing/ACL/NAT, capture loss và đường về rồi mới xác định vị trí thất bại.
+*Hint:* Not yet. Capture at the server/LB and check routing/ACLs/NAT, capture drops, and the return path before locating the failure.
 
-**Câu 2.** Curl báo DNS 10 ms, TCP 30 ms, TLS 70 ms, TTFB 2.470 ms. Thời gian từ hoàn tất TLS đến byte đầu khoảng bao lâu?
+**Question 2.** `curl` reports DNS 10 ms, TCP 30 ms, TLS 70 ms, TTFB 2,470 ms. Roughly how long elapsed from TLS completion to the first response byte?
 
-*Đáp án:* Khoảng **2.400 ms** theo phép trừ các mốc cộng dồn. Chưa thể quy toàn bộ cho backend nếu thiếu proxy/tracing.
+*Answer:* Roughly **2,400 ms** by subtracting cumulative milestones. You cannot assign all of it to the backend without proxy/tracing evidence.
 
-**Câu 3.** PCAP có nhiều `tcp.analysis.retransmission`, nhưng ứng dụng bên nhận bị kẹt GC và quảng bá zero window. Nên gọi là lỗi gì?
+**Question 3.** PCAP shows many `tcp.analysis.retransmission` flags while the receiving app is stuck in GC and advertising zero window. How should this be classified?
 
-*Đáp án:* Cần phân tích nguyên nhân ở app/host đọc socket chậm và tác động transport; nhãn retransmission riêng lẻ không chứng minh lỗi router.
+*Answer:* Investigate slow socket reads at the receiving app/host and resulting transport effects; isolated retransmission labels do not prove a router fault.
 
-**Câu 4.** HTTP 504 là do thành phần nào trả, và làm sao chứng minh?
+**Question 4.** Which component returns HTTP 504, and how do you prove it?
 
-*Đáp án:* Thường gateway/proxy trả sau upstream timeout. Xem access/error logs và request trace để xác định chính xác thành phần phát và nguyên nhân upstream không kịp trả.
+*Answer:* Usually a gateway/proxy after an upstream timeout. Inspect proxy access/error logs and request traces to prove which hop emitted 504 and why upstream stalled.
 
-**Câu 5.** Vì sao PCAP thông thường không hiển thị body của HTTPS hoặc HTTP/3?
+**Question 5.** Why don't standard PCAPs show HTTPS or HTTP/3 request bodies?
 
-*Đáp án:* Nội dung được TLS/QUIC mã hóa; phân tích cần logs/tracing hoặc dữ liệu giải mã trong phạm vi được cho phép. Không nên bật thu khóa/giải mã tràn lan.
+*Answer:* Payloads are encrypted by TLS/QUIC; analysis requires logs/tracing or authorized decryption within scope. Never enable broad key collection/decryption indiscriminately.
 
 ---
 
-**Ghi nhớ:** Khoanh vùng sự cố theo **DNS → kết nối TCP/QUIC → TLS → HTTP → ứng dụng/dependency → truyền response**. Mỗi nhận định phải gắn với packet, log, span hoặc metric cụ thể; khi dữ liệu từ nhiều điểm mâu thuẫn, tìm điểm kết thúc kết nối và sai khác trong đường đi trước khi kết luận lỗi thuộc nhóm network hay application.
+**Remember:** Isolate faults across **DNS → TCP/QUIC connect → TLS → HTTP → app/dependencies → response delivery**. Tie every claim to specific packets, logs, spans, or metrics; when multi-point data conflicts, pinpoint where connections terminate and paths diverge before labeling a fault network or application.

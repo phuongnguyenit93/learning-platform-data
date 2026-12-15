@@ -1,149 +1,149 @@
 # Authenticated identity
 
-## 1. Danh tính đã xác thực là gì?
+## 1. What is an authenticated identity?
 
-**Authenticated identity** là danh tính mà một thành phần đã chấp nhận sau khi kiểm tra bằng chứng xác thực theo cơ chế và quan hệ tin cậy được cấu hình. Trong ứng dụng, kết quả này thường được biểu diễn bằng một **principal** cùng ngữ cảnh xác thực, rồi gắn vào phiên hoặc yêu cầu đang xử lý.
+An **authenticated identity** is an identity that a component has accepted after verifying authentication evidence according to a configured mechanism and trust relationship. In an application, this result is typically represented by a **principal** together with an authentication context, which is then attached to the active session or request being processed.
 
-Ví dụ, một yêu cầu tự khai báo `userId = usr_710` chưa chứng minh người gửi được sử dụng danh tính đó. Sau khi kiểm tra thông tin đăng nhập, phiên hoặc token hợp lệ, ứng dụng mới có căn cứ gắn yêu cầu với `usr_710`.
+For example, a request self-declaring `userId = usr_710` does not prove that the sender is authorized to use that identity. Only after checking valid credentials, a session, or a token does the application have grounds to bind the request to `usr_710`.
 
-Khái niệm này trả lời một câu hỏi có phạm vi rõ ràng: **hệ thống đã chấp nhận chủ thể nào, dựa trên bằng chứng nào, trong ngữ cảnh nào?** Nó không tự trả lời chủ thể được làm gì, cũng không bảo đảm người đang sử dụng thông tin xác thực là người sở hữu hợp pháp nếu thông tin đó đã bị đánh cắp.
+This concept answers a clearly scoped question: **which subject has the system accepted, based on what evidence, and in what context?** It does not by itself answer what the subject is allowed to do, nor does it guarantee that the person currently using the credentials is their legitimate owner if those credentials were stolen.
 
-Trong nền tảng IAM, authenticated identity là cầu nối giữa xác thực và kiểm soát quyền. RBAC, ABAC, quản lý phiên, SSO, OAuth/OIDC, danh tính workload và kiểm toán đều cần một cách biểu diễn chủ thể đáng tin cậy trước khi sử dụng thông tin đó.
+In an IAM platform, authenticated identity serves as the bridge between authentication and access control. RBAC, ABAC, session management, SSO, OAuth/OIDC, workload identity, and auditing all need a trustworthy representation of the subject before using that information.
 
-Sau bài này, người học cần phân biệt được danh tính khai báo với danh tính đã được chấp nhận, hiểu các dữ kiện cần giữ trong ngữ cảnh xác thực và nhận ra khi nào một thông tin về người dùng chưa đủ tin cậy để đưa vào quyết định quyền.
+After this lesson, learners should be able to distinguish a claimed identity from an accepted identity, understand the facts that must be preserved in an authentication context, and recognize when information about a user is not yet trustworthy enough to feed into authorization decisions.
 
-## 2. Phân biệt các trạng thái của thông tin danh tính
+## 2. Distinguishing states of identity information
 
-Một hệ thống có thể nhìn thấy nhiều thông tin về danh tính trước khi xác thực thành công. Các thông tin đó không có cùng giá trị tin cậy.
+A system may observe many pieces of identity information before authentication succeeds. Those pieces of information do not carry the same trust value.
 
-| Khái niệm | Ý nghĩa | Ví dụ | Có thể dùng như principal đã xác thực không? |
+| Concept | Meaning | Example | Can it be used as an authenticated principal? |
 | --- | --- | --- | --- |
-| Claimed identity | Danh tính bên gửi tự khai báo | Tên đăng nhập trong form | Chưa thể |
-| Identity record | Hồ sơ được lưu trong hệ thống | Bản ghi tài khoản `usr_710` | Việc bản ghi tồn tại chưa đủ |
-| Presented evidence | Bằng chứng được gửi để kiểm tra | Cookie phiên, mật khẩu, token, chứng thư | Chưa thể chỉ vì nó đã xuất hiện |
-| Authenticated identity | Danh tính được chấp nhận sau kiểm tra thích hợp | Principal được tạo sau khi phiên hợp lệ | Có, trong phạm vi tin cậy đã xác định |
-| Authorization decision | Kết luận quyền cho yêu cầu cụ thể | Cho phép đọc hồ sơ của chính mình | Cần đánh giá riêng |
+| Claimed identity | Identity self-declared by the sender | Username in a form | Not yet |
+| Identity record | Profile stored in the system | Account record `usr_710` | Mere existence of the record is not enough |
+| Presented evidence | Evidence submitted for verification | Session cookie, password, token, certificate | Not simply because it was presented |
+| Authenticated identity | Identity accepted after appropriate verification | Principal created after a valid session | Yes, within the defined trust scope |
+| Authorization decision | Permission conclusion for a specific request | Allowing reading one's own profile | Must be evaluated separately |
 
-Một token có trường `sub` không tự tạo ra authenticated identity. Một chứng thư có tên dịch vụ cũng vậy. Bên nhận phải kiểm tra bằng chứng và xác định cách ánh xạ nó sang chủ thể trong miền quản lý của mình.
+A token with a `sub` field does not by itself create an authenticated identity. Neither does a certificate containing a service name. The relying party must verify the evidence and determine how to map it to a subject within its own management domain.
 
-Cũng cần phân biệt **identity proofing** với authentication. Identity proofing kiểm chứng thông tin về con người trong quá trình đăng ký hoặc nâng mức bảo đảm danh tính. Authentication kiểm tra bằng chứng gắn với danh tính khi đăng nhập hoặc truy cập. Một tài khoản xác minh qua email có thể chứng minh quyền kiểm soát hộp thư theo quy trình đã dùng, nhưng chưa tự chứng minh danh tính pháp lý hoặc quan hệ lao động.
+It is also necessary to distinguish **identity proofing** from authentication. Identity proofing verifies information about a human during registration or when raising the identity assurance level. Authentication verifies evidence bound to an identity at sign-in or access time. An account verified via email may prove control over a mailbox under the process used, yet does not by itself prove legal identity or an employment relationship.
 
-## 3. Danh tính đã xác thực luôn có phạm vi
+## 3. Authenticated identity always has scope
 
-### 3.1. Được xác thực bởi ai và được chấp nhận ở đâu?
+### 3.1. Authenticated by whom and accepted where?
 
-Giả sử doanh nghiệp dùng một IdP để đăng nhập nhiều ứng dụng. IdP xác thực người dùng, nhưng từng ứng dụng vẫn cần xác minh kết quả nhận được theo giao thức và cấu hình của mình.
+Suppose an enterprise uses an IdP to sign in to multiple applications. The IdP authenticates the user, yet each application still needs to verify the received result according to its protocol and configuration.
 
-Không thể suy luận rằng “đã xác thực tại một nơi” đồng nghĩa với “mọi hệ thống đều phải tin”. Ứng dụng cần biết:
+You cannot infer that "authenticated in one place" means "every system must trust it." An application needs to know:
 
-- Nhà cung cấp nào được tin để xác thực chủ thể.
-- Bằng chứng được phát hành cho bên nhận nào.
-- Danh tính bên ngoài được ánh xạ sang tài khoản nội bộ nào.
-- Những phương thức và điều kiện xác thực nào đã được đáp ứng.
-- Kết quả còn hợp lệ tại thời điểm sử dụng hay không.
+- Which provider is trusted to authenticate the subject.
+- Which audience the evidence was issued for.
+- Which internal account the external identity maps to.
+- Which authentication methods and conditions were satisfied.
+- Whether the result is still valid at the time of use.
 
-Chữ ký hợp lệ từ một issuer không được cấu hình tin cậy không đủ để ứng dụng chấp nhận token. Tương tự, token phát hành cho ứng dụng A không tự trở thành bằng chứng hợp lệ để ứng dụng B sử dụng.
+A valid signature from an issuer that is not configured as trusted is not sufficient for an application to accept a token. Similarly, a token issued for application A does not automatically become valid evidence for application B to use.
 
-### 3.2. Chủ thể phải được định danh trong đúng miền
+### 3.2. Subjects must be identified in the right domain
 
-Tên hiển thị, tên đăng nhập và email có thể thay đổi hoặc trùng nhau giữa các hệ thống. Vì vậy, chúng không nên là căn cứ duy nhất để nhận diện một chủ thể ổn định.
+Display names, usernames, and emails can change or collide across systems. Therefore, they should not be the sole basis for identifying a stable subject.
 
-Với danh tính liên kết qua OIDC, ứng dụng thường dùng cặp `iss` và `sub` để nhận diện chủ thể bên ngoài rồi ánh xạ sang mã nội bộ:
+For identities federated via OIDC, applications typically use the `iss` and `sub` pair to identify the external subject and then map it to an internal identifier:
 
 ```text
 (issuer, externalSubject) -> internalSubjectId
 ```
 
-Ví dụ:
+For example:
 
 ```text
 ("https://id.example.test", "opaque-subject-42") -> "usr_710"
 ```
 
-Không mặc định cùng một giá trị `sub` do hai issuer cấp là cùng một người. Cũng không mặc định một người có cùng `sub` ở mọi ứng dụng, vì cách phát hành subject identifier có thể phụ thuộc vào cấu hình và phạm vi liên kết.
+Do not assume that the same `sub` value issued by two issuers refers to the same person. Nor should you assume one person has the same `sub` across every application, because how subject identifiers are issued can depend on configuration and federation scope.
 
-Việc liên kết hai tài khoản cần quy trình riêng. Trùng email không đủ để tự động gộp tài khoản và hợp nhất quyền.
+Linking two accounts requires a dedicated process. A matching email is not enough to automatically merge accounts and combine permissions.
 
-### 3.3. Tenant là một ràng buộc khác với định danh chủ thể
+### 3.3. Tenant is a different constraint from subject identification
 
-Một người có thể tham gia nhiều tổ chức trên cùng nền tảng. Xác định đúng `usr_710` chưa xác định người đó có tư cách gì trong `org_alpha` hoặc `org_beta`.
+One person can participate in multiple organizations on the same platform. Correctly identifying `usr_710` does not determine what standing that person has in `org_alpha` or `org_beta`.
 
-Tenant người dùng chọn là một yêu cầu về phạm vi hoạt động. Máy chủ phải kiểm tra quan hệ thành viên và chính sách tương ứng trước khi sử dụng phạm vi đó. Không lấy một `tenantId` trong request rồi coi đó là thành viên đã được xác minh.
+The tenant a user selects is a request regarding operational scope. The server must check membership and corresponding policies before using that scope. Do not take a `tenantId` from the request and treat it as verified membership.
 
-Authenticated identity có thể cung cấp thông tin phục vụ bước này, nhưng quyết định cho truy cập trong tenant vẫn cần các ràng buộc về quyền và trạng thái thành viên.
+An authenticated identity can provide information supporting this step, yet the decision to grant access within a tenant still requires constraints on permissions and membership status.
 
-## 4. Từ bằng chứng đến principal của yêu cầu
+## 4. From evidence to request principal
 
-Một luồng xử lý có thể được phân tích thành các bước logic:
+A processing flow can be broken down into logical steps:
 
-1. Nhận yêu cầu và xác định cơ chế xác thực được endpoint chấp nhận.
-2. Lấy bằng chứng từ vị trí đã quy định, như cookie phiên hoặc header chứa token.
-3. Kiểm tra bằng chứng theo cơ chế đó.
-4. Trích xuất định danh từ kết quả đã được kiểm chứng.
-5. Ánh xạ chủ thể bên ngoài sang chủ thể nội bộ khi cần.
-6. Áp dụng các điều kiện chấp nhận tài khoản và phiên của ứng dụng.
-7. Tạo ngữ cảnh principal cho yêu cầu.
-8. Đánh giá quyền trước khi thực hiện hành động được bảo vệ.
+1. Receive the request and determine which authentication mechanism the endpoint accepts.
+2. Extract evidence from the designated location, such as a session cookie or a header containing a token.
+3. Verify the evidence according to that mechanism.
+4. Extract identifiers from the verified result.
+5. Map the external subject to an internal subject when needed.
+6. Apply the application's account and session acceptance conditions.
+7. Construct the principal context for the request.
+8. Evaluate permissions before executing the protected action.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu và bằng chứng truy cập"] --> B["Kiểm tra theo cơ chế được cấu hình"]
-    B --> C{"Bằng chứng được chấp nhận?"}
-    C -->|"Không"| X["Từ chối yêu cầu được bảo vệ"]
-    C -->|"Có"| D["Xác định issuer và subject đáng tin"]
-    D --> E["Ánh xạ sang chủ thể nội bộ"]
-    E --> F["Áp dụng điều kiện tài khoản và phiên"]
-    F --> G{"Đủ điều kiện tiếp tục?"}
-    G -->|"Không"| X
-    G -->|"Có"| H["Tạo security context của yêu cầu"]
-    H --> I["Kiểm tra quyền trên hành động và tài nguyên"]
-    I --> J{"Được phép?"}
-    J -->|"Không"| K["Từ chối truy cập"]
-    J -->|"Có"| L["Thực hiện hành động"]
+    A["Request and access evidence"] --> B["Verify per configured mechanism"]
+    B --> C{"Evidence accepted?"}
+    C -->|"No"| X["Deny protected request"]
+    C -->|"Yes"| D["Identify trusted issuer and subject"]
+    D --> E["Map to internal subject"]
+    E --> F["Apply account and session conditions"]
+    F --> G{"Eligible to proceed?"}
+    G -->|"No"| X
+    G -->|"Yes"| H["Create request security context"]
+    H --> I["Check permissions on action and resource"]
+    I --> J{"Permitted?"}
+    J -->|"No"| K["Deny access"]
+    J -->|"Yes"| L["Execute action"]
 ```
 
-Các bước có thể được triển khai trong middleware, thư viện hoặc nhiều dịch vụ. Không nên hiểu đây là yêu cầu bắt buộc về thứ tự gọi của một framework cụ thể.
+These steps can be implemented in middleware, libraries, or across multiple services. This should not be read as a mandatory call order for a specific framework.
 
-Một IdP có thể xác thực thành công, nhưng ứng dụng vẫn từ chối thiết lập phiên vì tài khoản nội bộ bị khóa hoặc chưa được phép sử dụng ứng dụng. Cần giữ rõ sự khác nhau giữa kết quả xác thực ở IdP và điều kiện chấp nhận truy cập tại ứng dụng.
+An IdP may authenticate successfully, yet the application may still refuse to establish a session because the internal account is locked or not yet permitted to use the application. Keep the distinction clear between the authentication result at the IdP and access acceptance conditions at the application.
 
-Nếu endpoint cho phép truy cập ẩn danh, hệ thống cần biểu diễn trạng thái đó rõ ràng. Không biến người dùng ẩn danh thành một tài khoản đã xác thực chỉ để tránh giá trị rỗng trong mã.
+If an endpoint allows anonymous access, the system must represent that state explicitly. Do not turn an anonymous user into an authenticated account merely to avoid null values in code.
 
-## 5. Kiểm tra theo từng loại bằng chứng
+## 5. Verification by evidence type
 
-### 5.1. Cookie phiên
+### 5.1. Session cookies
 
-Trong mô hình phiên phía máy chủ, cookie thường mang một giá trị tham chiếu. Máy chủ dùng giá trị đó để tìm trạng thái phiên, kiểm tra tính hợp lệ rồi lấy principal tương ứng.
+In a server-side session model, a cookie typically carries a reference value. The server uses that value to look up session state, check validity, and retrieve the corresponding principal.
 
-Cookie chứa `userId=usr_710` do client có thể tự sửa không đủ để chứng minh danh tính. Nếu trạng thái phiên được lưu phía client, hệ thống cần cơ chế bảo vệ và kiểm tra phù hợp; không thể tin nội dung chỉ vì nó nằm trong cookie.
+A cookie containing `userId=usr_710` that a client can modify is not sufficient to prove identity. If session state is stored client-side, the system needs appropriate protection and verification mechanisms; you cannot trust content merely because it resides in a cookie.
 
-Phiên phải có vòng đời rõ ràng: thời hạn, giới hạn không hoạt động khi áp dụng, chấm dứt phiên và hành vi khi tài khoản thay đổi trạng thái. Mất cookie không đồng nghĩa máy chủ đã xóa phiên; xóa một phiên cũng không tự chấm dứt mọi phiên ở các ứng dụng SSO khác.
+Sessions must have a clear lifecycle: lifetime, inactivity timeout where applicable, session termination, and behavior when account status changes. Losing a cookie does not mean the server deleted the session; deleting one session does not automatically terminate all sessions in other SSO applications.
 
-### 5.2. Token
+### 5.2. Tokens
 
-Với JWT có chữ ký, việc đọc payload chỉ cho biết nội dung được trình bày. Bên nhận phải xác minh chữ ký với khóa tin cậy, thuật toán được phép, issuer, audience và các ràng buộc thời gian cùng yêu cầu của loại token đang sử dụng.
+For signed JWTs, reading the payload only tells you what content is being presented. The receiving party must verify the signature with a trusted key, allowed algorithm, issuer, audience, and time constraints along with requirements of the token type being used.
 
-Token dạng opaque có thể cần cơ chế kiểm tra trạng thái hoặc ánh xạ phía máy chủ. Cách kiểm tra phụ thuộc vào giao thức và kiến trúc, không phải mọi access token đều có thể giải mã cục bộ.
+Opaque tokens may require server-side state lookup or mapping mechanisms. How verification works depends on the protocol and architecture; not every access token can be decoded locally.
 
-Sau khi token được chấp nhận, cần hiểu token đang nói về chủ thể nào:
+Once a token is accepted, you must understand which subject the token is talking about:
 
-- Access token có thể gắn với một người dùng và một client được cấp quyền.
-- Access token có thể chỉ biểu diễn quyền của một ứng dụng hoặc workload.
-- `client_id` không tự trở thành mã người dùng.
-- Một token thiếu thông tin về người dùng không cho phép ứng dụng tự suy ra người dùng từ dữ liệu client gửi thêm.
+- An access token may be bound to a user and an authorized client.
+- An access token may represent only the permissions of an application or workload.
+- `client_id` does not automatically become a user ID.
+- A token lacking user information does not allow the application to infer a user from extra client-submitted data.
 
-ID token của OIDC và access token có mục đích khác nhau. ID token phục vụ client trong luồng xác thực người dùng; không mặc định dùng nó làm access token cho API. Việc một access token hợp lệ cũng không tự chứng minh đã có một lần đăng nhập tương tác của con người.
+An OIDC ID token and an access token serve different purposes. The ID token serves the client in the user authentication flow; do not default to using it as an access token for APIs. Nor does a valid access token by itself prove that an interactive human sign-in occurred.
 
-### 5.3. Chứng thư và danh tính workload
+### 5.3. Certificates and workload identities
 
-Một dịch vụ có thể xác thực bằng chứng thư, cơ chế chứng minh sở hữu khóa hoặc phương thức được nền tảng hỗ trợ. Không cần có người nhập mật khẩu để hình thành authenticated identity.
+A service can authenticate using a certificate, a proof-of-key-possession mechanism, or a platform-supported method. A human entering a password is not required to form an authenticated identity.
 
-Khi dùng mTLS, hệ thống cần xác minh chứng thư và ánh xạ danh tính theo cấu hình tin cậy thích hợp. Không chỉ đọc một chuỗi tên trong chứng thư rồi chấp nhận mà bỏ qua việc kiểm tra hoặc cơ chế chứng minh sở hữu khóa.
+When using mTLS, the system needs to verify the certificate and map the identity according to an appropriate trust configuration. Do not merely read a name string in the certificate and accept it while skipping verification or proof-of-key-possession checks.
 
-Nếu TLS kết thúc tại proxy, ứng dụng phía sau không trực tiếp quan sát cùng một kết nối mTLS với client. Việc truyền danh tính từ proxy tới ứng dụng tạo thêm ranh giới tin cậy, cần bảo vệ riêng.
+If TLS terminates at a proxy, the backend application does not directly observe the same mTLS connection with the client. Passing identity from the proxy to the application introduces an additional trust boundary that must be protected separately.
 
-## 6. Biểu diễn một authenticated identity đủ dùng
+## 6. Representing a sufficient authenticated identity
 
-Một ngữ cảnh minh họa có thể có dạng:
+An illustrative context might look like:
 
 ```json
 {
@@ -167,67 +167,67 @@ Một ngữ cảnh minh họa có thể có dạng:
 }
 ```
 
-Đây là mô hình ứng dụng minh họa. Các tên trường và giá trị phương thức trong ví dụ không phải hợp đồng claims bắt buộc của OAuth/OIDC hoặc một thư viện cụ thể.
+This is an illustrative application model. The field names and method values in the example are not a mandatory OAuth/OIDC claims contract or a specific library's schema.
 
-Những dữ kiện đáng giữ gồm:
+Facts worth retaining include:
 
-| Dữ kiện | Mục đích |
+| Fact | Purpose |
 | --- | --- |
-| Mã chủ thể ổn định | Liên kết yêu cầu với bản ghi nội bộ |
-| Loại principal | Phân biệt con người, workload và các loại được hỗ trợ |
-| Nguồn xác thực hoặc định danh bên ngoài | Giữ phạm vi tin cậy và hỗ trợ truy vết |
-| Thời điểm xác thực | Xét độ mới của lần xác thực khi cần |
-| Thời điểm kiểm tra bằng chứng | Biết khi nào bằng chứng của yêu cầu đã được chấp nhận |
-| Phương thức hoặc mức bảo đảm | Áp dụng chính sách yêu cầu xác thực tăng cường |
-| Ràng buộc phiên và delegation, nếu có | Giữ vòng đời và quan hệ hành động thay mặt |
+| Stable subject identifier | Links the request to the internal record |
+| Principal type | Distinguishes humans, workloads, and supported types |
+| Authentication source or external identifier | Preserves trust scope and supports tracing |
+| Authentication timestamp | Evaluates freshness of the authentication event when needed |
+| Evidence validation timestamp | Records when the request's evidence was accepted |
+| Method or assurance level | Enforces policies requiring step-up authentication |
+| Session and delegation constraints, if any | Preserves lifecycle and acting-on-behalf-of relationships |
 
-Không phải hệ thống nào cũng cung cấp đầy đủ các dữ kiện này. Nếu nguồn không cung cấp một thông tin đáng tin, không tự điền giá trị giả để làm cho ngữ cảnh trông đầy đủ.
+Not every system supplies all of these facts. If a source does not provide a trustworthy piece of information, do not fabricate placeholder values just to make the context look complete.
 
-### 6.1. Thời điểm kiểm tra token khác thời điểm xác thực người dùng
+### 6.1. Token check time differs from user authentication time
 
-API có thể kiểm tra một token lúc 09:00, trong khi người dùng đã xác thực từ 07:00. Không được lấy 09:00 làm thời điểm người dùng vừa nhập lại yếu tố xác thực.
+An API may validate a token at 09:00, whereas the user authenticated at 07:00. You must not take 09:00 as the time the user just re-entered an authentication factor.
 
-Tương tự, cấp access token mới bằng refresh token không tự chứng minh người dùng vừa thực hiện xác thực lại. Tính mới của token và tính mới của lần xác thực là hai thuộc tính khác nhau.
+Similarly, issuing a new access token with a refresh token does not by itself prove the user just re-authenticated. Token freshness and authentication event freshness are two distinct attributes.
 
-### 6.2. Phương thức xác thực cần được diễn giải theo hợp đồng tin cậy
+### 6.2. Authentication methods must be interpreted per trust contract
 
-Một số giao thức hoặc nhà cung cấp có thể cung cấp thông tin như `amr` và `acr`. Ứng dụng cần hiểu các giá trị theo hợp đồng và chính sách đã cấu hình; không kiểm tra một chuỗi bất kỳ rồi tự kết luận “đã có MFA đủ mạnh”.
+Some protocols or providers supply information such as `amr` and `acr`. Applications must interpret those values according to the configured contract and policy; do not inspect an arbitrary string and conclude "strong MFA was used."
 
-Sinh trắc học có thể được dùng cục bộ để mở khóa authenticator. Bên nhận có thể thấy bằng chứng mật mã hoặc mức bảo đảm đã thỏa, chứ không nhất thiết nhận dữ liệu sinh trắc học.
+Biometrics can be used locally to unlock an authenticator. The relying party may observe cryptographic proof or that an assurance level was satisfied, without necessarily receiving biometric data.
 
-Thông tin phương thức giúp đánh giá mức tin cậy của xác thực. Nó không tự cấp role quản trị hoặc quyền truy cập dữ liệu.
+Method information helps assess authentication trust level. It does not automatically grant an administrative role or data access permissions.
 
-## 7. Giữ nguồn gốc và mức tin cậy của thuộc tính
+## 7. Preserving provenance and trust level of attributes
 
-Một authenticated identity có thể đi kèm nhiều thuộc tính, nhưng không phải thuộc tính nào cũng có thể dùng để quyết định quyền.
+An authenticated identity may carry many attributes, yet not every attribute can be used to make authorization decisions.
 
-| Thuộc tính | Nguồn minh họa | Điều cần xác định |
+| Attribute | Illustrative source | What needs to be determined |
 | --- | --- | --- |
-| Mã chủ thể | Kết quả xác thực và ánh xạ nội bộ | Có ổn định, đúng issuer và đúng tài khoản không? |
-| Email | IdP hoặc hồ sơ người dùng | Có được xác minh không, có thể thay đổi không? |
-| Tên hiển thị | Hồ sơ tự phục vụ | Thường phục vụ hiển thị, không chứng minh đặc quyền |
-| Phòng ban | Hệ thống nhân sự | Nguồn này có thẩm quyền và dữ liệu có đủ mới không? |
-| Role ứng dụng | Kho quyền hoặc ánh xạ nhóm | Ai được cấp, phạm vi nào, có còn hiệu lực không? |
-| Tenant được chọn | Tham số request | Tư cách thành viên đã được kiểm tra ở máy chủ chưa? |
+| Subject ID | Authentication result and internal mapping | Is it stable, from the right issuer, and for the right account? |
+| Email | IdP or user profile | Is it verified, and can it change? |
+| Display name | Self-service profile | Usually for display, does not prove privileges |
+| Department | HR system | Is this source authoritative and is the data fresh enough? |
+| Application role | Authorization store or group mapping | Who granted it, within what scope, and is it still valid? |
+| Selected tenant | Request parameter | Has membership been verified on the server? |
 
-Ví dụ, một claim `department = finance` có chữ ký chỉ cho biết issuer đã phát hành giá trị đó trong bằng chứng được xác minh. Ứng dụng còn phải biết issuer có thẩm quyền xác nhận phòng ban hay chỉ chuyển tiếp giá trị người dùng tự khai.
+For example, a signed claim `department = finance` only tells you that the issuer emitted that value in verified evidence. The application must also know whether the issuer has authority to confirm departments or is merely forwarding a self-declared user value.
 
-Vì vậy, nên phân biệt:
+Therefore, it is necessary to distinguish:
 
-- Dữ kiện xác định chủ thể.
-- Dữ kiện mô tả lần xác thực.
-- Thuộc tính hồ sơ để hiển thị.
-- Thuộc tính dùng để quyết định quyền.
+- Facts identifying the subject.
+- Facts describing the authentication event.
+- Profile attributes for display.
+- Attributes used for authorization decisions.
 
-Có thể đặt chúng trong cùng một cấu trúc dữ liệu kỹ thuật, nhưng trách nhiệm và mức tin cậy phải rõ. Không đưa toàn bộ hồ sơ vào principal rồi mặc định mọi trường đều đã được xác minh với cùng mức bảo đảm.
+They can reside in the same technical data structure, yet their responsibilities and trust levels must remain clear. Do not dump the entire profile into the principal and assume every field was verified with the same assurance.
 
-## 8. Truyền security context qua các thành phần
+## 8. Propagating security context across components
 
-### 8.1. Trong ứng dụng
+### 8.1. Within an application
 
-Security context nên được tạo bởi thành phần xác thực đáng tin và có phạm vi rõ ràng cho từng yêu cầu hoặc phiên. Mã nghiệp vụ đọc principal từ ngữ cảnh đó, thay vì nhận một `userId` do client tự chọn làm danh tính người thực hiện.
+The security context should be constructed by a trusted authentication component and clearly scoped to each request or session. Business code reads the principal from that context, rather than accepting a client-chosen `userId` as the acting identity.
 
-Mã giả minh họa:
+Illustrative pseudocode:
 
 ```text
 function getOwnProfile(request):
@@ -247,128 +247,128 @@ function getOwnProfile(request):
     return profileRepository.findBySubjectId(subjectId)
 ```
 
-Ngay cả thao tác “xem hồ sơ của mình” cũng cần chính sách phù hợp về trạng thái tài khoản và dữ liệu được trả. Principal là đầu vào đáng tin cho quyết định, không phải lệnh tự động bỏ qua authorization.
+Even an operation like "view my own profile" needs an appropriate policy on account status and returned data. A principal is a trusted input to a decision, not a command to automatically bypass authorization.
 
-Không đặt principal của người dùng vào biến toàn cục dùng chung cho mọi yêu cầu. Khi dùng cơ chế lưu ngữ cảnh theo luồng hoặc theo tác vụ, phải quản lý việc truyền và dọn ngữ cảnh để tránh lẫn danh tính giữa các yêu cầu, nhất là trong xử lý bất đồng bộ.
+Do not place a user's principal in a global variable shared across requests. When using thread-local or task-scoped context storage, propagation and cleanup must be managed to prevent identity bleed across requests, especially in asynchronous processing.
 
-### 8.2. Qua gateway hoặc proxy
+### 8.2. Through a gateway or proxy
 
-Header như `X-User-Id` không tự có giá trị xác thực. Nếu client có thể gửi header đó trực tiếp tới backend, kẻ tấn công có thể tự khai báo danh tính người khác.
+Headers such as `X-User-Id` do not carry authentication value by themselves. If clients can send that header directly to the backend, an attacker can self-declare another person's identity.
 
-Nếu kiến trúc dùng proxy để truyền danh tính, cần ít nhất làm rõ:
+If an architecture uses a proxy to pass identity, it must at minimum establish:
 
-- Backend xác thực và tin đúng proxy nào.
-- Proxy loại bỏ hoặc thay thế các header danh tính do client bên ngoài gửi.
-- Kênh truyền và nội dung ngữ cảnh được bảo vệ phù hợp.
-- Không tồn tại đường đi trực tiếp cho phép bỏ qua proxy và giả mạo ngữ cảnh.
-- Backend vẫn áp dụng các kiểm tra quyền thuộc trách nhiệm của mình.
+- Which exact proxies the backend authenticates and trusts.
+- That the proxy strips or overwrites identity headers sent by external clients.
+- That the transport channel and context payload are appropriately protected.
+- That no direct path exists allowing bypassing the proxy and spoofing context.
+- That the backend still enforces the authorization checks within its responsibility.
 
-Trong kiến trúc truyền token qua nhiều dịch vụ, token cần phù hợp với bên nhận và mục đích sử dụng. Không chuyển tiếp mọi token sang mọi dịch vụ theo thói quen.
+In an architecture passing tokens across multiple services, tokens must fit the audience and intended purpose. Do not forward every token to every service by habit.
 
-### 8.3. Qua hàng đợi và tác vụ nền
+### 8.3. Through queues and background jobs
 
-Một job có thể do người dùng khởi tạo nhưng được workload thực thi sau đó. Cần phân biệt:
+A job may be initiated by a user yet executed later by a workload. It is necessary to distinguish:
 
-- Người đã yêu cầu công việc.
-- Workload đang được xác thực để thực thi.
-- Quyền hoặc delegation cho phép workload hành động thay mặt.
-- Thời điểm cần kiểm tra lại quyền trước khi đọc, sửa hoặc phân phối dữ liệu.
+- The user who requested the work.
+- The workload authenticating to execute it.
+- The permissions or delegation allowing the workload to act on the user's behalf.
+- When permissions need to be re-checked before reading, modifying, or distributing data.
 
-Một trường `requestedBy` trong message chưa tự là bằng chứng xác thực. Nguồn message, quyền ghi vào hàng đợi và tính toàn vẹn của ngữ cảnh cũng phải được kiểm soát.
+A `requestedBy` field in a message is not by itself authentication evidence. The message source, queue write permissions, and context integrity must also be controlled.
 
-## 9. Nhiều danh tính và hành động thay mặt
+## 9. Multiple identities and acting on behalf of others
 
-### 9.1. Một người có thể có nhiều tài khoản
+### 9.1. One person can have multiple accounts
 
-Cùng một người có thể có tài khoản làm việc thường ngày và tài khoản quản trị. Hai tài khoản có thể thuộc cùng hồ sơ con người nhưng vẫn có thông tin xác thực, phiên và quyền riêng.
+The same person can have a day-to-day work account and an administrative account. Both accounts may belong to the same human profile yet still have separate credentials, sessions, and permissions.
 
-Không tự hợp nhất quyền của chúng sau khi nhận ra cùng người sở hữu. Nếu người dùng muốn chuyển sang vai trò hoặc tài khoản đặc quyền, hệ thống cần quy trình rõ về cấp quyền, xác thực tăng cường và kiểm toán.
+Do not automatically merge their permissions after recognizing the same owner. If the user wants to switch to a privileged role or account, the system needs clear processes for authorization, step-up authentication, and auditing.
 
-### 9.2. Actor và subject có thể khác nhau
+### 9.2. Actor and subject can differ
 
-Trong một luồng hỗ trợ khách hàng, nhân viên hỗ trợ có thể được phép thực hiện một số thao tác thay mặt người dùng. Khi đó cần lưu được ai thực sự hành động và thao tác có hiệu lực đối với ai.
+In a customer support flow, a support agent may be permitted to perform certain operations on behalf of a user. In that case, you must record who actually acted and on whom the operation took effect.
 
 ```text
-actor              = nhân viên hỗ trợ usr_support_12
-effective subject  = khách hàng usr_customer_88
-delegation scope   = xem trạng thái đơn hàng
+actor              = support agent usr_support_12
+effective subject  = customer usr_customer_88
+delegation scope   = view order status
 ```
 
-Đây là cách diễn đạt logic, không phải định dạng token tiêu chuẩn. Quyền hành động thay mặt phải được cấp và kiểm chứng; không chấp nhận một `effectiveSubjectId` do client gửi rồi thay principal.
+This is a logical expression, not a standard token format. Authority to act on someone's behalf must be granted and verified; do not accept a client-sent `effectiveSubjectId` and swap the principal.
 
-Nếu log chỉ ghi khách hàng, cuộc kiểm toán có thể hiểu sai rằng khách hàng tự thực hiện thao tác. Nếu chỉ ghi nhân viên hỗ trợ, lại có thể mất thông tin thao tác được thực hiện thay mặt ai. Hệ thống cần giữ cả quan hệ delegation và giới hạn của nó khi có yêu cầu này.
+If logs record only the customer, an audit might mistakenly conclude the customer performed the operation themselves. If logs record only the support agent, information about whose behalf the action was taken on is lost. The system must preserve both the delegation relationship and its limits when this requirement exists.
 
-## 10. Authenticated identity có vòng đời và giới hạn
+## 10. Authenticated identity has a lifecycle and limits
 
-### 10.1. Xác thực thành công không kéo dài vô hạn
+### 10.1. Successful authentication does not last indefinitely
 
-Danh tính đã được chấp nhận trong một phiên không đồng nghĩa ngữ cảnh đó hợp lệ mãi mãi. Các sự kiện như hết hạn phiên, đăng xuất, mất thiết bị, đặt lại yếu tố xác thực, khóa tài khoản hoặc thay quan hệ tin cậy có thể yêu cầu chấm dứt hoặc đánh giá lại ngữ cảnh.
+An accepted identity in a session does not mean that context remains valid forever. Events such as session expiration, sign-out, device loss, factor reset, account locking, or trust relationship changes may require terminating or re-evaluating the context.
 
-Thời điểm sự kiện có hiệu lực phụ thuộc vào cơ chế phiên, token, đồng bộ và kiểm tra trạng thái. Khóa tài khoản trong một hệ thống không tự bảo đảm mọi access token đã phát hành lập tức bị từ chối ở nơi khác.
+When an event takes effect depends on session mechanisms, tokens, synchronization, and status checks. Locking an account in one system does not automatically guarantee all issued access tokens are immediately rejected elsewhere.
 
-### 10.2. Xác thực lại không đồng nghĩa được thêm quyền
+### 10.2. Re-authentication does not mean gaining more permissions
 
-Ứng dụng có thể yêu cầu step-up authentication trước khi đổi MFA hoặc thực hiện thao tác nhạy cảm. Sau khi xác thực tăng cường thành công, authorization vẫn phải kiểm tra người đó có được làm thao tác này trên đối tượng này hay không.
+An application may require step-up authentication before changing MFA or performing a sensitive operation. After step-up authentication succeeds, authorization must still check whether that person is allowed to perform that operation on that object.
 
-Ngược lại, một người có role phù hợp nhưng ngữ cảnh xác thực không đạt yêu cầu hiện tại cũng có thể cần xác thực lại trước khi tiếp tục.
+Conversely, a person with an appropriate role whose authentication context fails current requirements may also need to re-authenticate before continuing.
 
-### 10.3. Bằng chứng bị đánh cắp giới hạn ý nghĩa của “đã xác thực”
+### 10.3. Stolen evidence limits the meaning of "authenticated"
 
-Khi kẻ tấn công dùng bearer token còn được chấp nhận, API có thể thiết lập principal của tài khoản bị chiếm. Kết quả kỹ thuật là bằng chứng hợp lệ đã được trình bày, không phải bằng chứng tuyệt đối rằng chủ tài khoản hợp pháp đang trực tiếp hành động.
+When an attacker uses an acceptable bearer token, the API can establish the principal of the compromised account. The technical result is that valid evidence was presented, not absolute proof that the legitimate account owner is directly acting.
 
-Vì vậy, ngoài kiểm tra xác thực, hệ thống còn cần bảo vệ thông tin xác thực, phiên và token, có khả năng thu hồi và theo dõi bất thường theo yêu cầu rủi ro. Không nên diễn giải cờ `authenticated = true` như sự chắc chắn tuyệt đối về con người phía sau thiết bị.
+Therefore, beyond authentication checks, a system also needs credential, session, and token protection, revocation capability, and anomaly monitoring aligned with risk requirements. An `authenticated = true` flag should not be interpreted as absolute certainty about the human behind the device.
 
-## 11. Những lỗi mô hình hóa thường gặp
+## 11. Common modeling mistakes
 
-| Lỗi | Hệ quả | Cách mô hình hóa phù hợp hơn |
+| Mistake | Consequence | Better modeling approach |
 | --- | --- | --- |
-| Lấy `userId` trong request làm người thực hiện | Cho phép giả danh | Lấy principal từ ngữ cảnh đã được xác minh |
-| Giải mã JWT rồi dùng ngay `sub` | Tin nội dung chưa được kiểm chứng | Xác minh token và ràng buộc trước khi ánh xạ |
-| Dùng email làm khóa danh tính bất biến | Gắn nhầm tài khoản khi email thay đổi hoặc được cấp lại | Dùng mã nội bộ ổn định và liên kết có phạm vi |
-| Dùng cùng `sub` giữa mọi issuer | Va chạm chủ thể giữa các miền | Giữ issuer cùng subject khi ánh xạ |
-| Xem mọi access token là phiên người dùng | Nhầm danh tính ứng dụng với con người | Phân biệt principal và ngữ nghĩa token |
-| Lấy thời điểm kiểm tra token làm thời điểm đăng nhập | Vượt yêu cầu xác thực gần đây | Giữ riêng thời điểm xác thực và kiểm tra bằng chứng |
-| Gộp mọi thuộc tính vào nhóm “đã xác minh” | Dùng dữ liệu tự khai để cấp quyền | Theo dõi nguồn và thẩm quyền của thuộc tính |
-| Xem principal đã xác thực là được phép mọi thao tác | Bỏ qua kiểm soát tài nguyên và tenant | Đánh giá authorization cho từng hành động |
-| Chỉ ghi subject khi có delegation | Mất dấu người thực sự hành động | Ghi actor, subject và phạm vi hành động thay mặt |
-| Giữ context cũ khi đổi tài khoản hoặc xử lý job khác | Lẫn danh tính giữa các lần thực thi | Quản lý phạm vi và vòng đời security context |
+| Taking `userId` in the request as the actor | Enables impersonation | Obtain principal from verified context |
+| Decoding JWT and immediately using `sub` | Trusts unverified content | Verify token and constraints before mapping |
+| Using email as an immutable identity key | Binds wrong account when email changes or is reassigned | Use stable internal ID and scoped links |
+| Sharing the same `sub` across all issuers | Subject collision across domains | Keep issuer together with subject when mapping |
+| Treating every access token as a user session | Confuses application identity with human user | Distinguish principals and token semantics |
+| Using token validation time as login time | Bypasses recent-authentication requirements | Keep authentication time separate from evidence validation time |
+| Grouping all attributes into "verified" | Uses self-asserted data to grant permissions | Track attribute provenance and authority |
+| Treating authenticated principal as permitted for all actions | Bypasses resource and tenant controls | Evaluate authorization for each action |
+| Logging only subject during delegation | Loses track of who actually acted | Record actor, subject, and delegation scope |
+| Retaining old context when switching accounts or jobs | Identity bleed across executions | Manage security context scope and lifecycle |
 
-## 12. Các tình huống để tự phân tích
+## 12. Scenarios for self-analysis
 
-### Tình huống 1: token hợp lệ nhưng sai bên nhận
+### Scenario 1: valid token but wrong audience
 
-API nhận JWT có chữ ký hợp lệ từ issuer đã biết, nhưng audience không dành cho API đó.
+An API receives a JWT with a valid signature from a known issuer, yet the audience is not intended for that API.
 
-**Phân tích:** chưa đủ căn cứ để API chấp nhận bằng chứng cho mục đích hiện tại. Không tạo principal chỉ vì chữ ký hợp lệ; cần áp dụng các ràng buộc của loại token và bên nhận.
+**Analysis:** there are insufficient grounds for the API to accept the evidence for the current purpose. Do not create a principal merely because the signature is valid; enforce constraints for the token type and intended audience.
 
-### Tình huống 2: người dùng mới có cùng email người dùng cũ
+### Scenario 2: new user has the same email as an old user
 
-Một nhân viên nghỉ việc, sau đó email cũ được cấp cho người mới. Ứng dụng tìm tài khoản bằng email rồi mở lại hồ sơ cùng quyền của người cũ.
+An employee leaves, and later the old email is assigned to a new person. The application looks up the account by email and reopens the old person's profile and permissions.
 
-**Phân tích:** ứng dụng đã dùng thuộc tính có thể được tái sử dụng như định danh bền vững. Cần ánh xạ chủ thể và xử lý vòng đời tài khoản bằng quy trình rõ ràng, không tự kế thừa quyền chỉ vì email giống nhau.
+**Analysis:** the application used a reassignable attribute as a durable identifier. Subject mapping and account lifecycle must be handled through an explicit process, without inheriting permissions just because the email matches.
 
-### Tình huống 3: refresh token tạo access token mới
+### Scenario 3: refresh token mints a new access token
 
-Người dùng xác thực từ nhiều giờ trước. Client dùng refresh token nhận access token mới rồi yêu cầu đổi yếu tố MFA.
+A user authenticated many hours ago. The client uses a refresh token to obtain a new access token and then requests changing an MFA factor.
 
-**Phân tích:** token mới không tự chứng minh lần xác thực người dùng vừa diễn ra. Nếu chính sách yêu cầu xác thực gần đây hoặc tăng cường, ứng dụng cần kiểm tra dữ kiện phù hợp hoặc yêu cầu thực hiện lại bước xác thực.
+**Analysis:** a new token does not prove the user just authenticated. If policy requires recent or step-up authentication, the application must check appropriate facts or require re-authentication.
 
-### Tình huống 4: workload gửi thêm tên người dùng
+### Scenario 4: workload additionally sends a username
 
-Dịch vụ báo cáo xác thực bằng danh tính workload và gửi JSON có `userId = usr_710`.
+A reporting service authenticates with a workload identity and sends JSON containing `userId = usr_710`.
 
-**Phân tích:** principal được xác thực là workload. Trường trong JSON không tự biến yêu cầu thành hành động của người dùng. Nếu cần hành động thay mặt, phải có cơ chế delegation và kiểm tra quyền tương ứng.
+**Analysis:** the authenticated principal is the workload. A field in JSON does not turn the request into a user's action. If acting on behalf of a user is needed, a delegation mechanism and corresponding permission checks must exist.
 
-## 13. Gắn authenticated identity với kiểm toán
+## 13. Tying authenticated identity to auditing
 
-Một bản ghi truy cập hữu ích cần liên hệ được yêu cầu với principal, loại chủ thể, nguồn hoặc ngữ cảnh xác thực khi cần, cùng hành động và đối tượng được truy cập. Với delegation, cần giữ actor và subject tương ứng.
+A useful access record must tie the request to the principal, subject type, authentication source or context when needed, along with the action and accessed object. With delegation, both actor and subject must be preserved.
 
-Không nên ghi toàn bộ security context theo thói quen. Nó có thể chứa dữ liệu cá nhân, token hoặc thông tin phiên nhạy cảm. Chỉ ghi những trường cần thiết, bảo vệ log và kiểm soát quyền truy cập vào log.
+Do not log the entire security context by habit. It can contain personal data, tokens, or sensitive session information. Log only necessary fields, protect logs, and control access to logs.
 
-Khi phân tích một sự kiện, cần phân biệt ba kết luận:
+When analyzing an event, distinguish three conclusions:
 
-1. Bằng chứng nào đã được hệ thống chấp nhận?
-2. Danh tính nào đã được gắn vào yêu cầu?
-3. Chính sách nào đã cho phép hoặc từ chối hành động?
+1. What evidence did the system accept?
+2. Which identity was bound to the request?
+3. Which policy allowed or denied the action?
 
-Authenticated identity làm rõ hai câu đầu; authorization bổ sung câu thứ ba. Giữ rõ ranh giới này giúp việc cấp quyền, quản lý phiên, liên kết danh tính và điều tra sự cố có căn cứ thay vì chỉ dựa vào một cờ “đã đăng nhập”.
+Authenticated identity clarifies the first two questions; authorization supplies the third. Keeping this boundary clear ensures that authorization, session management, identity federation, and incident investigation rest on solid grounds rather than relying on a simple "logged in" flag.

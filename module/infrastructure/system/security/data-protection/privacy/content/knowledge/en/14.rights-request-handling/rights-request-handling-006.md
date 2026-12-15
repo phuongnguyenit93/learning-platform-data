@@ -1,182 +1,182 @@
-# Tìm dữ liệu trên nhiều hệ thống
+# Finding Data Across Multiple Systems
 
-Một học viên gửi yêu cầu: “Cho tôi biết nền tảng đang lưu những dữ liệu nào về tôi.” Nhân viên hỗ trợ mở bảng hồ sơ, tìm thấy email và tên, rồi trả lời rằng chỉ có hai trường đó. Tuy nhiên, cùng học viên còn có bài làm trong object storage, kết quả kiểm tra ở một dịch vụ riêng, lịch tương tác trong kho phân tích, ticket hỗ trợ, sự kiện trong hàng đợi và một số dữ liệu đã gửi tới nhà cung cấp thông báo. **Tìm được một bản ghi đúng không có nghĩa đã tìm đủ dữ liệu liên quan đến yêu cầu.**
+A learner submits a request: “Tell me what data the platform stores about me.” Support opens the profile table, finds an email and name, and replies that only those two fields exist. Yet that same learner also has assignments in object storage, quiz results in a separate service, interaction logs in the analytics warehouse, support tickets, queued events, and data sent to a notification vendor. **Finding one valid record does not mean you found all data relevant to the request.**
 
-Bài thuộc chương **Tiếp nhận và xử lý yêu cầu** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Trọng tâm là **tìm dữ liệu cá nhân trên nhiều hệ thống** (*cross-system personal data discovery*) để phục vụ xử lý quyền của chủ thể dữ liệu: truy cập, yêu cầu cung cấp, chỉnh sửa, hạn chế, phản đối, xóa và những quyền khác theo luật áp dụng. Bài liên hệ với mục đích xử lý, tối thiểu hóa, thông báo minh bạch, *Privacy by Design*, quản lý chia sẻ, lưu giữ và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **Request Intake and Handling** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. Its focus is **cross-system personal data discovery** to fulfill data subject rights: access, provision, rectification, restriction, objection, erasure, and other rights under applicable law. It connects with processing purposes, minimization, transparent notices, *Privacy by Design*, sharing governance, retention, and privacy impact assessments.
 
-> **Nguyên tắc:** Muốn đáp ứng một yêu cầu quyền, trước hết phải biết **dữ liệu có thể đang tồn tại ở đâu và liên kết với chủ thể bằng khóa nào**. Việc tìm kiếm phải **đúng người, đúng phạm vi, đủ các đích liên quan, có bằng chứng và không tạo thêm bản sao dữ liệu cá nhân không cần thiết**. “Không có kết quả” chỉ có ý nghĩa khi biết mình đã tìm **ở những nguồn nào, bằng cách nào và với giới hạn gì**.
+> **Principle:** To fulfill a rights request, you must first know **where data may reside and which keys link it to the subject**. Searches must be **person-accurate, scoped, cover all relevant destinations, backed by evidence, and avoid creating unnecessary copies of personal data**. “No results found” is meaningful only when you know **which sources were searched, how, and with what limitations**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích tại sao tìm dữ liệu trong một database không đủ cho yêu cầu quyền ở kiến trúc phân tán.
-2. Xác định phạm vi tìm kiếm theo **chủ thể, quyền, mục đích xử lý, hoạt động, hệ thống, bên nhận, thời gian và pháp luật áp dụng**.
-3. Sử dụng data inventory, sơ đồ luồng dữ liệu và data lineage để lập kế hoạch khám phá dữ liệu.
-4. Giải quyết nhiều loại khóa định danh: account ID, student ID, external ID, tenant-scoped ID, email cũ, pseudonym, session và khóa liên kết.
-5. Thiết kế truy vấn có giới hạn để tìm dữ liệu trong database, object storage, search index, event/log, warehouse và dữ liệu không cấu trúc.
-6. Phân biệt tìm thấy, có thể truy xuất, có liên quan, thuộc phạm vi đáp ứng và được phép tiết lộ.
-7. Điều phối các connector và nhà cung cấp, quản lý retry, snapshot, đối soát và bằng chứng.
-8. Phát hiện lỗ hổng phạm vi, false negative, ID nhầm chủ thể và rủi ro trong dữ liệu dẫn xuất.
-9. Xây kiểm thử nhiều hệ thống và tiêu chí hoàn thành mà không tuyên bố bao phủ tuyệt đối thiếu căn cứ.
+1. Explain why querying a single database is insufficient for rights requests in distributed architectures.
+2. Define search scope by **subject, right, processing purpose, activity, system, recipient, timeframe, and applicable law**.
+3. Use data inventories, data-flow diagrams, and data lineage to plan data discovery.
+4. Resolve multiple identifier types: account ID, student ID, external ID, tenant-scoped ID, legacy email, pseudonym, session, and linkage keys.
+5. Design scoped queries across databases, object storage, search indexes, events/logs, warehouses, and unstructured data.
+6. Distinguish between found, retrievable, relevant, in-scope for fulfillment, and permissible to disclose.
+7. Coordinate connectors and vendors, handling retries, snapshots, reconciliation, and evidence.
+8. Spot scope gaps, false negatives, cross-subject ID collisions, and risks in derived data.
+9. Build multi-system tests and completion criteria without making unfounded claims of absolute coverage.
 
-## 2. Tại sao dữ liệu của một người nằm ở nhiều nơi?
+## 2. Why Does One Person’s Data Live in Multiple Places?
 
-Trong một hệ thống học trực tuyến, mỗi tính năng có thể có kho riêng:
+In an online learning platform, each feature may maintain its own store:
 
-| Hoạt động xử lý | Nơi dữ liệu có thể xuất hiện | Khóa liên kết điển hình |
+| Processing Activity | Where Data May Appear | Typical Linkage Keys |
 | --- | --- | --- |
-| Ghi danh | Identity DB, Enrollment DB, email service | `accountId`, `studentId`, `email` |
-| Học và nộp bài | Learning DB, object storage, grading service | `studentId`, `submissionId` |
-| Gửi thông báo | Notification DB, queue, mail provider | `recipientId`, `email`, `messageId` |
-| Hỗ trợ | Helpdesk SaaS, ticket storage, file đính kèm | `ticketId`, `requesterId` |
-| Phân tích tiến độ | Event bus, ETL, warehouse, BI, feature store | `eventSubjectId`, `pseudonymId` |
-| Chống gian lận | Log xác thực, hệ thống cảnh báo, thiết bị | `accountId`, `sessionId`, `deviceId` |
-| Thanh toán | Payment provider, hóa đơn, sổ giao dịch | `customerId`, `transactionId` |
-| Tiếp thị nếu có | CRM, danh sách nhận tin, marketing SDK | `contactId`, `email`, `advertisingId` |
+| Enrollment | Identity DB, Enrollment DB, email service | `accountId`, `studentId`, `email` |
+| Learning & submissions | Learning DB, object storage, grading service | `studentId`, `submissionId` |
+| Notifications | Notification DB, queue, mail provider | `recipientId`, `email`, `messageId` |
+| Support | Helpdesk SaaS, ticket storage, attachments | `ticketId`, `requesterId` |
+| Progress analytics | Event bus, ETL, warehouse, BI, feature store | `eventSubjectId`, `pseudonymId` |
+| Anti-fraud | Auth logs, alert systems, devices | `accountId`, `sessionId`, `deviceId` |
+| Payments | Payment provider, invoices, ledgers | `customerId`, `transactionId` |
+| Marketing (if applicable) | CRM, mailing lists, marketing SDKs | `contactId`, `email`, `advertisingId` |
 
-Dữ liệu không chỉ được **sao chép**. Nó còn có thể được **biến đổi**: email → mã người nhận; sự kiện học → tỷ lệ hoàn thành; bài làm → điểm; lịch sử hoạt động → nhãn dự đoán. Một bản đồ chỉ liệt kê nguồn gốc nhưng không biết dữ liệu dẫn xuất sẽ khiến tìm kiếm thiếu phạm vi.
+Data is not merely **copied**—it is also **transformed**: email → recipient ID; learning events → completion rates; submissions → grades; activity history → predictive labels. A map listing only origin sources while ignoring derived data causes incomplete discovery.
 
-### 2.1. Ba tình huống “không tìm thấy” khác nhau
+### 2.1. Three Distinct “Not Found” Situations
 
-- **Không có dữ liệu tại đích đã kiểm tra:** connector hoạt động, truy vấn đúng scope và kết quả bằng không.
-- **Không thể xác định có dữ liệu hay không:** đích không truy cập được, bộ lọc chưa đủ, không có khóa liên kết hoặc vendor chưa phản hồi.
-- **Không thuộc phạm vi phải xử lý của yêu cầu cụ thể:** dữ liệu có tồn tại nhưng quyền, loại dữ liệu hoặc điều kiện pháp luật cần được phân tích trước khi cung cấp/thao tác.
+- **No data at checked destination:** connector worked, query scope was accurate, and zero matches returned.
+- **Cannot determine whether data exists:** target unreachable, insufficient filters, missing linkage key, or vendor unresponsive.
+- **Out of scope for the specific request:** data exists, yet the right, data category, or legal conditions require analysis before providing or acting on it.
 
-Không được gộp ba tình huống thành `not_found` rồi đóng hồ sơ.
+Never collapse all three into `not_found` and close the case.
 
-## 3. Tìm dữ liệu là bước khám phá, không phải quyết định đáp ứng quyền
+## 3. Discovery Is Exploration, Not a Fulfillment Decision
 
-Một yêu cầu người dùng có thể nêu:
+A user request might state:
 
-- “Cho tôi xem dữ liệu về tôi.”
-- “Email cũ của tôi đang ở đâu để sửa?”
-- “Hãy xóa dữ liệu khi tôi đóng tài khoản.”
-- “Đừng dùng tiến độ học của tôi để quảng cáo.”
-- “Tại sao trường đối tác lại có điểm của tôi?”
+- “Let me see data about me.”
+- “Where is my old email stored so I can fix it?”
+- “Delete my data when I close my account.”
+- “Stop using my study progress for ads.”
+- “Why does the partner school have my grades?”
 
-Cùng một kết quả tìm kiếm có thể dẫn đến **hành động khác nhau**.
+Identical search findings can lead to **different actions**:
 
-| Giai đoạn | Câu hỏi cần trả lời | Ví dụ |
+| Stage | Question to Answer | Example |
 | --- | --- | --- |
-| **Discovery** | Dữ liệu liên quan có thể ở đâu? | Có hồ sơ trong `learning_db` và CRM |
-| **Identity matching** | Bản ghi có đúng người này không? | Mapping `studentId` đến `accountId` |
-| **Scope assessment** | Dữ liệu nào liên quan đến quyền yêu cầu? | Một ticket chứa dữ liệu ba người |
-| **Legal/policy assessment** | Có ngoại lệ hoặc điều kiện nào? | Chứng từ phải lưu theo nghĩa vụ riêng |
-| **Execution** | Cần xem, sửa, hạn chế, xóa hay thông báo bên nhận? | Xóa mục đích tiếp thị, giữ phần hợp lệ |
-| **Reconciliation** | Có thể chứng minh kết quả không? | DB đã cập nhật, vendor còn pending |
-| **Response** | Phản hồi gì cho chủ thể? | Kết quả đúng phạm vi, ngoại lệ có lý do |
+| **Discovery** | Where might relevant data reside? | Records exist in `learning_db` and CRM |
+| **Identity matching** | Does the record belong to this exact person? | Mapping `studentId` to `accountId` |
+| **Scope assessment** | Which data relates to the requested right? | One ticket contains three people’s data |
+| **Legal/policy assessment** | Do exceptions or conditions apply? | Invoices required to be retained under separate duty |
+| **Execution** | View, edit, restrict, delete, or notify recipients? | Erase marketing purpose, keep valid records |
+| **Reconciliation** | Can outcomes be proven? | DB updated; vendor still pending |
+| **Response** | What should we tell the subject? | Scoped results and reasoned exceptions |
 
-**Tìm thấy dữ liệu không đồng nghĩa được phép xuất bản hoặc xóa ngay.** Người xử lý phải kiểm tra quyền, danh tính, dữ liệu người khác và các giới hạn có thể áp dụng.
+**Finding data never equals permission to publish or delete it immediately.** Handlers must check permissions, identity, third-party data, and applicable limits.
 
-## 4. Bắt đầu từ yêu cầu: chủ thể, quyền và phạm vi
+## 4. Starting from the Request: Subject, Right, and Scope
 
-Trước khi chạy truy vấn trên hàng chục hệ thống, cần lập **search scope**.
+Before querying dozens of systems, define a **search scope**:
 
-| Thuộc tính | Cần xác định | Ví dụ |
+| Attribute | Must Determine | Example |
 | --- | --- | --- |
-| Chủ thể | Người nào thực hiện quyền? | Học viên có mã tham chiếu được xác minh |
-| Người đại diện | Có người được ủy quyền hợp lệ không? | Phụ huynh/người đại diện theo điều kiện áp dụng |
-| Loại yêu cầu | Truy cập, cung cấp, sửa, xóa, hạn chế... | `access` |
-| Phạm vi hoạt động | Tất cả hoạt động liên quan hay một mục đích? | Chỉ `marketing_personalization` |
-| Phạm vi tổ chức | Đơn vị kiểm soát và tenant nào? | Nền tảng A / tổ chức đào tạo B |
-| Khoảng thời gian | Có điều kiện thời gian phù hợp không? | Tài khoản từ lúc đăng ký |
-| Pháp luật | Những quy định nào thực sự áp dụng? | Đánh giá theo nơi và hoạt động |
-| Độ tin cậy xác minh | Đủ để tìm/tiết lộ hoặc sửa dữ liệu chưa? | Đã xác minh trước khi cho xuất |
-| Kênh phản hồi | Cách gửi dữ liệu an toàn | Cổng người dùng đã xác thực |
+| Subject | Which individual exercises the right? | Learner with verified reference ID |
+| Representative | Is there a valid authorized agent? | Parent/representative under applicable conditions |
+| Request type | Access, provision, edit, delete, restrict… | `access` |
+| Activity scope | All related activities or one purpose? | Only `marketing_personalization` |
+| Organizational scope | Which controlling entity and tenant? | Platform A / training org B |
+| Time window | Are time conditions relevant? | Account lifetime since signup |
+| Governing law | Which regulations actually apply? | Evaluated by jurisdiction and activity |
+| Verification assurance | Sufficient to search/disclose or edit? | Verified prior to export |
+| Reply channel | Secure delivery method | Authenticated user portal |
 
-### 4.1. Xác minh trước khi hành động nhạy cảm
+### 4.1. Verify Before Sensitive Actions
 
-Một người chỉ biết email của học viên khác không được phép tải toàn bộ điểm, bài làm hoặc lịch hỗ trợ của người đó. Để bảo vệ tính riêng tư:
+Someone knowing only another learner’s email must never download all grades, submissions, or support history of that learner. To protect privacy:
 
-- Dùng định danh của **người đã xác minh**, không tin vào `studentId` do client tự nhập.
-- Tách quyền **tìm metadata nội bộ** với quyền **đọc nội dung/tiết lộ dữ liệu**.
-- Dùng xác minh tương xứng với rủi ro, tránh đòi giấy tờ nhạy cảm cho mọi yêu cầu đơn giản.
-- Khi người yêu cầu không còn tài khoản, có quy trình xác minh thay thế phù hợp.
-- Đối với trẻ em/người đại diện, cần phân tích thẩm quyền và phạm vi theo luật áp dụng.
+- Use the **verified user’s** identifier; never trust raw `studentId` values supplied by the client.
+- Separate permission to **search internal metadata** from permission to **read contents or disclose data**.
+- Apply verification proportionate to risk; avoid demanding sensitive ID scans for simple requests.
+- Where the requester no longer has an account, provide a suitable alternative verification workflow.
+- For children or representatives, assess authority and scope under applicable law.
 
-Việc xác minh là cổng an toàn, nhưng không được dùng như trở ngại vô lý để không tiếp nhận yêu cầu.
+Verification acts as a safety gate, never as an arbitrary barrier blocking intake.
 
-## 5. Data inventory, data map và lineage: bộ ba để lập kế hoạch
+## 5. Data Inventory, Data Map, and Lineage: The Planning Trio
 
-Ba nguồn thông tin này trả lời các câu hỏi khác nhau:
+These three artifacts answer distinct questions:
 
-1. **Data inventory:** Tổ chức có những tập dữ liệu nào, ở hệ thống nào, do ai quản trị?
-2. **Data-flow map:** Dữ liệu đi từ nguồn đến đích, qua những bên nào, với mục đích gì?
-3. **Data lineage:** Một trường/bảng dẫn xuất được hình thành từ nguồn nào và qua biến đổi nào?
+1. **Data inventory:** Which datasets does the organization hold, in which systems, under which owners?
+2. **Data-flow map:** How does data move from source to destination, across which parties, for which purposes?
+3. **Data lineage:** Which sources and transformations produced a derived field or table?
 
-Ví dụ sơ đồ:
+Example diagram:
 
 ```mermaid
 flowchart LR
-    U["Học viên"] --> W["Learning Web"]
+    U["Learner"] --> W["Learning Web"]
     W --> ID[("Identity DB")]
     W --> L[("Learning DB")]
-    L --> O["Object Storage: bài nộp"]
+    L --> O["Object Storage: submissions"]
     L --> E["Event Bus"]
     E --> A["ETL / Stream Processor"]
     A --> WH[("Analytics Warehouse")]
     WH --> BI["Dashboard / Derived Score"]
     ID --> N["Email Provider"]
-    ID -. "Nếu có và được phép" .-> C["CRM"]
+    ID -. "If present & permitted" .-> C["CRM"]
     L --> T["Support Ticket Service"]
 ```
 
-Nếu yêu cầu liên quan đến dữ liệu học tập, chỉ tìm `Learning DB` là thiếu. Cần theo dấu `Event Bus → ETL → Warehouse → Dashboard`, đồng thời xem dữ liệu bài nộp nằm trong object storage và có thể đã chia sẻ cho đối tác.
+For a learning-data request, searching only `Learning DB` falls short. Trace `Event Bus → ETL → Warehouse → Dashboard`, check submission files in object storage, and check whether partners received copies.
 
-### 5.1. Metadata tối thiểu mỗi hệ thống cần cung cấp
+### 5.1. Minimum Metadata Each System Should Provide
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `systemId` | Định danh ổn định của hệ thống |
-| `owner` | Người chịu trách nhiệm kỹ thuật/nghiệp vụ |
-| `purposeIds` | Các hoạt động xử lý liên quan |
-| `dataClasses` | Nhóm dữ liệu có thể xuất hiện |
-| `subjectLookupKeys` | Khóa tra chủ thể có thể sử dụng |
-| `tenantBoundary` | Cách dữ liệu được phân vùng |
-| `lineageLinks` | Nguồn và đích của dữ liệu |
-| `searchConnector` | Phương thức truy vấn an toàn |
-| `retentionRuleRef` | Thời hạn/tiêu chí lưu giữ |
-| `rightsActions` | Những quyền/hành động được hỗ trợ |
-| `recipientRole` | Processor, controller độc lập hoặc vai trò liên quan |
-| `lastVerifiedAt` | Lần đối chiếu với hệ thống thực tế |
-| `evidenceRef` | Bằng chứng, phiên bản kiểm tra |
+| `systemId` | Stable system identifier |
+| `owner` | Technical/business accountable owner |
+| `purposeIds` | Associated processing activities |
+| `dataClasses` | Data classes likely present |
+| `subjectLookupKeys` | Supported subject lookup keys |
+| `tenantBoundary` | How data is partitioned |
+| `lineageLinks` | Upstream sources and downstream targets |
+| `searchConnector` | Safe query method |
+| `retentionRuleRef` | Retention period/criteria |
+| `rightsActions` | Supported rights/operations |
+| `recipientRole` | Processor, independent controller, or relevant role |
+| `lastVerifiedAt` | Last reconciliation against live system |
+| `evidenceRef` | Audit evidence and verification version |
 
-Không nên tự tạo một danh mục chỉ dựa vào sơ đồ kiến trúc cũ. **Bản đồ lỗi thời có thể là nguyên nhân chính khiến tìm kiếm bỏ sót dữ liệu.**
+Never build a catalog solely from outdated architecture diagrams. **Stale maps are a leading cause of missed data during discovery.**
 
-## 6. Xây đồ thị khóa định danh (*identity resolution*)
+## 6. Building an Identity Key Graph (*Identity Resolution*)
 
-Một cá nhân có thể có nhiều định danh:
+One individual can carry many identifiers:
 
-- `accountId` tại Identity Service;
-- `studentId` tại Learning Service;
-- `enrollmentId` theo từng khóa;
-- `externalLearnerId` của trường đối tác;
-- `paymentCustomerId` của nhà thanh toán;
-- `supportRequesterId` tại helpdesk;
-- `recipientId` của nhà cung cấp email;
-- `analyticsPseudonymId` trong warehouse;
-- email/điện thoại **hiện tại hoặc từng dùng trước đây**.
+- `accountId` in Identity Service;
+- `studentId` in Learning Service;
+- `enrollmentId` per course;
+- `externalLearnerId` from a partner school;
+- `paymentCustomerId` at payment processors;
+- `supportRequesterId` at helpdesk;
+- `recipientId` at email providers;
+- `analyticsPseudonymId` in the warehouse;
+- **current or historical** emails and phone numbers.
 
-Khi tìm kiếm, không nên chỉ `WHERE email = currentEmail`. Học viên có thể đã đổi email, nhiều người cùng dùng địa chỉ liên hệ hoặc dữ liệu cũ được lưu dưới email trước đó.
+When searching, never run only `WHERE email = currentEmail`. Learners change emails, multiple people share contact addresses, and legacy records retain earlier emails.
 
-### 6.1. Khóa nào đáng tin?
+### 6.1. Which Keys Are Trustworthy?
 
-| Loại khóa | Giá trị sử dụng | Giới hạn/rủi ro |
+| Key Type | Utility | Limits / Risks |
 | --- | --- | --- |
-| ID nội bộ bất biến theo người và tenant | Tra cứu chính xác trong phạm vi xác định | Có thể bị tái sử dụng hoặc liên kết sai nếu thiết kế kém |
-| ID tài khoản | Tốt cho dữ liệu gắn tài khoản | Một người có thể có nhiều tài khoản |
-| Enrollment ID | Tìm dữ liệu của một lần tham gia | Không bao trùm toàn bộ hồ sơ |
-| External ID | Liên kết đến processor/đối tác | Cần mapping, owner và hợp đồng |
-| Email | Dễ hiểu, hữu ích để tra cứu bổ sung | Thay đổi, trùng, alias, dùng chung, có thể bị tái cấp |
-| Điện thoại | Có thể hỗ trợ xác minh/tra cứu | Dễ đổi chủ sở hữu và không duy nhất toàn cầu |
-| Device/cookie ID | Phát hiện dữ liệu sự kiện nhất định | Có thể dùng chung thiết bị, đổi qua thời gian |
-| Pseudonym ID | Tìm dữ liệu có thể liên kết | Không phải dữ liệu đã ẩn danh |
-| Tên/họ và ngày sinh | Gợi ý đối soát thủ công khi phù hợp | Tỷ lệ trùng cao, rủi ro nhầm người |
+| Immutable internal person + tenant ID | Exact lookup within defined boundary | Can break if poorly designed, reused, or mislinked |
+| Account ID | Reliable for account-bound data | One person can hold multiple accounts |
+| Enrollment ID | Locates data for one enrollment | Does not span full profile |
+| External ID | Links to processors/partners | Requires managed mapping, owner, and contract |
+| Email | Human-readable, useful secondary key | Changes, duplicates, aliases, shared, or recycled |
+| Phone number | Assists verification/lookup | Reassigned across owners; not globally unique |
+| Device/cookie ID | Detects specific event telemetry | Shared devices, rotates over time |
+| Pseudonym ID | Locates linkable records | Not anonymized data |
+| Name & birth date | Supports manual review when appropriate | High collision rate; wrong-person risk |
 
-**Quy tắc an toàn:** Dùng khóa chuẩn đã xác minh và **phép nối được quản trị**. Không tự suy “hai bản ghi có cùng tên là cùng người”; cũng không tự kết luận “khác email thì chắc chắn không liên quan”.
+**Safety rule:** Use verified canonical keys and **governed joins**. Never assume “two records with the same name belong to the same person,” and never conclude “different emails mean unrelated records.”
 
-### 6.2. Bảng mapping có kiểm soát
+### 6.2. Controlled Mapping Table
 
 ```yaml
 subjectRef: verified-subject-demo
@@ -202,51 +202,51 @@ mappingVersion: 12
 lastVerifiedAt: "YYYY-MM-DD"
 ```
 
-Giá trị `valueRef` ở đây là **tham chiếu giả lập tới khóa được bảo vệ**, không phải lời khuyên lưu tất cả ID và email thô vào một file YAML công khai. Bảng ánh xạ có thể cho phép tái định danh, nên cần giới hạn quyền, mã hóa khi phù hợp, audit và retention.
+Here `valueRef` is a **fictional pointer to a protected key**, not advice to dump raw IDs and emails into a readable YAML file. Mapping tables themselves enable re-identification and require strict access controls, encryption where appropriate, auditing, and retention.
 
-## 7. Độ tin cậy của phép nối: tránh ghép nhầm người
+## 7. Link Confidence: Avoiding Wrong-Person Merges
 
-Một phép nối định danh cần có **nguồn, phương thức và độ tin cậy**. Ví dụ:
+An identity link needs **source, method, and confidence**. Examples:
 
-- **Đã xác minh (verified):** khóa phát từ một hệ thống danh tính đáng tin, mapping có kiểm soát.
-- **Đã đối chiếu (validated):** một external ID được đối soát thông qua quan hệ đã kiểm tra.
-- **Giả thuyết (candidate):** email cũ hoặc tên trùng có thể cùng người nhưng chưa đủ chứng cứ.
-- **Không thể quyết định (unresolved):** thiếu dữ liệu hoặc có xung đột.
+- **Verified:** key issued by a trusted identity system with controlled mapping.
+- **Validated:** external ID reconciled through a verified relationship.
+- **Candidate:** legacy email or namesake that might match without sufficient proof.
+- **Unresolved:** missing data or conflicting attributes.
 
-Khi tìm dữ liệu, có thể **ghi nhận candidate** trong phạm vi điều tra được phân quyền; nhưng không được tự đưa candidate vào file trả cho người yêu cầu hoặc xóa dữ liệu candidate chỉ vì “có vẻ đúng”.
+During discovery, you may **record candidates** within authorized investigation scope, yet never include candidate data in user exports or delete candidate records simply because they “look likely.”
 
-### 7.1. Ví dụ sự cố do nhầm identity
+### 7.1. Example Incident from Identity Confusion
 
-Học viên A và B từng dùng chung email liên hệ của gia đình. Hệ thống phân tích có event gửi kèm email này nhưng không có student ID. Nếu truy vấn mọi event theo email rồi xuất cho A, dữ liệu của B có thể bị lộ.
+Learners A and B once shared a family contact email. Analytics holds events tagged with that email but no student ID. Querying all events by email and exporting to A leaks B’s data.
 
-Cách xử lý phù hợp:
+Appropriate handling:
 
-1. Xác nhận account/student IDs của A theo phạm vi tenant.
-2. Kiểm tra nguồn event có bản ánh xạ theo thời gian và người dùng không.
-3. Phân loại event chưa xác minh thành `unresolved`.
-4. Không tiết lộ hoặc thao tác trên event của người khác; điều tra trong phạm vi được phép.
-5. Ghi giới hạn bằng chứng vào kết quả rà soát thay vì giả định thiếu dữ liệu là đã tìm đủ.
+1. Confirm A’s account/student IDs within tenant scope.
+2. Check whether event sources carry timestamped user-level mappings.
+3. Classify unverified events as `unresolved`.
+4. Neither disclose nor act on others’ events; investigate within authorized bounds.
+5. Document evidence limitations in the review log instead of pretending discovery was complete.
 
-## 8. Lập kế hoạch tìm kiếm theo đồ thị dữ liệu
+## 8. Building a Search Plan from the Data Graph
 
-Từ bản đồ và bộ định danh, tạo **search plan** gồm các đích bắt buộc, phương thức tra, rủi ro và cách xác minh.
+From the map and identifier set, produce a **search plan** listing mandatory targets, lookup methods, risks, and verification rules.
 
-| Thành phần kế hoạch | Ví dụ |
+| Plan Component | Example |
 | --- | --- |
 | `requestId` | `DSAR-EXAMPLE-2026-006` |
-| `subjectRef` | ID được xác minh nội bộ |
-| `rightsScope` | Truy cập dữ liệu học tập và tài khoản |
+| `subjectRef` | Verified internal reference ID |
+| `rightsScope` | Access to learning and account data |
 | `systemsToCheck` | Identity, Learning, Object, Support, Warehouse, Email |
-| `lookupMethod` | ID có kiểm chứng → mapping → truy vấn đã duyệt |
-| `timeScope` | Phạm vi phù hợp với yêu cầu và luật |
-| `expectedDataClasses` | Hồ sơ, kết quả, bài làm, ticket, sự kiện |
-| `evidenceLevel` | Kết quả truy vấn, số bản ghi, version, chủ đích |
-| `responseFormat` | Chỉ sau khi đánh giá phạm vi/ngoại lệ |
-| `fallback` | Điều tra có kiểm soát khi mapping thiếu hoặc connector lỗi |
+| `lookupMethod` | Verified ID → mapping → approved query |
+| `timeScope` | Scope matching request and law |
+| `expectedDataClasses` | Profiles, grades, submissions, tickets, events |
+| `evidenceLevel` | Query outcome, row count, version, intent |
+| `responseFormat` | Decided only after scope/exception assessment |
+| `fallback` | Controlled investigation if mapping is missing or connector fails |
 
-### 8.1. Không chỉ có danh sách hệ thống
+### 8.1. Beyond a Flat List of Systems
 
-Một search plan tốt phải nêu cả **đường dẫn dữ liệu dẫn xuất**:
+A thorough search plan includes **derived data paths**:
 
 ```text
 account_id
@@ -258,35 +258,35 @@ account_id
   └─ payment_customer_id -> payment transactions
 ```
 
-Đường đi thực tế phụ thuộc nền tảng. Không nên đưa một nhánh vào kết luận là “đã kiểm tra” nếu connector hoặc phương thức truy xuất nhánh đó chưa tồn tại.
+Actual paths depend on the platform. Never mark a branch “checked” if no connector or retrieval method exists for it yet.
 
-### 8.2. Phạm vi theo mục đích
+### 8.2. Scoping by Purpose
 
-Nếu học viên chỉ muốn ngừng dùng dữ liệu cho **mục đích tiếp thị**, vẫn cần tìm những kho, job và bên nhận phục vụ tiếp thị. Không nhất thiết truy xuất toàn bộ nội dung bài nộp để thực hiện mỗi thao tác; nhưng cần xem dữ liệu bài nộp có được sao chép **sang pipeline tiếp thị** hay không. Điều này giúp **giảm tiếp xúc dữ liệu** khi xử lý quyền.
+If a learner only asks to stop using data for **marketing**, you still must find every store, job, and recipient serving marketing. You may not need to extract full essay contents for every operation, yet you must check whether submission data was copied **into marketing pipelines**. This supports **minimizing data exposure** during rights fulfillment.
 
-## 9. Nguyên tắc tìm kiếm tối thiểu, an toàn và có thể kiểm chứng
+## 9. Minimal, Safe, Verifiable Discovery Principles
 
-Tìm dữ liệu để bảo vệ quyền riêng tư cũng là một **hoạt động xử lý**. Nếu đội vận hành tải toàn bộ database và tệp hỗ trợ về một laptop dùng chung, hoạt động “đi tìm dữ liệu” có thể làm rủi ro tăng lên.
+Searching data for privacy compliance is itself a **processing activity**. If operations dump entire databases and support files onto a shared laptop, “finding data” elevates risk.
 
-Ưu tiên:
+Prioritize:
 
-1. **Tìm metadata trước:** tồn tại/không tồn tại, loại dữ liệu, đường dẫn, số bản ghi, mốc thời gian và mã tham chiếu.
-2. **Tách quyền tìm và quyền đọc:** connector có thể trả chỉ số/locator; chỉ người được phép mới truy xuất nội dung sau đánh giá.
-3. **Tra theo ID đã xác minh:** giới hạn đúng tenant/đơn vị, mục đích và quyền.
-4. **Giới hạn trường trả về:** không dùng `SELECT *` để tìm tồn tại nếu chỉ cần khóa và số lượng.
-5. **Không ghi payload vào log:** lưu kết quả trạng thái và bằng chứng kiểm tra có kiểm soát.
-6. **Quản lý tệp tạm:** mã hóa, phân quyền, thời hạn xóa, hạn chế sao chép và export.
-7. **Đối soát bằng bằng chứng:** biết đã tìm ở đâu, bằng connector/query version nào, trạng thái nào.
-8. **Xem điểm mù:** dữ liệu không cấu trúc, môi trường phụ, bên nhận và hệ thống cũ.
+1. **Search metadata first:** existence/non-existence, data classes, paths, record counts, timestamps, and reference IDs.
+2. **Separate search rights from read rights:** connectors return locators/counts; authorized handlers retrieve contents only post-assessment.
+3. **Query by verified ID:** enforce exact tenant/unit, purpose, and permission bounds.
+4. **Limit returned columns:** never run `SELECT *` to check existence when keys and counts suffice.
+5. **Never log payloads:** store status outcomes and controlled check evidence.
+6. **Govern temp files:** encryption, access controls, TTL deletion, copy/export limits.
+7. **Reconcile with evidence:** record where you searched, with which connector/query version, and status.
+8. **Track blind spots:** unstructured files, secondary environments, recipients, and legacy tools.
 
-Một truy vấn không tìm thấy **không phải bằng chứng không có dữ liệu ở các kho chưa kiểm tra**.
+A query returning zero rows **never proves no data exists in unchecked stores**.
 
-## 10. Database có cấu trúc: truy vấn đúng định danh và tenant
+## 10. Structured Databases: Querying with Exact IDs and Tenants
 
-Ở hệ thống quan hệ, nguyên tắc quan trọng là **truy vấn có tham số và kiểm soát phạm vi ở backend**. Ví dụ PostgreSQL mang tính giáo dục:
+In relational databases, enforce **parameterized queries and backend scope checks**. Educational PostgreSQL example:
 
 ```sql
--- Bước tìm metadata theo ID học viên đã được xác minh.
+-- Step 1: metadata lookup by verified student ID.
 SELECT
     enrollment_id,
     course_id,
@@ -296,7 +296,7 @@ WHERE tenant_id = :authorized_tenant_id
   AND student_id = :verified_student_id
 ORDER BY created_at;
 
--- Tìm bài nộp liên quan qua khóa quan hệ đã kiểm chứng.
+-- Step 2: locate submissions via verified relational keys.
 SELECT
     s.submission_id,
     s.object_storage_key,
@@ -309,108 +309,108 @@ WHERE e.tenant_id = :authorized_tenant_id
   AND e.student_id = :verified_student_id;
 ```
 
-**Lưu ý kỹ thuật:**
+**Technical notes:**
 
-- Các biến `:authorized_tenant_id` và `:verified_student_id` phải lấy từ ngữ cảnh backend tin cậy, không chấp nhận tùy ý từ URL.
-- Kết quả có `object_storage_key` là **locator**, chưa phải tệp nên được tiết lộ ngay.
-- Nếu một bảng không có `tenant_id`, kiểm tra quan hệ sở hữu bằng khóa/permission khác; không tự thêm điều kiện giả.
-- Với quyền truy cập hoặc xuất dữ liệu, cần thêm bước đánh giá phạm vi dữ liệu người khác, quyền và ngoại lệ.
-- Hệ thống phân tán có thể chứa dữ liệu trong bảng soft-delete, audit, versioned history hoặc archive; quyết định có tra chúng hay không dựa vào phạm vi yêu cầu và luật.
-- Tránh quét toàn bảng bằng email hoặc wildcard khi có khóa đã xác minh và chỉ mục thích hợp.
+- `:authorized_tenant_id` and `:verified_student_id` must derive from trusted backend state, never raw URL inputs.
+- A returned `object_storage_key` is a **locator**, not a file ready for immediate disclosure.
+- If a table lacks `tenant_id`, verify ownership via another relational key/permission rather than inventing fake predicates.
+- For access/export rights, run subsequent checks for third-party data, permissions, and exceptions.
+- Distributed systems may hold data in soft-delete, audit, versioned history, or archive tables; whether to search them depends on request scope and law.
+- Avoid full-table scans by email or wildcards when verified keys and proper indexes exist.
 
-### 10.1. Kiểm tra dữ liệu có nhiều phiên bản
+### 10.1. Checking Multi-Versioned Data
 
-Bảng `student_profiles` có thể có email hiện hành, bảng history có email trước đây, bảng event giữ thông tin tại thời điểm phát sinh. Khi tìm theo email mới, các bản ghi cũ có thể không xuất hiện. Dùng **quan hệ từ subject ID và versioned mapping**, không coi email hiện hành là định danh duy nhất.
+`student_profiles` may hold only the current email, history tables hold prior emails, and event tables preserve values at emission time. Querying solely by current email misses older records. Traverse **relationships from subject ID and versioned mappings** instead of treating current email as the sole identifier.
 
-## 11. Object storage, tệp đính kèm và dữ liệu không cấu trúc
+## 11. Object Storage, Attachments, and Unstructured Data
 
-Không phải mọi dữ liệu cá nhân đều ở cột database. Có thể nằm trong:
+Not all personal data lives in structured columns. It can sit inside:
 
-- Bài nộp PDF/Word, hình ảnh, video, ghi âm và bản scan;
-- File đính kèm ticket, chat và email;
-- Log văn bản tự do;
-- CSV export, báo cáo của giảng viên, danh sách điểm;
-- Bucket chứa đầu ra AI hoặc bản trích xuất tài liệu;
-- Tệp cũ ở môi trường staging, kho lưu trữ hoặc vùng chuyển đổi.
+- PDF/Word submissions, images, videos, audio, and scans;
+- Ticket, chat, and email attachments;
+- Free-text application logs;
+- CSV exports, instructor spreadsheets, grade rosters;
+- Buckets holding AI outputs or extracted documents;
+- Legacy files in staging, archives, or conversion buckets.
 
-### 11.1. Tìm theo metadata trước
+### 11.1. Search Metadata First
 
-Ưu tiên tra:
+Traverse preferably via:
 
 ```text
 object owner / subjectRef
   -> enrollmentId / submissionId
   -> object metadata (key, class, version, size, owner)
-  -> kiểm tra chính sách truy cập
-  -> chỉ đọc nội dung khi cần xác định phạm vi quyền
+  -> check access policy
+  -> read content only when needed to scope rights
 ```
 
-Nếu object storage không có metadata người sở hữu, sử dụng lineage từ bảng tham chiếu hoặc manifest upload. Việc quét tất cả tệp bằng regex/AI để tìm email có thể tạo **false positive, false negative và dữ liệu phát sinh mới**, nên cần một quy trình scan được phê duyệt, phạm vi giới hạn và đánh giá rủi ro.
+If object storage lacks owner metadata, use lineage from reference tables or upload manifests. Scanning all files via regex/AI for email strings creates **false positives, false negatives, and newly derived personal data**, requiring an approved, bounded, risk-assessed scan workflow.
 
-### 11.2. Tệp chứa dữ liệu nhiều người
+### 11.2. Multi-Person Files
 
-Một bài tập nhóm có tên, hình ảnh hoặc câu trả lời của nhiều học viên. Việc tìm thấy tệp thông qua `submissionId` của A không tự chứng minh **toàn bộ nội dung** đều được cung cấp hoặc xóa theo yêu cầu của A. Cần tách:
+A group assignment carries names, photos, or answers from several learners. Locating the file via A’s `submissionId` does not prove **all contents** can be handed to or erased for A. Separate:
 
-- Người sở hữu bản ghi;
-- Những chủ thể được đề cập trong nội dung;
-- Quyền của người khác và nghĩa vụ lưu giữ;
-- Biện pháp che, trích đoạn hoặc xử lý một phần khi phù hợp.
+- Record owner;
+- Subjects mentioned in content;
+- Others’ rights and retention obligations;
+- Redaction, extraction, or partial handling where appropriate.
 
-**Tìm thấy ≠ được phép tiết lộ toàn bộ.**
+**Found ≠ permitted to disclose in full.**
 
-## 12. Search index và cache: những bản sao dễ bị quên
+## 12. Search Indexes and Caches: Easily Forgotten Copies
 
-Search index có thể lưu tên, trích đoạn ticket và thông tin hồ sơ để tìm kiếm nhanh. Cache có thể lưu bản tóm tắt hoặc phiên bản cũ. Chúng có thể là dữ liệu cá nhân nếu liên kết được với chủ thể.
+Search indexes store names, ticket snippets, and profile details for fast lookup. Caches hold summaries or stale snapshots. Both remain personal data if linkable to a subject.
 
-Kiểm tra:
+Verify:
 
-- Index nào chứa trường dữ liệu cá nhân, dữ liệu gì và khóa truy vấn là gì?
-- Bản ghi có bị lưu riêng cho từng tenant không?
-- Có mối liên hệ tới nguồn có thẩm quyền và version không?
-- Khi source sửa/xóa/hạn chế, index/cache được cập nhật như thế nào?
-- Có bản cache ở CDN, service edge hoặc ứng dụng cục bộ trong phạm vi trách nhiệm không?
-- Một search index cũ có còn trả dữ liệu không được phép nữa không?
+- Which indexes hold personal fields, which fields, and which query keys?
+- Are records partitioned cleanly per tenant?
+- Is there a link back to authoritative sources and versions?
+- When sources edit/delete/restrict records, how do indexes and caches update?
+- Do CDN, edge service, or local app caches hold copies within your responsibility?
+- Can an old search index still surface unauthorized data?
 
-Không nên truy vấn mọi cache key tùy ý nếu cách đặt key có thể làm lộ dữ liệu người khác. Cần **manifest dữ liệu và chính sách cache** để biết phần nào thuộc scope.
+Avoid querying arbitrary cache keys if key construction could expose others’ data. Rely on **data manifests and cache policies** to identify in-scope items.
 
-## 13. Log, telemetry và hệ thống sự kiện
+## 13. Logs, Telemetry, and Event Systems
 
-Log và event thường bị bỏ quên vì không phải “bảng hồ sơ người dùng”. Tuy nhiên, chúng có thể chứa:
+Logs and events are often overlooked as “not user tables,” yet they frequently hold:
 
-- Account ID, email, IP, device ID, session ID;
-- Sự kiện truy cập bài học hoặc tải tài liệu;
-- Nội dung request/response bị log quá mức;
-- Dữ liệu trong retry queue, dead-letter queue, audit pipeline;
-- Correlation ID liên kết được tới hành vi người dùng.
+- Account IDs, emails, IPs, device IDs, session IDs;
+- Lesson views or file download events;
+- Over-logged request/response bodies;
+- Retry queues, dead-letter queues, audit pipelines;
+- Correlation IDs linking back to user behavior.
 
-### 13.1. Độ tìm kiếm khác nhau theo hệ thống
+### 13.1. Searchability Varies Across Systems
 
-| Nguồn | Có thể tìm bằng gì? | Giới hạn đặc thù |
+| Source | Searchable By | Specific Limitations |
 | --- | --- | --- |
-| Authentication logs | Account ID, session, thời gian | Rotating logs, thời hạn ngắn, bảo mật cao |
-| API logs | Request ID, token reference, subject ID | Payload có thể bị giảm hoặc loại bỏ |
-| Event bus | Partition key, message ID, subject ref | Không phải broker nào hỗ trợ truy vấn lịch sử |
-| Dead-letter queue | Message/correlation ID | Dữ liệu lỗi có thể chứa payload ngoài dự kiến |
-| Tracing | Trace/span ID liên kết request | Có thể không gắn định danh chủ thể trực tiếp |
-| Security alerts | Tài khoản/thiết bị/sự kiện | Có thể chứa thông tin người khác hoặc dữ liệu điều tra |
+| Authentication logs | Account ID, session, timeframe | Rotating logs, short retention, high security |
+| API logs | Request ID, token ref, subject ID | Payloads may be redacted or dropped |
+| Event bus | Partition key, message ID, subject ref | Not all brokers support historical queries |
+| Dead-letter queue | Message/correlation ID | Failed messages may hold unexpected payloads |
+| Tracing | Trace/span ID linked to request | May lack direct subject identifiers |
+| Security alerts | Account/device/event | May contain others’ details or investigation data |
 
-“Không tìm được trong log” có thể do **log đã hết hạn hoặc không có chỉ mục theo chủ thể**, không phải chứng cứ rằng sự kiện chưa từng xảy ra. Ghi rõ phạm vi thời gian và khả năng tìm kiếm.
+“Not found in logs” may mean **logs rotated out or lacked a subject index**, not proof an event never happened. Record timeframe and searchability limits explicitly.
 
-### 13.2. Giữ đúng mục đích an ninh
+### 13.2. Preserving Security Purpose
 
-Log an ninh có thể cần bảo vệ đặc biệt, và nội dung cung cấp/xóa có thể phụ thuộc quyền, ngoại lệ hoặc nghĩa vụ áp dụng. Không dùng việc tìm log cho yêu cầu quyền để tạo một kho xuất log thô chứa thông tin nhiều người. Chỉ trích thông tin thuộc phạm vi đã đánh giá, có kiểm soát redaction và bảo vệ kênh.
+Security logs may require special safeguards, and disclosure/deletion depends on applicable rights, exceptions, and duties. Never turn rights log-search into dumping raw multi-user log archives. Extract only assessed in-scope items with redaction and channel controls.
 
-## 14. Analytics, warehouse và dữ liệu dẫn xuất
+## 14. Analytics, Warehouses, and Derived Data
 
-Warehouse thường có dữ liệu được biến đổi hoặc tổng hợp. Một hàng không có email chưa chắc là ẩn danh:
+Warehouses often hold transformed or aggregated records. A row lacking an email is not automatically anonymous:
 
-- `student_id` được thay bằng mã giả danh ổn định;
-- Điểm và tiến độ được nối với event thiết bị;
-- Tập dữ liệu có một người hoặc nhóm rất nhỏ;
-- Feature `dropout_risk_score` được suy luận từ lịch sử học;
-- Bảng tổng hợp theo khóa vẫn có mã lớp hiếm có thể liên kết tới cá nhân.
+- `student_id` replaced by a persistent pseudonym;
+- Scores and progress linked to device events;
+- Datasets with one person or tiny cohorts;
+- Features like `dropout_risk_score` inferred from study history;
+- Course summary tables with rare class codes identifying individuals.
 
-### 14.1. Truy vết bằng lineage
+### 14.1. Tracing via Lineage
 
 ```mermaid
 flowchart LR
@@ -420,56 +420,56 @@ flowchart LR
     W --> F["Feature Pipeline"]
     F --> D["Derived engagement score"]
     W --> G["Aggregate Report"]
-    D --> M["Marketing/Support model nếu áp dụng"]
+    D --> M["Marketing/Support model if applicable"]
 ```
 
-Khi có yêu cầu của một học viên, cần tìm cả dữ liệu dẫn xuất **có thể liên kết về họ**, nếu thuộc phạm vi cần xử lý. Đồng thời cần phân biệt **kết quả tổng hợp thực sự không còn liên kết với cá nhân** với dữ liệu chỉ đã bỏ tên.
+When a learner submits a request, check derived data **still linkable back to them** if in scope. Equally distinguish **truly non-linkable aggregate statistics** from datasets that merely stripped names.
 
-### 14.2. Truy vấn giảm tiếp xúc
+### 14.2. Low-Exposure Querying
 
-Thay vì xuất toàn bộ warehouse, ưu tiên:
+Instead of dumping whole warehouses:
 
-- Lấy `subjectRef` đã xác minh và mapping pseudonym được quản trị;
-- Tra metadata: bảng, cột, data class, version, lượng bản ghi, owner;
-- Chỉ lấy các trường cần đánh giá quyền hoặc thực hiện thao tác;
-- Đối chiếu pipeline dẫn xuất và ngày tính toán;
-- Xem liệu một yêu cầu sửa/xóa ở nguồn có cần tính lại dữ liệu dẫn xuất không;
-- Kiểm tra data retention, job backfill/replay và luồng chia sẻ kết quả.
+- Take verified `subjectRef` and governed pseudonym mappings;
+- Query metadata first: table, column, data class, version, row counts, owner;
+- Extract only fields required to assess or fulfill rights;
+- Trace derived pipelines and computation timestamps;
+- Check whether source edits/deletions require recomputing derived outputs;
+- Check data retention, backfill/replay jobs, and downstream sharing.
 
-**Một job backfill sau yêu cầu xóa có thể tái tạo dữ liệu cá nhân** nếu nguồn sự kiện cũ và rule loại trừ không được cập nhật.
+**A backfill job running after erasure can regenerate personal data** if raw event sources and exclusion rules were not updated.
 
-## 15. Pseudonymization, anonymization và khả năng nối lại định danh
+## 15. Pseudonymization, Anonymization, and Re-Linkability
 
-**Pseudonymization (giả danh hóa)** thay thông tin định danh trực tiếp bằng mã hoặc kỹ thuật khác, nhưng dữ liệu có thể vẫn liên kết tới cá nhân thông qua bảng ánh xạ hoặc nguồn bổ trợ.
+**Pseudonymization** replaces direct identifiers with codes or other techniques while data remains linkable to an individual via mapping tables or auxiliary data.
 
-**Anonymization (ẩn danh hóa thực sự)** đòi hỏi đánh giá khả năng nhận diện còn lại theo phương tiện và hoàn cảnh phù hợp. Không nên xem `SHA256(email)` là ẩn danh một cách tự động.
+**Anonymization** requires evaluating residual identifiability given reasonable means and context. Never assume `SHA256(email)` is automatically anonymous.
 
-| Dạng dữ liệu | Có cần xem xét tìm theo chủ thể? | Ví dụ |
+| Data Form | Must Consider Subject Search? | Example |
 | --- | --- | --- |
-| Email, số điện thoại, tên | Có khả năng liên kết trực tiếp | `email_provider` |
-| Student ID nội bộ | Có thể liên kết qua mapping | `learning_db` |
-| Pseudonym ổn định | Có thể liên kết khi có bảng ánh xạ | `analytics_warehouse` |
-| Hash email không có salt hoặc có thể đối chiếu | Có thể tái nhận dạng | `marketing_export` |
-| Feature cá nhân có ID | Có thể là dữ liệu cá nhân dẫn xuất | `risk_score_by_student` |
-| Thống kê tổng hợp đủ bảo vệ và không còn khả năng nhận diện hợp lý | Cần đánh giá thực tế | `monthly_completion_count` |
+| Email, phone, name | Directly linkable | `email_provider` |
+| Internal student ID | Linkable via mapping | `learning_db` |
+| Persistent pseudonym | Linkable where mapping table exists | `analytics_warehouse` |
+| Unsalted or lookup-able email hash | Re-identifiable | `marketing_export` |
+| ID-keyed personal feature | Potentially derived personal data | `risk_score_by_student` |
+| Properly protected aggregates without reasonable identifiability | Assess actual context | `monthly_completion_count` |
 
-Đừng vừa tuyên bố dữ liệu “đã ẩn danh” vừa giữ một bảng mapping cho phép nhận diện ngay bằng ID. Cần mô tả đúng **phương pháp biến đổi, nguồn bổ trợ và rủi ro liên kết**.
+Never claim data is “anonymized” while maintaining a lookup table enabling instant ID re-identification. Accurately document **transformation method, auxiliary sources, and linkage risks**.
 
-## 16. Backup, snapshot, archive và khả năng khôi phục
+## 16. Backups, Snapshots, Archives, and Recovery
 
-Backup thường không được thiết kế cho truy vấn nhanh theo từng chủ thể. Điều đó không có nghĩa nó không tồn tại hoặc không cần được ghi nhận trong bản đồ vòng đời.
+Backups are rarely built for fast per-record querying. That does not erase their existence or exempt them from lifecycle mapping.
 
-Đối với yêu cầu quyền, cần xác định:
+For rights requests, determine:
 
-- Những hệ thống nào được sao lưu, bao gồm object storage và các kho dẫn xuất;
-- Loại backup/snapshot, thời gian giữ, khả năng tra theo bản ghi;
-- Dữ liệu có thể được restore vào môi trường nào và dưới quyền ai;
-- Có quy trình ngăn **khôi phục trạng thái cũ** sau khi đã sửa/xóa/hạn chế dữ liệu không;
-- Điều kiện và ngoại lệ pháp lý liên quan đến sao lưu, lưu giữ hoặc chứng từ.
+- Which systems are backed up, including object storage and derived stores;
+- Backup/snapshot types, retention windows, record-level searchability;
+- Where data can be restored and under whose permissions;
+- Safeguards preventing **reinstating stale state** after edits/deletions/restrictions;
+- Legal conditions and exceptions for backups, retention, or statutory records.
 
-### 16.1. “Không truy vấn được snapshot” phải ghi đúng trạng thái
+### 16.1. “Snapshot Not Queryable” Must Be Recorded Accurately
 
-Ví dụ manifest tìm kiếm:
+Example search manifest entry:
 
 ```text
 target=backup_archive
@@ -481,78 +481,78 @@ rights_handling=restricted_restore_and_reapply_rights_events
 verification=backup_inventory_reviewed
 ```
 
-Đây không phải bằng chứng đã đọc từng bản ghi trong snapshot. Nó mô tả **phạm vi sao lưu và biện pháp kiểm soát vòng đời**. Tính đáp ứng đối với một quyền cụ thể phải được đánh giá theo luật và cấu trúc backup thực tế.
+This is not proof every snapshot record was inspected; it documents **backup coverage and lifecycle controls**. Compliance with a given right must be evaluated under applicable law and actual backup architecture.
 
-### 16.2. Diễn tập restore là phép thử bản đồ
+### 16.2. Restore Drills Test the Data Map
 
-Trong môi trường kiểm thử dùng dữ liệu giả lập:
+In a test environment using synthetic data:
 
-1. Tạo hồ sơ và sự kiện.
-2. Tạo snapshot.
-3. Thực hiện sửa hoặc xóa theo phạm vi đã duyệt.
-4. Restore snapshot trong môi trường cô lập.
-5. Phát lại quyền/quy tắc sau snapshot trước khi cho hệ thống phục vụ truy vấn.
-6. Kiểm tra hồ sơ không quay về trạng thái không còn hợp lệ.
+1. Create a profile and events.
+2. Take a snapshot.
+3. Execute approved edits or deletions.
+4. Restore the snapshot into an isolated environment.
+5. Replay post-snapshot rights/rules before allowing system queries.
+6. Verify invalid prior states do not resurface.
 
-Chỉ dựa vào bảng tác vụ có nhãn `completed` mà không kiểm tra restore có thể bỏ sót lỗi nghiêm trọng.
+Relying solely on tasks marked `completed` without testing restores misses critical failures.
 
-## 17. Bên xử lý, đối tác và hệ thống SaaS
+## 17. Processors, Partners, and SaaS Systems
 
-Một email provider, helpdesk SaaS, CRM hoặc nhà xử lý thanh toán có thể giữ bản sao dữ liệu mà tổ chức không truy cập trực tiếp được bằng SQL.
+An email provider, helpdesk SaaS, CRM, or payment processor may hold data copies inaccessible via direct SQL.
 
-Cần ghi trong data map:
+Record in the data map:
 
-| Nội dung | Ví dụ |
+| Item | Example |
 | --- | --- |
-| Tên/ID bên nhận | `notification_processor` |
-| Vai trò và mục đích | Gửi thông báo theo chỉ dẫn |
-| Trường dữ liệu được chuyển | Email và mã template cần thiết |
-| ID bên nhận | `providerContactId` |
-| Khả năng tìm kiếm | API/export theo đối tượng đã định danh |
-| Kênh yêu cầu quyền | API hoặc đầu mối hợp đồng |
-| Cách đối soát | Kết quả xử lý và bằng chứng xác nhận |
-| Lưu giữ/kết thúc hợp đồng | Theo thỏa thuận và luật áp dụng |
+| Recipient name/ID | `notification_processor` |
+| Role and purpose | Sending notifications on instructions |
+| Transferred fields | Email and required template ID |
+| Recipient’s ID | `providerContactId` |
+| Search capability | API/export by identified subject |
+| Rights request channel | API or contractual contact |
+| Reconciliation method | Execution outcomes and confirmation evidence |
+| Retention / contract end | Per agreement and applicable law |
 
-**Đã gửi yêu cầu tìm kiếm ≠ vendor đã trả đủ dữ liệu.** Cần phân biệt `requested`, `acknowledged`, `search_completed`, `verified` và `failed`.
+**Sending a search request ≠ vendor returned all data.** Distinguish `requested`, `acknowledged`, `search_completed`, `verified`, and `failed`.
 
-### 17.1. Phân biệt processor và controller độc lập
+### 17.1. Distinguishing Processors from Independent Controllers
 
-Nếu bên nhận xử lý theo chỉ dẫn của tổ chức, cơ chế phối hợp có thể thực hiện thông qua hợp đồng/quy trình processor. Nếu họ tự quyết định mục đích và phương tiện xử lý cho hoạt động riêng, họ có thể là bên kiểm soát độc lập với trách nhiệm riêng.
+Where recipients process on your instructions, coordinate via processor contracts and workflows. Where they independently determine purposes and means for their own activities, they may act as independent controllers carrying separate duties.
 
-Không tự hứa “chúng tôi có thể trực tiếp tìm/xóa mọi dữ liệu ở tất cả đối tác” nếu thực tế không kiểm soát được. Nhưng cũng không viện lý do “đối tác độc lập” để bỏ qua việc đánh giá trách nhiệm, minh bạch và phối hợp cần thiết.
+Never promise “we can directly search and delete everything at every partner” if you lack control. Conversely, never cite “independent partner” to shirk transparency, responsibility assessment, or required coordination.
 
-## 18. Hệ thống cũ, SaaS không có API và tìm kiếm thủ công
+## 18. Legacy Systems, API-Less SaaS, and Manual Searches
 
-Trong thực tế không phải nguồn nào cũng có connector. Có thể có:
+Real environments include sources lacking APIs:
 
-- Excel/CSV lưu bởi nhóm học vụ;
-- Tệp báo cáo đặt trong một thư mục có quyền hạn;
-- Công cụ hỗ trợ cũ không có API;
-- Báo cáo xuất định kỳ tới đối tác;
-- Dịch vụ đã chấm dứt hợp đồng nhưng dữ liệu chưa được trả/xóa;
-- Hệ thống có metadata thiếu owner hoặc không có khóa theo chủ thể.
+- Excel/CSV sheets kept by academic ops;
+- Report files inside permissioned folders;
+- Legacy support tools without APIs;
+- Scheduled exports sent to partners;
+- Terminated vendors whose data has not yet been returned/erased;
+- Systems lacking owners or subject keys in metadata.
 
-### 18.1. Phương án điều tra có kiểm soát
+### 18.1. Controlled Investigation Approach
 
-1. Xác định chủ sở hữu nguồn và phạm vi có thể liên quan.
-2. Lấy metadata/danh mục tệp, không tải toàn bộ nội dung khi không cần.
-3. Dùng công cụ hoặc thủ tục tìm kiếm đã được phê duyệt và giới hạn quyền.
-4. Ghi bằng chứng: nguồn, thời điểm, quy tắc tìm kiếm và độ tin cậy.
-5. Phân biệt chưa tìm thấy với chưa thể tìm.
-6. Nếu tồn tại điểm mù rủi ro cao, báo người phụ trách để lập kế hoạch khắc phục.
-7. Cập nhật data inventory và khả năng tra cứu phục vụ yêu cầu sau này.
+1. Identify the source owner and potentially implicated scope.
+2. Inspect file catalogs/metadata without downloading bulk contents unnecessarily.
+3. Use approved, permission-restricted search tools or procedures.
+4. Record evidence: source, timestamp, search rules, and confidence level.
+5. Distinguish “searched and not found” from “unable to search.”
+6. Escalate high-risk blind spots to owners for remediation planning.
+7. Update the data inventory and searchability records for future requests.
 
-**Việc không có API không làm dữ liệu biến mất.** Nó cho thấy chi phí thực hiện quyền đã tăng và kiến trúc cần được cải thiện.
+**Lacking an API does not make data disappear.** It signals higher fulfillment cost and architectural debt needing remediation.
 
-## 19. Kiến trúc điều phối tìm kiếm xuyên hệ thống
+## 19. Cross-System Discovery Orchestration Architecture
 
-Một *rights request orchestrator* có thể tạo kế hoạch tìm kiếm và giao tác vụ đến connector, rồi tổng hợp trạng thái.
+A *rights request orchestrator* builds a search plan, dispatches connector tasks, and aggregates statuses.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu chủ thể"] --> V["Xác minh và xác định scope"]
+    A["Subject request"] --> V["Verify & define scope"]
     V --> M["Data Map + Identity Alias Registry"]
-    M --> P["Search Plan có phiên bản"]
+    M --> P["Versioned Search Plan"]
     P --> D["Dispatch / Job Queue"]
     D --> C1["Identity + Learning connectors"]
     D --> C2["Object + Search connectors"]
@@ -562,46 +562,46 @@ flowchart TD
     C2 --> R
     C3 --> R
     C4 --> R
-    R --> Q{"Coverage, identity và lỗi đã rõ?"}
-    Q -->|"Chưa"| X["Điều tra, retry, bổ sung mapping"]
+    R --> Q{"Coverage, identity & errors clear?"}
+    Q -->|"No"| X["Investigate, retry, refine mapping"]
     X --> P
-    Q -->|"Rõ"| S["Scope/legal assessment cho từng kết quả"]
-    S --> F["Thực thi quyền và phản hồi"]
+    Q -->|"Clear"| S["Scope/legal assessment per finding"]
+    S --> F["Execute rights & respond"]
 ```
 
-### 19.1. Thiết kế trạng thái cho từng đích
+### 19.1. Per-Target Status Design
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `planned` | Đích đã được xác định trong kế hoạch |
-| `queued` | Tác vụ đang chờ chạy |
-| `running` | Connector đang thực thi |
-| `found` | Có locator/bản ghi phù hợp đã xác minh |
-| `searched_no_match` | Đã tìm đúng phạm vi nhưng không có kết quả |
-| `identity_unresolved` | Không đủ bằng chứng nối dữ liệu với người này |
-| `partial_search` | Chỉ tìm được một phần, có giới hạn rõ |
-| `failed` | Không thể tìm do lỗi kỹ thuật/hợp đồng |
-| `not_searchable` | Nguồn được xác định nhưng hiện không có phương thức tra từng người |
-| `not_applicable` | Đã xác minh đích không liên quan đến scope |
-| `verified` | Kết quả/giới hạn và bằng chứng đã được người hoặc quy tắc tin cậy kiểm tra |
+| `planned` | Target included in plan |
+| `queued` | Task awaiting execution |
+| `running` | Connector executing |
+| `found` | Verified matching locators/records exist |
+| `searched_no_match` | Searched right scope with zero matches |
+| `identity_unresolved` | Insufficient evidence linking records to this person |
+| `partial_search` | Only partially searched, with explicit limits |
+| `failed` | Search failed due to technical/contract error |
+| `not_searchable` | Source identified, currently lacks per-person lookup |
+| `not_applicable` | Verified target outside request scope |
+| `verified` | Outcome/limits and evidence checked by reviewer or trusted rules |
 
-**Không nên đánh dấu toàn bộ `completed` chỉ vì một đích trả `searched_no_match`**. Điều phối phải tính các đích đã dự kiến và những đích mới phát hiện trong quá trình tìm.
+**Never mark the whole search `completed` just because one target returns `searched_no_match`.** Orchestration must account for all planned targets plus newly discovered ones.
 
-### 19.2. Cơ chế chống lỗi phân tán
+### 19.2. Distributed Fault Resilience
 
-- Job có `requestId`/`planVersion` để tránh chạy nhầm phạm vi.
-- Connector idempotent hoặc có khóa dedupe.
-- Retry với giới hạn, phân loại lỗi tạm thời và lỗi cần can thiệp.
-- Không cho thông điệp cũ ghi đè kết quả đã xác minh của phiên bản mới.
-- Mỗi connector chỉ có quyền đọc dữ liệu trong hệ thống và mục đích cần thiết.
-- Tách kết quả tìm metadata và kết quả thao tác chỉnh sửa/xóa.
-- Có người chịu trách nhiệm theo dõi exception và phần chưa thể xác minh.
+- Tag jobs with `requestId`/`planVersion` to prevent stale-scope runs.
+- Make connectors idempotent or enforce dedupe keys.
+- Retry boundedly, separating transient glitches from intervention-needed failures.
+- Never let stale messages overwrite verified outcomes of newer plan versions.
+- Grant each connector read rights strictly within its target system and purpose.
+- Separate metadata discovery results from edit/delete execution outcomes.
+- Assign owners to track exceptions and unverified items.
 
-## 20. Hợp đồng connector: tìm locator, không tự xuất dữ liệu thô
+## 20. Connector Contract: Find Locators, Do Not Dump Raw Data
 
-Một interface connector tốt nên trả **danh sách tập dữ liệu và trạng thái tìm kiếm** trước khi thực hiện hành động quyền.
+A clean connector interface returns **dataset locators and search statuses** prior to executing rights actions.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```ts
 type SearchStatus =
@@ -651,11 +651,11 @@ interface PersonalDataSearchConnector {
 }
 ```
 
-**Lưu ý:** Đây là hợp đồng giáo dục, không yêu cầu trả `locatorRef` có thể đọc trộm được. Locator nên là opaque reference, thời hạn/hạn quyền phù hợp. Những trường như `planVersion` và `purposeIds` phải được lấy từ kế hoạch **đã được backend phê duyệt**, không dựa trên payload client.
+**Note:** This is an educational contract, not permitting readable raw `locatorRef` leaks. Locators should be opaque references with bounded expiry/permissions. Fields like `planVersion` and `purposeIds` must originate from **backend-approved plans**, never client payloads.
 
-## 21. Ví dụ TypeScript: điều phối và không che giấu lỗi
+## 21. TypeScript Example: Orchestrating Without Masking Failures
 
-Đoạn mã sau minh họa cách thực hiện đồng thời nhiều connector trong danh sách đã phê duyệt và **giữ trạng thái lỗi thay vì trả nhầm “không tìm thấy”**.
+The snippet below illustrates running approved connectors concurrently while **preserving error states instead of returning false “not found” results**.
 
 ```ts
 type ConnectorOutcome =
@@ -682,7 +682,7 @@ async function searchSystems(
         }
         return { systemId: connector.systemId, ok: true, result };
       } catch {
-        // Không ghi payload, email, token hoặc stack nhạy cảm ra ngoài.
+        // Never log payloads, emails, tokens, or sensitive stack details.
         return {
           systemId: connector.systemId,
           ok: false,
@@ -714,21 +714,21 @@ function needsInvestigation(
 }
 ```
 
-**Giới hạn của đoạn mã:**
+**Code limitations:**
 
-- Chưa triển khai xác thực, kiểm tra tenant và quyền theo đối tượng; điều này phải có trước khi gọi connector.
-- Chưa quản lý timeout, rate limit, số lượng đích đồng thời, phân trang, retry, batching hoặc nhật ký bền vững.
-- Danh sách connector được cấu hình có thể **thiếu đích**; phải so với data map để phát hiện lỗ hổng trước khi chạy.
-- Một `found` vẫn có thể là kết quả **candidate** hoặc thiếu dữ liệu; cần xác minh identity và scope.
-- `searched_no_match` phải có bằng chứng truy vấn và phạm vi đủ tin cậy; không được tạo trạng thái đó khi connector lỗi.
-- Không nên lưu `SearchResult` mãi mãi; metadata cũng có thể liên kết được tới chủ thể.
-- Không gọi trực tiếp interface này từ frontend hoặc cho client tự chọn danh sách hệ thống muốn quét.
+- Omits auth, tenant enforcement, and object-level checks, which must run before invoking connectors.
+- Omits timeouts, rate limits, concurrency caps, pagination, retries, batching, and durable logging.
+- Configured connector lists may **omit targets**; compare against the data map beforehand to catch gaps.
+- Even `found` may include **candidate** or partial data requiring identity and scope checks.
+- `searched_no_match` requires trustworthy query/scope evidence; never emit it on connector errors.
+- Avoid keeping `SearchResult` forever; metadata itself can remain linkable to the subject.
+- Never invoke this interface directly from frontends or let clients supply target system lists.
 
-Mục đích của ví dụ là **giữ được trạng thái chưa chắc chắn**, một nguyên tắc quan trọng hơn việc làm UI luôn hiện dấu xanh.
+The point of the example is **preserving uncertainty**, a principle far more valuable than forcing UIs to stay green.
 
-## 22. Evidence ledger: chứng minh đã tìm ở đâu
+## 22. Evidence Ledger: Proving Where Searches Ran
 
-Một bản ghi kết quả có thể có:
+A discovery ledger entry can look like:
 
 ```yaml
 requestId: DSAR-DEMO-006
@@ -763,295 +763,295 @@ targets:
 overallStatus: investigation_required
 ```
 
-Ở ví dụ này, **không thể tuyên bố “đã tìm đủ”**, vì analytics chỉ tìm một phần và vendor bị lỗi. Đây là cấu trúc minh họa với dữ liệu giả lập; nguồn thực tế cần ghi version truy vấn/connector, chủ sở hữu, thời điểm và bằng chứng với quyền bảo vệ phù hợp.
+Here, **you cannot claim “all data found”**, since analytics was partial and the vendor failed. This illustrates structure with mock data; live records require query/connector versions, owners, timestamps, and access-protected evidence.
 
-### 22.1. Chứng cứ tốt và chứng cứ yếu
+### 22.1. Strong Evidence vs. Weak Evidence
 
-| Bằng chứng | Hỗ trợ kết luận gì? | Giới hạn |
+| Evidence | Supports What Conclusion? | Limitation |
 | --- | --- | --- |
-| Truy vấn có tham số, scope và số kết quả | Đã tìm theo bộ khóa tại một DB/version | Không bao quát hệ thống khác |
-| Versioned map và manifest connector | Danh sách đích dự kiến | Map có thể lỗi thời |
-| Mapping identity được xác minh | Bản ghi gắn đúng người hơn | Có thể có dữ liệu không mang khóa mapping |
-| Kết quả vendor kèm phạm vi | Vendor đã tìm/đáp ứng một yêu cầu | Không tự chứng minh tất cả subprocessor |
-| Scan dữ liệu không cấu trúc | Phát hiện dấu hiệu dữ liệu trong tệp | Có false positive/negative |
-| Test restore sau yêu cầu quyền | Dữ liệu không tái xuất hiện ở diễn tập cụ thể | Không chứng minh mọi backup đều có cùng hành vi |
-| “Không ai nhớ còn dữ liệu” | Chỉ là nhận định chủ quan | Không đủ để kết luận không có dữ liệu |
+| Parameterized query with scope and row count | Searched by key set in one DB/version | Does not cover other systems |
+| Versioned map and connector manifest | Planned target list | Map may be outdated |
+| Verified identity mapping | Higher confidence records match person | Unmapped data may still exist |
+| Scoped vendor output | Vendor searched/handled one request | Does not prove all subprocessors |
+| Unstructured data scan | Flags signs of data inside files | False positives/negatives |
+| Post-request restore drill | Data did not reappear in tested drill | Does not prove every backup behaves identically |
+| “Nobody remembers any data” | Purely subjective opinion | Insufficient to prove absence of data |
 
-Nên ghi rõ những điều **chưa thể kiểm chứng** và kế hoạch khắc phục, không biến giới hạn của công cụ thành khẳng định về bản chất dữ liệu.
+Document **what could not be verified** alongside remediation plans rather than mistaking tool limits for facts about underlying data.
 
-## 23. Đo độ bao phủ của kế hoạch tìm kiếm
+## 23. Measuring Search-Plan Coverage
 
-Có thể dùng các chỉ số quản trị:
+Useful governance metrics:
 
-- **Planned coverage:** số hệ thống/luồng có liên quan đã được đưa vào kế hoạch so với inventory đã duyệt.
-- **Search execution coverage:** tỷ lệ đích được truy vấn thành công trong phạm vi.
-- **Identity resolution coverage:** tỷ lệ đích có khóa định danh đủ tin cậy.
-- **Data-class coverage:** nhóm dữ liệu nào đã được kiểm tra, nhóm nào còn điểm mù.
-- **Vendor response coverage:** những bên nhận nào đã trả lời/được xác minh.
-- **Evidence completeness:** tỷ lệ tác vụ có bằng chứng query/connector version và kết quả.
-- **Search latency:** thời gian từ tiếp nhận đến kết quả có thể đánh giá.
-- **Reopened findings:** số trường hợp tìm thêm được dữ liệu sau khi đã phản hồi.
-- **Drift findings:** nguồn mới phát hiện không có trong bản đồ.
+- **Planned coverage:** relevant systems/flows included in plans vs. approved inventory.
+- **Search execution coverage:** percentage of scoped targets queried successfully.
+- **Identity resolution coverage:** percentage of targets with high-confidence linkage keys.
+- **Data-class coverage:** which classes were checked vs. blind spots.
+- **Vendor response coverage:** which recipients responded/verified.
+- **Evidence completeness:** percentage of tasks carrying query/connector version and outcome proof.
+- **Search latency:** time from intake to assessable discovery output.
+- **Reopened findings:** cases where extra data surfaced post-response.
+- **Drift findings:** newly discovered sources absent from the map.
 
-### 23.1. Tỷ lệ 100% không có nghĩa “mọi dữ liệu trong thế giới đã được tìm”
+### 23.1. 100% Execution Does Not Mean “Every Byte Worldwide Found”
 
-Nếu inventory mới chỉ biết 10 hệ thống và tất cả đã trả kết quả, chỉ số thực thi có thể đạt 100% **trên 10 hệ thống đã biết**, không chứng minh không có hệ thống thứ 11. Phải đánh giá **độ đầy đủ của inventory**, trigger sản phẩm mới, export thủ công và các bên nhận ngoài danh mục.
+If your inventory knows only 10 systems and all 10 responded, execution coverage hits 100% **across the 10 known systems**, without proving an 11th system does not exist. Audit **inventory completeness**, new product triggers, manual exports, and unlisted recipients.
 
-Một kết luận trung thực nên có dạng:
+An honest conclusion reads like:
 
-> Đã hoàn thành đối soát các hệ thống được liệt kê trong kế hoạch phiên bản X, gồm A, B, C. Những giới hạn về dữ liệu không cấu trúc, alias chưa xác minh hoặc bên nhận chưa phản hồi được ghi trong hồ sơ và tiếp tục xử lý.
+> Completed reconciliation across the systems listed in Plan Version X, comprising A, B, and C. Limitations covering unstructured files, unresolved aliases, or unconfirmed recipients remain recorded in the case file for ongoing handling.
 
-Không dùng câu “không còn dữ liệu nào khác” trừ khi có nền tảng kiểm chứng phù hợp với phạm vi khẳng định.
+Never say “no other data exists anywhere” unless supported by verification matching the breadth of that claim.
 
-## 24. Từ kết quả tìm kiếm sang thực hiện các quyền khác nhau
+## 24. Moving from Discovery Findings to Specific Rights
 
-Một danh sách locator nên được chuyển qua **policy assessment** trước khi thực thi.
+Send the locator list through **policy assessment** before acting:
 
-| Loại quyền/yêu cầu | Sau khi tìm dữ liệu, cần làm gì? |
+| Right / Request Type | After Finding Data, What Next? |
 | --- | --- |
-| Truy cập / cung cấp | Lọc đúng dữ liệu liên quan, bảo vệ người khác, định dạng và kênh cung cấp |
-| Chỉnh sửa | Xác định source of record, bằng chứng dữ liệu sai, các đích cập nhật và version |
-| Xóa | Đánh giá căn cứ/ngoại lệ, thiết kế xóa/hạn chế, theo dõi đích và dữ liệu tái xuất hiện |
-| Hạn chế | Tìm các pipeline đang sử dụng dữ liệu và chặn/giảm xử lý đúng phạm vi |
-| Phản đối | Xác định mục đích và quyền áp dụng, xem luồng dữ liệu cần ngừng hay đánh giá |
-| Rút đồng ý | Tìm tất cả hoạt động phụ thuộc consent và các bên nhận liên quan, không dừng nhầm mục đích khác |
-| Yêu cầu giải thích chia sẻ | Xác định bên nhận, payload, mục đích và vai trò, tra lịch sử và hợp đồng khi phù hợp |
+| Access / provision | Filter relevant data, protect third parties, select format and delivery channel |
+| Rectification | Identify authoritative source, error evidence, sync targets, and versions |
+| Erasure | Assess grounds/exceptions, design deletion/restriction, track targets and resurrection |
+| Restriction | Locate active pipelines and block/narrow processing within scope |
+| Objection | Determine purpose and applicable right; evaluate flows to halt or review |
+| Consent withdrawal | Find all consent-dependent activities and recipients without halting valid unrelated purposes |
+| Sharing explanation | Identify recipients, payloads, purposes, roles; check history and contracts as needed |
 
-Dữ liệu đã tìm thấy có thể bị **giữ lại theo nghĩa vụ và điều kiện hợp lệ**, nhưng không được dùng lý do đó để tiếp tục một mục đích khác đã hết căn cứ.
+Discovered data may be **retained under valid obligations and conditions**, yet never cite that retention to continue unrelated purposes whose legal grounds expired.
 
-### 24.1. Không giữ bản sao kết quả tìm kiếm quá lâu
+### 24.1. Never Retain Search Outputs Too Long
 
-Một hồ sơ xử lý quyền có thể cần bằng chứng để giải trình, nhưng không cần thiết phải lưu vô hạn **toàn bộ nội dung hồ sơ cá nhân được tìm**. Lưu locator, metadata, quyết định và kết quả tối thiểu; hạn chế file xuất có nội dung, kiểm soát quyền và xóa tệp tạm theo chính sách.
+Case files may need accountability evidence without storing **all discovered personal dossier contents** forever. Retain locators, metadata, decisions, and minimal outcomes; restrict content-heavy exports, enforce permissions, and purge temp files per policy.
 
-## 25. Bảo mật quy trình tìm kiếm: tránh biến DSAR thành cửa hậu
+## 25. Securing Discovery: Preventing DSARs from Becoming a Backdoor
 
-Tìm dữ liệu nhiều hệ thống có thể cần quyền mạnh; nếu thiết kế kém, đây trở thành API truy vấn toàn bộ dữ liệu cho nhân viên hoặc người dùng giả mạo.
+Cross-system search demands broad reach; poorly secured, it becomes a query engine for curious insiders or attackers.
 
-### 25.1. Những kiểm soát bắt buộc phải xem xét
+### 25.1. Mandatory Controls to Evaluate
 
-- **Tách nhiệm vụ:** người xác minh danh tính khác quyền tùy ý duyệt xuất dữ liệu nhạy cảm khi cần kiểm soát tăng cường.
-- **Least privilege:** connector chỉ truy vấn phạm vi dữ liệu của hệ thống và hành động đã phê duyệt.
-- **Per-record/tenant isolation:** kiểm tra ở backend và tầng dữ liệu; không chỉ dùng bộ lọc UI.
-- **Purpose binding:** kế hoạch tìm dữ liệu gắn mã yêu cầu và mục đích xử lý quyền.
-- **Query allowlist và tham số hóa:** hạn chế truy vấn tự do hoặc lệnh từ người dùng.
-- **Rate limit và giám sát:** phát hiện quét dữ liệu hàng loạt hoặc lạm dụng.
-- **Secure evidence/export:** mã hóa, TTL và kênh phản hồi tin cậy khi thích hợp.
-- **Không log payload:** tránh đưa email, token, điểm, dữ liệu nhạy cảm vào log điều phối.
-- **Quản lý credential và scope vendor:** không chia sẻ token quản trị ra file ticket.
-- **Quy trình rà soát lỗ hổng:** xem các đích dữ liệu chưa có owner hoặc connector không hoạt động.
+- **Separation of duties:** identity verifiers differ from unilateral approvers of sensitive exports when heightened control is needed.
+- **Least privilege:** connectors query only approved systems, data classes, and actions.
+- **Per-record/tenant isolation:** enforce on backend and data layers, never solely via UI filters.
+- **Purpose binding:** search plans bind to a request ID and rights-handling purpose.
+- **Query allowlists and parameterization:** block arbitrary queries or user-injected commands.
+- **Rate limits and monitoring:** detect bulk scraping or abuse.
+- **Secure evidence/exports:** encryption, TTLs, and trusted reply channels where suitable.
+- **No payload logging:** keep emails, tokens, grades, and sensitive values out of orchestration logs.
+- **Vendor credential/scope hygiene:** never paste admin tokens into tickets.
+- **Gap review workflows:** inspect unowned targets and broken connectors.
 
-**Không bao giờ dùng `WHERE email LIKE '%...%'` trên mọi tenant rồi gửi tất cả kết quả về hệ thống hỗ trợ** như một giải pháp thay thế xác minh chủ thể.
+**Never run `WHERE email LIKE '%...%'` across every tenant and dump results into support** as a shortcut around subject verification.
 
-## 26. Ma trận kiểm thử tìm dữ liệu xuyên hệ thống
+## 26. Cross-System Discovery Test Matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| FIND-01 | Tìm hồ sơ theo account ID đã xác minh | Đúng bản ghi/tenant, có evidence |
-| FIND-02 | Chỉ dùng email hiện hành khi người học từng đổi email | Test phát hiện thiếu dữ liệu lịch sử qua alias |
-| FIND-03 | Hai học viên cùng email liên hệ | Không tự ghép/tiết lộ dữ liệu của người khác |
-| FIND-04 | Một người có hai tài khoản liên quan | Cần mapping có chứng cứ, không tự đoán |
-| FIND-05 | User ID bị tái sử dụng hoặc sai tenant | Không truy vấn/ghép sai chủ thể |
-| FIND-06 | Learning DB có submission, object storage chứa nội dung | Có lookup đến object, không chỉ metadata DB |
-| FIND-07 | Bài nhóm chứa dữ liệu ba người | Kết quả được đánh dấu cần scope/redaction |
-| FIND-08 | Ticket support có tệp đính kèm | Tìm cả attachment có liên quan |
-| FIND-09 | CRM dùng external ID khác ID nội bộ | Có mapping có kiểm chứng hoặc unresolved |
-| FIND-10 | Email provider chỉ trả thông tin một trong nhiều account | Ghi partial, không giả nhận đủ |
-| FIND-11 | Warehouse lưu pseudonym | Tra qua crosswalk được quản trị nếu có, tránh suy sai |
-| FIND-12 | Dữ liệu đã băm email nhưng có khả năng liên kết | Không mặc định là ẩn danh |
-| FIND-13 | Bảng aggregate nhóm rất nhỏ | Đánh giá khả năng suy ra cá nhân |
-| FIND-14 | Event bus không hỗ trợ tra lịch sử | Ghi giới hạn, kiểm tra archive/consumer khi phù hợp |
-| FIND-15 | DLQ chứa dữ liệu bị lỗi | Phát hiện đích còn dữ liệu cá nhân |
-| FIND-16 | Log hết hạn trước khoảng thời gian được hỏi | Ghi giới hạn thời gian thay vì “chưa từng tồn tại” |
-| FIND-17 | Search index có dữ liệu cũ | Kiểm tra bản sao và source version |
-| FIND-18 | Cache chưa được đưa vào inventory | Phát hiện map drift, cập nhật kế hoạch |
-| FIND-19 | Connector lỗi mạng | Kết quả `failed`, không phải `searched_no_match` |
-| FIND-20 | Connector trả kết quả chỉ một trang | Dò pagination; không kết luận hoàn tất sớm |
-| FIND-21 | Job tìm kiếm chạy trùng | Idempotent, không xuất/lưu dữ liệu thừa |
-| FIND-22 | Event kết quả tìm cũ đến sau kết quả phiên bản mới | Không ghi đè kết quả đã đối soát |
-| FIND-23 | Vendor báo đã nhận yêu cầu | Chưa coi là đã tìm xong |
-| FIND-24 | Bên nhận độc lập có dữ liệu | Phân định vai trò, yêu cầu phối hợp phù hợp |
-| FIND-25 | Backup không hỗ trợ truy vấn bản ghi | Ghi searchability và chính sách restore/retention |
-| FIND-26 | Restore tạo lại dữ liệu đã chỉnh/xóa | Test đối soát các quyền sau snapshot |
-| FIND-27 | File xuất dữ liệu nằm ở máy cá nhân | Phát hiện rủi ro và khắc phục theo chính sách |
-| FIND-28 | Nhân viên tìm với từ khóa rộng toàn tenant | Kiểm soát truy vấn và audit phát hiện |
-| FIND-29 | Tìm được dữ liệu của người đại diện và trẻ | Xác minh thẩm quyền, giới hạn dữ liệu liên quan |
-| FIND-30 | Có dữ liệu nhạy cảm trong ô nhập tự do | Tránh xuất thô; áp dụng đánh giá scope và bảo vệ |
-| FIND-31 | Không có data map cho một dịch vụ mới | Kế hoạch chưa đủ, yêu cầu điều tra |
-| FIND-32 | Một đích trả zero nhưng query dùng sai key | Test đối soát phát hiện false negative |
-| FIND-33 | Quyền yêu cầu là ngừng tiếp thị, hệ thống tìm cả bài thi nhưng bỏ qua CRM | Phạm vi mục đích được hiệu chỉnh, không quét sai trọng tâm |
-| FIND-34 | Kết quả thuộc người khác trong file chung | Không tự tiết lộ/xóa bản ghi người khác |
-| FIND-35 | Mọi connector thành công nhưng alias còn unresolved | Trạng thái tổng thể cần đánh giá, không tự gọi hoàn tất tuyệt đối |
+| FIND-01 | Search profile by verified account ID | Exact record/tenant, backed by evidence |
+| FIND-02 | Search only current email after email changes | Test catches missed historical alias records |
+| FIND-03 | Two learners share a contact email | No auto-merging or cross-disclosure |
+| FIND-04 | One person owns two linked accounts | Evidence-backed mapping required; no guessing |
+| FIND-05 | Reused user ID or wrong tenant | No cross-subject query or merge |
+| FIND-06 | Learning DB holds submission row, object store holds file | Object lookup occurs alongside DB metadata |
+| FIND-07 | Group assignment includes three learners | Findings flagged for scope/redaction review |
+| FIND-08 | Support ticket carries attachments | Related attachments discovered too |
+| FIND-09 | CRM uses external ID differing from internal ID | Verified mapping or marked unresolved |
+| FIND-10 | Email provider searches only one of several accounts | Marked partial, never falsely complete |
+| FIND-11 | Warehouse stores pseudonyms | Resolved via governed crosswalk if authorized; no guessing |
+| FIND-12 | Hashed email still linkable | Never treated as anonymous by default |
+| FIND-13 | Aggregate table with tiny cohort | Re-identification risk evaluated |
+| FIND-14 | Event bus lacks history queries | Limitation logged; archive/consumers checked as appropriate |
+| FIND-15 | DLQ holds failed personal payloads | Target flagged as still holding personal data |
+| FIND-16 | Logs expired prior to queried timeframe | Time window limitation logged instead of “never existed” |
+| FIND-17 | Search index holds stale snapshot | Copy and source version verified |
+| FIND-18 | Cache absent from inventory | Map drift detected; search plan updated |
+| FIND-19 | Connector network error | Outcome is `failed`, never `searched_no_match` |
+| FIND-20 | Connector returns single page only | Pagination traversed; never falsely complete early |
+| FIND-21 | Duplicate search job triggered | Idempotent; no duplicate exports/storage |
+| FIND-22 | Stale search event arrives after newer plan version | Never overwrites reconciled result |
+| FIND-23 | Vendor acknowledges search request | Not yet marked search-completed |
+| FIND-24 | Independent recipient holds data | Roles distinguished; appropriate coordination applied |
+| FIND-25 | Backup lacks per-record queryability | Searchability and restore/retention policy documented |
+| FIND-26 | Restore recreates edited/deleted data | Post-snapshot rights reconciliation verified |
+| FIND-27 | Export file sits on personal workstation | Risk flagged and remediated per policy |
+| FIND-28 | Staff searches broad tenant-wide wildcard | Query controls and audit alert catch abuse |
+| FIND-29 | Data found spans representative and child | Authority verified; data scope bounded |
+| FIND-30 | Sensitive data in free-text fields | Avoid raw export; scope and safeguard review applied |
+| FIND-31 | New service missing from data map | Plan marked incomplete; investigation required |
+| FIND-32 | Target returns zero due to wrong lookup key | Reconciliation test catches false negative |
+| FIND-33 | Marketing opt-out request searches exams yet skips CRM | Purpose scope calibrated without mis-targeting |
+| FIND-34 | Others’ results inside shared file | Others’ records never disclosed or deleted blindly |
+| FIND-35 | All connectors succeed yet alias remains unresolved | Overall status requires review, not absolute completion |
 
-**Tiêu chí đánh giá:** Mỗi ca cần điều kiện trước, dữ liệu giả lập, phạm vi tenant/quyền, hành động, kết quả dự kiến, bằng chứng và cách xử lý khi thất bại. Không chỉ kiểm tra `HTTP 200` của orchestration API.
+**Evaluation criteria:** Each test requires preconditions, synthetic data, tenant/permission boundaries, action, expected outcome, evidence, and failure handling—never merely `HTTP 200` on an orchestration API.
 
-## 27. Tình huống tổng hợp: yêu cầu truy cập của một học viên
+## 27. Synthesis Scenario: A Learner’s Access Request
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Học viên A đã dùng nền tảng ba năm, đổi email hai lần, học bốn khóa, mở ba ticket, nhận chứng chỉ và được đưa vào hệ thống CRM cho một mục đích tiếp thị riêng khi còn đủ điều kiện.
+Learner A used the platform for three years, changed email twice, completed four courses, opened three tickets, earned certificates, and entered the CRM for a separate marketing purpose while eligible.
 
-Các hệ thống:
+Systems:
 
-| Hệ thống | Khóa dữ liệu | Loại dữ liệu |
+| System | Data Key | Data Category |
 | --- | --- | --- |
-| Identity DB | `accountId` | Hồ sơ và email hiện hành |
-| Learning DB | `studentId` | Ghi danh, tiến độ, điểm |
-| Object storage | `submissionId` | Bài làm và tệp |
-| Support SaaS | `requesterId` / email lúc tạo | Ticket, tệp và nội dung tự do |
-| Warehouse | `analyticsSubjectId` | Sự kiện, điểm dẫn xuất |
-| Email Provider | `recipientId` | Lịch sử gửi, liên hệ |
-| CRM | `contactId` | Phân khúc, chiến dịch |
-| Backup | Theo snapshot | Bản sao vòng đời |
+| Identity DB | `accountId` | Profile and current email |
+| Learning DB | `studentId` | Enrollments, progress, grades |
+| Object storage | `submissionId` | Submissions and files |
+| Support SaaS | `requesterId` / creation email | Tickets, attachments, free text |
+| Warehouse | `analyticsSubjectId` | Events, derived scores |
+| Email Provider | `recipientId` | Send history, contacts |
+| CRM | `contactId` | Segments, campaigns |
+| Backups | Snapshot-based | Lifecycle copies |
 
-### 27.2. Lần tìm kiếm đầu tiên có gì sai?
+### 27.2. What Went Wrong on the First Search?
 
-Đội hỗ trợ truy vấn `accountId` trong Identity DB và `currentEmail` trong Support SaaS. Họ tìm được hồ sơ và một ticket, nhưng:
+Support queried `accountId` in Identity DB and `currentEmail` in Support SaaS. They found the profile and one ticket, yet:
 
-- Hai ticket được tạo bằng email cũ không xuất hiện.
-- Object storage chưa được tìm qua `submissionId`.
-- Warehouse dùng mã giả danh chưa có mapping trong ticket.
-- CRM API đang lỗi, nhưng UI lại ghi “không có kết quả”.
-- Không ai ghi phạm vi backup và các bản sao khác.
+- Two tickets opened under legacy emails did not appear.
+- Object storage was never queried via `submissionId`.
+- Warehouse used a pseudonym missing from ticket mappings.
+- CRM API was failing, yet the UI showed “no results.”
+- Nobody documented backup scope or other copies.
 
-Báo cáo “đã tìm đủ mọi dữ liệu” ở giai đoạn này là **không có cơ sở**.
+Reporting “all data found” here is **completely unfounded**.
 
-### 27.3. Kế hoạch sửa
+### 27.3. Remediation Plan
 
-1. Xác minh học viên A và tenant, lấy account/student IDs đã tin cậy.
-2. Tra bảng mapping có version cho email cũ, requester ID và recipient ID.
-3. Lấy danh sách khóa học, bài nộp và tệp theo quan hệ từ Learning DB.
-4. Truy vấn Support SaaS theo ID đã xác minh thay vì chỉ email hiện hành.
-5. Đánh giá mapping pseudonym của Warehouse; nếu chưa xác minh, ghi trạng thái unresolved và giao người phụ trách.
-6. Retry CRM với backoff, kiểm tra owner/vendor thay vì giả định “không có dữ liệu”.
-7. Ghi phạm vi backup, khả năng truy vấn và phương án restore/đối soát.
-8. Chuyển kết quả vào bước đánh giá phạm vi quyền, che dữ liệu người khác và điều kiện pháp lý.
-9. Tạo file phản hồi qua kênh an toàn; không gửi dữ liệu thô vào email chưa được xác minh.
-10. Lưu bằng chứng và giới hạn; cập nhật data map vì đã phát hiện hai lỗ hổng.
+1. Verify Learner A and tenant; obtain trusted account/student IDs.
+2. Query versioned mapping tables for historical emails, requester IDs, and recipient IDs.
+3. Pull course, submission, and file lists relationally from Learning DB.
+4. Query Support SaaS by verified IDs instead of current email alone.
+5. Assess Warehouse pseudonym mapping; if unverified, mark `unresolved` and assign an owner.
+6. Retry CRM with backoff; engage owner/vendor rather than assuming “no data.”
+7. Record backup scope, queryability, and restore/reconciliation safeguards.
+8. Route findings into rights-scope, third-party redaction, and legal review.
+9. Deliver response file securely; never dump raw data to unverified emails.
+10. Save evidence and limitations; update the data map after uncovering two gaps.
 
-### 27.4. Bảng kết quả ví dụ
+### 27.4. Illustrative Outcomes Table
 
-| Đích | Kết quả ban đầu | Sau điều tra | Bằng chứng |
+| Target | Initial Result | Post-Investigation | Evidence |
 | --- | --- | --- | --- |
-| Identity | Found | Verified | ID và scope theo tenant |
+| Identity | Found | Verified | ID and tenant scope |
 | Learning | Not searched | Found | Enrollment/submission locators |
-| Object | Not searched | Found | Object metadata và quyền |
-| Support | Partial | Found sau alias cũ | Mapping requester theo thời điểm |
-| Warehouse | Unresolved | Đợi xác minh pseudonym | Crosswalk review |
-| Email | Not searched | Found/zero tùy kết quả thực tế | Provider response |
-| CRM | Failed | Retry hoặc tiếp tục failed | Vendor API evidence |
-| Backup | Unknown | Inventory reviewed, không tra từng record | Snapshot policy và restore controls |
+| Object | Not searched | Found | Object metadata and permissions |
+| Support | Partial | Found via legacy alias | Time-bounded requester mapping |
+| Warehouse | Unresolved | Pending pseudonym review | Crosswalk review |
+| Email | Not searched | Found/zero per actual state | Provider response |
+| CRM | Failed | Retried or remains failed | Vendor API evidence |
+| Backup | Unknown | Inventory reviewed; not record-queried | Snapshot policy & restore controls |
 
-Nếu warehouse và CRM vẫn chưa được xác minh, trạng thái tổng thể phải thể hiện **công việc chưa hoàn tất/đang điều tra**, không tự coi là đủ chỉ vì đã có nhiều kết quả.
+While Warehouse and CRM remain unverified, overall status must reflect **incomplete / under investigation**, never marking done just because many results arrived.
 
-## 28. Phản mẫu thường gặp và cách khắc phục
+## 28. Common Anti-Patterns and Fixes
 
-| Phản mẫu | Nguy cơ | Hướng cải thiện |
+| Anti-Pattern | Risk | Improvement |
 | --- | --- | --- |
-| “Tìm ở bảng users là đủ” | Bỏ sót học tập, hỗ trợ, analytics và vendor | Data map và search plan xuyên hệ thống |
-| “Email là khóa duy nhất của người dùng” | Bỏ sót email cũ hoặc ghép nhầm | Identity mapping theo nguồn/thời gian |
-| “Không tìm thấy tức không tồn tại” | False negative khi connector sai key/lỗi | Phân biệt zero, partial, failed |
-| “Tìm tất cả bằng `SELECT *`” | Lộ dữ liệu không cần thiết | Truy vấn tối thiểu, metadata trước |
-| “Hash email tức đã ẩn danh” | Bỏ sót dữ liệu có thể liên kết | Đánh giá pseudonym/anonymization thực tế |
-| “Analytics chỉ có số liệu nên bỏ qua” | Có thể là điểm/nhãn theo cá nhân | Tra lineage và group size |
-| “Chỉ có API mới cần kiểm tra” | CSV, tệp, log, SaaS cũ bị bỏ sót | Inventory và quy trình thủ công có kiểm soát |
-| “Vendor xác nhận nhận request = xong” | Không có bằng chứng tìm/áp dụng | Theo dõi trạng thái từng bên |
-| “Một yêu cầu xem cho phép xuất mọi ticket” | Có dữ liệu người khác | Scope, redaction và bảo vệ quyền |
-| “Backup không tra được nên không cần đề cập” | Không đánh giá vòng đời và restore | Document searchability, policy và restore test |
-| “100% hệ thống known đã tìm = 100% toàn tổ chức” | Bỏ sót map drift | Đo coverage inventory và giới hạn |
-| “Đưa mọi kết quả vào ticket hỗ trợ” | Tạo bản sao dữ liệu nhạy cảm mới | Chỉ lưu metadata/locator, file tạm bảo vệ |
-| “Báo cáo không có lỗi = không còn việc” | Alias, data class hoặc bên nhận chưa xác minh | Evidence ledger và trạng thái unresolved |
-| “Một người có quyền xem thì có quyền xóa mọi thứ” | Nhầm discovery với execution | Tách đánh giá pháp lý và hành động |
+| “Searching the users table is enough.” | Misses learning, support, analytics, vendors | Cross-system data map and search plan |
+| “Email is a user’s sole unique key.” | Misses legacy emails or mismerges | Source- and time-aware identity mapping |
+| “Not found means nonexistent.” | False negatives from wrong keys/errors | Distinguish zero, partial, failed |
+| “Find everything with `SELECT *`.” | Unnecessary data exposure | Minimal queries, metadata first |
+| “Hashed emails are anonymous.” | Misses linkable data | Evaluate real pseudonym vs. anonymization |
+| “Analytics only holds numbers—skip it.” | May hold per-person scores/labels | Trace lineage and cohort sizes |
+| “Only APIs need checking.” | CSVs, files, logs, legacy SaaS missed | Inventory and controlled manual workflow |
+| “Vendor confirmed receipt = done.” | No search/execution evidence | Track per-recipient status |
+| “An access request means dump every ticket.” | Exposes third-party data | Scope, redaction, rights protection |
+| “Backups aren’t searchable—ignore them.” | Misses lifecycle and restore risks | Document searchability, policy, restore tests |
+| “100% known systems searched = 100% org.” | Blind to map drift | Measure inventory coverage and limits |
+| “Paste all results into support tickets.” | Creates new sensitive copies | Store metadata/locators; protect temp files |
+| “Report shows zero errors = no work left.” | Unverified aliases, classes, recipients | Evidence ledger and unresolved statuses |
+| “Access viewers can delete everything.” | Confuses discovery with execution | Separate legal evaluation and actions |
 
-## 29. Checklist trước khi đóng bước tìm kiếm
+## 29. Pre-Closure Checklist for the Discovery Step
 
-- [ ] Chủ thể hoặc đại diện được xác minh theo mức phù hợp.
-- [ ] Loại quyền, mục đích, phạm vi tenant, tổ chức và luật áp dụng đã được phân loại.
-- [ ] Có data inventory, DFD và lineage đủ cho những hệ thống có liên quan.
-- [ ] Có ID chính và các alias đã được xác minh, gồm email/ID cũ khi cần.
-- [ ] Mapping không suy đồng nhất người chỉ từ tên, email dùng chung hoặc mã thiết bị.
-- [ ] Search plan có danh sách đích, query method, owner, phiên bản và bằng chứng.
-- [ ] Có xem xét structured DB, object, search index, cache, event/log, analytics và nhà cung cấp.
-- [ ] Có xem dữ liệu dẫn xuất/pseudonym có thể còn liên kết với người.
-- [ ] Có phương án tìm dữ liệu không cấu trúc, CSV/export và hệ thống không có API.
-- [ ] Các truy vấn dùng tham số và quyền backend, cô lập tenant và bản ghi.
-- [ ] Có tách quyền tìm metadata khỏi quyền đọc/tiết lộ nội dung.
-- [ ] Các đích có trạng thái đúng: found, zero, partial, failed, unresolved hoặc không thể tra.
-- [ ] Có xử lý pagination, retry, event cũ, API vendor lỗi và giới hạn thời gian tìm.
-- [ ] Có đánh giá backup/restore và những dữ liệu có khả năng được phục hồi.
-- [ ] Kết quả có phân biệt dữ liệu của chủ thể và dữ liệu liên quan người khác.
-- [ ] Tìm thấy dữ liệu không bị tự động cung cấp/xóa trước scope/legal assessment.
-- [ ] File tạm, log và evidence ledger không chứa dữ liệu cá nhân vượt mức cần.
-- [ ] Các đích chưa thể xác minh có owner, mức rủi ro, kế hoạch và trạng thái thật.
-- [ ] Kết quả tìm kiếm dẫn được đến workflow quyền tương ứng và phản hồi có thể giải trình.
-- [ ] Data map đã được cập nhật nếu phát hiện một kho hoặc luồng chia sẻ bị bỏ sót.
+- [ ] Subject or representative verified at an appropriate level.
+- [ ] Right type, purpose, tenant, organization, and governing law classified.
+- [ ] Data inventory, DFD, and lineage sufficient for implicated systems.
+- [ ] Primary ID and verified aliases gathered, including historical emails/IDs where needed.
+- [ ] Mapping never infers identity solely from names, shared emails, or device IDs.
+- [ ] Search plan lists targets, query methods, owners, versions, and evidence.
+- [ ] Structured DBs, objects, search indexes, caches, events/logs, analytics, and vendors checked.
+- [ ] Linkable derived data and pseudonyms evaluated.
+- [ ] Unstructured files, CSV/exports, and API-less systems covered.
+- [ ] Queries use parameterization and backend auth with tenant/record isolation.
+- [ ] Metadata search rights separated from content read/disclosure rights.
+- [ ] Targets carry accurate statuses: found, zero, partial, failed, unresolved, or unsearchable.
+- [ ] Pagination, retries, stale events, vendor errors, and timeouts handled.
+- [ ] Backup/restore impact and resurface potential assessed.
+- [ ] Findings separate subject data from third-party data.
+- [ ] Discovered data never auto-disclosed or auto-deleted prior to scope/legal review.
+- [ ] Temp files, logs, and evidence ledgers exclude excessive personal data.
+- [ ] Unverified targets carry owners, risk ratings, remediation plans, and honest statuses.
+- [ ] Search outputs feed cleanly into rights fulfillment and accountable replies.
+- [ ] Data map updated whenever missed stores or sharing flows emerge.
 
-## 30. Câu hỏi tự kiểm tra và bài tập thực hành
+## 30. Self-Check Questions and Practice Exercise
 
-### Câu hỏi
+### Questions
 
-1. Tại sao một truy vấn thành công ở Identity DB chưa chứng minh đã tìm đủ dữ liệu của học viên?
-2. Phân biệt `searched_no_match`, `partial_search`, `failed` và `identity_unresolved`.
-3. Vì sao email không nên là khóa liên kết duy nhất khi tìm dữ liệu theo chủ thể?
-4. Một học viên đổi email hai lần. Các khóa nào có thể giúp tìm ticket và lịch sử gửi?
-5. Dữ liệu trong warehouse đã thay tên bằng pseudonym ID có còn cần đánh giá không?
-6. Khi một PDF bài nhóm có dữ liệu ba người, quyền của chủ thể nào cần được xem xét trước khi xuất?
-7. Bản đồ dữ liệu lỗi thời ảnh hưởng đến chất lượng search plan như thế nào?
-8. Cần ghi gì về backup không hỗ trợ truy vấn theo từng bản ghi?
-9. Một vendor API lỗi trả HTTP 500. Vì sao không được ghi “không có dữ liệu”?
-10. Tách metadata locator và nội dung dữ liệu thật có lợi ích gì?
-11. Vì sao `SELECT *` và export toàn bộ database không phải giải pháp mặc định?
-12. Khi nào phải thực hiện đánh giá scope/legal sau khi tìm thấy bản ghi?
-13. Thế nào là bằng chứng kết quả tìm kiếm đủ để giải trình; có thể khẳng định “không còn dữ liệu ở bất kỳ đâu” không?
-14. Một log chỉ giữ 30 ngày. Truy vấn không thấy sự kiện năm trước nói được điều gì?
-15. Khi một job backfill tạo lại dữ liệu đã xóa, cần khắc phục những lớp kiểm soát nào?
+1. Why does a successful Identity DB query fail to prove all of a learner’s data was found?
+2. Distinguish `searched_no_match`, `partial_search`, `failed`, and `identity_unresolved`.
+3. Why should email never be the sole linkage key when searching by subject?
+4. A learner changed email twice. Which keys help find tickets and messaging history?
+5. Do warehouse records replacing names with pseudonym IDs still require evaluation?
+6. When a group PDF contains three people’s data, whose rights must be considered before export?
+7. How does an outdated data map undermine search-plan quality?
+8. What must be documented about backups lacking per-record searchability?
+9. A vendor API fails with HTTP 500. Why can’t you record “no data”?
+10. What benefits come from separating metadata locators from actual payload data?
+11. Why are `SELECT *` and full database exports unsuitable defaults?
+12. When must scope/legal assessment happen after locating records?
+13. What constitutes sufficient accountable search evidence; can you claim “no data exists anywhere”?
+14. Logs retain only 30 days. What does finding zero matches from last year prove?
+15. If a backfill job regenerates deleted data, which control layers need fixing?
 
-### Bài tập
+### Exercise
 
-Giả sử nền tảng có:
+Suppose a platform has:
 
-- `identity_db` — account ID và email hiện hành;
-- `learning_db` — student ID, ghi danh, điểm, bài nộp;
-- `files_bucket` — tệp theo submission ID;
-- `support_saas` — ticket theo requester ID hoặc email lịch sử;
-- `analytics_warehouse` — pseudonym ID và feature;
-- `notification_provider` — recipient ID;
-- `partner_crm` — contact ID;
-- `backup_archive` — snapshot bất biến theo lịch.
+- `identity_db` — account ID and current email;
+- `learning_db` — student ID, enrollments, grades, submissions;
+- `files_bucket` — files keyed by submission ID;
+- `support_saas` — tickets by requester ID or historical email;
+- `analytics_warehouse` — pseudonym IDs and features;
+- `notification_provider` — recipient IDs;
+- `partner_crm` — contact IDs;
+- `backup_archive` — scheduled immutable snapshots.
 
-Học viên A yêu cầu: **“Hãy cung cấp dữ liệu cá nhân về tôi và giải thích các bên nhận.”** Học viên đã từng đổi email, từng học trong hai tổ chức, có bài tập nhóm và một vendor hiện bị lỗi API.
+Learner A requests: **“Please provide my personal data and explain who received it.”** The learner previously changed emails, studied across two organizations, has group assignments, and one vendor API is currently failing.
 
-Hãy:
+Complete the following:
 
-1. Lập **search scope** và danh sách những yếu tố cần xác minh trước khi truy xuất nội dung.
-2. Vẽ **identity graph** từ account ID đến student ID, submission ID, support requester ID, pseudonym ID và external IDs.
-3. Lập **search plan**: hệ thống, key, truy vấn, phạm vi tenant, owner, mức tin cậy và cách ghi bằng chứng.
-4. Chỉ rõ phần dữ liệu nào có thể liên quan người thứ ba và cần scope/redaction.
-5. Viết ít nhất **tám ca kiểm thử**, gồm email cũ, hai tenant, pseudonym, bài nhóm, vendor lỗi, object attachment, retry và backup.
-6. Thiết kế **evidence ledger** thể hiện phân biệt found, zero, failed, partial và unresolved.
-7. Nêu cách tránh tạo bản sao thừa trong quá trình tìm kiếm.
-8. Giải thích cách chuyển kết quả sang bước đánh giá quyền và trả lời học viên **mà không kết luận quá phạm vi bằng chứng**.
-9. Đề xuất một cải tiến *Privacy by Design* để các yêu cầu lần sau dễ xử lý hơn.
+1. Define the **search scope** and list checks required before retrieving raw content.
+2. Draw the **identity graph** from account ID to student ID, submission ID, support requester ID, pseudonym ID, and external IDs.
+3. Create a **search plan**: systems, keys, queries, tenant scope, owners, confidence levels, and evidence logging.
+4. Identify which records may involve third parties requiring scope/redaction review.
+5. Write at least **eight test cases** covering legacy email, two tenants, pseudonyms, group work, vendor outage, object attachments, retries, and backups.
+6. Design an **evidence ledger** distinguishing found, zero, failed, partial, and unresolved states.
+7. Explain how to avoid creating redundant copies during discovery.
+8. Explain how to hand results into rights evaluation and reply to the learner **without overclaiming beyond evidence**.
+9. Propose one *Privacy by Design* improvement making future requests easier to handle.
 
-**Tiêu chí đánh giá:** Lời giải tốt cho thấy **dữ liệu có thể ở đâu, vì sao bản ghi gắn với đúng người, kết quả nào đã được tìm/kiểm chứng, điểm mù nào còn tồn tại, cách bảo vệ người khác và bước tiếp theo để xử lý quyền**.
+**Grading criteria:** A strong answer demonstrates **where data may live, why records bind to the right person, which findings are verified, which blind spots remain, how others are protected, and the next steps to fulfill rights**.
 
-## 31. Ghi nhớ và nguồn tham khảo
+## 31. Key Takeaways and References
 
-- **Tìm dữ liệu cá nhân là tìm một đồ thị**, không chỉ tra một bảng. Mục đích, hệ thống, lineage, bản sao và bên nhận đều quan trọng.
-- **Định danh phải có chứng cứ.** Account ID, student ID, email cũ, external ID và pseudonym cần mapping theo phạm vi và thời gian.
-- **Tìm thấy chưa có nghĩa được tiết lộ hoặc xóa.** Luôn có bước đánh giá quyền, căn cứ/ngoại lệ và dữ liệu người khác.
-- **Không tìm thấy khác không thể tìm.** Phân biệt kết quả zero, partial, failed và unresolved.
-- **Metadata và locator trước, nội dung sau.** Truy vấn tối thiểu, quyền hạn hẹp, bảo vệ file tạm và audit.
-- **Đối tác, file không cấu trúc và backup không được biến mất khỏi bản đồ** chỉ vì connector khó triển khai.
-- **Bằng chứng giải trình phải ghi phạm vi và giới hạn**, không tuyên bố 100% nếu inventory còn điểm mù.
-- ***Privacy by Design* giúp tìm dễ và an toàn hơn** bằng ID ổn định, schema có purpose, data lineage, hạn lưu, quyền theo bản ghi và connector sẵn sàng phục vụ chủ thể.
+- **Finding personal data means traversing a graph**, not querying one table. Purposes, systems, lineage, copies, and recipients all matter.
+- **Identifiers need proof.** Account IDs, student IDs, legacy emails, external IDs, and pseudonyms require scoped, time-aware mappings.
+- **Found does not mean disclosable or deletable.** Always assess rights, grounds/exceptions, and third-party data.
+- **Not found differs from unable to search.** Separate zero, partial, failed, and unresolved outcomes.
+- **Metadata and locators first, contents second.** Minimal queries, narrow rights, protected temp files, and auditing.
+- **Partners, unstructured files, and backups must not vanish from maps** simply because connectors are hard to build.
+- **Accountable evidence documents scope and limits**, never claiming 100% while inventory gaps exist.
+- ***Privacy by Design* makes discovery safer and easier** through stable IDs, purpose-aware schemas, data lineage, retention bounds, per-record permissions, and subject-ready connectors.
 
-**Tài liệu đối chiếu chính thức:**
+**Official Reference Sources:**
 
-1. [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) — quyền của chủ thể dữ liệu và các nghĩa vụ liên quan (Cổng thông tin văn bản Chính phủ Việt Nam).
-2. [Nghị định 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) — hướng dẫn thi hành Luật Bảo vệ dữ liệu cá nhân, quy trình xử lý quyền khi áp dụng.
-3. [GDPR — Quy định (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) — đặc biệt Chương III về quyền, Điều 5 về nguyên tắc, Điều 28 về processor khi có liên quan.
-4. [European Data Protection Board — Data Subject Rights](https://www.edpb.europa.eu/topics/key-gdpr-concepts/data-subject-rights_en) — nguồn hướng dẫn GDPR.
+1. [Personal Data Protection Law No. 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) — data subject rights and related obligations (Vietnam Government Legal Portal).
+2. [Decree No. 356/2025/ND-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) — implementation guidelines for the Personal Data Protection Law and rights-handling procedures where applicable.
+3. [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) — especially Chapter III on rights, Article 5 on principles, and Article 28 on processors where applicable.
+4. [European Data Protection Board — Data Subject Rights](https://www.edpb.europa.eu/topics/key-gdpr-concepts/data-subject-rights_en) — GDPR guidance resource.
 
-Bài là hướng dẫn học thuật và kiến trúc hệ thống, không phải kết luận pháp lý cho từng yêu cầu thực tế. Khi áp dụng cần kiểm tra luật có hiệu lực, thẩm quyền, vai trò các bên, điều kiện/ngoại lệ và hệ thống dữ liệu thực.
+This lesson is an educational and architectural guide, not legal advice for specific live requests. When implementing, verify currently effective law, jurisdiction, party roles, conditions/exceptions, and real data systems.
 
-Hãy đặt câu hỏi cuối cùng khi đóng bước tìm kiếm: **“Chúng ta đã truy vết những nơi nào bằng những khóa và bằng chứng nào, biết rõ đích chưa kiểm tra nào, và có đủ cơ sở để chuyển tiếp yêu cầu mà không làm lộ dữ liệu của người khác không?”**
+Ask this final question before closing discovery: **“Which locations did we trace using which keys and evidence, which targets remain unchecked, and do we have a sound basis to hand off the request without leaking anyone else’s data?”**

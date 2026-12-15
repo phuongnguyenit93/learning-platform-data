@@ -1,204 +1,204 @@
-# Vì sao không đặt JWT vào URL, query string hoặc địa chỉ chia sẻ?
+# Why Not Put JWTs in URLs, Query Strings, or Shareable Addresses?
 
-## 1. Vấn đề cốt lõi: URL thường bị lưu và sao chép rộng hơn ta nghĩ
+## 1. Core Problem: URLs Are Stored and Copied More Widely Than Expected
 
-JSON Web Token (JWT) là định dạng biểu diễn claims. Trong nhiều hệ thống, JWT được dùng như **bearer access token**: bất kỳ ai nắm giữ token đều có thể sử dụng nó trong phạm vi token được cấp, cho đến khi token hết hạn hoặc bị cơ chế khác từ chối.
+JSON Web Token (JWT) is a format for representing claims. In many systems, a JWT is used as a **bearer access token**: anyone holding the token can use it within the scope granted, until the token expires or is rejected by another mechanism.
 
-Nếu một bearer JWT được đặt trong URL, ví dụ query string:
+If a bearer JWT is placed in a URL, such as a query string:
 
 ```text
 https://api.example.com/orders?access_token=eyJhbGciOi...
 ```
 
-thì token trở thành một phần của địa chỉ có thể xuất hiện trong lịch sử trình duyệt, log máy chủ, proxy, CDN, công cụ phân tích, hệ thống giám sát, ảnh chụp màn hình, email, tin nhắn và các bản sao khác của URL.
+then the token becomes part of an address that can appear in browser history, server logs, proxies, CDNs, analytics tools, monitoring systems, screenshots, emails, messages, and other copies of the URL.
 
-Đây là rủi ro lớn vì URL thường được dùng như dữ liệu định tuyến và dữ liệu chẩn đoán. Nhiều thành phần ghi lại URL đầy đủ mà không nhận biết một query parameter đang chứa credential. Khi token bị lộ, người có được nó có thể gửi lại request để truy cập tài nguyên nếu các điều kiện xác minh khác vẫn đạt.
+This is a major risk because URLs are routinely treated as routing and diagnostic data. Many components record full URLs without recognizing that a query parameter contains a credential. Once the token is exposed, anyone who obtains it can send requests to access resources if other verification checks still pass.
 
-**Nguyên tắc:** Không truyền bearer JWT trong URL, query string, path hoặc địa chỉ chia sẻ. Với OAuth 2.0 access token, [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700#section-4.3.2) yêu cầu client không truyền access token trong URI query parameter theo cách mô tả ở RFC 6750. [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750#section-2.3) cũng khuyến nghị không dùng cách này vì nguy cơ URL chứa token bị ghi log rất cao.
+**Rule:** Do not transmit bearer JWTs in URLs, query strings, paths, or shareable addresses. For OAuth 2.0 access tokens, [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700#section-4.3.2) requires clients not to pass access tokens in URI query parameters as described in RFC 6750. [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750#section-2.3) also recommends against this method because of the high risk that URLs containing tokens will be logged.
 
-## 2. Vì sao bearer JWT trong URL nguy hiểm?
+## 2. Why Are Bearer JWTs in URLs Dangerous?
 
-### Người nắm giữ token có thể sử dụng token
+### Token Holders Can Use the Token
 
-Với bearer token, quyền sử dụng gắn với việc nắm giữ token. Nếu token bị sao chép từ URL, kẻ tấn công có thể gửi token đến resource server như client hợp lệ, miễn là token còn được chấp nhận và không có ràng buộc sender-constrained ngăn việc sử dụng đó.
+With bearer tokens, usage rights are tied to possessing the token. If a token is copied from a URL, an attacker can send it to the resource server as a legitimate client, provided the token is still accepted and no sender-constrained binding prevents such use.
 
-Ví dụ:
+Example:
 
-1. Người dùng mở một URL chứa JWT để tải báo cáo.
-2. URL được lưu trong browser history hoặc access log.
-3. Người khác có quyền đọc log, lịch sử đồng bộ hoặc bản sao của URL.
-4. Người đó gửi lại token đến API trước khi token hết hạn.
-5. API có thể chấp nhận request nếu chữ ký, issuer, audience, thời hạn và quyền đều hợp lệ.
+1. A user opens a URL containing a JWT to download a report.
+2. The URL is saved in browser history or access logs.
+3. Another person has access to the logs, synced history, or a copy of the URL.
+4. That person resends the token to the API before the token expires.
+5. The API may accept the request if the signature, issuer, audience, expiration, and permissions are all valid.
 
-Kẻ tấn công không cần biết mật khẩu hoặc tạo chữ ký JWT mới. Họ chỉ cần lấy được bearer token còn sử dụng được.
+The attacker does not need to know the password or create a new JWT signature. They only need to obtain a usable bearer token.
 
-### JWT tự chứa không tự thu hồi ngay khi bị lộ
+### Self-Contained JWTs Do Not Revoke Immediately When Exposed
 
-Một JWT có chữ ký hợp lệ thường có thể được xác minh độc lập mà không cần hỏi issuer ở mỗi request. Điều này giúp giảm phụ thuộc trạng thái, nhưng cũng có nghĩa token bị lộ có thể tiếp tục sử dụng đến `exp`, trừ khi hệ thống có denylist, introspection, phiên bản credential, sender constraint hoặc cơ chế thu hồi khác.
+A JWT with a valid signature can often be verified independently without querying the issuer on every request. This reduces state dependency, but it also means an exposed token can continue to be used until `exp`, unless the system has a denylist, introspection, credential versioning, sender constraint, or another revocation mechanism.
 
-Thời hạn ngắn, audience restriction và scope hẹp giúp giảm tác động, nhưng không làm URL trở thành nơi truyền token an toàn.
+Short lifetimes, audience restrictions, and narrow scopes reduce impact, but they do not make URLs a safe place to transmit tokens.
 
-## 3. URL có thể làm lộ token ở những đâu?
+## 3. Where Can URLs Expose Tokens?
 
-Một URL có thể đi qua nhiều thành phần trước, trong và sau khi request được xử lý. Những nơi thường gặp gồm:
+A URL can pass through many components before, during, and after a request is processed. Common locations include:
 
-| Nơi lưu hoặc xử lý | Cách token có thể xuất hiện |
+| Storage or Processing Location | How the Token Can Appear |
 | --- | --- |
-| Browser history | Trình duyệt lưu địa chỉ đã truy cập; người có quyền dùng thiết bị hoặc dữ liệu đồng bộ có thể xem lại |
-| Address bar, bookmarks và autocomplete | URL có thể được lưu, gợi ý hoặc sao chép lại |
-| Browser sync | Lịch sử hoặc bookmark có thể đồng bộ sang thiết bị khác theo cài đặt tài khoản |
-| Web server access log | Log thường ghi request target gồm path và query string |
-| Reverse proxy, load balancer và API gateway | Có thể ghi URL đầy đủ để chẩn đoán hoặc thống kê request |
-| CDN, WAF và cache trung gian | Có thể lưu hoặc ghi lại URL như cache key, request metadata hoặc security event |
-| Application log và exception report | Ứng dụng có thể ghi URL khi xảy ra lỗi hoặc khi trace request |
-| Analytics, telemetry và session replay | Công cụ có thể thu thập page URL, navigation hoặc dữ liệu request |
-| HTTP `Referer` | URL nguồn có thể được gửi trong header khi trình duyệt tải tài nguyên hoặc điều hướng, tùy Referrer Policy và ngữ cảnh |
-| Link preview, crawler và email scanner | Hệ thống tự động có thể mở URL để tạo preview, kiểm tra an toàn hoặc quét nội dung |
-| Email, chat, ticket và tài liệu | URL được chia sẻ có thể bị chuyển tiếp, lưu trữ hoặc hiển thị cho người không dự kiến |
-| Screenshot, screen recording và clipboard | Token có thể bị ghi lại cùng địa chỉ trên màn hình hoặc nội dung sao chép |
+| Browser history | The browser stores visited addresses; anyone with device access or synced data can review them |
+| Address bar, bookmarks, and autocomplete | URLs can be saved, suggested, or copied again |
+| Browser sync | History or bookmarks can sync to other devices per account settings |
+| Web server access logs | Logs commonly record the request target including path and query string |
+| Reverse proxies, load balancers, and API gateways | May log full URLs for diagnostics or request statistics |
+| CDNs, WAFs, and intermediate caches | May store or log URLs as cache keys, request metadata, or security events |
+| Application logs and exception reports | Applications may log the URL when errors occur or during request tracing |
+| Analytics, telemetry, and session replay | Tools may collect page URLs, navigation events, or request data |
+| HTTP `Referer` | The source URL can be sent in a header when the browser loads resources or navigates, depending on Referrer Policy and context |
+| Link previews, crawlers, and email scanners | Automated systems may open URLs to generate previews, check safety, or scan content |
+| Email, chat, tickets, and documents | Shared URLs may be forwarded, archived, or displayed to unintended recipients |
+| Screenshots, screen recordings, and clipboard | The token can be captured alongside the address on screen or in copied text |
 
-Không phải mọi nền tảng đều lưu mọi URL theo cùng cách. Rủi ro đến từ việc URL có nhiều điểm xuất hiện và nhiều hệ thống ghi nhận nó theo mặc định, trong khi token là dữ liệu nhạy cảm.
+Not all platforms store every URL the same way. The risk arises because URLs appear in many places and many systems log them by default, whereas a token is sensitive data.
 
-### Log có thể lộ token dù ứng dụng không cố ý ghi token
+### Logs Can Leak Tokens Even When Applications Do Not Intend to Log Them
 
-Ví dụ log access:
+Example access log:
 
 ```text
 GET /orders?access_token=eyJhbGciOi... HTTP/1.1
 200 OK
 ```
 
-Một người vận hành có quyền đọc log có thể nhìn thấy token. Log cũng có thể được chuyển đến hệ thống tập trung, nhà cung cấp giám sát, kho lưu trữ dài hạn hoặc bản sao phục vụ điều tra.
+An operator with log access can see the token. Logs may also be shipped to centralized logging systems, monitoring providers, long-term archives, or investigation copies.
 
-Ngay cả khi ứng dụng không ghi query string, proxy hoặc CDN phía trước vẫn có thể ghi request target. Vì vậy, không thể dựa vào một cấu hình logging ở riêng ứng dụng để giải quyết vấn đề.
+Even if the application omits query strings from its logs, an upstream proxy or CDN may still log the request target. Therefore, relying solely on logging configuration inside the application itself cannot solve the problem.
 
-## 4. Query string, path và fragment đều không phải nơi lưu bearer token
+## 4. Query Strings, Paths, and Fragments Are All Unsafe for Bearer Tokens
 
-URL có các thành phần khác nhau. Chúng có hành vi truyền tải khác nhau, nhưng không thành phần nào nên được dùng để giấu bearer token.
+URLs have different components. They have different transport behaviors, yet none of them should be used to hide a bearer token.
 
-| Vị trí | Ví dụ | Điều cần hiểu |
+| Location | Example | What to Understand |
 | --- | --- | --- |
-| Query string | `/resource?access_token=...` | Được gửi trong request target và thường xuất hiện trong access log, proxy log, browser history |
-| Path segment | `/resource/token/...` | Được gửi đến server như một phần path; thường được ghi log và có thể xuất hiện trong URL/referrer |
-| Fragment | `/callback#access_token=...` | Không được gửi trong HTTP request thông thường, nhưng vẫn có thể xuất hiện trong browser history, clipboard và mã phía client; JavaScript trên trang có thể đọc fragment |
+| Query string | `/resource?access_token=...` | Sent in the request target and commonly appears in access logs, proxy logs, and browser history |
+| Path segment | `/resource/token/...` | Sent to the server as part of the path; commonly logged and may appear in URLs/referrers |
+| Fragment | `/callback#access_token=...` | Not sent in normal HTTP requests, but can still appear in browser history, clipboard, and client-side code; page JavaScript can read fragments |
 
-### Query string
+### Query String
 
-Query string là vị trí dễ bị lạm dụng nhất vì có vẻ thuận tiện để truyền tham số. Tuy nhiên, URL đầy đủ thường được ghi lại trong access log và các hệ thống trung gian. Tham số token cũng có thể bị sao chép khi người dùng copy link hoặc chia sẻ địa chỉ.
+The query string is the most easily abused location because passing parameters there seems convenient. However, full URLs are commonly recorded in access logs and intermediate systems. Token parameters can also be copied when users copy links or share addresses.
 
-### Path segment
+### Path Segment
 
-Đưa JWT vào path không khắc phục được vấn đề. Path vẫn là một phần của request target và có thể được ghi trong access log, proxy log, analytics hoặc referrer theo chính sách tương ứng.
+Moving the JWT into the path does not fix the issue. The path remains part of the request target and can be recorded in access logs, proxy logs, analytics, or referrers per applicable policy.
 
-Ví dụ không an toàn:
+Insecure example:
 
 ```text
 https://api.example.com/download/eyJhbGciOi...
 ```
 
-Không nên cho rằng path ít nhạy cảm hơn query string. Cả hai đều là thành phần URL có thể bị ghi nhận và chia sẻ.
+Do not assume the path is less sensitive than the query string. Both are URL components that can be recorded and shared.
 
 ### Fragment
 
-Fragment bắt đầu bằng ký tự `#`. Trình duyệt thông thường không gửi fragment trong HTTP request đến server, nhưng fragment vẫn tồn tại ở phía client:
+The fragment starts with `#`. Normal browsers do not send the fragment in HTTP requests to the server, but the fragment still exists on the client side:
 
-- Có thể xuất hiện trong browser history.
-- Có thể được đọc bởi JavaScript trên trang.
-- Có thể bị lộ qua extension, công cụ debug, screenshot, clipboard hoặc dữ liệu đồng bộ.
-- Có thể bị xử lý sai khi trang chuyển fragment vào query string, log hoặc request khác.
+- It can appear in browser history.
+- It can be read by JavaScript on the page.
+- It can leak via extensions, debug tools, screenshots, clipboard, or synced data.
+- It can be mishandled if the page copies the fragment into a query string, log, or another request.
 
-OAuth 2.0 trước đây từng có implicit flow trả access token trong fragment. [RFC 9700, mục 4.3.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.3.2) ghi nhận URL chứa fragment access token cũng có thể xuất hiện trong browser history và khuyến nghị các biện pháp thay thế. Không nên dùng fragment như một cách “an toàn hơn” để đặt bearer JWT vào URL.
+OAuth 2.0 previously included an implicit flow that returned access tokens in the fragment. [RFC 9700, Section 4.3.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.3.2) notes that URLs containing fragment access tokens can also appear in browser history and recommends alternatives. Do not use the fragment as a "safer" way to put bearer JWTs in URLs.
 
-## 5. HTTPS không loại bỏ nguy cơ rò rỉ URL
+## 5. HTTPS Does Not Eliminate URL Leakage Risks
 
-HTTPS bảo vệ dữ liệu trên đường truyền giữa các điểm kết thúc TLS. Nó không ngăn các thành phần ở hai đầu hoặc các hệ thống trung gian được ủy quyền ghi lại URL.
+HTTPS protects data in transit between TLS termination points. It does not prevent components at either end or authorized intermediate systems from recording the URL.
 
-Ví dụ, khi trình duyệt gửi request qua HTTPS:
+For example, when a browser sends a request over HTTPS:
 
 ```text
 Browser -- TLS --> CDN -- TLS --> API Gateway -- TLS --> Application
 ```
 
-CDN, API gateway và ứng dụng có thể giải mã request tại điểm kết thúc TLS để xử lý. Nếu một thành phần ghi full URL vào log, query/path chứa token vẫn bị lộ trong hệ thống đó.
+The CDN, API gateway, and application can decrypt the request at TLS termination to process it. If any component logs the full URL, a query or path containing the token is still exposed within that system.
 
-HTTPS không tự ngăn:
+HTTPS does not automatically prevent:
 
-- Browser history lưu URL.
-- Người dùng copy URL rồi gửi qua email/chat.
-- Proxy hoặc gateway ghi URL sau khi kết thúc TLS.
-- Analytics hoặc error reporting thu thập URL.
-- Trang hiện tại gửi URL nguồn qua `Referer` trong các trường hợp chính sách cho phép.
-- Malware, extension hoặc người có quyền truy cập thiết bị đọc địa chỉ.
+- Browser history from saving the URL.
+- Users from copying the URL and sending it via email/chat.
+- Proxies or gateways from logging the URL after TLS termination.
+- Analytics or error reporting from collecting the URL.
+- The current page from sending the source URL via `Referer` in cases allowed by policy.
+- Malware, extensions, or anyone with device access from reading the address.
 
-Do đó, HTTPS là điều kiện cần để bảo vệ truyền tải, nhưng không biến URL thành kho chứa credential an toàn.
+Thus, HTTPS is a necessary condition for protecting transport, but it does not turn URLs into a safe credential store.
 
-## 6. Rủi ro từ HTTP `Referer` và tài nguyên bên thứ ba
+## 6. Risks from HTTP `Referer` and Third-Party Resources
 
-Khi trình duyệt tải một tài nguyên hoặc điều hướng từ trang này sang trang khác, nó có thể gửi header `Referer` cho biết URL nguồn. Nội dung được gửi phụ thuộc vào `Referrer-Policy`, loại request và quan hệ cùng nguồn/khác nguồn.
+When a browser loads a resource or navigates from one page to another, it may send a `Referer` header indicating the source URL. What gets sent depends on `Referrer-Policy`, request type, and same-origin/cross-origin relationships.
 
-Ví dụ trang có URL:
+Example page URL:
 
 ```text
 https://app.example.com/report?access_token=eyJhbGciOi...
 ```
 
-Trang tải một hình ảnh hoặc script từ dịch vụ bên ngoài. Nếu chính sách referrer cho phép gửi đầy đủ URL trong ngữ cảnh đó, URL chứa token có thể được chuyển đến bên cung cấp tài nguyên.
+The page loads an image or script from an external service. If the referrer policy permits sending the full URL in that context, the URL containing the token can be transmitted to the resource provider.
 
-Các trình duyệt hiện đại có chính sách mặc định hạn chế một phần thông tin referrer khi điều hướng cross-origin, nhưng không nên dựa vào mặc định này để bảo vệ token trong URL. Cấu hình có thể thay đổi, same-origin request có thể mang nhiều thông tin hơn và URL vẫn còn trong browser history, log hoặc hệ thống khác.
+Modern browsers have default policies that partially restrict referrer information on cross-origin navigation, but you should not rely on those defaults to protect tokens in URLs. Configurations can change, same-origin requests can carry more detail, and the URL remains in browser history, logs, and other systems.
 
-### Giảm rủi ro referrer
+### Reducing Referrer Risk
 
-Nếu một trang xử lý dữ liệu nhạy cảm:
+If a page handles sensitive data:
 
-- Có thể đặt `Referrer-Policy: no-referrer` để không gửi URL nguồn trong header `Referer`.
-- Tránh tải script, ảnh, pixel, font hoặc nội dung bên thứ ba không cần thiết trên trang xử lý credential.
-- Không coi Referrer Policy là biện pháp thay thế việc không đặt token trong URL.
-- Tránh chuyển URL chứa credential qua redirect hoặc mở liên kết ngoài trước khi loại bỏ dữ liệu nhạy cảm.
+- Set `Referrer-Policy: no-referrer` to avoid sending the source URL in the `Referer` header.
+- Avoid loading unnecessary third-party scripts, images, pixels, fonts, or content on pages handling credentials.
+- Do not treat Referrer Policy as a substitute for keeping tokens out of URLs.
+- Avoid passing URLs containing credentials through redirects or external links before stripping sensitive data.
 
-Referrer Policy chỉ kiểm soát một kênh rò rỉ. Nó không xóa URL khỏi lịch sử trình duyệt, access log, clipboard hoặc các hệ thống đã thu thập URL.
+Referrer Policy only controls one leakage channel. It does not remove the URL from browser history, access logs, clipboard, or systems that have already collected it.
 
-## 7. Link preview, crawler và email scanner có thể sử dụng URL trước người dùng
+## 7. Link Previews, Crawlers, and Email Scanners May Consume URLs Before Users Do
 
-Nhiều hệ thống tự động mở URL khi người dùng gửi hoặc nhận một liên kết:
+Many systems automatically open URLs when a user sends or receives a link:
 
-- Ứng dụng chat tạo ảnh preview.
-- Email gateway quét URL để phát hiện phishing hoặc malware.
-- Công cụ bảo mật kiểm tra đích liên kết.
-- Crawler hoặc bot truy cập trang để thu thập metadata.
-- Browser prefetch/prerender có thể truy cập trước khi người dùng tương tác, tùy cấu hình.
+- Chat apps generating link previews.
+- Email gateways scanning URLs to detect phishing or malware.
+- Security tools inspecting link destinations.
+- Crawlers or bots visiting pages to collect metadata.
+- Browser prefetch/prerender accessing pages before user interaction, depending on configuration.
 
-Nếu URL chứa token có hiệu lực, hệ thống tự động có thể vô tình làm lộ token trong log hoặc gửi token đến dịch vụ preview. Nếu token là one-time-use, scanner còn có thể tiêu thụ token trước người dùng thật.
+If a URL contains an active token, automated systems may inadvertently expose the token in logs or send it to a preview service. If the token is one-time-use, a scanner may also consume the token before the real user does.
 
-Đây là lý do đặc biệt quan trọng đối với các link đăng nhập, link đặt lại mật khẩu hoặc link xác nhận thao tác. Một URL bí mật không nhất thiết chỉ được mở bởi người nhận mà bạn dự kiến.
+This is especially important for login links, password reset links, or action confirmation links. A secret URL is not guaranteed to be opened only by your intended recipient.
 
-## 8. Vì sao địa chỉ chia sẻ làm tăng phạm vi rủi ro?
+## 8. Why Do Shareable Addresses Multiply Risk?
 
-URL chứa JWT có thể trở thành một credential có thể chuyển giao. Khi người dùng copy địa chỉ, họ có thể vô tình cấp quyền truy cập cho mọi người nhận URL.
+A URL containing a JWT can become a transferable credential. When users copy the address, they may inadvertently grant access to everyone who receives the URL.
 
-Ví dụ:
+Example:
 
 ```text
 https://app.example.com/share/report?token=eyJhbGciOi...
 ```
 
-Địa chỉ này có thể được:
+This address might be:
 
-- Gửi vào nhóm chat thay vì gửi riêng.
-- Chuyển tiếp trong email hoặc ticket hỗ trợ.
-- Lưu vào bookmark hoặc tài liệu cộng tác.
-- Đưa vào lịch sử đồng bộ của trình duyệt.
-- Chụp lại trong screenshot hoặc video hướng dẫn.
-- Gửi tới hệ thống preview của nền tảng chia sẻ.
+- Pasted into a group chat instead of a private message.
+- Forwarded in an email or support ticket.
+- Saved in bookmarks or collaborative documents.
+- Synced into browser history.
+- Captured in screenshots or instructional videos.
+- Sent to the sharing platform's preview system.
 
-Nếu token là bearer credential, người nhận URL có thể sử dụng token trong phạm vi quyền của nó. Đổi tên query parameter từ `token` sang một tên khó đoán không thay đổi rủi ro này.
+If the token is a bearer credential, anyone receiving the URL can use the token within its permissions. Renaming the query parameter from `token` to an obscure name does not change this risk.
 
-**Một URL không phải cơ chế phân quyền.** Việc người dùng biết địa chỉ không chứng minh họ là người được cấp quyền, trừ khi hệ thống chủ ý thiết kế một capability link và kiểm soát chặt vòng đời của nó.
+**A URL is not an authorization mechanism.** Knowing an address does not prove a user is authorized, unless the system intentionally designs a capability link and tightly controls its lifecycle.
 
-## 9. Cách truyền JWT phù hợp hơn
+## 9. Better Ways to Transmit JWTs
 
-### Ưu tiên HTTP Authorization header
+### Prefer the HTTP Authorization Header
 
-Với bearer access token, cách truyền tiêu chuẩn thường dùng là HTTP `Authorization` header:
+For bearer access tokens, the standard transmission method is typically the HTTP `Authorization` header:
 
 ```http
 GET /orders HTTP/1.1
@@ -206,170 +206,170 @@ Host: api.example.com
 Authorization: Bearer eyJhbGciOi...
 ```
 
-Header không tự động an toàn nếu hệ thống ghi toàn bộ request headers. Cần cấu hình redaction cho `Authorization`, không đưa bearer token vào log, trace, analytics hoặc error report. Kết hợp HTTPS và xác minh token theo issuer, audience, thời hạn, loại token và quyền.
+Headers are not automatically safe if systems log all request headers. Configure redaction for `Authorization`, and do not place bearer tokens in logs, traces, analytics, or error reports. Combine this with HTTPS and verify tokens by issuer, audience, expiration, token type, and permissions.
 
-[RFC 6750, mục 2.1](https://www.rfc-editor.org/rfc/rfc6750#section-2.1) mô tả phương thức Authorization header và đây là phương thức nên ưu tiên khi có thể.
+[RFC 6750, Section 2.1](https://www.rfc-editor.org/rfc/rfc6750#section-2.1) describes the Authorization header method, and it is the preferred method whenever possible.
 
-### Cookie bảo mật cho phiên trình duyệt
+### Secure Cookies for Browser Sessions
 
-Trong ứng dụng web, một lựa chọn là dùng cookie phiên được cấu hình phù hợp thay vì để JavaScript tự gắn bearer token vào URL. Các thuộc tính thường cần cân nhắc:
+In web applications, one option is to use properly configured session cookies instead of having JavaScript attach bearer tokens to URLs. Attributes that typically need consideration:
 
-- `Secure`: chỉ gửi cookie qua HTTPS.
-- `HttpOnly`: JavaScript phía trang không đọc trực tiếp được cookie.
-- `SameSite`: hạn chế một số request cross-site mang cookie tự động.
-- `Path` và `Domain`: giới hạn phạm vi cookie cần thiết.
-- Thời hạn cookie và cơ chế hết hạn/thu hồi phiên.
+- `Secure`: send cookies only over HTTPS.
+- `HttpOnly`: page JavaScript cannot directly read the cookie.
+- `SameSite`: restricts certain cross-site requests from carrying cookies automatically.
+- `Path` and `Domain`: restrict cookie scope as needed.
+- Cookie lifetime and session expiration/revocation mechanisms.
 
-Cookie được trình duyệt tự động gửi theo request nên cần đánh giá **CSRF (Cross-Site Request Forgery)**. Có thể cần CSRF token, kiểm tra `Origin`/`Referer`, SameSite phù hợp và các biện pháp bảo vệ bổ sung theo kiến trúc.
+Because browsers send cookies automatically with requests, evaluate **CSRF (Cross-Site Request Forgery)**. CSRF tokens, `Origin`/`Referer` checks, appropriate SameSite settings, and additional architectural protections may be needed.
 
-`HttpOnly` giảm khả năng đọc cookie bằng JavaScript nhưng không ngăn mọi kiểu tấn công XSS thực hiện hành động thay mặt người dùng trong phiên đang mở. Cookie cũng không loại bỏ nhu cầu quản lý phiên và thu hồi.
+`HttpOnly` reduces cookie readability by JavaScript, but it does not prevent all XSS attacks from performing actions on the user's behalf within an active session. Cookies also do not eliminate the need for session management and revocation.
 
-### Request body chỉ là lựa chọn hạn chế trong trường hợp đặc biệt
+### Request Body Is Only a Limited Option in Special Cases
 
-Một số giao thức cho phép gửi access token trong request body theo điều kiện cụ thể. RFC 6750 mô tả phương thức form-encoded body ở mục 2.2 và giới hạn việc sử dụng; đây không phải lý do để tùy ý đặt token trong body của mọi request.
+Some protocols permit sending access tokens in the request body under specific conditions. RFC 6750 describes the form-encoded body method in Section 2.2 and restricts its use; this is not a reason to arbitrarily put tokens in the body of every request.
 
-Nếu buộc phải dùng body theo một giao thức đã định nghĩa:
+If forced to use the body by a defined protocol:
 
-- Chỉ dùng HTTP method có ngữ nghĩa request body phù hợp; không dùng GET.
-- Dùng đúng content type và quy tắc giao thức.
-- Không ghi body chứa token vào application log, proxy log hoặc telemetry.
-- Vẫn dùng HTTPS và xác minh token đầy đủ.
+- Only use HTTP methods with appropriate request body semantics; never use GET.
+- Use the correct content type and protocol rules.
+- Do not log bodies containing tokens into application logs, proxy logs, or telemetry.
+- Still use HTTPS and perform full token validation.
 
-Đối với tích hợp API thông thường, Authorization header vẫn là lựa chọn ưu tiên.
+For typical API integrations, the Authorization header remains the preferred choice.
 
-## 10. Redirect OAuth: dùng authorization code thay vì đưa access token vào URL
+## 10. OAuth Redirects: Use Authorization Codes Instead of Access Tokens in URLs
 
-Một số luồng OAuth cần trình duyệt chuyển hướng qua authorization server rồi quay lại ứng dụng. Redirect URI có thể mang một authorization code, nhưng code này khác access token:
+Some OAuth flows require the browser to redirect through the authorization server and return to the application. The redirect URI may carry an authorization code, but this code differs from an access token:
 
-- Authorization code là credential tạm thời, thời hạn ngắn và chỉ dùng một lần.
-- Client đổi code tại token endpoint qua back-channel để nhận access token.
-- Code cần được ràng buộc với client và redirect URI; public client nên dùng PKCE theo profile OAuth áp dụng.
-- Client phải xác minh `state` để liên kết callback với yêu cầu đã khởi tạo và chống CSRF; áp dụng thêm biện pháp nhận diện authorization server/redirect URI theo profile để chống mix-up, đồng thời dùng `nonce` khi OpenID Connect yêu cầu.
+- An authorization code is a temporary, short-lived, single-use credential.
+- The client exchanges the code at the token endpoint via a back-channel to receive the access token.
+- The code must be bound to the client and redirect URI; public clients should use PKCE per the applicable OAuth profile.
+- The client must verify `state` to bind the callback to the initiated request and prevent CSRF; apply additional authorization server/redirect URI identification measures per profile to prevent mix-up attacks, and use `nonce` when required by OpenID Connect.
 
-Ví dụ callback có code:
+Example callback with code:
 
 ```text
 https://client.example.com/callback?code=SplxlOBeZQQYbYS6WxSbIA&state=af0ifjsldkj
 ```
 
-Authorization code trong URL vẫn là dữ liệu nhạy cảm và có thể xuất hiện trong browser history hoặc log. Cần giữ code ngắn hạn, single-use, bảo vệ bằng PKCE, tránh tài nguyên bên thứ ba trên callback page, hạn chế referrer và xử lý URL callback an toàn. Khi phù hợp, có thể sử dụng response mode `form_post` để tránh đưa response parameters vào URL.
+An authorization code in a URL is still sensitive data and can appear in browser history or logs. Keep the code short-lived and single-use, protect it with PKCE, avoid third-party resources on the callback page, restrict referrers, and handle the callback URL securely. Where appropriate, the `form_post` response mode can be used to avoid putting response parameters in the URL.
 
-Không nhầm cơ chế này với việc đặt **access token hoặc JWT bearer token** vào query string. [RFC 9700, mục 4.3](https://www.rfc-editor.org/rfc/rfc9700#section-4.3) phân tích rủi ro authorization code và access token trong browser history; mục 4.3.2 yêu cầu client không truyền access token trong URI query parameter.
+Do not confuse this mechanism with putting an **access token or JWT bearer token** in the query string. [RFC 9700, Section 4.3](https://www.rfc-editor.org/rfc/rfc9700#section-4.3) analyzes the risks of authorization codes and access tokens in browser history; Section 4.3.2 requires clients not to transmit access tokens in URI query parameters.
 
-## 11. Trường hợp link-based token không thể tránh hoàn toàn
+## 11. When Link-Based Tokens Cannot Be Avoided Entirely
 
-Một số nghiệp vụ có chủ đích dùng link gửi qua email hoặc tin nhắn, ví dụ xác nhận email, đặt lại mật khẩu hoặc chia sẻ tài liệu. Đây là một mô hình capability link: người có URL có thể thực hiện một hành động nhất định.
+Some business flows intentionally use links sent via email or messaging, such as email verification, password reset, or document sharing. This is a capability link model: whoever holds the URL can perform a specific action.
 
-Nếu nghiệp vụ thực sự cần link như vậy, không nên tái sử dụng access token JWT dài hạn. Có thể thiết kế một mã ngẫu nhiên, phạm vi hẹp, một lần dùng và thời hạn ngắn, với các kiểm soát:
+If the business truly requires such links, do not reuse long-lived JWT access tokens. Instead, design a narrow-scoped, single-use, short-lived random code with the following controls:
 
-1. Mã chỉ cho phép đúng một hành động và đúng một tài nguyên.
-2. Mã có entropy đủ lớn, được sinh bằng bộ sinh số ngẫu nhiên mật mã.
-3. Server lưu trạng thái mã (hoặc hash của mã) để có thể thu hồi và đánh dấu đã sử dụng.
-4. Mã hết hạn nhanh và chỉ được tiêu thụ một lần theo thao tác nguyên tử.
-5. Link chỉ dùng HTTPS và host được cấu hình cố định; không tạo redirect tùy ý từ query parameter.
-6. Trang landing tránh tải tài nguyên bên thứ ba, đặt `Referrer-Policy: no-referrer` và hạn chế logging.
-7. Sau khi xác thực mã, đổi sang phiên hoặc credential phù hợp qua request tiếp theo và loại mã khỏi thanh địa chỉ bằng điều hướng sạch.
-8. Chống link scanner tiêu thụ mã ngoài ý muốn; ví dụ hiển thị bước xác nhận rõ ràng và chỉ thực hiện hành động thay đổi trạng thái sau thao tác người dùng bằng POST.
-9. Giới hạn số lần thử và ghi nhận sự kiện sử dụng bất thường.
+1. The code permits only one exact action on one exact resource.
+2. The code has sufficient entropy, generated by a cryptographic random number generator.
+3. The server stores the code state (or a hash of the code) so it can be revoked and marked as used.
+4. The code expires quickly and is consumed only once via an atomic operation.
+5. The link uses HTTPS only and a fixed configured host; never construct arbitrary redirects from query parameters.
+6. The landing page avoids loading third-party resources, sets `Referrer-Policy: no-referrer`, and restricts logging.
+7. After validating the code, exchange it for an appropriate session or credential via a subsequent request and remove the code from the address bar via a clean navigation.
+8. Protect against link scanners consuming the code unintentionally; for instance, display an explicit confirmation step and only execute state-changing actions after user interaction via POST.
+9. Rate-limit attempts and log anomalous usage events.
 
-Mã trong link vẫn có thể bị lộ; các kiểm soát này giới hạn hậu quả và thời gian sử dụng. Đây là thiết kế riêng cho capability link, không phải lý do để dùng access token JWT như một URL chia sẻ.
+The code in the link can still be exposed; these controls limit impact and window of use. This is a dedicated design for capability links, not a reason to use a JWT access token as a shareable URL.
 
-## 12. Các biện pháp bổ sung nếu URL nhạy cảm đã xuất hiện
+## 12. Additional Measures When Sensitive URLs Have Appeared
 
-Không đặt token trong URL là biện pháp chính. Các biện pháp dưới đây giúp giảm rủi ro trong trường hợp hệ thống có callback hoặc link nhạy cảm hợp lệ:
+Keeping tokens out of URLs is the primary measure. The following measures help reduce risk when a system has legitimate sensitive callbacks or links:
 
-- **Referrer Policy:** dùng `no-referrer` trên trang xử lý credential khi phù hợp.
-- **Cache-Control:** đặt `no-store` cho response nhạy cảm để ngăn cache lưu response theo chính sách HTTP; lưu ý nó không xóa browser history hoặc access log.
-- **Không tải bên thứ ba:** tránh analytics, tracking pixel, script hoặc ảnh không cần thiết.
-- **Redact logs:** loại bỏ query parameter nhạy cảm và che header Authorization trước khi log hoặc gửi telemetry.
-- **Redirect sạch:** sau khi xử lý callback, điều hướng sang URL không chứa code/token; không giữ query nhạy cảm trong địa chỉ hiển thị lâu hơn cần thiết.
-- **Hạn chế quyền đọc log:** giới hạn người và hệ thống được truy cập log có thể chứa URL nhạy cảm.
-- **Retention:** đặt thời hạn lưu log hợp lý và quy trình xóa/ẩn dữ liệu theo chính sách.
+- **Referrer Policy:** use `no-referrer` on pages handling credentials when appropriate.
+- **Cache-Control:** set `no-store` for sensitive responses to prevent caches from storing responses under HTTP policy; note that this does not clear browser history or access logs.
+- **No third-party loads:** avoid unnecessary analytics, tracking pixels, scripts, or images.
+- **Redact logs:** strip sensitive query parameters and mask the Authorization header before logging or sending telemetry.
+- **Clean redirects:** after processing a callback, navigate to a URL without the code/token; do not leave sensitive query parameters in the displayed address longer than necessary.
+- **Restrict log read access:** limit people and systems permitted to access logs that may contain sensitive URLs.
+- **Retention:** set reasonable log retention periods and procedures to delete/anonymize data per policy.
 
-`Cache-Control: no-store` là một biện pháp hạn chế cache, không phải biện pháp bảo vệ toàn diện. RFC 6750 có khuyến nghị cache directive khi buộc phải dùng query token, nhưng RFC 9700 hiện yêu cầu client không truyền access token theo cách đó. Không dùng `no-store` để hợp thức hóa việc đặt bearer token trong URL.
+`Cache-Control: no-store` is a cache-restriction measure, not comprehensive protection. RFC 6750 recommended cache directives when forced to use query tokens, but RFC 9700 now requires clients not to transmit access tokens that way. Do not use `no-store` to justify placing bearer tokens in URLs.
 
-## 13. Nếu JWT đã bị lộ trong URL thì cần làm gì?
+## 13. What to Do If a JWT Has Been Exposed in a URL?
 
-Hãy xử lý URL chứa bearer token như một credential có khả năng đã bị lộ. Không chỉ xóa URL khỏi thanh địa chỉ rồi xem sự cố đã kết thúc.
+Treat a URL containing a bearer token as a potentially compromised credential. Do not simply remove the URL from the address bar and consider the incident closed.
 
-Quy trình ứng phó tham khảo:
+Reference response workflow:
 
-1. **Ngăn sử dụng tiếp:** thu hồi token cụ thể bằng denylist/introspection hoặc cơ chế thu hồi phù hợp; nếu không thể thu hồi token tự chứa ngay lập tức, giảm thời hạn chấp nhận theo chính sách và xử lý phiên liên quan.
-2. **Xử lý credential liên quan:** nếu refresh token, session cookie hoặc credential khác cũng có thể bị lộ, thu hồi/rotate chúng theo quy trình.
-3. **Xác định phạm vi:** kiểm tra URL đã xuất hiện trong browser history, email/chat, proxy/CDN, access log, analytics, error tracker và hệ thống hỗ trợ nào.
-4. **Giảm truy cập:** hạn chế quyền đọc log và kho dữ liệu chứa URL; redaction hoặc xóa bản sao theo quy trình lưu trữ và điều tra.
-5. **Kiểm tra sử dụng bất thường:** tìm request dùng token từ nguồn, thiết bị, địa chỉ mạng hoặc thời điểm không mong đợi.
-6. **Khắc phục luồng:** chuyển token sang Authorization header hoặc cơ chế cookie/session phù hợp; loại credential khỏi URL và các log/telemetry.
-7. **Đánh giá lại:** kiểm thử để xác nhận URL không còn chứa token và các hệ thống ghi log đã che dữ liệu nhạy cảm.
+1. **Prevent further use:** revoke the specific token via denylist/introspection or an appropriate revocation mechanism; if a self-contained token cannot be revoked immediately, reduce acceptance lifetime per policy and handle the associated session.
+2. **Handle related credentials:** if refresh tokens, session cookies, or other credentials may also be exposed, revoke/rotate them per procedure.
+3. **Determine scope:** check where the URL appeared across browser history, email/chat, proxies/CDNs, access logs, analytics, error trackers, and support systems.
+4. **Reduce access:** restrict read access to logs and data stores containing the URL; redact or delete copies according to retention and investigation procedures.
+5. **Check for anomalous usage:** look for requests using the token from unexpected sources, devices, network addresses, or times.
+6. **Fix the flow:** move the token to the Authorization header or an appropriate cookie/session mechanism; remove credentials from URLs and logs/telemetry.
+7. **Re-verify:** test to confirm URLs no longer contain tokens and logging systems mask sensitive data.
 
-Không thể bảo đảm xóa hết mọi bản sao URL đã được gửi hoặc đồng bộ. Vì vậy, thu hồi credential và điều tra nơi token đã xuất hiện là các bước quan trọng.
+It is impossible to guarantee deletion of every copy of a URL that has been sent or synced. Therefore, revoking the credential and investigating where the token appeared are critical steps.
 
-## 14. Ví dụ so sánh cách truyền
+## 14. Comparison of Transmission Methods
 
-| Cách truyền | Đánh giá | Lý do |
+| Transmission Method | Assessment | Reason |
 | --- | --- | --- |
-| `Authorization: Bearer <JWT>` qua HTTPS | Ưu tiên | Không đặt credential trong URL; cần redaction header ở log |
-| Cookie phiên `Secure; HttpOnly; SameSite=...` | Có thể phù hợp với ứng dụng trình duyệt | Không lộ trong URL; cần CSRF protection và quản lý phiên |
-| JWT trong query string | Không dùng cho bearer access token | URL dễ xuất hiện trong history, log, referrer và bản sao chia sẻ |
-| JWT trong path | Không dùng | Path cũng nằm trong request target và thường được ghi nhận |
-| JWT trong fragment | Không dùng | Có thể nằm trong browser history và được JavaScript đọc; không phải nơi lưu bí mật |
-| JWT trong body theo giao thức cho phép | Ngoại lệ có giới hạn | Cần method/content type đúng và kiểm soát logging; Authorization header vẫn ưu tiên |
-| Authorization code ngắn hạn trong OAuth redirect | Luồng giao thức được định nghĩa, nhưng vẫn cần bảo vệ | Code single-use, client/redirect-bound và nên dùng PKCE cho public clients |
-| Mã capability một lần trong link nghiệp vụ | Chỉ khi nghiệp vụ cần link | Phải có scope hẹp, entropy cao, TTL ngắn, single-use và trạng thái server-side |
+| `Authorization: Bearer <JWT>` over HTTPS | Preferred | Does not place credentials in URLs; requires header redaction in logs |
+| Session cookie `Secure; HttpOnly; SameSite=...` | Can be suitable for browser apps | Not exposed in URLs; requires CSRF protection and session management |
+| JWT in query string | Do not use for bearer access tokens | URLs easily appear in history, logs, referrers, and shared copies |
+| JWT in path | Do not use | The path is also in the request target and commonly recorded |
+| JWT in fragment | Do not use | Can reside in browser history and be read by JavaScript; not a secret store |
+| JWT in body where protocol permits | Limited exception | Requires proper method/content type and logging controls; Authorization header remains preferred |
+| Short-lived authorization code in OAuth redirect | Defined protocol flow, still needs protection | Single-use code, client/redirect-bound, and PKCE should be used for public clients |
+| Single-use capability code in business link | Only when business flow requires a link | Must have narrow scope, high entropy, short TTL, single-use, and server-side state |
 
-## 15. Checklist thiết kế và kiểm thử
+## 15. Design and Testing Checklist
 
-### Checklist thiết kế
+### Design Checklist
 
-- [ ] Không đặt bearer JWT/access token trong query string.
-- [ ] Không đặt token trong path segment hoặc fragment.
-- [ ] Không tạo link chia sẻ chứa access token hoặc JWT phiên dài hạn.
-- [ ] Ưu tiên `Authorization: Bearer` qua HTTPS và redaction header trong log.
-- [ ] Nếu dùng cookie, cấu hình `Secure`, `HttpOnly`, `SameSite` và CSRF protection phù hợp.
-- [ ] Nếu dùng OAuth redirect, dùng authorization code flow và PKCE theo profile; không đưa access token vào URI.
-- [ ] Kiểm soát `Referrer-Policy`, `Cache-Control`, third-party resources và redirect callback.
-- [ ] Redact URL query/path nhạy cảm khỏi proxy, CDN, application log và telemetry.
-- [ ] Nếu bắt buộc dùng capability link, dùng mã riêng, single-use, TTL ngắn, scope hẹp và trạng thái server-side.
-- [ ] Có quy trình thu hồi và xử lý khi URL chứa credential bị lộ.
+- [ ] Do not place bearer JWTs/access tokens in query strings.
+- [ ] Do not place tokens in path segments or fragments.
+- [ ] Do not create shareable links containing access tokens or long-lived session JWTs.
+- [ ] Prefer `Authorization: Bearer` over HTTPS with header redaction in logs.
+- [ ] If using cookies, configure `Secure`, `HttpOnly`, `SameSite`, and appropriate CSRF protection.
+- [ ] If using OAuth redirects, use the authorization code flow and PKCE per profile; do not put access tokens in URIs.
+- [ ] Control `Referrer-Policy`, `Cache-Control`, third-party resources, and callback redirects.
+- [ ] Redact sensitive URL queries/paths from proxies, CDNs, application logs, and telemetry.
+- [ ] If a capability link is strictly required, use a dedicated code that is single-use, short-TTL, narrow-scoped, and backed by server-side state.
+- [ ] Maintain procedures to revoke and respond when a URL containing credentials is exposed.
 
-### Kịch bản kiểm thử
+### Test Scenarios
 
-| Trường hợp | Kỳ vọng | Mục tiêu |
+| Case | Expected Result | Objective |
 | --- | --- | --- |
-| Request mang JWT trong Authorization header | Xác minh theo chính sách và không ghi token vào log | Phương thức truyền ưu tiên |
-| Request có `access_token` trong query string | Bị từ chối theo chính sách API | Ngăn URI bearer token |
-| JWT xuất hiện trong path | Bị từ chối hoặc route không hỗ trợ kiểu truyền này | Không chuyển token sang path |
-| JWT xuất hiện trong fragment | Ứng dụng không dùng fragment làm credential transport | Không dựa vào client-side URL secret |
-| Log ở CDN/proxy/API gateway | Không chứa token hoặc đã redact theo quy tắc | Kiểm tra mọi tầng logging |
-| Analytics/error reporting | Không thu thập URL chứa credential | Kiểm tra telemetry |
-| Trang callback tải tài nguyên bên thứ ba | Không gửi URL nhạy cảm qua Referer; tốt nhất không tải tài nguyên không cần thiết | Referrer leakage |
-| URL được gửi vào chat/email có preview | Không chứa access token; link capability có kiểm soát scanner | Link preview/scanner |
-| URL có bearer token bị sao chép sang thiết bị khác | Coi token có khả năng bị lộ; thu hồi hoặc ràng buộc lại credential và kiểm tra việc sử dụng | Bearer credential exposure |
-| OAuth callback nhận authorization code | Code ngắn hạn, single-use, PKCE/state được xác minh và code được xử lý an toàn | Redirect flow |
-| Capability link được mở hai lần đồng thời | Chỉ một lần tiêu thụ thành công | Atomic single-use |
-| Response chứa nội dung nhạy cảm | Cache policy phù hợp; không coi no-store là biện pháp duy nhất | Cache behavior |
-| Token bị lộ đã được thu hồi | Request tiếp theo bị từ chối ở mọi verifier cần áp dụng thu hồi | Incident response |
+| Request carrying JWT in Authorization header | Verified per policy and token not logged | Preferred transmission method |
+| Request with `access_token` in query string | Rejected per API policy | Prevent URI bearer tokens |
+| JWT appearing in path | Rejected or route does not support this transport | Do not move tokens into paths |
+| JWT appearing in fragment | Application does not use fragments as credential transport | Do not rely on client-side URL secrets |
+| Logs at CDN/proxy/API gateway | Contain no tokens or redacted per rules | Verify every logging tier |
+| Analytics/error reporting | Does not collect URLs containing credentials | Verify telemetry |
+| Callback page loading third-party resources | Does not send sensitive URLs via Referer; ideally loads no unnecessary resources | Referrer leakage |
+| URL sent in chat/email with previews | Contains no access tokens; capability links have scanner controls | Link preview/scanner |
+| URL with bearer token copied to another device | Treat token as potentially compromised; revoke or re-bind credential and audit usage | Bearer credential exposure |
+| OAuth callback receives authorization code | Short-lived, single-use code, PKCE/state verified, and code handled securely | Redirect flow |
+| Capability link opened twice concurrently | Only one consumption succeeds | Atomic single-use |
+| Response containing sensitive content | Appropriate cache policy; do not treat no-store as the sole control | Cache behavior |
+| Exposed token revoked | Subsequent requests rejected at all verifiers enforcing revocation | Incident response |
 
-## 16. Nguyên tắc cần ghi nhớ
+## 16. Principles to Remember
 
-1. Bearer JWT là credential: ai nắm giữ token có thể sử dụng token trong phạm vi được cấp.
-2. URL thường xuất hiện trong browser history, access log, proxy/CDN, telemetry, referrer và các bản sao được chia sẻ.
-3. HTTPS bảo vệ đường truyền nhưng không ngăn endpoint hoặc hệ thống trung gian ghi lại URL.
-4. Query string, path và fragment có cách truyền khác nhau nhưng đều không phải nơi lưu bearer token.
-5. Với OAuth access token, RFC 9700 yêu cầu không truyền token trong URI query parameter; RFC 6750 đã cảnh báo nguy cơ log URL.
-6. Ưu tiên Authorization header qua HTTPS; nếu dùng cookie cần cấu hình an toàn và bảo vệ CSRF.
-7. Authorization code trong redirect khác access token nhưng vẫn nhạy cảm; cần single-use, thời hạn ngắn, ràng buộc client và PKCE theo profile.
-8. Capability link là ngoại lệ nghiệp vụ cần thiết kế riêng bằng mã một lần, scope hẹp, TTL ngắn và trạng thái server-side.
-9. Referrer Policy, Cache-Control và log redaction chỉ giảm một số kênh rò rỉ; không làm URL chứa token trở nên an toàn.
-10. Nếu URL chứa JWT đã bị lộ, hãy thu hồi credential, kiểm tra phạm vi rò rỉ và khắc phục mọi tầng logging/telemetry.
+1. A bearer JWT is a credential: anyone holding the token can use it within the granted scope.
+2. URLs commonly appear in browser history, access logs, proxies/CDNs, telemetry, referrers, and shared copies.
+3. HTTPS protects transport but does not stop endpoints or intermediate systems from logging URLs.
+4. Query strings, paths, and fragments differ in transport behavior, but none are places to store bearer tokens.
+5. For OAuth access tokens, RFC 9700 requires not passing tokens in URI query parameters; RFC 6750 already warned against URL logging risks.
+6. Prefer the Authorization header over HTTPS; if using cookies, configure them securely and protect against CSRF.
+7. An authorization code in a redirect differs from an access token yet remains sensitive; it needs single-use, short lifetime, client binding, and PKCE per profile.
+8. Capability links are a business exception requiring dedicated design with single-use codes, narrow scope, short TTL, and server-side state.
+9. Referrer Policy, Cache-Control, and log redaction only reduce certain leakage channels; they do not make URLs containing tokens safe.
+10. If a URL containing a JWT is exposed, revoke the credential, investigate exposure scope, and fix all logging/telemetry layers.
 
-### Tài liệu chuẩn tham khảo
+### Standards References
 
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage, mục 2.1–2.3 và 5](https://www.rfc-editor.org/rfc/rfc6750): truyền bearer token qua header/body, rủi ro URI query parameter và khuyến nghị không đặt token trong page URL.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security, mục 4.3.1–4.3.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.3): credential leakage qua browser history và yêu cầu không truyền access token trong URI query parameter.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization code grant, redirect URI và token endpoint.
-- [RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): ràng buộc authorization code với client bằng code verifier/challenge.
-- [W3C Referrer Policy](https://www.w3.org/TR/referrer-policy/): kiểm soát thông tin gửi trong HTTP `Referer`.
-- [OWASP — Information Exposure Through Query Strings in URL](https://owasp.org/www-community/vulnerabilities/Information_exposure_through_query_strings_in_url): các vị trí URL có thể làm lộ dữ liệu nhạy cảm.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage, Sections 2.1–2.3 and 5](https://www.rfc-editor.org/rfc/rfc6750): transmitting bearer tokens via header/body, URI query parameter risks, and recommendations against placing tokens in page URLs.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security, Sections 4.3.1–4.3.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.3): credential leakage via browser history and the requirement not to pass access tokens in URI query parameters.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization code grant, redirect URI, and token endpoint.
+- [RFC 7636 — Proof Key for Code Exchange by OAuth Public Clients (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): binding authorization codes to clients using code verifier/challenge.
+- [W3C Referrer Policy](https://www.w3.org/TR/referrer-policy/): controlling information sent in HTTP `Referer`.
+- [OWASP — Information Exposure Through Query Strings in URL](https://owasp.org/www-community/vulnerabilities/Information_exposure_through_query_strings_in_url): places where URLs can expose sensitive data.
 
-**Kết luận:** Không đặt bearer JWT trong URL vì địa chỉ có thể bị lưu, ghi log, chuyển tiếp và mở bởi nhiều thành phần ngoài dự kiến. Hãy truyền token qua Authorization header hoặc cơ chế phiên phù hợp; với redirect OAuth, dùng authorization code được bảo vệ theo giao thức; với link nghiệp vụ bắt buộc, dùng capability code riêng có thời hạn ngắn và chỉ dùng một lần.
+**Conclusion:** Do not place bearer JWTs in URLs because addresses can be saved, logged, forwarded, and opened by many unintended components. Transmit tokens via the Authorization header or an appropriate session mechanism; for OAuth redirects, use protocol-protected authorization codes; for mandatory business links, use dedicated short-lived, single-use capability codes.

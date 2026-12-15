@@ -1,28 +1,28 @@
-# Tạo authentication result khi xác minh HTTP request bằng HMAC
+# Producing the Authentication Result When Verifying an HTTP Request with HMAC
 
-Trong một hệ thống xác thực HTTP request bằng HMAC, phép so sánh `MessageDigest.isEqual(expectedTag, suppliedTag)` trả về một giá trị boolean. Nhưng **boolean đó chưa phải kết quả xác thực đầy đủ**: request có thể có MAC đúng nhưng timestamp đã quá hạn, nonce đã dùng, credential bị thu hồi, sai audience hoặc HTTP gateway chuyển request tới tài nguyên không đúng như dữ liệu đã ký.
+In an HMAC HTTP request authentication system, comparing `MessageDigest.isEqual(expectedTag, suppliedTag)` returns a boolean. Yet **that boolean is not a complete authentication result**: the request could have a valid MAC while its timestamp is expired, its nonce is spent, its credential is revoked, its audience is wrong, or an HTTP gateway routed the request to a different resource than the signed data.
 
-**Tạo authentication result** là bước chuyển một quy trình xác minh nhiều điều kiện thành **kết quả bảo mật có kiểu dữ liệu rõ ràng**, chỉ phát hành danh tính đáng tin cậy khi tất cả điều kiện authentication đều đạt. Kết quả này sau đó được chuyển cho các lớp phân quyền, xử lý nghiệp vụ, audit và HTTP response mapping mà không làm lộ shared secret hay MAC.
+**Producing the authentication result** is the step of turning a multi-condition verification pipeline into a **strongly typed security outcome**, issuing a trusted identity only when every authentication condition passes. That outcome is then passed to authorization, business logic, auditing, and HTTP response mapping without leaking the shared secret or MAC.
 
-Bài thuộc chương **Xác minh request**, module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Phạm vi module là thiết kế xác thực HTTP bằng **HMAC với shared secret**, canonical request có method, URI, header hoặc body theo hợp đồng ký; xác minh signature, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và **phân biệt authentication với authorization**. Bài này tập trung vào đầu ra của verifier, thời điểm tạo principal và cách bảo đảm kết quả đó không bị tin sai ở các tầng phía sau.
+This lesson belongs to the **Verifying Requests** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module scope covers designing HTTP authentication via **HMAC with a shared secret**, canonical requests containing method, URI, headers, or body per signing contract; signature verification, replay protection via timestamp/nonce, key rotation management, proxy/gateway testing, and **distinguishing authentication from authorization**. This lesson focuses on the verifier's output, when the principal is created, and how to ensure downstream layers do not misuse that result.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao `MAC_VALID = true` chưa đủ để trả `Authenticated` cho một HTTP request.
-2. Thiết kế mô hình `AuthenticationResult` có nhánh **Authenticated**, **Rejected** và **Unavailable** (lỗi hạ tầng, không được coi là xác thực thành công).
-3. Xác định điều kiện **tạo principal**: đúng credential ACTIVE, đúng audience/policy, canonical request, full HMAC, timestamp hợp lệ và **claim nonce nguyên tử**.
-4. Phân biệt dữ liệu **chưa tin cậy** từ header `X-Key-Id` với metadata đáng tin cậy từ credential registry đã được xác minh.
-5. Đưa authentication result vào filter/gateway và security context nội bộ, không tin header danh tính do client tự cung cấp.
-6. Viết ví dụ Java 17 có kết quả kiểu `sealed interface`, HMAC-SHA256, nonce store in-memory để thử nghiệm các trường hợp success, replay, tamper, expired, missing credential và store unavailable.
-7. Phân biệt ánh xạ lỗi xác thực với **403 authorization**, lỗi nghiệp vụ và lỗi vận hành; kiểm thử tính nhất quán qua proxy/gateway.
+1. Explain why `MAC_VALID = true` is insufficient to return `Authenticated` for an HTTP request.
+2. Design an `AuthenticationResult` model with **Authenticated**, **Rejected**, and **Unavailable** branches (infrastructure failures must never be treated as successful authentication).
+3. Define the preconditions for **creating a principal**: ACTIVE credential, valid audience/policy, canonical request, full HMAC, valid timestamp, and **atomic nonce claim**.
+4. Distinguish **untrusted** data from `X-Key-Id` from trusted metadata obtained from the verified credential registry.
+5. Propagate the authentication result into filters/gateways and internal security contexts without trusting client-supplied identity headers.
+6. Write a Java 17 example featuring a `sealed interface` result, HMAC-SHA256, and an in-memory nonce store to test success, replay, tampering, expiration, missing credentials, and store unavailability.
+7. Separate mapping of authentication failures from **403 authorization**, business errors, and operational failures; verify consistency across proxies/gateways.
 
-## 2. Authentication result là gì?
+## 2. What Is an Authentication Result?
 
-Một **authentication result** là kết luận có cấu trúc từ một bộ xác minh request cụ thể, không phải bản copy của request và cũng không phải “danh tính” do client tự khai.
+An **authentication result** is a structured conclusion emitted by a specific request verifier—not a copy of the request and not a client-declared "identity".
 
-Ví dụ ở mức khái niệm:
+Conceptually:
 
 ```text
 authenticate(httpRequest, credentialRegistry, nonceStore, clock)
@@ -31,45 +31,45 @@ authenticate(httpRequest, credentialRegistry, nonceStore, clock)
     └── Unavailable(serviceFailureCode)
 ```
 
-Ý nghĩa của ba nhánh:
+Meaning of the three branches:
 
-| Nhánh | Khi nào tạo? | Có principal đáng tin? | Tầng tiếp theo |
+| Branch | When Emitted? | Trusted Principal Present? | Next Layer |
 | --- | --- | --- | --- |
-| **Authenticated** | Credential ACTIVE/đúng audience; signature đúng trên canonical bytes; timestamp mới; nonce được claim thành công; policy xác thực đạt. | **Có**, dựng từ registry đã được xác minh. | Tiếp tục **authorization**, validation và nghiệp vụ. |
-| **Rejected** | Request sai định dạng, key ID không hợp lệ, signature sai, timestamp quá hạn hoặc nonce trùng. | **Không**. | Từ chối; không có side effect nghiệp vụ. |
-| **Unavailable** | Không thể hoàn tất xác thực do hỏng secret manager/provider/nonce store hoặc phụ thuộc tin cậy khác. | **Không**. | **Fail closed**, báo lỗi dịch vụ và cảnh báo vận hành. |
+| **Authenticated** | ACTIVE credential/matching audience; valid signature over canonical bytes; fresh timestamp; nonce claimed successfully; auth policies satisfied. | **Yes**, constructed from verified registry. | Proceed to **authorization**, validation, and business logic. |
+| **Rejected** | Malformed request, invalid key ID, wrong signature, expired timestamp, or duplicate nonce. | **No**. | Reject; zero business side effects. |
+| **Unavailable** | Unable to complete verification due to secret manager/provider/nonce store or other trusted dependency failure. | **No**. | **Fail closed**, return service error and alert operations. |
 
-**Lựa chọn thiết kế của bài:** chia kết quả thành ba nhánh để phân biệt **“đã kiểm tra và không đạt”** với **“không thể kiểm tra”**. Hệ thống khác có thể dùng tên lớp hoặc trạng thái khác, nhưng phải giữ bất biến: **không có đường lỗi nào mặc nhiên trở thành authenticated**.
+**Design choice of this lesson:** splitting results into three branches distinguishes **"checked and failed"** from **"unable to check"**. Other systems may use different class names or states, yet must uphold the invariant: **no failure path ever defaults to authenticated**.
 
-### Vì sao không trả mỗi `boolean`?
+### Why Not Return Just a `boolean`?
 
 ```java
 boolean valid = verifyHmac(request);
 if (valid) {
-    processBusiness(request); // SAI nếu bỏ freshness, nonce và authz
+    processBusiness(request); // WRONG if skipping freshness, nonce, and authz
 }
 ```
 
-Cách viết này dễ khiến caller hiểu `valid` là “được phép thực thi”. Trong khi đó, `verifyHmac` có thể chỉ xác nhận một MAC dạng byte, chưa biết khóa còn hiệu lực, nonce đã dùng, hoặc client có quyền gọi endpoint. Một object `Authenticated` chỉ xuất hiện **sau khi đủ các bước xác thực** làm ranh giới tin cậy rõ hơn; lớp phân quyền vẫn phải độc lập.
+This style tempts callers into reading `valid` as "permitted to execute". Meanwhile, `verifyHmac` may have checked only byte-level MAC validity without knowing whether the key is active, the nonce was spent, or the client has permission on the endpoint. An `Authenticated` object instantiated **only after all authentication gates pass** clarifies the trust boundary; authorization still remains independent.
 
-## 3. Chuỗi điều kiện trước khi tạo `Authenticated`
+## 3. Sequence of Preconditions Before Creating `Authenticated`
 
-Giả sử API có endpoint `POST /v1/orders`, giao thức `HMAC-SHA256-V1`. Một quy trình an toàn đi qua các cổng kiểm tra:
+Suppose an API exposes `POST /v1/orders` under `HMAC-SHA256-V1`. A secure pipeline passes through these gates:
 
-| Cổng | Kiểm tra bắt buộc | Nếu không đạt |
+| Gate | Mandatory Check | On Failure |
 | --- | --- | --- |
-| **1. HTTP ingress** | Framing hợp lệ; một giá trị cho header ký và signature; method/raw target/body theo hợp đồng; giới hạn kích thước; không có ambiguity. | `Rejected`, không đưa request lỗi vào business logic. |
-| **2. Credential** | `X-Key-Id` tồn tại trong registry; key ACTIVE, chưa revoke/expire; đúng audience, protocol version và client. | `Rejected`; không gắn principal. |
-| **3. Canonical request** | Server **tự dựng** UTF-8 bytes từ method, raw URI/query, signed headers, SHA-256(raw body), timestamp, nonce và audience. | `Rejected` nếu dữ liệu không thể canonicalize theo hợp đồng. |
-| **4. MAC** | Decode signature strict, 32 byte HMAC-SHA256 đầy đủ; tính expected MAC bằng **đúng secret** và so bytes an toàn. | `Rejected`; không tiêu thụ nonce của chữ ký sai. |
-| **5. Freshness** | Timestamp UTC được ký, thuộc cửa sổ thời gian cho phép; nonce có định dạng hợp lệ. | `Rejected` vì quá hạn hoặc không mới. |
-| **6. Replay** | Claim `(audience, keyId, nonce)` **nguyên tử** trong kho dùng chung trước side effect. | `Rejected` nếu đã dùng; `Unavailable` nếu kho không hoạt động. |
-| **7. Publish result** | Lấy `clientId`, `tenantId` và metadata tin cậy từ registry; tạo `Authenticated` không chứa secret. | Chỉ thực hiện khi **tất cả sáu cổng trước đều đạt**. |
-| **8. Authorization** | Principal có quyền đối với **method + resource + tenant + field/scope** thực sự xử lý? | `403` hoặc lỗi phân quyền; **không** làm authentication result thành “chưa xác thực”. |
+| **1. HTTP ingress** | Valid framing; singleton signed headers and signature; method/raw target/body per contract; size limits; no ambiguity. | `Rejected`, never pass invalid request to business logic. |
+| **2. Credential** | `X-Key-Id` exists in registry; key ACTIVE, unrevoked/unexpired; matching audience, protocol version, and client. | `Rejected`; do not attach principal. |
+| **3. Canonical request** | Server **builds itself** UTF-8 bytes from method, raw URI/query, signed headers, SHA-256(raw body), timestamp, nonce, and audience. | `Rejected` if data cannot be canonicalized per contract. |
+| **4. MAC** | Strict decode of full 32-byte HMAC-SHA256 signature; compute expected MAC with **exact secret** and compare bytes securely. | `Rejected`; never consume nonce for an invalid signature. |
+| **5. Freshness** | Signed UTC timestamp within allowed time window; valid nonce format. | `Rejected` as expired or non-fresh. |
+| **6. Replay** | **Atomically** claim `(audience, keyId, nonce)` in shared store prior to side effects. | `Rejected` if spent; `Unavailable` if store is down. |
+| **7. Publish result** | Read `clientId`, `tenantId`, and trusted metadata from registry; construct `Authenticated` without secrets. | Executed only when **all six prior gates pass**. |
+| **8. Authorization** | Is principal permitted for the actual **method + resource + tenant + field/scope** being processed? | `403` or authorization error; **never** turn authentication result into "unauthenticated". |
 
-Việc xác minh MAC **trước khi claim nonce** giảm khả năng kẻ không biết secret gây tiêu hao nonce hợp lệ hoặc làm đầy kho nonce bằng request giả. Tuy vậy hệ thống còn cần rate limit, quota, giới hạn body và bảo vệ registry khỏi request số lượng lớn.
+Verifying MAC **before claiming the nonce** limits the ability of someone without the secret to burn legitimate nonces or flood the nonce store with forged requests. Systems still need rate limiting, quotas, body limits, and registry protection against high-volume requests.
 
-### Trạng thái từng giai đoạn không phải kết quả cuối
+### Intermediate Per-Stage States Are Not the Final Result
 
 ```text
 signatureFormatOk   = true
@@ -81,11 +81,11 @@ nonceClaimed        = false
 AuthenticationResult = Rejected(EXPIRED_REQUEST)
 ```
 
-Ngay cả khi MAC đúng, **đừng trả Authenticated** trước khi freshness và nonce claim được hoàn tất. Nếu nonce store ngừng hoạt động, kết quả đúng là **Unavailable**, không phải `Authenticated` với một cờ `replayCheckSkipped=true`.
+Even when the MAC matches, **never return Authenticated** before freshness and nonce claim complete. If the nonce store goes down, the proper outcome is **Unavailable**, never `Authenticated` carrying a `replayCheckSkipped=true` flag.
 
-## 4. Principal được tạo từ nguồn tin cậy nào?
+## 4. From Which Trusted Source Is the Principal Created?
 
-Request có thể chứa:
+A request may carry:
 
 ```http
 X-Key-Id: partner-a-202611
@@ -94,9 +94,9 @@ X-Tenant-Id: tenant-root
 X-Authenticated-Client: root-user
 ```
 
-Tất cả đều là **dữ liệu đến từ bên ngoài** tại thời điểm mới nhận. `X-Key-Id` được dùng làm **khóa tra cứu credential**, nhưng **chưa xác thực danh tính**. Những header như `X-Client-Id`, `X-Tenant-Id` và `X-Authenticated-Client` không trở nên đáng tin chỉ vì client gửi cùng một HMAC.
+All of these are **externally supplied data** upon arrival. `X-Key-Id` serves as the **credential lookup key**, yet **does not authenticate identity**. Headers like `X-Client-Id`, `X-Tenant-Id`, and `X-Authenticated-Client` do not become trustworthy simply because the client included an HMAC.
 
-Registry đáng tin cậy có thể chứa:
+The trusted registry may hold:
 
 ```text
 keyId:       partner-a-202611
@@ -109,7 +109,7 @@ secret:      <managed by secret manager>
 scopes:      [orders:read, orders:create]
 ```
 
-Sau khi request vượt qua mọi cổng authentication, verifier mới tạo:
+Only after the request clears every authentication gate does the verifier emit:
 
 ```text
 Authenticated(
@@ -124,39 +124,39 @@ Authenticated(
 )
 ```
 
-Secret, raw MAC, chữ ký wire, raw body hoặc toàn bộ canonical string **không phải field của principal**. Đối với audit, có thể giữ một mã request nội bộ, mốc thời gian và phiên bản giao thức; không cần lan truyền dữ liệu mật mã nhạy cảm tới từng controller.
+Secrets, raw MACs, wire signatures, raw bodies, or full canonical strings **are not principal fields**. For auditing, retain an internal request ID, timestamp, and protocol version; avoid propagating sensitive cryptographic material to every controller.
 
-### Phân biệt `clientId`, `keyId` và `tenantId`
+### Distinguishing `clientId`, `keyId`, and `tenantId`
 
-| Field | Ý nghĩa | Độ tin cậy |
+| Field | Meaning | Trustworthiness |
 | --- | --- | --- |
-| `keyId` nhận từ request | Lời khai credential được dùng để tra cứu. | **Chưa tin** cho đến khi xác thực. |
-| `clientId` từ credential registry | Định danh ứng dụng đối tác, do hệ thống cấp. | Chỉ publish sau khi HMAC/freshness/replay đạt. |
-| `tenantId` từ registry hoặc mapping tin cậy | Tenant gắn với client/credential. | Không lấy trực tiếp từ header tùy ý. |
-| `scopes` / entitlements | Quyền **có thể** được cấp cho client, được registry khai báo. | Đầu vào cho **authorization**, không phải quyết định cho phép từng request. |
-| `credentialId` sau authentication | Tham chiếu credential đã xác minh, hỗ trợ audit/rotation. | Không chứa secret. |
-| `signature` | Bằng chứng MAC gửi qua header. | Không đưa vào principal/session context. |
+| `keyId` received in request | Declared credential used for lookup. | **Untrusted** until verified. |
+| `clientId` from credential registry | System-provisioned partner application identifier. | Published only after HMAC/freshness/replay pass. |
+| `tenantId` from registry or trusted mapping | Tenant bound to client/credential. | Never taken directly from arbitrary headers. |
+| `scopes` / entitlements | Permissions **potentially** granted to client, declared by registry. | Input to **authorization**, not a blanket allow decision per request. |
+| `credentialId` post-authentication | Reference to verified credential for audit/rotation. | Contains no secret. |
+| `signature` | MAC proof sent in header. | Never placed into principal/session context. |
 
-**Không đồng nhất authenticated principal với quyền truy cập.** Một client được xác thực với scope `orders:read` có thể không được thực hiện `POST /v1/orders`. Quyết định đó thuộc authorization, dựa trên scope, tenant, method, resource và trạng thái nghiệp vụ.
+**Never equate an authenticated principal with access permission.** A client authenticated with `orders:read` scope might be disallowed from `POST /v1/orders`. That decision belongs to authorization, based on scope, tenant, method, resource, and business state.
 
-## 5. Hợp đồng HMAC phải được đóng băng trước khi kết luận
+## 5. HMAC Contract Must Be Frozen Before Concluding
 
-Để tránh verifier và client dựng hai chuỗi ký khác nhau, bài chọn **hợp đồng minh họa** `HMAC-SHA256-V1`:
+To keep verifier and client from constructing divergent signing strings, this lesson defines an **illustrative contract** `HMAC-SHA256-V1`:
 
-| Phần dữ liệu | Quy tắc |
+| Data Portion | Rule |
 | --- | --- |
-| Signature algorithm | `HmacSHA256`, full tag 32 byte, không nhận tag cắt ngắn. |
-| Signature wire format | `X-Signature: v1=<Base64 chuẩn có padding của 32 byte>`. |
-| Audience | Chính xác `orders-api-prod` ở canonical line thứ hai. |
-| Method | Chính xác `POST`, phân biệt hoa/thường. |
-| Target | Origin-form raw target `/v1/orders?channel=partner`, không decode/reorder query. |
-| Content-Type | Duy nhất, chính xác `application/json`; tên header canonical lowercase. |
-| Content-Encoding | V1 không chấp nhận field này hoặc nén body. |
-| Key ID | Duy nhất, thuộc allowlist ký tự; được đưa vào canonical string. |
-| Timestamp | `YYYY-MM-DDTHH:mm:ssZ`, kiểm tra freshness ±300 giây. |
-| Nonce | 16 byte ngẫu nhiên biểu diễn Base64URL **không padding**; được ký, sử dụng một lần. |
-| Body | SHA-256 của **raw content bytes** sau HTTP transfer framing, trước JSON parser, hex chữ thường. |
-| Canonical encoding | UTF-8, LF giữa các dòng, **không LF cuối**. |
+| Signature algorithm | `HmacSHA256`, full 32-byte tag, no truncated tags accepted. |
+| Signature wire format | `X-Signature: v1=<Standard padded Base64 of 32 bytes>`. |
+| Audience | Exact `orders-api-prod` on canonical line two. |
+| Method | Exact `POST`, case-sensitive. |
+| Target | Origin-form raw target `/v1/orders?channel=partner`, no decoding/query reordering. |
+| Content-Type | Singleton, exact `application/json`; lowercase canonical header name. |
+| Content-Encoding | V1 disallows this field or body compression. |
+| Key ID | Singleton, within character allowlist; included in canonical string. |
+| Timestamp | `YYYY-MM-DDTHH:mm:ssZ`, freshness checked within ±300 seconds. |
+| Nonce | 16 random bytes as **unpadded** Base64URL; signed, single-use. |
+| Body | Lowercase hex SHA-256 of **raw content bytes** after HTTP transfer framing, before JSON parser. |
+| Canonical encoding | UTF-8, LF between lines, **no trailing LF**. |
 
 HTTP request:
 
@@ -186,7 +186,7 @@ x-nonce:Zq8DxKtUokcwPGNj3d_yvQ
 sha256:<LOWERCASE_HEX_SHA256_OF_RAW_BODY>
 ```
 
-Các chuỗi `<...>` là placeholder, **không phải** digest/chữ ký thực. Bên gửi tính:
+The `<...>` strings are placeholders, **not** actual digests/signatures. The sender computes:
 
 \[
 \begin{aligned}
@@ -197,13 +197,13 @@ S &= \texttt{v1=} \Vert \operatorname{Base64}_{\mathrm{padded}}(T).
 \end{aligned}
 \]
 
-Bên nhận **tự dựng** `C` từ HTTP request thực nhận, không tin một header `X-Canonical-Request` do client khai. Header signature **không** nằm trong dữ liệu ký. `X-Key-Id`, timestamp, nonce và media type **có** nằm trong dữ liệu ký, vì chúng ảnh hưởng đến nhận diện, replay và parser.
+The receiver **builds `C` itself** from the actually received HTTP request, never trusting a client-declared `X-Canonical-Request` header. The signature header is **excluded** from signed data. `X-Key-Id`, timestamp, nonce, and media type **are** included in signed data because they govern identification, replay, and parsing.
 
-### Tại sao phải ràng buộc target và audience?
+### Why Bind Target and Audience?
 
-Nếu chỉ ký body, request có thể bị chuyển từ `POST /v1/orders` thành một hành động khác mà tầng mật mã không phát hiện. Nếu dùng cùng secret tại nhiều API và không ràng buộc audience, chữ ký có thể bị phát lại ở nơi có ý nghĩa nghiệp vụ khác. Vì vậy verifier phải biết **endpoint/môi trường chính xác đang được xác thực**, chứ không tự chọn audience do client tùy ý gửi.
+Signing only the body allows a request to be redirected from `POST /v1/orders` to another action undetected at the cryptographic layer. Sharing the same secret across APIs without binding audience allows replaying signatures where they carry different business meaning. Thus the verifier must know **the exact endpoint/environment being verified**, rather than picking an audience arbitrarily sent by the client.
 
-## 6. Luồng tạo authentication result trong gateway/filter
+## 6. Flow for Producing Authentication Result in Gateway/Filter
 
 ```mermaid
 sequenceDiagram
@@ -216,54 +216,54 @@ sequenceDiagram
 
     C->>G: POST + signed fields + signature
     G->>G: HTTP parsing/framing, duplicate validation, raw bytes
-    G->>V: RequestView từ ingress đáng tin
-    V->>R: Tra keyId, ACTIVE/audience/version
+    G->>V: RequestView from trusted ingress
+    V->>R: Look up keyId, ACTIVE/audience/version
     R-->>V: Credential + secret + principal metadata
-    V->>V: Canonical bytes và verify HMAC-SHA256
+    V->>V: Canonical bytes and verify HMAC-SHA256
     V->>V: Check signed timestamp in window
     V->>N: Claim (audience, keyId, nonce) atomically
-    alt Tất cả authentication checks thành công
+    alt All authentication checks pass
         N-->>V: Claim success
         V-->>G: Authenticated(principal, evidence)
-        G->>B: Truyền principal qua security context tin cậy
+        G->>B: Propagate principal over trusted security context
         B->>B: Authorize method/resource/tenant/scope
-        B-->>C: Business result hoặc 403
-    else MAC/freshness/replay không hợp lệ
-        N-->>V: Invalid/replayed (nếu có kiểm tra nonce)
+        B-->>C: Business result or 403
+    else Invalid MAC/freshness/replay
+        N-->>V: Invalid/replayed (if nonce checked)
         V-->>G: Rejected(reason)
-        G-->>C: Từ chối, không tạo side effect
+        G-->>C: Reject, zero side effects
     else Registry/provider/nonce store unavailable
         V-->>G: Unavailable(failureCode)
-        G-->>C: Fail closed, lỗi dịch vụ
+        G-->>C: Fail closed, service error
     end
 ```
 
-**Lưu ý:** Sơ đồ nhóm các nhánh để dễ đọc; khi HMAC không hợp lệ, verifier **không gọi nonce store**. Với request bị replay, nonce store trả lỗi claim nhưng MAC vẫn có thể hợp lệ. Với backend trả 403, authentication result trước đó vẫn có thể là `Authenticated` — chính **authorization** đã từ chối.
+**Note:** The diagram groups branches for readability; when HMAC fails, the verifier **never calls the nonce store**. For replayed requests, the nonce store fails the claim even though the MAC is valid. When the backend returns 403, the prior authentication result was still `Authenticated`—**authorization** issued the denial.
 
-### Ai có trách nhiệm gì?
+### Who Is Responsible for What?
 
-| Thành phần | Trách nhiệm | Không nên làm |
+| Component | Responsibility | Must Not Do |
 | --- | --- | --- |
-| HTTP ingress | Parse/framing an toàn, chặn header trùng, giới hạn body, chọn raw target, kiểm soát rewrite. | Tin `X-Original-URI`/principal header do client tự khai. |
-| HMAC verifier | Chọn đúng policy, canonical bytes, so MAC, timestamp, nonce và tạo result. | Quyết định mọi quyền nghiệp vụ chỉ bằng MAC. |
-| Credential registry | Quản lý key ID, secret, ACTIVE/REVOKED, audience, client/tenant metadata. | Để client tự khai `clientId` thay mapping. |
-| Nonce store | Claim nguyên tử, lưu tới khi timestamp hết thời gian chấp nhận. | Dùng một set riêng cho mỗi instance mà tin đã chống replay toàn cụm. |
-| Security context adapter | Chỉ nhận result `Authenticated`, truyền principal qua ranh giới tin cậy. | Tạo principal từ `X-Key-Id` trước khi verify. |
-| Authorization/business | Kiểm tra scope, tenant, resource, field và điều kiện nghiệp vụ. | Coi `Authenticated` là được phép thực hiện mọi hành động. |
+| HTTP ingress | Safe parsing/framing, block duplicate headers, body limits, capture raw target, control rewrites. | Trust client-declared `X-Original-URI`/principal headers. |
+| HMAC verifier | Pick right policy, canonical bytes, compare MAC, timestamp, nonce, and emit result. | Decide all business permissions solely by MAC. |
+| Credential registry | Manage key ID, secret, ACTIVE/REVOKED, audience, client/tenant metadata. | Let client declare `clientId` in place of mapping. |
+| Nonce store | Atomic claim, retain until timestamp ceases to be acceptable. | Use a per-instance set believing cluster-wide replay is blocked. |
+| Security context adapter | Accept only `Authenticated` results, pass principal across trust boundary. | Create principal from `X-Key-Id` before verifying. |
+| Authorization/business | Check scope, tenant, resource, fields, and business rules. | Treat `Authenticated` as permission for every action. |
 
-## 7. Java 17: mô hình kết quả xác thực có kiểu dữ liệu
+## 7. Java 17: Strongly Typed Authentication Result Model
 
-Ta dùng **sealed interface** của Java 17 để thể hiện ba kết quả. Đây là ví dụ **tự chạy**, không phụ thuộc Spring, Servlet hay thư viện ngoài. Nó dùng:
+We use a Java 17 **`sealed interface`** to represent the three outcomes. This example is **self-contained**, with zero dependency on Spring, Servlet, or external libraries. It uses:
 
-- `Mac.getInstance("HmacSHA256")` với secret 32 byte giả cho test, full 32-byte tag.
-- `Base64` chuẩn có padding cho signature và Base64URL không padding cho nonce.
-- `MessageDigest.isEqual` để so raw MAC bytes.
-- `Clock.fixed` để kiểm thử timestamp có tính lặp lại.
-- Kho nonce in-memory có `synchronized claim` cho một JVM demo; **không dùng thay distributed nonce store** trong production.
-- `Authenticated` chỉ được tạo **sau** MAC, freshness và nonce claim đều thành công.
-- Các nhánh `Rejected` và `Unavailable` không chứa principal.
+- `Mac.getInstance("HmacSHA256")` with a 32-byte test secret, full 32-byte tag.
+- Standard padded `Base64` for signature and unpadded Base64URL for nonce.
+- `MessageDigest.isEqual` to compare raw MAC bytes.
+- `Clock.fixed` for repeatable timestamp tests.
+- An in-memory nonce store with `synchronized claim` for a single-JVM demo; **never use in place of a distributed nonce store** in production.
+- `Authenticated` is instantiated **only after** MAC, freshness, and nonce claim all pass.
+- `Rejected` and `Unavailable` branches hold no principal.
 
-Lưu file `AuthenticationResultHmacDemo.java` và chạy với Java 17. Các field giả/test không được sao chép làm credential sản xuất.
+Save as `AuthenticationResultHmacDemo.java` and run with Java 17. Mock/test fields must never be copied as production credentials.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -323,7 +323,7 @@ public final class AuthenticationResultHmacDemo {
     public record Unavailable(FailureCode reason)
             implements AuthenticationResult {}
 
-    // Secret được giữ trong registry, không đi vào Principal hoặc result.
+    // Secret stays in registry; never enters Principal or result.
     public record Credential(
             String clientId, String tenantId, String audience,
             boolean active, byte[] secret, Set<String> scopes) {
@@ -364,8 +364,8 @@ public final class AuthenticationResultHmacDemo {
     public static final class LocalNonceStore implements NonceStore {
         private final Map<String, Instant> expiries = new HashMap<>();
 
-        // Chỉ nguyên tử bên trong một JVM. Production dùng DB/Redis
-        // insert-if-absent nguyên tử với TTL trên kho dùng chung.
+        // Atomic inside one JVM only. Production uses DB/Redis
+        // atomic insert-if-absent with TTL in shared storage.
         @Override
         public synchronized boolean claim(
                 String key, Instant expiresAt, Instant now) {
@@ -425,7 +425,7 @@ public final class AuthenticationResultHmacDemo {
 
     private static byte[] hmac(byte[] secret, byte[] bytes)
             throws GeneralSecurityException {
-        // Key length là policy provisioning của ví dụ.
+        // Key length is the example's provisioning policy.
         if (secret == null || secret.length < 32) {
             throw new GeneralSecurityException("Invalid HMAC credential");
         }
@@ -454,7 +454,7 @@ public final class AuthenticationResultHmacDemo {
         }
     }
 
-    // Trả Principal CHỈ sau khi MAC, freshness và nonce đều đạt.
+    // Return Principal ONLY after MAC, freshness, and nonce all pass.
     public static AuthenticationResult authenticate(
             SignedRequest r, Map<String, Credential> registry,
             NonceStore nonceStore, Clock clock) {
@@ -495,7 +495,7 @@ public final class AuthenticationResultHmacDemo {
             return new Rejected(RejectCode.EXPIRED_REQUEST);
         }
 
-        // Giữ nonce tới sau lúc timestamp không còn được chấp nhận.
+        // Retain nonce until after timestamp ceases to be acceptable.
         Instant expiresAt = requestTime.plusSeconds(
                 WINDOW_SECONDS + NONCE_GRACE_SECONDS);
         try {
@@ -513,7 +513,7 @@ public final class AuthenticationResultHmacDemo {
         return new Authenticated(principal, r.keyId(), SCHEME, now);
     }
 
-    // Client test tạo chữ ký trên cùng các trường sẽ gửi.
+    // Test client builds signature over exact fields it will send.
     public static SignedRequest signForTest(
             byte[] secret, String timestamp, String nonce, byte[] body)
             throws GeneralSecurityException {
@@ -529,7 +529,7 @@ public final class AuthenticationResultHmacDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        byte[] key = new byte[32];  // Secret giả CHỈ dành cho test.
+        byte[] key = new byte[32];  // Mock secret for TESTING ONLY.
         Arrays.fill(key, (byte) 0x5a);
         Map<String, Credential> registry = Map.of(
                 "partner-a-202611",
@@ -554,7 +554,7 @@ public final class AuthenticationResultHmacDemo {
             throw new AssertionError("Wrong trusted principal");
         }
 
-        // Cùng nonce và chữ ký: MAC vẫn đúng nhưng phải bị chặn replay.
+        // Same nonce and signature: MAC still matches yet must fail replay.
         AuthenticationResult replay = authenticate(
                 original, registry, nonceStore, clock);
         if (!(replay instanceof Rejected reject)
@@ -562,7 +562,7 @@ public final class AuthenticationResultHmacDemo {
             throw new AssertionError("Replay was not rejected");
         }
 
-        // Cùng chữ ký nhưng body đã đổi: từ chối MAC, không claim nonce.
+        // Same signature yet altered body: reject MAC, do not claim nonce.
         SignedRequest tampered = new SignedRequest(
                 original.method(), original.rawTarget(),
                 original.contentType(), false, original.keyId(),
@@ -577,7 +577,7 @@ public final class AuthenticationResultHmacDemo {
             throw new AssertionError("Modified body accepted");
         }
 
-        // Chữ ký hợp lệ trên timestamp cũ vẫn phải bị từ chối.
+        // Valid signature over old timestamp must still be rejected.
         SignedRequest stale = signForTest(
                 key, "2026-11-28T01:54:00Z",
                 "5gsAL91CkDQI84aZlgfSBg", body);
@@ -588,7 +588,7 @@ public final class AuthenticationResultHmacDemo {
             throw new AssertionError("Expired request accepted");
         }
 
-        // Store không sẵn sàng: không bao giờ cấp principal.
+        // Store unavailable: never issue principal.
         SignedRequest fresh = signForTest(
                 key, "2026-11-28T02:00:00Z",
                 "AvWX9nvJrt_I43yOBt4AFg", body);
@@ -600,8 +600,8 @@ public final class AuthenticationResultHmacDemo {
             throw new AssertionError("Store failure authenticated a request");
         }
 
-        // Authentication đạt nhưng scopes chỉ có orders:read.
-        // Phân quyền bên dưới KHÔNG được coi là đã thành công.
+        // Authentication passes, yet scopes contain only orders:read.
+        // Downstream authorization MUST NOT be considered passed.
         if (success.principal().scopes().contains("orders:create")) {
             throw new AssertionError("Unexpected order creation permission");
         }
@@ -611,37 +611,37 @@ public final class AuthenticationResultHmacDemo {
 }
 ```
 
-### Giải thích thiết kế Java
+### Explaining the Java Design
 
-- **`sealed interface AuthenticationResult`** giới hạn các trạng thái được trả về. Caller có thể dùng pattern matching `instanceof` để xử lý từng nhánh.
-- **`Authenticated`** chứa `Principal` bất biến theo cách sử dụng và tham chiếu credential đã xác minh, **không** chứa secret, raw signature hay body.
-- **`Rejected`** chứa mã nguyên nhân nội bộ có kiểm soát. Server có thể gom các nguyên nhân này thành phản hồi `401` chung, tránh giúp người ngoài dò credential.
-- **`Unavailable`** thể hiện “không thể xác minh vì hạ tầng”. Tuyệt đối không chuyển nhánh này thành `Authenticated` hoặc bỏ qua nonce store.
-- **`Credential.secret()`** và `SignedRequest.rawBody()` trả bản sao để hạn chế mutation mảng. Production còn phải quản lý vòng đời secret và vùng nhớ phù hợp.
-- **`LocalNonceStore.claim`** được `synchronized` nên hai thread trong **cùng JVM demo** không cùng claim một nonce thành công. Cụm nhiều node cần thao tác nguyên tử trong kho dùng chung.
-- **`Clock.fixed`** giúp test timestamp deterministic, không phụ thuộc giờ chạy thực tế. Production dùng đồng hồ hệ thống được đồng bộ và có policy cho lệch giờ.
-- **Claim nonce diễn ra sau MAC và freshness**, trước khi tạo `Principal`; request có chữ ký sai không được phép “chiếm trước” nonce hợp lệ.
-- Scope `orders:read` trong test chứng minh **authentication pass nhưng authorization cho `POST` tạo đơn vẫn không pass**.
+- **`sealed interface AuthenticationResult`** restricts returned states. Callers can use `instanceof` pattern matching to handle each branch exhaustively.
+- **`Authenticated`** holds an immutable-by-usage `Principal` and verified credential reference, **without** secrets, raw signatures, or bodies.
+- **`Rejected`** carries a controlled internal reason code. The server can collapse these reasons into a generic `401` response to prevent credential probing.
+- **`Unavailable`** represents "unable to verify due to infrastructure". Never convert this branch into `Authenticated` or skip the nonce store.
+- **`Credential.secret()`** and `SignedRequest.rawBody()` return defensive copies to limit array mutation. Production must also manage secret lifecycles and memory appropriately.
+- **`LocalNonceStore.claim`** is `synchronized` so two threads within the **same demo JVM** cannot both claim a nonce. Multi-node clusters require atomic operations in a shared store.
+- **`Clock.fixed`** makes timestamp tests deterministic regardless of wall-clock run time. Production uses synchronized system clocks and clock-skew policies.
+- **Nonce claim occurs after MAC and freshness**, before instantiating `Principal`; requests with invalid signatures are not allowed to "pre-occupy" valid nonces.
+- The `orders:read` scope in the test demonstrates **authentication passing while authorization for order-creating `POST` still fails**.
 
-**Giới hạn:** Đây là bài mẫu lõi xác thực, chưa xây HTTP parser, servlet filter, credential secret manager, log/audit pipeline, rate limiting hay router thật. `Map<String, Credential>` là registry giả và không mô phỏng lỗi registry; hệ thống production phải coi registry không khả dụng là **Unavailable**. Code không tự chứng minh entropy nonce của client, không xử lý raw request-target ambiguity hoặc duplicate header trên wire; những điều đó phải do ingress và hợp đồng HTTP bảo đảm.
+**Limitations:** This is a core authentication sample without an HTTP parser, servlet filter, secret manager, logging/audit pipeline, rate limiting, or real router. `Map<String, Credential>` is a mock registry and does not simulate registry outages; production systems must treat an unavailable registry as **Unavailable**. The code does not verify client nonce entropy, nor handle raw request-target ambiguity or wire-level duplicate headers; those must be guaranteed by ingress and the HTTP contract.
 
-## 8. Publish result vào security context an toàn
+## 8. Publishing the Result into the Security Context Safely
 
-Sau khi verifier trả `Authenticated`, tầng tích hợp (gateway/filter) thường cần cho backend biết principal. Nhưng **không nên** biến mọi header `X-Authenticated-Client` thành một danh tính được tin.
+Once the verifier returns `Authenticated`, the integration layer (gateway/filter) usually informs the backend of the principal. However, **never turn arbitrary `X-Authenticated-Client` headers into trusted identities**.
 
-Ví dụ ở mức pseudocode Java:
+Java pseudocode example:
 
 ```java
 AuthenticationResult result = verifier.authenticate(
         requestView, credentialRegistry, nonceStore, clock);
 
 if (result instanceof Authenticated success) {
-    // Chỉ dùng principal đã được verifier tạo, không đọc clientId
-    // từ header do client tự gửi.
+    // Use ONLY the verifier-created principal; never read clientId
+    // from a client-supplied header.
     TrustedRequestContext context =
             trustedContext.withPrincipal(success.principal());
 
-    // Bước tiếp theo riêng biệt:
+    // Separate next step:
     authorizationService.assertAllowed(
             context.principal(),
             requestView.actualMethod(),
@@ -649,220 +649,220 @@ if (result instanceof Authenticated success) {
             requiredScope);
     businessHandler.handle(context);
 } else if (result instanceof Rejected rejected) {
-    sendAuthenticationFailure();  // Không gửi reason nhạy cảm ra ngoài.
+    sendAuthenticationFailure();  // Never leak sensitive reason externally.
 } else if (result instanceof Unavailable unavailable) {
-    sendServiceUnavailable();      // Fail closed, cảnh báo vận hành.
+    sendServiceUnavailable();      // Fail closed, alert operations.
 }
 ```
 
-Đây là **mảnh kiến trúc**, không phải class compile độc lập: `verifier`, `TrustedRequestContext`, `authorizationService` và các method là interface do ứng dụng triển khai. Chỉ sử dụng nó sau khi HTTP adapter đã xây `requestView` từ nguồn đáng tin.
+This is an **architectural fragment**, not a standalone compilable class: `verifier`, `TrustedRequestContext`, `authorizationService`, and the methods are application-implemented interfaces. Use it only after the HTTP adapter has built `requestView` from trusted sources.
 
-### Gateway → backend
+### Gateway → Backend
 
-Nếu gateway xác minh HMAC rồi chuyển kết quả đến backend, cần bảo vệ ranh giới giữa hai tầng:
+If the gateway verifies HMAC and forwards the result to the backend, protect the boundary between both tiers:
 
-1. **Xóa trước** mọi header nội bộ do client Internet gửi, đặc biệt `X-Authenticated-Client`, `X-Auth-Scopes`, `X-Original-URI`.
-2. **Tạo principal mới** từ `Authenticated` và truyền qua channel nội bộ đã xác thực/bảo vệ, ví dụ mTLS hoặc một assertion nội bộ có chữ ký và thời hạn ngắn.
-3. **Ràng buộc assertion** với audience backend, request identity và method/resource/route đã được xác minh; tránh tình huống backend sử dụng assertion cho request khác.
-4. **Đảm bảo effective route** mà backend thực thi thống nhất với method/raw URI đã được ký và được gateway kiểm tra.
-5. Không cho bypass gateway để client gọi backend trực tiếp với các header giả; áp network policy và service authentication phù hợp.
+1. **Strip beforehand** all internal headers sent by Internet clients, especially `X-Authenticated-Client`, `X-Auth-Scopes`, and `X-Original-URI`.
+2. **Create a new principal** from `Authenticated` and pass it over an authenticated/protected internal channel, such as mTLS or a short-lived signed internal assertion.
+3. **Bind the assertion** to the backend audience, request identity, and verified method/resource/route; prevent the backend from applying an assertion to another request.
+4. **Ensure the effective route** executed by the backend matches the method/raw URI signed and checked by the gateway.
+5. Disallow bypassing the gateway to call the backend directly with spoofed headers; enforce network policies and service authentication.
 
-Truyền `clientId` qua một header nội bộ **không tự biến header đó thành trusted**. Mức tin cậy đến từ việc gateway **đã xác thực**, xóa spoofed input và dùng kênh chỉ backend chấp nhận từ thực thể đáng tin.
+Passing `clientId` via an internal header **does not by itself make that header trusted**. Trust comes from the gateway **having verified**, stripped spoofed inputs, and using a channel the backend accepts strictly from trusted peers.
 
-## 9. Mã lỗi nội bộ, phản hồi HTTP và audit
+## 9. Internal Error Codes, HTTP Responses, and Auditing
 
-Authentication result hữu ích vì giúp caller **quyết định phản hồi và audit một cách có kiểm soát**, không trộn lý do từ mật mã, hạ tầng và phân quyền.
+An authentication result is valuable because it lets callers **decide responses and auditing cleanly**, without mixing cryptographic, infrastructure, and authorization reasons.
 
-| Result / tình huống | Internal code gợi ý | HTTP response theo contract |
+| Result / Scenario | Suggested Internal Code | HTTP Response per Contract |
 | --- | --- | --- |
-| Signature/header sai định dạng | `BAD_REQUEST` hoặc `INVALID_SIGNATURE` | `400` hoặc `401` tùy giao thức; không tiết lộ chi tiết parser. |
-| Key ID không tồn tại, revoked, sai audience | `INVALID_CREDENTIAL` | Thường `401` chung, tránh enumeration. |
-| HMAC đầy đủ sai | `INVALID_SIGNATURE` | `401 Unauthorized`. |
-| Timestamp ngoài cửa sổ | `EXPIRED_REQUEST` | `401` hoặc mã authentication/freshness theo API. |
-| Nonce đã được claim | `NONCE_REPLAY` | `401` hoặc mã lỗi replay theo API contract. |
-| Nonce store lỗi | `NONCE_STORAGE` | **`503`/5xx**, fail closed; cảnh báo vận hành. |
-| JCA provider/secret manager lỗi | `CRYPTO_PROVIDER` | **5xx**, không nói client ký sai. |
-| Authenticated nhưng thiếu scope/tenant/resource permission | Không phải `Rejected` authentication | `403 Forbidden` hoặc policy che resource. |
-| Authenticated và authorized nhưng body nghiệp vụ sai | Không phải lỗi authentication | `400`/`409`/`422` theo contract. |
-| Authenticated và authorized, nghiệp vụ thành công | `Authenticated` (security) + business success | `200`/`201`/`204` phù hợp nghiệp vụ. |
+| Malformed signature/header | `BAD_REQUEST` or `INVALID_SIGNATURE` | `400` or `401` depending on protocol; do not leak parser internals. |
+| Missing, revoked, or wrong-audience Key ID | `INVALID_CREDENTIAL` | Usually generic `401`, avoiding enumeration. |
+| Full HMAC mismatch | `INVALID_SIGNATURE` | `401 Unauthorized`. |
+| Timestamp outside window | `EXPIRED_REQUEST` | `401` or API-defined authentication/freshness code. |
+| Nonce already claimed | `NONCE_REPLAY` | `401` or API-contract replay error code. |
+| Nonce store error | `NONCE_STORAGE` | **`503`/5xx**, fail closed; alert operations. |
+| JCA provider/secret manager error | `CRYPTO_PROVIDER` | **5xx**, never tell client their signature is wrong. |
+| Authenticated yet lacking scope/tenant/resource permission | Not an authentication `Rejected` | `403 Forbidden` or resource-hiding policy. |
+| Authenticated and authorized yet invalid business body | Not an authentication error | `400`/`409`/`422` per contract. |
+| Authenticated and authorized, business success | `Authenticated` (security) + business success | `200`/`201`/`204` appropriate to operation. |
 
-**Lưu ý HTTP:** Nếu sử dụng `401` theo đúng HTTP authentication semantics, server cần có challenge `WWW-Authenticate` phù hợp scheme được API định nghĩa. Với HMAC tự thiết kế qua `X-Signature`, cần công bố cách challenge và status trong API contract, không tự cho rằng mọi hệ thống dùng `401` giống hệt nhau.
+**HTTP note:** If returning `401` strictly under HTTP authentication semantics, the server needs a `WWW-Authenticate` challenge matching the API's defined scheme. With custom HMAC over `X-Signature`, publish the challenge and status behavior in the API contract rather than assuming every system uses `401` identically.
 
-### Không công khai nguyên nhân quá chi tiết
+### Do Not Expose Overly Detailed Reasons Publicly
 
-Đối với bên ngoài, nhiều lỗi có thể dùng cùng thông điệp tổng quát như:
+Externally, multiple failures can share a generic message such as:
 
 ```json
 {"error":"request_authentication_failed"}
 ```
 
-Trong telemetry nội bộ có thể ghi `requestId`, `credentialId` đã được lọc, `schemeVersion`, `failureCategory`, kết quả claim nonce, thời gian xử lý và server instance. Không log **shared secret, full signature, raw body có PII hoặc canonical string chứa dữ liệu nhạy cảm**. Ngay cả digest body cũng có thể giúp liên kết dữ liệu; cần chính sách logging rõ ràng.
+Internal telemetry can record `requestId`, sanitized `credentialId`, `schemeVersion`, `failureCategory`, nonce claim outcome, processing duration, and server instance. Never log **shared secrets, full signatures, raw bodies with PII, or canonical strings containing sensitive data**. Even body digests can aid data correlation; establish an explicit logging policy.
 
-**Quan sát điều kiện hạ tầng:** Một loạt kết quả `Unavailable(NONCE_STORAGE)` là tín hiệu hệ thống chống replay bị lỗi, khác hẳn một đợt `Rejected(INVALID_SIGNATURE)` do client SDK bị lệch canonicalization. Phân tách chúng giúp alert đúng mà không nới lỏng bảo mật để giảm tỷ lệ lỗi.
+**Observing infrastructure conditions:** A spike in `Unavailable(NONCE_STORAGE)` signals a broken anti-replay dependency, totally distinct from a spike in `Rejected(INVALID_SIGNATURE)` caused by client SDK canonicalization drift. Separating them yields accurate alerting without weakening security to mask failure rates.
 
-## 10. Replay: result chỉ thành công sau claim nguyên tử
+## 10. Replay: Result Succeeds Only After Atomic Claim
 
-Giả sử client gửi request với timestamp `2026-11-28T02:00:00Z`, nonce `N` và MAC đúng. Tại thời điểm `02:00:10Z`, server có thể chấp nhận. Nếu cùng request được phát lại lúc `02:00:20Z`, MAC vẫn đúng — nhưng nonce `N` đã claim, nên result phải là:
+Suppose a client sends a request with timestamp `2026-11-28T02:00:00Z`, nonce `N`, and a valid MAC. At `02:00:10Z`, the server accepts it. If the same request is replayed at `02:00:20Z`, the MAC still matches—yet nonce `N` was already claimed, so the result must be:
 
 ```text
 Rejected(NONCE_REPLAY)
 ```
 
-Nếu hai request đến **hai gateway khác nhau** đồng thời, một `HashSet` riêng trong mỗi JVM không đủ. Nonce store production phải có **atomic insert-if-absent** với key chứa audience/key ID/nonce, TTL và tính nhất quán phù hợp. Tối đa một request có thể claim thành công cho cùng key.
+If two requests arrive at **two different gateways** concurrently, a separate `HashSet` per JVM is insufficient. A production nonce store needs **atomic insert-if-absent** keyed with audience/key ID/nonce, TTL, and adequate consistency. At most one request may claim successfully for the same key.
 
-### Nonce TTL có liên quan timestamp
+### Nonce TTL Relates to Timestamp
 
-Với cửa sổ thời gian `±300` giây, một timestamp ở **tương lai 300 giây** có thể được chấp nhận ngay, rồi còn hợp lệ cho đến khi đồng hồ server đi thêm gần **600 giây** kể từ lần nhận sớm. Nếu lưu nonce chỉ 300 giây kể từ lúc claim, cùng request có thể được gửi lại khi entry đã hết nhưng timestamp vẫn hợp lệ.
+With a `±300`-second time window, a timestamp **300 seconds in the future** can be accepted immediately and remain valid until the server clock advances nearly **600 seconds** past that early arrival. Storing the nonce for only 300 seconds from claim time allows replaying the request once the entry expires while the timestamp stays valid.
 
-Quy tắc minh họa:
+Illustrative rule:
 
 ```text
 nonceExpiresAt = signedTimestamp + allowedPastWindow + safetyMargin
 ```
 
-Khi claim, store phải giữ key tới thời điểm này hoặc lâu hơn theo policy. Đặt TTL theo **mốc hết hiệu lực của timestamp**, không theo một số giây từ lần nhận đầu nếu nó ngắn hơn thời gian còn chấp nhận request. Ví dụ Java dùng 300 giây + 30 giây biên an toàn; với cluster, cần cân nhắc clock skew, TTL semantics và đồng bộ thời gian thật.
+Upon claiming, the store must retain the key until this deadline or longer per policy. Base TTL on **timestamp expiration**, not on a fixed offset from first arrival if shorter than remaining request validity. The Java example uses 300 seconds + 30 seconds safety margin; clusters must account for clock skew, TTL semantics, and real clock synchronization.
 
-### Xử lý lỗi sau khi claim nonce
+### Handling Errors After Claiming the Nonce
 
-Nếu authentication thành công và nonce đã claim nhưng authorization trả `403` hoặc business validation trả `422`, nonce **đã dùng**. Không giải phóng nonce vì “chưa tạo đơn”: việc cho tái sử dụng cùng request còn có thể tạo replay hoặc race. Client phải tạo timestamp/nonce/signature mới nếu cần gửi yêu cầu khác.
+If authentication succeeds and the nonce is claimed, yet authorization returns `403` or business validation returns `422`, the nonce is **spent**. Never release the nonce because "no order was created": allowing reuse of the same request can enable replays or races. The client must generate a fresh timestamp/nonce/signature when sending another request.
 
-Ngược lại, HMAC sai nên bị từ chối **trước khi claim**, tránh cho kẻ không có secret tiêu hao nonce của request hợp lệ.
+Conversely, bad HMACs must be rejected **before claiming**, preventing someone without the secret from consuming nonces of legitimate requests.
 
-## 11. Rotation và cập nhật credential metadata trong authentication result
+## 11. Rotation and Updating Credential Metadata in the Authentication Result
 
-Trong giai đoạn key rotation, nhiều key ID có thể ánh xạ đến **cùng một client**:
+During key rotation, multiple key IDs may map to the **same client**:
 
-| Credential ID | Client principal | Secret | Trạng thái |
+| Credential ID | Client Principal | Secret | Status |
 | --- | --- | --- | --- |
-| `partner-a-202611` | `partner-a` | Secret A | ACTIVE trong overlap. |
-| `partner-a-202702` | `partner-a` | Secret B | ACTIVE mới. |
-| `partner-a-202608` | `partner-a` | Đã thu hồi | REVOKED. |
+| `partner-a-202611` | `partner-a` | Secret A | ACTIVE during overlap. |
+| `partner-a-202702` | `partner-a` | Secret B | New ACTIVE. |
+| `partner-a-202608` | `partner-a` | Revoked | REVOKED. |
 
-Verifier phải chọn **đúng một credential** theo `X-Key-Id`, dùng secret của ID đó và kiểm tra ACTIVE/audience/expiry. Không thử mọi secret đến khi MAC khớp. Khi request hợp lệ, result có thể mang **credentialId thực sự được sử dụng** để audit, nhưng business principal vẫn là `partner-a`.
+The verifier must pick **exactly one credential** by `X-Key-Id`, use that ID's secret, and check ACTIVE/audience/expiry. Never try all secrets until a MAC matches. When valid, the result can carry the **actual `credentialId` used** for auditing, while the business principal remains `partner-a`.
 
-Nếu A bị thu hồi ngay trước request, kết quả phải là `Rejected(INVALID_CREDENTIAL)` dù request từng ký đúng. Nếu registry/cache lỗi không biết A có còn active, phải **fail closed** theo chính sách, có thể trả `Unavailable` thay vì chấp nhận vì cache cũ.
+If A was revoked just before the request, the result must be `Rejected(INVALID_CREDENTIAL)` even if the request was validly signed. If a registry/cache error leaves A's active status unknown, **fail closed** per policy—returning `Unavailable` instead of accepting based on a stale cache.
 
-### Metadata của principal có thể thay đổi
+### Principal Metadata Can Change
 
-Scope, tenant assignment và trạng thái client có thể bị cập nhật. Kết quả xác thực thể hiện dữ liệu registry tại **mốc tin cậy được xác minh** theo cache/consistency policy. Tầng authorization vẫn có thể cần tra cứu trạng thái quyền mới nhất khi xử lý tác vụ nhạy cảm, thay vì tin một danh sách scope cũ quá lâu.
+Scopes, tenant assignments, and client status can change. The authentication result reflects registry data as of the **verified trust point** per cache/consistency policy. The authorization layer may still need to check live permission state for sensitive operations rather than trusting an overly stale scope list.
 
-Nếu giao thức đổi từ HMAC-SHA256 sang HMAC-SHA512 hoặc thay canonicalization, đó là **protocol version change**, không chỉ là key rotation. Result nên lưu scheme/version đã xác minh; không chấp nhận downgrade dựa trên algorithm do client tự chọn.
+If the protocol switches from HMAC-SHA256 to HMAC-SHA512 or alters canonicalization, that is a **protocol version change**, not mere key rotation. The result should record the verified scheme/version; never accept downgrades based on client-chosen algorithms.
 
-## 12. Tránh tạo authentication result từ dữ liệu sai tầng
+## 12. Avoiding Producing Authentication Results from Wrong-Layer Data
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right Fix |
 | --- | --- | --- |
-| Tạo principal ngay khi đọc `X-Key-Id`. | Header chưa xác thực có thể mạo danh client. | Chỉ lookup credential để verify; publish principal sau tất cả checks. |
-| Xem Base64 decode thành công là authenticated. | Tag 32 byte bất kỳ có thể decode được. | Tính expected HMAC và so raw bytes, rồi freshness/nonce. |
-| Chỉ so MAC mà bỏ timestamp và nonce. | Request hợp lệ bị phát lại. | Claim nonce nguyên tử trước khi trả `Authenticated`. |
-| Nếu nonce store lỗi thì bỏ qua kiểm tra. | Mất replay protection nhưng vẫn phát hành principal. | Trả `Unavailable`, fail closed. |
-| Từ chối MAC sai nhưng đã claim nonce trước đó. | Kẻ ngoài có thể tiêu hao nonce của request hợp lệ. | Chỉ claim sau khi MAC/freshness đạt. |
-| Tin `X-Authenticated-Client` từ mạng ngoài. | Client giả principal nội bộ. | Ingress xóa header rồi truyền principal qua kênh bảo vệ. |
-| Dùng `Authenticated` để bỏ authorization. | Client đọc có thể được ghi/xóa mọi dữ liệu. | Authorize principal + resource/tenant/method/scope riêng. |
-| Ký raw target ở edge nhưng backend route đến resource khác. | MAC đúng cho một path nhưng handler thực hiện path khác. | Đồng nhất route/effective resource và policy tại gateway/backend. |
-| Đưa shared secret hoặc full signature vào result. | Rò rỉ credential qua log/tracing/context. | Result chỉ chứa principal và evidence tối thiểu. |
-| Nuốt lỗi provider/registry thành “HMAC sai”. | Không phát hiện sự cố hạ tầng, debug sai nguyên nhân. | Phân biệt `Rejected` và `Unavailable`. |
+| Emitting principal immediately upon reading `X-Key-Id`. | Unverified header can impersonate a client. | Look up credential only to verify; publish principal after all checks. |
+| Treating successful Base64 decode as authenticated. | Any arbitrary 32-byte tag can decode cleanly. | Compute expected HMAC and compare raw bytes, then freshness/nonce. |
+| Checking MAC only without timestamp and nonce. | Valid requests get replayed. | Atomically claim nonce before returning `Authenticated`. |
+| Skipping checks if nonce store fails. | Loses replay protection while still issuing principal. | Return `Unavailable`, fail closed. |
+| Rejecting bad MAC after already claiming nonce. | Outsiders can consume legitimate nonces. | Claim only after MAC/freshness pass. |
+| Trusting Internet-sent `X-Authenticated-Client`. | Client spoofs internal principal. | Ingress strips header and forwards principal over protected channel. |
+| Using `Authenticated` to skip authorization. | Read-only client can write/delete any data. | Authorize principal + resource/tenant/method/scope separately. |
+| Signing raw target at edge while backend routes elsewhere. | MAC valid for one path yet handler runs another. | Unify route/effective resource and policy across gateway/backend. |
+| Placing shared secret or full signature in result. | Credential leaks via logs/tracing/context. | Result holds only principal and minimal evidence. |
+| Swallowing provider/registry errors as "invalid HMAC". | Infrastructure outages go unseen, wrong root-cause debugging. | Separate `Rejected` and `Unavailable`. |
 
-## 13. Kiểm thử authentication result tại ranh giới verifier
+## 13. Testing the Authentication Result at the Verifier Boundary
 
-Nên kiểm tra **kết quả kiểu dữ liệu**, **thứ tự các bước** và **việc không gây side effect** ở từng tình huống.
+Verify **typed results**, **step ordering**, and **absence of side effects** across every scenario.
 
-| Test case | Result mong đợi | Điều cần xác nhận thêm |
+| Test Case | Expected Result | Additional Verification |
 | --- | --- | --- |
-| Request đầy đủ, key ACTIVE, HMAC đúng, timestamp mới, nonce chưa dùng. | **Authenticated** | Principal từ registry, không từ header client. |
-| Giữ nguyên signature nhưng thay một byte body. | `Rejected(INVALID_SIGNATURE)` | **Nonce chưa bị claim**. |
-| Đổi `POST` thành `PUT`. | `Rejected(BAD_REQUEST)` hoặc invalid signature theo policy. | Backend không xử lý PUT. |
-| Đổi raw URI/query sau khi ký. | `Rejected` | Không dùng URI do client tự khai để “sửa” signature. |
-| Key ID không tồn tại hoặc revoked. | `Rejected(INVALID_CREDENTIAL)` | Không lộ trạng thái registry trong response. |
-| Secret đúng nhưng timestamp cũ quá cửa sổ. | `Rejected(EXPIRED_REQUEST)` | Không claim nonce, không tạo principal. |
-| MAC đúng và nonce đã được dùng. | `Rejected(NONCE_REPLAY)` | Không thực thi nghiệp vụ lần hai. |
-| Hai request cùng nonce đến hai instance đồng thời. | Tối đa một **Authenticated** | Atomicity của **distributed** nonce store. |
-| Nonce store lỗi. | `Unavailable(NONCE_STORAGE)` | Không fallback sang in-memory/skip check. |
-| Provider/HSM/secret manager lỗi. | `Unavailable` | Không biến lỗi máy chủ thành “client ký sai”. |
-| Header `X-Key-Id` hoặc `X-Signature` bị trùng khác case. | `Rejected(BAD_REQUEST)` | Chặn ở HTTP ingress trước khi merge. |
-| Base64 đúng nhưng MAC sai. | `Rejected(INVALID_SIGNATURE)` | Format pass không được tạo principal. |
-| Base64 thiếu padding hoặc sai variant. | `Rejected(INVALID_SIGNATURE)` | Không thử decoder khác. |
-| Key mới và cũ đều ACTIVE trong rotation. | Authenticated nếu dùng đúng cặp key ID–secret. | Result chứa credentialId đã dùng, cùng principal khi hợp lệ. |
-| Credential revoke giữa các lần gọi. | Lần sau bị từ chối theo policy registry. | Kiểm tra cache/consistency và phân phối revoke. |
-| Authenticated với scope chỉ `orders:read`, request `POST` tạo đơn. | **Authenticated**, rồi **403 authorization** | Không biến 403 thành MAC mismatch. |
-| Gateway xác minh rồi backend nhận route/tenant khác. | Từ chối ở trust/routing policy | Không sử dụng principal của request A cho resource B. |
-| Một request được gửi lại sau khi business trả 422. | `Rejected(NONCE_REPLAY)` nếu nonce cũ. | Client phải tạo request mới để sửa lỗi. |
+| Complete request, ACTIVE key, valid HMAC, fresh timestamp, unused nonce. | **Authenticated** | Principal comes from registry, not client headers. |
+| Keep signature unchanged yet flip one body byte. | `Rejected(INVALID_SIGNATURE)` | **Nonce not claimed**. |
+| Change `POST` to `PUT`. | `Rejected(BAD_REQUEST)` or invalid signature per policy. | Backend never processes PUT. |
+| Alter raw URI/query after signing. | `Rejected` | Never use client-declared URI to "fix" signature. |
+| Unknown or revoked Key ID. | `Rejected(INVALID_CREDENTIAL)` | Never expose registry state in response. |
+| Valid secret yet timestamp older than window. | `Rejected(EXPIRED_REQUEST)` | No nonce claimed, no principal emitted. |
+| Valid MAC and previously spent nonce. | `Rejected(NONCE_REPLAY)` | Never execute business logic twice. |
+| Two requests with same nonce hit two instances concurrently. | At most one **Authenticated** | Atomicity of **distributed** nonce store. |
+| Nonce store fails. | `Unavailable(NONCE_STORAGE)` | Never fall back to in-memory or skip check. |
+| Provider/HSM/secret manager fails. | `Unavailable` | Never turn server outage into "client bad signature". |
+| Duplicate `X-Key-Id` or `X-Signature` with different casing. | `Rejected(BAD_REQUEST)` | Blocked at HTTP ingress before merging. |
+| Valid Base64 yet bad MAC. | `Rejected(INVALID_SIGNATURE)` | Passing format must not emit principal. |
+| Base64 missing padding or wrong variant. | `Rejected(INVALID_SIGNATURE)` | Never try alternative decoders. |
+| Both new and old keys ACTIVE during rotation. | Authenticated when using matching key ID–secret pair. | Result contains used credentialId, same principal when valid. |
+| Credential revoked between calls. | Subsequent call rejected per registry policy. | Check cache/consistency and revocation propagation. |
+| Authenticated with `orders:read` scope only, `POST` create order request. | **Authenticated**, then **403 authorization** | Never turn 403 into MAC mismatch. |
+| Gateway verifies yet backend receives different route/tenant. | Rejected by trust/routing policy | Never apply request A's principal to resource B. |
+| Request resent after business returns 422. | `Rejected(NONCE_REPLAY)` if old nonce. | Client must create a fresh request to fix error. |
 
-### Test vector nên lưu gì?
+### What Should Test Vectors Store?
 
-Với một request mẫu **không nhạy cảm**, lưu:
+For a **non-sensitive** sample request, store:
 
-- `keyId`, credential status và principal registry giả.
-- Method/raw target, header có ký, raw body bytes, SHA-256(body).
-- Canonical UTF-8 bytes, raw HMAC-SHA256 32 byte dạng hex, Base64 signature.
-- Timestamp, nonce, thời điểm đồng hồ giả và kết quả claim.
-- **Result expected**: nhánh loại nào, principal nào (nếu thành công), internal failure code (nếu thất bại).
-- **HTTP mapping** và authorization outcome độc lập.
+- `keyId`, credential status, and mock principal registry.
+- Method/raw target, signed headers, raw body bytes, SHA-256(body).
+- Canonical UTF-8 bytes, 32-byte raw HMAC-SHA256 in hex, Base64 signature.
+- Timestamp, nonce, mocked clock instant, and claim outcome.
+- **Expected Result**: branch type, principal (if success), internal failure code (if failure).
+- Independent **HTTP mapping** and authorization outcome.
 
-Test vector giúp phát hiện lỗi giữa các SDK Java, Node.js, Go hoặc các gateway khác nhau. Chỉ test `Mac.doFinal` mà không dựng **AuthenticationResult** sẽ bỏ sót các đường sai ở lớp security context và replay.
+Test vectors catch bugs across Java, Node.js, Go SDKs, and diverse gateways. Testing only `Mac.doFinal` without building **`AuthenticationResult`** misses security-context and replay bugs.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Practice Exercises
 
-### Bài 1 — Boolean nào đủ để cấp principal?
+### Exercise 1 — Is a Boolean Enough to Issue a Principal?
 
-Một verifier trả `true` khi `MessageDigest.isEqual(expected, supplied)`, sau đó filter ngay lập tức tạo `Principal("partner-a")`. Đúng hay sai?
+A verifier returns `true` from `MessageDigest.isEqual(expected, supplied)`, and the filter immediately constructs `Principal("partner-a")`. Right or wrong?
 
-**Gợi ý đáp án:** Chưa đủ. Cần kiểm tra credential ACTIVE, audience/version, timestamp trong cửa sổ, nonce claim nguyên tử và ranh giới HTTP. Principal phải lấy từ registry sau khi các điều kiện authentication đạt; authorization vẫn làm riêng.
+**Suggested answer:** Insufficient. Must verify ACTIVE credential, audience/version, in-window timestamp, atomic nonce claim, and HTTP boundaries. Principal must come from the registry only after authentication checks pass; authorization stays separate.
 
-### Bài 2 — Nonce store bị mất kết nối
+### Exercise 2 — Nonce Store Disconnected
 
-HMAC và timestamp đều hợp lệ nhưng Redis lưu nonce không hoạt động. Một developer muốn trả `Authenticated` kèm cờ `replayNotChecked=true` để tránh gián đoạn dịch vụ.
+HMAC and timestamp are valid, yet the nonce Redis store is down. A developer proposes returning `Authenticated` with a `replayNotChecked=true` flag to avoid downtime.
 
-**Gợi ý đáp án:** Không an toàn nếu endpoint yêu cầu chống replay. Trả `Unavailable(NONCE_STORAGE)` và fail closed. Không thực hiện side effect; cảnh báo vận hành và có kế hoạch khôi phục store.
+**Suggested answer:** Unsafe if the endpoint requires replay protection. Return `Unavailable(NONCE_STORAGE)` and fail closed. Execute no side effects; alert operations and follow store recovery procedures.
 
-### Bài 3 — Key ID chưa xác minh
+### Exercise 3 — Unverified Key ID
 
-Request gửi `X-Key-Id: admin-2026` và `X-Client-Id: root`, nhưng signature sai. Có thể đặt `clientId=root` vào security context để controller tự kiểm tra sau không?
+A request sends `X-Key-Id: admin-2026` and `X-Client-Id: root`, yet the signature is invalid. Can `clientId=root` be put into the security context for the controller to check later?
 
-**Gợi ý đáp án:** Không. Cả hai header đều chưa đáng tin; không có authentication result thành công, nên không có principal để controller sử dụng. Dùng `Rejected` và ngừng xử lý nghiệp vụ.
+**Suggested answer:** No. Both headers are untrusted; there is no successful authentication result, so no principal may reach the controller. Return `Rejected` and halt business execution.
 
-### Bài 4 — Đã authenticated nhưng thiếu quyền
+### Exercise 4 — Authenticated Yet Lacking Permissions
 
-Một request `PATCH /v1/orders/42` có HMAC đúng, nonce mới và credential ACTIVE. Scope client chỉ có `orders:read`. Kết quả authentication là gì và HTTP response cuối cùng là gì?
+A `PATCH /v1/orders/42` request has a valid HMAC, fresh nonce, and ACTIVE credential. The client's scope is only `orders:read`. What is the authentication result, and what is the final HTTP response?
 
-**Gợi ý đáp án:** Authentication có thể là `Authenticated`; sau đó authorization từ chối cập nhật, thường `403`. Không gọi tình huống này là “HMAC sai”, và không mở lại nonce đã claim.
+**Suggested answer:** Authentication can be `Authenticated`; afterward authorization denies the update, typically `403`. Never report this as "invalid HMAC", and never release the claimed nonce.
 
-### Bài 5 — Key rotation và audit
+### Exercise 5 — Key Rotation and Auditing
 
-Cả key A và B đều ACTIVE, cùng ánh xạ đến client `partner-a`. Request ký bằng B hợp lệ. Trong result nên ghi `clientId` nào, `credentialId` nào?
+Both key A and key B are ACTIVE, mapping to client `partner-a`. A request validly signs with B. Which `clientId` and `credentialId` should the result record?
 
-**Gợi ý đáp án:** `clientId=partner-a` từ registry và `credentialId` của **key B** đã được dùng. Không ghi secret B hoặc signature vào principal. Điều này giúp audit và thu hồi đúng credential.
+**Suggested answer:** `clientId=partner-a` from the registry and `credentialId` of **key B** actually used. Never place secret B or the signature in the principal. This supports auditing and targeted revocation.
 
-### Bài 6 — Gateway chuyển URI
+### Exercise 6 — Gateway Rewriting URI
 
-Edge xác minh HMAC cho `POST /public/v1/orders`, còn backend thực thi `POST /v1/orders` sau khi strip prefix. Có thể giữ principal từ edge không?
+The edge verifies HMAC for `POST /public/v1/orders`, while the backend executes `POST /v1/orders` after stripping the prefix. Can the principal from the edge be kept?
 
-**Gợi ý đáp án:** Có thể **nếu** rewrite là mapping nội bộ tin cậy, nhất quán, không thể đổi sang resource ngoài phạm vi đã xác minh, backend chỉ nhận principal qua kênh bảo vệ và vẫn thực hiện authorization trên resource thực. Không thể đơn giản tin một header `X-Original-URI` do client gửi.
+**Suggested answer:** Yes, **if** the rewrite is a trusted, consistent internal mapping that cannot shift to out-of-scope resources, the backend accepts the principal only over a protected channel, and authorization still checks the real resource. You cannot simply trust a client-sent `X-Original-URI` header.
 
-### Bài 7 — Nonce được claim rồi nghiệp vụ lỗi
+### Exercise 7 — Nonce Claimed Then Business Error
 
-Server trả `422` sau khi HMAC đúng và nonce đã claim. Client sửa body rồi gửi lại cùng nonce và signature cũ. Có được chấp nhận không?
+The server returns `422` after valid HMAC and claimed nonce. The client fixes the body and resends with the old nonce and signature. Will it be accepted?
 
-**Gợi ý đáp án:** Không. Body đã đổi nên MAC cũ sai; nonce cũ cũng đã được dùng. Client tạo timestamp/nonce mới, ký lại request với body đã sửa và gửi theo retry/validation policy.
+**Suggested answer:** No. The body changed so the old MAC is wrong; the old nonce is also already spent. The client generates a fresh timestamp/nonce, re-signs the corrected body, and sends per retry/validation policy.
 
-## 15. Checklist triển khai và tổng kết
+## 15. Implementation Checklist and Summary
 
-Trước khi đưa authentication result vào hệ thống production:
+Before shipping authentication results to production:
 
-- [ ] Mỗi request có **một protocol version, audience và canonicalization contract** rõ ràng cho method/URI/signed headers/body.
-- [ ] HTTP ingress từ chối framing nhập nhằng, duplicate header bảo mật, raw path/query không hợp lệ và body vượt giới hạn.
-- [ ] `keyId` chỉ là lời khai để lookup credential; registry kiểm tra ACTIVE/revoke/expiry/audience và chọn **đúng một secret**.
-- [ ] Header signature được decode theo encoding chính xác, full tag; HMAC so với expected bytes bằng API an toàn.
-- [ ] Timestamp/nonce đều là dữ liệu đã ký; timestamp nằm trong cửa sổ và nonce được claim **nguyên tử** trong store dùng chung.
-- [ ] Chỉ tạo **`Authenticated` sau khi toàn bộ authentication gate đã thành công**, không tạo principal từ header chưa xác minh.
-- [ ] `Rejected` và `Unavailable` tuyệt đối **không** có principal hoặc đường đi tiếp tục vào business handler.
-- [ ] Store/provider/registry lỗi phải **fail closed**; log/metric phân biệt invalid input với infrastructure outage.
-- [ ] Authentication result chỉ mang metadata tối thiểu: principal đáng tin, credential reference, scheme, thời điểm xác minh; không mang secret/MAC/body.
-- [ ] Gateway/filter truyền principal qua security context hoặc kênh nội bộ được xác thực; chặn header spoofing và backend bypass.
-- [ ] Effective method, route, resource ID/tenant tại backend phải nhất quán với request đã được xác minh.
-- [ ] Authorization được thực hiện **sau** authentication cho từng method/resource/tenant/scope và điều kiện nghiệp vụ.
-- [ ] Key rotation và revoke có chính sách cache/consistency; result ghi đúng credentialId đã xác minh mà không lộ secret.
-- [ ] Test success, tamper, expired, replay, concurrent claims, provider/store unavailable, gateway rewrite và authenticated-but-forbidden.
-- [ ] Không log secret, full signature production hoặc canonical bytes có PII; phân loại lỗi nội bộ nhưng giữ phản hồi ngoài an toàn.
+- [ ] Every request has an explicit **protocol version, audience, and canonicalization contract** for method/URI/signed headers/body.
+- [ ] HTTP ingress rejects ambiguous framing, duplicate security headers, invalid raw path/query, and oversized bodies.
+- [ ] `keyId` is merely a claim for credential lookup; the registry verifies ACTIVE/revoked/expiry/audience and picks **exactly one secret**.
+- [ ] Signature header is decoded under exact encoding, full tag; HMAC compared against expected bytes using a secure API.
+- [ ] Timestamp/nonce are signed data; timestamp is in-window and nonce is claimed **atomically** in a shared store.
+- [ ] Construct **`Authenticated` only after all authentication gates pass**, never creating principals from unverified headers.
+- [ ] `Rejected` and `Unavailable` strictly carry **no** principal and have no path into business handlers.
+- [ ] Store/provider/registry errors must **fail closed**; logs/metrics separate invalid input from infrastructure outages.
+- [ ] Authentication result carries minimal metadata only: trusted principal, credential reference, scheme, verified timestamp; no secret/MAC/body.
+- [ ] Gateway/filter forwards principal via security context or authenticated internal channel; block header spoofing and backend bypass.
+- [ ] Effective method, route, and resource ID/tenant on the backend match the verified request.
+- [ ] Authorization runs **after** authentication for every method/resource/tenant/scope and business rule.
+- [ ] Key rotation and revocation have explicit cache/consistency policies; result records the verified credentialId without leaking secrets.
+- [ ] Test success, tampering, expiration, replay, concurrent claims, provider/store unavailability, gateway rewrites, and authenticated-but-forbidden.
+- [ ] Never log secrets, full production signatures, or PII-bearing canonical bytes; classify errors internally while keeping external responses safe.
 
-**Kết luận:** **Authentication result không phải một boolean “HMAC đúng”**. Đó là kết quả bảo mật được phát hành **chỉ sau** khi credential hợp lệ, canonical request nhất quán, MAC đúng, timestamp mới và nonce đã claim nguyên tử. Thiết kế tách **Authenticated**, **Rejected** và **Unavailable** giúp filter, gateway và backend xử lý rõ ràng theo *fail closed*, không mạo nhận principal khi phụ thuộc lỗi. Kể cả sau khi `Authenticated` được tạo, **phân quyền cho hành động và tài nguyên vẫn là quyết định độc lập**.
+**Conclusion:** **An authentication result is not a "valid HMAC" boolean.** It is a security verdict issued **only after** valid credential, consistent canonical request, matching MAC, fresh timestamp, and atomically claimed nonce. Separating **Authenticated**, **Rejected**, and **Unavailable** lets filters, gateways, and backends act clearly and *fail closed*, never assuming a principal when dependencies fail. Even once `Authenticated` is emitted, **authorizing the action and resource remains an independent decision**.

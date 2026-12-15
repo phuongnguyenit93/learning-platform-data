@@ -1,141 +1,141 @@
-# Range limit trong Input Validation: kiểm soát miền giá trị tại ranh giới tin cậy
+# Range limit in Input Validation: controlling value domains at trust boundaries
 
-Trong ứng dụng, một đầu vào không tin cậy có thể là số lượng sản phẩm, trang kết quả, khoảng thời gian báo cáo, độ dài nội dung, số phần tử trong danh sách hoặc kích thước file. Nếu ứng dụng chỉ kiểm tra kiểu mà không kiểm soát **phạm vi giá trị** (range limit), dữ liệu có thể gây lỗi nghiệp vụ, tràn số, truy vấn tốn tài nguyên, cấp phát bộ nhớ quá mức hoặc làm hệ thống xử lý những tổ hợp không được thiết kế.
+In applications, untrusted input may represent product quantities, result pages, report time spans, content length, list item counts, or file sizes. If an application checks only type without controlling **value range** (range limit), data can trigger business logic errors, numeric overflows, resource-heavy queries, excessive memory allocation, or cause the system to process unintended combinations.
 
-Trong phạm vi **Application Security – Injection Prevention**, range limit là một lớp **input validation** nhằm giới hạn dữ liệu trước khi nó chạm đến các thành phần có quyền diễn giải hay thực thi. Tuy nhiên, range limit **không tự ngăn SQL injection, command injection, XSS hoặc prompt injection**: một chuỗi ngắn vẫn có thể chứa cú pháp nguy hiểm. Biện pháp chống injection tại điểm sử dụng như parameterized query, API không qua shell, output encoding và kiểm tra quyền vẫn là bắt buộc.
+Within **Application Security – Injection Prevention**, range limits are an **input validation** layer intended to constrain data before it reaches components with authority to interpret or execute. However, range limits **do not independently prevent SQL injection, command injection, XSS, or prompt injection**: a short string can still contain dangerous syntax. Injection defenses at the point of use—such as parameterized queries, non-shell APIs, output encoding, and permission checks—remain mandatory.
 
-Bài học tập trung vào cách chọn, áp dụng và kiểm thử giới hạn phạm vi một cách chính xác, nhất quán và có thể giải thích được.
+This lesson focuses on how to select, enforce, and test range limits accurately, consistently, and defensibly.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Phân biệt kiểm tra **kiểu**, **format**, **range**, **quan hệ giữa các field** và **ủy quyền nghiệp vụ**.
-- Xác định giới hạn thích hợp cho số, chuỗi, mảng, ngày giờ, kích thước request, độ sâu đối tượng và số bước xử lý.
-- Nhận ra lỗi kiểm tra range do ép kiểu, dấu âm, số không an toàn, làm tròn, Unicode, chuẩn hóa và khác biệt đơn vị.
-- Thiết kế các lớp giới hạn ở API, parser, domain/service, database và job xử lý bất đồng bộ.
-- Áp dụng range limit mà không nhầm nó với cơ chế tách dữ liệu khỏi cú pháp tại SQL, HTML, shell hay LLM.
-- Viết kiểm thử boundary value và kiểm thử phát hiện hành vi tiêu hao tài nguyên.
+- Distinguish checks for **type**, **format**, **range**, **cross-field relationships**, and **business authorization**.
+- Define appropriate limits for numbers, strings, arrays, dates/times, request sizes, object depths, and processing steps.
+- Spot range check bugs caused by type coercion, negative signs, unsafe integers, rounding, Unicode, normalization, and unit mismatches.
+- Design layered limits across APIs, parsers, domain/services, databases, and asynchronous jobs.
+- Apply range limits without mistaking them for mechanisms that separate data from syntax in SQL, HTML, shell, or LLMs.
+- Write boundary value tests and tests detecting resource exhaustion behaviors.
 
-## 2. Range limit là gì?
+## 2. What is a range limit?
 
-**Range limit** là ràng buộc một đầu vào phải nằm trong miền giá trị đã xác định trước, có thể là miền liên tục hoặc tập giá trị hữu hạn.
+A **range limit** is a constraint requiring an input to lie within a predefined domain, which may be a continuous interval or a finite set of values.
 
-Với số lượng hàng hóa, một quy tắc có thể là:
+For item quantities, a rule might be:
 
 \[
 1 \leq \text{quantity} \leq 1000
 \]
 
-Với kích thước trang API:
+For API page size:
 
 \[
 1 \leq \text{pageSize} \leq 100
 \]
 
-Với thời gian truy vấn báo cáo:
+For report query time span:
 
 \[
-0 \leq \text{endTime} - \text{startTime} \leq 90\ \text{ngày}
+0 \leq \text{endTime} - \text{startTime} \leq 90\ \text{days}
 \]
 
-Những quy tắc trên chỉ là **ví dụ**. Ngưỡng thực tế phải xuất phát từ yêu cầu nghiệp vụ, khả năng xử lý, mô hình dữ liệu, hợp đồng API và các giới hạn của dịch vụ phụ thuộc.
+These rules are only **examples**. Real thresholds must derive from business requirements, processing capacity, data models, API contracts, and limits of dependent services.
 
-### 2.1. Phân biệt các lớp kiểm tra
+### 2.1. Distinguishing validation layers
 
-| Loại kiểm tra | Câu hỏi giải quyết | Ví dụ |
+| Check type | Question addressed | Example |
 | --- | --- | --- |
-| Kiểu dữ liệu | Giá trị là loại nào? | **quantity** phải là số nguyên |
-| Format/cú pháp | Giá trị có đúng cấu trúc? | Mã đơn khớp pattern hoặc ngày theo ISO 8601 |
-| Range limit | Giá trị nằm trong ngưỡng cho phép? | **quantity** từ 1 đến 1000 |
-| Kiểm tra tương quan | Các field có hợp lệ khi xét cùng nhau? | **startAt** trước **endAt**, chênh không quá 90 ngày |
-| Ngữ nghĩa nghiệp vụ | Giá trị có phù hợp trạng thái hệ thống? | Số lượng không vượt tồn kho có thể bán |
-| Authorization | Người gọi được làm thao tác này không? | Tài khoản được xem báo cáo của tenant tương ứng |
-| An toàn tại sink | Dữ liệu được sử dụng thế nào? | Query dùng parameter; HTML dùng output encoding |
+| Data type | What type is the value? | **quantity** must be an integer |
+| Format/syntax | Does the value have the right structure? | Order code matches pattern or date follows ISO 8601 |
+| Range limit | Is the value within allowed thresholds? | **quantity** from 1 to 1000 |
+| Correlation check | Are fields valid when considered together? | **startAt** before **endAt**, span no more than 90 days |
+| Business semantics | Does the value fit system state? | Quantity does not exceed sellable stock |
+| Authorization | Is the caller allowed to perform this action? | Account is permitted to view reports for that tenant |
+| Sink safety | How is the data used? | Queries use parameters; HTML uses output encoding |
 
-Một request có thể vượt qua tất cả kiểm tra số lượng mà vẫn không có quyền cập nhật đơn hàng. Ngược lại, một request do quản trị viên gửi có thể chứa giá trị khiến parser hay database quá tải. Các lớp kiểm soát giải quyết những vấn đề khác nhau.
+A request may pass all quantity checks yet still lack permission to update an order. Conversely, a request sent by an administrator may contain values that overload the parser or database. Different control layers solve different problems.
 
-### 2.2. Giới hạn dưới, trên, bao gồm và loại trừ
+### 2.2. Lower, upper, inclusive, and exclusive bounds
 
-Cần ghi rõ quy tắc có cho phép giá trị bằng ngưỡng hay không:
+Explicitly document whether rules permit boundary values:
 
-| Quy tắc | Ký hiệu | Ví dụ |
+| Rule | Notation | Example |
 | --- | --- | --- |
-| Khoảng đóng | **[min, max]** | Tuổi từ 0 đến 120, kể cả 0 và 120 |
-| Khoảng mở | **(min, max)** | Giá trị phải lớn hơn 0 và nhỏ hơn 1 |
-| Nửa mở | **[start, end)** | Mốc thời gian bắt đầu được tính, mốc kết thúc không tính |
-| Tập rời rạc | **{10, 25, 50, 100}** | Các lựa chọn pageSize được API công bố |
+| Closed interval | **[min, max]** | Age from 0 to 120, including 0 and 120 |
+| Open interval | **(min, max)** | Value must be strictly greater than 0 and less than 1 |
+| Half-open interval | **[start, end)** | Start timestamp included, end timestamp excluded |
+| Discrete set | **{10, 25, 50, 100}** | API-published pageSize choices |
 
-Đối với khoảng thời gian, mô hình **[startAt, endAt)** thường tiện cho phân trang theo thời gian và báo cáo không chồng lặp, nhưng phải công bố rõ trong hợp đồng. Không tự đổi từ khoảng đóng sang khoảng nửa mở ở một service mà không cập nhật các nơi gọi nó.
+For time intervals, the **[startAt, endAt)** model is often convenient for time-based pagination and non-overlapping reports, but it must be explicitly published in the contract. Never switch from closed to half-open intervals in one service without updating its callers.
 
-## 3. Vì sao range limit quan trọng trong phòng chống injection?
+## 3. Why do range limits matter in injection prevention?
 
-Injection xuất hiện khi dữ liệu không tin cậy bị hiểu như **cú pháp hay chỉ thị** ở một thành phần đích. Range limit giúp làm hẹp miền dữ liệu đầu vào, hạn chế sai kiểu, kích thước và chi phí xử lý; nhưng nó không thay đổi quy tắc phân tích cú pháp của sink.
+Injection occurs when untrusted data is interpreted as **syntax or instructions** by a target component. Range limits narrow the input domain and curb type errors, sizes, and processing costs; however, they do not alter how a sink parses syntax.
 
-Xét hai ví dụ:
+Consider two examples:
 
 ~~~typescript
-// Giới hạn độ dài không làm phép nối SQL trở nên an toàn.
+// Length limits do not make SQL string concatenation safe.
 if (orderId.length <= 40) {
   await db.query(
     "SELECT * FROM orders WHERE external_id = '" + orderId + "'"
   );
 }
 
-// Cấu trúc truy vấn phải cố định, giá trị được bind riêng.
+// Query structure must be fixed, with values bound separately.
 await db.query(
   "SELECT * FROM orders WHERE external_id = $1",
   [orderId]
 );
 ~~~
 
-Một chuỗi đủ ngắn vẫn có thể chứa ký tự làm đổi cấu trúc truy vấn. Trái lại, khi query đã được tham số hóa, giới hạn độ dài của **orderId** vẫn có giá trị: nó giúp tránh dữ liệu sai hợp đồng, truy vấn quá nặng, storage bất thường và phản hồi lỗi khó đoán.
+A sufficiently short string can still contain characters that alter query structure. Conversely, when a query is already parameterized, limiting **orderId** length still adds value: it prevents out-of-contract data, overly heavy queries, abnormal storage usage, and unpredictable error responses.
 
-Quan hệ đúng giữa các lớp:
+Proper relationship between layers:
 
 ~~~mermaid
 flowchart TD
-    A["Input không tin cậy<br/>API, form, file, partner, queue"] --> B["Giới hạn byte, số phần tử,<br/>timeout tại ingress/parser"]
-    B --> C["Parse và kiểm tra kiểu/format"]
-    C --> D["Range limit và quan hệ giữa field"]
-    D --> E["Kiểm tra quyền và quy tắc nghiệp vụ"]
-    E --> F["Giá trị domain hợp lệ"]
-    F --> S1["SQL/NoSQL:<br/>tham số hóa, allowlist"]
-    F --> S2["Shell/process:<br/>API đối số riêng"]
-    F --> S3["HTML/template:<br/>encoding, template cố định"]
-    F --> S4["LLM/agent:<br/>dữ liệu tách chỉ thị, giới hạn quyền"]
+    A["Untrusted input<br/>API, form, file, partner, queue"] --> B["Limit bytes, element count,<br/>timeout at ingress/parser"]
+    B --> C["Parse and validate type/format"]
+    C --> D["Range limits and cross-field relationships"]
+    D --> E["Check permissions and business rules"]
+    E --> F["Valid domain values"]
+    F --> S1["SQL/NoSQL:<br/>parameterization, allowlist"]
+    F --> S2["Shell/process:<br/>separate argument APIs"]
+    F --> S3["HTML/template:<br/>encoding, fixed templates"]
+    F --> S4["LLM/agent:<br/>data separated from instructions, least privilege"]
 ~~~
 
-Giới hạn cần thực thi **ở đầu vào** để tránh công việc không cần thiết và **ở các điểm tiêu thụ** để bảo đảm mỗi service không tin tuyệt đối rằng tầng trước đã kiểm tra đúng.
+Limits should be enforced **at ingress** to avoid wasted work and **at consumption points** so each service does not blindly trust that an upstream layer validated correctly.
 
-## 4. Những loại range cần xác định
+## 4. Types of ranges to define
 
-### 4.1. Giá trị số
+### 4.1. Numeric values
 
-Các giá trị số thường gặp là **quantity**, **price**, **percentage**, **page**, **offset**, **retryCount**, **rating**, **priority**. Một quy tắc số đầy đủ cần trả lời:
+Common numeric values include **quantity**, **price**, **percentage**, **page**, **offset**, **retryCount**, **rating**, and **priority**. A complete numeric rule should answer:
 
-1. Đây là số nguyên, số thập phân hay số nguyên độ chính xác lớn?
-2. Có chấp nhận số âm, 0, số thập phân, số mũ hay số có dấu **+** không?
-3. Giới hạn nhỏ nhất/lớn nhất có bao gồm ngưỡng?
-4. Đơn vị là gì: đồng, cent, byte, millisecond hay second?
-5. Giá trị có thể gây tràn số ở ngôn ngữ lập trình, database hoặc downstream API không?
-6. Khi vượt ngưỡng thì từ chối hay có quy tắc làm tròn/giảm tải được công bố?
+1. Is this an integer, decimal, or arbitrary-precision integer?
+2. Are negative numbers, 0, decimals, scientific notation, or leading **+** signs accepted?
+3. Are minimum/maximum bounds inclusive?
+4. What is the unit: VND, cents, bytes, milliseconds, or seconds?
+5. Can values cause numeric overflow in the programming language, database, or downstream APIs?
+6. When bounds are exceeded, is the input rejected or is there a published rounding/throttling rule?
 
-Ví dụ, **pageSize = -1** có thể vô tình bị hiểu thành “không giới hạn” ở một số thư viện; **pageSize = 1000000000** có thể tạo truy vấn nặng; **quantity = 0** có thể hợp lệ trong chỉnh sửa giỏ hàng nhưng không hợp lệ trong thao tác thêm mới. Không thể chọn ngưỡng dựa trên tên field mà bỏ qua ngữ cảnh.
+For example, **pageSize = -1** may accidentally be interpreted as "unlimited" in some libraries; **pageSize = 1000000000** can generate heavy queries; **quantity = 0** may be valid in a cart edit operation but invalid in an add-item operation. Thresholds cannot be chosen from field names alone without considering context.
 
-### 4.2. Độ dài chuỗi
+### 4.2. String length
 
-Độ dài của **username**, **searchTerm**, **filename**, **description**, **filterExpression** hoặc **prompt** nên được xét trên nhiều thước đo:
+The lengths of **username**, **searchTerm**, **filename**, **description**, **filterExpression**, or **prompt** should be evaluated across multiple metrics:
 
-| Cách đo | Cần thiết khi | Điểm dễ nhầm |
+| Measurement | Needed when | Common pitfall |
 | --- | --- | --- |
-| Byte sau UTF-8 encoding | HTTP body, DB byte limit, queue, storage | Một ký tự Unicode có thể chiếm nhiều byte |
-| UTF-16 code unit | API **String.length** của JavaScript | Ký tự ngoài BMP có thể chiếm hai code unit |
-| Unicode code point | Ràng buộc kỹ thuật theo ký tự Unicode | Một ký tự người nhìn thấy có thể gồm nhiều code point |
-| Grapheme cluster | Giới hạn ký tự hiển thị trong UI | Dấu kết hợp và emoji ghép khiến cách đếm phức tạp |
-| Độ dài sau normalization | So sánh ID hoặc text chuẩn hóa | Normalize/trim có thể thay đổi kết quả kiểm tra |
+| Bytes after UTF-8 encoding | HTTP bodies, DB byte limits, queues, storage | A single Unicode character can occupy multiple bytes |
+| UTF-16 code units | JavaScript **String.length** API | Characters outside the BMP can take two code units |
+| Unicode code points | Technical constraints per Unicode character | One visible character may span multiple code points |
+| Grapheme clusters | Displayed character limits in UI | Combining marks and ZWJ emojis complicate counting |
+| Length after normalization | Comparing IDs or normalized text | Normalization/trimming can change check outcomes |
 
-Ví dụ trong JavaScript:
+Example in JavaScript:
 
 ~~~javascript
 const value = "😀";
@@ -144,87 +144,87 @@ console.log([...value].length);             // 1 Unicode code point
 console.log(Buffer.byteLength(value, "utf8")); // 4 bytes
 ~~~
 
-Nếu hợp đồng quy định **tối đa 200 byte UTF-8**, không được chỉ kiểm tra **value.length <= 200**. Nếu giới hạn là “200 ký tự nhìn thấy” thì cần thuật toán đếm grapheme phù hợp; không dùng byte length để thay thế.
+If the contract specifies **at most 200 UTF-8 bytes**, checking only **value.length <= 200** is insufficient. If the limit is "200 visible characters," an appropriate grapheme-counting algorithm is needed; do not substitute byte length.
 
-### 4.3. Số lượng phần tử và độ sâu
+### 4.3. Element counts and depth
 
-Đối với JSON, danh sách và dữ liệu lồng nhau, cần giới hạn:
+For JSON, lists, and nested data, limit:
 
-- Số trường và phần tử của object/array.
-- Kích thước mỗi phần tử và tổng kích thước payload.
-- Độ sâu cấu trúc; số nút, số liên kết hoặc số cạnh nếu là đồ thị.
-- Số yêu cầu con tạo ra sau khi expansion.
-- Số điều kiện filter, giá trị trong mệnh đề **IN**, số ID batch.
-- Số file, part, field và tổng byte multipart.
+- Field counts and element counts of objects/arrays.
+- Size of each element and total payload size.
+- Structural depth; node, link, or edge counts if representing graphs.
+- Number of sub-requests spawned after expansion.
+- Number of filter conditions, values in an **IN** clause, or batch IDs.
+- Number of files, parts, fields, and total multipart bytes.
 
-Một list 100 phần tử nhưng mỗi phần tử lại chứa list 100 phần tử có thể dẫn đến 10.000 mục thực tế. Nếu xử lý đệ quy hoặc nhân tổ hợp, chỉ giới hạn độ dài mảng ở tầng ngoài là chưa đủ.
+A list of 100 items where each item holds a 100-item list yields 10,000 actual items. With recursive processing or combinatorial multiplication, capping only the outer array length is insufficient.
 
-### 4.4. Khoảng thời gian
+### 4.4. Time ranges
 
-Các field **from**, **to**, **expiresAt**, **createdBefore**, **retentionDays** cần xem xét:
+Fields like **from**, **to**, **expiresAt**, **createdBefore**, and **retentionDays** must account for:
 
-- Mốc bắt đầu và kết thúc có thứ tự hợp lệ.
-- Khoảng truy vấn tối đa, ví dụ 90 ngày.
-- Timezone và thời điểm chuyển đổi sang UTC.
-- Giá trị quá xa quá khứ/tương lai.
-- Ngữ nghĩa ngày lịch so với thời lượng cố định: “1 ngày” theo lịch địa phương có thể khác 24 giờ tại vùng có chuyển giờ mùa.
-- Độ chính xác giây, millisecond, microsecond của các hệ thống liên quan.
+- Valid ordering of start and end timestamps.
+- Maximum query span, such as 90 days.
+- Time zones and conversion to UTC.
+- Values too far in the past or future.
+- Calendar day semantics versus fixed duration: "1 day" in local calendar time may differ from 24 hours across daylight saving transitions.
+- Precision in seconds, milliseconds, or microseconds across participating systems.
 
-Nếu yêu cầu nghiệp vụ là “90 ngày theo lịch” thì không mặc nhiên thay bằng **90 × 24 giờ**. API phải quy định rõ loại khoảng được đo.
+If business logic requires "90 calendar days," do not silently substitute **90 × 24 hours**. The API must explicitly specify the type of interval measured.
 
-### 4.5. Giới hạn tài nguyên và khối lượng xử lý
+### 4.5. Resource and workload limits
 
-Một range limit an toàn thường phải kết hợp với quota, rate limit và timeout:
+Safe range limits typically work alongside quotas, rate limits, and timeouts:
 
-| Tài nguyên | Ví dụ giới hạn | Cách bảo vệ bổ sung |
+| Resource | Example limit | Additional protections |
 | --- | --- | --- |
-| Request body | 64 KiB cho JSON tìm kiếm | Edge/server limit trước khi parse |
-| Upload file | 5 MiB mỗi file | Tổng body, số part, streaming và concurrency |
-| Kết quả truy vấn | Tối đa 100 bản ghi/trang | DB query timeout, index, pagination |
-| Batch ID | Tối đa 200 ID/lượt | Giới hạn tổng byte và số query phụ |
-| Regex/filter | Độ dài biểu thức và số điều kiện | Parser an toàn, tránh regex có độ phức tạp quá cao |
-| Job đồng bộ | Tối đa 1.000 bản ghi một batch | Queue quota, timeout, backpressure |
-| Giải nén | Tổng byte, số entry, độ sâu | Sandbox và kiểm tra đường dẫn archive |
+| Request body | 64 KiB for search JSON | Edge/server limit before parsing |
+| File upload | 5 MiB per file | Total body, part count, streaming, and concurrency |
+| Query results | Max 100 records/page | DB query timeout, indexes, pagination |
+| Batch IDs | Max 200 IDs/request | Limit total bytes and sub-queries |
+| Regex/filter | Expression length and condition count | Safe parser, avoid high-complexity regex |
+| Sync job | Max 1,000 records per batch | Queue quota, timeout, backpressure |
+| Decompression | Total bytes, entry count, depth | Sandbox and archive path checks |
 
-Giới hạn cố định ở request không phải cam kết rằng công việc sẽ rẻ. Một yêu cầu nhỏ có thể gây truy vấn full scan hoặc expansion lớn; cần đo **chi phí ở bước thực thi**.
+A fixed limit on the request does not guarantee the work is cheap. A small request can trigger a full table scan or huge expansion; measure **cost at execution time**.
 
-## 5. Thứ tự xác thực chuẩn và những quyết định quan trọng
+## 5. Standard validation order and key decisions
 
-Một pipeline thích hợp cho input không tin cậy:
+An appropriate pipeline for untrusted input:
 
-1. **Đặt hạn mức tài nguyên sớm:** kích thước body, timeout, số part và số request đồng thời, trước khi tải toàn bộ vào RAM.
-2. **Parse theo định dạng đã thỏa thuận:** JSON, form, CSV, multipart hoặc protocol khác; từ chối dữ liệu lỗi cú pháp.
-3. **Kiểm tra kiểu và cấu trúc:** số phải là số, chuỗi phải là chuỗi, object không được giả thành chuỗi.
-4. **Chuẩn hóa có chủ đích:** ví dụ trim cho từ khóa tìm kiếm; không tự động trim hoặc đổi Unicode cho những giá trị cần giữ nguyên byte.
-5. **Kiểm tra range:** min/max, độ dài/byte, số phần tử, độ sâu, cửa sổ thời gian và liên hệ giữa các field.
-6. **Kiểm tra nghiệp vụ và quyền:** đối tượng thuộc người gọi, trạng thái cho phép, số lượng không vượt quota/tồn kho.
-7. **Áp dụng an toàn tại sink:** dữ liệu được bind vào SQL, escape đúng HTML context hoặc truyền như argument riêng cho process; không nối vào cú pháp.
-8. **Phòng thủ tại downstream:** DB constraint, service limit, timeout và quota để chống khác biệt giữa các đường gọi.
+1. **Enforce resource limits early:** body size, timeouts, part counts, and concurrent requests before buffering everything in RAM.
+2. **Parse per agreed format:** JSON, form, CSV, multipart, or other protocol; reject malformed syntax.
+3. **Validate types and structure:** numbers must be numbers, strings must be strings, objects cannot masquerade as strings.
+4. **Normalize intentionally:** e.g., trim search keywords; never automatically trim or alter Unicode on values requiring exact byte preservation.
+5. **Validate ranges:** min/max, lengths/bytes, element counts, depth, time windows, and cross-field relationships.
+6. **Validate business logic and permissions:** object belongs to caller, state is allowed, quantity does not exceed quota/stock.
+7. **Apply sink safety:** bind data into SQL, escape for the exact HTML context, or pass as separate arguments to processes; never concatenate into syntax.
+8. **Defend downstream:** DB constraints, service limits, timeouts, and quotas to guard against discrepancies across call paths.
 
-Không phải mọi bước đều có thể chờ đến cuối pipeline. Những hạn mức như **request body**, **multipart part count** và **decompression budget** phải được thực thi trong khi đọc/giải mã vì dữ liệu có thể làm cạn tài nguyên trước khi kịp tới validation nghiệp vụ.
+Not every step can wait until the end of the pipeline. Quotas such as **request body**, **multipart part count**, and **decompression budget** must be enforced while reading/decoding because data can exhaust resources before reaching business validation.
 
-### Chuẩn hóa trước hay sau khi kiểm tra?
+### Normalize before or after checking?
 
-Giả sử trường **searchTerm** cho phép trim khoảng trắng:
+Suppose **searchTerm** allows trimming whitespace:
 
-- Trước khi trim, phải có **hard byte limit** để không nhận chuỗi cực lớn.
-- Sau khi trim, kiểm tra **min/max** theo ngữ nghĩa mà API công bố.
-- Nếu biến đổi khác có thể làm chuỗi dài hơn hoặc thay đổi nghĩa, kiểm tra lại ràng buộc bị ảnh hưởng sau biến đổi.
+- Before trimming, enforce a **hard byte limit** to avoid ingesting enormous strings.
+- After trimming, check **min/max** per the API's published semantics.
+- If another transformation can lengthen the string or alter its meaning, re-check affected constraints afterward.
 
-Với **mã định danh**, normalization phải được thiết kế nhất quán với DB và chữ ký giao thức. Không tự đổi chữ hoa/thường, bỏ dấu, decode URL nhiều lần hoặc trim giá trị dùng để xác thực mà không có đặc tả chung; các dạng biểu diễn khác nhau có thể gây lỗi phân quyền hoặc bypass validation.
+For **identifiers**, normalization must align with the database and protocol signatures. Do not change casing, strip diacritics, URL-decode repeatedly, or trim values used for authentication without a shared specification; differing representations can cause authorization flaws or validation bypasses.
 
-## 6. Ví dụ TypeScript/Express: giới hạn page, pageSize và category
+## 6. TypeScript/Express example: limiting page, pageSize, and category
 
-Giả sử một API chỉ cho phép truy vấn danh sách đơn hàng trong cùng partner với những quy tắc sau:
+Suppose an API allows querying a list of orders within the same partner under these rules:
 
-| Field | Kiểu | Range | Ghi chú |
+| Field | Type | Range | Notes |
 | --- | --- | --- | --- |
-| **page** | Số nguyên JSON | Từ 1 đến 100 | Đếm trang từ 1 |
-| **pageSize** | Số nguyên JSON | Từ 1 đến 100 | Không có chế độ “không giới hạn” |
-| **category** | Chuỗi tùy chọn | 1–40 UTF-16 code units sau trim; tối đa 80 byte UTF-8 | Chỉ dùng làm giá trị so sánh |
-| **partnerId** | Không lấy từ body | Theo người gọi đã xác thực | Kiểm tra quyền ở server |
+| **page** | JSON integer | 1 to 100 | 1-indexed pages |
+| **pageSize** | JSON integer | 1 to 100 | No "unlimited" mode |
+| **category** | Optional string | 1–40 UTF-16 code units after trim; max 80 UTF-8 bytes | Used only as a comparison value |
+| **partnerId** | Not read from body | Derived from authenticated caller | Permissions checked on server |
 
-Đoạn code minh họa dùng **Zod** để kiểm tra schema, **Express** để nhận JSON và thư viện **pg** để thực thi SQL với tham số. Mục đích là thể hiện range validation và ranh giới cú pháp; ứng dụng thực tế cần cấu hình xác thực, quan sát vận hành và xử lý lỗi phù hợp.
+The illustrative snippet uses **Zod** for schema validation, **Express** to ingest JSON, and the **pg** library to run parameterized SQL. The aim is to demonstrate range validation and syntax boundaries; real applications require proper authentication, observability, and error handling.
 
 ~~~typescript
 import express from "express";
@@ -256,13 +256,13 @@ app.post(
       return res.status(422).json({ error: "invalid_search_input" });
     }
 
-    // Giả định middleware authn/authz trước endpoint đã xác định
-    // partnerId từ credential, không tin trường tự khai trong body.
+    // Assumes upstream authn/authz middleware derived
+    // partnerId from credentials rather than trusting a body field.
     const partnerId = res.locals.partnerId as string | undefined;
     if (!partnerId) return res.sendStatus(401);
 
     const { page, pageSize, category } = result.data;
-    const offset = (page - 1) * pageSize; // 0..9900 theo range đã chọn
+    const offset = (page - 1) * pageSize; // 0..9900 under chosen ranges
 
     try {
       const rows = await db.query(
@@ -287,24 +287,24 @@ app.post(
 );
 ~~~
 
-**Điều cần chú ý:**
+**Points to note:**
 
-- **z.number()** từ chối chuỗi chứa số và các kiểu khác. Tầng gửi HTTP phải gửi JSON number đúng hợp đồng; không tự ép chuỗi không rõ nghĩa thành số.
-- **int(), min(), max()** khống chế page/pageSize. Với các ngưỡng nhỏ này, số nằm chắc trong miền số nguyên an toàn của JavaScript.
-- **.strict()** từ chối field lạ, ngăn việc lấy nguyên request body rồi chuyển sang thao tác nghiệp vụ ngoài hợp đồng.
-- **.trim()** là quy tắc nghiệp vụ dành riêng cho category. **max(40)** trong JavaScript/Zod đo chiều dài chuỗi kiểu UTF-16; **Buffer.byteLength** kiểm tra thêm giới hạn byte. Không gọi đó là “40 ký tự hiển thị”.
-- Giới hạn **16kb** ở parser là lớp bảo vệ sớm; hệ thống vẫn cần giới hạn từ proxy và quota/concurrency phù hợp.
-- **partnerId** được lấy từ identity của server. Việc body hợp lệ không chứng minh quyền xem dữ liệu của tenant khác.
-- **LIMIT** và **OFFSET** được truyền bằng tham số như các giá trị, không ghép chuỗi; category cũng là tham số. Giới hạn page/pageSize giúp tránh yêu cầu lấy quá nhiều hàng.
-- Truy vấn thật cần index và timeout phù hợp. Với dữ liệu lớn, **keyset/cursor pagination** thường tránh chi phí offset sâu tốt hơn, nhưng cursor cũng cần validate độ dài, cấu trúc, quyền và phạm vi sử dụng.
+- **z.number()** rejects numeric strings and other types. The HTTP caller must send a JSON number per contract; never coerce ambiguous strings into numbers automatically.
+- **int(), min(), max()** bound page/pageSize. With these small thresholds, numbers remain firmly within JavaScript's safe integer range.
+- **.strict()** rejects unknown fields, preventing raw request bodies from flowing into out-of-contract business operations.
+- **.trim()** is a business rule specific to category. **max(40)** in JavaScript/Zod measures UTF-16 string length; **Buffer.byteLength** enforces the additional byte limit. Do not call that "40 visible characters."
+- The **16kb** parser limit is an early guard; systems still need proxy limits and appropriate quotas/concurrency controls.
+- **partnerId** comes from server-side identity. A valid body does not prove permission to view another tenant's data.
+- **LIMIT** and **OFFSET** are passed as parameters like ordinary values, not concatenated; category is also parameterized. Bounding page/pageSize prevents queries requesting excessive rows.
+- Real queries need appropriate indexes and timeouts. For large datasets, **keyset/cursor pagination** usually avoids deep-offset costs better, though cursors must also be validated for length, structure, permissions, and scope.
 
-**Lưu ý:** Đây là ví dụ minh họa. Nếu dùng query string thay cho JSON body, các giá trị ban đầu thường là chuỗi; cần parse tường minh và xử lý trường hợp query parameter lặp, khoảng trắng, ký hiệu số, giá trị rỗng theo một hợp đồng riêng.
+**Note:** This is an illustrative example. If using query strings instead of a JSON body, initial values are typically strings; explicit parsing is required, handling repeated query parameters, whitespace, numeric signs, and empty values under a separate contract.
 
-## 7. Cẩn trọng với ép kiểu và số đặc biệt
+## 7. Beware of type coercion and special numbers
 
-### 7.1. Không dùng chuyển đổi kiểu quá rộng
+### 7.1. Avoid overly permissive type conversions
 
-JavaScript cho kết quả sau:
+JavaScript produces the following results:
 
 ~~~javascript
 Number("")       // 0
@@ -314,15 +314,15 @@ Number("0x10")   // 16
 parseInt("12xyz", 10) // 12
 ~~~
 
-Nếu API yêu cầu số nguyên thập phân từ 1 đến 100, những chuyển đổi này có thể vô tình chấp nhận đầu vào khác hợp đồng.
+If an API expects a decimal integer from 1 to 100, these conversions can accidentally accept out-of-contract inputs.
 
-Đối với query string, có thể dùng một parser có quy tắc rõ ràng:
+For query strings, use a parser with explicit rules:
 
 ~~~typescript
 function parsePage(input: unknown): number | null {
   if (typeof input !== "string") return null;
 
-  // Chỉ nhận chữ số ASCII thập phân, không dấu +/-, không khoảng trắng.
+  // Accept only ASCII decimal digits, no +/- signs, no whitespace.
   if (!/^[1-9][0-9]{0,2}$/.test(input)) return null;
 
   const value = Number(input);
@@ -333,11 +333,11 @@ function parsePage(input: unknown): number | null {
 }
 ~~~
 
-Hàm này cố tình không chấp nhận **"01"** và **" 1 "**. Nếu hợp đồng muốn chấp nhận những dạng đó, cần nói rõ và điều chỉnh quy trình parse nhất quán. Sau khi parse, tất cả downstream nên nhận kiểu domain đã được kiểm tra, tránh parse lại bằng cách khác.
+This function intentionally rejects **"01"** and **" 1 "**. If the contract wants to accept such forms, state so explicitly and align the parsing flow consistently. After parsing, all downstream consumers should receive the validated domain type rather than re-parsing differently.
 
-### 7.2. NaN, Infinity và số âm
+### 7.2. NaN, Infinity, and negative numbers
 
-Trong JavaScript, **NaN**, **Infinity** và **-Infinity** có kiểu **number** nhưng không phải giá trị hữu hạn. JSON chuẩn không biểu diễn trực tiếp các giá trị này; chúng vẫn có thể xuất hiện ở nguồn khác hoặc trong tính toán nội bộ.
+In JavaScript, **NaN**, **Infinity**, and **-Infinity** have type **number** yet are not finite values. Standard JSON does not directly represent these values; however, they can appear from other sources or internal calculations.
 
 ~~~typescript
 function isAllowedPercentage(value: unknown): value is number {
@@ -348,43 +348,43 @@ function isAllowedPercentage(value: unknown): value is number {
 }
 ~~~
 
-Nếu yêu cầu là số nguyên, thêm **Number.isSafeInteger** hoặc kiểu số phù hợp. Không chỉ viết **value < min || value > max** rồi coi mọi giá trị còn lại hợp lệ: **NaN** không thỏa cả hai phép so sánh, có thể lọt qua kiểu kiểm tra sai.
+If integers are required, add **Number.isSafeInteger** or an appropriate numeric type. Do not write only **value < min || value > max** and assume everything else is valid: **NaN** fails both comparisons and can slip through faulty checks.
 
-### 7.3. Số nguyên vượt độ chính xác an toàn
+### 7.3. Integers exceeding safe precision
 
-JavaScript Number chỉ biểu diễn chính xác mọi số nguyên trong khoảng:
+JavaScript Number only represents all integers accurately in the interval:
 
 \[
 -(2^{53}-1) \leq n \leq 2^{53}-1
 \]
 
-Khi JSON chứa số nguyên vượt miền an toàn, giá trị có thể đã bị làm tròn ngay lúc parse. Chỉ gọi **Number.isSafeInteger** sau JSON.parse giúp từ chối số không an toàn, nhưng không khôi phục chính xác chữ số ban đầu nếu parser đã làm tròn.
+When JSON contains an integer exceeding the safe range, the value may already be rounded during parsing. Calling **Number.isSafeInteger** after JSON.parse rejects unsafe numbers, but cannot recover original digits if the parser already rounded them.
 
-Với ID, số tiền nhỏ nhất, sequence number hoặc giá trị số nguyên lớn cần giữ nguyên chính xác, nên định nghĩa **chuỗi chữ số thập phân** ở wire format, kiểm tra regex/độ dài rồi chuyển sang **BigInt** hoặc thư viện decimal phù hợp và so sánh theo domain. Không ép một ID rất lớn qua Number rồi lưu lại.
+For IDs, smallest monetary units, sequence numbers, or large integers requiring exact preservation, define **decimal digit strings** in the wire format, validate via regex/length, then convert to **BigInt** or an appropriate decimal library and compare at the domain level. Never pass a very large ID through Number and save it back.
 
-### 7.4. Tiền tệ và số thập phân
+### 7.4. Currency and decimals
 
-Dùng binary floating point cho tiền dễ phát sinh sai số; ví dụ **0.1 + 0.2** không ra đúng **0.3** trong nhiều môi trường JavaScript. Chính sách an toàn có thể yêu cầu:
+Using binary floating point for money easily introduces rounding errors; e.g., **0.1 + 0.2** does not equal exact **0.3** in many JavaScript environments. Safe policies may require:
 
-- Nhận giá trị tiền theo **minor unit** dạng số nguyên (ví dụ số đồng hoặc số cent, tùy tiền tệ).
-- Hoặc nhận chuỗi decimal với precision/scale cố định, parse bằng decimal library.
-- Kiểm tra min/max **sau khi chuyển sang đơn vị chuẩn**, đồng thời kiểm tra hệ số chuyển đổi và nguy cơ tràn số.
-- Ràng buộc bổ sung ở database, ví dụ **NUMERIC(12,2)** và **CHECK** cho miền hợp lệ.
+- Accepting money in **minor units** as integers (e.g., VND or cents, depending on currency).
+- Or accepting decimal strings with fixed precision/scale, parsed via a decimal library.
+- Validating min/max **after converting to the canonical unit**, while checking conversion factors and overflow risk.
+- Enforcing additional database constraints, e.g., **NUMERIC(12,2)** and **CHECK** constraints for valid ranges.
 
-Không tự động làm tròn một khoản tiền ngoài hợp đồng để khiến nó “lọt range”; cần chính sách làm tròn được công bố và thử nghiệm.
+Do not automatically round an out-of-contract amount to make it "fit inside the range"; use a published and tested rounding policy.
 
-## 8. Range limit cho thời gian và các field liên quan
+## 8. Range limits for time and related fields
 
-Giả sử API báo cáo nhận **from** và **to** theo thời điểm ISO 8601 có offset. Những quy tắc điển hình gồm:
+Suppose a reporting API accepts **from** and **to** as ISO 8601 instants with offsets. Typical rules include:
 
-- Hai field cùng xuất hiện hoặc cùng vắng mặt theo hợp đồng.
-- Parse thành instant hợp lệ; loại thời điểm không thể biểu diễn.
-- **from < to** nếu khoảng nửa mở cần ít nhất một đơn vị thời gian.
-- Khoảng không vượt 90 ngày theo định nghĩa đã thỏa thuận.
-- Thời điểm không nằm ngoài giai đoạn dữ liệu hệ thống được phép cung cấp.
-- User có quyền xem tài nguyên/tenant trong khoảng đó.
+- Both fields appear together or are both absent per contract.
+- Parse into valid instants; reject unrepresentable timestamps.
+- **from < to** if a half-open interval requires at least one time unit.
+- Span does not exceed 90 days under the agreed definition.
+- Timestamps do not fall outside the time window the system is permitted to serve.
+- User has permission to view resources/tenants within that range.
 
-Ví dụ logic (đo thời lượng tuyệt đối, không đo ngày lịch):
+Example logic (measuring absolute duration, not calendar days):
 
 ~~~typescript
 const MAX_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
@@ -400,54 +400,54 @@ function validTimeWindow(from: Date, to: Date): boolean {
 }
 ~~~
 
-Hàm này **chưa** kiểm tra chuỗi đầu vào có format ISO 8601 đúng, chưa giới hạn khoảng ngày được phép và chưa kiểm tra quyền. Những kiểm tra đó thuộc các lớp khác. Không trộn timestamp theo **second** với timestamp theo **millisecond**, vì khác biệt 1.000 lần có thể vô hiệu hóa các giới hạn hoặc làm hết hạn sai.
+This function does **not yet** verify that input strings follow valid ISO 8601 formatting, restrict permitted date bounds, or check permissions. Those checks belong to other layers. Never mix timestamps in **seconds** with timestamps in **milliseconds**, as a 1,000x discrepancy can invalidate limits or cause wrong expirations.
 
-Nếu hệ thống áp dụng “tối đa 90 ngày lịch” thay vì 90 × 24 giờ, cần so sánh theo lịch và timezone được xác định trong hợp đồng.
+If the system enforces "at most 90 calendar days" instead of 90 × 24 hours, compare using calendar dates and the time zone specified in the contract.
 
-## 9. Độ dài, Unicode và cách tránh validate sai thứ tự
+## 9. Length, Unicode, and avoiding wrong validation order
 
-### 9.1. Đếm đúng thứ cần giới hạn
+### 9.1. Count what you actually intend to limit
 
-Xét một chính sách nhập chú thích:
+Consider a comment input policy:
 
-| Chính sách | Cách đo đúng |
+| Policy | Correct measurement |
 | --- | --- |
-| Tối đa 1 KiB của UTF-8 | **Buffer.byteLength(text, "utf8") <= 1024** |
-| Tối đa 100 code point | **[...text].length <= 100**, với đầu vào Unicode hợp lệ |
-| Tối đa 100 grapheme hiển thị | Dùng bộ phân đoạn grapheme theo Unicode, ví dụ **Intl.Segmenter** khi được hỗ trợ |
-| Tối đa 100 ký tự ở trường **VARCHAR** | Xác nhận semantics của database/driver và kiểu cột cụ thể |
-| Tối đa 100 đơn vị UTF-16 trong JavaScript | **text.length <= 100** |
+| Max 1 KiB of UTF-8 | **Buffer.byteLength(text, "utf8") <= 1024** |
+| Max 100 code points | **[...text].length <= 100**, on valid Unicode input |
+| Max 100 displayed graphemes | Use a Unicode grapheme segmenter, e.g., **Intl.Segmenter** when supported |
+| Max 100 characters in a **VARCHAR** field | Verify database/driver semantics and specific column type |
+| Max 100 UTF-16 units in JavaScript | **text.length <= 100** |
 
-Để tính chính xác số byte đã nhận, cần cân nhắc **byte thô trước decode** và bộ giải mã UTF-8 cấu hình từ chối byte không hợp lệ. Một số phép chuyển đổi chuỗi có thể thay chuỗi byte lỗi bằng ký tự thay thế; kiểm tra sau bước đó sẽ đo dữ liệu đã biến đổi, không còn là byte ban đầu.
+To measure received bytes accurately, consider **raw bytes before decoding** and configure UTF-8 decoders to reject invalid byte sequences. Some string conversions replace malformed byte sequences with replacement characters; checking afterward measures transformed data rather than the original bytes.
 
-### 9.2. Tránh cắt bừa dữ liệu
+### 9.2. Avoid arbitrary truncation
 
-Tự động cắt chuỗi đến 100 ký tự có thể thay đổi khóa định danh, chữ ký, đường dẫn hoặc điều kiện phân quyền. Hai tên khác nhau có thể bị cắt thành một tên; một query có thể bị biến thành dạng khác mà user không yêu cầu. Với dữ liệu có tính định danh hoặc an ninh, **từ chối và báo lỗi cụ thể** thường dễ kiểm soát hơn.
+Automatically truncating strings to 100 characters can alter identifier keys, signatures, paths, or authorization conditions. Two distinct names can be truncated to the same name; a query can become something the user did not request. For identifying or security-relevant data, **rejecting with a specific error** is usually easier to control.
 
-Với nội dung tự do như phần xem trước mô tả, việc cắt ngắn có thể là tính năng trình bày, nhưng đó phải là bước riêng và không được thay thế lưu trữ/validation của dữ liệu gốc.
+For free-form content such as description previews, truncation can be a presentation feature, but it must be a separate step and never replace storage/validation of the original data.
 
-### 9.3. Regex không thể thay mọi range
+### 9.3. Regex cannot replace all ranges
 
-Regex hữu ích để giới hạn tập ký tự và định dạng, nhưng một biểu thức phức tạp có thể có hiệu năng rất kém trên chuỗi dài. Vì thế, hãy giới hạn **byte và độ dài trước khi chạy** regex tốn tài nguyên, chọn parser/regex có độ phức tạp phù hợp, và kiểm tra số lượng phần tử sau parse.
+Regex is useful for restricting character sets and formats, yet complex patterns can perform terribly on long strings. Therefore, cap **bytes and length before running** costly regexes, choose parsers/regexes with safe complexity, and check element counts after parsing.
 
-Không tạo regex từ chuỗi do người dùng gửi để chạy trên dữ liệu lớn mà thiếu kiểm soát. Range của **pattern length** đơn lẻ chưa đảm bảo an toàn nếu nội dung pattern có cấu trúc dẫn đến catastrophic backtracking.
+Do not build regexes from user-submitted strings to run over large data without controls. Limiting **pattern length** alone does not guarantee safety if the pattern structure causes catastrophic backtracking.
 
-## 10. Bảo vệ tại nhiều tầng và sự nhất quán
+## 10. Multi-layer defense and consistency
 
-Chỉ validate ở frontend là không đủ vì người gọi có thể gửi request trực tiếp. Chỉ validate ở API gateway cũng chưa đủ nếu background job, CLI nội bộ hoặc queue consumer có đường đi khác.
+Validating only on the frontend is insufficient because callers can send requests directly. Validating only at the API gateway is also insufficient if background jobs, internal CLIs, or queue consumers have separate paths.
 
-| Tầng | Vai trò của range limit | Ví dụ |
+| Layer | Role of range limits | Example |
 | --- | --- | --- |
-| Client/UI | Phản hồi sớm cho người dùng | Chỉ cho chọn 1–100 kết quả/trang |
-| Reverse proxy/ingress | Chặn yêu cầu quá lớn/quá lâu trước ứng dụng | Tổng body, timeout, rate limit |
-| Parser | Kiểm soát độ sâu/kích thước khi giải mã | JSON depth, multipart parts, CSV rows |
-| API/schema | Từ chối loại và range sai hợp đồng | **pageSize** 1–100 |
-| Domain/service | Kiểm tra tương quan và quota nghiệp vụ | Không cho tạo batch vượt quota |
-| Database | Giữ bất biến dữ liệu khi có đường ghi khác | **CHECK (quantity BETWEEN 1 AND 1000)** |
-| Worker/downstream | Bảo vệ tài nguyên tại điểm thực thi | Query timeout, max messages, max output bytes |
-| Sink có thể diễn giải cú pháp | Phòng injection theo ngữ cảnh | SQL parameter, HTML encoding, shell argument |
+| Client/UI | Early feedback for users | Allow picking only 1–100 results/page |
+| Reverse proxy/ingress | Block oversized/long requests before app | Total body, timeout, rate limit |
+| Parser | Control depth/size while decoding | JSON depth, multipart parts, CSV rows |
+| API/schema | Reject out-of-contract types and ranges | **pageSize** 1–100 |
+| Domain/service | Check correlations and business quotas | Prevent creating batches exceeding quota |
+| Database | Maintain data invariants across other write paths | **CHECK (quantity BETWEEN 1 AND 1000)** |
+| Worker/downstream | Protect resources at execution point | Query timeout, max messages, max output bytes |
+| Syntax-interpreting sink | Context-aware injection defense | SQL parameters, HTML encoding, shell arguments |
 
-Ví dụ bảo vệ bất biến tại PostgreSQL:
+Example protecting invariants in PostgreSQL:
 
 ~~~sql
 CREATE TABLE order_items (
@@ -459,125 +459,125 @@ CREATE TABLE order_items (
 );
 ~~~
 
-**CHECK constraint** bảo đảm database từ chối giá trị sai miền nếu một đường ghi bỏ qua API. Tuy nhiên, DB không biết request có thể gây DoS khi parse hay người dùng có quyền sửa đơn hàng; đó vẫn là trách nhiệm các tầng trước.
+**CHECK constraints** ensure the database rejects out-of-range values if a write path bypasses the API. However, the DB does not know whether a request caused parsing DoS or whether the user has permission to modify the order; those remain responsibilities of earlier layers.
 
-Hạn mức cần thống nhất theo contract và version. Nếu API cho phép **pageSize <= 100** nhưng worker xử lý tối đa 50, cần chọn ngưỡng chung hoặc thực hiện chia batch có kiểm soát; không âm thầm bỏ dữ liệu hoặc xử lý thiếu.
+Quotas must stay aligned across contracts and versions. If an API allows **pageSize <= 100** while a worker processes at most 50, choose a unified threshold or perform controlled batching; never silently drop data or under-process.
 
-## 11. Những cách làm sai thường gặp
+## 11. Common mistakes
 
-### 11.1. Chỉ giới hạn maximum
+### 11.1. Limiting only the maximum
 
-Kiểm tra **pageSize <= 100** nhưng quên **pageSize >= 1** cho phép 0 hoặc số âm đi vào tầng xử lý. Không suy rằng DB hoặc ORM sẽ luôn từ chối theo cách dễ đoán.
+Checking **pageSize <= 100** while forgetting **pageSize >= 1** lets 0 or negative numbers enter processing layers. Do not assume the DB or ORM will always reject predictably.
 
-### 11.2. Validate trước khi chuyển đổi kiểu
+### 11.2. Validating before type conversion
 
-Ví dụ nhận chuỗi, so sánh theo thứ tự từ điển rồi mới ép sang số. Kết quả có thể khác so sánh số học; **"100" < "20"** theo thứ tự chuỗi trong một số phép so sánh. Hãy parse theo quy tắc chặt trước, rồi kiểm tra số.
+For example, receiving strings, comparing lexicographically, and only then coercing to numbers. Results can differ from numeric comparison; **"100" < "20"** under string ordering in some comparisons. Parse strictly first, then check numbers.
 
-### 11.3. Làm tròn hoặc clamp âm thầm
+### 11.3. Silent rounding or clamping
 
-Ép **pageSize = 100000** xuống **100** mà không nói rõ có thể che lỗi client, gây phản hồi không như mong đợi và phá logic phân trang. Nếu API có thiết kế clamp, cần ghi trong hợp đồng, thống nhất response và kiểm tra những hệ quả nghiệp vụ. Với tiền, số lượng hay quyền hạn, thường nên từ chối sai miền.
+Clamping **pageSize = 100000** down to **100** without explicit notice can mask client bugs, yield unexpected responses, and break pagination logic. If an API designs clamping, document it in the contract, align responses, and verify business consequences. For money, quantities, or permissions, out-of-range values should usually be rejected.
 
-### 11.4. Chỉ giới hạn từng phần tử
+### 11.4. Limiting only individual items
 
-Mảng 1.000 chuỗi, mỗi chuỗi 10 KiB, vẫn có thể tạo 10 MiB dữ liệu cộng thêm chi phí parse. Cần giới hạn **số phần tử, kích thước từng phần tử, tổng byte, độ sâu và thời gian xử lý**.
+An array of 1,000 strings, each 10 KiB, still totals 10 MiB of data plus parsing overhead. Limit **element count, individual element size, total bytes, depth, and processing time**.
 
-### 11.5. Dùng range như “sanitizer” chống injection
+### 11.5. Using range as an anti-injection "sanitizer"
 
-**searchTerm** dài 20 ký tự vẫn có thể chứa ký tự đặc biệt. Giới hạn độ dài, loại ký tự không cần thiết và enum giúp thu hẹp đầu vào nhưng không thể thay thế parameterization/output encoding. Không dùng range limit để cho phép ghép chuỗi vào SQL hay command.
+A 20-character **searchTerm** can still contain special characters. Length limits, restricting unnecessary characters, and enums narrow inputs, yet cannot replace parameterization/output encoding. Never use range limits as justification for concatenating strings into SQL or commands.
 
-### 11.6. Tin dữ liệu đã được kiểm tra ở hop trước
+### 11.6. Trusting data validated at a previous hop
 
-Một message queue, record trong DB hoặc file nội bộ có thể mang dữ liệu đã đi qua nhiều service. Consumer vẫn phải bảo vệ bản thân khi parse, cấp phát tài nguyên và đi tới sink. Đây là trường hợp injection ở bước hai khi dữ liệu được lưu an toàn rồi sau đó bị ghép thành cú pháp nguy hiểm.
+A message queue, DB record, or internal file may carry data that traversed multiple services. Consumers must still protect themselves during parsing, resource allocation, and reaching sinks. This is the second-order injection scenario where data stored safely is later concatenated into dangerous syntax.
 
-### 11.7. Quên chi phí thực tế của một yêu cầu nhỏ
+### 11.7. Forgetting the real cost of a small request
 
-Một bộ lọc có tối đa 10 điều kiện vẫn có thể yêu cầu quét toàn bảng nếu thiếu index. Giới hạn số điều kiện phải kết hợp query plan, timeout, quota và backpressure. **Range của input** không đồng nghĩa **range của chi phí thực thi**.
+A filter with at most 10 conditions can still trigger a full table scan if indexes are missing. Limiting condition counts must pair with query plans, timeouts, quotas, and backpressure. **Input range** does not equal **execution cost range**.
 
-## 12. Kiểm thử Range Limit hiệu quả
+## 12. Effective Range Limit testing
 
 ### 12.1. Boundary value analysis
 
-Với quy tắc **1 <= quantity <= 1000**, tập giá trị căn bản là:
+For the rule **1 <= quantity <= 1000**, the core test values are:
 
-| Giá trị thử | Kết quả kỳ vọng |
+| Test value | Expected result |
 | --- | --- |
-| **0** | Từ chối |
-| **1** | Chấp nhận |
-| **2** | Chấp nhận |
-| **999** | Chấp nhận |
-| **1000** | Chấp nhận |
-| **1001** | Từ chối |
-| **-1** | Từ chối |
-| **1.5** | Từ chối nếu chỉ nhận số nguyên |
-| **"5"** | Từ chối nếu hợp đồng yêu cầu JSON number |
-| **null**, object, array | Từ chối nếu field bắt buộc là số |
+| **0** | Reject |
+| **1** | Accept |
+| **2** | Accept |
+| **999** | Accept |
+| **1000** | Accept |
+| **1001** | Reject |
+| **-1** | Reject |
+| **1.5** | Reject if integers only |
+| **"5"** | Reject if contract requires JSON number |
+| **null**, object, array | Reject if required field is numeric |
 
-Cần thử chính xác ở **min - 1**, **min**, **min + 1**, **max - 1**, **max**, **max + 1**. Với khoảng mở hoặc ngày giờ, kiểm tra cả hai đầu mút theo ngữ nghĩa bao gồm/loại trừ đã chọn.
+Test precisely at **min - 1**, **min**, **min + 1**, **max - 1**, **max**, and **max + 1**. For open intervals or dates/times, test both endpoints per the chosen inclusive/exclusive semantics.
 
-### 12.2. Các test cho ranh giới parser và hệ thống
+### 12.2. Parser and system boundary tests
 
-| Nhóm | Input kiểm thử | Kỳ vọng |
+| Category | Test input | Expectation |
 | --- | --- | --- |
-| Ép kiểu | Chuỗi rỗng, khoảng trắng, hex, số mũ, dấu cộng, số có zero đầu | Chấp nhận/từ chối đúng format đã công bố, không ép kiểu lỏng |
-| Số đặc biệt | NaN, Infinity, -Infinity từ nguồn không phải JSON | Từ chối |
-| Độ chính xác | Số nguyên rất lớn, decimal nhiều chữ số | Không mất precision, không tràn |
-| Unicode | Emoji, dấu kết hợp, chuỗi đa byte | Kiểm tra đúng byte/code point/grapheme theo hợp đồng |
-| Chuẩn hóa | Chuỗi trước/sau trim, nhiều biểu diễn Unicode | Không tạo bypass giữa các tầng |
-| Tài nguyên | Body lớn, mảng lồng sâu, batch quá nhiều phần tử | Chặn sớm, không cạn bộ nhớ |
-| Thời gian | from > to, bằng nhau, vượt cửa sổ, khác timezone | Quy tắc khoảng thời gian đúng |
-| Quyền | Request range hợp lệ nhưng truy cập tenant khác | Từ chối theo authorization |
-| Injection | Chuỗi ngắn chứa dấu nháy, angle bracket hoặc biểu thức lạ | Sink không coi dữ liệu là cú pháp |
-| Database | Đường ghi ngoài API cố tạo quantity ngoài miền | DB constraint từ chối |
-| Bất đồng bộ | Input hợp lệ tại ingress nhưng worker nhận message lỗi | Consumer tiếp tục áp dụng giới hạn của mình |
+| Coercion | Empty string, whitespace, hex, scientific notation, plus sign, leading zeros | Accepted/rejected strictly per published format, no loose coercion |
+| Special numbers | NaN, Infinity, -Infinity from non-JSON sources | Reject |
+| Precision | Very large integers, many-digit decimals | No precision loss, no overflow |
+| Unicode | Emojis, combining marks, multi-byte strings | Checked accurately by bytes/code points/graphemes per contract |
+| Normalization | Pre/post-trim strings, alternate Unicode forms | No bypasses across layers |
+| Resources | Large bodies, deeply nested arrays, oversized batches | Blocked early, no memory exhaustion |
+| Time | from > to, equal, exceeding window, differing time zones | Time window rules enforced |
+| Permissions | Range-valid request accessing another tenant | Rejected by authorization |
+| Injection | Short string with quotes, angle brackets, or odd expressions | Sink does not treat data as syntax |
+| Database | Non-API write path attempting out-of-range quantity | Rejected by DB constraint |
+| Asynchronous | Ingress-valid input yet worker receives malformed message | Consumer enforces its own limits |
 
-Kiểm thử nên kiểm tra side effect: không có query khổng lồ, không có bản ghi sai, không gọi command với chuỗi đã bị diễn giải thành shell, không tạo công việc không giới hạn và không phát sinh quyền truy cập sai.
+Tests should check side effects: no massive queries, no invalid records, no commands invoked with shell-interpreted strings, no unbounded jobs spawned, and no unauthorized access granted.
 
-### 12.3. Property-based và fuzz testing
+### 12.3. Property-based and fuzz testing
 
-Với schema có nhiều field hoặc cấu trúc lồng nhau, có thể sinh dữ liệu ngẫu nhiên quanh các ngưỡng, thay đổi kiểu và nesting để tìm trường hợp bị lọt. Một thuộc tính đáng kiểm tra là: **mọi input đã được chấp nhận phải thỏa các bất biến domain**, ví dụ pageSize nguyên từ 1 đến 100 và offset không vượt 9900 với thiết kế ở mục 6.
+For schemas with many fields or nested structures, generate random inputs around thresholds, varying types and nesting to catch bypasses. A worthwhile property to assert: **all accepted inputs satisfy domain invariants**, such as integer pageSize from 1 to 100 and offset not exceeding 9900 under Section 6's design.
 
-Fuzz malformed JSON, multipart và bộ lọc nhằm phát hiện parser crash hoặc tiêu hao tài nguyên. Không thay bộ thử hồi quy nghiệp vụ bằng fuzz: cần cả test có chủ đích cho hai đầu miền và test cho các nhánh quyền.
+Fuzz malformed JSON, multipart payloads, and filters to uncover parser crashes or resource exhaustion. Do not replace targeted business regression tests with fuzzing: both deliberate endpoint-boundary tests and permission-branch tests are needed.
 
-## 13. Checklist khi review API
+## 13. API review checklist
 
-- [ ] Mỗi input có quy định rõ kiểu, miền giá trị và đơn vị đo.
-- [ ] Có cả giới hạn dưới/trên, inclusivity và cách xử lý giá trị 0, âm, thập phân.
-- [ ] Numeric parser không ép kiểu lỏng; có kiểm tra finite/safe integer hoặc kiểu decimal/BigInt khi cần.
-- [ ] Giới hạn chuỗi nói rõ byte, UTF-16 unit, code point hay grapheme.
-- [ ] Quy tắc normalization và việc kiểm tra lại sau biến đổi đã được thống nhất.
-- [ ] List/object/file có giới hạn số phần tử, độ sâu, tổng byte và chi phí xử lý.
-- [ ] Time range có timezone, đơn vị, thứ tự và ngữ nghĩa đầu mút rõ ràng.
-- [ ] Domain validation, permission và tenant ownership được kiểm tra độc lập.
-- [ ] DB constraint, worker và downstream giữ các bất biến quan trọng.
-- [ ] Input được đưa đến sink bằng cơ chế an toàn riêng: parameterized query, output encoding, API không qua shell và quyền tool tối thiểu.
-- [ ] Có boundary tests, dữ liệu Unicode, overflow, payload lỗi kiểu và kiểm thử tài nguyên.
+- [ ] Every input specifies type, value range, and measurement unit.
+- [ ] Both lower and upper bounds, inclusivity, and handling of 0, negatives, and decimals are defined.
+- [ ] Numeric parsers do not loosely coerce; finite/safe integer or decimal/BigInt types are checked where needed.
+- [ ] String limits specify bytes, UTF-16 units, code points, or graphemes.
+- [ ] Normalization rules and post-transformation re-checks are consistent.
+- [ ] Lists/objects/files cap element counts, depth, total bytes, and processing cost.
+- [ ] Time ranges clarify time zones, units, ordering, and endpoint semantics.
+- [ ] Domain validation, permissions, and tenant ownership are verified independently.
+- [ ] DB constraints, workers, and downstream services uphold key invariants.
+- [ ] Inputs reach sinks through dedicated safe mechanisms: parameterized queries, output encoding, non-shell APIs, and least-privilege tools.
+- [ ] Boundary tests, Unicode data, overflows, wrong-type payloads, and resource tests exist.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-assessment questions
 
-**Câu 1.** Một endpoint cho phép **pageSize** từ 1 đến 100. Nếu người dùng gửi **"50"** (chuỗi JSON) thay vì **50** (số JSON), có nên tự chấp nhận không?
+**Question 1.** An endpoint allows **pageSize** from 1 to 100. If a user sends **"50"** (JSON string) instead of **50** (JSON number), should it be automatically accepted?
 
-**Trả lời:** Tùy hợp đồng. Nếu API quy định JSON number thì phải từ chối kiểu chuỗi; nếu có quy định chấp nhận chuỗi, cần parser thập phân chặt rồi kiểm tra miền. Không tự dùng chuyển đổi lỏng vì các giá trị như chuỗi rỗng hoặc số hex có thể tạo kết quả bất ngờ.
+**Answer:** It depends on the contract. If the API specifies a JSON number, string types must be rejected; if strings are allowed by contract, a strict decimal parser followed by range checks is needed. Never use loose conversions, as values like empty strings or hex numbers can produce surprises.
 
-**Câu 2.** Một trường **comment** có giới hạn 100 ký tự bằng **String.length** trong JavaScript. Người dùng gửi 100 emoji có cùng dạng 😀. Có phù hợp với yêu cầu “tối đa 100 ký tự hiển thị” không?
+**Question 2.** A **comment** field has a limit of 100 characters using **String.length** in JavaScript. A user sends 100 emojis of the same form 😀. Does this match "maximum 100 visible characters"?
 
-**Trả lời:** Với emoji này, mỗi ký tự có chiều dài 2 UTF-16 units; **String.length** trả 200 dù mắt người thấy 100 emoji. Nếu chính sách là ký tự hiển thị thì cần đo grapheme; nếu chính sách là UTF-16 code units thì 200 vượt giới hạn. Cần nói rõ định nghĩa.
+**Answer:** For this emoji, each character has a length of 2 UTF-16 units; **String.length** returns 200 even though humans see 100 emojis. If the policy is visible characters, graphemes must be measured; if the policy is UTF-16 code units, 200 exceeds the limit. Clarify the definition.
 
-**Câu 3.** API đã giới hạn keyword tối đa 40 ký tự. Developer nối keyword vào SQL, vì cho rằng payload injection thường dài. Cách làm này an toàn chưa?
+**Question 3.** An API limits keywords to at most 40 characters. A developer concatenates the keyword into SQL, assuming injection payloads are usually long. Is this approach safe?
 
-**Trả lời:** Chưa. Payload thay đổi cú pháp có thể rất ngắn. SQL phải dùng bind parameters, độc lập với giới hạn keyword. Range limit chỉ bảo vệ một nhóm thuộc tính khác.
+**Answer:** Not yet. Payloads that alter syntax can be very short. SQL must use bound parameters, independent of keyword length limits. Range limits protect a different set of properties.
 
-**Câu 4.** API cho phép tối đa 100 file mỗi request, mỗi file tối đa 5 MiB. Có cần giới hạn tổng dung lượng không?
+**Question 4.** An API allows up to 100 files per request, up to 5 MiB per file. Should total size also be limited?
 
-**Trả lời:** Có. Tổng dữ liệu có thể tới khoảng 500 MiB chưa kể overhead; cần hạn mức body, concurrency, bộ nhớ, disk, thời gian xử lý và các phép giải nén/chuyển đổi tiếp theo.
+**Answer:** Yes. Total data can reach around 500 MiB excluding overhead; body limits, concurrency, memory, disk, processing time, and subsequent decompression/conversion steps must be bounded.
 
-**Câu 5.** Một request có **from** và **to** đúng định dạng ISO 8601, cách nhau 200 ngày. Người gọi đã xác thực và có quyền xem báo cáo. Có nên cho chạy truy vấn không?
+**Question 5.** A request has **from** and **to** in valid ISO 8601 format, 200 days apart. The caller is authenticated and authorized to view reports. Should the query be executed?
 
-**Trả lời:** Nếu hợp đồng giới hạn 90 ngày thì phải từ chối hoặc yêu cầu chia khoảng theo quy trình được công bố. Xác thực và authorization không thay thế kiểm tra time range hoặc giới hạn tài nguyên.
+**Answer:** If the contract caps spans at 90 days, reject it or require splitting into ranges per published procedures. Authentication and authorization do not replace time range checks or resource limits.
 
-**Câu 6.** Server nhận **quantity = 1000**, hợp lệ theo schema, nhưng số tồn kho chỉ còn 20. Có thể cập nhật đơn thành 1000 không?
+**Question 6.** The server receives **quantity = 1000**, schema-valid, yet available stock is only 20. Can the order be updated to 1000?
 
-**Trả lời:** Range limit chỉ xác nhận quantity nằm trong miền kỹ thuật. Phải kiểm tra thêm quy tắc nghiệp vụ về tồn kho, trạng thái đơn, quota và quyền người gọi; khi có cập nhật đồng thời, cần dùng transaction hoặc cơ chế đồng bộ phù hợp.
+**Answer:** Range limits only confirm quantity falls within technical bounds. Business rules for stock, order status, quotas, and caller permissions must also be checked; for concurrent updates, use transactions or appropriate synchronization mechanisms.
 
-## Kết luận
+## Conclusion
 
-**Range limit xác định miền dữ liệu và chi phí mà ứng dụng sẵn sàng xử lý.** Một giới hạn có hiệu lực phải nêu đúng kiểu, đơn vị, min/max, độ dài, số phần tử, khoảng thời gian và thời điểm áp dụng. Hãy kiểm tra sớm để bảo vệ parser/tài nguyên, kiểm tra ngữ nghĩa và quyền trong domain, bảo vệ bất biến ở downstream và tiếp tục tách dữ liệu khỏi cú pháp tại từng sink. Nhờ đó, input validation góp phần giảm rủi ro trong hệ thống phòng chống injection mà không tạo ra cảm giác an toàn sai khi chỉ giới hạn độ dài hoặc giá trị.
+**Range limits define the data domain and cost an application is willing to process.** An effective limit specifies type, unit, min/max, length, element count, time interval, and point of enforcement. Check early to protect parsers/resources, check semantics and permissions in the domain, enforce invariants downstream, and keep separating data from syntax at each sink. In doing so, input validation helps reduce risk in injection-prevention architectures without creating a false sense of security from length or value bounds alone.

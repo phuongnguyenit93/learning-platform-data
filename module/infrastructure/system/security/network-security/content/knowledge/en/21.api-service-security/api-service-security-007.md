@@ -1,60 +1,60 @@
-# Timeout và circuit breaker trong kết nối: bảo vệ API và hệ thống mạng trước lỗi dây chuyền
+# Timeouts and Circuit Breakers in Connections: Protecting APIs and Networks from Cascading Failures
 
-Một API được triển khai trên cloud có thể phụ thuộc DNS, kết nối TCP/TLS, API gateway, một gRPC service, cache và database đặt tại data center riêng qua VPN. Khi database phản hồi chậm, hàng nghìn request giữ kết nối và worker chờ kết quả; client lần lượt timeout rồi tự retry, gateway cũng retry, khiến backend vốn đang yếu lại nhận nhiều request hơn. Chỉ mở thêm connection pool hoặc tăng timeout có thể làm hàng đợi dài ra và khuếch đại sự cố.
+A cloud-hosted API may depend on DNS, TCP/TLS connections, an API gateway, a gRPC service, a cache, and a database inside an on-prem data center over VPN. When the database slows down, thousands of requests tie up connections and workers waiting for results; clients time out and retry, the gateway retries too, and the struggling backend gets hit even harder. Simply expanding connection pools or lengthening timeouts can lengthen queues and amplify the outage.
 
-**Timeout** là giới hạn thời gian chờ ở một thao tác hoặc một giai đoạn kết nối. **Circuit breaker** là cơ chế tạm thời ngừng cho các lời gọi đến một dependency được đánh giá là đang lỗi, sau đó thăm dò có kiểm soát để quyết định khôi phục lưu lượng. Hai cơ chế **bổ trợ**: timeout giới hạn thời gian một tác vụ có thể chiếm tài nguyên; circuit breaker giảm số lời gọi mới tới một dependency đang gặp sự cố. Không cơ chế nào thay thế xác thực, phân quyền, firewall, giám sát hay thiết kế phục hồi.
+A **timeout** caps how long an operation or connection phase may wait. A **circuit breaker** temporarily stops sending calls to a dependency assessed as unhealthy, then probes it in a controlled manner to decide when to restore traffic. The two mechanisms are **complementary**: timeouts bound how long a single task holds resources; circuit breakers cut new calls to a failing dependency. Neither replaces authentication, authorization, firewalls, monitoring, or resilient architecture.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, chủ đề này liên kết bảo vệ API, TLS, VPN, IDS/IPS, firewall stateful, phân đoạn, DNS, routing và hệ thống cloud. Mục tiêu thực tế là **giữ dịch vụ phản hồi trong ngân sách thời gian, giảm lan truyền lỗi, tránh tạo tải ngoài ý muốn và khôi phục có kiểm chứng**. Các cấu hình, thời gian và hostname dưới đây chỉ để học; không dùng làm mặc định cho mọi hệ thống production.
+Within **SECURITY_NETWORK_SECURITY**, this topic bridges API security, TLS, VPNs, IDS/IPS, stateful firewalls, segmentation, DNS, routing, and cloud systems. The practical goal is **keeping services responsive within time budgets, limiting fault propagation, avoiding unintended load spikes, and verifying recovery**. Configurations, timings, and hostnames below are for learning only; never treat them as universal production defaults.
 
-> **Nguyên tắc thực hành:** Chỉ kiểm tra trên hệ thống thuộc phạm vi được phép; ưu tiên mock/staging và kết nối đọc dữ liệu. Không cố ý gây mất mạng, làm đầy connection pool, mở hàng loạt kết nối hoặc tắt backend production để thử circuit breaker nếu chưa có phê duyệt và điều kiện dừng rõ ràng.
+> **Practice Rule:** Test only on systems within authorized scope; prefer mocks/staging and read-only calls. Never intentionally drop networks, exhaust connection pools, open floods of connections, or shut down production backends to test circuit breakers without explicit approval and stop conditions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **DNS timeout, TCP connect timeout, TLS handshake timeout, connection-pool acquire timeout, read/write timeout, idle timeout, request timeout và end-to-end deadline**.
-2. Thiết kế **timeout budget** cho đường API nhiều hop, bao gồm queueing, retry và thời gian còn lại do client gửi.
-3. Giải thích trạng thái **CLOSED, OPEN, HALF_OPEN**, các điều kiện mở lại, cửa sổ đo lỗi và thăm dò khôi phục.
-4. Phân loại **lỗi mạng, TLS, 5xx, 429, gRPC status, 4xx/authorization, cancellation** để không coi mọi phản hồi đều là lỗi của dependency.
-5. Kết hợp circuit breaker với **retry policy, exponential backoff, jitter, idempotency, rate limiting, bulkhead và load shedding**.
-6. Nhận diện tình huống **retry storm, cascading failure, resource exhaustion, stale keep-alive connection, asymmetric route và VPN failover**.
-7. Thiết kế metrics/logs/traces cho **HTTP/1.1, HTTP/2, gRPC, service mesh và cloud API gateway**.
-8. Đề xuất **runbook, test matrix và kiểm thử có kiểm soát**; nêu được bằng chứng để xác nhận recovery mà không làm mở quá mức các kiểm soát an ninh.
+1. Distinguish **DNS timeout, TCP connect timeout, TLS handshake timeout, connection-pool acquire timeout, read/write timeout, idle timeout, request timeout, and end-to-end deadline**.
+2. Design a **timeout budget** across multi-hop API paths, accounting for queuing, retries, and remaining client time.
+3. Explain **CLOSED, OPEN, HALF_OPEN** states, tripping conditions, observation windows, and recovery probes.
+4. Classify **network errors, TLS errors, 5xx, 429, gRPC statuses, 4xx/authorization, and cancellations** so not every error is blamed on dependency failure.
+5. Combine circuit breakers with **retry policies, exponential backoff, jitter, idempotency, rate limiting, bulkheads, and load shedding**.
+6. Recognize **retry storms, cascading failures, resource exhaustion, stale keep-alive connections, asymmetric routing, and VPN failovers**.
+7. Design metrics/logs/traces for **HTTP/1.1, HTTP/2, gRPC, service meshes, and cloud API gateways**.
+8. Propose **runbooks, test matrices, and controlled tests** with evidence confirming recovery without loosening security controls.
 
-## 2. Vì sao timeout là kiểm soát availability và security?
+## 2. Why Are Timeouts Both Availability and Security Controls?
 
-Một lời gọi mạng luôn chiếm một số tài nguyên: socket, file descriptor, bộ nhớ, worker/thread, coroutine, stream HTTP/2, slot kết nối database hoặc hàng đợi. Nếu thao tác **chờ vô hạn**, lỗi của một dependency có thể làm tích lũy tài nguyên bị giữ và lan sang các dịch vụ không liên quan.
+Every network call holds resources: sockets, file descriptors, memory, workers/threads, coroutines, HTTP/2 streams, database connection slots, or queues. If operations **wait indefinitely**, one slow dependency accumulates held resources and starves unrelated services.
 
-| Hiện tượng | Khi không có timeout phù hợp | Lợi ích khi giới hạn đúng |
+| Symptom | Without Proper Timeouts | Benefit of Proper Limits |
 |---|---|---|
-| Dependency không trả lời | Worker giữ tới khi hệ điều hành hoặc người dùng bỏ cuộc | Giải phóng quyền chờ có giới hạn |
-| TCP connect đến đích mất route | Nhiều connection attempt treo lâu | Phản hồi lỗi trong ngân sách dịch vụ |
-| TLS handshake dở dang | Socket và handshake state chiếm tài nguyên | Cắt kết nối không hoàn tất |
-| HTTP/gRPC stream không kết thúc | Buffer, memory và stream slot bị giữ | Dừng request quá hạn/không hoạt động |
-| Database chậm | Queue app tăng và gây lỗi dây chuyền | Ngăn hết thời gian xử lý ở upstream |
-| Nhiều tầng retry | Nỗ lực gọi xuống có thể nhân lên | Áp giới hạn tổng nỗ lực và retry budget |
+| Dependency stops answering | Workers wait until OS or caller gives up | Bounded wait and resource release |
+| TCP connect to blackholed route | Connection attempts hang for long periods | Errors return within service budget |
+| Stalled TLS handshake | Sockets and handshake state consume capacity | Incomplete handshakes terminated |
+| Unclosed HTTP/gRPC stream | Buffers, memory, and stream slots held | Expired/idle streams closed |
+| Slow database | App queues grow and trigger cascading failures | Prevents upstream time exhaustion |
+| Multi-layer retries | Downstream call volume multiplies | Caps total effort and retry budget |
 
-**Timeout không phải tường lửa chống DDoS.** Nó giúp giảm thời gian giữ tài nguyên nhưng không tự giới hạn số lượng request, băng thông, message size hoặc quyền người gọi. Cần phối hợp **admission control, authentication, rate limit, resource quota, WAF/IDS/IPS khi phù hợp và monitoring**.
+**Timeouts are not DDoS firewalls.** They cap how long resources stay tied up, yet do not limit request rates, bandwidth, message sizes, or caller permissions. Combine with **admission control, authentication, rate limits, resource quotas, WAF/IDS/IPS where appropriate, and monitoring**.
 
-### Hai mục tiêu không đồng nhất
+### Two Distinct Goals
 
-- **Fail fast:** nhanh chóng trả lỗi khi biết lời gọi không có cơ hội hoàn tất trong thời gian chấp nhận.
-- **Graceful degradation:** tiếp tục phục vụ chức năng còn khỏe, có thể dùng cache/fallback hoặc trả thông báo phù hợp.
+- **Fail fast:** return an error promptly once it is clear a call cannot finish within acceptable time.
+- **Graceful degradation:** keep healthy features running, optionally using caches/fallbacks or informative messages.
 
-**Fail fast không có nghĩa luôn tốt hơn chờ.** Một thao tác batch đã thỏa thuận chờ lâu có thể cần deadline khác một API tìm kiếm tương tác. Quyết định phải gắn với **SLO, giá trị nghiệp vụ và chi phí tài nguyên**.
+**Fail fast is not always better than waiting.** An agreed batch job may warrant a longer deadline than an interactive search API. Decisions must tie to **SLOs, business value, and resource cost**.
 
-## 3. Tách lớp vòng đời một yêu cầu mạng
+## 3. Layering the Lifecycle of a Network Request
 
-Một lời gọi từ client tới API có thể gồm các pha:
+A client-to-API call can include these phases:
 
 ~~~text
 Client
   |
   +-- DNS resolution / service discovery
   |
-  +-- Connection pool acquire (nếu tái sử dụng kết nối)
+  +-- Connection pool acquire (if reusing connections)
   |
-  +-- TCP connect hoặc transport establishment
+  +-- TCP connect or transport establishment
   |
   +-- TLS handshake + peer certificate validation
   |
@@ -69,59 +69,59 @@ Client
   +-- Business transaction complete
 ~~~
 
-Các bước **không luôn nối tiếp đúng thứ tự** trong mọi runtime: DNS có thể được cache, connection pool có thể trả sẵn kết nối, TLS session có thể được resume, HTTP/2 có nhiều stream cùng kết nối, proxy tạo một kết nối TLS khác đến upstream, và QUIC vận hành khác TCP. Vì vậy cần đọc định nghĩa timeout của **thư viện và sản phẩm đang sử dụng**.
+These steps **do not always occur sequentially** in every runtime: DNS may be cached, connection pools may hand back existing sockets, TLS sessions may resume, HTTP/2 multiplexes streams, proxies open separate upstream TLS connections, and QUIC works differently from TCP. Always read timeout definitions for **the exact libraries and products you deploy**.
 
-### Phân loại giới hạn thời gian
+### Classifying Time Limits
 
-| Loại giới hạn | Đo từ đâu đến đâu? | Lỗi điển hình cần phân biệt |
+| Limit Type | What Span It Measures | Typical Errors to Separate |
 |---|---|---|
-| **DNS resolution timeout** | Khi hỏi resolver tới lúc có kết quả hoặc hết thời gian | Resolver chậm, DNS query bị chặn |
-| **Pool acquire timeout** | Thời gian chờ lấy connection từ pool | Pool đầy, connection leak |
-| **TCP connect timeout** | Quá trình thiết lập kết nối tới remote socket | Route/firewall/drop/đích không nghe |
-| **TLS handshake timeout** | Thời gian thương lượng TLS và xác thực peer | Peer chậm, certificate/trust, proxy |
-| **Write/send timeout** | Giới hạn thời gian gửi request/body theo API thư viện | Peer không đọc, network congestion |
-| **Read/response timeout** | Chờ byte/headers/response theo cách định nghĩa | Backend treo, proxy buffering |
-| **Idle timeout** | Không có hoạt động trong một khoảng trên connection/stream | Kết nối không hoạt động quá lâu |
-| **Per-attempt timeout** | Toàn bộ một lần thử gọi dependency | Chưa giới hạn tổng khi có retry |
-| **End-to-end deadline** | Thời điểm cuối cùng của toàn bộ yêu cầu nghiệp vụ | Chuỗi hop/retry vượt ngân sách |
+| **DNS resolution timeout** | From querying resolver to answer or expiry | Slow resolver, blocked DNS queries |
+| **Pool acquire timeout** | Waiting for a connection from the pool | Pool saturated, connection leaks |
+| **TCP connect timeout** | Establishing connection to remote socket | Route/firewall drop, target not listening |
+| **TLS handshake timeout** | TLS negotiation and peer verification | Slow peer, cert/trust errors, proxy issues |
+| **Write/send timeout** | Sending request/body per library API | Peer not reading, network congestion |
+| **Read/response timeout** | Waiting for bytes/headers/response as defined | Hung backend, proxy buffering |
+| **Idle timeout** | Period of inactivity on connection/stream | Connection idle too long |
+| **Per-attempt timeout** | Entire single attempt calling a dependency | Leaves total time uncapped across retries |
+| **End-to-end deadline** | Final timestamp for the entire business request | Hop/retry chain exceeding budget |
 
-**Tên cùng một timeout có thể mang nghĩa khác nhau theo framework.** Ví dụ read timeout thường được triển khai theo **khoảng chờ giữa các lần đọc**, không nhất thiết giới hạn **tổng thời gian** nhận một response. Một stream gửi dữ liệu nhỏ đều đặn có thể không bao giờ chạm read timeout kiểu idle dù tổng cuộc gọi kéo dài rất lâu.
+**Identically named timeouts can mean different things across frameworks.** For instance, read timeouts are frequently implemented as **inactivity gaps between reads**, not necessarily a cap on **total response duration**. A stream trickling bytes steadily might never hit an idle-style read timeout even as the call drags on endlessly.
 
-## 4. Phân biệt connect timeout, request timeout và deadline
+## 4. Distinguishing Connect Timeout, Request Timeout, and Deadline
 
-Giả sử client dự kiến hoàn tất một yêu cầu trong tối đa 2 giây. Nếu chỉ cấu hình **connect timeout = 2 giây**, kết nối TCP thành công sau 20 ms nhưng service sau đó chờ database 60 giây vẫn có thể khiến ứng dụng bị treo nếu không có giới hạn khác.
+Suppose a client expects a request to finish within 2 seconds. Setting only **`connect timeout = 2s`** lets TCP connect in 20 ms, after which the app can still hang 60 seconds waiting on a database unless another bound exists.
 
 ~~~text
-Time axis (minh họa)
-0 ms            20 ms        300 ms          2.000 ms
+Time axis (illustrative)
+0 ms            20 ms        300 ms          2,000 ms
  |---------------|------------|-----------------|
  start         connected     TLS done       total deadline
  |<--- connect --->|
  |<--- TLS/request processing + queue + retries ------->|
 ~~~
 
-Một **total deadline** bao trùm các công việc mà hệ thống thiết kế muốn giới hạn. Tuy nhiên, API client có thể không áp deadline lên mọi pha DNS/pool/TLS như kỳ vọng nếu triển khai thiếu nhất quán. Cần **kiểm chứng bằng instrumentation và thử nghiệm được kiểm soát**.
+A **total deadline** spans all work the system intends to cap. However, HTTP clients may not enforce one deadline across DNS/pool/TLS phases unless wired consistently. Verify via **instrumentation and controlled tests**.
 
-### Timeout là khoảng thời gian; deadline là thời điểm
+### Timeout Is a Duration; Deadline Is a Point in Time
 
-- **Timeout = 500 ms**: cho phép một thao tác chờ tối đa khoảng thời gian được định nghĩa.
-- **Deadline = 10:00:02.000Z**: kết thúc trước một mốc thời gian cụ thể.
-- Khi truyền deadline giữa các service, phải xem **clock synchronization, cách encode và chuyển thời gian còn lại** của framework; không tự tin rằng mọi host có đồng hồ tuyệt đối đồng bộ.
+- **Timeout = 500 ms**: permits one operation to wait up to the defined duration.
+- **Deadline = 10:00:02.000Z**: must finish before a specific clock timestamp.
+- When propagating deadlines across services, check **clock synchronization, encoding, and remaining-time propagation** in your framework; never assume every host clock matches perfectly.
 
-Với gRPC, các runtime thường quản lý **deadline/remaining timeout** trong metadata và có cơ chế propagation khi được cấu hình, nhưng ứng dụng vẫn phải **chấp hành cancellation và giới hạn công việc bên dưới**.
+In gRPC, runtimes generally carry **deadline/remaining timeout** in metadata and propagate it when configured, yet applications must still **honor cancellation signals and bound underlying work**.
 
-### Hết deadline có bảo đảm dừng xử lý không?
+### Does Expiring a Deadline Guarantee Work Stopped?
 
-**Không.** Client nhận timeout chỉ chứng minh **client ngừng chờ** theo điều kiện xác định. Server có thể tiếp tục chạy DB query, gửi email, trừ tiền hoặc ghi dữ liệu nếu cancellation không được truyền/xử lý đúng. Đó là lý do yêu cầu idempotency và xử lý kết quả không chắc chắn rất quan trọng.
+**No.** A client timing out proves only **the client stopped waiting** under defined conditions. The server may still finish DB queries, send emails, charge cards, or commit writes unless cancellation propagates and executes properly. That is why idempotency and handling uncertain outcomes matter so much.
 
-## 5. Thiết kế timeout budget cho nhiều hop
+## 5. Designing Multi-Hop Timeout Budgets
 
-Một API gọi nhiều dependency nối tiếp phải phân bổ thời gian chờ **phù hợp deadline tổng**, không cộng vô hạn các cấu hình riêng lẻ.
+An API calling multiple sequential dependencies must allocate timeouts **within the overall deadline**, rather than blindly summing isolated defaults.
 
 ~~~text
   Mobile Client
       |
-      | Total budget: ví dụ 2.000 ms
+      | Total budget: e.g. 2,000 ms
       v
    API Gateway -------- Auth service
       |
@@ -135,73 +135,73 @@ Một API gọi nhiều dependency nối tiếp phải phân bổ thời gian ch
     Response
 ~~~
 
-**Ví dụ phân bổ sơ bộ cho đường tuần tự**, không phải chuẩn kỹ thuật:
+**Rough sequential allocation example** (not an engineering standard):
 
-| Phần việc | Dự phòng tối đa minh họa |
+| Step | Illustrative Max Allocation |
 |---|---:|
-| Ingress/auth và overhead gateway | 150 ms |
+| Ingress/auth and gateway overhead | 150 ms |
 | App validation + routing | 100 ms |
-| Gọi dependency A | 450 ms |
-| Gọi dependency B | 650 ms |
+| Dependency A call | 450 ms |
+| Dependency B call | 650 ms |
 | Serialization/response | 150 ms |
-| Buffer cho jitter, queue, scheduling | 300 ms |
-| **Tổng dự trù** | **1.800 ms** |
+| Buffer for jitter, queues, scheduling | 300 ms |
+| **Total planned** | **1,800 ms** |
 
-Với deadline **2.000 ms**, khoảng chênh lệch là **200 ms** trong ví dụ. Con số phải được chỉnh theo phân bố latency và cả những nhánh thực thi **song song** (không cộng thời gian của nhánh song song như tuần tự), số request fan-out và tình trạng giờ cao điểm.
+With a **2,000 ms** deadline, 200 ms margin remains in the example. Tune numbers from latency distributions, accounting for **parallel branches** (do not add parallel branch times as if sequential), fan-out counts, and peak hours.
 
-### Quy tắc quan trọng
+### Key Rules
 
-1. Bắt đầu từ **SLO của hành trình người dùng**, không từ con số mặc định trong SDK.
-2. Lưu lại phần thời gian đã tiêu ở gateway, queue, TLS, service và DB.
-3. Dùng **deadline còn lại** khi quyết định có nên gọi dependency hoặc retry không.
-4. Không cấp per-attempt timeout dài hơn ngân sách còn lại nếu điều đó khiến cuộc gọi không thể kết thúc đúng SLO.
-5. Khi một dependency có nhiều điểm dự phòng, dành **budget cho failover hoặc retry** theo chính sách.
-6. Đặt timeout cho cả pha **acquire connection và xử lý ứng dụng**, không chỉ TCP connect.
-7. Chừa ngân sách cho ghi log, dọn tài nguyên và response/rollback khi nghiệp vụ yêu cầu.
+1. Start from the **user-journey SLO**, not SDK defaults.
+2. Subtract time already spent at gateways, queues, TLS, services, and DBs.
+3. Check **remaining deadline** before calling a dependency or retrying.
+4. Never grant a per-attempt timeout longer than remaining budget if it breaks SLOs.
+5. When dependencies have redundancy, reserve **budget for failover or retries** per policy.
+6. Bound **connection acquisition and app processing**, not just TCP connect.
+7. Leave room for logging, resource cleanup, and response/rollback when business logic requires it.
 
-**Đặt mọi service timeout bằng 30 giây không tạo end-to-end budget 30 giây.** Khi có hàng đợi, retry hoặc fan-out, thời gian tích lũy và tài nguyên giữ có thể lớn hơn nhiều.
+**Setting every service timeout to 30 seconds does not create a 30-second end-to-end budget.** Queuing, retries, and fan-out multiply elapsed time and held resources far beyond that.
 
-## 6. Timeout theo percentile và SLO: tránh đoán ngẫu nhiên
+## 6. Percentile- and SLO-Based Timeouts: Avoid Arbitrary Guesses
 
-Nếu một API cần p99 latency dưới một giới hạn, dùng **phân bố latency của dependency**, bao gồm giờ cao điểm và network path, để chọn giới hạn thay vì mặc định ngưỡng quá ngắn.
+If an API needs p99 latency under a cap, use **dependency latency distributions** across peak hours and network paths rather than guessing tight defaults.
 
-| Quan sát | Hệ quả |
+| Observation | Consequence |
 |---|---|
-| Dependency p99 xấp xỉ 180 ms trong điều kiện bình thường | Timeout 100 ms có thể cắt nhiều request hợp lệ |
-| Dependency p99 tăng lên 2 s khi quá tải | Timeout 30 s giữ quá nhiều slot và không giải quyết nguyên nhân |
-| Route VPN failover tạo vài giây bất ổn | Cần tính tới HA, nhưng không nên cho mọi lời gọi chờ vô hạn |
-| Một số request xử lý batch dài | Cần endpoint/task model hoặc async workflow riêng |
-| Backend có heavy-tail latency | Chọn timeout theo sự cân bằng giữa thành công, false timeouts và tài nguyên |
+| Dependency p99 ≈ 180 ms normally | A 100 ms timeout cuts many legitimate requests |
+| Dependency p99 spikes to 2s under load | A 30s timeout holds too many slots without fixing root cause |
+| VPN route failover causes seconds of instability | Account for HA, without letting every call hang indefinitely |
+| Some requests run long batches | Provide separate endpoints/task models or async workflows |
+| Backend has heavy-tail latency | Balance timeout between success rate, false timeouts, and resource cost |
 
-**p95/p99 không phải ngưỡng an toàn phổ quát.** Chọn timeout rất gần p99 có thể làm một phần request khỏe bị cắt do biến động/measurement noise. Cần xét tail distribution, load, fan-out, retry cost và tỉ lệ lỗi được chấp nhận.
+**p95/p99 are not universal safe thresholds.** Setting a timeout right at p99 can drop healthy requests due to variance/measurement noise. Consider tail shape, load, fan-out, retry cost, and acceptable failure rates.
 
-### Ba lớp SLO khác nhau
+### Three Distinct SLO Tiers
 
-- **User-facing SLO:** hành trình cuối cùng hoàn thành đúng thời gian.
-- **Dependency SLO:** một dịch vụ con đáp ứng trong budget được cam kết.
-- **Protection SLO:** khi dependency xấu, hệ thống **giới hạn tài nguyên, giảm ảnh hưởng và phục hồi** theo các mục tiêu quan sát được.
+- **User-facing SLO:** end-to-end journey completes on time.
+- **Dependency SLO:** a downstream service responds within its promised budget.
+- **Protection SLO:** when a dependency degrades, the system **bounds resources, contains blast radius, and recovers** within observable targets.
 
-Circuit breaker tốt có thể **tăng tỷ lệ từ chối nhanh** trong thời gian lỗi để **bảo toàn availability của phần hệ thống còn khỏe**. Không nên đánh giá nó chỉ qua số request bị OPEN từ chối.
+A well-tuned circuit breaker may **raise fast-rejection rates** during an outage to **preserve availability of healthy parts of the system**. Never judge it solely by counting OPEN-state rejections.
 
-## 7. TCP, TLS, DNS, VPN và timeout trong network security
+## 7. TCP, TLS, DNS, VPN, and Timeouts in Network Security
 
-Lỗi ứng dụng “timeout” có thể đến từ nhiều lớp:
+An application "timeout" error can originate at many layers:
 
-| Lớp | Tình huống | Bằng chứng nên lấy |
+| Layer | Scenario | Evidence to Collect |
 |---|---|---|
-| **DNS** | Resolver chậm, split DNS sai, cache stale | Resolve time, DNS responses, TTL và nguồn hỏi |
-| **Routing** | Route bị rút hoặc next hop sai | RIB/FIB, VRF, route changes, chiều về |
-| **Firewall** | SYN bị drop, policy mới chặn response | Firewall logs, counters, session state |
-| **VPN** | Tunnel UP nhưng traffic selectors/return path lỗi | IKE/SA, route/BGP, NAT-T, tunnel counters |
-| **TLS** | Handshake chậm, cert/trust lỗi, proxy trả certificate khác | SNI, TLS alerts, handshake time, cert identity |
-| **HTTP/2** | Stream bị queue, reset hoặc flow-control stall | In-flight streams, RST_STREAM, GOAWAY |
-| **Application** | Thread pool đầy, DB lock hoặc downstream chậm | Trace, queue, pool metrics, DB telemetry |
+| **DNS** | Slow resolver, broken split DNS, stale cache | Resolve times, DNS answers, TTLs, query sources |
+| **Routing** | Withdrawn route or wrong next hop | RIB/FIB, VRFs, route changes, return path |
+| **Firewall** | SYN dropped, new policy blocks responses | Firewall logs, counters, session tables |
+| **VPN** | Tunnel UP yet traffic selectors/return path broken | IKE/SA, routes/BGP, NAT-T, tunnel counters |
+| **TLS** | Slow handshake, cert/trust error, proxy sends wrong cert | SNI, TLS alerts, handshake duration, cert identity |
+| **HTTP/2** | Queued, reset, or flow-control-stalled streams | In-flight streams, `RST_STREAM`, `GOAWAY` |
+| **Application** | Full thread pools, DB locks, slow downstreams | Traces, queues, pool metrics, DB telemetry |
 
-**Không mở firewall Allow Any–Any chỉ vì client timeout.** Trước tiên xác định nguồn/đích, port, protocol, đường đi hai chiều và điểm dừng của phép thử. Một timeout tại TLS hoặc ứng dụng khác với **kết nối không có route**.
+**Never open an `Allow Any–Any` firewall rule just because a client timed out.** First verify source/destination, port, protocol, bidirectional paths, and where probes stop. A TLS or application timeout differs completely from **having no network route**.
 
-### Timeout và proxy nhiều hop
+### Timeouts Across Multi-Hop Proxies
 
-Một request có thể qua:
+A request may cross:
 
 ~~~text
 Client -> CDN/WAF -> API Gateway -> Service Mesh -> App -> DB
@@ -209,159 +209,159 @@ Client -> CDN/WAF -> API Gateway -> Service Mesh -> App -> DB
        idle timeout   route/queue    retry/cb    DB query timeout
 ~~~
 
-Các timeout cần **tương thích với hành vi giữa các hop**, nhưng không nhất thiết đặt giá trị theo một công thức giản đơn. Ví dụ upstream proxy chờ quá ngắn so với backend khiến client sớm nhận lỗi rồi retry, trong khi backend vẫn chạy. Ngược lại, đặt gateway timeout cực dài có thể khiến nhiều connection bị giữ khi downstream chết.
+Timeouts must **align across hops**, though not via a naive identical number. If an upstream proxy times out earlier than the backend, clients get errors and retry while the backend keeps running. Conversely, huge gateway timeouts hold open connections when downstreams die.
 
-## 8. HTTP/1.1, HTTP/2 và gRPC: timeout không cùng ngữ nghĩa
+## 8. HTTP/1.1, HTTP/2, and gRPC: Timeouts Have Different Semantics
 
-### HTTP/1.1 và connection reuse
+### HTTP/1.1 and Connection Reuse
 
-Một connection keep-alive có thể phục vụ nhiều request nối tiếp theo implementation. Connection **đã mở từ trước** có thể bị proxy đóng do idle timeout; client lấy lại socket stale từ pool và gặp lỗi khi thử sử dụng. Cần cơ chế health check/retry có kiểm soát.
+A keep-alive connection serves sequential requests per implementation. A **previously pooled** connection may be closed by a proxy's idle timeout; the client grabs the stale socket and errors on use. Use controlled health checks/retries.
 
-### HTTP/2 multiplexing
+### HTTP/2 Multiplexing
 
-Một TCP/TLS connection có thể có **nhiều stream đồng thời**, nên **connection idle timeout và per-stream deadline khác nhau**. Đóng cả connection khi một stream quá hạn có thể ảnh hưởng những RPC khác đang dùng kết nối. Ngược lại, chỉ giới hạn connection count không kiểm soát được lượng RPC đồng thời.
+One TCP/TLS connection carries **multiple concurrent streams**, so **connection idle timeouts differ from per-stream deadlines**. Killing the entire connection because one stream timed out disrupts unrelated RPCs sharing it. Conversely, capping connection counts alone fails to bound concurrent RPCs.
 
-### gRPC deadlines
+### gRPC Deadlines
 
-gRPC hỗ trợ deadline và tín hiệu cancellation ở mức RPC. Với server streaming/bidirectional streaming, cần xác định rõ:
+gRPC natively supports RPC deadlines and cancellation signals. For server/bidirectional streaming, specify:
 
-- Stream được phép tồn tại tối đa bao lâu?
-- Khi không có message trong một khoảng, có phải lỗi không?
-- Có heartbeats/keepalive và giới hạn nhịp phù hợp không?
-- Một message lớn hoặc client chậm có tiêu thụ buffer quá nhiều không?
-- Khi client cancel, backend và các downstream có dừng công việc không?
+- Maximum lifetime allowed for a stream.
+- Whether silence over an interval constitutes an error.
+- Heartbeat/keepalive usage and rate limits.
+- Whether large messages or slow clients bloat buffers.
+- Whether client cancellations halt backend and downstream work.
 
-**gRPC status DEADLINE_EXCEEDED** có nghĩa deadline theo ngữ nghĩa RPC đã vượt; **CANCELLED** có thể đến từ client hoặc ngữ cảnh liên quan. Không coi chúng luôn là lỗi server cần tính vào circuit breaker.
+**gRPC `DEADLINE_EXCEEDED`** means the RPC deadline expired; **`CANCELLED`** may originate from the client or context. Do not blindly count either as a server error tripping circuit breakers.
 
-## 9. Circuit breaker: khái niệm và mục tiêu
+## 9. Circuit Breakers: Concept and Purpose
 
-Circuit breaker là mẫu thiết kế **chuyển trạng thái** dựa trên độ khỏe của một dependency. Nó không thử phục hồi ngay bằng cách gửi **mọi** request xuống dependency khi dependency đang lỗi, mà giảm số request được phép đi qua.
+A circuit breaker is a **state-transition** pattern driven by dependency health. Rather than letting **every** request hammer a failing dependency, it throttles new calls and tests recovery gradually.
 
 ~~~text
            CLOSED
-      (cho phép lời gọi)
+       (allow calls)
              |
-      Lỗi vượt chính sách
+     Failures exceed policy
              v
             OPEN
-      (từ chối nhanh)
+        (fail fast)
              |
-      Hết thời gian chờ mở
+      Open wait expires
              v
          HALF_OPEN
-   (thử ít lời gọi có kiểm soát)
+  (allow limited test calls)
        /               \
- Thăm dò đạt        Thăm dò lỗi
+ Probes pass        Probes fail
        |                 |
        v                 v
      CLOSED             OPEN
 ~~~
 
-### Ý nghĩa ba trạng thái
+### Meaning of the Three States
 
-| Trạng thái | Xử lý request | Ý nghĩa |
+| State | Request Handling | Meaning |
 |---|---|---|
-| **CLOSED** | Cho phép lời gọi đi tới dependency, ghi kết quả | Hệ thống chưa coi dependency cần ngắt tạm |
-| **OPEN** | Từ chối nhanh hoặc dùng fallback theo policy, thường không gọi dependency | Giảm tải tới vùng đang lỗi |
-| **HALF_OPEN** | Cho một số request/probe hữu hạn đi qua để đánh giá khôi phục | Tránh mở lại toàn bộ traffic chỉ sau một lần thành công |
+| **CLOSED** | Allows calls to dependency, records outcomes | Dependency not considered tripped |
+| **OPEN** | Fails fast or serves policy fallback without calling dependency | Relieves pressure on failing dependency |
+| **HALF_OPEN** | Lets a bounded number of probes through to test recovery | Avoids slamming recovering backends with full traffic |
 
-Tên trạng thái là **mẫu phổ biến**, không phải mọi thư viện đều dùng cùng state machine hoặc thời gian. Một số có **DISABLED, FORCED_OPEN, METRICS_ONLY** hoặc các trạng thái bổ sung; cần xem tài liệu của implementation.
+These state names are **common conventions**, not identical across every library. Some include **`DISABLED`, `FORCED_OPEN`, `METRICS_ONLY`**, or extra states; consult implementation docs.
 
-### Circuit breaker khác timeout
+### Circuit Breakers Differ from Timeouts
 
-- **Timeout** tác động lên **một lần chờ**.
-- **Circuit breaker** dùng **kết quả lịch sử** và trạng thái dependency để quyết định có **gửi lời gọi mới** hay không.
-- Breaker OPEN không bảo đảm **lời gọi đang chạy** được dừng; chúng vẫn cần deadline/cancellation.
-- Breaker CLOSED không bảo đảm dependency đang khỏe trong mọi request; nó chỉ cho phép request đi qua và đo kết quả.
+- **Timeouts** bound **a single wait**.
+- **Circuit breakers** use **historical outcomes** and dependency state to decide whether to **send new calls**.
+- An OPEN breaker does not stop **already running calls**; those still need deadlines/cancellation.
+- A CLOSED breaker does not guarantee the dependency is healthy on every call; it merely lets calls pass and measures results.
 
-## 10. Nên đặt circuit breaker ở đâu?
+## 10. Where Should Circuit Breakers Live?
 
-Đặt circuit breaker ở lớp **biết dependency nào đang được gọi và có thể phân loại kết quả**. Một breaker quá rộng có thể làm tất cả chức năng ngừng vì một endpoint phụ lỗi.
+Place circuit breakers where the layer **knows which dependency is called and can classify outcomes**. An overly broad breaker can kill healthy features because one minor endpoint failed.
 
-| Vị trí | Hữu ích khi | Điều phải cảnh giác |
+| Placement | Useful When | Watch Out For |
 |---|---|---|
-| **API gateway** | Gọi upstream hoặc route theo backend cụ thể | Breaker chung cho mọi route có thể chặn nhầm service khỏe |
-| **Service client library** | Gọi API, DB, queue hoặc external service từ một ứng dụng | Cần scope/instance phù hợp, shared metrics và policy nhất quán |
-| **Service mesh sidecar** | Bảo vệ upstream cluster, outlier detection và retry policy | Không thay application-level authorization, budget hoặc business context |
-| **Background worker** | Gọi batch/third-party API theo job | Xử lý retry queue và idempotency cần thiết |
-| **Database access layer** | Đối phó khi DB/service proxy không khỏe | Không che tình trạng transaction không chắc đã commit |
+| **API gateway** | Routing to distinct upstream backends | Shared breaker across routes blocking healthy services |
+| **Service client library** | App calling APIs, DBs, queues, or external services | Scope/instance alignment, shared metrics, consistent policy |
+| **Service mesh sidecar** | Protecting upstream clusters, outlier detection, retry policies | Does not replace app AuthZ, budgets, or business context |
+| **Background worker** | Jobs calling batch/third-party APIs | Needs retry queues and idempotency |
+| **Database access layer** | Mitigating unhealthy DBs/proxies | Must not mask uncertain transaction commit states |
 
-### Chọn phạm vi breaker
+### Choosing Breaker Scope
 
-- **Per dependency/service:** phù hợp khi phần lớn endpoint của một service có cùng failure mode.
-- **Per endpoint/method:** tránh method báo cáo nặng làm tê liệt method health đơn giản.
-- **Per instance/zone:** giảm tác động khi một node/region lỗi nhưng các node khác vẫn tốt.
-- **Per tenant/caller:** đôi khi giúp cô lập hành vi lạm dụng/quota, nhưng **không nên dùng chung khái niệm này để thay authorization hoặc rate limiting**.
+- **Per dependency/service:** fits when most endpoints on a service share failure modes.
+- **Per endpoint/method:** stops heavy reporting endpoints from tripping simple health methods.
+- **Per instance/zone:** contains failures when one node/region breaks while others stay healthy.
+- **Per tenant/caller:** occasionally helps isolate abuse/quotas, though **never use it to replace authorization or rate limiting**.
 
-**Breaker scope phải phản ánh fault domain.** Nếu ba region độc lập nhưng dùng một breaker toàn cầu, region A lỗi có thể làm request tới B/C khỏe cũng bị từ chối. Ngược lại, nếu mỗi pod giữ trạng thái hoàn toàn riêng, quá nhiều pod cùng HALF_OPEN có thể tạo **probe stampede**.
+**Breaker scope must match fault domains.** Using one global breaker across three independent regions lets Region A's failure reject calls to healthy Regions B and C. Conversely, completely isolated per-Pod breakers can trigger a **probe stampede** when many Pods enter `HALF_OPEN` simultaneously.
 
-## 11. Chọn loại lỗi nào được tính vào circuit breaker?
+## 11. Which Errors Should Count Toward a Circuit Breaker?
 
-Không phải mọi phản hồi không thành công đều chứng minh dependency mất khả năng phục vụ. Ví dụ **401/403** thường thể hiện caller thiếu thông tin xác thực/quyền; mở circuit breaker vì user nhập sai token có thể tạo một điểm gây từ chối dịch vụ.
+Not every non-success response proves a dependency is unhealthy. For example, **`401`/`403`** usually means the caller lacked credentials or permissions; tripping a shared breaker because users send bad tokens creates a self-inflicted denial of service.
 
-| Tín hiệu | Thường nên xem như | Lưu ý |
+| Signal | Usually Treat As | Note |
 |---|---|---|
-| **Connection refused, reset, timeout** | Dấu hiệu lỗi network/dependency tùy nguồn | Phân biệt DNS, TLS trust, firewall policy và stale socket |
-| **HTTP 500, 502, 503, 504** | Có thể tính là lỗi downstream | 502/504 có thể do gateway hoặc upstream; phân loại theo hop |
-| **HTTP 429** | Hạn mức/quota hoặc overload, không nhất thiết lỗi hạ tầng | Tôn trọng Retry-After khi phù hợp, không retry ồ ạt |
-| **HTTP 400/401/403/404** | Thường là kết quả client/policy hoặc không tìm thấy | Không mặc định tăng breaker failure rate |
-| **gRPC UNAVAILABLE** | Có thể là lỗi tạm thời/unreachable | Xem retry semantics, peer/transport |
-| **gRPC DEADLINE_EXCEEDED** | Có thể là chậm/lỗi tài nguyên hoặc budget quá ngắn | Xem request duration và điểm áp deadline |
-| **gRPC RESOURCE_EXHAUSTED** | Có thể là quota hay overload | Phân biệt caller vượt quota với backend bị quá tải |
-| **gRPC UNAUTHENTICATED/PERMISSION_DENIED** | Thường là từ chối truy cập đúng chính sách | Không mở breaker chỉ vì người dùng không có quyền |
-| **gRPC CANCELLED** | Thường có thể do client chủ động hủy | Không tự coi server lỗi |
-| **Success response có dữ liệu sai** | Lỗi nghiệp vụ cần validation riêng | Một HTTP 200 không chứng minh dependency khỏe toàn diện |
+| **Connection refused, reset, timeout** | Network/dependency fault depending on source | Separate DNS, TLS trust, firewall policy, stale sockets |
+| **HTTP 500, 502, 503, 504** | Potential downstream failure | 502/504 may originate at gateway or upstream; classify by hop |
+| **HTTP 429** | Rate/quota limit or overload, not always infra outage | Honor `Retry-After`; do not retry aggressively |
+| **HTTP 400/401/403/404** | Usually caller/policy or missing resource | Do not inflate breaker failure rates by default |
+| **gRPC `UNAVAILABLE`** | Potential transient/unreachable error | Check retry semantics, peer/transport |
+| **gRPC `DEADLINE_EXCEEDED`** | Slowness/resource error or overly tight budget | Check duration and where deadline was set |
+| **gRPC `RESOURCE_EXHAUSTED`** | Quota or overload | Separate caller over-quota from overloaded backend |
+| **gRPC `UNAUTHENTICATED`/`PERMISSION_DENIED`** | Policy-compliant access denial | Never open breaker over unauthorized callers |
+| **gRPC `CANCELLED`** | Often caller-initiated abort | Do not assume server error |
+| **Success response with bad data** | Business error needing separate validation | HTTP 200 does not prove total dependency health |
 
-**Phải phân biệt lỗi của caller với lỗi của dependency.** Policy không nên cho phép một client không được xác thực tạo ra hàng nghìn 401 rồi làm OPEN breaker dùng chung cho mọi người dùng hợp lệ.
+**Separate caller errors from dependency errors.** Policies must never let an unauthenticated client trigger thousands of 401s and trip a shared breaker affecting legitimate users.
 
-### Gọi lỗi là transient hay permanent?
+### Transient vs. Permanent Errors
 
-- **Transient:** kết nối hoặc dịch vụ có thể hồi phục sau thời gian ngắn, ví dụ một node đang chuyển đổi.
-- **Permanent/semantic:** request thiếu quyền, sai input, resource không tồn tại theo nghiệp vụ.
-- **Unknown:** không đủ log hoặc dữ liệu phản hồi để phân loại.
+- **Transient:** connection or service may recover shortly, e.g., during node failover.
+- **Permanent/semantic:** unauthorized request, invalid input, missing business resource.
+- **Unknown:** insufficient logs or response detail to classify.
 
-Timeout, retry và breaker cần dùng **bảng phân loại nhất quán nhưng có khả năng hiệu chỉnh theo từng dependency**.
+Timeouts, retries, and breakers need a **consistent yet per-dependency tunable classification table**.
 
-## 12. Cửa sổ đo lỗi và ngưỡng mở circuit
+## 12. Observation Windows and Tripping Thresholds
 
-Breaker không nên OPEN vì một lỗi ngẫu nhiên khi có tổng số request rất thấp. Một số implementation kết hợp **sliding window**, **minimum number of calls**, **failure rate** và **slow call rate**.
+A breaker should not trip OPEN from one random error during very low traffic. Implementations often combine **sliding windows**, **minimum call counts**, **failure rates**, and **slow-call rates**.
 
 ~~~text
-Policy minh họa cho service A (không phải mặc định production)
+Illustrative policy for Service A (not production default)
 
-Observation window:       60 giây
+Observation window:       60 seconds
 Minimum observed calls:   20
 Failure-rate threshold:   >= 50%
-Open-state wait:          30 giây
-Half-open probe limit:    3 lời gọi đồng thời có kiểm soát
-Recovery decision:       Theo tiêu chí đủ số probe và kết quả
+Open-state wait:          30 seconds
+Half-open probe limit:    3 controlled concurrent calls
+Recovery decision:        Based on required probe count and outcomes
 ~~~
 
-| Thông số | Điều cần cân nhắc |
+| Parameter | Considerations |
 |---|---|
-| **Count-based/time-based window** | Tính trên N lời gọi gần nhất hay trong T giây |
-| **Minimum calls** | Tránh một lỗi duy nhất trong dịch vụ ít traffic làm mở circuit |
-| **Failure rate threshold** | Ngưỡng phù hợp baseline và tỉ lệ lỗi chấp nhận |
-| **Slow-call threshold** | Có nên nhận diện lời gọi quá chậm dù chưa thất bại? |
-| **Open wait duration** | Quá ngắn tạo thăm dò liên tục; quá dài kéo dài gián đoạn |
-| **Half-open permitted calls** | Tránh tất cả caller cùng đẩy tải khi hồi phục |
-| **Result classification** | 401/403/429/deadline phải xử lý theo ngữ cảnh |
+| **Count-based/time-based window** | Evaluated over last N calls vs. last T seconds |
+| **Minimum calls** | Prevents one error on low-traffic services from tripping |
+| **Failure rate threshold** | Matches baseline and acceptable error rates |
+| **Slow-call threshold** | Should overly slow calls count even before failing? |
+| **Open wait duration** | Too short probes constantly; too long extends outages |
+| **Half-open permitted calls** | Stops callers flooding recovering dependencies |
+| **Result classification** | Handle 401/403/429/deadlines contextually |
 
-### Ví dụ tính failure rate
+### Failure-Rate Calculation Example
 
-Nếu một cửa sổ hợp lệ ghi 40 lời gọi, có 24 lỗi thuộc nhóm đã chọn:
+If a valid window records 40 calls with 24 classified failures:
 
 ~~~text
 Failure rate = 24 / 40 * 100% = 60%
 ~~~
 
-Nếu policy mở khi **failure rate >= 50%** sau tối thiểu 20 lời gọi, kết quả này **đủ điều kiện kích hoạt theo mẫu**. Nhưng trạng thái thực còn phụ thuộc thời gian cập nhật, loại lỗi, giới hạn do library thiết lập và khả năng có một breaker được buộc OPEN/DISABLED.
+With a policy tripping at **failure rate >= 50%** after at least 20 calls, this **meets the trigger condition in the example**. Actual state also depends on update timing, error categories, library bounds, and manual `FORCED_OPEN`/`DISABLED` overrides.
 
-**Một API ít traffic không nên mặc định đợi đủ 20 request mới bảo vệ được service.** Có thể cần health-based routing/other signals hoặc chính sách riêng, được thiết kế cẩn thận để tránh false positives.
+**Low-traffic APIs should not blindly wait for 20 failures before protecting services.** Health-based routing, external signals, or tailored policies may be needed—carefully designed to avoid false positives.
 
-## 13. HALF_OPEN: khôi phục có kiểm soát
+## 13. `HALF_OPEN`: Controlled Recovery
 
-Một lỗi dễ mắc là vừa hết 30 giây chờ OPEN đã cho **toàn bộ** traffic đi tới dependency đang hồi phục. Nếu nhiều instance/gateway đồng loạt thử, backend có thể bị quá tải ngay khi vừa khởi động lại.
+A classic mistake is releasing **all** traffic onto a recovering dependency the instant a 30-second OPEN timer expires. Multiple gateways/instances resuming simultaneously can immediately knock the newly restarted backend back down.
 
 ~~~text
 OPEN
@@ -381,17 +381,17 @@ HALF_OPEN
   +-- Other requests: reject/queue/fallback per policy
 ~~~
 
-### Những điều cần bảo đảm
+### Guarantees to Enforce
 
-1. **Probe không gây tác dụng phụ nguy hiểm.** Nếu dùng health-check riêng, phải có phép xác minh phù hợp; nếu dùng real traffic, chọn cách đánh giá và idempotency cẩn thận.
-2. **Giới hạn đồng thời** ở HALF_OPEN, đặc biệt khi nhiều replica cùng giữ breaker state.
-3. **Kiểm tra đủ bằng chứng**: một kết nối TCP thành công không chứng minh DB hoặc API đã phục hồi.
-4. Có **backoff/jitter** ở probe/recovery khi phù hợp để tránh synchronized retry.
-5. Khi CLOSED, vẫn duy trì rate limit và bulkhead thay vì xả toàn bộ hàng đợi cũ vào backend.
+1. **Probes must not trigger dangerous side effects.** Dedicated health checks need proper verification; using live traffic requires careful evaluation and idempotency.
+2. **Limit concurrency** in `HALF_OPEN`, especially across multiple replicas holding independent breaker state.
+3. **Require sufficient evidence**: a successful TCP connect does not prove the DB or API is healthy.
+4. Apply **backoff/jitter** to probes/recovery where appropriate to avoid synchronized retries.
+5. Once `CLOSED`, keep rate limits and bulkheads active rather than dumping queued traffic onto the backend.
 
-**Half-open không phải quyền bỏ qua authorization.** Mọi probe/request hợp lệ vẫn phải được xác thực, phân quyền và ghi nhận theo chính sách.
+**Half-open never exempts requests from authorization.** Every probe/request must still authenticate, authorize, and log per policy.
 
-## 14. Pseudocode của circuit breaker có xét deadline
+## 14. Pseudocode for a Deadline-Aware Circuit Breaker
 
 ~~~text
 function callDependency(request, context):
@@ -420,15 +420,15 @@ function callDependency(request, context):
         permit.release()
 ~~~
 
-Pseudocode minh họa **quan hệ giữa deadline, breaker và quyền gọi**, không phải implementation đầy đủ. Trên thực tế cần xử lý thread safety, state race, cleanup, exception mapping, clock, metrics, resource pool và semantics của fallback. **Không được để fallback hoặc breaker bypass quyền truy cập**.
+This pseudocode illustrates **interactions among deadlines, breakers, and permissions**, not a full implementation. Real implementations must manage thread safety, state races, cleanup, exception mapping, clocks, metrics, resource pools, and fallback semantics. **Never let fallbacks or breakers bypass access permissions.**
 
-## 15. Retry: vì sao thử lại có thể làm sự cố tệ hơn?
+## 15. Retries: Why Trying Again Can Worsen Outages
 
-Retry có thể hữu ích khi gặp lỗi **tạm thời** như connection reset trong quá trình chuyển node hoặc HTTP 503 khi dịch vụ đang bảo trì ngắn. Nhưng retry **tiêu thụ thêm tài nguyên**, và nếu nhiều tầng đồng thời retry thì tải có thể tăng theo cấp số nhân.
+Retries help recover from **transient** glitches like connection resets during node rotation or brief HTTP 503 maintenance windows. Yet retries **consume extra resources**, and uncoordinated retries across layers amplify load exponentially.
 
-### Ví dụ khuếch đại tải
+### Load Amplification Example
 
-Giả sử client có **tối đa 3 attempts** cho một request, gateway cũng có tối đa 3 attempts tới service A, và service A lại có tối đa 3 attempts tới database:
+Suppose a client retries up to **3 attempts**, the gateway makes up to 3 attempts to Service A, and Service A makes up to 3 attempts to the database:
 
 ~~~text
 Client:     3 attempts
@@ -438,68 +438,68 @@ Service A:  3 attempts per gateway attempt
 Worst-case attempt count toward DB:
 3 * 3 * 3 = 27 attempts
 
-Đây là số lượng khả dĩ theo cấu hình ví dụ,
-không phải số request chắc chắn trong mọi tình huống.
+This is the maximum possible under the example config,
+not a guaranteed count in every failure mode.
 ~~~
 
-Nếu tất cả những attempt này xảy ra khi DB đang quá tải, **27 nỗ lực từ một request gốc** có thể làm tình trạng nghiêm trọng hơn. Vấn đề không nằm ở giao thức HTTP/gRPC mà ở **thiếu chính sách retry toàn chuỗi**.
+If all attempts fire while the DB is overloaded, **27 attempts per user request** worsen the collapse. The root flaw is not HTTP/gRPC, but **lacking an end-to-end retry policy**.
 
-### Điều kiện retry có trách nhiệm
+### Conditions for Responsible Retries
 
-1. **Chỉ retry lỗi phù hợp**, không retry mù mọi 4xx hoặc lỗi authentication.
-2. Xem lời gọi có **idempotent** hay được bảo vệ bởi idempotency key/transaction semantics không.
-3. Giới hạn **số attempt**, tổng thời gian và ngân sách retry trong một đơn vị thời gian.
-4. Dùng **backoff và jitter**, tránh hàng nghìn client đồng thời thử lại.
-5. Tính timeout cho **mỗi attempt** bên trong **end-to-end deadline còn lại**.
-6. Tôn trọng tín hiệu giới hạn tải như **Retry-After** khi giao thức/ứng dụng hỗ trợ.
-7. Không retry khi circuit breaker OPEN nếu đường gọi đó không được chính sách cho phép thăm dò.
-8. Đo **retry attempt rate, successful-after-retry, failed retry, downstream load** và tác động lên latency.
+1. **Retry only eligible errors**—never blindly retry 4xx or auth failures.
+2. Check whether the call is **idempotent** or guarded by idempotency keys/transaction semantics.
+3. Bound **attempt counts**, total duration, and retry budgets per time unit.
+4. Use **backoff and jitter** so thousands of clients do not retry in lockstep.
+5. Size **per-attempt timeouts** inside the **remaining end-to-end deadline**.
+6. Honor load signals like **`Retry-After`** when supported.
+7. Never retry when a circuit breaker is `OPEN` unless explicitly acting as an authorized recovery probe.
+8. Measure **retry attempt rates, success-after-retry, failed retries, downstream load**, and latency impact.
 
-**Ngừng chờ một request không đồng nghĩa server chưa thực hiện hành động.** Với giao dịch ghi dữ liệu, timeout có thể khiến client không biết đã commit hay chưa; nếu retry không an toàn có thể tạo bản ghi/thanh toán trùng.
+**Giving up waiting does not mean the server skipped the work.** For writes, a timeout leaves commit status uncertain; unsafe retries create duplicate records or double charges.
 
-## 16. Exponential backoff, jitter và retry budget
+## 16. Exponential Backoff, Jitter, and Retry Budgets
 
-**Exponential backoff** tăng khoảng chờ giữa các lần retry. **Jitter** thêm biến thiên để nhiều client không thử lại cùng thời điểm. Một phương án minh họa:
+**Exponential backoff** widens gaps between retries. **Jitter** adds randomness so clients do not collide at identical timestamps. Illustrative formula:
 
 ~~~text
 baseDelay = 100 ms
-maxDelay  = 2.000 ms
+maxDelay  = 2,000 ms
 
 delayBeforeAttempt(n) =
     random(0, min(maxDelay, baseDelay * 2^(n-1)))
 
-Chỉ thử lại nếu:
-- loại lỗi được phép retry;
-- operation an toàn khi retry;
-- circuit breaker cho phép;
-- còn attempts budget;
-- còn đủ deadline budget cho delay + attempt.
+Retry only if:
+- error class is retryable;
+- operation is safe to retry;
+- circuit breaker permits;
+- attempt budget remains;
+- remaining deadline covers delay + attempt.
 ~~~
 
-Ví dụ trên là **full jitter** theo mô hình tổng quát, không phải cấu hình mặc định cần sao chép. Một số thư viện có sẵn nhiều biến thể exponential/decorrelated jitter; cần hiểu đơn vị, điều kiện tràn số, cách tính số lần retry và cách hủy lịch retry khi request đã hết deadline.
+This illustrates **full jitter** conceptually, not a copy-paste default. Libraries offer several exponential/decorrelated jitter variants; verify units, integer overflow guards, attempt counting, and cancelling pending retries when deadlines expire.
 
-### Retry budget theo tải
+### Load-Based Retry Budgets
 
-Giả sử hệ thống cho phép retry traffic trong khoảng **một tỷ lệ có giới hạn** so với traffic gốc đang phục vụ, thay vì để tất cả request tự retry nhiều lần khi lỗi. Chính sách có thể dùng **token bucket** hoặc quota tương đương. Mục tiêu là **không làm backend mất khả năng phục hồi** chỉ vì client muốn có kết quả bằng mọi giá.
+Allow retry traffic up to a **bounded ratio** relative to healthy baseline traffic rather than letting every failing request multiply indefinitely. Token buckets or equivalent quotas can enforce this. The goal is **never starving backend recovery** just because clients insist on results.
 
-**Rate limiting và retry budget không đồng nghĩa nhau:** rate limit giới hạn tổng lưu lượng hoặc request cho một caller/operation; retry budget giới hạn phần tải **bổ sung vì cố gắng lại**.
+**Rate limiting and retry budgets are different:** rate limits cap total traffic/requests for a caller/operation; retry budgets cap the **extra load generated by retries**.
 
-### Idempotency phải kiểm chứng ở nghiệp vụ
+### Verify Idempotency at the Business Layer
 
-| Tác vụ | Retry an toàn không? | Kiểm soát cần thiết |
+| Operation | Safe to Retry? | Required Controls |
 |---|---|---|
-| GET thông tin đã được ủy quyền | Thường thuận lợi hơn, nếu không có tác dụng phụ | Timeout và cache/consistency policy |
-| Đọc danh sách lớn | Có thể, nhưng tốn tài nguyên | Pagination, quotas, request budget |
-| Tạo đơn hàng | Không mặc nhiên | Idempotency key, deduplication, transaction state |
-| Gửi thông báo/email | Không mặc nhiên | Outbox/deduplication và trạng thái gửi |
-| Thanh toán | Không retry mù | Idempotency, transaction reconciliation và audit |
-| Stream ghi nhiều thông điệp | Tùy protocol và state | Resume token/sequence numbers hoặc retry ở mức nghiệp vụ |
+| Authorized `GET` | Generally favorable if side-effect-free | Timeouts and cache/consistency policy |
+| Large list read | Possibly, yet resource-heavy | Pagination, quotas, request budgets |
+| Order creation | Not automatically | Idempotency keys, deduplication, transaction state |
+| Sending notifications/emails | Not automatically | Outbox/deduplication and delivery state |
+| Payments | Never retry blindly | Idempotency, transaction reconciliation, auditing |
+| Multi-message write stream | Depends on protocol and state | Resume tokens/sequence numbers or business-level retries |
 
-**Tính idempotent của HTTP method không thay thế hợp đồng nghiệp vụ**: một GET bị thiết kế có side effect hoặc một POST đã có idempotency key cần đánh giá theo implementation thật.
+**HTTP method idempotency does not replace business contracts**: a poorly designed side-effecting `GET` or an idempotency-keyed `POST` must be evaluated against real implementation.
 
-## 17. Thứ tự áp dụng timeout, retry, breaker và bulkhead
+## 17. Ordering Timeouts, Retries, Breakers, and Bulkheads
 
-Một hệ thống nên xem các cơ chế resilience là **nhiều vòng bảo vệ có quan hệ**, không phải từng checkbox bật độc lập.
+Treat resilience mechanisms as **interlocking rings of defense**, not independent checkboxes.
 
 ~~~text
   Request + authenticated principal
@@ -525,22 +525,22 @@ Một hệ thống nên xem các cơ chế resilience là **nhiều vòng bảo 
       Metrics / breaker update
 ~~~
 
-**Sơ đồ là logic minh họa, không phải thứ tự cố định của mọi framework.** Một số thư viện bọc breaker bên ngoài retry để tính **một request tổng**, số khác đặt breaker bên trong để tính **từng attempt**. Hai cách có thể cho failure rate và hành vi thăm dò rất khác nhau.
+**Diagram shows illustrative logic, not a mandatory order across frameworks.** Some libraries wrap the breaker outside retries to count **one logical request**, while others place the breaker inside retries to count **each attempt**. Both yield noticeably different failure rates and probe behaviors.
 
-### Hai lựa chọn cần ra quyết định
+### Two Design Choices to Decide Explicitly
 
-| Thiết kế | Hệ quả có thể |
+| Design | Potential Consequence |
 |---|---|
-| **Breaker ngoài retry** | Breaker có thể thấy một kết quả cuối sau nhiều attempt; phải có metrics riêng về attempt load |
-| **Breaker trong retry** | Mỗi attempt có thể ảnh hưởng trạng thái breaker; dễ mở hơn nếu nhiều retry lỗi cùng lúc |
+| **Breaker outside retries** | Breaker sees one final outcome after retries; requires separate attempt-load metrics |
+| **Breaker inside retries** | Every attempt updates breaker state; trips faster when retries fail together |
 
-**Không có thứ tự luôn đúng.** Hãy kiểm tra semantics và mục tiêu: bạn muốn bảo vệ dependency khỏi nhiều **attempt**, hay muốn đánh giá tỷ lệ thất bại của những **request logic**? Trong mọi trường hợp cần đo cả hai và giữ deadline/quotas xuyên suốt.
+**Neither order is universally right.** Check semantics and intent: are you protecting the dependency from excessive **attempts**, or metering failure rates of **logical requests**? Either way, measure both and preserve deadlines/quotas end-to-end.
 
-## 18. Bulkhead: cô lập vùng lỗi
+## 18. Bulkheads: Isolating Failure Domains
 
-**Bulkhead** là chia tài nguyên thành các khoang, để một dependency hoặc nhóm request bị lỗi không tiêu thụ hết tài nguyên của các chức năng khác.
+A **bulkhead** partitions resources into compartments so one failing dependency or request class cannot consume capacity needed by others.
 
-### Ví dụ một API có ba dependency
+### Example API with Three Dependencies
 
 ~~~text
                  API Service
@@ -553,161 +553,161 @@ Một hệ thống nên xem các cơ chế resilience là **nhiều vòng bảo 
        Payment DB    Search svc   Analytics DB
 ~~~
 
-Số slot là ví dụ. Nếu reporting chậm, **reporting pool** có thể đầy và từ chối nhanh request báo cáo, thay vì chiếm hết worker khiến **payment hoặc search** cũng ngừng.
+Slot counts are illustrative. If reporting slows down, the **reporting pool** fills and fails fast on report requests instead of exhausting workers and breaking **payments or search**.
 
-### Bulkhead bổ trợ breaker thế nào?
+### How Bulkheads Complement Breakers
 
-- **Breaker** giảm lời gọi tới dependency đã xác định là không khỏe.
-- **Bulkhead** giới hạn mức tài nguyên dependency đó được phép chiếm **ngay cả khi breaker còn CLOSED**.
-- **Rate limit** giới hạn tốc độ request theo caller/operation.
-- **Queue limit** tránh hàng chờ tăng vô hạn.
-- **Timeout** giúp trả lại tài nguyên đã cấp sau một khoảng chờ.
+- **Breakers** cut calls to dependencies identified as unhealthy.
+- **Bulkheads** cap how many resources a dependency may occupy **even while the breaker stays `CLOSED`**.
+- **Rate limits** cap request rates by caller/operation.
+- **Queue limits** stop queues from growing without bound.
+- **Timeouts** reclaim allocated slots after bounded waits.
 
-Không nên đặt queue capacity rất lớn để “hạn chế lỗi 503” khi service không có đủ throughput. **Queueing kéo dài có thể khiến mọi request hết deadline trước khi được thực hiện**, còn memory áp lực hơn.
+Never size huge queues just to "hide 503 errors" when throughput is insufficient. **Long queues cause every request to expire before reaching workers**, adding memory pressure too.
 
-## 19. Load shedding, backpressure và overload protection
+## 19. Load Shedding, Backpressure, and Overload Protection
 
-Khi tài nguyên đã gần cạn, **load shedding** chủ động từ chối một số request để phần được phục vụ còn đáp ứng SLO. **Backpressure** cho phép một thành phần báo cho phía gửi biết nó không thể nhận thêm dữ liệu nhanh như trước.
+Near saturation, **load shedding** proactively drops excess requests so served requests meet SLOs. **Backpressure** signals senders to slow down because downstream receivers cannot keep pace.
 
-| Cơ chế | Lớp sử dụng | Ví dụ |
+| Mechanism | Layer Used | Example |
 |---|---|---|
-| **Rate limiting** | Gateway/app | Hạn số request/phút theo tenant và method |
-| **Concurrency cap** | Ingress/service | Giới hạn in-flight RPC theo operation |
-| **Load shedding** | Gateway/backend | Trả lỗi quá tải có cấu trúc, không xếp hàng vô hạn |
-| **Backpressure** | Stream/queue/broker | Chỉ nhận dữ liệu theo tốc độ xử lý |
-| **Circuit breaker** | Client/upstream | Từ chối nhanh khi dependency đang lỗi |
-| **Bulkhead** | Service/resource pool | Tách slot cho luồng quan trọng |
+| **Rate limiting** | Gateway/app | Requests/min cap per tenant and method |
+| **Concurrency cap** | Ingress/service | In-flight RPC limit per operation |
+| **Load shedding** | Gateway/backend | Return structured overload errors instead of unbounded queuing |
+| **Backpressure** | Streams/queues/brokers | Ingest data only at processing speed |
+| **Circuit breaker** | Client/upstream | Fail fast when dependency is unhealthy |
+| **Bulkhead** | Service/resource pool | Reserve dedicated slots for critical paths |
 
-### Phản hồi lỗi có điều khiển
+### Controlled Error Signaling
 
-HTTP **429** thường thể hiện vượt hạn mức phía client; **503** thường thể hiện dịch vụ chưa sẵn sàng/quá tải. Với gRPC, **RESOURCE_EXHAUSTED** hoặc **UNAVAILABLE** có thể được dùng theo semantics và hợp đồng API. Không nên đổi mọi lỗi thành **500** vì client không phân biệt được nên retry hay dừng.
+HTTP **`429`** typically signals client quota limits; **`503`** signals temporary service unavailability/overload. In gRPC, **`RESOURCE_EXHAUSTED`** or **`UNAVAILABLE`** align with protocol semantics and API contracts. Never collapse every failure into **`500`**, leaving clients unable to tell whether to back off or abort.
 
-**Thống nhất retry policy với tín hiệu overload.** Nếu server trả 429/503 để giảm tải nhưng SDK lập tức retry nhiều lần, chính sách bảo vệ có thể bị vô hiệu hóa trên thực tế.
+**Align retry policies with overload signals.** If a server returns 429/503 to shed load while SDKs immediately retry several times, protection collapses.
 
-## 20. Fallback: chỉ dùng khi an toàn về quyền và dữ liệu
+## 20. Fallbacks: Use Only When Safe for Permissions and Data
 
-Fallback có thể là phục vụ từ cache, trả dữ liệu đọc-only đã có, chuyển sang vùng dự phòng hoặc tạm ẩn chức năng không trọng yếu. Nhưng **trả một kết quả mặc định** không phải lúc nào cũng đúng.
+Fallbacks include serving cached data, returning stale read-only views, failing over to standby regions, or hiding non-essential widgets. Yet **returning a default response** is not always safe.
 
-### Ví dụ fallback có điều kiện
+### Conditional Fallback Examples
 
-| Chức năng | Phương án có thể phù hợp | Trường hợp không nên |
+| Feature | Potentially Suitable Approach | When Unsuitable |
 |---|---|---|
-| Danh sách sản phẩm công khai | Cache có TTL và độ mới phù hợp | Cache có dữ liệu riêng tư không theo tenant |
-| Gợi ý nội dung | Bỏ qua gợi ý, giữ trang chính | Tự suy quyền truy cập từ kết quả gợi ý |
-| Trạng thái hàng tồn | Hiển thị dữ liệu cũ có nhãn nếu nghiệp vụ cho phép | Dùng tồn kho cũ để xác nhận đặt hàng không kiểm chứng |
-| Phê duyệt giao dịch | Từ chối/đưa vào trạng thái pending an toàn | Tự động chấp nhận khi service kiểm tra quyền lỗi |
-| Xác thực/phân quyền | **Fail closed** theo chính sách rủi ro | Cho phép truy cập vì identity service không trả lời |
-| Hệ thống analytics | Queue/defer công việc có kiểm soát | Lưu payload vô hạn hoặc mất audit |
+| Public product catalog | Cache with appropriate TTL and freshness | Cache mixing private non-tenant-scoped data |
+| Content recommendations | Omit recommendations, keep main page | Inferring access permissions from recommendations |
+| Inventory status | Show labeled stale status if business permits | Confirming orders against unverified stale stock |
+| Transaction approval | Reject or move to safe pending state | Auto-approving when permission service errors |
+| Authentication/authorization | **Fail closed** per risk policy | Allowing access because identity service timed out |
+| Analytics pipeline | Bounded queuing/deferral | Unbounded payload buffering or dropping audits |
 
-### Rủi ro security đặc biệt
+### Special Security Risks
 
-Nếu dependency xác thực/authorization bị lỗi, fallback “allow by default” có thể biến **availability problem thành unauthorized access**. Với chức năng nhạy cảm, ưu tiên **fail closed** hoặc workflow khôi phục được kiểm soát. Nếu hệ thống có quyết định authorization được cache, phải xác định **TTL, phạm vi identity/resource, revocation behavior và rủi ro dùng quyền cũ**.
+If authN/authZ dependencies fail, an "allow by default" fallback turns an **availability failure into unauthorized access**. For sensitive operations, enforce **fail closed** or controlled recovery workflows. If authorization decisions are cached, define **TTLs, identity/resource scope, revocation behavior, and stale-permission risk**.
 
-**Fallback phải có hợp đồng dữ liệu rõ**: nguồn, tuổi dữ liệu, tenant, quyền, mức độ hoàn chỉnh và cách báo user. Không bao giờ trả kết quả của tenant khác chỉ để tránh HTTP/gRPC error.
+**Fallbacks require an explicit data contract**: source, staleness, tenant, permissions, completeness, and user disclosure. Never return another tenant's data just to avoid an HTTP/gRPC error.
 
-## 21. Timeout và circuit breaker trong VPN/hybrid cloud
+## 21. Timeouts and Circuit Breakers in VPN/Hybrid Cloud
 
-Hệ thống hybrid có thể gặp những thời gian khôi phục khác biệt khi route, BGP và VPN thay đổi. Ví dụ on-prem app gọi database hoặc identity API ở cloud qua hai tunnel:
+Hybrid architectures see varying recovery times as routes, BGP, and VPNs shift. Suppose an on-prem app calls a cloud database or identity API across two tunnels:
 
 ~~~text
 On-prem App -> FW -> VPN Tunnel A -> Cloud Hub -> Auth API
                        ||
                  VPN Tunnel B
                        ||
-             Backup path khi A lỗi
+             Backup path when A fails
 ~~~
 
-### Khi tunnel A mất
+### When Tunnel A Drops
 
-1. Monitoring nhận tín hiệu link/SA/BGP của đường A.
-2. Route/FIB thay đổi sang đường B, có thể cần thời gian hội tụ.
-3. Một số connection TCP/TLS có thể bị reset/timeout hoặc có return path khác.
-4. Client library có thể mở lại connection qua đường mới.
-5. Nếu breaker OPEN quá lâu trên **cả service**, dù B đã khỏe, recovery có thể chậm thêm.
+1. Monitoring detects link/SA/BGP failure on Path A.
+2. Routes/FIB shift toward Path B, requiring convergence time.
+3. Some TCP/TLS connections may reset/timeout or hit asymmetric return paths.
+4. Client libraries open fresh connections over the new path.
+5. If a service-wide breaker stays `OPEN` too long, recovery drags on even after Path B stabilizes.
 
-### Câu hỏi thiết kế
+### Design Questions
 
-- Circuit breaker theo **service logic** hay theo **endpoint/gateway/region**?
-- Có **health-based routing** để tránh node/tunnel lỗi trước khi breaker mở?
-- Per-attempt timeout có đủ ngắn để không giữ request quá SLO, nhưng đủ dài cho failover được dự kiến?
-- Session state của firewall, NAT và TLS có hỗ trợ đường đi mới không?
-- Khi retry, có **connection reuse stale hoặc DNS cache** khiến client tiếp tục dùng endpoint không khỏe?
-- Một đường dự phòng có cùng trust/TLS/ACL với đường chính hay không?
+- Is the breaker scoped per **logical service** or per **endpoint/gateway/region**?
+- Does **health-based routing** bypass bad nodes/tunnels before the breaker trips?
+- Are per-attempt timeouts short enough to protect SLOs yet long enough to survive expected failover?
+- Do firewall, NAT, and TLS session states support the alternate path?
+- On retry, do **stale pooled connections or DNS caches** keep hitting the broken endpoint?
+- Does the backup path enforce identical trust/TLS/ACLs as the primary path?
 
-**Circuit breaker không tự sửa định tuyến hoặc VPN SA.** Nó chỉ giúp kiểm soát mức lời gọi; root cause vẫn cần điều tra network path, DNS, TLS và application behavior.
+**Circuit breakers do not fix routing or VPN SAs.** They only throttle call attempts; root causes still require inspecting network paths, DNS, TLS, and app behavior.
 
-## 22. Tương tác với DNS, service discovery và health checks
+## 22. Interactions with DNS, Service Discovery, and Health Checks
 
-Một dịch vụ có nhiều địa chỉ IP/backend. Nếu client chỉ giữ một connection tới node cũ hoặc DNS cache chưa cập nhật, thời gian chờ có thể tăng dù các node khác vẫn khỏe.
+Services often expose multiple IPs/backends. If clients pin one connection to an old node or hold stale DNS caches, wait times climb even when healthy nodes exist.
 
-| Thành phần | Lỗi thường gặp | Biện pháp |
+| Component | Common Failure | Mitigation |
 |---|---|---|
-| **DNS resolver** | Timeout, NXDOMAIN/SERVFAIL, cached stale records | Metrics theo resolver, TTL, discovery policy |
-| **Client connection pool** | Reuse socket cũ, không thay endpoint | Max connection age/idle, error handling theo SDK |
-| **Load balancer** | Health check chỉ TCP OK trong khi app chậm | Health check phản ánh readiness đúng, không quá tốn tài nguyên |
-| **Service discovery** | Node đã rút nhưng client còn kết nối | Deregistration, draining và endpoint update |
-| **Circuit breaker** | OPEN toàn service vì chỉ một node lỗi | Scope theo failure domain và route alternatives |
-| **Health probe** | Probe quá nhiều hoặc quá ít | Giới hạn tần suất, phân biệt liveness/readiness |
+| **DNS resolver** | Timeouts, `NXDOMAIN`/`SERVFAIL`, stale caches | Resolver metrics, sensible TTLs, discovery policies |
+| **Client connection pool** | Reuses dead sockets, skips new endpoints | Max connection age/idle caps, SDK error eviction |
+| **Load balancer** | TCP-only checks pass while app hangs | Accurate readiness checks without heavy load |
+| **Service discovery** | Node drained yet clients stay connected | Deregistration, draining, endpoint refresh |
+| **Circuit breaker** | Trips whole service over one bad node | Scope to fault domains and alternate routes |
+| **Health probes** | Probing too frequently or too rarely | Bound frequency; separate liveness vs. readiness |
 
-### Liveness khác readiness
+### Liveness Differs from Readiness
 
-- **Liveness:** quá trình còn hoạt động theo một nghĩa nhất định.
-- **Readiness:** instance có sẵn sàng nhận **traffic mới** theo chính sách không.
-- **Dependency health:** các dịch vụ phụ thuộc cần thiết cho request có ở trạng thái phục vụ không.
+- **Liveness:** whether the process is fundamentally alive.
+- **Readiness:** whether an instance is ready to accept **new traffic** per policy.
+- **Dependency health:** whether required dependencies are healthy enough for requests.
 
-Nếu một readiness check gọi toàn bộ dependency theo cách **vừa tốn tải vừa phụ thuộc lẫn nhau**, sự cố một dependency có thể làm tất cả instance bị loại khỏi load balancer và gây hiệu ứng domino. Thiết kế health check phải cân bằng phạm vi và tần suất; đôi khi nên đánh giá **degraded mode** thay vì loại bỏ toàn bộ instance.
+If a readiness check probes every dependency in a **heavy, tightly coupled** way, one dependency blip can pull every healthy instance from the load balancer and trigger a domino collapse. Design health checks with bounded scope and frequency; consider **degraded mode** instead of draining the entire fleet.
 
-## 23. HTTP/2/gRPC multiplexing và giới hạn theo stream
+## 23. HTTP/2/gRPC Multiplexing and Per-Stream Limits
 
-Một kết nối HTTP/2 có thể đồng thời mang nhiều gRPC stream. Vì vậy:
+One HTTP/2 connection can multiplex many gRPC streams concurrently. Therefore:
 
-- **Connection idle timeout** không thay **per-RPC deadline**.
-- **HTTP/2 SETTINGS_MAX_CONCURRENT_STREAMS** không tự giới hạn mọi backend job/DB query khi đã có request đang chạy.
-- **GOAWAY** giúp đóng kết nối có trật tự theo ngữ nghĩa giao thức, nhưng không chứng minh RPC đã xử lý thành công.
-- **RST_STREAM/cancellation** cần được backend xử lý để tránh làm việc tiếp sau khi client bỏ chờ.
-- **Flow control** hạn dữ liệu trên stream/connection, nhưng không tự ngăn header/CPU/DB exhaustion.
+- **Connection idle timeouts** do not replace **per-RPC deadlines**.
+- **HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS`** does not automatically bound backend jobs/DB queries once requests start.
+- **`GOAWAY`** closes connections gracefully per protocol rules, yet does not prove in-flight RPCs succeeded.
+- **`RST_STREAM`/cancellation** must be handled by backends so work stops after clients give up.
+- **Flow control** throttles stream/connection bytes, yet does not prevent header/CPU/DB exhaustion.
 
-### Timeout cho streaming
+### Timeouts for Streaming
 
-| Kiểu RPC | Chính sách nên phân biệt |
+| RPC Type | Policies to Distinguish |
 |---|---|
-| **Unary** | Total deadline, per-attempt timeout, retry theo idempotency |
+| **Unary** | Total deadline, per-attempt timeout, idempotency-aware retries |
 | **Server streaming** | Time to first message, stream idle, total duration/bytes, cancellation |
-| **Client streaming** | Client write timeout, per-message limit, tổng message/bytes, backpressure |
-| **Bidirectional streaming** | Heartbeats/keepalive, idle policy, connection/stream lifetime và quyền theo message |
+| **Client streaming** | Client write timeout, per-message cap, total messages/bytes, backpressure |
+| **Bidirectional streaming** | Heartbeats/keepalives, idle policy, connection/stream lifetime, per-message authZ |
 
-**Không dùng một deadline ngắn như unary cho mọi stream đã được thiết kế hoạt động lâu**, nhưng cũng không cho phép stream vô hạn không có giới hạn resource/identity. Nếu liveness của stream dựa vào keepalive PING, phải hiểu **quy định server/proxy** để tránh tự tạo quá nhiều ping hoặc bị disconnect.
+**Never apply short unary deadlines to deliberately long-lived streams**, yet never allow unbounded streams lacking resource/identity caps. If stream liveness relies on keepalive PINGs, align with **server/proxy limits** to avoid excessive pings or disconnects.
 
 ### HTTP/3/QUIC
 
-Một số API qua HTTP/3 chạy trên QUIC/UDP, không dùng TCP connect theo nghĩa thông thường. **Handshake, idle timeout, stream cancellation và connection migration** có semantics riêng. Không sao chép thông số TCP timeout sang QUIC mà không kiểm tra SDK/gateway và đường mạng.
+APIs over HTTP/3 run on QUIC/UDP rather than TCP connect. **Handshakes, idle timeouts, stream cancellation, and connection migration** follow different semantics. Never copy TCP timeouts blindly to QUIC without checking SDKs/gateways and network paths.
 
-## 24. Security boundaries: timeout không được trở thành đường bỏ qua chính sách
+## 24. Security Boundaries: Timeouts Must Never Bypass Policy
 
-Khi identity service, WAF, NAC hoặc policy engine bị chậm, tổ chức có thể bị cám dỗ “tạm cho phép” để người dùng không gặp 503. Đây là điểm rủi ro cao vì timeout là **lỗi availability**, không phải quyết định **authorization allow**.
+When an identity service, WAF, NAC, or policy engine slows down, teams may feel tempted to "temporarily allow" requests to prevent 503s. This is high-risk: a timeout is an **availability error**, never an **authorization allow**.
 
-### Ma trận fail-open và fail-closed theo tình huống
+### Fail-Open vs. Fail-Closed Matrix by Scenario
 
-| Dependency | Khi không có kết quả trong deadline | Nguyên tắc bảo mật |
+| Dependency | When Unreachable Within Deadline | Security Principle |
 |---|---|---|
-| **Authentication provider** | Không xác định được danh tính mới | Không cấp phiên/role mới khi chưa xác thực |
-| **Authorization policy engine** | Không kiểm tra được quyền đối tượng nhạy cảm | Từ chối hoặc chuyển sang quy trình đã được phê duyệt |
-| **Non-critical recommendations** | Không có dữ liệu gợi ý | Bỏ qua tính năng phụ để phục vụ phần chính |
-| **Metrics/export service** | Không gửi được telemetry tức thời | Queue có giới hạn và log phù hợp, không làm mất kiểm soát truy cập |
-| **Fraud/risk engine** | Không thể đánh giá giao dịch | Policy theo mức rủi ro, có thể pending/reject thay vì tự động approve |
-| **Public read-only cache** | Upstream không khỏe | Cache với freshness/tenant policy phù hợp |
+| **Authentication provider** | Cannot verify fresh identity | Never issue new sessions/roles unauthenticated |
+| **Authorization policy engine** | Cannot verify sensitive object access | Deny or route through approved fallback workflow |
+| **Non-critical recommendations** | Missing suggestion data | Skip optional widget; serve core feature |
+| **Metrics/export service** | Telemetry send delayed | Bounded buffer and proper logging without dropping access controls |
+| **Fraud/risk engine** | Cannot score transaction | Risk-based policy: hold pending or reject, never auto-approve |
+| **Public read-only cache** | Unhealthy upstream | Serve cache within freshness/tenant rules |
 
-**Không thể đưa ra một câu “mọi timeout đều fail closed” cho mọi chức năng**: một dịch vụ hiển thị tin tức công khai có thể dùng cache an toàn. Nhưng **đối với hành động đòi xác thực/phân quyền**, không biến lỗi timeout thành bằng chứng được phép.
+**Never claim "every timeout must fail closed" universally**: a public news feed can safely serve cached content. Yet **for actions requiring authentication/authorization**, never convert a timeout into permission.
 
-### Timeout và audit logging
+### Timeouts and Audit Logging
 
-Nếu log/telemetry backend không sẵn sàng, hệ thống vẫn cần hành vi **theo chính sách lưu dấu**. Với thao tác có yêu cầu audit bắt buộc, phải xác định liệu hệ thống sẽ chặn, ghi vào buffer bền vững hay thực hiện phương án khác được kiểm soát. Không để một fallback âm thầm bỏ qua audit pháp lý hoặc lưu trữ dữ liệu nhạy cảm vô hạn.
+If log/telemetry backends go down, act according to **audit persistence policy**. Operations with mandatory audit trails must define whether to block, write to durable local buffers, or follow controlled alternatives. Never let a fallback silently bypass legal auditing or buffer sensitive data indefinitely.
 
-## 25. Logging và tracing cần có để điều tra
+## 25. Logging and Tracing Needed for Investigations
 
-Một thông báo **“request timeout”** không đủ để xác định nơi lỗi. Cần thu các mốc thời gian và quan hệ nhân quả qua nhiều hop.
+A lone **"request timeout"** message cannot locate the fault. Capture timing breakdowns and causal links across hops.
 
-### Mẫu log đã che dữ liệu
+### Redacted Log Example
 
 ~~~text
 time=2026-11-28T12:00:00+07:00
@@ -735,45 +735,45 @@ authentication_result=VERIFIED
 authorization_token=[REDACTED]
 ~~~
 
-Số **0** ở dns/connect/tls trong ví dụ có thể phản ánh **connection reuse** hoặc không có phép đo riêng; thực tế nên phân biệt **NOT_APPLICABLE/NOT_OBSERVED** với **đã đo bằng 0 ms** để không diễn giải sai.
+Zeroes for `dns`/`connect`/`tls` here may indicate **connection reuse** or unmeasured phases; in production, distinguish **`NOT_APPLICABLE`/`NOT_OBSERVED`** from **measured `0 ms`** to prevent misinterpretation.
 
-### Trường telemetry quan trọng
+### Key Telemetry Fields
 
-| Trường | Lý do |
+| Field | Reason |
 |---|---|
-| **Trace/request ID** | Liên hệ client → gateway → service → dependency |
-| **Source/caller identity** | Phân biệt lỗi theo service/tenant/role, không lưu secret |
-| **Target endpoint/zone** | Biết một node/region/VRF nào đang lỗi |
-| **Attempt number** | Nhận biết retry amplification |
-| **Original deadline / remaining** | Biết request có thể hoàn thành trong budget không |
-| **DNS/connect/TLS/pool/queue latency** | Định vị điểm nghẽn |
-| **HTTP status/gRPC status** | Phân biệt transport và nghiệp vụ |
-| **Circuit state/rejection reason** | Không nhầm breaker OPEN với network timeout |
-| **Rate/bulkhead limit** | Phân biệt quota và lỗi dependency |
-| **Fallback type/cache age** | Kiểm tra tính an toàn/cập nhật của dữ liệu phục hồi |
+| **Trace/request ID** | Correlate `client → gateway → service → dependency` |
+| **Source/caller identity** | Group faults by service/tenant/role without storing secrets |
+| **Target endpoint/zone** | Spot which node/region/VRF is failing |
+| **Attempt number** | Spot retry amplification |
+| **Original deadline / remaining** | Verify whether enough budget remained |
+| **DNS/connect/TLS/pool/queue latency** | Pinpoint the bottleneck phase |
+| **HTTP status/gRPC status** | Separate transport vs. business results |
+| **Circuit state/rejection reason** | Distinguish `OPEN` breaker from network timeout |
+| **Rate/bulkhead limit** | Separate quota exhaustion from dependency failure |
+| **Fallback type/cache age** | Verify safety/freshness of degraded data |
 
-### Bảo vệ dữ liệu trong logs
+### Protecting Data in Logs
 
-Không ghi **Authorization, Cookie, API key, private key, request payload nhạy cảm, thông tin cá nhân ngoài mục đích**. Một trace ID do client tự gửi cũng không phải bằng chứng danh tính. Cần **source redaction, RBAC, retention và audit** khi truy cập log/trace.
+Never record **`Authorization`, `Cookie`, API keys, private keys, sensitive request payloads, or unneeded personal data**. Client-sent trace IDs are not identity proof. Enforce **source redaction, RBAC, retention, and access audits** on logs/traces.
 
-## 26. Metrics và cảnh báo cho timeout/circuit breaker
+## 26. Metrics and Alerts for Timeouts/Circuit Breakers
 
-| Chỉ số | Điều giúp hiểu | Bẫy diễn giải |
+| Metric | What It Reveals | Interpretation Trap |
 |---|---|---|
-| **Request success/error rate** | Lời gọi nghiệp vụ hoàn thành hay không | HTTP 200 có thể đi cùng gRPC status lỗi |
-| **p50/p95/p99 latency** | Trải nghiệm theo phân vị, độ dài đuôi | p99 của ít mẫu có thể thiếu ổn định |
-| **Timeout rate theo loại** | Connect, pool, TLS, read, total deadline | Gộp mọi timeout sẽ che nguyên nhân |
-| **Circuit state transitions** | OPEN/HALF_OPEN/CLOSED và số lần chuyển | Nhiều OPEN không tự là tấn công |
-| **Circuit short-circuit count** | Request được từ chối trước khi gọi dependency | Có thể là bảo vệ hữu ích nhưng làm tăng lỗi user-facing |
-| **Dependency failure/slow-call rate** | Dữ liệu ra quyết định breaker | Cần đúng failure classifier |
-| **Half-open probe success** | Tình trạng recovery | Một probe thành công có thể chưa đủ |
-| **Retry attempts per original request** | Nhận ra retry amplification | Nếu chỉ nhìn request count từ gateway có thể bỏ tầng dưới |
-| **Bulkhead occupancy/queue depth** | Khả năng cạn worker/DB pool | Queue lớn không có nghĩa throughput cao |
-| **Fallback response rate** | Tần suất dùng dữ liệu/đường thay thế | Có thể che một dịch vụ đang hỏng nếu không có alert |
-| **Cancellation cleanup** | Tài nguyên được trả lại sau timeout/cancel | Client timeout vẫn có thể để backend tiếp tục chạy |
-| **Network path health** | DNS, VPN, routing, TLS, LB | Không thay synthetic transaction |
+| **Request success/error rate** | Whether business calls succeed | HTTP 200 can still carry gRPC error status |
+| **p50/p95/p99 latency** | Percentile experience and tail length | p99 over small sample sizes is noisy |
+| **Timeout rate by type** | Connect, pool, TLS, read, total deadline | Merging all timeouts hides root cause |
+| **Circuit state transitions** | `OPEN`/`HALF_OPEN`/`CLOSED` counts | Frequent `OPEN` does not mean an attack |
+| **Circuit short-circuit count** | Requests fast-failed before calling dependency | Protective behavior still raises user-facing errors |
+| **Dependency failure/slow-call rate** | Breaker trigger inputs | Requires accurate failure classification |
+| **Half-open probe success** | Recovery status | One passing probe may not suffice |
+| **Retry attempts per original request** | Spots retry amplification | Gateway-only counts miss downstream retries |
+| **Bulkhead occupancy/queue depth** | Worker/DB pool saturation | Deep queues do not mean high throughput |
+| **Fallback response rate** | Frequency of degraded/cached responses | Can mask broken dependencies if unalerted |
+| **Cancellation cleanup** | Resources freed after timeout/cancel | Timed-out clients may leave backends burning CPU |
+| **Network path health** | DNS, VPN, routing, TLS, LB | Does not replace synthetic transactions |
 
-### Một cảnh báo mẫu
+### Sample Alert
 
 ~~~text
 ALERT: DEPENDENCY_CIRCUIT_OPEN
@@ -793,29 +793,29 @@ Owner: inventory on-call
 Next action: inspect network/app/DB and recovery probes
 ~~~
 
-Không hardcode “mọi breaker OPEN là SEV1”. Đánh giá theo **dịch vụ quan trọng, số người dùng bị ảnh hưởng, đường dự phòng, tác động giao dịch và khả năng fallback**.
+Never hardcode "every `OPEN` breaker is SEV1." Assess severity by **service criticality, affected users, backup paths, transaction impact, and fallback availability**.
 
-## 27. Quy trình triage sự cố: từ timeout đến root cause
+## 27. Incident Triage Workflow: From Timeout to Root Cause
 
-Khi error rate tăng, đừng bắt đầu bằng hành động **tăng timeout** hoặc **vô hiệu hóa breaker**. Cần phân biệt **sự cố network thật**, **quá tải trong ứng dụng**, **policy giới hạn quá chặt** và **circuit breaker đang từ chối hợp lý**.
+When errors spike, never start by **raising timeouts** or **disabling breakers**. Separate **real network issues**, **app overload**, **overly tight policy limits**, and **breakers legitimately protecting downstreams**.
 
-### Giai đoạn 1 — Xác định phạm vi
+### Phase 1 — Scope the Incident
 
-1. Ghi **thời điểm, môi trường, nguồn, service/method, dependency, region và trace ID**.
-2. Xem lỗi chủ đạo là **connect timeout, deadline exceeded, pool acquire timeout, TLS failure, 429/503, circuit rejected** hay lỗi nghiệp vụ.
-3. Đo **phạm vi ảnh hưởng**: một tenant, một AZ/region, một upstream, một client SDK hay toàn bộ API.
-4. Kiểm tra thay đổi gần đây ở **deploy, routing, firewall, VPN, certificate, DNS, proxy và config timeout**.
-5. Xác nhận synthetic test và giao dịch người dùng, không chỉ tunnel hoặc pod status.
+1. Record **time, environment, source, service/method, dependency, region, and trace ID**.
+2. Identify dominant error: **connect timeout, deadline exceeded, pool acquire timeout, TLS failure, 429/503, circuit rejected**, or business fault.
+3. Measure **blast radius**: one tenant, one AZ/region, one upstream, one client SDK, or the entire API.
+4. Check recent changes across **deploys, routing, firewalls, VPNs, certificates, DNS, proxies, and timeout configs**.
+5. Check synthetic tests and real user transactions, not just tunnel or Pod statuses.
 
-### Giai đoạn 2 — Chẩn đoán theo lớp
+### Phase 2 — Diagnose by Layer
 
 ~~~text
 Request fail / timeout
           |
-          +-- Không resolve hostname?
+          +-- Hostname fails to resolve?
           |       -> DNS, resolver, split-horizon
           |
-          +-- TCP/TLS không hoàn tất?
+          +-- TCP/TLS incomplete?
           |       -> route, firewall, VPN, cert/SNI, path
           |
           +-- Pool acquire timeout?
@@ -835,30 +835,30 @@ Request fail / timeout
                      cancellation and backend work
 ~~~
 
-### Giai đoạn 3 — Kiềm chế
+### Phase 3 — Containment
 
-- Nếu nguồn gây tải bất thường được xác minh, dùng **rate limit/quotas có mục tiêu và đúng principal**, tránh chặn IP chung của nhiều người dùng.
-- Nếu lỗi đến từ deployment, dùng **canary rollback** hoặc chuyển tải tới vùng khỏe theo change đã phê duyệt.
-- Nếu retry storm, giảm retry attempts/budget bằng cấu hình an toàn, giữ latency SLO và tránh resend thao tác ghi.
-- Nếu breaker quá rộng, chỉ chỉnh scope/threshold theo bằng chứng và kiểm thử; không tắt mọi breaker cùng lúc.
-- Nếu network path đổi qua VPN/firewall, xử lý đúng route/SA/ACL và đường về; không dùng Allow Any–Any.
-- Nếu authorization provider lỗi, đảm bảo **không fail-open trái chính sách** để phục hồi chức năng.
+- If a verified source drives abnormal load, apply **targeted rate limits/quotas by principal**, avoiding blocking shared NAT IPs.
+- If caused by a deployment, execute an approved **canary rollback** or shift load to healthy zones.
+- If encountering a retry storm, curb retry attempts/budgets safely while preserving latency SLOs and avoiding resending writes.
+- If a breaker scope is overly broad, adjust scope/thresholds from evidence and tests—never disable every breaker at once.
+- If network paths shifted across VPN/firewalls, fix routes/SAs/ACLs and return paths properly; never use `Allow Any–Any`.
+- If an authorization provider fails, ensure **no unauthorized fail-open** bypasses access control.
 
-### Giai đoạn 4 — Xác nhận khôi phục
+### Phase 4 — Verify Recovery
 
-1. Dependency thật sự phản hồi đúng, không chỉ socket CONNECT thành công.
-2. Breaker từ HALF_OPEN về CLOSED theo chính sách; số short-circuit giảm.
-3. Retry attempts/queue/in-flight calls hồi phục về baseline.
-4. User-facing p95/p99 và error rate về mức SLO.
-5. Authentication/authorization, tenant isolation và audit logging vẫn có hiệu lực.
-6. Giao dịch ghi **không bị lặp hoặc sai trạng thái** do retry trong thời gian sự cố.
-7. Bổ sung test để phát hiện sớm cùng loại lỗi ở lần tiếp theo.
+1. Dependency processes real calls properly, not just TCP `CONNECT`.
+2. Breakers transition `HALF_OPEN` → `CLOSED` per policy; short-circuits drop.
+3. Retry attempts/queues/in-flight calls return to baseline.
+4. User-facing p95/p99 and error rates meet SLOs.
+5. AuthN/AuthZ, tenant isolation, and audit logging remain intact.
+6. Write transactions **were neither duplicated nor corrupted** by incident retries.
+7. Add tests to catch similar failures earlier next time.
 
-## 28. Case study 1: lỗi DNS làm circuit breaker của API OPEN
+## 28. Case Study 1: DNS Failure Trips API Circuit Breaker
 
-**Bối cảnh giả định:** Một dịch vụ đặt hàng trên cloud gọi **inventory-api.internal.example.test**. Sau khi cấu hình resolver thay đổi, DNS lookups tại một nhóm pod bắt đầu timeout. Client SDK phân loại mọi exception là server failure; tỷ lệ lỗi vượt 50%, breaker OPEN và trả **UNAVAILABLE** cho mọi request.
+**Hypothetical Context:** A cloud order service calls **`inventory-api.internal.example.test`**. After a resolver config change, DNS lookups in one Pod group begin timing out. The client SDK classifies every exception as a server failure; errors pass 50%, the breaker trips `OPEN`, and calls fail with **`UNAVAILABLE`**.
 
-### Bằng chứng ban đầu
+### Initial Evidence
 
 ~~~text
 Service: order-api
@@ -872,29 +872,29 @@ Affected traffic: requests from zone-b
 Unaffected traffic: same API from zone-a
 ~~~
 
-### Các giả thuyết
+### Hypotheses
 
-1. Resolver timeout hoặc forwarding loop sau change.
-2. Network policy/egress firewall chặn truy cập DNS.
-3. Endpoint inventory-api thực tế đã rút nhưng client giữ DNS cache cũ.
-4. Application connection pool hoặc TLS lỗi nhưng bị ghi chung “DNS error”.
-5. Breaker scope dùng chung nhiều zone khiến vùng không bị lỗi cũng bị từ chối.
+1. Resolver timeout or forwarding loop introduced by the change.
+2. NetworkPolicy/egress firewall blocking DNS traffic.
+3. `inventory-api` endpoints rotated while clients held stale DNS caches.
+4. App connection pool or TLS failure mislogged generically as "DNS error."
+5. Multi-zone shared breaker scope causing healthy zones to get rejected too.
 
-### Điều tra có hệ thống
+### Systematic Investigation
 
-1. Tách **DNS resolve latency/error** khỏi TCP connect và application response.
-2. Đối chiếu resolver configuration, TTL, pod network policy và firewall DNS egress của **zone-b**.
-3. Kiểm tra address result và reachability tới endpoint **được phép**, chỉ dùng phép thử không phá hoại.
-4. Xem circuit breaker key/scope: theo **service**, **zone**, **endpoint** hay global?
-5. Khôi phục DNS policy đúng qua change control, xác minh các pod resolve được tên và gọi API thành công.
-6. Quan sát HALF_OPEN probes/transition và alerting sau khi route/DNS hồi phục.
-7. Bổ sung monitor **DNS availability và circuit rejected**, tránh chỉ theo dõi gRPC status.
+1. Separate **DNS resolve latency/errors** from TCP connects and app responses.
+2. Inspect resolver configs, TTLs, Pod NetworkPolicies, and DNS egress firewalls in **`zone-b`**.
+3. Check resolved addresses and reachability to **authorized** endpoints using non-destructive checks.
+4. Inspect breaker key/scope: per **service**, **zone**, **endpoint**, or global?
+5. Restore valid DNS policy via change control; confirm Pods resolve names and call the API cleanly.
+6. Monitor `HALF_OPEN` probes/transitions and alerts after DNS/route recovery.
+7. Add monitors for **DNS availability and circuit rejections**, not just gRPC statuses.
 
-**Kết luận đúng trước khi có bằng chứng:** “Circuit breaker OPEN do tỷ lệ lỗi từ client, trong đó nhiều lỗi liên quan DNS; root cause cần xác minh.” Breaker đang làm đúng việc giới hạn lời gọi nhưng **không phải nguyên nhân gốc của sự cố DNS**.
+**Accurate interim statement:** "Circuit breaker tripped `OPEN` due to client error rate, with many errors tied to DNS; root cause under investigation." The breaker did its job limiting calls, yet **was not the root cause of the DNS outage**.
 
-## 29. Case study 2: retry storm khi database chậm
+## 29. Case Study 2: Retry Storm During Database Slowdown
 
-**Bối cảnh giả định:** API thanh toán gọi một service ledger qua mTLS. Database bắt đầu chậm do transaction lock. Gateway có retry mặc định, service client cũng retry, và một job nền gọi lại request sau timeout mà không có idempotency key. CPU/database pool tăng; một số giao dịch thành công nhưng client báo thất bại rồi lặp lại.
+**Hypothetical Context:** A payment API calls a ledger service over mTLS. The database slows due to transaction locks. The gateway has default retries, the service client retries too, and a background job resends timed-out requests without idempotency keys. CPU/DB pools spike; some transactions commit after client timeouts, causing duplicates on retry.
 
 ~~~text
 Original user requests:         100 / minute
@@ -907,61 +907,61 @@ Circuit state:                 CLOSED -> OPEN -> HALF_OPEN
 Business risk:                 duplicate processing
 ~~~
 
-### Những rủi ro đồng thời
+### Concurrent Risks
 
-- **Availability:** DB càng chậm vì thêm attempts.
-- **Integrity:** transaction có thể được thực hiện nhiều lần nếu nghiệp vụ không bảo vệ idempotency.
-- **Observability:** user-facing timeout không phản ánh trạng thái commit.
-- **Security:** vội tắt policy hoặc mở quyền để “giảm lỗi” có thể làm rộng phạm vi truy cập không cần thiết.
+- **Availability:** extra attempts slow the DB further.
+- **Integrity:** transactions execute repeatedly without idempotency guards.
+- **Observability:** user-facing timeouts hide actual commit states.
+- **Security:** rushing to turn off policies or loosen access to "clear errors" widens attack surface unnecessarily.
 
-### Hướng xử lý phù hợp
+### Appropriate Response
 
-1. **Tạm dừng hoặc giới hạn retry** trên đường ghi không idempotent theo quy trình khẩn cấp.
-2. Tìm dấu vết **transaction ID/idempotency key**, kiểm tra thực tế DB commit trước khi quyết định thử lại.
-3. Giữ deadline và bounded queues để tránh backlog tăng vô hạn.
-4. Kiểm tra nguồn lock, connection pool và slow queries; xử lý root cause DB theo owner.
-5. Tách breaker cho ledger writes khỏi read-only lookup nếu semantics và fault domain cho phép.
-6. Thực thi **idempotency/deduplication** ở tầng ứng dụng, không chỉ SDK retry config.
-7. Khôi phục có giới hạn, theo dõi retries, duplicate detection, ledger consistency và user impact.
+1. **Pause or cap retries** on non-idempotent write paths per emergency procedures.
+2. Trace **transaction IDs/idempotency keys** and verify actual DB commit states before retrying anything.
+3. Keep deadlines and bounded queues active to prevent infinite backlogs.
+4. Fix lock contention, connection pools, and slow queries with the DB owner.
+5. Separate ledger write breakers from read-only lookups where semantics and fault domains allow.
+6. Enforce **idempotency/deduplication** at the application layer, not just SDK retry settings.
+7. Restore traffic gradually while tracking retries, duplicate detections, ledger consistency, and user impact.
 
-**Bài học:** **Timeout + retry thiếu idempotency** có thể biến lỗi availability thành lỗi toàn vẹn dữ liệu. Một circuit breaker chỉ làm giảm lưu lượng trong một giai đoạn; nó không đảm bảo các transaction đã gửi trước đó được hủy.
+**Lesson:** **Timeouts + retries lacking idempotency** turn availability outages into data-integrity disasters. A circuit breaker throttles new volume for a period—it never cancels transactions already in flight.
 
-## 30. Case study 3: failover VPN nhưng circuit breaker không khôi phục
+## 30. Case Study 3: VPN Failover Leaves Circuit Breaker Stalled
 
-**Bối cảnh giả định:** API on-prem gọi một dịch vụ ở cloud qua hai IPsec tunnels. Tunnel A gặp lỗi, định tuyến chuyển sang B. Metrics gateway cho biết tunnel B UP, nhưng API tiếp tục trả lỗi nhanh vì breaker global đang OPEN và chưa thăm dò thành công. Một số client giữ connection cũ nên tiếp tục gặp reset.
+**Hypothetical Context:** An on-prem API calls a cloud service over two IPsec tunnels. Tunnel A fails and routing swings to B. Gateway metrics show Tunnel B `UP`, yet the API keeps failing fast because a global breaker stays `OPEN` without passing probes. Some clients also hold stale pooled connections hitting resets.
 
-### Các lớp cần xác minh
+### Layers to Verify
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| **IPsec/BGP** | Tunnel B có SA, route và đường về phù hợp chưa? |
-| **Firewall/NAT** | Session state và NAT có chuyển/được tái tạo đúng? |
-| **DNS/service discovery** | Client có tiếp tục dùng địa chỉ/node cũ không? |
-| **Connection pool** | Socket stale có được làm mới khi gặp reset không? |
-| **Circuit breaker** | OPEN wait/half-open probes và phạm vi của breaker là gì? |
-| **Application** | Một RPC được phép qua B có hoàn tất nghiệp vụ không? |
-| **Security** | B có tuân thủ TLS/mTLS, ACL và IDS inspection như A không? |
+| **IPsec/BGP** | Does Tunnel B have valid SAs, routes, and return paths? |
+| **Firewall/NAT** | Did session state and NAT fail over/re-establish cleanly? |
+| **DNS/service discovery** | Are clients still pinning old addresses/nodes? |
+| **Connection pool** | Are stale sockets evicted on resets? |
+| **Circuit breaker** | What are the `OPEN` wait, `HALF_OPEN` probes, and breaker scope? |
+| **Application** | Does an authorized RPC over Path B complete business logic? |
+| **Security** | Does B enforce the same TLS/mTLS, ACLs, and IDS inspection as A? |
 
-### Quy trình đề xuất
+### Recommended Workflow
 
-1. Đo end-to-end path từ đúng nguồn được cấp phép và log **VPN/BGP/FIB**.
-2. Xác nhận **mTLS handshake và RPC thực** qua đường B.
-3. Xem thời điểm breaker mở, half-open thử lại và vì sao probe thất bại.
-4. Kiểm tra stale sockets/connection age và SDK reconnect logic.
-5. Nếu mọi lớp cần thiết đã phục hồi, breaker sẽ chuyển theo policy; chỉ can thiệp thủ công theo runbook được phê duyệt.
-6. Test lại chiều về, failback, policy lọc route, audit và trạng thái người dùng.
+1. Measure the end-to-end path from an authorized source alongside **VPN/BGP/FIB** logs.
+2. Confirm **mTLS handshake and a real RPC** succeed over Path B.
+3. Inspect when the breaker opened, when `HALF_OPEN` probes ran, and why probes failed.
+4. Check stale socket/connection age and SDK reconnection behavior.
+5. Once all underlying layers recover, let the breaker transition per policy; intervene manually only per approved runbook.
+6. Test return paths, failback, route filters, auditing, and end-user transactions.
 
-**Tunnel B UP không chứng minh ứng dụng khỏe**; ngược lại **breaker OPEN không chứng minh đường B còn lỗi** nếu chính sách chưa cho phép thăm dò.
+**Tunnel B `UP` does not prove the app is healthy**; conversely, **an `OPEN` breaker does not prove Path B is still broken** if recovery probes have not yet elapsed.
 
-## 31. Bài thực hành an toàn: quan sát thời gian kết nối
+## 31. Safe Lab Practice: Observing Connection Timings
 
-Bài lab **không tạo tải hoặc cố ý gây sự cố production**. Người học sử dụng một endpoint **staging/health/read-only** do chủ dịch vụ cung cấp để đo time-to-connect, time-to-first-byte và total request time theo khả năng công cụ.
+This lab **never generates load or disrupts production**. Use a **staging/health/read-only** endpoint provided by the service owner to measure time-to-connect, time-to-first-byte, and total request time.
 
-### 31.1. Quan sát với curl
+### 31.1. Observing with `curl`
 
 ~~~bash
-# Thay FQDN bằng endpoint staging được phép.
-# Lệnh minh họa chỉ tạo một request GET đọc dữ liệu.
+# Replace FQDN with an authorized staging endpoint.
+# Illustrative command sends only one read-only GET request.
 curl --connect-timeout 2 --max-time 5 \
   --output /dev/null \
   --silent --show-error \
@@ -969,11 +969,11 @@ curl --connect-timeout 2 --max-time 5 \
   https://api.example.test/health
 ~~~
 
-**Các chỉ số thời gian ở curl thường là mốc tích lũy tính từ lúc bắt đầu transfer**, không phải tất cả là thời lượng độc lập để cộng trực tiếp. Ví dụ **time_appconnect** là thời gian tính tới hoàn thành kết nối ứng dụng/TLS trong điều kiện thích hợp; **time_starttransfer** tới byte đầu. Muốn tính chi phí mỗi pha, phải hiểu định nghĩa metric và lấy **chênh lệch mốc phù hợp**, đồng thời xem trường hợp connection reuse/proxy/TLS khác nhau.
+**`curl` timing variables are cumulative timestamps from transfer start**, not independent durations to sum blindly. For instance, **`time_appconnect`** measures time until application/TLS connection completes where supported; **`time_starttransfer`** reaches the first byte. Subtract appropriate milestones to isolate per-phase cost, watching for connection reuse/proxy/TLS nuances.
 
-**--connect-timeout không thay --max-time.** Tùy phiên bản curl, connect timeout có thể tính những pha kết nối như DNS/TCP/TLS theo định nghĩa của công cụ; hãy kiểm tra tài liệu phiên bản trước khi suy đây là TCP SYN timeout thuần. Giá trị **2 và 5 giây** chỉ minh họa cho lab; không dùng một cách máy móc trên mọi endpoint.
+**`--connect-timeout` does not replace `--max-time`.** Depending on `curl` version, connect timeout covers DNS/TCP/TLS phases per tool semantics; check your version's docs rather than assuming pure TCP SYN timeout. Values **2 and 5 seconds** are lab illustrations, not universal endpoint settings.
 
-### 31.2. Quan sát TLS/ALPN nếu phù hợp
+### 31.2. Observing TLS/ALPN Where Appropriate
 
 ~~~bash
 openssl version
@@ -986,32 +986,32 @@ openssl s_client \
   -brief
 ~~~
 
-Phép thử OpenSSL kiểm tra **TLS connection và identity theo trust store hiện hành**, **không chứng minh** rằng một RPC gRPC hoặc backend operation đã hoàn tất trước deadline.
+This OpenSSL check validates **TLS connection and identity against your current trust store**—**it does not prove** a gRPC RPC or backend operation finishes before deadline.
 
-### 31.3. Diễn tập circuit breaker trên mock dependency
+### 31.3. Exercising a Circuit Breaker Against a Mock Dependency
 
-Lập một mock service **được kiểm soát trong staging** có khả năng trả kết quả thành công hoặc lỗi theo tình huống định nghĩa, không thay đổi tài sản thật.
+Stand up a **controlled staging mock dependency** returning success or errors per defined scenarios without touching real assets.
 
 ~~~text
 Mock dependency:
-  Mode A: trả kết quả thành công bình thường
-  Mode B: trả lỗi 503 theo một kịch bản thử đã giới hạn
-  Mode C: trả kết quả trễ hơn per-attempt timeout thử nghiệm
-  Mode D: phục hồi thành công
+  Mode A: return normal success
+  Mode B: return 503 for a bounded test scenario
+  Mode C: respond slower than the test per-attempt timeout
+  Mode D: recover to success
 
 Test sequence:
-  1. Xác nhận CLOSED khi dependency khỏe.
-  2. Tạo đúng số lời gọi lab được phê duyệt để kiểm tra classifier.
-  3. Xác nhận OPEN khi điều kiện thử đạt ngưỡng.
-  4. Quan sát short-circuit không làm tăng tải mock.
-  5. Cho phép HALF_OPEN với ít probes.
-  6. Xác minh CLOSED sau đủ bằng chứng recovery.
-  7. Đo retry count, deadline, cleanup và false blocks.
+  1. Confirm CLOSED when dependency is healthy.
+  2. Send exact approved lab calls to verify failure classifier.
+  3. Confirm OPEN when test threshold trips.
+  4. Observe short-circuiting adds no load to mock.
+  5. Allow HALF_OPEN with bounded probes.
+  6. Confirm CLOSED after sufficient recovery evidence.
+  7. Measure retry counts, deadlines, cleanup, and false blocks.
 ~~~
 
-Đây là **kịch bản lab có giới hạn**, không phải hướng dẫn tạo overload hoặc phá dịch vụ. Một môi trường staging có thể dùng **fake clock, stubbed responses và unit tests** để xác minh state machine mà không cần chờ thời gian thực hoặc gửi nhiều request.
+This is a **bounded lab drill**, not a guide to overload or break services. Staging can use **fake clocks, stubbed responses, and unit tests** to verify the state machine without waiting real-time or sending heavy traffic.
 
-### 31.4. Phiếu ghi kết quả
+### 31.4. Result Sheet
 
 ~~~text
 Lab ID:                   API-RESILIENCE-01
@@ -1039,107 +1039,107 @@ Verdict:                  [PASS/FAIL/INCONCLUSIVE]
 Evidence/change record:   [approved logs, no secrets]
 ~~~
 
-**INCONCLUSIVE** phù hợp khi thiếu log phân loại lỗi, không biết điểm kết thúc timeout, hoặc không thể chứng minh cuộc gọi đã đi qua đường dự kiến.
+**`INCONCLUSIVE`** is appropriate when error-classification logs are missing, where timeouts terminated is unknown, or the expected network path cannot be confirmed.
 
-## 32. Ma trận kiểm thử timeout, breaker và phục hồi
+## 32. Test Matrix for Timeouts, Breakers, and Recovery
 
-| Test ID | Tình huống có kiểm soát | Kỳ vọng |
+| Test ID | Controlled Scenario | Expected |
 |---|---|---|
-| **RES-01** | Dependency khỏe, latency dưới budget | Request thành công, breaker CLOSED |
-| **RES-02** | DNS không phản hồi trong mock/staging | Báo DNS timeout, không nhầm với TLS trust |
-| **RES-03** | TCP connect không hoàn tất tới test endpoint | Connect timeout được nhận diện, tài nguyên dọn đúng |
-| **RES-04** | TLS handshake chậm/lỗi trust trong lab | Phân loại đúng, không tắt certificate validation |
-| **RES-05** | Connection pool đầy trong staging | Acquire timeout và queue giới hạn, không leak |
-| **RES-06** | Backend trả response muộn hơn request deadline | Client dừng chờ; server thực thi cancellation phù hợp |
-| **RES-07** | Dependency trả 401/403 theo policy | Không mở breaker vì caller thiếu quyền |
-| **RES-08** | 429/quota từ một caller lab | Không retry ồ ạt hoặc đánh đồng dependency outage |
-| **RES-09** | 5xx và connect errors vượt ngưỡng breaker | OPEN theo classifier/window đã cấu hình |
-| **RES-10** | Một lỗi đơn lẻ khi dưới minimum calls | Không OPEN ngoài policy |
-| **RES-11** | Circuit OPEN nhận thêm request | Short-circuit, không tiếp tục gọi dependency |
-| **RES-12** | Hết OPEN wait, dependency phục hồi | HALF_OPEN giới hạn probe, CLOSED khi đạt tiêu chí |
-| **RES-13** | HALF_OPEN probe thất bại | Trở lại OPEN đúng policy, không xả tải |
-| **RES-14** | Nhiều instance cùng recovery | Không có probe stampede vượt tài nguyên đã định |
-| **RES-15** | Client deadline còn ít hơn retry delay + attempt | Không thực hiện retry vô ích |
-| **RES-16** | Lỗi transient ở thao tác đọc an toàn | Retry có budget/jitter và kết quả đúng |
-| **RES-17** | Timeout sau khi thao tác ghi đã commit | Idempotency ngăn xử lý trùng |
-| **RES-18** | Một dependency analytics chậm | Bulkhead không làm nghẽn chức năng thanh toán |
-| **RES-19** | Queue/service nhận burst trong staging | Load shedding theo quota, không giữ queue vô hạn |
-| **RES-20** | Identity/authorization provider không sẵn sàng | Không có fail-open trái policy |
-| **RES-21** | Fallback trả cache cho tenant A | Không lộ dữ liệu tenant B, TTL/authorization đúng |
-| **RES-22** | Stream gRPC bị client cancel | Backend giải phóng tài nguyên sau cancel |
-| **RES-23** | HTTP/2 nhiều RPC trên một connection | Per-stream deadline hoạt động độc lập hợp lý |
-| **RES-24** | Connection idle nhưng request nghiệp vụ dài hợp lệ | Không bị ngắt ngoài chính sách đã thiết kế |
-| **RES-25** | VPN failover A→B trong môi trường được duyệt | Route, TLS, gRPC, circuit và app phục hồi |
-| **RES-26** | Một backend region lỗi, region khác khỏe | Breaker scope không chặn nhầm region khỏe |
-| **RES-27** | DNS cache/connection pool còn endpoint cũ | Connection refresh và recovery có kiểm soát |
-| **RES-28** | Deploy rolling và connection draining | In-flight request không bị mất không cần thiết, retries an toàn |
-| **RES-29** | Log có token giả trong test | Token được redacted, trace/timeout metrics vẫn đủ |
-| **RES-30** | Sau thay đổi timeout/breaker | Không regression trên p95/p99, error budget và security controls |
+| **RES-01** | Healthy dependency, latency under budget | Request succeeds, breaker `CLOSED` |
+| **RES-02** | DNS unresponsive in mock/staging | Reports DNS timeout, not mislabeled as TLS trust |
+| **RES-03** | TCP connect fails to test endpoint | Connect timeout detected, resources cleaned up |
+| **RES-04** | Slow TLS handshake or trust failure in lab | Classified accurately; cert validation never disabled |
+| **RES-05** | Saturated connection pool in staging | Acquire timeout and queue bound trigger; no leaks |
+| **RES-06** | Backend responds slower than request deadline | Client aborts wait; server executes cancellation properly |
+| **RES-07** | Dependency returns policy-compliant 401/403 | Breaker does not open over caller permission denials |
+| **RES-08** | 429/quota from a lab caller | Does not retry aggressively or equate with dependency outage |
+| **RES-09** | 5xx and connect errors exceed breaker threshold | Trips `OPEN` per configured classifier/window |
+| **RES-10** | Single isolated error below minimum calls | Does not trip `OPEN` outside policy |
+| **RES-11** | Additional requests arrive while `OPEN` | Short-circuited without calling dependency |
+| **RES-12** | `OPEN` wait expires, dependency healthy | `HALF_OPEN` bounds probes, closes once criteria met |
+| **RES-13** | `HALF_OPEN` probe fails | Returns to `OPEN` per policy; no traffic flood |
+| **RES-14** | Multiple instances recover simultaneously | No probe stampede exceeding capacity |
+| **RES-15** | Remaining client deadline < retry delay + attempt | Skips futile retry |
+| **RES-16** | Transient error on safe read operation | Retries within budget/jitter and succeeds |
+| **RES-17** | Timeout after write operation committed | Idempotency prevents duplicate processing |
+| **RES-18** | Slow analytics dependency | Bulkhead keeps payment functions unblocked |
+| **RES-19** | Queue/service receives burst in staging | Load shedding follows quota without unbounded queuing |
+| **RES-20** | Identity/authorization provider unavailable | No unauthorized fail-open |
+| **RES-21** | Fallback serves cache for Tenant A | No Tenant B leakage; TTL/AuthZ accurate |
+| **RES-22** | Client cancels gRPC stream | Backend frees resources post-cancel |
+| **RES-23** | Multiple HTTP/2 RPCs on one connection | Per-stream deadlines isolate reasonably |
+| **RES-24** | Idle connection during valid long business call | Not cut prematurely outside designed policy |
+| **RES-25** | Authorized VPN failover A→B drill | Routes, TLS, gRPC, circuits, and app recover |
+| **RES-26** | One backend region fails while another stays healthy | Breaker scope does not block healthy region |
+| **RES-27** | DNS cache/connection pool holds old endpoint | Controlled connection refresh and recovery |
+| **RES-28** | Rolling deploy and connection draining | In-flight requests preserved cleanly; retries safe |
+| **RES-29** | Log with synthetic token during test | Token redacted while trace/timeout metrics remain complete |
+| **RES-30** | Post timeout/breaker tuning | Zero regressions on p95/p99, error budgets, or security controls |
 
-Không chạy tất cả test bằng cách cố ý gây lỗi trên production. Dùng **unit test, fake clock, mock dependency, staging traffic có giới hạn và diễn tập được phê duyệt**. Các trường hợp VPN failover, mất link hoặc backend outage cần bảo đảm **phạm vi, rollback và stop condition**, không làm ảnh hưởng hệ thống khác.
+Never run every test by breaking production intentionally. Rely on **unit tests, fake clocks, mock dependencies, bounded staging traffic, and approved drills**. Drills involving VPN failover, link loss, or backend outages require clear **scope, rollback, and stop conditions** so unrelated systems stay safe.
 
-## 33. Những hiểu nhầm và cách khắc phục
+## 33. Misconceptions and Corrections
 
-| Nhận định sai | Vì sao không đúng | Cách làm phù hợp |
+| Misconception | Why Wrong | Proper Practice |
 |---|---|---|
-| “Connect timeout là tổng thời gian API được phép chạy” | Chỉ giới hạn một số pha của kết nối | Có end-to-end deadline và per-phase metrics |
-| “Read timeout luôn là tổng thời gian response” | Có thể chỉ đo thời gian không có byte mới | Xem semantics của client library |
-| “Timeout là server đã dừng công việc” | Server/DB có thể vẫn commit hoặc chạy tiếp | Propagate cancellation, idempotency và audit |
-| “Tăng timeout sẽ giải quyết backend chậm” | Giữ thêm tài nguyên, có thể tăng queue | Tìm root cause và thiết kế budget |
-| “Retry luôn tốt cho availability” | Retry có thể khuếch đại tải và lặp giao dịch | Jitter, retry budget và idempotency |
-| “Circuit breaker ngăn mọi request xấu” | Nó đánh giá sức khỏe dependency, không phải phân quyền | Authentication/authorization riêng |
-| “Breaker OPEN nghĩa dependency đang hỏng ở thời điểm này” | Có thể chưa thử recovery hoặc scope quá rộng | HALF_OPEN có kiểm soát và health evidence |
-| “Một request 401 là dependency failure” | Đó có thể là từ chối truy cập đúng policy | Phân loại lỗi caller và downstream |
-| “429 cũng cần retry lập tức để tăng tỉ lệ thành công” | 429 là tín hiệu hạn mức/quá tải | Respect backoff/Retry-After khi phù hợp |
-| “Một timeout chung 30 giây cho tất cả hop là đơn giản nhất” | Không đảm bảo tổng deadline và SLO | Budget theo đường đi và operation |
-| “Connection pool càng lớn càng nhanh” | Có thể làm DB/backend chịu tải vượt khả năng | Bulkhead/pool sizing theo benchmark |
-| “Queue lớn giúp giảm mất request” | Request có thể hết hạn trước khi tới worker | Bounded queue, load shedding |
-| “HALF_OPEN cho phép toàn bộ traffic thử lại” | Có thể làm backend vừa phục hồi quá tải | Probe concurrency cap |
-| “Fallback cho phép mặc định khi auth service lỗi” | Có thể tạo truy cập trái phép | Fail closed/approved degraded mode |
-| “Cache stale là an toàn cho mọi API” | Dữ liệu nhạy cảm, tenant hoặc transaction có thể sai | TTL, authorization và tính nhất quán |
-| “VPN tunnel UP là request end-to-end khỏe” | Route, firewall state, DNS và TLS có thể lỗi | Synthetic application probes |
-| “HTTP/2 một connection = một RPC” | Multiplex nhiều streams | Đo in-flight streams/RPC và per-stream deadline |
-| “Circuit breaker là thay thế firewall/WAF/IDS” | Không kiểm tra identity hay nội dung tấn công | Defense-in-depth |
-| “Mọi CANCELLED/DEADLINE_EXCEEDED là DDoS” | Client chủ động hủy, latency hoặc policy có thể bình thường | Xem baseline, nguồn và tác động |
-| “Một probe TCP thành công nghĩa dependency đã phục hồi” | Ứng dụng/DB có thể còn lỗi | Kiểm thử RPC/transaction thật |
-| “Chỉnh breaker OPEN để giảm lỗi user” | Có thể xả tải vào dependency đang suy yếu | Chẩn đoán, canary và rollback |
-| “Đóng incident khi breaker CLOSED” | Business transactions có thể còn fail | Kiểm tra SLO, state và security controls |
+| "Connect timeout caps total API call time" | Caps only connection setup phases | Set end-to-end deadlines and per-phase metrics |
+| "Read timeout always caps total response time" | Often measures only gaps with no new bytes | Check exact client library semantics |
+| "Timeout means the server stopped working" | Server/DB may still commit or keep running | Propagate cancellation, idempotency, auditing |
+| "Raising timeouts fixes a slow backend" | Holds resources longer and bloats queues | Fix root cause and design budgets |
+| "Retries always boost availability" | Retries amplify load and duplicate writes | Jitter, retry budgets, idempotency |
+| "Circuit breakers stop bad requests" | They gauge dependency health, not permissions | Separate AuthN/AuthZ |
+| "`OPEN` breaker proves dependency is broken right now" | Probes may not have run yet, or scope is too wide | Controlled `HALF_OPEN` and health evidence |
+| "A 401 is a dependency failure" | May be legitimate access denial | Separate caller vs. downstream errors |
+| "Retry 429 immediately to boost success rate" | 429 signals throttling/overload | Honor backoff/`Retry-After` appropriately |
+| "One uniform 30s timeout on every hop is simplest" | Fails total deadlines and SLOs | Allocate budgets per path and operation |
+| "Bigger connection pools always run faster" | Can overwhelm DB/backend capacity | Size bulkheads/pools from benchmarks |
+| "Huge queues cut dropped requests" | Requests expire in queue before reaching workers | Bounded queues and load shedding |
+| "`HALF_OPEN` lets all traffic retry" | Can crush a recovering backend | Cap probe concurrency |
+| "Fallback allows access by default if auth service fails" | Turns outages into unauthorized access | Fail closed / approved degraded mode |
+| "Stale cache is safe for every API" | Sensitive, tenant, or transactional data may break | Enforce TTL, AuthZ, consistency rules |
+| "VPN tunnel UP guarantees healthy end-to-end calls" | Routes, firewall state, DNS, TLS may still break | Synthetic application probes |
+| "HTTP/2 one connection = one RPC" | Multiplexes many streams | Measure in-flight streams/RPCs and per-stream deadlines |
+| "Circuit breakers replace firewalls/WAF/IDS" | They do not inspect identity or attack payloads | Defense in depth |
+| "All `CANCELLED`/`DEADLINE_EXCEEDED` are DDoS" | Normal user aborts, latency, or policy timeouts happen | Compare baseline, source, impact |
+| "One passing TCP probe proves recovery" | App/DB can still be failing | Verify real RPCs/transactions |
+| "Force breaker `OPEN` to hide user errors" | Can starve or shock fragile downstreams | Diagnose, canary, rollback |
+| "Close incident once breaker returns `CLOSED`" | Business transactions may still fail | Verify SLOs, state, and security controls |
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Vì sao TCP connect timeout không giới hạn tổng thời gian một API request?
-2. Read timeout kiểu idle khác total request timeout thế nào khi server trả dữ liệu nhỏ từng đợt?
-3. Deadline của request khác timeout của một attempt như thế nào?
-4. Khi client deadline hết, tại sao server vẫn có thể tiếp tục ghi database?
-5. Vì sao cần buffer thời gian trong end-to-end budget và không cộng máy móc các nhánh song song?
-6. Dependency p99 = 180 ms có đủ để khẳng định timeout 200 ms luôn hợp lý không? Còn cần dữ liệu nào?
-7. Những lớp nào có thể gây “timeout” trên đường on-prem → firewall → VPN → cloud API?
-8. HTTP/2 multiplexing làm thay đổi nhu cầu đo connection count và stream count như thế nào?
-9. CLOSED, OPEN và HALF_OPEN là gì? Khi nào breaker có thể OPEN?
-10. Vì sao cần minimum calls cùng failure-rate threshold để tránh false positive?
-11. Những loại HTTP status/gRPC status nào thường không nên được tính như lỗi dependency?
-12. Circuit breaker per region có lợi gì so với một breaker toàn cục khi một AZ bị lỗi?
-13. Một breaker OPEN có chắc chắn chứng minh dependency vẫn hỏng ngay lúc bạn quan sát không?
-14. Vì sao cần giới hạn số probes tại HALF_OPEN và backoff khi nhiều replica cùng phục hồi?
-15. Nếu client, gateway và backend mỗi tầng thử lại tối đa 3 attempt, số attempt xuống DB có thể tăng đến bao nhiêu theo cấu hình minh họa?
-16. Tại sao retry một thao tác thanh toán sau client timeout có thể gây lặp giao dịch?
-17. Exponential backoff với jitter giải quyết điều gì mà delay cố định không làm tốt bằng?
-18. Bulkhead khác rate limiting, queue limit và circuit breaker như thế nào?
-19. Khi nào một fallback cache có thể an toàn và khi nào có nguy cơ lộ dữ liệu tenant khác?
-20. Nếu identity/authorization provider timeout, vì sao “allow by default” là giải pháp nguy hiểm?
-21. Trong case study lỗi DNS, vì sao breaker OPEN không phải nguyên nhân gốc?
-22. Khi VPN failover, cần đo những điều gì để phân biệt SA UP với RPC đã phục hồi?
-23. Những trường nào nên có trong một log timeout để xác định đúng pha gây lỗi?
-24. Làm sao nhận biết retry amplification nếu chỉ có HTTP/gRPC status ở API gateway?
-25. Tại sao phải kiểm tra cả lời gọi hợp lệ và lời gọi không có quyền sau khi chỉnh timeout/breaker?
-26. Hãy đề xuất policy khác nhau cho một unary GetInventory và một bidi streaming telemetry.
-27. Vì sao không nên dùng health check gọi nhiều dependency nặng trên mỗi lần kiểm tra readiness?
-28. Khi sự cố đang xảy ra, bạn sẽ thực hiện những bước nào trước khi tăng timeout hoặc disable breaker?
+1. Why doesn't a TCP connect timeout cap the total duration of an API request?
+2. How does an idle-style read timeout differ from a total request timeout when a server trickles chunks slowly?
+3. How does a request deadline differ from a single-attempt timeout?
+4. When a client's deadline expires, why can the server still finish writing to the database?
+5. Why include a time buffer in end-to-end budgets, and why shouldn't parallel branches be added sequentially?
+6. Does a dependency p99 = 180 ms guarantee a 200 ms timeout is always safe? What other data is needed?
+7. Which layers can cause a "timeout" along `on-prem → firewall → VPN → cloud API`?
+8. How does HTTP/2 multiplexing change how you monitor connection counts vs. stream counts?
+9. What are `CLOSED`, `OPEN`, and `HALF_OPEN`? When does a breaker transition to `OPEN`?
+10. Why pair `minimum calls` with `failure-rate threshold` to avoid false positives?
+11. Which HTTP/gRPC statuses should generally not count as dependency failures?
+12. How does a per-region circuit breaker help compared to a global breaker during a single-AZ failure?
+13. Does an `OPEN` breaker guarantee the dependency is still broken at this instant?
+14. Why cap `HALF_OPEN` probe concurrency and add backoff across recovering replicas?
+15. If client, gateway, and backend each retry up to 3 attempts, how many attempts could hit the DB under the illustrative model?
+16. Why can retrying a payment operation after a client timeout cause duplicate transactions?
+17. What problem does exponential backoff with jitter solve better than fixed delays?
+18. How do bulkheads differ from rate limiting, queue limits, and circuit breakers?
+19. When can a fallback cache be safe, and when does it risk leaking another tenant's data?
+20. If an identity/authorization provider times out, why is "allow by default" dangerous?
+21. In the DNS failure case study, why wasn't the `OPEN` breaker the root cause?
+22. During VPN failover, what must you measure to distinguish `SA UP` from recovered RPCs?
+23. What fields belong in a timeout log to pinpoint the failing phase?
+24. How can you spot retry amplification if you only inspect HTTP/gRPC statuses at an API gateway?
+25. Why must you test both authorized calls and unauthorized denials after tuning timeouts/breakers?
+26. Propose distinct policies for a unary `GetInventory` vs. bidirectional streaming telemetry.
+27. Why avoid health checks that query many heavy dependencies on every readiness probe?
+28. During an active incident, what steps should precede raising timeouts or disabling circuit breakers?
 
-## 35. Ghi nhớ trọng tâm
+## 35. Key Takeaways
 
-**Timeout bảo vệ một thao tác không được chờ quá lâu, còn circuit breaker giảm lời gọi mới tới dependency đang bị đánh giá không khỏe.** Để dùng đúng, cần phân biệt **DNS, TCP connect, TLS handshake, pool acquire, read/write, idle, per-attempt timeout và end-to-end deadline**. Các giới hạn phải xuất phát từ **SLO, phân bố latency, đặc điểm request và thời gian còn lại trong chuỗi hop**, không phải chỉ sao chép một giá trị mặc định.
+**Timeouts prevent individual operations from waiting indefinitely, while circuit breakers cut new calls to dependencies assessed as unhealthy.** Effective usage requires distinguishing **DNS, TCP connect, TLS handshake, pool acquire, read/write, idle, per-attempt timeouts, and end-to-end deadlines**. Base limits on **SLOs, latency distributions, request semantics, and remaining hop budgets**—never copy-pasted defaults.
 
-Circuit breaker hoạt động phổ biến qua **CLOSED → OPEN → HALF_OPEN → CLOSED/OPEN**, dựa trên cửa sổ đo, ngưỡng lỗi, tối thiểu số lời gọi và chính sách thăm dò. **Failure classifier và breaker scope quyết định chất lượng bảo vệ**: không coi 401/403 của caller là lỗi dependency, không làm OPEN toàn region khỏe vì một node lỗi, không xả tải khi mới có một probe thành công. Timeout/breaker cần kết hợp **retry có backoff/jitter và budget, idempotency, cancellation, bulkhead, load shedding, backpressure và fallback có giới hạn**.
+Circuit breakers typically cycle **`CLOSED → OPEN → HALF_OPEN → CLOSED/OPEN`** using observation windows, failure thresholds, minimum call floors, and probe policies. **Failure classification and breaker scope determine protection quality**: never count caller 401/403s as dependency outages, never trip healthy regions over one bad node, and never flood recovering backends after one probe. Pair timeouts/breakers with **backoff/jitter retries and retry budgets, idempotency, cancellation, bulkheads, load shedding, backpressure, and bounded fallbacks**.
 
-Trong mạng doanh nghiệp và hybrid cloud, cần quan sát **DNS, route/VPN, TLS, firewall, HTTP/2/gRPC, API gateway, service mesh, database và giao dịch người dùng** để phân biệt lỗi kết nối với lỗi ứng dụng. Những cơ chế resilience **không thay firewall, mTLS, authentication, authorization hoặc kiểm soát dữ liệu**; đặc biệt không dùng timeout làm lý do mở quyền truy cập khi policy engine không trả lời. Thiết kế tốt có **test matrix có phép, metrics, circuit state transitions, retry amplification, SLO, runbook, rollback và bằng chứng end-to-end** cho cả **request được phép thành công** lẫn **request trái quyền bị từ chối**.
+Across enterprise and hybrid cloud networks, observe **DNS, routes/VPN, TLS, firewalls, HTTP/2/gRPC, API gateways, service meshes, databases, and user transactions** to separate connectivity faults from application errors. Resilience controls **never replace firewalls, mTLS, authentication, authorization, or data validation**; above all, never use timeouts as an excuse to open access when policy engines fail to answer. Good designs feature **authorized test matrices, metrics, circuit transition tracking, retry-amplification visibility, SLOs, runbooks, rollbacks, and end-to-end evidence** proving both **permitted requests succeed** and **unauthorized requests are denied**.

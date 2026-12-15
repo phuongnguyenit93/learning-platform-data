@@ -1,98 +1,98 @@
-# Đo lường hoạt động phát hành token
+# Measuring Token Issuance Activity
 
-## 1. Vì sao cần metric cho token issuance?
+## 1. Why Are Metrics Needed for Token Issuance?
 
-Authorization Server là một thành phần quan trọng trong vòng đời token. Nó tiếp nhận yêu cầu từ client, xác thực client hoặc grant, đánh giá scope/resource, phát hành access token và trong một số flow có thể phát hành refresh token hoặc ID token. Khi endpoint token chậm, lỗi tăng hoặc cấp sai loại quyền, các dịch vụ phía sau có thể không truy cập được API hoặc có nguy cơ bị cấp quyền ngoài chính sách.
+The Authorization Server is a critical component in the token lifecycle. It receives requests from clients, authenticates the client or grant, evaluates scopes/resources, issues access tokens, and in some flows may issue refresh tokens or ID tokens. When the token endpoint becomes slow, experiences increased errors, or grants the wrong type of permissions, downstream services may be unable to access APIs or risk being granted permissions outside policy.
 
-**Token issuance metrics** giúp đội vận hành trả lời các câu hỏi:
+**Token issuance metrics** help operations teams answer key questions:
 
-- Có bao nhiêu yêu cầu đến token endpoint, bao nhiêu yêu cầu thành công và bao nhiêu yêu cầu bị từ chối?
-- Tỷ lệ phát hành thành công và độ trễ cấp token thay đổi ra sao theo grant type hoặc nhóm client?
-- Lỗi đến từ xác thực client, scope/resource policy, hệ thống ký token, kho dữ liệu hay dependency bên ngoài?
-- Có đột biến yêu cầu hoặc phát hành token cho một flow/resource bất thường không?
-- Sau khi triển khai phiên bản mới, chất lượng token endpoint có suy giảm không?
+- How many requests arrive at the token endpoint, how many succeed, and how many are rejected?
+- How do the issuance success rate and token issuance latency vary by grant type or client group?
+- Do errors originate from client authentication, scope/resource policy, the token signing system, the data store, or external dependencies?
+- Are there request spikes or token issuances for an unusual flow or resource?
+- After deploying a new version, has the quality of the token endpoint degraded?
 
-Trong module bảo mật token, metric phải giúp quan sát cả tính sẵn sàng lẫn hành vi bảo mật của quá trình phát hành. Tuy nhiên, metric chỉ là dữ liệu tổng hợp. Nó không thay thế việc xác minh chữ ký, introspection, kiểm tra membership, audit log hay điều tra một token cụ thể. Đặc biệt, không đưa token, refresh token, subject hoặc dữ liệu nhận dạng nhạy cảm vào label của metric.
+In the token security module, metrics must provide visibility into both the availability and the security behavior of the issuance process. However, metrics are only aggregated data. They do not replace signature verification, introspection, membership checks, audit logs, or the investigation of a specific token. In particular, do not include tokens, refresh tokens, subjects, or sensitive identifying data in metric labels.
 
-## 2. Xác định ranh giới cần đo
+## 2. Defining Measurement Boundaries
 
-Một request tới token endpoint có thể kết thúc theo nhiều cách: client được xác thực và token được cấp; client không hợp lệ; grant không được hỗ trợ; scope/resource bị từ chối; authorization code hoặc refresh token không hợp lệ; hoặc server gặp lỗi nội bộ. Cần phân biệt **lượt yêu cầu** với **số token thực tế được phát hành**.
+A request to the token endpoint can end in several ways: the client is authenticated and a token is granted; the client is invalid; the grant is unsupported; the scope/resource is denied; the authorization code or refresh token is invalid; or the server encounters an internal error. It is important to distinguish between **request attempts** and the **actual number of tokens issued**.
 
-Ví dụ, một request OIDC có thể trả access token và ID token; một số grant có thể phát hành thêm refresh token. Nếu chỉ đếm HTTP response 200, hệ thống không biết đã tạo ra bao nhiêu artifact token và thuộc loại nào. Ngược lại, nếu chỉ đếm token, ta không thấy số request bị từ chối hoặc lỗi.
+For example, an OIDC request may return both an access token and an ID token; some grants may also issue a refresh token. If you only count HTTP 200 responses, the system does not know how many token artifacts were created or of what kind. Conversely, if you only count issued tokens, you lose visibility into rejected or failed requests.
 
-| Ranh giới | Sự kiện được đo | Ý nghĩa |
+| Boundary | Measured Event | Meaning |
 | --- | --- | --- |
-| Token endpoint nhận request | Một request đã đến endpoint | Đo lưu lượng và làm mẫu số cho tỷ lệ kết quả. |
-| Hoàn tất xác thực và policy | Client/grant/scope/resource được đánh giá | Phân biệt lỗi đầu vào với lỗi dịch vụ. |
-| Phát hành token được commit | Một token artifact được tạo và hệ thống xác nhận phát hành | Đo số access/refresh/ID token thực sự được phát hành. |
-| Trả response | Server hoàn tất phản hồi HTTP | Quan sát latency và lỗi truyền tải; không luôn chứng minh client đã nhận được token. |
-| Resource Server sử dụng token | API xác minh token và ra quyết định | Thuộc metric validation/authorization ở phía Resource Server, không phải issuance. |
+| Token endpoint receives request | A request arrives at the endpoint | Measures traffic volume and serves as the denominator for outcome ratios. |
+| Authentication and policy complete | Client/grant/scope/resource are evaluated | Distinguishes input errors from service errors. |
+| Token issuance committed | A token artifact is created and the system confirms issuance | Measures the number of access/refresh/ID tokens actually issued. |
+| Response returned | Server completes the HTTP response | Observes latency and transport errors; does not always prove the client received the token. |
+| Resource Server uses token | API verifies the token and makes a decision | Belongs to Resource Server validation/authorization metrics, not issuance. |
 
-Nên ghi nhận request ở đầu token endpoint và chỉ tăng bộ đếm phát hành sau khi bước tạo token thành công theo ranh giới commit của hệ thống. Nếu token đã được tạo nhưng kết nối bị ngắt trước khi client nhận response, metric phát hành và metric response delivery có thể khác nhau; cần định nghĩa rõ trong tài liệu vận hành.
+Record the request at the entry of the token endpoint and increment the issuance counter only after the token creation step succeeds according to the system's commit boundary. If a token has already been created but the connection drops before the client receives the response, issuance metrics and response delivery metrics may differ; this should be clearly defined in operational documentation.
 
-## 3. Bộ metric cốt lõi
+## 3. Core Metric Set
 
-Các tên metric dưới đây là quy ước minh họa cho ứng dụng. Có thể đổi prefix theo hệ thống, nhưng phải giữ ý nghĩa, đơn vị, loại instrument và nhãn nhất quán giữa các phiên bản.
+The metric names below are illustrative conventions for an application. You may change the prefix to match your system, but you must keep the semantics, units, instrument types, and labels consistent across versions.
 
-| Metric | Loại | Label gợi ý | Ý nghĩa |
+| Metric | Type | Suggested Labels | Meaning |
 | --- | --- | --- | --- |
-| `oauth_token_endpoint_requests_total` | Counter | `grant_type`, `client_class`, `outcome`, `error_code` | Tổng số request tới token endpoint, phân loại kết quả. |
-| `oauth_tokens_issued_total` | Counter | `grant_type`, `token_kind`, `token_format`, `resource_class` | Số token artifact đã phát hành. |
-| `oauth_token_endpoint_request_duration_seconds` | Histogram | `grant_type`, `outcome` | Thời gian xử lý request tại token endpoint, tính bằng giây. |
-| `oauth_token_endpoint_inflight_requests` | Gauge | `grant_type` (nếu số loại nhỏ) | Số request đang được xử lý tại thời điểm đo. |
-| `oauth_token_policy_denials_total` | Counter | `reason`, `grant_type` | Số lần policy từ chối yêu cầu phát hành. |
-| `oauth_token_signing_failures_total` | Counter | `signing_key_class`, `failure_class` | Số lỗi ký token theo nhóm nguyên nhân đã chuẩn hóa. |
-| `oauth_token_introspection_requests_total` | Counter | `outcome` | Lưu lượng introspection nếu Authorization Server cung cấp endpoint này. |
-| `oauth_token_revocation_requests_total` | Counter | `outcome`, `token_kind` | Lưu lượng và kết quả yêu cầu thu hồi token. |
+| `oauth_token_endpoint_requests_total` | Counter | `grant_type`, `client_class`, `outcome`, `error_code` | Total number of requests to the token endpoint, categorized by outcome. |
+| `oauth_tokens_issued_total` | Counter | `grant_type`, `token_kind`, `token_format`, `resource_class` | Number of token artifacts issued. |
+| `oauth_token_endpoint_request_duration_seconds` | Histogram | `grant_type`, `outcome` | Processing duration of requests at the token endpoint, in seconds. |
+| `oauth_token_endpoint_inflight_requests` | Gauge | `grant_type` (if the number of types is small) | Number of requests currently in flight at the time of measurement. |
+| `oauth_token_policy_denials_total` | Counter | `reason`, `grant_type` | Number of times policy denies an issuance request. |
+| `oauth_token_signing_failures_total` | Counter | `signing_key_class`, `failure_class` | Number of token signing failures by normalized cause group. |
+| `oauth_token_introspection_requests_total` | Counter | `outcome` | Introspection traffic if the Authorization Server exposes this endpoint. |
+| `oauth_token_revocation_requests_total` | Counter | `outcome`, `token_kind` | Volume and outcome of token revocation requests. |
 
-Không cần tạo mọi metric ngay từ đầu. Một bộ tối thiểu hữu ích thường gồm request counter, issued-token counter và duration histogram. Bổ sung metric policy denial, signing failure, introspection hoặc revocation khi hệ thống có các luồng đó và cần vận hành chúng.
+You do not need to create every metric from the start. A useful minimal set typically includes the request counter, issued-token counter, and duration histogram. Add policy denial, signing failure, introspection, or revocation metrics when the system supports those flows and needs to operate them.
 
-### 3.1. Đếm request và kết quả
+### 3.1. Counting Requests and Outcomes
 
-`oauth_token_endpoint_requests_total` tăng một lần cho mỗi HTTP request được xử lý, bất kể thành công hay thất bại. Label `outcome` nên có tập giá trị hữu hạn, chẳng hạn:
+`oauth_token_endpoint_requests_total` increments once for each processed HTTP request, regardless of whether it succeeds or fails. The `outcome` label should have a finite set of values, such as:
 
-- `success`: request hoàn tất và có kết quả thành công.
-- `client_error`: request bị từ chối do client, grant, credential, scope hoặc input không hợp lệ.
-- `server_error`: lỗi nội bộ hoặc dependency khiến server không thể hoàn thành yêu cầu.
+- `success`: the request completed with a successful outcome.
+- `client_error`: the request was rejected due to an invalid client, grant, credential, scope, or input.
+- `server_error`: an internal or dependency error prevented the server from completing the request.
 
-`error_code` chỉ chứa mã lỗi OAuth đã chuẩn hóa như `invalid_client`, `invalid_grant`, `invalid_scope`, `unsupported_grant_type`, `invalid_request`, `server_error` hoặc `none`. Không đưa nội dung `error_description` tùy ý vào label. Nếu một lỗi không nằm trong allowlist, gom vào `other`.
+`error_code` must contain only standardized OAuth error codes such as `invalid_client`, `invalid_grant`, `invalid_scope`, `unsupported_grant_type`, `invalid_request`, `server_error`, or `none`. Do not put arbitrary `error_description` content into labels. If an error is not in the allowlist, group it under `other`.
 
-### 3.2. Đếm token được phát hành
+### 3.2. Counting Issued Tokens
 
-`oauth_tokens_issued_total` tăng theo **số token artifact** được phát hành, không phải số response. `token_kind` có thể gồm `access`, `refresh`, `id`; `token_format` có thể gồm `jwt`, `opaque`, `other`. Nếu một response tạo một access token và một ID token, counter tăng hai lần với hai giá trị `token_kind` tương ứng.
+`oauth_tokens_issued_total` increments by the **number of token artifacts** issued, not the number of responses. `token_kind` may include `access`, `refresh`, `id`; `token_format` may include `jwt`, `opaque`, `other`. If a single response creates one access token and one ID token, the counter increments twice with the two corresponding `token_kind` values.
 
-Chỉ dùng label `resource_class` từ danh mục cấu hình ổn định, ví dụ `orders_api`, `inventory_api`, `identity_api`. Không dùng URL resource tùy ý hoặc audience do client gửi trực tiếp nếu giá trị có thể không giới hạn.
+Only use the `resource_class` label from a stable configuration catalog, such as `orders_api`, `inventory_api`, or `identity_api`. Do not use arbitrary resource URLs or client-supplied audiences directly if their values could be unbounded.
 
-### 3.3. Độ trễ xử lý
+### 3.3. Processing Latency
 
-Histogram `oauth_token_endpoint_request_duration_seconds` đo từ lúc server nhận request đến lúc hoàn tất xử lý token endpoint. Dùng đơn vị giây với hậu tố `_seconds`; chọn bucket theo mục tiêu latency của dịch vụ, ví dụ:
+The `oauth_token_endpoint_request_duration_seconds` histogram measures from the moment the server receives the request until token endpoint processing completes. Use seconds as the unit with the `_seconds` suffix; choose buckets aligned with the service's latency targets, for example:
 
 ```text
 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5
 ```
 
-Các bucket chỉ là điểm bắt đầu. Nếu signing hoặc policy lookup có latency đặc thù, điều chỉnh bucket dựa trên dữ liệu thực tế và SLO. Histogram nên có label ít chiều; tránh nhân bucket với hàng trăm client hoặc hàng nghìn tenant.
+These buckets are only a starting point. If signing or policy lookup has distinct latency characteristics, tune the buckets based on actual data and SLOs. Histograms should have low-dimensional labels; avoid multiplying buckets across hundreds of clients or thousands of tenants.
 
-## 4. Chọn label an toàn và kiểm soát cardinality
+## 4. Choosing Safe Labels and Controlling Cardinality
 
-Label quyết định khả năng phân tích metric, nhưng cũng quyết định số lượng time series và nguy cơ lộ thông tin. Một label có nhiều giá trị khác nhau sẽ tạo cardinality cao; hệ thống metrics có thể tốn bộ nhớ, tăng chi phí truy vấn hoặc quá tải.
+Labels determine metric analytical power, but they also determine the number of time series and the risk of information leakage. A label with many distinct values creates high cardinality; the metrics system can consume excessive memory, incur higher query costs, or become overloaded.
 
-| Label | Khuyến nghị | Lý do |
+| Label | Recommendation | Reason |
 | --- | --- | --- |
-| `grant_type` | Dùng danh sách allowlist | Các grant OAuth thường có số lượng nhỏ và hữu ích để phân tích. |
-| `client_class` | Dùng nhóm cố định như `service`, `web`, `mobile`, `partner` | Ít chiều hơn client ID và đủ cho dashboard vận hành tổng quan. |
-| `client_id` | Chỉ dùng nếu danh mục client nhỏ, ổn định, đã được kiểm soát; nếu không thì tránh | Client có thể được tạo động hoặc tăng theo thời gian. |
-| `outcome` | Dùng enum cố định | Phân biệt success, client error và server error. |
-| `error_code` | Chuẩn hóa theo allowlist, gom mã lạ thành `other` | Không để chuỗi lỗi tự do tạo series mới. |
-| `token_kind` / `token_format` | Dùng enum cố định | Phân biệt access, refresh, ID và JWT/opaque. |
-| `resource_class` | Dùng ID nội bộ từ cấu hình hữu hạn | Tránh URL/audience tùy ý làm label. |
-| `tenant_id`, `sub`, `jti`, email, username | Không dùng | Giá trị có cardinality rất cao và có thể là dữ liệu cá nhân. |
-| Token, refresh token, client secret, assertion, raw scope | Tuyệt đối không dùng | Là bí mật hoặc dữ liệu có thể gây rò rỉ quyền. |
-| IP, user-agent, request ID, trace ID | Không dùng làm label metric | Giá trị đa dạng; dùng log/trace có kiểm soát nếu cần điều tra. |
+| `grant_type` | Use an allowlist | OAuth grants are usually few in number and useful for analysis. |
+| `client_class` | Use fixed groups such as `service`, `web`, `mobile`, `partner` | Lower dimensionality than client ID and sufficient for operational overview dashboards. |
+| `client_id` | Use only if the client catalog is small, stable, and controlled; otherwise avoid | Clients may be created dynamically or grow over time. |
+| `outcome` | Use a fixed enum | Distinguishes success, client error, and server error. |
+| `error_code` | Normalize against an allowlist; map unknown codes to `other` | Prevents free-form error strings from creating new series. |
+| `token_kind` / `token_format` | Use a fixed enum | Distinguishes access, refresh, ID, and JWT/opaque. |
+| `resource_class` | Use internal IDs from a finite configuration | Avoids arbitrary URLs/audiences as labels. |
+| `tenant_id`, `sub`, `jti`, email, username | Do not use | Values have very high cardinality and may be personal data. |
+| Token, refresh token, client secret, assertion, raw scope | Never use | These are secrets or data that can leak permissions. |
+| IP, user-agent, request ID, trace ID | Do not use as metric labels | High variance; use access-controlled logs/traces if investigation is needed. |
 
-Một cách kiểm soát tốt là phân loại client và resource tại thời điểm cấu hình, sau đó chỉ xuất các nhãn đã được chuẩn hóa. Nếu cần xem một client cụ thể, dùng audit log hoặc trace có kiểm soát truy cập, không mở rộng label metric vô hạn.
+A good control is to classify clients and resources at configuration time, then emit only normalized labels. If you need to inspect a specific client, use access-controlled audit logs or traces instead of expanding metric labels without bound.
 
-### Ví dụ dữ liệu metric an toàn
+### Example of Safe Metric Data
 
 ```text
 oauth_token_endpoint_requests_total{
@@ -110,45 +110,45 @@ oauth_tokens_issued_total{
 } 12840
 ```
 
-Dữ liệu ví dụ không chứa client secret, token, user ID, tenant ID hay request-specific value. Nếu cần thêm chiều `environment`, `region` hoặc `issuer_cluster`, chỉ thêm khi danh sách giá trị nhỏ và được quản lý.
+The example data contains no client secret, token, user ID, tenant ID, or request-specific value. If you need to add `environment`, `region`, or `issuer_cluster` dimensions, add them only when the list of values is small and managed.
 
-## 5. Đo lường theo các grant và vòng đời token
+## 5. Measuring Across Grants and Token Lifecycles
 
-Các grant khác nhau có hành vi và rủi ro khác nhau. `grant_type` là chiều phân tích quan trọng, nhưng cần chuẩn hóa giá trị và không dùng request input chưa được xác minh trực tiếp làm label.
+Different grants have different behaviors and risks. `grant_type` is an important analytical dimension, but values must be normalized and unverified request input must not be used directly as a label.
 
-| Flow | Metric cần quan sát | Tín hiệu cần chú ý |
+| Flow | Metrics to Observe | Signals to Watch |
 | --- | --- | --- |
-| Authorization Code | Request, access/refresh/ID token được cấp, latency, lỗi `invalid_grant` | Tăng lỗi đổi code, callback hoặc dependency session; code replay. |
-| Client Credentials | Request, access token được cấp, latency, `invalid_client` | Secret/key sai, client bị disable nhưng vẫn thử lấy token, lưu lượng service bất thường. |
-| Refresh Token | Request refresh, access/refresh token mới, lỗi và reuse detection | Đột biến refresh, token family bị reuse, refresh sau khi session/membership bị thu hồi. |
-| Token Exchange | Request exchange, token đích, resource class, policy denial | Tăng yêu cầu đổi audience/scope hoặc exchange bị từ chối bất thường. |
-| Device Authorization | Request cấp device code/token và lỗi polling | Polling quá thường xuyên, tăng `authorization_pending` hoặc `slow_down`. |
+| Authorization Code | Requests, issued access/refresh/ID tokens, latency, `invalid_grant` errors | Spike in code exchange errors, callback or session dependency failures; code replay. |
+| Client Credentials | Requests, issued access tokens, latency, `invalid_client` | Wrong secret/key, disabled client still attempting to obtain tokens, unusual service traffic. |
+| Refresh Token | Refresh requests, new access/refresh tokens, errors, and reuse detection | Refresh spikes, token family reuse, refresh after session/membership revocation. |
+| Token Exchange | Exchange requests, target tokens, resource class, policy denials | Surge in audience/scope exchange requests or unusual exchange denials. |
+| Device Authorization | Device code/token issuance requests and polling errors | Overly frequent polling, increases in `authorization_pending` or `slow_down`. |
 
-Một số giá trị như `authorization_pending` và `slow_down` có thể xuất hiện trong Device Authorization Flow; không nên gộp chúng với lỗi xác thực client. Với từng flow, hãy xác định tập error code hợp lệ và gom vào nhóm có ý nghĩa vận hành.
+Values such as `authorization_pending` and `slow_down` can appear in the Device Authorization Flow; they should not be lumped together with client authentication errors. For each flow, define the valid set of error codes and group them into operationally meaningful categories.
 
-Đối với refresh token rotation, metric có thể theo dõi số lần refresh thành công, số lần reuse bị phát hiện và số token family bị thu hồi. Đối với token exchange, có thể theo dõi policy denial theo nhóm nguyên nhân như `subject_invalid`, `actor_not_allowed`, `scope_denied`, `resource_denied`. Những label này phải là enum do server tạo ra, không phải nội dung tùy ý từ request.
+For refresh token rotation, metrics can track successful refreshes, detected reuse events, and revoked token families. For token exchange, policy denials can be tracked by cause categories such as `subject_invalid`, `actor_not_allowed`, `scope_denied`, and `resource_denied`. These labels must be server-generated enums, not arbitrary content from the request.
 
-## 6. Instrumentation tại Authorization Server
+## 6. Instrumentation at the Authorization Server
 
-Đo metric ở đúng ranh giới xử lý để số liệu không bị đếm thiếu hoặc đếm trùng. Luồng khái quát:
+Measure metrics at the exact processing boundaries so figures are neither undercounted nor double-counted. High-level flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận request token endpoint] --> B[Tăng request counter và bắt đầu timer]
-    B --> C[Xác thực client và grant]
-    C -->|Bị từ chối| D[Phân loại client error]
-    C -->|Hợp lệ| E[Đánh giá scope và resource policy]
-    E -->|Bị từ chối| D
-    E -->|Được phép| F[Tạo token và ký / lưu trạng thái]
-    F -->|Lỗi nội bộ| G[Phân loại server error]
-    F -->|Commit thành công| H[Tăng token issued counter]
-    H --> I[Hoàn tất response]
-    D --> J[Ghi outcome và observe duration]
+    A[Receive token endpoint request] --> B[Increment request counter and start timer]
+    B --> C[Authenticate client and grant]
+    C -->|Rejected| D[Classify client error]
+    C -->|Valid| E[Evaluate scope and resource policy]
+    E -->|Rejected| D
+    E -->|Allowed| F[Create token and sign / persist state]
+    F -->|Internal error| G[Classify server error]
+    F -->|Commit succeeded| H[Increment token issued counter]
+    H --> I[Complete response]
+    D --> J[Record outcome and observe duration]
     G --> J
     I --> J
 ```
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```java
 TokenResponse handleTokenRequest(TokenRequest request) {
@@ -169,7 +169,7 @@ TokenResponse handleTokenRequest(TokenRequest request) {
         }
 
         List<IssuedToken> issued = tokenIssuer.issue(client, decision);
-        // Chỉ ghi nhận artifact sau khi issuer xác nhận phát hành thành công.
+        // Record artifacts only after the issuer confirms successful issuance.
         for (IssuedToken token : issued) {
             tokensIssued.increment(grant, token.kind(), token.format(),
                 decision.resourceClass());
@@ -183,22 +183,22 @@ TokenResponse handleTokenRequest(TokenRequest request) {
         errorCode = "server_error";
         throw ex;
     } finally {
-        // Mỗi HTTP request chỉ tăng request counter đúng một lần.
+        // Each HTTP request increments the request counter exactly once.
         tokenRequests.increment(grant, clientClass, outcome, errorCode);
         requestDuration.record(timer.stop(), grant, outcome);
     }
 }
 ```
 
-Đây là pseudocode để giải thích vị trí instrument, không phải API thực tế của Micrometer hay Spring Security. Counter request được tăng trong `finally` đúng một lần với outcome cuối cùng, kể cả khi xử lý ném exception. Nếu cần đo request đang chạy, dùng một gauge riêng: tăng tại entry và giảm trong `finally`; không trộn trạng thái `started` vào counter kết quả.
+This is pseudocode to explain instrumentation placement, not an actual Micrometer or Spring Security API. The request counter is incremented once in `finally` with the final outcome, even when processing throws an exception. If you need to measure in-flight requests, use a separate gauge: increment on entry and decrement in `finally`; do not mix a `started` state into the outcome counter.
 
-Trong triển khai thực tế nên tách `requests_total` (mỗi request tăng đúng một lần với outcome cuối cùng) và `inflight` (tăng khi vào, giảm trong `finally`). Nếu cần đo thời gian ở các giai đoạn như client authentication, policy evaluation, signing hoặc database lookup, tạo histogram riêng cho từng stage khi có nhu cầu chẩn đoán; tránh tạo quá nhiều metric trùng lặp.
+In production implementations, separate `requests_total` (incremented once per request with the final outcome) from `inflight` (incremented on entry, decremented in `finally`). If you need to measure time spent in stages such as client authentication, policy evaluation, signing, or database lookup, create separate per-stage histograms when diagnostic needs require it; avoid creating too many overlapping metrics.
 
-## 7. Dashboard và truy vấn Prometheus
+## 7. Dashboards and Prometheus Queries
 
-Dashboard token issuance nên cho người vận hành thấy lưu lượng, tỷ lệ kết quả, latency, số token phát hành và lỗi bảo mật đáng chú ý trong cùng một khoảng thời gian. Không nên chỉ hiển thị tổng token; tổng tăng có thể là hoạt động bình thường hoặc dấu hiệu client bị lặp request.
+A token issuance dashboard should show operators traffic, outcome rates, latency, issued token counts, and notable security errors over the same time window. Do not display only total tokens; an increasing total may reflect normal activity or a sign of a client stuck in a retry loop.
 
-### Request rate
+### Request Rate
 
 ```promql
 sum by (grant_type) (
@@ -206,9 +206,9 @@ sum by (grant_type) (
 )
 ```
 
-Biểu đồ cho biết số request mỗi giây theo grant type. So sánh với cùng khung giờ hoặc baseline để phát hiện đột biến.
+This chart shows requests per second by grant type. Compare against the same time of day or a baseline to detect spikes.
 
-### Tỷ lệ thành công của dịch vụ
+### Service Success Rate
 
 ```promql
 sum(rate(oauth_token_endpoint_requests_total{outcome="success"}[5m]))
@@ -219,9 +219,9 @@ clamp_min(
 )
 ```
 
-Tỷ lệ trên đánh giá độ tin cậy phía server, loại các request bị từ chối do lỗi đầu vào/client khỏi mẫu số. Nếu mục tiêu là theo dõi tỷ lệ chấp nhận toàn bộ request, hãy hiển thị thêm tỷ lệ `success / all requests`; hai con số trả lời hai câu hỏi khác nhau. Đừng xem `invalid_client` hoặc `invalid_scope` là lỗi hạ tầng nếu server từ chối đúng chính sách.
+This ratio evaluates server-side reliability by excluding requests rejected due to input/client errors from the denominator. If the goal is to monitor the acceptance rate across all requests, display `success / all requests` alongside it; the two numbers answer two different questions. Do not treat `invalid_client` or `invalid_scope` as infrastructure errors when the server is correctly enforcing policy.
 
-### Token issuance rate
+### Token Issuance Rate
 
 ```promql
 sum by (token_kind, token_format, resource_class) (
@@ -229,7 +229,7 @@ sum by (token_kind, token_format, resource_class) (
 )
 ```
 
-Truy vấn này cho biết tốc độ phát hành từng loại token. Nếu access token tăng đột ngột nhưng request rate không tăng tương ứng, cần kiểm tra xem một request có đang phát hành nhiều artifact hơn dự kiến hay instrumentation bị đếm trùng.
+This query shows the issuance rate of each token kind. If access tokens surge without a corresponding rise in request rate, verify whether a single request is issuing more artifacts than expected or whether instrumentation is double-counting.
 
 ### Latency p95
 
@@ -242,9 +242,9 @@ histogram_quantile(
 )
 ```
 
-Đọc p50/p95/p99 cùng request rate và server error rate. p99 có thể dao động mạnh khi lưu lượng thấp; không nên dùng một percentile đơn lẻ để kết luận sự cố.
+Read p50/p95/p99 alongside request rate and server error rate. p99 can fluctuate sharply at low traffic; do not rely on a single percentile alone to diagnose an incident.
 
-### Tỷ lệ lỗi server
+### Server Error Rate
 
 ```promql
 sum(rate(oauth_token_endpoint_requests_total{outcome="server_error"}[5m]))
@@ -255,67 +255,67 @@ clamp_min(
 )
 ```
 
-Có thể bổ sung breakdown theo `error_code`, nhưng chỉ dùng mã lỗi đã chuẩn hóa. Khi phân tích `client_error`, xem riêng `invalid_client`, `invalid_scope`, `invalid_grant` và `unsupported_grant_type` để phân biệt credential lỗi, client cấu hình sai hoặc hành vi dò quét.
+You can add a breakdown by `error_code`, using only normalized error codes. When analyzing `client_error`, inspect `invalid_client`, `invalid_scope`, `invalid_grant`, and `unsupported_grant_type` separately to distinguish invalid credentials, misconfigured clients, or probing behavior.
 
-## 8. Alert và SLO cho token endpoint
+## 8. Alerts and SLOs for the Token Endpoint
 
-Alert nên dựa trên tác động tới dịch vụ và tín hiệu bảo mật. Không nên gửi cảnh báo cho mọi lần `invalid_grant` đơn lẻ, vì người dùng hoặc client có thể gửi một yêu cầu không hợp lệ trong hoạt động bình thường.
+Alerts should be based on service impact and security signals. Do not page on every single `invalid_grant` occurrence, because users or clients can send an invalid request during normal operation.
 
-| Tín hiệu | Điều kiện cảnh báo minh họa | Hành động điều tra |
+| Signal | Illustrative Alert Condition | Investigation Action |
 | --- | --- | --- |
-| Server error tăng | Tỷ lệ server error vượt ngưỡng trong 5 phút và có đủ request mẫu | Kiểm tra deployment, signing key, DB, policy service và dependency. |
-| Latency cao | p95 vượt SLO liên tục | Phân tích stage authentication, policy, signing và storage. |
-| Lưu lượng tăng bất thường | Request rate vượt baseline theo grant/client class | Kiểm tra retry loop, client bị lỗi hoặc credential bị lạm dụng. |
-| `invalid_client` tăng | Tỷ lệ hoặc số lượng vượt baseline | Kiểm tra secret/key rotation, client bị disable, cấu hình client và hành vi dò credential. |
-| `invalid_scope` / `invalid_target` tăng | Đột biến theo flow hoặc resource class | Kiểm tra thay đổi policy, client configuration hoặc nỗ lực xin quyền ngoài phạm vi. |
-| Signing failure | Có lỗi ký token ngoài ngưỡng rất thấp | Kiểm tra key store, KMS/HSM, key rotation và quyền truy cập. |
-| Refresh reuse detection | Phát hiện reuse theo policy | Thu hồi token family/session liên quan và điều tra sự cố. |
+| Elevated server errors | Server error rate exceeds threshold for 5 minutes with sufficient sample requests | Check deployments, signing keys, DB, policy service, and dependencies. |
+| High latency | p95 continuously exceeds SLO | Analyze authentication, policy, signing, and storage stages. |
+| Unusual traffic spike | Request rate exceeds baseline by grant/client class | Check for retry loops, misbehaving clients, or credential abuse. |
+| Elevated `invalid_client` | Rate or count exceeds baseline | Check secret/key rotation, disabled clients, client configuration, and credential probing. |
+| Elevated `invalid_scope` / `invalid_target` | Spike by flow or resource class | Check policy changes, client configuration, or attempts to request out-of-scope permissions. |
+| Signing failure | Token signing errors above a very low threshold | Check key store, KMS/HSM, key rotation, and access permissions. |
+| Refresh reuse detection | Reuse detected according to policy | Revoke the associated token family/session and investigate the incident. |
 
-Các ngưỡng cụ thể phải được chọn từ baseline, tải thực tế và SLO của hệ thống. Ví dụ, một dịch vụ có mục tiêu p95 dưới 200 ms có thể cảnh báo khi p95 vượt mục tiêu liên tục 10 phút; con số này chỉ là ví dụ, không phải chuẩn chung cho OAuth.
+Specific thresholds must be chosen from the system's baseline, actual load, and SLOs. For example, a service targeting p95 under 200 ms might alert when p95 exceeds the target continuously for 10 minutes; this number is only an example, not a universal OAuth standard.
 
-SLO nên xác định rõ:
+SLOs should clearly define:
 
-- **Availability:** tỷ lệ request hợp lệ được xử lý thành công, không tính lỗi đầu vào do client gửi.
-- **Latency:** tỷ lệ request hoàn thành trong ngưỡng thời gian, có thể phân theo grant type.
-- **Correct issuance:** token được cấp đúng scope, audience/resource, token type và TTL theo policy. Metric tổng hợp không tự chứng minh điều này; cần test, audit và kiểm tra policy.
-- **Security response:** thời gian phát hiện và xử lý các tín hiệu như credential abuse, refresh token reuse hoặc policy denial bất thường.
+- **Availability:** the proportion of valid requests processed successfully, excluding client-sent input errors.
+- **Latency:** the proportion of requests completing within the time threshold, optionally broken down by grant type.
+- **Correct issuance:** tokens are issued with the right scope, audience/resource, token type, and TTL according to policy. Aggregated metrics alone do not prove this; tests, audits, and policy checks are required.
+- **Security response:** time to detect and handle signals such as credential abuse, refresh token reuse, or abnormal policy denials.
 
-## 9. Kết hợp metrics, logs và traces
+## 9. Combining Metrics, Logs, and Traces
 
-Metrics cho biết xu hướng và mức độ; logs lưu sự kiện chi tiết; traces nối các bước xử lý trong một request. Ba loại telemetry bổ sung cho nhau:
+Metrics reveal trends and magnitude; logs record detailed events; traces connect processing steps within a request. The three telemetry signals complement one another:
 
 ```mermaid
 flowchart LR
     A[Token endpoint] --> B[Metrics: rate, errors, latency]
     A --> C[Structured logs: decision, error class]
     A --> D[Trace: auth, policy, signing, storage]
-    B --> E[Dashboard và alert]
-    C --> F[Audit / điều tra]
-    D --> G[Phân tích dependency]
+    B --> E[Dashboards and alerts]
+    C --> F[Audit / investigation]
+    D --> G[Dependency analysis]
 ```
 
-Structured log có thể ghi correlation ID, grant type, client reference đã được bảo vệ, resource class, outcome, error code và policy decision. Chỉ ghi thông tin cần thiết, áp dụng quyền truy cập và thời hạn lưu phù hợp. Không ghi access token, refresh token, authorization code, client secret, private key, client assertion hoặc raw request body chứa credential.
+Structured logs can record correlation ID, grant type, a protected client reference, resource class, outcome, error code, and policy decision. Record only necessary information, and apply appropriate access controls and retention periods. Do not log access tokens, refresh tokens, authorization codes, client secrets, private keys, client assertions, or raw request bodies containing credentials.
 
-Trace có thể gắn metric exemplar hoặc correlation ID để chuyển từ spike trên dashboard sang một trace mẫu. Không đưa trace ID thành label metric vì mỗi request có một giá trị riêng. Với trace attributes, áp dụng chính sách tương tự: tránh subject, tenant, token hoặc dữ liệu cá nhân nếu không có lý do và kiểm soát phù hợp. Sampling phải đủ để điều tra sự cố nhưng không làm lộ bí mật.
+Traces can attach metric exemplars or correlation IDs to jump from a dashboard spike to a sample trace. Do not put trace IDs into metric labels because each request has a unique value. For trace attributes, apply the same policy: avoid subjects, tenants, tokens, or personal data unless there is a justified need and proper controls. Sampling must be sufficient for incident investigation without exposing secrets.
 
-## 10. Kiểm thử instrumentation
+## 10. Testing Instrumentation
 
-Instrumentation cũng cần được kiểm thử như một phần của ứng dụng. Nếu metric đếm sai, dashboard và alert sẽ đưa ra quyết định sai.
+Instrumentation must be tested as part of the application. If metrics count inaccurately, dashboards and alerts will drive wrong decisions.
 
-| Kịch bản | Assertion cho metric |
+| Scenario | Metric Assertion |
 | --- | --- |
-| Client hợp lệ xin token thành công | Request counter tăng đúng 1 với `outcome=success`; issued counter tăng theo số token artifact được phát hành. |
-| Client secret sai | Request counter tăng đúng 1 với `client_error` và error code đã chuẩn hóa; issued counter không tăng. |
-| Scope bị policy từ chối | Policy denial counter tăng; không có token artifact mới. |
-| Signing service lỗi | Server error và signing failure tăng; không ghi nhận token đã phát hành nếu commit chưa thành công. |
-| Response bị lỗi sau khi token commit | Request/response outcome phản ánh lỗi truyền tải theo định nghĩa; issued counter vẫn phản ánh token đã commit. |
-| Một OIDC response có access và ID token | Issued counter tăng hai artifact với `token_kind` tương ứng. |
-| Request bị retry từ client | Mỗi HTTP attempt được đếm một lần; không gộp các attempt thành một request. |
-| Error description chứa chuỗi tùy ý | Không tạo label mới; chỉ dùng error code chuẩn hóa hoặc `other`. |
-| Request chứa tenant ID, subject hoặc token | Không giá trị nào xuất hiện trong metric label hoặc log không an toàn. |
-| Client/resource mới ngoài danh mục | Nhãn được chuẩn hóa hoặc gom nhóm, không làm cardinality tăng không giới hạn. |
+| Valid client requests token and succeeds | Request counter increments by exactly 1 with `outcome=success`; issued counter increments by the number of issued token artifacts. |
+| Wrong client secret | Request counter increments by exactly 1 with `client_error` and normalized error code; issued counter does not increment. |
+| Scope denied by policy | Policy denial counter increments; no new token artifacts are recorded. |
+| Signing service fails | Server error and signing failure increment; issued tokens are not recorded if commit did not succeed. |
+| Response fails after token commit | Request/response outcome reflects transport error as defined; issued counter still reflects committed tokens. |
+| One OIDC response with access and ID tokens | Issued counter increments for two artifacts with their respective `token_kind` values. |
+| Request retried by client | Each HTTP attempt is counted once; multiple attempts are not collapsed into one request. |
+| Error description contains arbitrary string | No new label is created; only normalized error codes or `other` are used. |
+| Request contains tenant ID, subject, or token | None of these values appear in metric labels or unsafe logs. |
+| New client/resource outside catalog | Labels are normalized or grouped, preventing unbounded cardinality growth. |
 
-Ví dụ test ý tưởng với registry giả lập:
+Conceptual test example with a mock/in-memory registry:
 
 ```java
 @Test
@@ -339,45 +339,45 @@ void invalidClientDoesNotRecordIssuedToken() {
 }
 ```
 
-Đây là mã giả; helper assertion và metric registry phụ thuộc thư viện dự án. Trong test thật, cần reset registry hoặc dùng registry riêng cho từng test để tránh dữ liệu từ test trước ảnh hưởng kết quả.
+This is pseudocode; assertion helpers and the metric registry depend on the project's library. In real tests, reset the registry or use a separate registry per test so data from earlier tests does not affect results.
 
-## 11. Những lỗi quan sát thường gặp
+## 11. Common Observability Pitfalls
 
-1. **Chỉ đếm response HTTP 200:** không phân biệt số request, số token artifact và response bị ngắt sau khi token đã commit.
-2. **Gộp client error vào server availability:** làm SLO xấu đi khi client gửi input sai, dù Authorization Server đang hoạt động đúng.
-3. **Dùng raw client ID, tenant ID hoặc scope làm label:** cardinality tăng và có thể lộ dữ liệu nội bộ.
-4. **Đếm hai lần một request:** tăng counter ở entry và lại tăng cùng counter khi success/error.
-5. **Đo latency không nhất quán:** một số code path không observe timer trong `finally`, hoặc timer dừng trước bước ký/lưu token.
-6. **Không phân biệt artifact token:** một OIDC response có thể chứa nhiều token nhưng dashboard chỉ đếm một lần.
-7. **Coi số token đã cấp là số token còn active:** token có thể hết hạn, bị thu hồi hoặc không còn được Resource Server chấp nhận.
-8. **Không chuẩn hóa lỗi:** `error_description` hoặc exception message tạo hàng nghìn label và làm lộ thông tin.
-9. **Thiếu metric cho dependency:** chỉ thấy token endpoint chậm nhưng không biết KMS, DB, introspection hay policy service gây ra.
-10. **Alert theo một mẫu nhỏ:** tỷ lệ lỗi có thể tăng mạnh khi chỉ có một request; cần minimum traffic hoặc cửa sổ thời gian phù hợp.
+1. **Counting only HTTP 200 responses:** fails to distinguish request counts, token artifact counts, and responses dropped after token commit.
+2. **Folding client errors into server availability:** degrades SLOs when clients send bad input even though the Authorization Server is functioning properly.
+3. **Using raw client ID, tenant ID, or scope as labels:** increases cardinality and can leak internal data.
+4. **Double-counting a request:** incrementing the counter on entry and incrementing the same counter again on success/error.
+5. **Inconsistent latency measurement:** some code paths fail to observe the timer in `finally`, or the timer stops before token signing/storage.
+6. **Not distinguishing token artifacts:** an OIDC response may contain multiple tokens while the dashboard only counts once.
+7. **Treating issued token count as active token count:** tokens may have expired, been revoked, or no longer be accepted by the Resource Server.
+8. **Not normalizing errors:** `error_description` or exception messages create thousands of labels and leak information.
+9. **Missing dependency metrics:** you only see that the token endpoint is slow without knowing whether KMS, DB, introspection, or the policy service caused it.
+10. **Alerting on small sample sizes:** error rates can spike sharply when there is only a single request; require minimum traffic or an appropriate time window.
 
-Đặc biệt, counter `oauth_tokens_issued_total` là số token đã được phát hành tích lũy. Nó không cho biết số token còn hiệu lực tại thời điểm hiện tại. Muốn biết trạng thái active cần một nguồn dữ liệu vòng đời đáng tin cậy, chẳng hạn introspection hoặc kho trạng thái token; không suy ra bằng cách lấy tổng token đã cấp trừ tổng token thu hồi nếu hệ thống không quản lý đầy đủ expiration và các trạng thái khác.
+In particular, the `oauth_tokens_issued_total` counter is a cumulative count of issued tokens. It does not indicate how many tokens are currently valid. To know active state, you need an authoritative lifecycle data source such as introspection or a token state store; do not infer it by subtracting total revoked tokens from total issued tokens unless the system fully accounts for expiration and other states.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] Xác định rõ ranh giới request, policy decision, token commit và response delivery.
-- [ ] Có counter cho token endpoint requests với outcome được chuẩn hóa.
-- [ ] Có counter riêng cho token artifact theo kind và format.
-- [ ] Có histogram latency dùng đơn vị giây và bucket phù hợp SLO.
-- [ ] Phân biệt client errors với server errors khi tính availability.
-- [ ] Label dùng enum hoặc danh mục cấu hình hữu hạn; có kiểm soát cardinality.
-- [ ] Không đưa token, secret, subject, tenant, jti, raw scope, IP hay request ID vào label.
-- [ ] Dashboard có request rate, success/error rate, issuance rate và p95/p99 latency.
-- [ ] Alert có baseline, minimum traffic và hướng dẫn điều tra rõ ràng.
-- [ ] Logs/traces hỗ trợ điều tra nhưng không ghi bí mật hoặc dữ liệu nhạy cảm không cần thiết.
-- [ ] Test xác minh metric tăng đúng một lần, không tăng issued counter khi phát hành thất bại và không rò rỉ label.
-- [ ] Tài liệu hóa metric semantics để dashboard, alert và các phiên bản service hiểu cùng một cách.
+- [ ] Clearly define boundaries for request receipt, policy decision, token commit, and response delivery.
+- [ ] Have a counter for token endpoint requests with normalized outcomes.
+- [ ] Have a separate counter for token artifacts by kind and format.
+- [ ] Have a latency histogram using seconds and buckets aligned with the SLO.
+- [ ] Distinguish client errors from server errors when calculating availability.
+- [ ] Use enums or finite configuration catalogs for labels; enforce cardinality controls.
+- [ ] Exclude tokens, secrets, subjects, tenants, `jti`, raw scopes, IPs, and request IDs from labels.
+- [ ] Dashboards include request rate, success/error rate, issuance rate, and p95/p99 latency.
+- [ ] Alerts have baselines, minimum traffic conditions, and clear investigation runbooks.
+- [ ] Logs/traces support investigation without recording secrets or unnecessary sensitive data.
+- [ ] Tests verify metrics increment exactly once, the issued counter does not increment on issuance failure, and no labels leak.
+- [ ] Document metric semantics so dashboards, alerts, and service versions interpret them consistently.
 
-**Điểm cốt lõi:** Quan sát token issuance phải đo riêng số request, kết quả xử lý, độ trễ và số token artifact được phát hành. Dùng label ít chiều, đã chuẩn hóa và không chứa bí mật. Kết hợp metrics với logs, traces, audit và kiểm thử để phát hiện sự cố mà vẫn bảo vệ token và danh tính.
+**Key takeaway:** Token issuance observability must separately measure request counts, processing outcomes, latency, and issued token artifacts. Use low-dimensional, normalized labels that contain no secrets. Combine metrics with logs, traces, audits, and tests to detect incidents while protecting tokens and identities.
 
-## Tài liệu tham khảo
+## References
 
-- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**: token endpoint, grant types, client authentication và error response. <https://www.rfc-editor.org/rfc/rfc6749>
-- IETF, **RFC 7662 — OAuth 2.0 Token Introspection**: truy vấn trạng thái token tại Resource Server. <https://www.rfc-editor.org/rfc/rfc7662>
-- IETF, **RFC 7009 — OAuth 2.0 Token Revocation**: yêu cầu thu hồi token. <https://www.rfc-editor.org/rfc/rfc7009>
-- Prometheus, **Metric types**: counter, gauge, histogram và summary. <https://prometheus.io/docs/concepts/metric_types/>
-- Prometheus, **Naming and labels**: quy ước đặt tên metric và hướng dẫn sử dụng label. <https://prometheus.io/docs/practices/naming/>
-- OpenTelemetry, **Metrics concepts**: instrument, aggregation và mô hình metric telemetry. <https://opentelemetry.io/docs/concepts/signals/metrics/>
+- IETF, **RFC 6749 — The OAuth 2.0 Authorization Framework**: token endpoint, grant types, client authentication, and error responses. <https://www.rfc-editor.org/rfc/rfc6749>
+- IETF, **RFC 7662 — OAuth 2.0 Token Introspection**: querying token state from a Resource Server. <https://www.rfc-editor.org/rfc/rfc7662>
+- IETF, **RFC 7009 — OAuth 2.0 Token Revocation**: token revocation requests. <https://www.rfc-editor.org/rfc/rfc7009>
+- Prometheus, **Metric types**: counter, gauge, histogram, and summary. <https://prometheus.io/docs/concepts/metric_types/>
+- Prometheus, **Naming and labels**: metric naming conventions and label usage guidelines. <https://prometheus.io/docs/practices/naming/>
+- OpenTelemetry, **Metrics concepts**: instruments, aggregation, and metric telemetry model. <https://opentelemetry.io/docs/concepts/signals/metrics/>

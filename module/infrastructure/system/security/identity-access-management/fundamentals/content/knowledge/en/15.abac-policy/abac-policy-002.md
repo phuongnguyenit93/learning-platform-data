@@ -1,12 +1,12 @@
-# Subject attributes — Thuộc tính chủ thể trong ABAC
+# Subject Attributes — Subject Attributes in ABAC
 
-## 1. Subject attributes là gì?
+## 1. What Are Subject Attributes?
 
-Trong Attribute-Based Access Control, quyết định truy cập dựa trên những thuộc tính liên quan đến chủ thể, tài nguyên, hành động và bối cảnh. **Subject attributes** là các thuộc tính mô tả chủ thể đang yêu cầu thực hiện hành động: định danh, loại chủ thể, trạng thái tài khoản, tổ chức, thành viên tenant hoặc các đặc điểm khác mà policy cần sử dụng.
+In Attribute-Based Access Control, access decisions are based on attributes related to the subject, resource, action, and context. **Subject attributes** are properties describing the principal requesting to perform an action: identifier, subject type, account status, organization, tenant membership, or other characteristics that policies need to use.
 
-Chủ thể có thể là một người dùng, service, workload hoặc một danh tính máy khác. Không nên đồng nhất subject với “một bản ghi nhân viên”: pipeline phát hành và ứng dụng tích hợp cũng đưa ra yêu cầu truy cập nhưng có mô hình danh tính khác người dùng tương tác.
+A subject can be a user, service, workload, or another machine identity. Subject should not be equated with "an employee record": release pipelines and integrated applications also make access requests but have different identity models from interactive users.
 
-Ví dụ, khi một người yêu cầu phát hành khóa học, policy có thể cần biết:
+For example, when a person requests to publish a course, a policy might need to know:
 
 ```text
 subject.id                  = user-17
@@ -17,142 +17,142 @@ subject.departmentId        = CONTENT_REVIEW
 subject.assignedCourseIds   = {course-301, course-302}
 ```
 
-Các tên thuộc tính trên là schema minh họa của ứng dụng. Chúng không phải bộ claim bắt buộc của OIDC hoặc một chuẩn ABAC chung. Giá trị chỉ có ý nghĩa khi có định nghĩa, nguồn cung cấp và quy tắc sử dụng rõ ràng.
+The attribute names above are an illustrative application schema. They are not mandatory OIDC claims or a universal ABAC standard. Values are meaningful only when they have clear definitions, provisioning sources, and usage rules.
 
-NIST SP 800-162 mô tả ABAC là phương pháp đánh giá thuộc tính của subject, object, thao tác được yêu cầu và có thể cả môi trường dựa trên policy. Bài học tập trung vào phần subject trong mô hình đó. Tham khảo [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
+NIST SP 800-162 describes ABAC as a method of evaluating attributes of subjects, objects, requested operations, and possibly environments against policies. This lesson focuses on the subject part of that model. Reference: [NIST SP 800-162 — Guide to Attribute Based Access Control](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
 
-Một câu điều kiện như `departmentId == CONTENT_REVIEW` nhìn có vẻ đơn giản, nhưng để dùng an toàn, hệ thống còn phải biết ai xác nhận department, xác nhận cho chủ thể nào, dữ liệu còn mới không và department ấy có đủ liên hệ với nhiệm vụ hay chưa. Chất lượng dữ liệu thuộc tính là một phần của cơ chế phân quyền.
+A condition like `departmentId == CONTENT_REVIEW` looks simple, but to use it safely, the system must also know who attests the department, for which subject, whether the data is fresh, and whether that department is sufficiently tied to the task. Attribute data quality is part of the authorization mechanism.
 
-## 2. Những nhóm thuộc tính chủ thể thường gặp
+## 2. Common Subject Attribute Groups
 
-| Nhóm | Ví dụ | Câu hỏi cần làm rõ |
+| Group | Examples | Questions to clarify |
 | --- | --- | --- |
-| Định danh | Internal subject ID, issuer và external subject ID | Dữ liệu đang nói về đúng chủ thể đã xác thực không? |
-| Loại chủ thể | Human, service, workload | Policy có đang áp dụng đúng nhánh cho loại danh tính này không? |
-| Trạng thái | Active, suspended, terminated | Trạng thái có còn đúng tại thời điểm đánh giá không? |
-| Tổ chức | Department, organization ID, employment type | Nguồn nào có thẩm quyền xác nhận quan hệ tổ chức? |
-| Thành viên và phân công | Tenant membership, project membership, assigned courses | Quan hệ có đang có hiệu lực và đúng phạm vi không? |
-| Năng lực hoặc chấp thuận | Chứng nhận chuyên môn, mức chấp thuận đã xác minh | Chứng nhận còn hạn và phù hợp tác vụ không? |
-| Role hoặc entitlement liên quan | Activated role, local entitlement | Thuộc tính có phản ánh đúng grant hiện hành và scope không? |
+| Identifier | Internal subject ID, issuer, and external subject ID | Is the data about the exact authenticated subject? |
+| Subject type | Human, service, workload | Is the policy applying the right branch for this identity type? |
+| Status | Active, suspended, terminated | Is the status still accurate at evaluation time? |
+| Organization | Department, organization ID, employment type | Which source has authority to attest organizational relationships? |
+| Membership and assignment | Tenant membership, project membership, assigned courses | Is the relationship currently active and properly scoped? |
+| Competency or clearance | Professional certification, verified approval level | Is the certification unexpired and appropriate for the task? |
+| Related role or entitlement | Activated role, local entitlement | Does the attribute reflect current grants and scope? |
 
-Danh sách này là những khả năng thiết kế, không phải yêu cầu thu thập mọi thuộc tính cho mọi request. Nếu policy chỉ cần membership của một tenant thì không nên mặc định tải toàn bộ hồ sơ nhân sự hoặc mọi nhóm của chủ thể.
+This list represents design possibilities, not a requirement to collect every attribute on every request. If a policy only needs membership in one tenant, it should not by default load the subject's entire HR profile or every group.
 
-Một số dữ kiện mô tả **phiên hoặc lần xác thực**, chẳng hạn phương thức xác thực, thời điểm xác thực hoặc ngữ cảnh tăng cường. Chúng có thể được đặt trong một nhánh `authentication` hoặc `requestContext` riêng thay vì trộn vào hồ sơ bền vững của subject. Cách phân nhóm phụ thuộc schema policy; điều cần tránh là coi thông tin của một phiên là đặc điểm vĩnh viễn của tài khoản.
+Some facts describe a **session or authentication event**, such as authentication method, authentication time, or step-up context. They can be placed in a separate `authentication` or `requestContext` branch instead of mixing them into the subject's persistent profile. Grouping depends on the policy schema; what must be avoided is treating single-session info as a permanent account trait.
 
-Ví dụ, “đã hoàn thành xác thực bổ sung cho phiên này lúc 10:00” khác với “tài khoản có đăng ký MFA”. Trường thứ hai không chứng minh request hiện tại đã trải qua mức xác thực mà policy yêu cầu.
+For instance, "completed step-up authentication for this session at 10:00" differs from "account has MFA enrolled." The second does not prove the current request underwent the authentication level required by the policy.
 
-Role cũng có thể được sử dụng như một thuộc tính trong ABAC. Điều đó không có nghĩa ABAC chỉ là kiểm tra role bằng một cú pháp khác. Policy có thể kết hợp role với tenant, phân công, thời gian và dữ liệu tài nguyên; RBAC và ABAC có thể hỗ trợ nhau trong cùng một hệ thống.
+Roles can also be used as attributes in ABAC. That does not mean ABAC is just checking roles with a different syntax. Policies can combine roles with tenant, assignment, time, and resource data; RBAC and ABAC can complement each other in the same system.
 
-## 3. Gắn thuộc tính với đúng danh tính
+## 3. Binding Attributes to the Right Identity
 
-### 3.1. Thuộc tính của người khác không được dùng thay
+### 3.1. Another Person's Attributes Must Not Be Substituted
 
-Trước khi đánh giá `departmentId` hay `accountState`, phải xác định tập thuộc tính đó thuộc về đúng chủ thể đã xác thực. Nếu người gọi đăng nhập bằng tài khoản A nhưng request được phép chỉ định `subjectId=B` để nạp thuộc tính của B rồi ra quyết định, hệ thống có thể đánh giá quyền của sai người.
+Before evaluating `departmentId` or `accountState`, it must be established that the attribute set belongs to the authenticated subject. If the caller logs in as account A but the request is allowed to specify `subjectId=B` to load B's attributes and decide, the system may evaluate permissions for the wrong person.
 
-Định danh làm khóa nạp thuộc tính nên đến từ ngữ cảnh xác thực đã được kiểm chứng hoặc một cơ chế ủy quyền rõ ràng. Một tham số `requestedBy` do client gửi chỉ là dữ liệu request, chưa phải bằng chứng danh tính.
+The identifier used as the key to load attributes should come from a verified authentication context or an explicit delegation mechanism. A `requestedBy` parameter sent by the client is just request data, not proof of identity.
 
-### 3.2. Định danh cần có miền rõ ràng
+### 3.2. Identifiers Need Explicit Domains
 
-Trong hệ thống liên kết danh tính, chuỗi `sub=1234` từ hai issuer khác nhau không mặc nhiên chỉ cùng một người. Ứng dụng cần quản lý khóa danh tính theo miền phát hành và ánh xạ vào định danh nội bộ phù hợp.
+In federated identity systems, the string `sub=1234` from two different issuers does not automatically refer to the same person. Applications must manage identity keys by issuing domain and map them to appropriate internal identifiers.
 
-OIDC quy định cặp `iss` và `sub` là cơ sở định danh ổn định mà relying party có thể dựa vào trong bối cảnh giao thức; các trường như email không có cùng bảo đảm về tính duy nhất và ổn định. Không dùng email hiển thị như khóa ngầm để gộp tài khoản hoặc cấp quyền mà bỏ qua quy trình liên kết danh tính. Xem [OpenID Connect Core — Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+OIDC specifies that the pair `iss` and `sub` is the stable identifier basis relying parties can depend on within the protocol context; fields like email do not carry the same guarantees of uniqueness and stability. Do not use display email as an implicit key to merge accounts or grant permissions while bypassing identity linking workflows. See [OpenID Connect Core — Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Một người có thể có các định danh khác nhau ở các ứng dụng hoặc miền. Khi cần liên kết, phải dùng quy trình có căn cứ để tránh gắn thuộc tính và quyền của hai tài khoản không thuộc cùng chủ thể. Tên giống nhau hoặc địa chỉ email có cùng hậu tố chưa đủ chứng minh quan hệ đó.
+One person may have different identifiers across applications or domains. When linking is needed, an evidence-based process must be used to avoid binding attributes and permissions of two accounts that do not belong to the same subject. Matching names or email addresses with the same domain suffix are insufficient proof of that relationship.
 
-### 3.3. Chủ thể người dùng và chủ thể service trong luồng ủy quyền
+### 3.3. User Subject and Service Subject in Delegation Flows
 
-Khi service gọi thay người dùng, có thể cần phân biệt danh tính service thực hiện cuộc gọi và người dùng được đại diện. Policy phải xác định điều kiện nào áp dụng cho bên nào.
+When a service calls on behalf of a user, it may be necessary to distinguish the calling service's identity from the represented user. Policies must specify which conditions apply to which party.
 
-Không lấy quyền rộng của service thay cho quyền của mọi người gọi. Cũng không chấp nhận một header tự khai “tôi đang đại diện user-17” nếu chưa có cơ chế xác minh chuỗi ủy quyền, target và scope. Các thuộc tính cần được gắn với đúng vai trò trong luồng gọi.
+Do not substitute a service's broad permissions for every caller's permissions. Nor accept a self-declared header "I am acting on behalf of user-17" without a mechanism to verify the delegation chain, target, and scope. Attributes must be bound to the proper role in the call chain.
 
-## 4. Định nghĩa hợp đồng thuộc tính
+## 4. Defining the Attribute Contract
 
-Một attribute dùng để phân quyền cần nhiều hơn tên và giá trị. Hợp đồng của nó nên xác định:
+An attribute used for authorization needs more than a name and value. Its contract should specify:
 
-- Tên hoặc namespace và ý nghĩa nghiệp vụ.
-- Kiểu dữ liệu, tập giá trị hợp lệ và cách biểu diễn nhiều giá trị.
-- Chủ thể hoặc miền mà thuộc tính mô tả.
-- Nguồn có thẩm quyền, phương thức nạp và cách kiểm chứng.
-- Thời điểm hiệu lực, độ mới cần thiết và cách xử lý thay đổi.
-- Ai được tạo, sửa, thu hồi thuộc tính và cách ghi audit.
-- Cách xử lý khi thiếu, lỗi định dạng, mâu thuẫn hoặc không đọc được nguồn.
+- Name or namespace and business meaning.
+- Data type, valid value set, and how multi-valued data is represented.
+- Subject or domain that the attribute describes.
+- Authoritative source, loading method, and verification approach.
+- Effective time window, required freshness, and change handling.
+- Who may create, update, or revoke the attribute and how it is audited.
+- Handling when missing, malformed, conflicting, or the source is unreadable.
 
-NIST SP 800-205 trình bày các cân nhắc về thuộc tính trong hệ thống kiểm soát truy cập và việc chuẩn hóa hệ thống thuộc tính. Nó là tài liệu nền để xem quản trị thuộc tính như một phần riêng cần được thiết kế. Tham khảo [NIST SP 800-205 — Attribute Considerations for Access Control Systems](https://csrc.nist.gov/pubs/sp/800/205/final).
+NIST SP 800-205 presents attribute considerations in access control systems and standardizing attribute systems. It serves as foundational material for treating attribute governance as a distinct component to design. Reference: [NIST SP 800-205 — Attribute Considerations for Access Control Systems](https://csrc.nist.gov/pubs/sp/800/205/final).
 
-### 4.1. Kiểu dữ liệu quyết định cách đánh giá
+### 4.1. Data Types Determine Evaluation Behavior
 
-`active=true` là một giá trị boolean, không nên bị lẫn với chuỗi `"true"`, chuỗi `"false"` hoặc giá trị rỗng. Một phép kiểm tra “field có tồn tại” không thay thế phép kiểm tra “field có giá trị true”.
+`active=true` is a boolean value and must not be confused with the string `"true"`, string `"false"`, or an empty value. A "field exists" check does not replace a "field equals true" check.
 
-Với membership đa giá trị, policy cần dùng phép toán có ý nghĩa. `tenantIds` là một tập ID thì câu hỏi là “có chứa tenant đích không?”, không phải so sánh nó với một chuỗi phân tách bằng dấu phẩy hoặc tìm chuỗi con.
+For multi-valued memberships, policies must use meaningful operations. If `tenantIds` is a set of IDs, the question is "does it contain the target tenant?", not comparing it with a comma-separated string or doing substring matching.
 
-Không tự chuẩn hóa mọi ID bằng lowercase nếu hợp đồng định danh phân biệt hoa thường. Có thể chuẩn hóa nhãn department theo một catalog được kiểm soát, nhưng không được áp dụng cùng quy tắc cho mọi loại khóa.
+Do not blindly lowercase all IDs if the identifier contract is case-sensitive. Department labels can be normalized against a controlled catalog, but the same rule must not be applied to every kind of key.
 
-### 4.2. Phân biệt thiếu, false và không xác minh được
+### 4.2. Distinguishing Missing, False, and Unverifiable
 
-Ví dụ, `accountState=ACTIVE`, `accountState=SUSPENDED`, thiếu `accountState` và nguồn account-state bị lỗi là bốn tình trạng khác nhau. Không tự biến ba tình trạng cuối thành ACTIVE để request đi tiếp.
+For example, `accountState=ACTIVE`, `accountState=SUSPENDED`, missing `accountState`, and an account-state source failure are four distinct situations. Do not automatically turn the last three into ACTIVE to let the request proceed.
 
-Một policy engine có thể biểu diễn kết quả trung gian hoặc kết quả lỗi khác nhau. Điểm thực thi cần tuân theo thuật toán kết hợp đã định; không được coi một kết quả không xác định là permit. Có thể phân biệt lý do nội bộ để vận hành và điều tra mà vẫn dùng phản hồi bên ngoài phù hợp.
+A policy engine can represent intermediate or error results differently. The enforcement point must follow the defined combining algorithm; an indeterminate result must never be treated as permit. Internal reasons can be distinguished for operations and investigation while returning appropriate external responses.
 
-Nếu có giá trị mặc định, chỉ dùng khi giá trị ấy đã được thiết kế có nghĩa rõ ràng. Ví dụ, mặc định không có phân công để từ chối truy cập ngoài nhiệm vụ khác với mặc định mọi người thuộc cùng tenant.
+If default values exist, use them only when those defaults have clear, intentional meaning. For example, defaulting to no assignments to deny out-of-scope access differs from defaulting everyone to the same tenant.
 
-### 4.3. Thuộc tính là quan hệ phải giữ phạm vi
+### 4.3. Relational Attributes Must Preserve Scope
 
-Department của một người có thể phụ thuộc tổ chức; role và tenant membership thường có scope. Không nên lưu một trường `department=ADMIN` toàn cục rồi dùng nó cho mọi tenant.
+A person's department may depend on the organization; roles and tenant memberships are usually scoped. Do not store a global `department=ADMIN` field and apply it across every tenant.
 
-Với người thuộc nhiều tenant, có thể nạp thuộc tính của đúng tenant đang đánh giá hoặc dùng một cấu trúc thể hiện rõ quan hệ tenant–membership–entitlement. Không lấy department của tenant A kết hợp với membership của tenant B để tạo ra một tập điều kiện chưa từng được cấp trong thực tế.
+For users belonging to multiple tenants, load attributes for the specific tenant being evaluated or use a structure that explicitly captures the tenant–membership–entitlement relationship. Do not combine tenant A's department with tenant B's membership to fabricate a set of conditions never granted in reality.
 
-## 5. Nguồn thuộc tính và ranh giới tin cậy
+## 5. Attribute Sources and Trust Boundaries
 
-### 5.1. Thẩm quyền thường khác nhau theo từng thuộc tính
+### 5.1. Authority Often Differs per Attribute
 
-IdP có thể xác nhận danh tính và sự kiện xác thực. Hệ thống nhân sự có thể quản lý đơn vị làm việc. Directory quản lý trạng thái tài khoản hoặc nhóm theo thiết kế của tổ chức. Ứng dụng nghiệp vụ quản lý phân công giảng viên với khóa học.
+An IdP may attest identity and authentication events. HR systems may manage organizational units. A directory manages account status or groups per organizational design. Business applications manage instructor-to-course assignments.
 
-Không mặc định một nguồn có thẩm quyền với mọi thuộc tính chỉ vì đã tin cậy nó để đăng nhập. Một đối tác liên kết danh tính có thể xác nhận danh tính người dùng của họ nhưng chưa có thẩm quyền tự gán vai trò quản trị trong tenant local.
+Do not assume a source is authoritative for every attribute just because you trust it for login. A federated identity partner may attest its users' identities without having authority to self-assign admin roles in a local tenant.
 
-Một bảng nguồn minh họa:
+An illustrative source table:
 
-| Thuộc tính | Nguồn được lựa chọn trong ví dụ | Điều cần kiểm soát |
+| Attribute | Source chosen in the example | What needs to be controlled |
 | --- | --- | --- |
-| Internal subject ID | Dịch vụ danh tính local | Ánh xạ đúng identity domain và subject đã xác thực |
-| Account state | Kho trạng thái tài khoản | Cập nhật khóa tài khoản và giới hạn độ trễ |
-| Department | Hệ thống quản lý tổ chức | Quyền sửa và lịch hiệu lực thay đổi nhân sự |
-| Tenant membership | Dịch vụ membership local | Tenant, trạng thái và thời hạn của quan hệ |
-| Assigned courses | Dịch vụ quản lý khóa học | Phân công đang có hiệu lực, đúng tenant |
-| Workload owner | Registry workload được kiểm soát | Ràng buộc danh tính workload với đơn vị chịu trách nhiệm |
+| Internal subject ID | Local identity service | Accurate mapping of identity domain and authenticated subject |
+| Account state | Account state store | Account lock updates and latency bounds |
+| Department | Organizational management system | Edit permissions and effective dates of personnel changes |
+| Tenant membership | Local membership service | Tenant, status, and expiration of the relationship |
+| Assigned courses | Course management service | Active assignment, matching tenant |
+| Workload owner | Controlled workload registry | Binding workload identity to accountable unit |
 
-Đây là lựa chọn ví dụ. Một tổ chức có thể phân chia trách nhiệm khác, nhưng cần biết rõ nguồn nào có thẩm quyền cho từng dữ kiện mà policy dựa vào.
+These are example choices. An organization may divide responsibilities differently, but must clearly know which source has authority for each fact a policy relies upon.
 
-### 5.2. Chữ ký bảo vệ phát biểu, không thay thế semantics
+### 5.2. Signatures Protect Statements, Not Semantics
 
-Một token có chữ ký hợp lệ có thể bảo vệ tính toàn vẹn của claim và giúp xác định nguồn phát hành theo cơ chế xác minh. Nó không tự chứng minh issuer được phép xác nhận mọi department, membership hoặc entitlement mà ứng dụng cần.
+A token with a valid signature can protect claim integrity and help identify the issuer per verification mechanics. It does not by itself prove the issuer is authorized to assert every department, membership, or entitlement the application needs.
 
-Ứng dụng phải xác minh đúng loại token, issuer, audience và các điều kiện giao thức liên quan, rồi ánh xạ claim được chấp nhận vào schema local. Token được cấp cho một dịch vụ khác không nên bị coi như nguồn thuộc tính hợp lệ chỉ vì cùng định dạng JWT.
+The application must verify the proper token type, issuer, audience, and relevant protocol conditions, then map accepted claims into the local schema. A token issued for a different service must not be treated as a valid attribute source just because it uses the same JWT format.
 
-### 5.3. Thuộc tính tự sửa có thể trở thành đường tự cấp quyền
+### 5.3. Self-Editable Attributes Can Become Self-Privilege Escalation Paths
 
-Nếu người dùng được sửa `profile.department` và policy cấp quyền dựa trên chính trường đó, chức năng sửa hồ sơ có thể trở thành chức năng tự cấp quyền. Đây là vấn đề về quyền quản lý thuộc tính, không chỉ là lỗi câu điều kiện ABAC.
+If users can edit `profile.department` and policies grant access based on that very field, profile editing becomes self-granting permissions. This is an attribute-governance permissions issue, not merely an ABAC condition bug.
 
-Tách dữ liệu hồ sơ do người dùng tự khai khỏi dữ liệu dùng cho quyết định quyền. Cần bảo vệ cả API, import, directory sync và trang quản trị có thể thay đổi những field nhạy cảm; chỉ ẩn field trên UI không đủ.
+Separate user-self-reported profile data from data used for authorization decisions. Protect APIs, imports, directory syncs, and admin pages capable of changing sensitive fields; hiding fields in the UI alone is insufficient.
 
-## 6. Luồng nạp và sử dụng subject attributes
+## 6. Flow for Loading and Using Subject Attributes
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```mermaid
 flowchart TD
-    A[Credential trong request] --> B[Xác thực và xác định subject local]
-    B --> C[Chọn tenant và tài nguyên cần đánh giá]
-    C --> D[Nạp thuộc tính từ nguồn được chấp nhận]
-    E[Directory và trạng thái tài khoản] --> D
-    F[Nguồn tổ chức và phân công nghiệp vụ] --> D
-    D --> G[Kiểm tra schema, chủ thể, phạm vi và độ mới]
-    G --> H[Policy đánh giá subject cùng resource, action và context]
-    H --> I[Điểm thực thi cho phép hoặc từ chối]
+    A[Credential in request] --> B[Authenticate and identify local subject]
+    B --> C[Select target tenant and resource to evaluate]
+    C --> D[Load attributes from accepted sources]
+    E[Directory and account state] --> D
+    F[Organization and business assignment sources] --> D
+    D --> G[Verify schema, subject, scope, and freshness]
+    G --> H[Policy evaluates subject with resource, action, and context]
+    H --> I[Enforcement point permits or denies]
 ```
 
-Thành phần nạp thuộc tính có thể được gọi là attribute resolver hoặc tham gia vai trò policy information point trong một kiến trúc ABAC. Tên gọi không thay thế trách nhiệm xác minh và quản lý dữ liệu.
+The component loading attributes may be called an attribute resolver or serve as a policy information point in an ABAC architecture. The label does not replace verification and data management responsibilities.
 
-Một snapshot nội bộ có thể trông như sau:
+An internal snapshot might look like:
 
 ```json
 {
@@ -172,38 +172,38 @@ Một snapshot nội bộ có thể trông như sau:
 }
 ```
 
-Đây là schema ứng dụng và dữ liệu giả định. Không phải cứ có field `sourceVersions` là dữ liệu đã được xác minh; resolver phải thực sự nạp và ràng buộc các phiên bản ấy với giá trị dùng cho quyết định.
+This is an illustrative application schema and hypothetical data. Merely having a `sourceVersions` field does not mean the data is verified; the resolver must actually load and bind those versions to the values used for the decision.
 
-Khoảng hiệu lực của snapshot là quyết định quản lý độ mới trong ví dụ. Nó không có nghĩa trạng thái upstream chắc chắn không thay đổi trong hai phút đó. Nếu tài khoản bị khóa sau khi snapshot được tạo, giới hạn thu hồi còn phụ thuộc cơ chế cập nhật hoặc kiểm tra trạng thái hiện hành.
+The snapshot's validity window is a freshness management choice in the example. It does not guarantee the upstream state cannot change during those two minutes. If an account is locked after the snapshot is created, revocation bounds still depend on update mechanisms or checking current state.
 
-Khi các thuộc tính có độ mới khác nhau, không nên đặt lại một timestamp chung mỗi lần đọc cache rồi coi toàn bộ dữ liệu là mới. Cần giữ tuổi dữ liệu hoặc phiên bản liên quan; hạn dùng của một gói thuộc tính phải tôn trọng những thành phần mà policy yêu cầu.
+When attributes have different freshness requirements, do not reset a single shared timestamp on every cache read and treat all data as fresh. Preserve relevant data ages or versions; an attribute bundle's expiration must respect all components required by the policy.
 
-## 7. Chuyển thuộc tính thành điều kiện truy cập
+## 7. Translating Attributes into Access Conditions
 
-Giả sử nghiệp vụ cho phép một người duyệt nội dung phát hành khóa học khi thỏa tất cả điều kiện sau:
+Suppose the business allows a content reviewer to publish a course when all of the following conditions hold:
 
 ```text
-Hành động đang xét là course.publish.
-Chủ thể đã được xác thực và có snapshot thuộc tính tương ứng.
-Chủ thể là người dùng nội bộ thuộc nhánh HUMAN của policy.
-Tài khoản ACTIVE.
-Department trong tenant đang xét là CONTENT_REVIEW.
-Chủ thể được phân công đúng khóa học đó.
-Khóa học thuộc cùng tenant và đã được duyệt để phát hành.
-Các thuộc tính bắt buộc đã được xác minh và còn trong hạn dùng.
+The action under evaluation is course.publish.
+The subject is authenticated and has a corresponding attribute snapshot.
+The subject is an internal user under the policy's HUMAN branch.
+Account is ACTIVE.
+Department within the target tenant is CONTENT_REVIEW.
+The subject is assigned to that exact course.
+The course belongs to the same tenant and is approved for publishing.
+Required attributes are verified and within their validity window.
 ```
 
-Department chỉ là một điều kiện trong policy minh họa, không phải giấy phép đọc hoặc sửa mọi tài nguyên của đơn vị. Quan hệ phân công và dữ liệu tài nguyên giúp giới hạn nhu cầu theo đối tượng.
+Department is only one condition in the illustrative policy, not a license to read or edit every resource in the unit. Assignment relationships and resource data help scope access to specific objects.
 
-Policy phải dùng action thực sự được chức năng thực hiện. Không nhận `action=read` do client gửi rồi dùng một kết quả allow đó để chạy thao tác phát hành. Tương tự, không đánh giá thuộc tính cho course-301 rồi trả dữ liệu hoặc ghi thay đổi vào course-302.
+Policies must use the action actually executed by the feature. Do not accept `action=read` sent by the client and then use that allow result to run a publish operation. Similarly, do not evaluate attributes for course-301 and then return data or write changes to course-302.
 
-Nếu sản phẩm còn yêu cầu người soạn không tự phát hành nội dung, cần thêm điều kiện tách nhiệm vụ thích hợp. Việc subject thuộc đúng department chưa tự chứng minh yêu cầu ấy. Nếu yêu cầu xác thực bổ sung đủ mới, cần đánh giá đúng ngữ cảnh xác thực của request; một field nhân sự không thể thay thế.
+If the product also requires that authors cannot self-publish content, add an appropriate separation-of-duties condition. Subject membership in the right department does not prove that requirement. If recent step-up authentication is required, evaluate the request's authentication context properly; an HR field cannot substitute for it.
 
-Các ví dụ trong bài là policy do ứng dụng lựa chọn, không phải quy tắc bắt buộc rằng mọi người phát hành khóa học đều phải thuộc một department cụ thể. Một thiết kế khác có thể dùng chứng nhận, role được kích hoạt hoặc quan hệ người duyệt khác, miễn nguồn và semantics được quản lý rõ ràng.
+The examples in this lesson are policies chosen by an application, not a mandatory rule that every course publisher must belong to a specific department. Another design could use certifications, activated roles, or another reviewer relationship, provided sources and semantics are clearly governed.
 
-## 8. Ví dụ Java: đánh giá subject attributes có kiểu dữ liệu rõ ràng
+## 8. Java Example: Evaluating Strongly Typed Subject Attributes
 
-Đoạn mã dùng Java 17 trở lên để minh họa một policy cho đúng hành động phát hành khóa học. Credential đã được kiểm chứng trước đó; `authenticatedSubjectId` là ID nội bộ lấy từ ngữ cảnh xác thực, không phải từ body request. Resolver đã xác minh nguồn của `SubjectAttributes` và chuẩn hóa dữ liệu.
+The code uses Java 17+ to illustrate a policy specifically for the course-publish action. Credentials were verified earlier; `authenticatedSubjectId` is the internal ID taken from the authentication context, not from the request body. The resolver has verified the sources of `SubjectAttributes` and normalized the data.
 
 ```java
 import java.time.Clock;
@@ -284,89 +284,89 @@ public final class CoursePublishPolicy {
 }
 ```
 
-Phép so sánh `authenticatedSubjectId` với `subject.subjectId` ngăn dùng nhầm snapshot của một tài khoản khác. Kiểm tra tenant giữ phạm vi tổ chức; kiểm tra phân công giữ phạm vi khóa học. Nhánh WORKLOAD bị từ chối trong policy dành cho người dùng này, không được mặc định hưởng quyền vì thiếu field nhân sự.
+Comparing `authenticatedSubjectId` with `subject.subjectId` prevents accidentally using another account's snapshot. Tenant checking preserves organizational scope; assignment checking preserves course scope. The WORKLOAD branch is denied in this user-focused policy and is not granted access by default due to missing HR fields.
 
-Tập phân công được sao chép thành tập không thể sửa qua collection gốc. Enum giới hạn các giá trị mà ví dụ hiểu. Với catalog động hoặc hệ thống có thêm trạng thái, cần mở rộng schema và policy có chủ đích; không tự chuyển một trạng thái không nhận biết thành ACTIVE.
+The assignment set is copied into an unmodifiable set detached from the original collection. Enums constrain values understood by the example. With dynamic catalogs or systems having additional states, schema and policies must be extended intentionally; do not silently convert an unrecognized state to ACTIVE.
 
-Hạn snapshot dùng khoảng `[validFrom, validUntil)`: đến đúng `validUntil` là hết hạn. `Clock` do server quản lý. Constructor kiểm tra dữ liệu đầu vào của record, nhưng không chứng minh dữ liệu đến từ nguồn đáng tin cậy. Đây là lý do tầng xác thực và resolver vẫn là điều kiện đầu vào của ví dụ.
+Snapshot expiration uses the half-open interval `[validFrom, validUntil)`: at exact `validUntil`, it is expired. `Clock` is server-managed. The record constructor validates input data, but does not prove the data came from a trusted source. This is why the authentication and resolver layers remain input prerequisites of the example.
 
-Nếu nạp dữ liệu thất bại hoặc không dựng được snapshot hợp lệ, tầng gọi không được bỏ qua policy để xử lý tiếp. Hàm trả `false` cũng chỉ có tác dụng khi service thực sự chặn thao tác và không thực hiện ghi dữ liệu trước quyết định.
+If loading data fails or a valid snapshot cannot be built, the calling layer must not bypass the policy to proceed. Returning `false` is also effective only when the service actually blocks the operation and performs no data writes prior to the decision.
 
-Ví dụ chưa thực hiện transaction khi phát hành, chưa giải quyết thay đổi phân công đồng thời và chưa kiểm tra các điều kiện bổ sung mà một sản phẩm có thể yêu cầu. Một snapshot còn hạn vẫn có thể đã cũ so với nguồn; việc thu hồi nhanh không thể được bảo đảm chỉ bằng phép so sánh thời gian trong hàm này.
+The example does not yet implement transactions during publishing, does not resolve concurrent assignment changes, and does not check additional conditions a product might require. An unexpired snapshot can still be stale relative to its source; rapid revocation cannot be guaranteed solely by time comparisons in this function.
 
-## 9. Độ mới, thay đổi thuộc tính và nhất quán
+## 9. Freshness, Attribute Changes, and Consistency
 
-### 9.1. Thuộc tính thay đổi theo vòng đời danh tính
+### 9.1. Attributes Change Across the Identity Lifecycle
 
-Một người chuyển bộ phận, kết thúc hợp đồng hoặc rời tenant có thể không còn thỏa policy dù username và credential chưa thay đổi. Vì vậy, quản lý vòng đời tài khoản và membership phải có đường cập nhật đến các nơi đánh giá thuộc tính.
+A person transferring departments, ending a contract, or leaving a tenant may no longer satisfy a policy even though their username and credentials have not changed. Therefore, account and membership lifecycle management must have update paths reaching where attributes are evaluated.
 
-Không nên chỉ cập nhật thuộc tính khi người dùng đăng nhập lại nếu nghiệp vụ cần thu hồi nhanh hơn thời gian sống của phiên. Token hoặc session cũ có thể tiếp tục mang department, role hoặc membership của thời điểm trước thay đổi.
+Attributes should not be updated only when the user logs in again if the business requires revocation faster than session lifetime. Old tokens or sessions can continue carrying the department, role, or membership from before the change.
 
-Với workload, những thay đổi tương tự gồm thu hồi danh tính, đổi đơn vị sở hữu, kết thúc deployment hoặc thay trust policy. Không có hồ sơ nhân sự không có nghĩa workload không cần vòng đời thuộc tính.
+For workloads, similar changes include revoking identity, changing owning unit, ending a deployment, or changing trust policies. Having no HR record does not mean workloads do not need attribute lifecycles.
 
-### 9.2. Chọn chiến lược nạp theo loại thuộc tính
+### 9.2. Choosing Loading Strategies by Attribute Type
 
-Có thể đọc nguồn hiện hành khi cần, dùng cache với thời hạn xác định, nhận sự kiện cập nhật hoặc kết hợp. Mỗi cách có chi phí và giới hạn nhất quán khác nhau.
+Systems can read the current source on demand, cache with defined expiration, receive update events, or combine approaches. Each approach has different costs and consistency limits.
 
-Định danh bền vững và tên hiển thị không nhất thiết cần cùng độ mới với trạng thái khóa tài khoản hoặc quyền kích hoạt tạm. Một TTL chung quá dài có thể làm thu hồi chậm; một TTL quá ngắn cho mọi thuộc tính có thể tăng phụ thuộc vào nguồn mà không đáp ứng thêm yêu cầu thực tế nào.
+Persistent identifiers and display names do not necessarily need the same freshness as account lock status or temporary activated permissions. One global TTL that is too long slows revocation; one TTL that is too short for all attributes increases dependency on sources without meeting any further practical requirement.
 
-Khi nguồn thay đổi, cần biết những cache nào bị ảnh hưởng: cache thuộc tính của subject, cache membership theo tenant và cache quyết định đã tính sẵn. Xóa cache hồ sơ mà giữ một quyết định allow cũ có thể không đạt mục tiêu thu hồi.
+When a source changes, know which caches are affected: subject attribute caches, per-tenant membership caches, and precomputed decision caches. Clearing a profile cache while keeping a stale allow decision can defeat revocation goals.
 
-### 9.3. Khóa cache và phiên bản phải giữ đúng miền
+### 9.3. Cache Keys and Versions Must Preserve Domain
 
-Cache chỉ theo email có thể gộp nhầm tài khoản. Cache chỉ theo `sub` có thể nhầm issuer. Cache subject attributes bỏ tenant có thể dùng department của một tổ chức cho request của tổ chức khác.
+Caching only by email can merge accounts by mistake. Caching only by `sub` can confuse issuers. Caching subject attributes without tenant can apply one organization's department to another organization's request.
 
-Một khóa phù hợp thường cần định danh nội bộ hoặc identity domain đã chuẩn hóa, tenant/phạm vi và loại tập thuộc tính. Cache quyết định còn cần resource, action, context và phiên bản policy liên quan tùy cách đánh giá.
+A suitable key usually needs the internal identifier or normalized identity domain, tenant/scope, and attribute set type. Decision caches also need resource, action, context, and relevant policy version depending on evaluation design.
 
-Sự kiện cập nhật có thể đến trễ hoặc không theo thứ tự. Không nên để một sự kiện cũ ghi đè trạng thái khóa tài khoản mới hơn. Phiên bản thuộc tính cần được hiểu trong miền nguồn của nó; không so sánh máy móc các version thuộc hai provider khác nhau như thể chúng dùng cùng một thứ tự toàn cục.
+Update events can arrive late or out of order. Do not let an older event overwrite a newer account-lock status. Attribute versions must be understood within their source domain; do not mechanically compare versions from two different providers as if they shared a global ordering.
 
-### 9.4. Nguồn lỗi và dữ liệu mâu thuẫn
+### 9.4. Source Failures and Conflicting Data
 
-Nếu hai nguồn trả department khác nhau, không chọn giá trị làm request được phép chỉ để duy trì hoạt động. Cần quy tắc nguồn ưu tiên hoặc một cơ chế giải quyết xung đột được xác định từ trước.
+If two sources return different departments, do not pick the value that permits the request just to keep things running. A source-precedence rule or a predefined conflict-resolution mechanism is required.
 
-Nếu nguồn bắt buộc không truy cập được, có thể phải từ chối thao tác hoặc dùng snapshot còn được policy cho phép trong giới hạn đã đặt ra. Không tự mở rộng hạn snapshot vì gặp lỗi mạng. Một chức năng không cần thuộc tính đó có thể được quyết định bởi policy riêng, nhưng không được dùng điều ấy làm bypass chung cho chức năng nhạy cảm.
+If a required source is unreachable, the system may need to deny the operation or use a snapshot still allowed by policy within defined limits. Do not automatically extend snapshot validity because of a network error. A feature not needing that attribute can be decided by its own policy, but that must not become a general bypass for sensitive features.
 
-## 10. Subject attributes của workload và bên liên kết
+## 10. Subject Attributes for Workloads and Federated Parties
 
-### 10.1. Workload cần thuộc tính phù hợp với danh tính máy
+### 10.1. Workloads Need Attributes Suited to Machine Identities
 
-Một workload có thể được mô tả bằng service ID, deployment identity, namespace, environment, tổ chức sở hữu hoặc các quan hệ tin cậy đã xác minh. Các thuộc tính này cần gắn với credential hoặc cơ chế chứng minh danh tính của workload đang gọi.
+A workload can be described by service ID, deployment identity, namespace, environment, owning organization, or verified trust relationships. These attributes must be bound to the credentials or identity-proof mechanism of the calling workload.
 
-Không cấp quyền production chỉ vì request gửi `environment=production` hoặc process tự đặt một biến môi trường. Nguồn phát biểu phải có thẩm quyền xác nhận môi trường và phải được ràng buộc với workload cụ thể.
+Do not grant production permissions merely because a request sends `environment=production` or a process sets an environment variable itself. The asserting source must have authority to attest the environment and be bound to the specific workload.
 
-Nhãn tài nguyên do bên triển khai tự sửa cũng cần được xem xét thẩm quyền. Nếu cùng một người vừa được tự đặt nhãn đủ điều kiện vừa nhận quyền dựa trên nhãn đó, chính đường quản lý nhãn có thể trở thành đường cấp quyền ngoài ý định.
+Resource labels editable by the deployer also need authority review. If the same person can both set qualifying labels and receive permissions based on those labels, the label management path itself can become an unintended privilege-granting path.
 
-### 10.2. Không giả lập người dùng cho mọi workload
+### 10.2. Do Not Simulate Users for Every Workload
 
-Một service không có department nhân sự không nên được mặc định gán department của người tạo ra nó để vượt qua policy HUMAN. Có thể cần một nhánh policy riêng cho workload với các điều kiện phù hợp: service được chấp nhận, đúng môi trường, đúng tenant, đúng task và đúng scope.
+A service without an HR department should not by default be assigned its creator's department to pass a HUMAN policy. A separate policy branch for workloads may be needed with appropriate conditions: accepted service, right environment, right tenant, right task, and right scope.
 
-Nếu workload gọi thay người dùng, cần kiểm tra cả danh tính thực thi và ủy quyền của người dùng theo mô hình đã chọn. Department của workload owner không tự là quyền truy cập dữ liệu của mọi khách hàng mà workload có thể xử lý.
+If a workload calls on behalf of a user, both the acting identity and the user's authorization must be checked per the chosen model. The workload owner's department does not automatically grant access to every customer's data the workload can process.
 
-### 10.3. Ánh xạ thuộc tính giữa các miền
+### 10.3. Cross-Domain Attribute Mapping
 
-Đối tác có thể dùng `department=admin` theo nghĩa quản trị nội bộ của họ. Tenant local không nên tự ánh xạ giá trị đó thành quyền quản trị local. Cần một mapping được quản lý, đúng issuer, tenant, schema và ý nghĩa nghiệp vụ.
+A partner may use `department=admin` in their internal administrative sense. A local tenant should not automatically map that value to local admin permissions. A managed mapping is needed, matching issuer, tenant, schema, and business meaning.
 
-Sự tồn tại của SSO không tạo ra một hệ thống thuộc tính thống nhất cho mọi ứng dụng. Cùng một nhãn có thể có ý nghĩa khác nhau; cùng một người có thể có quan hệ khác nhau ở mỗi tổ chức. Mapping phải giữ những khác biệt cần thiết để quyết định quyền.
+The existence of SSO does not create one unified attribute system across all applications. The same label can carry different meanings; the same person can have different relationships in each organization. Mappings must preserve distinctions needed for authorization decisions.
 
-## 11. Bảo vệ thuộc tính và hạn chế dữ liệu được tiết lộ
+## 11. Protecting Attributes and Limiting Data Exposure
 
-### 11.1. Thuộc tính phân quyền cũng là dữ liệu cần phân quyền
+### 11.1. Authorization Attributes Are Also Data Requiring Authorization
 
-Danh sách dự án, department, trạng thái nhân sự hoặc mức chấp thuận có thể tiết lộ thông tin nhạy cảm. Không nên đưa toàn bộ subject profile vào token, response hoặc log chỉ vì policy engine có thể dùng được.
+Project lists, departments, employment status, or clearance levels can reveal sensitive information. Do not dump the entire subject profile into tokens, responses, or logs just because a policy engine could use them.
 
-Chỉ nạp và chia sẻ những thuộc tính cần cho quyết định. Nếu một service chỉ cần biết “membership còn hiệu lực”, nó có thể không cần toàn bộ lý do thay đổi trạng thái nhân sự. Một kết quả suy diễn có thể hữu ích, miễn nguồn suy diễn, ý nghĩa và độ mới được quản lý.
+Load and share only attributes needed for the decision. If a service only needs to know "membership is active," it may not need the full reason for an HR status change. A derived outcome can be useful, provided the derivation source, meaning, and freshness are governed.
 
-Không sao chép credential, password hash, seed MFA hoặc secret vào subject attributes dành cho policy. Policy cần dữ kiện đã được xác minh về trạng thái hay ngữ cảnh, không cần có bản sao các bí mật xác thực ấy.
+Do not copy credentials, password hashes, MFA seeds, or secrets into subject attributes meant for policies. Policies need verified facts about status or context, not copies of authentication secrets.
 
-### 11.2. Kiểm soát quyền sửa thuộc tính
+### 11.2. Controlling Attribute Modification Permissions
 
-Các thao tác thay department, thêm tenant membership hoặc gán phân công có thể thay đổi quyền hiệu lực dù không sửa trực tiếp file policy. Cần đánh giá chúng như thao tác quản lý quyền ở mức dữ liệu.
+Operations that change department, add tenant membership, or assign tasks can change effective permissions even without editing policy files directly. Evaluate them as data-level permission-management operations.
 
-Một quyền “sửa hồ sơ” không nên tự bao gồm mọi field dùng cho ABAC. Cần DTO, allowlist field và kiểm tra server phù hợp. Import và sync cũng phải giữ ranh giới này; việc dữ liệu đến qua batch không tự làm nó đáng tin cậy hơn.
+An "edit profile" permission should not automatically include every field used for ABAC. Proper DTOs, field allowlists, and server checks are needed. Imports and syncs must also maintain this boundary; arriving via batch does not make data inherently more trustworthy.
 
-### 11.3. Audit cần đủ để giải thích, không cần chép toàn bộ hồ sơ
+### 11.3. Audits Need Enough to Explain, Without Copying the Whole Profile
 
-Một log quyết định có thể ghi:
+A decision log might record:
 
 ```text
 event_type=ABAC_DECISION
@@ -381,51 +381,51 @@ policy_version=course-publish-v4
 request_id=req-914
 ```
 
-Các field là schema minh họa của ứng dụng. Reference và version chỉ giúp điều tra nếu hệ thống giữ được lịch sử hoặc bằng chứng liên quan theo chính sách lưu trữ phù hợp. Không nên log một version rồi xóa ngay mọi khả năng xác định dữ liệu đã được dùng nếu nghiệp vụ cần giải thích quyết định sau này.
+The fields are an illustrative application schema. References and versions only help investigations if the system retains the relevant history or evidence under appropriate retention policies. Do not log a version and immediately purge every way to identify the data used if the business needs to explain decisions later.
 
-Reason code nội bộ không nhất thiết được trả nguyên vẹn cho client. Thông báo quá chi tiết có thể lộ department, membership hoặc sự tồn tại của tài nguyên mà người gọi không được biết. Quyền đọc audit và dữ liệu nguồn cũng cần được quản lý.
+Internal reason codes should not necessarily be returned verbatim to clients. Overly detailed messages can reveal departments, memberships, or the existence of resources the caller is not allowed to know about. Audit read access and source data must also be governed.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Cách làm | Vấn đề | Hướng xử lý |
+| Practice | Problem | Remediation |
 | --- | --- | --- |
-| Dùng `X-Department` từ client làm thuộc tính chính thức | Người gọi có thể tự khai department | Nạp từ nguồn có thẩm quyền hoặc ngữ cảnh đã được xác minh |
-| Dùng `subjectId` trong body để chọn người được đánh giá | Có thể đánh giá quyền của sai chủ thể | Ràng buộc với principal hoặc ủy quyền đã được kiểm chứng |
-| Dùng email làm khóa duy nhất cho mọi issuer | Có thể trùng, đổi hoặc được cấp lại | Dùng định danh có miền và mapping local rõ ràng |
-| Có chữ ký token nên tin mọi claim | Không kiểm tra thẩm quyền của issuer với từng dữ kiện | Xác minh token và áp dụng mapping/allowlist thuộc tính |
-| Thiếu department thì mặc định department đặc quyền | Dữ liệu thiếu trở thành đường allow | Từ chối điều kiện yêu cầu thuộc tính đó hoặc xử lý lỗi theo policy |
-| Ghép membership của B với department của A | Mất quan hệ scope | Giữ thuộc tính theo tenant hoặc quan hệ đầy đủ |
-| Refresh timestamp mỗi lần đọc cache | Dữ liệu cũ trông như mới | Giữ thời điểm và giới hạn độ mới thực sự của nguồn |
-| Đổi hồ sơ nhân sự nhưng không cập nhật token/cache | Quyền tiếp tục dựa trên dữ liệu cũ | Thiết kế propagation và giới hạn thu hồi phù hợp |
-| Workload thiếu field nhân sự được mặc định qua policy | Nhầm mô hình chủ thể | Dùng nhánh policy rõ cho từng loại danh tính |
-| Log toàn bộ token và hồ sơ để debug | Làm lộ credential và dữ liệu không cần thiết | Log quyết định và reference tối thiểu đủ điều tra |
+| Using `X-Department` from client as official attribute | Caller can self-declare department | Load from authoritative source or verified context |
+| Using `subjectId` in body to select who is evaluated | May evaluate permissions for the wrong subject | Bind to verified principal or delegation |
+| Using email as a unique key across all issuers | Can collide, change, or be reassigned | Use domain-scoped identifiers and explicit local mapping |
+| Trusting all claims because token has a signature | Fails to check issuer authority per fact | Verify token and apply attribute mapping/allowlists |
+| Defaulting missing department to a privileged department | Missing data becomes an allow path | Deny condition requiring that attribute or handle error per policy |
+| Combining B's membership with A's department | Loss of scoped relationship | Keep attributes scoped by tenant or full relationship |
+| Refreshing timestamp on every cache read | Stale data looks fresh | Keep actual source timestamp and freshness limits |
+| Changing HR profile without updating tokens/caches | Permissions continue relying on stale data | Design propagation and suitable revocation bounds |
+| Workloads missing HR fields pass policy by default | Subject model confusion | Use explicit policy branches per identity type |
+| Logging full tokens and profiles for debugging | Leaks credentials and unnecessary data | Log decisions and minimal references sufficient for investigation |
 
-## 13. Tình huống vận dụng và kiểm chứng
+## 13. Practical Scenarios and Verification
 
-Theo policy phát hành minh họa, Lan thuộc CONTENT_REVIEW của tenant A, được phân công course-301 và có tài khoản ACTIVE. Khóa học đã APPROVED. Xét các trường hợp:
+Under the illustrative publish policy, Lan belongs to CONTENT_REVIEW of tenant A, is assigned course-301, and has an ACTIVE account. The course is APPROVED. Consider these cases:
 
-| Tình huống | Kết quả dự kiến |
+| Case | Expected result |
 | --- | --- |
-| Snapshot đúng Lan, đúng tenant, còn hạn, phân công phù hợp | Có thể cho phép nếu mọi điều kiện của policy đều đạt |
-| Người đăng nhập là Minh nhưng resolver trả snapshot của Lan | Từ chối do sai subject |
-| Lan có cùng department nhưng không được giao course-302 | Từ chối phát hành course-302 |
-| Snapshot đến đúng `validUntil` | Từ chối vì hết hạn snapshot |
-| `accountState` không có do nguồn bị lỗi | Không tự coi là ACTIVE |
-| Lan gửi `departmentId=CONTENT_REVIEW` trong body | Không dùng dữ liệu tự khai làm căn cứ quyền |
-| Membership của tenant A được dùng cho course thuộc B | Từ chối theo phạm vi tenant |
-| Workload được gắn label giống department của Lan | Không đi qua nhánh HUMAN chỉ dựa trên label |
-| Lan đổi bộ phận nhưng một token cũ vẫn có claim cũ | Xử lý theo cơ chế độ mới và thu hồi đã thiết kế, không chỉ dựa vào tên claim |
+| Snapshot belongs to Lan, matching tenant, unexpired, valid assignment | Can be permitted if all policy conditions are met |
+| Logged-in user is Minh, but resolver returns Lan's snapshot | Deny due to subject mismatch |
+| Lan has the same department but is not assigned course-302 | Deny publishing course-302 |
+| Snapshot reaches exact `validUntil` | Deny due to expired snapshot |
+| `accountState` unavailable due to source failure | Do not automatically treat as ACTIVE |
+| Lan sends `departmentId=CONTENT_REVIEW` in body | Do not use self-declared data as permission basis |
+| Tenant A membership used for a course belonging to B | Deny per tenant scope |
+| Workload given a label matching Lan's department | Do not pass HUMAN branch based solely on label |
+| Lan transfers departments, but an old token still carries old claim | Handle via designed freshness and revocation mechanisms, not just claim name |
 
-Khi triển khai, cần kiểm chứng cả trường hợp thiếu, sai kiểu, nhiều giá trị, sai nguồn và nguồn bị gián đoạn. Một policy có thể đúng với dữ liệu sạch nhưng hoạt động sai khi parser tự chuyển kiểu hoặc resolver dùng giá trị mặc định rộng hơn ý định.
+During implementation, verify missing, wrong-type, multi-valued, wrong-source, and source-outage cases. A policy may work with clean data yet misbehave when a parser auto-coerces types or a resolver uses broader defaults than intended.
 
-Hãy thiết kế một bộ subject attributes cho ba nhiệm vụ: giảng viên chấm bài của lớp được giao, nhân viên hỗ trợ xem bản chẩn đoán của ticket đang xử lý và workload xuất báo cáo cho một tenant. Với mỗi nhiệm vụ, trả lời:
+Design a set of subject attributes for three tasks: an instructor grading an assigned class, a support agent viewing diagnostics for an active ticket, and a workload exporting reports for a tenant. For each task, answer:
 
-1. Subject là người, workload hay có cả bên thực thi và bên được đại diện?
-2. Thuộc tính nào thực sự cần, kiểu dữ liệu và scope của nó là gì?
-3. Nguồn nào có thẩm quyền xác nhận từng thuộc tính và ai được sửa nguồn đó?
-4. Làm sao gắn dữ liệu với đúng subject đã xác thực?
-5. Những thuộc tính nào cần thu hồi nhanh, và dữ liệu cũ có thể tồn tại ở đâu?
-6. Khi nguồn thiếu, mâu thuẫn hoặc bị lỗi, quyết định được xử lý thế nào?
-7. Audit nào đủ giải thích mà không tiết lộ thừa hồ sơ chủ thể?
+1. Is the subject a human, a workload, or both an acting party and a represented party?
+2. Which attributes are truly needed, and what are their data types and scopes?
+3. Which source has authority to attest each attribute, and who can modify that source?
+4. How is the data bound to the exact authenticated subject?
+5. Which attributes require rapid revocation, and where could stale data reside?
+6. When sources are missing, conflicting, or failing, how is the decision handled?
+7. What audit is sufficient to explain decisions without overexposing subject profiles?
 
-Subject attributes là dữ kiện đầu vào của quyết định quyền, không phải quyền được tạo ra chỉ nhờ tồn tại một field. Một thiết kế ABAC cần giữ được mối liên hệ giữa giá trị, chủ thể, nguồn xác nhận, phạm vi và thời điểm mà giá trị ấy được chấp nhận để ra quyết định.
+Subject attributes are inputs to authorization decisions, not permissions created merely by the presence of a field. An ABAC design must preserve the link between the value, the subject, the attesting source, the scope, and the point in time at which that value is accepted for decision-making.

@@ -1,94 +1,94 @@
-# Temporary password — Mật khẩu tạm thời trong IAM
+# Temporary password — Temporary Passwords in IAM
 
-## 1. Mật khẩu tạm thời là gì?
+## 1. What Is a Temporary Password?
 
-**Temporary password** là mật khẩu được cấp để hỗ trợ một bước chuyển tiếp trong vòng đời tài khoản, thường là lần đăng nhập đầu tiên hoặc một quy trình khôi phục được kiểm soát. Người nhận dùng nó để thiết lập credential của mình theo các điều kiện do hệ thống áp dụng.
+A **temporary password** is a password issued to support a transitional step in the account lifecycle, typically the first sign-in or a controlled recovery workflow. The recipient uses it to establish their own credential under conditions enforced by the system.
 
-Ví dụ, bộ phận vận hành tạo tài khoản cho nhân viên mới trên cổng quản trị nội bộ. Tại thời điểm này, nhân viên chưa có mật khẩu do mình chọn. Hệ thống có thể cấp một mật khẩu tạm, yêu cầu nhân viên đổi sang mật khẩu mới và hoàn tất những bước còn lại như đăng ký MFA trước khi truy cập nghiệp vụ.
+For example, operations creates an account for a new employee on an internal admin portal. At this point, the employee does not yet have a password of their own choosing. The system can issue a temporary password, require the employee to change to a new password, and complete remaining steps such as MFA enrollment before accessing business features.
 
-Từ “tạm thời” không tự tạo ra đặc tính bảo mật. Một mật khẩu được đánh dấu tạm nhưng có thể đăng nhập nhiều tháng, dùng lại nhiều lần và lấy access token đầy đủ vẫn là một đường chiếm tài khoản có giá trị cao. Cần xác định riêng thời hạn, số lần sử dụng, quyền được cấp và điều kiện hoàn tất.
+The word "temporary" does not by itself create security properties. A password labeled temporary that can sign in for months, be reused repeatedly, and obtain full access tokens remains a high-value account-takeover path. Lifetime, usage count, granted permissions, and completion conditions must all be specified explicitly.
 
-Trong nền tảng IAM, mật khẩu tạm nằm tại giao điểm của cấp phát tài khoản, xác thực, khôi phục, quản lý phiên và kiểm toán. Nó không tự cấp quyền quản trị. Các quyền nghiệp vụ vẫn phải được kiểm soát bằng RBAC, ABAC và nguyên tắc ít quyền nhất.
+In an IAM platform, temporary passwords sit at the intersection of account provisioning, authentication, recovery, session management, and auditing. They do not automatically grant administrative rights. Business permissions must still be controlled via RBAC, ABAC, and the principle of least privilege.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt mật khẩu tạm với OTP, token đặt lại mật khẩu và mật khẩu mặc định.
-- Mô tả vòng đời từ cấp phát đến đổi mật khẩu, hết hạn hoặc thu hồi.
-- Thiết kế phiên giới hạn để người dùng hoàn tất thiết lập credential.
-- Xử lý cấp lại, sử dụng đồng thời và lỗi giữa chừng.
-- Xác định trách nhiệm của quản trị viên, IdP và ứng dụng nghiệp vụ.
+- Distinguish temporary passwords from OTPs, password-reset tokens, and default passwords.
+- Describe the lifecycle from issuance to password change, expiration, or revocation.
+- Design bounded sessions for users to complete credential setup.
+- Handle re-issuance, concurrent use, and mid-flow failures.
+- Identify responsibilities of administrators, IdPs, and business applications.
 
-## 2. Phân biệt các loại bí mật có thời hạn
+## 2. Distinguishing Time-Limited Secret Types
 
-| Cơ chế | Mục đích chính | Điều cần kiểm tra |
+| Mechanism | Primary Purpose | What Must Be Checked |
 | --- | --- | --- |
-| Mật khẩu tạm | Hỗ trợ bắt đầu một luồng xác thực hoặc thiết lập mật khẩu | Có thực sự hết hạn, phải đổi và bị giới hạn quyền hay không |
-| OTP | Chứng minh một yếu tố xác thực bằng mã dùng một lần | Nguồn sinh mã, cửa sổ hiệu lực và chống phát lại |
-| Token đặt lại mật khẩu | Cho phép thực hiện một hành động khôi phục cụ thể | Ràng buộc tài khoản, mục đích, thời hạn và số lần dùng |
-| Lời mời kích hoạt | Bắt đầu onboarding theo một lời mời đã cấp | Người nhận, phạm vi kích hoạt và bằng chứng cần bổ sung |
-| Mật khẩu mặc định | Giá trị ban đầu của thiết bị hoặc sản phẩm | Có bị dùng chung, đoán được hoặc bỏ quên sau triển khai hay không |
-| Mật khẩu của tài khoản ngắn hạn | Credential của một tài khoản chỉ tồn tại trong thời gian nhất định | Thời hạn tài khoản và quyền của tài khoản, ngoài thời hạn credential |
+| Temporary password | Support starting an authentication or password-setup flow | Whether it genuinely expires, forces change, and restricts permissions |
+| OTP | Prove an authentication factor with a one-time code | Code generation source, validity window, and replay prevention |
+| Password reset token | Authorize performing a specific recovery action | Account binding, purpose, lifetime, and usage count |
+| Activation invite | Start onboarding from an issued invitation | Recipient, activation scope, and required additional proof |
+| Default password | Initial value of a device or product | Whether it is shared, guessable, or left unchanged after deployment |
+| Short-lived account password | Credential of an account existing only for a set duration | Account lifetime and account permissions, beyond credential lifetime |
 
-Một chuỗi sáu chữ số có thời hạn không tự trở thành một mật khẩu thích hợp cho luồng đăng nhập bằng mật khẩu. Nếu thiết kế là mã khôi phục hoặc OTP, cần áp dụng mô hình và kiểm soát tương ứng thay vì chỉ đổi tên trường dữ liệu.
+A time-limited six-digit string does not automatically become a suitable password for a password sign-in flow. If the design is a recovery code or OTP, apply the corresponding model and controls rather than merely renaming a data field.
 
-Tương tự, yêu cầu “đổi ở lần đăng nhập tiếp theo” không đồng nghĩa “bí mật chỉ được dùng một lần”. Một sản phẩm có thể cho phép lặp lại bước đăng nhập bằng mật khẩu tạm cho đến khi hoàn tất đổi mật khẩu. Nếu yêu cầu một lần sử dụng thực sự, phải có trạng thái chống phát lại hoặc cơ chế tương đương.
+Likewise, requiring "change on next sign-in" does not mean "the secret can only be used once." A product might allow repeating temporary-password sign-in until the password change completes. If true single use is required, anti-replay state or an equivalent mechanism is needed.
 
-### Liên hệ với hướng dẫn và sản phẩm thực tế
+### Connection to Guidance and Real Products
 
-NIST cho phép mật khẩu được người dùng chọn hoặc được nhà cung cấp cấp ngẫu nhiên. Mật khẩu dùng như yếu tố xác thực duy nhất vẫn thuộc yêu cầu độ dài tương ứng; việc gọi nó là “tạm” không tạo ngoại lệ. Tham khảo [NIST SP 800-63B-4 — Passwords](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwords).
+NIST allows passwords chosen by users or randomly issued by providers. A password used as the sole authentication factor still falls under the corresponding length requirements; calling it "temporary" creates no exception. See [NIST SP 800-63B-4 — Passwords](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwords).
 
-Trong Keycloak, tùy chọn mật khẩu tạm yêu cầu người dùng đổi mật khẩu ở lần đăng nhập tiếp theo. Đây là một ví dụ về required action của IdP. Không suy ra từ tùy chọn này rằng mọi sản phẩm đều có cùng thời hạn hoặc cơ chế tiêu thụ một lần. Xem [Keycloak — Resetting a user's password](https://www.keycloak.org/docs/latest/server_admin/index.html#_resetting_a_users_password).
+In Keycloak, the temporary password option requires the user to change their password on the next sign-in. This is an example of an IdP required action. Do not infer from this option that every product has the same lifetime or single-consumption mechanism. See [Keycloak — Resetting a user's password](https://www.keycloak.org/docs/latest/server_admin/index.html#_resetting_a_users_password).
 
-## 3. Xác định đúng tình huống cấp phát
+## 3. Identifying the Right Issuance Scenario
 
-### 3.1. Onboarding tài khoản mới
+### 3.1. New Account Onboarding
 
-Với nhân viên mới, hệ thống cần biết ai được phép tạo tài khoản, tài khoản thuộc tenant nào, người nhận đã được xác minh bằng cách nào và khi nào tài khoản được kích hoạt. Credential tạm chỉ là một phần của quá trình đó.
+For a new employee, the system needs to know who is authorized to create the account, which tenant the account belongs to, how the recipient was verified, and when the account is activated. The temporary credential is only part of that process.
 
-Ví dụ, quản trị viên tạo tài khoản nhưng chưa gán quyền vận hành sản xuất. Nhân viên đổi mật khẩu, đăng ký MFA và hoàn tất phê duyệt truy cập. Chỉ khi các điều kiện áp dụng đều đạt, hệ thống mới cho phép phiên nghiệp vụ với đúng quyền được duyệt.
+For example, an administrator creates an account without assigning production-operations permissions yet. The employee changes their password, enrolls MFA, and completes access approvals. Only when all applicable conditions are met does the system allow a business session with the approved permissions.
 
-Nếu tổ chức hỗ trợ lời mời thiết lập mật khẩu, có thể để người dùng tự chọn bí mật ngay trong luồng kích hoạt. Khi đó người cấp tài khoản không cần biết mật khẩu đăng nhập ban đầu. Đây là lựa chọn kiến trúc cần cân nhắc khi thiết kế onboarding.
+If the organization supports password-setup invitations, users can choose their own secret directly during the activation flow. Then the account provisioner never needs to know an initial login password. This is an architectural option worth weighing when designing onboarding.
 
-### 3.2. Khôi phục tài khoản đã có
+### 3.2. Existing Account Recovery
 
-Khôi phục có rủi ro khác onboarding: tài khoản có thể đang có phiên hoạt động, phương thức MFA và thông tin khôi phục đã đăng ký. Cấp một mật khẩu tạm mới không tự chứng minh người nhận là chủ tài khoản.
+Recovery carries different risks than onboarding: the account may already have active sessions, MFA methods, and registered recovery details. Issuing a new temporary password does not by itself prove the recipient is the account owner.
 
-Một endpoint công khai nhận email không nên lập tức thay mật khẩu hiện hành bằng mật khẩu tạm. Kẻ tấn công có thể gửi yêu cầu liên tục để làm người dùng hợp lệ mất quyền truy cập. Quy trình cần kiểm tra bằng chứng hoặc quyền khôi phục trước khi thay đổi credential.
+A public endpoint accepting an email must not immediately replace the current password with a temporary password. Attackers could send continuous requests to lock legitimate users out. The process must verify recovery proof or authority before altering credentials.
 
-OWASP khuyến nghị token hoặc mã khôi phục được sinh an toàn, hết hạn và dùng một lần; thông báo sau đặt lại không chứa mật khẩu. Tham khảo [OWASP Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends securely generated, expiring, single-use recovery tokens or codes; post-reset notifications must not contain passwords. See [OWASP Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-### 3.3. Tài khoản đặc quyền và danh tính workload
+### 3.3. Privileged Accounts and Workload Identities
 
-Việc cấp lại credential cho quản trị viên có thể dẫn đến thay đổi dữ liệu, cấp quyền và truy cập hệ thống nhạy cảm. Quyền cấp phát cần được giới hạn theo vai trò, tenant, nhóm tài khoản và quy trình phê duyệt áp dụng. Không mặc định mọi nhân viên hỗ trợ đều được đặt mật khẩu cho mọi quản trị viên.
+Re-issuing credentials for administrators can lead to data modifications, privilege grants, and sensitive system access. Issuance authority must be restricted by role, tenant, account group, and applicable approval workflows. Do not assume every support agent may set passwords for every administrator.
 
-Với workload, client secret, khóa API hoặc danh tính máy, không nên áp dụng máy móc luồng “đăng nhập rồi đổi mật khẩu trên giao diện”. Cần dùng cơ chế cấp credential và luân chuyển phù hợp với máy, ưu tiên credential ngắn hạn hoặc danh tính do nền tảng quản lý khi đáp ứng yêu cầu.
+For workloads, client secrets, API keys, or machine identities, do not mechanically apply a "sign in and change password in UI" flow. Use machine-appropriate credential issuance and rotation mechanisms, preferring short-lived credentials or platform-managed identities when requirements are met.
 
-## 4. Các thuộc tính phải được định nghĩa riêng
+## 4. Attributes That Must Be Defined Explicitly
 
-Một thiết kế mật khẩu tạm cần trả lời các câu hỏi cụ thể sau:
+A temporary password design must answer these specific questions:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to Answer |
 | --- | --- |
-| Ràng buộc danh tính | Bí mật này chỉ dùng cho account và tenant nào? |
-| Mục đích | Dùng cho onboarding, khôi phục hay hành động khác? |
-| Thời hạn | Thời điểm hết hiệu lực được tính từ lúc nào và do server nào xác định? |
-| Số lần sử dụng | Bị tiêu thụ khi xác minh thành công hay sau khi đổi mật khẩu? |
-| Quyền sau xác minh | Được đổi mật khẩu, hay đã có thể truy cập API nghiệp vụ? |
-| Cấp lại | Bản cũ và phiên thiết lập cũ có bị thu hồi không? |
-| MFA | Cần yếu tố nào trước khi đổi credential hoặc truy cập nghiệp vụ? |
-| Hoàn tất | Khi nào cờ bắt buộc đổi và trạng thái tạm được kết thúc? |
-| Gián đoạn | Nếu trình duyệt đóng hoặc mạng lỗi giữa chừng thì khôi phục bằng cách nào? |
-| Kiểm toán | Ai đã cấp, cấp cho ai, vì lý do gì và được dùng khi nào? |
+| Identity binding | Which exact account and tenant is this secret valid for? |
+| Purpose | Is it for onboarding, recovery, or another action? |
+| Lifetime | From when is expiration calculated and which server enforces it? |
+| Usage count | Is it consumed upon successful verification or after changing the password? |
+| Post-verification permissions | Only allowed to change the password, or already able to call business APIs? |
+| Re-issuance | Are the old secret and old setup sessions revoked? |
+| MFA | Which factor is needed before changing credentials or accessing business features? |
+| Completion | When are the force-change flag and temporary state cleared? |
+| Interruption | If the browser closes or network fails mid-flow, how does recovery proceed? |
+| Auditing | Who issued it, for whom, for what reason, and when was it used? |
 
-Tài khoản bị vô hiệu hóa vẫn phải bị từ chối dù mật khẩu tạm chưa hết hạn. Không tạo một đường onboarding có thể bỏ qua quyết định thu hồi quyền của hệ thống IAM.
+Disabled accounts must still be rejected even if the temporary password has not expired. Never create an onboarding path that can bypass IAM access-revocation decisions.
 
-## 5. Sinh và bảo vệ mật khẩu tạm
+## 5. Generating and Protecting Temporary Passwords
 
-### 5.1. Sinh ngẫu nhiên cho từng lần cấp
+### 5.1. Random Generation for Each Issuance
 
-Một thiết kế phù hợp sinh giá trị riêng cho từng lần cấp, không lấy từ tên người dùng, ngày sinh, mã nhân viên hoặc công thức theo ngày. Mật khẩu chung cho cả một đợt nhân viên mới làm tăng phạm vi ảnh hưởng khi chỉ một người tiết lộ giá trị đó.
+A proper design generates a unique value per issuance, not derived from username, date of birth, employee ID, or date-based formulas. A shared password for an entire onboarding cohort expands blast radius if even one person discloses that value.
 
-Ví dụ Java dưới đây sinh 24 byte ngẫu nhiên rồi mã hóa Base64 URL không padding. Đầu ra có 32 ký tự ASCII, từ 192 bit dữ liệu ngẫu nhiên đầu vào. Con số này mô tả cách sinh trong ví dụ, không phải yêu cầu độ dài chung cho mọi sản phẩm IAM.
+The Java example below generates 24 random bytes and encodes them with unpadded URL-safe Base64. The output has 32 ASCII characters from 192 bits of random input. This number describes generation in the example, not a universal length requirement for all IAM products.
 
 ```java
 import java.security.SecureRandom;
@@ -115,17 +115,17 @@ public final class TemporaryPasswordGenerator {
 }
 ```
 
-`SecureRandom` là API sinh số ngẫu nhiên có tính chất mật mã của Java. Không thay nó bằng `Random`, timestamp hoặc một seed cố định để làm đầu ra dễ tái tạo. Tham khảo [Java — SecureRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/SecureRandom.html).
+`SecureRandom` is Java's cryptographically strong random number API. Never replace it with `Random`, timestamps, or a fixed seed to make outputs reproducible. See [Java — SecureRandom](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/SecureRandom.html).
 
-Xóa mảng byte trong ví dụ chỉ giảm thời gian tồn tại của một bản sao. Chuỗi `String` đã tạo vẫn là đối tượng bất biến; không khẳng định toàn bộ bí mật đã được xóa khỏi bộ nhớ. Tránh giữ lâu, sao chép không cần thiết hoặc ghi đầu ra vào log.
+Clearing the byte array in the example only reduces the lifetime of one copy. The created `String` remains an immutable object; never claim the entire secret has been wiped from memory. Avoid retaining it long, copying it unnecessarily, or logging the output.
 
-Giá trị được sinh vẫn đi qua các điều kiện chấp nhận credential của hệ thống. Nếu có kiểm tra blocklist bắt buộc, quy trình sinh phải tích hợp bước đó và có xử lý lỗi rõ ràng. Đừng tự thêm ngoại lệ chỉ vì xác suất trùng một giá trị đã biết là rất thấp.
+The generated value must still pass the system's credential acceptance conditions. If mandatory blocklist screening exists, the generation process must integrate that step with explicit error handling. Do not add an exemption merely because the probability of matching a known value is very low.
 
-### 5.2. Lưu verifier và metadata riêng
+### 5.2. Storing the Verifier and Metadata Separately
 
-Khi được dùng như mật khẩu, bí mật tạm cần được bảo vệ bằng cơ chế lưu mật khẩu phù hợp, với salt và tham số hash do thư viện đáng tin cậy quản lý. Không lưu plaintext hoặc dùng SHA-256 đơn thuần như thay thế cho password hashing. Xem [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
+When used as a password, the temporary secret must be protected with an appropriate password storage mechanism, with salt and hash parameters managed by a trusted library. Never store plaintext or use plain SHA-256 as a substitute for password hashing. See [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
 
-Metadata phục vụ điều khiển vòng đời có thể gồm:
+Metadata for lifecycle control may include:
 
 ```text
 temporary_credential_id
@@ -143,56 +143,56 @@ issued_by
 reason_code
 ```
 
-Đây là mô hình minh họa. `password_verifier` là kết quả phục vụ xác minh mật khẩu, không phải mật khẩu có thể xem lại. `generation` giúp phân biệt các đợt cấp, còn `row_version` hỗ trợ kiểm soát cạnh tranh.
+This is an illustrative model. `password_verifier` is the result used for verifying the password, not a viewable password. `generation` distinguishes issuance batches, while `row_version` supports concurrency control.
 
-### 5.3. Phân phối bí mật
+### 5.3. Delivering the Secret
 
-Cần chọn kênh giao phù hợp với mức bảo đảm và khả năng xác minh người nhận. Một trang quản trị hiển thị bí mật phải có kiểm soát quyền, truyền qua TLS và tránh cache nội dung nhạy cảm. Dữ liệu bí mật không được xuất hiện trong audit event, ticket hỗ trợ, tham số URL hoặc bản ghi request.
+Choose a delivery channel commensurate with the assurance level and ability to verify the recipient. An admin page displaying the secret must enforce access controls, transmit over TLS, and prevent caching of sensitive content. Secret data must never appear in audit events, support tickets, URL parameters, or request logs.
 
-Nếu chỉ lưu verifier, hệ thống không thể hiển thị lại nguyên mật khẩu sau đó. Khi người dùng không nhận được hoặc làm mất bí mật, quy trình thông thường là cấp giá trị mới và thu hồi giá trị cũ. Không giải quyết bằng cách thêm cột plaintext để nhân viên hỗ trợ “tra cứu lại”.
+If only the verifier is stored, the system cannot display the raw password again later. When the user does not receive or loses the secret, the standard procedure is issuing a new value and revoking the old one. Never solve this by adding a plaintext column so support staff can "look it up again."
 
-Việc gửi hai phần thông tin qua cùng một hộp thư không tự tạo thành MFA. Quyền kiểm soát kênh nhận và bằng chứng nhận dạng phải được đánh giá theo luồng thực tế.
+Sending two pieces of information through the same mailbox does not automatically constitute MFA. Control over the receiving channel and identification evidence must be evaluated against the actual flow.
 
-## 6. Vòng đời minh họa có tiêu thụ một lần
+## 6. Illustrative Lifecycle with Single Consumption
 
-Phần này thiết kế một luồng riêng để làm rõ các quyết định. Nó không mô tả hành vi mặc định của mọi IdP.
+This section designs a specific flow to clarify decisions. It does not describe the default behavior of every IdP.
 
-### 6.1. Các trạng thái của credential tạm
+### 6.1. States of a Temporary Credential
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ISSUED: Cấp credential tạm
-    ISSUED --> REDEEMED: Xác minh và tiêu thụ thành công
-    ISSUED --> EXPIRED: Quá hạn
-    ISSUED --> REVOKED: Thu hồi hoặc cấp lại
-    REDEEMED --> FINALIZED: Lưu mật khẩu mới thành công
-    REDEEMED --> REVOKED: Hết hạn phiên thiết lập hoặc cấp lại
+    [*] --> ISSUED: Issue temporary credential
+    ISSUED --> REDEEMED: Verified and consumed successfully
+    ISSUED --> EXPIRED: Past expiration
+    ISSUED --> REVOKED: Revoked or re-issued
+    REDEEMED --> FINALIZED: New password saved successfully
+    REDEEMED --> REVOKED: Setup session expired or re-issued
     FINALIZED --> [*]
     EXPIRED --> [*]
     REVOKED --> [*]
 ```
 
-Ở đây, `REDEEMED` nghĩa là mật khẩu tạm không còn được dùng để mở một phiên thiết lập khác. Người dùng tiếp tục bằng một phiên thiết lập riêng. `FINALIZED` chỉ kết thúc vòng đời credential tạm; tài khoản có thể vẫn còn bước MFA hoặc phê duyệt trước khi dùng nghiệp vụ.
+Here, `REDEEMED` means the temporary password can no longer be used to open another setup session. The user proceeds using a separate setup session. `FINALIZED` only ends the temporary credential's lifecycle; the account may still require MFA or approval steps before business use.
 
-Nếu phiên thiết lập bị mất, người dùng cần đi qua quy trình cấp lại thích hợp. Không chuyển trạng thái về `ISSUED` một cách tự động để tái sử dụng cùng bí mật.
+If the setup session is lost, the user must go through an appropriate re-issuance process. Do not automatically revert state to `ISSUED` to reuse the same secret.
 
-### 6.2. Ví dụ thời hạn
+### 6.2. Lifetime Example
 
-Giả sử luồng minh họa chọn:
+Suppose the illustrative flow chooses:
 
-- Credential tạm hết hạn sau 30 phút kể từ lúc cấp.
-- Phiên thiết lập có thời hạn tối đa 10 phút, đồng thời không vượt quá thời điểm hết hạn của đợt cấp.
-- Chỉ một đợt cấp hiện hành cho cùng account và mục đích.
+- Temporary credential expires 30 minutes after issuance.
+- Setup session has a maximum lifetime of 10 minutes, and never exceeds the issuance batch's expiration timestamp.
+- Only one active issuance batch per account and purpose.
 
-Các mốc này là lựa chọn thiết kế của ví dụ. Hệ thống thực tế cần cân bằng thời gian nhận bí mật, rủi ro và khả năng hỗ trợ người dùng.
+These milestones are design choices for the example. Real systems must balance secret delivery time, risk, and user support capability.
 
-Thời điểm hết hiệu lực được tính và kiểm tra tại server. Bộ đếm trên trình duyệt chỉ hỗ trợ trải nghiệm. Không phụ thuộc một tác vụ dọn dữ liệu chạy đúng giờ mới làm bí mật hết hiệu lực: tại mỗi lần sử dụng, backend phải kiểm tra thời hạn.
+Expiration timestamps are computed and checked on the server. Browser timers only aid UX. Never rely on a cleanup job running on schedule to expire secrets: on every use, the backend must verify expiration.
 
-### 6.3. Tiêu thụ và tạo phiên phải phối hợp nguyên tử
+### 6.3. Consumption and Session Creation Must Coordinate Atomically
 
-Sau khi xác minh hash, hai request đồng thời có thể đều nghĩ credential còn dùng được. Vì vậy bước chuyển trạng thái phải có khóa hoặc cập nhật có điều kiện tương đương.
+After hash verification, two concurrent requests may both think the credential is still usable. Therefore, the state transition must use locks or an equivalent conditional update.
 
-Ví dụ SQL minh họa phần cập nhật có điều kiện:
+SQL example illustrating the conditional update:
 
 ```sql
 UPDATE temporary_credentials
@@ -209,96 +209,96 @@ WHERE id = :credential_id
   AND expires_at > CURRENT_TIMESTAMP;
 ```
 
-Chỉ request có đúng một hàng được cập nhật mới được tiếp tục. Việc lưu phiên thiết lập và chuyển trạng thái cần cùng giao dịch hoặc có cơ chế phối hợp đảm bảo tính chất tương đương. Nếu lưu phiên thất bại, không để credential bị tiêu thụ nhưng hệ thống vẫn báo đã tạo phiên thành công.
+Only the request updating exactly one row may proceed. Saving the setup session and transitioning state must happen in the same transaction or have a coordination mechanism guaranteeing equivalent properties. If saving the session fails, do not leave the credential consumed while the system reports session creation succeeded.
 
-SQL trên là một phần của luồng, chưa thay thế việc kiểm tra tài khoản còn hiệu lực, thế hệ credential hiện hành, quyền của thao tác và các yếu tố xác thực cần thiết. Khi có cấp lại đồng thời, quyết định cuối cùng phải kiểm tra được trạng thái hiện tại thay vì chỉ tin snapshot đã đọc trước lúc hash.
+The SQL above is one part of the flow and does not replace checking whether the account is active, current credential generation, operation permissions, and required authentication factors. When concurrent re-issuance occurs, the final decision must verify current state rather than trusting only a snapshot read before hashing.
 
-Việc hash có thể thực hiện trước giao dịch để tránh giữ khóa lâu; sau đó giao dịch cần kiểm chứng lại phiên bản và các điều kiện có thể thay đổi. Toàn bộ request vẫn cần giới hạn lưu lượng và bảo vệ trước thử đoán.
+Hashing can run prior to the transaction to avoid holding locks long; afterward, the transaction must re-verify versions and mutable conditions. All requests still require rate limiting and protection against guessing.
 
-## 7. Phiên thiết lập chỉ có quyền cần thiết
+## 7. Setup Sessions Have Only Required Permissions
 
-Lỗi nghiêm trọng là cấp một phiên nghiệp vụ đầy đủ rồi chỉ chuyển giao diện sang trang “đổi mật khẩu”. Người dùng hoặc kẻ tấn công có thể gọi API trực tiếp, bỏ qua giao diện đó.
+A severe mistake is issuing a full business session and merely redirecting the UI to a "change password" page. A user or attacker can call APIs directly, bypassing that UI.
 
-Sau khi xác minh credential tạm, thiết kế minh họa cấp một **phiên thiết lập** có mục đích riêng. Nó chỉ cho phép đặt mật khẩu mới và các bước chuẩn bị được xác định rõ. Phía backend từ chối phiên này tại API nghiệp vụ, API quản trị và nơi cấp token thông thường.
+After verifying the temporary credential, the illustrative design issues a **setup session** with a dedicated purpose. It permits only setting a new password and clearly defined preparation steps. The backend rejects this session at business APIs, admin APIs, and standard token-issuance endpoints.
 
-| Thuộc tính phiên | Giá trị hoặc cách xử lý trong ví dụ |
+| Session Attribute | Value or Handling in Example |
 | --- | --- |
-| Subject | Account và tenant của credential đã được xác minh |
+| Subject | Account and tenant of the verified credential |
 | Purpose | `INITIAL_PASSWORD_SETUP` |
-| Phạm vi | `password:initialize` |
-| Thời hạn | Ngắn, kiểm tra tại server |
-| Ràng buộc đợt cấp | Gắn `generation` hiện hành |
-| Quyền nghiệp vụ | Không được cấp bởi phiên thiết lập |
-| Khả năng thu hồi | Kiểm tra trạng thái server và vô hiệu hóa khi cấp lại |
+| Scope | `password:initialize` |
+| Lifetime | Short, verified on server |
+| Issuance binding | Bound to current `generation` |
+| Business permissions | Not granted by setup session |
+| Revocability | Server-side state check and invalidation on re-issuance |
 
-Tên purpose và scope ở đây là quy ước minh họa, không phải scope chuẩn của OAuth. Nếu dùng token có chữ ký, chữ ký hợp lệ vẫn chưa đủ: nơi nhận phải kiểm tra loại token, audience, mục đích và các điều kiện thu hồi áp dụng. Không dùng một JWT thiết lập như access token của ứng dụng.
+Purpose and scope names here are illustrative conventions, not standard OAuth scopes. If using signed tokens, a valid signature is still insufficient: recipients must verify token type, audience, purpose, and applicable revocation conditions. Never use a setup JWT as an application access token.
 
-Nếu truyền phiên bằng cookie, cần thiết kế thuộc tính bảo vệ cookie và chống CSRF cho thao tác thay đổi credential. Nếu truyền bằng bearer token, tránh đặt nó trong URL và bảo vệ nơi lưu ở client. Token của phiên thiết lập cũng là một bí mật có quyền thay đổi credential.
+If transmitting the session via cookie, design cookie protection attributes and CSRF protection for credential-changing actions. If transmitting via bearer token, avoid placing it in URLs and protect client-side storage. The setup-session token is also a secret carrying authority to change credentials.
 
-### MFA và mức bảo đảm
+### MFA and Assurance Level
 
-Một mật khẩu tạm do nhân viên hỗ trợ biết không tự chứng minh quyền sở hữu tài khoản. Với khôi phục tài khoản đã có MFA, cần quy định khi nào phải dùng phương thức đã đăng ký hoặc bằng chứng khôi phục được chấp nhận.
+A temporary password known to support staff does not by itself prove account ownership. When recovering an account that already has MFA, specify when registered methods or accepted recovery proof must be used.
 
-Với tài khoản mới chưa có MFA, đăng ký MFA là một bước onboarding cần bảo vệ. Nếu kẻ tấn công chiếm kênh nhận bí mật đầu tiên và đăng ký authenticator của mình, việc hệ thống báo “đã bật MFA” không sửa được lỗi ràng buộc danh tính ban đầu.
+For new accounts without MFA yet, MFA enrollment is an onboarding step requiring protection. If an attacker hijacks the initial secret delivery channel and registers their own authenticator, the system reporting "MFA enabled" does not fix the initial identity-binding failure.
 
-## 8. Hoàn tất đổi mật khẩu
+## 8. Completing the Password Change
 
-Luồng hoàn tất của thiết kế minh họa gồm:
+The completion flow in the illustrative design includes:
 
-1. Xác minh phiên thiết lập còn hiệu lực, đúng account, tenant, purpose và generation.
-2. Kiểm tra tài khoản vẫn được phép tiếp tục và các bằng chứng bắt buộc đã đạt.
-3. Kiểm tra mật khẩu mới bằng chính sách chấp nhận credential hiện hành, gồm blocklist nếu áp dụng.
-4. Từ chối việc dùng lại chính mật khẩu tạm làm mật khẩu lâu dài của luồng này.
-5. Tạo verifier của mật khẩu mới bằng thư viện phù hợp.
-6. Lưu credential mới, hoàn tất trạng thái tạm và tiêu thụ phiên thiết lập theo cách nguyên tử.
-7. Xử lý phiên cũ theo mục đích onboarding hoặc khôi phục, thông báo kết quả và yêu cầu đăng nhập thông thường.
+1. Verify the setup session is valid and matches account, tenant, purpose, and generation.
+2. Check that the account is still permitted to continue and mandatory proofs are met.
+3. Validate the new password against the current credential acceptance policy, including blocklists if applicable.
+4. Reject reusing the temporary password itself as the long-term password in this flow.
+5. Create the new password's verifier using an appropriate library.
+6. Store the new credential, finalize the temporary state, and consume the setup session atomically.
+7. Handle old sessions according to onboarding or recovery purpose, notify of the result, and require normal sign-in.
 
-Trong ví dụ, verifier tạm có thể được giữ trong trạng thái không còn cho phép xác thực đến khi hoàn tất, nhằm kiểm tra ứng viên mới có trùng bí mật đã cấp hay không. Nó được loại bỏ theo quy trình lưu trữ khi không còn cần thiết. Không cần lưu lại plaintext để kiểm tra trường hợp này.
+In the example, the temporary verifier can be retained in a non-authenticable state until completion so the system can check whether the new candidate matches the issued secret. It is purged per retention procedures once no longer needed. There is no need to retain plaintext to check this case.
 
-Nếu mật khẩu mới chưa đạt chính sách, phiên thiết lập hợp lệ có thể cho người dùng nhập lại trong thời hạn cho phép. Không kích hoạt lại mật khẩu tạm và không tạo phiên nghiệp vụ trong lúc chờ.
+If the new password fails policy, a valid setup session can let the user re-enter within the allowed lifetime. Do not reactivate the temporary password and do not issue a business session while waiting.
 
-Khi hai request cùng hoàn tất bằng cùng phiên thiết lập, chỉ một lần cập nhật được chấp nhận. Cập nhật hash, kết thúc trạng thái bắt buộc đổi và tiêu thụ quyền thiết lập phải nhất quán; tránh tình huống một request lưu hash còn request khác ghi đè sau đó.
+When two requests complete concurrently using the same setup session, only one update is accepted. Updating the hash, clearing the force-change state, and consuming setup authority must be consistent; avoid situations where one request writes a hash and another overwrites it afterward.
 
-### Tác động đến session và token đã có
+### Impact on Existing Sessions and Tokens
 
-Đổi mật khẩu không tự làm mọi session cookie, refresh token hoặc access token mất hiệu lực. Khi khôi phục sau nghi ngờ chiếm quyền, phải xử lý phiên đang tồn tại theo thiết kế thu hồi của hệ thống, đồng thời xem xét phương thức MFA và thông tin khôi phục.
+Changing a password does not automatically invalidate all session cookies, refresh tokens, or access tokens. When recovering after suspected compromise, existing sessions must be handled per the system's revocation design while reviewing MFA methods and recovery details.
 
-Nếu tài khoản đăng nhập qua SSO, ứng dụng cần hiểu việc thu hồi tại IdP ảnh hưởng đến phiên của ứng dụng như thế nào. Một phiên local của ứng dụng có thể vẫn còn nếu không có cơ chế cập nhật quyết định thu hồi.
+If the account signs in via SSO, the application must understand how revocation at the IdP affects application sessions. A local application session may persist without a mechanism propagating revocation decisions.
 
-## 9. Cấp lại, thu hồi và lỗi giữa chừng
+## 9. Re-issuance, Revocation, and Mid-Flow Failures
 
-### 9.1. Cấp lại tạo một đợt mới
+### 9.1. Re-issuance Creates a New Generation
 
-Giả sử người dùng yêu cầu cấp lại vì mất mật khẩu tạm. Hệ thống kiểm tra quyền thực hiện, sinh bí mật mới, chuyển đợt cũ sang trạng thái không còn hiệu lực và tăng generation.
+Suppose a user requests re-issuance because they lost the temporary password. The system verifies authority, generates a new secret, transitions the old batch to an invalid state, and increments the generation.
 
-Trong thiết kế minh họa, các phiên thiết lập thuộc generation cũ cũng bị thu hồi. Nếu chỉ vô hiệu hóa mật khẩu tạm cũ, một người đã đổi nó thành phiên thiết lập vẫn có thể tiếp tục thay mật khẩu.
+In the illustrative design, setup sessions belonging to the old generation are also revoked. If only the old temporary password is invalidated, someone who already exchanged it for a setup session could still proceed to change the password.
 
-Yêu cầu cấp lại cần giới hạn tần suất để tránh lạm dụng và làm ngập kênh nhận. Với yêu cầu công khai, phản hồi không nên làm lộ tài khoản có tồn tại hay không. Trạng thái hệ thống chỉ được thay đổi theo bằng chứng và quyền phù hợp.
+Re-issuance requests must be rate-limited to prevent abuse and flooding the delivery channel. For public requests, responses should not reveal whether an account exists. System state changes only upon proper proof and authority.
 
-### 9.2. Thứ tự giao bí mật và lưu trạng thái
+### 9.2. Order of Delivering the Secret and Saving State
 
-Lưu verifier thành công chưa đảm bảo người nhận đã nhận được bí mật. Gửi thành công ở một dịch vụ trung gian cũng chưa đảm bảo đúng người đã nhận. Hai kết quả này cần được phân biệt trong vận hành.
+Successfully saving a verifier does not guarantee the recipient received the secret. Successful dispatch at an intermediary service also does not guarantee the right person received it. These two outcomes must be distinguished operationally.
 
-Nếu giao bí mật thất bại sau khi cấp, có thể cần thu hồi đợt đó và cấp một đợt mới qua quy trình được phép. Không ghi bí mật vào log để nhân viên hỗ trợ tự gửi lại.
+If delivery fails after issuance, it may be necessary to revoke that batch and issue a new one through an authorized process. Never log secrets so support staff can resend them manually.
 
-Một hạ tầng giao nhận có cơ chế retry cần thiết kế bảo vệ payload nhạy cảm riêng: quyền truy cập, mã hóa, thời gian giữ và xử lý bản sao. Không dùng yêu cầu retry làm lý do lưu plaintext vô thời hạn trong hàng đợi.
+A delivery infrastructure with retry mechanisms must separately design protection for sensitive payloads: access permissions, encryption, retention periods, and copy handling. Never use retry requirements as an excuse to retain plaintext indefinitely in queues.
 
-### 9.3. Các nhánh thất bại điển hình
+### 9.3. Typical Failure Branches
 
-| Sự kiện | Hành vi cần xác định |
+| Event | Behavior to Define |
 | --- | --- |
-| Mật khẩu tạm đã hết hạn | Từ chối tại backend, hướng đến quy trình cấp lại |
-| Mật khẩu đúng nhưng account bị vô hiệu hóa | Từ chối, không tạo phiên thiết lập |
-| Xác minh thành công nhưng phản hồi mạng bị mất | Không cho dùng lại bí mật đã tiêu thụ; có phương án tiếp tục hoặc cấp lại theo thiết kế |
-| Phiên thiết lập hết hạn | Không cho đặt mật khẩu mới bằng phiên đó |
-| Cấp lại trong lúc phiên thiết lập cũ đang mở | Phiên cũ không được hoàn tất bằng generation cũ |
-| Blocklist không sẵn sàng | Thực hiện chính sách gián đoạn, không giả vờ đã kiểm tra thành công |
-| Giao dịch lưu mật khẩu mới thất bại | Không báo hoàn tất; trạng thái credential và phiên phải nhất quán |
-| Người dùng đã hoàn tất nhưng client gửi lại request | Không dùng lại quyền thiết lập để ghi đè credential |
+| Temporary password expired | Reject on backend, direct to re-issuance flow |
+| Valid password yet account disabled | Reject, do not create setup session |
+| Verification succeeded yet network response lost | Do not allow reusing consumed secret; provide continuation or re-issuance per design |
+| Setup session expired | Do not allow setting new password with that session |
+| Re-issued while old setup session is open | Old session cannot complete under old generation |
+| Blocklist unavailable | Execute outage policy, do not pretend check succeeded |
+| Transaction saving new password fails | Do not report completion; credential and session states must stay consistent |
+| User completed yet client resends request | Do not reuse setup authority to overwrite credential |
 
-## 10. Kiểm toán và quan sát vận hành
+## 10. Auditing and Operational Observability
 
-Sự kiện kiểm toán có thể ghi việc cấp, thu hồi, hết hạn, sử dụng và hoàn tất. Một cấu trúc minh họa:
+Audit events can record issuance, revocation, expiration, usage, and completion. An illustrative structure:
 
 ```text
 event_type: TEMPORARY_CREDENTIAL_ISSUED
@@ -312,47 +312,47 @@ reason_code: APPROVED_ONBOARDING
 result: SUCCESS
 ```
 
-Không ghi mật khẩu tạm, hash verifier, session token hoặc nội dung giao bí mật trong sự kiện. Định danh actor và subject là dữ liệu cần phân quyền đọc và thời hạn lưu thích hợp. Credential reference chỉ phục vụ đối chiếu, không được tự nó trở thành bằng chứng xác thực.
+Never include temporary passwords, hash verifiers, session tokens, or secret delivery contents in events. Actor and subject identifiers are data requiring appropriate read permissions and retention periods. Credential references serve only correlation and must never themselves become authentication proof.
 
-Các chỉ số vận hành hữu ích gồm số lần cấp, tỷ lệ hết hạn chưa dùng, số lần cấp lại, lỗi giao nhận, lỗi hoàn tất và thời gian từ cấp đến thiết lập mật khẩu mới. Tránh đưa account ID hoặc token vào nhãn metric có số lượng giá trị không giới hạn.
+Useful operational metrics include issuance counts, expired-unused rates, re-issuance counts, delivery failures, completion failures, and time from issuance to setting a new password. Avoid putting account IDs or tokens into unbounded-cardinality metric labels.
 
-Ví dụ, tỷ lệ hết hạn tăng mạnh có thể phản ánh kênh giao chậm hoặc hướng dẫn onboarding không rõ. Không nên tự động kéo dài thời hạn mọi credential mà chưa xác định nguyên nhân và tác động đến rủi ro.
+For example, a sharp rise in expiration rate may indicate slow delivery channels or unclear onboarding instructions. Do not automatically extend lifetimes for all credentials without identifying the root cause and risk impact.
 
-## 11. Những tình huống cần kiểm chứng khi triển khai
+## 11. Scenarios to Verify During Implementation
 
-Bảng dưới đây là tiêu chí thiết kế và kiểm thử tích hợp cho luồng minh họa, không phải báo cáo chạy thử một ứng dụng:
+The table below gives design and integration-testing criteria for the illustrative flow, not an execution report of an application:
 
-| Tình huống | Điều kiện cần xác minh |
+| Scenario | Condition to Verify |
 | --- | --- |
-| Credential chưa dùng và còn hạn | Có thể đi vào đúng luồng thiết lập sau các bước xác minh cần thiết |
-| Cùng bí mật nhưng account hoặc tenant khác | Không được xác thực chéo |
-| Đã tới thời điểm hết hạn | Backend từ chối dù trình duyệt còn hiển thị thời gian |
-| Hai request tiêu thụ đồng thời | Chỉ một request tạo được phiên thiết lập |
-| Dùng lại credential đã tiêu thụ | Không mở được phiên mới |
-| Phiên thiết lập gọi API nghiệp vụ | Bị từ chối tại backend |
-| Client sửa cờ must-change hoặc bỏ qua trang đổi mật khẩu | Không bỏ qua được điều kiện server |
-| Cấp lại khi phiên cũ còn sống | Credential và phiên thuộc đợt cũ không còn dùng được |
-| Mật khẩu mới trùng bí mật tạm | Bị từ chối theo chính sách của luồng minh họa |
-| Mật khẩu mới không đạt chính sách | Không lưu credential mới; cho sửa trong phiên còn hạn |
-| Tài khoản bị vô hiệu hóa giữa quá trình | Không hoàn tất dựa trên trạng thái cũ |
-| Lưu credential hoặc phiên thất bại | Không có trạng thái thành công một phần gây mất kiểm soát |
-| Khôi phục tài khoản có phiên cũ | Chính sách thu hồi thực sự có hiệu lực ở các thành phần liên quan |
-| Bật request log và APM | Bí mật không xuất hiện trong dữ liệu thu thập |
+| Unused and unexpired credential | Can enter the right setup flow after required verification steps |
+| Same secret yet different account or tenant | Cannot authenticate cross-account/tenant |
+| Past expiration timestamp | Backend rejects even if browser still shows remaining time |
+| Two concurrent consumption requests | Only one request creates a setup session |
+| Reusing consumed credential | Cannot open a new session |
+| Setup session calls business API | Rejected on backend |
+| Client alters must-change flag or skips change page | Cannot bypass server conditions |
+| Re-issued while old session is alive | Credentials and sessions of old generation are no longer usable |
+| New password matches temporary secret | Rejected per policy of the illustrative flow |
+| New password fails policy | New credential not saved; allows correction within unexpired session |
+| Account disabled mid-process | Does not complete based on stale state |
+| Saving credential or session fails | No partial success state causing loss of control |
+| Recovering account with old sessions | Revocation policy truly takes effect across related components |
+| Request logs and APM enabled | Secrets do not appear in collected data |
 
-Các ca cạnh tranh cần quan sát dữ liệu cuối cùng và quyền được cấp, không chỉ status HTTP. Một giao diện hiển thị “bắt buộc đổi mật khẩu” chưa chứng minh API đã thực thi điều kiện đó.
+Race-condition cases must inspect final persisted data and granted permissions, not just HTTP status codes. A UI displaying "must change password" does not prove the API enforced that condition.
 
-## 12. Bài tập thiết kế
+## 12. Design Exercise
 
-Một cổng vận hành có tài khoản nhân viên mới và tài khoản quản trị viên đã bật MFA. Bộ phận hỗ trợ có thể khởi tạo onboarding cho nhân viên và tiếp nhận yêu cầu khôi phục của quản trị viên. Hệ thống đang dùng mật khẩu tạm với cờ bắt buộc đổi, nhưng vẫn cấp access token nghiệp vụ ngay sau khi mật khẩu tạm được xác minh.
+An operations portal has new employee accounts and MFA-enabled administrator accounts. Support staff can initiate employee onboarding and receive administrator recovery requests. The system currently uses temporary passwords with a force-change flag, yet still issues business access tokens immediately after verifying the temporary password.
 
-Hãy thiết kế lại hai luồng, làm rõ:
+Redesign both flows, clarifying:
 
-1. Quyền nào cho phép bộ phận hỗ trợ cấp credential trong từng trường hợp?
-2. Bằng chứng nào ràng buộc người nhận với tài khoản?
-3. Thời hạn và số lần sử dụng được kiểm soát tại đâu?
-4. Phiên nào chỉ được thiết lập mật khẩu và phiên nào được truy cập nghiệp vụ?
-5. Cấp lại tác động đến credential và phiên cũ như thế nào?
-6. Khi khôi phục quản trị viên, MFA và các phiên đã cấp cần được xử lý ra sao?
-7. Những sự kiện kiểm toán nào chứng minh luồng đã hoàn tất mà không lưu bí mật?
+1. Which permissions authorize support staff to issue credentials in each case?
+2. What evidence binds the recipient to the account?
+3. Where are lifetimes and usage counts enforced?
+4. Which sessions are restricted to password setup and which can access business features?
+5. How does re-issuance affect old credentials and sessions?
+6. During admin recovery, how must MFA and issued sessions be handled?
+7. Which audit events prove the flow completed without storing secrets?
 
-Một thiết kế đạt yêu cầu cần thể hiện rằng bí mật tạm chỉ mở ra bước chuyển tiếp được phép. Việc truy cập nghiệp vụ chỉ diễn ra sau khi hoàn tất các điều kiện xác thực, vòng đời tài khoản và phân quyền tương ứng.
+A satisfactory design must demonstrate that temporary secrets open only the permitted transitional step. Business access occurs only after completing the corresponding authentication, account-lifecycle, and authorization conditions.

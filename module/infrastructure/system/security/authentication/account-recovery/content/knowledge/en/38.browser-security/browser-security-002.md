@@ -1,47 +1,47 @@
-# Recovery page framing — Bảo vệ trang khôi phục khi bị nhúng
+# Recovery page framing
 
-## 1. Framing làm thay đổi ngữ cảnh người dùng nhìn thấy
+## 1. Framing alters the context the user sees
 
-**Recovery page framing** là việc một trang khôi phục tài khoản được tải bên trong trang khác, thường qua `iframe`. Trang ngoài có thể thuộc cổng hỗ trợ hợp lệ, nhưng cũng có thể do kẻ tấn công kiểm soát.
+**Recovery page framing** is when an account recovery page is loaded inside another page, typically via an `iframe`. The outer page may belong to a legitimate support portal, or it may be controlled by an attacker.
 
-Nguy cơ điển hình là **clickjacking**: giao diện bên ngoài khiến người dùng tưởng mình đang bấm một nút vô hại, trong khi thao tác thực tế tác động đến trang khôi phục nằm trong khung. Kẻ tấn công có thể che, dịch chuyển hoặc làm mờ khung để thay đổi cách người dùng hiểu hành động. Cơ chế đánh lừa thao tác qua các lớp giao diện được mô tả trong [RFC 7034, phần giới thiệu](https://www.rfc-editor.org/rfc/rfc7034.html#section-1).
+The typical threat is **clickjacking**: the outer interface makes users believe they are clicking a harmless button, while the actual interaction affects the recovery page inside the frame. An attacker can overlay, shift, or obscure the frame to alter how the user perceives the action. The mechanism of deceiving user actions through UI layers is described in [RFC 7034, Introduction](https://www.rfc-editor.org/rfc/rfc7034.html#section-1).
 
-Ví dụ giả định:
+Hypothetical example:
 
-1. Lan đang có một phiên khôi phục giới hạn sau khi xác minh bằng phương thức hợp lệ.
-2. Lan mở một website hứa “kiểm tra thiết bị đã sẵn sàng”.
-3. Website đó nhúng trang xác nhận thay thế yếu tố xác thực của dịch vụ tài khoản.
-4. Một nút trên website được bố trí trùng với nút xác nhận trong khung.
-5. Nếu các điều kiện phía máy chủ vẫn được thỏa mãn, cú bấm của Lan có thể tiếp tục một hành động mà Lan không hiểu đúng.
+1. Lan has a limited recovery session after verifying with a valid method.
+2. Lan opens a website promising to "check if the device is ready".
+3. That website embeds the account service's authentication-factor replacement confirmation page.
+4. A button on the website is positioned directly over the confirmation button inside the frame.
+5. If server-side conditions are still satisfied, Lan's click could advance an action she does not properly understand.
 
-Tình huống này **không giả định mọi trang khôi phục đều có thể bị tấn công như nhau**. Trang nhúng vẫn cần tải được, và hành động vẫn cần các bằng chứng mà máy chủ yêu cầu. Nếu endpoint đòi token bí mật chưa bị lộ, kẻ tấn công không tự có token chỉ nhờ tạo `iframe`.
+This scenario **does not assume every recovery page can be attacked equally**. The embedded page still has to load, and the action still requires whatever evidence the server demands. If an endpoint requires an unexposed secret token, an attacker does not obtain that token merely by creating an `iframe`.
 
-Điểm cần bảo vệ là tính rõ ràng của thao tác: người dùng phải nhìn thấy và hiểu trang đang yêu cầu thay đổi quyền truy cập tài khoản.
+What needs to be protected is the clarity of the action: the user must see and understand the page requesting changes to account access.
 
-## 2. Vì sao luồng khôi phục cần bảo vệ cả trước và sau xác minh
+## 2. Why the recovery flow needs protection both before and after verification
 
-Khôi phục có thể bắt đầu khi người dùng chưa đăng nhập. Vì vậy, không thể chỉ áp dụng chính sách chống framing cho các trang nằm sau bộ lọc đăng nhập.
+Recovery can start when the user is not yet signed in. Therefore, anti-framing policies cannot be applied only to pages behind a login filter.
 
-Trong một sản phẩm giả định, các màn hình sau cùng thuộc ranh giới cần bảo vệ:
+In a hypothetical product, the following screens all belong to the boundary requiring protection:
 
-| Màn hình | Nguy cơ khi xuất hiện trong ngữ cảnh gây hiểu nhầm |
+| Screen | Risk when appearing in a misleading context |
 | --- | --- |
-| Nhập định danh để yêu cầu khôi phục | Bị dẫn dắt gửi yêu cầu lặp lại hoặc chọn nhầm tài khoản |
-| Tiếp nhận link hoặc nhập mã phục hồi | Hiểu sai bên đang yêu cầu bằng chứng |
-| Chọn phương thức xác minh còn dùng được | Chọn phương thức không đúng với ý định |
-| Đặt lại mật khẩu | Thực hiện thay đổi credential trong giao diện bị điều khiển |
-| Xác nhận thay thế MFA hoặc passkey | Chấp thuận thay đổi đường truy cập quan trọng |
-| Hoàn tất, hết hạn hoặc thông báo lỗi | Bị dẫn dắt sang một bước tiếp theo không đáng tin |
+| Entering an identifier to request recovery | Guided into submitting repeated requests or selecting the wrong account |
+| Receiving a link or entering a recovery code | Misunderstanding which party is requesting the proof |
+| Choosing an available verification method | Selecting a method contrary to user intent |
+| Resetting the password | Performing a credential change inside a manipulated UI |
+| Confirming MFA or passkey replacement | Approving a critical access-path change |
+| Completion, expiration, or error message | Redirected into an untrusted next step |
 
-Các tác động trong bảng là những điều cần xét khi thiết kế, không phải khẳng định rằng chỉ một cú bấm là đủ để vượt qua toàn bộ quy trình.
+The impacts in the table are considerations for design, not an assertion that a single click is enough to bypass the entire workflow.
 
-Đặc biệt, đặt lại mật khẩu, vô hiệu hóa MFA và đăng ký passkey mới phải là các quyền riêng theo chính sách khôi phục. Chặn framing hỗ trợ bảo vệ giao diện; nó không cấp hay thu hồi các quyền nghiệp vụ đó.
+In particular, resetting a password, disabling MFA, and registering a new passkey must be separate permissions under the recovery policy. Blocking framing helps protect the UI; it neither grants nor revokes those business permissions.
 
-## 3. Chính sách mặc định cho trang không có nhu cầu nhúng
+## 3. Default policy for pages without embedding needs
 
-Với một luồng khôi phục có thể mở trực tiếp trong tab riêng, lựa chọn đơn giản là không cho bất kỳ trang nào nhúng tài liệu khôi phục.
+For a recovery flow that can open directly in its own tab, the simple choice is to forbid any page from embedding the recovery document.
 
-Ví dụ phản hồi HTTP:
+Example HTTP response:
 
 ```http
 HTTP/1.1 200 OK
@@ -50,106 +50,106 @@ Content-Security-Policy: frame-ancestors 'none'
 X-Frame-Options: DENY
 
 <!doctype html>
-<html lang="vi">
-  <head><title>Khôi phục tài khoản</title></head>
+<html lang="en">
+  <head><title>Account recovery</title></head>
   <body>...</body>
 </html>
 ```
 
-`frame-ancestors 'none'` không cho tài liệu có trang tổ tiên chứa nó trong khung. `'self'` là lựa chọn khác khi cần cho phép nhúng từ cùng origin. Tham khảo ý nghĩa các giá trị trong [MDN: frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors).
+`frame-ancestors 'none'` prevents the document from having any ancestor page containing it in a frame. `'self'` is another option when same-origin embedding is required. Refer to the meaning of values in [MDN: frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors).
 
-Đây là ví dụ về **phần cấu hình chống framing**, không phải toàn bộ chính sách CSP của ứng dụng. Nếu sản phẩm đang có các chỉ thị kiểm soát script, style hoặc kết nối, cần giữ chúng khi bổ sung chính sách này.
+This is an example of the **anti-framing configuration portion**, not the application's entire CSP policy. If the product already has directives controlling scripts, styles, or connections, keep them when adding this policy.
 
-Header phải nằm trên **phản hồi của trang khôi phục**. Đặt một chính sách trên website bên ngoài rồi kỳ vọng website độc hại cũng làm theo không tạo ra bảo vệ cho tài liệu bên trong.
+The header must be placed on the **recovery page response**. Placing a policy on an external website and expecting a malicious website to follow suit does not protect the inner document.
 
-Chính sách này vẫn cho người dùng mở trang khôi phục trực tiếp ở cấp cao nhất của tab. Vì vậy, người dùng theo link email vào một tab riêng không bị chặn chỉ vì cấu hình không cho nhúng.
+This policy still allows users to open the recovery page directly at the top level of a tab. Thus, users following an email link into a separate tab are not blocked just because embedding is disallowed.
 
-## 4. Phân biệt frame-ancestors với frame-src và default-src
+## 4. Distinguishing frame-ancestors from frame-src and default-src
 
-Tên các chỉ thị gần giống nhau nhưng kiểm soát hai chiều khác nhau:
+The directive names look similar but control two opposite directions:
 
-| Chỉ thị | Câu hỏi mà chỉ thị trả lời | Có trực tiếp xác định ai được nhúng trang khôi phục không? |
+| Directive | Question the directive answers | Directly determines who may embed the recovery page? |
 | --- | --- | --- |
-| `frame-ancestors` | Trang nào được làm tổ tiên chứa tài liệu hiện tại? | Có |
-| `frame-src` | Tài liệu hiện tại được tải khung con từ đâu? | Không |
-| `default-src` | Nguồn mặc định cho các chỉ thị tải tài nguyên có fallback là gì? | Không thay thế `frame-ancestors` |
+| `frame-ancestors` | Which pages may act as ancestors containing the current document? | Yes |
+| `frame-src` | Where may the current document load child frames from? | No |
+| `default-src` | What is the default source for resource-loading directives that have a fallback? | Does not replace `frame-ancestors` |
 
-Ví dụ:
+Example:
 
 ```http
 Content-Security-Policy: frame-src 'none'
 ```
 
-Cấu hình trên ngăn trang đang được bảo vệ tải khung con. Nó không tự cấm website khác đưa trang đó vào một khung. Chiều kiểm soát này được giải thích trong [MDN: frame-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-src).
+The configuration above prevents the protected page from loading child frames. It does not by itself forbid another website from putting that page inside a frame. This control direction is explained in [MDN: frame-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-src).
 
-Hai chi tiết triển khai dễ bỏ sót:
+Two implementation details easy to overlook:
 
-- `frame-ancestors` không nhận giá trị thay thế từ `default-src`.
-- `frame-ancestors` đặt trong thẻ `meta` không có hiệu lực theo cơ chế CSP.
+- `frame-ancestors` does not inherit a fallback value from `default-src`.
+- `frame-ancestors` placed in a `meta` tag has no effect under CSP rules.
 
-Do đó, `default-src 'none'` hoặc một thẻ `meta` có chữ “CSP” chưa chứng minh trang đã có chính sách chống framing. Hai quy tắc này được nêu tại [MDN: frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors).
+Therefore, `default-src 'none'` or a `meta` tag saying "CSP" does not prove a page has an anti-framing policy. Both rules are stated at [MDN: frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors).
 
-## 5. Vai trò của X-Frame-Options
+## 5. Role of X-Frame-Options
 
-`X-Frame-Options` là header chống framing được dùng cùng các chính sách tương thích phù hợp.
+`X-Frame-Options` is an anti-framing header used alongside appropriate compatible policies.
 
-| Giá trị | Ý nghĩa thiết kế |
+| Value | Design meaning |
 | --- | --- |
-| `DENY` | Không cho tài liệu được nhúng |
-| `SAMEORIGIN` | Giới hạn nhúng trong cùng origin |
-| `ALLOW-FROM ...` | Cú pháp đã lỗi thời, không dùng làm cơ sở cho cấu hình mới |
+| `DENY` | Disallows embedding the document |
+| `SAMEORIGIN` | Restricts embedding to the same origin |
+| `ALLOW-FROM ...` | Obsolete syntax; do not use as the basis for new configurations |
 
-Không đặt `X-Frame-Options` bằng thẻ `meta`, cũng không tạo danh sách origin bằng cách ghép các giá trị tùy ý vào header. Xem [MDN: X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options).
+Do not set `X-Frame-Options` via a `meta` tag, and do not construct a list of origins by concatenating arbitrary values into the header. See [MDN: X-Frame-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options).
 
-Với ví dụ cấm nhúng, cặp cấu hình có cùng ý định:
+For the disallow-embedding example, the configuration pair shares the same intent:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 X-Frame-Options: DENY
 ```
 
-Theo mô hình xử lý CSP hiện hành, một chính sách `frame-ancestors` ở chế độ thực thi có thể thay thế việc xử lý `X-Frame-Options`. Quan hệ này được quy định trong [CSP Level 3](https://www.w3.org/TR/CSP3/#frame-ancestors-and-frame-options).
+Under current CSP processing rules, an enforced `frame-ancestors` policy obsoletes `X-Frame-Options` processing. This relationship is specified in [CSP Level 3](https://www.w3.org/TR/CSP3/#frame-ancestors-and-frame-options).
 
-Vì vậy, không nên thiết kế hai header cố tình trái nhau rồi dựa vào một giá trị được kỳ vọng sẽ “thắng” trên mọi trình duyệt. Ví dụ, cho đối tác bên ngoài nhúng bằng CSP nhưng đồng thời dùng `SAMEORIGIN` có thể tạo trải nghiệm khác nhau trên các môi trường chỉ hiểu một phần chính sách.
+Therefore, do not design two headers that intentionally contradict each other and rely on one value expected to "win" across all browsers. For instance, allowing an external partner to embed via CSP while simultaneously sending `SAMEORIGIN` can create inconsistent behavior in environments that understand only part of the policy.
 
-Nếu cần tương thích với một tập trình duyệt cụ thể, chính sách sản phẩm phải xác định rõ khả năng hỗ trợ cần có. Không suy khả năng tương thích hiện tại từ một bảng trình duyệt lịch sử.
+If compatibility with a specific set of browsers is needed, product policy must explicitly define the required support capabilities. Do not infer current compatibility from a historical browser table.
 
-## 6. Ngoại lệ nhúng phải tương ứng với ranh giới tin cậy
+## 6. Embedding exceptions must match the trust boundary
 
-Một tổ chức có thể muốn đặt giao diện khôi phục trong cổng hỗ trợ nội bộ. Trước khi cho phép, cần làm rõ lợi ích đó có đủ để chấp nhận việc cổng hỗ trợ trở thành bên kiểm soát ngữ cảnh hiển thị hay không.
+An organization might want to place the recovery UI inside an internal support portal. Before allowing this, clarify whether that benefit justifies accepting the support portal as a party controlling the display context.
 
-Ví dụ chỉ cho cùng origin:
+Example allowing only the same origin:
 
 ```http
 Content-Security-Policy: frame-ancestors 'self'
 X-Frame-Options: SAMEORIGIN
 ```
 
-Nếu trang ở `https://accounts.example.com`, origin này khác với `https://support.example.com`. Cùng một tên miền tổ chức không tự đồng nghĩa cùng origin.
+If the page is at `https://accounts.example.com`, this origin differs from `https://support.example.com`. Sharing an organization's domain name does not automatically mean same origin.
 
-Ví dụ CSP có ngoại lệ được chỉ rõ:
+Example CSP with an explicitly specified exception:
 
 ```http
 Content-Security-Policy: frame-ancestors https://support.example.com
 ```
 
-Đây là minh họa cú pháp, không phải đề xuất mở ngoại lệ cho mọi hệ thống. Trong thiết kế này, chủ sở hữu cổng hỗ trợ phải chịu trách nhiệm về nội dung có thể xuất hiện quanh khung, script bên thứ ba và khả năng một phần cổng bị chiếm quyền.
+This is a syntax illustration, not a recommendation to open exceptions for all systems. In this design, the support portal owner must take responsibility for content that may appear around the frame, third-party scripts, and the possibility that part of the portal is compromised.
 
-Với khung lồng nhau, mỗi tổ tiên phải phù hợp với chính sách. Một trang trung gian được cho phép không làm một tổ tiên không được phép trở thành hợp lệ. Cơ chế đối chiếu toàn bộ chuỗi tổ tiên được mô tả trong [MDN: frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors).
+With nested frames, every ancestor must match the policy. An allowed intermediate page does not make a disallowed ancestor valid. The mechanism for checking the entire ancestor chain is described in [MDN: frame-ancestors](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors).
 
 ```mermaid
 flowchart TD
-    A["Website bên ngoài"] --> B["Cổng hỗ trợ được cho phép"]
-    B --> C["Trang khôi phục"]
-    C --> D["Đối chiếu tất cả tổ tiên"]
-    D --> E["Có tổ tiên không phù hợp: chặn nhúng"]
+    A["External website"] --> B["Allowed support portal"]
+    B --> C["Recovery page"]
+    C --> D["Check all ancestors"]
+    D --> E["Disallowed ancestor present: block embedding"]
 ```
 
-Nếu không có nhu cầu nghiệp vụ rõ ràng, mở trang khôi phục trong tab riêng giúp giảm số bên tham gia ranh giới tin cậy. Tránh dùng wildcard rộng chỉ để giải quyết nhanh một lỗi tích hợp.
+If there is no clear business need, opening the recovery page in a separate tab reduces the number of parties inside the trust boundary. Avoid using broad wildcards just for a quick fix to an integration error.
 
-## 7. Chính sách phải đi cùng tài liệu thực sự được hiển thị
+## 7. The policy must accompany the document actually displayed
 
-Một luồng thường có nhiều tuyến và nhiều thành phần trả HTML. Ví dụ:
+A flow often has multiple routes and multiple components returning HTML. For example:
 
 ```text
 /recovery/start
@@ -161,25 +161,25 @@ Một luồng thường có nhiều tuyến và nhiều thành phần trả HTML
 /recovery/error
 ```
 
-Trong thiết kế tham khảo, mọi tài liệu nhạy cảm trong nhóm này nhận chính sách chống framing phù hợp, kể cả tài liệu trả về khi thiếu token hoặc hết phiên.
+In the reference design, every sensitive document in this group receives an appropriate anti-framing policy, including documents returned when a token is missing or a session has expired.
 
-Cần phân biệt ba nơi:
+Three places need to be distinguished:
 
-1. Ứng dụng phát sinh HTML.
-2. Reverse proxy hoặc CDN chuyển tiếp phản hồi.
-3. Trình duyệt nhận phản hồi cuối cùng.
+1. The application generating HTML.
+2. The reverse proxy or CDN forwarding the response.
+3. The browser receiving the final response.
 
-Khai báo đúng trong ứng dụng chưa đủ nếu một lớp phía sau loại bỏ header hoặc phục vụ một phiên bản HTML khác. Với trang lỗi do gateway tạo, middleware của ứng dụng có thể chưa từng chạy.
+Declaring it correctly in the application is not enough if a downstream layer strips the header or serves a different HTML version. For gateway-generated error pages, the application middleware may never have executed.
 
-Redirect cũng không làm chính sách của một phản hồi trở thành cấu hình toàn cục cho mọi trang đích. Trang thực sự được hiển thị cần tự nhận chính sách của nó; không chỉ gắn header ở endpoint mở link rồi bỏ qua form cuối.
+Redirects also do not turn one response's policy into a global configuration for every destination page. The page actually displayed must receive its own policy; do not attach headers only at the link-opening endpoint and omit the final form.
 
-Nếu CSP đang được phát hành từ nhiều lớp, cần quản lý chúng như một cấu hình có chủ sở hữu. Việc có nhiều chính sách thực thi không phải cách để một lớp tùy ý nới quyền đã bị lớp khác cấm. CSP mô tả tác động phối hợp của nhiều chính sách trong [mục Effect of multiple policies](https://www.w3.org/TR/CSP3/#multiple-policies).
+If CSP is being emitted by multiple layers, they must be managed as an owned configuration. Having multiple enforced policies is not a way for one layer to arbitrarily relax permissions forbidden by another layer. CSP describes the combined effect of multiple policies in the [Effect of multiple policies section](https://www.w3.org/TR/CSP3/#multiple-policies).
 
-Phần này mô tả cách tổ chức triển khai của một sản phẩm; không yêu cầu thay đổi hạ tầng ngoài phạm vi bài học.
+This section describes how a product organizes deployment; it does not require infrastructure changes outside the scope of the lesson.
 
-## 8. Chế độ báo cáo và JavaScript không thay thế chính sách thực thi
+## 8. Report-only mode and JavaScript do not replace an enforced policy
 
-Hai header có mục đích khác nhau:
+Two headers have different purposes:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
@@ -189,61 +189,61 @@ Content-Security-Policy: frame-ancestors 'none'
 Content-Security-Policy-Report-Only: frame-ancestors 'none'
 ```
 
-Header thứ hai không phải hàng rào chặn. Chế độ report-only dùng cho việc quan sát thay vì thực thi chính sách, theo [CSP Level 3, Policy Delivery](https://www.w3.org/TR/CSP3/#csp-report-only-header).
+The second header is not a blocking barrier. Report-only mode is for observation rather than policy enforcement, per [CSP Level 3, Policy Delivery](https://www.w3.org/TR/CSP3/#csp-report-only-header).
 
-Nếu một luồng khôi phục cần bị cấm nhúng, không được coi việc chỉ phát hành cấu hình report-only là đã đạt yêu cầu đó. Việc tiếp nhận báo cáo còn phụ thuộc cách cấu hình cơ chế báo cáo và môi trường trình duyệt.
+If a recovery flow must be forbidden from embedding, emitting only a report-only configuration must not be treated as meeting that requirement. Receiving reports also depends on reporting configuration and the browser environment.
 
-Một đoạn JavaScript kiểu “nếu đang trong iframe thì đổi `window.top.location`” cũng không nên là lớp bảo vệ chính. Nó phụ thuộc vào việc script chạy và điều kiện điều hướng tại thời điểm đó. OWASP phân tích các giới hạn của frame-breaking script trong [Clickjacking Defense Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html#best-for-now-legacy-browser-frame-breaking-script).
+A JavaScript snippet like "if inside an iframe, change `window.top.location`" should not be the primary defense either. It depends on script execution and navigation conditions at that moment. OWASP analyzes the limitations of frame-breaking scripts in the [Clickjacking Defense Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html#best-for-now-legacy-browser-frame-breaking-script).
 
-Có thể dùng thông báo ở giao diện để giải thích yêu cầu mở tab riêng khi phù hợp. Tuy nhiên, trải nghiệm giải thích không thay cho header do máy chủ cung cấp.
+A UI notice may be used to explain the requirement to open a separate tab when appropriate. However, an explanatory UX does not replace server-provided headers.
 
-## 9. SameSite, CSRF và phân quyền bảo vệ các phần khác
+## 9. SameSite, CSRF, and authorization protect other layers
 
-Chống framing nên đứng cạnh những kiểm soát khác, với nhiệm vụ riêng.
+Anti-framing should stand alongside other controls, each with its own responsibility.
 
-| Kiểm soát | Nhiệm vụ trong luồng khôi phục |
+| Control | Role in the recovery flow |
 | --- | --- |
-| `frame-ancestors` | Giới hạn các ngữ cảnh được nhúng trang |
-| Cookie `SameSite` | Điều khiển việc gửi cookie theo ngữ cảnh site |
-| Bảo vệ CSRF | Kiểm tra tính hợp lệ của yêu cầu thay đổi trạng thái |
-| Token khôi phục | Chứng minh việc giữ bí mật theo mục đích đã cấp |
-| Phân quyền phía máy chủ | Giới hạn hành động mà hồ sơ hoặc phiên khôi phục được phép làm |
-| Xác minh bổ sung | Đáp ứng mức bằng chứng cần thiết cho hành động nhạy cảm |
+| `frame-ancestors` | Restricts contexts allowed to embed the page |
+| `SameSite` cookies | Controls cookie transmission by site context |
+| CSRF protection | Validates state-changing requests |
+| Recovery token | Proves possession of a secret for the issued purpose |
+| Server-side authorization | Restricts actions the recovery record or session is allowed to perform |
+| Additional verification | Meets the evidence level required for sensitive actions |
 
-Cookie `SameSite` không phải chính sách cấm nhúng. Trang cùng site nhưng khác origin có thể vẫn là ngữ cảnh không được tin cậy. Ngoài ra, một bước dùng token URL có thể không phụ thuộc cookie đăng nhập thông thường. Xem giới hạn của SameSite trong [OWASP: Defending with SameSite Cookies](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html#defending-with-samesite-cookies).
+A `SameSite` cookie is not an anti-embedding policy. A same-site but cross-origin page may still be an untrusted context. In addition, a step using a URL token may not depend on standard login cookies. See the limitations of SameSite in [OWASP: Defending with SameSite Cookies](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html#defending-with-samesite-cookies).
 
-Một CSRF token có mặt hợp lệ trong chính trang bị nhúng không tự bảo đảm người dùng hiểu mình đang bấm gì. Vì vậy, trong ví dụ của bài học, server vẫn cần CSRF và phân quyền, còn trình duyệt nhận chính sách chống framing để giảm khả năng giao diện thật bị đặt trong lớp trình bày gây nhầm lẫn.
+A valid CSRF token present inside the embedded page itself does not guarantee the user understands what they are clicking. Thus, in the lesson's example, the server still needs CSRF and authorization, while the browser receives an anti-framing policy to reduce the chance of the real UI being placed in a confusing presentation layer.
 
-Tương tự, không thể thay `frame-ancestors` bằng việc tắt CORS. Cấu hình cho phép đọc phản hồi từ script của origin khác và quyết định tài liệu có được hiển thị trong khung là hai vấn đề khác nhau.
+Similarly, `frame-ancestors` cannot be replaced by disabling CORS. Configuring whether cross-origin scripts can read responses and deciding whether a document can be displayed in a frame are two different problems.
 
-## 10. Thiết kế trải nghiệm khi không cho nhúng
+## 10. Designing the UX when embedding is disallowed
 
-Giả sử cổng hỗ trợ trước đây hiển thị toàn bộ form khôi phục trong iframe. Khi chuyển sang chính sách không cho nhúng, thiết kế có thể đổi thành:
+Suppose a support portal previously displayed the entire recovery form inside an iframe. When switching to a no-embedding policy, the design can change to:
 
-1. Cổng hỗ trợ chỉ hiển thị hướng dẫn và đường dẫn đến miền tài khoản chính thức.
-2. Người dùng chủ động mở trang khôi phục trong tab riêng.
-3. Mật khẩu mới, mã phục hồi và bằng chứng xác minh chỉ được nhập tại trang tài khoản.
-4. Cổng hỗ trợ không yêu cầu người dùng gửi lại nguyên URL có token.
-5. Khi hoàn tất, người dùng nhận thông báo phù hợp trong luồng khôi phục; cổng hỗ trợ không cần nhận bí mật để vẽ trạng thái.
+1. The support portal only displays instructions and a link to the official account domain.
+2. The user actively opens the recovery page in a separate tab.
+3. New passwords, recovery codes, and verification evidence are entered only on the account page.
+4. The support portal does not ask the user to send back the raw URL containing the token.
+5. Upon completion, the user receives an appropriate notice in the recovery flow; the support portal does not need to receive secrets to render status.
 
-Đây là phương án sản phẩm do bài học đề xuất. Nó giúp trang tài khoản trực tiếp trình bày tác động của hành động, chẳng hạn:
+This is the product approach recommended by the lesson. It lets the account page directly present the impact of the action, such as:
 
-> Bạn đang thay thế phương thức xác thực của tài khoản này. Hãy tiếp tục nếu đây là yêu cầu của bạn.
+> You are replacing the authentication method for this account. Continue only if you requested this.
 
-Thông báo cần gắn với đúng hành động và mức bằng chứng của hồ sơ. Không dùng một nút xác nhận chung để ngầm cho phép cả đổi mật khẩu, gỡ MFA và đăng ký passkey mới.
+Notices must correspond to the exact action and the record's evidence level. Do not use a generic confirmation button to implicitly authorize password reset, MFA removal, and new passkey registration all at once.
 
-Không tự tắt bảo vệ framing chỉ vì người dùng đang dùng trình duyệt trong ứng dụng email hoặc một webview. Trước hết cần phân biệt môi trường mở trang độc lập với trường hợp tài liệu thật sự đang bị nhúng.
+Do not automatically disable framing protection just because users use an in-app browser in an email client or a webview. First distinguish environments opening a standalone page from cases where the document is genuinely being embedded.
 
-## 11. Giới hạn cần hiểu đúng
+## 11. Limitations to understand accurately
 
-Chính sách chống framing ngăn một kiểu sắp đặt tài liệu trong trình duyệt hỗ trợ chính sách. Nó không chứng minh website đang ở tab riêng là đáng tin và không sửa lỗi xác minh danh tính.
+Anti-framing policies prevent one type of document arrangement in browsers that support the policy. They do not prove a website in a separate tab is trustworthy and do not fix identity verification flaws.
 
-Các tình huống vẫn cần kiểm soát riêng gồm:
+Situations that still require separate controls include:
 
-- Website giả mạo tự vẽ giao diện giống trang khôi phục.
-- Token bị lộ rồi được dùng trực tiếp trong tab riêng.
-- Script độc hại chạy được trong chính origin tài khoản.
-- Endpoint phía máy chủ chấp nhận hành động vượt quá quyền của phiên khôi phục.
-- Thủ thuật gây nhầm lẫn thao tác ở cửa sổ cấp cao nhất thay vì iframe.
+- A spoofed website rendering a UI mimicking the recovery page.
+- A leaked token used directly in a separate tab.
+- Malicious script executing within the account origin itself.
+- A server-side endpoint accepting actions exceeding the recovery session's privileges.
+- Interaction-confusion tricks in a top-level window rather than an iframe.
 
-Với luồng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, cách áp dụng nhất quán là để trang nhạy cảm có chính sách nhúng rõ ràng, đồng thời giữ nguyên các yêu cầu về bằng chứng, token, giới hạn quyền và session. Giao diện giúp người dùng hiểu hành động; máy chủ quyết định hành động đó có được phép thực hiện hay không.
+For flows involving lost passwords, MFA, passkeys, or authenticator devices, the consistent approach is to ensure sensitive pages carry an explicit embedding policy while keeping all requirements for evidence, tokens, privilege limits, and sessions intact. The UI helps the user understand the action; the server decides whether that action is permitted to execute.

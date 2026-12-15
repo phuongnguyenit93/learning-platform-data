@@ -1,157 +1,157 @@
 # Command allowlist
 
-## 1. Command allowlist giải quyết vấn đề gì?
+## 1. What problem does a command allowlist solve?
 
-Command allowlist là danh sách những thao tác quản trị được phép thực hiện trong một phạm vi xác định. Trong Network PAM, nó thường được dùng để giới hạn lệnh mà người dùng hoặc hệ thống tự động có thể chạy trên router, switch, firewall và những thành phần mạng khác.
+A command allowlist is a list of administrative operations permitted within a defined scope. In Network PAM, it is commonly used to limit the commands a user or automation system can run on routers, switches, firewalls, and other network components.
 
-Một tài khoản đăng nhập được vào thiết bị không nhất thiết cần quyền thay cấu hình, mở shell hệ điều hành, tải file hoặc chuyển sang thiết bị khác.
+An account allowed to log into a device does not necessarily need permission to change configuration, open an OS shell, transfer files, or pivot to another device.
 
-Ví dụ, nhân viên trực mạng cần xem trạng thái hai cổng uplink. Nhu cầu đó có thể được đáp ứng bằng một tập thao tác quan sát có tham số giới hạn, thay vì cấp toàn bộ quyền quản trị thiết bị.
+For example, network operations staff need to view the status of two uplink ports. That need can be satisfied with a parameter-restricted set of observation operations rather than granting full device administrative privileges.
 
-Allowlist tốt phải trả lời được:
+A good allowlist must answer:
 
-- Ai được thực hiện thao tác?
-- Trên thiết bị và môi trường nào?
-- Trong chế độ hoặc ngữ cảnh CLI nào?
-- Lệnh, subcommand và tham số nào được phép?
-- Có giới hạn dữ liệu trả về hoặc tác động vận hành không?
-- Kiểm soát được thực thi ở thiết bị, AAA hay proxy?
-- Khi policy lỗi hoặc AAA không khả dụng thì hành vi ra sao?
-- Làm thế nào truy vết và kết thúc quyền?
+- Who may perform the operation?
+- On which devices and environments?
+- In which CLI mode or context?
+- Which commands, subcommands, and parameters are permitted?
+- Are there limits on returned data or operational impact?
+- Is enforcement at the device, AAA, or proxy?
+- When policy fails or AAA is unavailable, what is the behavior?
+- How is activity traced and how are privileges terminated?
 
-Mục tiêu là cho phép đúng công việc, không chỉ tạo một biểu thức khớp vài chuỗi văn bản.
+The objective is to permit the exact work required, not merely write an expression matching a few text strings.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt command authorization với đăng nhập và ghi nhật ký.
-2. Thiết kế allowlist theo thao tác, tham số, thiết bị và ngữ cảnh.
-3. Nhận diện rủi ro từ wildcard, viết tắt và các đường quản trị khác.
-4. Kiểm chứng hành vi từ chối, lỗi AAA, cache và thu hồi quyền.
-5. Quản lý policy có phiên bản và bằng chứng theo quy trình PAM.
+1. Distinguish command authorization from login and logging.
+2. Design allowlists by operation, parameter, device, and context.
+3. Identify risks from wildcards, abbreviations, and alternate management paths.
+4. Verify rejection behavior, AAA failures, caching, and privilege revocation.
+5. Manage versioned policies and evidence under PAM workflows.
 
-## 2. Đăng nhập, cấp quyền lệnh và accounting là các việc khác nhau
+## 2. Login, command authorization, and accounting are different tasks
 
 ### 2.1. Authentication
 
-Authentication xác định danh tính khi truy cập. Nó có thể bao gồm xác thực cá nhân, MFA ở lớp truy cập phù hợp hoặc cơ chế cho workload.
+Authentication establishes identity upon access. It may involve individual authentication, MFA at the appropriate access layer, or workload mechanisms.
 
-Đăng nhập thành công không chứng minh người dùng được chạy mọi lệnh trong CLI.
+A successful login does not prove the user is permitted to run every command in the CLI.
 
 ### 2.2. Authorization
 
-Authorization quyết định một yêu cầu cụ thể có được phép hay không.
+Authorization decides whether a specific request is permitted.
 
-Có thiết kế cấp một lớp quyền cho cả phiên; có thiết kế đánh giá từng lệnh. Phải biết mô hình thực tế, vì một role cấp lúc đăng nhập có thể không kiểm tra lại trạng thái grant ở mỗi thao tác.
+Some designs assign a privilege tier for the whole session; others evaluate each command. Know the real model, because a role granted at login may not recheck grant status at each operation.
 
-TACACS+ phân biệt các chức năng authentication, authorization và accounting; tài liệu giao thức cũng mô tả authorization theo phiên hoặc theo từng lệnh. [RFC 8907 — TACACS+](https://www.rfc-editor.org/rfc/rfc8907.html).
+TACACS+ separates authentication, authorization, and accounting functions; protocol documentation also describes authorization per session or per command. [RFC 8907 — TACACS+](https://www.rfc-editor.org/rfc/rfc8907.html).
 
 ### 2.3. Accounting
 
-Accounting ghi nhận những sự kiện được hệ thống hỗ trợ và cấu hình, chẳng hạn yêu cầu lệnh, thời điểm hoặc trạng thái liên quan.
+Accounting records events supported and configured by the system, such as command requests, timestamps, or related status.
 
-Ghi log không tự ngăn lệnh ngoài phạm vi. Ngược lại, một lệnh bị policy ở proxy chặn trước khi tới thiết bị có thể không tạo cùng loại sự kiện tại thiết bị.
+Logging does not by itself block out-of-scope commands. Conversely, a command blocked by proxy policy before reaching the device may not generate the same event at the device.
 
-Cần kết hợp các nguồn bằng chứng thay vì mặc định một nguồn có toàn bộ chuỗi.
+Combine evidence sources rather than assuming one source holds the entire chain.
 
-### 2.4. Command authorization không phải network firewall rule
+### 2.4. Command authorization is not a network firewall rule
 
-Một ACL mạng kiểm soát đường kết nối. Nó không tự hiểu người dùng vừa đăng nhập SSH đang chạy thao tác gì trong CLI.
+A network ACL controls connection paths. It does not understand what operations an SSH-authenticated user is running inside the CLI.
 
-Allowlist lệnh và kiểm soát mạng bổ sung cho nhau: một lớp giới hạn đường truy cập, lớp khác giới hạn công việc trên đường đó.
+Command allowlists and network controls complement each other: one layer restricts access paths, while the other restricts work along that path.
 
-## 3. Xác định vị trí thực thi kiểm soát
+## 3. Identifying control enforcement points
 
 ```mermaid
 flowchart LR
-    U["Người dùng hoặc workload"] --> P["Broker hoặc proxy PAM"]
-    P --> D["Thiết bị mạng"]
-    D --> A["Nguồn AAA và policy"]
-    P --> L["Bằng chứng phiên"]
+    U["User or workload"] --> P["PAM broker or proxy"]
+    P --> D["Network device"]
+    D --> A["AAA and policy source"]
+    P --> L["Session evidence"]
     D --> L
     A --> L
 ```
 
-Sơ đồ là kiến trúc khái quát. Có hệ thống chỉ dùng một phần các thành phần này.
+The diagram is a generalized architecture. Some systems use only a subset of these components.
 
-### 3.1. Thực thi tại thiết bị
+### 3.1. Enforcement at the device
 
-Thiết bị dùng role, login class, privilege hoặc cơ chế authorization để đánh giá thao tác.
+The device uses roles, login classes, privilege levels, or authorization mechanisms to evaluate operations.
 
-Ưu điểm về ranh giới là quyết định gắn gần nơi lệnh được thực thi. Nhưng hiệu lực phụ thuộc loại thiết bị, phiên bản, chế độ, kênh truy cập và cấu hình cụ thể.
+The boundary advantage is that decisions sit close to where commands execute. However, effectiveness depends on device type, version, mode, access channel, and exact configuration.
 
-Một policy có trong AAA nhưng không được áp dụng tới đúng đường quản trị chưa tạo kiểm soát đầy đủ.
+A policy existing in AAA that is not applied to the right management path does not yet establish full control.
 
-### 3.2. Thực thi tại proxy
+### 3.2. Enforcement at the proxy
 
-Proxy có thể giữ credential, kiểm tra yêu cầu và giới hạn những thao tác được chuyển tiếp.
+A proxy can hold credentials, inspect requests, and restrict forwarded operations.
 
-Cần xác định proxy hiểu lệnh theo mô hình nào. Một bộ lọc chỉ nhìn chuỗi nhập hoặc nội dung màn hình có thể không hiểu đầy đủ mode, tham số hay cú pháp mà thiết bị thực thi.
+Identify which model the proxy uses to understand commands. A filter looking only at input strings or screen contents may not fully understand the mode, parameters, or syntax executed by the device.
 
-Nếu người dùng có credential đủ mạnh và gọi trực tiếp thiết bị qua đường khác, policy ở proxy tùy chọn không kiểm soát đường đó.
+If users hold sufficiently strong credentials and connect directly to the device over another path, an optional proxy policy does not control that path.
 
-### 3.3. Kết hợp nhiều lớp
+### 3.3. Combining multiple layers
 
-Có thể dùng cả proxy và device-side authorization.
+Both proxy and device-side authorization can be used together.
 
-Tuy nhiên, phải xác định khi hai lớp có phiên bản policy khác nhau thì lớp nào chặn, log thể hiện quyết định nào và làm thế nào phát hiện lệch cấu hình.
+However, define what happens when two layers hold different policy versions: which layer blocks, which decision appears in logs, and how configuration drift is detected.
 
-Không dùng nhiều lớp như lý do bỏ kiểm chứng từng lớp.
+Do not use multiple layers as an excuse to skip verifying each layer.
 
-### 3.4. Nơi ra quyết định phải có đủ ngữ cảnh
+### 3.4. The decision point must have sufficient context
 
-Một yêu cầu nên được đánh giá cùng:
+A request should be evaluated with:
 
-- Danh tính được xác thực.
-- Thiết bị đích ổn định.
-- Loại phần mềm và phiên bản tương thích.
-- Đường truy cập.
-- Chế độ CLI hoặc ngữ cảnh cấu hình.
-- Lệnh và thứ tự tham số.
-- Grant và thời hạn.
-- Phiên bản policy đang áp dụng.
+- Verified identity.
+- Stable target device.
+- Compatible software type and version.
+- Access path.
+- CLI mode or configuration context.
+- Command and parameter ordering.
+- Grant and duration.
+- Active policy version.
 
-Nếu không xác định được ngữ cảnh cần thiết, không được tự đoán một ngữ cảnh ít rủi ro rồi cho phép.
+If required context cannot be determined, do not guess a low-risk context and permit it.
 
-## 4. Từ yêu cầu nghiệp vụ tới thao tác được cấp
+## 4. From business request to granted operations
 
-### 4.1. Bắt đầu từ công việc
+### 4.1. Start from the work
 
-Yêu cầu “được dùng show” quá rộng so với một công việc như:
+A request to "allow using `show`" is too broad for a task such as:
 
-> Xem trạng thái và số liệu lỗi của hai cổng uplink đã xác định trên một nhóm thiết bị trong thời gian trực sự cố.
+> View status and error counters for two specified uplink ports on a group of devices during on-call incident triage.
 
-Cần xác định dữ liệu nào đủ cho công việc và dữ liệu nào không cần cung cấp.
+Identify which data suffices for the work and which data does not need to be exposed.
 
-### 4.2. Phân loại theo tác động
+### 4.2. Classify by impact
 
-| Nhóm thao tác | Ví dụ chức năng | Điểm cần kiểm tra |
+| Operation group | Function examples | Points to inspect |
 |---|---|---|
-| Quan sát trạng thái | Xem một interface hoặc adjacency | Đúng đích, dữ liệu và mức chi tiết |
-| Chẩn đoán chủ động | Kiểm tra kết nối | Đích, nguồn, VRF, số lần và tải |
-| Thay đổi cấu hình | Sửa tham số đã duyệt | Phạm vi diff và trạng thái trước–sau |
-| Tác động vận hành | Reset, clear hoặc chuyển trạng thái | Gián đoạn và tác động dây chuyền |
-| Truy cập file hoặc shell | Đọc, ghi, chạy công cụ khác | Đường tới hệ điều hành và dữ liệu |
-| Quản trị bảo mật | Sửa AAA, user, policy hoặc logging | Khả năng mở rộng quyền và che dấu hoạt động |
+| State observation | View an interface or adjacency | Exact target, data, and detail level |
+| Active diagnostics | Connectivity tests | Target, source, VRF, count, and load |
+| Configuration changes | Modify approved parameters | Diff scope and before–after state |
+| Operational impact | Reset, clear, or state toggle | Disruption and cascading effects |
+| File or shell access | Read, write, run other tools | Paths to operating system and data |
+| Security administration | Edit AAA, users, policy, or logging | Privilege expansion and activity hiding |
 
-Tên lệnh có vẻ chỉ đọc không tự chứng minh đầu ra không nhạy cảm. Một chức năng chẩn đoán tổng hợp có thể thu nhiều thông tin hơn công việc cần.
+A read-only-sounding command name does not prove its output is non-sensitive. A broad diagnostic function may gather more information than the task requires.
 
-### 4.3. Cần giới hạn cả đối tượng và tham số
+### 4.3. Restrict both objects and parameters
 
-Một thao tác xem interface có thể cần giới hạn tập cổng. Một thao tác kiểm tra kết nối có thể cần giới hạn đích và tham số tải.
+An interface viewing operation may require limiting the port set. A connectivity check may require limiting destinations and load parameters.
 
-Không cấp wildcard cho mọi tham số chỉ vì tên lệnh nằm trong danh sách an toàn.
+Do not grant wildcards for all parameters merely because the command name is on a safe list.
 
-### 4.4. Tách quan sát và bảo trì
+### 4.4. Separate observation and maintenance
 
-Vai trò quan sát không nên tự có quyền chuyển sang cấu hình hoặc thực hiện bảo trì.
+An observation role should not automatically have permission to switch to configuration or perform maintenance.
 
-Nếu cần xử lý sự cố bằng thao tác thay đổi, nên có grant khác với phạm vi, người phê duyệt và thời hạn phù hợp.
+If incident resolution requires a state-changing operation, issue a separate grant with appropriate scope, approver, and time limit.
 
-## 5. Mô hình policy có cấu trúc
+## 5. Structured policy model
 
-Ví dụ sau mô tả ý định cấp quyền nội bộ. Nó không phải cấu hình có thể nạp trực tiếp vào router, TACACS+ server hoặc một sản phẩm PAM.
+The following example describes internal authorization intent. It is not a configuration to load directly into a router, TACACS+ server, or PAM product.
 
 ```yaml
 policy_reference: NETWORK-OBSERVE-DEMO-12
@@ -192,266 +192,266 @@ evidence:
   execution_correlation_required: true
 ```
 
-### 5.1. Tách ý định khỏi cú pháp thiết bị
+### 5.1. Separate intent from device syntax
 
-Hành động interface.read-state cần được ánh xạ tới lệnh thật theo nền tảng.
+The `interface.read-state` action must map to real commands per platform.
 
-Một hành động có thể có cú pháp khác trên hai hệ điều hành mạng. Cần quản lý mapping và kiểm thử riêng, không thay tên lệnh bằng một mẫu chuỗi gần giống rồi coi là tương đương.
+One action may have different syntax across two network operating systems. Manage mappings and test separately rather than swapping command names via rough string patterns and calling them equivalent.
 
-### 5.2. Mỗi rule phải khép kín phạm vi
+### 5.2. Each rule must be self-contained in scope
 
-Cần biết rule cho phép:
+Know what the rule permits:
 
-- Chế độ nào.
-- Thiết bị nào.
-- Đối tượng nào.
-- Mức chi tiết nào.
-- Biến thể cú pháp nào.
-- Những tùy chọn phụ nào.
+- Which mode.
+- Which devices.
+- Which objects.
+- Which detail level.
+- Which syntax variants.
+- Which optional flags.
 
-Nếu rule không định nghĩa một tùy chọn có thể làm mở rộng tác động, không nên tự coi tùy chọn đó là được phép.
+If a rule does not define an option that can broaden impact, do not treat that option as implicitly permitted.
 
-### 5.3. Default deny cần được hiện thực thật
+### 5.3. Default deny must be genuinely implemented
 
-Trường default_decision trong ví dụ chỉ mô tả ý định.
+The `default_decision` field in the example only states intent.
 
-Hệ thống thực thi phải có hành vi từ chối khi không có rule cho phép phù hợp và xử lý rõ trường hợp không hiểu được yêu cầu.
+The enforcement system must deny when no matching allow rule exists and explicitly handle unrecognized requests.
 
-Không gọi một policy là allowlist nếu thực tế mọi lệnh không khớp đều được chuyển sang một quyền mặc định rộng.
+Do not call a policy an allowlist if unmatched commands fall through to a broad default privilege.
 
-## 6. So khớp toàn bộ thao tác thay vì tiền tố
+## 6. Match the whole operation rather than prefixes
 
-### 6.1. Vấn đề của tiền tố
+### 6.1. The prefix problem
 
-Một kiểm tra “chuỗi bắt đầu bằng show” không phân biệt:
+A check for "string starts with `show`" fails to distinguish:
 
-- Đối tượng nào được xem.
-- Đầu ra có chứa cấu hình hoặc dữ liệu nhạy cảm không.
-- Những phần mở rộng cú pháp có tác động gì.
-- Có thêm thao tác được parser nhận diện trên cùng đầu vào không.
-- Lệnh thuộc mode và context nào.
+- Which object is viewed.
+- Whether output contains configuration or sensitive data.
+- What effects syntax extensions have.
+- Whether additional operations are recognized by the parser on the same input.
+- Which mode and context the command belongs to.
 
-Không dùng tên đầu tiên của lệnh như toàn bộ quyết định.
+Do not use the first word of a command as the entire decision.
 
-### 6.2. Regex có thể hữu ích nhưng cần đúng ngữ nghĩa
+### 6.2. Regex can help but needs exact semantics
 
-Giả sử một ngữ pháp lab tự định nghĩa chỉ có dạng:
+Suppose a custom lab grammar has only the form:
 
 ```text
 inspect interface uplink-demo-1
 inspect interface uplink-demo-2
 ```
 
-Đây là câu lệnh giả định để giải thích mô hình, không phải cú pháp của một vendor.
+These are hypothetical commands to explain the model, not vendor syntax.
 
-Một biểu thức minh họa có thể viết:
+An illustrative expression could be:
 
 ```text
 ^inspect interface (uplink-demo-1|uplink-demo-2)$
 ```
 
-Ngay cả ở ví dụ đơn giản này, phải xác minh regex engine dùng full match hay tìm một đoạn khớp, cách xử lý cuối dòng và đầu vào nhiều dòng.
+Even in this simple example, verify whether the regex engine performs a full match or substring search, how line endings are handled, and how multiline inputs behave.
 
-Không coi việc có dấu ^ và $ là bằng chứng đã xử lý đúng mọi trường hợp trên mọi engine.
+Do not treat the presence of `^` and `$` as proof that every case is handled across every engine.
 
-### 6.3. Không chuẩn hóa làm thay đổi ý nghĩa
+### 6.3. Do not normalize in ways that alter meaning
 
-Một bộ chuẩn hóa không nên tùy ý:
+A normalizer should not arbitrarily:
 
-- Chuyển mọi tham số sang chữ thường.
-- Xóa dấu ngoặc hoặc dấu nháy.
-- Gộp nhiều dòng thành một dòng.
-- Bỏ ký tự mà thiết bị thực sự diễn giải.
-- Cắt phần đầu hoặc cuối vì cho là “không quan trọng”.
+- Lowercase all parameters.
+- Strip brackets or quotes.
+- Collapse multiple lines into one.
+- Drop characters that the device actually interprets.
+- Trim leading or trailing parts assumed "unimportant."
 
-Tên đối tượng và giá trị có thể phân biệt hoa–thường hoặc phụ thuộc cách quote. Cần bảo toàn ngữ nghĩa theo parser đích.
+Object names and values may be case-sensitive or quote-dependent. Preserve semantics per the target parser.
 
-### 6.4. Biến thể cú pháp cần được kiểm chứng
+### 6.4. Syntax variants must be verified
 
-Thiết bị có thể hỗ trợ viết tắt, completion, alias hoặc những dạng biểu diễn khác.
+Devices may support abbreviations, completion, aliases, or alternative forms.
 
-Phải xác minh nơi thực thi gửi hoặc đánh giá dạng nào: đầu vào gốc, tên lệnh đã mở rộng hay các trường tham số riêng.
+Verify which form the enforcement point sends or evaluates: raw input, expanded command names, or separate argument fields.
 
-Không tự giả định bộ lọc và parser thiết bị nhìn cùng một chuỗi.
+Do not assume the filter and the device parser see the exact same string.
 
-### 6.5. Thứ tự tham số có thể quan trọng
+### 6.5. Parameter order can matter
 
-TACACS+ mô tả cmd và cmd-arg cho lệnh và đối số; nhiều cmd-arg có thứ tự. Vì vậy, đánh giá chỉ tên lệnh mà bỏ đối số hoặc thứ tự có thể không phản ánh yêu cầu thực tế. [RFC 8907 — Authorization Arguments](https://www.rfc-editor.org/rfc/rfc8907.html).
+TACACS+ defines `cmd` and `cmd-arg` for commands and arguments; multiple `cmd-arg` entries are ordered. Thus, evaluating only the command name while ignoring arguments or ordering may fail to reflect the real request. [RFC 8907 — Authorization Arguments](https://www.rfc-editor.org/rfc/rfc8907.html).
 
-Khi tích hợp cần đọc những gì thiết bị cụ thể gửi, không chỉ xem mẫu policy ở server.
+During integration, inspect what the specific device actually sends rather than reading only server policy templates.
 
-## 7. Chế độ CLI và ngữ cảnh cấu hình
+## 7. CLI modes and configuration contexts
 
-### 7.1. Cùng từ khóa có thể có ý nghĩa khác
+### 7.1. The same keyword can mean different things
 
-Một hệ điều hành mạng có thể có operational mode, configuration mode, những context theo interface, routing instance hoặc đối tượng khác.
+A network operating system may have operational mode, configuration mode, and contexts by interface, routing instance, or other objects.
 
-Lệnh được phép ở một context không tự được phép ở context khác.
+A command allowed in one context is not automatically allowed in another.
 
-Nếu proxy chỉ đoán mode qua ký tự prompt, cần đánh giá độ tin cậy của cách nhận biết đó. Một prompt quan sát được không luôn là dữ liệu trạng thái có thẩm quyền.
+If a proxy infers mode solely from prompt characters, evaluate how reliable that detection is. An observed prompt is not always authoritative state data.
 
-### 7.2. Chuyển mode cũng là một quyền
+### 7.2. Switching modes is also a privilege
 
-Nếu một vai trò chỉ được quan sát, cần kiểm tra khả năng vào cấu hình, nâng privilege, mở shell hoặc gọi một cơ chế quản trị khác.
+For an observation-only role, check the ability to enter configuration, escalate privilege, open a shell, or invoke another management mechanism.
 
-Không chỉ chặn các lệnh thay đổi đã biết mà vẫn cho phép một đường chuyển tới môi trường có khả năng rộng hơn.
+Do not block only known modification commands while still allowing a transition into an environment with broader capabilities.
 
-### 7.3. Candidate configuration và commit
+### 7.3. Candidate configuration and commit
 
-Với nền tảng có cấu hình candidate hoặc cơ chế tương tự, cấp quyền sửa một đối tượng và cấp quyền commit cần được phân tích cùng nhau.
+On platforms with candidate configuration or similar mechanisms, permission to edit an object and permission to commit must be analyzed together.
 
-Cần xác định một lần commit có thể áp dụng những thay đổi nào, kể cả thay đổi không thuộc công việc đang xét.
+Identify which changes a commit will apply, including changes outside the current job.
 
-Được phép gõ một lệnh commit không tự chứng minh nội dung cuối chỉ chứa diff đã được duyệt.
+Being permitted to type a `commit` command does not prove the final content holds only the approved diff.
 
-### 7.4. Không sao chép mặc định giữa các dòng thiết bị
+### 7.4. Do not copy defaults across device families
 
-Ví dụ, tài liệu Cisco Catalyst 1300 mô tả điều kiện riêng để configuration commands được đưa vào authorization. Điều đó cho thấy phải kiểm tra phạm vi coverage của cấu hình thực tế, không suy luận từ việc đã bật một dạng command authorization. [Cisco — Catalyst 1300 AAA Commands](https://www.cisco.com/c/en/us/td/docs/switches/campus-lan-switches-access/Catalyst-1200-and-1300-Switches/cli/C1300-cli/aaa_commands.html).
+For example, Cisco Catalyst 1300 documentation describes specific conditions for including configuration commands in authorization. This illustrates why you must verify actual configuration coverage rather than assuming it from enabling one form of command authorization. [Cisco — Catalyst 1300 AAA Commands](https://www.cisco.com/c/en/us/td/docs/switches/campus-lan-switches-access/Catalyst-1200-and-1300-Switches/cli/C1300-cli/aaa_commands.html).
 
-Cú pháp và mặc định của ví dụ này không được áp như quy tắc chung cho mọi thiết bị Cisco hoặc vendor khác.
+Syntax and defaults in this example must not be applied as a universal rule across all Cisco devices or other vendors.
 
-## 8. Dữ liệu đầu ra và tác động phụ
+## 8. Output data and side effects
 
-### 8.1. Lệnh quan sát có thể làm lộ dữ liệu
+### 8.1. Observation commands can expose data
 
-Đầu ra có thể chứa:
+Output may contain:
 
-- Cấu hình xác thực hoặc tham chiếu bí mật.
-- Địa chỉ quản trị và cấu trúc mạng.
-- Thông tin session, người dùng hoặc kết nối.
-- Chính sách firewall hoặc routing.
-- Dữ liệu chẩn đoán liên quan khách hàng.
+- Authentication configuration or secret references.
+- Management addresses and network topology.
+- Session, user, or connection information.
+- Firewall or routing policies.
+- Customer-related diagnostic data.
 
-Cần phân loại đầu ra và giới hạn theo nhu cầu. Một lệnh đã được cho chạy không tự làm đầu ra trở thành thông tin được chia sẻ rộng.
+Classify outputs and restrict according to need. Permitting a command to run does not make its output broadly shareable.
 
-### 8.2. Tùy chọn detail hoặc export cần đánh giá riêng
+### 8.2. Detail or export options require separate review
 
-Một biến thể tổng hợp hoặc chi tiết có thể trả nhiều dữ liệu hơn biến thể summary.
+A detailed or comprehensive variant may return far more data than a summary variant.
 
-Các cơ chế lưu, tải hoặc chuyển đầu ra tới đích khác cần được xem như khả năng dữ liệu riêng, theo cú pháp mà nền tảng hỗ trợ.
+Mechanisms to save, download, or redirect output to another destination must be treated as separate data capabilities under platform-supported syntax.
 
-Không giả định mọi toán tử hoặc ký tự đặc biệt hoạt động như shell Unix. Phải kiểm tra ngữ pháp thật của thiết bị.
+Do not assume every operator or special character behaves like a Unix shell. Verify the device's real grammar.
 
-### 8.3. Lệnh chẩn đoán chủ động tạo lưu lượng
+### 8.3. Active diagnostic commands generate traffic
 
-Chức năng kiểm tra kết nối có thể gửi traffic. Cần giới hạn những tham số phù hợp như đích, nguồn, context mạng, số lần và kích thước theo công việc.
+Connectivity testing functions can emit traffic. Restrict appropriate parameters such as target, source, network context, count, and size to the job.
 
-Một allowlist cho phép mọi đích và mọi mức tải có thể vượt nhu cầu quan sát thông thường.
+An allowlist permitting any destination and any load level can exceed normal observation needs.
 
-### 8.4. Một số thao tác nhỏ vẫn thay đổi trạng thái
+### 8.4. Some minor operations still mutate state
 
-Clear counter, reset session hoặc thao tác tương tự có thể ảnh hưởng điều tra hoặc dịch vụ, tùy loại.
+Clearing counters, resetting sessions, or similar actions can affect investigations or services depending on type.
 
-Phải phân loại theo tác động thật thay vì xem mọi lệnh chẩn đoán là chỉ đọc.
+Classify by real impact rather than treating all diagnostic commands as read-only.
 
-## 9. Hành vi khi từ chối, lỗi hoặc mất AAA
+## 9. Behavior on deny, error, or AAA loss
 
-### 9.1. DENY khác ERROR
+### 9.1. DENY differs from ERROR
 
-Một quyết định từ chối có nghĩa policy đã đánh giá và không cho phép.
+A deny decision means policy evaluated the request and refused it.
 
-Một lỗi hoặc timeout có nghĩa không nhận được quyết định hợp lệ theo đường dự kiến.
+An error or timeout means no valid decision arrived along the expected path.
 
-Hai trường hợp không nên bị gộp thành “AAA thất bại” rồi tự chuyển sang một quyền cục bộ rộng.
+The two cases must not be collapsed into "AAA failed" and automatically switched to a broad local privilege.
 
-### 9.2. Phải biết method list và fallback thực tế
+### 9.2. Know actual method lists and fallbacks
 
-Tài liệu Cisco IOS mô tả authorization method list có phân biệt trường hợp không nhận phản hồi với trường hợp nguồn authorization trả về từ chối. Các method như if-authenticated hoặc none cũng không tương đương một allowlist theo từng lệnh. [Cisco — Configuring Authorization](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/sec_usr_aaa/configuration/15-mt/sec-usr-aaa-15-mt-book/configuring_authorization.html).
+Cisco IOS documentation describes authorization method lists distinguishing no response from an authorization source returning denial. Methods like `if-authenticated` or `none` are also not equivalent to a per-command allowlist. [Cisco — Configuring Authorization](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/sec_usr_aaa/configuration/15-mt/sec-usr-aaa-15-mt-book/configuring_authorization.html).
 
-Khi vận hành cần kiểm tra đúng sản phẩm và phiên bản; không lấy một mẫu fallback của dòng khác rồi áp vào thiết bị đang dùng.
+In operations, verify the exact product and version; do not take a fallback snippet from another family and apply it to active devices.
 
-### 9.3. Chính sách lỗi phải được định nghĩa trước
+### 9.3. Failure policy must be defined beforehand
 
-Một thiết kế cho vai trò quan sát có thể yêu cầu từ chối lệnh nếu không xác minh được grant hoặc policy.
+A design for an observation role may require denying commands if grants or policies cannot be verified.
 
-Những công việc khẩn cấp cần đường break-glass riêng, có danh tính, phạm vi, cảnh báo và hậu kiểm rõ ràng.
+Emergency work requires a dedicated break-glass path with clear identity, scope, alerts, and post-incident review.
 
-Không biến việc central AAA không khả dụng thành quyền quản trị thường trực cho mọi phiên đã đăng nhập.
+Do not turn central AAA unavailability into standing admin privileges for all logged-in sessions.
 
-### 9.4. Cache cần có vòng đời
+### 9.4. Caches require a lifecycle
 
-Nếu thiết bị hoặc proxy cache quyền, cần biết:
+If the device or proxy caches privileges, know:
 
-- Cache chứa dữ liệu nào.
-- Thời hạn bao lâu.
-- Policy mới được nhận khi nào.
-- Thu hồi ảnh hưởng phiên đang mở ra sao.
-- Có thể vô hiệu hóa cache theo cơ chế nào.
-- Làm thế nào phát hiện thiết bị đang dùng policy cũ.
+- What data the cache holds.
+- How long it lasts.
+- When new policy takes effect.
+- How revocation affects active sessions.
+- Which mechanisms can invalidate the cache.
+- How to detect a device still using stale policy.
 
-Không hứa thu hồi tức thời nếu kiến trúc thực tế còn cửa sổ cache.
+Do not promise instant revocation if the real architecture has a caching window.
 
-### 9.5. Kiểm chứng lỗi trong lab
+### 9.5. Verify failure modes in a lab
 
-Cần thử riêng:
+Test separately:
 
-- Quyết định cho phép hợp lệ.
-- Quyết định từ chối hợp lệ.
-- Server không phản hồi.
-- Kết nối bị gián đoạn.
-- Policy không có hoặc sai phiên bản.
-- Thiết bị không hỗ trợ thuộc tính cần dùng.
-- Cache còn hạn và đã hết hạn.
+- Valid allow decision.
+- Valid deny decision.
+- Server unresponsive.
+- Interrupted connection.
+- Missing or mismatched policy version.
+- Device unsupported attribute.
+- Warm cache and expired cache.
 
-Không tạo lỗi AAA trên production chỉ để thử mà chưa có kế hoạch vận hành và đường phục hồi phù hợp.
+Do not induce AAA outages in production just to test without an operational plan and proper recovery path.
 
-## 10. Những đường quản trị ngoài CLI
+## 10. Management paths outside the CLI
 
-### 10.1. API không tự chịu regex CLI
+### 10.1. APIs are not automatically bound by CLI regexes
 
-Thiết bị có thể có NETCONF, RESTCONF, API riêng, giao diện web hoặc giao thức quản trị khác.
+Devices may have NETCONF, RESTCONF, proprietary APIs, web interfaces, or other management protocols.
 
-Một allowlist CLI không tự chứng minh các đường này có cùng giới hạn.
+A CLI allowlist does not prove these paths share the same limits.
 
-NACM là mô hình kiểm soát truy cập cho những hoạt động và dữ liệu mạng theo giao thức, với khái niệm khác việc khớp một chuỗi CLI. Cần ánh xạ từng đường quản trị theo cơ chế thực tế. [RFC 8341 — Network Configuration Access Control Model](https://www.rfc-editor.org/rfc/rfc8341.html).
+NACM is an access control model for protocol-based network operations and data, built on different concepts from CLI string matching. Map each management path to its real mechanism. [RFC 8341 — Network Configuration Access Control Model](https://www.rfc-editor.org/rfc/rfc8341.html).
 
-### 10.2. Tài khoản cục bộ và console
+### 10.2. Local accounts and console
 
-Local user, console hoặc cổng quản trị ngoài băng có thể dùng policy khác đường SSH thông thường.
+Local users, console, or out-of-band ports may follow different policies than normal SSH paths.
 
-Cần kiểm kê ai có credential, scope và cách sử dụng. Tài khoản khẩn cấp phải được quản lý như một đường đặc quyền riêng, không là ngoại lệ vô chủ.
+Inventory who holds credentials, scope, and usage procedures. Emergency accounts must be governed as a separate privileged path, not ownerless exceptions.
 
-### 10.3. Shell, script và tác vụ tự động
+### 10.3. Shells, scripts, and automated tasks
 
-Nếu một lệnh cho phép chạy script, gọi công cụ khác hoặc thay job tự động, cần đánh giá khả năng mà đường đó mở ra.
+If a command allows running scripts, invoking other tools, or changing automated jobs, evaluate the capabilities opened by that path.
 
-Chỉ giới hạn lệnh khởi động không đủ nếu nội dung script hoặc nguồn tải vẫn do người dùng tùy ý kiểm soát.
+Restricting only the launch command is insufficient if script content or load sources remain arbitrarily controlled by the user.
 
-### 10.4. Controller hoặc orchestrator
+### 10.4. Controllers or orchestrators
 
-Một người có thể không gọi trực tiếp thiết bị nhưng có quyền sửa template hoặc pipeline đang thực thi bằng tài khoản mạnh.
+Someone may not connect directly to the device yet have rights to edit templates or pipelines executing under a strong account.
 
-Do đó, người sửa mã, tham số và danh tính thực thi của automation cũng nằm trong đường quản trị cần PAM kiểm soát.
+Therefore, anyone editing automation code, parameters, and execution identities is also on the management path requiring PAM control.
 
-## 11. Đối chiếu với mô hình vendor
+## 11. Comparing with vendor models
 
 ### 11.1. Junos login class
 
-Junos có login class, permission flags và các cơ chế allow/deny cho lệnh hoặc hierarchy cấu hình.
+Junos provides login classes, permission flags, and allow/deny mechanisms for commands or configuration hierarchies.
 
-Tài liệu cũng phân biệt các dạng statement có cách tìm và khớp khác nhau. Không chuyển nguyên regex giữa các dạng rồi mặc định kết quả không đổi. [Juniper — Defining Login Classes](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/statement/class-edit-system-login.html).
+Documentation also distinguishes statement types with different search and matching behavior. Do not copy regexes directly across types and assume identical results. [Juniper — Defining Login Classes](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/statement/class-edit-system-login.html).
 
-### 11.2. Quy tắc kết hợp phải theo đúng cấu hình
+### 11.2. Combination rules must match exact configuration
 
-Cần đọc cách quyền nền, allow, deny, exact match và regex được kết hợp trên phiên bản đang dùng.
+Read how base permissions, allow, deny, exact match, and regex combine on the active version.
 
-Không áp một quy tắc “deny luôn thắng” hoặc “allow luôn thu hẹp” chung cho mọi nền tảng và mọi loại statement.
+Do not apply a blanket "deny always wins" or "allow always narrows" rule across every platform and statement type.
 
-### 11.3. Bản hỗ trợ lệnh thay đổi theo phần mềm
+### 11.3. Supported commands change across software versions
 
-Một phiên bản mới có thể bổ sung subcommand, alias hoặc tùy chọn.
+A new release can add subcommands, aliases, or options.
 
-Nếu policy dùng wildcard, khả năng mới có thể nằm trong vùng khớp ngoài ý định. Cần kiểm thử hồi quy khi nâng phần mềm hoặc đổi mapping lệnh.
+If a policy uses wildcards, new capabilities may fall into unintended match ranges. Regression-test upon software upgrades or command mapping changes.
 
-### 11.4. Không có một cấu hình chung cho mọi thiết bị
+### 11.4. No single configuration fits every device
 
-Các ví dụ trong bài là mô hình thiết kế, không phải một bộ lệnh AAA áp dụng trực tiếp.
+Examples in this lesson are design models, not directly applicable AAA command sets.
 
-Trước khi thay cấu hình quản trị cần có baseline, phạm vi tác động, đường phục hồi và kiểm chứng trên thiết bị đại diện.
+Before changing management configuration, prepare a baseline, impact scope, recovery path, and verification on representative devices.
 
-## 12. Quy trình JIT cho một nhiệm vụ quan sát
+## 12. JIT workflow for an observation task
 
-### 12.1. Hợp đồng grant minh họa
+### 12.1. Illustrative grant contract
 
 ```yaml
 grant_reference: NETWORK-GRANT-DEMO-208
@@ -484,11 +484,11 @@ approval:
   owner_reference: network-operations-lead
 ```
 
-Đây là dữ liệu quản trị, không phải một resource thiết bị tự thực thi thời hạn.
+This is governance data, not a device resource that enforces expiration on its own.
 
-### 12.2. Kiểm tra trước từng quyết định cần thiết
+### 12.2. Required checks before each decision
 
-Một mô hình logic minh họa:
+An illustrative logic model:
 
 ```text
 function authorizeCommand(authenticatedSession, deviceContext, rawRequest):
@@ -526,41 +526,41 @@ function authorizeCommand(authenticatedSession, deviceContext, rawRequest):
     return ALLOW
 ```
 
-Các hàm chỉ mô tả những kiểm soát cần hiện thực. Chúng không bảo đảm một proxy bất kỳ có thể parse chính xác mọi CLI.
+Functions only describe controls to implement. They do not guarantee an arbitrary proxy can accurately parse every CLI.
 
-### 12.3. Đánh giá và thực thi phải gắn cùng yêu cầu
+### 12.3. Evaluation and execution must bind to the same request
 
-Sau khi được duyệt, không được đổi thiết bị, mode hoặc tham số mà vẫn dùng quyết định cũ.
+Once approved, device, mode, or parameters must not change while reusing the old decision.
 
-Hệ thống cần bảo đảm chính thao tác đã được đánh giá là thao tác được chuyển tới nơi thực thi.
+The system must ensure the exact evaluated operation is what reaches execution.
 
-Nếu có prompt xác nhận làm thay đổi hoặc hoàn tất tác động, cần quản lý trạng thái đó theo đúng cơ chế, không tự động trả lời mọi prompt bằng một mẫu chung.
+If confirmation prompts alter or complete impact, manage that state properly rather than auto-answering every prompt with a fixed template.
 
-### 12.4. Khi nhu cầu vượt allowlist
+### 12.4. When requirements exceed the allowlist
 
-Một lệnh bị chặn có thể cho thấy công việc cần capability khác. Khi đó ghi rõ thao tác, đích và lý do rồi đi qua luồng phê duyệt phù hợp.
+A blocked command may indicate the job needs another capability. Document the operation, target, and reason, then go through appropriate approval workflows.
 
-Không tự chuyển sang tài khoản quản trị chung hoặc thêm wildcard để hoàn tất nhanh nhiệm vụ.
+Do not switch to a shared admin account or add wildcards merely to finish the task quickly.
 
-## 13. Audit: quyết định cho phép khác kết quả thực thi
+## 13. Audit: allow decision differs from execution outcome
 
-### 13.1. Chuỗi bằng chứng
+### 13.1. Evidence chain
 
-Cần liên kết được:
+Link:
 
-1. Actor được xác thực.
-2. Grant và phê duyệt.
-3. Thiết bị và phiên.
-4. Policy cùng phiên bản.
-5. Thao tác đã được đánh giá.
-6. Quyết định cho phép hoặc từ chối.
-7. Việc thiết bị nhận và thực thi yêu cầu theo bằng chứng có được.
-8. Kết quả đọc lại nếu có thay đổi.
-9. Kết thúc quyền.
+1. Authenticated actor.
+2. Grant and approval.
+3. Device and session.
+4. Policy and version.
+5. Evaluated operation.
+6. Allow or deny decision.
+7. Device receipt and execution per available evidence.
+8. Read-back results if changes occurred.
+9. Privilege termination.
 
-Một quyết định ALLOW không chứng minh lệnh đã chạy. Một accounting record cũng cần được hiểu theo loại sự kiện và khả năng sản phẩm.
+An `ALLOW` decision does not prove the command ran. An accounting record must also be interpreted by event type and product capability.
 
-### 13.2. Bản ghi chuẩn hóa minh họa
+### 13.2. Illustrative normalized record
 
 ```yaml
 event_reference: COMMAND-EVENT-DEMO-701
@@ -589,245 +589,245 @@ execution:
   correlation_reference: EXECUTION-DEMO-104
 ```
 
-Nếu actor được liên kết từ broker thay vì thiết bị trực tiếp xác nhận, cần giữ nguồn và độ tin cậy của phép nối.
+If the actor is linked from the broker rather than directly verified by the device, preserve the source and confidence of the join.
 
-### 13.3. Bảo vệ nội dung lệnh và đầu ra
+### 13.3. Protecting command content and output
 
-Một lệnh có thể chứa giá trị nhạy cảm; đầu ra cũng có thể chứa cấu hình hoặc dữ liệu cần hạn chế.
+Commands can contain sensitive values; outputs can also contain configurations or restricted data.
 
-Cần quy định cách bảo vệ bản gốc và bản dùng cho vận hành, quyền đọc, thời gian lưu và xử lý giá trị bí mật.
+Specify protection of raw and operational copies, read rights, retention duration, and handling of secret values.
 
-Không bỏ toàn bộ bằng chứng cần thiết chỉ để tránh dữ liệu nhạy cảm, nhưng cũng không ghi password, token hoặc nội dung cấu hình mật vào báo cáo phổ biến.
+Do not strip all necessary evidence merely to avoid sensitive data, yet do not write passwords, tokens, or confidential configs into widely shared reports.
 
-### 13.4. Accounting không phải bản ghi đầy đủ màn hình
+### 13.4. Accounting is not a full screen recording
 
-Tùy sản phẩm, accounting có thể ghi thông tin lệnh và sự kiện mà không lưu toàn bộ output.
+Depending on the product, accounting may log command metadata and events without storing full output.
 
-Session recording có thể bổ sung, nhưng không tự chứng minh mọi kênh API hoặc automation đều được bao phủ.
+Session recording can supplement it, yet does not prove all API or automation channels are covered.
 
-Cần biết nguồn nào ghi điều gì và phần nào chưa quan sát.
+Know which source records what and what goes unobserved.
 
-## 14. Vòng đời policy và quyền quản trị policy
+## 14. Policy lifecycle and policy admin privileges
 
-### 14.1. Policy là mã có ảnh hưởng đặc quyền
+### 14.1. Policy is privilege-affecting code
 
-Cần quản lý phiên bản, review và thử nghiệm cho:
+Manage versioning, review, and testing for:
 
-- Rule cho phép.
-- Mapping lệnh.
-- Regex.
-- Thứ tự và cách kết hợp rule.
-- Phạm vi thiết bị.
-- Thuộc tính nhận từ AAA.
-- Hành vi lỗi và fallback.
+- Allow rules.
+- Command mappings.
+- Regexes.
+- Rule order and combination logic.
+- Device scope.
+- Attributes received from AAA.
+- Error and fallback behavior.
 
-Một thay đổi một ký tự trong regex có thể mở rộng phạm vi lớn hơn mô tả change.
+A single character change in a regex can widen scope far beyond the change description.
 
-### 14.2. Tách người sử dụng và người sửa allowlist
+### 14.2. Separate allowlist users from allowlist editors
 
-Nếu người bị giới hạn có thể sửa policy hoặc nhóm được cấp quyền, ranh giới dễ bị vượt qua qua đường quản trị.
+If a restricted user can edit policies or granted groups, boundaries are easily bypassed through the administrative path.
 
-Cần kiểm kê repository, pipeline, AAA server và tài khoản quản trị thiết bị như các đường đặc quyền liên quan.
+Inventory repositories, pipelines, AAA servers, and device admin accounts as related privileged paths.
 
-### 14.3. Phát hành theo nhóm đại diện
+### 14.3. Roll out to representative groups
 
-Thử trên những nền tảng, phiên bản và mode thực tế nằm trong phạm vi.
+Test across actual in-scope platforms, versions, and modes.
 
-Không kết luận “đã test trên switch” nếu cả hệ thống còn router, firewall hoặc dòng phần mềm khác có parser và authorization khác.
+Do not conclude "tested on switch" if the environment also has routers, firewalls, or software lines with different parsers and authorization.
 
-### 14.4. Đọc lại và phát hiện drift
+### 14.4. Read back and detect drift
 
-Sau triển khai, xác minh policy hoặc mapping thực tế ở các điểm thực thi.
+After deployment, verify actual policy or mapping at enforcement points.
 
-Một thay đổi đúng trên server trung tâm chưa chứng minh mọi thiết bị đã nhận, không còn cache cũ hoặc không có cấu hình local mở rộng quyền.
+A correct change on a central server does not prove every device received it, holds no stale cache, or lacks local configuration widening privileges.
 
-### 14.5. Rollback phải bảo toàn thay đổi hợp lệ khác
+### 14.5. Rollback must preserve other valid changes
 
-Nếu cần phục hồi policy, phải xác định đúng revision và phạm vi.
+If policy must be reverted, identify the exact revision and scope.
 
-Không lấy toàn bộ snapshot cũ rồi ghi đè những thay đổi khác đã được phê duyệt mà không đối chiếu. Giữ rõ trạng thái mong muốn và nguồn cấu hình có thẩm quyền.
+Do not pull a full old snapshot and overwrite other approved changes without reconciliation. Keep desired state and authoritative config sources clear.
 
-## 15. Kiểm chứng allowlist trong lab
+## 15. Verifying allowlists in a lab
 
-### 15.1. Kiểm tra đường được phép
+### 15.1. Test permitted paths
 
-Dùng principal thật hoặc cách mô phỏng được xác minh đúng, thiết bị đại diện và grant có phạm vi.
+Use real principals or accurately verified simulations, representative devices, and scoped grants.
 
-Thử đầy đủ những thao tác hợp lệ mà công việc cần, không chỉ một lệnh đầu tiên.
+Test all legitimate operations the job requires, not only the first command.
 
-### 15.2. Kiểm tra đường bị cấm
+### 15.2. Test prohibited paths
 
-Cần chọn những thao tác hợp lệ trên thiết bị nhưng ngoài phạm vi grant để chứng minh policy từ chối.
+Choose valid device operations outside grant scope to prove policy denies them.
 
-Một chuỗi sai cú pháp bị CLI báo lỗi không chứng minh allowlist đã chặn đúng quyền.
+A syntactically invalid string rejected by the CLI does not prove the allowlist properly blocked the privilege.
 
-### 15.3. Kiểm tra parser và tham số
+### 15.3. Test parser and parameters
 
-Bao gồm những biến thể mà nền tảng hỗ trợ:
+Include variants supported by the platform:
 
-- Khoảng trắng và cách quote.
-- Viết tắt hoặc tên lệnh đã mở rộng.
-- Tham số theo thứ tự khác nếu có.
-- Tùy chọn mức chi tiết.
-- Context mạng hoặc đối tượng khác.
-- Đầu vào nhiều dòng hoặc nhóm thao tác khi được giao thức hỗ trợ.
-- Những phần mở rộng cú pháp liên quan.
+- Whitespace and quoting.
+- Abbreviations or expanded command names.
+- Reordered parameters if allowed.
+- Detail-level options.
+- Other network contexts or objects.
+- Multi-line inputs or command batches when supported by the protocol.
+- Relevant syntax extensions.
 
-Không cần thực hiện tác động nguy hiểm trên production. Có thể dùng tài nguyên lab và chức năng có tác động thấp.
+No dangerous production actions are needed. Use lab resources and low-impact functions.
 
-### 15.4. Ma trận đại diện
+### 15.4. Representative matrix
 
-| Trường hợp | Kỳ vọng | Bằng chứng cần |
+| Case | Expectation | Required evidence |
 |---|---|---|
-| Đúng action, cổng và thiết bị | Cho phép | Quyết định cùng kết quả phù hợp |
-| Đúng action nhưng cổng ngoài danh sách | Từ chối | Rule phạm vi tham số có hiệu lực |
-| Đúng cổng nhưng mức chi tiết chưa duyệt | Từ chối hoặc theo policy đã định | Không được mở rộng ngầm |
-| Đúng lệnh nhưng sai thiết bị | Từ chối | Grant ràng buộc đích |
-| Chuyển sang mode ngoài nhiệm vụ | Không tạo quyền mới | Trạng thái và quyết định |
-| Lệnh thay đổi dưới vai trò quan sát | Từ chối | Đúng nguyên nhân authorization |
-| Parser không hiểu yêu cầu | Từ chối theo thiết kế | Không tự chuyển tiếp |
-| AAA trả DENY | Giữ kết quả từ chối | Không fallback thành quyền rộng |
-| AAA không phản hồi | Theo chính sách lỗi đã duyệt | Không nhầm với trường hợp DENY |
-| Policy cache cũ | Phát hiện hoặc xử lý đúng thiết kế | Phiên bản và độ trễ thực tế |
-| API ngoài CLI | Có kiểm soát riêng hoặc bị chặn | Kiểm kê đúng đường truy cập |
-| Hết hạn grant | Không tiếp tục quyền ngoài cửa sổ theo cơ chế công bố | Thử tại nơi thực thi |
+| Right action, port, and device | Allow | Decision with matching outcome |
+| Right action but unlisted port | Deny | Parameter scope rule effective |
+| Right port but unapproved detail level | Deny or per defined policy | No implicit expansion |
+| Right command on wrong device | Deny | Grant target binding |
+| Switching to out-of-task mode | Creates no new privilege | State and decision |
+| Modification command under observer role | Deny | Correct authorization reason |
+| Parser cannot understand request | Deny per design | Not forwarded blindly |
+| AAA returns DENY | Preserve denial | No fallback to broad privilege |
+| AAA unresponsive | Approved failure policy | Not confused with DENY |
+| Stale cached policy | Detected or handled per design | Actual version and delay |
+| APIs outside CLI | Separately controlled or blocked | Accurate access path inventory |
+| Grant expiration | No privilege continuation past window per stated mechanism | Tested at enforcement point |
 
-### 15.5. Đánh giá coverage
+### 15.5. Evaluate coverage
 
-Báo cáo cần nêu nền tảng, phiên bản, kênh, mode, principal và những trường hợp chưa thử.
+Reports must state platforms, versions, channels, modes, principals, and untested cases.
 
-Không dùng một kết quả PASS tổng quát để che những đường chưa được kiểm chứng.
+Do not use a blanket PASS result to hide unverified paths.
 
-## 16. Kết thúc grant và phiên quản trị
+## 16. Terminating grants and admin sessions
 
-### 16.1. Hết hạn không tự có cùng hiệu lực ở mọi nơi
+### 16.1. Expiration does not have identical effect everywhere
 
-Cần xác định điều gì kết thúc khi grant hết hạn:
+Identify what stops when a grant expires:
 
-- Khả năng mở phiên mới.
-- Khả năng xin credential.
-- Quyền chạy lệnh tiếp theo.
-- Kết nối CLI đang tồn tại.
-- Cache authorization.
-- Tác vụ nền đã được tạo.
-- Credential hoặc quyền khác phát sinh.
+- Ability to open new sessions.
+- Ability to request credentials.
+- Permission to run subsequent commands.
+- Existing CLI connections.
+- Authorization caches.
+- Already-created background tasks.
+- Other generated credentials or privileges.
 
-Nếu thiết bị chỉ nhận role lúc đăng nhập, phải có cơ chế phù hợp để xử lý phiên đang mở theo yêu cầu.
+If a device only assigns roles at login, an appropriate mechanism is required to handle active sessions per requirement.
 
-### 16.2. Không coi đóng proxy là toàn bộ containment
+### 16.2. Do not treat closing the proxy as complete containment
 
-Nếu một credential có thể được dùng trực tiếp ngoài proxy, cần xử lý đường đó.
+If a credential can be used directly outside the proxy, address that path.
 
-Đổi credential cũng cần được kiểm chứng với phiên hiện tại và loại tài khoản đang dùng, không mặc định mọi thiết bị đều hủy ngay kết nối đã xác thực.
+Credential rotation must also be tested against existing sessions and the account type in use; do not assume every device immediately drops authenticated connections.
 
-### 16.3. Thay đổi cấu hình tồn tại sau phiên
+### 16.3. Configuration changes persist after sessions
 
-Kết thúc quyền không hoàn tác cấu hình đã commit hoặc tác vụ đã tạo.
+Ending privileges does not revert committed configuration or created jobs.
 
-Cần đối soát diff, candidate, job hoặc thay đổi liên quan với nội dung phê duyệt. Nếu cần phục hồi, thực hiện theo phạm vi và trạng thái thực tế.
+Reconcile diffs, candidates, jobs, or related changes against approved content. If recovery is needed, act according to actual scope and state.
 
-### 16.4. Break-glass phải có hồi kết
+### 16.4. Break-glass must have closure
 
-Một tài khoản khẩn cấp cần có bằng chứng sử dụng, người chịu trách nhiệm và kế hoạch đưa hoạt động trở lại đường quản trị chuẩn.
+An emergency account requires usage evidence, an accountable owner, and a plan to return operations to the standard management path.
 
-Không để fallback tạm trở thành một đường thường trực có toàn quyền nhưng không được theo dõi.
+Do not allow temporary fallback to become an unmonitored standing path with full privileges.
 
-## 17. Tình huống: nhóm NOC xem lỗi uplink
+## 17. Scenario: NOC team inspecting uplink errors
 
-Nhóm NOC được giao xem trạng thái hai uplink trên một thiết bị edge trong 20 phút.
+The NOC team is tasked with viewing the status of two uplinks on an edge device for 20 minutes.
 
-Thiết kế ban đầu:
+Initial design:
 
-- Người dùng xác thực qua hệ thống tập trung.
-- Proxy cho phép mọi dòng bắt đầu bằng một tiền tố lệnh quan sát.
-- Không kiểm tra tham số interface hoặc mức chi tiết.
-- Thiết bị có tài khoản cục bộ với quyền rộng.
-- AAA không phản hồi thì dùng một phương án fallback chưa được kiểm chứng.
-- Chưa kiểm kê API quản trị.
-- Báo cáo chỉ ghi đăng nhập thành công.
+- Users authenticate through a central system.
+- The proxy allows every line starting with an observation command prefix.
+- No validation on interface parameters or detail levels.
+- Devices hold local accounts with broad privileges.
+- When AAA does not respond, an untested fallback is used.
+- Management APIs were not inventoried.
+- Reports record only successful logins.
 
-### 17.1. Những thiếu sót
+### 17.1. Shortcomings
 
-Đăng nhập chưa kiểm soát thao tác. Tiền tố không giới hạn đối tượng, dữ liệu và tùy chọn.
+Login does not control operations. Prefixes do not restrict objects, data, and options.
 
-Tài khoản local và API có thể là các đường khác ngoài proxy. Fallback chưa rõ làm hành vi khi mất AAA không có bằng chứng.
+Local accounts and APIs may act as alternate paths bypassing the proxy. Unclear fallback leaves AAA-loss behavior without evidence.
 
-Log đăng nhập không cho biết đã chạy lệnh gì và trên cổng nào.
+Login logs do not reveal which commands ran or on which ports.
 
-### 17.2. Thiết kế theo nhiệm vụ
+### 17.2. Task-based design
 
-Cần xác định action quan sát, hai cổng, thiết bị, mức chi tiết và thời hạn.
+Specify the observation action, two ports, device, detail level, and duration.
 
-Mapping sang CLI được kiểm thử trên đúng phần mềm. Những đường API hoặc local được kiểm soát theo cùng mục tiêu, với break-glass tách riêng.
+CLI mappings are tested on exact software. API and local paths are controlled under the same objective, with break-glass separated.
 
-Mỗi quyết định liên kết actor, grant, policy và tham số; kết quả thực thi được đối soát theo khả năng nguồn log.
+Each decision links actor, grant, policy, and parameters; execution outcomes are reconciled across available log sources.
 
-### 17.3. Nhu cầu thay đổi vượt phạm vi
+### 17.3. Out-of-scope change need
 
-Trong lúc kiểm tra, NOC nhận thấy cần một thao tác tác động trạng thái.
+During inspection, NOC realizes a state-changing operation is required.
 
-Vai trò quan sát không tự mở quyền đó. Cần một yêu cầu bảo trì riêng với cổng, tác động, thời điểm và kế hoạch kiểm chứng phù hợp.
+The observation role does not automatically unlock that privilege. Submit a separate maintenance request specifying port, impact, timing, and verification plan.
 
-Không sửa allowlist chung của toàn nhóm chỉ để xử lý một tình huống đơn lẻ.
+Do not edit the entire group's shared allowlist just to handle a single case.
 
-## 18. Phát hiện sử dụng bất thường
+## 18. Detecting anomalous usage
 
-Có thể theo dõi:
+Monitor for:
 
-- Nhiều yêu cầu ngoài allowlist trong một phiên.
-- Chọn thiết bị hoặc interface ngoài công việc.
-- Thử chuyển mode, mở shell hoặc đường thực thi khác.
-- Sử dụng API hoặc tài khoản local không khớp quy trình.
-- Tăng mức chi tiết hoặc xuất dữ liệu ngoài nhu cầu.
-- Thay policy, AAA hoặc logging trong phiên quan sát.
-- Thiết bị liên tục dùng cache hoặc fallback.
-- Hoạt động sau thu hồi theo thời gian sự kiện thực tế.
-- Policy version không khớp bản đã duyệt.
+- Many out-of-allowlist requests in one session.
+- Selecting devices or interfaces outside the task.
+- Attempts to switch modes, open shells, or use alternate execution paths.
+- API or local account usage mismatching workflows.
+- Increasing detail levels or exporting data beyond need.
+- Modifying policy, AAA, or logging during an observation session.
+- Devices continuously relying on cache or fallback.
+- Activity after revocation by actual event time.
+- Policy version mismatching the approved version.
 
-Một yêu cầu bị chặn có thể là lỗi thao tác hoặc nhu cầu chưa được mô hình hóa. Cần đối chiếu ngữ cảnh thay vì xem mọi deny là xâm nhập.
+A blocked request may be an operator mistake or an unmodeled need. Correlate context rather than treating every deny as an intrusion.
 
-Ngược lại, một loạt thao tác thành công cũng cần được kiểm tra nếu đi qua một đường không nằm trong baseline.
+Conversely, a series of successful operations still needs review if it traversed a path absent from the baseline.
 
-## 19. Bài tập phân tích
+## 19. Analysis exercise
 
-Một công ty dùng command allowlist cho tài khoản vận hành. Nhóm triển khai cho rằng hệ thống đã đạt JEA vì:
+A company uses command allowlists for operations accounts. The deployment team claims the system achieved JEA because:
 
-- Có MFA khi vào cổng PAM.
-- Policy cho phép một tiền tố CLI rộng.
-- Người dùng không có quyền sửa policy trên giao diện.
-- Tài khoản device có thể mở một cơ chế thực thi script.
-- Cùng credential còn được dùng qua API quản trị.
-- Khi AAA timeout, thiết bị có thể dùng quyền từ nguồn khác.
-- Hết thời hạn chỉ ngăn mở phiên mới.
-- Người dùng vẫn sửa được repository pipeline phát hành allowlist.
+- MFA exists at the PAM portal.
+- Policy allows a broad CLI prefix.
+- Users cannot edit policy in the UI.
+- Device accounts can invoke a script execution mechanism.
+- The same credentials are usable via management APIs.
+- When AAA times out, devices can fall back to another source's privileges.
+- Expiration only prevents opening new sessions.
+- Users can still modify the repository of the pipeline deploying allowlists.
 
-Hãy phân tích:
+Analyze:
 
-1. MFA đang kiểm soát phần nào?
-2. Vì sao tiền tố chưa mô tả đủ quyền?
-3. Những đường quản trị nào có thể làm vượt phạm vi JEA?
-4. Có thể coi không sửa được giao diện policy là đã tách nhiệm vụ không?
-5. Cần thử gì khi AAA từ chối và khi không phản hồi?
-6. Làm thế nào xác nhận quyền đã kết thúc trong phiên đang mở?
+1. What portion does MFA control?
+2. Why do prefixes fail to adequately describe privileges?
+3. Which management paths can bypass JEA scope?
+4. Does lacking UI policy edit access equate to separation of duties?
+5. What must be tested when AAA denies vs. does not respond?
+6. How do you confirm privileges ended in an active session?
 
-### Hướng phân tích
+### Analysis guidance
 
-MFA là kiểm soát xác thực, không tự quyết định từng thao tác.
+MFA is an authentication control, not per-operation authorization.
 
-Policy cần hiểu lệnh, tham số, context và đích. Khả năng thực thi script cùng API riêng cần được kiểm kê và ràng buộc theo cơ chế của từng đường.
+Policy must understand commands, parameters, contexts, and targets. Script execution capabilities and separate APIs must be inventoried and constrained via each path's mechanisms.
 
-Người sửa repository phát hành vẫn có khả năng tác động tới allowlist. Tách nhiệm vụ phải bao phủ nguồn cấu hình và pipeline, không chỉ giao diện quản trị.
+Anyone able to edit the deployment repository can still affect allowlists. Separation of duties must cover configuration sources and pipelines, not just the management UI.
 
-DENY và timeout phải được thử riêng, với bằng chứng về method list, fallback và cache thực tế.
+DENY and timeout must be tested separately, with evidence of actual method lists, fallbacks, and caches.
 
-Nếu hết hạn chỉ ngăn phiên mới, cần một cơ chế xử lý quyền trong phiên hiện tại theo yêu cầu. Cũng cần đối soát tác vụ và thay đổi đã tạo, không chỉ đóng trạng thái trong PAM.
+If expiration only prevents new sessions, a mechanism is needed to address privileges inside existing sessions per requirement. Tasks and created changes must also be reconciled rather than merely closing status in PAM.
 
-## 20. Những điểm cần nhớ
+## 20. Key takeaways
 
-Command allowlist giới hạn công việc quản trị bằng một tập thao tác có phạm vi, tham số và ngữ cảnh rõ ràng.
+A command allowlist constrains administrative work via a set of operations with clear scope, parameters, and context.
 
-Authentication, command authorization và accounting là các kiểm soát khác nhau. Một phiên đăng nhập được ghi log chưa chứng minh lệnh đã được giới hạn.
+Authentication, command authorization, and accounting are distinct controls. A logged login session does not prove commands are restricted.
 
-Cần kiểm chứng parser, wildcard, mode, tham số, lỗi AAA, fallback, cache và những đường quản trị ngoài CLI trên đúng nền tảng.
+Verify parsers, wildcards, modes, parameters, AAA failures, fallbacks, caches, and non-CLI management paths on exact platforms.
 
-Trong PAM, JEA chỉ có ý nghĩa khi giới hạn được thực thi trên mọi đường nằm trong phạm vi; JIT chỉ hoàn tất khi đã xác minh vòng đời quyền và phiên theo cơ chế thực tế.
+In PAM, JEA is meaningful only when limits are enforced across every in-scope path; JIT is complete only when privilege and session lifecycles are verified against real mechanisms.

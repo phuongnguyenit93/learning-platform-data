@@ -1,102 +1,102 @@
-# Approval evidence trong kiểm toán vòng đời danh tính IAM
+# Approval Evidence in IAM Identity Lifecycle Audits
 
-## 1. Approval evidence là gì?
+## 1. What Is Approval Evidence?
 
-**Approval evidence (bằng chứng phê duyệt)** là tập dữ liệu có thể kiểm tra lại để chứng minh **một yêu cầu hoặc quyết định liên quan đến danh tính/quyền truy cập đã được người hoặc cơ chế có thẩm quyền xem xét và quyết định theo chính sách tại một thời điểm xác định**.
+**Approval evidence** is a verifiable dataset proving that **an identity or access request/decision was reviewed and decided by an authorized person or mechanism according to policy at a specific point in time**.
 
-Trong **Identity and Access Management (IAM)**, bằng chứng phê duyệt cần trả lời ít nhất:
+In **Identity and Access Management (IAM)**, approval evidence must answer at minimum:
 
-- **Ai yêu cầu?** Người quản lý, nhân viên, service owner hay workflow có thẩm quyền?
-- **Ai phê duyệt hoặc từ chối?** Định danh ổn định của approver và vai trò của họ.
-- **Được xem nội dung gì?** Identity, account, role/permission, resource, tenant, phạm vi, thời hạn và lý do.
-- **Dựa vào chính sách nào?** Policy, role definition, risk tier, SoD và các điều kiện hiệu lực.
-- **Quyết định gì, lúc nào?** APPROVE, REJECT, REQUEST_INFO, DELEGATE, WITHDRAW hoặc EXPIRE.
-- **Quyết định có còn hợp lệ khi thực thi không?** Quan hệ Joiner–Mover–Leaver (JML), owner, policy và quyền có thay đổi không?
-- **Thực tế ra sao?** Hệ thống đích đã cấp/thu hồi quyền hay vẫn đang chờ hoặc thất bại?
-- **Có thể truy xuất và tin cậy bằng chứng không?** Audit trail, provenance, integrity và kiểm soát quyền truy cập.
+- **Who requested?** Manager, employee, service owner, or authorized workflow?
+- **Who approved or rejected?** Stable identifier of the approver and their role.
+- **What content was reviewed?** Identity, account, role/permission, resource, tenant, scope, duration, and justification.
+- **Based on which policy?** Policy, role definition, risk tier, SoD, and validity conditions.
+- **What was decided, and when?** APPROVE, REJECT, REQUEST_INFO, DELEGATE, WITHDRAW, or EXPIRE.
+- **Is the decision still valid at execution time?** Did the Joiner–Mover–Leaver (JML) relationship, owner, policy, or permission change?
+- **What happened in reality?** Did the target system grant/revoke access, or is it still pending or failed?
+- **Can evidence be retrieved and trusted?** Audit trail, provenance, integrity, and access controls.
 
-Ví dụ: trưởng bộ phận phê duyệt cho Linh quyền `finance_report_exporter` trong ba ngày để kết sổ. Một dòng `approved=true` không đủ: kiểm toán viên cần biết **người phê duyệt có thẩm quyền với báo cáo ấy không, quyền export nào đã được duyệt, có xung đột SoD không, ngày hết hạn nào, và quyền thực tế có bị gỡ khi hết hạn không**.
+For example: a department head approves `finance_report_exporter` for Linh for three days for month-end closing. A single line `approved=true` is insufficient: auditors must know **whether the approver held authority over that report, which export rights were approved, whether SoD conflicts existed, what expiration date applied, and whether actual access was removed upon expiration**.
 
-Bài học thuộc chương **Identity audit** của module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, gắn với mô hình **Joiner–Mover–Leaver**, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm **quyền truy cập tồn dư**.
+This lesson belongs to the **Identity audit** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, tied to the **Joiner–Mover–Leaver** model, IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing **residual access**.
 
-**Nguyên tắc:** *Approved* không đồng nghĩa *authorized under current policy*, không đồng nghĩa *provisioned*, và cũng không đồng nghĩa *effective access verified*.
+**Principle:** *Approved* does not mean *authorized under current policy*, does not mean *provisioned*, and does not mean *effective access verified*.
 
-## 2. Phân biệt approval, authorization, execution và attestation
+## 2. Distinguishing Approval, Authorization, Execution, and Attestation
 
-| Khái niệm | Câu hỏi | Đầu ra | Giới hạn |
+| Concept | Question | Output | Limitations |
 |---|---|---|---|
-| **Request** | Ai cần gì và vì sao? | Request có scope, reason, target | Chưa có quyền |
-| **Approval decision** | Người có thẩm quyền có đồng ý không? | APPROVED/REJECTED có evidence | Chưa chắc policy cho phép thực thi |
-| **Authorization** | Theo chính sách hiện hành, hành động có được phép không? | PERMIT/DENY từ policy enforcement | Chưa chắc target đã đổi |
-| **Execution** | Connector/administrator đã cố thực hiện gì? | Task, API response, retry | HTTP thành công chưa đủ |
-| **Reconciliation** | Trạng thái thực tế khớp desired state không? | VERIFIED/PARTIAL/UNVERIFIED | Phụ thuộc độ phủ quan sát |
-| **Attestation/recertification** | Quyền đang có có còn cần không? | KEEP/REVOKE/MODIFY và evidence | Quyết định REVOKE không tự gỡ quyền |
-| **Audit evidence** | Có thể chứng minh chuỗi quyết định và kết quả không? | Provenance và immutable record phù hợp | Không thay kiểm soát truy cập |
+| **Request** | Who needs what and why? | Request with scope, reason, target | No access granted yet |
+| **Approval decision** | Does the authorized person agree? | APPROVED/REJECTED with evidence | Policy may still block execution |
+| **Authorization** | Under current policy, is the action permitted? | PERMIT/DENY from policy enforcement | Target state may not have changed yet |
+| **Execution** | What did the connector/administrator try to do? | Task, API response, retries | HTTP success alone is insufficient |
+| **Reconciliation** | Does actual state match desired state? | VERIFIED/PARTIAL/UNVERIFIED | Depends on observation coverage |
+| **Attestation/recertification** | Is existing access still needed? | KEEP/REVOKE/MODIFY and evidence | REVOKE decision does not auto-remove rights |
+| **Audit evidence** | Can we prove the decision chain and outcome? | Provenance and appropriate immutable records | Does not replace access controls |
 
-Một approval hợp lệ có thể **bị vô hiệu trước khi thực thi**: nhân viên trở thành Leaver, người phê duyệt mất thẩm quyền, policy đổi, role bị deprecate hoặc yêu cầu đã hết hạn.
+A valid approval can **become invalidated prior to execution**: the employee becomes a Leaver, the approver loses authority, policy changes, the role is deprecated, or the request expires.
 
-### 2.1. Approval evidence không chỉ là ảnh chụp màn hình
+### 2.1. Approval Evidence Is Not Just a Screenshot
 
-Ảnh nút “Approve” không chứng minh đầy đủ người nhấn là ai, request đã được hiển thị đủ hay không, role version nào được duyệt và thay đổi có được thực thi. Cần **structured evidence** cùng sự kiện xác thực và chuỗi thay đổi nghiệp vụ.
+A screenshot of an "Approve" button does not fully prove who clicked it, whether full request details were displayed, which role version was approved, and whether the change executed. **Structured evidence** tied to authentication events and business change chains is required.
 
-## 3. Vì sao cần approval evidence?
+## 3. Why Is Approval Evidence Needed?
 
-Các lỗi điển hình nếu không quản trị bằng chứng:
+Typical failures without evidence governance:
 
-1. Người quản lý duyệt role kỹ thuật mà không biết role có quyền `export_all`.
-2. Một admin tự yêu cầu và tự phê duyệt quyền superuser.
-3. Approver đã chuyển phòng ban nhưng vẫn còn trong danh sách duyệt.
-4. Yêu cầu được duyệt cho tenant A nhưng worker cấp quyền ở tenant B.
-5. Ticket được duyệt trước Leaver, job retry cấp role sau Leaver.
-6. Approval hết hạn nhưng entitlement được giữ lâu hơn thời hạn.
-7. Một reviewer quyết định REVOKE nhưng connector SaaS chưa thực thi.
-8. Phê duyệt qua email/chat khó chứng minh nội dung và danh tính người chấp thuận.
-9. Quyền PAM/JIT được kích hoạt không có lý do hoặc hậu kiểm.
-10. Chính sách approval bị sửa sau quyết định khiến không xác định được rule đã dùng.
-11. Workflow lưu mỗi status cuối, làm mất vết REJECTED rồi bị override.
-12. Bản export audit chứa token hoặc dữ liệu nhân sự nhạy cảm.
+1. A manager approves a technical role unaware it includes `export_all`.
+2. An admin requests and self-approves superuser privileges.
+3. An approver transferred departments yet remained in the approval list.
+4. A request was approved for tenant A yet the worker provisioned tenant B.
+5. A ticket was approved before Leaver, and a job retry granted the role post-Leaver.
+6. An approval expired yet the entitlement remained beyond its deadline.
+7. A reviewer decided REVOKE yet the SaaS connector did not execute it.
+8. Email/chat approvals fail to clearly prove content and approver identity.
+9. PAM/JIT privileges activated without justification or post-use review.
+10. Approval policy edited post-decision makes it impossible to tell which rule applied.
+11. Workflow stores only final status, losing history of REJECTED followed by override.
+12. Audit exports leak tokens or sensitive HR data.
 
-**Mục tiêu** không phải tạo nhiều giấy tờ hơn, mà tạo **bằng chứng tin cậy, đúng phạm vi, truy vết được và gắn với quyền hiệu lực**.
+**The goal** is not creating more paperwork, but producing **trustworthy, rightly scoped, traceable evidence tied to effective access**.
 
-## 4. Những quyết định IAM thường cần bằng chứng phê duyệt
+## 4. IAM Decisions Commonly Requiring Approval Evidence
 
-| Hành động | Chủ thể phê duyệt có thể phù hợp | Evidence quan trọng |
+| Action | Potentially Suitable Approving Subject | Key Evidence |
 |---|---|---|
-| Cấp business role | Line manager hoặc business owner | Nhiệm vụ, hiệu lực, role scope |
-| Quyền đọc/xuất dữ liệu nhạy cảm | Data/resource owner | Data classification, tenant, lý do |
-| Role quản trị IdP/cloud | Security/PAM owner theo policy | Risk, SoD, MFA/step-up, TTL |
-| Thêm member privileged group | Role/group owner độc lập | User, group ID, effective permission |
-| Tạo OAuth client secret/API key | Service owner, security policy | Workload purpose, scope, issuer |
-| Đổi RBAC/ABAC/PBAC policy | Policy owner/change authority | Version, diff, impact analysis |
-| Mover giữ quyền cũ có hạn | Old/new business owner | Multiple assignments, expiry |
-| Leaver exception | Authority được policy chỉ định | Legal/operational basis, controls |
-| Approve SCIM remediation | Owner của hệ thống đích | Target, account, operation, verification |
-| Access recertification KEEP | Manager/data/role owner | Quyền thực tế, lý do còn cần |
-| Access recertification REVOKE | Reviewer có thẩm quyền | Revoke decision + task/target evidence |
-| Break-glass | Emergency policy, hậu kiểm độc lập | Incident, session, privilege, post-review |
+| Granting business role | Line manager or business owner | Duties, effective dates, role scope |
+| Reading/exporting sensitive data | Data/resource owner | Data classification, tenant, rationale |
+| IdP/cloud admin roles | Security/PAM owner per policy | Risk, SoD, MFA/step-up, TTL |
+| Adding member to privileged group | Independent role/group owner | User, group ID, effective permissions |
+| Creating OAuth client secret/API key | Service owner, security policy | Workload purpose, scope, issuer |
+| Modifying RBAC/ABAC/PBAC policy | Policy owner/change authority | Version, diff, impact analysis |
+| Mover keeping old access temporarily | Old/new business owner | Multiple assignments, expiry |
+| Leaver exception | Authority designated by policy | Legal/operational basis, controls |
+| Approving SCIM remediation | Target system owner | Target, account, operation, verification |
+| Access recertification KEEP | Manager/data/role owner | Actual permissions, rationale still needed |
+| Access recertification REVOKE | Authorized reviewer | Revoke decision + task/target evidence |
+| Break-glass | Emergency policy, independent post-review | Incident, session, privilege, post-review |
 | Non-human account owner transfer | Service owner/technical authority | Workload continuity, credential risk |
 | Audit retention/trust change | Governance/security authority | SoD, retention policy, signed change |
 
-**Không phải mọi tác vụ low-risk cần người bấm duyệt.** Policy có thể cho phép **auto-approval có kiểm soát**, nhưng cần chứng minh **rule/version, dữ liệu đầu vào, giới hạn rủi ro và quyết định của hệ thống**.
+**Not every low-risk task requires human click-approval.** Policy may allow **controlled auto-approval**, provided **rule/version, input data, risk limits, and system decision** are proven.
 
-## 5. Các vai trò: requester, approver, owner, executor
+## 5. Roles: Requester, Approver, Owner, Executor
 
-| Vai trò | Ý nghĩa | Ví dụ |
+| Role | Meaning | Example |
 |---|---|---|
-| **Requester** | Người/workflow khởi tạo nhu cầu | Manager gửi yêu cầu cấp role |
-| **Beneficiary / subject** | Danh tính nhận hoặc mất quyền | Nhân viên Linh |
-| **Approver** | Người có quyền xác nhận/khước từ nhu cầu | Data Owner |
-| **Role/resource owner** | Người chịu trách nhiệm quyền hoặc dữ liệu | Finance Controller |
-| **Delegate** | Người thay approver theo phạm vi ủy quyền | Phó nhóm được ủy quyền |
-| **Policy decision point (PDP)** | Engine đánh giá có cho phép không | IAM policy service |
-| **Executor** | Admin hoặc worker thực hiện lệnh | `iga-scim-worker` |
-| **Target authority** | Hệ thống lưu trạng thái quyền thực | SaaS/Directory/PAM |
-| **Verifier/reconciler** | Đọc lại trạng thái và ghi nhận bằng chứng | Reconciliation worker |
-| **Auditor** | Kiểm tra bằng chứng với quyền đọc phù hợp | Internal Audit/Security |
+| **Requester** | Person/workflow initiating the need | Manager submits role grant request |
+| **Beneficiary / subject** | Identity receiving or losing access | Employee Linh |
+| **Approver** | Person authorized to confirm/reject the need | Data Owner |
+| **Role/resource owner** | Person accountable for the permission or data | Finance Controller |
+| **Delegate** | Person acting for approver within delegated scope | Authorized deputy |
+| **Policy decision point (PDP)** | Engine evaluating whether permitted | IAM policy service |
+| **Executor** | Admin or worker executing commands | `iga-scim-worker` |
+| **Target authority** | System storing actual permission state | SaaS/Directory/PAM |
+| **Verifier/reconciler** | Reads back state and records evidence | Reconciliation worker |
+| **Auditor** | Inspects evidence with appropriate read rights | Internal Audit/Security |
 
-### 5.1. Không gộp tất cả thành actor=system
+### 5.1. Do Not Collapse Everything into actor=system
 
-Nếu một automation thực thi:
+When automation executes:
 
 ```text
 requested_by = I-2001
@@ -107,79 +107,79 @@ beneficiary  = I-1042
 target       = finance-saas / acct-1042
 ```
 
-Các principal này **không thể thay nhau**. Người tạo bot trước đây cũng không tự động chịu trách nhiệm cho mọi thao tác bot thực hiện hôm nay.
+These principals **cannot substitute for one another**. A bot's creator is also not automatically accountable for every operation the bot performs today.
 
-## 6. Bằng chứng của yêu cầu gốc (request evidence)
+## 6. Evidence of the Originating Request (Request Evidence)
 
-Một yêu cầu cần đủ thông tin để approver hiểu **đang chấp thuận thay đổi gì**.
+A request needs enough information for the approver to understand **what change they are approving**.
 
-Tối thiểu:
+At minimum:
 
-- `request_id`, loại hành động: GRANT/REVOKE/MODIFY/EXCEPTION.
+- `request_id`, action type: GRANT/REVOKE/MODIFY/EXCEPTION.
 - `requester_identity_id`, `beneficiary_identity_id`.
-- `target_system_id`, `target_account_id` và `tenant_id`.
-- Role/entitlement/permission ID, **version**, phạm vi resource/action.
-- Business justification và nhiệm vụ liên quan.
-- Start/end time hoặc điều kiện hết hiệu lực.
-- Current entitlements và grant path khi hữu ích.
-- Risk tier, dữ liệu nhạy cảm, SoD findings.
-- Source event/ticket/JML assignment ID nếu có.
-- Thời điểm tạo request và snapshot policy/context.
-- Các tài liệu hỗ trợ có **reference được bảo vệ**, không đính kèm secret.
+- `target_system_id`, `target_account_id`, and `tenant_id`.
+- Role/entitlement/permission ID, **version**, resource/action scope.
+- Business justification and related duties.
+- Start/end times or expiration conditions.
+- Current entitlements and grant paths when helpful.
+- Risk tier, sensitive data, SoD findings.
+- Source event/ticket/JML assignment ID if present.
+- Request creation timestamp and policy/context snapshot.
+- Supporting documents with **protected references**, never attaching secrets.
 
-### 6.1. Request không được mơ hồ
+### 6.1. Requests Must Not Be Ambiguous
 
 ```text
-Kém: Cấp quyền Finance cho Linh.
-Tốt: Cấp finance_report_reader@v3 cho I-1042,
-     target reports-saas, tenant-company/project-F,
-     action report:read, từ 08:00 25/11 đến 18:00 30/11,
-     reason=MONTH_END_CLOSING, request=AR-00123.
+Poor: Grant Finance access to Linh.
+Good: Grant finance_report_reader@v3 to I-1042,
+      target reports-saas, tenant-company/project-F,
+      action report:read, from 08:00 Nov 25 to 18:00 Nov 30,
+      reason=MONTH_END_CLOSING, request=AR-00123.
 ```
 
-Không cần hiển thị mọi trường kỹ thuật lên UI cùng lúc, nhưng **quyết định phải ràng buộc với một đối tượng/scope có thể xác định được**.
+Not every technical field must clutter the UI at once, yet **the decision must bind to an identifiable subject and scope**.
 
-## 7. Bằng chứng danh tính và phiên của approver
+## 7. Evidence of Approver Identity and Session
 
-Một approval click chỉ có giá trị nếu actor được xác thực và liên kết đúng.
+An approval click has value only if the actor is authenticated and linked accurately.
 
-Những trường hữu ích:
+Useful fields:
 
-| Trường | Điều chứng minh |
+| Field | What It Proves |
 |---|---|
-| `approver_identity_id` | Principal ổn định đưa ra quyết định |
-| `issuer_id` / `tenant_id` | Định danh thuộc nguồn/tenant nào |
-| `authn_session_ref` | Tham chiếu phiên đã được xác thực |
-| `authn_time` | Mốc xác thực |
-| `auth_method_context` | Phương thức/assurance đáp ứng |
-| `mfa_satisfied` | Điều kiện MFA theo chính sách |
-| `step_up_event_ref` | Step-up cho quyết định đặc quyền nếu yêu cầu |
-| `client_app_id` | Portal/CLI/API dùng để phê duyệt |
+| `approver_identity_id` | Stable principal making the decision |
+| `issuer_id` / `tenant_id` | Which source/tenant the identity belongs to |
+| `authn_session_ref` | Reference to the authenticated session |
+| `authn_time` | Authentication timestamp |
+| `auth_method_context` | Authentication method/assurance satisfied |
+| `mfa_satisfied` | MFA condition met per policy |
+| `step_up_event_ref` | Step-up for privileged decisions if required |
+| `client_app_id` | Portal/CLI/API used to approve |
 | `decision_channel` | UI, workflow engine, delegated API |
-| `decision_at` | Thời điểm người/engine chốt quyết định |
+| `decision_at` | When the person/engine finalized the decision |
 
-### 7.1. MFA không tự tạo quyền phê duyệt
+### 7.1. MFA Alone Does Not Grant Approval Authority
 
-Approver có MFA mạnh nhưng **không phải data owner** thì vẫn không được cấp quyền xuất báo cáo nhạy cảm. Ngược lại, data owner có thẩm quyền nhưng phiên không đạt yêu cầu bảo mật có thể phải thực hiện step-up.
+An approver with strong MFA who **is not the data owner** still cannot authorize exporting sensitive reports. Conversely, an authorized data owner whose session lacks required assurance may need step-up authentication.
 
-### 7.2. Không lưu secret làm bằng chứng
+### 7.2. Do Not Store Secrets as Evidence
 
-Không ghi OTP, recovery code, passkey private key, access token, refresh token hoặc cookie. Lưu **bằng chứng đã kiểm tra** và session/event reference, không lưu credential có thể bị tái sử dụng.
+Never log OTPs, recovery codes, passkey private keys, access tokens, refresh tokens, or cookies. Store **verification evidence** and session/event references, not reusable credentials.
 
-## 8. Kiểm tra thẩm quyền approver tại thời điểm quyết định
+## 8. Checking Approver Authority at Decision Time
 
-Một người chỉ được phép phê duyệt khi policy công nhận họ có thẩm quyền đối với **loại hành động và resource** tương ứng.
+A person is permitted to approve only when policy recognizes their authority over that **action type and resource**.
 
-Ví dụ:
+Examples:
 
-- Manager được phê duyệt nhu cầu nghiệp vụ của nhân viên trực thuộc.
-- Data Owner được phê duyệt xuất dữ liệu của domain họ quản lý.
-- Application Owner hiểu technical role của ứng dụng.
-- Privileged Access Owner/Security kiểm tra quyền admin.
-- Service Owner phê duyệt scope cho NHA/workload.
-- HR/VMS sponsor xác nhận contractor/guest còn quan hệ hợp lệ.
+- Manager approves business need for direct reports.
+- Data Owner approves data exports in their managed domain.
+- Application Owner understands technical application roles.
+- Privileged Access Owner/Security reviews admin roles.
+- Service Owner approves scope for NHA/workloads.
+- HR/VMS sponsor confirms contractor/guest relationship validity.
 
-### 8.1. Context cần kiểm tra
+### 8.1. Context to Check
 
 ```text
 is_valid_approver =
@@ -190,91 +190,91 @@ is_valid_approver =
     AND required_authentication_assurance_met
 ```
 
-Đây là công thức **khái niệm**. Thực tế phụ thuộc policy và nhiều approval stages.
+This is a **conceptual formula**. Actual logic depends on policy and multiple approval stages.
 
-### 8.2. Evidence về authority
+### 8.2. Evidence of Authority
 
-Ghi **approver role/authority source**, organizational assignment, role ownership version, delegation ID và policy version tại thời điểm quyết định. Tên chức danh trong email không đủ chứng minh quyền phê duyệt.
+Record **approver role/authority source**, organizational assignment, role ownership version, delegation ID, and policy version at decision time. An email title alone does not prove approval authority.
 
-## 9. Delegated approval: ủy quyền có giới hạn
+## 9. Delegated Approval: Bounded Delegation
 
-Một approver có thể ủy quyền xử lý khi nghỉ phép hoặc chuyển công tác.
+An approver may delegate reviews when on leave or traveling.
 
-Một delegation hợp lệ cần:
+A valid delegation needs:
 
-- `delegation_id`, người ủy quyền và người được ủy quyền.
-- Scope: ứng dụng, role, resource, tenant và action.
+- `delegation_id`, delegator, and delegatee.
+- Scope: applications, roles, resources, tenants, and actions.
 - `valid_from` / `valid_until`.
-- Điều kiện không được chuyển quyền tiếp.
-- Quy tắc SoD và self-approval vẫn áp dụng.
-- Approver/delegator còn active theo policy.
-- Audit về việc tạo, sửa, thu hồi và sử dụng delegation.
+- Prohibition on sub-delegation.
+- SoD and self-approval rules still apply.
+- Approver/delegator remains active per policy.
+- Auditing of delegation creation, modification, revocation, and usage.
 
-### 9.1. Đừng ủy quyền rộng hơn quyền gốc
+### 9.1. Do Not Delegate Broader Than Original Authority
 
-Một manager có quyền phê duyệt role read-only không thể ủy quyền cho người khác phê duyệt `production_superadmin` chỉ bằng một thao tác “delegate all”.
+A manager authorized to approve read-only roles cannot empower someone else to approve `production_superadmin` via a blanket "delegate all" action.
 
-### 9.2. Delegation hết hạn giữa request và decision
+### 9.2. Delegation Expiring Between Request and Decision
 
-Nếu quyền ủy quyền hết hạn **trước khi decision được chốt**, không được dùng snapshot cũ để cho phép. Nếu delegation hết hạn **sau khi một approval hợp lệ đã được ghi**, cần đánh giá riêng điều kiện còn hiệu lực của decision khi thực thi theo policy.
+If delegation expires **before the decision is finalized**, never rely on a stale snapshot to permit it. If delegation expires **after a valid approval was recorded**, evaluate separately under policy whether the decision remains valid at execution time.
 
-### 9.3. Không tự động phê duyệt khi người chịu trách nhiệm vắng mặt
+### 9.3. Never Auto-Approve When Responsible Approvers Are Absent
 
-Khi không có approver hợp lệ, workflow nên **re-route, escalate hoặc timeout có kiểm soát**, không mặc định APPROVED.
+When no valid approver is available, workflows should **re-route, escalate, or time out safely**, never default to APPROVED.
 
-## 10. Separation of Duties (SoD) và chống self-approval
+## 10. Separation of Duties (SoD) and Anti-Self-Approval
 
-**SoD** ngăn một principal kiểm soát nhiều bước nhạy cảm có thể tạo xung đột lợi ích.
+**SoD** prevents one principal from controlling multiple sensitive steps that create conflicts of interest.
 
-Ví dụ cần chặn:
+Examples to block:
 
-- Người yêu cầu tự phê duyệt role admin của mình.
-- Người tự tạo nhà cung cấp đồng thời duyệt thanh toán nếu policy cấm.
-- Admin tự thay policy rồi duyệt quyền theo policy vừa nới.
-- Người approve exception cũng là người duy nhất xác minh việc tuân thủ.
-- Delegate được dùng để đi vòng SoD.
+- Requester self-approving their own admin role.
+- Person creating a vendor and approving payment if policy forbids it.
+- Admin altering policy then approving access under the loosened policy.
+- Exception approver also serving as sole compliance verifier.
+- Delegates used to bypass SoD.
 
-### 10.1. SoD được kiểm tra ở nhiều thời điểm
+### 10.1. SoD Checked at Multiple Points
 
-1. Khi chọn approver.
-2. Khi người dùng mở màn hình quyết định.
-3. Khi quyết định được ghi bền vững.
-4. Khi lệnh cấp quyền được thực thi.
-5. Khi quyền thực tế được reconciliation.
+1. When selecting approvers.
+2. When a user opens the decision screen.
+3. When the decision is durably recorded.
+4. When the provisioning command executes.
+5. When actual permissions are reconciled.
 
-SoD có thể là **static** (không đồng sở hữu hai role) hoặc **dynamic** (không cùng thực hiện hai bước trong một giao dịch), tùy hệ thống.
+SoD can be **static** (never holding two roles simultaneously) or **dynamic** (never performing two steps in the same transaction), depending on the system.
 
-### 10.2. Bằng chứng phải ghi cả quyết định bị từ chối
+### 10.2. Evidence Must Record Denied Decisions Too
 
-Event `APPROVAL_DENIED_BY_SOD` có giá trị điều tra. Không ghi như thể approver đã đồng ý, cũng không xóa attempt khỏi audit chỉ vì nó thất bại.
+An `APPROVAL_DENIED_BY_SOD` event has investigative value. Never record it as if the approver consented, and never delete failed attempts from the audit trail.
 
-## 11. Chọn approver theo rủi ro và loại quyền
+## 11. Selecting Approvers by Risk and Permission Type
 
-| Quyền / tình huống | Reviewer phù hợp | Điểm bằng chứng ưu tiên |
+| Permission / Situation | Appropriate Reviewer | Priority Evidence Points |
 |---|---|---|
-| Business role nền ít rủi ro | Rule auto/manager nếu policy cho phép | Approved rule/version, input context |
-| Export dữ liệu nhạy cảm | Data owner độc lập | Data classification, resource scope |
-| Role quản trị IAM/IdP | Privileged authority/Security | Step-up, SoD, PAM policy |
-| Cloud production admin | Cloud resource owner + security tùy policy | Environment, TTL, impact |
-| Contractor guest | Sponsor + resource owner nếu cần | Contract end, tenant, expiry |
+| Low-risk baseline business role | Auto rule/manager if policy allows | Approved rule/version, input context |
+| Sensitive data export | Independent data owner | Data classification, resource scope |
+| IAM/IdP admin role | Privileged authority/Security | Step-up, SoD, PAM policy |
+| Cloud production admin | Cloud resource owner + security per policy | Environment, TTL, impact |
+| Contractor guest | Sponsor + resource owner if needed | Contract end, tenant, expiry |
 | Service account API credential | Service owner/target owner | Workload identity, action/scope |
-| Policy RBAC/ABAC change | Policy owner/change control | Diff, tests, blast radius |
-| Emergency break-glass | Emergency mechanism + hậu kiểm | Incident, time bound, session |
-| Recertification KEEP | Manager/role owner | Effective permissions, reason |
-| Recertification REVOKE | Owner/reviewer có thẩm quyền | Decision, remediation, readback |
+| RBAC/ABAC policy change | Policy owner/change control | Diff, tests, blast radius |
+| Emergency break-glass | Emergency mechanism + post-review | Incident, time bound, session |
+| Recertification KEEP | Manager/role owner | Effective permissions, justification |
+| Recertification REVOKE | Authorized owner/reviewer | Decision, remediation, readback |
 
-**Không phải một manager nào cũng hiểu technical entitlement**. UI và evidence phải thể hiện business role, effective permissions, tenant và sensitivity, hoặc chia nhiều lớp review.
+**Not every manager understands technical entitlements.** UIs and evidence must present business roles, effective permissions, tenants, and sensitivity, or split into multi-tier reviews.
 
-## 12. Phê duyệt nhiều bước, quorum và thứ tự
+## 12. Multi-Stage Approvals, Quorums, and Ordering
 
-Một access request nhạy cảm có thể cần:
+A sensitive access request may require:
 
-1. Manager xác nhận **nhu cầu công việc**.
-2. Data Owner xác nhận **quyền vào dữ liệu**.
-3. Security xác nhận **rủi ro và SoD**.
-4. PAM/Platform xác nhận **cách cấp đặc quyền**.
+1. Manager confirms **business necessity**.
+2. Data Owner confirms **access to data**.
+3. Security confirms **risk and SoD**.
+4. PAM/Platform confirms **privileged provisioning method**.
 
-### 12.1. Chuỗi và song song
+### 12.1. Sequential and Parallel
 
 ```mermaid
 flowchart TD
@@ -294,17 +294,17 @@ flowchart TD
     T --> V["Readback and verify"]
 ```
 
-Một số hệ thống yêu cầu **tất cả approvers (AND)**, một số có quorum **k trên n** hoặc hai nhánh độc lập. Phải định nghĩa chính xác, không lấy “ít nhất một APPROVE” cho mọi trường hợp.
+Some systems require **all approvers (AND)**, others a **k-of-n** quorum or two independent branches. Define precisely rather than applying "at least one APPROVE" everywhere.
 
-### 12.2. Evidence cho từng stage
+### 12.2. Evidence per Stage
 
-Mỗi stage có `stage_id`, policy/approver selection, decision, decision time, comment/reason và outcome. Final decision cần ghi **các stage bắt buộc đã hoàn tất** tại version tương ứng.
+Each stage has `stage_id`, policy/approver selection, decision, decision time, comment/reason, and outcome. The final decision must record **which mandatory stages completed** at the matching version.
 
-### 12.3. Không ghép decision của hai request khác nhau
+### 12.3. Never Merge Decisions Across Distinct Requests
 
-Khi request bị sửa resource/scope sau stage một, approval cũ có thể **không còn ràng buộc với nội dung mới**. Workflow cần invalidate/re-request phù hợp, không cộng approval của request A vào request B.
+When a request's resource/scope is edited after stage one, prior approvals may **no longer bind to the new content**. Workflows must invalidate/re-request properly, never combining request A's approval onto request B.
 
-## 13. Vòng đời của một approval decision
+## 13. Lifecycle of an Approval Decision
 
 ```mermaid
 stateDiagram-v2
@@ -331,13 +331,13 @@ stateDiagram-v2
     VERIFIED --> [*]
 ```
 
-**State machine minh họa**, không phải trạng thái chuẩn của mọi sản phẩm. Approval workflow có thể hỗ trợ sửa, rút, hết hạn, re-open, escalation và exception theo policy.
+**Illustrative state machine**, not standard statuses for every product. Approval workflows may support editing, withdrawing, expiring, reopening, escalation, and exceptions per policy.
 
-### 13.1. Không viết đè lịch sử
+### 13.1. Never Overwrite History
 
-Nếu request được APPROVED rồi WITHDRAWN trước khi cấp quyền, cần giữ **cả hai events** và current status. Không sửa dòng decision lịch sử thành “chưa từng được duyệt”.
+If a request is APPROVED then WITHDRAWN prior to provisioning, preserve **both events** and the current status. Never edit the historical decision row to say "never approved".
 
-## 14. Kiến trúc tham chiếu quản lý approval evidence
+## 14. Reference Architecture for Managing Approval Evidence
 
 ```mermaid
 flowchart TD
@@ -360,33 +360,33 @@ flowchart TD
     AUD --> SIEM["Detection / reporting / auditors"]
 ```
 
-### 14.1. Lưu evidence và provisioning task có thể ở hệ thống khác
+### 14.1. Evidence and Provisioning Tasks Can Reside in Separate Systems
 
-Không cần mọi thành phần chung một database. Quan trọng là **source event, request ID, decision ID, correlation ID, immutable history, policy version và target verification reference** nối được với nhau.
+All components need not share one database. What matters is that **source events, request IDs, decision IDs, correlation IDs, immutable history, policy versions, and target verification references** link together cleanly.
 
-## 15. Schema dữ liệu cho approval evidence
+## 15. Data Schema for Approval Evidence
 
-| Nhóm | Trường tham khảo | Ý nghĩa |
+| Group | Reference Fields | Meaning |
 |---|---|---|
-| Request | `request_id`, `request_version`, `submitted_at` | Nhận dạng đề nghị |
-| Subject | `beneficiary_id`, `relationship_id`, `tenant_id` | Người hoặc workload bị tác động |
-| Scope | `resource_id`, `role_id`, `role_version`, `action` | Chính xác quyền nào |
-| Reason | `justification_ref`, `reason_code` | Căn cứ nghiệp vụ |
-| Initiator | `requester_id`, `request_source` | Ai đề nghị |
-| Decision | `approval_id`, `stage_id`, `decision` | Quyết định nào |
-| Approver | `approver_id`, `authority_ref`, `delegation_id` | Thẩm quyền |
-| Session | `authn_event_ref`, `step_up_ref` | Bảo đảm actor |
-| Policy | `policy_id`, `policy_version`, `sod_result` | Quy tắc đã áp |
-| Times | `decided_at`, `valid_from`, `expires_at` | Hiệu lực |
-| Governance | `exception_id`, `compensating_controls` | Ngoại lệ có giới hạn |
-| Execution | `task_id`, `operation_id`, `target_system_id` | Thực thi |
-| Verification | `verified_at`, `evidence_ref`, `coverage` | Tác động đã quan sát |
-| Integrity | `event_id`, `record_version`, `integrity_ref` | Truy vết và kiểm tra |
-| Linkage | `correlation_id`, `causation_id`, `source_event_id` | Chuỗi nghiệp vụ |
+| Request | `request_id`, `request_version`, `submitted_at` | Identify the request |
+| Subject | `beneficiary_id`, `relationship_id`, `tenant_id` | Affected person or workload |
+| Scope | `resource_id`, `role_id`, `role_version`, `action` | Exact permission |
+| Reason | `justification_ref`, `reason_code` | Business basis |
+| Initiator | `requester_id`, `request_source` | Who initiated |
+| Decision | `approval_id`, `stage_id`, `decision` | Which decision |
+| Approver | `approver_id`, `authority_ref`, `delegation_id` | Authority |
+| Session | `authn_event_ref`, `step_up_ref` | Actor assurance |
+| Policy | `policy_id`, `policy_version`, `sod_result` | Applied rules |
+| Times | `decided_at`, `valid_from`, `expires_at` | Validity |
+| Governance | `exception_id`, `compensating_controls` | Bounded exceptions |
+| Execution | `task_id`, `operation_id`, `target_system_id` | Execution |
+| Verification | `verified_at`, `evidence_ref`, `coverage` | Observed effect |
+| Integrity | `event_id`, `record_version`, `integrity_ref` | Traceability and verification |
+| Linkage | `correlation_id`, `causation_id`, `source_event_id` | Business chain |
 
-**Một schema không nên có field yêu cầu lưu raw password, OTP, token, private key hoặc bản sao giấy tờ chỉ vì “kiểm toán cần mọi dữ liệu”.**
+**A schema should never require fields storing raw passwords, OTPs, tokens, private keys, or ID document copies just because "audit needs all data".**
 
-## 16. Ví dụ JSON của một approval decision
+## 16. JSON Example of an Approval Decision
 
 ```json
 {
@@ -434,13 +434,13 @@ Không cần mọi thành phần chung một database. Quan trọng là **source
 }
 ```
 
-Đây là **dữ liệu giả định** và **schema minh họa**, không phải chuẩn bắt buộc. Event ghi **approval đã được lưu**, chưa ghi `ACCESS_VERIFIED`. Không lưu `Authorization` header hoặc nội dung token chứng minh phiên.
+This is **fictional data** and an **illustrative schema**, not a mandatory standard. The event records **approval saved**, not `ACCESS_VERIFIED`. Do not store `Authorization` headers or session proof token contents.
 
-## 17. Bằng chứng phải gắn với request snapshot và version
+## 17. Evidence Must Bind to Request Snapshot and Version
 
-Approval chỉ có ý nghĩa đối với **nội dung approver đã xem**.
+An approval only carries meaning for **the exact content the approver saw**.
 
-Ví dụ:
+Example:
 
 ```text
 Request v1: role=report_reader, scope=project-P1
@@ -454,93 +454,93 @@ Required behavior:
   Do not reuse v1 approval for expanded entitlement.
 ```
 
-### 17.1. Snapshot nên bao gồm
+### 17.1. Snapshot Should Include
 
 - Role/entitlement definition version.
-- Scope/resource/tenant chính xác.
-- Effective permission summary và risk tier.
+- Exact scope/resource/tenant.
+- Effective permission summary and risk tier.
 - Policy/approval workflow version.
 - SoD status.
-- Identity/HR relationship và authority source version.
+- Identity/HR relationship and authority source version.
 - Requested start/end, business purpose.
-- Danh sách các stage bắt buộc.
+- List of mandatory stages.
 
-### 17.2. Snapshot không thay current-state check
+### 17.2. Snapshot Does Not Replace Current-State Checks
 
-Snapshot lưu **những gì đã được duyệt**. Trước thực thi phải kiểm tra **nguồn trạng thái hiện hành**; approval cũ không thể giữ quyền sau Leaver hoặc khi policy đã cấm.
+Snapshots preserve **what was approved**. Prior to execution, check **authoritative current state**; old approvals cannot retain access after Leaver or when policy now forbids it.
 
-## 18. Policy version và “đúng theo luật nào?”
+## 18. Policy Version and "Valid Under Which Rule?"
 
-Một decision có thể hợp lệ ngày 01/11 theo `POLICY-v5`, nhưng ngày 15/11 policy thay thành `v6` cấm role ấy.
+A decision may be valid on Nov 1 under `POLICY-v5`, yet on Nov 15 policy changes to `v6` forbidding that role.
 
-Admin evidence cần lưu:
+Admin evidence must store:
 
-1. `policy_id` và `policy_version` khi request/decision.
-2. Input attributes và SoD/role mapping version tại thời điểm đó.
-3. Quy tắc xử lý **policy change before execution**.
-4. Source of truth cho trạng thái JML hiện hành.
-5. Ai thay policy và change approval/audit của policy.
-6. Cơ chế tạo review mới nếu entitlement/risk thay đổi.
+1. `policy_id` and `policy_version` at request/decision time.
+2. Input attributes and SoD/role mapping versions at that time.
+3. Rules handling **policy change before execution**.
+4. Source of truth for current JML state.
+5. Who modified the policy and policy change approvals/audits.
+6. Mechanisms triggering re-review if entitlements/risk change.
 
-### 18.1. Không mặc định mọi approval cũ đều “sai” khi policy đổi
+### 18.1. Do Not Assume All Old Approvals Turn "Invalid" Upon Policy Change
 
-Chính sách có thể có **quy định chuyển tiếp** rõ ràng. Tuy nhiên hệ thống phải đánh giá điều kiện chuyển tiếp **đã được phê duyệt**, không tùy ý tiếp tục dùng approval cũ.
+Policies may contain explicit **grandfathering/transition rules**. However, systems must evaluate **approved transition conditions**, rather than arbitrarily continuing to reuse old approvals.
 
-### 18.2. Role–Permission mapping có blast radius lớn
+### 18.2. Role–Permission Mappings Have Large Blast Radii
 
-Một role `finance_reader` có thể được mở rộng thêm `report:export` sau khi các user đã được cấp role. Approval cũ cho role version read-only **không tự là bằng chứng approver đã đồng ý quyền export mới**. Cần impact analysis và role governance.
+A role `finance_reader` may be expanded with `report:export` after users already hold the role. Old approvals for the read-only role version **do not prove approvers consented to the new export permission**. Impact analysis and role governance are needed.
 
-## 19. Approval expiry, hiệu lực và time-bound access
+## 19. Approval Expiry, Validity, and Time-Bound Access
 
-Một approval có thể có **hạn được sử dụng để thực thi**, còn entitlement đã cấp có **hạn hiệu lực riêng**.
+An approval may have an **execution window**, while the provisioned entitlement has its own **access expiration**.
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 |---|---|
-| `requested_at` | Yêu cầu được tạo |
-| `decided_at` | Approver quyết định |
-| `approval_expires_at` | Sau mốc này không được dùng approval để thực thi nếu policy yêu cầu |
-| `access_valid_from` | Bắt đầu cho phép quyền |
-| `access_expires_at` | Quyền phải hết hiệu lực |
-| `task_dispatched_at` | Connector được gọi |
-| `target_applied_at` | Target xác nhận cập nhật |
-| `verified_at` | Đã đọc lại quyền |
-| `exception_expires_at` | Ngoại lệ hết thời hạn |
+| `requested_at` | Request created |
+| `decided_at` | Approver decided |
+| `approval_expires_at` | After this milestone, approval cannot be used to execute if policy requires |
+| `access_valid_from` | Access starts being permitted |
+| `access_expires_at` | Access must expire |
+| `task_dispatched_at` | Connector invoked |
+| `target_applied_at` | Target confirmed update |
+| `verified_at` | Permissions read back |
+| `exception_expires_at` | Exception expired |
 
-### 19.1. Tránh “phê duyệt một lần, dùng vĩnh viễn”
+### 19.1. Avoid "Approve Once, Use Forever"
 
-Một approval cho quyền production trong ca trực không nên trở thành căn cứ cấp lại quyền sau nhiều tháng chỉ vì ticket vẫn ở trạng thái APPROVED.
+An approval for production access during an on-call shift must not become justification to re-grant access months later simply because the ticket still reads APPROVED.
 
-### 19.2. Hết hạn entitlement cần enforcement
+### 19.2. Entitlement Expiration Requires Enforcement
 
-Ghi `access_expires_at` trong form nhưng không có job thu hồi hoặc policy PEP thực thi expiry thì quyền vẫn còn. Bằng chứng cần nối **expiration trigger → revoke task → target readback**.
+Recording `access_expires_at` on a form without a revocation job or PEP policy enforcing expiry leaves access active. Evidence must link **expiration trigger → revoke task → target readback**.
 
-## 20. APPROVE, REJECT, REQUEST_INFO, WITHDRAW và EXCEPTION
+## 20. APPROVE, REJECT, REQUEST_INFO, WITHDRAW, and EXCEPTION
 
-| Decision | Ý nghĩa | Bằng chứng nên ghi |
+| Decision | Meaning | Evidence to Record |
 |---|---|---|
-| **APPROVE** | Đồng ý trong scope và điều kiện nhất định | Authority, scope, lý do, thời gian |
-| **REJECT** | Không cho phép nhu cầu đề nghị | Reviewer, reason code, context |
-| **REQUEST_INFO** | Chưa đủ dữ liệu để quyết định | Trường còn thiếu, người cung cấp, deadline |
-| **WITHDRAW** | Request bị chủ thể có quyền rút | Actor, thời gian, trạng thái cấp quyền |
-| **EXPIRE** | Review/request hết hạn chưa được chốt | Deadline, escalation, kết quả |
-| **DELEGATE** | Chuyển quyền xem xét có giới hạn | Delegation authority và validity |
-| **EXCEPTION_REQUEST** | Xin cho phép ngoài policy thông thường | Risk/compensating controls/expiry |
-| **AUTO_APPROVE** | Rule hệ thống quyết định trong phạm vi | Rule ID/version, inputs, outcome |
-| **OVERRIDE** | Vượt quy trình thông thường nếu được phép | Emergency authority, lý do và hậu kiểm |
+| **APPROVE** | Consented within defined scope and conditions | Authority, scope, reason, timestamps |
+| **REJECT** | Disallowed requested need | Reviewer, reason code, context |
+| **REQUEST_INFO** | Insufficient data to decide | Missing fields, provider, deadline |
+| **WITHDRAW** | Request retracted by authorized subject | Actor, time, provisioning state |
+| **EXPIRE** | Review/request timed out undecided | Deadline, escalation, outcome |
+| **DELEGATE** | Bounded transfer of review duty | Delegation authority and validity |
+| **EXCEPTION_REQUEST** | Requesting allowance outside standard policy | Risk/compensating controls/expiry |
+| **AUTO_APPROVE** | System rule decides within bounds | Rule ID/version, inputs, outcome |
+| **OVERRIDE** | Bypassing normal process when allowed | Emergency authority, reason, and post-review |
 
-### 20.1. Im lặng không phải đồng ý
+### 20.1. Silence Is Not Consent
 
-Một reviewer không trả lời trước hạn **không nên tự được biến thành APPROVE** trừ khi có một cơ chế/phạm vi mặc định được policy quy định rõ và phù hợp rủi ro. Với quyền nhạy cảm, cách an toàn thường là escalation/deny pending review.
+A non-responsive reviewer before deadline **should not automatically convert to APPROVE** unless an explicit policy-defined and risk-appropriate default exists. For sensitive access, the safe approach is typically escalation/deny pending review.
 
-### 20.2. REJECT cũng cần audit
+### 20.2. REJECT Also Requires Auditing
 
-Đôi khi nhiều lần cố xin privileged role bị từ chối là tín hiệu hành vi đáng điều tra. Không chỉ lưu approvals thành công.
+Repeated denied attempts to request privileged roles can be an investigative behavioral signal. Do not log only successful approvals.
 
-## 21. Approval evidence trong Joiner lifecycle
+## 21. Approval Evidence in the Joiner Lifecycle
 
-Khi một người gia nhập tổ chức, hệ thống có thể tạo identity và cấp role nền theo chính sách, rồi yêu cầu approval cho quyền bổ sung.
+When someone joins an organization, systems may create identities and grant baseline roles per policy, then require approval for extra access.
 
-### 21.1. Chuỗi chứng cứ
+### 21.1. Evidence Chain
 
 ```text
 HRIS_JOINER_CONFIRMED
@@ -555,17 +555,17 @@ HRIS_JOINER_CONFIRMED
   -> TARGET_ROLE_PRESENT_VERIFIED
 ```
 
-### 21.2. Auto-provision baseline có cần approval evidence không?
+### 21.2. Does Auto-Provisioned Baseline Need Approval Evidence?
 
-Không nhất thiết cần người duyệt từng tài khoản nếu policy đã phê duyệt auto-provision. Nhưng cần chứng minh **baseline rule/version**, HR assignment, effective date, desired entitlements và verification. Đây là bằng chứng **policy-driven approval/authorization**, không được bịa thành approval thủ công của manager.
+Per-account human approval is not strictly needed if policy approved auto-provisioning. Yet you must prove **baseline rule/version**, HR assignment, effective date, desired entitlements, and verification. This is **policy-driven approval/authorization evidence**, never fabricated as a manual manager sign-off.
 
-### 21.3. Pre-hire account không tự có quyền production
+### 21.3. Pre-Hire Accounts Do Not Automatically Grant Production Access
 
-Một account được tạo trước ngày bắt đầu có thể chỉ phục vụ chuẩn bị thiết bị. Approval evidence cho quyền nghiệp vụ phải gắn **effective date**, không dùng việc account đã tạo làm căn cứ cấp mọi quyền sớm.
+An account created before the start date may solely support device preparation. Approval evidence for business permissions must bind to the **effective date**, rather than using account existence as justification to grant everything early.
 
-## 22. Approval evidence trong Mover lifecycle
+## 22. Approval Evidence in the Mover Lifecycle
 
-Mover thay vị trí, phòng ban, dự án hoặc loại quan hệ thường cần **cấp role mới và gỡ role cũ**.
+Mover changes positions, departments, projects, or relationship types, typically requiring **granting new roles and removing old roles**.
 
 ```text
 Before: sales_report_exporter
@@ -576,40 +576,40 @@ Actions:
   GRANT finance_report_reader
 ```
 
-### 22.1. Giữ quyền cũ tạm thời
+### 22.1. Retaining Old Access Temporarily
 
-Nếu nhân viên cần bàn giao trong bảy ngày, có thể có request giữ quyền cũ theo policy. Approval phải ghi **old role, resource scope, business justification, owner, new end date, SoD check và nhiệm vụ thu hồi sau hạn**.
+If an employee needs a seven-day handover, a policy-compliant request may retain old access temporarily. The approval must record **old role, resource scope, business justification, owner, new end date, SoD check, and post-expiry revocation task**.
 
-### 22.2. Không thay đổi role mà giữ approval vô hạn
+### 22.2. Never Swap Roles Silently While Keeping Approvals
 
-Nếu request ban đầu duyệt `finance_reader` nhưng task chạy với `finance_admin` do mapping sai, đây là **scope escalation**, phải bị chặn và ghi finding.
+If the original request approved `finance_reader` yet the task runs `finance_admin` due to wrong mapping, this is **scope escalation**, which must be blocked and logged as a finding.
 
-### 22.3. Multi-assignment
+### 22.3. Multi-Assignment
 
-Một người có thể làm hai dự án hợp lệ. Khi một assignment kết thúc, quyền còn căn cứ từ assignment khác không nên bị gỡ bừa. Evidence cần chỉ rõ **grant provenance** và quan hệ nào được chứng nhận.
+One person can validly work on two projects. When one assignment ends, access still grounded in the other assignment should not be blindly deleted. Evidence must show **grant provenance** and which relationship is certified.
 
-## 23. Approval evidence trong Leaver lifecycle
+## 23. Approval Evidence in the Leaver Lifecycle
 
-Khi HRIS/VMS/sponsor xác nhận Leaver, việc gỡ quyền phải được kích hoạt theo policy và thời điểm có hiệu lực.
+When HRIS/VMS/sponsor confirms a Leaver, access removal must trigger per policy and effective time.
 
-### 23.1. Không đợi approval để thu hồi bắt buộc
+### 23.1. Do Not Wait for Approval to Perform Mandatory Revocations
 
-Một sự kiện Leaver đã xác thực có thể là **nguồn thẩm quyền đủ để tự động revoke** account/role/token theo chính sách. Không tạo workflow yêu cầu một manager “duyệt cho nghỉ quyền” khiến offboarding bị treo.
+An authenticated Leaver event can serve as **sufficient authority to auto-revoke** accounts/roles/tokens per policy. Do not build workflows forcing a manager to "approve revoking access" that stall offboarding.
 
-Bằng chứng nên có:
+Required evidence:
 
 - Source Leaver event ID/effective time.
 - Identity/relationship IDs, target accounts.
-- Policy quyết định disable/revoke.
-- Tác vụ IdP/SCIM/PAM/token/session.
-- Kết quả và phạm vi readback.
-- Exception chưa xử lý có owner và hạn.
+- Policy driving disable/revoke.
+- IdP/SCIM/PAM/token/session tasks.
+- Readback results and scope.
+- Open exceptions with owners and expiries.
 
-### 23.2. Nếu cần giữ quyền sau Leaver?
+### 23.2. What If Access Must Be Retained Post-Leaver?
 
-Chỉ có thể theo **cơ chế ngoại lệ được chính sách cho phép**, với authority rõ, scope/TTL tối thiểu, kiểm soát bù và audit độc lập. Approval khi còn làm việc **không tự kéo dài** sau ngày kết thúc quan hệ.
+Only via a **policy-permitted exception mechanism**, with clear authority, minimal scope/TTL, compensating controls, and independent audit. Pre-departure employment approvals **do not automatically extend** past relationship end.
 
-### 23.3. Ngăn stale approval
+### 23.3. Blocking Stale Approvals
 
 ```text
 08:00  Manager approves finance_reader
@@ -618,11 +618,11 @@ Chỉ có thể theo **cơ chế ngoại lệ được chính sách cho phép**,
 Expected: DENY / SUPERSEDED, not GRANT.
 ```
 
-Worker phải kiểm tra trạng thái **hiện hành** trước khi thực thi, ngay cả khi approval trước đó là thật.
+Workers must verify **current state** prior to execution, even when the earlier approval was genuine.
 
-## 24. Access request: evidence từ đề nghị tới quyền được cấp
+## 24. Access Requests: Evidence from Request to Provisioned Access
 
-Một access request có thể trải qua nhiều actor và hệ thống.
+An access request can traverse multiple actors and systems.
 
 ```mermaid
 sequenceDiagram
@@ -651,65 +651,65 @@ sequenceDiagram
     C->>E: TARGET_VERIFIED or exception
 ```
 
-### 24.1. Không coi ticket đóng là quyền đã cấp
+### 24.1. Do Not Treat a Closed Ticket as Provisioned Access
 
-Một workflow ticket có thể ở trạng thái DONE nhưng target SCIM chưa phản ánh quyền. Evidence cần bao gồm **target operation và verification** thay vì chỉ kết quả duyệt.
+A workflow ticket may read DONE while target SCIM does not yet reflect the permission. Evidence must cover **target operations and verification** rather than just approval outcomes.
 
-## 25. Access review và recertification: attestation evidence
+## 25. Access Review and Recertification: Attestation Evidence
 
-Trong recertification, reviewer xác nhận **quyền đang tồn tại có còn phù hợp hay không**, không phải phê duyệt một request cấp mới.
+In recertification, reviewers confirm **whether existing permissions remain appropriate**, rather than approving new grant requests.
 
-| Quyết định review | Evidence cần có | Hành động sau |
+| Review Decision | Required Evidence | Subsequent Action |
 |---|---|---|
-| **KEEP** | Quyền hiệu lực, role/scope, reviewer, lý do, snapshot | Attestation có hiệu lực có giới hạn |
-| **REVOKE** | Quyền không còn cần, nguồn grant, reason | Target revoke + readback |
-| **MODIFY** | Scope/role cần thay | Gỡ quyền cũ, cấp quyền mới có căn cứ |
-| **INVESTIGATE** | Dữ liệu thiếu/mâu thuẫn | Owner, deadline, kiểm tra bổ sung |
-| **EXCEPTION** | Quyền đặc biệt được giữ có hạn | Independent approval, compensating controls |
+| **KEEP** | Effective permissions, role/scope, reviewer, rationale, snapshot | Time-bound attestation |
+| **REVOKE** | Permission no longer needed, grant source, reason | Target revoke + readback |
+| **MODIFY** | Scope/role needing adjustment | Remove old access, grant justified new access |
+| **INVESTIGATE** | Missing/conflicting data | Owner, deadline, additional checks |
+| **EXCEPTION** | Special access kept with time limit | Independent approval, compensating controls |
 
-### 25.1. Không coi số lượng KEEP là bằng chứng mạnh
+### 25.1. Do Not Treat High KEEP Counts as Strong Evidence
 
-Một reviewer bấm KEEP hàng nghìn dòng không biết role là gì có thể là **rubber-stamping**. Nên hiển thị effective permission set, access usage khi đáng tin, risk, manager/owner và lịch sử Mover.
+A reviewer clicking KEEP on thousands of rows without understanding the roles may be **rubber-stamping**. Display effective permission sets, reliable access usage, risk, manager/owner, and Mover history.
 
-### 25.2. Review snapshot và trạng thái mới nhất
+### 25.2. Review Snapshots and Latest State
 
-Reviewer cần biết đã xem **snapshot nào**. Nhưng trước khi thực thi REVOKE/MODIFY hoặc dùng KEEP làm căn cứ, hệ thống phải đối chiếu **current JML/policy/role version** để tránh quyết định lỗi thời.
+Reviewers need to know **which snapshot** they inspected. Yet before executing REVOKE/MODIFY or relying on KEEP, systems must reconcile against **current JML/policy/role versions** to avoid stale decisions.
 
-## 26. Privileged access, PAM và JIT approval evidence
+## 26. Privileged Access, PAM, and JIT Approval Evidence
 
-Quyền admin sản xuất có thể cần **request có thời hạn, step-up, phê duyệt độc lập và kiểm toán phiên**.
+Production admin permissions may require **time-bound requests, step-up auth, independent approvals, and session audits**.
 
-### 26.1. Phân biệt các giai đoạn
+### 26.1. Distinguishing Stages
 
-| Giai đoạn | Bằng chứng |
+| Stage | Evidence |
 |---|---|
-| Role **eligible** | Người đủ điều kiện xin quyền JIT |
-| Role **activation requested** | Ai xin, tài nguyên, mục đích, TTL |
+| Role **eligible** | Who qualifies to request JIT privileges |
+| Role **activation requested** | Who requested, resource, purpose, TTL |
 | Role **activation approved** | Authority, scope, SoD, step-up |
-| Role **activated** | Target/PAM xác nhận trạng thái active |
+| Role **activated** | Target/PAM confirms active state |
 | **Privileged session started** | Session/broker reference |
-| **Session ended** | Kết thúc phiên theo cơ chế |
-| **Privilege expired/revoked** | Policy TTL và target readback |
+| **Session ended** | Session terminated per mechanism |
+| **Privilege expired/revoked** | Policy TTL and target readback |
 
-APPROVED không chứng minh session đã mở; PAM session ENDED không tự chứng minh **API key checkout hoặc quyền được gán độc lập** đã bị thu hồi.
+APPROVED does not prove a session opened; PAM session ENDED does not automatically prove **API key checkouts or independently assigned rights** were revoked.
 
-### 26.2. Break-glass
+### 26.2. Break-Glass
 
-Quyền khẩn cấp có thể không chờ đầy đủ pre-approval nếu policy cho phép. Evidence cần ghi **incident, actor, scope, thời gian, cảnh báo và hậu kiểm độc lập**. Không gán giả một approval diễn ra trước trong khi thực tế chỉ có hậu kiểm.
+Emergency access may bypass full pre-approval if policy allows. Evidence must record **incident, actor, scope, timestamps, alerts, and independent post-review**. Never fabricate a pre-approval timestamp when only post-use review occurred.
 
-## 27. Non-human accounts và approval evidence của service identity
+## 27. Non-Human Accounts and Service Identity Approval Evidence
 
-NHA/workload có thể cần quyền cloud, API key, mTLS certificate, DB role và vault secret.
+NHAs/workloads may require cloud permissions, API keys, mTLS certificates, DB roles, and vault secrets.
 
-### 27.1. Ai phê duyệt?
+### 27.1. Who Approves?
 
-- Business/service owner xác nhận workload còn purpose.
-- Target/data owner xác nhận resource/action scope.
-- Security/Platform đánh giá trust/credential/risk.
-- Quản trị đặc quyền áp SoD/JIT theo policy.
-- Automation có thể áp **preapproved rule**, không cần email approval cho mỗi token ngắn hạn.
+- Business/service owner confirms the workload retains purpose.
+- Target/data owner confirms resource/action scope.
+- Security/Platform evaluates trust/credentials/risk.
+- Privileged governance enforces SoD/JIT per policy.
+- Automation can apply **preapproved rules**, avoiding email approvals for each short-lived token.
 
-### 27.2. Bằng chứng cho credential issuance
+### 27.2. Evidence for Credential Issuance
 
 ```text
 service_identity_id = svc-report-sync
@@ -721,37 +721,37 @@ issued_by          = trusted-issuer
 result             = ISSUED, not "all access verified"
 ```
 
-**Không đưa API key, password, private key hoặc bearer token vào evidence**. Lưu credential ref, version, issuer, quyền và ngày hết hạn.
+**Never include API keys, passwords, private keys, or bearer tokens in evidence.** Store credential refs, versions, issuers, scopes, and expiration dates.
 
 ### 27.3. Owner Mover/Leaver
 
-Khi kỹ sư quản lý NHA nghỉ việc, evidence phải chứng minh **quyền quản trị cá nhân được thu hồi**, owner service được chuyển hợp lệ và credential từng có nguy cơ lộ được đánh giá/rotate. Không tự xóa workload sản xuất còn hợp lệ.
+When an engineer managing an NHA leaves, evidence must prove **personal admin permissions were revoked**, service ownership transferred validly, and potentially exposed credentials were evaluated/rotated. Never blindly delete valid production workloads.
 
-## 28. IdP, MFA, SSO và phiên phê duyệt
+## 28. IdP, MFA, SSO, and Approval Sessions
 
-Approval portal thường sử dụng IdP/SSO, nhưng **đăng nhập thành công** chỉ là một phần của quyết định.
+Approval portals typically use IdP/SSO, yet **successful login** is only one part of a decision.
 
-| Thành phần | Vai trò với approval evidence | Không tự chứng minh |
+| Component | Role in Approval Evidence | Does Not Prove on Its Own |
 |---|---|---|
-| **IdP** | Identity, authentication event, account status | Approver có thẩm quyền với resource |
-| **SSO/SAML/OIDC** | Session hoặc claims từ authentication flow | Nội dung request đã được xem/duyệt |
-| **MFA/step-up** | Assurance cho hành động nhạy cảm | Decision không vi phạm SoD |
-| **RBAC** | Vai trò quản trị/approver | Delegation còn hiệu lực |
-| **ABAC/PBAC** | Scope, risk, tenant và policy conditions | Target thực tế đã cấp/gỡ quyền |
-| **SCIM/API** | Provisioning/remediation | Approval đã hợp lệ |
-| **PAM** | Privileged activation/session evidence | Các đường privileged khác đã bị thu hồi |
+| **IdP** | Identity, auth event, account status | Approver has authority over the resource |
+| **SSO/SAML/OIDC** | Session or claims from auth flow | Request content was viewed/approved |
+| **MFA/step-up** | Assurance for sensitive actions | Decision does not violate SoD |
+| **RBAC** | Admin/approver role | Delegation remains valid |
+| **ABAC/PBAC** | Scope, risk, tenant, and policy conditions | Target actually granted/removed rights |
+| **SCIM/API** | Provisioning/remediation | Approval was valid |
+| **PAM** | Privileged activation/session evidence | Other privileged paths were revoked |
 
-### 28.1. Không lưu SSO token làm bằng chứng
+### 28.1. Do Not Store SSO Tokens as Evidence
 
-Lưu `authn_event_ref` hoặc `session_ref` có bảo vệ; không xuất raw ID token, refresh token hay SAML assertion vào audit package.
+Keep protected `authn_event_ref` or `session_ref`; never export raw ID tokens, refresh tokens, or SAML assertions into audit packages.
 
-### 28.2. Phiên approver bị thu hồi
+### 28.2. Revoked Approver Sessions
 
-Nếu admin bị disable hoặc phiên bị compromise trong lúc review, hệ thống cần **chặn quyết định mới và xem xét các quyết định khả nghi** theo runbook. Không suy từ log portal 200 rằng mọi approval đều hợp lệ.
+If an admin is disabled or a session compromised mid-review, systems must **block new decisions and review suspect decisions** per runbooks. Do not infer from HTTP 200 portal logs that every approval was valid.
 
-## 29. SCIM/API: approval evidence nối với target provisioning
+## 29. SCIM/API: Linking Approval Evidence to Target Provisioning
 
-Ví dụ connector sau approval hợp lệ cần gỡ một thành viên khỏi SCIM group:
+Example connector post-valid-approval removing a member from a SCIM group:
 
 ```http
 PATCH /scim/v2/Groups/group-finance-export HTTP/1.1
@@ -770,9 +770,9 @@ Content-Type: application/scim+json
 }
 ```
 
-Đây là **ví dụ minh họa**: target cần hỗ trợ SCIM Group PATCH/filter tương ứng. Raw Authorization header không được lưu trong bằng chứng.
+This is an **illustrative example**: targets must support the corresponding SCIM Group PATCH/filter. Raw Authorization headers must never be saved in evidence.
 
-### 29.1. Các mốc cần ghi
+### 29.1. Milestones to Record
 
 ```text
 REQUEST_APPROVED
@@ -783,34 +783,34 @@ REQUEST_APPROVED
   -> TARGET_EFFECTIVE_PERMISSION_RECHECKED
 ```
 
-### 29.2. Role local có thể vẫn còn
+### 29.2. Local Roles May Persist
 
-SaaS có thể có **direct role, local group, token hoặc session** không nằm trong SCIM. Vì vậy approval evidence và remediation package phải nêu rõ **coverage**, không tự kết luận mọi quyền đã mất khi một membership được gỡ.
+SaaS apps can have **direct roles, local groups, tokens, or sessions** outside SCIM. Thus approval evidence and remediation packages must state **coverage**, never concluding all access vanished when one membership was removed.
 
-## 30. Approval evidence và effective access: kết thúc ở đâu?
+## 30. Approval Evidence and Effective Access: Where Does It End?
 
-Phân biệt bốn mức bằng chứng:
+Distinguish four evidence tiers:
 
-| Mức | Mô tả | Ví dụ |
+| Tier | Description | Example |
 |---|---|---|
-| **Decision evidence** | Người/engine có thẩm quyền đã chấp thuận | APPROVED + policy version |
-| **Command evidence** | IAM đã gửi thao tác | Task/SCIM PATCH dispatched |
-| **Target state evidence** | Target trả/đọc được trạng thái thay đổi | Account `active=false` |
-| **Effective access evidence** | Quyền thực sự bị giới hạn trong phạm vi đã xác minh | Role local vắng mặt, API denied theo policy |
+| **Decision evidence** | Authorized person/engine consented | APPROVED + policy version |
+| **Command evidence** | IAM dispatched operation | Task/SCIM PATCH dispatched |
+| **Target state evidence** | Target returned/read back changed state | Account `active=false` |
+| **Effective access evidence** | Access actually constrained within verified scope | Local role absent, API denied per policy |
 
-### 30.1. Không coi APPROVED là dấu chấm hết
+### 30.1. Do Not Treat APPROVED as the Finish Line
 
-Một quyết định giữ/thu hồi quyền có thể dẫn tới hàng loạt tác vụ tại IdP, SaaS, PAM và credential issuers. **Evidence package cuối phải chỉ ra phần đã xác minh, phần chưa và người xử lý tiếp**.
+A keep/revoke decision can spawn numerous tasks across IdP, SaaS, PAM, and credential issuers. **The final evidence package must specify verified parts, unverified parts, and next owners.**
 
-### 30.2. Xác minh phải an toàn
+### 30.2. Verification Must Be Safe
 
-Không thử quyền production bằng giao dịch phá hủy để xem có bị chặn không. Có thể dùng **read-only access inspection, non-destructive authorization probes, target API readback** và các kiểm chứng được phê duyệt.
+Never test production permissions using destructive transactions just to see if blocked. Use **read-only access inspection, non-destructive authorization probes, target API readbacks**, and approved checks.
 
-## 31. Stale approval, TOCTOU và kiểm tra tại thời điểm thực thi
+## 31. Stale Approvals, TOCTOU, and Execution-Time Checks
 
-**Time-of-check vs time-of-use (TOCTOU)** xảy ra khi điều kiện được duyệt không còn đúng vào lúc connector thực thi.
+**Time-of-check vs. time-of-use (TOCTOU)** occurs when approved conditions no longer hold at connector execution time.
 
-Ví dụ:
+Example:
 
 ```text
 09:00 Manager APPROVES production_reader for I-1042
@@ -819,101 +819,101 @@ Ví dụ:
 09:05 Expected: SUPERSEDED / DENY, not GRANT
 ```
 
-### 31.1. Cơ chế giảm rủi ro
+### 31.1. Risk-Reduction Controls
 
-1. Gắn `request_version`, `policy_version`, `role_version`.
-2. Trước GRANT, đọc current identity relationship/entitlements.
-3. Kiểm tra approval chưa expired/withdrawn/revoked.
-4. Kiểm tra actor authority và điều kiện SoD nếu policy yêu cầu hiệu lực tiếp tục.
-5. Kiểm tra request vẫn gắn đúng account/tenant.
-6. Ngăn grant nếu role definition đã đổi ngoài scope phê duyệt.
-7. Dùng optimistic concurrency và idempotency.
-8. Đánh dấu `SUPERSEDED` khi JML/policy mới đã phủ định yêu cầu.
-9. Lưu event vì sao việc thực thi bị chặn.
-10. Không replay stale grant sau Leaver hoặc service decommission.
+1. Attach `request_version`, `policy_version`, `role_version`.
+2. Before GRANT, read current identity relationships/entitlements.
+3. Verify approval is not expired/withdrawn/revoked.
+4. Check actor authority and SoD conditions if policy requires continuing validity.
+5. Verify request still binds to the exact account/tenant.
+6. Block grants if role definition changed beyond approved scope.
+7. Use optimistic concurrency and idempotency.
+8. Mark `SUPERSEDED` when newer JML/policy negates the request.
+9. Record an event explaining why execution was blocked.
+10. Never replay stale grants after Leaver or service decommission.
 
-### 31.2. Bằng chứng cũ vẫn cần giữ
+### 31.2. Preserve Old Evidence
 
-Quyết định APPROVE cũ có thể là sự kiện lịch sử **đúng ở thời điểm nó xảy ra**; khi bị superseded, ghi một event mới thay vì xóa/sửa sự thật cũ.
+An old APPROVE decision may be a historical fact **accurate at the time it occurred**; when superseded, emit a new event rather than deleting/altering past facts.
 
-## 32. Retry, duplicate approval và concurrency
+## 32. Retries, Duplicate Approvals, and Concurrency
 
-Các tình huống phổ biến:
+Common scenarios:
 
-- Người duyệt bấm hai lần do giao diện chậm.
-- Mobile và web cùng gửi cùng một quyết định.
-- Approver A đồng ý trong khi approver B từ chối.
-- Approval callback được gửi lại từ queue.
-- Connector timeout rồi retry.
-- Request bị chỉnh version trong lúc reviewer đang mở form.
+- Approver double-clicks due to slow UI.
+- Mobile and web submit the same decision together.
+- Approver A approves while Approver B rejects.
+- Approval callback redelivered from queue.
+- Connector times out then retries.
+- Request version edited while reviewer has the form open.
 
-### 32.1. Biện pháp
+### 32.1. Controls
 
-- Mỗi `decision_event_id` duy nhất, liên kết `request_id + version + stage`.
-- Idempotency key với thao tác chốt decision nếu hỗ trợ.
-- State transition dùng **compare-and-swap/transaction**.
-- Không cho decision đồng thời tạo trạng thái cuối mâu thuẫn.
-- Multi-stage workflow định nghĩa rõ rule ALL/ANY/quorum/ordering.
-- Mỗi retry phải lưu attempt mới nếu có ý nghĩa, không tự phát grant hai lần.
-- Khi timeout, đọc lại decision/target state trước khi ghi/thi hành thêm.
-- Lưu audit event **ngay cả khi request bị conflict** (với privacy controls).
+- Unique `decision_event_id` tied to `request_id + version + stage`.
+- Idempotency keys for finalizing decisions where supported.
+- State transitions via **compare-and-swap/transactions**.
+- Prevent concurrent decisions from leaving conflicting final states.
+- Multi-stage workflows explicitly define ALL/ANY/quorum/ordering rules.
+- Meaningful retries store new attempts without double-granting.
+- On timeout, read back decision/target state before writing/executing further.
+- Store audit events **even on conflicting requests** (with privacy controls).
 
-### 32.2. Approval spam và social engineering
+### 32.2. Approval Spam and Social Engineering
 
-Người dùng liên tục gửi yêu cầu tới nhiều approvers để hy vọng ai đó bấm “đồng ý” là một tín hiệu abuse. Cần rate limit, clear owner routing, decision context và detection; không biến một approval ngẫu nhiên thành bypass SoD.
+Users bombarding multiple approvers hoping someone clicks "yes" is an abuse signal. Apply rate limits, clear owner routing, decision context, and detection; never let an accidental approval bypass SoD.
 
-## 33. Phê duyệt qua email/chat/ticket có đủ bằng chứng không?
+## 33. Are Email/Chat/Ticket Approvals Sufficient Evidence?
 
-**Có thể dùng làm nguồn bổ sung**, nhưng độ tin cậy tùy cách xác thực actor, liên kết request, giữ nguyên nội dung và bảo vệ chống giả mạo.
+**They can serve as supplemental sources**, yet trustworthiness depends on actor authentication, request binding, content preservation, and anti-spoofing.
 
-### 33.1. Các câu hỏi kiểm tra
+### 33.1. Verification Questions
 
-- Địa chỉ email có thật sự thuộc approver, hay bị spoof/forward?
-- Approver đã xem đúng **request version và resource scope** chưa?
-- Một nút trong email có bị click nhầm/CSRF/phishing không?
-- Có MFA/step-up khi quyền nhạy cảm không?
-- Nội dung quyết định có được ghi vào audit store dưới identity đáng tin không?
-- Ticket bị chỉnh sau khi phê duyệt có làm mất snapshot không?
-- Có phân biệt “đã đọc” với “đồng ý” không?
+- Does the email address genuinely belong to the approver, or was it spoofed/forwarded?
+- Did the approver view the exact **request version and resource scope**?
+- Could an email button be mis-clicked/CSRFed/phished?
+- Is MFA/step-up required for sensitive access?
+- Is the decision recorded in the audit store under a trusted identity?
+- Can post-approval ticket edits break the snapshot?
+- Are "read" and "consented" clearly distinguished?
 
-### 33.2. Hướng triển khai tốt hơn
+### 33.2. Better Implementation Pattern
 
-Gửi notification chứa **request reference**, nhưng yêu cầu approver mở portal được xác thực và xem **versioned decision context** trước khi quyết định đối với quyền rủi ro cao.
+Send notifications containing a **request reference**, yet require approvers to open an authenticated portal and review **versioned decision context** before deciding high-risk access.
 
-### 33.3. Không tuyên bố mọi “Approve” là chữ ký số
+### 33.3. Never Claim Every "Approve" Is a Digital Signature
 
-Một thao tác click có thể tạo audit evidence, nhưng **không tự tương đương chữ ký số có khả năng chống chối bỏ theo mọi cơ chế pháp lý**. Nếu cần e-signature có giá trị cụ thể, phải áp tiêu chuẩn, key/identity binding và quy định áp dụng.
+A click action can produce audit evidence, yet **does not automatically equal a legally non-repudiable digital signature across all jurisdictions**. If formal e-signatures are required, apply relevant standards, key/identity binding, and applicable rules.
 
-## 34. Tính toàn vẹn của approval evidence
+## 34. Integrity of Approval Evidence
 
-Approval evidence cần chống mất mát, chỉnh sửa hoặc xóa trái phép.
+Approval evidence must resist loss, tampering, or unauthorized deletion.
 
-Các lớp kiểm soát:
+Control layers:
 
-| Biện pháp | Mục đích | Giới hạn |
+| Control | Purpose | Limitations |
 |---|---|---|
-| Append-only events | Giữ lịch sử decision/transitions | Producer vẫn có thể gửi dữ liệu sai |
-| Transactional outbox | Giảm mất event khi DB commit rồi process crash | Cần xử lý duplicate/retry |
-| Write Once Read Many (WORM) | Hạn chế sửa/xóa bằng chứng trong retention | Không tự chứng minh actor hợp lệ |
-| Encryption at rest/in transit | Bảo vệ bí mật và tính riêng tư | Không thay authorization/immutability |
-| Digital signature/MAC | Kiểm tra integrity và nguồn trong trust model | Cần bảo vệ signing keys |
-| Hash chaining | Phát hiện chỉnh sửa các record đã neo bằng chứng | Cần external anchor và xử lý gaps |
-| Independent audit store | Giảm khả năng admin IAM sửa evidence | Cần SoD và kiểm soát admin của kho |
-| Access audit | Ghi ai xem/export/sửa metadata | Không đủ nếu nguồn event không đầy đủ |
+| Append-only events | Preserve decision/transition history | Producers can still send flawed data |
+| Transactional outbox | Reduce event loss on DB commit + crash | Still requires duplicate/retry handling |
+| Write Once Read Many (WORM) | Restrict altering/deleting evidence in retention | Does not itself prove actor was valid |
+| Encryption at rest/in transit | Protect secrets and privacy | Does not replace authorization/immutability |
+| Digital signature/MAC | Verify integrity and source in trust model | Requires protecting signing keys |
+| Hash chaining | Detect edits to anchored records | Requires external anchor and gap handling |
+| Independent audit store | Limit IAM admins altering evidence | Needs SoD and store admin controls |
+| Access audit | Log who viewed/exported/edited metadata | Insufficient if event sources are incomplete |
 
-### 34.1. Hash/signature không chứng minh approval có thẩm quyền
+### 34.1. Hashes/Signatures Do Not Prove Approver Authority
 
-Một event được ký chính xác bởi service đã bị chiếm quyền vẫn có thể mô tả một approval giả. Cần **xác thực actor, kiểm tra authority, policy, SoD và đối soát với IdP/target**.
+A properly signed event from a compromised service can still describe a fake approval. **Authenticate actors, verify authority, policy, SoD, and reconcile against IdP/targets.**
 
-### 34.2. Không viết đè quyết định lịch sử
+### 34.2. Never Overwrite Historical Decisions
 
-Thay vì sửa APPROVED thành REJECTED trong record cũ, ghi `APPROVAL_WITHDRAWN` hoặc `APPROVAL_SUPERSEDED` với causation và timestamp.
+Instead of changing APPROVED to REJECTED in an old record, write `APPROVAL_WITHDRAWN` or `APPROVAL_SUPERSEDED` with causation and timestamp.
 
-## 35. Bằng chứng phê duyệt có thể kiểm chứng bằng chữ ký số
+## 35. Verifiable Approval Evidence Using Digital Signatures
 
-Khi yêu cầu bảo đảm cao, tổ chức có thể dùng **chữ ký số trên canonical approval payload** hoặc ký từng event/batch theo policy.
+When high assurance is required, organizations may use **digital signatures on canonical approval payloads** or sign events/batches per policy.
 
-Một thiết kế ý niệm:
+A conceptual design:
 
 ```text
 approved_payload = canonicalize(
@@ -926,57 +926,57 @@ payload_digest = SHA256(approved_payload)
 signature = Sign(approved_payload, approver_or_trusted_service_key)
 ```
 
-**Không phải công thức triển khai sẵn**. Cần giải quyết:
+**Not a drop-in production recipe.** Must address:
 
-1. Canonical serialization/versioning ổn định.
-2. Key ownership và signer authentication.
-3. Khả năng key được dùng bởi delegate/service.
-4. Timestamp và độ tin cậy thời gian.
-5. Key/certificate rotation và revocation.
-6. Chữ ký của cá nhân hay chữ ký của dịch vụ ghi nhận?
-7. Chính sách lưu/kiểm chứng khóa trong nhiều năm.
-8. Cross-system identity và approver authority tại thời điểm ký.
-9. Bảo vệ khỏi replay một approval cho request/version/scope khác.
-10. Tách legal non-repudiation claim khỏi technical integrity.
+1. Stable canonical serialization/versioning.
+2. Key ownership and signer authentication.
+3. Whether keys can be used by delegates/services.
+4. Timestamps and time trustworthiness.
+5. Key/certificate rotation and revocation.
+6. Individual signature vs. recording service signature?
+7. Multi-year key storage/verification policies.
+8. Cross-system identity and approver authority at signing time.
+9. Replay protection preventing reuse on another request/version/scope.
+10. Separating legal non-repudiation claims from technical integrity.
 
-### 35.1. Bản audit export nên có manifest
+### 35.1. Audit Exports Should Include Manifests
 
-Có thể kèm record IDs, hash của từng evidence item, artifact versions và timestamp export. Không đưa private signing key hoặc raw secrets vào package.
+Include record IDs, hashes per evidence item, artifact versions, and export timestamps. Never include private signing keys or raw secrets in packages.
 
-## 36. Data minimization, quyền riêng tư và retention
+## 36. Data Minimization, Privacy, and Retention
 
-Approval evidence có thể chứa dữ liệu nhân sự, lý do công việc, tài nguyên nhạy cảm và cấu trúc quyền admin.
+Approval evidence can hold HR data, business justifications, sensitive resources, and admin structures.
 
-### 36.1. Chỉ lưu những gì cần thiết
+### 36.1. Store Only What Is Needed
 
-- Stable identity IDs và role/resource references.
-- Request reason code và justification đủ để review.
-- Policy/authority version và evidence references.
-- Timestamp, outcome, TTL, SoD result.
+- Stable identity IDs and role/resource references.
+- Request reason codes and justification sufficient for review.
+- Policy/authority versions and evidence references.
+- Timestamps, outcomes, TTLs, SoD results.
 - Target verification references.
 
-Tránh lưu:
+Avoid storing:
 
-- Mật khẩu, OTP, recovery code, API key, client secret, private key.
-- Raw access/refresh token, SAML assertion, cookies.
-- Ảnh giấy tờ, sinh trắc hoặc hồ sơ nhân sự không cần thiết.
-- Toàn bộ báo cáo nhạy cảm mà user được xin quyền xem.
-- Full request/response payload chứa secret.
+- Passwords, OTPs, recovery codes, API keys, client secrets, private keys.
+- Raw access/refresh tokens, SAML assertions, cookies.
+- ID photos, biometrics, or unneeded HR files.
+- Full sensitive reports the user requested to read.
+- Full request/response payloads containing secrets.
 
 ### 36.2. Retention
 
-Không có một số năm lưu phù hợp mọi tổ chức. Xác định theo **policy nội bộ, pháp luật/hợp đồng áp dụng, mục đích audit, dữ liệu nhạy cảm và legal hold**.
+There is no universal year count fitting every organization. Set retention per **internal policy, applicable laws/contracts, audit purpose, data sensitivity, and legal hold**.
 
-- Có retention riêng cho search index và archive.
-- Kiểm soát ai được export/decrypt/đọc.
-- Ghi audit của hành động export/xem hồ sơ nhạy cảm khi cần.
-- Chỉ cho phép deletion/retention changes theo authority và SoD.
-- Không dùng WORM để biện hộ lưu PII vô hạn.
-- Bảo vệ backup và tránh phục hồi phiên bản evidence đã bị thay đổi trái phép.
+- Maintain separate retention for search indexes and archives.
+- Control who can export/decrypt/read.
+- Audit export/read actions on sensitive records when needed.
+- Allow deletion/retention edits only with proper authority and SoD.
+- Never use WORM to justify retaining PII indefinitely.
+- Protect backups and avoid restoring unlawfully altered evidence versions.
 
-## 37. Evidence package: từ request đến kiểm toán
+## 37. Evidence Package: From Request to Audit
 
-Một **approval evidence package** cho một grant/revoke có thể gồm:
+An **approval evidence package** for a grant/revoke may contain:
 
 ```text
 EVIDENCE_PACKAGE AR-0191
@@ -991,31 +991,31 @@ EVIDENCE_PACKAGE AR-0191
   09 Desired-state commit/outbox event
   10 Connector operation and target API reference
   11 Target readback/verification evidence
-  12 Exception, remediation or expiry evidence
+  12 Exception, remediation, or expiry evidence
   13 Integrity/retention/export manifest
 ```
 
-### 37.1. Không phải package nào cũng có đủ 13 phần
+### 37.1. Not Every Package Needs All 13 Parts
 
-Một auto-approved low-risk role có thể không có manager/data-owner stage. Một rejected request không có execution/verification. Package phải mô tả **những bước thực sự tồn tại và bước không áp dụng**, không tự tạo approval giả để “đủ biểu mẫu”.
+An auto-approved low-risk role lacks manager/data-owner stages. A rejected request lacks execution/verification. Packages must reflect **steps that actually occurred and non-applicable steps**, never inventing fake approvals to "fill the form".
 
-### 37.2. Trạng thái toàn bộ package
+### 37.2. Overall Package Status
 
-- `APPROVAL_COMPLETE`: required decisions hợp lệ.
-- `PROVISIONING_PENDING`: chưa có kết quả đích.
-- `VERIFIED`: đáp ứng evidence requirements trong scope.
-- `PARTIALLY_VERIFIED`: còn target/role/session chưa xác minh.
-- `REJECTED/SUPERSEDED`: không được thực thi grant.
-- `UNVERIFIED`: không đủ bằng chứng, có owner và kế hoạch xử lý.
+- `APPROVAL_COMPLETE`: required decisions valid.
+- `PROVISIONING_PENDING`: no target outcome yet.
+- `VERIFIED`: meets evidence requirements within scope.
+- `PARTIALLY_VERIFIED`: targets/roles/sessions remain unverified.
+- `REJECTED/SUPERSEDED`: grant not executed.
+- `UNVERIFIED`: insufficient evidence, owner and action plan assigned.
 
-## 38. Java/Spring: ghi quyết định approval an toàn
+## 38. Java/Spring: Recording Approval Decisions Safely
 
-Một backend Java có thể có service xử lý approval. Không chỉ log HTTP 200: cần kiểm tra **request version, actor authority, SoD và lưu evidence bền vững**.
+A Java backend may have a service handling approvals. Do more than log HTTP 200: check **request version, actor authority, SoD, and persist evidence durably**.
 
-### 38.1. Mã giả
+### 38.1. Pseudocode
 
 ```java
-// MÃ GIẢ: minh họa nghiệp vụ, không phải SDK/code có thể biên dịch nguyên xi.
+// PSEUDOCODE: business illustration, not directly compilable SDK/code.
 public final class ApprovalService {
     private final RequestRepository requests;
     private final ApprovalPolicy policy;
@@ -1038,7 +1038,7 @@ public final class ApprovalService {
             actor, request, "APPROVE"
         );
         if (!check.permitted()) {
-            // DENIED event cần cơ chế durable riêng nếu transaction rollback.
+            // DENIED event requires separate durable mechanism if transaction rolls back.
             throw new AccessDeniedException();
         }
 
@@ -1061,55 +1061,55 @@ public final class ApprovalService {
 }
 ```
 
-### 38.2. Những điều code thật cần có
+### 38.2. What Production Code Needs
 
-- Xác thực session/MFA/step-up từ trusted authentication context.
-- Check quyền ngay trước commit, không chỉ lúc render UI.
-- Atomic state transition/version guard.
-- Có lưu rejected/denied attempts bằng cơ chế **không bị rollback mất**.
-- Không dùng body của client làm source cho `approver_identity_id`.
-- Không lưu secret trong comment/log.
-- Multi-stage/quorum và delegation/scope đúng policy.
-- Outbox worker thực thi phải **recheck JML/role/policy hiện hành**.
-- Error handling, idempotency và race controls.
-- Readback và remediation workflow tách khỏi approval recorded.
+- Validate session/MFA/step-up from trusted authentication context.
+- Check permissions right before commit, not only when rendering UI.
+- Atomic state transitions/version guards.
+- Persist rejected/denied attempts via a mechanism **immune to transaction rollback**.
+- Never trust client request bodies for `approver_identity_id`.
+- Never log secrets in comments/logs.
+- Multi-stage/quorum and delegation/scope per policy.
+- Executing outbox workers must **recheck current JML/role/policy**.
+- Error handling, idempotency, and race controls.
+- Readback and remediation workflows decoupled from approval recording.
 
-## 39. KPI và kiểm soát chất lượng approval evidence
+## 39. KPIs and Quality Controls for Approval Evidence
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 |---|---|
-| **Evidence completeness** | Bao nhiêu decision có đủ approver/scope/reason/policy/version? |
-| **Approver authority coverage** | Bao nhiêu approval được chứng minh đúng người có thẩm quyền? |
-| **SoD violation prevention** | Có bao nhiêu self-approval/conflict bị chặn? |
-| **Stale approval blocked** | Bao nhiêu job grant cũ bị chặn do JML/policy? |
-| **Approval-to-execution latency** | Delay từ decision tới connector operation |
-| **Verified provisioning rate** | % approved grants có target readback phù hợp |
-| **Verified revocation rate** | % REVOKE decisions đã thực thi và kiểm chứng |
-| **Expired approval reuse count** | Bao nhiêu approval hết hạn vẫn được sử dụng sai? |
-| **Delegation validity exceptions** | Bao nhiêu action do delegate hết hạn/ngoài scope? |
-| **Privileged approval coverage** | % PAM/JIT/break-glass có evidence cần thiết |
-| **Rubber-stamping signals** | Khối lượng/quyết định KEEP bất thường cần điều tra |
-| **Missing source version** | Decision thiếu role/policy/request snapshot |
-| **Evidence integrity checks** | Kiểm tra hash/signature/archive đạt không |
-| **Export/retention compliance** | Bằng chứng được bảo vệ, lưu/xóa đúng policy |
-| **Leaver residual-access age** | Quyền tồn dư sau Leaver được giải quyết khi nào |
-| **Unverified target rate** | Bao nhiêu quyết định chưa có kết quả đích |
+| **Evidence completeness** | How many decisions have full approver/scope/reason/policy/version? |
+| **Approver authority coverage** | How many approvals are proven to have authorized approvers? |
+| **SoD violation prevention** | How many self-approvals/conflicts were blocked? |
+| **Stale approval blocked** | How many old grant jobs were blocked due to JML/policy? |
+| **Approval-to-execution latency** | Delay from decision to connector operation |
+| **Verified provisioning rate** | % approved grants with matching target readback |
+| **Verified revocation rate** | % REVOKE decisions executed and verified |
+| **Expired approval reuse count** | How many expired approvals were misused? |
+| **Delegation validity exceptions** | How many actions used expired/out-of-scope delegates? |
+| **Privileged approval coverage** | % PAM/JIT/break-glass with required evidence |
+| **Rubber-stamping signals** | Anomalous volume/speed of KEEP decisions needing investigation |
+| **Missing source version** | Decisions lacking role/policy/request snapshots |
+| **Evidence integrity checks** | Do hash/signature/archive checks pass? |
+| **Export/retention compliance** | Evidence protected, retained/deleted per policy |
+| **Leaver residual-access age** | When post-Leaver residual access is resolved |
+| **Unverified target rate** | How many decisions still lack target results |
 
-### 39.1. Không tối ưu chỉ tỷ lệ APPROVE
+### 39.1. Do Not Optimize Solely for APPROVE Rate
 
-Tỷ lệ phê duyệt 100% và xử lý rất nhanh có thể là tín hiệu **rubber-stamping**, không nhất thiết thành công. Đo **decision quality, quyền đúng scope, revoke được verified và độ phủ target**.
+A 100% approval rate at high speed can signal **rubber-stamping**, not success. Measure **decision quality, properly scoped access, verified revokes, and target coverage**.
 
-### 39.2. Metrics cần mẫu số chuẩn
+### 39.2. Metrics Need Standardized Denominators
 
-Ví dụ `verified_grant_rate = verified_grants / applicable_approved_grants`. Không tính các rejected/withdrawn requests vào mẫu số theo cách làm sai lệch số liệu, và phải phân nhóm theo risk tier/target capability.
+For instance, `verified_grant_rate = verified_grants / applicable_approved_grants`. Do not manipulate denominators with rejected/withdrawn requests, and segment by risk tier/target capability.
 
-## 40. Tình huống xuyên suốt: quyền xuất báo cáo Finance
+## 40. End-to-End Scenario: Finance Report Export Access
 
-Giả sử tổ chức có HRIS, IdP/SSO, IAM/IGA, data catalog, ứng dụng báo cáo dùng SCIM và PAM cho quyền admin.
+Suppose an organization runs HRIS, IdP/SSO, IAM/IGA, a data catalog, a reporting app using SCIM, and PAM for admin access.
 
-### 40.1. Ngày 1 — Yêu cầu và approval
+### 40.1. Day 1 — Request and Approval
 
-Linh là nhân viên Finance và cần export báo cáo trong một kỳ kết sổ:
+Linh is in Finance and needs to export reports during month-end close:
 
 ```text
 request=AR-0191
@@ -1121,157 +1121,157 @@ expires_at=2026-11-30T18:00:00Z
 reason=MONTH_END_CLOSING
 ```
 
-Manager xác nhận nhiệm vụ. Data Owner xem permission set, scope, SoD và quyết định APPROVE sau MFA step-up. IAM lưu decision events với request v3.
+The manager confirms duties. The Data Owner reviews the permission set, scope, and SoD, deciding APPROVE after MFA step-up. IAM stores decision events bound to request v3.
 
-### 40.2. Ngày 2 — Provisioning
+### 40.2. Day 2 — Provisioning
 
-Workflow kiểm tra current-policy/JML và gửi SCIM/API. Target báo áp dụng; reconciliation đọc lại role đúng scope. Evidence package trạng thái `VERIFIED` đối với grant cụ thể.
+The workflow checks current-policy/JML and sends SCIM/API. Target reports applied; reconciliation reads back the exact scoped role. Evidence package reaches `VERIFIED` for that specific grant.
 
-### 40.3. Ngày 5 — Mover thay đổi căn cứ
+### 40.3. Day 5 — Mover Changes Basis
 
-Linh chuyển sang nhóm không còn cần export Finance. HRIS gửi Mover event. Policy yêu cầu revoke trước hạn. Approval cũ là **bằng chứng lịch sử**, nhưng không cho phép tiếp tục export trái quyền. IAM gửi revoke, SaaS group membership đã gỡ, song direct local grant vẫn còn.
+Linh transfers to a team no longer needing Finance exports. HRIS sends a Mover event. Policy requires early revocation. The prior approval is **historical evidence**, yet does not permit continuing unauthorized exports. IAM sends revoke, SaaS group membership is removed, yet a direct local grant persists.
 
-### 40.4. Ngày 5 — Partial remediation
+### 40.4. Day 5 — Partial Remediation
 
-Evidence ghi `SCIM_MEMBER_REMOVED` nhưng `LOCAL_ROLE_PRESENT`, mở task cho Application Owner. Không báo `ACCESS_REVOKED_VERIFIED` cho tới khi local role được gỡ và readback phù hợp.
+Evidence records `SCIM_MEMBER_REMOVED` yet `LOCAL_ROLE_PRESENT`, opening a task for the Application Owner. Do not report `ACCESS_REVOKED_VERIFIED` until the local role is removed and read back properly.
 
-### 40.5. Ngày 7 — Owner của service thay đổi
+### 40.5. Day 7 — Service Owner Changes
 
-Kỹ sư từng cấu hình integration nghỉ việc. IAM gỡ quyền quản trị cá nhân, cập nhật owner NHA và đánh giá rotation credential đã biết; không xóa integration còn hợp lệ.
+The engineer who configured the integration leaves. IAM removes personal admin rights, updates the NHA owner, and evaluates rotation for known credentials; does not delete the still-valid integration.
 
-### 40.6. Bài học
+### 40.6. Lessons Learned
 
-**Approval evidence có giá trị khi được neo vào đúng request/version/policy và liên kết kết quả quyền thực tế**. Không có một nút “Approved” nào có thể thay thế JML, SoD, connector và reconciliation.
+**Approval evidence is valuable when anchored to exact requests/versions/policies and linked to actual access states.** No "Approved" button can replace JML, SoD, connectors, and reconciliation.
 
-## 41. Ma trận kiểm thử approval evidence
+## 41. Approval Evidence Test Matrix
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected Outcome |
 |---|---|
-| Request có requester, beneficiary, role/scope rõ | Tạo snapshot/version |
-| Request thiếu tenant hoặc target account mapping | NEEDS_INFO, không cấp quyền |
-| Reviewer không có authority với role | DENY, ghi evidence |
-| Reviewer có authority nhưng MFA/step-up chưa đạt | Yêu cầu assurance đúng policy |
-| Người dùng tự approve quyền admin | SoD chặn |
-| Delegate ngoài scope resource | DENY |
-| Delegation đã hết hạn | Không chấp nhận decision mới |
-| Delegation được ủy quyền rộng hơn quyền gốc | DENY |
-| Request v1 đã approve, requester tăng role ở v2 | Approval cũ bị superseded/review lại |
-| Role definition thêm permission export sau approval | Impact analysis và re-evaluation |
-| Policy v5 đổi sang v6 trước execution | Current-policy check, không cấp trái policy |
-| User trở thành Leaver trước task grant | SUPERSEDED, không cấp |
-| User Mover mất nhu cầu role cũ | Revoke theo lifecycle, approval cũ không giữ quyền |
-| Multiple assignments hợp lệ | Giữ quyền đúng scope còn căn cứ |
-| Reviewer không trả lời trước hạn | Escalation/expire, không auto-approve tùy tiện |
-| Reviewer chọn REQUEST_INFO | Không điều phối grant |
-| REJECT rồi automation vẫn gửi SCIM | Test FAIL, ngăn target operation |
-| Auto-approval rule không lưu version/inputs | Evidence completeness FAIL |
-| Quorum yêu cầu 2 approvers nhưng mới 1 APPROVE | Không final APPROVED |
-| Một approver REJECT trong ALL-required workflow | Không thực thi |
-| Hai approvers đưa decision đồng thời | Transaction/state guard |
-| Email “OK” không gắn request version | Không dùng như evidence đủ cho quyền nhạy cảm |
-| Click Approve với session bị revoke | DENY hoặc điều tra theo policy |
-| Admin giả mạo `approver_id` trong request body | Server lấy identity từ trusted auth context |
-| Approval record có raw token/client secret | Security FAIL |
-| SCIM PATCH trả 200 nhưng target chưa đúng | Không đánh dấu VERIFIED |
-| SaaS có local role ngoài SCIM | Reconciliation phát hiện |
-| Access review REVOKE nhưng task failed | Decision lưu, remediation vẫn mở |
-| Privileged JIT approval quá TTL | Không kích hoạt trễ; review/re-request |
-| Break-glass thiếu preapproval do policy khẩn | Ghi emergency authority + hậu kiểm thật |
-| Bot credential được tạo bởi owner đã Leaver | Chặn credential issuance/stale action |
-| NHA owner Mover nhưng workload còn hoạt động | Handoff + credential risk review |
-| Retry approval callback hai lần | Idempotent decision, không cấp trùng |
-| Target operation timeout | Readback trước retry |
-| Outbox chưa publish nhưng state đã commit | Durable event vẫn có thể được gửi |
-| Audit store bị sửa trái phép | Integrity verification phát hiện theo trust model |
-| Signed approval event từ compromised producer | Cross-check identity/authority và source |
-| Đổi retention policy không có approval | Governance alert/deny |
-| Evidence export cho auditor | Quyền đọc, scope, manifest và export audit |
-| Approver identity email đổi | Stable ID vẫn nối được |
-| User có hai tenant với role cùng tên | Không gán sai tenant |
-| Recovery backup khôi phục request v1 | Version/causation ngăn replay grant cũ |
-| Negative test authz dùng giao dịch phá hủy | Không được phép; dùng safe verification |
-| Service app không có readback API | UNVERIFIED có owner và kiểm soát bù |
-| Decision bị WITHDRAWN sau APPROVED trước cấp | Không thực thi, giữ cả event |
-| Decision APPROVED rồi quyền đã thu hồi | Evidence chain cho thấy cả hai trạng thái |
-| Retention hết hạn nhưng đang legal hold | Preservation theo chính sách |
-| Approval UI chỉ hiển thị mã role khó hiểu | UX/risk review cần cải thiện |
-| Mass approval hàng nghìn item trong vài giây | Risk signal, không tự kết luận gian lận |
-| Source HRIS event đến trễ hoặc out of order | Current source version, event effective time |
-| Approval cho tenant A bị dùng để cấp tenant B | Scope binding chặn |
-| App access token cũ còn sau revoke | Trạng thái effective-access partial/exception |
+| Request has clear requester, beneficiary, role/scope | Snapshot/version created |
+| Request missing tenant or target account mapping | NEEDS_INFO, no access granted |
+| Reviewer lacks authority for role | DENY, record evidence |
+| Reviewer has authority yet MFA/step-up unmet | Require policy-compliant assurance |
+| User self-approves admin access | Blocked by SoD |
+| Delegate outside resource scope | DENY |
+| Delegation expired | Reject new decisions |
+| Delegation granted broader than original authority | DENY |
+| Request v1 approved, requester escalates role in v2 | Old approval superseded/re-reviewed |
+| Role definition adds export permission post-approval | Impact analysis and re-evaluation |
+| Policy v5 changes to v6 prior to execution | Current-policy check, blocks non-compliant grant |
+| User becomes Leaver before grant task | SUPERSEDED, no grant |
+| Mover user loses need for old role | Revoked per lifecycle, old approval does not retain access |
+| Multiple valid assignments | Retain access only for justified scope |
+| Non-responsive reviewer before deadline | Escalate/expire, never arbitrarily auto-approve |
+| Reviewer selects REQUEST_INFO | Do not orchestrate grant |
+| REJECTed yet automation still sends SCIM | Test FAILs, blocks target operation |
+| Auto-approval rule omits version/inputs | Evidence completeness FAILs |
+| Quorum requires 2 approvers yet only 1 APPROVEs | Not finalized as APPROVED |
+| One approver REJECTs in ALL-required workflow | Do not execute |
+| Two approvers decide concurrently | Transaction/state guard |
+| Email "OK" unbound to request version | Insufficient evidence for sensitive access |
+| Approve clicked with revoked session | DENY or investigate per policy |
+| Admin spoofs `approver_id` in request body | Server derives identity from trusted auth context |
+| Approval record holds raw token/client secret | Security FAIL |
+| SCIM PATCH returns 200 yet target mismatched | Never mark VERIFIED |
+| SaaS holds local role outside SCIM | Reconciliation detects it |
+| Access review REVOKEs yet task fails | Decision kept, remediation remains open |
+| Privileged JIT approval exceeds TTL | Block late activation; review/re-request |
+| Break-glass lacks pre-approval per emergency policy | Record emergency authority + genuine post-review |
+| Bot credential created by Leaver owner | Block credential issuance/stale action |
+| NHA owner Mover while workload remains active | Handoff + credential risk review |
+| Approval callback retried twice | Idempotent decision, no double grant |
+| Target operation times out | Readback before retry |
+| Outbox unpublished yet state committed | Durable event still dispatchable |
+| Audit store unlawfully modified | Integrity verification detects per trust model |
+| Signed approval event from compromised producer | Cross-check identity/authority and sources |
+| Retention policy modified without approval | Governance alert/deny |
+| Evidence export for auditor | Read rights, scope, manifest, and export audit |
+| Approver email changes | Stable IDs maintain linkage |
+| User holds same-named role in two tenants | Never grant wrong tenant |
+| Backup recovery restores request v1 | Version/causation blocks replaying old grant |
+| Negative authz test uses destructive transaction | Disallowed; use safe verification |
+| Service app lacks readback API | UNVERIFIED with owner and compensating controls |
+| Decision WITHDRAWN post-APPROVED pre-provision | Do not execute, preserve both events |
+| Decision APPROVED then access revoked | Evidence chain shows both states |
+| Retention expires while under legal hold | Preserved per policy |
+| Approval UI shows cryptic role codes | UX/risk review requires improvement |
+| Mass approval of thousands of items in seconds | Risk signal, without jumping to fraud conclusion |
+| HRIS source event arrives late or out of order | Current source version, event effective time |
+| Approval for tenant A used to provision tenant B | Scope binding blocks it |
+| Old app access token remains post-revoke | Effective-access status partial/exception |
 
-## 42. Sai lầm thường gặp
+## 42. Common Mistakes
 
-| Sai lầm | Rủi ro | Hướng sửa |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Chỉ lưu `approved=true` | Không biết ai/vì sao/scope nào | Structured decision evidence |
-| Gộp requester/approver/executor | Mất accountability | Stable IDs cho từng principal |
-| Không kiểm tra approver authority | Duyệt bởi người không có thẩm quyền | Authority source + policy |
-| Tự phê duyệt quyền nhạy cảm | SoD conflict | Independent approval |
-| Delegation không có hạn/scope | Bypass governance | Versioned bounded delegation |
-| Duyệt role name không biết permissions | Rubber-stamping | Effective permission summary |
-| Đổi request sau khi duyệt | Approval bị dùng sai đối tượng | Request snapshot/version binding |
-| Dùng approval đã hết hạn | Cấp quyền trái hạn | Expiry and execution recheck |
-| Retry grant sau Leaver | Residual access | JML priority + stale job guard |
-| Coi HTTP 200 là đã cấp/gỡ quyền | Trạng thái target không khớp | Reconciliation/readback |
-| Không ghi REJECT/WITHDRAW | Mất lịch sử quyết định | Append-only events |
-| Không log auto-approval rule | Không giải thích được hệ thống tự duyệt | Policy version + input evidence |
-| Chụp màn hình làm chứng cứ duy nhất | Dễ thiếu identity/time/scope | Audit trail + trusted context |
-| Lưu token/OTP trong audit | Rò credential | Redaction và references |
-| Ký số rồi coi decision hợp lệ về policy | Integrity khác authorization | SoD/authority/current-policy checks |
-| Giữ evidence vô hạn | Privacy/compliance risk | Retention policy + legal hold |
-| Xóa bot khi owner Leaver | Gián đoạn workload hợp lệ | Service owner handoff |
-| Không kiểm tra local SaaS roles | Sai lệch quyền tồn dư | Target effective access coverage |
-| Đóng recertification khi reviewer bấm nút | REVOKE chưa thực thi | Verified remediation |
-| Không ghi policy/role version | Không biết nội dung approver đã duyệt | Immutable snapshot versions |
-| Không kiểm tra hậu kiểm break-glass | Quyền khẩn thiếu governance | Emergency audit and review |
+| Storing only `approved=true` | Unknown who/why/scope | Structured decision evidence |
+| Merging requester/approver/executor | Loss of accountability | Stable IDs per principal |
+| Skipping approver authority checks | Unauthorized approvals | Authority sources + policies |
+| Allowing self-approval for sensitive access | SoD conflicts | Independent approval |
+| Unbounded/unscoped delegation | Governance bypass | Versioned bounded delegation |
+| Approving role names blind to permissions | Rubber-stamping | Effective permission summaries |
+| Editing request post-approval | Approval misused on wrong target | Request snapshot/version binding |
+| Reusing expired approvals | Unauthorized access grants | Expiry and execution rechecks |
+| Retrying grants post-Leaver | Residual access | JML precedence + stale job guards |
+| Treating HTTP 200 as granted/revoked | Target state mismatch | Reconciliation/readback |
+| Not recording REJECT/WITHDRAW | Lost decision history | Append-only events |
+| Not logging auto-approval rules | Unexplainable automated grants | Policy versions + input evidence |
+| Using screenshots as sole evidence | Missing identity/time/scope | Audit trails + trusted contexts |
+| Storing tokens/OTPs in audits | Credential exposure | Redaction and references |
+| Treating signed events as policy-valid | Integrity differs from authorization | SoD/authority/current-policy checks |
+| Retaining evidence indefinitely | Privacy/compliance risk | Retention policy + legal hold |
+| Deleting bots upon owner Leaver | Disrupting valid workloads | Service owner handoffs |
+| Skipping local SaaS roles | Residual access drift | Target effective access coverage |
+| Closing recertification on reviewer click | Unexecuted REVOKEs | Verified remediation |
+| Omitting policy/role versions | Unknown what approver consented to | Immutable snapshot versions |
+| Skipping break-glass post-review | Ungoverned emergency privileges | Emergency audits and reviews |
 
-## 43. Checklist thiết kế approval evidence
+## 43. Approval Evidence Design Checklist
 
-Trước khi đưa workflow phê duyệt IAM vào production:
+Before taking IAM approval workflows to production:
 
-- **Request:** Có request ID, version, subject, target, tenant, role, scope, expiry và business reason?
-- **Identity:** Requester/approver/beneficiary/executor có stable IDs?
-- **Authority:** Người duyệt có quyền tương ứng resource/action/tenant tại thời điểm decision?
-- **AuthN:** SSO, MFA hoặc step-up có phù hợp mức rủi ro?
-- **Delegation:** Có scope, effective time, expiry và audit?
-- **SoD:** Có ngăn self-approval và xung đột nhiều giai đoạn?
-- **Multi-stage:** Rule ALL/ANY/quorum rõ, không gộp approvals từ request versions khác?
-- **Snapshot:** Role/permission mapping, risk, policy và input attributes được version hóa?
-- **Lifecycle:** Joiner/Mover/Leaver có thể làm approval trở nên stale?
-- **Expiration:** Approval và entitlement TTL được thực thi đúng?
-- **Automation:** Auto-approval dựa rule đã duyệt, có input/version evidence?
-- **Privilege:** PAM/JIT/break-glass có bằng chứng session, TTL, hậu kiểm?
-- **NHA:** Service owner, credential issuance, trust và decommission có governance?
-- **Execution:** Worker kiểm tra current policy/JML trước grant, có idempotency?
-- **Targets:** SCIM/API/PAM/IdP có task/correlation IDs và readback?
-- **Verification:** Phân biệt APPROVED/APPLIED/VERIFIED/UNVERIFIED?
-- **Integrity:** Append-only/WORM/signature theo nhu cầu, audit store độc lập?
-- **Security:** Không lưu raw tokens, private keys, passwords hoặc dữ liệu HR quá mức?
-- **Privacy:** Retention, access/export controls và legal hold rõ?
-- **Incident:** Có runbook khi approval bị giả, token lộ, policy bị đổi?
-- **Metrics:** Đo authority, SoD, stale approvals, verified grants/revokes và residual access?
-- **Testing:** Có test negative paths, race, rollback, timeouts và out-of-order JML events?
+- **Request:** Are request ID, version, subject, target, tenant, role, scope, expiry, and business reason present?
+- **Identity:** Do requester/approver/beneficiary/executor have stable IDs?
+- **Authority:** Did the approver hold authority for the resource/action/tenant at decision time?
+- **AuthN:** Are SSO, MFA, or step-up aligned with risk level?
+- **Delegation:** Are scope, effective window, expiry, and audits present?
+- **SoD:** Are self-approval and multi-stage conflicts blocked?
+- **Multi-stage:** Are ALL/ANY/quorum rules explicit, never mixing approvals across request versions?
+- **Snapshot:** Are role/permission mappings, risk, policies, and input attributes versioned?
+- **Lifecycle:** Can Joiner/Mover/Leaver make approvals stale?
+- **Expiration:** Are approval and entitlement TTLs enforced accurately?
+- **Automation:** Does auto-approval rely on approved rules with input/version evidence?
+- **Privilege:** Do PAM/JIT/break-glass have session, TTL, and post-review evidence?
+- **NHA:** Do service owners, credential issuance, trust, and decommissioning have governance?
+- **Execution:** Do workers recheck current policy/JML before grants, with idempotency?
+- **Targets:** Do SCIM/API/PAM/IdP have task/correlation IDs and readbacks?
+- **Verification:** Are APPROVED/APPLIED/VERIFIED/UNVERIFIED separated?
+- **Integrity:** Append-only/WORM/signatures as needed, independent audit store?
+- **Security:** No raw tokens, private keys, passwords, or excessive HR data stored?
+- **Privacy:** Clear retention, access/export controls, and legal hold?
+- **Incident:** Are runbooks ready for forged approvals, leaked tokens, or altered policies?
+- **Metrics:** Measuring authority, SoD, stale approvals, verified grants/revokes, and residual access?
+- **Testing:** Tests covering negative paths, races, rollbacks, timeouts, and out-of-order JML events?
 
-## 44. Nguyên tắc cần ghi nhớ
+## 44. Key Principles to Remember
 
-**Approval evidence không chỉ là dấu vết một người đã nhấn “Đồng ý”, mà là bằng chứng có thể kiểm tra về toàn bộ tính hợp lệ của quyết định phê duyệt và tác động sau quyết định đó.**
+**Approval evidence is not merely a trace that someone clicked "Approve", but verifiable evidence of the full validity of the approval decision and its post-decision effects.**
 
-Những nguyên tắc chính:
+Core principles:
 
-1. **Ràng buộc chính xác request–decision:** beneficiary, role/permission, target, tenant, scope, version và expiry.
-2. **Xác định trách nhiệm:** requester, approver, authority, delegate và executor là các principal khác nhau.
-3. **Bảo vệ quyết định bằng policy:** kiểm tra SoD, risk, authentication assurance và quyền phê duyệt.
-4. **Snapshot là bằng chứng lịch sử:** giữ role/policy/request version mà approver đã thấy.
-5. **Current-state check bảo vệ thực thi:** approval cũ không được cấp quyền sau Leaver hoặc policy thay đổi.
-6. **Phân biệt approval với authorization và target effect:** APPROVED khác APPLIED, khác VERIFIED.
-7. **Không bỏ qua REJECT, EXPIRE và WITHDRAW:** giữ lịch sử đầy đủ theo event.
-8. **Auto-approval vẫn cần evidence:** rule/version, inputs, decision và owner của chính sách.
-9. **Quyền đặc biệt cần kiểm soát đặc biệt:** data export, PAM/JIT, break-glass, service credentials và policy changes.
-10. **Phối hợp Joiner–Mover–Leaver:** quyền được cấp đúng lúc, gỡ khi chuyển vai trò và chấm dứt khi quan hệ hết hiệu lực.
-11. **Kiểm chứng trên hệ thống đích:** IdP/SSO, SCIM, SaaS local grants, PAM và token/session có thể là những đường truy cập khác nhau.
-12. **Giữ evidence tin cậy mà không lộ secret:** append-only, integrity, access control, data minimization và retention.
-13. **Audit phải phục vụ điều tra:** từ yêu cầu/approval tới connector/readback, correlation và root cause.
-14. **Không che rủi ro còn mở:** mọi quyền chưa thể kiểm chứng cần trạng thái UNVERIFIED/exception và owner.
+1. **Bind requests and decisions precisely:** beneficiary, role/permission, target, tenant, scope, version, and expiry.
+2. **Establish accountability:** requester, approver, authority, delegate, and executor are distinct principals.
+3. **Protect decisions with policy:** check SoD, risk, authentication assurance, and approval authority.
+4. **Snapshots are historical evidence:** preserve exact role/policy/request versions seen by approvers.
+5. **Current-state checks guard execution:** old approvals must not grant access after Leaver or policy changes.
+6. **Separate approval from authorization and target effect:** APPROVED differs from APPLIED, which differs from VERIFIED.
+7. **Do not omit REJECT, EXPIRE, and WITHDRAW:** keep full event-based history.
+8. **Auto-approval still requires evidence:** rule/version, inputs, decision, and policy owner.
+9. **Special privileges require special controls:** data exports, PAM/JIT, break-glass, service credentials, and policy changes.
+10. **Coordinate Joiner–Mover–Leaver:** grant on time, remove on role changes, terminate when relationships expire.
+11. **Verify at target systems:** IdP/SSO, SCIM, SaaS local grants, PAM, and tokens/sessions may be separate access paths.
+12. **Keep evidence trustworthy without exposing secrets:** append-only, integrity, access controls, data minimization, and retention.
+13. **Auditing must support investigations:** from request/approval to connector/readback, correlation, and root cause.
+14. **Do not hide open risks:** all unverified access needs UNVERIFIED/exception status and an owner.
 
-**Kết luận:** một chương trình approval evidence hiệu quả giúp chứng minh **đúng người có thẩm quyền đã quyết định đúng quyền, cho đúng chủ thể, đúng thời hạn và theo đúng chính sách**, đồng thời nối quyết định đó với **trạng thái truy cập thực tế**. Khi kết hợp **IAM/IGA, IdP/SSO, SCIM, RBAC/ABAC/PBAC, PAM, Non-human identities, kiểm toán và Joiner–Mover–Leaver**, tổ chức giảm được phê duyệt hình thức và quan trọng hơn là giảm **quyền truy cập tồn dư**.
+**Conclusion:** an effective approval evidence program proves **the right authorized person decided the right access, for the right subject, for the right duration, under the right policy**, while connecting that decision to **actual access state**. Combining **IAM/IGA, IdP/SSO, SCIM, RBAC/ABAC/PBAC, PAM, Non-human identities, auditing, and Joiner–Mover–Leaver** reduces rubber-stamp approvals and, more importantly, reduces **residual access**.

@@ -1,100 +1,100 @@
-# Tạo account trong Joiner lifecycle: từ danh tính đã xác minh đến tài khoản sẵn sàng sử dụng
+# Account Creation in the Joiner Lifecycle: From Verified Identity to Ready-to-Use Accounts
 
-**Tạo account (account creation/provisioning)** là bước thiết lập tài khoản của một **chủ thể đã có căn cứ hợp lệ** trong hệ thống quản lý danh tính, nhà cung cấp danh tính (IdP) và các ứng dụng mà chủ thể cần sử dụng. Đây là mắt xích quan trọng của **Joiner lifecycle**: chuyển dữ liệu danh tính và điều kiện tham gia tổ chức thành các tài khoản có thể quản trị, sau đó liên kết với quyền truy cập đúng vai trò, đúng thời điểm.
+**Account creation / provisioning** is the step of establishing accounts for a **subject with a valid basis** inside the identity management system, Identity Provider (IdP), and the applications the subject needs to use. It is a vital link in the **Joiner lifecycle**: translating identity data and organizational onboarding conditions into manageable accounts, then associating them with role-appropriate, timely access.
 
-Trong **Identity and Access Management (IAM)**, “tạo account thành công” không chỉ là tạo được một hàng trong cơ sở dữ liệu. Quy trình còn phải xác định **đúng người**, **đúng quan hệ làm việc**, **định danh duy nhất**, **đúng hệ thống đích**, **đúng trạng thái kích hoạt**, **quyền phù hợp** và **có bằng chứng tài khoản đã được tạo ở nơi cần thiết**.
+In **Identity and Access Management (IAM)**, "successful account creation" is not just inserting a database row. The process must also determine the **right person**, **right employment relationship**, **unique identifier**, **right target systems**, **right activation state**, **appropriate permissions**, and **evidence that accounts were created where needed**.
 
-Bài học thuộc chương **Joiner lifecycle** trong mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, nơi quá trình gia nhập được đặt trong toàn bộ vòng đời **Joiner–Mover–Leaver**: xác minh danh tính, tạo và kích hoạt tài khoản, cấp quyền, rà soát khi đổi vai trò rồi thu hồi quyền khi quan hệ hợp lệ kết thúc. Các cơ chế **IdP, SSO, SCIM, RBAC/ABAC**, kiểm toán và quản trị danh tính máy sẽ được kết nối với bước tạo tài khoản để tránh tài khoản mồ côi và quyền truy cập tồn dư.
+This lesson belongs to the **Joiner lifecycle** chapter in the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, where onboarding sits inside the full **Joiner–Mover–Leaver** lifecycle: verifying identity, creating and activating accounts, granting permissions, reviewing during role changes, and revoking access when the valid relationship ends. Mechanisms including **IdP, SSO, SCIM, RBAC/ABAC**, auditing, and machine identity governance connect to account creation to prevent orphan accounts and residual access.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **danh tính**, **account**, **authenticator**, **vai trò/quyền** và **phiên truy cập**.
-2. Xác định điều kiện cần có trước khi tạo tài khoản cho nhân viên, nhà thầu và đối tác.
-3. Thiết kế quy trình tạo tài khoản theo nguồn dữ liệu có thẩm quyền, định danh ổn định, trạng thái hiệu lực và quyền sở hữu rõ ràng.
-4. Giải thích vai trò của **IdP/SSO**, **SCIM/API**, **RBAC/ABAC** và ứng dụng đích trong quy trình onboarding.
-5. Phòng tránh lỗi tạo trùng tài khoản, liên kết nhầm người, kích hoạt sớm, tự cấp quyền quá rộng và cấp phát thất bại một phần.
-6. Xác minh được **tài khoản đã tồn tại, có trạng thái đúng và sẵn sàng cho nhiệm vụ hợp lệ**; lưu dấu vết phục vụ Mover/Leaver.
+1. Distinguish **identity**, **account**, **authenticator**, **role/entitlement**, and **access session**.
+2. Identify prerequisites before creating accounts for employees, contractors, and partners.
+3. Design an account creation workflow driven by authoritative data sources, stable identifiers, effective states, and clear ownership.
+4. Explain the roles of **IdP/SSO**, **SCIM/API**, **RBAC/ABAC**, and target applications in onboarding.
+5. Prevent duplicate account creation, misbinding to the wrong person, premature activation, overly broad default grants, and partial provisioning failures.
+6. Verify that **accounts exist, have the right state, and are ready for valid duties**; preserve trails supporting Mover/Leaver.
 
-## 2. Account không đồng nghĩa với Identity
+## 2. Account Is Not Synonymous with Identity
 
-Một người có thể có một **hồ sơ danh tính** nhưng nhiều **account** trong các hệ thống. Ví dụ, nhân viên Minh có hồ sơ `personId=P-1024`, một account tại IdP, một account ở CRM, một account trong hệ thống quản lý mã nguồn và một account ở cổng đào tạo.
+One person may have a single **identity profile** yet multiple **accounts** across systems. For instance, employee Minh has profile `personId=P-1024`, an IdP account, a CRM account, a source-control account, and a training portal account.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| **Identity (danh tính)** | Đại diện cho chủ thể và thông tin xác định chủ thể đó | `personId=P-1024`, loại employee, trạng thái active |
-| **Engagement (quan hệ/nhiệm vụ)** | Căn cứ làm việc và thời hạn truy cập | Nhân viên phòng Sales từ ngày 01/03 |
-| **Account (tài khoản)** | Bản ghi do IdP hay ứng dụng quản lý để chủ thể sử dụng dịch vụ | `idpUserId=ID-88`, `crmUserId=CRM-503` |
-| **Authenticator (phương tiện xác thực)** | Bằng chứng người dùng kiểm soát tài khoản khi đăng nhập | Passkey, khóa bảo mật, ứng dụng MFA |
-| **Role/entitlement (quyền)** | Hành động và phạm vi tài nguyên được cho phép | `crm.customer.read.region_south` |
-| **Session/token** | Trạng thái và thông tin dùng trong những lần truy cập | Phiên SSO, access token của ứng dụng |
+| **Identity** | Represents the subject and attributes identifying that subject | `personId=P-1024`, employee type, active status |
+| **Engagement** | Basis of work and access timeframe | Sales department employee starting 01/03 |
+| **Account** | Record managed by IdP or application for the subject to use services | `idpUserId=ID-88`, `crmUserId=CRM-503` |
+| **Authenticator** | Evidence the user controls the account during login | Passkey, security key, MFA app |
+| **Role/entitlement** | Permitted actions and resource scope | `crm.customer.read.region_south` |
+| **Session/token** | State and credentials used across access requests | SSO session, application access token |
 
-Điểm khác biệt cần ghi nhớ:
+Key distinctions to remember:
 
-- **Đã xác minh danh tính** chưa có nghĩa là đã tạo account trong mọi ứng dụng.
-- **Đã tạo account** chưa có nghĩa là account được phép hoạt động ngay.
-- **Đăng nhập SSO thành công** chưa có nghĩa là đã có đúng quyền nghiệp vụ.
-- **Đã gán quyền** chưa chắc ứng dụng nhận thay đổi, hoặc phiên cũ đã cập nhật.
-- **Đã vô hiệu hóa IdP** chưa chắc mọi account cục bộ, phiên và token của ứng dụng đã hết hiệu lực.
+- **Verified identity** does not mean accounts have been created in all applications.
+- **Created account** does not mean the account is permitted to operate immediately.
+- **Successful SSO login** does not mean the right business permissions are present.
+- **Assigned permissions** do not guarantee the application received the change or old sessions updated.
+- **Disabled IdP account** does not guarantee all local application accounts, sessions, and tokens have expired.
 
-Vì vậy, IAM cần quản lý cả **liên kết identity → account → entitlement** để biết mỗi account thuộc ai, có căn cứ gì, và phải xử lý thế nào khi người đó trở thành Mover hoặc Leaver.
+Therefore, IAM must manage the full **identity → account → entitlement** chain to know who owns each account, on what basis, and how to handle it when that person becomes a Mover or Leaver.
 
-## 3. Khi nào được tạo account?
+## 3. When Is Account Creation Permitted?
 
-Điều kiện cấp phát tài khoản phải bắt nguồn từ một **nguồn có thẩm quyền (authoritative source)** và chính sách của tổ chức, thay vì chỉ từ một yêu cầu email không được kiểm chứng.
+Account provisioning prerequisites must originate from an **authoritative source** and organizational policy, rather than an unverified email request.
 
-Ví dụ các nguồn:
+Examples of sources:
 
-| Nhóm chủ thể | Nguồn dữ liệu thường gặp | Điều kiện cần xác nhận |
+| Subject Group | Common Data Source | Conditions to Confirm |
 |---|---|---|
-| **Employee** | Hệ thống HR và quy trình onboarding chính thức | Hồ sơ được duyệt, ngày bắt đầu, trạng thái, phòng ban/vị trí |
-| **Contractor** | Hệ thống quản lý hợp đồng/nhà thầu (VMS), sponsor | Đúng cá nhân, engagement đã duyệt, sponsor, thời hạn, dự án |
-| **Partner user** | Quy trình đối tác và người bảo trợ | Quan hệ hợp tác, đối tượng được cấp, phạm vi chia sẻ |
-| **Service account** | Danh mục dịch vụ, yêu cầu kỹ thuật và owner | Ứng dụng, môi trường, chủ sở hữu kỹ thuật, mục đích và thời hạn |
+| **Employee** | HR system and official onboarding workflow | Approved record, start date, status, department/position |
+| **Contractor** | Contractor/vendor management system (VMS), sponsor | Right individual, approved engagement, sponsor, duration, project |
+| **Partner user** | Partner workflow and sponsor | Collaboration relationship, target recipient, sharing scope |
+| **Service account** | Service catalog, technical request, and owner | Application, environment, technical owner, purpose, and duration |
 
-**Identity proofing** giúp xây dựng cơ sở tin cậy về con người trước khi gắn danh tính với account. **Thông tin HR/hợp đồng** giúp xác định người đó có được tham gia và cần quyền gì. Hai loại căn cứ liên quan nhưng không thay thế nhau.
+**Identity proofing** builds trust about the human individual before binding an identity to accounts. **HR/contract data** determines whether that person is permitted to participate and what permissions they need. These two bases relate to each other but are not interchangeable.
 
-Cần phân biệt hai mốc:
+Two milestones must be separated:
 
-1. **Mốc chuẩn bị (pre-provisioning):** Hệ thống có thể tạo bản ghi account hoặc chuẩn bị cấu hình trước ngày bắt đầu nếu chính sách cho phép.
-2. **Mốc kích hoạt (effective access):** Chỉ tại thời điểm đủ điều kiện, người dùng mới được phép đăng nhập hoặc truy cập tài nguyên công việc theo phạm vi đã xác định.
+1. **Pre-provisioning milestone:** The system may create account records or prepare configurations before the start date if policy allows.
+2. **Effective access milestone:** Only once eligible may the user log in or access work resources within the defined scope.
 
-Ví dụ, HR cung cấp dữ liệu một tuần trước ngày nhận việc. IAM có thể chuẩn bị account ở trạng thái **inactive** để tránh chậm trễ ngày đầu; nhưng không nên vô tình tạo lối đăng nhập hoặc cấp quyền production trước mốc cho phép.
+For example, HR supplies data one week before the start date. IAM can stage the account in an **inactive** state to prevent day-one delays, without accidentally opening login paths or granting production permissions ahead of schedule.
 
-## 4. Dữ liệu đầu vào cần thiết để tạo account
+## 4. Input Data Required for Account Creation
 
-Quy trình phải biết **ai**, **vì sao**, **ở đâu**, **khi nào** và **ai chịu trách nhiệm**. Không nhất thiết sao chép mọi thông tin nhân sự vào từng ứng dụng.
+The workflow must know **who**, **why**, **where**, **when**, and **who is accountable**. It is not necessary to copy every HR detail into every application.
 
-| Thuộc tính | Ví dụ minh họa | Công dụng |
+| Attribute | Illustrative Example | Usage |
 |---|---|---|
-| Định danh cá nhân ổn định | `personId=P-1024` | Liên kết các tài khoản thuộc cùng một người |
-| Loại chủ thể | `employee`, `contractor` | Áp quy trình/kiểm soát phù hợp |
-| Trạng thái engagement | `approved`, `active`, `ended` | Quyết định account có được kích hoạt không |
-| Mốc hiệu lực | `startAt`, `endAt` (nếu áp dụng) | Kích hoạt và thu hồi đúng lúc |
-| Tên hiển thị | Nguyễn Minh | Hiển thị cho người dùng, hỗ trợ tìm kiếm |
-| Định danh đăng nhập | `userName` hoặc tên đăng nhập được cấp | Duy nhất trong phạm vi IdP/ứng dụng |
-| Email liên hệ hợp lệ | Địa chỉ đã xác minh hoặc được cấp bởi tổ chức | Thông báo và liên lạc theo quy trình |
-| Bộ phận, vai trò, dự án | Sales; dự án A | Đầu vào tính quyền RBAC/ABAC |
-| Quản lý hoặc sponsor | `managerId=M-17` | Phê duyệt, rà soát và xử lý ngoại lệ |
-| Ứng dụng cần sử dụng | CRM, email, repository | Xác định đích provisioning |
-| Nguồn và phiên bản biến cố | HR event và thời điểm/phiên bản | Xử lý cập nhật trễ và khả năng truy vết |
+| Stable personal identifier | `personId=P-1024` | Links accounts belonging to the same person |
+| Subject type | `employee`, `contractor` | Applies appropriate workflows/controls |
+| Engagement status | `approved`, `active`, `ended` | Determines whether accounts may be activated |
+| Effective timestamps | `startAt`, `endAt` (if applicable) | Timely activation and revocation |
+| Display name | Nguyen Minh | Displayed to users, aids search |
+| Login identifier | `userName` or assigned username | Unique within IdP/application scope |
+| Valid contact email | Verified or organization-issued address | Notifications and workflow communications |
+| Department, role, project | Sales; project A | Input to RBAC/ABAC permission calculation |
+| Manager or sponsor | `managerId=M-17` | Approvals, reviews, and exception handling |
+| Required applications | CRM, email, repository | Identifies provisioning targets |
+| Event source and version | HR event and timestamp/version | Handles late updates and traceability |
 
-**Chỉ thu thập và chia sẻ tối thiểu:** CRM có thể cần mã nhân viên, tên hiển thị, vai trò và bộ phận; không cần ảnh giấy tờ tùy thân hoặc toàn bộ hồ sơ HR. IAM phải phân quyền truy cập vào dữ liệu đầu vào và hạn chế xuất thông tin nhạy cảm sang ứng dụng khác.
+**Minimal collection and sharing:** CRM may need employee ID, display name, role, and department; it does not need ID document photos or the entire HR dossier. IAM must restrict access to input data and limit exporting sensitive details to other applications.
 
-### 4.1. Định danh ổn định quan trọng hơn email
+### 4.1. Stable Identifiers Matter More Than Email
 
-Email, tên hiển thị và phòng ban **có thể thay đổi**. Không nên dùng email làm khóa nhận dạng người duy nhất cho toàn bộ vòng đời, vì email có thể đổi tên, bị tái sử dụng theo chính sách hoặc tồn tại nhiều alias.
+Email, display name, and department **can change**. Email should not be the unique person identifier across the entire lifecycle, because emails can be renamed, recycled per policy, or exist with multiple aliases.
 
-Nên phân biệt:
+Distinguish:
 
-- **ID identity nội bộ:** Khóa ổn định đại diện cho chủ thể.
-- **ID account tại IdP:** Định danh do IdP cấp cho bản ghi account.
-- **ID account tại ứng dụng:** Định danh cục bộ mà ứng dụng trả về.
-- **Tên đăng nhập/email:** Thuộc tính có thể thay đổi và có quy tắc duy nhất riêng.
-- **External correlation ID:** Trường dùng để ánh xạ identity và account qua hệ thống, chẳng hạn `externalId` nếu hệ thống SCIM hỗ trợ.
+- **Internal identity ID:** Stable key representing the subject.
+- **IdP account ID:** Identifier issued by the IdP for the account record.
+- **Application account ID:** Local identifier returned by the application.
+- **Username/email:** Mutable attribute with its own uniqueness rules.
+- **External correlation ID:** Field used to map identity and accounts across systems, such as `externalId` if supported by SCIM.
 
-Sơ đồ ánh xạ ví dụ:
+Example mapping diagram:
 
 ~~~text
 personId=P-1024
@@ -105,106 +105,106 @@ personId=P-1024
     |
     +-- Git:  appAccountId=GIT-209
 
-Tài khoản có thể đổi email hoặc tên hiển thị,
-nhưng các ánh xạ được quản lý bằng định danh ổn định.
+Accounts may change email or display name,
+while mappings are managed via stable identifiers.
 ~~~
 
-Đừng tự liên kết một account có cùng tên hoặc email với identity đang onboarding khi chưa có căn cứ đủ tin cậy. Nếu phát hiện trùng hoặc xung đột, cần quy trình **đối soát và xác minh**, tránh cấp nhầm quyền cho account của người khác.
+Do not automatically bind an account sharing the same name or email to an onboarding identity without trustworthy grounds. If collisions or conflicts arise, run a **reconciliation and verification** process to prevent granting access to someone else's account.
 
-## 5. Luồng tạo account trong Joiner lifecycle
+## 5. Account Creation Flow in the Joiner Lifecycle
 
-Một quy trình cấp phát có kiểm soát gồm nhiều điểm quyết định, không chỉ một lệnh API “create user”.
+A controlled provisioning workflow involves multiple decision points, not just a single "create user" API call.
 
 ~~~mermaid
 flowchart TD
-    H["HR / VMS / nguồn có thẩm quyền<br/>Sự kiện Joiner đã được duyệt"] --> V{"Danh tính và engagement<br/>đủ điều kiện?"}
-    V -->|Không| X["Giữ chờ / xử lý sai lệch<br/>không kích hoạt quyền"]
-    V -->|Có| I["Tạo hoặc liên kết<br/>identity nội bộ ổn định"]
-    I --> C{"Đã có account phù hợp?"}
-    C -->|Có, liên kết đã xác minh| U["Cập nhật đúng account<br/>theo trạng thái mong muốn"]
-    C -->|Chưa| N["Tạo account tại IdP"]
-    C -->|Xung đột/không chắc chắn| Q["Dừng cấp tự động<br/>chuyển đối soát"]
-    N --> A["Thiết lập trạng thái,<br/>xác thực và nhóm nền tảng"]
+    H["HR / VMS / authoritative source<br/>Approved Joiner event"] --> V{"Identity and engagement<br/>eligible?"}
+    V -->|No| X["Hold / handle discrepancy<br/>do not activate access"]
+    V -->|Yes| I["Create or link<br/>stable internal identity"]
+    I --> C{"Suitable account exists?"}
+    C -->|Yes, verified link| U["Update right account<br/>to desired state"]
+    C -->|No| N["Create account in IdP"]
+    C -->|Conflict/uncertain| Q["Halt auto-provisioning<br/>route to reconciliation"]
+    N --> A["Configure state,<br/>auth, and baseline groups"]
     U --> A
-    A --> P["Provision tới ứng dụng<br/>SCIM / API / quy trình thay thế"]
-    P --> R["Readback từng đích<br/>account + status + entitlement"]
-    R --> S{"Kết quả đúng trạng thái<br/>và mốc hiệu lực?"}
-    S -->|Có| D["Đánh dấu readiness<br/>và thông báo sử dụng"]
-    S -->|Chưa| E["Ghi lỗi, xử lý và đối soát<br/>không báo hoàn tất"]
+    A --> P["Provision to apps<br/>SCIM / API / alternate workflow"]
+    P --> R["Readback each target<br/>account + status + entitlement"]
+    R --> S{"Result matches state<br/>and effective time?"}
+    S -->|Yes| D["Mark readiness<br/>and notify user"]
+    S -->|No| E["Log error, handle & reconcile<br/>do not report complete"]
     E --> P
-    D --> L["Rà soát, Mover và Leaver<br/>trong vòng đời tiếp theo"]
+    D --> L["Review, Mover, and Leaver<br/>in subsequent lifecycle"]
 ~~~
 
-### Bước 1 — Nhận và kiểm tra biến cố Joiner
+### Step 1 — Receive and Validate the Joiner Event
 
-Ví dụ HR gửi sự kiện nhân viên được phê duyệt với ngày bắt đầu. IAM kiểm tra:
+For example, HR sends an approved employee event with a start date. IAM verifies:
 
-- Sự kiện thực sự đến từ nguồn được tin cậy hay không.
-- Hồ sơ đã đạt điều kiện identity proofing và không bị xung đột.
-- Ngày bắt đầu, trạng thái và chính sách kích hoạt có phù hợp.
-- Các trường bắt buộc cho việc tạo account có đủ và nhất quán.
-- Nếu là contractor, sponsor và ngày kết thúc có hợp lệ.
+- Whether the event genuinely came from a trusted source.
+- Whether the record meets identity proofing conditions and has no conflicts.
+- Whether start date, status, and activation policy align.
+- Whether mandatory fields for account creation are complete and consistent.
+- If a contractor, whether sponsor and end date are valid.
 
-Thiếu dữ liệu cần thiết nên dẫn tới **pending/exception**, thay vì tự điền vai trò, email hoặc ngày hết hạn một cách phỏng đoán.
+Missing required data should lead to **pending/exception**, rather than guessing roles, emails, or expiration dates.
 
-### Bước 2 — Phân giải danh tính và tránh account trùng
+### Step 2 — Resolve Identity and Avoid Duplicate Accounts
 
-Trước lệnh CREATE, hệ thống cần kiểm tra identity đã tồn tại hoặc từng hoạt động trước đó chưa:
+Before issuing CREATE, the system must check whether the identity already exists or was previously active:
 
-- Có bản ghi identity với ID ổn định tương ứng không?
-- Có account đích đã được liên kết chắc chắn với identity này không?
-- Người đó từng là Leaver rồi gia nhập lại (**rejoiner**) hay là một người hoàn toàn mới?
-- Account hiện có đang active, disabled, locked hay thuộc một chủ thể khác?
-- Có xung đột do email/tên đăng nhập trùng hoặc mapping mất đồng bộ không?
+- Is there an identity record with the corresponding stable ID?
+- Are there target accounts reliably linked to this identity?
+- Is this person a former Leaver rejoining (**rejoiner**) or a completely new person?
+- Is the existing account active, disabled, locked, or owned by another subject?
+- Are there conflicts from duplicate emails/usernames or out-of-sync mappings?
 
-**Không tạo bản sao** chỉ vì sự kiện Joiner được gửi lại. **Không kích hoạt lại quyền cũ** chỉ vì tìm thấy account trước đây: cần đánh giá điều kiện hiện tại và tính lại gói quyền mong muốn.
+**Do not create duplicates** simply because a Joiner event was resent. **Do not reactivate old permissions** just because a prior account was found: evaluate current conditions and recalculate the desired access package.
 
-### Bước 3 — Tạo hoặc cập nhật account ở IdP
+### Step 3 — Create or Update the IdP Account
 
-IdP thường là nơi quản lý tài khoản xác thực, chính sách MFA, nhóm và mối liên kết đến các ứng dụng tin cậy. Tùy kiến trúc, account có thể được tạo bằng API, kết nối HR, bộ máy IAM hoặc thao tác quản trị có kiểm soát.
+The IdP typically manages authentication accounts, MFA policies, groups, and links to trusting applications. Depending on architecture, accounts may be created via API, HR connectors, IAM engines, or controlled admin actions.
 
-Một số việc phải giải quyết:
+Items to handle:
 
-- Tên đăng nhập duy nhất, quy tắc đặt tên và xung đột.
-- Trạng thái `disabled` hoặc `staged` trước khi đủ điều kiện kích hoạt.
-- Nhóm/thuộc tính nền tảng dùng cho SSO hoặc chính sách truy cập.
-- Cách đăng ký phương thức xác thực an toàn khi người dùng bắt đầu.
-- Ghi lại **ID account thật** mà IdP trả về.
+- Unique username, naming conventions, and collisions.
+- `disabled` or `staged` status before eligibility for activation.
+- Baseline groups/attributes used for SSO or access policies.
+- How to enroll secure authentication methods when the user starts.
+- Recording the **real account ID** returned by the IdP.
 
-Đừng ghi mật khẩu ban đầu dạng plaintext trong log, ticket hoặc email. Ưu tiên cơ chế kích hoạt an toàn, đăng ký authenticator phù hợp và không yêu cầu chia sẻ mã OTP.
+Do not log initial passwords in plaintext in logs, tickets, or emails. Prefer secure activation flows, proper authenticator enrollment, and never require sharing OTP codes.
 
-### Bước 4 — Provision account đến ứng dụng đích
+### Step 4 — Provision Accounts to Target Applications
 
-Một số ứng dụng nhận account qua **SCIM**; một số dùng API riêng, kết nối thư mục hoặc quy trình thủ công có theo dõi. Cần phân loại khả năng của từng ứng dụng:
+Some applications receive accounts via **SCIM**; others use proprietary APIs, directory connectors, or tracked manual workflows. Classify each application's capabilities:
 
-| Kiểu ứng dụng | Cách tài khoản được thiết lập | Điều cần xác minh |
+| Application Type | How Account Is Established | What to Verify |
 |---|---|---|
-| Ứng dụng có SCIM | Đồng bộ user/group từ IAM hoặc IdP | Account tạo đúng, `active` đúng, nhóm/quyền được hỗ trợ đúng |
-| Ứng dụng có API quản trị riêng | Gọi API tạo/sửa user và quyền | ID đích, status, role và lỗi trả về |
-| Ứng dụng chỉ hỗ trợ **JIT provisioning** | Tạo account khi đăng nhập lần đầu bằng SSO, nếu được cấu hình | Quy tắc điều kiện tạo, mapping, quyền mặc định và chặn truy cập sớm |
-| Ứng dụng legacy/manual | Tạo bởi quản trị viên qua quy trình có ticket/nhật ký | Người thực hiện, ngày hiệu lực, quyền và kết quả đối soát |
-| Ứng dụng không cần account cục bộ | Dùng thông tin liên kết danh tính theo cách thiết kế | Kiểm tra quyền thực thi và phiên/trạng thái truy cập |
+| SCIM-enabled app | Sync users/groups from IAM or IdP | Account created properly, `active` accurate, supported groups/roles right |
+| App with custom admin API | Call API to create/modify users and permissions | Target ID, status, role, and error responses |
+| App supporting only **JIT provisioning** | Creates account on first SSO login, if configured | Creation rule conditions, mapping, default permissions, and blocking early access |
+| Legacy/manual app | Created by admins via tracked ticket/log workflow | Executor, effective date, permissions, and reconciliation result |
+| App needing no local account | Uses federated identity claims as designed | Verify enforced permissions and access sessions/state |
 
-**SSO không phải công cụ tự tạo account cho mọi ứng dụng.** SSO giải quyết xác thực liên kết; provisioning là nhiệm vụ riêng. JIT provisioning có thể làm account chỉ tồn tại sau lần đăng nhập đầu tiên, nhưng vẫn cần kiểm soát ai được phép tạo, khi nào và được gán quyền gì.
+**SSO is not an automatic account creation tool for every application.** SSO handles federated authentication; provisioning is a separate duty. JIT provisioning may delay account existence until first login, yet still requires controlling who may create, when, and with what default permissions.
 
-### Bước 5 — Xác minh trước khi tuyên bố sẵn sàng
+### Step 5 — Verify Before Declaring Readiness
 
-Sau khi lệnh tạo thành công, IAM nên **đọc lại** trạng thái ứng dụng. Cần xác minh:
+After creation commands succeed, IAM should **read back** application state. Verify:
 
-1. Account tồn tại và được liên kết với đúng identity.
-2. Account ở đúng trạng thái active/inactive tại mốc hiện hành.
-3. Nhóm/role và entitlement hiệu dụng đúng phạm vi nhiệm vụ.
-4. Không có nhóm hoặc quyền mặc định quá rộng so với chính sách.
-5. Nếu ứng dụng yêu cầu đăng nhập hoặc kích hoạt lần đầu, tình trạng đó được phân biệt với kết quả tạo account.
-6. Các hệ thống bắt buộc đã hoàn tất hoặc lỗi được ghi nhận và chuyển đúng owner.
+1. The account exists and is linked to the right identity.
+2. The account has the right active/inactive status for the current milestone.
+3. Effective groups/roles and entitlements match duty scope.
+4. No overly broad default groups or permissions exist relative to policy.
+5. If the app requires first-time login or activation, that status is distinguished from account creation outcome.
+6. Mandatory systems are complete, or errors are logged and routed to the right owner.
 
-Thông báo cho người dùng phải phân biệt **đã tạo account**, **đang chờ cấp quyền** và **sẵn sàng sử dụng**. Việc gửi lệnh thành công chỉ chứng minh yêu cầu đã được chấp nhận ở một bước, chưa chứng minh end-to-end readiness.
+User notifications must distinguish **account created**, **pending permissions**, and **ready to use**. A successfully sent command only proves the request was accepted at one step, not end-to-end readiness.
 
-## 6. SCIM hỗ trợ tạo account như thế nào?
+## 6. How Does SCIM Support Account Creation?
 
-**System for Cross-domain Identity Management (SCIM)** là bộ chuẩn cho biểu diễn và quản lý người dùng/nhóm qua các hệ thống. Với ứng dụng hỗ trợ, bộ máy provisioning có thể tạo hoặc cập nhật người dùng và nhóm qua API theo khả năng cụ thể của ứng dụng.
+**System for Cross-domain Identity Management (SCIM)** is a standard suite for representing and managing users/groups across systems. For supporting applications, the provisioning engine can create or update users and groups via API according to the app's specific capabilities.
 
-Ví dụ payload **minh họa** cho một SCIM User. Các giá trị sau chỉ là dữ liệu giả; hành vi nhận field và provisioning phải kiểm tra theo sản phẩm đích.
+Illustrative example payload for a SCIM User. Values below are dummy data; field handling and provisioning behavior must be verified against the target product.
 
 ~~~json
 {
@@ -229,43 +229,43 @@ Ví dụ payload **minh họa** cho một SCIM User. Các giá trị sau chỉ l
 }
 ~~~
 
-Trong ví dụ, `externalId` giúp hệ thống gửi giữ quan hệ ánh xạ theo quy ước đã thống nhất, còn **`id` của resource do hệ thống nhận cung cấp** sau khi tạo. Trường `active=false` mô tả ý định giữ account chưa hoạt động, nhưng ý nghĩa thực thi, khả năng sửa trạng thái, xử lý nhóm và việc thu hồi phiên **phụ thuộc ứng dụng và cấu hình**.
+In the example, `externalId` helps the sending system maintain mapping per agreed convention, while **the resource's `id` is assigned by the receiving system** upon creation. The `active=false` field expresses intent to keep the account inactive, though enforcement semantics, status mutability, group handling, and session revocation **depend on the application and configuration**.
 
-Một chu trình kỹ thuật có thể gồm:
+A technical cycle may include:
 
-1. Xác định account đã có qua mapping đáng tin cậy hoặc cơ chế tra cứu được hỗ trợ.
-2. Gửi yêu cầu CREATE nếu thực sự cần tạo mới.
-3. Lưu account ID trả về và quan hệ identity–target account.
-4. Đồng bộ thuộc tính và nhóm/role phù hợp phạm vi hỗ trợ.
-5. Đọc lại đối tượng để xác nhận status, liên kết và thuộc tính thiết yếu.
-6. Theo dõi lỗi, retry có giới hạn, đối soát thay đổi và xử lý xung đột một cách an toàn.
+1. Identify existing accounts via reliable mapping or supported lookup mechanisms.
+2. Send CREATE request only if genuinely needing a new account.
+3. Store the returned account ID and identity–target account relation.
+4. Synchronize attributes and groups/roles within supported scope.
+5. Read back the object to confirm status, linkage, and essential attributes.
+6. Monitor errors, bounded retries, reconcile changes, and resolve conflicts safely.
 
-**Không giả định mọi SCIM implementation đều giống nhau.** Có ứng dụng không hỗ trợ đầy đủ cập nhật nhóm, vô hiệu hóa hoặc xóa; có ứng dụng giữ session/token riêng. Vì vậy, cần kiểm chứng **khả năng provisioning và deprovisioning của từng đích** ngay từ lúc tích hợp.
+**Do not assume all SCIM implementations behave identically.** Some apps do not fully support group updates, disabling, or deletion; some retain independent sessions/tokens. Verify **each target's provisioning and deprovisioning capabilities** during integration.
 
-## 7. Vai trò của RBAC và ABAC sau khi account được tạo
+## 7. Role of RBAC and ABAC After Account Creation
 
-Một account mới thường chưa có đủ quyền nghiệp vụ. IAM cần tính **tập quyền mong muốn** dựa trên thông tin đã xác nhận:
+A new account usually lacks sufficient business permissions. IAM must compute the **desired permission set** from confirmed data:
 
-- **RBAC (Role-Based Access Control):** Gán quyền thông qua vai trò công việc, ví dụ `sales_rep` hoặc `finance_analyst`.
-- **ABAC (Attribute-Based Access Control):** Áp các điều kiện như bộ phận, dự án, khu vực dữ liệu, môi trường, trạng thái làm việc, thời gian hiệu lực và ngữ cảnh truy cập.
-- **SoD (Separation of Duties):** Ngăn tổ hợp quyền xung đột như vừa tạo vừa tự phê duyệt giao dịch.
-- **JIT/đặc quyền tạm thời:** Chỉ cấp quyền nhạy cảm trong cửa sổ và điều kiện được duyệt khi phù hợp.
+- **RBAC (Role-Based Access Control):** Assigns permissions via job roles, e.g., `sales_rep` or `finance_analyst`.
+- **ABAC (Attribute-Based Access Control):** Applies conditions such as department, project, data region, environment, employment status, effective time, and access context.
+- **SoD (Separation of Duties):** Prevents conflicting permission combinations such as both creating and self-approving a transaction.
+- **JIT/temporary privileges:** Grants sensitive permissions only within approved windows and conditions when appropriate.
 
-| Trường hợp | Account có thể tồn tại? | Quyền nên có |
+| Scenario | Can Account Exist? | Appropriate Permissions |
 |---|---|---|
-| Hồ sơ Joiner được duyệt nhưng chưa tới ngày bắt đầu | Có thể chuẩn bị theo chính sách | Chưa cho phép truy cập công việc nếu chưa tới mốc |
-| Nhân viên Sales ngày đầu | Có | Quyền cơ bản và CRM theo khu vực/nhiệm vụ |
-| Nhân viên chưa được duyệt quyền export toàn công ty | Có | Không tự có quyền export dữ liệu rộng |
-| Nhà thầu dự án A đến ngày kết thúc hợp đồng | Có trong thời hạn hợp lệ | Quyền tài nguyên dự án A, có hạn rõ ràng |
-| Nhân viên chuyển sang vai trò mới | Account có thể giữ nguyên | Tính lại quyền mới và thu hồi quyền cũ |
-| Nhân viên đã rời tổ chức | Hồ sơ có thể được lưu theo chính sách | Đường truy cập cần thu hồi phải hết hiệu lực |
+| Approved Joiner before start date | Can be staged per policy | Do not allow work access before milestone |
+| Sales employee on day one | Yes | Basic access and CRM scoped to assigned region/duties |
+| Employee not approved for company-wide export | Yes | No automatic broad data export permissions |
+| Contractor on project A through contract end | Yes within valid term | Project A resource permissions, with clear expiry |
+| Employee moving to a new role | Account may remain | Recompute new permissions and revoke old ones |
+| Departed employee | Record may be retained per policy | Access paths requiring revocation must be invalidated |
 
-**Account creation** và **entitlement provisioning** có thể là các bước trong cùng workflow, nhưng phải có trạng thái và bằng chứng riêng. Việc gắn một người vào nhóm `all-users` không đủ để biết mọi quyền thực tế của nhóm đó có phù hợp với cá nhân này hay không.
+**Account creation** and **entitlement provisioning** may be steps in the same workflow, yet must have separate statuses and evidence. Putting someone into an `all-users` group is not enough to verify that every effective permission of that group fits the individual.
 
-### Ví dụ tính quyền mong muốn
+### Example of Computing Desired Access
 
 ~~~python
-# Pseudocode minh họa, không phải chính sách sẵn dùng.
+# Illustrative pseudocode, not a production-ready policy.
 def desired_access(identity, engagement, now):
     if identity.proofing_status != "approved":
         return set()
@@ -293,75 +293,75 @@ def desired_access(identity, engagement, now):
     return set()
 ~~~
 
-Đây là **mã giả biểu diễn nguyên tắc tính quyền**. Hệ thống thật cần xử lý nhiều engagement hợp lệ, gói quyền bổ sung, SoD, phân loại dữ liệu, sai lệch trạng thái, quyền kế thừa và các trường hợp tạm ngừng. **Quyền quyết định tại API/ứng dụng** vẫn phải kiểm tra điều kiện hiện hành; chỉ ẩn nút giao diện không phải kiểm soát đủ mạnh.
+This is **pseudocode illustrating permission calculation principles**. Real systems must handle multiple valid engagements, add-on access packages, SoD, data classification, state discrepancies, inherited permissions, and suspensions. **Authorization decisions at API/app layers** must still evaluate current conditions; merely hiding UI buttons is insufficient control.
 
-## 8. Tránh tạo account trùng và sai liên kết
+## 8. Avoiding Duplicate Accounts and Misbinding
 
-Một trong các lỗi phổ biến là một sự kiện onboarding chạy hai lần, dẫn đến hai account cùng đại diện cho một người nhưng có quyền không nhất quán. Nguy hiểm hơn là **gắn nhầm account cũ của người khác** vào một identity mới vì trùng email hoặc tên.
+A common error is an onboarding event running twice, resulting in two accounts representing one person with inconsistent permissions. More dangerous is **misbinding someone else's old account** to a new identity due to a matching email or name.
 
-### 8.1. Tính lặp an toàn (idempotency)
+### 8.1. Idempotency
 
-Một workflow nên bảo đảm cùng sự kiện hợp lệ được xử lý lại **không tạo thêm account hoặc quyền dư thừa**. Có thể dựa vào ID nguồn, bản ghi tương quan identity–target, khóa idempotency hoặc khả năng tra cứu/tìm account mà ứng dụng hỗ trợ.
+A workflow should guarantee that reprocessing the same valid event **creates no extra accounts or permissions**. This can rely on source IDs, identity–target correlation records, idempotency keys, or application-supported account lookups.
 
 ~~~text
-Sự kiện Joiner E-1001, personId=P-1024
+Joiner event E-1001, personId=P-1024
 
-Lần 1:
-  identity P-1024 -> tạo account IdP ID-88
-  identity P-1024 -> tạo account CRM CRM-503
-  lưu mapping và readback
+Run 1:
+  identity P-1024 -> create IdP account ID-88
+  identity P-1024 -> create CRM account CRM-503
+  save mappings and readback
 
-Lần 2 (sự kiện bị gửi lại):
-  thấy E-1001 đã xử lý hoặc mapping còn hợp lệ
-  xác minh/cập nhật trạng thái mong muốn nếu cần
-  KHÔNG tạo ID-89 hoặc CRM-504 chỉ vì nhận lại sự kiện
+Run 2 (event redelivered):
+  sees E-1001 already processed or mappings still valid
+  verify/update desired state if needed
+  DO NOT create ID-89 or CRM-504 just because event arrived again
 ~~~
 
-Nếu API trả về xung đột, không nên tự kết luận account cùng username là đúng người. Cần đối chiếu nguồn và mapping đáng tin cậy trước khi tiếp tục.
+If an API returns a conflict, do not assume an account with the same username belongs to the right person. Reconcile authoritative sources and reliable mappings before proceeding.
 
-### 8.2. Cập nhật trễ hoặc sai thứ tự
+### 8.2. Late or Out-of-Order Updates
 
-Ví dụ, sự kiện **Leaver** được phát sau nhưng lại đến IAM trước một sự kiện **Joiner** đã bị lưu trong hàng đợi. Nếu IAM xử lý vô điều kiện, một sự kiện cũ có thể kích hoạt lại account đã thu hồi.
+For example, a **Leaver** event is emitted later yet arrives at IAM before a queued **Joiner** event. If IAM processes unconditionally, a stale event can reactivate a revoked account.
 
-Nên có **trạng thái hiện hành tại nguồn có thẩm quyền**, phiên bản hoặc timestamp đáng tin cậy của biến cố và quy tắc đối chiếu trước khi kích hoạt. Khi dữ liệu mâu thuẫn, workflow nên dừng/đưa vào xử lý ngoại lệ thay vì quyết định tùy tiện.
+Maintain **current state at the authoritative source**, reliable event versions or timestamps, and reconciliation rules before activating. When data conflicts, workflows should halt or route to exception handling rather than making arbitrary choices.
 
 ### 8.3. Rejoiner
 
-Một người đã nghỉ việc rồi trở lại có thể vẫn có hồ sơ identity và account cũ ở trạng thái vô hiệu hóa. Có thể **khôi phục** một account nếu chính sách và hệ thống hỗ trợ, nhưng phải:
+Someone who left and returns may still have a disabled identity record and old accounts. Restoring an account may be possible if policy and systems support it, provided you:
 
-- Xác minh lại căn cứ quan hệ làm việc và identity đúng người.
-- Kiểm tra account cũ có còn thuộc cùng chủ thể và có thể tái sử dụng an toàn.
-- Tính quyền mới; không khôi phục mặc định mọi nhóm/role cũ.
-- Đánh giá phương thức xác thực, token, recovery và thông tin liên hệ.
-- Đọc lại trạng thái ứng dụng sau quá trình kích hoạt.
+- Re-verify the employment relationship basis and confirm the identity matches the right person.
+- Check whether the old account still belongs to the same subject and can be safely reused.
+- Recompute new permissions; never restore all old groups/roles by default.
+- Evaluate authentication methods, recovery options, tokens, and contact info.
+- Read back application state after activation.
 
-## 9. Trạng thái account và mô hình kích hoạt
+## 9. Account States and Activation Model
 
-Nên tách **trạng thái quan hệ nghiệp vụ** khỏi **trạng thái kỹ thuật của account**. Một ví dụ thiết kế:
+Separate **business relationship state** from **technical account state**. Design example:
 
-| Trạng thái | Ý nghĩa | Điều kiện chuyển đi |
+| State | Meaning | Transition Condition |
 |---|---|---|
-| `PENDING_SOURCE` | Thiếu dữ liệu/căn cứ được duyệt | Nguồn xác nhận tính hợp lệ |
-| `STAGED` | Account đã được chuẩn bị, chưa mở truy cập | Đạt mốc kích hoạt và điều kiện bảo mật |
-| `PROVISIONING` | Đang cấp phát vào IdP/ứng dụng | Kết quả đọc lại hoặc lỗi được ghi nhận |
-| `READY` | Các đích bắt buộc đã có account/quyền phù hợp | Kích hoạt sử dụng theo chính sách |
-| `ACTIVE` | Được phép sử dụng và vẫn đáp ứng điều kiện | Mover, suspend, Leaver hoặc hết hiệu lực |
-| `SUSPENDED` | Đình chỉ theo yêu cầu nghiệp vụ/bảo mật | Xử lý căn cứ mở lại hoặc thu hồi |
-| `DEPROVISIONING` | Đang thu hồi quyền/tài khoản | Đối soát kết quả từng hệ thống |
-| `DISABLED` | Account đã bị vô hiệu hóa theo phạm vi áp dụng | Chỉ có thể mở lại qua quy trình hợp lệ |
-| `ERROR` | Một hay nhiều đích bị lỗi | Retry/khắc phục có kiểm soát |
+| `PENDING_SOURCE` | Missing approved data/basis | Source confirms validity |
+| `STAGED` | Account prepared, access not yet opened | Activation milestone and security conditions met |
+| `PROVISIONING` | Provisioning to IdP/applications | Readback result or error recorded |
+| `READY` | Mandatory targets have proper accounts/permissions | Activate usage per policy |
+| `ACTIVE` | Permitted for use and still meets conditions | Mover, suspend, Leaver, or expiration |
+| `SUSPENDED` | Suspended per business/security request | Resolve basis for reopening or revocation |
+| `DEPROVISIONING` | Revoking permissions/accounts | Reconcile per-system outcomes |
+| `DISABLED` | Account disabled within applicable scope | Reopenable only via valid workflow |
+| `ERROR` | One or more targets failed | Controlled retry/remediation |
 
-Đây là **mô hình nghiệp vụ tham khảo**, không phải bộ trạng thái chuẩn SCIM hay IdP nào. Các ứng dụng có thể chỉ hỗ trợ enabled/disabled hoặc active/inactive; IAM cần ánh xạ trạng thái giữa hệ thống và mô tả rõ trạng thái tổng hợp.
+This is a **reference business model**, not a standard SCIM or IdP state set. Applications may only support enabled/disabled or active/inactive; IAM must map states across systems and clearly describe composite states.
 
-### Quy tắc quan trọng
+### Important Rules
 
-**READY không nhất thiết đồng nghĩa ACTIVE.** Một account có thể đã được provision và kiểm chứng từ trước ngày làm việc nhưng vẫn chưa được phép đăng nhập. Ngược lại, account tại IdP có thể active trong khi ứng dụng bắt buộc chưa được tạo, khiến onboarding **chưa hoàn tất**.
+**READY does not necessarily mean ACTIVE.** An account may be provisioned and verified before the start date yet still barred from login. Conversely, the IdP account may be active while a mandatory application lacks an account, leaving onboarding **incomplete**.
 
-Cũng không nên coi một account `disabled` là “đã xóa mọi quyền”. Khi chuyển sang Leaver, cần đánh giá từng ứng dụng, nhóm, quyền trực tiếp, phiên và token riêng.
+Nor should a `disabled` account be equated with "all permissions deleted." Upon transitioning to Leaver, individually inspect applications, groups, direct permissions, sessions, and tokens.
 
-## 10. Xử lý lỗi, retry, rollback và trạng thái một phần
+## 10. Error Handling, Retries, Rollback, and Partial State
 
-Quy trình Joiner thường đi qua nhiều hệ thống, nên **không có bảo đảm giao dịch nguyên tử trên toàn bộ IdP và các ứng dụng**. Ví dụ:
+Joiner workflows span multiple systems, so **there is no atomic transaction guarantee across the IdP and all applications**. Example:
 
 ~~~text
 HR Joiner:         APPROVED
@@ -371,195 +371,195 @@ Email application: CREATED
 CRM account:       FAILED (SCIM timeout)
 Repository:        PENDING
 
-Kết quả tổng: PARTIALLY_PROVISIONED
-Không được báo "Onboarding completed".
+Overall result: PARTIALLY_PROVISIONED
+Must NOT report "Onboarding completed".
 ~~~
 
-### 10.1. Xử lý lỗi có kiểm soát
+### 10.1. Controlled Error Handling
 
-- Phân biệt **lỗi tạm thời** (timeout, dịch vụ tạm gián đoạn) với **lỗi dữ liệu/xung đột** (thiếu trường, username trùng, mapping mâu thuẫn).
-- Ghi lại **ID sự kiện, identity, ứng dụng đích, mã tương quan, bước xử lý và trạng thái hiện tại**, không ghi credential hoặc giấy tờ nhạy cảm.
-- Chỉ retry theo cơ chế có tính lặp an toàn; kiểm tra xem yêu cầu trước đã tạo account dù phản hồi bị timeout hay chưa.
-- Với lỗi không thể tự khắc phục, chuyển người sở hữu ứng dụng/nhóm IAM xử lý và hiển thị trạng thái phù hợp cho helpdesk.
-- Sau khi sửa lỗi, **đọc lại account và quyền** thay vì chỉ căn cứ vào HTTP status của lệnh gửi.
+- Distinguish **transient errors** (timeouts, temporary service outages) from **data/conflict errors** (missing fields, duplicate username, conflicting mapping).
+- Log **event ID, identity, target app, correlation ID, processing step, and current state**, avoiding credentials or sensitive documents.
+- Retry only via idempotent mechanisms; check whether the prior request already created the account despite a response timeout.
+- For errors that cannot self-heal, route to the app owner/IAM team and surface accurate status to helpdesk.
+- After remediation, **read back account and permissions** instead of relying solely on the HTTP status of the submission.
 
-### 10.2. Có phải rollback mọi account nếu một đích lỗi?
+### 10.2. Should Every Account Be Rolled Back If One Target Fails?
 
-Không có một đáp án chung. Rollback hoặc giữ account ở trạng thái không hoạt động phụ thuộc vào:
+There is no universal answer. Rolling back or keeping accounts inactive depends on:
 
-- Chính sách an toàn khi onboarding một phần.
-- Phụ thuộc giữa các ứng dụng và điều kiện cho phép làm việc.
-- Khả năng thu hồi/hủy account ở từng đích.
-- Rủi ro xóa account đã tồn tại hợp lệ trước đó.
-- Yêu cầu lưu giữ và chứng cứ kiểm toán.
+- Safety policies for partial onboarding.
+- Dependencies among applications and eligibility for work.
+- Account revocation/deletion capabilities on each target.
+- Risk of deleting a valid pre-existing account.
+- Audit retention and evidence requirements.
 
-**Không xóa bừa một account chỉ để “trả hệ thống về nguyên trạng”.** Nếu tài khoản đã được liên kết với identity từ trước hoặc phục vụ engagement khác, xóa có thể gây hỏng dữ liệu. Nên định nghĩa hành động bù trừ theo **ownership và sự kiện đã thực hiện**, rồi xác minh riêng.
+**Do not blindly delete an account just to "reset the system."** If the account was previously linked to the identity or serves another engagement, deletion can corrupt data. Define compensating actions based on **ownership and executed events**, then verify separately.
 
-## 11. Bảo mật và dữ liệu cá nhân khi tạo account
+## 11. Security and Personal Data During Account Creation
 
-Account creation là điểm nhạy cảm vì sai một ánh xạ có thể mở quyền cho nhầm người. Những kiểm soát thực tế bao gồm:
+Account creation is a sensitive point because one wrong mapping can open access to the wrong person. Practical controls include:
 
-| Rủi ro | Ví dụ | Hướng kiểm soát |
+| Risk | Example | Control Approach |
 |---|---|---|
-| Tạo account cho người chưa đủ điều kiện | Chưa xác minh hoặc chưa có quyết định gia nhập | Cổng kiểm tra proofing và nguồn có thẩm quyền |
-| Account trùng hoặc linked sai | Hai người cùng tên bị dùng chung account | Định danh ổn định, đối soát xung đột, không ghép theo email thuần túy |
-| Kích hoạt sớm | Nhà thầu vào production trước ngày hợp đồng | `startAt`, trạng thái inactive, kiểm soát hiệu lực ở ứng dụng |
-| Cấp quá rộng | Mọi Joiner mặc định vào nhóm admin | RBAC/ABAC, vai trò chuẩn tối thiểu, review ngoại lệ |
-| Lộ credential ban đầu | Mật khẩu gửi qua email/ticket | Kích hoạt bảo vệ, authenticator và MFA phù hợp |
-| Tấn công kênh provisioning | Token SCIM/API có quyền quản trị bị lộ | Bảo vệ secret, giới hạn quyền, luân chuyển và logging |
-| Thiếu truy vết | Không biết ai duyệt, khi nào account được tạo | Audit theo identity, event, chính sách và target |
-| Sai lệch sau provisioning | IAM báo thành công nhưng ứng dụng chưa tạo | Readback và reconciliation thường xuyên |
-| Dữ liệu vượt mục đích | Sao chép ảnh giấy tờ vào mọi app | Tối thiểu hóa thuộc tính, phân quyền và thời hạn lưu |
+| Creating accounts for ineligible people | Unverified or lacking onboarding decision | Proofing and authoritative-source gates |
+| Duplicate or mislinked accounts | Two people with the same name share an account | Stable identifiers, conflict reconciliation, no pure-email matching |
+| Early activation | Contractor enters production before contract date | `startAt`, inactive states, effective controls in apps |
+| Overly broad grants | Every Joiner defaults into admin group | RBAC/ABAC, minimal baseline roles, exception reviews |
+| Initial credential exposure | Password sent over email/ticket | Protected activation, appropriate authenticators and MFA |
+| Provisioning channel attack | Privileged SCIM/API token leaked | Protect secrets, least privilege, rotation, and logging |
+| Lack of traceability | Unknown who approved or when account was created | Audit by identity, event, policy, and target |
+| Post-provisioning drift | IAM reports success while app never created account | Regular readback and reconciliation |
+| Over-scoped data | Copying ID photos into every app | Attribute minimization, authorization, and retention limits |
 
-Đối với endpoint tạo account, cần giới hạn quyền của **provisioning service** trên từng ứng dụng, bảo vệ kết nối và thông tin xác thực, kiểm soát các thao tác có quyền cao. Người vận hành không nên dùng account dùng chung không thể truy vết để xử lý mọi trường hợp lỗi.
+For account creation endpoints, restrict the **provisioning service's** permissions on each application, secure connections and credentials, and control high-privilege operations. Operators should not use untraceable shared accounts to resolve every error.
 
-## 12. Khác biệt khi tạo service account
+## 12. Differences When Creating Service Accounts
 
-**Service account / workload identity** là danh tính máy, có vòng đời khác với tài khoản nhân viên nhưng vẫn chịu các nguyên tắc IAM: căn cứ hợp lệ, owner, quyền tối thiểu, thời hạn và khả năng thu hồi.
+A **service account / workload identity** is a machine identity with a different lifecycle than employee accounts, yet still bound by IAM principles: valid basis, owner, least privilege, duration, and revocability.
 
-| Khía cạnh | Account cho con người | Service account |
+| Aspect | Human Account | Service Account |
 |---|---|---|
-| Chủ thể | Cá nhân đã được xác minh | Ứng dụng, workload, tác vụ tự động |
-| Nguồn có thẩm quyền | HR, hợp đồng, sponsor | Danh mục dịch vụ, hệ thống triển khai, owner kỹ thuật |
-| Cơ chế xác thực | SSO, passkey, MFA tùy chính sách | Workload identity, certificate, token máy hoặc cơ chế nền tảng |
-| Vòng đời | Joiner–Mover–Leaver của cá nhân | Tạo dịch vụ, triển khai, thay ownership, ngừng dịch vụ |
-| Quyền | Theo vai trò và nhiệm vụ con người | Theo API, tài nguyên, môi trường và phạm vi tác vụ |
-| Thu hồi | Khi quan hệ hoặc nhiệm vụ kết thúc | Khi workload dừng, thay kiến trúc hoặc credential không còn an toàn |
+| Subject | Verified individual | Application, workload, automated task |
+| Authoritative source | HR, contract, sponsor | Service catalog, deployment system, technical owner |
+| Auth mechanism | SSO, passkey, MFA per policy | Workload identity, certificate, machine token, or platform mechanism |
+| Lifecycle | Individual Joiner–Mover–Leaver | Service creation, deployment, ownership change, decommission |
+| Permissions | By human role and duty | By API, resource, environment, and task scope |
+| Revocation | When relationship or duty ends | When workload stops, architecture changes, or credential is compromised |
 
-Ví dụ, một nhân viên mới vào nhóm DevOps cần quyền vận hành hệ thống CI/CD. Điều đó **không có nghĩa nhân viên phải dùng trực tiếp secret của service account**. Danh tính máy nên có owner và quy trình quản lý credential riêng. Nếu nhà thầu biết secret khi tham gia dự án, sự kiện Leaver có thể yêu cầu xoay vòng hoặc thu hồi credential liên quan.
+For instance, a new DevOps engineer needs permissions to operate a CI/CD system. That **does not mean the engineer should directly use the service account's secret**. Machine identities should have dedicated owners and credential management workflows. If a contractor knew a secret during a project, Leaver may require rotating or revoking related credentials.
 
-Tạo service account cũng cần tránh quyền cloud admin mặc định, token không hết hạn khi không cần và account không có owner sau khi nhóm dự án giải thể.
+Service account creation should also avoid default cloud admin rights, non-expiring tokens when unnecessary, and ownerless accounts left behind after project teams disband.
 
-## 13. Tình huống thực hành: nhân viên Sales gia nhập
+## 13. Practical Scenario: Onboarding a Sales Employee
 
-**Bối cảnh:** Lan bắt đầu làm việc tại bộ phận Sales từ ngày 01/06. HR đã duyệt hồ sơ, kết quả xác minh danh tính hợp lệ. Lan cần email và CRM với quyền chỉ đọc/cập nhật khách hàng khu vực miền Nam, nhưng chưa cần xuất toàn bộ khách hàng.
+**Context:** Lan starts working in Sales on 01/06. HR has approved the record and identity proofing is valid. Lan needs email and CRM with read/update access to Southern-region customers, without needing to export all customers.
 
-### 13.1. Luồng đúng kỳ vọng
+### 13.1. Expected Flow
 
-1. Hệ thống HR phát biến cố Joiner chứa định danh ổn định, thời điểm hiệu lực, bộ phận và người quản lý.
-2. IAM xác minh dữ liệu, giải quyết khả năng identity/account đã tồn tại và tạo hồ sơ hoặc liên kết phù hợp.
-3. IdP được provision account cho Lan. Nếu chuẩn bị trước ngày 01/06, trạng thái phải bảo đảm chưa mở quyền công việc khi chưa đến hạn.
-4. IAM áp vai trò `sales_rep` và phạm vi `region=south`, không mặc định cấp vai trò `sales_admin`.
-5. Các ứng dụng Email và CRM nhận yêu cầu SCIM/API hoặc luồng tích hợp được phê duyệt.
-6. IAM đọc lại account, trạng thái và quyền ở cả hai đích; ghi nhận các lỗi nếu có.
-7. Đến mốc có hiệu lực, Lan đăng ký phương thức đăng nhập an toàn, truy cập qua SSO và được ứng dụng kiểm tra quyền khi thao tác.
-8. Nếu CRM chưa provision thành công, hệ thống thể hiện trạng thái **đang chờ/lỗi** cho đúng ứng dụng và có kênh hỗ trợ; không tuyên bố onboarding hoàn tất.
-9. Khi Lan chuyển sang Finance, IAM tính lại quyền Sales và Finance; khi Lan nghỉ việc, mọi account/quyền phải được thu hồi và đối soát theo Leaver.
+1. HR emits a Joiner event containing a stable identifier, effective timestamp, department, and manager.
+2. IAM validates data, resolves potential existing identities/accounts, and creates or links the record appropriately.
+3. The IdP provisions an account for Lan. If prepared before 01/06, status must ensure work access remains closed until due.
+4. IAM applies role `sales_rep` and scope `region=south`, without defaulting to `sales_admin`.
+5. Email and CRM apps receive SCIM/API requests or approved integration flows.
+6. IAM reads back accounts, statuses, and permissions on both targets; records any errors.
+7. At the effective milestone, Lan enrolls a secure login method, accesses via SSO, and applications enforce permissions upon operations.
+8. If CRM provisioning failed, the system surfaces a **pending/error** state for that specific app and provides a support path; never claim onboarding is complete.
+9. When Lan moves to Finance, IAM recalculates Sales and Finance permissions; when Lan leaves, all accounts/permissions must be revoked and reconciled under Leaver.
 
-### 13.2. Trường hợp sai và hậu quả
+### 13.2. Faulty Cases and Consequences
 
-| Sai sót | Hậu quả có thể xảy ra | Cách xử lý |
+| Mistake | Possible Consequence | Remedy |
 |---|---|---|
-| Dùng email là khóa duy nhất và phát hiện một account cũ cùng email | Liên kết nhầm người hoặc chuyển giao quyền trái phép | Xác minh identity/account ID và nguồn cấp |
-| Mặc định tất cả nhân viên có quyền CRM admin | Cấp quyền vượt nhu cầu | Vai trò nền tảng tối thiểu, cấp mở rộng có kiểm soát |
-| Tạo account CRM thất bại nhưng IAM vẫn báo DONE | Người mới không làm việc được, đội hỗ trợ khó tìm lỗi | Theo dõi từng target và readback |
-| Kích hoạt trước ngày làm việc | Mở truy cập quá sớm | Tách pre-provisioning và mốc hiệu lực |
-| Lần retry tạo thêm CRM account | Trùng account, khó offboarding | Correlation mapping và idempotency |
-| Khi chuyển bộ phận chỉ thêm quyền | Tích lũy quyền cũ | Reconciliation toàn bộ entitlement |
+| Using email as unique key and finding an old account with the same email | Wrong person linked or unauthorized access transfer | Verify identity/account IDs and source |
+| Defaulting all employees to CRM admin | Excessive privileges beyond need | Minimal baseline roles, controlled expansion |
+| CRM creation fails yet IAM marks DONE | Newcomer cannot work, support struggles to diagnose | Track per-target status and readback |
+| Activating before start date | Premature access opened | Separate pre-provisioning and effective milestone |
+| Retry creates a second CRM account | Duplicate accounts, hard offboarding | Correlation mapping and idempotency |
+| Only adding permissions on department transfer | Accumulation of old access | Full entitlement reconciliation |
 
-## 14. Kiểm toán và đo lường chất lượng account creation
+## 14. Auditing and Measuring Account Creation Quality
 
-Đối với mỗi sự kiện Joiner, có thể cần ghi nhận:
+For each Joiner event, you may need to record:
 
-- ID sự kiện, thời điểm, loại biến cố và nguồn phát hành.
-- Identity ổn định, engagement và chính sách xác nhận đủ điều kiện.
-- Quyết định tạo mới hay liên kết account có sẵn, lý do và ai phê duyệt ngoại lệ.
-- Danh sách target, ID account trả về, trạng thái và quyền mong muốn.
-- Kết quả gọi API/SCIM và **kết quả readback**.
-- Thời gian hoàn tất, lỗi, retry, người khắc phục và trạng thái cuối.
-- Liên kết về sau với các sự kiện Mover/Leaver để kiểm toán quyền tồn dư.
+- Event ID, timestamp, event type, and emitting source.
+- Stable identity, engagement, and policy confirming eligibility.
+- Decision to create new or link an existing account, rationale, and who approved exceptions.
+- List of targets, returned account IDs, statuses, and desired permissions.
+- API/SCIM call outcomes and **readback results**.
+- Completion time, errors, retries, handler, and final state.
+- Subsequent linkage to Mover/Leaver events to audit residual access.
 
-**Chú ý bảo mật nhật ký:** Những thông tin này phải được bảo vệ; không lưu mật khẩu, secret, session token, dữ liệu giấy tờ định danh thô hoặc thông tin nhạy cảm không cần thiết trong log.
+**Log security note:** This data must be protected; do not store passwords, secrets, session tokens, raw ID document data, or unnecessary sensitive details in logs.
 
-Một số chỉ số:
+Some metrics:
 
-| Chỉ số | Ý nghĩa | Bẫy đo lường |
+| Metric | Meaning | Measurement Trap |
 |---|---|---|
-| **Day-one readiness** | Tỷ lệ Joiner có đủ ứng dụng bắt buộc khi bắt đầu | Chỉ đo account IdP đã tạo là chưa đủ |
-| **Time to provision** | Thời gian từ mốc được phép cấp đến khi target hoàn tất | Cần tách chờ phê duyệt, chờ đồng bộ, chờ người dùng kích hoạt |
-| **Provisioning success rate** | Tỷ lệ target được tạo/cập nhật và readback đúng | HTTP 2xx không luôn đồng nghĩa end-to-end thành công |
-| **Partial failure rate** | Tỷ lệ quy trình có ít nhất một target lỗi | Không gộp thành “onboarding thành công” |
-| **Duplicate/conflict rate** | Tỷ lệ sự kiện gặp trùng mapping/account | Phân tích nguyên nhân, tránh sửa bằng auto-merge |
-| **Least-privilege conformance** | Tỷ lệ quyền hiệu dụng khớp quyền được phê duyệt | Cần kiểm tra nhóm kế thừa/quyền trực tiếp |
-| **Orphan-account discovery** | Account không có owner/identity/engagement hợp lệ | Cần kết hợp quy trình rà soát Mover/Leaver |
+| **Day-one readiness** | Ratio of Joiners with all mandatory apps ready at start | Counting only IdP accounts created is insufficient |
+| **Time to provision** | Time from eligible milestone to target completion | Separate approval wait, sync wait, user activation wait |
+| **Provisioning success rate** | Ratio of targets created/updated with accurate readback | HTTP 2xx does not always mean end-to-end success |
+| **Partial failure rate** | Ratio of workflows with at least one failed target | Do not lump into "onboarding succeeded" |
+| **Duplicate/conflict rate** | Ratio of events encountering mapping/account collisions | Analyze root causes; avoid fixing via auto-merge |
+| **Least-privilege conformance** | Ratio of effective permissions matching approved permissions | Must inspect inherited groups/direct grants |
+| **Orphan-account discovery** | Accounts lacking valid owner/identity/engagement | Must combine with Mover/Leaver review cycles |
 
-Không có SLA chung cho mọi doanh nghiệp. Mốc nội bộ cần xét mức rủi ro, ứng dụng bắt buộc, khả năng tự động hóa và trách nhiệm vận hành. Điều cốt lõi là **đo kết quả quyền sử dụng thực tế**, không chỉ đếm số lệnh CREATE.
+No single SLA suits every enterprise. Internal targets should weigh risk, mandatory apps, automation level, and operational ownership. The key is to **measure actual usable permission outcomes**, not just count CREATE calls.
 
-## 15. Các câu hỏi kỹ thuật cần giải trước khi triển khai
+## 15. Technical Questions to Answer Before Implementation
 
-**Câu 1: Có nên tạo account vào thời điểm HR nhập nhân viên mới?**
+**Q1: Should accounts be created the moment HR enters a new hire?**
 
-Có thể *pre-provision* nếu nguồn đã có thẩm quyền và chính sách cho phép, nhưng phải kiểm soát **thời điểm có hiệu lực**. Tạo bản ghi trước và mở quyền trước là hai hành động khác nhau.
+*Pre-provisioning* is possible if the source is authoritative and policy permits, but **effective time** must be controlled. Creating a record early and opening access early are two distinct actions.
 
-**Câu 2: Nếu người dùng đã có account ở ứng dụng, có nên tái sử dụng?**
+**Q2: If a user already has an application account, should it be reused?**
 
-Chỉ khi đã liên kết chắc chắn account đó với identity đúng người và chính sách cho phép. Cần rà soát quyền, trạng thái, authenticator và engagement hiện hành; không tự nhận diện bằng tên/email giống nhau.
+Only once that account is reliably linked to the right person's identity and policy permits. Review permissions, status, authenticators, and current engagement; do not identify solely by matching name/email.
 
-**Câu 3: IdP và SSO có tự tạo mọi account ứng dụng không?**
+**Q3: Do IdP and SSO automatically create every application account?**
 
-Không. Tùy ứng dụng dùng SCIM/API, JIT provisioning hoặc vận hành thủ công. SSO chủ yếu giải quyết liên kết xác thực; provisioning phải được thiết kế và kiểm chứng riêng.
+No. Depending on the app, it uses SCIM/API, JIT provisioning, or manual operations. SSO primarily handles federated authentication; provisioning must be designed and verified separately.
 
-**Câu 4: Một target lỗi, IAM có thể hiển thị “Hoàn tất” không?**
+**Q4: If one target fails, can IAM display "Completed"?**
 
-Không nên nếu target đó là phần bắt buộc của onboarding. Trạng thái phải phản ánh lỗi một phần, có chủ sở hữu và bước khắc phục. Có thể ghi rõ ứng dụng đã sẵn sàng và ứng dụng còn chờ.
+Not if that target is a mandatory part of onboarding. Status must reflect partial failure with an owner and remediation step. You can distinguish ready apps from pending apps.
 
-**Câu 5: Account đã tạo có mặc nhiên được cấp quyền đúng không?**
+**Q5: Does a created account automatically receive the right permissions?**
 
-Không. Quyền phải được tính và áp theo RBAC/ABAC, phạm vi nhiệm vụ, thời gian, SoD và ngoại lệ được duyệt. Ứng dụng còn phải kiểm tra quyền ở tầng nghiệp vụ.
+No. Permissions must be calculated and applied via RBAC/ABAC, duty scope, time, SoD, and approved exceptions. Applications must still enforce authorization at the business layer.
 
-**Câu 6: Tạo account ảnh hưởng gì tới Leaver?**
+**Q6: How does account creation affect Leaver?**
 
-Nếu Joiner không lưu mapping **identity–account–target**, Leaver dễ bỏ sót account cục bộ, nhóm và token. Thiết kế ngay từ đầu phải cho phép liệt kê và thu hồi mọi quyền gắn với một identity/engagement.
+If Joiner fails to record **identity–account–target** mappings, Leaver easily misses local accounts, groups, and tokens. Design from day one must allow listing and revoking all access tied to an identity/engagement.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Tình huống A — Joiner bị gửi sự kiện hai lần
+### Scenario A — Duplicate Joiner Event Delivery
 
-HR gửi hai lần cùng một biến cố tạo account cho An. Lần đầu IdP đã tạo account nhưng phản hồi đến IAM bị timeout. Lần thứ hai IAM chuẩn bị gọi CREATE thêm lần nữa.
+HR sends the same account-creation event for An twice. On the first run, IdP created the account, but the response to IAM timed out. On the second run, IAM is about to call CREATE again.
 
-**Bạn sẽ làm gì?**
+**What should you do?**
 
-Gợi ý: Kiểm tra mapping và trạng thái thực tế ở IdP, dùng ID sự kiện và định danh ổn định để bảo đảm lặp an toàn. Nếu chưa rõ account thuộc ai, dừng và đối soát; không tạo account thứ hai ngay chỉ vì timeout.
+Hint: Check mapping and actual state at the IdP, using event ID and stable identifiers to ensure idempotency. If account ownership is unclear, halt and reconcile; do not immediately create a second account just because of a timeout.
 
-### Tình huống B — Có IdP nhưng không có CRM
+### Scenario B — Has IdP Account, Missing CRM Account
 
-Bình đăng nhập SSO thành công nhưng CRM báo “User not found”. Helpdesk yêu cầu Bình đổi mật khẩu.
+Binh logs in via SSO successfully, yet CRM says "User not found." Helpdesk tells Binh to reset their password.
 
-**Vấn đề có thể ở đâu?**
+**Where might the problem be?**
 
-Gợi ý: Phân biệt xác thực tại IdP với provisioning đến CRM. Kiểm tra kết quả SCIM/API, account mapping, trạng thái và yêu cầu JIT provisioning nếu có; việc đổi mật khẩu thường không xử lý đúng lỗi thiếu account.
+Hint: Distinguish IdP authentication from CRM provisioning. Check SCIM/API outcomes, account mapping, status, and JIT provisioning requirements if applicable; changing passwords usually will not fix a missing-account error.
 
-### Tình huống C — Nhà thầu được chuẩn bị account sớm
+### Scenario C — Contractor Account Prepared Early
 
-Contractor C được chuẩn bị account bảy ngày trước khi hợp đồng bắt đầu. Tài khoản có nhóm cho phép truy cập tài liệu dự án ngay khi tạo.
+Contractor C has an account prepared seven days before the contract begins. The account holds a group granting access to project documents immediately upon creation.
 
-**Điều gì cần thay đổi?**
+**What needs to change?**
 
-Gợi ý: Tách account sẵn sàng về kỹ thuật khỏi quyền hiệu lực. Giữ account/chính sách ở trạng thái chưa truy cập cho tới mốc hợp lệ, đồng thời kiểm tra quyền thực tế trong ứng dụng và quyền qua chia sẻ trực tiếp.
+Hint: Separate technical account readiness from effective permissions. Keep the account/policy in a non-access state until the valid milestone, and check actual in-app permissions and direct-share access.
 
-### Tình huống D — Rejoiner và quyền cũ
+### Scenario D — Rejoiner and Old Permissions
 
-Một nhân viên cũ trở lại sau một năm. Account của họ vẫn tồn tại ở trạng thái disabled, có các nhóm thuộc bộ phận cũ.
+A former employee returns after one year. Their account still exists in a disabled state, containing groups from their old department.
 
-**Có nên kích hoạt lại tất cả?**
+**Should everything be reactivated?**
 
-Gợi ý: Không tự phục hồi toàn bộ quyền. Cần xác minh đúng cá nhân, engagement mới, điều kiện reactivation, đánh giá authenticator, tính quyền theo vai trò mới và kiểm tra lại target.
+Hint: Do not auto-restore all permissions. Verify the right individual, new engagement, reactivation conditions, evaluate authenticators, recompute permissions for the new role, and re-verify targets.
 
-## 17. Checklist thực hiện tạo account cho Joiner
+## 17. Joiner Account Creation Implementation Checklist
 
-- [ ] **Nguồn hợp lệ:** Biến cố Joiner đến từ HR/VMS hoặc nguồn được công nhận, có ngày hiệu lực và trạng thái được duyệt.
-- [ ] **Identity:** Danh tính đã được xác minh ở mức phù hợp, có khóa ổn định; account cũ/trùng đã được xử lý an toàn.
-- [ ] **Engagement:** Quan hệ làm việc, sponsor/manager, vị trí/dự án và mốc bắt đầu/kết thúc được xác định.
-- [ ] **Tài khoản đích:** Danh sách ứng dụng bắt buộc và phương thức tạo account đã rõ (SCIM/API/JIT/manual).
-- [ ] **Trạng thái:** Pre-provisioning và activation được tách biệt; chưa đến mốc thì chưa có quyền sử dụng trái chính sách.
-- [ ] **Quyền:** RBAC/ABAC/SoD và nguyên tắc quyền tối thiểu áp dụng trên đúng tài nguyên, phạm vi và thời gian.
-- [ ] **Authenticator:** Người dùng có cách kích hoạt tài khoản, đăng ký MFA/passkey và khôi phục an toàn; không lộ credential.
-- [ ] **Mapping:** Lưu được quan hệ identity → account ID ở từng ứng dụng, không chỉ email/tên hiển thị.
-- [ ] **Idempotency:** Event trùng hoặc timeout không tự tạo account mới; lỗi xung đột được xử lý có kiểm soát.
-- [ ] **Readback:** Account, trạng thái và entitlement thực tế được xác nhận trên từng target bắt buộc.
-- [ ] **Audit:** Có nguồn, ID sự kiện, quyết định, target, thời điểm, kết quả và người xử lý ngoại lệ.
-- [ ] **Readiness:** Người dùng và helpdesk biết ứng dụng nào đã sẵn sàng, ứng dụng nào đang chờ.
-- [ ] **Vòng đời:** Mover có thể tính lại quyền; Leaver có thể tìm và thu hồi mọi account/phiên/token liên quan.
-- [ ] **Danh tính máy:** Service account có quy trình, owner, credential và quyền riêng, không dùng làm account dùng chung cho nhân viên.
+- [ ] **Valid source:** Joiner event originates from HR/VMS or a recognized source, with an effective date and approved status.
+- [ ] **Identity:** Identity is verified to an appropriate level with a stable key; old/duplicate accounts handled safely.
+- [ ] **Engagement:** Employment relationship, sponsor/manager, position/project, and start/end milestones are defined.
+- [ ] **Target accounts:** List of mandatory apps and account creation methods are clear (SCIM/API/JIT/manual).
+- [ ] **State:** Pre-provisioning and activation are separated; before the milestone, out-of-policy usage is blocked.
+- [ ] **Permissions:** RBAC/ABAC/SoD and least privilege apply to the right resources, scope, and timeframe.
+- [ ] **Authenticator:** User has a secure path to activate the account, enroll MFA/passkey, and recover safely; no credential leaks.
+- [ ] **Mapping:** Identity → account ID relationships are stored per application, not merely email/display name.
+- [ ] **Idempotency:** Duplicate events or timeouts do not auto-create extra accounts; conflict errors are handled safely.
+- [ ] **Readback:** Actual accounts, statuses, and entitlements are confirmed on every mandatory target.
+- [ ] **Audit:** Source, event ID, decision, target, timestamp, outcome, and exception handler are recorded.
+- [ ] **Readiness:** Users and helpdesk know which apps are ready and which are pending.
+- [ ] **Lifecycle:** Mover can recompute access; Leaver can locate and revoke all related accounts/sessions/tokens.
+- [ ] **Machine identities:** Service accounts have separate workflows, owners, credentials, and permissions, never used as shared human accounts.
 
-**Ghi nhớ:** Trong **Joiner lifecycle**, tạo account là **quy trình có kiểm soát từ identity và engagement hợp lệ đến account sẵn sàng sử dụng ở từng hệ thống**. Chất lượng được đánh giá bằng **đúng người, đúng account, đúng thời gian, đúng quyền, kết quả đọc lại và khả năng quản trị xuyên suốt Joiner–Mover–Leaver**. Thiết kế tốt ngay từ lúc tạo account giúp IdP/SSO/SCIM và RBAC/ABAC phối hợp chính xác, thuận lợi cho kiểm toán và giảm tài khoản mồ côi, quyền truy cập tồn dư về sau.
+**Key takeaway:** In the **Joiner lifecycle**, account creation is **a controlled workflow from valid identity and engagement to ready-to-use accounts across systems**. Quality is measured by **right person, right account, right time, right permissions, readback results, and end-to-end governability across Joiner–Mover–Leaver**. Good design at account creation allows IdP/SSO/SCIM and RBAC/ABAC to coordinate accurately, simplifies auditing, and reduces orphan accounts and residual access later on.

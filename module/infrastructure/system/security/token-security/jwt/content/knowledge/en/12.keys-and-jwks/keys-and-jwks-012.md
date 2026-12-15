@@ -1,211 +1,211 @@
-# Thu hồi khóa bị lộ và đánh giá các token chịu ảnh hưởng
+# Revoking Compromised Keys and Assessing Affected Tokens
 
 > **Module:** SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)  
-> **Chương:** Khóa và JWKS  
-> **Phạm vi:** Ứng phó sự cố khóa JWT/JOSE ở mức mật mã, giao thức và vận hành; không phụ thuộc Java, Spring hay framework cụ thể.
+> **Chapter:** Keys and JWKS  
+> **Scope:** Cryptographic, protocol, and operational incident response for JWT/JOSE keys; independent of Java, Spring, or specific frameworks.
 
-Khi private key ký JWT hoặc secret HMAC bị lộ, kẻ tấn công có thể tạo token giả được các verifier tin cậy chấp nhận nếu chúng vẫn dùng khóa đó. Với khóa giải mã JWE bị lộ, dữ liệu mã hóa có thể bị đọc trái phép. Nếu nguồn phân phối JWKS hoặc metadata tin cậy bị chiếm quyền, verifier có thể nhận nhầm public key do kẻ tấn công kiểm soát.
+When a JWT signing private key or HMAC secret leaks, an attacker can forge tokens that trusting verifiers will accept as long as they still trust that key. When a JWE decryption key leaks, encrypted data can be read without authorization. If a JWKS distribution source or trust metadata is hijacked, verifiers can accept a public key controlled by an attacker.
 
-**Thu hồi khóa trong một sự cố khác với luân chuyển khóa định kỳ.** Rotation bình thường thường có giai đoạn overlap để token cũ tiếp tục được xác minh. Khi khóa bị xâm phạm, giữ khóa đó trong giai đoạn overlap có thể tiếp tục cho phép giả mạo hoặc giải mã trái phép. Cần chặn khóa bị xâm phạm, xác định mọi nơi đã tin khóa, đánh giá token và dữ liệu chịu ảnh hưởng, sau đó khôi phục trust bằng khóa mới qua một kênh đã xác minh.
+**Revoking a key during an incident differs from scheduled key rotation.** Normal rotation typically includes an overlap period so older tokens continue verifying. When a key is compromised, keeping that key in an overlap period enables ongoing forgery or unauthorized decryption. You must block the compromised key, identify everywhere it was trusted, assess affected tokens and data, and then restore trust with a new key through an authenticated channel.
 
-Không có một trường JWT/JWK tiêu chuẩn duy nhất khiến mọi verifier lập tức thu hồi một khóa. Xóa public key khỏi JWKS không tự động xóa bản cache hoặc khóa đã được ghim trong từng dịch vụ. Vì vậy, kế hoạch ứng phó phải kết hợp **chặn khóa tại verifier, cập nhật JWKS, làm mới cache, thu hồi token/trạng thái và kiểm tra các hệ thống phụ thuộc**.
+No single standard JWT/JWK field forces every verifier to revoke a key instantaneously. Removing a public key from a JWKS does not automatically clear cached or pinned keys inside individual services. Therefore, a response plan must combine **key blocking at verifiers, JWKS updates, cache purging, token/state revocation, and auditing dependent systems**.
 
-## 1. Hiểu đúng loại sự cố khóa
+## 1. Understanding the Type of Key Incident
 
-### 1.1. Private key ký bất đối xứng bị lộ
+### 1.1. Asymmetric Signing Private Key Compromise
 
-Ví dụ issuer ký access token bằng RS256 hoặc PS256. Private key bị sao chép, hoặc attacker có quyền gọi thao tác ký trong KMS/HSM.
+For example, an issuer signs access tokens with RS256 or PS256. Either the private key is copied, or an attacker gains permission to invoke signing operations inside KMS/HSM.
 
-Hậu quả:
+Consequences:
 
-- Attacker có thể tạo chữ ký hợp lệ cho token mới mà verifier không phân biệt được chỉ bằng kiểm tra chữ ký.
-- Attacker có thể tự đặt payload, subject, audience, scope, thời hạn và các claim khác trong phạm vi verifier chấp nhận.
-- Mọi verifier tin cùng public key có thể bị ảnh hưởng, kể cả khi private key chỉ bị lộ ở một hệ thống.
-- Nếu cùng private key được dùng cho nhiều token profile hoặc môi trường, phạm vi sự cố mở rộng theo toàn bộ các nơi dùng khóa đó.
+- The attacker can produce valid signatures for new tokens that verifiers cannot distinguish through signature checks alone.
+- The attacker can set arbitrary payloads, subjects, audiences, scopes, expirations, and other claims within what verifiers accept.
+- Every verifier trusting that public key may be affected, even if the private key leaked from only one system.
+- If the same private key served multiple token profiles or environments, the incident blast radius expands across all of them.
 
-Không cần private key phải được export thành file mới có thể xem là compromise. Nếu attacker có thể gọi dịch vụ ký với quyền đủ rộng, khả năng phát hành chữ ký giả đã tồn tại.
+A private key does not need to be exported as a file to count as compromised. If an attacker can call the signing service with sufficiently broad privileges, the capability to mint forged signatures already exists.
 
-### 1.2. Secret HMAC bị lộ
+### 1.2. HMAC Secret Compromise
 
-Với HS256, HS384 hoặc HS512, issuer và verifier dùng chung secret. Bất kỳ bên nào có secret đều có thể tạo MAC hợp lệ.
+With HS256, HS384, or HS512, the issuer and verifier share a secret. Any party holding the secret can compute valid MACs.
 
-Hậu quả:
+Consequences:
 
-- Attacker có thể giả mạo token tại mọi verifier dùng cùng secret.
-- Nếu secret được chia sẻ giữa nhiều issuer, API hoặc môi trường, tất cả các miền đó cần được đánh giá.
-- Không thể giữ một verifier như “chỉ xác minh” nếu verifier đó vẫn nắm secret HMAC.
-- Thay secret ở issuer mà không thay/chặn secret cũ tại tất cả verifier là chưa thu hồi xong.
+- The attacker can forge tokens accepted by every verifier using that secret.
+- If the secret is shared across multiple issuers, APIs, or environments, all of those domains must be assessed.
+- You cannot keep a verifier as "verify-only" if that verifier still holds the HMAC secret.
+- Replacing the secret at the issuer without replacing/blocking the old secret at every verifier leaves revocation incomplete.
 
-Khi secret HMAC bị lộ, cần coi mọi bên từng được cấp secret là có khả năng ký token. Phạm vi tin cậy vốn có của thiết kế HMAC phải được tính vào đánh giá tác động.
+When an HMAC secret leaks, treat every party ever provisioned with that secret as capable of minting tokens. The inherent trust scope of HMAC designs must be factored into impact assessment.
 
-### 1.3. Private key giải mã JWE bị lộ
+### 1.3. JWE Decryption Private Key Compromise
 
-Khóa dùng để giải mã JWE có mục đích khác với khóa ký JWS. Khi private decryption key hoặc secret quản lý khóa JWE bị lộ:
+A JWE decryption key serves a different purpose from a JWS signing key. When a private decryption key or JWE key-management secret leaks:
 
-- Attacker có thể giải mã các ciphertext mà khóa đó bảo vệ, tùy thuật toán quản lý khóa và cách thiết lập khóa.
-- Nếu attacker đã thu thập JWE trước đó, một số thuật toán dùng khóa recipient dài hạn có thể khiến dữ liệu lịch sử cũng bị lộ.
-- Việc lộ khóa giải mã không tự động cho phép tạo chữ ký JWS hợp lệ.
-- Nếu cùng key material được tái sử dụng cho ký và mã hóa, sự cố có thể ảnh hưởng cả hai chức năng; thiết kế đúng phải tách khóa theo mục đích.
+- The attacker can decrypt ciphertexts protected by that key, depending on the key-management algorithm and key-establishment mode.
+- If the attacker previously captured JWEs, certain algorithms relying on long-lived recipient keys expose historical data as well.
+- A leaked decryption key does not automatically enable creating valid JWS signatures.
+- If the same key material was reused for both signing and encryption, the incident can impact both functions; sound design separates keys by purpose.
 
-Với JWE, phải xem xét cả bí mật trong token đã lưu, token đã truyền qua mạng, log, queue, backup và bản sao ở các hệ thống trung gian. Thu hồi khóa không thể làm ciphertext đã bị sao chép biến mất.
+For JWE, evaluate secrets inside stored tokens, tokens transmitted over networks, logs, queues, backups, and copies in intermediary systems. Revoking a key cannot erase ciphertexts that were already copied.
 
-### 1.4. Public key bị lộ không đồng nghĩa khóa bị xâm phạm
+### 1.4. Public Key Exposure Is Not Key Compromise
 
-Public key trong JWKS được thiết kế để phân phối công khai. Việc attacker biết RSA/EC public key không cho phép họ tạo chữ ký hợp lệ.
+Public keys in a JWKS are designed for public distribution. An attacker knowing an RSA/EC public key does not gain the ability to forge valid signatures.
 
-Phân biệt:
+Distinguish carefully:
 
-| Tình huống | Đánh giá |
+| Situation | Assessment |
 |---|---|
-| Public key được tải xuống hoặc xuất hiện trong log công khai | Thông thường không phải sự cố bí mật khóa |
-| Private key hoặc HMAC secret bị truy cập trái phép | Compromise khóa mật mã |
-| Attacker có quyền ký qua KMS/HSM | Compromise năng lực ký, kể cả private key không exportable |
-| JWKS/metadata bị sửa để trỏ tới public key của attacker | Compromise kênh phân phối/trust |
-| DNS, TLS, tài khoản quản trị hoặc kho cấu hình JWKS bị chiếm quyền | Có thể làm verifier nhận khóa giả; cần xử lý như sự cố trust |
+| Public key is downloaded or appears in public logs | Normally not a key secrecy incident |
+| Private key or HMAC secret is accessed without authorization | Cryptographic key compromise |
+| Attacker gains signing permission via KMS/HSM | Compromise of signing capability, even if private key is non-exportable |
+| JWKS/metadata modified to point to attacker's public key | Compromise of distribution/trust channel |
+| DNS, TLS, admin account, or JWKS config store hijacked | May cause verifiers to accept rogue keys; treat as a trust incident |
 
-Nếu chỉ public key bị công khai, không cần thu hồi chỉ vì tính công khai đó. Nếu nguồn tin cậy phân phối public key bị chiếm quyền, cần xác minh lại trust chain và các khóa mà verifier đã nhận.
+If only a public key became public, no revocation is needed merely for its visibility. If the trusted source distributing public keys was compromised, re-verify the trust chain and every key received by verifiers.
 
-### 1.5. Phân loại theo tài sản bị xâm phạm
+### 1.5. Classification by Compromised Asset
 
-| Tài sản | Năng lực attacker có thể có | Phạm vi cần điều tra |
+| Asset | Capability Attacker May Gain | Scope to Investigate |
 |---|---|---|
-| JWS private signing key | Ký token giả | Mọi issuer/profile/verifier dùng khóa |
-| HMAC secret | Tạo MAC giả | Mọi bên và môi trường dùng secret |
-| JWE private decryption key | Đọc ciphertext | Token và dữ liệu được mã hóa bằng khóa |
-| KMS/HSM signing permission | Yêu cầu ký bằng khóa | Mọi thao tác ký trong phạm vi quyền bị lộ |
-| JWKS publishing credential | Thay đổi khóa công khai được công bố | Verifier tin nguồn JWKS đó |
-| Discovery/issuer metadata | Thay đổi trust endpoint hoặc JWKS URI | Các verifier dùng metadata bị ảnh hưởng |
-| Backup, snapshot hoặc secret store | Có thể lấy lại key material | Mọi bản sao và hệ thống khôi phục |
+| JWS private signing key | Mint forged tokens | All issuers/profiles/verifiers using the key |
+| HMAC secret | Forge valid MACs | All parties and environments holding the secret |
+| JWE private decryption key | Read ciphertexts | Tokens and data encrypted with the key |
+| KMS/HSM signing permission | Request signatures with the key | All signing operations within the compromised permission scope |
+| JWKS publishing credential | Alter published public keys | Verifiers trusting that JWKS source |
+| Discovery/issuer metadata | Alter trust endpoints or JWKS URI | Verifiers consuming the affected metadata |
+| Backup, snapshot, or secrets store | Potentially recover key material | All replicas and recovery systems |
 
-## 2. Khi nào phải kích hoạt quy trình thu hồi khẩn cấp?
+## 2. When Must Emergency Revocation Be Triggered?
 
-Kích hoạt quy trình sự cố khi có bằng chứng hoặc nghi vấn đáng tin cậy về:
+Trigger the incident workflow whenever there is credible evidence or suspicion of:
 
-- Private key/secret xuất hiện ngoài nơi lưu trữ được phép.
-- Quyền ký hoặc giải mã được cấp cho danh tính, workload hay người không được ủy quyền.
-- KMS/HSM ghi nhận thao tác ký bất thường, không giải thích được hoặc vượt phạm vi.
-- Credential quản trị JWKS, discovery metadata hoặc trust store bị lộ.
-- Có token hợp lệ về chữ ký nhưng chứa claim/subject/audience bất thường và có dấu hiệu được ký trái phép.
-- Backup, snapshot, image hoặc log có chứa key material bị truy cập trái phép.
-- Nhà cung cấp, nhóm vận hành hoặc hệ thống giám sát xác nhận khóa đã bị xâm phạm.
+- A private key or secret appearing outside authorized storage.
+- Signing or decryption permissions granted to unauthorized identities, workloads, or individuals.
+- Anomalous, unexplained, or out-of-scope signing operations recorded by KMS/HSM.
+- Compromise of credentials managing JWKS, discovery metadata, or trust stores.
+- Tokens with valid signatures containing anomalous claims/subjects/audiences indicative of unauthorized signing.
+- Unauthorized access to backups, snapshots, images, or logs containing key material.
+- Confirmation from a vendor, operations team, or monitoring system that a key was compromised.
 
-Không chờ xác định được attacker đã phát hành token giả hay chưa mới chặn khóa nếu bằng chứng cho thấy attacker có thể ký. Thời gian trì hoãn làm tăng số token giả có thể được chấp nhận.
+Do not wait to confirm whether the attacker has already issued forged tokens before blocking the key if evidence shows the attacker can sign. Delay expands the window in which forged tokens are accepted.
 
-### 2.1. Mức độ ưu tiên
+### 2.1. Priority Levels
 
-| Mức | Ví dụ | Hành động |
+| Level | Example | Action |
 |---|---|---|
-| Khẩn cấp | Private signing key/HMAC secret bị lộ; attacker có quyền ký | Chặn khóa tại verifier và ngừng phát hành bằng khóa đó ngay |
-| Cao | KMS/HSM hoặc JWKS publishing account bị chiếm quyền, chưa xác định thao tác | Cô lập quyền, bảo toàn log, xác minh trust và chuẩn bị chặn khóa |
-| Cần điều tra | Chỉ phát hiện public key công khai hoặc một cảnh báo chưa có bằng chứng truy cập khóa riêng | Xác minh nguồn, quyền và log; không nhầm public key công khai với secret |
+| Emergency | Signing private key/HMAC secret leaked; attacker holds signing permission | Block key at verifiers and halt issuance with that key immediately |
+| High | KMS/HSM or JWKS publishing account hijacked, actions not yet confirmed | Isolate permissions, preserve logs, verify trust, and prepare key blocking |
+| Investigate | Only public key visibility found, or an alert without evidence of private key access | Verify origin, permissions, and logs; never confuse public keys with secrets |
 
-Mức độ thực tế phải dựa trên dữ liệu, phạm vi hệ thống và chính sách ứng phó sự cố của tổ chức.
+Actual severity must reflect observed data, system scope, and the organization's incident response policy.
 
-## 3. Những việc cần làm ngay khi phát hiện
+## 3. Immediate Actions Upon Detection
 
-### 3.1. Mở incident và chỉ định người điều phối
+### 3.1. Open an Incident and Assign a Coordinator
 
-Ghi nhận:
+Record:
 
-- Thời điểm phát hiện và thời điểm nghi ngờ bắt đầu bị xâm phạm.
-- Loại khóa, key identifier, issuer và môi trường liên quan.
-- Ai phát hiện, nguồn cảnh báo và bằng chứng ban đầu.
-- Các hệ thống có quyền ký/giải mã hoặc đang tin khóa.
-- Người điều phối sự cố, người vận hành issuer, verifier, KMS/HSM và truyền thông nội bộ.
+- Detection timestamp and earliest suspected start of compromise.
+- Key type, key identifier, issuer, and affected environments.
+- Who detected it, alert source, and initial evidence.
+- Systems authorized to sign/decrypt or trusting the key.
+- Incident coordinator, and leads for issuer, verifier, KMS/HSM, and internal communications.
 
-Dùng một incident ID để liên kết log, quyết định thu hồi, thay khóa, kiểm thử và báo cáo sau sự cố.
+Use a single incident ID to correlate logs, revocation decisions, key replacements, tests, and post-incident reports.
 
-### 3.2. Bảo toàn bằng chứng trước khi thay đổi có thể xóa dấu vết
+### 3.2. Preserve Evidence Before Changes Erase Traces
 
-Thu thập và bảo vệ:
+Collect and protect:
 
-- Audit log của KMS/HSM, secret manager và hệ thống quản trị khóa.
-- Lịch sử truy cập kho bí mật, backup, snapshot và CI/CD.
-- Lịch sử phát hành token và metadata key rotation.
-- JWKS snapshots, discovery metadata và lịch sử thay đổi cấu hình.
-- Log xác minh token, API gateway, resource server và authorization server.
-- Network/access log liên quan tới tải JWKS, gọi signing API hoặc truy cập kho khóa.
+- Audit logs from KMS/HSM, secrets managers, and key management systems.
+- Access history for secrets stores, backups, snapshots, and CI/CD pipelines.
+- Token issuance logs and key rotation metadata.
+- JWKS snapshots, discovery metadata, and configuration change history.
+- Token verification logs across API gateways, resource servers, and authorization servers.
+- Network/access logs covering JWKS fetches, signing API calls, and keystore access.
 
-Ghi thời gian theo nguồn đồng hồ đã đồng bộ, giữ nguyên bản gốc và kiểm soát quyền truy cập bằng quy trình forensic của tổ chức. Không gửi private key/secret vào ticket, chat hoặc log để minh họa sự cố.
+Record timestamps against synchronized clocks, preserve originals, and restrict access under organizational forensic procedures. Never paste private keys or secrets into tickets, chats, or logs to illustrate the incident.
 
-### 3.3. Cô lập khả năng tiếp tục sử dụng khóa
+### 3.3. Isolate Continued Key Usage
 
-Tùy loại sự cố:
+Depending on incident type:
 
-- Dừng issuer ký token bằng khóa bị xâm phạm.
-- Thu hồi credential hoặc quyền gọi thao tác ký trong KMS/HSM.
-- Cô lập tài khoản, workload, pipeline hoặc host có thể truy cập khóa.
-- Với HMAC, xác định mọi bản sao secret và chuẩn bị thay tại tất cả verifier.
-- Với JWE, dừng mã hóa mới bằng khóa bị lộ và đánh giá dữ liệu đã mã hóa.
-- Bảo vệ tài khoản có quyền sửa JWKS, discovery metadata và trust configuration.
+- Stop the issuer from signing tokens with the compromised key.
+- Revoke credentials or signing permissions inside KMS/HSM.
+- Isolate accounts, workloads, pipelines, or hosts able to reach the key.
+- For HMAC, identify all secret copies and prepare replacement across every verifier.
+- For JWE, halt new encryption using the compromised key and assess previously encrypted data.
+- Secure accounts authorized to edit JWKS, discovery metadata, and trust configurations.
 
-Nếu attacker vẫn có quyền gọi signing service, chỉ xóa file private key khỏi một máy không đủ để ngăn phát hành chữ ký giả.
+If an attacker retains permission to call the signing service, deleting a private key file from one host alone is insufficient to prevent forged signatures.
 
-### 3.4. Chọn phương án chặn ngay
+### 3.4. Select Immediate Blocking Controls
 
-Đối với khóa ký bị lộ, phương án chặn hiệu quả nhất là buộc mọi verifier từ chối chữ ký được xác minh bằng khóa đó. Có thể thực hiện bằng:
+For a compromised signing key, the most effective containment is forcing every verifier to reject signatures verified with that key. Achieve this via:
 
-- Denylist key identity ở verifier.
-- Cập nhật cấu hình trust để loại khóa khỏi tập khóa chấp nhận.
-- Cập nhật JWKS và buộc refresh cache.
-- Cập nhật policy tại gateway và các resource server độc lập.
-- Vô hiệu hóa issuer/profile nếu chưa thể xác định chính xác các khóa liên quan.
+- Key-identity denylists at verifiers.
+- Updating trust configuration to drop the key from accepted key sets.
+- Updating JWKS and forcing cache refreshes.
+- Updating policies at gateways and independent resource servers.
+- Disabling the issuer/profile if exact affected keys cannot yet be isolated.
 
-Không chỉ dựa vào việc xóa key khỏi JWKS; cache hoặc fallback có thể tiếp tục chấp nhận khóa cũ.
+Never rely solely on removing the key from JWKS; caches or fallbacks may keep accepting the old key.
 
-## 4. Xác định phạm vi khóa bị ảnh hưởng
+## 4. Scoping the Affected Key
 
-### 4.1. Xác định danh tính khóa ổn định
+### 4.1. Establish a Stable Key Identity
 
-Không dựa duy nhất vào **kid** để xác định một khóa. kid là định danh do bên phát hành đặt, không phải định danh toàn cục và có thể bị thiếu, trùng hoặc tái sử dụng.
+Do not rely solely on **kid** to identify a key. `kid` is an issuer-assigned identifier, not a global identifier, and may be omitted, duplicated, or reused.
 
-Nên đối chiếu:
+Cross-reference:
 
-- Issuer hoặc trust domain đã cấu hình.
-- Key ID (**kid**) trong JWKS/token header.
-- JWK thumbprint hoặc fingerprint mật mã của public key theo RFC 7638 khi phù hợp.
-- Key version/resource ID trong KMS/HSM.
-- Key type, algorithm, use, key_ops và purpose.
-- Thời gian tạo, kích hoạt, luân chuyển, thu hồi và xóa.
+- Configured issuer or trust domain.
+- Key ID (**kid**) in JWKS and token headers.
+- Cryptographic JWK thumbprint or public key fingerprint per RFC 7638 where applicable.
+- Key version/resource ID in KMS/HSM.
+- Key type, algorithm, `use`, `key_ops`, and purpose.
+- Creation, activation, rotation, revocation, and deletion timestamps.
 
-Đối với HMAC secret hoặc private key không công khai, dùng định danh tài sản/key version trong kho khóa; không tạo fingerprint bằng cách ghi secret vào log. Định danh sự cố phải cho phép verifier chặn đúng key material kể cả khi header có kid khác hoặc bị thiếu.
+For HMAC secrets or unexposed private keys, use the keystore asset/key-version identifier; never generate a fingerprint by logging the secret. Incident identifiers must enable verifiers to block the exact key material even when headers carry a different or missing `kid`.
 
-### 4.2. Lập inventory mọi nơi dùng khóa
+### 4.2. Inventory Everywhere the Key Is Used
 
-Tìm tất cả:
+Locate all:
 
-| Phạm vi | Câu hỏi |
+| Scope | Question |
 |---|---|
-| Issuer | Dịch vụ nào ký hoặc mã hóa bằng khóa? |
-| Verifier | API/client nào xác minh bằng public key hoặc HMAC secret? |
-| Token profile | Access token, ID token, service token hay token nghiệp vụ nào dùng khóa? |
-| Audience | Những resource server nào chấp nhận token từ khóa? |
-| Môi trường | Production, staging, development, DR hoặc tenant nào dùng chung key material? |
-| KMS/HSM | Ai có quyền ký, export, rotate hoặc thay policy? |
-| JWKS | Khóa được công bố ở endpoint nào, cache ở đâu? |
-| Backup/replica | Có bản sao khóa ở vùng, account hoặc hệ thống khôi phục nào? |
-| Downstream | Token exchange hoặc service khác có phát hành token tiếp theo dựa trên token bị ảnh hưởng không? |
+| Issuer | Which services sign or encrypt with the key? |
+| Verifier | Which APIs/clients verify with the public key or HMAC secret? |
+| Token profile | Which access tokens, ID tokens, service tokens, or business tokens use the key? |
+| Audience | Which resource servers accept tokens from the key? |
+| Environment | Which production, staging, development, DR, or tenant scopes share key material? |
+| KMS/HSM | Who holds permissions to sign, export, rotate, or change policies? |
+| JWKS | Which endpoints publish the key, and where is it cached? |
+| Backup/replica | Which regions, accounts, or recovery systems hold copies? |
+| Downstream | Do token-exchange or downstream services mint follow-on tokens from affected tokens? |
 
-Nếu cùng key material được tái sử dụng ở nhiều contract, phải đánh giá tất cả contract đó. Không giới hạn điều tra vào service đầu tiên phát hiện sự cố.
+If the same key material was reused across multiple contracts, assess all of them. Do not confine investigation to the first service that spotted the incident.
 
-### 4.3. Phân biệt khóa bị lộ và kênh trust bị lộ
+### 4.3. Distinguish Compromised Keys from Compromised Trust Channels
 
-Nếu private key vẫn an toàn nhưng attacker sửa được JWKS, có thể xảy ra việc verifier tải public key của attacker. Khi đó cần:
+If the private key remained safe yet an attacker altered the JWKS, verifiers may have loaded the attacker's public key. In that case:
 
-1. Khôi phục quyền kiểm soát tài khoản và kênh publish.
-2. Xác minh metadata issuer và JWKS URI qua nguồn độc lập đã tin cậy.
-3. Kiểm tra mọi phiên bản JWKS mà verifier có thể đã tải.
-4. Tìm các key entry lạ và khoảng thời gian chúng được công bố.
-5. Xóa cache bị nhiễm và thay thế trust configuration.
-6. Xác minh lại các key fingerprint được phép trước khi bật xác minh.
+1. Regain control of publishing accounts and channels.
+2. Verify issuer metadata and JWKS URI through an independent trusted source.
+3. Inspect every JWKS version verifiers might have fetched.
+4. Identify rogue key entries and the time window they were published.
+5. Purge poisoned caches and replace trust configurations.
+6. Re-verify permitted key fingerprints before re-enabling verification.
 
-Không đưa một JWKS mới vào trust chỉ vì nó được tải thành công qua endpoint vừa bị nghi chiếm quyền.
+Never trust a newly fetched JWKS solely because it downloaded cleanly from an endpoint suspected of compromise.
 
-## 5. Chặn khóa và thu hồi trong hệ thống phân tán
+## 5. Blocking Keys and Revocation in Distributed Systems
 
-### 5.1. Chặn theo issuer và key identity
+### 5.1. Blocking by Issuer and Key Identity
 
-Một denylist khẩn cấp nên gắn với issuer/trust domain và định danh khóa đã chọn, ví dụ:
+An emergency denylist should bind to the issuer/trust domain and selected key identity, for example:
 
 ~~~yaml
 emergency_key_blocks:
@@ -217,296 +217,296 @@ emergency_key_blocks:
     status: blocked
 ~~~
 
-Đây là dữ liệu minh họa, không phải schema tiêu chuẩn. Thời điểm và định danh phải lấy từ incident record và inventory thực tế.
+This is illustrative data, not a standard schema. Timestamps and identifiers must come from the actual incident record and inventory.
 
-Verifier nên kiểm tra key identity sau khi resolver chọn khóa từ nguồn tin cậy. Nếu có thể chặn sớm theo cặp issuer/key ID đã cấu hình, vẫn phải bảo đảm alias hoặc kid khác không thể dẫn tới cùng key material bị chặn. JWK thumbprint hoặc key version giúp nhận diện khóa ổn định hơn kid đơn lẻ.
+Verifiers should check key identity after the resolver selects a candidate from a trusted source. Even when blocking early by configured issuer/key ID pairs, ensure aliases or missing `kid` values cannot resolve to the same blocked key material. JWK thumbprints or key versions provide more stable identification than `kid` alone.
 
-Không tin claim **iss** chưa xác minh như nguồn duy nhất để chọn denylist. Issuer được chọn từ contract của endpoint; header/payload chỉ là dữ liệu đầu vào chưa tin cậy.
+Never trust an unverified **iss** claim as the sole basis for selecting a denylist. The issuer is determined by the endpoint contract; headers and payloads are untrusted inputs.
 
-### 5.2. Xóa khóa khỏi JWKS
+### 5.2. Removing the Key from JWKS
 
-Sau khi chặn tại verifier, loại public key bị xâm phạm khỏi JWKS công khai để ngăn verifier mới tải khóa đó. Cần:
+After blocking at verifiers, remove the compromised public key from the public JWKS so new verifiers do not fetch it. Ensure:
 
-- Cập nhật JWKS tại mọi region, replica và CDN.
-- Xóa key entry bị xâm phạm khỏi bộ khóa đang được công bố.
-- Kiểm tra endpoint discovery có còn trỏ tới JWKS đúng không.
-- Kiểm tra CDN, reverse proxy và cache trung gian đã nhận bản cập nhật chưa.
-- Đảm bảo không còn bản publish cũ được khôi phục tự động.
+- JWKS updates propagate across all regions, replicas, and CDNs.
+- The compromised key entry is stripped from the published key set.
+- Discovery endpoints still point to the right JWKS.
+- CDNs, reverse proxies, and intermediary caches received the update.
+- No automated job restores an old published version.
 
-JWKS removal là một bước trong quy trình, không phải cơ chế thu hồi tức thời cho mọi verifier.
+JWKS removal is one step in the workflow, not an instant revocation mechanism for every verifier.
 
-### 5.3. Xử lý cache và stale fallback
+### 5.3. Handling Caches and Stale Fallbacks
 
-Verifier có thể giữ public key trong bộ nhớ hoặc cache theo HTTP cache policy. Một số hệ thống còn dùng stale-if-error hoặc cache nội bộ để tiếp tục xác minh khi JWKS không khả dụng.
+Verifiers may retain public keys in memory or HTTP caches. Some systems also use stale-if-error or local caches to keep verifying during JWKS outages.
 
-Trong sự cố:
+During an incident:
 
-1. Phát lệnh refresh/purge cache tới mọi verifier, gateway và region.
-2. Xóa key bị xâm phạm khỏi cache đang hoạt động.
-3. Kiểm tra thư viện hoặc dịch vụ có giữ bản key cũ trong memory lâu hơn TTL hay không.
-4. Tắt cơ chế stale fallback cho key bị chặn; lỗi tải JWKS không được làm sống lại key đã thu hồi.
-5. Xác nhận verifier đang dùng policy/denylist mới trước khi coi sự cố đã được containment.
+1. Issue cache refresh/purge commands to all verifiers, gateways, and regions.
+2. Evict the compromised key from active caches.
+3. Check whether libraries or services hold old keys in memory longer than TTL.
+4. Disable stale fallback for the blocked key; JWKS fetch failures must never resurrect a revoked key.
+5. Confirm verifiers are enforcing the updated policy/denylist before declaring containment.
 
-Không cần tăng cache TTL để giảm tải trong lúc đang thu hồi. Trong sự cố, khả năng áp dụng lệnh chặn đáng tin cậy quan trọng hơn việc tiếp tục xác minh bằng khóa cũ.
+Do not extend cache TTLs to reduce load during revocation. During an incident, reliably enforcing blocks outweighs continuing verification with old keys.
 
-### 5.4. Chặn phải lan tới tất cả verifier
+### 5.4. Blocking Must Reach Every Verifier
 
-Một issuer có thể phát token cho nhiều API; mỗi API có cache và lịch deploy riêng. Cần có xác nhận:
+One issuer may serve tokens to many APIs, each with its own caches and deployment schedules. Confirm:
 
-- Tất cả resource server đã nhận denylist hoặc cấu hình chặn.
-- Gateway, edge, batch worker và consumer xử lý queue đã cập nhật.
-- Các vùng DR/standby không tiếp tục tin key cũ.
-- Verifier cũ hoặc dịch vụ ít hoạt động không còn dùng JWKS snapshot cũ.
-- Bộ xác minh bên thứ ba đã được thông báo theo hợp đồng.
+- All resource servers received the denylist or blocking configuration.
+- Gateways, edge nodes, batch workers, and queue consumers updated.
+- DR/standby regions do not keep trusting the old key.
+- Legacy verifiers or low-traffic services no longer hold old JWKS snapshots.
+- Third-party verifiers have been notified per contract.
 
-Nếu một verifier không thể cập nhật lệnh chặn, phải cô lập nó khỏi lưu lượng được bảo vệ hoặc áp dụng chế độ từ chối theo policy. Không tuyên bố khóa đã thu hồi toàn hệ thống chỉ vì JWKS trung tâm đã được sửa.
+If a verifier cannot apply the block, isolate it from protected traffic or switch it to fail-closed mode per policy. Never declare system-wide revocation simply because the central JWKS was updated.
 
-## 6. Tạo và phân phối khóa thay thế
+## 6. Generating and Distributing Replacement Keys
 
-### 6.1. Tạo khóa mới trong miền tin cậy đã được khôi phục
+### 6.1. Generate New Keys Inside a Restored Trust Domain
 
-Trước khi phát hành bằng khóa mới:
+Before issuing with a new key:
 
-- Xác minh attacker không còn quyền truy cập KMS/HSM, secret manager, pipeline hoặc tài khoản quản trị.
-- Tạo key material mới bằng quy trình đã phê duyệt.
-- Không sao chép hoặc tái sử dụng private key/secret bị nghi lộ.
-- Dùng key version và **kid** mới, duy nhất.
-- Gắn khóa với đúng issuer, thuật toán và mục đích.
-- Giới hạn quyền ký/giải mã theo workload và nguyên tắc least privilege.
-- Ghi nhận key fingerprint/version trong incident record.
+- Confirm the attacker no longer has access to KMS/HSM, secrets managers, pipelines, or admin accounts.
+- Generate new key material via approved procedures.
+- Never copy or reuse suspected compromised private keys or secrets.
+- Assign a new, unique key version and **kid**.
+- Bind the key to the right issuer, algorithm, and purpose.
+- Restrict signing/decryption rights by workload under least privilege.
+- Record the key fingerprint/version in the incident record.
 
-Nếu miền quản trị hoặc tài khoản quản trị khóa vẫn bị chiếm quyền, tạo khóa mới trong cùng miền đó không khôi phục được trust.
+If the administrative domain or key-admin account remains compromised, generating a new key inside that same domain does not restore trust.
 
-### 6.2. Phân phối public key thay thế
+### 6.2. Distributing the Replacement Public Key
 
-Với chữ ký bất đối xứng:
+For asymmetric signatures:
 
-1. Công bố public key mới qua JWKS đã được khôi phục và xác minh.
-2. Verifier tải và kiểm tra key type, thuật toán, mục đích và fingerprint.
-3. Kiểm tra cache ở các region và dịch vụ.
-4. Chạy test token mới qua mọi verifier liên quan.
-5. Chỉ sau khi xác nhận, issuer mới bắt đầu ký bằng private key mới.
+1. Publish the new public key via the restored and verified JWKS.
+2. Verifiers fetch and validate key type, algorithm, purpose, and fingerprint.
+3. Verify caches across regions and services.
+4. Run test tokens with the new key through all relevant verifiers.
+5. Only after confirmation does the issuer start signing with the new private key.
 
-Trong rotation bình thường, có thể giữ khóa cũ trong overlap. Với khóa bị xâm phạm, **không duy trì overlap chấp nhận khóa đó**. Khóa cũ phải bị chặn độc lập với việc key mới đã sẵn sàng hay chưa.
+During routine rotation, old keys remain active in overlap. For a compromised key, **maintain zero overlap accepting that key**. The old key must stay blocked independently of whether the new key is ready.
 
-### 6.3. Thay secret HMAC
+### 6.3. Replacing HMAC Secrets
 
-Với HMAC:
+For HMAC:
 
-- Tạo secret mới trong kho bí mật đã khôi phục.
-- Thay secret ở issuer và tất cả verifier được phép xác minh.
-- Xóa hoặc vô hiệu hóa bản sao secret cũ ở mọi vùng và backup có thể truy cập.
-- Chặn secret cũ bằng key version/secret identifier; không giữ nó trong danh sách fallback.
-- Kiểm tra mọi service không còn dùng secret cũ trước khi mở lại lưu lượng.
+- Generate a new secret inside the restored secrets vault.
+- Replace the secret at the issuer and all verifiers permitted to verify.
+- Delete or disable old secret copies across all accessible regions and backups.
+- Block the old secret by key version/secret identifier; never retain it as a fallback.
+- Confirm no service still uses the old secret before resuming traffic.
 
-Nếu verifier không thể cập nhật secret mới, cần từ chối token hoặc cô lập verifier đó. Không tiếp tục chấp nhận secret đã lộ để duy trì tương thích.
+If a verifier cannot update to the new secret, reject its tokens or isolate that verifier. Never keep accepting a leaked secret for compatibility.
 
-### 6.4. Thay khóa giải mã JWE
+### 6.4. Replacing JWE Decryption Keys
 
-Với khóa giải mã:
+For decryption keys:
 
-- Tạo recipient key mới và công bố/cấu hình public encryption key mới cho bên gửi theo contract.
-- Ngừng mã hóa mới cho recipient bằng khóa bị lộ.
-- Cập nhật bên gửi, verifier/decryptor và mọi queue/worker liên quan.
-- Xác định ciphertext cũ nào cần giải mã, tái mã hóa hoặc loại bỏ.
-- Nếu dữ liệu plaintext có thể đã bị đọc, xử lý như sự cố lộ dữ liệu; thay các secret hoặc credential chứa trong payload nếu cần.
+- Generate a new recipient key and publish/configure the new public encryption key for senders per contract.
+- Stop encrypting new data to the recipient using the compromised key.
+- Update senders, verifiers/decryptors, and all relevant queues/workers.
+- Determine which historical ciphertexts require decryption, re-encryption, or retirement.
+- If plaintext data may have been read, handle it as a data breach; rotate secrets or credentials embedded in payloads if needed.
 
-Không coi việc thay khóa JWE là đủ để khôi phục bí mật của ciphertext đã bị attacker sao chép và giải mã.
+Never treat rotating a JWE key as restoring confidentiality to ciphertexts an attacker already copied and decrypted.
 
-## 7. Đánh giá các token chịu ảnh hưởng
+## 7. Assessing Affected Tokens
 
-### 7.1. Xác định token theo key identity và thời gian
+### 7.1. Identifying Tokens by Key Identity and Time
 
-Thu thập các dữ liệu sau từ log và hệ thống phát hành:
+Gather the following from logs and issuance systems:
 
-| Dữ liệu | Dùng để làm gì |
+| Data | Purpose |
 |---|---|
-| Issuer / contract ID | Xác định miền tin cậy và profile |
-| **kid** / key version / thumbprint | Liên kết token với khóa ký/giải mã |
-| Thuật toán và key use | Phân biệt chữ ký, MAC và mã hóa |
-| Thời điểm phát hành ghi nhận ở server | Đối chiếu với thời gian khóa có thể bị lộ |
-| **iat**, **nbf**, **exp** | Tham khảo thời hạn và cửa sổ sử dụng, sau khi cân nhắc độ tin cậy |
-| **jti** | Tìm token cụ thể nếu issuer lưu issuance record |
-| **sub**, **client_id**, **act** | Đánh giá principal/actor bị ảnh hưởng |
-| **aud**, scope và token profile | Xác định resource và quyền có thể bị tác động |
-| Verifier logs | Tìm token đã được chấp nhận và request liên quan |
-| KMS/HSM audit | Tìm thao tác ký/giải mã bất thường |
+| Issuer / contract ID | Identifies trust domain and profile |
+| **kid** / key version / thumbprint | Links tokens to signing/decryption keys |
+| Algorithm and key use | Distinguishes signatures, MACs, and encryption |
+| Server-recorded issuance timestamp | Correlates against potential exposure window |
+| **iat**, **nbf**, **exp** | Reference lifetime and validity window, weighted by trustworthiness |
+| **jti** | Locates specific tokens if issuer stores issuance records |
+| **sub**, **client_id**, **act** | Assesses affected principals/actors |
+| **aud**, scopes, and token profile | Identifies potentially affected resources and permissions |
+| Verifier logs | Finds accepted tokens and related requests |
+| KMS/HSM audit | Finds anomalous signing/decryption calls |
 
-Nếu token không có **kid**, hoặc nhiều kid cùng trỏ tới một key material, phải liên kết bằng key resolver history, key version hoặc fingerprint thay vì chỉ tìm chuỗi kid trong log.
+If tokens lack **kid**, or multiple `kid`s map to one key material, correlate via key resolver history, key version, or fingerprint rather than searching logs solely for `kid` strings.
 
-### 7.2. Không dùng iat làm bằng chứng duy nhất
+### 7.2. Never Rely Solely on `iat` as Proof
 
-Khi private signing key hoặc HMAC secret đã bị lộ, attacker có thể tự tạo token với **iat** cũ, **exp** dài hoặc **jti** bất kỳ. Vì vậy:
+Once a signing private key or HMAC secret leaks, an attacker can craft tokens with backdated **iat**, distant **exp**, or arbitrary **jti**. Consequently:
 
-- **iat** trong token không chứng minh token được ký tại thời điểm đó.
-- **jti** không giúp liệt kê token giả nếu attacker tự tạo ID mới.
-- Claim **sub**, **aud**, **scope** hoặc **client_id** do attacker ký bằng khóa bị lộ cũng có thể là giả.
-- Dấu thời gian tin cậy từ issuance database, KMS/HSM audit và log server có giá trị điều tra cao hơn claim do token tự khai.
+- **iat** inside a token does not prove when the token was signed.
+- **jti** cannot enumerate forged tokens if the attacker picks arbitrary IDs.
+- **sub**, **aud**, **scope**, or **client_id** claims signed by the attacker with the leaked key may also be fabricated.
+- Trusted timestamps from issuance databases, KMS/HSM audits, and server logs carry far greater forensic weight than self-asserted token claims.
 
-Không thể phân biệt chắc chắn token hợp lệ và token giả chỉ bằng chữ ký nếu attacker có đúng khóa ký. Chữ ký xác nhận token được tạo bằng khóa; sau khi khóa bị lộ, nó không còn chứng minh issuer đã phê duyệt nội dung.
+A signature alone cannot reliably distinguish real tokens from forged ones once an attacker holds the signing key. A signature proves only which key created the token; after compromise, it no longer proves the issuer authorized its contents.
 
-### 7.3. Xác định khoảng thời gian phơi nhiễm
+### 7.3. Determining the Exposure Window
 
-Xây dựng timeline:
+Construct a timeline:
 
-1. Thời điểm sớm nhất có bằng chứng key material/quyền ký bị truy cập.
-2. Thời điểm bắt đầu có hành vi bất thường.
-3. Thời điểm cuối cùng khóa còn được dùng hợp lệ.
-4. Thời điểm issuer dừng ký hoặc dùng khóa.
-5. Thời điểm mọi verifier đã chặn khóa.
-6. Thời điểm khóa thay thế được xác minh và đưa vào sử dụng.
+1. Earliest time with evidence of unauthorized access to key material or signing rights.
+2. Time anomalous behavior began.
+3. Last confirmed legitimate use of the key.
+4. Time the issuer stopped signing or using the key.
+5. Time every verifier finished blocking the key.
+6. Time the replacement key was verified and put into service.
 
-Nếu không biết chính xác thời điểm compromise, dùng mốc sớm nhất hợp lý theo bằng chứng và mở rộng phạm vi điều tra tương ứng. Không lấy thời điểm phát hiện làm thời điểm bắt đầu sự cố.
+If the exact compromise start time is unknown, use the earliest evidence-supported bound and widen investigation scope accordingly. Never use the detection time as the incident start time.
 
-### 7.4. Phân loại token và dữ liệu chịu ảnh hưởng
+### 7.4. Classifying Affected Tokens and Data
 
-| Nhóm | Cách đánh giá |
+| Group | Assessment Approach |
 |---|---|
-| Token được issuer ghi nhận đã phát hành bằng khóa bị lộ | Là token hợp lệ trước sự cố theo issuance record, nhưng cần đánh giá thời hạn và policy thu hồi |
-| Token có chữ ký bằng khóa bị lộ nhưng không có issuance record | Có thể là token giả; không thể tin claim chỉ dựa trên chữ ký |
-| Token đã được verifier chấp nhận trong khoảng phơi nhiễm | Điều tra request, tài nguyên, hành động và dữ liệu đã truy cập |
-| Token chưa hết hạn và vẫn dùng khóa bị chặn | Phải từ chối sau khi denylist được áp dụng |
-| Refresh token hoặc token exchange được ký bằng khóa bị lộ | Đánh giá grant, session và các token con đã được cấp |
-| JWE được mã hóa bằng khóa giải mã bị lộ | Đánh giá khả năng plaintext đã bị đọc, gồm cả ciphertext lịch sử |
-| Token dùng khóa khác nhưng được cấp dựa trên token bị giả mạo | Điều tra chuỗi phát hành downstream và thu hồi token dẫn xuất khi cần |
+| Tokens recorded by issuer as minted with the compromised key | Legitimate pre-incident issuances per records, yet lifetime and revocation policy still apply |
+| Tokens signed with the compromised key lacking issuance records | Likely forged; claims cannot be trusted based on signature |
+| Tokens accepted by verifiers during the exposure window | Investigate requests, resources, actions, and accessed data |
+| Unexpired tokens still using the blocked key | Must be rejected once denylists take effect |
+| Refresh tokens or token exchanges signed with the compromised key | Assess grants, sessions, and downstream child tokens |
+| JWEs encrypted under a compromised decryption key | Assess whether plaintext was read, including historical ciphertexts |
+| Tokens signed with another key yet minted from a forged token | Trace downstream issuance chains and revoke derived tokens as needed |
 
-### 7.5. Không thể chỉ thu hồi những token đã tìm thấy
+### 7.5. Revoking Only Discovered Tokens Is Insufficient
 
-Nếu signing key bị lộ, attacker có thể tạo token giả chưa từng xuất hiện trong issuance database. Do đó, denylist chỉ theo các **jti** đã tìm thấy không đủ.
+When a signing key leaks, an attacker can mint forged tokens absent from any issuance database. Denylisting only discovered **jti** values is therefore insufficient.
 
-Biện pháp mạnh và rõ ràng nhất là từ chối mọi token được xác minh bằng key identity bị xâm phạm trong phạm vi issuer/profile liên quan. Điều này có thể làm mất hiệu lực cả token hợp lệ đã phát hành bằng khóa đó; đó là hệ quả cần dự kiến và truyền thông trong incident plan.
+The clearest, strongest measure is rejecting every token verified by the compromised key identity across the relevant issuer/profile scope. That may invalidate legitimate tokens minted with that key; anticipate and communicate that consequence in the incident plan.
 
-## 8. Thu hồi token, session và quyền liên quan
+## 8. Revoking Related Tokens, Sessions, and Permissions
 
-### 8.1. Access token JWT
+### 8.1. JWT Access Tokens
 
-Nếu resource server xác minh access token offline, token có thể tiếp tục hợp lệ cho tới **exp** nếu verifier vẫn tin public key cũ. Trong sự cố khóa ký:
+If resource servers verify access tokens offline, tokens remain accepted until **exp** if verifiers still trust the old public key. During a signing-key incident:
 
-- Chặn key identity để từ chối mọi token ký bằng khóa đó.
-- Nếu cần, thu hồi theo **jti** đối với các token đã biết; đây là lớp bổ sung, không thay thế chặn khóa.
-- Cập nhật gateway, API và cache authorization.
-- Yêu cầu token mới được phát hành bằng khóa thay thế sau khi xác minh lại grant và principal.
-- Theo dõi các request tiếp tục gửi token dùng key cũ.
+- Block the key identity to reject every token signed by that key.
+- Where needed, also revoke known tokens by **jti** as an extra layer—not a substitute for blocking the key.
+- Update gateways, APIs, and authorization caches.
+- Require fresh tokens minted under the replacement key after re-verifying grants and principals.
+- Monitor for requests continuing to send tokens using the old key.
 
-Không chỉ rút ngắn thời hạn token ở issuer; token giả đã được ký trước đó hoặc attacker tự tạo vẫn có thể mang **exp** trong tương lai.
+Never merely shorten token lifetimes at the issuer; previously minted or attacker-forged tokens can still carry future **exp** timestamps.
 
-### 8.2. Refresh token và grant
+### 8.2. Refresh Tokens and Grants
 
-Nếu refresh token là JWT được ký bằng khóa bị lộ:
+If refresh tokens are JWTs signed by the compromised key:
 
-- Chặn khóa để từ chối refresh token ký bằng key identity đó.
-- Thu hồi grant/session liên quan theo dữ liệu server-side.
-- Xem xét refresh token rotation family và phát hiện reuse.
-- Không cho phép refresh token cũ cấp access token mới sau sự cố.
+- Block the key to reject refresh tokens signed with that key identity.
+- Revoke related grants/sessions in server-side state stores.
+- Inspect refresh-token rotation families and reuse detection logs.
+- Prevent old refresh tokens from minting new access tokens post-incident.
 
-Nếu refresh token là opaque token, kiểm tra kho trạng thái và thu hồi các token/grant trong phạm vi bị ảnh hưởng. Không giả định mọi refresh token đều có **kid** hoặc là JWT.
+If refresh tokens are opaque tokens, inspect state stores and revoke affected tokens/grants. Never assume all refresh tokens carry **kid** or are JWTs.
 
-### 8.3. ID token và phiên đăng nhập
+### 8.3. ID Tokens and Login Sessions
 
-Nếu ID token dùng khóa bị lộ:
+If ID tokens used the compromised key:
 
-- Relying party phải từ chối ID token xác minh bằng khóa bị chặn.
-- Đánh giá phiên đăng nhập được thiết lập trong khoảng phơi nhiễm.
-- Thu hồi hoặc yêu cầu xác thực lại các phiên có rủi ro theo policy.
-- Kiểm tra nonce/session binding và các sự kiện đăng nhập liên quan.
+- Relying parties must reject ID tokens verifying against the blocked key.
+- Audit login sessions established during the exposure window.
+- Revoke or force re-authentication for at-risk sessions per policy.
+- Check nonce/session bindings and related authentication events.
 
-Việc một ID token cũ từng được xác minh không tự chứng minh session hiện tại còn an toàn sau khi issuer bị xâm phạm.
+The fact that an older ID token once verified does not prove an active session remains safe after issuer compromise.
 
-### 8.4. Token nghiệp vụ và token dẫn xuất
+### 8.4. Business and Derived Tokens
 
-Password reset, email verification, action token hoặc service token có thể dùng cùng khóa ký. Nếu vậy, các endpoint nghiệp vụ cũng phải chặn khóa đó và đánh giá:
+Password reset, email verification, action tokens, or service tokens may share the same signing key. If so, those business endpoints must also block the key and evaluate:
 
-- Yêu cầu đã hoàn tất hay chưa.
-- Token một lần đã được sử dụng hay vẫn còn hiệu lực.
-- Tài khoản, email, giao dịch hoặc resource nào bị tác động.
-- Token exchange hoặc dịch vụ trung gian có phát hành token mới từ token bị giả mạo không.
+- Whether requests already completed.
+- Whether one-time tokens were consumed or remain valid.
+- Which accounts, emails, transactions, or resources were affected.
+- Whether token-exchange or intermediary services minted new tokens from forged tokens.
 
-Nếu token bị giả mạo đã kích hoạt thay đổi mật khẩu, xác minh email hoặc giao dịch, cần điều tra trạng thái nghiệp vụ và hoàn tác/khóa theo quy trình riêng.
+If forged tokens triggered password resets, email verifications, or transactions, investigate business state and reverse/lock via dedicated remediation workflows.
 
-### 8.5. Đánh giá hành động đã được thực hiện
+### 8.5. Assessing Actions Already Executed
 
-Không dừng ở việc tìm token. Tìm các request đã được xác thực bằng khóa bị xâm phạm:
+Do not stop at finding tokens. Locate requests authenticated under the compromised key:
 
-- Tài nguyên được đọc hoặc tải xuống.
-- Dữ liệu được tạo, sửa, xóa hoặc xuất.
-- Quyền, role, tenant membership hoặc thông tin xác thực được thay đổi.
-- Giao dịch hoặc hành động nhạy cảm được phê duyệt.
-- Token mới được phát hành hoặc trao đổi.
-- Hệ thống khác đã tin kết quả xác minh từ verifier bị ảnh hưởng.
+- Resources read or downloaded.
+- Data created, modified, deleted, or exported.
+- Permissions, roles, tenant memberships, or credentials altered.
+- Sensitive transactions or actions approved.
+- New tokens minted or exchanged.
+- Downstream systems that trusted verification results from affected verifiers.
 
-Phân biệt **token có thể bị giả mạo** với **hành động trái phép đã được xác nhận**. Báo cáo sự cố cần nêu rõ bằng chứng và mức độ chưa chắc chắn.
+Distinguish **potentially forgeable tokens** from **confirmed unauthorized actions**. Incident reports must clearly state evidence and uncertainty bounds.
 
-## 9. Khôi phục dịch vụ và xác lập lại trust
+## 9. Service Recovery and Re-Establishing Trust
 
-### 9.1. Điều kiện trước khi mở lại
+### 9.1. Preconditions Before Re-Enabling
 
-Chỉ khôi phục phát hành/xác minh sau khi:
+Resume issuance/verification only after:
 
-- Nguồn compromise đã được cô lập hoặc xử lý.
-- Quyền truy cập KMS/HSM, secret manager, JWKS publisher và pipeline đã được rà soát.
-- Khóa mới được tạo trong miền quản trị tin cậy.
-- Public key/secret mới đã được phân phối an toàn tới đúng bên.
-- Tất cả verifier cần thiết đã áp dụng lệnh chặn khóa cũ.
-- Cache và stale fallback không thể làm sống lại khóa bị thu hồi.
-- Bộ test xác minh thành công và từ chối được chạy qua mọi verifier quan trọng.
-- Quy trình cấp lại token, đăng nhập lại hoặc khôi phục trạng thái đã sẵn sàng.
+- The compromise vector has been isolated or remediated.
+- Access permissions across KMS/HSM, secrets managers, JWKS publishers, and pipelines have been audited.
+- A new key has been generated inside a trusted governance domain.
+- The new public key/secret has been securely distributed to the right parties.
+- All required verifiers enforce the old-key block.
+- Caches and stale fallbacks cannot resurrect the revoked key.
+- Positive and negative verification tests pass across all critical verifiers.
+- Workflows for token re-issuance, re-authentication, or state recovery are ready.
 
-### 9.2. Xác minh qua kênh độc lập
+### 9.2. Verification Through an Independent Channel
 
-Nếu JWKS/discovery hoặc tài khoản publish từng bị xâm phạm, xác minh fingerprint khóa mới qua một kênh độc lập đã được tổ chức tin cậy. Không dùng chính endpoint đang bị nghi chiếm quyền làm bằng chứng duy nhất cho khóa mới.
+If JWKS/discovery or publishing accounts were compromised, verify the new key's fingerprint via an independent channel trusted by the organization. Never treat the suspected compromised endpoint alone as sole proof of the new key.
 
-Kênh độc lập có thể là quy trình quản trị khóa được phê duyệt, hệ thống cấu hình có kiểm soát hoặc thông báo ký/xác thực từ nhóm chịu trách nhiệm. Cách cụ thể phải phù hợp kiến trúc trust của tổ chức.
+An independent channel may be an approved key-governance workflow, controlled configuration management, or signed/authenticated confirmation from the responsible team. The exact mechanism must match organizational trust architecture.
 
-### 9.3. Cấp lại token và yêu cầu xác thực lại
+### 9.3. Re-Issuing Tokens and Requiring Re-Authentication
 
-- Chỉ cấp token mới sau khi principal, client, grant và quyền được kiểm tra lại.
-- Yêu cầu đăng nhập/xác thực lại khi session hoặc ID token có thể bị giả mạo.
-- Yêu cầu client lấy access token mới bằng quy trình cấp token bình thường.
-- Không tự chuyển tiếp claim từ token cũ chưa còn đáng tin.
-- Với token nghiệp vụ một lần, tạo yêu cầu mới và liên kết trạng thái server-side mới.
+- Mint new tokens only after re-validating principals, clients, grants, and permissions.
+- Require login/re-authentication whenever sessions or ID tokens may have been forged.
+- Require clients to obtain fresh access tokens through normal token-issuance flows.
+- Never blindly carry over claims from untrusted old tokens.
+- For one-time business tokens, generate fresh requests bound to new server-side state.
 
-### 9.4. Không rollback về khóa bị lộ
+### 9.4. Never Roll Back to a Compromised Key
 
-Nếu khóa mới gặp lỗi triển khai, dùng khóa dự phòng khác đã được tạo, bảo vệ và xác minh độc lập. Không bật lại khóa bị xâm phạm để khôi phục availability. Nếu chưa có đường tin cậy, tạm từ chối chức năng phụ thuộc vào khóa thay vì chấp nhận token có thể giả mạo.
+If the new key hits deployment problems, fail over to another independently generated, protected, and verified backup key. Never re-enable a compromised key to restore availability. If no trusted path exists, temporarily deny functionality depending on the key rather than accepting potentially forged tokens.
 
-## 10. Playbook ứng phó mẫu
+## 10. Sample Incident Response Playbook
 
-### 10.1. Các giai đoạn
+### 10.1. Phases
 
-| Giai đoạn | Mục tiêu | Hành động trọng tâm | Bằng chứng hoàn tất |
+| Phase | Objective | Key Actions | Completion Evidence |
 |---|---|---|---|
-| 0. Detect | Xác nhận nghi vấn | Ghi incident ID, loại khóa, issuer và thời điểm | Incident được mở |
-| 1. Contain | Ngăn attacker tiếp tục ký/giải mã | Dừng ký, thu hồi quyền, chặn key identity | Issuer không còn dùng khóa; verifier áp dụng deny |
-| 2. Scope | Xác định phạm vi | Inventory, log, token, profile, audience, dữ liệu | Danh sách hệ thống và token chịu ảnh hưởng |
-| 3. Recover | Khôi phục trust | Tạo khóa mới, publish an toàn, cập nhật verifier | Test pass ở mọi verifier quan trọng |
-| 4. Revoke | Vô hiệu hóa quyền cũ | Thu hồi token/grant/session và token dẫn xuất | Trạng thái cũ bị chặn |
-| 5. Review | Rút kinh nghiệm | Forensic, tác động dữ liệu, cải thiện kiểm soát | Incident report và action items |
+| 0. Detect | Confirm suspicion | Record incident ID, key type, issuer, and timestamps | Incident opened |
+| 1. Contain | Stop attacker signing/decrypting | Halt signing, revoke permissions, block key identity | Issuer stops using key; verifiers enforce deny |
+| 2. Scope | Bound impact | Inventory, logs, tokens, profiles, audiences, data | List of affected systems and tokens |
+| 3. Recover | Restore trust | Generate new key, publish safely, update verifiers | Tests pass on all critical verifiers |
+| 4. Revoke | Invalidate old authority | Revoke tokens/grants/sessions and derived tokens | Old state blocked |
+| 5. Review | Lessons learned | Forensics, data impact, strengthen controls | Incident report and action items |
 
-Các giai đoạn có thể chạy song song bởi các nhóm khác nhau, nhưng việc mở lại xác minh phải phụ thuộc vào bằng chứng containment và trust recovery.
+Phases may run in parallel across teams, yet re-opening verification depends strictly on containment and trust-recovery evidence.
 
-### 10.2. Sơ đồ quyết định
+### 10.2. Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện nghi vấn khóa] --> B{Loại khóa/tài sản?}
-    B -->|Signing private key hoặc HMAC secret| C[Dừng ký và chặn key identity]
-    B -->|JWE decryption key| D[Dừng giải mã/mã hóa mới bằng khóa bị lộ]
-    B -->|JWKS hoặc metadata trust| E[Cô lập publisher và xác minh trust độc lập]
-    B -->|Chỉ public key công khai| F[Kiểm tra nguồn và quyền; không coi public key là secret]
-    C --> G[Inventory issuer, verifier, profile và token]
-    D --> H[Đánh giá ciphertext và dữ liệu có thể lộ]
+    A[Suspected key incident detected] --> B{Asset / key type?}
+    B -->|Signing private key or HMAC secret| C[Stop signing and block key identity]
+    B -->|JWE decryption key| D[Stop decrypting / new encryption with leaked key]
+    B -->|JWKS or metadata trust| E[Isolate publisher and verify trust independently]
+    B -->|Public key exposure only| F[Check origin and permissions; do not treat public key as secret]
+    C --> G[Inventory issuers, verifiers, profiles, and tokens]
+    D --> H[Assess ciphertexts and potentially exposed data]
     E --> G
-    F --> I{Có bằng chứng trust bị sửa?}
-    I -->|Có| E
-    I -->|Không| J[Đóng cảnh báo hoặc tiếp tục theo dõi]
-    G --> K[Thu hồi token/session/grant chịu ảnh hưởng]
+    F --> I{Evidence of trust tampering?}
+    I -->|Yes| E
+    I -->|No| J[Close alert or keep monitoring]
+    G --> K[Revoke affected tokens/sessions/grants]
     H --> K
-    K --> L[Tạo và phân phối khóa thay thế qua trust đã khôi phục]
-    L --> M[Kiểm thử tất cả verifier]
-    M --> N[Giám sát và hoàn tất incident]
+    K --> L[Generate and distribute replacement key via restored trust]
+    L --> M[Test all verifiers]
+    M --> N[Monitor and close incident]
 ~~~
 
-### 10.3. Mẫu thông tin sự cố
+### 10.3. Incident Record Template
 
 ~~~yaml
 incident:
@@ -539,106 +539,106 @@ incident:
     verifier_conformance_passed: pending
 ~~~
 
-Mẫu này chỉ minh họa cấu trúc incident record. Không ghi key material, secret, bearer token hoặc dữ liệu nhạy cảm trực tiếp vào YAML sự cố.
+This template illustrates incident record structure only. Never put key material, secrets, bearer tokens, or sensitive data directly inside incident YAML.
 
-## 11. Kiểm thử khả năng thu hồi trước khi có sự cố
+## 11. Testing Revocation Readiness Before an Incident
 
-Một quy trình chỉ tồn tại trên tài liệu chưa chứng minh có thể thực thi trong thời gian cần thiết. Nên kiểm thử định kỳ trong môi trường kiểm soát.
+A procedure existing only on paper has not proven it can execute within required timeframes. Test periodically in controlled environments.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 |---|---|---|
-| K01 | Chặn một key ID đang được verifier cache | Token dùng key đó bị từ chối sau khi policy chặn có hiệu lực |
-| K02 | Xóa key khỏi JWKS nhưng verifier giữ cache cũ | Kiểm thử chứng minh denylist/cache purge chặn key cũ |
-| K03 | Token dùng kid alias nhưng cùng key material | Key fingerprint/version vẫn bị chặn |
-| K04 | Token thiếu kid nhưng resolver chọn key bị lộ | Verifier vẫn từ chối theo key identity |
-| K05 | Một region chưa nhận JWKS mới | Region bị phát hiện và không tiếp tục chấp nhận key bị chặn |
-| K06 | JWKS endpoint lỗi và stale fallback được bật | Key đã bị thu hồi không được sống lại từ cache |
-| K07 | Issuer còn một replica dùng private key cũ | Kiểm thử phát hiện replica và xác nhận dừng ký |
-| K08 | HMAC secret còn ở một verifier cũ | Verifier chưa cập nhật bị cô lập hoặc từ chối |
-| K09 | Refresh token JWT dùng key bị lộ | Token endpoint từ chối và grant/family được xử lý |
-| K10 | Token nghiệp vụ đã dùng nhưng còn exp | Replay vẫn bị từ chối theo trạng thái |
-| K11 | Khóa giải mã JWE bị thu hồi | Ciphertext mới không còn được xử lý bằng khóa cũ; dữ liệu lịch sử được đánh giá |
-| K12 | Khóa thay thế được publish | Mọi verifier lấy đúng key mới và xác minh token thử thành công |
-| K13 | Khóa mới không tương thích một verifier | Verifier đó không được mở lại bằng cách bật khóa cũ |
-| K14 | KMS signing permission bị thu hồi | Các danh tính cũ không thể tiếp tục gọi thao tác ký |
+| K01 | Block a key ID cached by verifiers | Tokens using that key fail once block policy takes effect |
+| K02 | Delete key from JWKS while verifier holds old cache | Test proves denylist/cache purge blocks old key |
+| K03 | Token uses `kid` alias pointing to same key material | Key fingerprint/version remains blocked |
+| K04 | Token omits `kid` yet resolver picks compromised key | Verifier still rejects by key identity |
+| K05 | One region fails to fetch updated JWKS | Region is detected and stops accepting blocked key |
+| K06 | JWKS endpoint fails with stale fallback enabled | Revoked key cannot be resurrected from cache |
+| K07 | One issuer replica still signs with old private key | Test detects rogue replica and confirms signing halt |
+| K08 | Old HMAC secret remains on a legacy verifier | Un-updated verifier is isolated or rejects |
+| K09 | JWT refresh token uses compromised key | Token endpoint rejects and invalidates grant/family |
+| K10 | One-time business token already used but unexpired `exp` | Replay rejected via server-side state |
+| K11 | JWE decryption key revoked | New ciphertexts no longer processed by old key; historical data assessed |
+| K12 | Replacement key published | Every verifier fetches new key and passes test tokens |
+| K13 | New key incompatible with one verifier | That verifier is never restored by re-enabling the old key |
+| K14 | KMS signing permission revoked | Old identities can no longer invoke signing calls |
 
-### 11.1. Mục tiêu thời gian thu hồi
+### 11.1. Revocation Time Objectives
 
-Tổ chức nên đặt mục tiêu đo được, chẳng hạn:
+Organizations should set measurable targets, such as:
 
-- Thời gian từ phát hiện đến dừng ký.
-- Thời gian từ quyết định đến khi mọi verifier chặn key identity.
-- Thời gian để purge cache ở mọi region.
-- Thời gian để thu hồi refresh token/grant/session.
-- Thời gian để xác minh khóa mới và mở lại từng dịch vụ.
+- Time from detection to signing halt.
+- Time from decision until every verifier blocks the key identity.
+- Time to purge caches across all regions.
+- Time to revoke refresh tokens/grants/sessions.
+- Time to validate replacement keys and reopen each service.
 
-Không dùng một con số mẫu làm SLA chung. Mục tiêu phải dựa trên kiến trúc, rủi ro, số lượng verifier và khả năng tự động hóa. Điều quan trọng là biết chính xác khi nào lệnh chặn đã có hiệu lực ở từng nơi.
+Never treat a sample number as a universal SLA. Targets must reflect architecture, risk, verifier count, and automation maturity. What matters is knowing precisely when blocking has taken effect everywhere.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Chỉ xóa key khỏi JWKS | Cache có thể tiếp tục tin khóa cũ | Denylist tại verifier và purge cache |
-| Chờ token cũ hết hạn | Attacker có thể tiếp tục tạo token mới | Chặn khóa ngay |
-| Chỉ thu hồi các jti đã tìm thấy | Không bao phủ token giả chưa từng được ghi nhận | Chặn toàn bộ key identity bị xâm phạm |
-| Tin iat để phân biệt token giả | Attacker có thể backdate claim | Dùng log/issuance record tin cậy; chặn khóa |
-| Giữ khóa bị lộ trong overlap | Tiếp tục chấp nhận chữ ký/MAC giả | Không overlap với key đã compromise |
-| Chỉ thay private key ở issuer | Verifier hoặc replica vẫn dùng cấu hình cũ | Đồng bộ chặn và cập nhật tất cả verifier |
-| Quên staging/DR/region phụ | Một miền vẫn chấp nhận token giả | Inventory toàn bộ môi trường và replica |
-| Quên refresh token hoặc token con | Attacker có thể tiếp tục xin token mới | Thu hồi grant, family và token dẫn xuất |
-| Nhầm public key công khai với secret bị lộ | Thu hồi không cần thiết, gây gián đoạn | Phân loại đúng private/public material |
-| Dùng lại key material hoặc kid | Resolver có thể chọn nhầm khóa | Key mới, kid/version mới, fingerprint riêng |
-| Tin JWKS vừa được cập nhật từ nguồn đã bị chiếm | Attacker có thể tiếp tục phân phối khóa giả | Khôi phục trust qua kênh độc lập |
-| Khôi phục bằng cách bật lại khóa cũ | Tái mở đường giả mạo | Chỉ dùng khóa thay thế đã xác minh |
+| Deleting key solely from JWKS | Caches may continue trusting old key | Enforce verifier denylists and purge caches |
+| Waiting for old tokens to expire | Attacker can keep minting new tokens | Block the key immediately |
+| Revoking only discovered `jti` values | Misses unrecorded forged tokens | Block the entire compromised key identity |
+| Trusting `iat` to separate real vs. forged tokens | Attacker can backdate claims | Use trusted logs/issuance records; block the key |
+| Keeping compromised key in overlap | Continues accepting forged signatures/MACs | Zero overlap for compromised keys |
+| Rotating private key only at the issuer | Verifiers or replicas retain old config | Synchronize blocks and updates across all verifiers |
+| Forgetting staging/DR/secondary regions | One domain still accepts forged tokens | Inventory all environments and replicas |
+| Forgetting refresh tokens or child tokens | Attacker can keep requesting fresh tokens | Revoke grants, families, and derived tokens |
+| Confusing public key visibility with secret exposure | Unnecessary revocation causing outages | Classify private vs. public material accurately |
+| Reusing key material or `kid` | Resolvers may select the wrong key | New key, new `kid`/version, distinct fingerprint |
+| Trusting a newly updated JWKS from a hijacked source | Attacker keeps distributing rogue keys | Restore trust through an independent channel |
+| Rolling back by re-enabling the old key | Reopens forgery vector | Use only verified replacement keys |
 
-## 13. Checklist thu hồi và đánh giá tác động
+## 13. Revocation and Impact Assessment Checklist
 
-**Phân loại và containment**
+**Triage and containment**
 
-- [ ] Xác định đúng loại khóa: signing private key, HMAC secret, JWE decryption key hay trust/distribution credential.
-- [ ] Mở incident, ghi thời điểm phát hiện và mốc compromise sớm nhất có thể.
-- [ ] Bảo toàn KMS/HSM, JWKS, issuer, verifier và access logs.
-- [ ] Dừng thao tác ký/giải mã trái phép và thu hồi quyền truy cập liên quan.
-- [ ] Chặn key identity ở mọi verifier; không chỉ xóa khỏi JWKS.
+- [ ] Correctly classify key/asset type: signing private key, HMAC secret, JWE decryption key, or trust/distribution credential.
+- [ ] Open incident, recording detection time and earliest possible compromise point.
+- [ ] Preserve KMS/HSM, JWKS, issuer, verifier, and access logs.
+- [ ] Halt unauthorized signing/decryption and revoke related access permissions.
+- [ ] Block key identity across every verifier; never rely solely on JWKS removal.
 
-**JWKS và trust**
+**JWKS and trust**
 
-- [ ] Loại khóa bị xâm phạm khỏi JWKS và mọi replica/CDN.
-- [ ] Purge cache, memory cache và stale fallback.
-- [ ] Chặn theo issuer cùng key version/fingerprint; xử lý alias hoặc kid thiếu.
-- [ ] Xác minh metadata/JWKS qua kênh độc lập nếu publisher/trust bị xâm phạm.
-- [ ] Có xác nhận từ từng verifier, region, gateway và DR site.
+- [ ] Remove compromised key from JWKS and all replicas/CDNs.
+- [ ] Purge caches, memory caches, and stale fallbacks.
+- [ ] Block by issuer alongside key version/fingerprint; handle aliases or missing `kid`.
+- [ ] Verify metadata/JWKS via an independent channel if publisher/trust was compromised.
+- [ ] Collect confirmation from every verifier, region, gateway, and DR site.
 
-**Đánh giá token và nghiệp vụ**
+**Token and business impact assessment**
 
-- [ ] Inventory mọi contract, issuer, audience, profile và môi trường dùng khóa.
-- [ ] Tìm token theo key identity, issuance record và log xác minh.
-- [ ] Không dựa riêng vào iat, jti hoặc claim chưa còn đáng tin để phân biệt token giả.
-- [ ] Thu hồi access token, refresh token, grant, session và token nghiệp vụ chịu ảnh hưởng.
-- [ ] Điều tra request, dữ liệu đã truy cập và token dẫn xuất.
-- [ ] Đánh giá riêng ảnh hưởng bảo mật dữ liệu khi JWE decryption key bị lộ.
+- [ ] Inventory every contract, issuer, audience, profile, and environment using the key.
+- [ ] Locate tokens by key identity, issuance records, and verification logs.
+- [ ] Never rely solely on `iat`, `jti`, or untrusted claims to spot forged tokens.
+- [ ] Revoke affected access tokens, refresh tokens, grants, sessions, and business tokens.
+- [ ] Investigate executed requests, accessed data, and derived tokens.
+- [ ] Separately assess data confidentiality impact when a JWE decryption key leaks.
 
-**Khôi phục**
+**Recovery**
 
-- [ ] Xác nhận nguồn compromise đã được xử lý và quyền quản trị đã được rà soát.
-- [ ] Tạo key material mới và key ID/version mới trong miền tin cậy.
-- [ ] Publish/trao đổi khóa thay thế qua kênh đã xác minh.
-- [ ] Mọi verifier đã áp dụng denylist cũ và xác minh được token mới.
-- [ ] Không tái kích hoạt khóa bị xâm phạm để rollback.
-- [ ] Có giám sát token cũ, lỗi xác minh và hoạt động bất thường sau khôi phục.
+- [ ] Confirm compromise vector is remediated and administrative rights audited.
+- [ ] Generate new key material and new key ID/version inside a trusted domain.
+- [ ] Publish/exchange replacement key via a verified channel.
+- [ ] Every verifier enforces the old denylist and verifies tokens under the new key.
+- [ ] Never re-enable a compromised key as a rollback.
+- [ ] Monitor for old tokens, verification errors, and anomalous post-recovery activity.
 
-**Điều cần nhớ:** Khi khóa ký hoặc secret HMAC bị lộ, không thể tin chữ ký để phân biệt token hợp lệ với token giả do attacker tạo bằng chính khóa đó. Hãy chặn toàn bộ key identity tại verifier, xử lý cache/JWKS, đánh giá mọi token và hành động liên quan, thu hồi session/grant cần thiết rồi khôi phục bằng khóa mới qua trust đã được xác minh. Với khóa giải mã JWE, phải đánh giá cả ciphertext lịch sử và dữ liệu plaintext có thể đã bị lộ.
+**Key takeaway:** When a signing key or HMAC secret leaks, signatures can no longer distinguish legitimate tokens from forged tokens minted by an attacker using that same key. Block the entire key identity at verifiers, purge caches/JWKS, audit all related tokens and actions, revoke affected sessions and grants, and recover using a new key over verified trust. For JWE decryption keys, assess both historical ciphertexts and potentially exposed plaintext data.
 
-## Tài liệu tham khảo
+## Reference Standards
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): Cơ chế chữ ký/MAC và protected header.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): Mã hóa, quản lý khóa và authentication tag.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS và tham số khóa.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): Thuật toán JOSE và yêu cầu khóa.
-- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): Fingerprint ổn định cho JWK.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): Ràng buộc issuer, audience, thuật toán và khóa khi xác minh JWT.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): Thu hồi token OAuth.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): Kiểm tra trạng thái token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): Bảo vệ refresh token và thực hành xử lý OAuth token.
-- [NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): Quản lý vòng đời và bảo vệ khóa mật mã.
-- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): Tổ chức ứng phó và phục hồi sau sự cố an ninh mạng.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): Signature/MAC mechanism and protected header.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): Encryption, key management, and authentication tags.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS and key parameters.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithms and key requirements.
+- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): Stable fingerprints for JWKs.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): Binding issuer, audience, algorithms, and keys during JWT verification.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): OAuth token revocation.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): Checking token state.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): Protecting refresh tokens and OAuth token handling practices.
+- [NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): Cryptographic key lifecycle management and protection.
+- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): Organizing cybersecurity incident response and recovery.

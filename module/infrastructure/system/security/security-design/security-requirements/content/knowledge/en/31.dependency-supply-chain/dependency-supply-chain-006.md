@@ -1,112 +1,112 @@
-# Package integrity — Đặc tả yêu cầu toàn vẹn của gói phần mềm
+# Package integrity — Specifying Software Package Integrity Requirements
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Ứng dụng thường sử dụng thư viện, plugin, công cụ build và nhiều thành phần được tải từ bên ngoài. Nếu một thành phần bị thay nội dung trên đường phân phối, trong repository hoặc trong cache, hệ thống có thể thực thi mã khác với mã đã được xem xét và phê duyệt.
+Applications commonly use libraries, plugins, build tools, and various components downloaded from external sources. If a component's contents are altered along the distribution path, in a repository, or in a cache, the system may execute code different from what was reviewed and approved.
 
-Package integrity là khả năng kiểm chứng rằng nội dung gói đang được sử dụng đúng với nội dung được chấp thuận theo một chính sách tin cậy xác định. Yêu cầu này cần trả lời cả hai câu hỏi: “Các byte có đúng không?” và “Dựa vào đâu để tin nội dung mong đợi đó?”.
+Package integrity is the ability to verify that package contents in use match approved contents under a defined trust policy. This requirement must answer both questions: “Are the bytes right?” and “On what basis do we trust those expected contents?”.
 
-Trong chương **Dependency và supply chain**, bài học tập trung vào cách chuyển rủi ro thay thế package thành yêu cầu bảo mật cụ thể, đo được và có thể kiểm chứng. Các yêu cầu cần liên kết với kiến trúc phân phối, xác thực nguồn, phân quyền repository, dữ liệu tin cậy, logging, kiểm thử và phục hồi khi chuỗi cung ứng bị xâm nhập.
+In the **Dependency and supply chain** chapter, this lesson focuses on translating package substitution risks into concrete, measurable, and verifiable security requirements. Requirements need to link to distribution architecture, source authentication, repository access controls, trust data, logging, testing, and recovery when the supply chain is compromised.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt digest, chữ ký, nguồn gốc build, dependency lock và SBOM.
-- Xác định điểm tin cậy cho package cùng metadata liên quan.
-- Đặc tả việc xác minh trước khi sử dụng, bao gồm plugin và dependency bắc cầu.
-- Kiểm soát repository, cache, ngoại lệ và vòng đời khóa xác minh.
-- Gắn từng yêu cầu với rủi ro, điểm thực thi và bằng chứng.
+- Distinguish digests, signatures, build provenance, dependency locks, and SBOMs.
+- Define trust anchors for packages alongside relevant metadata.
+- Specify pre-use verification, including plugins and transitive dependencies.
+- Control repositories, caches, exceptions, and verification key lifecycles.
+- Tie each requirement to risks, enforcement points, and evidence.
 
-Ví dụ sử dụng bối cảnh dự án Java nhưng các nguyên tắc áp dụng rộng hơn. Tên package, schema và ngưỡng trong bài là minh họa, cần điều chỉnh theo hệ thống thực tế.
+Examples use a Java project context, yet principles apply more broadly. Package names, schemas, and thresholds in this lesson are illustrative and require adjustment to real systems.
 
-## 2. Tính toàn vẹn không đồng nghĩa với an toàn tuyệt đối
+## 2. Integrity does not equate to absolute safety
 
-### 2.1. Định nghĩa đúng đối tượng cần bảo vệ
+### 2.1. Defining the exact object to protect
 
-Một package không chỉ được nhận diện bằng tên và version. Trong một hệ thống phân phối cụ thể, đối tượng có thể cần được nhận diện bằng:
+A package is not identified solely by name and version. In a specific distribution system, the object may need identification by:
 
-- Namespace hoặc group, tên package và version.
-- Loại artifact, classifier, biến thể hoặc nền tảng.
-- Repository hoặc nguồn được phép cung cấp.
-- Digest nội dung được chấp thuận.
-- Metadata chi phối cách phân giải và sử dụng package.
-- Danh tính bên phát hành hoặc bên build nếu chính sách yêu cầu.
+- Namespace or group, package name, and version.
+- Artifact type, classifier, variant, or platform.
+- Permitted repository or provisioning source.
+- Approved content digest.
+- Metadata governing how the package is resolved and used.
+- Publisher or builder identity if required by policy.
 
-Ví dụ, hai artifact cùng version nhưng khác classifier không tự được phép dùng thay nhau. Một repository cũng có thể cung cấp nội dung khác dưới cùng tọa độ nếu không có kiểm soát tính bất biến.
+For example, two artifacts with the same version but different classifiers are not automatically interchangeable. A repository can also serve different contents under the same coordinates if immutability controls are absent.
 
-### 2.2. Các bằng chứng trả lời những câu hỏi khác nhau
+### 2.2. Different evidence answers different questions
 
-| Cơ chế | Điều có thể hỗ trợ chứng minh | Điều không tự chứng minh |
+| Mechanism | What it helps prove | What it does not by itself prove |
 | --- | --- | --- |
-| Digest mật mã | Nội dung quan sát khớp một giá trị mong đợi | Giá trị mong đợi đến từ nguồn đáng tin cậy |
-| Chữ ký số | Nội dung được ký bởi chủ thể tương ứng với khóa hoặc danh tính đã xác minh | Chủ thể đó được phép phát hành package này, hoặc package không có mã độc |
-| Dependency lock | Kết quả phân giải dependency được cố định theo cơ chế của công cụ | Tất cả artifact đều có nội dung đúng hoặc nguồn phát hành hợp lệ |
-| Provenance | Tuyên bố có thể kiểm chứng về nguồn và quá trình tạo artifact | Mọi đầu vào đều tốt, quy trình build không bị xâm nhập hoặc bằng chứng hoàn toàn đầy đủ |
-| SBOM | Danh mục thành phần gắn với một sản phẩm nếu được tạo và liên kết đúng | Các thành phần đã được xác minh toàn vẹn hoặc không có lỗ hổng |
-| TLS | Bảo vệ kênh và xác thực peer theo trust được cấu hình | Repository, tài khoản phát hành hoặc package ở đầu kia không bị xâm nhập |
+| Cryptographic digest | Observed contents match an expected value | That the expected value came from a trusted source |
+| Digital signature | Content was signed by a subject corresponding to a verified key or identity | That the subject is authorized to publish this package, or the package lacks malware |
+| Dependency lock | Dependency resolution outcome is fixed per tool mechanism | That all artifacts have valid contents or legitimate publishing sources |
+| Provenance | Verifiable claims about an artifact's origin and creation process | That all inputs were good, build process uncompromised, or evidence fully complete |
+| SBOM | Component inventory bound to a product if accurately generated and linked | That components passed integrity verification or lack vulnerabilities |
+| TLS | Protects channel and authenticates peer per configured trust | That the repository, publishing account, or package at the other end is uncompromised |
 
-Một package có chữ ký hợp lệ vẫn có thể chứa lỗ hổng hoặc mã độc do chính bên phát hành tạo ra. Ngược lại, digest khớp chỉ chứng minh sự khớp nội dung với một mốc tham chiếu, chưa chứng minh mốc đó được phê duyệt.
+A validly signed package can still contain vulnerabilities or malware introduced by the publisher itself. Conversely, a matching digest only proves content alignment with a reference point, not that the reference point was approved.
 
-Yêu cầu integrity phải đi cùng quản lý lỗ hổng, đánh giá dependency và giới hạn quyền build/runtime, nhưng không được tuyên bố thay thế các kiểm soát đó.
+Integrity requirements must accompany vulnerability management, dependency evaluation, and build/runtime privilege limits, without claiming to replace those controls.
 
-### 2.3. Bẫy “tải package và checksum từ cùng một nơi”
+### 2.3. The “downloading package and checksum from the same place” trap
 
-Nếu kẻ tấn công sửa được cả package lẫn file checksum tại repository, việc tải hai file rồi so sánh có thể cho kết quả khớp hoàn toàn.
+If an attacker alters both the package and the checksum file at the repository, fetching both files and comparing them can yield a complete match.
 
-Vì vậy, digest mong đợi cần nằm trong một chuỗi tin cậy, chẳng hạn manifest đã được phê duyệt và bảo vệ, hoặc metadata được xác thực bằng một trust root đã thiết lập độc lập.
+Therefore, expected digests must reside within a trust chain, such as an approved and protected manifest, or metadata authenticated via an independently established trust root.
 
-Checksum tải cạnh artifact có thể phát hiện lỗi truyền hoặc hỏng dữ liệu trong một số tình huống. Không mặc định nó chống được việc nguồn phát hành đã bị chiếm quyền.
+Checksums downloaded beside artifacts can detect transmission errors or data corruption in certain scenarios. Do not assume they defeat compromise of the publishing source.
 
-## 3. Mô hình đe dọa xuyên suốt
+## 3. End-to-end threat model
 
-Giả sử dự án Java sử dụng thư viện nội bộ, thư viện công khai, parent/BOM, plugin build và công cụ sinh mã. CI lấy thành phần qua repository proxy, dùng cache và phát hành artifact sang môi trường triển khai.
+Suppose a Java project uses internal libraries, public libraries, parents/BOMs, build plugins, and code generation tools. CI fetches components through a repository proxy, uses caches, and publishes artifacts to deployment environments.
 
-Các tài sản cần bảo vệ gồm mã được thực thi trong CI, credential của pipeline, nội dung artifact phát hành và khả năng truy vết sản phẩm nào đã dùng package nào.
+Assets to protect include code executed in CI, pipeline credentials, released artifact contents, and traceability of which product used which packages.
 
-| Đe dọa | Tác động | Hướng yêu cầu |
+| Threat | Impact | Requirement direction |
 | --- | --- | --- |
-| Artifact bị thay trong repository | Build hoặc runtime thực thi mã khác | Kiểm tra nội dung theo manifest hoặc bằng chứng tin cậy |
-| Metadata checksum bị thay cùng artifact | So sánh digest vẫn đạt với nội dung giả | Bảo vệ nguồn giá trị mong đợi |
-| Namespace nội bộ được phân giải từ nguồn công khai | Lấy nhầm package do dependency confusion | Ràng buộc namespace với repository được phép |
-| Plugin hoặc processor bị thay | Mã độc chạy trong build trước khi kiểm tra ứng dụng | Bao phủ thành phần thực thi khi build |
-| Cache dùng chung bị đầu độc | Job sau dùng nội dung chưa được chấp thuận | Xác minh khi sử dụng và cô lập quyền ghi |
-| Khóa phát hành bị lấy | Artifact giả có chữ ký trông hợp lệ | Chính sách danh tính, phạm vi, thu hồi và tái đánh giá |
-| Gói cũ hợp lệ được đưa trở lại | Dùng thành phần không còn được phép | Chính sách phiên bản hoặc digest được chấp thuận hiện hành |
-| Tự sinh metadata kiểm tra từ lần tải chưa tin cậy | Hợp thức hóa nội dung bị thay | Quy trình onboarding và phê duyệt độc lập |
-| Package đổi sau kiểm tra nhưng trước sử dụng | Kiểm tra đúng file nhưng chạy file khác | Bảo vệ đối tượng đã xác minh và tránh khoảng hở |
+| Artifact altered in repository | Build or runtime executes different code | Check contents against manifest or trusted evidence |
+| Checksum metadata altered alongside artifact | Digest comparison still passes on forged content | Protect source of expected values |
+| Internal namespace resolved from public source | Wrong package pulled due to dependency confusion | Bind namespaces to permitted repositories |
+| Plugin or processor altered | Malware runs during build prior to app checks | Cover build-time executing components |
+| Shared cache poisoned | Subsequent jobs use unapproved contents | Verify upon use and isolate write rights |
+| Signing key stolen | Forged artifacts carry seemingly valid signatures | Identity, scope, revocation, and re-evaluation policies |
+| Old valid package reintroduced | Disallowed component used again | Current approved version or digest policies |
+| Auto-generating check metadata from untrusted fetch | Legitimizes altered contents | Independent onboarding and approval workflow |
+| Package swapped after check yet before use | Checks right file yet executes another file | Protect verified objects and avoid TOCTOU gaps |
 
-Mô hình cần xét cả lỗi vô ý: mirror đồng bộ sai, cache hỏng hoặc một quy trình publish ghi đè nhầm cũng có thể tạo sai lệch nội dung.
+Models must also account for accidental errors: mis-synced mirrors, corrupted caches, or publishing processes accidentally overwriting artifacts can also cause content mismatches.
 
-### 3.1. Phạm vi phải bao phủ cả build và runtime
+### 3.1. Scope must cover both build and runtime
 
-Dependency trực tiếp chỉ là một phần. Phạm vi kiểm soát có thể bao gồm:
+Direct dependencies are only a subset. Control scope may cover:
 
-- Dependency bắc cầu và artifact theo biến thể.
-- Parent, BOM và metadata ảnh hưởng kết quả phân giải.
-- Plugin build cùng dependency của plugin.
-- Annotation processor và công cụ sinh mã.
-- Bản phân phối công cụ build và cơ chế bootstrap.
-- Thành phần nền tảng hoặc thư viện được đóng gói trong sản phẩm cuối.
-- Thành phần được tải động sau triển khai nếu ứng dụng có khả năng đó.
+- Transitive dependencies and variant-specific artifacts.
+- Parents, BOMs, and metadata affecting resolution outcomes.
+- Build plugins alongside plugin dependencies.
+- Annotation processors and code generators.
+- Build tool distributions and bootstrap mechanisms.
+- Platform components or libraries packaged into final products.
+- Dynamically loaded post-deployment components if the application supports them.
 
-Không gọi một build “đã xác minh dependency” nếu các plugin có thể chạy mã vẫn được tải ngoài chính sách.
+Do not call a build “dependency verified” if code-executing plugins are still fetched outside policy.
 
-## 4. Thiết lập chuỗi tin cậy và hợp đồng package
+## 4. Establishing trust chains and package contracts
 
-### 4.1. Trust root phải được thiết lập có chủ đích
+### 4.1. Trust roots must be deliberately established
 
-Trust root có thể gồm khóa được phê duyệt, danh tính phát hành, chính sách xác minh hoặc manifest chứa digest đã được xem xét. Cần bảo vệ cả nội dung và quyền thay đổi những thành phần này.
+Trust roots can include approved keys, publishing identities, verification policies, or manifests containing reviewed digests. Protect both their contents and the permissions to alter them.
 
-> **PKG-TRUST-01:** Hệ thống phải xác định nguồn tin cậy cho digest, chữ ký và chính sách chấp nhận package. Thay đổi trust root hoặc mở rộng danh tính được phép phải được xác thực, phân quyền, phê duyệt theo mức ảnh hưởng và ghi audit.
+> **PKG-TRUST-01:** The system must define trusted sources for digests, signatures, and package acceptance policies. Changes to trust roots or expanding permitted identities must be authenticated, authorized, approved commensurate with impact, and audited.
 
-Không tự tải khóa từ một URL không được kiểm chứng rồi coi mọi chữ ký bởi khóa đó là đáng tin. Tương tự, một certificate hợp lệ theo hệ thống danh tính không tự chứng minh người giữ danh tính được phép phát hành mọi namespace.
+Do not automatically fetch keys from an unverified URL and treat all signatures by those keys as trustworthy. Similarly, a valid certificate in an identity system does not prove the identity holder is permitted to publish every namespace.
 
-Với mô hình chứng thư ngắn hạn hoặc danh tính pipeline, chính sách có thể cần ràng buộc issuer, subject, repository, workflow và ngữ cảnh phát hành. Không chỉ kiểm tra một tên tổ chức hoặc domain quá rộng.
+With short-lived certificate or pipeline identity models, policies may need to bind issuer, subject, repository, workflow, and publishing context. Do not check only an overly broad organization or domain name.
 
-### 4.2. Manifest phải ràng buộc danh tính với nội dung
+### 4.2. Manifests must bind identity to content
 
-Một bản ghi chấp thuận cần thể hiện artifact nào được phép có digest nào, thuộc nguồn nào và theo quyết định nào.
+An approval record must show which artifact is allowed to have which digest, from which source, and under which decision.
 
-Schema học tập:
+Learning schema:
 
 ```yaml
 approvalId: DEP-APPROVAL-042
@@ -127,157 +127,157 @@ trust:
 status: approved
 ```
 
-Giá trị digest trong ví dụ là placeholder, không được dùng làm cấu hình thực tế. Schema không thuộc riêng một sản phẩm quản lý dependency.
+The digest value in the example is a placeholder and must not be used as real configuration. The schema does not belong specifically to any single dependency management product.
 
-Một package có thể cần nhiều bản ghi cho các artifact và metadata liên quan. Không dùng digest của một JAR để kết luận POM, metadata biến thể hoặc artifact classifier khác cũng đã được xác minh.
+One package may need multiple records for related artifacts and metadata. Do not use a JAR's digest to conclude its POM, variant metadata, or other classifier artifacts were also verified.
 
-### 4.3. Onboarding package mới là bước quyết định tin cậy
+### 4.3. Onboarding new packages is a trust decision point
 
-Quy trình thêm package nên xác định:
+Package onboarding processes should specify:
 
-1. Nhu cầu và chủ sở hữu.
-2. Danh tính package, nguồn cung cấp và nguy cơ nhầm namespace.
-3. Bằng chứng nội dung và nguồn phát hành.
-4. Dependency bắc cầu cùng thành phần chạy khi build.
-5. Kết quả đánh giá rủi ro liên quan.
-6. Manifest hoặc metadata kiểm tra sẽ được bảo vệ.
-7. Người phê duyệt và điều kiện xem xét lại.
+1. Need and owner.
+2. Package identity, provisioning source, and namespace collision risks.
+3. Content and publishing source evidence.
+4. Transitive dependencies alongside build-time execution components.
+5. Relevant risk assessment results.
+6. Manifest or verification metadata to be protected.
+7. Approvers and re-review conditions.
 
-Công cụ có thể tạo bản nháp digest hoặc metadata để giảm thao tác thủ công. Bản nháp đó không được tự trở thành bằng chứng chấp thuận chỉ vì công cụ đã tải package thành công.
+Tools can draft digests or metadata to reduce manual toil. Those drafts must not automatically become approval evidence solely because the tool downloaded the package successfully.
 
-Lần đầu tải chưa tin cậy vẫn là một điểm cần đánh giá. Nếu chỉ áp dụng trust-on-first-use, phải nêu rõ giới hạn và rủi ro còn lại, thay vì tuyên bố đã xác thực nguồn phát hành.
+Untrusted initial downloads remain a point needing evaluation. If relying solely on trust-on-first-use, explicitly state limitations and residual risks rather than claiming publisher authentication.
 
-## 5. Đặc tả xác minh trước khi sử dụng
+## 5. Specifying pre-use verification
 
-### 5.1. Digest và chữ ký cần đúng chính sách
+### 5.1. Digests and signatures must match policy
 
-> **PKG-VERIFY-01:** Mọi artifact thuộc phạm vi phải được xác minh theo chính sách trước khi được đưa cho bước có thể thực thi hoặc sử dụng nội dung đó. Thiếu metadata bắt buộc, digest không khớp, chữ ký không hợp lệ hoặc nguồn tin cậy không được chấp nhận phải chặn sử dụng.
+> **PKG-VERIFY-01:** Every in-scope artifact must be verified per policy prior to being passed to any step capable of executing or using that content. Missing mandatory metadata, digest mismatches, invalid signatures, or unaccepted trust sources must block usage.
 
-Với digest, đặc tả thuật toán được chấp thuận, encoding và nội dung byte được băm. Không tự thiết kế thuật toán mật mã.
+For digests, specify approved algorithms, encodings, and hashed byte contents. Do not invent custom cryptographic algorithms.
 
-Với chữ ký, cần xác định:
+For signatures, specify:
 
-- Nội dung được ký và mức ràng buộc với tọa độ artifact.
-- Danh tính hoặc khóa được chấp nhận cho đúng namespace.
-- Nguồn trust root, chính sách thời gian và thu hồi.
-- Thuật toán và định dạng được phép.
-- Hành vi khi không thể lấy hoặc xác minh bằng chứng.
-- Những trường hợp nhiều chữ ký hoặc chuyển đổi khóa được chấp nhận.
+- Signed content and binding level to artifact coordinates.
+- Permitted identities or keys for the exact namespace.
+- Trust root source, time policies, and revocation rules.
+- Permitted algorithms and formats.
+- Behavior when evidence cannot be fetched or verified.
+- Accepted cases for multiple signatures or key transitions.
 
-Không chỉ kiểm tra “có file chữ ký”. Không chấp nhận khóa bất kỳ do chính package cung cấp nếu chưa có quan hệ tin cậy phù hợp.
+Do not merely check “signature file exists”. Do not accept arbitrary keys supplied by the package itself lacking an appropriate trust relationship.
 
-Nếu chính sách dùng timestamp hoặc bằng chứng lịch sử để đánh giá chữ ký, cần xác định nguồn thời gian đáng tin cậy. Một trường thời gian tự khai trong metadata không tự chứng minh package được ký trước lúc khóa bị lộ.
+If policies use timestamps or historical evidence to assess signatures, specify reliable time sources. A self-declared timestamp field in metadata does not prove a package was signed before a key was compromised.
 
-### 5.2. Kiểm tra phải xảy ra trước điểm chạy mã
+### 5.2. Checks must precede code execution points
 
-Trong hệ sinh thái build, plugin hoặc processor có thể chạy trước khi đóng gói ứng dụng. Xác minh sau khi build xong là quá muộn để bảo vệ CI khỏi thành phần đó.
+In build ecosystems, plugins or processors can run prior to application packaging. Verifying after the build finishes is too late to protect CI from those components.
 
-Cần phân biệt việc khám phá ứng viên với việc cho phép sử dụng:
+Distinguish candidate discovery from usage authorization:
 
-- Metadata chưa tin cậy chỉ được phân tích bằng cơ chế có giới hạn và không được tự cấp quyền chạy mã.
-- Artifact phải đạt chính sách trước khi class, plugin hoặc hook tương ứng được thực thi.
-- Môi trường phân giải ban đầu cần hạn chế quyền, credential và đích mạng.
-- Nếu công cụ hiện tại chạy mã trước điểm kiểm tra, phải thay đổi quy trình hoặc ghi nhận khoảng trống kiểm soát.
+- Untrusted metadata is parsed only via bounded mechanisms and must not auto-grant code execution rights.
+- Artifacts must pass policy before corresponding classes, plugins, or hooks execute.
+- Initial resolution environments need restricted privileges, credentials, and network targets.
+- If current tools run code before check points, change the workflow or document the control gap.
 
-> **PKG-ORDER-01:** Quy trình phải xác định và kiểm chứng thứ tự xác minh đối với mọi thành phần thực thi trong build. Một kiểm tra diễn ra sau khi thành phần đã chạy không được coi là đáp ứng yêu cầu phòng ngừa.
+> **PKG-ORDER-01:** Processes must specify and verify verification ordering for all executable components in a build. A check occurring after a component has already executed does not satisfy preventive requirements.
 
-Không đưa credential production vào môi trường phân giải hoặc build chỉ vì package sau đó sẽ được quét. Giới hạn quyền và cô lập build vẫn cần thiết khi nguồn upstream có thể bị xâm nhập.
+Do not supply production credentials to resolution or build environments merely because packages will be scanned afterward. Privilege limits and build isolation remain necessary when upstream sources can be compromised.
 
-### 5.3. Pin version không đủ để pin nội dung
+### 5.3. Version pinning is insufficient to pin content
 
-Version cố định giúp hạn chế thay đổi kết quả phân giải, nhưng không chứng minh artifact dưới version đó bất biến.
+Fixed versions help limit changes in resolution outcomes, yet do not prove artifacts under that version are immutable.
 
-Yêu cầu có thể gồm:
+Requirements may include:
 
-- Không dùng version động hoặc khoảng phiên bản cho build phát hành, trừ ngoại lệ có phạm vi.
-- Kết quả phân giải phải được ghi nhận hoặc khóa theo cơ chế đã chọn.
-- Artifact phải được ràng buộc với digest chấp thuận.
-- Metadata ảnh hưởng phân giải cũng phải thuộc chính sách.
-- Thay đổi graph phải được xem xét như một thay đổi dependency.
+- Do not use dynamic versions or version ranges for release builds, absent scoped exceptions.
+- Resolution outcomes must be recorded or locked per chosen mechanisms.
+- Artifacts must bind to approved digests.
+- Metadata influencing resolution must also belong to policy.
+- Graph changes must be reviewed as dependency changes.
 
-Trong dự án Java, khai báo version cho một dependency trực tiếp không tự cố định toàn bộ dependency bắc cầu, plugin và metadata liên quan. Cần xác định đúng phạm vi mà công cụ khóa hoặc xác minh thực sự bao phủ.
+In Java projects, declaring a version for a direct dependency does not fix all transitive dependencies, plugins, and related metadata. Accurately define the scope that locking or verification tools truly cover.
 
-### 5.4. Chống quay lại nội dung không còn được phép
+### 5.4. Preventing rollback to disallowed contents
 
-Một package cũ có digest và chữ ký hợp lệ vẫn có thể đã bị loại khỏi chính sách chấp nhận.
+An old package with a valid digest and signature may still have been removed from acceptance policies.
 
-> **PKG-ROLL-01:** Quyết định sử dụng phải đối chiếu tập artifact được chấp thuận hiện hành, bao gồm trạng thái bị thu hồi hoặc bị chặn. Nội dung có chữ ký hợp lệ nhưng không còn được phép không được tự sử dụng lại.
+> **PKG-ROLL-01:** Usage decisions must check against currently approved artifact sets, including revoked or blocked states. Content with valid signatures that is no longer permitted must not be auto-reused.
 
-Không giải quyết bằng quy tắc “luôn chọn version lớn nhất”, vì cách so sánh version và ý nghĩa phát hành phụ thuộc hệ sinh thái. Rollback hợp lệ cần một quyết định được phê duyệt cho nội dung cụ thể, với rủi ro được xem xét.
+Do not resolve via a “always choose highest version” rule, because version comparisons and release semantics vary by ecosystem. Valid rollbacks require an approved decision for specific content, with risks reviewed.
 
-## 6. Repository, cache và đối tượng đã được xác minh
+## 6. Repositories, caches, and verified objects
 
-### 6.1. Ràng buộc nguồn theo namespace
+### 6.1. Binding sources by namespace
 
-> **PKG-SOURCE-01:** Mỗi nhóm package phải được phân giải từ tập repository được phép. Namespace nội bộ không được tự fallback sang nguồn công khai khi repository nội bộ không có nội dung hoặc không truy cập được.
+> **PKG-SOURCE-01:** Each package group must resolve from permitted repository sets. Internal namespaces must not auto-fall back to public sources when internal repositories lack content or are unreachable.
 
-Cần xét cả repository khai báo ở cấu hình gốc, plugin, metadata dependency hoặc những nguồn có thể được thêm trong quá trình build. Một danh sách repository đúng trong file chính chưa đủ nếu thành phần khác có thể mở rộng nguồn tải.
+Consider repositories declared in root configs, plugins, dependency metadata, or sources addable during builds. A clean repository list in the main file does not suffice if other components can expand download sources.
 
-Proxy nội bộ giúp tập trung quyền và kiểm soát nhưng không tự bảo đảm mọi nội dung bên trong đáng tin. Cần biết proxy có kiểm tra, lưu bằng chứng và giữ tính bất biến theo chính sách hay không.
+Internal proxies centralize access and controls yet do not guarantee all internal contents are trustworthy. Know whether the proxy validates, stores evidence, and enforces immutability per policy.
 
-Danh tính publish và download cần tách theo chức năng. Tài khoản build chỉ đọc không nên được ghi đè package hoặc thay metadata chấp thuận.
+Separate publish and download identities by function. Read-only build accounts should not overwrite packages or alter approval metadata.
 
-Không chuyển credential repository sang hostname mới khi redirect. Chính sách tải cần kiểm soát đích thực tế và bảo vệ kênh, đồng thời giữ kiểm tra nội dung độc lập với TLS.
+Do not forward repository credentials to new hostnames upon redirects. Download policies need to control actual targets and protect channels while keeping content verification independent of TLS.
 
-### 6.2. Cache là một nguồn dữ liệu cần kiểm chứng
+### 6.2. Caches are data sources needing verification
 
-Một package có thể bị thay trong cache sau lần tải hợp lệ. Vì vậy, “đã xác minh khi download” chưa đủ nếu vùng lưu sau đó vẫn cho chủ thể không đáng tin sửa nội dung.
+A package can be altered inside a cache after a valid fetch. Thus, “verified at download” does not suffice if the storage area still allows untrusted actors to alter contents.
 
-> **PKG-CACHE-01:** Artifact lấy từ cache phải được kiểm chứng bằng nội dung và chính sách hiện hành trước khi sử dụng, hoặc được cung cấp từ kho bất biến có cơ chế bảo vệ tương đương đã được chứng minh. Cache hit không được làm bỏ qua kiểm soát integrity.
+> **PKG-CACHE-01:** Artifacts retrieved from caches must be verified against current content and policy before use, or served from immutable stores with proven equivalent protection mechanisms. Cache hits must not skip integrity controls.
 
-Các biện pháp có thể gồm:
+Measures can include:
 
-- Cô lập cache theo miền tin cậy hoặc job phù hợp.
-- Giới hạn quyền ghi và kiểm soát chủ thể tạo cache.
-- Lưu blob theo digest, kiểm tra digest của nội dung thực tế.
-- Không để job không đáng tin sửa cache dùng cho phát hành.
-- Ghi nhận nguồn và thời điểm xác minh.
-- Khi cache lỗi, chỉ tải lại từ nguồn được phép và tiếp tục xác minh.
+- Isolating caches by trust domain or appropriate job.
+- Limiting write permissions and controlling cache-creating actors.
+- Storing blobs by digest, verifying digests of actual contents.
+- Preventing untrusted jobs from modifying caches used for releases.
+- Recording verification sources and timestamps.
+- On cache errors, re-fetching only from permitted sources and continuing verification.
 
-Tên file chứa digest không tự chứng minh nội dung bên trong khớp digest. Kho content-addressed vẫn cần cơ chế xác minh và bảo vệ quyền ghi.
+A filename containing a digest does not prove the bytes inside match the digest. Content-addressed stores still need verification mechanisms and write protection.
 
-Build cache chứa đầu ra của công việc cũng cần chính sách riêng. Một dependency cache đúng không chứng minh đầu ra lấy từ build cache được tạo bởi pipeline được phép.
+Build caches holding job outputs also need separate policies. A valid dependency cache does not prove outputs pulled from a build cache were produced by a permitted pipeline.
 
-### 6.3. Tránh kiểm tra một file rồi sử dụng file khác
+### 6.3. Avoiding checking one file and using another
 
-Giả sử verifier kiểm tra một đường dẫn, sau đó một tiến trình khác thay file tại đường dẫn đó trước khi compiler hoặc JVM đọc. Digest đã kiểm tra không còn đại diện cho nội dung thực thi.
+Suppose a verifier checks a path, then another process swaps the file at that path before the compiler or JVM reads it. The verified digest no longer represents executed content.
 
-Thiết kế cần bảo đảm đối tượng sử dụng là đối tượng đã xác minh, chẳng hạn đưa blob đã kiểm tra vào vùng bất biến, dùng snapshot chỉ đọc hoặc cơ chế tương đương phù hợp với công cụ.
+Designs must ensure the used object is the verified object, such as moving checked blobs into immutable areas, using read-only snapshots, or tool-appropriate equivalents.
 
-Cũng cần xét symlink, thao tác ghi đồng thời và cách giải nén. Nội dung có digest đúng vẫn phải được xử lý bằng parser hoặc extractor an toàn, có giới hạn kích thước và kiểm soát đường dẫn. Integrity không thay thế phòng chống archive traversal hoặc cạn tài nguyên.
+Also consider symlinks, concurrent writes, and extraction handling. Digest-valid content must still go through safe parsers or extractors with size limits and path controls. Integrity does not replace archive traversal or resource exhaustion defenses.
 
-### 6.4. Khả năng build offline không được bỏ trust
+### 6.4. Offline builds must not waive trust
 
-Một bản build offline chỉ có thể đáp ứng chính sách nếu có đủ artifact cùng bằng chứng còn được phép sử dụng.
+An offline build can meet policy only if it holds all artifacts alongside still-permitted evidence.
 
-Nếu cần thông tin thu hồi hoặc trust policy mới, phải quy định độ mới tối đa và phản ứng khi quá hạn. Không tự coi “không có mạng” là lý do chấp nhận khóa hoặc package vô thời hạn.
+If fresh revocation info or trust policies are needed, define maximum freshness and responses when overdue. Do not treat “offline” as grounds to accept keys or packages indefinitely.
 
-Ví dụ một dự án có thể quy định đồng bộ chính sách mỗi 15 phút và không dùng trust bundle quá 4 giờ. Đây là lựa chọn về cửa sổ rủi ro; nó không có nghĩa mọi khóa bị lộ sẽ bị chặn trên toàn hệ thống sau 15 phút, nhất là với worker offline.
+For example, a project may mandate syncing policies every 15 minutes and disallowing trust bundles older than 4 hours. That is a risk-window choice; it does not mean every compromised key is blocked system-wide after 15 minutes, especially on offline workers.
 
-Nếu mục tiêu thu hồi yêu cầu nhanh hơn, kiến trúc và chính sách offline phải được điều chỉnh tương ứng.
+If revocation targets require faster action, offline architectures and policies must adjust accordingly.
 
-## 7. Liên kết đầu vào build với artifact phát hành
+## 7. Linking build inputs to released artifacts
 
-### 7.1. Quy trình tham chiếu
+### 7.1. Reference workflow
 
 ```mermaid
 flowchart LR
-    A["Yêu cầu dependency và graph ứng viên"] --> R["Nguồn repository được phép"]
-    R --> Q["Vùng tải hạn chế quyền"]
-    T["Manifest và trust policy được phê duyệt"] --> V["Xác minh danh tính và nội dung"]
+    A["Dependency requests and candidate graph"] --> R["Permitted repository sources"]
+    R --> Q["Restricted-privilege download area"]
+    T["Approved manifest and trust policy"] --> V["Verify identity and content"]
     Q --> V
-    V --> C["Kho đối tượng đã xác minh"]
-    C --> B["Build cô lập và quyền tối thiểu"]
-    B --> O["Artifact cùng bằng chứng liên kết digest"]
-    O --> P["Kiểm tra trước promotion hoặc triển khai"]
-    P --> D["Sử dụng đúng artifact được chấp thuận"]
-    V --> L["Audit đã lọc dữ liệu"]
+    V --> C["Verified object store"]
+    C --> B["Isolated build and least privilege"]
+    B --> O["Artifact with digest-bound evidence"]
+    O --> P["Check prior to promotion or deployment"]
+    P --> D["Use exact approved artifact"]
+    V --> L["Filtered audit logs"]
     P --> L
 ```
 
-Mỗi mũi tên là một ranh giới cần đánh giá. Nếu graph ứng viên hoặc công cụ phân giải có thể thực thi mã, điểm cấp phép tương ứng phải nằm trước hành động đó.
+Every arrow is a boundary needing assessment. If candidate graphs or resolution tools can execute code, corresponding authorization points must sit before that action.
 
-### 7.2. Mã giả của bước xác minh
+### 7.2. Pseudocode for verification step
 
 ```text
 preparePackageForUse(requestedComponent):
@@ -306,189 +306,189 @@ preparePackageForUse(requestedComponent):
     return handleToTheSameVerifiedObject(verifiedObject)
 ```
 
-Mã giả không mô tả API có sẵn của một package manager. Quy trình thật cần kiểm soát cả metadata dùng trong phân giải và bảo đảm không thực thi code từ ứng viên trước khi được phép.
+Pseudocode does not describe built-in APIs of a package manager. Real workflows must also control metadata used in resolution and ensure candidate code does not run prior to authorization.
 
-Không xử lý digest mismatch bằng cách thay giá trị chấp thuận thành digest vừa tải. Khi tải lại, nội dung vẫn phải được so với mốc tin cậy đã được quyết định độc lập.
+Do not handle digest mismatches by updating approved values to the newly fetched digest. When re-downloading, contents must still be checked against independently decided trust anchors.
 
-### 7.3. Provenance bổ sung bối cảnh, không thay digest
+### 7.3. Provenance adds context, not replacing digests
 
-Nếu yêu cầu provenance, đặc tả cần nêu chính xác tuyên bố nào phải được kiểm tra:
+If provenance is required, specifications must state exact claims to check:
 
-- Subject có gắn với digest của artifact đang xét không?
-- Ai phát hành bằng chứng và có được chính sách tin cậy không?
-- Builder, nguồn mã và ngữ cảnh build có nằm trong phạm vi chấp thuận không?
-- Những đầu vào quan trọng nào được ghi nhận và kiểm chứng?
-- Bằng chứng có ràng buộc với lần build và artifact cụ thể không?
+- Does the subject bind to the digest of the artifact under review?
+- Who issued the evidence and are they trusted by policy?
+- Are the builder, code source, and build context within approved scope?
+- Which critical inputs are recorded and verified?
+- Does evidence bind to the specific build run and artifact?
 
-Một bản provenance có chữ ký nhưng nói về artifact khác không đáp ứng yêu cầu. Một workflow có danh tính hợp lệ vẫn có thể chạy mã không được phê duyệt nếu policy không ràng buộc ngữ cảnh thích hợp.
+A signed provenance speaking about another artifact fails requirements. A validly identified workflow can still execute unapproved code if policy fails to bind appropriate context.
 
-Không mặc định provenance liệt kê đầy đủ mọi đầu vào, hay rằng pipeline ký được bằng chứng thì không thể bị xâm nhập. Cần đánh giá cơ chế tạo, mức cô lập và giới hạn của bằng chứng.
+Do not assume provenance lists all inputs, or that a pipeline able to sign evidence cannot be compromised. Assess generation mechanisms, isolation levels, and evidence limits.
 
-### 7.4. Giữ nguyên danh tính nội dung khi promotion
+### 7.4. Preserving content identity during promotion
 
-> **PKG-PROMOTE-01:** Artifact được kiểm chứng, được phê duyệt và được triển khai phải được liên kết bằng digest hoặc cơ chế nhận diện nội dung tương đương. Việc promotion không được âm thầm thay bằng một artifact được build lại mà chưa có bằng chứng phù hợp.
+> **PKG-PROMOTE-01:** Verified, approved, and deployed artifacts must be linked by digest or equivalent content identifier. Promotion must not silently swap in a rebuilt artifact lacking corresponding evidence.
 
-Build lại từ cùng mã nguồn có thể tạo byte khác do công cụ, dependency, timestamp hoặc môi trường. Nếu lựa chọn build lại, phải đánh giá và ghi nhận artifact mới theo quy trình tương ứng.
+Rebuilding from the same source code can yield different bytes due to tools, dependencies, timestamps, or environments. If opting to rebuild, evaluate and record the new artifact per corresponding workflows.
 
-SBOM và bằng chứng build nên gắn với digest sản phẩm cuối. Danh sách dependency lấy từ file khai báo chưa chắc phản ánh mọi thành phần đã được đóng gói hoặc tải động.
+SBOMs and build evidence should bind to final product digests. Dependency lists from declaration files do not reliably reflect all packaged or dynamically loaded components.
 
-## 8. Phản ứng khi xác minh thất bại và khi nguồn tin cậy thay đổi
+## 8. Responding to verification failures and trust source changes
 
-### 8.1. Chặn sử dụng, giữ bằng chứng phù hợp
+### 8.1. Block usage, preserve appropriate evidence
 
-Khi digest hoặc chữ ký không đạt, hệ thống cần:
+When digests or signatures fail, the system needs to:
 
-1. Không đưa nội dung vào bước có thể thực thi hoặc phát hành.
-2. Phân loại lỗi và ghi thông tin đủ điều tra.
-3. Cách ly ứng viên nếu chính sách yêu cầu, với quyền đọc và thời hạn rõ ràng.
-4. Kiểm tra repository, cache, metadata tin cậy và các job đã dùng nội dung liên quan.
-5. Chỉ thử lại trong phạm vi cho phép; không đổi nguồn hoặc giảm kiểm tra tùy ý.
-6. Mở lại quy trình sau khi có nội dung và bằng chứng hợp lệ.
+1. Keep content out of executable or release steps.
+2. Classify failures and log sufficient investigative data.
+3. Quarantine candidates if required by policy, with clear read rights and retention periods.
+4. Check repositories, caches, trusted metadata, and jobs that touched related content.
+5. Retry only within permitted limits; do not arbitrarily switch sources or relax checks.
+6. Resume workflows once valid content and evidence are available.
 
-Artifact bị nghi ngờ không nên được sao chép tự do vào ticket hoặc máy người vận hành. Việc lưu mẫu phải tuân theo chính sách xử lý mã không đáng tin.
+Suspected artifacts should not be freely copied into tickets or operator workstations. Sample storage must comply with untrusted-code handling policies.
 
-### 8.2. Phân biệt lỗi nội dung và lỗi bằng chứng
+### 8.2. Distinguishing content errors from evidence errors
 
-| Tình huống | Kết luận phù hợp | Phản ứng minh họa |
+| Situation | Appropriate conclusion | Illustrative response |
 | --- | --- | --- |
-| Digest khác giá trị được duyệt | Nội dung không khớp mốc tin cậy | Chặn, cách ly và điều tra |
-| Không có chữ ký trong khi chính sách bắt buộc | Thiếu điều kiện chấp nhận | Chặn; không tự hạ sang chỉ dùng checksum |
-| Chữ ký đúng nhưng signer sai namespace | Nguồn ký không được phép | Chặn theo policy |
-| Trust metadata quá hạn | Không đủ bằng chứng hiện hành | Chặn hoặc áp dụng chế độ đã được phê duyệt rõ ràng |
-| Cache hỏng nhưng repository cung cấp bản đúng | Có thể phục hồi từ nguồn được phép | Thay cache sau xác minh; ghi nhận nguyên nhân |
-| Policy từ chối một artifact từng được duyệt | Quyết định tin cậy đã thay đổi | Không tiếp tục chấp nhận chỉ vì có cache hit |
+| Digest differs from approved value | Content mismatches trust anchor | Block, quarantine, and investigate |
+| Missing signature when policy mandates one | Missing acceptance condition | Block; do not auto-downgrade to checksum-only |
+| Valid signature yet signer wrong namespace | Unauthorized signing source | Block per policy |
+| Trust metadata expired | Insufficient current evidence | Block or apply explicitly approved mode |
+| Cache corrupted while repo provides valid copy | Recoverable from permitted source | Replace cache post-verification; record cause |
+| Policy rejects previously approved artifact | Trust decision changed | Do not keep accepting solely due to cache hit |
 
-Không gọi mọi failure là “mã độc”. Bằng chứng chỉ cho biết điều kiện nào chưa đáp ứng; kết luận về tấn công cần điều tra thêm.
+Do not label every failure “malware”. Evidence only shows which conditions went unmet; concluding an attack requires further investigation.
 
-### 8.3. Khóa hoặc tài khoản phát hành bị xâm nhập
+### 8.3. Compromised keys or publishing accounts
 
-> **PKG-REVOKE-01:** Khi danh tính hoặc khóa bị thu hồi theo quyết định tin cậy, hệ thống phải cập nhật chính sách và chặn các trường hợp thuộc phạm vi thu hồi trong thời hạn đã quy định. Artifact đã dùng cần được truy vết và đánh giá tác động.
+> **PKG-REVOKE-01:** When an identity or key is revoked by a trust decision, the system must update policies and block covered cases within defined deadlines. Used artifacts must be traced and evaluated for impact.
 
-Phạm vi xử lý phụ thuộc bằng chứng: package nào, khoảng thời gian nào, digest nào và hệ thống nào đã sử dụng. Không thể chỉ nhìn chữ ký từng hợp lệ rồi bỏ qua thông báo xâm nhập mới.
+Handling scope depends on evidence: which packages, what timeframes, which digests, and which systems used them. One cannot simply look at previously valid signatures and ignore new compromise notices.
 
-Các bước có thể gồm:
+Steps may include:
 
-- Tạm dừng publish hoặc promotion liên quan.
-- Thu hồi credential repository hoặc CI bị ảnh hưởng.
-- Cập nhật trust root, allowlist hoặc danh sách chặn.
-- Đối soát graph build, SBOM và digest artifact phát hành.
-- Đánh giá việc thay thế, rebuild hoặc rollback an toàn.
-- Xem xét credential có thể đã bị mã build không đáng tin đọc.
+- Pausing related publishing or promotions.
+- Revoking affected repository or CI credentials.
+- Updating trust roots, allowlists, or blocklists.
+- Reconciling build graphs, SBOMs, and released artifact digests.
+- Evaluating replacements, rebuilds, or safe rollbacks.
+- Checking credentials potentially readable by untrusted build code.
 
-Chặn build mới không tự xử lý ứng dụng đã triển khai. Kế hoạch ứng phó phải bao phủ sản phẩm đang chạy và tác động đã xảy ra.
+Blocking new builds does not automatically fix deployed applications. Response plans must cover running products and occurred impacts.
 
-### 8.4. Ngoại lệ phải có giới hạn
+### 8.4. Exceptions must be bounded
 
-Ngoại lệ cần nêu package, digest, nguồn, môi trường, lý do, chủ sở hữu, kiểm soát thay thế và hạn kết thúc. Không có ngoại lệ dạng “bỏ mọi kiểm tra integrity cho cả repository” chỉ để sửa nhanh một build.
+Exceptions need package, digest, source, environment, rationale, owner, alternative controls, and end date. There are no blanket exceptions like “skip all integrity checks across the entire repository” just to quick-fix a build.
 
-Hết hạn ngoại lệ phải dẫn tới đánh giá lại hoặc chặn theo chính sách. Không tự chuyển nội dung đang dùng thành nội dung được duyệt vĩnh viễn.
+Exception expiration must trigger re-evaluation or policy blocking. Do not auto-convert actively used content into permanently approved content.
 
-Với package không có chữ ký, chính sách có thể sử dụng mốc digest được phê duyệt qua quy trình khác. Phải nói rõ mức đảm bảo đạt được; không báo “đã xác thực publisher” nếu chỉ biết nội dung khớp một digest nội bộ.
+For unsigned packages, policies can utilize digest anchors approved through alternate workflows. State clearly the assurance achieved; do not report “publisher authenticated” if knowing only that contents match an internal digest.
 
-## 9. Audit, quyền hạn và chỉ số
+## 9. Audits, permissions, and metrics
 
-### 9.1. Bằng chứng cần liên kết được quyết định
+### 9.1. Evidence needing linkage to decisions
 
-Mỗi quyết định xác minh quan trọng nên ghi:
+Each significant verification decision should record:
 
-- Danh tính đầy đủ của component trong phạm vi áp dụng.
-- Digest nội dung và thuật toán.
-- Nguồn tải, nguồn cache và thời điểm quan sát.
-- ID approval, revision policy và loại bằng chứng đã kiểm tra.
-- Danh tính signer hoặc builder ở dạng phù hợp.
-- Kết quả, mã lý do và job hoặc sản phẩm liên quan.
-- Ngoại lệ được áp dụng nếu có.
+- Full component identity within applicable scope.
+- Content digest and algorithm.
+- Download source, cache source, and observation time.
+- Approval ID, policy revision, and checked evidence types.
+- Signer or builder identity in appropriate form.
+- Result, reason code, and related job or product.
+- Applied exceptions if any.
 
-Không ghi repository password, access token, header xác thực, secret của pipeline hoặc URL có credential. Log của công cụ build và HTTP client cũng phải nằm trong phạm vi lọc.
+Do not log repository passwords, access tokens, authentication headers, pipeline secrets, or credential-bearing URLs. Build tool and HTTP client logs must also fall under filtering scope.
 
-Audit cần quyền đọc, quyền ghi và bảo vệ khỏi sửa trái phép. Người có quyền publish không nên mặc nhiên có quyền sửa manifest chấp thuận và xóa mọi dấu vết liên quan.
+Audits need read rights, write rights, and protection against unauthorized modification. Actors holding publish rights should not implicitly hold rights to edit approval manifests and erase all related trails.
 
-### 9.2. Các chỉ số cần có mẫu số rõ ràng
+### 9.2. Metrics requiring clear denominators
 
-Có thể theo dõi:
+Track:
 
-- Tỷ lệ artifact trong graph thực tế có bằng chứng chấp nhận hợp lệ.
-- Số thành phần chưa được phân loại hoặc nằm ngoài phạm vi công cụ.
-- Tỷ lệ failure theo nội dung, chữ ký, policy và độ mới.
-- Thời gian từ quyết định thu hồi đến khi chặn tại các điểm sử dụng.
-- Số ngoại lệ còn hiệu lực hoặc đã quá hạn.
-- Số cache hit vẫn được kiểm chứng và số cache lỗi.
-- Số sản phẩm chưa liên kết được với dependency cùng digest đã dùng.
+- Ratio of artifacts in actual graphs with valid acceptance evidence.
+- Count of unclassified or out-of-tool-scope components.
+- Failure rates by content, signature, policy, and freshness.
+- Time from revocation decision to blocking at usage points.
+- Count of active or overdue exceptions.
+- Count of cache hits still verified and cache errors.
+- Count of products lacking links to used dependencies and digests.
 
-“100% dependency trực tiếp đã khóa version” không tương đương “100% thành phần build đã được xác minh integrity”. Báo cáo phải nêu mẫu số và phần chưa bao phủ.
+“100% of direct dependencies version-locked” is not equivalent to “100% of build components integrity-verified”. Reports must state denominators and uncovered areas.
 
-Nếu metadata tin cậy không cập nhật được hoặc verifier không chạy, đó là trạng thái thiếu kiểm soát cần quan sát, không phải bằng chứng rằng không có package bị thay.
+If trust metadata fails to update or verifiers fail to run, that is a missing-control state requiring observation, not evidence that no packages were altered.
 
-## 10. Ma trận truy vết và kiểm chứng
+## 10. Traceability and verification matrix
 
-| ID | Rủi ro chính | Điểm thực thi | Tiêu chí chấp nhận tiêu biểu |
+| ID | Primary risk | Enforcement point | Typical acceptance criteria |
 | --- | --- | --- | --- |
-| PKG-TRUST-01 | Mốc tin cậy bị thay trái phép | Nguồn policy và phê duyệt | Chủ thể không có quyền không đổi được digest hoặc signer được chấp nhận |
-| PKG-VERIFY-01 | Nội dung hoặc bằng chứng không hợp lệ | Verifier trước sử dụng | Đổi một byte hoặc bỏ bằng chứng bắt buộc làm chặn artifact |
-| PKG-ORDER-01 | Mã chạy trước khi được kiểm tra | Quy trình resolver và build | Plugin hoặc processor chưa được chấp thuận không được thực thi |
-| PKG-SOURCE-01 | Dependency confusion, nguồn thay thế | Resolver và repository proxy | Namespace nội bộ không được tải từ public khi nguồn nội bộ lỗi |
-| PKG-CACHE-01 | Cache poisoning hoặc kiểm tra bị bỏ qua | Cache và lớp cấp artifact | Cache bị sửa không được dùng dù dependency lock không đổi |
-| PKG-ROLL-01 | Phát lại package không còn được phép | Policy hiện hành | Artifact cũ bị chặn dù chữ ký còn xác minh được |
-| PKG-PROMOTE-01 | Phát hành khác nội dung đã duyệt | Promotion và triển khai | Thay artifact sau kiểm tra bị phát hiện bằng liên kết digest |
-| PKG-REVOKE-01 | Tiếp tục tin signer bị xâm nhập | Phân phối policy và điểm thực thi | Sau thu hồi, nội dung thuộc phạm vi không tiếp tục được chấp nhận quá thời hạn |
-| PKG-EVID-01 | Không truy vết hoặc lộ secret trong log | Audit và kho bằng chứng | Tìm được build đã dùng digest; credential thử nghiệm không xuất hiện trong log |
+| PKG-TRUST-01 | Trust anchors altered unauthorizedly | Policy source and approvals | Unauthorized actors cannot alter accepted digests or signers |
+| PKG-VERIFY-01 | Invalid content or evidence | Pre-use verifier | Altering one byte or omitting mandatory evidence blocks artifact |
+| PKG-ORDER-01 | Code runs prior to checks | Resolver and build workflows | Unapproved plugins or processors do not execute |
+| PKG-SOURCE-01 | Dependency confusion, substitute sources | Resolver and repository proxy | Internal namespaces do not fetch from public when internal fails |
+| PKG-CACHE-01 | Cache poisoning or skipped checks | Cache and artifact provisioning layer | Altered caches unused even when dependency locks stay fixed |
+| PKG-ROLL-01 | Replay of disallowed packages | Current policy | Old artifacts blocked even when signatures still verify |
+| PKG-PROMOTE-01 | Releasing content different from approved | Promotion and deployment | Post-check artifact swaps detected via digest bindings |
+| PKG-REVOKE-01 | Continuing to trust compromised signers | Policy distribution and enforcement points | Post-revocation, covered content ceases acceptance past deadlines |
+| PKG-EVID-01 | Missing traceability or secret leaks in logs | Audit and evidence stores | Locate builds using digests; test credentials absent from logs |
 
-ID về bằng chứng cần được mở rộng thành yêu cầu có chủ sở hữu, thời hạn lưu và vị trí lưu cụ thể. Tương tự, mỗi thời hạn trong chính sách phải được gắn với điểm bắt đầu và điểm kết thúc đo được.
+Evidence IDs must expand into requirements with specific owners, retention deadlines, and storage locations. Similarly, each policy deadline must anchor to measurable start and end points.
 
-### 10.1. Các tình huống thử cần ưu tiên
+### 10.1. Test scenarios to prioritize
 
-1. Thay một byte của JAR nhưng giữ nguyên version.
-2. Thay cả JAR và checksum tải cạnh nó, trong khi manifest tin cậy không đổi.
-3. Cung cấp chữ ký hợp lệ bởi khóa không được phép cho namespace.
-4. Thay POM hoặc metadata làm graph khác dù JAR trực tiếp không đổi.
-5. Đưa package cùng tên nội bộ lên nguồn công khai và làm nguồn nội bộ lỗi.
-6. Sửa cache sau lần xác minh đầu tiên.
-7. Tạo thay đổi đồng thời giữa kiểm tra và sử dụng.
-8. Thêm plugin hoặc annotation processor ngoài danh mục.
-9. Phát lại artifact đã bị loại khỏi policy nhưng còn trong cache.
-10. Làm trust bundle quá hạn hoặc ngắt đường cập nhật thu hồi.
-11. Tạo provenance hợp lệ về chữ ký nhưng subject digest khác artifact.
-12. Thay sản phẩm cuối sau bước kiểm tra trước promotion.
-13. Cho ngoại lệ hết hạn trong khi pipeline vẫn còn metadata cũ.
-14. Xác nhận tất cả đường lỗi không lộ credential thử nghiệm.
+1. Alter one byte of a JAR while keeping version identical.
+2. Alter both a JAR and its accompanying downloaded checksum while trusted manifests stay fixed.
+3. Supply a valid signature from a key unauthorized for the namespace.
+4. Alter POMs or metadata making graphs diverge even when direct JARs stay fixed.
+5. Publish a package with an internal name to a public source and make internal sources fail.
+6. Alter cache contents after the initial verification pass.
+7. Introduce concurrent swaps between verification and usage.
+8. Add an out-of-catalog plugin or annotation processor.
+9. Replay an artifact removed from policy yet still sitting in caches.
+10. Expire trust bundles or sever revocation update channels.
+11. Supply provenance with valid signatures yet subject digests differing from artifacts.
+12. Swap final output after verification steps prior to promotion.
+13. Let an exception expire while the pipeline retains stale metadata.
+14. Confirm all error paths leak zero test credentials.
 
-Các phép thử phải dùng package và hạ tầng thử nghiệm được phép. Không publish package giả vào namespace công khai của bên khác để thử dependency confusion.
+Tests must use authorized test packages and infrastructure. Do not publish fake packages into third-party public namespaces to test dependency confusion.
 
-Mock verifier chỉ chứng minh một phần logic. Muốn chứng minh thứ tự trước thực thi, cần kiểm thử đường build thật trong môi trường cô lập và quan sát rằng mã thử nghiệm chưa được phép không chạy.
+Mock verifiers prove only part of the logic. To prove pre-execution ordering, test real build paths inside isolated environments and observe that unapproved test code does not execute.
 
-### 10.2. Chọn bằng chứng theo lớp
+### 10.2. Selecting evidence by layer
 
-- Kiểm thử logic cho ánh xạ identity, digest, signer và policy.
-- Kiểm thử tích hợp cho resolver, cache và thứ tự thực thi.
-- Kiểm tra triển khai cho quyền repository, mạng và bảo vệ trust root.
-- Diễn tập cho thu hồi signer, truy vết sản phẩm và phục hồi.
-- Kiểm tra sản phẩm cuối cho liên kết artifact, bằng chứng và quyết định phát hành.
+- Logic tests for identity mapping, digests, signers, and policies.
+- Integration tests for resolvers, caches, and execution ordering.
+- Deployment checks for repository permissions, networking, and trust root protection.
+- Drills for signer revocation, product tracing, and recovery.
+- Final product checks for artifact links, evidence, and release decisions.
 
-Không dùng một lần build thành công làm bằng chứng rằng chính sách chặn hoạt động. Cần thử những trường hợp phải bị từ chối.
+Do not use a single successful build as proof that blocking policies work. Cases expected to be rejected must be tested.
 
-## 11. Áp dụng trong vòng đời phát triển
+## 11. Application across the development lifecycle
 
-Ở giai đoạn yêu cầu, xác định loại thành phần và mức đảm bảo cần có. Giai đoạn thiết kế chọn nguồn tin cậy, điểm xác minh, quyền và kho bằng chứng.
+At requirements stage, define component types and needed assurance levels. Design stage selects trust sources, verification points, permissions, and evidence stores.
 
-Khi triển khai kiểm soát, cần đưa plugin, processor và công cụ bootstrap vào phạm vi phù hợp. Khi phát hành, giữ liên kết từ graph được chấp thuận tới sản phẩm thực tế.
+When implementing controls, bring plugins, processors, and bootstrap tools into appropriate scope. At release, maintain links from approved graphs to actual products.
 
-Trong vận hành, theo dõi thay đổi trust, ngoại lệ, dependency mới và sản phẩm đang dùng nội dung bị chặn. Khi nâng cấp công cụ build hoặc thay repository, kiểm chứng lại phạm vi xác minh và thứ tự thực thi.
+In operations, monitor trust changes, exceptions, new dependencies, and products using blocked contents. When upgrading build tools or switching repositories, re-verify verification scope and execution order.
 
-Khi ngừng dùng một package, giữ bằng chứng cần thiết cho các sản phẩm còn được hỗ trợ. Loại package khỏi cấu hình mới không xóa việc nó vẫn tồn tại trong phiên bản đã triển khai.
+When retiring a package, retain evidence needed for still-supported products. Removing a package from new configurations does not erase its presence in deployed versions.
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-Một dự án Java dùng thư viện nội bộ, thư viện công khai, plugin build và annotation processor. CI dùng cache chung; nhóm phát triển cho rằng version cố định và HTTPS đã đủ bảo đảm nội dung package.
+A Java project uses internal libraries, public libraries, build plugins, and annotation processors. CI uses a shared cache; developers believe fixed versions and HTTPS suffice to guarantee package content.
 
-Hãy xây dựng đặc tả gồm:
+Build a specification containing:
 
-1. Danh mục thành phần thuộc phạm vi, kể cả metadata và công cụ chạy khi build.
-2. Mô hình đe dọa cho repository, cache, namespace và danh tính phát hành.
-3. Nguồn tin cậy cho digest và signer, cùng quy trình thêm package mới.
-4. Tám yêu cầu có ID, chủ sở hữu, điểm thực thi và tiêu chí chấp nhận.
-5. Chính sách chặn, ngoại lệ, offline và thu hồi.
-6. Ma trận truy vết từ dependency tới artifact phát hành.
-7. Ba phép thử cho artifact bị sửa, cache bị sửa và metadata bị thay.
-8. Runbook khi signer bị xâm nhập và cần xác định sản phẩm bị ảnh hưởng.
+1. In-scope component catalog, including metadata and build-time execution tools.
+2. Threat model covering repositories, caches, namespaces, and publishing identities.
+3. Trust sources for digests and signers, plus onboarding workflows for new packages.
+4. Eight requirements with IDs, owners, enforcement points, and acceptance criteria.
+5. Blocking, exception, offline, and revocation policies.
+6. Traceability matrix from dependencies to released artifacts.
+7. Three tests covering altered artifacts, poisoned caches, and swapped metadata.
+8. Runbook when a signer is compromised and affected products must be identified.
 
-Đặc tả cần trả lời được ai quyết định nội dung mong đợi, điều gì ngăn mã chưa được phép chạy và bằng chứng nào xác nhận sản phẩm dùng đúng artifact đã được chấp thuận. Những câu trả lời có phạm vi, hành vi đo được và điểm thực thi rõ ràng sẽ biến package integrity thành yêu cầu bảo mật có thể kiểm chứng trong toàn bộ chuỗi cung ứng.
+The specification must answer who decides expected content, what stops unauthorized code from running, and what evidence confirms products use exact approved artifacts. Answers with clear scope, measurable behavior, and enforcement points turn package integrity into a verifiable security requirement across the supply chain.

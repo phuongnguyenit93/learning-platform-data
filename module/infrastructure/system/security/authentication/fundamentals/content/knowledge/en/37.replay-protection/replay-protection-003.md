@@ -1,30 +1,30 @@
 # Timestamp
 
-## 1. Timestamp trong replay protection là gì?
+## 1. What is a Timestamp in Replay Protection?
 
-**Timestamp** là giá trị biểu diễn thời điểm một request, assertion hoặc thông điệp được tạo. Trong cơ chế chống replay, bên gửi đưa timestamp vào dữ liệu được ký hoặc xác thực bằng MAC; bên nhận kiểm tra timestamp có nằm trong khoảng thời gian chấp nhận hay không. Một request quá cũ hoặc có thời gian bất hợp lý sẽ bị từ chối.
+A **timestamp** is a value representing the point in time when a request, assertion, or message was created. In replay protection mechanisms, the sender includes the timestamp in signed or MAC-authenticated data; the receiver checks whether the timestamp falls within an acceptable time window. A request that is too old or carries an unreasonable timestamp is rejected.
 
-Replay attack xảy ra khi attacker ghi lại một thông điệp hợp lệ rồi gửi lại để lặp lại hành động hoặc tái sử dụng bằng chứng xác thực. Ví dụ, attacker ghi lại một request chuyển tiền đã được ký, một HTTP request có HMAC, một assertion đăng nhập hoặc một mã xác thực có thể dùng lại. Timestamp giúp giới hạn thời gian một thông điệp còn hợp lệ, nhưng **timestamp đơn lẻ không ngăn được replay trong cửa sổ thời gian cho phép**. Muốn chống việc gửi lặp trong cửa sổ đó, hệ thống thường cần nonce, request ID, replay cache hoặc cơ chế tiêu thụ một lần.
+A replay attack occurs when an attacker captures a valid message and resends it to repeat an action or reuse authentication proof. For example, an attacker captures a signed money transfer request, an HMAC-authenticated HTTP request, a login assertion, or a reusable verification code. A timestamp helps limit how long a message remains valid, but **a timestamp alone does not prevent replay within the allowed time window**. To prevent repeated submissions within that window, systems typically require a nonce, request ID, replay cache, or one-time consumption mechanism.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, timestamp là một thành phần của trust boundary giữa client, authenticator, authorization server và resource server. Nó giúp xác định freshness của bằng chứng, nhưng không thay thế chữ ký/MAC, TLS, authorization hay kiểm soát trạng thái giao dịch. Người học cần hiểu timestamp được tin từ đâu, được ràng buộc với nội dung nào, server kiểm tra ra sao và hệ thống xử lý request trùng như thế nào.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, timestamps are part of the trust boundary between client, authenticator, authorization server, and resource server. They help establish proof freshness, but they do not replace signatures/MACs, TLS, authorization, or transaction state controls. Learners need to understand where timestamps are trusted from, what content they are bound to, how servers validate them, and how systems handle duplicate requests.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích timestamp giúp giới hạn replay window như thế nào.
-- Phân biệt timestamp, nonce, request ID và idempotency key.
-- Thiết kế freshness window và clock-skew tolerance.
-- Ràng buộc timestamp với request bằng HMAC hoặc chữ ký số.
-- Chọn định dạng thời gian, đơn vị và cách chuẩn hóa thống nhất.
-- Đồng bộ clock giữa client, server và các node phân tán.
-- Thiết kế replay cache và thao tác consume-once nguyên tử.
-- Xử lý retry, concurrency, clock drift và sự cố time service.
-- Kiểm thử replay cũ, replay trong window, timestamp tương lai và request bị sửa.
+- Explain how timestamps limit the replay window.
+- Distinguish timestamps, nonces, request IDs, and idempotency keys.
+- Design freshness windows and clock-skew tolerances.
+- Bind timestamps to requests using HMAC or digital signatures.
+- Choose consistent time formats, units, and normalization rules.
+- Synchronize clocks across clients, servers, and distributed nodes.
+- Design replay caches and atomic consume-once operations.
+- Handle retries, concurrency, clock drift, and time-service outages.
+- Test stale replay, in-window replay, future timestamps, and tampered requests.
 
-## 2. Timestamp hạn chế replay như thế nào?
+## 2. How Do Timestamps Limit Replay?
 
-Một thông điệp hợp lệ tại thời điểm tạo không nên được chấp nhận vô thời hạn. Bên nhận kiểm tra tuổi thông điệp so với thời gian hiện tại của server. Nếu thông điệp cũ hơn giới hạn, server từ chối.
+A message valid at creation time should not be accepted indefinitely. The receiver checks the message's age against the server's current time. If the message is older than the limit, the server rejects it.
 
-Mô hình đơn giản:
+Simple model:
 
 ~~~text
 message_age = server_now - signed_timestamp
@@ -33,47 +33,47 @@ accept_freshness =
     -allowed_future_skew <= message_age <= max_message_age
 ~~~
 
-Trong đó:
-- **server_now** là thời gian do server lấy từ nguồn thời gian được quản lý.
-- **signed_timestamp** là timestamp được bảo vệ bằng chữ ký hoặc MAC.
-- **max_message_age** là tuổi tối đa cho phép.
-- **allowed_future_skew** là khoảng dung sai nhỏ cho sai lệch clock ở phía client.
+Where:
+- **server_now** is the time obtained by the server from a managed time source.
+- **signed_timestamp** is the timestamp protected by a signature or MAC.
+- **max_message_age** is the maximum allowed age.
+- **allowed_future_skew** is a small tolerance for clock drift on the client side.
 
-Có thể viết tương đương:
+Equivalently:
 
 ~~~text
 server_now - max_age <= signed_timestamp
 signed_timestamp <= server_now + future_skew
 ~~~
 
-Điều kiện này chỉ kiểm tra freshness. Server vẫn phải xác minh chữ ký/MAC, identity của key, audience, quyền, nonce và trạng thái nghiệp vụ.
+This condition checks freshness only. The server must still verify the signature/MAC, key identity, audience, permissions, nonce, and business state.
 
-### 2.1. Timestamp ngăn replay cũ
+### 2.1. Timestamps Prevent Stale Replay
 
-Giả sử một request được ký lúc 10:00 và policy cho phép tuổi tối đa 5 phút. Nếu attacker phát lại request lúc 11:00, server thấy timestamp đã cũ và từ chối. Điều này giới hạn thời gian sử dụng lại thông điệp bị đánh cắp.
+Suppose a request is signed at 10:00 and the policy allows a maximum age of 5 minutes. If an attacker replays the request at 11:00, the server sees that the timestamp is stale and rejects it. This limits how long a stolen message can be reused.
 
-### 2.2. Replay trong cửa sổ vẫn có thể xảy ra
+### 2.2. Replay Within the Window Can Still Occur
 
-Nếu attacker ghi lại request lúc 10:01 và phát lại lúc 10:02, cả request gốc lẫn bản replay đều nằm trong cửa sổ 5 phút. Chữ ký/MAC vẫn hợp lệ vì nội dung không thay đổi. Timestamp không tự biết request đã được xử lý trước đó.
+If an attacker captures a request at 10:01 and replays it at 10:02, both the original request and the replay fall within the 5-minute window. The signature/MAC remains valid because the content has not changed. A timestamp does not by itself know whether the request was processed earlier.
 
-Vì vậy, với thao tác cần chống replay, cần kết hợp timestamp với:
-- Nonce ngẫu nhiên, duy nhất cho từng request.
-- Request ID hoặc jti dùng một lần.
-- Replay cache lưu dấu request đã chấp nhận.
-- Challenge-response có trạng thái server.
-- Idempotency record cho thao tác nghiệp vụ có side effect.
+Therefore, for operations requiring replay protection, a timestamp must be combined with:
+- A random nonce unique to each request.
+- A one-time request ID or `jti`.
+- A replay cache storing markers of accepted requests.
+- Server-stateful challenge-response.
+- An idempotency record for business operations with side effects.
 
-### 2.3. Timestamp không thay thế TLS
+### 2.3. Timestamps Do Not Replace TLS
 
-TLS bảo vệ dữ liệu trên đường truyền và xác thực endpoint theo cấu hình. Timestamp/MAC/signature bảo vệ freshness và tính toàn vẹn ở lớp thông điệp. Một request có timestamp mới nhưng truyền qua kênh không an toàn vẫn có thể bị quan sát, sửa đổi hoặc đánh cắp key/token theo các cách khác.
+TLS protects data in transit and authenticates endpoints as configured. Timestamps/MACs/signatures protect freshness and integrity at the message layer. A request with a fresh timestamp sent over an insecure channel can still be observed, altered, or have keys/tokens stolen in other ways.
 
-Dùng TLS và kiểm soát thông điệp ở tầng ứng dụng khi threat model yêu cầu. Không xem timestamp là biện pháp thay thế mã hóa kênh.
+Use both TLS and application-layer message controls when the threat model requires them. Do not treat timestamps as a substitute for channel encryption.
 
-## 3. Timestamp phải được bảo vệ bằng chữ ký hoặc MAC
+## 3. Timestamps Must Be Protected by a Signature or MAC
 
-Nếu timestamp chỉ nằm trong header hoặc body không được bảo vệ, attacker có thể thay timestamp cũ thành thời điểm hiện tại để vượt freshness check. Server phải xác minh timestamp thuộc chính thông điệp đã được ký.
+If a timestamp sits in an unprotected header or body, an attacker can replace the old timestamp with the current time to bypass the freshness check. The server must verify that the timestamp belongs to the signed message itself.
 
-Với HMAC, client và server chia sẻ secret. Client tính MAC trên tập dữ liệu canonical bao gồm timestamp; server tự tính lại và so sánh bằng phép so sánh constant-time phù hợp.
+With HMAC, the client and server share a secret. The client computes a MAC over a canonical dataset including the timestamp; the server recomputes it and compares using an appropriate constant-time comparison.
 
 ~~~text
 canonical_request =
@@ -87,265 +87,265 @@ canonical_request =
 signature = HMAC(secret_key, canonical_request)
 ~~~
 
-Đây là mô hình minh họa, không phải chuẩn canonicalization áp dụng cho mọi HTTP API. Trong triển khai thực tế, ưu tiên giao thức và thư viện đã được review, ví dụ HTTP Message Signatures (RFC 9421), thay vì tự thiết kế quy tắc ký tùy tiện.
+This is an illustrative model, not a canonicalization standard applicable to all HTTP APIs. In real implementations, prefer reviewed protocols and libraries, such as HTTP Message Signatures (RFC 9421), instead of inventing arbitrary signing rules.
 
-### 3.1. Những gì cần ràng buộc với timestamp?
+### 3.1. What Needs to Be Bound to the Timestamp?
 
-Tùy giao thức, chữ ký/MAC nên ràng buộc các thành phần cần thiết để request không thể được chuyển sang ngữ cảnh khác:
+Depending on the protocol, the signature/MAC should bind the necessary components so the request cannot be transplanted to another context:
 
-- HTTP method hoặc loại operation.
-- Authority/host hoặc audience.
-- Path và query theo quy tắc canonicalization.
+- HTTP method or operation type.
+- Authority/host or audience.
+- Path and query per canonicalization rules.
 - Timestamp.
-- Nonce hoặc request identifier.
-- Content-Type khi nó ảnh hưởng cách diễn giải.
-- Digest/hash của body nếu body có ý nghĩa bảo mật.
-- Key identifier hoặc credential context theo profile.
+- Nonce or request identifier.
+- `Content-Type` when it affects interpretation.
+- Body digest/hash if the body has security significance.
+- Key identifier or credential context per profile.
 
-Nếu chỉ ký timestamp mà không ký method, resource và body, attacker có thể thay nội dung hoặc chuyển bằng chứng sang endpoint khác nếu giao thức cho phép. Phạm vi chữ ký phải phản ánh chính xác request cần được bảo vệ.
+If only the timestamp is signed without signing the method, resource, and body, an attacker may alter the content or move the proof to another endpoint if the protocol permits. The signature scope must accurately reflect the request being protected.
 
-### 3.2. Canonicalization phải nhất quán
+### 3.2. Canonicalization Must Be Consistent
 
-Client và server phải tạo cùng một representation trước khi tính MAC/chữ ký. Khác biệt về percent-encoding, header trùng, thứ tự query parameter, Unicode, khoảng trắng hoặc cách chuẩn hóa URI có thể gây lỗi xác minh hoặc tạo ambiguity.
+The client and server must produce the exact same representation before computing the MAC/signature. Differences in percent-encoding, duplicate headers, query parameter ordering, Unicode, whitespace, or URI normalization can cause verification failures or create ambiguity.
 
-Không tự lowercase mọi header/value, decode URL nhiều lần hoặc sắp xếp query theo một quy tắc không được thỏa thuận. Chọn một canonicalization profile cụ thể, dùng implementation đã kiểm chứng và có test vectors.
+Do not arbitrarily lowercase every header/value, URL-decode multiple times, or sort query parameters under an unagreed rule. Choose a specific canonicalization profile, use vetted implementations, and provide test vectors.
 
-### 3.3. Chọn key đúng principal
+### 3.3. Selecting the Key for the Right Principal
 
-Timestamp hợp lệ và MAC hợp lệ vẫn chưa đủ nếu key thuộc client khác. Server cần ánh xạ key ID tới client/principal, tenant, audience và quyền đã đăng ký. Không lấy key ID hoặc JWKS URL tùy ý từ request rồi tin ngay.
+A valid timestamp and valid MAC are still insufficient if the key belongs to another client. The server must map the key ID to the registered client/principal, tenant, audience, and permissions. Do not blindly accept an arbitrary key ID or JWKS URL from the request and trust it immediately.
 
-Key rotation, revoke và secret storage phải được quản lý độc lập với timestamp. Khi key bị compromise, freshness window ngắn không thay thế việc thu hồi key và xử lý incident.
+Key rotation, revocation, and secret storage must be managed independently of timestamps. When a key is compromised, a short freshness window does not replace key revocation and incident response.
 
-## 4. Chọn freshness window
+## 4. Choosing a Freshness Window
 
-Freshness window là khoảng thời gian server chấp nhận timestamp. Window càng rộng thì request chịu được mạng trễ và clock drift tốt hơn, nhưng thông điệp bị đánh cắp cũng có thời gian replay lâu hơn. Window quá hẹp có thể từ chối người dùng hợp lệ khi mạng chậm hoặc clock chưa đồng bộ.
+The freshness window is the time range during which the server accepts a timestamp. A wider window tolerates network latency and clock drift better, but gives stolen messages a longer replay window. A window that is too narrow can reject legitimate users when networks are slow or clocks are unsynchronized.
 
-| Bối cảnh | Cân nhắc |
+| Context | Considerations |
 | --- | --- |
-| Service-to-service trong cùng hạ tầng | Có thể dùng window ngắn nếu clock được quản lý tốt |
-| Mobile client qua mạng di động | Cần tính tới sleep, reconnect và sai lệch clock; không tin clock thiết bị vô điều kiện |
-| API giao dịch nhạy cảm | Window ngắn, nonce và transaction state; có thể cần xác nhận bổ sung |
-| Webhook giữa hai hệ thống | Timestamp ký, event ID và deduplication theo thời gian lưu |
-| Assertion đăng nhập | Dùng quy tắc freshness, expiry và one-time semantics của giao thức |
-| Hệ thống phân tán nhiều region | Cần đo clock skew, propagation và độ trễ replay cache |
+| Service-to-service within the same infrastructure | Can use a narrow window if clocks are well managed |
+| Mobile clients over cellular networks | Must account for sleep, reconnects, and clock drift; do not blindly trust device clocks |
+| Sensitive transaction APIs | Narrow window, nonce, and transaction state; may require additional confirmation |
+| Webhooks between two systems | Signed timestamp, event ID, and retention-aligned deduplication |
+| Login assertions | Use protocol-specific freshness, expiry, and one-time semantics |
+| Multi-region distributed systems | Must measure clock skew, propagation, and replay cache latency |
 
-Không có một giá trị window đúng cho mọi hệ thống. Chọn dựa trên latency thực tế, độ lệch clock đo được, hậu quả của replay và khả năng duy trì nonce/replay cache.
+There is no single right window value for every system. Choose based on real latency, measured clock offset, the impact of replay, and the ability to maintain a nonce/replay cache.
 
-### 4.1. Freshness window hai phía
+### 4.1. Two-Sided Freshness Window
 
-Một số giao thức cho phép dung sai timestamp trong tương lai. Có thể xác định hai giới hạn riêng:
+Some protocols allow tolerance for timestamps in the future. Two separate bounds can be defined:
 
-- **max_age:** thông điệp không được cũ hơn khoảng này.
-- **future_skew:** timestamp không được nằm quá xa trong tương lai.
+- **max_age:** the message must not be older than this interval.
+- **future_skew:** the timestamp must not lie too far in the future.
 
-Không nên dùng một tolerance quá lớn để che lỗi đồng bộ clock. Nếu client gửi timestamp tương lai vượt ngưỡng, từ chối và ghi reason code; không tự chấp nhận vì có thể đồng hồ bị sai.
+Do not use an overly large tolerance to mask clock-sync failures. If a client sends a future timestamp exceeding the threshold, reject it and log a reason code; do not accept it automatically because the clock may be wrong.
 
-### 4.2. Window không phải TTL của session
+### 4.2. The Window Is Not a Session TTL
 
-Timestamp request freshness thường chỉ áp dụng cho một request hoặc assertion. Nó không phải thời hạn session đăng nhập, access token hay refresh token. Session có thể tồn tại lâu hơn nhưng mỗi request nhạy cảm có thể cần bằng chứng mới; ngược lại, timestamp của một request cũ không được tái sử dụng chỉ vì session còn sống.
+Request timestamp freshness typically applies only to a single request or assertion. It is not the lifetime of a login session, access token, or refresh token. A session may live longer while each sensitive request requires fresh proof; conversely, an old request's timestamp must not be reused simply because the session is still active.
 
-## 5. Đồng bộ thời gian và clock skew
+## 5. Time Synchronization and Clock Skew
 
-Timestamp-based protection phụ thuộc vào việc client và server có khái niệm thời gian đủ gần nhau. **Clock skew** là độ lệch giữa các đồng hồ. Nếu server nhanh hơn client hoặc client nhanh hơn server, request hợp lệ có thể bị coi là quá cũ hoặc nằm trong tương lai.
+Timestamp-based protection depends on the client and server sharing a sufficiently close notion of time. **Clock skew** is the offset between clocks. If the server is ahead of the client or the client is ahead of the server, legitimate requests may be treated as too old or in the future.
 
-### 5.1. Nguồn thời gian đáng tin
+### 5.1. Trusted Time Sources
 
-- Đồng bộ server với nguồn thời gian được quản lý, thường qua NTP; môi trường yêu cầu độ chính xác cao có thể dùng PTP.
-- Giám sát offset, drift, synchronization state và alert khi vượt ngưỡng.
-- Cấu hình nhiều time source đáng tin cậy và quy trình khi nguồn chính lỗi.
-- Đồng bộ clock trên container, VM, host và các region.
-- Không lấy giờ từ request, browser hoặc header do caller tự khai làm server time.
-- Dùng UTC cho trao đổi và lưu trữ timestamp.
-- Ghi nhận độ chính xác và nguồn thời gian nếu audit yêu cầu.
+- Synchronize servers with a managed time source, typically via NTP; high-precision environments may use PTP.
+- Monitor offset, drift, synchronization state, and alert when thresholds are exceeded.
+- Configure multiple reliable time sources and procedures for primary source failures.
+- Synchronize clocks across containers, VMs, hosts, and regions.
+- Do not take time from the request, browser, or caller-supplied headers as server time.
+- Use UTC for exchanging and storing timestamps.
+- Record accuracy and time source if required by audit.
 
-NTP/PTP giúp đồng bộ đồng hồ nhưng không tự bảo đảm mọi máy luôn đúng. Time source bị cấu hình sai hoặc bị tấn công có thể ảnh hưởng nhiều service; cần bảo vệ cấu hình, giám sát và quy trình incident.
+NTP/PTP helps synchronize clocks but does not guarantee every machine is always accurate. A misconfigured or attacked time source can affect many services; protect configuration, monitoring, and incident procedures.
 
-### 5.2. Wall clock và monotonic clock
+### 5.2. Wall Clock vs. Monotonic Clock
 
-Wall clock biểu diễn thời gian lịch (ví dụ UTC epoch) và có thể được điều chỉnh khi đồng bộ. Nó phù hợp để so sánh timestamp giữa các máy.
+A wall clock represents calendar time (e.g., UTC epoch) and can be adjusted during synchronization. It is suitable for comparing timestamps across machines.
 
-Monotonic clock chỉ tăng trong phạm vi một máy/boot context và phù hợp đo khoảng thời gian hoặc timeout nội bộ. Không so sánh monotonic timestamp giữa hai máy khác nhau hoặc lưu nó như timestamp toàn cục.
+A monotonic clock only advances within a single machine/boot context and is suitable for measuring elapsed durations or internal timeouts. Do not compare monotonic timestamps between two different machines or persist them as global timestamps.
 
-Một implementation có thể dùng wall clock để kiểm tra timestamp do client gửi, và monotonic clock để đo thời gian xử lý nội bộ. Không dùng monotonic clock thay cho Unix timestamp trong giao thức.
+An implementation can use the wall clock to validate client-supplied timestamps and the monotonic clock to measure internal processing durations. Do not use a monotonic clock in place of a Unix timestamp in protocols.
 
-### 5.3. Clock step và clock rollback
+### 5.3. Clock Steps and Clock Rollbacks
 
-Nếu clock bị lùi đột ngột, server có thể chấp nhận lại timestamp hoặc tạo TTL sai. Nếu clock nhảy tiến, nhiều request có thể bị coi là hết hạn. Hệ thống cần:
-- Theo dõi bước nhảy thời gian và offset.
-- Tránh dùng thời gian local không đồng bộ làm căn cứ duy nhất.
-- Phát hiện timestamp trong tương lai bất thường.
-- Duy trì replay cache đủ lâu ngay cả khi clock thay đổi trong phạm vi policy.
-- Có hành vi an toàn khi time synchronization không đáng tin.
+If a clock steps backward abruptly, a server might re-accept timestamps or compute incorrect TTLs. If a clock jumps forward, many requests may be treated as expired. The system needs to:
+- Monitor time jumps and offsets.
+- Avoid relying solely on unsynchronized local time.
+- Detect abnormally far-future timestamps.
+- Retain the replay cache long enough even if clocks shift within policy bounds.
+- Have safe behavior when time synchronization is unreliable.
 
-Không sửa request timestamp bằng cách cộng trừ một offset không được quản lý. Nếu cần dung sai, cấu hình nó rõ ràng và đo được.
+Do not adjust request timestamps by adding or subtracting an unmanaged offset. If tolerance is needed, configure it explicitly and measure it.
 
-## 6. Định dạng, đơn vị và parsing timestamp
+## 6. Timestamp Formats, Units, and Parsing
 
-Một lỗi phổ biến là client gửi millisecond nhưng server hiểu second, hoặc một service dùng local timezone trong khi service khác giả định UTC.
+A common bug is a client sending milliseconds while the server expects seconds, or one service using a local timezone while another assumes UTC.
 
-### 6.1. Unix epoch và NumericDate
+### 6.1. Unix Epoch and NumericDate
 
-Timestamp số thường dùng số giây hoặc mili giây kể từ Unix epoch. Cần định nghĩa đơn vị trong protocol.
+Numeric timestamps typically use seconds or milliseconds since the Unix epoch. The unit must be defined in the protocol.
 
-Ví dụ:
-- **1795323000** có thể là Unix time theo giây.
-- **1795323000000** có thể là Unix time theo mili giây.
+Examples:
+- **1795323000** may be Unix time in seconds.
+- **1795323000000** may be Unix time in milliseconds.
 
-Không tự suy đoán đơn vị chỉ dựa trên độ dài nếu protocol chưa quy định. Một parser linh hoạt quá mức có thể tạo ambiguity hoặc bypass validation.
+Do not infer units solely from digit length if the protocol leaves it unspecified. An overly permissive parser can introduce ambiguity or validation bypasses.
 
-OIDC/JWT NumericDate được biểu diễn theo giây kể từ epoch theo đặc tả. Không nhầm với JavaScript Date, nơi Date.now() trả mili giây.
+OIDC/JWT NumericDate is represented in seconds since the epoch per the specification. Do not confuse this with JavaScript `Date`, where `Date.now()` returns milliseconds.
 
 ### 6.2. ISO 8601 / RFC 3339
 
-Timestamp dạng text nên có timezone rõ, thường là UTC với hậu tố Z, ví dụ:
+Text timestamps should include an explicit timezone, typically UTC with a `Z` suffix, for example:
 
 ~~~text
 2026-11-22T06:15:00Z
 ~~~
 
-Tránh chuỗi thời gian không có timezone như 2026-11-22 13:15:00, vì các service có thể hiểu theo timezone local khác nhau. Nếu dùng fractional seconds, định nghĩa số chữ số và cách rounding/truncation.
+Avoid timezone-less time strings such as `2026-11-22 13:15:00`, as different services may interpret them in different local timezones. If using fractional seconds, define the number of digits and rounding/truncation rules.
 
-### 6.3. Parsing nghiêm ngặt
+### 6.3. Strict Parsing
 
-Server nên:
-- Chấp nhận đúng format đã định nghĩa.
-- Từ chối giá trị thiếu, rỗng, overflow hoặc không parse được.
-- Kiểm tra đơn vị và phạm vi hợp lý.
-- Từ chối timestamp quá xa trong tương lai hoặc quá cũ.
-- Không âm thầm thay giá trị lỗi bằng thời gian hiện tại.
-- Tránh integer overflow và mất độ chính xác khi chuyển kiểu.
-- Dùng cùng quy tắc trên mọi node và phiên bản service.
+The server should:
+- Accept only the defined format.
+- Reject missing, empty, overflowing, or unparseable values.
+- Validate units and reasonable ranges.
+- Reject timestamps too far in the future or too old.
+- Never silently replace malformed values with the current time.
+- Avoid integer overflow and precision loss during type conversion.
+- Apply identical rules across all nodes and service versions.
 
-Không để một service parse timestamp theo giây còn service khác theo mili giây. Contract cần được version hóa và test tương thích.
+Do not let one service parse timestamps in seconds while another parses them in milliseconds. Contracts must be versioned and tested for compatibility.
 
-## 7. Kết hợp timestamp với nonce và replay cache
+## 7. Combining Timestamps with Nonces and a Replay Cache
 
-Để ngăn replay trong freshness window, server cần biết request đã được xử lý chưa. Một cách phổ biến là mỗi request có nonce duy nhất được bảo vệ bằng chữ ký/MAC. Server kiểm tra nonce chưa xuất hiện, rồi ghi nhận nonce atomically trước khi thực hiện side effect.
+To prevent replay within the freshness window, the server needs to know whether a request has already been processed. A common pattern is for each request to carry a unique nonce protected by a signature/MAC. The server checks that the nonce has not been seen, then records it atomically before executing side effects.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     participant R as Replay Store
-    C->>C: Tạo timestamp và nonce ngẫu nhiên
-    C->>C: Ký request + timestamp + nonce
+    C->>C: Generate timestamp and random nonce
+    C->>C: Sign request + timestamp + nonce
     C->>S: Request, timestamp, nonce, signature
-    S->>S: Kiểm tra format và freshness
-    S->>S: Xác minh key và signature
-    S->>R: Consume nonce nếu chưa tồn tại
-    R-->>S: Thành công hoặc đã dùng
-    alt Nonce mới
-        S->>S: Kiểm tra authorization và xử lý request
+    S->>S: Check format and freshness
+    S->>S: Verify key and signature
+    S->>R: Consume nonce if not exists
+    R-->>S: Success or already used
+    alt Fresh nonce
+        S->>S: Check authorization and process request
         S-->>C: Response
-    else Nonce đã dùng
-        S-->>C: Từ chối replay
+    else Used nonce
+        S-->>C: Reject replay
     end
 ~~~
 
-### 7.1. Tạo nonce
+### 7.1. Generating the Nonce
 
-Nonce cần:
-- Được sinh từ CSPRNG.
-- Có độ dài/entropy đủ cao theo threat model.
-- Duy nhất trong phạm vi principal/key và cửa sổ sử dụng.
-- Được đưa vào dữ liệu ký/MAC.
-- Không lấy từ timestamp hoặc counter không có bảo đảm uniqueness.
-- Không tái sử dụng khi retry nếu protocol yêu cầu mỗi request mới có nonce mới.
+The nonce needs to:
+- Be generated from a CSPRNG.
+- Have sufficiently high length/entropy per the threat model.
+- Be unique within the principal/key scope and usage window.
+- Be included in the signed/MAC-authenticated data.
+- Not be derived from timestamps or counters lacking uniqueness guarantees.
+- Not be reused on retry if the protocol requires each new request to have a fresh nonce.
 
-Nonce không cần là bí mật sau khi gửi, nhưng cần khó đoán trước và không bị attacker thay đổi mà không làm chữ ký/MAC thất bại.
+A nonce does not need to remain secret after transmission, but it must be unpredictable beforehand and impossible for an attacker to modify without invalidating the signature/MAC.
 
-### 7.2. Replay cache
+### 7.2. Replay Cache
 
-Replay cache lưu dấu nonce hoặc request identifier đã được chấp nhận. Key cache có thể gồm issuer/client/key ID và nonce để tránh va chạm giữa các principal. Việc kiểm tra và insert phải nguyên tử: chỉ một request được phép consume nonce.
+A replay cache stores markers of accepted nonces or request identifiers. The cache key can combine issuer/client/key ID and nonce to avoid collisions across principals. Checking and inserting must be atomic: only one request is allowed to consume the nonce.
 
-Nếu cache là distributed, mọi node có thể nhận request giống nhau. Dùng kho chia sẻ hoặc primitive atomic có consistency phù hợp. Local in-memory cache trên từng node không đủ nếu attacker có thể gửi bản replay tới node khác.
+If the cache is distributed, any node can receive the same request. Use a shared store or atomic primitive with appropriate consistency. A local in-memory cache per node is insufficient if an attacker can send the replay to another node.
 
-### 7.3. Thời gian lưu nonce
+### 7.3. Nonce Retention Duration
 
-Nonce cần được giữ ít nhất tới khi request không còn được chấp nhận theo freshness window. Nếu timestamp T được chấp nhận tới T + max_age, cache entry không được hết hạn trước mốc đó cộng thêm margin cho clock skew/propagation.
+The nonce must be retained at least until the request can no longer be accepted under the freshness window. If a timestamp `T` is accepted until `T + max_age`, the cache entry must not expire before that point plus a margin for clock skew/propagation.
 
-Có thể ước lượng TTL còn lại:
+Remaining TTL can be estimated as:
 
 ~~~text
 replay_entry_expiry = signed_timestamp + max_age + safety_margin
 cache_ttl = max(0, replay_entry_expiry - server_now)
 ~~~
 
-Cần giới hạn kích thước cache và rate request để tránh attacker tạo lượng nonce khổng lồ làm cạn bộ nhớ. Nếu cache không thể ghi nhận nonce cho thao tác rủi ro cao, nên từ chối hoặc chuyển sang cơ chế an toàn đã định nghĩa; không âm thầm bỏ replay check.
+Cache size and request rates must be bounded to prevent an attacker from flooding huge numbers of nonces to exhaust memory. If the cache cannot record a nonce for a high-risk operation, reject the request or fall back to a defined safe mechanism; do not silently skip the replay check.
 
-## 8. Timestamp và idempotency key
+## 8. Timestamps and Idempotency Keys
 
-Nonce/replay ID và idempotency key có mục đích liên quan nhưng khác nhau.
+Nonces/replay IDs and idempotency keys serve related yet distinct purposes.
 
-| Cơ chế | Mục đích | Vòng đời |
+| Mechanism | Purpose | Lifecycle |
 | --- | --- | --- |
-| **Timestamp** | Giới hạn độ mới của thông điệp | Cửa sổ freshness ngắn |
-| **Nonce** | Phân biệt một lần gửi cụ thể và chống phát lại | Một lần dùng, giữ trong replay window |
-| **Request ID / jti** | Định danh duy nhất thông điệp hoặc token | Theo thời hạn và replay policy |
-| **Idempotency key** | Đảm bảo retry nghiệp vụ không tạo side effect lặp | Có thể lưu lâu hơn request freshness |
-| **Transaction ID** | Theo dõi một nghiệp vụ qua nhiều bước | Tới khi giao dịch kết thúc và hết retention cần thiết |
+| **Timestamp** | Bounds message freshness | Short freshness window |
+| **Nonce** | Distinguishes a specific submission and prevents replay | Single-use, retained for the replay window |
+| **Request ID / jti** | Uniquely identifies a message or token | Per lifetime and replay policy |
+| **Idempotency key** | Ensures business retries do not create duplicate side effects | May be stored longer than request freshness |
+| **Transaction ID** | Tracks a business operation across multiple steps | Until the transaction finishes and required retention ends |
 
-Ví dụ, client gửi yêu cầu tạo thanh toán nhưng bị timeout và không biết server đã xử lý chưa. Client retry với cùng idempotency key để nhận kết quả cũ mà không tạo thanh toán thứ hai. Mỗi HTTP attempt vẫn có thể dùng timestamp và nonce mới để chống replay ở tầng request.
+For example, a client sends a payment creation request, times out, and does not know whether the server processed it. The client retries with the same idempotency key to receive the old result without creating a second payment. Each HTTP attempt can still use a fresh timestamp and nonce to prevent request-layer replay.
 
-Không dùng idempotency key thay nonce nếu attacker có thể phát lại request ngoài ngữ cảnh retry hợp lệ. Ngược lại, nonce mới cho mỗi retry không tự bảo đảm nghiệp vụ chỉ chạy một lần; cần idempotency record ở tầng nghiệp vụ.
+Do not use an idempotency key in place of a nonce if an attacker could replay requests outside a valid retry context. Conversely, a fresh nonce per retry does not by itself guarantee the business operation executes only once; an idempotency record at the business layer is required.
 
-### 8.1. Atomic consume và side effect
+### 8.1. Atomic Consumption and Side Effects
 
-Nếu server đánh dấu nonce đã dùng sau khi chuyển tiền, hai request đồng thời có thể cùng vượt qua kiểm tra rồi cùng thực hiện side effect. Consume nonce phải xảy ra trước side effect theo một transaction hoặc workflow bảo đảm nhất quán.
+If the server marks a nonce as used after transferring funds, two concurrent requests can both pass the check and both execute the side effect. Nonce consumption must occur before the side effect within a transaction or workflow guaranteeing consistency.
 
-Với nghiệp vụ có database transaction, có thể lưu replay record và business operation trong cùng transaction khi kiến trúc cho phép. Với external side effect, dùng idempotency key, outbox hoặc saga/compensation theo thiết kế; không giả định một database commit có thể nguyên tử với API bên ngoài.
+For operations backed by a database transaction, the replay record and business operation can be persisted in the same transaction when architecture permits. For external side effects, use idempotency keys, outbox patterns, or sagas/compensation by design; do not assume a database commit can be atomic with an external API call.
 
-## 9. Timestamp trong các giao thức xác thực
+## 9. Timestamps in Authentication Protocols
 
-Timestamp xuất hiện trong nhiều giao thức nhưng semantics khác nhau. Không áp dụng một quy tắc chung mà bỏ qua đặc tả giao thức.
+Timestamps appear in many protocols, but their semantics differ. Do not apply a generic rule while ignoring the protocol specification.
 
-| Giao thức / thành phần | Timestamp liên quan | Kiểm soát bổ sung |
+| Protocol / Component | Relevant Timestamp | Additional Controls |
 | --- | --- | --- |
-| **JWT / OIDC** | iat, exp, nbf, đôi khi auth_time | Verify signature, issuer, audience, token purpose và jti/session policy |
-| **SAML** | IssueInstant, NotBefore, NotOnOrAfter | Signature, issuer, recipient, audience, InResponseTo và assertion replay cache |
-| **HTTP signed request** | Timestamp hoặc created/expires trong signature parameters | Ký timestamp, method/target/body digest và nonce theo profile |
-| **TOTP** | Time step dùng tạo mã | Secret protection, time-step window nhỏ và one-time/replay tracking |
-| **HMAC API request** | Timestamp trong canonical request | HMAC verify, key/client binding và nonce/replay cache |
-| **Challenge-response** | Thời hạn challenge hoặc thời điểm tạo | Challenge random, session binding và consume-once |
+| **JWT / OIDC** | `iat`, `exp`, `nbf`, sometimes `auth_time` | Verify signature, issuer, audience, token purpose, and `jti`/session policy |
+| **SAML** | `IssueInstant`, `NotBefore`, `NotOnOrAfter` | Signature, issuer, recipient, audience, `InResponseTo`, and assertion replay cache |
+| **HTTP signed request** | Timestamp or `created`/`expires` in signature parameters | Sign timestamp, method/target/body digest, and nonce per profile |
+| **TOTP** | Time step used to generate code | Secret protection, small time-step window, and one-time/replay tracking |
+| **HMAC API request** | Timestamp in canonical request | HMAC verification, key/client binding, and nonce/replay cache |
+| **Challenge-response** | Challenge expiry or creation time | Random challenge, session binding, and consume-once |
 
-### 9.1. JWT: iat, exp và nbf
+### 9.1. JWT: iat, exp, and nbf
 
-- **iat** biểu thị thời điểm token được phát hành.
-- **exp** biểu thị thời điểm token hết hạn.
-- **nbf** biểu thị thời điểm token bắt đầu có hiệu lực.
-- **auth_time** trong OIDC ID Token biểu thị thời điểm người dùng được xác thực theo OP.
+- **iat** indicates when the token was issued.
+- **exp** indicates when the token expires.
+- **nbf** indicates when the token begins to be valid.
+- **auth_time** in an OIDC ID Token indicates when the user was authenticated according to the OP.
 
-Một token có iat mới không chứng minh người dùng vừa xác thực; nó có thể được cấp bằng refresh token. Khi chống replay token, cần xem xét token ID/jti, audience, token type, expiry, sender constraint hoặc trạng thái session theo profile.
+A token with a recent `iat` does not prove the user recently authenticated; it may have been issued via a refresh token. When protecting against token replay, consider token ID/`jti`, audience, token type, expiry, sender constraints, or session state per the profile.
 
-### 9.2. SAML assertion
+### 9.2. SAML Assertion
 
-SAML assertion có thể dùng IssueInstant và điều kiện NotBefore/NotOnOrAfter để giới hạn thời gian chấp nhận. SP vẫn cần xác minh chữ ký, issuer, audience, recipient, destination và InResponseTo theo flow.
+A SAML assertion can use `IssueInstant` and `NotBefore`/`NotOnOrAfter` conditions to bound the acceptance window. The SP must still verify signature, issuer, audience, recipient, destination, and `InResponseTo` per the flow.
 
-Một assertion hợp lệ về chữ ký có thể bị phát lại trong thời gian còn hiệu lực nếu SP không lưu assertion ID hoặc không có replay cache. Timestamp/expiry giới hạn thời gian, còn assertion ID và trạng thái consume-once giúp ngăn dùng lại.
+An assertion with a valid signature can be replayed while still valid if the SP does not store the assertion ID or lack a replay cache. Timestamps/expiry bound the window, while the assertion ID and consume-once state prevent reuse.
 
 ### 9.3. TOTP
 
-TOTP tạo mã dựa trên secret và time step. Server thường cho phép một cửa sổ nhỏ để dung sai clock drift, nhưng mã hợp lệ trong time step có thể bị gửi lại nếu server không theo dõi việc sử dụng theo policy.
+TOTP generates codes based on a secret and a time step. Servers typically allow a small window to tolerate clock drift, but a valid code within a time step can be replayed if the server does not track usage per policy.
 
-Với thao tác nhạy cảm, có thể ghi nhận time step/counter đã chấp nhận hoặc transaction binding để không dùng lại cùng mã cho nhiều giao dịch. Cần bảo vệ secret và tránh mở rộng cửa sổ thời gian quá mức.
+For sensitive operations, record the accepted time step/counter or apply transaction binding so the same code cannot be reused across multiple transactions. Protect the secret and avoid widening the time window excessively.
 
-## 10. Request timestamp trong API HMAC
+## 10. Request Timestamps in HMAC APIs
 
-Một API dùng HMAC có thể yêu cầu mỗi request mang timestamp và nonce. Server thực hiện theo thứ tự khái niệm:
+An HMAC-based API may require each request to carry a timestamp and a nonce. The server follows a conceptual order:
 
-1. Parse timestamp theo format cố định.
-2. Kiểm tra timestamp nằm trong freshness window.
-3. Xác định key ID và client identity từ registry đáng tin.
-4. Tạo canonical request theo profile.
-5. Tính và xác minh HMAC bằng constant-time comparison.
-6. Kiểm tra nonce chưa được consume.
-7. Kiểm tra audience, scope và quyền.
-8. Xử lý nghiệp vụ với idempotency nếu cần.
-9. Ghi audit an toàn.
+1. Parse the timestamp according to a fixed format.
+2. Check that the timestamp falls within the freshness window.
+3. Resolve the key ID and client identity from a trusted registry.
+4. Construct the canonical request per the profile.
+5. Compute and verify the HMAC using constant-time comparison.
+6. Verify the nonce has not been consumed.
+7. Check audience, scope, and permissions.
+8. Process business logic with idempotency if needed.
+9. Write a safe audit record.
 
-Thứ tự thực tế có thể điều chỉnh để tránh lộ thông tin hoặc lãng phí CPU, nhưng không thực hiện side effect trước khi các kiểm tra bắt buộc đạt.
+The actual order may be adjusted to avoid information leakage or wasted CPU, but no side effect may execute before all required checks pass.
 
-Ví dụ request minh họa:
+Illustrative request example:
 
 ~~~http
 POST /v1/transfers HTTP/1.1
@@ -359,248 +359,248 @@ Content-Type: application/json
 {"destination":"account-73","amount":250000}
 ~~~
 
-Timestamp, nonce và chữ ký phải được ràng buộc với body digest, method, authority và target URI theo canonicalization đã thống nhất. Ví dụ trên không phải giao thức tiêu chuẩn hoàn chỉnh; không sao chép trực tiếp vào production nếu chưa định nghĩa key management, encoding, canonicalization, replay store và error handling.
+Timestamp, nonce, and signature must be bound to the body digest, method, authority, and target URI under agreed canonicalization. The example above is not a complete standard protocol; do not copy it directly into production without defining key management, encoding, canonicalization, replay store, and error handling.
 
-### 10.1. Vì sao timestamp phải nằm trong MAC?
+### 10.1. Why Must the Timestamp Be Inside the MAC?
 
-Nếu timestamp nằm ngoài dữ liệu ký, attacker có thể giữ nguyên body và MAC nhưng thay timestamp thành giá trị mới. Khi timestamp nằm trong canonical request, thay đổi timestamp làm MAC không khớp.
+If the timestamp lies outside the signed data, an attacker can keep the body and MAC unchanged while replacing the old timestamp with a fresh value. When the timestamp is included in the canonical request, modifying the timestamp causes the MAC to mismatch.
 
-Tương tự, nonce cũng phải được ký. Nếu attacker có thể thay nonce mà MAC vẫn hợp lệ, replay cache không nhận ra request trùng.
+Similarly, the nonce must also be signed. If an attacker can swap the nonce while keeping the MAC valid, the replay cache will not recognize the duplicate request.
 
-### 10.2. Kiểm tra body và URI
+### 10.2. Checking Body and URI
 
-Nếu body không được ký hoặc digest không được ràng buộc, attacker có thể giữ timestamp/MAC nhưng đổi amount, destination hoặc operation. Nếu path/authority không được ký, một signature có thể bị chuyển tới endpoint khác.
+If the body is not signed or its digest is not bound, an attacker can preserve the timestamp/MAC while changing the amount, destination, or operation. If the path/authority is not signed, a signature can be transplanted to a different endpoint.
 
-Canonicalization cần định nghĩa chính xác byte representation. Tránh parse JSON rồi serialize lại theo cách khác nhau giữa client/server nếu chữ ký được tính trên raw bytes; hoặc nếu ký semantic representation thì phải dùng một chuẩn canonical JSON đã thống nhất.
+Canonicalization must define the exact byte representation. Avoid parsing JSON and re-serializing it differently between client and server if signatures are computed over raw bytes; or if signing a semantic representation, use an agreed canonical JSON standard.
 
-## 11. Distributed systems và multi-region
+## 11. Distributed Systems and Multi-Region
 
-Trong hệ thống nhiều node, request có thể đến bất kỳ instance nào; replay cache và clock phải được chia sẻ hoặc đồng bộ đủ tốt.
+In multi-node systems, a request can arrive at any instance; the replay cache and clocks must be shared or synchronized well enough.
 
-Các vấn đề thường gặp:
-- Node A và B có clock offset khác nhau.
-- Replay request được gửi tới hai region.
-- Cache replication trễ khiến cả hai region cùng thấy nonce chưa tồn tại.
-- Cache eviction sớm làm nonce bị chấp nhận lại.
-- Time service lỗi khiến node tạo timestamp tương lai.
-- Retry queue gửi lại event sau khi request ban đầu đã thành công.
+Common issues:
+- Nodes A and B have different clock offsets.
+- Replay requests are sent to two regions.
+- Delayed cache replication causes both regions to see the nonce as nonexistent.
+- Early cache eviction allows nonces to be accepted again.
+- Time service failures cause nodes to generate future timestamps.
+- Retry queues redeliver events after the initial request has already succeeded.
 
-### 11.1. Shared replay store
+### 11.1. Shared Replay Store
 
-Dùng shared store có primitive atomic insert-if-absent hoặc unique constraint theo replay key. Nếu multi-region, xác định consistency model: eventual consistency có thể cho phép cùng nonce được consume ở hai region trong khoảng replication lag.
+Use a shared store with an atomic insert-if-absent primitive or unique constraint on the replay key. In multi-region setups, define the consistency model: eventual consistency can allow the same nonce to be consumed in two regions during replication lag.
 
-Với thao tác có hậu quả cao, cần global uniqueness hoặc partition/routing bảo đảm cùng replay key luôn đi qua một authority. Nếu không thể bảo đảm, bổ sung transaction/idempotency guard ở tầng nghiệp vụ.
+For high-consequence operations, require global uniqueness or partitioning/routing ensuring the same replay key always goes through one authority. If that cannot be guaranteed, add business-layer transaction/idempotency guards.
 
-### 11.2. Cache eviction và outage
+### 11.2. Cache Eviction and Outage
 
-Replay cache cần capacity planning, TTL và monitoring. Evict entry trước khi freshness window kết thúc có thể mở lại khả năng replay. Khi cache đầy hoặc không sẵn sàng, không bỏ qua replay check cho request nhạy cảm.
+Replay caches require capacity planning, TTLs, and monitoring. Evicting an entry before the freshness window ends reopens replay exposure. When the cache is full or unavailable, do not bypass replay checks for sensitive requests.
 
-Có thể:
-- Từ chối tạm thời các request cần replay protection.
-- Chuyển sang durable store có uniqueness.
-- Dùng partitioning theo client/tenant.
-- Giới hạn request tạo nonce.
-- Cảnh báo sớm khi memory/latency tăng.
+Options include:
+- Temporarily rejecting requests requiring replay protection.
+- Falling back to a durable store with uniqueness guarantees.
+- Partitioning by client/tenant.
+- Rate-limiting nonce-generating requests.
+- Alerting early when memory/latency rises.
 
-Không giữ replay cache không giới hạn; attacker có thể gửi nhiều request hợp lệ về chữ ký với nonce khác nhau để gây resource exhaustion.
+Do not retain the replay cache indefinitely; an attacker could send many validly signed requests with distinct nonces to cause resource exhaustion.
 
-### 11.3. Clock skew giữa region
+### 11.3. Cross-Region Clock Skew
 
-Đo offset giữa các node và đặt skew tolerance dựa trên dữ liệu thực tế. Nếu region lệch quá ngưỡng, có thể tạm ngừng nhận request ký thời gian từ region đó hoặc dùng một verification authority có clock được kiểm soát.
+Measure offsets across nodes and set skew tolerances based on observed data. If a region drifts past the threshold, temporarily stop accepting time-signed requests from that region or route to a verification authority with controlled clocks.
 
-Không tăng freshness window toàn hệ thống mỗi khi một node lỗi. Sửa time synchronization và cô lập node sai clock.
+Do not widen the global freshness window every time one node misbehaves. Fix time synchronization and isolate the clock-drifted node.
 
-## 12. Timestamp và webhook/event delivery
+## 12. Timestamps and Webhook/Event Delivery
 
-Webhook thường được gửi lại khi receiver timeout hoặc sender không nhận acknowledgement. Timestamp giúp receiver từ chối event quá cũ, nhưng retry hợp lệ có thể dùng cùng event ID hoặc chữ ký.
+Webhooks are often resent when the receiver times out or the sender receives no acknowledgement. Timestamps help receivers reject overly old events, while legitimate retries may reuse the same event ID or signature.
 
-Một receiver nên:
-- Xác minh chữ ký của sender.
-- Kiểm tra timestamp nằm trong delivery window được thỏa thuận.
-- Kiểm tra event ID đã xử lý chưa.
-- Ghi event ID vào durable deduplication store trước side effect.
-- Xử lý retry idempotent.
-- Giữ deduplication record theo retention phù hợp với thời gian sender có thể retry.
-- Kiểm tra event type, tenant và resource scope.
+A receiver should:
+- Verify the sender's signature.
+- Check that the timestamp falls within the agreed delivery window.
+- Check whether the event ID has already been processed.
+- Record the event ID in a durable deduplication store before side effects.
+- Handle retries idempotently.
+- Retain deduplication records for a duration matching how long the sender may retry.
+- Verify event type, tenant, and resource scope.
 
-Nếu sender retry cùng event sau khi receiver timeout, receiver có thể trả lại acknowledgement/kết quả đã lưu mà không lặp side effect. Không từ chối mọi retry chỉ vì event ID đã xuất hiện; cần phân biệt replay trái phép với delivery retry hợp lệ qua idempotent processing.
+If the sender retries the same event after a receiver timeout, the receiver can return the stored acknowledgement/result without repeating side effects. Do not reject every retry simply because the event ID has appeared; distinguish unauthorized replay from legitimate delivery retries via idempotent processing.
 
-## 13. Rủi ro và lỗi triển khai thường gặp
+## 13. Common Risks and Implementation Pitfalls
 
-| Lỗi / mối đe dọa | Hậu quả | Kiểm soát |
+| Pitfall / Threat | Consequence | Control |
 | --- | --- | --- |
-| Timestamp không được ký | Attacker thay timestamp cũ thành mới | Ký/MAC timestamp cùng request |
-| Chỉ dùng timestamp, không nonce | Replay trong window vẫn thành công | Nonce/request ID và replay cache |
-| Freshness window quá rộng | Thông điệp bị đánh cắp có thời gian replay dài | Window dựa trên latency/skew và risk |
-| Window quá hẹp | Request hợp lệ bị từ chối | Đo clock offset và latency thực tế |
-| Sai đơn vị giây/millisecond | Token/request bị chấp nhận sai hoặc luôn hết hạn | Contract đơn vị, parser nghiêm ngặt |
-| Timestamp không có timezone | Các service diễn giải khác nhau | UTC và format chuẩn |
-| Clock rollback | Timestamp cũ có thể được coi là mới | Time monitoring, replay state và safe handling |
-| Timestamp client tự khai không ràng buộc | Client giả mạo freshness | Verify signature/MAC và key binding |
-| Chỉ ký timestamp, không ký body/path | Request bị sửa hoặc chuyển endpoint | Canonical request đầy đủ |
-| Replay cache local từng node | Replay gửi tới node khác vẫn qua | Shared atomic store hoặc routing authority |
-| Cache TTL quá ngắn | Nonce hết hạn trước request window | Retain tới timestamp + max_age + margin |
-| Cache outage fail-open | Replay không được phát hiện | Fail closed hoặc durable fallback |
-| Consume nonce sau side effect | Concurrent replay có thể lặp giao dịch | Atomic consume trước side effect |
-| Idempotency key dùng sai | Retry/replay gây side effect lặp | Tách replay defense khỏi business idempotency |
-| JWT chỉ kiểm tra exp | Token bị dùng lặp trong thời hạn | jti/session/revocation/sender constraint theo profile |
-| TOTP window quá rộng | Mã cũ được chấp nhận lâu | Cửa sổ nhỏ, clock sync và replay tracking |
-| Log timestamp/request secret đầy đủ | Rò rỉ dữ liệu hoặc credential | Redaction và audit tối thiểu |
+| Unsigned timestamp | Attacker replaces old timestamp with fresh one | Sign/MAC timestamp along with the request |
+| Timestamp only, no nonce | Replay within the window still succeeds | Nonce/request ID and replay cache |
+| Overly wide freshness window | Stolen messages have a long replay window | Window based on latency/skew and risk |
+| Overly narrow window | Legitimate requests get rejected | Measure actual clock offset and latency |
+| Seconds vs. milliseconds mismatch | Tokens/requests mis-accepted or always expired | Unit contract, strict parser |
+| Timezone-less timestamp | Services interpret times differently | UTC and standard format |
+| Clock rollback | Old timestamps may be treated as fresh | Time monitoring, replay state, and safe handling |
+| Unbound client-supplied timestamp | Client spoofs freshness | Verify signature/MAC and key binding |
+| Timestamp signed without body/path | Request tampered or moved across endpoints | Complete canonical request |
+| Per-node local replay cache | Replay sent to another node still passes | Shared atomic store or authoritative routing |
+| Cache TTL too short | Nonce expires before request window | Retain until `timestamp + max_age + margin` |
+| Fail-open on cache outage | Replay goes undetected | Fail closed or durable fallback |
+| Nonce consumed after side effect | Concurrent replay can duplicate transaction | Atomic consume before side effect |
+| Misused idempotency key | Retry/replay causes duplicate side effects | Separate replay defense from business idempotency |
+| JWT checking `exp` only | Token reused within lifetime | `jti`/session/revocation/sender constraint per profile |
+| TOTP window too wide | Old codes accepted for too long | Small window, clock sync, and replay tracking |
+| Logging full timestamps/request secrets | Data or credential leakage | Redaction and minimal auditing |
 
-## 14. Quan sát và vận hành
+## 14. Observability and Operations
 
-Timestamp-based replay protection cần telemetry để biết request bị từ chối vì lý do gì và hệ thống có đang lệch thời gian hay không.
+Timestamp-based replay protection requires telemetry to know why requests are rejected and whether the system is experiencing clock drift.
 
-Chỉ số gợi ý:
-- Tỷ lệ timestamp quá cũ.
-- Tỷ lệ timestamp nằm trong tương lai.
-- Clock offset theo node/region.
-- Tỷ lệ chữ ký/MAC không hợp lệ.
-- Số nonce/request ID bị trùng.
-- Tỷ lệ replay cache hit và insert conflict.
-- Replay cache latency, size, eviction và availability.
-- Số request bị từ chối do cache outage.
-- Tỷ lệ retry hợp lệ của client/webhook.
-- Tỷ lệ false rejection do window quá hẹp.
+Suggested metrics:
+- Rate of stale timestamps.
+- Rate of future timestamps.
+- Clock offset per node/region.
+- Rate of invalid signatures/MACs.
+- Count of duplicate nonces/request IDs.
+- Replay cache hit rate and insert conflicts.
+- Replay cache latency, size, eviction, and availability.
+- Count of requests rejected due to cache outage.
+- Rate of legitimate client/webhook retries.
+- Rate of false rejections due to overly narrow windows.
 
-Log cần chứa reason code, client/key reference, request correlation ID và timestamp đã chuẩn hóa khi phù hợp. Không log HMAC secret, private key, raw bearer token hoặc toàn bộ body nhạy cảm. Hạn chế quyền truy cập telemetry vì nó có thể tiết lộ mẫu hoạt động và danh tính client.
+Logs should include reason code, client/key reference, request correlation ID, and normalized timestamp where appropriate. Do not log HMAC secrets, private keys, raw bearer tokens, or full sensitive bodies. Restrict telemetry access since it can reveal activity patterns and client identities.
 
-### 14.1. Alert và incident response
+### 14.1. Alerting and Incident Response
 
-Nếu phát hiện replay:
-1. Xác định client/key, request ID và resource bị ảnh hưởng.
-2. Kiểm tra cùng request có được chấp nhận ở nhiều node/region không.
-3. Kiểm tra clock offset và replay cache health.
-4. Xác định có side effect trùng lặp hay không.
-5. Thu hồi key/token nếu có dấu hiệu compromise.
-6. Hủy hoặc đảo giao dịch theo business recovery policy nếu có thể.
-7. Giữ audit cần thiết và thông báo owner.
-8. Điều chỉnh window, cache hoặc canonicalization sau khi xác minh nguyên nhân.
+If replay is detected:
+1. Identify the affected client/key, request ID, and resource.
+2. Check whether the same request was accepted on multiple nodes/regions.
+3. Check clock offsets and replay cache health.
+4. Determine whether duplicate side effects occurred.
+5. Revoke keys/tokens if there are signs of compromise.
+6. Cancel or reverse transactions per business recovery policy if possible.
+7. Preserve necessary audit evidence and notify owners.
+8. Adjust windows, cache, or canonicalization after verifying root cause.
 
-Không chỉ tăng freshness window để giảm lỗi timestamp; điều đó có thể mở rộng cửa sổ replay. Tìm nguyên nhân từ time service, latency, parsing và contract trước.
+Do not simply increase the freshness window to reduce timestamp errors; doing so can widen the replay window. Investigate time services, latency, parsing, and contracts first.
 
-## 15. Ví dụ thiết kế cho API chuyển tiền
+## 15. Design Example for a Transfer API
 
-Một API chuyển tiền cần chống việc attacker phát lại request đã ký. Mỗi request gồm timestamp, nonce, chữ ký HMAC và idempotency key.
+A transfer API needs to prevent attackers from replaying signed requests. Each request contains a timestamp, nonce, HMAC signature, and idempotency key.
 
-Quy trình:
-1. Client tạo request ID, nonce ngẫu nhiên và timestamp UTC theo đơn vị đã thỏa thuận.
-2. Client tạo body và tính digest.
-3. Client tạo canonical representation gồm method, authority, path, body digest, timestamp, nonce và key context.
-4. Client ký bằng HMAC secret.
-5. Server xác định client/key từ registry và xác minh MAC.
-6. Server kiểm tra timestamp nằm trong window.
-7. Server consume nonce atomically trong replay store.
-8. Server kiểm tra idempotency key và transaction state.
-9. Server kiểm tra principal, account, limit, authorization và fraud policy.
-10. Server thực hiện chuyển tiền trong transaction nghiệp vụ.
-11. Server lưu kết quả theo idempotency key và trả response.
-12. Nếu client timeout rồi retry, request mới có timestamp/nonce mới nhưng dùng cùng idempotency key; server trả kết quả nghiệp vụ đã lưu thay vì chuyển tiền lần hai.
+Flow:
+1. The client generates a request ID, random nonce, and UTC timestamp in the agreed unit.
+2. The client creates the body and computes its digest.
+3. The client builds a canonical representation including method, authority, path, body digest, timestamp, nonce, and key context.
+4. The client signs using the HMAC secret.
+5. The server resolves the client/key from the registry and verifies the MAC.
+6. The server checks that the timestamp falls within the window.
+7. The server atomically consumes the nonce in the replay store.
+8. The server checks the idempotency key and transaction state.
+9. The server checks principal, account, limits, authorization, and fraud policy.
+10. The server executes the transfer within a business transaction.
+11. The server stores the result under the idempotency key and returns the response.
+12. If the client times out and retries, the new request has a fresh timestamp/nonce but uses the same idempotency key; the server returns the stored business result instead of transferring funds a second time.
 
 ~~~mermaid
 flowchart TD
-    A[Client tạo timestamp + nonce + idempotency key] --> B[Ký canonical request]
-    B --> C[Server xác minh client key và MAC]
-    C --> D{Timestamp trong freshness window?}
-    D -- Không --> X[Từ chối request cũ/tương lai]
-    D -- Có --> E[Atomic consume nonce]
-    E --> F{Nonce đã dùng?}
-    F -- Có --> Y[Từ chối replay]
-    F -- Không --> G[Kiểm tra idempotency và transaction]
+    A[Client generates timestamp + nonce + idempotency key] --> B[Sign canonical request]
+    B --> C[Server verifies client key and MAC]
+    C --> D{Timestamp within freshness window?}
+    D -- No --> X[Reject stale/future request]
+    D -- Yes --> E[Atomically consume nonce]
+    E --> F{Nonce already used?}
+    F -- Yes --> Y[Reject replay]
+    F -- No --> G[Check idempotency and transaction]
     G --> H[Authorization + fraud policy]
-    H --> I{Được phép?}
-    I -- Không --> Z[Từ chối]
-    I -- Có --> J[Thực hiện side effect một lần]
-    J --> K[Lưu kết quả và trả response]
+    H --> I{Allowed?}
+    I -- No --> Z[Reject]
+    I -- Yes --> J[Execute side effect once]
+    J --> K[Store result and return response]
 ~~~
 
-Trong ví dụ này, timestamp giới hạn thời gian request còn được chấp nhận; nonce chặn cùng request bị gửi lại; idempotency key giúp retry nghiệp vụ không chuyển tiền hai lần. Ba cơ chế có nhiệm vụ riêng.
+In this example, the timestamp limits how long a request can be accepted; the nonce blocks resending the same request; the idempotency key ensures business retries do not transfer money twice. The three mechanisms have distinct responsibilities.
 
-## 16. Kiểm thử timestamp-based replay protection
+## 16. Testing Timestamp-Based Replay Protection
 
-| Test case | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Timestamp hợp lệ và chữ ký đúng | Tiếp tục kiểm tra nonce, authorization và policy |
-| Timestamp quá cũ | Từ chối trước side effect |
-| Timestamp tương lai vượt skew | Từ chối và ghi reason code |
-| Timestamp bị sửa nhưng MAC cũ | Xác minh MAC thất bại |
-| Body/path bị sửa | Chữ ký/MAC thất bại |
-| Cùng timestamp và nonce gửi lại | Replay bị phát hiện |
-| Cùng request gửi tới hai node | Chỉ một node consume nonce |
-| Nonce khác nhưng cùng idempotency key | Không lặp side effect nghiệp vụ |
-| Nonce bị thay nhưng không ký | Test phải chứng minh request bị từ chối |
-| Timestamp giây bị gửi như mili giây | Parser từ chối theo contract |
-| Timestamp thiếu timezone | Từ chối nếu format yêu cầu timezone |
-| Timestamp overflow hoặc malformed | Từ chối an toàn |
-| Clock lệch trong tolerance | Xử lý theo policy |
-| Clock lệch vượt tolerance | Từ chối hoặc cô lập node |
-| Replay cache hết kết nối | Không fail-open cho thao tác nhạy cảm |
-| Replay cache entry bị evict sớm | Test phát hiện nguy cơ replay; TTL phải được sửa |
-| Hai request đồng thời cùng nonce | Atomic consume chỉ cho một request |
-| Webhook retry cùng event ID | Deduplication không lặp side effect |
-| JWT iat mới nhưng auth_time cũ | Không suy ra user vừa xác thực |
-| SAML assertion ID bị phát lại | Assertion replay cache từ chối |
-| TOTP code dùng lại trong cùng policy window | Không cho dùng lại nếu policy yêu cầu one-time |
-| Time service rollback | Không mở lại nonce hoặc freshness đã tiêu thụ |
-| Audit/log inspection | Không có secret, private key hoặc token thô |
+| Valid timestamp and valid signature | Proceeds to check nonce, authorization, and policy |
+| Timestamp too old | Rejected before side effects |
+| Future timestamp exceeding skew | Rejected with reason code recorded |
+| Modified timestamp with old MAC | MAC verification fails |
+| Modified body/path | Signature/MAC fails |
+| Resent with same timestamp and nonce | Replay detected |
+| Same request sent to two nodes | Only one node consumes the nonce |
+| Different nonce but same idempotency key | No repeated business side effect |
+| Swapped unsigned nonce | Test must prove the request is rejected |
+| Seconds timestamp sent as milliseconds | Parser rejects per contract |
+| Timestamp missing timezone | Rejected if format requires timezone |
+| Overflowing or malformed timestamp | Safely rejected |
+| Clock drift within tolerance | Handled per policy |
+| Clock drift exceeding tolerance | Rejected or node isolated |
+| Replay cache disconnected | Does not fail open for sensitive operations |
+| Replay cache entry evicted early | Test detects replay risk; TTL must be fixed |
+| Two concurrent requests with same nonce | Atomic consumption allows only one request |
+| Webhook retry with same event ID | Deduplication prevents repeated side effects |
+| JWT recent `iat` but old `auth_time` | Does not infer user recently authenticated |
+| Replayed SAML assertion ID | Assertion replay cache rejects |
+| TOTP code reused within same policy window | Reuse disallowed if policy requires one-time |
+| Time service rollback | Does not reopen consumed nonces or freshness |
+| Audit/log inspection | Contains no secrets, private keys, or raw tokens |
 
-### 16.1. Kiểm thử hiệu năng và khả năng chịu lỗi
+### 16.1. Performance and Fault-Tolerance Testing
 
-Đo độ trễ của signature verification, replay cache và atomic insert dưới tải bình thường cũng như burst. Kiểm tra cache capacity, TTL cleanup, multi-region replication và behavior khi một node bị partition.
+Measure latency of signature verification, replay cache, and atomic inserts under both normal load and bursts. Test cache capacity, TTL cleanup, multi-region replication, and behavior when a node is partitioned.
 
-Không chỉ test request đơn lẻ. Replay protection cần được kiểm tra với request đồng thời, retry, failover và clock drift để phát hiện race condition.
+Do not test only single requests. Replay protection must be tested with concurrent requests, retries, failovers, and clock drift to uncover race conditions.
 
-## 17. Checklist review
+## 17. Review Checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Indicator of Good Design |
 | --- | --- |
-| Timestamp có nằm trong dữ liệu ký? | Sửa timestamp làm signature/MAC thất bại |
-| Request scope có được ký? | Method, target, body digest và audience được ràng buộc |
-| Freshness window có lý do? | Dựa trên latency, clock skew và risk |
-| Future skew có giới hạn? | Timestamp tương lai bất thường bị từ chối |
-| Format/đơn vị có cố định? | UTC, epoch unit hoặc RFC 3339 được quy định |
-| Parsing có nghiêm ngặt? | Không đoán đơn vị hoặc âm thầm sửa giá trị |
-| Server time có đáng tin? | NTP/PTP, monitoring và alert |
-| Wall/monotonic clock dùng đúng? | Cross-node timestamp dùng wall clock; timeout nội bộ dùng monotonic |
-| Có nonce hoặc request ID? | Mỗi request có định danh duy nhất được ký |
-| Replay cache có atomic? | Concurrent request không cùng consume |
-| Cache retention đủ lâu? | Không hết hạn trước khi request hết freshness |
-| Distributed nodes có chia sẻ state? | Replay không thể né bằng đổi node/region |
-| Cache outage có policy? | Request nhạy cảm không fail-open |
-| Idempotency có tách riêng? | Retry nghiệp vụ không tạo side effect lặp |
-| Side effect có xảy ra sau consume? | Replay guard trước khi xử lý nghiệp vụ |
-| JWT/SAML/TOTP tuân thủ semantics? | Không áp dụng timestamp generic thay đặc tả |
-| Logging an toàn? | Không log key, token hoặc body nhạy cảm |
-| Có test clock/replay/concurrency? | Có negative test và multi-node test |
+| Is the timestamp in the signed data? | Modifying the timestamp causes signature/MAC failure |
+| Is request scope signed? | Method, target, body digest, and audience are bound |
+| Is the freshness window justified? | Based on latency, clock skew, and risk |
+| Is future skew bounded? | Anomalous future timestamps are rejected |
+| Are format/units fixed? | UTC, epoch unit, or RFC 3339 is specified |
+| Is parsing strict? | No unit guessing or silent value fixing |
+| Is server time reliable? | NTP/PTP, monitoring, and alerting |
+| Are wall/monotonic clocks used properly? | Cross-node timestamps use wall clock; internal timeouts use monotonic |
+| Is there a nonce or request ID? | Each request has a signed unique identifier |
+| Is the replay cache atomic? | Concurrent requests cannot both consume |
+| Is cache retention long enough? | Does not expire before the request loses freshness |
+| Do distributed nodes share state? | Replay cannot be bypassed by switching nodes/regions |
+| Is there a cache outage policy? | Sensitive requests do not fail open |
+| Is idempotency separated? | Business retries do not create duplicate side effects |
+| Do side effects occur after consumption? | Replay guard runs before business processing |
+| Do JWT/SAML/TOTP follow specs? | Generic timestamps do not replace specifications |
+| Is logging safe? | Does not log keys, tokens, or sensitive bodies |
+| Are clock/replay/concurrency tested? | Negative tests and multi-node tests exist |
 
-### Tình huống tự kiểm tra
+### Self-Check Scenarios
 
-**Tình huống 1:** Một request có HMAC hợp lệ và timestamp mới được gửi hai lần trong vòng 10 giây. Timestamp có chặn lần thứ hai không?
+**Scenario 1:** A request with a valid HMAC and fresh timestamp is sent twice within 10 seconds. Does the timestamp block the second submission?
 
-**Trả lời:** Không. Cả hai request đều nằm trong freshness window. Cần nonce/request ID và replay cache để phát hiện lần gửi lặp.
+**Answer:** No. Both requests fall within the freshness window. A nonce/request ID and replay cache are required to detect duplicate submissions.
 
-**Tình huống 2:** Client gửi timestamp hiện tại nhưng timestamp không nằm trong dữ liệu HMAC. Attacker có thể làm gì?
+**Scenario 2:** A client sends a current timestamp, but the timestamp is not inside the HMAC data. What can an attacker do?
 
-**Trả lời:** Attacker có thể thay timestamp cũ thành mới mà không làm MAC thất bại. Timestamp phải được ký cùng nội dung request.
+**Answer:** An attacker can replace an old timestamp with a fresh one without causing the MAC to fail. The timestamp must be signed together with the request content.
 
-**Tình huống 3:** Server A và B có replay cache riêng. Attacker gửi request gốc tới A và bản replay tới B. Rủi ro là gì?
+**Scenario 3:** Servers A and B have separate replay caches. An attacker sends the original request to A and the replay to B. What is the risk?
 
-**Trả lời:** Cả hai có thể chấp nhận vì mỗi node chưa thấy nonce. Cần shared atomic replay store hoặc một authority/routing strategy bảo đảm uniqueness.
+**Answer:** Both may accept it because neither node has seen the nonce. A shared atomic replay store or an authoritative routing strategy guaranteeing uniqueness is required.
 
-**Tình huống 4:** Webhook sender retry event vì không nhận acknowledgement. Receiver có nên xử lý side effect lần nữa không?
+**Scenario 4:** A webhook sender retries an event because it received no acknowledgement. Should the receiver execute the side effect again?
 
-**Trả lời:** Không. Timestamp kiểm tra freshness, event ID/deduplication và idempotent processing ngăn side effect lặp.
+**Answer:** No. Timestamps check freshness, while event ID/deduplication and idempotent processing prevent repeated side effects.
 
-**Tình huống 5:** Một API chuyển tiền dùng nonce mới mỗi lần retry. Có đủ để tránh chuyển tiền hai lần không?
+**Scenario 5:** A transfer API uses a fresh nonce for every retry. Is that enough to prevent transferring funds twice?
 
-**Trả lời:** Không. Nonce mới làm request attempt khác nhau; idempotency key ở tầng nghiệp vụ cần giữ nguyên để nhận kết quả cũ thay vì thực hiện giao dịch lần hai.
+**Answer:** No. A fresh nonce distinguishes request attempts; an idempotency key at the business layer must remain the same to return the old result instead of executing the transaction a second time.
 
-**Tình huống 6:** Client gửi Unix milliseconds nhưng server mong NumericDate giây. Có nên tự chia cho 1000 khi giá trị lớn không?
+**Scenario 6:** A client sends Unix milliseconds while the server expects NumericDate seconds. Should the server automatically divide by 1000 when the value is large?
 
-**Trả lời:** Không nên đoán. Protocol phải quy định đơn vị; parser nghiêm ngặt và từ chối giá trị sai format để tránh ambiguity.
+**Answer:** Do not guess. The protocol must specify the unit; strict parsers reject invalid formats to avoid ambiguity.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Timestamp giới hạn khoảng thời gian một thông điệp có thể được chấp nhận, nhưng không tự ngăn replay trong freshness window.** Timestamp phải được bảo vệ bằng chữ ký hoặc MAC cùng method, resource và nội dung cần bảo vệ. Server cần dùng thời gian đáng tin, định dạng/đơn vị thống nhất và freshness window phù hợp với clock skew cùng latency.
+**Timestamps limit how long a message can be accepted, but do not by themselves prevent replay within the freshness window.** Timestamps must be protected by a signature or MAC along with the method, resource, and protected content. Servers need reliable time, consistent formats/units, and a freshness window appropriate for clock skew and latency.
 
-Để chống gửi lặp, kết hợp nonce hoặc request ID với replay cache có thao tác consume-once nguyên tử và thời gian lưu đủ dài. Tách nonce khỏi idempotency key: nonce ngăn phát lại request, còn idempotency key ngăn retry tạo side effect nghiệp vụ lặp. Trong hệ thống phân tán, cần shared state, clock monitoring, failover policy và kiểm thử concurrency. Timestamp chỉ là một lớp trong thiết kế chống replay; chữ ký/MAC, TLS, authorization, token semantics và quản lý session vẫn phải được thực hiện độc lập.
+To prevent duplicate submissions, combine nonces or request IDs with a replay cache featuring atomic consume-once operations and sufficient retention. Separate nonces from idempotency keys: nonces prevent request replay, while idempotency keys prevent retries from creating duplicate business side effects. In distributed systems, shared state, clock monitoring, failover policies, and concurrency testing are essential. A timestamp is only one layer in replay protection; signatures/MACs, TLS, authorization, token semantics, and session management must still be implemented independently.

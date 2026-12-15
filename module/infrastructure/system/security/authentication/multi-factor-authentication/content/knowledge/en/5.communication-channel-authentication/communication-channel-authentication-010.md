@@ -1,349 +1,349 @@
-# Lựa chọn phương thức dự phòng khi SMS, email hoặc push không khả dụng
+# Choosing Fallback Methods When SMS, Email, or Push Is Unavailable
 
-## 1. Tình huống và mục tiêu học tập
+## 1. Scenarios and learning objectives
 
-Một người dùng đang công tác ở vùng không có sóng điện thoại nên không nhận được SMS. Một người khác đã mất quyền truy cập hộp thư. Nhân viên thứ ba vẫn dùng được Internet trên máy tính nhưng ứng dụng xác thực không nhận thông báo push. Cả ba đều nói *không nhận được mã xác thực*, nhưng **nguyên nhân và phương thức dự phòng phù hợp hoàn toàn khác nhau**.
+One user is traveling in an area without cellular coverage and cannot receive SMS. Another has lost access to their mailbox. A third employee still has Internet on their computer, but the authenticator app does not receive push notifications. All three say they *cannot receive verification codes*, yet **their root causes and appropriate fallback methods are completely different**.
 
-Trong hệ thống xác thực đa yếu tố (MFA), tính sẵn sàng là điều kiện để người dùng hợp pháp hoàn thành công việc. Tuy nhiên, một nút *bỏ qua MFA* hoặc chuyển tất cả về email chưa được kiểm chứng có thể khiến kẻ tấn công chọn đúng đường dễ nhất để chiếm tài khoản.
+In multi-factor authentication (MFA) systems, availability enables legitimate users to finish their work. However, an *MFA bypass* button or routing everything to an unverified email lets attackers pick the easiest path to take over accounts.
 
-Bài học thuộc chương **Xác thực qua kênh liên lạc** và tập trung vào câu hỏi: **Khi kênh SMS, email hoặc push không hoạt động, chọn cách nào để tiếp tục hoặc khôi phục truy cập mà vẫn duy trì mức bảo đảm xác thực cần thiết?** Nội dung là bảo mật chung, không phụ thuộc ngôn ngữ lập trình, phần mềm hoặc nhà cung cấp.
+This lesson belongs to the **Communication Channel Authentication** chapter and centers on the question: **When SMS, email, or push stops working, how do we continue or recover access while maintaining the required authentication assurance?** Content covers general security, independent of programming language, software, or vendor.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi **kênh liên lạc**, **authenticator**, **verifier/IdP** và **tài khoản bị chiếm**.
-- Phân biệt *authenticator dự phòng đã đăng ký*, *phương thức khôi phục tài khoản* và *kênh thông báo*.
-- So sánh passkey/WebAuthn, khóa bảo mật, app TOTP, token OTP phần cứng và recovery code theo rủi ro/phụ thuộc.
-- Lựa chọn dự phòng theo mức bảo đảm (AAL), tình huống gián đoạn và khả năng tiếp cận.
-- Thiết kế quy trình thay thiết bị, thu hồi yếu tố cũ và ứng phó khi mất mọi yếu tố.
+- Distinguish failures of the **communication channel**, **authenticator**, **verifier/IdP**, and **account takeover**.
+- Distinguish *pre-registered backup authenticators*, *account recovery methods*, and *notification channels*.
+- Compare WebAuthn passkeys, security keys, TOTP apps, hardware OTP tokens, and recovery codes by risk and dependencies.
+- Select fallbacks based on assurance level (AAL), disruption scenario, and accessibility.
+- Design device replacement, old-factor revocation, and all-factors-lost response workflows.
 
-## 2. Phân biệt bốn loại sự cố trước khi chọn dự phòng
+## 2. Distinguish four incident types before choosing a fallback
 
-**Không nhận được thông báo** là triệu chứng, chưa phải chẩn đoán. Hãy hỏi *thành phần nào không hoạt động* trước khi đưa ra lựa chọn.
+**"Not receiving notifications"** is a symptom, not a diagnosis. Ask *which component failed* before making a choice.
 
-| Loại sự cố | Ví dụ | Giải pháp không nên nhầm |
+| Incident type | Examples | Solution not to confuse |
 |---|---|---|
-| **Kênh SMS/voice** | Mất sóng, không roaming, chặn tin, số hết hiệu lực, cổng SMS ngừng hoạt động | Gửi lại SMS liên tục không giúp khi không có sóng |
-| **Kênh email** | Mailbox bị khóa, thư vào spam, chậm chuyển phát, dịch vụ email lỗi | Gửi link qua chính hộp thư đã mất quyền truy cập không phải recovery hữu hiệu |
-| **Kênh push** | Điện thoại không có dữ liệu mạng, thông báo bị tắt, pin hết, push gateway lỗi | Cài lại app có thể xóa authenticator đang đăng ký nếu không có kế hoạch |
-| **Authenticator bị mất/hỏng** | Mất điện thoại chứa passkey/TOTP, mất khóa bảo mật, token phần cứng hết pin | Thay kênh gửi mã không phục hồi được seed/private key đã mất |
-| **Verifier/IdP không khả dụng** | Hệ thống kiểm chứng mã hoặc phát hành phiên bị gián đoạn | App TOTP tạo mã offline vẫn không đăng nhập từ xa được nếu verifier không hoạt động |
-| **Dấu hiệu tấn công** | SIM swap, push bombing, reset mật khẩu bất thường, nhiều yêu cầu MFA lạ | Không tự động chuyển sang kênh yếu khi chính sự cố có thể do kẻ tấn công tạo |
+| **SMS/voice channel** | No signal, no roaming, blocked messages, expired number, SMS gateway down | Repeatedly resending SMS does not help when there is no cellular signal |
+| **Email channel** | Mailbox locked, mail routed to spam, delivery delay, email outage | Sending a link to the very mailbox you lost access to is not effective recovery |
+| **Push channel** | Phone lacks data connectivity, notifications disabled, dead battery, push gateway failure | Reinstalling the app may wipe the registered authenticator if unplanned |
+| **Lost/broken authenticator** | Lost phone holding passkey/TOTP, lost security key, hardware token dead battery | Switching delivery channels cannot recover a lost seed/private key |
+| **Verifier/IdP unavailable** | Code-verification or session-issuing system is disrupted | An offline TOTP app still cannot sign in remotely if the verifier is down |
+| **Signs of attack** | SIM swap, push bombing, unusual password resets, many unfamiliar MFA prompts | Do not automatically downgrade to a weak channel when the disruption may be attacker-caused |
 
-Đầu tiên hãy kiểm tra có **phiên đăng nhập đang được người dùng chủ động khởi tạo** hay không. Nếu không có mà SMS/push xác thực vẫn đến, hướng xử lý là *từ chối và báo sự cố*, không phải hướng dẫn người dùng nhập mã để kiểm tra dịch vụ.
+First check whether there is **a sign-in session actively initiated by the user**. If not, yet SMS/push prompts keep arriving, the right action is *deny and report an incident*, not telling the user to enter codes to "test the service."
 
 ```mermaid
 flowchart TD
-  A[Không hoàn tất được MFA] --> B{Người dùng có khởi tạo đăng nhập?}
-  B -->|Không / có yêu cầu lạ| C[Từ chối, báo cáo, điều tra nguy cơ chiếm tài khoản]
-  B -->|Có| D{Verifier/IdP có hoạt động?}
-  D -->|Không| E[Xử lý gián đoạn dịch vụ; không coi OTP offline là bypass]
-  D -->|Có| F{Còn authenticator dự phòng đã đăng ký?}
-  F -->|Có| G[Kiểm tra mức bảo đảm và dùng authenticator đủ điều kiện]
-  F -->|Không| H[Quy trình account recovery được kiểm soát]
-  G --> I[Kiểm tra trạng thái, cảnh báo và bổ sung backup an toàn]
+  A[Cannot complete MFA] --> B{Did user initiate sign-in?}
+  B -->|No / unfamiliar requests| C[Deny, report, investigate account takeover risk]
+  B -->|Yes| D{Is Verifier/IdP operational?}
+  D -->|No| E[Handle service outage; do not treat offline OTP as bypass]
+  D -->|Yes| F{Is a registered backup authenticator available?}
+  F -->|Yes| G[Check assurance level and use qualifying authenticator]
+  F -->|No| H[Controlled account recovery workflow]
+  G --> I[Verify state, alert, and add safe backup]
   H --> I
 ```
 
-## 3. Ba khái niệm không thể dùng thay tên cho nhau
+## 3. Three concepts that cannot be used interchangeably
 
-| Khái niệm | Vai trò | Điều kiện thiết kế |
+| Concept | Role | Design conditions |
 |---|---|---|
-| **Authenticator dự phòng (backup/alternate authenticator)** | Một phương thức **đã gắn với tài khoản từ trước** và có thể dùng để xác thực thay phương thức chính | Được kiểm tra đúng yếu tố, mức AAL, quyền truy cập, trạng thái còn hiệu lực |
-| **Account recovery** | Khôi phục quyền kiểm soát khi không còn đủ authenticator để xác thực ở mức cần thiết | Dùng quy trình có kiểm soát, xác minh độc lập, ghi nhận sự kiện và gắn authenticator mới |
-| **Kênh thông báo** | Báo thay đổi yếu tố, cảnh báo sự cố, gửi hướng dẫn hoặc mã recovery theo chính sách | Không mặc nhiên là authenticator đủ mức; phải bảo vệ dữ liệu và chống giả mạo |
+| **Backup/alternate authenticator** | A method **already bound to the account** that can authenticate instead of the primary method | Verified for the right factor, AAL, permissions, and active status |
+| **Account recovery** | Restoring control when not enough authenticators remain to authenticate at the required level | Controlled workflow, independent verification, event logging, and binding new authenticators |
+| **Notification channel** | Alerts of factor changes, incident warnings, sending instructions or policy-compliant recovery codes | Not automatically a sufficient authenticator; must protect data and prevent spoofing |
 
-Ví dụ một mã được gửi qua email để **xác nhận địa chỉ** hoặc phục vụ **khôi phục tài khoản** không đồng nghĩa email đó là phương thức xác thực ngoài băng (*out-of-band authentication*) được chấp nhận theo NIST.
+For example, a code sent via email to **confirm an address** or assist **account recovery** does not make email an accepted *out-of-band authentication* method under NIST.
 
-Theo **NIST SP 800-63B-4 (bản cuối 2025)**, **email không được dùng làm out-of-band authenticator**; tuy nhiên, **mã xác nhận email và mã khôi phục gửi qua email** thuộc mục đích riêng và không bị cấm chỉ bởi quy tắc này. Cần phân biệt **khôi phục** với **đăng nhập thường xuyên** và tuân thủ các điều kiện của từng quy trình.
+Under **NIST SP 800-63B-4 (final 2025)**, **email must not be used as an out-of-band authenticator**; however, **email verification codes and recovery codes sent via email** serve distinct purposes and are not barred solely by that rule. Distinguish **recovery** from **routine login** and comply with each workflow's conditions.
 
-**Quy tắc nền tảng:** backup authenticator có thể giúp tiếp tục đăng nhập nếu nó **đáp ứng chính sách hiện tại**; recovery nhằm phục hồi quyền kiểm soát và **không tự tạo ra một phiên AAL cao** chỉ vì người dùng nhập thành công một mã hỗ trợ.
+**Foundational rule:** a backup authenticator lets login proceed if it **meets current policy**; recovery restores account control and **does not automatically create a high-AAL session** merely because a user successfully entered a support code.
 
-## 4. Các lựa chọn dự phòng và mức phụ thuộc
+## 4. Fallback options and dependency levels
 
-| Lựa chọn | Hoạt động khi SMS không tới? | Khi email không tới? | Khi push không tới? | Điều kiện/giới hạn |
+| Option | Works when SMS fails? | When email fails? | When push fails? | Conditions/limitations |
 |---|---|---|---|---|
-| **Passkey WebAuthn** trên thiết bị còn truy cập được | Thường có | Thường có | Thường có | Đã đăng ký, user verification phù hợp, verifier hoạt động; phụ thuộc thiết bị/hệ sinh thái |
-| **Khóa FIDO2/WebAuthn phần cứng** | Có | Có | Có | Khóa đang có, thiết bị hỗ trợ USB/NFC..., đáp ứng yêu cầu AAL thực tế |
-| **App TOTP đã đăng ký** | Có, nếu còn app/seed | Có | Có, nếu app còn dùng được | Mã có thể tạo không cần mạng, nhưng vẫn cần kết nối tới verifier để đăng nhập |
-| **Token TOTP/HOTP phần cứng** | Có | Có | Có | Đã đăng ký/đồng bộ, không mất hoặc hết pin, verifier còn hoạt động |
-| **App push dự phòng trên thiết bị khác** | Có thể | Có thể | Chỉ khi sự cố ở thiết bị/kênh chính | Nếu hỏng toàn bộ push gateway hoặc IdP chung, dự phòng này cũng lỗi |
-| **SMS tới số thứ hai** | Có thể, nếu số/nhà mạng khác còn hoạt động | Có thể | Có thể | PSTN bị NIST xếp *restricted*; không độc lập trước mọi tấn công SIM swap hoặc lỗi nhà mạng |
-| **Mã khôi phục lưu sẵn** | Có thể dùng cho **recovery** | Có thể dùng cho **recovery** | Có thể dùng cho **recovery** | Phải đáp ứng quy trình recovery tương ứng; không mặc nhiên ngang AAL của login |
-| **Mã khôi phục được cấp qua kênh liên hệ** | Phụ thuộc kênh nhận mã | Phụ thuộc kênh nhận mã | Phụ thuộc kênh nhận mã | Chỉ dùng theo quy trình đã thiết kế, không thay MFA trực tiếp tùy tiện |
+| **WebAuthn passkey** on another accessible device | Usually yes | Usually yes | Usually yes | Registered, appropriate user verification, verifier up; ecosystem/device dependent |
+| **Hardware FIDO2/WebAuthn key** | Yes | Yes | Yes | Key present, device supports USB/NFC..., meets actual AAL requirement |
+| **Registered TOTP app** | Yes, if app/seed remain | Yes | Yes, if app still works | Code generated offline, yet still needs connectivity to verifier to sign in |
+| **Hardware TOTP/HOTP token** | Yes | Yes | Yes | Registered/synced, not lost or dead battery, verifier operational |
+| **Backup push app on another device** | Possibly | Possibly | Only if issue is on primary device/channel | If the shared push gateway or IdP fails globally, this backup also fails |
+| **SMS to a second number** | Possibly, if different number/carrier works | Possibly | Possibly | PSTN is classified *restricted* by NIST; not independent of all SIM swap or carrier failures |
+| **Pre-saved recovery codes** | Usable for **recovery** | Usable for **recovery** | Usable for **recovery** | Must follow corresponding recovery workflow; not automatically equal to login AAL |
+| **Recovery code issued via contact channel** | Depends on delivery channel | Depends on delivery channel | Depends on delivery channel | Only per designed workflow; never arbitrarily replace MFA directly |
 
-Trong bảng, từ **có** có nghĩa *không phụ thuộc trực tiếp kênh bị lỗi* trong điều kiện giả định, **không phải đảm bảo chắc chắn đăng nhập thành công**. Authenticator cần được gắn với tài khoản, chính sách phải cho phép sử dụng, và hệ thống xác thực trung tâm còn hoạt động.
+In the table, **yes** means *not directly dependent on the failed channel* under assumed conditions, **not a guarantee of successful sign-in**. The authenticator must be bound to the account, policy must allow it, and the central authentication system must be operational.
 
-### 4.1. Vì sao phương án chống phishing nên được ưu tiên?
+### 4.1. Why should phishing-resistant options be prioritized?
 
-Mã nhập tay từ SMS, TOTP hay một kênh liên lạc có thể bị kẻ tấn công **chuyển tiếp theo thời gian thực**. Một khóa WebAuthn/FIDO2 được triển khai đúng ràng buộc thử thách mật mã với bên xác minh, giảm nguy cơ relay qua website giả. Vì vậy, khi người dùng có thiết bị tương thích, **passkey hoặc khóa bảo mật** thường là phương án dự phòng đáng cân nhắc, nhất là với tài khoản rủi ro cao.
+Manually typed codes from SMS, TOTP, or communication channels can be **relayed in real time** by attackers. A properly implemented WebAuthn/FIDO2 key binds the cryptographic challenge to the verifier, reducing relay risk through fake websites. Therefore, when users have compatible devices, **passkeys or security keys** are often strong fallback options, especially for high-risk accounts.
 
-Tuy nhiên, **không phải mọi passkey hay mọi khóa vật lý đều tự động đạt AAL3**. Cần kiểm tra khóa riêng có thể xuất/đồng bộ hay không, bảo vệ phần cứng, kích hoạt yếu tố thứ hai và các yêu cầu khác của chuẩn đang áp dụng.
+However, **not every passkey or physical key automatically meets AAL3**. Check whether the private key can be exported/synced, hardware protection, second-factor activation, and other requirements of the applicable standard.
 
-### 4.2. App TOTP độc lập kênh gửi mã nhưng không độc lập mọi thiết bị
+### 4.2. TOTP apps are independent of code delivery, not every device
 
-Ứng dụng TOTP **tự tính mã dựa trên seed và thời gian**. Nếu dịch vụ SMS gặp lỗi nhưng điện thoại vẫn còn và app đã đăng ký, người dùng có thể tạo mã TOTP **không cần nhận SMS hoặc push**. Nhưng nếu điện thoại đó **bị mất, hỏng, khóa hoặc seed chỉ nằm trên chính thiết bị mất**, TOTP không phải đường dự phòng hữu hiệu.
+TOTP apps **compute codes locally from a seed and time**. If SMS fails while the phone still works and the app is enrolled, the user can generate TOTP codes **without receiving SMS or push**. Yet if that phone **is lost, broken, locked, or the seed only lives on that lost device**, TOTP is not an effective fallback.
 
-Không nhầm **tạo mã khi offline** với **đăng nhập được vào dịch vụ từ xa khi offline**. Verifier vẫn phải nhận và kiểm chứng mã qua kênh phù hợp. Seed TOTP còn có rủi ro bị sao chép, đồng bộ qua dịch vụ cloud hoặc bị đọc khi thiết bị bị xâm nhập.
+Do not confuse **generating codes offline** with **signing into a remote service while offline**. The verifier still must receive and verify the code over a valid connection. TOTP seeds also risk copying, cloud syncing, or extraction if a device is compromised.
 
-## 5. Trường hợp SMS hoặc voice OTP không khả dụng
+## 5. When SMS or voice OTP is unavailable
 
-### 5.1. Chẩn đoán trước khi đổi phương thức
+### 5.1. Diagnose before switching methods
 
-Có thể hỏi người dùng **mà không yêu cầu họ tiết lộ mã**:
+You may ask the user **without asking them to reveal codes**:
 
-1. Người dùng có **chủ động đăng nhập** không, đúng dịch vụ và tài khoản không?
-2. Điện thoại đang có sóng, roaming, nhận tin khác và số đăng ký còn thuộc quyền kiểm soát của người dùng không?
-3. Có thông báo **đổi SIM/chuyển mạng/số điện thoại** hoặc yêu cầu xác thực lạ gần đây không?
-4. Hệ thống gửi SMS có báo lỗi diện rộng không, hay chỉ một số điện thoại?
-5. Người dùng đã có passkey, khóa bảo mật, TOTP hoặc token dự phòng **được gắn trước đó** không?
+1. Did the user **actively initiate sign-in**, on the right service and account?
+2. Does the phone have signal, roaming, other incoming texts, and does the registered number remain under the user's control?
+3. Have there been recent **SIM change/porting/number change** notices or strange authentication requests?
+4. Is the SMS delivery system reporting widespread failures, or just one phone number?
+5. Does the user already have a **pre-bound** passkey, security key, TOTP, or backup token?
 
-**Không yêu cầu gửi lại mã liên tục.** Việc này có thể làm tăng chi phí, gây nhầm lẫn nhiều mã đang chờ và tạo cơ hội thử mã. Verifier phải giới hạn lượt gửi/thử và chỉ chấp nhận bí mật hợp lệ một lần trong thời hạn thích hợp.
+**Do not tell users to resend codes repeatedly.** That increases cost, creates confusion across multiple pending codes, and opens guessing windows. The verifier must rate-limit sends/attempts and accept a valid secret only once within an appropriate window.
 
-### 5.2. Cách chọn
+### 5.2. How to choose
 
-- **Có passkey/khóa FIDO2 đủ mức:** dùng lựa chọn đó; không cần kênh PSTN.
-- **Có TOTP/token phần cứng đã đăng ký:** cân nhắc nếu loại OTP cùng các yếu tố bổ sung đáp ứng AAL/chính sách đang yêu cầu.
-- **Chỉ còn số điện thoại khác:** phải đánh giá tính độc lập, nguồn số, nguy cơ SIM swap/porting và tính *restricted* của PSTN; không xem số phụ là cách sửa đương nhiên.
-- **Không còn authenticator nào phù hợp:** chuyển sang **account recovery đã được kiểm soát**, không tự bật email OTP như một bypass cho phiên đăng nhập có quyền cao.
+- **Qualifying passkey/FIDO2 key present:** use that option; PSTN channel not needed.
+- **Registered TOTP/hardware token present:** consider if that OTP plus additional factors meet required AAL/policy.
+- **Only another phone number exists:** assess independence, number origin, SIM swap/porting risks, and PSTN *restricted* status; do not treat a second number as an automatic fix.
+- **No suitable authenticator remains:** transition to **controlled account recovery**; never enable email OTP as a bypass for high-privilege login sessions.
 
-NIST SP 800-63B-4 phân loại **PSTN (SMS/voice) là restricted authenticator**. Với trường hợp áp dụng khung NIST, tổ chức phải đánh giá/chấp nhận rủi ro, **cung cấp phương thức thay thế không restricted ở cùng AAL**, thông báo rủi ro cho người dùng và có kế hoạch di chuyển khi cần.
+NIST SP 800-63B-4 classifies **PSTN (SMS/voice) as a restricted authenticator**. Where NIST applies, organizations must assess/accept risk, **offer unrestricted alternatives at the same AAL**, inform users of risks, and maintain a migration plan as needed.
 
-## 6. Trường hợp email không khả dụng
+## 6. When email is unavailable
 
-Email thường được sử dụng cho **thông báo bảo mật, xác minh địa chỉ liên hệ, khôi phục tài khoản** hoặc trong một số hệ thống cũ còn dùng làm mã đăng nhập. Vì các chức năng này khác nhau, cần chỉ rõ **email đang làm nhiệm vụ gì**.
+Email is commonly used for **security alerts, contact address verification, account recovery**, or in some legacy systems as login codes. Because these functions differ, specify **what job email is performing**.
 
-| Email đang được dùng để... | Khi hộp thư không truy cập được | Hướng xử lý |
+| Email is being used to... | When mailbox is inaccessible | Handling approach |
 |---|---|---|
-| Nhận thông báo thay đổi authenticator | Cảnh báo có thể không đến | Thử kênh thông báo độc lập đã đăng ký; không dừng audit hoặc mặc định mọi việc bình thường |
-| Nhận mã **xác minh địa chỉ** | Không thể xác minh địa chỉ đó | Cập nhật địa chỉ qua phiên xác thực hợp lệ/quy trình quản lý liên hệ, rồi xác minh địa chỉ mới |
-| Nhận **mã khôi phục được cấp** | Không có kênh nhận mã | Dùng recovery code lưu sẵn, contact recovery hợp lệ hoặc quy trình proofing/khôi phục khác theo chính sách |
-| Là **email OTP đăng nhập** trong hệ thống cũ | Không hoàn thành bước đang yêu cầu | Chuyển sang authenticator **đã đăng ký, đủ mức**, không cho phép email OTP giả làm AAL2 out-of-band theo NIST |
+| Receive authenticator-change alerts | Warnings may not arrive | Try an independent registered notification channel; never pause auditing or assume all is well |
+| Receive **address verification** codes | Cannot verify that address | Update the address via an authenticated session/contact workflow, then verify the new address |
+| Receive **issued recovery codes** | No channel to receive code | Use pre-saved recovery codes, valid recovery contacts, or another policy-compliant proofing/recovery flow |
+| Act as **login email OTP** in legacy systems | Cannot finish required step | Switch to a **registered, qualifying authenticator**; never let email OTP masquerade as NIST AAL2 out-of-band |
 
-Nếu mailbox bị chiếm, **đổi email liên hệ từ một yêu cầu không xác thực** có thể là con đường giành tài khoản. Khi thêm/đổi địa chỉ recovery, phải có xác minh phù hợp, ghi nhận thay đổi và thông báo cho các địa chỉ đã đăng ký khác nếu quy trình yêu cầu.
+If a mailbox is compromised, **changing the contact email via an unauthenticated request** can be an account takeover path. When adding/changing a recovery address, enforce appropriate verification, log the change, and notify other registered addresses if required.
 
-**Điểm phân biệt chuẩn:** Email được phép là **kênh nhận recovery code được cấp theo quy định**, nhưng **không phải out-of-band authenticator cho login** theo NIST 2025. Việc nhận được link trong email cũng không chứng minh người mở link đã kiểm soát một yếu tố sở hữu độc lập theo mức bảo đảm đang đòi hỏi.
+**Standard distinction:** Email is permitted as a **delivery channel for policy-issued recovery codes**, but **not as an out-of-band authenticator for login** under NIST 2025. Receiving a link in email also does not prove the person opening it controls an independent possession factor at the required assurance level.
 
-## 7. Trường hợp push không khả dụng
+## 7. When push is unavailable
 
-Không nhận push có nhiều nguyên nhân: điện thoại mất Internet, hệ điều hành chặn thông báo, app bị xóa, thiết bị mất pin, push gateway gián đoạn hoặc authenticator đã bị hủy liên kết.
+Missing pushes have many causes: phone offline, OS blocking notifications, app uninstalled, dead battery, push gateway outage, or revoked authenticator binding.
 
-### 7.1. Phân biệt không có thông báo với không có quyền xác thực
+### 7.1. Distinguish no notification from no authentication capability
 
-Một số ứng dụng hỗ trợ **mở app để xác minh thủ công**, TOTP, hoặc nhiều phương thức khác; **không phải app push nào cũng có TOTP** và không phải thao tác thay đổi app nào cũng giữ được khóa đã đăng ký. Nếu app còn gắn tài khoản, có thể kiểm tra **cách xác minh khác do chính hệ thống hỗ trợ**. Tránh khuyên người dùng gỡ và cài lại app trước khi kiểm tra phương thức dự phòng, vì có thể mất seed/đăng ký.
+Some apps support **opening the app for manual verification**, TOTP, or multiple methods; **not every push app includes TOTP** and not every app action preserves registered keys. If the app remains bound to the account, check **alternative verification modes supported by the system itself**. Avoid advising users to uninstall and reinstall the app before checking fallbacks, as that can destroy local seeds/registrations.
 
-### 7.2. Khi nào nên dùng phương thức khác?
+### 7.2. When to switch methods?
 
-- Có **WebAuthn/passkey, khóa bảo mật, TOTP hoặc token phần cứng** đã đăng ký và đủ AAL: dùng theo chính sách.
-- Push gateway bị lỗi diện rộng: **thêm app push cùng hạ tầng** không giúp nếu vẫn phụ thuộc cùng dịch vụ; ưu tiên phương thức khác loại.
-- Push liên tục đến dù người dùng **không đăng nhập**: có thể là MFA fatigue/push bombing; **từ chối, báo cáo và điều tra**, không đổi sang SMS chỉ để bỏ qua cảnh báo.
-- App/điện thoại đã mất hoặc bị xâm phạm: **thu hồi authenticator cũ**, dùng backup hoặc recovery có xác minh trước khi gắn thiết bị mới.
+- **Registered WebAuthn/passkey, security key, TOTP, or hardware token** meeting AAL: use per policy.
+- **Widespread push gateway failure:** **adding another push app on the same infrastructure** will not help if it shares the same service; prefer a different method class.
+- **Repeated pushes arrive while user is NOT signing in:** possible MFA fatigue/push bombing; **deny, report, and investigate**—do not switch to SMS just to silence alerts.
+- **App/phone lost or compromised:** **revoke the old authenticator**, use verified backup or recovery before binding a new device.
 
-**Number matching** giúp giảm phê duyệt vô thức khi push hoạt động, nhưng **không khắc phục push gateway mất kết nối** và **không tự biến push thành phương thức chống phishing**. Với rủi ro phishing cao, cân nhắc WebAuthn/FIDO2 thay vì chỉ dùng push có nhập số.
+**Number matching** reduces mindless approvals when push works, but **does not fix a disconnected push gateway** and **does not turn push into a phishing-resistant method**. For high phishing risk, consider WebAuthn/FIDO2 instead of relying solely on push with digit entry.
 
-## 8. Cách chọn dự phòng theo AAL và mô hình đe dọa
+## 8. Choosing fallbacks by AAL and threat model
 
-Từ mức tác động nếu bị mạo danh, tổ chức chọn **mức bảo đảm yêu cầu**, rồi mới loại/chọn phương thức dự phòng. Không đổi thứ tự thành *cái nào còn nhận được mã thì cho vào*.
+Starting from impersonation impact, organizations choose the **required assurance level**, then filter/select fallback methods. Never invert the order into *whichever channel can still receive a code gets in*.
 
-| Mức/điều kiện | Cách lựa chọn | Cảnh báo |
+| Level/condition | Selection approach | Warning |
 |---|---|---|
-| **AAL1** hoặc quyền ít rủi ro | Chọn authenticator hợp lệ theo chuẩn/chính sách, bảo vệ phiên và kênh | Có thể chỉ cần một yếu tố, nhưng không dùng đường reset không kiểm soát |
-| **AAL2** | Yêu cầu hai yếu tố hoặc một multi-factor authenticator phù hợp; **verifier phải cung cấp lựa chọn chống phishing** theo NIST 2025 | OTP nhập tay không tự chống phishing; không tuyên bố AAL2 chỉ vì có hai màn hình |
-| **AAL3** | Phải dùng authenticator đáp ứng đầy đủ yêu cầu khóa mật mã không xuất được, phần cứng, chống phishing và yếu tố/kích hoạt tương ứng | Không hạ xuống password + SMS/TOTP chỉ vì khóa phần cứng thất lạc |
-| **Chính sách bắt buộc chống phishing** | Dùng phương thức có ràng buộc verifier, ví dụ WebAuthn/FIDO2 phù hợp | Push, SMS, TOTP không đáp ứng yêu cầu này dù có number matching |
+| **AAL1** or low-risk privileges | Select a valid authenticator per standard/policy; protect sessions and channels | Single factor may suffice, but never use uncontrolled reset paths |
+| **AAL2** | Requires two factors or a compliant multi-factor authenticator; **verifier must offer a phishing-resistant option** per NIST 2025 | Manually entered OTPs are not phishing-resistant; do not claim AAL2 merely from two screens |
+| **AAL3** | Must use an authenticator meeting non-exportable cryptographic key, hardware, phishing resistance, and corresponding activation/factor rules | Do not drop to password + SMS/TOTP simply because a hardware key was misplaced |
+| **Policy mandates phishing resistance** | Use a verifier-bound method such as compliant WebAuthn/FIDO2 | Push, SMS, and TOTP do not meet this requirement even with number matching |
 
-**AAL là đặc tính của giao dịch xác thực được thực hiện**, không phải nhãn của ứng dụng MFA. Một hệ thống có cả khóa FIDO2 và SMS vẫn có thể hoàn thành một phiên với mức bảo đảm thấp hơn nếu người dùng/kẻ tấn công được phép chọn đường SMS.
+**AAL is a property of the completed authentication transaction**, not a label on an MFA app. A system offering both FIDO2 keys and SMS can still complete a session at lower assurance if users/attackers are allowed to pick SMS.
 
-### 8.1. Ma trận lựa chọn theo lỗi chung
+### 8.1. Selection matrix by common failure mode
 
-| Lỗi cần chịu đựng | Dự phòng ít phụ thuộc trực tiếp hơn | Dự phòng dễ cùng lỗi |
+| Failure to tolerate | Less directly dependent fallback | Likely shared failure |
 |---|---|---|
-| Mạng di động/PSTN hỏng | Khóa WebAuthn, TOTP/token đã đăng ký | SMS tới cùng nhà mạng hoặc số khác trên cùng thiết bị mất sóng |
-| Nhà cung cấp email ngừng hoạt động | Passkey, khóa phần cứng, OTP app/token | Link recovery tiếp tục gửi vào cùng mailbox |
-| Hệ thống push bị lỗi | TOTP/token, WebAuthn | Push thứ hai phụ thuộc cùng gateway |
-| Điện thoại mất hoặc hết pin | Khóa bảo mật/token riêng, passkey trên thiết bị khác không phụ thuộc điện thoại mất | TOTP, push và SMS đều trên **chính điện thoại bị mất** |
-| Tài khoản đồng bộ của thiết bị bị chiếm | Authenticator ngoài hệ sinh thái đồng bộ, khóa phần cứng quản lý riêng | Nhiều passkey hoặc seed đồng bộ dưới cùng tài khoản bị chiếm |
-| IdP/verifier mất khả dụng | Kế hoạch duy trì/khôi phục hệ thống xác thực, thiết kế chịu lỗi | Mọi OTP/passkey vẫn cần cùng verifier đang ngừng hoạt động |
+| Mobile network/PSTN outage | WebAuthn keys, registered TOTP/tokens | SMS to same carrier or another number on the same signal-less device |
+| Email provider outage | Passkeys, hardware keys, OTP app/token | Recovery links resent to the same mailbox |
+| Push system outage | TOTP/token, WebAuthn | Secondary push sharing the same gateway |
+| Phone lost or dead battery | Separate security key/token, passkey on an independent device | TOTP, push, and SMS all on **the very lost phone** |
+| Device sync account compromised | Authenticators outside that sync ecosystem, separately managed hardware keys | Multiple passkeys or seeds synced under the same compromised account |
+| IdP/verifier outage | Authentication continuity/recovery plans, fault-tolerant design | All OTPs/passkeys still need the same downed verifier |
 
-**Hai thiết bị không đảm bảo hai đường độc lập.** Nếu passkey, app TOTP và email đều được khôi phục qua cùng tài khoản cloud, một lần chiếm tài khoản đó có thể ảnh hưởng cả ba. Ngược lại, một multi-factor authenticator có thể xác minh hai yếu tố trên cùng thiết bị khi thiết kế đúng; điều cần đánh giá là **điểm lỗi chung** và mức bảo đảm thực tế.
+**Two devices do not guarantee two independent paths.** If passkeys, TOTP apps, and email all recover via the same cloud account, one compromise of that account can affect all three. Conversely, a single multi-factor authenticator can verify two factors on one device when properly designed; evaluate **single points of failure** and practical assurance.
 
-## 9. Thiết kế phương thức dự phòng ngay từ lúc đăng ký
+## 9. Designing fallback methods right from enrollment
 
-Đừng đợi người dùng mất điện thoại mới hỏi phải khôi phục thế nào. Một chính sách khả dụng tốt nên:
+Do not wait until a user loses their phone to ask how they will recover. A sound availability policy should:
 
-1. **Khuyến khích ít nhất hai cách xác thực riêng** khi có thể; với tài khoản giá trị cao, ưu tiên những loại authenticator có **điểm lỗi độc lập**.
-2. Cho người dùng **thêm backup trước khi xảy ra sự cố**, bảo vệ việc thêm bằng xác thực lại phù hợp, không cho một phiên bị chiếm tự thêm khóa của kẻ tấn công.
-3. **Xác nhận dùng được thật** ngay sau đăng ký backup; không chỉ hiện thông báo *thêm thành công*.
-4. Ghi chính sách quyền, AAL tương ứng, người dùng/thiết bị, thời điểm gắn và nguồn xác minh; bảo vệ thông tin riêng tư.
-5. Tạo/trao **recovery code** an toàn nếu dịch vụ hỗ trợ; hướng dẫn lưu độc lập với thiết bị dễ mất và không in bí mật vào log hỗ trợ.
-6. Đăng ký và xác minh **kênh thông báo/recovery** bổ sung, giảm phụ thuộc duy nhất một email hoặc một số điện thoại.
-7. Diễn tập mất thiết bị và thu hồi; có đường hỗ trợ tiếp cận cho người không dùng được smartphone, khóa USB hoặc sinh trắc.
+1. **Encourage at least two distinct authentication methods** where possible; for high-value accounts, prefer authenticators with **independent failure modes**.
+2. Let users **add backups before an incident occurs**, protecting additions with appropriate re-authentication so a hijacked session cannot enroll an attacker's key.
+3. **Verify the backup actually works** immediately upon enrollment; do not merely display *added successfully*.
+4. Record permissions, corresponding AAL, user/device, enrollment timestamp, and verification source; protect privacy.
+5. Generate/deliver **recovery codes** securely if supported; instruct users to store them separately from easily lost devices and never print secrets in support logs.
+6. Register and verify an additional **alert/recovery channel**, reducing sole reliance on one email or phone number.
+7. Drill lost-device and revocation scenarios; provide accessible options for users unable to use smartphones, USB keys, or biometrics.
 
 ```mermaid
 flowchart LR
-  A[Người dùng còn authenticator chính] --> B[Reauth theo chính sách]
-  B --> C[Đăng ký backup đủ mức]
-  C --> D[Kiểm tra backup hoạt động]
-  D --> E[Thông báo thay đổi qua kênh độc lập]
-  E --> F[Quản lý/thu hồi theo vòng đời]
+  A[User still has primary authenticator] --> B[Reauth per policy]
+  B --> C[Enroll sufficiently strong backup]
+  C --> D[Test backup works]
+  D --> E[Notify change via independent channel]
+  E --> F[Manage/revoke across lifecycle]
 ```
 
-NIST SP 800-63B-4 yêu cầu nhà cung cấp cho phép gắn nhiều authenticator với tài khoản và **khuyến khích người dùng có ít nhất hai cách xác thực riêng**. Khi gắn thêm, quy trình phải xác thực ở mức thích hợp và thông báo qua cơ chế độc lập với giao dịch gắn. Điều này giúp giảm nhu cầu recovery và phát hiện sự kiện gắn trái phép.
+NIST SP 800-63B-4 requires providers to allow binding multiple authenticators to an account and **encourages users to have at least two distinct authentication methods**. When adding one, the workflow must authenticate at an appropriate level and notify via a mechanism independent of the binding transaction. This reduces recovery demand and spots unauthorized additions.
 
-## 10. Khi không còn phương thức phù hợp: account recovery
+## 10. When no suitable method remains: account recovery
 
-**Recovery** không phải nút đổi sang OTP yếu hơn để vào ngay. Đây là quy trình **phục hồi quyền kiểm soát tài khoản** và sau đó **gắn authenticator mới**. Nó có thể lâu hơn đăng nhập thường ngày; yêu cầu bảo mật không biến mất vì người dùng đang gặp sự cố.
+**Recovery** is not a button switching to a weaker OTP to get right in. It is the workflow to **restore account control** and then **bind new authenticators**. It may take longer than daily login; security requirements do not vanish just because a user has an issue.
 
-NIST SP 800-63B-4 công nhận một số lớp recovery:
+NIST SP 800-63B-4 recognizes several recovery classes:
 
-- **Saved recovery code:** mã lưu sẵn từ trước, người dùng giữ bảo mật và dùng một lần theo quy trình.
-- **Issued recovery code:** mã được cấp khi cần và gửi tới địa chỉ recovery đã đăng ký (email, tin nhắn, thoại hoặc bưu chính theo điều kiện áp dụng).
-- **Recovery contact:** người liên hệ đáng tin được chỉ định trước để hỗ trợ theo quy trình.
-- **Repeated identity proofing:** xác minh lại danh tính ở phạm vi thích hợp nếu tài khoản đã qua identity proofing; không tự áp dụng cho tài khoản vốn chưa xác minh danh tính.
+- **Saved recovery code:** pre-stored code kept secret by the user and used once per workflow.
+- **Issued recovery code:** code issued on demand and sent to a registered recovery address (email, text, voice, or postal mail per applicable conditions).
+- **Recovery contact:** pre-designated trusted contact assisting per workflow.
+- **Repeated identity proofing:** re-verifying identity at appropriate scope if the account previously underwent identity proofing; not automatically applicable to unproofed accounts.
 
-### 10.1. Các yêu cầu quan trọng, tránh nhầm mã khôi phục với OTP đăng nhập
+### 10.1. Key rules to avoid confusing recovery codes with login OTPs
 
-Theo SP 800-63B-4, saved recovery code phải có **ít nhất 64 bit ngẫu nhiên** theo yêu cầu, được lưu ở verifier dưới dạng **hash**, chỉ dùng thành công một lần và phát hành mã mới sau khi sử dụng. Issued recovery code có điều kiện khác: ví dụ mã gửi bằng **SMS/voice tối đa 10 phút**, mã gửi **email tối đa 24 giờ** và phải được giới hạn thử; đây là **quy định cho recovery code**, không cho phép email trở thành out-of-band authenticator của phiên login.
+Under SP 800-63B-4, saved recovery codes must have **at least 64 bits of randomness** as required, be stored at the verifier as a **hash**, succeed only once, and trigger new code issuance after use. Issued recovery codes have different rules: e.g., codes sent by **SMS/voice expire in at most 10 minutes**, codes sent by **email in at most 24 hours**, and must be attempt-limited; these are **rules for recovery codes**, not permission for email to become a login out-of-band authenticator.
 
-Với tài khoản có khả năng xác thực **tối đa AAL2**, NIST yêu cầu một trong các con đường: **hai recovery code thuộc hai loại phương pháp khác nhau**, hoặc **một recovery code kết hợp một single-factor authenticator còn gắn**, hoặc **lặp lại identity proofing khi tài khoản đã được proofing**. Không được suy rằng *một email mã sáu chữ số là đủ khôi phục mọi tài khoản AAL2*. Với tài khoản đạt AAL3, quy trình còn tùy mức IAL và có yêu cầu riêng; cần đọc đúng quy định thay vì áp một công thức chung.
+For accounts authenticating **up to AAL2**, NIST requires one of: **two recovery codes of two different method types**, or **one recovery code combined with a still-bound single-factor authenticator**, or **repeated identity proofing if the account was proofed**. Do not assume *one six-digit email code suffices to recover every AAL2 account*. For AAL3 accounts, workflows also depend on IAL and have distinct rules; read the exact specification rather than applying a blanket formula.
 
-### 10.2. Quy trình khôi phục an toàn
+### 10.2. Secure recovery workflow
 
 ```mermaid
 flowchart TD
-  A[Không còn đủ authenticator] --> B[Đưa vào quy trình recovery riêng]
-  B --> C[Xác minh bằng phương thức recovery phù hợp IAL/AAL]
-  C --> D{Đạt yêu cầu?}
-  D -->|Không| E[Không cấp quyền nhạy cảm; hỗ trợ/điều tra]
-  D -->|Có| F[Gắn authenticator mới qua kênh bảo vệ]
-  F --> G[Thu hồi authenticator mất/bị xâm phạm]
-  G --> H[Thông báo đến các kênh đã đăng ký, audit]
-  H --> I[Kiểm tra trạng thái phiên và quyền]
+  A[Insufficient authenticators remain] --> B[Route to dedicated recovery flow]
+  B --> C[Verify via recovery method matching IAL/AAL]
+  C --> D{Requirements met?}
+  D -->|No| E[Do not grant sensitive access; support/investigate]
+  D -->|Yes| F[Bind new authenticator over protected channel]
+  F --> G[Revoke lost/compromised authenticator]
+  G --> H[Notify registered channels, audit]
+  H --> I[Review session states and permissions]
 ```
 
-**Cần phân biệt**: reporting một authenticator **bị mất/đánh cắp** có thể có quy trình bảo vệ khẩn cấp riêng để **đình chỉ** nó; điều đó **không đồng nghĩa** người báo mất được lập tức khôi phục quyền đăng nhập ở AAL cao. Nếu có bằng chứng mất/compromise, authenticator cũ phải được đình chỉ/vô hiệu hóa kịp thời.
+**Distinction needed:** reporting an authenticator **lost/stolen** may have a dedicated emergency procedure to **suspend** it; that **does not mean** the reporter immediately regains high-AAL login access. If loss/compromise is evidenced, the old authenticator must be suspended/invalidated promptly.
 
-## 11. Thiết kế dự phòng không làm hỏng khả năng tiếp cận
+## 11. Designing fallbacks without breaking accessibility
 
-Đường dự phòng phải có ích cho những người **không có smartphone, không nghe được cuộc gọi, không dùng được sinh trắc hoặc không thao tác được token có nút nhỏ**.
+Fallback paths must serve people who **lack smartphones, cannot hear calls, cannot use biometrics, or cannot operate tiny-button tokens**.
 
-| Rào cản thực tế | Cách xử lý cần cân nhắc |
+| Practical barrier | Handling to consider |
 |---|---|
-| Không dùng smartphone/ứng dụng di động | Khóa bảo mật/token vật lý tương thích hoặc lựa chọn đủ mức theo chính sách; tổ chức có thể cấp phát thiết bị |
-| Không có sóng di động, đi công tác quốc tế | TOTP/token hoặc WebAuthn đã đăng ký; kiểm tra vẫn có kết nối tới dịch vụ |
-| Hạn chế thị giác/khéo tay | Authenticator tương thích screen reader, PIN thay biometric khi phù hợp, khóa có hình thức dễ thao tác; tránh ép chép mã nhỏ |
-| Không dùng được điện thoại khi làm việc | Thiết bị phần cứng khác hoặc phương thức trên máy quản lý theo rủi ro; chuẩn bị trước khi vào khu vực hạn chế |
-| Không đọc/nhớ được nhiều mã | Hỗ trợ autofill/copy-paste, thông báo lỗi rõ và phương thức không cần mã nhập tay như WebAuthn |
-| Không tự tiếp cận kênh hỗ trợ | Có lựa chọn hỗ trợ tiếp cận được, xác minh độc lập và hướng dẫn rõ ràng, không đòi tiết lộ OTP qua cuộc gọi |
+| No smartphone/mobile app | Compatible security key/hardware token or policy-compliant option; organization may issue devices |
+| No cellular signal, international travel | Registered TOTP/token or WebAuthn; verify connectivity to service still exists |
+| Visual/dexterity limitations | Screen-reader-compatible authenticators, PIN instead of biometrics when suitable, ergonomic keys; avoid forcing small-print code transcription |
+| Cannot bring phone into workplace | Alternate hardware device or method on managed computer per risk; prepare before entering restricted zones |
+| Cannot read/memorize many codes | Support autofill/copy-paste, clear error messages, and codeless methods like WebAuthn |
+| Cannot reach support channels easily | Accessible support options, independent verification, and clear guidance without demanding OTP disclosure on calls |
 
-Không chặn **paste/autofill** chỉ vì nghĩ rằng nó làm yếu xác thực. Theo **WCAG 2.2**, khả năng tiếp cận của quá trình xác thực cần được kiểm thử toàn bộ — từ đăng ký, đăng nhập đến mất thiết bị và recovery — chứ không chỉ kiểm tra một ô nhập OTP.
+Do not block **paste/autofill** merely thinking it weakens authentication. Under **WCAG 2.2**, authentication accessibility must be tested end-to-end—from enrollment and login to lost devices and recovery—not just one OTP input box.
 
-**Đánh đổi đúng:** cấp nhiều phương thức **đều đủ điều kiện bảo đảm** để người dùng chọn, thay vì bắt một nhóm người dùng sử dụng đường yếu hơn hoặc mất hoàn toàn quyền truy cập.
+**Right trade-off:** give users **multiple qualifying methods** to choose from, rather than forcing a group onto a weaker path or locking them out completely.
 
-## 12. Bốn tình huống lựa chọn dự phòng
+## 12. Four fallback selection scenarios
 
-### Tình huống A — Không có sóng di động nhưng điện thoại còn hoạt động
+### Scenario A — No mobile signal, phone still works
 
-Người dùng có password + SMS OTP, hiện không nhận SMS. Họ đã đăng ký **app TOTP** và vẫn có điện thoại.
+A user has password + SMS OTP and currently cannot receive SMS. They already enrolled a **TOTP app** and still have their phone.
 
-**Chọn:** thử TOTP nếu hệ thống cho phép và tổng quy trình đạt AAL/chính sách yêu cầu. TOTP có thể tạo mã khi không có sóng, nhưng cần kết nối verifier để đăng nhập. Về dài hạn, khuyến khích lựa chọn phishing-resistant. **Không chọn:** gửi SMS thêm hàng chục lần hoặc coi hộp thư là thay thế tự động.
+**Choose:** try TOTP if the system permits and the overall flow meets required AAL/policy. TOTP generates codes without cellular service, though verifier connectivity is still needed to sign in. Long-term, encourage phishing-resistant options. **Do not choose:** sending SMS dozens more times or treating email as an automatic swap.
 
-### Tình huống B — Hộp thư bị khóa; hệ thống đang gửi recovery link vào đó
+### Scenario B — Mailbox locked; system sends recovery link there
 
-Người dùng vẫn còn một **khóa WebAuthn đã đăng ký** và có quyền vào trang quản lý tài khoản.
+The user still has a **registered WebAuthn key** and access to account settings.
 
-**Chọn:** xác thực với khóa ở mức phù hợp, vào quy trình thay địa chỉ recovery có xác minh lại và thông báo qua kênh độc lập đã đăng ký. **Không chọn:** tự chuyển thư sang một địa chỉ mới do người chưa xác thực yêu cầu, hoặc gỡ MFA để giải quyết lỗi email.
+**Choose:** authenticate with the key at the appropriate level, use the recovery-address change workflow with re-authentication, and notify via independent registered channels. **Do not choose:** switching mail to a new address requested unauthenticated, or stripping MFA to fix an email outage.
 
-### Tình huống C — Push gateway lỗi diện rộng
+### Scenario C — Widespread push gateway outage
 
-Nhiều người dùng không nhận push, nhưng hệ thống đăng nhập chính vẫn hoạt động. Một số có **khóa bảo mật hoặc app TOTP**; số khác chỉ có push.
+Many users are not receiving pushes, while the main login system remains up. Some have **security keys or TOTP apps**; others only have push.
 
-**Chọn:** cho nhóm có authenticator khác đủ mức chuyển sang phương thức đã đăng ký. Với người chỉ có push, dùng recovery/kế hoạch gián đoạn phù hợp; không cấp đăng nhập tràn lan bằng mật khẩu đơn lẻ. **Không chọn:** đăng ký một app push mới phụ thuộc chính gateway đang lỗi và coi đó là dự phòng.
+**Choose:** let the group with other qualifying authenticators switch to their registered methods. For push-only users, apply appropriate recovery/outage plans; do not allow mass password-only logins. **Do not choose:** enrolling a new push app relying on the same downed gateway and calling it a backup.
 
-### Tình huống D — Mất điện thoại chứa SMS, push và TOTP
+### Scenario D — Lost phone holding SMS, push, and TOTP
 
-Người dùng mất điện thoại; cả ba kênh/phương thức đều nằm trên một thiết bị. Người dùng có **khóa FIDO2 dự phòng** hoặc **mã khôi phục lưu an toàn**.
+A user loses their phone; all three channels/methods lived on one device. The user has a **backup FIDO2 key** or **safely stored recovery codes**.
 
-**Chọn:** xác thực bằng khóa dự phòng nếu đủ mức; nếu không có authenticator phù hợp, chuyển qua recovery theo chuẩn/chính sách, rồi thu hồi các authenticator trên thiết bị mất, gắn phương thức mới và kiểm tra phiên đáng ngờ. **Không chọn:** coi ba lựa chọn trên cùng một điện thoại là ba đường dự phòng độc lập.
+**Choose:** authenticate with the backup key if sufficient; if no suitable authenticator exists, route through standard/policy-compliant recovery, revoke authenticators on the lost device, bind new methods, and inspect suspicious sessions. **Do not choose:** treating three options on the same phone as three independent fallbacks.
 
-## 13. Runbook tối thiểu cho đội hỗ trợ và vận hành
+## 13. Minimum runbook for support and operations teams
 
-### Khi nhận yêu cầu 'không nhận được OTP/push'
+### When receiving a "not receiving OTP/push" ticket
 
-1. **Xác nhận phạm vi:** lỗi một người hay nhiều người; verifier có hoạt động không; kênh nào bị lỗi.
-2. **Loại trừ dấu hiệu tấn công:** push lạ, SIM swap, thay email, nhiều lần đăng nhập bất thường. Không yêu cầu người dùng đọc OTP/seed/recovery code cho nhân viên hỗ trợ.
-3. **Liệt kê authenticator đã đăng ký** trong hệ thống có phân quyền, không tiết lộ bí mật; xác định phương thức nào còn dùng được.
-4. **Đối chiếu AAL và chính sách:** chọn phương thức hợp lệ; nếu không có, dùng quy trình recovery đã định nghĩa.
-5. **Kiểm tra hành động sau phục hồi:** hủy yếu tố cũ bị compromise, thông báo qua kênh độc lập, kiểm tra session và các thay đổi quyền.
-6. **Ghi nhận sự cố không chứa secret:** loại lỗi, phương thức được sử dụng, quyết định phê duyệt và thời gian xử lý.
+1. **Confirm scope:** single user or many users; is the verifier running; which channel failed.
+2. **Rule out attack signs:** unfamiliar pushes, SIM swap, email changes, unusual login attempts. Never ask the user to read OTPs/seeds/recovery codes to support staff.
+3. **List registered authenticators** in a role-restricted system without exposing secrets; identify which methods remain usable.
+4. **Check AAL and policy:** pick a valid method; if none exist, follow the defined recovery workflow.
+5. **Post-recovery checks:** revoke compromised old factors, notify over independent channels, inspect sessions and permission changes.
+6. **Log incident without secrets:** failure type, method used, approval decision, and handling time.
 
-### Khi nhiều người dùng bị lỗi cùng lúc
+### When many users fail simultaneously
 
-Đây có thể là sự cố hạ tầng. Kích hoạt quy trình incident management cho SMS/push gateway, nhà cung cấp email hoặc IdP; công bố tình trạng qua kênh tin cậy, **không tự động tắt MFA trên diện rộng**. Nếu IdP/verifier chính ngừng hoạt động, ngay cả authenticator TOTP/FIDO2 hoạt động tốt vẫn không thể tự xác minh hoặc tạo phiên mới. Phải dựa vào **khả năng chịu lỗi và kế hoạch khôi phục dịch vụ**, không phát minh đường vòng không giám sát.
+This may be an infrastructure outage. Trigger incident management for the SMS/push gateway, email provider, or IdP; publish status via trusted channels, **do not broadly turn off MFA**. If the primary IdP/verifier goes down, even working TOTP/FIDO2 authenticators cannot verify themselves or create new sessions. Rely on **fault tolerance and service recovery plans**, not inventing unmonitored bypasses.
 
-## 14. Bảng tránh sai lầm thường gặp
+## 14. Table of common mistakes to avoid
 
-| Nhận định sai | Vì sao nguy hiểm | Cách hiểu đúng |
+| Misconception | Why dangerous | Right understanding |
 |---|---|---|
-| 'SMS lỗi thì gửi mã qua email là MFA tương đương' | Email không phải out-of-band authenticator theo NIST 2025 | Dùng authenticator hợp lệ đã đăng ký hoặc recovery riêng |
-| 'App TOTP offline nên đăng nhập được dù IdP hỏng' | Không có nơi kiểm chứng mã/tạo phiên | Cần verifier còn hoạt động hoặc kế hoạch khôi phục IdP |
-| 'Push không đến thì bỏ MFA vài phút' | Kẻ tấn công có thể cố tình gây mất push để ép downgrade | Chỉ dùng backup đủ mức hoặc recovery có kiểm soát |
-| 'Hai số điện thoại là dự phòng độc lập' | Có thể cùng nhà mạng/thiết bị, đều chịu SIM swap/PSTN risk | Đa dạng công nghệ, không chỉ thêm số |
-| 'Mã recovery một lần = lần đăng nhập AAL3' | Recovery là quy trình riêng, không tự đáp ứng authenticator AAL3 | Áp dụng yêu cầu recovery theo IAL/AAL, gắn lại authenticator hợp lệ |
-| 'Người dùng còn session nên có thể đổi MFA tùy ý' | Session có thể bị cướp; thay authenticator là hành động nhạy cảm | Yêu cầu reauth phù hợp, audit và thông báo |
-| 'Hai passkey đồng bộ cùng cloud là hai nguồn độc lập' | Có thể cùng tài khoản/đường recovery | Đánh giá điểm lỗi chung, cân nhắc backup khác hệ sinh thái |
-| 'Một phương thức mạnh phù hợp với mọi người' | Thiết bị/khả năng tiếp cận khác nhau | Cho lựa chọn đủ chuẩn với hỗ trợ hợp lý |
+| "If SMS fails, emailing a code is equivalent MFA" | Email is not an out-of-band authenticator under NIST 2025 | Use a registered valid authenticator or separate recovery |
+| "Offline TOTP app lets you log in even if IdP breaks" | Nowhere to verify code/issue session | Needs operational verifier or IdP recovery plan |
+| "If push doesn't arrive, drop MFA for a few minutes" | Attackers can deliberately disrupt push to force downgrades | Only use qualifying backups or controlled recovery |
+| "Two phone numbers are independent backups" | May share carrier/device, both carry SIM swap/PSTN risks | Diversify technology, not just add numbers |
+| "One-time recovery code = AAL3 login" | Recovery is a separate flow, does not satisfy AAL3 authenticator rules | Enforce IAL/AAL recovery rules and re-bind valid authenticators |
+| "User still has a session so they can swap MFA freely" | Session may be hijacked; changing authenticators is sensitive | Require appropriate reauth, audit, and alerts |
+| "Two passkeys synced to the same cloud are two independent sources" | May share account/recovery path | Assess single points of failure; consider cross-ecosystem backups |
+| "One strong method fits everyone" | Devices/accessibility vary | Provide compliant choices with reasonable support |
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-### Bài 1 — Chọn dự phòng khi mất kênh
+### Exercise 1 — Choosing fallback when losing a channel
 
-Một nhân viên chỉ không nhận SMS khi đi nước ngoài, vẫn có Internet và **passkey đã đăng ký**. Đề xuất lựa chọn phù hợp và giải thích vì sao không cần mở một kênh email OTP mới.
+An employee only loses SMS reception while traveling abroad, still has Internet, and has a **registered passkey**. Recommend the right option and explain why opening a new email OTP channel is unnecessary.
 
-**Đáp án định hướng:** sử dụng passkey ở mức bảo đảm phù hợp khi verifier hoạt động. Email không được dùng như out-of-band authenticator thay SMS theo NIST; thay kênh không có nghĩa thay đúng yếu tố.
+**Suggested answer:** use the passkey at the appropriate assurance level while the verifier is up. Email must not be used as an out-of-band authenticator replacing SMS under NIST; changing channels does not mean substituting an equivalent factor.
 
-### Bài 2 — Push lỗi hay dấu hiệu xâm nhập?
+### Exercise 2 — Push failure or intrusion sign?
 
-Một người dùng báo không nhận push nhưng hệ thống ghi nhận nhiều yêu cầu push vào đêm trước khi người này không hề đăng nhập. Hãy nêu các bước cần thực hiện **trước khi** cấp phương án dự phòng.
+A user reports not receiving pushes, while logs show many push requests the night before when the user was not signing in. List the steps to take **before** issuing a fallback option.
 
-**Đáp án:** kiểm tra lịch sử phiên, chống push bombing, từ chối các yêu cầu lạ, xác minh trạng thái credential và thiết bị; không tự chuyển sang SMS/email khi có dấu hiệu kẻ tấn công đang kích hoạt MFA.
+**Answer:** review session history, check for push bombing, deny unfamiliar requests, verify credential and device status; do not automatically switch to SMS/email when signs indicate an attacker is triggering MFA.
 
-### Bài 3 — Mất tất cả authenticator trên một điện thoại
+### Exercise 3 — Losing all authenticators on one phone
 
-Tài khoản có password, SMS, TOTP và push trên điện thoại đã mất. Giải thích vì sao ba lựa chọn sau mật khẩu không có tính độc lập tốt, cách chuẩn bị trước và hướng recovery khi đã mất thiết bị.
+An account has password, SMS, TOTP, and push on a lost phone. Explain why the three options after the password lack strong independence, how to prepare beforehand, and how to recover after loss.
 
-**Đáp án:** cả ba phụ thuộc cùng thiết bị. Nên gắn khóa FIDO2/token độc lập hoặc backup phù hợp trước sự cố. Khi mất toàn bộ, dùng recovery có xác minh, thu hồi yếu tố cũ và thêm authenticator mới; không cấp quyền chỉ qua email bất ngờ.
+**Answer:** all three depend on the same device. Bind an independent FIDO2 key/token or suitable backup beforehand. After total loss, use verified recovery, revoke old factors, and add new authenticators; never grant access solely via an unexpected email.
 
-### Bài 4 — Khôi phục AAL2 theo NIST 2025
+### Exercise 4 — AAL2 recovery under NIST 2025
 
-Một tài khoản có AAL tối đa là AAL2, chưa còn authenticator nhiều yếu tố để sử dụng. Bộ phận hỗ trợ đề xuất chỉ cần một mã email. Theo các lựa chọn recovery trong NIST SP 800-63B-4, cần đánh giá những tổ hợp hoặc phương pháp nào?
+An account has a maximum AAL of AAL2 and no usable multi-factor authenticators left. Support proposes a single email code. According to recovery options in NIST SP 800-63B-4, which combinations or methods must be evaluated?
 
-**Đáp án:** hai recovery code từ hai lớp phương pháp khác nhau; hoặc một recovery code kết hợp single-factor authenticator còn gắn; hoặc repeated identity proofing nếu tài khoản đã được proofing. Một mã email đơn độc không tự thỏa yêu cầu đó.
+**Answer:** two recovery codes from two different method classes; or one recovery code plus a remaining bound single-factor authenticator; or repeated identity proofing if the account was previously proofed. A single email code alone does not meet that requirement.
 
-### Bài 5 — Hệ thống SMS/IdP cùng lúc gián đoạn
+### Exercise 5 — Simultaneous SMS/IdP disruption
 
-Ứng dụng OTP trên điện thoại vẫn hiện mã nhưng máy chủ xác thực trung tâm không phản hồi. Tại sao không thể dùng mã đó để tạo phiên từ xa, và đội vận hành nên ưu tiên điều gì?
+The phone's OTP app still shows codes, yet the central authentication server does not respond. Why can't that code create a remote session, and what should operations prioritize?
 
-**Đáp án:** OTP phải được verifier kiểm chứng. Khi IdP ngừng hoạt động, khôi phục/dự phòng hạ tầng xác thực là biện pháp chính; không bỏ qua kiểm chứng mã để cấp phiên.
+**Answer:** OTPs must be verified by the verifier. When the IdP is down, restoring/failing over authentication infrastructure is the primary fix; never skip code verification to issue sessions.
 
-## 16. Checklist quyết định và vận hành
+## 16. Decision and operations checklist
 
-- [ ] Đã phân loại sự cố: SMS, email, push, mất authenticator, verifier/IdP hoặc dấu hiệu tấn công.
-- [ ] Đã biết **tài khoản đang có authenticator nào được gắn**, loại yếu tố và mức bảo đảm từng phương thức.
-- [ ] Có ít nhất một **lựa chọn thay thế không phụ thuộc trực tiếp kênh chính** khi điều kiện người dùng và chính sách cho phép.
-- [ ] Không dùng email làm out-of-band authenticator; phân biệt rõ email recovery code và email OTP login.
-- [ ] Đánh giá PSTN/SMS/voice là restricted theo NIST nếu tổ chức áp dụng chuẩn; cung cấp phương thức không restricted ở cùng AAL.
-- [ ] Dự phòng không hạ AAL/chính sách bắt buộc chống phishing hoặc biến recovery thành bypass.
-- [ ] Người dùng được khuyến khích đăng ký và **kiểm tra backup trước sự cố**; được hỗ trợ khi không có smartphone/sensor/cổng phần cứng phù hợp.
-- [ ] Việc gắn mới, đổi liên hệ, thu hồi và recovery có xác minh, chống lạm dụng, thông báo và audit.
-- [ ] Recovery code có vòng đời và giới hạn thử phù hợp; không lưu plaintext trong log/ticket.
-- [ ] Có playbook ứng phó sự cố diện rộng; verifier/IdP mất kết nối không được 'giải quyết' bằng việc bỏ qua MFA.
-- [ ] Theo dõi tỷ lệ fallback, thời gian khôi phục, sự cố chiếm tài khoản và khả năng tiếp cận của người dùng.
+- [ ] Incident categorized: SMS, email, push, lost authenticator, verifier/IdP, or attack indicator.
+- [ ] Identified **which authenticators are currently bound**, factor types, and assurance level of each.
+- [ ] At least one **alternative option not directly dependent on the primary channel** where user conditions and policy allow.
+- [ ] Do not use email as an out-of-band authenticator; clearly separate email recovery codes from email OTP login.
+- [ ] Assess PSTN/SMS/voice as restricted under NIST if applicable; provide unrestricted methods at the same AAL.
+- [ ] Fallbacks do not lower AAL/mandatory phishing-resistance policies or turn recovery into a bypass.
+- [ ] Users encouraged to enroll and **test backups before incidents**; supported when lacking smartphones/sensors/compatible hardware ports.
+- [ ] Adding new authenticators, changing contacts, revocation, and recovery enforce verification, anti-abuse, notifications, and auditing.
+- [ ] Recovery codes have proper lifecycles and attempt limits; never stored in plaintext in logs/tickets.
+- [ ] Have a playbook for widespread outages; verifier/IdP downtime is never "solved" by skipping MFA.
+- [ ] Monitor fallback rates, recovery time, account takeover incidents, and user accessibility.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): phương thức, AAL, OTP, out-of-band và xử lý authenticator bị mất.
-- [NIST SP 800-63B-4 — Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): email không dùng làm out-of-band authenticator, PSTN bị hạn chế, các loại cryptographic/OTP authenticators.
-- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): đăng ký backup, account recovery, mã khôi phục, kênh thông báo và thu hồi yếu tố bị compromise.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): lựa chọn theo AAL1/AAL2/AAL3 và các yêu cầu chống phishing.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): recovery codes, nhiều phương thức MFA, đổi factor, tránh bypass và ứng phó khi mất thiết bị.
-- [W3C — WCAG 2.2](https://www.w3.org/TR/WCAG22/): Accessible Authentication và các nguyên tắc về khả năng tiếp cận quy trình xác thực.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): methods, AAL, OTP, out-of-band, and handling lost authenticators.
+- [NIST SP 800-63B-4 — Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): email not used as out-of-band authenticator, PSTN restrictions, cryptographic/OTP authenticator types.
+- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): backup registration, account recovery, recovery codes, notification channels, and revoking compromised factors.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): selection by AAL1/AAL2/AAL3 and phishing-resistance requirements.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): recovery codes, multiple MFA methods, changing factors, avoiding bypasses, and lost-device response.
+- [W3C — WCAG 2.2](https://www.w3.org/TR/WCAG22/): Accessible Authentication and accessibility principles for authentication workflows.

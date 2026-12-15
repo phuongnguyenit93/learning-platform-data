@@ -1,206 +1,206 @@
 # Release gate
 
-## Mục tiêu
+## Objectives
 
-Release gate là tập hợp điều kiện bảo mật và vận hành mà một thay đổi phải đáp ứng trước khi được phát hành hoặc triển khai vào môi trường tiếp theo. Gate giúp tổ chức ngăn artifact hoặc cấu hình chưa đạt yêu cầu đi vào production, đồng thời tạo bằng chứng nhất quán về việc ai đã kiểm tra, kết quả nào được chấp nhận và ngoại lệ nào còn hiệu lực.
+A release gate is a set of security and operational conditions a change must meet before being released or deployed to the next environment. Gates help organizations prevent non-compliant artifacts or configurations from entering production while creating consistent evidence of who inspected what, which results were accepted, and which exceptions remain active.
 
-Một release gate tốt gắn chính sách với rủi ro của thay đổi. Thay đổi mã nguồn, dependency, container image, cấu hình cloud, danh tính, mạng hoặc dữ liệu có thể mở ra các đường tấn công khác nhau. Vì vậy, gate cần kiểm tra đúng phạm vi, dùng bằng chứng có thể xác minh và đưa ra kết quả rõ ràng: cho phép, yêu cầu xử lý hoặc chặn phát hành. Gate cũng phải có đường xử lý khi công cụ lỗi, dữ liệu thiếu hoặc cần ngoại lệ khẩn cấp.
+A well-designed release gate ties policy to the risk of the change. Changes to source code, dependencies, container images, cloud configurations, identities, networks, or data can open different attack paths. Therefore, gates must check the right scope, rely on verifiable evidence, and produce a clear outcome: allow, require remediation, or block release. Gates must also handle tool failures, missing data, or emergency exceptions.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định các điều kiện bảo mật cần đạt trước từng loại phát hành.
-- Đặt gate ở các giai đoạn phù hợp của vòng đời phần mềm và hạ tầng.
-- Thiết kế chính sách theo mức rủi ro, độ tin cậy của bằng chứng và phạm vi thay đổi.
-- Xử lý kết quả pass, fail, warning và lỗi của hệ thống kiểm tra.
-- Lưu vết quyết định, quản lý ngoại lệ và xác minh sau triển khai.
+- Define security conditions required before each release type.
+- Place gates at appropriate stages of the software and infrastructure lifecycle.
+- Design policies by risk level, evidence trustworthiness, and change scope.
+- Handle pass, fail, warning, and check-system error outcomes.
+- Record decision trails, manage exceptions, and verify post-deployment state.
 
-## 1. Vai trò của release gate
+## 1. Role of release gates
 
-Trong vòng đời thay đổi, các nhóm tạo ra nhiều loại đầu ra: mã đã review, package, container image, manifest triển khai, module IaC và cấu hình runtime. Kiểm tra riêng lẻ không bảo đảm đầu ra cuối cùng đáp ứng chính sách. Ví dụ, mã có thể vượt qua kiểm thử nhưng image được build từ base image lỗi thời; cấu hình IaC có thể mở cổng quản trị; hoặc artifact đã được phê duyệt bị thay thế trước khi deploy.
+Across the change lifecycle, teams produce many outputs: reviewed code, packages, container images, deployment manifests, IaC modules, and runtime configurations. Individual checks do not guarantee the final output satisfies policy. For instance, code may pass tests while its image is built from an outdated base image; IaC configuration may open a management port; or an approved artifact may be swapped before deployment.
 
-Release gate đặt một điểm quyết định trước khi đầu ra được chuyển tiếp. Gate có ba nhiệm vụ:
+A release gate establishes a decision point before outputs advance. Gates serve three purposes:
 
-1. **Ngăn rủi ro không chấp nhận được:** chặn thay đổi có lỗ hổng nghiêm trọng, nguồn gốc không xác minh, bí mật bị lộ hoặc cấu hình vi phạm chính sách.
-2. **Bảo đảm bằng chứng:** lưu kết quả kiểm tra gắn với commit, artifact digest, cấu hình và môi trường cụ thể.
-3. **Định tuyến quyết định:** chuyển cảnh báo đến chủ sở hữu, yêu cầu sửa hoặc đưa vào quy trình ngoại lệ có thẩm quyền.
+1. **Prevent unacceptable risk:** block changes with critical vulnerabilities, unverified origin, exposed secrets, or policy-violating configurations.
+2. **Ensure evidence:** store check results bound to a specific commit, artifact digest, configuration, and environment.
+3. **Route decisions:** direct alerts to owners, require fixes, or route into an authorized exception workflow.
 
-Gate không thay thế secure development, review kiến trúc, kiểm thử chuyên sâu hay giám sát runtime. Nó là điểm thực thi chính sách dựa trên bằng chứng thu thập được trong các hoạt động đó.
+Gates do not replace secure development, architecture reviews, deep testing, or runtime monitoring. They serve as policy enforcement points driven by evidence collected in those activities.
 
-## 2. Xác định phạm vi và điều kiện phát hành
+## 2. Defining scope and release conditions
 
-Trước tiên, phân loại thay đổi theo loại tài sản và mức tác động. Một release có thể gồm một hoặc nhiều thành phần:
+First, classify changes by asset type and impact level. A release may contain one or more components:
 
-| Loại thay đổi | Điều kiện cần xem xét |
+| Change type | Conditions to evaluate |
 |---|---|
-| Mã ứng dụng/API | Review, kiểm thử, phân tích tĩnh, kiểm thử bảo mật và quản lý bí mật |
-| Dependency | Inventory/SBOM, advisory, nguồn gốc, chữ ký và policy phiên bản |
-| Container/image | Base image, package, cấu hình user, quyền, digest và provenance |
-| Hạ tầng/IaC | Phơi lộ mạng, quyền IAM, mã hóa, logging, secret và policy cloud |
-| Danh tính | Quyền mới, phạm vi token, xác thực mạnh và vòng đời credential |
-| Dữ liệu | Phân loại dữ liệu, luồng truyền, lưu giữ, mã hóa và quyền truy cập |
-| Cấu hình runtime | Debug mode, endpoint quản trị, CORS, TLS, logging và feature flag |
+| Application/API code | Review, testing, static analysis, security testing, and secret management |
+| Dependencies | Inventory/SBOM, advisories, origin, signatures, and version policy |
+| Containers/images | Base image, packages, user config, permissions, digest, and provenance |
+| Infrastructure/IaC | Network exposure, IAM permissions, encryption, logging, secrets, and cloud policy |
+| Identity | New permissions, token scope, strong authentication, and credential lifecycle |
+| Data | Data classification, transit flows, retention, encryption, and access permissions |
+| Runtime configuration | Debug mode, management endpoints, CORS, TLS, logging, and feature flags |
 
-Mỗi gate phải xác định rõ:
+Each gate must clearly specify:
 
-- **Đối tượng:** commit, pull request, artifact, image, release bundle hoặc thay đổi hạ tầng nào đang được kiểm tra.
-- **Môi trường đích:** development, test, staging, production hoặc vùng triển khai cụ thể.
-- **Chính sách:** tiêu chí pass/fail, mức độ nghiêm trọng, phạm vi miễn trừ và nguồn dữ liệu bắt buộc.
-- **Chủ sở hữu:** nhóm chịu trách nhiệm sửa lỗi, người có quyền quyết định và người trực vận hành.
-- **Thời điểm:** trước merge, trước tạo artifact, trước deploy hay trước mở traffic.
+- **Subject:** which commit, pull request, artifact, image, release bundle, or infrastructure change is evaluated.
+- **Target environment:** development, test, staging, production, or a specific deployment region.
+- **Policy:** pass/fail criteria, severity levels, exemption scope, and mandatory data sources.
+- **Owners:** team responsible for fixes, decision-maker, and on-call operator.
+- **Timing:** before merge, before artifact creation, before deployment, or before opening traffic.
 
-Tránh một gate chung không phân biệt loại thay đổi. Một thay đổi tài liệu có thể chỉ cần kiểm tra cơ bản, trong khi thay đổi quyền quản trị hoặc endpoint công khai cần đánh giá sâu hơn.
+Avoid a single generic gate that ignores change type. A documentation change may need only basic checks, whereas changes to administrative privileges or public endpoints require deeper evaluation.
 
-## 3. Thiết kế các lớp gate
+## 3. Designing gate layers
 
-Nên chia gate thành nhiều lớp để phát hiện vấn đề ở thời điểm sớm nhất có thể và xác minh lại artifact cuối cùng.
+Divide gates into multiple layers to catch issues as early as possible and re-verify the final artifact.
 
-### Gate ở pull request hoặc change request
+### Gate at pull request or change request
 
-Kiểm tra review bắt buộc, trạng thái kiểm thử, secret scanning, phân tích tĩnh, policy dependency và các yêu cầu bảo mật theo loại thay đổi. Pull request cần chỉ ra những tệp hoặc tài nguyên nhạy cảm đã thay đổi, ai review và kết quả nào còn thiếu. Với thay đổi kiến trúc hoặc ranh giới tin cậy, yêu cầu phê duyệt của người có chuyên môn phù hợp.
+Check required reviews, test status, secret scanning, static analysis, dependency policies, and security requirements by change type. Pull requests should highlight sensitive files or resources modified, reviewers, and any missing results. For architecture or trust-boundary changes, require approval from qualified specialists.
 
-### Gate khi build và đóng gói
+### Gate during build and packaging
 
-Build từ nguồn đã xác định, khóa dependency, tạo SBOM, ghi lại công cụ và phiên bản, kiểm tra lỗ hổng, xác minh chữ ký/provenance và gắn metadata với artifact digest. Artifact phải bất biến sau khi đã được kiểm tra; nếu nội dung thay đổi, bằng chứng gate trước đó không còn áp dụng.
+Build from identified source, lock dependencies, generate an SBOM, record tools and versions, scan for vulnerabilities, verify signatures/provenance, and bind metadata to the artifact digest. Artifacts must remain immutable after checking; if content changes, prior gate evidence no longer applies.
 
-### Gate trước triển khai
+### Gate before deployment
 
-Kiểm tra artifact chính xác sẽ được triển khai, cấu hình môi trường, quyền, network exposure, secret reference, policy cloud và trạng thái ngoại lệ. So sánh cấu hình dự kiến với trạng thái đã phê duyệt. Xác minh rằng release bundle chưa bị thay thế và các kết quả kiểm tra vẫn còn hiệu lực.
+Verify the exact artifact to be deployed, environment configuration, permissions, network exposure, secret references, cloud policies, and exception status. Compare expected configuration with approved state. Verify the release bundle has not been replaced and check results remain valid.
 
-### Gate khi mở traffic hoặc hoàn tất rollout
+### Gate when opening traffic or completing rollout
 
-Sau khi triển khai vào vùng kiểm soát, kiểm tra health, cấu hình thực tế, log, kết nối và các tín hiệu bảo mật. Chỉ mở rộng rollout khi điều kiện an toàn đạt yêu cầu. Với thay đổi có rủi ro cao, có thể triển khai canary hoặc theo từng vùng để giới hạn tác động.
+After deploying to a controlled zone, check health, actual configuration, logs, connectivity, and security signals. Expand rollout only when safety conditions are satisfied. For high-risk changes, deploy via canary or phased regions to limit impact.
 
-## 4. Xác định tiêu chí pass, fail và warning
+## 4. Defining pass, fail, and warning criteria
 
-Tiêu chí cần đo được, có nguồn dữ liệu và gắn với mức rủi ro. Ví dụ:
+Criteria must be measurable, backed by data sources, and tied to risk levels. Example:
 
-| Kiểm tra | Pass | Fail hoặc cần chặn |
+| Check | Pass | Fail or block condition |
 |---|---|---|
-| Review | Đủ người review theo chính sách | Thiếu review bắt buộc hoặc tự phê duyệt trái quy định |
-| Secret | Không phát hiện secret đang hoạt động trong phạm vi kiểm tra | Secret có khả năng sử dụng bị đưa vào mã hoặc artifact |
-| Dependency | Thành phần được định danh, nguồn và rủi ro nằm trong ngưỡng | Thành phần bị thu hồi, nguồn không xác minh hoặc lỗ hổng vượt ngưỡng chặn |
-| Artifact | Digest và provenance hợp lệ, khớp nguồn build | Artifact không khớp digest hoặc thiếu bằng chứng bắt buộc |
-| IaC/network | Không có cấu hình phơi lộ trái chính sách | Mở dịch vụ quản trị công khai hoặc tạo đường truy cập ngoài dự kiến |
-| Identity | Quyền theo nguyên tắc tối thiểu | Cấp quyền đặc quyền không có phê duyệt hoặc không có lý do |
-| Logging | Sự kiện bảo mật cần thiết được ghi nhận | Tắt audit log hoặc mất khả năng truy vết bắt buộc |
+| Review | Sufficient reviewers per policy | Missing required review or unauthorized self-approval |
+| Secrets | No active secrets detected in checked scope | Usable secrets committed into code or artifacts |
+| Dependencies | Components identified; origin and risk within threshold | Revoked components, unverified origins, or vulnerabilities exceeding block threshold |
+| Artifacts | Valid digest and provenance matching build source | Digest mismatch or missing mandatory evidence |
+| IaC/network | No configurations exposing assets against policy | Publicly exposed management services or unexpected access paths |
+| Identity | Permissions follow least privilege | Unapproved or unjustified privileged permissions |
+| Logging | Required security events are captured | Audit logs disabled or mandatory traceability lost |
 
-Không dùng một ngưỡng severity duy nhất cho mọi hệ thống. Chính sách cần tính đến khả năng khai thác, mức phơi lộ, khả năng tiếp cận, quyền, dữ liệu và phạm vi ảnh hưởng. Một lỗi có thể được cảnh báo ở môi trường thử nghiệm nhưng phải chặn ở production. Ngược lại, thiếu dữ liệu kiểm tra bắt buộc không nên tự động được xem là pass.
+Do not apply a single severity threshold to every system. Policies must account for exploitability, exposure, reachability, privileges, data, and blast radius. An issue may generate a warning in a test environment yet block production. Conversely, missing mandatory check data must never default to a pass.
 
-Phân biệt rõ ba kết quả:
+Clearly distinguish three outcomes:
 
-- **Pass:** mọi điều kiện bắt buộc đã có bằng chứng đạt yêu cầu.
-- **Fail:** có vi phạm chính sách hoặc rủi ro vượt ngưỡng; release bị chặn cho đến khi xử lý hoặc có quyết định ngoại lệ hợp lệ.
-- **Warning:** vấn đề chưa vượt ngưỡng chặn nhưng cần chủ sở hữu xác nhận, theo dõi hoặc khắc phục theo thời hạn.
+- **Pass:** all mandatory conditions have satisfactory evidence.
+- **Fail:** policy violation or risk exceeds threshold; release is blocked until fixed or granted a valid exception.
+- **Warning:** issue is below blocking threshold but requires owner acknowledgment, tracking, or remediation by a deadline.
 
-Warning phải có người nhận và thời hạn. Nếu không, cảnh báo sẽ tích tụ và trở thành một con đường bỏ qua gate.
+Warnings must have an assignee and due date. Otherwise, warnings accumulate and become a path to bypass the gate.
 
-## 5. Kiến trúc thực thi và luồng quyết định
+## 5. Enforcement architecture and decision flow
 
-Một pipeline có thể triển khai gate theo luồng sau:
+A pipeline can implement gates using the following flow:
 
 ```mermaid
 flowchart TD
-    A[Change request / source] --> B[Review và kiểm tra sớm]
-    B --> C[Build artifact bất biến]
+    A[Change request / source] --> B[Early review and checks]
+    B --> C[Build immutable artifact]
     C --> D[SBOM, scan, provenance, policy]
-    D --> E{Gate phát hành}
-    E -->|Pass| F[Đưa vào staging]
-    E -->|Warning| G[Chủ sở hữu xác nhận và theo dõi]
-    E -->|Fail| H[Chặn và tạo công việc khắc phục]
-    G --> I[Đánh giá lại]
+    D --> E{Release gate}
+    E -->|Pass| F[Promote to staging]
+    E -->|Warning| G[Owner acknowledgment and tracking]
+    E -->|Fail| H[Block and create remediation task]
+    G --> I[Re-evaluate]
     I --> E
-    H --> J[Sửa đổi hoặc ngoại lệ được phê duyệt]
+    H --> J[Fix or approved exception]
     J --> E
-    F --> K[Pre-deploy policy và xác minh digest]
-    K --> L[Canary / rollout có kiểm soát]
-    L --> M[Kiểm tra runtime và mở rộng]
-    M --> N[Audit trail và giám sát liên tục]
+    F --> K[Pre-deploy policy and digest verification]
+    K --> L[Controlled canary / rollout]
+    L --> M[Verify runtime and expand]
+    M --> N[Audit trail and continuous monitoring]
 ```
 
-Gate nên nhận kết quả từ các công cụ qua giao diện và định dạng ổn định. Mỗi kết quả cần ghi định danh artifact, phiên bản công cụ, thời điểm, phạm vi quét, policy version và bằng chứng. Điều này giúp nhóm biết kết quả có áp dụng cho artifact hiện tại hay không.
+Gates should ingest tool outputs through stable interfaces and schemas. Each result must record artifact identifier, tool version, timestamp, scan scope, policy version, and evidence. This lets teams verify whether results apply to the current artifact.
 
-Nếu hệ thống kiểm tra không hoạt động, quyết định cần dựa trên mức quan trọng của kiểm tra. Với kiểm tra bảo vệ ranh giới quan trọng như xác minh chữ ký artifact hoặc kiểm tra quyền quản trị, mặc định nên fail closed: không phát hành cho đến khi có bằng chứng. Với kiểm tra thông tin không mang tính chặn, tổ chức có thể cho phép tiếp tục có kiểm soát nhưng phải ghi rõ sự cố, người chịu trách nhiệm và thời hạn khôi phục. Không để timeout hoặc lỗi kết nối bị chuyển thành trạng thái pass.
+If a check system is unavailable, decisions must depend on check criticality. For checks protecting critical boundaries—such as verifying artifact signatures or checking admin privileges—default to fail-closed: do not release until evidence exists. For non-blocking informational checks, the organization may allow controlled continuation while recording the outage, owner, and recovery deadline. Never let timeouts or connection errors convert into a pass state.
 
-## 6. Bảo đảm tính toàn vẹn của bằng chứng
+## 6. Preserving evidence integrity
 
-Release gate chỉ đáng tin khi bằng chứng gắn với đúng thay đổi. Hãy liên kết:
+A release gate is trustworthy only when evidence binds to the exact change. Link:
 
-- Commit hoặc revision nguồn đã được review.
-- Build ID, toolchain và cấu hình build.
-- Artifact digest và chữ ký.
-- SBOM và kết quả quét tương ứng với digest.
-- Policy version và kết quả từng điều kiện.
-- Môi trường, cấu hình và kế hoạch rollout.
-- Người phê duyệt, ngoại lệ và thời hạn liên quan.
+- Reviewed source commit or revision.
+- Build ID, toolchain, and build configuration.
+- Artifact digest and signature.
+- SBOM and scan results matching the digest.
+- Policy version and per-condition results.
+- Target environment, configuration, and rollout plan.
+- Approvers, exceptions, and associated deadlines.
 
-Không tái sử dụng kết quả quét cũ sau khi artifact thay đổi. Nếu dependency được cập nhật, image được rebuild hoặc cấu hình deploy đổi, cần chạy lại những kiểm tra bị ảnh hưởng. Cũng cần giới hạn quyền sửa pipeline và policy; nếu một người có thể sửa mã, tắt gate và phát hành mà không có review độc lập, gate có thể bị vô hiệu hóa.
+Do not reuse stale scan results after an artifact changes. If dependencies are updated, images rebuilt, or deploy configs altered, re-run affected checks. Also restrict permissions to modify pipelines and policies; if one person can alter code, disable a gate, and release without independent review, the gate can be neutralized.
 
-Lưu bằng chứng theo thời hạn phù hợp với yêu cầu vận hành và kiểm toán. Kiểm soát quyền truy cập để người có quyền phát hành không thể tùy ý xóa hoặc sửa lịch sử quyết định. Đồng bộ thời gian giữa các hệ thống để có thể tái dựng chuỗi sự kiện.
+Retain evidence per operational and audit retention schedules. Enforce access controls so individuals with release privileges cannot arbitrarily delete or modify decision history. Synchronize clocks across systems so event chains can be reconstructed.
 
-## 7. Quản lý ngoại lệ trong release gate
+## 7. Managing exceptions in release gates
 
-Một release bị fail có thể cần ngoại lệ khi rủi ro còn lại được đánh giá và chấp nhận bởi đúng cấp thẩm quyền. Ngoại lệ phải chỉ rõ artifact, môi trường, điều kiện bị miễn, lý do, rủi ro, biện pháp bù trừ, người phê duyệt và ngày hết hạn. Gate cần kiểm tra trạng thái ngoại lệ tự động và xác minh rằng nó bao phủ đúng digest hoặc phạm vi release.
+A failed release may require an exception when residual risk is evaluated and accepted by appropriate authority. Exceptions must specify the artifact, environment, exempted condition, justification, risk, compensating controls, approver, and expiration date. Gates should automatically check exception status and verify coverage of the exact digest or release scope.
 
-Không chấp nhận một cờ bỏ qua chung như `skip-security=true` mà không có định danh ngoại lệ. Không để người đề xuất thay đổi tự phê duyệt. Không kéo dài ngoại lệ chỉ vì release đã được lên lịch. Nếu điều kiện rủi ro thay đổi hoặc ngoại lệ hết hạn, gate phải chặn hoặc chuyển sang quy trình khẩn theo chính sách.
+Do not accept a blanket bypass flag like `skip-security=true` without an exception identifier. Do not allow change requesters to self-approve. Do not extend exceptions merely because a release is scheduled. If risk conditions change or an exception expires, the gate must block or route to an emergency workflow per policy.
 
-Mọi lần sử dụng ngoại lệ cần được ghi nhận trong audit trail. Theo dõi số lần bỏ qua, loại kiểm tra thường xuyên bị miễn và nhóm có tỷ lệ ngoại lệ cao để tìm nguyên nhân gốc, chẳng hạn policy không phù hợp, công cụ tạo false positive hoặc quy trình phát triển thiếu bước kiểm tra sớm.
+Every exception usage must be recorded in the audit trail. Track bypass counts, frequently exempted checks, and teams with high exception rates to uncover root causes such as ill-fitting policies, noisy false positives, or missing upstream checks.
 
-## 8. Rollout, rollback và xác minh sau phát hành
+## 8. Rollout, rollback, and post-release verification
 
-Pass gate trước deploy không bảo đảm hệ thống sẽ an toàn trong runtime. Cấu hình thực tế có thể khác dự kiến, dependency có thể được nạp khác nhau hoặc dịch vụ bên ngoài có thể không hoạt động như kiểm thử. Vì vậy, release gate nên gắn với kế hoạch rollout và tiêu chí rollback.
+Passing pre-deploy gates does not guarantee runtime safety. Actual configuration may differ from expectations, dependencies may load differently, or external services may behave differently than in tests. Therefore, release gates should connect to rollout plans and rollback criteria.
 
-Trước phát hành, xác định tín hiệu cần theo dõi: lỗi ứng dụng, thay đổi quyền, kết nối bất thường, cảnh báo WAF, lỗi xác thực, log audit và chỉ số sức khỏe. Định nghĩa ngưỡng dừng rollout, người có quyền quyết định và cách khôi phục phiên bản trước. Với thay đổi ranh giới mạng hoặc danh tính, kiểm tra lại quyền và kết nối sau triển khai.
+Before release, define signals to monitor: application errors, permission changes, unusual connections, WAF alerts, authentication failures, audit logs, and health metrics. Define rollout stop thresholds, decision-makers, and how to restore the prior version. For network or identity boundary changes, re-verify permissions and connectivity post-deployment.
 
-Sau khi rollout, xác minh digest thực tế, cấu hình runtime, logging và các biện pháp bảo vệ. Nếu phát hiện drift hoặc dấu hiệu xâm nhập, dừng mở rộng, cô lập phạm vi ảnh hưởng và kích hoạt quy trình ứng phó phù hợp. Rollback không tự động giải quyết mọi vấn đề: nếu phiên bản cũ cũng có lỗ hổng hoặc migration dữ liệu không tương thích, cần phương án khôi phục đã được kiểm thử.
+After rollout, verify actual digest, runtime configuration, logging, and protective controls. If drift or intrusion indicators appear, halt expansion, isolate impact scope, and activate response workflows. Rollback does not automatically solve every issue: if the prior version also contains a vulnerability or incompatible data migrations exist, use a pre-tested recovery approach.
 
-## 9. Ví dụ: release thay đổi cấu hình cloud
+## 9. Example: releasing a cloud configuration change
 
-Một nhóm chuẩn bị phát hành phiên bản mới của API. Cùng release đó, IaC mở một cổng quản trị để hỗ trợ chẩn đoán và cấp quyền đọc rộng cho service account. Kiểm thử chức năng đều pass, nhưng gate IaC phát hiện cổng quản trị có thể truy cập từ Internet và quyền mới vượt chính sách tối thiểu.
+A team prepares to release a new API version. In the same release, IaC opens a management port for diagnostics and grants broad read access to a service account. Functional tests pass, yet the IaC gate detects that the management port is Internet-accessible and the new permissions exceed least privilege.
 
-Gate chặn release trước khi deploy production và cung cấp bằng chứng về rule mạng, principal, quyền mới cùng dòng cấu hình tạo ra chúng. Nhóm sửa IaC để chỉ cho phép truy cập từ mạng quản trị, giới hạn quyền service account và bổ sung logging. Sau đó, pipeline tạo artifact/cấu hình mới, chạy lại policy, xác minh digest và kiểm tra truy cập từ cả vùng được phép lẫn vùng không được phép.
+The gate blocks the production release and outputs evidence of the network rule, principal, new permissions, and exact configuration lines producing them. The team updates IaC to allow access only from the management network, narrows service account permissions, and adds logging. The pipeline then produces a new artifact/configuration, reruns policies, verifies the digest, and tests access from both permitted and unauthorized zones.
 
-Khi mọi điều kiện pass, release được đưa vào canary. Hệ thống kiểm tra log và cấu hình runtime trước khi mở rộng. Ví dụ này cho thấy release gate có thể ngăn một thay đổi nguy hiểm dù mã ứng dụng và kiểm thử chức năng không có lỗi.
+Once all conditions pass, the release enters canary. The system inspects logs and runtime configuration before expanding. This example shows a release gate can stop a risky change even when application code and functional tests contain no errors.
 
-## 10. Chỉ số đánh giá
+## 10. Evaluation metrics
 
-Theo dõi hiệu quả gate bằng các chỉ số sau:
+Track gate effectiveness with these metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ release có đủ bằng chứng | Mức bao phủ của các kiểm tra bắt buộc |
-| Tỷ lệ bị chặn theo nguyên nhân | Nhận diện loại lỗi hoặc policy thường xuyên vi phạm |
-| Thời gian từ fail đến pass | Đo tốc độ khắc phục và mức ma sát của gate |
-| Tỷ lệ warning quá hạn | Đánh giá khả năng theo dõi vấn đề chưa chặn |
-| Số lần bypass/ngoại lệ | Phát hiện policy bị né tránh hoặc chưa phù hợp |
-| Tỷ lệ artifact khớp digest | Đo tính toàn vẹn giữa artifact được kiểm tra và triển khai |
-| Sự cố sau phát hành | Đánh giá liệu gate có bỏ sót rủi ro thực tế |
+| Percentage of releases with complete evidence | Coverage of mandatory checks |
+| Block rate by cause | Identifies frequently violated checks or policies |
+| Time from fail to pass | Measures remediation speed and gate friction |
+| Overdue warning rate | Evaluates tracking of non-blocking issues |
+| Bypass/exception count | Detects policy evasion or misalignment |
+| Artifact digest match rate | Measures integrity between tested and deployed artifacts |
+| Post-release incidents | Assesses whether gates miss real-world risks |
 
-Không tối ưu gate bằng cách giảm số lần chặn hoặc làm mọi release pass nhanh hơn. Cần kiểm tra chất lượng phát hiện, false positive, lỗi bị bỏ qua và sự cố sau phát hành. Một gate chặn nhiều nhưng không giải thích được lý do có thể khiến nhóm tìm cách tắt nó; một gate luôn pass có thể đang thiếu dữ liệu hoặc tiêu chí.
+Do not optimize gates by reducing blocks or making every release pass faster. Inspect detection quality, false positives, escaped defects, and post-release incidents. A gate that blocks often without clear explanation drives teams to disable it; a gate that always passes may lack data or criteria.
 
-## 11. Lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-- **Gate chỉ chạy ở cuối pipeline:** lỗi được phát hiện muộn, tốn thời gian sửa. Đưa kiểm tra phù hợp về pull request và build.
-- **Không gắn kết quả với artifact:** kết quả của bản build cũ bị dùng cho bản mới. Dùng digest và build ID bất biến.
-- **Mọi cảnh báo đều là blocker:** tạo ma sát và khuyến khích bypass. Phân loại theo rủi ro và quy định rõ warning.
-- **Lỗi công cụ được coi là pass:** tạo đường bỏ qua khi scanner hoặc policy engine gặp sự cố. Quy định fail behavior theo mức quan trọng.
-- **Gate có thể bị tắt bởi người phát hành:** làm mất tính độc lập. Giới hạn quyền thay đổi policy và yêu cầu review.
-- **Ngoại lệ không có phạm vi hoặc hết hạn:** cho phép miễn trừ lan rộng. Liên kết ngoại lệ với release cụ thể và ngày hết hạn.
-- **Không kiểm tra runtime:** bỏ sót drift sau deploy. Xác minh cấu hình thực tế và theo dõi canary.
-- **Không có rollback khả thi:** khiến nhóm khó dừng khi tín hiệu xấu. Chuẩn bị và thử kế hoạch khôi phục trước release.
+- **Running gates only at pipeline end:** issues are caught late and costly to fix. Shift appropriate checks left to pull requests and builds.
+- **Not binding results to artifacts:** scan results from an old build are reused for a new build. Use immutable digests and build IDs.
+- **Making every warning a blocker:** creates friction and incentivizes bypasses. Classify by risk and define warnings clearly.
+- **Treating tool errors as pass:** creates a bypass path when scanners or policy engines fail. Define fail behavior by criticality.
+- **Allowing releasers to disable gates:** destroys independence. Restrict policy modification permissions and require review.
+- **Unscoped or non-expiring exceptions:** allows broad exemptions. Bind exceptions to specific releases and expiration dates.
+- **Skipping runtime checks:** misses post-deploy drift. Verify actual configurations and monitor canaries.
+- **No viable rollback:** makes teams hesitant to halt on bad signals. Prepare and test recovery plans before release.
 
-## 12. Checklist thiết kế release gate
+## 12. Release gate design checklist
 
-- [ ] Phân loại loại thay đổi, tài sản và môi trường đích.
-- [ ] Xác định điều kiện pass, fail, warning và nguồn bằng chứng cho từng điều kiện.
-- [ ] Đặt kiểm tra ở pull request, build, trước deploy và sau rollout khi phù hợp.
-- [ ] Gắn mọi kết quả với commit, artifact digest, cấu hình và phiên bản policy.
-- [ ] Xác định cách xử lý khi công cụ lỗi, timeout hoặc thiếu dữ liệu.
-- [ ] Giới hạn quyền thay đổi pipeline, policy và quyết định bypass.
-- [ ] Yêu cầu ngoại lệ có phạm vi, người phê duyệt, biện pháp bù trừ và ngày hết hạn.
-- [ ] Xác minh artifact và cấu hình thực tế trước khi mở traffic.
-- [ ] Có tiêu chí dừng rollout, rollback và người chịu trách nhiệm.
-- [ ] Theo dõi warning, bypass, thời gian khắc phục và sự cố sau phát hành.
+- [ ] Classify change types, assets, and target environments.
+- [ ] Define pass, fail, warning criteria, and evidence sources for each condition.
+- [ ] Place checks at pull request, build, pre-deploy, and post-rollout where appropriate.
+- [ ] Bind all results to commits, artifact digests, configurations, and policy versions.
+- [ ] Define handling for tool errors, timeouts, or missing data.
+- [ ] Restrict permissions to modify pipelines, policies, and bypass decisions.
+- [ ] Require exceptions to have scope, approver, compensating controls, and expiration date.
+- [ ] Verify actual artifacts and configurations before opening traffic.
+- [ ] Maintain rollout stop criteria, rollback plans, and accountable owners.
+- [ ] Track warnings, bypasses, remediation time, and post-release incidents.
 
-## Kết luận
+## Conclusion
 
-Release gate biến yêu cầu bảo mật thành điều kiện có thể kiểm tra trước khi thay đổi đi vào môi trường quan trọng. Gate hiệu quả cần phân loại theo rủi ro, xác minh đúng artifact và cấu hình, xử lý minh bạch các kết quả, bảo vệ bằng chứng và nối quyết định phát hành với rollout, giám sát cùng rollback. Khi mỗi lần pass hoặc bypass đều có căn cứ và chủ sở hữu, tổ chức có thể phát hành nhanh mà vẫn kiểm soát được thay đổi trên bề mặt tấn công.
+Release gates turn security requirements into verifiable conditions before changes enter critical environments. Effective gates classify by risk, verify exact artifacts and configurations, handle results transparently, protect evidence integrity, and connect release decisions to rollout, monitoring, and rollback. When every pass or bypass has an evidentiary basis and an owner, organizations can release quickly while keeping attack surface changes under control.

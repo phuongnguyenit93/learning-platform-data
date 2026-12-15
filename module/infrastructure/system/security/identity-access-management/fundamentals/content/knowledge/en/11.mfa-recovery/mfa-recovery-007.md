@@ -1,59 +1,59 @@
-# MFA reset — Đặt lại yếu tố xác thực đa yếu tố
+# MFA reset — Resetting Multi-Factor Authentication Factors
 
-Một nhân viên mất điện thoại chứa ứng dụng xác thực. Họ vẫn nhớ mật khẩu nhưng không còn tạo được mã TOTP. Nhân viên hỗ trợ tìm thấy tài khoản rồi bấm “Reset MFA”. Nếu thao tác đó chỉ xóa seed và cho phép đăng nhập bằng mật khẩu, hệ thống vừa tạo ra một đường bỏ qua yêu cầu MFA vốn dùng để bảo vệ tài khoản.
+An employee loses the phone holding their authenticator app. They still remember their password, but can no longer generate TOTP codes. A support agent locates the account and clicks "Reset MFA." If that operation merely deletes the seed and allows password-only sign-in, the system has just created a bypass around the MFA requirement protecting the account.
 
-**MFA reset** là quy trình thay đổi hoặc vô hiệu hóa các authenticator đã được gắn với tài khoản, dựa trên thẩm quyền và bằng chứng được chấp nhận, đồng thời kiểm soát cách người dùng đăng ký lại. Kết quả cần là một trạng thái truy cập xác định và có thể kiểm toán, không chỉ là việc xóa một bản ghi credential.
+**MFA reset** is the process of modifying or disabling authenticators bound to an account based on accepted authority and evidence, while controlling how the user re-enrolls. The outcome must be a deterministic, auditable access state rather than merely deleting a credential record.
 
-Trong quản lý danh tính và quyền truy cập (IAM), thao tác này liên quan đến vòng đời credential, recovery, quản lý phiên, SSO và đặc quyền. Reset không tự khôi phục vai trò đã bị thu hồi, không mở lại tài khoản bị đình chỉ và không thay thế việc xử lý một sự cố chiếm quyền.
+In identity and access management (IAM), this operation connects credential lifecycle, recovery, session management, SSO, and privilege control. A reset does not automatically restore revoked roles, reopen suspended accounts, or substitute for handling a compromise incident.
 
-Sau bài học, người học có thể xác định phạm vi reset, chọn đường xác minh phù hợp, thiết kế quyền đăng ký lại có giới hạn và giải thích cách kiểm soát phiên cũ sau thay đổi.
+After this lesson, learners will be able to define reset scope, choose appropriate verification paths, design scoped re-enrollment permissions, and explain how old sessions are controlled after the change.
 
-## 1. “Reset MFA” cần được định nghĩa thành hành động cụ thể
+## 1. "Reset MFA" must be defined as concrete actions
 
-Một nút chung có thể che giấu nhiều thao tác khác nhau. Trước khi triển khai API hoặc cấp quyền cho helpdesk, cần biết thao tác tác động lên credential nào và chính sách nào vẫn còn hiệu lực.
+A single generic button can hide very different operations. Before implementing APIs or granting permissions to helpdesk staff, know which credentials are affected and which policies remain enforced.
 
-| Tình huống | Hành động có thể cần | Điều không được mặc định |
+| Scenario | Possible action needed | What must not be assumed |
 | --- | --- | --- |
-| Đổi điện thoại, thiết bị cũ vẫn dùng được | Đăng ký và xác nhận phương tiện mới, rồi thu hồi phương tiện cũ | Phải xóa toàn bộ phương thức trước khi thêm mới |
-| Mất một authenticator nhưng còn phương tiện dự phòng | Xác thực bằng phương tiện còn lại và xử lý credential bị mất | Cần hạ toàn bộ tài khoản xuống một yếu tố |
-| Mất mọi phương tiện cần thiết | Account recovery theo chính sách, sau đó cấp quyền thiết lập lại | Biết mật khẩu là đủ cho mọi tài khoản |
-| Nghi seed hoặc khóa đã bị lộ | Vô hiệu hóa credential bị ảnh hưởng và xử lý trạng thái truy cập liên quan | Chờ người dùng cài xong phương tiện mới mới được vô hiệu hóa |
-| TOTP không khớp do giờ hoặc cấu hình | Chẩn đoán nguyên nhân trong phạm vi được phép | Mọi lỗi mã đều cần reset |
-| Quản trị viên yêu cầu tắt MFA lâu dài | Thay đổi chính sách hoặc ngoại lệ có thẩm quyền riêng | Cùng quyền với hỗ trợ khôi phục một lần |
+| Changing phones while old device still works | Enroll and verify new method, then revoke old method | Must delete all methods before adding a new one |
+| Lost one authenticator while backup remains | Authenticate with remaining method and handle lost credential | Need to downgrade the whole account to single-factor |
+| Lost all required methods | Policy-compliant account recovery, then grant re-enrollment | Knowing the password is enough for all accounts |
+| Suspected seed or key exposure | Disable affected credential and handle related access state | Wait until user finishes setting up new method before disabling |
+| TOTP mismatch due to clock or configuration | Diagnose cause within permitted scope | Every code error requires a reset |
+| Admin requests disabling MFA long-term | Policy change or separately authorized exception | Same authority as one-time recovery support |
 
-Đổi mật khẩu và reset MFA cũng là hai thay đổi khác nhau. Đặt mật khẩu mới không tự vô hiệu hóa TOTP seed, passkey hoặc khóa bảo mật. Ngược lại, xóa một yếu tố MFA không tự làm mật khẩu đã bị lộ trở nên an toàn.
+Changing a password and resetting MFA are also two different changes. Setting a new password does not invalidate a TOTP seed, passkey, or security key. Conversely, removing an MFA factor does not make an exposed password safe again.
 
-Với passkey hoặc authenticator có thể tự đáp ứng phương thức đa yếu tố, không nên hình dung reset chỉ là “xóa yếu tố thứ hai”. Phạm vi có thể là một credential cụ thể hoặc toàn bộ tập phương tiện được chính sách chấp nhận.
+For passkeys or authenticators capable of satisfying multi-factor methods on their own, do not think of reset merely as "removing the second factor." Scope can target a specific credential or the entire set of policy-accepted authenticators.
 
-## 2. Bằng chứng nào cho phép reset?
+## 2. What evidence authorizes a reset?
 
-### 2.1. Người dùng còn phương tiện xác thực phù hợp
+### 2.1. The user still has a suitable authentication method
 
-Nếu người dùng còn khóa dự phòng hoặc một phương thức được chấp nhận khác, họ có thể thực hiện xác thực lại theo yêu cầu của thao tác quản lý credential. Server cần kiểm tra bằng chứng, độ mới và ngữ cảnh của đúng giao dịch.
+If the user still has a backup key or another accepted method, they can perform re-authentication required for credential management operations. The server must verify evidence, freshness, and context for that exact transaction.
 
-Một cookie còn hạn không tự chứng minh người đang giữ cookie là chủ tài khoản. OWASP khuyến nghị xác thực lại bằng yếu tố đã đăng ký khi thay đổi MFA, xem xét rủi ro và thông báo qua kênh độc lập. [Nguồn: OWASP — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
+An unexpired cookie does not prove the cookie holder is the account owner. OWASP recommends re-authenticating with a registered factor when changing MFA, evaluating risk, and notifying via an independent channel. [Source: OWASP — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
 
-Ví dụ, một phiên được tạo hôm trước có thể vẫn xem được thông tin thông thường nhưng cần step-up trước khi xóa khóa bảo mật. Client không được tự gửi `mfaVerified=true` để thay thế bằng chứng mà server quản lý.
+For example, a session created the day before may still view routine information, but needs step-up before deleting a security key. Clients must not send `mfaVerified=true` to substitute for server-managed evidence.
 
-### 2.2. Người dùng mất khả năng xác thực cần thiết
+### 2.2. The user lost required authentication capability
 
-Khi không còn phương tiện đáp ứng yêu cầu, hệ thống chuyển sang recovery. Những lựa chọn có thể gồm recovery code, phương thức dự phòng, recovery contact hoặc quy trình hỗ trợ xác minh được thiết lập trước. OWASP nêu các phương án này và yêu cầu quy trình hỗ trợ kiểm tra danh tính chặt chẽ. [Nguồn: OWASP — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa)
+When no compliant authenticator remains, the system moves to recovery. Options may include recovery codes, backup methods, recovery contacts, or pre-established support verification procedures. OWASP outlines these options and requires strict identity verification in support workflows. [Source: OWASP — Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa)
 
-Theo NIST SP 800-63B-4, khôi phục tài khoản có AAL tối đa AAL2 cần một trong ba cách: hai recovery code từ các phương pháp khác nhau; một recovery code kết hợp authenticator một yếu tố đã gắn với tài khoản; hoặc lặp lại identity proofing nếu tài khoản đã được proofing. Không coi hai mã cùng phương pháp là hai phương pháp khác nhau. [Nguồn: NIST — Recovery at AAL2](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery-at-aal2)
+Under NIST SP 800-63B-4, recovering an account with maximum AAL2 requires one of three paths: two recovery codes from different methods; one recovery code combined with a bound single-factor authenticator; or repeating identity proofing if the account was previously proofed. Two codes from the same method do not count as two different methods. [Source: NIST — Recovery at AAL2](https://pages.nist.gov/800-63-4/sp800-63b.html#recovery-at-aal2)
 
-Đây là yêu cầu trong phạm vi hướng dẫn NIST, không phải khẳng định mọi ứng dụng có cùng nghĩa vụ. Tuy nhiên, một thiết kế chỉ gửi link email không thể tự tuyên bố đáp ứng mọi mức bảo đảm.
+This is a requirement within the NIST guidance scope, not an assertion that every application has identical obligations. Still, a design that only sends an email link cannot claim compliance with every assurance level.
 
-### 2.3. Báo mất và cấp quyền khôi phục là hai quyết định
+### 2.3. Reporting loss and granting recovery are two decisions
 
-Một báo cáo đáng tin về mất thiết bị có thể cần xử lý bảo vệ sớm. NIST yêu cầu đình chỉ, vô hiệu hóa hoặc hủy authenticator bị compromise kịp thời sau phát hiện. [Nguồn: NIST — Loss, Theft, Damage, and Compromise](https://pages.nist.gov/800-63-4/sp800-63b.html#loss-theft-damage-and-compromise)
+A credible report of device loss may require early protective action. NIST requires timely suspension, deactivation, or destruction of compromised authenticators upon detection. [Source: NIST — Loss, Theft, Damage, and Compromise](https://pages.nist.gov/800-63-4/sp800-63b.html#loss-theft-damage-and-compromise)
 
-Nhưng được phép yêu cầu khóa một phương tiện bị mất không đồng nghĩa được phép gắn phương tiện mới và lấy lại toàn bộ quyền truy cập. Hai hành động có hậu quả khác nhau nên có thể cần bằng chứng và giới hạn khác nhau.
+However, being permitted to lock a lost authenticator does not equate to permission to bind a new authenticator and regain full access. The two actions have different consequences and can require different evidence and constraints.
 
-Endpoint công khai nhận một lời khai “tôi mất điện thoại” cũng không được lập tức xóa credential của bất kỳ username nào. Nếu làm vậy, kẻ tấn công có thể gây khóa người dùng hàng loạt.
+A public endpoint accepting "I lost my phone" must never immediately wipe credentials for any arbitrary username. Doing so would let attackers lock out users en masse.
 
-## 3. Tách phạm vi reset khỏi chính sách bắt buộc MFA
+## 3. Separate reset scope from mandatory MFA policy
 
-Giả sử tài khoản có:
+Suppose an account has:
 
 ```text
 authentication_policy: MFA_REQUIRED
@@ -62,9 +62,9 @@ active_authenticators:
     - Security key credential B
 ```
 
-Nếu chỉ điện thoại chứa credential A bị mất, quyết định có thể là thu hồi A và giữ B, sau khi xác minh phù hợp. Không nhất thiết xóa cả khóa B hoặc hủy mọi recovery code nếu không có căn cứ cho phạm vi đó.
+If only the phone holding credential A is lost, the decision may be to revoke A and keep B after appropriate verification. There is no automatic need to delete key B or void all recovery codes without grounds for that scope.
 
-Nếu mọi credential được chấp nhận đều phải bị thu hồi, tài khoản có thể chuyển sang:
+If all accepted credentials must be revoked, the account can transition to:
 
 ```text
 authentication_policy: MFA_REQUIRED
@@ -72,77 +72,77 @@ active_authenticators: []
 access_state: REENROLLMENT_REQUIRED
 ```
 
-Chính sách vẫn bắt buộc MFA. Người dùng chỉ được cấp đường thiết lập lại sau khi hoàn thành recovery hợp lệ; họ chưa có quyền dùng ứng dụng như một phiên đã đáp ứng MFA.
+Policy still mandates MFA. The user only receives a re-enrollment path after completing valid recovery; they do not gain application access as an MFA-satisfied session.
 
-Đây là điểm khác với:
+Contrast this with:
 
 ```text
 authentication_policy: PASSWORD_ONLY
 ```
 
-Việc vô hiệu hóa credential và việc miễn yêu cầu MFA không phải cùng một quyết định. Một trường `mfa_enabled=false` dùng chung cho cả trạng thái phương tiện lẫn chính sách dễ khiến hệ thống bỏ qua sự phân biệt này.
+Disabling credentials and waiving the MFA requirement are not the same decision. Using a single `mfa_enabled=false` field for both authenticator state and policy easily causes systems to miss this distinction.
 
-Nguyên tắc ít quyền nhất được áp dụng vào cả công cụ hỗ trợ: quyền “reset TOTP của một người dùng trong tenant được quản lý” không tự bao gồm quyền miễn MFA vĩnh viễn, thay email recovery hoặc mở lại tài khoản bị vô hiệu hóa.
+Least privilege also applies to support tools: permission to "reset TOTP for a user in a managed tenant" does not automatically include permission to permanently exempt MFA, change recovery email, or reopen a disabled account.
 
-## 4. Một quy trình reset có kiểm soát
+## 4. A controlled reset workflow
 
-Mô hình dưới đây minh họa reset dẫn tới đăng ký lại. Một số trường hợp tự phục vụ có thể được phê duyệt tự động theo policy; không phải mọi yêu cầu đều cần nhân viên duyệt thủ công.
+The model below illustrates a reset leading to re-enrollment. Some self-service cases can be auto-approved under policy; not every request requires manual staff approval.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> REQUESTED: Tiếp nhận yêu cầu
-    REQUESTED --> EVIDENCE_VERIFIED: Đủ bằng chứng theo policy
-    EVIDENCE_VERIFIED --> APPROVED: Chốt thẩm quyền và phạm vi
-    APPROVED --> RESET_APPLIED: Commit thay đổi credential
-    RESET_APPLIED --> COMPLETED: Đăng ký lại và xác thực theo yêu cầu
-    REQUESTED --> DENIED: Không được chấp nhận
-    EVIDENCE_VERIFIED --> EXPIRED: Bằng chứng hết hạn
-    APPROVED --> EXPIRED: Quyền thực hiện hết hạn
+    [*] --> REQUESTED: Intake request
+    REQUESTED --> EVIDENCE_VERIFIED: Sufficient evidence per policy
+    EVIDENCE_VERIFIED --> APPROVED: Finalize authority and scope
+    APPROVED --> RESET_APPLIED: Commit credential changes
+    RESET_APPLIED --> COMPLETED: Re-enroll and authenticate per requirements
+    REQUESTED --> DENIED: Not accepted
+    EVIDENCE_VERIFIED --> EXPIRED: Evidence expired
+    APPROVED --> EXPIRED: Execution grant expired
     DENIED --> [*]
     EXPIRED --> [*]
     COMPLETED --> [*]
 ```
 
-Đây là trạng thái quy trình, không phải toàn bộ trạng thái tài khoản. Sau `RESET_APPLIED`, tài khoản có thể còn ở `REENROLLMENT_REQUIRED`. Nếu quyền đăng ký lại hết hạn, không tự phục hồi credential đã bị thu hồi để quay về trạng thái cũ.
+This is a workflow state machine, not the entire account state. After `RESET_APPLIED`, the account may remain in `REENROLLMENT_REQUIRED`. If the re-enrollment grant expires, do not restore revoked credentials to revert to the old state.
 
-### Bước 1: Tiếp nhận và phân loại
+### Step 1: Intake and triage
 
-Request có thể mô tả thiết bị bị mất hoặc phương thức gặp lỗi. Những thông tin đó phục vụ phân loại, chưa phải bằng chứng cho phép reset.
+The request may describe a lost device or failing method. Those details aid triage, not authorize reset.
 
-Đối với cổng công khai, phản hồi cần tránh tiết lộ tài khoản có tồn tại hoặc có phương thức nào. Có thể trả thông báo chung rằng yêu cầu sẽ được xử lý nếu thông tin phù hợp với tài khoản đủ điều kiện. Giới hạn lưu lượng cần bao phủ cả hành vi gửi yêu cầu và thử bằng chứng.
+For public portals, responses should avoid disclosing whether the account exists or which methods it has. Return a generic message that the request will be processed if details match an eligible account. Rate limits must cover both request submission and evidence attempts.
 
-### Bước 2: Xác minh và đánh giá điều kiện hiện hành
+### Step 2: Verify and evaluate current conditions
 
-Server xác định chủ thể từ bằng chứng đã xác minh, kiểm tra tenant, trạng thái tài khoản và yêu cầu theo loại đặc quyền. Nguồn bằng chứng phải được ràng buộc với đúng quy trình, không chỉ là một ghi chú “đã xác minh” trong ticket.
+The server identifies the subject from verified evidence, checking tenant, account status, and privilege-tier requirements. The evidence source must bind to the exact workflow rather than being a free-text "verified" note in a ticket.
 
-Tài khoản đặc quyền có thể cần phê duyệt bổ sung hoặc kiểm soát khác. Nếu doanh nghiệp yêu cầu hai người duyệt, đó là lựa chọn policy phải được thực thi; không phải một quy định tự có cho mọi hệ thống.
+Privileged accounts may need extra approvals or controls. If an enterprise requires two-person approval, that is a policy choice to enforce—not an automatic universal rule for all systems.
 
-### Bước 3: Chốt chính xác hành động được phép
+### Step 3: Lock in the exact authorized action
 
-Một quyết định phê duyệt nên nêu được:
+An approval decision should specify:
 
-- Tài khoản và tenant đích.
-- Credential hoặc tập credential bị tác động.
-- Lý do và phiên bản chính sách áp dụng.
-- Thời hạn quyền thực hiện.
-- Những phiên, recovery artifact hoặc attempt phải mất hiệu lực.
-- Quyền giới hạn nào được cấp để đăng ký lại.
+- Target account and tenant.
+- Affected credential or credential set.
+- Reason and applicable policy version.
+- Expiration of the execution grant.
+- Which sessions, recovery artifacts, or pending attempts must be invalidated.
+- Which narrow re-enrollment authority is granted.
 
-Không để người thực hiện đổi từ “reset một TOTP” sang “xóa mọi yếu tố và đổi email” sau khi yêu cầu ban đầu đã được duyệt. Nếu phạm vi thay đổi, phải đánh giá lại thẩm quyền tương ứng.
+Do not allow an operator to change "reset one TOTP" into "delete all factors and change email" after the initial request was approved. If scope changes, authority must be re-evaluated accordingly.
 
-### Bước 4: Áp dụng và ghi bằng chứng
+### Step 4: Apply and record evidence
 
-Thay đổi phải được áp dụng qua chức năng có kiểm soát, có kiểm tra cuối cùng và có trạng thái giao dịch xác định. Người dùng nhận hướng dẫn thiết lập lại nếu đủ điều kiện; chủ tài khoản nhận thông báo về hành động đã xảy ra qua kênh được quản lý.
+Changes must be applied through a controlled function with final checks and deterministic transaction state. The user receives re-enrollment guidance if eligible; the account owner receives notification of the action via a managed channel.
 
-### Bước 5: Hoàn tất đăng ký lại
+### Step 5: Complete re-enrollment
 
-Authenticator mới cần qua enrollment và xác nhận đúng phương thức. Quét QR, tải ứng dụng hoặc đặt tên thiết bị chưa đủ để hoàn tất. Sau đó, hệ thống đánh giá việc cấp phiên mới theo policy xác thực thay vì mặc nhiên coi cả quá trình recovery là một lần đăng nhập đầy đủ.
+The new authenticator must pass enrollment and method-specific confirmation. Scanning a QR, installing an app, or naming a device is not enough to complete it. Afterward, the system evaluates new session issuance against authentication policy rather than treating recovery itself as a full login.
 
-## 5. Quyền reset và quyền đăng ký lại cần có phạm vi hẹp
+## 5. Reset grants and re-enrollment grants must stay narrow-scoped
 
-Một phiên hoặc grant recovery chỉ nên cho phép những hành động cần để hoàn tất quá trình. Nó không mang toàn bộ quyền RBAC của chủ tài khoản vào một ngữ cảnh có bằng chứng chưa đáp ứng yêu cầu truy cập thông thường.
+A recovery session or grant should permit only actions needed to complete the process. It must not carry all of the account owner's RBAC permissions into a context whose evidence has not met normal access requirements.
 
-Ví dụ mô hình nội bộ cho quyền thực hiện reset:
+Example internal model for a reset execution grant:
 
 ```text
 grant_id: opaque-operation-reference
@@ -157,178 +157,178 @@ expires_at: server-controlled-expiration
 consumed_at: null
 ```
 
-Các tham chiếu trên không phải bằng chứng nếu client có thể tự chọn hoặc thay chúng. Server tạo và bảo vệ quyết định; request chỉ trình bày artifact tương ứng và ý định thực hiện trong phạm vi được cấp.
+These references are not proof if the client can choose or alter them. The server creates and protects the decision; the request merely presents the corresponding artifact and intent within granted scope.
 
-Nếu dùng bearer token opaque, cần sinh đủ ngẫu nhiên, giới hạn hạn sử dụng, bảo vệ giá trị lưu và thực thi dùng một lần. Nếu dùng token có chữ ký, chữ ký không tự tạo tính dùng một lần hoặc khả năng thu hồi ngay; vẫn cần thiết kế trạng thái tương ứng.
+If using opaque bearer tokens, generate with sufficient randomness, limit lifetime, protect stored values, and enforce single use. If using signed tokens, signatures do not inherently provide single-use semantics or instant revocation; corresponding state management is still required.
 
-Sau reset, quyền `MFA_REENROLLMENT` có thể cho phép bắt đầu và xác nhận authenticator mới, nhưng không được phép:
+After reset, an `MFA_REENROLLMENT` grant may permit starting and confirming a new authenticator, but must never permit:
 
-- Đọc dữ liệu nghiệp vụ chỉ vì chủ tài khoản là quản trị viên.
-- Đổi chủ thể, tenant hoặc kênh recovery tùy ý.
-- Tạo API key dài hạn hoặc cấp thêm vai trò.
-- Tự mở rộng thời hạn hoặc chuyển thành miễn MFA vĩnh viễn.
+- Reading business data just because the account owner is an administrator.
+- Arbitrarily changing subject, tenant, or recovery channels.
+- Creating long-lived API keys or assigning additional roles.
+- Extending its own expiration or converting into a permanent MFA exemption.
 
-Trong ví dụ, quyền đăng ký lại có thể sống 10 phút. Đây là tham số minh họa của sản phẩm, không phải thời hạn chuẩn cho mọi recovery grant. Hết hạn thì tiếp tục qua đường được xác minh lại; không mở quyền truy cập thông thường để người dùng “có thời gian cài ứng dụng”.
+In the example, the re-enrollment grant may live for 10 minutes. This is an illustrative product parameter, not a standard lifetime for all recovery grants. Upon expiration, continue through re-verified channels; do not open normal access so the user "has time to install an app."
 
-Nếu xác thực bằng cookie, endpoint thực hiện phải có bảo vệ CSRF phù hợp. GET từ một link email hoặc chức năng xem trước không được tự thực hiện hành động thay đổi credential.
+If authenticated via cookies, execution endpoints need proper CSRF protection. GET requests from email links or link-preview crawlers must never execute credential-changing actions.
 
-## 6. Kiểm tra cuối cùng và cập nhật nguyên tử
+## 6. Final checks and atomic updates
 
-Giữa phê duyệt và thực hiện, người dùng có thể đã thêm phương tiện khác, tài khoản có thể bị vô hiệu hóa hoặc quyết định có thể bị thu hồi. Vì vậy, không chỉ dựa vào kết quả kiểm tra từ lúc tạo ticket.
+Between approval and execution, the user might have added another method, the account might have been disabled, or the decision might have been revoked. Therefore, do not rely solely on checks performed when the ticket was created.
 
-OWASP Transaction Authorization khuyến nghị một cổng kiểm tra cuối gắn với lúc thực hiện để tránh bỏ qua thẩm quyền hoặc lỗi kiểm tra trước, dùng sau. [Nguồn: OWASP — Transaction Authorization, mục 2.8](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#28-system-should-check-each-transaction-execution-and-make-sure-it-has-been-properly-authorized)
+OWASP Transaction Authorization recommends a final verification gate bound to execution time to avoid bypassed authorization or time-of-check-to-time-of-use issues. [Source: OWASP — Transaction Authorization, Section 2.8](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#28-system-should-check-each-transaction-execution-and-make-sure-it-has-been-properly-authorized)
 
-Mã giả cho một reset đã được cho phép:
+Pseudocode for an authorized reset:
 
 ```text
-Nhận bằng chứng/quyền thao tác và request có định dạng hợp lệ.
-Kiểm tra sơ bộ và giới hạn lưu lượng trước công việc tốn tài nguyên.
+Receive evidence/operation grant and well-formed request.
+Run preliminary checks and rate limits before expensive work.
 
-Trong giao dịch, theo thứ tự khóa thống nhất:
-    Đọc/khóa tài khoản, yêu cầu và quyền reset.
-    Xác minh đúng chủ thể, tenant, purpose và trạng thái tài khoản.
-    Xác minh quyết định chưa bị hủy, quyền còn hạn và chưa dùng.
-    Kiểm tra security_version và tập credential được phê duyệt.
-    Kiểm tra người thực hiện vẫn có thẩm quyền tại thời điểm này.
+In a transaction, using a consistent lock order:
+    Read/lock account, request, and reset grant.
+    Verify exact subject, tenant, purpose, and account state.
+    Verify decision is uncancelled, grant is unexpired and unused.
+    Verify security_version and approved credential set.
+    Verify actor still holds authority at this point in time.
 
-    Vô hiệu hóa đúng những credential đã được cho phép.
-    Tăng security_version theo thiết kế.
-    Vô hiệu hóa enrollment attempt và grant cũ thuộc phạm vi policy.
-    Đánh dấu quyền reset đã dùng và lưu RESET_APPLIED.
-    Giữ nguyên chính sách MFA_REQUIRED nếu chính sách đó vẫn áp dụng.
-    Đặt trạng thái truy cập phù hợp, ví dụ REENROLLMENT_REQUIRED.
-    Ghi trạng thái thu hồi phiên theo cơ chế được chọn.
+    Disable only the exact authorized credentials.
+    Increment security_version per design.
+    Invalidate old enrollment attempts and grants within policy scope.
+    Mark reset grant used and record RESET_APPLIED.
+    Preserve MFA_REQUIRED policy if still applicable.
+    Set appropriate access state, e.g. REENROLLMENT_REQUIRED.
+    Record session revocation state per chosen mechanism.
 
-    Nếu được phép đăng ký lại:
-        Tạo quyền enrollment hẹp gắn với phiên bản bảo mật mới.
+    If re-enrollment is permitted:
+        Create narrow enrollment grant bound to the new security version.
 
-    Ghi sự kiện kiểm toán/thông báo không chứa bí mật vào outbox.
-Commit trước khi trả thành công.
+    Write audit/notification events without secrets to outbox.
+Commit before returning success.
 ```
 
-Quyền đăng ký lại phải được gắn với phiên bản **sau** thay đổi. Nếu vô tình cấp nó cho phiên bản cũ rồi tăng version, người dùng có thể vừa nhận hướng dẫn đã không còn dùng được; ngược lại, bỏ kiểm tra version để sửa lỗi đó sẽ tạo vấn đề thu hồi.
+The re-enrollment grant must be bound to the version **after** the change. If accidentally issued for the old version before incrementing, the user could immediately receive instructions that are already invalid; conversely, skipping version checks to fix that bug creates a revocation flaw.
 
-Hai request cùng dùng một quyền reset phải dẫn tới nhiều nhất một lần chuyển trạng thái có hiệu lực. Cần cơ chế giao dịch, khóa hoặc cập nhật có điều kiện phù hợp trong kho trạng thái, không chỉ một kiểm tra Boolean tại tầng HTTP.
+Two requests using one reset grant must produce at most one effective state transition. Datastore transactions, locks, or conditional updates are required—not just an HTTP-layer boolean check.
 
-Nếu version thay đổi vì một thao tác khác, hệ thống nên đánh giá lại phạm vi hiện hành. Không tự xóa cả credential mới được thêm sau lúc phê duyệt chỉ vì đã có quyền “reset tất cả” theo một snapshot cũ.
+If the version changed due to another operation, the system should re-evaluate current scope. Never blindly delete a new credential added after approval merely because an old snapshot granted "reset all."
 
-Thao tác gọi IdP hoặc hệ thống bên ngoài không tự nằm trong transaction cơ sở dữ liệu local. Khi có nhiều hệ thống tham gia, cần trạng thái xử lý từng phần, retry có kiểm soát và điều kiện chốt kết quả. Không báo “thu hồi toàn bộ” khi mới chỉ ghi một sự kiện chờ hệ thống khác xử lý.
+Calls to an IdP or external system do not automatically sit inside a local database transaction. When multiple systems participate, design partial-processing states, controlled retries, and finalization rules. Do not report "revoked everywhere" after only queueing an event for another system.
 
-## 7. Xử lý đúng theo loại authenticator
+## 7. Handle accurately by authenticator type
 
-| Loại credential hoặc artifact | Tác động cần xác định |
+| Credential or artifact type | Impact to define |
 | --- | --- |
-| TOTP | Credential/seed cũ không còn được chấp nhận ở mọi verifier liên quan |
-| WebAuthn/passkey | Bỏ hiệu lực binding của đúng credential ID tại relying party |
-| Push | Hủy quan hệ thiết bị hoặc credential được chọn; không chỉ xóa nhãn hiển thị |
-| Số điện thoại dùng làm phương thức | Xử lý việc thay số như thay kênh/phương tiện nhạy cảm, có xác minh riêng |
-| Recovery code | Xác định code đã dùng hoặc batch nào cần vô hiệu hóa và khi nào cấp lại |
-| Enrollment attempt đang chờ | Không để QR hoặc challenge cũ hoàn tất sau reset trái policy |
-| Thiết bị ghi nhớ | Đánh giá artifact “remember this device” có tiếp tục được miễn thử thách hay không |
+| TOTP | Old credential/seed is no longer accepted by any relevant verifier |
+| WebAuthn/passkey | Invalidate binding for the exact credential ID at the relying party |
+| Push | Remove association for the selected device or credential; do not just delete display label |
+| Phone number used as method | Treat number changes like sensitive channel/method changes with separate verification |
+| Recovery codes | Define which used codes or batches need invalidation and when to reissue |
+| Pending enrollment attempts | Prevent old QRs or challenges from completing post-reset against policy |
+| Remembered devices | Evaluate whether "remember this device" artifacts remain exempt from challenges |
 
-### TOTP: xóa trên giao diện chưa vô hiệu hóa secret
+### TOTP: deleting from UI does not invalidate the secret
 
-TOTP seed có thể đang được cache tại nhiều node. Nếu một node vẫn chấp nhận seed cũ sau khi reset, việc xóa bản ghi chính chưa có hiệu lực như thông báo cho người dùng.
+TOTP seeds may be cached across multiple nodes. If any node still accepts the old seed after reset, deleting the primary record did not take effect as communicated to the user.
 
-Cần kiểm soát cache, phiên bản và đường xác minh thực tế. Không gửi lại seed cũ cho người dùng qua email như một cách “khôi phục app”, đặc biệt khi nguyên nhân reset là mất hoặc nghi lộ seed.
+Control caches, versions, and the actual verification path. Never email the old seed back to the user as a way to "restore the app," especially when reset was triggered by device loss or suspected exposure.
 
-### Passkey: thu hồi tại server không xóa mọi bản sao phía client
+### Passkeys: server revocation does not delete client copies
 
-Vô hiệu hóa binding tại RP làm credential cũ không được RP đó chấp nhận theo thiết kế. Nó không bảo đảm xóa khóa riêng trên thiết bị, bản đồng bộ hoặc credential của các dịch vụ khác.
+Disabling a binding at the RP prevents that credential from being accepted by that RP as designed. It does not guarantee deletion of private keys on devices, synced copies, or credentials on other services.
 
-Không cho cùng một credential đã bị thu hồi được đưa trở lại qua một endpoint yếu chỉ bằng credential ID. Việc đăng ký mới cần đúng luồng enrollment và policy của tài khoản.
+Do not allow a revoked credential to be re-introduced through a weak endpoint using only its credential ID. New enrollment must follow proper enrollment flows and account policies.
 
-### Recovery code: tính một lần và thay batch
+### Recovery codes: single-use and batch rotation
 
-Một code được dùng để chứng minh quyền recovery phải được tiêu thụ theo cách không cho hai request cùng thành công. Quy tắc có thu hồi cả batch hay giữ các code chưa dùng cần được định nghĩa theo trường hợp và policy.
+A code used to prove recovery authority must be consumed so two requests cannot both succeed. Rules on whether to revoke the entire batch or retain unused codes must be defined by scenario and policy.
 
-Nếu nghi toàn bộ bản lưu code đã lộ, chỉ đánh dấu code vừa nhập là đã dùng có thể chưa đủ cho phạm vi xử lý sự cố. Ngược lại, reset một thiết bị không phải lý do tự động xóa mọi phương tiện dự phòng còn tin cậy mà không có quyết định tương ứng.
+If the entire stored code set is suspected exposed, marking only the submitted code as used is insufficient for incident scope. Conversely, resetting one device is not a reason to automatically wipe all still-trusted backup options without a corresponding decision.
 
-## 8. Phiên cũ có thể giữ quyền truy cập sau reset
+## 8. Old sessions can retain access after reset
 
-Một authenticator bị vô hiệu hóa không nhất thiết làm các phiên đã tạo bằng nó mất hiệu lực. Server có thể không gọi lại bộ xác minh TOTP hay khóa công khai trong mỗi request.
+Disabling an authenticator does not necessarily invalidate sessions created with it. The server might not re-invoke the TOTP verifier or public-key check on every request.
 
-OWASP khuyến nghị xác thực lại sau các sự kiện rủi ro như account recovery và thay đổi thông tin quan trọng. [Nguồn: OWASP — Session Management, Reauthentication After Risk Events](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#reauthentication-after-risk-events)
+OWASP recommends re-authentication after risk events such as account recovery and major profile changes. [Source: OWASP — Session Management, Reauthentication After Risk Events](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#reauthentication-after-risk-events)
 
-Trong một thiết kế reset, cần xác định hành động đối với từng loại trạng thái:
+In a reset design, define the action for each access state:
 
-| Trạng thái truy cập | Câu hỏi cần trả lời |
+| Access state | Question to answer |
 | --- | --- |
-| Session cookie | Có hủy session ở server hoặc buộc reauthentication không? |
-| Refresh token | Có thu hồi grant hoặc họ token nào? |
-| Access token tự chứa | Verifier có kiểm tra thu hồi/version hay chỉ chờ hết hạn? |
-| Cookie thiết bị tin cậy | Có được dùng tiếp để bỏ thử thách MFA không? |
-| Phiên tại IdP và ứng dụng SSO | Hệ thống nào thực thi kết thúc hoặc hạ quyền phiên? |
-| Recovery/enrollment grant | Grant nào bị hủy, grant nào mới được cấp có giới hạn? |
+| Session cookies | Destroy server-side sessions or force re-authentication? |
+| Refresh tokens | Revoke specific grants or token families? |
+| Self-contained access tokens | Do verifiers check revocation/version or just wait for expiry? |
+| Trusted device cookies | Still allowed to skip MFA challenges? |
+| IdP and SSO app sessions | Which system enforces session termination or downgrade? |
+| Recovery/enrollment grants | Which grants are cancelled and which narrow grants are issued? |
 
-Ví dụ, tăng `security_version` trong database không làm token cũ mất hiệu lực nếu resource server không bao giờ đối chiếu version đó. Cần triển khai cơ chế kiểm tra và giới hạn độ trễ cập nhật, hoặc mô tả đúng khoảng thời gian token còn có thể được chấp nhận.
+For example, incrementing `security_version` in the database does not invalidate old tokens if resource servers never check that version. Implement verification checks and bound update propagation latency, or accurately document the window during which tokens remain accepted.
 
-Đối với sự cố nghi chiếm quyền, phạm vi có thể rộng hơn việc thu hồi một phương tiện. Khi đó cần xem lại phiên, mật khẩu, kênh recovery và hoạt động nhạy cảm. Không mặc định reset MFA đã giải quyết tất cả các thành phần này.
+For suspected compromise incidents, scope may extend beyond revoking one authenticator. Review sessions, passwords, recovery channels, and sensitive actions. Do not assume resetting MFA resolved all of these components.
 
-Người dùng cũng không được tự hưởng trạng thái “đã xác thực bằng MFA” chỉ vì quy trình reset đã hoàn tất. Bằng chứng của phiên mới phải đáp ứng policy thực tế, thay vì gán sẵn một nhãn mức bảo đảm cao.
+Users also must not inherit an "MFA authenticated" status merely because a reset process finished. New session evidence must satisfy actual policy rather than pre-assigning a high-assurance label.
 
-## 9. Helpdesk và quản trị viên là một phần của mô hình bảo vệ
+## 9. Helpdesk and administrators are part of the threat model
 
-Một người gọi hỗ trợ có thể biết username, phòng ban, quản lý trực tiếp hoặc thông tin cá nhân có thể tìm công khai. Những dữ liệu này có thể giúp định vị hồ sơ, nhưng không mặc nhiên chứng minh quyền thay credential.
+A support caller may know a username, department, direct manager, or publicly findable personal details. Such data helps locate a profile, but does not implicitly prove authority to alter credentials.
 
-Quy trình hỗ trợ cần phân biệt:
+Support processes must separate:
 
-- Người tiếp nhận yêu cầu.
-- Thành phần hoặc nhân sự xác minh bằng chứng.
-- Người hoặc policy phê duyệt phạm vi.
-- Chủ thể thực hiện thao tác kỹ thuật.
+- The intake agent.
+- The component or staff verifying evidence.
+- The person or policy approving scope.
+- The principal executing the technical change.
 
-Một tổ chức có thể gộp một số vai trò cho trường hợp rủi ro thấp và tách chúng cho tài khoản đặc quyền. Điều cần bảo đảm là những quyền được cấp có phạm vi rõ và việc phê duyệt không thể bị bỏ qua chỉ bằng một ghi chú tự nhập.
+An organization may combine some roles for low-risk cases and separate them for privileged accounts. What must be ensured is that granted permissions are narrowly scoped and approvals cannot be bypassed with a self-entered note.
 
-Ví dụ quyền thao tác nội bộ có thể giới hạn theo tenant, nhóm người dùng, loại authenticator và thời gian được cấp. Quyền reset tài khoản quản trị không nên nằm sẵn trong mọi tài khoản hỗ trợ chỉ vì họ cần xử lý ticket thông thường.
+Internal operator permissions can be scoped by tenant, user group, authenticator type, and granted time window. Permission to reset administrative accounts should not come pre-bundled in every support agent's account just because they handle routine tickets.
 
-Nếu người thao tác đã được phân quyền RBAC nhưng request vi phạm điều kiện ABAC, chẳng hạn ngoài tenant được quản lý, hệ thống vẫn phải từ chối. Sở hữu một vai trò hỗ trợ không phải quyền thay mọi yếu tố trên mọi tài khoản.
+Even if an operator holds an RBAC role, if a request violates ABAC conditions—such as targeting an account outside their managed tenant—the system must still deny it. Holding a support role is not a license to change every factor on every account.
 
-Không yêu cầu người dùng đọc OTP đang đăng nhập, gửi ảnh QR provisioning, seed hoặc toàn bộ recovery code cho nhân viên hỗ trợ qua chat. Nếu cần dùng một recovery code, nó được trình bày cho bộ xác minh trong luồng được thiết kế, không trở thành nội dung ticket được nhiều người đọc.
+Never ask users to read active login OTPs, send provisioning QR images, seeds, or entire recovery code lists to support staff over chat. If a recovery code is needed, it is submitted to the verifier within a designed flow rather than becoming multi-reader ticket content.
 
-Thông báo thay đổi nên được gửi tới những kênh đã được quản lý trước đó. Nếu cùng một quy trình vừa đổi địa chỉ liên hệ vừa reset MFA, cần đánh giá khả năng kẻ tấn công kiểm soát luôn kênh nhận thông báo; không coi email mới do người yêu cầu cung cấp là bằng chứng độc lập.
+Change notifications should go to previously managed channels. If the same workflow both changes contact details and resets MFA, evaluate the risk of an attacker controlling the notification channel; never treat a new email provided by the requester as independent evidence.
 
-## 10. SSO, tài khoản bị thu hồi và danh tính workload
+## 10. SSO, revoked accounts, and workload identities
 
-### Reset tại nơi sở hữu credential
+### Reset where credentials are owned
 
-Nếu IdP quản lý MFA, ứng dụng sử dụng SSO cần phối hợp với IdP thay vì chỉ xóa cờ local. Một thay đổi ở ứng dụng không chứng minh authenticator ở IdP đã bị thu hồi.
+If the IdP manages MFA, SSO-integrated applications must coordinate with the IdP rather than merely flipping a local flag. A local application change does not prove the IdP authenticator was revoked.
 
-Ngược lại, IdP reset thành công không tự kết thúc mọi session local của ứng dụng. Cần biết hệ thống nào giữ session, token nào còn sống và cơ chế thông báo/thu hồi nào được hỗ trợ.
+Conversely, a successful IdP reset does not automatically end all local application sessions. Identify which systems hold sessions, which tokens remain alive, and which notification/revocation mechanisms are supported.
 
-Nếu có đường đăng nhập local dự phòng, đường đó phải chịu chính sách phù hợp. Không tự tạo mật khẩu local hoặc bỏ MFA local để bù cho việc người dùng đang không vào được SSO.
+If a local fallback login path exists, it must obey appropriate policies. Never create a local password or drop local MFA to compensate for a user temporarily unable to enter SSO.
 
-### Không phục hồi quyền đã hết hạn
+### Do not restore expired permissions
 
-Một nhân viên đã nghỉ việc có thể vẫn còn email cá nhân từng dùng làm recovery. Khôi phục khả năng giữ một credential không làm thay đổi quyết định chấm dứt quyền của danh tính đó.
+A departed employee may still have a personal email once used for recovery. Restoring the ability to hold a credential does not alter the decision to terminate that identity's access.
 
-Trạng thái tài khoản và quyền được kiểm tra lại trước thực hiện và trước cấp phiên mới. Reset không mở khóa một tài khoản bị đình chỉ bởi quy trình khác, trừ khi có thẩm quyền rõ ràng cho hành động mở lại đó.
+Account state and permissions are re-checked before execution and before issuing new sessions. A reset never unlocks an account suspended by another process unless explicit authority exists for that reactivation.
 
-### Workload dùng quy trình credential riêng
+### Workloads use separate credential workflows
 
-API key, client secret, chứng thư và service account không được sửa bằng một nút reset MFA của người dùng. Chúng cần quy trình luân chuyển, cấp lại hoặc thu hồi riêng với thẩm quyền tương ứng.
+API keys, client secrets, certificates, and service accounts must not be modified via a user MFA reset button. They require separate rotation, re-issuance, or revocation workflows with corresponding authority.
 
-Nếu tài khoản con người có quyền quản lý workload, recovery của người đó cần giữ giới hạn truy cập trong thời gian thiết lập lại. Một recovery grant không được dùng để tạo secret dài hạn rồi bỏ qua bước xác thực mới mà policy yêu cầu.
+If a human account holds permissions to manage workloads, their recovery must retain access restrictions during re-setup. A recovery grant must never be used to mint long-lived secrets and skip fresh policy-required authentication.
 
-## 11. Lỗi, retry và kiểm toán
+## 11. Errors, retries, and auditing
 
-### Không tự hạ bảo đảm khi nguồn xác minh lỗi
+### Do not downgrade assurance when verification sources fail
 
-Timeout của dịch vụ xác minh, lỗi kho khóa hoặc lỗi IdP phải được phân biệt với kết quả bằng chứng hợp lệ. Không chuyển lỗi sang phê duyệt chỉ để người dùng thoát khỏi màn hình chờ.
+Verification service timeouts, key-store errors, or IdP failures must be distinguished from valid evidence outcomes. Never turn errors into approvals just to let the user escape a loading screen.
 
-Một thời gian chờ trước thực hiện có thể là một phần của kiểm soát rủi ro, nhưng không tạo thêm bằng chứng danh tính. “Đã chờ 24 giờ” không tự tương đương với việc biết ai đang yêu cầu reset.
+A waiting period before execution can be part of risk controls, but creates no additional identity proof. "Waited 24 hours" does not equate to knowing who requested the reset.
 
-### Không phục hồi credential nguy hiểm để sửa lỗi trải nghiệm
+### Do not restore dangerous credentials to fix UX errors
 
-Nếu reset đã commit mà người dùng không nhận được response hoặc hướng dẫn, hệ thống cần đường kiểm tra trạng thái và cấp lại quyền hẹp sau kiểm tra phù hợp. Không tự kích hoạt lại seed đã bị thu hồi hoặc phát lại nguyên recovery grant đã dùng.
+If a reset committed but the user never received the response or instructions, the system needs a path to check state and re-issue narrow authority after appropriate verification. Never re-enable a revoked seed or replay an already consumed recovery grant.
 
-Nếu chỉ thông báo bị lỗi, có thể retry gửi thông báo từ outbox mà không lặp lại việc xóa credential. Dữ liệu sự kiện cần tách khỏi bí mật quyền recovery.
+If only notification failed, retry delivery from the outbox without repeating credential deletion. Event data must remain separate from recovery grant secrets.
 
-Trong quy trình phân tán, có thể còn việc chờ IdP hoặc cache xác nhận hiệu lực. Trạng thái nội bộ cần thể hiện điều đó; người vận hành không được nhận một thông báo “mọi nơi đã thu hồi” chỉ vì request đầu tiên được tiếp nhận.
+In distributed processes, confirmation from an IdP or cache may still be pending. Internal state must reflect that; operators should never receive a "revoked everywhere" message just because the first request was accepted.
 
-### Kiểm toán quyết định và kết quả
+### Auditing decisions and outcomes
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```text
 event_type: MFA_RESET_APPLIED
@@ -344,51 +344,51 @@ policy_version: mfa-reset-policy-v3
 session_action: POLICY_SCOPED_REVOCATION
 ```
 
-Nên ghi được ai yêu cầu, bằng chứng được xác minh theo loại nào, ai hoặc policy nào duyệt, phạm vi thực hiện và kết quả. Không ghi token recovery, seed, OTP, mã dự phòng hoặc toàn bộ giấy tờ xác minh vào log kỹ thuật thông thường.
+Record who requested, which evidence types were verified, who or which policy approved, execution scope, and outcome. Never write recovery tokens, seeds, OTPs, backup codes, or full identity documents into routine technical logs.
 
-Nếu cần giữ hồ sơ xác minh, nó thuộc kho có mục đích, quyền truy cập và thời hạn lưu riêng. Một link tới ticket hoặc mã operation không tự chứng minh quy trình đã kiểm tra đúng.
+If verification records must be kept, they belong in a dedicated store with appropriate purpose, access rights, and retention. A ticket link or operation ID does not by itself prove the process verified things properly.
 
-Metric có thể theo dõi tỷ lệ reset theo loại luồng, số bị từ chối, thời gian đến khi đăng ký lại và lỗi lan truyền thu hồi. Nhãn metric cần hữu hạn; tránh đưa tài khoản, token hoặc bằng chứng cá nhân vào nhãn.
+Metrics can track reset rates by flow type, rejection counts, time to re-enrollment, and revocation propagation errors. Metric labels must be bounded; avoid putting accounts, tokens, or personal evidence into labels.
 
-## 12. Những tình huống cần kiểm chứng
+## 12. Scenarios to verify
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Người chưa xác thực gửi yêu cầu cho username bất kỳ | Không lập tức xóa MFA hoặc khóa tài khoản đó |
-| Phiên còn hạn nhưng thiếu bằng chứng theo policy | Không được reset chỉ dựa vào cookie |
-| Đã mất mọi phương tiện | Chuyển recovery; không giả vờ xác thực được bằng yếu tố cũ |
-| Recovery code được dùng đồng thời ở hai request | Chỉ một lần tiêu thụ có hiệu lực |
-| Client đổi tenant hoặc subject sau xác minh | Không reset tài khoản khác |
-| Client mở rộng phạm vi sau phê duyệt | Từ chối hoặc yêu cầu đánh giá lại |
-| Credential mới được thêm sau lúc chốt phạm vi | Không xóa theo snapshot cũ mà bỏ qua kiểm tra version |
-| Hai request cùng dùng quyền reset | Nhiều nhất một lần áp dụng thay đổi |
-| Hết hạn hoặc hủy quyết định trước commit | Không thực hiện |
-| Tài khoản bị đình chỉ trong lúc chờ | Không mở lại hay cấp phiên mới trái policy |
-| Xóa mọi authenticator trên tài khoản bắt buộc MFA | Giữ yêu cầu MFA và chuyển sang trạng thái thiết lập lại phù hợp |
-| Recovery grant gọi API quản trị hoặc tạo API key | Bị từ chối ngoài phạm vi |
-| TOTP seed cũ tồn tại trong cache verifier | Cơ chế thu hồi/version ngăn tiếp tục chấp nhận theo cam kết |
-| Enrollment attempt có QR/challenge được tạo trước reset | Không hoàn tất trái với trạng thái và policy mới |
-| Access token hoặc cookie thiết bị tin cậy cũ được dùng | Thực thi đúng giới hạn và hành động thu hồi đã công bố |
-| Gửi thông báo thất bại sau commit | Retry thông báo, không reset lần nữa |
-| IdP hoặc kho xác minh lỗi | Không chuyển lỗi thành quyền recovery hợp lệ |
-| Nhân viên hỗ trợ ngoài tenant được giao | Không được thực hiện dù có vai trò hỗ trợ chung |
-| Bật log, trace và công cụ hỗ trợ | Không làm lộ vật liệu authenticator hoặc recovery |
+| Unauthenticated requester submits arbitrary username | Does not immediately remove MFA or lock that account |
+| Valid session lacks policy-required evidence | Cannot reset based solely on cookie |
+| Lost all authenticators | Routes to recovery; does not pretend old factor verified |
+| Recovery code used concurrently in two requests | Only one consumption takes effect |
+| Client swaps tenant or subject after verification | Does not reset another account |
+| Client widens scope after approval | Rejected or requires re-evaluation |
+| New credential added after scope finalized | Not wiped based on stale snapshot ignoring version check |
+| Two requests use the same reset grant | At most one change application |
+| Decision expires or is cancelled before commit | Not executed |
+| Account suspended while pending | Not reopened or issued new sessions against policy |
+| Delete all authenticators on an MFA-mandatory account | Preserves MFA requirement and transitions to re-enrollment state |
+| Recovery grant calls admin API or creates API key | Denied as out of scope |
+| Old TOTP seed lingers in verifier cache | Revocation/version mechanism blocks continued acceptance per commitment |
+| Pending enrollment attempt QR/challenge created pre-reset | Cannot complete against new state and policy |
+| Old access token or trusted-device cookie used | Enforces announced limits and revocation actions |
+| Notification fails after commit | Retries notification without resetting again |
+| IdP or verification store fails | Does not convert error into valid recovery authority |
+| Support agent outside assigned tenant | Blocked despite holding generic support role |
+| Logging, tracing, and support tooling enabled | Does not leak authenticator or recovery material |
 
-Kiểm tra đồng thời cần đi qua kho dữ liệu và cơ chế giao dịch thực tế. Kiểm tra thu hồi cần đi qua đường xác minh của resource server hoặc ứng dụng đích, không chỉ đọc rằng database đã đổi một cột.
+Concurrency checks must exercise real datastores and transactional mechanisms. Revocation checks must go through the resource server or target application's verification path, not just check that a database column changed.
 
-## 13. Tình huống tổng hợp
+## 13. End-to-end scenario
 
-Một quản trị viên mất điện thoại chứa TOTP và còn một khóa bảo mật dự phòng. Thay vì tắt MFA cho toàn tài khoản, hệ thống yêu cầu xác thực phù hợp bằng phương tiện còn lại, cho phép xử lý đúng credential TOTP bị mất và áp dụng chính sách đối với các phiên liên quan.
+An administrator loses their phone containing TOTP while retaining a backup security key. Instead of disabling MFA for the whole account, the system requires appropriate authentication with the remaining key, allows handling the lost TOTP credential specifically, and applies policy to affected sessions.
 
-Nếu khóa dự phòng cũng mất, yêu cầu chuyển sang recovery dành cho tài khoản đặc quyền. Helpdesk không được thay bằng câu hỏi về phòng ban hoặc gửi link tới một email mới do người gọi cung cấp. Khi đủ bằng chứng và phê duyệt, reset được thực hiện, nhưng tài khoản vẫn giữ yêu cầu MFA.
+If the backup key is also lost, the request routes to privileged-account recovery. Helpdesk cannot substitute department questions or send a link to a new email provided by the caller. Once evidence and approvals are satisfied, the reset executes, while the account keeps its MFA requirement.
 
-Người dùng nhận quyền có giới hạn để đăng ký authenticator mới. Trong thời gian này, họ chưa thể dùng quyền quản trị để cấp thêm tài khoản hoặc tạo secret workload. Phương tiện mới chỉ hoạt động sau xác nhận, còn phiên mới được cấp theo yêu cầu xác thực hiện hành.
+The user receives limited authority to enroll a new authenticator. During this period, they cannot use administrative privileges to provision new accounts or create workload secrets. The new method becomes active only after confirmation, and new sessions are issued under active authentication requirements.
 
-Nếu sau đó phát hiện một phiên cũ đã tạo API key trong thời gian bị chiếm quyền, việc reset MFA chưa đủ để kết thúc sự cố. Nhóm vận hành cần điều tra và thu hồi artifact bị ảnh hưởng theo quy trình riêng, đồng thời bảo toàn bằng chứng kiểm toán.
+If an old session is later found to have created an API key during compromise, resetting MFA alone does not close the incident. Operations must investigate and revoke affected artifacts under separate procedures while preserving audit evidence.
 
-MFA reset được hoàn tất có kiểm soát khi hệ thống biết đúng ai được phép thực hiện, credential nào đã bị tác động, quyền đăng ký lại còn giới hạn ra sao và trạng thái truy cập nào thực sự còn hiệu lực.
+An MFA reset is executed with control when the system knows exactly who is authorized to act, which credentials were affected, how narrow re-enrollment permissions remain, and which access states truly remain valid.
 
-## Tài liệu tham khảo
+## References
 
 - [NIST SP 800-63B-4 — Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
 - [NIST SP 800-63B-4 — Loss, Theft, Damage, and Compromise](https://pages.nist.gov/800-63-4/sp800-63b.html#loss-theft-damage-and-compromise)

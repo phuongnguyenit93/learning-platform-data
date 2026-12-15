@@ -1,285 +1,285 @@
-# Mẫu hồ sơ DPIA cho dự án Java
+# DPIA Dossier Template for Java Projects
 
-## 1. DPIA trả lời những câu hỏi gì trong dự án Java?
+## 1. What Questions Does a DPIA Answer in a Java Project?
 
-Một nhóm phát triển ứng dụng Java/Spring Boot muốn bổ sung chức năng hỗ trợ khách hàng. Dịch vụ tiếp nhận tên, email liên hệ, nội dung yêu cầu và có thể chuyển phiếu đến một nhà cung cấp bên ngoài. Từng thành phần chạy tốt, nhưng điều đó chưa chứng minh cách xử lý dữ liệu phù hợp: trường nào thật sự cần, ai được xem, dữ liệu đi qua đâu, lưu bao lâu, nhà cung cấp có xử lý đúng mục đích và hậu quả gì xảy ra nếu nội dung phiếu bị lộ?
+A Java/Spring Boot development team wants to add a customer support feature. The service accepts name, contact email, inquiry content, and may forward tickets to an external vendor. Each component runs smoothly, yet that does not prove data processing is appropriate: which fields are genuinely needed, who can view them, where does data travel, how long is it kept, does the vendor process strictly within purpose, and what happens if ticket contents leak?
 
-**DPIA (Data Protection Impact Assessment)** là quy trình đánh giá tác động của hoạt động xử lý dữ liệu cá nhân đối với quyền và lợi ích của cá nhân, xác định rủi ro, lựa chọn biện pháp giảm rủi ro và ghi nhận quyết định. **PIA (Privacy Impact Assessment)** là thuật ngữ rộng hơn được sử dụng trong nhiều khuôn khổ; cách gọi, phạm vi và nghĩa vụ lập hồ sơ có thể khác nhau theo luật hoặc tổ chức.
+**DPIA (Data Protection Impact Assessment)** is the process of assessing the impact of personal data processing on individuals' rights and interests, identifying risks, selecting mitigation measures, and recording decisions. **PIA (Privacy Impact Assessment)** is a broader term used in many frameworks; naming, scope, and filing duties can differ by law or organization.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, chương **DPIA và PIA** gắn trực tiếp với toàn bộ vòng đời dữ liệu cá nhân: **xác định mục đích → tối thiểu hóa thu thập → thông báo minh bạch → kiểm soát chia sẻ và truy cập → lưu giữ và xóa → đáp ứng quyền của chủ thể dữ liệu → rà soát khi thay đổi**. DPIA là công cụ hỗ trợ Privacy by Design, giúp nhóm dự án đưa quyết định bảo vệ dữ liệu vào kiến trúc và kế hoạch triển khai.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, the **DPIA and PIA** chapter ties directly to the entire personal data lifecycle: **purpose specification → collection minimization → transparent notice → sharing and access control → retention and deletion → fulfilling data subject rights → reviewing upon change**. DPIA supports Privacy by Design, helping teams embed data protection decisions into architecture and delivery plans.
 
-Bài này cung cấp một **mẫu hồ sơ thực hành cho dự án Java**, có thể sao chép và điều chỉnh, cùng một ví dụ minh họa về Spring Boot. Đây là mẫu kỹ thuật/đào tạo; nó **không tự động thay thế biểu mẫu, quy trình thẩm định hoặc yêu cầu nộp hồ sơ theo bất kỳ quy định pháp luật cụ thể nào**. Pháp chế và đầu mối bảo vệ dữ liệu phải xác định biểu mẫu, điều kiện bắt buộc, thời hạn và thẩm quyền áp dụng cho tổ chức.
+This lesson provides a **practical dossier template for Java projects**, ready to copy and adapt, alongside an illustrative Spring Boot example. It is a technical/training template; it **does not automatically replace forms, review workflows, or filing duties under any specific law**. Legal and data protection leads must determine applicable forms, mandatory conditions, deadlines, and authority for the organization.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định khi nào dự án Java nên được sàng lọc để thực hiện DPIA và cách ghi căn cứ.
-- Lập bản đồ luồng dữ liệu qua Controller, Service, Database, queue, log, cache, backup và nhà cung cấp.
-- Điền một mẫu DPIA với thông tin mục đích, dữ liệu, vai trò, thời hạn, quyền truy cập, chuyển giao và quyền của cá nhân.
-- Đánh giá rủi ro đối với con người, lập kế hoạch xử lý và ghi rủi ro tồn dư.
-- Liên kết kết luận DPIA với thay đổi code, cấu hình, kiểm thử và bằng chứng nghiệm thu.
-- Tổ chức rà soát, phê duyệt và cập nhật DPIA khi hệ thống thay đổi.
+- Identify when a Java project should be screened for a DPIA and how to document the rationale.
+- Map data flows through Controller, Service, Database, queues, logs, caches, backups, and vendors.
+- Complete a DPIA template with purposes, data, roles, retention, access rights, transfers, and individual rights.
+- Assess risks to people, plan treatment, and record residual risk.
+- Link DPIA conclusions to code changes, configs, tests, and acceptance evidence.
+- Organize review, approval, and DPIA updates when systems change.
 
-## 2. Khi nào cần sàng lọc hoặc thực hiện DPIA?
+## 2. When Is Screening or a DPIA Needed?
 
-Việc một dự án sử dụng Java hay Spring Boot **không tự tạo ra nghĩa vụ DPIA**. Điều cần xem xét là bản chất, phạm vi, mục đích và rủi ro của hoạt động xử lý dữ liệu.
+Using Java or Spring Boot **does not by itself create a DPIA obligation**. What matters is the nature, scope, purpose, and risks of the data processing activity.
 
-Những dấu hiệu đáng sàng lọc gồm:
+Indicators warranting screening include:
 
-| Dấu hiệu | Câu hỏi cần đặt |
+| Indicator | Question to Ask |
 | --- | --- |
-| Xử lý dữ liệu có tính nhạy cảm hoặc dữ liệu trẻ em | Hậu quả nếu bị tiết lộ hoặc dùng sai mục đích là gì? |
-| Thu thập/giám sát hành vi trên quy mô lớn | Có thể theo dõi hoặc suy luận thông tin riêng tư của từng cá nhân không? |
-| Kết hợp nhiều nguồn dữ liệu | Việc liên kết có tạo thông tin mới hoặc khả năng tái nhận diện ngoài kỳ vọng không? |
-| Profiling, chấm điểm hoặc quyết định tự động | Kết quả có thể ảnh hưởng đáng kể tới cá nhân, và họ có cơ chế giải thích/đối soát không? |
-| Công nghệ mới hoặc phương pháp xử lý chưa kiểm chứng | Có loại dữ liệu hoặc rủi ro mới nào phát sinh? |
-| Chia sẻ cho nhiều đơn vị, nhà cung cấp hoặc chuyển dữ liệu qua biên giới | Vai trò xử lý, mục đích riêng, giới hạn sử dụng và khả năng xóa có rõ không? |
-| Dữ liệu được lưu dài hạn hoặc được dùng cho mục đích thứ cấp | Có vượt quá thời gian và mục đích ban đầu không? |
-| Thay đổi lớn về API, lưu trữ hoặc quyền truy cập | Một nhóm người dùng mới có thể xem hoặc xuất dữ liệu không? |
+| Processing sensitive data or children's data | What are the consequences if exposed or misused? |
+| Large-scale behavioral collection/monitoring | Can individuals be tracked or private info inferred? |
+| Combining multiple data sources | Does linkage create new info or unexpected re-identification? |
+| Profiling, scoring, or automated decisions | Can outputs significantly affect individuals, and do they have explanation/review mechanisms? |
+| New technologies or unverified processing methods | What new data types or risks emerge? |
+| Sharing with many entities, vendors, or cross-border transfers | Are processing roles, own purposes, usage limits, and deletability clear? |
+| Long-term data storage or secondary uses | Does it exceed original duration and purpose? |
+| Major changes to APIs, storage, or access permissions | Can a new user group view or export data? |
 
-**Quy trình sàng lọc:** mô tả hoạt động xử lý → rà soát yêu cầu pháp luật và chính sách → nhận diện dấu hiệu rủi ro → quyết định cần DPIA chính thức, đánh giá tương đương hay giải trình vì sao chưa cần → lưu quyết định cùng người phê duyệt và thời điểm xem xét lại.
+**Screening workflow:** describe processing activity → review legal and policy requirements → spot risk indicators → decide if formal DPIA, equivalent assessment, or justification why not yet needed is required → save decision with approver and review milestone.
 
-Không mặc nhiên kết luận một dự án rủi ro thấp chỉ vì lượng người dùng hiện tại nhỏ. Dữ liệu cực kỳ nhạy cảm hoặc tác động nghiêm trọng tới một nhóm ít người vẫn có thể cần đánh giá sâu. Ngược lại, không phải ứng dụng nào có email liên hệ cũng luôn cần cùng một quy trình mức cao.
+Do not assume a project is low risk merely because current user volume is small. Extremely sensitive data or severe impacts on a small group may still need deep assessment. Conversely, not every app holding a contact email always needs the same heavyweight workflow.
 
-## 3. Xác định ranh giới đánh giá và người chịu trách nhiệm
+## 3. Defining Assessment Boundaries and Accountable Owners
 
-Trước khi điền hồ sơ, cần thống nhất **đơn vị đánh giá**: một tính năng, một luồng xử lý, một sản phẩm hay một thay đổi trong hệ thống hiện tại. Đặt ranh giới quá hẹp dễ bỏ sót các hệ thống downstream; đặt quá rộng gây khó chỉ ra hành động và chủ sở hữu cụ thể.
+Before filling out the dossier, align on the **unit of assessment**: a feature, a processing flow, a product, or a change to an existing system. Setting boundaries too narrow easily misses downstream systems; setting them too broad makes concrete actions and owners hard to assign.
 
-Với một dự án Java, nên lập danh sách:
+For a Java project, list:
 
-- Dịch vụ Java và API liên quan, cùng mục đích xử lý tại từng service.
-- Cơ sở dữ liệu, search index, cache, object storage, event bus và hệ thống phân tích.
-- Giao diện web/mobile, công cụ hỗ trợ, hệ thống quản trị và bản xuất.
-- Nhà cung cấp, tích hợp ngoài, nhà thầu phụ, bên nhận dữ liệu.
-- Nơi đặt hệ thống, vùng lưu trữ, điểm chuyển dữ liệu và sao lưu.
-- Những dữ liệu hệ thống **nhận, tạo, suy luận, thay đổi, chia sẻ và xóa**.
+- Java services and related APIs, with processing purposes at each service.
+- Databases, search indexes, caches, object storage, event buses, and analytics systems.
+- Web/mobile UIs, support tools, admin consoles, and exports.
+- Vendors, external integrations, subprocessors, data recipients.
+- Hosting locations, storage regions, data transfer points, and backups.
+- Data the system **receives, generates, infers, alters, shares, and deletes**.
 
-Một trách nhiệm mẫu:
+Sample responsibility assignment:
 
-| Vai trò | Việc cần thực hiện |
+| Role | Tasks to Execute |
 | --- | --- |
-| Product Owner / Business Owner | Mô tả mục đích, tính cần thiết, lợi ích, phạm vi dữ liệu, trường hợp sử dụng |
-| Tech Lead / Java Architect | Vẽ luồng dữ liệu, mô tả kiến trúc và kiểm soát kỹ thuật |
-| Data Owner | Xác nhận nguồn dữ liệu, loại trường, quyền truy cập, retention và bên nhận |
-| Security Engineer | Phân tích kịch bản rủi ro, kiểm soát truy cập, mã hóa, giám sát và bằng chứng kiểm thử |
-| Privacy/DPO hoặc đầu mối phụ trách | Đánh giá rủi ro đối với cá nhân, minh bạch, quyền dữ liệu và chất lượng hồ sơ |
-| Legal / Compliance | Xác định nghĩa vụ áp dụng, căn cứ xử lý, yêu cầu đặc thù và điều kiện tham vấn |
-| Vendor/Procurement Owner | Đánh giá hợp đồng, bên xử lý, nhà thầu phụ và cam kết xóa dữ liệu |
-| Người có thẩm quyền phê duyệt | Quyết định mở triển khai, bổ sung kiểm soát, chấp nhận/chuyển cấp rủi ro tồn dư theo quy trình |
+| Product Owner / Business Owner | Describe purpose, necessity, benefits, data scope, use cases |
+| Tech Lead / Java Architect | Map data flows, describe architecture and technical controls |
+| Data Owner | Confirm data sources, field types, access rights, retention, and recipients |
+| Security Engineer | Analyze risk scenarios, access controls, encryption, monitoring, and test evidence |
+| Privacy/DPO or equivalent lead | Assess risks to individuals, transparency, data rights, and dossier quality |
+| Legal / Compliance | Determine applicable obligations, processing basis, special rules, and consultation terms |
+| Vendor/Procurement Owner | Assess contracts, processors, subprocessors, and deletion commitments |
+| Approving authority | Decide launch clearance, added controls, residual risk acceptance/escalation per workflow |
 
-Một người có thể kiêm nhiệm tùy quy mô tổ chức, nhưng không được bỏ trống trách nhiệm kiểm tra độc lập đối với thay đổi có rủi ro cao.
+One person may wear multiple hats depending on org size, yet independent review duties for high-risk changes must never be left blank.
 
-## 4. Cấu trúc một hồ sơ DPIA có thể dùng được
+## 4. Structure of a Usable DPIA Dossier
 
-Một hồ sơ thực hành nên gồm các phần:
+A practical dossier should cover:
 
-1. **Thông tin quản trị và trạng thái đánh giá:** mã hồ sơ, dự án, phiên bản, người sở hữu, phạm vi, thời điểm.
-2. **Mục đích, tính cần thiết, căn cứ:** mỗi mục đích gắn với nhóm dữ liệu và thao tác.
-3. **Sơ đồ luồng và danh mục dữ liệu:** từ nguồn đến nơi lưu, bên nhận và các bản sao.
-4. **Chủ thể dữ liệu, quy mô và yếu tố nhạy cảm:** người dùng, trẻ em, nhân viên, khách hàng, đối tượng dễ bị tổn thương nếu có.
-5. **Tính tương xứng và phương án ít xâm nhập:** dữ liệu có thực sự cần? Có thể dùng trạng thái/giá trị tổng hợp không?
-6. **Cơ chế minh bạch và quyền của cá nhân:** thông báo, lựa chọn, yêu cầu truy cập/sửa/xóa và ngoại lệ.
-7. **Rủi ro và biện pháp:** kịch bản, tác hại, khả năng xảy ra, kiểm soát, chủ sở hữu, mức rủi ro tồn dư.
-8. **Bằng chứng triển khai và kế hoạch hành động:** link yêu cầu, thay đổi code, test, hợp đồng, quy trình.
-9. **Quyết định, phê duyệt và lịch rà soát:** điều kiện trước phát hành, phần còn mở, mốc đánh giá lại.
+1. **Governance info and assessment status:** dossier ID, project, version, owner, scope, timestamp.
+2. **Purpose, necessity, basis:** each purpose tied to data groups and operations.
+3. **Flow diagrams and data inventory:** from source to storage, recipients, and copies.
+4. **Data subjects, scale, and sensitivity:** users, children, employees, customers, vulnerable subjects if any.
+5. **Proportionality and less intrusive options:** is data truly needed? Can status/aggregated values suffice?
+6. **Transparency and individual rights:** notices, choices, access/rectification/deletion requests, and exceptions.
+7. **Risks and measures:** scenarios, harms, likelihood, controls, owners, residual risk levels.
+8. **Implementation evidence and action plan:** requirement links, code changes, tests, contracts, procedures.
+9. **Decisions, approvals, and review schedule:** pre-release conditions, open items, re-assessment milestones.
 
-Các phần này có thể được bổ sung trường khi luật, chính sách công ty hoặc loại dịch vụ yêu cầu. Một sơ đồ kiến trúc hoặc bảng test **chưa phải một DPIA hoàn chỉnh** nếu thiếu đánh giá tác động đối với người dùng và quyết định quản trị.
+Sections may add fields when laws, company policies, or service types demand. An architecture diagram or test table alone **is not a complete DPIA** if it lacks individual impact assessment and governance decisions.
 
-## 5. Mẫu hồ sơ DPIA điền trực tiếp
+## 5. Fill-In-the-Blank DPIA Dossier Template
 
-Sao chép mẫu dưới đây thành hồ sơ riêng cho **từng phạm vi xử lý đã xác định**. Các mục trong dấu ngoặc vuông là chỗ cần thay bằng dữ liệu đã xác minh; không giữ nguyên chúng trong hồ sơ được phê duyệt.
+Copy the template below into a dedicated dossier for **each defined processing scope**. Bracketed items are placeholders to replace with verified data; never leave placeholders in an approved dossier.
 
-### Phần A — Thông tin chung
+### Section A — General Information
 
-| Trường | Thông tin cần điền |
+| Field | Information to Complete |
 | --- | --- |
-| Mã DPIA / phiên bản | [DPIA-ID] / [v1.0] |
-| Tên dự án / hệ thống | [Tên hệ thống Java / tính năng] |
-| Mô tả ngắn | [Vấn đề cần giải quyết và người dùng] |
-| Phạm vi | [Các xử lý / module / API / bên nhận nằm trong đánh giá] |
-| Ngoài phạm vi | [Phần nào đã có hồ sơ khác; dẫn chiếu rõ] |
-| Đơn vị quyết định mục đích | [Tên tổ chức và vai trò theo hoạt động thực tế] |
-| Các bên xử lý / bên nhận | [Tên, vai trò, hợp đồng / phụ lục tương ứng] |
-| Người sở hữu nghiệp vụ | [Vai trò hoặc tên người phụ trách nội bộ] |
-| Người sở hữu kỹ thuật | [Vai trò và nhóm phụ trách] |
-| Đầu mối bảo vệ dữ liệu | [Vai trò / nhóm] |
-| Trạng thái | [Draft / In review / Approved with actions / Approved / Reassessment required] |
-| Ngày tạo, ngày cập nhật | [YYYY-MM-DD] |
-| Mốc dự kiến phát hành | [YYYY-MM-DD] |
-| Hồ sơ / quyết định liên quan | [Risk register, policy, kiến trúc, hợp đồng, kết quả review] |
+| DPIA ID / version | [DPIA-ID] / [v1.0] |
+| Project / system name | [Java system / feature name] |
+| Short description | [Problem solved and users] |
+| In scope | [Processes / modules / APIs / recipients covered] |
+| Out of scope | [Parts covered by other dossiers; cross-reference clearly] |
+| Entity deciding purposes | [Organization name and role in actual operations] |
+| Processors / recipients | [Names, roles, corresponding contracts / addenda] |
+| Business owner | [Internal role or accountable person] |
+| Technical owner | [Role and engineering team] |
+| Data protection contact | [Role / team] |
+| Status | [Draft / In review / Approved with actions / Approved / Reassessment required] |
+| Created date, updated date | [YYYY-MM-DD] |
+| Target release milestone | [YYYY-MM-DD] |
+| Related records / decisions | [Risk register, policy, architecture, contracts, review outcomes] |
 
-### Phần B — Mục đích và căn cứ xử lý
+### Section B — Purposes and Processing Basis
 
-| ID mục đích | Mục đích cụ thể | Tập dữ liệu cần | Nhóm cá nhân | Căn cứ/nghĩa vụ áp dụng | Có cách ít dữ liệu hơn? |
+| Purpose ID | Specific Purpose | Required Dataset | Subject Group | Applicable Basis / Duty | Lower-Data Option Available? |
 | --- | --- | --- | --- | --- | --- |
-| P-01 | [Ví dụ: tạo và xử lý phiếu hỗ trợ] | [Tên hiển thị, email, nội dung yêu cầu] | [Người dùng] | [Xác định với pháp chế] | [Dùng ID thay email trong xử lý nội bộ] |
-| P-02 | [Ví dụ: phát hiện truy cập trái phép] | [ActorRef, action, outcome, timestamp] | [Người dùng/nhân viên] | [Xác định với pháp chế] | [Không ghi body của request] |
+| P-01 | [E.g.: create and handle support tickets] | [Display name, email, inquiry text] | [Users] | [Confirm with legal] | [Use ID instead of email internally] |
+| P-02 | [E.g.: detect unauthorized access] | [ActorRef, action, outcome, timestamp] | [Users/staff] | [Confirm with legal] | [Do not log request body] |
 
-Mỗi dòng phải trả lời câu hỏi **vì sao cần trường này, trong hành động này**. Không dùng các cụm chung chung như “nâng cao trải nghiệm”, “cho tương lai” hoặc “phục vụ AI” mà không xác định cách xử lý và lợi ích thực tế.
+Each row must answer **why this field is needed, in this operation**. Avoid vague phrases like "improve experience," "for future use," or "for AI" without specifying processing mechanics and concrete benefit.
 
-### Phần C — Danh mục trường dữ liệu
+### Section C — Data Field Inventory
 
-| Dữ liệu | Nguồn | Mức nhận diện / nhạy cảm | Thu thập hay phát sinh? | Trường nào cần hiển thị? | Retention / điểm bắt đầu | Hạn chế đặc biệt |
+| Data | Source | Identifiability / Sensitivity | Collected or Generated? | Who Needs Visibility? | Retention / Start Point | Special Restrictions |
 | --- | --- | --- | --- | --- | --- | --- |
-| [Ví dụ: contactEmail] | [Người dùng] | [Nhận diện trực tiếp] | [Thu thập] | [Chỉ với người hỗ trợ có quyền] | [Theo chính sách được duyệt] | [Mask trên danh sách] |
-| [Ví dụ: caseId] | [Ứng dụng] | [Có thể liên kết tới cá nhân] | [Phát sinh] | [Phục vụ xử lý phiếu] | [Theo vòng đời phiếu] | [Không dùng làm ID công khai đoán được] |
-| [Ví dụ: messageBody] | [Người dùng] | [Có thể chứa dữ liệu nhạy cảm không định trước] | [Thu thập] | [Chỉ người xử lý] | [Có hạn và quy tắc xóa] | [Không log hoặc gửi analytics] |
+| [E.g.: contactEmail] | [User] | [Directly identifiable] | [Collected] | [Authorized support staff only] | [Per approved policy] | [Mask in list views] |
+| [E.g.: caseId] | [Application] | [Linkable to individual] | [Generated] | [For ticket processing] | [Per ticket lifecycle] | [Do not use guessable public IDs] |
+| [E.g.: messageBody] | [User] | [May contain unintended sensitive data] | [Collected] | [Assigned handler only] | [Bounded with deletion rules] | [Do not log or send to analytics] |
 
-Với các ô chưa xác định, ghi **TBD + owner + hạn xác định**. Không dùng “không có rủi ro” thay cho dữ liệu chưa được kiểm kê. Cần tính đến **dữ liệu dẫn xuất** như điểm rủi ro, phân khúc, trạng thái xác minh và lịch sử thao tác, vì chúng cũng có thể liên kết tới cá nhân.
+For undetermined cells, write **TBD + owner + target date**. Never write "no risk" in place of uninventoried data. Account for **derived data** like risk scores, segments, verification states, and action histories, as they too can link to individuals.
 
-### Phần D — Luồng xử lý, lưu trữ và chia sẻ
+### Section D — Processing Flows, Storage, and Sharing
 
-Ghi ít nhất các luồng sau: người dùng → API → service → database; service → queue/consumer; service → bên thứ ba; application → log/APM; database → backup; database → export; người dùng → quy trình thực hiện quyền; dữ liệu → kết thúc thời hạn lưu giữ.
+Document at least these flows: user → API → service → database; service → queue/consumer; service → third party; application → logs/APM; database → backup; database → export; user → rights-execution workflow; data → end of retention period.
 
-| Luồng | Bên gửi → bên nhận | Trường dữ liệu | Mục đích | Vị trí / quyền truy cập | Biện pháp bảo vệ | Quy tắc xóa |
+| Flow | Sender → Recipient | Data Fields | Purpose | Location / Access Rights | Safeguards | Deletion Rules |
 | --- | --- | --- | --- | --- | --- | --- |
-| F-01 | [Client → API] | [Trường tối thiểu] | [P-01] | [Vùng triển khai] | [TLS, authentication, validation] | [Không lưu ở gateway nếu không cần] |
-| F-02 | [API → DB] | [Danh sách trường] | [P-01] | [Vùng/cluster] | [Encryption, RBAC] | [Retention job] |
-| F-03 | [Service → Vendor] | [Trường được phép] | [Mục đích] | [Địa điểm/bên nhận] | [Hợp đồng, scope, mã hóa] | [Vendor deletion procedure] |
-| F-04 | [Service → Log/APM] | [Mã sự kiện/ID hạn chế] | [P-02] | [Log platform] | [Redaction, hạn truy cập] | [TTL log] |
+| F-01 | [Client → API] | [Minimal fields] | [P-01] | [Deployment region] | [TLS, authentication, validation] | [Do not store at gateway if unneeded] |
+| F-02 | [API → DB] | [Field list] | [P-01] | [Region/cluster] | [Encryption, RBAC] | [Retention job] |
+| F-03 | [Service → Vendor] | [Permitted fields] | [Purpose] | [Location/recipient] | [Contract, scope, encryption] | [Vendor deletion procedure] |
+| F-04 | [Service → Log/APM] | [Event code/restricted IDs] | [P-02] | [Log platform] | [Redaction, access bounds] | [Log TTL] |
 
-Không chỉ mô tả lưu trữ chính; nhiều sự cố quyền riêng tư xuất phát từ **log, bản xuất, công cụ phân tích, cache và sao lưu**, nơi chính sách thường không được áp đồng bộ.
+Do not describe primary storage alone; many privacy incidents originate in **logs, exports, analytics tools, caches, and backups**, where policies are often applied inconsistently.
 
-### Phần E — Quyền riêng tư và tính tương xứng
+### Section E — Privacy and Proportionality
 
-Điền câu trả lời cùng bằng chứng:
+Provide answers with evidence:
 
-1. Người dùng được thông báo **những loại dữ liệu nào, mục đích gì, bên nhận nào, thời hạn nào**? [URL hoặc tài liệu]
-2. Trường nào có thể bỏ, che hoặc thay bằng mã tham chiếu / trạng thái? [Phân tích]
-3. Có dữ liệu trẻ em, dữ liệu đặc biệt nhạy cảm hoặc nhóm dễ bị tổn thương không? [Có/Không/Chưa rõ + căn cứ]
-4. Mọi mục đích mới có được đánh giá tách biệt với mục đích thu thập ban đầu không? [Cơ chế]
-5. Người dùng thực hiện quyền truy cập, sửa, xóa, rút lại đồng ý hoặc quyền khác theo luật áp dụng bằng cách nào? [Đầu mối/luồng]
-6. Trường hợp phải giữ dữ liệu do nghĩa vụ hợp lệ được xử lý, hạn chế truy cập và giải thích ra sao? [Quy trình]
-7. Nhà cung cấp có dùng dữ liệu cho mục đích riêng hoặc chuyển cho bên khác không? [Hợp đồng/đánh giá]
-8. Có phương án xử lý ít xâm nhập hơn nhưng vẫn đạt mục đích không? [Vì sao chọn/bỏ]
+1. Which **data categories, purposes, recipients, and durations** are users notified of? [URL or doc]
+2. Which fields can be dropped, masked, or replaced with reference codes / statuses? [Analysis]
+3. Are children's data, particularly sensitive data, or vulnerable groups involved? [Yes/No/Unclear + rationale]
+4. Are new purposes evaluated separately from original collection purposes? [Mechanism]
+5. How do users exercise rights of access, rectification, erasure, consent withdrawal, or other rights under applicable law? [Contact/flow]
+6. When data must be kept due to valid obligations, how is processing restricted, access limited, and explained? [Workflow]
+7. Does the vendor use data for its own purposes or transfer it to others? [Contract/assessment]
+8. Is there a less intrusive processing option that still meets the purpose? [Why chosen/rejected]
 
-### Phần F — Bảng rủi ro và kế hoạch biện pháp
+### Section F — Risk Table and Mitigation Plan
 
-| Risk ID | Kịch bản và dữ liệu | Tác hại có thể đến với cá nhân | Khả năng | Mức hậu quả | Biện pháp | Chủ sở hữu | Rủi ro tồn dư | Bằng chứng |
+| Risk ID | Scenario and Data | Potential Harm to Individuals | Likelihood | Consequence | Safeguards | Owner | Residual Risk | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| R-01 | [Ví dụ: API lộ nội dung phiếu cho tenant khác] | [Tiết lộ thông tin riêng tư] | [1–5] | [1–5] | [Tenant isolation, field policy, test] | [Role] | [Theo đánh giá] | [Link test] |
-| R-02 | [Ví dụ: request body bị log] | [Lộ nội dung nhạy cảm trong hệ thống log] | [1–5] | [1–5] | [Redaction/allowlist] | [Role] | [Theo đánh giá] | [Log audit] |
+| R-01 | [E.g.: API leaks ticket content to another tenant] | [Disclosure of private info] | [1–5] | [1–5] | [Tenant isolation, field policy, tests] | [Role] | [Per assessment] | [Test link] |
+| R-02 | [E.g.: request body logged] | [Sensitive content exposed in log systems] | [1–5] | [1–5] | [Redaction/allowlist] | [Role] | [Per assessment] | [Log audit] |
 
-Mỗi rủi ro cần mô tả rõ **nguyên nhân → sự kiện → tác hại tới con người → biện pháp → điều kiện nghiệm thu**. Không chỉ ghi “data leak: high” vì không đủ để quyết định thay đổi kiến trúc.
+Each risk must clearly describe **cause → event → human harm → safeguard → acceptance criteria**. Never just write "data leak: high," as that cannot guide architectural changes.
 
-### Phần G — Quyết định và theo dõi
+### Section G — Decisions and Monitoring
 
-| Mục | Điền |
+| Item | Entry |
 | --- | --- |
-| Rủi ro tồn dư đáng kể | [Danh sách Risk ID và lý do] |
-| Hành động phải hoàn thành trước phát hành | [Action ID / owner / deadline] |
-| Hành động theo dõi sau phát hành | [Action ID / owner / kiểm tra hiệu lực] |
-| Cần tham vấn hoặc chuyển cấp? | [Căn cứ, cấp có thẩm quyền, quyết định] |
-| Người rà soát độc lập | [Role / ngày / kết luận] |
-| Người chấp thuận | [Role / ngày / điều kiện] |
-| Kết luận trạng thái | [Không cho phát hành / Cho phát hành có điều kiện / Đạt yêu cầu] |
-| Ngày rà soát tiếp | [Ngày hoặc trigger sự kiện] |
+| Significant residual risks | [List of Risk IDs and rationale] |
+| Actions required prior to release | [Action ID / owner / deadline] |
+| Post-release monitoring actions | [Action ID / owner / effectiveness check] |
+| Consultation or escalation needed? | [Basis, authority tier, decision] |
+| Independent reviewer | [Role / date / conclusion] |
+| Approver | [Role / date / conditions] |
+| Status conclusion | [Blocked / Conditionally cleared / Meets requirements] |
+| Next review date | [Date or event trigger] |
 
-Đây là **mẫu một hồ sơ có thể điền**, không phải chữ ký phê duyệt mặc định. Nếu còn rủi ro nghiêm trọng chưa có kiểm soát, không chỉ chuyển trạng thái sang Approved để đáp ứng tiến độ.
+This is a **fillable dossier template**, not a default approval signature. If severe risks lack controls, do not flip status to Approved simply to hit deadlines.
 
-## 6. Ví dụ điền mẫu: ứng dụng hỗ trợ học viên viết bằng Java
+## 6. Completed Example: Student Support Java Application
 
-Xét một **hệ thống giả định** tên **EduCare Support**, sử dụng Java 21, Spring Boot, PostgreSQL, Redis và hàng đợi sự kiện. Người dùng tạo phiếu hỗ trợ; nhân viên hỗ trợ được phân công xem và trả lời; hệ thống gửi thông báo đến email. Một số nội dung do người dùng nhập có thể chứa thông tin riêng tư.
+Consider a **hypothetical system** called **EduCare Support**, built with Java 21, Spring Boot, PostgreSQL, Redis, and an event queue. Users create support tickets; assigned support staff view and reply; the system sends email notifications. Some user-entered contents may contain private information.
 
-**Mục đích P-01:** tiếp nhận và xử lý yêu cầu. **Mục đích P-02:** giám sát truy cập sai quyền. Giả sử có một dịch vụ gửi email bên ngoài cần nhận địa chỉ email và nội dung thông báo tối thiểu. Các con số, vai trò và quyết định trong ví dụ chỉ phục vụ học tập, chưa đại diện cho chính sách của một tổ chức thực tế.
+**Purpose P-01:** intake and resolve inquiries. **Purpose P-02:** monitor unauthorized access. Suppose an external email vendor needs recipient email and minimal notification content. Numbers, roles, and decisions in the example are strictly for learning, not representing a real organization's policies.
 
-### 6.1. Sơ đồ luồng dữ liệu
+### 6.1. Data Flow Diagram
 
 ~~~mermaid
 flowchart LR
-    U[Học viên / phụ huynh] -->|TLS| API[Spring Boot REST API]
-    API --> AUTH[AuthN + AuthZ theo phiếu/tenant]
+    U[Student / parent] -->|TLS| API[Spring Boot REST API]
+    API --> AUTH[AuthN + AuthZ per ticket/tenant]
     AUTH --> S[Ticket Service]
     S --> DB[(PostgreSQL: ticket)]
-    S --> Q[Queue: event tối thiểu]
+    S --> Q[Queue: minimal event]
     Q --> N[Notification Service]
     N --> V[Email vendor]
-    API -.-> LOG[Security audit: mã sự kiện]
-    S -.-> CACHE[(Redis: cache ngắn hạn)]
-    DB --> BACKUP[Backup có hạn lưu]
-    DB --> DELETE[Job retention / xóa]
+    API -.-> LOG[Security audit: event code]
+    S -.-> CACHE[(Redis: short-lived cache)]
+    DB --> BACKUP[Bounded backup]
+    DB --> DELETE[Retention / deletion job]
     DELETE --> BACKUP
 ~~~
 
-**Đọc sơ đồ:** đường DB → backup tạo một bản sao có vòng đời riêng; đường queue → email vendor là chia sẻ sang bên nhận. Các mũi tên không tự bảo đảm tính hợp pháp; mỗi luồng cần chính sách, phân quyền, hạn lưu và trách nhiệm xác minh thực tế.
+**Reading the diagram:** the DB → backup path creates a copy with its own lifecycle; queue → email vendor is sharing with a recipient. Arrows do not guarantee legality; each flow requires policy, authorization, retention limits, and practical verification duties.
 
-### 6.2. Danh mục dữ liệu ví dụ
+### 6.2. Example Data Inventory
 
-| Trường | Mục đích | Lộ diện cho ai | Thiết kế giảm rủi ro |
+| Field | Purpose | Visible To | Risk-Reduction Design |
 | --- | --- | --- | --- |
-| ticketId | Tra cứu và liên kết phiếu | Người gửi, người xử lý có quyền | ID khó đoán; luôn kiểm tra quyền bản ghi |
-| requesterRef | Liên kết phiếu với tài khoản | Backend, người xử lý có quyền hạn chế | Không gửi sang vendor nếu không cần |
-| contactEmail | Gửi phản hồi/nhận tin | Dịch vụ thông báo và người xử lý liên quan | Không đưa vào analytics; masking khi hiển thị danh sách |
-| subject | Hiển thị tiêu đề phiếu | Người gửi và người xử lý | Giới hạn độ dài, hướng dẫn không nhập dữ liệu nhạy cảm |
-| messageBody | Xử lý nội dung yêu cầu | Người gửi và người xử lý được phân công | Không log request/response body; tránh đưa toàn bộ nội dung vào email |
-| status | Theo dõi trạng thái phiếu | Những người có quyền liên quan | Không dùng làm kết luận tự động nhạy cảm |
-| action/outcome/timestamp | Giải trình thao tác | Nhóm điều tra được ủy quyền | Log trường tối thiểu, retention riêng |
+| `ticketId` | Lookup and link ticket | Sender, authorized handlers | Hard-to-guess ID; always verify record permissions |
+| `requesterRef` | Link ticket to account | Backend, restricted handlers | Do not send to vendor if unneeded |
+| `contactEmail` | Send replies/notifications | Notification service and relevant handlers | Exclude from analytics; mask in list displays |
+| `subject` | Display ticket title | Sender and handlers | Cap length, advise against entering sensitive data |
+| `messageBody` | Handle inquiry content | Sender and assigned handlers | Do not log request/response bodies; avoid putting full text in email |
+| `status` | Track ticket state | Relevant authorized users | Do not use for sensitive automated conclusions |
+| `action/outcome/timestamp` | Account for actions | Authorized investigation team | Minimal log fields, separate retention |
 
-Ví dụ chính sách lưu giữ cần ghi thành quyết định cụ thể, chẳng hạn: **xóa phiếu sau khoảng thời gian đã phê duyệt tính từ lúc đóng phiếu**, trừ khi còn nghĩa vụ hợp lệ hoặc yêu cầu bảo toàn có phạm vi. Không tự chọn 30, 90 hoặc 365 ngày như một mốc “đúng luật” áp dụng cho mọi dự án. Thời hạn của cache, audit log, backup và vendor cần được lập riêng.
+For example, retention policies must state concrete decisions, such as: **delete tickets after an approved duration from ticket closure**, unless valid obligations or scoped legal holds remain. Never pick 30, 90, or 365 days as a "legally compliant" milestone applicable across all projects. Caches, audit logs, backups, and vendors need separate durations.
 
-## 7. Phân tích tính cần thiết và phương án thay thế
+## 7. Analyzing Necessity and Alternatives
 
-Một DPIA hữu ích không chỉ liệt kê các kiểm soát hiện tại mà phải đặt câu hỏi **có cách ít xâm nhập hơn không?**
+A useful DPIA does not just list current controls; it asks **is there a less intrusive way?**
 
-| Quyết định | Phương án ban đầu | Phương án giảm dữ liệu | Lý do |
+| Decision | Initial Option | Data-Minimized Option | Rationale |
 | --- | --- | --- | --- |
-| Tạo phiếu | Bắt nhập họ tên, số điện thoại, giấy tờ và email | Chỉ yêu cầu kênh liên lạc cần thiết và nội dung phiếu | Tránh thu thêm các trường không phục vụ hỗ trợ |
-| Thống kê sản phẩm | Lưu từng hành động gắn tài khoản | Đếm tổng số phiếu theo loại và ngày | Trả lời nhu cầu thống kê mà không tạo lịch sử hành vi cá nhân |
-| Tìm kiếm | Index toàn bộ nội dung cùng metadata | Chỉ index trường cần và kiểm soát tìm kiếm theo quyền | Giảm một bản sao nhạy cảm dễ bị truy vấn ngoài phạm vi |
-| Gửi email | Gửi toàn bộ messageBody | Chỉ gửi thông báo “có phản hồi mới” và link đăng nhập | Hạn chế lộ nội dung trong inbox và nhà cung cấp |
-| Log lỗi | Log mọi request body | Log mã sự kiện, correlation ID, mã lỗi | Không tạo kho thứ hai chứa nội dung riêng tư |
-| Xuất CSV | Xuất toàn bộ phiếu và email | Xuất báo cáo tổng hợp theo quyền | Giảm rủi ro chia sẻ và lưu thêm bản sao |
+| Create ticket | Force full name, phone, national ID, and email | Require only needed contact channel and inquiry content | Avoid collecting fields not serving support |
+| Product stats | Store every action tied to account | Count total tickets by category and day | Answers statistical needs without building personal behavior logs |
+| Search | Index all body text with metadata | Index only needed fields and scope search by permissions | Shrinks a sensitive copy prone to out-of-scope queries |
+| Send email | Send entire `messageBody` | Send only "new reply available" alert and login link | Limits content exposure in inboxes and email vendors |
+| Error logs | Log all request bodies | Log event codes, correlation IDs, error codes | Prevents creating a second store of private contents |
+| CSV export | Export full tickets and emails | Export aggregated reports by permission | Cuts sharing risks and extra copies |
 
-Nếu phương án ít dữ liệu không đạt mục đích, hồ sơ phải ghi **vì sao**, cùng biện pháp bù đắp. Không chỉ tick “data minimization = yes” khi API vẫn trả toàn bộ đối tượng ORM.
+If the lower-data option fails the goal, the dossier must record **why**, plus compensating measures. Never check "data minimization = yes" while APIs still return full ORM objects.
 
-## 8. Đánh giá rủi ro đối với cá nhân
+## 8. Assessing Risks to Individuals
 
-Rủi ro quyền riêng tư là nguy cơ một hoạt động xử lý gây tác hại tới **người có dữ liệu**, không chỉ là rủi ro ứng dụng bị tấn công hoặc phạt vi phạm. Các tác hại có thể gồm tiết lộ đời tư, mất kiểm soát dữ liệu, bị quấy rối, lừa đảo, phân biệt đối xử, quyết định sai ảnh hưởng quyền lợi hoặc không thể thực hiện quyền hợp lệ.
+Privacy risk is the chance a processing activity harms **people whose data is processed**, not just risks of app hacks or fines. Harms include exposure of private life, loss of data control, harassment, scams, discrimination, erroneous decisions affecting entitlements, or inability to exercise valid rights.
 
-### 8.1. Cách chấm điểm đơn giản để thảo luận
+### 8.1. Simple Scoring Approach for Discussion
 
-Một tổ chức có thể chọn thang 1–5:
+An organization may pick a 1–5 scale:
 
-| Điểm | Khả năng xảy ra | Hậu quả đối với cá nhân |
+| Score | Likelihood | Consequence to Individuals |
 | --- | --- | --- |
-| 1 | Hiếm, nhiều kiểm soát hữu hiệu | Bất tiện nhỏ, tác động ngắn hạn |
-| 2 | Khó xảy ra nhưng vẫn khả thi | Ảnh hưởng hạn chế, dễ phục hồi |
-| 3 | Có thể xảy ra trong điều kiện thực tế | Lộ thông tin hoặc mất quyền kiểm soát đáng kể |
-| 4 | Có khả năng đáng kể hoặc dấu hiệu yếu | Tổn hại nghiêm trọng, khó khắc phục |
-| 5 | Rất dễ xảy ra hoặc đã có nhiều bằng chứng | Tổn hại rất nghiêm trọng / kéo dài đối với cá nhân |
+| 1 | Rare, multiple effective controls | Minor inconvenience, short-term impact |
+| 2 | Unlikely yet feasible | Limited impact, easy recovery |
+| 3 | Possible under realistic conditions | Exposure or significant loss of control |
+| 4 | Considerable likelihood or weak signals | Severe harm, hard to remediate |
+| 5 | Very likely or ample evidence exists | Very severe / lasting harm to individuals |
 
-Ví dụ tính **điểm thảo luận = khả năng × hậu quả**, sau đó đánh giá mức ưu tiên theo ngưỡng được tổ chức phê duyệt. Đây **không phải phương pháp pháp lý hay công thức khách quan bắt buộc**. Không dùng điểm nhân đơn thuần để hạ thấp một tác hại rất nghiêm trọng chỉ vì xác suất được ước lượng nhỏ. Cần xét nhóm dễ tổn thương, tính không thể đảo ngược và độ tin cậy của dữ liệu đầu vào.
+For example, compute **discussion score = likelihood × consequence**, then prioritize per organizationally approved thresholds. This **is not a legal methodology or mandatory objective formula**. Never use simple multiplication to downplay very severe harm just because probability seems small. Weigh vulnerable groups, irreversibility, and input data reliability.
 
-### 8.2. Risk register minh họa
+### 8.2. Illustrative Risk Register
 
-| Risk ID | Kịch bản | Tác động lên cá nhân | Trước kiểm soát (K × H) | Kiểm soát và bằng chứng cần có | Sau kiểm soát (ước lượng) |
+| Risk ID | Scenario | Impact on Individuals | Pre-Control (L × C) | Controls and Needed Evidence | Post-Control (Estimated) |
 | --- | --- | --- | --- | --- | --- |
-| R-01 | IDOR: sửa ticketId xem phiếu người khác | Tiết lộ nội dung cá nhân | 4 × 4 = 16 | Tenant/owner/assignment check ở service, test âm | 2 × 4 = 8 |
-| R-02 | APM/log thu toàn bộ messageBody | Lộ nội dung qua nhóm vận hành và nhà cung cấp | 4 × 4 = 16 | Chặn logging body, redaction, rà soát thực tế | 2 × 4 = 8 |
-| R-03 | Email gửi toàn bộ nội dung phiếu | Tiết lộ qua inbox, màn hình khóa, vendor | 4 × 3 = 12 | Chỉ gửi thông báo tối thiểu + link đăng nhập | 2 × 3 = 6 |
-| R-04 | DB xóa phiếu nhưng backup có bản hết hạn quay lại | Tiếp tục lưu dữ liệu ngoài mục đích | 3 × 3 = 9 | Backup TTL, xử lý hậu restore, đối soát | 2 × 3 = 6 |
-| R-05 | Vendor dùng dữ liệu cho mục đích riêng | Theo dõi và chia sẻ ngoài mong đợi | 3 × 4 = 12 | Hợp đồng, hạn mục đích, kiểm chứng dữ liệu gửi | 2 × 4 = 8 |
+| R-01 | IDOR: tamper `ticketId` to view another's ticket | Exposure of personal contents | 4 × 4 = 16 | Tenant/owner/assignment check in service, negative tests | 2 × 4 = 8 |
+| R-02 | APM/logs capture full `messageBody` | Content exposed to ops team and vendor | 4 × 4 = 16 | Disable body logging, redaction, practical audit | 2 × 4 = 8 |
+| R-03 | Email sends full ticket content | Exposure via inbox, lock screen, vendor | 4 × 3 = 12 | Minimal notification + login link only | 2 × 3 = 6 |
+| R-04 | DB deletes ticket yet backups restore expired copies | Continued storage beyond purpose | 3 × 3 = 9 | Backup TTL, post-restore handling, reconciliation | 2 × 3 = 6 |
+| R-05 | Vendor uses data for own purposes | Unexpected tracking and sharing | 3 × 4 = 12 | Contracts, purpose caps, verify sent data | 2 × 4 = 8 |
 
-**Các điểm số này hoàn toàn giả định.** Kịch bản R-01 cần kiểm thử thật với nhiều actor, tenant và phiếu; R-02 cần kiểm tra config và đầu ra log; R-05 cần đánh giá vendor và dữ liệu được chia sẻ. Không ghi “rủi ro sau = thấp” trước khi biện pháp được triển khai và hiệu lực được xác minh.
+**These scores are purely hypothetical.** Scenario R-01 needs real tests across actors, tenants, and tickets; R-02 needs config and log output checks; R-05 needs vendor and shared-data evaluation. Never write "post-control risk = low" before safeguards are deployed and verified effective.
 
-### 8.3. Từ risk register đến hành động
+### 8.3. From Risk Register to Action
 
-| Action ID | Từ rủi ro | Hành động | Owner | Bằng chứng nghiệm thu |
+| Action ID | From Risk | Action | Owner | Acceptance Evidence |
 | --- | --- | --- | --- | --- |
-| A-01 | R-01 | Thêm quyền theo tenant, chủ phiếu và người được phân công | Java Tech Lead | API authorization integration tests |
-| A-02 | R-02 | Tắt request/response body logging và lọc telemetry | Platform/Security | Mẫu log thử nghiệm không chứa nội dung |
-| A-03 | R-03 | Thiết kế mẫu email tối thiểu | Product/Notification owner | Test email và review nội dung |
-| A-04 | R-04 | Thiết lập retention job và quy trình hậu restore | DBA/Platform | Báo cáo job, kiểm tra bản hết hạn sau restore |
-| A-05 | R-05 | Rà soát hợp đồng, nhà thầu phụ và cấu hình vendor | Privacy/Vendor owner | Quyết định vendor review, data flow được xác nhận |
+| A-01 | R-01 | Add per-tenant, ticket-owner, and assignee checks | Java Tech Lead | API authorization integration tests |
+| A-02 | R-02 | Turn off request/response body logging and filter telemetry | Platform/Security | Sample test logs free of content |
+| A-03 | R-03 | Design minimal email template | Product/Notification owner | Email tests and copy review |
+| A-04 | R-04 | Configure retention job and post-restore workflow | DBA/Platform | Job reports, verify expired records post-restore |
+| A-05 | R-05 | Review contracts, subprocessors, and vendor configs | Privacy/Vendor owner | Vendor review decision, confirmed data flow |
 
-Một hành động có thể vừa giảm xác suất xảy ra, vừa giảm quy mô tác hại. Cần mô tả **chứng cứ** thay vì chỉ dựa trên việc một ticket được chuyển sang trạng thái Done.
+One action can lower both probability and harm scale. Describe **evidence** rather than relying solely on a ticket moving to Done.
 
-## 9. Liên kết DPIA với kiến trúc Java/Spring Boot
+## 9. Connecting DPIA to Java/Spring Boot Architecture
 
-### 9.1. Ranh giới dữ liệu trong ứng dụng
+### 9.1. Data Boundaries Inside the Application
 
-Điển hình, đường đi là:
+Typically, the path is:
 
 ~~~text
 HTTP request -> Controller -> Input DTO -> Validation
@@ -291,22 +291,22 @@ HTTP request -> Controller -> Input DTO -> Validation
                       -> Audit event (fields allowlist)
 ~~~
 
-Mỗi ranh giới cần câu trả lời:
+Each boundary needs an answer:
 
-- **Controller:** nhận trường nào, có giới hạn kích thước và lọc dữ liệu ngoài dự kiến không?
-- **Service:** người gọi có quyền trên **bản ghi và trường dữ liệu** không?
-- **Repository:** query có giới hạn tenant/owner và chỉ chọn cột cần thiết không?
-- **Response mapper:** có trả một DTO theo allowlist, tránh serialize cả entity không?
-- **Event publisher:** phát những trường nào, consumer nào được phép nhận?
-- **Logging:** có vô tình đưa body, header Authorization, số giấy tờ hoặc email vào log không?
-- **Retention:** khi xóa ở DB, index/cache/backup/consumer được xử lý thế nào?
+- **Controller:** which fields accepted, are sizes capped and unexpected fields filtered?
+- **Service:** does the caller hold permissions on **the record and data fields**?
+- **Repository:** do queries scope tenant/owner and select only needed columns?
+- **Response mapper:** does it return an allowlisted DTO, avoiding serializing whole entities?
+- **Event publisher:** which fields emitted, which consumers authorized?
+- **Logging:** are bodies, `Authorization` headers, ID numbers, or emails accidentally logged?
+- **Retention:** on DB delete, how are indexes/caches/backups/consumers handled?
 
-### 9.2. Ví dụ Java: DTO tối thiểu và quyền tại server
+### 9.2. Java Example: Minimal DTO and Server-Side Authorization
 
 ~~~java
-// Ví dụ khái niệm với Java record và Spring service.
-// Các interface TicketRepository, Policy và exception
-// được triển khai phù hợp với hệ thống thực tế.
+// Conceptual example with Java record and Spring service.
+// TicketRepository, Policy, and exception interfaces
+// are implemented to match the real system.
 
 public record TicketSummary(
     String ticketId,
@@ -333,17 +333,17 @@ public class TicketQueryService {
     }
 
     public TicketSummary getSummary(CallerContext caller, String ticketId) {
-        // Tenant lấy từ principal đáng tin, không lấy từ request body.
+        // Tenant comes from trusted principal, never from request body.
         Ticket ticket = repo.findByTenantAndId(
             caller.tenantId(), ticketId
         ).orElseThrow(NotFoundException::new);
 
         if (!policy.canReadTicket(caller, ticket)) {
-            // Hợp đồng API có thể dùng 404 để hạn chế dò tồn tại bản ghi.
+            // API contract may use 404 to curb record-existence probing.
             throw new NotFoundException();
         }
 
-        // Không trả requesterEmail, messageBody, nội dung nội bộ.
+        // Do not return requesterEmail, messageBody, or internal notes.
         return new TicketSummary(
             ticket.getId(),
             ticket.getSubject(),
@@ -353,14 +353,14 @@ public class TicketQueryService {
 }
 ~~~
 
-Mã trên minh họa **kiểm soát quyền theo đối tượng và giảm dữ liệu ở response**, nhưng không đủ để tuyên bố DPIA đạt yêu cầu. Hệ thống còn cần quyền theo trường nếu có mức quyền khác nhau, bảo vệ các query/export khác, bảo mật kết nối, retention, audit, kiểm thử và đánh giá bên nhận.
+The code illustrates **object-level authorization and response minimization**, yet is insufficient to declare a DPIA satisfied. The system also needs field-level permissions if tiers differ, protection on other queries/exports, transport security, retention, auditing, tests, and recipient assessments.
 
-Nếu endpoint chỉ cần subject/status, có thể tối ưu truy vấn để repository trả đúng projection thay vì tải messageBody về memory. **Không lấy toàn bộ entity chỉ vì dễ viết code** nếu kiến trúc cho phép hạn chế ngay tại nguồn.
+If an endpoint only needs subject/status, optimize queries so the repository returns an exact projection instead of loading `messageBody` into memory. **Never fetch whole entities just for coding convenience** when architecture allows narrowing at the source.
 
-### 9.3. Ví dụ Java: API ghi chỉ chấp nhận trường được phép
+### 9.3. Java Example: Write API Accepting Only Permitted Fields
 
 ~~~java
-// Request cho hành động cụ thể, thay vì bind trực tiếp vào JPA Entity.
+// Request for a specific action, instead of binding directly to JPA Entity.
 public record UpdateTicketStatusRequest(
     @NotBlank String status
 ) {}
@@ -380,7 +380,7 @@ public class TicketController {
         @Valid @RequestBody UpdateTicketStatusRequest request,
         Authentication authentication
     ) {
-        // Lấy actor/tenant từ security principal đã xác minh.
+        // Extract actor/tenant from verified security principal.
         CallerContext caller = trustedCallerResolver.from(authentication);
         commands.changeStatus(caller, id, request.status());
         return ResponseEntity.noContent().build();
@@ -388,32 +388,32 @@ public class TicketController {
 }
 ~~~
 
-Đây là **khung mã**: các biến phụ thuộc như trustedCallerResolver và TicketCommandService phải được khai báo/cấu hình đúng. Ở production, nên cấu hình JSON deserialization từ chối thuộc tính không được phép (hoặc validate exact keys) để không âm thầm chấp nhận một request có thêm **tenantId, role hoặc ownerId**. Service phải kiểm tra policy, trạng thái chuyển đổi hợp lệ và tính nhất quán khi commit; Bean Validation không thay thế authorization.
+This is a **code skeleton**: dependencies such as `trustedCallerResolver` and `TicketCommandService` must be properly declared/configured. In production, configure JSON deserialization to reject disallowed properties (or validate exact keys) so it never silently accepts a request adding **tenantId, role, or ownerId**. Services must verify policy, valid state transitions, and commit consistency; Bean Validation does not replace authorization.
 
-**Tránh mass assignment:** không dùng entityManager.merge(requestBody) hoặc ObjectMapper chuyển request tự do thành entity có nhiều trường nhạy cảm. Quyền ghi phải đi theo **action cụ thể** và allowlist trường của action đó.
+**Avoid mass assignment:** never call `entityManager.merge(requestBody)` or `ObjectMapper` mapping free-form requests into entities with sensitive fields. Write rights must follow **specific actions** and per-action field allowlists.
 
-## 10. Privacy controls đưa vào hồ sơ như thế nào?
+## 10. How Are Privacy Controls Documented in the Dossier?
 
-Liên kết mỗi biện pháp với **rủi ro, cấu hình/đoạn triển khai và bằng chứng**.
+Link every measure to **risk, config/implementation snippet, and evidence**.
 
-| Biện pháp | Áp dụng trong dự án Java | Bằng chứng phù hợp |
+| Measure | Applied in Java Project | Suitable Evidence |
 | --- | --- | --- |
-| Tối thiểu hóa dữ liệu | DTO cho request/response, repository projection, danh sách event field | API contract, schema review, test response |
-| Quyền theo mục đích/bản ghi/trường | Spring Security + policy tại service, kiểm tra tenant và assignment | Authorization matrix, integration test, audit deny |
-| Mã hóa khi truyền và lưu | TLS, mã hóa volume/DB/object, quản lý khóa | Cấu hình hệ thống, báo cáo kiểm tra quyền khóa |
-| Giảm rò rỉ log | Không ghi body/token; sự kiện audit allowlist; filter APM | Mẫu log đã kiểm tra, cấu hình, test |
-| Quản lý secrets | Secret manager và quyền tối thiểu, xoay khóa | Quy trình xoay, policy IAM, kiểm tra không có secret trong repo |
-| Phân tách môi trường | Dữ liệu giả/đã biến đổi ở dev/test, kiểm soát đường dữ liệu | Chính sách test data, cấu hình môi trường |
-| Retention/xóa | Job có lịch, TTL cache, lifecycle backup và purge ở vendor | Kết quả job, biên bản đối soát, drill restore |
-| Quyền chủ thể dữ liệu | Endpoint/workflow truy cập, sửa, xóa và xác nhận kết quả theo luật | Ticket quy trình, test, mẫu phản hồi |
-| Quản lý bên thứ ba | DPA/điều khoản phù hợp, danh sách subprocessor, giới hạn mục đích | Vendor assessment, hợp đồng, hồ sơ chia sẻ |
-| Phát hiện và ứng phó | Alert truy cập trái quyền, runbook sự cố dữ liệu | Kết quả diễn tập, audit log, biên bản xử lý |
+| Data minimization | Request/response DTOs, repository projections, event field lists | API contracts, schema reviews, response tests |
+| Purpose/record/field permissions | Spring Security + service policy, tenant and assignment checks | Authorization matrix, integration tests, deny audits |
+| Encryption in transit and at rest | TLS, volume/DB/object encryption, key management | System configs, key-permission audit reports |
+| Log leakage reduction | No body/token logging; allowlisted audit events; APM filters | Reviewed log samples, configs, tests |
+| Secrets management | Secret manager and least privilege, key rotation | Rotation workflows, IAM policies, repo secret scans |
+| Environment isolation | Synthetic/transformed data in dev/test, data-path controls | Test data policy, environment configs |
+| Retention/deletion | Scheduled jobs, cache TTLs, backup lifecycle, and vendor purges | Job outputs, reconciliation logs, restore drills |
+| Data subject rights | Endpoints/workflows to access, fix, delete, and confirm outcomes per law | Process tickets, tests, response templates |
+| Third-party management | Appropriate DPA/terms, subprocessor lists, purpose limits | Vendor assessments, contracts, sharing records |
+| Detection and response | Unauthorized access alerts, data incident runbooks | Drill outcomes, audit logs, handling records |
 
-**Tính đúng đắn của biện pháp cần kiểm chứng.** Ghi “TLS enabled” trong DPIA không cho biết cache, vendor hoặc bản xuất có bị lộ không. Ghi “encrypted” không thay thế quyền đọc trường sau khi dữ liệu được giải mã.
+**Control soundness requires verification.** Writing "TLS enabled" in a DPIA does not say whether caches, vendors, or exports leak. Writing "encrypted" does not replace field-reading permissions once decrypted.
 
-### 10.1. Không để log trở thành kho dữ liệu thứ hai
+### 10.1. Preventing Logs from Becoming a Second Datastore
 
-Ví dụ sự kiện audit nên có dạng:
+Audit events should look like:
 
 ~~~json
 {
@@ -426,22 +426,22 @@ Ví dụ sự kiện audit nên có dạng:
 }
 ~~~
 
-Không ghi email, nội dung phiếu, password, access token hoặc toàn bộ request/response vào audit log để “tiện điều tra”. Các mã tham chiếu trong ví dụ vẫn có thể liên kết tới người; cần phân quyền, thời hạn lưu và kiểm soát chia sẻ tương ứng.
+Do not log emails, ticket bodies, passwords, access tokens, or full requests/responses "for easier debugging." Reference IDs in the example can still link to people; enforce matching authorization, retention limits, and sharing controls.
 
-### 10.2. Retention là quyết định nghiệp vụ và kỹ thuật
+### 10.2. Retention Is Both a Business and Technical Decision
 
-Với một phiếu hỗ trợ, hãy định nghĩa:
+For a support ticket, define:
 
-1. **Retention trigger:** từ thời điểm đóng phiếu, hủy tài khoản, giải quyết vụ việc hay mốc nào khác?
-2. **Retention period:** theo nghĩa vụ và mục đích được phê duyệt, không tự chọn ngẫu nhiên.
-3. **Đường xóa:** database → search index → cache → export → queue/consumer → backup → vendor.
-4. **Ngoại lệ:** tranh chấp hoặc bảo toàn có căn cứ, phạm vi hẹp, người phê duyệt, lịch rà soát.
-5. **Chứng cứ:** job hoàn thành, số bản ghi, kho đã xử lý và rủi ro còn tồn tại; tránh lưu lại payload đã xóa.
+1. **Retention trigger:** from ticket closure, account deletion, case resolution, or another milestone?
+2. **Retention period:** per approved obligations and purposes, not picked randomly.
+3. **Deletion path:** database → search index → cache → export → queue/consumer → backup → vendor.
+4. **Exceptions:** disputes or justified legal holds, narrow scope, approvers, review schedule.
+5. **Evidence:** job completion, record counts, processed stores, and remaining risks; avoid retaining deleted payloads.
 
-Trong Java, job định kỳ có thể hỗ trợ thực thi nhưng không tự chứng minh mọi bản sao đã xóa. Cần có chiến lược nhất quán khi job lỗi, retry, restore từ backup và thay đổi chính sách.
+In Java, scheduled jobs assist execution yet do not prove all copies vanished. Establish consistent strategies for job failures, retries, backup restores, and policy changes.
 
 ~~~java
-// Khung minh họa: lịch xóa phải dùng policy và cutoff tin cậy.
+// Illustrative skeleton: deletion schedule must use trusted policy and cutoff.
 @Component
 public class TicketRetentionJob {
     private final RetentionService retention;
@@ -452,93 +452,93 @@ public class TicketRetentionJob {
 
     @Scheduled(cron = "0 0 3 * * *", zone = "UTC")
     public void run() {
-        // Service phân nhóm đối tượng, kiểm tra legal hold,
-        // xử lý theo batch và đối soát các kho liên quan.
+        // Service buckets objects, checks legal holds,
+        // processes in batches, and reconciles related stores.
         retention.purgeExpiredTickets();
     }
 }
 ~~~
 
-Không coi scheduler là đủ: phải kiểm tra phân quyền của service account, tính lặp an toàn, ghi nhận lỗi, lịch backup, thời hạn nhà cung cấp và đối soát mọi nơi có dữ liệu.
+Do not treat a scheduler as enough: check service-account permissions, idempotency, error logging, backup schedules, vendor windows, and reconcile every store holding data.
 
-## 11. Minh bạch, lựa chọn và quyền của chủ thể dữ liệu
+## 11. Transparency, Choice, and Data Subject Rights
 
-Trong hồ sơ DPIA, không chỉ ghi “đã có privacy policy” mà cần đối chiếu nội dung chính sách với **hành vi thực** của ứng dụng.
+In the DPIA dossier, do not merely write "privacy policy exists"; reconcile policy text against **actual app behavior**.
 
-### Kiểm tra minh bạch
+### Transparency Check
 
-- Dịch vụ nói rõ dữ liệu thu thập là gì, cho mục đích nào và những ai có thể nhận?
-- Từng mục đích thứ cấp, như analytics, profiling hoặc quảng cáo, có được xác định rõ và có căn cứ/lựa chọn tương ứng không?
-- Chính sách có phản ánh dữ liệu **suy luận hoặc phát sinh**, không chỉ trường người dùng chủ động nhập?
-- Có nêu nguyên tắc retention và cách thực hiện quyền của cá nhân theo quy định áp dụng?
-- Nếu có dữ liệu trẻ em hoặc người cần bảo vệ đặc biệt, ngôn ngữ và quy trình có phù hợp không?
+- Does the service clearly state what data is collected, for which purposes, and who receives it?
+- Is each secondary purpose—like analytics, profiling, or advertising—clearly identified with corresponding basis/choices?
+- Does the policy reflect **inferred or generated** data, not just fields users explicitly type?
+- Are retention principles and how individuals exercise rights under applicable rules explained?
+- If children's data or persons needing special protection exist, are language and workflows appropriate?
 
-### Ma trận xử lý yêu cầu
+### Request Handling Matrix
 
-| Loại yêu cầu | Hệ thống Java cần làm gì? | Rủi ro cần đánh giá |
+| Request Type | What the Java System Must Do | Risks to Assess |
 | --- | --- | --- |
-| Truy cập | Tìm dữ liệu liên quan trong phạm vi hợp lệ, xác minh người yêu cầu phù hợp | Có thể lộ dữ liệu của người khác trong cùng phiếu |
-| Chỉnh sửa | Xác nhận và cập nhật nguồn; lan truyền thay đổi tới consumer nếu cần | Tính nhất quán và lịch sử chỉnh sửa không đúng mục đích |
-| Xóa | Xác định bản ghi/các bản sao; đối chiếu nghĩa vụ giữ hợp lệ; thực thi và đối soát | Xóa thiếu ở backup/vendor hoặc xóa chứng cứ có nghĩa vụ giữ |
-| Rút lại đồng ý | Ngừng hoạt động dựa vào sự đồng ý trong phạm vi thích hợp | SDK/server-to-server vẫn gửi sự kiện |
-| Hạn chế hoặc phản đối | Kiểm tra căn cứ và áp trạng thái xử lý phù hợp | Một service không nhận được tín hiệu hạn chế |
-| Giải thích/quyết định tự động khi áp dụng | Cung cấp thông tin phù hợp và cơ chế đánh giá lại | Không thể truy nguyên đầu vào/phiên bản mô hình |
+| Access | Locate relevant data within valid scope, properly verify requester | Could expose another person's data inside the same ticket |
+| Rectification | Verify and update source; propagate edits to consumers if needed | Consistency and off-purpose edit histories |
+| Erasure | Locate records/copies; check valid retention duties; execute and reconcile | Incomplete deletion at backups/vendors or erasing legally retained records |
+| Consent withdrawal | Halt consent-based activities within appropriate scope | SDKs/server-to-server still emitting events |
+| Restriction or objection | Verify basis and apply appropriate processing state | A service failing to receive restriction signals |
+| Explanation/automated decisions where applicable | Provide suitable info and review mechanisms | Unable to trace inputs/model versions |
 
-Không có một quy tắc toàn cầu rằng mọi yêu cầu xóa đều phải xóa ngay mọi dấu vết bất kể nghĩa vụ lưu giữ. Quy trình phải áp dụng đúng luật liên quan, ghi nhận căn cứ cho ngoại lệ và hạn chế tiếp tục sử dụng dữ liệu trong trường hợp cần giữ.
+There is no universal rule that every deletion request must immediately wipe every trace regardless of retention duties. Workflows must follow relevant law, document exception rationales, and restrict further use where retention is required.
 
-## 12. Đánh giá bên thứ ba, chuyển giao và sao lưu
+## 12. Third-Party, Transfer, and Backup Assessment
 
-Một dịch vụ Spring Boot có thể chỉ thấy API gửi email, nhưng dòng dữ liệu thực tế còn liên quan hạ tầng vendor, log của họ, bản sao và nhà thầu phụ. Hồ sơ phải xác định:
+A Spring Boot service may see only an email-sending API, yet actual data flows involve vendor infrastructure, logs, copies, and subprocessors. The dossier must clarify:
 
-- Bên nào quyết định mục đích/phương tiện; bên nào xử lý theo chỉ dẫn; có mục đích riêng của bên ngoài không.
-- Danh sách trường dữ liệu thực nhận, kể cả metadata từ request và nội dung email.
-- Nơi xử lý/lưu trữ, chuyển qua khu vực pháp lý nào, những nghĩa vụ áp dụng khi chuyển dữ liệu.
-- Hợp đồng, quyền sử dụng, kiểm soát nhà thầu phụ, thông báo sự cố, khả năng xóa và bằng chứng xóa.
-- Thời hạn lưu ở vendor, backup của vendor, bảng phân tích và dữ liệu dẫn xuất.
-- Quy trình hỗ trợ khi người dùng yêu cầu truy cập, sửa, xóa hoặc khi chấm dứt hợp đồng.
+- Who determines purposes/means; who processes on instructions; any external independent purposes.
+- List of fields actually received, including request metadata and email contents.
+- Processing/storage locations, jurisdictions crossed, transfer obligations applicable.
+- Contracts, usage rights, subprocessor controls, breach notices, deletion capability, and deletion evidence.
+- Vendor retention, vendor backups, analytics tables, and derived data.
+- Support workflows when users request access, fixes, deletion, or upon contract termination.
 
-Tài liệu API của vendor không đủ để xác nhận mọi trường họ nhận. Nên kiểm tra request thực tế tại môi trường thử nghiệm, cấu hình SDK, proxy, log, các event nền và đồng bộ server-to-server.
+Vendor API docs do not prove every field they receive. Inspect live requests in test environments, SDK configs, proxies, logs, background events, and server-to-server syncs.
 
-**Backup** cũng là một nhánh DPIA: dữ liệu cũ có thể được khôi phục sau khi đã xóa ở production. Tài liệu cần nêu cách áp lại retention và trạng thái xóa sau restore, thời hạn bản sao, quyền truy cập và khả năng kiểm chứng.
+**Backups** are also a DPIA branch: old data can return after production deletion. Docs must state how retention and deletion states reapply post-restore, copy durations, access rights, and verifiability.
 
-## 13. Bằng chứng kỹ thuật và cách gắn với Git/CI
+## 13. Technical Evidence and Git/CI Integration
 
-Hồ sơ DPIA có giá trị khi mỗi biện pháp quan trọng dẫn tới **bằng chứng có thể kiểm tra**, không phải chỉ lời hứa sẽ triển khai.
+A DPIA dossier carries value when every major measure points to **inspectable evidence**, not mere promises to implement.
 
-| Loại bằng chứng | Ví dụ | Lưu ý |
+| Evidence Type | Example | Notes |
 | --- | --- | --- |
-| Tài liệu kiến trúc | Sơ đồ luồng, bản đồ dữ liệu và trust boundary | Dùng phiên bản trùng với bản phát hành |
-| Contract | OpenAPI, JSON schema, DTO, event schema | Chứng minh trường nào được phép phát |
-| Quyền truy cập | Policy matrix, integration tests với các vai trò/tenant | Có cả trường hợp từ chối |
-| Cấu hình | TLS, encryption, cache, retention, secrets | Không chia sẻ giá trị secret trong hồ sơ |
-| Logs/telemetry | Mẫu log đã được kiểm duyệt | Bảo đảm không chứa dữ liệu thật không cần |
-| Test kết thúc vòng đời | Deletion job results, post-restore tests | Kiểm tra bản sao, không chỉ DB chính |
-| Nhà cung cấp | Vendor assessment và hợp đồng theo quyền truy cập phù hợp | Ghi owner, ngày rà soát và phạm vi |
-| Sự cố/diễn tập | Runbook, biên bản tabletop, kết quả drill | Tách dữ liệu test khỏi chứng cứ nhạy cảm |
-| Phê duyệt | Quyết định và điều kiện chấp thuận | Rõ ai chịu trách nhiệm với phần còn mở |
+| Architecture docs | Flow diagrams, data maps, and trust boundaries | Match version with release |
+| Contracts | OpenAPI, JSON schemas, DTOs, event schemas | Proves which fields may emit |
+| Access permissions | Policy matrix, integration tests across roles/tenants | Include denial cases |
+| Configs | TLS, encryption, caches, retention, secrets | Never share secret values in dossiers |
+| Logs/telemetry | Audited sample logs | Ensure no unneeded real data |
+| End-of-lifecycle tests | Deletion job results, post-restore tests | Test copies, not just primary DB |
+| Vendors | Vendor assessments and access-controlled contracts | Record owner, review date, and scope |
+| Incidents/drills | Runbooks, tabletop minutes, drill outcomes | Separate test data from sensitive evidence |
+| Approvals | Decisions and acceptance conditions | Clear who owns open items |
 
-Không sao chép thông tin cá nhân thật vào comment của pull request hoặc tệp DPIA công khai. Đường dẫn đến chứng cứ cần kiểm soát quyền truy cập, trạng thái phiên bản và vòng đời lưu trữ.
+Never copy real personal info into pull request comments or public DPIA files. Links to evidence need access controls, versioning, and storage lifecycle management.
 
-### 13.1. Bộ kiểm thử tối thiểu cho dự án Java
+### 13.1. Minimum Test Suite for Java Projects
 
-1. **Unauthorized actor:** gọi API ticket bằng người dùng khác → không nhận dữ liệu.
-2. **Cross-tenant ID:** thay ticketId của tenant khác → bị chặn tại server.
-3. **Field projection:** thêm trường nhạy cảm mới vào entity → response cũ không tự xuất trường đó.
-4. **Mass assignment:** gửi ownerId, tenantId, role trong body không đúng contract → bị từ chối, không có thay đổi.
-5. **Search/export:** thử lọc, đếm và xuất phiếu ngoài phạm vi → bị kiểm soát.
-6. **Logs:** gửi nội dung giả chứa chuỗi đánh dấu nhạy cảm → không xuất hiện trong log, APM và crash report.
-7. **Retention:** tạo dữ liệu test đã hết hạn → job xóa theo đúng chính sách và có bằng chứng.
-8. **Restore:** khôi phục backup thử nghiệm → dữ liệu đã quá hạn hoặc đã xóa hợp lệ không được đưa lại vào phục vụ.
-9. **Vendor payload:** giả lập gửi email → chỉ những trường cần cho thông báo được chuyển.
-10. **Privacy requests:** yêu cầu truy cập/sửa/xóa hợp lệ → quy trình kiểm tra quyền, các bản sao và phản hồi hoạt động.
+1. **Unauthorized actor:** call ticket API as another user → receive no data.
+2. **Cross-tenant ID:** swap `ticketId` of another tenant → blocked on server.
+3. **Field projection:** add a new sensitive field to entity → old responses do not auto-expose it.
+4. **Mass assignment:** send `ownerId`, `tenantId`, `role` in body outside contract → rejected, no state change.
+5. **Search/export:** try filtering, counting, and exporting out-of-scope tickets → controlled.
+6. **Logs:** send synthetic content with sensitive markers → absent from logs, APM, and crash reports.
+7. **Retention:** create expired test data → deletion job runs per policy with evidence.
+8. **Restore:** restore test backup → expired or validly deleted data is not reintroduced to service.
+9. **Vendor payload:** simulate sending email → only fields needed for notification transfer.
+10. **Privacy requests:** valid access/fix/delete requests → auth check, copy handling, and response workflows work.
 
-Không dùng API test chỉ kiểm tra HTTP 200 để chứng minh field-level authorization. Tối thiểu phải có **positive test** và **negative test** với dữ liệu giả và danh tính khác nhau.
+Never rely on HTTP 200 API tests alone to prove field-level authorization. Maintain at least **positive tests** and **negative tests** with synthetic data and distinct identities.
 
-### 13.2. Mã kiểm thử tích hợp minh họa
+### 13.2. Illustrative Integration Test Code
 
 ~~~java
-// Khung test Java/Spring MVC minh họa ý tưởng:
-// actor không có quyền không được nhận dữ liệu.
+// Java/Spring MVC test skeleton illustrating concept:
+// unauthorized actors must receive no data.
 
 @Test
 void anotherTenantCannotReadTicket() throws Exception {
@@ -563,100 +563,100 @@ void authorizedSummaryDoesNotLeakSensitiveFields() throws Exception {
 }
 ~~~
 
-Đây là đoạn **test minh họa**; dự án thực cần thiết lập Spring Security test, MockMvc, principal/tenant đáng tin, fixture và policy mock hoặc data integration thật. Test phải kiểm tra điều kiện phân công và tenant ở server, không chỉ tên user trong request test. Kỳ vọng 403 hoặc 404 cần nhất quán với hợp đồng API và cách tránh dò sự tồn tại của đối tượng.
+This is an **illustrative test snippet**; real projects need Spring Security test setup, MockMvc, trusted principal/tenant setup, fixtures, and policy mocks or real data integration. Tests must verify server-side assignment and tenant checks, not merely username strings in test requests. Expecting 403 or 404 must align with API contracts and object-existence probing defenses.
 
-## 14. Quản lý những rủi ro chưa thể loại bỏ
+## 14. Managing Uneliminable Risks
 
-Không phải DPIA nào cũng kết luận mức rủi ro bằng không. Ví dụ có thể còn nguy cơ người dùng tự nhập dữ liệu nhạy cảm vào ô nội dung tự do, hoặc dữ liệu đã chuyển tới hộp thư của người nhận không thể thu hồi hoàn toàn.
+Not every DPIA concludes zero risk. For instance, residual risk may persist that users type sensitive data into free-form fields, or data delivered to recipient inboxes cannot be fully recalled.
 
-Trong hồ sơ cần phân biệt:
+In the dossier, distinguish:
 
-- **Rủi ro vốn có:** giả định chưa áp biện pháp kiểm soát.
-- **Biện pháp dự kiến:** đã đưa vào kế hoạch nhưng chưa triển khai.
-- **Biện pháp đã triển khai:** có bằng chứng ở môi trường liên quan.
-- **Rủi ro tồn dư:** mức rủi ro sau biện pháp thực sự hữu hiệu, cùng bất định còn lại.
-- **Quyết định quản trị:** cho phép triển khai, triển khai có điều kiện, hoãn, thay đổi thiết kế hoặc chuyển cấp/tham vấn theo yêu cầu áp dụng.
+- **Inherent risk:** assuming no controls applied yet.
+- **Planned measures:** scheduled in plan yet unimplemented.
+- **Implemented measures:** evidenced in relevant environments.
+- **Residual risk:** risk level after genuinely effective controls, plus remaining uncertainty.
+- **Governance decision:** approve launch, conditional launch, postpone, redesign, or escalate/consult per applicable rules.
 
-Không được tự động xem “có Encryption + RBAC” là đã giảm mọi rủi ro xuống thấp. Ví dụ RBAC không giải quyết việc người dùng đã được cấp quyền nhưng export quá nhiều dữ liệu; mã hóa không xóa được bản sao đã gửi nhầm đến người nhận.
+Never assume "Encryption + RBAC" automatically reduces all risks to low. For example, RBAC does not stop authorized users from bulk-exporting excessive data; encryption cannot erase copies mis-sent to recipients.
 
-Khi luật áp dụng yêu cầu tham vấn cơ quan có thẩm quyền hoặc không cho phép tiếp tục xử lý trong tình huống rủi ro cao chưa được giảm phù hợp, phải thực hiện đúng quy trình trước khi triển khai. Bài học này không xác định thay các ngưỡng pháp lý cụ thể.
+When applicable law requires consulting supervisory authorities or prohibits continuing under unmitigated high risk, complete proper procedures before deployment. This lesson does not define specific statutory thresholds.
 
-## 15. Quy trình phê duyệt và rà soát DPIA
+## 15. DPIA Approval and Review Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất tính năng Java] --> B[Sàng lọc nhu cầu DPIA]
-    B --> C{Cần đánh giá sâu?}
-    C -->|Không| D[Ghi quyết định + trigger rà soát]
-    C -->|Có| E[Lập bản đồ dữ liệu và mục đích]
-    E --> F[Đánh giá cần thiết, tương xứng và rủi ro]
-    F --> G[Chọn biện pháp, owner, bằng chứng]
-    G --> H[Triển khai và test trong dự án]
-    H --> I{Rủi ro tồn dư phù hợp và được phê duyệt?}
-    I -->|Không| J[Thiết kế lại / chuyển cấp / tham vấn]
+    A[Propose Java feature] --> B[Screen DPIA need]
+    B --> C{Deep assessment needed?}
+    C -->|No| D[Record decision + review triggers]
+    C -->|Yes| E[Map data and purposes]
+    E --> F[Assess necessity, proportionality, and risks]
+    F --> G[Select measures, owners, evidence]
+    G --> H[Implement and test in project]
+    H --> I{Residual risk suitable and approved?}
+    I -->|No| J[Redesign / escalate / consult]
     J --> F
-    I -->|Có| K[Phê duyệt theo thẩm quyền]
-    K --> L[Phát hành + giám sát]
-    L --> M[Thay đổi mục đích / dữ liệu / bên nhận / công nghệ?]
-    M -->|Có| E
-    M -->|Không| N[Rà soát định kỳ]
+    I -->|Yes| K[Approve per authority]
+    K --> L[Release + monitor]
+    L --> M[Purpose / data / recipient / tech changed?]
+    M -->|Yes| E
+    M -->|No| N[Periodic review]
     N --> M
 ~~~
 
-**Các trigger cần rà soát lại** gồm:
+**Re-review triggers** include:
 
-- Thêm loại dữ liệu hoặc trường mới như ngày sinh, giấy tờ, vị trí, thông tin sức khỏe.
-- Chuyển từ tổng hợp sang tracking người dùng cá nhân hoặc profiling.
-- Dùng AI để phân loại, chấm điểm hoặc đưa ra quyết định có tác động lớn.
-- Mở API cho vai trò, tenant, nhà cung cấp hoặc quốc gia mới.
-- Thêm SDK, analytics, monitoring hoặc vendor có thể nhận dữ liệu.
-- Kéo dài thời hạn lưu hoặc thay mục đích xử lý.
-- Tăng mạnh số người có dữ liệu được xử lý hoặc mở rộng sang trẻ em.
-- Sự cố dữ liệu, phát hiện mới từ kiểm thử hoặc kết quả kiểm toán.
-- Thay đổi nghĩa vụ pháp lý áp dụng hoặc chính sách nội bộ.
+- Adding new data categories or fields like birth date, IDs, location, health info.
+- Shifting from aggregates to individual user tracking or profiling.
+- Using AI to classify, score, or make high-impact decisions.
+- Opening APIs to new roles, tenants, vendors, or countries.
+- Adding SDKs, analytics, monitoring, or vendors capable of receiving data.
+- Extending retention periods or altering processing purposes.
+- Sharp growth in affected people or expanding to children.
+- Data incidents, new test findings, or audit results.
+- Changes in applicable legal obligations or internal policies.
 
-Hồ sơ cần có **phiên bản, ngày thay đổi, người phụ trách và quyết định**. Một DPIA được ký từ năm trước không tự bảo đảm tính năng mới thêm tuần này đã được đánh giá.
+Dossiers need **versions, change dates, owners, and decisions**. A DPIA signed last year does not automatically certify a feature added this week.
 
-## 16. Những lỗi thường gặp khi làm DPIA cho Java
+## 16. Common Mistakes When Doing DPIA for Java
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ mô tả database schema | Bỏ sót các mục đích, dòng dữ liệu và bản sao | Bổ sung DFD qua API, queue, logs, cache, backup, vendor |
-| Sao chép một mẫu rồi điền “đã tuân thủ” cho mọi ô | Không có bằng chứng để ra quyết định | Gắn rủi ro với kiểm soát, test và owner |
-| Chỉ đánh giá lỗ hổng hacker | Bỏ qua theo dõi quá mức, chia sẻ sai mục đích, quyết định bất lợi | Phân tích tác hại tới cá nhân ở từng kịch bản |
-| Gắn mọi dữ liệu vào “legitimate interests” hoặc “consent” tùy tiện | Căn cứ và nghĩa vụ không được xác lập đúng | Pháp chế xác định theo từng mục đích và quy định áp dụng |
-| Chỉ đánh giá production database | Bỏ qua bản sao và môi trường phụ | Kiểm kê log, APM, test, exports, caches, backups |
-| Đặt retention=forever vì “phục vụ kiểm toán” | Rủi ro lưu giữ vượt mục đích | Phê duyệt thời hạn theo loại dữ liệu và cơ chế xóa |
-| Coi hashing là ẩn danh hoàn toàn | Dữ liệu vẫn có thể liên kết lại | Phân tích khả năng tái nhận diện và bảo vệ mã giả |
-| Ghi “vendor certified” là đủ | Không rõ dữ liệu thực nhận và mục đích riêng | Đánh giá hợp đồng, luồng và khả năng xóa thực tế |
-| Ký phê duyệt trước khi test kiểm soát | Rủi ro tồn dư được đánh giá quá lạc quan | Phê duyệt có điều kiện và bằng chứng nghiệm thu |
-| Không cập nhật khi code đổi | Hồ sơ mô tả kiến trúc đã lỗi thời | Đặt trigger DPIA review trong quy trình change management |
+| Describing only database schemas | Misses purposes, data flows, and copies | Add DFD across APIs, queues, logs, caches, backups, vendors |
+| Copying a template and filling "compliant" everywhere | Lacks evidence for decision-making | Tie risks to controls, tests, and owners |
+| Assessing only hacker vulnerabilities | Misses over-monitoring, off-purpose sharing, adverse decisions | Analyze human harms in each scenario |
+| Labeling everything "legitimate interests" or "consent" arbitrarily | Bases and duties improperly established | Legal confirms per purpose and applicable rules |
+| Assessing only production databases | Misses copies and secondary environments | Inventory logs, APM, tests, exports, caches, backups |
+| Setting retention=forever "for audits" | Retention risk beyond purpose | Approve durations by data category and deletion mechanics |
+| Treating hashing as full anonymization | Data remains re-linkable | Analyze re-identification potential and protect pseudonyms |
+| Writing "vendor certified" as enough | Unclear fields actually received and own purposes | Assess contracts, flows, and real deletion capability |
+| Signing off before testing controls | Residual risk rated too optimistically | Conditional approval and acceptance evidence |
+| Not updating when code changes | Dossier describes outdated architecture | Embed DPIA review triggers in change management |
 
-## 17. Checklist trước khi phát hành
+## 17. Pre-Release Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Passing Criteria |
 | --- | --- |
-| Phạm vi | Đã định nghĩa tính năng, hệ thống và đường dữ liệu, kể cả những phần ngoài phạm vi có dẫn chiếu |
-| Sàng lọc | Quyết định DPIA hoặc không DPIA có căn cứ, người duyệt và mốc rà soát |
-| Mục đích | Mỗi nhóm trường có mục đích cụ thể, căn cứ và người sở hữu |
-| Tối thiểu hóa | Có phân tích phương án ít dữ liệu hơn và lý do chọn thiết kế |
-| DFD | Phản ánh đúng Controller/Service/DB/cache/log/queue/backup/vendor |
-| Nhóm cá nhân | Đã xác định dữ liệu trẻ em hoặc nhóm cần bảo vệ đặc biệt nếu liên quan |
-| Phân quyền | Có quyền theo tenant, object, field và action; kiểm thử negative |
-| Bảo mật | TLS, mã hóa, quản lý khóa/secret, log allowlist và phân tách môi trường |
-| Retention | Có trigger, thời hạn, ngoại lệ, job xóa và cơ chế hậu restore |
-| Chia sẻ | Đã kiểm tra vai trò vendor, điều kiện hợp đồng, nơi xử lý và xóa |
-| Minh bạch | Thông báo, lựa chọn và quy trình quyền chủ thể dữ liệu phản ánh hoạt động thực tế |
-| Rủi ro | Có risk register mô tả tác hại, kiểm soát, chủ sở hữu và rủi ro tồn dư |
-| Bằng chứng | PR, cấu hình và kết quả kiểm thử liên kết với hành động trong DPIA |
-| Phê duyệt | Người có thẩm quyền xem rủi ro còn lại và quyết định có điều kiện rõ |
-| Giám sát | Có owner, chỉ số, cảnh báo và trigger đánh giá lại |
+| Scope | Features, systems, and data paths defined, including cross-referenced out-of-scope parts |
+| Screening | DPIA or no-DPIA decision reasoned, approved, and review-milestoned |
+| Purposes | Every field group has specific purpose, basis, and owner |
+| Minimization | Lower-data options analyzed with rationale for chosen design |
+| DFD | Accurately reflects Controller/Service/DB/cache/log/queue/backup/vendor |
+| Subject groups | Children's data or special-protection groups identified if relevant |
+| Authorization | Tenant, object, field, and action permissions; negative tests run |
+| Security | TLS, encryption, key/secret management, log allowlists, environment isolation |
+| Retention | Triggers, durations, exceptions, deletion jobs, and post-restore mechanics exist |
+| Sharing | Vendor roles, contract terms, processing locations, and deletion verified |
+| Transparency | Notices, choices, and data subject rights flows reflect live operations |
+| Risks | Risk register describes harms, controls, owners, and residual risks |
+| Evidence | PRs, configs, and test results linked to DPIA actions |
+| Approval | Authorized party reviews residual risk and clear conditional decisions |
+| Monitoring | Owners, metrics, alerts, and re-assessment triggers in place |
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Mẫu DPIA cho Java là hồ sơ ra quyết định về hoạt động xử lý dữ liệu**, không chỉ là danh sách annotation, cấu hình hoặc tiêu chuẩn bảo mật.
-- **Bắt đầu từ mục đích và tác hại tới cá nhân.** Sau đó mới lựa chọn trường dữ liệu, kiến trúc, biện pháp kiểm soát và cách chứng minh.
-- **Dữ liệu đi xa hơn entity và database.** REST/GraphQL, queue, logs, cache, backup, export và nhà cung cấp đều cần được mô tả.
-- **Tối thiểu hóa phải có dấu vết kỹ thuật:** DTO allowlist, quyền theo tenant/bản ghi/trường, giới hạn retention và test các đường dữ liệu phụ.
-- **Risk register cần rủi ro trước/sau, biện pháp, owner và bằng chứng.** Không đánh dấu rủi ro đã được giải quyết khi chưa kiểm chứng kiểm soát.
-- **DPIA là tài liệu sống của Privacy by Design:** rà soát khi thay đổi dữ liệu, mục đích, công nghệ, bên nhận hoặc nghĩa vụ; phối hợp minh bạch, chia sẻ, lưu giữ/xóa và quyền của chủ thể dữ liệu.
+- **A DPIA template for Java is a decision record on data processing activities**, not merely a list of annotations, configs, or security standards.
+- **Start from purposes and human harm.** Only then choose data fields, architecture, safeguards, and verification methods.
+- **Data travels farther than entities and databases.** REST/GraphQL, queues, logs, caches, backups, exports, and vendors must all be described.
+- **Minimization must leave technical traces:** DTO allowlists, per-tenant/record/field permissions, retention bounds, and testing secondary data paths.
+- **Risk registers need before/after risk, safeguards, owners, and evidence.** Never mark a risk resolved before verifying controls.
+- **DPIA is a living Privacy by Design document:** review whenever data, purposes, technology, recipients, or obligations change; align transparency, sharing, retention/deletion, and data subject rights.

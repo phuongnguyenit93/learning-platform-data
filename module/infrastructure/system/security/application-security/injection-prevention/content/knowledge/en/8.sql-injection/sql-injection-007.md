@@ -1,21 +1,21 @@
-# SQL syntax tách khỏi data: giữ câu lệnh và giá trị ở hai vai trò khác nhau
+# Separating SQL Syntax from Data: Keeping Statements and Values in Distinct Roles
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân biệt **cú pháp SQL** (SQL syntax) với **giá trị dữ liệu** (data) và giải thích vì sao ranh giới này quyết định việc có xảy ra SQL injection hay không.
-2. Mô tả cách input không tin cậy thay đổi cấu trúc truy vấn khi bị ghép vào SQL text, kể cả input từ API, HTTP header, file và dữ liệu đã lưu.
-3. Dùng API **parameterized query** để truyền dữ liệu mà không để dữ liệu trở thành toán tử, điều kiện, từ khóa hoặc câu lệnh SQL.
-4. Xử lý những phần bắt buộc là cú pháp động như tên bảng, tên cột, hướng sắp xếp và toán tử bằng lựa chọn có giới hạn do server kiểm soát.
-5. Phân biệt SQL injection với những vấn đề khác như kiểm tra định dạng, wildcard trong `LIKE`, phân quyền đối tượng, rò rỉ lỗi và XSS từ dữ liệu truy vấn trả về.
-6. Thiết kế kiểm thử cho cả trường hợp injection trực tiếp và *second-order injection*, bao gồm những khác biệt giữa truy vấn kiểm tra và truy vấn thực thi.
+1. Distinguish **SQL syntax** from **data values** and explain why this boundary determines whether SQL injection occurs.
+2. Describe how untrusted input alters query structure when concatenated into SQL text, including inputs from APIs, HTTP headers, files, and stored data.
+3. Use **parameterized query** APIs to pass data without letting data become operators, conditions, keywords, or SQL statements.
+4. Handle parts that must be dynamic syntax—such as table names, column names, sort directions, and operators—using server-controlled restricted choices.
+5. Distinguish SQL injection from other issues such as format validation, `LIKE` wildcards, object authorization, error leakage, and XSS from returned query data.
+6. Design tests for both direct injection and *second-order injection*, including differences between validation checks and execution queries.
 
-## 1. Cốt lõi của SQL injection: nhầm dữ liệu với ngôn ngữ điều khiển
+## 1. The Core of SQL Injection: Confusing Data with Control Language
 
-SQL là một **ngôn ngữ lập trình khai báo** mà hệ quản trị cơ sở dữ liệu phân tích để xác định bảng, cột, toán tử, điều kiện và thao tác được thực hiện. Khi ứng dụng nhận `email`, `orderId` hay `searchTerm` từ người dùng, những giá trị đó là **dữ liệu**, ngay cả khi nội dung của chúng trông giống SQL.
+SQL is a **declarative programming language** parsed by the DBMS to determine tables, columns, operators, conditions, and operations to execute. When an application receives `email`, `orderId`, or `searchTerm` from a user, those values are **data**, even when their contents look like SQL.
 
-Ví dụ, đoạn SQL sau có cấu trúc cố định:
+For example, the following SQL snippet has a fixed structure:
 
 ```sql
 SELECT id, email
@@ -23,57 +23,57 @@ FROM users
 WHERE email = ?
 ```
 
-Trong truy vấn này, `SELECT`, `FROM`, `WHERE` và `=` là **cú pháp**; `?` đánh dấu một vị trí dành cho **giá trị**. Nếu driver hỗ trợ parameter binding đúng cách, chuỗi được bind ở `?` không thể tự đóng dấu nháy, thêm toán tử `OR` hay nối thêm một truy vấn mới.
+In this query, `SELECT`, `FROM`, `WHERE`, and `=` are **syntax**; `?` marks a slot reserved for a **value**. When the driver supports parameter binding properly, the string bound at `?` cannot close its quotes, append an `OR` operator, or chain a new query.
 
-Ngược lại, khi ứng dụng tự tạo một SQL text hoàn chỉnh bằng nối chuỗi, nó có thể trộn lẫn hai vai trò:
+Conversely, when an application builds a complete SQL text via string concatenation, it can mix the two roles:
 
 ```python
-# KHÔNG AN TOÀN: input do client kiểm soát bị ghép vào SQL text.
+# UNSAFE: client-controlled input is concatenated into SQL text.
 email = request_data["email"]
 query = "SELECT id, email FROM users WHERE email = '" + email + "'"
 cursor.execute(query)
 ```
 
-Ví dụ input kiểm thử:
+Example test input:
 
 ```text
 ' OR '1'='1
 ```
 
-Khi nối chuỗi, SQL nhận được có thể là:
+Upon concatenation, the resulting SQL can become:
 
 ```sql
 SELECT id, email FROM users WHERE email = '' OR '1'='1'
 ```
 
-Kết quả điều kiện truy vấn khác với ý định ban đầu: `OR '1'='1'` là một điều kiện luôn đúng. Đây là **SQL injection**, vì dữ liệu đã trở thành một phần của **cây cú pháp SQL**. Những ví dụ trong bài chỉ nên dùng trong môi trường kiểm thử được phép và dữ liệu giả lập.
+The resulting query condition differs from the original intent: `OR '1'='1'` is an always-true condition. This is **SQL injection**, because data became part of the **SQL syntax tree**. Examples in this lesson should only be used in authorized test environments with simulated data.
 
-Điều quan trọng nhất không phải input có chứa dấu nháy hay từ khóa SQL hay không, mà là **nó có thể làm thay đổi cấu trúc lệnh SQL mà chương trình dự định thực thi hay không**.
+What matters most is not whether input contains quotes or SQL keywords, but **whether it can alter the structure of the SQL command the program intended to execute**.
 
-## 2. Hai luồng xử lý: nội suy chuỗi và tham số hóa
+## 2. Two Execution Flows: String Interpolation vs. Parameterization
 
 ```mermaid
 flowchart TB
-    U["Input không tin cậy: email"]
-    U --> A["Ghép vào SQL text"]
-    A --> B["SQL parser diễn giải toàn bộ chuỗi"]
-    B --> C["Rủi ro: input thành operator / predicate"]
-    U --> D["Gọi API bind value"]
-    S["SQL template cố định có placeholder"] --> E["Driver / database"]
+    U["Untrusted input: email"]
+    U --> A["Concatenate into SQL text"]
+    A --> B["SQL parser interprets the whole string"]
+    B --> C["Risk: input becomes operator / predicate"]
+    U --> D["Call bind-value API"]
+    S["Fixed SQL template with placeholders"] --> E["Driver / database"]
     D --> E
-    E --> F["Giá trị được xử lý ở vị trí parameter"]
-    F --> G["Cấu trúc SQL giữ nguyên"]
+    E --> F["Value processed at parameter slot"]
+    F --> G["SQL structure remains unchanged"]
 ```
 
-Trong đường không an toàn, ứng dụng tạo một chuỗi SQL đã có input bên trong trước khi database phân tích. Trong đường an toàn, **cấu trúc truy vấn** được chỉ định bởi mã ứng dụng, còn **giá trị tham số** đi qua API riêng.
+In the unsafe path, the application constructs a SQL string already containing the input before the database parses it. In the safe path, **query structure** is specified by application code, while **parameter values** travel through a separate API.
 
-Tùy hệ quản trị và driver, cơ chế chuẩn bị truy vấn có thể xảy ra phía server hoặc được triển khai qua cơ chế của client. Không phải mọi driver đều biên dịch trước hoặc cache execution plan theo cùng một cách. Vì vậy, cần dựa vào **hợp đồng parameter binding của thư viện và cấu hình thực tế**, thay vì khẳng định rằng cứ có tên `prepare` thì chắc chắn an toàn.
+Depending on the DBMS and driver, query preparation may occur server-side or through a client-side driver mechanism. Not every driver precompiles or caches execution plans identically. Therefore, rely on **the library's parameter-binding contract and actual configuration**, rather than claiming anything named `prepare` is automatically safe.
 
-Trong cả hai trường hợp, các bước xử lý dữ liệu đầu vào như URL decoding, JSON parsing hay Unicode normalization **không tự giải quyết injection**. Chúng giúp ứng dụng hiểu dữ liệu theo hợp đồng; SQL parameterization mới giữ cho dữ liệu không biến thành cú pháp SQL.
+In both paths, input-processing steps like URL decoding, JSON parsing, or Unicode normalization **do not solve injection by themselves**. They help the application interpret data per contract; SQL parameterization is what stops data from turning into SQL syntax.
 
-## 3. Dùng parameterized query đúng cách
+## 3. Using Parameterized Queries Properly
 
-Ví dụ với Python và Psycopg 3 khi truy cập PostgreSQL:
+Example with Python and Psycopg 3 accessing PostgreSQL:
 
 ```python
 def find_user_by_email(conn, email: str):
@@ -85,44 +85,44 @@ def find_user_by_email(conn, email: str):
         return cur.fetchone()
 ```
 
-Ở Psycopg, `%s` là **placeholder cho giá trị** do driver quản lý. Chuỗi `email` được đưa vào tuple tham số; nó không bị ghép vào SQL text. Việc đặt `(email,)` là quan trọng vì trong Python dấu phẩy tạo tuple có một phần tử.
+In Psycopg, `%s` is a **value placeholder** managed by the driver. The `email` string goes into the parameter tuple; it is not concatenated into SQL text. Writing `(email,)` matters because in Python the comma creates a single-element tuple.
 
-Không bọc placeholder trong dấu nháy:
+Do not wrap placeholders in quotes:
 
 ```python
-# SAI: '%s' ở đây được viết như nội dung của một SQL string literal.
+# WRONG: '%s' here is written as the content of a SQL string literal.
 cur.execute("SELECT id FROM users WHERE email = '%s'", (email,))
 
-# ĐÚNG: giá trị được bind vào vị trí placeholder độc lập.
+# RIGHT: value is bound at an independent placeholder position.
 cur.execute("SELECT id FROM users WHERE email = %s", (email,))
 ```
 
-Không tự biến dữ liệu thành chuỗi SQL trước rồi truyền cho `execute`:
+Do not turn data into SQL strings yourself before passing to `execute`:
 
 ```python
-# SAI: nội suy giá trị vào SQL trước khi gọi driver.
+# WRONG: interpolating the value into SQL before calling the driver.
 cur.execute(f"SELECT id FROM users WHERE email = '{email}'")
 
-# ĐÚNG: một SQL template và một bộ giá trị tách biệt.
+# RIGHT: a SQL template and a separate set of values.
 cur.execute("SELECT id FROM users WHERE email = %s", (email,))
 ```
 
-Các hệ sinh thái dùng marker khác nhau: JDBC thường dùng `?`, PostgreSQL qua node-postgres dùng `$1`, một số thư viện dùng `:name`. Phải sử dụng cú pháp của **driver cụ thể**, không sao chép marker của thư viện khác rồi tự thay thế bằng chuỗi.
+Ecosystems use different markers: JDBC commonly uses `?`, PostgreSQL via node-postgres uses `$1`, and some libraries use `:name`. Use the syntax of the **specific driver**, rather than copying another library's marker and substituting strings yourself.
 
-### Tham số có kiểu giúp gì?
+### How Do Typed Parameters Help?
 
-API bind value có thể truyền `string`, số nguyên, boolean, decimal, timestamp, binary hoặc `NULL` theo hợp đồng với database. Kiểu dữ liệu vẫn phải được xác minh ở ranh giới HTTP/API:
+Value-binding APIs can pass `string`, integer, boolean, decimal, timestamp, binary, or `NULL` according to the database contract. Data types still must be verified at the HTTP/API boundary:
 
-- `quantity` phải là số nguyên trong phạm vi cho phép, thay vì chuỗi `"20"` được ép kiểu tùy tiện.
-- `orderId` phải có đúng định dạng và kích thước; không được tin rằng định danh do mobile gửi tương ứng với dữ liệu người gọi sở hữu.
-- `amount` phải dùng số tiền có độ chính xác phù hợp (chẳng hạn minor units hoặc kiểu decimal), không phụ thuộc phép làm tròn mơ hồ.
-- Giá trị `null` phải được phân biệt với trường vắng mặt và với chuỗi `"null"`.
+- `quantity` must be an integer within permitted bounds, rather than a string `"20"` coerced loosely.
+- `orderId` must have the right format and size; never trust that an identifier sent by mobile corresponds to data owned by the caller.
+- `amount` must use a numeric representation with appropriate precision (such as minor units or decimal types), without relying on ambiguous rounding.
+- `null` values must be distinguished from absent fields and from the string `"null"`.
 
-**Type validation** giới hạn dữ liệu được chấp nhận; **parameterization** xác định dữ liệu sẽ được sử dụng như **giá trị SQL**. Hai cơ chế giải quyết hai vấn đề độc lập.
+**Type validation** restricts accepted data; **parameterization** dictates that data will be used as **SQL values**. The two mechanisms solve independent problems.
 
-## 4. Nhìn từ cây cú pháp SQL (AST)
+## 4. Viewing from the SQL Syntax Tree (AST)
 
-Hãy coi một truy vấn như một cấu trúc biểu thức:
+Think of a query as an expression tree:
 
 ```text
 SELECT
@@ -135,9 +135,9 @@ SELECT
     )
 ```
 
-Trong truy vấn có placeholder, thứ duy nhất thay đổi theo từng request là **giá trị của `parameter(1)`**. Nhánh `equals(...)` và tên cột `email` không thay đổi chỉ vì input có ký tự đặc biệt.
+In a query with placeholders, the only thing changing per request is **the value of `parameter(1)`**. The `equals(...)` branch and the `email` column name do not change simply because input contains special characters.
 
-Nếu ứng dụng nối chuỗi, người dùng có thể ảnh hưởng cả biểu thức:
+If the application concatenates strings, the user can affect the entire expression:
 
 ```text
 WHERE:
@@ -147,38 +147,38 @@ WHERE:
   )
 ```
 
-Đây là một mô hình **minh họa**, không phải cú pháp AST chính thức của PostgreSQL. Nó giúp nhận diện điểm sai: câu truy vấn từ một phép so sánh đơn lẻ biến thành phép `OR` có thêm nhánh.
+This is an **illustrative** model, not PostgreSQL's official AST syntax. It helps pinpoint the flaw: the query mutated from a single comparison into an `OR` with an added branch.
 
-Đối với code review, câu hỏi có giá trị là: **client có thể làm thay đổi số nhánh điều kiện, tên cột, toán tử hoặc loại thao tác hay chỉ được cung cấp một giá trị?** Một giá trị hợp lệ có thể chứa từ `SELECT` hoặc `DROP`; nếu nó luôn được bind như dữ liệu, những từ đó không tự trở thành lệnh.
+For code review, the valuable question is: **can the client alter the number of conditional branches, column names, operators, or operation types, or only supply a value?** A valid value can contain words like `SELECT` or `DROP`; as long as it is always bound as data, those words never become commands.
 
-## 5. Ranh giới SQL syntax và data ở những phần khác nhau
+## 5. The SQL Syntax vs. Data Boundary in Different Parts
 
-| Thành phần SQL | Vai trò | Có thể dùng placeholder cho phần đó không? | Cách xử lý |
+| SQL Component | Role | Can a Placeholder Be Used for It? | How to Handle |
 | --- | --- | --- | --- |
-| Giá trị trong `WHERE email = ...` | Dữ liệu | Có | Bind value |
-| Giá trị trong `INSERT ... VALUES (...)` | Dữ liệu | Có | Bind từng giá trị |
-| Giá trị trong `UPDATE ... SET x = ...` | Dữ liệu | Có | Bind từng giá trị |
-| Giá trị ngưỡng ở `LIMIT`/`OFFSET` | Dữ liệu số ở nhiều dialect | Thường có, tùy DB/driver | Bind, kiểm tra giới hạn; xác minh dialect |
-| Tên cột, bảng, schema | Identifier/cú pháp | Không như một value thông thường | Chọn từ allowlist, dùng API identifier |
-| `ASC`/`DESC` và biểu thức `ORDER BY` | Cú pháp | Không | Chọn biểu thức cố định |
-| `=`, `<`, `>=`, `AND`, `OR` | Toán tử/cấu trúc | Không | Code server chọn nhánh truy vấn |
-| Số lượng phần tử trong `IN (...)` | Cấu trúc danh sách | Một marker thường chỉ là một value | Dựng số placeholder có kiểm soát, bind từng phần tử |
-| Tên hàm hay stored procedure | Cú pháp/đối tượng thực thi | Không như value | Chọn từ các hàm được server phê duyệt |
-| SQL text hoàn chỉnh | Cấu trúc thực thi | Không | Không nhận trực tiếp từ client |
+| Value in `WHERE email = ...` | Data | Yes | Bind value |
+| Values in `INSERT ... VALUES (...)` | Data | Yes | Bind each value |
+| Values in `UPDATE ... SET x = ...` | Data | Yes | Bind each value |
+| Threshold value in `LIMIT`/`OFFSET` | Numeric data in many dialects | Usually yes, DB/driver-dependent | Bind, check bounds; verify dialect |
+| Column, table, schema names | Identifier/syntax | Not as a regular value | Choose from allowlist, use identifier API |
+| `ASC`/`DESC` and `ORDER BY` expressions | Syntax | No | Select fixed expression |
+| `=`, `<`, `>=`, `AND`, `OR` | Operators/structure | No | Server code selects query branches |
+| Number of elements in `IN (...)` | List structure | One marker is typically one value | Build controlled placeholder count, bind each element |
+| Function or stored procedure name | Syntax/executable object | Not as a value | Pick from server-approved functions |
+| Complete SQL text | Execution structure | No | Never accept directly from client |
 
-Chỗ dễ nhầm là thấy một biến đã kiểm tra là `string` rồi kết luận nó có thể chèn vào mọi nơi. `"name"` là chuỗi dữ liệu hợp lệ, nhưng khi được ghép vào vị trí tên cột, nó trở thành **identifier**. Đúng kiểu dữ liệu của ngôn ngữ lập trình **không xác định được vai trò trong ngữ pháp SQL**.
+A common mistake is seeing a variable validated as a `string` and concluding it can be inserted anywhere. `"name"` is a valid data string, yet when concatenated into a column-name position it becomes an **identifier**. Having the right programming-language type **does not determine its role in SQL grammar**.
 
-## 6. SQL động có kiểm soát: ORDER BY và identifier
+## 6. Controlled Dynamic SQL: ORDER BY and Identifiers
 
-Một trang danh sách có thể cho người dùng chọn cách sắp xếp. Thiết kế sai:
+A listing page might let users choose a sort order. Flawed design:
 
 ```python
-# KHÔNG AN TOÀN: sort đến trực tiếp từ query string.
+# UNSAFE: sort comes directly from the query string.
 query = "SELECT id FROM orders ORDER BY " + request_args["sort"]
 cur.execute(query)
 ```
 
-Thiết kế an toàn hơn: client chỉ chọn **khóa nghiệp vụ**, code server chọn biểu thức đã biết.
+Safer design: the client picks only a **business key**, and server code picks a known expression.
 
 ```python
 from psycopg import sql
@@ -191,7 +191,7 @@ SORT_EXPRESSIONS = {
 
 def list_my_orders(conn, authenticated_user_id: int, sort_key: str):
     if sort_key not in SORT_EXPRESSIONS:
-        raise ValueError("sort không hợp lệ")
+        raise ValueError("Invalid sort")
 
     statement = sql.SQL(
         "SELECT id, total_cents FROM orders "
@@ -203,9 +203,9 @@ def list_my_orders(conn, authenticated_user_id: int, sort_key: str):
         return cur.fetchall()
 ```
 
-`sql.SQL(...).format(...)` ở đây chỉ nhận **mảnh SQL hằng do code lựa chọn**. Chuỗi `sort_key` của người dùng không được đưa trực tiếp vào mảnh SQL. Các giá trị `owner_id` và `LIMIT` vẫn đi qua parameter binding.
+`sql.SQL(...).format(...)` here accepts only **constant SQL fragments selected by code**. The user's `sort_key` string is never placed directly into a SQL fragment. `owner_id` and `LIMIT` values continue to go through parameter binding.
 
-Nếu cần tên cột/bảng động, một số thư viện hỗ trợ API quote identifier. Với Psycopg, có thể dùng `sql.Identifier`:
+If dynamic column/table names are required, some libraries provide identifier-quoting APIs. With Psycopg, `sql.Identifier` can be used:
 
 ```python
 from psycopg import sql
@@ -218,7 +218,7 @@ ALLOWED_REPORT_TABLES = {
 def count_report_rows(conn, report_key: str, authorized_tenant_id: int):
     table = ALLOWED_REPORT_TABLES.get(report_key)
     if table is None:
-        raise ValueError("Loại báo cáo không được hỗ trợ")
+        raise ValueError("Unsupported report type")
 
     statement = sql.SQL(
         "SELECT COUNT(*) FROM {} WHERE tenant_id = %s"
@@ -229,24 +229,24 @@ def count_report_rows(conn, report_key: str, authorized_tenant_id: int):
         return cur.fetchone()[0]
 ```
 
-`Identifier` bảo đảm tên được quote theo cú pháp identifier của PostgreSQL; **nó không tự quyết định một bảng có được phép truy cập hay không**. Allowlist và phân quyền nghiệp vụ vẫn bắt buộc. Không biến một identifier của người dùng thành “an toàn” rồi cho họ đọc mọi bảng.
+`Identifier` ensures the name is quoted per PostgreSQL identifier syntax; **it does not decide whether a table is authorized for access**. Allowlists and business authorization remain mandatory. Do not turn a user-supplied identifier into something "safe" and let them read any table.
 
-Nếu việc thay đổi schema/truy vấn quá phức tạp, nên tách thành những truy vấn được định nghĩa trước theo từng chức năng thay vì tạo một ngôn ngữ SQL tự do cho client.
+If schema/query variations become too complex, split them into predefined queries per feature instead of creating a free-form SQL language for clients.
 
-## 7. IN, LIKE, NULL và các trường hợp dễ xử lý sai
+## 7. IN, LIKE, NULL, and Easy-to-Mishandle Cases
 
-### 7.1. Danh sách IN
+### 7.1. IN Lists
 
-Giả sử cần lấy đơn hàng theo một danh sách ID do client chọn. Một marker thông thường không có nghĩa chuỗi `"1,2,3"` sẽ được hiểu như ba phần tử của `IN`. Cần dựa vào khả năng cụ thể của database/driver.
+Suppose you need orders by a client-chosen list of IDs. A single ordinary marker does not mean `"1,2,3"` will be treated as three `IN` elements. Rely on the specific capabilities of the database/driver.
 
-Với PostgreSQL và Psycopg, có thể bind một **array** và dùng `= ANY(...)`, sau khi đã kiểm tra kiểu và số lượng ID:
+With PostgreSQL and Psycopg, you can bind an **array** and use `= ANY(...)`, after validating ID types and count:
 
 ```python
 def find_owned_orders(conn, owner_id: int, order_ids: list[int]):
     if len(order_ids) > 100:
-        raise ValueError("Quá nhiều ID")
+        raise ValueError("Too many IDs")
     if any(type(order_id) is not int or order_id <= 0 for order_id in order_ids):
-        raise ValueError("ID không hợp lệ")
+        raise ValueError("Invalid ID")
 
     with conn.cursor() as cur:
         cur.execute(
@@ -257,9 +257,9 @@ def find_owned_orders(conn, owner_id: int, order_ids: list[int]):
         return cur.fetchall()
 ```
 
-Ví dụ giả định `id` là kiểu số nguyên tương thích với array được driver suy ra. Nếu cần kiểu array cụ thể, có thể phải chỉ định cast theo schema. Danh sách rỗng có ngữ nghĩa cần được kiểm thử; với `= ANY('{}')` trong PostgreSQL, không bản ghi nào khớp. Trong các DB khác, cần tạo số placeholder phù hợp hoặc dùng table-valued parameter theo tài liệu của driver. Giới hạn số ID để tránh truy vấn quá nặng.
+The example assumes `id` is an integer type compatible with the array inferred by the driver. If a specific array type is needed, an explicit cast matching the schema may be required. Empty-list semantics must be tested; with `= ANY('{}')` in PostgreSQL, no rows match. In other DBs, generate the appropriate number of placeholders or use table-valued parameters per driver docs. Limit ID counts to avoid heavy queries.
 
-### 7.2. LIKE và ký tự wildcard
+### 7.2. LIKE and Wildcard Characters
 
 ```python
 term = validated_search_term
@@ -269,9 +269,9 @@ cur.execute(
 )
 ```
 
-Truy vấn này **tách cú pháp SQL khỏi data**. Tuy nhiên, `%` và `_` bên trong giá trị `term` vẫn mang ý nghĩa wildcard **của phép so khớp LIKE**, chứ không phải SQL injection. Nếu muốn tìm đúng các ký tự `%` và `_` do người dùng nhập, cần escape wildcard và khai báo `ESCAPE` theo dialect của database.
+This query **separates SQL syntax from data**. However, `%` and `_` inside `term` still carry wildcard meaning **for the LIKE match**, rather than SQL injection. If you want to match literal `%` and `_` characters entered by the user, escape wildcards and declare `ESCAPE` per the database dialect.
 
-Ví dụ với PostgreSQL và ký tự escape `!`:
+Example with PostgreSQL and escape character `!`:
 
 ```python
 def escape_like_literal(value: str) -> str:
@@ -283,11 +283,11 @@ cur.execute(
 )
 ```
 
-`escape_like_literal` xử lý **ngữ nghĩa wildcard**. Nó không phải biện pháp bảo vệ cú pháp SQL thay cho bind parameter. Với hệ quản trị khác, phải kiểm tra hỗ trợ `ESCAPE` và quy tắc encoding tương ứng.
+`escape_like_literal` handles **wildcard semantics**. It is not a SQL syntax protection replacing bind parameters. For other DBMSs, check `ESCAPE` support and encoding rules.
 
-### 7.3. NULL và toán tử so sánh
+### 7.3. NULL and Comparison Operators
 
-Một giá trị `None` có thể được driver bind thành SQL `NULL`, nhưng trong SQL, biểu thức `column = NULL` cho kết quả logic không giống `column IS NULL`. Vì vậy, nếu người dùng muốn tìm giá trị thiếu, server phải chọn **cấu trúc câu SQL thích hợp**, ví dụ:
+`None` can be bound by a driver as SQL `NULL`, yet in SQL, `column = NULL` does not behave logically like `column IS NULL`. Thus, if the user wants to find missing values, the server must select the **appropriate SQL statement structure**, for example:
 
 ```python
 if find_missing_middle_name:
@@ -298,19 +298,19 @@ else:
     cur.execute(statement, (validated_middle_name,))
 ```
 
-Ở đây `find_missing_middle_name` là boolean đã kiểm tra, chỉ chọn giữa hai **SQL template cố định**. Không cho client tự viết đoạn `IS NULL`, `=` hoặc `OR`.
+Here `find_missing_middle_name` is a validated boolean choosing strictly between two **fixed SQL templates**. Never let the client supply `IS NULL`, `=`, or `OR` fragments.
 
-## 8. Những ranh giới khác cần kết hợp: quyền và nghiệp vụ
+## 8. Other Boundaries to Combine: Authorization and Business Logic
 
-Parameterized query không tự biết người dùng có quyền với hàng dữ liệu nào. Một API dùng:
+Parameterized queries do not know which rows a user is allowed to access. An API using:
 
 ```python
 cur.execute("SELECT * FROM invoices WHERE id = %s", (invoice_id,))
 ```
 
-có thể chống SQL injection nhưng vẫn có nguy cơ **IDOR/BOLA** nếu người dùng đoán `invoice_id` thuộc tài khoản khác.
+may prevent SQL injection yet still suffer from **IDOR/BOLA** if a user guesses an `invoice_id` belonging to another account.
 
-Một truy vấn có gắn điều kiện chủ sở hữu:
+A query embedding an ownership condition:
 
 ```python
 cur.execute(
@@ -320,77 +320,77 @@ cur.execute(
 )
 ```
 
-Ở đây, `authenticated_user_id` phải được lấy từ session/token đã **xác minh phía server**. Nếu một người có thể xem dữ liệu của nhiều tổ chức, dịch vụ phải kiểm tra quyền thành viên và role tương ứng với `tenant_id` được chọn. Việc nhận `X-Tenant-Id` hay `ownerId` từ client không tự chứng minh quyền.
+Here, `authenticated_user_id` must come from a **server-verified** session/token. If someone can view data across multiple organizations, the service must verify membership and role for the selected `tenant_id`. Accepting `X-Tenant-Id` or `ownerId` from the client does not prove authorization.
 
-Ngoài quyền, cần xem xét:
+Beyond permissions, consider:
 
-- **Mass assignment:** một JSON object có `isAdmin`, `price` hay `status` đúng kiểu vẫn có thể chứa trường người dùng không được phép sửa.
-- **Business constraints:** số lượng âm, giá do client tự tính, mã giảm giá hết hạn hoặc trạng thái đơn hàng không thể chuyển tiếp.
-- **Resource control:** danh sách lọc lớn, `LIMIT` quá cao, điều kiện `LIKE` không giới hạn hoặc truy vấn quá tốn tài nguyên.
-- **Least privilege:** tài khoản database của service chỉ nên có những quyền cần cho chức năng; không dùng user quản trị cho request thông thường.
-- **Error handling:** không đưa SQL text, stack trace hay giá trị token/secret vào phản hồi lỗi hoặc log không kiểm soát.
+- **Mass assignment:** a JSON object whose `isAdmin`, `price`, or `status` is validly typed may still contain fields the user is not permitted to modify.
+- **Business constraints:** negative quantities, client-calculated prices, expired coupons, or disallowed order state transitions.
+- **Resource control:** huge filter lists, excessive `LIMIT`, unbounded `LIKE` conditions, or costly queries.
+- **Least privilege:** the service's database account should hold only privileges needed for its function; avoid admin users for regular requests.
+- **Error handling:** never include SQL text, stack traces, or token/secret values in error responses or uncontrolled logs.
 
-Việc tách syntax/data bảo vệ một ranh giới cực kỳ quan trọng, nhưng không thay thế những lớp kiểm soát này.
+Separating syntax/data protects one crucial boundary, yet does not replace these controls.
 
-## 9. Trường hợp dễ bỏ sót: dữ liệu đã lưu, ORM và stored procedure
+## 9. Commonly Overlooked Cases: Stored Data, ORMs, and Stored Procedures
 
-### 9.1. Second-order SQL injection
+### 9.1. Second-Order SQL Injection
 
-Đôi khi input được lưu an toàn bằng parameterized query, sau đó một job khác đọc lại và ghép nó vào SQL text:
+Sometimes input is stored safely with a parameterized query, then later another job reads it back and concatenates it into SQL text:
 
 ```python
-# Bước 1: lưu tên báo cáo như dữ liệu (an toàn tại bước này).
+# Step 1: store report name as data (safe at this step).
 cur.execute(
     "INSERT INTO saved_reports(name) VALUES (%s)",
     (untrusted_report_name,),
 )
 
-# Bước 2 ở một luồng khác: KHÔNG AN TOÀN nếu tên được nối vào truy vấn.
+# Step 2 in another flow: UNSAFE if the name is concatenated into the query.
 query = "SELECT * FROM reports WHERE name = '" + saved_report_name + "'"
 cur.execute(query)
 ```
 
-Nguồn database không biến một chuỗi thành đáng tin cậy. Bất kỳ lần nào dữ liệu được đưa **từ dạng giá trị sang dạng cú pháp SQL**, nguy cơ injection xuất hiện trở lại. Job nền, báo cáo định kỳ, hệ thống import/export và công cụ vận hành cũng phải dùng parameter binding.
+Originating from a database does not make a string trusted. Every time data moves **from value form to SQL syntax form**, injection risk returns. Background jobs, scheduled reports, import/export pipelines, and operations tools must also use parameter binding.
 
-### 9.2. ORM/query builder và đường raw
+### 9.2. ORMs/Query Builders and Raw Paths
 
-Các thư viện ORM thường cung cấp API tham số hóa:
+ORM libraries usually offer parameterized APIs:
 
 ```python
-# Pseudocode minh họa query builder có cấu trúc.
+# Pseudocode illustrating a structured query builder.
 query = db.select("orders").where("owner_id", "=", authenticated_user_id)
 ```
 
-Nhưng nhiều thư viện cũng cho phép chạy `raw SQL`, `literal`, `text` hoặc SQL fragments. Nếu một phần truy vấn được nội suy từ request trước khi gọi API raw, ranh giới syntax/data có thể bị phá vỡ. Cần xem **API cụ thể bind giá trị ở đâu** và audit những điểm developer được phép chèn SQL text.
+However, many libraries also allow executing `raw SQL`, `literal`, `text`, or SQL fragments. If part of the query is interpolated from a request before calling a raw API, the syntax/data boundary can break. Check **where the specific API binds values** and audit every place developers can inject SQL text.
 
-Tương tự, tránh tự xây query builder bằng thao tác `replace`, nối quote hoặc regex escape SQL. Cách này dễ sai khi gặp nhiều loại literal, encoding, escape sequence và dialect SQL khác nhau.
+Similarly, avoid building your own query builder with `replace`, quote joining, or regex SQL escaping. That approach easily fails across literal types, encodings, escape sequences, and SQL dialects.
 
-### 9.3. Stored procedure
+### 9.3. Stored Procedures
 
-Gọi stored procedure bằng tham số được bind không tự bảo đảm rằng **bên trong procedure** an toàn. Nếu procedure tạo một đoạn dynamic SQL bằng cách ghép dữ liệu vào chuỗi, injection vẫn có thể xuất hiện trong database. Khi thực sự cần SQL động bên trong stored procedure, hãy dùng cơ chế parameterized dynamic execution của hệ quản trị, còn identifier phải được lựa chọn từ tập tin cậy.
+Calling a stored procedure with bound parameters does not automatically ensure **inside the procedure** is safe. If the procedure builds dynamic SQL by concatenating data into strings, injection can still happen inside the database. When dynamic SQL inside a stored procedure is truly needed, use the DBMS's parameterized dynamic execution mechanism and select identifiers from a trusted set.
 
-### 9.4. Query template, view và báo cáo
+### 9.4. Query Templates, Views, and Reports
 
-Một hệ thống có thể cho người dùng chọn **mẫu báo cáo**. Tốt hơn là cho chọn một ID mẫu đã được phê duyệt, để server tra template và bind các giá trị như khoảng ngày, trạng thái hay owner. Tránh cho client lưu một chuỗi SQL đầy đủ rồi thực thi nó dưới tài khoản database có quyền cao. Nếu sản phẩm thực sự hỗ trợ một ngôn ngữ truy vấn tùy biến, đó là một bài toán sandbox/phân quyền riêng chứ không thể giải quyết chỉ bằng regex lọc từ khóa.
+A system may let users choose a **report template**. It is safer to let them select an approved template ID so the server looks up the template and binds values like date range, status, or owner. Avoid letting clients store full SQL strings and executing them under a high-privilege database account. If a product genuinely supports a custom query language, that is a separate sandboxing/authorization problem rather than something solved by keyword regex filtering.
 
-## 10. Canonicalization và input validation liên quan thế nào?
+## 10. How Do Canonicalization and Input Validation Relate?
 
-Giá trị `%27` trong URL có thể được query parser giải mã thành dấu nháy `'`. Chuỗi `\u0027` trong JSON được parser JSON chuyển thành dấu nháy tương tự. Nếu API dùng tham số đúng cách, dấu nháy sau giải mã vẫn là **dữ liệu**.
+The value `%27` in a URL can be decoded by a query parser into an apostrophe `'`. `\u0027` in JSON is likewise converted to an apostrophe by the JSON parser. If the API uses parameters properly, the decoded apostrophe remains **data**.
 
-Một số anti-pattern thường xuất hiện:
+Several common anti-patterns appear:
 
-1. Kiểm tra raw URL, nhưng service lại giải mã thêm một lần trước khi ghép SQL.
-2. Xóa hoặc escape những ký tự bị coi là “SQL nguy hiểm”, rồi nối chuỗi vào SQL với giả định input đã sạch.
-3. Chuyển một object JSON vào API NoSQL hoặc SQL fragment động mà không kiểm tra schema và giới hạn quyền.
-4. Tin rằng trường đã có kiểu `string` trong TypeScript/Python nên không thể chứa cú pháp SQL.
+1. Checking the raw URL while the service decodes it once more before concatenating SQL.
+2. Stripping or escaping characters deemed "SQL dangerous", then concatenating into SQL assuming the input is clean.
+3. Passing a JSON object to a NoSQL API or dynamic SQL fragment without schema validation and permission restrictions.
+4. Believing a field typed as `string` in TypeScript/Python cannot contain SQL syntax.
 
-Với SQL, giải pháp chính là **không đặt input vào vị trí cú pháp ngay từ đầu**. Validation vẫn cần để kiểm soát kiểu, độ dài, miền giá trị và lỗi nghiệp vụ; canonicalization cần nhất quán giữa các tầng, nhưng không được dùng làm lý do bỏ parameterization.
+For SQL, the primary solution is **not placing input in a syntax position in the first place**. Validation remains necessary to enforce types, lengths, value domains, and business errors; canonicalization must be consistent across layers, yet must never be used as a reason to skip parameterization.
 
-Một lưu ý khác: khi một trường tìm kiếm hợp lệ cho phép dấu nháy trong họ tên như `O'Brien`, việc cấm toàn bộ ký tự `'` làm hỏng dữ liệu hợp lệ. Parameterized query cho phép giữ nguyên giá trị người dùng và bảo vệ cấu trúc SQL.
+Another note: when a valid search field permits apostrophes in names like `O'Brien`, banning all `'` characters breaks legitimate data. Parameterized queries preserve user values while protecting SQL structure.
 
-## 11. Thiết kế một API mẫu an toàn từ request đến database
+## 11. Designing a Sample Safe API from Request to Database
 
-Giả sử `GET /api/orders?status=paid&sort=newest` yêu cầu lấy đơn hàng của người dùng hiện tại. Một thiết kế đầy đủ gồm parsing, enum validation, identity server-side, SQL template có tham số và lựa chọn sắp xếp cố định.
+Suppose `GET /api/orders?status=paid&sort=newest` retrieves the current user's orders. A complete design includes parsing, enum validation, server-side identity, parameterized SQL templates, and fixed sort selection.
 
 ```python
 from psycopg import sql
@@ -402,13 +402,13 @@ SORT_CLAUSES = {
 }
 
 def get_my_orders(conn, *, principal_id: int, status: str, sort_key: str):
-    # principal_id được cung cấp bởi lớp xác thực đã kiểm tra session.
+    # principal_id is supplied by an authentication layer that verified the session.
     if not isinstance(principal_id, int) or isinstance(principal_id, bool):
-        raise ValueError("principal không hợp lệ")
+        raise ValueError("Invalid principal")
     if status not in ALLOWED_STATUSES:
-        raise ValueError("status không hợp lệ")
+        raise ValueError("Invalid status")
     if sort_key not in SORT_CLAUSES:
-        raise ValueError("sort không hợp lệ")
+        raise ValueError("Invalid sort")
 
     statement = sql.SQL(
         "SELECT id, total_cents, created_at FROM orders "
@@ -421,46 +421,46 @@ def get_my_orders(conn, *, principal_id: int, status: str, sort_key: str):
         return cur.fetchall()
 ```
 
-Ví dụ này đặt **nguyên nhân của quyền** bên ngoài truy vấn: lớp xác thực phải thực sự chứng minh `principal_id` thuộc phiên hiện tại. Hàm repository không tự xác minh token; nó nhận một ID đáng tin từ service được bảo vệ. Trong sản phẩm thật, lớp HTTP cần xử lý input thiếu/trùng, lỗi parser, pagination, timeout và mã lỗi nhất quán.
+This example keeps the **source of authority** outside the query: the authentication layer must genuinely prove `principal_id` belongs to the current session. The repository function does not verify tokens itself; it receives a trusted ID from a protected service. In production, the HTTP layer must also handle missing/duplicate inputs, parser errors, pagination, timeouts, and consistent error codes.
 
-Các trách nhiệm được tách rõ:
+Responsibilities are cleanly separated:
 
-| Lớp | Trách nhiệm | Dấu hiệu code đúng |
+| Layer | Responsibility | Indicator of Correct Code |
 | --- | --- | --- |
-| HTTP parser | Đọc query/path/body theo quy tắc định dạng | Không decode lặp, giới hạn kích thước |
-| Validation | Kiểm tra kiểu, enum, độ dài và phạm vi | `status`/`sort` chỉ nhận giá trị cho phép |
-| Authentication | Xác minh session/token | Tạo `principal_id` từ nguồn đáng tin |
-| Authorization | Giới hạn tài nguyên theo quyền | Điều kiện `owner_id` hoặc policy tương đương |
-| SQL construction | Chọn cú pháp do code sở hữu | Sort chỉ là mảnh SQL hằng của server |
-| Driver binding | Truyền value riêng | `cur.execute(statement, tuple_values)` |
-| Response | Chỉ trả trường được phép; encode khi hiển thị | Không phản chiếu lỗi SQL/HTML nguy hiểm |
+| HTTP parser | Read query/path/body per format rules | No repeated decoding, size limits |
+| Validation | Check types, enums, lengths, and ranges | `status`/`sort` accept only permitted values |
+| Authentication | Verify session/token | Produces `principal_id` from a trusted source |
+| Authorization | Restrict resources by permission | `owner_id` condition or equivalent policy |
+| SQL construction | Choose code-owned syntax | Sort uses only server-constant SQL fragments |
+| Driver binding | Pass values separately | `cur.execute(statement, tuple_values)` |
+| Response | Return only permitted fields; encode on display | Does not reflect dangerous SQL errors/HTML |
 
-Sơ đồ này cũng giúp đánh giá tại sao chỉ thêm một thư viện sanitizer vào đầu request chưa thể giải quyết vấn đề: lỗi xuất hiện khi lớp SQL construction cho phép dữ liệu thay đổi cú pháp.
+This breakdown also explains why simply adding a sanitizer library at the start of a request cannot solve the problem: the bug happens when the SQL construction layer lets data alter syntax.
 
-## 12. Kiểm thử chứng minh syntax không bị input thay đổi
+## 12. Testing to Prove Syntax Is Not Altered by Input
 
-Nên kiểm thử cả ở cấp repository và qua API trong môi trường được phép. Một test tốt cần xác nhận **cấu trúc SQL không đổi, giá trị được bind, tập kết quả không vượt quyền và trạng thái dữ liệu không bị thay đổi ngoài dự kiến**.
+Test both at the repository level and through the API in an authorized environment. A good test must confirm **SQL structure stays fixed, values are bound, result sets stay within permission bounds, and data state is not modified unexpectedly**.
 
-| Ca kiểm thử | Dữ liệu gửi | Kỳ vọng |
+| Test Case | Sent Data | Expectation |
 | --- | --- | --- |
-| Chuỗi bình thường | `email=person@example.test` | Truy vấn đúng bản ghi |
-| Dấu nháy hợp lệ | `O'Brien@example.test` | Không lỗi cú pháp SQL, không cần xóa dấu nháy |
-| Điều kiện OR giả | `' OR '1'='1` | Không mở rộng điều kiện WHERE |
-| Dấu comment SQL | Chuỗi chứa `--` | Không làm mất phần WHERE do code viết |
-| Separator SQL | Chuỗi chứa `;` | Không biến thành câu lệnh tiếp theo |
-| Input đã percent-encode | `%27` trong query | Sau parse vẫn được bind như một value |
-| Dữ liệu kiểu sai | `status` là list/object hoặc không thuộc enum | Validation từ chối |
-| Sort động | `sort=created_at DESC` hoặc chuỗi chứa cú pháp | Từ chối vì không thuộc allowlist |
-| LIKE wildcard | `search=%` hoặc `search=_` | Kết quả theo hợp đồng literal/wildcard; không SQL injection |
-| Danh sách ID | Nhiều ID, ID sai kiểu, list rỗng | Giới hạn kích thước, bind từng value/array |
-| ID đúng kiểu nhưng sai quyền | ID đơn hàng của người dùng khác | Không trả dữ liệu ngoài quyền |
-| Dữ liệu lưu từ trước | Tên báo cáo chứa ký tự SQL, dùng lại trong job | Truy vấn thứ hai vẫn parameterized |
-| SQL raw trong ORM | Endpoint dùng query builder rồi gọi raw | Không nội suy input thành SQL fragment |
-| Query lỗi/DB lỗi | Input gây sai ràng buộc hoặc timeout | Lỗi được xử lý, không lộ SQL text/secret |
+| Ordinary string | `email=person@example.test` | Queries the matching record |
+| Valid apostrophe | `O'Brien@example.test` | No SQL syntax error, no need to strip quote |
+| Fake OR condition | `' OR '1'='1` | Does not broaden WHERE condition |
+| SQL comment marker | String containing `--` | Does not drop code-written WHERE clauses |
+| SQL separator | String containing `;` | Does not turn into a subsequent statement |
+| Percent-encoded input | `%27` in query | Bound as a value after parsing |
+| Mistyped data | `status` is a list/object or outside enum | Validation rejects |
+| Dynamic sort | `sort=created_at DESC` or syntax-containing string | Rejected for not being in allowlist |
+| `LIKE` wildcards | `search=%` or `search=_` | Results match literal/wildcard contract; no SQL injection |
+| ID list | Multiple IDs, mistyped ID, empty list | Size capped, each value/array bound |
+| Validly typed ID, wrong permissions | Order ID belonging to another user | Does not return unauthorized data |
+| Previously stored data | Report name with SQL chars, reused in a job | Second query remains parameterized |
+| Raw SQL in ORM | Endpoint uses query builder then calls raw | Does not interpolate input into SQL fragment |
+| Query/DB error | Input causing constraint failure or timeout | Error handled without exposing SQL text/secrets |
 
-### Kiểm tra đường dữ liệu tới driver
+### Inspecting the Data Path to the Driver
 
-Trong kiểm thử tích hợp, có thể dùng mock/spy thích hợp của driver hoặc log kiểm thử để xác minh:
+In integration tests, use an appropriate driver mock/spy or test logging to verify:
 
 ```text
 SQL template:
@@ -470,20 +470,20 @@ Parameters:
   ["' OR '1'='1"]
 ```
 
-Mục đích là xác nhận cú pháp và giá trị đi theo **hai kênh logic khác nhau**. Tránh log các giá trị thật chứa password, token, PII hoặc dữ liệu nhạy cảm; ví dụ trên chỉ dùng dữ liệu giả lập.
+The goal is confirming syntax and values travel through **two distinct logical channels**. Avoid logging real values containing passwords, tokens, PII, or sensitive data; the example above uses only synthetic data.
 
-Ngoài việc nhìn SQL template, nên chạy test với dữ liệu mẫu để phát hiện lỗi phân quyền: một query an toàn về cú pháp vẫn có thể trả sai hàng khi quên `owner_id` hoặc dùng tenant tự khai từ client.
+Beyond inspecting SQL templates, run tests with sample data to catch authorization flaws: a syntactically safe query can still return wrong rows when `owner_id` is omitted or a self-declared tenant from the client is used.
 
-### Kiểm thử tính nhất quán với nhiều tầng
+### Testing Multi-Layer Consistency
 
-Nếu request đi qua CDN, reverse proxy, HTTP framework và service, hãy kiểm tra dữ liệu trước/sau URL decoding và chuẩn hóa. Những dạng biểu diễn khác nhau của cùng chuỗi không được làm thay đổi kết quả authorization hoặc khiến một tầng xác nhận giá trị khác với tầng sử dụng. Tuy nhiên, cách sửa lâu dài vẫn là bảo đảm lớp truy vấn không ghép giá trị thành cú pháp.
+If requests traverse a CDN, reverse proxy, HTTP framework, and service, test data before/after URL decoding and normalization. Different representations of the same string must never alter authorization outcomes or cause one layer to validate a different value than the consuming layer uses. Still, the lasting fix remains ensuring the query layer never concatenates values into syntax.
 
-## 13. Bài tập tình huống: màn hình tìm hóa đơn
+## 13. Case Study Exercise: Invoice Search Screen
 
-API `GET /invoices` nhận `customerId`, `q`, `sortBy` và `limit`. Backend có logic:
+The `GET /invoices` API accepts `customerId`, `q`, `sortBy`, and `limit`. Current backend logic:
 
 ```python
-# KHÔNG AN TOÀN — minh họa cách làm cần sửa.
+# UNSAFE — illustrates pattern that must be fixed.
 query = (
     "SELECT id, note, total_cents FROM invoices "
     "WHERE customer_id = " + request_args["customerId"] +
@@ -494,17 +494,17 @@ query = (
 cur.execute(query)
 ```
 
-**Câu hỏi:** Xác định nơi dữ liệu đã trở thành cú pháp SQL, đề xuất cấu trúc API và mô tả ít nhất ba ca kiểm thử cần có.
+**Question:** Identify where data became SQL syntax, propose an API structure, and describe at least three necessary test cases.
 
-**Gợi ý đáp án:**
+**Suggested Answer:**
 
-1. **`customerId`** đang nằm trực tiếp trong điều kiện SQL. ID phải được chuyển kiểu/kiểm tra, sau đó bind; quan trọng hơn, không được lấy nó làm bằng chứng quyền. Nếu người dùng chỉ được xem hóa đơn của họ, phải lấy customer có quyền từ session. Nếu người dùng chọn khách hàng, cần xác minh quyền truy cập khách hàng đó.
-2. **`q`** đang bị chèn giữa dấu nháy SQL, cho phép làm thay đổi điều kiện. Dùng `note ILIKE %s` và bind `"%" + q + "%"`; kiểm tra độ dài, điều chỉnh wildcard nếu hợp đồng yêu cầu tìm literal.
-3. **`sortBy`** là cú pháp `ORDER BY`, không bind như value. Chỉ cho `newest`, `oldest`, `amount`, rồi ánh xạ sang biểu thức cố định do server quản lý.
-4. **`limit`** phải parse thành số nguyên trong khoảng được phép, sau đó bind bằng marker của driver hỗ trợ, thay vì ghép một chuỗi số không tin cậy.
-5. Kiểm thử `q` có dấu nháy/toán tử, `sortBy` chứa cú pháp SQL, `limit` vượt giới hạn, và một `customerId` của người khác. Kiểm tra tập bản ghi trả về, không chỉ HTTP status.
+1. **`customerId`** is directly inside the SQL condition. The ID must be parsed/validated, then bound; more importantly, it must never be treated as proof of authorization. If users may only view their own invoices, obtain the authorized customer from the session. If users can select customers, verify access permissions for that customer.
+2. **`q`** is inserted between SQL quotes, allowing the condition to be altered. Use `note ILIKE %s` and bind `"%" + q + "%"`; validate length and adjust wildcards if the contract demands literal matching.
+3. **`sortBy`** is `ORDER BY` syntax, not bound as a value. Allow only `newest`, `oldest`, `amount`, and map them to server-managed fixed expressions.
+4. **`limit`** must be parsed as an integer within permitted bounds and bound via a driver-supported marker, rather than concatenating an untrusted numeric string.
+5. Test `q` containing quotes/operators, `sortBy` containing SQL syntax, `limit` exceeding bounds, and another user's `customerId`. Assert returned record sets, not just HTTP status.
 
-Một ví dụ phần SQL sau khi sửa:
+Example of the fixed SQL portion:
 
 ```python
 from psycopg import sql
@@ -516,11 +516,11 @@ sort_map = {
 }
 
 if selected_sort not in sort_map:
-    raise ValueError("sortBy không hợp lệ")
+    raise ValueError("Invalid sortBy")
 if not isinstance(limit, int) or isinstance(limit, bool) or not (1 <= limit <= 100):
-    raise ValueError("limit không hợp lệ")
+    raise ValueError("Invalid limit")
 if not isinstance(q, str) or len(q) > 100:
-    raise ValueError("q không hợp lệ")
+    raise ValueError("Invalid q")
 
 statement = sql.SQL(
     "SELECT id, note, total_cents FROM invoices "
@@ -536,8 +536,8 @@ with conn.cursor() as cur:
     invoices = cur.fetchall()
 ```
 
-Ví dụ giả định `authorized_customer_id` do lớp kiểm tra quyền cung cấp và giá trị `limit`, `q` đã được parse đúng kiểu từ API. Cần điều chỉnh kiểm tra độ dài, Unicode, escape wildcard và phân trang theo yêu cầu sản phẩm.
+The example assumes `authorized_customer_id` is supplied by the authorization layer and `limit` and `q` have been parsed into proper types by the API. Adjust length checks, Unicode handling, wildcard escaping, and pagination per product requirements.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Ranh giới quan trọng nhất trong SQL injection là ranh giới giữa SQL syntax và data.** Cấu trúc truy vấn, identifier, toán tử và biểu thức điều khiển do mã ứng dụng quyết định; dữ liệu từ request, database, file hay công cụ ngoài được truyền dưới dạng giá trị qua parameter binding. Khi cần cú pháp động, dùng allowlist và SQL builder phù hợp, không nối raw input. Tham số hóa bảo vệ ngữ pháp SQL; validation, canonicalization nhất quán, phân quyền, giới hạn tài nguyên, quyền DB tối thiểu và output encoding bảo vệ những ranh giới khác của hệ thống.
+**The most important boundary in SQL injection is the boundary between SQL syntax and data.** Query structure, identifiers, operators, and control expressions are decided by application code; data from requests, databases, files, or external tools is passed as values via parameter binding. When dynamic syntax is required, use allowlists and appropriate SQL builders, never raw input concatenation. Parameterization protects SQL grammar; validation, consistent canonicalization, authorization, resource limits, least DB privileges, and output encoding protect the system's remaining boundaries.

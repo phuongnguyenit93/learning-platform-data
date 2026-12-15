@@ -1,62 +1,62 @@
-# Provider capability
+# Provider Capability
 
-Provider capability là tập hợp dịch vụ mật mã và khả năng thực thi mà một Java Security Provider cung cấp cho ứng dụng. Trong Java Cryptography Architecture (JCA) và Java Cryptography Extension (JCE), provider có thể triển khai các dịch vụ như MessageDigest, Signature, Cipher, Mac, KeyAgreement, KeyPairGenerator, KeyFactory, SecretKeyFactory và SecureRandom.
+Provider capability is the set of cryptographic services and execution capabilities that a Java Security Provider supplies to an application. In the Java Cryptography Architecture (JCA) and Java Cryptography Extension (JCE), a provider can implement services such as MessageDigest, Signature, Cipher, Mac, KeyAgreement, KeyPairGenerator, KeyFactory, SecretKeyFactory, and SecureRandom.
 
-Trong module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, hiểu provider capability giúp xác định ứng dụng có thể tạo, sử dụng và bảo vệ khóa bằng thuật toán nào, ở provider nào và trong ranh giới bảo mật nào. Một thuật toán có tên trong danh sách provider chưa đủ chứng minh rằng mọi key size, tham số, chế độ hoạt động hoặc thao tác đều được hỗ trợ. Cần kiểm tra capability thực tế trong đúng JDK, provider, thiết bị và cấu hình triển khai.
+Within the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, understanding provider capability clarifies which algorithms, providers, and security boundaries an application can rely on to generate, use, and protect keys. An algorithm appearing in a provider's list does not prove that every key size, parameter, mode of operation, or action is supported. Actual capabilities must be tested on the exact JDK, provider, device, and deployment configuration.
 
-## 1. Java Security Provider là gì?
+## 1. What Is a Java Security Provider?
 
-Provider là thành phần cài đặt một hoặc nhiều dịch vụ bảo mật theo API chuẩn của Java. Ứng dụng gọi API JCA/JCE theo tên dịch vụ và thuật toán; Java tìm provider có triển khai tương ứng rồi chuyển thao tác đến phần thực thi đó.
+A provider is a component implementing one or more security services according to standard Java APIs. An application calls JCA/JCE APIs by service name and algorithm; Java locates a provider with a matching implementation and dispatches the operation to that implementation.
 
-Ví dụ:
+Examples:
 
-- MessageDigest.getInstance("SHA-256") yêu cầu một triển khai hàm băm SHA-256.
-- Cipher.getInstance("AES/GCM/NoPadding") yêu cầu một triển khai mã hóa AES ở chế độ GCM.
-- Signature.getInstance("SHA256withRSA") yêu cầu một triển khai chữ ký số RSA kết hợp SHA-256.
-- KeyAgreement.getInstance("ECDH") yêu cầu một triển khai trao đổi khóa ECDH.
+- MessageDigest.getInstance("SHA-256") requests a SHA-256 hash implementation.
+- Cipher.getInstance("AES/GCM/NoPadding") requests an AES encryption implementation in GCM mode.
+- Signature.getInstance("SHA256withRSA") requests an RSA digital signature implementation combined with SHA-256.
+- KeyAgreement.getInstance("ECDH") requests an ECDH key exchange implementation.
 
-Provider có thể là thành phần phần mềm đi kèm JDK, thư viện bên thứ ba hoặc adapter kết nối tới thiết bị/phần cứng như HSM, smart card hay token PKCS#11. Một provider có thể hỗ trợ nhiều dịch vụ; các provider khác nhau cũng có thể triển khai cùng một thuật toán.
+A provider may be software bundled with the JDK, a third-party library, or an adapter connecting to hardware/devices such as an HSM, smart card, or PKCS#11 token. One provider can support multiple services; different providers can also implement the same algorithm.
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng Java] --> B[JCA/JCE API]
+    A[Java Application] --> B[JCA/JCE API]
     B --> C[Provider selection]
-    C --> D[Provider phần mềm]
-    C --> E[Provider PKCS#11]
-    D --> F[Thuật toán chạy trong JVM]
-    E --> G[Token hoặc HSM]
-    F --> H[Kết quả mật mã]
+    C --> D[Software provider]
+    C --> E[PKCS#11 provider]
+    D --> F[Algorithm runs inside JVM]
+    E --> G[Token or HSM]
+    F --> H[Cryptographic result]
     G --> H
 ~~~
 
-API chuẩn giúp ứng dụng ít phụ thuộc vào cách triển khai cụ thể, nhưng không có nghĩa mọi provider đều có cùng thuật toán, tham số, hiệu năng hoặc chính sách bảo vệ khóa.
+Standard APIs decouple applications from specific implementations, but do not imply every provider shares identical algorithms, parameters, performance, or key protection policies.
 
-## 2. Service, algorithm và provider capability
+## 2. Service, Algorithm, and Provider Capability
 
-JCA phân loại triển khai theo service type. Mỗi service type có thể có nhiều thuật toán hoặc biến thể. Capability thực tế của một provider được biểu diễn qua các dịch vụ mà provider đăng ký.
+JCA categorizes implementations by service type. Each service type can cover multiple algorithms or variants. A provider's real capability is expressed through the services it registers.
 
-| Service type | Ví dụ thuật toán | Công dụng |
+| Service type | Example algorithms | Purpose |
 |---|---|---|
-| MessageDigest | SHA-256, SHA-384, SHA3-256 | Tạo digest để kiểm tra toàn vẹn |
-| Signature | SHA256withRSA, SHA256withECDSA, Ed25519 | Ký và xác minh chữ ký số |
-| Cipher | AES/GCM/NoPadding, AES/CBC/PKCS5Padding, RSA/ECB/OAEPWithSHA-256AndMGF1Padding | Mã hóa và giải mã |
-| Mac | HmacSHA256, HmacSHA384 | Tạo và xác minh message authentication code |
-| KeyAgreement | DiffieHellman, ECDH, XDH | Thiết lập shared secret |
-| KeyPairGenerator | RSA, EC, Ed25519, X25519 | Sinh cặp public/private key |
-| KeyGenerator | AES, HmacSHA256 | Sinh khóa bí mật |
-| KeyFactory | RSA, EC, XDH | Chuyển đổi key specification và key object |
-| SecretKeyFactory | PBKDF2WithHmacSHA256 | Tạo secret key từ key specification |
-| SecureRandom | Tên implementation do provider đăng ký | Sinh số ngẫu nhiên mật mã |
+| MessageDigest | SHA-256, SHA-384, SHA3-256 | Generate digests for integrity checks |
+| Signature | SHA256withRSA, SHA256withECDSA, Ed25519 | Sign and verify digital signatures |
+| Cipher | AES/GCM/NoPadding, AES/CBC/PKCS5Padding, RSA/ECB/OAEPWithSHA-256AndMGF1Padding | Encrypt and decrypt |
+| Mac | HmacSHA256, HmacSHA384 | Generate and verify message authentication codes |
+| KeyAgreement | DiffieHellman, ECDH, XDH | Establish a shared secret |
+| KeyPairGenerator | RSA, EC, Ed25519, X25519 | Generate public/private key pairs |
+| KeyGenerator | AES, HmacSHA256 | Generate secret keys |
+| KeyFactory | RSA, EC, XDH | Convert between key specifications and key objects |
+| SecretKeyFactory | PBKDF2WithHmacSHA256 | Create secret keys from key specifications |
+| SecureRandom | Implementation name registered by provider | Cryptographic random number generation |
 
-Một provider có thể đăng ký thuật toán nhưng chỉ hỗ trợ một phần các biến thể. Ví dụ provider có Cipher.AES không nhất thiết hỗ trợ mọi mode/padding; hỗ trợ AES/GCM/NoPadding cũng không đảm bảo mọi tag length, IV length hoặc key size đều hợp lệ.
+A provider may register an algorithm while supporting only a subset of its variants. For example, a provider exposing Cipher.AES does not necessarily support every mode/padding; supporting AES/GCM/NoPadding does not guarantee every tag length, IV length, or key size is accepted.
 
-Capability còn phụ thuộc kiểu khóa. Provider có thể hỗ trợ Signature với khóa RSA phần mềm nhưng không hỗ trợ cùng thuật toán với khóa RSA nằm trên token. Vì vậy, phải kiểm tra đúng loại key, tham số và đường thực thi mà ứng dụng sẽ dùng.
+Capability also depends on key type. A provider may support Signature with software RSA keys while rejecting the same algorithm with an RSA key residing on a token. Therefore, test the exact key type, parameters, and execution path used by the application.
 
-## 3. Provider được chọn như thế nào?
+## 3. How Is a Provider Selected?
 
-Khi gọi getInstance mà không chỉ định provider, JCA tìm provider theo thứ tự ưu tiên đã đăng ký trong cấu hình bảo mật. Provider đầu tiên phù hợp với service và thuật toán thường được chọn. Thứ tự có thể được thay đổi bởi cấu hình JDK hoặc ứng dụng.
+When calling getInstance without specifying a provider, JCA searches providers in the priority order registered in security configuration. The first provider matching the service and algorithm is normally selected. Priority order can be modified via JDK or application configuration.
 
-Có ba cách phổ biến để tạo engine:
+Three common ways to instantiate an engine:
 
 ~~~java
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -75,13 +75,13 @@ Cipher cipher = Cipher.getInstance(
         provider);
 ~~~
 
-Hai cách sau chỉ định provider cụ thể. Cách này hữu ích khi ứng dụng cần provider HSM, provider được phê duyệt hoặc triển khai đã được kiểm thử. Tuy nhiên, tên provider phải có trong runtime và provider phải hỗ trợ đúng dịch vụ/thuật toán. Nếu không, getInstance sẽ ném NoSuchAlgorithmException hoặc NoSuchProviderException.
+The latter two specify a concrete provider. This helps when an application requires an HSM provider, an approved provider, or a vetted implementation. However, the provider name must exist in the runtime and support the exact service/algorithm. Otherwise, getInstance throws NoSuchAlgorithmException or NoSuchProviderException.
 
-Không nên ép provider theo tên chỉ vì môi trường phát triển đang có provider đó. Hãy xác nhận provider được cài đặt và cấu hình giống production, đồng thời kiểm tra cơ chế fallback nếu hệ thống cho phép fallback.
+Do not hardcode a provider name merely because it exists in your development environment. Confirm the provider is installed and configured identically in production, and verify fallback behavior if the system permits fallback.
 
-## 4. Khám phá provider và dịch vụ bằng Java API
+## 4. Discovering Providers and Services via Java APIs
 
-Lớp java.security.Security cung cấp các phương thức liệt kê provider đã đăng ký và thuật toán theo service type. Lớp Provider cho phép xem các service mà một provider công bố.
+The java.security.Security class provides methods to list registered providers and algorithms per service type. The Provider class exposes the services advertised by a given provider.
 
 ~~~java
 import java.security.Provider;
@@ -102,11 +102,11 @@ public class ListProviders {
 }
 ~~~
 
-Security.getProviders() trả về các provider đang được đăng ký. Provider.getServices() trả về tập dịch vụ provider công bố. Có thể lọc theo service type hoặc thuật toán để tránh in toàn bộ danh sách trong ứng dụng lớn.
+Security.getProviders() returns currently registered providers. Provider.getServices() returns the set of services the provider advertises. You can filter by service type or algorithm to avoid printing the entire list in large applications.
 
-Ví dụ trên dùng getVersionStr(), có từ Java 9. Với runtime Java 8, có thể dùng getVersion() để đọc phiên bản provider theo API cũ.
+The example uses getVersionStr(), available since Java 9. For Java 8 runtimes, use getVersion() to read the provider version under the older API.
 
-Ví dụ tìm các thuật toán MessageDigest được runtime nhận diện:
+Example listing MessageDigest algorithms recognized by the runtime:
 
 ~~~java
 import java.security.Security;
@@ -117,11 +117,11 @@ Security.getAlgorithms("MessageDigest")
         .forEach(System.out::println);
 ~~~
 
-Danh sách này hữu ích để chẩn đoán môi trường, nhưng không phải bài kiểm thử đầy đủ. Tên thuật toán có thể là alias; việc một tên xuất hiện không chứng minh rằng mọi tham số, kiểu khóa và thao tác cần thiết đều hoạt động.
+This list aids environment diagnostics, but is not a complete test. Algorithm names may be aliases; a name appearing in the list does not prove every parameter, key type, and needed operation works.
 
-## 5. Kiểm tra một service cụ thể
+## 5. Checking a Specific Service
 
-Có thể tìm service trong một provider bằng Provider.getService(type, algorithm):
+You can look up a service in a provider using Provider.getService(type, algorithm):
 
 ~~~java
 import java.security.Provider;
@@ -150,29 +150,29 @@ public class CheckProviderService {
 }
 ~~~
 
-Provider thường đăng ký service Cipher theo thuật toán cơ sở như AES. Transformation AES/GCM/NoPadding được xử lý ở bước tạo engine Cipher; do đó cần gọi Cipher.getInstance với transformation đầy đủ để xác nhận mode và padding thực sự dùng được.
+Providers typically register Cipher services under the base algorithm such as AES. The AES/GCM/NoPadding transformation is processed during Cipher engine creation; hence, call Cipher.getInstance with the full transformation to verify mode and padding actually work.
 
-Provider.Service còn cung cấp thông tin thuộc tính và phương thức supportsParameter. Phương thức này có thể giúp kiểm tra một đối tượng tham số/khóa có được service chấp nhận hay không, nhưng không thay thế việc thử khởi tạo và thực hiện thao tác thật theo tài liệu provider.
+Provider.Service also exposes attribute metadata and the supportsParameter method. That method can check whether a parameter/key object is accepted by the service, though it does not replace testing actual initialization and operations per provider documentation.
 
-Một số provider công bố thuộc tính như SupportedKeyClasses, SupportedKeyFormats, KeySize, ImplementedIn hoặc thuộc tính riêng. Đây là metadata do provider cung cấp; cách đặt tên, ý nghĩa và độ chi tiết có thể khác nhau. Không suy ra một bảo đảm bảo mật chỉ từ tên thuộc tính.
+Some providers publish attributes like SupportedKeyClasses, SupportedKeyFormats, KeySize, ImplementedIn, or custom attributes. These are provider-supplied metadata; naming, meaning, and granularity vary. Never infer a security guarantee solely from an attribute name.
 
-## 6. Phân biệt capability được quảng bá và capability thực thi
+## 6. Advertised Capability vs. Executable Capability
 
-Để kết luận một provider đáp ứng yêu cầu, cần kiểm tra theo nhiều lớp:
+To verify a provider meets requirements, test across multiple layers:
 
-1. **Service có được đăng ký không?** Provider có công bố đúng service type và algorithm không?
-2. **Engine có khởi tạo được không?** getInstance có tạo được đối tượng với provider được chọn không?
-3. **Tham số có hợp lệ không?** Mode, padding, curve, digest, IV, tag length, key size hoặc parameter spec có được chấp nhận không?
-4. **Loại khóa có được hỗ trợ không?** Khóa phần mềm, khóa token, khóa không xuất được hoặc key format cụ thể có hoạt động không?
-5. **Thao tác có thành công không?** Có thể init, update, doFinal, sign, verify, generateSecret hoặc generateKey đúng yêu cầu không?
-6. **Chính sách có cho phép không?** Thuật toán, kích thước khóa và provider có phù hợp yêu cầu vận hành, pháp lý hoặc chứng nhận không?
-7. **Hành vi có đúng trong môi trường đích không?** Kiểm tra trên đúng JDK, hệ điều hành, provider version, HSM firmware, token policy và cấu hình production.
+1. **Is the service registered?** Does the provider advertise the exact service type and algorithm?
+2. **Can the engine be instantiated?** Does getInstance return an object with the selected provider?
+3. **Are the parameters valid?** Are mode, padding, curve, digest, IV, tag length, key size, or parameter specs accepted?
+4. **Is the key type supported?** Do software keys, token keys, non-exportable keys, or specific key formats work?
+5. **Does the operation succeed?** Do init, update, doFinal, sign, verify, generateSecret, or generateKey work as required?
+6. **Does policy allow it?** Do the algorithm, key size, and provider meet operational, regulatory, or certification requirements?
+7. **Does it behave properly in the target environment?** Test on the exact JDK, OS, provider version, HSM firmware, token policy, and production configuration.
 
-Ví dụ, provider có thể tạo được Cipher cho AES-GCM nhưng thiết bị HSM chỉ hỗ trợ một số key size hoặc tag length. Engine khởi tạo thành công với key phần mềm không chứng minh token có thể thực hiện cùng thao tác. Phải kiểm thử với key object được tạo hoặc nạp từ đúng token.
+For instance, a provider may instantiate a Cipher for AES-GCM while an HSM device supports only specific key sizes or tag lengths. An engine succeeding with a software key does not prove a token can execute the identical operation. Test with key objects generated on or loaded from the exact token.
 
-## 7. Kiểm tra khả năng thực tế của Cipher
+## 7. Probing Real Cipher Capabilities
 
-Ví dụ sau kiểm tra provider có thể tạo engine AES-GCM, khởi tạo mã hóa với khóa AES 256 bit và IV 12 byte, rồi thực hiện một lần mã hóa. Đây là phép kiểm tra capability cơ bản cho môi trường thử nghiệm; trong production cần dùng key và provider đúng với kiến trúc triển khai.
+The following example verifies a provider can instantiate an AES-GCM engine, initialize encryption with a 256-bit AES key and 12-byte IV, and run an encryption pass. This is a basic capability probe for test environments; in production, use keys and providers matching the deployment architecture.
 
 ~~~java
 import java.security.Provider;
@@ -208,28 +208,28 @@ public class ProbeAesGcm {
 }
 ~~~
 
-Tên ProviderName cần được thay bằng tên provider thực tế. Ví dụ sinh key bằng KeyGenerator không bảo đảm key nằm trong HSM; nếu mục tiêu là kiểm tra HSM, phải tạo hoặc nạp key theo cơ chế của provider HSM và xác minh key object thuộc token đó. Không in key hoặc bí mật ra log.
+Replace ProviderName with the actual provider name. Generating a key via KeyGenerator does not guarantee the key resides in an HSM; if probing an HSM, generate or load the key using the HSM provider's mechanisms and verify the key object belongs to that token. Never print keys or secrets to logs.
 
-Trong ứng dụng mã hóa thực tế, IV GCM phải duy nhất cho mỗi lần mã hóa dưới cùng một khóa theo quy tắc của giao thức. Probe này tạo IV ngẫu nhiên cho một lần thử; không được sao chép đoạn kiểm tra thành logic mã hóa sản xuất mà bỏ qua quản lý nonce.
+In real encryption applications, GCM IVs must be unique for each encryption under the same key per protocol rules. This probe generates a random IV for a single test; never copy test probe code into production encryption logic while skipping nonce management.
 
-## 8. Key size, parameters và giới hạn chính sách
+## 8. Key Size, Parameters, and Policy Limits
 
-Provider capability không chỉ là tên thuật toán. Một số thuộc tính quan trọng:
+Provider capability goes beyond algorithm names. Crucial properties include:
 
-- **Key size:** provider có hỗ trợ khóa 128, 192, 256 bit hoặc kích thước khác không?
-- **Parameter spec:** có hỗ trợ GCMParameterSpec, OAEPParameterSpec, ECGenParameterSpec hoặc tham số nhóm cụ thể không?
-- **Mode và padding:** có hỗ trợ đúng transformation, chẳng hạn AES/GCM/NoPadding, không?
-- **Digest/MGF:** với RSA-OAEP hoặc chữ ký, provider có hỗ trợ digest và mask generation function được yêu cầu không?
-- **Key format và key class:** provider có nhận RAW, PKCS#8, X.509, khóa từ token hoặc đối tượng key không xuất được không?
-- **Operation:** provider hỗ trợ encrypt/decrypt, sign/verify, wrap/unwrap, derive hay chỉ một phần?
+- **Key size:** does the provider support 128-, 192-, 256-bit, or other key sizes?
+- **Parameter spec:** does it support GCMParameterSpec, OAEPParameterSpec, ECGenParameterSpec, or specific group parameters?
+- **Mode and padding:** does it support the exact transformation, e.g., AES/GCM/NoPadding?
+- **Digest/MGF:** for RSA-OAEP or signatures, does the provider support the required digest and mask generation function?
+- **Key format and key class:** does the provider accept RAW, PKCS#8, X.509, token keys, or non-exportable key objects?
+- **Operations:** does the provider support encrypt/decrypt, sign/verify, wrap/unwrap, derive, or only a subset?
 
-Cipher.getMaxAllowedKeyLength(transformation) có thể cho biết giới hạn key size tối đa theo chính sách mật mã của runtime cho transformation được hỏi. Giá trị này không chứng minh provider cụ thể hoặc HSM hỗ trợ key size đó; vẫn cần kiểm tra provider và thử thao tác thực tế.
+Cipher.getMaxAllowedKeyLength(transformation) reports the maximum key size permitted by runtime cryptographic policy for the queried transformation. This value does not prove a specific provider or HSM supports that key size; still check the provider and test real operations.
 
-Với khóa được quản lý bởi KMS/HSM, khả năng sử dụng có thể bị giới hạn bởi policy của key object, quyền của principal, cơ chế login, cơ chế backup và thuộc tính không xuất được. Một provider hỗ trợ thuật toán không có nghĩa mọi key trong token đều được phép sử dụng với thuật toán đó.
+For keys managed by KMS/HSM, usage can be restricted by key object policies, principal permissions, login mechanisms, backup controls, and non-exportability attributes. A provider supporting an algorithm does not mean every key inside a token is permitted for that algorithm.
 
-## 9. Đăng ký và ưu tiên provider
+## 9. Provider Registration and Priority
 
-Java cho phép provider được đăng ký thông qua cấu hình bảo mật hoặc bằng API. Hai phương thức thường gặp:
+Java allows providers to be registered via security configuration or APIs. Two common methods:
 
 ~~~java
 Security.addProvider(provider);
@@ -239,73 +239,73 @@ Security.addProvider(provider);
 Security.insertProviderAt(provider, 1);
 ~~~
 
-addProvider thêm provider vào cuối danh sách ưu tiên; insertProviderAt chèn provider vào vị trí được chỉ định và có thể thay đổi provider được chọn cho các lời gọi getInstance không chỉ định provider. Nếu provider cùng tên đã tồn tại, thao tác đăng ký có thể không thêm được bản sao.
+addProvider appends the provider to the end of the priority list; insertProviderAt inserts the provider at a given position and can alter which provider is picked by getInstance calls omitting a provider. If a provider with the same name already exists, registration may not add a duplicate.
 
-Thay đổi thứ tự provider có thể ảnh hưởng toàn bộ ứng dụng và thư viện chạy trong cùng JVM. Một thư viện khác có thể bắt đầu dùng provider mới mà không được dự kiến. Vì vậy:
+Changing provider order affects the entire application and all libraries sharing the JVM. Another library could unexpectedly start using the new provider. Therefore:
 
-- Đăng ký provider theo cấu hình khởi động có kiểm soát.
-- Tránh thay đổi thứ tự provider tùy tiện giữa các request.
-- Chỉ định provider rõ ràng ở nơi yêu cầu ranh giới bảo mật cụ thể.
-- Kiểm thử toàn bộ luồng mật mã khi thay provider hoặc nâng cấp phiên bản.
-- Theo dõi provider name, version và cấu hình đã dùng trong môi trường chạy.
+- Register providers through controlled startup configuration.
+- Avoid changing provider order arbitrarily between requests.
+- Specify providers explicitly where strict security boundaries are required.
+- Test all cryptographic flows when swapping providers or upgrading versions.
+- Track provider name, version, and active configuration in runtime monitoring.
 
-Không tải provider từ nguồn không xác thực. Provider là code có thể thực thi trong tiến trình ứng dụng và có quyền xử lý vật liệu khóa.
+Never load providers from unverified sources. A provider is executable code running inside the application process with access to key material.
 
-## 10. Provider phần cứng, PKCS#11 và HSM
+## 10. Hardware Providers, PKCS#11, and HSMs
 
-Provider phần cứng thường đóng vai trò cầu nối giữa API Java và thiết bị mật mã. Với PKCS#11, provider Java chuyển các thao tác như tạo khóa, ký, giải mã hoặc key agreement đến token/HSM theo khả năng thiết bị.
+Hardware providers typically bridge Java APIs to cryptographic hardware. With PKCS#11, the Java provider delegates operations like key generation, signing, decryption, or key agreement to a token/HSM within device limits.
 
-Một số đặc điểm quan trọng:
+Important characteristics:
 
-- **Non-extractable key:** private key hoặc secret key có thể được tạo trong token và đánh dấu không cho xuất ra ngoài.
-- **Hardware operation:** thao tác ký, giải mã hoặc dẫn xuất có thể chạy bên trong HSM.
-- **Token login:** ứng dụng có thể cần xác thực với token trước khi truy cập key object.
-- **Object attributes:** quyền sử dụng, mục đích, khả năng wrap/unwrap và khả năng xuất khóa được kiểm soát bằng thuộc tính của key object.
-- **Audit và policy:** HSM có thể cung cấp log, phân quyền và cơ chế phê duyệt riêng.
+- **Non-extractable keys:** private or secret keys can be generated inside the token and flagged so they cannot be exported.
+- **Hardware operations:** signing, decryption, or derivation can execute inside the HSM.
+- **Token login:** the application may need to authenticate to the token before accessing key objects.
+- **Object attributes:** usage permissions, purpose, wrap/unwrap capability, and exportability are governed by key object attributes.
+- **Audit and policy:** the HSM may supply dedicated logging, role separation, and approval controls.
 
-Không phải mọi HSM đều hỗ trợ mọi thuật toán hoặc mọi mode. Ví dụ, một thiết bị có thể hỗ trợ RSA signing nhưng không hỗ trợ RSA-OAEP với mọi digest; có thể hỗ trợ AES-CBC nhưng không hỗ trợ AES-GCM; hoặc hỗ trợ ECDH chỉ trên một tập curve nhất định.
+Not every HSM supports every algorithm or mode. For instance, a device might support RSA signing while lacking RSA-OAEP for certain digests; it might support AES-CBC but lack AES-GCM; or support ECDH only on a fixed set of curves.
 
-Khi đánh giá provider HSM, cần kiểm tra ma trận capability của đúng model, firmware, PKCS#11 library, provider Java và cấu hình token. Cũng cần xác minh khóa có thực sự được tạo trên thiết bị, có thuộc token mong muốn và không bị xuất ra JVM ngoài dự kiến.
+When evaluating an HSM provider, verify the capability matrix for the exact model, firmware, PKCS#11 library, Java provider, and token configuration. Also verify keys are actually generated on the device, belong to the intended token, and are not unexpectedly exported into the JVM.
 
-## 11. Provider, FIPS và chính sách mật mã
+## 11. Providers, FIPS, and Cryptographic Policy
 
-Một số môi trường yêu cầu sử dụng provider đã được đánh giá hoặc chứng nhận theo một chương trình cụ thể, chẳng hạn FIPS 140. Việc chỉ cài provider có tên hoặc tính năng FIPS không tự chứng minh toàn bộ ứng dụng đang hoạt động trong chế độ được chứng nhận.
+Some environments require providers evaluated or certified under a specific program, such as FIPS 140. Simply installing a provider with FIPS in its name or feature list does not prove the entire application operates in a certified mode.
 
-Phải kiểm tra:
+You must verify:
 
-- Đúng phiên bản provider và module mật mã đã được chứng nhận.
-- Cấu hình vận hành có bật đúng approved mode theo hướng dẫn nhà cung cấp.
-- Thuật toán, key size, mode và tham số nằm trong phạm vi cho phép.
-- Khóa được tạo và sử dụng trong ranh giới mật mã đã được đánh giá.
-- Các thao tác ngoài module hoặc fallback sang provider khác không làm mất yêu cầu tuân thủ.
+- Exact certified version of the provider and cryptographic module.
+- Operational configuration enables the approved mode per vendor guidance.
+- Algorithms, key sizes, modes, and parameters fall within the permitted scope.
+- Keys are generated and used within the evaluated cryptographic boundary.
+- Out-of-module operations or fallbacks to other providers do not violate compliance requirements.
 
-Chính sách bảo mật có thể cấm thuật toán dù provider vẫn công bố nó. Ví dụ, provider còn hỗ trợ SHA-1 để tương thích không có nghĩa ứng dụng mới được phép dùng SHA-1 cho chữ ký. Capability trả lời câu hỏi “có thể làm gì”; policy trả lời “được phép làm gì trong môi trường này”.
+Security policy may forbid an algorithm even when a provider still advertises it. For example, a provider retaining SHA-1 for compatibility does not authorize new applications to use SHA-1 for signatures. Capability answers "what can it do"; policy answers "what is permitted in this environment."
 
-## 12. Xử lý lỗi và chẩn đoán provider
+## 12. Error Handling and Provider Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Diagnostic step |
 |---|---|---|
-| NoSuchAlgorithmException | Không có provider hỗ trợ service/algorithm được yêu cầu | Liệt kê provider, service và tên thuật toán; kiểm tra alias và version |
-| NoSuchProviderException | Provider name chưa được đăng ký hoặc sai tên | Kiểm tra Security.getProvider(name) và cấu hình khởi động |
-| InvalidKeyException | Key class, key size, key usage hoặc token policy không phù hợp | Kiểm tra nguồn key, thuộc tính key object và hỗ trợ của provider |
-| InvalidAlgorithmParameterException | Parameter spec hoặc giá trị tham số không được hỗ trợ | Kiểm tra mode, curve, IV, tag length, OAEP/MGF và tài liệu provider |
-| ProviderException | Lỗi bên trong provider, token hoặc thiết bị | Kiểm tra log provider/HSM, token login, kết nối và firmware |
-| Hoạt động trên máy dev nhưng lỗi production | JDK, provider order, policy, token hoặc phiên bản khác nhau | So sánh cấu hình runtime và kiểm thử trên môi trường đích |
-| Engine tạo được nhưng thao tác thất bại | Capability chỉ hỗ trợ một phần hoặc key không tương thích | Thực hiện probe với đúng key, parameters và operation |
+| NoSuchAlgorithmException | No provider supports the requested service/algorithm | List providers, services, and algorithm names; check aliases and versions |
+| NoSuchProviderException | Provider name is unregistered or misspelled | Check Security.getProvider(name) and startup config |
+| InvalidKeyException | Incompatible key class, key size, key usage, or token policy | Inspect key origin, key object attributes, and provider support |
+| InvalidAlgorithmParameterException | Unsupported parameter spec or parameter values | Verify mode, curve, IV, tag length, OAEP/MGF, and provider docs |
+| ProviderException | Internal provider, token, or device failure | Check provider/HSM logs, token login, connectivity, and firmware |
+| Works in dev but fails in production | Differing JDK, provider order, policy, token, or versions | Compare runtime configs and test on target environment |
+| Engine instantiates but operation fails | Partial capability support or incompatible key | Probe with the exact key, parameters, and operation |
 
-Không nên bắt exception rồi tự động chuyển sang provider phần mềm yếu hơn nếu hệ thống yêu cầu thao tác phải nằm trong HSM hoặc provider đã phê duyệt. Fallback phải là quyết định kiến trúc được đánh giá và cấu hình rõ ràng.
+Never catch an exception and automatically switch to a weaker software provider if policy requires operations inside an HSM or approved provider. Fallback must be an evaluated and explicitly configured architectural decision.
 
-## 13. Checklist đánh giá provider capability
+## 13. Provider Capability Evaluation Checklist
 
-- [ ] Ghi nhận JDK version, provider name/version và thứ tự provider trong runtime.
-- [ ] Xác định service type và algorithm chính xác mà ứng dụng cần.
-- [ ] Kiểm tra service được đăng ký và engine có thể khởi tạo.
-- [ ] Thử đúng key size, parameter spec, mode, padding và key format.
-- [ ] Kiểm thử operation thực tế: generate, init, sign, verify, encrypt, decrypt hoặc derive.
-- [ ] Dùng key object đúng nguồn, nhất là khóa không xuất được từ HSM/token.
-- [ ] Xác minh provider có chạy thao tác trong ranh giới phần cứng dự kiến hay không.
-- [ ] Kiểm tra giới hạn policy, approved mode và yêu cầu chứng nhận.
-- [ ] Không để fallback thay đổi ranh giới bảo vệ khóa ngoài dự kiến.
-- [ ] Lặp lại kiểm thử sau khi nâng cấp JDK, provider, firmware hoặc cấu hình bảo mật.
+- [ ] Record JDK version, provider name/version, and provider order in the runtime.
+- [ ] Identify exact service types and algorithms needed by the application.
+- [ ] Verify services are registered and engines instantiate cleanly.
+- [ ] Test exact key sizes, parameter specs, modes, paddings, and key formats.
+- [ ] Test actual operations: generate, init, sign, verify, encrypt, decrypt, or derive.
+- [ ] Use key objects from the real source, especially non-exportable HSM/token keys.
+- [ ] Verify the provider executes operations within the intended hardware boundary.
+- [ ] Verify policy limits, approved mode, and certification requirements.
+- [ ] Ensure fallback cannot alter key protection boundaries unexpectedly.
+- [ ] Re-run capability tests after upgrading JDK, provider, firmware, or security configuration.
 
-Provider capability cho biết các dịch vụ mật mã mà Java runtime có thể cung cấp, nhưng khả năng thực tế còn phụ thuộc thuật toán, tham số, loại khóa, provider version, thiết bị và policy. Đánh giá đúng cần kết hợp khám phá metadata với phép thử trên cấu hình triển khai thực tế, đặc biệt khi private key được bảo vệ trong KMS/HSM.
+Provider capability indicates which cryptographic services a Java runtime can provide, though actual usability depends on algorithm, parameters, key types, provider version, hardware, and policy. Proper evaluation combines metadata discovery with execution tests on production-equivalent deployment configurations, especially when private keys are protected in KMS/HSM.

@@ -1,209 +1,209 @@
-# Tracing và tương quan yêu cầu qua ứng dụng
+# Tracing and Request Correlation Across Applications
 
-Một thao tác đăng nhập có thể đi qua trình duyệt, ứng dụng, ingress, Keycloak, nguồn danh tính bên ngoài và API. Khi có lỗi hoặc độ trễ, mỗi thành phần chỉ nhìn thấy một phần hành trình. Distributed tracing giúp nối những thao tác máy chủ có truyền ngữ cảnh; cơ chế tương quan ở ứng dụng giúp nối những request bị tách bởi redirect, callback và tương tác người dùng.
+A login operation can pass through the browser, application, ingress, Keycloak, external identity sources, and APIs. When errors or latency occur, each component sees only part of the journey. Distributed tracing connects server-side operations that propagate context; application-side correlation links requests separated by redirects, callbacks, and user interaction.
 
-Hai cơ chế này bổ sung cho nhau. Không cần ép toàn bộ lần đăng nhập thành một trace kéo dài nhiều phút, và cũng không thể chỉ thêm một header rồi giả định mọi user event của Keycloak tự có cùng định danh.
+These two mechanisms complement each other. You do not need to force an entire multi-minute login into one long trace, nor can you simply add a header and assume every Keycloak user event automatically carries that same identifier.
 
-Bài học này thiết kế cách truyền trace context, liên kết request qua ứng dụng và đọc bằng chứng trong một hệ thống sử dụng Keycloak. Nội dung áp dụng cho các ứng dụng và dịch vụ độc lập với ngôn ngữ hoặc framework.
+This lesson designs trace context propagation, cross-application request linking, and evidence reading in a Keycloak-backed system. The content applies to applications and services regardless of language or framework.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt request ID, trace ID, span ID, login-attempt ID và session ID.
-- Thiết kế propagation qua các lời gọi máy chủ nhưng không làm sai ràng buộc OIDC/SAML.
-- Dùng liên kết giữa trace để theo dõi hành trình đi qua trình duyệt hoặc IdP ngoài.
-- Xác định nơi cần instrumentation, collector, log correlation và synthetic test.
-- Kiểm soát dữ liệu nhạy cảm, ranh giới tin cậy và sampling.
-- Đọc trace để khoanh vùng độ trễ mà không suy luận vượt quá bằng chứng.
+- Distinguish request ID, trace ID, span ID, login-attempt ID, and session ID.
+- Design context propagation across server calls without breaking OIDC/SAML bindings.
+- Use links between traces to follow journeys crossing browsers or external IdPs.
+- Identify where instrumentation, collectors, log correlation, and synthetic tests are needed.
+- Control sensitive data, trust boundaries, and sampling.
+- Read traces to localize latency without inferring beyond the evidence.
 
-## 2. Các đơn vị quan sát có phạm vi khác nhau
+## 2. Observation Units Have Different Scopes
 
-### 2.1 Trace và span
+### 2.1 Traces and Spans
 
-**Trace** là tập các span được liên kết trong một ngữ cảnh xử lý phân tán. **Span** mô tả một thao tác có thời điểm bắt đầu, kết thúc và những thuộc tính liên quan.
+A **trace** is a collection of linked spans within a distributed processing context. A **span** describes an operation with start time, end time, and related attributes.
 
-Ví dụ, một request backend đổi authorization code có thể tạo chuỗi:
+For example, a backend request exchanging an authorization code might create the chain:
 
 ```text
-Backend xử lý callback
-└── HTTP client gọi token endpoint
-    └── Keycloak xử lý token request
-        └── Các thao tác nội bộ được instrumentation hỗ trợ
+Backend handles callback
+└── HTTP client calls token endpoint
+    └── Keycloak processes token request
+        └── Internal operations supported by instrumentation
 ```
 
-Không mặc định mọi dòng trong sơ đồ đều xuất hiện trong bản triển khai. Phiên bản Keycloak, cách bật tracing, instrumentation của ứng dụng và các thành phần phụ thuộc quyết định span thực tế được tạo.
+Do not assume every line in the diagram appears in your deployment. Keycloak version, how tracing is enabled, application instrumentation, and dependencies determine which spans are actually created.
 
-Một span thành công ở mức HTTP chỉ chứng minh request tương ứng được xử lý theo quy tắc instrumentation. Nó không thay thế việc kiểm tra kết quả giao thức, token hoặc quyền truy cập.
+A successful span at the HTTP level only proves the request was processed according to instrumentation rules. It does not replace verifying protocol results, tokens, or access permissions.
 
-### 2.2 Định danh hành trình khác định danh request
+### 2.2 Journey Identifiers Differ from Request Identifiers
 
-| Định danh | Mục đích | Điều không nên dùng thay |
+| Identifier | Purpose | What not to use it in place of |
 |---|---|---|
-| Request ID | Tìm một request theo quy ước của hệ thống | Danh tính người dùng hoặc bằng chứng xác thực |
-| Trace ID | Nhóm span thuộc cùng trace | Token, session hoặc CSRF state |
-| Span ID | Chỉ một thao tác trong trace | Toàn bộ hành trình đăng nhập |
-| Login-attempt ID | Nối các bước của một lần thử do ứng dụng quản lý | Credential hoặc bằng chứng đăng nhập thành công |
-| Session ID | Tham chiếu phiên theo vòng đời cụ thể | Định danh mọi request trước và sau xác thực |
-| User ID | Chủ thể trong phạm vi danh tính phù hợp | Một lần đăng nhập duy nhất |
+| Request ID | Find a single request per system convention | User identity or proof of authentication |
+| Trace ID | Group spans belonging to the same trace | Tokens, sessions, or CSRF state |
+| Span ID | Identify one operation within a trace | The entire login journey |
+| Login-attempt ID | Link steps of one attempt managed by the application | Credentials or proof of successful login |
+| Session ID | Reference a session over a specific lifecycle | Identifying all pre-auth and post-auth requests |
+| User ID | Principal within an appropriate identity scope | A single login occurrence |
 
-Trong một số hệ thống, request ID được giữ qua nhiều hop; hệ thống khác tạo request ID riêng ở mỗi hop và có correlation ID chung. Cần công bố quy ước rõ ràng. Không suy luận phạm vi chỉ từ tên header.
+In some systems, a request ID is preserved across hops; others generate a fresh request ID per hop alongside a shared correlation ID. Publish the convention explicitly. Do not infer scope from header name alone.
 
-Trace ID không có tính chất xác thực. Người gọi có thể tạo một giá trị trông hợp lệ. Không dùng nó để quyết định quyền truy cập, bỏ qua MFA hoặc xác nhận hai request thuộc cùng người dùng.
+A trace ID has no authentication property. A caller can craft a syntactically valid value. Never use it to make authorization decisions, bypass MFA, or confirm two requests belong to the same user.
 
-## 3. Mô hình truyền ngữ cảnh qua nhiều dịch vụ
+## 3. Context Propagation Model Across Services
 
-### 3.1 Trace context theo chuẩn
+### 3.1 Standards-Based Trace Context
 
-Một hệ thống dùng W3C Trace Context có thể truyền header dạng:
+A system using W3C Trace Context may send a header like:
 
 ```http
 traceparent: 00-11111111111111111111111111111111-2222222222222222-01
 ```
 
-Đây là giá trị minh họa, không dùng làm ID cố định trong vận hành. Trong định dạng phiên bản 00:
+This is an illustrative value, not a static ID for operations. In version `00` format:
 
-- Phần đầu chỉ phiên bản định dạng.
-- Trace ID có 32 ký tự hex.
-- Parent ID có 16 ký tự hex, chỉ span phía gửi để bên nhận liên kết.
-- Trace flags mô tả cờ liên quan, trong đó có quyết định lấy mẫu.
+- The prefix indicates format version.
+- Trace ID is 32 hex characters.
+- Parent ID is 16 hex characters, identifying the sender's span for the receiver to link.
+- Trace flags carry relevant flags, including sampling decisions.
 
-Các giá trị ID phải đáp ứng quy tắc hợp lệ của chuẩn; dùng thư viện propagation phù hợp để tạo, phân tích và kiểm tra. Không tự nối chuỗi từ dữ liệu người dùng rồi coi đó là trace context hợp lệ.
+ID values must satisfy the standard's validity rules; use compliant propagation libraries to generate, parse, and validate them. Do not concatenate strings from user data and treat the result as valid trace context.
 
-`tracestate` có thể mang thông tin của nhà cung cấp tracing. `baggage` là cơ chế truyền cặp khóa/giá trị bổ sung khi hệ thống sử dụng nó. Chúng không phải nơi chứa token, mật khẩu, email, role nhạy cảm hoặc bí mật của ứng dụng.
+`tracestate` can carry tracing-vendor information. `baggage` is a mechanism for passing extra key/value pairs when used by the system. Neither is a place to store tokens, passwords, emails, sensitive roles, or application secrets.
 
-### 3.2 Bên nhận tạo span của mình
+### 3.2 Receivers Create Their Own Spans
 
-Khi một request nội bộ đến:
+When an internal request arrives:
 
-1. Thành phần nhận áp dụng policy tin cậy và kiểm tra context.
-2. Nếu được phép tiếp tục, nó tạo server span gắn với context đó.
-3. Trong quá trình xử lý, những thao tác có instrumentation tạo child span.
-4. Khi gọi dịch vụ tiếp theo, HTTP client chèn context của span gửi theo chuẩn.
-5. Bên nhận tiếp theo lặp lại quy trình.
+1. The receiving component applies trust policies and validates context.
+2. If permitted to continue, it creates a server span linked to that context.
+3. During processing, instrumented operations create child spans.
+4. When calling the next service, the HTTP client injects the outbound span's context per standard.
+5. The next receiver repeats the process.
 
-Mỗi thành phần tạo span ID riêng. Không sao chép cùng một span ID cho mọi thao tác trong hệ thống.
+Each component generates its own span IDs. Do not copy the same span ID across all operations in the system.
 
-Một header request ID tùy chỉnh có thể cùng tồn tại để hỗ trợ tìm log, nhưng không tự tạo cây span. Ngược lại, tracing có thể hoạt động mà user event chưa chứa trace ID; cần xác minh khả năng tương quan từng loại dữ liệu.
+A custom request ID header may coexist to aid log lookup, but does not by itself construct a span tree. Conversely, tracing may work while user events do not yet contain trace IDs; verify correlation capabilities for each data type.
 
-### 3.3 Cấu hình propagation phải đủ hai phía
+### 3.3 Propagation Must Be Configured on Both Sides
 
 ```mermaid
 flowchart LR
-    A[Backend có instrumentation phía gửi] -->|Trace context| P[Ingress hoặc proxy]
-    P -->|Header được xử lý theo policy| K[Keycloak có instrumentation phía nhận]
+    A[Instrumented outbound backend] -->|Trace context| P[Ingress or proxy]
+    P -->|Headers handled per policy| K[Instrumented inbound Keycloak]
     K --> E[Exporter]
     A --> E
     E --> C[Collector]
-    C --> T[Kho trace]
+    C --> T[Trace store]
 ```
 
-Nếu backend không chèn context, Keycloak có thể tạo trace mới. Nếu proxy loại header, mối liên kết bị đứt. Nếu Keycloak chưa xuất trace hoặc sampler không giữ dữ liệu, bạn có thể chỉ thấy span phía client.
+If the backend does not inject context, Keycloak may start a new trace. If the proxy strips headers, the link breaks. If Keycloak does not export traces or the sampler drops data, you may only see client-side spans.
 
-Bật tracing ở một thành phần không đồng nghĩa toàn bộ đường đi đã được quan sát.
+Enabling tracing in one component does not mean the entire path is observed.
 
-## 4. Vì sao redirect đăng nhập thường làm trace bị tách?
+## 4. Why Login Redirects Usually Split Traces
 
-### 4.1 Điều hướng trình duyệt khác HTTP client phía máy chủ
+### 4.1 Browser Navigation Differs from Server-Side HTTP Clients
 
-Trong OIDC, ứng dụng thường trả redirect để trình duyệt đi đến authorization endpoint. Một điều hướng trình duyệt thông thường không cho backend tự gắn tùy ý header trace vào request tiếp theo như HTTP client của nó.
+In OIDC, the application usually returns a redirect so the browser navigates to the authorization endpoint. Standard browser navigation does not let the backend arbitrarily attach trace headers to the next request the way its HTTP client can.
 
-Sau đó người dùng có thể:
+Afterward, the user may:
 
-- Nhập mật khẩu.
-- Thực hiện MFA.
-- Chuyển sang IdP ngoài.
-- Quay lại Keycloak rồi quay lại callback ứng dụng.
-- Mở nhiều tab hoặc thử lại.
+- Enter a password.
+- Perform MFA.
+- Redirect to an external IdP.
+- Return to Keycloak and then to the application callback.
+- Open multiple tabs or retry.
 
-Mỗi request có thể có trace riêng. Điều này không có nghĩa tracing bị cấu hình sai; nó phản ánh ranh giới thực tế của giao thức và trình duyệt.
+Each request may have its own trace. This does not mean tracing is misconfigured; it reflects real boundaries of protocols and browsers.
 
-CORS cho một lời gọi fetch là một vấn đề khác với redirect điều hướng. Không mở CORS rộng chỉ để cố truyền trace context qua flow đăng nhập.
+CORS for a `fetch` call is a separate concern from navigation redirects. Do not open CORS broadly just to try carrying trace context across login flows.
 
-### 4.2 Mô hình nhiều trace và một lần thử
+### 4.2 Multiple Traces and One Attempt Model
 
-Một mô hình hữu ích:
+A useful model:
 
 ```mermaid
 flowchart TD
-    L[Login-attempt A do ứng dụng quản lý] --> T1[Trace 1: bắt đầu đăng nhập]
-    L --> T2[Trace 2 hoặc nhiều trace: request tại Keycloak]
-    L --> T3[Trace 3: xử lý callback tại ứng dụng]
-    T3 --> X[Span client đổi code]
-    X --> K[Span Keycloak token endpoint nếu context được truyền]
-    T3 --> P[Span gọi API nếu có]
-    L --> S[Bản tóm tắt kết quả và thời gian hành trình]
+    L[App-managed login attempt A] --> T1[Trace 1: login initiation]
+    L --> T2[Trace 2 or more: Keycloak requests]
+    L --> T3[Trace 3: callback handling in app]
+    T3 --> X[Client span exchanging code]
+    X --> K[Keycloak token endpoint span if context propagated]
+    T3 --> P[API call span if any]
+    L --> S[Journey outcome and timing summary]
 ```
 
-Các liên kết từ lần thử đến trace phải dựa trên cơ chế có thật. Không tự nối trace Keycloak bằng một login-attempt ID mà Keycloak chưa từng nhận hoặc chưa có khả năng ghi nhận.
+Links from an attempt to traces must rest on real mechanisms. Do not attach Keycloak traces using a login-attempt ID that Keycloak never received or has no capability to record.
 
-Khi không có liên kết trực tiếp, có thể dùng user event, client, realm và khoảng thời gian để hỗ trợ điều tra, nhưng phải giữ mức độ không chắc chắn.
+When direct links are absent, user events, client, realm, and time range can aid investigation, provided uncertainty is preserved.
 
-### 4.3 Không dùng state hoặc nonce như header tracing
+### 4.3 Do Not Use State or Nonce as Tracing Headers
 
-`state`, `nonce`, PKCE và các ràng buộc OIDC phục vụ bảo vệ giao thức. Trace ID không thay thế chúng.
+`state`, `nonce`, PKCE, and OIDC bindings serve protocol protection. Trace IDs do not replace them.
 
-Ứng dụng có thể tạo một bản ghi phía máy chủ cho lần thử, trong đó liên kết trạng thái bảo mật của yêu cầu với mã hỗ trợ nội bộ. Khi callback hợp lệ trở về, ứng dụng cập nhật bản ghi đó bằng trace ID của callback.
+The application can create a server-side record for the attempt, binding the request's security state to an internal support reference. When a valid callback returns, the application updates that record with the callback's trace ID.
 
-Không ghi nguyên state, nonce, code hoặc verifier vào log để liên kết. Không nhét toàn bộ trace metadata và thông tin người dùng vào query string. Với SAML, RelayState cũng cần được xử lý theo thiết kế an toàn của ứng dụng, không biến nó thành một kho dữ liệu quan sát công khai.
+Do not log raw state, nonce, code, or verifier for correlation. Do not stuff full trace metadata and user details into query strings. For SAML, `RelayState` must likewise follow secure application design rather than becoming a public observability store.
 
-Thông tin tương quan chỉ được dùng sau khi callback đã qua những kiểm tra bảo mật cần thiết. Một callback chứa mã hỗ trợ “đúng” không được bỏ qua kiểm tra state hoặc tương quan yêu cầu.
+Correlation info must only be trusted after the callback passes required security checks. A callback carrying a “matching” support reference must never bypass state or request-binding validation.
 
-## 5. Thiết kế liên kết ở phía ứng dụng
+## 5. Designing Application-Side Linking
 
-### 5.1 Bản ghi lần thử phía máy chủ
+### 5.1 Server-Side Attempt Record
 
-Một bản ghi khái niệm có thể gồm:
+A conceptual record might contain:
 
 ```text
 login_attempt:
-  attempt_reference: mã ngẫu nhiên không mang danh tính
-  started_at: thời điểm bắt đầu
-  application: tên ứng dụng
-  expected_issuer: issuer đã cấu hình
-  expected_client: client đã cấu hình
-  initiation_trace: trace bắt đầu nếu có
-  callback_trace: trace callback sau khi xác minh liên kết
-  token_exchange_trace: trace hoặc span liên quan nếu có
-  outcome: trạng thái đã chuẩn hóa
-  finished_at: thời điểm hoàn tất hoặc hết hạn
+  attempt_reference: random non-identifying reference
+  started_at: start timestamp
+  application: application name
+  expected_issuer: configured issuer
+  expected_client: configured client
+  initiation_trace: initiation trace if available
+  callback_trace: callback trace after verifying binding
+  token_exchange_trace: related trace or span if available
+  outcome: normalized status
+  finished_at: completion or expiration timestamp
 ```
 
-Đây là mô hình dữ liệu tự thiết kế, không phải schema Keycloak cung cấp sẵn. Bản ghi bảo mật của flow có thể nằm ở thành phần khác và phải được quản lý theo cơ chế OIDC/SAML thực tế.
+This is a custom data model, not a built-in Keycloak schema. Flow security state may live in another component and must be managed per actual OIDC/SAML mechanisms.
 
-Mã lần thử cần có vòng đời, giới hạn lưu và quyền đọc. Nó nên giúp hỗ trợ người dùng mà không tiết lộ user ID, token hoặc endpoint nhạy cảm.
+Attempt references need a lifecycle, retention limit, and read controls. They should assist user support without exposing user IDs, tokens, or sensitive endpoints.
 
-### 5.2 Thời gian sống và nhiều tab
+### 5.2 Lifetimes and Multiple Tabs
 
-Một người dùng có thể mở hai lần đăng nhập đồng thời. Không dùng một trường “trace hiện tại” chung cho mọi hoạt động của user rồi ghi đè nó sau mỗi redirect.
+One user can open two logins concurrently. Do not keep a single “current trace” field for all of a user's activity and overwrite it on every redirect.
 
-Liên kết theo từng lần thử và ràng buộc với yêu cầu gốc. Xử lý trường hợp callback đến muộn, trình duyệt đóng, người dùng hủy và code bị retry.
+Correlate per attempt and bind to the original request. Handle late callbacks, closed browsers, user cancellations, and retried codes.
 
-Các lần thử không có callback cần được phân loại là hết hạn hoặc bỏ dở theo policy. Không tự coi tất cả là lỗi máy chủ hoặc sai mật khẩu.
+Attempts without callbacks should be classified as expired or abandoned per policy. Do not automatically treat all of them as server errors or wrong passwords.
 
-### 5.3 Span link thay cho cây cha con giả
+### 5.3 Span Links Instead of Fake Parent-Child Trees
 
-Một số hệ thống tracing hỗ trợ span link để liên kết các ngữ cảnh liên quan mà không tạo quan hệ cha con giả.
+Some tracing systems support span links to associate related contexts without creating false parent-child relationships.
 
-Ví dụ, trace xử lý callback có thể liên kết đến trace bắt đầu đăng nhập thông qua bản ghi ứng dụng đã xác minh. Hai trace vẫn có thời gian và sampling riêng.
+For example, the callback trace can link to the login-initiation trace via the verified application record. Both traces keep their own timings and sampling decisions.
 
-Nếu công cụ không hỗ trợ span link, có thể dùng bảng tương quan hoặc event tóm tắt theo mã lần thử. Điều quan trọng là quan hệ có bằng chứng và truy vấn được, không phải bắt mọi dữ liệu hiển thị thành một cây duy nhất.
+If tooling lacks span links, use a correlation table or summary events keyed by attempt reference. What matters is evidence-backed, queryable relationships—not forcing all data into one single tree view.
 
-Một span mở trong nhiều phút chờ người dùng có thể gây khó cho timeout, sampling và cách đọc latency máy chủ. Tách các thao tác xử lý thật và đo hành trình người dùng riêng thường giúp diễn giải chính xác hơn.
+Keeping a span open for many minutes waiting on a user creates trouble for timeouts, sampling, and reading server latency. Separating real processing operations from user-journey measurement usually yields clearer interpretation.
 
-## 6. Phần có thể nối trực tiếp: callback, đổi code và gọi API
+## 6. Directly Linkable Parts: Callback, Code Exchange, and API Calls
 
-### 6.1 Tạo trace ở callback
+### 6.1 Creating a Trace at Callback
 
-Khi callback đến ứng dụng, middleware hoặc instrumentation tạo server span theo policy của hệ thống. Ứng dụng kiểm tra callback theo giao thức trước khi ghi nhận nó thuộc lần thử nào.
+When the callback hits the application, middleware or instrumentation creates a server span per system policy. The application verifies the callback per protocol before recording which attempt it belongs to.
 
-Sau khi liên kết hợp lệ, ghi mã lần thử vào nguồn quan sát phù hợp và liên kết tới trace bắt đầu nếu có. Không coi thông tin correlation do query string đưa tới là đáng tin ngay lập tức.
+After valid binding, record the attempt reference in the appropriate observability source and link to the initiation trace if present. Do not immediately trust correlation metadata carried in query strings.
 
-### 6.2 Propagate khi gọi token endpoint
+### 6.2 Propagating When Calling Token Endpoint
 
-HTTP client phía backend có thể chèn trace context vào token request. Nếu Keycloak nhận, xử lý và xuất tracing theo cấu hình tương thích, token request có thể xuất hiện cùng trace với callback.
+The backend HTTP client can inject trace context into the token request. If Keycloak receives, processes, and exports tracing under compatible settings, the token request can appear in the same trace as the callback.
 
-Mã giả minh họa:
+Illustrative pseudocode:
 
 ```text
 handle_callback(request):
@@ -228,47 +228,47 @@ handle_callback(request):
     attempt.complete_with_sanitized_outcome()
 ```
 
-Đây là mã giả mô tả trách nhiệm, không phải API của một thư viện. Việc xác minh OIDC phải do thành phần tương thích đảm nhiệm. Những thuộc tính quan sát không được làm thay đổi nội dung credential hoặc bỏ qua kiểm tra bảo mật.
+This pseudocode illustrates responsibilities, not a specific library API. OIDC verification must be handled by a compliant component. Observability attributes must never alter credential content or bypass security checks.
 
-Cần xác minh instrumentation có tự ghi request/response body, header hoặc query hay không. Token endpoint là một nơi đặc biệt cần lọc vì request và response có thể chứa vật liệu bí mật.
+Verify whether instrumentation automatically records request/response bodies, headers, or queries. The token endpoint especially requires filtering because requests and responses contain secret material.
 
-### 6.3 Từ ứng dụng đến API
+### 6.3 From Application to API
 
-Sau khi nhận access token hợp lệ, backend có thể gọi API bằng token và truyền trace context theo policy của hai dịch vụ. Hai loại dữ liệu có vai trò khác nhau:
+After receiving a valid access token, the backend can call APIs with the token and propagate trace context per both services' policies. The two pieces of data serve distinct roles:
 
-- Token phục vụ xác thực/ủy quyền theo giao thức.
-- Trace context phục vụ liên kết quan sát.
+- The token handles protocol authentication/authorization.
+- Trace context handles observability linking.
 
-Không đưa token vào trace attribute. Không dùng trace context làm bằng chứng API đã được phép truy cập.
+Never place tokens into trace attributes. Never use trace context as proof the API call was authorized.
 
-Nếu ứng dụng trả token cho một client khác theo kiến trúc đã thiết kế, trace của request API sau đó có thể bắt đầu riêng. Liên kết phải theo khả năng instrumentation và policy thực tế của client đó.
+If the application passes tokens to another client per architecture, subsequent API request traces may start separately. Linking must follow actual instrumentation capabilities and policies of that client.
 
-### 6.4 Retry tạo nhiều span
+### 6.4 Retries Create Multiple Spans
 
-Một lần đổi code bị timeout có thể khiến client retry. Authorization code có vòng đời và điều kiện sử dụng riêng; retry không được giả định luôn an toàn.
+A timed-out code exchange may cause the client to retry. Authorization codes have strict lifecycles and usage conditions; retries must never be assumed unconditionally safe.
 
-Trong trace, giữ riêng từng network attempt, thời gian và kết quả. Có thể nhóm chúng dưới thao tác logic của client, nhưng không gộp thành một request “thành công chậm” rồi làm mất lần thử thất bại.
+In traces, keep each network attempt, timing, and outcome separate. You may group them under the client's logical operation, but do not collapse them into one “slow successful request” that hides failed attempts.
 
-Tương tự với refresh token: cơ chế xoay và giới hạn tái sử dụng có thể khiến retry đồng thời tạo kết quả khác nhau. Tracing giúp thấy sự đồng thời; nó không thay thế thiết kế retry phù hợp policy token.
+Similarly for refresh tokens: rotation and reuse-detection policies can cause concurrent retries to yield different outcomes. Tracing reveals concurrency; it does not replace retry design aligned with token policies.
 
-## 7. Tương quan với Keycloak, log và user event
+## 7. Correlating with Keycloak, Logs, and User Events
 
-### 7.1 Kiểm tra khả năng của phiên bản
+### 7.1 Check Version Capabilities
 
-Trước triển khai, xác nhận:
+Before deploying, confirm:
 
-1. Phiên bản và topology có hỗ trợ tracing theo cơ chế dự định không.
-2. Những loại span nào được phát và thuộc tính nào có sẵn.
-3. Cách xuất dữ liệu tới collector được hỗ trợ.
-4. Quy tắc propagation, sampling và giới hạn dữ liệu.
-5. Log có thể chứa trace/span context theo cấu hình nào.
-6. User event có liên kết trực tiếp với trace hay cần nguồn tương quan khác.
+1. Whether the version and topology support tracing via the intended mechanism.
+2. Which span types are emitted and which attributes are available.
+3. Supported methods for exporting data to collectors.
+4. Propagation rules, sampling, and data limits.
+5. Which configuration enables logs to include trace/span context.
+6. Whether user events link directly with traces or need another correlation source.
 
-Không sử dụng cấu hình của một phiên bản khác rồi mặc định nó có cùng tác dụng. Không khẳng định mọi thao tác database, LDAP hoặc provider đều có span nếu chưa xem dữ liệu thực tế.
+Do not reuse configuration from a different version assuming identical behavior. Do not claim every database, LDAP, or provider operation produces a span without inspecting real output.
 
-### 7.2 Log correlation
+### 7.2 Log Correlation
 
-Khi framework hoặc runtime hỗ trợ, log của request có thể mang trace ID và span ID hiện tại. Ví dụ **bản ghi chuẩn hóa tự thiết kế**:
+When supported by the framework or runtime, request logs can carry the current trace ID and span ID. Example **custom-designed normalized record**:
 
 ```json
 {
@@ -285,211 +285,209 @@ Khi framework hoặc runtime hỗ trợ, log của request có thể mang trace 
 }
 ```
 
-Các ID trên chỉ minh họa. Bản ghi không chứa authorization code, verifier, token, secret hoặc cookie.
+The IDs above are illustrative only. The record contains no authorization codes, verifiers, tokens, secrets, or cookies.
 
-Ghi rõ đâu là log của ứng dụng, đâu là Keycloak event và đâu là enrichment của collector. Không tự gắn trace ID vào event bằng cách chỉ chọn request gần thời gian nhất rồi trình bày như trường gốc.
+Clearly indicate what is an application log, a Keycloak event, and collector enrichment. Never attach a trace ID to an event solely by picking the nearest-in-time request and presenting it as an original field.
 
-### 7.3 User event và trace trả lời câu hỏi khác nhau
+### 7.3 User Events and Traces Answer Different Questions
 
-Một user event có thể cho biết đăng nhập hoặc code exchange thành công/thất bại. Trace cho biết một request đi qua thành phần nào và thời gian phân bố ra sao.
+A user event tells you whether login or code exchange succeeded or failed. A trace tells you which components a request traversed and how time was distributed.
 
-Ví dụ:
+For example:
 
-- Có sự kiện đăng nhập thành công nhưng callback trace ở ứng dụng thất bại trước token request.
-- Token request trace có HTTP response nhưng kết quả OAuth bị từ chối.
-- Token được phát hành thành công nhưng API trace từ chối audience hoặc quyền.
+- A login success event exists, yet the callback trace in the application failed before the token request.
+- The token request trace shows an HTTP response, yet the OAuth outcome was rejected.
+- A token was issued successfully, yet the API trace rejected audience or permissions.
 
-Keycloak không nhất thiết ghi một user event lỗi khi API xác minh token tại chỗ rồi từ chối. Nguồn bằng chứng của giai đoạn đó thuộc ứng dụng/API.
+Keycloak does not necessarily emit an error user event when an API validates a token locally and rejects it. Evidence for that stage belongs to the application/API.
 
-### 7.4 Chọn mức độ kết luận phù hợp
+### 7.4 Choose Appropriate Conclusion Confidence
 
-| Liên kết | Mức tin cậy điển hình |
+| Link | Typical confidence level |
 |---|---|
-| Trace context được truyền và xác nhận xuyên HTTP call | Trực tiếp |
-| Callback đã được ràng buộc với lần thử trong kho ứng dụng | Có ràng buộc trạng thái |
-| Session reference có vòng đời được hiểu rõ | Phụ thuộc phạm vi và thời điểm |
-| Cùng user/client/realm trong vài giây | Suy đoán, có thể trùng |
-| Cùng IP | Manh mối yếu, không định danh người dùng |
+| Trace context propagated and confirmed across HTTP call | Direct |
+| Callback bound to attempt in application store | State-bound |
+| Session reference with well-understood lifecycle | Depends on scope and timing |
+| Same user/client/realm within a few seconds | Inferred, coincidence possible |
+| Same IP | Weak clue, does not identify user |
 
-Khi thiếu liên kết, báo rõ khoảng mù. Một timeline không đầy đủ nhưng trung thực có giá trị hơn một cây trace đẹp được ghép bằng giả định.
+When links are missing, report blind spots explicitly. An incomplete but honest timeline is more valuable than a pretty trace tree stitched from assumptions.
 
-## 8. Proxy, ranh giới tin cậy và dữ liệu truyền kèm
+## 8. Proxies, Trust Boundaries, and Propagated Data
 
-### 8.1 Quyết định tại biên hệ thống
+### 8.1 Decisions at the System Edge
 
-Với request từ Internet, tổ chức cần policy cho trace context:
+For Internet-facing requests, organizations need a trace context policy:
 
-- Tiếp tục context hợp lệ hay tạo trace mới.
-- Có giữ một link đến context ngoài hay không.
-- Chấp nhận những propagator và baggage key nào.
-- Giới hạn độ dài header, số trường và tập ký tự.
-- Điều khiển sampling theo policy nào.
-- Header nào được phép truyền tới dịch vụ nội bộ hoặc bên thứ ba.
+- Continue valid context or start a new trace.
+- Whether to preserve a link to external context.
+- Which propagators and baggage keys are accepted.
+- Bounds on header length, field count, and character set.
+- Which policy governs sampling.
+- Which headers may pass to internal services or third parties.
 
-Không để cờ lấy mẫu do người gọi tự đặt buộc hệ thống thu 100% dữ liệu ngoài kiểm soát. Context hợp lệ về cú pháp không có nghĩa là nguồn gửi đáng tin.
+Never let caller-supplied sampling flags force the system to collect 100% of traffic uncontrolled. Syntactically valid context does not imply a trusted sender.
 
-Trace ID cũng có thể bị người gọi cố tình tái sử dụng để làm rối điều tra. Hệ thống cần phân biệt context đến từ đâu và không dùng nó như một định danh bảo mật.
+Trace IDs can also be intentionally reused by callers to confuse investigations. Systems must distinguish where context originated and never treat it as a security identifier.
 
-### 8.2 Baggage cần danh sách cho phép
+### 8.2 Baggage Needs an Allowlist
 
-Baggage có thể lan qua nhiều hop và tới những nơi người tạo request không hình dung. Chỉ truyền những trường có mục đích rõ ràng, giá trị được kiểm soát và không nhạy cảm.
+Baggage can propagate across many hops and reach places the request creator never anticipated. Propagate only fields with clear purpose, controlled values, and non-sensitive data.
 
-User ID, email, group, role, tenant secret hoặc access token không nên được lan truyền như baggage. Nếu cần phân tích theo tenant, chọn định danh được phép, chính sách phân loại và phạm vi xuất dữ liệu tương ứng.
+User IDs, emails, groups, roles, tenant secrets, or access tokens should not propagate as baggage. If per-tenant analysis is needed, select approved identifiers, classification policies, and appropriate export scopes.
 
-Một trường hợp cần chú ý là dữ liệu từ header của người dùng được đưa nguyên vào span/log. Phải kiểm tra và giới hạn để tránh log injection, dữ liệu quá lớn và giả mạo thuộc tính vận hành.
+Watch out for user-supplied headers copied verbatim into spans/logs. Validate and bound them to avoid log injection, oversized payloads, and spoofing operational attributes.
 
-### 8.3 IdP và dịch vụ bên ngoài
+### 8.3 IdPs and External Services
 
-Chỉ propagate context tới bên ngoài theo thỏa thuận và policy được chấp nhận. Những header tưởng như vô hại vẫn có thể tiết lộ khả năng liên kết hoạt động giữa các hệ thống.
+Propagate context externally only under agreed and approved policies. Seemingly harmless headers can still expose cross-system activity correlation.
 
-Một IdP không hỗ trợ hoặc không chia sẻ trace là trạng thái bình thường. Có thể đo thời gian trước redirect và sau callback, nhưng phải gọi đúng đó là thời gian vòng ngoài, gồm cả phần người dùng.
+An IdP not supporting or sharing traces is normal. You can measure time before redirect and after callback, but label it accurately as external round-trip time including user interaction.
 
-Nếu một giao thức có callback hoặc công việc bất đồng bộ, dùng cơ chế liên kết theo thông điệp/trạng thái đã xác minh và span link khi phù hợp. Không giả lập một HTTP parent liên tục khi thực tế không có lời gọi trực tiếp.
+If a protocol involves callbacks or asynchronous jobs, use verified message/state correlation and span links where appropriate. Do not simulate a continuous HTTP parent when no direct call exists.
 
-## 9. Pipeline thu thập và sampling
+## 9. Collection Pipeline and Sampling
 
-### 9.1 Kiến trúc thu thập
+### 9.1 Collection Architecture
 
-Một mô hình phổ biến:
+A common model:
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng và API] -->|Exporter| C[Collector]
-    K[Keycloak] -->|Exporter được hỗ trợ| C
-    C --> F[Lọc và giới hạn dữ liệu]
-    F --> S[Sampling theo policy]
-    S --> T[Kho trace]
-    C --> M[Metrics về pipeline]
-    L[Log tập trung] --> Q[Tra cứu bằng trace ID khi có]
+    A[Applications and APIs] -->|Exporter| C[Collector]
+    K[Keycloak] -->|Supported exporter| C
+    C --> F[Filter and bound data]
+    F --> S[Sampling per policy]
+    S --> T[Trace store]
+    C --> M[Pipeline metrics]
+    L[Centralized logs] --> Q[Lookup by trace ID when present]
     T --> Q
 ```
 
-Đây là kiến trúc khái niệm; thứ tự xử lý và khả năng sampling tùy nền tảng. Collector cần quyền, kết nối được bảo vệ, giới hạn tài nguyên và giám sát hàng đợi/dropped data.
+This is a conceptual architecture; processing order and sampling capabilities depend on the platform. Collectors need permissions, protected connections, resource limits, and queue/dropped-data monitoring.
 
-Trace export nên có cơ chế không làm đường xác thực phụ thuộc chặt vào sự sẵn sàng của kho trace. Khi collector gặp lỗi, hệ thống phải có hành vi đã định về đệm, giới hạn và bỏ dữ liệu, đồng thời phát cảnh báo quan sát phù hợp.
+Trace export should avoid making authentication paths tightly dependent on trace store availability. When collectors fail, systems must have defined buffering, bounding, and drop behaviors, plus appropriate observability alerts.
 
-### 9.2 Head sampling và tail sampling
+### 9.2 Head Sampling and Tail Sampling
 
-Head sampling quyết định từ sớm có lấy trace hay không. Tail sampling có thể quyết định sau khi đã nhận dữ liệu, chẳng hạn ưu tiên trace lỗi hoặc chậm.
+Head sampling decides early whether to capture a trace. Tail sampling decides after receiving spans—for example, keeping errored or slow traces.
 
-Tail sampling không thể giữ span vốn đã bị bỏ ngay từ đầu. Nó còn cần dữ liệu liên quan được định tuyến và chờ đủ theo thiết kế collector. Phải thử các điều kiện này thay vì chỉ bật một rule “giữ lỗi”.
+Tail sampling cannot retain spans already dropped at the head. It also requires related spans to route together and wait long enough per collector design. Test these conditions rather than merely enabling a “keep errors” rule.
 
-Với một login-attempt gồm nhiều trace, mỗi trace có thể có quyết định sampling riêng. Bản ghi tương quan nên chấp nhận việc một số trace không có trong kho; không biến ID không tìm thấy thành kết luận request chưa xảy ra.
+For a login attempt spanning multiple traces, each trace may have a separate sampling decision. Correlation records must tolerate missing traces; never turn an unfound ID into a conclusion that the request never happened.
 
-### 9.3 Không suy ra tỷ lệ lỗi từ tập trace lệch mẫu
+### 9.3 Do Not Infer Error Rates from Sample-Biased Trace Sets
 
-Nếu kho trace cố ý giữ toàn bộ lỗi nhưng chỉ giữ một phần thành công, tỷ lệ trace lỗi trong giao diện không phải tỷ lệ request lỗi thực tế.
+If the trace store intentionally retains all errors but only a fraction of successes, the errored-trace ratio in the UI is not the true request error rate.
 
-Dùng metrics với định nghĩa mẫu số rõ ràng để đo tỷ lệ. Dùng trace để giải thích những ví dụ được giữ. Event/audit quan trọng có chính sách lưu riêng, không phụ thuộc hoàn toàn vào sampling phục vụ hiệu năng.
+Use metrics with explicit denominators to measure rates. Use traces to explain retained examples. Critical events/audits require separate retention policies rather than relying entirely on performance-oriented sampling.
 
-### 9.4 Cardinality và chi phí
+### 9.4 Cardinality and Cost
 
-Tên span nên mô tả thao tác ổn định, chẳng hạn “token exchange”, thay vì chứa token, user ID hoặc URL đầy đủ. Khi instrumentation hỗ trợ route template, ưu tiên route đã chuẩn hóa.
+Span names should describe stable operations—such as “token exchange”—rather than embedding tokens, user IDs, or full URLs. Where instrumentation supports route templates, prefer normalized routes.
 
-Những trường như trace ID phù hợp cho tìm từng bản ghi, nhưng không nên làm nhãn metrics. Với realm/client/tenant có số lượng lớn, cần chọn mức tổng hợp và giới hạn chi phí phù hợp.
+Fields like trace ID suit individual record lookups, not metric labels. With large numbers of realms/clients/tenants, choose appropriate aggregation levels and cost bounds.
 
-## 10. Đọc trace để khoanh vùng độ trễ
+## 10. Reading Traces to Localize Latency
 
-### 10.1 Thời gian toàn phần và thời gian tự xử lý
+### 10.1 Total Duration vs. Self Time
 
-Một span server dài 900 ms có thể chứa lời gọi phụ thuộc 800 ms. Không kết luận Keycloak tốn 900 ms CPU.
+A 900 ms server span may contain an 800 ms dependency call. Do not conclude Keycloak consumed 900 ms of CPU.
 
-Ngược lại, không cộng tất cả thời gian child span vào parent một cách máy móc: các thao tác có thể chạy song song hoặc lồng nhau. Đọc quan hệ và timeline, không chỉ cộng số.
+Conversely, do not mechanically sum all child span durations into the parent: operations may run in parallel or overlap. Read relationships and timelines rather than merely adding numbers.
 
-Độ lệch đồng hồ giữa host có thể làm waterfall trông sai thứ tự. Dùng đồng bộ thời gian và các phép đo duration phù hợp; điều tra clock skew khi thấy span con có vẻ nằm ngoài khoảng không hợp lý.
+Clock skew between hosts can make waterfalls look out of order. Use time synchronization and reliable duration measurements; investigate clock skew when child spans appear outside reasonable bounds.
 
-### 10.2 Ranh giới có span trống
+### 10.2 Boundaries with Missing Spans
 
-Nếu chỉ thấy span HTTP client gọi Keycloak trong 5 giây nhưng không thấy span máy chủ, những khả năng gồm:
+If you see a 5-second HTTP client span calling Keycloak but no server span, possibilities include:
 
-- Keycloak chưa xuất tracing.
-- Header bị loại hoặc bên nhận tạo trace mới.
-- Sampling bỏ phần dữ liệu.
-- Exporter/collector lỗi.
-- Request chưa tới Keycloak.
-- Lỗi mạng hoặc TLS xảy ra trước khi tạo server span.
+- Keycloak is not exporting traces.
+- Headers were stripped or the receiver started a new trace.
+- Sampling dropped part of the trace.
+- Exporter/collector failure.
+- The request never reached Keycloak.
+- Network or TLS failure occurred before server span creation.
 
-Cần access log, log exporter và kiểm thử propagation để phân biệt. Không tự gán toàn bộ 5 giây cho xử lý nội bộ Keycloak.
+Use access logs, exporter logs, and propagation tests to distinguish them. Do not automatically blame Keycloak internals for the entire 5 seconds.
 
-### 10.3 Kết quả HTTP khác kết quả danh tính
+### 10.3 HTTP Outcome Differs from Identity Outcome
 
-Một 200 của trang đăng nhập có thể hiển thị lỗi credential. Một 302 có thể là redirect bình thường. Token endpoint trả OAuth error cũng có ý nghĩa khác lỗi kết nối.
+A 200 on the login page may show a credential error. A 302 may be a normal redirect. A token endpoint returning an OAuth error also differs from a connection failure.
 
-Quy tắc span status của instrumentation HTTP có thể không phản ánh toàn bộ kết quả nghiệp vụ. Có thể bổ sung event hoặc thuộc tính kết quả đã chuẩn hóa ở ứng dụng, như giai đoạn code exchange bị từ chối, nhưng không ghi payload bí mật.
+HTTP instrumentation span status rules may not reflect full business outcomes. You may add normalized outcome events or attributes in the application—such as code exchange rejected—without recording secret payloads.
 
-Dùng user event và kết quả xác minh ở client/API để hiểu kết quả danh tính, thay vì chỉ nhìn màu đỏ hoặc xanh của một span.
+Use user events and client/API verification outcomes to determine identity results, rather than reading only red or green span colors.
 
-## 11. Kiểm thử cơ chế tương quan trước khi dựa vào nó
+## 11. Testing Correlation Before Relying on It
 
-### 11.1 Bộ thử tối thiểu
+### 11.1 Minimum Test Suite
 
-| Ca thử | Điều cần chứng minh |
+| Test case | What to prove |
 |---|---|
-| Backend gọi token endpoint | Context được truyền và span hai phía được nối nếu triển khai hỗ trợ |
-| Callback hợp lệ | Liên kết đúng login-attempt với trace callback |
-| Hai tab đăng nhập đồng thời | Hai lần thử không bị ghép nhầm |
-| Callback đến muộn hoặc không hợp lệ | Không tạo liên kết đáng tin hoặc phiên ứng dụng trái policy |
-| Proxy loại context | Hệ thống phát hiện trace bị tách và vẫn xử lý xác thực đúng |
-| Header context sai định dạng/quá lớn | Được xử lý theo policy, không gây lỗi không kiểm soát |
-| Sampler bỏ một trace | Báo cáo thể hiện khoảng mù, không kết luận request chưa xảy ra |
-| Collector tạm ngừng | Đường đăng nhập có hành vi đúng và telemetry pipeline báo lỗi |
-| Luồng dùng IdP ngoài | Không giả định context chạy xuyên bên thứ ba |
-| Kiểm tra dữ liệu xuất | Không có code, verifier, token, cookie hoặc secret trong span/log |
+| Backend calls token endpoint | Context propagates and spans on both sides link if supported |
+| Valid callback | Login-attempt links accurately to callback trace |
+| Two concurrent login tabs | Two attempts are not cross-wired |
+| Late or invalid callback | Creates no trusted link or policy-violating app session |
+| Proxy strips context | System detects split trace and still authenticates properly |
+| Malformed/oversized context header | Handled per policy without uncontrolled errors |
+| Sampler drops one trace | Report reflects blind spot without concluding request never occurred |
+| Collector temporarily down | Login path behaves properly and telemetry pipeline alerts |
+| Flow using external IdP | Context is not assumed to cross third parties |
+| Exported data inspection | No codes, verifiers, tokens, cookies, or secrets in spans/logs |
 
-Dùng tài khoản và client thử theo phạm vi được phép. Dữ liệu diễn tập cần có vòng đời; không để token thử và thông tin cá nhân tồn tại lâu dài trong kho quan sát.
+Use test accounts and clients within permitted scope. Drill data needs a lifecycle; do not leave test tokens and personal data lingering in observability stores.
 
-### 11.2 Đối chiếu ở từng hop
+### 11.2 Reconcile at Every Hop
 
-Theo dõi một request thử từ client span đến proxy, server span và collector. Kiểm tra trace ID, parent relation, tên service và thời gian nhận.
+Follow a test request from client span through proxy, server span, and collector. Verify trace ID, parent relationship, service names, and timestamps.
 
-Nếu có custom request ID, thử cả trường hợp người gọi cố tình dùng cùng ID cho nhiều request. Kết quả điều tra vẫn phải phân biệt được từng request bằng context và nguồn tin cậy phù hợp.
+If using custom request IDs, test cases where callers deliberately reuse the same ID across requests. Investigations must still separate requests via proper context and trusted sources.
 
-Chỉ công bố tương quan event–trace sau khi đã thấy cách liên kết hoạt động trong dữ liệu thực tế.
+Announce event–trace correlation only after seeing the linking mechanism work in real data.
 
-## 12. Tình huống thực tế
+## 12. Real-World Scenario
 
-Một portal báo đăng nhập mất 20 giây. Ban đầu đội vận hành nhìn thấy một span bắt đầu khi người dùng bấm đăng nhập và kết thúc khi callback hoàn tất, rồi kết luận Keycloak chậm 20 giây.
+A portal reports logins taking 20 seconds. Initially, operations sees one span starting when the user clicked login and ending when the callback completed, concluding Keycloak is 20 seconds slow.
 
-Sau khi tách mô hình quan sát:
+After separating the observability model:
 
-- Request mở trang đăng nhập ở Keycloak mất 120 ms.
-- Người dùng mất khoảng 14 giây để nhập credential và MFA.
-- Vòng đi IdP ngoài và quay về mất khoảng 4 giây, nhưng chưa có telemetry đủ tách thời gian người dùng khỏi xử lý IdP.
-- Callback backend đổi code mất 180 ms.
-- Ứng dụng gọi API và tạo nội dung mất phần thời gian còn lại.
+- Request opening Keycloak's login page took 120 ms.
+- The user spent about 14 seconds entering credentials and MFA.
+- The external IdP round trip took about 4 seconds, though telemetry could not yet split user time from IdP processing.
+- Backend callback code exchange took 180 ms.
+- Application API calls and page rendering took the remaining time.
 
-Kết luận ban đầu đã gán thời gian tương tác người dùng cho máy chủ. Mô hình mới giữ một login-attempt summary để đo trải nghiệm đầu cuối, đồng thời giữ trace riêng cho xử lý request.
+The initial conclusion attributed user interaction time to the server. The new model keeps a login-attempt summary for end-to-end experience while maintaining separate traces for request processing.
 
-Trong một sự cố khác, code exchange tăng lên 6 giây. Trace có span client nhưng không có server span Keycloak. Kiểm thử propagation phát hiện proxy đã loại header và sampler phía Keycloak chỉ giữ một phần request. Access log cho thấy Keycloak xử lý ngắn hơn nhiều; phần còn lại cần điều tra đường mạng/proxy. Việc thiếu span không đủ để quy kết Keycloak chậm.
+In another incident, code exchange spiked to 6 seconds. Traces showed client spans without Keycloak server spans. Propagation tests revealed the proxy stripped headers and Keycloak's sampler kept only a fraction of requests. Access logs showed Keycloak processing was much shorter; the rest required investigating the network/proxy path. Missing spans were insufficient to blame Keycloak slowness.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Dùng trace ID thay state | Làm sai bảo vệ tương quan yêu cầu OIDC | Giữ cơ chế giao thức, liên kết quan sát qua bản ghi phía máy chủ |
-| Ghi token vào span để dễ tìm | Kho trace trở thành nơi chứa credential | Dùng mã lần thử và metadata đã lọc |
-| Mở một span chờ người dùng nhiều phút | Sai cách đọc latency, khó sampling | Tách xử lý máy chủ và đo hành trình riêng |
-| Giả định redirect tự mang header | Mất liên kết mà không biết | Thiết kế nhiều trace và cơ chế tương quan ứng dụng |
-| Ghép event gần thời gian thành một trace | Kết luận sai khi retry hoặc nhiều tab | Ghi mức tin cậy, ưu tiên liên kết có ràng buộc |
-| Tin sampled flag từ Internet tuyệt đối | Chi phí và dữ liệu thu vượt kiểm soát | Áp policy tại biên |
-| Dùng trace lấy mẫu làm audit duy nhất | Thiếu lịch sử bảo mật | Tách chính sách event/audit |
-| Chỉ bật exporter rồi không thử | Không biết trường, span và propagation thực tế | Kiểm thử từng hop và dữ liệu xuất |
+| Using trace ID instead of state | Breaks OIDC request correlation protection | Keep protocol mechanisms; correlate observability via server-side records |
+| Putting tokens in spans for easy search | Trace store becomes a credential store | Use attempt references and filtered metadata |
+| Keeping one span open for minutes waiting on users | Distorts latency readings, complicates sampling | Separate server processing from journey tracking |
+| Assuming redirects carry headers automatically | Lost correlation silently | Design multi-trace model and app correlation |
+| Merging temporally close events into one trace | Wrong conclusions during retries or multiple tabs | Record confidence levels; prefer state-bound links |
+| Trusting Internet sampled flags blindly | Uncontrolled telemetry cost and volume | Enforce policy at edge |
+| Using sampled traces as sole audit log | Missing security history | Separate event/audit policies |
+| Enabling exporter without testing | Unknown actual fields, spans, and propagation | Test every hop and exported data |
 
-## 14. Bài tập áp dụng
+## 14. Practice Exercise
 
-Thiết kế quan sát cho portal OIDC, Keycloak, một IdP ngoài và hai API. Portal có backend đổi code, client có thể mở nhiều tab và một API gọi tiếp API còn lại.
+Design observability for an OIDC portal, Keycloak, one external IdP, and two APIs. The portal exchanges codes on its backend, clients can open multiple tabs, and one API calls the second API.
 
-Hãy chuẩn bị:
+Prepare:
 
-1. Sơ đồ các HTTP call có thể truyền context trực tiếp và các redirect không được giả định truyền header.
-2. Quy ước request ID, trace ID, login-attempt ID và vòng đời lưu trữ.
-3. Cách liên kết callback đã xác minh với trace bắt đầu mà không ghi state/code/token.
-4. Danh sách propagation được phép tại biên, nội bộ và tới bên thứ ba.
-5. Các span/thuộc tính cần có, cùng những trường bị loại khỏi telemetry.
-6. Chính sách sampling và cách đo tỷ lệ lỗi từ nguồn không bị lệch mẫu.
-7. Bộ thử hai tab, callback lỗi, collector gián đoạn và trace bị thiếu.
-8. Một ví dụ timeline nêu rõ những liên kết trực tiếp và những khoảng mù.
+1. A diagram showing HTTP calls that can propagate context directly and redirects that must not assume header propagation.
+2. Conventions for request ID, trace ID, login-attempt ID, and retention lifecycle.
+3. How verified callbacks link to initiation traces without logging state/codes/tokens.
+4. Propagation allowlists at the edge, internally, and toward third parties.
+5. Required spans/attributes alongside fields excluded from telemetry.
+6. Sampling policy and how error rates are measured from unbiased sources.
+7. Test cases for two tabs, failed callbacks, collector disruption, and missing traces.
+8. A sample timeline explicitly distinguishing direct links and blind spots.
 
-Thiết kế đạt yêu cầu phải nối được các bước có bằng chứng, giữ nguyên bảo vệ giao thức và thể hiện trung thực nơi không quan sát được. Tracing có ích khi nó giúp giải thích đường đi của request; sự tương quan chỉ đáng tin khi phạm vi và nguồn gốc của mỗi định danh được hiểu rõ.
-
-
+A satisfactory design connects steps backed by evidence, preserves protocol protections, and honestly exposes where visibility ends. Tracing helps explain request paths; correlation is trustworthy only when each identifier's scope and origin are well understood.

@@ -1,33 +1,33 @@
-# Metrics endpoint
+# Metrics Endpoints
 
-Metrics endpoint là điểm truy cập mà ứng dụng, exporter hoặc agent dùng để công bố các chỉ số vận hành cho hệ thống giám sát. Với mô hình pull phổ biến, Prometheus hoặc collector định kỳ gửi HTTP request tới endpoint như `/metrics`, đọc các sample và đưa chúng vào hệ thống lưu trữ. Một số nền tảng còn nhận metrics qua OTLP receiver, remote-write receiver hoặc Pushgateway; các endpoint nhận dữ liệu này có chiều truy cập và rủi ro khác với endpoint được scrape.
+A metrics endpoint is an access point used by an application, exporter, or agent to publish operational metrics to a monitoring system. Under the common pull model, Prometheus or a collector periodically sends HTTP requests to an endpoint such as `/metrics`, reads the samples, and ingests them into a storage backend. Some platforms also receive metrics via an OTLP receiver, a remote-write receiver, or a Pushgateway; these receiving endpoints have different access directions and risks from scraped endpoints.
 
-Metrics endpoint thường được xem là giao diện chỉ đọc và ít nhạy cảm. Tuy nhiên, dữ liệu metrics có thể tiết lộ tên service, phiên bản, topology, trạng thái dependency, đường dẫn API, tenant, loại lỗi, lưu lượng và thời điểm hệ thống gặp sự cố. Endpoint không được bảo vệ còn có thể bị scrape trái phép, dùng để reconnaissance, gây tải lên ứng dụng hoặc khai thác cardinality để làm tăng mạnh bộ nhớ và chi phí của hệ thống monitoring.
+Metrics endpoints are often viewed as read-only and low-sensitivity interfaces. However, metrics data can disclose service names, versions, topology, dependency states, API paths, tenants, error categories, traffic volumes, and incident timings. An unprotected endpoint can also be scraped without authorization, used for reconnaissance, impose load on the application, or have cardinality abused to spike memory usage and costs in the monitoring system.
 
-Trong quản lý admin và operations attack surface, cần kiểm kê metrics endpoint như một điểm vào vận hành riêng. Phải xác định endpoint nào xuất dữ liệu, endpoint nào nhận telemetry, ai được scrape hoặc push, mạng nào được phép truy cập, metric và label nào được công bố, credential được quản lý ra sao, và quyền nào có thể thay đổi scrape target hoặc pipeline. Metrics endpoint cần đủ khả năng phục vụ monitoring nhưng không trở thành kênh công khai tiết lộ nội bộ hoặc một đường tiêu thụ tài nguyên không giới hạn.
+In managing the admin and operations attack surface, metrics endpoints must be inventoried as distinct operational entry points. It is necessary to identify which endpoints export data, which endpoints ingest telemetry, who is allowed to scrape or push, which networks are permitted access, which metrics and labels are published, how credentials are managed, and who holds permissions to alter scrape targets or pipelines. Metrics endpoints must remain capable of serving monitoring needs without becoming a public channel leaking internal details or an unbounded resource consumption path.
 
-Bài học này hướng dẫn cách phân loại metrics endpoint, bảo vệ đường scrape và ingestion, thiết kế authentication/authorization, TLS/mTLS và network segmentation, giảm rò rỉ thông tin qua metric/label, kiểm soát cardinality và scrape load, bảo vệ Prometheus/OTel/Kubernetes discovery, giám sát thay đổi và kiểm thử trong phạm vi được phê duyệt.
+This lesson explains how to classify metrics endpoints, protect scrape and ingestion paths, design authentication/authorization, TLS/mTLS and network segmentation, reduce information leakage through metrics/labels, control cardinality and scrape load, secure Prometheus/OTel/Kubernetes discovery, monitor changes, and test within approved scope.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của metrics endpoint trong observability và admin/operations attack surface.
-- Phân biệt scrape endpoint, metrics ingestion endpoint, remote-write receiver và query/admin API.
-- Lập inventory target, listener, path, port, caller, protocol và data flow.
-- Giới hạn network exposure và chỉ cho phép monitoring identity được scrape.
-- Bảo vệ endpoint bằng TLS, mTLS, authentication proxy hoặc workload identity.
-- Nhận diện thông tin nhạy cảm trong metric name, label, HELP text và exemplar.
-- Giảm cardinality không giới hạn và ngăn metric abuse làm cạn tài nguyên.
-- Bảo vệ service discovery, scrape configuration và Kubernetes monitoring resources.
-- Kiểm soát remote write, Pushgateway, OTLP receiver và exporter.
-- Thiết kế logging, audit, alerting và controlled tests cho metrics pipeline.
+- Explain the role of metrics endpoints in observability and the admin/operations attack surface.
+- Distinguish scrape endpoints, metrics ingestion endpoints, remote-write receivers, and query/admin APIs.
+- Inventory targets, listeners, paths, ports, callers, protocols, and data flows.
+- Restrict network exposure and allow only authorized monitoring identities to scrape.
+- Protect endpoints using TLS, mTLS, authentication proxies, or workload identities.
+- Identify sensitive information in metric names, labels, `HELP` text, and exemplars.
+- Reduce unbounded cardinality and prevent metric abuse from exhausting resources.
+- Protect service discovery, scrape configuration, and Kubernetes monitoring resources.
+- Control remote write, Pushgateway, OTLP receivers, and exporters.
+- Design logging, auditing, alerting, and controlled tests for metrics pipelines.
 
-## 1. Metrics endpoint trong kiến trúc observability
+## 1. Metrics endpoints in observability architecture
 
-Metrics endpoint thường cung cấp dữ liệu dạng số theo thời gian, ví dụ request count, error count, latency histogram, queue depth, connection pool usage, CPU, memory và trạng thái dependency. Hệ thống monitoring scrape endpoint theo interval rồi lưu sample để truy vấn, dashboard và alert.
+Metrics endpoints typically provide numerical time-series data, such as request counts, error counts, latency histograms, queue depth, connection pool usage, CPU, memory, and dependency status. The monitoring system scrapes endpoints at intervals and stores samples for querying, dashboards, and alerts.
 
-Luồng pull tham chiếu:
+Reference pull flow:
 
 ~~~mermaid
 flowchart LR
@@ -41,7 +41,7 @@ flowchart LR
     P --> O[Scrape logs and telemetry]
 ~~~
 
-Trong mô hình push hoặc OTLP, hướng dữ liệu thay đổi:
+In a push or OTLP model, the data direction changes:
 
 ~~~mermaid
 flowchart LR
@@ -52,66 +52,66 @@ flowchart LR
     A[Audit and monitoring] <-->|Events| I
 ~~~
 
-Cần xác định chính xác loại endpoint đang được triển khai. Một endpoint xuất metrics thường chỉ cần cho phép scraper đọc. Một receiver nhận metrics cần xác thực producer và giới hạn ingestion. Query API có thể cho phép truy vấn toàn bộ dữ liệu; admin API có thể thay đổi runtime hoặc reload cấu hình. Không gộp các endpoint này vào cùng một trust boundary chỉ vì chúng cùng thuộc hệ thống monitoring.
+The exact type of endpoint being deployed must be identified. A metrics-exposing endpoint usually only needs to allow scrapers to read. A receiver ingesting metrics must authenticate producers and limit ingestion. A query API may allow querying all data; an admin API may alter runtime state or reload configuration. Do not merge these endpoints into the same trust boundary merely because they belong to the same monitoring system.
 
-### 1.1. Các loại endpoint thường gặp
+### 1.1. Common endpoint types
 
-| Loại | Ví dụ | Câu hỏi bảo mật |
+| Type | Examples | Security questions |
 |---|---|---|
-| Application metrics | `/metrics`, `/actuator/prometheus` | Ai được đọc metrics của ứng dụng? |
-| Host/container exporter | Node exporter, cAdvisor, exporter riêng | Endpoint có lộ thông tin host/container không? |
-| Database/broker exporter | Database, cache, queue exporter | Credential và dữ liệu metadata được bảo vệ thế nào? |
-| OTLP receiver | HTTP/gRPC receiver | Workload nào được phép gửi telemetry? |
-| Remote-write receiver | Prometheus-compatible ingestion | Ai được ingest sample vào backend? |
-| Pushgateway | Metrics cho batch/short-lived jobs | Ai có thể ghi, đọc hoặc xóa grouping key? |
-| Query API/UI | Prometheus-compatible query endpoint | Ai được truy vấn dữ liệu và metadata? |
-| Admin/config endpoint | Reload, status, debug, runtime config | Có bị expose cùng metrics listener không? |
+| Application metrics | `/metrics`, `/actuator/prometheus` | Who is allowed to read application metrics? |
+| Host/container exporter | Node exporter, cAdvisor, custom exporters | Does the endpoint expose host/container details? |
+| Database/broker exporter | Database, cache, queue exporters | How are credentials and metadata protected? |
+| OTLP receiver | HTTP/gRPC receiver | Which workloads are allowed to send telemetry? |
+| Remote-write receiver | Prometheus-compatible ingestion | Who is allowed to ingest samples into the backend? |
+| Pushgateway | Metrics for batch/short-lived jobs | Who can write, read, or delete grouping keys? |
+| Query API/UI | Prometheus-compatible query endpoint | Who is allowed to query data and metadata? |
+| Admin/config endpoint | Reload, status, debug, runtime config | Is it exposed on the same listener as metrics? |
 
-### 1.2. Metrics không phải bằng chứng authorization
+### 1.2. Metrics are not authorization proof
 
-Metrics mô tả hoạt động đã quan sát, không xác minh danh tính của caller và không thay thế audit log. Không dùng một metric như `auth_success_total` làm bằng chứng duy nhất rằng một thao tác được phép; dữ liệu có thể bị thiếu, trễ, sai hoặc bị giả mạo ở ingestion path. Quyết định bảo mật cần dựa trên authentication, authorization và audit event có nguồn đáng tin cậy.
+Metrics describe observed activity; they do not verify a caller's identity and do not replace audit logs. Do not rely on a metric like `auth_success_total` as sole proof that an operation was authorized; data can be missing, delayed, inaccurate, or spoofed along the ingestion path. Security decisions must rely on authentication, authorization, and audit events from trusted sources.
 
-## 2. Metrics attack surface và dữ liệu có thể lộ
+## 2. Metrics attack surface and exposed data
 
-Metrics endpoint có thể tiết lộ nhiều thông tin hơn dự kiến dù response chỉ chứa số liệu.
+Metrics endpoints can reveal more information than expected even though responses contain only numbers.
 
-Thông tin có thể lộ gồm:
+Information that can be disclosed includes:
 
-- Tên service, component, namespace, pod, node hoặc cloud resource.
-- Phiên bản ứng dụng, thư viện, database, runtime và exporter.
-- Hostname, private IP, port, cluster name hoặc region.
-- Route, method, queue, topic, database/schema hoặc dependency name.
-- Số lượng user/tenant, tenant identifier hoặc account reference.
-- Tên lỗi, exception category và trạng thái hệ thống.
-- Request volume, traffic pattern, thời gian cao điểm và lịch triển khai.
-- Feature flag, job name, background task và trạng thái nội bộ.
-- Trace ID hoặc dữ liệu liên kết trong exemplar nếu cấu hình không phù hợp.
+- Service names, components, namespaces, pods, nodes, or cloud resources.
+- Versions of applications, libraries, databases, runtimes, and exporters.
+- Hostnames, private IPs, ports, cluster names, or regions.
+- Routes, methods, queues, topics, database/schema names, or dependency names.
+- User/tenant counts, tenant identifiers, or account references.
+- Error names, exception categories, and system states.
+- Request volumes, traffic patterns, peak hours, and deployment schedules.
+- Feature flags, job names, background tasks, and internal states.
+- Trace IDs or correlation data in exemplars if misconfigured.
 
-Một số metrics có thể giúp attacker chọn thời điểm tấn công, xác định công nghệ đang dùng hoặc suy ra hệ thống nào đang gặp sự cố. Vì vậy, cần đánh giá cả metric name, label key/value, HELP text và exemplar, không chỉ giá trị số.
+Some metrics can help attackers choose attack timing, identify technologies in use, or infer which systems are experiencing incidents. Therefore, metric names, label keys/values, `HELP` text, and exemplars must all be evaluated, not just numeric values.
 
-### 2.1. Phân loại dữ liệu
+### 2.1. Data classification
 
-| Dữ liệu | Ví dụ | Hướng xử lý |
+| Data | Examples | Handling approach |
 |---|---|---|
-| Operational aggregate | Request count, latency bucket | Thường phù hợp cho monitoring nội bộ |
-| Infrastructure metadata | Pod name, node, region | Giới hạn audience và retention |
-| Application internals | Dependency name, feature state | Đánh giá mức độ tiết lộ |
-| Identity/tenant data | User ID, email, tenant ID | Không đưa vào label thông thường |
-| Secrets | Token, password, API key | Tuyệt đối không export |
-| High-cardinality identifiers | Request ID, session ID, raw URL | Loại bỏ hoặc aggregate |
-| Exemplars | Trace ID, correlation reference | Áp dụng access control và retention tương ứng |
+| Operational aggregates | Request counts, latency buckets | Generally suitable for internal monitoring |
+| Infrastructure metadata | Pod names, nodes, regions | Restrict audience and retention |
+| Application internals | Dependency names, feature states | Assess disclosure impact |
+| Identity/tenant data | User IDs, emails, tenant IDs | Do not place in standard labels |
+| Secrets | Tokens, passwords, API keys | Strictly never export |
+| High-cardinality identifiers | Request IDs, session IDs, raw URLs | Remove or aggregate |
+| Exemplars | Trace IDs, correlation references | Apply corresponding access control and retention |
 
-### 2.2. Không đưa secret vào metric
+### 2.2. Do not put secrets into metrics
 
-Không tạo metric hoặc label chứa password, token, connection string, signed URL, private key, cookie hay secret reference có thể dùng để truy cập. Không đưa payload, SQL statement hoặc exception message nguyên văn vào label. Nếu cần debug, dùng log/trace có kiểm soát quyền và masking phù hợp.
+Do not create metrics or labels containing passwords, tokens, connection strings, signed URLs, private keys, cookies, or secret references that could be used for access. Do not place raw payloads, SQL statements, or verbatim exception messages into labels. If debugging is required, use logs/traces with appropriate access controls and masking.
 
-## 3. Inventory metrics endpoint
+## 3. Inventorying metrics endpoints
 
-Một inventory cần nối endpoint với workload, scraper, backend và quyền quản trị.
+An inventory must link endpoints with workloads, scrapers, backends, and administrative permissions.
 
-Các trường nên ghi nhận:
+Fields to record:
 
-| Nhóm | Thông tin |
+| Group | Information |
 |---|---|
 | Asset | Service, exporter, collector, environment, owner |
 | Endpoint | Scheme, hostname, interface, port, path, protocol |
@@ -120,125 +120,125 @@ Các trường nên ghi nhận:
 | Identity | Service account, workload identity, client certificate |
 | Authentication | mTLS, bearer token, basic auth, auth proxy |
 | Network | Namespace, subnet, security group, firewall, NetworkPolicy |
-| Data | Metric families, labels, HELP text, exemplars |
-| Limits | Scrape interval, timeout, response size, sample/cardinality limit |
-| Ingestion | Receiver, tenant mapping, write permission, quota |
+| Data | Metric families, labels, `HELP` text, exemplars |
+| Limits | Scrape interval, timeout, response size, sample/cardinality limits |
+| Ingestion | Receiver, tenant mapping, write permissions, quotas |
 | Lifecycle | Config owner, certificate expiry, retention, version |
-| Operations | Audit, metrics, alert, change reference, last review |
+| Operations | Audit, metrics, alerts, change reference, last review |
 
-Không lưu token hoặc private key vào inventory. Dùng secret reference, principal ID, certificate fingerprint hoặc key identifier.
+Do not store tokens or private keys in the inventory. Use secret references, principal IDs, certificate fingerprints, or key identifiers.
 
-### 3.1. Phát hiện endpoint ngoài inventory
+### 3.1. Discovering out-of-inventory endpoints
 
-Metrics endpoint có thể được bật bởi framework, exporter, sidecar, Helm chart, operator hoặc annotation của Pod. Một endpoint có thể tồn tại trên port riêng dù không được ghi trong API catalog.
+Metrics endpoints may be enabled automatically by frameworks, exporters, sidecars, Helm charts, operators, or Pod annotations. An endpoint can exist on a separate port even if not listed in an API catalog.
 
-Đối chiếu các nguồn:
+Reconcile sources:
 
-- Application configuration và framework management settings.
-- Container image, startup arguments và exposed ports.
-- Kubernetes Service, Pod, EndpointSlice và monitoring CRD.
-- Prometheus scrape config và service discovery.
-- OpenTelemetry Collector receiver/exporter config.
-- Cloud monitoring agent và exporter registry.
-- Firewall, security group, load balancer và DNS.
-- Network flow log, access log và audit trail.
+- Application configurations and framework management settings.
+- Container images, startup arguments, and exposed ports.
+- Kubernetes Services, Pods, EndpointSlices, and monitoring CRDs.
+- Prometheus scrape configurations and service discovery.
+- OpenTelemetry Collector receiver/exporter configurations.
+- Cloud monitoring agents and exporter registries.
+- Firewalls, security groups, load balancers, and DNS.
+- Network flow logs, access logs, and audit trails.
 
-Không giả định endpoint không xuất hiện trên dashboard là đã tắt. Kiểm tra listener và workload config trong phạm vi được cấp.
+Do not assume an endpoint absent from dashboards is disabled. Inspect actual listeners and workload configurations within authorized scope.
 
-## 4. Network exposure và scrape direction
+## 4. Network exposure and scrape direction
 
-Trong mô hình pull, Prometheus hoặc collector khởi tạo kết nối tới metrics target. Do đó, cần bảo vệ target khỏi caller ngoài danh sách scraper và giới hạn egress của scraper tới target đã đăng ký.
+In the pull model, Prometheus or a collector initiates connections to metrics targets. Consequently, targets must be protected from callers outside the scraper list, and scraper egress must be restricted to registered targets.
 
-### 4.1. Giới hạn listener
+### 4.1. Restricting listeners
 
-- Bind metrics listener vào interface private hoặc management network khi ứng dụng hỗ trợ.
-- Không expose `/metrics` qua public ingress chỉ để tiện giám sát.
-- Tách metrics port khỏi public application listener nếu kiến trúc phù hợp.
-- Chỉ mở port từ scraper subnet hoặc workload identity được phép.
-- Rà soát NodePort, LoadBalancer, Ingress và Gateway route.
-- Không mở management/debug endpoint cùng port nếu không cần.
-- Kiểm tra container port và host port mapping.
-- Xác minh listener không bind `0.0.0.0` ngoài dự kiến.
+- Bind metrics listeners to private interfaces or management networks where the application supports it.
+- Do not expose `/metrics` via public ingress merely for monitoring convenience.
+- Separate metrics ports from public application listeners where architecturally appropriate.
+- Open ports only from authorized scraper subnets or workload identities.
+- Review NodePort, LoadBalancer, Ingress, and Gateway routes.
+- Do not expose management/debug endpoints on the same port if unnecessary.
+- Check container port and host port mappings.
+- Verify listeners do not bind to `0.0.0.0` unexpectedly.
 
-Bind vào localhost chỉ phù hợp khi scraper chạy cùng host/pod hoặc có proxy/sidecar được thiết kế. Nếu scraper ở nơi khác, cần private path và access control rõ ràng thay vì mở listener rộng.
+Binding to localhost is only suitable when the scraper runs on the same host/pod or via a specifically designed proxy/sidecar. If the scraper is remote, use explicit private paths and access controls instead of opening listeners broadly.
 
-### 4.2. Ingress và egress
+### 4.2. Ingress and egress
 
-Với target, ingress chỉ cho phép scraper hợp lệ. Với scraper, egress chỉ nên tới target trong inventory. Điều này giảm nguy cơ Prometheus bị dùng để truy cập địa chỉ nội bộ không liên quan thông qua service discovery hoặc cấu hình scrape sai.
+For targets, ingress should permit only legitimate scrapers. For scrapers, egress should only reach targets in the inventory. This reduces the risk of Prometheus being abused to reach unrelated internal addresses via service discovery or misconfigured scrape jobs.
 
-Rà soát:
+Review:
 
-- Security group/firewall source và destination.
+- Security group/firewall sources and destinations.
 - Kubernetes NetworkPolicy ingress/egress.
-- VPC/VNet route, peering và private endpoint.
-- DNS resolver và hostname được phép.
-- Service mesh authorization và mTLS.
-- Proxy và NAT path.
-- Network policy cho collector/agent.
-- Public IP và external load balancer ngoài dự kiến.
+- VPC/VNet routes, peering, and private endpoints.
+- DNS resolvers and permitted hostnames.
+- Service mesh authorization and mTLS.
+- Proxies and NAT paths.
+- Network policies for collectors/agents.
+- Unintended public IPs and external load balancers.
 
-Private network không tự xác thực scraper. Một workload nội bộ bị compromise vẫn có thể đọc endpoint nếu không có identity hoặc network policy phù hợp.
+A private network does not authenticate the scraper on its own. A compromised internal workload can still read endpoints without appropriate identity or network policies.
 
-## 5. Authentication và authorization
+## 5. Authentication and authorization
 
-Nếu metrics endpoint chứa metadata nội bộ hoặc dữ liệu nhạy cảm, cần xác minh caller. Một số exporter không hỗ trợ authentication trực tiếp; có thể đặt reverse proxy hoặc service mesh trước endpoint, nhưng phải đảm bảo đường gọi trực tiếp tới exporter bị chặn.
+If metrics endpoints contain internal metadata or sensitive data, callers must be verified. Some exporters do not support authentication natively; a reverse proxy or service mesh can be placed in front of the endpoint, provided direct access paths to the exporter are blocked.
 
-### 5.1. Các cơ chế có thể dùng
+### 5.1. Available mechanisms
 
-- mTLS giữa scraper và target.
-- Workload identity hoặc token ngắn hạn.
-- Authentication proxy/reverse proxy.
-- Basic authentication qua TLS khi nền tảng yêu cầu và secret được quản lý.
-- Cloud IAM hoặc signed request cho managed endpoint.
-- Network allowlist kết hợp response tối thiểu trong môi trường có threat model phù hợp.
+- mTLS between scraper and target.
+- Workload identities or short-lived tokens.
+- Authentication proxies/reverse proxies.
+- Basic authentication over TLS when required by the platform and secrets are managed.
+- Cloud IAM or signed requests for managed endpoints.
+- Network allowlists combined with minimal responses in environments matching the threat model.
 
-Không dựa vào User-Agent hoặc source header do client tự gửi để xác thực Prometheus. Không dùng một credential admin dùng chung cho mọi scraper.
+Do not rely on `User-Agent` or client-supplied source headers to authenticate Prometheus. Do not share a single admin credential across all scrapers.
 
-### 5.2. Authorization read-only
+### 5.2. Read-only authorization
 
-Metrics target thường chỉ cần cho phép GET/HEAD tới path đã định. Không cho phép caller truy cập endpoint reload, debug, config, profiling hoặc admin chỉ vì chúng nằm cùng server.
+Metrics targets generally only need to permit `GET`/`HEAD` on the defined path. Do not allow callers to access reload, debug, config, profiling, or admin endpoints simply because they reside on the same server.
 
-Nếu dùng auth proxy:
+If using an auth proxy:
 
-- Chỉ proxy được quyền kết nối trực tiếp tới backend listener.
-- Proxy xác thực caller và áp route/method allowlist.
-- Backend không public hoặc không thể bị bypass.
-- Header identity do client gửi được xóa trước khi proxy tạo context nội bộ.
-- Proxy log principal, path, status và request ID mà không log credential.
+- Only the proxy is allowed to connect directly to the backend listener.
+- The proxy authenticates callers and enforces route/method allowlists.
+- The backend is not public and cannot be bypassed.
+- Client-sent identity headers are stripped before the proxy creates internal context.
+- The proxy logs principal, path, status, and request ID without logging credentials.
 
-### 5.3. Scrape credential
+### 5.3. Scrape credentials
 
-Credential cho scraper cần:
+Scraper credentials must be:
 
-- Riêng theo environment hoặc monitoring domain.
-- Chỉ có quyền đọc metrics endpoint.
-- Lưu trong secret manager hoặc secret store được kiểm soát.
-- Không hardcode trong image, manifest public, URL hoặc log.
-- Có rotation và thu hồi.
-- Có owner và audit truy cập.
-- Không dùng lại cho remote-write hoặc admin API.
+- Isolated per environment or monitoring domain.
+- Scoped strictly to reading metrics endpoints.
+- Stored in a secret manager or controlled secret store.
+- Never hardcoded in images, public manifests, URLs, or logs.
+- Rotated and revocable.
+- Assigned an owner with access audited.
+- Never reused for remote-write or admin APIs.
 
-## 6. TLS và mTLS
+## 6. TLS and mTLS
 
-Metrics có thể tiết lộ metadata nội bộ, vì vậy traffic giữa scraper và target cần được bảo vệ theo threat model.
+Metrics can disclose internal metadata, so traffic between scrapers and targets should be protected according to the threat model.
 
 ### 6.1. TLS
 
-- Dùng HTTPS cho endpoint có dữ liệu nội bộ hoặc đi qua network boundary.
-- Xác minh certificate chain và hostname.
-- Dùng CA được quản lý và theo dõi certificate expiry.
-- Không tắt certificate verification để xử lý lỗi scrape.
-- Cấu hình protocol/cipher theo baseline của nền tảng.
-- Xác định TLS termination point và hop có plaintext.
-- Kiểm tra proxy có xác minh upstream certificate không.
+- Use HTTPS for endpoints carrying internal data or crossing network boundaries.
+- Verify certificate chains and hostnames.
+- Use managed CAs and monitor certificate expirations.
+- Never disable certificate verification to work around scrape errors.
+- Configure protocols/ciphers per platform baseline.
+- Identify TLS termination points and plaintext hops.
+- Check whether proxies verify upstream certificates.
 
 ### 6.2. Mutual TLS
 
-mTLS giúp xác minh scraper hoặc workload identity ở tầng kết nối. Cần quản lý trust store, SAN mapping, issuance, renewal, rotation, revocation và audit. Certificate hợp lệ vẫn cần authorization tới đúng endpoint; không cấp quyền truy cập toàn bộ monitoring network chỉ dựa trên một CA quá rộng.
+mTLS verifies scraper or workload identity at the connection layer. Manage trust stores, SAN mappings, issuance, renewal, rotation, revocation, and auditing. A valid certificate still requires authorization to the specific endpoint; do not grant access to the entire monitoring network based solely on an overly broad CA.
 
-### 6.3. TLS trong scrape configuration
+### 6.3. TLS in scrape configuration
 
-Một cấu hình Prometheus có thể tham chiếu certificate/key từ file được quản lý và đặt `insecure_skip_verify: false`. Ví dụ dưới đây chỉ minh họa cấu trúc; đường dẫn và secret phải được triển khai theo cơ chế bảo mật của môi trường:
+A Prometheus configuration can reference managed certificate/key files and set `insecure_skip_verify: false`. The example below illustrates structure only; paths and secrets must be deployed using the environment's security mechanisms:
 
 ~~~yaml
 scrape_configs:
@@ -257,145 +257,145 @@ scrape_configs:
       insecure_skip_verify: false
 ~~~
 
-Không commit private key vào repository hoặc bake vào image. Nếu hệ thống dùng service discovery, xác minh target được phát hiện có hostname phù hợp với certificate SAN.
+Never commit private keys to repositories or bake them into images. If using service discovery, verify discovered target hostnames match certificate SANs.
 
-## 7. Metric name, label và exemplar hygiene
+## 7. Metric name, label, and exemplar hygiene
 
-Prometheus-style metrics thường gồm metric name, labels và sample value. Label giúp phân nhóm dữ liệu nhưng có thể tạo cardinality rất cao hoặc tiết lộ dữ liệu.
+Prometheus-style metrics typically consist of metric names, labels, and sample values. Labels help group data but can create very high cardinality or leak data.
 
-### 7.1. Label an toàn
+### 7.1. Safe labels
 
-Nên dùng label có tập giá trị giới hạn và ý nghĩa vận hành, ví dụ:
+Use labels with bounded value sets and operational meaning, such as:
 
-- `method` với tập HTTP method chuẩn.
-- `status_class` như 2xx, 4xx, 5xx.
-- `route` dùng route template như `/orders/{id}`.
-- `region` hoặc `environment` theo catalog đã duyệt.
-- `result` với enum có giới hạn.
-- `dependency` theo tên service đã đăng ký.
+- `method` with standard HTTP methods.
+- `status_class` such as `2xx`, `4xx`, `5xx`.
+- `route` using route templates such as `/orders/{id}`.
+- `region` or `environment` from an approved catalog.
+- `result` with a bounded enum.
+- `dependency` using registered service names.
 
-### 7.2. Label nguy hiểm
+### 7.2. Dangerous labels
 
-Tránh label chứa:
+Avoid labels containing:
 
-- User ID, email, phone hoặc tenant ID.
-- Session ID, request ID hoặc trace ID duy nhất cho từng request.
-- Raw URL path có ID động.
-- Query string hoặc payload.
-- SQL query, exception message hoặc stack trace.
-- IP/client identifier không có giới hạn.
-- File path hoặc object key do người dùng đặt.
-- Token, secret hoặc signed URL.
+- User IDs, emails, phone numbers, or tenant IDs.
+- Session IDs, request IDs, or trace IDs unique to each request.
+- Raw URL paths with dynamic IDs.
+- Query strings or payloads.
+- SQL queries, exception messages, or stack traces.
+- Unbounded IP/client identifiers.
+- User-supplied file paths or object keys.
+- Tokens, secrets, or signed URLs.
 
-Label value có nhiều giá trị duy nhất sẽ tạo time series mới. Điều này có thể làm tăng memory, storage, CPU và chi phí backend.
+Label values with many unique values create new time series. This can inflate memory, storage, CPU, and backend costs.
 
 ### 7.3. Cardinality control
 
-- Ước lượng số series theo metric và label combination.
-- Dùng route template thay raw path.
-- Aggregate theo status class hoặc operation type.
-- Giới hạn label value length và số label.
-- Loại bỏ label không cần qua instrumentation hoặc relabeling.
-- Dùng metric cardinality budget theo service.
-- Theo dõi series mới, churn và top cardinality contributors.
-- Không dùng untrusted input làm label trực tiếp.
+- Estimate series counts per metric and label combination.
+- Use route templates instead of raw paths.
+- Aggregate by status class or operation type.
+- Limit label value lengths and number of labels.
+- Drop unnecessary labels via instrumentation or relabeling.
+- Enforce metric cardinality budgets per service.
+- Monitor new series, churn, and top cardinality contributors.
+- Never use untrusted input directly as a label.
 
-Relabeling ở scraper có thể loại bỏ label trước khi lưu, nhưng dữ liệu vẫn được tạo ở target và response vẫn tiêu tốn tài nguyên truyền tải. Ưu tiên sửa instrumentation nguồn để tránh tạo cardinality không cần thiết.
+Relabeling at the scraper drops labels before storage, but the data is still generated at the target and responses still consume transport resources. Prefer fixing source instrumentation to avoid generating unnecessary cardinality.
 
 ### 7.4. Exemplars
 
-Exemplar có thể liên kết sample với trace ID hoặc correlation reference. Không đưa token, user identifier hoặc thông tin nhạy cảm vào exemplar. Kiểm soát quyền truy cập trace backend và xác minh retention/propagation của exemplar.
+Exemplars can link samples with trace IDs or correlation references. Do not include tokens, user identifiers, or sensitive info in exemplars. Control access to trace backends and verify exemplar retention/propagation.
 
-## 8. Scrape abuse và resource exhaustion
+## 8. Scrape abuse and resource exhaustion
 
-Metrics endpoint có thể thực hiện công việc đáng kể khi tạo histogram, thu thập runtime stats, query dependency hoặc tổng hợp exporter metrics. Scrape quá thường xuyên hoặc response quá lớn có thể làm tăng CPU, memory và network load.
+Metrics endpoints can perform significant work generating histograms, collecting runtime stats, querying dependencies, or aggregating exporter metrics. Scraping too frequently or returning oversized responses can spike CPU, memory, and network load.
 
-Kiểm soát:
+Controls:
 
-- Đặt scrape interval phù hợp với nhu cầu và khả năng target.
-- Đặt scrape timeout nhỏ hơn interval và phù hợp latency thực tế.
-- Giới hạn response size, số sample và label theo khả năng scraper.
-- Không chạy truy vấn database nặng trong mỗi scrape.
-- Cache hoặc precompute metric khi hợp lý.
-- Giới hạn concurrent scrape.
-- Giám sát scrape duration, scrape errors và response size.
-- Rate limit caller nếu nền tảng hỗ trợ mà không làm hỏng scrape cadence.
-- Bảo vệ exporter khỏi request flood.
-- Tách metric collection tốn tài nguyên khỏi request path nghiệp vụ.
+- Set scrape intervals appropriate to needs and target capacity.
+- Set scrape timeouts shorter than intervals and aligned with actual latency.
+- Limit response sizes, sample counts, and labels to scraper capacity.
+- Do not run heavy database queries on every scrape.
+- Cache or precompute metrics where reasonable.
+- Limit concurrent scrapes.
+- Monitor scrape durations, scrape errors, and response sizes.
+- Rate limit callers if supported by the platform without breaking scrape cadence.
+- Protect exporters from request floods.
+- Separate resource-intensive metric collection from business request paths.
 
-### 8.1. Scrape timeout và interval
+### 8.1. Scrape timeouts and intervals
 
-Timeout quá ngắn tạo false failure; timeout quá dài có thể giữ connection và worker lâu. Interval quá dày làm tăng tải target và time-series ingestion. Cần đo p95/p99 scrape duration, số target và sample volume trước khi đặt giá trị.
+Timeouts that are too short cause false failures; timeouts that are too long can hold connections and workers open. Overly frequent intervals increase target load and time-series ingestion. Measure p95/p99 scrape duration, target count, and sample volume before setting values.
 
-### 8.2. Sample và label limits
+### 8.2. Sample and label limits
 
-Prometheus và các scraper có thể hỗ trợ giới hạn sample, label count, label name/value length hoặc response size tùy phiên bản. Các giới hạn này cần được cấu hình và kiểm thử; không thay thế việc kiểm soát cardinality tại nguồn. Khi limit bị vượt, scrape có thể bị từ chối hoặc sample bị loại theo semantics của phiên bản, nên cần theo dõi scrape error và dropped sample.
+Prometheus and other scrapers may support limits on sample counts, label counts, label name/value lengths, or response sizes depending on version. These limits must be configured and tested; they do not replace controlling cardinality at the source. When limits are exceeded, scrapes may be rejected or samples dropped depending on version semantics, so monitor scrape errors and dropped samples.
 
 ### 8.3. Exporter cost
 
-Exporter database, broker, cloud API hoặc hardware có thể gọi dependency trong mỗi lần scrape. Dùng timeout, cache, concurrency limit và quyền read-only. Không cấp exporter quyền admin chỉ để thu thập metrics. Nếu exporter bị truy cập trái phép, giới hạn network egress và credential để tránh nó trở thành pivot tới hệ thống khác.
+Database, broker, cloud API, or hardware exporters may call dependencies on every scrape. Use timeouts, caching, concurrency limits, and read-only permissions. Never grant exporters admin privileges solely to collect metrics. If an exporter is accessed without authorization, restrict network egress and credentials to prevent it from becoming a pivot to other systems.
 
-## 9. Service discovery và target integrity
+## 9. Service discovery and target integrity
 
-Prometheus có thể phát hiện target qua static config, DNS, Kubernetes API, cloud API, file service discovery hoặc service registry. Discovery quyết định nơi scraper gửi request; cấu hình sai có thể biến scraper thành client truy cập các endpoint không dự kiến.
+Prometheus can discover targets via static configs, DNS, Kubernetes APIs, cloud APIs, file service discovery, or service registries. Discovery dictates where the scraper sends requests; misconfiguration can turn the scraper into a client hitting unintended endpoints.
 
-### 9.1. Target allowlist
+### 9.1. Target allowlists
 
-- Chỉ dùng discovery source được quản lý.
-- Giới hạn namespace, account, project, region và resource type.
-- Áp target relabeling allowlist theo label/port/path đã duyệt.
-- Chặn scheme/path/port không hợp lệ.
-- Không cho input người dùng trực tiếp tạo scrape target.
-- Giới hạn egress của scraper.
-- Audit thay đổi discovery config và target labels.
-- Theo dõi target mới hoặc target biến mất bất thường.
+- Use only managed discovery sources.
+- Restrict namespaces, accounts, projects, regions, and resource types.
+- Enforce target relabeling allowlists for approved labels/ports/paths.
+- Block invalid schemes/paths/ports.
+- Never allow user input to directly create scrape targets.
+- Restrict scraper egress.
+- Audit changes to discovery configs and target labels.
+- Monitor newly added or unexpectedly disappearing targets.
 
-### 9.2. SSRF và scrape target injection
+### 9.2. SSRF and scrape target injection
 
-Nếu attacker có thể tạo resource hoặc label làm target được scrape, Prometheus/collector có thể gửi request tới địa chỉ không dự kiến. Rủi ro tăng khi scraper có network access rộng tới control plane, metadata service hoặc management interface.
+If an attacker can create resources or labels that become scraped targets, Prometheus/collectors can be induced to send requests to unintended addresses. Risk increases when scrapers have broad network access to control planes, metadata services, or management interfaces.
 
-Biện pháp:
+Measures:
 
-- Giới hạn quyền tạo ServiceMonitor/PodMonitor hoặc discovery object.
-- Chỉ scrape namespace/label được phép.
-- Kiểm tra target address và port.
-- Không cho phép relabel config biến label không tin cậy thành arbitrary URL.
-- Giới hạn egress tới dải network target đã được phê duyệt.
-- Không chạy scraper với quyền mạng rộng hơn nhu cầu.
-- Theo dõi target được thêm từ nguồn lạ.
+- Restrict permissions to create `ServiceMonitor`/`PodMonitor` or discovery objects.
+- Scrape only permitted namespaces/labels.
+- Validate target addresses and ports.
+- Do not allow relabel configs to turn untrusted labels into arbitrary URLs.
+- Restrict egress to approved target network ranges.
+- Never run scrapers with broader network privileges than needed.
+- Monitor targets added from unfamiliar sources.
 
-Service discovery là control surface. Quyền thay đổi target cần được bảo vệ tương tự quyền thay đổi firewall rule hoặc proxy route.
+Service discovery is a control surface. Permissions to alter targets must be protected similarly to permissions to modify firewall rules or proxy routes.
 
-## 10. Kubernetes monitoring resources và RBAC
+## 10. Kubernetes monitoring resources and RBAC
 
-Trong Kubernetes, metrics có thể được expose qua Pod port, Service, annotations hoặc custom resources của monitoring operator. Các resource như ServiceMonitor và PodMonitor có thể điều khiển target mà Prometheus sẽ scrape tùy cấu hình operator.
+In Kubernetes, metrics can be exposed via Pod ports, Services, annotations, or monitoring operator custom resources. Resources such as `ServiceMonitor` and `PodMonitor` can control which targets Prometheus scrapes depending on operator configuration.
 
-Cần rà soát:
+Review:
 
-- Service/Pod labels được dùng để discovery.
-- Annotations có thể kích hoạt scrape.
-- ServiceMonitor/PodMonitor selector và namespace selector.
-- Prometheus resource chọn monitoring CRD nào.
-- RBAC của operator và Prometheus service account.
-- Quyền tạo/sửa monitoring CRD.
-- NetworkPolicy cho scraper và target.
-- Secret chứa scrape credential và TLS material.
-- Port/path có được phép trong policy.
-- Config reload và generated scrape config.
+- Service/Pod labels used for discovery.
+- Annotations capable of triggering scrapes.
+- `ServiceMonitor`/`PodMonitor` selectors and namespace selectors.
+- Which monitoring CRDs the Prometheus resource selects.
+- RBAC for the operator and Prometheus service account.
+- Permissions to create/edit monitoring CRDs.
+- NetworkPolicies for scrapers and targets.
+- Secrets containing scrape credentials and TLS material.
+- Whether ports/paths are permitted by policy.
+- Config reloads and generated scrape configs.
 
-### 10.1. Quyền tạo monitoring resource
+### 10.1. Permissions to create monitoring resources
 
-Một user có thể không có quyền sửa Prometheus config nhưng vẫn có thể tạo ServiceMonitor để yêu cầu scraper truy cập endpoint mới nếu namespace selector cho phép. Điều này có thể tạo SSRF, scrape endpoint nhạy cảm hoặc làm tăng target/cardinality.
+A user without permission to edit Prometheus configs might still create a `ServiceMonitor` instructing the scraper to hit a new endpoint if namespace selectors permit it. This can cause SSRF, scraping of sensitive endpoints, or target/cardinality inflation.
 
-Giới hạn create/update/delete monitoring CRD theo namespace và role. Dùng admission policy để giới hạn namespace, label, port, path, scheme và authentication reference.
+Restrict create/update/delete on monitoring CRDs by namespace and role. Use admission policies to constrain namespaces, labels, ports, paths, schemes, and authentication references.
 
-### 10.2. Service account của Prometheus
+### 10.2. Prometheus service account
 
-Prometheus service account thường cần quyền list/watch một số resource để service discovery. Không cấp cluster-admin theo thói quen. Chỉ cấp quyền đọc resource và namespace cần thiết. Rà soát cả quyền của operator, config reloader và sidecar.
+The Prometheus service account typically needs list/watch permissions on certain resources for service discovery. Never grant `cluster-admin` out of habit. Grant read permissions only on necessary resources and namespaces. Also review permissions for the operator, config reloader, and sidecars.
 
-### 10.3. NetworkPolicy minh họa
+### 10.3. Illustrative NetworkPolicy
 
-Ví dụ policy cho phép chỉ Pod có label `app: prometheus` trong namespace `monitoring` scrape cổng 9443 của metrics target:
+Example policy allowing only Pods labeled `app: prometheus` in namespace `monitoring` to scrape port `9443` of the metrics target:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -422,260 +422,260 @@ spec:
           port: 9443
 ~~~
 
-Ví dụ phụ thuộc CNI hỗ trợ NetworkPolicy và label thực tế của namespace/Pod. Nếu Prometheus chạy qua sidecar, node agent hoặc service mesh, source identity có thể khác; cần kiểm thử enforcement thay vì sao chép nguyên mẫu.
+This example assumes a CNI supporting `NetworkPolicy` and relies on the actual namespace/Pod labels. If Prometheus runs via a sidecar, node agent, or service mesh, source identities may differ; test actual enforcement rather than copying templates verbatim.
 
-## 11. Prometheus endpoint và các interface cần tách
+## 11. Prometheus endpoints and interfaces to separate
 
-Prometheus server có nhiều interface khác nhau. Metrics target `/metrics`, Prometheus web/query API, lifecycle/admin endpoint, federation endpoint và remote-write receiver có thể có risk profile khác nhau.
+A Prometheus server has multiple distinct interfaces. The `/metrics` target endpoint, Prometheus web/query API, lifecycle/admin endpoints, federation endpoint, and remote-write receiver have different risk profiles.
 
 ### 11.1. Target metrics endpoint
 
-Endpoint trên ứng dụng/exporter thường chỉ nên trả metrics đã được chọn. Không expose profiling, pprof, heap dump, debug config hoặc environment dump trên cùng listener nếu không có lý do và access control riêng.
+Application/exporter endpoints should generally return only selected metrics. Do not expose profiling, `pprof`, heap dumps, debug configs, or environment dumps on the same listener without justification and separate access controls.
 
 ### 11.2. Prometheus web/query API
 
-Query API có thể cho phép đọc toàn bộ time series, label values, target metadata và thông tin vận hành. Nếu dữ liệu có phân vùng theo tenant hoặc environment, query API cần authorization phù hợp. Dashboard login không tự bảo vệ API endpoint nếu API có thể được gọi trực tiếp.
+The query API can allow reading all time series, label values, target metadata, and operational details. If data is partitioned by tenant or environment, the query API needs appropriate authorization. Dashboard login does not protect API endpoints if APIs can be called directly.
 
-### 11.3. Admin và lifecycle endpoint
+### 11.3. Admin and lifecycle endpoints
 
-Các endpoint như reload, shutdown hoặc runtime configuration có thể thay đổi hành vi hoặc dừng service. Không expose chúng ra public network. Nếu được bật, giới hạn vào management network và identity quản trị được phê duyệt.
+Endpoints such as reload, shutdown, or runtime configuration can alter behavior or stop the service. Never expose them to public networks. If enabled, restrict them to management networks and approved administrative identities.
 
 ### 11.4. Federation
 
-Federation cho phép Prometheus scrape metrics từ Prometheus khác. Giới hạn metric selector, source identity, endpoint và data scope. Không expose toàn bộ metrics chỉ vì một monitoring tier cần một vài aggregate.
+Federation allows one Prometheus instance to scrape metrics from another. Restrict metric selectors, source identities, endpoints, and data scope. Do not expose all metrics merely because an upper monitoring tier needs a few aggregates.
 
-## 12. Remote write, OTLP receiver và ingestion endpoint
+## 12. Remote write, OTLP receivers, and ingestion endpoints
 
-Endpoint nhận telemetry có threat model khác với scrape target. Nó nhận dữ liệu từ client và có thể tiêu thụ storage, CPU, network và quota.
+Telemetry ingestion endpoints have a different threat model from scrape targets. They receive data from clients and can consume storage, CPU, network, and quotas.
 
-### 12.1. Remote-write receiver
+### 12.1. Remote-write receivers
 
-- Xác thực writer bằng identity riêng.
-- Phân quyền theo tenant/project hoặc destination.
-- Dùng TLS và mTLS khi phù hợp.
-- Giới hạn ingestion rate, sample rate và request size.
-- Kiểm tra tenant mapping và label policy.
-- Chặn spoofing tenant qua header không được xác minh.
-- Theo dõi rejected sample, rate limit và storage growth.
-- Không expose receiver công khai nếu không cần.
+- Authenticate writers with dedicated identities.
+- Authorize by tenant/project or destination.
+- Use TLS and mTLS where appropriate.
+- Limit ingestion rates, sample rates, and request sizes.
+- Validate tenant mappings and label policies.
+- Block tenant spoofing via unverified headers.
+- Monitor rejected samples, rate limits, and storage growth.
+- Do not expose receivers publicly unless required.
 
-### 12.2. OTLP receiver
+### 12.2. OTLP receivers
 
-OTLP có thể nhận metrics qua HTTP hoặc gRPC. Cần giới hạn receiver endpoint, xác thực workload, bảo vệ TLS, giới hạn payload/batch size và kiểm soát processor/exporter pipeline. Không cho receiver chuyển tiếp telemetry tới arbitrary endpoint do caller chỉ định.
+OTLP can ingest metrics via HTTP or gRPC. Restrict receiver endpoints, authenticate workloads, enforce TLS, limit payload/batch sizes, and control processor/exporter pipelines. Do not allow receivers to forward telemetry to arbitrary caller-specified endpoints.
 
 ### 12.3. Pushgateway
 
-Pushgateway thường được dùng cho batch job hoặc workload ngắn hạn cần push metrics. Nó không thay thế pull monitoring tổng quát và có semantics về grouping key/lifecycle riêng.
+Pushgateway is typically used for batch jobs or short-lived workloads needing to push metrics. It does not replace general pull monitoring and has its own grouping key/lifecycle semantics.
 
-Kiểm soát:
+Controls:
 
-- Chỉ job được phép mới được push.
-- Giới hạn grouping key và metric name.
-- Không cho caller xóa group của workload khác.
-- Dùng TLS/auth proxy và private network.
-- Có quy trình xóa stale metrics.
-- Tránh đưa tenant/user ID không giới hạn vào grouping key.
-- Audit PUT/POST/DELETE và quyền quản trị.
+- Allow only authorized jobs to push.
+- Restrict grouping keys and metric names.
+- Prevent callers from deleting other workloads' groups.
+- Use TLS/auth proxies and private networks.
+- Maintain a process to clean up stale metrics.
+- Avoid putting unbounded tenant/user IDs into grouping keys.
+- Audit `PUT`/`POST`/`DELETE` requests and administrative actions.
 
-Push endpoint có thể bị lạm dụng để ghi đè hoặc xóa metrics nếu quyền không được tách theo job/group.
+Push endpoints can be abused to overwrite or delete metrics if permissions are not separated by job/group.
 
-## 13. Metrics exporter và credential tới dependency
+## 13. Metrics exporters and dependency credentials
 
-Exporter có thể kết nối database, cache, message broker, cloud API hoặc hệ điều hành để thu thập số liệu. Nó là một workload có credential và network permission.
+Exporters may connect to databases, caches, message brokers, cloud APIs, or operating systems to collect metrics. They are workloads holding credentials and network permissions.
 
-Nguyên tắc:
+Principles:
 
-- Dùng read-only identity chuyên biệt.
-- Chỉ cấp quyền xem system/catalog metrics cần thiết.
-- Không dùng admin account của database/broker.
-- Lưu credential trong secret manager.
-- Giới hạn egress tới dependency được phép.
-- Không trả connection string hoặc username nhạy cảm trong metrics.
-- Cấu hình timeout và cache để tránh query nặng.
-- Pin và cập nhật exporter version.
-- Kiểm soát plugin/module được bật.
-- Audit thay đổi config và credential.
+- Use dedicated read-only identities.
+- Grant permissions only to read necessary system/catalog metrics.
+- Never use database/broker admin accounts.
+- Store credentials in a secret manager.
+- Restrict egress to approved dependencies.
+- Never return connection strings or sensitive usernames in metrics.
+- Configure timeouts and caching to avoid heavy queries.
+- Pin and update exporter versions.
+- Control enabled plugins/modules.
+- Audit config and credential changes.
 
-Nếu exporter có thể gọi cloud API, dùng workload identity và scope IAM tối thiểu. Không gán quyền list/read toàn account nếu chỉ cần một tập resource.
+If an exporter calls cloud APIs, use workload identities with minimal IAM scope. Do not assign account-wide list/read permissions if only a subset of resources is needed.
 
-## 14. Query, dashboard và multi-tenant metrics
+## 14. Queries, dashboards, and multi-tenant metrics
 
-Metrics backend có thể chứa dữ liệu của nhiều team, project hoặc tenant. Việc chia dashboard không tự tạo isolation nếu query API vẫn cho phép truy vấn mọi series.
+Metrics backends may hold data from multiple teams, projects, or tenants. Separating dashboards does not create isolation if the query API still allows querying any series.
 
-Cần:
+Requirements:
 
-- Xác thực người dùng và service account ở query layer.
-- Phân vùng tenant/project bằng cơ chế backend được hỗ trợ.
-- Áp dụng authorization ở query API, không chỉ ở UI.
-- Kiểm tra label tenant có thể bị spoof hay không.
-- Giới hạn query range, concurrency và result size.
-- Kiểm soát federation và remote read.
-- Tách dữ liệu nhạy cảm khỏi shared metrics store nếu cần.
-- Audit query access và export.
-- Áp retention theo data classification.
+- Authenticate users and service accounts at the query layer.
+- Partition tenants/projects using backend-supported isolation mechanisms.
+- Enforce authorization at the query API, not only in the UI.
+- Verify whether tenant labels can be spoofed.
+- Limit query ranges, concurrency, and result sizes.
+- Control federation and remote read.
+- Separate sensitive data from shared metrics stores where necessary.
+- Audit query access and exports.
+- Enforce retention according to data classification.
 
-Không dùng một label `tenant` do producer tự khai báo làm security boundary nếu ingestion layer không xác minh mapping giữa principal và tenant.
+Do not use a producer-declared `tenant` label as a security boundary if the ingestion layer does not verify the mapping between principal and tenant.
 
-## 15. Cardinality, label injection và cost abuse
+## 15. Cardinality, label injection, and cost abuse
 
-Attacker có thể tác động cardinality nếu endpoint tạo label từ input không tin cậy hoặc writer được phép gửi label tùy ý. Một lượng lớn series mới có thể làm tăng memory, index size, compaction, query latency và chi phí lưu trữ.
+Attackers can inflate cardinality if endpoints generate labels from untrusted input or writers can submit arbitrary labels. A flood of new series can spike memory, index size, compaction, query latency, and storage costs.
 
-Ví dụ label nguy hiểm:
+Example of dangerous labels:
 
 ~~~text
 http_requests_total{user_id="u-unique-1",path="/orders/100001"} 1
 http_requests_total{user_id="u-unique-2",path="/orders/100002"} 1
 ~~~
 
-Ví dụ aggregate tốt hơn:
+Better aggregated example:
 
 ~~~text
 http_requests_total{method="GET",route="/orders/{id}",status_class="2xx"} 1
 ~~~
 
-Kiểm soát bổ sung:
+Additional controls:
 
-- Cardinality budget theo service và metric family.
-- Giới hạn số label và chiều dài label.
-- Drop label không cần thiết ở instrumentation.
-- Reject hoặc normalize untrusted label value.
-- Ingestion quota theo principal/tenant.
-- Alert khi series creation rate tăng đột biến.
-- Theo dõi top metric/label contributor.
-- Kiểm soát exemplars và histogram bucket count.
-- Không cho client tự tạo metric name tùy ý nếu không có contract.
+- Cardinality budgets per service and metric family.
+- Limit label counts and label lengths.
+- Drop unnecessary labels in instrumentation.
+- Reject or normalize untrusted label values.
+- Ingestion quotas per principal/tenant.
+- Alert on sudden spikes in series creation rate.
+- Track top metric/label contributors.
+- Control exemplars and histogram bucket counts.
+- Prevent clients from creating arbitrary metric names without a contract.
 
-Không chỉ theo dõi tổng số series. Theo dõi churn, series mới, active series theo tenant và memory/ingestion cost.
+Do not monitor only total series count. Track churn, new series, active series per tenant, and memory/ingestion costs.
 
-## 16. Cache, content type và response handling
+## 16. Caching, content types, and response handling
 
-Metrics endpoint thường trả text exposition hoặc OpenMetrics. Parser và scraper dựa vào content type, format và response body để xử lý.
+Metrics endpoints typically return text exposition or OpenMetrics format. Parsers and scrapers rely on content types, formatting, and response bodies.
 
-Cần:
+Requirements:
 
-- Trả content type đúng theo exposition format.
-- Giới hạn response body và thời gian tạo.
-- Không để proxy cache response sai giữa nhiều instance.
-- Dùng `Cache-Control: no-store` khi response không nên được cache.
-- Không redirect tới URL do request cung cấp.
-- Từ chối method không cần thiết.
-- Không để query parameter thay đổi exporter target tùy ý.
-- Xử lý encoding và malformed request nhất quán.
-- Giữ endpoint read-only và không tạo side effect.
+- Return the proper content type for the exposition format.
+- Limit response body size and generation time.
+- Prevent proxies from caching incorrect responses across multiple instances.
+- Use `Cache-Control: no-store` when responses must not be cached.
+- Never redirect to URLs supplied by requests.
+- Reject unnecessary HTTP methods.
+- Do not allow query parameters to alter exporter targets arbitrarily.
+- Handle encoding and malformed requests consistently.
+- Keep endpoints read-only with no side effects.
 
-Nếu có cache nội bộ, xác định TTL và cách gắn sample với instance/target. Không để proxy trả metrics của Pod A khi scraper đang kiểm tra Pod B.
+If internal caching exists, define TTLs and how samples bind to instances/targets. Never let a proxy serve Pod A's metrics when the scraper is probing Pod B.
 
-## 17. Scrape configuration và secret management
+## 17. Scrape configuration and secret management
 
-Scrape config xác định target, path, interval, timeout, labels, auth và TLS. Đây là control surface có thể làm thay đổi network reachability và data collection.
+Scrape configs define targets, paths, intervals, timeouts, labels, auth, and TLS. This is a control surface capable of altering network reachability and data collection.
 
-Cần:
+Requirements:
 
-- Quản lý cấu hình bằng version control/IaC.
-- Review target, scheme, port, path và relabeling.
-- Giới hạn ai được thêm scrape job hoặc thay credential.
-- Không đưa secret trực tiếp vào repository.
-- Dùng secret file/reference và quyền đọc tối thiểu.
-- Bảo vệ config reload endpoint.
-- Audit deployment và config change.
-- Có rollback và drift detection.
-- Kiểm tra generated config sau operator reconciliation.
+- Manage configurations via version control/IaC.
+- Review targets, schemes, ports, paths, and relabeling.
+- Restrict who can add scrape jobs or modify credentials.
+- Never commit secrets directly to repositories.
+- Use secret files/references with minimal read permissions.
+- Protect config reload endpoints.
+- Audit deployments and config changes.
+- Maintain rollback and drift detection.
+- Verify generated configs after operator reconciliation.
 
-Một thay đổi relabeling có thể làm lộ label hoặc thay target. Một target mới có thể khiến Prometheus gửi request tới địa chỉ ngoài scope. Review scrape config như thay đổi firewall/proxy route.
+A relabeling change can leak labels or redirect targets. A new target can cause Prometheus to send requests to out-of-scope addresses. Review scrape configs with the rigor of firewall/proxy route changes.
 
-## 18. Observability pipeline và data retention
+## 18. Observability pipelines and data retention
 
-Metrics có thể được lưu ở Prometheus, Thanos, Cortex/Mimir, VictoriaMetrics, cloud monitoring hoặc nền tảng tương đương. Dữ liệu có thể được replicate, federate, remote-write hoặc export sang data lake.
+Metrics may be stored in Prometheus, Thanos, Cortex/Mimir, VictoriaMetrics, cloud monitoring, or equivalent platforms. Data can be replicated, federated, remote-written, or exported to a data lake.
 
-Cần kiểm kê:
+Inventory:
 
-- Scraper và collector.
-- Remote-write endpoint và receiver.
-- Long-term storage và object storage.
-- Query gateway và federation.
-- Dashboard, alerting và notification.
-- Backup/snapshot và retention.
-- Tenant/project mapping.
-- KMS key và encryption policy.
-- Access control và audit.
+- Scrapers and collectors.
+- Remote-write endpoints and receivers.
+- Long-term storage and object storage.
+- Query gateways and federation.
+- Dashboards, alerting, and notifications.
+- Backups/snapshots and retention.
+- Tenant/project mappings.
+- KMS keys and encryption policies.
+- Access control and auditing.
 - Cross-region data movement.
 
-Metrics chứa metadata vận hành có thể cần retention dài, nhưng không nên giữ vô hạn. Đặt retention theo mục đích, compliance và khả năng điều tra. Xác định deletion propagation cho replica, backup và export.
+Metrics containing operational metadata may need long retention, but should not be kept indefinitely. Set retention by purpose, compliance, and investigative need. Define deletion propagation across replicas, backups, and exports.
 
-## 19. Kubernetes workload và application framework
+## 19. Kubernetes workloads and application frameworks
 
-Framework có thể tự bật management endpoint. Ví dụ Spring Boot Actuator, ASP.NET metrics middleware, Go Prometheus handler hoặc exporter sidecar có thể expose port/path khác nhau.
+Frameworks may enable management endpoints automatically. For example, Spring Boot Actuator, ASP.NET metrics middleware, Go Prometheus handlers, or exporter sidecars can expose different ports/paths.
 
-Rà soát:
+Review:
 
-- Management endpoint có bật ngoài môi trường dự kiến không.
-- Chỉ expose endpoint cần thiết; tắt env/config/heapdump/threaddump nếu không dùng.
-- Management port có public ingress hoặc Service riêng không.
-- Auth policy có áp dụng cho metrics path không.
-- Framework có trả build/version/config metadata không.
-- Middleware có áp dụng rate limit hoặc network policy không.
-- Health và metrics endpoint có bị gộp sai trust boundary không.
-- Exporter sidecar có dùng chung network namespace và port không.
+- Are management endpoints enabled outside intended environments?
+- Are only necessary endpoints exposed; are `env`/`config`/`heapdump`/`threaddump` disabled if unused?
+- Does the management port have a public ingress or separate Service?
+- Does the auth policy apply to the metrics path?
+- Does the framework return build/version/config metadata?
+- Does middleware enforce rate limits or network policies?
+- Are health and metrics endpoints mistakenly merged into the same trust boundary?
+- Do exporter sidecars share network namespaces and ports?
 
-Không giả định framework management port chỉ chứa metrics. Nhiều framework có thể expose health, info, env, loggers, mappings hoặc heap/thread dump qua cùng management server.
+Do not assume a framework's management port serves only metrics. Many frameworks can expose `health`, `info`, `env`, `loggers`, `mappings`, or heap/thread dumps on the same management server.
 
-## 20. Logging, audit và monitoring của chính metrics endpoint
+## 20. Logging, auditing, and monitoring of metrics endpoints themselves
 
-Cần giám sát cả endpoint lẫn pipeline để phát hiện scrape bất thường và thay đổi exposure.
+Monitor both endpoints and pipelines to detect anomalous scrapes and exposure changes.
 
-Nên ghi:
+Record:
 
 - Scrape request source/principal.
-- Target, path, status code và latency.
-- Response size và sample count.
-- Authentication/authorization failure.
-- TLS handshake/certificate failure.
-- Scrape interval và concurrency.
-- Target discovery/add/remove event.
-- Config, relabel, ServiceMonitor/PodMonitor changes.
-- Remote-write/OTLP ingestion rate và rejected sample.
-- Pushgateway write/delete event.
-- Query/API access và export event.
-- Admin/reload/role change.
+- Target, path, status code, and latency.
+- Response size and sample count.
+- Authentication/authorization failures.
+- TLS handshake/certificate failures.
+- Scrape interval and concurrency.
+- Target discovery/add/remove events.
+- Changes to configs, relabeling, `ServiceMonitor`/`PodMonitor`.
+- Remote-write/OTLP ingestion rates and rejected samples.
+- Pushgateway write/delete events.
+- Query/API access and export events.
+- Admin/reload/role changes.
 
-Không log bearer token, basic auth secret, private key hoặc toàn bộ metric response nếu có thể chứa dữ liệu nhạy cảm. Dùng structured logs, masking, retention và access control.
+Do not log bearer tokens, basic auth secrets, private keys, or full metric responses if they could contain sensitive data. Use structured logs, masking, retention, and access controls.
 
-### 20.1. Metrics hữu ích
+### 20.1. Useful metrics
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Scrape success/failure | Theo dõi target availability |
-| Scrape duration | Phát hiện endpoint chậm hoặc quá tải |
-| Scrape response size | Phát hiện response tăng bất thường |
-| Samples per scrape | Theo dõi sample volume |
-| Active time series | Theo dõi cardinality và storage pressure |
-| New series/churn rate | Phát hiện label injection hoặc instrumentation change |
-| Target count | Phát hiện discovery drift |
-| Unauthorized scrape attempts | Phát hiện caller ngoài allowlist |
-| TLS/auth failure | Theo dõi lỗi trust và credential |
-| Remote-write ingest rate | Phát hiện push abuse hoặc tăng tải |
-| Rejected samples | Theo dõi quota/validation issue |
-| Queue/backlog in collector | Theo dõi telemetry pipeline |
-| Query latency/concurrency | Phát hiện query abuse |
-| Config drift | Phát hiện thay đổi scrape/target ngoài baseline |
+| Scrape success/failure | Monitor target availability |
+| Scrape duration | Detect slow or overloaded endpoints |
+| Scrape response size | Detect anomalous response growth |
+| Samples per scrape | Track sample volume |
+| Active time series | Monitor cardinality and storage pressure |
+| New series/churn rate | Detect label injection or instrumentation changes |
+| Target count | Detect discovery drift |
+| Unauthorized scrape attempts | Detect callers outside the allowlist |
+| TLS/auth failures | Monitor trust and credential errors |
+| Remote-write ingest rate | Detect push abuse or load spikes |
+| Rejected samples | Track quota/validation issues |
+| Queue/backlog in collector | Monitor telemetry pipeline health |
+| Query latency/concurrency | Detect query abuse |
+| Config drift | Detect out-of-baseline scrape/target changes |
 
-Đặt baseline theo workload, scrape interval và release cadence. Alert nên phân biệt lỗi target, lỗi auth, lỗi parser, vượt quota và cardinality growth.
+Set baselines by workload, scrape interval, and release cadence. Alerts should distinguish target errors, auth errors, parser errors, quota violations, and cardinality growth.
 
-## 21. Ví dụ: metrics endpoint cho ứng dụng Kubernetes
+## 21. Example: metrics endpoint for a Kubernetes application
 
-Một `orders-api` chạy trong namespace `commerce` cung cấp metrics trên cổng HTTPS riêng. Prometheus trong namespace `monitoring` scrape endpoint theo ServiceMonitor. Chỉ Prometheus service account được truy cập; endpoint không được expose qua public Ingress.
+An `orders-api` running in namespace `commerce` serves metrics on a dedicated HTTPS port. Prometheus in namespace `monitoring` scrapes the endpoint per a `ServiceMonitor`. Only the Prometheus service account is granted access; the endpoint is not exposed via public Ingress.
 
-| Thành phần | Cấu hình | Kiểm soát |
+| Component | Configuration | Controls |
 |---|---|---|
-| Application | `/metrics` trên port 9443 | Metrics tối thiểu, label có giới hạn |
-| Service | ClusterIP riêng cho metrics | Không tạo NodePort/LoadBalancer |
-| Prometheus | Scrape qua HTTPS | mTLS hoặc identity được phê duyệt |
-| ServiceMonitor | Chọn đúng namespace/label | RBAC giới hạn người tạo/sửa |
-| NetworkPolicy | Chỉ cho Prometheus Pod tới 9443 | CNI enforcement được kiểm thử |
-| Metrics backend | Lưu sample theo retention | Query access theo role |
-| Audit | Ghi target/config/access changes | Mask credential và payload |
+| Application | `/metrics` on port `9443` | Minimal metrics, bounded labels |
+| Service | Dedicated `ClusterIP` for metrics | No `NodePort`/`LoadBalancer` created |
+| Prometheus | Scrapes over HTTPS | mTLS or approved identity |
+| ServiceMonitor | Selects exact namespace/labels | RBAC limits create/edit |
+| NetworkPolicy | Allows only Prometheus Pods to `9443` | CNI enforcement tested |
+| Metrics backend | Stores samples per retention | Role-based query access |
+| Audit | Logs target/config/access changes | Masks credentials and payloads |
 
-Service minh họa:
+Illustrative Service:
 
 ~~~yaml
 apiVersion: v1
@@ -697,7 +697,7 @@ spec:
       protocol: TCP
 ~~~
 
-ServiceMonitor minh họa cho Prometheus Operator; tên namespace selector và TLS configuration cần được điều chỉnh theo operator/version:
+Illustrative `ServiceMonitor` for Prometheus Operator; namespace selectors and TLS configuration must be adapted to the operator/version:
 
 ~~~yaml
 apiVersion: monitoring.coreos.com/v1
@@ -720,11 +720,11 @@ spec:
       scrapeTimeout: 10s
 ~~~
 
-ServiceMonitor chỉ chọn Service theo label và mô tả scrape endpoint; nó không tự bảo đảm authentication hoặc mTLS. Cần cấu hình TLS/auth reference theo CRD và operator đang dùng, bảo vệ Secret, đồng thời xác minh Prometheus thực sự scrape đúng target và không có đường truy cập trực tiếp khác.
+A `ServiceMonitor` only selects Services by label and describes scrape endpoints; it does not automatically enforce authentication or mTLS. Configure TLS/auth references according to the active CRD and operator, protect Secrets, and verify Prometheus actually scrapes the intended target without alternate direct access paths.
 
-### 21.1. Metric mẫu
+### 21.1. Sample metric
 
-Một metric aggregate có thể trông như sau:
+An aggregated metric might look like:
 
 ~~~text
 # HELP http_requests_total Total HTTP requests processed.
@@ -733,11 +733,11 @@ http_requests_total{method="GET",route="/orders/{id}",status_class="2xx"} 1240
 http_requests_total{method="POST",route="/orders",status_class="5xx"} 3
 ~~~
 
-Ví dụ không chứa user ID, tenant ID, raw URL hoặc request token. Trong hệ thống multi-tenant, cần quyết định liệu label tenant có thật sự cần thiết; nếu có, chỉ dùng identifier đã được phê duyệt và có cardinality budget, không dùng làm cơ chế authorization.
+The example contains no user ID, tenant ID, raw URL, or request token. In multi-tenant systems, decide whether a tenant label is truly necessary; if so, use only approved identifiers with a cardinality budget, and never use it as an authorization mechanism.
 
-## 22. Mẫu hồ sơ kiểm soát metrics endpoint
+## 22. Sample metrics endpoint control record
 
-YAML sau minh họa inventory cho một metrics endpoint của ứng dụng. Các giá trị cần thay bằng cấu hình đã xác minh.
+The following YAML illustrates an inventory record for an application's metrics endpoint. Values must be replaced with verified configurations.
 
 ~~~yaml
 metrics_endpoint:
@@ -790,115 +790,115 @@ metrics_endpoint:
     test_suite: metrics-endpoint-security
 ~~~
 
-Các trường như `allowed_scrapers`, `metric_allowlist` và `label_cardinality_budget` là metadata kiểm soát tham chiếu, không phải field chuẩn của Kubernetes Service hoặc Prometheus. Cần ánh xạ sang NetworkPolicy, RBAC, scrape config, admission policy và backend quota tương ứng.
+Fields such as `allowed_scrapers`, `metric_allowlist`, and `label_cardinality_budget` are reference control metadata, not standard Kubernetes Service or Prometheus fields. Map them to NetworkPolicies, RBAC, scrape configs, admission policies, and corresponding backend quotas.
 
-## 23. Kiểm thử metrics endpoint trong phạm vi được duyệt
+## 23. Testing metrics endpoints within approved scope
 
-Kiểm thử dùng workload, scraper identity, target và dữ liệu tổng hợp được cấp. Không scrape endpoint production ngoài scope, không flood metrics target hoặc ingestion receiver và không tạo cardinality lớn trên backend thật.
+Testing uses assigned workloads, scraper identities, targets, and synthetic data. Do not scrape out-of-scope production endpoints, flood metrics targets or ingestion receivers, or generate high cardinality on live backends.
 
-### 23.1. Inventory và exposure
+### 23.1. Inventory and exposure
 
-- Liệt kê metrics endpoint, exporter, receiver, Pushgateway và query/admin interface.
-- Xác minh path, port, protocol, interface và listener.
-- Kiểm tra public Ingress, NodePort, LoadBalancer và direct Pod/host path.
-- Xác minh chỉ scraper được phê duyệt truy cập target.
-- Kiểm tra management/debug endpoint không bị expose cùng listener.
-- Đối chiếu DNS, firewall, NetworkPolicy và cloud security group.
+- List metrics endpoints, exporters, receivers, Pushgateways, and query/admin interfaces.
+- Verify paths, ports, protocols, interfaces, and listeners.
+- Check public Ingress, NodePort, LoadBalancer, and direct Pod/host paths.
+- Verify only approved scrapers reach targets.
+- Check that management/debug endpoints are not exposed on the same listener.
+- Reconcile DNS, firewalls, NetworkPolicies, and cloud security groups.
 
-### 23.2. Authentication và TLS
+### 23.2. Authentication and TLS
 
-- Caller hợp lệ scrape được endpoint.
-- Caller không có identity bị từ chối.
-- Credential sai/hết hạn bị từ chối.
-- Certificate sai hostname, hết hạn hoặc không tin cậy bị từ chối.
-- Kiểm tra backend không thể bị bypass qua đường mạng khác.
-- Xác minh credential không xuất hiện trong log/config export.
-- Kiểm tra rotation và thu hồi trong môi trường test.
+- Legitimate callers can scrape the endpoint.
+- Callers without identities are rejected.
+- Wrong/expired credentials are rejected.
+- Certificates with wrong hostnames, expired, or untrusted are rejected.
+- Verify backends cannot be bypassed via other network paths.
+- Verify credentials do not appear in logs/config exports.
+- Test rotation and revocation in a test environment.
 
-### 23.3. Data exposure và label hygiene
+### 23.3. Data exposure and label hygiene
 
-- Kiểm tra metric name, label, HELP text và exemplar.
-- Xác minh không có token, password, PII hoặc raw payload.
-- Kiểm tra raw URL path đã được thay bằng route template.
-- Kiểm tra user/request/session ID không được dùng làm label.
-- Đánh giá cardinality của metric family và label combination.
-- Xác minh response không chứa config dump hoặc stack trace.
+- Inspect metric names, labels, `HELP` text, and exemplars.
+- Verify absence of tokens, passwords, PII, or raw payloads.
+- Verify raw URL paths are replaced with route templates.
+- Verify user/request/session IDs are not used as labels.
+- Assess cardinality of metric families and label combinations.
+- Verify responses do not contain config dumps or stack traces.
 
-### 23.4. Scrape và ingestion abuse
+### 23.4. Scrape and ingestion abuse
 
-- Kiểm tra interval, timeout và concurrency trong giới hạn test.
-- Xác minh response size/sample limit hoạt động.
-- Mô phỏng exporter chậm trong môi trường test.
-- Kiểm tra target mới ngoài allowlist không được scrape.
-- Xác minh egress của scraper không tới metadata/control plane endpoint.
-- Kiểm tra remote-write/OTLP receiver xác thực writer và áp quota.
-- Kiểm tra Pushgateway ACL, grouping key và delete permission.
-- Xác minh cardinality spike được phát hiện và xử lý.
+- Check intervals, timeouts, and concurrency within test limits.
+- Verify response size/sample limits operate properly.
+- Simulate slow exporters in a test environment.
+- Verify new targets outside the allowlist are not scraped.
+- Verify scraper egress cannot reach metadata/control plane endpoints.
+- Verify remote-write/OTLP receivers authenticate writers and enforce quotas.
+- Verify Pushgateway ACLs, grouping keys, and delete permissions.
+- Verify cardinality spikes are detected and handled.
 
-### 23.5. Kubernetes discovery và control plane
+### 23.5. Kubernetes discovery and control plane
 
-- Xác minh Prometheus service account chỉ có RBAC cần thiết.
-- Kiểm tra role không được phép không thể tạo/sửa ServiceMonitor hoặc PodMonitor.
-- Xác minh namespace/label selector không chọn workload ngoài scope.
-- Kiểm tra ConfigMap/Secret và config reloader permissions.
-- Audit target/config change và drift detection.
-- Xác minh NetworkPolicy thực sự được CNI thực thi.
+- Verify the Prometheus service account holds only necessary RBAC.
+- Verify unauthorized roles cannot create/edit `ServiceMonitor` or `PodMonitor`.
+- Verify namespace/label selectors do not pick up out-of-scope workloads.
+- Check ConfigMap/Secret and config reloader permissions.
+- Audit target/config changes and drift detection.
+- Verify `NetworkPolicy` is actually enforced by the CNI.
 
-### 23.6. Điều kiện dừng
+### 23.6. Stopping criteria
 
-Dừng kiểm thử nếu target thuộc hệ thống ngoài scope, endpoint tiết lộ secret/dữ liệu thật, scrape gây tăng tải vượt ngưỡng, target injection tạo request tới địa chỉ không được phép hoặc ingestion làm tăng cardinality/storage ngoài kế hoạch. Ghi target ID, principal, path, thời điểm và kết quả; không ghi credential hoặc toàn bộ payload. Báo đầu mối theo Rules of Engagement.
+Halt testing if a target belongs to an out-of-scope system, an endpoint discloses real secrets/data, scraping causes load above thresholds, target injection triggers requests to unauthorized addresses, or ingestion inflates cardinality/storage beyond plan. Record target ID, principal, path, timestamp, and outcome; do not record credentials or full payloads. Report to contacts per Rules of Engagement.
 
-## 24. Sai lầm thường gặp
+## 24. Common mistakes
 
-**Expose `/metrics` ra Internet vì response chỉ có số liệu.** Metric và label có thể tiết lộ topology, phiên bản và hoạt động nội bộ. Giới hạn private network và scraper identity.
+**Exposing `/metrics` to the Internet because responses only contain numbers.** Metrics and labels can disclose topology, versions, and internal activity. Restrict to private networks and scraper identities.
 
-**Cho rằng endpoint read-only không có rủi ro.** Endpoint có thể bị dùng cho reconnaissance, scrape abuse và cardinality pressure. Áp access control và resource limits.
+**Assuming read-only endpoints carry no risk.** Endpoints can be used for reconnaissance, scrape abuse, and cardinality pressure. Apply access controls and resource limits.
 
-**Dùng chung listener cho metrics, debug và admin.** Caller scrape có thể tiếp cận endpoint nhạy cảm khác. Tách listener/path và authorization.
+**Sharing a listener for metrics, debug, and admin.** Scrape callers can reach other sensitive endpoints. Separate listeners/paths and authorization.
 
-**Tin source IP hoặc User-Agent là authentication.** Header và network location không xác minh principal. Dùng mTLS/workload identity hoặc auth proxy.
+**Trusting source IP or `User-Agent` as authentication.** Headers and network locations do not verify principals. Use mTLS/workload identity or an auth proxy.
 
-**Đưa user ID hoặc raw path vào label.** Cardinality tăng và có thể lộ dữ liệu cá nhân. Dùng route template và aggregate.
+**Putting user IDs or raw paths into labels.** Cardinality spikes and personal data may leak. Use route templates and aggregates.
 
-**Chỉ drop high-cardinality label ở scraper.** Target vẫn tạo và truyền sample lớn. Sửa instrumentation ở nguồn và đặt budget.
+**Dropping high-cardinality labels only at the scraper.** Targets still generate and transmit large responses. Fix instrumentation at the source and set budgets.
 
-**Scrape quá thường xuyên.** Endpoint hoặc dependency bị quá tải. Đặt interval, timeout và concurrency theo năng lực thực tế.
+**Scraping too frequently.** Endpoints or dependencies become overloaded. Set intervals, timeouts, and concurrency according to real capacity.
 
-**Cho phép discovery không giới hạn.** Prometheus có thể bị khiến truy cập endpoint nội bộ ngoài dự kiến. Giới hạn namespace, target và egress.
+**Allowing unrestricted discovery.** Prometheus can be induced to hit unintended internal endpoints. Restrict namespaces, targets, and egress.
 
-**Cấp cluster-admin cho Prometheus.** Service discovery chỉ cần quyền đọc resource nhất định. Dùng RBAC tối thiểu.
+**Granting `cluster-admin` to Prometheus.** Service discovery only needs read access to specific resources. Use minimal RBAC.
 
-**Không bảo vệ remote-write hoặc OTLP receiver.** Attacker có thể giả mạo metrics, làm tăng chi phí hoặc gây sai lệch dashboard. Xác thực writer, phân vùng tenant và quota.
+**Leaving remote-write or OTLP receivers unprotected.** Attackers can spoof metrics, inflate costs, or skew dashboards. Authenticate writers, partition tenants, and enforce quotas.
 
-**Để Pushgateway mở cho mọi workload.** Caller có thể ghi đè hoặc xóa metrics của job khác. Áp ACL theo identity và grouping key.
+**Leaving Pushgateway open to all workloads.** Callers can overwrite or delete other jobs' metrics. Enforce ACLs by identity and grouping key.
 
-**Dùng metrics làm audit log.** Metrics aggregate không giữ đầy đủ actor, event và bằng chứng. Dùng audit log chuyên biệt.
+**Using metrics as audit logs.** Aggregated metrics do not preserve full actors, events, and evidence. Use dedicated audit logs.
 
-**Tin dashboard login bảo vệ query API.** API có thể được gọi trực tiếp. Áp authorization ở query backend/API.
+**Trusting dashboard login to protect query APIs.** APIs can be called directly. Enforce authorization at the query backend/API.
 
-**Không kiểm soát metric từ exporter bên thứ ba.** Exporter có thể lộ metadata hoặc dùng credential quá rộng. Review version, quyền, labels và egress.
+**Not controlling metrics from third-party exporters.** Exporters can expose metadata or use overly broad credentials. Review versions, permissions, labels, and egress.
 
-## 25. Quy trình rà soát metrics endpoint
+## 25. Metrics endpoint review process
 
-Một vòng rà soát có thể thực hiện theo trình tự:
+A review cycle can follow this sequence:
 
-1. Liệt kê application metrics endpoint, exporter, OTLP receiver, remote-write receiver, Pushgateway và query/admin interface.
-2. Ghi owner, workload, listener, path, port, protocol, direction và caller.
-3. Phân loại public/private exposure và đối chiếu firewall, DNS, Service, Ingress/Gateway, NetworkPolicy.
-4. Xác minh scraper/producer identity, authentication, authorization, TLS và certificate lifecycle.
-5. Rà soát metric name, label, HELP text, exemplar và data classification.
-6. Đánh giá cardinality, sample volume, response size, scrape interval và timeout.
-7. Kiểm tra service discovery, target allowlist, relabeling và egress restriction.
-8. Rà soát Kubernetes monitoring CRD, namespace selector, RBAC và Secret access.
-9. Kiểm tra remote write, OTLP, Pushgateway, query API và multi-tenant isolation.
-10. Xác minh exporter credential, downstream permission, version và resource limits.
-11. Kiểm tra logging, audit, metrics pipeline, retention và config drift.
-12. Thực hiện controlled tests với target và identity được cấp.
-13. Ghi phát hiện, bằng chứng, Owner, mức ưu tiên và thời hạn khắc phục.
-14. Cập nhật attack surface inventory khi endpoint, scraper, label, ingestion path hoặc exposure thay đổi.
+1. Enumerate application metrics endpoints, exporters, OTLP receivers, remote-write receivers, Pushgateways, and query/admin interfaces.
+2. Record owner, workload, listener, path, port, protocol, direction, and callers.
+3. Classify public/private exposure and reconcile firewalls, DNS, Services, Ingress/Gateways, and NetworkPolicies.
+4. Verify scraper/producer identity, authentication, authorization, TLS, and certificate lifecycles.
+5. Review metric names, labels, `HELP` text, exemplars, and data classifications.
+6. Assess cardinality, sample volumes, response sizes, scrape intervals, and timeouts.
+7. Check service discovery, target allowlists, relabeling, and egress restrictions.
+8. Review Kubernetes monitoring CRDs, namespace selectors, RBAC, and Secret access.
+9. Check remote write, OTLP, Pushgateway, query APIs, and multi-tenant isolation.
+10. Verify exporter credentials, downstream permissions, versions, and resource limits.
+11. Check logging, auditing, metrics pipelines, retention, and config drift.
+12. Execute controlled tests with assigned targets and identities.
+13. Document findings, evidence, Owner, priority, and remediation deadlines.
+14. Update the attack surface inventory whenever endpoints, scrapers, labels, ingestion paths, or exposures change.
 
-Mỗi metrics endpoint cần có owner, purpose, caller, network path, identity, protocol, metric scope, label policy, cardinality budget, scrape interval, response limit và evidence kiểm thử. Mỗi ingestion endpoint cần thêm writer identity, tenant mapping, quota, retention và destination. Khi các thông tin này được duy trì, tổ chức có thể xác định ai đang đọc hoặc ghi telemetry, dữ liệu nào bị lộ và thay đổi nào có thể làm tăng attack surface.
+Every metrics endpoint needs an owner, purpose, caller, network path, identity, protocol, metric scope, label policy, cardinality budget, scrape interval, response limit, and testing evidence. Every ingestion endpoint additionally needs writer identity, tenant mapping, quota, retention, and destination. When this information is maintained, organizations can identify who reads or writes telemetry, which data is exposed, and which changes may expand the attack surface.
 
-## Kết luận
+## Conclusion
 
-Metrics endpoint cung cấp dữ liệu quan trọng cho vận hành nhưng cũng là giao diện có thể tiết lộ topology, phiên bản, trạng thái và hoạt động nội bộ. Bảo vệ endpoint cần phân biệt scrape target với ingestion, query và admin interface; giới hạn network path và caller identity; dùng TLS/mTLS và quyền read-only; kiểm soát metric name, label, exemplar và cardinality; bảo vệ service discovery, scrape config, Kubernetes RBAC, remote write, OTLP và Pushgateway; đồng thời giám sát scrape load, target drift và access event. Metrics nên phản ánh dữ liệu aggregate cần thiết và không chứa secret hoặc định danh cá nhân. Khi inventory được duy trì cùng identity, network, data scope và limits, tổ chức có thể giữ được khả năng quan sát mà giảm nguy cơ reconnaissance, scrape abuse và chi phí do cardinality bất thường.
+Metrics endpoints provide critical operational data but also represent interfaces capable of disclosing topology, versions, status, and internal activity. Securing endpoints requires distinguishing scrape targets from ingestion, query, and admin interfaces; restricting network paths and caller identities; using TLS/mTLS and read-only permissions; controlling metric names, labels, exemplars, and cardinality; securing service discovery, scrape configs, Kubernetes RBAC, remote write, OTLP, and Pushgateway; and monitoring scrape load, target drift, and access events. Metrics should reflect necessary aggregated data without containing secrets or personal identifiers. Maintaining an inventory alongside identity, network, data scope, and limits allows organizations to preserve observability while reducing reconnaissance, scrape abuse, and abnormal cardinality costs.

@@ -1,44 +1,44 @@
-# TLS termination khi xác thực HTTP request bằng HMAC
+# TLS Termination in HMAC HTTP Request Authentication
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong chương **Gateway và proxy**, chủ đề **TLS termination** giải thích nơi một kết nối HTTPS được giải mã, nơi bắt đầu kết nối mới tới backend và ranh giới tin cậy thay đổi như thế nào. Chủ đề này rất quan trọng khi client ký HTTP request bằng **HMAC với shared secret**: gateway có thể đọc và chuyển tiếp request sau khi giải mã TLS, nhưng HMAC ở backend chỉ đúng nếu dữ liệu được dùng để tái tạo **canonical request** nhất quán với hợp đồng ký.
+In the **Gateways and Proxies** chapter, the **TLS termination** topic explains where an HTTPS connection is decrypted, where a new connection to the backend begins, and how trust boundaries shift. This is critical when a client signs HTTP requests using **HMAC with a shared secret**: a gateway can read and forward requests after decrypting TLS, yet HMAC verification at the backend succeeds only if the data used to reconstruct the **canonical request** aligns with the signing contract.
 
-Bài học thuộc mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Mô-đun thiết kế xác thực HTTP request theo hợp đồng ký bao gồm phương thức, URI, header và/hoặc body; bên nhận kiểm tra chữ ký, timestamp/nonce để chống replay, quản lý key rotation, thử nghiệm với proxy/gateway và phân biệt xác thực với phân quyền. TLS termination là bối cảnh vận hành khiến những bước đó phải được thiết kế theo **từng hop** và **từng ranh giới tin cậy**.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module designs HTTP request authentication under a signing contract covering method, URI, headers, and/or body; the receiver verifies the signature, checks timestamp/nonce to prevent replays, manages key rotation, tests with proxies/gateways, and separates authentication from authorization. TLS termination is the operational context that requires designing those steps **per hop** and **per trust boundary**.
 
-Sau bài, người học cần:
+After this lesson, learners should be able to:
 
-- Giải thích TLS termination, TLS re-encryption và mutual TLS (mTLS) giữa gateway với backend.
-- Phân biệt bảo vệ của TLS với bảo vệ của HMAC và xác định bên nào thực sự xác minh danh tính client.
-- Nhận diện các thay đổi ở proxy có thể khiến phương thức, URI, query, header hoặc body lệch khỏi dữ liệu đã ký.
-- Xử lý an toàn `Forwarded`, `X-Forwarded-*`, thông tin client certificate và quyền truy cập trực tiếp backend.
-- Thiết kế nơi xác minh HMAC, chống replay, quản lý khóa và phân quyền khi có nhiều gateway/node.
-- Kiểm thử TLS handshake, header spoofing, URI rewrite, body transformation, replay và lỗi đường truyền upstream.
+- Explain TLS termination, TLS re-encryption, and mutual TLS (mTLS) between gateway and backend.
+- Distinguish TLS protections from HMAC protections and identify which party actually authenticates client identity.
+- Identify proxy transformations that can cause method, URI, query, headers, or body to diverge from the signed data.
+- Safely handle `Forwarded`, `X-Forwarded-*`, client certificate forwarding, and direct backend access.
+- Design where HMAC verification, replay protection, key management, and authorization live across multiple gateways/nodes.
+- Test TLS handshakes, header spoofing, URI rewrites, body transformations, replays, and upstream transport failures.
 
-**Phạm vi:** các ví dụ dùng HTTP(S), reverse proxy và ứng dụng Spring (Servlet/Spring MVC hoặc reactive WebFlux). Cấu hình proxy được trình bày như ví dụ nguyên tắc, cần điều chỉnh theo gateway, đường dẫn chứng chỉ và chính sách triển khai thực tế.
+**Scope:** examples use HTTP(S), reverse proxies, and Spring applications (Servlet/Spring MVC or reactive WebFlux). Proxy configurations are presented as principle-based examples that must be adapted to your actual gateway, certificate paths, and deployment policies.
 
-## 2. TLS termination thực chất xảy ra ở đâu?
+## 2. Where Does TLS Termination Actually Occur?
 
-TLS bảo vệ dữ liệu trao đổi **trên một kết nối TLS**. Khi client mở `https://api.example.test`, client thiết lập TLS với bên nhận đầu tiên có chứng chỉ cho tên miền đó. Trong mô hình phổ biến, bên nhận là load balancer, ingress controller hoặc API gateway, không nhất thiết là ứng dụng Java.
+TLS protects exchanged data **over a single TLS connection**. When a client opens `https://api.example.test`, it establishes TLS with the first receiver holding a certificate for that domain. In common architectures, that receiver is a load balancer, ingress controller, or API gateway—not necessarily the Java application.
 
-Sau khi TLS handshake hoàn tất, gateway có thể:
+Once the TLS handshake completes, the gateway can:
 
-1. Giải mã các bản ghi TLS để có HTTP request ở dạng mà proxy xử lý.
-2. Áp dụng routing, WAF, rate limiting, authentication và các chính sách ở tầng HTTP.
-3. Tạo một request mới hoặc chuyển tiếp request qua kết nối upstream.
-4. Nhận response backend và đóng gói lại vào kết nối TLS phía client.
+1. Decrypt TLS records into the HTTP request form the proxy processes.
+2. Apply routing, WAF, rate limiting, authentication, and HTTP-layer policies.
+3. Construct a new request or forward the request over an upstream connection.
+4. Receive the backend response and wrap it into the client-side TLS connection.
 
-Sơ đồ ranh giới:
+Boundary diagram:
 
 ```mermaid
 flowchart LR
     C["HMAC client"]
     subgraph E["Hop 1: Client → Gateway"]
-      L["HTTPS / TLS với chứng chỉ api.example.test"]
+      L["HTTPS / TLS with api.example.test cert"]
     end
     G["Gateway / TLS termination"]
     subgraph U["Hop 2: Gateway → Backend"]
-      R["HTTPS / TLS hoặc mTLS riêng"]
+      R["Separate HTTPS / TLS or mTLS"]
     end
     B["Spring Boot / HMAC verifier"]
     P["Authorization + Business handler"]
@@ -46,44 +46,44 @@ flowchart LR
     C --> L --> G --> R --> B --> P
 ```
 
-Ở gateway, **TLS của client đã kết thúc**. Nếu gateway mở HTTPS khác tới backend, đó là **một TLS session khác**, có bộ khóa phiên, certificate validation và ranh giới xác thực peer riêng. Không có “đường TLS liên tục từ client đến ứng dụng” chỉ vì cả hai hop đều sử dụng HTTPS.
+At the gateway, **the client's TLS session ends**. If the gateway opens another HTTPS connection to the backend, that is **a separate TLS session** with its own session keys, certificate validation, and peer authentication boundary. There is no "continuous end-to-end TLS tunnel from client to application" merely because both hops use HTTPS.
 
-### Những mô hình triển khai thường gặp
+### Common Deployment Patterns
 
-| Mô hình | Hop client → gateway | Hop gateway → backend | Ý nghĩa bảo mật |
+| Pattern | Client → gateway hop | Gateway → backend hop | Security implications |
 | --- | --- | --- | --- |
-| TLS termination rồi HTTP nội bộ | TLS | HTTP plaintext | Gateway có thể đọc request; mạng nội bộ phải được bảo vệ theo risk model vì HTTP hop không có confidentiality/integrity riêng. |
-| TLS termination rồi re-encryption | TLS | TLS có kiểm chứng chứng chỉ backend | Cả hai hop được mã hóa; backend xác thực được danh tính server upstream theo certificate. |
-| TLS termination rồi mTLS upstream | TLS | TLS, hai phía xác thực chứng chỉ | Gateway và backend xác thực lẫn nhau ở tầng kết nối; phù hợp khi backend chỉ nhận request từ gateway được ủy quyền. |
-| TLS passthrough | TLS đi xuyên proxy TCP/SNI tới backend | Không có HTTP hop tách riêng tại gateway | Backend trực tiếp kết thúc TLS, proxy passthrough không thể đọc/sửa HTTP request theo cách reverse proxy thông thường. |
+| TLS termination then internal HTTP | TLS | Plaintext HTTP | Gateway can inspect requests; internal network must be protected per risk model because the HTTP hop lacks transport confidentiality/integrity. |
+| TLS termination then re-encryption | TLS | TLS with backend certificate verification | Both hops are encrypted; gateway verifies upstream server identity via certificate. |
+| TLS termination then upstream mTLS | TLS | TLS, mutual certificate authentication | Gateway and backend authenticate each other at the connection layer; suited when backend accepts traffic only from authorized gateways. |
+| TLS passthrough | TLS passes through TCP/SNI proxy to backend | No separate HTTP hop at gateway | Backend terminates TLS directly; passthrough proxy cannot read or modify HTTP requests like a standard reverse proxy. |
 
-TLS passthrough không phải TLS termination theo nghĩa gateway giải mã HTTP. Một hệ thống có thể kết hợp nhiều kiểu, ví dụ gateway công khai terminate TLS rồi dùng mTLS tới các service; đường đi thực tế phải được mô tả theo từng hop.
+TLS passthrough is not TLS termination in the sense of the gateway decrypting HTTP. A system may combine patterns—for example, a public gateway terminating TLS and using mTLS to services; the actual path must be documented hop by hop.
 
-### Ai được TLS xác thực?
+### Who Does TLS Authenticate?
 
-Trong TLS server authentication thông thường, **client xác minh certificate của gateway** theo hostname, chuỗi CA, thời hạn và chính sách của client. Gateway không tự động biết danh tính ứng dụng gọi API chỉ vì TLS hợp lệ; HMAC, OAuth2, mTLS client certificate hoặc cơ chế khác vẫn cần thiết nếu API yêu cầu xác thực client.
+In standard TLS server authentication, **the client verifies the gateway's certificate** against hostname, CA chain, validity period, and client policy. The gateway does not automatically know the calling application's identity merely because TLS succeeded; HMAC, OAuth2, mTLS client certificates, or another mechanism remain necessary when client authentication is required.
 
-Nếu upstream dùng mTLS, **backend xác minh certificate client của gateway**. Điều đó chứng minh kết nối đi từ một gateway được cấp chứng chỉ phù hợp, **không chứng minh request ban đầu do client HMAC cụ thể nào gửi**. Danh tính client cuối cùng phải được xác minh HMAC ở gateway/backend rồi chuyển qua ranh giới tin cậy theo thiết kế.
+With upstream mTLS, **the backend verifies the gateway's client certificate**. That proves the connection originated from a gateway issued an appropriate certificate; **it does not prove which specific end HMAC client sent the original request**. End-client identity must be verified via HMAC at the gateway or backend and carried across trust boundaries by design.
 
-## 3. TLS và HMAC bảo vệ các thuộc tính khác nhau
+## 3. TLS and HMAC Protect Different Properties
 
-Cùng một request có thể dùng cả HTTPS và HMAC vì chúng giải quyết những vấn đề khác nhau:
+A single request can use both HTTPS and HMAC because they solve different problems:
 
-| Thuộc tính | TLS | HMAC request |
+| Property | TLS | Request HMAC |
 | --- | --- | --- |
-| Bảo mật nội dung trên đường truyền | Có, trong phạm vi từng kết nối TLS được thiết lập đúng. | Không; HMAC không mã hóa body hay header. |
-| Toàn vẹn dữ liệu trong lúc truyền | Có, trong phạm vi từng hop TLS. | Có, đối với **chính xác các byte/trường** nằm trong hợp đồng ký. |
-| Xác thực server/gateway | Thường dựa vào chứng chỉ TLS được client xác minh. | Không thay thế kiểm chứng chứng chỉ server. |
-| Xác thực client ứng dụng | Chỉ khi có cơ chế client authentication như mTLS hoặc auth khác. | Có thể xác thực bên biết shared secret được gắn với client/key ID hợp lệ. |
-| Chống replay của HTTP request | TLS không tự bảo đảm mỗi request ứng dụng chỉ được xử lý một lần. | Cần kết hợp timestamp/nonce và replay store nguyên tử; MAC đơn lẻ chưa đủ. |
-| Phân quyền sử dụng tài nguyên | Không quyết định authority nghiệp vụ. | HMAC xác thực danh tính; phân quyền vẫn là bước riêng. |
-| Bảo vệ qua nhiều proxy terminate/rewrite | TLS bảo vệ từng hop, cho phép proxy ở giữa đọc/sửa request. | MAC phát hiện thay đổi đối với thành phần đã ký, miễn server xác minh đúng hợp đồng. |
+| Confidentiality in transit | Yes, within each properly established TLS connection. | No; HMAC does not encrypt bodies or headers. |
+| Data integrity in transit | Yes, within each TLS hop. | Yes, for the **exact bytes/fields** covered by the signing contract. |
+| Server/gateway authentication | Usually via TLS certificate verified by client. | Does not replace server certificate validation. |
+| Application client authentication | Only with a client authentication mechanism like mTLS or another auth scheme. | Can authenticate a holder of the shared secret bound to a valid client/key ID. |
+| HTTP request replay protection | TLS does not automatically guarantee an application request is processed only once. | Requires timestamp/nonce plus an atomic replay store; a MAC alone is insufficient. |
+| Resource authorization | Does not determine business authorities. | HMAC authenticates identity; authorization remains a separate step. |
+| Protection across terminating/rewriting proxies | TLS protects each hop, allowing middle proxies to read/modify requests. | MAC detects tampering with signed components, provided the server verifies the exact contract. |
 
-Một request được ký HMAC đúng **vẫn phải dùng HTTPS**. Nếu chạy qua plaintext, request và nhiều trường nhạy cảm bị lộ; attacker có thể sao chép request hợp lệ hoặc khai thác dữ liệu không được ký. Mặt khác, HTTPS giữa client và gateway không mặc nhiên bảo vệ hop gateway-backend nếu hop đó là HTTP hoặc backend cho phép truy cập trực tiếp trái phép.
+Even a properly HMAC-signed request **must still use HTTPS**. Over plaintext, requests and sensitive fields are exposed; attackers can copy valid requests or exploit unsigned data. Conversely, HTTPS between client and gateway does not automatically protect the gateway–backend hop if that hop is plaintext HTTP or if the backend allows unauthorized direct access.
 
-## 4. Tác động tới canonical request
+## 4. Impact on the Canonical Request
 
-Giả sử client ký request công khai:
+Suppose a client signs a public request:
 
 ```http
 POST /public/v1/orders?channel=partner HTTP/1.1
@@ -98,28 +98,28 @@ X-Signature: <Base64 HMAC>
 {"sku":"P100","quantity":2}
 ```
 
-Gateway terminate TLS và định tuyến `/public/v1/orders` thành `/v1/orders` ở backend. Nếu backend xây canonical request từ `request.getRequestURI()` hoặc đường dẫn trao đổi nội bộ, server có thể tính MAC trên `/v1/orders`, trong khi client đã ký `/public/v1/orders`: hai chuỗi khác nhau, chữ ký thất bại.
+The gateway terminates TLS and routes `/public/v1/orders` to `/v1/orders` at the backend. If the backend builds the canonical request from `request.getRequestURI()` or the internal path, the server computes the MAC over `/v1/orders` while the client signed `/public/v1/orders`: the two strings differ, and the signature fails.
 
-Đây không phải lỗi của thuật toán HMAC hoặc chứng chỉ TLS. Đây là **khác biệt về dữ liệu đầu vào của hợp đồng ký**.
+This is not a bug in the HMAC algorithm or TLS certificate. It is a **mismatch in the inputs to the signing contract**.
 
-### Những thay đổi proxy thường tạo ra sai lệch
+### Proxy Changes That Commonly Cause Mismatches
 
-| Thành phần | Ví dụ thay đổi | Hậu quả nếu nằm trong dữ liệu ký |
+| Component | Example transformation | Consequence if included in signed data |
 | --- | --- | --- |
-| HTTP method | Gateway đổi method trong tuyến đặc biệt hoặc override từ header | Canonical method sai, MAC không khớp. |
-| Path | Loại `/public`, thêm prefix, normalize `/a/../b` hoặc decode `%2F` | Raw/normalized path giữa client và backend khác nhau. |
-| Query | Sắp xếp tham số, đổi `+` thành `%20`, xử lý tham số trùng | Chữ ký không khớp nếu hợp đồng gắn với raw query hoặc quy tắc normalization khác. |
-| Scheme | Client dùng `https`, backend nhìn thấy `http` ở upstream plaintext | Sai nếu canonical request có scheme hoặc backend dùng scheme để lập URL ký. |
-| Host/port | `api.example.test:443` thành `orders.internal:8080` | Sai nếu `Host` hoặc authority được ký. |
-| Header | Đổi chữ hoa/thường, whitespace, duplicate header, strip header, sửa `Content-Type` | Sai nếu hai phía canonicalize không cùng quy tắc. |
-| Body | JSON được parse/serialize lại, gzip/decompress, chuẩn hóa newline | Digest body khác dù JSON có thể cùng ý nghĩa. |
-| Transfer framing | HTTP/2 → HTTP/1.1, chunked → Content-Length | Không nên ký raw framing trừ khi đặc tả có lý do và cách chuẩn hóa ổn định. |
+| HTTP method | Gateway changes method on a special route or applies override header | Canonical method differs; MAC mismatches. |
+| Path | Strips `/public`, prepends prefix, normalizes `/a/../b`, or decodes `%2F` | Raw/normalized path differs between client and backend. |
+| Query | Sorts parameters, converts `+` to `%20`, handles duplicate params | Signature mismatches if contract binds raw query or uses different normalization rules. |
+| Scheme | Client uses `https`; backend sees `http` on plaintext upstream | Fails if canonical request includes scheme or backend uses scheme to build signed URL. |
+| Host/port | `api.example.test:443` becomes `orders.internal:8080` | Fails if `Host` or authority is signed. |
+| Headers | Changes casing, whitespace, duplicate headers, strips headers, edits `Content-Type` | Fails if the two sides canonicalize with different rules. |
+| Body | JSON parsed/re-serialized, gzip/decompressed, newlines normalized | Body digest differs even when JSON semantics match. |
+| Transfer framing | HTTP/2 → HTTP/1.1, chunked → Content-Length | Avoid signing raw framing unless the spec has a strong reason and stable canonicalization. |
 
-Không phải mọi thay đổi đều làm HMAC sai: chỉ các trường **được ký** hoặc làm ảnh hưởng đến quá trình tái tạo dữ liệu ký mới trực tiếp làm sai MAC. Tuy nhiên trường **không được ký** mà ảnh hưởng đến routing, danh tính, quyền hoặc ý nghĩa xử lý cũng có thể tạo lỗ hổng. Vì thế danh sách trường ký là quyết định của threat model, không đơn thuần là cách tránh lỗi proxy.
+Not every change breaks HMAC: only **signed** fields or changes affecting reconstruction of signed data directly break the MAC. Yet **unsigned** fields that influence routing, identity, permissions, or processing semantics can still create vulnerabilities. Therefore, choosing which fields to sign is a threat-model decision, not merely a way to avoid proxy errors.
 
-### Ví dụ canonical request
+### Example Canonical Request
 
-Một hợp đồng `HMAC-V1` có thể định nghĩa:
+An `HMAC-V1` contract might define:
 
 ```text
 HMAC-V1
@@ -131,12 +131,12 @@ x-client-id:service-a
 x-key-id:key-2026-11
 x-timestamp:2026-11-28T03:00:00Z
 x-nonce:7b6360c3-46a2-40dc-a89c-934bcf638bde
-body-sha256:<64 ký tự hex SHA-256 của byte body gốc>
+body-sha256:<64 hex chars SHA-256 of original body bytes>
 ```
 
-Client tạo `mac = HMAC_SHA256(sharedSecret, UTF8(canonicalRequest))`, mã hóa Base64 rồi gửi trong `X-Signature`. Server phải tái tạo **cùng chuỗi byte**, xác minh chữ ký và kiểm freshness/replay. Trong ví dụ, scheme không được ký còn host/path/query được ký; hệ thống thực tế có thể chọn hợp đồng khác nhưng phải công bố và kiểm thử nhất quán.
+The client computes `mac = HMAC_SHA256(sharedSecret, UTF8(canonicalRequest))`, Base64-encodes it, and sends it in `X-Signature`. The server must reconstruct **the exact same byte sequence**, verify the signature, and check freshness/replay. In this example, scheme is omitted while host/path/query are signed; real systems may choose a different contract, provided it is published and consistently tested.
 
-Hai JSON có cùng dữ liệu vẫn có body digest khác nếu các byte khác:
+Two JSON payloads with identical data still have different body digests if their bytes differ:
 
 ```json
 {"sku":"P100","quantity":2}
@@ -146,13 +146,13 @@ Hai JSON có cùng dữ liệu vẫn có body digest khác nếu các byte khác
 { "quantity": 2, "sku": "P100" }
 ```
 
-Không parse JSON rồi serialize lại để “sửa” sai lệch, trừ khi chính hợp đồng ký dùng một chuẩn JSON canonicalization xác định rõ và cả hai bên thực thi giống nhau.
+Do not parse JSON and re-serialize it to "fix" mismatches unless the signing contract itself defines a deterministic JSON canonicalization standard executed identically by both sides.
 
-## 5. Chọn điểm xác minh HMAC so với điểm terminate TLS
+## 5. Choosing the HMAC Verification Point Relative to TLS Termination
 
-Có hai hướng kiến trúc chính. Mỗi hướng có hệ quả rõ ràng cho việc xử lý path rewrite, identity forwarding và replay store.
+There are two primary architectural approaches, each with clear implications for path rewrites, identity forwarding, and replay stores.
 
-### Phương án A — Backend xác minh HMAC
+### Option A — Backend Verifies HMAC
 
 ```mermaid
 sequenceDiagram
@@ -164,30 +164,30 @@ sequenceDiagram
     participant A as Authorization/Handler
 
     C->>G: HTTPS + HMAC-signed request
-    Note over G: Terminate TLS, forward request theo hợp đồng
-    G->>B: HTTPS/mTLS upstream, giữ input đã ký nhất quán
+    Note over G: Terminate TLS, forward request per contract
+    G->>B: Upstream HTTPS/mTLS, keeping signed inputs consistent
     B->>B: Lookup key, canonicalize, verify MAC
-    B->>S: Atomic reserve nonce với TTL
-    S-->>B: Mới / đã có
-    alt HMAC, timestamp hoặc nonce sai
+    B->>S: Atomic reserve nonce with TTL
+    S-->>B: New / already seen
+    alt Invalid HMAC, timestamp, or nonce
        B-->>C: 401 Unauthorized
-    else HMAC hợp lệ
-       B->>A: Authentication principal + authorities server-side
-       alt Thiếu quyền
+    else Valid HMAC
+       B->>A: Authentication principal + server-side authorities
+       alt Insufficient permission
           A-->>C: 403 Forbidden
-       else Đủ quyền
-          A-->>C: Response nghiệp vụ
+       else Permitted
+          A-->>C: Business response
        end
     end
 ```
 
-Ở hướng này, gateway thường không cần giữ shared secret HMAC. Backend phải bảo đảm có đủ dữ liệu để tái tạo canonical request mà client đã ký. Nếu gateway rewrite, hãy thiết kế cách giữ nguyên đường dẫn được ký hoặc truyền **metadata đã được xác thực** qua đường nội bộ tin cậy. Không để bất kỳ client nào trực tiếp khai một header “original URI” rồi buộc backend tin mà không kiểm soát nguồn.
+In this approach, the gateway generally does not need to hold HMAC shared secrets. The backend must ensure it has sufficient data to reconstruct the canonical request signed by the client. If the gateway rewrites routes, preserve the signed path or pass **authenticated metadata** over a trusted internal channel. Never let an arbitrary client supply an "original URI" header and force the backend to trust it without source validation.
 
-Ưu điểm là danh tính và quyền được xác minh gần ứng dụng. Đổi lại, mỗi backend/service có thể phải có verifier và kết nối replay store; gateway phải giữ hợp đồng định tuyến nhất quán.
+Advantage: identity and permissions are verified close to the application. Trade-off: each backend/service may need a verifier and replay-store connectivity, and the gateway must uphold a consistent routing contract.
 
-### Phương án B — Gateway xác minh HMAC trước khi rewrite
+### Option B — Gateway Verifies HMAC Before Rewriting
 
-Gateway được cấu hình để xác minh chữ ký trên request công khai **trước** khi thay URI/header/body. Sau thành công, gateway có thể chuyển tiếp danh tính đã xác minh và các claims được kiểm soát tới backend:
+The gateway is configured to verify signatures on public requests **before** changing URIs, headers, or bodies. Upon success, the gateway can forward the verified identity and controlled claims to the backend:
 
 ```text
 Client HTTPS + HMAC
@@ -203,72 +203,72 @@ Backend: authenticate gateway + trust validated assertion
 Backend: authorize service-a for orders:write
 ```
 
-Phương án này gom xử lý canonicalization theo góc nhìn client ở gateway. Nhưng nếu backend chỉ nhìn `X-Authenticated-Client: service-a` mà không thể biết header do **gateway đáng tin cậy** tạo, kẻ tấn công truy cập trực tiếp backend có thể mạo danh client.
+This centralizes client-facing canonicalization at the gateway. However, if the backend merely reads `X-Authenticated-Client: service-a` without verifying that a **trusted gateway** produced it, an attacker able to reach the backend directly can impersonate clients.
 
-Do đó cần đồng thời:
+Therefore, all of the following are required simultaneously:
 
-- Chặn đường truy cập trực tiếp từ mạng không tin cậy tới backend; chỉ cho gateway hoặc những upstream được phép.
-- Xác thực gateway ở kết nối backend, thường bằng mTLS hoặc cơ chế service identity tương đương.
-- Xóa/ghi đè các assertion header từ client tại gateway và xác minh nguồn ở backend.
-- Nếu dùng token/assertion ký nội bộ, ràng buộc issuer, audience, client identity, thời hạn, quyền, request context cần thiết; chống replay nếu các assertion có thể bị sao chép.
-- Duy trì authorization tại backend. HMAC hợp lệ và gateway đáng tin không có nghĩa client được làm mọi nghiệp vụ.
+- Block direct access from untrusted networks to the backend; allow only gateways or authorized upstreams.
+- Authenticate the gateway on backend connections, typically via mTLS or an equivalent service-identity mechanism.
+- Strip/overwrite client-supplied assertion headers at the gateway and verify provenance at the backend.
+- If using internally signed tokens/assertions, bind issuer, audience, client identity, expiration, permissions, and needed request context; protect against replay if assertions can be copied.
+- Keep authorization at the backend. A valid HMAC and trusted gateway do not mean the client may perform every business operation.
 
-**Không tự động coi “TLS kết thúc ở gateway” là “gateway đã xác thực HMAC”.** TLS termination và HMAC verification là hai bước cấu hình, có thể được đặt cùng chỗ hoặc khác chỗ.
+**Never equate "TLS terminates at the gateway" with "the gateway authenticated HMAC."** TLS termination and HMAC verification are distinct configuration steps that may reside at the same layer or at different layers.
 
-### Chọn phương án nào?
+### Which Option Should You Choose?
 
-| Tiêu chí | Backend verify | Gateway verify |
+| Criterion | Backend verifies | Gateway verifies |
 | --- | --- | --- |
-| Chữ ký gắn với request công khai | Backend cần nhận đúng canonical input; rewrite dễ gây lệch. | Gateway thấy public request trước rewrite, thuận tiện xác minh. |
-| Quản lý shared secret | Backend/service hoặc credential service tương ứng. | Gateway hoặc hệ thống xác thực ở edge. |
-| Chống replay | Kho dùng chung giữa các backend có thể nhận request. | Kho dùng chung giữa các gateway/verifier edge. |
-| Trust boundary | Gateway truyền request, backend tự xác minh client. | Backend phải xác thực gateway và assertion về client. |
-| Phân quyền nghiệp vụ | Thường ngay tại backend. | Vẫn cần ngay tại backend, có thể thêm kiểm tra coarse-grained ở gateway. |
-| Rủi ro chính | Canonicalization lệch khi proxy sửa request. | Spoofed identity header, bypass gateway, assertion sai phạm vi. |
+| Signature bound to public request | Backend must receive exact canonical inputs; rewrites easily cause mismatches. | Gateway sees public request before rewrite, making verification convenient. |
+| Shared secret management | Backend/service or dedicated credential service. | Gateway or edge authentication system. |
+| Replay protection | Store shared across all backends that can receive requests. | Store shared across all edge gateways/verifiers. |
+| Trust boundary | Gateway forwards request; backend authenticates client directly. | Backend must authenticate gateway and client assertions. |
+| Business authorization | Typically directly at backend. | Still required at backend, optionally supplemented by coarse checks at gateway. |
+| Primary risk | Canonicalization drift when proxies alter requests. | Spoofed identity headers, gateway bypass, overly broad assertions. |
 
-Nếu hệ thống có nhiều lớp gateway, phải xác định **chính xác tầng nào** là verifier và tầng nào được phép sửa các trường đã ký trước bước đó. Không dùng hai verifier với hai hợp đồng canonicalization khác nhau mà không có phiên bản/hợp đồng chuyển đổi rõ ràng.
+If the system has multiple gateway layers, specify **exactly which layer** is the verifier and which layers may modify signed fields beforehand. Never run two verifiers with differing canonicalization contracts without explicit versioning or re-signing contracts.
 
-## 6. Forwarded headers: cần thiết nhưng không mặc nhiên đáng tin
+## 6. Forwarded Headers: Necessary Yet Not Implicitly Trusted
 
-Backend sau TLS termination có thể thấy kết nối upstream là `http://orders.internal:8080` hoặc `https://orders.internal:8443`, trong khi client đã gọi `https://api.example.test`. Proxy thường truyền thêm:
+A backend behind TLS termination may see an upstream connection such as `http://orders.internal:8080` or `https://orders.internal:8443`, while the client called `https://api.example.test`. Proxies commonly add:
 
-- `Forwarded` (chuẩn HTTP, ví dụ `proto=https;host=api.example.test`).
-- `X-Forwarded-Proto` (scheme gốc), `X-Forwarded-Host`, `X-Forwarded-Port`.
-- `X-Forwarded-For` hoặc `X-Real-IP` (chuỗi/địa chỉ client được proxy nhìn thấy).
-- `X-Forwarded-Prefix` / `X-Original-URI` trong một số kiến trúc; đây không phải thông tin được Servlet API tự xác thực.
+- `Forwarded` (HTTP standard, e.g., `proto=https;host=api.example.test`).
+- `X-Forwarded-Proto` (original scheme), `X-Forwarded-Host`, `X-Forwarded-Port`.
+- `X-Forwarded-For` or `X-Real-IP` (client IP / hop chain seen by proxy).
+- `X-Forwarded-Prefix` / `X-Original-URI` in some architectures; these are not self-authenticated by the Servlet API.
 
-Các header đó **không có bằng chứng mật mã chỉ vì tên bắt đầu bằng `X-Forwarded-`**. Client có thể tự gửi chúng. Gateway phải chuẩn hóa/xóa và tạo giá trị tin cậy tại điểm nhận, còn backend chỉ dùng khi request tới từ danh tính proxy đã được kiểm chứng.
+These headers **carry no cryptographic proof merely because they start with `X-Forwarded-`**. Clients can send them directly. The gateway must normalize/strip them and set trusted values at the entry boundary, and the backend may consume them only when the request originates from a verified proxy identity.
 
-Một quy tắc vận hành an toàn:
+A safe operational rule:
 
-1. Xác định tập proxy/ingress đáng tin và chặn backend khỏi truy cập trực tiếp không được phép.
-2. Tại trust boundary đầu tiên, **loại bỏ** forwarding header không tin cậy do client gửi và đặt lại giá trị từ kết nối thực tế do gateway quan sát.
-3. Nếu có nhiều proxy hợp lệ, thống nhất cách xây và phân tích danh sách `Forwarded` / `X-Forwarded-For`; không mặc nhiên tin phần tử do client tự thêm.
-4. Cấu hình ứng dụng chỉ áp dụng forwarded header từ những hop đã xác thực; nếu không thể bảo đảm, không dùng các header này làm nguồn authority cho HMAC canonicalization.
-5. Đừng nhầm “client IP” trong forwarded header với principal HMAC. NAT/load balancer khiến IP không phù hợp để thay thế credential.
+1. Identify the trusted proxy/ingress set and block unauthorized direct backend access.
+2. At the first trust boundary, **strip** untrusted client-supplied forwarding headers and set values from the actual connection observed by the gateway.
+3. If multiple valid proxies exist, align how `Forwarded` / `X-Forwarded-For` lists are built and parsed; never implicitly trust client-prepended elements.
+4. Configure the application to honor forwarded headers only from authenticated hops; if that cannot be guaranteed, do not use these headers as an authority source for HMAC canonicalization.
+5. Never confuse "client IP" in a forwarded header with an HMAC principal. NATs and load balancers make IPs unsuitable substitutes for credentials.
 
-### Spring Boot xử lý forwarded headers
+### Spring Boot Handling of Forwarded Headers
 
-Trong một số triển khai Spring Boot có thể cấu hình:
+In some Spring Boot deployments, you may configure:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Cấu hình này yêu cầu framework hỗ trợ xử lý forwarding metadata (chẳng hạn `ForwardedHeaderFilter` trên Servlet hoặc `ForwardedHeaderTransformer` trên WebFlux theo stack). **Nó không tự xác thực rằng header đến từ proxy đáng tin.** Đường mạng/gateway vẫn cần chặn và ghi đè những header do client cung cấp.
+This instructs the framework to process forwarding metadata (such as `ForwardedHeaderFilter` on Servlet or `ForwardedHeaderTransformer` on WebFlux, depending on stack). **It does not verify that headers came from a trusted proxy.** Network/gateway controls must still block and overwrite client-supplied headers.
 
-Nếu hợp đồng HMAC ký raw URI, việc framework hoặc proxy biến đổi request URI trước filter xác minh có thể ảnh hưởng chữ ký. Cần xác định verifier đọc URI **trước hay sau** biến đổi, test cùng đường chạy thực tế và không phụ thuộc vào một header do người gọi tự khai.
+If the HMAC contract signs the raw URI, having the framework or proxy transform the request URI before the verification filter can affect signatures. Decide whether the verifier reads the URI **before or after** transformation, test against the real execution path, and never rely on a caller-declared header.
 
-Nếu chỉ cần bảo đảm thông tin không tin cậy bị loại bỏ, có thể cấu hình chế độ *remove-only* của bộ lọc/transformer phù hợp, thay vì sử dụng forwarded metadata vào việc dựng URL.
+If you only need to ensure untrusted metadata is removed, configure the *remove-only* mode of the corresponding filter/transformer rather than using forwarded metadata for URL reconstruction.
 
-### Đặc biệt thận trọng với client certificate forwarding
+### Special Caution With Client Certificate Forwarding
 
-Một số gateway gửi `X-SSL-Client-Cert` hoặc header tương tự sau khi kiểm mTLS của client. Backend tuyệt đối không được tin header này từ client công khai. Certificate do gateway kiểm cần gắn với một assertion có nguồn đáng tin, đi qua kênh upstream có xác thực và được backend kiểm soát. Dữ liệu certificate forwarding không tự thay thế việc kiểm HMAC nếu API yêu cầu cả hai.
+Some gateways emit `X-SSL-Client-Cert` or a similar header after checking client mTLS. The backend must never trust this header from public clients. Gateway-verified certificates must be tied to a trusted-source assertion sent over an authenticated upstream channel and validated by the backend. Certificate forwarding does not replace HMAC verification if the API requires both.
 
-## 7. Ví dụ NGINX: terminate TLS rồi mã hóa lại tới backend
+## 7. NGINX Example: Terminate TLS Then Re-Encrypt to Backend
 
-Cấu hình minh họa cho một gateway có hostname cố định `api.example.test` và backend `backend.internal.example.test:8443`:
+Illustrative configuration for a gateway with fixed hostname `api.example.test` and backend `backend.internal.example.test:8443`:
 
 ```nginx
 server {
@@ -280,22 +280,22 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
 
     location /api/ {
-        # Không gắn URI path vào proxy_pass: cấu hình đơn giản
-        # này giữ nguyên request-target thay vì strip prefix.
+        # No URI path on proxy_pass: this simple setup
+        # preserves the request-target rather than stripping a prefix.
         proxy_pass https://backend.internal.example.test:8443;
 
-        # Xác thực server certificate ở upstream TLS.
+        # Verify server certificate on upstream TLS.
         proxy_ssl_server_name on;
         proxy_ssl_name backend.internal.example.test;
         proxy_ssl_verify on;
         proxy_ssl_trusted_certificate /etc/nginx/tls/backend-ca.pem;
         proxy_ssl_verify_depth 2;
 
-        # Nếu upstream yêu cầu mTLS, cấp certificate riêng:
+        # If upstream requires mTLS, configure a dedicated client cert:
         # proxy_ssl_certificate /etc/nginx/tls/gateway-client.crt;
         # proxy_ssl_certificate_key /etc/nginx/tls/gateway-client.key;
 
-        # Không cho client tự quyết forwarding headers.
+        # Prevent clients from dictating forwarding headers.
         proxy_set_header Host api.example.test;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Host api.example.test;
@@ -304,30 +304,30 @@ server {
         proxy_set_header Forwarded "";
         proxy_set_header X-Original-URI "";
 
-        # Các header ký khác cần được bảo toàn đúng hợp đồng.
+        # Other signed headers must be preserved per contract.
     }
 }
 ```
 
-Cấu hình trên chỉ minh họa một phần; nó giả định đã có chứng chỉ/CA và đường kết nối hợp lệ. Phải bổ sung logging, hạn mức body, timeout, routing khác, kiểm chứng hostname upstream và ingress policy theo hạ tầng. Nếu upstream cần **mTLS**, backend phải yêu cầu và xác minh đúng client certificate của gateway, đồng thời gateway cấu hình `proxy_ssl_certificate`/`proxy_ssl_certificate_key` phù hợp. Khóa riêng của gateway không được ghi vào repo hoặc log.
+This configuration is only a partial illustration; it assumes valid certificates/CAs and reachable paths exist. Add logging, body limits, timeouts, additional routing, upstream hostname checks, and ingress policies per your infrastructure. If upstream requires **mTLS**, the backend must require and verify the gateway's client certificate while the gateway sets `proxy_ssl_certificate`/`proxy_ssl_certificate_key`. Gateway private keys must never be committed to repos or logs.
 
-Những điểm cần kiểm chứng:
+Points to verify:
 
-- `proxy_ssl_verify on` và `proxy_ssl_trusted_certificate` giúp xác minh chain của chứng chỉ backend. `proxy_ssl_name`/SNI phải trùng với identity mà chứng chỉ backend được cấp; không tắt verify để “chữa” lỗi handshake.
-- `proxy_pass` không có phần URI đích trong ví dụ để tránh một số quy tắc thay path khi chuyển upstream. NGINX vẫn có hành vi xử lý URI theo cấu hình rewrite/location; hãy test raw path và encoding thực tế.
-- `Host` được đặt giá trị cố định của public endpoint. Nếu HMAC ký host, hợp đồng phía backend cần dùng cùng giá trị. Với nhiều hostname/virtual host, cần validation và mapping tường minh; không tin mọi giá trị `Host` do client tự gửi.
-- Header `X-Forwarded-Proto: https` chỉ là metadata được gateway đặt lại sau khi xác nhận TLS phía client. Backend phải giới hạn nguồn tin cậy thì giá trị này mới hữu ích.
-- Gateway nên có chính sách xóa/ghi đè **toàn bộ các forwarding/assertion header liên quan**; ví dụ chỉ minh họa vài header. Không để một `X-Authenticated-Client` từ client lọt vào backend.
-- Nếu TLS upstream thất bại do chứng chỉ hết hạn, hostname sai hoặc CA không tin, gateway phải từ chối upstream theo error path đã định (thường là `502 Bad Gateway`), thay vì chuyển sang HTTP không mã hóa.
-- HTTP/2 ở client và HTTP/1.1 ở upstream có thể thay đổi header/framing; canonicalization cần độc lập với framing và quy định cách xử lý các trường đã ký.
+- `proxy_ssl_verify on` and `proxy_ssl_trusted_certificate` validate the backend certificate chain. `proxy_ssl_name`/SNI must match the identity issued to the backend certificate; never disable verification to "fix" handshake failures.
+- `proxy_pass` omits a target URI component in this example to avoid path-replacement rules when proxying upstream. NGINX still processes URIs per rewrite/location directives; test actual raw paths and encodings.
+- `Host` is fixed to the public endpoint value. If HMAC signs host, the backend contract must use that same value. For multiple hostnames/virtual hosts, validate and map explicitly; never trust arbitrary client-sent `Host` values.
+- `X-Forwarded-Proto: https` is metadata reset by the gateway after confirming client-side TLS. The backend must restrict trusted sources for this value to be meaningful.
+- The gateway should strip/overwrite **all relevant forwarding and assertion headers**; the snippet illustrates only a subset. Never allow an `X-Authenticated-Client` from a client to leak into the backend.
+- If upstream TLS fails due to an expired cert, hostname mismatch, or untrusted CA, the gateway must fail the upstream request along a defined error path (typically `502 Bad Gateway`), rather than falling back to unencrypted HTTP.
+- HTTP/2 at the client and HTTP/1.1 upstream can alter headers/framing; canonicalization must remain framing-independent and specify how signed fields are handled.
 
-**Đặc biệt:** proxy termination không bắt buộc phải dùng cấu hình này. Một số ingress/controller/LB dùng TLS policy và certificate manager riêng, nên phải kiểm tra thông số thực tế ở từng lớp chứ không sao chép cấu hình NGINX nguyên xi.
+**Specifically:** termination proxies do not have to use this exact setup. Other ingresses/controllers/LBs have their own TLS policies and certificate managers, so verify actual settings at every layer rather than copying NGINX configs verbatim.
 
-## 8. Điểm tích hợp HMAC trong Spring Security
+## 8. HMAC Integration Points in Spring Security
 
-Sau khi gateway chuyển tiếp HTTP request, ứng dụng Spring Security vẫn cần có vị trí kiểm tra HMAC trước khi thực thi nghiệp vụ.
+Once the gateway forwards the HTTP request, the Spring Security application still needs a dedicated point to verify HMAC before executing business logic.
 
-Với **Spring MVC/Servlet**:
+For **Spring MVC/Servlet**:
 
 ```text
 Client TLS -> Gateway -> Servlet FilterChainProxy
@@ -337,9 +337,9 @@ Client TLS -> Gateway -> Servlet FilterChainProxy
                           -> DispatcherServlet/controller
 ```
 
-Nếu filter HMAC tự ném `AuthenticationException` và cần `ExceptionTranslationFilter` chuyển thành `401`, cần đặt nó trong phần downstream của `ExceptionTranslationFilter` và trước `AuthorizationFilter`, hoặc tự xử lý failure qua `AuthenticationEntryPoint` đúng vị trí.
+If the HMAC filter throws `AuthenticationException` and relies on `ExceptionTranslationFilter` to convert it into `401`, place it downstream of `ExceptionTranslationFilter` and before `AuthorizationFilter`, or invoke `AuthenticationEntryPoint` directly at the appropriate position.
 
-Với **Spring WebFlux**:
+For **Spring WebFlux**:
 
 ```text
 Client TLS -> Gateway -> WebFlux SecurityWebFilterChain
@@ -348,118 +348,118 @@ Client TLS -> Gateway -> WebFlux SecurityWebFilterChain
                           -> router/handler
 ```
 
-Security context của WebFlux đi theo Reactor Context, không thể dựa vào `SecurityContextHolder` ThreadLocal như Servlet. Nếu HMAC có body, WebFlux verifier phải xử lý `Flux<DataBuffer>` đúng quy tắc và cấp lại body cho downstream, không tự subscribe rồi làm mất dữ liệu.
+WebFlux security context flows through the Reactor Context, not Servlet's thread-local `SecurityContextHolder`. If HMAC covers the body, the WebFlux verifier must handle `Flux<DataBuffer>` properly and replay the body downstream rather than subscribing and draining it.
 
-Ở cả hai stack, **authentication** chỉ thành công sau khi có MAC hợp lệ, timestamp/nonce đạt, key còn hiệu lực và principal được tạo từ dữ liệu tin cậy. **Authorization** đánh giá những quyền mà principal đó được cấp. Gateway termination không thay thế các bước này.
+In both stacks, **authentication** succeeds only after a valid MAC, valid timestamp/nonce, active key, and principal construction from trusted data. **Authorization** evaluates the authorities granted to that principal. Gateway termination does not replace either step.
 
-### Khi body nằm trong hợp đồng ký
+### When the Body Is Covered by the Signing Contract
 
-Một request đi qua proxy có thể được đọc/đệm ở gateway, backend và security filter. Giữ nguyên byte body có ý nghĩa:
+A request traversing proxies may be read or buffered at the gateway, backend, and security filter. Preserving body bytes means:
 
-- SHA-256 phải tính trên byte đã định nghĩa trong hợp đồng, không trên JSON đã parse và serialize lại.
-- Nếu `Content-Encoding` được dùng, thống nhất ký byte nén hay byte đã giải nén và vị trí của tầng biến đổi.
-- Với Spring MVC, đọc hết `ServletInputStream` ở filter rồi chuyển request gốc có thể khiến `@RequestBody` nhận body rỗng; cần wrapper có thể phát lại và giới hạn body.
-- Với WebFlux, không thể mặc định subscribe `Flux<DataBuffer>` hai lần; cần decorator/body cache có giới hạn và quản lý pooled buffers đúng cách.
-- Với streaming hoặc file lớn, không buffer vô hạn; thiết kế riêng cách xác minh, hash và lưu tạm có giới hạn.
+- SHA-256 must be computed over the contract-defined bytes, never over parsed and re-serialized JSON.
+- If `Content-Encoding` is used, agree on signing compressed vs. decompressed bytes and where transformation occurs.
+- In Spring MVC, draining `ServletInputStream` in a filter and passing the original request onward leaves `@RequestBody` empty; use a size-bounded replayable request wrapper.
+- In WebFlux, you cannot subscribe to `Flux<DataBuffer>` twice by default; use a size-bounded decorator/body cache and manage pooled buffers properly.
+- For streaming or large files, never buffer unboundedly; design dedicated bounded verification, hashing, and staging.
 
-Việc gateway đọc body để WAF kiểm tra không nhất thiết làm thay đổi body; tuy vậy điều này phải được chứng minh bằng test ở đường truyền thực, đặc biệt khi có normalization hoặc module rewrite body.
+Having a gateway read the body for WAF inspection does not automatically alter the body; nevertheless, verify this on the real path via tests, especially when normalization or body-rewriting modules exist.
 
-## 9. TLS certificate rotation khác HMAC key rotation
+## 9. TLS Certificate Rotation Differs From HMAC Key Rotation
 
-Hai loại khóa có vòng đời, phạm vi và chính sách khác nhau:
+These two credential types have distinct lifecycles, scopes, and policies:
 
-| Hạng mục | TLS certificate/private key | Shared secret HMAC |
+| Item | TLS certificate/private key | HMAC shared secret |
 | --- | --- | --- |
-| Sử dụng ở đâu | TLS endpoint: client ↔ gateway, gateway ↔ backend. | Signer và verifier của canonical HTTP request. |
-| Vai trò | Xác thực endpoint TLS, thiết lập giao thức bảo mật trên từng kết nối. | Tính/xác minh MAC cho request ứng dụng. |
-| Định danh | Certificate subject/SAN, issuer, CA trust, policy identity. | Client/tenant, key ID, secret version, trạng thái credential. |
-| Rotation | Thay certificate/key, cập nhật trust và reload listener/connection khi cần. | Cấp key mới, giai đoạn `ACTIVE`/`VERIFY_ONLY`, thu hồi key cũ. |
-| Lỗi thường gặp | Certificate hết hạn, hostname mismatch, CA không tin. | Key ID không hợp lệ, signature mismatch, key revoke/expire. |
-| Quan sát | TLS handshake failure, cert expiry, negotiated version/cipher. | HMAC success/failure, replay, timestamp skew, key version. |
+| Where used | TLS endpoints: client ↔ gateway, gateway ↔ backend. | Signer and verifier of canonical HTTP requests. |
+| Role | Authenticates TLS endpoints and secures each connection. | Computes/verifies MAC on application requests. |
+| Identifiers | Certificate subject/SAN, issuer, CA trust, policy identity. | Client/tenant, key ID, secret version, credential state. |
+| Rotation | Replace certificate/key, update trust stores, reload listeners/connections as needed. | Provision new key, `ACTIVE`/`VERIFY_ONLY` overlap phase, revoke old key. |
+| Common failures | Expired cert, hostname mismatch, untrusted CA. | Invalid key ID, signature mismatch, revoked/expired key. |
+| Observability | TLS handshake failures, cert expiry, negotiated version/ciphers. | HMAC success/failure, replay, timestamp skew, key version. |
 
-TLS certificate rotate thành công không làm HMAC key tự thay đổi; ngược lại HMAC key đổi không cần thay TLS certificate. Cần lưu cả hai loại secret trong hệ thống quản lý khóa riêng, kiểm soát quyền đọc và tránh đưa private key hoặc HMAC secret vào config công khai.
+Rotating a TLS certificate does not automatically rotate HMAC keys, and changing HMAC keys does not require changing TLS certificates. Store both secret types in dedicated key management systems with strict read permissions, and keep private keys and HMAC secrets out of public configs.
 
-Với nhiều gateway/backend, triển khai rotation theo thứ tự không làm gián đoạn traffic: cập nhật trust và khả năng xác minh trước khi chuyển signer sang key mới, có cửa sổ chuyển tiếp hữu hạn, đo lường request dùng key cũ và thu hồi đúng hạn. Không bao giờ tự động bỏ qua kiểm chứng chứng chỉ TLS hoặc thử mọi HMAC secret của mọi tenant khi gặp sai key.
+Across multiple gateways/backends, roll out rotations in a non-disruptive sequence: propagate trust and verification support before switching signers to the new key, maintain a finite transition window, monitor traffic still using the old key, and revoke on schedule. Never disable TLS certificate verification or brute-force all tenant secrets when a key check fails.
 
-## 10. Chống replay khi TLS terminate ở nhiều nơi
+## 10. Replay Protection When TLS Terminates in Multiple Places
 
-Giả sử client gửi một request đã ký hợp lệ qua gateway A. Kẻ tấn công hoặc hệ thống retry có thể gửi lại đúng request đó qua gateway B trong cửa sổ timestamp hợp lệ. **TLS kết nối mới không làm HMAC của request cũ mất hiệu lực**.
+Suppose a client sends a validly signed request through gateway A. An attacker or retry mechanism could replay that exact request through gateway B within the timestamp window. **A new TLS connection does not invalidate an old request's HMAC.**
 
-Verifier phải kiểm soát replay ở **cấp ứng dụng**:
+The verifier must enforce replay protection at the **application layer**:
 
-1. Bắt buộc timestamp và nonce nằm trong các trường được MAC bảo vệ.
-2. Kiểm timestamp trong cửa sổ cho phép, có giới hạn lệch đồng hồ về quá khứ và tương lai.
-3. Kiểm MAC trước khi ghi nonce để tránh request giả mạo chiếm replay store.
-4. Dùng kho nonce **dùng chung giữa tất cả node thực sự xác minh**: nếu xác minh ở gateway thì chia sẻ giữa gateways; nếu xác minh ở backend thì chia sẻ giữa backends.
-5. Sử dụng thao tác nguyên tử insert-if-absent như `SET key 1 NX PX ttl` trong Redis hoặc cơ chế tương đương.
-6. Namespace replay key theo tenant/client, key ID và nonce phù hợp; TTL phải bao phủ cửa sổ chấp nhận timestamp.
-7. Nếu kho replay không sẵn sàng và endpoint bắt buộc chống replay, **fail closed**, không cho request tự động vượt qua.
+1. Require timestamp and nonce to be covered by the MAC.
+2. Check timestamp within the allowed window, bounding clock skew in both past and future directions.
+3. Verify the MAC before recording the nonce so forged requests cannot fill the replay store.
+4. Use a replay store **shared across every node that actually verifies**: shared across gateways if verifying at the gateway; shared across backends if verifying at the backend.
+5. Use an atomic insert-if-absent operation such as Redis `SET key 1 NX PX ttl` or equivalent.
+6. Namespace replay keys appropriately by tenant/client, key ID, and nonce; TTL must cover the timestamp acceptance window.
+7. If the replay store is unavailable on an endpoint requiring anti-replay, **fail closed** rather than letting requests pass automatically.
 
-Nếu gateway tự động retry một request có side effect sau khi backend đã xử lý nhưng response bị mất, nonce có thể đã bị tiêu thụ. Phải có **idempotency key** nghiệp vụ và retry policy rõ ràng cho các thao tác tạo đơn hàng/thanh toán; nonce là cơ chế chống dùng lại thông điệp đã ký, không thay thế idempotency.
+If a gateway automatically retries a side-effecting request after the backend processed it but the response was lost, the nonce may already be consumed. Use a business **idempotency key** and explicit retry policy for order/payment creation; nonces prevent replay of signed messages, not duplicate business retries.
 
-## 11. Kịch bản lỗi TLS termination và phản hồi phù hợp
+## 11. TLS Termination Failure Scenarios and Appropriate Responses
 
-Đừng gộp mọi lỗi tại gateway thành “HMAC không hợp lệ”:
+Do not lump every gateway failure into "invalid HMAC":
 
-| Kịch bản | Lớp phát hiện | Hành vi/phản hồi kỳ vọng |
+| Scenario | Detection layer | Expected behavior/response |
 | --- | --- | --- |
-| Client không tin certificate của gateway | TLS client | TLS handshake/connection thất bại, thường chưa có HTTP response. |
-| Gateway không tin upstream certificate hoặc hostname sai | TLS gateway → backend | Gateway từ chối upstream, thường trả `502` hoặc lỗi gateway được quy định. |
-| mTLS upstream thiếu certificate gateway hợp lệ | Backend TLS listener | Handshake upstream thất bại; gateway chuyển thành lỗi upstream. |
-| Client giả mạo `X-Forwarded-Proto` hoặc identity header | Gateway/backend trust policy | Gateway xóa/ghi đè; không ảnh hưởng canonical identity hoặc quyền. |
-| Gateway rewrite path ngoài hợp đồng | HMAC verifier | Chữ ký không khớp; khắc phục canonicalization/routing, không bỏ xác minh. |
-| HMAC không hợp lệ, timestamp cũ, nonce đã dùng | HMAC verifier | `401 Unauthorized` theo API contract. |
-| HMAC hợp lệ nhưng thiếu authority | Authorization layer | `403 Forbidden`. |
-| Body vượt ngưỡng | Gateway/app limit | `413 Content Too Large`. |
-| Replay store không sẵn sàng | Verifier/hạ tầng | Fail closed; có thể trả `503` theo error contract. |
+| Client does not trust gateway certificate | TLS client | TLS handshake/connection fails, typically before any HTTP response. |
+| Gateway does not trust upstream cert or hostname mismatches | Gateway → backend TLS | Gateway rejects upstream, typically returning `502` or a defined gateway error. |
+| Upstream mTLS missing valid gateway client certificate | Backend TLS listener | Upstream handshake fails; gateway maps to upstream error. |
+| Client spoofs `X-Forwarded-Proto` or identity headers | Gateway/backend trust policy | Gateway strips/overwrites; does not alter canonical identity or permissions. |
+| Gateway rewrites path outside contract | HMAC verifier | Signature mismatches; fix canonicalization/routing rather than skipping verification. |
+| Invalid HMAC, stale timestamp, used nonce | HMAC verifier | `401 Unauthorized` per API contract. |
+| Valid HMAC but missing authority | Authorization layer | `403 Forbidden`. |
+| Body exceeds threshold | Gateway/app limit | `413 Content Too Large`. |
+| Replay store unavailable | Verifier/infrastructure | Fail closed; may return `503` per error contract. |
 
-Có trường hợp client bị chặn ở WAF hoặc policy khác trước khi request tới HMAC verifier. Khi test, phải xác định rõ **lớp nào** phát sinh mã lỗi; chỉ thấy một response 4xx chưa đủ chứng minh HMAC đã được kiểm tra.
+Sometimes a client is blocked by a WAF or another policy before reaching the HMAC verifier. During testing, verify **which layer** produced the error code; seeing a 4xx response alone does not prove HMAC was evaluated.
 
-## 12. Kiểm thử TLS termination và canonicalization qua gateway
+## 12. Testing TLS Termination and Canonicalization Through Gateways
 
-Một unit test HMAC không thể phát hiện tất cả sai lệch của load balancer hoặc proxy. Cần có integration test chạy qua ít nhất một đường HTTP thực tương tự môi trường triển khai.
+An HMAC unit test cannot catch every load balancer or proxy discrepancy. Include integration tests running across at least one real HTTP path resembling production.
 
-### 12.1. Ma trận kiểm thử quan trọng
+### 12.1. Key Test Matrix
 
-| Nhóm | Input hoặc biến đổi | Kỳ vọng |
+| Category | Input or transformation | Expectation |
 | --- | --- | --- |
-| TLS phía client | Hostname certificate sai, CA không tin, cert hết hạn | Client từ chối handshake; không có “bypass TLS verification”. |
-| TLS upstream | CA không tin, SNI/hostname sai | Gateway không gửi request backend qua HTTP fallback. |
-| mTLS upstream | Thiếu/sai gateway client certificate | Backend từ chối kết nối. |
-| Path rewrite | `/public/v1/orders` → `/v1/orders` | Chữ ký được xác minh đúng theo hợp đồng tại tầng đã chỉ định; không chấp nhận đường chưa ký khác. |
-| Query encoding | `a=1&b=2`, `b=2&a=1`, `+`, `%20`, tham số trùng | Kết quả nhất quán với quy tắc canonical query; không tự ý bỏ thành phần ký. |
-| Host/scheme | Client `https://api.example.test`, upstream host nội bộ | Canonical host/scheme đúng đặc tả và đến từ nguồn tin cậy. |
-| Spoofed headers | Client tự thêm `Forwarded`, `X-Forwarded-*`, `X-Authenticated-Client` | Không được chiếm identity, thay đổi chữ ký hợp lệ hoặc bỏ qua gateway policy. |
-| Body transformation | Body UTF-8, whitespace JSON, nén/giải nén, chunked | Hash trên đúng byte đã ký; request bị sửa nội dung phải bị từ chối. |
-| Freshness/replay | Cùng timestamp/nonce/HMAC gửi qua hai gateway | Tối đa một request được chấp nhận bởi nonce guard nguyên tử. |
-| Key rotation | Key mới, key verify-only, key bị revoke | Chấp nhận/từ chối theo khoảng hiệu lực, không thử key bừa bãi. |
-| Authorization | HMAC hợp lệ nhưng client chỉ có `orders:read` | `403`, không thực thi tạo đơn hàng. |
-| Bypass | Gọi trực tiếp backend bằng header giả mạo | Không thể vượt trust boundary, dù có biết địa chỉ backend. |
-| Failure mode | Gateway mất kết nối upstream, replay store timeout | Fail closed theo chính sách, log nguyên nhân đúng lớp. |
+| Client-side TLS | Wrong cert hostname, untrusted CA, expired cert | Client rejects handshake; no "bypass TLS verification." |
+| Upstream TLS | Untrusted CA, wrong SNI/hostname | Gateway does not fall back to plaintext HTTP toward backend. |
+| Upstream mTLS | Missing/wrong gateway client certificate | Backend rejects connection. |
+| Path rewrite | `/public/v1/orders` → `/v1/orders` | Signature verified per contract at designated layer; unsigned paths rejected. |
+| Query encoding | `a=1&b=2`, `b=2&a=1`, `+`, `%20`, duplicate params | Consistent with canonical query rules; never silently drop signed components. |
+| Host/scheme | Client `https://api.example.test`, internal upstream host | Canonical host/scheme match spec and come from trusted sources. |
+| Spoofed headers | Client injects `Forwarded`, `X-Forwarded-*`, `X-Authenticated-Client` | Cannot hijack identity, alter valid signatures, or bypass gateway policy. |
+| Body transformation | UTF-8 body, JSON whitespace, compression/decompression, chunked | Hash matches exact signed bytes; altered payloads rejected. |
+| Freshness/replay | Identical timestamp/nonce/HMAC sent through two gateways | At most one request accepted by atomic nonce guard. |
+| Key rotation | New key, verify-only key, revoked key | Accepted/rejected per validity window; no indiscriminate secret scanning. |
+| Authorization | Valid HMAC, client holds only `orders:read` | `403`, no order created. |
+| Bypass | Direct call to backend with forged headers | Cannot cross trust boundary even if backend address is known. |
+| Failure mode | Gateway loses upstream connectivity, replay store times out | Fail closed per policy, log layer-accurate reason. |
 
-### 12.2. Ví dụ kiểm chứng bằng curl trên môi trường test
+### 12.2. Verification Example With curl in a Test Environment
 
-Câu lệnh sau là ví dụ với hostname và địa chỉ **giả lập** trong lab:
+The commands below use **simulated** hostnames and addresses in a lab:
 
 ```bash
-# Gửi request qua tên miền TLS công khai, định tuyến tới IP lab.
+# Send request using public TLS domain, routed to lab IP.
 curl --verbose --resolve api.example.test:443:127.0.0.1 \
   https://api.example.test/api/health
 
-# Thử spoof forwarded header tại edge.
+# Attempt to spoof forwarded headers at the edge.
 curl --verbose --resolve api.example.test:443:127.0.0.1 \
   -H 'X-Forwarded-Proto: http' \
   -H 'X-Forwarded-Host: attacker.example.test' \
   https://api.example.test/api/health
 ```
 
-Cần có chứng chỉ tin cậy hoặc CA test hợp lệ thì các lệnh mới kết nối thành công; không dùng `-k`/`--insecure` để xác nhận an toàn TLS. Endpoint `/api/health` chỉ minh họa để quan sát routing/header ở môi trường kiểm thử; nó có thể không tồn tại trong dự án.
+Valid trusted certificates or a test CA are required for these commands to connect; never use `-k`/`--insecure` to claim TLS security. `/api/health` is only an example to observe routing/headers in a test environment and may not exist in your project.
 
-Để test HMAC, signer test phải ký request **sau khi xác định body bytes và public request-target**, gửi đầy đủ header ký, đồng thời test trên cùng dữ liệu khi có/không có rewrite. Không in secret hay signature đầy đủ trong terminal CI.
+To test HMAC, the test signer must sign requests **after finalizing body bytes and the public request-target**, send all signing headers, and test identical data with and without rewrites. Never print secrets or full signatures in CI terminal output.
 
-### 12.3. Ví dụ integration test bằng WebTestClient
+### 12.3. Integration Test Example With WebTestClient
 
-Với Spring WebFlux test, `WebTestClient.bindToApplicationContext(...)` giúp kiểm security chain nhưng **không chạy qua proxy thật**. Để thử HTTPS gateway, kết nối tới URL lab bằng `bindToServer()`:
+In Spring WebFlux tests, `WebTestClient.bindToApplicationContext(...)` tests the security chain but **does not traverse a real proxy**. To test an HTTPS gateway, target the lab URL with `bindToServer()`:
 
 ```java
 WebTestClient gatewayClient = WebTestClient
@@ -467,8 +467,8 @@ WebTestClient gatewayClient = WebTestClient
     .baseUrl("https://api.example.test")
     .build();
 
-// TestHmacSigner là helper tự viết theo hợp đồng HMAC-V1.
-// Body byte[] phải khớp chính xác với dữ liệu được signer ký.
+// TestHmacSigner is a project-written helper following HMAC-V1.
+// body byte[] must match exact bytes signed by the signer.
 byte[] body =
     "{\"sku\":\"P100\",\"quantity\":2}"
         .getBytes(StandardCharsets.UTF_8);
@@ -483,83 +483,83 @@ gatewayClient.post()
     .expectStatus().isCreated();
 ```
 
-`testSigner` và API `sign(...)` là tiện ích **do dự án tự triển khai**, ví dụ không tự chạy nếu thiếu fixture credential, endpoint, certificate và gateway đang hoạt động. Trong test HTTPS, client phải được cấu hình trust CA phù hợp; test gateway với path rewrite thật mới kết luận được backend xử lý canonical URI chính xác. Với Spring MVC có thể dùng HTTP client/`MockMvc` cho các lớp tương ứng, nhưng `MockMvc` đơn lẻ không đi qua proxy TLS thật.
+`testSigner` and `sign(...)` are **project-implemented utilities**; the snippet will not run without credential fixtures, endpoints, certificates, and a running gateway. In HTTPS tests, configure the client to trust the appropriate CA; only testing through a gateway with real path rewrites proves the backend handles canonical URIs properly. In Spring MVC, an HTTP client/`MockMvc` covers respective layers, though `MockMvc` alone bypasses real TLS proxies.
 
-### 12.4. Test nội dung được ký và việc handler thực sự chạy
+### 12.4. Testing Signed Content and Actual Handler Execution
 
-Một bộ test bảo mật tốt không chỉ assert HTTP status; nó còn phải chứng minh:
+A strong security test suite asserts more than HTTP status codes; it must also prove:
 
-- Request ký đúng và đủ authority đi tới handler với body nguyên vẹn.
-- Request sửa path/query/host/header đã ký hoặc byte body bị từ chối **trước khi nghiệp vụ chạy**.
-- Gateway không tạo principal từ header client tự gửi.
-- Hai request có cùng nonce trên hai node không cùng vượt qua replay guard.
-- HMAC đúng nhưng thiếu authority bị `403` và không tạo dữ liệu.
-- TLS upstream thất bại không dẫn đến tự động chuyển sang HTTP không mã hóa.
+- Properly signed and authorized requests reach the handler with intact bodies.
+- Requests altering signed path/query/host/headers or body bytes are rejected **before business logic runs**.
+- The gateway never constructs a principal from client-supplied headers.
+- Two requests carrying the same nonce on two nodes cannot both pass the replay guard.
+- Valid HMAC lacking authority yields `403` and creates no data.
+- Upstream TLS failures never trigger automatic fallback to unencrypted HTTP.
 
-Nên dùng correlation ID và audit event không nhạy cảm để theo dõi request qua các hop. Không dùng `X-Request-Id` do client tùy ý gửi như một credential; nếu nhận ID từ ngoài, cần giới hạn độ dài/định dạng và có thể sinh lại tại ingress.
+Use correlation IDs and non-sensitive audit events to trace requests across hops. Never use an arbitrary client-supplied `X-Request-Id` as a credential; if accepting external IDs, bound length/format and optionally regenerate at ingress.
 
-## 13. Logging, observability và vận hành
+## 13. Logging, Observability, and Operations
 
-Khi TLS terminate ở gateway, log từ gateway và backend mô tả hai góc nhìn khác nhau. Ghi nhận đủ để tìm lỗi mà không lộ dữ liệu:
+When TLS terminates at the gateway, gateway logs and backend logs capture different perspectives. Record enough to diagnose issues without exposing data:
 
-- **Gateway:** TLS handshake error, certificate expiry, upstream TLS verify error, route đã chọn, số lượng 4xx/5xx, latency và request correlation ID.
-- **Backend/verifier:** mã nguyên nhân `HMAC_SIGNATURE_INVALID`, `HMAC_TIMESTAMP_EXPIRED`, `HMAC_NONCE_REPLAY`, `HMAC_KEY_DISABLED`, độ trễ key lookup/replay store, lỗi policy.
-- **Gateway + backend:** phân biệt lỗi client TLS, upstream TLS, HMAC authentication, authorization và nghiệp vụ. Tổng hợp theo lớp để không biến một lỗi chứng chỉ thành “đột biến login thất bại”.
-- **Giữ bí mật:** không ghi shared secret, TLS private key, raw body chứa PII, chữ ký đầy đủ, bearer assertion nội bộ, client certificate raw hay nonce chi tiết vào log.
-- **Giới hạn metadata:** các nhãn metric không nên chứa nonce, request ID hoặc hàng triệu client ID khác nhau gây cardinality quá cao.
+- **Gateway:** TLS handshake errors, certificate expiry, upstream TLS verification errors, selected route, 4xx/5xx counts, latency, and request correlation ID.
+- **Backend/verifier:** reason codes `HMAC_SIGNATURE_INVALID`, `HMAC_TIMESTAMP_EXPIRED`, `HMAC_NONCE_REPLAY`, `HMAC_KEY_DISABLED`, key-lookup/replay-store latency, and policy errors.
+- **Gateway + backend:** distinguish client TLS, upstream TLS, HMAC authentication, authorization, and business errors. Aggregate by layer so a certificate error is not misread as a "login-failure spike."
+- **Protect secrets:** never log shared secrets, TLS private keys, raw bodies containing PII, full signatures, internal bearer assertions, raw client certificates, or full nonces.
+- **Bound metadata:** metric labels must avoid nonces, request IDs, or millions of distinct client IDs that cause cardinality explosions.
 
-Khi debug lỗi 401 ở backend, kiểm tra lần lượt canonical method/URI/header/body digest **dưới dạng giá trị đã che hoặc hash phục vụ chẩn đoán**, trạng thái key và replay. Nếu gateway phản hồi 502 trước khi backend nhận request, kiểm tra TLS upstream/routing thay vì sửa verifier HMAC. Không bật log chứa secret chỉ để giải quyết mismatch.
+When debugging backend 401s, inspect canonical method/URI/headers/body digest **using masked values or diagnostic hashes**, key state, and replay checks. If the gateway returns 502 before the backend receives a request, inspect upstream TLS and routing instead of changing the HMAC verifier. Never enable secret-printing logs just to resolve a mismatch.
 
-## 14. Quy trình phân tích một request HMAC thất bại sau TLS termination
+## 14. Triage Workflow for a Failed HMAC Request Behind TLS Termination
 
 ```mermaid
 flowchart TD
-    A["Client gửi HTTPS + HMAC"] --> B{"TLS client → gateway thành công?"}
-    B -->|Không| C["Kiểm hostname, CA, certificate, TLS policy"]
-    B -->|Có| D{"Gateway định tuyến và kết nối upstream?"}
-    D -->|Không| E["Kiểm route, upstream TLS/SNI/CA/mTLS"]
-    D -->|Có| F{"Verifier nhận đúng canonical input?"}
-    F -->|Không| G["Kiểm rewrite path/query, Host, forwarded headers, body bytes"]
-    F -->|Có| H{"MAC + key + timestamp hợp lệ?"}
-    H -->|Không| I["401; kiểm hợp đồng ký, key rotation, clock skew"]
-    H -->|Có| J{"Nonce mới trong replay store?"}
-    J -->|Không| K["401 replay hoặc lỗi hạ tầng fail-closed"]
-    J -->|Có| L{"Có quyền truy cập?"}
-    L -->|Không| M["403 Forbidden"]
-    L -->|Có| N["Handler xử lý nghiệp vụ"]
+    A["Client sends HTTPS + HMAC"] --> B{"Client → gateway TLS succeeded?"}
+    B -->|No| C["Check hostname, CA, certificate, TLS policy"]
+    B -->|Yes| D{"Gateway routed and connected upstream?"}
+    D -->|No| E["Check route, upstream TLS/SNI/CA/mTLS"]
+    D -->|Yes| F{"Verifier received exact canonical input?"}
+    F -->|No| G["Check path/query rewrites, Host, forwarded headers, body bytes"]
+    F -->|Yes| H{"MAC + key + timestamp valid?"}
+    H -->|No| I["401; check signing contract, key rotation, clock skew"]
+    H -->|Yes| J{"Nonce fresh in replay store?"}
+    J -->|No| K["401 replay or fail-closed infrastructure error"]
+    J -->|Yes| L{"Authorized to access?"}
+    L -->|No| M["403 Forbidden"]
+    L -->|Yes| N["Handler runs business logic"]
 ```
 
-Cần phân biệt trường hợp sai MAC với trường hợp replay nonce: cả hai có thể trả 401 cho client, nhưng phải có telemetry nội bộ giúp tìm nguyên nhân mà không tiết lộ credential. Với lỗi ở trước HMAC (TLS handshake), ứng dụng thường **chưa nhận request để tự trả 401**.
+Distinguish MAC mismatches from nonce replays: both may return 401 to clients, yet internal telemetry must pinpoint the cause without leaking credentials. For pre-HMAC failures (TLS handshake), the application typically **never receives the request to return 401**.
 
-## 15. Checklist thiết kế và review
+## 15. Design and Review Checklist
 
-- [ ] Đã vẽ rõ tất cả hop TLS/HTTP và nơi terminate TLS, nơi xác minh HMAC.
-- [ ] Client kiểm hostname và certificate của public gateway; gateway kiểm certificate của upstream khi tái mã hóa.
-- [ ] Backend không mở đường truy cập trực tiếp trái phép; mTLS hoặc cơ chế service identity được áp dụng nếu backend tin assertion của gateway.
-- [ ] Gateway loại bỏ/ghi đè `Forwarded`, `X-Forwarded-*` và identity assertion không tin cậy từ client.
-- [ ] Canonical contract quy định method, raw/normalized URI, query, signed headers, body bytes, charset, encoding, algorithm và signature format.
-- [ ] Khi có path/host/scheme rewrite, verifier vẫn nhận đúng dữ liệu đã ký hoặc gateway xác minh trước khi sửa.
-- [ ] Không coi header forwarding tự động là nguồn dữ liệu đáng tin chỉ vì Spring xử lý nó.
-- [ ] HMAC key lookup ràng buộc client/tenant, hỗ trợ rotation có giới hạn, từ chối key bị revoke.
-- [ ] Timestamp/nonce được ký và chống replay bằng kho chung, thao tác nguyên tử, TTL thích hợp.
-- [ ] Xác thực thành công mới tạo principal; phân quyền vẫn kiểm authority ở ứng dụng.
-- [ ] Có test 401/403, body mutation, query encoding, certificate invalid, spoof header, direct-backend bypass và multi-node replay.
-- [ ] Không log secret, key, toàn bộ chữ ký hoặc raw dữ liệu nhạy cảm.
-- [ ] Phân biệt lỗi TLS ở edge/upstream, lỗi HMAC, replay store và lỗi nghiệp vụ để xử lý đúng.
+- [ ] Mapped all TLS/HTTP hops, TLS termination point, and HMAC verification point.
+- [ ] Client verifies public gateway hostname and certificate; gateway verifies upstream certificate when re-encrypting.
+- [ ] Backend has no unauthorized direct access path; mTLS or service identity is enforced if backend trusts gateway assertions.
+- [ ] Gateway strips/overwrites untrusted client `Forwarded`, `X-Forwarded-*`, and identity assertion headers.
+- [ ] Canonical contract defines method, raw/normalized URI, query, signed headers, body bytes, charset, encoding, algorithm, and signature format.
+- [ ] When path/host/scheme rewrites occur, verifier still receives exact signed data or gateway verifies before modifying.
+- [ ] Automatic forwarded-header handling is never treated as trusted provenance simply because Spring processes it.
+- [ ] HMAC key lookup binds client/tenant, supports bounded rotation, and rejects revoked keys.
+- [ ] Timestamp/nonce are signed and protected against replay using a shared atomic store with appropriate TTL.
+- [ ] Principal is built only after authentication succeeds; authorization still validates application authorities.
+- [ ] Tests cover 401/403, body mutation, query encoding, invalid certificates, spoofed headers, direct-backend bypass, and multi-node replays.
+- [ ] Logs never contain secrets, keys, full signatures, or sensitive raw data.
+- [ ] Edge TLS, upstream TLS, HMAC, replay-store, and business errors are distinguished and handled properly.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. TLS termination ở gateway nghĩa là client và backend có còn sử dụng cùng một TLS session không?
-2. HTTPS client → gateway hợp lệ có chứng minh gateway → backend được mã hóa và xác thực không?
-3. Nếu gateway rewrite `/public/v1/orders` thành `/v1/orders`, backend phải xử lý canonical path thế nào?
-4. Vì sao `X-Forwarded-Proto` và `X-Forwarded-Host` có thể bị spoof nếu không kiểm soát trust boundary?
-5. Vì sao cấu hình `server.forward-headers-strategy: framework` không thay thế việc xác thực proxy?
-6. HMAC xác minh ở gateway cần cơ chế gì để backend tin danh tính client mà không chấp nhận header giả?
-7. Nếu hai request giống hệt nhau đi qua hai gateway có hai TLS session khác nhau, cơ chế nào chặn replay?
-8. Khi upstream certificate không hợp lệ, điều gì cần xảy ra và vì sao không nên tự động dùng HTTP plaintext?
-9. TLS certificate rotation khác HMAC shared-secret rotation ở điểm nào?
-10. HMAC hợp lệ nhưng client thiếu quyền tạo đơn hàng thì API nên trả 401 hay 403?
-11. Vì sao test Spring Security chạy trực tiếp trong application context chưa đủ để kết luận proxy giữ nguyên request?
-12. Khi body JSON bị gateway serialize lại nhưng có cùng ý nghĩa, tại sao signature vẫn có thể sai?
+1. Does TLS termination at a gateway mean the client and backend still share the same TLS session?
+2. Does a valid client → gateway HTTPS connection prove gateway → backend is encrypted and authenticated?
+3. If the gateway rewrites `/public/v1/orders` to `/v1/orders`, how must the backend handle the canonical path?
+4. Why can `X-Forwarded-Proto` and `X-Forwarded-Host` be spoofed if trust boundaries are not enforced?
+5. Why does `server.forward-headers-strategy: framework` not replace proxy authentication?
+6. When HMAC is verified at the gateway, what mechanism does the backend need to trust client identity without accepting forged headers?
+7. If two identical requests pass through two gateways with separate TLS sessions, what stops the replay?
+8. When an upstream certificate is invalid, what should happen and why must it not fall back to plaintext HTTP?
+9. How does TLS certificate rotation differ from HMAC shared-secret rotation?
+10. If HMAC is valid but the client lacks permission to create orders, should the API return 401 or 403?
+11. Why are Spring Security tests running inside the application context insufficient to prove a proxy preserves requests?
+12. When a gateway re-serializes a JSON body with the same logical meaning, why can the signature still fail?
 
-**Ghi nhớ:** TLS termination xác định ranh giới nơi kết nối TLS bị giải mã và nơi gateway có quyền đọc/chuyển tiếp HTTP. HMAC chỉ xác minh đúng khi signer và verifier thống nhất canonical bytes qua các bước forwarding/rewrite; timestamp/nonce kiểm soát replay và Spring Security tiếp tục quyết định quyền truy cập. Bảo vệ upstream TLS/mTLS, kiểm soát forwarding headers và kiểm thử xuyên gateway là những phần bắt buộc của thiết kế request authentication đáng tin cậy.
+**Key takeaway:** TLS termination defines the boundary where TLS is decrypted and where the gateway gains visibility to read and forward HTTP. HMAC verifies properly only when signer and verifier agree on canonical bytes across forwarding and rewrites; timestamp/nonce govern replays, and Spring Security enforces access permissions. Securing upstream TLS/mTLS, controlling forwarding headers, and testing through gateways are mandatory parts of trustworthy request authentication.

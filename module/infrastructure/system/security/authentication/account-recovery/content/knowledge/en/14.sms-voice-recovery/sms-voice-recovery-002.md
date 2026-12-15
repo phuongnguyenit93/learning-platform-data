@@ -1,49 +1,49 @@
-# Kênh khôi phục tài khoản qua cuộc gọi thoại
+# Voice call recovery channel
 
-Chủ đề **Voice call recovery channel** thuộc chương **SMS Voice Recovery**.
+The **Voice call recovery channel** topic belongs to the **SMS Voice Recovery** chapter.
 
-Kênh khôi phục qua cuộc gọi thoại sử dụng một cuộc gọi tới số điện thoại đã đăng ký để chuyển một mã hoặc thực hiện một bước xác nhận trong luồng khôi phục. Nó có thể hữu ích khi người dùng không nhận được SMS nhưng vẫn có thể nhận cuộc gọi. Khả năng nghe máy chỉ là bằng chứng về quyền tiếp cận đường nhận cuộc gọi tại thời điểm đó; nó không tự chứng minh danh tính pháp lý hay quyền sở hữu đầy đủ đối với tài khoản.
+The voice call recovery channel uses a phone call to a registered phone number to deliver a code or perform a confirmation step within a recovery flow. It can be helpful when a user cannot receive SMS messages but can still answer phone calls. Answering the call only provides evidence of access to the call-receiving path at that moment; it does not by itself prove legal identity or full ownership of the account.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, việc dùng cuộc gọi phải được đặt trong mục tiêu khôi phục an toàn khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Một thiết kế đầy đủ cần kết hợp đánh giá rủi ro, mã dùng một lần, kiểm soát lạm dụng, bằng chứng danh tính thích hợp và xử lý session sau khôi phục.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, the use of voice calls must align with the goal of secure recovery when users lose their password, MFA, passkey, or authentication device. A complete design must combine risk evaluation, one-time codes, abuse controls, appropriate identity evidence, and post-recovery session handling.
 
-## 1. Cuộc gọi đóng vai trò gì trong khôi phục?
+## 1. What role do voice calls play in recovery?
 
-Một mô hình thường gặp là máy chủ phát cuộc gọi tự động, đọc OTP và yêu cầu người dùng nhập mã trên trang khôi phục đang mở. Một mô hình khác dùng tổng đài tương tác, hay IVR, để thu nhận thao tác bấm phím. Cả hai đều cần được ràng buộc với một luồng do máy chủ quản lý.
+A common pattern is for the server to place an automated call, read out an OTP, and require the user to enter the code on the open recovery page. Another pattern uses interactive voice response, or IVR, to capture keypad input. Both must be bound to a server-managed flow.
 
-| Tín hiệu nhận được | Có thể suy ra | Không thể tự suy ra |
+| Observed signal | What can be inferred | What cannot be inferred alone |
 | --- | --- | --- |
-| Nhà cung cấp nhận yêu cầu gọi | Hạ tầng đã tiếp nhận công việc | Người dùng đã nghe máy |
-| Cuộc gọi có trạng thái đã trả lời | Một đầu cuối hoặc hệ thống đã trả lời | Đúng chủ tài khoản đang nghe |
-| Người nghe bấm một phím | Có thao tác tương tác trên đường gọi | Người nghe có quyền thay MFA hoặc passkey |
-| OTP đúng được nhập trong luồng phù hợp | Bên yêu cầu biết mã còn hiệu lực của challenge đó | Kênh không bị chuyển tiếp hoặc mã không bị lừa lấy |
-| Giọng nói nghe quen thuộc | Có một tín hiệu cảm nhận hoặc sinh trắc học tùy hệ thống | Danh tính đã được xác minh chắc chắn |
+| Provider accepts call request | Infrastructure accepted the job | The user answered the phone |
+| Call has answered status | An endpoint or system answered | The true account owner is listening |
+| Listener presses a key | Keypad interaction occurred on the call | The listener has authority to change MFA or passkeys |
+| Valid OTP entered in the matching flow | The requester knows the active code for that challenge | The channel is unforwarded or the code was not phished |
+| Voice sounds familiar | A perceptual or biometric signal depending on the system | Identity is conclusively verified |
 
-Bài này tập trung vào **cuộc gọi tự động chuyển OTP rồi xác minh trên ứng dụng**. Nếu dùng IVR để nhận mã hoặc xác nhận hành động, cần bổ sung ràng buộc giữa phiên gọi, luồng và hành động; không được chỉ đánh dấu thành công vì có sự kiện bấm phím.
+This lesson focuses on **automated calls that deliver an OTP which is then verified on the application**. If IVR is used to collect codes or confirm actions, additional binding between the call session, flow, and action is required; do not mark verification successful solely because a keypress event occurred.
 
-Cuộc gọi thoại cũng không phải cơ chế nhận diện người gọi bằng giọng nói. Giọng nói có thể được ghi lại, phát lại hoặc tổng hợp. Một nhân viên hỗ trợ nghe thấy giọng giống người dùng không nên coi đó là bằng chứng đủ để bỏ qua quy trình khôi phục.
+Voice calls are also not a voice-recognition mechanism for identifying callers. Voices can be recorded, replayed, or synthesized. A support agent hearing a voice that sounds like the user should not treat that as sufficient evidence to bypass the recovery procedure.
 
-## 2. Vì sao gọi thoại không mặc nhiên mạnh hơn SMS?
+## 2. Why are voice calls not inherently stronger than SMS?
 
-SMS và cuộc gọi tới cùng một số thường phụ thuộc vào cùng quan hệ thuê bao hoặc cùng cấu hình định tuyến điện thoại. Nếu số đã bị chiếm quyền hoặc được chuyển tiếp, việc đổi từ SMS sang thoại có thể vẫn đưa bí mật đến cùng kẻ tấn công.
+SMS and calls to the same number usually depend on the same subscriber relationship or telephone routing configuration. If control over the number has been compromised or forwarded, switching from SMS to voice may still deliver the secret to the same attacker.
 
-| Rủi ro | Ảnh hưởng tới khôi phục qua thoại | Hướng kiểm soát |
+| Risk | Impact on voice recovery | Control direction |
 | --- | --- | --- |
-| Chiếm quyền SIM hoặc chuyển mạng giữ số trái phép | Cuộc gọi có thể tới người kiểm soát thuê bao mới | Đánh giá tín hiệu thay đổi thuê bao nếu có; yêu cầu bằng chứng độc lập khi rủi ro cao |
-| Chuyển tiếp cuộc gọi | Số đã đăng ký vẫn tồn tại nhưng cuộc gọi tới đầu cuối khác | Không coi nhận cuộc gọi là bằng chứng về thiết bị vật lý ban đầu |
-| Hộp thư thoại | OTP có thể nằm trong bản ghi hoặc bản chép lời | Hạn chế để lại bí mật; không coi phát hiện người thật là bảo đảm tuyệt đối |
-| Số dùng chung hoặc tổng đài doanh nghiệp | Nhiều người có thể nghe hoặc truy cập bản ghi | Đánh giá tính phù hợp của số và quyền truy cập thực tế |
-| Số bị thu hồi rồi cấp lại | Chủ thuê bao mới nhận được cuộc gọi cho tài khoản cũ | Quản lý vòng đời số, xác minh lại theo rủi ro và có cách khôi phục khác |
-| Tài khoản điện thoại qua Internet bị chiếm | Cuộc gọi có thể được nhận trên nhiều thiết bị | Xem xét cách kiểm soát số, không chỉ loại số |
-| Lừa đảo thời gian thực | Người dùng bị dụ đọc hoặc nhập mã vào luồng của kẻ tấn công | Gắn mã với mục đích, hướng dẫn rõ ràng và đánh giá rủi ro luồng |
-| Gọi hàng loạt hoặc gọi tới đích đắt tiền | Gây quấy rối, tiêu hao chi phí, ảnh hưởng dịch vụ | Giới hạn phát cuộc gọi, kiểm soát đích và ngân sách nhà cung cấp |
+| SIM swap or unauthorized number porting | Calls can route to whoever controls the new subscription | Evaluate subscriber change signals if available; require independent evidence for high risk |
+| Call forwarding | The registered number still exists, but calls route to another endpoint | Do not treat call receipt as proof of possessing the original physical device |
+| Voicemail | OTPs may end up in audio recordings or transcripts | Limit leaving secrets behind; do not treat human detection as an absolute guarantee |
+| Shared numbers or enterprise PBX | Multiple people may answer or access recordings | Evaluate number suitability and actual access scope |
+| Recycled and reassigned numbers | A new subscriber receives calls meant for the old account | Manage number lifecycle, re-verify based on risk, and offer alternative recovery paths |
+| Compromised VoIP accounts | Calls may be answered across multiple devices | Evaluate how the number is controlled, not merely the line type |
+| Real-time phishing | Users are tricked into reading or entering codes into an attacker's flow | Bind codes to purpose, provide clear instructions, and assess flow risk |
+| Bulk calling or calls to high-cost destinations | Causes harassment, drains budget, degrades service | Limit call origination, validate destinations, and enforce provider budgets |
 
-Nhận được cả SMS và cuộc gọi trên cùng một số không tạo ra hai bằng chứng độc lập. Số điện thoại mới thêm vào trong chính quá trình khôi phục cũng không tự trở thành kênh đáng tin chỉ vì người yêu cầu nhận được cuộc gọi tại số đó.
+Receiving both an SMS and a voice call on the same number does not create two independent pieces of evidence. Adding a new phone number during the recovery process itself also does not make that number a trusted channel merely because the requester answered a call there.
 
-## 3. Điều kiện để một số điện thoại đủ tư cách nhận cuộc gọi
+## 3. Eligibility conditions for a phone number to receive calls
 
-Trước khi tạo cuộc gọi, máy chủ cần xác định số đích từ dữ liệu đã lưu của tài khoản, không lấy trực tiếp một số tùy ý từ request khôi phục.
+Before placing a call, the server must retrieve the destination number from stored account data rather than accepting an arbitrary number directly from the recovery request.
 
-Một bản ghi kênh có thể chứa:
+A channel record might contain:
 
 ```text
 RecoveryPhone
@@ -57,77 +57,77 @@ RecoveryPhone
   recoveryEligible
 ```
 
-`verifiedAt` thể hiện lần xác minh quyền tiếp cận số trước đây. Nó không bảo đảm số vẫn thuộc cùng một người ở hiện tại. `recoveryEligible` là quyết định chính sách; không nên chỉ là kết quả của việc chuỗi số đúng định dạng.
+`verifiedAt` indicates when access to the number was previously verified. It does not guarantee the number still belongs to the same person today. `recoveryEligible` is a policy decision; it should not merely reflect whether the number string is formatted validly.
 
-Các điều kiện thường cần xem xét gồm:
+Conditions typically evaluated include:
 
-- Kênh đã được xác minh bằng quy trình thích hợp và đang hoạt động.
-- Số không đang chờ xác minh, chờ thay đổi hoặc bị đánh dấu không còn tin cậy.
-- Việc thay số gần đây không được dùng ngay để bỏ qua bằng chứng đã mất, nếu chính sách yêu cầu thời gian chờ hoặc bằng chứng bổ sung.
-- Loại đích và khu vực được hỗ trợ cho sản phẩm; không cho chuyển tới số đặc biệt hoặc đích không được phép.
-- Các tín hiệu rủi ro đang có không buộc luồng phải chuyển sang phương án khác.
+- The channel has been verified through an appropriate process and is active.
+- The number is not pending verification, pending change, or flagged as untrusted.
+- A recent number change cannot immediately bypass lost evidence if policy requires a waiting period or additional evidence.
+- Destination type and region are supported by the product; block routing to premium-rate or unauthorized destinations.
+- Active risk signals do not require routing the flow to an alternative method.
 
-Chuẩn hóa số về biểu diễn nhất quán giúp tránh đếm ngân sách riêng cho các cách viết khác nhau. Việc phân tích số cần dựa trên ngữ cảnh quốc gia phù hợp và thành phần xử lý số điện thoại đáng tin cậy; chỉ xóa dấu cách hoặc ghép mã quốc gia bằng chuỗi không đủ. Biểu diễn theo E.164 là một dạng chuẩn hóa thường dùng, nhưng số có dạng hợp lệ vẫn có thể không được cấp phát, không thuộc người dùng hoặc không nhận được cuộc gọi.
+Normalizing numbers to a consistent representation prevents tracking separate budgets for different formatting variations of the same number. Number parsing must rely on appropriate country context and a reliable phone-number library; stripping spaces or concatenating country codes via string manipulation is insufficient. E.164 representation is a common normalization format, though a validly formatted number may still be unassigned, belong to someone else, or be incapable of receiving calls.
 
-Nếu sản phẩm hỗ trợ số nhánh hoặc tổng đài, phải có mô hình dữ liệu và đánh giá riêng. Không nối phần mở rộng tùy ý vào số đích và gửi thẳng tới nhà cung cấp.
+If the product supports extensions or PBX systems, a separate data model and evaluation are required. Do not append an arbitrary extension to the destination number and pass it straight to the provider.
 
-Trường hợp người dùng đã mất cả số điện thoại cần một đường khôi phục khác: mã dự phòng, yếu tố đã đăng ký độc lập hoặc quy trình hỗ trợ có kiểm soát. Việc yêu cầu họ nhập một số mới rồi gọi tới đó chỉ chứng minh họ tiếp cận được số mới.
+Users who have lost access to their phone number entirely need an alternative recovery path: backup codes, an independent registered factor, or a controlled support workflow. Asking them to enter a new number and calling it only proves they have access to that new number.
 
-## 4. Luồng tương tác được ràng buộc rõ ràng
+## 4. Clearly bound interaction flow
 
-Một luồng minh họa có thể đi qua các bước sau:
+An illustrative flow might proceed through these steps:
 
 ```text
-Người dùng mở trang khôi phục
-    -> Máy chủ tạo luồng có thời hạn
-    -> Đánh giá điều kiện kênh và rủi ro
-    -> Người dùng chủ động chọn nhận cuộc gọi
-    -> Giữ chỗ ngân sách và tạo challenge
-    -> Gửi công việc gọi qua hạ tầng tin cậy
-    -> Người nghe nhận OTP
-    -> Nhập OTP trên đúng trang khôi phục
-    -> Xác minh mã và các điều kiện còn lại
-    -> Cấp quyền thực hiện hành động khôi phục cụ thể
+User opens recovery page
+    -> Server creates a time-bound flow
+    -> Evaluates channel eligibility and risk
+    -> User explicitly chooses to receive a voice call
+    -> Reserves budget and creates challenge
+    -> Dispatches call job through trusted infrastructure
+    -> Listener receives OTP
+    -> Enters OTP on the matching recovery page
+    -> Verifies code and remaining conditions
+    -> Grants authority to perform the specific recovery action
 ```
 
-Luồng cần gắn với tài khoản, mục đích và trình duyệt khởi tạo. Một ID luồng khó đoán hỗ trợ bảo vệ bản ghi, nhưng không thay thế toàn bộ ràng buộc trình duyệt, kiểm soát request và xác minh quyền ở phía máy chủ. Nếu dùng cookie cho trạng thái nhạy cảm, cần bảo vệ cookie và chống giả mạo request phù hợp với thiết kế ứng dụng.
+The flow must be bound to the account, purpose, and initiating browser. An unpredictable flow ID helps protect the record, but it does not replace full browser binding, request validation, and server-side authorization checks. If cookies hold sensitive state, protect cookies and enforce anti-CSRF controls appropriate for the application design.
 
-Giao diện có thể hiển thị đích đã che, chẳng hạn “Gọi tới số kết thúc bằng 42”, khi ngữ cảnh đã đủ điều kiện tiết lộ. Không trả toàn bộ số cho bất kỳ ai chỉ cần nhập email của tài khoản. Phản hồi ban đầu cũng không nên làm lộ tài khoản có tồn tại hay có đăng ký kênh thoại hay không.
+The UI may display a masked destination, such as "Call number ending in 42", once the context is eligible for disclosure. Never return the full number to anyone who merely submits the account's email. Initial responses must also avoid leaking whether the account exists or has a voice channel registered.
 
-Nút nhận cuộc gọi cần thể hiện một hành động chủ động. Không tự động thực hiện nhiều cuộc gọi chỉ vì người dùng mở trang, tải lại trang hoặc vì một callback báo thất bại. Khi người dùng nói họ không yêu cầu cuộc gọi hoặc chọn hủy, hệ thống cần dừng phần công việc còn có thể dừng và không phát thêm cuộc gọi ngoài chính sách.
+The "Receive call" button must represent an explicit user action. Do not automatically place multiple calls simply because the user opened or reloaded the page, or because a callback reported failure. When the user indicates they did not request the call or cancels, the system should stop any remaining cancellable work and avoid placing extra calls outside policy.
 
-### Nội dung lời thoại
+### Voice script content
 
-Một lời thoại minh họa:
+An illustrative script:
 
-> Đây là mã khôi phục cho yêu cầu bạn vừa tạo tại ứng dụng An Tâm. Mã gồm sáu chữ số: không, bốn, hai, bảy, một, chín. Chỉ nhập mã tại trang khôi phục chính thức bạn đã mở. Nhân viên hỗ trợ không yêu cầu bạn đọc mã này. Nếu bạn không yêu cầu, hãy bỏ qua cuộc gọi.
+> This is the recovery code for the request you just initiated at An Tam app. Your six-digit code is: zero, four, two, seven, one, nine. Enter this code only on the official recovery page you opened. Support staff will never ask you to read this code. If you did not request this, please ignore this call.
 
-Lời thoại cần đọc đủ chữ số, giữ số 0 ở đầu, có nhịp rõ ràng và hỗ trợ ngôn ngữ phù hợp. Việc nghe lại mã trong cùng cuộc gọi có thể được cho phép có giới hạn; nó không cấp lại TTL hoặc ngân sách xác minh.
+The script should read all digits clearly, preserve leading zeros, use a clear cadence, and support the appropriate language. Limited replays within the same call may be allowed; replaying does not reset the TTL or verification attempt budget.
 
-Không đọc mật khẩu, liên kết mang quyền truy cập, thông tin tài khoản đầy đủ hoặc dữ liệu cá nhân không cần thiết. Không chèn nội dung tự do do người yêu cầu cung cấp vào lời thoại. Điều này giảm nguy cơ biến dịch vụ thành công cụ gọi quấy rối hoặc phát thông điệp giả mạo.
+Do not read out passwords, access links, full account details, or unnecessary personal data. Never inject free-form requester-supplied text into the voice script. This reduces the risk of turning the service into a harassment calling tool or broadcasting spoofed messages.
 
-Hướng dẫn chống lừa đảo giúp người dùng nhưng không làm OTP qua thoại trở thành cơ chế chống phishing. Kẻ tấn công vẫn có thể tạo luồng hợp lệ của chính họ rồi dụ nạn nhân chuyển mã theo thời gian thực.
+Anti-phishing guidance helps users, but it does not make voice OTPs phishing-resistant. An attacker can still initiate their own legitimate flow and trick the victim into relaying the code in real time.
 
-## 5. Hộp thư thoại, chuyển tiếp và thao tác bấm phím
+## 5. Voicemail, call forwarding, and keypad interaction
 
-Một cuộc gọi được trả lời có thể đi tới người thật, hộp thư thoại, trợ lý giọng nói, hệ thống tổng đài hoặc thiết bị đang ghi âm. Không nên giả định API trạng thái đã phân biệt chính xác tất cả các trường hợp này.
+An answered call may reach a live person, voicemail, a voice assistant, a PBX system, or a recording device. Status APIs should not be assumed to distinguish all of these accurately.
 
-Có thể yêu cầu người nghe bấm một phím trước khi đọc OTP để giảm việc phát mã ngay vào một số hộp thư thoại. Tuy nhiên:
+The system may require the listener to press a key before reading the OTP to reduce the chance of immediately leaving the code on certain voicemails. However:
 
-- Phát hiện máy trả lời có thể sai.
-- Tổng đài hoặc hệ thống tự động vẫn có thể tương tác bằng phím.
-- Người kiểm soát số sau khi chuyển tiếp hoặc chiếm thuê bao vẫn có thể bấm phím.
-- Hệ thống có bản ghi hoặc chép lời vẫn có thể lưu OTP sau bước tương tác.
+- Answering machine detection can be inaccurate.
+- PBXs or automated systems can still interact via keypad tones.
+- Someone controlling the number via forwarding or subscription hijacking can still press the key.
+- Systems with recording or transcription can still capture the OTP after the interaction step.
 
-Vì vậy, thao tác bấm phím là một phần của giao diện hoặc biện pháp giảm lộ thụ động, không phải bằng chứng danh tính độc lập. Với hành động có yêu cầu bảo đảm cao, nếu sản phẩm không chấp nhận được rủi ro kênh thoại thì cần yêu cầu phương án khác thay vì dựa vào một phím xác nhận.
+Therefore, pressing a key is part of the UI or a passive-exposure mitigation, not independent identity evidence. For high-assurance actions, if the product cannot accept voice channel risks, require an alternative method rather than relying on a confirmation keypress.
 
-Chính sách về ghi âm và lưu giữ phải tính đến OTP là bí mật có thời hạn. Tránh bật ghi âm cho nội dung xác minh nếu không cần thiết; kiểm soát cả log, bản chép lời, công cụ hỗ trợ và quyền truy cập tại nhà cung cấp. Hết hạn OTP làm giảm giá trị sử dụng lại nhưng không xóa yêu cầu bảo vệ dữ liệu đã lưu.
+Recording and retention policies must treat OTPs as time-bound secrets. Avoid enabling call recording for verification messages unless necessary; also control logs, transcripts, support tools, and provider-side access. OTP expiration reduces replay value, but it does not remove the need to protect stored data.
 
-## 6. Tách trạng thái chuyển cuộc gọi khỏi trạng thái xác minh
+## 6. Separate call delivery state from verification state
 
-Một lỗi nghiêm trọng là gán `accountRecovered = true` khi nhà cung cấp báo cuộc gọi đã hoàn tất. Hoàn tất chuyển nội dung không đồng nghĩa người có quyền đã chứng minh được tài khoản.
+A critical bug is setting `accountRecovered = true` when the provider reports the call as completed. Completing message delivery does not mean an authorized person has proven account ownership.
 
-Có thể tách dữ liệu thành hai nhóm:
+Data can be separated into two groups:
 
 ```text
 VoiceDeliveryAttempt
@@ -156,19 +156,19 @@ RecoveryChallenge
   expiresAt
 ```
 
-Trạng thái chuyển cuộc gọi có thể là `QUEUED`, `REQUESTED`, `RINGING`, `ANSWERED`, `COMPLETED`, `BUSY`, `NO_ANSWER`, `FAILED` hoặc `UNKNOWN`, tùy mô hình nhà cung cấp. Trạng thái challenge có thể là `ACTIVE`, `VERIFIED`, `EXHAUSTED`, `EXPIRED` hoặc `CANCELLED`.
+Call delivery states may include `QUEUED`, `REQUESTED`, `RINGING`, `ANSWERED`, `COMPLETED`, `BUSY`, `NO_ANSWER`, `FAILED`, or `UNKNOWN`, depending on the provider's model. Challenge states may include `ACTIVE`, `VERIFIED`, `EXHAUSTED`, `EXPIRED`, or `CANCELLED`.
 
-Không có quy tắc tự động `ANSWERED -> VERIFIED` hoặc `COMPLETED -> VERIFIED`. Challenge chỉ được xác minh qua endpoint xác minh có đủ ràng buộc và ngân sách.
+There must be no automatic transition `ANSWERED -> VERIFIED` or `COMPLETED -> VERIFIED`. A challenge is only verified through the verification endpoint with proper bindings and budgets.
 
-Snapshot phiên bản số đích giúp phát hiện số điện thoại bị thay đổi giữa lúc tạo công việc và lúc gọi. Nếu kênh đã đổi hoặc bị thu hồi tư cách khôi phục, công việc cũ cần được hủy theo chính sách. Không tự sửa công việc cũ để gọi sang số mới.
+Snapshotting the destination number version helps detect if the phone number was changed between job creation and placing the call. If the channel changed or lost recovery eligibility, the stale job must be cancelled per policy. Never silently mutate an old job to call a new number.
 
-## 7. Tạo công việc gọi và xử lý retry
+## 7. Creating call jobs and handling retries
 
-Gọi tới nhà cung cấp là tác dụng bên ngoài transaction cơ sở dữ liệu. Nếu ghi challenge thành công nhưng tiến trình chết trước khi gọi, công việc có thể bị mất. Nếu gọi xong nhưng mất phản hồi, thử lại thiếu kiểm soát có thể tạo thêm cuộc gọi.
+Calling a provider is a side effect external to a database transaction. If the challenge is committed but the process crashes before making the call, the job may be lost. If the call completes but the response is lost, uncontrolled retries can place extra calls.
 
-Một cách tổ chức là ghi challenge cùng một công việc trong outbox, sau đó bộ xử lý gửi cuộc gọi. Outbox giúp công việc có thể được thực hiện lại; nó không tự bảo đảm cuộc gọi bên ngoài chỉ diễn ra đúng một lần.
+One way to organize this is to persist the challenge together with a job in an outbox, after which a worker places the call. An outbox makes the job retryable; it does not by itself guarantee the external call happens exactly once.
 
-Mã giả sau diễn tả hợp đồng kiến trúc:
+The following pseudocode describes the architectural contract:
 
 ```text
 requestVoiceRecovery(flowBinding, requestId):
@@ -197,139 +197,139 @@ requestVoiceRecovery(flowBinding, requestId):
     return callRequestAcceptedReceipt()
 ```
 
-OTP cần được sinh bằng nguồn ngẫu nhiên phù hợp cho mật mã. Có thể lưu verifier bằng HMAC với khóa được bảo vệ tách khỏi dữ liệu OTP; mã ngắn không nên chỉ được băm rồi coi là đã chống vét cạn ngoại tuyến khi cơ sở dữ liệu bị lộ.
+OTPs must be generated using a cryptographically appropriate random source. Verifiers can be stored using HMAC with a key protected separately from the OTP data; short codes must not merely be hashed and treated as resistant to offline brute-forcing if the database is leaked.
 
-Để đọc OTP, một thành phần gửi tin cậy vẫn phải tiếp cận được mã trong thời gian cần thiết. Có thể lưu tạm dữ liệu chuyển phát đã mã hóa với thời hạn ngắn, phân quyền giải mã và xóa sau khi không còn cần dùng. Không lưu mã rõ vào outbox, log, URL callback hay thông báo lỗi. Nếu dùng cơ chế sinh mã của nhà cung cấp, phải xác định rõ ai có thẩm quyền xác minh và các giới hạn được thực thi ở đâu.
+To speak the OTP, a trusted delivery component still needs temporary access to the code. Short-lived encrypted delivery material can be stored with restricted decryption permissions and deleted once no longer needed. Never store plaintext codes in the outbox, logs, callback URLs, or error messages. If using provider-managed code generation, clearly establish who holds verification authority and where limits are enforced.
 
-Trước khi gửi, bộ xử lý cần kiểm tra lại luồng còn hiệu lực, phiên bản challenge còn hiện hành, số đích còn đúng phiên bản và công việc chưa bị hủy. Một cuộc gọi tới quá muộn không được kéo dài hiệu lực của mã hoặc khôi phục một challenge đã kết thúc.
+Before dispatching, the worker must re-verify that the flow is active, the challenge generation is current, the destination number matches the version, and the job has not been cancelled. A late-arriving call must not extend code validity or revive a terminated challenge.
 
-### Khóa idempotency ở hai ranh giới
+### Idempotency keys at two boundaries
 
-1. **Ứng dụng tới máy chủ:** cùng `requestId` và cùng nội dung của một thao tác nhận cuộc gọi trả cùng biên nhận, không tạo thêm công việc. Cùng khóa nhưng nội dung khác phải bị từ chối.
-2. **Bộ gửi tới nhà cung cấp:** dùng khóa ổn định cho cùng ý định gọi nếu API hỗ trợ, với phạm vi và thời hạn theo hợp đồng của nhà cung cấp.
+1. **App-to-server:** the same `requestId` and payload for a call request return the same receipt without creating another job. The same key with different payload must be rejected.
+2. **Dispatcher-to-provider:** use a stable key for the same call intent if supported by the API, with scope and lifetime matching the provider's contract.
 
-Khi timeout, không lập tức đổi khóa rồi gọi tiếp. Cần tra cứu hoặc đối soát trạng thái nếu có thể; trong thời gian chưa rõ, giữ trạng thái `UNKNOWN` và ngăn việc tự động tạo chuỗi cuộc gọi mới. Nếu phải phát một cuộc gọi thực sự mới, thao tác đó cần được tính vào hạn mức tương ứng.
+On timeout, do not immediately swap keys and place another call. Query or reconcile status if possible; while uncertain, keep `UNKNOWN` status and prevent automatically spawning a chain of new calls. If a genuinely new call must be placed, it must count against the corresponding quotas.
 
-Không thể giả định mọi nhà cung cấp có cơ chế idempotency giống nhau. Nếu có khả năng gửi lặp, thiết kế phải chấp nhận và giới hạn tác động của cuộc gọi trùng, đồng thời vẫn giữ OTP dùng một lần và ngân sách xác minh chung.
+You cannot assume all providers share identical idempotency behavior. Where duplicate calls are possible, the design must tolerate and bound duplicate calls while preserving single-use OTPs and shared verification budgets.
 
-## 8. Callback là dữ liệu từ một ranh giới tin cậy khác
+## 8. Callbacks are data from another trust boundary
 
-Callback báo trạng thái cuộc gọi đi vào từ bên ngoài. Dùng HTTPS là cần thiết cho đường truyền nhưng không tự chứng minh request đến từ nhà cung cấp được phép.
+Call status callbacks arrive externally. HTTPS is necessary for transport security, but it does not by itself prove the request came from the authorized provider.
 
-Việc xử lý cần dựa trên cơ chế xác thực callback của nhà cung cấp, chẳng hạn kiểm tra chữ ký theo đúng dữ liệu và quy tắc chuẩn hóa mà API yêu cầu. Nếu chữ ký phụ thuộc vào raw body hoặc URL, cần giữ đúng dữ liệu gốc và cấu hình proxy, tên miền tin cậy; không xây URL kiểm tra chữ ký từ header tùy ý của người gửi.
+Processing must rely on the provider's callback authentication mechanism, such as verifying signatures over exact data and canonicalization rules required by the API. If the signature depends on the raw body or URL, preserve the exact original data and configure trusted proxies and domains; never construct the signature verification URL from untrusted sender-supplied headers.
 
-Sau bước xác thực, máy chủ vẫn cần:
+After authentication, the server must still:
 
-- Đối chiếu tài khoản nhà cung cấp, `providerCallId` và công việc gọi đã biết.
-- Ràng buộc với đúng tenant, challenge và phiên bản được lưu ở máy chủ.
-- Chống sự kiện trùng, replay và dữ liệu sai định dạng theo khả năng giao thức.
-- Xử lý callback tới muộn hoặc không đúng thứ tự mà không làm trạng thái bị lùi sai.
-- Giới hạn quyền của callback vào việc cập nhật chuyển phát và đối soát.
+- Match the provider account, `providerCallId`, and known call job.
+- Bind to the exact tenant, challenge, and version stored on the server.
+- Protect against duplicate events, replays, and malformed payloads within protocol capabilities.
+- Handle late or out-of-order callbacks without regressing state erroneously.
+- Restrict callback authority solely to delivery updates and reconciliation.
 
-Ví dụ, callback `RINGING` đến sau `COMPLETED` không nên làm giao diện quay lại trạng thái đang đổ chuông. Cách hợp nhất sự kiện phải theo ngữ nghĩa và định danh sự kiện của nhà cung cấp; khi mâu thuẫn có thể cần truy vấn trạng thái có thẩm quyền. Không áp dụng tùy tiện một thứ tự tuyến tính cho tất cả trạng thái của mọi API.
+For example, a `RINGING` callback arriving after `COMPLETED` should not revert the UI back to ringing. Event reconciliation must follow the provider's event semantics and identifiers; on conflicts, authoritative status polling may be required. Do not arbitrarily impose a linear order across all states of every API.
 
-Endpoint cung cấp nội dung đọc mã hoặc nhận phím từ IVR cũng cần được bảo vệ. Không chỉ bảo vệ callback trạng thái trong khi để nội dung OTP có thể được tải từ một URL công khai chứa mã trên query string.
+Endpoints serving text-to-speech scripts or receiving IVR keypresses must also be protected. Do not secure status callbacks while leaving OTP scripts downloadable from a public URL containing the code in a query string.
 
-Dù callback có chữ ký hợp lệ, nó vẫn không được quyền tự đổi mật khẩu, thay MFA hay tạo session đăng nhập. Một sự kiện chuyển phát được xác thực chỉ cho biết nguồn sự kiện là đáng tin trong phạm vi đó.
+Even with a valid signature, a callback must never be authorized to reset passwords, change MFA, or issue login sessions. An authenticated delivery event only proves the event source is trusted within that scope.
 
-## 9. Hiệu lực OTP và ngân sách xác minh dùng chung
+## 9. OTP validity and shared verification budgets
 
-Một chính sách minh họa cho cuộc gọi có thể gồm:
+An illustrative policy for voice calls might include:
 
-| Thành phần | Giá trị ví dụ |
+| Component | Example value |
 | --- | --- |
-| OTP | 6 chữ số ngẫu nhiên, giữ được chữ số 0 ở đầu |
-| Hiệu lực mã | 3 phút từ lúc phát, không vượt hạn cuối của luồng |
-| Hiệu lực luồng | 15 phút, không được kéo dài do cuộc gọi chậm |
-| Ngân sách xác minh | 5 phép kiểm tra trong luồng, cộng dồn qua các thế hệ mã |
-| Hạn mức khởi tạo cuộc gọi | Tối đa 2 ý định gọi trong 15 phút theo tài khoản và đích |
-| Khoảng chờ gọi lại | Ít nhất 90 giây, đồng thời phải còn các hạn mức khác |
+| OTP | 6 random digits, preserving leading zeros |
+| Code validity | 3 minutes from issuance, never exceeding flow expiration |
+| Flow validity | 15 minutes, never extended due to slow calls |
+| Verification budget | 5 verification checks per flow, cumulative across code generations |
+| Call initiation limit | Maximum 2 call intents in 15 minutes per account and destination |
+| Call-again cooldown | At least 90 seconds, subject to remaining quotas |
 
-Đây là ví dụ để học thiết kế, không phải cấu hình áp dụng cho mọi sản phẩm. Cần chọn giá trị theo rủi ro, trải nghiệm, khả năng hạ tầng và chi phí.
+These are design-learning examples, not universal configuration settings. Choose values based on risk, UX, infrastructure behavior, and cost.
 
-Khi người dùng chủ động yêu cầu cấp lại mã, có thể tạo thế hệ OTP mới và vô hiệu hóa thế hệ cũ trong một cập nhật nhất quán. Việc gửi lại ở tầng hạ tầng cho cùng công việc không nhất thiết là cấp mã mới: nếu dùng lại mã, nó vẫn giữ nguyên TTL và giới hạn cũ. Hai khái niệm cần được tách rõ trong dữ liệu và giao diện.
+When the user actively requests a code reissue, a new OTP generation can be created and the previous generation invalidated in one consistent update. Retrying delivery at the infrastructure layer for the same job does not necessarily mean issuing a new code: if reusing the code, it keeps the original TTL and limits. Both concepts must be clearly separated in data and UI.
 
-Mã được kiểm tra phải gắn với đúng tài khoản, luồng, mục đích và thế hệ. Mọi phép so sánh phải tiêu thụ ngân sách phía máy chủ theo cơ chế nguyên tử. Với một mã 6 chữ số phân bố đều, một giá trị được chấp nhận và 5 phỏng đoán khác nhau, xác suất đoán trúng là `5 / 1.000.000 = 0,0005%`. Rủi ro tăng khi tổng số phép thử hoặc số giá trị đồng thời được chấp nhận tăng.
+Verified codes must match the exact account, flow, purpose, and generation. Every comparison must atomically consume server-side verification budget. With a uniformly distributed 6-digit code, one accepted value, and 5 distinct guesses, the guessing probability is `5 / 1,000,000 = 0.0005%`. Risk increases as total attempts or simultaneously valid codes increase.
 
-Giới hạn chỉ theo luồng chưa đủ: cần ngân sách cộng dồn theo tài khoản và các phạm vi chống lạm dụng khác. Chuyển từ SMS sang thoại không được mặc nhiên cấp một tập lượt mới để đoán cùng mục tiêu khôi phục.
+Limiting only per flow is insufficient: cumulative budgets per account and other anti-abuse scopes are required. Switching from SMS to voice must not automatically grant a fresh set of attempts for guessing toward the same recovery target.
 
-Yêu cầu đúng mã ở lượt cuối còn được phép có thể thành công. Sau khi hết lượt hoặc hết hạn, không được so sánh trước rồi chấp nhận vì mã tình cờ đúng. Việc xác minh thành công, đổi trạng thái challenge và tạo kết quả ràng buộc phải được phối hợp để hai request đồng thời không tạo hai quyền khôi phục.
+Submitting the right code on the final allowed attempt may succeed. Once attempts or expiration are exhausted, do not compare first and accept simply because the code happened to match. Successful verification, challenge state transition, and grant issuance must be coordinated so two concurrent requests cannot produce two recovery grants.
 
-## 10. Chống quấy rối và tiêu hao chi phí
+## 10. Harassment and cost-drain prevention
 
-Endpoint nhận cuộc gọi có thể bị lạm dụng ngay cả khi kẻ tấn công không bao giờ đoán OTP. Vì thế, ngân sách cuộc gọi và ngân sách kiểm tra mã là hai lớp độc lập.
+Call initiation endpoints can be abused even if the attacker never guesses an OTP. Thus, call origination budgets and code verification budgets are two independent layers.
 
-Các phạm vi cần xem xét gồm tài khoản, số đích đã chuẩn hóa, luồng, nguồn yêu cầu, tenant, khu vực định tuyến và tổng dịch vụ. Một số đích được dùng cho nhiều tài khoản vẫn cần giới hạn tổng hợp phù hợp. Ngược lại, việc chặn cứng theo một IP dùng chung có thể ảnh hưởng nhiều người hợp lệ.
+Scopes to consider include account, normalized destination number, flow, request source, tenant, routing region, and service-wide totals. A destination shared across multiple accounts still needs appropriate aggregate limits. Conversely, hard-blocking a shared IP address can impact many legitimate users.
 
-Cơ chế kiểm soát có thể gồm:
+Controls may include:
 
-- Chỉ gọi tới kênh đã đăng ký đủ điều kiện, không nhận số đích hoặc URL điều khiển cuộc gọi tùy ý.
-- Giới hạn tần suất, số cuộc gọi đồng thời và số lần gọi lại.
-- Cho phép các tuyến và loại đích phù hợp; tránh khả năng gọi tới đích đặc biệt hoặc có chi phí bất thường ngoài chính sách.
-- Đặt ngân sách chi phí, cảnh báo và khả năng tạm dừng phát cuộc gọi khi có bất thường.
-- Giới hạn thử lại, kể cả khi tự chuyển nhà cung cấp hoặc đổi tuyến.
-- Theo dõi tỷ lệ không trả lời, thời lượng bất thường và nhiều tài khoản cùng nhắm một đích.
+- Calling only eligible registered channels; never accepting arbitrary destination numbers or call-control URLs.
+- Limiting rate, concurrent calls, and redial counts.
+- Allowing only appropriate routes and destination types; preventing calls to premium or unusually costly destinations outside policy.
+- Setting cost budgets, alerts, and the ability to pause call origination during anomalies.
+- Capping retries, including when failing over across providers or routes.
+- Monitoring no-answer rates, unusual call durations, and multiple accounts targeting the same destination.
 
-Không tự hoàn hạn mức chỉ vì người nghe không bắt máy: cuộc gọi vẫn có thể gây quấy rối hoặc phát sinh tài nguyên. Với lỗi xảy ra chắc chắn trước khi có tác dụng bên ngoài, có thể điều chỉnh giữ chỗ theo chính sách đã định; không hoàn khi trạng thái gọi còn chưa rõ.
+Do not automatically refund quotas simply because the recipient did not answer: unanswered calls can still cause harassment or consume resources. For errors confirmed to occur before any external side effect, reservation adjustments may follow defined policy; never refund when call status is unknown.
 
-Không khóa vĩnh viễn tài khoản hoặc thu hồi session chỉ vì ai đó đã yêu cầu quá nhiều cuộc gọi. Những hành động đó có thể biến một API khôi phục thành công cụ từ chối dịch vụ nhắm vào nạn nhân. Phản ứng cần giới hạn đúng hoạt động đang bị lạm dụng và cung cấp đường xử lý phù hợp cho người dùng hợp lệ.
+Do not permanently lock an account or revoke sessions just because someone requested too many calls. Such actions can turn a recovery endpoint into a denial-of-service tool targeting victims. Responses should constrain the abused activity while preserving viable paths for legitimate users.
 
-## 11. Sau khi xác minh mã
+## 11. After code verification
 
-OTP đúng chỉ hoàn tất một bằng chứng trong luồng. Tùy hành động và mức rủi ro, máy chủ còn có thể yêu cầu bằng chứng độc lập, thời gian chờ hoặc quy trình hỗ trợ có kiểm soát trước khi cho thay thông tin xác thực.
+A valid OTP only completes one piece of evidence in the flow. Depending on the action and risk level, the server may still require independent evidence, a waiting period, or a controlled support process before allowing credential changes.
 
-Quyền khôi phục được cấp sau khi đủ điều kiện cần:
+Recovery authority granted once prerequisites are met must be:
 
-- Gắn với đúng tài khoản và hành động, chẳng hạn đặt lại mật khẩu hoặc thay một yếu tố đã mất.
-- Có thời hạn ngắn, được kiểm tra ở phía máy chủ.
-- Được tiêu thụ một lần khi thực hiện hành động nhạy cảm.
-- Được bảo vệ khỏi log, liên kết bị rò rỉ và sử dụng lại ở luồng khác.
+- Bound to the exact account and action, such as password reset or replacing a lost factor.
+- Short-lived, enforced server-side.
+- Consumed once when performing the sensitive action.
+- Protected from logs, leaked links, and reuse across other flows.
 
-Không biến OTP qua thoại thành session có toàn bộ quyền rồi mới giới hạn ở giao diện. Việc kiểm tra quyền và áp dụng thay đổi phải diễn ra tại endpoint thực hiện hành động.
+Do not turn a voice OTP into a full-privilege session and restrict it only in the UI. Authorization checks and change enforcement must occur at the action-executing endpoint.
 
-Sau khi khôi phục thực sự hoàn tất, áp dụng chính sách xử lý session phù hợp: có thể thu hồi phiên hoặc refresh token cũ, vô hiệu hóa challenge và quyền khôi phục còn lại, rồi yêu cầu xác thực lại bằng thông tin mới. Nếu việc thu hồi nằm ở hệ thống khác, cần cơ chế thực thi và đối soát đáng tin cậy.
+Once recovery actually completes, apply appropriate session handling policy: old sessions or refresh tokens may be revoked, remaining challenges and recovery grants invalidated, and re-authentication with new credentials required. If revocation lives in another system, reliable execution and reconciliation mechanisms are needed.
 
-Thông báo qua các kênh đã đăng ký khác giúp phát hiện thay đổi trái phép. Không chỉ gửi thông báo tới số mới vừa được thêm. Nội dung thông báo cần có hướng dẫn xử lý khi người dùng không thực hiện hành động, đồng thời tránh tạo một liên kết hủy thay đổi thiếu bảo vệ mà bất kỳ ai cũng có thể kích hoạt.
+Notifications via other registered channels help detect unauthorized changes. Do not notify only a newly added number. Notification content should instruct users what to do if they did not perform the action, while avoiding unauthenticated cancellation links that anyone could trigger.
 
-## 12. Khả năng tiếp cận và phương án thay thế
+## 12. Accessibility and fallback options
 
-Cuộc gọi có thể giúp người dùng không nhận được SMS hoặc sử dụng thiết bị chỉ nhận thoại. Tuy nhiên, nó có thể không phù hợp với người khiếm thính, người đang ở nơi không thể nghe điện thoại hoặc người không còn tiếp cận được số.
+Voice calls can help users who do not receive SMS or use voice-only devices. However, they may be unsuitable for deaf or hard-of-hearing users, users in places where they cannot answer phone calls, or users who no longer have access to the number.
 
-Thiết kế trải nghiệm nên cho biết cuộc gọi đang được yêu cầu, khoảng chờ hợp lý và cách dùng phương án khác. Không khẳng định đã gửi thành công chỉ vì công việc vừa được đưa vào hàng đợi. Khi mã đã hết hạn trước khi người dùng nghe xong, hướng dẫn bắt đầu lại theo hạn mức còn lại thay vì kéo dài mã cũ.
+UX design should clearly communicate that a call is being requested, a reasonable wait time, and how to use alternatives. Never claim a call succeeded merely because the job entered a queue. When a code expires before the user finishes listening, guide them to restart within remaining quotas rather than extending the old code.
 
-Các phương án khác có thể là yếu tố đã đăng ký độc lập, mã dự phòng hoặc hỗ trợ theo quy trình. Không giải quyết vấn đề khả năng tiếp cận bằng cách vô hiệu hóa toàn bộ kiểm soát danh tính cho một nhóm người dùng. Cần cung cấp một cách chứng minh phù hợp với cùng mục tiêu bảo đảm.
+Alternatives can include independently registered factors, backup codes, or procedural support. Never solve accessibility issues by disabling identity controls entirely for a group of users. Provide an alternative verification path meeting the same assurance goals.
 
-## 13. Ví dụ thiết kế xuyên suốt
+## 13. End-to-end design example
 
-Linh mất thiết bị chứa ứng dụng xác thực nhưng vẫn nhận cuộc gọi ở số đã đăng ký từ trước trên một điện thoại khác. Giả sử chính sách của sản phẩm cho phép dùng thoại như một bằng chứng trong khôi phục và các tín hiệu hiện có không yêu cầu chặn kênh.
+Linh lost the device holding her authenticator app, but can still answer calls at her previously registered number on another phone. Assume product policy allows voice as one piece of recovery evidence and current signals do not require blocking the channel.
 
-1. Linh mở trang chính thức, bắt đầu luồng `F1` và chọn nhận cuộc gọi tới số đã che. Máy chủ lấy số đích từ hồ sơ kênh, không từ một trường số mới do client gửi.
-2. Máy chủ kiểm tra rủi ro, giữ chỗ hạn mức và tạo challenge `C1`, phiên bản `1`. Challenge và công việc gọi được lưu nhất quán.
-3. Bộ gửi kiểm tra lại thời hạn và phiên bản kênh, rồi yêu cầu nhà cung cấp gọi bằng một khóa ổn định. Phản hồi API bị timeout nên công việc được đánh dấu chưa rõ, không lập tức phát thêm cuộc gọi bằng khóa mới.
-4. Callback hợp lệ báo `ANSWERED`. Máy chủ cập nhật trạng thái chuyển phát; challenge vẫn `ACTIVE`.
-5. Linh nghe mã và nhập vào trình duyệt đã ràng buộc với `F1`. Endpoint xác minh kiểm tra TTL, phiên bản, mục đích và các ngân sách trước khi so sánh.
-6. OTP đúng làm challenge thành `VERIFIED`. Luồng tiếp tục kiểm tra các điều kiện bắt buộc cho việc thay MFA, rồi mới cấp quyền có phạm vi và dùng một lần.
-7. Sau khi thay yếu tố thành công, hệ thống xử lý session theo chính sách và gửi thông báo tới kênh thích hợp đã đăng ký.
+1. Linh opens the official page, starts flow `F1`, and selects receiving a call at the masked number. The server retrieves the destination number from the channel profile, not from a new number field sent by the client.
+2. The server checks risk, reserves quota, and creates challenge `C1`, generation `1`. The challenge and call job are persisted consistently.
+3. The dispatcher re-checks expiration and channel version, then calls the provider using a stable request key. The API response times out, so the job is marked unknown instead of immediately placing another call with a new key.
+4. A valid callback reports `ANSWERED`. The server updates delivery status; the challenge remains `ACTIVE`.
+5. Linh hears the code and enters it in the browser bound to `F1`. The verification endpoint checks TTL, version, purpose, and budgets before comparison.
+6. The valid OTP transitions the challenge to `VERIFIED`. The flow continues checking mandatory conditions for changing MFA before issuing a scoped, single-use grant.
+7. After replacing the factor successfully, the system handles sessions per policy and sends a notification to appropriate registered channels.
 
-Nếu ở bước 1 số điện thoại vừa thay đổi trong điều kiện đáng ngờ, quyết định có thể là tạm giữ hoặc chuyển sang bằng chứng khác. Nếu Linh cũng mất quyền tiếp cận thuê bao, yêu cầu gọi lại không giải quyết được vấn đề. Nếu hộp thư thoại trả lời ở bước 4, trạng thái `ANSWERED` vẫn không tạo ra quyền khôi phục.
+If in step 1 the phone number had recently changed under suspicious conditions, the decision might be to hold or require different evidence. If Linh also lost subscription access, requesting a redial would not solve the issue. If voicemail answered in step 4, the `ANSWERED` status still would not create recovery authority.
 
-## 14. Những tình huống cần kiểm chứng khi triển khai
+## 14. Scenarios to verify during implementation
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Required outcome |
 | --- | --- |
-| Client gửi số đích mới không thuộc kênh đủ điều kiện | Không phát cuộc gọi tới số tùy ý |
-| Kênh điện thoại đổi sau khi tạo công việc | Công việc cũ không tự chuyển sang số mới |
-| Hai request cùng một thao tác nhận cuộc gọi | Không tạo thêm công việc do xử lý lặp |
-| Nhà cung cấp timeout sau khi có thể đã nhận yêu cầu | Không tạo chuỗi gọi lại thiếu giới hạn |
-| Callback giả mạo hoặc sai tài khoản nhà cung cấp | Không cập nhật bản ghi cuộc gọi |
-| Callback trùng hoặc đến không đúng thứ tự | Không phát sinh tác dụng lặp hoặc trạng thái lùi sai |
-| Cuộc gọi đã trả lời, chưa có OTP đúng | Challenge chưa được xác minh |
-| Cuộc gọi đến sau khi luồng hết hạn | Không kéo dài luồng hoặc khôi phục mã cũ |
-| Gọi lại hoặc chuyển từ SMS sang thoại | Giữ ngân sách xác minh cộng dồn |
-| Hết hạn mức phát cuộc gọi | Không vượt giới hạn qua đổi nhà cung cấp |
-| Hai request đúng mã cùng lúc | Chỉ có một kết quả xác minh có hiệu lực theo thiết kế |
-| Cuộc gọi gây quấy rối tài khoản nạn nhân | Hạn chế kênh gọi mà không tự thu hồi phiên của nạn nhân |
-| Nhà cung cấp bật ghi âm hoặc chép lời | Bí mật và quyền truy cập được kiểm soát theo chính sách |
-| Người dùng không thể nghe điện thoại | Có đường khôi phục khác đáp ứng yêu cầu bảo đảm |
+| Client sends a new destination number outside eligible channels | No call placed to arbitrary number |
+| Phone channel changes after job creation | Old job does not silently redirect to new number |
+| Two requests for the same call action | No duplicate job created by retry handling |
+| Provider times out after potentially accepting request | Does not trigger unbounded retry call chains |
+| Forged callback or wrong provider account | Does not update call record |
+| Duplicate or out-of-order callbacks | No duplicate side effects or erroneous state regression |
+| Call answered without valid OTP submitted | Challenge remains unverified |
+| Call arrives after flow expires | Does not extend flow or revive old code |
+| Redialing or switching from SMS to voice | Preserves cumulative verification budget |
+| Call origination quota exhausted | Cannot bypass limits by switching providers |
+| Two concurrent requests submit the valid code | Only one valid verification outcome per design |
+| Calls harassing a victim's account | Throttles voice channel without auto-revoking victim sessions |
+| Provider enables recording or transcription | Secrets and access controlled per policy |
+| User cannot answer voice calls | Alternative recovery path meeting assurance requirements exists |
 
-Kênh thoại cần được đánh giá trên toàn bộ đường đi từ số đã đăng ký, quyết định phát cuộc gọi, hạ tầng chuyển phát và xác minh OTP đến quyền thay thông tin xác thực. Trạng thái cuộc gọi chỉ là một phần của đường đi đó; quyền khôi phục phải xuất phát từ bằng chứng và chính sách được thực thi ở phía máy chủ.
+The voice channel must be evaluated across the entire path from registered number, call origination decision, delivery infrastructure, and OTP verification through to credential modification authority. Call status is only one part of that path; recovery authority must derive from evidence and server-enforced policy.

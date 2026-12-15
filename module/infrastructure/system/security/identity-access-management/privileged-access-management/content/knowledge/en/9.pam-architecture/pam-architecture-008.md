@@ -1,450 +1,450 @@
-# Directory integration trong kiến trúc PAM
+# Directory integration in PAM architecture
 
-## 1. Tích hợp directory giải quyết vấn đề gì?
+## 1. What problem does directory integration solve?
 
-**Directory integration** là việc kết nối hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM) với nguồn quản lý danh tính, tài khoản, nhóm và các thuộc tính liên quan để hỗ trợ xác thực, đánh giá quyền và quản lý vòng đời truy cập.
+**Directory integration** connects a Privileged Access Management (PAM) system with authoritative sources of identities, accounts, groups, and related attributes to support authentication, authorization evaluation, and access lifecycle management.
 
-Directory thường cho biết một tài khoản tồn tại ở đâu, thuộc đối tượng nào, còn được phép hoạt động không và có những quan hệ thành viên nhóm nào. PAM sử dụng dữ liệu đó theo chính sách để quyết định ai được xem một đối tượng được quản lý, yêu cầu credential, mở phiên quản trị hoặc nhận quyền tạm thời.
+A directory typically tells you where an account exists, whom it belongs to, whether it remains active, and what group memberships it holds. PAM uses that data under policy to decide who can see a managed object, request credentials, open administrative sessions, or receive temporary privileges.
 
-Ví dụ, một kỹ sư được chuyển từ nhóm vận hành cơ sở dữ liệu sang đội phát triển. Việc thay đổi nhóm tại directory cần dẫn tới cập nhật quyền PAM phù hợp. Nếu PAM tiếp tục dùng dữ liệu cũ, kỹ sư có thể giữ quyền truy cập production sau khi nhu cầu công việc đã kết thúc.
+For example, an engineer transfers from database operations to a development team. The directory group change must drive corresponding PAM permission updates. If PAM keeps relying on stale data, the engineer may retain production access after the job need has ended.
 
-Tích hợp directory không chỉ là cấu hình một kết nối thành công. Một thiết kế đầy đủ phải làm rõ:
+Directory integration is more than configuring a successful connection. A complete design must clarify:
 
-1. Nguồn nào có thẩm quyền cho từng dữ liệu.
-2. Cách định danh đối tượng qua thay đổi tên và vòng đời.
-3. Cách ánh xạ nhóm hoặc thuộc tính sang quyền PAM.
-4. Cách phát hiện và truyền thay đổi tới điểm thực thi.
-5. Điều gì xảy ra khi dữ liệu thiếu, trễ hoặc không truy cập được.
-6. Bằng chứng nào chứng minh việc cấp và thu hồi đã thực sự có hiệu lực.
+1. Which source is authoritative for each piece of data.
+2. How objects are identified across renames and lifecycles.
+3. How groups or attributes map to PAM permissions.
+4. How changes are detected and propagated to enforcement points.
+5. What happens when data is missing, delayed, or unreachable.
+6. What evidence proves grants and revocations actually took effect.
 
-Phạm vi bài học gồm tài khoản quản trị, tài khoản dịch vụ và truy cập hạ tầng nhạy cảm. Mục tiêu là hỗ trợ kiểm kê quyền, least privilege, JIT/JEA, quản lý credential và giám sát phiên bằng danh tính có nguồn gốc rõ ràng.
+Lesson scope includes administrative accounts, service accounts, and sensitive infrastructure access. The goal is supporting privilege inventory, least privilege, JIT/JEA, credential management, and session monitoring using identities with clear provenance.
 
-## 2. Phân biệt các chức năng thường bị gộp chung
+## 2. Distinguishing functions often lumped together
 
-| Chức năng | Câu hỏi chính | Ví dụ kết quả |
+| Function | Core question | Example outcome |
 |---|---|---|
-| Xác thực | Chủ thể đang đăng nhập là ai? | Một danh tính đã được xác minh theo cơ chế tin cậy |
-| Tra cứu danh tính | Đối tượng có thuộc tính và trạng thái gì? | Owner, trạng thái tài khoản, định danh nguồn |
-| Phân giải thành viên nhóm | Chủ thể có quan hệ thành viên nào? | Thành viên trực tiếp hoặc quan hệ gián tiếp đã được xác định |
-| Đồng bộ | Dữ liệu nào cần được sao chép hoặc cập nhật? | Bản ghi người dùng, nhóm, trạng thái và quan hệ |
-| Provisioning | Tài khoản hoặc liên kết nào cần được tạo, sửa, vô hiệu hóa? | Tài khoản PAM được tạo hoặc ngừng sử dụng |
-| Ủy quyền | Chủ thể được phép làm gì trong bối cảnh cụ thể? | Cho phép yêu cầu phiên với một role tại một target |
-| Thực thi | Điều kiện nào được áp dụng tại đích? | Gán quyền tạm, mở gateway hoặc từ chối kết nối |
+| Authentication | Who is the principal logging in? | An identity verified under a trust mechanism |
+| Identity lookup | What attributes and status does the object have? | Owner, account status, source identifier |
+| Group membership resolution | What membership links does the principal have? | Resolved direct or indirect memberships |
+| Synchronization | Which data must be copied or updated? | User records, groups, status, and relationships |
+| Provisioning | Which accounts or links must be created, modified, or disabled? | PAM account created or deactivated |
+| Authorization | What may the principal do in a specific context? | Allowed to request a session with a role on a target |
+| Enforcement | Which constraints apply at the target? | Assign temporary rights, open gateway, or deny connection |
 
-Các chức năng có thể được một sản phẩm tích hợp chung, nhưng chúng có cơ chế và bằng chứng khác nhau.
+Functions may be bundled in one product, yet they carry distinct mechanisms and evidence.
 
-Một người đăng nhập thành công chưa chắc được mở phiên quản trị. Một tài khoản đã được đồng bộ vào PAM chưa chắc có quyền đọc secret. Một nhóm xuất hiện trong directory chưa chắc đủ điều kiện dùng làm nhóm cấp quyền.
+Someone logging in successfully is not necessarily allowed to open an admin session. An account synced into PAM is not necessarily authorized to read secrets. A group appearing in the directory is not automatically eligible to serve as a privilege-granting group.
 
-Tương tự, việc PAM vô hiệu hóa tài khoản nội bộ chưa chứng minh các phiên quản trị, credential đã cấp hoặc quyền tại hệ thống đích đã được thu hồi.
+Similarly, PAM disabling an internal account does not prove active admin sessions, issued credentials, or target-side privileges have been revoked.
 
-## 3. Directory, identity provider và giao thức có vai trò khác nhau
+## 3. Directory, identity provider, and protocols serve different roles
 
-Một directory quản lý đối tượng và quan hệ danh tính. Một identity provider cung cấp cơ chế xác thực và bằng chứng danh tính cho ứng dụng theo mô hình tin cậy. Hai vai trò có thể cùng dựa trên một nền tảng, nhưng không nên coi là một chức năng duy nhất.
+A directory manages identity objects and relationships. An identity provider supplies authentication mechanisms and identity proofs to applications under a trust model. Both roles may sit on one platform, yet should not be treated as a single function.
 
-Một số nhóm cơ chế thường gặp:
+Common mechanism groups:
 
-| Cơ chế | Mục đích có thể phục vụ | Giới hạn cần làm rõ |
+| Mechanism | Purpose it can serve | Limitations to clarify |
 |---|---|---|
-| LDAP và các cơ chế bảo vệ kết nối tương ứng | Tra cứu đối tượng, nhóm hoặc xác thực theo khả năng triển khai | Không tự mang đầy đủ ngữ nghĩa phê duyệt hay quyền PAM |
-| SAML hoặc OpenID Connect qua identity provider | Đăng nhập liên kết và truyền thông tin danh tính | Claim nhóm có thể không đầy đủ hoặc không phản ánh thay đổi ngay |
-| SCIM hoặc API provisioning | Quản lý vòng đời tài khoản và thuộc tính | Không phải bằng chứng xác thực tương tác cho từng phiên |
-| API hoặc connector đồng bộ riêng | Đọc trạng thái, quan hệ, thay đổi từ nguồn | Phụ thuộc phạm vi quyền và ngữ nghĩa của từng nguồn |
+| LDAP and corresponding transport-security mechanisms | Look up objects, groups, or authenticate depending on deployment | Does not inherently carry approval semantics or PAM permissions |
+| SAML or OpenID Connect via identity provider | Federated login and passing identity assertions | Group claims may be incomplete or lag behind real-time changes |
+| SCIM or provisioning APIs | Manage account and attribute lifecycles | Not interactive per-session authentication proof |
+| Dedicated sync APIs or connectors | Read status, relationships, and changes from sources | Depends on permission scope and semantics of each source |
 
-Không thể thay một chức năng bằng tên giao thức. Chẳng hạn, có đăng nhập liên kết không đồng nghĩa đã có quy trình xóa quyền khi nhân sự nghỉ việc.
+You cannot substitute a protocol name for a function. For instance, having federated login does not mean an offboarding de-provisioning workflow exists.
 
-Cần xác định cơ chế nào phụ trách xác thực, cơ chế nào cung cấp trạng thái tài khoản, cơ chế nào cho biết thành viên nhóm và cơ chế nào thực thi thay đổi tại PAM.
+Identify which mechanism handles authentication, which provides account status, which supplies group memberships, and which enforces changes in PAM.
 
-## 4. Kiến trúc tham chiếu
+## 4. Reference architecture
 
 ~~~mermaid
 flowchart LR
-    H["Nguồn quản trị nhân sự hoặc owner dịch vụ"] -->|Sự kiện vòng đời| D["Directory"]
-    D -->|Đối tượng, nhóm, trạng thái| C["Connector hoặc bộ đồng bộ"]
-    D -->|Dữ liệu danh tính theo kiến trúc| I["Identity provider"]
-    U["Người dùng hoặc workload"] -->|Xác thực| I
-    I -->|Bằng chứng danh tính| P["PAM: xác thực và chính sách"]
-    C -->|Dữ liệu có nguồn gốc và độ mới| P
-    M["Ánh xạ role và phạm vi tài nguyên"] --> P
-    P -->|Cấp credential hoặc quyền tạm| V["Vault, broker hoặc điểm thực thi"]
-    P -->|Mở hoặc quản lý phiên| G["Gateway quản trị"]
-    G --> T["Hệ thống đích"]
+    H["HR governance or service owner source"] -->|Lifecycle events| D["Directory"]
+    D -->|Objects, groups, status| C["Connector or sync engine"]
+    D -->|Identity data per architecture| I["Identity provider"]
+    U["User or workload"] -->|Authenticate| I
+    I -->|Identity proof| P["PAM: authentication and policy"]
+    C -->|Data with provenance and freshness| P
+    M["Role mapping and resource scope"] --> P
+    P -->|Issue credential or temporary access| V["Vault, broker, or enforcement point"]
+    P -->|Open or manage session| G["Administrative gateway"]
+    G --> T["Target system"]
     V --> T
-    C --> A["Audit và giám sát"]
+    C --> A["Audit and monitoring"]
     P --> A
     T --> A
 ~~~
 
-Đây là mô hình logic. Không phải mọi triển khai đều cần tất cả các thành phần hay cùng một đường truyền dữ liệu.
+This is a logical model. Not every deployment needs every component or identical data flow paths.
 
-Các ranh giới tin cậy cần được xác định:
+Trust boundaries to define:
 
-- Connector tin nguồn directory nào và được đọc phạm vi nào.
-- PAM tin issuer nào khi nhận bằng chứng danh tính.
-- Định danh trong bằng chứng được nối với bản ghi directory bằng cách nào.
-- Chính sách PAM nào biến dữ liệu nhóm thành quyền.
-- Thành phần nào quản lý credential, grant và phiên sau khi quyết định được cho phép.
-- Thành phần nào xác nhận kết quả tại đích.
+- Which directory sources the connector trusts and which scope it may read.
+- Which issuers PAM trusts when accepting identity proofs.
+- How identifiers in proofs correlate to directory records.
+- Which PAM policies turn group data into permissions.
+- Which components manage credentials, grants, and sessions once allowed.
+- Which components confirm outcomes at the target.
 
-Nếu directory hoặc tài khoản quản trị directory bị xâm phạm, kẻ tấn công có thể sửa dữ liệu đầu vào của quyết định PAM. Kết nối được mã hóa và connector chỉ đọc không loại bỏ rủi ro từ một nguồn dữ liệu bị thao túng.
+If the directory or a directory admin account is compromised, attackers can alter inputs to PAM decisions. Encrypted connections and read-only connectors do not eliminate risks from a tampered data source.
 
-## 5. Xác định nguồn có thẩm quyền
+## 5. Establishing authoritative sources
 
-### 5.1. Không dùng một nguồn cho mọi loại sự thật
+### 5.1. Do not use one source for every kind of truth
 
-Một mô hình trách nhiệm có thể là:
+A responsibility model might look like:
 
-| Dữ liệu | Nguồn có thẩm quyền trong thiết kế giả định |
+| Data | Authoritative source in hypothetical design |
 |---|---|
-| Tình trạng nhân sự | Quy trình nhân sự đã được quản trị |
-| Trạng thái tài khoản đăng nhập | Directory hoặc nền tảng danh tính |
-| Quan hệ thành viên nhóm | Nguồn quản lý nhóm tương ứng |
-| Owner và mục đích tài khoản dịch vụ | Danh mục dịch vụ hoặc quy trình quản trị ứng dụng |
-| Role, phạm vi và điều kiện PAM | Chính sách PAM đã được phê duyệt |
-| Quyền hiệu lực trên tài nguyên | Cấu hình và cơ chế ủy quyền tại đích |
-| Phiên đang hoạt động | Gateway hoặc hệ thống đích có thẩm quyền |
+| Personnel status | Governed HR workflow |
+| Login account status | Directory or identity platform |
+| Group memberships | Corresponding group management source |
+| Service account owner and purpose | Service catalog or app governance workflow |
+| PAM roles, scope, and conditions | Approved PAM policy |
+| Effective permissions on resources | Target-side configuration and authorization mechanism |
+| Active sessions | Authoritative gateway or target system |
 
-Bảng trên là ví dụ phân công, không phải quy tắc bắt buộc cho mọi tổ chức. Điều cần có là quyền sở hữu dữ liệu rõ ràng và cách giải quyết mâu thuẫn.
+This table is an example division of duties, not a mandatory rule for all organizations. What is essential is clear data ownership and conflict-resolution rules.
 
-Một trường department có thể hỗ trợ phân loại, nhưng không nên tự trở thành bằng chứng đủ để cấp quyền quản trị nếu ai cũng có thể sửa trường đó.
+A department field can aid classification, yet should not suffice as proof to grant administrative access if anyone can edit that field.
 
-### 5.2. Quy định cách xử lý mâu thuẫn
+### 5.2. Define conflict resolution rules
 
-Giả sử nhân sự đã đánh dấu nghỉ việc nhưng tài khoản directory chưa bị vô hiệu hóa. Thiết kế cần chỉ rõ quy trình nào xử lý khoảng trễ và tín hiệu nào có thể chặn truy cập ngay.
+Suppose HR marks someone terminated while the directory account is not yet disabled. Designs must specify which process closes that gap and which signal can block access immediately.
 
-Không nên để từng connector tự lựa chọn dữ liệu có lợi nhất để tiếp tục cấp quyền. Các quyết định có ảnh hưởng đặc quyền cần dựa trên quy tắc đã được thống nhất.
+Do not let individual connectors pick whichever data is most permissive to keep granting access. Privilege-affecting decisions must follow agreed rules.
 
-### 5.3. Thuộc tính phải đi kèm nguồn và độ mới
+### 5.3. Attributes must carry provenance and freshness
 
-Một giá trị như active=true không đủ nếu không biết:
+A value like `active=true` is insufficient without knowing:
 
-- Giá trị thuộc đối tượng nào và nguồn nào.
-- Lần cuối được xác minh khi nào.
-- Phạm vi nào của quá trình đồng bộ đã hoàn tất.
-- Có lỗi hoặc giới hạn nào làm kết quả không đầy đủ.
+- Which object and source it belongs to.
+- When it was last verified.
+- Which scope of the sync completed.
+- Whether errors or limits made results incomplete.
 
-Một lượt sync thành công cho người dùng không chứng minh nhóm và quan hệ thành viên cũng đã được cập nhật thành công.
+A successful user sync does not prove groups and memberships updated cleanly as well.
 
-## 6. Định danh ổn định và liên kết tài khoản
+## 6. Stable identifiers and account linking
 
-### 6.1. Không dùng tên hiển thị làm khóa quyền
+### 6.1. Do not use display names as permission keys
 
-Tên đăng nhập, email, đường dẫn đối tượng và tên nhóm có thể thay đổi. Một tên cũ cũng có thể được cấp lại cho một đối tượng mới.
+Usernames, emails, object paths, and group names can change. Old names can also be reassigned to new objects.
 
-Nên dùng khóa tham chiếu kết hợp nguồn danh tính với định danh đối tượng phù hợp của nguồn:
+Use a reference key combining the identity source with an appropriate source object ID:
 
 ~~~text
 principal_key = directory_id + source_object_id
 group_key     = directory_id + source_group_object_id
 ~~~
 
-Tính ổn định của định danh phải được kiểm tra theo loại directory và vòng đời thực tế. Không mặc định mọi thuộc tính mang tên ID đều không đổi trong mọi hoạt động di chuyển hay khôi phục.
+Identifier stability must be verified against directory type and real lifecycles. Do not assume every attribute named ID remains immutable across migrations or restorations.
 
-### 6.2. Đổi tên khác với xóa rồi tạo lại
+### 6.2. Rename vs. delete-and-recreate
 
-Nếu một nhóm được đổi tên nhưng vẫn là cùng đối tượng nguồn, ánh xạ theo định danh ổn định có thể được giữ theo chính sách.
+If a group is renamed while remaining the same source object, mappings keyed by stable ID can be preserved per policy.
 
-Nếu nhóm bị xóa rồi một nhóm mới được tạo với cùng tên, đó là một đối tượng mới. Không tự gán quyền của nhóm cũ cho nhóm mới chỉ vì tên trùng.
+If a group is deleted and a new group is created with the same name, that is a new object. Never automatically assign the old group's privileges to the new group merely because names match.
 
-Lịch sử nên giữ được:
-
-~~~text
-Đối tượng cũ
-  → ánh xạ quyền đã áp dụng
-  → thời điểm xóa hoặc ngừng hiệu lực
-  → việc thu hồi liên quan.
-
-Đối tượng mới cùng tên
-  → định danh nguồn mới
-  → đánh giá và ánh xạ mới theo thẩm quyền.
-~~~
-
-### 6.3. Liên kết người dùng và tài khoản quản trị
-
-Một người có thể có tài khoản làm việc thông thường, tài khoản quản trị và tài khoản quản trị khẩn cấp riêng. Cần giữ liên kết có kiểm soát giữa người chịu trách nhiệm và các tài khoản.
-
-Không suy ra liên kết chỉ bằng cách bỏ hậu tố “-admin” khỏi tên. Cách đặt tên có thể sai, trùng hoặc thay đổi.
-
-Tài khoản dịch vụ cũng không nên được coi như tài khoản nhân sự chỉ vì có thuộc tính owner là một cá nhân. Khi owner nghỉ việc, cần chuyển trách nhiệm và đánh giá quyền của dịch vụ; không mặc định mọi dịch vụ phải bị tắt theo cùng một luồng.
-
-### 6.4. Tránh ghép nhầm danh tính giữa nhiều nguồn
-
-Hai directory có thể có cùng tên đăng nhập. Một issuer mới có thể phát hành cùng giá trị subject như issuer cũ.
-
-Phải ràng buộc định danh với nguồn và phạm vi tin cậy. Nếu kết quả liên kết không rõ ràng, không chọn đối tượng đầu tiên hoặc dùng tài khoản có quyền rộng nhất làm phương án dự phòng.
-
-## 7. Thiết kế ánh xạ nhóm sang quyền PAM
-
-### 7.1. Tách nhóm nguồn khỏi role hiệu lực
-
-Một ánh xạ nên cho biết:
+History should preserve:
 
 ~~~text
-Nhóm nguồn đã xác định
-  → role PAM
-  → tập tài nguyên
-  → hành động được phép
-  → điều kiện bổ sung
-  → giới hạn thời gian hoặc phiên
-  → phiên bản và người phê duyệt.
+Old object
+  → applied privilege mappings
+  → deletion or deactivation timestamp
+  → related revocations.
+
+New object with same name
+  → new source identifier
+  → fresh evaluation and mapping per authority.
 ~~~
 
-Ví dụ, thành viên nhóm vận hành cơ sở dữ liệu có thể được phép yêu cầu một phiên chẩn đoán production. Điều đó không nhất thiết cho phép đọc mật khẩu quản trị, sửa cấu hình vault hoặc cấp quyền cho người khác.
+### 6.3. Linking users and administrative accounts
 
-Các quyền nên được tách theo chức năng: xem metadata, yêu cầu truy cập, phê duyệt, đọc hoặc sử dụng credential, quản trị policy và xem bằng chứng phiên.
+One person may have a standard work account, an administrative account, and a separate emergency admin account. Maintain controlled linkage between the accountable human and those accounts.
 
-### 7.2. Không tự đồng bộ mọi nhóm thành role
+Never infer links solely by stripping a "-admin" suffix from names. Naming conventions can be wrong, collide, or change.
 
-Nếu mọi nhóm được nhìn thấy đều tự tạo quyền PAM, việc tạo một nhóm ở directory có thể trở thành đường cấp quyền đặc quyền ngoài quy trình.
+Service accounts should also not be treated like human accounts merely because an owner attribute names an individual. When an owner leaves, transfer accountability and review the service's privileges; do not automatically disable all services through the same offboarding flow.
 
-Nên có danh sách ánh xạ được quản trị và chủ thể có quyền phê duyệt. Những nhóm có thể cấp quyền quản trị PAM cần được bảo vệ nghiêm ngặt vì chúng tác động tới chính cơ chế kiểm soát.
+### 6.4. Avoiding cross-source identity collisions
 
-### 7.3. Thẩm quyền sửa nhóm là thẩm quyền cấp quyền gián tiếp
+Two directories may share identical usernames. A new issuer might emit the same subject value as an old issuer.
 
-Nếu một nhóm được ánh xạ tới role production, người có thể thêm thành viên vào nhóm đó có ảnh hưởng tới quyền production.
+Bind identifiers to source and trust scope. If linkage results are ambiguous, never pick the first match or fall back to the broadest-privilege account.
 
-Cần kiểm tra:
+## 7. Designing group-to-PAM-permission mappings
 
-- Ai sửa thành viên nhóm.
-- Ai đổi owner hoặc quyền quản lý nhóm.
-- Có cơ chế tự phục vụ tham gia nhóm không.
-- Có tự động hóa nào sửa nhóm từ nguồn khác không.
-- Có bằng chứng và cảnh báo cho thay đổi nhạy cảm không.
+### 7.1. Separate source groups from effective roles
 
-Quyền tại directory và quyền quản trị policy PAM cần được đánh giá cùng nhau. Chỉ bảo vệ giao diện PAM sẽ bỏ sót đường cấp quyền qua nhóm nguồn.
-
-### 7.4. Xử lý xung đột role có quy tắc
-
-Một người có thể thuộc nhiều nhóm. Tổ chức cần quy định cách kết hợp quyền, các điều kiện cấm, phân tách nhiệm vụ và xung đột lợi ích.
-
-Không mặc định hợp của mọi nhóm luôn là kết quả được phép. Một tài khoản bị vô hiệu hóa không nên tiếp tục được cấp quyền chỉ vì còn thuộc một nhóm cho phép.
-
-## 8. Nhóm lồng nhau và tính đầy đủ của quan hệ thành viên
-
-### 8.1. Thành viên trực tiếp khác với thành viên gián tiếp
-
-Ví dụ:
+A mapping should specify:
 
 ~~~text
-Người dùng An
-  → Nhóm SRE khu vực
-  → Nhóm Vận hành production
-  → Role PAM production-operator
+Identified source group
+  → PAM role
+  → resource set
+  → permitted actions
+  → additional conditions
+  → time or session bounds
+  → version and approver.
 ~~~
 
-Nếu policy cho phép mở rộng nhóm lồng nhau, An có thể được xét theo đường quan hệ trên. Nếu policy chỉ xét thành viên trực tiếp, kết quả sẽ khác.
+For example, members of a database operations group may request a production diagnostic session. That does not necessarily allow reading admin passwords, editing vault configs, or granting access to others.
 
-Cần ghi rõ loại quan hệ được sử dụng. Không để cấu hình mặc định không được hiểu rõ quyết định phạm vi đặc quyền.
+Permissions should separate by function: view metadata, request access, approve, read or use credentials, administer policies, and view session evidence.
 
-### 8.2. Kiểm soát việc mở rộng quan hệ
+### 7.2. Do not auto-sync every group into a role
 
-Khi phân giải nhóm, cần xác định:
+If every visible group automatically creates PAM privileges, creating a directory group becomes an out-of-band path to privileged access.
 
-- Loại nhóm đủ điều kiện cho quyết định truy cập.
-- Có xét nhóm lồng nhau hay không.
-- Giới hạn phạm vi directory hoặc miền tin cậy.
-- Cách phát hiện chu trình và giới hạn xử lý.
-- Cách xử lý nhóm không đọc được hoặc kết quả bị giới hạn.
-- Có cho phép quan hệ qua nhiều nguồn hay không.
+Maintain a governed mapping list with authorized approvers. Groups capable of granting PAM administration rights require strict protection because they affect the control plane itself.
 
-Một truy vấn trả về một phần danh sách không được coi là kết quả đầy đủ. Lỗi phân trang hoặc lỗi phân giải nhóm con cần làm thay đổi trạng thái chất lượng dữ liệu.
+### 7.3. Authority to edit groups is indirect privilege-granting authority
 
-### 8.3. Claim nhóm trong token không luôn là toàn bộ sự thật
+If a group maps to a production role, anyone who can add members to that group influences production privileges.
 
-Thông tin nhóm trong bằng chứng đăng nhập có thể là ảnh chụp tại thời điểm phát hành. Tùy cơ chế, danh sách có thể bị giới hạn, được thay bằng tham chiếu hoặc không chứa quan hệ mà PAM cần.
+Check:
 
-Chữ ký hợp lệ chứng minh dữ liệu đến từ issuer được tin cậy theo cơ chế xác minh; nó không tự chứng minh danh sách nhóm là đầy đủ hay còn mới tại thời điểm quyết định.
+- Who edits group membership.
+- Who changes group owners or management rights.
+- Whether self-service group join exists.
+- Whether automation modifies groups from another source.
+- Whether evidence and alerts cover sensitive changes.
 
-Thiết kế cần xác định khi nào dùng claim, khi nào cần tra cứu bổ sung và điều gì xảy ra nếu không thể xác minh điều kiện bắt buộc.
+Directory permissions and PAM policy-admin permissions must be evaluated together. Protecting only the PAM UI misses privilege escalation via source groups.
 
-## 9. Bảo vệ kết nối và tài khoản connector
+### 7.4. Resolve role conflicts with explicit rules
 
-### 9.1. Bảo vệ đường truyền và xác minh máy chủ
+One user may belong to multiple groups. Organizations must define how privileges combine, prohibitions, separation of duties, and conflicts of interest.
 
-Kết nối tới directory phải sử dụng cơ chế bảo mật phù hợp với giao thức và triển khai. Cần xác minh danh tính máy chủ, chuỗi tin cậy và tên đích theo cấu hình.
+Do not assume the union of all groups is always permitted. A disabled account must not keep receiving access merely because it remains inside an allow group.
 
-Nếu dùng một cơ chế nâng cấp kết nối sang bảo mật, cần bảo đảm yêu cầu bảo mật được đáp ứng trước khi gửi dữ liệu nhạy cảm. Không tự tiếp tục qua kênh không được bảo vệ khi bước nâng cấp thất bại.
+## 8. Nested groups and membership completeness
 
-Không vô hiệu hóa kiểm tra chứng thư chỉ để khắc phục nhanh lỗi kết nối. Quy trình vận hành cần xử lý vòng đời chứng thư và trust configuration.
+### 8.1. Direct membership vs. indirect membership
 
-### 9.2. Connector chỉ có quyền cần thiết
+Example:
 
-Một connector chỉ đọc người dùng và nhóm thường không cần quyền quản trị toàn directory.
+~~~text
+User An
+  → Regional SRE group
+  → Production Operations group
+  → PAM role production-operator
+~~~
 
-Nên tách danh tính dùng để:
+If policy allows nested group expansion, An may be evaluated via that chain. If policy checks only direct membership, the outcome differs.
 
-- Đọc và đồng bộ dữ liệu danh tính.
-- Thay đổi thành viên nhóm phục vụ JIT nếu có.
-- Quản lý credential đặc quyền.
-- Quản trị cấu hình tích hợp.
+Document explicitly which relationship type is used. Never let poorly understood defaults govern privileged access scope.
 
-Sự tách biệt giúp giới hạn ảnh hưởng và phân biệt hành động đọc với hành động tạo quyền.
+### 8.2. Controlling relationship expansion
 
-### 9.3. Credential connector cũng thuộc phạm vi PAM
+When resolving groups, specify:
 
-Nếu connector dùng mật khẩu hoặc khóa, credential đó cần owner, phạm vi quyền, bảo vệ lưu trữ, rotation và phương án phục hồi.
+- Which group types qualify for access decisions.
+- Whether nested groups are evaluated.
+- Directory or trust-domain scope limits.
+- Cycle detection and processing depth/limits.
+- Handling unreadable groups or truncated results.
+- Whether cross-source memberships are permitted.
 
-Cần tránh vòng phụ thuộc: connector cần đăng nhập directory để lấy credential, nhưng PAM cần chính connector đó để cho phép thao tác phục hồi. Kiến trúc phải có đường phục hồi đã được quản trị cho tình huống này.
+A query returning a partial list must never be treated as complete. Pagination failures or child-group resolution failures must downgrade data-quality status.
 
-### 9.4. Giới hạn truy vấn và bảo vệ đầu vào
+### 8.3. Group claims inside tokens are not always the whole truth
 
-Phạm vi tra cứu phải được cấu hình rõ. Không nối trực tiếp dữ liệu do người dùng nhập vào biểu thức truy vấn mà không xử lý phù hợp với cú pháp đang dùng.
+Group information inside login tokens can be a point-in-time snapshot from issuance. Depending on mechanism, the list may be truncated, replaced with references, or omit relationships PAM requires.
 
-Việc mã hóa giá trị cho một bộ lọc và cho một định danh đường dẫn có thể khác nhau. Nên dùng API hoặc thư viện hỗ trợ xây truy vấn an toàn thay vì ghép chuỗi tùy ý.
+A valid signature proves data came from a trusted issuer under the verification setup; it does not prove the group list is complete or fresh at decision time.
 
-Nếu connector có thể theo tham chiếu sang nguồn khác, cần biết ranh giới tin cậy và chính sách kết nối tương ứng. Một kết quả phân giải không nên tự mở rộng quyền truy cập mạng hay nguồn tin cậy ngoài phạm vi đã duyệt.
+Designs must specify when claims suffice, when extra lookups are needed, and what happens if mandatory conditions cannot be verified.
 
-## 10. Đồng bộ, sự kiện và đối soát
+## 9. Protecting connections and connector accounts
 
-### 10.1. Các cách nhận thay đổi
+### 9.1. Transport security and server verification
 
-| Cách tiếp cận | Điểm mạnh | Điều cần thiết kế |
+Directory connections must use security mechanisms suited to the protocol and deployment. Verify server identity, trust chains, and target hostnames per configuration.
+
+If using a mechanism that upgrades a connection to secure transport, ensure security requirements are met before sending sensitive data. Never silently fall back to an unprotected channel if the upgrade fails.
+
+Do not disable certificate checks merely as a quick fix for connection errors. Operational procedures must handle certificate lifecycles and trust configuration.
+
+### 9.2. Connectors hold only needed permissions
+
+A connector that only reads users and groups rarely needs full directory administration rights.
+
+Separate identities used to:
+
+- Read and sync identity data.
+- Modify group memberships for JIT if applicable.
+- Manage privileged credentials.
+- Administer integration configuration.
+
+Separation limits blast radius and distinguishes read actions from privilege-creating actions.
+
+### 9.3. Connector credentials fall inside PAM scope too
+
+If a connector uses a password or key, that credential needs an owner, scoped permissions, protected storage, rotation, and a recovery plan.
+
+Avoid circular dependencies: a connector needs to log into the directory to fetch credentials, while PAM needs that very connector to authorize recovery operations. The architecture must have a governed recovery path for this scenario.
+
+### 9.4. Query scoping and input protection
+
+Lookup scopes must be explicitly configured. Never concatenate user-supplied data directly into query expressions without proper escaping/handling for the syntax in use.
+
+Encoding rules for filter values and distinguished-path identifiers can differ. Use APIs or libraries that build safe parameterized queries rather than arbitrary string concatenation.
+
+If a connector can follow referrals to other sources, know the trust boundaries and corresponding connection policies. A resolution result must not automatically expand network reach or trusted sources beyond approved scope.
+
+## 10. Synchronization, events, and reconciliation
+
+### 10.1. Ways to receive changes
+
+| Approach | Strength | Design considerations |
 |---|---|---|
-| Đồng bộ toàn bộ phạm vi | Có thể đối soát trạng thái hiện tại | Tải, thời gian chạy, dữ liệu không đọc được |
-| Đồng bộ thay đổi | Giảm lượng dữ liệu cần xử lý | Mốc tiếp tục, mất sự kiện, thay đổi vượt thời gian lưu |
-| Sự kiện gần thời điểm thay đổi | Có thể giảm độ trễ phát hiện | Giao trùng, giao muộn, sai thứ tự hoặc mất kết nối |
-| Tra cứu tại thời điểm quyết định | Kiểm tra điều kiện gần lúc cấp quyền | Độ trễ, tính sẵn sàng, phạm vi và tính nhất quán nguồn |
+| Full-scope sync | Reconciles current state | Load, runtime, unreadable objects |
+| Delta/change sync | Reduces data volume | Resume markers, missed events, changes older than retention |
+| Near-real-time events | Can lower detection lag | Duplicate delivery, late arrival, out-of-order, disconnects |
+| Decision-time lookup | Checks conditions close to grant | Latency, availability, scope, source consistency |
 
-Không có cơ chế nào tự loại bỏ nhu cầu đối soát. Sự kiện có thể bị thiếu; một lượt quét có thể không hoàn tất; một lần đọc có thể tới bản sao chưa cập nhật.
+No single mechanism eliminates the need for reconciliation. Events can drop; scans can fail mid-run; reads can hit stale replicas.
 
-### 10.2. Trạng thái đồng bộ cần đủ chi tiết
+### 10.2. Sync status needs sufficient granularity
 
-Nên phân biệt:
-
-~~~text
-Lần chạy được bắt đầu
-  ≠ truy vấn đã hoàn tất
-  ≠ mọi trang đã đọc được
-  ≠ quan hệ nhóm đã phân giải đầy đủ
-  ≠ thay đổi đã được áp dụng vào PAM
-  ≠ quyền tại đích đã được cập nhật.
-~~~
-
-Ghi last_sync_success toàn cục có thể che khuất lỗi ở một nhóm nhạy cảm. Độ mới cần được đánh giá theo nguồn, loại dữ liệu và phạm vi liên quan tới quyết định.
-
-### 10.3. Không diễn giải lỗi đọc thành hành động vòng đời
-
-Nếu không đọc được một đối tượng do timeout hoặc quyền connector bị thay đổi, không nên tự kết luận đối tượng đã bị xóa.
-
-Tương tự, không được coi một danh sách nhóm bị thiếu do lỗi là danh sách chắc chắn đầy đủ. Cần giữ trạng thái unknown hoặc incomplete để chính sách xử lý.
-
-Cơ chế xác nhận xóa, mất phạm vi quản lý hoặc ngừng hiệu lực phải được thiết kế theo nguồn dữ liệu. Không dùng một kết quả truy vấn rỗng không rõ nguyên nhân để thực hiện thay đổi hàng loạt không được kiểm soát.
-
-### 10.4. Đồng bộ phải xử lý yêu cầu lặp lại
-
-Một sự kiện có thể được giao nhiều lần. Áp dụng lại cùng thay đổi không nên tạo nhiều tài khoản, nhiều grant hoặc nhiều liên kết quyền.
-
-Cần giữ định danh nguồn, mốc xử lý phù hợp và lịch sử lỗi để có thể chạy lại có kiểm soát. Nếu dùng phiên bản hoặc thứ tự sự kiện, phải hiểu phạm vi của chúng; không mặc định một số thứ tự là thời gian toàn cục cho mọi máy chủ directory.
-
-## 11. Cache, replication và độ trễ thu hồi
-
-### 11.1. Một thay đổi có thể đi qua nhiều lớp
+Distinguish:
 
 ~~~text
-Thay đổi vòng đời
-  → directory nhận thay đổi
-  → bản sao hoặc nguồn connector dùng phản ánh thay đổi
-  → PAM nhận và áp dụng dữ liệu
-  → cache hoặc bằng chứng đăng nhập cũ ngừng được sử dụng
-  → broker/gateway ngừng cấp mới
-  → grant, credential và phiên tại đích được xử lý.
+Run started
+  ≠ query completed
+  ≠ all pages read
+  ≠ group relationships fully resolved
+  ≠ changes applied into PAM
+  ≠ target-side permissions updated.
 ~~~
 
-Độ trễ từ lúc thay đổi đến lúc không còn sử dụng được quyền có thể dài hơn chu kỳ sync.
+Recording a global `last_sync_success` can mask errors in a sensitive group. Freshness must be evaluated per source, data type, and decision-relevant scope.
 
-Trong một đường xử lý tuần tự, có thể ước lượng theo tổng các khoảng phát hiện, áp dụng, làm mới và thực thi. Thực tế có các bước song song và nhiều đường truy cập, nên cần đo đường chậm nhất còn cho phép hành động trong phạm vi đang đánh giá.
+### 10.3. Do not interpret read errors as lifecycle actions
 
-### 11.2. Đọc lại không luôn bảo đảm đã thấy trạng thái mới nhất
+If an object cannot be read due to timeouts or changed connector rights, do not assume the object was deleted.
 
-Directory có thể có nhiều bản sao và độ trễ truyền thay đổi. Một lần kiểm tra ở máy chủ khác có thể trả dữ liệu khác trong khoảng chuyển tiếp.
+Similarly, never treat a group list truncated by errors as definitely complete. Keep an `unknown` or `incomplete` status for policy to handle.
 
-Thiết kế cần hiểu nguồn đọc, hành vi chuyển dự phòng và cách xác minh thay đổi nhạy cảm. Không gọi kết quả “mới nhất” nếu chỉ biết một truy vấn vừa hoàn tất.
+Mechanisms confirming deletion, loss of management scope, or deactivation must fit the data source. Never use an unexplained empty query result to execute uncontrolled bulk changes.
 
-### 11.3. Cache có giới hạn theo loại quyết định
+### 10.4. Sync must handle repeated deliveries
 
-Có thể áp dụng yêu cầu độ mới khác nhau cho:
+An event may be delivered multiple times. Re-applying the same change must not create duplicate accounts, duplicate grants, or duplicate permission links.
 
-- Xem metadata ít nhạy cảm.
-- Yêu cầu credential production.
-- Phê duyệt một phiên đặc quyền.
-- Sửa policy hoặc cấp quyền quản trị PAM.
+Persist source identifiers, appropriate checkpoints, and error history to support controlled replay. If using versions or event sequences, understand their scope; never treat a per-server sequence number as global time across all directory servers.
 
-Giới hạn cache phải được quyết định theo rủi ro và khả năng vận hành. Không có một thời hạn chung mặc nhiên phù hợp cho mọi hành động.
+## 11. Caching, replication, and revocation latency
 
-Một dữ liệu last-known-good có thể giúp vận hành trong giới hạn đã định, nhưng không nên trở thành quyền tiếp tục truy cập vô thời hạn khi nguồn không còn xác minh được.
-
-## 12. Vòng đời joiner, mover và leaver
-
-### 12.1. Joiner: có tài khoản không đồng nghĩa có đặc quyền
-
-Khi người mới tham gia, có thể tạo tài khoản PAM hoặc liên kết danh tính. Quyền production cần dựa trên nhu cầu và ánh xạ đã được phê duyệt.
-
-Không sao chép toàn bộ quyền của một người cùng chức danh chỉ để hoàn thành onboarding nhanh. Những quyền của người mẫu có thể chứa ngoại lệ hoặc quyền không còn cần thiết.
-
-### 12.2. Mover: xử lý quyền cũ cùng quyền mới
-
-Khi chuyển đội, cần đánh giá cả quyền được cấp thêm lẫn quyền phải gỡ.
-
-Nếu chỉ thêm nhóm mới mà giữ nhóm cũ, người dùng có thể tích lũy đặc quyền qua mỗi lần đổi vai trò. Cũng cần rà soát grant trực tiếp trong PAM, quyền ngoài directory và các ngoại lệ còn hiệu lực.
-
-### 12.3. Leaver: ngừng cấp mới chưa đủ
-
-Khi người dùng nghỉ việc hoặc bị đình chỉ, luồng xử lý có thể cần:
-
-1. Chặn xác thực hoặc bằng chứng mới tại nguồn phù hợp.
-2. Chặn yêu cầu mới và renew tại PAM.
-3. Thu hồi role hoặc grant trong phạm vi quản lý.
-4. Xử lý credential đã được cấp hoặc đã bị tiết lộ.
-5. Kết thúc phiên liên quan theo chính sách và khả năng thực thi.
-6. Kiểm tra quyền trực tiếp, tài khoản phụ và đường truy cập ngoài PAM.
-7. Lưu bằng chứng của từng bước và phần còn tồn tại.
-
-Nếu người dùng đã biết mật khẩu của tài khoản chia sẻ, việc xóa họ khỏi nhóm không làm họ quên mật khẩu. Cần xử lý credential và các đường sử dụng tương ứng.
-
-### 12.4. Tài khoản dịch vụ có vòng đời riêng
-
-Tài khoản dịch vụ cần được liên kết với dịch vụ, workload, owner và consumer. Việc nghỉ việc của owner là tín hiệu chuyển trách nhiệm và rà soát, không phải bằng chứng tự động rằng dịch vụ đã hết nhu cầu.
-
-Khi dịch vụ bị loại bỏ, cần xác minh quyền, credential, job, consumer và tài khoản liên quan đã được xử lý. Một trường trạng thái trong directory chưa đủ chứng minh toàn bộ hạ tầng đã được dọn.
-
-## 13. Directory integration hỗ trợ JIT và JEA như thế nào?
-
-### 13.1. Nhóm directory có thể là điều kiện đủ tư cách
-
-Thành viên của một nhóm có thể được phép yêu cầu truy cập, nhưng vẫn phải có lý do, phê duyệt, thời hạn và giới hạn tài nguyên.
+### 11.1. A change may traverse multiple layers
 
 ~~~text
-Nhóm đủ điều kiện
-  → yêu cầu công việc cụ thể
-  → đánh giá điều kiện
-  → phê duyệt nếu cần
-  → cấp quyền hoặc credential có giới hạn
-  → theo dõi và thu hồi.
+Lifecycle change
+  → directory receives change
+  → replica or connector source reflects change
+  → PAM ingests and applies data
+  → stale caches or login proofs cease to be used
+  → broker/gateway stops new issuance
+  → target-side grants, credentials, and sessions are handled.
 ~~~
 
-Cách này tránh biến thành viên nhóm thành quyền quản trị thường trực.
+The delay from a change until access is no longer usable can exceed the sync interval.
 
-### 13.2. Thêm vào nhóm tạm thời không tự làm mọi quyền trở thành tạm thời
+In a serial path, it can be estimated as the sum of detection, application, refresh, and enforcement intervals. In practice, parallel steps and multiple access paths exist, so measure the slowest path still permitting actions within the evaluated scope.
 
-Một mô hình JIT có thể thêm tài khoản vào nhóm tại đích rồi gỡ sau thời hạn. Tuy nhiên, token đăng nhập, cache quyền hoặc phiên đã được tạo có thể tiếp tục phản ánh quyền trước đó.
+### 11.2. Reading back does not always guarantee seeing the newest state
 
-Cần kiểm tra tại đích:
+Directories can have multiple replicas with replication lag. Checking another server may return different data during propagation windows.
 
-- Khi nào thay đổi nhóm được dùng trong quyết định quyền.
-- Có cần đăng nhập hoặc tái xác thực không.
-- Khi gỡ nhóm, phiên hiện tại có bị ảnh hưởng không.
-- Có quyền hoặc thay đổi bền vững được tạo trong thời gian grant không.
+Designs must understand read sources, failover behavior, and how sensitive changes are verified. Never label a result "latest" solely because a query just completed.
 
-Một tác vụ gỡ nhóm thành công chứng minh quan hệ nhóm đã được thay đổi trong phạm vi quan sát; chưa tự chứng minh mọi phiên đã mất quyền.
+### 11.3. Cache limits by decision type
 
-### 13.3. JEA cần giới hạn năng lực tại điểm thực thi
+Different freshness requirements can apply to:
 
-Nhóm mang tên “diagnostic-only” không đủ nếu role đích vẫn cho phép sửa cấu hình hoặc tạo quản trị viên mới.
+- Viewing low-sensitivity metadata.
+- Requesting production credentials.
+- Approving a privileged session.
+- Modifying policies or granting PAM administration rights.
 
-Giới hạn thao tác phải được thực thi bởi role, endpoint, gateway hoặc cơ chế phù hợp tại hệ thống đích. Directory cung cấp tín hiệu danh tính và quan hệ, còn quyền thực tế cần được xác minh riêng.
+Cache bounds must be set by risk and operational need. No single TTL fits every action by default.
 
-## 14. Ví dụ cấu hình logic và quyết định truy cập
+Last-known-good data may sustain operations within defined limits, yet must never become indefinite access when the source can no longer be verified.
 
-Các cấu trúc dưới đây là giả mã minh họa, không phải cú pháp của một sản phẩm cụ thể. Định danh và điều kiện là dữ liệu giả định.
+## 12. Joiner, mover, and leaver lifecycles
+
+### 12.1. Joiner: having an account does not mean having privileges
+
+When someone joins, a PAM account or identity link may be created. Production privileges must depend on business need and approved mappings.
+
+Never clone all permissions of a peer with the same job title merely to speed up onboarding. That peer's rights may include exceptions or obsolete permissions.
+
+### 12.2. Mover: handle old permissions alongside new ones
+
+When someone transfers teams, assess both newly granted permissions and permissions to remove.
+
+Adding new groups while keeping old ones lets users accumulate privileges across role changes. Also review direct PAM grants, out-of-directory rights, and active exceptions.
+
+### 12.3. Leaver: stopping new grants is not enough
+
+When a user leaves or is suspended, workflows may need to:
+
+1. Block new authentication or proofs at the appropriate source.
+2. Block new requests and renewals in PAM.
+3. Revoke roles or grants within managed scope.
+4. Handle previously issued or exposed credentials.
+5. Terminate related sessions per policy and enforcement capability.
+6. Check direct permissions, secondary accounts, and access paths outside PAM.
+7. Retain evidence of each step and any residual items.
+
+If the user already knew a shared account's password, removing them from a group does not make them forget it. Handle the credential and corresponding usage paths.
+
+### 12.4. Service accounts have their own lifecycle
+
+Service accounts must link to a service, workload, owner, and consumers. An owner's departure signals responsibility transfer and review—not automatic proof that the service is no longer needed.
+
+When a service is decommissioned, verify permissions, credentials, jobs, consumers, and related accounts are cleaned up. A status field in the directory alone does not prove infrastructure cleanup is complete.
+
+## 13. How does directory integration support JIT and JEA?
+
+### 13.1. Directory groups can serve as eligibility criteria
+
+Membership in a group may qualify someone to request access, yet still require justification, approval, time bounds, and resource limits.
+
+~~~text
+Eligible group
+  → specific work request
+  → condition evaluation
+  → approval if required
+  → time-bound privilege or credential grant
+  → monitoring and revocation.
+~~~
+
+This avoids turning group membership into standing administrative rights.
+
+### 13.2. Temporary group addition does not automatically make all privileges temporary
+
+A JIT model might add an account to a target group and remove it after expiry. However, existing login tokens, permission caches, or open sessions may continue reflecting prior rights.
+
+Verify at the target:
+
+- When group changes take effect in authorization decisions.
+- Whether re-login or re-authentication is required.
+- When removed from a group, whether active sessions are affected.
+- Whether persistent rights or changes were created during the grant window.
+
+A successful group-removal task proves group membership changed within observable scope; it does not prove all sessions lost privileges.
+
+### 13.3. JEA requires capability limits at enforcement points
+
+A group named "diagnostic-only" is insufficient if the target role still permits editing configs or creating new admins.
+
+Task restrictions must be enforced by target roles, endpoints, gateways, or appropriate mechanisms. The directory supplies identity and relationship signals; actual privileges must be verified separately.
+
+## 14. Logical configuration and access decision examples
+
+The structures below are illustrative pseudocode, not syntax of a specific product. Identifiers and conditions are hypothetical data.
 
 ~~~yaml
 directory_source:
@@ -466,9 +466,9 @@ role_mapping:
   freshness_policy: production-privileged-access
 ~~~
 
-Việc secret_export=false biểu diễn một yêu cầu chính sách trong ví dụ; chỉ có hiệu lực nếu sản phẩm và luồng thực thi thật sự hỗ trợ giới hạn đó. Không dùng một trường cấu hình minh họa để suy ra tính năng đã tồn tại.
+`secret_export=false` expresses a policy requirement in this example; it takes effect only if the product and execution flow actually enforce that limit. Never infer existing product features from an illustrative config field.
 
-Một mô hình quyết định:
+A decision model:
 
 ~~~text
 evaluate_access(authentication, requested_action, target):
@@ -498,79 +498,77 @@ evaluate_access(authentication, requested_action, target):
     return PERMIT_FOR_DEFINED_ACTION_AND_SCOPE
 ~~~
 
-Giả mã nhấn mạnh chất lượng dữ liệu là đầu vào của quyết định. Nó không thay thế toàn bộ cơ chế xác thực, phân tách nhiệm vụ, phê duyệt hay giới hạn quyền tại đích.
+The pseudocode emphasizes data quality as a decision input. It does not replace full authentication, separation of duties, approvals, or target-side privilege limits.
 
-Việc truy cập ít nhạy cảm có thể có chính sách độ mới khác. Mọi ngoại lệ cần được thể hiện rõ thay vì âm thầm bỏ điều kiện khi hệ thống gặp lỗi.
+Lower-sensitivity access may have different freshness policies. Exceptions must be stated explicitly rather than silently dropping conditions on system errors.
 
-## 15. Nhiều directory, nhiều miền và nhiều môi trường
+## 15. Multiple directories, domains, and environments
 
-### 15.1. Quan hệ tin cậy không tự cấp quyền PAM
+### 15.1. Trust relationships do not automatically grant PAM rights
 
-Hai miền có thể có cơ chế tin cậy để phục vụ xác thực, nhưng PAM vẫn cần policy về nguồn danh tính, nhóm và tài nguyên được phép.
+Two domains may trust each other for authentication, yet PAM still needs policies governing allowed identity sources, groups, and resources.
 
-Không tự hợp nhất mọi người dùng từ mọi nguồn vào một không gian tên không phân biệt. Danh tính ở môi trường thử nghiệm không nên được nâng thành quyền production chỉ nhờ trùng tên nhóm.
+Never merge all users across all sources into an undifferentiated namespace. Identities in a test environment should not elevate to production privileges merely via matching group names.
 
-### 15.2. Chuẩn hóa cần giữ ngữ nghĩa nguồn
+### 15.2. Normalization must preserve source semantics
 
-Cách so sánh tên, chữ hoa/chữ thường và thuộc tính có thể phụ thuộc nguồn. Nên chuẩn hóa theo quy tắc đã xác minh, giữ định danh nguồn và phát hiện mâu thuẫn.
+Name comparison, case sensitivity, and attributes can depend on the source. Normalize under verified rules, retain source identifiers, and flag conflicts.
 
-Không dùng quy tắc xử lý chuỗi tùy ý làm cơ sở duy nhất để liên kết danh tính có đặc quyền.
+Do not use arbitrary string-manipulation rules as the sole basis for linking privileged identities.
 
-### 15.3. Di chuyển nguồn cần giữ lịch sử và đánh giá quyền
+### 15.3. Source migrations must preserve history and review rights
 
-Khi chuyển directory hoặc thay issuer, cùng một người có thể nhận định danh nguồn mới. Cần quy trình liên kết có thẩm quyền, xử lý quyền cũ và giữ khả năng truy vết lịch sử.
+When migrating directories or switching issuers, the same person may receive a new source ID. Use an authoritative linking process, handle legacy rights, and preserve historical traceability.
 
-Không tự kế thừa quyền chỉ vì email khớp. Cũng không xóa lịch sử cũ để làm báo cáo trông như một đối tượng duy nhất từ trước tới nay.
+Never inherit privileges automatically merely because emails match. Nor should you overwrite old history to make reports appear as one continuous object since inception.
 
-## 16. Vận hành khi directory hoặc connector gặp lỗi
+## 16. Operating when the directory or connector fails
 
-### 16.1. Phân biệt lỗi nguồn với thay đổi quyền
+### 16.1. Distinguish source errors from privilege changes
 
-Các tình huống có ý nghĩa khác nhau:
+Scenarios carry different meanings:
 
-| Tình huống | Điều có thể kết luận |
+| Scenario | What can be concluded |
 |---|---|
-| Nguồn xác nhận tài khoản đã vô hiệu hóa | Có thay đổi vòng đời cần thực thi |
-| Không kết nối được nguồn | Chưa xác minh được trạng thái hiện tại |
-| Truy vấn nhóm bị giới hạn | Kết quả quan hệ có thể không đầy đủ |
-| Credential connector hết hiệu lực | Lỗi tích hợp, chưa chứng minh mọi người dùng mất quyền |
-| Một bản sao chưa cập nhật | Có thể còn độ trễ truyền thay đổi |
-| Policy mapping bị xóa hợp lệ | Quyền qua ánh xạ đó cần được xử lý theo phạm vi |
+| Source confirms account disabled | Lifecycle change requiring enforcement |
+| Cannot reach source | Current state unverifiable |
+| Group query throttled/truncated | Relationship results may be incomplete |
+| Connector credential expired | Integration error; does not prove all users lost access |
+| Replica lagging | Change propagation delay may exist |
+| Policy mapping validly deleted | Rights via that mapping must be handled within scope |
 
-Không chuyển mọi lỗi thành “người dùng không tồn tại”, cũng không chuyển mọi lỗi thành “giữ nguyên toàn bộ quyền”.
+Never collapse all errors into "user does not exist," nor into "keep all privileges intact."
 
-### 16.2. Quy định hành vi theo hành động
+### 16.2. Specify behavior per action
 
-Với lần cấp credential hoặc quyền production mới, không xác minh được điều kiện bắt buộc không nên được coi là điều kiện đã đạt.
+For new production credential or privilege grants, unverifiable mandatory conditions should not be treated as met.
 
-Đối với phiên đang hoạt động, cần cơ chế theo mức rủi ro: giới hạn tiếp diễn, chặn yêu cầu mới, yêu cầu tái xác thực khi có thể hoặc kết thúc phiên theo quy trình. Cần hiểu ảnh hưởng vận hành và khả năng thực thi.
+For active sessions, apply risk-based mechanisms: bound continuation, block new requests, require re-authentication where possible, or terminate sessions per procedure. Understand operational impact and enforcement capabilities.
 
-Không phát sinh một cơ chế tự động cho mọi người dùng trở thành quản trị viên cục bộ khi directory lỗi.
+Never create an automatic fallback making all users local administrators when the directory fails.
 
-### 16.3. Đường khẩn cấp phải tránh cùng điểm hỏng
+### 16.3. Emergency paths must avoid the same failure point
 
-Nếu đường break-glass cần chính directory đang lỗi để lấy credential hoặc phê duyệt, nó có thể không phục vụ được mục tiêu phục hồi.
+If a break-glass path relies on the failing directory for credentials or approvals, it may fail to support recovery.
 
-Thiết kế khẩn cấp cần có chủ thể chịu trách nhiệm, cách bảo vệ credential, điều kiện sử dụng, giới hạn phạm vi, bằng chứng và rà soát sau sự kiện.
+Emergency designs need accountable owners, credential protection, trigger conditions, scope limits, evidence, and post-incident review. Independence from the directory does not mean dropping all safeguards. Manage lifecycles and test emergency usability per policy.
 
-Khả năng hoạt động độc lập với directory không đồng nghĩa được bỏ mọi lớp bảo vệ. Cần quản trị vòng đời và kiểm tra khả năng sử dụng của đường khẩn cấp theo chính sách.
+## 17. Audit and audit evidence
 
-## 17. Audit và bằng chứng kiểm toán
-
-### 17.1. Các nhóm sự kiện cần liên kết
+### 17.1. Event groups to correlate
 
 ~~~text
-Thay đổi tại directory
-  → connector nhận hoặc phát hiện
-  → PAM cập nhật trạng thái
-  → policy tương ứng được đánh giá
-  → quyền, credential hoặc phiên được thay đổi
-  → điểm thực thi xác nhận kết quả.
+Directory change
+  → connector receives or detects
+  → PAM updates state
+  → corresponding policy evaluated
+  → privilege, credential, or session modified
+  → enforcement point confirms outcome.
 ~~~
 
-Mỗi bước cần thời điểm, chủ thể hoặc thành phần thực hiện, phạm vi và kết quả. Nên phân biệt thời điểm sự kiện xảy ra, được nhận và được áp dụng nếu nguồn cho phép.
+Each step needs a timestamp, actor or component, scope, and outcome. Distinguish occurrence, ingestion, and application timestamps where supported by the source.
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ~~~json
 {
@@ -586,133 +584,133 @@ Một sự kiện minh họa:
 }
 ~~~
 
-Sự kiện này chỉ mô tả việc PAM áp dụng thay đổi tới yêu cầu mới. Nó chưa chứng minh phiên cũ đã kết thúc hoặc secret đã được rotation. Những kết quả đó cần sự kiện và bằng chứng riêng.
+This event describes only PAM applying the change to new requests. It does not prove old sessions closed or secrets were rotated. Those outcomes require separate events and evidence.
 
-### 17.2. Giữ lịch sử, không suy ngược từ trạng thái hiện tại
+### 17.2. Preserve history; do not back-derive from current state
 
-Danh sách nhóm hiện tại không chứng minh người dùng thuộc nhóm nào khi một phiên được cấp hôm trước.
+Current group lists do not prove which groups a user belonged to when a session was granted yesterday.
 
-Bằng chứng cần đủ để tái hiện hoặc giải thích quyết định quá khứ: danh tính nguồn, phiên bản mapping, kết quả phân giải quan hệ, độ mới dữ liệu và điều kiện bổ sung đã được xác minh.
+Evidence must suffice to reconstruct or explain past decisions: source identity, mapping version, relationship resolution result, data freshness, and additional verified conditions.
 
-Nếu không lưu được toàn bộ dữ liệu nguồn vì giới hạn dữ liệu hoặc riêng tư, cần thiết kế tham chiếu và bằng chứng phù hợp với yêu cầu kiểm toán, đồng thời nêu giới hạn truy vết.
+If full source data cannot be stored due to data or privacy constraints, design references and evidence meeting audit requirements while documenting traceability limits.
 
-### 17.3. Không đưa secret vào bằng chứng tích hợp
+### 17.3. Keep secrets out of integration evidence
 
-Log không nên chứa mật khẩu bind, token xác thực nguyên vẹn, khóa riêng hoặc giá trị credential được PAM quản lý.
+Logs must not contain bind passwords, raw auth tokens, private keys, or PAM-managed credential values.
 
-Thông tin nhóm và cấu trúc tổ chức cũng có thể nhạy cảm. Cần giới hạn người xem, người sửa, việc xuất dữ liệu và thời hạn lưu theo yêu cầu của tổ chức.
+Group details and org structure can also be sensitive. Restrict viewers, editors, data exports, and retention periods per organizational requirements.
 
-## 18. Tình huống xuyên suốt: kỹ sư chuyển khỏi đội production
+## 18. End-to-end scenario: engineer leaving the production team
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-An thuộc nhóm vận hành cơ sở dữ liệu production, được phép yêu cầu phiên chẩn đoán qua PAM. Quyền mở phiên yêu cầu phê duyệt, và thao tác tại đích bị giới hạn bởi role chẩn đoán.
+An belongs to the production database operations group and is allowed to request diagnostic sessions via PAM. Opening a session requires approval, and target actions are bounded by a diagnostic role.
 
-An chuyển sang một đội khác. Nhóm directory phải được cập nhật, nhưng cần xác minh ảnh hưởng tới toàn bộ đường truy cập liên quan.
+An transfers to another team. Directory groups must be updated, and impact across all related access paths must be verified.
 
-### 18.2. Dòng thời gian minh họa
+### 18.2. Illustrative timeline
 
-Các mốc dưới đây chỉ minh họa cách theo dõi, không phải mục tiêu thời gian chung:
+Timestamps below illustrate tracking only, not universal SLA targets:
 
-| Thời điểm | Sự kiện | Điều đã được chứng minh |
+| Time | Event | What has been proven |
 |---|---|---|
-| 10:00 | Nguồn directory xác nhận gỡ thành viên nhóm | Quan hệ tại nguồn được thay đổi trong phạm vi xác nhận |
-| 10:02 | Connector phát hiện và hoàn tất phân giải liên quan | PAM đã có dữ liệu đầu vào mới |
-| 10:03 | PAM cập nhật ánh xạ hiệu lực | Yêu cầu phiên mới qua role đó bị từ chối |
-| 10:04 | Grant tạm tại đích được gỡ và đọc lại | Grant cụ thể đã được xử lý |
-| 10:06 | Gateway xác nhận phiên liên quan đã kết thúc | Phiên được theo dõi đã đóng |
-| Sau đó | Rà soát quyền trực tiếp và credential đã tiết lộ | Xác định phần truy cập còn tồn tại ngoài đường nhóm |
+| 10:00 | Directory source confirms group membership removal | Source relationship changed within confirmed scope |
+| 10:02 | Connector detects and completes related resolution | PAM holds fresh input data |
+| 10:03 | PAM updates effective mapping | New session requests via that role are denied |
+| 10:04 | Temporary target grant removed and read back | Specific grant has been handled |
+| 10:06 | Gateway confirms related session terminated | Tracked session closed |
+| Afterward | Review direct rights and exposed credentials | Identifies remaining access outside the group path |
 
-Không kết luận toàn bộ quyền đã được thu hồi chỉ từ dòng 10:03. Kết quả cần gắn với phạm vi thật sự đã kiểm tra.
+Do not conclude all privileges are revoked solely from the 10:03 row. Outcomes must tie to what was actually checked.
 
-### 18.3. Các câu hỏi điều tra
+### 18.3. Investigative questions
 
-- An có role trực tiếp nào trong PAM không?
-- Tài khoản quản trị riêng của An có liên kết đúng với danh tính nhân sự không?
-- An có thuộc nhóm cấp quyền khác qua quan hệ lồng nhau không?
-- Có credential nào được An đọc và còn dùng được ngoài gateway không?
-- Phiên tại đích có tồn tại độc lập với gateway không?
-- Có quyền local, khóa hoặc grant ngoài đường tích hợp không?
-- Quyết định đã dựa trên nguồn và phiên bản mapping nào?
+- Does An hold any direct roles in PAM?
+- Is An's dedicated admin account accurately linked to their HR identity?
+- Does An belong to another privilege-granting group via nested relationships?
+- Did An read any credentials still usable outside the gateway?
+- Do target sessions exist independently of the gateway?
+- Are there local rights, keys, or grants outside the integration path?
+- Which source and mapping version did the decision rely upon?
 
-Nếu còn một đường quyền khác, cần xử lý đường đó thay vì sửa báo cáo để chỉ nhìn nhóm vừa gỡ.
+If another privilege path remains, remediate that path rather than altering reports to look only at the recently removed group.
 
-## 19. Kiểm tra triển khai và chỉ số vận hành
+## 19. Implementation testing and operational metrics
 
-### 19.1. Các tình huống cần kiểm chứng
+### 19.1. Scenarios to verify
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Expected observation |
 |---|---|
-| Người dùng hợp lệ nhưng không có mapping | Không nhận quyền PAM chỉ nhờ đăng nhập thành công |
-| Tài khoản bị vô hiệu hóa nhưng còn trong nhóm | Không tiếp tục được cấp mới theo nhóm đó |
-| Nhóm đổi tên | Mapping theo định danh hoạt động theo thiết kế |
-| Nhóm bị xóa rồi tạo lại cùng tên | Không tự kế thừa quyền cũ |
-| Quan hệ lồng nhau có chu trình hoặc không đọc đủ | Không coi kết quả thiếu là bằng chứng đầy đủ |
-| Directory hoặc connector tạm lỗi | Hành vi cấp mới và phiên hiện tại đúng chính sách |
-| Bỏ một thành viên trong nhóm nhạy cảm | Đo được từ thay đổi nguồn tới hiệu lực ở từng lớp |
-| Hai nguồn có cùng tên người dùng | Không liên kết nhầm danh tính |
-| Rotation credential connector | Kết nối phục hồi đúng và không cần mở rộng quyền |
-| Tài khoản dịch vụ đổi owner | Trách nhiệm được chuyển, quyền được rà soát theo nhu cầu |
+| Valid user with no mapping | Gains no PAM privileges merely from successful login |
+| Disabled account still in group | Cannot keep receiving new grants via that group |
+| Group renamed | ID-based mapping works per design |
+| Group deleted and recreated with same name | Does not auto-inherit old privileges |
+| Nested relation with cycle or incomplete read | Incomplete result not treated as full evidence |
+| Temporary directory or connector outage | New grants and active sessions follow policy |
+| Removing a member from a sensitive group | Measurable latency from source change to effect at each layer |
+| Two sources share the same username | No mis-linked identities |
+| Connector credential rotation | Connectivity recovers cleanly without expanding rights |
+| Service account changes owner | Accountability transfers; rights reviewed per need |
 
-Các kiểm chứng này đánh giá hành vi triển khai. Việc cấu hình kết nối hiển thị “success” mới chỉ là một phần bằng chứng.
+These verifications evaluate implementation behavior. Seeing "success" in a connection configuration UI is only partial evidence.
 
-### 19.2. Chỉ số cần theo dõi
+### 19.2. Metrics to monitor
 
-- Độ trễ phát hiện và áp dụng thay đổi theo nguồn và loại dữ liệu.
-- Thời gian từ ngừng đủ điều kiện tới chặn yêu cầu mới.
-- Thời gian từ quyết định thu hồi tới hiệu lực tại đích và phiên.
-- Số đối tượng hoặc quan hệ đang ở trạng thái unknown/incomplete.
-- Tuổi dữ liệu của các nhóm dùng để cấp quyền nhạy cảm.
-- Mapping trỏ tới nhóm đã xóa, ngoài phạm vi hoặc không còn owner.
-- Tài khoản PAM có quyền nhưng không có nguồn danh tính hoặc căn cứ hợp lệ.
-- Thay đổi thành viên các nhóm quản trị PAM.
-- Lỗi xác thực connector và các lượt đối soát chưa hoàn tất.
+- Change detection and application lag per source and data type.
+- Time from losing eligibility to blocking new requests.
+- Time from revocation decision to effect on targets and sessions.
+- Count of objects or relationships in `unknown`/`incomplete` states.
+- Data age of groups used for sensitive privilege grants.
+- Mappings pointing to deleted, out-of-scope, or ownerless groups.
+- PAM accounts holding privileges without an identity source or valid basis.
+- Membership changes in PAM-administration groups.
+- Connector authentication errors and incomplete reconciliation runs.
 
-Không dùng số lượng người dùng đã đồng bộ làm chỉ số duy nhất. Đồng bộ được nhiều đối tượng không chứng minh quyền được thu hẹp hay thu hồi đúng thời hạn.
+Do not use synced user count as the sole metric. Syncing many objects does not prove privileges were narrowed or revoked on time.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dùng email hoặc tên nhóm làm khóa quyền duy nhất | Đổi tên hoặc cấp lại tên gây liên kết sai | Ràng buộc nguồn và định danh đối tượng |
-| Đăng nhập thành công là được quản trị | Trộn xác thực với ủy quyền | Đánh giá role, scope và điều kiện riêng |
-| Mọi nhóm tự tạo role PAM | Tạo nhóm trở thành đường cấp đặc quyền | Mapping có phê duyệt và phạm vi rõ |
-| Bỏ qua nhóm lồng nhau | Bỏ sót quyền hiệu lực hoặc cấp sai | Quy định rõ cách phân giải quan hệ |
-| Coi claim nhóm là luôn đầy đủ và mới | Dùng dữ liệu thiếu hoặc cũ | Kiểm tra ngữ nghĩa, độ mới và cơ chế bổ sung |
-| Connector chỉ đọc nhưng dùng quyền quản trị rộng | Tăng ảnh hưởng nếu connector bị xâm phạm | Tài khoản và quyền đúng chức năng |
-| Một lượt sync thành công chứng minh mọi dữ liệu đã mới | Che khuất lỗi theo phạm vi | Theo dõi chất lượng và độ mới chi tiết |
-| Gỡ nhóm là coi đã đóng mọi phiên | Quyền còn tồn tại qua token hoặc kết nối | Quản lý grant, credential và phiên riêng |
-| Chỉ gỡ quyền qua nhóm, bỏ grant trực tiếp | Người dùng vẫn có đường truy cập khác | Đối soát toàn bộ căn cứ cấp quyền |
-| Directory lỗi thì giữ quyền vô hạn | Không còn giới hạn thời gian rủi ro | Chính sách độ mới và xử lý lỗi rõ |
-| Break-glass phụ thuộc cùng directory bị lỗi | Không thể phục hồi khi cần | Thiết kế và kiểm tra đường khẩn cấp phù hợp |
-| Dùng danh sách nhóm hiện tại để giải thích quá khứ | Không tái hiện được quyết định | Lưu lịch sử và phiên bản bằng chứng |
+| Using email or group name as sole permission key | Renames or reassignments cause wrong links | Bind source and object IDs |
+| Successful login equals admin access | Conflates authentication with authorization | Evaluate role, scope, and conditions separately |
+| Every group auto-creates a PAM role | Group creation becomes privilege escalation | Governed mappings with approval and clear scope |
+| Ignoring nested groups | Misses effective rights or over-grants | Define relationship resolution explicitly |
+| Treating group claims as always complete and fresh | Uses incomplete or stale data | Verify semantics, freshness, and fallback lookups |
+| Read-only connector using broad admin rights | Larger blast radius if compromised | Task-appropriate accounts and permissions |
+| One sync success proves all data is fresh | Masks scope-specific errors | Track granular quality and freshness |
+| Group removal assumed to close all sessions | Rights persist in tokens or connections | Manage grants, credentials, and sessions separately |
+| Removing only group access, ignoring direct grants | User retains alternate access paths | Reconcile all authorization bases |
+| Retaining privileges indefinitely on directory failure | Removes risk exposure bounds | Explicit freshness policies and error handling |
+| Break-glass depending on the failing directory | Unusable for recovery when needed | Design and test independent emergency paths |
+| Using current group lists to explain past access | Cannot reconstruct historical decisions | Retain historical snapshots and evidence versions |
 
-## 21. Bài tập áp dụng
+## 21. Applied exercise
 
-Một hệ thống PAM cho phép thành viên nhóm Prod-Admins lấy mật khẩu của tài khoản quản trị dùng chung. Tài khoản PAM được liên kết bằng email. Đồng bộ chạy theo lịch, nhưng dashboard chỉ hiển thị lần chạy gần nhất. Khi một người bị gỡ nhóm, PAM chặn yêu cầu lấy mật khẩu mới; các phiên SSH đang mở không được theo dõi.
+A PAM system allows members of group `Prod-Admins` to retrieve the password of a shared administrative account. PAM accounts are linked by email. Sync runs on schedule, yet the dashboard shows only the last run. When someone is removed from the group, PAM blocks new password requests; open SSH sessions are not tracked.
 
-Hãy phân tích:
+Analyze:
 
-1. Vì sao liên kết bằng email có thể gây rủi ro?
-2. Cần biết gì về quyền sửa nhóm Prod-Admins?
-3. Dashboard hiện tại chưa chứng minh những điều gì?
-4. Gỡ nhóm đã tác động tới lớp nào và chưa tác động tới lớp nào?
-5. Nếu người dùng đã biết mật khẩu chung, cần thêm biện pháp gì?
-6. Làm thế nào để chuyển từ quyền rộng thường trực sang truy cập theo tác vụ?
+1. Why can linking by email introduce risk?
+2. What must be known about permissions to edit `Prod-Admins`?
+3. What does the current dashboard fail to prove?
+4. Which layers were affected by group removal, and which were untouched?
+5. If the user already knew the shared password, what additional measures are needed?
+6. How can this move from standing broad rights to task-based access?
 
-Hướng phân tích:
+Analysis guidance:
 
-- Cần định danh có nguồn rõ và cách xử lý thay đổi, cấp lại hoặc trùng email.
-- Người có thể sửa nhóm đang có ảnh hưởng tới quyền lấy credential quản trị.
-- Lần chạy gần nhất không chứng minh mọi trang, nhóm và mapping đã được cập nhật.
-- Chặn lấy mật khẩu mới chưa vô hiệu hóa bản sao mật khẩu hoặc kết thúc phiên.
-- Cần quản lý credential, đường đăng nhập trực tiếp và phiên liên quan theo phạm vi sự kiện.
-- Có thể thu hẹp role tại đích, tách quyền yêu cầu khỏi quyền xuất secret, thêm thời hạn, phê duyệt và gateway phù hợp. Mỗi giới hạn phải có thành phần thực thi và bằng chứng.
+- Clear source-bound identifiers and handling for edits, reassignments, or duplicate emails are needed.
+- Whoever can modify the group influences rights to retrieve admin credentials.
+- The latest run does not prove all pages, groups, and mappings updated.
+- Blocking new password retrieval neither invalidates copied passwords nor closes sessions.
+- Manage credentials, direct login paths, and related sessions per incident scope.
+- Narrow target roles, separate request rights from secret export, add time bounds, approvals, and appropriate gateways. Every constraint needs an enforcing component and evidence.
 
-## 22. Các điểm cần nắm
+## 22. Key points to remember
 
-Directory integration đưa dữ liệu danh tính và vòng đời vào quyết định PAM. Nó chỉ có giá trị kiểm soát khi định danh, nguồn thẩm quyền, mapping, độ mới và cách xử lý lỗi được thiết kế rõ ràng.
+Directory integration brings identity and lifecycle data into PAM decisions. It creates control value only when identifiers, authoritative sources, mappings, freshness, and failure handling are clearly designed.
 
-Thành viên nhóm là một đầu vào của chính sách. Quyền hiệu lực còn phụ thuộc role PAM, credential, grant, cơ chế tại đích và trạng thái phiên.
+Group membership is one policy input. Effective privilege also depends on PAM roles, credentials, grants, target-side mechanisms, and session state.
 
-Để đánh giá một luồng tích hợp, hãy theo một thay đổi từ nguồn tới chặn yêu cầu mới, xử lý quyền tại đích và trạng thái phiên cuối cùng. Mỗi bước cần có chủ thể chịu trách nhiệm, phạm vi xác nhận và bằng chứng phù hợp.
+To evaluate an integration flow, trace a change from source to blocking new requests, handling target-side rights, and final session state. Each step needs an accountable party, verification scope, and matching evidence.

@@ -1,64 +1,64 @@
-# Disaster recovery copy: bản sao phục hồi thảm họa an toàn trong vòng đời dữ liệu
+# Disaster recovery copy: secure disaster recovery copies across the data lifecycle
 
-## 1. Disaster recovery copy là gì?
+## 1. What is a disaster recovery copy?
 
-**Disaster recovery copy (DR copy)** là bản sao dữ liệu và/hoặc trạng thái hệ thống được chuẩn bị để **khôi phục dịch vụ khi môi trường chính không thể tiếp tục hoạt động** do mất hạ tầng, lỗi vùng triển khai, phá hoại, tấn công mã hóa dữ liệu, sai cấu hình diện rộng hoặc sự kiện gián đoạn nghiêm trọng. Bản sao này có thể nằm ở **vùng khác, tài khoản bảo mật khác, kho backup có cách ly, storage ngoại tuyến hoặc môi trường dự phòng** tùy thiết kế.
+A **disaster recovery copy (DR copy)** is a copy of data and/or system state prepared to **restore service when the primary environment can no longer operate** due to infrastructure failure, deployment-region outage, sabotage, ransomware encryption, widespread misconfiguration, or major disruption. Depending on design, it may reside in **another region, a separate security account, an isolated backup vault, offline storage, or a standby environment**.
 
-Trong chương **Backup và bản sao**, cần hiểu DR copy không chỉ là “thêm một bản dữ liệu để an toàn”. Nó làm tăng **số nơi lưu giữ dữ liệu**, **khả năng giải mã**, **quyền truy cập**, **bề mặt tấn công** và **nguy cơ hồi sinh dữ liệu đã được xóa**. Vì vậy DR copy phải được quản trị cùng các chính sách **phân loại, tối thiểu hóa dữ liệu, giới hạn mục đích và chia sẻ, masking, retention, xóa, kiểm soát log/backup/test** trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**.
+Within the **Backups and copies** chapter, a DR copy is not merely "an extra copy for safety". It expands **storage locations retaining data**, **decryption paths**, **access permissions**, **attack surface**, and **risk of resurrecting deleted data**. DR copies must therefore be governed alongside policies for **classification, data minimization, purpose and sharing limitation, masking, retention, deletion, and log/backup/test controls** in the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module.
 
-Ví dụ: nền tảng đặt lịch lưu số điện thoại, lịch hẹn, ghi chú hỗ trợ và trạng thái thanh toán. Hệ thống cần bản sao phục hồi để tiếp tục phục vụ khi vùng chính mất. Điều đó **không có nghĩa** mọi log debug, file CSV tạm, tin nhắn đã hết hạn hoặc dataset thử nghiệm đều phải được nhân bản vô thời hạn sang vùng DR.
+For example: a scheduling platform stores phone numbers, appointments, support notes, and payment statuses. The system needs recovery copies to maintain service if the primary region fails. That **does not mean** every debug log, temporary CSV file, expired message, or test dataset must be replicated indefinitely to the DR region.
 
-> **Nguyên tắc:** DR copy phải đủ để khôi phục **khả năng nghiệp vụ đã phê duyệt**, nhưng chỉ chứa **dữ liệu và cấu hình thực sự cần**, có **owner, quyền, key, nơi đặt, retention, lịch kiểm thử và quy trình xóa/đối soát khi restore**.
+> **Principle:** DR copies must suffice to restore **approved business capabilities**, while holding only **genuinely required data and configurations**, backed by an **owner, permissions, keys, placement, retention, test schedule, and post-restore deletion/reconciliation procedures**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **DR copy, backup, replica, snapshot, archive, export và immutable/offline copy**.
-2. Xác định **recovery scope, dependency graph, RPO, RTO, mức tối thiểu của dữ liệu và tính nhất quán**.
-3. Thiết kế **copy inventory**, phân loại dữ liệu và ranh giới **tenant, region, account, recipient, purpose**.
-4. Áp dụng **least privilege, encryption, KMS/HSM, key availability, segregation of duties và chống ransomware**.
-5. Chọn **hot/warm/cold recovery, point-in-time recovery, incremental/full backup, immutable hoặc air-gapped protection** theo threat model.
-6. Kết nối **retention, legal hold, deletion ledger và restore reconciliation** để không hồi sinh dữ liệu đã xóa.
-7. Thiết kế **failover/failback, restore validation, integrity checking, DR drills và incident handling**.
-8. Xây policy **YAML**, copy registry **JSON**, ví dụ **SQL, Java/Spring Boot, Mermaid và Gherkin**.
-9. Đánh giá **coverage, evidence, RPO/RTO đạt được, privacy risks, chi phí và tính thực thi** mà không đưa dữ liệu thật vào môi trường thử nghiệm.
+1. Distinguish **DR copies, backups, replicas, snapshots, archives, exports, and immutable/offline copies**.
+2. Define **recovery scope, dependency graphs, RPO, RTO, data minimization, and consistency**.
+3. Design a **copy inventory**, data classifications, and boundaries for **tenants, regions, accounts, recipients, and purposes**.
+4. Apply **least privilege, encryption, KMS/HSM, key availability, segregation of duties, and ransomware defense**.
+5. Select **hot/warm/cold recovery, point-in-time recovery, incremental/full backups, immutable, or air-gapped protections** per threat model.
+6. Connect **retention, legal holds, deletion ledgers, and restore reconciliation** so deleted data does not resurrect.
+7. Design **failover/failback, restore validation, integrity checks, DR drills, and incident handling**.
+8. Build **YAML** policies, **JSON** copy registries, and illustrative **SQL, Java/Spring Boot, Mermaid, and Gherkin** artifacts.
+9. Evaluate **coverage, evidence, achieved RPO/RTO, privacy risks, cost, and feasibility** without putting real data into test zones.
 
-## 2. DR copy khác backup, replica và archive như thế nào?
+## 2. How do DR copies differ from backups, replicas, and archives?
 
-| Cơ chế | Mục đích chính | Đặc tính | Không nên mặc định |
+| Mechanism | Primary purpose | Characteristics | Must not assume |
 | --- | --- | --- | --- |
-| **DR copy** | Khôi phục một dịch vụ hoặc năng lực nghiệp vụ sau thảm họa. | Có playbook, phụ thuộc phục hồi, vùng dự phòng, RPO/RTO và kiểm thử. | Mọi DR copy đều immutable hoặc phục hồi được khi nguồn bị xâm nhập. |
-| **Backup** | Tạo điểm khôi phục dữ liệu sau lỗi/xóa/ransomware. | Full, incremental, differential, PITR, lịch retention. | Có backup nghĩa là toàn bộ application vận hành được ở vùng khác. |
-| **Replica** | Sao chép cập nhật để tăng khả dụng/đọc nhanh/failover. | Đồng bộ hoặc bất đồng bộ, thường gần thời gian thực. | Replica bảo vệ khỏi xóa nhầm hoặc mã hóa độc hại được replicate. |
-| **Snapshot** | Điểm trạng thái của volume/database/object tại thời điểm. | Có thể copy-on-write, crash-consistent hoặc app-consistent. | Mọi snapshot đều độc lập khỏi nguồn hoặc đã quiesce transaction. |
-| **Archive** | Lưu dữ liệu ít truy cập vì nghĩa vụ hoặc mục đích còn hiệu lực. | Lưu lâu, chi phí truy cập có thể cao. | Archive tự là DR copy hoặc luôn có thể restore nhanh. |
-| **Export** | Trích xuất phục vụ trao đổi/báo cáo/migration. | CSV, SQL dump, PDF, object bundle. | File export có đủ consistency, permissions và dependencies để DR. |
-| **Immutable/WORM copy** | Giảm nguy cơ sửa/xóa trong thời hạn khóa. | Retention lock theo cấu hình nền tảng. | Dữ liệu đã hết mục đích được xóa ngay trong mọi trường hợp. |
-| **Offline/air-gapped copy** | Giảm khả năng attacker từ hệ đang chạy phá bản sao. | Tách đường quản trị/kết nối, có quy trình đưa vào–lấy ra. | Tuyệt đối không có đường truy cập, lỗi vận hành hoặc lộ vật mang tin. |
+| **DR copy** | Recover a service or business capability post-disaster | Has playbooks, recovery dependencies, standby zones, RPO/RTO, testing | Every DR copy is immutable or survives source compromise |
+| **Backup** | Provide restore points after errors/deletions/ransomware | Full, incremental, differential, PITR, retention schedules | Having backups means the whole app runs in another region |
+| **Replica** | Copy mutations for high availability/fast reads/failover | Synchronous or asynchronous, near real time | Replicas protect against accidental deletes or replicated ransomware |
+| **Snapshot** | Point-in-time volume/database/object state | Potentially copy-on-write, crash- or app-consistent | Every snapshot is source-independent or transaction-quiesced |
+| **Archive** | Long-term storage for obligations or active basis | Kept long; retrieval may be slow/costly | Archives are DR copies or always fast to restore |
+| **Export** | Extraction for sharing/reporting/migration | CSV, SQL dumps, PDFs, object bundles | Exports have sufficient consistency, rights, and dependencies for DR |
+| **Immutable/WORM copy** | Limits tampering/deletion during lock window | Platform-enforced retention locks | Expired-purpose data can always be deleted immediately |
+| **Offline/air-gapped copy** | Limits live-system attackers from destroying copies | Separated management/network paths, media ingestion/retrieval workflows | Zero access paths, zero operator errors, or media cannot be lost |
 
-### Replica giúp tính sẵn sàng nhưng có thể nhân bản lỗi
+### Replicas aid availability yet replicate errors
 
-Nếu một thao tác **DELETE thiếu điều kiện WHERE** được áp vào primary, một replica đồng bộ có thể nhận cùng thao tác. Nếu ransomware chạy dưới quyền database service và sửa toàn bộ dữ liệu, replica cũng có thể lưu bản mã hóa/sai lệch. Do đó **replication không thay thế các recovery points độc lập**, và DR plan cần mô tả **logical corruption/ransomware** khác **mất hạ tầng vật lý**.
+If a `DELETE` lacking a `WHERE` clause hits primary, a synchronous replica executes the exact same mutation. If ransomware runs under database service privileges and corrupts records, replicas persist the encrypted/corrupted state too. **Replication never replaces independent recovery points**, and DR plans must separate **logical corruption/ransomware** from **physical infrastructure loss**.
 
-### Backup tồn tại chưa chắc phục hồi dùng được
+### Existing backups do not guarantee usability
 
-Một snapshot có thể chứa database nhưng thiếu **application secrets, schema migrations, network routing, IAM, DNS, certificate, KMS recovery path hoặc thứ tự khởi động**. Khả năng phục hồi phải được chứng minh bằng **restore drill và business-level validation**, không chỉ bằng trạng thái “backup job succeeded”.
+A snapshot may capture the database while missing **application secrets, schema migrations, network routing, IAM, DNS, certificates, KMS recovery paths, or startup ordering**. Recoverability must be proven via **restore drills and business-level validation**, not merely a "backup job succeeded" badge.
 
-## 3. Disaster recovery là một workflow, không chỉ là file
+## 3. Disaster recovery is a workflow, not just a file
 
-DR copy là một thành phần của **disaster recovery plan** bao gồm:
+DR copies belong to an end-to-end **disaster recovery plan** comprising:
 
-1. **Business Impact Analysis (BIA):** dịch vụ/chức năng nào cần phục hồi, tác động nếu ngừng.
-2. **Dependency inventory:** database, event broker, API, object store, IAM, KMS, DNS, network, config và integrations.
-3. **Recovery objectives:** RPO và RTO cho từng nhóm workload.
-4. **Copy strategy:** loại bản sao, tần suất, consistency, encryption, site và lifecycle.
-5. **Security boundaries:** ai có thể tạo, đọc, liệt kê, xóa, restore hoặc decrypt bản copy.
-6. **Recovery runbook:** cách kiểm chứng nguồn, chọn recovery point, chuẩn bị môi trường và phục hồi đúng thứ tự.
-7. **Data protection controls:** classification, minimization, masking, deletion/hold reconciliation, recipient limitations.
-8. **Verification:** test integrity, application behavior, unauthorized access, retention và restored data correctness.
-9. **Failover/failback:** chuyển traffic, tránh split-brain, tái đồng bộ và tiếp tục lịch backup.
-10. **Evidence and improvement:** log metadata tối thiểu, review, drills, incident remediation và cập nhật policy.
+1. **Business Impact Analysis (BIA):** which services/capabilities need recovery, and outage impacts.
+2. **Dependency inventory:** databases, event brokers, APIs, object stores, IAM, KMS, DNS, networks, configs, integrations.
+3. **Recovery objectives:** RPO and RTO per workload tier.
+4. **Copy strategy:** copy types, frequency, consistency, encryption, sites, lifecycles.
+5. **Security boundaries:** who can create, read, list, delete, restore, or decrypt copies.
+6. **Recovery runbook:** verifying sources, picking recovery points, provisioning environments, ordered restoration.
+7. **Data protection controls:** classification, minimization, masking, deletion/hold reconciliation, recipient bounds.
+8. **Verification:** integrity checks, app behavior, unauthorized access checks, retention, restored data correctness.
+9. **Failover/failback:** shifting traffic, preventing split-brain, resyncing, resuming backup schedules.
+10. **Evidence and improvement:** minimal metadata logs, reviews, drills, incident remediation, policy updates.
 
 ~~~mermaid
 flowchart LR
@@ -77,97 +77,97 @@ flowchart LR
     F --> C
 ~~~
 
-**Mũi tên “restore → reapply deletion” rất quan trọng:** một bản snapshot cũ có thể hợp lệ để DR nhưng chứa dữ liệu đã bị xóa hợp lệ sau ngày snapshot. Không được mở hệ thống cho người dùng hoặc consumer đọc bản cũ trước khi **đối soát deletion/permission hiện hành** trong phạm vi yêu cầu.
+**The "restore → reapply deletion" arrow is vital:** an older snapshot may be valid for DR while holding records legitimately deleted afterward. Never let users or consumers read recovered copies before **reconciling current deletions/permissions** within required scope.
 
-## 4. Threat model: DR copy bảo vệ khỏi điều gì và có thể gây hại thế nào?
+## 4. Threat model: what do DR copies protect against and what harms can they cause?
 
-| Tình huống | DR cần đáp ứng | Rủi ro mới từ bản sao |
+| Scenario | DR requirement | New risk introduced by copies |
 | --- | --- | --- |
-| **Hỏng ổ đĩa/nút** | Phục hồi từ replica, snapshot hoặc backup đúng consistency. | Backup được cấp IAM rộng, không có retention. |
-| **Mất toàn vùng triển khai** | Có bản copy ở failure domain khác và dependencies sẵn sàng. | Cross-region transfer ngoài policy/contract hoặc thiếu KMS key. |
-| **Sai lệnh xóa hàng loạt** | PITR/backup trước lỗi, lựa chọn point phù hợp. | Restore nguyên snapshot làm sống lại dữ liệu hết retention. |
-| **Ransomware** | Recovery point sạch, cách ly khỏi quyền xóa/sửa của attacker. | Snapshot online cùng account có thể bị attacker xóa. |
-| **Data corruption âm thầm** | Integrity check, nhiều recovery points và app-level validation. | Backup chứa corruption từ trước nhưng job vẫn “green”. |
-| **Mất khóa hoặc KMS outage** | Có recovery path được phê duyệt cho key/material cần thiết. | Key escrow quá rộng hoặc key copy không bảo vệ. |
-| **Compromised backup admin** | SoD, immutable policy, log và emergency access. | Admin có thể lấy plaintext hoặc xóa toàn bộ snapshots. |
-| **Replicated credential compromise** | Khôi phục cấu hình sạch, rotate secrets. | DR copy chứa chính token/secret đã bị lộ. |
-| **Privacy deletion yêu cầu** | Chặn future reads, xóa theo schedule, reconcile khi restore. | Bản DR kéo dài vòng đời dữ liệu bị xóa. |
-| **External recipient abuse** | Kiểm soát copy ngoài tổ chức hoặc contract follow-up. | DR copy được chia sẻ cho vendor ngoài purpose. |
+| **Disk/node failure** | Recover from replica, snapshot, or consistent backup | Backups given broad IAM, lacking retention |
+| **Full region outage** | Copy in separate failure domain with ready dependencies | Unapproved cross-region transfers or missing KMS keys |
+| **Mass accidental deletion** | PITR/backup pre-error, choosing accurate point | Restoring snapshot resurrects expired-retention data |
+| **Ransomware** | Clean recovery point isolated from attacker delete/edit | Online snapshots in same account wiped by attacker |
+| **Silent data corruption** | Integrity checks, multiple points, app-level checks | Backups hold pre-existing corruption while jobs stay "green" |
+| **Key loss or KMS outage** | Approved recovery path for needed keys/material | Overly broad key escrow or unprotected key copies |
+| **Compromised backup admin** | SoD, immutable policies, logs, emergency controls | Admin extracts plaintext or wipes all snapshots |
+| **Replicated credential compromise** | Restore clean config, rotate secrets | DR copy carries the exact exposed tokens/secrets |
+| **Privacy deletion requests** | Block future reads, expire on schedule, reconcile on restore | DR copies prolong deleted data lifespans |
+| **External recipient abuse** | Govern external copies or contract follow-ups | DR copies shared with vendors out of purpose |
 
-### Hai nguy cơ đối lập
+### Two opposing dangers
 
-- **Mất dữ liệu do DR không đủ:** backup không restore được, key không mở, RPO/RTO vượt nhu cầu.
-- **Giữ hoặc lộ dữ liệu do DR quá rộng:** duplicate raw data ở nhiều account/region, key và access quá rộng, bản sao không có owner/deletion.
+- **Data loss from insufficient DR:** unrestorable backups, locked keys, missed RPO/RTO.
+- **Data retention/exposure from excessive DR:** raw data duplicated across accounts/regions, broad keys/access, ownerless unexpiring copies.
 
-Không giải quyết nguy cơ đầu tiên bằng cách **“copy tất cả mọi thứ mãi mãi”**. Phải thiết kế theo **business recovery purpose** và rủi ro của từng loại asset.
+Never fix the first danger by **"copying everything forever"**. Design around **business recovery purpose** and per-asset risk.
 
-## 5. RPO, RTO, consistency và thứ tự ưu tiên
+## 5. RPO, RTO, consistency, and prioritization
 
-**Recovery Point Objective (RPO)** là mục tiêu về **khoảng thời gian dữ liệu có thể bị mất** khi phục hồi; **Recovery Time Objective (RTO)** là mục tiêu về **thời gian khôi phục dịch vụ** sau sự cố. Đây là **mục tiêu được thẩm định**, không phải số đo thực tế chỉ vì được ghi trong YAML.
+**Recovery Point Objective (RPO)** is the target **acceptable data-loss timeframe** upon recovery; **Recovery Time Objective (RTO)** is the target **time to restore service** after an outage. These are **vetted targets**, not observed measurements merely because they sit in YAML.
 
-| Khái niệm | Câu hỏi | Ví dụ minh họa, không phải SLA chung |
+| Concept | Question | Illustrative example, not a universal SLA |
 | --- | --- | --- |
-| **RPO** | Nếu vùng chính ngừng, bản sao mới nhất hợp lệ có thể cách thời điểm sự cố bao xa? | Đơn hàng đang giao đặt mục tiêu mất không quá vài phút dữ liệu. |
-| **RTO** | Sau tuyên bố sự cố, chức năng được phục vụ trở lại trong bao lâu? | API trạng thái quan trọng cần chạy lại trong một khoảng giờ đã duyệt. |
-| **Recovery consistency** | Database, event và object có phản ánh trạng thái logic nhất quán không? | Payment state không được lệch order state khi khôi phục. |
-| **Recovery granularity** | Phải phục hồi một field/tenant hay cả database? | Xóa nhầm một message không nên buộc rollback toàn nền tảng. |
-| **Recovery dependency order** | Service nào phải sẵn trước? | Identity/KMS/DB trước ứng dụng cần decrypt. |
-| **Actual recovery achieved** | Drill thực tế đạt RPO/RTO nào? | Được đo từ timestamps/evidence và case test cụ thể. |
+| **RPO** | If primary region fails, how old may the latest valid copy be? | Active deliveries target losing no more than a few minutes of data |
+| **RTO** | Once disaster is declared, how soon must functions resume? | Critical status APIs target recovery within an approved hour window |
+| **Recovery consistency** | Do DBs, events, and objects reflect logically aligned state? | Payment states must not diverge from order states on recovery |
+| **Recovery granularity** | Must one field/tenant recover or the whole DB? | One accidental message deletion shouldn't force whole-platform rollback |
+| **Recovery dependency order** | Which services must come up first? | Identity/KMS/DB before apps needing decryption |
+| **Actual recovery achieved** | Which RPO/RTO did a real drill hit? | Measured from timestamps/evidence and concrete test cases |
 
-### RPO không chứng minh tính riêng tư
+### RPO does not prove privacy
 
-RPO rất thấp có thể cần **replication gần thời gian thực**. Nhưng replica có thể tiếp tục lưu dữ liệu hết retention, chia sẻ sang region không được duyệt hoặc đồng bộ cả sự cố xóa nhầm. Vì vậy **RPO/RTO và data-protection goals** phải được đánh giá đồng thời.
+Very low RPO may demand **near-real-time replication**. Yet replicas can persist expired-retention records, cross unapproved regions, or mirror accidental deletions. **RPO/RTO and data-protection goals** must be evaluated together.
 
-### Một vài ví dụ đánh đổi
+### Common trade-offs
 
-- **Synchronous replication** giảm nguy cơ mất cập nhật nhưng có thể tăng latency, phụ thuộc network và copy cả lỗi logic.
-- **Asynchronous replication** giảm ràng buộc latency nhưng có replication lag và một khoảng dữ liệu có thể chưa đến DR.
-- **Periodic PITR/full snapshots** cung cấp điểm quay lại trước lỗi nhưng phục hồi có thể chậm và thiếu các thay đổi sau điểm khôi phục.
-- **Cold/offline copy** thường tách biệt tốt hơn khỏi môi trường đang bị tấn công nhưng cần thời gian vận chuyển, mount, key recovery và khởi động.
+- **Synchronous replication** avoids lost commits yet increases latency, network coupling, and replicates logical errors.
+- **Asynchronous replication** relaxes latency constraints yet introduces lag and potential unshipped data on abrupt loss.
+- **Periodic PITR/full snapshots** offer pre-error rollback points yet recover slower and lose post-checkpoint edits.
+- **Cold/offline copies** better resist live compromises yet incur transport, mounting, key recovery, and startup time.
 
-**Không chọn công nghệ chỉ từ một con số RPO/RTO.** Phải xét corruption model, tính nhất quán, chi phí, quyền, geography, retention, key availability và thời gian kiểm chứng.
+**Never pick technology from a single RPO/RTO number.** Account for corruption models, consistency, cost, permissions, geography, retention, key availability, and validation durations.
 
-## 6. Phân tầng workload theo giá trị phục hồi và mức dữ liệu
+## 6. Tiering workloads by recovery value and data sensitivity
 
-Không phải mọi bảng/log/file cùng cần DR ở mức cao nhất.
+Not every table/log/file needs top-tier DR.
 
-| Tầng minh họa | Nhiệm vụ | Dữ liệu cần xem xét | Định hướng |
+| Illustrative tier | Mission | Data considerations | Direction |
 | --- | --- | --- | --- |
-| **Tier A – critical operations** | Đặt/giao dịch đang hoạt động. | Trạng thái đơn, lịch, reference, key metadata. | Recovery point chặt, consistency rõ, kiểm thử thường xuyên. |
-| **Tier B – supporting operations** | Support, báo cáo vận hành bắt buộc. | Case records còn purpose, minimal attachments. | RPO/RTO tương xứng, bảo vệ nhãn và retention. |
-| **Tier C – rebuildable derived data** | Cache, search index có thể tái tạo. | Index/chunk/preview dẫn xuất. | Cân nhắc rebuild thay lưu raw copy riêng, nhưng phải đo thời gian/cost. |
-| **Tier D – temporary/transient** | Export tạm, debug payload, CI artifacts. | Bản có TTL ngắn hoặc dữ liệu test. | Thường không replicate sang DR trừ khi business justification rõ. |
-| **Separately held records** | Hồ sơ còn nghĩa vụ giữ/hold hợp lệ. | Bản scope riêng. | Access hạn chế, lịch giữ/khôi phục có kiểm soát, không mở quyền đại trà. |
+| **Tier A – critical operations** | Live bookings/transactions | Order states, schedules, refs, key metadata | Tight recovery points, clear consistency, frequent tests |
+| **Tier B – supporting operations** | Support, mandatory operational reports | In-purpose case records, minimal attachments | Proportionate RPO/RTO, protected labels and retention |
+| **Tier C – rebuildable derived data** | Caches, rebuildable search indexes | Derived indexes/chunks/previews | Consider rebuilding over separate raw copies, measuring time/cost |
+| **Tier D – temporary/transient** | Temp exports, debug payloads, CI artifacts | Short-TTL copies or test data | Usually excluded from DR replication without clear justification |
+| **Separately held records** | Records under valid hold/preservation | Scoped copies | Restricted access, controlled retention/recovery, no broad open rights |
 
 ### Copy only what recovery needs
 
-Để khôi phục **trạng thái lịch hẹn**, một số **indexes/caches** có thể được rebuild từ primary. Không nhất thiết copy **full contact cache** sang DR. Ngược lại, nếu phục hồi message attachments mà chỉ sao DB rows, hệ có thể chạy nhưng file không mở được. Quyết định phải dựa vào **dependency map và restore drills**.
+To restore **appointment statuses**, many **indexes/caches** can rebuild from primary. Copying **full contact caches** to DR may be unnecessary. Conversely, recovering message attachments by backing up DB rows alone leaves the app running with broken files. Decisions must rest on **dependency maps and restore drills**.
 
-### Dữ liệu đã được xóa có nên nằm trong recovery point cũ?
+### Should deleted data remain in older recovery points?
 
-Một immutable backup có thể tiếp tục chứa dữ liệu đã xóa hợp lệ theo **backup retention đã thẩm định**. Đây là một trade-off cần **hạn chế truy cập, không sử dụng ngoài DR, expiry và anti-resurrection khi restore**, không được diễn giải rằng giữ ở backup nghĩa là dữ liệu được phép sống lại ở production.
+An immutable backup may continue holding legitimately deleted data under **vetted backup retention**. This trade-off requires **restricting access, blocking non-DR use, enforcing expiry, and anti-resurrection on restore**—never interpreting backup persistence as permission to revive data in production.
 
-## 7. Data inventory và copy registry cho DR
+## 7. Data inventory and copy registry for DR
 
-Một **DR copy registry** giúp xác định bản nào đang được giữ, vì sao, ở đâu, với quyền nào và đến khi nào.
+A **DR copy registry** clarifies which copies exist, why, where, under what permissions, and until when.
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| **copy_ref / source_asset_ref** | Định danh bản sao và nguồn. |
-| **owner / recovery_service_ref** | Ai chịu trách nhiệm và phục hồi chức năng nào. |
-| **classification / scope** | Mức nhạy cảm, tenant, field/category và excluded data. |
-| **copy_type / consistency** | Replica, snapshot, PITR, immutable, object copy; app/crash-consistent. |
-| **source_version / recovery_point** | Source snapshot/log position hoặc mốc khôi phục được kiểm chứng. |
-| **location / failure_domain** | Region, zone, account, isolated vault, environment. |
-| **recipient/access scope** | Workload/admin nào có thể list, create, delete, restore, decrypt. |
-| **encryption/key_ref** | Key identity/scope và khả năng recovery khi primary mất. |
-| **immutability/retention** | Lock mode, start/end, lifecycle expiry và điều kiện hold. |
-| **dependencies** | KMS, DNS, config, schema, application, secrets, queues. |
-| **integrity evidence** | Checksum/manifest verification và kết quả restore drill. |
-| **deletion/restore reconciliation** | Ledger/tombstone version, obligations sau restore. |
-| **cost/egress controls** | Dung lượng, access, replication, retrieval budget. |
+| **`copy_ref` / `source_asset_ref`** | Identifies copy and source |
+| **`owner` / `recovery_service_ref`** | Who is accountable and which capability it recovers |
+| **`classification` / `scope`** | Sensitivity, tenants, fields/categories, excluded data |
+| **`copy_type` / `consistency`** | Replica, snapshot, PITR, immutable, object copy; app/crash-consistent |
+| **`source_version` / `recovery_point`** | Source snapshot/log position or verified recovery point |
+| **`location` / `failure_domain`** | Region, zone, account, isolated vault, environment |
+| **`recipient`/`access scope`** | Which workloads/admins can list, create, delete, restore, decrypt |
+| **`encryption`/`key_ref`** | Key identity/scope and recoverability if primary fails |
+| **`immutability`/`retention`** | Lock mode, start/end, lifecycle expiry, hold conditions |
+| **`dependencies`** | KMS, DNS, configs, schemas, apps, secrets, queues |
+| **`integrity evidence`** | Checksum/manifest checks and restore drill results |
+| **`deletion`/`restore reconciliation`** | Ledger/tombstone versions, post-restore obligations |
+| **`cost`/`egress controls`** | Volume, access, replication, retrieval budgets |
 
-### Copy registry JSON minh họa
+### Illustrative DR copy registry JSON
 
 ~~~json
 {
@@ -192,11 +192,11 @@ Một **DR copy registry** giúp xác định bản nào đang được giữ, v
 }
 ~~~
 
-**Toàn bộ định danh và giá trị là giả.** Registry không lưu raw personal data hay keys. Metadata có thể tiết lộ vị trí hệ thống, loại dữ liệu và lịch backups nên vẫn cần IAM, encryption, access logging và retention riêng.
+**All IDs and values are synthetic.** Registries never hold raw personal data or keys. Metadata still reveals topology, data types, and backup schedules, requiring IAM, encryption, access logging, and its own retention.
 
-## 8. Data lineage: một bản sao có thể mang nhiều lớp dữ liệu
+## 8. Data lineage: one copy can span multiple data layers
 
-Một recovery image của service có thể chứa **database, attachments, runtime configuration, environment variables, log files, temp exports, connection strings, cached session tokens, TLS keys, search results hoặc debug dumps**. Đây là **copy được tạo qua hạ tầng**, không nhất thiết là bản sao “database only”.
+A service recovery image may bundle **databases, attachments, runtime configs, environment variables, log files, temp exports, connection strings, cached session tokens, TLS keys, search outputs, or debug dumps**. These are **infrastructure-created copies**, rarely pure "database-only" copies.
 
 ~~~mermaid
 flowchart TD
@@ -215,111 +215,111 @@ flowchart TD
     CLR --> APP["Validated recovery service"]
 ~~~
 
-### Ba rủi ro lineage
+### Three lineage risks
 
-1. **Thêm nguồn không được duyệt:** deployment mới lưu session/token trong volume vốn được snapshot; dữ liệu nhạy cảm tự lọt sang DR.
-2. **Mất nguồn bắt buộc:** backup DB thành công nhưng thiếu object storage/manifest nên restore không hoạt động.
-3. **Bản sao dẫn xuất không được quản lý:** search embeddings, PDF previews hoặc file tạm đã bị xóa ở primary nhưng vẫn ở DR image.
+1. **Unapproved sources added:** new deployments write sessions/tokens onto snapshotted volumes; sensitive data silently flows into DR.
+2. **Required sources omitted:** DB backup passes while object storage/manifests are missing, breaking restoration.
+3. **Unmanaged derived copies:** search embeddings, PDF previews, or temp files deleted on primary linger inside DR images.
 
-Để giảm rủi ro, quản trị **backup selection rules, file exclusions, data contract và versioned manifests**; kiểm tra qua **restore drill và inventory scan có quyền**, không chỉ đọc tên backup job.
+Mitigate by governing **backup selection rules, file exclusions, data contracts, and versioned manifests**; verify via **authorized restore drills and inventory scans**, not just job names.
 
-## 9. Classification, sensitivity và phạm vi bản sao DR
+## 9. Classification, sensitivity, and DR copy scope
 
-DR copy thường **thừa hưởng mức phân loại của dữ liệu nguồn**, và đôi khi có **tác động lớn hơn** vì tập hợp nhiều tenant hoặc nhiều lĩnh vực nghiệp vụ.
+DR copies typically **inherit source classification**, sometimes carrying **greater impact** by aggregating multiple tenants or business domains.
 
-| Nhãn minh họa | Ví dụ | Kiểm soát khi copy sang DR |
+| Illustrative label | Example | Controls when copying to DR |
 | --- | --- | --- |
-| **Public** | Dữ liệu đã được duyệt công bố. | Integrity, provenance, availability, kiểm tra không lẫn phiên bản chưa công bố. |
-| **Internal** | Metrics, cấu hình nghiệp vụ không chứa secret. | IAM, source/version control, vùng DR được duyệt. |
-| **Confidential** | Customer contact, lịch hẹn, địa chỉ. | Encryption, purpose/region restrictions, restore IAM, audit và retention. |
-| **Restricted** | Authentication secrets, key material, hồ sơ đặc biệt nhạy cảm. | Tránh nhân bản không cần; secret manager/KMS chuyên dụng và approval tăng cường. |
-| **Unlabeled/unknown** | File mới, log không phân loại. | Không tự coi Public; classify/hold hoặc áp bảo vệ tạm ở mức phù hợp. |
+| **Public** | Approved published data | Integrity, provenance, availability, ensure no unpublished versions mix in |
+| **Internal** | Metrics, secret-free business configs | IAM, source/version control, approved DR regions |
+| **Confidential** | Customer contacts, appointments, addresses | Encryption, purpose/region restrictions, restore IAM, audits, and retention |
+| **Restricted** | Authentication secrets, key material, ultra-sensitive records | Avoid needless duplication; dedicated secret managers/KMS and heightened approvals |
+| **Unlabeled/unknown** | New files, unclassified logs | Never assume Public; classify/hold or apply temporary floor protection |
 
-**Taxonomy là ví dụ**; dùng hệ thống nhãn thực tế của tổ chức. Bản copy đã mã hóa không tự trở thành Public; recipient hay DR operator có thể có quyền giải mã.
+**Taxonomy is illustrative**; apply your organization's real label scheme. Encrypted copies do not become Public; recipients or DR operators may still hold decrypt rights.
 
-### Khi copy gom nhiều tenant
+### Multi-tenant aggregation
 
-Một snapshot DB có thể chứa toàn bộ tenant A, B, C dù nhu cầu phục hồi thử chỉ liên quan tenant A. Người vận hành restore **full production snapshot vào staging** có thể vô tình cấp quyền đối với dữ liệu của các tenant khác. Cần **separate restore workspace, controlled access, masking/synthetic test data và no production copies into lower-trust environments** trừ workflow đặc biệt có căn cứ.
+One DB snapshot may hold tenants A, B, and C even when recovery tests concern only tenant A. Operators restoring **full production snapshots into staging** can expose other tenants. Enforce **separate restore workspaces, controlled access, masking/synthetic test data, and no production copies in lower-trust environments** absent justified workflows.
 
 ### Aggregate impact
 
-Một DR vault tập trung **mọi đơn hàng, cuộc trò chuyện và billing references** có blast radius lớn hơn từng bảng riêng lẻ. Cần hạn quyền, chia miền dữ liệu/khóa khi khả thi, monitoring truy cập và kế hoạch ứng cứu mất DR credentials.
+A DR vault centralizing **all orders, conversations, and billing references** carries higher blast radius than isolated tables. Enforce tight access, split data/key domains where feasible, monitor reads, and prepare DR credential compromise response plans.
 
-### Có nên lưu bản raw hay bản đã tối thiểu?
+### Store raw or minimized copies?
 
-Nếu DR nhằm **phục hồi hoạt động nghiệp vụ hợp lệ**, dữ liệu nguồn cần thiết có thể phải được backup ở mức có thể phục hồi chính xác. Nhưng **log payload, PII trong temporary exports, token cache, test fixtures** không tự được backup. Với **derived dataset**, có thể backup **schema/lineage/build recipe** và tái tạo thay vì sao chép nguyên raw content, nếu RTO/RPO và dependencies cho phép.
+If DR aims to **restore valid business operations**, necessary source data must be backed up accurately enough to recover. Yet **log payloads, PII in temporary exports, token caches, and test fixtures** need not follow blindly. For **derived datasets**, consider backing up **schemas/lineage/build recipes** and rebuilding rather than copying raw payloads, if RTO/RPO and dependencies allow.
 
-## 10. Purpose-to-copy mapping và data minimization
+## 10. Purpose-to-copy mapping and data minimization
 
-Hãy lập ma trận **mục đích khôi phục × loại dữ liệu × phương pháp phục hồi**. Không lấy retention hoặc scope của production DB áp tự động cho mọi bản sao.
+Build a matrix of **recovery purpose × data type × recovery method**. Never blindly apply production DB retention or scope to every copy.
 
-Ký hiệu: **R = Required**, **C = Conditional**, **D = Derivable/Rebuildable**, **N = Not Needed**.
+Legend: **R = Required**, **C = Conditional**, **D = Derivable/Rebuildable**, **N = Not Needed**.
 
-| Asset category | Khôi phục đặt lịch | Khôi phục hỗ trợ | Khôi phục báo cáo | DR drill không dùng dữ liệu thật |
+| Asset category | Booking recovery | Support recovery | Reporting recovery | Non-real-data DR drill |
 | --- | --- | --- | --- | --- |
-| **Appointment references/status/time** | R | C | D | Synthetic fixture |
-| **Contact phone/email** | C theo use case thật | C theo case hợp lệ | N | N, dùng giả lập |
-| **Payment reference đã giảm nhạy cảm** | C | N | C nếu phù hợp | Synthetic fixture |
-| **Payment secret/credential raw** | N nếu hệ nên dùng vault riêng | N | N | N |
-| **Support notes** | N | C nếu retention còn hiệu lực | N | Synthetic fixture |
-| **Attachments chưa hết retention** | C theo workflow | C | N | Synthetic fixture |
-| **Search/analytics index** | D | D hoặc C nếu RTO đòi | D | Rebuild giả lập |
-| **Broker offsets, outbox/inbox states** | C/R theo consistency | C | C | Fixture |
-| **Temporary CSV/PDF exports** | N nếu có thể tạo lại | N trừ nhu cầu đặc biệt | N | N |
-| **Debug logs chứa body** | N theo mặc định | N | N | N |
-| **Audit metadata cần giữ** | C theo lịch/obligation | C | C | Synthetic events |
-| **Deletion ledger/tombstones** | R cho chống resurrection | R | R nếu liên quan | Synthetic ledger |
+| **Appointment refs/status/time** | R | C | D | Synthetic fixture |
+| **Contact phone/email** | C per real use case | C per valid case | N | N, use synthetic |
+| **Minimized payment reference** | C | N | C if suitable | Synthetic fixture |
+| **Raw payment secrets/credentials** | N if dedicated vault used | N | N | N |
+| **Support notes** | N | C while retention valid | N | Synthetic fixture |
+| **Unexpired attachments** | C per workflow | C | N | Synthetic fixture |
+| **Search/analytics indexes** | D | D or C if RTO demands | D | Synthetic rebuild |
+| **Broker offsets, outbox/inbox states** | C/R per consistency | C | C | Fixture |
+| **Temporary CSV/PDF exports** | N if regenerable | N unless special need | N | N |
+| **Body-containing debug logs** | N by default | N | N | N |
+| **Retained audit metadata** | C per schedule/obligation | C | C | Synthetic events |
+| **Deletion ledger/tombstones** | R against resurrection | R | R if relevant | Synthetic ledger |
 
-**R không có nghĩa được phép sao chép đến mọi region**; vẫn cần data owner, classification, legal/contract conditions, IAM và lifecycle.
+**R does not authorize copying to arbitrary regions**; data owners, classifications, legal/contractual conditions, IAM, and lifecycles still govern.
 
-### Các phương án giảm dữ liệu
+### Minimization levers
 
-1. **Exclude:** bỏ temporary exports, build artifacts, unneeded debug dumps.
-2. **Separate:** đưa secrets vào quản lý khóa/secret riêng với DR procedure riêng, không kèm vào DB dump.
-3. **Rebuild:** tái dựng search/cache/analytics từ nguồn đã được restore và lọc deletion state.
-4. **Project:** backup một data product đủ phục hồi tác vụ cụ thể nếu kiến trúc cho phép, thay vì full entity export.
-5. **Expire:** áp TTL/lifecycle cho backup generation và bản copy phát sinh từ DR drills.
-6. **Protect:** bản bắt buộc phải giữ được encryption, IAM, integrity và access evidence phù hợp.
+1. **Exclude:** drop temporary exports, build artifacts, unneeded debug dumps.
+2. **Separate:** isolate secrets in secret/key managers with separate DR workflows, outside DB dumps.
+3. **Rebuild:** regenerate search/caches/analytics from restored, deletion-reconciled sources.
+4. **Project:** back up task-sufficient data products instead of full entities where architectures support it.
+5. **Expire:** enforce TTL/lifecycles on backup generations and drill-created copies.
+6. **Protect:** apply encryption, IAM, integrity, and access evidence to mandatory copies.
 
-### Không loại trừ dữ liệu chỉ vì “ít được dùng”
+### Never exclude data simply because it is "rarely accessed"
 
-Một attachment hiếm dùng có thể là **bằng chứng giao dịch còn retention**, hoặc một metadata outbox nhỏ là thiết yếu để tránh gửi đơn hai lần khi failover. Minimization phải dựa vào **business dependency và nghĩa vụ**, không chỉ tần suất truy vấn.
+A rarely opened attachment may be **retained transaction evidence**, or a tiny outbox row may be essential to avoid double-sending orders on failover. Minimization must follow **business dependencies and obligations**, not just query frequency.
 
-## 11. DR topology: hot, warm, cold và isolated backup
+## 11. DR topology: hot, warm, cold, and isolated backups
 
-| Mô hình | Mô tả | Điểm mạnh | Rủi ro/điều kiện |
+| Model | Description | Strengths | Risks/conditions |
 | --- | --- | --- | --- |
-| **Hot standby** | Hạ tầng gần như sẵn chạy, dữ liệu replicate liên tục. | Khả năng phục hồi nhanh nếu kiểm chứng tốt. | Chi phí, rủi ro replicate corruption, access surface rộng. |
-| **Warm standby** | Một phần hạ tầng sẵn, cần scale/restore bổ sung. | Cân bằng tốc độ và chi phí. | Phụ thuộc deployment/keys/network và playbook. |
-| **Cold standby** | Lưu recovery artifacts, dựng hạ tầng khi có sự cố. | Có thể giảm chi phí và runtime exposure. | RTO dài hơn, phải xác minh IaC và key readiness. |
-| **Cross-zone replica** | Replica ở failure zone khác trong cùng khu vực. | Chống lỗi zone và hỗ trợ HA. | Không bảo đảm DR khi mất cả region. |
-| **Cross-region DR copy** | Sao lưu/replicate sang region khác. | Chống mất region, tùy dữ liệu và kiến trúc. | Residency/transfer policies, cost, lag và KMS locality. |
-| **Isolated immutable vault** | Copy trong account/permission boundary khác với retention lock. | Chống xóa/sửa từ quyền production bị xâm nhập. | Quyền admin/root, khóa, cấu hình lock và recovery phải được kiểm thử. |
-| **Offline/air-gapped backup** | Copy không thường xuyên kết nối vào môi trường chính. | Hạn chế lateral movement/ransomware blast radius. | Lịch đồng bộ, vận chuyển/bảo quản, test integrity và RTO. |
+| **Hot standby** | Near-ready infrastructure, continuous replication | Fast recovery when properly tested | Cost, replicated corruption, broad access surface |
+| **Warm standby** | Partial infrastructure ready; requires scaling/restore | Balances speed and cost | Relies on deployments/keys/networks and playbooks |
+| **Cold standby** | Stores recovery artifacts; provisions on incident | Cuts cost and runtime exposure | Longer RTO; must verify IaC and key readiness |
+| **Cross-zone replica** | Replica in separate failure zone within same region | Protects against zone failure and aids HA | Fails if entire region goes down |
+| **Cross-region DR copy** | Backups/replicates to another region | Protects against region loss, architecture-dependent | Residency/transfer policies, cost, lag, KMS locality |
+| **Isolated immutable vault** | Copy in separate account/permission domain with lock | Resists deletion/tampering from compromised prod rights | Admin/root access, keys, lock settings, and recovery need testing |
+| **Offline/air-gapped backup** | Copy disconnected from live primary network | Limits lateral movement/ransomware blast radius | Sync cadence, transport/custody, integrity checks, RTO |
 
-### Chọn theo threat model, không theo tên gọi
+### Choose by threat model, not marketing names
 
-Một “DR region” chạy dưới **cùng organization admin credentials** có thể vẫn bị attacker xóa nếu quyền quản trị bị xâm nhập. Một “immutable backup” không giúp nếu **key bị xóa** hoặc retention lock được cấu hình sai. Một “cold backup” không hữu ích khi **restore tool/config đã hết tương thích**.
+A "DR region" governed by the **same organization admin credentials** can still be wiped if admin accounts fall. An "immutable backup" fails if **keys are deleted** or locks misconfigured. A "cold backup" fails when **restore tools/configs become incompatible**.
 
-### Nhiều điểm phục hồi
+### Multiple recovery points
 
-Recovery plan có thể dùng **replication** cho lỗi hạ tầng nhanh và **independent recovery points** cho corruption/ransomware. Các bản này cần **retention và access khác nhau**; không nhân bản tất cả recovery points đến vô hạn. Kết hợp nhiều lớp chỉ có ích khi **đường tấn công/lỗi không phá tất cả cùng lúc**.
+Plans may pair **replication** for rapid hardware failures with **independent recovery points** against corruption/ransomware. These layers need **distinct retention and permissions**; never replicate all points indefinitely. Layering works only when **a single attack/failure cannot destroy all layers simultaneously**.
 
-## 12. Consistency: snapshot, PITR, transaction và event boundaries
+## 12. Consistency: snapshots, PITR, transaction, and event boundaries
 
-Độ nhất quán của bản DR quyết định **ứng dụng có thể khởi động đúng nghiệp vụ hay không**.
+DR consistency governs whether **applications actually start cleanly for business**.
 
-### Các mức nhất quán cần phân biệt
+### Consistency levels to distinguish
 
-| Mức | Ý nghĩa | Rủi ro |
+| Level | Meaning | Risk |
 | --- | --- | --- |
-| **Crash-consistent** | Trạng thái tương tự hệ bị mất điện tại một thời điểm. | Ứng dụng cần recovery journal, chưa đảm bảo workflow đa hệ nhất quán. |
-| **Application-consistent** | Ứng dụng/DB đã phối hợp để chốt điểm khôi phục hợp lệ. | Vẫn có thể thiếu transaction xuyên DB, broker, object storage. |
-| **Transaction-consistent DB** | DB phục hồi các transaction theo cơ chế của nó. | Không tự có event/object versions tương ứng. |
-| **Point-in-time recovery (PITR)** | Restore base backup rồi replay logs đến điểm được chọn. | Cần continuous log coverage, integrity và selection không phá deletion obligations. |
-| **Cross-system consistent checkpoint** | Mốc điều phối theo workflow/outbox/inbox, manifests và recovery order. | Cần protocol riêng; không tự có global ACID. |
+| **Crash-consistent** | Equivalent to sudden power loss at an instant | Apps need recovery journals; cross-system workflows unaligned |
+| **Application-consistent** | App/DB coordinated a valid checkpoint | Still can miss transactions across DB, brokers, object stores |
+| **Transaction-consistent DB** | DB recovers transactions per engine guarantees | Does not auto-align event/object versions |
+| **Point-in-time recovery (PITR)** | Restore base then replay logs to chosen timestamp | Needs continuous intact logs and deletion-safe target selection |
+| **Cross-system consistent checkpoint** | Coordinated via workflows/outboxes/inboxes, manifests, recovery order | Requires explicit protocol; no free global ACID |
 
-### Ví dụ quan hệ booking–payment–notification
+### Booking–payment–notification example
 
 ~~~text
 T0  Booking stored: state=PENDING.
@@ -330,66 +330,66 @@ T4  Notification consumer sent reminder.
 T5  DR snapshot of DB taken while broker is at another offset.
 ~~~
 
-Nếu restore DB ở T2 nhưng broker replay từ trước T3, có thể **gửi trùng notification** hoặc mất event xác nhận. Thiết kế cần **idempotency, outbox/inbox, reconciliation với external system, offsets/position và replay rules**, không chỉ “backup cả database và Kafka”.
+Restoring DB to T2 while replaying the broker from pre-T3 can **duplicate notifications** or lose confirmations. Require **idempotency, outbox/inbox, external reconciliation, offsets/positions, and replay rules**, not merely "back up both DB and Kafka".
 
-### PITR và deletion
+### PITR and deletion
 
-PITR quay về thời điểm trước một thao tác xóa nhầm có thể là một cách khắc phục lỗi, nhưng nếu quay về trước **xóa hợp lệ theo privacy/retention**, cần **reapply current deletion ledger và purpose/authorization** trước khi phục vụ. Không dùng “khôi phục nguyên bảng” như một quyền tự động đảo ngược mọi deletion.
+Rolling PITR back before an accidental deletion fixes errors, yet rolling back prior to **legitimate privacy/retention deletions** demands **reapplying the current deletion ledger and purpose/authorization** before serving. Never treat "full table restore" as permission to undo all deletions.
 
-### Checkpoint phù hợp
+### Appropriate checkpoints
 
-Một recovery set nên ghi **DB recovery point, broker offsets/watermarks, object version refs, schema version, application build/config version, key refs, deletion-ledger watermark**. Những ref này là metadata nhạy cảm; cần bảo vệ và tránh chứa access tokens.
+A recovery set should capture **DB recovery points, broker offsets/watermarks, object version refs, schema versions, app build/config versions, key refs, and deletion-ledger watermarks**. These refs are sensitive metadata; protect them and exclude access tokens.
 
-## 13. Snapshot/PITR pipeline: bảo vệ tính toàn vẹn và selection
+## 13. Snapshot/PITR pipelines: integrity and selection safeguards
 
-Một pipeline backup/DR nên có các giai đoạn sau:
+A backup/DR pipeline should follow these stages:
 
-1. **Classify and select** các asset theo recovery plan.
-2. **Capture consistent point** bằng cơ chế DB/storage phù hợp; ghi transaction/log position.
-3. **Export to staging protected channel** mà không tạo file plaintext kéo dài không cần.
-4. **Encrypt and authenticate** bản copy, quản lý key refs/versions.
-5. **Verify transfer integrity** qua checksum/manifest, không chỉ kiểm tra HTTP success.
-6. **Record inventory**: copy_ref, location, scope, retention/lock, key, recovery point.
-7. **Apply access boundary**: backup writer không tự có quyền xóa bản immutable hoặc decrypt mọi snapshot.
-8. **Lifecycle older copies** theo lịch và hold đúng scope.
-9. **Test restore in isolation** với dữ liệu synthetic hoặc trong môi trường bảo vệ phù hợp.
-10. **Review corruption/ransomware indicators** trước khi chọn điểm khôi phục cho production.
+1. **Classify and select** assets per recovery plan.
+2. **Capture consistent points** via proper DB/storage mechanisms; log transaction/log positions.
+3. **Export over protected channels** without leaving long-lived plaintext staging.
+4. **Encrypt and authenticate** copies, managing key refs/versions.
+5. **Verify transfer integrity** via checksums/manifests, not just HTTP success.
+6. **Record inventory:** `copy_ref`, location, scope, retention/locks, keys, recovery points.
+7. **Enforce access boundaries:** backup writers cannot delete immutable copies or decrypt arbitrary snapshots.
+8. **Lifecycle older copies** per schedule and scoped holds.
+9. **Test restores in isolation** using synthetic data or protected environments.
+10. **Check corruption/ransomware indicators** before picking production recovery points.
 
-### Hash/checksum không đủ thay encryption
+### Hashes/checksums cannot replace encryption
 
-Checksum có thể giúp phát hiện lỗi truyền tải hoặc thay đổi bytes, nhưng **không giữ bí mật**. Nếu attacker có khả năng thay cả file và checksum, cần **authenticated manifest/signature hoặc provenance controls** phù hợp. Hash của dữ liệu ít entropy có thể bị dò; không public raw hash của dữ liệu cá nhân nếu có nguy cơ liên kết/đoán.
+Checksums catch transit bit-flips or byte edits, yet **provide no confidentiality**. When attackers can modify both files and checksums, use **authenticated manifests/signatures or provenance controls**. Hashes of low-entropy personal fields can be guessed; never publish raw PII hashes.
 
-### Nguồn không đáng tin sau incident
+### Untrusted sources post-incident
 
-Khi primary bị nghi compromise, việc tiếp tục copy **toàn bộ dữ liệu/runtime image** sang DR có thể đưa cả malware, token và dữ liệu bị sửa. Cần **recovery point triage**: đánh giá snapshot sạch, integrity, image provenance, rotate credentials và khôi phục vào môi trường cô lập.
+When primary is suspected compromised, continuing to replicate **all data/runtime images** to DR can propagate malware, tokens, and tampered records. Run **recovery point triage**: verify clean snapshots, integrity, image provenance, rotate credentials, and restore inside isolation.
 
-## 14. Cross-region, cross-account và điều kiện chia sẻ
+## 14. Cross-region, cross-account, and sharing conditions
 
-Một DR copy ở vùng khác là **hành động chia sẻ/chuyển lưu trữ** giữa các ranh giới, dù vẫn thuộc cùng tổ chức.
+A DR copy in another region is a **storage transfer/sharing action** across boundaries, even within the same organization.
 
-| Ranh giới | Câu hỏi cần trả lời |
+| Boundary | Questions to answer |
 | --- | --- |
-| **Region/country** | Asset được xử lý/lưu ở đâu, điều kiện data location/cross-border đã thẩm định chưa? |
-| **Cloud account/subscription** | Ai là owner, có shared global admin hoặc cross-account role quá rộng không? |
-| **Provider/vendor** | Nhà cung cấp nào xử lý dữ liệu, điều kiện hợp đồng/onward access là gì? |
-| **Tenant** | Có gom nhiều tenant vào một DR vault? Restore/testing có row isolation không? |
-| **Environment** | Production data có bị copy sang development/test không? |
-| **KMS boundary** | Key ở region/account nào; khi mất primary, DR có quyền và khả năng decrypt theo scope không? |
-| **Network/egress** | Data copy di chuyển qua kênh nào, có TLS, endpoint validation và traffic controls không? |
+| **Region/country** | Where are assets stored/processed, and are data-location/cross-border conditions vetted? |
+| **Cloud account/subscription** | Who owns it; are there shared global admins or overly broad cross-account roles? |
+| **Provider/vendor** | Which providers process data, and what are contract/onward-access terms? |
+| **Tenant** | Do multiple tenants share one DR vault? Do restores/tests isolate rows? |
+| **Environment** | Is production data leaking into development/test? |
+| **KMS boundary** | Where do keys live; if primary fails, can DR decrypt within scope? |
+| **Network/egress** | Over what channels do copies travel—TLS, endpoint verification, traffic controls? |
 
-### Không suy luật cụ thể chỉ từ kỹ thuật
+### Never infer specific legal rules from technical flags alone
 
-Việc dữ liệu được mã hóa ở region B **không tự chứng minh** thỏa mọi điều kiện chuyển dữ liệu giữa khu vực/quốc gia. Cần đánh giá **loại dữ liệu, vai trò các bên, mục đích, hợp đồng, điều kiện xử lý và quy định thực sự áp dụng**. Bài này không đặt ra một danh sách luật phổ quát.
+Encrypting data in region B **does not by itself prove** compliance with cross-border/regional rules. Evaluate **data types, party roles, purposes, contracts, processing conditions, and applicable rules**. This lesson sets no universal statutory checklist.
 
-### DR không phải kênh mở rộng quyền nghiệp vụ
+### DR is not an avenue to expand business access
 
-Một provider hoặc DR administrator có trách nhiệm phục hồi hạ tầng **không mặc nhiên** có quyền xem nội dung customer messages hoặc xuất customer database. Kỹ thuật **IAM, role separation, encryption, key grants và monitored break-glass** phải giữ rõ ranh giới giữa **khả năng sao chép/khôi phục** và **quyền đọc dữ liệu nghiệp vụ**.
+A provider or DR admin restoring infrastructure **does not automatically** gain permission to read customer messages or export customer DBs. **IAM, role separation, encryption, key grants, and monitored break-glass** must preserve the line between **copying/restoring** and **reading business payloads**.
 
-## 15. Encryption và khả năng phục hồi khóa
+## 15. Encryption and key recoverability
 
-Một bản backup được mã hóa nhưng không còn khóa sử dụng được là **không phục hồi được**; ngược lại, một backup được giải mã dễ dàng bởi nhiều account làm tăng nguy cơ rò rỉ.
+An encrypted backup missing usable keys is **unrecoverable**; conversely, backups easily decrypted across accounts widen exposure.
 
-### Kiến trúc khóa cần cân bằng
+### Balanced key architecture
 
 ~~~mermaid
 flowchart TD
@@ -406,309 +406,309 @@ flowchart TD
     AUD -. "Events" .- REST
 ~~~
 
-### Kiểm soát then chốt
+### Key controls
 
-| Nội dung | Kiểm soát |
+| Area | Control |
 | --- | --- |
-| **Encryption at rest** | Snapshot/objects/backup media và metadata nhạy cảm được bảo vệ. |
-| **Encryption in transit** | TLS và endpoint verification trên đường copy/restore. |
-| **Key hierarchy** | DEK/KEK phù hợp, tránh một key bao trùm quá nhiều tài sản không liên quan khi có thể. |
-| **Key availability** | DR có recovery path được kiểm thử nếu primary KMS/region mất. |
-| **Key IAM** | Backup writer không mặc nhiên decrypt; restore role cần approval và scope. |
-| **Key rotation/recovery** | Tương thích với backup generations; không hủy key còn cần để khôi phục dữ liệu hợp lệ. |
-| **Audit** | Metadata của KMS/restore, không log raw DEK/KEK, secrets hoặc key material. |
-| **Crypto-erasure** | Chỉ đánh giá khi key scope/copies/retention đáp ứng; revoke quyền khác destruction. |
+| **Encryption at rest** | Snapshots/objects/backup media and sensitive metadata protected |
+| **Encryption in transit** | TLS and endpoint verification across copy/restore paths |
+| **Key hierarchy** | Appropriate DEK/KEK avoiding one key spanning unrelated assets where feasible |
+| **Key availability** | DR has tested key recovery paths when primary KMS/region is down |
+| **Key IAM** | Backup writers cannot decrypt by default; restore roles need approval and scope |
+| **Key rotation/recovery** | Compatible with backup generations; never destroy keys needed for obligated recovery |
+| **Audit** | KMS/restore metadata logged; never log raw DEKs/KEKs, secrets, or key material |
+| **Crypto-erasure** | Assess only when key scopes/copies/retention align; revoking rights differs from destruction |
 
-### Sao chép key một cách mù quáng là rủi ro
+### Blindly copying keys is dangerous
 
-Không đưa **private key, root secret, raw environment variables** vào DR image rồi cho mọi backup admin đọc. Với cơ chế KMS đa region hoặc key replication (nếu nền tảng hỗ trợ), phải xác định **đường quản trị và recovery**, không giả định keys tự có ở mọi vị trí.
+Never embed **private keys, root secrets, or raw env vars** inside DR images readable by all backup admins. With multi-region KMS or key replication (where supported), define explicit **governance and recovery paths** rather than assuming keys exist everywhere automatically.
 
-### Điều gì xảy ra khi mất cả primary KMS?
+### What if primary KMS is completely lost?
 
-DR drill cần thử **trường hợp primary KMS không thể truy cập**, không chỉ failover network trong lúc keys vẫn được lấy từ vùng chính. Nếu recovery phụ thuộc key ở failure domain đang mất, RTO thực tế có thể không đạt dù database copy còn nguyên.
+DR drills must test **primary KMS unavailability**, not just network failover while still fetching keys from primary. If recovery depends on keys in the failed domain, real RTOs can blow past targets despite intact DB copies.
 
-## 16. IAM, SoD và quyền destructive action trên DR copy
+## 16. IAM, SoD, and destructive actions on DR copies
 
-Các quyền **create copy, list inventory, restore, decrypt, change retention, delete, rotate key, approve DR activation** nên được tách theo vai trò và risk.
+Separate permissions for **create copy, list inventory, restore, decrypt, modify retention, delete, rotate key, approve DR activation** by role and risk.
 
-| Role | Quyền cần thiết | Quyền không tự có |
+| Role | Needed rights | Not granted by default |
 | --- | --- | --- |
-| **Backup writer** | Tạo bản sao theo policy vào vault đã duyệt. | Delete/shorten immutable retention, đọc plaintext. |
-| **Backup inventory reader** | Xem metadata cần vận hành. | Truy cập nội dung snapshot hoặc keys. |
-| **DR restore operator** | Khởi động restore đã được phê duyệt trong môi trường cô lập. | Mọi tenant, mọi backup generation hoặc production data export. |
-| **Key custodian** | Quản lý key policy/recovery theo SoD. | Đọc message/customer data vì có quyền quản trị key. |
-| **Security reviewer** | Xác minh incident, compromise và restore authorization. | Thay dữ liệu tùy ý hoặc nới quyền không audit. |
-| **Data/privacy owner** | Đánh giá dữ liệu/phạm vi/retention/deletion và khu vực được duyệt. | Trực tiếp override hạ tầng không qua change workflow. |
-| **Retention worker** | Thực thi lifecycle với policy/manifest và hold checks. | Xóa tất cả DR copies không có limit. |
-| **Audit/control owner** | Kiểm tra copy inventory, drills, outcomes, pending gaps. | Xem raw PII nếu không cần. |
+| **Backup writer** | Writes copies per policy to approved vault | Deleting/shortening immutable retention, reading plaintext |
+| **Backup inventory reader** | Views operational metadata | Accessing snapshot contents or keys |
+| **DR restore operator** | Triggers approved restores into isolated zones | All tenants, all backup generations, or prod data exports |
+| **Key custodian** | Manages key policies/recovery per SoD | Reading customer/message data via key administration |
+| **Security reviewer** | Verifies incidents, compromises, and restore approvals | Arbitrary data edits or unaudited permission loosening |
+| **Data/privacy owner** | Governs scope/retention/deletions and approved regions | Direct infrastructure overrides skipping change control |
+| **Retention worker** | Executes lifecycles against policies/manifests/holds | Blanket deletion of all DR copies |
+| **Audit/control owner** | Reviews copy inventory, drills, outcomes, pending gaps | Viewing raw PII unless required |
 
 ### Separation of duties
 
-Một attacker chiếm **backup writer token** không nên có thể **xóa toàn bộ recovery points**. Một operator có quyền restore không mặc nhiên được **đưa production snapshot vào laptop/dev tenant**. Với hành động có tác động cao, có thể cần **dual control, just-in-time access, step-up, approval và break-glass có hậu kiểm**.
+Compromising a **backup writer token** must not allow **wiping all recovery points**. A restore operator must not pull **production snapshots onto laptops/dev tenants**. High-impact actions need **dual control, JIT access, step-up auth, approvals, and audited break-glass**.
 
-### Break-glass không phải bypass mặc định
+### Break-glass is not a blanket bypass
 
-Khi DR được tuyên bố, có thể kích hoạt **emergency workflow** để cho phép key/restore operation có phạm vi, incident ref, expiry, logs và hậu kiểm. Không dùng sự khẩn cấp để bỏ **tenant isolation, recipient verification, hard prohibition hoặc data deletion obligations**.
+When a disaster is declared, an **emergency workflow** can enable scoped key/restore actions tied to an incident ref, expiry, logs, and post-review. Never use emergencies to waive **tenant isolation, recipient checks, hard prohibitions, or deletion obligations**.
 
-### Đừng quên root-level control
+### Do not overlook root-level controls
 
-Một số cơ chế immutable/backup vault có thể bị phá bởi **quyền quản trị cấp organization/root hoặc thay đổi cấu hình trước khi khóa**. Threat model phải đánh giá **control plane compromise, account recovery, policy mutations và dependency vào email/MFA** chứ không chỉ runtime service role.
+Immutable/vault protections can still be undone by **organization/root-level admins or pre-lock config edits**. Threat models must check **control-plane compromise, account recovery, policy mutations, and email/MFA dependencies**, not only runtime service roles.
 
-## 17. Ransomware resilience: immutable, isolated và clean recovery points
+## 17. Ransomware resilience: immutable, isolated, and clean recovery points
 
-Một DR copy chỉ thực sự giúp khi **không bị cùng đường tấn công làm hỏng như nguồn**. Ransomware có thể:
+A DR copy helps only if **it resists the same attack path that compromised primary**. Ransomware can:
 
-- Mã hóa/ghi đè dữ liệu primary, đồng thời lỗi dữ liệu được **replicate**.
-- Xóa hoặc rút ngắn retention backup trong cùng account nếu attacker có quyền.
-- Phá **backup catalogs, manifests, keys, IAM hoặc hệ thống quản trị**.
-- Chèn dữ liệu độc hại/credential vào recovery images.
-- Làm hỏng **PITR log chain** hoặc khiến bản mới nhất là snapshot đã nhiễm.
-- Đánh cắp plaintext qua backup/export ngay cả khi backup vẫn còn nguyên.
+- Encrypt/overwrite primary data while corruptions **replicate**.
+- Delete or shorten backup retention in the same account if privileges overlap.
+- Destroy **backup catalogs, manifests, keys, IAM, or management planes**.
+- Plant malicious payloads/credentials inside recovery images.
+- Break **PITR log chains** or taint the latest snapshot.
+- Exfiltrate plaintext via backups/exports even while copies stay intact.
 
-### Kiểm soát phòng thủ theo lớp
+### Defense-in-depth layers
 
-| Lớp | Vai trò |
+| Layer | Role |
 | --- | --- |
-| **Immutable retention/lock** | Hạn chế sửa/xóa recovery points trong cửa sổ được duyệt. |
-| **Separate account/control plane** | Giảm khả năng prod credentials có quyền phá copy. |
-| **Offline/air-gap copy** | Giảm đường lateral movement trong một số mô hình. |
-| **Independent keys and recovery plan** | Khôi phục được khi KMS/credentials của nguồn bị ảnh hưởng. |
-| **Multiple validated points** | Chọn mốc trước corruption thay vì chỉ bản mới nhất. |
-| **Integrity/provenance verification** | Phát hiện bản copy bị sửa hoặc công cụ restore bị tráo. |
-| **Monitoring destructive API calls** | Cảnh báo xóa snapshot, sửa retention/lock, export lớn, đổi key policy. |
-| **Regular isolated restore drills** | Chứng minh bản sao thật sự giải mã và chạy ứng dụng được. |
+| **Immutable retention/locks** | Blocks editing/deleting recovery points inside approved windows |
+| **Separate account/control plane** | Prevents compromised prod credentials from wiping copies |
+| **Offline/air-gap copies** | Limits lateral movement in appropriate models |
+| **Independent keys and recovery plan** | Enables recovery if source KMS/credentials fall |
+| **Multiple validated points** | Allows picking pre-corruption points rather than just the latest |
+| **Integrity/provenance verification** | Detects tampered copies or swapped restore tools |
+| **Destructive API monitoring** | Alerts on snapshot deletions, lock edits, mass exports, key policy changes |
+| **Regular isolated restore drills** | Proves copies decrypt and run applications end-to-end |
 
-### Immutability và data deletion có thể xung đột
+### Immutability and deletion can collide
 
-Một bản copy **được khóa không thể xóa sớm** có thể chứa dữ liệu sau đó hết mục đích hoặc có yêu cầu xóa hợp lệ. Phải thẩm định **retention lock window, phương pháp hạn chế sử dụng, expiry và restore reconciliation** ngay từ lúc tạo vault. Không chọn thời hạn khóa kéo dài tùy tiện rồi viện lý do không thể xóa; cũng không bỏ bảo vệ ransomware bằng cách cấp quyền rút ngắn lock cho mọi operator.
+A copy **locked against early deletion** may hold records that later expire or get deletion requests. Vet **retention lock windows, usage restriction methods, expiry, and restore reconciliation** when provisioning vaults. Never pick arbitrary multi-year locks and blame "can't delete"; equally, never break ransomware defenses by letting every operator shorten locks.
 
-### Không phục hồi từ bản mới nhất khi chưa kiểm chứng
+### Never restore the newest copy without verification
 
-**Newest backup ≠ clean backup.** Cần điều tra timeline compromise, dữ liệu bị sửa/đánh cắp, điểm trước sự cố, khóa/cấu hình và khả năng replay các giao dịch hợp lệ sau khi phục hồi. Khôi phục vào **isolated environment** để scan/check trước khi cutover.
+**Newest backup ≠ clean backup.** Investigate compromise timelines, tampered/stolen data, pre-incident checkpoints, clean configs/keys, and safe replay of post-point valid transactions. Restore into **isolation** to scan/verify before cutover.
 
-## 18. Retention của DR copy: không phải thời hạn của dữ liệu nguồn
+## 18. DR copy retention: distinct from source data lifecycles
 
-**Source retention**, **DR copy retention**, **object-version retention**, **audit retention** và **hold** có thể khác nhau, nhưng phải được định nghĩa và thẩm định cùng nhau.
+**Source retention**, **DR copy retention**, **object-version retention**, **audit retention**, and **holds** can differ, yet must be defined and reconciled together.
 
-| Asset | Nhu cầu giữ | Giới hạn cần ghi rõ |
+| Asset | Preservation need | Limits to specify |
 | --- | --- | --- |
-| **Live customer record** | Purpose và các điều kiện xử lý/giữ tại nguồn. | Field-level deletion, object lifecycle, access. |
-| **Periodic DR snapshot** | Khả năng rollback/restore trong recovery window. | Expiry, immutability period, key scope, region, copy owner. |
-| **PITR logs/WAL** | Khôi phục giữa các mốc snapshot. | Retention/log chain, encryption, log contamination. |
-| **Replica** | HA và khôi phục lỗi vùng/nút. | Replication of deletes/corruption, no historical recovery guarantee. |
-| **Temporary restore workspace** | Thực hiện drill hoặc incident recovery. | TTL ngắn theo workflow, privileged IAM, cleanup. |
-| **Diagnostic image** | Incident triage nếu thật sự cần. | Nguy cơ chứa secrets/PII, hold/expiry rõ, isolation. |
-| **Deletion ledger** | Ngăn phục hồi dữ liệu đã xóa và đối soát. | Metadata tối thiểu, retention dài đủ theo restore horizon. |
-| **Backup audit evidence** | Chứng minh backup/restore/lifecycle. | Không chứa raw payload; retention độc lập. |
+| **Live customer record** | Source purpose and legal/business conditions | Field-level deletion, object lifecycles, access |
+| **Periodic DR snapshot** | Rollback/restore within recovery window | Expiry, immutability window, key scope, region, owner |
+| **PITR logs/WAL** | Recovery between snapshots | Log chain retention, encryption, log hygiene |
+| **Replica** | HA and zone/node recovery | Replicates deletes/corruption; no historical point guarantee |
+| **Temporary restore workspace** | Drills or incident recovery | Workflow-bounded short TTL, privileged IAM, cleanup |
+| **Diagnostic image** | Incident triage when justified | Secret/PII risks, explicit hold/expiry, isolation |
+| **Deletion ledger** | Prevents resurrecting deleted data | Minimal metadata; retained at least across restore horizon |
+| **Backup audit evidence** | Proves backup/restore/lifecycles | No raw payloads; independent retention |
 
-### Cửa sổ phục hồi và cửa sổ chống resurrection
+### Recovery windows vs. anti-resurrection windows
 
-Nếu tổ chức giữ **backup cũ** trong một khoảng thời gian, **deletion state** cần có khả năng áp lại khi bất kỳ bản trong khoảng đó được phục hồi. Độ dài lưu **tombstone/deletion ledger** phải được thiết kế theo **restore horizon, log retention và reuse/replay risk**, không tự xóa metadata ngay khi primary hard-delete xong.
+While retaining **older backups** across a window, **deletion state** must remain reapplicable whenever any copy in that window restores. Size **tombstone/deletion ledger** retention across the **restore horizon, log retention, and reuse/replay risks**, never pruning deletion metadata the moment primary hard-deletes finish.
 
-### Không tự suy từ “không có bản sao online”
+### Never assume "no online copies" means clean
 
-Một backup có thể đã chuyển sang **cold archive** hoặc một bản cũ tồn tại trong **object versioning**. Inventory phải theo được **storage class, account, generation và lifecycle job outcome**; nếu chỉ nhìn bucket hiện hành, dễ bỏ sót bản cần hết hạn.
+Backups may have tiered into **cold archives**, or older copies may sit in **object versioning**. Inventories must track **storage classes, accounts, generations, and lifecycle job outcomes**; checking only active buckets misses copies due for expiry.
 
-### Chỉ giữ khi có lý do
+### Retain only with justification
 
-RTO/RPO không phải lý do để giữ **mọi snapshots từ nhiều năm**. Với backup generations, phải có **policy retention window và expire/recycle jobs** được chứng minh, cùng ngoại lệ có expiry/owner nếu có hold. Dữ liệu thử nghiệm/restore drill không được dùng làm bản lưu vô hạn ngoài schedule.
+RTO/RPO do not justify keeping **years of snapshots**. Backup generations require **approved retention windows and expire/recycle jobs**, plus time-bound, owned hold exceptions. Test/drill environments must never become unexpiring storage.
 
-## 19. Deletion và legal hold: backup bất biến xử lý ra sao?
+## 19. Deletion and legal holds: handling immutable DR copies
 
-Các quy trình xóa cần tách **ngừng sử dụng dữ liệu ở production** khỏi **điều kiện kỹ thuật của immutable DR copies**.
+Deletion workflows must separate **halting production use** from **technical constraints of immutable DR copies**.
 
-### Trạng thái nên theo dõi
+### States to track
 
-| Trạng thái | Diễn giải |
+| State | Interpretation |
 | --- | --- |
-| **SOURCE_DELETE_COMPLETED** | Target nguồn đã xóa theo phạm vi được xác minh. |
-| **MANAGED_ACTIVE_COPIES_PURGED** | Các bản hoạt động/caches/indexes được quản lý đã xử lý xong. |
-| **DR_COPY_PRESENT_UNTIL_APPROVED_EXPIRY** | Bản DR còn trong cửa sổ bảo vệ có hạn và hạn quyền sử dụng. |
-| **RESTORE_RECONCILIATION_REQUIRED** | Mọi restore từ copy này phải đối soát deletion state hiện hành. |
-| **DR_COPY_EXPIRED_AND_PURGED** | Lifecycle đã loại target DR theo cơ chế/evidence được định nghĩa. |
-| **DEFERRED_BY_VALID_HOLD** | Việc xóa bị hoãn bởi hold có căn cứ và đúng scope. |
-| **UNKNOWN_OR_PARTIAL** | Chưa đủ bằng chứng về một hoặc nhiều targets; không báo full completion. |
+| **SOURCE_DELETE_COMPLETED** | Source target deleted within verified scope |
+| **MANAGED_ACTIVE_COPIES_PURGED** | Managed live copies/caches/indexes cleared |
+| **DR_COPY_PRESENT_UNTIL_APPROVED_EXPIRY** | DR copy stays inside bounded protection window with restricted use |
+| **RESTORE_RECONCILIATION_REQUIRED** | Any restore from this copy must reconcile current deletion state |
+| **DR_COPY_EXPIRED_AND_PURGED** | Lifecycle removed DR target per defined mechanism/evidence |
+| **DEFERRED_BY_VALID_HOLD** | Deletion deferred by justified, scoped hold |
+| **UNKNOWN_OR_PARTIAL** | Lacks evidence for one or more targets; never report complete |
 
-### Legal hold khác quyền đọc/chia sẻ
+### Legal holds differ from read/share permissions
 
-Một hold có thể yêu cầu giữ một nhóm dữ liệu nhất định, **không tự cấp quyền cho operator, tester hoặc đối tác** xem nội dung đó. Khi hold được giải phóng, hệ thống phải **recalculate retention eligibility** và tiến hành cleanup theo policy, tránh hold trở thành trạng thái vĩnh viễn không có owner.
+A hold may mandate keeping certain records, **without granting operators, testers, or partners permission** to browse them. Once released, **recalculate retention eligibility** and run cleanup per policy so holds never silently turn into unowned permanent retention.
 
-### Không tuyên bố “đã xóa mọi bản sao” quá sớm
+### Never prematurely claim "all copies deleted"
 
-Trong các kiến trúc có immutable backup, báo cáo trung thực có thể là: **“Dữ liệu không còn phục vụ trong các target hoạt động đã kiểm chứng; bản DR còn trong retention window được bảo vệ và sẽ expire theo lịch; mọi restore áp current deletion ledger trước khi mở dịch vụ.”** Điều này khác **physical erasure ngay lập tức khỏi mọi media**.
+In architectures with immutable backups, truthful reporting states: **"Data is no longer served across verified active targets; DR copies remain inside protected retention windows until scheduled expiry; any restore applies the current deletion ledger before resuming service."** This differs from **immediate physical erasure across all media**.
 
-### Nếu policy thực sự đòi xóa trước khi lock hết?
+### What if policy genuinely mandates deletion before locks expire?
 
-Đây là vấn đề cần **governance/risk/privacy/legal review** và lựa chọn công nghệ phù hợp. Không tự phá WORM lock hoặc xóa shared key làm mất dữ liệu hợp lệ. Có thể cân nhắc **granular encryption/key scope, selective backup design, short eligible immutable windows, restricted restore + future expiry** theo điều kiện áp dụng. Không khẳng định một giải pháp kỹ thuật duy nhất luôn đáp ứng mọi nghĩa vụ.
+This demands **governance/risk/privacy/legal review** and fitting technical design. Never break WORM locks or destroy shared keys wiping valid data. Evaluate **granular encryption/key scopes, selective backup designs, short eligible immutable windows, and restricted restore + future expiry** under applicable conditions. Never claim a single technical trick satisfies all legal regimes.
 
-## 20. Deletion ledger và restore anti-resurrection
+## 20. Deletion ledgers and restore anti-resurrection
 
-**Resurrection** xảy ra khi một bản snapshot cũ chứa record đã được xóa hợp lệ và khi khôi phục, record lại trở thành **ACTIVE** và được API/worker phục vụ.
+**Resurrection** happens when an old snapshot holds a legitimately deleted record, and restoring brings it back as **ACTIVE** to be served by APIs/workers.
 
 ~~~text
-T0  Customer message M-042 còn hợp lệ và được backup tại snapshot S1.
-T1  Retention kết thúc, message M-042 bị xóa có căn cứ.
-T2  Deletion ledger L2 ghi source_ref, version, effective time.
-T3  Region chính gặp sự cố, restore từ S1.
-T4  Nếu bỏ L2, M-042 có thể hiện lại hoặc bị event replay tái tạo.
-T5  Apply L2 và current policy trước public serving;
-    M-042 vẫn nonservable, cleanup diễn ra tại restored targets.
+T0  Customer message M-042 is valid and backed up in snapshot S1.
+T1  Retention ends; message M-042 is legitimately deleted.
+T2  Deletion ledger L2 records source_ref, version, effective time.
+T3  Primary region fails; DR restores from S1.
+T4  Without L2, M-042 can reappear or be recreated by event replay.
+T5  Apply L2 and current policies before public serving;
+    M-042 stays nonservable, cleanup runs across restored targets.
 ~~~
 
-### Hai nguồn thông tin không thể thay thế nhau
+### Two non-interchangeable sources of truth
 
-- **Backup snapshot** nói trạng thái dữ liệu **ở thời điểm được chụp**.
-- **Current deletion/retention/permission ledger** nói dữ liệu **hiện được phép tồn tại, phục vụ và xử lý ở đâu**.
+- **Backup snapshot** states data as it stood **at capture time**.
+- **Current deletion/retention/permission ledger** states what data **is permitted to exist, be served, and processed today**.
 
-Restore phải dùng **cả hai**, không coi snapshot là nguồn quyền hiện hành.
+Restores must combine **both**, never treating snapshots as current permission authority.
 
-### Trình tự restore an toàn về dữ liệu
+### Safe data-restoration sequence
 
-1. Xác định **recovery point** và độ tin cậy của bản copy.
-2. Tạo **isolated restore environment**, chưa gắn public endpoint hoặc consumer egress.
-3. Khôi phục database/object/broker theo consistency plan.
-4. Nạp **current deletion ledger/tombstones** từ nguồn tin cậy không bị rollback cùng backup, hoặc cơ chế chứng minh tương đương.
-5. Apply **do-not-serve flags, purge actions, updated retention/hold rules** và đối soát object/version.
-6. Revalidate **current actor/tenant permissions, partner assignments, grants và key policies**.
-7. Rebuild **search/cache/materialized views** từ tập dữ liệu đã được lọc deletion state.
-8. Chặn **event replay/job retry** mang dữ liệu đã xóa hoặc quyền cũ.
-9. Chạy **privacy/security/business validation** và ghi coverage/evidence.
-10. Chỉ mở public traffic/partner egress sau khi các hard gates đạt.
+1. Identify the **recovery point** and copy trustworthiness.
+2. Build an **isolated restore environment** lacking public endpoints or consumer egress.
+3. Restore databases/objects/brokers per consistency plan.
+4. Load the **current deletion ledger/tombstones** from a trusted source immune to backup rollback, or equivalent verifiable mechanism.
+5. Apply **do-not-serve flags, purge actions, updated retention/hold rules**, and reconcile objects/versions.
+6. Revalidate **current actor/tenant permissions, partner assignments, grants, and key policies**.
+7. Rebuild **search/caches/materialized views** from the deletion-filtered dataset.
+8. Block **event replays/job retries** carrying deleted data or stale permissions.
+9. Run **privacy/security/business validations** and record coverage/evidence.
+10. Open public traffic/partner egress only after hard gates pass.
 
-### Cẩn trọng với deletion ledger trong cùng backup
+### Watch out for deletion ledgers inside the same backup
 
-Nếu ledger bị **rollback cùng snapshot S1**, nó không biết các xóa từ T1–T2. Cần **durable independent history/reconciliation source** và recovery procedure đảm bảo ledger đạt watermark đủ mới trước khi phục vụ. Nếu nguồn ledger hiện hành không sẵn, hệ có thể phải **hold/quarantine phục hồi** thay vì cho phép stale data hiển thị.
+If the ledger is **rolled back alongside snapshot S1**, deletions from T1–T2 vanish. Maintain an **independent durable history/reconciliation source** and recovery workflow ensuring the ledger reaches a current watermark before serving. If the current ledger is unreachable, **hold/quarantine recovery** rather than exposing stale data.
 
-## 21. Restore permissions và grants cũng cần đối soát
+## 21. Restore permissions and grants also require reconciliation
 
-Không chỉ nội dung dữ liệu có thể cũ: **IAM grants, session tokens, external sharing links, approval records, service credentials, partner assignments và policy versions** trong snapshot cũng có thể bị khôi phục về trạng thái lỗi thời.
+Not only business data goes stale: **IAM grants, session tokens, external share links, approval records, service credentials, partner assignments, and policy versions** inside snapshots can revert to outdated states too.
 
-| Tài sản phục hồi | Rủi ro | Hành động cần làm |
+| Restored asset | Risk | Required action |
 | --- | --- | --- |
-| **User roles/grants** | Người đã bị thu hồi quyền lại được phép đọc. | Reconcile với trusted identity/authorization current state. |
-| **Recipient allowlist** | Đối tác hết hợp đồng được chia sẻ lại. | Verify recipient registry/contract và disable stale flows. |
-| **API tokens/sessions** | Token cũ còn hiệu lực hoặc leaked secret quay lại. | Rotate/revoke, không restore token blindly. |
-| **KMS grants/key policies** | DR role mở rộng quyền decrypt không cần. | Apply current key policies và scoped restore roles. |
-| **DLP exceptions** | Exception hết hạn trở lại ACTIVE. | Re-evaluate current policy, expiry và approval version. |
-| **Retention/hold** | Bản ghi hết retention được dùng lại; hold cũ không được review. | Apply current schedule, hold decisions và deletion ledger. |
-| **Queue/outbox jobs** | Gửi lại dữ liệu cho người nhận cũ. | Reauthorize, idempotency và replay guard. |
+| **User roles/grants** | Revoked users regain read access | Reconcile against trusted current identity/authorization state |
+| **Recipient allowlists** | Former partners resume receiving shares | Verify recipient registry/contracts and disable stale flows |
+| **API tokens/sessions** | Old tokens reactivate or leaked secrets return | Rotate/revoke; never blindly restore tokens |
+| **KMS grants/key policies** | DR roles retain overly wide decrypt rights | Apply current key policies and scoped restore roles |
+| **DLP exceptions** | Expired exceptions reactivate | Re-evaluate current policies, expirations, and approval versions |
+| **Retention/holds** | Expired records reused; unreviewed old holds persist | Apply current schedules, holds, and deletion ledgers |
+| **Queue/outbox jobs** | Re-sends data to stale recipients | Reauthorize, idempotency, and replay guards |
 
-### Chống fail-open do phụ thuộc bên ngoài
+### Guard against fail-open external dependencies
 
-Trong disaster, IdP hoặc policy registry có thể không sẵn. Không lấy đó làm cớ tự chuyển mọi endpoint sang **allow all**. Thiết kế **approved emergency authorization**, scoped roles và safe degradation cho chức năng không đòi plaintext. Nếu không thể kiểm tra ràng buộc bắt buộc, phần dữ liệu rủi ro cao nên ở trạng thái **hold/restricted** theo policy.
+During a disaster, IdPs or policy registries may be unreachable. Never flip endpoints to **allow all** as a workaround. Engineer **approved emergency authorization**, scoped roles, and safe degradation for non-PII functions. Where mandatory constraints cannot be verified, keep high-risk data **held/restricted** per policy.
 
-### Audit khả năng giải mã sau DR
+### Auditing post-DR decryption
 
-Một key custodian có thể mở khóa để **khôi phục DB**, nhưng điều đó không trao business permission cho reviewer xem phone/address của mọi customer. Ghi nhận **key operation metadata, restore actor, scope và purpose** mà không log raw keys hoặc data.
+A key custodian may unlock keys to **restore the DB**, yet that grants reviewers no business right to read all customers' phones/addresses. Record **key operation metadata, restore actors, scopes, and purposes** without logging raw keys or data.
 
-## 22. DR drill: kiểm thử mà không phát tán dữ liệu production
+## 22. DR drills: testing without spreading production data
 
-**DR drills** rất quan trọng, nhưng một cách làm sai là copy full production dataset sang staging/shared test account rồi cho đội phát triển truy cập.
+**DR drills** are vital, yet cloning full production datasets into shared staging/test accounts accessible to developers is a major flaw.
 
-### Bốn phương án kiểm thử theo mức rủi ro
+### Four testing tiers by risk
 
-| Phương án | Dữ liệu | Khi phù hợp |
+| Option | Data | When suitable |
 | --- | --- | --- |
-| **Synthetic workload restore** | Dữ liệu giả, fake identifiers và test keys. | Kiểm tra workflow, automation, schema, permission và basic RTO. |
-| **Masked/tokenized derivative** | Bản được biến đổi có căn cứ, mapping/key hạn quyền. | Kiểm tra logic với cấu trúc gần thực; cần đánh giá rủi ro tái nhận diện. |
-| **Isolated production-data restore drill** | Dữ liệu thật trong vùng bảo vệ tương đương/hơn production. | Khi phải chứng minh khôi phục thực sự, có approval, IAM, no-egress, retention/cleanup. |
-| **Tabletop/simulation** | Không cần dữ liệu thật, xem runbook và quyết định. | Kiểm tra trách nhiệm, dependency/failure scenarios; không thay physical restore. |
+| **Synthetic workload restore** | Fake data, fake identifiers, test keys | Testing workflows, automation, schemas, permissions, baseline RTO |
+| **Masked/tokenized derivative** | Justifiably transformed copy, restricted mappings/keys | Testing logic with realistic structure; needs re-identification review |
+| **Isolated production-data restore drill** | Real data inside production-equivalent/stricter isolation | When true recovery proof is mandatory; needs approvals, IAM, no-egress, cleanup |
+| **Tabletop/simulation** | No real data; exercises runbooks and decisions | Testing ownership, dependencies/failures; never replaces physical restore |
 
-### Checklist isolated production drill
+### Isolated production drill checklist
 
-1. **Phê duyệt scope, reason, actors, environment, data categories và time window.**
-2. Restore trong **account/network bị cô lập**, không public endpoints.
-3. Dùng **least-privilege JIT access**, ghi audit và hạn chế decrypt.
-4. **Không chạy thật** email/SMS/payment/export/webhook consumers; dùng sink an toàn hoặc chặn egress.
-5. Đối soát **current deletion/retention/hold** trước khi test data được truy vấn.
-6. Cấm **debug body logging**, screenshot/export có raw data ngoài workspace.
-7. Dùng **synthetic probe records** để đo các luồng có thể quan sát.
-8. Kiểm tra **restore consistency, application health, business invariant**, không chỉ DB start.
-9. Kết thúc drill phải **xóa temporary volumes, snapshots, object exports, caches, keys/session grants và logs theo schedule**.
-10. Ghi **evidence và limitations**, không lưu full production data làm minh chứng.
+1. **Approve scope, rationale, actors, environment, data categories, and timeframe.**
+2. Restore inside an **isolated account/network** with zero public endpoints.
+3. Enforce **least-privilege JIT access**, audits, and restricted decryption.
+4. **Never run live** email/SMS/payment/export/webhook consumers; use safe sinks or block egress.
+5. Reconcile **current deletions/retention/holds** before querying test data.
+6. Ban **debug body logging** and raw screenshots/exports outside the workspace.
+7. Seed **synthetic probe records** to measure observable flows.
+8. Verify **restore consistency, app health, and business invariants**, not just DB startup.
+9. Post-drill, **delete temporary volumes, snapshots, object exports, caches, keys/session grants, and logs on schedule**.
+10. Record **evidence and limitations**, never saving full production data as proof.
 
-### Synthetic test không chứng minh mọi điều của production
+### Synthetic tests do not prove everything about production
 
-Synthetic data giúp tránh rò rỉ, nhưng có thể không đại diện **volume, schema drift, key compatibility, real backup artifacts và cross-system consistency**. Nên kết hợp loại drill khác **theo risk và permission**, không tự khẳng định kiểm thử synthetic đủ chứng minh mọi yêu cầu DR.
+Synthetic data prevents leaks yet may miss **scale, schema drift, key compatibility, real backup artifacts, and cross-system consistency**. Combine drill tiers **by risk and authorization**, never assuming synthetic drills alone prove every DR claim.
 
-## 23. Failover và failback không được phá dữ liệu hoặc mục đích
+## 23. Failover and failback must not corrupt data or purpose
 
-**Failover** chuyển dịch vụ sang DR environment. **Failback** đưa hoạt động trở lại môi trường chính hoặc một primary mới khi ổn định. Đây là các thời điểm có thể **ghi dữ liệu đồng thời ở hai nơi**, gây split-brain, duplicate notifications và conflict.
+**Failover** shifts traffic to the DR environment. **Failback** returns operations to primary (or a new primary) once stabilized. Both risk **concurrent writes in two places**, causing split-brain, duplicate notifications, and conflicts.
 
-### Trình tự failover tham khảo
+### Reference failover sequence
 
-1. Tuyên bố **disaster** theo authority/incident plan, xác định phạm vi.
-2. Đánh giá **source compromise** và chọn recovery point sạch/khả dụng.
-3. Chuẩn bị **identity, KMS, network, data copy, application version** ở site DR.
-4. Đảm bảo **chỉ một write authority** hoặc protocol conflict handling đã thẩm định.
-5. Khôi phục và **apply current deletion/permission/retention rules**.
-6. Quarantine/disable **outbound side effects** cho tới khi state/idempotency được kiểm tra.
-7. Chạy validations và kiểm tra RPO/RTO thực tế.
-8. Chuyển traffic với monitoring, rate limits và rollback criteria.
-9. Ghi **promotion time, authority epoch/term, recovery watermark**, owner và evidence.
+1. Declare **disaster** per authority/incident plan; define scope.
+2. Assess **source compromise** and pick a clean/viable recovery point.
+3. Provision **identity, KMS, network, data copies, and app versions** at DR.
+4. Guarantee a **single write authority** or vetted conflict-handling protocol.
+5. Restore and **apply current deletion/permission/retention rules**.
+6. Quarantine/disable **outbound side effects** until state/idempotency checks pass.
+7. Run validations and measure actual RPO/RTO.
+8. Cut over traffic with monitoring, rate limits, and rollback criteria.
+9. Record **promotion time, authority epoch/term, recovery watermark**, owners, and evidence.
 
 ### Split-brain
 
-Nếu primary cũ chưa thực sự ngừng writes nhưng DR đã mở ghi, hai hệ có thể tạo **các cập nhật xung đột**. Khi failback, việc merge sai có thể làm dữ liệu bị xóa xuất hiện trở lại hoặc gửi duplicate event. Cần **fencing/leader epoch/lease protocol hoặc cơ chế consensus/cutover tương đương** theo hệ thống; không chỉ đổi DNS và hy vọng primary cũ tắt.
+If old primary still accepts writes after DR opens writes, conflicting mutations diverge. Naive failback merges can resurrect deleted data or fire duplicate events. Enforce **fencing/leader epochs/lease protocols or consensus cutovers** per platform—never flip DNS and hope old primary dies.
 
-### Failback cần reconcile, không copy đè toàn bộ
+### Failback must reconcile, never blindly overwrite
 
-Khi trở về primary, phải reconcile **new writes tại DR, deletion tombstones, recipient grants, external side effects, schema versions và event offsets**. Không dùng snapshot cũ của primary ghi đè bản DR mà bỏ qua các xóa hoặc giao dịch hợp lệ đã diễn ra trong thời gian failover.
+Returning to primary requires reconciling **new DR writes, deletion tombstones, recipient grants, external side effects, schema versions, and event offsets**. Never overwrite DR with an old primary snapshot that discards valid deletions or transactions processed during failover.
 
-### Notifications, payments và partner actions
+### Notifications, payments, and partner actions
 
-Một reminder hoặc payment capture được thực hiện tại site DR **không nên bị chạy lại** do event replay khi failback. Cần **business idempotency keys, external reconciliation và consumer watermark**. Nếu một message chứa contact đã hết quyền chia sẻ, replay của consumer sau DR không được gửi lại cho partner dựa trên approval cũ.
+A reminder or payment capture already executed at DR **must not re-fire** via event replay on failback. Enforce **business idempotency keys, external reconciliation, and consumer watermarks**. If a contact's sharing permission expired, post-DR consumer replays must not resend to partners under stale approvals.
 
-## 24. DR copy retirement: cleanup sau phục hồi và sau drill
+## 24. DR copy retirement: cleanup after recovery and drills
 
-Sau DR hoặc drill, có thể còn:
+Post-DR or post-drill remnants can include:
 
-- **Temporary restored DB volumes, snapshots và clones**.
-- **Recovered application instances** với caches và logs.
-- **Files giải nén/decrypted staging artifacts**.
-- **Object versions, exports, search indexes và report snapshots**.
-- **Temporary IAM roles, credentials, service accounts, signed URLs và key grants**.
-- **Broker retry/DLQ và replay checkpoints**.
-- **Test evidence** có thể vô tình chứa raw data.
+- **Temporary restored DB volumes, snapshots, and clones**.
+- **Recovered app instances** with caches and logs.
+- **Unpacked/decrypted staging artifacts**.
+- **Object versions, exports, search indexes, and report snapshots**.
+- **Temporary IAM roles, credentials, service accounts, signed URLs, and key grants**.
+- **Broker retries/DLQs and replay checkpoints**.
+- **Test evidence** potentially holding accidental raw data.
 
 ### Cleanup workflow
 
-1. Lập **manifest của resources đã tạo** trong DR run, owner và classification.
-2. Tắt **active workloads** và outbound connectors.
-3. Thu hồi **temporary IAM/session/key grants** và rotate secrets nếu đã dùng trong recovery.
-4. Xóa/cloak **restored datasets, volumes, file exports, cache/indexes** theo retention và hold.
-5. Kiểm tra **object versions/snapshots/replicas** còn lưu trong managed scope.
-6. Đối soát **backup retention** để không vô tình xóa recovery points nền tảng còn cần.
-7. Dọn **audit/log copies** theo schedule đã duyệt, không giữ raw diagnostics.
-8. Ghi **per-target cleanup outcome**, PENDING/UNKNOWN nếu chưa kiểm chứng.
-9. Review **incident lessons và policy drift**, cập nhật runbook.
+1. Build a **resource manifest** of items created during the DR run, owners, and classifications.
+2. Shut down **active workloads** and outbound connectors.
+3. Revoke **temporary IAM/session/key grants** and rotate secrets used during recovery.
+4. Delete/cloak **restored datasets, volumes, file exports, caches/indexes** per retention and holds.
+5. Check remaining **object versions/snapshots/replicas** in managed scope.
+6. Reconcile **backup retention** so foundational recovery points are not accidentally wiped.
+7. Clean up **audit/log copies** per approved schedule without keeping raw diagnostics.
+8. Log **per-target cleanup outcomes**, marking PENDING/UNKNOWN if unverified.
+9. Review **incident lessons and policy drift**; update runbooks.
 
-### Không xóa nhầm bản copy cần cho recovery tiếp
+### Never accidentally delete copies needed for ongoing recovery
 
-Một operator có thể muốn “dọn DR region sau failback” bằng **xóa toàn bucket**. Điều này có thể phá backup generations và key references còn cần theo policy. Cleanup phải phân biệt **temporary restore artifacts** với **protected DR recovery sets** bằng ref/version/owner, không dựa vào tên thư mục mơ hồ.
+An operator trying to "clean DR after failback" by **deleting an entire bucket** can wipe policy-mandated backup generations and key references. Cleanup must distinguish **temporary restore artifacts** from **protected DR recovery sets** via refs/versions/owners, never ambiguous directory names.
 
-## 25. Recovery runbook: ai làm gì và theo thứ tự nào?
+## 25. Recovery runbook: who does what, and in what order?
 
-Một DR copy hữu ích phải có **runbook được kiểm thử**, không chỉ một trang mô tả kiến trúc.
+A usable DR copy needs a **tested runbook**, not just an architecture diagram.
 
-| Giai đoạn | Nhiệm vụ | Bằng chứng tối thiểu |
+| Stage | Tasks | Minimum evidence |
 | --- | --- | --- |
-| **Declare** | Xác định disaster, authority, phạm vi và incident ref. | Quyết định, thời điểm, người có quyền. |
-| **Contain** | Chặn write paths không an toàn, kiểm tra compromise, bảo vệ evidence. | Fencing/isolation decision. |
-| **Select** | Chọn copy/point phù hợp với RPO và độ sạch/integrity. | Copy_ref, source position, validation. |
-| **Authorize** | Cấp JIT restore/key access cho target hẹp. | Grant/expiry, SoD, actor và purpose. |
-| **Provision** | Dựng network, IAM, KMS, DB, object store, app version. | IaC/dependency versions. |
-| **Restore** | Khôi phục theo consistency/recovery order. | Restore job, checkpoints, errors. |
-| **Reconcile** | Áp current deletion ledger, IAM, recipient và retention. | Ledger watermark, outcomes. |
-| **Validate** | Kiểm tra business/security và no-egress trước cutover. | Test reports và gaps. |
-| **Cut over** | Cấp write authority và chuyển traffic có kiểm soát. | Promotion epoch, health, timestamp. |
-| **Fail back/retire** | Đồng bộ dữ liệu và dọn temporary copies/grants. | Cleanup evidence, residual risks. |
+| **Declare** | Confirm disaster, authority, scope, incident ref | Decision, timestamp, authorized actor |
+| **Contain** | Block unsafe write paths, check compromise, preserve evidence | Fencing/isolation decision |
+| **Select** | Pick copy/point meeting RPO and cleanliness/integrity | `copy_ref`, source position, validation |
+| **Authorize** | Issue narrow JIT restore/key access | Grant/expiry, SoD, actor, and purpose |
+| **Provision** | Stand up network, IAM, KMS, DB, object store, app version | IaC/dependency versions |
+| **Restore** | Recover per consistency/recovery order | Restore jobs, checkpoints, errors |
+| **Reconcile** | Apply current deletion ledger, IAM, recipients, retention | Ledger watermark, outcomes |
+| **Validate** | Verify business/security invariants and no-egress pre-cutover | Test reports and gaps |
+| **Cut over** | Grant write authority and shift traffic safely | Promotion epoch, health, timestamp |
+| **Fail back/retire** | Sync data and clean temporary copies/grants | Cleanup evidence, residual risks |
 
-Một disaster có thể khiến owner chính không sẵn sàng. Cần **thẩm quyền thay thế có kiểm soát**, emergency approval logic và audit. **Break-glass** không phải quyền phá immutable backups hoặc xuất production data tới địa chỉ tùy ý. Runbook có thể tiết lộ topology, key paths và IAM roles nên cần giới hạn truy cập, không nhúng raw secrets.
+Disasters can knock out primary owners. Maintain **controlled backup authority**, emergency approval paths, and audits. **Break-glass** is never license to wipe immutable backups or export production data arbitrarily. Because runbooks reveal topologies, key paths, and IAM roles, restrict their access and omit raw secrets.
 
-## 26. Policy YAML: tạo và sử dụng DR copy theo mục đích
+## 26. Policy YAML: purpose-bound creation and use of DR copies
 
-Ví dụ dưới đây là **governance policy dạng dữ liệu**, không phải cấu hình chạy trực tiếp cho một cloud vendor. RPO/RTO và các thời hạn phải do owner phê duyệt cho từng workload.
+The example below is a **data-formatted governance policy**, not directly runnable configuration for a cloud vendor. Owners must approve RPO/RTO and durations per workload.
 
 ~~~yaml
 policy_id: classified_disaster_recovery_copy
@@ -793,15 +793,15 @@ review_triggers:
   - new_backup_generation_format
 ~~~
 
-### Policy phải được enforce thật
+### Policies must be enforced in reality
 
-**selection.include/exclude** ánh xạ vào backup jobs/manifests; **key/roles** sang IAM/KMS; **retention/immutability** sang lifecycle/vault; **restore gates** sang orchestration. Một thuộc tính **default_decision: deny** trong YAML không đủ nếu operator vẫn restore raw snapshots tới account bất kỳ.
+`selection.include/exclude` maps to backup jobs/manifests; `key/roles` to IAM/KMS; `retention/immutability` to lifecycles/vaults; `restore gates` to orchestration. Having `default_decision: deny` in YAML accomplishes nothing if operators can restore raw snapshots to arbitrary accounts.
 
-Khi thêm trường nhạy cảm hoặc chuyển nhãn từ Internal sang Confidential, phải review **new and existing DR copies**, retention và quyền restore theo current policy. Approval cho contract/version cũ không tự mở rộng cho assets mới.
+When adding sensitive fields or upgrading Internal to Confidential, review **both new and existing DR copies**, retention, and restore rights against current policies. Approvals for older contract versions do not auto-extend to new assets.
 
-## 27. Recovery manifest: scope và tính toàn vẹn
+## 27. Recovery manifests: scope and integrity
 
-Một **recovery manifest** ghi các thành phần nhất quán của một recovery set, không chỉ tên file DB dump.
+A **recovery manifest** lists the consistent components of a recovery set, not just one DB dump filename.
 
 ~~~json
 {
@@ -846,13 +846,13 @@ Một **recovery manifest** ghi các thành phần nhất quán của một reco
 }
 ~~~
 
-**Tất cả IDs là giả.** Manifest lưu refs, không chứa keys/ciphertext dump/personal values. Một bản DB ở mốc T cộng object versions tại T+15 phút chưa chắc tạo ra trạng thái nhất quán; cần **recovery positions/watermarks và consistency protocol** rõ.
+**All IDs are synthetic.** Manifests store refs without keys/ciphertext dumps/personal values. Combining a DB backup at time T with object versions at T+15 minutes rarely yields consistent state; establish explicit **recovery positions/watermarks and consistency protocols**.
 
-Checksum giúp phát hiện corruption vô tình, nhưng muốn chống sửa/tráo manifest cần **authenticated provenance/signatures hoặc control tương đương**. Hash không tự chứng minh nguồn đáng tin nếu attacker sửa được cả backup và checksum.
+Checksums catch accidental corruption, yet stopping manifest tampering requires **authenticated provenance/signatures or equivalent controls**. A hash does not prove trusted origin if attackers can overwrite both the backup and the checksum.
 
-## 28. SQL: copy registry, lifecycle và trạng thái restore
+## 28. SQL: copy registry, lifecycles, and restore state
 
-Schema gần PostgreSQL sau là minh họa **metadata inventory**, không lưu raw customer data.
+This PostgreSQL-like schema illustrates **metadata inventory** without storing raw customer data.
 
 ~~~sql
 CREATE TABLE dr_copy_registry (
@@ -902,10 +902,10 @@ CREATE TABLE dr_restore_operations (
 );
 ~~~
 
-### 28.1. Tìm candidates hết retention
+### 28.1. Selecting expired-retention candidates
 
 ~~~sql
--- Chỉ chọn candidate để xem xét, KHÔNG phải lệnh xóa storage.
+-- Selects candidates for review ONLY; NOT a storage delete command.
 SELECT copy_ref, destination_ref, manifest_ref
 FROM dr_copy_registry
 WHERE eligible_expiry_at <= :trusted_now
@@ -913,9 +913,9 @@ WHERE eligible_expiry_at <= :trusted_now
   AND (immutable_until IS NULL OR immutable_until <= :trusted_now);
 ~~~
 
-Trước khi xóa, worker phải kiểm tra **current legal hold, owner approval, retention policy và object/version scope**. Query metadata không chứa mọi điều kiện, không cho tự xóa backups chỉ vì hết hạn trong DB.
+Before deleting, workers must check **current legal holds, owner approvals, retention policies, and object/version scopes**. Metadata queries miss external constraints—never auto-delete backups solely from DB expiry columns.
 
-### 28.2. Chuyển restore sang đối soát
+### 28.2. Transitioning restore to reconciliation
 
 ~~~sql
 UPDATE dr_restore_operations
@@ -926,17 +926,17 @@ WHERE operation_ref = :operation_ref
   AND state = 'ISOLATED';
 ~~~
 
-**Affected rows = 1** chỉ chứng minh metadata chuyển trạng thái, không chứng minh ledger đã được áp. Bước READY_FOR_CUTOVER đòi **readback/security/business tests**, current IAM và deletion/retention reconciliation.
+**`Affected rows = 1`** only proves metadata transitioned, not that the ledger was applied. Advancing to `READY_FOR_CUTOVER` requires **readback/security/business tests**, current IAM, and deletion/retention reconciliation.
 
 ### 28.3. Multi-tenant isolation
 
-Lookup restore operation phải kiểm tra **authorized service/tenant scope**, không chỉ copy_ref. Một copy ID khó đoán không thay authorization, và quyền admin cũng cần scope/approval theo classification.
+Restore operation lookups must enforce **authorized service/tenant scope**, not just `copy_ref`. Hard-to-guess copy IDs never replace authorization, and admin privileges still require classification-appropriate scope/approval.
 
-## 29. Java/Spring Boot: policy gate trước restore
+## 29. Java/Spring Boot: policy gate prior to restore
 
-Ví dụ sau là **thiết kế minh họa**, không phải hệ thống DR production. Các interfaces cần được triển khai bằng identity, registry, storage, KMS và orchestration thật.
+The example below is an **illustrative design**, not a production DR system. Interfaces require backing by real identity, registry, storage, KMS, and orchestration components.
 
-### 29.1. DTO
+### 29.1. DTOs
 
 ~~~java
 package com.example.dr;
@@ -955,7 +955,7 @@ public record DrRestoreReceipt(
 ) {}
 ~~~
 
-Không cho client tự gửi **actor_ref, is_admin, skip_deletion_reconciliation, decrypt_key_material hoặc restore_to_any_url** rồi coi là quyền hợp lệ.
+Never let clients submit `actor_ref`, `is_admin`, `skip_deletion_reconciliation`, `decrypt_key_material`, or `restore_to_any_url` as trusted authority.
 
 ### 29.2. Workflow service
 
@@ -1033,33 +1033,33 @@ public class ScopedDrRestoreService {
 }
 ~~~
 
-**Không biên dịch độc lập:** TrustedActor, DrPolicy, DrCopyRegistry, DrRestoreOperationLedger, IsolatedRestoreOrchestrator, DeletionAndAccessReconciler, SafeDrAudit, VerifiedDrScope, DrCopy và ReconciliationReceipt là abstractions. Implementation thật cần **durable jobs, idempotency, transaction/outbox, fencing, approvals, key recovery, audit reliability và cleanup**.
+**Does not compile standalone:** `TrustedActor`, `DrPolicy`, `DrCopyRegistry`, `DrRestoreOperationLedger`, `IsolatedRestoreOrchestrator`, `DeletionAndAccessReconciler`, `SafeDrAudit`, `VerifiedDrScope`, `DrCopy`, and `ReconciliationReceipt` are abstractions. Real implementations require **durable jobs, idempotency, transaction/outbox patterns, fencing, approvals, key recovery, reliable audits, and cleanup**.
 
-### 29.3. Trạng thái accepted khác completed
+### 29.3. Accepted differs from completed
 
-Một API có thể trả **202 Accepted** sau khi tạo operation. RESTORING chỉ nghĩa job đang chạy; **READY_FOR_CUTOVER** cần đạt integrity, business tests, current deletion/permission reconciliation và approval. Không báo DR successful sau khi mới gửi yêu cầu snapshot restore.
+An API may return **202 Accepted** after creating an operation. `RESTORING` means the job is running; `READY_FOR_CUTOVER` requires passing integrity, business tests, current deletion/permission reconciliation, and approval. Never report DR successful immediately after submitting a snapshot restore request.
 
-## 30. An toàn khi điều phối async DR jobs
+## 30. Safety when orchestrating async DR jobs
 
-Recovery liên quan nhiều nền tảng nên cần **operation_ref gắn copy/manifest/target/incident/policy**. Nếu request retry vì timeout, đối chiếu ledger trước khi tạo restore workspace thứ hai.
+Recovery spans multiple platforms and needs an `operation_ref` bound to **copy/manifest/target/incident/policy**. If requests retry on timeouts, reconcile against the ledger before spinning up a duplicate restore workspace.
 
-| Tình huống | Sai lầm | Hướng xử lý |
+| Situation | Mistake | Handling |
 | --- | --- | --- |
-| **Restore accepted nhưng API timeout** | Retry tạo nhiều raw clones. | Target receipt, idempotent operation, resource registry. |
-| **Primary phục hồi khi DR đã promote** | Hai site cùng nhận writes. | Fencing, leader epoch/lease, controlled failback. |
-| **KMS key unavailable** | Tắt encryption hoặc fallback secret. | Hold, approved key recovery, không fail-open. |
-| **Deletion ledger unavailable** | Public API chạy ngay vì DB healthy. | Restricted mode, chờ ledger đủ tin cậy. |
-| **Retry queue chứa DB dump** | Tạo thêm bản copy không inventory. | Opaque refs, secure orchestration. |
-| **Drill cleanup lỗi** | Dữ liệu production tồn tại lâu ở test. | Per-resource cleanup ledger/escalation. |
-| **Permission đổi giữa restore** | Dùng stale grant để decrypt/cutover. | Current IAM/policy revalidation trước bước nhạy cảm. |
+| **Restore accepted yet API timed out** | Retry spawns multiple raw clones | Target receipts, idempotent operations, resource registry |
+| **Primary recovers while DR is promoted** | Both sites accept writes | Fencing, leader epoch/lease, controlled failback |
+| **KMS key unavailable** | Disables encryption or falls back to plaintext secret | Hold, approved key recovery, never fail-open |
+| **Deletion ledger unavailable** | Public API runs immediately because DB is healthy | Restricted mode until ledger is trustworthy |
+| **Retry queue holds DB dump** | Spawns uninventoried copies | Opaque refs, secure orchestration |
+| **Drill cleanup fails** | Production data lingers long in test | Per-resource cleanup ledger/escalation |
+| **Permissions change mid-restore** | Stale grant used to decrypt/cut over | Revalidate current IAM/policy before sensitive steps |
 
-Nếu dùng broker/outbox, command chứa **operation_ref, target_ref, state, correlation**, không raw snapshot hoặc key. At-least-once delivery cần idempotent consumers, conditional state transitions và durable outcomes; không khẳng định exactly-once xuyên DB/KMS/storage/network khi không có cơ chế bảo đảm.
+When using brokers/outboxes, commands carry `operation_ref`, `target_ref`, `state`, `correlation`, never raw snapshots or keys. At-least-once delivery needs idempotent consumers, conditional state transitions, and durable outcomes; never claim exactly-once across DB/KMS/storage/network without true guarantees.
 
-## 31. Audit và evidence: bảo vệ bí mật của DR copy
+## 31. Audit and evidence: protecting DR copy secrecy
 
-Audit DR phải chứng minh **bản copy nào được tạo, ai có quyền, đã thử restore ra sao, kết quả và cleanup** mà không tạo một bản sao personal data thứ hai trong logs.
+DR audits must prove **which copies were created, who holds rights, how restores tested, outcomes, and cleanup** without creating a second personal datastore in logs.
 
-### Sự kiện DR minh họa
+### Illustrative DR event
 
 ~~~json
 {
@@ -1085,50 +1085,50 @@ Audit DR phải chứng minh **bản copy nào được tạo, ai có quyền, �
 }
 ~~~
 
-Đây là **metadata giả**, nhưng actor, source copy, environment và timestamps vẫn có thể lộ cấu trúc hạ tầng hoặc liên kết cá nhân. Cần **access controls, integrity, retention, redaction và monitoring** cho audit.
+This is **synthetic metadata**, yet actors, source copies, environments, and timestamps still reveal infrastructure topology or link to individuals. Apply **access controls, integrity, retention, redaction, and monitoring** to audits.
 
-### Phân biệt evidence theo trạng thái
+### Distinguishing evidence by state
 
-| Event/evidence | Chứng minh được | Chưa chứng minh |
+| Event/evidence | What it proves | What it does NOT prove |
 | --- | --- | --- |
-| **BACKUP_JOB_SUCCEEDED** | Job ghi theo API/driver đã hoàn tất. | Bản copy có thể restore thành ứng dụng chạy được. |
-| **COPY_INTEGRITY_VERIFIED** | Bytes/manifest khớp theo phương pháp kiểm chứng. | Logic dữ liệu sạch hoặc không có secret/PII thừa. |
-| **COPY_IMMUTABLE_UNTIL** | Copy có lock theo cấu hình được quan sát. | Không ai có quyền control-plane bypass hoặc key loss. |
-| **RESTORE_STARTED** | Đã khởi tạo job. | Restore hoàn thành. |
-| **RESTORE_STORAGE_COMPLETED** | DB/object đã khôi phục. | IAM/deletion/retention hoặc business workflows an toàn. |
-| **DELETION_RECONCILED** | Ledger/policy trong scope đã được áp và kiểm chứng. | Mọi external offline copies đã biến mất. |
-| **DRILL_VALIDATED** | Test run đạt các check được liệt kê. | Mọi workload/scenario chưa test đều chắc chắn phục hồi được. |
-| **CUTOVER_COMPLETED** | Traffic/write authority được chuyển theo runbook. | Failback không còn vấn đề hoặc mọi sự kiện đã đối soát. |
-| **CLONE_CLEANUP_CONFIRMED** | Target clones đã được xử lý theo evidence. | Recovery set nền tảng đã bị xóa hoặc mọi remote copy không tồn tại. |
+| **BACKUP_JOB_SUCCEEDED** | Write job completed per API/driver | Copy can restore into a running application |
+| **COPY_INTEGRITY_VERIFIED** | Bytes/manifest match per verification method | Business data is clean or free of excess secrets/PII |
+| **COPY_IMMUTABLE_UNTIL** | Copy has lock per observed configuration | Zero control-plane bypass rights or zero key-loss risk |
+| **RESTORE_STARTED** | Job initiated | Restore completed |
+| **RESTORE_STORAGE_COMPLETED** | DB/objects restored | IAM/deletion/retention or business workflows are safe |
+| **DELETION_RECONCILED** | In-scope ledger/policies applied and verified | All external offline copies vanished |
+| **DRILL_VALIDATED** | Test run passed listed checks | Untested workloads/scenarios are guaranteed recoverable |
+| **CUTOVER_COMPLETED** | Traffic/write authority shifted per runbook | Failback is trivial or every event reconciled |
+| **CLONE_CLEANUP_CONFIRMED** | Target clones handled per evidence | Foundational recovery set deleted or remote copies gone |
 
-### Không ghi raw data khi restore
+### Never log raw data during restores
 
-**DB dump, access tokens, user messages, phone, address, raw DEK/KEK, object signed URL và diagnostic snapshots** không thuộc general audit. Logs/telemetry/trace cần **safe schemas** chỉ ghi references, outcome, duration và reason codes. Nếu case yêu cầu forensic image chứa raw data, đó là **asset riêng** cần approval/retention/hold và không được tự đồng bộ vào ticket rộng.
+**DB dumps, access tokens, user messages, phones, addresses, raw DEKs/KEKs, signed object URLs, and diagnostic snapshots** belong outside general audits. Logs/telemetry/traces need **safe schemas** recording only refs, outcomes, durations, and reason codes. If a case requires a forensic image with raw data, govern it as a **separate asset** with approvals/retention/holds—never auto-syncing into broad tickets.
 
-### Audit có thể phải chống sửa
+### Audits may need tamper protection
 
-Sự cố DR hoặc ransomware có thể do chính privileged actor gây ra. Xem xét **separation of logging plane, integrity protection, access review và immutable evidence** theo threat model. Tuy nhiên immutable audit retention cũng cần có giới hạn, không được dùng làm cớ giữ metadata vô hạn.
+DR incidents or ransomware can involve privileged insiders. Evaluate **separating the logging plane, integrity protection, access reviews, and immutable evidence** per threat model. However, immutable audit retention still needs bounded durations—never an excuse to retain metadata indefinitely.
 
-## 32. Metrics và mục tiêu chất lượng DR
+## 32. Metrics and DR quality targets
 
-**Backup count** không phải KPI đủ. Một hệ có 1.000 snapshots chưa chắc phục hồi được nếu keys mất hoặc tất cả snapshots đã chứa corruption.
+**Backup counts** are an insufficient KPI. Having 1,000 snapshots guarantees zero recovery if keys are lost or all snapshots carry corruption.
 
-| Chỉ số | Điều cần đo | Bẫy |
+| Metric | What to measure | Pitfall |
 | --- | --- | --- |
-| **Recovery copy coverage** | Những services/assets bắt buộc có recovery point hợp lệ. | Không kiểm tra dependencies hoặc copies ngoài inventory. |
-| **Actual RPO achieved** | Khoảng cách từ thời điểm ngắt đến recovery point hợp lệ đã khôi phục. | Dùng timestamp backup tạo thay vì committed data watermark. |
-| **Actual RTO achieved** | Thời gian từ mốc sự cố được định nghĩa đến service validated/safe. | Dừng đồng hồ khi VM start mà API chưa dùng được. |
-| **Restore success rate** | Tỷ lệ drills đạt acceptance criteria. | Chỉ test download file, không test application logic. |
-| **Clean recovery point confidence** | Recovery set được scan/validate chống corruption/compromise ở mức nào. | Mặc định bản mới nhất sạch. |
-| **DR key availability** | Key/material đúng scope sẵn tại failure domain DR. | Chỉ test khi primary KMS vẫn còn hoạt động. |
-| **Copy encryption/immutability coverage** | Tỷ lệ bản bắt buộc được bảo vệ theo policy. | Check cấu hình lock mà không test quyền phá/xóa. |
-| **Cross-region and account review coverage** | Copies được phê duyệt đúng data-location/recipient. | Coi encryption là đủ cho mọi điều kiện. |
-| **Deletion reconciliation coverage** | Restore đã kiểm tra ledger hiện hành, tombstones và permissions. | Một restore test không chứng minh mọi legacy backups an toàn. |
-| **DR copy retention compliance** | Backup/clone có expiry và cleanup owner. | Bỏ qua object versions, cold tiers và drill clones. |
-| **Privileged restore audit completeness** | Key decrypt, clone create, data export, restore và cutover có evidence. | Logs chứa raw payload gây rò PII. |
-| **Unverified/partial gaps** | Workloads, targets, recipients và drills chưa kiểm chứng. | Gán UNKNOWN thành PASS. |
+| **Recovery copy coverage** | Required services/assets holding valid recovery sets | Failing to check dependencies or uninventoried copies |
+| **Actual RPO achieved** | Gap from outage to latest valid recovered point | Using backup file timestamp instead of committed data watermark |
+| **Actual RTO achieved** | Time from defined incident start to safe/validated service | Stopping the clock at VM boot before APIs are usable |
+| **Restore success rate** | Share of drills passing acceptance criteria | Testing only file download instead of application logic |
+| **Clean recovery point confidence** | Extent recovery sets are checked against corruption/compromise | Assuming newest copy is clean |
+| **DR key availability** | Scoped keys/material usable in DR failure domain | Testing only while primary KMS remains healthy |
+| **Copy encryption/immutability coverage** | Share of required copies protected per policy | Checking lock settings without testing destructive roles |
+| **Cross-region and account review coverage** | Copies approved for data-location/recipients | Treating encryption as satisfying all transfer conditions |
+| **Deletion reconciliation coverage** | Restores verifying current ledgers, tombstones, permissions | One passing drill does not prove legacy backups safe |
+| **DR copy retention compliance** | Backups/clones having expiry and cleanup owners | Overlooking object versions, cold tiers, and drill clones |
+| **Privileged restore audit completeness** | Key decrypts, clone creations, exports, restores, cutovers audited | Logs capturing raw payloads and leaking PII |
+| **Unverified/partial gaps** | Workloads, targets, recipients, and drills unverified | Turning UNKNOWN into PASS |
 
-### Công thức và định nghĩa cohort
+### Formulas and cohort definitions
 
 ~~~text
 copy_coverage =
@@ -1148,110 +1148,110 @@ dr_cleanup_coverage =
   / discovered_temporary_restore_resources
 ~~~
 
-Khi mẫu số bằng 0, dùng **NO_DATA/NOT_APPLICABLE** thay vì 100%. Nêu **cohort, time window, measurement points, workload/tier và uninstrumented paths**.
+When denominators equal zero, report **NO_DATA/NOT_APPLICABLE** instead of 100%. Specify **cohorts, timeframes, measurement points, workloads/tiers, and uninstrumented paths**.
 
-### RTO và RPO minh họa có mốc đo rõ
+### Illustrative RTO and RPO with clear measurement anchors
 
-Giả sử một workload có **mục tiêu RPO 15 phút, RTO 2 giờ** (chỉ là ví dụ). Nếu vùng chính lỗi lúc **10:00**, recovery point phù hợp cuối cùng phản ánh commit tới **09:50**, và service chỉ bắt đầu an toàn trở lại lúc **11:20**, thì **observed data loss window khoảng 10 phút**, **observed restore time khoảng 80 phút** theo mốc giả định. Điều này có thể đạt mục tiêu trong kịch bản được đo, **nhưng chưa chứng minh** các mục tiêu khi cả KMS bị mất hoặc backup mới nhất chứa corruption.
+Suppose a workload targets **15-minute RPO, 2-hour RTO** (example only). If primary region fails at **10:00**, the latest suitable recovery point reflects commits up to **09:50**, and the service resumes safe operation at **11:20**, then **observed data-loss window is ~10 minutes** and **observed restore time is ~80 minutes** under those assumptions. That satisfies targets in the measured drill, yet **does not prove** meeting targets if KMS also goes down or the latest backup holds corruption.
 
-### KPI không thay data-protection assessment
+### KPIs do not replace data-protection assessments
 
-DR thành công về availability nhưng phục hồi dữ liệu đã xóa hợp lệ là **vi phạm chất lượng vòng đời**. Chỉ gọi **DR validation PASS** khi cả **business functionality, security boundary và deletion/retention** theo scope test đều được đánh giá.
+A DR achieving availability while restoring legitimately deleted data is a **lifecycle quality failure**. Mark **DR validation PASS** only when **business functionality, security boundaries, and deletion/retention** within test scope all pass evaluation.
 
-## 33. Failure modes và safe fallback
+## 33. Failure modes and safe fallbacks
 
-| Sự cố | Phản ứng phù hợp |
+| Incident | Appropriate response |
 | --- | --- |
-| **Backup writer không có quyền** | Job fail rõ, alert; không dùng admin root token rộng. |
-| **Primary bị compromise** | Chọn clean copy qua incident review, không auto-promote bản mới nhất. |
-| **Copy transfer corruption** | Integrity check fail, chọn recovery point khác hoặc tái tạo. |
-| **Backup manifest thiếu attachment** | Mark recovery incomplete, không tuyên bố app restorable. |
-| **PITR log chain có gap** | Không giả RPO đạt; ghi earliest safe point và limitation. |
-| **DR region unavailable** | Kích hoạt alternative failure domain nếu được thiết kế; không chuyển data trái policy tùy ý. |
-| **DR KMS key unavailable** | Hold và dùng approved key recovery; không bỏ encryption/verification. |
-| **Restore permission quá rộng** | Chặn JIT grant, review scope, không đưa snapshot vào shared dev account. |
-| **Immutable retention bị cấu hình sai** | Escalate, không tuyên bố ransomware-resistant khi chưa kiểm chứng. |
-| **Deletion ledger không cập nhật** | Không public serve stale data; restricted/quarantine mode đến khi reconcile. |
-| **Old consent/grant/recipient restored** | Revoke/re-evaluate current state trước egress. |
-| **Search rebuild tái hiện raw content** | Dừng rebuild, reapply deletion tombstones, kiểm thử lineage. |
-| **Replicated secret bị lộ** | Rotate/revoke credentials và điều tra; restore không phục hồi token cũ. |
-| **Failover split-brain** | Fencing/chặn writes, reconcile conflicts qua playbook. |
-| **External payment/notification chạy trùng** | Idempotency và đối soát với provider; không replay mù. |
-| **Drill sinh raw clones ngoài scope** | Contain, ACL restrict, cleanup và incident review nếu cần. |
-| **Vault retention expired nhưng job purge lỗi** | Alert/lifecycle retry, không claim deleted khi còn copy. |
-| **Backup restore xong chưa có application validation** | Giữ ISOLATED/VALIDATING, không coi storage restore là DR hoàn tất. |
+| **Backup writer lacks permissions** | Job fails explicitly, alerts; never fall back to broad root admin tokens |
+| **Primary compromised** | Pick clean copy via incident review; never auto-promote newest snapshot |
+| **Copy transfer corruption** | Integrity check fails; pick another recovery point or regenerate |
+| **Backup manifest missing attachments** | Mark recovery incomplete; never declare app restorable |
+| **PITR log chain has gap** | Do not claim RPO met; record earliest safe point and limitation |
+| **DR region unavailable** | Fail over to alternate designed failure domain; never ad-hoc move data against policy |
+| **DR KMS key unavailable** | Hold and use approved key recovery; never drop encryption/verification |
+| **Restore permissions overly broad** | Block JIT grant, review scope; never push snapshot into shared dev account |
+| **Immutable retention misconfigured** | Escalate; never claim ransomware-resistant before verifying |
+| **Deletion ledger out of date** | Never serve stale data publicly; hold restricted/quarantined until reconciled |
+| **Old consent/grant/recipient restored** | Revoke/re-evaluate current state prior to egress |
+| **Search rebuild re-exposes raw content** | Halt rebuild, reapply deletion tombstones, test lineage |
+| **Replicated secret exposed** | Rotate/revoke credentials and investigate; never restore old tokens |
+| **Failover split-brain** | Fence/block writes, reconcile conflicts per playbook |
+| **External payment/notification duplicates** | Enforce idempotency and reconcile with providers; never replay blindly |
+| **Drill spawns out-of-scope raw clones** | Contain, restrict ACLs, clean up, and run incident review if warranted |
+| **Vault retention expired yet purge fails** | Alert/retry lifecycle; never claim deleted while copy persists |
+| **Backup restored without app validation** | Hold ISOLATED/VALIDATING; never equate storage restore with complete DR |
 
-### Phân biệt fail-safe với bỏ luôn nhiệm vụ DR
+### Distinguish fail-safe from abandoning DR duties
 
-Nếu không thể restore ngay vì thiếu ledger hoặc KMS, có thể cho **một phần chức năng không truy cập PII** hoạt động theo **preapproved degraded mode**, nhưng không chuyển toàn bộ dữ liệu sang public API mà không kiểm tra quyền. Một **graceful degradation** cần được thiết kế từ trước và kiểm thử, không được ứng biến bằng việc tắt authentication hoặc DLP.
+If full restoration blocks on a missing ledger or KMS, **non-PII functions** may operate in a **preapproved degraded mode**, without exposing whole datasets on public APIs lacking authorization checks. **Graceful degradation** must be pre-designed and tested, never improvised by disabling authentication or DLP.
 
-### Bản sao phục hồi cũng có thể là mục tiêu xóa ác ý
+### Recovery copies can also be targets of malicious deletion
 
-Không cho **delete_copy(copy_ref)** từ API người dùng thường hoặc từ script có quyền organization-wide. Destructive actions cần **resource type, owner, approved lifecycle, hold check, exact copy/version và dual-control** ở mức rủi ro tương ứng. Nếu thấy hàng loạt yêu cầu shorten retention hoặc delete immutable copies, coi là **security signal cần triage**.
+Never expose `delete_copy(copy_ref)` via user APIs or organization-wide scripts. Destructive operations require **resource type, owner, approved lifecycle, hold check, exact copy/version, and dual control** aligned with risk. Treat bursts of retention-shortening or immutable-copy deletion requests as a **security signal needing triage**.
 
-## 34. Ma trận kiểm thử Disaster recovery copy
+## 34. Disaster recovery copy test matrix
 
-Một bản DR đạt yêu cầu khi có thể khôi phục **đúng dữ liệu và chức năng còn được phép**; vì vậy cần test **availability, consistency, integrity, privacy/security và retention**. Những trường hợp sau dùng **fixture dữ liệu giả**, không yêu cầu xóa production hoặc chuyển PII thật vào môi trường không được duyệt.
+A DR copy satisfies requirements when it recovers **valid data and permitted functions**; therefore test **availability, consistency, integrity, privacy/security, and retention**. The cases below use **synthetic fixtures**, avoiding deleting production data or sending real PII into unapproved environments.
 
-| Nhóm | Kịch bản | Kết quả mong đợi |
+| Group | Scenario | Expected outcome |
 | --- | --- | --- |
-| **Copy selection** | Temporary raw CSV không có trong approved manifest. | Không tự copy sang DR; inventory ghi exclusion đúng. |
-| **Required dependency** | DB backup tồn tại nhưng attachment manifest bị thiếu. | Recovery set bị đánh dấu INCOMPLETE, không giả thành công. |
-| **Unlabeled asset** | New debug volume chưa classification. | Hold/review, không tự copy công khai hoặc bỏ qua silently. |
-| **Confidential asset** | DR copy chứa contact records theo approved purpose. | Phân loại giữ nguyên, IAM/key/region/retention đúng scope. |
-| **Aggregation risk** | Snapshot tập hợp nhiều tenants. | Blast radius và restore access được review, tenant isolation. |
-| **Wrong region** | Destination không có trong approval. | Không tạo bản copy tại region ngoài policy. |
-| **Wrong account** | Backup writer bị đổi target tới personal/dev account. | Deny, kiểm tra destination identity. |
-| **Cross-tenant restore** | Operator có quyền tenant A yêu cầu restore dataset B. | Deny trước decrypt/copy. |
-| **Backup writer IAM** | Writer cố xóa hoặc đọc plaintext snapshot. | Deny theo quyền đã tách. |
-| **DR operator IAM** | Restore role chưa có approval đòi export raw data. | Deny; restoration khác business read. |
-| **Self approval** | Actor cấp quyền high-impact restore cho chính mình. | SoD policy chặn nếu yêu cầu độc lập. |
-| **Expired JIT access** | Grant DR hết hiệu lực trước decrypt. | Revalidate, deny hoặc xin lại theo policy. |
-| **KMS primary outage** | Primary region KMS không thể truy cập. | DR key recovery path hoạt động theo approval hoặc fail safely. |
-| **Wrong KMS key context** | Ciphertext/DEK context không khớp manifest. | Authenticated decrypt fail, không bỏ integrity validation. |
-| **Key destruction** | Shared KEK dùng cho nhiều valid backups. | Không hủy tùy tiện gây mất dữ liệu hợp lệ. |
-| **Transport integrity** | Copy transfer bị sửa một phần. | Integrity/provenance check phát hiện, không promote. |
-| **Malformed manifest** | Copy manifest bị thêm component trái quyền. | Reject/hold, không restore arbitrary asset. |
-| **Snapshot consistency** | Crash-consistent image cần DB recovery. | DB recovered state/invariants hợp lệ hoặc báo failure. |
-| **PITR log gap** | Missing WAL/binlog segment trong recovery window. | Không claim RPO đạt, chọn point có evidence. |
-| **Cross-system consistency** | DB state và event offsets lệch nhau. | Outbox/inbox, idempotency, reconciliation xử lý duplicate/missing events. |
-| **Async replica lag** | DR replica lùi sau source. | Đo actual RPO từ committed data watermark. |
-| **Logical corruption replication** | Primary có dữ liệu bị sửa trước khi replicate. | Có clean recovery point độc lập hoặc báo limitation. |
-| **Ransomware copy deletion** | Compromised production identity cố xóa DR copy. | Isolated/immutable control chặn trong scope được kiểm chứng. |
-| **Control-plane privilege** | Organization/root-like admin cố đổi retention. | Alert/dual control/hard protection theo threat model. |
-| **Old backup contains deleted data** | Restore snapshot trước privacy deletion. | Current ledger/tombstones apply trước public serving. |
-| **Deletion ledger rollback** | Ledger phục hồi cùng snapshot cũ thiếu records mới. | Reconcile với independent current ledger, không fail-open. |
-| **Old authorization** | User role hoặc partner grant từng active, nay revoked. | Restore áp current permissions, không tái mở quyền. |
-| **Expired DLP exception** | Backup chứa exception cũ. | Không dùng exception sau restore, policy hiện hành được xác minh. |
-| **Replayed notification** | Broker replay event ở DR. | Không gửi email/SMS/payment side effect trùng trái workflow. |
-| **Cached token in image** | DR image chứa token đã lộ hoặc hết hạn. | Không dùng lại; rotate/revoke và hạn exposure. |
-| **Search reindex** | Dữ liệu đã xóa xuất hiện trong index sau restore. | Reindex áp deletion guard, không phục vụ lại. |
-| **Restore to test env** | Operator muốn full prod clone trên shared staging. | Deny hoặc dùng isolated approved workflow; synthetic mặc định. |
-| **Egress during drill** | Notification worker ở restore lab gọi provider thật. | Egress bị chặn/mock, không gửi tới khách. |
-| **DR drill cleanup** | Temporary DB/object/volume còn sau drill. | Per-target cleanup, owner escalation nếu pending. |
-| **Immutable expiry** | Retention hết nhưng object vẫn được giữ. | Lifecycle alert, purge đúng policy/hold, evidence riêng. |
-| **Valid legal hold** | DR copy chứa record dưới hold đúng scope. | Không phá data còn nghĩa vụ giữ; access hạn chế. |
-| **Hold release** | Hold kết thúc, retention đã qua. | Recalculate expiry và cleanup theo policy. |
-| **Failover split-brain** | Primary cũ vẫn nhận writes sau DR promotion. | Fencing/leader epoch chặn hoặc reconcile có cơ chế. |
-| **Failback merge** | DR site có writes mới và deletion tombstones. | Không overwrite bằng stale primary snapshot; reconcile. |
-| **Audit leakage** | Fixture marker giả xuất hiện trong debug logs. | Test fail, loại raw payload khỏi logs/telemetry. |
-| **Partial evidence** | Storage restore pass, business validation fail. | Chưa READY_FOR_CUTOVER, report partial/failure. |
-| **Missing cleanup evidence** | API xóa DR drill clone trả 202. | Không claim physical purge tới khi outcome được xác minh. |
-| **Emergency access** | Operator break-glass không incident ref/expiry. | Deny hoặc yêu cầu approved emergency workflow. |
-| **Production data in CI** | Test job yêu cầu raw customer dataset. | Không cấp; dùng synthetic data/test keys hoặc protected drill scope. |
-| **Recipient copy beyond scope** | DR vendor được cấp download không cần thiết. | Revoke/deny, incident/contract follow-up nếu đã nhận. |
+| **Copy selection** | Temporary raw CSV absent from approved manifest | Not auto-copied to DR; inventory records exclusion |
+| **Required dependency** | DB backup exists while attachment manifest missing | Recovery set marked INCOMPLETE, never falsely green |
+| **Unlabeled asset** | New debug volume lacks classification | Held/reviewed; never publicly copied or silently dropped |
+| **Confidential asset** | DR copy holds contact records per approved purpose | Classification retained; IAM/keys/regions/retention scoped |
+| **Aggregation risk** | Snapshot bundles multiple tenants | Blast radius and restore access reviewed; tenant isolation |
+| **Wrong region** | Destination absent from approvals | Disallow creating copy in out-of-policy region |
+| **Wrong account** | Backup writer target pointed at personal/dev account | Denied; destination identity checked |
+| **Cross-tenant restore** | Operator with tenant A rights requests dataset B restore | Denied prior to decrypt/copy |
+| **Backup writer IAM** | Writer attempts deleting or reading plaintext snapshot | Denied per separated permissions |
+| **DR operator IAM** | Unapproved restore role demands raw data export | Denied; restoration differs from business read |
+| **Self-approval** | Actor approves high-impact restore for themselves | SoD policy blocks where independence required |
+| **Expired JIT access** | DR grant expires prior to decrypt | Revalidated, denied, or re-requested per policy |
+| **KMS primary outage** | Primary region KMS unreachable | DR key recovery path succeeds per approval or fails safely |
+| **Wrong KMS key context** | Ciphertext/DEK context mismatches manifest | Authenticated decrypt fails; integrity validation preserved |
+| **Key destruction** | Shared KEK protects multiple valid backups | Blocks reckless destruction wiping valid data |
+| **Transport integrity** | Copy transfer partially tampered | Integrity/provenance check catches; never promoted |
+| **Malformed manifest** | Unauthorized component injected into manifest | Rejected/held; never restores arbitrary assets |
+| **Snapshot consistency** | Crash-consistent image requires DB recovery | Recovered DB state/invariants valid or marked failed |
+| **PITR log gap** | Missing WAL/binlog segment in recovery window | Does not claim RPO met; selects evidenced point |
+| **Cross-system consistency** | DB state and event offsets diverge | Outbox/inbox, idempotency, reconciliation handle duplicates/gaps |
+| **Async replica lag** | DR replica trails source | Measures actual RPO from committed data watermark |
+| **Logical corruption replication** | Primary edited wrongly prior to replication | Independent clean recovery point available or limitation reported |
+| **Ransomware copy deletion** | Compromised production identity tries wiping DR copy | Isolated/immutable control blocks within tested scope |
+| **Control-plane privilege** | Org/root-like admin tries altering retention | Alert/dual control/hard protection per threat model |
+| **Old backup contains deleted data** | Snapshot restored from before privacy deletion | Current ledger/tombstones apply prior to public serving |
+| **Deletion ledger rollback** | Ledger restored with old snapshot lacks recent entries | Reconciles against independent current ledger; never fails open |
+| **Old authorization** | User role or partner grant active then, revoked now | Restore enforces current permissions, never reopening old rights |
+| **Expired DLP exception** | Backup contains old exception | Unused post-restore; current policy verified |
+| **Replayed notification** | Broker replays event in DR | Avoids duplicate customer email/SMS/payment side effects |
+| **Cached token in image** | DR image holds exposed or expired token | Unused; rotated/revoked and exposure bounded |
+| **Search reindex** | Deleted data shows up in index post-restore | Reindex enforces deletion guard, preventing re-serving |
+| **Restore to test env** | Operator asks for full prod clone on shared staging | Denied or routed to isolated approved workflow; synthetic default |
+| **Egress during drill** | Notification worker in restore lab hits live provider | Egress blocked/mocked; zero messages reach customers |
+| **DR drill cleanup** | Temp DB/object/volume lingers post-drill | Per-target cleanup, owner escalation if pending |
+| **Immutable expiry** | Retention ends while object remains | Lifecycle alert, purge per policy/holds, separate evidence |
+| **Valid legal hold** | DR copy holds record under scoped hold | Obligated data preserved; access restricted |
+| **Hold release** | Hold ends after retention elapsed | Recomputes expiry and cleans per policy |
+| **Failover split-brain** | Old primary still accepts writes post-DR promotion | Fencing/leader epoch blocks or reconciliation handles |
+| **Failback merge** | DR site holds new writes and deletion tombstones | Not overwritten by stale primary snapshot; reconciled |
+| **Audit leakage** | Fake fixture marker leaks into debug logs | Test fails; strip raw payloads from logs/telemetry |
+| **Partial evidence** | Storage restore passes while business checks fail | Not `READY_FOR_CUTOVER`; reported partial/failed |
+| **Missing cleanup evidence** | Delete API for DR drill clone returns 202 | Never claim physical purge until verified |
+| **Emergency access** | Operator break-glass lacks incident ref/expiry | Denied or routed to approved emergency workflow |
+| **Production data in CI** | Test job demands raw customer dataset | Denied; uses synthetic data/keys or protected drill scope |
+| **Recipient copy beyond scope** | DR vendor granted unneeded download | Revoked/denied; incident/contract follow-up if received |
 
-### Test thành công của từng tầng
+### Layer-by-layer test success
 
-- **Copy-level:** dữ liệu đúng scope, bytes/integrity/provenance có evidence.
-- **Restore-level:** database/object/schema/keys được khôi phục và dùng được.
-- **Application-level:** business invariant, auth, connectivity và dependencies đúng.
-- **Privacy-level:** retention, deletion ledger, grants, DLP, tenant/recipient restrictions được áp trước egress.
-- **Lifecycle-level:** temporary clones/grants/logs được cleanup; immutable copies có lịch và owner.
+- **Copy-level:** data matches scope; bytes/integrity/provenance evidenced.
+- **Restore-level:** DBs/objects/schemas/keys recovered and usable.
+- **Application-level:** business invariants, auth, connectivity, and dependencies valid.
+- **Privacy-level:** retention, deletion ledgers, grants, DLP, tenant/recipient rules applied pre-egress.
+- **Lifecycle-level:** temp clones/grants/logs cleaned; immutable copies have schedules and owners.
 
-**Không lấy một HTTP 200, snapshot status AVAILABLE hoặc DB ping để chứng minh tất cả tầng đạt.** Với ca DENY, còn phải xác minh **không có clone được tạo, key access, raw export hoặc network egress** ngoài quyền.
+**Never treat an HTTP 200, snapshot status `AVAILABLE`, or DB ping as proof every layer passes.** For DENY cases, also verify **zero clones, key accesses, raw exports, or unauthorized network egress occurred**.
 
-## 35. Gherkin: tiêu chí nghiệm thu DR copy an toàn
+## 35. Gherkin: acceptance criteria for safe DR copies
 
 ~~~gherkin
 Feature: Classified and privacy-safe disaster recovery copies
@@ -1349,26 +1349,26 @@ Feature: Classified and privacy-safe disaster recovery copies
     And the marker does not appear in unapproved logs or review tickets
 ~~~
 
-Các scenario là **acceptance criteria mẫu, chưa phải test đã chạy**. Khi triển khai, phải xác định observability tại copy, KMS, IAM, storage, application, broker, audit và deletion ledger; dùng fixture giả hoặc protected drill được phê duyệt.
+These scenarios are **sample acceptance criteria, not executed tests**. Real deployments must wire observability across copies, KMS, IAM, storage, apps, brokers, audits, and deletion ledgers using synthetic fixtures or approved protected drills.
 
-## 36. Tình huống xuyên suốt: DR cho nền tảng đặt lịch đa tenant
+## 36. End-to-end scenario: DR for a multi-tenant booking platform
 
-### 36.1. Bối cảnh
+### 36.1. Context
 
-Một nền tảng đặt lịch dùng các service:
+A booking platform comprises these services:
 
-- **Appointment Service:** trạng thái đặt lịch, thời gian, địa điểm, tenant và người dùng.
-- **Contact Vault:** email/phone được mã hóa, phục vụ notification khi đủ điều kiện.
-- **Payment Adapter:** reference/outcome, tích hợp provider ngoài.
-- **Messaging/Support Service:** các ticket/hội thoại có body và attachments.
-- **Notification Worker:** gửi email/SMS sau khi tạo lịch, có outbox/inbox.
-- **Analytics/Search:** index và báo cáo dẫn xuất.
-- **Identity/Policy Service:** role/tenant/assignment, purpose, consent/processing state.
-- **KMS/HSM:** bảo vệ dữ liệu nhạy cảm và secrets.
-- **Object Store + Broker:** file đính kèm, outbox/events, retry/DLQ.
-- **Backup Vault/DR Region:** snapshot/PITR và recovery copies.
+- **Appointment Service:** booking states, times, locations, tenants, and users.
+- **Contact Vault:** encrypted emails/phones, used for notifications when eligible.
+- **Payment Adapter:** references/outcomes, integrating with external providers.
+- **Messaging/Support Service:** tickets/conversations with bodies and attachments.
+- **Notification Worker:** sends email/SMS post-booking via outbox/inbox.
+- **Analytics/Search:** derived indexes and reports.
+- **Identity/Policy Service:** roles/tenants/assignments, purposes, consent/processing states.
+- **KMS/HSM:** protects sensitive data and secrets.
+- **Object Store + Broker:** attachments, outboxes/events, retries/DLQs.
+- **Backup Vault/DR Region:** snapshots/PITR and recovery copies.
 
-Data inventory có các trường:
+Data inventory includes:
 
 ~~~text
 appointment_ref, tenant_ref, customer_ref,
@@ -1379,52 +1379,52 @@ assigned_venue_ref, created_at, updated_at,
 retention_ref, deletion_version
 ~~~
 
-Một nhóm đề xuất mỗi giờ **clone toàn bộ production database, logs, cache, session data và temporary exports** sang một DR account trong region khác. Mục tiêu là RTO/RPO thấp. Tất cả DR operators có thể tải snapshot về máy để “test nhanh”; chưa có key-recovery drill, deletion ledger tách biệt hoặc cleanup.
+One team proposes hourly **cloning of the entire production database, logs, caches, session data, and temporary exports** into a DR account in another region, aiming for low RTO/RPO. All DR operators can download snapshots locally for "quick tests"; there are no key-recovery drills, separate deletion ledgers, or cleanup plans.
 
-### 36.2. Phân tích thiết kế ban đầu
+### 36.2. Critiquing the initial design
 
-| Quyết định | Vấn đề | Thiết kế lại |
+| Decision | Problem | Redesign |
 | --- | --- | --- |
-| **Copy tất cả data/log/cache** | Đưa raw contact/debug payload/expired exports sang DR. | Purpose-to-asset mapping, exclude transient, rebuild derived. |
-| **Mọi operator được tải snapshot** | Mở rộng business read và leakage surface. | JIT isolated restore, owner approval, key separation. |
-| **DR account cùng admin credentials prod** | Attacker có thể phá cả nguồn và bản copy. | Failure/control-plane isolation phù hợp threat model. |
-| **Không có PITR/event consistency plan** | DB khôi phục nhưng notification/payment bị duplicate/lost. | Recovery positions, outbox/inbox và idempotency. |
-| **Key chỉ ở primary KMS** | Region chính mất thì không thể decrypt backup. | Approved DR key recovery path, drill khi primary unavailable. |
-| **Không theo dõi deletion history** | Dữ liệu đã xóa hợp lệ sống lại sau restore. | Independent deletion ledger và pre-serving reconciliation. |
-| **Không quản lý region/location** | Có thể vi phạm điều kiện chia sẻ/lưu trữ đã duyệt. | Recipient/region/contract governance trước copy. |
-| **Drill dùng dữ liệu thật trên staging** | Dữ liệu cá nhân lan sang môi trường kém bảo vệ. | Synthetic mặc định, isolated protected drill khi bắt buộc. |
-| **Báo Backup OK là DR OK** | Chưa test key, app, consistency, failover. | Business-level restore drill và evidence. |
-| **Không có copy expiry** | Over-retention, storage và key risk. | Retention owner, immutable window, lifecycle evidence. |
+| **Copy all data/logs/caches** | Ships raw contacts/debug payloads/expired exports to DR | Purpose-to-asset mapping; exclude transients; rebuild derivatives |
+| **Any operator downloads snapshots** | Expands business reads and leak surface | JIT isolated restore, owner approval, key separation |
+| **DR shares prod admin credentials** | Attackers can wipe both source and copies | Threat-model-aligned failure/control-plane isolation |
+| **No PITR/event consistency plan** | DB recovers while notifications/payments duplicate or vanish | Recovery positions, outbox/inbox, and idempotency |
+| **Keys only in primary KMS** | Primary outage leaves backups undecryptable | Approved DR key recovery path; drill while primary is down |
+| **No deletion history tracking** | Legitimately deleted data resurrects post-restore | Independent deletion ledger and pre-serving reconciliation |
+| **No region/location governance** | Risks violating approved sharing/storage terms | Recipient/region/contract governance pre-copy |
+| **Drills use real data on staging** | Personal data spills into weaker environments | Synthetic by default; isolated protected drills when required |
+| **Reporting Backup OK = DR OK** | Untested keys, app logic, consistency, failover | Business-level restore drills and evidence |
+| **No copy expiry** | Over-retention, storage, and key exposure | Retention owners, immutable windows, lifecycle evidence |
 
-### 36.3. Mô hình mục tiêu
+### 36.3. Target model
 
-Một **Recovery Service Plan** có thể chia thành:
+A **Recovery Service Plan** can be structured as:
 
-| Service/asset | Khả năng cần phục hồi | Copy strategy |
+| Service/asset | Capability needing recovery | Copy strategy |
 | --- | --- | --- |
-| **Appointment DB** | Lịch còn hiệu lực, trạng thái và transaction consistency. | Protected snapshots + PITR/replica tùy mục tiêu, restore drills. |
-| **Contact Vault** | Chỉ field còn purpose và permission sau restore. | Encrypted protected copy, key-recovery plan riêng. |
-| **Outbox/inbox state** | Không phát thông báo trùng. | Restore checkpoint + external idempotency/reconciliation. |
-| **Attachment objects** | Truy cập file còn retention hợp lệ. | Versioned object manifest, encrypted copy và owner. |
-| **Search index/BI cache** | Search/report không được phục hồi nội dung đã xóa. | Ưu tiên rebuild theo ledger; backup nếu RTO yêu cầu và đã thẩm định. |
-| **Secret/config** | Service chạy với current credentials. | IaC/schema/config version + secret-manager recovery, không raw env dump. |
-| **Temporary exports** | Hầu hết có thể tạo lại hoặc hết mục đích. | Exclude mặc định, exceptional retention chỉ có owner. |
-| **Deletion ledger** | Chống resurrection. | Protected current-state/history source độc lập với snapshot được rollback. |
+| **Appointment DB** | Valid bookings, statuses, transaction consistency | Protected snapshots + PITR/replica per target, restore drills |
+| **Contact Vault** | Only fields retaining valid purpose and rights post-restore | Encrypted protected copy, dedicated key-recovery plan |
+| **Outbox/inbox state** | Zero duplicate notifications | Restore checkpoints + external idempotency/reconciliation |
+| **Attachment objects** | Access to files within valid retention | Versioned object manifests, encrypted copies, and owners |
+| **Search index/BI cache** | Search/reports must not restore deleted contents | Prefer ledger-filtered rebuild; backup only if RTO demands and vetted |
+| **Secrets/configs** | Services run under current credentials | IaC/schema/config versions + secret-manager recovery; no raw env dumps |
+| **Temporary exports** | Mostly regenerable or purpose-ended | Excluded by default; exceptional retention requires owner |
+| **Deletion ledger** | Anti-resurrection | Protected current-state/history source independent of rolled-back snapshots |
 
-### 36.4. Giả định sự cố
+### 36.4. Incident timeline
 
-1. **08:00:** primary data còn bình thường, snapshot/PITR hoạt động.
-2. **08:20:** một user được xóa dữ liệu message hợp lệ; ledger ghi deletion version và target outcome.
-3. **08:40:** venue assignment của một lịch chuyển từ đối tác A sang B, quyền A bị thu hồi.
-4. **09:00:** một sự cố nghiêm trọng khiến region chính không khả dụng.
-5. **09:10:** team DR chọn copy tại mốc **08:00** vì điểm mới hơn chưa được chứng minh sạch/consistent.
-6. **09:30:** copy được phục hồi trong vùng cô lập; **message đã xóa tại 08:20 và assignment cũ của A vẫn có trong snapshot**.
-7. **09:40:** reconcile current deletion ledger, identity/partner registry và xử lý updates ngoài snapshot qua recovery protocol được duyệt.
-8. **10:15:** business tests đạt; chỉ khi đó mới có thể xem xét cutover theo authority.
+1. **08:00:** primary data normal, snapshots/PITR running.
+2. **08:20:** a user's message data is legitimately deleted; ledger logs deletion version and target outcomes.
+3. **08:40:** a booking's venue assignment transfers from partner A to B; A's access is revoked.
+4. **09:00:** major outage renders primary region unavailable.
+5. **09:10:** DR team selects the **08:00** copy because newer points lack proven cleanliness/consistency.
+6. **09:30:** copy restores into isolation; **the message deleted at 08:20 and A's old assignment still exist in the snapshot**.
+7. **09:40:** reconcile current deletion ledger, identity/partner registries, and process post-snapshot updates via approved recovery protocol.
+8. **10:15:** business validations pass; only then may cutover proceed per authority.
 
-**Các mốc chỉ là dữ liệu minh họa**; không phải lời khẳng định có thể thực hiện đúng thời gian trong mọi hệ thống. Nếu **current ledger/assignment state không sẵn**, team phải ghi UNKNOWN và dùng safe/degraded mode thay vì phục vụ dữ liệu cũ cho A.
+**Timestamps are illustrative**; never promise exact wall-clock timings across real systems. If **current ledger/assignment state is unavailable**, mark `UNKNOWN` and enter a safe/degraded mode rather than serving stale data to A.
 
-### 36.5. Sequence khôi phục có gates
+### 36.5. Gated recovery sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -1456,30 +1456,30 @@ sequenceDiagram
     ENV->>AUD: Operation and validation metadata only
 ~~~
 
-**Không truyền raw DEK qua actor O**; sơ đồ biểu thị authorized capability flow. Thực tế key operations có thể diễn ra trong service/HSM, không lộ key cho người vận hành. Ngoài ra, **kết quả restore** khác **chứng cứ recipient đã xóa bản offline**.
+**Never pass raw DEKs through actor O**; the diagram shows authorized capability flow. In reality, key operations execute inside services/HSMs without exposing keys to human operators. Also, **restore outcomes** differ from **evidence that recipients deleted offline copies**.
 
-### 36.6. Kết quả trong các biến thể
+### 36.6. Outcomes across variants
 
-| Tình huống | Quyết định |
+| Scenario | Decision |
 | --- | --- |
-| Snapshot chứa contact cần thiết nhưng encryption key không restore được. | Chưa đủ phục hồi; dùng key recovery plan hoặc report blocker. |
-| Ledger hiện hành chứng minh message M đã xóa. | Không phục vụ M; purge/guard ở restored DB/search/caches. |
-| Đối tác A đã mất assignment. | Không restore sharing grant cũ; không gửi event/reports cho A. |
-| Outbox event tại snapshot đã được gửi ở production trước disaster. | Reconcile/idempotency, tránh gửi lại SMS/payment. |
-| Immutable copy vẫn chứa record đã xóa tới kỳ hạn. | Hạn quyền recovery-only, ghi expiry và anti-resurrection. |
-| Restore lab có network tới nhà cung cấp SMS thật. | Chặn egress hoặc mock; không để drill tự gửi tin tới khách. |
-| Primary trở lại và nhận writes trùng. | Fencing/leader protocol; không copy đè hai DB. |
-| DR drill kết thúc, clone còn dữ liệu thật. | Cleanup ledger/owner, xóa đúng targets; không để staging clone vô hạn. |
+| Snapshot holds needed contacts yet encryption key fails restore | Insufficient for recovery; invoke key recovery plan or report blocker |
+| Current ledger proves message M deleted | Do not serve M; purge/guard restored DB/search/caches |
+| Partner A lost assignment | Do not restore old sharing grant; send no events/reports to A |
+| Outbox event in snapshot already sent pre-disaster | Reconcile/idempotency; prevent duplicate SMS/payments |
+| Immutable copy holds deleted record until expiry | Restrict strictly to recovery-only, log expiry and anti-resurrection |
+| Restore lab reaches live SMS provider network | Block egress or mock; never let drills message customers |
+| Primary comes back accepting duplicate writes | Fencing/leader protocol; never overwrite-merge two DBs |
+| DR drill finishes leaving real-data clones | Owned cleanup ledger, delete exact targets; never leave staging clones indefinitely |
 
-### 36.7. Đánh giá thành công
+### 36.7. Measuring success
 
-Không chỉ đo “database khởi động”. Một recovery validation đạt khi **các dịch vụ thuộc mục tiêu chạy với consistency đúng, keys/permission hợp lệ, dữ liệu đã xóa không tái xuất, recipient cũ không nhận dữ liệu, không phát side effects trùng, audit không lưu raw payload và cleanup có owner**.
+Do not measure merely "database booted". Recovery validation passes when **in-scope services run with proper consistency, valid keys/permissions, deleted data stays suppressed, revoked recipients receive nothing, zero duplicate side effects fire, audits log no raw payloads, and cleanup has an owner**.
 
-## 37. Bài tập thực hành: thiết kế DR copy cho dịch vụ đa tenant
+## 37. Hands-on exercise: designing DR copies for a multi-tenant service
 
-### 37.1. Đề bài
+### 37.1. Prompt
 
-Bạn phụ trách một nền tảng thương mại điện tử:
+You oversee an e-commerce platform:
 
 ~~~text
 order_ref, tenant_ref, customer_ref,
@@ -1489,189 +1489,189 @@ attachment_ref, partner_assignment_ref,
 created_at, updated_at, deletion_version
 ~~~
 
-Hệ thống sử dụng **PostgreSQL, object storage, Redis, Kafka, search index, KMS, partner API, notification service, audit và backup vault**. Một security assessment yêu cầu:
+The stack uses **PostgreSQL, object storage, Redis, Kafka, search indexes, KMS, partner APIs, a notification service, audits, and a backup vault**. A security assessment requires:
 
-1. Tiếp tục chức năng order-status và giao hàng sau mất region.
-2. Chống mất backup khi production account bị compromise.
-3. Không copy secrets, debug payload hoặc expired exports vô căn cứ.
-4. Kiểm soát region/tenant boundaries và dữ liệu recipient.
-5. Không hồi sinh dữ liệu đã được xóa theo retention.
-6. Không gửi lại notification/payment khi broker replay.
-7. Chứng minh RPO/RTO **bằng một drill thực**, không chỉ cấu hình.
-8. Dọn môi trường restore chứa dữ liệu thật sau khi kết thúc.
+1. Continuing order-status and delivery functions across a regional outage.
+2. Protecting backups against production account compromise.
+3. Excluding unjustified copies of secrets, debug payloads, or expired exports.
+4. Enforcing region/tenant boundaries and recipient limits.
+5. Preventing resurrection of retention-deleted data.
+6. Preventing duplicate notifications/payments upon broker replay.
+7. Proving RPO/RTO **via a real drill**, not just config.
+8. Cleaning up real-data restore environments afterward.
 
-Nhóm kỹ thuật đề xuất:
+The engineering team proposes:
 
 ~~~text
-1. Replicate toàn bộ database synchronously sang region DR.
-2. Không cần backup độc lập vì có replica.
-3. Mọi admin có thể decrypt và tải snapshots.
-4. Backup logs, cache, temporary CSV và CI artifacts cùng DB.
-5. Giữ các copies vô hạn để dự phòng mọi sự cố.
-6. Test restore bằng full production clone vào shared staging.
-7. Chỉ dùng key của KMS ở primary region.
-8. Khi primary mất, mở DR API trước rồi xử lý permissions sau.
-9. Restore cả token/recipient grants từ snapshot cũ.
-10. Nếu database healthcheck pass, tuyên bố DR thành công.
-11. Không cần cleanup vì region DR chỉ dùng cho disaster.
-12. Sau failback, copy snapshot primary cũ ghi đè DR.
+1. Synchronously replicate the entire database to the DR region.
+2. No independent backups needed since replicas exist.
+3. Any admin can decrypt and download snapshots.
+4. Back up logs, caches, temporary CSVs, and CI artifacts alongside the DB.
+5. Keep copies forever to prepare for any eventuality.
+6. Test restores via full production clones into shared staging.
+7. Use only KMS keys in the primary region.
+8. When primary fails, open the DR API first and fix permissions later.
+9. Restore tokens/recipient grants from old snapshots as-is.
+10. Declare DR successful if the database healthcheck passes.
+11. Skip cleanup because the DR region is only for disasters.
+12. On failback, overwrite DR with an old primary snapshot.
 ~~~
 
-### 37.2. Nhiệm vụ
+### 37.2. Tasks
 
-1. Phân tích **ít nhất mười hai rủi ro** trong đề xuất và phân loại **availability, integrity, confidentiality, privacy lifecycle và operations**.
-2. Lập **BIA/tier mapping** cho order status, payment, notification, support, search và analytics.
-3. Đề xuất **RPO/RTO** có lý do, consistency boundary và thứ tự phục hồi cho từng nhóm workload.
-4. Vẽ **dependency/data flow map** chứa DB, KMS, secrets, broker, object store, audit, deletion ledger và recipients.
-5. Xây **purpose-to-copy matrix**: Required/Conditional/Derivable/Not Needed, đặc biệt với raw debug logs, cache và temporary export.
-6. Chọn **topology**: hot/warm/cold + independent protected recovery point, giải thích threat model ransomware.
-7. Thiết kế **copy registry** gồm owner, classification, source, destination, key, recovery point, immutability, retention, last drill.
-8. Tạo **YAML policy** cho backup selection, destination, IAM, key scope, retention, current-deletion reconciliation và cleanup.
-9. Xây **recovery manifest** cho PostgreSQL PITR, attachment versions, schema/config, outbox/inbox state.
-10. Mô tả **restore key** nếu primary KMS outage; không lưu raw key trong backup admin account.
-11. Chỉ định **separation of duties** giữa backup writer, restore operator, key custodian và reviewer.
-12. Xử lý **immutable copy** chứa một message đã bị xóa hợp lệ: trạng thái, hạn quyền, expiry, restore guard và evidence.
-13. Đề xuất **independent deletion ledger** và trình tự áp trước khi public serving.
-14. Thiết kế **failover/failback** chống split-brain và tránh replay các thông báo đã gửi.
-15. Viết **SQL metadata registry** và workflow conditional state transition cho restore operation.
-16. Viết pseudocode **Spring Boot** thực thi authorization trước restore và validate trước cutover.
-17. Lập kế hoạch **isolated DR drill** dùng synthetic fixtures, cộng một protected production-like drill nếu thật sự cần.
-18. Xác định **cleanup manifest** sau drill, phân biệt temporary clones với foundational backups.
-19. Viết **ít nhất 15 test cases** gồm wrong region/tenant, KMS outage, missing log chain, ransomware, deletion resurrection, revoked grants, duplicate notification, unsafe staging và cleanup.
-20. Thiết kế dashboard đo **actual RPO/RTO, restore validation, key readiness, current-deletion compliance, copy coverage/retention và known gaps**.
-21. Viết incident runbook khi phát hiện **snapshot mới nhất bị corruption hoặc compromised**, nêu cách chọn clean point.
-22. Giải thích vì sao **mã hóa và replica không đủ** để chứng minh vừa phục hồi được vừa bảo vệ quyền dữ liệu.
+1. Analyze **at least twelve risks** in the proposal across **availability, integrity, confidentiality, privacy lifecycle, and operations**.
+2. Build a **BIA/tier mapping** across order status, payments, notifications, support, search, and analytics.
+3. Propose justified **RPO/RTO**, consistency boundaries, and recovery ordering per workload group.
+4. Draw a **dependency/data flow map** covering DB, KMS, secrets, brokers, object stores, audits, deletion ledgers, and recipients.
+5. Build a **purpose-to-copy matrix**: Required/Conditional/Derivable/Not Needed, highlighting raw debug logs, caches, and temp exports.
+6. Select a **topology**: hot/warm/cold + independent protected recovery points; explain the ransomware threat model.
+7. Design a **copy registry** including owner, classification, source, destination, keys, recovery points, immutability, retention, and last drill.
+8. Create a **YAML policy** for backup selection, destinations, IAM, key scopes, retention, current-deletion reconciliation, and cleanup.
+9. Design a **recovery manifest** for PostgreSQL PITR, attachment versions, schemas/configs, and outbox/inbox states.
+10. Describe **key restoration** if primary KMS suffers an outage; keep raw keys out of backup admin accounts.
+11. Specify **separation of duties** among backup writer, restore operator, key custodian, and reviewer.
+12. Handle an **immutable copy** containing a legitimately deleted message: states, restricted rights, expiry, restore guards, and evidence.
+13. Propose an **independent deletion ledger** and application sequence prior to public serving.
+14. Design **failover/failback** against split-brain and replayed sent notifications.
+15. Write a **SQL metadata registry** and conditional state transitions for restore operations.
+16. Write **Spring Boot** pseudocode enforcing pre-restore authorization and pre-cutover validation.
+17. Plan an **isolated DR drill** using synthetic fixtures, plus one protected production-like drill if strictly needed.
+18. Define a **post-drill cleanup manifest**, separating temporary clones from foundational backups.
+19. Write **at least 15 test cases** covering wrong regions/tenants, KMS outages, missing log chains, ransomware, deletion resurrection, revoked grants, duplicate notifications, unsafe staging, and cleanup.
+20. Design a dashboard measuring **actual RPO/RTO, restore validation, key readiness, current-deletion compliance, copy coverage/retention, and known gaps**.
+21. Write an incident runbook when the **newest snapshot is found corrupted or compromised**, showing clean-point selection.
+22. Explain why **encryption and replicas alone are insufficient** to prove both recoverability and data rights protection.
 
-### 37.3. Gợi ý câu trả lời tối thiểu
+### 37.3. Minimum answer guidance
 
-| Asset | Có cần trong DR không? | Cách làm đúng hướng |
+| Asset | Needed in DR? | Right approach |
 | --- | --- | --- |
-| **Order state và reference** | R | Snapshot/PITR consistency, restore validation. |
-| **Customer contact đang cần cho giao hàng** | C | Encrypted scope, key recovery, current assignments. |
-| **Payment authorization secret** | Không để raw trong DB/export tùy tiện. | Secret manager/provider-specific recovery, no extra copies. |
-| **Attachments hợp lệ** | C/R theo nghiệp vụ. | Version manifest, encryption, retention, restore drill. |
-| **Search cache** | D thường xuyên. | Rebuild từ state đã reconcile xóa. |
-| **Outbox/inbox/consumer checkpoints** | C/R theo consistency model. | Idempotency, recovery point coordination. |
-| **Temporary CSV/debug body logs** | N mặc định. | Exclude, governed exception nếu thật sự cần. |
-| **Current deletion ledger** | R | Independent protected history, restore guard. |
-| **Audit metadata cần giữ** | C | Retention riêng, không copy raw payload. |
+| **Order state and references** | R | Snapshot/PITR consistency, restore validation |
+| **Active delivery customer contacts** | C | Scoped encryption, key recovery, current assignments |
+| **Payment authorization secrets** | Never casually left raw in DB/exports | Secret manager/provider-specific recovery, no extra copies |
+| **Valid attachments** | C/R per business | Version manifests, encryption, retention, restore drills |
+| **Search caches** | Often D | Rebuild from deletion-reconciled state |
+| **Outbox/inbox/consumer checkpoints** | C/R per consistency model | Idempotency, recovery point coordination |
+| **Temp CSVs/debug body logs** | N by default | Exclude; governed exception if genuinely required |
+| **Current deletion ledger** | R | Independent protected history, restore guard |
+| **Retained audit metadata** | C | Separate retention, no raw payload copies |
 
-### 37.4. Đầu ra mong đợi
+### 37.4. Expected deliverables
 
-Người học nên nộp một **recovery design sheet**, **copy inventory**, **BIA/RPO/RTO decision table**, **YAML policy**, **JSON manifest**, **Mermaid architecture**, **restore runbook có gates**, **test matrix**, **cleanup plan** và **audit/evidence schema**.
+Learners should submit a **recovery design sheet**, **copy inventory**, **BIA/RPO/RTO decision table**, **YAML policy**, **JSON manifest**, **Mermaid architecture**, **gated restore runbook**, **test matrix**, **cleanup plan**, and **audit/evidence schema**.
 
-Một lời giải tốt giải thích được **nếu primary và primary KMS đều mất, bản DR nào có thể được giải mã để phục hồi business state**, đồng thời chứng minh **message/PII đã hết retention và quyền đối tác đã bị revoke không được phục vụ lại**.
+Strong solutions explain **if both primary and primary KMS fail, which DR copy can decrypt to restore business state**, while proving **retention-expired messages/PII and revoked partner permissions stay blocked from re-serving**.
 
-## 38. Anti-pattern: bản DR có nhiều nhưng không an toàn hoặc không dùng được
+## 38. Anti-patterns: abundant DR copies that are unsafe or unusable
 
-| Anti-pattern | Hậu quả | Cải thiện |
+| Anti-pattern | Consequence | Improvement |
 | --- | --- | --- |
-| **“Có replica là đủ DR.”** | Logical delete/corruption/ransomware lan sang replica. | Independent clean recovery points và restore drills. |
-| Backup nhiều nhưng **không test restore**. | Không biết schema/key/dependency có khả dụng. | Full application-level validation theo RPO/RTO. |
-| **Copy mọi thứ** vì sợ thiếu. | Over-retention, raw logs và secrets lan sang DR. | Purpose-to-copy mapping, exclude/rebuild, owner approval. |
-| Copy full production data sang **shared staging**. | Mở rộng người đọc và rò tenant/PII. | Synthetic mặc định, isolated protected drill khi cần. |
-| Không có **copy registry/owner**. | Không biết copy nào hết hạn, chứa gì, ở đâu. | Inventory, classification, manifest/version, retention evidence. |
-| **Backup writer** có quyền delete/decrypt tất cả. | Một credential compromise có thể phá hoặc lộ mọi bản. | Segregated roles, JIT, least privilege. |
-| DR copy nằm cùng control plane/keys không cách ly. | Attacker prod dễ phá DR. | Threat-model-based account/key/retention isolation. |
-| **WORM** tự được gọi chống ransomware tuyệt đối. | Key/control plane hoặc cấu hình lock vẫn có lỗ hổng. | Kiểm tra destructive permissions, key recovery và drill. |
-| Giữ immutable backup **vô thời hạn**. | Data đã hết purpose còn tồn tại, tăng rủi ro. | Có retention được phê duyệt và expiry controls. |
-| Xóa sớm **shared key** để xóa một record. | Mất khả năng phục hồi các records hợp lệ khác. | Key scope và lifecycle review, granular crypto-erasure nếu phù hợp. |
-| Không có phương án khi **primary KMS mất**. | Backup còn nhưng không decrypt được. | Approved DR key-recovery process được thử thực tế. |
-| Lưu raw **DEK/KEK/secret** cùng snapshot. | DR copy trở thành kho khóa và dữ liệu. | KMS/secret manager, scoped access, separate protection. |
-| **Encryption at rest** được coi là bảo vệ mọi insider. | Operator có decrypt IAM vẫn tải plaintext. | Object/field authorization, SoD và audit. |
-| **Checksum** được coi chứng minh bản copy không bị tráo. | Attacker sửa cả bytes và checksum. | Protected provenance/authenticated manifests. |
-| Coi **newest backup** luôn sạch. | Restore corruption/malware/compromised token. | Incident time analysis, isolated clean-point selection. |
-| **PITR logs không được giữ đủ**. | Không restore được tới recovery point yêu cầu. | Log chain coverage và validity checks. |
-| Snapshot DB không có **object versions**. | App chạy nhưng file đính kèm không mở được. | Component-level manifest và cross-system validation. |
-| Dùng **DB healthcheck** làm DR acceptance. | IAM/key/event/recipient sai hoặc thiếu. | Security, privacy và business tests. |
-| **RTO đo khi VM start**, không phải service usable. | KPI đẹp nhưng người dùng chưa phục vụ được. | RTO point được định nghĩa và đo nhất quán. |
-| **RPO dùng timestamp file** thay committed watermark. | Báo sai mất dữ liệu thực. | DB/event recovery positions, measured data loss. |
-| Không xét **transaction/outbox consistency**. | Duplicate payment/notification sau replay. | Idempotency và cross-system recovery protocol. |
-| Restore snapshot cũ rồi **mở public API ngay**. | Dữ liệu đã xóa và quyền đã revoke sống lại. | Independent deletion/IAM/recipient reconciliation trước cutover. |
-| Deletion ledger nằm **duy nhất trong snapshot cũ**. | Ledger cũng bị rollback, không biết deletion mới. | Independent current deletion history/watermark. |
-| **Legal hold** được coi là quyền đọc mọi bản. | Lộ dữ liệu được giữ cho case độc lập. | Hold và access policy tách biệt. |
-| Xóa record ở source và nói **đã xóa mọi backup**. | Immutable/cold copy vẫn chứa dữ liệu. | Per-target status, retention expiry, restore guard. |
-| Restore IAM grants, sessions và partner permissions nguyên trạng. | Stale quyền có thể cho truy cập trái phép. | Current access and recipient policy revalidation. |
-| **Region khác** tự được coi hợp lệ về điều kiện xử lý. | Sai recipient/location obligations. | Data-location/contract governance riêng. |
-| Bất kỳ backup admin nào có thể **download raw dump**. | Exfiltration từ DR vault. | Deny export, monitor, JIT isolated restore. |
-| Drills cho phép **SMS/email/payment thật**. | Side effects và dữ liệu sai đến user/provider. | No-egress/mock, replay/idempotency tests. |
-| Failover không có **fencing**. | Split-brain, conflicting writes. | Leader epoch/lease hoặc cutover protocol. |
-| Failback bằng **overwrite old primary**. | Mất writes/deletions mới ở DR. | Data/ledger/event reconciliation trước chuyển. |
-| Không cleanup restored clones. | Production plaintext sống lâu ở DR/test account. | Resource manifest, expiry và deletion evidence. |
-| Dọn DR bằng **xóa cả vault/bucket**. | Phá foundational recovery copies còn cần. | Scoped cleanup theo owner/version/retention. |
-| Audit ghi full **DB dump/phone/secret**. | Tạo kho sensitive data mới. | Metadata-only audit, protected evidence. |
-| Không ghi **UNKNOWN/PARTIAL** khi target lỗi. | Báo cáo sai, bỏ sót lỗ hổng. | Per-target outcomes và escalation. |
-| Chỉ tập trung RTO/RPO, bỏ **privacy tests**. | Availability đạt nhưng data lifecycle bị phá. | Deletion/authorization/retention gates là điều kiện PASS. |
-| Không review khi **thêm field mới**. | Nhãn/phạm vi backup tự mở rộng. | Schema/data inventory triggers và contract tests. |
+| **"Having a replica is enough DR."** | Logical deletes/corruption/ransomware propagate | Independent clean recovery points and restore drills |
+| Many backups yet **never restore-tested** | Unknown schema/key/dependency viability | Full application-level validation per RPO/RTO |
+| **Copy everything** out of fear | Over-retention, raw logs, and secrets spill into DR | Purpose-to-copy mapping, exclude/rebuild, owner approval |
+| Copying full prod into **shared staging** | Widens readers and leaks tenants/PII | Synthetic default; isolated protected drills when required |
+| Missing **copy registry/owner** | Unknown expiry, contents, or locations | Inventory, classification, manifests/versions, retention evidence |
+| **Backup writer** can delete/decrypt all | One credential compromise wipes or leaks all copies | Segregated roles, JIT, least privilege |
+| DR shares primary control plane/keys | Prod attacker easily wipes DR | Threat-model-based account/key/retention isolation |
+| Calling **WORM** absolute ransomware defense | Keys/control plane or lock configs still expose gaps | Test destructive permissions, key recovery, and drills |
+| Keeping immutable backups **forever** | Out-of-purpose data lingers, inflating risk | Approved retention and expiry controls |
+| Prematurely deleting **shared keys** for one record | Destroys recovery for valid other records | Key scope/lifecycle reviews; granular crypto-erasure if apt |
+| No plan for **primary KMS loss** | Backups survive yet cannot decrypt | Tested, approved DR key-recovery process |
+| Storing raw **DEKs/KEKs/secrets** with snapshots | DR copy holds both keys and ciphertext | KMS/secret managers, scoped access, separate protection |
+| Treating **encryption at rest** as stopping insiders | Admins with decrypt IAM still pull plaintext | Object/field authorization, SoD, and audits |
+| Treating **checksums** as proof against tampering | Attackers edit both bytes and checksums | Protected provenance/authenticated manifests |
+| Assuming **newest backup** is always clean | Restores corruption/malware/compromised tokens | Incident timeline analysis, isolated clean-point selection |
+| **PITR logs under-retained** | Cannot reach required recovery points | Log chain coverage and validity checks |
+| DB snapshot missing **object versions** | App runs while attachments fail to open | Component manifests and cross-system validation |
+| Using **DB healthcheck** as DR acceptance | Missing/wrong IAM/keys/events/recipients | Security, privacy, and business tests |
+| **Measuring RTO at VM boot** vs. usable service | Green KPIs while users remain down | Consistently defined and measured RTO endpoints |
+| **Measuring RPO via file timestamp** vs. commit watermark | Underreports real data loss | DB/event recovery positions, measured loss |
+| Ignoring **transaction/outbox consistency** | Duplicate payments/notifications on replay | Idempotency and cross-system recovery protocols |
+| Restoring old snapshot and **immediately opening public API** | Deleted data and revoked rights resurrect | Independent pre-cutover deletion/IAM/recipient reconciliation |
+| Storing deletion ledger **only inside old snapshot** | Ledger rolls back too, losing new deletions | Independent current deletion history/watermarks |
+| Treating **legal holds** as blanket read permissions | Exposes data held for specific cases | Separate holds from access policies |
+| Deleting source and claiming **all backups erased** | Immutable/cold copies persist | Per-target statuses, retention expiry, restore guards |
+| Restoring snapshot IAM grants, sessions, and partner rights | Stale rights allow unauthorized access | Revalidate current access and recipient policies |
+| Assuming **another region** auto-satisfies processing rules | Violates recipient/location obligations | Dedicated data-location/contract governance |
+| Letting any backup admin **download raw dumps** | Exfiltration from DR vault | Deny exports, monitor, JIT isolated restores |
+| Allowing drills to fire **real SMS/emails/payments** | Real side effects and wrong data sent externally | No-egress/mocks, replay/idempotency tests |
+| Failover lacking **fencing** | Split-brain, conflicting writes | Leader epochs/leases or cutover protocols |
+| Failback via **overwriting with old primary** | Loses new DR writes/deletions | Reconcile data/ledgers/events before switching |
+| Never cleaning restored clones | Production plaintext lingers in DR/test accounts | Resource manifests, expirations, deletion evidence |
+| Cleaning DR by **wiping entire vaults/buckets** | Destroys foundational recovery copies still needed | Scoped cleanup by owner/version/retention |
+| Audits dumping full **DB dumps/phones/secrets** | Spawns new sensitive datastores | Metadata-only audits, protected evidence |
+| Omitting **UNKNOWN/PARTIAL** when targets fail | False reporting, hidden gaps | Per-target outcomes and escalation |
+| Focusing only on RTO/RPO, dropping **privacy tests** | Availability achieved while data lifecycle breaks | Deletion/authorization/retention gates required for PASS |
+| Not reviewing on **new fields** | Backup labels/scopes silently widen | Schema/data inventory triggers and contract tests |
 
-## 39. Checklist xây dựng và vận hành Disaster recovery copy
+## 39. Checklist for building and operating Disaster recovery copies
 
-### A. Business recovery và chọn dữ liệu
+### A. Business recovery and data selection
 
-1. **Dịch vụ nào cần DR?** Có owner, BIA và scope rõ không?
-2. **RPO/RTO đã được phê duyệt theo workload chưa?** Có đo mốc thực tế không?
-3. **Đã xác định consistency boundary chưa?** DB, broker, object, external side effects?
-4. **Dependency inventory đầy đủ chưa?** Identity, KMS, secrets, DNS, IaC, config, attachments?
-5. **Đã phân loại assets và fields chưa?** Unknown/unlabeled có policy?
-6. **Có purpose-to-copy mapping R/C/D/N không?** Chỉ copy dữ liệu cần phục hồi?
-7. **Cache/search/analytics có thể rebuild không?** Nếu backup, lý do RTO/RPO rõ chưa?
-8. **Temporary exports, debug payload, secrets/test data có bị loại theo mặc định không?**
-9. **Multi-tenant aggregate impact đã được đánh giá chưa?** Có ranh giới restore?
+1. **Which services need DR?** Are owners, BIA, and scope clear?
+2. **Are RPO/RTO approved per workload?** Are real timings measured?
+3. **Are consistency boundaries defined?** DBs, brokers, objects, external side effects?
+4. **Is the dependency inventory complete?** Identity, KMS, secrets, DNS, IaC, configs, attachments?
+5. **Are assets and fields classified?** Do unknown/unlabeled items have policies?
+6. **Is there an R/C/D/N purpose-to-copy map?** Are only recovery-needed data copied?
+7. **Can caches/search/analytics be rebuilt?** If backed up, is the RTO/RPO justification clear?
+8. **Are temp exports, debug payloads, secrets/test data excluded by default?**
+9. **Is multi-tenant aggregate impact assessed?** Are restore boundaries enforced?
 
-### B. Vị trí, bảo vệ và khóa
+### B. Placement, protection, and keys
 
-10. **Destination account/region/failure domain được phê duyệt chưa?**
-11. **Điều kiện xử lý/contract/data location có được review chưa?**
-12. **Source và recipient identity trên đường copy có được xác minh không?**
-13. **Encryption in transit và at rest có phù hợp không?**
-14. **Key scope/DEK/KEK có giảm blast radius không?**
-15. **DR key recovery path có hoạt động khi primary KMS mất không?**
-16. **Không có raw secrets/keys trong manifests/logs/backup scripts chứ?**
-17. **Backup writer, restore operator, delete admin, key custodian đã tách quyền chưa?**
-18. **High-risk restore/decrypt có SoD, JIT, step-up và audit khi cần không?**
-19. **Immutable/isolated backup đã được test theo threat model ransomware chưa?**
-20. **Một compromised prod identity có thể xóa copy hoặc thay retention không?**
+10. **Are destination accounts/regions/failure domains approved?**
+11. **Are processing/contract/data-location terms reviewed?**
+12. **Are source and recipient identities verified along copy paths?**
+13. **Are encryption in transit and at rest properly configured?**
+14. **Do key scopes/DEKs/KEKs limit blast radius?**
+15. **Does the DR key recovery path work when primary KMS is down?**
+16. **Are manifests/logs/backup scripts free of raw secrets/keys?**
+17. **Are backup writer, restore operator, delete admin, and key custodian duties separated?**
+18. **Do high-risk restores/decrypts enforce SoD, JIT, step-up auth, and audits as needed?**
+19. **Are immutable/isolated backups tested against ransomware threat models?**
+20. **Can a compromised prod identity delete copies or alter retention?**
 
-### C. Copy integrity, retention và deletion
+### C. Copy integrity, retention, and deletion
 
-21. **Copy registry có copy_ref, owner, scope, key, retention và last drill không?**
-22. **Recovery manifest có DB position, PITR chain, object versions và config không?**
-23. **Checksum/provenance được kiểm chứng bằng nguồn tin cậy chưa?**
-24. **Có nhiều clean recovery points khi primary chứa corruption không?**
-25. **Mỗi DR copy có expiry/immutability window/hold policy rõ chưa?**
-26. **Không giữ DR snapshots hoặc clones vô hạn chỉ vì “dự phòng” chứ?**
-27. **Dữ liệu đã xóa hợp lệ có ledger/tombstone độc lập đủ bền không?**
-28. **Restore có áp current deletion/retention/hold trước khi serving không?**
-29. **Restore grants/recipients/roles có đối soát trạng thái hiện hành không?**
-30. **Backup lifecycle có xử lý object versions/cold tiers và key dependencies không?**
-31. **Crypto-erasure có chứng cứ về key scope và plaintext copies khi sử dụng không?**
+21. **Does the copy registry track `copy_ref`, owner, scope, keys, retention, and last drill?**
+22. **Do recovery manifests record DB positions, PITR chains, object versions, and configs?**
+23. **Are checksums/provenance verified via trusted sources?**
+24. **Are multiple clean recovery points kept against primary corruption?**
+25. **Does every DR copy have clear expiry/immutability windows/hold policies?**
+26. **Are DR snapshots and clones prevented from indefinite retention "just in case"?**
+27. **Does legitimately deleted data have a durable independent ledger/tombstone store?**
+28. **Do restores apply current deletions/retention/holds before serving?**
+29. **Do restores reconcile grants/recipients/roles against current state?**
+30. **Do backup lifecycles handle object versions/cold tiers and key dependencies?**
+31. **When using crypto-erasure, is there evidence of key scope and plaintext copies?**
 
-### D. Restore, kiểm thử và ứng cứu
+### D. Restoration, testing, and incident response
 
-32. **Runbook có decision authority và recovery order không?**
-33. **Restore bắt đầu trong isolated environment/no-egress theo policy chưa?**
-34. **Có thử primary KMS outage, region loss và ransomware/corruption scenario không?**
-35. **Drill có business/security/privacy validations ngoài DB healthcheck không?**
-36. **Event replay có idempotency cho payment, email, SMS và partner API không?**
-37. **Failover có fencing/leader epoch hoặc cơ chế chống split-brain không?**
-38. **Failback có reconcile DR writes và deletion tombstones không?**
-39. **Quyền public serving/partner egress chỉ mở sau required gates chưa?**
-40. **Nếu ledger/policy/key không sẵn, safe fallback đã định nghĩa và kiểm thử chưa?**
-41. **Có test không leak raw data trong audit/log/trace và CI không?**
-42. **Có inventory và cleanup các clones/volumes/grants/temp files sau drill không?**
-43. **Cleanup có phân biệt temporary restore assets và protected foundational copies không?**
-44. **RPO/RTO thực đạt có số liệu/evidence và biết các gaps không?**
-45. **Có alert cho backup failures, retention drift, unauthorized restore/download/delete không?**
-46. **Các kết quả UNKNOWN/PARTIAL được công bố đúng không?** Không tự tuyên bố all copies deleted/restorable?
-47. **Khi thêm region, field, partner, backup class hoặc KMS policy, có review triggers không?**
-48. **Có incident runbook khi một bản DR đã được dùng để rò dữ liệu hoặc phục hồi data hết hạn không?**
+32. **Do runbooks specify decision authority and recovery ordering?**
+33. **Do restores start in isolated/no-egress environments per policy?**
+34. **Are primary KMS outages, region losses, and ransomware/corruption scenarios tested?**
+35. **Do drills validate business/security/privacy criteria beyond DB healthchecks?**
+36. **Does event replay enforce idempotency across payments, emails, SMS, and partner APIs?**
+37. **Does failover enforce fencing/leader epochs or anti-split-brain mechanisms?**
+38. **Does failback reconcile DR writes and deletion tombstones?**
+39. **Do public serving and partner egress open only after required gates pass?**
+40. **When ledgers/policies/keys are unavailable, are safe fallbacks defined and tested?**
+41. **Are tests run confirming zero raw data leaks into audits/logs/traces and CI?**
+42. **Are clones/volumes/grants/temp files inventoried and cleaned up post-drill?**
+43. **Does cleanup separate temporary restore assets from protected foundational copies?**
+44. **Are achieved RPO/RTO backed by measurements/evidence with known gaps?**
+45. **Are alerts active for backup failures, retention drift, unauthorized restores/downloads/deletions?**
+46. **Are UNKNOWN/PARTIAL states reported accurately without claiming all copies deleted/restorable?**
+47. **Are review triggers set for new regions, fields, partners, backup classes, or KMS policies?**
+48. **Are incident runbooks ready if a DR copy leaks data or serves expired data?**
 
-## 40. Tổng kết
+## 40. Summary
 
-**Disaster recovery copy** không chỉ là một snapshot ở vùng khác. Nó là **một tài sản dữ liệu có mục đích phục hồi, phân loại, owner, vị trí, key, quyền, consistency, retention, evidence và đường khôi phục đã kiểm thử**. Một bản copy có thể làm tăng availability nhưng cũng tăng bề mặt rò rỉ hoặc giữ dữ liệu ngoài nhu cầu nếu không được quản trị.
+A **disaster recovery copy** is far more than a snapshot sitting in another region. It is a **data asset with a recovery purpose, classification, owner, location, keys, permissions, consistency requirements, retention, evidence, and a tested recovery path**. Copies increase availability yet also expand leak surfaces and risk holding data past need unless governed.
 
-Thiết kế tốt bắt đầu từ **BIA, RPO/RTO, dependency map và purpose-to-copy mapping**, sau đó chọn **replica, snapshot, PITR, hot/warm/cold, immutable hoặc isolated backup** theo failure/threat model. **Replicas có thể lan lỗi logic**, backup không có key phục hồi thì không dùng được, và **backup job succeeded không đồng nghĩa business recovery đạt**.
+Sound design starts from **BIA, RPO/RTO, dependency maps, and purpose-to-copy mapping**, choosing **replicas, snapshots, PITR, hot/warm/cold, immutable, or isolated backups** aligned to failure/threat models. **Replicas can propagate logical errors**, backups lacking recoverable keys are unusable, and **backup job succeeded does not equal business recovery passed**.
 
-Quan trọng nhất đối với **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** là **không biến khôi phục thảm họa thành cách hồi sinh dữ liệu đã xóa hoặc quyền đã thu hồi**. Mỗi restore cần đối soát **deletion ledger độc lập, current retention/hold, IAM, partner assignments và policy**, rồi mới phục vụ người dùng hoặc phát side effects ra ngoài. Dữ liệu trong **logs, temporary exports, test clones, search, backup generations, object versions và recipient copies** phải có lifecycle riêng; token/link hết hạn không phải physical erasure, và immutable backup cần expiry/giới hạn sử dụng có căn cứ.
+Crucially for **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **disaster recovery must never resurrect deleted data or revoked permissions**. Every restore must reconcile **independent deletion ledgers, current retention/holds, IAM, partner assignments, and policies** before serving users or emitting external side effects. Data across **logs, temporary exports, test clones, search, backup generations, object versions, and recipient copies** need dedicated lifecycles; expired tokens/links are not physical erasure, and immutable backups require justified expiry and usage limits.
 
-Một chương trình DR có trách nhiệm **chứng minh được vừa phục hồi đúng chức năng, đúng thời hạn và đúng trạng thái nhất quán, vừa bảo vệ dữ liệu khỏi truy cập quá quyền, giữ quá hạn và khôi phục sai mục đích**. Khi chưa đủ bằng chứng về một target, recovery point hoặc bản copy, hãy ghi **PARTIAL/UNKNOWN cùng owner và kế hoạch xử lý**, thay vì công bố một kết quả tuyệt đối không được kiểm chứng.
+An accountable DR program **proves it can recover right functionality within target timeframes and consistent state, while protecting data against over-privileged access, over-retention, and out-of-purpose restoration**. Where evidence for a target, recovery point, or copy is incomplete, report **PARTIAL/UNKNOWN with an owner and remediation plan**, rather than asserting an unverified absolute.

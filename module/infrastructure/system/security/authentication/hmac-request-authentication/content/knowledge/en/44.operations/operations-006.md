@@ -1,42 +1,42 @@
-# Xử lý key lookup failure trong vận hành xác thực HMAC request
+# Handling Key Lookup Failures in HMAC Request Authentication Operations
 
-## 1. Key lookup failure là gì và vì sao nguy hiểm?
+## 1. What Is a Key Lookup Failure and Why Is It Dangerous?
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client ký HTTP request bằng HMAC với **shared secret** trên một **canonical request** có thể gồm method, URI, header và body theo hợp đồng ký. Server muốn xác minh chữ ký phải chọn đúng credential/secret tương ứng với client và phiên bản khóa. Bước truy xuất credential đó gọi là **key lookup**; đây là bước phụ thuộc vào credential registry, secrets manager/KMS, cache hoặc dịch vụ định danh.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, the client signs HTTP requests using HMAC with a **shared secret** over a **canonical request** that may include method, URI, headers, and body per the signing contract. To verify the signature, the server must select the right credential/secret for the client and key version. That retrieval step is called **key lookup**; it depends on the credential registry, secrets manager/KMS, caches, or identity services.
 
-**Key lookup failure** không chỉ là trường hợp “không tìm thấy key”. Nó còn có thể xảy ra khi:
+A **key lookup failure** is not limited to "key not found." It can also occur when:
 
-- `X-Client-Id` hoặc `X-Key-Id` không tồn tại, sai phạm vi tenant, sai định dạng hoặc bị thay đổi;
-- key có tồn tại nhưng đã `REVOKED`, `SUSPENDED`, `EXPIRED` hoặc chưa có hiệu lực;
-- credential registry bị timeout, trả lỗi `5xx`, read replica chậm, cache lỗi hoặc circuit breaker đang mở;
-- secrets manager trả metadata nhưng không thể lấy secret material, bản key bị thiếu hoặc sai phiên bản;
-- có lỗi phân quyền khi dịch vụ verifier gọi secrets manager, lỗi giải mã, lệch cấu hình giữa các node hoặc giữa các region;
-- key rotation vừa chuyển từ key A sang key B nhưng bản cập nhật chưa lan truyền đồng bộ.
+- `X-Client-Id` or `X-Key-Id` does not exist, falls outside the tenant scope, has invalid format, or was altered;
+- the key exists but is `REVOKED`, `SUSPENDED`, `EXPIRED`, or not yet valid;
+- the credential registry times out, returns `5xx`, exhibits read-replica lag, cache fails, or a circuit breaker is open;
+- the secrets manager returns metadata but cannot retrieve key material, or the key entry is missing or version-mismatched;
+- the verifier service lacks permissions calling the secrets manager, encounters decryption errors, or has configuration drift across nodes/regions;
+- key rotation recently cut over from key A to key B, yet the update has not propagated consistently.
 
-Khi không biết chắc credential được phép sử dụng và secret đúng là gì, verifier **không có cơ sở xác thực HMAC**. Quy tắc bất biến là **không bao giờ biến lỗi lookup thành “cho qua” xác thực**. Tuy nhiên, nếu gộp mọi lỗi thành cùng một nguyên nhân, đội vận hành cũng sẽ khó phân biệt client gửi key sai với sự cố hạ tầng đang gây từ chối hàng loạt.
+When the permitted credential and exact secret cannot be determined with certainty, the verifier **has no basis to authenticate the HMAC**. The invariant is **never turning a lookup failure into an authentication bypass**. However, lumping every failure into a single generic cause makes it difficult for operations to distinguish a client sending an invalid key from an infrastructure outage causing widespread rejections.
 
-Trong chương **Operations**, bài học này tập trung vào cách thiết kế **fail closed**, phân loại lỗi, chọn chiến lược cache/fallback an toàn, quan sát sự cố và kiểm thử khi key lookup bị gián đoạn. Những vấn đề liên quan timestamp/nonce chống replay, key rotation, proxy/gateway và phân biệt authentication với authorization được đặt đúng vị trí trong luồng xử lý.
+Within the **Operations** chapter, this lesson focuses on designing **fail-closed** behavior, classifying errors, choosing safe caching/fallback strategies, observing incidents, and testing key-lookup disruptions. Related concerns—replay protection via timestamps/nonces, key rotation, proxies/gateways, and separating authentication from authorization—are positioned at their proper places in the pipeline.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi hoàn thành, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt “credential không tồn tại” với “hệ thống không thể xác định credential có tồn tại hay không”.
-2. Thiết kế kết quả lookup có kiểu rõ ràng, thay vì trả `null` hoặc coi mọi ngoại lệ là `NOT_FOUND`.
-3. Xây chính sách fail closed và cân bằng availability với yêu cầu thu hồi key, đặc biệt khi cache còn dữ liệu cũ.
-4. Tích hợp với pipeline Java/Spring Security mà không bỏ qua HMAC, replay prevention hoặc authorization.
-5. Viết runbook, dashboard và test fault injection để xác minh hành vi khi lookup lỗi.
+1. Distinguish "credential does not exist" from "the system cannot determine whether the credential exists."
+2. Design strongly typed lookup outcomes rather than returning `null` or treating every exception as `NOT_FOUND`.
+3. Build fail-closed policies that balance availability with key revocation guarantees, especially when caches hold stale data.
+4. Integrate into Java/Spring Security pipelines without bypassing HMAC, replay prevention, or authorization.
+5. Author runbooks, dashboards, and fault-injection tests to verify behavior during lookup failures.
 
-## 2. Bản đồ phụ thuộc: verifier cần gì để chấp nhận request?
+## 2. Dependency Map: What Does the Verifier Need to Accept a Request?
 
-Một thiết kế HMAC minh họa sử dụng:
+An illustrative HMAC design uses:
 
-- `X-Client-Id`: định danh client đã đăng ký;
-- `X-Key-Id`: phiên bản credential thuộc client;
-- `X-Timestamp`, `X-Nonce`: hỗ trợ ngăn request bị phát lại;
-- `X-Signature`: thuật toán/phiên bản chữ ký và MAC nhận từ client.
+- `X-Client-Id`: registered client identifier;
+- `X-Key-Id`: credential version belonging to the client;
+- `X-Timestamp`, `X-Nonce`: replay-prevention fields;
+- `X-Signature`: signature algorithm/version and MAC received from the client.
 
-Tên header và cú pháp trên chỉ là ví dụ. Hợp đồng thực tế có thể dùng `Authorization` hoặc trường khác. Mọi trường ảnh hưởng danh tính, key selection hoặc tài nguyên cần được **ràng buộc nhất quán** với canonical request; nếu `keyId` chỉ dùng để tra secret trước khi xác minh, tuyệt đối không được xem nó là bằng chứng client đã được xác thực.
+The header names and syntax above are examples only. Real contracts may use `Authorization` or other fields. Any field influencing identity, key selection, or target resource must be **consistently bound** to the canonical request; if `keyId` is merely used to look up the secret prior to verification, it must never be treated as proof that the client is authenticated.
 
 ```mermaid
 flowchart TD
@@ -57,112 +57,112 @@ flowchart TD
     U --> K[Operational alert and retry guidance]
 ```
 
-**Điểm ràng buộc quan trọng:** nếu key lookup không thành công, không có “principal mặc định”, “anonymous nhưng cho phép route nhạy cảm” hay “chữ ký tạm hợp lệ”. Một request chỉ được đưa đến authorization sau khi HMAC được xác minh bằng credential hợp lệ, timestamp/nonce đạt yêu cầu và trạng thái key vẫn được tin cậy ở thời điểm quyết định chấp nhận.
+**Critical constraint:** when key lookup fails, there is no "default principal," "anonymous access allowed on sensitive routes," or "provisionally valid signature." A request reaches authorization only after HMAC is verified with a valid credential, timestamp/nonce satisfy requirements, and key status remains trusted at acceptance time.
 
-Việc API có một số public endpoint không bắt buộc HMAC là **chính sách route được khai báo trước**, không phải ngoại lệ kích hoạt khi registry bị lỗi. Hãy phân loại đường dẫn public/private trước theo cấu hình có kiểm soát, không sửa chính sách để chữa sự cố lookup.
+Having public endpoints on an API that do not require HMAC is a **pre-declared route policy**, never an exception triggered when the registry fails. Classify public vs private paths upfront under controlled configuration—never alter policies to work around lookup outages.
 
-## 3. Phân loại kết quả lookup thành các trạng thái tường minh
+## 3. Classifying Lookup Results Into Explicit States
 
-Trả về `null` từ `findSecret()` cho mọi thất bại dễ làm lẫn ba tình huống rất khác nhau: không có credential, credential bị thu hồi và backend đang hỏng. Một hợp đồng nội bộ nên có ít nhất:
+Returning `null` from `findSecret()` for all failures easily conflates three vastly different situations: missing credentials, revoked credentials, and failing backends. An internal contract should expose at least:
 
-| Kết quả nội bộ | Diễn giải | Quyết định bảo mật | Phản hồi bên ngoài thường dùng* |
+| Internal Outcome | Interpretation | Security Decision | Typical External Response* |
 |---|---|---|---|
-| `FOUND_USABLE` | Tìm đúng key thuộc client, trạng thái và thời gian cho phép dùng. | Tiếp tục tính/so sánh HMAC rồi kiểm tra replay. | Chưa quyết định; phụ thuộc các bước sau. |
-| `NOT_FOUND` | Registry có thẩm quyền xác nhận không có `(clientId, keyId)` đó. | Từ chối xác thực. | `401` hoặc lỗi xác thực chung theo hợp đồng. |
-| `DISABLED/REVOKED` | Credential tồn tại nhưng không còn được tin cậy. | Từ chối ngay, không có grace period khẩn cấp. | Lỗi xác thực chung; không tiết lộ chi tiết trạng thái. |
-| `EXPIRED/NOT_YET_VALID` | Không hợp lệ tại thời điểm request. | Từ chối; không tự chọn key version khác. | Lỗi xác thực chung. |
-| `LOOKUP_UNAVAILABLE` | Timeout, mất kết nối, `5xx`, circuit open, mất quorum. | **Fail closed**; áp dụng recovery có giới hạn nếu đáp ứng chính sách. | Có thể `503` với `Retry-After`, tùy API và chống rò rỉ thông tin. |
-| `LOOKUP_FORBIDDEN` | Verifier thiếu quyền truy xuất vault/KMS hoặc bị policy từ chối. | Fail closed; đây là lỗi cấu hình/hạ tầng, không phải bad client secret. | Thường phản hồi dịch vụ không sẵn sàng nếu đã xác minh đó là lỗi backend. |
-| `LOOKUP_INCONSISTENT` | Revision mâu thuẫn, key material thiếu, thuật toán không khớp, dữ liệu hỏng. | Fail closed, cảnh báo ưu tiên cao; không thử secret tùy ý. | Theo chính sách lỗi hệ thống đã chuẩn hóa. |
+| `FOUND_USABLE` | Exact key found for client; status and time window permit usage. | Proceed to compute/compare HMAC, then check replay. | Undecided; depends on subsequent checks. |
+| `NOT_FOUND` | Authoritative registry confirms `(clientId, keyId)` does not exist. | Reject authentication. | `401` or generic authentication error per contract. |
+| `DISABLED/REVOKED` | Credential exists but is no longer trusted. | Reject immediately; no emergency grace period. | Generic authentication error; do not leak state details. |
+| `EXPIRED/NOT_YET_VALID` | Invalid at request evaluation time. | Reject; never auto-select another key version. | Generic authentication error. |
+| `LOOKUP_UNAVAILABLE` | Timeout, disconnect, `5xx`, open circuit, lost quorum. | **Fail closed**; apply bounded recovery only if policy permits. | Potentially `503` with `Retry-After`, per API and anti-leak rules. |
+| `LOOKUP_FORBIDDEN` | Verifier lacks vault/KMS access or is denied by policy. | Fail closed; config/infra bug, not bad client secret. | Typically service-unavailable response once verified as backend fault. |
+| `LOOKUP_INCONSISTENT` | Conflicting revision, missing key material, algorithm mismatch, corrupted record. | Fail closed, high-priority alert; never guess secrets. | Per standardized system error policy. |
 
-*Mã HTTP là ví dụ chính sách, không phải quy tắc cố định của HMAC.* Đặc biệt, public response không nên làm lộ sự khác nhau giữa client không tồn tại và key đã revoked. Số liệu nội bộ có thể chi tiết hơn nhưng phải tránh log secret, raw signature và dữ liệu nhạy cảm.
+*HTTP status codes are policy examples, not fixed rules of HMAC.* Specifically, public responses should not reveal the difference between a non-existent client and a revoked key. Internal telemetry can be finer-grained while still avoiding logging secrets, raw signatures, or sensitive data.
 
-**`NOT_FOUND` chỉ đáng tin khi có phản hồi thành công từ nguồn lookup đủ thẩm quyền.** Timeout không được biến thành `NOT_FOUND` rồi ghi negative cache. Tương tự, `401` từ secrets manager khi **service account** hết quyền không có nghĩa credential của client HTTP không tồn tại; cần tách status code của dependency khỏi status code cho request.
+**`NOT_FOUND` is trustworthy only on a successful response from an authoritative lookup source.** A timeout must never be turned into `NOT_FOUND` and written into a negative cache. Likewise, a `401` from the secrets manager when the **service account** loses permissions does not mean the HTTP client's credential is missing; keep dependency status codes separate from request status codes.
 
-### 3.1. Tách lỗi client, lỗi credential và lỗi backend
+### 3.1. Separating Client Errors, Credential Errors, and Backend Errors
 
-Ví dụ ba request:
+Consider three requests:
 
-1. Client gửi `keyId=old-key` không tồn tại; registry trả `NOT_FOUND` trong 8 ms. Bộ xác minh từ chối xác thực; dashboard có `key_not_found`.
-2. Client gửi `keyId=key-a` đã `REVOKED`; registry trả trạng thái bị thu hồi. Bộ xác minh từ chối **dù HMAC có thể toán học chính xác** với secret lịch sử; dashboard có `key_revoked`.
-3. Client gửi `keyId=key-b` hợp lệ; registry mất kết nối và không trả lời. Hệ thống **không biết** `key-b` hợp lệ hay bị thu hồi trong thời gian mất kết nối; dashboard có `key_lookup_unavailable` và xử lý theo fail-closed policy.
+1. Client sends non-existent `keyId=old-key`; registry responds `NOT_FOUND` in 8 ms. Verifier rejects authentication; dashboard increments `key_not_found`.
+2. Client sends `keyId=key-a` which is `REVOKED`; registry returns revoked status. Verifier rejects **even if the HMAC is mathematically valid** under the historical secret; dashboard increments `key_revoked`.
+3. Client sends valid `keyId=key-b`; registry disconnects and fails to respond. The system **cannot know** whether `key-b` is valid or revoked during the disconnect; dashboard increments `key_lookup_unavailable` and handles it per fail-closed policy.
 
-Không kết luận rằng key bị compromise chỉ vì tỷ lệ `NOT_FOUND` tăng. Một triển khai SDK sai `keyId`, lỗi case/Unicode ở identifier hoặc replication delay trong rotation có thể tạo cùng triệu chứng. Dùng tương quan deploy, region, dependency và loại lỗi để điều tra.
+Do not conclude a key was compromised merely because `NOT_FOUND` spikes. An SDK deploying the wrong `keyId`, case/Unicode identifier bugs, or replication lag during rotation can produce the exact same symptom. Correlate deployments, regions, dependencies, and error classes when investigating.
 
-## 4. Các bất biến bảo mật khi lookup thất bại
+## 4. Security Invariants When Lookup Fails
 
-**Bất biến 1 — Không có secret thay thế ngầm.** Không dùng secret rỗng, zero-filled, giá trị hardcode, “default tenant key”, bản secret của client khác hoặc một secret cũ đã revoked để thử cho bằng được. Fallback kiểu “thử hết các key còn trong cache” dễ tạo lỗ hổng cross-tenant và làm mờ sự kiện thu hồi.
+**Invariant 1 — No silent substitute secrets.** Never use empty, zero-filled, hardcoded, "default tenant key," another client's secret, or an old revoked secret to force a match. Fallbacks like "try every key in cache" create cross-tenant vulnerabilities and undermine revocation.
 
-**Bất biến 2 — Phạm vi lookup phải chính xác.** Truy xuất theo `(tenant/clientId, keyId)` và loại/phiên bản thuật toán đã được đăng ký. Không lấy key chỉ theo `keyId` nếu định danh không được bảo đảm toàn cục và không dùng thông tin client chưa xác thực làm quyền truy cập dữ liệu của tenant khác.
+**Invariant 2 — Exact lookup scope.** Fetch by `(tenant/clientId, keyId)` and registered algorithm type/version. Never retrieve keys by `keyId` alone unless globally unique, and never let unauthenticated client details access another tenant's data.
 
-**Bất biến 3 — Revocation là ưu tiên cao nhất.** Một bản ghi `REVOKED` hoặc tombstone revocation có revision mới phải thắng bản `ACTIVE` cũ còn trong cache. Lỗi đường truyền invalidation không cho phép key bị thu hồi tiếp tục được dùng vô hạn.
+**Invariant 3 — Revocation takes highest priority.** A `REVOKED` record or revocation tombstone with a newer revision must override a stale cached `ACTIVE` entry. Invalidation delivery failures must never let a revoked key remain usable indefinitely.
 
-**Bất biến 4 — Replay và authorization vẫn độc lập.** Sau lookup/HMAC thành công, timestamp và nonce phải được kiểm tra theo hợp đồng; khi nonce store không khả dụng cho endpoint yêu cầu anti-replay, không được bỏ qua bước đó. Authentication thành công cũng không đồng nghĩa client được quyền thao tác tài nguyên.
+**Invariant 4 — Replay and authorization stay independent.** After successful lookup/HMAC, timestamp and nonce must be validated per contract; when the nonce store is unavailable for endpoints requiring anti-replay, never skip that check. Authentication success likewise does not grant resource authorization.
 
-**Bất biến 5 — Không có bypass qua gateway/proxy.** Nếu gateway xác thực thay ứng dụng hoặc ký lại request cho downstream, phải định nghĩa trust boundary và ràng buộc danh tính. Một gateway gặp lookup error không được gắn header “authenticated” giả hoặc cho phép upstream đi tắt tới controller.
+**Invariant 5 — No gateway/proxy bypasses.** If a gateway authenticates on behalf of the app or re-signs requests downstream, define trust boundaries and identity bindings strictly. A gateway experiencing a lookup error must never attach a forged "authenticated" header or route traffic straight to controllers.
 
-**Bất biến 6 — Giá trị quan sát không được làm rò khóa.** Metric/log chỉ ghi mã lỗi, request/correlation ID, key identifier được phép ghi, thời lượng và dependency/region. Không ghi shared secret, full HMAC, canonical request chứa dữ liệu cá nhân hay payload nguyên vẹn.
+**Invariant 6 — Observability values must not leak keys.** Metrics/logs record only error codes, request/correlation IDs, permitted key identifiers, durations, and dependency/region. Never log shared secrets, full HMACs, canonical requests with PII, or raw payloads.
 
-## 5. Chính sách cache khi credential registry không khả dụng
+## 5. Caching Policies When the Credential Registry Is Unavailable
 
-Cache cải thiện latency và giảm tải backend nhưng có nguy cơ đặc biệt trong HMAC: key còn trong cache có thể **đã bị thu hồi** tại nguồn trong khi invalidation chưa tới. Đội vận hành phải chọn rõ một trong các mô hình:
+Caching lowers latency and backend load, yet introduces a distinct HMAC hazard: a cached key may have been **revoked at the source** while invalidation is still in flight. Operations must explicitly select one of these models:
 
-| Mô hình | Khi registry lỗi | Rủi ro / điều kiện |
+| Model | On Registry Failure | Risks / Conditions |
 |---|---|---|
-| **Strong revocation gate** | Mỗi lần xác thực cần xác nhận trạng thái/revision qua thành phần đủ nhất quán. Gate lỗi → fail closed. | Bảo vệ thu hồi tốt hơn nhưng giảm availability khi gate lỗi; phải có HA và latency budget. |
-| **Cache tích cực + revocation stream đáng tin** | Dùng key cache chỉ nếu bằng chứng revocation đủ mới và chưa vượt giới hạn tuổi dữ liệu; nếu thiếu → fail closed. | Cần giới hạn thời gian stale, revision monotonic, xử lý event trễ/đảo thứ tự/restart. Không bảo đảm tức thì nếu không có barrier. |
-| **Stale-while-error có điều kiện** | Có thể dùng bản key gần nhất còn hiệu lực trong cửa sổ đã **được phê duyệt theo mức rủi ro**, với revocation gate độc lập đáng tin. | Không phù hợp khi chỉ có cache stale mà mất luôn khả năng biết key đã revoked. Không tự bật khi sự cố xảy ra. |
-| **Không cache** | Không có backend → từ chối mọi request yêu cầu HMAC. | Đơn giản hơn, không có stale-credential fallback nhưng dependency availability là điểm yếu cần thiết kế HA. |
+| **Strong revocation gate** | Every authentication verifies status/revision via a strongly consistent component. Gate fails → fail closed. | Stronger revocation safety at the cost of availability when the gate fails; demands HA and strict latency budgets. |
+| **Positive cache + trusted revocation stream** | Use cached key only if revocation proof is fresh enough and within age limit; otherwise → fail closed. | Needs bounded staleness, monotonic revisions, handling for late/reordered events and restarts. Not instant without barriers. |
+| **Conditional stale-while-error** | May serve last-known valid key within a **risk-approved** window alongside a reliable independent revocation gate. | Unsuitable if stale cache loses visibility into key revocations. Never enable ad-hoc during an incident. |
+| **No caching** | No backend → reject all HMAC-protected requests. | Simpler, zero stale-credential fallback, though dependency availability requires strong HA design. |
 
-Không có chính sách “luôn phục vụ bằng cache nếu backend timeout” nào mặc nhiên an toàn. Tổ chức cần định nghĩa **maximum revocation propagation lag**, **maximum positive cache age**, nguồn dữ liệu có thẩm quyền và hành vi khi mất kênh revocation, đặc biệt với API tài chính/ghi dữ liệu.
+No "always serve from cache on backend timeout" policy is inherently safe. Organizations must define **maximum revocation propagation lag**, **maximum positive cache age**, authoritative sources, and behavior when revocation streams drop—especially for financial/write APIs.
 
-### 5.1. Cache key, revision và negative cache
+### 5.1. Cache Keys, Revisions, and Negative Caches
 
-Một positive cache entry có thể chứa:
+A positive cache entry may hold:
 
 ```text
 scope:           clientId=partner-a, keyId=k-2026-11
 state:           ACTIVE
 stateRevision:   42
 algorithm:       HmacSHA256
-secretRef:       vault://.../version-7   (minh họa, không phải secret)
+secretRef:       vault://.../version-7   (illustrative, not the secret)
 loadedAt:        monotonic timestamp
 expiresAt:       configured expiry
 ```
 
-Cache **không** được tự chuyển từ trạng thái `REVOKED revision=43` về `ACTIVE revision=42` khi message đến sai thứ tự. Phải kiểm tra `keyId`, client/tenant và revision khi merge; sự kiện revocation cần được áp dụng đến tất cả gateway, pod, region. Nếu cần giữ secret trong memory cache, giới hạn thời gian sống, quyền truy cập và khả năng bị xuất hiện trong dump/log.
+A cache must **never** revert from `REVOKED revision=43` back to `ACTIVE revision=42` when messages arrive out of order. Validate `keyId`, client/tenant, and revision on merge; revocation events must propagate across every gateway, pod, and region. If secrets are kept in memory caches, constrain lifetimes, access controls, and dump/log exposure.
 
-**Negative cache** chỉ nên ghi nhận `NOT_FOUND` được xác nhận từ nguồn có thẩm quyền, với TTL ngắn/có giới hạn, vì một key vừa phát hành có thể chưa được biết tới ở replica. Không cache timeout/permission error như `NOT_FOUND`. Khi phát hành hoặc thu hồi credential, cần xóa/đổi phiên bản cả negative và positive cache liên quan.
+**Negative caches** should record only `NOT_FOUND` confirmed by an authoritative source, with a short/bounded TTL, since newly provisioned keys might lag on replicas. Never cache timeouts or permission errors as `NOT_FOUND`. When provisioning or revoking credentials, evict or version-bump both negative and positive cache entries.
 
-### 5.2. Bẫy của key rotation
+### 5.2. Key Rotation Pitfalls
 
-Giả sử client đã chuyển từ A sang B. Nếu một gateway chưa thấy B, nó có thể trả `NOT_FOUND` dù B tồn tại; phải điều tra replication/rollout và có thể dừng cutover, **không tự thử key A thay cho B**. Nếu A đã bị thu hồi khẩn, không dùng grace period thông thường để mở lại A. Một request phải được xác minh bằng **đúng key version được chọn trong hợp đồng**, không bởi bất kỳ secret nào làm signature khớp.
+Suppose a client cuts over from A to B. If one gateway has not yet seen B, it may return `NOT_FOUND` even though B exists; investigate replication/rollout and pause cutover if needed—**never try key A in place of B**. If A was emergency-revoked, never use routine grace periods to reopen A. Requests must be verified with the **exact key version specified in the contract**, not whichever secret produces a matching signature.
 
-Nếu identifier `X-Key-Id` hoặc `X-Client-Id` là một phần dữ liệu quyết định identity, hợp đồng canonicalization phải ràng buộc chúng, ví dụ đưa vào signed headers. Nếu chúng chỉ dùng để tra khóa trước khi xác minh, verifier vẫn phải xác nhận danh tính và quy tắc ánh xạ sau khi signature hợp lệ; không cho phép đổi `keyId` làm đổi tenant/role mà không có kiểm soát.
+If `X-Key-Id` or `X-Client-Id` drives identity decisions, the canonicalization contract must bind them—for instance, in signed headers. Even if used only for pre-verification lookup, the verifier must still validate identity and mapping rules after signature verification; never allow swapping `keyId` to change tenant/role uncontrollably.
 
-## 6. Timeout, retry, circuit breaker và bulkhead
+## 6. Timeouts, Retries, Circuit Breakers, and Bulkheads
 
-Một lần key lookup chậm có thể giữ thread/connection, làm trễ toàn API, rồi gây “retry storm” nếu client, gateway và ứng dụng cùng retry không giới hạn. Các quy tắc vận hành:
+A slow key lookup ties up threads/connections, stalls the entire API, and triggers a "retry storm" if clients, gateways, and apps retry unboundedly. Operational rules:
 
-1. **Timeout trong ngân sách request.** Xác định timeout cho registry/vault theo latency SLO của endpoint; dùng deadline tổng thay vì mỗi lần retry lại được cấp toàn bộ thời gian.
-2. **Retry có giới hạn và jitter.** Chỉ retry lỗi **transient** có khả năng hồi phục (ví dụ kết nối bị reset, `503` từ backend), tối đa số lần rất nhỏ trong deadline. Không retry `NOT_FOUND`, `REVOKED` hay lỗi xác thực của service account.
-3. **Circuit breaker đúng phạm vi.** Khi dependency liên tục lỗi, mở circuit để giảm tải; khi circuit mở, kết quả là `LOOKUP_UNAVAILABLE`, **không phải FOUND**. Half-open thử phục hồi có kiểm soát.
-4. **Bulkhead và concurrency limit.** Giới hạn số lookup đang chờ theo dependency; tránh một tenant/client có lưu lượng bất thường làm cạn tài nguyên của verifier phục vụ các tenant khác.
-5. **Rate limiting/abuse controls.** Chặn việc liệt kê `keyId` với số lượng lớn; cap độ dài identifier, định dạng và kích thước header trước lookup. Áp dụng giới hạn phù hợp để không biến key store thành oracle xác nhận credential.
-6. **Single-flight/coalescing.** Nhiều request đồng thời tra cùng key có thể dùng một lần tải về nếu thiết kế cache phù hợp; phải bảo đảm trạng thái `REVOKED` vẫn được áp dụng trước khi chấp nhận request.
+1. **Timeouts within request budgets.** Set registry/vault timeouts to match endpoint latency SLOs; enforce an overall deadline rather than giving every retry the full timeout budget.
+2. **Bounded retries with jitter.** Retry only **transient** recoverable errors (e.g., connection reset, backend `503`), very few times within the deadline. Never retry `NOT_FOUND`, `REVOKED`, or service-account auth failures.
+3. **Properly scoped circuit breakers.** When a dependency fails repeatedly, open the circuit to shed load; an open circuit yields `LOOKUP_UNAVAILABLE`, **never `FOUND`**. Half-open probes recover in a controlled manner.
+4. **Bulkheads and concurrency limits.** Cap in-flight lookups per dependency; prevent one high-volume tenant/client from exhausting verifier resources for all other tenants.
+5. **Rate limiting / abuse controls.** Block mass `keyId` enumeration; bound identifier length, syntax, and header sizes before lookup. Apply limits so the key store does not become an enumeration oracle.
+6. **Single-flight / coalescing.** Concurrent lookups for the same key can share one backend fetch with proper cache design, ensuring `REVOKED` status is still enforced before accepting requests.
 
-Ví dụ tính ngân sách (số liệu **minh họa**, không phải SLO mặc định): request có budget 200 ms, parser/canonical/HMAC/replay chiếm tối đa 80 ms và network overhead 40 ms thì phần lookup còn khoảng 80 ms. Không đặt 3 lần retry, mỗi lần timeout 150 ms: tổng đó vượt ngân sách và làm lỗi dây chuyền. Thay vào đó cần một deadline tổng và khả năng trả lỗi nhanh khi backend unhealthy.
+Budget calculation example (**illustrative** figures, not default SLOs): if total request budget is 200 ms, parser/canonical/HMAC/replay take up to 80 ms, and network overhead is 40 ms, lookup gets roughly 80 ms. Do not configure 3 retries of 150 ms each: that exceeds the budget and causes cascading failures. Use a total deadline and fail fast when the backend is unhealthy.
 
-Khi backend thật sự down, trả `503` cùng `Retry-After` (nếu hợp đồng cho phép và hệ thống bảo đảm không tiết lộ trạng thái từng credential), kèm client retry với backoff/jitter. Không khuyến khích client retry các request nghiệp vụ không idempotent nếu không có idempotency key hoặc cơ chế chống nhân đôi tác dụng; timestamp/nonce còn làm chữ ký cũ có thể hết hiệu lực trong quá trình retry.
+When the backend is genuinely down, return `503` with `Retry-After` (if permitted by contract and guaranteed not to leak per-credential status), paired with client backoff/jitter. Discourage clients from retrying non-idempotent business writes lacking an idempotency key or duplicate protection; timestamps/nonces can also cause old signatures to expire across retries.
 
-## 7. Phác thảo triển khai Java/Spring Security
+## 7. Java/Spring Security Implementation Sketch
 
-### 7.1. Tách resolver khỏi HMAC verifier
+### 7.1. Separating the Resolver From the HMAC Verifier
 
-Các kiểu dưới đây là **pseudocode gần Java 17** để diễn đạt contract, không phải class sẵn có trong Spring Security. Mục tiêu là tránh một hàm `findKey()` ném mọi ngoại lệ rồi bị catch và coi là anonymous.
+The types below are **Java 17-like pseudocode** illustrating the contract, not built-in Spring Security classes. The goal is avoiding a `findKey()` method whose exceptions get caught and treated as anonymous access.
 
 ```java
-// Các type HmacCredential, LookupFailure, RequestData... thuộc ứng dụng.
+// Application types: HmacCredential, LookupFailure, RequestData...
 sealed interface KeyLookupResult
         permits KeyFound, KeyAbsent, KeyDenied,
                 KeyUnavailable, KeyInconsistent { }
@@ -194,11 +194,11 @@ AuthenticationResult authenticate(RequestData request) {
     if (lookup instanceof KeyUnavailable unavailable) {
         metrics.increment("hmac_key_lookup_unavailable",
                           unavailable.dependency());
-        throw hmacServiceUnavailable(); // Không gọi controller.
+        throw hmacServiceUnavailable(); // Do not invoke controller.
     }
     if (lookup instanceof KeyInconsistent) {
         metrics.increment("hmac_key_lookup_inconsistent");
-        throw hmacServiceUnavailable(); // Fail closed, cần cảnh báo.
+        throw hmacServiceUnavailable(); // Fail closed, alert required.
     }
 
     HmacCredential key = ((KeyFound) lookup).key();
@@ -217,8 +217,8 @@ AuthenticationResult authenticate(RequestData request) {
     freshnessPolicy.requireValid(h.timestamp(), clock.instant());
     nonceStore.markOnceOrReject(h.clientId(), h.keyId(), h.nonce());
 
-    // Nếu dùng cache, cổng này phải có ngữ nghĩa revocation nhất quán
-    // với cam kết về thời điểm key có hiệu lực hoặc bị thu hồi.
+    // If caching is used, this gate must enforce revocation semantics
+    // consistent with guarantees on key validity and revocation timing.
     if (!revocationGate.allows(
             h.clientId(), h.keyId(), key.stateRevision())) {
         throw genericInvalidCredential();
@@ -227,28 +227,28 @@ AuthenticationResult authenticate(RequestData request) {
 }
 ```
 
-Lưu ý mã trên **chỉ minh họa thứ tự và phân loại lỗi**: các interface, phần parser, cơ chế quản lý secret, thử lỗi, signature version và transaction chống replay đều phải được triển khai đúng hợp đồng. Với yêu cầu chống replay và thu hồi đồng thời nghiêm ngặt, thứ tự `markOnceOrReject` và kiểm tra gate phải đi kèm chính sách atomicity/rollback rõ ràng; không mặc định rằng một lần đọc revocation ở cuối loại bỏ mọi race với lệnh thu hồi đang commit.
+Note that this code **only illustrates sequencing and error classification**: interfaces, parsing, secret management, error handling, signature versions, and anti-replay transactions must all be implemented per contract. Under strict concurrency for anti-replay and revocation, the order of `markOnceOrReject` and the revocation gate requires explicit atomicity/rollback policies; do not assume a trailing revocation check eliminates every race with an in-progress revocation commit.
 
-Trong **Spring Security Servlet**, có thể đặt bước xác thực ở một `OncePerRequestFilter` hoặc một `AuthenticationProvider` được kết nối với filter phù hợp. Với **Spring WebFlux**, sử dụng `WebFilter`/`ReactiveAuthenticationManager` và API async/non-blocking; không gọi backend blocking trên event loop. Hai stack cần cùng chính sách:
+In **Spring Security Servlet**, place authentication in a `OncePerRequestFilter` or an `AuthenticationProvider` wired to an appropriate filter. In **Spring WebFlux**, use `WebFilter`/`ReactiveAuthenticationManager` with async/non-blocking APIs—never make blocking backend calls on the event loop. Both stacks require identical policies:
 
-- Credential absent/revoked → authentication không thành công, không xây dựng `SecurityContext` đã xác thực.
-- Backend lookup unavailable → response lỗi vận hành theo hợp đồng, không fallback thành successful/permit-all.
-- HMAC mismatch → từ chối xác thực; timestamp/nonce chỉ được xử lý theo hợp đồng chống replay.
-- Authentication thành công → chuyển sang `AuthorizationManager` hoặc policy tương ứng để kiểm tra role/scope/tenant/resource.
-- Request không yêu cầu HMAC → chỉ được bỏ qua nếu route đã định nghĩa **trước đó** bằng cấu hình bảo mật rõ ràng.
+- Absent/revoked credential → authentication fails; no authenticated `SecurityContext` created.
+- Backend lookup unavailable → operational error response per contract; never fall back to success/permit-all.
+- HMAC mismatch → reject authentication; timestamp/nonce processed strictly per anti-replay contract.
+- Authentication succeeds → hand off to `AuthorizationManager` or equivalent policy for role/scope/tenant/resource checks.
+- Requests not requiring HMAC → bypassed only if the route was **pre-configured** via explicit security configuration.
 
-Nên có handler riêng ánh xạ lỗi key lookup hạ tầng sang phản hồi `503` thích hợp, nhưng vẫn bảo đảm proxy/caching layer không cache nhầm lỗi hoặc bộc lộ `keyId` hiện hữu. Với mã `401` nên đặt response header phù hợp với scheme của API, không sao chép thông báo nội bộ `key not found`/`key revoked` ra client.
+Use a dedicated handler mapping infrastructure key-lookup failures to `503` appropriately while ensuring proxies/caches do not cache error responses or expose `keyId` existence. For `401`, set headers matching the API's authentication scheme rather than copying internal `key not found`/`key revoked` details to the client.
 
-### 7.2. Tránh hai lỗi triển khai thường gặp
+### 7.2. Avoiding Two Common Implementation Mistakes
 
-**Anti-pattern A — Catch rồi đi tiếp:**
+**Anti-pattern A — Catch and continue:**
 
 ```java
-// SAI: lỗi backend bị chuyển thành bỏ qua authentication.
+// WRONG: backend failure gets converted into skipping authentication.
 try {
     key = resolver.find(clientId, keyId);
 } catch (Exception ex) {
-    filterChain.doFilter(request, response); // bypass nguy hiểm
+    filterChain.doFilter(request, response); // dangerous bypass
     return;
 }
 ```
@@ -256,109 +256,109 @@ try {
 **Anti-pattern B — Default secret:**
 
 ```java
-// SAI: không tồn tại key -> dùng shared secret mặc định.
+// WRONG: missing key -> falls back to a default shared secret.
 byte[] key = resolver.find(clientId, keyId)
         .orElse(DEFAULT_SHARED_SECRET);
 ```
 
-Đúng hơn, handler phải **kết thúc nhánh xác thực không thành công** hoặc ném exception đã phân loại để framework trả lỗi; đồng thời ghi telemetry tối thiểu và không gọi downstream business handler. Với lỗi backend, đội vận hành nên biết *dependency nào lỗi* thay vì chỉ thấy biểu đồ `401` tăng.
+Instead, the handler must **terminate the authentication branch unsuccessfully** or throw a typed exception so the framework returns an error, emit minimal telemetry, and never call downstream business handlers. For backend errors, operations must see *which dependency failed* rather than just a rising `401` graph.
 
-## 8. Quan sát, SLO và cảnh báo trong production
+## 8. Observability, SLOs, and Production Alerting
 
-Những metric hữu ích (đặt tên ví dụ, tùy hệ telemetry thực tế):
+Useful metrics (example names; adjust to your telemetry stack):
 
-| Metric / tín hiệu | Ý nghĩa và chú ý |
+| Metric / Signal | Meaning and Notes |
 |---|---|
-| `hmac_key_lookup_total{outcome}` | Tỷ lệ `FOUND`/`NOT_FOUND`/`DENIED`/`UNAVAILABLE`/`INCONSISTENT`. |
-| `hmac_key_lookup_duration_seconds{dependency,region}` | p50/p95/p99, timeout và queue time của dependency. |
-| `hmac_key_cache_hit_total{type}` | Cache hit/miss, negative hit, stale attempted/blocked; phân biệt rõ fallback được phép và bị chặn. |
-| `hmac_key_revocation_lag_seconds` | Độ trễ từ commit thu hồi đến khi verifier cuối cùng áp dụng revision. |
-| `hmac_auth_rejection_total{reason_class}` | Phân biệt lỗi credential, chữ ký, freshness, nonce và phân quyền. |
-| `hmac_key_lookup_dependency_health` | Circuit breaker, connection saturation, permission error, error budget. |
-| `hmac_key_rotation_propagation_lag` | Thời gian key version mới có thể dùng ở toàn bộ vùng/điểm xác minh. |
+| `hmac_key_lookup_total{outcome}` | Breakdown of `FOUND`/`NOT_FOUND`/`DENIED`/`UNAVAILABLE`/`INCONSISTENT`. |
+| `hmac_key_lookup_duration_seconds{dependency,region}` | p50/p95/p99, timeouts, and dependency queue time. |
+| `hmac_key_cache_hit_total{type}` | Cache hits/misses, negative hits, stale attempts/blocks; separate allowed vs blocked fallbacks. |
+| `hmac_key_revocation_lag_seconds` | Lag from revocation commit until the last verifier applies the revision. |
+| `hmac_auth_rejection_total{reason_class}` | Separates credential, signature, freshness, nonce, and authorization errors. |
+| `hmac_key_lookup_dependency_health` | Circuit breaker state, connection saturation, permission errors, error budget. |
+| `hmac_key_rotation_propagation_lag` | Time until a new key version becomes usable across all regions/verifiers. |
 
-Tránh gắn `clientId`/`keyId` tùy ý vào **metric label có cardinality cao**. Nếu cần phân tích per-client, dùng log có kiểm soát truy cập hoặc aggregation đã băm/ẩn danh phù hợp. Request logging chỉ cần request ID, environment, region, outcome, dependency, elapsed time, policy/canonical version và key identifier trong giới hạn cho phép. Không log raw secret, toàn signature hoặc payload/canonical request chứa dữ liệu nhạy cảm.
+Avoid putting arbitrary `clientId`/`keyId` values into **high-cardinality metric labels**. For per-client analysis, use access-controlled logs or appropriately hashed/anonymized aggregations. Request logs need only request ID, environment, region, outcome, dependency, elapsed time, policy/canonical version, and bounded key identifiers. Never log raw secrets, full signatures, or payloads/canonical requests containing sensitive data.
 
-Định nghĩa các mục tiêu vận hành riêng:
+Define explicit operational targets:
 
-- **Lookup availability:** bao nhiêu phần trăm lượt tra key hợp lệ trả về kết quả có thẩm quyền trong deadline?
-- **Lookup latency:** p95/p99 lookup có nằm trong budget của toàn request?
-- **Revocation freshness:** từ lúc revoke có hiệu lực ở nguồn đến lúc mọi verifier từ chối key cũ mất bao lâu?
-- **Rotation readiness:** mất bao lâu từ khi key B được phát hành đến khi tất cả node chấp nhận B?
-- **Authentication correctness:** trong fault injection, có đường nào bỏ qua HMAC hoặc chấp nhận key revoked không?
+- **Lookup availability:** what percentage of valid key lookups return an authoritative result within deadline?
+- **Lookup latency:** does p95/p99 lookup fit within the overall request budget?
+- **Revocation freshness:** how long from source revocation taking effect until every verifier rejects the old key?
+- **Rotation readiness:** how long from issuing key B until all nodes accept B?
+- **Authentication correctness:** under fault injection, does any path skip HMAC or accept revoked keys?
 
-SLO thực tế là quyết định của hệ thống, không tự áp cùng một thời hạn cho mọi API. Cảnh báo nên dựa trên sự tăng đột biến của `UNAVAILABLE`, latency, circuit open, stale positive cache và revocation lag; kết hợp với deploy/rotation gần đây để giảm báo động giả.
+Real SLOs are system-specific decisions—do not apply one uniform threshold across all APIs. Base alerts on spikes in `UNAVAILABLE`, latency, open circuits, stale positive caches, and revocation lag; correlate with recent deploys/rotations to minimize false alarms.
 
-## 9. Runbook xử lý sự cố key lookup
+## 9. Key Lookup Incident Response Runbook
 
-### Bước 1 — Xác nhận triệu chứng và mức tác động
+### Step 1 — Confirm Symptoms and Impact Scope
 
-Xác định request bị ảnh hưởng tập trung ở một client, một region, một node hay toàn hệ thống. Phân rã theo `NOT_FOUND`, `REVOKED`, `UNAVAILABLE` và `INCONSISTENT`. Ước lượng tỷ lệ lỗi, loại endpoint, thời gian bắt đầu, có liên quan deploy/cert/credential rotation hay không.
+Determine whether affected requests concentrate on one client, one region, one node, or globally. Break down by `NOT_FOUND`, `REVOKED`, `UNAVAILABLE`, and `INCONSISTENT`. Estimate error rate, endpoint types, start time, and correlation with deploys/certs/credential rotations.
 
-**Không** kết luận `NOT_FOUND` là backend outage nếu registry vẫn trả lời có thẩm quyền; cũng **không** kết luận client gửi sai key khi tất cả node đồng thời timeout. Kiểm tra health của secrets manager, credential registry, DNS/TLS, quyền của service account, quota/throttle, connection pool và lệch giờ.
+**Do not** diagnose `NOT_FOUND` as a backend outage if the registry is answering authoritatively; likewise **do not** blame client key errors when every node times out simultaneously. Check health of secrets manager, credential registry, DNS/TLS, service-account permissions, quotas/throttles, connection pools, and clock skew.
 
-### Bước 2 — Giữ fail closed và cô lập lỗi
+### Step 2 — Maintain Fail Closed and Isolate the Fault
 
-Xác nhận filter/security chain tiếp tục chặn request không được xác minh. Nếu gateway/proxy hoặc service có nhánh bypass khi backend lỗi, ưu tiên vô hiệu hóa nhánh đó và chặn ingress nhạy cảm theo playbook sự cố. Đừng “giảm security” bằng cách bỏ chữ ký hoặc bỏ kiểm tra revocation.
+Confirm security filters/chains continue blocking unverified requests. If a gateway/proxy or service contains a bypass branch on backend failure, immediately disable that branch and block sensitive ingress per incident playbook. Never "lower security" by skipping signatures or revocation checks.
 
-Giới hạn retry/concurrency, kích hoạt circuit breaker nếu đã được thiết kế, mở rộng năng lực dependency hoặc chuyển sang replica/vùng **có trạng thái key đủ thẩm quyền và revocation cập nhật**. Không chuyển sang bản backup chứa key `ACTIVE` cũ khi key có thể đã `REVOKED`.
+Cap retries/concurrency, trip circuit breakers if designed, scale dependency capacity, or fail over to a replica/region **with authoritative key state and up-to-date revocations**. Never switch to an old backup holding `ACTIVE` keys that may have been `REVOKED`.
 
-### Bước 3 — Kiểm tra propagation và rotation
+### Step 3 — Inspect Propagation and Rotation
 
-So sánh revision/trạng thái `(clientId, keyId)` trên nguồn có thẩm quyền và trên từng gateway/node, không truy vấn hoặc in secret thô. Nếu key mới B bị `NOT_FOUND` sau cutover, kiểm tra invalidation, negative cache, replication, cấu hình ID và timestamp activation. Nếu key cũ A đã revoked, **không bật lại A** chỉ để khôi phục tỷ lệ thành công.
+Compare `(clientId, keyId)` revision/status between the authoritative source and each gateway/node without querying or printing raw secrets. If new key B returns `NOT_FOUND` after cutover, inspect invalidation, negative caches, replication, ID configs, and activation timestamps. If old key A is revoked, **never re-enable A** just to restore success rates.
 
-Kiểm tra `X-Key-Id`, `X-Client-Id` và các signed headers mà verifier thực nhận sau proxy. Việc gateway rewrite URI/header có thể làm HMAC mismatch **sau khi lookup thành công**; đừng nhầm đó thành lỗi lookup. Có thể phát sinh đồng thời cả hai nhóm lỗi, nên chẩn đoán theo stage riêng.
+Check the actual `X-Key-Id`, `X-Client-Id`, and signed headers the verifier sees behind the proxy. Gateway URI/header rewrites can trigger HMAC mismatches **after a successful lookup**; do not misdiagnose those as lookup failures. Both error classes can occur concurrently, so diagnose stage by stage.
 
-### Bước 4 — Phục hồi theo giai đoạn và kiểm chứng
+### Step 4 — Phased Recovery and Verification
 
-Sau khi dependency ổn định, cho phép circuit breaker half-open thử có giới hạn; theo dõi latency, tỷ lệ `FOUND`, rejection reason và cache age. Chạy test request có HMAC hợp lệ với key `ACTIVE` và nonce/timestamp mới, test key `REVOKED` có **chữ ký hợp lệ nhưng phải bị từ chối**, test key không tồn tại và test thiếu quyền tài nguyên.
+Once the dependency stabilizes, let circuit breakers half-open under controlled probing; monitor latency, `FOUND` rate, rejection reasons, and cache age. Run signed test requests with valid HMAC for an `ACTIVE` key and fresh nonce/timestamp, test a `REVOKED` key with a **valid signature to ensure rejection**, test a non-existent key, and test insufficient resource permissions.
 
-Trong giai đoạn sự cố, request đã thất bại có thể được client retry. Đối với thao tác ghi, phải đánh giá idempotency, trạng thái nonce và transaction trước khi replay request nghiệp vụ; không tùy tiện nhận lại request chỉ vì hệ thống đã hồi phục.
+During an outage, failed requests may be retried by clients. For write operations, evaluate idempotency, nonce state, and transactions before replaying business requests; never blindly re-accept requests just because the backend recovered.
 
-### Bước 5 — Tổng kết và ngăn tái diễn
+### Step 5 — Postmortem and Prevention
 
-Lưu incident timeline, các điểm verifier bị tác động, lỗi dependency, nguyên nhân gốc, chính sách cache đã áp dụng, độ trễ revocation/rotation và bằng chứng fail-closed. Tạo hành động cải tiến có owner: HA/permission monitoring của secret store, policy về TTL/negative cache, deadline, canary, chaos tests và runbook rollback **không hồi sinh secret đã compromise**.
+Record the incident timeline, impacted verifiers, dependency errors, root cause, cache policies applied, revocation/rotation lag, and fail-closed evidence. Assign owners to follow-up actions: secret store HA/permission monitoring, TTL/negative-cache policies, deadlines, canaries, chaos tests, and rollback runbooks that **never resurrect compromised secrets**.
 
-## 10. Ma trận kiểm thử lỗi và tiêu chí hoàn thành
+## 10. Failure Testing Matrix and Completion Criteria
 
-Không đủ để chỉ test `keyId` không tồn tại. Cần chủ động gây lỗi ở từng tầng, đồng thời kiểm tra **chữ ký hợp lệ** khi muốn chứng minh cơ chế chặn do lookup/credential state, tránh việc HMAC sai che đi lỗi khác.
+Testing only a missing `keyId` is insufficient. Actively inject failures at every layer while using **valid signatures** whenever proving a block comes from lookup/credential state rather than an invalid HMAC masking other bugs.
 
-| Test case | Thiết lập và fault injection | Kết quả mong đợi |
+| Test Case | Setup and Fault Injection | Expected Result |
 |---|---|---|
-| Key hợp lệ | Registry trả `ACTIVE`, đúng client/version/secret, timestamp/nonce mới. | HMAC pass rồi vào authorization đúng chính sách. |
-| Unknown key | Registry trả `NOT_FOUND` có thẩm quyền. | Từ chối xác thực; không lấy default secret và không xử lý nghiệp vụ. |
-| Revoked key | Key tồn tại, `REVOKED`; request ký **đúng bằng secret cũ**. | Vẫn bị từ chối; không chuyển sang grace/fallback. |
-| Wrong client key | Cùng `keyId` ở tenant khác hoặc cố dùng secret client A làm client B. | Không dùng key cross-tenant; xác thực thất bại. |
-| Lookup timeout | Delay vượt deadline; circuit chưa mở. | Có outcome `UNAVAILABLE`; fail closed và telemetry đúng. |
-| Backend 5xx | Registry trả `503` hoặc network reset. | Retry giới hạn trong deadline, sau đó fail closed; không biến thành `NOT_FOUND`. |
-| Backend 401/403 | Verifier service account không được truy xuất secret. | Báo lỗi hạ tầng/permission; không coi client key không tồn tại. |
-| Circuit open | Lookup bị chặn nhanh do circuit breaker. | Fail closed, không truy vấn ồ ạt; half-open kiểm soát sau. |
-| Stale cache | Cache A `ACTIVE rev10`, nguồn A `REVOKED rev11`. | Revision/gate ngăn A được chấp nhận. |
-| Out-of-order event | Rev11 đến trước rev10. | Cache không ghi đè trạng thái revoked bằng active cũ. |
-| Negative cache sau phát hành | B vừa được tạo, trước đó có `NOT_FOUND` cache. | Invalidation/TTL cho phép B hoạt động theo rollout SLO. |
-| Rotation key mới | Client chuyển sang B, replica cũ chưa biết B. | Từ chối an toàn và cảnh báo propagation; không thử key A thay. |
-| Nonce store outage | Lookup + HMAC đúng, nhưng nơi ghi nonce lỗi. | Không bỏ qua anti-replay đối với route bắt buộc. |
-| Chữ ký sai | Key `ACTIVE` được tra thành công, signature sai. | Authentication fail, không đổ lỗi cho lookup. |
-| Authorization fail | Lookup/HMAC thành công nhưng principal thiếu quyền. | Từ chối theo authorization, không báo key lookup failure. |
-| Gateway rewrite | URI/header bị biến đổi ở ingress. | Phân biệt HMAC/canonical mismatch với lookup error. |
-| Concurrent load | Nhiều key miss và lookup chậm cùng lúc. | Không cạn thread pool; bulkhead, rate limit, circuit hoạt động. |
-| Multi-region outage | Một region mất registry nhưng vùng khác bình thường. | Region lỗi fail closed; failover chỉ tới nguồn revocation đáng tin. |
+| Valid key | Registry returns `ACTIVE`, matching client/version/secret, fresh timestamp/nonce. | HMAC passes, then proceeds to authorization per policy. |
+| Unknown key | Registry returns authoritative `NOT_FOUND`. | Reject authentication; no default secret and no business execution. |
+| Revoked key | Key exists, `REVOKED`; request signed **validly with old secret**. | Still rejected; no grace/fallback transition. |
+| Wrong client key | Same `keyId` in another tenant or attempting to use client A's secret as client B. | No cross-tenant key usage; authentication fails. |
+| Lookup timeout | Delay exceeds deadline; circuit still closed. | Outcome `UNAVAILABLE`; fail closed and accurate telemetry. |
+| Backend 5xx | Registry returns `503` or resets connection. | Bounded retries within deadline, then fail closed; never mapped to `NOT_FOUND`. |
+| Backend 401/403 | Verifier service account lacks secret access. | Report infrastructure/permission error; do not treat client key as missing. |
+| Circuit open | Lookup short-circuited by breaker. | Fail closed without flooding backend; controlled half-open recovery later. |
+| Stale cache | Cache holds A `ACTIVE rev10`, source has A `REVOKED rev11`. | Revision/gate prevents A from being accepted. |
+| Out-of-order event | Rev11 arrives before rev10. | Cache does not overwrite revoked state with older active state. |
+| Negative cache post-issuance | B newly created; prior `NOT_FOUND` cached. | Invalidation/TTL lets B become usable within rollout SLO. |
+| New key rotation | Client switches to B; stale replica unaware of B. | Reject safely and alert propagation lag; never try key A instead. |
+| Nonce store outage | Lookup + HMAC succeed, but nonce persistence fails. | Do not skip anti-replay on mandatory routes. |
+| Invalid signature | `ACTIVE` key resolved successfully, bad signature. | Authentication fails; do not blame lookup. |
+| Authorization failure | Lookup/HMAC succeed, but principal lacks permissions. | Deny via authorization; do not report key lookup failure. |
+| Gateway rewrite | URI/headers altered at ingress. | Distinguish HMAC/canonical mismatch from lookup error. |
+| Concurrent load | Many key misses and slow lookups simultaneously. | Thread pools stay healthy; bulkheads, rate limits, circuits hold. |
+| Multi-region outage | One region loses registry while another stays healthy. | Failing region fails closed; failover targets only trusted revocation sources. |
 
-**Acceptance criteria** cho bài thực hành:
+**Acceptance criteria** for the practical exercise:
 
-1. Có cấu trúc kết quả lookup phân biệt `FOUND`, `NOT_FOUND`, `DENIED`, `UNAVAILABLE` và `INCONSISTENT`; các trạng thái này không bị catch chung rồi đi tiếp.
-2. Mọi request không có credential đáng tin cậy đều **không được xác thực**, không gọi controller nhạy cảm và không cấp principal có quyền.
-3. Key đã `REVOKED` không được chấp nhận từ positive cache cũ; timeout không được ghi vào negative cache; rotation không tái kích hoạt key cũ.
-4. Fault injection chứng minh timeout/retry/circuit breaker đáp ứng deadline và không tạo retry storm.
-5. Dashboard phân biệt lỗi lookup, signature, freshness, replay và authorization; người trực có runbook khôi phục mà không phải giảm mức bảo mật.
+1. Typed lookup results distinguish `FOUND`, `NOT_FOUND`, `DENIED`, `UNAVAILABLE`, and `INCONSISTENT`; these states are never swallowed by a generic catch-and-proceed block.
+2. No request lacking a trustworthy credential is **ever authenticated**, calls sensitive controllers, or receives an authorized principal.
+3. `REVOKED` keys are never accepted from stale positive caches; timeouts never enter negative caches; rotation never reactivates old keys.
+4. Fault injection proves timeouts/retries/circuit breakers honor deadlines without triggering retry storms.
+5. Dashboards separate lookup, signature, freshness, replay, and authorization failures; on-call operators have recovery runbooks that never weaken security.
 
-### Bài tập thực hành
+### Practical Exercise
 
-Giả lập một dịch vụ Spring Security xác minh request HMAC từ hai client `merchant-a` và `merchant-b`. Resolver truy vấn credential registry có cache local. Tạo bộ test với fake clock, fake nonce store và fake registry:
+Simulate a Spring Security service verifying HMAC requests from two clients `merchant-a` and `merchant-b`. The resolver queries a credential registry backed by a local cache. Build a test suite with a fake clock, fake nonce store, and fake registry:
 
-- Gửi request hợp lệ của `merchant-a`, sau đó cho registry timeout nhưng cache vẫn giữ bản key cũ: mô tả chính sách hệ thống chọn (fail closed hay dùng cache **kèm revocation gate đáng tin**), chỉ rõ giới hạn cửa sổ stale.
-- Thu hồi khẩn key của `merchant-a` ở revision 12, cố đưa event `ACTIVE rev11` tới cache sau event `REVOKED rev12`; chứng minh request ký đúng bằng old secret vẫn bị từ chối.
-- Phát hành key version mới cho `merchant-b` và cố tình giữ negative cache từ trước; kiểm thử invalidation, latency rollout và khác biệt giữa `NOT_FOUND` với backend `UNAVAILABLE`.
-- Thử request HMAC hợp lệ nhưng thiếu scope; chỉ ra rằng đây là **authorization failure**, không phải key lookup failure.
+- Send a valid request from `merchant-a`, then make the registry time out while the cache still holds the old key: describe the system's chosen policy (fail closed vs cached usage **paired with a trusted revocation gate**), specifying the stale-window bound.
+- Emergency-revoke `merchant-a`'s key at revision 12, then inject an `ACTIVE rev11` event into the cache after `REVOKED rev12`; prove a request validly signed with the old secret is still rejected.
+- Provision a new key version for `merchant-b` with a pre-existing negative cache entry; test invalidation, rollout latency, and distinguishing `NOT_FOUND` from backend `UNAVAILABLE`.
+- Send a valid HMAC request lacking required scope; demonstrate this is an **authorization failure**, not a key lookup failure.
 
-Kết quả tốt là một triển khai **không bao giờ vượt qua xác thực khi lookup không đủ tin cậy**, đồng thời chẩn đoán được lỗi hạ tầng nhanh, xử lý key rotation/revocation đúng và không nhầm với các lỗi canonical request, nonce hoặc phân quyền.
+A successful implementation **never bypasses authentication when lookup is untrustworthy**, rapidly diagnoses infrastructure faults, handles key rotation/revocation cleanly, and avoids confusing lookup issues with canonical request, nonce, or authorization errors.

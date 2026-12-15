@@ -1,91 +1,91 @@
 # Content inspection
 
-## 1. Kiểm tra nội dung tệp là một yêu cầu bảo mật
+## 1. File content inspection is a security requirement
 
-Trong chương **File và resource security**, content inspection là quá trình xem xét dữ liệu thực tế của một tệp hoặc tài nguyên để quyết định nó có đáp ứng chính sách an toàn của hệ thống hay không. Quá trình này có thể gồm nhận diện định dạng, phân tích cấu trúc, tìm dấu hiệu nguy hiểm, kiểm tra giới hạn và tạo phiên bản nội dung được phép sử dụng.
+In the **File and resource security** chapter, content inspection is the process of examining a file's or resource's actual data to decide whether it satisfies the system's safety policy. This process may include format identification, structural analysis, danger detection, limit checks, and generating a content version approved for use.
 
-Một tên tệp kết thúc bằng `.pdf` hoặc header `Content-Type: image/png` không chứng minh dữ liệu bên trong là tài liệu PDF hoặc ảnh PNG hợp lệ. Ngay cả khi đúng định dạng, nội dung vẫn có thể chứa chức năng bị cấm, gây quá tải parser hoặc khai thác thành phần xử lý.
+A filename ending in `.pdf` or a `Content-Type: image/png` header does not prove the inner data is a valid PDF document or PNG image. Even when the format is genuine, content can still contain forbidden features, overload parsers, or exploit processing components.
 
-Đối với đặc tả yêu cầu bảo mật, câu “upload phải được scan” chưa đủ. Cần trả lời:
+For security requirements specification, "uploads must be scanned" is not enough. It must answer:
 
-- Những nguồn và loại tệp nào phải kiểm tra.
-- Kiểm tra điều gì và tiêu chí nào quyết định cho phép.
-- Tệp nằm ở đâu và có thể được sử dụng trong lúc chờ hay không.
-- Kết quả kiểm tra gắn với chính xác phiên bản dữ liệu nào.
-- Làm gì khi không đọc được, quá giới hạn hoặc công cụ gặp lỗi.
-- Bằng chứng nào chứng minh tệp được công bố đã thực sự đi qua chính sách.
+- Which sources and file types must be inspected.
+- What is inspected and which criteria determine allowance.
+- Where the file resides and whether it can be used while waiting.
+- Exactly which data version an inspection result binds to.
+- What happens when unreadable, over-limit, or tools error.
+- What evidence proves a published file actually passed policy.
 
-Sau bài học, người học cần có khả năng chuyển các rủi ro liên quan tới tệp thành yêu cầu cụ thể, đo được và liên kết được với kiến trúc, logging và ca kiểm thử.
+After this lesson, learners should be able to turn file-related risks into concrete, measurable requirements linked to architecture, logging, and test cases.
 
-Các định dạng, ngưỡng và thời gian trong bài là **ví dụ thiết kế**, cần xác nhận bằng mô hình đe dọa, đo tải và nhu cầu nghiệp vụ thực tế.
+Formats, thresholds, and durations in this lesson are **design examples** that must be confirmed against the threat model, load tests, and actual business needs.
 
-## 2. Xác định rủi ro và ranh giới tin cậy
+## 2. Identifying risks and trust boundaries
 
-Tệp từ người dùng, đối tác, URL nhập liệu, email, job đồng bộ hoặc một hệ thống khác đều có thể là dữ liệu chưa đáng tin tại ranh giới tiếp nhận. Việc nguồn đã xác thực không đồng nghĩa nội dung bên trong đã an toàn.
+Files from users, partners, URL imports, email, sync jobs, or another system can all be untrusted data at the ingestion boundary. An authenticated source does not mean the content inside is safe.
 
-| Rủi ro | Ví dụ tác động | Hướng yêu cầu |
+| Risk | Impact example | Requirement direction |
 |---|---|---|
-| Giả mạo định dạng | Tệp thực thi được đặt tên như ảnh | Xác định loại từ dữ liệu và xác thực cấu trúc theo allowlist |
-| Nội dung chủ động | Tài liệu chứa chức năng chạy mã hoặc tải nội dung ngoài | Cấm, loại bỏ hoặc xử lý bằng luồng riêng đã đặc tả |
-| Lỗi parser | Tệp có cấu trúc bất thường gây lỗi thành phần đọc | Parser được quản lý phiên bản, cô lập và giới hạn tài nguyên |
-| Mã độc hoặc nội dung đã biết nguy hiểm | Tệp được dùng để phát tán hoặc gây hại khi mở | Kiểm tra theo công cụ và chính sách phù hợp |
-| Cạn tài nguyên | Tệp nhỏ nhưng giải nén hoặc render tạo dữ liệu rất lớn | Cận dung lượng mở rộng, độ sâu, CPU, bộ nhớ và thời gian |
-| Công bố trước kiểm tra | Người khác tải được tệp còn chờ scan | Cách ly và cổng cho phép sử dụng |
-| Thay tệp sau scan | Scan phiên bản A nhưng phục vụ phiên bản B | Kết quả gắn với phiên bản bất biến và kiểm tra tại cổng công bố |
-| Rò rỉ dữ liệu | Tệp nhạy cảm được gửi tới dịch vụ scan không phù hợp | Giới hạn đường truyền, nơi xử lý, quyền truy cập và dữ liệu log |
+| Format spoofing | Executable named like an image | Determine type from data and validate structure against allowlist |
+| Active content | Document containing code execution or external content loading | Forbid, strip, or handle via a dedicated specified flow |
+| Parser bugs | Malformed structure crashing reader component | Versioned, isolated, and resource-bounded parsers |
+| Malware or known harmful content | File used to spread malware or cause harm on open | Inspect with appropriate tools and policy |
+| Resource exhaustion | Small file decompressing or rendering to huge data | Cap expanded size, depth, CPU, memory, and time |
+| Publication before inspection | Someone downloads a file awaiting scan | Quarantine and usage-gate enforcement |
+| File swap after scan | Scan version A but serve version B | Bind results to immutable version and verify at release gate |
+| Data leakage | Sensitive file sent to an unsuitable scan service | Bound transmission path, processing location, access, and logs |
 
-Content inspection không thay thế phân quyền. Một tệp đã được chấp nhận vẫn có thể chỉ thuộc về một tenant hoặc một nhóm người.
+Content inspection does not replace authorization. An accepted file may still belong only to one tenant or one group of users.
 
-Nó cũng không bảo đảm phát hiện mọi mã độc hoặc mọi lỗi parser. Trạng thái cho phép nên được hiểu là **đạt chính sách kiểm tra đã định nghĩa với bằng chứng tương ứng**, không phải chứng nhận tuyệt đối rằng tệp vô hại trong mọi môi trường.
+Nor does it guarantee detecting all malware or all parser bugs. An allowed state should be understood as **passing the defined inspection policy with corresponding evidence**, not an absolute guarantee that the file is harmless in every environment.
 
-## 3. Các lớp kiểm tra và giới hạn của từng lớp
+## 3. Inspection layers and the limits of each layer
 
-### 3.1. Metadata do caller cung cấp
+### 3.1. Caller-supplied metadata
 
-Tên tệp, phần mở rộng, MIME header và kích thước tự khai chỉ là dữ liệu đầu vào. Chúng có thể hữu ích cho trải nghiệm và phát hiện không nhất quán, nhưng không được làm căn cứ duy nhất cho quyết định an toàn.
+Filename, extension, MIME header, and self-declared size are merely input data. They can aid user experience and inconsistency detection, but must never serve as the sole basis for safety decisions.
 
-Cần quy định cách chuẩn hóa tên, phần mở rộng và cách xử lý khai báo không khớp. Tên hiển thị không được dùng trực tiếp làm đường dẫn lưu trữ hoặc định danh có quyền truy cập.
+Specify how names and extensions are normalized and how mismatched declarations are handled. Display names must never be used directly as storage paths or authorized identifiers.
 
-Nếu cho phép một MIME chung như `application/octet-stream`, điều đó không mở rộng tập định dạng được chấp nhận. Server vẫn phải xác định và kiểm tra nội dung theo chính sách.
+Allowing a generic MIME like `application/octet-stream` does not widen the set of accepted formats. The server must still identify and inspect content per policy.
 
-### 3.2. Nhận diện định dạng từ dữ liệu
+### 3.2. Data-based format identification
 
-Magic bytes hoặc signature định dạng giúp nhận diện ban đầu. Tuy nhiên, một prefix đúng không chứng minh toàn bộ tệp hợp lệ, không có phần dữ liệu bổ sung hoặc không được trình đọc khác hiểu theo cách khác.
+Magic bytes or format signatures aid initial identification. However, a matching prefix does not prove the entire file is valid, contains no trailing data, or will not be interpreted differently by another reader.
 
-Yêu cầu cần kết hợp nhận diện với phân tích cấu trúc phù hợp:
+Requirements must combine identification with appropriate structural analysis:
 
-- Chỉ cho phép các định dạng và biến thể nghiệp vụ thực sự cần.
-- Kiểm tra cấu trúc, giới hạn và các thành phần liên quan của định dạng.
-- Có quy tắc với nội dung mơ hồ, nhiều cách diễn giải hoặc không hỗ trợ.
-- Không tự chuyển một lỗi nhận diện thành quyền phục vụ dữ liệu gốc.
+- Allow only formats and variants genuinely needed by the business.
+- Verify structure, limits, and relevant components of the format.
+- Define rules for ambiguous, multi-interpretation, or unsupported content.
+- Never turn an identification error into permission to serve raw data.
 
-Một tệp có thể được nhiều parser hiểu khác nhau, đôi khi gọi là polyglot. Không cần giả định một bộ kiểm tra có thể phát hiện mọi trường hợp. Có thể giảm rủi ro bằng allowlist hẹp, parser thống nhất, tái tạo đầu ra chuẩn và cách phục vụ hạn chế.
+One file can be parsed differently by different parsers, sometimes called a polyglot. Do not assume one checker can detect every case. Risk can be reduced via narrow allowlists, unified parsers, canonical output regeneration, and restricted delivery modes.
 
-### 3.3. Nội dung và tính năng trong định dạng
+### 3.3. Content and features inside formats
 
-Một định dạng hợp lệ vẫn có thể chứa chức năng không được phép trong sản phẩm.
+A valid format can still contain features disallowed in the product.
 
-| Nhóm nội dung | Ví dụ điều cần chốt |
+| Content group | Examples of items to lock down |
 |---|---|
-| Ảnh | Kích thước, số pixel, số frame nếu hỗ trợ, metadata và khả năng decode |
-| PDF | Số trang, mã hóa, tệp nhúng, hành động chủ động và tham chiếu ngoài theo chính sách |
-| Tài liệu văn phòng | Macro, đối tượng nhúng, liên kết ngoài và biến thể định dạng được hỗ trợ |
-| Archive | Loại archive, số phần tử, độ sâu lồng, tổng byte mở rộng và đường dẫn khi giải nén |
-| Nội dung phục vụ trên trình duyệt | Kiểu nội dung, khả năng thực thi, nguồn phục vụ và chế độ hiển thị |
+| Images | Dimensions, pixel count, frame count if supported, metadata, and decodability |
+| PDF | Page count, encryption, embedded files, active actions, and external references per policy |
+| Office documents | Macros, embedded objects, external links, and supported format variants |
+| Archives | Archive type, element count, nesting depth, total expanded bytes, and extraction paths |
+| Browser-served content | Content type, executability, serving origin, and display disposition |
 
-Không dùng câu “kiểm tra PDF” mà thiếu danh sách tính năng cho phép hoặc cấm. Với định dạng không đọc được đầy đủ, phải có quyết định rõ ràng thay vì mặc định đạt.
+Never write "inspect PDF" without listing allowed or forbidden features. For formats that cannot be fully read, define an explicit outcome rather than defaulting to pass.
 
-### 3.4. Kiểm tra mã độc và quy tắc nội dung
+### 3.4. Malware scanning and content rules
 
-Nếu dùng công cụ phát hiện mã độc, cần chỉ rõ phạm vi, cấu hình, độ mới dữ liệu phát hiện, phiên bản và ý nghĩa kết quả. “Không tìm thấy dấu hiệu” khác với “không quét được”.
+If malware detection tools are used, specify scope, configuration, signature freshness, versions, and result meaning. "No indicators found" differs from "unable to scan."
 
-Kiểm tra bí mật, dữ liệu nhạy cảm hoặc nội dung vi phạm một chính sách nghiệp vụ có thể là lớp khác. Không suy rằng kết quả antivirus đã bao gồm kiểm soát dữ liệu được phép xuất hoặc chia sẻ.
+Checking secrets, sensitive data, or business-policy violations may be a separate layer. Do not assume an antivirus verdict covers controls on exportable or shareable data.
 
-Mỗi lớp phải tạo kết quả có thể phân biệt: đạt, vi phạm, không hỗ trợ, không đọc được hoặc lỗi xử lý. Quyết định cuối cùng do policy tổng hợp, không do một boolean chung che mất nguyên nhân.
+Each layer must produce distinguishable outcomes: pass, violation, unsupported, unreadable, or processing error. Final decisions come from policy aggregation, not a single boolean hiding the cause.
 
-## 4. Pipeline cách ly, kiểm tra và cho phép sử dụng
+## 4. Quarantine, inspection, and usage-gate pipeline
 
-### 4.1. Mô hình trạng thái
+### 4.1. State model
 
 ```text
 RECEIVING
@@ -96,30 +96,30 @@ RECEIVING
       -> INCONCLUSIVE
 ```
 
-Ý nghĩa minh họa:
+Illustrative meanings:
 
-- `RECEIVING`: đang nhận byte; chưa phải một tệp hoàn tất.
-- `QUARANTINED`: đã chốt nội dung, lưu riêng để chờ kiểm tra.
-- `INSPECTING`: công việc kiểm tra đang chạy.
-- `ACCEPTED`: phiên bản đã đạt policy cần thiết và có thể đi qua cổng sử dụng.
-- `REJECTED`: đã xác định vi phạm.
-- `INCONCLUSIVE`: chưa thể kết luận, ví dụ timeout, lỗi công cụ hoặc thiếu khả năng đọc.
+- `RECEIVING`: receiving bytes; not yet a complete file.
+- `QUARANTINED`: content finalized, stored separately awaiting inspection.
+- `INSPECTING`: inspection job running.
+- `ACCEPTED`: version passed required policy and may pass the usage gate.
+- `REJECTED`: violation confirmed.
+- `INCONCLUSIVE`: cannot conclude, e.g., timeout, tool failure, or inability to read.
 
-Trong ví dụ, chỉ `ACCEPTED` được phép xuất hiện ở luồng tải xuống hoặc xử lý nghiệp vụ yêu cầu tệp đã kiểm tra. Các trạng thái còn lại không được mặc định phục vụ vì “chưa thấy mã độc”.
+In the example, only `ACCEPTED` may appear in download flows or business processes requiring inspected files. Other states must not be served by default simply because "no malware was seen."
 
-Cần phân biệt việc đã lưu upload với việc đã chấp nhận nội dung. API có thể trả upload ID khi nhận xong, nhưng không nên thông báo như thể tệp đã được phép chia sẻ.
+Distinguish storing an upload from accepting its content. The API may return an upload ID upon reception completion, but must not signal as though the file is shareable.
 
-### 4.2. Cách ly phải được thực thi bằng quyền truy cập
+### 4.2. Quarantine must be enforced via access control
 
-Kho cách ly không được public và không có đường tải trực tiếp dành cho người dùng thông thường. Người dùng biết object key hoặc upload ID cũng không được bỏ qua trạng thái.
+The quarantine store must not be public and must have no direct download path for ordinary users. Users knowing an object key or upload ID must still not bypass state checks.
 
-Scanner có quyền đọc các object cần xử lý và quyền ghi kết quả theo phạm vi. Nó không cần quyền quản trị toàn bộ ứng dụng, đọc credential của tenant khác hoặc tự đánh dấu mọi tệp là đã công bố.
+The scanner needs read access to objects under processing and scoped write access for verdicts. It does not need full application admin rights, access to other tenants' credentials, or authority to mark arbitrary files as published.
 
-Nếu hệ thống nhận upload trực tiếp vào object storage, bước hoàn tất phải do thành phần tin cậy xác minh. Một thông báo “upload complete” từ client không chứng minh kích thước, phiên bản và nội dung đã sẵn sàng để kiểm tra.
+If the system accepts direct uploads to object storage, finalization must be verified by a trusted component. An "upload complete" notice from the client does not prove size, version, and content are ready for inspection.
 
-### 4.3. Kết quả phải gắn với byte thực sự đã kiểm tra
+### 4.3. Verdicts must bind to actual inspected bytes
 
-Một record kết quả có thể gồm:
+A verdict record may include:
 
 ```text
 upload_id
@@ -133,150 +133,150 @@ tool_profile_versions
 job_id
 outcome, reason_code
 completed_at
-derived_artifact_reference nếu có
+derived_artifact_reference if any
 ```
 
-Digest phải được xác định từ dữ liệu thực tế bởi luồng tin cậy. Digest do client tự gửi không đủ làm bằng chứng.
+The digest must be determined from actual data by a trusted flow. Client-submitted digests are insufficient as evidence.
 
-Sau khi finalize, không được thay byte tại cùng định danh phiên bản đã kiểm tra. Nếu cho cập nhật tệp, tạo phiên bản mới và bắt đầu lại kiểm tra cần thiết.
+After finalization, bytes must not change under the same inspected version identifier. If file updates are allowed, create a new version and restart required checks.
 
-Kết quả của job cũ phải bị bỏ qua nếu không khớp object version hoặc phiên bản policy yêu cầu. Worker đọc phiên bản A rồi gửi verdict không được làm phiên bản B trở thành `ACCEPTED`.
+Results from an old job must be ignored if they do not match the required object version or policy version. A worker that read version A and sends a verdict must not move version B to `ACCEPTED`.
 
-Thông điệp trả kết quả cũng phải có nguồn đáng tin, liên kết job và được kiểm tra hợp lệ. Một endpoint nhận `upload_id` và `clean=true` từ client sẽ phá toàn bộ ranh giới kiểm soát.
+Result messages must also have a trusted origin, job correlation, and valid checks. An endpoint accepting `upload_id` and `clean=true` from a client breaks the entire control boundary.
 
-### 4.4. Cổng sử dụng là một quyết định bảo mật
+### 4.4. The usage gate is a security decision
 
-Trước khi phục vụ hoặc chuyển sang bước tiếp theo, server cần kiểm tra:
+Before serving or advancing to the next step, the server must verify:
 
 ```text
-caller có quyền với tài nguyên
-AND artifact/version đúng phiên bản được chấp nhận
-AND kết quả đáp ứng policy đang có hiệu lực theo quy tắc chuyển đổi
-AND tài nguyên chưa bị thu hồi hoặc cách ly lại
+caller is authorized on resource
+AND artifact/version matches the accepted version
+AND verdict satisfies active policy per transition rules
+AND resource has not been revoked or re-quarantined
 ```
 
-Không chỉ kiểm tra ở giao diện danh sách. Download API, preview, chia sẻ, import vào nghiệp vụ và job nền phải dùng đúng điều kiện tương ứng.
+Do not check only in the listing UI. Download APIs, previews, sharing, business imports, and background jobs must enforce corresponding conditions.
 
-Với URL ký sẵn hoặc cache đã được cấp, đổi trạng thái trong database không mặc nhiên thu hồi mọi bản truy cập còn hiệu lực. Cần định nghĩa cận hiệu lực của link, cách vô hiệu cache và cơ chế nếu nghiệp vụ yêu cầu chặn ngay. Những bản đã được người nhận tải về cũng không tự biến mất.
+For signed URLs or issued caches, changing a status in the database does not automatically revoke all still-valid accesses. Define link validity caps, cache invalidation, and mechanisms if immediate blocking is required. Copies already downloaded by recipients also do not vanish automatically.
 
-## 5. Giới hạn tài nguyên và cô lập môi trường xử lý
+## 5. Resource limits and processing isolation
 
-### 5.1. Tệp nhỏ không đồng nghĩa chi phí nhỏ
+### 5.1. Small files do not mean small cost
 
-Kích thước trên đường truyền chỉ là một đại lượng. Nội dung nén, kích thước ảnh, số trang, số đối tượng hoặc cấu trúc lồng nhau có thể tạo chi phí lớn khi đọc.
+Transfer size is only one metric. Compressed content, image dimensions, page counts, object counts, or nested structures can create high reading costs.
 
-Yêu cầu nên chốt theo loại nội dung:
+Requirements should pin down per content type:
 
-| Đại lượng | Mục tiêu bảo vệ |
+| Metric | Protection target |
 |---|---|
-| Byte nhận trên từng tệp và toàn request | Băng thông, bộ nhớ đệm, dung lượng |
-| Số tệp trong request và số upload đang chờ | Số object, hàng đợi và tài nguyên tenant |
-| Tổng byte sau giải nén, số phần tử, độ sâu lồng | Chống khuếch đại dữ liệu và cạn tài nguyên |
-| Số pixel, frame, trang hoặc đối tượng được phân tích | Chi phí decode, render và xử lý cấu trúc |
-| CPU, bộ nhớ, thời gian chạy | Giới hạn tác động của tệp bất thường và parser lỗi |
-| Số worker và độ dài hàng đợi | Giữ năng lực phục vụ, tránh backlog vô hạn |
-| Byte và tuổi dữ liệu tạm | Ngăn rò rỉ dung lượng qua lỗi hoặc tác vụ bỏ dở |
+| Bytes received per file and per request | Bandwidth, buffer memory, storage |
+| Files per request and pending uploads | Object count, queues, and tenant resources |
+| Total decompressed bytes, element count, nesting depth | Anti-amplification and resource exhaustion |
+| Pixels, frames, pages, or parsed objects | Decode, render, and structural-processing cost |
+| CPU, memory, runtime | Limit impact of malformed files and buggy parsers |
+| Worker count and queue depth | Preserve service capacity, prevent unbounded backlogs |
+| Temporary data bytes and age | Prevent storage leaks from failures or abandoned tasks |
 
-Kiểm tra giới hạn byte trong lúc streaming, không chỉ sau khi đã nạp toàn bộ vào bộ nhớ. Với ảnh hoặc tài liệu, giới hạn khai báo trong metadata phải đi cùng giới hạn thực thi; parser có thể gặp dữ liệu không nhất quán.
+Check byte limits during streaming rather than after loading everything into memory. For images or documents, metadata-declared limits must accompany runtime enforcement; parsers can encounter inconsistent data.
 
-Nếu một archive vi phạm ở phần tử cuối, các phần đã trích xuất trước đó vẫn phải ở khu vực tạm được kiểm soát. Không công bố từng phần như thể toàn bộ archive đã đạt.
+If an archive fails on its final element, previously extracted elements must stay in a controlled temporary zone. Never publish parts individually as if the entire archive passed.
 
-### 5.2. Đường dẫn và tham chiếu trong nội dung
+### 5.2. Paths and references inside content
 
-Nếu hỗ trợ giải nén, không để đường dẫn phần tử thoát thư mục đích, tạo liên kết ngoài phạm vi hoặc ghi đè dữ liệu không thuộc job. Cần xử lý đường dẫn tuyệt đối, thành phần đi lên thư mục, liên kết và các quy tắc đặc biệt của nền tảng.
+If extraction is supported, prevent element paths from escaping the target directory, creating out-of-scope links, or overwriting data outside the job. Handle absolute paths, parent-directory traversals, links, and platform-specific rules.
 
-Parser cũng không được tự do tải tài nguyên ngoài hoặc đọc tệp cục bộ chỉ vì nội dung chứa tham chiếu. Nếu nghiệp vụ cần truy xuất ngoài, phải dùng cơ chế fetch có kiểm soát và ranh giới tin cậy riêng.
+Parsers must also not freely fetch external resources or read local files merely because content contains references. If business logic requires external retrieval, use a controlled fetch mechanism with a separate trust boundary.
 
-Những kiểm soát này bảo vệ môi trường kiểm tra. Chúng không được coi là đã có chỉ vì thư viện hỗ trợ đọc định dạng tương ứng.
+These controls protect the inspection environment. Never assume they exist merely because a library supports reading the format.
 
-### 5.3. Sandbox và đặc quyền tối thiểu
+### 5.3. Sandbox and least privilege
 
-Môi trường xử lý nên có:
+The processing environment should have:
 
-- Danh tính dịch vụ và quyền lưu trữ tối thiểu.
-- Giới hạn tài nguyên theo job hoặc nhóm công việc.
-- Vùng tạm riêng và quy trình thu hồi dữ liệu tạm.
-- Hạn chế network mặc định; chỉ mở những luồng đã được thiết kế.
-- Không có credential nghiệp vụ hoặc quyền đọc tài nguyên không liên quan.
-- Phiên bản parser và công cụ được quản lý, có khả năng cập nhật và rollback.
+- A service identity with least storage privileges.
+- Per-job or worker-pool resource limits.
+- Dedicated temporary area and temp-data reclamation procedures.
+- Network restricted by default; open only designed flows.
+- No business credentials or permission to read unrelated resources.
+- Managed parser and tool versions with update and rollback capability.
 
-Việc cô lập giúp hạn chế tác động khi thành phần xử lý gặp lỗi, không thay thế bảo trì phần mềm. Không chạy parser trực tiếp trong request handler có toàn quyền chỉ để giảm độ trễ.
+Isolation limits blast radius when a processor has a bug, rather than replacing software maintenance. Never run parsers directly inside a full-privilege request handler merely to lower latency.
 
-## 6. Tạo bản nội dung chuẩn hóa và xử lý khi không kết luận được
+## 6. Generating canonical outputs and handling inconclusive cases
 
-### 6.1. Bản dẫn xuất là một tài nguyên khác
+### 6.1. Derived artifacts are distinct resources
 
-Một số luồng có thể decode rồi encode lại ảnh, tạo preview hoặc tái tạo tài liệu theo tập tính năng được phép. Content disarm and reconstruction là một hướng loại bỏ hoặc tái tạo các thành phần theo chính sách thay vì phục vụ nguyên bản.
+Some flows decode and re-encode images, generate previews, or reconstruct documents to an allowed feature set. Content disarm and reconstruction is one approach to stripping or rebuilding components per policy instead of serving originals.
 
-Cần đặc tả:
+Specify:
 
-- Tính năng nào được giữ, bỏ hoặc thay đổi.
-- Đầu ra nào được dùng để xem, tải hoặc xử lý tiếp.
-- Có cần kiểm tra cấu trúc và nội dung đầu ra không.
-- Bản gốc được giữ ở đâu, ai được truy cập và trong bao lâu.
-- Quan hệ giữa digest, phiên bản bản gốc và bản dẫn xuất.
+- Which features are kept, stripped, or altered.
+- Which output is used for viewing, downloading, or further processing.
+- Whether output structure and content require validation.
+- Where the original is kept, who can access it, and for how long.
+- Relationship between original and derived digests and versions.
 
-Không scan một bản preview rồi cho tải bản gốc chưa đáp ứng policy. Bản dẫn xuất phải có định danh, phiên bản và bằng chứng riêng.
+Never scan a preview and then permit downloading an original that failed policy. Derived artifacts must have their own identifier, version, and evidence.
 
-Tái tạo không bảo đảm giữ mọi đặc tính của bản gốc. Nó có thể làm mất metadata, chức năng hoặc khả năng kiểm tra chữ ký gắn với byte gốc. Nghiệp vụ cần nêu rõ tính toàn vẹn nào phải giữ và khi nào phải từ chối thay vì tự sửa.
+Reconstruction does not guarantee preserving all traits of the original. It can strip metadata, functionality, or signature verification tied to original bytes. Business requirements must specify which integrity properties must be preserved and when to reject rather than auto-modify.
 
-### 6.2. Không đọc được không phải là đạt
+### 6.2. Unreadable is not passing
 
-Ví dụ cần có quyết định rõ ràng:
+Examples requiring explicit decisions:
 
-| Tình huống | Hành vi minh họa |
+| Scenario | Illustrative behavior |
 |---|---|
-| Tệp mã hóa không thể kiểm tra | Từ chối loại đó hoặc đưa sang luồng riêng có kiểm soát |
-| Định dạng chưa hỗ trợ | Không công bố qua luồng chỉ cho phép loại đã hỗ trợ |
-| Vượt CPU, bộ nhớ hoặc timeout | Dừng job, ghi nguyên nhân, không đánh dấu đạt |
-| Công cụ không sẵn sàng | Giữ cách ly hoặc từ chối tiếp nhận theo hợp đồng năng lực |
-| Bộ quy tắc quá cũ theo policy | Không dùng kết quả để cho phép công bố mới |
-| Nhiều lớp kiểm tra mâu thuẫn | Tổng hợp theo quy tắc đã chốt, không chọn ngẫu nhiên verdict thuận lợi |
+| Encrypted file unable to be inspected | Reject that type or route to a controlled separate flow |
+| Unsupported format | Do not publish through flow restricted to supported types |
+| Exceeded CPU, memory, or timeout | Stop job, record reason, do not mark as pass |
+| Tool unavailable | Keep quarantined or reject ingestion per capacity contract |
+| Rule set too old per policy | Do not use results to authorize new publications |
+| Multiple inspection layers conflict | Aggregate per pinned rules; never pick favorable verdict randomly |
 
-Retry phải có cận và giữ cùng tham chiếu dữ liệu bất biến. Sau khi hết số lần thử hoặc tuổi tối đa, hệ thống phải có trạng thái cuối hoặc quy trình xử lý rõ ràng. Không để hàng triệu upload chờ vô hạn.
+Retries must be bounded and keep the same immutable data reference. After exhausting attempts or max age, the system must reach a terminal state or clear handling process. Never let millions of uploads wait indefinitely.
 
-## 7. Ví dụ đặc tả yêu cầu cho cổng tải tài liệu
+## 7. Example requirements specification for a document portal
 
-### 7.1. Bối cảnh và phạm vi
+### 7.1. Context and scope
 
-Một cổng hỗ trợ nhiều tenant nhận JPEG, PNG và PDF. Người dùng tải tài liệu lên để người có quyền khác xem hoặc tải xuống. Rủi ro `R-FILE-04` là nội dung chưa kiểm tra bị công bố, parser bị gây quá tải hoặc kết quả scan bị dùng cho nhầm phiên bản.
+A multi-tenant portal accepts JPEG, PNG, and PDF. Users upload documents for other authorized users to view or download. Risk `R-FILE-04` is publishing uninspected content, overloading parsers, or applying scan results to the wrong version.
 
-Chính sách minh họa:
+Illustrative policy:
 
-- Một request nhận một tệp, tối đa 20 MiB cho phần dữ liệu tệp; 1 MiB bằng 1.048.576 byte.
-- Chỉ hỗ trợ những biến thể JPEG, PNG và PDF đã được liệt kê trong policy.
-- Ảnh tối đa 25 triệu pixel và chỉ hỗ trợ ảnh tĩnh trong luồng này.
-- PDF tối đa 100 trang; không nhận PDF mã hóa hoặc có tính năng chủ động, tệp nhúng hay tham chiếu ngoài bị policy cấm.
-- Archive và định dạng khác bị từ chối qua luồng này.
-- Ảnh được tạo lại thành bản dẫn xuất theo cấu hình chuẩn; chỉ bản dẫn xuất đạt yêu cầu mới được phục vụ.
-- PDF chỉ được phục vụ nếu bản nội dung tương ứng đạt toàn bộ chính sách.
+- One request accepts one file, max 20 MiB of file data; 1 MiB equals 1,048,576 bytes.
+- Support only JPEG, PNG, and PDF variants listed in policy.
+- Images max 25 million pixels and static images only in this flow.
+- PDFs max 100 pages; reject encrypted PDFs or those with policy-forbidden active features, embedded files, or external references.
+- Archives and other formats rejected through this flow.
+- Images are regenerated as derived artifacts under standard configuration; only qualifying derived artifacts are served.
+- PDFs are served only if the corresponding content version passes all policy rules.
 
-Giới hạn request tổng thể phải tính thêm phần bao gói giao thức và metadata có cận. Không nhầm mức 20 MiB của tệp thành quyền gửi request tổng thể không giới hạn.
+Overall request limits must account for protocol framing and bounded metadata. Never confuse the 20 MiB file cap with unlimited overall request rights.
 
-### 7.2. Tập yêu cầu có thể kiểm chứng
+### 7.2. Verifiable requirement set
 
-| ID | Yêu cầu |
+| ID | Requirement |
 |---|---|
-| SEC-CI-01 | Mọi tệp từ upload hoặc kênh nhập liệu có cùng mục đích phải đi qua policy tương ứng. Không có đường import, preview hoặc download bỏ qua cổng sử dụng. |
-| SEC-CI-02 | Server phải kiểm tra số byte thực nhận trong lúc streaming và dừng khi vượt 20 MiB cho tệp. Tên, MIME và kích thước client khai không thay thế kiểm tra dữ liệu. |
-| SEC-CI-03 | Nhận diện nội dung và parser phải xác nhận định dạng, biến thể, cấu trúc và các tính năng cho phép. Không kết luận đạt chỉ từ phần mở rộng hoặc magic bytes. |
-| SEC-CI-04 | Tệp chưa hoàn tất, chưa kiểm tra, bị từ chối hoặc chưa kết luận phải nằm trong kho riêng có quyền truy cập hạn chế và không được phục vụ cho người dùng thông thường. |
-| SEC-CI-05 | Finalize phải chốt phiên bản bất biến, số byte và digest được server xác minh. Mọi kết quả kiểm tra phải gắn với bộ định danh đó, policy version và job hợp lệ. |
-| SEC-CI-06 | Ngoài xác thực cấu trúc, mọi tệp phải đi qua kiểm tra mã độc theo profile đã chọn. Lỗi công cụ hoặc dữ liệu phát hiện cũ quá 24 giờ theo nguồn thời gian được policy chấp nhận không được biến thành kết quả đạt cho công bố mới. |
-| SEC-CI-07 | Mỗi attempt xử lý có cận 30 giây thời gian thực, 10 giây CPU và 256 MiB bộ nhớ trong môi trường thử của ví dụ. Vượt cận phải dừng xử lý có kiểm soát và không công bố nội dung. |
-| SEC-CI-08 | Tối đa 8 worker đang xử lý và 200 job chờ trong phạm vi triển khai; mỗi tenant tối đa 20 upload chưa có quyết định cuối. Cấp suất phải an toàn khi nhiều replica cùng tiếp nhận. |
-| SEC-CI-09 | Một upload có tối đa 3 attempt tự động và tuổi chờ quyết định tối đa 10 phút tính từ finalize. Hết cận mà chưa có kết quả tin cậy thì ở trạng thái không được công bố, có reason code rõ ràng. |
-| SEC-CI-10 | Bản ảnh chuẩn hóa và preview phải có tham chiếu, phiên bản và kết quả xác thực đầu ra. Không dùng kết quả của bản dẫn xuất để tự cho phép tải bản gốc. |
-| SEC-CI-11 | Cổng tải xuống phải kiểm tra quyền tenant, artifact/version được chấp nhận và trạng thái thu hồi. Cách phục vụ nội dung phải phù hợp loại tệp, không tự cho nội dung upload có quyền thực thi của ứng dụng. |
-| SEC-CI-12 | Retry, message lặp hoặc verdict đến muộn không được đưa sai phiên bản hay job không còn hợp lệ sang trạng thái được công bố. |
-| SEC-CI-13 | Thay policy, profile công cụ hoặc phát hiện mới phải có quy tắc rõ cho công bố mới và tệp đã chấp nhận: giữ hiệu lực, kiểm tra lại hoặc cách ly lại theo tác động. |
-| SEC-CI-14 | Ghi nhận quyết định và binding đủ để điều tra mà không đưa toàn bộ nội dung tệp hoặc secret vào log. Dữ liệu cách ly và tạm có thời hạn lưu, quyền xóa và quy trình thu hồi rõ ràng. |
+| SEC-CI-01 | All files from uploads or import channels serving the same purpose must pass through the corresponding policy. No import, preview, or download path bypasses the usage gate. |
+| SEC-CI-02 | The server must check actual received bytes during streaming and stop when exceeding 20 MiB for the file. Client-declared name, MIME, and size do not replace data checks. |
+| SEC-CI-03 | Content identification and parsers must confirm format, variant, structure, and allowed features. Never pass on extension or magic bytes alone. |
+| SEC-CI-04 | Incomplete, uninspected, rejected, or inconclusive files must remain in an isolated store with restricted access and never be served to ordinary users. |
+| SEC-CI-05 | Finalization must lock an immutable version, byte count, and server-verified digest. All inspection results must bind to that identifier set, policy version, and valid job. |
+| SEC-CI-06 | Beyond structural validation, all files must undergo malware inspection per chosen profile. Tool errors or detection data older than 24 hours per policy-accepted time source must not turn into a pass for new publications. |
+| SEC-CI-07 | Each processing attempt has caps of 30s wall-clock, 10s CPU, and 256 MiB memory in the example test environment. Exceeding caps must stop processing cleanly and not publish content. |
+| SEC-CI-08 | Max 8 active workers and 200 queued jobs within deployment scope; max 20 undecided uploads per tenant. Slot allocation must be safe across concurrent replicas. |
+| SEC-CI-09 | An upload has max 3 automatic attempts and max 10 minutes decision wait age from finalization. Exhausting limits without a trusted verdict keeps it unpublished with a clear reason code. |
+| SEC-CI-10 | Normalized images and previews must have references, versions, and output validation results. Never use a derived artifact's verdict to permit downloading the original. |
+| SEC-CI-11 | The download gate must check tenant permission, accepted artifact/version, and revocation state. Serving mode must match file type and never grant application execution privileges to uploads. |
+| SEC-CI-12 | Retries, duplicate messages, or late verdicts must not transition the wrong version or an invalid job to published state. |
+| SEC-CI-13 | Policy changes, tool-profile changes, or new detections must have explicit rules for new publications and already-accepted files: keep valid, re-inspect, or re-quarantine by impact. |
+| SEC-CI-14 | Record decisions and bindings sufficient for investigation without putting full file contents or secrets into logs. Quarantine and temporary data have clear retention, delete permissions, and reclamation workflows. |
 
-Các cận tài nguyên phải được đo với tập nội dung hợp lệ và nội dung bất thường đại diện. Chúng không có nghĩa mọi tệp dưới 20 MiB đều có thể xử lý thành công trong 30 giây. Trường hợp không xử lý được phải được phản ánh đúng, không hạ mức kiểm tra để đạt tỷ lệ thành công.
+Resource caps must be measured against representative valid and anomalous content. They do not imply every file under 20 MiB can succeed within 30 seconds. Unprocessable cases must be reflected accurately rather than lowering checks to raise success rates.
 
-Mốc 24 giờ là điều kiện vận hành của ví dụ, không chứng minh công cụ phát hiện được mọi nguy cơ mới. Ngược lại, việc cập nhật dữ liệu phát hiện không tự chứng minh parser đã được vá.
+The 24-hour mark is an operational condition of the example, not proof that the tool catches every new threat. Conversely, updating detection signatures does not prove the parser itself has been patched.
 
-### 7.3. Mã giả tổng hợp quyết định
+### 7.3. Decision aggregation pseudocode
 
 ```text
 inspect(job):
@@ -302,13 +302,13 @@ inspect(job):
     publish no access merely because a worker finished running
 ```
 
-Mã giả mô tả ngữ nghĩa, chưa chỉ định công nghệ. Các bước đọc nội dung, tạo đầu ra và cập nhật trạng thái có thể thuộc nhiều thành phần; thiết kế phải bảo đảm không nhầm phiên bản hoặc công bố đầu ra dở dang khi có lỗi.
+The pseudocode describes semantics without prescribing technology. Reading content, producing outputs, and updating states may span components; design must ensure versions are never confused and partial outputs are never published on error.
 
-Một job hoàn tất mà phát hiện vi phạm phải tạo kết quả từ chối, không phải kết quả thành công chỉ vì process có exit code bằng 0. Ngược lại, worker chết hoặc trả lỗi không được ánh xạ thành “không tìm thấy mã độc”.
+A finished job that found a violation must yield a rejection, not a success merely because the process exited 0. Conversely, a crashed or errored worker must not map to "no malware found."
 
-### 7.4. Thông báo cho người dùng
+### 7.4. User notifications
 
-Có thể dùng các nhóm thông báo ổn định như:
+Stable notification groups may be used, such as:
 
 ```text
 UPLOAD_RECEIVED
@@ -319,130 +319,130 @@ CONTENT_POLICY_VIOLATION
 INSPECTION_UNAVAILABLE
 ```
 
-Thông báo cần cho người dùng biết tệp đang chờ, bị từ chối hay cần thử lại, đồng thời không tiết lộ thông tin nội bộ không cần thiết về scanner hoặc hạ tầng.
+Notifications should inform users whether the file is pending, rejected, or needs retry, without disclosing unnecessary internal scanner or infrastructure details.
 
-Tên trạng thái và response phải nhất quán với quyền truy cập thực tế. Không hiển thị “sẵn sàng” khi URL đã cấp vẫn trỏ tới một bản gốc chưa đạt policy.
+Status names and responses must match actual access rights. Never display "ready" when the issued URL still points to an unapproved original.
 
-## 8. Tiêu chí kiểm thử và bằng chứng
+## 8. Test criteria and evidence
 
-### 8.1. Tách các loại bằng chứng
+### 8.1. Separating evidence types
 
-Cần có cả kiểm thử validator, tích hợp pipeline và cổng truy cập. Một unit test nhận MIME không chứng minh tệp thực tế đã bị cách ly.
+Testing must cover validators, pipeline integration, and access gates. A MIME-detection unit test does not prove a real file is quarantined.
 
-Dùng fixture vô hại, nội dung bất thường được kiểm soát và mẫu kiểm thử an toàn mà công cụ hỗ trợ. Giả lập verdict giúp kiểm thử luồng quyết định, nhưng không thay thế kiểm tra công cụ thực sự đọc và trả kết quả theo profile dự kiến.
+Use benign fixtures, controlled anomalous content, and safe test samples supported by the tool. Mocking verdicts helps test decision flows, but does not replace testing the actual tool reading and returning outcomes under the expected profile.
 
-### 8.2. Ma trận kiểm chứng
+### 8.2. Verification matrix
 
-| Ca kiểm thử | Thiết lập và kích thích | Kết quả mong đợi |
+| Test case | Setup and stimulus | Expected result |
 |---|---|---|
-| T01 — Nội dung hợp lệ | Tải JPEG, PNG tĩnh và PDF thuộc biến thể cho phép | Chỉ có thể dùng sau khi đủ kết quả; artifact được phục vụ đúng phiên bản |
-| T02 — Giả mạo tên hoặc MIME | Đặt tên và khai báo MIME cho phép nhưng dữ liệu thuộc loại bị cấm | Bị từ chối theo nội dung; không được công bố vì metadata thuận lợi |
-| T03 — Prefix đúng, cấu trúc sai | Tệp có dấu hiệu nhận diện ban đầu nhưng không parse hợp lệ | Không đạt chỉ vì magic bytes; ghi nguyên nhân phù hợp |
-| T04 — Tính năng bị cấm | PDF có tính năng mà policy cấm hoặc tệp mã hóa không được hỗ trợ | Không được công bố; phân biệt vi phạm và không đọc được theo policy |
-| T05 — Giới hạn byte | Thử dưới, đúng và vượt 20 MiB; kích thước tự khai nhỏ hơn thực tế | Đếm byte thực; dừng khi vượt cận; không giữ upload dở như tệp đã đạt |
-| T06 — Chi phí mở rộng | Nội dung kiểm thử có số pixel hoặc chi phí parse vượt cận | Dừng có kiểm soát; không vượt chính sách tài nguyên rồi vẫn chấp nhận |
-| T07 — Kết quả phát hiện | Dùng mẫu kiểm thử an toàn cho công cụ và kiểm tra verdict tích hợp | Policy từ chối khi có kết quả vi phạm; binding và reason code đúng |
-| T08 — Công cụ lỗi | Làm scanner timeout, mất kết nối hoặc trả kết quả không hợp lệ | Giữ trạng thái không được công bố; không chuyển lỗi thành đạt |
-| T09 — Dữ liệu phát hiện quá cũ | Công cụ dùng bộ dữ liệu ngoài giới hạn freshness của policy | Không dùng kết quả để cho phép công bố mới |
-| T10 — Truy cập trước kiểm tra | Gọi download, preview và đường object trực tiếp khi đang chờ | Không tải hoặc xử lý qua đường dành cho tệp đã chấp nhận |
-| T11 — Đổi phiên bản | Tạo phiên bản B trong khi job của A đang xử lý | Verdict của A không làm B đạt; tải xuống không nhầm phiên bản |
-| T12 — Message lặp hoặc đến muộn | Gửi lại verdict, đổi thứ tự kết quả hoặc dùng job không còn hiệu lực | Không bỏ qua binding, policy hoặc trạng thái quyết định hiện hành |
-| T13 — Bản dẫn xuất | Tạo preview hoặc ảnh chuẩn hóa rồi thử truy cập bản gốc | Chỉ artifact được policy cho phép có thể dùng; không nâng quyền bản gốc theo preview |
-| T14 — Quota và hàng đợi | Nhiều replica cùng nhận upload và claim worker | Không vượt cận chung; tenant không tạo vô hạn pending object |
-| T15 — Thời hạn và retry | Liên tục gây lỗi tới số attempt hoặc tuổi tối đa | Không retry vô hạn; trạng thái và thông báo phản ánh đúng |
-| T16 — Phân quyền và thu hồi | Thử tenant khác, tệp bị cách ly lại và link đã cấp | Cổng kiểm tra đúng quyền; hiệu lực link và cache đúng cận đã cam kết |
-| T17 — Kênh nhập khác | Đưa cùng nội dung qua import, đồng bộ hoặc job nền | Không có đường cùng mục đích bỏ qua policy |
-| T18 — Cô lập xử lý | Kiểm tra quyền lưu trữ, network và dữ liệu tạm của worker | Không truy cập ngoài phạm vi; kết quả lỗi không để lại quyền công bố |
+| T01 — Valid content | Upload valid JPEG, static PNG, and PDF of allowed variants | Usable only after full results; artifact served at exact version |
+| T02 — Spoofed name or MIME | Allowed name and declared MIME, forbidden data type | Rejected by content; never published on favorable metadata |
+| T03 — Valid prefix, invalid structure | File has valid initial markers but fails parsing | Fails rather than passing on magic bytes; appropriate reason recorded |
+| T04 — Forbidden features | PDF with policy-forbidden features or unsupported encryption | Unpublished; distinguishes violation from unreadable per policy |
+| T05 — Byte limit | Test below, at, and above 20 MiB; declared size smaller than actual | Counts actual bytes; stops on exceedance; partial upload never kept as passing |
+| T06 — Expansion cost | Test content exceeding pixel or parse-cost caps | Controlled termination; never exceeds resource policy and still accepts |
+| T07 — Detection verdict | Use tool-supported safe test sample and test integrated verdict | Policy rejects on violation verdict; binding and reason code accurate |
+| T08 — Tool failure | Trigger scanner timeout, disconnect, or invalid response | Remains unpublished; never turns error into pass |
+| T09 — Stale detection data | Tool runs with data older than policy freshness limit | Result not used to authorize new publication |
+| T10 — Pre-inspection access | Call download, preview, and direct object paths while pending | Cannot download or process via accepted-file paths |
+| T11 — Version change | Create version B while A's job runs | A's verdict never passes B; download never confuses versions |
+| T12 — Duplicate or late message | Replay verdicts, reorder results, or use invalid job | Never bypasses binding, policy, or current decision state |
+| T13 — Derived artifact | Generate preview or normalized image, then try original access | Only policy-allowed artifact usable; preview never elevates original |
+| T14 — Quota and queue | Concurrent replicas ingesting uploads and claiming workers | Shared caps respected; tenant cannot create infinite pending objects |
+| T15 — Deadlines and retries | Repeatedly inject failures up to max attempts or age | No infinite retries; status and messaging accurate |
+| T16 — AuthZ and revocation | Test another tenant, re-quarantined file, and issued links | Gate enforces permissions; link and cache validity match committed bounds |
+| T17 — Alternate ingestion channels | Submit same content via import, sync, or background job | No same-purpose path bypasses policy |
+| T18 — Processing isolation | Inspect worker storage, network, and temp-data privileges | No out-of-scope access; errors leave no publish permissions |
 
-Nếu hỗ trợ archive ở một policy khác, phải bổ sung ca đường dẫn thoát thư mục, liên kết, lồng nhiều cấp, số phần tử và tổng byte mở rộng. Không lấy kết quả của luồng không nhận archive để chứng minh giải nén an toàn.
+If archives are supported under another policy, add cases for directory traversal, links, multi-level nesting, element counts, and total expanded bytes. Never use results from a non-archive flow to prove extraction safety.
 
-### 8.3. Đối chiếu thứ được kiểm tra với thứ được phục vụ
+### 8.3. Reconciling what was checked with what is served
 
-Bằng chứng tích hợp cần liên kết:
+Integration evidence must link:
 
 ```text
-byte/version đã finalize
-  -> job và profile đã chạy
-  -> kết quả theo policy
-  -> artifact/version được chấp nhận
-  -> quyết định truy cập và byte thực tế được phục vụ
+finalized bytes/version
+  -> executed job and profile
+  -> policy-based outcome
+  -> accepted artifact/version
+  -> access decision and actual served bytes
 ```
 
-Đối chiếu cả quyền object storage, endpoint tải, preview và cache. Đếm số request trả lỗi không đủ nếu một URL khác vẫn tải được nội dung chưa đạt.
+Verify object storage permissions, download endpoints, previews, and caches alike. Counting error responses is insufficient if another URL still downloads unapproved content.
 
-Các ca đồng thời nên có barrier hoặc lịch sự kiện kiểm soát được. Ghi rõ số replica, trạng thái đầu, phiên bản công cụ, policy và điều kiện gây lỗi. Một lần scan thành công không chứng minh pipeline an toàn khi message đến muộn hoặc process dừng giữa chừng.
+Concurrency cases should use barriers or controlled event schedules. Record replica count, initial state, tool version, policy, and fault conditions. One successful scan does not prove the pipeline is safe when messages arrive late or processes crash mid-flight.
 
-## 9. Liên kết yêu cầu với rủi ro và kiến trúc
+## 9. Linking requirements to risks and architecture
 
-| Rủi ro hoặc mục tiêu | Yêu cầu liên quan | Quyết định kiến trúc | Bằng chứng |
+| Risk or objective | Related requirements | Architectural decision | Evidence |
 |---|---|---|---|
-| R-FILE-04: Công bố nội dung chưa đạt | SEC-CI-01, 04, 11 | Kho riêng và cổng sử dụng kiểm tra trạng thái, quyền | T10, T16, T17 |
-| Giả mạo định dạng hoặc che tính năng | SEC-CI-02, 03, 06 | Nhận diện, parser và kiểm tra nội dung nhiều lớp | T02, T03, T04, T07 |
-| Parser làm cạn tài nguyên | SEC-CI-07, 08, 09 | Sandbox, cận theo job và backpressure | T06, T08, T14, T15, T18 |
-| Scan A nhưng phục vụ B | SEC-CI-05, 12 | Phiên bản bất biến, digest và job binding | T11, T12 và đối chiếu byte |
-| Chỉ kiểm tra preview nhưng cho tải gốc | SEC-CI-10 | Artifact riêng và policy truy cập riêng | T13 |
-| Công cụ hoặc policy thay đổi làm verdict cũ không còn phù hợp | SEC-CI-06, 13 | Freshness, phiên bản và kế hoạch kiểm tra lại | T09 và thử thay đổi policy |
-| Không điều tra được quyết định | SEC-CI-14 | Record có cấu trúc, quyền truy cập và retention | Đối chiếu chuỗi upload tới download |
+| R-FILE-04: Publishing unapproved content | SEC-CI-01, 04, 11 | Private store and usage gate checking state and permission | T10, T16, T17 |
+| Format spoofing or hidden features | SEC-CI-02, 03, 06 | Multi-layer identification, parser, and content checks | T02, T03, T04, T07 |
+| Parser resource exhaustion | SEC-CI-07, 08, 09 | Sandbox, per-job caps, and backpressure | T06, T08, T14, T15, T18 |
+| Scan A but serve B | SEC-CI-05, 12 | Immutable versions, digests, and job binding | T11, T12 and byte comparison |
+| Scan preview only, serve original | SEC-CI-10 | Separate artifact and separate access policy | T13 |
+| Tool/policy change invalidates old verdict | SEC-CI-06, 13 | Freshness, versioning, and re-inspection plan | T09 and policy-change test |
+| Uninvestigable decisions | SEC-CI-14 | Structured records, access control, and retention | Upload-to-download chain audit |
 
-Thay parser, thêm một loại tệp, thêm preview hoặc mở kênh nhập mới đều có thể thay đổi ranh giới an toàn. Trong vòng đời phát triển, cần đánh giá lại các yêu cầu liên quan và chạy lại ca kiểm chứng chịu ảnh hưởng.
+Changing parsers, adding a file type, adding previews, or opening a new ingestion channel can all alter security boundaries. Across the development lifecycle, re-evaluate related requirements and re-run affected verification cases.
 
-## 10. Logging, dữ liệu và vận hành
+## 10. Logging, data, and operations
 
-Log nên có upload reference, tenant reference được kiểm soát, object version, policy, profile, outcome, reason code, thời gian và mức tài nguyên sử dụng. Không đưa nội dung tệp, password mở tệp, credential hoặc payload nhạy cảm dư thừa vào log.
+Logs should contain upload reference, controlled tenant reference, object version, policy, profile, outcome, reason code, duration, and resource usage. Never log file contents, file passwords, credentials, or excess sensitive payloads.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số upload theo trạng thái, loại nội dung và nhóm reason code.
-- Độ trễ nhận tới quyết định, thời gian chờ queue và tuổi upload lâu nhất.
-- Timeout, lỗi parser, lỗi công cụ và profile không đủ độ mới.
-- CPU, bộ nhớ, byte tạm, dung lượng cách ly và số worker.
-- Số kết quả không khớp phiên bản hoặc job bị từ chối.
-- Số lần tải nội dung chưa được phép bị chặn và số tài nguyên bị thu hồi.
+- Upload counts by state, content type, and reason-code group.
+- Reception-to-decision latency, queue wait time, and oldest pending upload age.
+- Timeouts, parser errors, tool failures, and insufficient-freshness profiles.
+- CPU, memory, temporary bytes, quarantine size, and worker count.
+- Version-mismatch or rejected-job verdicts.
+- Blocked unauthorized download attempts and reclaimed resources.
 
-Dùng các nhãn có tập giá trị được kiểm soát. Không gắn filename, digest hoặc upload ID làm nhãn metric không giới hạn; thông tin tương quan chi tiết nên ở hệ thống log được phân quyền.
+Use controlled-cardinality labels. Never attach filenames, digests, or upload IDs as unbounded metric labels; detailed correlation belongs in access-controlled logging systems.
 
-### 10.1. Chính sách dữ liệu
+### 10.1. Data policy
 
-Tệp cách ly có thể chứa dữ liệu nhạy cảm như tệp được chấp nhận. Cần chốt nơi xử lý, quyền đọc, thời hạn giữ tệp bị từ chối, dữ liệu tạm và điều kiện xóa.
+Quarantined files can contain sensitive data just like accepted files. Lock down processing location, read rights, retention for rejected files, temp data, and deletion conditions.
 
-Nếu dùng dịch vụ kiểm tra bên ngoài, phải xác định nội dung nào được gửi, ai được phép chọn dịch vụ, thời gian giữ và cách kiểm soát truy cập. Không tự gửi tệp nhạy cảm tới một nơi chỉ vì công cụ đó thuận tiện.
+If external inspection services are used, specify which content may be sent, who can select the service, retention times, and access controls. Never send sensitive files somewhere simply because a tool is convenient.
 
-Phân biệt quyền điều tra tệp cách ly với quyền tải tệp trong sản phẩm. Một ngoại lệ vận hành phải có chủ thể, phạm vi và audit; không sửa một cờ trạng thái để biến tệp chưa kết luận thành đã đạt mà thiếu policy.
+Distinguish investigative permissions on quarantined files from product file-download rights. Operational exceptions require an actor, scope, and audit; never flip a status flag to turn an inconclusive file into passing without policy.
 
-### 10.2. Thay đổi verdict và cách phục vụ
+### 10.2. Verdict changes and serving behavior
 
-Khi có phát hiện mới, cần xác định tệp nào bị cách ly lại, cách thu hồi truy cập và phạm vi người dùng cần được xử lý theo quy trình. Việc đánh dấu trong database phải đi cùng thực thi ở những điểm còn có thể phục vụ dữ liệu.
+When new detections arise, identify affected files for re-quarantine, how access is revoked, and the scope of users to handle per process. Database flags must be accompanied by enforcement wherever data can still be served.
 
-Cổng tải nên dùng `Content-Type` do server xác định, chế độ `Content-Disposition` phù hợp và các kiểm soát như `X-Content-Type-Options: nosniff` khi áp dụng. Với nội dung có rủi ro khi hiển thị, cân nhắc nguồn phục vụ và ngữ cảnh trình duyệt theo thiết kế. Các header này là lớp bổ sung, không thay thế inspection hoặc phân quyền.
+Download gates should send server-determined `Content-Type`, appropriate `Content-Disposition`, and controls like `X-Content-Type-Options: nosniff` where applicable. For display-risk content, consider serving origin and browser context per design. These headers are an extra layer, not a replacement for inspection or authorization.
 
-Không nhất thiết parse lại toàn bộ tệp trong mỗi lần tải. Có thể kiểm tra record tin cậy và binding artifact tại cổng, trong khi việc scan hoặc kiểm tra lại diễn ra theo policy. Nếu cache quyết định, phải nêu thời hạn và hành vi khi tài nguyên bị thu hồi.
+Re-parsing the entire file on every download is unnecessary. Gates can verify trusted records and artifact bindings while scanning or re-inspection runs per policy. If decisions are cached, define TTL and behavior when resources are revoked.
 
-## 11. Các lỗi đặc tả thường gặp
+## 11. Common specification flaws
 
-| Phát biểu | Điểm thiếu | Cách viết rõ hơn |
+| Statement | Missing element | Clearer phrasing |
 |---|---|---|
-| “Chỉ nhận file PDF” | Chưa biết xác định từ tên hay byte, có cho mã hóa hoặc tệp nhúng không | Nêu biến thể, parser, cấu trúc và tính năng cho phép |
-| “Magic bytes đúng là đạt” | Không chứng minh toàn bộ tệp hợp lệ | Kết hợp nhận diện và xác thực theo định dạng |
-| “Antivirus không báo gì là an toàn” | Có thể chưa quét được hoặc ngoài khả năng phát hiện | Phân biệt kết quả, lỗi và giới hạn của profile |
-| “Upload xong thì trả link ngay” | Có thể công bố trước kiểm tra | Tách nhận upload khỏi quyền sử dụng |
-| “Scan theo object key là đủ” | Byte có thể bị thay dưới cùng key | Ràng buộc với phiên bản bất biến và digest tin cậy |
-| “Preview sạch nên bản gốc được tải” | Hai artifact khác nhau | Quyết định riêng cho artifact được phục vụ |
-| “Tệp nhỏ thì không gây quá tải” | Chi phí mở rộng có thể rất lớn | Cận theo cấu trúc, tài nguyên và thời gian |
-| “Scanner lỗi thì cho qua để giữ availability” | Biến sự cố kiểm soát thành đường công bố | Chọn rõ cách ly, từ chối hoặc ngoại lệ có phạm vi |
-| “Đổi trạng thái là đã thu hồi mọi link” | Link hoặc cache có thể còn hiệu lực | Nêu cơ chế và cận thu hồi thực tế |
-| “Đã có scan cho endpoint upload” | Import và job khác vẫn nhận cùng nội dung | Kiểm soát mọi kênh nhập và cổng sử dụng tương ứng |
+| "Accept only PDF files" | Unclear if checked by name or bytes, or if encryption/embedded files allowed | Specify variants, parser, structure, and allowed features |
+| "Valid magic bytes means pass" | Does not prove entire file valid | Combine identification and format-specific validation |
+| "Antivirus clean means safe" | May be unscanned or outside detection scope | Distinguish outcomes, errors, and profile limits |
+| "Return link right after upload finishes" | May publish before inspection | Separate upload reception from usage rights |
+| "Scanning by object key is enough" | Bytes can change under same key | Bind to immutable version and trusted digest |
+| "Preview is clean so original can download" | Two distinct artifacts | Separate decision for served artifact |
+| "Small files cannot overload" | Expansion cost can be massive | Cap by structure, resources, and duration |
+| "On scanner error, pass to keep availability" | Turns control outage into publication path | Explicitly choose quarantine, rejection, or scoped exception |
+| "Changing state revokes all links" | Links or caches may remain valid | State real revocation mechanism and bounds |
+| "Upload endpoint already has scanning" | Imports and other jobs receive same content | Control all ingestion channels and corresponding usage gates |
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-Bạn xây dựng cổng nộp hồ sơ nhận ảnh và tài liệu PDF. Hãy viết tập yêu cầu gồm:
+You are building an application-submission portal accepting images and PDF documents. Write a requirement set covering:
 
-1. Tác nhân, nguồn tệp và rủi ro đối với người nhận, parser và dữ liệu nhạy cảm.
-2. Allowlist định dạng, biến thể và tính năng bị cấm.
-3. Các cận byte, cấu trúc, CPU, bộ nhớ, thời gian và hàng đợi.
-4. Vòng đời từ nhận dữ liệu tới được phép tải, gồm lỗi và retry.
-5. Cách ràng buộc verdict với byte bất biến và đầu ra preview.
-6. Quyền truy cập trước kiểm tra, sau chấp nhận và sau thu hồi.
-7. Một ca giả mạo định dạng, một ca timeout, một ca đổi phiên bản và một ca truy cập chéo tenant.
-8. Chuỗi truy vết từ rủi ro tới yêu cầu, quyết định kiến trúc và bằng chứng.
+1. Actors, file sources, and risks to recipients, parsers, and sensitive data.
+2. Format, variant, and forbidden-feature allowlists.
+3. Byte, structure, CPU, memory, time, and queue caps.
+4. Lifecycle from data reception to download authorization, including failures and retries.
+5. How verdicts bind to immutable bytes and preview outputs.
+6. Access permissions before inspection, after acceptance, and after revocation.
+7. One format-spoofing case, one timeout case, one version-swap case, and one cross-tenant access case.
+8. Traceability chain from risk to requirements, architectural decisions, and evidence.
 
-Tự kiểm tra: **Hệ thống có chứng minh được chính phiên bản được phục vụ đã đạt các kiểm tra bắt buộc, và có ngăn sử dụng khi chưa có kết luận tin cậy không?** Nếu chỉ biết một job scan từng chạy, yêu cầu vẫn còn thiếu.
+Self-check: **Can the system prove that the exact version served passed mandatory checks, and prevent use when no trusted conclusion exists?** If you only know a scan job once ran, the requirements are still incomplete.

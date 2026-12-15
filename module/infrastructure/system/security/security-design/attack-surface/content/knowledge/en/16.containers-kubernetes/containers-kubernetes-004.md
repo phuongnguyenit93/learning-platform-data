@@ -1,16 +1,16 @@
-# Container network: bề mặt tấn công của mạng container và Kubernetes
+# Container network: attack surface of container and Kubernetes networking
 
-**Container network** là tập hợp cơ chế kết nối, phân giải tên, định tuyến và kiểm soát lưu lượng giữa container, pod, node, service, workload và hệ thống bên ngoài. Mạng container cho phép các thành phần trao đổi dữ liệu mà không cần gắn trực tiếp từng ứng dụng với địa chỉ IP cố định. Trong môi trường Kubernetes, mạng pod, CNI, Service, Ingress/Gateway, DNS và NetworkPolicy phối hợp để đưa request đến đúng workload.
+**Container network** is the set of mechanisms for connectivity, name resolution, routing, and traffic control across containers, pods, nodes, services, workloads, and external systems. Container networking enables components to exchange data without tightly binding each application to a fixed IP address. In Kubernetes environments, pod networking, CNI, Services, Ingress/Gateway, DNS, and NetworkPolicy work together to route requests to the right workloads.
 
-Mạng container đồng thời tạo ra nhiều đường truy cập có thể bị lạm dụng. Một pod bị xâm phạm có thể dò tìm service nội bộ, gọi API quản trị, truy cập database hoặc kết nối ra Internet nếu egress quá rộng. Một cổng container có thể vô tình được publish trên mọi interface của node; một Service hoặc Ingress có thể công bố endpoint ra ngoài dự kiến; DNS nội bộ có thể làm lộ topology; một workload có quyền hostNetwork hoặc hostPort có thể làm suy yếu ranh giới giữa pod và node.
+Container networking simultaneously introduces multiple access paths that can be abused. A compromised pod can probe internal services, call administrative APIs, access databases, or connect out to the Internet if egress is overly permissive. A container port can accidentally be published on every node interface; a Service or Ingress can expose an endpoint wider than intended; internal DNS can disclose topology; and a workload with `hostNetwork` or `hostPort` privileges can weaken the boundary between pod and node.
 
-Trong quản lý attack surface, cần kiểm kê cả **đường vào (ingress)**, **đường ra (egress)** và **lưu lượng ngang (east-west)**. Phải xác định ai có thể kết nối đến workload, workload được gọi đích nào, network policy được thực thi ở đâu, danh tính của peer được xác minh ra sao và những đường nào có thể bỏ qua gateway hoặc lớp phân đoạn. Mạng riêng hoặc namespace riêng không tự động tạo ra ranh giới tin cậy; cần kết hợp network control, workload identity, authorization, mã hóa và quyền tối thiểu.
+In attack surface management, it is necessary to inventory **ingress**, **egress**, and **east-west** traffic. Determine who can connect to a workload, which destinations the workload can call, where network policies are enforced, how peer identities are verified, and which paths can bypass gateways or segmentation layers. A private network or separate namespace does not automatically create a trust boundary; network controls, workload identity, authorization, encryption, and least privilege must be combined.
 
-## Container network hoạt động như thế nào?
+## How does container networking work?
 
-Container thường dùng network namespace để có giao diện mạng, địa chỉ IP, bảng định tuyến và cổng riêng. Runtime hoặc nền tảng container kết nối namespace đó với mạng host hoặc mạng ảo thông qua veth pair, bridge, overlay, routing hoặc cơ chế do cloud cung cấp.
+Containers typically use a network namespace to get isolated network interfaces, IP addresses, routing tables, and ports. The runtime or container platform connects that namespace to the host network or a virtual network via veth pairs, bridges, overlays, routing, or cloud-provided mechanisms.
 
-Trong Kubernetes, mỗi pod có một network namespace dùng chung cho các container trong pod. Các container trong cùng pod thường có thể giao tiếp qua localhost và chia sẻ địa chỉ IP của pod. CNI plugin thiết lập kết nối mạng cho pod và có thể cung cấp routing, overlay, IPAM, NetworkPolicy hoặc các khả năng mở rộng khác. Kubernetes Service cung cấp địa chỉ/định danh ổn định để truy cập một nhóm backend pod; dataplane của cluster chuyển tiếp traffic đến endpoint phù hợp.
+In Kubernetes, each pod has a network namespace shared by the containers inside the pod. Containers in the same pod can generally communicate over `localhost` and share the pod IP address. The CNI plugin establishes pod network connectivity and may provide routing, overlay, IPAM, `NetworkPolicy`, or extended capabilities. A Kubernetes Service provides a stable address/identifier to reach a group of backend pods; the cluster dataplane forwards traffic to eligible endpoints.
 
 ~~~mermaid
 flowchart TB
@@ -30,32 +30,32 @@ flowchart TB
     OBS[Flow logs / network telemetry] -. observe .-> CNI
 ~~~
 
-Sơ đồ là mô hình khái quát. Từng nền tảng có thể dùng bridge, routing thuần, VXLAN/Geneve overlay, cloud VPC-native networking, eBPF dataplane, kube-proxy hoặc service mesh. Khi đánh giá, cần xác minh cấu hình thực tế và nơi policy được áp dụng thay vì suy luận chỉ từ kiến trúc logic.
+This diagram is a generalized model. Specific platforms may use bridges, native routing, VXLAN/Geneve overlays, cloud VPC-native networking, an eBPF dataplane, kube-proxy, or a service mesh. When assessing, verify the actual configuration and where policies are enforced rather than inferring solely from logical architecture.
 
-## Các lớp mạng cần kiểm kê
+## Network layers to inventory
 
-| Lớp | Chức năng | Câu hỏi bảo mật |
+| Layer | Function | Security questions |
 |---|---|---|
-| Container network namespace | Cô lập interface, route và port của container | Container có chia sẻ network namespace với host hoặc container khác không? |
-| Pod network | Cung cấp IP và kết nối cho các container trong pod | Pod nào có thể gọi pod nào? Có hostNetwork hoặc hostPort không? |
-| CNI plugin | Kết nối pod với mạng cluster và có thể thực thi policy | CNI nào được dùng, phiên bản nào và có hỗ trợ NetworkPolicy không? |
-| Node network | Kết nối workload với interface, route và firewall của node | Pod có thể truy cập dịch vụ host hoặc node khác không? |
-| Kubernetes Service | Địa chỉ ổn định và định tuyến đến backend | Service type, selector và EndpointSlice có đúng không? |
-| Ingress / Gateway | Nhận traffic vào cluster và định tuyến HTTP/TCP | Host, path, TLS, authentication và upstream có bị mở rộng không? |
-| Cluster DNS | Phân giải tên Service và endpoint | Ai có thể truy vấn, thay đổi record hoặc lợi dụng DNS để dò topology? |
-| NetworkPolicy / firewall | Giới hạn ingress và egress | Policy có được CNI thực thi và có bị bypass không? |
-| Service mesh | Proxy, mTLS, routing và L7 authorization | Có đường trực tiếp bỏ qua sidecar hoặc mesh gateway không? |
-| Cloud network | VPC/VNet, subnet, route, security group và private endpoint | Cluster có đường đến metadata, control plane hoặc mạng khác không? |
+| Container network namespace | Isolates container interfaces, routes, and ports | Does the container share a network namespace with the host or another container? |
+| Pod network | Provides IPs and connectivity for containers in a pod | Which pods can call which pods? Are `hostNetwork` or `hostPort` used? |
+| CNI plugin | Connects pods to the cluster network and can enforce policy | Which CNI is used, at what version, and does it support `NetworkPolicy`? |
+| Node network | Connects workloads to node interfaces, routes, and firewalls | Can a pod reach host services or other nodes? |
+| Kubernetes Service | Stable address and routing to backends | Are Service type, selector, and `EndpointSlice` accurate? |
+| Ingress / Gateway | Receives traffic into the cluster and routes HTTP/TCP | Are host, path, TLS, authentication, and upstream overly broad? |
+| Cluster DNS | Resolves Service names and endpoints | Who can query, alter records, or abuse DNS to map topology? |
+| NetworkPolicy / firewall | Restricts ingress and egress | Is the policy enforced by CNI and can it be bypassed? |
+| Service mesh | Proxy, mTLS, routing, and L7 authorization | Are there direct paths bypassing the sidecar or mesh gateway? |
+| Cloud network | VPC/VNet, subnets, routes, security groups, and private endpoints | Does the cluster have paths to metadata, control plane, or other networks? |
 
-Một kiểm kê chỉ ghi Service và Ingress là chưa đủ. Cần biết cả địa chỉ node, pod CIDR, service CIDR, route, NAT, endpoint riêng, network attachment bổ sung, host networking và các thành phần có thể tạo kết nối trực tiếp.
+An inventory that lists only Services and Ingresses is incomplete. It must also capture node addresses, pod CIDRs, service CIDRs, routes, NAT, private endpoints, additional network attachments, host networking, and components capable of creating direct connections.
 
-## Mô hình ingress, egress và east-west
+## Ingress, egress, and east-west model
 
-Ba hướng lưu lượng giúp phân loại đường tấn công:
+Three traffic directions help categorize attack paths:
 
-- **North-south ingress:** request đi từ Internet, mạng đối tác hoặc người dùng nội bộ vào cluster/workload.
-- **North-south egress:** request từ workload đi ra Internet, SaaS, API đối tác hoặc mạng on-premises.
-- **East-west:** request giữa pod, service, namespace, node hoặc cluster với nhau.
+- **North-south ingress:** requests traveling from the Internet, partner networks, or internal users into the cluster/workload.
+- **North-south egress:** requests leaving the workload toward the Internet, SaaS, partner APIs, or on-premises networks.
+- **East-west:** requests between pods, services, namespaces, nodes, or clusters.
 
 ~~~mermaid
 flowchart LR
@@ -68,94 +68,94 @@ flowchart LR
     ADMIN[Admin network] -->|Restricted ingress| CONTROL[Management endpoints]
 ~~~
 
-Mỗi hướng cần policy riêng. Ingress policy xác định ai được gửi request vào workload; egress policy xác định đích workload có thể gọi; east-west policy giới hạn service dependency. Chỉ bảo vệ ingress không ngăn pod bị xâm phạm gọi dữ liệu hoặc dịch vụ nhạy cảm ở bên trong cluster.
+Each direction requires its own policy. Ingress policy defines who may send requests into a workload; egress policy defines which destinations a workload may call; east-west policy restricts service dependencies. Protecting only ingress does not prevent a compromised pod from calling sensitive internal data or services inside the cluster.
 
-## Docker và container runtime networking
+## Docker and container runtime networking
 
-Các runtime container thường cung cấp nhiều kiểu network:
+Container runtimes typically offer multiple network modes:
 
-| Kiểu mạng | Đặc điểm | Rủi ro cần xem xét |
+| Network type | Characteristics | Risks to consider |
 |---|---|---|
-| Bridge | Container kết nối qua bridge ảo trên host | Container cùng network có thể giao tiếp; port publish có thể mở ra host interface |
-| User-defined bridge | Bridge riêng do người vận hành tạo, có DNS nội bộ theo runtime | Thành viên network có thể truy cập lẫn nhau; cần tách nhóm ứng dụng |
-| Host network | Container dùng network namespace của host | Cô lập mạng suy giảm; port và interface của host có thể bị tác động |
-| Overlay | Kết nối container qua nhiều host | Cần bảo vệ control plane, encryption và policy giữa các node |
-| Macvlan / ipvlan | Container có kết nối gần như thiết bị mạng riêng | Tăng khả năng tiếp cận mạng vật lý/VLAN; cần kiểm soát switch, IPAM và ACL |
-| None | Không thiết lập kết nối mạng thông thường | Vẫn cần xem xét socket, volume hoặc kênh IPC khác |
+| Bridge | Containers connect through a virtual bridge on the host | Containers on the same network can communicate; published ports can open on host interfaces |
+| User-defined bridge | Dedicated bridge created by operators with runtime internal DNS | Network members can access each other; separate application groups |
+| Host network | Container uses the host's network namespace | Network isolation weakens; host ports and interfaces can be affected |
+| Overlay | Connects containers across multiple hosts | Must protect control plane, encryption, and inter-node policy |
+| Macvlan / ipvlan | Containers have connectivity resembling physical network devices | Increases reachability to physical network/VLAN; control switch, IPAM, and ACLs |
+| None | No standard network connectivity configured | Still check sockets, volumes, or other IPC channels |
 
-### Publish port và exposure trên host
+### Port publishing and host exposure
 
-Trong Docker, chỉ thị `EXPOSE` trong image chủ yếu là metadata mô tả cổng ứng dụng; nó không tự tạo firewall rule hoặc công bố cổng ra ngoài. Việc publish port bằng `-p` hoặc cấu hình tương đương tạo ánh xạ từ host đến container. Nếu không chỉ định địa chỉ bind, runtime thường publish trên các interface của host theo mặc định. Khi chỉ cần truy cập từ máy host, có thể bind vào loopback, ví dụ:
+In Docker, the `EXPOSE` instruction in an image is mainly metadata describing application ports; it does not create firewall rules or publish ports externally. Publishing ports with `-p` or equivalent configuration maps from the host to the container. If no bind address is specified, runtimes often publish on host interfaces by default. When access is needed only from the host machine, bind to loopback, for example:
 
 ~~~bash
 docker run -p 127.0.0.1:8080:80 example/web
 ~~~
 
-Đây chỉ là ví dụ cấu hình; cần xác minh hành vi trên phiên bản runtime, firewall, IPv4/IPv6 và nền tảng triển khai thực tế. Không coi việc không có public IP của container là bằng chứng cổng không thể tiếp cận: cổng host, reverse proxy, port forwarding hoặc route nội bộ vẫn có thể tạo đường vào.
+This is only a configuration example; verify behavior on the actual runtime version, firewall, IPv4/IPv6 stack, and deployment platform. Do not treat the absence of a public container IP as proof a port is unreachable: host ports, reverse proxies, port forwarding, or internal routes can still create an entry path.
 
-### Host network và quyền host
+### Host networking and host privileges
 
-Container dùng host network có thể bỏ qua một số ranh giới network namespace. Kết hợp với privileged mode, hostPath mount hoặc quyền Linux capabilities rộng, workload có thể tiếp cận tài nguyên host với mức độ lớn hơn thiết kế thông thường. Cần hạn chế host networking/hostPort theo nhu cầu rõ ràng, tách workload đặc quyền và ghi nhận ngoại lệ trong inventory.
+Containers using host networking can bypass several network namespace boundaries. Combined with privileged mode, `hostPath` mounts, or broad Linux capabilities, a workload can reach host resources to a far greater extent than standard designs. Restrict host networking/`hostPort` to explicit needs, isolate privileged workloads, and record exceptions in inventory.
 
-## Kubernetes pod networking và CNI
+## Kubernetes pod networking and CNI
 
-Kubernetes yêu cầu pod có thể giao tiếp theo mô hình mạng của cluster; chi tiết thực hiện do CNI plugin và cấu hình cluster quyết định. CNI thường chịu trách nhiệm cấp IP, kết nối pod, route và có thể thực thi policy.
+Kubernetes requires pods to be able to communicate under the cluster networking model; implementation details are determined by the CNI plugin and cluster configuration. CNI is typically responsible for IP allocation, pod connectivity, routing, and potentially policy enforcement.
 
-Các câu hỏi cần xác minh:
+Questions to verify:
 
-- CNI plugin và phiên bản đang chạy là gì?
-- Pod IP được cấp từ pod CIDR hay tích hợp trực tiếp với VPC/VNet?
-- Traffic pod-to-pod đi qua overlay hay routing thuần?
-- Node-to-pod và pod-to-node được kiểm soát ra sao?
-- NetworkPolicy được hỗ trợ ở mức nào và có thực sự được enforce?
-- Có nhiều network attachment, Multus hoặc secondary interface không?
-- IPv4, IPv6 hoặc dual-stack có được bật không?
-- MTU, fragmentation và routing có thể ảnh hưởng đến TLS hoặc tunnel không?
-- Có traffic nào đi qua host network hoặc interface ngoài policy thông thường không?
+- Which CNI plugin and version are running?
+- Are pod IPs allocated from a pod CIDR or directly integrated with VPC/VNet?
+- Does pod-to-pod traffic traverse an overlay or native routing?
+- How are node-to-pod and pod-to-node flows controlled?
+- To what extent is `NetworkPolicy` supported and is it actually enforced?
+- Are multiple network attachments, Multus, or secondary interfaces present?
+- Are IPv4, IPv6, or dual-stack enabled?
+- Can MTU, fragmentation, and routing affect TLS or tunnels?
+- Does any traffic flow over host networks or interfaces outside normal policies?
 
-Không phải mọi CNI đều triển khai mọi tính năng giống nhau. Kubernetes NetworkPolicy API định nghĩa một tập hành vi chuẩn, nhưng enforcement phụ thuộc plugin. Một số CNI có thêm policy cho FQDN, node, host endpoint hoặc L7; đó là khả năng riêng của implementation và cần được ghi rõ.
+Not all CNIs implement all features identically. The Kubernetes `NetworkPolicy` API defines a standard set of behaviors, but enforcement depends on the plugin. Some CNIs add policies for FQDNs, nodes, host endpoints, or L7; those are implementation-specific capabilities and should be explicitly documented.
 
-## Kubernetes Service và các kiểu công bố
+## Kubernetes Services and publication types
 
-Service cung cấp một điểm truy cập ổn định đến nhóm pod. Cần kiểm kê loại Service, selector, port, targetPort, endpoint và nguồn có thể truy cập.
+A Service provides a stable access point to a group of pods. Inventory Service types, selectors, ports, `targetPort`, endpoints, and reachable sources.
 
-| Service type / cơ chế | Mục đích | Rủi ro cần kiểm soát |
+| Service type / mechanism | Purpose | Risks to control |
 |---|---|---|
-| ClusterIP | Truy cập nội bộ cluster qua virtual IP/DNS | Nhiều pod trong cluster có thể truy cập nếu không có policy |
-| NodePort | Mở cổng trên node để chuyển traffic vào Service | Có thể tiếp cận từ mạng node hoặc bên ngoài nếu firewall cho phép |
-| LoadBalancer | Cấp load balancer bên ngoài hoặc nội bộ tùy cloud | Có thể tạo public exposure ngoài dự kiến |
-| ExternalName | Ánh xạ tên Service sang hostname DNS khác | Có thể tạo đường đến đích bên ngoài hoặc gây nhầm lẫn trust boundary |
-| Headless Service | Trả DNS record cho endpoint thay vì virtual IP | Lộ endpoint pod và thay đổi topology khi pod scale |
-| Ingress / Gateway | Định tuyến HTTP(S) hoặc giao thức được hỗ trợ vào service | Host/path rule, TLS, auth, default backend và controller exposure |
+| ClusterIP | Internal cluster access via virtual IP/DNS | Many pods in the cluster can access if no policy exists |
+| NodePort | Opens a port on nodes to forward traffic to the Service | Reachable from the node network or externally if permitted by firewall |
+| LoadBalancer | Provisions an external or internal cloud load balancer | Can create unintended public exposure |
+| ExternalName | Maps Service name to an external DNS hostname | Can create paths to external targets or cause trust boundary confusion |
+| Headless Service | Returns DNS records for endpoints instead of a virtual IP | Exposes pod endpoints and alters topology as pods scale |
+| Ingress / Gateway | Routes HTTP(S) or supported protocols to services | Host/path rules, TLS, auth, default backend, and controller exposure |
 
-ClusterIP không có nghĩa chỉ workload được phép gọi mới có thể kết nối; mặc định mạng pod có thể khá mở nếu không có policy. NodePort hoặc LoadBalancer không nhất thiết public trong mọi cấu hình, nhưng cần đối chiếu địa chỉ bind, firewall, subnet và loại load balancer thực tế.
+`ClusterIP` does not mean only authorized workloads can connect; by default, pod networking can be quite open without policy. `NodePort` or `LoadBalancer` is not necessarily public in every configuration, so verify actual bind addresses, firewalls, subnets, and load balancer schemes.
 
-### Selector và EndpointSlice
+### Selectors and EndpointSlices
 
-Service selector xác định pod backend; EndpointSlice phản ánh endpoint được định tuyến. Selector quá rộng có thể đưa pod không liên quan vào pool; selector sai hoặc label bị sửa có thể chuyển traffic đến workload khác. Cần kiểm soát quyền sửa label, Service, EndpointSlice và admission policy; theo dõi endpoint bất thường hoặc endpoint không còn owner.
+Service selectors determine backend pods; `EndpointSlice` reflects routed endpoints. Overly broad selectors can pull unrelated pods into the pool; misconfigured selectors or modified labels can redirect traffic to another workload. Control permissions to modify labels, Services, `EndpointSlice`, and admission policies; monitor for anomalous endpoints or ownerless endpoints.
 
-## Ingress, Gateway và TLS termination
+## Ingress, Gateway, and TLS termination
 
-Ingress controller hoặc Gateway API thường là cửa vào HTTP(S) của cluster. Nó có thể thực hiện TLS termination, host/path routing, authentication integration, rate limit và chuyển tiếp đến Service. Cần kiểm kê:
+An Ingress controller or Gateway API is typically the HTTP(S) front door of a cluster. It can perform TLS termination, host/path routing, authentication integration, rate limiting, and forwarding to Services. Inventory:
 
-- Load balancer phía trước và loại public/internal.
-- IngressClass/GatewayClass, controller và namespace quản lý.
-- Hostname, wildcard host, path rule, listener và backend service.
-- TLS certificate, secret reference, SNI và quy trình rotation.
-- Authentication, authorization, rate limit và request size limit.
-- Redirect, rewrite, forwarded header và trust proxy configuration.
-- Default backend, status endpoint, admin port và metrics endpoint.
-- Đường kết nối trực tiếp đến Service hoặc pod bỏ qua ingress.
+- Front-end load balancers and public/internal scheme.
+- `IngressClass`/`GatewayClass`, controllers, and managing namespaces.
+- Hostnames, wildcard hosts, path rules, listeners, and backend services.
+- TLS certificates, secret references, SNI, and rotation procedures.
+- Authentication, authorization, rate limits, and request size limits.
+- Redirects, rewrites, forwarded headers, and trusted proxy configurations.
+- Default backends, status endpoints, admin ports, and metrics endpoints.
+- Direct connection paths to Services or pods bypassing ingress.
 
-Không nên tin header như `X-Forwarded-For`, `X-Forwarded-Proto` hoặc identity header từ bất kỳ client nào. Chỉ chấp nhận header do proxy tin cậy đặt lại, đồng thời bảo đảm backend không thể bị gọi trực tiếp để giả mạo header. TLS kết thúc tại load balancer không tự bảo vệ đoạn từ load balancer đến ingress hoặc backend; cần đánh giá mã hóa ở từng hop.
+Do not trust headers such as `X-Forwarded-For`, `X-Forwarded-Proto`, or identity headers from arbitrary clients. Accept headers only as reset by trusted proxies, and ensure backends cannot be called directly to spoof headers. TLS termination at the load balancer does not automatically protect the leg from load balancer to ingress or backend; evaluate encryption at every hop.
 
 ## Kubernetes NetworkPolicy
 
-NetworkPolicy giới hạn lưu lượng đến và đi từ pod dựa trên selector, namespace, IP block và port/protocol. Policy được khai báo qua Kubernetes API, nhưng chỉ có hiệu lực nếu CNI hỗ trợ và thực thi.
+`NetworkPolicy` restricts traffic to and from pods based on selectors, namespaces, IP blocks, and ports/protocols. Policies are declared through the Kubernetes API, but take effect only if the CNI supports and enforces them.
 
 ### Default deny
 
-Một policy chọn toàn bộ pod trong namespace và không cho phép rule ingress/egress nào sẽ cô lập cả hai hướng:
+A policy selecting all pods in a namespace and allowing no ingress/egress rules isolates both directions:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -172,11 +172,11 @@ spec:
   egress: []
 ~~~
 
-Áp dụng default deny có thể làm gián đoạn DNS, metrics, service discovery hoặc kết nối nghiệp vụ nếu chưa có allow rule tương ứng. Nên triển khai theo namespace/workload, quan sát traffic và bổ sung các luồng cần thiết trước khi mở rộng production.
+Applying default deny can disrupt DNS, metrics, service discovery, or business connections if corresponding allow rules are not yet in place. Roll out per namespace/workload, observe traffic, and add needed flows before expanding in production.
 
-### Chỉ cho phép ingress từ gateway
+### Allowing ingress only from gateway
 
-Ví dụ sau cho phép pod có label `app: orders` nhận TCP port 8080 từ pod gateway trong namespace `edge`:
+The following example allows pods labeled `app: orders` to receive TCP port 8080 from gateway pods in namespace `edge`:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -203,11 +203,11 @@ spec:
           port: 8080
 ~~~
 
-Trong cùng một peer entry, `namespaceSelector` và `podSelector` kết hợp theo điều kiện AND: pod phải thuộc namespace được chọn và có label được chọn. Nếu đặt thành hai peer entry riêng trong danh sách, chúng tạo các lựa chọn OR. Label namespace và label pod cần được quản lý để caller không thể tự gắn nhãn nhằm vượt policy.
+Within a single peer entry, `namespaceSelector` and `podSelector` combine with an AND condition: the pod must belong to the selected namespace and have the selected label. Placing them as two separate peer entries in the list creates OR options. Namespace labels and pod labels must be governed so callers cannot self-assign labels to bypass policy.
 
-### Chỉ cho phép egress đến DNS và database
+### Allowing egress only to DNS and database
 
-Policy minh họa cho workload orders chỉ cho phép DNS trong namespace kube-system và TCP port 5432 đến pod database trong namespace data:
+Illustrative policy for the orders workload allowing only DNS in namespace `kube-system` and TCP port 5432 to database pods in namespace `data`:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -246,298 +246,298 @@ spec:
           port: 5432
 ~~~
 
-Ví dụ cần điều chỉnh theo label và kiến trúc DNS/CNI thực tế. CoreDNS có thể dùng label khác, chạy nhiều replica hoặc có đường truy cập khác. NetworkPolicy chuẩn không cung cấp allowlist FQDN portable; rule theo IP có thể khó duy trì khi địa chỉ đích thay đổi. Nếu cần kiểm soát egress theo domain, dùng egress proxy/gateway hoặc tính năng riêng của CNI đã được xác minh.
+Adjust this example to match actual cluster DNS/CNI labels and architecture. CoreDNS may use different labels, run multiple replicas, or have different access paths. Standard `NetworkPolicy` does not provide a portable FQDN allowlist; IP-based rules can be hard to maintain when destination addresses change. If domain-based egress control is needed, use an egress proxy/gateway or a verified CNI-specific feature.
 
-### Cách các NetworkPolicy kết hợp
+### How NetworkPolicies combine
 
-Đối với một pod đã bị cô lập theo một hướng, lưu lượng được cho phép là hợp của các rule cho phép từ mọi policy chọn pod đó theo hướng tương ứng. Một policy bổ sung có thể mở thêm traffic; nó không nhất thiết ghi đè policy trước. Ingress và egress được xét độc lập. Cần review toàn bộ policy áp dụng cho pod, namespace label, pod label và các rule IP block.
+For a pod isolated in a given direction, allowed traffic is the union of allow rules from all policies selecting that pod in that direction. An additional policy can open more traffic; it does not necessarily override a previous policy. Ingress and egress are evaluated independently. Review all policies applying to a pod, namespace labels, pod labels, and IP block rules.
 
-NetworkPolicy chuẩn chủ yếu kiểm soát L3/L4. Nó không thay thế authentication, TLS, authorization ở ứng dụng hoặc policy L7. Hành vi với hostNetwork, node traffic, service NAT, external IP và traffic qua proxy phụ thuộc implementation; cần kiểm thử bằng CNI thực tế.
+Standard `NetworkPolicy` primarily controls L3/L4. It does not replace authentication, TLS, application-layer authorization, or L7 policies. Behavior with `hostNetwork`, node traffic, service NAT, external IPs, and proxied traffic depends on implementation; test with the actual CNI.
 
-## DNS và service discovery
+## DNS and service discovery
 
-DNS trong cluster giúp workload tìm Service theo tên. Nó cũng có thể tiết lộ tên namespace, service, endpoint hoặc cấu trúc môi trường cho workload có quyền truy vấn. DNS là một phần của bề mặt mạng và cần được quản lý như dịch vụ hạ tầng.
+Cluster DNS lets workloads locate Services by name. It can also disclose namespace names, services, endpoints, or environment structure to workloads permitted to query it. DNS is part of the network surface and must be managed as an infrastructure service.
 
-Các điểm cần xem xét:
+Points to consider:
 
-- Ai có thể truy vấn cluster DNS và zone nội bộ?
-- DNS record được tạo từ Service, EndpointSlice hay external integration nào?
-- Có quyền tạo Service/ExternalName hoặc thay đổi endpoint không?
-- Workload có thể gửi DNS query ra resolver ngoài không?
-- DNS egress có bị giới hạn và giám sát không?
-- Có thể dùng DNS tunneling hoặc truy vấn bất thường để chuyển dữ liệu ra ngoài không?
-- Split-horizon DNS và private zone có phân tách theo môi trường không?
-- DNS response có được bảo vệ phù hợp trên các đường kết nối nhạy cảm không?
+- Who can query cluster DNS and internal zones?
+- From which Services, `EndpointSlice`s, or external integrations are DNS records generated?
+- Who has permission to create `Service`/`ExternalName` or modify endpoints?
+- Can workloads send DNS queries to external resolvers?
+- Is DNS egress restricted and monitored?
+- Could DNS tunneling or anomalous queries be used to exfiltrate data?
+- Are split-horizon DNS and private zones separated by environment?
+- Are DNS responses adequately protected on sensitive connection paths?
 
-Không cần coi mọi truy vấn DNS nội bộ là đáng ngờ. Nên lập baseline theo workload và phát hiện volume, domain, entropy hoặc pattern khác thường. Tránh ghi toàn bộ query chứa dữ liệu cá nhân hoặc token vào log; áp dụng retention và access control cho DNS telemetry.
+Not every internal DNS query should be treated as suspicious. Establish per-workload baselines and detect anomalous volume, domains, entropy, or patterns. Avoid logging full queries containing personal data or tokens; apply retention and access control to DNS telemetry.
 
-## Egress control và bảo vệ cloud metadata
+## Egress control and protecting cloud metadata
 
-Workload thường cần gọi API bên ngoài, nhưng egress mở toàn bộ có thể cho phép malware tải payload, gửi dữ liệu ra ngoài hoặc tiếp cận endpoint nhạy cảm. Egress policy nên dựa trên dependency thực tế:
+Workloads often need to call external APIs, but wide-open egress can allow malware to fetch payloads, exfiltrate data, or reach sensitive endpoints. Egress policies should reflect actual dependencies:
 
-- Chỉ cho phép domain/IP/service cần thiết theo chức năng.
-- Dùng egress gateway hoặc proxy để kiểm soát và ghi nhận đích.
-- Giới hạn protocol và port; tránh cho workload không cần thiết mở kết nối tùy ý.
-- Chặn loopback, link-local, private network hoặc metadata endpoint khi không cần.
-- Kiểm tra redirect và DNS resolution trong ứng dụng fetch URL để giảm SSRF.
-- Tách workload có nhu cầu Internet khỏi workload xử lý dữ liệu nhạy cảm.
-- Giám sát DNS, flow logs, proxy logs và kết nối bất thường.
+- Allow only functionally required domains/IPs/services.
+- Use an egress gateway or proxy to control and log destinations.
+- Restrict protocols and ports; avoid allowing arbitrary outbound connections for unneeded workloads.
+- Block loopback, link-local, private networks, or metadata endpoints when unneeded.
+- Validate redirects and DNS resolution in URL-fetching applications to mitigate SSRF.
+- Separate workloads requiring Internet access from workloads processing sensitive data.
+- Monitor DNS, flow logs, proxy logs, and anomalous connections.
 
-Cloud metadata service có thể cung cấp credential hoặc thông tin cấu hình cho VM/node. Nếu pod bị SSRF hoặc có đường truy cập đến metadata endpoint của node, attacker có thể tìm cách lấy thông tin nhạy cảm tùy nền tảng và cấu hình. Dùng workload identity thay cho credential node dùng chung khi được hỗ trợ; giới hạn quyền node role; cấu hình metadata protection theo hướng dẫn nhà cung cấp; ngăn pod không cần thiết truy cập địa chỉ metadata qua CNI, host firewall hoặc egress proxy. Cần xác minh tương tác thực tế giữa pod network, host network và metadata endpoint, không giả định NetworkPolicy chuẩn luôn chặn được node/host traffic.
+Cloud metadata services can provide credentials or configuration information to VMs/nodes. If a pod suffers SSRF or has a network path to the node's metadata endpoint, an attacker may attempt to retrieve sensitive data depending on platform and configuration. Use workload identity instead of shared node credentials where supported; restrict node role privileges; configure metadata protection per provider guidance; and block unneeded pods from accessing metadata addresses via CNI, host firewall, or egress proxy. Verify actual interactions among pod networks, host networks, and metadata endpoints rather than assuming standard `NetworkPolicy` always blocks node/host traffic.
 
-## Service mesh và mTLS
+## Service mesh and mTLS
 
-Service mesh có thể cung cấp proxy sidecar hoặc ambient dataplane để quản lý mTLS, identity, routing, retry, telemetry và authorization giữa service. Mesh giúp áp dụng policy east-west nhất quán nhưng không tự loại bỏ mọi đường mạng.
+A service mesh can provide sidecar proxies or an ambient dataplane to manage mTLS, identity, routing, retries, telemetry, and authorization between services. A mesh helps apply east-west policy consistently, but does not automatically eliminate all network paths.
 
-Cần kiểm kê:
+Inventory:
 
-- Mesh control plane, data plane, gateway và trust domain.
-- Cách workload nhận identity và certificate.
-- Peer authentication và authorization policy.
-- TLS mode giữa sidecar, gateway và backend.
-- Có workload không được inject hoặc bypass proxy không?
-- Có cổng admin/metrics/debug của proxy được công bố không?
-- Policy có áp dụng cho traffic từ hostNetwork, node hoặc ngoài mesh không?
-- Certificate rotation, CA trust và thu hồi identity được vận hành ra sao?
+- Mesh control plane, data plane, gateways, and trust domains.
+- How workloads obtain identities and certificates.
+- Peer authentication and authorization policies.
+- TLS modes across sidecars, gateways, and backends.
+- Are there un-injected workloads or proxy bypasses?
+- Are proxy admin/metrics/debug ports exposed?
+- Do policies apply to traffic from `hostNetwork`, nodes, or outside the mesh?
+- How are certificate rotation, CA trust, and identity revocation operated?
 
-mTLS xác minh peer và mã hóa kênh; authorization policy quyết định peer được gọi operation nào. Nếu backend có thể được truy cập trực tiếp bỏ qua proxy, cần có kiểm soát ở backend hoặc network để không làm mất hiệu lực policy của mesh.
+mTLS authenticates peers and encrypts the channel; authorization policies decide which operations a peer may invoke. If backends can be reached directly bypassing the proxy, backend or network controls are needed so mesh policies are not undermined.
 
-## Host, node và pod isolation
+## Host, node, and pod isolation
 
-Ranh giới giữa container và node cần được xem xét cùng cấu hình mạng:
+Boundaries between containers and nodes must be evaluated alongside network configuration:
 
-- `hostNetwork: true` cho pod dùng network namespace của node.
-- `hostPort` mở cổng trên node để chuyển traffic đến pod.
-- `hostPath` có thể cho container truy cập file cấu hình hoặc socket trên host.
-- Privileged container và Linux capabilities rộng có thể làm suy yếu isolation.
-- DaemonSet chạy trên nhiều node có thể tạo network listener hoặc quyền truy cập diện rộng.
-- Node-local agent, CNI agent và kubelet có endpoint quản trị cần bảo vệ riêng.
+- `hostNetwork: true` puts the pod in the node's network namespace.
+- `hostPort` opens ports on the node forwarding traffic to the pod.
+- `hostPath` can grant containers access to config files or sockets on the host.
+- Privileged containers and broad Linux capabilities can weaken isolation.
+- DaemonSets running on many nodes can open network listeners or broad access.
+- Node-local agents, CNI agents, and kubelet expose management endpoints needing dedicated protection.
 
-Giảm rủi ro bằng cách tránh hostNetwork/hostPort khi không cần, không chạy container privileged tùy tiện, giới hạn capabilities, không mount host socket hoặc hostPath nhạy cảm, dùng Pod Security Standards/admission control và tách workload hệ thống khỏi workload ứng dụng. Network policy không thay thế kiểm soát runtime và quyền node.
+Reduce risk by avoiding `hostNetwork`/`hostPort` when unnecessary, avoiding arbitrary privileged containers, restricting capabilities, not mounting sensitive host sockets or `hostPath`, using Pod Security Standards/admission control, and separating system workloads from application workloads. Network policies do not replace runtime controls and node permissions.
 
 ## Cloud network integration
 
-Container network thường kết nối với mạng cloud thông qua VPC/VNet, subnet, route table, security group, firewall, NAT, private endpoint và load balancer. Những lớp này có thể bổ sung hoặc tạo ra đường bypass đối với policy trong cluster.
+Container networks typically connect to cloud networks via VPC/VNet, subnets, route tables, security groups, firewalls, NAT, private endpoints, and load balancers. These layers can complement or introduce bypasses to in-cluster policies.
 
-Các câu hỏi cần kiểm kê:
+Inventory questions:
 
-- Pod IP được ánh xạ trực tiếp vào VPC/VNet hay qua overlay?
-- Node subnet có route đến database, management plane hoặc mạng on-premises nào?
-- Security group áp dụng cho node, pod hoặc network interface nào?
-- Load balancer là public hay internal và có listener không cần thiết không?
-- NAT gateway có cho phép egress toàn bộ không?
-- Private endpoint nào được workload truy cập?
-- Peering, transit gateway hoặc VPN có nối sang account/network khác không?
-- Firewall và cloud flow logs có bao phủ traffic liên quan không?
-- IPv6 có đường public hoặc egress khác IPv4 không?
+- Are pod IPs mapped directly into the VPC/VNet or routed over an overlay?
+- To which databases, management planes, or on-premises networks do node subnets have routes?
+- Which security groups apply to nodes, pods, or network interfaces?
+- Are load balancers public or internal, and do unnecessary listeners exist?
+- Does the NAT gateway allow unrestricted egress?
+- Which private endpoints are accessible to workloads?
+- Do peering, transit gateways, or VPNs connect to other accounts/networks?
+- Do firewalls and cloud flow logs cover relevant traffic?
+- Does IPv6 have different public or egress paths than IPv4?
 
-Không chỉ dựa vào Kubernetes YAML. Cần đối chiếu IaC và trạng thái cloud thực tế, bởi security group, route, load balancer hoặc endpoint có thể được tạo ngoài quy trình khai báo.
+Do not rely solely on Kubernetes YAML. Reconcile IaC against live cloud state, because security groups, routes, load balancers, or endpoints may have been created outside the declarative workflow.
 
-## Các đường tấn công thường gặp qua container network
+## Common attack paths via container networking
 
-| Đường tấn công | Điều kiện làm tăng rủi ro | Kiểm soát |
+| Attack path | Risk-increasing conditions | Controls |
 |---|---|---|
-| Exposed container port | Publish port trên mọi interface hoặc LB public ngoài dự kiến | Kiểm kê port/listener, bind và firewall |
-| East-west lateral movement | Pod-to-pod mặc định mở, không có segmentation | NetworkPolicy/CNI policy và workload authorization |
-| SSRF to internal service | Workload fetch URL có egress rộng; internal API tin mạng | URL allowlist, egress control và xác thực nội bộ |
-| Metadata access | Pod có thể kết nối metadata endpoint hoặc dùng node credential | Workload identity, metadata protection và giới hạn node role |
-| DNS discovery / tunneling | DNS không được giới hạn hoặc giám sát | DNS egress policy, resolver kiểm soát và anomaly detection |
-| Host network exposure | Pod dùng hostNetwork/hostPort hoặc quyền host rộng | Admission control, least privilege và host firewall |
-| Ingress bypass | Backend Service/NodePort/hostPort có đường trực tiếp | Giới hạn listener và enforce auth ở backend |
-| Mesh bypass | Backend có thể truy cập ngoài sidecar/proxy | Network restriction và xác thực ở application |
-| Namespace trust confusion | Dựa vào namespace label hoặc tên mà không quản lý quyền sửa | RBAC/admission policy và identity riêng |
-| Service selector manipulation | Người có quyền sửa label/Service chuyển traffic sang pod khác | RBAC, admission policy và audit endpoint |
-| Public LoadBalancer | Service type hoặc annotation tạo LB công khai | Policy kiểm soát exposure, review và cloud inventory |
-| Egress data exfiltration | Pod được kết nối tùy ý ra Internet | Egress allowlist, proxy, flow logs và data controls |
+| Exposed container port | Publishing ports on all interfaces or unintended public LB | Inventory ports/listeners, bindings, and firewalls |
+| East-west lateral movement | Pod-to-pod open by default, no segmentation | `NetworkPolicy`/CNI policy and workload authorization |
+| SSRF to internal service | URL-fetching workload has broad egress; internal API trusts network | URL allowlists, egress control, and internal authentication |
+| Metadata access | Pod can reach metadata endpoint or use node credentials | Workload identity, metadata protection, and node role limits |
+| DNS discovery / tunneling | DNS unrestricted or unmonitored | DNS egress policy, controlled resolvers, and anomaly detection |
+| Host network exposure | Pod uses `hostNetwork`/`hostPort` or broad host privileges | Admission control, least privilege, and host firewall |
+| Ingress bypass | Direct paths to backend Service/NodePort/`hostPort` | Restrict listeners and enforce auth at backend |
+| Mesh bypass | Backend reachable outside sidecar/proxy | Network restrictions and application-layer authentication |
+| Namespace trust confusion | Relying on namespace labels or names without governing edit rights | RBAC/admission policy and dedicated identities |
+| Service selector manipulation | Users able to edit labels/Services redirect traffic to other pods | RBAC, admission policy, and endpoint auditing |
+| Public LoadBalancer | Service type or annotation creates a public LB | Exposure control policies, reviews, and cloud inventory |
+| Egress data exfiltration | Pods can connect arbitrarily to the Internet | Egress allowlists, proxies, flow logs, and data controls |
 
-## Thiết kế Container network inventory
+## Designing a Container network inventory
 
-Mỗi workload hoặc luồng kết nối quan trọng cần được ghi vào inventory để xác định nguồn, đích, policy và owner.
+Every critical workload or connection flow should be recorded in an inventory identifying source, destination, policy, and owner.
 
-| Trường | Nội dung cần ghi |
+| Field | Details to record |
 |---|---|
-| Network flow ID | Định danh luồng hoặc điểm công bố |
-| Cluster / environment | Cluster, account/project, region và môi trường |
-| Namespace / workload | Namespace, deployment, pod selector và owner |
-| Source | Client, pod, namespace, node, partner hoặc external range |
-| Destination | Service, pod, node, endpoint, hostname, port và protocol |
-| Direction | Ingress, egress hoặc east-west |
-| Exposure | Cluster-only, private, VPN/peering hoặc public |
-| Network layer | CNI, bridge/overlay, Service, Ingress/Gateway, mesh hoặc cloud |
-| Policy | NetworkPolicy, CNI policy, firewall, security group và route |
-| Identity | Workload identity, mTLS peer, token audience và caller |
-| Authorization | API/operation/object/tenant permission |
-| TLS / certificate | TLS hop, termination point, CA và rotation |
-| DNS / discovery | Resolver, service name, record owner và external mapping |
-| Host privileges | hostNetwork, hostPort, capabilities, hostPath và privileged flag |
-| Egress destinations | Domain, IP range, private endpoint và lý do |
-| Data classification | Loại dữ liệu qua luồng và mức nhạy cảm |
-| Owner / evidence | Nhóm chịu trách nhiệm, IaC, flow log, test và ngày xác minh |
+| Network flow ID | Flow or publication point identifier |
+| Cluster / environment | Cluster, account/project, region, and environment |
+| Namespace / workload | Namespace, deployment, pod selector, and owner |
+| Source | Client, pod, namespace, node, partner, or external range |
+| Destination | Service, pod, node, endpoint, hostname, port, and protocol |
+| Direction | Ingress, egress, or east-west |
+| Exposure | Cluster-only, private, VPN/peering, or public |
+| Network layer | CNI, bridge/overlay, Service, Ingress/Gateway, mesh, or cloud |
+| Policy | `NetworkPolicy`, CNI policy, firewall, security group, and routes |
+| Identity | Workload identity, mTLS peer, token audience, and caller |
+| Authorization | API/operation/object/tenant permissions |
+| TLS / certificate | TLS hops, termination point, CA, and rotation |
+| DNS / discovery | Resolver, service name, record owner, and external mapping |
+| Host privileges | `hostNetwork`, `hostPort`, capabilities, `hostPath`, and `privileged` flag |
+| Egress destinations | Domains, IP ranges, private endpoints, and justification |
+| Data classification | Types of data crossing the flow and sensitivity level |
+| Owner / evidence | Responsible team, IaC, flow logs, tests, and verification date |
 
-Không ghi token, private key, secret hoặc payload nhạy cảm vào inventory. Với rule có phạm vi lớn, ghi lý do nghiệp vụ, owner và ngày review; không chỉ lưu tên policy.
+Do not record tokens, private keys, secrets, or sensitive payloads in the inventory. For broad rules, document business justification, owner, and review date rather than only policy names.
 
-## Quy trình khám phá và đánh giá Container network
+## Container network discovery and assessment process
 
-### 1. Xác định phạm vi
+### 1. Define scope
 
-Liệt kê cloud account/project, cluster, node pool, namespace, VPC/VNet, subnet, môi trường và owner. Xác định workload, service, ingress, egress gateway, broker, database và endpoint đối tác thuộc phạm vi. Phân biệt production với môi trường thử nghiệm.
+List cloud accounts/projects, clusters, node pools, namespaces, VPCs/VNets, subnets, environments, and owners. Identify in-scope workloads, services, ingresses, egress gateways, brokers, databases, and partner endpoints. Separate production from test environments.
 
-### 2. Thu thập cấu hình mạng
+### 2. Collect network configuration
 
-Đối chiếu CNI, pod/service CIDR, Service, EndpointSlice, Ingress/Gateway, NetworkPolicy, service mesh, DNS, security group, route, firewall, NAT và load balancer. Dùng IaC và API inventory theo quyền được cấp; ghi lại nguồn và thời điểm.
+Reconcile CNI, pod/service CIDRs, Services, `EndpointSlice`s, Ingress/Gateway, `NetworkPolicy`, service mesh, DNS, security groups, routes, firewalls, NAT, and load balancers. Use IaC and API inventories under granted permissions; record source and timestamp.
 
-### 3. Quan sát traffic thực tế
+### 3. Observe actual traffic
 
-Kết hợp cloud flow logs, CNI/mesh telemetry, DNS logs, gateway access logs và application traces để xác định source, destination, port, protocol, volume và thời điểm. So sánh với dependency khai báo để phát hiện kết nối chưa được ghi nhận.
+Combine cloud flow logs, CNI/mesh telemetry, DNS logs, gateway access logs, and application traces to determine source, destination, port, protocol, volume, and timing. Compare with declared dependencies to uncover undocumented connections.
 
-### 4. Lập bản đồ ingress
+### 4. Map ingress
 
-Với từng workload, xác định public/private listener, Service type, Ingress/Gateway route, hostPort, nodePort, port publish và đường truy cập trực tiếp. Kiểm tra TLS, authentication, rate limit và header trust. Xác minh không có backend path bỏ qua gateway.
+For each workload, identify public/private listeners, Service types, Ingress/Gateway routes, `hostPort`, `nodePort`, published ports, and direct access paths. Check TLS, authentication, rate limits, and header trust. Verify no backend paths bypass the gateway.
 
-### 5. Lập bản đồ east-west và egress
+### 5. Map east-west and egress
 
-Ghi dependency giữa pod/service/namespace, database, DNS, metadata, cloud endpoint và external API. Xác định luồng nào cần thiết, luồng nào đang mở rộng và workload nào có thể truy cập Internet hoặc mạng quản trị. Kiểm tra policy thực tế tại CNI, host và cloud.
+Document dependencies among pods/services/namespaces, databases, DNS, metadata, cloud endpoints, and external APIs. Determine which flows are necessary, which are overly broad, and which workloads can reach the Internet or management networks. Verify actual enforcement at CNI, host, and cloud layers.
 
-### 6. Đánh giá identity và policy
+### 6. Assess identity and policy
 
-Xác minh workload identity, mTLS, token audience, application authorization, NetworkPolicy và firewall. Kiểm tra namespace/pod selector, quyền sửa label, hostNetwork/hostPort và các khả năng bypass. Phân biệt quyền kết nối với quyền gọi operation.
+Verify workload identities, mTLS, token audiences, application authorization, `NetworkPolicy`, and firewalls. Check namespace/pod selectors, label-editing permissions, `hostNetwork`/`hostPort`, and potential bypasses. Distinguish network reachability from permission to call operations.
 
-### 7. Kiểm thử có phạm vi
+### 7. Scoped testing
 
-Dùng namespace, workload và endpoint thử nghiệm. Kiểm tra kết nối được phép/bị chặn, DNS, ingress, egress, cross-namespace, TLS, service mesh và đường trực tiếp. Không quét toàn bộ mạng hoặc thử truy cập tài nguyên ngoài danh sách phê duyệt.
+Use test namespaces, workloads, and endpoints. Verify allowed/blocked connections, DNS, ingress, egress, cross-namespace flows, TLS, service mesh, and direct paths. Do not scan entire networks or probe resources outside the approved list.
 
-### 8. Ghi nhận, ưu tiên và cập nhật inventory
+### 8. Document, prioritize, and update inventory
 
-Ghi flow, source/destination, exposure, policy, identity, owner, bằng chứng và mức ưu tiên. Theo dõi khắc phục, xác minh cấu hình cloud/cluster thực tế và cập nhật khi thêm workload, service, route, network attachment hoặc thay đổi CIDR.
+Record flows, sources/destinations, exposure, policies, identities, owners, evidence, and priorities. Track remediation, verify live cloud/cluster state, and update whenever workloads, services, routes, network attachments, or CIDRs change.
 
-## Ví dụ: phân đoạn frontend, orders và database
+## Example: segmenting frontend, orders, and database
 
-Một ứng dụng chạy trong Kubernetes có ba nhóm workload:
+An application running in Kubernetes has three workload groups:
 
-- Gateway trong namespace edge nhận HTTPS từ load balancer.
-- Orders API trong namespace business xử lý nghiệp vụ.
-- PostgreSQL trong namespace data lưu đơn hàng.
+- Gateway in namespace `edge` receiving HTTPS from a load balancer.
+- Orders API in namespace `business` handling business logic.
+- PostgreSQL in namespace `data` storing orders.
 
-Thiết kế dự kiến chỉ cho gateway gọi orders trên TCP 8080 và orders gọi PostgreSQL trên TCP 5432. Database không nhận kết nối từ gateway hoặc workload khác. Orders chỉ được truy vấn DNS và không có egress Internet tùy ý.
+The intended design allows only gateway to call orders on TCP 8080 and orders to call PostgreSQL on TCP 5432. The database accepts no connections from the gateway or other workloads. Orders may query DNS only and has no arbitrary Internet egress.
 
-| Luồng | Quyết định |
+| Flow | Decision |
 |---|---|
-| Load balancer → Gateway | Cho phép HTTPS; TLS và policy xác thực tại edge |
-| Gateway → Orders | Cho phép từ identity/selector gateway đã xác minh đến port 8080 |
-| Orders → PostgreSQL | Cho phép TCP 5432 từ workload orders |
-| Gateway → PostgreSQL | Từ chối |
-| Unrelated pod → Orders | Từ chối |
-| Orders → Internet tùy ý | Từ chối; chỉ mở qua egress gateway nếu có dependency |
-| Orders → Cluster DNS | Cho phép DNS đến resolver được quản lý |
+| Load balancer → Gateway | Allow HTTPS; TLS and auth policies at edge |
+| Gateway → Orders | Allow from verified gateway identity/selector to port 8080 |
+| Orders → PostgreSQL | Allow TCP 5432 from orders workload |
+| Gateway → PostgreSQL | Deny |
+| Unrelated pod → Orders | Deny |
+| Orders → Arbitrary Internet | Deny; open only via egress gateway if a dependency exists |
+| Orders → Cluster DNS | Allow DNS to managed resolvers |
 
-NetworkPolicy có thể thể hiện một phần segmentation này. Cần bổ sung TLS/mTLS và authorization ở Orders API, database authentication, cloud firewall và egress policy theo khả năng CNI. Nếu pod có hostNetwork hoặc traffic đi qua host endpoint, cần xác minh policy có bao phủ đường đó hay không.
+`NetworkPolicy` can express part of this segmentation. Complement it with TLS/mTLS and authorization in the Orders API, database authentication, cloud firewalls, and CNI-supported egress policies. If a pod uses `hostNetwork` or traffic crosses host endpoints, verify whether policies cover that path.
 
-### Tình huống cần xác minh
+### Scenarios to verify
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Gateway hợp lệ gọi Orders | Kết nối được phép và request được xác thực |
-| Pod không thuộc gateway gọi Orders | Network policy chặn hoặc application identity từ chối |
-| Orders gọi PostgreSQL | Chỉ kết nối đúng port và identity database |
-| Gateway gọi thẳng PostgreSQL | Bị chặn |
-| Orders gọi một pod không liên quan | Bị chặn nếu không có dependency |
-| Orders phân giải tên service hợp lệ | DNS hoạt động qua resolver đã cho phép |
-| Orders kết nối đích Internet không nằm trong allowlist | Bị chặn hoặc chuyển qua egress gateway theo thiết kế |
-| Service được tạo LoadBalancer public ngoài phê duyệt | Admission/policy phát hiện và ngăn hoặc cảnh báo |
+| Valid Gateway calls Orders | Connection permitted and request authenticated |
+| Non-gateway pod calls Orders | Network policy blocks or application identity rejects |
+| Orders calls PostgreSQL | Connects only on proper port and database identity |
+| Gateway calls PostgreSQL directly | Blocked |
+| Orders calls an unrelated pod | Blocked unless a dependency exists |
+| Orders resolves a valid service name | DNS works through authorized resolvers |
+| Orders connects to an unlisted Internet target | Blocked or routed via egress gateway per design |
+| Service created as public LoadBalancer without approval | Admission/policy detects and prevents or alerts |
 
-## Ưu tiên rủi ro Container network
+## Container network risk prioritization
 
-Các yếu tố nên dùng khi xếp hạng:
+Factors to use when ranking risks:
 
-- Workload có public listener hoặc đường truy cập trực tiếp bỏ qua gateway.
-- East-west traffic mở rộng giữa nhiều namespace hoặc toàn cluster.
-- Pod xử lý dữ liệu nhạy cảm có egress Internet rộng.
-- Workload có thể truy cập metadata endpoint, node API hoặc management network.
-- NetworkPolicy được khai báo nhưng CNI không enforce hoặc chưa xác minh.
-- hostNetwork, hostPort, privileged hoặc hostPath được dùng rộng.
-- Service mesh có thể bị bypass hoặc certificate/identity dùng chung.
-- LoadBalancer, NodePort hoặc ingress route không có owner.
-- DNS, flow logs hoặc telemetry không đủ để điều tra.
-- Cloud route, peering hoặc IPv6 tạo đường kết nối ngoài dự kiến.
+- Workloads with public listeners or direct paths bypassing gateways.
+- Broad east-west traffic across multiple namespaces or the entire cluster.
+- Pods processing sensitive data with broad Internet egress.
+- Workloads able to reach metadata endpoints, node APIs, or management networks.
+- `NetworkPolicy` declared but not enforced by CNI or unverified.
+- Widespread use of `hostNetwork`, `hostPort`, `privileged`, or `hostPath`.
+- Bypassable service mesh or shared certificates/identities.
+- `LoadBalancer`, `NodePort`, or ingress routes without owners.
+- Insufficient DNS, flow logs, or telemetry for investigation.
+- Cloud routes, peering, or IPv6 creating unintended connectivity paths.
 
-| Mức ưu tiên | Dấu hiệu gợi ý | Hành động |
+| Priority | Indicative signals | Action |
 |---|---|---|
-| Khẩn cấp | Workload không tin cậy có thể truy cập metadata, management API hoặc dữ liệu nhạy cảm; public exposure ngoài dự kiến | Giới hạn đường truy cập theo quy trình ứng phó, xác minh identity và phạm vi ảnh hưởng |
-| Cao | East-west traffic hoặc egress quá rộng, backend bypass gateway hoặc policy không được enforce | Áp dụng segmentation, workload identity và kiểm soát egress |
-| Trung bình | Inventory, DNS telemetry, TLS hoặc policy review chưa đầy đủ | Bổ sung kiểm soát và xác minh theo thời hạn |
-| Thấp | Luồng có owner, exposure rõ, policy tối thiểu và monitoring đầy đủ | Duy trì rà soát định kỳ |
+| Critical | Untrusted workload can reach metadata, management APIs, or sensitive data; unintended public exposure | Restrict access path per incident procedure, verify identity and impact scope |
+| High | Overly broad east-west or egress traffic, backend gateway bypass, or unenforced policies | Enforce segmentation, workload identity, and egress controls |
+| Medium | Incomplete inventory, DNS telemetry, TLS, or policy reviews | Add controls and verify within deadline |
+| Low | Flows have owners, clear exposure, minimal policies, and sufficient monitoring | Maintain periodic reviews |
 
-Đây là khung tham khảo; mức ưu tiên thực tế phụ thuộc dữ liệu, khả năng tiếp cận, quyền workload, kiến trúc mạng và bằng chứng.
+This is a reference framework; actual priority depends on data sensitivity, reachability, workload privileges, network architecture, and evidence.
 
-## Kiểm thử Container network trong phạm vi được phép
+## Testing container networking within approved scope
 
-Kiểm thử cần xác định cluster, namespace, workload, service, node range, endpoint, port/protocol và thời gian được phép. Dùng workload thử nghiệm và dữ liệu giả lập. Không quét mạng production ngoài phạm vi hoặc thử truy cập node/metadata của hệ thống khác.
+Testing must define allowed clusters, namespaces, workloads, services, node ranges, endpoints, ports/protocols, and time windows. Use test workloads and synthetic data. Do not scan out-of-scope production networks or attempt to reach another system's nodes/metadata.
 
-Các trường hợp kiểm tra:
+Test cases:
 
-- Chỉ listener được phê duyệt có thể truy cập từ vùng mạng tương ứng.
-- Service ClusterIP không thể bị truy cập bởi workload không có quyền theo policy.
-- NodePort, LoadBalancer và hostPort không tạo public exposure ngoài thiết kế.
-- Ingress/Gateway route, TLS và default backend hoạt động đúng.
-- Backend không thể bị gọi trực tiếp để bỏ qua authentication/authorization ở gateway.
-- NetworkPolicy được CNI thực thi theo cả ingress và egress.
-- Default-deny không vô tình mở rộng rule qua policy khác.
-- DNS chỉ hoạt động qua resolver được phê duyệt và có quan sát phù hợp.
-- Egress đến Internet, metadata và private network bị giới hạn theo nhu cầu.
-- mTLS xác minh workload peer; backend từ chối kết nối không có identity cần thiết.
-- Pod không thể dùng hostNetwork/hostPort ngoài ngoại lệ đã phê duyệt.
-- IPv4/IPv6, dual-stack và route cloud có cùng mức bảo vệ dự kiến.
-- Flow logs, DNS logs và mesh telemetry ghi nhận được kết nối quan trọng mà không lộ secret.
-- CNI, ingress controller và service mesh không có cổng quản trị công khai ngoài dự kiến.
+- Only approved listeners are reachable from corresponding network zones.
+- `ClusterIP` Services cannot be reached by unauthorized workloads under policy.
+- `NodePort`, `LoadBalancer`, and `hostPort` do not create unintended public exposure.
+- Ingress/Gateway routes, TLS, and default backends behave correctly.
+- Backends cannot be called directly to bypass gateway authentication/authorization.
+- `NetworkPolicy` is enforced by CNI for both ingress and egress.
+- Default-deny rules are not inadvertently widened by other policies.
+- DNS works only via approved resolvers with appropriate observability.
+- Egress to the Internet, metadata, and private networks is restricted per requirements.
+- mTLS verifies workload peers; backends reject connections lacking required identities.
+- Pods cannot use `hostNetwork`/`hostPort` outside approved exceptions.
+- IPv4/IPv6, dual-stack, and cloud routes share the expected protection level.
+- Flow logs, DNS logs, and mesh telemetry record critical connections without exposing secrets.
+- CNI, ingress controllers, and service meshes do not have unintended public management ports.
 
-Ghi expected result, actual result, source workload, destination, port, policy, request ID, bằng chứng tối thiểu và giới hạn. Nếu một luồng không được phép vẫn kết nối thành công, dừng phép thử tiếp theo trên đích đó và báo theo quy trình của tổ chức.
+Record expected result, actual result, source workload, destination, port, policy, request ID, minimal evidence, and limitations. If a disallowed flow still connects successfully, halt further testing against that target and report per organizational procedure.
 
-## Duy trì inventory theo vòng đời
+## Maintaining inventory over the lifecycle
 
-Container network thay đổi thường xuyên khi workload scale, service được tách, namespace mới được tạo, CNI được nâng cấp hoặc cloud network được chỉnh sửa. Cần cập nhật inventory khi:
+Container networks change frequently as workloads scale, services are split, new namespaces are created, CNI is upgraded, or cloud networks are modified. Update inventory when:
 
-- Thêm hoặc xóa namespace, deployment, pod label hoặc network attachment.
-- Thay CNI, pod CIDR, service CIDR, MTU, overlay hoặc routing.
-- Thêm Service, NodePort, LoadBalancer, Ingress, Gateway hoặc hostPort.
-- Thay DNS, service discovery, egress gateway, NAT hoặc external dependency.
-- Thêm hoặc sửa NetworkPolicy, CNI policy, firewall hoặc security group.
-- Thay service mesh, mTLS, trust domain hoặc certificate authority.
-- Thay cloud route, peering, private endpoint hoặc IPv6.
-- Thay quyền workload, hostNetwork, privileged mode hoặc node pool.
-- Phát hiện traffic bất thường, policy bypass hoặc exposure ngoài dự kiến.
+- Namespaces, deployments, pod labels, or network attachments are added or removed.
+- CNI, pod CIDR, service CIDR, MTU, overlay, or routing changes.
+- Services, `NodePort`, `LoadBalancer`, Ingress, Gateway, or `hostPort` are added.
+- DNS, service discovery, egress gateways, NAT, or external dependencies change.
+- `NetworkPolicy`, CNI policies, firewalls, or security groups are added or modified.
+- Service mesh, mTLS, trust domains, or certificate authorities change.
+- Cloud routes, peering, private endpoints, or IPv6 change.
+- Workload privileges, `hostNetwork`, privileged mode, or node pools change.
+- Anomalous traffic, policy bypasses, or unintended exposures are discovered.
 
-Nên đưa kiểm tra network exposure vào code review, admission control, IaC review và release pipeline. Các rule có thể phát hiện Service type LoadBalancer, hostNetwork, hostPort, privileged pod hoặc NetworkPolicy thiếu, nhưng cần đánh giá theo bối cảnh và ngoại lệ đã phê duyệt. Khi ngừng workload, xóa listener, route, DNS record, security group rule và policy cũ; xác minh không còn traffic hợp lệ trước khi thu hồi.
+Incorporate network exposure checks into code reviews, admission control, IaC reviews, and release pipelines. Rules can detect `LoadBalancer` Services, `hostNetwork`, `hostPort`, privileged pods, or missing `NetworkPolicy`, but should be evaluated against context and approved exceptions. When retiring workloads, delete old listeners, routes, DNS records, security group rules, and policies; verify no valid traffic remains before revoking.
 
-Các chỉ số hữu ích gồm tỷ lệ namespace có default-deny phù hợp, tỷ lệ workload có egress policy, số public listener chưa có owner, số workload hostNetwork/hostPort, số policy chưa được CNI xác minh, số đường backend bypass gateway, số workload có thể truy cập metadata và thời gian xử lý flow không rõ owner.
+Useful metrics include percentage of namespaces with appropriate default-deny, percentage of workloads with egress policies, count of ownerless public listeners, count of `hostNetwork`/`hostPort` workloads, count of policies unverified at the CNI, count of backend paths bypassing gateways, count of workloads able to reach metadata, and time to resolve ownerless flows.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-- **Pod có IP riêng nên được cô lập.** IP riêng chỉ là cách định địa chỉ; pod có thể vẫn kết nối đến nhiều workload nếu không có policy.
-- **ClusterIP là private nên không cần authorization.** ClusterIP hạn chế cách công bố nhưng không quyết định workload nào được gọi Service.
-- **EXPOSE mở firewall cho container.** EXPOSE chủ yếu là metadata; publish port và firewall là cấu hình khác.
-- **NetworkPolicy được khai báo là chắc chắn có hiệu lực.** CNI phải hỗ trợ và enforce; cần kiểm thử dataplane thực tế.
-- **Default deny ingress cũng chặn egress.** Hai hướng được cô lập độc lập; cần khai báo policy cho cả hai khi mục tiêu là chặn cả hai.
-- **Một policy allow ghi đè mọi policy deny.** NetworkPolicy chuẩn dùng mô hình cộng hợp các rule cho phép đối với pod bị cô lập theo hướng đó; cần xem toàn bộ policy áp dụng.
-- **Namespace là ranh giới bảo mật tuyệt đối.** Namespace hỗ trợ tổ chức và selector; RBAC, admission, network policy và workload identity mới tạo các kiểm soát tương ứng.
-- **Service mesh thay thế NetworkPolicy.** Mesh bảo vệ identity/L7 ở các đường được mesh quản lý; network segmentation vẫn cần thiết và có thể có đường bypass.
-- **Private subnet không cần egress control.** NAT, peering và route có thể cho phép workload đi đến nhiều đích.
-- **TLS kết thúc ở ingress là đủ.** Đoạn ingress-to-service hoặc service-to-service vẫn cần đánh giá theo dữ liệu và threat model.
-- **DNS chỉ phục vụ tìm service.** DNS còn có thể tiết lộ topology, tạo đường egress và mang tín hiệu exfiltration.
-- **HostNetwork chỉ là tối ưu hiệu năng.** Nó làm thay đổi ranh giới network namespace và có thể mở rộng khả năng truy cập host.
+- **Pods have private IPs so they are isolated.** Private IPs are only addressing; pods can still connect to many workloads without policies.
+- **ClusterIP is private so authorization is unnecessary.** `ClusterIP` restricts publication, not which workloads may call the Service.
+- **EXPOSE opens a firewall for the container.** `EXPOSE` is primarily metadata; port publishing and firewalls are separate configurations.
+- **Declaring a NetworkPolicy guarantees it is active.** The CNI must support and enforce it; test the actual dataplane.
+- **Default-deny ingress also blocks egress.** Both directions are isolated independently; declare policies for both when the goal is to block both.
+- **One allow policy overrides all deny policies.** Standard `NetworkPolicy` uses an additive union model for allow rules on pods isolated in that direction; review all applicable policies.
+- **Namespaces are absolute security boundaries.** Namespaces aid organization and selectors; RBAC, admission, network policies, and workload identities provide the actual controls.
+- **Service meshes replace NetworkPolicy.** A mesh protects identity/L7 on mesh-managed paths; network segmentation remains necessary and bypasses may exist.
+- **Private subnets do not need egress controls.** NAT, peering, and routes can allow workloads to reach many destinations.
+- **TLS termination at ingress is enough.** The ingress-to-service or service-to-service legs still require evaluation based on data and threat model.
+- **DNS is only for locating services.** DNS can also disclose topology, create egress paths, and carry exfiltration signals.
+- **HostNetwork is merely a performance optimization.** It alters the network namespace boundary and can broaden host access capabilities.
 
-## Tự kiểm tra
+## Self-check
 
-1. Phân biệt ingress, egress và east-west traffic trong cluster.
-2. Network namespace, pod network và CNI phối hợp như thế nào?
-3. Vì sao ClusterIP không đồng nghĩa với authorization?
-4. Phân biệt ClusterIP, NodePort, LoadBalancer, Ingress/Gateway và ExternalName.
-5. NetworkPolicy cần điều kiện gì để thực sự được enforce?
-6. Default-deny ingress và egress được áp dụng độc lập ra sao?
-7. Vì sao cần kiểm tra hostNetwork, hostPort và metadata endpoint?
-8. Service mesh và mTLS bảo vệ những gì, và những đường nào có thể bypass?
-9. Những trường nào cần ghi trong Container network inventory?
-10. Những thay đổi nào cần kích hoạt rà soát lại container network?
+1. Distinguish ingress, egress, and east-west traffic inside a cluster.
+2. How do network namespaces, pod networking, and CNI work together?
+3. Why does `ClusterIP` not equate to authorization?
+4. Distinguish `ClusterIP`, `NodePort`, `LoadBalancer`, Ingress/Gateway, and `ExternalName`.
+5. What conditions are required for `NetworkPolicy` to actually be enforced?
+6. How are default-deny ingress and egress applied independently?
+7. Why must `hostNetwork`, `hostPort`, and metadata endpoints be checked?
+8. What do a service mesh and mTLS protect, and which paths can bypass them?
+9. Which fields should be recorded in a Container network inventory?
+10. Which changes should trigger a re-review of container networking?
 
-## Kết luận
+## Conclusion
 
-Container network là bề mặt kết nối giữa container, pod, node, service, cluster và mạng cloud. Quản lý an toàn cần lập bản đồ ingress, egress và east-west; hiểu CNI, Service, Ingress/Gateway, DNS, NetworkPolicy, service mesh và cloud routing; đồng thời xác minh identity và quyền ở từng hop. Phân đoạn mạng, egress control, TLS/mTLS, workload identity, giới hạn host networking và telemetry giúp thu hẹp đường truy cập và giảm lateral movement. Khi network inventory được đối soát với cấu hình cluster, cloud và traffic thực tế, tổ chức có thể phát hiện listener ngoài dự kiến, policy bypass và dependency không còn cần thiết trước khi chúng trở thành đường tấn công.
+Container networking is the connectivity surface linking containers, pods, nodes, services, clusters, and cloud networks. Secure management requires mapping ingress, egress, and east-west traffic; understanding CNI, Services, Ingress/Gateway, DNS, `NetworkPolicy`, service meshes, and cloud routing; and verifying identity and permissions at every hop. Network segmentation, egress controls, TLS/mTLS, workload identity, limiting host networking, and telemetry shrink access paths and reduce lateral movement. When the network inventory is reconciled against cluster configuration, cloud state, and live traffic, organizations can spot unintended listeners, policy bypasses, and obsolete dependencies before they become attack paths.

@@ -1,22 +1,22 @@
-# Connection pool: bề mặt tấn công của kết nối cơ sở dữ liệu được tái sử dụng
+# Connection pool: attack surface of reused database connections
 
-**Connection pool** là cơ chế quản lý một nhóm kết nối cơ sở dữ liệu đã được tạo sẵn hoặc được tạo theo nhu cầu để nhiều request và tác vụ có thể dùng lại. Thay vì mở rồi đóng kết nối vật lý cho từng request, ứng dụng mượn một connection từ pool, thực hiện thao tác, trả connection về pool và để pool quản lý vòng đời kết nối. Cơ chế này giảm chi phí thiết lập kết nối, kiểm soát số lượng connection đồng thời và giúp ứng dụng hoạt động ổn định hơn khi có nhiều request.
+A **connection pool** is a mechanism that manages a set of pre-established or on-demand database connections so multiple requests and tasks can reuse them. Rather than opening and closing a physical connection per request, an application borrows a connection from the pool, executes operations, returns it to the pool, and lets the pool manage connection lifecycles. This reduces handshake overhead, caps concurrent connections, and improves stability under heavy request volume.
 
-Connection pool cũng là một ranh giới bảo mật và tài nguyên. Một connection có thể giữ trạng thái session, transaction, role, schema, biến cấu hình, temporary table, prepared statement hoặc quyền đã được thiết lập từ request trước. Nếu ứng dụng không trả connection đúng cách, không rollback transaction lỗi hoặc không reset session state, request tiếp theo có thể kế thừa trạng thái ngoài ý muốn. Pool quá lớn hoặc hàng đợi không giới hạn có thể làm cạn database; pool dùng credential chung có thể làm mất khả năng quy trách nhiệm; rotation credential không đồng bộ với connection đang mở có thể khiến quyền cũ tiếp tục tồn tại.
+Connection pools are also security and resource boundaries. A connection can retain session state, transactions, roles, schemas, configuration variables, temporary tables, prepared statements, or privileges set by an earlier request. If the application fails to release connections cleanly, rolls back failed transactions improperly, or fails to reset session state, subsequent requests can inherit unintended state. Oversized pools or unbounded wait queues can exhaust databases; pools using shared credentials erase accountability; credential rotation out of sync with active connections lets old privileges linger.
 
-Trong quản lý data-store attack surface, cần kiểm kê pool theo từng workload và database: nơi khởi tạo, principal, credential source, số connection tối đa, số replica, queue/wait timeout, connection lifetime, session reset, transaction handling, TLS, proxy, metrics và owner. Cần đánh giá cả pool trong ứng dụng lẫn pooler/proxy ở giữa. Mục tiêu là bảo đảm connection được tái sử dụng đúng phạm vi, trạng thái được làm sạch, số lượng có giới hạn và quyền của mỗi workload vẫn được kiểm soát.
+In managing the data-store attack surface, inventory pools per workload and database: initialization point, principal, credential source, maximum connections, replica counts, queue/wait timeouts, connection lifetimes, session resets, transaction handling, TLS, proxies, metrics, and owners. Evaluate both in-application pools and intermediary poolers/proxies. The goal is ensuring connections are reused within scope, state is sanitized, counts are bounded, and each workload's privileges remain controlled.
 
-## Connection pool hoạt động như thế nào?
+## How does a connection pool work?
 
-Một pool thường quản lý các trạng thái:
+A pool typically manages these states:
 
-- **Idle connection:** kết nối đang mở nhưng chưa được request sử dụng.
-- **Borrowed / in-use connection:** kết nối đã được cấp cho request hoặc worker.
-- **Pending request:** request đang chờ connection được trả về hoặc được tạo mới.
-- **Connection creation:** pool mở kết nối mới nếu còn dưới giới hạn.
-- **Validation:** pool kiểm tra connection còn hoạt động và phù hợp trước khi cấp lại.
-- **Return / release:** ứng dụng trả connection về pool sau khi hoàn tất thao tác.
-- **Eviction / close:** pool đóng connection quá hạn, lỗi hoặc vượt cấu hình.
+- **Idle connection:** an open connection not currently held by any request.
+- **Borrowed / in-use connection:** a connection currently assigned to a request or worker.
+- **Pending request:** a request waiting for a connection to be returned or created.
+- **Connection creation:** the pool opens a new connection if below its ceiling.
+- **Validation:** the pool verifies a connection is healthy and suitable before lending it out.
+- **Return / release:** the application returns the connection to the pool after finishing work.
+- **Eviction / close:** the pool closes connections that are expired, broken, or exceed configuration limits.
 
 ~~~mermaid
 flowchart TD
@@ -41,114 +41,114 @@ flowchart TD
     POOL -. control .-> RELEASE
 ~~~
 
-Pool thường có giới hạn tối đa, số connection tối thiểu hoặc số idle mong muốn, thời gian chờ lấy connection, thời gian sống tối đa và chính sách kiểm tra connection. Tên tham số khác nhau theo thư viện. Không nên sao chép một cấu hình giữa các driver mà không kiểm tra semantics của từng tham số.
+Pools typically configure maximum limits, minimum or desired idle counts, acquisition wait timeouts, max lifetimes, and health validation policies. Parameter names differ across libraries. Never copy configuration values between drivers without checking each parameter's exact semantics.
 
-Connection pool không phải database proxy. Pool trong ứng dụng thường quản lý kết nối của một process hoặc một instance ứng dụng. Pooler/proxy như PgBouncer hoặc dịch vụ database proxy có thể nhận nhiều kết nối client rồi ghép chúng vào số kết nối backend ít hơn. Hai lớp có thể cùng tồn tại và phải được tính toán như một hệ thống.
+A connection pool is not a database proxy. Application pools generally manage connections for one process or application instance. A pooler/proxy such as PgBouncer or a database proxy service accepts many client connections and multiplexes them onto fewer backend connections. Both layers may coexist and must be calculated together as one system.
 
-## Vì sao connection pool thuộc attack surface?
+## Why are connection pools part of the attack surface?
 
-Pool kiểm soát số lượng kết nối, danh tính kết nối và trạng thái được giữ giữa các request. Các lỗi cấu hình hoặc sử dụng có thể tạo ra:
+Pools control connection counts, connection identities, and state retained across requests. Misconfiguration or misuse can cause:
 
-- **Resource exhaustion:** quá nhiều pool hoặc pool quá lớn vượt giới hạn database.
-- **Queue exhaustion:** request chờ không giới hạn, tiêu thụ thread, memory và connection slot.
-- **Connection leak:** code không release connection khiến pool hết connection dù database còn khỏe.
-- **Session state leakage:** request sau nhận connection còn trạng thái từ request trước.
-- **Cross-tenant data exposure:** role, schema, search_path hoặc session variable của tenant trước còn tồn tại.
-- **Transaction leakage:** transaction chưa commit/rollback giữ lock hoặc trạng thái dữ liệu.
-- **Credential persistence:** connection đã xác thực tiếp tục hoạt động sau rotation hoặc thu hồi password.
-- **Stale connection:** connection tồn tại lâu hơn network, certificate hoặc credential lifetime.
-- **Pool poisoning:** connection lỗi hoặc trạng thái không an toàn được đưa lại pool.
-- **Availability and cost impact:** retry, reconnect storm hoặc pool multiplication làm tăng tải database và chi phí.
+- **Resource exhaustion:** too many pools or oversized pools exceeding database limits.
+- **Queue exhaustion:** unbounded waiting requests consuming threads, memory, and slots.
+- **Connection leaks:** code failing to release connections, starving the pool even while the database is healthy.
+- **Session state leakage:** subsequent requests receiving connections retaining state from prior requests.
+- **Cross-tenant data exposure:** leftover roles, schemas, `search_path`, or session variables from a previous tenant.
+- **Transaction leakage:** uncommitted/unrolled-back transactions holding locks or dirty state.
+- **Credential persistence:** authenticated connections staying active after password rotation or revocation.
+- **Stale connections:** connections outliving network, certificate, or credential lifetimes.
+- **Pool poisoning:** broken or unsafe connection state returned to the pool.
+- **Availability and cost impact:** retry storms, reconnect storms, or pool multiplication overloading databases and driving up costs.
 
-Một pool đúng cấu hình có thể giảm nguy cơ DoS do mở kết nối không kiểm soát, nhưng một pool sai cấu hình có thể trở thành bộ khuếch đại tải. Cần đánh giá cả số lượng kết nối và hành vi của request khi pool cạn.
+A well-configured pool reduces DoS risk from uncontrolled connection opening, whereas a misconfigured pool acts as a load amplifier. Evaluate both connection counts and request behavior during pool exhaustion.
 
-## Phân biệt application pool và database proxy pooler
+## Distinguishing application pools and database proxy poolers
 
-| Thành phần | Vai trò | Bề mặt cần kiểm soát |
+| Component | Role | Surfaces to Control |
 |---|---|---|
-| Application connection pool | Tái sử dụng kết nối trong một process hoặc instance | Pool size, wait queue, timeout, release, reset và principal |
-| Database proxy | Nhận kết nối từ ứng dụng và chuyển tiếp đến database | Listener, authentication, routing, TLS, identity mapping và admin endpoint |
-| Pooler | Ghép nhiều client connection vào ít backend connection hơn | Pooling mode, session semantics, transaction, prepared statement và reset |
-| Cloud database proxy | Quản lý kết nối đến managed database, có thể tích hợp IAM | Proxy identity, target database, network path, TLS, quota và failover |
-| Driver connection cache | Cơ chế cache kết nối ở thư viện hoặc runtime | Lifecycle, concurrency, stale connection và credential refresh |
+| Application connection pool | Reuses connections within one process or instance | Pool size, wait queues, timeouts, release, reset, and principals |
+| Database proxy | Accepts app connections and forwards to database | Listeners, authentication, routing, TLS, identity mapping, and admin endpoints |
+| Pooler | Multiplexes many client connections onto fewer backend connections | Pooling mode, session semantics, transactions, prepared statements, and resets |
+| Cloud database proxy | Manages connections to managed DBs, optionally integrating IAM | Proxy identity, target DB, network path, TLS, quotas, and failover |
+| Driver connection cache | Library or runtime connection caching mechanism | Lifecycle, concurrency, stale connections, and credential refreshes |
 
-Nếu ứng dụng có 20 replica, mỗi replica có pool tối đa 20 connection và proxy lại có pool backend riêng, tổng connection và hàng đợi cần được tính qua cả hai lớp. Không được coi giới hạn pool ở một lớp là giới hạn toàn hệ thống.
+If an app runs 20 replicas, each with a max pool of 20 connections, behind a proxy with its own backend pool, total connections and queues must be calculated across both layers. Never treat one layer's pool cap as a system-wide limit.
 
-### Pooling mode của proxy
+### Proxy Pooling Modes
 
-Một số pooler hỗ trợ nhiều chế độ:
+Poolers often support multiple modes:
 
-- **Session pooling:** một client connection được gắn với backend connection trong suốt session. Tương thích tốt hơn với session state nhưng giảm khả năng ghép connection.
-- **Transaction pooling:** backend connection được gán trong thời gian transaction; sau khi transaction kết thúc, nó có thể phục vụ client khác. Cần tránh phụ thuộc session state tồn tại ngoài transaction.
-- **Statement pooling:** backend connection có thể được trả sau từng statement. Chế độ này hạn chế các tính năng phụ thuộc transaction/session và không phù hợp với mọi ứng dụng.
+- **Session pooling:** one client connection binds to a backend connection for the session lifetime. Better compatibility with session state at lower multiplexing density.
+- **Transaction pooling:** backend connections are assigned for a transaction's duration, then may serve other clients. Avoid relying on session state persisting across transactions.
+- **Statement pooling:** backend connections may be returned after each statement. This limits transaction/session features and suits only specific workloads.
 
-Chế độ transaction hoặc statement có thể làm hỏng giả định của ứng dụng nếu code dùng temporary table, session variable, session-level advisory lock, cursor hoặc prepared statement theo cách không tương thích. Cần kiểm tra tài liệu pooler và thử nghiệm driver cụ thể trước khi chuyển chế độ.
+Transaction or statement modes break application assumptions if code relies on temporary tables, session variables, session-level advisory locks, cursors, or prepared statements incompatibly. Check pooler docs and test the specific driver before switching modes.
 
-## Tính tổng số connection trên toàn hệ thống
+## Calculating total system-wide connections
 
-Pool size thường được cấu hình theo từng process, không phải toàn bộ ứng dụng. Nếu một dịch vụ có nhiều replica, worker process hoặc background scheduler, số connection tối đa có thể tăng theo phép nhân.
+Pool size is typically configured per process, not application-wide. Across multiple replicas, worker processes, or background schedulers, maximum connections multiply.
 
-Ví dụ:
+Example:
 
-- 8 replica của API, mỗi replica có pool tối đa 12 connection.
-- 4 replica của worker, mỗi replica có pool tối đa 6 connection.
-- Migration job có thể mở tối đa 3 connection.
-- Reporting service có thể mở tối đa 5 connection.
+- 8 API replicas, each with max pool size 12.
+- 4 worker replicas, each with max pool size 6.
+- Migration jobs opening up to 3 connections.
+- Reporting service opening up to 5 connections.
 
-Tổng giới hạn tiềm năng là:
+Potential total limit:
 
 \[
 8 \times 12 + 4 \times 6 + 3 + 5 = 128
 \]
 
-Con số này chưa gồm DBA, monitoring, replication, failover, admin và các ứng dụng khác. Cần để lại headroom cho tác vụ vận hành và tình huống tăng tải.
+This excludes DBAs, monitoring, replication, failover, administration, and other applications. Reserve headroom for operational tasks and load bursts.
 
-Khi lập capacity model, cần tính:
+In capacity models, account for:
 
-- Số replica tối đa khi autoscaling hoặc rollout.
-- Số process/worker trong mỗi pod hoặc VM.
-- Pool tối đa của từng process và từng database endpoint.
-- Kết nối từ migration, backup, reporting và công cụ vận hành.
-- Connection backend mà proxy/pooler tạo ra.
-- Giới hạn connection của database và mức dành riêng cho admin/replication.
-- Tăng đột biến khi deployment rolling hoặc reconnect storm.
+- Maximum replicas during autoscaling or rollouts.
+- Processes/workers per pod or VM.
+- Max pool size per process and per database endpoint.
+- Connections from migration, backup, reporting, and operational tools.
+- Backend connections opened by proxies/poolers.
+- Database connection limits and reserves for admin/replication.
+- Spikes during rolling deployments or reconnect storms.
 
-Không đặt pool max bằng toàn bộ giới hạn database. Nếu mỗi service tự dùng hết quota, tổng hệ thống sẽ vượt giới hạn. Nên phân bổ connection budget theo workload, ưu tiên service quan trọng và giới hạn autoscaling dựa trên capacity database.
+Never set pool maximums equal to the entire database limit. If every service claims full quota, the system oversubscribes. Allocate connection budgets per workload, prioritize critical services, and cap autoscaling based on database capacity.
 
-## Pool size, queue và timeout
+## Pool sizes, queues, and timeouts
 
-Ba nhóm cấu hình ảnh hưởng trực tiếp đến availability:
+Three setting groups directly affect availability:
 
-- **Pool maximum:** số connection đồng thời pool có thể cấp hoặc duy trì theo semantics của thư viện.
-- **Acquire / connection timeout:** thời gian request chờ lấy connection.
-- **Idle / max lifetime:** thời gian connection không hoạt động hoặc tổng thời gian tồn tại trước khi bị đóng.
+- **Pool maximum:** maximum concurrent connections the pool lends or maintains per library semantics.
+- **Acquire / connection timeout:** how long requests wait to borrow or open a connection.
+- **Idle / max lifetime:** how long idle or total-lived connections remain open before closure.
 
-Một pool có maximum cao không đồng nghĩa throughput tăng tuyến tính. Database có thể bị quá tải bởi nhiều query chạy đồng thời, lock contention, CPU, I/O hoặc context switching. Cần đo tải thực tế và xác định điểm bão hòa.
+Raising pool maximums does not yield linear throughput gains. Databases saturate on concurrent query contention, locks, CPU, I/O, or context switching. Measure real load to find saturation points.
 
-Hàng đợi chờ connection nên có giới hạn và timeout. Nếu pool cạn, ứng dụng cần trả lỗi có kiểm soát hoặc backpressure thay vì giữ request vô thời hạn. Retry cần có giới hạn và backoff; retry đồng loạt có thể tạo thundering herd khiến database càng khó phục hồi.
+Wait queues should be bounded with timeouts. When pools saturate, fail cleanly with backpressure rather than parking requests indefinitely. Retries need caps and backoff; synchronized retries trigger thundering herds hindering database recovery.
 
-Các tham số cần inventory:
+Parameters to inventory:
 
-| Tham số | Ý nghĩa | Rủi ro nếu cấu hình sai |
+| Parameter | Meaning | Risk if Misconfigured |
 |---|---|---|
-| Maximum pool size | Số connection tối đa | Quá lớn gây cạn DB; quá nhỏ gây queue dài |
-| Minimum idle | Số connection nhàn rỗi duy trì | Quá cao làm tăng connection nền trên nhiều replica |
-| Acquire timeout | Thời gian chờ connection | Quá dài giữ request/thread; quá ngắn gây lỗi giả khi tải tăng |
-| Connection timeout | Thời gian mở kết nối mới | Quá dài gây tích tụ request; quá ngắn làm fail khi mạng chậm |
-| Idle timeout | Thời gian giữ connection nhàn rỗi | Quá dài giữ tài nguyên; quá ngắn tạo reconnect churn |
-| Max lifetime | Tuổi tối đa connection | Quá dài giữ session/certificate cũ; quá ngắn gây churn |
-| Validation timeout | Thời gian kiểm tra connection | Quá dài làm chậm borrow; quá ngắn loại connection khỏe |
-| Leak detection threshold | Ngưỡng cảnh báo connection bị giữ lâu | Quá thấp tạo cảnh báo nhiễu; không phải cơ chế tự thu hồi |
-| Queue / pending limit | Số request chờ connection | Không giới hạn có thể gây cạn memory và thread |
-| Idle connection test | Cách xác minh connection nhàn rỗi | Kiểm tra quá thường xuyên tạo tải; không kiểm tra có thể cấp stale connection |
+| Maximum pool size | Max connections | Too large exhausts DB; too small grows queues |
+| Minimum idle | Minimum idle connections retained | Too high wastes baseline connections across replicas |
+| Acquire timeout | Time waiting for a connection | Too long ties up requests/threads; too short causes false errors under spikes |
+| Connection timeout | Time to open a new connection | Too long queues requests; too short fails on transient network slowness |
+| Idle timeout | Time keeping idle connections open | Too long wastes resources; too short causes reconnect churn |
+| Max lifetime | Maximum age of a connection | Too long retains old sessions/certs; too short causes churn |
+| Validation timeout | Time checking connection health | Too long slows borrows; too short drops healthy connections |
+| Leak detection threshold | Threshold alerting on long-held borrows | Too low creates noise; does not auto-reclaim connections |
+| Queue / pending limit | Max requests waiting for a connection | Unbounded queues exhaust memory and threads |
+| Idle connection test | How idle connections are verified | Too frequent adds load; none risks serving stale connections |
 
-Tên và hành vi tham số phụ thuộc driver/pool implementation. Cần đọc đúng phiên bản thư viện đang triển khai, không suy luận từ tên tham số giống nhau.
+Parameter names and behavior vary by driver/pool library. Read documentation for the exact deployed version rather than assuming identical names behave identically.
 
-## Connection leak và quản lý vòng đời
+## Connection leaks and lifecycle management
 
-Connection leak xảy ra khi ứng dụng mượn connection nhưng không trả lại pool, thường do exception, return sớm hoặc quên đóng resource. Sau nhiều request, pool có thể hết connection và request mới phải chờ dù database không đạt giới hạn toàn cục.
+Connection leaks happen when code borrows a connection and fails to return it—commonly due to exceptions, early returns, or unclosed resources. Over time, pools run dry and new requests stall even while the database remains healthy.
 
-Mẫu an toàn cần bảo đảm release trong mọi đường thực thi:
+Safe patterns ensure release on every execution path:
 
 ~~~javascript
 async function loadOrder(pool, orderId) {
@@ -165,7 +165,7 @@ async function loadOrder(pool, orderId) {
 }
 ~~~
 
-Trong ví dụ Node.js với pg, finally đảm bảo client được trả về pool kể cả khi query lỗi. Với transaction, cần rollback khi có lỗi trước khi release; không chỉ release một connection đang ở transaction mở.
+In this Node.js `pg` example, `finally` guarantees the client returns to the pool even if the query throws. For transactions, roll back on errors before releasing; never return a connection stuck inside an open transaction.
 
 ~~~javascript
 async function updateOrder(pool, orderId, newStatus) {
@@ -191,34 +191,34 @@ async function updateOrder(pool, orderId, newStatus) {
 }
 ~~~
 
-Ví dụ minh họa cho API của pg-pool: connection được release đúng một lần trong finally; nếu rollback thất bại, truyền lỗi vào release để pool loại connection khỏi pool thay vì tái sử dụng trạng thái không xác định. Trong code production, cần giữ lại lỗi gốc, ghi log đã redaction và kiểm thử các nhánh lỗi/commit thất bại theo phiên bản thư viện đang dùng.
+This illustrates `pg-pool` semantics: the connection releases exactly once in `finally`; if rollback fails, passing an error instructs the pool to discard the connection rather than reuse uncertain state. Production code should preserve original errors, emit redacted logs, and test error/commit-failure branches for the exact library version in use.
 
-## Session state leakage giữa request và tenant
+## Session state leakage across requests and tenants
 
-Connection được tái sử dụng có thể giữ trạng thái session tùy database và driver. Ví dụ:
+Reused connections can retain session state depending on database and driver. Examples:
 
-- Current role hoặc role được thiết lập tạm thời.
-- Search path/schema hiện hành.
-- Session variable hoặc application context.
-- Temporary table và temporary object.
-- Session-level advisory lock.
-- Isolation level, timezone hoặc cấu hình session.
-- Prepared statement, cursor hoặc transaction state.
-- Context dùng để áp dụng row-level security.
+- Current role or temporarily assumed roles.
+- Current search path/schema.
+- Session variables or application contexts.
+- Temporary tables and temporary objects.
+- Session-level advisory locks.
+- Isolation levels, timezones, or session settings.
+- Prepared statements, cursors, or transaction states.
+- Context used for row-level security.
 
-Nếu request A thiết lập tenant context rồi trả connection về pool mà không reset, request B có thể nhận connection với context của A. Tác động có thể là đọc nhầm dữ liệu tenant, áp dụng sai row-level security hoặc chạy query trong schema không dự kiến.
+If Request A sets a tenant context and returns the connection without resetting, Request B may inherit A's context. Consequences include reading the wrong tenant's data, misapplying row-level security, or querying unexpected schemas.
 
-### Quy tắc bảo vệ
+### Protection Rules
 
-1. Không dựa vào session state được thiết lập một lần rồi giả định luôn đúng cho request sau.
-2. Thiết lập context trong transaction của request và dùng cơ chế local-to-transaction khi database hỗ trợ.
-3. Commit hoặc rollback trước khi release.
-4. Reset session state theo cơ chế được driver/pooler hỗ trợ.
-5. Loại connection khỏi pool nếu không thể xác minh trạng thái sạch.
-6. Không chia sẻ cùng connection giữa hai request đồng thời.
-7. Kiểm thử riêng tình huống tenant A và tenant B dùng lại cùng một pool.
+1. Never rely on session state set once remaining accurate for subsequent requests.
+2. Set request context inside the transaction using transaction-local mechanisms when supported by the database.
+3. Commit or roll back before releasing.
+4. Reset session state via driver/pooler-supported mechanisms.
+5. Discard connections from the pool whenever clean state cannot be verified.
+6. Never share one connection across two concurrent requests.
+7. Explicitly test Tenant A and Tenant B reusing the same pool.
 
-Với PostgreSQL, có thể dùng SET LOCAL bên trong transaction để thiết lập giá trị chỉ có hiệu lực trong transaction đó. Cần bảo đảm transaction luôn kết thúc và RLS policy lấy context từ nguồn được bảo vệ. Không dùng một giá trị tenant do client tự khai báo mà chưa được xác minh.
+In PostgreSQL, `SET LOCAL` inside a transaction scopes values solely to that transaction. Ensure transactions always finish and RLS policies read context from protected sources. Never pass an unverified client-declared tenant value.
 
 ~~~sql
 BEGIN;
@@ -229,214 +229,214 @@ WHERE tenant_id = current_setting('app.current_tenant')::uuid;
 COMMIT;
 ~~~
 
-Đây là ví dụ minh họa session context; cần bảo đảm giá trị tenant được backend xác định từ principal đã xác thực, không lấy trực tiếp từ payload không tin cậy. Custom setting trong PostgreSQL có thể được session role đặt lại; vì vậy mẫu này giúp tránh rò trạng thái giữa transaction trong ứng dụng được kiểm soát, nhưng không phải ranh giới cô lập tenant độc lập trước attacker có khả năng chạy SQL dưới cùng DB role. Không dựa riêng vào giá trị GUC để chống SQL injection hoặc truy cập chéo tenant. Với yêu cầu cô lập mạnh, cân nhắc DB principal riêng theo tenant, cơ chế identity được DB/proxy bảo vệ mà role ứng dụng không tự giả mạo được, hoặc thiết kế quyền và hàm truy cập dữ liệu chuyên biệt; vẫn phải kiểm thử RLS và quyền thực tế.
+This illustrates session context scoping; ensure the tenant value is derived backend-side from an authenticated principal rather than untrusted payloads. Custom PostgreSQL settings can be overwritten by the session role; therefore, this pattern prevents accidental state bleed between transactions in a controlled app, yet is not a standalone tenant isolation boundary against an attacker able to run arbitrary SQL under the same DB role. Do not rely solely on GUC values to defend against SQL injection or cross-tenant access. For stronger isolation, consider per-tenant DB principals, DB/proxy-enforced identity mechanisms that application roles cannot spoof, or dedicated privilege and data-access function designs; still verify RLS and effective permissions via testing.
 
-## Transaction boundary và connection reuse
+## Transaction boundaries and connection reuse
 
-Một transaction phải được bắt đầu, commit hoặc rollback trên cùng connection. Nếu ứng dụng trả connection về pool khi transaction còn mở, connection có thể bị giữ lock, giữ snapshot hoặc làm request sau kế thừa transaction chưa kết thúc.
+A transaction must start, commit, or roll back on the exact same connection. Returning a connection to the pool with an open transaction holds locks, retains snapshots, or bleeds unfinished transactions into the next request.
 
-Các lỗi cần tránh:
+Pitfalls to avoid:
 
-- Bắt đầu transaction rồi return sớm mà không rollback.
-- Xử lý exception nhưng quên rollback.
-- Commit một phần logic rồi retry toàn bộ operation không có idempotency.
-- Giữ transaction mở trong khi gọi API bên ngoài hoặc chờ người dùng.
-- Thực hiện query trên connection khác với connection đang giữ transaction.
-- Dùng transaction dài để bao trùm nhiều tác vụ không liên quan.
+- Starting a transaction and returning early without rollback.
+- Catching exceptions while forgetting rollback.
+- Committing partial logic then retrying the full non-idempotent operation.
+- Holding transactions open across external API calls or user input waits.
+- Running queries on a different connection than the one holding the transaction.
+- Using long-running transactions spanning unrelated tasks.
 
-Nên giữ transaction ngắn, thực hiện công việc mạng bên ngoài ngoài transaction nếu có thể, và dùng outbox/inbox hoặc workflow phù hợp khi cần phối hợp database với message broker. Nếu transaction thất bại, release connection chỉ sau khi rollback thành công hoặc loại bỏ connection.
+Keep transactions brief, perform external network calls outside transactions when feasible, and use outbox/inbox or appropriate workflows to coordinate databases with message brokers. On failure, release connections only after rollback succeeds or discard the connection.
 
-## Credential rotation và connection pool
+## Credential rotation and connection pools
 
-Thay password, token hoặc certificate không nhất thiết làm connection đã xác thực bị ngắt ngay. Pool có thể tiếp tục dùng connection cũ cho tới khi connection đóng, bị idle timeout hoặc hết max lifetime. Điều này quan trọng khi credential bị lộ hoặc khi cần thu hồi quyền nhanh.
+Changing a password, token, or certificate does not necessarily disconnect already-authenticated connections. Pools may keep reusing old connections until closed, idle-timed out, or reaching max lifetime. This matters during credential leaks or urgent revocations.
 
-Cần xác định:
+Determine:
 
-- Pool đọc credential lúc khởi động hay mỗi lần tạo connection?
-- Connection đang mở có tiếp tục hoạt động sau khi credential bị thu hồi không?
-- Token hết hạn ảnh hưởng connection hiện tại hay chỉ lần xác thực mới?
-- Certificate mới có được dùng khi pool tạo connection tiếp theo không?
-- Pool có thể refresh secret và thay connection theo version không?
-- Có cách drain pool và đóng connection cũ không?
-- Proxy/pooler có giữ backend session sau khi client disconnect không?
+- Does the pool read credentials only at startup or on every new connection?
+- Do open connections keep working after credentials are revoked?
+- Do expired tokens drop active connections or only new authentications?
+- Will new certificates be used when opening subsequent connections?
+- Can the pool refresh secrets and cycle connections by version?
+- Is there a way to drain the pool and close old connections?
+- Do proxies/poolers retain backend sessions after clients disconnect?
 
-### Rotation theo kế hoạch
+### Planned Rotation
 
-- Tạo credential/certificate mới hoặc cập nhật workload identity binding.
-- Cập nhật secret provider và xác minh consumer đọc được version mới.
-- Tạo connection mới bằng credential mới và kiểm tra đúng principal.
-- Drain hoặc thay dần connection cũ theo max lifetime và khả năng chịu tải.
-- Xác minh pool không còn connection dùng credential cũ.
-- Thu hồi credential cũ và kiểm tra audit.
+- Create new credentials/certificates or update workload identity bindings.
+- Update secret providers and confirm consumers read the new version.
+- Open new connections using new credentials and verify the intended principal.
+- Drain or cycle out old connections via max lifetime and capacity controls.
+- Confirm no pooled connections remain on old credentials.
+- Revoke old credentials and verify audits.
 
-### Thu hồi khẩn cấp
+### Emergency Revocation
 
-Khi credential bị lộ, cần đánh giá khả năng attacker còn dùng session đã mở. Chỉ đổi password có thể ngăn kết nối mới nhưng không nhất thiết kết thúc session hiện tại. Cần phối hợp disable role, terminate session, revoke token/certificate, chặn network path hoặc dừng workload theo quy trình ứng phó. Trước thao tác terminate diện rộng, xác định tác động lên giao dịch và khả năng phục hồi.
+When credentials leak, assess whether attackers hold open sessions. Rotating a password stops new logins yet may not terminate active sessions. Coordinate disabling roles, terminating sessions, revoking tokens/certificates, blocking network paths, or halting workloads per response procedures. Before mass session termination, assess transaction impact and recovery steps.
 
-## TLS, certificate và kết nối đến proxy
+## TLS, certificates, and proxy connections
 
-Pool thường giữ connection lâu hơn một request. Vì vậy cần hiểu cách driver và proxy xử lý TLS, certificate rotation và failover:
+Pools hold connections longer than single requests. Understand how drivers and proxies handle TLS, certificate rotation, and failover:
 
-- TLS được bật cho mọi kết nối nhạy cảm.
-- Client xác minh certificate chain và hostname của database/proxy.
-- CA bundle được cập nhật theo kế hoạch và có overlap khi đổi CA.
-- Không tắt certificate verification để khắc phục lỗi tạm thời.
-- Xác định TLS termination ở client-to-proxy và proxy-to-database.
-- Nếu dùng mTLS, identity của client certificate được ánh xạ đúng principal.
-- Khi endpoint failover hoặc DNS đổi, connection cũ được phát hiện và thay thế.
-- Không để connection pool tái sử dụng socket đã lỗi hoặc peer không còn được tin cậy.
+- Enable TLS for all sensitive connections.
+- Clients verify database/proxy certificate chains and hostnames.
+- Update CA bundles on schedule with overlap during CA rollovers.
+- Never disable certificate verification as a temporary workaround.
+- Clarify TLS termination across client-to-proxy and proxy-to-database hops.
+- When using mTLS, map client certificate identities to proper principals.
+- On endpoint failover or DNS changes, detect and replace stale connections.
+- Never let pools reuse broken sockets or untrusted peers.
 
-Một kết nối được mã hóa không tự bảo đảm authorization. Pool cần dùng principal có quyền đúng, và database vẫn phải kiểm tra quyền trên thao tác.
+Encrypted connections do not guarantee authorization. Pools must use properly scoped principals, and databases must still authorize operations.
 
-## Proxy, PgBouncer và pooling mode
+## Proxies, PgBouncer, and pooling modes
 
-Pooler có thể giảm số backend connection và hỗ trợ nhiều ứng dụng chia sẻ database. Tuy nhiên, proxy bổ sung một điểm tin cậy và một lớp cấu hình:
+Poolers cut backend connection counts and let multiple apps share a database, while introducing an additional trust point and configuration layer:
 
-- Listener và admin console có thể bị công bố ngoài dự kiến.
-- Authentication ở proxy và authentication ở database có thể khác nhau.
-- Proxy có thể ánh xạ nhiều client thành một DB user chung, làm giảm khả năng audit theo workload.
-- Transaction pooling có thể làm session state biến mất giữa các transaction.
-- Prepared statement, temporary object và advisory lock có thể không tương thích với một số mode.
-- Backend pool có thể bị cạn dù client connection vẫn được chấp nhận.
-- Proxy có thể giữ kết nối backend sau khi client ngắt.
-- Failover và DNS refresh có thể tạo reconnect storm.
+- Listeners and admin consoles may become exposed unexpectedly.
+- Proxy authentication and database authentication may diverge.
+- Proxies may map many clients to one shared DB user, obscuring per-workload audits.
+- Transaction pooling discards session state between transactions.
+- Prepared statements, temporary objects, and advisory locks may break in certain modes.
+- Backend pools can saturate while client connections still queue.
+- Proxies may hold backend connections after client disconnects.
+- Failover and DNS refreshes can spark reconnect storms.
 
-Nên dùng user/identity riêng hoặc metadata đáng tin cậy để truy vết caller khi kiến trúc hỗ trợ. Admin endpoint chỉ mở cho operator được phép; credential proxy được quản lý riêng; backend không được cho phép kết nối trực tiếp bỏ qua policy nếu điều đó làm mất kiểm soát cần thiết.
+Use distinct users/identities or trusted metadata to attribute callers where supported. Open admin endpoints strictly to authorized operators; manage proxy credentials separately; block direct backend connections that bypass proxy policies when controls depend on them.
 
-## Serverless, autoscaling và connection storm
+## Serverless, autoscaling, and connection storms
 
-Serverless function hoặc workload autoscaling có thể tạo nhiều instance trong thời gian ngắn. Nếu mỗi instance khởi tạo pool riêng, tổng connection có thể tăng đột biến vượt khả năng database.
+Serverless functions or autoscaling workloads can spin up many instances rapidly. If each instance spawns its own pool, total connections can spike past database limits.
 
-Các tình huống:
+Scenarios:
 
-- Scale-out tạo hàng trăm pool cùng lúc.
-- Cold start khiến mỗi instance mở nhiều connection ngay lập tức.
-- Rolling deployment làm phiên bản cũ và mới cùng tồn tại.
-- Retry khi database chậm tạo thêm request và connection.
-- Function giữ pool lâu hơn vòng đời invocation hoặc tạo pool mới cho mỗi invocation.
-- Failover làm mọi instance reconnect cùng thời điểm.
+- Scale-outs creating hundreds of pools simultaneously.
+- Cold starts opening bursts of connections per instance.
+- Rolling deployments running old and new versions side by side.
+- Retries during database slowdowns piling up requests and connections.
+- Functions leaking pools beyond invocations or creating a fresh pool per invocation.
+- Failovers forcing every instance to reconnect simultaneously.
 
-Biện pháp:
+Mitigations:
 
-- Tính connection budget theo số instance tối đa, không theo số instance trung bình.
-- Dùng pool size nhỏ cho function ngắn hạn hoặc dùng proxy/pooler phù hợp.
-- Reuse pool qua các invocation khi runtime hỗ trợ và vòng đời process ổn định.
-- Giới hạn concurrency và batch size.
-- Dùng backoff có jitter khi reconnect.
-- Giới hạn acquire timeout và pending queue.
-- Dùng circuit breaker hoặc backpressure phù hợp để tránh retry storm.
-- Theo dõi số connection theo service, instance, principal và database.
+- Budget connections against maximum replica counts, not averages.
+- Use small pools for short-lived functions or place a proxy/pooler in front.
+- Reuse pools across invocations when runtimes support stable process lifecycles.
+- Cap concurrency and batch sizes.
+- Use backoff with jitter on reconnects.
+- Cap acquire timeouts and pending queues.
+- Use circuit breakers or backpressure to stop retry storms.
+- Monitor connection counts per service, instance, principal, and database.
 
-Không nên tạo pool mới cho mỗi request hoặc invocation nếu runtime có thể tái sử dụng pool. Ngược lại, không giữ pool hoặc connection sau khi runtime đã hết vòng đời nếu nền tảng không hỗ trợ.
+Never spawn a new pool per request or invocation when runtimes can reuse pools. Conversely, do not leave pools/connections dangling after runtime teardown if unsupported by the platform.
 
-## Pool exhaustion và bảo vệ availability
+## Pool exhaustion and availability protection
 
-Pool exhaustion có thể đến từ query chậm, lock contention, leak, pool max quá nhỏ hoặc tải tăng đột biến. Khi pool cạn, request mới xếp hàng; nếu queue không giới hạn, memory/thread có thể bị tiêu thụ trước khi database phục hồi.
+Pool exhaustion stems from slow queries, lock contention, leaks, undersized pool maximums, or traffic spikes. When pools fill, requests queue; unbounded queues exhaust memory/threads before the database recovers.
 
-Các kiểm soát:
+Controls:
 
-- Giới hạn pool size và tổng connection budget.
-- Đặt acquire timeout và pending queue limit.
-- Đặt query timeout và transaction timeout phù hợp.
-- Theo dõi active, idle, pending, wait time và connection creation rate.
-- Dùng bulkhead để tách pool của tác vụ quan trọng và tác vụ nền khi cần.
-- Giới hạn concurrency của worker và batch job.
-- Dùng backpressure thay vì retry ngay lập tức.
-- Giới hạn connection leak bằng finally/try-with-resources và cảnh báo leak.
-- Phân tích slow query và lock wait thay vì chỉ tăng pool size.
-- Để lại connection budget cho DBA, monitoring, replication và failover.
+- Cap pool sizes and total connection budgets.
+- Enforce acquire timeouts and pending queue limits.
+- Set appropriate query timeouts and transaction timeouts.
+- Track active, idle, pending, wait times, and connection creation rates.
+- Use bulkheads to separate critical pools from background task pools when needed.
+- Cap worker and batch job concurrency.
+- Apply backpressure instead of immediate retries.
+- Prevent connection leaks with `finally`/`try-with-resources` and leak alerts.
+- Fix slow queries and lock contention rather than blindly raising pool size.
+- Reserve connection headroom for DBAs, monitoring, replication, and failover.
 
-Pool timeout có thể là triệu chứng chứ không phải nguyên nhân. Cần đối chiếu pool metrics với database CPU, I/O, active query, lock, connection count và downstream latency.
+Pool timeouts are often symptoms rather than root causes. Correlate pool metrics with database CPU, I/O, active queries, locks, connection counts, and downstream latency.
 
-## Observability và audit của connection pool
+## Observability and auditing of connection pools
 
-Metrics hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa | Tín hiệu cần chú ý |
+| Metric | Meaning | Warning Signals |
 |---|---|---|
-| Active connections | Connection đang được mượn | Luôn sát max hoặc tăng không giảm |
-| Idle connections | Connection sẵn sàng | Quá nhiều trên nhiều replica |
-| Pending borrowers | Request chờ connection | Tăng kéo dài hoặc không về 0 |
-| Acquire wait time | Thời gian lấy connection | P95/P99 tăng bất thường |
-| Acquire timeout count | Số lần không lấy được connection | Tăng đột biến hoặc theo workload |
-| Connection creation rate | Tốc độ mở connection mới | Reconnect storm hoặc churn |
-| Connection lifetime | Tuổi connection | Connection cũ vượt policy |
-| Validation failure | Connection không khỏe | Stale socket, failover hoặc network issue |
-| Leak warning | Connection bị giữ lâu | Code path không release hoặc transaction dài |
-| Query / transaction duration | Thời gian sử dụng connection | Query chậm giữ pool |
-| DB connection count | Tổng kết nối phía database | Vượt budget hoặc tăng không giải thích được |
+| Active connections | Connections currently borrowed | Pegged near max or climbing steadily |
+| Idle connections | Connections available | Too many across many replicas |
+| Pending borrowers | Requests waiting for a connection | Sustained growth or never dropping to zero |
+| Acquire wait time | Time spent obtaining a connection | Abnormal P95/P99 spikes |
+| Acquire timeout count | Failed connection acquisitions | Spikes overall or by workload |
+| Connection creation rate | Rate of opening new connections | Reconnect storms or churn |
+| Connection lifetime | Age of connections | Connections outliving policy |
+| Validation failures | Unhealthy connections detected | Stale sockets, failovers, or network drops |
+| Leak warnings | Connections held too long | Missing releases or long transactions |
+| Query / transaction duration | Connection hold duration | Slow queries starving pools |
+| DB connection count | Total connections seen by database | Exceeding budget or unexplained growth |
 
-Log nên có service identity, database endpoint reference, pool name, request/correlation ID, acquire/release result, timeout và trạng thái transaction cần thiết. Không ghi password, token, connection string nguyên văn hoặc payload nhạy cảm.
+Logs should capture service identity, database endpoint reference, pool name, request/correlation ID, acquire/release result, timeouts, and essential transaction state. Never log passwords, tokens, raw connection strings, or sensitive payloads.
 
-Không dùng user ID, tenant ID hoặc request ID làm metric label có cardinality cao nếu điều đó gây cạn hệ thống monitoring. Có thể dùng log/trace đã kiểm soát hoặc aggregate theo service, environment và operation.
+Avoid high-cardinality metric labels like user ID, tenant ID, or request ID if they risk overwhelming monitoring backends. Use controlled logs/traces or aggregate by service, environment, and operation.
 
-## Thiết kế Connection pool inventory
+## Designing a connection pool inventory
 
-Mỗi pool nên có bản ghi riêng theo workload và database endpoint, vì hai instance cùng service có thể dùng cấu hình hoặc principal khác nhau.
+Each pool needs a separate record by workload and database endpoint, as two instances of the same service may use different configs or principals.
 
-| Trường | Nội dung cần ghi |
+| Field | Details to Record |
 |---|---|
-| Pool ID | Định danh pool |
-| Application / workload | Service, worker, function hoặc job sở hữu pool |
-| Owner | Nhóm chịu trách nhiệm |
-| Environment | Dev, staging, production hoặc môi trường khác |
-| Database endpoint | Cluster, host reference, database và region |
-| Driver / pool library | Tên và phiên bản driver/pool |
-| Principal / identity | DB role, workload identity hoặc proxy identity |
-| Credential source | Secret manager, IAM token, certificate hoặc proxy |
-| Pool maximum / minimum | Số connection tối đa và idle tối thiểu |
-| Replica / process count | Số instance/process tối đa và autoscaling ceiling |
-| Connection budget | Phần quota DB được phân bổ cho workload |
-| Acquire / connect timeout | Thời gian chờ lấy và mở connection |
-| Queue limit | Số request chờ tối đa và hành vi khi đầy |
-| Idle / max lifetime | Chính sách đóng connection nhàn rỗi hoặc quá tuổi |
-| Validation / leak detection | Cách kiểm tra connection và phát hiện leak |
-| Transaction / reset | Rollback, session reset và tenant context handling |
+| Pool ID | Pool identifier |
+| Application / workload | Owning service, worker, function, or job |
+| Owner | Accountable team |
+| Environment | Dev, staging, production, or other environment |
+| Database endpoint | Cluster, host reference, database, and region |
+| Driver / pool library | Library name and version |
+| Principal / identity | DB role, workload identity, or proxy identity |
+| Credential source | Secret manager, IAM token, certificate, or proxy |
+| Pool maximum / minimum | Max connections and minimum idle |
+| Replica / process count | Max instances/processes and autoscaling ceiling |
+| Connection budget | Portion of DB quota allocated to the workload |
+| Acquire / connect timeout | Wait times for borrowing and opening connections |
+| Queue limit | Max waiting requests and full-queue behavior |
+| Idle / max lifetime | Policy for closing idle or aged connections |
+| Validation / leak detection | Health validation and leak detection settings |
+| Transaction / reset | Rollback, session reset, and tenant context handling |
 | Proxy / pooling mode | Proxy, pooler, session/transaction/statement mode |
-| TLS / certificate | TLS, hostname verification, CA và rotation |
-| Retry / backpressure | Retry, jitter, circuit breaker và concurrency limit |
-| Metrics / audit | Active/idle/pending, wait, timeout, DB audit và alert |
-| Lifecycle / evidence | Active/deprecated, config reference, test và ngày xác minh |
+| TLS / certificate | TLS, hostname verification, CA, and rotation |
+| Retry / backpressure | Retries, jitter, circuit breakers, and concurrency caps |
+| Metrics / audit | Active/idle/pending, waits, timeouts, DB audits, and alerts |
+| Lifecycle / evidence | Active/deprecated, config reference, tests, and verification date |
 
-Không lưu secret value hoặc connection string nguyên văn trong inventory. Dùng secret reference và cấu hình đã được redaction. Ghi rõ pool được tạo một lần theo process hay theo request; đây là khác biệt quan trọng khi tính connection budget.
+Never store secret values or raw connection strings in the inventory. Use secret references and redacted configs. Clarify whether pools are instantiated once per process or per request—a critical distinction for connection budgeting.
 
-## Quy trình khám phá và đánh giá connection pool
+## Workflow for discovering and assessing connection pools
 
-### 1. Xác định phạm vi
+### 1. Define Scope
 
-Liệt kê database cluster, endpoint, proxy, workload, process, pod, serverless function, environment và owner. Bao gồm API runtime, worker, migration, reporting, backup, monitoring và công cụ quản trị.
+List database clusters, endpoints, proxies, workloads, processes, pods, serverless functions, environments, and owners. Include API runtimes, workers, migrations, reporting, backups, monitoring, and admin tools.
 
-### 2. Khám phá pool implementation
+### 2. Discover Pool Implementations
 
-Đối chiếu source code, dependency, runtime configuration, deployment manifest và proxy settings để tìm nơi tạo pool. Xác định driver/library version, pool lifecycle, pool per process hay per request, và nơi credential được lấy.
+Inspect source code, dependencies, runtime configs, deployment manifests, and proxy settings to locate pool initialization. Document driver/library versions, pool lifecycles, per-process vs. per-request instantiation, and credential sources.
 
-### 3. Tính connection budget
+### 3. Calculate Connection Budgets
 
-Ghi pool max/min, replica ceiling, process count, autoscaling, rolling deployment và connection khác. Tính tổng kết nối tiềm năng trên toàn hệ thống; so với database limit, proxy backend limit và headroom vận hành.
+Record pool max/min, replica ceilings, process counts, autoscaling, rolling deployments, and auxiliary connections. Sum maximum system-wide connections and compare against database limits, proxy backend limits, and operational headroom.
 
-### 4. Đánh giá queue và timeout
+### 4. Evaluate Queues and Timeouts
 
-Xác minh acquire timeout, connect timeout, pending queue, idle timeout, max lifetime, validation và retry. Kiểm tra backpressure, concurrency, query timeout và hành vi khi pool/database cạn.
+Verify acquire timeouts, connect timeouts, pending queues, idle timeouts, max lifetimes, validation, and retries. Check backpressure, concurrency, query timeouts, and saturation behavior.
 
-### 5. Đánh giá session và transaction
+### 5. Evaluate Sessions and Transactions
 
-Rà soát mọi session state, role, schema, tenant context, temporary table, prepared statement, transaction và advisory lock. Xác minh release/reset ở cả success và exception path; kiểm tra không có trạng thái request trước rò sang request sau.
+Inspect all session state, roles, schemas, tenant contexts, temporary tables, prepared statements, transactions, and advisory locks. Confirm release/reset across success and exception paths; verify no prior request state leaks to later requests.
 
-### 6. Đánh giá identity, credential và TLS
+### 6. Evaluate Identities, Credentials, and TLS
 
-Xác định principal, secret source, token/certificate lifetime, server certificate verification, proxy identity và rotation behavior. Kiểm tra connection cũ có tồn tại sau revoke và cách drain pool.
+Verify principals, secret sources, token/certificate lifetimes, server certificate verification, proxy identities, and rotation behavior. Check whether old connections survive revocation and how pools drain.
 
-### 7. Kiểm thử và quan sát
+### 7. Test and Observe
 
-Dùng database thử nghiệm và workload test. Xác minh pool limit, wait timeout, leak warning, rollback, reset, tenant isolation, credential rotation, failover và reconnect backoff. Đối chiếu pool metrics với database metrics.
+Use test databases and test workloads. Verify pool limits, wait timeouts, leak warnings, rollbacks, resets, tenant isolation, credential rotation, failover, and reconnect backoff. Correlate pool metrics with database metrics.
 
-### 8. Ghi nhận và cập nhật inventory
+### 8. Record and Update Inventory
 
-Ghi pool ID, workload, endpoint, principal, library, connection budget, timeout, reset, proxy mode, TLS, owner, evidence và mức ưu tiên. Cập nhật khi thay replica, driver, pool config, proxy, credential hoặc database limit.
+Document pool ID, workload, endpoint, principal, library, connection budget, timeouts, resets, proxy mode, TLS, owner, evidence, and priority. Update whenever replicas, drivers, pool configs, proxies, credentials, or database limits change.
 
-## Ví dụ: API đa tenant dùng PostgreSQL pool
+## Example: multi-tenant API using a PostgreSQL pool
 
-Một API phục vụ nhiều tenant và dùng một application pool đến PostgreSQL. Mỗi request được xác thực ở tầng ứng dụng, sau đó backend xác định tenant từ principal đã xác thực. Connection được mượn từ pool, mở transaction, thiết lập tenant context cục bộ, chạy query và commit/rollback trước khi trả connection.
+An API serves multiple tenants over one application pool to PostgreSQL. Each request authenticates at the app layer, and the backend resolves tenant from the verified principal. Connections are borrowed, open a transaction, set transaction-local tenant context, run queries, and commit/roll back before returning.
 
 ~~~javascript
 async function listOrders(pool, authenticatedPrincipal) {
@@ -466,114 +466,114 @@ async function listOrders(pool, authenticatedPrincipal) {
 }
 ~~~
 
-Ví dụ dùng set_config với tham số thứ ba là true để giới hạn setting trong transaction PostgreSQL. Tenant ID phải được lấy từ principal đã xác thực và được backend kiểm soát. Cần có RLS policy phù hợp, quyền DB không cho caller tự vô hiệu hóa policy và transaction phải luôn kết thúc. Connection được release đúng một lần; nếu rollback thất bại, pool loại connection khỏi pool.
+This uses `set_config` with a third parameter of `true` to scope the setting strictly to the PostgreSQL transaction. Tenant ID must come from the verified principal controlled by the backend. Pair with appropriate RLS policies, database grants preventing callers from disabling policies, and guaranteed transaction termination. Connections release once; failed rollbacks cause the pool to discard the connection.
 
-### Các tình huống cần xác minh
+### Scenarios to Verify
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Tenant A mượn connection rồi trả pool | Transaction kết thúc; context của A không còn hiệu lực |
-| Tenant B mượn lại cùng connection | Chỉ truy cập dữ liệu B theo principal/context mới |
-| Query phát sinh exception | Rollback thành công trước khi release |
-| Rollback thất bại | Connection bị loại khỏi pool |
-| Request giữ connection quá lâu | Leak warning/timeout và telemetry được ghi |
-| Tải tăng vượt pool max | Queue có giới hạn; request timeout hoặc backpressure có kiểm soát |
-| Credential được rotate | Connection mới dùng credential mới; connection cũ được drain theo kế hoạch |
-| Database failover | Connection lỗi bị loại và reconnect có backoff |
+| Tenant A borrows connection then returns to pool | Transaction closes; A's context no longer holds |
+| Tenant B reuses same connection | Accesses only B's data per new principal/context |
+| Query throws exception | Rollback succeeds before release |
+| Rollback fails | Connection discarded from pool |
+| Request holds connection too long | Leak warning/timeout and telemetry recorded |
+| Load exceeds pool max | Bounded queue; controlled request timeout or backpressure |
+| Credentials rotated | New connections use new credentials; old connections drain on schedule |
+| Database failover | Broken connections discarded and reconnects use backoff |
 
-## Ưu tiên rủi ro connection pool
+## Prioritizing connection pool risks
 
-Các yếu tố cần xem xét khi xếp hạng:
+Factors when ranking:
 
-- Tổng pool capacity có thể vượt database/proxy connection limit không?
-- Pool có queue không giới hạn hoặc timeout quá dài không?
-- Có connection leak, transaction dài hoặc query chậm không?
-- Session state, tenant context hoặc role có được reset không?
-- Nhiều tenant hoặc service dùng chung principal/connection không?
-- Credential rotate/revoke nhưng connection cũ vẫn hoạt động không?
-- Pool có được tạo theo request hoặc mỗi invocation serverless không?
-- Retry/reconnect có thể tạo storm sau failover không?
-- Proxy pooling mode có tương thích với session feature của ứng dụng không?
-- Metrics có đủ để phân biệt pool exhaustion với database saturation không?
+- Can total pool capacity exceed database/proxy connection limits?
+- Does the pool have unbounded queues or overly long timeouts?
+- Are there connection leaks, long transactions, or slow queries?
+- Are session state, tenant contexts, or roles reset cleanly?
+- Do multiple tenants or services share principals/connections?
+- Do old connections stay active after credential rotation/revocation?
+- Are pools created per request or per serverless invocation?
+- Can retries/reconnects trigger storms after failover?
+- Is proxy pooling mode compatible with application session features?
+- Do metrics distinguish pool exhaustion from database saturation?
 
-| Mức ưu tiên | Dấu hiệu gợi ý | Hành động |
+| Priority | Indicative Signals | Action |
 |---|---|---|
-| Khẩn cấp | Session/tenant state rò giữa request, quyền cũ vẫn hoạt động sau thu hồi hoặc pool gây gián đoạn database | Cô lập workload/connection liên quan, chặn truy cập sai và xử lý session/credential theo quy trình sự cố |
-| Cao | Pool multiplication vượt budget, queue không giới hạn, leak hoặc transaction không được rollback | Giới hạn capacity, sửa lifecycle và bổ sung backpressure |
-| Trung bình | Timeout, lifetime, reset, metrics hoặc rotation chưa đầy đủ | Hoàn thiện cấu hình và kiểm thử theo thời hạn |
-| Thấp | Pool có budget, reset, timeout, identity và monitoring rõ ràng | Duy trì rà soát định kỳ |
+| Critical | Session/tenant state bleeds across requests, revoked rights stay active, or pool disrupts database | Isolate affected workloads/connections, block misrouted access, handle sessions/credentials per incident workflow |
+| High | Pool multiplication exceeds budget, unbounded queues, leaks, or unrolled-back transactions | Cap capacity, fix lifecycle handling, and add backpressure |
+| Medium | Timeouts, lifetimes, resets, metrics, or rotation incomplete | Complete settings and verify on schedule |
+| Low | Budgets, resets, timeouts, identities, and monitoring clear | Maintain periodic reviews |
 
-Đây là khung tham khảo. Mức ưu tiên thực tế cần dựa trên dữ liệu, tác động availability, khả năng truy cập chéo tenant và quyền còn hiệu lực.
+This is a reference framework. Actual priorities reflect data sensitivity, availability impact, cross-tenant exposure, and lingering privileges.
 
-## Kiểm thử và xác minh sau khắc phục
+## Testing and verification after remediation
 
-Kiểm thử nên chứng minh pool giới hạn tài nguyên và không làm lẫn trạng thái giữa các request:
+Tests must prove pools bound resources and never mix state across requests:
 
-- Tổng connection ở mức replica tối đa không vượt budget đã phân bổ.
-- Pool không được tạo mới cho từng request nếu thiết kế yêu cầu reuse theo process.
-- Khi pool đầy, pending queue và acquire timeout hoạt động đúng.
-- Mọi code path trả connection trong success, exception và cancellation.
-- Transaction được commit/rollback trước khi release.
-- Connection lỗi hoặc rollback thất bại bị loại khỏi pool.
-- Session state, role, schema, tenant context và temporary state không rò sang request tiếp theo.
-- Tenant A và B dùng lại pool không thể đọc chéo dữ liệu.
-- Connection pool không dùng principal có quyền rộng hơn nhiệm vụ.
-- TLS xác minh certificate và hostname.
-- Credential rotation làm connection mới dùng credential mới và connection cũ được drain.
-- Revocation xử lý session đang mở theo policy.
-- Proxy pooling mode tương thích với prepared statement, temporary object và transaction behavior.
-- Failover không tạo reconnect storm; retry có backoff/jitter.
-- Metrics thể hiện active, idle, pending, wait, timeout, leak và DB connection count.
-- Log không chứa password, token hoặc connection string.
+- Total connections at maximum replica scale stay within allocated budgets.
+- Pools are not recreated per request when process reuse is intended.
+- When full, pending queues and acquire timeouts behave properly.
+- Every code path returns connections across success, exception, and cancellation.
+- Transactions commit/roll back before release.
+- Broken connections or failed rollbacks are discarded from the pool.
+- Session state, roles, schemas, tenant contexts, and temporary state do not leak to subsequent requests.
+- Tenants A and B reusing the pool cannot cross-read data.
+- Pools never use over-privileged principals.
+- TLS verifies certificates and hostnames.
+- Credential rotation shifts new connections to new credentials and drains old ones.
+- Revocation handles active sessions per policy.
+- Proxy pooling modes work properly with prepared statements, temp objects, and transactions.
+- Failovers cause no reconnect storms; retries use backoff/jitter.
+- Metrics capture active, idle, pending, waits, timeouts, leaks, and DB connection counts.
+- Logs contain no passwords, tokens, or connection strings.
 
-Dùng database thử nghiệm, dữ liệu giả lập và workload giới hạn. Không tạo tải lớn hoặc cố tình cạn connection trên production. Khi cần kiểm tra capacity, thống nhất concurrency, thời lượng, ngưỡng dừng và owner của môi trường thử nghiệm.
+Use test databases, mock data, and bounded workloads. Never induce heavy load or exhaust connections in production. For capacity tests, agree on concurrency, duration, stop thresholds, and test-environment owners beforehand.
 
-## Duy trì inventory theo vòng đời
+## Maintaining the inventory across the lifecycle
 
-Connection pool thay đổi khi ứng dụng scale, thêm worker, đổi driver, thay database proxy hoặc điều chỉnh credential. Cần cập nhật inventory khi:
+Connection pools change when apps scale, add workers, swap drivers, introduce database proxies, or update credentials. Update the inventory when:
 
-- Thêm hoặc xóa API, worker, migration job hoặc serverless function.
-- Thay số replica, process count, autoscaling ceiling hoặc rollout strategy.
-- Thay pool library, driver, version hoặc lifecycle.
-- Thay pool max/min, acquire timeout, queue, idle timeout hoặc max lifetime.
-- Thay database endpoint, proxy, pooler hoặc pooling mode.
-- Thay principal, secret provider, token, certificate hoặc TLS trust bundle.
-- Thay session reset, transaction helper, tenant context hoặc RLS policy.
-- Thay database connection limit, failover hoặc replication topology.
-- Phát hiện leak, pool exhaustion, reconnect storm hoặc session state leakage.
+- Adding or removing APIs, workers, migration jobs, or serverless functions.
+- Changing replica counts, process counts, autoscaling ceilings, or rollout strategies.
+- Changing pool libraries, drivers, versions, or lifecycles.
+- Changing pool max/min, acquire timeouts, queues, idle timeouts, or max lifetimes.
+- Changing database endpoints, proxies, poolers, or pooling modes.
+- Changing principals, secret providers, tokens, certificates, or TLS trust bundles.
+- Changing session resets, transaction helpers, tenant contexts, or RLS policies.
+- Changing database connection limits, failover, or replication topologies.
+- Detecting leaks, pool exhaustion, reconnect storms, or session state leakage.
 
-Nên review pool config trong code review và IaC/deployment review. Theo dõi drift giữa cấu hình ứng dụng và capacity database thực tế. Khi service ngừng hoạt động, đóng pool, thu hồi principal/secret, xóa proxy mapping và xác minh không còn connection hoặc session.
+Review pool configs during code reviews and IaC/deployment reviews. Track drift between app configs and live database capacity. When retiring a service, close pools, revoke principals/secrets, remove proxy mappings, and confirm no lingering connections or sessions remain.
 
-Các chỉ số hữu ích gồm connection budget theo workload, số pool được tạo theo process/request, active/idle/pending, acquire wait P95/P99, timeout rate, connection creation rate, leak warning, connection age, DB max utilization, số session tồn tại sau rotation và số phát hiện tenant/session leakage.
+Useful metrics include connection budget per workload, pools created per process/request, active/idle/pending counts, acquire wait P95/P99, timeout rates, connection creation rates, leak warnings, connection age, DB peak utilization, sessions surviving rotation, and detected tenant/session leaks.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-- **Pool max là tổng connection của ứng dụng.** Thường đó là giới hạn theo process hoặc instance; cần nhân với replica và worker.
-- **Tăng pool size luôn tăng throughput.** Database có thể bão hòa CPU, I/O hoặc lock trước khi xử lý được nhiều query hơn.
-- **Connection release đồng nghĩa session sạch.** Một số session state và transaction có thể còn tồn tại nếu không reset/rollback.
-- **Đổi password lập tức ngắt mọi connection.** Session đã xác thực có thể tiếp tục hoạt động tùy database.
-- **Pool timeout luôn là lỗi pool.** Query chậm, lock hoặc database saturation cũng có thể làm pool cạn.
-- **Transaction pooling tương thích với mọi ứng dụng.** Session-level state, temporary table và prepared statement có thể không hoạt động như mong đợi.
-- **Leak detection tự động sửa connection leak.** Nó thường chỉ cảnh báo; code vẫn phải release đúng cách.
-- **Một pool dùng chung cho nhiều tenant luôn an toàn.** Chỉ an toàn khi session/transaction context được cô lập và reset chính xác.
-- **Serverless có ít request nên không cần connection budget.** Scale-out và cold start có thể tạo connection storm.
-- **TLS đã bật là đủ.** Client còn phải xác minh server certificate và hostname.
-- **Proxy giảm mọi rủi ro kết nối.** Proxy thêm listener, identity mapping, pool mode và quyền quản trị cần bảo vệ.
-- **Không có cảnh báo timeout nghĩa là pool khỏe.** Cần theo dõi pending, wait time, active, idle và DB saturation.
+- **Pool max is total app connections.** It is usually a per-process or per-instance cap; multiply by replicas and workers.
+- **Bigger pools always increase throughput.** Databases often saturate on CPU, I/O, or locks before handling more concurrent queries.
+- **Releasing a connection guarantees a clean session.** Session state and transactions can persist unless reset/rolled back.
+- **Changing a password instantly drops all connections.** Authenticated sessions may keep running depending on the database.
+- **Pool timeouts are always pool bugs.** Slow queries, locks, or database saturation can also drain pools.
+- **Transaction pooling fits every app.** Session-level state, temp tables, and prepared statements may misbehave.
+- **Leak detection fixes connection leaks automatically.** It normally only alerts; code must still release properly.
+- **One pool shared across tenants is always safe.** Safe only when session/transaction contexts are strictly isolated and reset.
+- **Serverless handles small requests so needs no budget.** Scale-outs and cold starts can cause connection storms.
+- **Enabling TLS is enough.** Clients must still verify server certificates and hostnames.
+- **Proxies eliminate all connection risks.** Proxies introduce listeners, identity mappings, pooling modes, and admin rights needing protection.
+- **Zero timeout alerts mean a healthy pool.** Track pending counts, wait times, active, idle, and DB saturation.
 
-## Tự kiểm tra
+## Self-check
 
-1. Connection pool giải quyết vấn đề gì và tạo ra những rủi ro bảo mật nào?
-2. Phân biệt application pool với database proxy/pooler.
-3. Vì sao phải nhân pool max với replica và process count?
-4. Pool exhaustion, connection leak và reconnect storm khác nhau thế nào?
-5. Session state leakage có thể làm lộ dữ liệu tenant ra sao?
-6. Vì sao transaction phải được commit/rollback trước khi release connection?
-7. Rotation credential ảnh hưởng connection đang mở như thế nào?
-8. Transaction pooling có thể không tương thích với những session feature nào?
-9. Những metrics nào giúp phân biệt pool saturation với database saturation?
-10. Những thay đổi nào cần kích hoạt rà soát lại connection pool inventory?
+1. What problems do connection pools solve, and what security risks do they introduce?
+2. Distinguish application pools from database proxies/poolers.
+3. Why must pool maximums be multiplied by replica and process counts?
+4. How do pool exhaustion, connection leaks, and reconnect storms differ?
+5. How can session state leakage expose tenant data?
+6. Why must transactions be committed or rolled back before releasing a connection?
+7. How does credential rotation affect already-open connections?
+8. Which session features may break under transaction pooling?
+9. Which metrics distinguish pool saturation from database saturation?
+10. Which changes should trigger a review of the connection pool inventory?
 
-## Kết luận
+## Conclusion
 
-Connection pool là lớp quản lý tài nguyên và trạng thái giữa ứng dụng với database. Quản lý an toàn cần tính tổng connection trên toàn bộ replica/process, giới hạn hàng đợi và timeout, bảo đảm mọi đường code release connection, rollback transaction và reset session state. Cần đặc biệt kiểm tra tenant context, role, credential rotation, TLS, proxy pooling mode và hành vi khi failover hoặc autoscaling. Khi pool được gắn với workload identity riêng, connection budget rõ ràng, telemetry đầy đủ và inventory được cập nhật theo vòng đời, tổ chức có thể giảm nguy cơ cạn tài nguyên, rò rỉ trạng thái và duy trì quyền truy cập database đúng phạm vi.
+Connection pools manage resources and state between applications and databases. Safe governance requires summing connections across all replicas/processes, bounding queues and timeouts, ensuring every code path releases connections, rolls back transactions, and resets session state. Pay particular attention to tenant context, roles, credential rotation, TLS, proxy pooling modes, and behavior during failover or autoscaling. When pools tie to dedicated workload identities, explicit connection budgets, thorough telemetry, and lifecycle-tracked inventories, organizations reduce resource exhaustion, state bleed, and keep database access strictly within scope.

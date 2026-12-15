@@ -1,433 +1,433 @@
-# Theo dõi thay đổi dịch vụ
+# Service Change Monitoring
 
-**Chương:** Bên xử lý và bên thứ ba  
-**Module:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích và giảm thu thập đến minh bạch, thực hiện quyền, Privacy by Design, chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+**Chapter:** Processors and Third Parties  
+**Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification and collection minimization to transparency, rights execution, Privacy by Design, sharing, retention, data deletion, and privacy impact assessment.
 
-Một dịch vụ gửi email của LearnHub ban đầu chỉ nhận địa chỉ nhận và mẫu thông báo để gửi thư xác nhận tài khoản. Sau vài tháng, nhà cung cấp cập nhật SDK: ngoài email, SDK mới gửi thêm ID thiết bị, IP, tên khóa đang học và event hành vi. Cùng lúc, nhà cung cấp thêm một công ty phụ trách xử lý log ở quốc gia khác. Đội kỹ thuật thấy chức năng gửi thư vẫn hoạt động bình thường, SLA không đổi, nên nâng phiên bản theo lịch.
+An email service for LearnHub initially receives only recipient addresses and templates to send account verification messages. A few months later, the vendor updates its SDK: beyond email, the new SDK transmits device IDs, IPs, active course titles, and behavioral events. Simultaneously, the vendor adds a subcontractor handling logs in another country. Engineering sees mail delivery working fine with unchanged SLAs, so they upgrade on schedule.
 
-**Dịch vụ vẫn chạy tốt, nhưng cách dữ liệu cá nhân đi qua bên xử lý đã thay đổi.** Câu hỏi không chỉ là “API còn chạy không?” mà còn là “ai đang nhận dữ liệu, để làm gì, loại dữ liệu nào, ở đâu, giữ bao lâu, được chuyển tiếp cho ai và các quyền của cá nhân có còn thực hiện được không?”.
+**The service still runs fine, yet how personal data flow through the processor has changed.** The question is not only “does the API still respond?” but also “who now receives data, for what purpose, which data types, where, for how long, forwarded to whom, and can individuals still exercise their rights?”
 
-**Theo dõi thay đổi dịch vụ** trong quản trị bên xử lý và bên thứ ba là một quy trình liên tục để **phát hiện → ghi nhận → phân loại → đánh giá → quyết định → triển khai an toàn → xác minh thực tế → theo dõi và đóng thay đổi**. Nó không chỉ áp dụng khi ký hợp đồng mới. Một dịch vụ đã được duyệt năm trước có thể không còn đáp ứng cùng điều kiện khi thay đổi mục đích, nhà thầu phụ, API, lưu giữ, hạ tầng, quyền truy cập hoặc công nghệ AI.
+**Service change monitoring** in processor and third-party governance is a continuous workflow to **detect → log → classify → assess → decide → deploy safely → verify in practice → monitor and close changes**. It applies far beyond initial contract signing. A vendor approved last year may no longer satisfy the same conditions when purposes, subcontractors, APIs, retention, infrastructure, access rights, or AI technologies change.
 
-> **Lưu ý phạm vi và pháp lý:** Các thuật ngữ *controller*, *processor*, *subprocessor*, *recipient*, *third party*, *transfer*, *DPIA* và nghĩa vụ thông báo/phê duyệt thay đổi có ý nghĩa cụ thể tùy luật áp dụng, hợp đồng và vai trò **theo hoạt động thực tế**. Bài đưa ra khung quản trị rủi ro thực hành, không khẳng định mọi thay đổi đều cần sự đồng ý của chủ thể, mọi subprocessor đều bị cấm hay có một thời hạn thông báo chung cho mọi quốc gia. Khi có điều kiện pháp lý bắt buộc, phải áp dụng quy định thực tế thay vì các ví dụ nội bộ trong bài.
+> **Scope and Legal Note:** Terms such as *controller*, *processor*, *subprocessor*, *recipient*, *third party*, *transfer*, *DPIA*, and change notice/approval duties carry specific meanings depending on applicable law, contracts, and **activity-based actual roles**. This lesson provides a practical risk-governance framework; it does not assert every change needs subject consent, all subprocessors are prohibited, or one universal notice period applies everywhere. Where mandatory legal rules apply, follow statutory requirements rather than internal illustrative examples.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao **phê duyệt vendor một lần** không đủ để bảo vệ dữ liệu cá nhân xuyên suốt vòng đời dịch vụ.
-2. Xây dựng **baseline về dịch vụ và luồng dữ liệu** để phát hiện điều gì đã thay đổi so với phạm vi được phép.
-3. Phân biệt thay đổi **vận hành thông thường, thay đổi có ảnh hưởng riêng tư, thay đổi cần đánh giá pháp lý, thay đổi khẩn cấp và thay đổi không được phép**.
-4. Theo dõi **subprocessor, địa điểm xử lý, người nhận, nhóm dữ liệu, mục đích, retention, quyền, bảo mật, AI, SDK/API và kết thúc dịch vụ**.
-5. Kết nối **thông báo của nhà cung cấp, hợp đồng, audit, dữ liệu network, dependency manifest, release pipeline và bằng chứng thực thi**.
-6. Thiết kế quy trình **đánh giá tác động, phê duyệt có điều kiện, chặn phát hành, triển khai và hậu kiểm** có Owner rõ.
-7. Xây **service change register**, mẫu yêu cầu thay đổi, dữ liệu hợp đồng và tiêu chí kiểm thử.
-8. Biết cách xử lý trường hợp **nhà cung cấp thay đổi mà không thông báo**, đổi khẩn cấp để vá sự cố hoặc phát hiện xử lý ngoài mục đích.
-9. Phân tích tình huống LearnHub B2B/B2C, quyền cá nhân, dữ liệu AI và luồng chia sẻ nhiều bên.
-10. Giải thích được **các giới hạn của việc dựa vào văn bản hợp đồng** và cách đo hiệu lực giám sát trong thực tế.
+1. Explain why **one-time vendor approval** is insufficient to protect personal data across the service lifecycle.
+2. Establish a **service and data-flow baseline** to detect what diverged from approved scope.
+3. Distinguish **routine operational changes, privacy-impacting changes, changes needing legal review, emergency changes, and unauthorized changes**.
+4. Track **subprocessors, processing locations, recipients, data categories, purposes, retention, rights, security, AI, SDKs/APIs, and service termination**.
+5. Connect **vendor notices, contracts, audits, network telemetry, dependency manifests, release pipelines, and execution evidence**.
+6. Design an **impact assessment, conditional approval, release blocking, deployment, and post-deployment verification** workflow with clear owners.
+7. Build a **service change register**, change request templates, data contracts, and test criteria.
+8. Handle cases where **vendors change without notice**, apply emergency security patches, or process data out of purpose.
+9. Analyze LearnHub B2B/B2C scenarios, individual rights, AI data, and multi-party sharing flows.
+10. Explain **the limits of relying solely on contract paperwork** and measure real-world monitoring effectiveness.
 
-## 2. Vì sao cần theo dõi dịch vụ sau ngày phê duyệt?
+## 2. Why Monitor Services After Approval Day?
 
-Quy trình lựa chọn nhà cung cấp có thể kiểm tra một snapshot: dịch vụ, hợp đồng, mục đích, nơi lưu, các biện pháp bảo vệ và bên xử lý phụ **ở một thời điểm**. Tuy nhiên, dịch vụ công nghệ biến động liên tục.
+Vendor selection checks a point-in-time snapshot: services, contracts, purposes, storage regions, safeguards, and subprocessors **at one moment**. Technology services, however, evolve continuously.
 
-| Thay đổi | Lúc ban đầu | Sau thay đổi | Rủi ro cần xét |
-|---|---|---|---|
-| SDK analytics | Gửi vài event tổng hợp. | Gửi device ID, raw URL và thời gian chi tiết. | Thu quá mức, theo dõi ngoài mục đích, notice sai. |
-| Email delivery | Chỉ gửi email theo template. | Bật tính năng phân tích click mở thư. | Mục đích và dữ liệu hành vi mới. |
-| Hosting | Xử lý trong khu vực đã đánh giá. | Thêm địa điểm lưu hoặc remote support mới. | Điều kiện chuyển dữ liệu và người có thể truy cập. |
-| Nhà thầu phụ | Danh sách được duyệt. | Thêm đối tác xử lý log hoặc hỗ trợ. | Recipient mới, hợp đồng, điều kiện chỉ dẫn và quyền. |
-| AI provider | Xử lý yêu cầu theo cấu hình cụ thể. | Thêm chính sách lưu prompt hay dùng cho model improvement. | Lưu ngoài kỳ vọng, huấn luyện ngoài mục đích. |
-| Export API | Chỉ báo cáo completion. | Trả thêm ghi chú Support và điểm AI. | Tiết lộ sai người nhận/không tối thiểu. |
-| Retention | Xóa bản tạm theo lịch. | Tăng thời hạn log và backup. | Dữ liệu tồn tại lâu hơn dự kiến. |
-| Chính sách truy cập | Support theo ticket. | Bật truy cập admin vendor rộng. | Quyền thừa, khả năng lộ nhiều chủ thể. |
+| Change | Initially | After Change | Risks to Examine |
+| --- | --- | --- | --- |
+| Analytics SDK | Sends a few aggregated events. | Sends device IDs, raw URLs, granular timestamps. | Over-collection, out-of-purpose tracking, inaccurate notice. |
+| Email delivery | Sends emails strictly per template. | Enables open/click tracking analytics. | New behavioral purpose and data. |
+| Hosting | Processes in assessed region. | Adds storage region or new remote support. | Data transfer conditions and new viewers. |
+| Subcontractors | Approved list. | Adds partner for log handling or support. | New recipient, contract, instructions, and rights. |
+| AI provider | Processes per specific tier config. | Adds prompt retention or model improvement reuse. | Unexpected storage, out-of-purpose training. |
+| Export API | Reports completion only. | Also returns Support notes and AI scores. | Wrong-recipient exposure / lack of minimization. |
+| Retention | Purges temp copies on schedule. | Extends log and backup retention. | Data persist longer than expected. |
+| Access policy | Per-ticket support. | Enables broad vendor admin access. | Excess permissions, multi-subject exposure risk. |
 
-**Không thay đổi tên vendor** vẫn có thể tạo **hoạt động xử lý khác**. Ngược lại, thay đổi phiên bản patch sửa lỗi không tác động dữ liệu cá nhân có thể được đánh giá theo luồng nhẹ, dựa trên bằng chứng, thay vì quy trình phê duyệt toàn diện.
+**Without changing the vendor's name**, a service can become a **different processing activity**. Conversely, a patch release fixing bugs without touching personal data can follow a lightweight, evidence-backed path rather than a full review cycle.
 
-## 3. Phân biệt “service change”, “data processing change” và “incident”
+## 3. Distinguish “Service Change,” “Data Processing Change,” and “Incident”
 
-| Khái niệm | Trọng tâm | Ví dụ | Quy trình cần kích hoạt |
-|---|---|---|---|
-| **Service change** | Đổi chức năng, hạ tầng, phiên bản, cấu hình hoặc nhà cung cấp. | SDK v3 → v4, chuyển endpoint. | Change management và kiểm thử dịch vụ. |
-| **Processing change** | Đổi dữ liệu, mục đích, người nhận, phương tiện xử lý, thời hạn hoặc quyền liên quan. | Bổ sung IP, AI analytics, subprocessor. | Privacy/legal/data flow review tương ứng. |
-| **Contractual change** | Đổi cam kết hoặc điều kiện giữa các bên. | Thời hạn thông báo, hỗ trợ quyền, điều khoản xử lý. | Legal/procurement/owner review. |
-| **Security change** | Đổi biện pháp/risks an toàn. | Bỏ mã hóa một thành phần, đổi IAM, thay cấu hình log. | Security assessment và kiểm thử. |
-| **Incident** | Sự kiện hoặc nghi ngờ không mong muốn ảnh hưởng bảo vệ dữ liệu. | Phát hiện vendor đã gửi hồ sơ sang endpoint ngoài scope. | Incident response và đánh giá nghĩa vụ theo luật. |
+| Concept | Focus | Example | Workflow Triggered |
+| --- | --- | --- | --- |
+| **Service change** | Altering features, infra, versions, configs, or vendor. | SDK v3 → v4, endpoint migration. | Change management and service testing. |
+| **Processing change** | Altering data, purposes, recipients, processing means, retention, or rights. | Adding IP, AI analytics, subprocessors. | Relevant privacy/legal/data-flow review. |
+| **Contractual change** | Altering commitments or terms between parties. | Notice windows, rights assistance, processing terms. | Legal/procurement/owner review. |
+| **Security change** | Altering controls or security risks. | Dropping component encryption, changing IAM, altering log settings. | Security assessment and testing. |
+| **Incident** | Unwanted or suspected event impacting data protection. | Discovering vendor sent profiles to an out-of-scope endpoint. | Incident response and statutory duty assessment. |
 
-Một sự kiện có thể **nằm trong nhiều nhóm**: nhà cung cấp nâng SDK (service change) làm chuyển dữ liệu cho subprocessor mới (processing/contractual change), nếu đã xảy ra trái phạm vi có thể cần **đánh giá incident**, không đơn giản là “đổi cấu hình về cũ”.
+One event can **span multiple categories**: a vendor SDK upgrade (service change) routing data to a new subprocessor (processing/contractual change) that already ran out of scope may require **incident assessment**—not merely “rolling back the config.”
 
-**Không tự gọi mọi thay đổi thành vi phạm.** Điều quan trọng là có quy trình để quyết định **cái gì thực tế đã xảy ra**, vì sao, dữ liệu nào bị ảnh hưởng và việc tiếp tục có được phép hay không.
+**Do not automatically label every change a violation.** What matters is a workflow to determine **what actually happened**, why, which data were affected, and whether continuing is permitted.
 
-## 4. Baseline: phải biết trạng thái đã được phê duyệt
+## 4. Baseline: You Must Know the Approved State
 
-Không thể xác định “có thay đổi đáng kể” nếu không có **đường chuẩn hiện hành**. Baseline cần được ghi **theo hoạt động xử lý**, không chỉ theo tên sản phẩm SaaS.
+You cannot tell whether “something material changed” without a **current baseline**. Record baselines **by processing activity**, not merely by SaaS product name.
 
-### Baseline tối thiểu
+### Minimum Baseline
 
-| Nhóm thông tin | Cần ghi | Ví dụ giả định |
-|---|---|---|
-| **Service/contract** | Tên, Owner, ID hợp đồng, thời hạn, phiên bản. | Email delivery provider v2. |
-| **Processing activity/purpose** | Tính năng, purpose, giới hạn tái sử dụng. | Gửi thông báo tài khoản/khóa đã đăng ký. |
-| **Data subjects** | Ai bị ảnh hưởng? | Người học B2C, học viên chương trình B2B. |
-| **Data fields/categories** | Tên trường, loại dữ liệu và độ nhạy. | Email đích, mẫu thư, thời hạn khóa. |
-| **Data origin** | Hệ thống nguồn, mức tin cậy và đường biến đổi. | Notification Service. |
-| **Recipients & legal roles** | Bên nhận chính, phụ, vai trò theo từng hoạt động. | Vendor và subprocessor đã được đánh giá. |
-| **Locations/transfers** | Điểm xử lý/lưu, khu vực và truy cập từ xa khi liên quan. | Vùng hạ tầng đã thẩm định. |
-| **Access/security** | Service principal, scope, bảo vệ truyền/lưu và audit. | API key chỉ gửi thông báo. |
-| **Retention/deletion** | Dữ liệu sống, log, queue, backup, điều kiện kết thúc. | Theo lịch và hợp đồng được duyệt. |
-| **Rights/incident** | Hỗ trợ xóa/sửa/truy xuất, đầu mối xử lý yêu cầu, thông báo sự cố. | Privacy contact và escalation. |
-| **Evidence** | Tài liệu, test, DPA/đánh giá, policy và lần xác minh. | Change record và payload schema. |
+| Information Group | What to Record | Hypothetical Example |
+| --- | --- | --- |
+| **Service/contract** | Name, Owner, contract ID, term, version. | Email delivery provider v2. |
+| **Processing activity/purpose** | Feature, purpose, reuse limits. | Send account/enrolled-course notifications. |
+| **Data subjects** | Who is affected? | B2C learners, B2B program learners. |
+| **Data fields/categories** | Field names, data types, sensitivity. | Target email, template, course deadline. |
+| **Data origin** | Source system, trust level, transformation path. | Notification Service. |
+| **Recipients & legal roles** | Primary, secondary recipients, roles per activity. | Assessed vendor and subprocessors. |
+| **Locations/transfers** | Processing/storage locations, regions, remote access if relevant. | Vetted infrastructure region. |
+| **Access/security** | Service principal, scope, transit/storage protection, audit. | Notification-send-only API key. |
+| **Retention/deletion** | Live data, logs, queues, backups, termination rules. | Per approved schedule and contract. |
+| **Rights/incidents** | Deletion/rectification/access support, contacts, breach notice. | Privacy contact and escalation. |
+| **Evidence** | Docs, tests, DPA/assessments, policies, verification dates. | Change record and payload schema. |
 
-**Baseline phải là sự thật có bằng chứng.** Một điều khoản “không thu dữ liệu bổ sung” trong hợp đồng chưa đủ nếu SDK đang thực tế gửi thêm IP, URL hoặc device identifier.
+**Baselines must rest on evidenced facts.** A contract clause saying “collects no extra data” is inadequate if the SDK is live-transmitting extra IPs, URLs, or device identifiers.
 
-## 5. Các thay đổi có thể nhỏ về code nhưng lớn về quyền riêng tư
+## 5. Changes That Are Small in Code Yet Large in Privacy
 
-Kích thước pull request không phản ánh quy mô tác động lên người có dữ liệu.
+Pull request line count never reflects impact on data subjects.
 
-### Nhóm 1 — Thay đổi dữ liệu
+### Group 1 — Data Changes
 
-- Thu thêm trường định danh, định vị, thời gian truy cập, dữ liệu hành vi.
-- Thêm **dữ liệu suy luận, điểm AI**, embeddings hoặc nhãn về người học.
-- Nối dữ liệu từ nguồn mới: CRM, HR, ticket, thanh toán, hệ thống bên thứ ba.
-- Đổi cách phân giải danh tính: email matching, account linking, cross-tenant.
-- Chuyển từ tổng hợp sang **raw per-user events**.
+- Collecting new identifiers, location, access timestamps, behavioral telemetry.
+- Adding **inferred data, AI scores**, embeddings, or learner labels.
+- Joining data from new sources: CRM, HR, tickets, payments, third-party systems.
+- Changing identity resolution: email matching, account linking, cross-tenant joins.
+- Shifting from aggregates to **raw per-user events**.
 
-### Nhóm 2 — Thay đổi mục đích và cách dùng
+### Group 2 — Purpose and Usage Changes
 
-- Dùng log bảo mật để đo năng suất.
-- Dùng nội dung ticket hỗ trợ để huấn luyện mô hình.
-- Đổi từ nhắc khóa được phân công sang nhắm mục tiêu marketing.
-- Bật tự động ra quyết định hoặc chia sẻ điểm suy luận cho quản lý.
+- Repurposing security logs to measure staff productivity.
+- Feeding support ticket text into model training.
+- Shifting from assigned-course reminders to marketing targeting.
+- Enabling automated decision-making or sharing inferred scores with managers.
 
-### Nhóm 3 — Thay đổi recipient và nơi xử lý
+### Group 3 — Recipient and Location Changes
 
-- Nhà cung cấp thuê thêm subprocessor.
-- Thêm địa điểm lưu, hỗ trợ từ xa, đường xử lý hoặc hệ thống sao lưu.
-- Tích hợp đối tác khác hoặc cho vendor dùng dữ liệu vì mục đích riêng.
-- Thay đổi quyền truy cập admin, đội Support nhà cung cấp hoặc tập người nhận báo cáo.
+- Vendor engaging additional subprocessors.
+- Adding storage, remote support, processing routes, or backup systems.
+- Integrating new partners or allowing vendor proprietary data use.
+- Expanding admin access, vendor support teams, or report recipients.
 
-### Nhóm 4 — Thay đổi vòng đời và bảo vệ
+### Group 4 — Lifecycle and Safeguard Changes
 
-- Tăng retention log, thay cơ chế xóa, kéo dài backup.
-- Giảm mã hóa, thay cách quản lý khóa hoặc chuyển quyền sở hữu log.
-- Đổi cơ chế xử lý yêu cầu sửa/xóa/quyền cá nhân.
-- Thay phương thức truyền, xác thực, audit hoặc xuất dữ liệu.
+- Extending log retention, altering deletion logic, lengthening backups.
+- Weakening encryption, changing key custody, or shifting log ownership.
+- Altering rectification/erasure/subject-rights workflows.
+- Changing transport, authentication, auditing, or export mechanisms.
 
-**Các nhóm có thể chồng lấn.** Một phiên bản SDK có thể đồng thời thêm trường dữ liệu, bên nhận mới và retention mới.
+**Groups often overlap.** One SDK release can simultaneously add fields, a new recipient, and longer retention.
 
-## 6. Phân loại tác động theo thực tế, không theo nhãn “minor release”
+## 6. Classify Impact by Reality, Not “Minor Release” Labels
 
-Một nhà cung cấp gọi bản cập nhật là *patch*, *minor* hoặc *backward compatible* chỉ mô tả **một góc độ kỹ thuật**. Về riêng tư, cần xác định **điều gì đổi trong việc xử lý dữ liệu**.
+A vendor calling an update a *patch*, *minor*, or *backward compatible* release describes only a **technical compatibility angle**. For privacy, examine **what changed in personal data processing**.
 
-| Phân loại minh họa | Điều kiện ví dụ | Hướng xử lý |
-|---|---|---|
-| **A — Không đổi xử lý dữ liệu** | Fix giao diện/quản lý tài nguyên, payload/recipient/retention/role không đổi và có bằng chứng. | Luồng kỹ thuật thông thường, lưu quyết định ngắn và regression test. |
-| **B — Thay đổi có phạm vi giới hạn** | Đổi endpoint nhưng không đổi loại dữ liệu, vùng xử lý, người nhận hoặc mục đích; đã xác nhận. | Owner + kỹ thuật/Privacy xem phạm vi theo ma trận rủi ro, kiểm tra lại contract. |
-| **C — Thay đổi privacy-relevant** | Thêm event, trường, subprocessor, nơi lưu, thời hạn hoặc quyền. | Đánh giá Data/Privacy/Security/Legal tương ứng trước kích hoạt. |
-| **D — Tác động cao/không rõ điều kiện** | Xử lý dữ liệu nhạy cảm, dùng AI đánh giá cá nhân, kết hợp B2B/B2C, quyền quá rộng, transfer chưa xác minh. | Dừng bật luồng cho tới khi review chuyên sâu và các điều kiện bắt buộc đạt. |
-| **E — Đã phát hiện xử lý ngoài phạm vi/sự cố nghi ngờ** | Data flow mới đang hoạt động trước khi được xem xét, dữ liệu đã gửi sai recipient. | Cô lập/containment theo quy trình, incident assessment song song với change review. |
+| Illustrative Tier | Example Conditions | Handling Direction |
+| --- | --- | --- |
+| **A — No data processing change** | UI/resource fix; payloads/recipients/retention/roles evidenced unchanged. | Normal engineering flow; brief decision log and regression tests. |
+| **B — Bounded-scope change** | Endpoint switch with data types, regions, recipients, and purposes confirmed unchanged. | Owner + Tech/Privacy check scope per risk matrix; verify contracts. |
+| **C — Privacy-relevant change** | Adds events, fields, subprocessors, storage regions, retention, or permissions. | Data/Privacy/Security/Legal review before enabling. |
+| **D — High impact / unclear conditions** | Sensitive data, AI evaluating individuals, B2B/B2C mixing, broad access, unverified transfers. | Block enabling until deep review and mandatory conditions pass. |
+| **E — Active out-of-scope processing / suspected incident** | New flow already running unreviewed; data sent to wrong recipient. | Isolate/contain per workflow; incident review alongside change review. |
 
-**Đây là phân loại nội bộ minh họa, không phải nhãn mức rủi ro được pháp luật quy định**. Không thể đặt một thay đổi vào “A” chỉ vì vendor tự tuyên bố “no customer impact”; cần dữ liệu xác minh phù hợp.
+**This is an illustrative internal classification, not a statutory risk tier.** Never file a change under “A” merely because a vendor claimed “no customer impact”; require appropriate verification data.
 
-### Ranh giới quan trọng
+### Key Boundaries
 
-- **Change impact** khác **processing eligibility**: dù mức rủi ro thấp, một điều kiện pháp lý bắt buộc vẫn phải đáp ứng.
-- **Không có PII mới** không bảo đảm không có thay đổi: cùng dữ liệu nhưng **recipient/mục đích/retention** đổi vẫn có thể đáng kể.
-- **Không thấy event mới** không chứng minh vendor không thay đổi: có thể có xử lý backend hoặc nhà thầu phụ mà client không nhìn thấy.
+- **Change impact** differs from **processing eligibility**: even at low operational risk, mandatory statutory conditions still apply.
+- **No new PII** does not guarantee no change: shifting **recipient, purpose, or retention** for existing data can still be material.
+- **No new client events** does not prove the vendor changed nothing: backend processing or subprocessors may change invisibly to clients.
 
-## 7. Nguồn phát hiện thay đổi: không phụ thuộc một kênh thông báo
+## 7. Change Detection Sources: Never Depend on One Notification Channel
 
-| Nguồn tín hiệu | Phát hiện tốt | Hạn chế cần biết |
-|---|---|---|
-| **Thông báo chính thức từ vendor** | Subprocessor, điều khoản, khu vực, chính sách và lịch triển khai. | Có thể đến muộn, thiếu chi tiết hoặc bị gửi vào email không ai theo dõi. |
-| **Release notes/changelog** | SDK/API, tính năng, default, behavior breaking. | Có thể không mô tả data flow hoặc legal role. |
-| **Dependency lockfile/SBOM** | Thay phiên bản SDK, thư viện, transitive package. | Không tự nói field nào được gửi cho ai. |
-| **Network/payload inspection** | Trường/endpoint/recipient thực tế từ app hoặc service. | Không thấy tất cả xử lý backend của vendor. |
-| **Cloud configuration/regions** | Khu vực, IAM, logging, bucket, data export. | Không chứng minh hợp đồng và điều kiện xử lý. |
-| **Contract/DPA change feed** | Điều khoản, nghĩa vụ, thời hạn, subprocessor list. | Một tài liệu mới chưa chứng minh đã áp dụng vào production. |
-| **Procurement/vendor inventory** | Thay nhà cung cấp/đơn vị nhận dịch vụ. | Có thể bỏ sót shadow SaaS hoặc thẻ mua cá nhân. |
-| **Privacy request/incident feedback** | Hạn chế xóa, xử lý quyền, thời hạn, việc gửi nhầm. | Thường chỉ xuất hiện sau khi đã có tác động. |
-| **Data catalog/lineage** | Producer/consumer, schema, bản sao mới. | Phụ thuộc chất lượng metadata và telemetry. |
-| **Customer-facing notices** | Thay thông báo, mục đích và điều khoản công bố. | Văn bản có thể lệch xử lý thực tế nếu không đối soát. |
+| Signal Source | Good at Detecting | Known Limitations |
+| --- | --- | --- |
+| **Official vendor notices** | Subprocessors, terms, regions, policies, rollout dates. | May arrive late, lack detail, or hit unmonitored inboxes. |
+| **Release notes/changelogs** | SDK/API changes, features, defaults, breaking changes. | Often omit data flows or legal roles. |
+| **Dependency lockfiles/SBOMs** | SDK version bumps, libraries, transitive packages. | Do not show which fields go to whom. |
+| **Network/payload inspection** | Actual fields/endpoints/recipients from apps or services. | Cannot see all vendor backend processing. |
+| **Cloud configs/regions** | Regions, IAM, logging, buckets, exports. | Do not prove contracts or legal conditions. |
+| **Contract/DPA change feeds** | Terms, obligations, retention, subprocessor lists. | New docs do not prove production configs match. |
+| **Procurement/vendor inventory** | Supplier switches or new service engagements. | Misses shadow SaaS or corporate card purchases. |
+| **Privacy request/incident feedback** | Deletion blocks, rights gaps, retention, misdeliveries. | Usually surfaces only after impact occurs. |
+| **Data catalog/lineage** | Producers/consumers, schemas, new copies. | Depends on metadata and telemetry quality. |
+| **Customer-facing notices** | Updated disclosures, purposes, published terms. | Text can drift from live processing without checks. |
 
-**Kênh chính thức và kiểm tra kỹ thuật bổ trợ nhau.** Không thể thay việc vendor thông báo subprocessor bằng packet capture, và không thể thay việc kiểm tra SDK gửi dữ liệu thật bằng một email “tuân thủ đầy đủ”.
+**Official channels and technical checks complement each other.** Packet capture cannot replace vendor subprocessor notices, and a “fully compliant” email cannot replace testing live SDK payloads.
 
-## 8. Xác định Owner và nơi nhận thông báo thay đổi
+## 8. Assign Owners and Change Notice Intake
 
-Một thất bại thường gặp là email vendor gửi tới người ký hợp đồng đã chuyển bộ phận, trong khi kỹ sư cập nhật SDK mà không biết dữ liệu đang được xử lý ở đâu.
+A common failure occurs when vendor emails go to a contract signer who switched departments while engineers bump SDKs unaware of where data flow.
 
-### Vai trò cần liên kết
+### Roles to Connect
 
-- **Business/Service Owner:** xác định dịch vụ còn cần, mục đích và tác động nghiệp vụ.
-- **Data Owner:** chịu trách nhiệm phạm vi dữ liệu, nhu cầu và người nhận theo quản trị tổ chức.
-- **Engineering/Integration Owner:** biết phiên bản, luồng, SDK/API và điểm có thể thay đổi.
-- **Security:** đánh giá quyền, kiểm soát an toàn và khả năng ứng phó.
-- **Privacy/Legal:** xem vai trò pháp lý, mục đích, notice, điều kiện chia sẻ, transfer, PIA/DPIA.
-- **Procurement/Vendor Manager:** nắm hợp đồng, nhà cung cấp và thông báo/subprocessor.
-- **Operations/Support:** theo dõi sự cố và ảnh hưởng tới người dùng/quyền.
-- **Approver có thẩm quyền:** quyết định bật/tạm dừng/thay thế theo phạm vi phê duyệt.
+- **Business/Service Owner:** confirms whether the service remains needed, purposes, and business impact.
+- **Data Owner:** accountable for data scope, necessity, and recipients under organizational governance.
+- **Engineering/Integration Owner:** knows versions, flows, SDKs/APIs, and technical change points.
+- **Security:** evaluates permissions, security controls, and response readiness.
+- **Privacy/Legal:** reviews legal roles, purposes, notices, sharing conditions, transfers, and PIA/DPIA.
+- **Procurement/Vendor Manager:** manages contracts, suppliers, and vendor/subprocessor notices.
+- **Operations/Support:** monitors incidents and impact on users/rights.
+- **Authorized Approver:** decides enablement, suspension, or replacement within approval scope.
 
-### Thiết kế nhận thông báo
+### Designing Notice Intake
 
-1. Dùng **đầu mối nhóm/queue** có Owner dự phòng thay vì email cá nhân duy nhất.
-2. Ghi **channel vendor**: portal, email, webhook, release feed, trang subprocessor, contract notice.
-3. Gắn thông báo với **service ID và processing activity ID**, không chỉ tên thương mại.
-4. Tạo **ticket/change record** có ngày nhận, ngày dự kiến hiệu lực, loại thay đổi và Owner.
-5. Khi chưa đủ dữ liệu, gửi **yêu cầu làm rõ** thay vì tự đóng “đã nhận”.
-6. Có cảnh báo nếu **sắp đến thời điểm hiệu lực nhưng điều kiện bắt buộc chưa giải quyết**.
-7. Theo dõi **vendor đã triển khai trước lịch hay chưa**, không chỉ lịch thông báo.
+1. Use **shared team queues** with backup owners instead of single personal emails.
+2. Track **vendor channels**: portals, email, webhooks, release feeds, subprocessor pages, contract notices.
+3. Bind notices to **service IDs and processing activity IDs**, not merely brand names.
+4. Open a **ticket/change record** with receipt date, proposed effective date, change category, and owner.
+5. Where data are insufficient, send **clarification requests** rather than closing as “received.”
+6. Alert when **effective dates approach with mandatory blockers open**.
+7. Check whether the **vendor deployed ahead of schedule**, not just the notice date.
 
-**Không coi “đã đọc email” là “đã phê duyệt thay đổi”.** Mỗi bước có trạng thái và người chịu trách nhiệm riêng.
+**Reading an email is not approving a change.** Each step requires its own status and accountable person.
 
-## 9. Sơ đồ vòng đời một thay đổi ở bên xử lý
+## 9. Lifecycle Diagram of a Processor Change
 
 ~~~mermaid
 flowchart TD
-    A["Vendor notice / SDK diff / scan / audit / incident"] --> B["Tạo change record, nối service + activity baseline"]
-    B --> C["So sánh loại dữ liệu, mục đích, recipient, nơi xử lý, quyền, retention"]
-    C --> D{"Đã xảy ra ngoài phạm vi hay nghi sự cố?"}
-    D -->|"Có"| E["Containment + Security/Privacy incident review"]
-    D -->|"Không"| F{"Có ảnh hưởng xử lý dữ liệu cá nhân?"}
-    F -->|"Không, có bằng chứng"| G["Lưu low-impact decision + kiểm thử kỹ thuật"]
-    F -->|"Có hoặc chưa rõ"| H["Data/Privacy/Legal/Security đánh giá theo rủi ro"]
-    H --> I{"Đủ điều kiện và kiểm soát?"}
-    I -->|"Chưa"| J["Chặn bật / thu thập thông tin / đổi thiết kế hoặc vendor"]
-    I -->|"Đủ"| K["Approve có phạm vi, cập nhật contract + data flow"]
-    K --> L["Triển khai theo change/release plan"]
+    A["Vendor notice / SDK diff / scan / audit / incident"] --> B["Create change record; link service + activity baseline"]
+    B --> C["Compare data types, purposes, recipients, locations, rights, retention"]
+    C --> D{"Already active out of scope or suspected incident?"}
+    D -->|"Yes"| E["Containment + Security/Privacy incident review"]
+    D -->|"No"| F{"Affects personal data processing?"}
+    F -->|"No, evidenced"| G["Log low-impact decision + technical tests"]
+    F -->|"Yes or unclear"| H["Data/Privacy/Legal/Security risk-based review"]
+    H --> I{"Conditions and controls met?"}
+    I -->|"Not yet"| J["Block activation / gather facts / redesign or switch vendor"]
+    I -->|"Yes"| K["Approve with scope; update contract + data flow"]
+    K --> L["Deploy per change/release plan"]
     G --> L
-    L --> M["Đối soát payload/recipient/region/retention và rights"]
-    M --> N{"Đúng baseline mới?"}
-    N -->|"Không"| E
-    N -->|"Có"| O["Đóng change, lưu evidence, theo dõi tiếp"]
+    L --> M["Reconcile payloads/recipients/regions/retention and rights"]
+    M --> N{"Matches new baseline?"}
+    N -->|"No"| E
+    N -->|"Yes"| O["Close change, archive evidence, continue monitoring"]
     J --> H
-    E --> P["Khắc phục và đánh giá lại trước tiếp tục"]
+    E --> P["Remediate and re-assess before continuing"]
 ~~~
 
-Điểm then chốt là **phân biệt “chưa rõ” và “đã an toàn”**. Nếu thiếu thông tin về subprocessor, retention hoặc cách dùng dữ liệu, không đánh dấu PASS chỉ vì vendor chưa trả lời.
+The crux is **separating “unknown” from “safe.”** If subprocessor, retention, or data-usage facts are missing, never mark PASS simply because the vendor hasn't replied.
 
-## 10. Theo dõi subprocessor: danh sách động, không phải phụ lục bất biến
+## 10. Tracking Subprocessors: A Dynamic List, Not a Static Annex
 
-**Subprocessor** trong các bối cảnh pháp lý có khái niệm này thường là bên được processor thuê xử lý dữ liệu thay mặt controller trong chuỗi xử lý. Tuy nhiên vai trò của từng tổ chức phải được xác định theo **hoạt động và luật**, không tự suy từ tên “nhà thầu phụ”.
+In legal frameworks using the concept, a **subprocessor** is an entity engaged by a processor to process data on the controller's behalf within the processing chain. Each entity's role must be verified by **activity and law**, never guessed from the label “subcontractor.”
 
-### Trường cần quan sát khi có bên xử lý phụ mới
+### Fields to Track for a New Subprocessor
 
-| Trường | Tại sao quan trọng? |
-|---|---|
-| Tên pháp nhân/chức năng | Biết bên nhận thực tế và dịch vụ họ thực hiện. |
-| Phần việc và mục đích | Bên mới xử lý email routing, log, support hay AI training? |
-| Nhóm dữ liệu | Có dữ liệu cá nhân hoặc nhạy cảm, dữ liệu nhân viên/trẻ em không? |
-| Vị trí xử lý/truy cập | Có thay đổi nơi lưu hoặc rủi ro transfer theo luật? |
-| Thời hạn/backup | Bản sao mới tồn tại bao lâu, có hỗ trợ xóa? |
-| Bên xử lý phụ tiếp theo | Có chuỗi nhiều tầng, quyền thay đổi tiếp không? |
-| An toàn/quyền | Có kiểm soát theo yêu cầu, lộ dữ liệu, liên lạc sự cố? |
-| Thời điểm hiệu lực | Khi nào dữ liệu bắt đầu đi qua bên mới? |
-| Cơ chế thông báo/phê duyệt/phản đối | Hợp đồng và luật quy định nghĩa vụ nào? |
-| Kế hoạch thay thế/rút dịch vụ | Nếu điều kiện không đáp ứng, có phương án nào hợp lệ? |
+| Field | Why It Matters |
+| --- | --- |
+| Legal entity/function | Identifies actual recipient and performed service. |
+| Task and purpose | Does the new party handle email routing, logs, support, or AI training? |
+| Data categories | Personal or sensitive data, employee or children's data? |
+| Processing/access locations | Alters storage places or statutory transfer risks? |
+| Retention/backups | How long new copies persist; deletion supported? |
+| Onward subprocessors | Multi-tier chain and further subcontracting rights? |
+| Security/rights | Required controls, breach risks, incident contacts? |
+| Effective date | When data actually begin traversing the new party? |
+| Notice/approval/objection mechanism | What duties do contracts and laws impose? |
+| Replacement/exit plan | Valid options if conditions are unmet? |
 
-### Điểm pháp lý cần tránh nói quá mức
+### Legal Overstatements to Avoid
 
-Có các khung pháp luật/hợp đồng **yêu cầu điều kiện cụ thể khi thuê processor phụ**, nhưng không nên nói “mọi thay đổi subprocessor đều phải được chủ thể dữ liệu ký đồng ý” hay “thông báo sau khi triển khai luôn đủ”. **Quyền chấp thuận hoặc phản đối, thời hạn và hậu quả phải theo hợp đồng và luật thực tế**; đối tượng phải thông báo có thể là bên tổ chức trong chuỗi, không tự đồng nhất với người học.
+Some legal regimes/contracts **impose specific conditions when engaging subprocessors**, yet never state “every subprocessor change requires every data subject's signed consent” or “post-deployment notice always suffices.” **Approval or objection rights, deadlines, and consequences depend on actual contracts and laws**; the party entitled to notice may be the upstream organization rather than learners directly.
 
-## 11. Thay đổi địa điểm xử lý, lưu trữ và truy cập từ xa
+## 11. Changes in Processing, Storage, and Remote Access Locations
 
-Một vendor có thể mở thêm hạ tầng mà không đổi URL API. Những điểm cần xác minh:
+A vendor can spin up new infrastructure without changing API URLs. Verify:
 
-- **Region chứa dữ liệu chính** và nơi dự phòng/backup.
-- **Region xử lý log/telemetry**, có thể khác nơi chứa dữ liệu chính.
-- **Nhà thầu phụ hỗ trợ từ xa** có thể truy cập những trường nào.
-- Dữ liệu khi **failover/disaster recovery** có chuyển nơi không.
-- Bản sao **cache, queue, observability, AI inference** tồn tại ở đâu.
-- Điều kiện **chuyển dữ liệu xuyên biên giới** theo luật áp dụng.
-- Biện pháp bảo vệ thực tế, người nhận và điều khoản hợp đồng tương ứng.
+- **Primary data region** and failover/backup regions.
+- **Log/telemetry processing regions**, which may differ from primary storage.
+- Which fields **remote support subcontractors** can access.
+- Whether **failover/disaster recovery** shifts data across borders.
+- Where **cache, queue, observability, and AI inference** copies live.
+- **Cross-border transfer conditions** under applicable law.
+- Actual safeguards, recipients, and matching contract clauses.
 
-**Không đồng nhất “dữ liệu ở region X” với “không ai ngoài X có thể truy cập”.** Truy cập hỗ trợ từ xa, hệ thống log hoặc nhà thầu phụ có thể tạo bối cảnh cần đánh giá. Ngược lại, không tự kết luận mọi kết nối xuyên biên giới là transfer theo cùng quy tắc; đầu mối pháp lý cần xem định nghĩa và tình huống.
+**Never equate “data stored in region X” with “nobody outside X can access them.”** Remote support, log pipelines, or subcontractors can create contexts requiring assessment. Conversely, never label every cross-border packet a transfer under identical rules; legal leads must inspect exact definitions and facts.
 
-## 12. Thay đổi purpose và việc dùng dữ liệu cho AI
+## 12. Purpose Changes and AI Data Usage
 
-Đây là nhóm thay đổi dễ bị bỏ qua nếu đội theo dõi chỉ nhìn **API compatibility**.
+This change group is easily overlooked if monitoring checks only **API compatibility**.
 
-### Các câu hỏi bắt buộc trước khi bật AI feature
+### Mandatory Questions Before Enabling an AI Feature
 
-1. Dữ liệu nào được đưa vào **prompt, context, retrieval, embeddings hoặc training dataset**?
-2. Provider có thể dùng đầu vào/đầu ra để **cải thiện mô hình hoặc mục đích riêng** không?
-3. Có **human review** hoặc nhà thầu phụ nào được xem nội dung?
-4. Bản ghi/embedding được lưu bao lâu, backup và xóa thế nào?
-5. Output có gắn định danh, tạo **suy luận về năng lực/hành vi của người học** không?
-6. Dữ liệu có bị dùng cho **mục đích khác** với mục đích thu ban đầu không?
-7. Có thay đổi **căn cứ, minh bạch, lựa chọn và quyền** của chủ thể theo luật không?
-8. Bên nhận output là chính học viên, Support hay **quản lý doanh nghiệp/HR**?
-9. Nếu model/AI provider thay đổi, **lineage, tính nhất quán, độ tin cậy và sửa sai** có bị ảnh hưởng?
-10. Có điều kiện phải thực hiện **risk assessment/PIA/DPIA** trước khi triển khai không?
+1. Which data enter **prompts, context, retrieval, embeddings, or training datasets**?
+2. Can the provider use inputs/outputs to **improve models or for proprietary purposes**?
+3. Do **human reviewers** or subcontractors view content?
+4. How long are records/embeddings kept, backed up, and how deleted?
+5. Do outputs carry identifiers or create **inferences on learner capability/behavior**?
+6. Are data used for a **purpose different** from initial collection?
+7. Do **legal bases, transparency, choices, and individual rights** change under law?
+8. Are output recipients learners themselves, Support, or **enterprise managers/HR**?
+9. If models/AI providers change, are **lineage, consistency, reliability, and rectification** affected?
+10. Is a **risk assessment / PIA / DPIA** required prior to deployment?
 
-**Ví dụ:** từ chức năng “nhắc hoàn thành bài” thành “dự đoán cá nhân có nguy cơ bỏ khóa và gửi điểm cho HR” là thay đổi lớn về **mục đích, dữ liệu dẫn xuất, bên nhận và tác hại tiềm tàng**, dù nhà cung cấp chỉ bổ sung một trường JSON.
+**Example:** shifting from “remind learners to finish lessons” to “predict dropout risk and send scores to HR” is a major shift in **purpose, derived data, recipients, and potential harm**, even if the vendor only added one JSON field.
 
-## 13. Thay đổi retention, backup và khả năng xóa
+## 13. Retention, Backup, and Deletion Changes
 
-Retention thường ít hiện trên API nhưng quyết định **dữ liệu còn tồn tại bao lâu** và có thể bị truy cập về sau.
+Retention rarely surfaces in API signatures yet governs **how long data survive** and remain exposed.
 
-| Điểm thay đổi | Tác động cần xem | Bằng chứng cần yêu cầu |
-|---|---|---|
-| Vendor tăng thời hạn giữ raw event. | Dữ liệu hành vi tồn tại lâu hơn mục đích cần. | Chính sách mới, cấu hình và thời điểm hiệu lực. |
-| Log gửi sang hệ thống phụ. | Tạo bản sao ngoài inventory. | Luồng, access, retention và quyền xóa. |
-| Backup policy đổi. | Dữ liệu đã xóa có thể tái xuất khi restore. | TTL/restore policy và cơ chế xử lý khi phục hồi. |
-| Chuyển queue/retry DLQ. | Payload lỗi bị giữ quá lâu. | Quyền, TTL, xóa, giám sát DLQ. |
-| Thay cách trả lời xóa/sửa. | DSAR có thể được báo hoàn tất sai. | API/workflow và bằng chứng kết thúc. |
-| Kết thúc dịch vụ/migration. | Dữ liệu còn trên hệ thống cũ. | Exit plan, export, xác nhận xóa/hạn chế theo nghĩa vụ. |
+| Change Point | Impact to Examine | Evidence to Request |
+| --- | --- | --- |
+| Vendor extends raw event TTL. | Behavioral data survive past needed purpose. | Updated policy, config, effective date. |
+| Logs forwarded to secondary system. | Creates uninventoried copies. | Flows, access, retention, deletion rights. |
+| Backup policy changes. | Deleted data risk resurrecting on restore. | TTL/restore policy and post-restore replay controls. |
+| Queue/DLQ retries altered. | Error payloads held too long. | Permissions, TTL, purge, DLQ monitoring. |
+| Deletion/rectification response changed. | DSARs may falsely report complete. | API/workflow and completion evidence. |
+| Service end / migration. | Data linger on legacy systems. | Exit plan, exports, deletion/restriction confirmations. |
 
-**Không hứa xóa “mọi nơi, ngay lập tức” nếu thực tế có các ngoại lệ hợp lệ hoặc backup cần cơ chế xử lý theo lịch**. Cần minh bạch về phạm vi, thời điểm và điều kiện của từng nơi lưu. Đồng thời không dùng backup làm lý do giữ dữ liệu ngoài mục đích vô hạn.
+**Never promise “everywhere, instant” deletion when valid exceptions or scheduled backup lifecycles apply.** Be transparent about scopes, timelines, and storage conditions—while never using backups as an excuse to hold active data indefinitely.
 
-## 14. Thay đổi bảo mật và IAM tại vendor
+## 14. Security and IAM Changes at Vendors
 
-Một thay đổi về security có thể ảnh hưởng riêng tư ngay cả khi không thêm field.
+Security shifts affect privacy even when zero fields are added.
 
-### Những tín hiệu cần xem
+### Signals to Watch
 
-- Cấp/thu hồi quyền admin, role vendor support và **cơ chế truy cập từ xa**.
-- MFA, session, API keys, scope hoặc shared credentials bị thay đổi.
-- Chuyển cách mã hóa, khóa quản lý, secret rotation và phân vùng hạ tầng.
-- Đổi log/audit, SIEM, observability và phạm vi người xem.
-- Thay cơ chế bảo vệ file, signed links, export và public buckets.
-- Thay quy trình thông báo sự cố, thời hạn phối hợp hoặc liên lạc khẩn cấp.
-- Đổi cách vận hành subcontractor và kiểm soát kiểm toán.
+- Granting/revoking admin roles, vendor support roles, and **remote access mechanisms**.
+- Changes to MFA, sessions, API keys, scopes, or shared credentials.
+- Changes in encryption, key management, secret rotation, or infra isolation.
+- Changes to logs/audits, SIEM, observability, and viewer scope.
+- Changes to file protections, signed links, exports, and public buckets.
+- Changes to incident notification workflows, coordination SLAs, or emergency contacts.
+- Changes in subcontractor operations and audit controls.
 
-Ví dụ dịch vụ vẫn gửi email bình thường nhưng vendor cấp **read-only toàn bộ hồ sơ khách hàng** cho đội hỗ trợ mới. Đây là thay đổi access/recipient exposure cần xem **need-to-know và rủi ro dữ liệu**, không bỏ qua vì “read-only không sửa được”.
+For example, email delivery keeps running smoothly while the vendor grants **read-only access across all customer profiles** to a new support team. This changes access and recipient exposure—evaluate **need-to-know and data risk** rather than dismissing it because “read-only cannot edit.”
 
-## 15. SDK/API và cấu hình mặc định: phát hiện thay đổi ở điểm tích hợp
+## 15. SDKs/APIs and Default Settings: Catching Changes at Integration Points
 
-Một phiên bản thư viện được nâng có thể **đổi dữ liệu thực tế truyền đi** dù response trả về cho ứng dụng không đổi.
+Upgrading a library can **alter actual transmitted data** even when API responses stay identical.
 
-### Các kiểu thay đổi cần kiểm tra
+### Change Patterns to Inspect
 
-| Thành phần | Dạng thay đổi | Tác động privacy tiềm tàng |
-|---|---|---|
-| SDK analytics | Bật auto-capture screen view, click hoặc device data. | Thu thập hành vi ngoài mục đích. |
-| API request | Thêm metadata headers, IP, user agent, external account ID. | Mở rộng trường được tiết lộ. |
-| API response | Trả thêm raw identifiers hoặc AI scores. | Bên nhận có thể xem nhiều hơn phạm vi cần. |
-| Webhook | Thêm event với subject identifiers mới. | Recipient/downstream nhận dữ liệu không dự kiến. |
-| Retry/logging | Lưu nguyên payload trong dead-letter queue hoặc observability. | Tạo bản sao không có retention/quyền phù hợp. |
-| Cấu hình mặc định | `share_usage_for_improvement` từ off thành on. | Vendor sử dụng dữ liệu cho mục đích mới. |
-| Export/import | Từ tổng hợp chuyển thành bản ghi per-user. | Nguy cơ tái nhận diện và chia sẻ ngoài phạm vi. |
-| Authentication | Chuyển JWT scope sang API key dùng chung. | Rủi ro quyền rộng, không xác định actor. |
-| Cache/cookie | Thêm định danh bền vững hoặc client storage. | Theo dõi, retention và minh bạch bị ảnh hưởng. |
+| Component | Change Pattern | Potential Privacy Impact |
+| --- | --- | --- |
+| Analytics SDK | Enables auto-capture for screen views, clicks, or device data. | Out-of-purpose behavioral collection. |
+| API request | Adds metadata headers, IPs, user agents, external account IDs. | Expands disclosed fields. |
+| API response | Returns extra raw identifiers or AI scores. | Receivers see more than needed scope. |
+| Webhooks | Adds events with new subject identifiers. | Downstream recipients get unexpected data. |
+| Retry/logging | Logs full payloads into dead-letter queues or observability. | Creates copies lacking proper retention/access. |
+| Default settings | Flips `share_usage_for_improvement` from off to on. | Vendor reuses data for new purposes. |
+| Export/import | Shifts from aggregates to per-user records. | Re-identification and out-of-scope sharing risk. |
+| Authentication | Switches scoped JWTs to shared API keys. | Broad permissions, untraceable actors. |
+| Cache/cookies | Adds persistent identifiers or client storage. | Tracking, retention, and transparency affected. |
 
-### Regression test trước khi nâng phiên bản
+### Pre-Upgrade Regression Tests
 
-1. Ghi **phiên bản trước/sau**, cấu hình, các mục release note liên quan.
-2. Chạy **bộ test trên dữ liệu giả**, gồm cả người học B2C/B2B, tài khoản không đồng ý hoạt động tùy chọn khi liên quan.
-3. Đo **request payload, header, endpoint và response**; so với allowlist.
-4. Kiểm tra event có đổi **recipient, thời điểm kích hoạt, dữ liệu nhạy cảm** hoặc URL chứa định danh không.
-5. Thử lỗi, retry, DLQ, logging và trường hợp người dùng **rút lại lựa chọn** khi có hoạt động phụ thuộc đồng ý.
-6. Đối soát với **subprocessor/region/retention** từ thông báo của vendor.
-7. Nếu có thay đổi đáng kể, cập nhật data flow, thông báo, hợp đồng và risk assessment **trước khi phát hành** theo yêu cầu.
-8. Sau deploy, giám sát **drift**: endpoint/field mới, lỗi quyền, data transfer bất ngờ.
+1. Record **before/after versions**, configs, and relevant release notes.
+2. Run **synthetic test suites**, including B2C/B2B learners and accounts declining optional activities where relevant.
+3. Inspect **request payloads, headers, endpoints, and responses** against allowlists.
+4. Check whether events changed **recipients, firing timing, sensitive fields**, or URLs containing IDs.
+5. Test errors, retries, DLQs, logs, and **choice withdrawal** where consent applies.
+6. Reconcile against vendor notices on **subprocessors, regions, and retention**.
+7. If material changes occur, update data flows, notices, contracts, and risk assessments **prior to release** as required.
+8. Post-deploy, monitor **drift**: new endpoints/fields, permission errors, unexpected transfers.
 
-**Không thu hồ sơ thật vào một bộ công cụ packet inspection không kiểm soát chỉ để tìm PII.** Dùng dữ liệu tổng hợp/giả lập, môi trường có quyền phù hợp và giới hạn log.
+**Never dump real user profiles into uncontrolled packet-inspection tools just to hunt PII.** Use synthetic/mock data, properly permissioned environments, and bounded logs.
 
-## 16. Hợp đồng/DPA: theo dõi cả quyền thay đổi và nghĩa vụ thông báo
+## 16. Contracts/DPAs: Track Change Rights and Notice Duties Too
 
-Thỏa thuận xử lý dữ liệu (thường gọi là **DPA** trong một số bối cảnh) và hợp đồng dịch vụ có thể xác định những yêu cầu như mục đích, chỉ dẫn, biện pháp bảo vệ, bên xử lý phụ, hỗ trợ quyền, sự cố và khi chấm dứt hợp đồng. Nội dung cụ thể tùy luật, loại quan hệ và đàm phán.
+Data processing agreements (**DPAs** in relevant contexts) and service contracts often specify purposes, instructions, safeguards, subprocessors, rights assistance, incidents, and termination terms. Exact clauses depend on law, relationship type, and negotiation.
 
-### Những điều khoản vận hành nên trích ra hệ thống theo dõi
+### Operational Terms to Extract into Tracking Systems
 
-| Nhóm điều khoản | Câu hỏi vận hành |
-|---|---|
-| **Phạm vi và mục đích** | Vendor được dùng dữ liệu cho hoạt động nào? Có cấm mục đích riêng không? |
-| **Thay đổi dịch vụ** | Khi đổi chức năng/đường xử lý, ai phải báo và theo kênh nào? |
-| **Subprocessor** | Cơ chế chấp thuận, thông báo, phản đối và trách nhiệm theo luật/hợp đồng ra sao? |
-| **Thay đổi vùng xử lý** | Có cần đánh giá hoặc thông báo trước không? |
-| **Biện pháp bảo vệ** | Khi giảm/đổi control, có yêu cầu đánh giá, bằng chứng hoặc quyền kiểm tra? |
-| **Thời hạn/lưu trữ** | Retention và cơ chế xóa có bị đổi một chiều không? |
-| **Quyền của chủ thể** | Vendor hỗ trợ tìm, sửa, xóa, xuất hoặc hạn chế thế nào? |
-| **Sự cố** | Ai thông báo cho ai, khi nào, bằng dữ liệu gì; quy trình phối hợp? |
-| **Kiểm toán/bằng chứng** | Có quyền kiểm tra, lấy báo cáo đánh giá và cách khắc phục lỗ hổng? |
-| **Chấm dứt/migration** | Có xuất trả dữ liệu, xác nhận xóa và thời hạn chuyển tiếp không? |
+| Clause Group | Operational Questions |
+| --- | --- |
+| **Scope and purpose** | For which activities may the vendor use data? Are proprietary uses banned? |
+| **Service changes** | When features/paths shift, who notifies whom and via which channel? |
+| **Subprocessors** | What are approval, notice, objection, and liability rules under law/contract? |
+| **Region changes** | Is prior assessment or advance notice required? |
+| **Safeguards** | When controls weaken/change, are review, evidence, or audit rights triggered? |
+| **Duration/retention** | Can retention and deletion be altered unilaterally? |
+| **Subject rights** | How does the vendor help locate, rectify, erase, export, or restrict? |
+| **Incidents** | Who notifies whom, when, with what data; coordination process? |
+| **Audits/evidence** | Inspection rights, assessment reports, remediation tracking? |
+| **Termination/migration** | Data export/return, deletion confirmation, transition windows? |
 
-**Đừng tạo một “thời hạn thông báo tiêu chuẩn 30 ngày” cho mọi hợp đồng**. Thời hạn cụ thể phụ thuộc điều khoản đã thống nhất và nghĩa vụ luật; có những thay đổi cần xử lý sớm hơn dựa trên rủi ro hoặc thời điểm triển khai.
+**Never invent a “standard 30-day notice period” for all contracts.** Actual deadlines depend on agreed terms and statutory duties; urgent changes may demand faster action based on risk or deployment timing.
 
-### Bằng chứng pháp lý và bằng chứng kỹ thuật
+### Legal Evidence vs. Technical Evidence
 
-- **Bằng chứng pháp lý:** bản hợp đồng áp dụng, phụ lục, thông báo, đánh giá vai trò, quyết định phê duyệt.
-- **Bằng chứng kỹ thuật:** cấu hình, payload test, phiên bản SDK, endpoint/region, access grants, log schema, kết quả xóa.
-- **Bằng chứng vận hành:** người chịu trách nhiệm, thời điểm phản hồi vendor, kế hoạch triển khai, incident record, status sau khắc phục.
+- **Legal evidence:** effective contracts, annexes, notices, role assessments, approval decisions.
+- **Technical evidence:** configs, test payloads, SDK versions, endpoints/regions, access grants, log schemas, deletion outcomes.
+- **Operational evidence:** accountable owners, vendor response times, rollout plans, incident records, post-fix statuses.
 
-Không dùng một nhóm bằng chứng thay hoàn toàn nhóm khác: **hợp đồng không tự chứng minh SDK tuân thủ**, và **test network không tự chứng minh điều kiện xử lý theo luật**.
+No single evidence group replaces the others: **contracts do not prove SDKs comply**, and **network tests do not prove statutory processing grounds**.
 
-## 17. Cơ chế thông báo, phản hồi và quyền phản đối
+## 17. Notice, Response, and Objection Mechanisms
 
-Đối với một số thay đổi, hợp đồng/luật có thể yêu cầu **thông báo, khoảng thời gian xem xét, phản đối hoặc chấp thuận**. Quy trình quản trị cần thiết kế theo điều khoản thực tế, không suy đoán.
+For certain changes, contracts or laws require **notification, a review window, objection, or approval**. Governance workflows must match actual terms rather than guesswork.
 
-### Các trạng thái hữu ích
+### Useful Tracking States
 
-1. `NOTICE_RECEIVED` — đã nhận thông báo, **chưa đồng nghĩa đã đánh giá**.
-2. `FACTS_REQUESTED` — cần vendor cung cấp mô tả, luồng, trường, người nhận, vị trí hoặc thời điểm.
-3. `REVIEW_IN_PROGRESS` — Data, Security, Privacy/Legal và các bên liên quan xem xét.
-4. `CONDITIONAL_APPROVAL` — cho phép khi điều kiện cụ thể hoàn tất trước kích hoạt.
-5. `APPROVED` — phê duyệt trong **scope/version** đã nêu.
-6. `OBJECTED` — đã phản đối theo cơ chế áp dụng, cần phương án xử lý.
-7. `BLOCKED` — chưa được kích hoạt vì thiếu điều kiện hoặc rủi ro không thể chấp nhận.
-8. `DEPLOYED_PENDING_VERIFICATION` — hệ thống đã triển khai, còn phải chứng minh payload/vùng/quyền đúng.
-9. `VERIFIED_CLOSED` — đã đối soát thực tế và lưu bằng chứng.
-10. `UNAUTHORIZED_CHANGE_ESCALATED` — phát hiện đã thay đổi ngoài quy trình, có thể liên quan incident.
+1. `NOTICE_RECEIVED` — notice arrived; **not yet assessed**.
+2. `FACTS_REQUESTED` — vendor asked for descriptions, flows, fields, recipients, locations, or dates.
+3. `REVIEW_IN_PROGRESS` — Data, Security, Privacy/Legal, and stakeholders reviewing.
+4. `CONDITIONAL_APPROVAL` — permitted once specific prerequisites finish pre-activation.
+5. `APPROVED` — approved strictly within stated **scope/version**.
+6. `OBJECTED` — formally objected per applicable mechanism; resolution needed.
+7. `BLOCKED` — withheld due to missing conditions or unacceptable risk.
+8. `DEPLOYED_PENDING_VERIFICATION` — deployed; runtime payloads/regions/permissions still awaiting proof.
+9. `VERIFIED_CLOSED` — reconciled in practice and evidence archived.
+10. `UNAUTHORIZED_CHANGE_ESCALATED` — unapproved live change discovered; potential incident.
 
-**Không dùng trạng thái “đã gửi phản đối” để khẳng định vendor đã dừng xử lý**. Cần xác nhận điều kiện/hậu quả theo hợp đồng, cấu hình thực tế và thời điểm hiệu lực.
+**Never treat “objection sent” as confirming the vendor halted processing.** Verify outcomes under contract, live configs, and effective dates.
 
-### Khi vendor báo trước nhưng không đủ chi tiết
+### When Vendors Give Advance Notice Without Sufficient Detail
 
-Một câu “chúng tôi tăng cường nền tảng observability” chưa trả lời: **dữ liệu gì được gửi, tới đâu, ai xem, dùng cho mục đích nào, giữ bao lâu và điều gì thay đổi so với baseline**. Tạo yêu cầu làm rõ và đánh giá theo mức rủi ro. Nếu không có đủ thông tin để xác định điều kiện bắt buộc, không tự cho phát hành luồng mới.
+“We are enhancing our observability platform” fails to answer **which data go out, where, who views them, for what purpose, retention, and what changes from baseline**. Open a clarification request and triage by risk. Where mandatory facts remain missing, do not enable the new flow.
 
-## 18. Phê duyệt thay đổi phải gắn scope, không phê duyệt chung cả vendor
+## 18. Change Approvals Must Bind Scope—Never Blanket-Approve a Vendor
 
-Một quyết định “Vendor X — APPROVED” ở cấp công ty dễ bị diễn giải thành giấy phép cho **mọi tính năng, mọi dữ liệu và mọi nhà thầu phụ tương lai**. Quyết định tốt hơn cần gắn **service, activity, version, data categories, recipients, conditions và thời gian**.
+A company-wide “Vendor X — APPROVED” status easily gets misread as permission for **all future features, data, and subcontractors**. Good approvals bind **service, activity, version, data categories, recipients, conditions, and timeframe**.
 
-### Bảng ví dụ
+### Illustrative Table
 
-| Yêu cầu | Có thể xem xét trong scope | Ngoài scope cần review mới |
-|---|---|---|
-| Gửi email xác nhận. | Email đích, template được duyệt và trạng thái gửi cần thiết. | Event click chi tiết và phân tích hành vi marketing. |
-| Hosting Learning DB. | Lưu dữ liệu thuộc hoạt động hiện có ở khu vực/hợp đồng đã xét. | Bản sao cho AI training hoặc mở access rộng. |
-| Báo cáo hoàn thành B2B. | Tình trạng khóa được phân công theo tenant/program. | Khóa B2C, ticket cá nhân và điểm AI cho HR. |
-| Dịch vụ hỗ trợ chat. | Ticket được gửi theo nghiệp vụ hỗ trợ. | Dùng nội dung hỗ trợ cho model improvement không được đánh giá. |
-| Dịch vụ chống gian lận. | Trường thực sự cần chống lạm dụng theo hoạt động đã xem xét. | Dữ liệu hành vi dùng bán chéo hoặc hồ sơ người lao động. |
+| Request | Eligible Within Scope | Out of Scope Needing Fresh Review |
+| --- | --- | --- |
+| Send confirmation email. | Target email, approved template, needed delivery state. | Detailed click tracking and marketing behavioral profiling. |
+| Host Learning DB. | Storing active-activity data in vetted region/contract. | Copies for AI training or broadened access. |
+| B2B completion reports. | Assigned-course status per tenant/program. | B2C courses, private tickets, or AI scores sent to HR. |
+| Chat support tool. | Tickets sent per support workflow. | Unvetted model improvement reuse of ticket text. |
+| Anti-fraud service. | Fields strictly needed against abuse per vetted activity. | Behavioral data cross-sold or employee profiling. |
 
-**Một approval còn hiệu lực nhưng bị vượt phạm vi không làm hành vi mới hợp lệ.** Cần thiết kế **change triggers** để buộc review khi xuất hiện trường, purpose, recipient hoặc hạ tầng khác.
+**An active approval whose scope is exceeded does not validate the new behavior.** Set **change triggers** forcing review whenever fields, purposes, recipients, or infrastructure shift.
 
-## 19. Thay đổi “đã diễn ra” trước khi được phát hiện
+## 19. Changes Already Active Before Detection
 
-Một vendor có thể bật tính năng từ xa hoặc cập nhật chính sách mặc định trước khi LearnHub nhận thông báo. Khi đó không nên ghi “APPROVED” hồi tố chỉ để hợp thức hóa số liệu.
+A vendor may flip a remote feature flag or update default policies before LearnHub sees any notice. Never write retroactive `APPROVED` entries just to clean up metrics.
 
-### Quy trình thực tế
+### Practical Response Workflow
 
-1. **Xác minh sự kiện**: thay đổi nào đã chạy, từ khi nào, dữ liệu nào đi qua và cấu hình nào áp dụng.
-2. **Cô lập tác động khi có thể**: tắt feature, chặn endpoint, giới hạn token, tạm ngừng event, theo thẩm quyền.
-3. **Bảo toàn bằng chứng cần thiết**: network diff, schema, config, notification timestamps, vendor response.
-4. **Phối hợp Security/Privacy/Legal** xem có xử lý ngoài điều kiện, disclosure không được phép, sự cố hoặc nghĩa vụ cụ thể không.
-5. **Phân tích chủ thể/recipient/downstream**: B2C, B2B, nhân viên, trẻ em hoặc thông tin được bảo vệ tăng cường.
-6. **Khắc phục**: cập nhật cấu hình, yêu cầu vendor xử lý bản sao, thay luồng hoặc nhà cung cấp khi cần.
-7. **Đánh giá tiếp tục**: quyết định giữ/bỏ tính năng dựa trên điều kiện đầy đủ, không chỉ vì “đã chạy một tháng”.
-8. **Hậu kiểm**: cải thiện phát hiện drift, hợp đồng, quản lý release và luồng thông báo.
+1. **Verify facts**: what changed, since when, which data traversed, and which config applies.
+2. **Isolate impact where feasible**: disable features, block endpoints, scope tokens, pause events per authority.
+3. **Preserve needed evidence**: network diffs, schemas, configs, notice timestamps, vendor replies.
+4. **Coordinate Security/Privacy/Legal**: check for out-of-condition processing, unauthorized disclosure, incidents, or specific duties.
+5. **Analyze subjects/recipients/downstream**: B2C, B2B, employees, children, or heightened-protection data.
+6. **Remediate**: adjust configs, require vendor copy handling, change flows or vendors as needed.
+7. **Re-evaluate continuation**: keep or drop the feature on full merits, never merely because “it already ran for a month.”
+8. **Post-mortem**: tighten drift detection, contracts, release gates, and notice intake.
 
-### Không nhầm sự cố với thay đổi có thể chấp nhận
+### Do Not Confuse Incidents with Acceptable Changes
 
-Có trường hợp phải báo cáo/khắc phục như incident; có trường hợp là lỗi quản trị có thể sửa theo change process; cũng có trường hợp xử lý vẫn hợp lệ nhưng baseline chưa cập nhật. **Quyết định cần bằng chứng và luật áp dụng**, không dùng nhãn “cập nhật dịch vụ” để tránh điều tra.
+Some cases require breach reporting/remediation as incidents; some are governance misses fixable through change workflows; others are lawful activities where baseline documentation lagged. **Decide using evidence and applicable law**, never hiding behind “service update” labels to skip investigation.
 
-## 20. Thay đổi khẩn cấp để bảo vệ dịch vụ
+## 20. Emergency Changes to Protect Services
 
-Một bản vá lỗi an ninh nghiêm trọng của vendor có thể cần áp dụng nhanh để hạn chế tác hại. Quy trình change management cần có **emergency path** nhưng không được biến thành ngoại lệ vĩnh viễn.
+Critical vendor security patches may need rapid deployment to curb harm. Change governance needs an **emergency path** without turning into a permanent loophole.
 
-### Những nguyên tắc
+### Principles
 
-- Xác định **mức khẩn cấp và rủi ro nếu trì hoãn**, so với rủi ro dữ liệu do thay đổi.
-- Đánh giá tối thiểu những sự kiện quan trọng: **có thêm recipient/data field/region/mục đích không?**
-- Giới hạn phạm vi kích hoạt và quyền tạm, có phương án rollback khi phù hợp.
-- Ghi lý do, actor, quyết định và người có thẩm quyền.
-- Nếu không thể hoàn tất review trước vì nguy cơ trực tiếp, **thực hiện hậu kiểm theo quy trình đã định**, không tự tuyên bố “đã duyệt mọi mặt”.
-- Không dùng emergency path để bỏ qua **các điều kiện pháp luật không thể miễn**.
-- Xử lý sớm ảnh hưởng đến người học và downstream nếu phát hiện dữ liệu đã đi sai.
+- Weigh **urgency and delay risk** against change-driven data risk.
+- Perform minimum key checks: **does this add recipients, fields, regions, or purposes?**
+- Bound activation scope and temporary permissions; prepare rollbacks where suitable.
+- Log rationale, actors, decisions, and authorized approvers.
+- When urgent threats block full pre-review, **conduct post-implementation review per defined SLA**, never auto-declaring “approved in all respects.”
+- Never use emergency paths to bypass **non-waivable statutory requirements**.
+- Address learner and downstream impacts promptly if misrouted data occur.
 
-**“Khẩn cấp” không có nghĩa có thể thu bất kỳ dữ liệu nào**. Một bản vá thư viện mã hóa không nên đồng thời bật analytics hành vi ngoài mục đích nếu có lựa chọn kiểm soát khác.
+**“Emergency” does not allow collecting arbitrary data.** A cryptographic library patch should not simultaneously turn on out-of-purpose behavioral analytics when controllable alternatives exist.
 
-## 21. Thay đổi qua chuỗi nhà cung cấp: ánh xạ data flow liên tục
+## 21. Changes Across Supply Chains: Continuous Data-Flow Mapping
 
-Một dịch vụ email đơn giản có thể dùng nhiều thành phần: API gateway, hàng đợi, hệ thống gửi, analytics, log, support và backup. Khi một thành phần đổi, dữ liệu có thể đến **recipient mới**.
+Even a simple email service spans components: API gateway, queues, dispatch engines, analytics, logs, support, and backups. When one piece shifts, data can reach a **new recipient**.
 
 ~~~mermaid
 flowchart LR
@@ -438,91 +438,91 @@ flowchart LR
     D --> F["Regional processing/storage"]
     B --> G["Bounce and unsubscribe events"]
     G --> A
-    C --> H["Người học"]
+    C --> H["Learners"]
     F --> I["Retention/rights workflow"]
     E --> I
 ~~~
 
-### Mỗi liên kết cần metadata
+### Each Link Requires Metadata
 
-- **Dữ liệu gì:** email, template, event, IP, timestamp, trường nhạy cảm nếu có.
-- **Mục đích gì:** gửi thư, phát hiện lỗi hay phân tích hành vi?
-- **Ai nhận:** pháp nhân, chức năng, thuộc chuỗi processor nào?
-- **Nơi xử lý/truy cập:** khu vực/vùng và quyền hỗ trợ từ xa.
-- **Thời hạn:** bản gốc, log, queue, backup, dữ liệu dẫn xuất.
-- **Quyền và trách nhiệm:** ai xử lý sửa/xóa, quyền chủ thể, incident.
-- **Phiên bản:** thay đổi từ baseline nào và trạng thái phê duyệt.
-- **Evidence:** test, DPA/contract, thông báo, cấu hình, hậu kiểm.
+- **What data:** emails, templates, events, IPs, timestamps, sensitive fields if any.
+- **What purpose:** mail delivery, error diagnostics, or behavioral analytics?
+- **Who receives:** legal entity, function, tier in processor chain?
+- **Processing/access locations:** region and remote support permissions.
+- **Retention:** originals, logs, queues, backups, derived data.
+- **Rights and duties:** who handles rectification/deletion, subject rights, incidents.
+- **Version:** diff from which baseline and approval status.
+- **Evidence:** tests, DPA/contracts, notices, configs, post-checks.
 
-**Không chỉ vẽ hộp Vendor X.** Khi dịch vụ thay chuỗi bên xử lý, cần xác định **đường dữ liệu nào thay đổi** và tác động tới cá nhân/bên nhận.
+**Never draw just one box labeled Vendor X.** When a service alters its processor chain, trace **which exact data paths changed** and their impact on individuals and recipients.
 
-## 22. Thực thi Privacy by Design tại release pipeline
+## 22. Enforcing Privacy by Design in Release Pipelines
 
-**Mục tiêu:** một bản nâng SDK/API hoặc thay cấu hình dịch vụ có thể kích hoạt review đúng mức **trước khi đến production**, không chỉ dựa vào trí nhớ của người quản lý.
+**Goal:** an SDK/API upgrade or config edit triggers proportionate review **before reaching production**, without relying on managers' memory.
 
-### Các kiểm soát ở từng giai đoạn
+### Stage-by-Stage Controls
 
-| Giai đoạn | Kiểm soát có thể có | Bằng chứng |
-|---|---|---|
-| **Design/change request** | Khai data/recipient/purpose/region/retention diff. | Change record liên kết baseline. |
-| **Dependency review** | Phát hiện SDK/version mới, release notes và quyền bổ sung. | Lockfile diff, dependency report. |
-| **Build/test** | Contract test payload, event allowlist, tenant scope, negative tests. | CI kết quả, schema diff. |
-| **Security/privacy review** | Xem điều kiện luật, vendor/subprocessor, nguy cơ người dùng. | Quyết định có scope, hạng mục chưa hoàn tất. |
-| **Pre-release gate** | Chặn hoạt động chưa có điều kiện bắt buộc; feature flag khi thích hợp. | Gate decision và Owner. |
-| **Canary/deploy** | Xem endpoint, payload, config và region thực. | Telemetry đã giảm dữ liệu, config snapshot. |
-| **Post-release** | So sánh data flow thật, drift detection, quyền và retention. | Đối soát và ticket đóng. |
-| **Rollback/offboarding** | Dừng gửi dữ liệu và xử lý các bản sao/phân quyền khi cần. | Trạng thái rollback và downstream confirmation. |
+| Stage | Potential Controls | Evidence |
+| --- | --- | --- |
+| **Design/change request** | Declare data/recipient/purpose/region/retention diff. | Change record linked to baseline. |
+| **Dependency review** | Detect new SDKs/versions, release notes, added permissions. | Lockfile diff, dependency report. |
+| **Build/test** | Payload contract tests, event allowlists, tenant scope, negative tests. | CI results, schema diffs. |
+| **Security/privacy review** | Check legal conditions, vendors/subprocessors, user harm. | Scoped decision, open items. |
+| **Pre-release gate** | Block flows missing mandatory conditions; feature flags where fit. | Gate decision and Owner. |
+| **Canary/deploy** | Check live endpoints, payloads, configs, and regions. | Data-minimized telemetry, config snapshot. |
+| **Post-release** | Compare live data flows, drift detection, rights, and retention. | Reconciliation and closed ticket. |
+| **Rollback/offboarding** | Stop sending data and clean up copies/permissions as needed. | Rollback state and downstream confirmation. |
 
-### Không chỉ chặn theo keyword “vendor”
+### Do Not Trigger Solely on the Keyword “Vendor”
 
-Một PR có thể chỉ sửa biến `auto_track: false` thành `true` hoặc bật remote feature flag. Nó không có tên nhà cung cấp mới, nhưng **thay mục đích/số liệu được thu**. Cần kết hợp **inventory liên kết service** với kiểm soát cấu hình và data contract.
+A PR might merely flip `auto_track: false` to `true` or enable a remote feature flag. No new vendor name appears, yet **collected data and purposes change**. Combine **service-linked inventories** with config controls and data contracts.
 
-## 23. Quyền của chủ thể dữ liệu khi vendor thay đổi
+## 23. Data Subject Rights When Vendors Change
 
-Đầu mối quản trị cần bảo đảm việc thêm bên xử lý hoặc đổi dịch vụ **không phá khả năng thực hiện quyền** theo luật áp dụng.
+Governance leads must ensure adding processors or switching services **does not break rights execution** under applicable law.
 
-### Tình huống
+### Scenarios
 
-- Vendor mới giữ dữ liệu trong queue, chưa có API xóa từng subject.
-- Dịch vụ AI mới tạo embeddings gắn learner ID nhưng không biết quy trình sửa dữ liệu gốc.
-- Nền tảng thông báo đổi subprocessor, kết quả yêu cầu hạn chế nhận thư không được đồng bộ.
-- Migration sang CRM mới làm mất provenance và dữ liệu consent/withdrawal.
-- Vendor chấm dứt hợp đồng nhưng bản sao vẫn còn trong backup hoặc môi trường hỗ trợ.
-- Dashboard B2B dùng cache từ vendor cũ, tiếp tục hiển thị tiến độ chưa sửa.
+- New vendor buffers data in queues lacking per-subject deletion APIs.
+- New AI service builds learner-linked embeddings unaware of source rectification workflows.
+- Platform switches email subprocessors and fails to sync marketing opt-out restrictions.
+- CRM migration drops consent provenance and withdrawal records.
+- Terminated vendor retains copies inside backups or support sandboxes.
+- B2B dashboards serve cached old-vendor data showing uncorrected progress.
 
-### Câu hỏi kiểm chứng
+### Verification Questions
 
-1. Có thể **tìm dữ liệu** về một chủ thể tại các nơi cần thiết không?
-2. Có thể thực hiện **sửa/xóa/hạn chế/truy xuất** trong phạm vi luật và hợp đồng không?
-3. Nếu có ngoại lệ giữ dữ liệu hợp lệ, có tách **hạn chế dùng** khỏi xử lý thường nhật không?
-4. Dữ liệu **dẫn xuất hoặc output AI** có được nhận diện và xử lý trong workflow quyền khi liên quan không?
-5. Có log/biên nhận đủ xác nhận việc xử lý mà không lưu nguyên dữ liệu không cần?
-6. Sau migration hoặc đổi vendor, **quy trình quyền có được test từ đầu đến cuối** chưa?
+1. Can we **locate** an individual's data everywhere required?
+2. Can **rectification/erasure/restriction/access** execute within law and contract scope?
+3. Where valid retention exceptions apply, is **restricted data isolated** from routine processing?
+4. Are **derived data or AI outputs** identified and handled in rights workflows when relevant?
+5. Do logs/receipts confirm execution without storing unneeded raw profiles?
+6. After migration or vendor swap, were **rights workflows tested end-to-end**?
 
-**“Vendor hỗ trợ DSAR” trong brochure chưa đủ.** Nên kiểm thử được API/workflow, độ trễ, lỗi, trạng thái chờ và cách đối soát.
+**“Vendor supports DSAR” in a brochure is insufficient.** Test APIs/workflows, latency, errors, pending states, and reconciliation.
 
-## 24. Thay đổi hợp đồng, đổi nhà cung cấp và ngừng dịch vụ
+## 24. Contract Changes, Vendor Switches, and Service Retirement
 
-Dừng một vendor cũng là **service change có tác động dữ liệu**. Rủi ro nằm ở cả **dịch vụ mới** và **dữ liệu còn sót tại dịch vụ cũ**.
+Retiring a vendor is also a **data-impacting service change**. Risks lie in both the **new service** and **residual data at the old service**.
 
-### Exit/migration checklist theo chu trình
+### Lifecycle Exit/Migration Checklist
 
-1. Xác định những dữ liệu cần **chuyển tiếp để duy trì dịch vụ** và dữ liệu không cần mang sang.
-2. Xem **căn cứ/mục đích và recipient mới**, không tự gộp toàn bộ lịch sử.
-3. Kiểm tra định dạng export, mã định danh, quan hệ tenant, nguồn gốc và **tránh nối nhầm tài khoản**.
-4. Bảo vệ đường truyền, quyền service accounts và thông tin đăng nhập trong thời gian song song.
-5. Đối chiếu migration: độ đầy đủ, chính xác, dữ liệu nhạy cảm, AI outputs và retention.
-6. Cập nhật **notice/thỏa thuận/vai trò** khi cần trước khi đổi thực tế.
-7. Chạy thử end-to-end **đăng nhập, báo cáo B2B, quyền xóa/sửa và hỗ trợ sự cố**.
-8. Thu hồi API keys, service tokens, webhooks, export URLs và quyền hỗ trợ của vendor cũ.
-9. Xác định xử lý **log, backup, DLQ và bản sao tại vendor cũ** theo nghĩa vụ/ngoại lệ hợp lệ.
-10. Đối soát bằng chứng đã ngừng luồng và tình trạng xử lý dữ liệu, không tuyên bố xóa hoàn tất chỉ bằng một ticket.
+1. Identify data needed for **service continuity** versus data unneeded to migrate.
+2. Verify **bases/purposes and the new recipient**—do not blindly migrate all history.
+3. Verify export formats, IDs, tenant links, provenance, and **prevent merging wrong accounts**.
+4. Protect transit, service account permissions, and credentials during parallel runs.
+5. Reconcile migration: completeness, accuracy, sensitive data, AI outputs, and retention.
+6. Update **notices/agreements/roles** as needed prior to live switch.
+7. Run end-to-end tests: **login, B2B reporting, deletion/rectification rights, incident support**.
+8. Revoke old vendor API keys, service tokens, webhooks, export URLs, and support access.
+9. Handle **logs, backups, DLQs, and copies at the old vendor** per valid obligations/exceptions.
+10. Reconcile evidence of stopped flows and data handling—never claim full deletion from one ticket.
 
-**Không dùng “đã ngừng trả phí” làm bằng chứng dữ liệu đã biến mất**. Ngược lại, không tự hủy chứng cứ hoặc dữ liệu phải giữ theo nghĩa vụ hợp lệ; cần điều kiện và quy trình phù hợp.
+**Never treat “stopped paying invoices” as proof data vanished.** Equally, never destroy evidence or legally required records arbitrarily; enforce proper conditions and procedures.
 
-## 25. Mẫu hồ sơ YAML cho một dịch vụ đang được theo dõi
+## 25. Sample YAML Baseline Record for a Monitored Service
 
-Mẫu dưới để minh họa **service registry + processing baseline**; các nhãn `PENDING` phải được giải quyết theo quy trình, không có hiệu lực tự động.
+This template illustrates a **service registry + processing baseline**; `PENDING` tags must be resolved via workflow and hold no automatic approval.
 
 ~~~yaml
 service_id: LEARNHUB_EMAIL_DELIVERY
@@ -584,17 +584,17 @@ change_monitoring:
 release_gate: BLOCK_WHEN_REQUIRED_CONDITIONS_OPEN
 ~~~
 
-### Cách đọc đúng
+### How to Read This Properly
 
-- `service_id` định danh **dịch vụ trong inventory**, không thay hoạt động xử lý cụ thể.
-- `sdk_version` và `api_schema_version` là dữ liệu kiểm soát drift, nhưng vendor vẫn có thể đổi **backend** mà không thay cả hai.
-- `new_field_default` diễn đạt **deny-by-default**, cần triển khai thật ở request serializer và event pipeline.
-- `processing_locations_ref`, `retention_policy_ref` và `PENDING` đòi quyết định cụ thể, không phải bằng chứng đã được duyệt.
-- `release_gate` chỉ hữu ích khi thực sự kết nối thay đổi với điều kiện và phép thử, không chỉ là một chuỗi YAML.
+- `service_id` identifies the **service in the inventory**, not specific processing activities.
+- `sdk_version` and `api_schema_version` detect drift, yet vendors can change **backends** without changing either.
+- `new_field_default` expresses **deny-by-default**, which must be enforced in request serializers and event pipelines.
+- `processing_locations_ref`, `retention_policy_ref`, and `PENDING` require concrete decisions, not proof of approval.
+- `release_gate` works only when hooked into actual conditions and tests, not as static YAML text.
 
-## 26. Mẫu JSON cho change request
+## 26. Sample JSON for a Change Request
 
-Một thông báo/thay đổi có thể được chuẩn hóa thành record, sau đó liên kết với tài liệu thực và bằng chứng.
+Notices/changes can be normalized into structured records linked to source documents and evidence.
 
 ~~~json
 {
@@ -629,13 +629,13 @@ Một thông báo/thay đổi có thể được chuẩn hóa thành record, sau
 }
 ~~~
 
-Dữ liệu là **giả định**, không phải dữ liệu vendor thật. Các mốc thời gian chỉ nhằm minh họa. Record này **không chứa payload cá nhân**; bằng chứng chi tiết phải có quyền/retention phù hợp.
+Values are **hypothetical**, not real vendor data. Timestamps are illustrative only. This record **contains no personal payloads**; detailed evidence requires appropriate permissions and retention.
 
-### Vì sao cần trạng thái trước–sau?
+### Why Track Before–After State?
 
-Nếu chỉ ghi “SDK v3 đã được nâng”, sẽ khó biết liệu phiên bản mới có đổi **điều kiện thu và tiết lộ dữ liệu** so với bản được duyệt. So sánh có cấu trúc giúp phân biệt **cập nhật nhỏ về code** với **thay đổi lớn về processing**.
+Recording only “upgraded to SDK v3” hides whether the new version altered **collection and disclosure conditions** versus the approved build. Structured diffs separate **minor code patches** from **material processing shifts**.
 
-## 27. Giả mã change gate: quyết định có điều kiện
+## 27. Change Gate Pseudocode: Conditional Decisions
 
 ~~~text
 function evaluateVendorServiceChange(serviceId, change):
@@ -699,430 +699,430 @@ function evaluateVendorServiceChange(serviceId, change):
     return ALLOW_WITH_POST_DEPLOY_VERIFICATION()
 ~~~
 
-**Đây là giả mã mô hình hóa quyết định, không phải logic pháp lý hoặc production code.** Cần thiết kế đúng **người có thẩm quyền, kiểm soát race conditions, feature flags, rollback, dependency graph, kiểm thử multi-tenant, quy trình khẩn cấp và bảo vệ audit log**. Thực tế có thay đổi không thể tự duyệt bằng code; kết quả `ALLOW` chỉ được đưa ra khi các điều kiện có thẩm quyền đã được thỏa mãn.
+**This pseudocode models decision logic, not legal logic or production code.** Real systems must implement **authorized approvers, race-condition handling, feature flags, rollbacks, dependency graphs, multi-tenant tests, emergency paths, and audit-log protection**. In practice, many changes cannot be auto-approved by code; `ALLOW` applies only once authorized human/governance conditions are met.
 
-## 28. Quy trình hậu triển khai: kiểm tra dịch vụ thực sự đổi ra sao
+## 28. Post-Deployment Verification: Checking What Actually Changed
 
-Một bản release đã được phê duyệt trong thiết kế vẫn có thể **cấu hình sai khi chạy**. Hậu kiểm nên tập trung vào bằng chứng quan sát được.
+A release approved on paper can still **be misconfigured at runtime**. Post-checks must inspect observable evidence.
 
-| Phép kiểm | Tín hiệu cần xác minh | Không được suy ra |
-|---|---|---|
-| **Data payload** | Trường/định danh thực gửi đúng allowlist. | Có schema file thì network chắc chắn đúng. |
-| **Endpoint/recipient** | Không phát sinh destination/host không được duyệt. | Một domain chính nghĩa là không có subprocessor backend. |
-| **SDK/config version** | Phiên bản và feature flags khớp approved change. | Chỉ version khớp là mọi processing không đổi. |
-| **Tenant/program scope** | Dữ liệu B2B/B2C không bị trộn. | API UI render đúng là đủ. |
-| **Retention** | Queue/log/object/backup theo cấu hình và điều kiện cần. | Đã gọi delete API nghĩa là mọi nơi xóa. |
-| **Rights workflow** | Truy xuất/sửa/xóa/hạn chế chạy từ đầu đến cuối ở phần liên quan. | Vendor nói hỗ trợ quyền là đủ. |
-| **Security/IAM** | Service account đúng quyền, token/role cũ đã xử lý. | Read-only luôn an toàn. |
-| **Incident/rollback** | Có thể cô lập hoặc tắt luồng nếu phát hiện drift. | Rollback app code tự xóa dữ liệu đã gửi sang vendor. |
+| Check | Signal to Verify | What Must Not Be Assumed |
+| --- | --- | --- |
+| **Data payload** | Transmitted fields/IDs match allowlist. | Having a schema file guarantees the wire matches. |
+| **Endpoint/recipient** | Zero unapproved destinations/hosts appear. | One primary domain means zero backend subprocessors. |
+| **SDK/config version** | Deployed versions and feature flags match approved change. | Matching version means processing stayed unchanged. |
+| **Tenant/program scope** | B2B/B2C data stay isolated. | Correct UI rendering suffices. |
+| **Retention** | Queues/logs/objects/backups match required config/conditions. | Calling a delete API cleared every layer. |
+| **Rights workflow** | Access/rectification/deletion/restriction run end-to-end where touched. | Vendor brochure claiming rights support suffices. |
+| **Security/IAM** | Service accounts hold exact scope; old tokens/roles cleared. | Read-only is always harmless. |
+| **Incident/rollback** | Flows can isolate or halt if drift appears. | App code rollback deletes already-sent vendor data. |
 
-### Post-release monitoring không thể chỉ có một lần
+### Post-Release Monitoring Cannot Be One-Off
 
-Nhà cung cấp có thể bật **remote feature flag** hoặc đổi subprocessor sau khi app đã deploy. Vì thế cần **giám sát liên tục theo rủi ro**: release feeds, quyền/khu vực, định kỳ đối soát inventory, các dấu hiệu payload drift và quyền hỗ trợ người dùng.
+Vendors can flip **remote feature flags** or swap subprocessors post-deploy. Maintain **risk-based continuous monitoring**: release feeds, permission/region checks, periodic inventory reconciliation, payload drift alerts, and user rights telemetry.
 
-## 29. Đánh giá tác động tới cá nhân, không chỉ tới SLA
+## 29. Assess Impact on Individuals, Not Just SLAs
 
-Một thay đổi dịch vụ có thể **không làm tăng downtime** nhưng tăng tác hại quyền riêng tư với người học. Vì vậy đánh giá rủi ro cần nhìn từ **góc độ chủ thể dữ liệu**, chứ không chỉ KPI dịch vụ.
+A service change can **keep uptime flat** while increasing privacy harm to learners. Assess risk from the **data subject's perspective**, not solely service KPIs.
 
-### Ma trận nguy cơ giả định
+### Hypothetical Harm Matrix
 
-| Thay đổi | Tác hại có thể có | Câu hỏi giảm rủi ro |
-|---|---|---|
-| Thêm tracking hành vi chi tiết. | Theo dõi quá mức, profiling ngoài kỳ vọng. | Có thể bỏ trường hoặc chỉ dùng tổng hợp không? |
-| Đổi nhà thầu phụ lưu log có IP. | Nhiều người nhận/đường truy cập, tăng rủi ro lộ danh tính. | Cần log thô hay mã tương quan; ai đọc và giữ bao lâu? |
-| Đưa điểm AI vào báo cáo B2B. | Gán nhãn sai, ảnh hưởng cơ hội đào tạo/lao động. | Căn cứ, tính cần thiết, recipient, giới hạn dùng, cơ chế sửa? |
-| Dùng email và lịch học để chạy quảng cáo. | Sử dụng ngoài mục đích dịch vụ, không phù hợp kỳ vọng. | Mục đích/căn cứ khác, thông báo/lựa chọn theo luật? |
-| Thay hệ thống ghép tài khoản theo email. | Gộp sai dữ liệu B2C/B2B, gửi nhầm báo cáo. | Có identity mapping tin cậy, scope và rollback không? |
-| Kéo dài retention vendor. | Tăng hậu quả khi lộ và khó thực hiện quyền. | Có rút ngắn TTL, xóa bản cũ và test xóa không? |
-| Thay quy trình Support vendor. | Nhân viên mới xem ticket nhạy cảm không cần. | Có scope ticket, JIT, audit và kiểm soát subprocessor không? |
-| Di chuyển data region. | Thay điều kiện transfer, vùng truy cập, sao lưu và quyền. | Luật/hợp đồng cho phép, biện pháp và user notice cần gì? |
+| Change | Potential Harm | Risk-Reduction Questions |
+| --- | --- | --- |
+| Adding granular behavioral tracking. | Over-tracking, unexpected profiling. | Can fields be dropped or aggregated? |
+| Changing log subprocessor carrying IPs. | More recipients/access paths, higher identification risk. | Are raw logs needed vs. correlation IDs; who reads and TTL? |
+| Including AI scores in B2B reports. | Mislabeling harming training/employment prospects. | Legal basis, necessity, recipients, use limits, rectification? |
+| Using email and learning history for ads. | Out-of-purpose use violating expectations. | Distinct purpose/basis, statutory notice/choice? |
+| Matching accounts solely by email. | Merging B2C/B2B data; misdelivering reports. | Reliable identity mapping, scoping, rollback? |
+| Extending vendor retention. | Amplifies breach impact and obstructs rights. | Can TTL shorten, old copies purge, deletion test? |
+| Changing vendor support workflow. | New staff viewing sensitive tickets needlessly. | Ticket scoping, JIT, audits, subprocessor controls? |
+| Moving data region. | Alters transfer conditions, access, backups, and rights. | Law/contract permissibility, safeguards, user notices? |
 
-### Khi nào đánh giá Privacy/PIA/DPIA sâu hơn?
+### When Deeper Privacy/PIA/DPIA Review Triggers
 
-Các dấu hiệu có thể cần xem thêm gồm: dữ liệu thuộc nhóm có bảo vệ tăng cường theo luật, trẻ em nếu liên quan, profiling/suy luận đáng kể, quan hệ lao động, giám sát quy mô lớn, kết hợp nguồn nhận diện, chia sẻ cho người có quyền lực đối với cá nhân, bên nhận/cơ sở pháp lý mới hoặc chuyển dữ liệu với điều kiện khác.
+Signals include heightened-protection categories under law, children if present, significant profiling/inference, employment contexts, large-scale monitoring, linking identifying sources, sharing with parties holding power over individuals, new recipients/legal bases, or transfers under different conditions.
 
-**PIA** là cách đánh giá tác động riêng tư; **DPIA** là nghĩa vụ/khái niệm có điều kiện trong một số khung luật. Không tự quyết định “không cần DPIA” chỉ vì vendor cung cấp chứng nhận an toàn hoặc thay đổi chỉ có một commit.
+**PIA** is a general privacy impact assessment; **DPIA** is a conditional statutory concept/duty in certain regimes. Never declare “no DPIA needed” solely because the vendor holds a security certificate or the change was one commit.
 
-## 30. Phân biệt vai trò các bên khi dịch vụ thay đổi
+## 30. Distinguishing Party Roles When Services Change
 
-Trong những chế độ pháp lý dùng khái niệm **controller/processor**, tư cách cần được đánh giá theo **ai quyết định mục đích và phương tiện xử lý thực tế**.
+In legal regimes using **controller/processor** concepts, status depends on **who actually determines purposes and means of processing**.
 
-### Một nhà cung cấp có thể thay vai trò theo hoạt động
+### One Vendor Can Shift Roles by Activity
 
-| Hoạt động giả định | Điều cần xác minh | Vì sao sự thay đổi quan trọng |
-|---|---|---|
-| Gửi thư đúng chỉ dẫn của LearnHub. | Vendor có xử lý theo chỉ dẫn và điều kiện phù hợp? | Quyền/giới hạn thuê subprocessor và hợp đồng. |
-| Vendor dùng log cho hệ thống an toàn của mình. | Mục đích và phương tiện do ai quyết định, nguồn và điều kiện nào? | Có thể là hoạt động/role khác cần đánh giá riêng. |
-| Vendor bán phân tích hành vi cho khách khác. | Vendor có mục đích độc lập không; điều kiện chia sẻ ra sao? | Không thể viện dẫn hợp đồng gửi thư để cho phép bán/chia sẻ. |
-| B2B admin nhận báo cáo đào tạo. | Vai trò pháp lý của doanh nghiệp với báo cáo là gì? | Ảnh hưởng notice, cơ sở xử lý, quyền và bên nhận. |
-| Công ty con mới vận hành hạ tầng. | Pháp nhân/recipient/chuỗi hợp đồng có đổi không? | Có thể phát sinh đánh giá subprocessor/transfer. |
+| Hypothetical Activity | Verification Needed | Why the Change Matters |
+| --- | --- | --- |
+| Sending mail strictly under LearnHub instructions. | Does vendor act on instructions under proper terms? | Governs subprocessor rights/limits and contracts. |
+| Vendor uses logs for its own security systems. | Who decides purposes/means, from which sources, under what conditions? | May be a separate activity/role needing separate review. |
+| Vendor sells behavioral analytics to other clients. | Independent vendor purpose? What sharing conditions apply? | Cannot cite the mail-delivery contract to allow selling/sharing. |
+| B2B admin receives training reports. | What is the enterprise's legal role for reports? | Shapes notices, legal bases, rights, and recipients. |
+| New subsidiary operates infrastructure. | Did legal entity/recipient/contract chain change? | Triggers subprocessor/transfer review. |
 
-Một công ty **không tự thành processor chỉ vì có API**, và một bên nhận **không nhất thiết là “third party” theo mọi định nghĩa pháp luật**. Khi vai trò chưa rõ, ghi **PENDING_ROLE_ASSESSMENT** và chuyển cho người có thẩm quyền, thay vì suy luận bằng từ ngữ marketing của vendor.
+A company **does not become a processor merely by offering an API**, nor is every recipient a **“third party” under every legal definition**. When roles are unclear, mark `PENDING_ROLE_ASSESSMENT` and escalate to authorized leads rather than trusting vendor marketing terms.
 
-### “Access từ xa” cần mô tả thành facts
+### Express “Remote Access” as Concrete Facts
 
-Thay vì chỉ viết “vendor có quyền truy cập”, hãy nêu: ai là principal, qua kênh nào, đọc/ghi trường gì, từ đâu, trong thời gian nào, do ai phê duyệt và dữ liệu có được sao chép sang hệ thống khác không. Những facts giúp đánh giá pháp lý và kỹ thuật đồng thời.
+Instead of writing “vendor has access,” record: who is the principal, over which channel, reading/writing which fields, from where, for how long, approved by whom, and whether data copy to other systems. Concrete facts support both legal and technical reviews.
 
-## 31. RACI: ai sở hữu quyết định khi vendor thay đổi?
+## 31. RACI: Who Owns Decisions When Vendors Change?
 
-**RACI** dưới đây là mô hình tham khảo; R = người trực tiếp thực hiện, A = chủ trách nhiệm kết quả theo tổ chức, C = tham vấn, I = thông báo. Nó không thay tư cách và trách nhiệm pháp lý của controller/processor hoặc vị trí DPO khi luật có quy định.
+**RACI** below is a reference model; R = executes, A = accountable owner internally, C = consulted, I = informed. It does not alter statutory controller/processor status or DPO mandates where law applies.
 
-| Công việc | Business/Service Owner | Engineering | Vendor Management/Procurement | Privacy/Legal | Security/Ops | Data Owner |
-|---|---|---|---|---|---|---|
-| Duy trì baseline và owner dịch vụ. | **A** | R về kỹ thuật | R về vendor | C | C | R về luồng dữ liệu |
-| Thu nhận thông báo vendor/subprocessor. | I | C | **A/R** | C | C | I |
-| Phát hiện SDK/API/config data drift. | C | **A/R** | I | C | R/C | C |
-| Phân loại ảnh hưởng dữ liệu và người nhận. | **R** mục đích | R về payload | C | C | C | **A/R** dữ liệu |
-| Xem hợp đồng, căn cứ, vai trò và transfer. | C | C | C/R hợp đồng | **A/R** chuyên môn | C | C |
-| Đánh giá security/IAM/incident readiness. | C | R | C | C | **A/R** | C |
-| Đề xuất phê duyệt/thay thế/hoãn tính năng. | **A/R** quyết định sản phẩm trong thẩm quyền | R thực thi | C | C cho điều kiện bắt buộc | C | C |
-| Chặn deploy khi điều kiện còn mở. | **A** readiness sản phẩm | **R** gate | I | C hoặc quyền chặn theo quy trình | R/C | C |
-| Hậu kiểm payload/recipient/retention/rights. | C | **R** kỹ thuật | R xác nhận vendor | C | R về bảo vệ | **A** dữ liệu |
-| Điều tra thay đổi trái phạm vi/sự cố. | C | R cô lập/khắc phục | R liên hệ vendor | C/A nghĩa vụ khi được giao | **A/R** điều phối | C |
-| Offboarding/migration và xử lý bản sao. | **A** dịch vụ | R chuyển đổi | R hợp đồng/exit | C | R thu hồi | R data reconciliation |
+| Task | Business/Service Owner | Engineering | Vendor Mgmt/Procurement | Privacy/Legal | Security/Ops | Data Owner |
+| --- | --- | --- | --- | --- | --- | --- |
+| Maintain baseline and service owner. | **A** | R technical | R vendor | C | C | R data flows |
+| Receive vendor/subprocessor notices. | I | C | **A/R** | C | C | I |
+| Detect SDK/API/config data drift. | C | **A/R** | I | C | R/C | C |
+| Classify data and recipient impact. | **R** purpose | R payloads | C | C | C | **A/R** data |
+| Review contracts, bases, roles, transfers. | C | C | C/R contracts | **A/R** specialist | C | C |
+| Assess security/IAM/incident readiness. | C | R | C | C | **A/R** | C |
+| Propose approve/substitute/defer feature. | **A/R** product decision in authority | R execution | C | C for mandatory conditions | C | C |
+| Block deploy while conditions open. | **A** product readiness | **R** gate | I | C or blocking authority per process | R/C | C |
+| Post-check payloads/recipients/retention/rights. | C | **R** technical | R vendor confirmation | C | R safeguards | **A** data |
+| Investigate out-of-scope changes/incidents. | C | R isolate/fix | R vendor contact | C/A duties when assigned | **A/R** coordination | C |
+| Offboard/migrate and handle copies. | **A** service | R migration | R contract/exit | C | R revocation | R reconciliation |
 
-**Phê duyệt của một quản lý không hợp pháp hóa xử lý trái luật.** Có thể cần tách một công việc lớn thành nhiều quyết định nhỏ, với một Owner rõ và các điều kiện Legal/Privacy/Security có thẩm quyền bắt buộc.
+**A manager's approval never legalizes unlawful processing.** Large changes may split into smaller decisions, each with a clear owner and mandatory Legal/Privacy/Security gates.
 
-## 32. Case study LearnHub: SDK gửi thư đổi subprocessor và thêm telemetry
+## 32. LearnHub Case Study: Mail SDK Changes Subprocessor and Adds Telemetry
 
-### 32.1. Bối cảnh giả định
+### 32.1. Hypothetical Context
 
-LearnHub dùng dịch vụ `MailRelay-X` (tên minh họa, không phải nhà cung cấp được khuyến nghị) để gửi lời nhắc khóa học. Baseline được duyệt:
+LearnHub uses `MailRelay-X` (illustrative name, not a vendor recommendation) to send course reminders. Approved baseline:
 
-- **Mục đích:** gửi thông báo liên quan tài khoản và khóa được phân công.
-- **Dữ liệu:** destination reference, template ID, mã khóa và ngày hạn khi cần.
-- **Không gửi:** ticket Support, điểm thi, điểm AI, lịch sử khóa B2C cho admin B2B hoặc raw event hành vi.
-- **Người nhận:** dịch vụ gửi thư và chuỗi xử lý đã xem xét.
-- **Quyền:** service account chỉ gửi thông báo, không đọc bảng học viên đầy đủ.
-- **Retention:** theo chính sách/hợp đồng được đánh giá.
-- **Quyền cá nhân:** cơ chế xử lý yêu cầu phù hợp từng hoạt động và trạng thái lựa chọn khi cần.
+- **Purpose:** deliver notifications for accounts and assigned courses.
+- **Data:** destination reference, template ID, course code, and due date when needed.
+- **Do not send:** Support tickets, quiz scores, AI scores, B2C course histories to B2B admins, or raw behavioral events.
+- **Recipients:** mail delivery service and vetted processing chain.
+- **Permissions:** service account sends notifications only; cannot read full learner tables.
+- **Retention:** per assessed policy/contract.
+- **Individual rights:** per-activity request handling and choice states where needed.
 
-Vendor gửi thông báo: trong tháng tới sẽ **thêm đơn vị xử lý log ở khu vực khác**. Release note SDK v3 nói có “diagnostic enrichment”; kỹ thuật phát hiện request mới mang `device_identifier`, `raw_page_url` và `course_title`. Nhóm Product muốn bật tính năng phân tích mở thư để đo hiệu quả gửi thông báo.
+Vendor announces: next month it will **add a log-processing entity in another region**. SDK v3 release notes mention “diagnostic enrichment”; engineers observe new requests carrying `device_identifier`, `raw_page_url`, and `course_title`. Product wants to enable email-open analytics to measure campaign effectiveness.
 
-### 32.2. So sánh baseline
-
-| Chiều | Baseline v2 | Đề xuất/quan sát v3 | Cần quyết định |
-|---|---|---|---|
-| Mục đích | Gửi thông báo dịch vụ. | Gửi + phân tích tương tác mở thư. | Có phải mục đích mới/hoạt động tùy chọn? |
-| Trường dữ liệu | Destination, template, due date. | Thêm device ID, raw URL, course title. | Có cần thu; có URL chứa PII hoặc khóa nhạy cảm không? |
-| Recipient | Chuỗi gửi thư được duyệt. | Thêm log subprocessor. | Vai trò, hợp đồng, quyền và thông báo? |
-| Location | Khu vực đã đánh giá. | Khu vực log khác. | Transfer/remote access/retention cần xem lại? |
-| Security | Service token quyền send. | Cần biết SDK có tăng scope không. | Quyền mới và log có raw payload? |
-| Retention | Theo baseline hiện hành. | Vendor chưa nêu log TTL. | **BLOCKER thông tin** đến khi xác minh điều kiện. |
-| Rights | Luồng xử lý đã kiểm thử. | Log/telemetry và partner mới. | Xóa/sửa/hạn chế có đến đủ nơi không? |
-| Release | SDK v2 + config. | v3, feature mới. | Không tự nâng vì semver “minor”. |
-
-### 32.3. Phân loại và quyết định ban đầu
-
-Đây **không phải A — không đổi xử lý**. Có ít nhất **processing diff** về field, mục đích có thể mới, subprocessor và nơi xử lý. Vì chưa biết retention của log và điều kiện dùng telemetry, quyết định phù hợp lúc này là **BLOCK_PENDING_REVIEW** cho tính năng/luồng mới, đồng thời xem cách giữ hoạt động gửi thư thiết yếu không bị gián đoạn.
-
-**Không tự kết luận vendor vi phạm luật** chỉ từ changelog. Cũng không tự phê duyệt vì dịch vụ trước đó đã có DPA. Cần xác định **dữ liệu thực tế, hợp đồng và điều kiện**.
-
-### 32.4. Hỏi vendor những gì?
-
-1. Chức năng “diagnostic enrichment” thu những trường nào ở **SDK, edge, queue, log và backup**?
-2. Những field đó có thể **tắt riêng** không; có thực sự cần cho gửi thư không?
-3. Subprocessor mới là pháp nhân nào, làm nhiệm vụ gì, có hỗ trợ từ xa không?
-4. Dữ liệu đi qua khu vực nào; có cơ chế pháp lý/hợp đồng nào cần điều chỉnh?
-5. Log/telemetry được giữ **bao lâu**, gồm queue, backup và các phiên bản cũ?
-6. Vendor có **dùng event mở thư cho mục đích của riêng mình/AI training** không?
-7. Có hỗ trợ tìm/xóa dữ liệu cá nhân ở log hoặc bản dẫn xuất theo yêu cầu hợp lệ không?
-8. Thời điểm thực tế bật tính năng là khi nào và có **remote flag** không?
-9. Quyền admin/support vendor, danh sách subprocessor, báo cáo kiểm soát có đổi không?
-10. Có cách vận hành v2 hoặc disable telemetry cho tới khi review hoàn tất không?
-
-### 32.5. Hướng triển khai nếu đủ điều kiện
-
-- **Giữ service notification cần thiết** ở cơ chế đã được xem xét, không làm gián đoạn vô cớ.
-- Nếu SDK v3 cần dùng, **disable auto-capture/enrichment** nếu có thể và đối soát network; không tin duy nhất flag UI.
-- Cập nhật **danh sách recipient, vùng xử lý, data contract, hợp đồng, thông báo/điều kiện** nếu cần.
-- Tách hoạt động **phân tích mở thư** khỏi gửi thư dịch vụ; áp cơ chế phù hợp theo luật.
-- Không đưa **raw_page_url chứa token, learner ID hoặc thông tin khóa nhạy cảm** sang vendor.
-- **Allowlist payload** từ server, không gửi `fullLearnerProfile` chỉ để SDK tự chọn trường.
-- Test trường hợp học viên có B2C/B2B và các trạng thái lựa chọn khi liên quan.
-- Xác minh hậu deploy **recipient và log TTL** theo phạm vi được phê duyệt.
-- Lưu evidence và cập nhật baseline **phiên bản v3 được duyệt**.
-
-### 32.6. Nếu phát hiện vendor đã thu dữ liệu trước phê duyệt
-
-Không sửa hồ sơ lịch sử thành “đã được duyệt”. Thực hiện:
-
-1. Xác định khoảng thời gian và payload đã đi.
-2. Tắt luồng ngoài phạm vi/thu hồi quyền khi phù hợp.
-3. Bảo toàn bằng chứng trong kênh có quyền hạn.
-4. Chuyển Security/Privacy/Legal để phân loại sự kiện, tác hại và nghĩa vụ.
-5. Yêu cầu vendor làm rõ bản sao và biện pháp khắc phục/xóa/hạn chế theo điều kiện.
-6. Kiểm thử lại để tránh remote configuration tái bật.
-7. Thông tin cho người bị ảnh hưởng/cơ quan có thẩm quyền **khi luật/quy trình yêu cầu**, không tự đưa ra thông báo thiếu cơ sở.
-
-### 32.7. Bài học then chốt
-
-**Cùng nhà cung cấp và cùng chức năng hiển thị chưa chắc cùng hoạt động xử lý.** Release management phải hỏi: *Sau thay đổi, ai nhận thêm dữ liệu gì, cho mục đích nào, ở đâu, bao lâu và quyền của người học có còn bảo đảm?*
-
-## 33. Case study phụ: đổi nhà cung cấp lưu trữ và dữ liệu tồn dư
-
-**Tình huống giả định:** LearnHub chuyển từ Storage Vendor A sang Storage Vendor B do giá và SLA. Đội hạ tầng đã di chuyển object store, test đọc tệp thành công và tắt bucket cũ. Procurement đóng hợp đồng A. Ba tháng sau, người học yêu cầu xóa tệp giấy tờ đã gửi trong một ticket cũ; dữ liệu còn trong backup theo lịch của A.
-
-### Vì sao đây là bài toán theo dõi thay đổi?
-
-- Migration tạo **recipient/hạ tầng mới**, không chỉ thay endpoint.
-- File cũ có thể chứa dữ liệu ngoài use case lưu trữ mới.
-- Vendor A có thể còn **backup/log/queue** dù bucket chính đã tắt.
-- DSAR và thời hạn phải tính cả **nơi lưu cũ và mới** theo luật/hợp đồng.
-- Không thể tuyên bố “đã xóa hoàn toàn từ hôm chuyển vendor” nếu bằng chứng chưa đủ.
-
-### Kế hoạch cải thiện
-
-| Giai đoạn | Việc cần làm | Bằng chứng |
-|---|---|---|
-| Trước migration | Xác định field/file, subject groups, recipient mới, điều kiện xử lý. | Inventory, change request, legal/security review. |
-| Trong migration | Giới hạn quyền job, bảo vệ truyền, kiểm soát tenant và data integrity. | Access logs đã giảm dữ liệu, đối soát hash phù hợp. |
-| Sau migration | Kiểm tra tệp đúng, không cross-tenant, quyền mới và retention. | Test và trạng thái bản sao. |
-| Offboarding A | Thu hồi credentials, xóa/hạn chế dữ liệu theo điều kiện, xử lý backup. | Vendor confirmation/contractual evidence và lịch xử lý. |
-| Yêu cầu quyền | Kiểm tra workflow ở cả B và bản tồn dư của A khi liên quan. | Case log có trạng thái chính xác. |
-
-**Lesson learned:** offboarding là giai đoạn **tiếp tục quản trị dữ liệu**, không phải điểm kết thúc tự động khi ngừng giao dịch.
-
-## 34. Bộ kiểm thử thay đổi dịch vụ
-
-Các test dưới đây là **mẫu tiêu chí chấp nhận** cho hệ thống theo dõi; dùng dữ liệu giả và quyền test phù hợp.
-
-| Test ID | Tình huống | Kết quả mong đợi |
-|---|---|---|
-| **SC-01** | SDK chỉ sửa lỗi nội bộ, payload/recipient không đổi. | Ghi decision có bằng chứng và test phù hợp, không review vô hạn. |
-| **SC-02** | SDK gửi thêm `device_identifier`. | Phát hiện schema/payload diff, kích hoạt review. |
-| **SC-03** | SDK tự bật event analytics mới. | Chặn/đánh giá purpose, lựa chọn và luồng trước bật. |
-| **SC-04** | Vendor thêm subprocessor. | Có notice, vai trò, dữ liệu, địa điểm và đánh giá theo hợp đồng/luật. |
-| **SC-05** | Subprocessor mới được thông báo nhưng không có data scope. | Trạng thái thiếu facts, không tự phê duyệt. |
-| **SC-06** | Vendor chuyển vùng lưu log. | Cập nhật transfer/location review và baseline khi cần. |
-| **SC-07** | Vùng chính không đổi nhưng support access từ nơi khác. | Không bỏ qua khả năng truy cập từ xa. |
-| **SC-08** | Vendor tăng retention log. | Đánh giá cần thiết, notice/contract/rights; không mặc định tiếp tục. |
-| **SC-09** | Tệp bị đưa vào DLQ không có TTL. | Phát hiện vòng đời bản sao mới, thêm Owner/quyền/xóa. |
-| **SC-10** | Vendor bật dùng prompt để cải thiện AI. | Review purpose/recipient và điều kiện dữ liệu/luật. |
-| **SC-11** | Model output mới gắn learner ID. | Đánh giá dữ liệu dẫn xuất, tác hại và quyền. |
-| **SC-12** | API trả thêm support notes dù UI không hiện. | Field allowlist test chặn disclosure dư. |
-| **SC-13** | Nâng SDK trộn B2C/B2B theo email. | Test identity/tenant phát hiện sai scope. |
-| **SC-14** | Token vendor được nâng từ send sang read_all. | Least privilege/security review chặn quyền thừa. |
-| **SC-15** | Thông báo vendor đến email người đã rời nhóm. | Routing/backup Owner phát hiện và tiếp nhận. |
-| **SC-16** | Notice đến sau ngày thay đổi có hiệu lực. | Escalate unreviewed active change, kiểm tra tác động. |
-| **SC-17** | Chỉ có release note “no impact”, không có payload evidence. | Không dùng làm bằng chứng đủ cho thay đổi rủi ro. |
-| **SC-18** | Phản đối subprocessor theo hợp đồng nhưng vendor chưa phản hồi. | Không coi “đã phản đối” là đã dừng xử lý; theo dõi trạng thái. |
-| **SC-19** | Bản vá bảo mật khẩn cấp cần áp ngay. | Emergency path có scope, quyết định, hậu kiểm và điều kiện luật. |
-| **SC-20** | Feature flag bật sau deploy mà không có PR. | Runtime drift detection và release review. |
-| **SC-21** | CI cho phép SDK mới dù thiếu change record. | Gate phát hiện liên kết service và yêu cầu quyết định phù hợp. |
-| **SC-22** | Vendor đã cập nhật retention nhưng contract chưa đổi. | Phát hiện chênh lệch, review/legal escalation. |
-| **SC-23** | Xóa tại nguồn nhưng vendor vẫn giữ raw event. | DSAR downstream test phát hiện, không báo hoàn tất sai. |
-| **SC-24** | Export migration mất số 0 đầu của learner ref. | Kiểm tra data integrity, không gán nhầm chủ thể. |
-| **SC-25** | Vendor cũ còn API keys khi hợp đồng kết thúc. | Offboarding thu hồi/tắt đường truy cập. |
-| **SC-26** | Vendor cũ còn bản backup thuộc ngoại lệ giữ. | Ghi trạng thái đúng, hạn chế sử dụng và lịch xử lý. |
-| **SC-27** | Khách B2B nhận thêm điểm AI sau đổi report service. | Recipient/purpose risk review trước khi bật. |
-| **SC-28** | Dữ liệu nhạy cảm xuất hiện trong log sau upgrade. | Test log minimization, containment khi cần. |
-| **SC-29** | Vendor đổi cơ chế thông báo sự cố. | Contact/escalation và hợp đồng được review, test. |
-| **SC-30** | Chứng cứ hậu deploy không khớp baseline được duyệt. | Không đóng VERIFIED; cô lập/khắc phục và review. |
-
-### Tối thiểu ba lớp kiểm thử
-
-- **Static/contract:** phiên bản, cấu hình, thông báo, yêu cầu, schema và hợp đồng.
-- **Dynamic/runtime:** endpoint, payload, recipient, IAM, region, cache, DLQ, quyền theo tenant.
-- **Lifecycle:** retention, xóa, sửa, quyền của chủ thể, migration và ngừng dịch vụ.
-
-**Một test có trạng thái PASS trên API không chứng minh vendor không có xử lý backend khác.** Cần cả cam kết/bằng chứng vendor, luồng thông báo và khả năng kiểm tra trong giới hạn phù hợp.
-
-## 35. Chỉ số theo dõi có ý nghĩa
-
-Các KPI cần giúp phát hiện **thay đổi không được quản lý hoặc chưa được kiểm chứng**, không khuyến khích nhóm che giấu thông tin để giảm số ticket.
-
-| Chỉ số | Dùng để làm gì? | Cẩn trọng khi diễn giải |
-|---|---|---|
-| Tỷ lệ dịch vụ có baseline và Owner hiện hành. | Xác định điểm mù inventory. | Catalog đầy đủ chưa chứng minh vận hành đúng. |
-| Số thông báo chưa phân loại trước ngày hiệu lực. | Ưu tiên review và phụ thuộc vendor. | Không đặt deadline tùy ý nếu thiếu thỏa thuận thực tế. |
-| Tỷ lệ SDK/API change có payload diff test. | Đo kiểm soát thực thi. | Không phát hiện backend subprocessor qua packet capture. |
-| Số field/endpoint/recipient drift ngoài allowlist. | Phát hiện luồng dữ liệu ngoài phạm vi. | Một field nhạy cảm có thể nghiêm trọng hơn nhiều trường nhỏ. |
-| Số subprocessor/region chưa đánh giá. | Giám sát chuỗi xử lý. | Số vendor nhiều không tự kết luận rủi ro cao. |
-| Tỷ lệ change approval có scope/version. | Chặn “approved forever”. | Một chữ ký không thay điều kiện pháp luật. |
-| Số thay đổi đã triển khai trước review. | Chỉ ra lỗ hổng governance. | Phân loại cả emergency change có thẩm quyền. |
-| Kết quả hậu kiểm trễ hoặc thiếu. | Ngăn thay đổi được duyệt trên giấy nhưng drift ngoài thực tế. | Không tự đóng ticket khi vendor không trả lời. |
-| Yêu cầu quyền còn chờ ở vendor. | Đo khả năng xử lý downstream. | Cần xem ngoại lệ giữ hợp lệ và status thật. |
-| Tỷ lệ dịch vụ offboard có chứng cứ thu hồi/xử lý dữ liệu. | Hạn chế bản sao tồn dư. | Ngừng trả phí không phải bằng chứng xóa. |
-| Số thay đổi AI/purpose mới qua impact review. | Kiểm soát tác hại mới đối với cá nhân. | Review không có nghĩa được dùng mọi dữ liệu. |
-| Số incident liên quan service change. | Phát hiện thay đổi gây lộ/sai mục đích. | Không có sự cố được báo không đồng nghĩa không có sự cố. |
+### 32.2. Baseline Comparison
+
+| Dimension | Baseline v2 | Proposed/Observed v3 | Decision Required |
+| --- | --- | --- | --- |
+| Purpose | Service notifications. | Delivery + open-tracking analytics. | Is this a new purpose / optional activity? |
+| Data fields | Destination, template, due date. | Adds device ID, raw URL, course title. | Necessary? Do URLs carry PII or sensitive course info? |
+| Recipients | Vetted mail delivery chain. | Adds log subprocessor. | Roles, contracts, rights, and notice? |
+| Locations | Assessed region. | Different log region. | Transfer/remote access/retention re-review? |
+| Security | Send-only service token. | Check whether SDK expands scopes. | New permissions and raw payloads in logs? |
+| Retention | Per current baseline. | Vendor omitted log TTL. | **Info BLOCKER** until conditions confirmed. |
+| Rights | Tested workflow. | New logs/telemetry and partner. | Do delete/rectify/restrict reach all nodes? |
+| Release | SDK v2 + config. | v3, new feature. | Do not auto-upgrade based on “minor” semver. |
+
+### 32.3. Initial Classification and Decision
+
+This is **not A — no processing change**. There are **processing diffs** across fields, potentially new purposes, subprocessors, and regions. Because log retention and telemetry use terms are missing, the right decision is `BLOCK_PENDING_REVIEW` for the new feature/flow while keeping essential mail delivery uninterrupted.
+
+**Do not accuse the vendor of violating law** solely from a changelog. Equally, never auto-approve merely because a prior DPA exists. Verify **actual data, contracts, and conditions**.
+
+### 32.4. What to Ask the Vendor?
+
+1. Which exact fields does “diagnostic enrichment” collect across **SDK, edge, queues, logs, and backups**?
+2. Can those fields be **disabled independently**, and are they truly needed for mail delivery?
+3. What is the new subprocessor's legal entity, role, and remote support footprint?
+4. Which regions do data traverse; what legal/contractual adjustments apply?
+5. **How long** are logs/telemetry kept across queues, backups, and legacy builds?
+6. Does the vendor **use open-tracking events for proprietary purposes or AI training**?
+7. Can personal data in logs or derived stores be located/deleted on valid requests?
+8. When does the feature actually activate, and is there a **remote flag**?
+9. Do vendor admin/support permissions, subprocessor lists, or assurance reports change?
+10. Can v2 continue running or telemetry stay disabled until review finishes?
+
+### 32.5. Implementation Path If Eligible
+
+- **Keep essential service notifications** running on the vetted path without needless disruption.
+- If SDK v3 is adopted, **disable auto-capture/enrichment** if possible and inspect network traffic—never rely solely on a UI toggle.
+- Update **recipient lists, processing regions, data contracts, contracts, and notices/conditions** as required.
+- Separate **open-tracking analytics** from service messaging under appropriate legal mechanisms.
+- Never leak `raw_page_url` carrying tokens, learner IDs, or sensitive course details to vendors.
+- **Allowlist payloads** server-side rather than passing `fullLearnerProfile` for SDK field picking.
+- Test B2C/B2B learners and preference states where relevant.
+- Verify post-deploy **recipients and log TTLs** within approved scope.
+- Archive evidence and update the baseline to **approved v3**.
+
+### 32.6. If Vendor Already Collected Data Pre-Approval
+
+Never rewrite historical records as “approved.” Execute:
+
+1. Determine timeframe and payloads already transmitted.
+2. Disable out-of-scope flows / revoke permissions as appropriate.
+3. Preserve evidence in permissioned channels.
+4. Engage Security/Privacy/Legal to classify event, harm, and obligations.
+5. Require vendor clarification on copies and remediation/deletion/restriction under terms.
+6. Retest to prevent remote flags from re-enabling collection.
+7. Notify affected individuals/authorities **when law/process requires**—never issue baseless notices.
+
+### 32.7. Key Lesson
+
+**Same vendor and same visible feature do not guarantee the same processing activity.** Release management must ask: *After this change, who receives what additional data, for what purpose, where, for how long, and are learner rights preserved?*
+
+## 33. Sub-Case Study: Switching Storage Vendors and Residual Data
+
+**Hypothetical Scenario:** LearnHub migrates from Storage Vendor A to Storage Vendor B over pricing and SLAs. Infra migrates object stores, verifies file reads, and shuts down old buckets. Procurement closes Contract A. Three months later, a learner requests deletion of documents submitted in an old ticket; copies still sit in Vendor A's scheduled backups.
+
+### Why Is This a Change-Monitoring Problem?
+
+- Migration creates a **new recipient/infrastructure**, not just an endpoint swap.
+- Legacy files may hold data beyond the new storage use case.
+- Vendor A may still hold **backups/logs/queues** after primary buckets stop.
+- DSARs and retention must span **both old and new stores** per law/contract.
+- You cannot claim “completely deleted on migration day” lacking sufficient evidence.
+
+### Improvement Plan
+
+| Phase | Actions Required | Evidence |
+| --- | --- | --- |
+| Pre-migration | Define fields/files, subject groups, new recipient, processing conditions. | Inventory, change request, legal/security review. |
+| During migration | Bound job permissions, secure transit, check tenant isolation and data integrity. | Minimized access logs, hash reconciliation. |
+| Post-migration | Verify exact files, zero cross-tenant leaks, new rights, and retention. | Tests and copy statuses. |
+| Offboarding A | Revoke credentials, delete/restrict per conditions, handle backups. | Vendor confirmation/contractual proof and purge schedule. |
+| Rights requests | Check workflows across both B and A's residuals where relevant. | Case logs with accurate status. |
+
+**Lesson learned:** offboarding is a **continuing data-governance phase**, not an automatic endpoint when transactions cease.
+
+## 34. Service Change Test Suite
+
+The tests below are **sample acceptance criteria** for a monitoring system; use synthetic data and appropriate test permissions.
+
+| Test ID | Scenario | Expected Result |
+| --- | --- | --- |
+| **SC-01** | SDK fixes internal bug; payloads/recipients unchanged. | Evidenced decision logged with matching tests; no endless review. |
+| **SC-02** | SDK begins sending `device_identifier`. | Schema/payload diff detected; review triggered. |
+| **SC-03** | SDK auto-enables new analytics event. | Blocked/assessed for purpose, choice, and flow prior to enabling. |
+| **SC-04** | Vendor adds subprocessor. | Notice, roles, data, locations, and assessment processed per contract/law. |
+| **SC-05** | New subprocessor notified without data scope. | Marked lacking facts; never auto-approved. |
+| **SC-06** | Vendor shifts log storage region. | Transfer/location review and baseline updated as needed. |
+| **SC-07** | Primary region unchanged yet support accesses remotely elsewhere. | Remote access paths assessed rather than skipped. |
+| **SC-08** | Vendor extends log retention. | Assess necessity, notices/contracts/rights; never continue blindly. |
+| **SC-09** | Messages land in DLQ without TTL. | New copy lifecycle detected; owner/rights/deletion assigned. |
+| **SC-10** | Vendor enables prompt use for AI improvement. | Purpose/recipient and data/legal conditions reviewed. |
+| **SC-11** | New model output attaches learner ID. | Derived data, harms, and rights evaluated. |
+| **SC-12** | API returns extra support notes hidden in UI. | Field allowlist test blocks excess disclosure. |
+| **SC-13** | SDK upgrade merges B2C/B2B by email. | Identity/tenant tests catch scope violation. |
+| **SC-14** | Vendor token upgraded from `send` to `read_all`. | Least privilege/security review blocks excess scope. |
+| **SC-15** | Vendor notice sent to departed employee's email. | Group routing/backup owner catches and intakes it. |
+| **SC-16** | Notice arrives after effective date. | Escalate unreviewed active change; assess impact. |
+| **SC-17** | Release note claims “no impact” with zero payload proof. | Rejected as sole proof for risky changes. |
+| **SC-18** | Subprocessor objection sent per contract; vendor silent. | Do not assume “objected” equals “stopped”; track status. |
+| **SC-19** | Critical security patch needed immediately. | Emergency path enforces scope, decision, post-review, legal rules. |
+| **SC-20** | Feature flag toggled post-deploy without PR. | Runtime drift detection and release review trigger. |
+| **SC-21** | CI allows new SDK despite missing change record. | Gate detects service link and enforces review decision. |
+| **SC-22** | Vendor updates retention while contract stays unchanged. | Discrepancy flagged; review/legal escalation triggered. |
+| **SC-23** | Source deletes record yet vendor retains raw events. | Downstream DSAR test catches gap; prevents false completion. |
+| **SC-24** | Migration export strips leading zeros from `learner_ref`. | Data integrity check blocks mis-linking subjects. |
+| **SC-25** | Old vendor retains active API keys at termination. | Offboarding revokes/closes access paths. |
+| **SC-26** | Old vendor retains backups under valid exception. | Status recorded accurately; reuse blocked; purge tracked. |
+| **SC-27** | B2B client gets extra AI scores after reporting change. | Recipient/purpose risk review runs pre-activation. |
+| **SC-28** | Sensitive data appear in logs post-upgrade. | Log minimization test catches; containment applied if needed. |
+| **SC-29** | Vendor changes incident notification workflow. | Contacts/escalation and contracts reviewed and tested. |
+| **SC-30** | Post-deploy evidence mismatches approved baseline. | Never closed VERIFIED; isolate/fix and review. |
+
+### At Least Three Testing Layers
+
+- **Static/contract:** versions, configs, notices, requests, schemas, and contracts.
+- **Dynamic/runtime:** endpoints, payloads, recipients, IAM, regions, caches, DLQs, per-tenant access.
+- **Lifecycle:** retention, deletion, rectification, subject rights, migration, and retirement.
+
+**A PASS on an API test does not prove the vendor lacks backend changes.** Combine vendor commitments/evidence, notice workflows, and proportionate verification.
+
+## 35. Meaningful Monitoring Metrics
+
+KPIs must surface **ungoverned or unverified changes**, never incentivizing teams to hide findings to keep ticket counts low.
+
+| Metric | Purpose | Caution in Interpretation |
+| --- | --- | --- |
+| % services with current baseline and Owner. | Exposes inventory blind spots. | A full catalog does not prove compliant runtime. |
+| Unclassified notices pending past effective date. | Prioritizes reviews and vendor follow-ups. | Never impose arbitrary deadlines lacking real agreement. |
+| % SDK/API changes with payload diff tests. | Measures technical enforcement. | Packet capture cannot see backend subprocessors. |
+| Out-of-allowlist field/endpoint/recipient drifts. | Surfaces out-of-scope flows. | One sensitive field can outweigh many minor fields. |
+| Unassessed subprocessors/regions count. | Oversees processing chain. | More vendors alone does not dictate high risk. |
+| % change approvals carrying scope/version. | Prevents “approved forever.” | Signatures do not replace statutory conditions. |
+| Changes deployed prior to review. | Highlights governance gaps. | Distinguish authorized emergency changes. |
+| Overdue or missing post-deploy verifications. | Prevents paper-approved runtime drift. | Never auto-close tickets when vendors stay silent. |
+| Vendor-pending rights requests. | Tracks downstream responsiveness. | Separate valid retention exceptions and true status. |
+| % offboarded services with revocation/data evidence. | Curbs lingering copies. | Stopping billing is not deletion proof. |
+| New AI/purpose changes completing impact review. | Controls emerging individual harms. | Reviewing does not mean approving all data. |
+| Incidents tied to service changes. | Surfaces change-induced leaks/misuse. | Zero reported incidents does not prove zero occurred. |
 
-**Không tự tối ưu “0 privacy-relevant changes”**: con số 0 có thể nghĩa là không ai nhận diện hoặc báo cáo thay đổi. Mục tiêu là **tính minh bạch, phân loại đúng, quyết định phù hợp và xác minh được**.
+**Never optimize for “0 privacy-relevant changes”**: zero may mean nobody detects or reports changes. Aim for **transparency, accurate triage, sound decisions, and verifiability**.
 
-## 36. Anti-pattern cần tránh
+## 36. Anti-Patterns to Avoid
 
-1. **“Vendor đã được duyệt một lần nên mọi phiên bản đều hợp lệ.”** Approval phải gắn hoạt động, scope, dữ liệu và điều kiện.
-2. **“Minor release không ảnh hưởng privacy.”** Semver không cho biết recipient/purpose.
-3. **“SLA không đổi nên không cần review.”** Dữ liệu/retention có thể đổi dù uptime ổn định.
-4. **“Không thêm PII thì không có processing change.”** Recipient, mục đích, vùng xử lý hoặc thời hạn vẫn có thể thay.
-5. **“Chỉ cần vendor email xác nhận tuân thủ.”** Phải xem điều kiện và payload thực.
-6. **“Có DPA là xong.”** Cần kiểm tra việc tuân thủ và cập nhật thực tế.
-7. **“Subprocessor nào cũng cần consent của mọi học viên.”** Nghĩa vụ tùy luật/hợp đồng, không thể khái quát.
-8. **“Đã gửi phản đối nghĩa là vendor đã ngừng.”** Cần xác nhận tình trạng và hệ quả.
-9. **“Đổi domain là phát hiện đủ mọi bên xử lý.”** Vendor có thể thay backend không hiện ở client.
-10. **“Cùng region chính thì không có transfer khác.”** Log, support và backup có thể ở nơi khác.
-11. **“Remote support không xử lý dữ liệu vì không lưu bản sao.”** Truy cập/dùng dữ liệu vẫn cần đánh giá.
-12. **“SDK chỉ nhận email nhưng auto-capture tùy ý cũng được.”** Cần allowlist và mục đích.
-13. **“Vô tình bật analytics có thể hợp thức hóa sau.”** Cần xử lý thay đổi đã hoạt động theo quy trình.
-14. **“Tắt SDK sẽ xóa dữ liệu đã gửi.”** Vendor/cache/log có thể còn bản sao.
-15. **“Dùng AI mới nhưng không đổi schema là không sao.”** Cách dùng/purpose/output/recipient có thể đổi.
-16. **“AI score chỉ là dữ liệu kỹ thuật.”** Suy luận gắn người có thể gây tác hại.
-17. **“Mọi yêu cầu change đều cần hội đồng lớn.”** Quản trị theo rủi ro, có luồng gọn khi không đổi xử lý.
-18. **“Emergency patch miễn mọi nghĩa vụ.”** Cần thẩm quyền, bằng chứng, hậu kiểm và điều kiện không thể miễn.
-19. **“Không thấy log gửi đi nghĩa là vendor không xử lý.”** Có xử lý backend hoặc log thiếu.
-20. **“Ký hợp đồng mới nghĩa là xóa xong ở vendor cũ.”** Phải đối soát bản sao và quyền.
-21. **“Ngừng trả phí là đã xóa.”** Không phải bằng chứng.
-22. **“Không có Owner thì để team kỹ thuật tự quyết hết.”** Cần người sở hữu mục đích/dữ liệu và legal/security khi phù hợp.
-23. **“Privacy notice đúng một lần là đủ mãi.”** Cần cập nhật khi data flow/mục đích thay đổi theo điều kiện luật.
-24. **“Chỉ kiểm tra trước deploy.”** Remote flags và subprocessor có thể đổi sau.
-25. **“Dùng dữ liệu thật để test cho chính xác.”** Ưu tiên dữ liệu giả, giảm dữ liệu và quyền test.
-26. **“Một change record có status APPROVED đủ cho mọi vùng, tenant, phiên bản.”** Cần scope cụ thể.
-27. **“Không có khiếu nại từ người học thì không có tác hại.”** Người bị ảnh hưởng có thể không biết.
-28. **“Security và privacy là một việc.”** An toàn bổ trợ nhưng không thay purpose/notice/rights.
-29. **“Processor và third party là hai tên gọi giống nhau.”** Tư cách phụ thuộc hoạt động/luật.
-30. **“Vendor đảm bảo xóa trong brochure là đủ.”** Cần cơ chế và evidence phù hợp.
+1. **“Vendor approved once, so all versions are valid.”** Approvals must bind activity, scope, data, and conditions.
+2. **“Minor releases never affect privacy.”** Semver reveals nothing about recipients or purposes.
+3. **“SLA didn't change, so skip review.”** Data and retention can shift while uptime holds steady.
+4. **“No new PII means no processing change.”** Recipients, purposes, locations, or retention can still change.
+5. **“Vendor email confirming compliance suffices.”** Check actual conditions and live payloads.
+6. **“Having a DPA finishes it.”** Verify runtime compliance and updates.
+7. **“Every subprocessor needs consent from every learner.”** Duties depend on law and contracts; avoid sweeping claims.
+8. **“Objection sent means vendor stopped.”** Confirm contractual consequences and live status.
+9. **“Watching domain changes catches all processors.”** Vendors swap backends invisibly to clients.
+10. **“Same primary region means no other transfers.”** Logs, support, and backups may sit elsewhere.
+11. **“Remote support doesn't process data because it stores no copies.”** Viewing/accessing data still requires assessment.
+12. **“SDK only needs email, yet arbitrary auto-capture is fine.”** Enforce allowlists and purposes.
+13. **“Accidental analytics can be approved afterward.”** Handle live unauthorized changes per workflow.
+14. **“Turning off the SDK deletes sent data.”** Vendors/caches/logs may retain copies.
+15. **“New AI feature with same schema is harmless.”** Usage, purpose, outputs, and recipients may shift.
+16. **“AI scores are just technical metadata.”** Individual-linked inferences can cause harm.
+17. **“Every change needs a huge committee.”** Tier by risk with fast tracks for true non-processing edits.
+18. **“Emergency patches waive all obligations.”** Require authority, scope, evidence, post-review, and mandatory rules.
+19. **“No outbound log means vendor processes nothing.”** Backend flows or missing logs may exist.
+20. **“Signing a new contract means the old vendor deleted data.”** Reconcile copies and permissions.
+21. **“Stopping payments proves deletion.”** Not evidence.
+22. **“No Owner, so let engineering decide alone.”** Involve purpose/data owners plus legal/security where fit.
+23. **“One-time privacy notice stays valid forever.”** Update when flows/purposes change under statutory conditions.
+24. **“Test only before deploy.”** Remote flags and subprocessors shift afterward.
+25. **“Test with real data for accuracy.”** Prefer synthetic data, minimization, and test permissions.
+26. **“One `APPROVED` change record covers all regions, tenants, versions.”** Bind explicit scope.
+27. **“No learner complaints means zero harm.”** Affected individuals often cannot see backend sharing.
+28. **“Security and privacy are the same task.”** Security supports yet never replaces purpose/notice/rights.
+29. **“Processor and third party are identical words.”** Status depends on activity and law.
+30. **“Vendor deletion promises in brochures suffice.”** Require executable workflows and scoped evidence.
 
-## 37. Hỏi nhanh — trả lời theo tình huống
+## 37. Quick Q&A by Scenario
 
-**Hỏi: Nếu nhà cung cấp đổi logo, tên giao diện hoặc sửa lỗi CSS, có phải Privacy review không?**
+**Q: If a vendor swaps its logo, UI label, or fixes CSS, is Privacy review mandatory?**
 
-Không mặc định. Nếu có bằng chứng không ảnh hưởng **dữ liệu, purpose, recipients, locations, security, retention hoặc quyền**, có thể xử lý theo luồng kỹ thuật gọn. Vẫn lưu dấu vết theo mức phù hợp để chứng minh vì sao không cần review sâu.
+Not by default. Where evidence shows zero effect on **data, purposes, recipients, locations, security, retention, or rights**, route through a lightweight technical track. Keep minimal records explaining why deep review wasn't needed.
 
-**Hỏi: Vendor thông báo thêm subprocessor, còn service Owner không phản hồi. Xem như tự chấp thuận được không?**
+**Q: Vendor announces adding a subprocessor, and the service owner ignores it. Can we treat that as automatic approval?**
 
-Không tự kết luận. Cần xem **cơ chế thông báo, chấp thuận/phản đối và hiệu lực** trong hợp đồng/law, thời điểm và điều kiện thực tế. Nếu thiếu thông tin bắt buộc, chưa thể coi là đã đáp ứng; chuyển theo đầu mối có thẩm quyền.
+Never assume. Check **notice, approval/objection mechanics, and effective rules** in contracts/law alongside timing and actual conditions. If mandatory facts are missing, do not treat requirements as met; escalate to authorized contacts.
 
-**Hỏi: Bên xử lý phụ mới có chứng nhận bảo mật, có thể bỏ qua review không?**
+**Q: The new subprocessor holds a security certificate. Can we skip review?**
 
-Không. Chứng nhận có thể là **một phần bằng chứng kiểm soát**, nhưng cần xem **mục đích, loại dữ liệu, người nhận, vai trò, nơi xử lý và vòng đời**.
+No. Certifications represent **part of control evidence**, yet you still must review **purpose, data types, recipients, roles, processing locations, and lifecycle**.
 
-**Hỏi: Chỉ thay AI model version, API output shape không đổi. Có cần đánh giá?**
+**Q: Only the AI model version changes; API output shape stays identical. Review needed?**
 
-Có thể cần nếu thay đổi **nguồn dữ liệu, độ tin cậy, ý nghĩa nhãn, tác động tới người học, mục đích, người nhận hoặc retention**. Nếu các chiều này không đổi và có bằng chứng phù hợp, mức review có thể nhẹ hơn.
+Potentially yes if it shifts **data sources, accuracy, label meaning, learner impact, purposes, recipients, or retention**. If evidenced unchanged across those dimensions, review can be lighter.
 
-**Hỏi: Nếu backend vendor thay đổi mà LearnHub không kiểm tra trực tiếp được thì làm sao?**
+**Q: What if the vendor's backend changes where LearnHub cannot inspect directly?**
 
-Dùng **thông báo/hợp đồng, quyền audit hoặc báo cáo độc lập khi phù hợp, câu hỏi cụ thể, kiểm soát phạm vi dữ liệu gửi đi và phương án thay thế**. Ghi nhận phần không thể xác minh là **uncertainty**, không tự kết luận là không có rủi ro.
+Use **notices/contracts, audit rights or independent reports where applicable, targeted questions, strict outbound data scoping, and alternatives**. Log unverifiable areas as **uncertainty** rather than assuming zero risk.
 
-**Hỏi: Khi vendor tăng thời hạn lưu, có thể chỉ sửa retention field trong catalog?**
+**Q: When a vendor extends retention, is updating the catalog retention field enough?**
 
-Không đủ. Cần **đánh giá mục đích, điều kiện luật/hợp đồng, bản sao, thông báo/quyền khi cần và kiểm tra cấu hình thực**. Catalog phải phản ánh quyết định và luồng thực, không thay thế chúng.
+No. Assess **purpose, statutory/contractual conditions, copies, notices/rights if needed, and verify live configs**. Catalogs must mirror vetted decisions and runtime reality, never replace them.
 
-**Hỏi: Đổi nhà cung cấp có phải luôn là chuyển dữ liệu sang bên thứ ba theo một định nghĩa luật không?**
+**Q: Is switching vendors always a “third-party data transfer” under a statutory definition?**
 
-Cần xem **bên nhận, vai trò, địa điểm và luật áp dụng**. Đổi vendor là sự kiện cần review dữ liệu và hợp đồng; thuật ngữ pháp lý chính xác không thể suy chỉ từ chữ “đổi”.
+Check **recipients, roles, locations, and applicable law**. Switching vendors triggers data and contract reviews; exact legal terminology cannot be deduced solely from the word “switch.”
 
-## 38. Bài tập thực hành có lời giải
+## 38. Solved Practice Exercises
 
-### Bài 1 — Nâng SDK nhưng “no API changes”
+### Exercise 1 — SDK Upgrade Claims “No API Changes”
 
-**Tình huống:** release note ghi không có thay đổi API, nhưng network test phát hiện gửi thêm `raw_page_url`.
+**Scenario:** Release notes state zero API changes, yet network tests reveal `raw_page_url` now transmits.
 
-**Lời giải gợi ý:** Phân biệt API interface với **data flow thực**. Tạo change diff, xác định URL chứa thông tin cá nhân hay token, recipient, mục đích, thời hạn; chặn field chưa duyệt và đánh giá review trước bật.
+**Suggested Solution:** Separate API signatures from **live data flows**. Build a change diff, inspect whether URLs carry personal info or tokens, check recipients, purposes, and retention; block unapproved fields and assess before enabling.
 
-### Bài 2 — Subprocessor mới thông báo sát ngày hiệu lực
+### Exercise 2 — New Subprocessor Announced Right Before Effective Date
 
-**Tình huống:** vendor báo bổ sung nhà thầu log nhưng không nêu quốc gia, trường hay thời hạn, ngày hiệu lực gần kề.
+**Scenario:** Vendor announces adding a log contractor omitting country, fields, or TTL, with an imminent effective date.
 
-**Lời giải gợi ý:** Ghi `FACTS_REQUESTED`, hỏi các thông tin bắt buộc, xem cơ chế hợp đồng/thời hạn, đánh giá đường thay thế hoặc hoãn luồng mới. Không gán `APPROVED` vì “không còn thời gian”.
+**Suggested Solution:** Set `FACTS_REQUESTED`, demand mandatory facts, inspect contractual mechanisms/timelines, and evaluate alternatives or deferring the flow. Never mark `APPROVED` merely because “time ran out.”
 
-### Bài 3 — Vendor đổi nơi hỗ trợ từ xa
+### Exercise 3 — Vendor Moves Remote Support Location
 
-**Tình huống:** lưu trữ ở vùng cũ, nhưng đội hỗ trợ vendor có thể xem log từ vùng khác.
+**Scenario:** Storage remains in the old region, yet vendor support can view logs from another region.
 
-**Lời giải gợi ý:** Tách **vị trí lưu** và **vị trí truy cập**, kiểm tra quyền/log chứa gì, recipient, thời gian, pháp luật transfer khi liên quan và biện pháp tối thiểu hóa.
+**Suggested Solution:** Separate **storage location** from **access location**, check permissions/log contents, recipients, duration, transfer laws where applicable, and minimization safeguards.
 
-### Bài 4 — Phân tích click mở thư
+### Exercise 4 — Email Open-Click Analytics
 
-**Tình huống:** đội Growth muốn bật tính năng tracking mở email của vendor đang dùng để gửi nhắc khóa.
+**Scenario:** Growth wants to enable open tracking at the vendor currently sending course reminders.
 
-**Lời giải gợi ý:** Đây có thể là **mục đích và loại dữ liệu hành vi mới**. Xem căn cứ, thông báo/lựa chọn khi cần, recipient, dữ liệu tối thiểu, retention và khả năng giữ hoạt động gửi thư dịch vụ tách biệt.
+**Suggested Solution:** This may introduce a **new behavioral purpose and data category**. Assess legal bases, notices/choices where needed, recipients, minimal data, retention, and keeping service notifications separate.
 
-### Bài 5 — Vendor giữ prompt AI để training
+### Exercise 5 — Vendor Keeps AI Prompts for Training
 
-**Tình huống:** provider đổi điều khoản mặc định cho phép giữ prompt, ticket Support sẽ được đưa vào chatbot AI.
+**Scenario:** Provider changes default terms allowing prompt retention; Support tickets feed into an AI chatbot.
 
-**Lời giải gợi ý:** Đánh giá lại purpose, role của provider, dữ liệu nhạy cảm, thời hạn, subprocessor, quyền và PIA/DPIA khi phù hợp. Không xem “cùng API endpoint” là cùng hoạt động xử lý.
+**Suggested Solution:** Re-evaluate purposes, provider roles, sensitive data, retention, subprocessors, rights, and PIA/DPIA where appropriate. Never treat “same API endpoint” as “same processing activity.”
 
-### Bài 6 — Xóa tại nguồn nhưng log mới không hỗ trợ xóa
+### Exercise 6 — Source Deletes Yet New Log Lacks Deletion API
 
-**Tình huống:** một bản cập nhật gửi raw events sang log vendor không có API xóa theo subject.
+**Scenario:** An update sends raw events to a vendor log lacking per-subject deletion APIs.
 
-**Lời giải gợi ý:** Đây là thay đổi quyền/vòng đời cần review. Hỏi cơ chế search, xóa/hạn chế, TTL, ngoại lệ hợp lệ và khả năng giảm dữ liệu; không tuyên bố DSAR hoàn tất nếu chỉ xóa tại nguồn.
+**Suggested Solution:** This is a rights/lifecycle change needing review. Ask about search, deletion/restriction mechanisms, TTLs, valid exceptions, and data reduction; never claim DSAR completion after deleting only at source.
 
-### Bài 7 — Khẩn cấp vá lỗi bảo mật
+### Exercise 7 — Emergency Security Patch
 
-**Tình huống:** vendor phải vá lỗ hổng ngay nhưng bản mới có thêm telemetry mặc định bật.
+**Scenario:** Vendor must patch a vulnerability urgently, yet the new version turns on extra telemetry by default.
 
-**Lời giải gợi ý:** Dùng emergency path có thẩm quyền để bảo vệ dịch vụ, xem khả năng tắt telemetry, hạn chế phạm vi, bằng chứng và hậu kiểm. Không lấy lý do an toàn làm giấy phép cho dữ liệu không cần.
+**Suggested Solution:** Use an authorized emergency path to protect the service, check whether telemetry can be disabled, bound scope, gather evidence, and run post-review. Never use security urgency as a blanket license for unneeded data.
 
-### Bài 8 — Đã phê duyệt vendor từ năm trước
+### Exercise 8 — Vendor Approved Last Year
 
-**Tình huống:** Product nói không cần review vì vendor có trạng thái APPROVED trong procurement.
+**Scenario:** Product says skip review because the vendor sits as `APPROVED` in procurement.
 
-**Lời giải gợi ý:** Kiểm tra **approval scope/version, processing activity, fields, subprocessor, region, purpose, retention**; sự phê duyệt vendor không tự bao gồm mọi thay đổi tương lai.
+**Suggested Solution:** Check **approval scope/version, processing activity, fields, subprocessors, regions, purposes, retention**; vendor approval never pre-approves all future changes.
 
-### Bài 9 — Đổi hệ thống báo cáo B2B
+### Exercise 9 — Changing B2B Reporting Systems
 
-**Tình huống:** dịch vụ báo cáo mới gộp tài khoản B2C với B2B theo email để tạo dashboard.
+**Scenario:** A new reporting service merges B2C and B2B accounts by email to build dashboards.
 
-**Lời giải gợi ý:** Nguy cơ sai người nhận và purpose. Cần record-level tenant/program authorization, trường allowlist, test hồ sơ nhiều ngữ cảnh và xem điều kiện pháp lý/chia sẻ.
+**Suggested Solution:** High risk of wrong recipients and purposes. Enforce record-level tenant/program authorization, field allowlists, multi-context profile tests, and review legal/sharing conditions.
 
-### Bài 10 — Chấm dứt vendor lưu trữ
+### Exercise 10 — Retiring a Storage Vendor
 
-**Tình huống:** đã chuyển tệp sang dịch vụ mới nhưng vendor cũ còn bản sao backup trong một thời gian.
+**Scenario:** Files migrated to the new service, yet the old vendor retains backup copies temporarily.
 
-**Lời giải gợi ý:** Ghi rõ trạng thái và điều kiện giữ hợp lệ, thu hồi quyền và hạn chế sử dụng, yêu cầu xác nhận/lịch xóa, test DSAR, không hứa “đã xóa hết”.
+**Suggested Solution:** Document status and valid retention grounds, revoke access and block reuse, request confirmation/purge schedule, test DSARs, and never promise “all erased.”
 
-### Bài 11 — Một thông báo không có owner
+### Exercise 11 — Ownerless Notification
 
-**Tình huống:** vendor gửi thông báo vào email của nhân viên đã nghỉ, không ai biết dịch vụ sắp đổi.
+**Scenario:** Vendor emails notices to a departed employee; nobody knows the service is changing.
 
-**Lời giải gợi ý:** Dùng group queue với backup Owner, service registry liên kết notification channel, deadline và escalation. Quy trình cần phát hiện thay đổi độc lập qua dependency/runtime.
+**Suggested Solution:** Route to group queues with backup owners, bind service registries to notice channels, track deadlines, and escalate. Detect changes independently via dependencies and runtime checks.
 
-### Bài 12 — Phát hiện tính năng đã bật trước review
+### Exercise 12 — Feature Enabled Prior to Review
 
-**Tình huống:** feature flag remote bắt đầu gửi IP/device ID trước khi ticket change có phê duyệt.
+**Scenario:** A remote feature flag begins sending IPs/device IDs before the change ticket wins approval.
 
-**Lời giải gợi ý:** Không phê duyệt hồi tố để đóng ticket. Cô lập khi phù hợp, thu chứng cứ, xác định data/recipient/time, chuyển Security/Privacy/Legal đánh giá incident/tác hại/nghĩa vụ, khắc phục và kiểm thử lại.
+**Suggested Solution:** Never close the ticket via retroactive approval. Isolate as appropriate, preserve evidence, determine data/recipients/timeframe, route to Security/Privacy/Legal for incident/harm/duty evaluation, remediate, and retest.
 
-## 39. Checklist vận hành theo dõi thay đổi dịch vụ
+## 39. Service Change Monitoring Operational Checklist
 
-- [ ] **Inventory:** mọi vendor/service có ID, Owner, purpose và hoạt động xử lý được xác định?
-- [ ] **Baseline:** biết trường dữ liệu, nguồn, recipient, role, subprocessor, region, retention và quyền?
-- [ ] **Chứng cứ:** baseline có nguồn từ hợp đồng, cấu hình và test thực, không chỉ tài liệu marketing?
-- [ ] **Thông báo:** kênh vendor notice, subprocessor list và release feed có đầu mối nhóm/dự phòng?
-- [ ] **Nguồn độc lập:** có dependency/SDK diff, network test, data catalog và runtime drift?
-- [ ] **Change request:** có ngày nhận/hiệu lực, phiên bản trước–sau, trường và recipient diff?
-- [ ] **Phân loại:** đã tách service change, processing change, contractual/security change và incident?
-- [ ] **Không tự hạ mức:** patch/minor/no-impact label không thay factual assessment?
-- [ ] **Data minimization:** mọi field mới có mục đích/nền tảng cần thiết, có thể loại bỏ không?
-- [ ] **Purpose:** dùng dữ liệu cho AI, analytics hoặc quảng cáo mới đã được review riêng?
-- [ ] **Recipients:** vendor/subprocessor, vai trò, người nhận tiếp theo đã rõ?
-- [ ] **Locations:** lưu, log, backup, support remote và transfer đã được đánh giá khi cần?
-- [ ] **Contract/DPA:** phạm vi, thông báo, quyền phản đối/chấp thuận, security, rights và exit đúng thỏa thuận?
-- [ ] **Legal/privacy:** căn cứ, notice, lựa chọn, điều kiện cho dữ liệu nhạy cảm và PIA/DPIA được đánh giá theo luật?
-- [ ] **Security/IAM:** quyền mới, vendor support, secret/token, audit và incident contacts đã được xem?
-- [ ] **Lifecycle:** retention, DLQ, log, backup, quyền sửa/xóa/hạn chế được kiểm tra?
-- [ ] **B2B/B2C:** không gộp danh tính hoặc báo cáo sai tenant/program khi đổi API/SDK?
-- [ ] **AI:** input/output/model/embedding, version và người nhận có review độ tin cậy/tác hại?
-- [ ] **Release gate:** thay đổi chưa có điều kiện bắt buộc không tự được bật trong production?
-- [ ] **Emergency path:** có cách xử lý khẩn cấp có thẩm quyền, phạm vi, bằng chứng và hậu kiểm?
-- [ ] **Approval scope:** quyết định phê duyệt gắn service/activity/version/data/recipient, không phải “vendor forever”?
-- [ ] **Hậu triển khai:** payload, endpoint, config, region, quyền, TTL và DSAR khớp baseline mới?
-- [ ] **Remote flag:** có theo dõi thay đổi không qua pull request/CI?
-- [ ] **Vendor response:** câu hỏi chưa được giải đáp không tự chuyển thành PASS?
-- [ ] **Unauthorized change:** có playbook containment, bằng chứng và incident assessment?
-- [ ] **Offboarding:** dữ liệu bản sao, backup, service token và quyền vendor cũ được xử lý?
-- [ ] **RACI:** Business/Data Owner, Engineering, Privacy/Legal, Security, Procurement có trách nhiệm rõ?
-- [ ] **Test:** có positive/negative, payload diff, multi-tenant, rights và rollback/migration tests?
-- [ ] **Audit:** hồ sơ change có quyết định, Owner, chứng cứ và hậu kiểm; không chứa raw PII không cần?
-- [ ] **Theo dõi tiếp:** có lịch/trigger giám sát vendor, subprocessor và xử lý dữ liệu sau khi đóng thay đổi?
+- [ ] **Inventory:** every vendor/service has an ID, Owner, purpose, and identified processing activities?
+- [ ] **Baseline:** data fields, sources, recipients, roles, subprocessors, regions, retention, and rights documented?
+- [ ] **Evidence:** baselines rest on contracts, configurations, and live tests—not just marketing docs?
+- [ ] **Notifications:** vendor notices, subprocessor lists, and release feeds route to shared queues with backups?
+- [ ] **Independent sources:** dependency/SDK diffs, network tests, data catalogs, and runtime drift active?
+- [ ] **Change requests:** receipt/effective dates, before–after versions, field and recipient diffs captured?
+- [ ] **Classification:** service changes, processing changes, contractual/security changes, and incidents separated?
+- [ ] **No auto-downgrade:** patch/minor/no-impact labels never replace factual review?
+- [ ] **Data minimization:** every new field has an essential purpose/basis, or is stripped?
+- [ ] **Purposes:** AI, analytics, or new advertising uses reviewed separately?
+- [ ] **Recipients:** vendors/subprocessors, roles, and onward recipients clarified?
+- [ ] **Locations:** storage, logs, backups, remote support, and transfers evaluated where needed?
+- [ ] **Contracts/DPAs:** scope, notices, objection/approval rights, security, rights, and exit aligned?
+- [ ] **Legal/privacy:** bases, notices, choices, sensitive-data terms, and PIA/DPIA evaluated under law?
+- [ ] **Security/IAM:** new permissions, vendor support, secrets/tokens, audits, and incident contacts reviewed?
+- [ ] **Lifecycle:** retention, DLQs, logs, backups, and rectification/erasure/restriction rights checked?
+- [ ] **B2B/B2C:** identities or reports never cross tenants/programs across API/SDK updates?
+- [ ] **AI:** inputs/outputs/models/embeddings, versions, and recipients assessed for reliability and harm?
+- [ ] **Release gates:** changes missing mandatory conditions blocked from production?
+- [ ] **Emergency paths:** authorized emergency workflow enforces scope, evidence, and post-review?
+- [ ] **Approval scope:** approvals bind service/activity/version/data/recipients—never “vendor forever”?
+- [ ] **Post-deploy checks:** payloads, endpoints, configs, regions, permissions, TTLs, and DSARs match new baseline?
+- [ ] **Remote flags:** non-PR/CI remote changes monitored?
+- [ ] **Vendor replies:** unanswered questions never flip to PASS?
+- [ ] **Unauthorized changes:** containment, evidence, and incident review playbooks ready?
+- [ ] **Offboarding:** legacy copies, backups, service tokens, and vendor access handled?
+- [ ] **RACI:** Business/Data Owners, Engineering, Privacy/Legal, Security, Procurement hold clear duties?
+- [ ] **Tests:** positive/negative, payload diff, multi-tenant, rights, and rollback/migration tests maintained?
+- [ ] **Audits:** change records hold decisions, Owners, evidence, and post-checks without raw PII bloat?
+- [ ] **Continuous tracking:** schedules/triggers keep monitoring vendors, subprocessors, and processing post-closure?
 
-## 40. Tóm tắt và ghi nhớ
+## 40. Summary and Key Takeaways
 
-**Theo dõi thay đổi dịch vụ** là một công việc **liên tục**, không kết thúc ở ngày chọn vendor hay ký DPA. Với bên xử lý và bên thứ ba, thay đổi đáng chú ý không chỉ là tính năng hoặc version, mà là **bất kỳ thay đổi thực tế nào liên quan đến dữ liệu cá nhân, mục đích, bên nhận, chuỗi subprocessor, khu vực xử lý, quyền, bảo mật, thời hạn hoặc khả năng thực hiện quyền của chủ thể**.
+**Service change monitoring** is a **continuous** practice that never ends on vendor selection or DPA signature day. For processors and third parties, material changes are not just new features or versions—they include **any real shift in personal data, purposes, recipients, subprocessor chains, processing locations, permissions, security, retention, or data subject rights execution**.
 
-Hãy sử dụng chuỗi: **Baseline được kiểm chứng → phát hiện từ nhiều nguồn → diff dữ liệu/mục đích/recipient/địa điểm/retention → phân loại theo bối cảnh → đánh giá điều kiện bắt buộc và tác hại → quyết định có scope → kiểm thử trước triển khai → hậu kiểm thực tế → cập nhật inventory/contract/rights → tiếp tục theo dõi**.
+Follow the chain: **Verified baseline → multi-source detection → data/purpose/recipient/location/retention diff → contextual classification → assessment of mandatory conditions and harms → scoped decision → pre-deploy testing → runtime post-check → updated inventory/contracts/rights → continuous monitoring**.
 
-**Thông điệp cuối:** Một dịch vụ “vẫn hoạt động bình thường” không bảo đảm **dữ liệu cá nhân vẫn được xử lý như trước**. Bảo vệ quyền riêng tư đòi hỏi biết **điều gì đã đổi, ai có quyền quyết định, dữ liệu đi đâu, người học có thể chịu tác động gì, và bằng chứng nào xác nhận hoạt động xử lý còn đúng mục đích và điều kiện đã được đánh giá**.
+**Final message:** A service “still running normally” does not guarantee **personal data are still processed as before**. Protecting privacy requires knowing **what changed, who holds authority to decide, where data travel, what harms learners might face, and what evidence proves processing remains within assessed purposes and conditions**.

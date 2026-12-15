@@ -1,413 +1,413 @@
-# Xử lý trùng danh tính hoặc thay đổi định danh thư mục
+# Handling Duplicate Identities or Directory Identifier Changes
 
-Trong user federation, lỗi trùng danh tính không chỉ là việc hai hàng dữ liệu có cùng email. Nó có thể khiến người dùng không đăng nhập được, mất liên kết với dữ liệu ứng dụng hoặc được gán vào tài khoản của người khác. Rủi ro cao hơn khi tổ chức di chuyển LDAP, hợp nhất Active Directory hoặc thay cách xác định người dùng.
+In user federation, duplicate identity errors are not merely two rows sharing an email. They can prevent users from logging in, break links to application data, or assign someone into another person's account. Risks rise during LDAP migrations, Active Directory consolidations, or changes to how users are identified.
 
-Muốn xử lý đúng, cần phân biệt con người ngoài đời, đối tượng trong thư mục, tài khoản Keycloak và định danh mà ứng dụng nhận được. Các lớp này có liên quan nhưng không đồng nhất. Trùng một thuộc tính không đủ chứng minh hai tài khoản thuộc cùng một người; đổi một tên đăng nhập cũng không nhất thiết tạo ra một người dùng mới.
+Handling this properly requires distinguishing the real-world person, the directory object, the Keycloak account, and the identifier received by applications. These layers are related but not identical. Matching on a single attribute does not prove two accounts belong to the same person; changing a username does not necessarily create a new user.
 
-Bài học trình bày cách điều tra xung đột, lựa chọn định danh ổn định và di chuyển liên kết có kiểm soát trong hệ thống Keycloak. Các nguyên tắc áp dụng cho nền tảng quản lý danh tính nói chung, không phụ thuộc ngôn ngữ hay framework của ứng dụng.
+This lesson presents how to investigate collisions, choose stable identifiers, and migrate links in a controlled manner within Keycloak. The principles apply to identity management platforms generally, independent of application language or framework.
 
-## 1. Bốn câu hỏi phải tách riêng
+## 1. Four Questions to Separate
 
-Khi xuất hiện hai tài khoản có vẻ giống nhau, cần trả lời bốn câu hỏi:
+When two accounts appear similar, answer four questions:
 
-1. **Có phải cùng một người không?** Đây là câu hỏi nghiệp vụ và quản trị danh tính.
-2. **Có phải cùng một đối tượng thư mục không?** Cần xem định danh ổn định do nguồn thư mục cấp.
-3. **Có phải cùng một tài khoản Keycloak không?** Cần xem ID của bản ghi trong realm và liên kết federation.
-4. **Ứng dụng có nhận ra cùng một chủ thể không?** Cần xem định danh giao thức và cách ứng dụng lưu quan hệ với dữ liệu.
+1. **Is it the same person?** This is a business and identity governance question.
+2. **Is it the same directory object?** Inspect the stable identifier issued by the directory source.
+3. **Is it the same Keycloak account?** Inspect the realm record's ID and federation links.
+4. **Will applications recognize the same principal?** Inspect protocol identifiers and how applications store data relationships.
 
-Ví dụ, nhân viên Lan đổi họ sau khi kết hôn. Email và tên đăng nhập đều thay đổi, nhưng đối tượng LDAP và tài khoản Keycloak có thể vẫn là một. Ngược lại, email `sales@example.org` có thể được giao lần lượt cho nhiều người; email giống nhau không chứng minh đó là cùng danh tính.
+For example, employee Lan changes her surname after marriage. Both email and username change, yet the LDAP object and Keycloak account may remain the exact same one. Conversely, `sales@example.org` may be assigned sequentially to multiple people; matching email alone does not prove identical identity.
 
-Cách xử lý cần dựa trên bốn câu trả lời này. Nếu chỉ sửa tên để hết báo lỗi, vấn đề liên kết với ứng dụng có thể vẫn còn.
+Remediation must be guided by these four answers. Simply renaming to silence an error may leave application data-linking issues unresolved.
 
-## 2. Các loại định danh trong một hệ thống federation
+## 2. Identifier Types in a Federation System
 
-| Lớp | Ví dụ | Ý nghĩa | Điều cần lưu ý |
+| Layer | Example | Meaning | Caveats |
 |---|---|---|---|
-| Hồ sơ nghiệp vụ | Mã nhân sự hoặc mã cộng tác viên | Liên hệ tài khoản với thực thể nghiệp vụ | Chỉ đáng tin nếu có quy tắc cấp, tính duy nhất và vòng đời rõ ràng |
-| Đối tượng LDAP | `entryUUID`, `objectGUID` | Nhận diện một đối tượng trong nguồn thư mục | Có thể khác khi đối tượng bị xóa tạo lại hoặc di chuyển sang hệ thống mới |
-| Vị trí trong LDAP | Distinguished Name, thường gọi là DN | Địa chỉ đối tượng trong cây thư mục | Có thể thay đổi khi đổi tên hoặc chuyển OU |
-| Tên đăng nhập | `uid`, `sAMAccountName`, UPN hoặc giá trị được ánh xạ | Giá trị người dùng nhập và provider dùng để tìm kiếm | Có thể thay đổi, được tái cấp hoặc có quy tắc chuẩn hóa riêng |
-| Email | `mail` hoặc thuộc tính tương ứng | Địa chỉ liên lạc hoặc tùy chọn đăng nhập | Có thể dùng chung, thay đổi hoặc được chuyển cho người khác |
-| Tài khoản Keycloak | ID người dùng trong realm | Gắn dữ liệu cục bộ với tài khoản | Không nên suy ra chỉ từ username hoặc email |
-| Liên kết federation | Provider và định danh người dùng ở nguồn | Cho biết tài khoản được nối tới nguồn nào | Cùng tên provider không đảm bảo cùng ID cấu hình provider |
-| Chủ thể OIDC | Cặp `iss` và `sub` | Danh tính mà bên nhận token sử dụng | Phải xét cấu hình subject thực tế, không mặc định `sub` luôn bằng ID hiển thị trong quản trị |
-| Chủ thể SAML | IdP, NameID và ngữ cảnh liên quan | Nhận diện chủ thể trong liên kết SAML | Cần biết NameID là persistent, transient hay kiểu khác |
+| Business profile | Employee ID or contractor ID | Connects account to a business entity | Reliable only with clear issuance, uniqueness, and lifecycle rules |
+| LDAP object | `entryUUID`, `objectGUID` | Identifies an object in the directory source | Can change when an object is deleted/recreated or migrated to a new system |
+| Location in LDAP | Distinguished Name, commonly DN | Object address in directory tree | Can change on rename or OU move |
+| Username | `uid`, `sAMAccountName`, UPN, or mapped value | Value entered by users and queried by providers | Can change, be reissued, or follow custom normalization rules |
+| Email | `mail` or equivalent attribute | Contact address or login option | Can be shared, changed, or reassigned to someone else |
+| Keycloak account | User ID inside realm | Ties local data to the account | Should not be inferred solely from username or email |
+| Federation link | Provider and user's source identifier | Shows which source the account connects to | Same provider display name does not guarantee same provider config ID |
+| OIDC principal | `iss` and `sub` pair | Identity consumed by token recipients | Check actual subject configuration; do not assume `sub` always equals admin-visible ID |
+| SAML principal | IdP, NameID, and related context | Identifies principal in SAML federation | Verify whether NameID is persistent, transient, or another format |
 
-Một mã nhân sự chỉ nên dùng để đối soát nếu chính sách tổ chức bảo đảm tính duy nhất và xử lý rõ việc tái tuyển dụng, nhà thầu chuyển thành nhân viên hoặc tái sử dụng mã. Không thể biến một thuộc tính thành bằng chứng mạnh chỉ bằng cách đặt tên nó là “ID”.
+An employee ID should only be used for reconciliation if organizational policy guarantees uniqueness and clearly governs rehires, contractor-to-employee conversions, or ID reuse. Naming an attribute "ID" does not automatically make it strong evidence.
 
-### 2.1. Vì sao DN không nên bị xem là định danh bất biến?
+### 2.1. Why DN Should Not Be Treated as an Immutable Identifier
 
-Ví dụ:
+Example:
 
 ```text
-Trước:
+Before:
 uid=lan,ou=engineering,dc=example,dc=org
 
-Sau khi đổi bộ phận:
+After department move:
 uid=lan,ou=platform,dc=example,dc=org
 ```
 
-DN đã đổi nhưng người dùng có thể vẫn là cùng một đối tượng thư mục. Tùy công nghệ và thao tác di chuyển, định danh ổn định của đối tượng có thể được giữ nguyên.
+The DN changed, yet the user may remain the exact same directory object. Depending on technology and migration method, the object's stable identifier may stay intact.
 
-Nếu liên kết dựa trên một thuộc tính ổn định phù hợp, hệ thống có cơ sở nhận diện tài khoản cũ. Nếu việc đối soát chỉ dựa trên DN, hệ thống có thể hiểu nhầm đây là một người dùng mới.
+If linking relies on an appropriate stable attribute, the system has a sound basis to recognize the old account. If reconciliation relies solely on DN, the system may mistake this for a brand-new user.
 
-Tuy vậy, không được suy rộng rằng định danh thư mục luôn được giữ qua mọi loại di chuyển. Chuyển sang một thư mục mới, đổi forest hoặc xóa tạo lại tài khoản là những tình huống phải xác minh riêng.
+However, do not overgeneralize that directory identifiers always survive every migration type. Moving to a brand-new directory, switching forests, or deleting and recreating accounts require individual verification.
 
-### 2.2. Chuẩn hóa biểu diễn không được làm đổi danh tính
+### 2.2. Representation Normalization Must Not Alter Identity
 
-Một thuộc tính như `objectGUID` có biểu diễn nhị phân ở LDAP và có thể được công cụ hiển thị thành chuỗi hoặc dữ liệu mã hóa. Cần dùng cách chuyển đổi nhất quán theo công nghệ đang dùng.
+An attribute like `objectGUID` has a binary representation in LDAP and can be rendered by tools as strings or encoded data. Use consistent conversion aligned with the technology in use.
 
-Hai chuỗi trông khác nhau chưa chắc là hai đối tượng khác nhau; ngược lại, tự chuyển chữ hoa, bỏ dấu hoặc cắt tiền tố trên một định danh không được định nghĩa để làm vậy có thể tạo va chạm.
+Two strings that look different are not necessarily two distinct objects; conversely, arbitrarily uppercasing, stripping diacritics, or trimming prefixes on an identifier not meant for such transforms can introduce collisions.
 
-Quy tắc chuẩn hóa phải được xác định trước khi đối chiếu và kiểm thử trên mẫu đã biết, không chỉnh tùy ý đến khi các giá trị nhìn có vẻ khớp.
+Normalization rules must be defined before matching and tested on known samples—never tweaked ad hoc until values appear to match.
 
-## 3. Những dạng trùng thường gặp
+## 3. Common Collision Patterns
 
-### 3.1. Tài khoản cục bộ và tài khoản LDAP cùng username
+### 3.1. Local Account and LDAP Account Sharing a Username
 
-Quản trị viên đã tạo `lan` trực tiếp trong realm. Sau đó LDAP cũng có `lan` và được bật federation.
+An administrator created `lan` directly in the realm. Later, LDAP also holds `lan` and federation is enabled.
 
-Hai bản ghi không tự động trở thành một chỉ vì cùng tên. Tài khoản cục bộ có thể có role, MFA hoặc dữ liệu ứng dụng khác với tài khoản LDAP.
+The two records do not automatically merge into one just by sharing a name. The local account may hold roles, MFA, or application data distinct from the LDAP account.
 
-Cần xác định tài khoản cục bộ được tạo vì lý do gì, ai thực sự sở hữu nó và liệu nó có phải danh tính cần giữ hay không.
+Determine why the local account was created, who truly owns it, and whether it is the identity to preserve.
 
-### 3.2. Hai provider cùng nhìn thấy một người dùng
+### 3.2. Two Providers Seeing the Same User
 
-Hai cấu hình LDAP có thể trỏ đến phạm vi chồng lấn, hoặc cùng một nhân viên tồn tại ở thư mục cũ và thư mục mới trong thời gian di chuyển.
+Two LDAP configurations might point to overlapping scopes, or the same employee might exist in both old and new directories during a migration.
 
-Thứ tự provider có thể ảnh hưởng đường tra cứu khi chưa có bản ghi liên kết, nhưng không phải cơ chế hợp nhất danh tính. Một người dùng đã được import thường còn mang liên kết với nguồn đã nhập nó. Đổi thứ tự provider không chứng minh đã chuyển liên kết sang nguồn khác.
+Provider priority order can influence lookup paths when no link record exists yet, but it is not an identity-merging mechanism. An already-imported user typically keeps a link to the source that imported it. Changing provider order does not prove the link switched to another source.
 
-### 3.3. Hai người khác nhau dùng cùng email
+### 3.3. Two Different People Sharing an Email
 
-Tình huống có thể đến từ hộp thư dùng chung, dữ liệu chất lượng thấp hoặc email đã được tái cấp. Nếu hệ thống cho đăng nhập bằng email, sự mơ hồ còn ảnh hưởng đến quá trình xác định tài khoản.
+This can stem from shared mailboxes, poor data hygiene, or recycled emails. If the system allows email login, ambiguity also affects account identification during login.
 
-Cần kiểm tra chính sách về email trùng và email làm tên đăng nhập của realm. Không dùng việc hệ thống chấp nhận email trùng làm bằng chứng rằng ứng dụng cũng xử lý được tình huống đó.
+Check realm policies on duplicate emails and email-as-username. Do not treat the system permitting duplicate emails as proof that applications handle that case safely either.
 
-### 3.4. Cùng một người nhưng có hai vòng đời tài khoản
+### 3.4. One Person with Two Account Lifecycles
 
-Một nhà thầu trở thành nhân viên hoặc một người nghỉ việc rồi quay lại có thể được cấp đối tượng LDAP mới. Đó có thể là cùng một con người, nhưng có phải tiếp tục tài khoản cũ hay phải bắt đầu quyền truy cập mới là quyết định nghiệp vụ.
+A contractor converting to employee, or a rehired worker, may receive a new LDAP object. They are the same person, yet continuing the old account vs. starting fresh access rights is a business decision.
 
-Tự động nối tài khoản mới vào toàn bộ quyền cũ có thể khôi phục những đặc quyền không còn hợp lệ.
+Automatically attaching a new account to all old permissions can restore privileges that are no longer valid.
 
-### 3.5. Đổi cấu hình định danh sau khi đã import
+### 3.5. Changing Identifier Config After Import
 
-Nếu provider ban đầu dùng một thuộc tính làm định danh rồi sau đó được đổi sang thuộc tính khác, các liên kết đã lưu có thể không còn được diễn giải theo cùng cách.
+If a provider initially used one attribute as identifier and is later switched to another, stored links may no longer resolve the same way.
 
-Đây là thay đổi mô hình liên kết danh tính, không chỉ là chỉnh một nhãn trong cấu hình. Cần có kiểm kê, ánh xạ và phương án di chuyển trước khi áp dụng vào dữ liệu đang sử dụng.
+This is an identity-linking model change, not just editing a configuration label. It requires inventory, mapping, and a migration plan before applying to live data.
 
-## 4. Phân biệt thay đổi thuộc tính và thay đổi đối tượng
+## 4. Distinguishing Attribute Changes from Object Changes
 
-| Tình huống | Có thể vẫn là cùng đối tượng thư mục? | Cách tiếp cận |
+| Scenario | Could It Still Be the Same Directory Object? | Approach |
 |---|---|---|
-| Đổi tên hiển thị hoặc email | Có | Cập nhật thuộc tính theo mapper và chính sách nguồn |
-| Đổi username | Có | Kiểm tra định danh ổn định, xung đột tên và ảnh hưởng ứng dụng |
-| Đổi DN do chuyển OU trong phạm vi được hỗ trợ | Có | Xác minh ID nguồn được giữ và provider tìm được DN mới |
-| Chuyển sang thư mục khác | Không thể mặc định | Lập ánh xạ nguồn cũ sang nguồn mới |
-| Xóa tài khoản rồi tạo lại cùng username | Thường là đối tượng mới | Không nối lại chỉ dựa vào tên |
-| Đổi thuộc tính UUID của provider | Cấu hình liên kết đã thay đổi | Xem là một dự án di chuyển có rủi ro |
-| Xóa rồi tạo lại provider cùng tên | Không bảo đảm giữ cùng cấu hình định danh provider | Kiểm tra liên kết cũ, không dựa vào nhãn hiển thị |
+| Change display name or email | Yes | Update attribute per mappers and source policy |
+| Change username | Yes | Check stable identifier, name collisions, and app impact |
+| DN changes due to OU move within supported scope | Yes | Verify source ID stays intact and provider finds new DN |
+| Move to a different directory | Cannot assume so | Build old-source to new-source mapping |
+| Delete account and recreate with same username | Usually a new object | Do not relink based solely on name |
+| Change provider's UUID attribute | Linking configuration changed | Treat as a risky migration project |
+| Delete and recreate provider with same name | Does not guarantee keeping same provider config ID | Inspect old links, do not rely on display label |
 
-Trong Keycloak, trường cấu hình thường được gọi là `UUID LDAP attribute` xác định thuộc tính nguồn dùng để nhận diện đối tượng LDAP. Việc chọn giá trị phù hợp nên được thực hiện trước khi import diện rộng.
+In Keycloak, the configuration field typically named `UUID LDAP attribute` specifies the source attribute used to identify LDAP objects. Selecting the right value must happen before wide import.
 
-Tên đăng nhập, RDN và thuộc tính UUID giải quyết những vai trò khác nhau. Không thay tất cả bằng một thuộc tính duy nhất chỉ vì trường đó dễ đọc.
+Username, RDN, and UUID attribute serve different roles. Never replace all of them with a single attribute merely because that field is readable.
 
-## 5. Quy trình điều tra trước khi sửa
+## 5. Investigation Workflow Before Making Fixes
 
-### Bước 1: Giới hạn hoạt động có thể làm tình trạng thay đổi thêm
+### Step 1: Restrict Activities That Can Mutate State Further
 
-Khi chưa biết quan hệ đúng giữa các tài khoản, cân nhắc tạm dừng những tác vụ tự động có thể tiếp tục nhập hoặc ghi đè tập người dùng đang bị ảnh hưởng theo kế hoạch vận hành đã duyệt.
+While the true relationship between accounts is unknown, consider pausing automated jobs that might continue importing or overwriting affected users according to approved operational plans.
 
-Không nhất thiết dừng toàn bộ hệ thống. Mục tiêu là tránh vừa điều tra vừa có nhiều tiến trình thay đổi cùng dữ liệu mà không kiểm soát được.
+You do not necessarily need to halt the entire system. The goal is avoiding multiple uncontrolled processes modifying the same data during investigation.
 
-Nếu nghi ngờ tài khoản đã được gán nhầm cho người khác, xử lý phiên và quyền truy cập của phạm vi bị ảnh hưởng theo quy trình sự cố. Việc sửa dữ liệu liên kết không tự thu hồi những quyền đã được dùng trước đó.
+If you suspect an account was mistakenly assigned to the wrong person, handle sessions and access for the affected scope via incident response procedures. Fixing link records does not automatically revoke permissions already exercised earlier.
 
-### Bước 2: Thu thập bằng chứng ở cả hai phía
+### Step 2: Gather Evidence on Both Sides
 
-Với mỗi trường hợp, ghi nhận tối thiểu:
+For each case, record at minimum:
 
-- Realm và ID tài khoản Keycloak.
-- Username, email và trạng thái tài khoản hiện tại.
-- Provider liên kết và ID của cấu hình provider.
-- Định danh nguồn đã được lưu hoặc được hệ thống biểu diễn qua công cụ quản trị hỗ trợ.
-- Đối tượng LDAP hiện tại: DN, định danh ổn định, trạng thái và nguồn sở hữu.
-- Thời điểm tạo, đổi tên, di chuyển hoặc xóa tạo lại nếu có nhật ký.
-- Role cục bộ, group, MFA và các liên kết danh tính khác cần được bảo toàn hoặc thu hồi.
-- Ứng dụng đang dùng định danh nào để gắn với dữ liệu.
+- Realm and Keycloak account ID.
+- Current username, email, and account status.
+- Linked provider and provider configuration ID.
+- Source identifier stored or surfaced by supported administrative tools.
+- Current LDAP object: DN, stable identifier, status, and owning source.
+- Creation, rename, move, or delete-recreate timestamps if logs exist.
+- Local roles, groups, MFA, and other identity links to preserve or revoke.
+- Which identifier applications use to tie records to data.
 
-Thông tin cá nhân và dữ liệu xác thực cần được bảo vệ. Không đưa bí mật MFA, mật khẩu hoặc token vào bảng điều tra.
+Protect personal data and credentials. Never place MFA secrets, passwords, or tokens into investigation spreadsheets.
 
-### Bước 3: Xác minh từ nguồn có thẩm quyền
+### Step 3: Verify from Authoritative Sources
 
-Bằng chứng có thể đến từ hệ thống nhân sự, chủ sở hữu tài khoản, nhật ký quản trị thư mục và người phụ trách danh tính.
+Evidence can come from HR systems, account owners, directory admin logs, and identity owners.
 
-Email trùng, tên gần giống hoặc người dùng tự khẳng định là cùng một tài khoản chỉ là dấu hiệu để điều tra. Mức bằng chứng phải tương xứng với quyền truy cập có thể được nhận lại.
+Duplicate emails, similar names, or a user claiming two accounts are theirs are merely investigative leads. Evidence strength must be proportional to the access rights that could be inherited.
 
-### Bước 4: Phân loại trước khi chọn biện pháp
+### Step 4: Classify Before Choosing Remediation
 
-Có thể chia thành bốn kết luận:
+Group findings into four conclusions:
 
-1. Cùng người, cùng đối tượng nguồn; chỉ thay thuộc tính.
-2. Cùng người, khác đối tượng nguồn; cần quyết định tiếp tục hay tách vòng đời.
-3. Khác người nhưng thuộc tính trùng; phải giữ tách biệt và sửa chính sách định danh.
-4. Chưa đủ bằng chứng; chưa được tự động nối tài khoản.
+1. Same person, same source object; only attributes changed.
+2. Same person, different source objects; decide whether to continue or split lifecycles.
+3. Different people with colliding attributes; must keep separate and fix naming/identity policy.
+4. Insufficient evidence; must not auto-link accounts.
 
-Kết luận này quyết định hướng xử lý và người có quyền phê duyệt.
+This conclusion dictates the handling path and required approver.
 
-## 6. Xây dựng bảng ánh xạ có thể kiểm tra
+## 6. Building a Verifiable Mapping Table
 
-Khi đổi nguồn hoặc đổi định danh, cần một bảng ánh xạ rõ ràng thay vì chỉ một quy tắc “khớp email”. Ví dụ dưới đây là dữ liệu giả định:
+When changing sources or identifiers, build an explicit mapping table instead of a simple "match email" rule. The example below uses hypothetical data:
 
-| Hồ sơ | ID nguồn cũ | ID nguồn mới | ID Keycloak cần giữ | Quyết định |
+| Profile | Old Source ID | New Source ID | Keycloak ID to Keep | Decision |
 |---|---|---|---|---|
-| NV-1042 | `old-a31` | `new-7f2` | `kc-user-1042` | Cùng người, được phép tiếp tục tài khoản |
-| NV-1180 | `old-b29` | `new-8e4` | `kc-user-1180` | Cùng người, cần rà soát lại quyền đặc biệt |
-| Chưa xác minh | `old-c18` | Hai ứng viên | Chưa chọn | Chặn tự động xử lý |
+| EMP-1042 | `old-a31` | `new-7f2` | `kc-user-1042` | Same person, approved to continue account |
+| EMP-1180 | `old-b29` | `new-8e4` | `kc-user-1180` | Same person, special privileges require re-review |
+| Unverified | `old-c18` | Two candidates | Unselected | Block automated processing |
 
-Bảng này là tài liệu đối soát, không phải payload API hoặc cấu trúc dữ liệu nội bộ của Keycloak.
+This table is a reconciliation document, not an API payload or Keycloak internal data structure.
 
-Mỗi hàng nên có:
+Each row should include:
 
-- Căn cứ xác minh và người chịu trách nhiệm.
-- Trạng thái kiểm tra tính duy nhất.
-- Các ngoại lệ về tài khoản dịch vụ, đặc quyền hoặc tái tuyển dụng.
-- Kết quả chạy thử và kiểm tra sau chuyển đổi.
-- Thời điểm quyết định và lịch sử thay đổi.
+- Verification basis and accountable owner.
+- Uniqueness check status.
+- Exceptions for service accounts, privileged accounts, or rehires.
+- Dry-run and post-cutover verification results.
+- Decision timestamp and change history.
 
-Các điều kiện quan trọng gồm:
+Critical invariants include:
 
-- Một ID nguồn cũ không được ánh xạ đến nhiều tài khoản mới nếu chưa có quyết định tách rõ ràng.
-- Một ID nguồn mới không được nhận nhiều tài khoản cũ trong một quy trình tự động giả định quan hệ một-một.
-- Một ID Keycloak không được gán cho hai con người khác nhau.
-- Mỗi trường hợp không chắc chắn phải được đưa ra khỏi nhóm tự động xử lý.
+- One old source ID must not map to multiple new accounts without an explicit split decision.
+- One new source ID must not absorb multiple old accounts in an automated process assuming a 1-to-1 relation.
+- One Keycloak ID must never be assigned to two different people.
+- Every uncertain case must be pulled out of automated processing.
 
-Hai hồ sơ nghiệp vụ có thể cần được hợp nhất vì lý do hợp lệ, nhưng đó là một quy trình riêng. Không cho phép phép ghép nhiều-một âm thầm xuất hiện chỉ vì tập dữ liệu có giá trị trùng.
+Two business profiles might legitimately need merging, but that is a separate workflow. Never allow silent many-to-one merges merely because a dataset contains duplicate values.
 
-## 7. Chọn tài khoản chuẩn cần giữ
+## 7. Choosing the Canonical Account to Keep
 
-“Tài khoản nào tạo trước” hoặc “tài khoản nào có nhiều quyền hơn” không phải tiêu chí đủ để chọn tài khoản chuẩn.
+"Which account was created earlier" or "which account has more permissions" are insufficient criteria for choosing the canonical account.
 
-Cần đánh giá:
+Evaluate:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to Answer |
 |---|---|
-| Danh tính đúng | Tài khoản thực sự thuộc về ai? |
-| Liên kết ứng dụng | Ứng dụng gắn đơn hàng, hồ sơ, tài liệu hoặc lịch sử với ID nào? |
-| Quyền hiện tại | Những role và group nào vẫn còn hợp lệ? |
-| Yếu tố xác thực | MFA hoặc khóa xác thực nào vẫn được tin cậy và thuộc người đó? |
-| Liên kết ngoài | Có tài khoản OIDC/SAML hoặc nhà cung cấp danh tính khác đang nối vào không? |
-| Kiểm toán | Có thể duy trì hoặc đối chiếu lịch sử qua quá trình chuyển đổi không? |
-| Khả năng hỗ trợ | Phiên bản và công cụ quản trị có hỗ trợ phương án đã chọn không? |
+| True identity | Who actually owns the account? |
+| Application linkage | Which ID do apps tie orders, records, documents, or history to? |
+| Current permissions | Which roles and groups remain valid? |
+| Authentication factors | Which MFA devices or keys remain trusted and owned by that person? |
+| External links | Are OIDC/SAML accounts or other identity providers linked to it? |
+| Auditing | Can history be preserved or reconciled across the transition? |
+| Tooling support | Do the deployed version and admin tools support the chosen approach? |
 
-Giữ một ID có nhiều dữ liệu ứng dụng có thể giảm gián đoạn, nhưng không được đánh đổi việc gắn dữ liệu đó cho sai người. Danh tính đúng là điều kiện trước tiên.
+Keeping an ID with substantial application data minimizes disruption, but must never trade away accurate identity assignment. Accurate identity comes first.
 
-Keycloak không nên được xem là có một thao tác hợp nhất phổ quát bảo đảm gộp đúng mọi role, group, credential, phiên và dữ liệu ứng dụng. Mỗi loại dữ liệu cần có quyết định bảo toàn, chuyển đổi hoặc loại bỏ cụ thể.
+Keycloak should not be assumed to have a universal merge operation guaranteed to combine every role, group, credential, session, and application record cleanly. Each data category needs an explicit decision to preserve, migrate, or drop.
 
-## 8. Xử lý theo từng nhóm tình huống
+## 8. Handling by Scenario Category
 
-### 8.1. Username trùng nhưng là hai người khác nhau
+### 8.1. Duplicate Username Belonging to Two Different People
 
-Giữ hai danh tính tách biệt. Cần sửa quy tắc đặt tên hoặc phạm vi federation để tránh xung đột trong realm.
+Keep the two identities separate. Fix naming rules or federation scope to prevent realm collisions.
 
-Có thể xem xét username có không gian tên theo nguồn hoặc tổ chức, nếu phù hợp trải nghiệm đăng nhập và được mọi thành phần sử dụng nhất quán. Việc thêm tiền tố không tự giải quyết email trùng, ánh xạ role hay định danh đã được ứng dụng lưu.
+Consider namespaced usernames by source or organization if compatible with login UX and used consistently by all components. Adding a prefix alone does not solve duplicate emails, role mappings, or identifiers already stored by applications.
 
-Realm riêng có thể là lựa chọn khi cần ranh giới quản trị hoặc tenant riêng, nhưng việc chuyển realm làm thay đổi ngữ cảnh danh tính và có thể thay đổi issuer mà ứng dụng tin cậy. Cần đánh giá như một thay đổi kiến trúc.
+Separate realms may work when administrative or tenant isolation is needed, yet switching realms changes identity context and can alter the issuer applications trust. Evaluate it as an architectural change.
 
-### 8.2. Local user và LDAP user là cùng một người
+### 8.2. Local User and LDAP User Are the Same Person
 
-Xác nhận quyền sở hữu, dữ liệu ứng dụng và yêu cầu giữ ID trước. Sau đó chọn phương án chuyển đổi được phiên bản và công cụ quản trị hỗ trợ.
+Confirm ownership, application data, and ID-retention needs first. Then pick a conversion approach supported by your version and admin tools.
 
-Không sửa trực tiếp bảng cơ sở dữ liệu hoặc tự gán một thuộc tính liên kết để “ép” tài khoản trở thành federated. Liên kết có thể liên quan nhiều bất biến và dữ liệu phụ thuộc mà một thay đổi thủ công không cập nhật đầy đủ.
+Do not directly edit database tables or manually assign a link attribute to "force" an account to become federated. Linking may involve multiple invariants and dependent data that manual edits fail to update completely.
 
-Nếu không có đường chuyển đổi hỗ trợ phù hợp, có thể cần kế hoạch di chuyển ở cả Keycloak và ứng dụng, cùng bước người dùng xác minh lại tài khoản. Không nên che rủi ro đó bằng việc xóa một tài khoản rồi mong hệ thống tự nối đúng.
+If no clean supported conversion path exists, a migration plan spanning both Keycloak and applications—plus user re-verification—may be necessary. Do not mask that risk by deleting an account and hoping the system auto-links properly.
 
-### 8.3. Đổi username trên cùng đối tượng LDAP
+### 8.3. Renaming Username on the Same LDAP Object
 
-Xác minh định danh ổn định không đổi và thuộc tính mới được mapper xử lý như mong muốn. Kiểm tra xung đột với người dùng cục bộ hoặc provider khác.
+Verify the stable identifier stays unchanged and the new attribute is processed by mappers as intended. Check for collisions with local users or other providers.
 
-Sau đó kiểm tra lại đăng nhập, hồ sơ và định danh mà client nhận. Một số ứng dụng dùng username làm khóa dữ liệu nên vẫn có thể gặp lỗi dù Keycloak giữ đúng cùng tài khoản. Cần sửa hoặc di chuyển liên kết ở ứng dụng đó.
+Then test logins, profiles, and client-received identifiers. Some applications use username as their data key and may still break even if Keycloak keeps the exact same account. Fix or migrate links in those applications.
 
-### 8.4. Chuyển OU hoặc đổi DN
+### 8.4. Moving OU or Changing DN
 
-Xác nhận đối tượng vẫn thuộc phạm vi tìm kiếm mới và tài khoản kết nối có quyền truy cập ở vị trí mới. Nếu chuyển ra ngoài Users DN hoặc không còn khớp bộ lọc, provider có thể không tìm thấy dù UUID vẫn giữ nguyên.
+Confirm the object remains inside the new search scope and the bind account has read access at the new location. If moved outside Users DN or no longer matching filters, the provider may fail to find it even though UUID stayed constant.
 
-Kiểm tra cả cơ chế xác minh người dùng đã import và dữ liệu DN mà provider sử dụng. Đổi vị trí không chỉ là sửa một trường hiển thị.
+Check both imported-user validation mechanisms and DN data used by the provider. Relocation is not merely editing a display field.
 
-### 8.5. Xóa tạo lại cùng username
+### 8.5. Deleting and Recreating with Same Username
 
-Đây thường là một đối tượng nguồn mới với định danh ổn định mới. Cần quyết định liệu đây là phục hồi của cùng người hay một danh tính mới được tái sử dụng tên.
+This is usually a brand-new source object with a new stable identifier. Decide whether this is restoring the same person or a new identity reusing the name.
 
-Nếu là người mới, không chuyển role, MFA, liên kết ngoài hoặc dữ liệu cá nhân của chủ cũ. Nếu là phục hồi có bằng chứng, vẫn cần rà soát các quyền hiện hành và bảo đảm không còn khả năng truy cập từ credential cũ.
+If a new person, never transfer old roles, MFA, external links, or personal data. If an evidenced restoration, still review current permissions and ensure old credentials can no longer grant access.
 
-### 8.6. Chuyển sang LDAP hoặc Active Directory khác
+### 8.6. Moving to a Different LDAP or Active Directory
 
-Thiết lập quan hệ cũ-mới bằng bảng ánh xạ đã xác minh. Không giả định UUID của hai hệ thống có thể so sánh trực tiếp, hoặc một provider mới có cùng tên sẽ tự thay thế provider cũ.
+Establish old–new relations via a verified mapping table. Do not assume UUIDs across two systems are directly comparable, or that a new provider sharing a display name automatically replaces the old provider.
 
-Giữ định danh nguồn chỉ là một phần của bài toán. Liên kết đến cấu hình provider và ID tài khoản Keycloak cũng cần được xem xét. Phải chứng minh được đường chuyển đổi được hỗ trợ cho môi trường thực tế.
+Preserving the source identifier is only part of the problem. Links to provider configuration IDs and Keycloak account IDs also matter. Prove the transition path is supported in your actual environment.
 
-## 9. Kế hoạch di chuyển theo giai đoạn
+## 9. Phased Migration Plan
 
-### Giai đoạn A: Kiểm kê và chốt quy tắc
+### Phase A: Inventory and Lock Rules
 
-Ghi nhận cấu hình provider, phạm vi LDAP, các thuộc tính định danh và cách ứng dụng nhận diện người dùng. Xác định nguồn có thẩm quyền cho từng thuộc tính và từng quyền.
+Document provider settings, LDAP scopes, identifier attributes, and how applications identify users. Determine the authoritative source for each attribute and permission.
 
-Chọn rõ mục tiêu: giữ tài khoản Keycloak hiện tại hay tạo tài khoản mới và di chuyển liên kết ứng dụng. Không để mục tiêu này được quyết định tình cờ bởi thứ tự import.
+Explicitly decide the target state: retain existing Keycloak accounts or create new accounts and migrate app links. Do not let import ordering decide this by accident.
 
-### Giai đoạn B: Chuẩn bị khả năng phục hồi
+### Phase B: Prepare Recovery Capability
 
-Chuẩn bị bản sao lưu và kế hoạch khôi phục đã được kiểm chứng theo nền tảng. Bản sao cấu hình đơn thuần không bảo toàn toàn bộ dữ liệu người dùng và dữ liệu ứng dụng.
+Prepare backups and verified recovery plans per platform. Configuration exports alone do not preserve all user data and application data.
 
-Nếu dữ liệu ứng dụng cũng thay đổi, phương án phục hồi phải xét tính nhất quán giữa các hệ thống. Khôi phục riêng Keycloak về thời điểm cũ có thể làm lệch quan hệ với ứng dụng đã được cập nhật.
+If application data also changes, recovery plans must address cross-system consistency. Restoring Keycloak alone to an earlier point can skew relationships with already-updated applications.
 
-### Giai đoạn C: Kiểm tra ánh xạ mà chưa sửa dữ liệu
+### Phase C: Dry-Run Mapping Without Modifying Data
 
-Chạy đối chiếu chỉ đọc để tìm:
+Run read-only reconciliation to surface:
 
-- ID nguồn cũ không có đích.
-- Một nguồn có nhiều ứng viên.
-- Đích bị dùng nhiều lần.
-- Xung đột username hoặc email theo chính sách realm.
-- Tài khoản đặc quyền và tài khoản dịch vụ cần xử lý riêng.
+- Old source IDs with no target.
+- One source matching multiple candidates.
+- Targets claimed multiple times.
+- Username or email collisions under realm policy.
+- Privileged and service accounts needing special handling.
 
-Kết quả phải có thể được người phụ trách kiểm tra trước khi thực hiện thay đổi.
+Results must be reviewable by owners before making changes.
 
-### Giai đoạn D: Thử trên nhóm nhỏ
+### Phase D: Pilot on a Small Group
 
-Chọn nhóm thử có đủ trường hợp đổi tên, nhóm, quyền ứng dụng và MFA. Thực hiện bằng phương thức quản trị hoặc công cụ di chuyển được hỗ trợ, theo đúng phiên bản sử dụng.
+Pick a pilot group covering renames, groups, application roles, and MFA. Execute using supported administrative methods or migration tools matching your exact version.
 
-Đánh giá cả đăng nhập mới và dữ liệu ứng dụng, không chỉ việc tài khoản xuất hiện trong giao diện quản trị.
+Verify both new logins and application data—not just accounts appearing in the admin console.
 
-### Giai đoạn E: Chuyển đổi có kiểm soát
+### Phase E: Controlled Cutover
 
-Giới hạn những thay đổi vòng đời đồng thời trong cửa sổ chuyển đổi. Phối hợp nguồn cũ, nguồn mới, Keycloak và ứng dụng để tránh một người bị nhập lại từ hai phía.
+Restrict concurrent lifecycle edits during the cutover window. Coordinate old source, new source, Keycloak, and applications to prevent one person from being imported from both sides.
 
-Nếu phải duy trì hai provider trong một thời gian, quy định rõ đối tượng nào thuộc nguồn nào. Phạm vi chồng lấn và provider priority phải được kiểm thử; không dùng thứ tự như cơ chế khử trùng tự động.
+If two providers must coexist temporarily, explicitly define which population belongs to which source. Test overlapping scopes and provider priority; never use priority ordering as an automatic deduplication mechanism.
 
-### Giai đoạn F: Đối soát và kết thúc
+### Phase F: Reconciliation and Decommission
 
-Sau chuyển đổi, kiểm tra ID, quyền, MFA, liên kết ứng dụng, đăng nhập và các ngoại lệ. Chỉ thu hồi nguồn hoặc tài khoản dịch vụ cũ khi đã đáp ứng tiêu chí chấp nhận.
+After cutover, verify IDs, permissions, MFA, app links, logins, and exceptions. Only retire the old source or service accounts once acceptance criteria are met.
 
-Lưu ánh xạ kiểm toán trong thời gian phù hợp chính sách dữ liệu. Nguồn cũ không nên tiếp tục có khả năng cấp quyền ngoài chủ đích sau khi đã tuyên bố chuyển đổi hoàn tất.
+Retain audit mappings per data retention policy. The old source should not remain capable of inadvertently granting access once migration is declared complete.
 
-## 10. Kiểm tra ánh xạ trước khi thực thi
+## 10. Pre-Execution Mapping Validation
 
-Có thể diễn đạt quy tắc đối chiếu bằng mã giả độc lập với ngôn ngữ:
+Reconciliation rules can be expressed in language-independent pseudocode:
 
 ```text
-với mỗi hồ sơ nguồn cũ:
-    lấy các ứng viên nguồn mới từ bằng chứng đã được duyệt
+for each old_source_profile:
+    fetch new_source_candidates from approved evidence
 
-    nếu số ứng viên khác 1:
-        đưa vào hàng chờ xác minh
-        không tự động nối
-        tiếp tục
+    if candidate_count != 1:
+        send to verification_queue
+        do not auto-link
+        continue
 
-    nếu ID nguồn mới đã được dùng bởi hàng ánh xạ khác:
-        báo xung đột nhiều-một
-        không tự động nối
-        tiếp tục
+    if new_source_id already claimed by another mapping row:
+        report many-to-one conflict
+        do not auto-link
+        continue
 
-    nếu chủ thể nghiệp vụ không khớp bằng chứng có thẩm quyền:
-        báo nguy cơ gán sai người
-        không tự động nối
-        tiếp tục
+    if business_subject does not match authoritative evidence:
+        report misassignment risk
+        do not auto-link
+        continue
 
-    nếu có xung đột với tài khoản đang tồn tại trong realm:
-        đưa vào quy trình giải quyết xung đột
-        tiếp tục
+    if conflicts with an existing realm account:
+        route to conflict resolution workflow
+        continue
 
-    ghi nhận ánh xạ một-một đủ điều kiện để được kiểm tra và thực thi
+    record qualified one-to-one mapping for review and execution
 ```
 
-Mã giả này không mô tả API nội bộ của Keycloak và không tự thực hiện di chuyển. Mục tiêu là làm rõ rằng trường hợp mơ hồ phải trở thành ngoại lệ có thể quan sát, thay vì được chọn ngẫu nhiên hoặc ghép theo bản ghi đầu tiên.
+This pseudocode does not describe internal Keycloak APIs and does not execute migrations itself. Its point is making ambiguous cases surface as observable exceptions rather than picking randomly or matching the first hit.
 
-Với tài khoản đặc quyền, cần kiểm tra quyền sau chuyển đổi độc lập với việc ánh xạ danh tính thành công. Cùng một người không có nghĩa mọi quyền cũ đều còn đúng.
+For privileged accounts, verify post-migration permissions independently of identity mapping success. Same person does not mean every historical permission remains valid.
 
-## 11. Bảo toàn liên kết với ứng dụng OIDC và SAML
+## 11. Preserving Links with OIDC and SAML Applications
 
-### 11.1. OIDC: xét cặp issuer và subject
+### 11.1. OIDC: Evaluate Issuer and Subject Pair
 
-Ứng dụng nên nhận diện chủ thể theo cặp `iss` và `sub` thích hợp với token đã được xác thực. Username và email thường là thuộc tính có thể thay đổi, không phù hợp để mặc định làm khóa bền vững.
+Applications should identify principals by the `(iss, sub)` pair from properly validated tokens. Username and email are usually mutable attributes unsuitable as default durable keys.
 
-Khi di chuyển, phải ghi nhận giá trị thực tế mà từng client nhận. Cấu hình mapper hoặc cơ chế subject có thể làm định danh phía client khác với ID tài khoản trong Keycloak.
+During migration, record the exact values each client receives. Mapper configs or subject mechanisms can make client-facing identifiers differ from Keycloak's internal user ID.
 
-Ngay cả khi giữ ID người dùng, thay realm, hostname hoặc cấu hình issuer vẫn có thể làm danh tính phía ứng dụng thay đổi. Vì vậy, yêu cầu “giữ nguyên user ID” chưa đủ để bảo đảm ứng dụng tiếp tục nhận ra cùng người.
+Even when keeping the same user ID, changing realm, hostname, or issuer config can alter application-facing identity. Therefore, "keep user ID unchanged" is insufficient to guarantee applications keep recognizing the same person.
 
-Nếu buộc phải thay `iss` hoặc `sub`, ứng dụng cần một kế hoạch di chuyển khóa liên kết có kiểm soát. Không tự chuyển dữ liệu tài khoản chỉ vì token mới có email giống email cũ.
+If `iss` or `sub` must change, applications need a controlled link-key migration plan. Never transfer account data simply because a new token carries the same email as an old one.
 
-### 11.2. SAML: kiểm tra loại NameID và ngữ cảnh liên kết
+### 11.2. SAML: Inspect NameID Type and Linking Context
 
-Ứng dụng SAML có thể dùng persistent NameID, email hoặc một thuộc tính khác để liên kết tài khoản. Transient NameID không phải một mã bền vững để lưu như định danh lâu dài.
+SAML applications may use persistent NameID, email, or another attribute to link accounts. Transient NameID is not a durable identifier to persist long term.
 
-Cần kiểm tra cấu hình của từng service provider: giá trị nào được dùng, có thay khi IdP hoặc client đổi không và dữ liệu ứng dụng được di chuyển thế nào nếu giá trị đó thay đổi.
+Check each service provider's config: which value is used, whether it changes if IdP or client configs change, and how application data migrates if that value changes.
 
-Không suy ra rằng vì luồng SAML vẫn đăng nhập thành công nên tài khoản cũ đã được nối đúng. Một ứng dụng có cơ chế tự tạo tài khoản có thể âm thầm tạo hồ sơ thứ hai.
+Do not conclude that because SAML login succeeds, the old account linked properly. An application with auto-provisioning might silently create a second profile.
 
-### 11.3. Token và phiên đang tồn tại
+### 11.3. Existing Tokens and Sessions
 
-Thay liên kết federation không sửa nội dung những token đã phát hành. Phiên ứng dụng cũng có thể tiếp tục giữ thông tin cũ.
+Changing federation links does not rewrite contents of already-issued tokens. Application sessions may also retain old info.
 
-Trong chuyển đổi có rủi ro gán nhầm người hoặc thay đổi quyền lớn, cần quyết định cách xử lý phiên và token theo khả năng thực tế của hệ thống. Kiểm thử bằng một lần đăng nhập mới là cần thiết để xác minh đường xác thực mới, nhưng còn phải xử lý những phiên cũ theo chính sách.
+In migrations carrying risks of misassignment or major permission shifts, decide how to handle sessions and tokens per actual system capabilities. Testing with a fresh login is necessary to confirm the new auth path, while existing sessions still require policy handling.
 
-## 12. Ma trận kiểm thử sau xử lý
+## 12. Post-Remediation Test Matrix
 
-| Kiểm thử | Kết quả cần chứng minh |
+| Test | Outcome to Prove |
 |---|---|
-| Đổi email trên cùng đối tượng nguồn | Cập nhật thuộc tính, không gán sang người khác |
-| Đổi username | Vẫn đúng tài khoản dự kiến; không tạo bản ghi ngoài kế hoạch |
-| Đổi DN trong phạm vi hỗ trợ | Provider nhận diện đúng nguồn và truy cập được vị trí mới |
-| Xóa tạo lại cùng tên cho người khác | Không nhận quyền hoặc dữ liệu của chủ cũ |
-| Hai provider có username giống nhau | Hành vi được kiểm soát, không chọn sai danh tính |
-| Hai người có email giống nhau | Không tự hợp nhất hoặc mở đường chiếm tài khoản |
-| MFA và liên kết ngoài | Chỉ credential và liên kết hợp lệ của đúng người được sử dụng |
-| Role và group | Quyền đáp ứng chính sách hiện tại, không cộng dồn mù quáng |
-| OIDC | `iss` và `sub` khớp kế hoạch; dữ liệu ứng dụng vẫn thuộc đúng người |
-| SAML | NameID hoặc khóa liên kết phía SP được giữ hoặc chuyển đúng kế hoạch |
-| Phiên cũ và token cũ | Được xử lý theo yêu cầu chuyển đổi và thu hồi quyền |
-| Phương án phục hồi | Có thể quay về trạng thái nhất quán trong phạm vi đã cam kết |
+| Change email on same source object | Attribute updates, not reassigned to someone else |
+| Change username | Remains the expected account; no unintended duplicate records |
+| Change DN within supported scope | Provider recognizes same source and accesses new location |
+| Delete and recreate same name for new person | Does not inherit permissions or data from previous owner |
+| Two providers share a username | Controlled behavior, wrong identity not selected |
+| Two people share an email | No auto-merge or account-takeover path |
+| MFA and external links | Only valid credentials and links of the true owner apply |
+| Roles and groups | Permissions meet current policy, not blindly accumulated |
+| OIDC | `iss` and `sub` match plan; app data remains tied to right person |
+| SAML | SP-side NameID or link key preserved or migrated per plan |
+| Old sessions and old tokens | Handled per cutover and access-revocation requirements |
+| Recovery plan | Able to return to a consistent state within committed window |
 
-Các phép kiểm tra âm tính đặc biệt có giá trị: đăng nhập bằng nguồn mới không được nhìn thấy dữ liệu của tài khoản khác; email trùng không được giúp nhận lại credential hoặc quyền không thuộc về mình.
+Negative tests are especially valuable: logging in from the new source must never view another account's data; duplicate emails must never grant someone else's credentials or permissions.
 
-Không dùng riêng số lượng người dùng trước và sau làm tiêu chí thành công. Hai tài khoản bị gán nhầm cho nhau có thể khiến tổng số hoàn toàn không đổi.
+Do not rely solely on before-and-after user counts as success criteria. Swapping two accounts with each other leaves the total count completely unchanged.
 
-## 13. Những thao tác nên tránh
+## 13. Practices to Avoid
 
-### Tự động nối theo email
+### Auto-Linking by Email
 
-Email đã xác minh ở một nguồn là một tín hiệu có ích trong đúng mô hình tin cậy, nhưng không tự giải quyết việc tái cấp hộp thư, hộp thư chung hoặc hai nguồn có mức bảo đảm khác nhau. Quy tắc nối tự động cần một thiết kế tin cậy và vòng đời riêng; không dùng như biện pháp chữa trùng mặc định.
+A verified email from one source is a useful signal inside the right trust model, yet it does not solve recycled mailboxes, shared mailboxes, or sources with differing assurance levels. Auto-linking rules require dedicated trust and lifecycle design; never use them as a default collision fix.
 
-### Đổi UUID attribute trực tiếp rồi chạy full sync
+### Changing UUID Attribute Directly and Running Full Sync
 
-Full sync không phải công cụ tự suy luận liên kết cũ-mới. Đổi cách đọc định danh có thể làm các bản ghi cũ không còn khớp, phát sinh lỗi hoặc dữ liệu ngoài kế hoạch.
+Full sync is not a tool to infer old–new links automatically. Changing how identifiers are read can break matches on existing records, raising errors or creating unintended data.
 
-### Xóa tài khoản ít dùng hơn để hết báo lỗi
+### Deleting the Less-Used Account to Silence Errors
 
-Tài khoản đó có thể vẫn là khóa mà ứng dụng dùng để gắn dữ liệu. Cần xác định tác động và phương án di chuyển trước khi xóa.
+That account may still be the key an application uses to attach data. Assess impact and migration paths before deleting.
 
-### Sao chép toàn bộ quyền từ hai tài khoản vào một
+### Copying All Permissions from Both Accounts into One
 
-Phép hợp quyền có thể tạo ra đặc quyền chưa từng được phê duyệt cho bất kỳ tài khoản nào. Quyền phải được đánh giá lại theo vai trò hiện tại và chính sách phân tách trách nhiệm.
+Unioning permissions can create privilege combinations never approved for either account. Permissions must be re-evaluated against current roles and separation-of-duties policies.
 
-### Sửa cơ sở dữ liệu trực tiếp để đổi liên kết
+### Directly Editing the Database to Alter Links
 
-Một trường liên kết không đại diện cho toàn bộ trạng thái của tài khoản. Thay đổi không được hỗ trợ có thể làm mất tính nhất quán, khó nâng cấp và khó phục hồi. Sử dụng phương thức được hỗ trợ và kiểm chứng theo môi trường thực tế.
+A single link field does not represent an account's full state. Unsupported edits can break invariants, complicate upgrades, and hinder recovery. Use supported methods verified in your real environment.
 
-### Tin rằng đổi thứ tự provider đã hoàn thành di chuyển
+### Believing Reordering Providers Completes Migration
 
-Tra cứu và liên kết đã import là hai vấn đề khác nhau. Phải kiểm tra người dùng hiện hữu, đăng nhập mới, mapper và dữ liệu ứng dụng sau thay đổi.
+Lookup order and already-imported links are two separate matters. Check existing users, new logins, mappers, and application data after changes.
 
-## 14. Bài tập tình huống
+## 14. Case Study Exercise
 
-Một doanh nghiệp có hai Active Directory trong quá trình hợp nhất. Cả hai đều có username `minh.nguyen`, nhưng một bản ghi là nhân viên hiện tại, bản còn lại là nhà thầu đã kết thúc hợp đồng. Hai tài khoản đang có cùng email do dữ liệu cũ chưa được làm sạch. Trong Keycloak đã tồn tại một tài khoản import từ nguồn nhà thầu, gắn với lịch sử truy cập ứng dụng.
+An enterprise has two Active Directories undergoing consolidation. Both contain username `minh.nguyen`, yet one record is a current employee while the other is a contractor whose contract ended. Both accounts currently hold the same email due to uncleaned legacy data. Keycloak already contains an imported account from the contractor source tied to application access history.
 
-Hãy đề xuất cách xử lý với các nội dung:
+Propose a handling plan covering:
 
-1. Những bằng chứng cần thu thập để xác định hai tài khoản có thuộc cùng người không.
-2. Lý do không được tự nối theo username hoặc email.
-3. Tiêu chí chọn tài khoản Keycloak cần giữ, nếu đủ bằng chứng là cùng người.
-4. Cách xác minh ID nguồn cũ, ID nguồn mới và liên kết federation.
-5. Những role, group, MFA và phiên cần rà soát thay vì sao chép nguyên trạng.
-6. Cách kiểm tra `iss` và `sub` hoặc khóa liên kết SAML tại các ứng dụng.
-7. Phương án xử lý nếu đó là hai người khác nhau.
-8. Tiêu chí chấp nhận và khả năng phục hồi trước khi loại bỏ nguồn cũ.
+1. Evidence to collect to determine whether the two accounts belong to the same person.
+2. Why auto-linking by username or email is prohibited.
+3. Criteria for choosing which Keycloak account to keep if evidence confirms the same person.
+4. How to verify the old source ID, new source ID, and federation link.
+5. Which roles, groups, MFA, and sessions must be reviewed instead of copied verbatim.
+6. How to verify `iss` and `sub` or SAML link keys across applications.
+7. Remediation if they turn out to be two different people.
+8. Acceptance criteria and recovery readiness before retiring the old source.
 
-Một phương án tốt phải bảo đảm liên kết đúng người trước khi tối ưu trải nghiệm đăng nhập. Việc hết báo trùng chỉ là một biểu hiện kỹ thuật; kết quả cần đạt là danh tính, dữ liệu và quyền truy cập cùng thuộc về đúng chủ thể sau thay đổi.
+A strong proposal ensures accurate person-to-account linkage before optimizing login convenience. Eliminating collision error messages is merely a technical symptom; the goal is ensuring identity, data, and access belong together to the true principal after the change.

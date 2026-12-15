@@ -1,702 +1,701 @@
-# Kiểm soát xuất dữ liệu nội bộ
+# Internal Data Export Control
 
-Trong chương **Sử dụng dữ liệu nội bộ** của học phần **SECURITY_DATA_PROTECTION_PRIVACY**, xuất dữ liệu là một thao tác có thể biến thông tin vốn nằm trong hệ thống có kiểm soát thành **bản sao độc lập, dễ chuyển tiếp, chỉnh sửa và khó thu hồi**. Nút tải CSV, báo cáo PDF, truy vấn SQL, bản chụp cơ sở dữ liệu, tệp log hay notebook phân tích đều có thể là những con đường xuất dữ liệu.
+Within the **Internal Data Use** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, exporting data is an operation that can transform information originally held inside a controlled system into **standalone copies that are easy to forward, edit, and hard to revoke**. CSV download buttons, PDF reports, SQL queries, database snapshots, log files, or analytical notebooks can all serve as export paths.
 
-Ví dụ, nhân viên phụ trách cấp chứng chỉ chỉ cần biết **học viên nào đủ điều kiện hoàn thành khóa**. Nếu chức năng Export tự tải mọi tên, email, điểm số, bài làm, ghi chú hỗ trợ và lịch sử truy cập, bản xuất chứa nhiều dữ liệu không cần thiết. Tệp có thể được gửi nhầm, nằm lâu trên laptop hoặc bị tự đồng bộ lên nơi khác. **Việc người xuất và người nhận đều thuộc tổ chức không tự khiến hoạt động trở nên phù hợp với mục đích hoặc an toàn.**
+For example, staff handling certificate issuance only need to know **which learners meet course completion criteria**. If the Export function automatically downloads all names, emails, scores, assignments, support notes, and access histories, the export contains far too much unneeded data. The file could be mis-sent, sit indefinitely on a laptop, or auto-sync elsewhere. **Having both the exporter and the recipient belong to the organization does not automatically make the activity in-purpose or safe.**
 
-**Kiểm soát xuất dữ liệu nội bộ** là tập hợp quyết định và biện pháp nhằm xác định **mục đích, quyền, phạm vi bản ghi, trường dữ liệu, người nhận, kênh truyền, thời hạn, khả năng truy vết và cách thu hồi/xóa** một bản xuất. Nó nối **Privacy by Design** với giới hạn mục đích, tối thiểu hóa, minh bạch, quyền chủ thể dữ liệu, chia sẻ, lưu giữ và đánh giá tác động quyền riêng tư.
+**Internal data export control** is the set of decisions and measures defining **purpose, authorization, record scope, data fields, recipients, transmission channels, retention, traceability, and revocation/deletion mechanisms** for an export. It connects **Privacy by Design** with purpose limitation, minimization, transparency, data subject rights, sharing, retention, and privacy impact assessments.
 
-> **Thông điệp:** Có quyền xem một màn hình không đồng nghĩa có quyền tải toàn bộ dữ liệu phía sau màn hình đó. Một bản xuất nên chỉ có **dữ liệu tối thiểu cho mục đích được phép, được tạo và trao đúng người, trong môi trường được bảo vệ, với thời hạn và trách nhiệm xử lý rõ ràng**.
+> **Key message:** Having permission to view a screen does not mean having permission to download all the data behind that screen. An export should hold only **the minimum data for an authorized purpose, generated and delivered to the right person, inside a protected environment, with clear expiry and handling accountability**.
 
-**Giới hạn pháp lý:** Danh mục dữ liệu nhạy cảm, điều kiện xử lý, quyền, nghĩa vụ thông báo và yêu cầu PIA/DPIA thay đổi theo luật và bối cảnh. Các vai trò, ngưỡng, quy trình và thời hạn trong bài là minh họa quản trị; **không mặc định là yêu cầu pháp lý chung**.
+**Legal boundary:** Sensitive data categories, processing conditions, rights, notification duties, and PIA/DPIA requirements vary by law and context. Roles, thresholds, workflows, and timeframes in this lesson are governance illustrations; **do not assume they are universal legal requirements**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **xem dữ liệu, truy vấn, tải bản xuất, chia sẻ nội bộ và chuyển cho bên thứ ba**.
-2. Nhận diện các đường xuất qua **CSV, XLSX, PDF, JSON, API, BI, SQL, notebook, job ETL, backup, log và ảnh chụp**.
-3. Đánh giá nhu cầu theo **mục đích, dữ liệu, quyền, chủ thể, người nhận, kênh và thời hạn**.
-4. Áp dụng **least privilege, RBAC/ABAC, phân quyền theo hàng/cột, phân tách quyền xem/xuất** và phê duyệt theo rủi ro.
-5. Giảm dữ liệu xuất bằng **lọc dòng, chọn cột, tổng hợp, giảm độ chính xác, masking và bút danh hóa**.
-6. Mô tả giới hạn của **anonymization, hashing, DLP, watermark và revoke link**.
-7. Thiết kế export service có **policy enforcement, schema allowlist, file delivery an toàn, audit và retention**.
-8. Viết acceptance criteria cho đường đi bình thường, truy cập sai, export quá rộng, retry, thay đổi quyền và bản xuất hết hạn.
-9. Hỗ trợ quyền chủ thể và xử lý sự cố khi xuất nhầm hoặc rò dữ liệu.
-10. Dùng biểu mẫu, ma trận truy vết, risk register, kịch bản và checklist để cải thiện vận hành.
+1. Distinguish **viewing data, querying, downloading exports, internal sharing, and transferring to third parties**.
+2. Identify export paths across **CSV, XLSX, PDF, JSON, APIs, BI, SQL, notebooks, ETL jobs, backups, logs, and screenshots**.
+3. Evaluate needs by **purpose, data, permissions, subjects, recipients, channels, and retention**.
+4. Apply **least privilege, RBAC/ABAC, row/column permissions, view/export separation**, and risk-tiered approvals.
+5. Minimize exported data via **row filtering, column allowlisting, aggregation, precision reduction, masking, and pseudonymization**.
+6. Describe limitations of **anonymization, hashing, DLP, watermarks, and link revocation**.
+7. Design an export service with **policy enforcement, schema allowlists, secure file delivery, auditing, and retention**.
+8. Write acceptance criteria for happy paths, unauthorized access, overly broad exports, retries, permission changes, and expired exports.
+9. Support subject rights and handle incidents involving mistaken exports or data leaks.
+10. Use templates, traceability matrices, risk registers, scenarios, and checklists to improve operations.
 
-## 2. Định nghĩa và ranh giới xuất dữ liệu nội bộ
+## 2. Definitions and Boundaries of Internal Data Export
 
-**Data export** là việc tạo hoặc chuyển một bản biểu diễn dữ liệu khỏi điểm kiểm soát ban đầu để một người, hệ thống hoặc tác vụ khác có thể dùng. Kết quả không nhất thiết là tệp: một API, bộ kết quả truy vấn, bản sao clipboard hoặc kho phân tích mới cũng có thể đóng vai trò bản xuất.
+**Data export** is generating or transferring a data representation out of its original control boundary so another person, system, or task can use it. The output does not have to be a file: an API, query result set, clipboard copy, or new analytics store can also function as an export.
 
-**Nội bộ** mô tả phạm vi tổ chức theo mô hình vận hành. Nó không tự bảo đảm dữ liệu chỉ được dùng đúng mục đích, không có người nhận ngoài tổ chức, hoặc không phát sinh nghĩa vụ về quyền riêng tư.
+**Internal** describes an organizational scope within an operating model. It does not guarantee data is used strictly in-purpose, involves no external recipients, or incurs no privacy obligations.
 
-| Thao tác | Ví dụ | Đặc điểm rủi ro |
+| Action | Example | Risk profile |
 | --- | --- | --- |
-| Xem tại ứng dụng | Nhân viên xem tiến độ của khóa được phân công. | Quyền truy cập tại nguồn có thể còn được thực thi. |
-| Tải báo cáo | Download CSV danh sách học viên. | Tạo bản sao dễ sao chép, lưu lâu, chuyển nhầm. |
-| Sao chép thủ công | Copy bảng, chụp màn hình, in giấy. | Khó giám sát và thu hồi. |
-| Truy vấn BI/SQL | Kết quả truy vấn chứa hồ sơ cá nhân. | Có thể bỏ qua ràng buộc của giao diện sản phẩm. |
-| Job xuất định kỳ | Báo cáo tự tạo hằng ngày. | Bản sao tăng dần, người nhận hoặc quyền thay đổi. |
-| Chuyển hệ thống nội bộ | ETL từ hệ thống học sang warehouse. | Mở rộng mục đích, nơi lưu, người truy cập và thời hạn. |
-| Sao lưu/phục hồi | Clone database để debug. | Bản sao có thể chứa toàn bộ dữ liệu và quyền. |
-| Chuyển ra vendor | Gửi tệp cho đối tác nghiên cứu. | Cần thêm quy trình chia sẻ bên ngoài và điều kiện áp dụng. |
+| In-app viewing | Staff views progress for an assigned course. | Source-level access controls can still be enforced. |
+| Report download | Downloading a CSV of learner lists. | Creates copies easy to duplicate, over-retain, and mis-send. |
+| Manual copying | Copying tables, taking screenshots, printing paper. | Hard to monitor and revoke. |
+| BI/SQL queries | Query results containing personal profiles. | Can bypass product UI restrictions. |
+| Scheduled export jobs | Daily auto-generated reports. | Copies accumulate while recipients or permissions change. |
+| Internal system transfer | ETL from learning system to warehouse. | Expands purpose, storage locations, viewers, and retention. |
+| Backup/recovery | Cloning a database for debugging. | Copies may hold all data and permissions. |
+| External vendor transfer | Sending files to a research partner. | Requires external sharing workflows and applicable conditions. |
 
-**Không chỉ kiểm soát nút Export.** Nếu một tài khoản bị chặn tải CSV nhưng vẫn có quyền đọc toàn bộ bảng qua SQL, API phân trang, notebook hoặc snapshot, bản chất rủi ro chưa được giải quyết.
+**Do not control only the Export button.** If an account is blocked from CSV downloads yet can still read the entire table via SQL, paginated APIs, notebooks, or snapshots, the underlying risk remains unsolved.
 
-### 2.1. Export không tự là hành vi sai
+### 2.1. Exporting Is Not Wrong by Default
 
-Đối soát chứng chỉ, hỗ trợ người học, điều tra sự cố hoặc đáp ứng quyền cá nhân có thể cần một bản xuất. Mục tiêu là **cho phép đúng nhu cầu trong phạm vi được đánh giá**, không phải cấm mọi bản sao rồi buộc nhân viên dùng đường vòng.
+Certificate reconciliation, learner support, incident investigation, or fulfilling individual rights may require an export. The goal is **enabling valid needs within an assessed scope**, not banning all copies and forcing staff into workarounds.
 
-## 3. Vì sao bản xuất có rủi ro privacy?
+## 3. Why Do Exports Carry Privacy Risk?
 
-Tại ứng dụng gốc, tổ chức có thể kiểm soát quyền theo lớp/khóa, che một số trường, ghi log truy cập, hết hạn dữ liệu và thực hiện yêu cầu xóa. Khi người dùng tải tệp:
+In the source application, an organization can enforce class/course permissions, mask fields, log access, expire data, and honor deletion requests. Once a user downloads a file:
 
-- Dữ liệu có thể nằm trên thiết bị không được quản lý.
-- File bị chuyển tiếp đến danh sách email hoặc workspace rộng quyền.
-- Người nhận có thể liên kết với dữ liệu ở mục đích khác.
-- Bản xuất có thể tồn tại sau khi quyền bị thu hồi.
-- Dữ liệu sai hoặc đã được đính chính vẫn nằm ở file cũ.
-- Một yêu cầu xóa/hạn chế khó xác định hết các bản sao.
-- Những trường không cần cho công việc có thể gây tiết lộ riêng tư.
-- Nội dung được chuyển sang công cụ AI, phân tích hoặc cloud khác.
-- Việc tạo nhiều file định kỳ làm tăng bề mặt rủi ro theo thời gian.
+- Data may sit on unmanaged devices.
+- Files get forwarded to broad email lists or workspaces.
+- Recipients may link the data with other purposes.
+- Exports can outlive permission revocation.
+- Inaccurate or corrected data persists in stale files.
+- Erasure/restriction requests struggle to locate every copy.
+- Fields unneeded for the task cause privacy exposure.
+- Contents get fed into external AI, analytics, or cloud tools.
+- Repeated scheduled files grow the risk surface over time.
 
-**Một hoạt động nội bộ cũng có thể ảnh hưởng nghiêm trọng đến cá nhân mà không có tấn công bên ngoài.** Ví dụ giảng viên của khóa A xuất nhầm điểm của khóa B, hoặc bộ phận tuyển dụng dùng dữ liệu tiến độ vốn chỉ nhằm phục vụ học tập.
+**Internal operations can severely impact individuals without any external attack.** For instance, an instructor of Course A accidentally exports Course B's grades, or recruiting uses progress data meant solely for learning.
 
-## 4. Những đường xuất phải được kiểm kê
+## 4. Export Paths That Must Be Inventoried
 
-### 4.1. Do con người thao tác
+### 4.1. Human-Triggered
 
-- Download, Export, Print trong sản phẩm.
-- CSV, XLSX, PDF, JSON, email attachment.
-- Trích kết quả từ dashboard, report builder hoặc BI.
-- SQL client và notebook.
-- Công cụ hỗ trợ/ticket hoặc CRM nội bộ.
-- Tải log, APM trace, crash dump và tệp điều tra.
-- Copy/paste, ảnh chụp, chuyển đổi dữ liệu hoặc in giấy.
-- Admin console và giao diện tệp lưu trên object storage.
+- In-product Download, Export, Print actions.
+- CSV, XLSX, PDF, JSON, email attachments.
+- Extracts from dashboards, report builders, or BI tools.
+- SQL clients and notebooks.
+- Support/ticketing tools or internal CRMs.
+- Downloading logs, APM traces, crash dumps, and investigation files.
+- Copy/paste, screenshots, data conversions, or paper prints.
+- Admin consoles and file browsers over object storage.
 
-### 4.2. Do hệ thống tự động
+### 4.2. System-Automated
 
-- Scheduled report, email digest, API đồng bộ.
-- ETL/ELT, CDC, data warehouse export, bản sao data mart.
-- Service account chạy truy vấn hàng loạt.
-- Backup, snapshot, bản clone sang môi trường test.
-- Queue, webhook nội bộ, file share, data lake.
-- AI/ML pipeline, feature store và bộ dữ liệu đánh giá.
-- CI artifact, file debug, kết quả test và notebook output.
+- Scheduled reports, email digests, sync APIs.
+- ETL/ELT, CDC, data warehouse exports, datamart copies.
+- Service accounts executing bulk queries.
+- Backups, snapshots, clones to test environments.
+- Queues, internal webhooks, file shares, data lakes.
+- AI/ML pipelines, feature stores, and evaluation datasets.
+- CI artifacts, debug files, test results, and notebook outputs.
 
-### 4.3. Kiểm kê cả đường lỗi
+### 4.3. Inventory Failure Paths Too
 
-File export có thể tồn tại trong **thư mục tạm, hàng đợi xử lý, job failure log, dead-letter queue, cache, bản preview, bản backup hoặc bucket của nhà cung cấp**. Đường lỗi phải được kiểm soát cùng đường thành công.
+Export files can reside in **temp directories, processing queues, job failure logs, dead-letter queues, caches, previews, backups, or vendor buckets**. Failure paths must be controlled alongside success paths.
 
-### 4.4. Thông tin kiểm kê tối thiểu
+### 4.4. Minimum Inventory Metadata
 
-Mỗi đường xuất cần có **owner, điểm khởi tạo, nguồn, mục đích, loại dữ liệu, phạm vi chủ thể, người nhận, đích đến, tần suất, retention, phân quyền và phương thức kiểm thử**.
+Every export path needs an **owner, trigger point, source, purpose, data categories, subject scope, recipients, destination, frequency, retention, authorization, and verification method**.
 
-## 5. Bắt đầu từ mục đích và nhu cầu nghiệp vụ
+## 5. Start from Purpose and Business Need
 
-Một yêu cầu “cho tôi danh sách toàn bộ học viên” không đủ để cấp quyền. Hãy viết:
+A request saying “give me a list of all learners” is insufficient to grant access. Write:
 
-> “Để [kết quả cụ thể], [vai trò được phép] cần [những trường và bản ghi tối thiểu] của [khóa/nhóm/thời kỳ], chuyển tới [đích được duyệt], sử dụng đến [khi nào], và không dùng cho [mục đích ngoài phạm vi].”
+> “To achieve [specific outcome], [authorized role] needs [minimal fields and records] for [course/cohort/period], delivered to [approved destination], used until [when], and excluded from [out-of-scope purposes].”
 
-Ví dụ:
+Example:
 
-> “Để đối soát việc cấp chứng chỉ cho khóa X trong kỳ Y, nhân viên quản lý khóa X cần mã học viên có phạm vi, mã khóa và trạng thái đủ điều kiện chứng chỉ, tại workspace được quản lý. Không xuất ghi chú hỗ trợ, lịch sử đăng nhập hoặc dữ liệu khóa khác.”
+> “To reconcile certificate issuance for Course X in Period Y, staff managing Course X need scoped learner IDs, course IDs, and certificate eligibility statuses inside the managed workspace. Do not export support notes, login history, or other courses' data.”
 
-Đây là **ví dụ yêu cầu cần đánh giá**, không là khẳng định căn cứ pháp lý đã hoàn tất.
+This is an **example request needing evaluation**, not confirmation that a legal basis is complete.
 
-### 5.1. Một mục đích có thể được đáp ứng bằng cách ít dữ liệu hơn
+### 5.1. A Purpose Can Often Be Met with Less Data
 
-| Nhu cầu | Phương án đáng xem trước | Vì sao? |
+| Need | Option to consider first | Why? |
 | --- | --- | --- |
-| Đo tỷ lệ hoàn thành | Số tổng hợp theo khóa/kỳ. | Không cần danh sách tên/email của mọi người. |
-| Đối soát chứng chỉ | Trường tối thiểu theo lớp phụ trách. | Giảm cột và số học viên bị ảnh hưởng. |
-| Hỗ trợ một ticket | Dữ liệu liên quan ticket/người gửi. | Không cần toàn bộ lịch sử mọi học viên. |
-| Khắc phục lỗi kỹ thuật | Metadata lỗi và dữ liệu giả. | Tránh clone production không cần thiết. |
-| Thử thuật toán | Tập giả lập hoặc dữ liệu giảm nhận diện đã đánh giá. | Giảm rủi ro truy cập/bản sao không kiểm soát. |
-| Điều tra truy cập đáng ngờ | Dấu hiệu sự kiện liên quan, có giới hạn. | Tránh sao chép toàn log/record ngoài phạm vi. |
+| Measure completion rates | Aggregated counts by course/period. | No need for everyone's name/email list. |
+| Reconcile certificates | Minimal fields scoped to assigned classes. | Reduces columns and affected learners. |
+| Assist a ticket | Data tied to the ticket/requester. | No need for every learner's full history. |
+| Troubleshoot technical bugs | Error metadata and fake data. | Avoids unneeded production clones. |
+| Test algorithms | Synthetic sets or assessed de-identified data. | Reduces uncontrolled access/copy risks. |
+| Investigate suspicious logins | Relevant bounded event signals. | Avoids copying all out-of-scope logs/records. |
 
-### 5.2. Đổi mục đích phải review
+### 5.2. Purpose Changes Require Review
 
-Dữ liệu xuất để quản lý khóa học **không tự được phép dùng để chấm điểm tuyển dụng, tiếp thị, huấn luyện mô hình hoặc chia sẻ thương mại**. Khi mục đích, người nhận, nguồn, dữ liệu suy diễn hoặc thời hạn đổi, cần mở đánh giá theo quy trình.
+Data exported for course operations **cannot automatically be used for hiring scoring, marketing, model training, or commercial sharing**. When purpose, recipients, sources, inferred data, or duration change, open a workflow review.
 
-### 5.3. Có quyền xem không có nghĩa được phép tạo bản sao
+### 5.3. View Permission Does Not Mean Copy Permission
 
-Quyền read là một **khả năng kỹ thuật**. Quyền export cho một hoạt động là quyết định có **ngữ cảnh, mục đích, dữ liệu, người nhận và điều kiện cụ thể**.
+Read access is a **technical capability**. Export permission for an activity is a decision tied to **specific context, purpose, data, recipients, and conditions**.
 
-## 6. Phân loại dữ liệu trước khi xuất
+## 6. Classify Data Before Exporting
 
-| Loại dữ liệu | Ví dụ trên nền tảng học tập | Cần quan tâm |
+| Data category | Learning platform examples | Concerns |
 | --- | --- | --- |
-| Định danh | Tên, email, số liên lạc, mã học viên. | Khả năng liên kết và rủi ro tiết lộ. |
-| Học tập | Tiến độ, điểm, nội dung bài làm, chứng chỉ. | Kỳ vọng, quyền và hậu quả khi bị dùng sai. |
-| Hỗ trợ | Ticket, ghi chú tự do, tệp đính kèm. | Dữ liệu nhạy cảm/người thứ ba có thể xuất hiện. |
-| Nhạy cảm theo luật hoặc bối cảnh | Hồ sơ sức khỏe, trẻ em, dữ liệu sinh trắc, hoàn cảnh riêng. | Điều kiện xử lý đặc biệt và giảm phạm vi. |
-| Suy diễn | Nhãn rủi ro, điểm dự đoán, phân khúc. | Sai lệch, hệ quả và quyền khi sử dụng. |
-| Bảo mật | IP, dấu hiệu gian lận, log xác thực. | Mục đích riêng, quyền hẹp và retention. |
-| Tổng hợp | Tỷ lệ hoàn thành theo nhóm. | Nhóm nhỏ và suy luận từ báo cáo chồng lặp. |
-| Bút danh hóa | Mã thay tên hoặc email. | Có thể nối lại qua bảng ánh xạ hoặc nguồn khác. |
+| Identifiers | Name, email, phone, learner ID. | Linkability and disclosure risk. |
+| Academic | Progress, scores, assignment contents, certificates. | Expectations, rights, and misuse harm. |
+| Support | Tickets, free-text notes, attachments. | Sensitive/third-party info may appear. |
+| Legally or contextually sensitive | Health records, children, biometrics, private hardships. | Special processing conditions and scope reduction. |
+| Inferred | Risk labels, predicted scores, segments. | Bias, consequences, and usage rights. |
+| Security | IPs, fraud signals, auth logs. | Distinct purpose, narrow rights, retention. |
+| Aggregated | Group completion rates. | Small groups and overlapping-report inference. |
+| Pseudonymized | Codes replacing names or emails. | Re-linkable via crosswalks or auxiliary sources. |
 
-Đừng coi tên cột hay nhãn “non-sensitive” là đủ. Một tập không có tên vẫn có thể nhận diện lại người qua **khóa học hiếm, độ tuổi, thời gian và dữ liệu bổ trợ**.
+Do not treat column names or a “non-sensitive” label as sufficient. A nameless dataset can still re-identify people via **rare courses, age, timestamps, and auxiliary data**.
 
-### 6.1. Những trường không xuất mặc định
+### 6.1. Fields Excluded by Default
 
-Không mặc định đưa **token, mật khẩu, OTP, ghi chú sức khỏe, dữ liệu của người ngoài phạm vi, định danh quảng cáo, toàn bộ prompt, raw clickstream và nội dung hỗ trợ tự do** vào một bản xuất chỉ cần trạng thái chứng chỉ. Nếu có nhu cầu hợp lệ đặc biệt, phải dùng **luồng kiểm soát theo mục đích và độ rủi ro**.
+Never include **tokens, passwords, OTPs, health notes, out-of-scope individuals' data, ad IDs, full prompts, raw clickstreams, or free-text support notes** by default in an export needing only certificate status. If a rare valid need exists, route through a **purpose- and risk-controlled workflow**.
 
-## 7. Vòng đời bản xuất
+## 7. Export Lifecycle
 
-Quy trình nên bao trùm:
+Workflows should cover:
 
-1. **Yêu cầu** — mục đích, người đề xuất, kết quả cần.
-2. **Xác định phạm vi** — chủ thể, hàng, cột, thời kỳ, tần suất.
-3. **Kiểm tra quyền và điều kiện** — role, tài nguyên, mục đích, quyết định.
-4. **Giảm dữ liệu** — dùng dashboard/tổng hợp nếu đủ; lọc hàng/cột.
-5. **Phê duyệt theo rủi ro** — người có thẩm quyền và điều kiện.
-6. **Tạo bản xuất** — policy enforcement, schema, xử lý lỗi và file tạm.
-7. **Phân phối** — đích an toàn, đúng người, có quyền và thời hạn.
-8. **Sử dụng đúng mục đích** — không tái dùng hoặc phát tán tùy tiện.
-9. **Ghi vết và giám sát** — theo metadata cần thiết.
-10. **Xóa/hết hạn/hạn chế** — sau mục đích, đúng retention/ngoại lệ.
-11. **Xác minh** — các bản sao, người nhận, audit và việc đóng yêu cầu.
-12. **Review lại** — khi cần xuất thêm hoặc mục đích thay đổi.
+1. **Request** — purpose, requester, desired outcome.
+2. **Scope definition** — subjects, rows, columns, timeframe, frequency.
+3. **Permission and condition check** — role, resource, purpose, decision.
+4. **Data reduction** — use dashboards/aggregates if enough; filter rows/columns.
+5. **Risk-tiered approval** — authorized approver and conditions.
+6. **Generation** — policy enforcement, schema, error handling, temp files.
+7. **Distribution** — secure destination, right person, permissions, expiry.
+8. **In-purpose use** — no arbitrary reuse or distribution.
+9. **Traceability and monitoring** — minimal necessary metadata.
+10. **Deletion/expiration/restriction** — post-purpose, matching retention/exceptions.
+11. **Verification** — copies, recipients, audits, and request closure.
+12. **Re-review** — when extra exports are needed or purposes change.
 
-Không nên mặc định cấp quyền tải vĩnh viễn để giải quyết một yêu cầu đối soát ngắn hạn.
+Never grant permanent download privileges to solve a short-term reconciliation request.
 
-## 8. Vai trò và trách nhiệm
+## 8. Roles and Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Requester** | Nêu mục đích, phạm vi, người nhận, thời hạn; dùng và xóa theo điều kiện. |
-| **Data owner/Product owner** | Xác định dữ liệu thực sự cần và nhu cầu nghiệp vụ. |
-| **Privacy/Legal/DPO theo vai trò thực tế** | Đánh giá mục đích, quyền, nghĩa vụ, rủi ro và PIA/DPIA khi cần. |
-| **Security/IAM** | Đánh giá quyền, ranh giới, kênh, DLP, audit và ứng phó sự cố. |
-| **Engineering/Data platform** | Xây policy enforcement, row/column filters, giới hạn file và test. |
-| **BI/Analytics** | Tổng hợp dữ liệu, giảm độ chi tiết và kiểm tra đầu ra. |
-| **Operations/SRE** | Vận hành job, kho lưu, retention, backup và giám sát. |
-| **Approver** | Ra quyết định có phạm vi và điều kiện theo thẩm quyền. |
-| **Recipient/custodian** | Bảo vệ, không sử dụng ngoài mục đích và xử lý tệp khi hết nhu cầu. |
+| **Requester** | State purpose, scope, recipients, duration; use and delete per conditions. |
+| **Data owner/Product owner** | Verify genuinely needed data and business need. |
+| **Privacy/Legal/DPO per actual role** | Assess purpose, rights, obligations, risks, and PIA/DPIA when needed. |
+| **Security/IAM** | Assess permissions, boundaries, channels, DLP, audits, and incident response. |
+| **Engineering/Data platform** | Build policy enforcement, row/column filters, file limits, and tests. |
+| **BI/Analytics** | Aggregate data, reduce granularity, and check outputs. |
+| **Operations/SRE** | Run jobs, storage, retention, backups, and monitoring. |
+| **Approver** | Make scoped, conditional decisions within authority. |
+| **Recipient/custodian** | Protect files, avoid out-of-purpose use, and dispose when need ends. |
 
-Không tự cho rằng “người yêu cầu là trưởng nhóm” thì mọi dữ liệu đều được phép xuất. Với bản xuất có rủi ro cao, cân nhắc **tách người yêu cầu/người phê duyệt**, nguyên tắc bốn mắt và xác thực bổ sung theo chính sách.
+Never assume “the requester is a team lead” means any data may be exported. For high-risk exports, consider **separating requester/approver**, four-eyes review, and step-up authentication per policy.
 
-### 8.1. RACI tham khảo
+### 8.1. Reference RACI
 
-| Hoạt động | Requester | Data owner | Privacy/Security | Engineering | Approver |
+| Activity | Requester | Data owner | Privacy/Security | Engineering | Approver |
 | --- | --- | --- | --- | --- | --- |
-| Mô tả mục đích | **R** | C | C | C | I |
-| Xác nhận dữ liệu và phạm vi | C | **R** | C | C | I |
-| Đánh giá điều kiện/rủi ro | C | C | **R/C** | C | A theo tổ chức |
-| Quyết định cho phép | C | C | C | C | **A** |
-| Tạo dữ liệu và kiểm tra | I | C | C | **R** | I |
-| Phân phối/sử dụng đúng phạm vi | **R** | C | C | **R** hệ thống | I |
-| Dọn bản sao/đóng yêu cầu | **R** người giữ tệp | C | C | **R** hệ thống | I |
+| Describe purpose | **R** | C | C | C | I |
+| Confirm data and scope | C | **R** | C | C | I |
+| Assess conditions/risk | C | C | **R/C** | C | A per org |
+| Authorize | C | C | C | C | **A** |
+| Generate data and verify | I | C | C | **R** | I |
+| Distribute/use within scope | **R** | C | C | **R** systems | I |
+| Clean copies/close request | **R** file holder | C | C | **R** systems | I |
 
-Tổ chức phải điều chỉnh thẩm quyền thực tế; bảng chỉ minh họa cách phối hợp, không định nghĩa nghĩa vụ pháp lý thống nhất.
+Organizations must adapt actual authority; the table illustrates coordination, not unified statutory duties.
 
-## 9. Hồ sơ yêu cầu xuất dữ liệu
+## 9. Data Export Request Record
 
-Một hồ sơ đủ rõ cần các trường:
+A sufficiently clear request needs:
 
-- **Request ID, người đề xuất, nhóm và owner.**
-- **Mục đích cụ thể** và quyết định/báo cáo sẽ dùng kết quả.
-- **Căn cứ và điều kiện** xử lý đã được đánh giá hoặc còn chờ.
-- **Dataset/source** và nơi lưu, có dữ liệu suy diễn hoặc nhạy cảm không.
-- **Số lượng dự kiến, hàng, cột, khoảng thời gian** và bộ lọc.
-- **Người nhận**, danh sách tài khoản/nhóm thực tế.
-- **Kênh và đích**: workspace được quản lý, dịch vụ, file server.
-- **Tần suất và thời hạn**: xuất một lần hay định kỳ, khi nào kết thúc.
-- **Phương án ít dữ liệu hơn** và lý do không dùng nếu bị từ chối.
-- **Điều kiện kỹ thuật**: phân quyền, mask, log, hạn mức, file expiry.
-- **Phê duyệt, điều kiện, risk review và test evidence**.
-- **Trách nhiệm xóa/thu hồi** và đối soát bản sao.
+- **Request ID, requester, team, and owner.**
+- **Specific purpose** and the decision/report using the output.
+- **Assessed or pending basis and processing conditions**.
+- **Dataset/source** and location, noting whether inferred or sensitive data exists.
+- **Expected volume, rows, columns, timeframe**, and filters.
+- **Recipients**, actual list of accounts/groups.
+- **Channel and destination**: managed workspace, service, file server.
+- **Frequency and duration**: one-off or recurring, when it terminates.
+- **Lower-data alternatives** and why rejected if inapplicable.
+- **Technical conditions**: permissions, masking, logs, quotas, file expiry.
+- **Approvals, conditions, risk review, and test evidence**.
+- **Deletion/revocation accountability** and copy reconciliation.
 
-Không coi các giá trị “N/A” hoặc “Internal” không giải thích là đủ. Nếu chưa rõ người nhận hoặc mục đích, nên giữ trạng thái **NeedsInformation**.
+Unexplained “N/A” or “Internal” entries are insufficient. If recipients or purpose remain unclear, keep status at `NeedsInformation`.
 
-## 10. Phân loại rủi ro để chọn mức kiểm soát
+## 10. Risk Classification to Select Control Levels
 
-| Mức tham khảo | Đặc điểm tình huống | Biện pháp có thể phù hợp |
+| Reference tier | Scenario characteristics | Potentially appropriate controls |
 | --- | --- | --- |
-| **Thấp hơn theo bối cảnh** | Số liệu đã tổng hợp, ít nguy cơ nhận diện, người nhận đúng vai trò. | Self-service theo role và kiểm tra đầu ra. |
-| **Trung bình** | Dữ liệu định danh trong lớp được phân công, mục đích rõ. | Phân quyền theo hàng/cột, giới hạn bản ghi, audit, expiry. |
-| **Cao** | Lượng lớn, dữ liệu nhạy cảm, nhiều hệ thống hoặc mục đích mở rộng. | Review chuyên môn, giảm dữ liệu, approval theo yêu cầu, kiểm soát kênh. |
-| **Rất cao/chưa đủ điều kiện** | Dump production toàn bộ, bên nhận không xác định, căn cứ/mục đích chưa được đánh giá. | Chặn, thiết kế lại hoặc đánh giá thêm trước khi xử lý. |
+| **Lower in context** | Aggregated numbers, low re-identification risk, proper-role recipients. | Role-based self-service and output checks. |
+| **Medium** | Identifiable data within assigned classes, clear purpose. | Row/column permissions, record limits, audits, expiry. |
+| **High** | Large volume, sensitive data, cross-system, or expanded purpose. | Specialist review, data reduction, per-request approval, channel controls. |
+| **Very high/unqualified** | Full production dumps, undefined recipients, unassessed basis/purpose. | Block, redesign, or assess further prior to processing. |
 
-Khi đánh giá cần xem **loại dữ liệu, mức nhận diện, số chủ thể, người nhận, nơi lưu, khả năng thu hồi, hậu quả, thời gian và những giả định chưa được xác minh**. Thang này là công cụ ưu tiên, không phải xác nhận tuân thủ.
+Evaluate **data categories, identifiability, subject count, recipients, storage locations, revocability, harms, duration, and unverified assumptions**. This scale aids prioritization, not compliance certification.
 
-## 11. Quy trình quyết định trước khi xuất
+## 11. Decision Workflow Before Exporting
 
-Hỏi theo thứ tự:
+Ask in order:
 
-1. Có mục đích được xác định và điều kiện xử lý phù hợp không?
-2. Có thể đáp ứng bằng **xem dữ liệu tại nguồn, một chỉ số hoặc dashboard** thay file chi tiết không?
-3. Người yêu cầu có thẩm quyền và nhu cầu hiện tại với tập dữ liệu không?
-4. Có giới hạn hàng/cột, thời kỳ và nhóm chủ thể rõ không?
-5. Có trường nhạy cảm hoặc dữ liệu suy diễn cần review riêng không?
-6. Người nhận có thật sự cần và sẽ lưu ở đâu?
-7. Kênh truyền, thiết bị, quyền và retention đã phù hợp chưa?
-8. Có yêu cầu đánh giá PIA/DPIA, mục đích mới hay nhà cung cấp không?
-9. Có các bản sao trung gian, log, cache và backup ngoài dự kiến không?
-10. Có cách xác minh dữ liệu thực tế khớp phạm vi và xóa khi hết nhu cầu không?
+1. Is there a defined purpose and appropriate processing conditions?
+2. Can **in-source viewing, a metric, or a dashboard** replace a detailed file?
+3. Does the requester have authority and current need for the dataset?
+4. Are row/column bounds, timeframe, and subject groups clearly limited?
+5. Do sensitive fields or inferred data need separate review?
+6. Do recipients genuinely need it and where will they store it?
+7. Are transmission channel, devices, permissions, and retention appropriate?
+8. Are PIA/DPIA, new-purpose, or vendor reviews triggered?
+9. Are there unintended intermediate copies, logs, caches, or backups?
+10. Can we verify actual output matches scope and delete when need ends?
 
-Kết quả có thể là **cho phép đúng phạm vi**, **cho phép có điều kiện**, **yêu cầu giảm dữ liệu**, **hoãn**, hoặc **từ chối**. Không nên mặc định phê duyệt mọi yêu cầu chỉ vì chúng phục vụ công việc.
+Outcomes may be **allow scoped**, **allow conditionally**, **require data reduction**, **defer**, or **deny**. Never approve requests automatically merely because they are “for work.”
 
-## 12. Authentication, authorization và mục đích
+## 12. Authentication, Authorization, and Purpose
 
-**Authentication** xác minh người đang thao tác. **Authorization** xác định họ được phép làm gì với tài nguyên nào. **Purpose limitation** còn hỏi hoạt động xuất có phục vụ đúng mục đích đã được xác định không.
+**Authentication** verifies who is acting. **Authorization** determines what they may do on which resources. **Purpose limitation** asks whether exporting serves the defined purpose.
 
-### 12.1. RBAC và ABAC
+### 12.1. RBAC and ABAC
 
-**RBAC** phân biệt vai trò như học viên, giảng viên, nhà phân tích. Tuy nhiên, vai trò “giảng viên” không có nghĩa xem được mọi khóa. **ABAC** hoặc chính sách theo tài nguyên có thể kiểm tra lớp/khóa được phân công, tình trạng quyền, loại dữ liệu, mục đích, mức rủi ro và đích nhận.
+**RBAC** distinguishes roles like learner, instructor, analyst. Yet an “instructor” role does not mean viewing every course. **ABAC** or resource policies can check assigned classes/courses, permission state, data category, purpose, risk tier, and target destination.
 
-### 12.2. Tách quyền xem, xuất và xuất hàng loạt
+### 12.2. Separate View, Export, and Bulk Export Permissions
 
-Một người có thể được xem từng hồ sơ phục vụ hỗ trợ, nhưng **không có quyền tải hàng nghìn hồ sơ**. Quyền export nên riêng với view, và export số lượng lớn hoặc trường nhạy cảm có thể cần điều kiện bổ sung.
+Someone may view individual profiles for support yet **hold zero permission to download thousands of profiles**. Export permissions should be separate from viewing, and high-volume or sensitive-field exports may require extra conditions.
 
-### 12.3. Không tin tham số tự khai từ client
+### 12.3. Never Trust Client-Asserted Parameters
 
-Một request gắn role=admin, include_all_students=true hoặc course_id của lớp khác **không phải bằng chứng cấp quyền**. Backend phải lấy quyền từ nguồn tin cậy và kiểm tra từng tài nguyên, không chỉ dựa vào UI.
+A request carrying `role=admin`, `include_all_students=true`, or another class's `course_id` **is not authorization evidence**. The backend must resolve permissions from trusted sources and check each resource, not just the UI.
 
-### 12.4. Service account và quyền tạm thời
+### 12.4. Service Accounts and Temporary Access
 
-Job có lịch không nên chạy với quyền siêu quản trị khi chỉ cần một view. Có thể dùng **quyền giới hạn theo nguồn, mục đích và thời hạn**; với tình huống khẩn cấp, thiết kế break-glass có ghi vết, căn cứ và rà soát sau sử dụng.
+Scheduled jobs should never run as super-admins when one view suffices. Use **permissions scoped by source, purpose, and duration**; for emergencies, design break-glass with logging, justification, and post-review.
 
-### 12.5. Thay đổi quyền trong khi job chạy
+### 12.5. Permission Changes While a Job Runs
 
-Một job xuất bất đồng bộ có thể khởi tạo khi giảng viên còn quyền và hoàn tất sau khi giảng viên đã chuyển lớp. Cần xác định cách **tái kiểm tra ở thời điểm tải** hoặc vô hiệu hóa bản xuất nếu điều kiện không còn.
+An async export job might start while an instructor still holds access and finish after they switched classes. Design **download-time re-verification** or invalidate the export if conditions no longer hold.
 
-## 13. Tối thiểu hóa theo hàng và cột
+## 13. Row- and Column-Level Minimization
 
-### 13.1. Row-level scope
+### 13.1. Row-Level Scope
 
-Nếu người xuất phụ trách khóa A, chỉ dữ liệu học viên trong **khóa A và khoảng thời gian có nhu cầu** mới thuộc phạm vi. Backend phải kiểm tra quan hệ tại thời điểm thích hợp, không tin bộ lọc do người dùng nhập.
+If an exporter manages Course A, only learners in **Course A and the needed timeframe** belong in scope. The backend must verify relationships at the right time rather than trusting user-supplied filters.
 
-### 13.2. Column-level scope
+### 13.2. Column-Level Scope
 
-Bản đối soát chứng chỉ có thể cần mã học viên, mã khóa và kết quả đủ điều kiện. Không tự thêm email, địa chỉ, ghi chú, timestamp từng click hoặc số liên hệ từ đối tượng database gốc.
+Certificate reconciliation may need learner ID, course ID, and eligibility result. Do not pull along email, address, notes, per-click timestamps, or phone numbers from the underlying database entity.
 
-### 13.3. Giảm độ chính xác và tần suất
+### 13.3. Reducing Precision and Frequency
 
-Nếu chỉ cần báo cáo hoàn thành theo tháng, không nhất thiết xuất timestamp tới giây. Nếu đã có dashboard đáp ứng mục đích, cân nhắc không tạo file hằng ngày cho nhiều người.
+If monthly completion reports suffice, do not export second-level timestamps. If an existing dashboard meets the need, avoid generating daily files for many people.
 
-### 13.4. Không bỏ qua free text và người thứ ba
+### 13.4. Do Not Overlook Free Text and Third Parties
 
-Một cột có tên “notes” có thể chứa thông tin của người khác; dùng row filter theo learner ID chưa chứng minh nội dung chỉ liên quan người đó. Phải đánh giá **nội dung tự do, file đính kèm và dữ liệu nhóm**.
+A column named `notes` can contain third-party info; filtering rows by `learner_id` does not prove contents pertain only to that learner. Evaluate **free-text fields, attachments, and group data**.
 
-### 13.5. Data contract theo mục đích
+### 13.5. Purpose-Bound Data Contracts
 
-Nên có **allowlist trường và nguồn**, cấm ngầm mở thêm cột khi schema source thay đổi. Không dùng SELECT * hoặc serialization toàn object làm mặc định cho endpoint xuất.
+Enforce **field and source allowlists**, blocking silent column additions when source schemas evolve. Never default export endpoints to `SELECT *` or full-object serialization.
 
-## 14. Tổng hợp và dữ liệu đã giảm nhận diện
+## 14. Aggregation and Reduced-Identifiability Data
 
-Khi mục tiêu chỉ là đo tỷ lệ hoàn thành theo khóa, **dữ liệu tổng hợp** thường là phương án cần đánh giá trước khi xuất bản ghi cá nhân.
+When the goal is measuring course completion rates, **aggregated data** should be evaluated before exporting personal records.
 
-| Cách xuất | Dữ liệu ra khỏi nguồn | Rủi ro cần kiểm tra |
+| Export style | Data leaving source | Risks to check |
 | --- | --- | --- |
-| Sự kiện thô từng học viên | ID, thời gian, tiến độ, hành vi. | Liên kết, số bản sao, tác động riêng tư. |
-| Danh sách học viên theo khóa | Bản ghi định danh trong phạm vi hẹp. | Quyền và cột tối thiểu. |
-| Tỷ lệ tổng theo khóa | Kết quả mức nhóm. | Nhóm nhỏ hoặc bộ lọc chồng lặp có thể suy ra cá nhân. |
-| Phân tích trong môi trường kiểm soát | Không xuất dữ liệu thô, chỉ báo cáo. | Quyền truy vấn và kiểm tra kết quả xuất. |
-| Dữ liệu bút danh hóa | Mã thay tên, dữ liệu có thể còn liên kết. | Bảng ánh xạ, mã ổn định, nguồn bổ trợ. |
+| Raw per-learner events | IDs, timestamps, progress, behaviors. | Linkability, copy count, privacy impact. |
+| Per-course learner list | Identifiable records in narrow scope. | Authorization and minimal columns. |
+| Course-level rates | Group-level outcomes. | Small groups or overlapping filters may infer individuals. |
+| Analysis inside controlled env | No raw exports, reports only. | Query rights and output checks. |
+| Pseudonymized data | Codes replacing names; may stay linkable. | Mapping tables, stable codes, auxiliary sources. |
 
-### 14.1. Masking khác bút danh hóa và ẩn danh
+### 14.1. Masking Differs from Pseudonymization and Anonymization
 
-- **Masking** che giá trị tại một điểm hiển thị; bản gốc có thể còn ở API/storage.
-- **Pseudonymization** giảm định danh trực tiếp nhưng có thể nối lại qua bảng ánh xạ hoặc dữ liệu bổ trợ.
-- **Anonymization** đòi hỏi đánh giá khả năng nhận diện trong bối cảnh và tiêu chí pháp luật áp dụng.
+- **Masking** hides values at one display point; originals may persist in APIs/storage.
+- **Pseudonymization** removes direct identifiers yet can re-link via mappings or auxiliary data.
+- **Anonymization** requires evaluating identifiability in context against applicable legal criteria.
 
-**Xóa tên, băm email hay dùng mã ẩn danh không tự chứng minh dữ liệu không còn là dữ liệu cá nhân.**
+**Deleting names, hashing emails, or using pseudonyms does not prove data ceased to be personal data.**
 
-### 14.2. Nhóm nhỏ và báo cáo chồng lặp
+### 14.2. Small Groups and Overlapping Reports
 
-Nếu một lớp chỉ có ba học viên, báo cáo số người “cần hỗ trợ đặc biệt” có thể làm lộ thuộc tính khi đối chiếu danh sách lớp. Ẩn một ô nhỏ cũng có thể bị suy ra từ tổng các ô khác. Cần đánh giá **bộ kết quả, người nhận và nguồn bổ trợ**, không dùng một ngưỡng chung cho mọi trường hợp.
+If a class has only three learners, reporting how many “need special support” can expose attributes when cross-checked with the class roster. Suppressing one tiny cell can still be deduced from row/column totals. Evaluate **output sets, recipients, and auxiliary sources**, rather than applying one universal threshold everywhere.
 
-## 15. Kiến trúc export service có kiểm soát
+## 15. Architecture of a Controlled Export Service
 
-Một export service nên có:
+An export service should cover:
 
-1. **Request intake:** người yêu cầu, mục đích, dataset, trường, thời gian, người nhận.
-2. **Policy decision:** quyền theo tài nguyên, mục đích, rủi ro và phê duyệt.
-3. **Data scoping:** ràng buộc hàng/cột tại server; không dựa vào client.
-4. **Output review:** dữ liệu nhạy cảm, nhóm nhỏ, liên kết, mức giảm nhận diện.
-5. **Generation:** kết quả đúng schema, tệp tạm có bảo vệ, xử lý lỗi.
-6. **Delivery:** đích có quyền, file/link có thời hạn và kiểm soát tải xuống.
-7. **Audit metadata:** quyết định, ai yêu cầu/tải, tập/phiên bản, số hàng/cột, thời điểm.
-8. **Lifecycle:** TTL, kiểm soát bản sao, xóa/hạn chế và khôi phục.
-9. **Monitoring:** phát hiện bất thường và sai lệch policy.
+1. **Request intake:** requester, purpose, dataset, fields, timeframe, recipients.
+2. **Policy decision:** resource, purpose, risk, and approval checks.
+3. **Data scoping:** server-side row/column bindings; never trust clients.
+4. **Output review:** sensitive data, small groups, linkability, reduction level.
+5. **Generation:** schema-compliant output, protected temp files, error handling.
+6. **Delivery:** authorized destinations, expiring files/links, download controls.
+7. **Audit metadata:** decision, requester/downloader, dataset/version, row/column counts, timestamps.
+8. **Lifecycle:** TTLs, copy controls, erasure/restriction, and recovery.
+9. **Monitoring:** detecting anomalies and policy drift.
 
-### 15.1. Đừng tạo file trước khi kiểm tra quyền
+### 15.1. Never Generate Files Before Checking Permissions
 
-Nếu ứng dụng tạo toàn bộ CSV nhạy cảm trong bucket rồi mới hỏi user có quyền không, dữ liệu đã tồn tại ngoài nguồn. Cần **kiểm tra trước khi truy vấn và sinh file**, đồng thời xử lý việc quyền thay đổi trước khi download.
+If the app generates a sensitive CSV in a bucket first and checks user permissions afterward, data already escaped its source. **Authorize before querying and generating files**, and handle permission changes prior to download.
 
-### 15.2. Export bất đồng bộ cần lưu ý
+### 15.2. Notes for Asynchronous Exports
 
-Tệp sinh tạm, job thất bại, retry, dead-letter và metadata của file đều có thể chứa dữ liệu. Thiết kế **kho tạm được phân quyền, TTL, cleanup khi lỗi và không log payload**.
+Temp artifacts, failed jobs, retries, dead-letter queues, and file metadata can all hold data. Design **authorized temp storage, TTLs, failure cleanup, and no payload logging**.
 
-### 15.3. Không mặc định revoke link là thu hồi mọi dữ liệu
+### 15.3. Never Assume Revoking a Link Recalls All Data
 
-Sau khi người dùng đã tải file, các bản sao ở máy, email hoặc workspace khác không tự biến mất khi link hết hạn. Cần giới hạn người nhận, mục đích và lưu giữ **từ đầu**.
+Once a user downloads a file, copies on machines, emails, or external workspaces do not vanish when the link expires. Restrict recipients, purpose, and retention **from the start**.
 
-## 16. Định dạng bản xuất và rủi ro phụ
+## 16. Export Formats and Secondary Risks
 
-| Format | Rủi ro cần nhớ | Kiểm soát |
+| Format | Risks to remember | Controls |
 | --- | --- | --- |
-| **CSV** | Dễ sao chép; nội dung do người dùng nhập có thể bị bảng tính xử lý như công thức. | Field allowlist, kiểm tra nguy cơ formula injection, test bằng dữ liệu giả. |
-| **XLSX** | Sheet ẩn, comment, metadata, bảng công thức và bản sao. | Kiểm tra sheet, trường, metadata và phân quyền file. |
-| **PDF** | Có thể copy text, có metadata, attachment hoặc layer. | Giảm trường, kiểm tra nội dung/metadata và kênh phân phối. |
-| **JSON** | Object nested chứa trường ngoài phạm vi. | Response schema, không serialize toàn bản ghi. |
-| **Ảnh/screenshot** | Lộ thông tin đang hiển thị, người thứ ba, khó thu hồi. | Giới hạn quyền hiển thị và hướng dẫn xử lý an toàn. |
-| **Database dump** | Phạm vi rất rộng, chứa secret hoặc bảng ánh xạ. | Chặn khi không cần; review đặc biệt, giảm dữ liệu/đích/kho lưu. |
+| **CSV** | Easy to copy; user-entered text can execute as spreadsheet formulas. | Field allowlists, formula-injection defenses, test with fake data. |
+| **XLSX** | Hidden sheets, comments, metadata, formula tables, copies. | Check sheets, fields, metadata, and file permissions. |
+| **PDF** | Copyable text, metadata, attachments, or layers. | Strip fields, inspect content/metadata and distribution channels. |
+| **JSON** | Nested objects holding out-of-scope fields. | Response schemas, never serialize entire records. |
+| **Images/screenshots** | Leaks visible UI, third parties, hard to revoke. | Restrict display permissions and provide safe-handling guidance. |
+| **Database dumps** | Vast scope, secrets, or mapping tables. | Block unless needed; special review, data/target/store reduction. |
 
-**Không có định dạng tệp tự động an toàn.** Ngoài file content, tên file và đường dẫn cũng có thể tiết lộ thông tin. Nên tránh ghi họ tên, tình trạng cá nhân, email hoặc token vào tên file.
+**No file format is automatically safe.** Beyond file contents, filenames and paths can leak info too. Avoid embedding full names, personal statuses, emails, or tokens into filenames.
 
-### 16.1. Formula injection là một vấn đề phụ cần tránh
+### 16.1. Formula Injection Is a Secondary Hazard to Prevent
 
-Nếu một ô CSV chứa văn bản do người dùng nhập bắt đầu bằng ký tự khiến spreadsheet diễn giải như công thức, file mở có thể hành xử ngoài ý định. Cần **xuất dữ liệu theo chế độ text hoặc xử lý escape phù hợp với ứng dụng đích**, kiểm thử bằng giá trị giả và cân nhắc môi trường nhận. Đây là kiểm soát an toàn file, không thay thế quyền riêng tư về mục đích và phạm vi.
+If a CSV cell starts with user-supplied text that spreadsheets interpret as a formula, opening the file can trigger unintended behavior. **Export as text or apply escaping appropriate for target applications**, test with fake values, and consider the receiving environment. This is a file-safety control, not a substitute for privacy controls on purpose and scope.
 
-## 17. Thiết bị và nơi lưu bản xuất
+## 17. Devices and Export Storage Locations
 
-### 17.1. Thiết bị được quản lý
+### 17.1. Managed Devices
 
-Một bản xuất tải về laptop không được quản lý có thể bị ứng dụng sync tự đưa sang cloud khác, giữ trong Downloads hoặc chia sẻ qua tài khoản cá nhân. Chính sách cần xác định **thiết bị và nơi lưu phù hợp từng loại dữ liệu**.
+Exports downloaded to unmanaged laptops can auto-sync to external clouds, sit in Downloads, or be shared via personal accounts. Policies must specify **approved devices and storage per data category**.
 
-### 17.2. Managed workspace
+### 17.2. Managed Workspaces
 
-Ưu tiên môi trường có quyền theo người dùng/nhóm, khả năng **thu hồi quyền, ghi vết, kiểm soát link, thời hạn và xóa**. Nhưng phải xem cấu hình thật; thư mục tên “Internal” vẫn có thể có quyền rộng hoặc tài khoản ngoài tổ chức.
+Prefer environments offering per-user/group permissions, **revocation, audit trails, link controls, expiry, and deletion**. Still inspect real configurations; a folder named “Internal” can still have overly broad or external permissions.
 
-### 17.3. Email, chat và file server
+### 17.3. Email, Chat, and File Servers
 
-Email nội bộ có thể bị forward, đính kèm giữ dài, gửi nhầm nhóm hoặc truy cập trên thiết bị cá nhân. Nếu mục đích có thể đạt bằng dashboard hoặc link có kiểm soát, **nên so sánh trước khi đính kèm file nhiều dữ liệu cá nhân**.
+Internal emails get forwarded, keep attachments indefinitely, hit wrong groups, or get opened on personal devices. If dashboards or controlled links meet the goal, **prefer them over attaching personal-data files**.
 
-### 17.4. Screenshot, copy/paste và in giấy
+### 17.4. Screenshots, Copy/Paste, and Paper Prints
 
-Không thể bảo đảm hết rủi ro chỉ bằng việc ẩn nút Download. Cần kết hợp **quyền hiển thị phù hợp, hướng dẫn, kiểm soát thiết bị, giám sát tương xứng và cơ chế xử lý vi phạm**, tránh biện pháp giám sát nhân viên quá mức gây rủi ro riêng tư mới.
+Hiding a Download button alone does not remove all risks. Combine **appropriate display permissions, guidance, device controls, proportionate monitoring, and violation handling**—without excessive employee surveillance creating new privacy risks.
 
-### 17.5. Thời hạn có ý nghĩa ở cả nơi nhận
+### 17.5. Retention Applies at the Destination Too
 
-Nếu job xóa file ở server sau một ngày nhưng nhân viên giữ bản tải xuống nhiều năm, tổ chức vẫn có khoảng trống quản trị. Cần chỉ rõ **người giữ bản sao, nơi được lưu, thời hạn và phương thức kiểm chứng xử lý**.
+If a server job deletes files after one day yet staff keep downloaded copies for years, a governance gap persists. Define **file custodians, approved storage, retention limits, and disposal verification**.
 
+## 18. Controlling BI Tools, SQL, and Notebooks
 
-## 18. Kiểm soát công cụ BI, SQL và notebook
+An analyst with BI access can query columns the application never exposes. The core question is **permissions on source data**, not merely permissions on shared dashboards.
 
-Một nhà phân tích có quyền sử dụng công cụ BI có thể truy vấn những cột mà ứng dụng không bao giờ hiển thị. Câu hỏi cốt lõi là **quyền trong dữ liệu nguồn**, không chỉ quyền trên dashboard đã chia sẻ.
+### 18.1. Purpose-Bound Views
 
-### 18.1. View theo mục đích
+Instead of granting full-table access, create **views or datasets restricted by rows/columns per approved purpose**. For example, a reconciliation view returning only `learner_scoped_id`, `course_id`, and `completion_status` for authorized courses.
 
-Thay vì trao quyền truy cập bảng toàn phần, có thể tạo **view hoặc dataset đã giới hạn hàng/cột theo mục đích đã duyệt**. Chẳng hạn một view đối soát chỉ trả learner_scoped_id, course_id và completion_status của các khóa thuộc phạm vi được phép.
+This is **one technical layer**, not a determination that the reconciliation activity itself has a valid processing condition.
 
-Đây là **một lớp kỹ thuật**, không tự quyết định liệu hoạt động đối soát có điều kiện xử lý hợp lệ hay không.
+### 18.2. Queries and Result Sets
 
-### 18.2. Query và bản kết quả
+BI tools often retain **query histories, cached results, scheduled deliveries, snapshots, and exported files**. These persist after source tables change, expire, or become restricted. Review retention and permissions across the entire chain.
 
-Công cụ BI thường lưu **query history, cached result, scheduled delivery, snapshot và file đã xuất**. Các bản này có thể tồn tại sau khi bảng nguồn đã sửa, hết thời hạn hoặc bị áp hạn chế. Cần xem retention và quyền của toàn bộ chuỗi.
+### 18.3. Broad Query Privileges
 
-### 18.3. Query có quyền rộng
+If staff write custom SQL on source data, separate **data exploration permissions from export creation permissions**. Policies should cover query volume, field types, third-party data, purpose catalogs, and where outputs save.
 
-Nếu nhân viên được phép tự viết SQL trên dữ liệu gốc, cần phân biệt **quyền khám phá dữ liệu với quyền tạo bản xuất**. Chính sách nên xem quy mô truy vấn, loại trường, dữ liệu người thứ ba, danh mục mục đích và nơi kết quả được lưu.
+### 18.4. Notebooks and Auxiliary Files
 
-### 18.4. Notebook và file phụ
+Notebooks can store:
 
-Notebook có thể lưu:
+- Data rows printed to stdout.
+- Result tables in HTML exports or notebook metadata.
+- Chart images with learner labels.
+- Temporary CSVs, checkpoints, and model artifacts.
+- AI prompts and replies used while analyzing datasets.
+- Exception traces holding data or tokens.
 
-- Các hàng dữ liệu in ra stdout.
-- Bảng kết quả trong file HTML hoặc notebook metadata.
-- Ảnh biểu đồ có nhãn người học.
-- CSV tạm, checkpoints và model artifact.
-- Prompt và câu trả lời AI dùng để xử lý tập dữ liệu.
-- Exception trace chứa dữ liệu hoặc token.
+Data teams must govern **environments, artifacts, access rights, exports, expiry, and deletion**, not just source databases.
 
-Nhóm Data cần kiểm soát **môi trường, artifact, quyền truy cập, export, thời hạn và xóa**, không chỉ database nguồn.
+### 18.5. Avoid Real Data When Unneeded
 
-### 18.5. Không dùng dữ liệu thật khi không cần
+To test queries, prototype reports, or build dashboards, prefer **synthetic data, fake data, or properly assessed reduced-identifiability datasets**. Copying production to test is a separate processing activity requiring scope and conditions.
 
-Để thử truy vấn, minh họa báo cáo hoặc xây dashboard mới, ưu tiên **dữ liệu tổng hợp, dữ liệu giả hoặc bộ dữ liệu đã được giảm nhận diện và đánh giá phù hợp**. Việc sao chép production sang môi trường test là một hoạt động xử lý riêng cần có phạm vi và điều kiện.
+## 19. ETL, CDC, Snapshots, and Technical Copies
 
-## 19. ETL, CDC, snapshot và bản sao kỹ thuật
+Not all exports start with a user clicking a button. Automated jobs can transfer **more data than all manual files combined**.
 
-Không phải mọi bản xuất xuất phát từ người dùng bấm nút. Những job chạy tự động có thể chuyển **nhiều dữ liệu hơn tất cả tệp thủ công cộng lại**.
+### 19.1. ETL/ELT and Data Warehouses
 
-### 19.1. ETL/ELT và data warehouse
+An analytics pipeline needing only per-course completion totals yet pulling **all emails, scores, notes, timestamps, and device IDs** requires a minimization review.
 
-Một pipeline phân tích chỉ cần tổng số hoàn thành theo khóa nhưng lại kéo **toàn bộ email, điểm, ghi chú, timestamp và định danh thiết bị** là ví dụ cần xem xét minimization.
+Maintain:
 
-Nên có:
+- Purpose-based data mappings.
+- Field allowlists and contract versions.
+- Per-dataset/consumer permissions.
+- Secondary-store retention and deletion.
+- Tests when new columns appear at the source.
+- Detection of out-of-purpose raw payload writes.
 
-- Mapping dữ liệu theo mục đích.
-- Danh sách trường cho phép và contract version.
-- Quyền theo dataset/consumer.
-- Retention và xóa dữ liệu ở kho phụ.
-- Test khi thêm cột mới vào nguồn.
-- Phát hiện pipeline ghi raw payload ngoài mục đích.
+### 19.2. CDC Can Propagate New Columns Downstream
 
-### 19.2. CDC có thể đưa cột mới sang downstream
+When a source table gains a field, CDC or auto-replication can push it into the warehouse. **Existing in the source table does not authorize every consumer to receive it.**
 
-Khi một bảng nguồn có trường mới, CDC hoặc cơ chế replication tự động có thể đưa nó vào warehouse. **Không phải cứ đã tồn tại trong bảng nguồn là mọi consumer được phép nhận.**
+Change reviews must check schema diffs, new sensitive fields, consumers, and filter rules before syncing.
 
-Change review nên kiểm tra schema diff, trường nhạy cảm mới, consumer và quy tắc lọc trước khi đồng bộ.
+### 19.3. Snapshots/Backups for Migrations or Debugging
 
-### 19.3. Snapshot/backup phục vụ migration hoặc debug
+Database snapshots carry vast scope: personal data, logs, crosswalks, and separately retained records. Never take a snapshot for a minor bug if lower-data options exist.
 
-Database snapshot có phạm vi rất lớn; có thể chứa dữ liệu cá nhân, log, bảng ánh xạ và dữ liệu lưu theo nghĩa vụ riêng. Một snapshot không nên được tạo chỉ để giải quyết lỗi nhỏ nếu có phương án ít dữ liệu hơn.
+When genuinely needed, review:
 
-Khi thật cần, xem:
+- Purpose, conditions, and approvers.
+- Data/source scope.
+- Storage zone, encryption, and permissions.
+- Where files are moved or copied.
+- Time limits/exceptions and deletion methods.
+- Backup/restore scenarios and previously erased records.
 
-- Mục đích, điều kiện và người phê duyệt.
-- Phạm vi dữ liệu/nguồn.
-- Vùng lưu, mã hóa và phân quyền.
-- Nơi tệp được di chuyển hoặc sao chép.
-- Thời hạn/ngoại lệ và phương thức xóa.
-- Kịch bản backup/restore và dữ liệu đã xử lý xóa trước đó.
+### 19.4. Service Accounts and Scheduled Exports
 
-### 19.4. Service account và scheduled export
+Scope permissions by **purpose, dataset, and destination**; never grant long-lived superuser access to a job needing one course's metrics. Watch for drift when owners change, schedules alter, or target systems are replaced.
 
-Phân quyền theo **mục đích, dataset và đích**; không trao quyền superuser lâu dài cho job chỉ cần thống kê một khóa. Theo dõi drift khi chủ sở hữu đổi, lịch gửi thay đổi hoặc hệ thống nhận bị thay thế.
+## 20. DLP: Detecting and Constraining Data Flows
 
-## 20. DLP: phát hiện và hạn chế luồng dữ liệu
+**Data Loss Prevention (DLP)** comprises technologies/workflows that detect, alert on, or block data leaving defined boundaries across endpoints, email, cloud, browsers, or other channels.
 
-**Data Loss Prevention (DLP)** là tập công nghệ/quy trình giúp nhận diện, cảnh báo hoặc ngăn dữ liệu rời khỏi phạm vi được xác định qua endpoint, email, cloud, trình duyệt hoặc các kênh khác.
+### 20.1. What DLP Can Help With
 
-### 20.1. DLP có thể hỗ trợ
+- Alerting on files containing high-risk data categories.
+- Restricting downloads to unmanaged devices per policy.
+- Blocking attachments sent to out-of-scope recipient groups.
+- Monitoring unusual export record counts.
+- Flagging or blocking uploads to unapproved services.
+- Limiting copy actions from high-risk workspaces where supported.
+- Partially detecting sensitive info via patterns, labels, or rules.
 
-- Cảnh báo tệp chứa loại dữ liệu có nguy cơ cao.
-- Hạn chế tải dữ liệu đến thiết bị không được quản lý theo chính sách.
-- Ngăn gửi attachment tới nhóm người nhận ngoài phạm vi.
-- Theo dõi lượng bản ghi xuất bất thường.
-- Đánh giá hoặc chặn upload lên dịch vụ không được duyệt.
-- Giới hạn sao chép từ workspace rủi ro cao trong môi trường được hỗ trợ.
-- Phát hiện một phần thông tin nhạy cảm dựa trên pattern, label hoặc quy tắc.
+### 20.2. DLP Does Not Replace Purpose Governance
 
-### 20.2. DLP không thay thế quản trị mục đích
+A file holding emails may be valid for one workflow yet improper for another. Character-matching DLP **cannot fully know purpose, authority, expectations, or processing basis**.
 
-Một file chứa email có thể được xuất hợp lệ trong một nghiệp vụ nhưng không phù hợp ở nghiệp vụ khác. DLP chỉ dựa vào chuỗi ký tự **không biết đầy đủ mục đích, thẩm quyền, kỳ vọng hay căn cứ xử lý**.
+DLP may miss:
 
-DLP có thể không phát hiện:
+- Sensitive inferred data lacking obvious keywords.
+- Encrypted exports the tool cannot inspect.
+- Screenshots or printouts in certain contexts.
+- Transformed data or small cohorts enabling inference.
+- Authorized accounts using data out of purpose.
 
-- Dữ liệu suy diễn nhạy cảm không có từ khóa rõ.
-- Bản xuất đã được mã hóa mà công cụ không xem được nội dung.
-- Ảnh chụp hoặc bản in trong một số bối cảnh.
-- Dữ liệu đã biến đổi hoặc nhóm nhỏ có khả năng suy luận.
-- Tài khoản có quyền hợp lệ nhưng sử dụng sai mục đích.
+Thus DLP is **one layer in defense in depth**, complementing minimization, permissions, export policies, training, monitoring, and incident handling.
 
-Vì vậy DLP chỉ là **một lớp trong defense in depth**, bổ sung cho minimization, phân quyền, chính sách xuất, huấn luyện, giám sát và xử lý sự cố.
+### 20.3. Balancing Detection with Employee Privacy
 
-### 20.3. Cân bằng phát hiện với privacy của nhân viên
+Monitoring to prevent data leakage can itself process employee personal data. Define purpose, scope, proper notices, permissions, retention, and proportionate measures; **never default to capturing every action of every person**.
 
-Giám sát để chống thất thoát dữ liệu cũng là hoạt động có thể xử lý dữ liệu cá nhân của nhân viên. Cần xác định mục đích, phạm vi, thông tin thích hợp, quyền, retention và biện pháp tương xứng; **không mặc định thu mọi thao tác của mọi người**.
+### 20.4. Handling False Positives and False Negatives
 
-### 20.4. Xử lý false positive và false negative
+DLP can wrongly block valid reports or miss sensitive content. Provide:
 
-DLP có thể chặn nhầm một báo cáo hợp lệ hoặc bỏ sót nội dung nhạy cảm. Nên có:
+- Exception review channels so staff do not seek workarounds.
+- Authorized reviewers with logged decisions.
+- Mechanisms avoiding logging raw sensitive data into broad-access alerts.
+- Periodic evaluation of accuracy, errors, and bypasses.
+- Expiration conditions for exceptions.
 
-- Kênh yêu cầu xem xét ngoại lệ, không khuyến khích dùng đường vòng.
-- Người có thẩm quyền review và quyết định có ghi vết.
-- Cơ chế không ghi nguyên dữ liệu nhạy cảm vào cảnh báo rộng quyền.
-- Đánh giá định kỳ hiệu quả, lỗi và khả năng bị bỏ qua.
-- Điều kiện hết hiệu lực của ngoại lệ.
+## 21. Audits and Export Evidence
 
-## 21. Audit và bằng chứng xuất dữ liệu
+A well-governed system answers **who exported what, why, under which decision, to where, and when**. Yet audits should not become a **second warehouse stuffed with personal data**.
 
-Một hệ thống kiểm soát tốt cần trả lời **ai đã xuất gì, vì sao, theo quyết định nào, tới đâu và khi nào**. Nhưng audit không nên trở thành một **kho thứ hai chứa đầy dữ liệu cá nhân**.
+### 21.1. Audit Metadata to Consider
 
-### 21.1. Metadata audit cần xem
+- Request/decision ID, purpose reference, and policy version.
+- Requester identity within necessary scope.
+- Service account and file-generating system.
+- Dataset/source and list of exported fields.
+- Row/course/class scope, timeframe, record count.
+- Timestamps for request, approval, generation, download, expiry, and deletion.
+- Identified recipient/destination.
+- Approval/denial status and classification reason.
+- File/object reference ID and lifecycle status.
+- Relevant test/control results if traceability requires.
 
-- Request/decision ID, purpose reference và policy version.
-- Định danh tài khoản người yêu cầu trong phạm vi cần thiết.
-- Tài khoản dịch vụ và hệ thống tạo file.
-- Dataset/source và danh mục các trường được xuất.
-- Phạm vi hàng/khóa/lớp, khoảng thời gian, số bản ghi.
-- Mốc request, approve, generate, download, expire và delete.
-- Recipient/destination đã được xác định.
-- Trạng thái chấp thuận/từ chối và lý do phân loại.
-- Mã file/object reference và trạng thái vòng đời.
-- Kết quả test/kiểm soát có liên quan nếu cần truy vết.
+### 21.2. Never Audit via Full Payloads
 
-### 21.2. Không nên audit bằng full payload
+If logs hold **entire CSVs, queries with raw data, or download-token links**, auditing creates new risk. Log appropriate metadata, protect logs, and set retention.
 
-Nếu log chứa **toàn bộ CSV, truy vấn kèm dữ liệu thô hoặc link có token tải**, hệ thống audit có thể tự tạo rủi ro mới. Ghi metadata phù hợp, bảo vệ log và xác định retention.
+### 21.3. Trails Do Not Replace Authorization
 
-### 21.3. Dấu vết không thay quyền
+Audits show an action happened; they do not stop an improper file from being created. Enforce **controls before exporting**, then use audits for monitoring, accountability, and investigation.
 
-Audit cho biết hành động đã xảy ra, nhưng không ngăn file được tạo sai. Cần **enforcement trước khi xuất**, sau đó audit để giám sát, giải trình và điều tra.
+### 21.4. Do Not Promise Absolute Traceability
 
-### 21.4. Không hứa khả năng truy xuất tuyệt đối
+Downloaded files can be photographed, copied, or moved to unmanaged devices. Export service audits capture **creation/download events**, not every downstream copy. State monitoring limits accurately.
 
-Bản tải xuống có thể bị chụp ảnh, copy hoặc lưu trong môi trường không quản lý. Audit của export service giúp biết **lần tạo/tải**, nhưng không chứng minh mọi bản sao đã được theo dõi. Phải diễn đạt đúng giới hạn giám sát.
+## 22. Risk-Tiered Approvals and Exceptions
 
-## 22. Phê duyệt theo rủi ro và ngoại lệ
+### 22.1. When Is Extra Approval Needed?
 
-### 22.1. Khi nào cần phê duyệt bổ sung?
+Deeper review may be needed when:
 
-Có thể cần review sâu khi:
+- Exporting many individuals or multiple identifiers.
+- Sensitive, children's, or third-party data is present.
+- Used for a new purpose or high-impact decisions.
+- Exporting to broad recipient groups or hard-to-revoke environments.
+- Spanning multi-year history or joined sources.
+- Involving AI/profiling or re-identifiable datasets.
+- Lacking retention, custodians, or rights-handling plans.
 
-- Xuất nhiều người hoặc nhiều trường định danh.
-- Dữ liệu nhạy cảm, liên quan trẻ em hoặc người thứ ba.
-- Dùng cho mục đích mới hoặc quyết định có hậu quả lớn.
-- Xuất sang nhóm người nhận rộng hoặc môi trường khó thu hồi.
-- Dữ liệu lịch sử nhiều năm hoặc nguồn pha trộn.
-- Có AI/profiling hoặc tập dữ liệu có thể nhận diện lại.
-- Thiếu retention, thiếu người giữ hoặc thiếu phương án xử lý quyền.
+Exact processes and thresholds must be defined by the organization; never treat these examples as statutory thresholds.
 
-Quy trình chính xác và ngưỡng phải do tổ chức xác định, không dùng các ví dụ này như ngưỡng pháp lý.
+### 22.2. Decisions Must State Exact Scope
 
-### 22.2. Quyết định phải chỉ rõ phạm vi
+“Allow exporting course data” is too broad. Good decisions specify **purpose ID, dataset, columns, rows, subjects, recipients, duration, download limits, channel, conditions, and approver**.
 
-“Cho phép export dữ liệu khóa học” là quá rộng. Quyết định tốt ghi **purpose ID, dataset, cột, hàng, đối tượng, người nhận, thời hạn, số lần, kênh, điều kiện và người phê duyệt**.
+### 22.3. Temporary Access and Expiration
 
-### 22.3. Quyền tạm thời và hết hạn
+For one-off needs, grant access **strictly during the required business window** or via an expiring link; then revoke and inspect files. For recurring tasks, build controlled pipelines rather than leaving manual file-pulling rights active indefinitely.
 
-Với nhu cầu một lần, có thể cấp quyền **chỉ trong cửa sổ nghiệp vụ cần thiết** hoặc link có thời hạn; sau đó thu hồi và kiểm tra tệp. Với việc lặp lại, nên tạo pipeline có kiểm soát thay vì cấp quyền kéo tệp thủ công vô thời hạn.
+### 22.4. Break-Glass
 
-### 22.4. Break-glass
+For genuine emergencies, emergency mechanisms can have separate scope, short time limits, usage tagging, owner alerts, and post-review. Never turn the word “urgent” in a ticket into a bypass around all processing conditions.
 
-Đối với sự cố thật, cơ chế khẩn cấp có thể có phạm vi riêng, giới hạn thời gian, đánh dấu sử dụng, báo người phụ trách và review sau. Không biến chữ “urgent” trong ticket thành đường bỏ qua mọi điều kiện xử lý.
+### 22.5. Denial Is a Valid Outcome
 
-### 22.5. Từ chối là một kết quả hợp lệ
+If purpose is unclear, data excessive, recipients undefined, or safeguards insufficient, authorized approvers may **require redesign, aggregation, deferral, or denial**. Never force every workflow to end in Approved.
 
-Nếu mục đích chưa được xác định, dữ liệu quá mức, bên nhận không rõ hoặc biện pháp không thể bảo đảm mức rủi ro phù hợp, người có thẩm quyền có thể **yêu cầu thiết kế lại, tổng hợp, hoãn hoặc từ chối**. Không ép mọi workflow kết thúc bằng Approved.
+## 23. Exported Data and Data Subject Rights
 
-## 23. Dữ liệu đã xuất và quyền của chủ thể
+Exact rights, conditions, and exceptions depend on applicable law. However, **an export does not fall outside the personal data lifecycle just because it is a file**.
 
-Các quyền cụ thể, điều kiện và ngoại lệ phụ thuộc luật áp dụng. Tuy nhiên **bản xuất không nằm ngoài vòng đời dữ liệu cá nhân chỉ vì nó là file**.
+### 23.1. Access and Copy Requests
 
-### 23.1. Quyền truy cập và cung cấp bản sao
+When providing copies to data subjects, verify requester/authority proportionately, gather exact data, strip third-party info or apply proper limits. This is a **dedicated export workflow**, not an uncontrolled internal download button.
 
-Khi tổ chức cung cấp bản sao cho chủ thể, cần xác minh người nhận/thẩm quyền tương xứng, tìm đúng dữ liệu, loại thông tin của người thứ ba hoặc áp dụng giới hạn phù hợp. Đây là **một quy trình xuất chuyên biệt**, không nên dùng ngay nút tải nội bộ không có kiểm soát.
+### 23.2. Rectification
 
-### 23.2. Đính chính
+If a score is corrected in the app, a file already sent to another team may hold the old score. Identify where exports are used and how to update/restrict them **within necessary and permitted scope**, especially when data affects decisions.
 
-Nếu một điểm số được sửa trong ứng dụng, file đã gửi cho bộ phận khác có thể còn điểm cũ. Cần xác định nơi bản xuất được dùng và phương án cập nhật/hạn chế **trong phạm vi cần thiết và được phép**, đặc biệt khi dữ liệu ảnh hưởng quyết định.
+### 23.3. Erasure and Restriction
 
-### 23.3. Xóa và hạn chế
+Rights requests can impact exports, analytics stores, inferred results, caches, printouts, and vendors. Never claim “deleted” just because the source database deletion succeeded. Know **recipients, manageable files, and retention exceptions**.
 
-Yêu cầu quyền có thể tác động bản xuất, kho phân tích, kết quả suy diễn, cache, bản in và nhà cung cấp. Không tự nói “đã xóa” chỉ vì database nguồn xóa thành công. Cần biết **người nhận, file có thể quản lý và ngoại lệ lưu giữ**.
+### 23.4. Consent Withdrawal or Objection
 
-### 23.4. Rút consent hoặc phản đối
+If a purpose relies on consent or carries objection/restriction rights, systems must know **which exports/jobs** are affected by status changes. Scheduled file deliveries must not proceed on stale state once conditions change within blocking scope.
 
-Nếu một mục đích phụ thuộc vào consent hoặc có quyền phản đối/hạn chế, hệ thống cần biết việc thay đổi trạng thái ảnh hưởng **những export/job nào**. Một lịch gửi file không được tiếp tục dựa vào trạng thái cũ khi điều kiện xử lý đã thay đổi trong phạm vi phải chặn.
+### 23.5. Accurate Subject Identification
 
-### 23.5. Định danh đúng chủ thể
+Exporting by self-declared names or emails risks matching the wrong person. Use **trusted mappings, identity verification, and third-party data checks**, especially for DSARs and irreversible operations.
 
-Xuất dữ liệu theo họ tên hoặc email tự khai có thể ghép nhầm người. Cần dùng **mapping đáng tin, xác minh quyền và kiểm tra dữ liệu người thứ ba**, đặc biệt với DSAR và những thao tác khó đảo ngược.
+## 24. Retention, Deletion, and Copy Governance
 
-## 24. Retention, xóa và quản lý bản sao
+### 24.1. Source Retention and Export Retention Can Differ
 
-### 24.1. Retention của dữ liệu nguồn và bản xuất có thể khác
+Source databases follow business retention schedules; temporary reconciliation exports **should not inherit the same long retention** if the copy's need is shorter. Set approved durations or criteria rather than filling in an arbitrary number “just to populate the field.”
 
-Cơ sở dữ liệu nguồn có lịch giữ theo nghiệp vụ; tệp xuất tạm phục vụ đối soát **không nên tự giữ cùng thời hạn dài** nếu nhu cầu bản sao ngắn hơn. Cần có thời hạn hoặc tiêu chí được phê duyệt, không tự điền một con số để “cho đủ trường”.
+### 24.2. Places to Check
 
-### 24.2. Nơi phải xem xét
-
-| Nơi dữ liệu có thể còn | Nguy cơ | Biện pháp hoặc câu hỏi |
+| Where data may linger | Risk | Control or question |
 | --- | --- | --- |
-| Kho tạo file | File tạm, phiên bản lỗi. | TTL, ACL, cleanup và log. |
-| Kênh tải | Link, cache, lịch sử tải. | Hạn quyền, expiry, không lộ token. |
-| Laptop/thiết bị | Downloads, bản copy, sync. | Chính sách thiết bị và trách nhiệm người giữ. |
-| Email/chat | Attachment, forwarded messages. | Hạn chế kênh, người nhận, retention. |
-| Managed workspace | File chia sẻ quá rộng hoặc quá hạn. | Review ACL và dọn theo chính sách. |
-| BI/result cache | Query result và scheduled export. | Retention, quyền và kiểm tra nhóm nhận. |
-| Notebook/CI | Artifact, checkpoint, stdout. | Cấm hoặc giảm dữ liệu thật ngoài nhu cầu. |
-| Backup | Bản cũ xuất hiện sau restore. | Chu kỳ/ngoại lệ và tái áp dụng trạng thái. |
-| Vendor | Bản sao hoặc lưu riêng bên nhận. | Điều kiện, trách nhiệm và bằng chứng xử lý. |
-| Bản in | Không có TTL kỹ thuật. | Quản lý, nơi giữ, hủy an toàn khi hết nhu cầu. |
+| File staging store | Temp files, failed builds. | TTLs, ACLs, cleanup, and logs. |
+| Download channel | Links, caches, download history. | Access limits, expiry, no exposed tokens. |
+| Laptops/devices | Downloads, copies, sync. | Device policies and custodian accountability. |
+| Email/chat | Attachments, forwarded threads. | Limit channels, recipients, retention. |
+| Managed workspace | Over-shared or overdue files. | Review ACLs and clean per policy. |
+| BI/result cache | Query results and scheduled exports. | Retention, permissions, and recipient checks. |
+| Notebooks/CI | Artifacts, checkpoints, stdout. | Ban or reduce real data outside need. |
+| Backups | Old versions resurfacing post-restore. | Cycles/exceptions and state re-application. |
+| Vendors | Copies or recipient-side storage. | Conditions, accountability, and disposal evidence. |
+| Printouts | No technical TTL. | Custody, storage, secure shredding when done. |
 
-### 24.3. Không hứa xóa tức thì mọi bản sao khi không thể kiểm chứng
+### 24.3. Never Promise Instant Deletion of Every Copy When Unverifiable
 
-Một số backup, chứng cứ hoặc nghĩa vụ giữ có quy định riêng. Cần phân biệt **hết quyền truy cập, xóa dữ liệu hoạt động, loại khỏi bản xuất, ngăn tái xử lý, chu kỳ sao lưu và các ngoại lệ hợp lệ**.
+Backups, evidence, or statutory holds follow distinct rules. Separate **revoking access, deleting active operational data, excluding from exports, preventing reprocessing, backup cycles, and valid exceptions**.
 
-### 24.4. Restore và replay
+### 24.4. Restore and Replay
 
-Một bản sao có thể tái tạo dữ liệu đã được xóa/hạn chế trước đó. Cần thiết kế cơ chế **khôi phục trạng thái hiện hành**, ngăn job replay sai mục đích và kiểm tra sau restore.
+A backup can reintroduce previously deleted/restricted data. Design mechanisms to **restore current effective state**, block out-of-purpose replay jobs, and check post-restore.
 
-## 25. Minh bạch, lựa chọn và giới hạn mục đích
+## 25. Transparency, Choice, and Purpose Limitation
 
-### 25.1. Nội bộ vẫn phải phù hợp mục đích
+### 25.1. Internal Use Must Still Match Purpose
 
-Nếu notice và hoạt động đã được đánh giá chỉ mô tả việc hiển thị tiến độ cho học viên và người hướng dẫn thuộc lớp, việc gửi tệp tiến độ cho nhóm tiếp thị hoặc tuyển dụng có thể là **mục đích mới cần xem xét**, dù người nhận là đồng nghiệp.
+If notices and assessed activities only describe displaying progress to learners and class instructors, sending progress files to marketing or recruiting can be a **new purpose requiring review**, even though recipients are colleagues.
 
-### 25.2. Không mặc định consent cho mọi hoạt động
+### 25.2. Never Default to Consent for Every Activity
 
-Consent có thể là một căn cứ/điều kiện phù hợp trong một số bối cảnh; ở bối cảnh khác có thể có căn cứ và quyền khác. Nhóm xuất dữ liệu cần **dựa trên quyết định đúng theo mục đích**, không tự yêu cầu một checkbox chung hoặc coi “đã xem notice” là đồng ý.
+Consent may be an appropriate basis/condition in some contexts; other contexts rely on other bases and rights. Export teams must **rely on exact purpose-specific decisions**, rather than demanding a blanket checkbox or treating “saw the notice” as consent.
 
-### 25.3. Dữ liệu lịch sử
+### 25.3. Historical Data
 
-Quyền xuất cho mục đích mới không tự bao trùm mọi dữ liệu đã thu nhiều năm trước. Khi muốn dùng dữ liệu cũ cho analytics hoặc AI mới, cần đánh giá **bối cảnh thu ban đầu, mục đích, điều kiện, minh bạch, quyền, retention và dữ liệu suy diễn**.
+Permission to export for a new purpose does not automatically cover all data collected years ago. Before using legacy data for new analytics or AI, evaluate **original collection context, purpose, conditions, transparency, rights, retention, and inferred data**.
 
-### 25.4. Không sửa policy cho khớp hoạt động sai
+### 25.4. Never Alter Policy to Fit Improper Operations
 
-Nếu kiểm tra cho thấy một job xuất dữ liệu ngoài phạm vi đã được duyệt, không chỉ thêm dòng vào bảng inventory để “hợp thức hóa”. Cần **giảm tác động, đánh giá việc xử lý, sửa cấu hình/code và cập nhật tài liệu theo quyết định phù hợp**.
+If an audit reveals an export job running outside approved scope, never simply add a row to the inventory to “legitimize” it. **Mitigate impact, assess the processing, fix configs/code, and update records per proper decisions**.
 
-## 26. Bên thứ ba và ranh giới “nội bộ”
+## 26. Third Parties and the Boundary of “Internal”
 
-Một bộ phận có thể gọi công cụ SaaS là “workspace nội bộ” vì nhân viên đăng nhập bằng SSO của công ty. Nhưng nhà cung cấp vẫn có thể **nhận và xử lý dữ liệu** theo vai trò và hợp đồng cụ thể.
+A department might call a SaaS tool an “internal workspace” because employees log in with corporate SSO. Yet the vendor may still **receive and process data** under specific roles and contracts.
 
-### 26.1. Câu hỏi cần đặt
+### 26.1. Questions to Ask
 
-- Đơn vị vận hành và chủ thể pháp lý của nơi nhận là ai?
-- Vendor có quyền truy cập hoặc dùng dữ liệu cho mục đích khác không?
-- Có bên xử lý phụ hoặc vùng lưu mới không?
-- Điều kiện chuyển giao theo luật áp dụng là gì?
-- Dữ liệu nào thực sự rời hệ thống và có bản sao nào?
-- Retention và xóa/DSAR ở bên nhận được hỗ trợ thế nào?
-- API/SDK hoặc workspace có thu metadata không được dự kiến không?
+- Who operates and legally owns the receiving platform?
+- Does the vendor have rights to access or reuse data for other purposes?
+- Are there subprocessors or new storage regions?
+- What transfer conditions apply under law?
+- What data actually leaves the system and what copies exist?
+- How are retention and deletion/DSARs supported at the recipient?
+- Do APIs/SDKs or workspaces collect unexpected metadata?
 
-### 26.2. Export từ ứng dụng sang SaaS
+### 26.2. App-to-SaaS Exports
 
-Gửi CSV học viên vào công cụ quản lý chiến dịch, hệ thống tuyển dụng hoặc AI của nhà cung cấp có thể là **chia sẻ ra ngoài phạm vi tổ chức**, bất kể người thao tác là nhân viên. Cần review mục đích, điều kiện và vendor, không chỉ phê duyệt trong hệ thống export nội bộ.
+Sending a learner CSV to a campaign manager, ATS, or vendor AI tool can constitute **external sharing**, even though an employee clicked export. Review purpose, conditions, and vendor—not just internal export approvals.
 
-### 26.3. Không dựa vào tên miền
+### 26.3. Do Not Rely on Domain Names
 
-Đường dẫn có tên “internal” hoặc “corp” không phải bằng chứng duy nhất rằng dữ liệu nằm trong đúng vùng xử lý hoặc chỉ được người nội bộ truy cập. Cần đánh giá **dòng dữ liệu thực tế và hợp đồng/quyền**.
+URLs containing “internal” or “corp” are not sole proof data stays in the right zone or is accessible only internally. Assess **actual data flows and contracts/permissions**.
 
-## 27. AI, dữ liệu suy diễn và việc tái sử dụng bản xuất
+## 27. AI, Inferred Data, and Export Reuse
 
-Một bộ dữ liệu xuất sang notebook/AI có thể tạo **bản mới hoặc kết quả suy diễn về cá nhân**. Cần đánh giá:
+A dataset exported to notebooks/AI can produce **new copies or inferred outcomes about individuals**. Assess:
 
-- Mục đích sử dụng model: gợi ý bài học, phân tích nhóm hay quyết định khác?
-- Dữ liệu nào đi vào prompt, feature store, training và evaluation?
-- Có dữ liệu nhạy cảm hoặc người thứ ba trong file/ghi chú không?
-- AI vendor/log có nhận hoặc giữ payload không?
-- Kết quả có thể nhận diện học viên hoặc ảnh hưởng cơ hội không?
-- Khi dữ liệu nguồn sai, có cơ chế sửa hoặc vô hiệu kết quả không?
-- Khi hết mục đích, dữ liệu và bản sao/model artifacts được quản lý thế nào?
-- Có cần PIA/DPIA hoặc review mục đích mới theo luật và rủi ro không?
+- Model usage purpose: lesson recommendations, group analysis, or other decisions?
+- What data enters prompts, feature stores, training, and evaluation?
+- Are sensitive data or third parties inside files/notes?
+- Do AI vendors/logs receive or retain payloads?
+- Can outputs identify learners or affect opportunities?
+- When source data is wrong, can results be corrected or invalidated?
+- When purpose ends, how are data and copies/model artifacts handled?
+- Are PIA/DPIA or new-purpose reviews required under law and risk?
 
-**Mã bút danh hoặc embedding không tự bảo đảm dữ liệu đã ẩn danh.** Không dùng dữ liệu học tập đã có cho huấn luyện tùy tiện chỉ vì nhóm phân tích được cấp quyền truy cập kho.
+**Pseudonyms or embeddings do not guarantee anonymity.** Never train models casually on existing learning data just because analysts hold warehouse access.
 
-## 28. Đánh giá rủi ro privacy và PIA/DPIA
+## 28. Privacy Risk Assessment and PIA/DPIA
 
-Một kịch bản rủi ro tốt mô tả **hành vi → điều kiện xảy ra → nhóm bị tác động → hậu quả**.
+A clear risk scenario describes **action → enabling condition → affected group → harm**.
 
-Ví dụ:
+Example:
 
-> “Để đối soát khóa A, nhân viên xuất CSV chứa tất cả học viên toàn nền tảng và ghi chú hỗ trợ. Vì endpoint không áp dụng row/column security và email được gửi tới danh sách rộng, người không phụ trách có thể tiếp cận kết quả học tập và thông tin riêng, gây tiết lộ ngoài mục đích và khó thu hồi bản sao.”
+> “To reconcile Course A, staff exported a CSV containing all learners platform-wide plus support notes. Because the endpoint lacked row/column security and email went to a broad list, unauthorized staff accessed academic outcomes and private disclosures, causing out-of-purpose exposure and hard-to-revoke copies.”
 
-### 28.1. Khả năng xảy ra
+### 28.1. Likelihood
 
-Cân nhắc **quyền, số đường xuất, số bản sao, cấu hình mặc định, khả năng truy cập, tần suất, kiểm soát tại nguồn, thiết bị và người nhận**.
+Consider **permissions, number of export paths, copy count, defaults, accessibility, frequency, source controls, devices, and recipients**.
 
-### 28.2. Mức tác động
+### 28.2. Impact
 
-Xem **số người, độ nhạy cảm, nhận diện lại, quyết định sai, trẻ em, khả năng phục hồi, lộ ra bên ngoài và phạm vi quyền bị ảnh hưởng**.
+Consider **person count, sensitivity, re-identification, wrong decisions, children, recoverability, external leakage, and scope of impacted rights**.
 
-### 28.3. Sàng lọc PIA/DPIA
+### 28.3. PIA/DPIA Screening
 
-Khi hoạt động mới có dữ liệu nhạy cảm, quy mô lớn, kết hợp nhiều nguồn, quyết định tự động tác động đáng kể hoặc bên nhận phức tạp, cần sàng lọc và thực hiện đánh giá theo **điều kiện luật và quy trình áp dụng**. Không có ngưỡng chung trong bài để kết luận mọi export trên một số hàng đều bắt buộc DPIA.
+When a new activity involves sensitive data, large scale, multi-source joining, high-impact automated decisions, or complex recipients, screen and conduct assessments per **applicable legal and workflow conditions**. No universal row-count threshold in this lesson dictates when a DPIA is mandatory.
 
-### 28.4. Rủi ro ban đầu và rủi ro còn lại
+### 28.4. Inherent Risk vs. Residual Risk
 
-- **Ban đầu:** trước khi xét biện pháp.
-- **Kiểm soát đề xuất:** giảm trường, giới hạn người nhận, approval, file expiry, DLP.
-- **Còn lại:** chỉ đánh giá sau khi kiểm soát đã **thực sự triển khai và kiểm thử**.
+- **Inherent:** prior to controls.
+- **Proposed controls:** field reduction, recipient limits, approvals, file expiry, DLP.
+- **Residual:** assessed only after controls are **actually implemented and tested**.
 
-Không hạ điểm rủi ro chỉ vì một task bảo mật đang ở trạng thái planned.
+Never lower risk ratings simply because a security ticket is marked `planned`.
 
-## 29. Một risk register mẫu
+## 29. Sample Risk Register
 
 ~~~yaml
 privacy_export_risk:
   risk_id: PRIV-EXP-007
-  scenario: "Xuất vượt phạm vi lớp học trong báo cáo chứng chỉ"
+  scenario: "Out-of-class-scope export in certificate reports"
   data_subjects:
     - learner
   affected_data:
@@ -733,12 +732,11 @@ privacy_export_risk:
     - changed_destination
 ~~~
 
-**Mẫu minh họa**, không phải dữ liệu đánh giá thật. Những mục pending phải có quyết định/bằng chứng hoặc giữ là blocker; không tự ghi điểm thấp để tăng tỷ lệ phê duyệt.
+**Illustrative sample**, not real assessment data. Items marked `pending` require decisions/evidence or remain blockers; never lower scores artificially to boost approval rates.
 
+## 30. Purpose-Bound Export Policy Template
 
-## 30. Mẫu chính sách xuất dữ liệu theo mục đích
-
-Một cách hỗ trợ kỹ thuật là liên kết yêu cầu xuất với **policy đã được đánh giá**, không chỉ với một nút “export_allowed”.
+One technical helper is binding export requests to an **assessed policy**, not just an `export_allowed` toggle.
 
 ~~~yaml
 export_policy:
@@ -793,15 +791,15 @@ export_policy:
       - confirm_retention_and_delivery
 ~~~
 
-### 30.1. Vì sao để trạng thái pending?
+### 30.1. Why Leave Status as Pending?
 
-Đây là **ví dụ schema**, không phải policy đã ký. Một biến trong YAML có tên approved hoặc một trường active=true **không tự tạo điều kiện xử lý hợp lệ**. Quyết định phải do người có thẩm quyền đưa ra theo quy trình, và hệ thống cần kiểm tra triển khai thực tế.
+This is a **schema example**, not a signed policy. A YAML key named `approved` or a field `active=true` **does not establish valid processing conditions**. Authorized decision-makers must decide per workflow, and systems must verify actual enforcement.
 
-### 30.2. Policy phải có version
+### 30.2. Policies Must Be Versioned
 
-Khi thêm trường, đổi người nhận, xuất thêm dữ liệu lịch sử hoặc thay mục đích, policy hiện tại không tự bao trùm thay đổi. Cần **đối chiếu version, điều kiện và change record**.
+When adding fields, changing recipients, exporting deeper history, or changing purpose, the current policy does not automatically cover changes. **Reconcile version, conditions, and change records.**
 
-## 31. Mã giả export service có kiểm soát
+## 31. Pseudocode for a Controlled Export Service
 
 ~~~text
 function requestDataExport(request, authenticatedActor):
@@ -863,11 +861,11 @@ function requestDataExport(request, authenticatedActor):
     return exportRef
 ~~~
 
-### 31.1. Trước khi tạo file
+### 31.1. Before Generating the File
 
-Mục đích, quyền, hàng/cột, rủi ro và đích tải cần được xét trước lúc dữ liệu được ghi ra vùng file. Với job bất đồng bộ, cần đảm bảo **quyết định còn phù hợp ở thời điểm job chạy**.
+Purpose, permissions, rows/columns, risks, and download destination must be checked before writing data to file storage. For async jobs, ensure **the decision remains valid when the job executes**.
 
-### 31.2. Khi tải file
+### 31.2. When Downloading the File
 
 ~~~text
 function downloadProtectedExport(exportRef, authenticatedActor):
@@ -890,466 +888,465 @@ function downloadProtectedExport(exportRef, authenticatedActor):
     return streamProtectedFileWithApprovedResponseHeaders(metadata)
 ~~~
 
-### 31.3. Mã giả chưa đủ cho production
+### 31.3. Pseudocode Alone Is Insufficient for Production
 
-Cần bổ sung cơ chế xác thực thật, kiểm soát tham số, bất đồng bộ, transaction, chống phát lại, tránh race condition, rate limit, đối soát trạng thái file, bảo mật khóa và storage, quyền với file object, monitoring và các nghĩa vụ cụ thể.
+Add real authentication, parameter validation, async handling, transactions, replay protection, race-condition safety, rate limits, file-state reconciliation, key/storage security, file-object permissions, monitoring, and specific obligations.
 
-Không diễn giải mã giả rằng **mọi bản xuất tự động phải có cùng quy trình phê duyệt**; mức kiểm soát phụ thuộc mục đích, dữ liệu và rủi ro được đánh giá.
+Do not read the pseudocode as saying **every automated export requires the exact same approval workflow**; control strictness depends on assessed purpose, data, and risk.
 
-## 32. Luồng phê duyệt và xuất dữ liệu
+## 32. Approval and Export Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu xuất dữ liệu"] --> B["Mô tả mục đích, người nhận, phạm vi"]
-    B --> C["Kiểm tra mục đích/điều kiện và dữ liệu nguồn"]
-    C --> D{"Có thể dùng dashboard hoặc số tổng hợp?"}
-    D -- "Có" --> E["Ưu tiên phương án ít dữ liệu"]
-    D -- "Không/Chưa đủ" --> F["Giới hạn hàng, cột, thời gian, độ chi tiết"]
-    E --> G["Phân loại rủi ro, xác minh quyền"]
+    A["Data export need"] --> B["Describe purpose, recipients, scope"]
+    B --> C["Check purpose/conditions and source data"]
+    C --> D{"Can dashboards or aggregates suffice?"}
+    D -- "Yes" --> E["Prefer lower-data option"]
+    D -- "No/Insufficient" --> F["Limit rows, columns, time, granularity"]
+    E --> G["Classify risk, verify permissions"]
     F --> G
-    G --> H{"Đủ điều kiện xuất?"}
-    H -- "Chưa rõ" --> I["Bổ sung thông tin, review hoặc thiết kế lại"]
+    G --> H{"Conditions for export met?"}
+    H -- "Unclear" --> I["Add info, review, or redesign"]
     I --> B
-    H -- "Không" --> X["Từ chối/không kích hoạt"]
-    H -- "Có, cần phê duyệt" --> J["Approver quyết định theo phạm vi"]
-    H -- "Có, được self-service" --> K["Policy enforcement tại nguồn"]
-    J --> L{"Phê duyệt đúng yêu cầu?"}
-    L -- "Không" --> X
-    L -- "Có" --> K
-    K --> M["Sinh bản xuất tối thiểu vào vùng bảo vệ"]
-    M --> N["Kiểm tra người tải và kênh nhận"]
-    N --> O["Ghi audit metadata, theo dõi"]
-    O --> P["Hết mục đích: xóa/hạn chế, kiểm chứng"]
-    P --> Q["Review định kỳ và khi có thay đổi"]
+    H -- "No" --> X["Deny/do not enable"]
+    H -- "Yes, needs approval" --> J["Approver decides within scope"]
+    H -- "Yes, self-service allowed" --> K["Source-level policy enforcement"]
+    J --> L{"Approval matches exact request?"}
+    L -- "No" --> X
+    L -- "Yes" --> K
+    K --> M["Generate minimal export into protected zone"]
+    M --> N["Verify downloader and receiving channel"]
+    N --> O["Log audit metadata, monitor"]
+    O --> P["Purpose ends: delete/restrict, verify"]
+    P --> Q["Periodic review and on changes"]
 ~~~
 
-### 32.1. Các điểm không được bỏ qua
+### 32.1. Non-Skippable Checkpoints
 
-- Chặn **trước khi sinh file** khi chưa đủ quyền/điều kiện.
-- Không tự biến quyết định “xem dữ liệu” thành “xuất dữ liệu”.
-- Với bản xuất có rủi ro, xem **người phê duyệt và phạm vi quyết định**.
-- Giữ khả năng theo dõi **tệp tạm, tệp phát hành, người nhận và thời hạn**.
-- Không đếm việc user bấm “Delete” trên UI là bằng chứng mọi bản sao đã hết.
+- Block **before file generation** if permissions/conditions are unmet.
+- Never turn “view data” into “export data” automatically.
+- For risky exports, verify **approver and decision scope**.
+- Track **temp files, released files, recipients, and expiry**.
+- Never count a user clicking “Delete” in the UI as proof all copies vanished.
 
-## 33. Acceptance criteria bằng Gherkin
+## 33. Acceptance Criteria in Gherkin
 
 ~~~gherkin
-Feature: Xuất dữ liệu chứng chỉ đúng phạm vi
+Feature: Course-scoped certificate data export
 
-  Scenario: Nhân viên xuất khóa được phân công
-    Given nhân viên có quyền hiện hành với khóa A
-    And mục đích đối soát chứng chỉ đã đủ điều kiện
-    When nhân viên yêu cầu xuất tiến độ khóa A
-    Then server chỉ lấy bản ghi thuộc khóa A và thời kỳ được duyệt
-    And file chỉ có các trường của hợp đồng đối soát
-    And không có ghi chú hỗ trợ hoặc dữ liệu khóa khác
-    And bản xuất có quy tắc quyền và hết hạn phù hợp
+  Scenario: Staff exports assigned course
+    Given staff holds active permission for course A
+    And certificate reconciliation purpose conditions are met
+    When staff requests progress export for course A
+    Then server fetches only records for course A and approved period
+    And file contains only fields from the reconciliation contract
+    And contains no support notes or other courses' data
+    And export has appropriate permission and expiration rules
 
-  Scenario: Nhân viên thay tham số khóa
-    Given nhân viên chỉ có quyền đối với khóa A
-    When request yêu cầu export khóa B
-    Then API từ chối truy cập vào dữ liệu khóa B
-    And phản hồi lỗi không lộ thông tin học viên của khóa B
+  Scenario: Staff alters course parameter
+    Given staff holds permission only for course A
+    When request asks to export course B
+    Then API denies access to course B data
+    And error response leaks no course B learner info
 
-  Scenario: Request thêm cột nhạy cảm
-    Given policy chỉ cho phép mã học viên và trạng thái chứng chỉ
-    When request gửi thêm support_health_note
-    Then cột ngoài hợp đồng không được đưa vào file
-    And hệ thống không ghi giá trị cột đó vào log hoặc phản hồi
-    And thay đổi phạm vi được chuyển review theo quy trình
+  Scenario: Request adds sensitive column
+    Given policy allows only learner ID and certificate status
+    When request includes support_health_note
+    Then out-of-contract column is excluded from the file
+    And system logs neither that column's values in logs nor responses
+    And scope change routes to workflow review
 
-  Scenario: Tệp hết hiệu lực
-    Given bản xuất đã hết hạn hoặc bị thu hồi
-    When người dùng mở lại link
-    Then hệ thống không cung cấp tệp
-    And việc từ chối được ghi bằng metadata tối thiểu
+  Scenario: File expires
+    Given export has expired or been revoked
+    When user reopens the link
+    Then system does not serve the file
+    And denial is logged with minimal metadata
 
-  Scenario: Quyền thay đổi khi job đang chạy
-    Given một job xuất đang được xử lý
-    And quyền với khóa đã bị thu hồi trước khi tải
-    When người dùng thử download file
-    Then hệ thống kiểm tra lại điều kiện hiện hành
-    And không giao tệp nếu quyền không còn phù hợp
+  Scenario: Permissions change while job runs
+    Given an export job is processing
+    And course permission is revoked prior to download
+    When user attempts to download the file
+    Then system re-checks current conditions
+    And does not deliver the file if permission is no longer valid
 
-  Scenario: Dữ liệu được xuất và người dùng sửa thông tin
-    Given một bản xuất chứa dữ liệu tiến độ từng cá nhân
-    When dữ liệu nguồn được đính chính hợp lệ
-    Then quy trình xác định bản xuất và bên nhận liên quan
-    And xử lý bản xuất theo phạm vi quyền, retention và quyết định được duyệt
+  Scenario: Data exported and user rectifies info
+    Given an export contains individual progress data
+    When source data is validly rectified
+    Then workflow identifies affected exports and recipients
+    And handles exports per permission scope, retention, and approved decisions
 ~~~
 
-**Scenario trên minh họa hành vi kiểm thử**, không thay thế đánh giá căn cứ, retention và quyền. Một test UI thành công không chứng minh rằng SQL, notebook, export API và job định kỳ cũng tuân thủ.
+**The scenarios above illustrate test behavior**, not replacing basis, retention, and rights assessments. A passing UI test does not prove SQL, notebooks, export APIs, and scheduled jobs comply too.
 
-## 34. Ma trận kiểm thử hệ thống xuất
+## 34. Export System Test Matrix
 
-| Nhóm test | Tình huống | Điều cần xác minh |
+| Test category | Scenario | What to verify |
 | --- | --- | --- |
-| **Phân quyền** | User đổi course_id, tenant_id, learner_id. | Không xuất ngoài tài nguyên và vai trò. |
-| **Schema** | Request thêm field lạ hoặc nested object. | Không đưa vào file/log ngoài phạm vi. |
-| **Tối thiểu hóa** | Chỉ cần thống kê. | Có phương án không xuất người cụ thể. |
-| **Khối lượng** | Xuất số lượng vượt phạm vi. | Hạn mức và approval/review phù hợp. |
-| **Quyền tạm thời** | Quyền hết hạn giữa generate và download. | Tái kiểm tra hoặc từ chối hợp lệ. |
-| **File delivery** | Link bị chuyển tiếp hoặc hết hạn. | Không truy cập trái quyền/điều kiện. |
-| **Audit** | Xuất thành công/thất bại. | Metadata đúng, không ghi raw file hoặc token. |
-| **Format** | CSV có giá trị giống công thức. | Phương thức xử lý an toàn khi mở trong spreadsheet. |
-| **BI/SQL** | Truy vấn thông qua kênh khác UI. | Quyền dataset/view và ranh giới export. |
-| **Job** | Scheduled export hoặc service account. | Consumer, trường, tần suất và owner đúng. |
-| **Lỗi và retry** | Job failure, file tạo dở, DLQ. | Không có bản sao lộ dữ liệu hoặc tệp vô thời hạn. |
-| **Storage** | File đặt nhầm bucket/workspace. | ACL, vùng lưu và retention phù hợp. |
-| **DLP** | Cảnh báo hoặc ngoại lệ. | Không tự tạo log nhạy cảm; có review đúng. |
-| **DSAR** | Sửa/xóa/hạn chế dữ liệu nguồn. | Có khả năng xác định bản xuất liên quan. |
-| **Backup/restore** | Phục hồi tệp đã hết hạn. | Chính sách hiện hành được tái áp dụng. |
-| **Vendor** | Công cụ SaaS nhận bản xuất. | Review vai trò/điều kiện bên nhận, không coi tự là nội bộ. |
-| **Privacy drift** | Thêm cột/recipient/SDK. | Trigger thay đổi và policy version. |
+| **Authorization** | User swaps `course_id`, `tenant_id`, `learner_id`. | No export outside authorized resources and roles. |
+| **Schema** | Request adds unknown fields or nested objects. | Excluded from files/logs outside scope. |
+| **Minimization** | Only statistics needed. | Non-person-specific option exists. |
+| **Volume** | Export count exceeds scope. | Quotas and appropriate approval/review apply. |
+| **Temporary rights** | Permission expires between generation and download. | Re-checked or denied appropriately. |
+| **File delivery** | Link forwarded or expired. | Blocks unauthorized/unconditional access. |
+| **Audit** | Successful/failed exports. | Accurate metadata; no raw files or tokens logged. |
+| **Format** | CSV contains formula-like values. | Safe spreadsheet-handling applied. |
+| **BI/SQL** | Querying via channels outside UI. | Dataset/view permissions and export boundaries hold. |
+| **Jobs** | Scheduled exports or service accounts. | Consumers, fields, frequency, and owner match. |
+| **Errors and retries** | Job failure, partial files, DLQ. | No leaked data copies or indefinite temp files. |
+| **Storage** | File placed in wrong bucket/workspace. | Appropriate ACLs, storage zone, and retention. |
+| **DLP** | Alerts or exceptions. | No sensitive alert logs created; proper review exists. |
+| **DSAR** | Source data rectified/erased/restricted. | Affected exports can be traced. |
+| **Backup/restore** | Restoring expired files. | Current policies re-applied. |
+| **Vendors** | SaaS tool receives export. | Recipient role/conditions reviewed, not assumed internal. |
+| **Privacy drift** | Adding columns/recipients/SDKs. | Change triggers and policy versioning fire. |
 
-### 34.1. Kiểm thử nên dùng dữ liệu giả
+### 34.1. Tests Should Use Fake Data
 
-Tạo các hồ sơ giả trùng tên, lớp khác nhau, trường nhạy cảm giả và giá trị canary. Không cần xuất dữ liệu học viên thật ra môi trường test để chứng minh kiểm soát.
+Create fake profiles with colliding names, different classes, fake sensitive fields, and canary values. Never export real learners' data into test environments to prove controls work.
 
-### 34.2. Kiểm thử tại ranh giới thực
+### 34.2. Test at Real Boundaries
 
-Cần kiểm tra file và payload thực tế của exporter, endpoint tải, object storage, log, BI cache và job. Chỉ nhìn kết quả preview trong UI là thiếu.
+Inspect actual output files and payloads from exporters, download endpoints, object storage, logs, BI caches, and jobs. Checking only UI previews is insufficient.
 
-## 35. Quy trình xử lý sự cố xuất dữ liệu sai phạm vi
+## 35. Out-of-Scope Export Incident Workflow
 
-Khi một bản xuất chứa dữ liệu của người không thuộc phạm vi, gửi sai người hoặc được tạo ngoài mục đích, có thể áp dụng các bước sau tùy chính sách và pháp luật.
+When an export contains out-of-scope individuals' data, goes to the wrong recipient, or was generated out of purpose, apply the following steps per policy and law.
 
-### Bước 1 — Phát hiện và ghi nhận
+### Step 1 — Detect and Record
 
-Ghi **thời gian, nguồn, loại dữ liệu, hệ thống, người nhận hoặc phạm vi nghi vấn**, không copy nguyên file nhạy cảm vào ticket rộng quyền.
+Record **timestamp, source, data categories, system, recipients, or suspected scope**, without pasting sensitive files into broad-access tickets.
 
-### Bước 2 — Khoanh vùng
+### Step 2 — Contain
 
-Khi phù hợp, **dừng job, vô hiệu link, hạn chế quyền hoặc ngăn bản xuất tiếp theo**. Không tự phá hủy chứng cứ có nghĩa vụ giữ trước khi nhóm có thẩm quyền quyết định.
+Where appropriate, **stop jobs, invalidate links, restrict permissions, or block subsequent exports**. Never destroy evidence subject to preservation obligations before authorized teams decide.
 
-### Bước 3 — Xác định nội dung thực tế
+### Step 3 — Determine Actual Contents
 
-Cần biết **trường nào, bản ghi của ai, bao nhiêu chủ thể, bản xuất nào, từ khi nào**, và có dữ liệu nhạy cảm/trẻ em/người thứ ba không. Điều tra phải giữ quyền ở mức tối thiểu.
+Identify **which fields, whose records, how many subjects, which exports, since when**, and whether sensitive/children's/third-party data is present. Investigations must preserve minimal access.
 
-### Bước 4 — Xác định điểm đến
+### Step 4 — Identify Destinations
 
-Rà soát **kho tạo, người tải, thiết bị, email/chat, file server, cloud, BI/notebook, backup, vendor và bản sao phụ**. Không tự kết luận file chưa bị xem chỉ vì không thấy sự kiện tải trên một dịch vụ.
+Audit **generation storage, downloaders, devices, email/chat, file servers, cloud, BI/notebooks, backups, vendors, and secondary copies**. Never assume a file went unread just because one service shows no download event.
 
-### Bước 5 — Đánh giá tác động và nghĩa vụ
+### Step 5 — Assess Impact and Obligations
 
-Security/Privacy/Legal và owner xác định hậu quả với cá nhân, điều kiện xử lý, rủi ro, nghĩa vụ thông báo nếu có. **Không tự nói không cần báo cáo vì “chỉ trong công ty”**.
+Security/Privacy/Legal and owners assess consequences to individuals, processing conditions, risks, and notification duties if any. **Never say no reporting is needed because “it stayed inside the company.”**
 
-### Bước 6 — Xử lý bản xuất
+### Step 6 — Handle Copies
 
-Theo quyết định: thu hồi quyền, yêu cầu xóa/hạn chế bản sao, xử lý dữ liệu ở các kho phụ và bên nhận, giữ chứng cứ có kiểm soát nếu có nghĩa vụ.
+Per decisions: revoke permissions, require copy deletion/restriction, handle data in secondary stores and recipients, and retain controlled evidence if obligated.
 
-### Bước 7 — Khắc phục nguyên nhân
+### Step 7 — Fix Root Cause
 
-Sửa **row filter, column allowlist, IAM, code export, link expiry, nhóm nhận, DLP hoặc policy**; thêm test hồi quy.
+Fix **row filters, column allowlists, IAM, export code, link expiry, recipient groups, DLP, or policies**; add regression tests.
 
-### Bước 8 — Xác minh và đóng
+### Step 8 — Verify and Close
 
-Kiểm tra không còn xuất sai theo cùng đường, xác nhận xử lý dữ liệu và rủi ro còn lại, ghi owner, bài học và trigger review.
+Verify no more improper exports occur via the same path, confirm data handling and residual risk, record owners, lessons, and review triggers.
 
-### 35.1. Không chỉ sửa query
+### 35.1. Do Not Just Fix the Query
 
-Nếu file đã được tạo hoặc gửi, việc vá SQL hôm nay chỉ ngăn dữ liệu mới. Cần **đánh giá dữ liệu đã thoát khỏi phạm vi và các bản sao thực tế**.
+If the file was already generated or sent, patching SQL today only stops future exports. **Assess data that already left scope and actual copies.**
 
-### 35.2. Cân bằng trách nhiệm và riêng tư nhân viên
+### 35.2. Balancing Accountability and Employee Privacy
 
-Điều tra không cần tạo thêm bản sao rộng của lịch sử hoạt động nhân viên. Chỉ thu bằng chứng cần thiết trong phạm vi, có người chịu trách nhiệm và retention phù hợp.
+Investigations do not need broad copies of employee activity history. Collect only necessary scoped evidence, with an accountable owner and appropriate retention.
 
-## 36. Ví dụ xuyên suốt: đối soát cấp chứng chỉ
+## 36. End-to-End Example: Certificate Issuance Reconciliation
 
-Một nhóm vận hành có 12 người phụ trách nhiều khóa. Họ đề nghị tính năng tải **“Danh sách toàn bộ học viên và kết quả”** vì hàng tháng phải xác minh chứng chỉ.
+An operations team of 12 manages multiple courses. They request a **“Download list of all learners and results”** feature for monthly certificate verification.
 
-### 36.1. Bước A — Mục đích
+### 36.1. Step A — Purpose
 
-Chỉ cần đối soát **học viên đủ điều kiện cấp chứng chỉ trong khóa và kỳ đang phụ trách**. Mục đích không yêu cầu hồ sơ học tập nhiều năm, ghi chú hỗ trợ hoặc dữ liệu của khóa không liên quan.
+Only **learners eligible for certificates in assigned courses and periods** need reconciliation. The purpose does not need multi-year academic records, support notes, or unrelated courses.
 
-### 36.2. Bước B — Dữ liệu ban đầu được đề xuất
+### 36.2. Step B — Initially Proposed Data
 
-| Cột | Ban đầu đề xuất | Quyết định tham khảo |
+| Column | Initially proposed | Reference decision |
 | --- | --- | --- |
-| Mã học viên có phạm vi | Có. | Giữ nếu thật cần đối soát. |
-| Khóa và kỳ học | Có. | Giữ. |
-| Trạng thái đủ điều kiện | Có. | Giữ. |
-| Ngày cấp chứng chỉ | Có. | Giữ nếu cần. |
-| Email | Có. | Xem có cần hay dùng mã liên kết nội bộ. |
-| Điểm từng bài | Có. | Bỏ nếu chỉ đối soát trạng thái. |
-| Nội dung bài làm | Có. | Bỏ khỏi chức năng này. |
-| Ghi chú hỗ trợ | Có. | Không đưa vào bản xuất thường lệ. |
-| Lịch sử IP/đăng nhập | Có. | Không cần cho mục đích đối soát. |
-| Nhãn dự đoán học lực | Có. | Mục đích khác; không mặc định dùng. |
+| Scoped learner ID | Yes. | Keep if genuinely needed for reconciliation. |
+| Course and term | Yes. | Keep. |
+| Eligibility status | Yes. | Keep. |
+| Certificate issue date | Yes. | Keep if needed. |
+| Email | Yes. | Check if needed or if internal reference ID works. |
+| Per-assignment scores | Yes. | Drop if only reconciling status. |
+| Assignment contents | Yes. | Exclude from this feature. |
+| Support notes | Yes. | Exclude from routine exports. |
+| IP/login history | Yes. | Unneeded for reconciliation purpose. |
+| Academic prediction label | Yes. | Different purpose; never include by default. |
 
-### 36.3. Bước C — Quyền theo tài nguyên
+### 36.3. Step C — Resource-Based Permissions
 
-Nhân viên X được phân công khóa A và B; phải **không xuất khóa C** dù có biết course_id. Admin hỗ trợ có thể được xem một số thông tin để xử lý lỗi nhưng không mặc nhiên có quyền tải tất cả dữ liệu.
+Staff member X is assigned Courses A and B; they must **not export Course C** even if they know `course_id`. Support admins may view certain details for troubleshooting yet do not automatically hold rights to download everything.
 
-### 36.4. Bước D — Cách cung cấp
+### 36.4. Step D — Delivery Method
 
-So sánh:
+Compare:
 
-- Dashboard thống kê theo khóa cho việc xem thường xuyên.
-- Tệp giới hạn hàng/cột cho hoạt động đối soát cần bản xuất.
-- Kho được quản lý hoặc link có xác thực, TTL và người nhận hẹp.
-- Không gửi file mỗi ngày nếu chỉ đối soát theo kỳ.
+- Course-level stats dashboards for routine viewing.
+- Row/column-bounded files for reconciliations truly needing exports.
+- Managed workspaces or authenticated, TTL-bound links with narrow recipients.
+- Do not send daily files if reconciliation is only periodic.
 
-### 36.5. Bước E — Quyết định
+### 36.5. Step E — Decision
 
-Ví dụ một quyết định có điều kiện: **chỉ xuất cột đã duyệt, chỉ dữ liệu khóa được phân công, vào workspace kiểm soát, có người giữ tệp và lịch xử lý sau đối soát, audit metadata và kiểm thử endpoint**.
+Example conditional decision: **export only approved columns, only for assigned courses, into a controlled workspace, with file custodians and post-reconciliation disposal schedule, metadata audits, and endpoint tests**.
 
-Đây không phải quyết định pháp lý cho sản phẩm cụ thể; các điều kiện thực tế phải được xác minh theo tổ chức.
+This is not a legal decision for a specific product; actual conditions must be verified by the organization.
 
-### 36.6. Bước F — Kiểm thử
+### 36.6. Step F — Testing
 
-Thử nhân viên đổi course_id sang khóa không phụ trách, yêu cầu thêm notes, mở link sau khi hết hạn, chuyển quyền khi job còn chạy, truy cập qua API trực tiếp và khôi phục file tạm. Kiểm tra cả log và bucket, không chỉ trang tải xuống.
+Attempt changing `course_id` to an unassigned course, requesting `notes`, opening expired links, changing permissions mid-job, calling direct APIs, and recovering temp files. Inspect logs and buckets too, not only the download page.
 
-## 37. Một số tình huống dễ tạo đường vòng
+## 37. Bypass-Prone Situations
 
-### 37.1. Dashboard bị khóa nút tải nhưng API không bị khóa
+### 37.1. Download Button Disabled on Dashboard, API Left Open
 
-Nhân viên có thể gọi endpoint trực tiếp hoặc truy vấn cùng dữ liệu qua BI. Cần **kiểm soát tại server và dữ liệu nguồn**, không chỉ CSS/ẩn nút.
+Staff can call endpoints directly or query the same data via BI. Enforce **controls on the server and source data**, not CSS/hidden buttons.
 
-### 37.2. Export chia thành nhiều lần để tránh hạn mức
+### 37.2. Splitting Exports to Evade Quotas
 
-Nếu hệ thống chỉ kiểm tra số hàng của từng tệp, một người có thể xuất nhiều lần. Cần xem **tổng lượng trong cửa sổ thời gian hoặc theo nhu cầu**, cân bằng với nghiệp vụ và rủi ro.
+If the system only caps rows per file, someone can export repeatedly across pages. Check **cumulative volume within a time window or per need**, balancing business operations and risk.
 
-### 37.3. Tệp có quyền hợp lệ nhưng được chuyển tiếp
+### 37.3. Validly Authorized File Gets Forwarded
 
-Người nhận ban đầu có thể được phép, nhưng người nhận tiếp theo không. Cần quản lý **cơ chế chia sẻ, thời hạn, văn hóa xử lý, DLP tương xứng** và việc thu hồi quyền.
+The initial recipient may be authorized while subsequent recipients are not. Govern **sharing mechanics, time limits, handling culture, proportionate DLP**, and permission revocation.
 
-### 37.4. Trường mới tự xuất qua SELECT *
+### 37.4. New Fields Auto-Exported via `SELECT *`
 
-Một schema mới có cột liên quan hỗ trợ đặc biệt có thể tự lọt vào exporter cũ. Nên dùng **allowlist và schema contract tests**, trigger review khi thay đổi.
+A schema update adding special support columns can slip into legacy exporters. Use **allowlists and schema contract tests**, triggering reviews on change.
 
-### 37.5. File được sinh cho người không còn quyền
+### 37.5. File Generated for Someone Who Lost Permissions
 
-Job chạy chậm, quyền người phụ trách khóa thay đổi. Cần kiểm tra lại **quyền tại thời điểm giao tệp** hoặc theo chính sách đã xác định.
+A slow job completes after course assignment changes. Re-check **permissions at delivery time** or per defined policy.
 
-### 37.6. “Dữ liệu tổng hợp” nhưng vẫn có người cụ thể
+### 37.6. “Aggregated Data” Yet Individuals Remain Identifiable
 
-Một báo cáo có nhóm chỉ một học viên hoặc bộ lọc quá chi tiết có thể cho phép suy ra thuộc tính cá nhân. Cần đánh giá **nhóm nhỏ, dữ liệu bổ trợ và các báo cáo chồng lặp**.
+A report containing a single-learner group or overly granular filters can leak individual attributes. Assess **small groups, auxiliary data, and overlapping reports**.
 
-### 37.7. Export để điều tra nhưng lưu vô thời hạn
+### 37.7. Incident Export Stored Indefinitely
 
-Một bản file phục vụ sự cố có thể cần giữ theo quy trình, nhưng không tự được giữ vĩnh viễn trong thư mục Downloads. Cần xác định **mục đích điều tra, ngoại lệ và điểm kết thúc**.
+An incident file may require workflow retention, yet should not sit forever in a Downloads folder. Define **investigation purpose, exceptions, and end-of-life**.
 
-## 38. Bài tập thực hành
+## 38. Practice Exercises
 
-### Tình huống A — Xuất toàn công ty để gửi email cho một lớp
+### Scenario A — Exporting Whole Company to Email One Class
 
-Một nhân viên chỉ phụ trách khóa A muốn tải toàn bộ tên, email và điểm của mọi khóa để lọc thủ công.
+A staff member handling only Course A wants to download names, emails, and grades for all courses to filter manually.
 
-**Câu hỏi:** Tại sao đây là yêu cầu cần giảm phạm vi?
+**Question:** Why should this request be narrowed?
 
-**Gợi ý:** Mục đích chỉ cần người thuộc khóa A và trường cần thiết; lọc tại nguồn thay vì xuất toàn bảng. Đánh giá kênh gửi và mục đích liên lạc.
+**Hint:** The purpose only needs Course A learners and essential fields; filter at source instead of exporting the whole table. Assess sending channel and communication purpose.
 
-### Tình huống B — Báo cáo BI công khai theo link
+### Scenario B — BI Report Public by Link
 
-Một dashboard có quyền xem đúng nhóm nhưng tính năng export tạo link mà bất kỳ ai có URL đều tải được.
+A dashboard restricts viewing to the right group, yet export generates a URL anyone with the link can download.
 
-**Câu hỏi:** Kiểm soát nào bị thiếu?
+**Question:** Which controls are missing?
 
-**Gợi ý:** Phải kiểm tra người nhận/điều kiện khi tải, link hết hạn, audit và khả năng chuyển tiếp; không coi URL dài là đủ bảo vệ.
+**Hint:** Must check downloader/conditions on download, link expiry, auditing, and forwarding risk; never treat a long URL as sufficient protection.
 
-### Tình huống C — Dữ liệu thí nghiệm trong notebook
+### Scenario C — Experimental Data in Notebooks
 
-Nhà phân tích xuất 100.000 dòng dữ liệu học viên và dùng notebook trên môi trường cá nhân để thử mô hình.
+An analyst exports 100,000 rows of learner data to a personal notebook environment to test a model.
 
-**Câu hỏi:** Có phương án ít xâm lấn hơn không?
+**Question:** Is there a less intrusive option?
 
-**Gợi ý:** Dữ liệu giả/tổng hợp hoặc workspace có kiểm soát, giảm trường, quyền, retention và review mục đích AI nếu có dữ liệu suy diễn.
+**Hint:** Fake/synthetic data or managed workspaces, field reduction, permissions, retention, and AI purpose review if inferred data arises.
 
-### Tình huống D — Danh sách người nhận tự động mở rộng
+### Scenario D — Auto-Expanding Recipient Lists
 
-Một job gửi báo cáo chứng chỉ tới email group. Sau thay đổi cơ cấu, group có nhiều người không còn phụ trách khóa.
+A job emails certificate reports to a mailing list. After re-orgs, the group includes people no longer managing courses.
 
-**Câu hỏi:** Điều kiện cần theo dõi là gì?
+**Question:** Which conditions must be monitored?
 
-**Gợi ý:** Quyền theo vai trò/tài nguyên hiện hành, review nhóm nhận, lịch gửi, bản đính kèm cũ và phương án link có kiểm soát.
+**Hint:** Current role/resource permissions, recipient group reviews, send schedules, old attachments, and controlled links.
 
-### Tình huống E — Dữ liệu đã xóa xuất hiện lại
+### Scenario E — Deleted Data Reappears
 
-Một bản xuất cũ chứa học viên đã được xử lý yêu cầu xóa trong phạm vi áp dụng. Nhân viên dùng file cũ nhập lại vào CRM.
+An old export includes a learner whose erasure request was already fulfilled within scope. An employee re-imports the old file into CRM.
 
-**Câu hỏi:** Cần bảo vệ ở tầng nào?
+**Question:** At which layers is protection needed?
 
-**Gợi ý:** Lifecycle của bản xuất, trách nhiệm người giữ, kiểm soát import, trạng thái xóa/hạn chế, replay và bản sao; không chỉ xóa DB nguồn.
+**Hint:** Export lifecycle, custodian accountability, import checks, erasure/restriction status, replay, and copies—not just deleting the source DB.
 
-### Tình huống F — Tệp được bảo vệ bằng mật khẩu chung
+### Scenario F — File Protected by Shared Password
 
-Nhân viên gửi dữ liệu nhạy cảm qua email nội bộ và chia sẻ mật khẩu trong cùng chuỗi thư.
+Staff emails sensitive data internally and shares the password in the same email thread.
 
-**Câu hỏi:** Có được coi đã kiểm soát đủ không?
+**Question:** Is this sufficiently controlled?
 
-**Gợi ý:** Không. Cần xét người nhận, mức cần, kênh, quyền, thời hạn và khả năng forward; mật khẩu file đơn lẻ không giải quyết mục đích và bản sao.
+**Hint:** No. Check recipients, necessity, channel, permissions, expiry, and forwarding risk; a file password alone does not address purpose or copies.
 
-### Tình huống G — Bản xuất hỗ trợ điều tra sự cố
+### Scenario G — Export to Support Incident Investigation
 
-SRE cần xem log của một tài khoản nghi vấn; họ xin toàn bộ database vì “sẽ nhanh hơn”.
+SRE needs logs for a suspect account; they request the entire database because “it's faster.”
 
-**Câu hỏi:** Làm thế nào đáp ứng nhu cầu mà giảm rủi ro?
+**Question:** How to meet the need while reducing risk?
 
-**Gợi ý:** Chỉ lấy log/metadata có liên quan trong khoảng thời gian, tài khoản và hệ thống cần; cơ chế khẩn cấp có thẩm quyền và bằng chứng tối thiểu.
+**Hint:** Fetch only relevant logs/metadata within the needed timeframe, account, and systems; authorized emergency mechanisms and minimal evidence.
 
-### Tình huống H — Thêm đối tác nội bộ giả định
+### Scenario H — Assumed Internal Partner
 
-Một nhân viên tải CSV lên dịch vụ SaaS được đăng nhập bằng SSO tổ chức để dựng dashboard.
+An employee uploads a CSV to a SaaS tool accessed via corporate SSO to build a dashboard.
 
-**Câu hỏi:** Vì sao cần xem lại phạm vi?
+**Question:** Why must scope be reviewed?
 
-**Gợi ý:** Vendor có thể là bên nhận ngoài tổ chức; đánh giá mục đích, trường chuyển, hợp đồng, vùng xử lý, quyền, retention và dữ liệu đã chuyển.
+**Hint:** The vendor may be an external recipient; evaluate purpose, transferred fields, contracts, processing region, permissions, retention, and transferred data.
 
-### Tình huống I — Nhãn AI trong báo cáo
+### Scenario I — AI Labels in Reports
 
-Nhóm Data thêm cột “khả năng bỏ học” vào báo cáo tiến độ rồi gửi cho tất cả giảng viên.
+The Data team adds a “dropout likelihood” column to progress reports sent to all instructors.
 
-**Câu hỏi:** Cần review những gì?
+**Question:** What needs reviewing?
 
-**Gợi ý:** Mục đích và dữ liệu suy diễn, tính đúng, hậu quả, quyền, người nhận, retention, PIA/DPIA khi cần; không coi một cột mới là thay đổi nhỏ.
+**Hint:** Purpose and inferred data, accuracy, harms, permissions, recipients, retention, PIA/DPIA when needed; never treat a new column as a minor tweak.
 
-### Tình huống J — Data export chia nhỏ vượt limit
+### Scenario J — Chunked Exports Bypassing Limits
 
-Giới hạn một file là 1.000 bản ghi. Người dùng tạo 50 file liên tiếp cùng dữ liệu khác phân trang.
+Per-file limit is 1,000 records. A user generates 50 consecutive files across different pages.
 
-**Câu hỏi:** Kiểm soát volume có đủ không?
+**Question:** Is per-file volume control enough?
 
-**Gợi ý:** Cần xem tổng phạm vi và tần suất theo requester/mục đích trong cửa sổ phù hợp, khả năng chia nhỏ và hành vi nghiệp vụ hợp lệ.
+**Hint:** Check cumulative scope and frequency by requester/purpose within an appropriate window, chunking behavior, and legitimate business patterns.
 
-## 39. Chỉ số và giám sát
+## 39. Metrics and Monitoring
 
-| Chỉ số | Cách đo tham khảo | Tránh hiểu sai |
+| Metric | Reference measurement | Avoid misinterpretation |
 | --- | --- | --- |
-| **Tỷ lệ export có purpose/owner** | Bản xuất có mục đích/owner được xác định / tổng bản xuất đã kiểm kê. | Đừng bỏ SQL, job, notebook và API khỏi mẫu số. |
-| **Tỷ lệ export được giảm dữ liệu** | Có đánh giá hàng/cột/phương án tổng hợp. | Không chỉ đếm checkbox. |
-| **Số lần từ chối ngoài quyền** | Server chặn course/tenant/user ngoài phạm vi. | Cần phân biệt lỗi test và sự cố thật. |
-| **Số bản xuất rủi ro cao** | Theo dữ liệu, quy mô, đích và mục đích. | Nhóm rủi ro phải dựa trên bối cảnh. |
-| **Độ bao phủ file expiry** | File đã có thời hạn/owner / file cần quản lý. | Revoke link chưa xóa bản tải xuống. |
-| **Tỷ lệ kiểm soát row/column** | Luồng xuất có test và policy hợp lệ. | Không chỉ kiểm tra UI. |
-| **Thời gian dọn bản xuất** | Từ hết mục đích tới xác nhận xử lý trong phạm vi. | Có ngoại lệ giữ hợp lệ và backup. |
-| **Số người nhận ngoài phạm vi** | Sự cố/near miss được xác minh. | Số 0 không chứng minh không có rủi ro khi chưa đo. |
-| **Số lần review change** | Schema, recipient, SDK, mục đích, khu vực. | Không ít review là tốt nếu thay đổi bị bỏ qua. |
-| **DSAR và export lineage** | Bản xuất liên quan có thể truy vết và xử lý. | Không khẳng định theo dõi được mọi bản copy ngoài quản lý. |
+| **% exports with purpose/owner** | Exports with defined purpose/owner / total inventoried exports. | Do not omit SQL, jobs, notebooks, and APIs from denominator. |
+| **% exports data-minimized** | Row/column/aggregation alternatives evaluated. | Do not just count checkboxes. |
+| **Out-of-scope denials** | Server blocks out-of-scope courses/tenants/users. | Distinguish test traffic from real incidents. |
+| **High-risk export count** | By data, scale, destination, and purpose. | Risk tiers must reflect context. |
+| **File expiry coverage** | Files with expiry/owner / files needing governance. | Revoking links does not delete downloaded copies. |
+| **Row/column control coverage** | Export flows with valid tests and policies. | Do not check UI alone. |
+| **Export cleanup time** | Time from purpose end to verified handling in scope. | Valid retention exceptions and backups exist. |
+| **Out-of-scope recipients** | Verified incidents/near misses. | Zero does not prove zero risk if unmeasured. |
+| **Change reviews completed** | Schemas, recipients, SDKs, purposes, regions. | Fewer reviews isn't good if changes skipped review. |
+| **DSAR and export lineage** | Affected exports traceable and handled. | Never claim tracking of all unmanaged copies. |
 
-**Không xây hệ thống giám sát xâm lấn hơn cả hoạt động đang muốn bảo vệ.** Chọn audit metadata vừa đủ, phân quyền và retention cho log, có mục đích rõ.
+**Never build a monitoring system more intrusive than the activity it aims to protect.** Choose proportionate audit metadata, log permissions, and retention with clear purpose.
 
-## 40. Các ngộ nhận thường gặp
+## 40. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai/thiếu | Cách tốt hơn |
+| Misconception | Why wrong/incomplete | Better practice |
 | --- | --- | --- |
-| “Nội bộ nên ai cũng có thể nhận file.” | Nhu cầu và mục đích khác nhau. | Need-to-know, role/resource authorization. |
-| “Có quyền xem thì có quyền xuất tất cả.” | Export tạo bản sao khó thu hồi. | Tách quyền view, export, bulk export. |
-| “Đã đăng nhập là đủ.” | Không kiểm tra tài nguyên, mục đích và người nhận. | Authorization server-side. |
-| “Chỉ xuất CSV nhỏ là an toàn.” | Có thể chứa thông tin nhạy cảm hoặc nhóm hiếm. | Đánh giá dữ liệu và hậu quả, không chỉ dung lượng. |
-| “Băm email là dữ liệu ẩn danh.” | Mã vẫn có thể liên kết hoặc đoán lại. | Đánh giá bút danh hóa và nguồn bổ trợ. |
-| “Có DLP nên khỏi cần review.” | DLP có false negative và không biết mọi mục đích. | Defense in depth và phê duyệt đúng ngữ cảnh. |
-| “Khóa nút Download là đủ.” | SQL/API/notebook/snapshot còn đường khác. | Kiểm soát tại nguồn và ranh giới dữ liệu. |
-| “File ở bucket nội bộ là an toàn.” | ACL, link, retention, quyền rộng có thể sai. | Kiểm thử truy cập và vòng đời. |
-| “Xóa link đã thu hồi mọi bản sao.” | Tệp tải về có thể còn. | Quản trị nơi nhận và người giữ. |
-| “Có audit là không thể rò dữ liệu.” | Audit ghi vết nhưng không chặn mọi lộ. | Enforcement trước export. |
-| “Dữ liệu tổng hợp luôn không cá nhân.” | Nhóm nhỏ, suy luận chồng lặp. | Kiểm tra rủi ro nhận diện lại. |
-| “Job cũ được duyệt thì mãi được chạy.” | Mục đích, quyền, schema, người nhận đổi. | Version và change control. |
-| “Backup không tính là export.” | Snapshot là bản sao rộng. | Quản trị nơi lưu, mục đích và phục hồi. |
-| “Bên nhận dùng SSO nên không phải vendor.” | SSO không quyết định vai trò pháp lý. | Xác định đơn vị nhận và điều kiện chia sẻ. |
-| “Đã xóa DB chính thì file cũ không liên quan.” | Dữ liệu tồn tại độc lập ngoài nguồn. | Traceability, retention và xử lý bản xuất. |
+| “Internal, so anyone can receive the file.” | Needs and purposes differ. | Need-to-know, role/resource authorization. |
+| “View permission means full export permission.” | Exports create hard-to-revoke copies. | Separate view, export, bulk export permissions. |
+| “Logged in is enough.” | Fails to check resource, purpose, and recipient. | Server-side authorization. |
+| “Small CSV exports are safe.” | Can hold sensitive info or rare cohorts. | Assess data and harms, not just file size. |
+| “Hashed emails are anonymous.” | Values can still be linked or guessed. | Evaluate pseudonymization and auxiliary sources. |
+| “We have DLP so no review needed.” | DLP misses false negatives and lacks full purpose context. | Defense in depth and contextual approvals. |
+| “Disabling the Download button suffices.” | SQL/API/notebooks/snapshots offer other paths. | Control at source and data boundaries. |
+| “Files in internal buckets are safe.” | ACLs, links, retention, broad permissions may fail. | Test access and lifecycles. |
+| “Deleting the link recalls all copies.” | Downloaded files remain. | Govern destinations and custodians. |
+| “Audits prevent data leaks.” | Audits record trails; they don't block every leak. | Enforce before export. |
+| “Aggregated data is never personal.” | Small groups, overlapping inference. | Check re-identification risk. |
+| “Approved legacy jobs run forever.” | Purposes, rights, schemas, recipients evolve. | Versioning and change control. |
+| “Backups don't count as exports.” | Snapshots are massive copies. | Govern storage, purpose, and recovery. |
+| “Recipient uses SSO so not a vendor.” | SSO doesn't decide legal role. | Identify receiving entity and sharing conditions. |
+| “Primary DB deleted so old files don't matter.” | Copies persist independently outside source. | Traceability, retention, and export handling. |
 
-## 41. Câu hỏi tự kiểm tra
+## 41. Self-Check Questions
 
-**Câu 1.** Vì sao quyền xem không tự bao gồm quyền xuất?
+**Q1.** Why does view permission not automatically include export permission?
 
-*Gợi ý:* Xuất tạo bản sao độc lập, dễ chuyển tiếp và khó áp dụng quyền/retention tại nguồn; cần kiểm tra mục đích và phạm vi riêng.
+*Hint:* Exporting creates standalone copies easy to forward and hard to control via source permissions/retention; requires separate purpose and scope checks.
 
-**Câu 2.** Nếu file chỉ gửi cho đồng nghiệp, đã chắc không có vấn đề privacy chưa?
+**Q2.** If a file goes only to a colleague, are privacy issues guaranteed absent?
 
-*Gợi ý:* Chưa. Nội bộ vẫn có giới hạn mục đích, need-to-know, phạm vi dữ liệu và nghĩa vụ xử lý.
+*Hint:* No. Internal sharing still faces purpose limits, need-to-know, data scope, and processing obligations.
 
-**Câu 3.** Tại sao export chỉ cần ID có thể vẫn liên quan dữ liệu cá nhân?
+**Q3.** Why can an ID-only export still involve personal data?
 
-*Gợi ý:* Mã có thể ổn định hoặc có bảng ánh xạ và khả năng liên kết với cá nhân.
+*Hint:* Codes may be stable or have mapping tables and linkability to individuals.
 
-**Câu 4.** Row-level security giúp điều gì?
+**Q4.** What does row-level security achieve?
 
-*Gợi ý:* Hạn chế bản ghi theo tài nguyên/chủ thể được phép, ví dụ chỉ khóa mà giảng viên phụ trách.
+*Hint:* Restricts records by authorized resources/subjects, e.g., only courses an instructor manages.
 
-**Câu 5.** Column-level allowlist giúp điều gì?
+**Q5.** What does a column-level allowlist achieve?
 
-*Gợi ý:* Ngăn các trường không cần, như hỗ trợ riêng tư hoặc dữ liệu xác thực, đi vào file.
+*Hint:* Prevents unneeded fields, like private support notes or auth data, from entering files.
 
-**Câu 6.** DLP có thể thay thế đánh giá mục đích không?
+**Q6.** Can DLP replace purpose assessment?
 
-*Gợi ý:* Không. DLP giúp cảnh báo/chặn một số luồng nhưng không biết đầy đủ điều kiện và tác động.
+*Hint:* No. DLP flags/blocks certain patterns yet lacks full context of conditions and harms.
 
-**Câu 7.** Vì sao khóa một link chưa đủ để bảo đảm đã xóa dữ liệu?
+**Q7.** Why is disabling a link insufficient to guarantee data deletion?
 
-*Gợi ý:* File có thể đã được tải, sao chép, gửi qua email hoặc lưu trong backup.
+*Hint:* Files may already be downloaded, copied, emailed, or stored in backups.
 
-**Câu 8.** Trong một export async, điều gì phải kiểm tra ở thời điểm tải?
+**Q8.** In an async export, what must be checked at download time?
 
-*Gợi ý:* Quyền, trạng thái phê duyệt và điều kiện còn phù hợp; người yêu cầu có thể đã mất quyền.
+*Hint:* Permissions, approval status, and whether conditions still hold; the requester might have lost access.
 
-**Câu 9.** Có cần rà soát mục đích khi cùng dataset được dùng để tạo mô hình tuyển dụng?
+**Q9.** Is purpose review needed when the same dataset is reused for a recruiting model?
 
-*Gợi ý:* Có thể là mục đích mới với hậu quả và điều kiện khác. Không tự coi quyền đọc database là phép dùng cho AI.
+*Hint:* Likely a new purpose with distinct harms and conditions. Never treat DB read access as AI permission.
 
-**Câu 10.** Nếu kiểm tra thấy tệp xuất sai gồm dữ liệu người khác, sửa SQL đã đủ chưa?
+**Q10.** If testing reveals an export included other people's data, is fixing the SQL query enough?
 
-*Gợi ý:* Chưa. Cần điều tra tệp đã tạo/đến đâu, tác động, nghĩa vụ, xử lý bản sao và test hồi quy.
+*Hint:* No. Investigate generated files/destinations, impact, obligations, copy handling, and regression tests.
 
-**Câu 11.** Dữ liệu tổng hợp theo lớp có luôn không thể nhận diện lại?
+**Q11.** Is class-aggregated data always impossible to re-identify?
 
-*Gợi ý:* Không. Lớp nhỏ, bộ lọc chồng lặp và nguồn bổ trợ có thể suy ra cá nhân.
+*Hint:* No. Small classes, overlapping filters, and auxiliary sources can deduce individuals.
 
-**Câu 12.** Một report đã được phê duyệt có tự tiếp tục hợp lệ sau khi thêm cột nhạy cảm?
+**Q12.** Does an approved report stay valid automatically after adding a sensitive column?
 
-*Gợi ý:* Không tự động. Cần data contract/version và change review.
+*Hint:* Not automatically. Requires data contract/versioning and change review.
 
-## 42. Checklist kiểm soát xuất dữ liệu nội bộ
+## 42. Internal Data Export Control Checklist
 
-### 42.1. Trước khi tạo bản xuất
+### 42.1. Before Generating Exports
 
-- [ ] Mục đích và kết quả sử dụng đã được mô tả cụ thể.
-- [ ] Người yêu cầu và data owner được xác định.
-- [ ] Hoạt động nằm trong điều kiện xử lý đã được đánh giá hoặc đã được chuyển review.
-- [ ] Đã xem phương án không cần xuất file: dashboard, truy vấn tại nguồn, số tổng hợp.
-- [ ] Tập dữ liệu, nguồn, chủ thể, khoảng thời gian và số lượng đã rõ.
-- [ ] Có row-level và column-level scope phù hợp.
-- [ ] Đã kiểm tra dữ liệu nhạy cảm, người thứ ba, trẻ em và kết quả suy diễn khi liên quan.
-- [ ] Đã đánh giá nhóm nhỏ/nhận diện lại đối với dữ liệu tổng hợp hoặc bút danh hóa.
-- [ ] Người nhận/đích lưu và thời hạn được xác định.
-- [ ] Mức rủi ro và điều kiện phê duyệt đã được quyết định.
-- [ ] Không coi việc user có quyền read là đủ để export.
+- [ ] Specific purpose and usage outcome described.
+- [ ] Requester and data owner identified.
+- [ ] Activity falls under assessed processing conditions or routed for review.
+- [ ] Non-file options evaluated: dashboards, in-source queries, aggregates.
+- [ ] Dataset, source, subjects, timeframe, and volume clarified.
+- [ ] Appropriate row-level and column-level scopes defined.
+- [ ] Sensitive, third-party, children's, and inferred data checked where relevant.
+- [ ] Small-group/re-identification risks evaluated for aggregates or pseudonyms.
+- [ ] Recipients/storage destinations and expiry defined.
+- [ ] Risk tier and approval conditions decided.
+- [ ] Never equate read access with export sufficiency.
 
-### 42.2. Trong tạo và phân phối
+### 42.2. During Generation and Distribution
 
-- [ ] API thực thi authorization server-side, không tin role/filter tự khai.
-- [ ] Phạm vi dữ liệu và contract được thực thi trước khi sinh file.
-- [ ] Có hạn mức và biện pháp với các lần xuất lặp theo nhu cầu/rủi ro.
-- [ ] Format được kiểm tra, gồm rủi ro formula injection với spreadsheet khi liên quan.
-- [ ] Tên file, log và URL không tiết lộ dữ liệu hoặc token không cần thiết.
-- [ ] File tạm/job lỗi/retry có bảo vệ và expiry.
-- [ ] File được giao qua kênh/thiết bị và workspace được duyệt.
-- [ ] Quyền được kiểm tra ở thời điểm tải khi thiết kế yêu cầu.
-- [ ] Không tự gửi attachment tới group rộng hoặc link công khai.
-- [ ] Audit lưu metadata cần thiết, không sao chép raw dataset.
+- [ ] API enforces server-side authorization, never trusting client-asserted roles/filters.
+- [ ] Data scope and contracts enforced prior to file creation.
+- [ ] Quotas and controls cover repeated exports by need/risk.
+- [ ] Formats checked, including spreadsheet formula-injection risks where relevant.
+- [ ] Filenames, logs, and URLs expose no unneeded data or tokens.
+- [ ] Temp files/failed jobs/retries have protections and expiry.
+- [ ] Files delivered via approved channels/devices and workspaces.
+- [ ] Permissions checked at download time when required by design.
+- [ ] Never auto-send attachments to broad groups or public links.
+- [ ] Audits log necessary metadata without duplicating raw datasets.
 
-### 42.3. Sau xuất và khi thay đổi
+### 42.3. Post-Export and Upon Changes
 
-- [ ] Người giữ tệp biết rõ mục đích và điều kiện sử dụng.
-- [ ] Có retention và cơ chế xử lý bản xuất, workspace, cache, job, backup phù hợp.
-- [ ] Có khả năng truy vết bản xuất trong phạm vi hệ thống quản lý.
-- [ ] Các yêu cầu truy cập, sửa, xóa hoặc hạn chế được xem xét với bản xuất liên quan.
-- [ ] Có review khi thêm trường, thay người nhận, mục đích, vendor, schema hoặc vùng lưu.
-- [ ] Job định kỳ và service account được kiểm tra quyền định kỳ.
-- [ ] Đã test các đường SQL, BI, notebook và API ngoài nút export.
-- [ ] Có giám sát drift và DLP tương xứng, không giám sát cá nhân quá mức.
-- [ ] Có runbook xử lý file gửi sai hoặc xuất quá phạm vi.
-- [ ] Những blocker không được biến thành trạng thái approved bằng cách sửa thủ công.
-- [ ] Sau sự cố, biện pháp được kiểm thử lại và có bằng chứng xử lý.
-- [ ] Content/điều kiện được cập nhật theo luật và chính sách áp dụng, không dựa mãi vào một mẫu cũ.
+- [ ] File custodians understand permitted purpose and conditions.
+- [ ] Appropriate retention and disposal mechanisms cover exports, workspaces, caches, jobs, and backups.
+- [ ] Exports remain traceable within governed system scope.
+- [ ] Access, rectification, erasure, or restriction requests account for related exports.
+- [ ] Reviews trigger when adding fields or changing recipients, purposes, vendors, schemas, or regions.
+- [ ] Scheduled jobs and service accounts undergo periodic permission reviews.
+- [ ] SQL, BI, notebooks, and API paths tested alongside export buttons.
+- [ ] Proportionate drift monitoring and DLP avoid excessive employee surveillance.
+- [ ] Runbooks exist for mis-sent or out-of-scope exports.
+- [ ] Blockers are never flipped to approved via manual overrides.
+- [ ] Post-incident, controls are re-tested with remediation evidence.
+- [ ] Content/conditions updated to match applicable law and policy rather than clinging to stale templates.
 
-## 43. Tổng kết
+## 43. Summary
 
-**Kiểm soát xuất dữ liệu nội bộ** là việc giữ giới hạn quyền riêng tư ngay cả khi dữ liệu rời ứng dụng gốc. Những giới hạn đó gồm **mục đích cụ thể, dữ liệu tối thiểu, đúng người nhận và tài nguyên, kênh an toàn, thời hạn xác định, khả năng truy vết, xử lý quyền và khắc phục sai sót**.
+**Internal data export control** means preserving privacy boundaries even after data leaves its source application. Those boundaries include **specific purpose, minimal data, right recipients and resources, secure channels, defined expiry, traceability, rights handling, and mistake remediation**.
 
-Không nên chỉ tập trung vào nút tải CSV. Các đường **BI, SQL, API, notebook, ETL, snapshot, backup, job định kỳ và AI** đều có thể tạo bản sao hoặc mục đích xử lý mới. Vì vậy cần kết hợp **phân quyền ở nguồn, hàng/cột, policy và phê duyệt theo rủi ro, giới hạn đích nhận, DLP như lớp hỗ trợ, audit metadata và vòng đời file có kiểm soát**.
+Never focus only on the CSV download button. **BI, SQL, APIs, notebooks, ETL, snapshots, backups, scheduled jobs, and AI** can all spawn copies or new processing purposes. Combine **source/row/column permissions, risk-tiered policies and approvals, destination limits, DLP as a supporting layer, metadata audits, and controlled file lifecycles**.
 
-Trong học phần **SECURITY_DATA_PROTECTION_PRIVACY**, nội dung này hiện thực hóa **Privacy by Design** qua toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập/sử dụng, thông báo minh bạch, lựa chọn khi áp dụng, hỗ trợ quyền, giới hạn chia sẻ, retention/xóa và đánh giá tác động theo rủi ro.
+Within **SECURITY_DATA_PROTECTION_PRIVACY**, this puts **Privacy by Design** into practice across the entire personal data lifecycle: purpose specification, collection/use minimization, transparency notices, choice where applicable, rights support, sharing boundaries, retention/deletion, and risk-based impact assessment.
 
-**Bài học cuối cùng:** Một bản xuất tốt không được đánh giá bằng việc tải nhanh hay chứa nhiều cột nhất, mà bằng việc nó **cung cấp vừa đủ thông tin cho đúng công việc, chỉ tới người được phép, có điểm kết thúc rõ ràng và có thể chứng minh những kiểm soát đó thực sự hoạt động**.
-
+**Final takeaway:** A good export is not measured by how fast it downloads or how many columns it packs, but by whether it **delivers just enough info for the right job, strictly to authorized people, with a clear endpoint and verifiable running controls**.

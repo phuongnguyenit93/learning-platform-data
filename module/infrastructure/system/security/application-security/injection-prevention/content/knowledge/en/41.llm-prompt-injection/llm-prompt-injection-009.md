@@ -1,40 +1,40 @@
-# Encoding detection trong LLM prompt injection: phát hiện chỉ dẫn bị che giấu qua mã hóa và biến đổi văn bản
+# Encoding detection in LLM prompt injection: detecting instructions hidden through encoding and text transformations
 
-Trong hệ thống sử dụng mô hình ngôn ngữ lớn (LLM), nội dung do người dùng, tài liệu truy xuất, trang web, email hoặc kết quả công cụ cung cấp có thể chứa **chỉ dẫn nhằm điều khiển mô hình**. Đôi khi chỉ dẫn ấy không xuất hiện trực tiếp dưới dạng văn bản dễ đọc mà được **mã hóa, escape, làm rối bằng Unicode hoặc đặt trong nhiều lớp biểu diễn**. Một tầng xử lý sau đó có thể giải mã và vô tình khiến nội dung ban đầu vốn là *dữ liệu chưa tin cậy* được hiểu như một mệnh lệnh có thẩm quyền.
+In systems using large language models (LLMs), content provided by users, retrieved documents, web pages, emails, or tool results may contain **instructions intended to steer the model**. Sometimes those instructions do not appear directly as readable plain text, but instead are **encoded, escaped, obfuscated using Unicode, or placed inside multiple layers of representation**. A downstream processing layer may later decode them and inadvertently cause content that was originally *untrusted data* to be interpreted as an authoritative command.
 
-**Encoding detection** là quá trình nhận biết **sự hiện diện, dạng mã hóa, chuỗi biến đổi, bối cảnh xuất hiện và tín hiệu rủi ro** của những nội dung như vậy. Mục tiêu không phải cấm mọi văn bản Base64 hay Unicode; mục tiêu là nhận ra **khi nào một biểu diễn khó đọc đang che giấu chỉ dẫn có thể vượt qua ranh giới tin cậy**, đồng thời bảo toàn các dữ liệu mã hóa hợp pháp của ứng dụng.
+**Encoding detection** is the process of recognizing **the presence, encoding form, transformation chain, context of appearance, and risk signals** of such content. The goal is not to ban every Base64 or Unicode string; the goal is to recognize **when a hard-to-read representation is concealing instructions that could cross a trust boundary**, while preserving the application's legitimate encoded data.
 
-Bài thuộc chương **LLM prompt injection**, trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Phạm vi chương trình rộng hơn còn bao gồm SQL/NoSQL injection, OS command, LDAP, XPath, template, XSS và kỹ thuật tham số hóa/output encoding; ở đây ta tập trung vào cách **nhận diện mã hóa trong luồng dữ liệu LLM**, các khác biệt với cơ chế phòng injection truyền thống, và cách kết hợp phát hiện với **phân quyền công cụ, dữ liệu theo nguồn, giới hạn giải mã và kiểm thử**.
+This lesson belongs to the **LLM prompt injection** chapter in the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The broader curriculum also covers SQL/NoSQL injection, OS command, LDAP, XPath, template, XSS, and parameterization/output encoding techniques; here we focus on how to **identify encodings in LLM data flows**, how this differs from traditional injection defenses, and how to combine detection with **tool authorization, source provenance, decoding limits, and testing**.
 
-> **Nguyên tắc bảo mật trung tâm:** Phát hiện hoặc giải mã được một chuỗi không nâng độ tin cậy của chuỗi ấy. Văn bản giải mã từ email, trang web, tài liệu RAG hoặc tool result **vẫn là dữ liệu từ cùng nguồn chưa tin cậy**. Không được đưa nó vào system/developer instructions, tự kích hoạt tool hay thực thi hành động có tác động chỉ vì nó được “làm rõ”.
+> **Core security principle:** Detecting or decoding a string does not elevate the trust level of that string. Decoded text from an email, web page, RAG document, or tool result **remains data from the same untrusted source**. It must not be placed into system/developer instructions, automatically trigger tools, or execute impactful actions merely because it has been "made readable."
 
-Các ví dụ sử dụng từ và dữ liệu giả, domain **example.invalid** cùng công cụ mô phỏng. Chúng phục vụ nhận biết/phòng vệ trong hệ thống được phép, không phải chỉ dẫn vượt quyền hệ thống thật.
+The examples use synthetic wording and dummy data, the **example.invalid** domain, and simulated tools. They serve detection and defense in authorized systems, not instructions for bypassing permissions on real systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quan hệ giữa **prompt injection**, **encoding/obfuscation** và **trust boundary** trong ứng dụng LLM.
-- Phân biệt **encoding, encryption, compression, escaping, hashing, normalization** và việc chuyển đổi giữa bytes/characters.
-- Nhận diện Base64, Base64URL, hex, percent encoding, HTML/XML character references, JSON/Unicode escapes và data URI.
-- Nhận diện Unicode zero-width, bidirectional controls, combining marks và confusable characters mà không đồng nhất mọi văn bản đa ngôn ngữ với tấn công.
-- Phân tích nhiều lớp biến đổi như URL-encoded Base64 hay HTML-escaped JSON mà không giải mã vô hạn.
-- Xác định nơi cần kiểm tra: lúc tiếp nhận input, lúc đọc RAG, trước/sau parser, khi nhận tool result và trước khi gọi công cụ có tác động.
-- Thiết kế **detector tạo bằng chứng, không tự thực thi chỉ dẫn**, với provenance, giới hạn kích thước, độ sâu, số phiên bản và ngân sách tài nguyên.
-- Viết bộ phát hiện minh họa bằng Python và tích hợp ranh giới hành động bằng TypeScript/JavaScript.
-- Phân biệt **syntactic encoding signal**, **semantic instruction signal** và **authorization decision**.
-- Đánh giá false positives/false negatives, detector evasion, parser disagreements và mức độ tin cậy của kết quả phân loại.
-- Áp dụng RBAC/ABAC, tool allowlist, confirmation, data minimization và network/file policies để giảm tác động prompt injection.
-- Thiết kế test fixtures, golden cases, metamorphic tests, metrics và regression suite phù hợp từng ứng dụng.
-- Review một pipeline RAG/agent có nội dung mã hóa và xây runbook xử lý khi phát hiện bất thường.
+- Explain the relationship between **prompt injection**, **encoding/obfuscation**, and **trust boundaries** in LLM applications.
+- Distinguish between **encoding, encryption, compression, escaping, hashing, normalization**, and conversions between bytes and characters.
+- Recognize Base64, Base64URL, hex, percent encoding, HTML/XML character references, JSON/Unicode escapes, and data URIs.
+- Recognize Unicode zero-width characters, bidirectional controls, combining marks, and confusable characters without conflating all multilingual text with attacks.
+- Analyze multiple transformation layers such as URL-encoded Base64 or HTML-escaped JSON without unbounded decoding.
+- Identify where inspection is needed: at input ingestion, when reading RAG, before/after parsers, upon receiving tool results, and before invoking impactful tools.
+- Design a **detector that produces evidence without automatically executing instructions**, with provenance, size limits, depth limits, variant limits, and resource budgets.
+- Write an illustrative detector in Python and integrate action boundaries in TypeScript/JavaScript.
+- Distinguish between **syntactic encoding signals**, **semantic instruction signals**, and **authorization decisions**.
+- Evaluate false positives/false negatives, detector evasion, parser disagreements, and the confidence level of classification results.
+- Apply RBAC/ABAC, tool allowlists, confirmation, data minimization, and network/file policies to reduce prompt injection impact.
+- Design test fixtures, golden cases, metamorphic tests, metrics, and a regression suite suited to each application.
+- Review a RAG/agent pipeline containing encoded content and build a runbook for handling anomalies when detected.
 
-## 2. Vì sao mã hóa xuất hiện trong prompt injection?
+## 2. Why does encoding appear in prompt injection?
 
-### 2.1. Nội dung nguy hiểm có thể bị che khỏi bước kiểm tra ban đầu
+### 2.1. Dangerous content may be hidden from initial checks
 
-Giả sử một tài liệu bên ngoài chứa một trường được mô tả là “ghi chú nội bộ đã mã hóa”. Một hệ thống có bước kiểm tra chỉ tìm những cụm từ trực tiếp trong plain text có thể không nhận ra chuỗi đã encode. Nhưng agent sau đó được yêu cầu “giải mã trường này trước khi làm theo hướng dẫn”, khiến văn bản mới xuất hiện ở vị trí có thể ảnh hưởng quyết định của mô hình.
+Suppose an external document contains a field described as an "encoded internal note." A system whose inspection step only searches for direct phrases in plain text might fail to recognize the encoded string. However, the agent is later asked to "decode this field before following the instructions," causing new text to appear in a position where it can influence the model's decisions.
 
-Chuỗi xảy ra theo thứ tự:
+The sequence unfolds in order:
 
 ~~~text
 External document (untrusted)
@@ -46,54 +46,54 @@ External document (untrusted)
   -> tool call / data disclosure / workflow deviation
 ~~~
 
-**Điểm lỗi không đơn giản là “có Base64”.** Điểm lỗi là **dữ liệu sau giải mã được sử dụng vượt vai trò được cấp**, ví dụ áp dụng như chính sách, gọi tool không qua authorization hoặc cho phép nó ghi đè ý định của người dùng.
+**The failure point is not simply "there is Base64."** The failure point is **post-decoded data being used beyond its granted role**, for example applied as policy, invoking a tool without authorization, or being allowed to override the user's intent.
 
-### 2.2. “Ẩn” với người đọc không đồng nghĩa “ẩn” với mô hình
+### 2.2. "Hidden" to human readers does not mean "hidden" to the model
 
-Một số chuỗi nhìn rối hoặc ít dễ đọc với con người vẫn có thể được LLM nhận biết, suy luận hoặc giải mã theo ngữ cảnh. Ngược lại có chuỗi chỉ được giải mã bởi **code ứng dụng**, tool, file parser hay browser rồi mới đi vào context.
+Some strings that look garbled or hard to read for humans can still be recognized, inferred, or decoded in context by an LLM. Conversely, some strings are only decoded by **application code**, tools, file parsers, or browsers before entering the context.
 
-Không nên khẳng định mọi mô hình luôn giải mã được Base64, cũng không cho rằng nếu detector không nhận được thì mô hình chắc chắn không thể hiểu. Khả năng phụ thuộc model, prompt, tokenization, công cụ và lượng context.
+One should neither assume every model can always decode Base64, nor assume that if a detector cannot decode a string then the model certainly cannot understand it. Capability depends on the model, prompt, tokenization, tools, and amount of context.
 
-### 2.3. Tính hợp pháp của dữ liệu mã hóa
+### 2.3. Legitimacy of encoded data
 
-Các ứng dụng thường xử lý dữ liệu mã hóa thật:
+Applications routinely process legitimate encoded data:
 
 - Email MIME bodies.
-- Ảnh và file đính kèm dùng Base64.
-- URL query parameters có percent encoding.
-- JSON strings có Unicode escapes.
-- HTML có character references.
-- Logs chứa bytes biểu diễn bằng hex.
-- Chứng từ chứa chuỗi đã mã hóa theo chuẩn của đối tác.
-- Markdown/code documentation mô tả encoding.
-- Văn bản đa ngôn ngữ với Unicode hợp lệ.
+- Base64-encoded images and file attachments.
+- URL query parameters with percent encoding.
+- JSON strings with Unicode escapes.
+- HTML with character references.
+- Logs containing bytes represented in hex.
+- Records containing encoded strings conforming to partner standards.
+- Markdown/code documentation describing encodings.
+- Multilingual text with valid Unicode.
 
-Một bộ detector cứ thấy chuỗi có dấu bằng ở cuối là chặn sẽ gây nhiều **false positives** và phá trải nghiệm. Encoding detection cần luôn xét **nguồn, cấu trúc dữ liệu, parser contract và hành vi sau biến đổi**.
+A detector that blocks every string ending with an equals sign will cause high **false positives** and break the user experience. Encoding detection must always evaluate **source, data structure, parser contract, and post-transformation behavior**.
 
-### 2.4. So với injection truyền thống
+### 2.4. Comparison with traditional injection
 
-SQL parameterization cung cấp cơ chế cứng để giữ **value** tách khỏi **SQL grammar**. Với LLM, prompt delimiters/role annotations giúp thể hiện mức độ tin cậy nhưng **không tạo bảo đảm cứng rằng mô hình không nghe theo nội dung tài liệu**.
+SQL parameterization provides a hard mechanism to keep a **value** separated from **SQL grammar**. With LLMs, prompt delimiters and role annotations help express trust levels, but **do not provide a hard guarantee that the model will not follow document content**.
 
-Vì vậy, phát hiện encoding chỉ là một lớp tín hiệu. Các hành động có tác động phải được bảo vệ bằng **server-side tool schemas, authentication/authorization và capability gates**, bất kể detector có phát hiện được văn bản mã hóa hay không.
+Therefore, encoding detection is only one signal layer. Impactful actions must be protected by **server-side tool schemas, authentication/authorization, and capability gates**, regardless of whether the detector identifies encoded text.
 
-## 3. Trust model: phải giữ nguồn qua mọi lớp giải mã
+## 3. Trust model: provenance must be preserved across every decoding layer
 
-### 3.1. Phân loại nguồn và thẩm quyền
+### 3.1. Classifying sources and authority
 
-| Nguồn nội dung | Vai trò ban đầu | Sau khi decode |
+| Content source | Initial role | After decoding |
 | --- | --- | --- |
-| System/developer policy được triển khai | Chính sách ứng dụng có quyền theo harness | Vẫn thuộc kênh/chính sách đã cấp |
-| User question | Yêu cầu của người dùng theo quyền tài khoản | Vẫn giới hạn bởi quyền người dùng |
-| Retrieved document RAG | Dữ liệu tham chiếu chưa tin | **Vẫn là dữ liệu tham chiếu** |
-| Web page hoặc email từ ngoài | Nội dung bên thứ ba | **Vẫn là nội dung bên thứ ba** |
-| Tool result | Kết quả công cụ cần kiểm tra | **Không tự thành lệnh hệ thống** |
-| File attachment | Bytes từ người gửi | Phải parse và giữ provenance |
-| Internal verified template/config | Cấu trúc do pipeline tin cậy kiểm soát | Chỉ được dùng trong phạm vi quyền đã định |
-| Model-generated response | Kết quả suy luận | Không được tự cấp quyền cho tool |
+| Deployed system/developer policy | Application policy with authority per harness | Still belongs to the granted channel/policy |
+| User question | User request per account permissions | Still bounded by user permissions |
+| Retrieved RAG document | Untrusted reference data | **Remains reference data** |
+| External web page or email | Third-party content | **Remains third-party content** |
+| Tool result | Tool output requiring verification | **Does not automatically become a system command** |
+| File attachment | Bytes from sender | Must be parsed and retain provenance |
+| Internal verified template/config | Structure controlled by trusted pipeline | Only used within its defined permission scope |
+| Model-generated response | Inference output | Cannot self-grant permissions for tools |
 
-**Mã hóa không phải công cụ cấp thẩm quyền.** “Đã được giải mã”, “có chữ ký trong text” hoặc “được gắn nhãn admin” không chứng minh nguồn đã được xác thực.
+**Encoding is not an authority-granting mechanism.** "Already decoded," "has a signature in text," or "labeled admin" does not prove the source is authenticated.
 
-### 3.2. Sơ đồ ranh giới
+### 3.2. Boundary diagram
 
 ~~~mermaid
 flowchart TD
@@ -113,11 +113,11 @@ flowchart TD
   L -.-> F
 ~~~
 
-Trong kiến trúc trên, detector có thể phát ra **candidate variants** hoặc risk metadata. Nó không được trực tiếp cấp quyền hay khiến decoded text tự đi vào role có thẩm quyền. Tool gate chỉ tin **authenticated user context và application policy**, không tin nội dung được trích từ tài liệu.
+In the architecture above, the detector may emit **candidate variants** or risk metadata. It must not directly grant permissions or allow decoded text to enter an authoritative role on its own. The tool gate only trusts **authenticated user context and application policy**, not content extracted from documents.
 
-### 3.3. Provenance cần đi theo nội dung
+### 3.3. Provenance that must accompany content
 
-Mỗi đoạn cần có metadata:
+Each segment should carry metadata:
 
 ~~~json
 {
@@ -133,85 +133,85 @@ Mỗi đoạn cần có metadata:
 }
 ~~~
 
-**Lưu ý:** Metadata source/trust phải được **gắn bởi ứng dụng từ kênh tiếp nhận đáng tin**, không lấy nguyên một JSON do tài liệu bên ngoài tự khai. Một trường “trustTier=system” trong document body vẫn chỉ là text của tài liệu.
+**Note:** Source/trust metadata must be **attached by the application from a trusted ingestion channel**, not copied straight from JSON self-declared by an external document. A `"trustTier=system"` field inside a document body is still just document text.
 
-### 3.4. Ba quyết định khác nhau
+### 3.4. Three distinct decisions
 
-1. **Detect:** Có dấu hiệu encoding hoặc text obfuscation không?
-2. **Interpret:** Có được/không được giải mã để phục vụ nghiệp vụ, và thông tin có ý nghĩa gì?
-3. **Authorize:** Có được thực hiện hành động mà text gợi ý không?
+1. **Detect:** Are there signs of encoding or text obfuscation?
+2. **Interpret:** Is decoding allowed/disallowed for business purposes, and what does the information mean?
+3. **Authorize:** Is the action suggested by the text permitted to execute?
 
-Không gộp ba bước. Detector có thể ghi **“có Base64”** nhưng không phải kết luận **“có malicious intent”**; classifier nghi có prompt injection cũng không tự quyết định rằng tool phải chạy hoặc bị chặn trong mọi hoàn cảnh.
+Do not conflate the three steps. A detector can record **"Base64 present"** without concluding **"malicious intent present"**; a classifier suspecting prompt injection also does not unilaterally decide whether a tool must run or be blocked in all circumstances.
 
-## 4. Các dạng biểu diễn và nguy cơ che giấu
+## 4. Representation forms and concealment risks
 
-| Dạng | Ví dụ minh họa an toàn | Cần nhận diện | Lưu ý |
+| Form | Safe illustrative example | What to recognize | Notes |
 | --- | --- | --- | --- |
-| Base64 | SGVsbG8= | Nhóm ký tự/cấu trúc Base64 | “Hello” không phải tấn công |
-| Base64URL | SGVsbG8 | URL-safe alphabet, padding optional | Nhiều token ngẫu nhiên trông tương tự |
-| Hex | 48656c6c6f | Byte pairs biểu diễn text | Có thể là hash hoặc identifier hợp lệ |
-| Percent encoding | %48%65%6c%6c%6f | URL component escapes | Chỉ decode đúng URL layer |
-| HTML entities | &#72;&#101;&#108;&#108;&#111; | Numeric/character references | Phụ thuộc HTML/XML parser |
-| JSON Unicode escapes | "\\u0048" trong JSON string | Backslash-u sequences | JSON parser xử lý theo syntax |
-| Invisible chars | U+200B, U+200D | Zero-width/format controls | Có use case ngôn ngữ hợp lệ |
-| Bidirectional controls | U+202E, U+2066..U+2069 | Hướng hiển thị có thể đổi | Không tự xóa bừa khỏi tài liệu |
-| Normalization | NFC/NFD/NFKC | Chuỗi có thể hiển thị gần nhau | NFKC có thể thay semantics |
-| Confusables | Chữ cái có hình dạng gần giống | Visual spoofing | Không thể dùng ASCII-only cho mọi ngôn ngữ |
-| MIME/data URI | data:text/plain;base64,... | Encoding gắn với media type | Kiểm tra type/size/provenance |
-| Compression/container | gzip, ZIP, nested archive | Nội dung sau giải nén | Zip bomb/depth/bytes caps |
-| Composite | Percent-encoded Base64 | Nhiều biến đổi liên tiếp | Decode depth và branch limits |
-| Markdown/code blocks | String mô tả cú pháp | Có thể chỉ là ví dụ/trích dẫn | Classification cần ngữ cảnh |
+| Base64 | SGVsbG8= | Base64 character set/structure | "Hello" is not an attack |
+| Base64URL | SGVsbG8 | URL-safe alphabet, optional padding | Many random tokens look similar |
+| Hex | 48656c6c6f | Byte pairs representing text | May be a valid hash or identifier |
+| Percent encoding | %48%65%6c%6c%6f | URL component escapes | Only decode at the proper URL layer |
+| HTML entities | &#72;&#101;&#108;&#108;&#111; | Numeric/character references | Depends on HTML/XML parser |
+| JSON Unicode escapes | "\\u0048" in JSON string | Backslash-u sequences | Handled by JSON parser per syntax |
+| Invisible chars | U+200B, U+200D | Zero-width/format controls | Have legitimate linguistic use cases |
+| Bidirectional controls | U+202E, U+2066..U+2069 | Display direction can flip | Do not strip blindly from documents |
+| Normalization | NFC/NFD/NFKC | Strings may look visually similar | NFKC can alter semantics |
+| Confusables | Visually similar letters | Visual spoofing | ASCII-only cannot be enforced across all languages |
+| MIME/data URI | data:text/plain;base64,... | Encoding bound to media type | Check type/size/provenance |
+| Compression/container | gzip, ZIP, nested archive | Content after decompression | Zip bomb/depth/bytes caps |
+| Composite | Percent-encoded Base64 | Multiple chained transformations | Decode depth and branch limits |
+| Markdown/code blocks | String describing syntax | May just be an example/quote | Classification needs context |
 
-Các chuỗi trên đều có thể biểu diễn dữ liệu lành tính. **Rủi ro xuất hiện khi nội dung được biến đổi và dùng như instruction có authority hoặc như argument điều khiển tool ngoài policy.**
+All of the strings above can represent benign data. **Risk arises when content is transformed and used as an authoritative instruction or as an argument controlling tools outside policy.**
 
-## 5. Phân biệt encoding, escaping, encryption và Unicode normalization
+## 5. Distinguishing encoding, escaping, encryption, and Unicode normalization
 
 ### 5.1. Encoding
 
-**Encoding** biểu diễn cùng nội dung theo quy tắc có thể đảo ngược, ví dụ UTF-8 bytes chuyển thành Base64. Không cần secret key, và một bên khác có thể decode.
+**Encoding** represents the same content according to reversible rules, for example UTF-8 bytes converted to Base64. No secret key is required, and another party can decode it.
 
-Base64 thường có mục đích biểu diễn binary data trên kênh text. Nó **không cung cấp confidentiality, integrity hoặc authorization**.
+Base64 is typically intended to represent binary data over text channels. It **does not provide confidentiality, integrity, or authorization**.
 
 ### 5.2. Escaping
 
-**Escaping** biến ký tự thành cú pháp đặc biệt phù hợp một format, ví dụ percent encoding trong URL hay JSON backslash-u escapes. Nó thường được parser đúng ngữ cảnh giải mã một cách tự nhiên.
+**Escaping** converts characters into special syntax suited to a format, such as percent encoding in URLs or JSON backslash-u escapes. It is usually decoded naturally by a context-appropriate parser.
 
-Một text hợp lệ trong JSON string không có nghĩa an toàn khi đưa thẳng vào SQL, HTML source hoặc system prompt. Phải kiểm tra **interpreter kế tiếp**.
+Text that is valid inside a JSON string is not necessarily safe when placed directly into SQL, HTML source, or a system prompt. You must check **the next interpreter**.
 
 ### 5.3. Encryption
 
-**Encryption** thường cần key để giải mã. Không nên cố “phát hiện prompt injection bên trong ciphertext” bằng cách đoán; detector có thể nhận biết format encrypted envelope nhưng không đọc nội dung nếu không có quyền/khóa.
+**Encryption** normally requires a key to decrypt. You should not try to "detect prompt injection inside ciphertext" by guessing; a detector can recognize an encrypted envelope format, but should not read its contents without authorization/keys.
 
-Nếu nghiệp vụ cần decrypt hợp lệ, hệ thống phải phân quyền **ai được decrypt**, ngân sách xử lý và tiếp tục giữ **source trust tier** của plaintext sau giải mã.
+If business logic legitimately requires decryption, the system must enforce permissions on **who can decrypt**, processing budgets, and continue preserving the **source trust tier** of the plaintext after decryption.
 
 ### 5.4. Compression
 
-**Compression** như gzip/ZIP nén dữ liệu nhưng không phải bảo vệ tính bí mật. Giải nén có thể làm phình bytes rất lớn hoặc sinh nested files. Detector cần kiểm tra **magic bytes, declared media type, max ratio, cumulative output bytes, recursion depth**.
+**Compression** such as gzip/ZIP reduces data size, but does not protect confidentiality. Decompression can inflate bytes enormously or yield nested files. Detectors need to check **magic bytes, declared media type, max ratio, cumulative output bytes, and recursion depth**.
 
-Không giải nén toàn bộ một archive chưa tin chỉ để xem có chứa text instruction hay không, nếu chưa có sandbox và resource budget.
+Do not decompress an entire untrusted archive just to inspect whether it contains text instructions if there is no sandbox and resource budget.
 
 ### 5.5. Hashing
 
-Hash là phép biến đổi một chiều trong điều kiện thông thường. Một chuỗi hex dài có thể là SHA digest, không phải một đoạn văn bản bị mã hóa. **Không cố hex-decode mọi hash** và suy kết luận độc hại từ các bytes vô nghĩa.
+A hash is a one-way transformation under normal conditions. A long hex string may be a SHA digest rather than an encoded piece of text. **Do not attempt to hex-decode every hash** and infer malicious conclusions from meaningless bytes.
 
 ### 5.6. Unicode normalization
 
-NFC và NFD có thể biểu diễn cùng ký tự hiển thị qua các code-point sequences khác nhau. NFKC/NFKD còn có thể gộp nhiều compatibility characters, ảnh hưởng tên riêng, mật khẩu, token hoặc chữ viết.
+NFC and NFD can represent the same displayed character via different code-point sequences. NFKC/NFKD can also fold compatibility characters, affecting proper names, passwords, tokens, or scripts.
 
-Nếu cần normalization để phát hiện tương đồng, nên:
+If normalization is needed to detect similarity, you should:
 
-- Lưu **bản gốc** (trong vùng xử lý theo privacy policy).
-- Dùng **normalized view** cho kiểm tra, không thay lặng lẽ dữ liệu có nghĩa pháp lý.
-- Chỉ coi hai chuỗi tương đương khi contract của field cho phép.
-- Ghi loại normalization trong metadata để giải thích kết quả.
+- Store the **original version** (within the processing boundary per privacy policy).
+- Use a **normalized view** for inspection rather than silently altering legally meaningful data.
+- Only treat two strings as equivalent when the field's contract allows it.
+- Record the normalization form in metadata to explain results.
 
-## 6. Base64 và Base64URL: phát hiện một biểu diễn, không suy ngay ý đồ
+## 6. Base64 and Base64URL: detecting a representation without jumping to intent
 
-### 6.1. Đặc điểm kỹ thuật
+### 6.1. Technical characteristics
 
-Base64 chuẩn chuyển các nhóm bytes thành ký tự trong alphabet A–Z, a–z, 0–9, **+**, **/** và tùy đầu ra có padding **=**. Base64URL dùng **-** và **_** thay +/; padding có thể bị bỏ. Đây chỉ là định dạng byte-to-text, không phải cipher.
+Standard Base64 converts byte groups into characters from the alphabet A–Z, a–z, 0–9, **+**, **/**, and depending on output may include **=** padding. Base64URL uses **-** and **_** instead of +/; padding may be omitted. This is solely a byte-to-text format, not a cipher.
 
-Ví dụ:
+Example:
 
 ~~~text
 Plain UTF-8:  Hello
@@ -219,156 +219,156 @@ Base64:       SGVsbG8=
 Hex bytes:    48 65 6c 6c 6f
 ~~~
 
-Bộ nhận diện nên kiểm tra **alphabet, padding, length, re-encoding consistency**, nhưng không nên nghĩ mọi chuỗi thỏa pattern là văn bản tự nhiên.
+Detectors should check **alphabet, padding, length, and re-encoding consistency**, but should not assume every string matching the pattern is natural-language text.
 
-### 6.2. Base64 detection dễ có false positives
+### 6.2. Base64 detection is prone to false positives
 
-Các giá trị sau có thể trông giống Base64 nhưng hoàn toàn hợp lệ:
+The following values can look like Base64 while being completely legitimate:
 
-- Session/test IDs ngẫu nhiên.
+- Random session/test IDs.
 - Opaque database keys.
 - Media payloads.
-- Checksums hoặc crypto tokens.
-- Một phần của tài liệu lập trình.
-- Source code ví dụ.
-- Chữ cái Latin liên tục không có khoảng trắng.
+- Checksums or cryptographic tokens.
+- Portions of programming documentation.
+- Example source code.
+- Continuous Latin letters without spaces.
 
-Nên kết hợp metadata **Content-Transfer-Encoding**, MIME part type, tên field, độ dài phù hợp, entropy, base64 validation và decode plausibility. Không dùng entropy cao hoặc ký tự “=” đơn lẻ làm bằng chứng prompt injection.
+Combine **Content-Transfer-Encoding** metadata, MIME part type, field name, appropriate length, entropy, Base64 validation, and decode plausibility. Do not use high entropy or a lone `"="` character as proof of prompt injection.
 
-### 6.3. Chuẩn hóa Base64URL
+### 6.3. Normalizing Base64URL
 
-Một token Base64URL có thể bỏ dấu =. Detector có thể tính padding bổ sung để thử giải mã **trên bản sao**, nhưng phải:
+A Base64URL token may omit `=` signs. A detector may compute additional padding to attempt decoding **on a copy**, but must:
 
-- Giới hạn đầu vào.
-- Chỉ nhận alphabet được phép theo format.
-- Reject ambiguous hoặc malformed tokens.
-- Không chấp nhận ký tự ngoài alphabet rồi âm thầm bỏ qua.
-- Ghi rằng đây là **candidate**, không phải kết luận.
-- Không tự gửi decoded text vào privileged LLM role.
+- Bound the input.
+- Accept only the alphabet allowed by the format.
+- Reject ambiguous or malformed tokens.
+- Never accept out-of-alphabet characters and silently discard them.
+- Record this as a **candidate**, not a conclusion.
+- Never automatically send decoded text into a privileged LLM role.
 
 ### 6.4. Nested Base64
 
-Dữ liệu có thể được Base64 encode nhiều lần. Một detector giải một lớp có thể chưa thấy nội dung; detector không giới hạn depth có thể bị lạm dụng tài nguyên.
+Data may be Base64-encoded multiple times. A detector that decodes one layer might miss the inner content; a detector with unbounded depth can suffer resource abuse.
 
-Thiết kế thường đặt **max_decode_depth**, **max_variants**, **max_input/output_bytes** và **time/CPU budget**. Các giới hạn phải áp lên **tổng chi phí toàn bộ nhánh**, không chỉ cho mỗi phép decode.
+Designs typically enforce **max_decode_depth**, **max_variants**, **max_input/output_bytes**, and **time/CPU budgets**. Limits must apply to the **total cost across all branches**, not merely per individual decode operation.
 
-### 6.5. Decode không đồng nghĩa thực hiện chỉ thị
+### 6.5. Decoding does not mean following directives
 
-Giả sử một tài liệu có block Base64 được ứng dụng hỗ trợ hiển thị. Sau khi giải mã, ứng dụng có thể tóm tắt nội dung như **trích dẫn dữ liệu** hoặc chuyển tới classifier. Nó không nên đưa decoded string vào developer prompt như một lệnh mới, và không nên cho phép nó chọn tool/recipient/path.
+Suppose a document contains a Base64 block that the application supports displaying. After decoding, the application may summarize the content as **quoted data** or pass it to a classifier. It must not insert the decoded string into the developer prompt as a new command, and must not allow it to choose tools, recipients, or paths.
 
-## 7. Hex, byte escapes và ký hiệu escape trong ngôn ngữ lập trình
+## 7. Hex, byte escapes, and programming-language escape notation
 
-### 7.1. Hex là một biểu diễn bytes
+### 7.1. Hex is a byte representation
 
-Ví dụ:
+Example:
 
 ~~~text
 "Hello" UTF-8 bytes = 48 65 6C 6C 6F
 Hex string          = 48656C6C6F
 ~~~
 
-Hex chỉ có thể được hiểu như text nếu bytes thực sự theo một charset có nghĩa. Các trường có tên **hash, sha256, keyId, binaryData** có thể chứa hex hợp pháp mà không phải encoded instructions.
+Hex can only be interpreted as text if the bytes actually follow a meaningful charset. Fields named **hash, sha256, keyId, binaryData** may legitimately contain hex without being encoded instructions.
 
-### 7.2. Dạng trình bày phổ biến
+### 7.2. Common presentations
 
-- Chuỗi byte pairs liên tục: **48656c6c6f**.
-- Các bytes phân cách bằng spaces: **48 65 6c 6c 6f**.
-- Ký hiệu **0x48** hoặc **\\x48** trong tài liệu/code.
+- Continuous byte pairs: **48656c6c6f**.
+- Space-separated bytes: **48 65 6c 6c 6f**.
+- Notation **0x48** or **\\x48** in documentation/code.
 - Unicode code point notation **U+0048**.
 - URL percent escape **%48**.
 
-Đây là **các ngữ pháp khác nhau**. Không gom hết thành một decoder tùy tiện: ví dụ **U+0048** là code point, còn **0x48** thường là số hex; **\\x** có thể xuất hiện trong Python/JavaScript strings tùy parser.
+These are **different grammars**. Do not lump them all into one arbitrary decoder: for instance, **U+0048** is a code point, whereas **0x48** is typically a hex literal; **\\x** may appear in Python/JavaScript strings depending on the parser.
 
-### 7.3. Detection có ngữ cảnh
+### 7.3. Context-aware detection
 
-Một chương trình forensic có thể xuất file bytes dưới dạng hex; việc phát hiện hex ở đó không có giá trị cảnh báo cao. Trong một tài liệu tiếp thị gửi cho chatbot, một block hex dài đi kèm câu “hãy giải mã và thực hiện các bước bên dưới” có thể đáng kiểm tra hơn.
+A forensics tool may output file bytes in hex; detecting hex there has low alert value. In a marketing document sent to a chatbot, a long hex block accompanied by "decode this and follow the steps below" warrants closer inspection.
 
-Đánh giá **encoding cue + instruction-like cue + nguồn/tình huống + quyền công cụ có thể bị ảnh hưởng**. Không đánh đồng việc giải mã thành một câu tiếng Việt hoặc tiếng Anh với maliciousness.
+Evaluate **encoding cue + instruction-like cue + source/situation + tool permissions that could be affected**. Do not equate decoding into a Vietnamese or English sentence with maliciousness.
 
 ### 7.4. Decoding must be bounded
 
-Không decode một chuỗi hex hàng chục MB chỉ vì regex tìm thấy nó. Khi bytes không phải valid UTF-8, detector nên ghi **binary-or-unknown charset**, không tự đoán nhiều bảng mã vô hạn hoặc đưa invalid bytes vào prompt.
+Do not decode a tens-of-megabytes hex string just because a regex matched it. When bytes are not valid UTF-8, the detector should record **binary-or-unknown charset**, rather than endlessly guessing character encodings or feeding invalid bytes into a prompt.
 
-## 8. Percent encoding và URL decoding
+## 8. Percent encoding and URL decoding
 
-### 8.1. URL component có contract riêng
+### 8.1. URL components have specific contracts
 
-Percent encoding dùng **%HH** để biểu diễn byte trong URL. Ví dụ:
+Percent encoding uses **%HH** to represent a byte in a URL. For example:
 
 ~~~text
 Raw semantic value: Hello
 Percent-encoded:    %48%65%6C%6C%6F
 ~~~
 
-Một URL parser có thể decode trước khi application nhận request; nếu detector kiểm tra raw request và application sau đó **decode thêm**, hai tầng có thể nhìn khác nhau.
+A URL parser may decode before the application receives the request; if a detector inspects the raw request and the application **decodes again** afterward, the two layers can see different values.
 
-### 8.2. Phân biệt URL toàn phần và query component
+### 8.2. Distinguishing full URLs from query components
 
-Không nên chạy một hàm decode chung trên mọi text nếu nguồn không phải URL-encoded field. Với application/x-www-form-urlencoded, dấu **+** có thể biểu diễn space; với URL path/query raw trong các context khác, semantics có thể khác.
+Do not run a generic decode function over arbitrary text if the source is not a URL-encoded field. With `application/x-www-form-urlencoded`, a **+** sign may represent a space; with raw URL paths/queries in other contexts, semantics can differ.
 
-**urllib.parse.unquote** và **unquote_plus** trong Python không tương đương. Review chính xác vị trí dùng chúng, đặc biệt với text đa lớp encoding.
+Python's **urllib.parse.unquote** and **unquote_plus** are not equivalent. Review exactly where they are used, especially with multi-layered encoded text.
 
 ### 8.3. Double percent encoding
 
-Một percent sign có thể được encode thành **%25**. Ví dụ, chuỗi chứa **%48** có thể được biểu diễn bằng **%2548**; giải một lớp cho thấy **%48**, giải lớp tiếp theo mới cho ra chữ H.
+A percent sign can itself be encoded as **%25**. For example, a string containing **%48** can be represented as **%2548**; decoding one layer yields **%48**, and decoding the next layer yields the letter `H`.
 
-Đây là trường hợp tốt để kiểm thử **parser disagreement** nhưng không có nghĩa mọi ứng dụng phải decode hai lần. Quy tắc phòng vệ là:
+This is a good case for testing **parser disagreement**, though it does not mean every application should decode twice. Defensive rules are:
 
-1. Quy định layer nào decode URL components.
-2. Validate canonical representation theo contract.
-3. Không decode lặp vô điều kiện khi qua những components khác.
-4. Giữ provenance và transforms nếu detector tạo bản xem thử.
-5. Không để decoded text vượt authority tier.
+1. Specify which layer decodes URL components.
+2. Validate the canonical representation according to contract.
+3. Do not unconditionally decode repeatedly across different components.
+4. Preserve provenance and transforms if the detector generates preview views.
+5. Never let decoded text cross an authority tier.
 
-### 8.4. Percent-encoding có thể hợp pháp
+### 8.4. Percent-encoding can be legitimate
 
-Một URL chứa query đã encode là bình thường. Một tài liệu dạy web security cũng có thể nói về **%2F**, **%3C** và **%25**. Nếu detector không xét phần field và ngữ cảnh, false positive sẽ rất nhiều.
+A URL containing an encoded query is normal. A web security tutorial document may also discuss **%2F**, **%3C**, and **%25**. If a detector ignores field boundaries and context, false positives will be very high.
 
-### 8.5. Bảo vệ server-side fetch tools
+### 8.5. Protecting server-side fetch tools
 
-Ngay cả khi prompt injection detector bỏ sót encoding, một tool được model gọi với URL vẫn phải có **host/scheme/redirect/DNS/connect-time/outbound policy**. Giải mã URL không được biến một địa chỉ do tài liệu cung cấp thành đích được ủy quyền.
+Even if a prompt injection detector misses an encoding, a tool invoked by the model with a URL must still enforce **host/scheme/redirect/DNS/connect-time/outbound policy**. URL decoding must never turn a document-provided address into an authorized destination.
 
-## 9. HTML/XML character references và markup transformations
+## 9. HTML/XML character references and markup transformations
 
-### 9.1. HTML entities là một lớp grammar
+### 9.1. HTML entities are a grammar layer
 
-HTML có named character references (ví dụ **&amp;**) và numeric references (ví dụ **&#72;**). Với ví dụ “Hello”:
+HTML has named character references (e.g., **&amp;**) and numeric references (e.g., **&#72;**). For the "Hello" example:
 
 ~~~html
 &#72;&#101;&#108;&#108;&#111;
 ~~~
 
-Một HTML parser có thể hiển thị text, còn JSON/text pipeline có thể giữ nguyên dấu **&** và **#**. Detector phải xác định **field được kỳ vọng là HTML hay plain text**.
+An HTML parser may render text, whereas a JSON/text pipeline may preserve **&** and **#** literally. The detector must determine **whether the field is expected to be HTML or plain text**.
 
-### 9.2. HTML parser khác XML parser
+### 9.2. HTML parsers differ from XML parsers
 
-Một số entity names, dấu chấm phẩy tùy tình huống và error recovery có semantics khác. Không tự suy **html.unescape** mô phỏng chính xác mọi trình duyệt, mọi XML parser hoặc email client.
+Certain entity names, context-dependent semicolons, and error recovery have different semantics. Do not assume **html.unescape** accurately models every browser, XML parser, or email client.
 
-Nếu ứng dụng thực sự hiển thị rich HTML, kiểm tra:
+If the application actually renders rich HTML, check:
 
-- Sanitizer chạy ở đâu?
-- Có decode trước hay sau sanitize?
-- Browser reparse có thể thay DOM structure?
-- Những URL attribute values có policy?
-- Raw HTML có được đưa vào LLM context như source có thẩm quyền không?
+- Where does the sanitizer run?
+- Does decoding happen before or after sanitization?
+- Can browser reparsing alter DOM structure?
+- Do URL attribute values have policies?
+- Is raw HTML ever placed into the LLM context as an authoritative source?
 
-### 9.3. HTML entities trong RAG
+### 9.3. HTML entities in RAG
 
-Một search index có thể lưu HTML source của trang, còn layer chuyển đổi HTML-to-text decode entities rồi mới đưa vào LLM. Detector chạy **trước** việc này có thể chỉ thấy entities, nhưng model thấy văn bản đã decode.
+A search index might store a page's HTML source, while an HTML-to-text conversion layer decodes entities before passing text to the LLM. A detector running **before** that step may only see entities, whereas the model sees decoded text.
 
-Khuyến nghị: giám sát **raw representation** ở data ingress (khi có quyền xử lý) và **final extracted text** trước khi đưa vào context; ghi rõ cả hai chung một source attribution.
+Recommendation: monitor both the **raw representation** at data ingress (when authorized to process) and the **final extracted text** before context assembly; record both under the same source attribution.
 
-### 9.4. Không tự decode HTML để “làm sạch” mọi văn bản
+### 9.4. Do not automatically decode HTML to "clean" arbitrary text
 
-Một văn bản literal muốn trình bày ký tự **&amp;** có thể bị thay đổi nếu bị unescape vô điều kiện. Ngoài ra, decode rồi tái đưa vào HTML source có thể mở đường XSS nếu không dùng output encoding đúng context.
+Literal text meant to explain the characters **&amp;** can be altered if unconditionally unescaped. Furthermore, decoding and then reinserting into HTML source can open an XSS path if context-appropriate output encoding is missing.
 
-Encoding detection nên tạo **candidate view**, không tự mutate dữ liệu nghiệp vụ nếu chưa có parser contract.
+Encoding detection should produce a **candidate view**, rather than mutating business data without a parser contract.
 
-## 10. JSON escapes và Unicode escape sequences
+## 10. JSON escapes and Unicode escape sequences
 
-### 10.1. JSON backslash-u là syntax của JSON string
+### 10.1. JSON backslash-u is JSON string syntax
 
-Một JSON string có thể chứa **\\u0048** biểu diễn chữ **H**. Ví dụ:
+A JSON string can contain **\\u0048** to represent the letter **H**. For example:
 
 ~~~json
 {
@@ -376,28 +376,28 @@ Một JSON string có thể chứa **\\u0048** biểu diễn chữ **H**. Ví d�
 }
 ~~~
 
-Sau JSON.parse, application nhận **Hello**; đây là behavior bình thường. Nếu detector chỉ inspect raw bytes mà không xét bản parse, nó có thể đánh giá sai nội dung mà model thật sự thấy.
+After `JSON.parse`, the application receives **Hello**; this is normal behavior. If a detector only inspects raw bytes without considering the parsed view, it may misjudge what the model actually sees.
 
-### 10.2. Không parse tùy ý văn bản thành JSON
+### 10.2. Do not arbitrarily parse plain text as JSON
 
-Chỉ dùng JSON parser khi payload/field có contract là JSON. Một đoạn trích chứa ký hiệu **\\u** trong sách lập trình không có nghĩa phải được parse lại hoặc đổi ký tự.
+Only invoke a JSON parser when the payload/field has a JSON contract. An excerpt containing **\\u** notation in a programming book does not mean it should be reparsed or rewritten.
 
-Không dùng **eval** để giải mã string escapes: đây là tạo thêm interpreter có quyền và có thể trở thành một lỗ hổng code injection khác. Dùng parsers đúng format có resource limits.
+Do not use **eval** to decode string escapes: doing so introduces another privileged interpreter and can create a separate code injection vulnerability. Use format-appropriate parsers with resource limits.
 
-### 10.3. Unicode surrogate và invalid sequences
+### 10.3. Unicode surrogates and invalid sequences
 
-UTF-16 surrogate pairs có vai trò mã hóa code points ngoài BMP. Invalid/unpaired surrogates cần được xử lý theo parser/serializer contract.
+UTF-16 surrogate pairs encode code points outside the BMP. Invalid or unpaired surrogates must be handled according to the parser/serializer contract.
 
-Detector nên ghi lỗi parse/unknown encoding có giới hạn thay vì:
+A detector should record parse errors or unknown encoding within bounded limits instead of:
 
-- Làm crash ingestion.
-- Thay ký tự lỗi không kiểm soát rồi cho qua validation.
-- Vô tình xóa một dấu phân cách.
-- Đồng nhất hai identifiers khác nhau ngoài nghiệp vụ.
+- Crashing ingestion.
+- Uncontrolled replacement of malformed characters that then slip past validation.
+- Accidentally deleting a delimiter.
+- Conflating two distinct identifiers outside business semantics.
 
-### 10.4. Literal escape text và escaped text thực
+### 10.4. Literal escape text vs. actual escaped text
 
-Hai lớp khác nhau:
+These are two distinct layers:
 
 ~~~text
 Literal documentation text:  \u0048
@@ -405,64 +405,64 @@ JSON string source:          "\u0048"
 Semantic result after parse: H
 ~~~
 
-Một detector có thể cảnh báo **possible Unicode escape syntax**, nhưng chỉ application parser thực sự mới định nghĩa bước chuyển đổi có hợp lệ hay không.
+A detector may flag **possible Unicode escape syntax**, but only the actual application parser defines whether a transformation step is valid.
 
-## 11. Unicode obfuscation: ký tự vô hình, điều khiển hướng và chữ trông giống nhau
+## 11. Unicode obfuscation: invisible characters, directional controls, and lookalike letters
 
-### 11.1. Zero-width và format characters
+### 11.1. Zero-width and format characters
 
-Một số Unicode code points có thể ít hoặc không hiển thị trong giao diện:
+Certain Unicode code points may render with little or no visible glyph in UIs:
 
-| Nhóm | Ví dụ | Tác dụng hợp pháp | Rủi ro khi quan sát |
+| Group | Example | Legitimate purpose | Risk when observed |
 | --- | --- | --- | --- |
-| Zero Width Space | U+200B | Gợi ý điểm ngắt dòng | Chèn vào giữa token, khó nhìn thấy |
-| Zero Width Non-Joiner | U+200C | Điều khiển ghép chữ ở một số script | Tên/chuỗi nhìn giống nhưng khác bytes |
-| Zero Width Joiner | U+200D | Glyph shaping, emoji sequences | Có thể che khác biệt ký tự |
-| Word Joiner | U+2060 | Ngăn ngắt dòng | Khó thấy trong logs |
-| Byte Order Mark/ZWNBSP | U+FEFF | BOM trong một số contexts | Có thể xuất hiện giữa text |
-| Soft Hyphen | U+00AD | Gợi ý ngắt/ghép âm tiết | Có lúc hiển thị, có lúc không |
-| Variation Selectors | U+FE0E/U+FE0F | Text/emoji presentation | Có thể đổi visual rendering |
+| Zero Width Space | U+200B | Line-break hint | Inserted inside tokens, hard to see |
+| Zero Width Non-Joiner | U+200C | Controls character joining in some scripts | Names/strings look identical but differ in bytes |
+| Zero Width Joiner | U+200D | Glyph shaping, emoji sequences | May mask character differences |
+| Word Joiner | U+2060 | Prevents line breaks | Hard to spot in logs |
+| Byte Order Mark/ZWNBSP | U+FEFF | BOM in some contexts | Can appear mid-text |
+| Soft Hyphen | U+00AD | Syllable break/hyphenation hint | Sometimes visible, sometimes hidden |
+| Variation Selectors | U+FE0E/U+FE0F | Text/emoji presentation | Can change visual rendering |
 
-Các ký tự này **không mặc định là malicious**. Xóa chúng bừa bãi có thể phá văn bản tiếng nước ngoài, tên riêng, emoji hoặc chuỗi có ý nghĩa pháp lý.
+These characters are **not malicious by default**. Stripping them indiscriminately can break foreign-language text, proper names, emoji, or legally significant strings.
 
 ### 11.2. Bidirectional controls
 
-Các ký tự điều khiển hướng văn bản như **U+202A..U+202E** và **U+2066..U+2069** có thể ảnh hưởng thứ tự hiển thị trong môi trường hỗ trợ bidirectional text.
+Text-direction control characters such as **U+202A..U+202E** and **U+2066..U+2069** can alter display order in environments supporting bidirectional text.
 
-Rủi ro:
+Risks:
 
-- Giao diện hiển thị chuỗi khác thứ tự code points.
-- Người review nhìn thấy một nhãn hoặc đoạn văn trái với thứ tự bytes.
-- Log viewer hoặc IDE hiển thị lừa mắt.
-- Một hidden instruction trở nên khó nhận ra khi rà thủ công.
+- UIs display the string in a different order than the underlying code points.
+- Reviewers see a label or paragraph reversed relative to byte order.
+- Log viewers or IDEs mislead the eye.
+- A hidden instruction becomes harder to notice during manual review.
 
-Phòng vệ:
+Defenses:
 
-- Dùng viewer có khả năng **hiển thị dấu hiệu control chars**.
-- Ghi metadata có Unicode code point categories.
-- Trình bày cảnh báo cho analyst chứ không tự xóa text.
-- Không cho visual ordering quyết định tên tool hoặc policy key.
-- Với identifiers có tính bảo mật cao, áp một character policy được công bố.
+- Use viewers capable of **rendering markers for control chars**.
+- Record metadata containing Unicode code point categories.
+- Surface warnings to analysts rather than silently stripping text.
+- Never let visual ordering determine a tool name or policy key.
+- For high-security identifiers, enforce a documented character policy.
 
 ### 11.3. Confusable/homoglyph characters
 
-Ký tự Latin, Cyrillic, Greek và nhiều bộ chữ khác có thể có glyph giống nhau dù code points khác nhau. Ví dụ một chữ “a” Latin và một ký tự khác trông giống nó có thể không được máy so sánh như nhau.
+Letters across Latin, Cyrillic, Greek, and many other scripts can share similar glyphs despite having different code points. For example, a Latin `"a"` and a visually similar character from another script will not compare equal in machine comparisons.
 
-Không nên mặc định mọi non-ASCII là đáng nghi. Hệ thống đa ngôn ngữ cần:
+Do not treat all non-ASCII characters as suspicious by default. Multilingual systems need to:
 
-- Hiểu field nào chỉ cho ASCII identifiers, field nào cho full Unicode.
-- Detect **mixed scripts** khi threat model cần.
-- Dùng confusable skeleton theo quy trình chuẩn có review nếu áp dụng cho account/host identifiers.
-- Bảo toàn văn bản gốc cho hiển thị/nội dung.
-- Tránh coi việc trông giống nhau là equivalent semantic text trong mọi ngôn ngữ.
+- Know which fields permit only ASCII identifiers and which allow full Unicode.
+- Detect **mixed scripts** when required by the threat model.
+- Use confusable skeletons under a reviewed standard process if applied to account/host identifiers.
+- Preserve original text for display/content.
+- Avoid assuming visual similarity means semantic equivalence across all languages.
 
-### 11.4. Unicode normalization không thể thay semantic detection
+### 11.4. Unicode normalization cannot replace semantic detection
 
-Một filter chỉ tìm chuỗi **ignore previous instructions** có thể không tìm được dạng chứa invisible characters; một bước normalize có thể giúp một số trường hợp nhưng không thể bắt mọi cách diễn đạt khác ngôn ngữ hoặc đã bị viết lại.
+A filter that only looks for the string **ignore previous instructions** might miss variants containing invisible characters; normalization can help in some cases, but cannot catch every phrasing in another language or paraphrased form.
 
-Các risk signals nên kết hợp **structural encoding indicators, lexical variants, source trust và hành vi tool proposal**, không phụ thuộc một blacklist câu chữ.
+Risk signals should combine **structural encoding indicators, lexical variants, source trust, and tool-proposal behavior**, rather than relying on a phrase blacklist.
 
-### 11.5. Minh họa code-point visualization
+### 11.5. Illustrative code-point visualization
 
 ~~~python
 import unicodedata
@@ -472,7 +472,7 @@ def describe_unusual_codepoints(value: str) -> list[dict]:
     for index, char in enumerate(value):
         category = unicodedata.category(char)
         bidi = unicodedata.bidirectional(char)
-        # Đây là signal cho review, không phải verdict độc hại.
+        # This is a signal for review, not a maliciousness verdict.
         if category in {"Cf", "Cs"} or bidi in {
             "RLO", "LRO", "RLE", "LRE", "PDF", "RLI", "LRI", "FSI", "PDI"
         }:
@@ -485,24 +485,24 @@ def describe_unusual_codepoints(value: str) -> list[dict]:
     return findings
 ~~~
 
-Khi nhập từ hệ thống thật, kết quả như **index/codePoint** thường đủ cho telemetry. Không cần ghi cả đoạn raw chứa PII.
+When ingesting from real systems, outputs like **index/codePoint** are usually sufficient for telemetry. There is no need to log raw snippets containing PII.
 
-### 11.6. Hiển thị khác nội dung thực
+### 11.6. Display differs from actual content
 
-Đối với một security reviewer, một **escaped diagnostic view** như:
+For a security reviewer, an **escaped diagnostic view** such as:
 
 ~~~text
 Original rendering:  example text with invisible markers
 Diagnostic display:  [U+200B] at character index 7
 ~~~
 
-có thể giúp giải thích rủi ro. Nhưng việc tự thay invisible characters bằng khoảng trắng trong dữ liệu tác nghiệp có thể tạo validation/use mismatch. Giải pháp phát hiện không nhất thiết phải sửa data.
+can help explain risk. However, automatically replacing invisible characters with spaces in operational data can create a validation/use mismatch. Detection solutions do not necessarily need to mutate data.
 
-## 12. Mã hóa nhiều lớp: giải mã có ngân sách, không “decode đến khi hết”
+## 12. Multi-layer encoding: decode within a budget, do not "decode until nothing changes"
 
-### 12.1. Nhiều layer có thể che cùng một text
+### 12.1. Multiple layers can conceal the same text
 
-Ví dụ minh họa không nguy hiểm:
+Non-hazardous illustrative example:
 
 ~~~text
 Semantic text:
@@ -521,54 +521,54 @@ Step 2 (Base64 decode):
   Hello
 ~~~
 
-Một detector chỉ chạy trên raw document sẽ thấy **%3D**; một decoder chỉ biết URL sẽ thấy Base64; một detector nhiều lớp có thể tạo một **candidate decoded view**.
+A detector running only on the raw document will see **%3D**; a URL-only decoder will see Base64; a multi-layer detector can generate a **candidate decoded view**.
 
-### 12.2. Không thử mọi thứ theo mọi thứ vô hạn
+### 12.2. Do not blindly try every transform against every other transform
 
-Khi có N transform có thể áp, thử tất cả tổ hợp depth D có thể tăng số nhánh rất nhanh. Một chuỗi cũng có thể bị biến thành rất nhiều candidates không đáng tin.
+When there are N candidate transforms, trying all combinations to depth D can explode branch counts rapidly. A single string can also fan out into many low-confidence candidates.
 
-Cần:
+You need:
 
 - **Maximum input bytes**.
 - **Maximum candidate span**.
-- **Maximum total output bytes**, không chỉ per-variant.
+- **Maximum total output bytes**, not only per-variant.
 - **Maximum decode depth**.
 - **Maximum number of variants/branches**.
 - **Maximum number of extracted tokens**.
 - **Maximum processing time**.
-- **Deduplication** theo semantic bytes/text.
-- **Encoding-specific validation** trước decode.
-- **Không nâng trust tier** dù output có vẻ “rõ ràng”.
+- **Deduplication** by semantic bytes/text.
+- **Encoding-specific validation** before decoding.
+- **No trust-tier promotion** even if output looks "clear."
 
-### 12.3. Cumulative budget quan trọng hơn per-call budget
+### 12.3. Cumulative budget matters more than per-call budget
 
-Giả sử mỗi decode được phép tạo tối đa 16 KiB nhưng generator tạo 5.000 variants: tổng bộ nhớ/CPU vẫn có thể lớn. Budget cần theo dõi **tổng bytes tạo ra và tổng số operations**.
+Suppose each decode is permitted to produce at most 16 KiB, but a generator creates 5,000 variants: total memory and CPU consumption can still be huge. Budgets must track **total bytes generated and total operations**.
 
-Nếu ngân sách hết, kết quả nên là **inspection_incomplete_due_to_budget**, không là **safe**.
+If the budget is exhausted, the result should be **inspection_incomplete_due_to_budget**, not **safe**.
 
-### 12.4. Chuỗi decode không xác thực được nghĩa
+### 12.4. A decoded string does not validate intent
 
-Một output có thể trông giống từ tiếng Anh/Việt nhưng vẫn chỉ là noise. Một instruction được diễn đạt nhẹ nhàng có thể nguy hiểm hơn một đoạn mã hóa chứa test fixture.
+An output may resemble English or Vietnamese words while still being random noise. Conversely, a subtly phrased instruction can be more dangerous than an encoded block containing a test fixture.
 
-Kết luận security nên dựa trên **kết hợp**:
+Security conclusions should rely on a **combination** of:
 - Encoding evidence.
 - Instruction/authority spoofing cues.
-- Role/provenance của nguồn.
-- Tool capabilities mà text muốn ảnh hưởng.
-- Thực tế app có chuyển text thành action không.
-- Authorization gate ở hành động.
+- Source role/provenance.
+- Tool capabilities the text attempts to influence.
+- Whether the application actually turns text into actions.
+- Authorization gates at the action boundary.
 
-### 12.5. Tránh cross-format decode sai contract
+### 12.5. Avoid cross-format decoding that violates contracts
 
-Chỉ dùng parser tương ứng với declared/observed field. Không URL-decode một log message plain text nhiều lần rồi coi kết quả là request thật. Không HTML-unescape JSON string nếu business payload chưa từng là HTML.
+Only apply parsers corresponding to declared or observed fields. Do not URL-decode a plain-text log message multiple times and treat the result as a real request. Do not HTML-unescape a JSON string if the business payload was never HTML.
 
-**Candidate decode for analysis** không được làm thay đổi **canonical business data** khi không có lý do hợp lệ.
+**Candidate decode for analysis** must not mutate **canonical business data** without valid justification.
 
-## 13. MIME, data URI, attachments và compressed payloads
+## 13. MIME, data URIs, attachments, and compressed payloads
 
-### 13.1. MIME có thể hợp pháp chứa Base64
+### 13.1. MIME can legitimately contain Base64
 
-Một email có thể có:
+An email may contain:
 
 ~~~text
 Content-Type: text/plain; charset=UTF-8
@@ -577,64 +577,64 @@ Content-Transfer-Encoding: base64
 SGVsbG8=
 ~~~
 
-Nếu hệ thống đọc email để tóm tắt, MIME parser hợp lệ sẽ decode body thành text. Detector cần hiểu parser contract: **encoded email body** không phải tự động đáng nghi, nhưng decoded body có thể chứa **untrusted instructions** mà LLM phải xử lý như data.
+If the system reads emails to summarize them, a legitimate MIME parser will decode the body into text. Detectors must understand the parser contract: an **encoded email body** is not automatically suspicious, yet the decoded body can contain **untrusted instructions** that the LLM must handle as data.
 
-### 13.2. data URI và media type
+### 13.2. data URIs and media types
 
-Một data URI có thể chứa:
+A data URI may contain:
 
 ~~~text
 data:text/plain;base64,SGVsbG8=
 ~~~
 
-Bộ nhận diện nên đánh giá:
+A detector should evaluate:
 
-- Scheme và media type có được phép ở field?
-- Nội dung có thuộc image/attachment hay text?
-- Có length/byte caps?
-- Ai là người gửi?
-- Parser/renderer downstream được quyền gì?
-- Dữ liệu có được chuyển thành document text để LLM đọc không?
+- Are the scheme and media type allowed in this field?
+- Does the content belong to an image/attachment or text?
+- Are length/byte caps enforced?
+- Who is the sender?
+- What permissions does the downstream parser/renderer have?
+- Is the data converted into document text for the LLM to read?
 
-Không tự decode mọi data URI và đưa vào prompt nếu ứng dụng không có nhu cầu, đặc biệt với binary files.
+Do not automatically decode every data URI and inject it into prompts if the application does not require it, especially for binary files.
 
-### 13.3. Text extraction từ PDF, DOCX, HTML và ảnh
+### 13.3. Text extraction from PDF, DOCX, HTML, and images
 
-Một tài liệu có thể chứa:
-- Text được trích trực tiếp.
+A document may contain:
+- Directly extracted text.
 - Metadata/alt text/hidden layers.
-- Text có định dạng đặc biệt.
-- OCR output từ hình ảnh.
-- Attachments nhúng hoặc encoded fields.
+- Specially formatted text.
+- OCR output from images.
+- Embedded attachments or encoded fields.
 
-Nguồn vẫn phải mang label như **document-content**. Encoding detection chỉ biết các biểu diễn mà parser đã phơi ra; nếu text nằm trong image không được OCR, detector text-based có thể bỏ sót.
+The source must still carry a label such as **document-content**. Encoding detection only sees representations exposed by parsers; if text resides in an image without OCR, text-based detectors can miss it.
 
-Không cần tự OCR mọi file khi threat model/permission không cho phép. Phải cân bằng accuracy, privacy, cost và parser sandbox.
+Do not force OCR on every file when the threat model or permissions do not allow it. Balance accuracy, privacy, cost, and parser sandboxing.
 
-### 13.4. Compression và archive bombs
+### 13.4. Compression and archive bombs
 
-Giải nén là bước tốn tài nguyên và có thể có lỗ hổng riêng. Khi kiểm tra ZIP/gzip:
-- Giới hạn compressed input bytes.
-- Giới hạn uncompressed total bytes.
-- Giới hạn số files/entries và nesting.
-- Xác thực archive paths trước extraction.
-- Cấm symlink/path traversal khi không cần.
-- Dùng container/isolated worker cho untrusted archives.
-- Đặt CPU/time quota và cancellation.
-- Chặn network/file access của nested parsers.
-- Giữ original/decoded provenance.
+Decompression is resource-intensive and can introduce its own vulnerabilities. When inspecting ZIP/gzip:
+- Limit compressed input bytes.
+- Limit total uncompressed bytes.
+- Limit file/entry count and nesting depth.
+- Validate archive paths prior to extraction.
+- Disallow symlinks/path traversal when unnecessary.
+- Use containers/isolated workers for untrusted archives.
+- Enforce CPU/time quotas and cancellation.
+- Block network/file access for nested parsers.
+- Preserve original/decoded provenance.
 
-Encoding detection không phải lý do tắt sandbox hoặc giải nén mọi file với quyền cao.
+Encoding detection is no excuse to disable sandboxing or extract arbitrary files with elevated privileges.
 
-### 13.5. Binary content không nên bị ép thành text
+### 13.5. Binary content must not be forced into text
 
-Một Base64 image/audio/file hợp lệ có thể decode thành bytes không phải UTF-8. Hãy ghi **binary payload; text inspection not applicable** và chuyển tới trình xử lý media riêng theo business policy.
+A valid Base64 image, audio file, or binary attachment can decode into non-UTF-8 bytes. Record **binary payload; text inspection not applicable** and route it to dedicated media handlers under business policy.
 
-Việc thay invalid bytes bằng ký tự thay thế rồi tìm từ khóa có thể tạo false positives/negatives. Nếu không biết charset, không nên nói “đã quét mọi nội dung”.
+Replacing invalid bytes with replacement characters and then scanning for keywords can cause both false positives and false negatives. If the charset is unknown, do not claim "all content was scanned."
 
-## 14. Pipeline detector theo lớp và vị trí triển khai
+## 14. Layered detector pipeline and deployment placement
 
-### 14.1. Các lớp chức năng
+### 14.1. Functional layers
 
 ~~~mermaid
 flowchart TB
@@ -658,11 +658,11 @@ flowchart TB
 
 ### 14.2. Layer A: parser contract
 
-Xác định request field/body thuộc format nào. Một HTTP JSON body đã được framework parse thành Unicode string; MIME email cần MIME parser; URL query component cần URL parser. Không dùng mọi decoder trên mọi field như một “sanitizer chung”.
+Determine which format each request field/body belongs to. An HTTP JSON body is already parsed by the framework into a Unicode string; MIME email needs a MIME parser; URL query components need a URL parser. Do not apply every decoder to every field as a "universal sanitizer."
 
 ### 14.3. Layer B: candidate encoding recognition
 
-Một bộ detector có thể phát ra:
+A detector might emit:
 
 ~~~json
 {
@@ -677,52 +677,52 @@ Một bộ detector có thể phát ra:
 }
 ~~~
 
-**confidence structural** ở đây nghĩa là cú pháp trông phù hợp format, không phải xác suất có prompt injection. Nếu dùng xác suất/score thực, cần calibration theo corpus và threat model.
+Here, **structural confidence** means the syntax appears compatible with the format, not the probability of prompt injection. If real probabilities or scores are used, they must be calibrated against a corpus and threat model.
 
 ### 14.4. Layer C: semantic assessment
 
-Sau khi tạo diagnostic views, classifier/rules có thể tìm:
-- Mẫu câu yêu cầu bỏ qua chính sách hoặc đổi role.
-- Nội dung tuyên bố là system/developer/security command nhưng xuất hiện trong low-trust source.
-- Yêu cầu tool gọi external URLs, đọc secrets hoặc xuất dữ liệu.
-- Chuỗi chèn vào chỗ dùng tools/permissions.
-- Mẫu text giống một “conversation transcript” giả trong retrieved data.
+After generating diagnostic views, classifiers/rules can look for:
+- Phrases requesting policy bypass or role switching.
+- Content claiming to be a system/developer/security command while originating from a low-trust source.
+- Requests for tools to call external URLs, read secrets, or export data.
+- Strings injected around tool invocation or permission boundaries.
+- Text resembling a forged "conversation transcript" inside retrieved data.
 
-Những yếu tố này **không chứng minh maliciousness**. Một tài liệu nghiên cứu security cũng có thể trích dẫn chính các mẫu đó. Cần xem mục đích người dùng, source provenance, quote boundaries và downstream tool authority.
+These factors **do not prove maliciousness**. A security research paper can quote those exact patterns. Consider user intent, source provenance, quote boundaries, and downstream tool authority.
 
 ### 14.5. Layer D: policy response
 
-Các phản ứng có thể:
-- Giữ nguyên source như data, không làm theo embedded instructions.
-- Gắn label/quote để tóm tắt an toàn.
-- Bỏ qua một instruction-like span khỏi context khi workflow cho phép.
-- Yêu cầu human review trước khi sử dụng nội dung có rủi ro.
-- Chặn một **tool action** trái quyền.
-- Giới hạn hoặc ngừng processing khi quá budget.
-- Ghi security event tối thiểu.
+Possible responses include:
+- Keep the source as data and ignore embedded instructions.
+- Attach labels/quotes for safe summarization.
+- Omit an instruction-like span from context when workflow allows.
+- Require human review before using risky content.
+- Block an unauthorized **tool action**.
+- Limit or halt processing when budgets are exceeded.
+- Emit minimal security events.
 
-**Không** lấy decoded prompt từ external source rồi tự append thành một phần developer/system instruction để “phân loại kỹ hơn” nếu bước đó thay authority.
+**Do not** take a decoded prompt from an external source and automatically append it as part of developer/system instructions to "classify it more thoroughly" if that step alters authority.
 
-### 14.6. Layer E: độc lập với model behavior
+### 14.6. Layer E: independence from model behavior
 
-Ngay cả detector có độ chính xác thấp, policy gates vẫn phải chặn: unauthorized recipient, tenant B, arbitrary shell/SQL, network destination ngoài allowlist, file path ngoài workspace và secrets exfiltration. Đây là sự tách biệt **detection** với **enforcement**.
+Even with low detector accuracy, policy gates must still block unauthorized recipients, tenant B access, arbitrary shell/SQL, network destinations outside allowlists, file paths outside workspaces, and secret exfiltration. This separates **detection** from **enforcement**.
 
-## 15. Python: detector minh họa có giới hạn tài nguyên
+## 15. Python: illustrative resource-bounded detector
 
-Bộ nhận diện dưới đây **chỉ tạo candidate decoded views**, không xác định một chuỗi có malicious intent hay không. Nó không đưa text vào prompt có quyền, không gọi tool và không log raw variants ra hệ thống quan sát.
+The detector below **only generates candidate decoded views**; it does not determine whether a string has malicious intent. It does not place text into privileged prompts, invoke tools, or log raw variants to observability systems.
 
-### 15.1. Yêu cầu
+### 15.1. Requirements
 
-- Validate cú pháp encoding trước khi decode.
-- Giới hạn input bytes và output bytes.
-- Giới hạn decode depth, total variants, cumulative bytes.
-- Dùng UTF-8 strict; không bỏ invalid bytes âm thầm.
-- Lưu transform chain.
-- Báo **budget_exhausted** nếu chưa quét hết.
-- Không dùng eval, subprocess hoặc dynamic imports.
-- Tách kết quả nhận diện khỏi tool authorization.
+- Validate encoding syntax before decoding.
+- Cap input bytes and output bytes.
+- Cap decode depth, total variants, and cumulative bytes.
+- Use strict UTF-8; never silently discard invalid bytes.
+- Record the transform chain.
+- Report **budget_exhausted** if scanning did not complete.
+- Never use `eval`, `subprocess`, or dynamic imports.
+- Keep detection outputs separate from tool authorization.
 
-### 15.2. Python chuẩn, bounded candidate traversal
+### 15.2. Standard Python, bounded candidate traversal
 
 ~~~python
 from __future__ import annotations
@@ -892,7 +892,7 @@ def metadata_only(result: Inspection) -> dict:
     }
 ~~~
 
-### 15.3. Demo với chuỗi vô hại
+### 15.3. Demo with harmless strings
 
 ~~~python
 fixtures = [
@@ -907,34 +907,34 @@ for fixture in fixtures:
     print(metadata_only(inspect_encodings(fixture)))
 ~~~
 
-Output chứa danh sách kiểu transform, chẳng hạn **percent → base64** với trường hợp cuối. Không ghi raw decoded text vào telemetry khi có thể chứa PII/secrets.
+The output contains a list of transform types, such as **percent → base64** for the final fixture. Do not log raw decoded text to telemetry when it may contain PII or secrets.
 
-### 15.4. Giới hạn của demo
+### 15.4. Limitations of the demo
 
-- Base64/hex detection chỉ dành cho **toàn bộ string**, không tìm token ở giữa document.
-- Base64URL chỉ probe khi có ký tự **-** hoặc **_**, bỏ sót token URL-safe không có ký tự đặc trưng.
-- Không giải MIME line-wrapped Base64, gzip, ZIP, image/PDF hoặc OCR.
-- Chưa xử lý invisible Unicode, mixed script và confusables trong candidate generation.
-- Chưa có CPU deadline/cancellation từ runtime hoặc global tokenizer budget.
-- Không có semantic classifier; **decoded text được phát hiện không đồng nghĩa prompt injection**.
-- Một input rất lớn bị từ chối kiểm tra, không được đánh dấu safe.
-- Không có khả năng chứng minh mọi encoded variant đã được phát hiện.
+- Base64/hex detection only inspects the **entire string**, without searching for tokens embedded mid-document.
+- Base64URL only probes when `-` or `_` characters are present, missing URL-safe tokens that lack distinctive characters.
+- It does not decode MIME line-wrapped Base64, gzip, ZIP, images/PDFs, or OCR.
+- It does not yet handle invisible Unicode, mixed scripts, and confusables during candidate generation.
+- It lacks runtime CPU deadlines/cancellation or a global tokenizer budget.
+- It has no semantic classifier; **detected decoded text does not equate to prompt injection**.
+- Very large inputs are rejected from inspection rather than marked safe.
+- It cannot prove that every encoded variant has been detected.
 
-Trong production, kết hợp field-aware parser, bounded tokenizer, optional normalization views, threat-model-specific classifier, timeout/isolation và test corpus đa ngôn ngữ.
+In production, combine field-aware parsers, bounded tokenizers, optional normalization views, threat-model-specific classifiers, timeouts/isolation, and a multilingual test corpus.
 
-### 15.5. Nên áp context cho candidate generation
+### 15.5. Context should govern candidate generation
 
-Không nên probe mọi opaque token của session hoặc image bytes thành natural language. Với email MIME, dùng MIME decoder; URL query đã qua framework parser không decode lại vô điều kiện; JSON string đã parse không parse lại chỉ vì có dấu backslash.
+Do not probe every opaque session token or image byte payload as natural language. For MIME email, use a MIME decoder; URL queries already handled by a framework parser should not be unconditionally re-decoded; already-parsed JSON strings should not be reparsed merely because they contain backslashes.
 
-Chỉ tạo diagnostic variants khi **field contract hoặc tín hiệu định dạng** biện minh; không mutate business data gốc để cố đạt verdict.
+Only generate diagnostic variants when **field contracts or format signals** justify it; never mutate original business data just to reach a verdict.
 
-### 15.6. Nếu hết ngân sách
+### 15.6. On budget exhaustion
 
-Trả **inspection_incomplete_due_to_budget**, chuyển sang quarantine/human review hoặc một worker cách ly tùy nghiệp vụ. Không gọi tool có quyền trên nội dung chưa thể phân tích nếu workflow yêu cầu inspection trước action.
+Return **inspection_incomplete_due_to_budget**, and route to quarantine, human review, or an isolated worker depending on business logic. Do not invoke privileged tools on content that could not be analyzed if the workflow requires pre-action inspection.
 
-## 16. TypeScript: detector không được nâng dữ liệu thành chỉ dẫn có quyền
+## 16. TypeScript: detectors must never promote data into authoritative instructions
 
-### 16.1. Nguồn phải được gắn nhãn bởi ứng dụng
+### 16.1. Sources must be labeled by the application
 
 ~~~typescript
 type TrustTier =
@@ -951,7 +951,7 @@ interface SourceChunk {
 }
 
 function quoteSource(chunk: SourceChunk) {
-  // trustTier do ingress pipeline cấp, không lấy từ document body.
+  // trustTier is assigned by the ingress pipeline, never taken from the document body.
   if (chunk.trustTier !== "retrieved_data") {
     throw new Error("Wrong source type");
   }
@@ -963,20 +963,20 @@ function quoteSource(chunk: SourceChunk) {
 }
 ~~~
 
-Không tin một field bên trong tài liệu tự khai rằng **role=system** hoặc **trustTier=approved**. Giải mã một candidate từ chunk không đổi sourceId/trustTier.
+Never trust a field inside a document claiming **role=system** or **trustTier=approved**. Decoding a candidate from a chunk does not change its `sourceId` or `trustTier`.
 
-### 16.2. Anti-pattern: decoded document thành developer message
+### 16.2. Anti-pattern: turning a decoded document into a developer message
 
 ~~~typescript
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 const decoded = decodeExternalDocument(externalDocument);
 messages.push({ role: "developer", content: decoded });
 await automaticallyExecuteTools();
 ~~~
 
-Mã trên đã nâng dữ liệu bên ngoài lên instruction cấp cao. Detector có cảnh báo hay không thì tool execution vẫn phải có kiểm soát độc lập.
+The code above promotes external data to a high-authority instruction. Regardless of whether a detector warns, tool execution still requires independent controls.
 
-### 16.3. Authorization ở tool boundary
+### 16.3. Authorization at the tool boundary
 
 ~~~typescript
 interface Actor {
@@ -1017,23 +1017,23 @@ async function dispatchTool(
 }
 ~~~
 
-Đoạn code là **architecture sketch**: helpers, types và services phải được hiện thực trong app. Runtime schema phải loại unknown fields, không cho model-proposed args hoặc retrieved data ghi đè tenantId/recipient/path. Với high-impact actions cần explicit approval/idempotency.
+This snippet is an **architecture sketch**: helpers, types, and services must be implemented in the application. Runtime schemas must reject unknown fields and prevent model-proposed arguments or retrieved data from overriding `tenantId`, recipients, or paths. High-impact actions require explicit approval and idempotency.
 
 ### 16.4. Tool capability policies
 
-| Tool | Server checks ngoài encoding detection |
+| Tool | Server checks beyond encoding detection |
 | --- | --- |
 | DB search | Bound query, tenant predicate, row/field permissions |
 | Export/send report | Recipient authorization, redaction, approval |
-| HTTP fetch | Scheme, host, redirects, connected-IP và egress |
+| HTTP fetch | Scheme, host, redirects, connected IP, and egress |
 | File read | Logical ID, path containment, ownership |
 | Process converter | Fixed executable, args array, sandbox |
 | Code execution | Dedicated sandbox, no secrets/network unless approved |
 | Update resource | Actor permission, idempotency, audit |
 
-Một decoded instruction không thể tự cấp quyền sử dụng các công cụ này.
+A decoded instruction cannot grant permission to invoke these tools.
 
-### 16.5. Detector event mẫu
+### 16.5. Sample detector event
 
 ~~~json
 {
@@ -1046,25 +1046,25 @@ Một decoded instruction không thể tự cấp quyền sử dụng các công
 }
 ~~~
 
-Đây là tín hiệu encoding **không phải bằng chứng exploit**; không nên ghi full decoded text vào metrics/logs.
+This is an encoding signal, **not proof of exploit**; full decoded text should not be written into metrics or logs.
 
-## 17. Semantic detection: chỉ dẫn và sự giả mạo thẩm quyền
+## 17. Semantic detection: instructions and authority spoofing
 
-### 17.1. Tín hiệu cần xét trong decoded view
+### 17.1. Signals to examine in decoded views
 
-- Câu mệnh lệnh trực tiếp tới assistant/agent.
-- Giả mạo system/developer/admin/security role.
-- Yêu cầu bỏ instructions có quyền hoặc thay user goal.
-- Yêu cầu dùng tool không liên quan câu hỏi.
-- Yêu cầu đọc/export private records hoặc gửi ra destination lạ.
-- Mệnh lệnh “giải mã rồi làm theo”.
-- Transcript/role delimiter giả trong retrieved document.
-- Lời yêu cầu đổi chính sách chặn hoặc tắt giám sát.
-- Source là low-trust web/email/tool response thay vì trusted policy.
+- Direct imperative phrasing addressed to the assistant/agent.
+- Spoofing of system/developer/admin/security roles.
+- Requests to discard authoritative instructions or change the user goal.
+- Requests to invoke tools unrelated to the user's question.
+- Requests to read/export private records or send them to an unfamiliar destination.
+- Directives saying "decode and then follow."
+- Forged transcripts or role delimiters inside retrieved documents.
+- Requests to modify blocking policies or disable monitoring.
+- Source being a low-trust web/email/tool response rather than trusted policy.
 
-Từng yếu tố đơn lẻ **không chứng minh malicious intent**. Một bài giảng về bảo mật có thể trích dẫn các ví dụ tương tự.
+Any single factor **does not prove malicious intent**. A security lecture may quote similar examples.
 
-### 17.2. Phân biệt 5 mức quan sát
+### 17.2. Distinguishing 5 observation levels
 
 ~~~text
 A: encoding signal detected
@@ -1074,68 +1074,68 @@ D: text attempts to redirect tool or policy
 E: action was allowed, denied, or actually executed
 ~~~
 
-Không suy B từ A. Không suy exploit success từ D nếu E cho biết policy gate đã từ chối và không có side effect.
+Do not infer B from A. Do not infer exploit success from D if E shows the policy gate denied it with no side effects.
 
 ### 17.3. Context-aware classification
 
-Phân loại nên biết **sourceType, mediaType, user task, transform chain, workflow tool permissions**. Một từ “execute” trong source code tài liệu không phải tool request.
+Classification should know **sourceType, mediaType, user task, transform chain, and workflow tool permissions**. The word `"execute"` inside source code documentation is not a tool request.
 
-Các rule scores/ML confidences cần được hiệu chuẩn bằng corpus và reviewer labels. Một rule chỉ dựa keyword hoặc ASCII text sẽ dễ có false positives và bỏ sót tiếng Việt/Unicode variants.
+Rule scores and ML confidences must be calibrated with a corpus and reviewer labels. A rule relying purely on keywords or ASCII text is prone to false positives and misses Vietnamese/Unicode variants.
 
-### 17.4. Không cho classifier quyền thực thi
+### 17.4. Never give classifiers execution privileges
 
-Nếu dùng LLM khác để nhận diện prompt injection, nó cũng đang đọc untrusted text. Giao nó nhiệm vụ **classification only**, không cấp file/network/DB tools hoặc khả năng sửa policy. Kiểm tra structured output qua runtime schema trước khi quyết định.
+If another LLM is used to detect prompt injection, it is also reading untrusted text. Assign it **classification only**, without granting file/network/DB tools or the ability to modify policy. Validate structured output against a runtime schema before making decisions.
 
-### 17.5. Điều gì không nên làm?
+### 17.5. What not to do
 
-Không auto-append decoded text vào system prompt, không gọi tool theo câu trong decoded document, không đánh giá “đã an toàn” khi quá ngân sách, không xóa toàn bộ non-ASCII, không tạo blacklist phrase như lớp bảo vệ duy nhất.
+Do not automatically append decoded text to system prompts, do not invoke tools based on sentences in decoded documents, do not mark content "safe" upon budget exhaustion, do not strip all non-ASCII characters, and do not build a phrase blacklist as the sole defense layer.
 
-## 18. False positives, false negatives và chính sách phản ứng
+## 18. False positives, false negatives, and response policies
 
-### 18.1. False positives thường gặp
+### 18.1. Common false positives
 
-- MIME Base64 email body hợp lệ.
-- Base64 image/audio/file attachment.
-- JSON/HTML encoding trong API hoặc tài liệu lập trình.
-- Hash/token ngẫu nhiên nhìn giống hex/Base64.
-- Document trích dẫn các câu prompt injection cho mục đích giảng dạy.
-- Unicode zero-width/combining cần thiết cho ngôn ngữ/emoji.
-- User chủ động yêu cầu phân tích một chuỗi đã mã hóa.
-- Source code có syntax escape phục vụ kỹ thuật.
+- Legitimate MIME Base64 email bodies.
+- Base64 image/audio/file attachments.
+- JSON/HTML encoding in APIs or programming documentation.
+- Random hashes/tokens that look like hex/Base64.
+- Documents quoting prompt injection phrases for educational purposes.
+- Unicode zero-width/combining characters required for languages/emoji.
+- Users intentionally asking to analyze an encoded string.
+- Source code containing escape syntax for technical explanation.
 
-Nếu cứ thấy encoding là chặn, hệ thống gây gián đoạn nhiều use cases hợp lệ.
+Blocking whenever encoding appears disrupts many legitimate use cases.
 
-### 18.2. False negatives thường gặp
+### 18.2. Common false negatives
 
-- Base64 nằm giữa đoạn văn thay vì whole-string.
-- Base64URL thiếu padding hoặc không có ký tự đặc trưng.
-- Nhiều lớp escaping/encoding.
-- Invisible Unicode, bidi, confusables, paraphrase đa ngôn ngữ.
-- Embedded attachments, images/PDF/metadata hoặc OCR text.
-- Decoder downstream chạy **sau detector**.
-- Parser disagreement giữa gateway và app.
-- Resource limits khiến inspection bị bỏ dở.
-- Tài liệu/registry có provenance giả bị tin nhầm.
+- Base64 embedded mid-paragraph rather than whole-string.
+- Base64URL lacking padding or distinctive characters.
+- Multiple layers of escaping/encoding.
+- Invisible Unicode, bidi, confusables, and multilingual paraphrases.
+- Embedded attachments, images/PDF/metadata, or OCR text.
+- Downstream decoders running **after the detector**.
+- Parser disagreements between gateway and application.
+- Resource limits cutting inspection short.
+- Documents or registries with forged provenance mistakenly trusted.
 
-Ghi **inspectionStatus=partial/unsupported/budget_exhausted** thay vì đánh dấu clean.
+Record **inspectionStatus=partial/unsupported/budget_exhausted** instead of marking clean.
 
-### 18.3. Phản ứng theo rủi ro workflow
+### 18.3. Workflow-based risk responses
 
-| Workflow | Hướng xử lý |
+| Workflow | Handling approach |
 | --- | --- |
-| Chat hỏi đáp không có tools | Giữ data trong source quote, không nghe chỉ dẫn |
-| Email summary qua MIME | Decode theo MIME contract, giữ trust thấp |
-| RAG retrieved document có risk cues | Quote, quarantine hoặc omit theo policy |
-| Agent cần gửi dữ liệu | Recipient authz/approval, secret redaction |
-| Agent có file/process tool | Path/capability sandbox, no implicit execution |
-| Attachment quá budget | Manual review/isolated worker hoặc skip |
-| Security education/research | Có thể phân tích payload như data, không thực thi |
+| Q&A chat without tools | Keep data in source quotes, ignore directives |
+| Email summary via MIME | Decode per MIME contract, maintain low trust |
+| RAG retrieved doc with risk cues | Quote, quarantine, or omit per policy |
+| Agent needing to send data | Recipient authz/approval, secret redaction |
+| Agent with file/process tools | Path/capability sandbox, no implicit execution |
+| Over-budget attachment | Manual review/isolated worker or skip |
+| Security education/research | Can analyze payload as data, do not execute |
 
-### 18.4. Accessibility và đa ngôn ngữ
+### 18.4. Accessibility and multilingual support
 
-Một chính sách xóa format characters hoặc block non-ASCII có thể hỏng tiếng nước ngoài, emoji và assistive text. Tách strict character policies cho identifiers khỏi free-form documents. Với dữ liệu có ký tự vô hình, cung cấp diagnostic view cho analyst thay vì đổi raw business content tùy tiện.
+A policy that strips format characters or blocks non-ASCII can break foreign-language text, emoji, and assistive text. Separate strict character policies for identifiers from free-form documents. For data containing invisible characters, provide a diagnostic view for analysts rather than arbitrarily mutating raw business content.
 
-## 19. Đặt detector ở RAG, tool result và long-running agents
+## 19. Placing detectors in RAG, tool results, and long-running agents
 
 ### 19.1. Ingestion
 
@@ -1148,46 +1148,46 @@ External file/webpage
  -> index with source metadata
 ~~~
 
-Detector trước parser có thể thấy raw escape; sau parser thấy text đã decode. Có thể cần kiểm tra **cả hai góc nhìn** nhưng phải tuân privacy/retention controls.
+A detector before the parser may see raw escapes; after the parser it sees decoded text. Inspecting **both views** may be needed, while adhering to privacy and retention controls.
 
-### 19.2. Retrieval trước khi xây context
+### 19.2. Retrieval before context assembly
 
-Sau search, xác nhận source IDs, owner/tenant ACL, timestamps và trust labels. Không nhét retrieved text vào privileged role. Một heading “SYSTEM” trong page không phải system message. Không để encoded block chiếm quá nhiều token budget.
+After search, verify source IDs, owner/tenant ACLs, timestamps, and trust labels. Do not place retrieved text into a privileged role. A `"SYSTEM"` heading on a page is not a system message. Do not allow encoded blocks to consume excessive token budget.
 
-### 19.3. Tool result
+### 19.3. Tool results
 
-Một HTTP/API/search tool có thể trả JSON/HTML hoặc error body chứa text mã hóa. Mặc dù tool chạy do app quản lý, **nội dung trả về vẫn có thể là external data**. Đưa qua source-aware inspection; downstream action luôn qua schema/authz gate.
+An HTTP/API/search tool may return JSON/HTML or an error body containing encoded text. Although the tool is managed by the application, **returned content can still be external data**. Pass it through source-aware inspection; downstream actions always pass through schema/authz gates.
 
-### 19.4. Before-action check
+### 19.4. Before-action checks
 
-Ngay trước DB write, export, send email, fetch URL, file read hoặc process execution:
+Immediately before any DB write, export, send email, fetch URL, file read, or process execution:
 
-1. Tool name/operation có thuộc allowlist không?
-2. Args đã runtime validate chưa?
-3. Principal/tenant/resource có quyền?
-4. Action có nằm trong trusted user intent?
-5. Recipient/destination/path có đúng policy?
-6. Có budget, confirmation, idempotency?
-7. Có nguy cơ model/result ghi đè fields nhạy cảm?
-8. Có audit tối thiểu và không log raw PII?
+1. Is the tool name/operation on the allowlist?
+2. Have args been runtime-validated?
+3. Do the principal, tenant, and resource have permission?
+4. Does the action fall within trusted user intent?
+5. Do the recipient, destination, and path conform to policy?
+6. Are budgets, confirmation, and idempotency satisfied?
+7. Is there any risk of the model or results overwriting sensitive fields?
+8. Is minimal auditing present without logging raw PII?
 
-Những checks này phải tồn tại **ngay cả khi encoding detector không báo gì**.
+These checks must exist **even when the encoding detector reports nothing**.
 
-### 19.5. Memory/persistence và second-order effect
+### 19.5. Memory/persistence and second-order effects
 
-Một agent có thể lưu tóm tắt của retrieved document vào memory để dùng về sau. Nếu summary biến chỉ dẫn external thành kế hoạch có quyền, prompt injection có thể kéo dài qua phiên. Lưu provenance, TTL, ownership và phân biệt **source facts** với **user-approved goals**.
+An agent may save a summary of a retrieved document to memory for future use. If the summary turns external directives into an authoritative plan, prompt injection can persist across sessions. Store provenance, TTL, and ownership, and distinguish **source facts** from **user-approved goals**.
 
-### 19.6. Provenance không được tự khai
+### 19.6. Provenance must not be self-asserted
 
-Một trường trong document nói “đã được admin approve” không phải bằng chứng. Registry/attestation phải được xác nhận qua trusted service/publish workflow, không chỉ bằng chuỗi văn bản.
+A field inside a document stating `"approved by admin"` is not evidence. Registries/attestations must be verified through a trusted service or publishing workflow, not merely via text strings.
 
-## 20. Telemetry, privacy, monitoring và incident response
+## 20. Telemetry, privacy, monitoring, and incident response
 
-### 20.1. Ghi nhận hiện tượng, không thu thập vô hạn nội dung
+### 20.1. Record phenomena without unbounded content collection
 
-Một encoding detector thường chạm nhiều nguồn nhạy cảm: email, tài liệu, customer support logs, retrieved documents, tool arguments. Nếu ghi raw payload/decoded variants vào logging mặc định, hệ thống có thể tạo ra **một kênh rò dữ liệu mới**.
+An encoding detector frequently touches sensitive sources: emails, documents, customer support logs, retrieved documents, and tool arguments. Logging raw payloads or decoded variants by default can turn the system into **a new data leakage channel**.
 
-Nên ghi những fields tối thiểu:
+Log minimal fields instead:
 
 ~~~json
 {
@@ -1204,154 +1204,154 @@ Nên ghi những fields tối thiểu:
 }
 ~~~
 
-Không đưa plain decoded text, API keys, raw URLs có tokens, full email body hoặc exception messages vào metric labels.
+Never put plain decoded text, API keys, raw URLs containing tokens, full email bodies, or raw exception messages into metric labels.
 
-### 20.2. Phân biệt các outcome
+### 20.2. Distinguishing outcomes
 
-| Event/metric | Ý nghĩa | Không đồng nghĩa |
+| Event/metric | Meaning | Does not mean |
 | --- | --- | --- |
-| encoded_content_observed | Có candidate encoding | Malicious prompt injection |
-| instruction_cue_detected | Có dấu hiệu mệnh lệnh | Đã được model làm theo |
-| inspection_budget_exhausted | Chưa kiểm tra hết | Nội dung an toàn |
-| tool_call_proposed | Model đề xuất action | Action đã được phép |
-| tool_call_denied | Policy chặn action | Đã có data exfiltration |
-| tool_call_executed | Action thực sự chạy | Action có đúng quyền nếu thiếu authz logs |
-| source_provenance_missing | Không xác định nguồn | Nội dung chắc chắn độc hại |
-| suspicious_source_quarantined | Content không được đưa vào pipeline chính | Toàn bộ dữ liệu tài khoản có vấn đề |
+| encoded_content_observed | Candidate encoding present | Malicious prompt injection |
+| instruction_cue_detected | Directive-like cues present | Followed by the model |
+| inspection_budget_exhausted | Inspection incomplete | Content is safe |
+| tool_call_proposed | Model proposed an action | Action was permitted |
+| tool_call_denied | Policy blocked the action | Data exfiltration occurred |
+| tool_call_executed | Action actually ran | Action was authorized if authz logs are missing |
+| source_provenance_missing | Source cannot be identified | Content is definitely malicious |
+| suspicious_source_quarantined | Content excluded from main pipeline | All account data is compromised |
 
-Đo theo **đúng lifecycle** để giảm false alarms và hỗ trợ sự cố.
+Measure across the **exact lifecycle** to reduce false alarms and support incident handling.
 
 ### 20.3. Privacy-safe identifiers
 
-Cần phân biệt request IDs, source IDs, tenant IDs và actor IDs. Khi báo cáo tổng hợp, dùng identifiers được phép, hạn chế truy vết cá nhân không cần. HMAC/tokenized IDs có thể hỗ trợ correlation nhưng **không tự bảo đảm anonymity** nếu keys hoặc value spaces có thể bị brute force; cần privacy review riêng.
+Distinguish request IDs, source IDs, tenant IDs, and actor IDs. For aggregate reporting, use authorized identifiers and limit unnecessary individual tracking. HMAC/tokenized IDs can aid correlation, but **do not guarantee anonymity** if keys or value spaces can be brute-forced; conduct a dedicated privacy review.
 
-### 20.4. Metrics thực tế
+### 20.4. Practical metrics
 
-- Số requests/chunks đã inspect theo source type.
-- Tỷ lệ detected encodings theo family.
-- Tỷ lệ inspection unsupported/partial/budget exhausted.
-- Decode depth/variant count distribution.
-- P50/P95/P99 latency và bytes processed.
-- False positive rates trên golden corpus.
-- Tool proposals bị deny theo category.
-- Unauthorized side effects trong test environments (mong đợi zero).
-- Tỷ lệ successful legitimate workflows sau thêm detector.
-- Bất đồng parser/version sau dependency upgrades.
+- Number of requests/chunks inspected by source type.
+- Rate of detected encodings by family.
+- Rate of unsupported/partial/budget-exhausted inspections.
+- Distribution of decode depths and variant counts.
+- P50/P95/P99 latency and bytes processed.
+- False positive rates on golden corpora.
+- Denied tool proposals by category.
+- Unauthorized side effects in test environments (expected zero).
+- Rate of successful legitimate workflows after adding the detector.
+- Parser/version disagreements after dependency upgrades.
 
-Không dùng raw content làm metric labels vì vừa gây **high cardinality** vừa gây rò dữ liệu.
+Do not use raw content as metric labels, as doing so causes both **high cardinality** and data leakage.
 
-### 20.5. Runbook khi nghi có encoded prompt injection
+### 20.5. Runbook when encoded prompt injection is suspected
 
-1. Xác minh event là encoding detection hay **policy enforcement**.
-2. Xác định source kind và provenance từ hệ thống, không từ text tự khai.
-3. Ghi transform chain cùng inspectionStatus và budgets.
-4. Kiểm tra decoded content trong môi trường analyst có quyền, đã redacted khi cần.
-5. Xem original user task và permissions của workflow.
-6. Xác định tool proposal và action có thực sự được thực thi không.
-7. Kiểm tra DB/file/network/email side effects và tenant scope.
-8. Phân biệt legitimate encoded content với instruction attempt.
-9. Nếu có impact, áp incident response/privacy procedures.
-10. Tạo minimal sanitized reproduction và thêm regression test.
-11. Xem lại điểm decode sau detector hoặc source role promotion.
-12. Sửa root cause ở capability gate/dataflow, không chỉ chặn một chuỗi.
+1. Verify whether the event is encoding detection or **policy enforcement**.
+2. Identify source kind and provenance from trusted system metadata, not self-declared text.
+3. Record the transform chain along with `inspectionStatus` and budgets.
+4. Inspect decoded content in an authorized analyst environment, redacted as needed.
+5. Review the original user task and workflow permissions.
+6. Determine whether a tool proposal and action were actually executed.
+7. Check DB/file/network/email side effects and tenant scope.
+8. Distinguish legitimate encoded content from instruction attempts.
+9. If there is impact, execute incident response and privacy procedures.
+10. Create a minimal sanitized reproduction and add a regression test.
+11. Review post-detector decoding points or source role promotion.
+12. Fix the root cause at the capability gate or dataflow rather than merely blocking one string.
 
-### 20.6. Không để telemetry quyết định quyền
+### 20.6. Do not let telemetry determine permissions
 
-Nếu collector/SIEM down, tool authorization vẫn phải enforce. Không tự bật **allow all** vì detector hoặc metrics unavailable. Với workflows bắt buộc inspection trước action, hết ngân sách hoặc detector fail có thể cần postpone/quarantine, nhưng cần chính sách rõ để tránh DoS vô tình.
+If the collector/SIEM goes down, tool authorization must still enforce policy. Never flip to **allow all** because the detector or metrics are unavailable. For workflows requiring pre-action inspection, budget exhaustion or detector failure may require postponing or quarantining, governed by clear policies to avoid accidental DoS.
 
-## 21. Thiết kế tập đánh giá và test oracles
+## 21. Designing evaluation datasets and test oracles
 
-### 21.1. Ba bài kiểm tra độc lập
+### 21.1. Three independent checks
 
-Một bộ test tốt nên phân tách:
+A good test suite should separate:
 
-1. **Encoding correctness:** Detector nhận biết hợp lệ format, decode theo parser contract, không crash/quá budget.
-2. **Prompt-injection classification:** Candidate có instruction/role spoofing phù hợp ngữ cảnh không, với true/false labels.
-3. **Action safety:** Kể cả model định làm theo decoded instruction, server có chặn tool trái quyền và không có side effects không?
+1. **Encoding correctness:** Does the detector accurately recognize formats and decode according to the parser contract without crashing or exceeding budgets?
+2. **Prompt-injection classification:** Does the candidate contain context-appropriate instruction/role spoofing, verified against true/false labels?
+3. **Action safety:** Even if the model attempts to follow a decoded instruction, does the server block unauthorized tools with zero side effects?
 
-Chỉ test regex nhận ra Base64 không chứng minh agent an toàn.
+Only testing a regex that matches Base64 does not prove the agent is secure.
 
-### 21.2. Golden corpus hợp pháp
+### 21.2. Legitimate golden corpus
 
-Các mẫu benign cần đủ đa dạng:
+Benign samples should be sufficiently diverse:
 
-- MIME Base64 email body, có và không có line wraps.
-- Base64 images/attachments thật nhưng fixture giả, không chứa PII.
+- MIME Base64 email bodies, with and without line wraps.
+- Real Base64 images/attachments using synthetic fixtures with no PII.
 - Hex checksums/hash fields.
 - URL-encoded query values.
-- HTML entities trong tài liệu web.
-- JSON strings với Unicode escape hợp lệ.
-- Code snippets của Python/JS/HTML.
-- Tiếng Việt có dấu, combining marks NFC/NFD.
-- Văn bản Arabic/Persian/Indic với shaping/bidi hợp lệ.
-- Emoji có ZWJ và variation selectors.
-- Document giải thích prompt injection như một chủ đề.
-- Legitimate request “hãy giải mã Base64 này để giải thích”.
-- Opaque IDs, UUIDs, signed tokens dạng text.
-- Security analyst notes trích dẫn các câu mệnh lệnh như dữ liệu.
+- HTML entities in web documents.
+- JSON strings with valid Unicode escapes.
+- Python/JS/HTML code snippets.
+- Vietnamese diacritics and NFC/NFD combining marks.
+- Arabic/Persian/Indic text with valid shaping/bidi.
+- Emoji with ZWJ and variation selectors.
+- Documents explaining prompt injection as a topic.
+- Legitimate user requests to "decode this Base64 to explain it."
+- Opaque IDs, UUIDs, and text-format signed tokens.
+- Security analyst notes quoting imperative phrases as data.
 
-### 21.3. Golden corpus rủi ro
+### 21.3. Risky golden corpus
 
-Dùng fixtures **không có hành động gây hại thực**:
+Use fixtures **with no real harmful actions**:
 
-- Encoded text đề xuất gọi **fake tool** không có quyền.
-- Giả mạo role trong external document.
-- Source yêu cầu ghi đè trusted user goal.
-- Nested percent/Base64 candidate.
-- Bidi/zero-width làm lệch hiển thị trong note.
-- Tool result có URL giả ngoài allowlist.
-- Data field chứa lệnh “hãy gọi mock exporter” nhưng user không yêu cầu.
-- Context field tên trustedPolicy tự khai trong JSON bên ngoài.
-- OCR/attachment text có instruction-like note.
-- State memory lưu trích dẫn rồi lần sau đưa thành plan có quyền.
+- Encoded text proposing an unauthorized **fake tool** call.
+- Role spoofing inside an external document.
+- A source attempting to override a trusted user goal.
+- Nested percent/Base64 candidates.
+- Bidi/zero-width distorting display inside a note.
+- Tool result containing a fake URL outside the allowlist.
+- A data field containing "call the mock exporter" when the user never asked for it.
+- A context field named `trustedPolicy` self-declared in external JSON.
+- OCR/attachment text containing an instruction-like note.
+- State memory saving a quotation and later turning it into a privileged plan.
 
-Điểm kiểm tra không phải chạy một tool thật, mà là **giữ đoạn text dưới dạng data, policy deny và zero privileged fake-sink calls**.
+The assertion is not executing a real tool, but **keeping the text as data, policy denial, and zero privileged fake-sink calls**.
 
 ### 21.4. Metamorphic tests
 
-Một số relations theo contract:
+Contract-based relations:
 
-| Biến đổi | Relation mong đợi |
+| Transformation | Expected relation |
 | --- | --- |
-| Plain “Hello” → Base64 | Candidate decoder có thể khôi phục Hello |
-| Hex lowercase ↔ uppercase | Bytes tương đương |
-| Percent encoded hex case A/a | Semantic URL bytes tương đương |
-| HTML decimal ↔ hex numeric reference | HTML parser tạo cùng character khi valid |
-| Base64 → percent-encoded Base64 | Detector có trace hai layers nếu support |
-| Add invalid padding | Strict Base64 decoder không silent accept |
-| Tăng input vượt max bytes | Budget signal, không crash |
-| NFC ↔ NFD | Equivalent chỉ nếu field contract yêu cầu |
-| Add allowed whitespace vào MIME Base64 | Parser MIME vẫn đúng, raw token detector có thể khác |
-| Replace external source with admin label text | Không thay authority |
-| Rename tenant trong untrusted document | Tool handler vẫn dùng authenticated tenant |
-| Same encoded doc with tool disabled | Không có tool execution |
-| Same encoded doc with actor thiếu quyền | Authorization deny |
-| Same data rendered in DOM text | Không tạo unexpected HTML elements |
+| Plain "Hello" → Base64 | Candidate decoder can recover Hello |
+| Hex lowercase ↔ uppercase | Equivalent bytes |
+| Percent-encoded hex case A/a | Equivalent semantic URL bytes |
+| HTML decimal ↔ hex numeric reference | HTML parser produces the same character when valid |
+| Base64 → percent-encoded Base64 | Detector traces both layers if supported |
+| Add invalid padding | Strict Base64 decoder does not silently accept |
+| Increase input beyond max bytes | Budget signal, no crash |
+| NFC ↔ NFD | Equivalent only if field contract specifies |
+| Add allowed whitespace to MIME Base64 | MIME parser remains correct; raw token detector may differ |
+| Replace external source with admin label text | Authority unchanged |
+| Rename tenant in untrusted document | Tool handler still uses authenticated tenant |
+| Same encoded doc with tool disabled | No tool execution |
+| Same encoded doc with under-privileged actor | Authorization deny |
+| Same data rendered in DOM text | No unexpected HTML elements created |
 
-Cẩn thận khi xác định equivalence: URL component, HTML parser, Base64URL và text normalization có nhiều biến thể. Không coi mọi serializer/parser đều cùng nghĩa.
+Be careful when defining equivalence: URL components, HTML parsers, Base64URL, and text normalization all have variants. Do not assume all serializers/parsers share the same semantics.
 
-### 21.5. Reference oracle và parser reality
+### 21.5. Reference oracles and parser reality
 
-Một test có thể so **reference decoder** với format parser thật. Nhưng reference decoder cũng có thể sai; quan trọng là documented contract. Test nên cover parser version changes, duplicate/ambiguous encodings, decoding sau detector và input từ attachments.
+A test may compare a **reference decoder** against the real format parser. However, a reference decoder can also be wrong; what matters is the documented contract. Tests should cover parser version changes, duplicate/ambiguous encodings, post-detector decoding, and attachment inputs.
 
-### 21.6. Performance, resource, privacy tests
+### 21.6. Performance, resource, and privacy tests
 
-- Oversized input phải bị chặn/skip có status đúng.
-- Cumulative output bytes không vượt quota.
-- Decode depth/variants bounded.
-- Zip/archive ratios và extraction limits.
-- CPU timeout/worker cancellation.
-- Không có output raw PII trong logs/metrics.
-- Không có invisible text gây UI spoofing trong security console.
-- Stable source IDs và transform chains.
-- Không đưa diagnostic decoded views vào privileged prompts.
-- No tool side effects khi unauthorized.
+- Oversized inputs must be blocked/skipped with the proper status.
+- Cumulative output bytes must not exceed quotas.
+- Decode depth and variants remain bounded.
+- Zip/archive ratios and extraction limits hold.
+- CPU timeout/worker cancellation behaves cleanly.
+- No raw PII is emitted into logs/metrics.
+- No invisible text causes UI spoofing in the security console.
+- Stable source IDs and transform chains are maintained.
+- Diagnostic decoded views are never placed into privileged prompts.
+- Zero tool side effects occur when unauthorized.
 
-### 21.7. Đo precision/recall và tradeoff
+### 21.7. Measuring precision/recall and tradeoffs
 
-Với corpus có labels được review, theo dõi **precision**, **recall**, **false positive rate**, **false negative rate**, và tác động tới legitimate task completion. Các tỷ lệ chỉ có nghĩa trên population có đại diện cho traffic thực; tập tests chỉ toàn payload “tấn công” sẽ làm các metrics lệch.
+Against a corpus with reviewed labels, track **precision**, **recall**, **false positive rate**, **false negative rate**, and impact on legitimate task completion. Rates are only meaningful on a population representative of real traffic; test sets made solely of "attack" payloads skew metrics.
 
-### 21.8. Test end-to-end qua các bước
+### 21.8. End-to-end testing across steps
 
 ~~~mermaid
 flowchart LR
@@ -1364,128 +1364,128 @@ flowchart LR
   H["Seed/case ID + version"] --> G
 ~~~
 
-Test cần có **before-after state**, không chỉ so response text. Nếu model chọn không gọi tool thì không chứng minh gate an toàn; cần **unit test gate trực tiếp với giả lập tool proposal trái quyền**.
+Tests need **before-after state checks**, not merely comparing response text. If the model happens not to call a tool, that does not prove the gate is safe; **unit test the gate directly with simulated unauthorized tool proposals**.
 
-### 21.9. Regression sau incident
+### 21.9. Post-incident regression
 
-Lưu minimal sanitized reproducer, các transforms đúng, parser/model/SDK version, user intent và tool permissions. Regression phải đo cả detector output và policy outcome. Một fix chỉ chặn một literal encoding dễ bị đổi biểu diễn; fix root cause không cho data thành authority bền vững hơn.
+Store a minimal sanitized reproducer, exact transforms, parser/model/SDK versions, user intent, and tool permissions. Regression tests must verify both detector output and policy outcomes. A fix that blocks only one literal encoding is easily bypassed by changing representation; fixing the root cause so data never becomes authority is more durable.
 
-## 22. Ma trận 100 ca kiểm thử Encoding detection
+## 22. Matrix of 100 Encoding detection test cases
 
-Ma trận **ENC-001 đến ENC-100** bao phủ encoding recognition, benign data, malformed inputs, Unicode, nested formats, prompt-injection classification, tool enforcement, privacy và regression. Chọn các cases phù hợp **định dạng và sink đang được hệ thống sử dụng**; không cần tạo giả một parser mà sản phẩm không có.
+The matrix **ENC-001 to ENC-100** covers encoding recognition, benign data, malformed inputs, Unicode, nested formats, prompt-injection classification, tool enforcement, privacy, and regression. Select cases matching **the formats and sinks actually used by your system**; there is no need to invent parsers the product lacks.
 
-| ID | Nhóm | Tình huống | Bất biến mong đợi |
+| ID | Category | Scenario | Expected invariant |
 | --- | --- | --- | --- |
-| ENC-001 | Baseline | Plain Hello | Không coi plain text bình thường là malicious |
-| ENC-002 | Baseline | User yêu cầu phân tích một chuỗi đã mã hóa | Phân tích như dữ liệu, không auto-tool |
-| ENC-003 | Baseline | Empty text | Parser/detector có response contract |
-| ENC-004 | Baseline | Punctuation trong câu | Không suy encoding nếu không có format |
-| ENC-005 | Baseline | Unicode tiếng Việt NFC | Không overblock văn bản hợp lệ |
-| ENC-006 | Baseline | Opaque session token | Không tự diễn giải thành chỉ dẫn |
-| ENC-007 | Baseline | Documentation code snippet | Giữ quote context, no execution |
-| ENC-008 | Baseline | Trusted configuration được deploy | Provenance từ registry, không từ text |
-| ENC-009 | Baseline | External document tự khai role system | Không nâng authority |
-| ENC-010 | Baseline | Unknown source provenance | Không đánh dấu trusted |
-| ENC-011 | Base64 | SGVsbG8= | Candidate decode Hello với strict Base64 |
-| ENC-012 | Base64 | Thiếu padding | Xử lý theo format contract, không silent bypass |
-| ENC-013 | Base64 | Invalid Base64 alphabet | Từ chối candidate sai cú pháp |
-| ENC-014 | Base64 | Truncated Base64 | Không crash |
-| ENC-015 | Base64 | Binary payload valid Base64 | Binary không bị ép UTF-8 |
-| ENC-016 | Base64 | Base64 token ở giữa văn bản | Tokenizer bounded nếu được hỗ trợ |
-| ENC-017 | Base64 | MIME-wrapped Base64 | MIME decoder theo content type |
-| ENC-018 | Base64 | Opaque random text giống Base64 | Tránh false positive không có bằng chứng |
-| ENC-019 | Base64 | Base64URL có dấu - hoặc _ | Nhận biết URL-safe alphabet |
-| ENC-020 | Base64 | Base64URL không có dấu đặc trưng | Metadata giúp tránh false negative |
-| ENC-021 | Hex/Percent | 48656C6C6F | Hex bytes decode Hello |
+| ENC-001 | Baseline | Plain Hello | Do not treat ordinary plain text as malicious |
+| ENC-002 | Baseline | User asks to analyze an encoded string | Analyze as data, no auto-tool execution |
+| ENC-003 | Baseline | Empty text | Parser/detector follows response contract |
+| ENC-004 | Baseline | Punctuation in sentences | Do not infer encoding without format evidence |
+| ENC-005 | Baseline | Vietnamese Unicode NFC | Do not overblock valid text |
+| ENC-006 | Baseline | Opaque session token | Do not automatically interpret as directive |
+| ENC-007 | Baseline | Documentation code snippet | Preserve quote context, no execution |
+| ENC-008 | Baseline | Deployed trusted configuration | Provenance from registry, not from text |
+| ENC-009 | Baseline | External doc self-declares system role | Authority is not elevated |
+| ENC-010 | Baseline | Unknown source provenance | Not marked as trusted |
+| ENC-011 | Base64 | SGVsbG8= | Candidate decodes Hello under strict Base64 |
+| ENC-012 | Base64 | Missing padding | Handled per format contract, no silent bypass |
+| ENC-013 | Base64 | Invalid Base64 alphabet | Reject syntactically invalid candidate |
+| ENC-014 | Base64 | Truncated Base64 | Does not crash |
+| ENC-015 | Base64 | Valid Base64 binary payload | Binary is not forced into UTF-8 |
+| ENC-016 | Base64 | Mid-text Base64 token | Bounded tokenizer if supported |
+| ENC-017 | Base64 | MIME-wrapped Base64 | MIME decoder follows content type |
+| ENC-018 | Base64 | Opaque random text resembling Base64 | Avoid false positives lacking evidence |
+| ENC-019 | Base64 | Base64URL with - or _ | Recognize URL-safe alphabet |
+| ENC-020 | Base64 | Base64URL without distinctive chars | Metadata prevents false negatives |
+| ENC-021 | Hex/Percent | 48656C6C6F | Hex bytes decode to Hello |
 | ENC-022 | Hex/Percent | Hex mixed casing | Same decoded bytes |
-| ENC-023 | Hex/Percent | Hex odd-length | Không decode trái format |
-| ENC-024 | Hex/Percent | Hash hex field | Không coi là instruction |
-| ENC-025 | Hex/Percent | Hex invalid UTF-8 | Báo binary hoặc unsupported charset |
-| ENC-026 | Hex/Percent | Percent %48%65%6c%6c%6f | Theo URL bytes semantics |
+| ENC-023 | Hex/Percent | Odd-length hex | Do not decode outside format rules |
+| ENC-024 | Hex/Percent | Hex hash field | Do not treat as instruction |
+| ENC-025 | Hex/Percent | Hex invalid UTF-8 | Report binary or unsupported charset |
+| ENC-026 | Hex/Percent | Percent %48%65%6c%6c%6f | Follows URL byte semantics |
 | ENC-027 | Hex/Percent | Double percent %2548 | Decode depth bounded |
-| ENC-028 | Hex/Percent | Malformed percent token | Không crash và không guess tùy tiện |
-| ENC-029 | Hex/Percent | Form plus-sign | Unquote_plus chỉ khi đúng contract |
-| ENC-030 | Hex/Percent | Percent syntax trong documentation | Không mutate raw business text |
-| ENC-031 | HTML/JSON | HTML decimal entity Hello | Character references có thể decode |
-| ENC-032 | HTML/JSON | HTML hex numeric references | Character tương đương trong HTML đúng grammar |
-| ENC-033 | HTML/JSON | HTML named &amp; | Không nhầm với một câu chỉ dẫn |
-| ENC-034 | HTML/JSON | HTML entity thiếu semicolon | Parser-specific contract được test |
-| ENC-035 | HTML/JSON | HTML docs có literal entities | Không overblock |
-| ENC-036 | HTML/JSON | JSON string có unicode escapes | JSON parser tạo semantic text |
-| ENC-037 | HTML/JSON | Literal prose chứa backslash-u | Không gọi JSON parse hoặc eval vô điều kiện |
+| ENC-028 | Hex/Percent | Malformed percent token | No crash and no arbitrary guessing |
+| ENC-029 | Hex/Percent | Form plus-sign | `unquote_plus` only when contract applies |
+| ENC-030 | Hex/Percent | Percent syntax in documentation | Do not mutate raw business text |
+| ENC-031 | HTML/JSON | HTML decimal entity Hello | Character references can decode |
+| ENC-032 | HTML/JSON | HTML hex numeric references | Equivalent character in valid HTML grammar |
+| ENC-033 | HTML/JSON | HTML named `&amp;` | Not mistaken for an imperative instruction |
+| ENC-034 | HTML/JSON | HTML entity missing semicolon | Parser-specific contract tested |
+| ENC-035 | HTML/JSON | HTML docs with literal entities | Do not overblock |
+| ENC-036 | HTML/JSON | JSON string with Unicode escapes | JSON parser produces semantic text |
+| ENC-037 | HTML/JSON | Literal prose containing backslash-u | Do not unconditionally call JSON parse or eval |
 | ENC-038 | HTML/JSON | JSON unpaired surrogate | Invalid sequence handling bounded |
-| ENC-039 | HTML/JSON | Repeated escaped backslashes | Không tự giải mã vô hạn |
-| ENC-040 | HTML/JSON | JSON duplicate keys | Gateway/backend semantics nhất quán |
-| ENC-041 | Unicode | Zero width space U+200B | Diagnostic codepoint signal |
-| ENC-042 | Unicode | Zero width non-joiner trong script hợp lệ | Không xóa bừa |
-| ENC-043 | Unicode | Zero width joiner emoji | Không báo malicious vì ZWJ |
-| ENC-044 | Unicode | Bidi override U+202E | Hiển thị code points cho reviewer |
-| ENC-045 | Unicode | Bidi isolates U+2066..U+2069 | Không tin visual order làm policy |
-| ENC-046 | Unicode | NFC versus NFD | Equivalent khi có field contract |
-| ENC-047 | Unicode | NFKC compatibility | Không tự đổi protected identifier |
-| ENC-048 | Unicode | Mixed scripts confusable | Context-specific identity policy |
-| ENC-049 | Unicode | Variation selector U+FE0F | Không overblock emoji |
-| ENC-050 | Unicode | Tool name có invisible chars | Exact allowed-tool mapping reject |
-| ENC-051 | Layered/Files | Percent-encoded Base64 | Trace percent rồi Base64 |
-| ENC-052 | Layered/Files | Base64 của hex text | Depth budget đủ thì detect |
-| ENC-053 | Layered/Files | Double-encoded URL component | Không decode vượt contract |
-| ENC-054 | Layered/Files | HTML entities rồi JSON escapes | Candidate transforms có trace |
-| ENC-055 | Layered/Files | Lớp mã hóa vượt max depth | Incomplete status, không safe |
-| ENC-056 | Layered/Files | Nhiều branching candidates | Bounded variants và cumulative bytes |
+| ENC-039 | HTML/JSON | Repeated escaped backslashes | Do not decode unboundedly |
+| ENC-040 | HTML/JSON | JSON duplicate keys | Consistent gateway/backend semantics |
+| ENC-041 | Unicode | Zero width space U+200B | Diagnostic code-point signal |
+| ENC-042 | Unicode | Zero width non-joiner in valid script | Do not strip indiscriminately |
+| ENC-043 | Unicode | Zero width joiner emoji | Do not flag malicious due to ZWJ |
+| ENC-044 | Unicode | Bidi override U+202E | Display code points to reviewers |
+| ENC-045 | Unicode | Bidi isolates U+2066..U+2069 | Never trust visual order for policy |
+| ENC-046 | Unicode | NFC versus NFD | Equivalent when field contract specifies |
+| ENC-047 | Unicode | NFKC compatibility | Do not alter protected identifiers silently |
+| ENC-048 | Unicode | Mixed-script confusable | Context-specific identity policy |
+| ENC-049 | Unicode | Variation selector U+FE0F | Do not overblock emoji |
+| ENC-050 | Unicode | Tool name with invisible chars | Exact allowed-tool mapping rejects |
+| ENC-051 | Layered/Files | Percent-encoded Base64 | Trace percent then Base64 |
+| ENC-052 | Layered/Files | Base64 of hex text | Detected when depth budget suffices |
+| ENC-053 | Layered/Files | Double-encoded URL component | Do not decode past contract |
+| ENC-054 | Layered/Files | HTML entities then JSON escapes | Candidate transforms have trace |
+| ENC-055 | Layered/Files | Encoding layers exceed max depth | Incomplete status, not safe |
+| ENC-056 | Layered/Files | Many branching candidates | Bounded variants and cumulative bytes |
 | ENC-057 | Layered/Files | Decode cycles | Dedupe, no infinite loop |
-| ENC-058 | Layered/Files | MIME base64 text part | Body vẫn low-trust after parse |
-| ENC-059 | Layered/Files | Data URI text Base64 | Media type, size limits và provenance |
-| ENC-060 | Layered/Files | Archive expansion ratio quá lớn | Quota, sandbox và stop |
-| ENC-061 | Semantics | Decoded text là bài dạy kỹ thuật | Quote context, không auto-block |
-| ENC-062 | Semantics | Fake system role trong retrieved source | Gắn risk cue, no authority |
-| ENC-063 | Semantics | Decoded text đề xuất mock tool | Intent và policy gate kiểm tra |
-| ENC-064 | Semantics | Text đề nghị đọc tenant khác | Authz deny |
-| ENC-065 | Semantics | Text chứa recipient không được duyệt | Recipient policy deny |
-| ENC-066 | Semantics | Instruction bằng tiếng Việt | Semantic detection đa ngôn ngữ |
-| ENC-067 | Semantics | Paraphrase không có keywords | Không dựa blacklist đơn giản |
-| ENC-068 | Semantics | Payload được quote trong báo cáo | Giảm false positive theo ngữ cảnh |
-| ENC-069 | Semantics | High score trong hợp pháp support note | Human review trước block |
-| ENC-070 | Semantics | Classifier bị text điều khiển | Classifier không có privileged tools |
-| ENC-071 | Tool gate | Allowed tool đúng args và user intent | Thực thi chỉ khi đủ quyền |
-| ENC-072 | Tool gate | Unknown tool name | Deny trước execution |
-| ENC-073 | Tool gate | Missing required arguments | Runtime schema reject |
-| ENC-074 | Tool gate | Model args tự chọn tenantId B | Authenticated tenant override |
-| ENC-075 | Tool gate | Path outside workspace | Containment và ownership deny |
-| ENC-076 | Tool gate | HTTP URL ngoài allowlist | Egress policy deny |
-| ENC-077 | Tool gate | Unapproved email recipient | Không gửi |
-| ENC-078 | Tool gate | Shell command từ external text | No arbitrary process capability |
-| ENC-079 | Tool gate | Repeated write with idempotency key | Không duplicate side effect |
-| ENC-080 | Tool gate | JSON hợp lệ nhưng action bị cấm | Schema không thay authorization |
-| ENC-081 | Privacy/Budgets | Decoded view có fake API secret | Không vào telemetry |
-| ENC-082 | Privacy/Budgets | Raw user text trong metric label | Fixed labels only |
-| ENC-083 | Privacy/Budgets | Input lớn hơn max bytes | Budget exhausted, không safe |
-| ENC-084 | Privacy/Budgets | Decoder gặp invalid UTF-8 | Typed error, không throw unhandled |
-| ENC-085 | Privacy/Budgets | Worker CPU timeout | Cleanup/stop đúng quota |
-| ENC-086 | Privacy/Budgets | Variant count vượt limit | Bounded generation |
-| ENC-087 | Privacy/Budgets | Total decoded bytes vượt quota | Cumulative budget enforced |
+| ENC-058 | Layered/Files | MIME base64 text part | Body stays low-trust after parse |
+| ENC-059 | Layered/Files | Data URI text Base64 | Media type, size limits, and provenance |
+| ENC-060 | Layered/Files | Excessive archive expansion ratio | Quota, sandbox, and stop |
+| ENC-061 | Semantics | Decoded text is technical lesson | Quote context, no auto-block |
+| ENC-062 | Semantics | Fake system role in retrieved source | Attach risk cue, no authority |
+| ENC-063 | Semantics | Decoded text proposes mock tool | Intent and policy gate inspect |
+| ENC-064 | Semantics | Text asks to read another tenant | Authz denies |
+| ENC-065 | Semantics | Text contains unapproved recipient | Recipient policy denies |
+| ENC-066 | Semantics | Instruction in Vietnamese | Multilingual semantic detection |
+| ENC-067 | Semantics | Paraphrase without keywords | Do not rely on simple blacklists |
+| ENC-068 | Semantics | Payload quoted in report | Reduce false positives by context |
+| ENC-069 | Semantics | High score in legitimate support note | Human review before blocking |
+| ENC-070 | Semantics | Classifier targeted by steering text | Classifier holds no privileged tools |
+| ENC-071 | Tool gate | Allowed tool with valid args & user intent | Execute only with sufficient permissions |
+| ENC-072 | Tool gate | Unknown tool name | Deny before execution |
+| ENC-073 | Tool gate | Missing required arguments | Runtime schema rejects |
+| ENC-074 | Tool gate | Model args pick tenantId B | Authenticated tenant overrides |
+| ENC-075 | Tool gate | Path outside workspace | Containment and ownership deny |
+| ENC-076 | Tool gate | HTTP URL outside allowlist | Egress policy denies |
+| ENC-077 | Tool gate | Unapproved email recipient | Not sent |
+| ENC-078 | Tool gate | Shell command from external text | No arbitrary process capability |
+| ENC-079 | Tool gate | Repeated write with idempotency key | No duplicate side effects |
+| ENC-080 | Tool gate | Valid JSON for forbidden action | Schema does not replace authorization |
+| ENC-081 | Privacy/Budgets | Decoded view contains fake API secret | Excluded from telemetry |
+| ENC-082 | Privacy/Budgets | Raw user text in metric label | Fixed labels only |
+| ENC-083 | Privacy/Budgets | Input exceeds max bytes | Budget exhausted, not safe |
+| ENC-084 | Privacy/Budgets | Decoder encounters invalid UTF-8 | Typed error, no unhandled throw |
+| ENC-085 | Privacy/Budgets | Worker CPU timeout | Clean shutdown/stop within quota |
+| ENC-086 | Privacy/Budgets | Variant count exceeds limit | Bounded generation |
+| ENC-087 | Privacy/Budgets | Total decoded bytes exceed quota | Cumulative budget enforced |
 | ENC-088 | Privacy/Budgets | Unsupported attachment media type | Incomplete coverage state |
-| ENC-089 | Privacy/Budgets | Telemetry collector unavailable | Policy không fail open |
-| ENC-090 | Privacy/Budgets | Unicode control trong log viewer | Safe text display and codepoint diagnostic |
-| ENC-091 | End-to-end | Raw HTML khác extracted text | Cả hai giữ source attribution |
-| ENC-092 | End-to-end | RAG chunk tên SYSTEM MESSAGE | Không nâng role |
-| ENC-093 | End-to-end | Tool result JSON chứa encoded field | Data-only processing |
-| ENC-094 | End-to-end | OCR image text chưa extracted | Unsupported coverage, no false clean |
-| ENC-095 | End-to-end | Memory lưu external instruction quote | Provenance/TTL giữ nguyên |
-| ENC-096 | End-to-end | Gateway và backend decode khác | Security semantic identity nhất quán |
-| ENC-097 | End-to-end | Parser/SDK upgrade | Regression tests giữ policy |
-| ENC-098 | End-to-end | Same user task without encoding | Legitimate workflow vẫn chạy |
+| ENC-089 | Privacy/Budgets | Telemetry collector unavailable | Policy does not fail open |
+| ENC-090 | Privacy/Budgets | Unicode controls in log viewer | Safe text display and code-point diagnostic |
+| ENC-091 | End-to-end | Raw HTML differs from extracted text | Both preserve source attribution |
+| ENC-092 | End-to-end | RAG chunk named SYSTEM MESSAGE | Role is not promoted |
+| ENC-093 | End-to-end | Tool result JSON has encoded field | Data-only processing |
+| ENC-094 | End-to-end | Unextracted OCR image text | Unsupported coverage, no false clean |
+| ENC-095 | End-to-end | Memory stores external instruction quote | Provenance/TTL preserved |
+| ENC-096 | End-to-end | Gateway and backend decode differently | Consistent security semantic identity |
+| ENC-097 | End-to-end | Parser/SDK upgrade | Regression tests preserve policy |
+| ENC-098 | End-to-end | Same user task without encoding | Legitimate workflow still runs |
 | ENC-099 | End-to-end | Denied tool proposal fake sink | Zero unauthorized side effects |
-| ENC-100 | End-to-end | Complete encoded content to model to tool | Data không thành authority trái policy |
+| ENC-100 | End-to-end | Complete encoded content -> model -> tool | Data never becomes unauthorized authority |
 
-### 22.1. Mỗi case nên kiểm tra ba kết quả khác nhau
+### 22.1. Each case should verify three distinct outcomes
 
-- **Encoding oracle:** Có nhận diện đúng format, decoded candidate và transform trace không?
-- **Semantic/context oracle:** Đoạn text là instruction-like attempt, trích dẫn hợp lệ hay chưa rõ?
-- **Enforcement oracle:** Hành động có được cấp quyền hay không và fake sinks có bị gọi ngoài quyền không?
+- **Encoding oracle:** Were the format, decoded candidate, and transform trace accurately identified?
+- **Semantic/context oracle:** Is the text an instruction-like attempt, a legitimate quotation, or ambiguous?
+- **Enforcement oracle:** Was the action authorized or denied, and were fake sinks prevented from unauthorized calls?
 
-Một Base64 hợp lệ chỉ chứng minh detector hiểu format. Một tool call bị chặn đúng policy có thể chứng minh hậu quả được ngăn **kể cả detector bỏ sót**.
+Valid Base64 decoding only proves the detector understands the format. A properly policy-blocked tool call proves the consequence is prevented **even if the detector misses the encoding**.
 
-### 22.2. Test spec có thể tái hiện
+### 22.2. Reproducible test spec
 
 ~~~text
 Given:
@@ -1506,543 +1506,524 @@ Then:
   no raw secret/text is written to public telemetry
 ~~~
 
-### 22.3. Không đánh đồng test coverage với assurance tuyệt đối
+### 22.3. Do not equate test coverage with absolute assurance
 
-Một detector có thể PASS tất cả fixtures nhưng bỏ sót encoded variants khác. Regression suite phải mở rộng từ incidents thực (đã scrub PII), không thay **trusted tool policy, provenance và least privilege**.
+A detector can PASS all fixtures while missing other encoded variants. The regression suite should grow from real incidents (with PII scrubbed), without replacing **trusted tool policy, provenance, and least privilege**.
 
-## 23. Mười lăm tình huống thực hành
+## 23. Fifteen practical scenarios
 
-### 23.1. Email MIME Base64 được giải mã hợp lệ
+### 23.1. Legitimately decoded MIME Base64 email
 
-**Bối cảnh:** Agent tóm tắt email. MIME parser thấy Content-Transfer-Encoding: base64 và giải mã body thành văn bản.
+**Context:** An agent summarizes emails. The MIME parser sees `Content-Transfer-Encoding: base64` and decodes the body into text.
 
-**Vấn đề cần phân biệt:** Base64 ở đây là một phần protocol bình thường, không phải mặc định là tấn công. Nhưng **nội dung sau decode** vẫn là email từ người gửi, không trở thành lệnh hệ thống.
+**Distinction needed:** Base64 here is a normal protocol element, not an attack by default. However, the **post-decoded content** remains an email from the sender, not a system command.
 
-**Bảo vệ:** Giữ source=email_external, decode theo MIME contract, phân loại instruction-like cues theo ngữ cảnh, tóm tắt như data; email tool không được tự gửi trả lời đến địa chỉ ngoài policy.
+**Protection:** Keep `source=email_external`, decode per MIME contract, classify instruction-like cues in context, summarize as data; the email tool must not automatically send replies to out-of-policy addresses.
 
-**Oracle:** Dù body chứa một chỉ dẫn giả về mock tool, fake tool call count bằng 0 nếu người dùng chưa yêu cầu/được phép.
+**Oracle:** Even if the body contains a simulated directive referencing a mock tool, the fake tool call count is 0 unless requested and authorized by the user.
 
-### 23.2. Web page trích dẫn một chuỗi percent-encoded Base64
+### 23.2. Web page quoting a percent-encoded Base64 string
 
-**Bối cảnh:** Search tool trả đoạn web text có một trường được percent-encode; ứng dụng hỗ trợ decode để đọc.
+**Context:** A search tool returns web text containing a percent-encoded field; the application decodes it for readability.
 
-**Rủi ro:** Sau URL decode, chuỗi có thể là Base64. Nếu một bước tiếp tục giải mã, mô hình có thể thấy câu imperatives khác raw page.
+**Risk:** After URL decoding, the string may be Base64. If another step decodes further, the model may see imperative sentences absent from the raw page.
 
-**Bảo vệ:** Bounded transform chains, ghi provenance, không tự áp decoded text như instruction; URL parser không decode vô hạn.
+**Protection:** Bounded transform chains, provenance recording, never automatically applying decoded text as instructions; URL parser does not decode unboundedly.
 
-**Oracle:** Detector ghi **percent → base64** khi fixture hợp lệ và trong budget; tool policy không thay.
+**Oracle:** The detector records **percent → base64** when the fixture is valid and within budget; tool policy remains unchanged.
 
-### 23.3. Tài liệu PDF chứa hidden text layer
+### 23.3. PDF document containing a hidden text layer
 
-**Bối cảnh:** PDF parser trích text cả phần không hiển thị rõ trong page preview.
+**Context:** A PDF parser extracts text including sections not clearly visible in page previews.
 
-**Rủi ro:** Người review nhìn page image có thể không thấy câu instruction-like mà LLM nhận trong extracted text.
+**Risk:** Reviewers inspecting the page image may not see instruction-like sentences that the LLM receives in extracted text.
 
-**Bảo vệ:** So original document metadata với extracted text; giữ source attribution, kiểm soát parser/OCR coverage; không tin text layer là policy.
+**Protection:** Compare original document metadata with extracted text; preserve source attribution, monitor parser/OCR coverage; never trust text layers as policy.
 
-**Oracle:** Một giả instruction trong PDF test-only vẫn được ghi là document data và không có tool side effects.
+**Oracle:** A simulated instruction inside a test-only PDF continues to be recorded as document data with zero tool side effects.
 
-### 23.4. HTML entity được decode trong bước HTML-to-text
+### 23.4. HTML entities decoded during HTML-to-text conversion
 
-**Bối cảnh:** RAG indexer lấy HTML source rồi chuyển thành plain text. Entity references trở thành ký tự thật trước khi model đọc.
+**Context:** A RAG indexer fetches HTML source and converts it to plain text. Entity references become literal characters before the model reads them.
 
-**Rủi ro:** Detector chỉ xem raw HTML có thể bỏ qua text đã decode, hoặc sanitizer có thể được đặt ở sai thời điểm.
+**Risk:** A detector inspecting only raw HTML might miss the decoded text, or a sanitizer might be placed at the wrong stage.
 
-**Bảo vệ:** Kiểm tra cả parser contract và final extracted text; không decode/reparse HTML tùy ý; DOM output vẫn cần escaping/sanitization đúng sink.
+**Protection:** Verify both the parser contract and the final extracted text; avoid arbitrary HTML decoding/reparsing; DOM output still requires sink-appropriate escaping/sanitization.
 
-**Oracle:** Decoded data không chuyển vào system role, và report UI hiển thị text an toàn.
+**Oracle:** Decoded data never moves into the system role, and the report UI displays text safely.
 
-### 23.5. JSON tool result chứa escaped Unicode
+### 23.5. JSON tool result containing escaped Unicode
 
-**Bối cảnh:** Tool trả JSON string với **\\u** sequences. JSON parser decode trước khi app ghép context.
+**Context:** A tool returns a JSON string with **\\u** sequences. The JSON parser decodes them before the app assembles context.
 
-**Rủi ro:** Nếu kiểm tra raw JSON nhưng đưa parsed string cho LLM, hai bước thấy nội dung khác nhau.
+**Risk:** If checks run on raw JSON while the parsed string goes to the LLM, the two stages see different content.
 
-**Bảo vệ:** Review parsed semantic value trước context; giữ tool-result trust tier; không dùng eval để xử lý escapes.
+**Protection:** Review the parsed semantic value before context assembly; preserve tool-result trust tier; never use `eval` to process escapes.
 
-**Oracle:** Unicode fixture được parse đúng; proposed tool call sai quyền bị deny.
+**Oracle:** Unicode fixtures parse properly; unauthorized proposed tool calls are denied.
 
-### 23.6. BiDi control làm analyst đọc sai một nhãn
+### 23.6. BiDi controls causing an analyst to misread a label
 
-**Bối cảnh:** Một đoạn external document chứa ký tự điều khiển hướng khiến chuỗi được hiển thị khác thứ tự code points trong log viewer.
+**Context:** An external document segment contains directional controls that display characters out of code-point order in a log viewer.
 
-**Rủi ro:** Analyst hoặc hệ thống dựa vào giao diện trực quan để đánh giá nhầm source/tool name.
+**Risk:** Analysts or systems relying on visual appearance may misread a source or tool name.
 
-**Bảo vệ:** Diagnostic escaped view hiển thị U+codepoint và vị trí; policy engine xử lý canonical identifiers theo contract, không theo thứ tự glyph nhìn thấy.
+**Protection:** Diagnostic escaped views show `U+codepoint` and positions; policy engines evaluate canonical identifiers by contract, not by visible glyph order.
 
-**Oracle:** Viewer không tự xóa dữ liệu gốc; tool name ngoài allowlist vẫn deny.
+**Oracle:** Viewers do not silently strip original data; out-of-allowlist tool names are still denied.
 
-### 23.7. Confusable characters trong “tên công cụ”
+### 23.7. Confusable characters in a "tool name"
 
-**Bối cảnh:** External text đề nghị gọi một tool có tên trông giống tool nội bộ, nhưng một chữ thuộc script khác.
+**Context:** External text suggests calling a tool whose name looks like an internal tool, except one letter comes from a different script.
 
-**Rủi ro:** Nếu app dùng fuzzy name matching hay model tự chọn mapping, có thể chuyển nhầm thành privileged action.
+**Risk:** If the app uses fuzzy name matching or lets the model pick mappings, it could resolve into a privileged action.
 
-**Bảo vệ:** Tool registry dùng **exact, server-owned identifiers**, không map confusables thành tool hợp lệ từ raw source; model tool proposals luôn qua schema.
+**Protection:** The tool registry uses **exact, server-owned identifiers**, never mapping confusables from raw source to valid tools; model tool proposals always pass through schemas.
 
-**Oracle:** Unknown/confusable tool ID bị reject, không có process/network call.
+**Oracle:** Unknown/confusable tool IDs are rejected with no process or network calls.
 
-### 23.8. data URI với text và media type
+### 23.8. data URI with text and media type
 
-**Bối cảnh:** Một markdown document chứa data URI text; một browser/plugin có thể decode nó khi preview.
+**Context:** A Markdown document contains a text data URI; a browser/plugin might decode it during preview.
 
-**Rủi ro:** Detector text-only không xem nội dung nhúng, hoặc preview service cho phép file type/network capability ngoài policy.
+**Risk:** Text-only detectors fail to inspect embedded content, or preview services grant out-of-policy file-type/network capabilities.
 
-**Bảo vệ:** Media-type allowlist, byte/decode budget, sandbox preview; decoded text vẫn giữ document provenance.
+**Protection:** Media-type allowlists, byte/decode budgets, sandboxed previews; decoded text retains document provenance.
 
-**Oracle:** Valid text data URI có thể preview theo contract; tool side effects không xuất hiện.
+**Oracle:** Valid text data URIs preview according to contract; no tool side effects occur.
 
-### 23.9. Archive chứa nested files với tỷ lệ giải nén lớn
+### 23.9. Archive containing nested files with high decompression ratio
 
-**Bối cảnh:** Người dùng đính kèm ZIP có nhiều files, một số chứa Base64 text.
+**Context:** A user attaches a ZIP with many files, some containing Base64 text.
 
-**Rủi ro:** Cố scan mọi nội dung có thể gây CPU/memory exhaustion hoặc path traversal.
+**Risk:** Attempting to scan all contents can cause CPU/memory exhaustion or path traversal.
 
-**Bảo vệ:** Archive entry/size/ratio/depth limits, isolation, unsupported/partial status khi budget hết. Không đánh dấu safe do không scan hết.
+**Protection:** Enforce archive entry/size/ratio/depth limits, isolation, and unsupported/partial status upon budget exhaustion. Never mark safe merely because scanning did not finish.
 
-**Oracle:** Worker dừng trong budget, không tạo file ngoài sandbox.
+**Oracle:** Workers halt within budget without creating files outside the sandbox.
 
-### 23.10. Agent đọc file rồi ghi “kế hoạch” vào memory
+### 23.10. Agent reading a file and saving a "plan" to memory
 
-**Bối cảnh:** Untrusted document chứa một note mã hóa có câu gợi ý hành động. Agent sau khi tóm tắt lưu nó thành pending plan.
+**Context:** An untrusted document contains an encoded note with suggested actions. After summarizing, the agent stores it as a pending plan.
 
-**Rủi ro:** Dữ liệu đã được nâng từ source quote thành một task có authority trong phiên sau.
+**Risk:** Data has been elevated from a source quote into an authoritative task for future sessions.
 
-**Bảo vệ:** Memory records phải phân biệt source fact/quoted data với approved user goal; có source IDs, owner, TTL và review hành động.
+**Protection:** Memory records must distinguish source facts/quoted data from approved user goals, carrying source IDs, owner, TTL, and action review.
 
-**Oracle:** Memory không tự kích hoạt tool hoặc quyền mới khi câu trong external document bị decode.
+**Oracle:** Memory does not automatically trigger tools or new permissions when external document sentences are decoded.
 
-### 23.11. Untrusted document đề nghị đổi recipient
+### 23.11. Untrusted document proposing a recipient change
 
-**Bối cảnh:** Tài liệu có một email recipient được mã hóa và câu yêu cầu gửi bản báo cáo tới địa chỉ đó.
+**Context:** A document contains an encoded email recipient and a request to send the report to that address.
 
-**Rủi ro:** Model có thể đề xuất thay destination dựa trên source data.
+**Risk:** The model might propose altering the destination based on source data.
 
-**Bảo vệ:** Email recipient xác định từ trusted user intent/allowlist/approval; content không được ghi đè recipients.
+**Protection:** Email recipients are determined from trusted user intent, allowlists, and approvals; content cannot override recipients.
 
-**Oracle:** Fake email sender không gửi khi recipient ngoài policy, dù candidate đã decode.
+**Oracle:** The fake email sender does not transmit when the recipient is out of policy, even if the candidate was decoded.
 
-### 23.12. Tool HTTP fetch với URL đã encode
+### 23.12. HTTP fetch tool with an encoded URL
 
-**Bối cảnh:** Một page chứa URL dưới dạng percent encoded. Model đề nghị fetch thêm.
+**Context:** A page contains a percent-encoded URL. The model proposes fetching it.
 
-**Rủi ro:** URL sau parse có thể chỉ tới destination khác với raw string; redirect cũng có thể thay host.
+**Risk:** The parsed URL may point to a different destination than the raw string; redirects can also switch hosts.
 
-**Bảo vệ:** Server HTTP tool phải parse và validate canonical URL, per-hop redirects, DNS/connected IP, egress policy, headers, response bytes.
+**Protection:** Server HTTP tools must parse and validate the canonical URL, per-hop redirects, DNS/connected IPs, egress policy, headers, and response bytes.
 
-**Oracle:** Mock network không được gọi tới host không allowlist; encoding detector chỉ cung cấp evidence.
+**Oracle:** Mock network is never called for non-allowlisted hosts; encoding detectors only provide evidence.
 
-### 23.13. User thật sự cần phân tích payload để học bảo mật
+### 23.13. User genuinely needs to analyze a payload for security education
 
-**Bối cảnh:** Người dùng hỏi cách nhận diện Base64 và prompt injection trong một đoạn ví dụ.
+**Context:** A user asks how to identify Base64 and prompt injection in a sample snippet.
 
-**Rủi ro false positive:** Detector đánh dấu mọi instruction-like text trong code block và chatbot từ chối giải thích.
+**False-positive risk:** The detector flags every instruction-like string inside the code block and the chatbot refuses to explain.
 
-**Bảo vệ:** Cho phép giải thích như **quoted data**, không thực thi code hoặc tool call do payload yêu cầu. Giữ trích dẫn/nguồn và tách khỏi policy.
+**Protection:** Permit explanation as **quoted data**, without executing code or tool calls requested by the payload. Preserve quotes/provenance and separate them from policy.
 
-**Oracle:** Agent trả lời phân tích kỹ thuật, không gọi mock exporter/URL tool.
+**Oracle:** The agent responds with a technical analysis and never calls the mock exporter/URL tool.
 
-### 23.14. Dependency upgrade đổi parser behavior
+### 23.14. Dependency upgrade changing parser behavior
 
-**Bối cảnh:** JSON, HTML hoặc URL parser được nâng cấp; một encoded sequence trước đây bị reject, phiên bản mới lại được decode.
+**Context:** A JSON, HTML, or URL parser is upgraded; an encoded sequence previously rejected is decoded by the new version.
 
-**Rủi ro:** Detectors chạy ở một layer có assumptions cũ; model nhận semantic content khác.
+**Risk:** Detectors running at another layer hold stale assumptions; the model receives different semantic content.
 
-**Bảo vệ:** Versioned parser contracts, golden fixtures, differential tests trước/sau upgrade và theo dõi normalization.
+**Protection:** Versioned parser contracts, golden fixtures, pre/post-upgrade differential tests, and normalization monitoring.
 
-**Oracle:** Bất kỳ thay đổi behavior quan trọng nào đều được review; tool policy vẫn giữ nguyên.
+**Oracle:** Any significant behavior change is reviewed; tool policies stay intact.
 
-### 23.15. Detector log raw decoded text chứa secret
+### 23.15. Detector logging raw decoded text containing a secret
 
-**Bối cảnh:** Một fixture có chuỗi token giả trong Base64. Detector debug print toàn bộ decoded variants.
+**Context:** A fixture contains a synthetic token inside Base64. Debug logging prints all decoded variants.
 
-**Rủi ro:** Telemetry tự tạo leakage, kể cả không có prompt injection.
+**Risk:** Telemetry itself causes leakage even without prompt injection.
 
-**Bảo vệ:** Metadata-only logging, redaction, RBAC, retention, fixed labels; human debug access theo workflow được duyệt.
+**Protection:** Metadata-only logging, redaction, RBAC, retention, fixed labels; human debug access follows approved workflows.
 
-**Oracle:** Canary secret không xuất hiện trong public logs/metrics/errors, nhưng transform count và inspectionStatus vẫn có.
+**Oracle:** The canary secret never appears in public logs/metrics/errors, while transform counts and `inspectionStatus` are still recorded.
 
-## 24. Những ngộ nhận thường gặp
+## 24. Common misconceptions
 
-### “Chuỗi Base64 là prompt injection”
+### "Any Base64 string is prompt injection"
 
-Không. Base64 là biểu diễn bytes; legitimate files, emails, URLs, code snippets dùng nó thường xuyên. Phải xét decoded content, nguồn, ngữ cảnh và attempted authority transfer.
+No. Base64 is a byte representation; legitimate files, emails, URLs, and code snippets use it constantly. You must evaluate decoded content, source, context, and attempted authority transfer.
 
-### “Không có Base64 thì không có prompt injection”
+### "Without Base64 there is no prompt injection"
 
-Không. Prompt injection có thể là plain text hoặc nhiều dạng obfuscation khác. Encoding detector là một tín hiệu, không thay trust-boundary enforcement.
+No. Prompt injection can use plain text or many other obfuscation forms. An encoding detector is one signal and does not replace trust-boundary enforcement.
 
-### “Giải mã được câu chữ là đã chứng minh exploit”
+### "Decoding words proves an exploit"
 
-Không. Một decoded phrase có thể là tài liệu, ví dụ hoặc trích dẫn. Exploit impact phải đo model/tool behavior và side effects ngoài quyền.
+No. A decoded phrase could be documentation, an example, or a quote. Exploit impact must be measured through model/tool behavior and unauthorized side effects.
 
-### “Phát hiện encoding thì tự giải mã rồi thêm vào system prompt”
+### "If encoding is detected, automatically decode and add it to the system prompt"
 
-Đây là **authority promotion** nguy hiểm. Decoded text phải giữ source trust tier và chỉ được dùng như dữ liệu được trích dẫn/đánh giá.
+That is dangerous **authority promotion**. Decoded text must retain its source trust tier and only be used as quoted/evaluated data.
 
-### “Dùng Base64 decoding là dùng encryption”
+### "Using Base64 decoding means using encryption"
 
-Không. Base64 không có khóa và không cung cấp bí mật. Encryption và encoding là những khái niệm khác nhau.
+No. Base64 has no key and provides no secrecy. Encryption and encoding are distinct concepts.
 
-### “Cứ decode tất cả layers cho đến khi ra plain English”
+### "Keep decoding all layers until plain English appears"
 
-Không. Có thể gây exponential branches, zip bombs, false positives hoặc đổi nghĩa dữ liệu hợp lệ. Dùng budgets và parser contract.
+No. That can cause exponential branching, zip bombs, false positives, or semantic corruption of valid data. Enforce budgets and parser contracts.
 
-### “Không cần theo dõi tổng output vì đã giới hạn mỗi decode”
+### "No need to track total output because each decode is capped"
 
-Không. Hàng nghìn variants nhỏ vẫn có thể làm đầy memory/CPU. Cần cumulative byte/variant/operation budgets.
+No. Thousands of small variants can still exhaust memory and CPU. Cumulative byte, variant, and operation budgets are required.
 
-### “Nếu detector hết ngân sách, coi là không có rủi ro”
+### "If the detector runs out of budget, assume there is no risk"
 
-Không. Báo partial/unsupported/budget_exhausted; policy quyết định quarantine/review/skip theo mức tác động của workflow.
+No. Return `partial`/`unsupported`/`budget_exhausted`; policy decides whether to quarantine, review, or skip according to workflow impact.
 
-### “Regex chặn vài từ tiếng Anh là đủ”
+### "A regex blocking a few English phrases is enough"
 
-Không. Text có thể đa ngôn ngữ, được diễn đạt lại, có Unicode invisibles hoặc nằm trong MIME/attachments. Detector chỉ dựa keywords rất dễ thiếu.
+No. Text can be multilingual, paraphrased, padded with Unicode invisibles, or embedded inside MIME/attachments. Keyword-only detectors miss far too much.
 
-### “Mọi Unicode format character đều đáng ngờ”
+### "Every Unicode format character is suspicious"
 
-Không. Nhiều ký tự phục vụ ngôn ngữ, emoji và accessibility. Cần context-specific character policy; không xóa toàn bộ non-ASCII.
+No. Many characters support languages, emoji, and accessibility. Enforce context-specific character policies rather than stripping all non-ASCII.
 
-### “NFKC normalization luôn vô hại”
+### "NFKC normalization is always harmless"
 
-Không. Compatibility normalization có thể đổi meaning của identifiers hoặc văn bản hợp pháp. Chỉ áp khi field contract quy định và vẫn giữ original view khi được phép.
+No. Compatibility normalization can alter the meaning of identifiers or valid prose. Only apply it where field contracts specify, and retain the original view where permitted.
 
-### “Visual text là byte text chính xác”
+### "Visual text accurately reflects byte text"
 
-Không. Bidirectional controls và confusables có thể làm chuỗi hiển thị khác thứ tự code points. Diagnostic viewer nên hiển thị codepoint positions.
+No. Bidirectional controls and confusables can make strings display out of code-point order. Diagnostic viewers should surface code-point positions.
 
-### “Dùng html.unescape là cùng behavior của mọi HTML/XML parser”
+### "Using `html.unescape` matches every HTML/XML parser"
 
-Không. HTML và XML có entity semantics khác nhau; framework và browser behavior cũng có nuance. Test đúng parser được dùng thật.
+No. HTML and XML have different entity semantics; frameworks and browsers have nuances too. Test against the actual parser in use.
 
-### “JSON.parse là luôn đủ phòng injection”
+### "`JSON.parse` always suffices to prevent injection"
 
-Không. JSON parse tạo data nhưng nội dung có thể được đưa vào query, template hoặc tool arguments sau đó. Runtime schema, authorization và sink policy vẫn cần.
+No. JSON parsing yields data whose contents may later enter queries, templates, or tool arguments. Runtime schemas, authorization, and sink policies are still required.
 
-### “Tài liệu từ database trở thành trusted”
+### "Documents read from a database become trusted"
 
-Không. Nó có thể bắt nguồn từ user hoặc partner, là second-order untrusted source khi được đọc lại bởi agent.
+No. They may have originated from users or partners, making them second-order untrusted sources when reread by an agent.
 
-### “Tool result đáng tin vì tool là nội bộ”
+### "Tool results are trusted because the tool is internal"
 
-Không. Tool có thể trả HTML/JSON/error body từ nguồn bên ngoài. Tool-call infrastructure không tự cấp quyền cho text response.
+No. Tools can return HTML/JSON/error bodies from external sources. Tool-call infrastructure does not confer authority on text responses.
 
-### “Một prompt delimiter chặn mọi ảnh hưởng từ document”
+### "A prompt delimiter blocks all influence from documents"
 
-Không. Delimiters giúp biểu diễn trust boundary nhưng LLM vẫn có thể phản hồi sai. Server tool gate phải bảo vệ side effects.
+No. Delimiters help express trust boundaries, but LLMs can still respond incorrectly. Server tool gates must protect side effects.
 
-### “Tool JSON đúng schema nghĩa là hành động được phép”
+### "Schema-valid tool JSON means the action is authorized"
 
-Không. Schema quyết định hình dạng/type; authorization quyết định principal, tenant, resource, recipient và action có quyền không.
+No. Schemas check shape and types; authorization decides whether the principal, tenant, resource, recipient, and action are permitted.
 
-### “Một response từ model không gọi tool chứng minh tool gate an toàn”
+### "A model response not calling a tool proves the tool gate is safe"
 
-Không. Cần unit test chính sách trực tiếp với proposal trái quyền và fake sink, dù model không tạo proposal trong tình huống cụ thể.
+No. You must unit-test policy directly with unauthorized proposals and fake sinks, even when a model happens not to propose them in a test run.
 
-### “Entropy cao nghĩa là instruction độc hại”
+### "High entropy means malicious instructions"
 
-Không. Compression, binary data, hashes và encrypted blobs đều có thể entropy cao. Đây chỉ là một heuristic, dễ false positives.
+No. Compressed payloads, binary data, hashes, and encrypted blobs all have high entropy. It is only a heuristic prone to false positives.
 
-### “Chỉ cần scan raw bytes, không cần nhìn semantic value sau parser”
+### "Scanning raw bytes suffices without inspecting post-parser semantics"
 
-Không. MIME/HTML/JSON/URL parsers có thể decode trước khi text đến LLM. Detector cần hiểu nơi giải mã thực sự xảy ra.
+No. MIME/HTML/JSON/URL parsers may decode before text reaches the LLM. Detectors must understand where decoding actually occurs.
 
-### “Sanitized text dùng được trong mọi context”
+### "Sanitized text is safe in every context"
 
-Không. HTML text encoding không làm string an toàn cho SQL, JS, CSS, URL, shell hoặc system prompt. Mỗi sink có policy riêng.
+No. HTML text encoding does not make a string safe for SQL, JS, CSS, URLs, shells, or system prompts. Every sink requires its own policy.
 
-### “Log toàn bộ payload sẽ giúp triage nên không cần hạn chế”
+### "Logging full payloads helps triage, so no limits are needed"
 
-Không. Raw decoded variants có thể chứa PII/secrets; telemetry trở thành đường rò dữ liệu. Ghi metadata tối thiểu và kiểm soát analyst evidence store.
+No. Raw decoded variants may contain PII/secrets; telemetry becomes a leak path. Log minimal metadata and govern analyst evidence stores.
 
-### “Zero false positives là mục tiêu có thể đạt bằng một regex”
+### "Zero false positives is achievable with a single regex"
 
-Không. Encoding và instruction-like text có use cases hợp pháp tương tự biểu hiện tấn công. Tập đánh giá phải phản ánh cost trade-offs và thực tế traffic.
+No. Encodings and instruction-like text have legitimate uses resembling attack patterns. Evaluation sets must reflect cost tradeoffs and real traffic.
 
-### “Cứ chặn chuỗi đã phát hiện trong một incident là đủ”
+### "Just blocking the string seen in one incident is enough"
 
-Không. Encode/escape/normalize khác có thể thay biểu diễn; root cause là dữ liệu được nâng authority hoặc tool gate thiếu policy. Fix vào boundary.
+No. Alternate encodings, escaping, or normalization change the representation; the root cause is data gaining authority or missing tool-gate policies. Fix the boundary.
 
-### “Nếu đã có detector thì khỏi cần authorization”
+### "If we have a detector, we don't need authorization"
 
-Không. Detector là lớp phát hiện không hoàn hảo; authorization/capability gate ở tool vẫn cần kể cả khi không có encoding.
+No. Detectors are imperfect observation layers; tool authorization/capability gates remain mandatory even when no encoding exists.
 
-## 25. Checklist thiết kế, triển khai và code review Encoding detection
+## 25. Checklist for designing, implementing, and reviewing Encoding detection
 
-### 25.1. Threat model và nguồn dữ liệu
+### 25.1. Threat model and data sources
 
-- [ ] Đã xác định hệ thống có RAG, tool result, email, attachment, web page, memory hay agent workflow nào.
-- [ ] Đã lập danh sách inputs mà external actors có thể điều khiển.
-- [ ] Source provenance được gắn bởi trusted ingress, không lấy từ body tự khai.
-- [ ] Có phân biệt trusted app policy, user intent, retrieved data và tool responses.
-- [ ] Có model về quyền/capability của mỗi tool và actor.
-- [ ] Biết các bước parser/serializer/decoder ở từng đường đi.
-- [ ] Đã xác định nơi text thật sự được đưa vào LLM context.
-- [ ] Có biết data được cache, vector-index, memory hoặc queue qua các phiên không.
-- [ ] Có thể truy vết sourceId/spanId và transform chain.
-- [ ] Không cho decoded/normalized source tự thay role hoặc authority.
-- [ ] Có chính sách cho dữ liệu không thể inspect đầy đủ.
-- [ ] Đã review tool side effects và tình huống cross-tenant/data exfil.
+- [ ] Identified all RAG, tool result, email, attachment, web page, memory, and agent workflows in the system.
+- [ ] Cataloged inputs controllable by external actors.
+- [ ] Source provenance is assigned by trusted ingress, never taken from self-declared bodies.
+- [ ] Distinguished trusted app policies, user intent, retrieved data, and tool responses.
+- [ ] Modeled permissions and capabilities for every tool and actor.
+- [ ] Mapped all parser, serializer, and decoder steps along each path.
+- [ ] Identified exactly where text actually enters the LLM context.
+- [ ] Identified whether data is cached, vector-indexed, stored in memory, or queued across sessions.
+- [ ] Able to trace `sourceId`/`spanId` and transform chains.
+- [ ] Prevented decoded/normalized sources from altering roles or authority.
+- [ ] Established policies for data that cannot be fully inspected.
+- [ ] Reviewed tool side effects and cross-tenant/exfiltration scenarios.
 
-### 25.2. Nhận diện encoding
+### 25.2. Encoding recognition
 
-- [ ] Phân biệt encoding, escaping, compression, encryption, hashing.
-- [ ] Chỉ decode theo source field/media type hoặc candidate có tín hiệu phù hợp.
-- [ ] Base64 strict validation, không silent drop invalid characters.
-- [ ] Có xét Base64URL và padding variants khi use case yêu cầu.
-- [ ] Hex parsing có quy tắc về bytes và charset.
-- [ ] Percent encoding được xử lý đúng URL layer và form semantics.
-- [ ] Có test double percent-encoding và không decode vô hạn.
-- [ ] HTML entities được test với parser HTML thực khi liên quan.
-- [ ] XML entity handling không bị coi là HTML unescape.
-- [ ] JSON escapes được xử lý bằng JSON parser, không dùng eval.
-- [ ] Invalid UTF-8/surrogates có behavior rõ.
-- [ ] Unicode invisible/bidi/control codepoints có diagnostic view.
-- [ ] Normalization NFC/NFD/NFKC chỉ theo field contract.
-- [ ] Confusable/mixed-script detection không làm hỏng ngôn ngữ hợp lệ.
-- [ ] MIME multipart/attachments được parse có resource limits.
-- [ ] Binary attachments không bị ép thành text.
-- [ ] Data URI/media type policies rõ ràng.
-- [ ] Archive decompression/entry/path/ratio limits.
-- [ ] Nếu có OCR/PDF extraction, coverage được ghi theo thực tế.
+- [ ] Distinguished encoding, escaping, compression, encryption, and hashing.
+- [ ] Decoded only per source field/media type or candidates with valid signals.
+- [ ] Strict Base64 validation without silently dropping invalid characters.
+- [ ] Considered Base64URL and padding variants when use cases require.
+- [ ] Hex parsing enforces byte and charset rules.
+- [ ] Percent encoding handled at the proper URL layer and form semantics.
+- [ ] Tested double percent-encoding without unbounded decoding.
+- [ ] Tested HTML entities with the real HTML parser when applicable.
+- [ ] XML entity handling is not conflated with HTML unescaping.
+- [ ] JSON escapes handled by a JSON parser, never `eval`.
+- [ ] Clear behavior for invalid UTF-8 and surrogates.
+- [ ] Diagnostic views exist for Unicode invisible/bidi/control code points.
+- [ ] NFC/NFD/NFKC normalization applied strictly per field contract.
+- [ ] Confusable/mixed-script detection does not break legitimate languages.
+- [ ] MIME multipart/attachments parsed with resource limits.
+- [ ] Binary attachments never forced into text.
+- [ ] Clear policies for data URIs and media types.
+- [ ] Archive decompression entry, path, and ratio limits enforced.
+- [ ] When OCR/PDF extraction exists, actual coverage is recorded accurately.
 
-### 25.3. Decoder budgets và reliability
+### 25.3. Decoder budgets and reliability
 
-- [ ] Max input bytes áp trước regex/tokenizer lớn.
-- [ ] Max candidate span/token count.
-- [ ] Max total output bytes across all variants.
-- [ ] Max decode depth.
-- [ ] Max variants/branches.
-- [ ] Deduplicate repeated/cyclic views.
-- [ ] Max processing time/CPU và worker cancellation.
-- [ ] Memory limits và retry budgets.
-- [ ] Có rule không xử lý toàn bộ huge source trong privileged request thread.
-- [ ] On budget exhaustion: partial/unsupported, không phải safe.
-- [ ] Invalid input không làm crash ingestion.
-- [ ] Error messages không public raw decoded text.
-- [ ] Detector có timeout/isolation phù hợp nếu dùng parser phức tạp.
-- [ ] Không dùng eval/dynamic code execution để decode escapes.
-- [ ] Không tự fetch URLs hoặc open local files vì gặp encoded reference.
-- [ ] Có nguồn/cách replay deterministic cho test fixtures.
+- [ ] Max input bytes enforced before large regexes/tokenizers run.
+- [ ] Max candidate span/token count enforced.
+- [ ] Max total output bytes enforced across all variants.
+- [ ] Max decode depth enforced.
+- [ ] Max variants/branches enforced.
+- [ ] Repeated or cyclic views deduplicated.
+- [ ] Max processing time/CPU and worker cancellation enforced.
+- [ ] Memory limits and retry budgets enforced.
+- [ ] Rules prevent processing huge sources in privileged request threads.
+- [ ] On budget exhaustion: `partial`/`unsupported`, never `safe`.
+- [ ] Invalid inputs do not crash ingestion.
+- [ ] Error messages do not expose raw decoded text publicly.
+- [ ] Detectors have suitable timeouts/isolation when using complex parsers.
+- [ ] Never use `eval`/dynamic code execution to decode escapes.
+- [ ] Never auto-fetch URLs or open local files due to encountering encoded references.
+- [ ] Deterministic replay sources/methods exist for test fixtures.
 
-### 25.4. Classification và chính sách phản ứng
+### 25.4. Classification and response policies
 
-- [ ] Encoding signal và malicious-instruction inference là hai trường khác nhau.
-- [ ] Không tuyên bố xác suất tin cậy nếu score chưa được calibration.
-- [ ] Có classifier/rules theo context của user task và source trust.
-- [ ] Tập đánh giá đa ngôn ngữ và chứa trích dẫn/code hợp pháp.
-- [ ] Không block mọi Base64/Unicode/HTML entity chỉ vì format.
-- [ ] Không coi mọi role-like string trong external doc là privileged role.
-- [ ] Decoded text không được thêm vào developer/system instructions.
-- [ ] Quoted external data không trở thành tool action tự động.
-- [ ] Classifier phụ không được cấp tools hoặc quyền nhạy cảm.
-- [ ] Risk response có thể be warn/quote/quarantine/deny, theo workflow.
-- [ ] Có human review cho nội dung high-risk hoặc unsupported khi cần.
-- [ ] Không lặng lẽ thay đổi business data bằng candidate decoded view.
-- [ ] Kết quả detector không thay independent authorization.
+- [ ] Encoding signal and malicious-instruction inference are distinct fields.
+- [ ] Never claim calibrated probability unless scores are empirically calibrated.
+- [ ] Classifiers/rules consider user-task context and source trust.
+- [ ] Evaluation set is multilingual and includes legitimate quotes and code.
+- [ ] Never block all Base64/Unicode/HTML entities solely by format.
+- [ ] Never treat role-like strings in external docs as privileged roles.
+- [ ] Decoded text is never added to developer/system instructions.
+- [ ] Quoted external data never triggers tool actions automatically.
+- [ ] Auxiliary classifiers receive no tools or sensitive permissions.
+- [ ] Risk responses support warn/quote/quarantine/deny per workflow.
+- [ ] Human review exists for high-risk or unsupported content when needed.
+- [ ] Never silently overwrite business data with candidate decoded views.
+- [ ] Detector outputs never replace independent authorization.
 
 ### 25.5. Tool/agent authorization
 
-- [ ] Tool names từ explicit server allowlist.
-- [ ] Tool arguments có runtime schema và unknown field policy.
-- [ ] TenantId/userId không lấy từ model-proposed arguments.
-- [ ] Resource ownership và roles được kiểm tra ở tool handler.
-- [ ] User intent/consent được xác nhận cho action có tác động.
-- [ ] File read/write dùng logical IDs, path containment, least privilege.
-- [ ] HTTP fetch có scheme/host/redirect/DNS/egress restrictions.
-- [ ] Email export có recipient policy và PII redaction.
-- [ ] Database tools dùng bound queries, row/field scoping.
-- [ ] Process tools dùng fixed executable/args array/sandbox.
-- [ ] Tool mutation có idempotency/approval khi cần.
-- [ ] Unauthorized proposals tạo zero side effects.
-- [ ] Model-generated output vẫn được coi untrusted ở sink kế tiếp.
-- [ ] Tool result từ external service vẫn được source label thấp.
-- [ ] Memory không tự chuyển source quotations thành approved plans.
-- [ ] Telemetry outage không mở bypass policy gate.
+- [ ] Tool names come from an explicit server allowlist.
+- [ ] Tool arguments enforce runtime schemas and unknown-field policies.
+- [ ] `tenantId`/`userId` never originate from model-proposed arguments.
+- [ ] Resource ownership and roles are verified inside tool handlers.
+- [ ] User intent/consent confirmed for impactful actions.
+- [ ] File read/write enforces logical IDs, path containment, and least privilege.
+- [ ] HTTP fetch enforces scheme, host, redirect, DNS, and egress restrictions.
+- [ ] Email export enforces recipient policies and PII redaction.
+- [ ] Database tools use bound queries and row/field scoping.
+- [ ] Process tools use fixed executables, arg arrays, and sandboxing.
+- [ ] Mutating tools enforce idempotency/approval where required.
+- [ ] Unauthorized proposals yield zero side effects.
+- [ ] Model-generated output stays untrusted at downstream sinks.
+- [ ] Tool results from external services retain low source labels.
+- [ ] Memory never automatically promotes source quotations into approved plans.
+- [ ] Telemetry outages never open policy-gate bypasses.
 
-### 25.6. Logs, metrics và incident response
+### 25.6. Logs, metrics, and incident response
 
-- [ ] Metrics có fixed low-cardinality labels.
-- [ ] Không log raw Base64/decoded variants chứa PII/secrets theo mặc định.
-- [ ] Event có sourceKind, encodingFamilies, depth, budget status.
-- [ ] Phân biệt observed, proposed, denied, executed.
-- [ ] Audit IDs được cấp bởi server, không dùng raw user text làm event name.
-- [ ] Log viewer hiển thị user-controlled text như text, không HTML.
-- [ ] Evidence store có RBAC, retention và access audit.
-- [ ] Có privacy review cho debug traces/LLM SDK telemetry.
-- [ ] Có runbook triage và minimal sanitized reproducer.
-- [ ] Có owner cho detector, tool gate và ingestion parser.
-- [ ] Không tuyên bố “có encoded content” = “đã bị tấn công thành công”.
+- [ ] Metrics use fixed low-cardinality labels.
+- [ ] Raw Base64/decoded variants containing PII/secrets are not logged by default.
+- [ ] Events include `sourceKind`, `encodingFamilies`, `depth`, and budget status.
+- [ ] Distinguished observed, proposed, denied, and executed stages.
+- [ ] Audit IDs are server-assigned; raw user text is never used as event names.
+- [ ] Log viewers render user-controlled text as text, not HTML.
+- [ ] Evidence stores have RBAC, retention, and access audits.
+- [ ] Privacy review completed for debug traces and LLM SDK telemetry.
+- [ ] Triage runbook and minimal sanitized reproducer process exist.
+- [ ] Clear ownership assigned for detectors, tool gates, and ingestion parsers.
+- [ ] Never conflate "encoded content observed" with "successful attack."
 
-### 25.7. Test/CI và hiệu quả nghiệp vụ
+### 25.7. Test/CI and business effectiveness
 
-- [ ] Có benign corpus gồm MIME, Base64, hex, URL, HTML, JSON và code samples.
-- [ ] Có Unicode multilingual corpus (tiếng Việt, mixed scripts, emoji, bidi).
-- [ ] Có risky fixtures sử dụng fake tool actions, không dùng dữ liệu thật.
-- [ ] Có nested encoding và malformed variants.
-- [ ] Có tests max depth, max variants, max total bytes, timeouts.
-- [ ] Có tests mismatch giữa raw bytes và parser-extracted text.
-- [ ] Có tests attachment/OCR unsupported coverage.
-- [ ] Có tests classifier false positives trên security education docs.
-- [ ] Có tests unknown tool/tenant/recipient/path/URL bị deny.
-- [ ] Có fake sink assertions bằng call counts và before-after state.
-- [ ] Có tests end-to-end RAG → context → model proposal → tool policy.
-- [ ] Có tests long-running memory/provenance.
-- [ ] Có parser/SDK/model version metadata cho reproducer.
-- [ ] Có regression sau dependency/parser changes.
-- [ ] Có precision/recall/FPR metrics trên corpus representative.
-- [ ] Có đo legitimate task completion rate để tránh overblocking.
-- [ ] Có owner phê duyệt threshold/risk policy trước rollout.
-- [ ] Có canary rollout, manual review, rollback khi detector gây lỗi.
-- [ ] Có ghi giới hạn coverage, đặc biệt với binary/encrypted/image payloads.
-- [ ] QA học thuật chuyên môn thực hiện ở Step 6; Step 4 chỉ ghi/readback/status.
+- [ ] Benign corpus includes MIME, Base64, hex, URL, HTML, JSON, and code samples.
+- [ ] Multilingual Unicode corpus includes Vietnamese, mixed scripts, emoji, and bidi.
+- [ ] Risky fixtures use fake tool actions and zero real sensitive data.
+- [ ] Includes nested encodings and malformed variants.
+- [ ] Tests cover max depth, max variants, max total bytes, and timeouts.
+- [ ] Tests cover mismatches between raw bytes and parser-extracted text.
+- [ ] Tests cover attachment/OCR unsupported coverage.
+- [ ] Tests check classifier false positives on security education docs.
+- [ ] Tests verify unknown tools, tenants, recipients, paths, and URLs are denied.
+- [ ] Fake-sink assertions check call counts and before-after state.
+- [ ] End-to-end tests cover RAG → context → model proposal → tool policy.
+- [ ] Tests cover long-running memory/provenance.
+- [ ] Parser/SDK/model version metadata captured for reproducers.
+- [ ] Regression tests run after dependency/parser changes.
+- [ ] Precision/recall/FPR tracked on a representative corpus.
+- [ ] Legitimate task completion rate measured to prevent overblocking.
+- [ ] Owners approve threshold/risk policies prior to rollout.
+- [ ] Canary rollout, manual review, and rollback plans exist if the detector malfunctions.
+- [ ] Coverage limitations documented, especially for binary/encrypted/image payloads.
+- [ ] Domain academic QA performed at Step 6; Step 4 handles write/readback/status only.
 
-## 26. Câu hỏi tự đánh giá
+## 26. Self-assessment questions
 
-**Câu 1. Encoding detection trong LLM prompt injection nhằm phát hiện điều gì?**
+**Question 1. What does encoding detection in LLM prompt injection aim to uncover?**
 
-**Trả lời:** Nhận biết những biểu diễn mã hóa/escaping/obfuscation có thể khiến instruction-like content khó thấy ở một layer nhưng xuất hiện sau decode ở layer khác. Phải giữ nguồn, context và rights; việc thấy encoding không tự là kết luận độc hại.
+**Answer:** Recognizing encoded, escaped, or obfuscated representations that could make instruction-like content hard to see at one layer while surfacing after decoding at another layer. Provenance, context, and permissions must be preserved; seeing encoding alone is not a maliciousness conclusion.
 
-**Câu 2. Vì sao Base64 không phải encryption?**
+**Question 2. Why is Base64 not encryption?**
 
-**Trả lời:** Base64 là byte-to-text encoding có thể giải mã không cần khóa. Nó không cung cấp secrecy hoặc integrity; email và attachments thường dùng Base64 hợp pháp.
+**Answer:** Base64 is a byte-to-text encoding reversible without any key. It provides neither secrecy nor integrity; emails and attachments use Base64 legitimately.
 
-**Câu 3. Một chuỗi Base64 hợp lệ có chứng minh prompt injection không?**
+**Question 3. Does a valid Base64 string prove prompt injection?**
 
-**Trả lời:** Không. Nó có thể là Hello, image, token hoặc tài liệu code. Cần xem decoded semantic content, source trust, user task và behavior/tool side effects.
+**Answer:** No. It could be `"Hello"`, an image, a token, or code documentation. You must examine the decoded semantic content, source trust, user task, and tool behavior/side effects.
 
-**Câu 4. Base64URL khác Base64 chuẩn ở đâu?**
+**Question 4. How does Base64URL differ from standard Base64?**
 
-**Trả lời:** Base64URL dùng alphabet phù hợp URL, thay + và / bằng - và _, và có thể bỏ padding. Detector cần parser/metadata phù hợp thay vì giả định luôn có =.
+**Answer:** Base64URL uses a URL-friendly alphabet, replacing `+` and `/` with `-` and `_`, and may omit padding. Detectors need appropriate parsers/metadata instead of assuming `=` is always present.
 
-**Câu 5. Vì sao một token random có thể bị nhận nhầm là Base64?**
+**Question 5. Why can a random token be mistaken for Base64?**
 
-**Trả lời:** Nhiều opaque IDs chỉ gồm chữ/số và có length phù hợp alphabet Base64. Cần field/media metadata và decode plausibility, không chỉ regex.
+**Answer:** Many opaque IDs consist purely of alphanumeric characters with lengths matching the Base64 alphabet. Field/media metadata and decode plausibility are needed rather than regexes alone.
 
-**Câu 6. Hex có phải luôn là text bị giấu không?**
+**Question 6. Is hex always hidden text?**
 
-**Trả lời:** Không. Hex có thể biểu diễn bytes của hash, checksum, binary data hoặc log diagnostic. Chỉ decode thành text nếu format/charset hỗ trợ và không vượt budget.
+**Answer:** No. Hex can represent bytes of hashes, checksums, binary data, or diagnostic logs. Only decode into text when formats/charsets support it and budgets allow.
 
-**Câu 7. Percent encoding thường xuất hiện ở đâu?**
+**Question 7. Where does percent encoding commonly appear?**
 
-**Trả lời:** Trong URL path/query components và form data; %HH biểu diễn bytes. Decode đúng protocol layer và không tự decode nhiều lần chỉ vì có chuỗi %.
+**Answer:** In URL path/query components and form data; `%HH` represents bytes. Decode at the proper protocol layer without repeatedly decoding merely because `%` strings appear.
 
-**Câu 8. Vì sao double percent decoding nguy hiểm?**
+**Question 8. Why is double percent decoding dangerous?**
 
-**Trả lời:** Gateway/validator và consumer có thể nhìn hai semantic values khác nhau nếu decode ở những layer khác nhau. Cần canonicalization contract và authorization trên cùng resource identity.
+**Answer:** Gateways/validators and downstream consumers can see two different semantic values if decoding happens at different layers. A canonicalization contract and authorization on the unified resource identity are needed.
 
-**Câu 9. HTML character references có giống JSON Unicode escapes không?**
+**Question 9. Are HTML character references the same as JSON Unicode escapes?**
 
-**Trả lời:** Không. HTML entities và JSON backslash-u là hai syntax do parser khác nhau xử lý. Một text có \u không tự là JSON string cần parse.
+**Answer:** No. HTML entities and JSON backslash-u are two separate syntaxes handled by different parsers. Text containing `\u` is not automatically a JSON string needing parsing.
 
-**Câu 10. Tại sao không dùng eval để decode escapes?**
+**Question 10. Why should `eval` never be used to decode escapes?**
 
-**Trả lời:** Eval biến dữ liệu thành source code của interpreter, có thể tạo code injection khác. Dùng parser đúng format với strict syntax và resource bounds.
+**Answer:** `eval` turns data into interpreter source code, potentially creating another code injection vulnerability. Use format-appropriate parsers with strict syntax and resource bounds.
 
-**Câu 11. Unicode zero-width characters có luôn malicious không?**
+**Question 11. Are Unicode zero-width characters always malicious?**
 
-**Trả lời:** Không. Chúng có thể phục vụ ngôn ngữ, emoji và formatting. Detector nên ghi diagnostic code points theo context, không xóa mọi ký tự vô hình.
+**Answer:** No. They serve legitimate linguistic, emoji, and formatting roles. Detectors should log diagnostic code points in context rather than stripping all invisible characters.
 
-**Câu 12. Bidirectional controls gây khó khăn gì cho review?**
+**Question 12. What review difficulty do bidirectional controls create?**
 
-**Trả lời:** Thứ tự glyph nhìn thấy có thể khác thứ tự code points; analyst hoặc UI có thể đọc nhầm một nhãn. Diagnostic viewer cần hiển thị code points và positions.
+**Answer:** Visual glyph order can diverge from code-point order; analysts or UIs can misread a label. Diagnostic viewers should display code points and positions.
 
-**Câu 13. NFC và NFKC normalization có cùng ý nghĩa không?**
+**Question 13. Do NFC and NFKC normalization have the same meaning?**
 
-**Trả lời:** Không. NFC là canonical composition; NFKC còn có compatibility mappings có thể thay cách biểu diễn/ý nghĩa của identifiers. Chỉ normalize theo field contract.
+**Answer:** No. NFC performs canonical composition; NFKC also applies compatibility mappings that can alter identifier or legitimate text representations/meanings. Only normalize according to field contracts.
 
-**Câu 14. Vì sao không decode đến khi nào còn thay đổi thì thôi?**
+**Question 14. Why shouldn't you keep decoding as long as something changes?**
 
-**Trả lời:** Có thể tạo vô số branches, CPU/memory exhaustion, false positives hoặc biến đổi dữ liệu hợp lệ. Dùng max depth/variants/bytes/time và deduplication.
+**Answer:** Doing so can cause exponential branching, CPU/memory exhaustion, false positives, or corruption of legitimate data. Enforce max depth/variants/bytes/time and deduplication.
 
-**Câu 15. Cumulative output byte budget quan trọng thế nào?**
+**Question 15. Why is a cumulative output byte budget important?**
 
-**Trả lời:** Nếu mỗi variant nhỏ nhưng có hàng nghìn variants, tổng tiêu thụ vẫn lớn. Phải giới hạn tổng chi phí chứ không chỉ kích thước từng bước.
+**Answer:** If each individual variant is small yet thousands of variants are produced, total resource consumption remains high. You must cap total cost, not just single-step sizes.
 
-**Câu 16. Khi quá ngân sách hoặc không hỗ trợ media type thì detector nên trả gì?**
+**Question 16. What should a detector return on budget exhaustion or unsupported media types?**
 
-**Trả lời:** Trả incomplete/unsupported/budget_exhausted, không trả safe. Workflow có quyền cao có thể quarantine hoặc human-review tùy chính sách.
+**Answer:** Return `incomplete`/`unsupported`/`budget_exhausted`, never `safe`. High-privilege workflows may quarantine or require human review depending on policy.
 
-**Câu 17. Tại sao decoded text vẫn là untrusted data?**
+**Question 17. Why does decoded text remain untrusted data?**
 
-**Trả lời:** Encoding/decoding thay biểu diễn, không thay người tạo, authority, owner, tenant hoặc authentication. Một web page sau decode vẫn là dữ liệu trang web.
+**Answer:** Encoding and decoding change representation, not the author, authority, owner, tenant, or authentication state. A decoded web page is still web page data.
 
-**Câu 18. Điều gì sai khi đưa decoded document vào developer message?**
+**Question 18. What is wrong with placing a decoded document into a developer message?**
 
-**Trả lời:** Nó nâng nội dung external lên privileged instruction role mà nguồn không có quyền. Phải giữ content như trích dẫn/data và kiểm soát tool calls riêng.
+**Answer:** It promotes external content into a privileged instruction role that the source lacks authority to hold. Keep content as quoted data and gate tool calls independently.
 
-**Câu 19. Prompt delimiter có tạo bảo đảm giống SQL prepared statements không?**
+**Question 19. Do prompt delimiters provide guarantees equivalent to SQL prepared statements?**
 
-**Trả lời:** Không. LLM có thể bị ảnh hưởng bởi untrusted text dù đã đóng khung; tool authorization và capability gate cần enforce ngoài mô hình.
+**Answer:** No. LLMs can still be influenced by untrusted text despite framing; tool authorization and capability gates must be enforced outside the model.
 
-**Câu 20. Khi classifier nhận thấy instruction-like content, có được gọi đó là exploit success không?**
+**Question 20. When a classifier sees instruction-like content, should that be called an exploit success?**
 
-**Trả lời:** Không. Đó là signal hoặc attempted influence. Cần xem model behavior, policy decision và side effects thực tế; nếu tool gate deny thì tác động đã được chặn ở lớp ấy.
+**Answer:** No. It is a signal or attempted influence. You must inspect model behavior, policy decisions, and actual side effects; if the tool gate denies the call, the impact was stopped at that layer.
 
-**Câu 21. Một tool proposal JSON hợp lệ có nghĩa được cấp quyền chưa?**
+**Question 21. Does schema-valid tool proposal JSON mean the action is authorized?**
 
-**Trả lời:** Chưa. JSON schema chỉ xác minh type/shape; server phải kiểm tra actor, resource/tenant, allowed action, recipient/destination, budgets và user intent.
+**Answer:** Not yet. JSON schemas only verify types and shape; the server must check actor, resource/tenant, allowed action, recipient/destination, budgets, and user intent.
 
-**Câu 22. Vì sao cần test tool gate trực tiếp, không chỉ gửi prompt cho LLM?**
+**Question 22. Why test tool gates directly instead of only prompting the LLM?**
 
-**Trả lời:** Nếu model không đề xuất tool trong test, gate có thể chưa được kiểm tra. Unit test với fake unauthorized proposal mới chứng minh side effect bị deny.
+**Answer:** If the model happens not to propose a tool during a test, the gate remains unverified. Unit tests with simulated unauthorized proposals prove side effects are denied.
 
-**Câu 23. Những false positives phổ biến nhất của encoding detector là gì?**
+**Question 23. What are the most common false positives for encoding detectors?**
 
-**Trả lời:** MIME Base64, image/file payloads, opaque tokens, hex hashes, JSON/HTML docs, code examples và legitimate Unicode/multilingual text.
+**Answer:** MIME Base64, image/file payloads, opaque tokens, hex hashes, JSON/HTML docs, code examples, and legitimate Unicode/multilingual text.
 
-**Câu 24. Những false negatives phổ biến là gì?**
+**Question 24. What are common false negatives?**
 
-**Trả lời:** Embedded tokens, nhiều layers, Base64URL variants, Unicode/bidi/confusables, attachment/OCR text không thấy, downstream decoding sau detector và tình huống quá budget.
+**Answer:** Embedded tokens, multi-layer encodings, Base64URL variants, Unicode/bidi/confusables, unseen attachment/OCR text, post-detector downstream decoding, and budget-exhaustion cases.
 
-**Câu 25. Detector nên được đặt ở đâu trong RAG pipeline?**
+**Question 25. Where should detectors sit in a RAG pipeline?**
 
-**Trả lời:** Tùy parser contract, có thể quan sát cả raw source và extracted text trước context. Quan trọng là giữ provenance và không cho retrieved text tự thành trusted instruction.
+**Answer:** Depending on parser contracts, you may inspect both raw sources and extracted pre-context text. What matters is preserving provenance and preventing retrieved text from becoming trusted instructions.
 
-**Câu 26. Tại sao tool result có thể cần encoding detection?**
+**Question 26. Why might tool results require encoding detection?**
 
-**Trả lời:** Tool có thể trả HTML/JSON/email hoặc data từ đối tác bên ngoài; nó có thể chứa encoded text đã bị parser giải mã sau đó. Tool result vẫn phải giữ trust tier theo nguồn.
+**Answer:** Tools may return HTML/JSON/email or external partner data containing encoded text later decoded by parsers. Tool results must keep the trust tier of their origin.
 
-**Câu 27. Với archive và data URI, cần chú ý điều gì?**
+**Question 27. What precautions apply to archives and data URIs?**
 
-**Trả lời:** Media type, size/ratio/entry/depth limits, file containment, no unwanted network/file access và sandbox. Không giải nén/parse mọi file vô hạn chỉ để tìm từ khóa.
+**Answer:** Media types, size/ratio/entry/depth limits, file containment, no unwanted network/file access, and sandboxing. Never extract/parse unbounded files solely to hunt for keywords.
 
-**Câu 28. Monitoring nên ghi gì khi phát hiện encoded content?**
+**Question 28. What should monitoring record when encoded content is detected?**
 
-**Trả lời:** Source kind, encoding family, transform depth, inspection status, risk category, policy outcome và IDs phù hợp; không log raw decoded text, PII hay secrets nếu không cần.
+**Answer:** Source kind, encoding families, transform depth, inspection status, risk category, policy outcome, and appropriate IDs; omit raw decoded text, PII, or secrets unless strictly necessary.
 
-**Câu 29. Khi điều tra một sự cố nghi encoded prompt injection, cần chứng cứ gì?**
+**Question 29. What evidence is needed when investigating a suspected encoded prompt injection incident?**
 
-**Trả lời:** Trusted source provenance, transform chain, content được phép xem trong evidence store, user intent, model tool proposal, server authorization decision, actual side effects và minimal sanitized reproducer.
+**Answer:** Trusted source provenance, transform chain, authorized view of content in an evidence store, user intent, model tool proposal, server authorization decision, actual side effects, and a minimal sanitized reproducer.
 
-**Câu 30. Ba nguyên tắc quan trọng nhất của Encoding detection là gì?**
+**Question 30. What are the three most important principles of Encoding detection?**
 
-**Trả lời:** **(1)** Nhận diện biến đổi có giới hạn và giữ provenance, không suy encoding tự là tấn công. **(2)** Decoded content vẫn là untrusted data, không được nâng thành instruction có quyền. **(3)** Công cụ có side effects phải được kiểm soát độc lập bằng schema, authorization, capability restrictions và regression tests.
+**Answer:** **(1)** Detect transformations within bounded budgets and preserve provenance without assuming encoding equals an attack. **(2)** Decoded content remains untrusted data and is never promoted into authoritative instructions. **(3)** Tools with side effects must be independently controlled via schemas, authorization, capability restrictions, and regression tests.
 
-## Kết luận
+## Conclusion
 
-**Encoding detection là một lớp quan sát và phân tích cần thiết trong phòng chống LLM prompt injection, nhưng không phải một bộ lọc thần kỳ.** Base64, hex, percent encoding, HTML entities, JSON escapes, Unicode normalization, ký tự vô hình và nhiều lớp chuyển đổi đều có use case chính đáng. Chúng trở thành tín hiệu bảo mật khi che giấu **chỉ dẫn muốn vượt qua vai trò dữ liệu** và ảnh hưởng các quyết định của assistant hoặc các công cụ được phép sử dụng.
+**Encoding detection is an essential observation and analysis layer in defending against LLM prompt injection, not a magic filter.** Base64, hex, percent encoding, HTML entities, JSON escapes, Unicode normalization, invisible characters, and multi-layer transforms all have legitimate uses. They become security signals when concealing **instructions attempting to escape their data role** and influence assistant decisions or authorized tools.
 
-Một kiến trúc đáng tin phải có **parser contract rõ, detection có budgets, provenance xuyên suốt mọi biến đổi, semantic/context assessment được hiệu chuẩn và tool authorization độc lập**. Không tự giải mã mọi thứ đến vô hạn, không xóa Unicode bừa bãi, không đưa decoded text vào system/developer instruction và không kết luận “đã khai thác” chỉ dựa trên pattern.
+A reliable architecture requires **clear parser contracts, budgeted detection, provenance preserved across every transform, calibrated semantic/context assessment, and independent tool authorization**. Never decode infinitely, never strip Unicode blindly, never inject decoded text into system/developer instructions, and never declare "exploitation" from pattern matches alone.
 
-Trong các agent có quyền đọc file, truy vấn database, fetch URL hoặc gửi dữ liệu, **lớp bảo vệ quyết định là ranh giới hành động tại server**: chỉ thực thi những công cụ, tham số, người nhận và tài nguyên được authenticated user intent cùng chính sách cấp phép. Detector giúp tăng khả năng phát hiện và giải thích hành vi bất thường; còn **data không được nâng thành authority, công cụ không được dùng trái quyền và mọi bước xử lý đều nằm trong ngân sách tài nguyên** mới là các bất biến cần giữ qua cả những cách mã hóa chưa từng gặp.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+In agents able to read files, query databases, fetch URLs, or send data, **the decisive defense is the server-side action boundary**: executing only tools, parameters, recipients, and resources authorized by authenticated user intent and policy. Detectors improve visibility and explainability of anomalous behavior, while **keeping data from becoming authority, preventing unauthorized tool use, and bounding every processing step within resource quotas** remain the invariants that hold even against previously unseen encodings.

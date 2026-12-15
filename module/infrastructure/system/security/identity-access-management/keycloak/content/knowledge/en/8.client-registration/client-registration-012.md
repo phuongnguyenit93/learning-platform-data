@@ -1,192 +1,192 @@
-# Client Policies để áp dụng yêu cầu bảo mật nhất quán
+# Client Policies for Applying Consistent Security Requirements
 
-Khi một realm có nhiều client, hướng dẫn cấu hình thủ công không đủ để duy trì yêu cầu bảo mật. Một đội có thể bật PKCE, đội khác quên bật; một client mới có redirect URI quá rộng; một lần cập nhật vô tình thay phương thức xác thực đã được phê duyệt.
+When a realm has many clients, manual configuration guidelines are not enough to sustain security requirements. One team may enable PKCE while another forgets; a new client gets an overly broad redirect URI; an update accidentally changes an approved authentication method.
 
-Client Policies trong Keycloak cung cấp cơ chế chọn những client/ngữ cảnh phù hợp và áp dụng các bộ yêu cầu bằng profile cùng executor. Mục tiêu là đưa một phần tiêu chuẩn cấu hình thành kiểm soát tại hệ thống danh tính, giúp phát hiện hoặc từ chối những thao tác và request không đáp ứng yêu cầu.
+Client Policies in Keycloak provide a mechanism to select matching clients/contexts and apply requirement sets using profiles and executors. The goal is to turn part of configuration standards into enforcement at the identity system, helping detect or reject operations and requests that fail to meet requirements.
 
-Cơ chế này cần được thiết kế theo loại client và điểm kiểm tra thực tế. **Một policy được bật không tự chứng minh mọi client đã an toàn, mọi cấu hình cũ đã được sửa hoặc mọi yêu cầu của một tiêu chuẩn đã được đáp ứng.**
+This mechanism must be designed around client types and real enforcement points. **An enabled policy does not automatically prove every client is secure, every legacy configuration has been fixed, or every requirement of a standard has been met.**
 
-## 1. Phân biệt Client Policies với những lớp kiểm soát khác
+## 1. Distinguishing Client Policies from Other Control Layers
 
-Client Policies bảo vệ một số đặc tính của client và tương tác giao thức được cơ chế hỗ trợ. Nó không thay thế toàn bộ mô hình quản trị và phân quyền.
+Client Policies protect certain characteristics of clients and supported protocol interactions. They do not replace the entire governance and authorization model.
 
-| Cơ chế | Câu hỏi chính |
+| Mechanism | Primary Question |
 |---|---|
-| Quyền đăng ký/quản trị client | Ai được tạo, sửa hoặc xóa client? |
-| Client Policies | Client và request có đáp ứng yêu cầu áp dụng cho chúng không? |
-| Client authentication | Client chứng minh danh tính bằng phương thức nào? |
-| Role và scope | Chủ thể/client được cấp và trình bày những quyền nào? |
-| Xác minh tại API | Token có hợp lệ cho API và hành động này không? |
-| Quy trình vận hành | Ai sở hữu, phê duyệt, rotation và xử lý sự cố? |
+| Client registration/admin permissions | Who may create, edit, or delete clients? |
+| Client Policies | Do clients and requests satisfy requirements applied to them? |
+| Client authentication | By which method does the client prove its identity? |
+| Roles and scopes | Which permissions are granted to and presented by the subject/client? |
+| Verification at API | Is the token valid for this API and action? |
+| Operational processes | Who owns, approves, rotates, and handles incidents? |
 
-Một client xác thực bằng private key nhưng có quyền service account quá rộng vẫn là rủi ro. Một client đáp ứng profile đăng nhập nhưng API không kiểm tra audience vẫn có thể bị dùng sai mục đích.
+A client authenticating with a private key yet holding overly broad service account permissions remains a risk. A client satisfying a login profile while the API skips audience checks can still be misused.
 
-Các cơ chế chính sách riêng cho client registration, khi phiên bản cung cấp, cũng cần được phân biệt với Client Policies. Quyền sử dụng initial access token, registration access token hoặc Admin REST API không phải cùng một vấn đề với yêu cầu bảo mật của client đã đăng ký.
+Dedicated policy mechanisms for client registration, when provided by the version, must also be distinguished from Client Policies. Permissions to use initial access tokens, registration access tokens, or the Admin REST API are not the same issue as security requirements on registered clients.
 
-## 2. Mô hình condition, policy, profile và executor
+## 2. The Condition, Policy, Profile, and Executor Model
 
-Bốn khái niệm có vai trò khác nhau:
+The four concepts have distinct roles:
 
-| Thành phần | Trách nhiệm | Ví dụ theo ý nghĩa |
+| Component | Responsibility | Meaning Example |
 |---|---|---|
-| Condition | Xác định khi nào một policy áp dụng | Client thuộc nhóm công khai hoặc ngữ cảnh cập nhật phù hợp |
-| Policy | Kết nối điều kiện với các profile và trạng thái bật/tắt | Áp dụng hồ sơ trình duyệt cho tập client đã chọn |
-| Profile | Gom một bộ executor có thể sử dụng lại | Bộ yêu cầu cho client dùng Authorization Code |
-| Executor | Thực hiện kiểm tra hoặc hành động được hỗ trợ tại sự kiện tương ứng | Yêu cầu PKCE hoặc kiểm tra redirect URI |
+| Condition | Determines when a policy applies | Client belongs to public group or matching update context |
+| Policy | Connects conditions to profiles and enabled/disabled state | Apply browser profile to selected set of clients |
+| Profile | Groups a reusable set of executors | Requirement set for clients using Authorization Code |
+| Executor | Performs supported checks or actions at corresponding events | Require PKCE or check redirect URIs |
 
 ```mermaid
 flowchart LR
-    E[Sự kiện đăng ký, cập nhật hoặc request được hỗ trợ] --> C[Đánh giá conditions]
-    C --> P[Policy đang bật và phù hợp]
-    P --> F[Profile được tham chiếu]
-    F --> X[Executor hỗ trợ sự kiện đó]
-    X --> R[Chấp nhận, từ chối hoặc hành động cấu hình theo executor]
+    E[Supported registration, update, or request event] --> C[Evaluate conditions]
+    C --> P[Enabled and matching policy]
+    P --> F[Referenced profile]
+    F --> X[Executors supporting that event]
+    X --> R[Accept, reject, or configuration action per executor]
 ```
 
-Sơ đồ không có nghĩa mọi executor chạy ở mọi sự kiện. Có executor phục vụ đăng ký/cập nhật, executor kiểm tra request và executor có hành vi vòng đời riêng. Phải biết yêu cầu được thực thi ở đâu.
+The diagram does not mean every executor runs on every event. There are executors for registration/updates, executors checking requests, and executors with separate lifecycle behaviors. You must know where a requirement is enforced.
 
-### Policy chọn đối tượng, profile mô tả yêu cầu
+### Policies Select Targets, Profiles Describe Requirements
 
-Tách hai phần này giúp tái sử dụng:
+Separating these two parts enables reuse:
 
 ```text
-Policy A -> chọn nhóm client trình duyệt -> Profile browser-code
-Policy B -> chọn nhóm client tương tự ở phạm vi khác -> Profile browser-code
+Policy A -> selects browser client group -> Profile browser-code
+Policy B -> selects similar group in another scope -> Profile browser-code
 ```
 
-Nhưng việc sửa một profile dùng chung có thể ảnh hưởng tất cả policy và client tham chiếu nó. Profile là cấu hình có phạm vi tác động, không chỉ là tài liệu mẫu.
+However, editing a shared profile can affect all policies and clients referencing it. A profile is configuration with blast radius, not merely a template document.
 
-### Nhiều condition và nhiều policy
+### Multiple Conditions and Multiple Policies
 
-Các condition trong một policy được dùng kết hợp theo ngữ nghĩa của cơ chế, thông thường cần cùng thỏa mãn để policy đó phù hợp. Nếu loại condition hỗ trợ phủ định, phải đánh giá cả lựa chọn đó khi đọc cấu hình.
+Conditions within a policy are evaluated together per mechanism semantics, typically requiring all to be satisfied for that policy to match. If a condition type supports negation, evaluate that option too when reading configs.
 
-Muốn diễn đạt các tập đối tượng khác nhau có cùng yêu cầu, có thể cần nhiều policy cùng tham chiếu một profile hoặc một thiết kế condition được hỗ trợ. Không tự hiểu danh sách condition như một biểu thức OR tùy ý.
+To express distinct target sets sharing the same requirements, multiple policies referencing one profile or a supported condition design may be needed. Do not assume a condition list acts as an arbitrary OR expression.
 
-Nhiều policy có thể cùng áp dụng cho một client/request. Không coi chúng là chuỗi luật tường lửa mà “luật cụ thể hơn thắng” hoặc “luật cuối cho phép là đủ”. Các yêu cầu có thể chồng lên nhau; xung đột phải được giải quyết trong thiết kế và kiểm chứng.
+Multiple policies can apply to the same client/request simultaneously. Do not treat them like firewall rule chains where "more specific wins" or "last allow suffices." Requirements can overlap; conflicts must be resolved in design and verification.
 
-## 3. Xác định sự kiện thực thi trước khi viết yêu cầu
+## 3. Identify Enforcement Events Before Writing Requirements
 
-Một yêu cầu có thể cần nhiều điểm kiểm soát:
+One requirement may require multiple control points:
 
-| Yêu cầu | Khi đăng ký/cập nhật | Khi có request |
+| Requirement | On Registration/Update | On Request |
 |---|---|---|
-| Chỉ cho phép redirect URI theo quy tắc | Kiểm tra cấu hình lưu vào client | Có thể cần kiểm tra sử dụng trong luồng theo cơ chế hỗ trợ |
-| Yêu cầu PKCE S256 | Có thể đặt/ràng buộc cấu hình | Kiểm tra authorization/token flow tương ứng |
-| Yêu cầu phương thức xác thực client | Kiểm tra phương thức đã chọn | Xác minh bằng chứng của request |
-| Thuật toán chữ ký cho phép | Kiểm tra thuật toán cấu hình | Kiểm tra dữ liệu ký thực tế theo executor/luồng |
-| Vòng đời client secret | Kiểm soát các thao tác liên quan đến credential | Hành vi sử dụng/hết hạn theo cơ chế đã cấu hình |
+| Allow redirect URIs only per rules | Validate configuration saved on client | May need usage validation in flow per supported mechanism |
+| Require PKCE S256 | Can set/constrain config | Validate corresponding authorization/token flow |
+| Require client authentication method | Validate selected method | Verify request proof |
+| Permitted signature algorithms | Validate configured algorithm | Validate actual signed data per executor/flow |
+| Client secret lifecycle | Control credential-related operations | Usage/expiration behavior per configured mechanism |
 
-Bảng là cách phân tích yêu cầu, không khẳng định một executor duy nhất luôn xử lý cả hai cột.
+The table illustrates requirement analysis, not claiming a single executor always handles both columns.
 
-Đối với mỗi executor, cần xác nhận:
+For each executor, confirm:
 
 ```text
-nó hỗ trợ sự kiện nào?
-nó kiểm tra, tự đặt giá trị hay từ chối?
-những đường đăng ký/cập nhật nào phát sinh sự kiện đó?
-đối tượng đã tồn tại chịu ảnh hưởng khi nào?
-lỗi trả về và bằng chứng vận hành là gì?
+which events does it support?
+does it validate, auto-configure values, or reject?
+which registration/update paths trigger that event?
+when are existing objects affected?
+what are the returned errors and operational evidence?
 ```
 
-Nếu chưa trả lời được, câu “đã bật policy” còn quá mơ hồ để dùng làm bằng chứng kiểm soát.
+If you cannot answer these, saying "the policy is enabled" is too vague to serve as control evidence.
 
-## 4. Phân loại client trước khi áp dụng profile
+## 4. Classify Clients Before Applying Profiles
 
-Một yêu cầu chung cho mọi client dễ làm hỏng các luồng hợp lệ. Cần phân loại theo mô hình bảo mật, không chỉ theo tên đội sở hữu.
+A blanket requirement for all clients easily breaks valid flows. Classify by security model, not merely by owning team name.
 
-| Nhóm client | Đặc tính | Yêu cầu điển hình cần đánh giá |
+| Client Group | Characteristics | Typical Requirements to Evaluate |
 |---|---|---|
-| SPA/public client | Không giữ được secret tĩnh an toàn | Authorization Code, PKCE phù hợp, callback/origin chặt chẽ |
-| Backend đăng nhập người dùng | Có khả năng giữ credential máy chủ | Client authentication, redirect URI, bảo vệ luồng code |
-| Worker máy–máy | Không có người dùng trình duyệt trong luồng chính | Phương thức xác thực máy, grant, role và scope tối thiểu |
-| Client có hồ sơ bảo mật nghiêm ngặt | Có tập yêu cầu bắt buộc riêng | Thuật toán, signed request, ràng buộc token hoặc yêu cầu khác của hồ sơ |
-| Client SAML | Dùng cấu trúc và luồng khác OIDC | Entity ID, endpoint, chữ ký và assertion theo giao thức |
+| SPA/public client | Cannot keep static secrets safely | Authorization Code, suitable PKCE, strict callbacks/origins |
+| User-login backend | Capable of holding server credentials | Client authentication, redirect URIs, code flow protections |
+| Machine-to-machine worker | No browser user in main flow | Machine auth method, minimal grants, roles, and scopes |
+| Strict security profile client | Has distinct mandatory requirement set | Algorithms, signed requests, token binding, or other profile mandates |
+| SAML client | Uses different structure and flows from OIDC | Entity ID, endpoints, signatures, and assertions per protocol |
 
-Không áp yêu cầu PKCE của OIDC cho một client SAML. Không yêu cầu SPA giữ client secret. Cũng không suy ra mọi confidential client đều là máy–máy: một backend đăng nhập người dùng và một worker có nhu cầu khác nhau.
+Do not apply OIDC PKCE requirements to a SAML client. Do not require an SPA to hold a client secret. Also, do not infer all confidential clients are machine-to-machine: a user-login backend and a worker have different needs.
 
-Một baseline chung có thể tồn tại, nhưng cần dùng những yêu cầu thật sự có nghĩa với toàn bộ tập được chọn. Các profile bổ sung áp dụng cho nhóm đặc thù.
+A common baseline can exist, provided it uses requirements truly meaningful for the entire selected set. Additional profiles apply to specialized groups.
 
-## 5. Conditions cũng là một ranh giới bảo mật
+## 5. Conditions Are Also a Security Boundary
 
-Condition sai có thể làm policy không bao giờ áp dụng hoặc áp dụng quá rộng. Đây là lỗi nghiêm trọng tương đương chọn sai executor.
+A wrong condition can cause a policy never to apply or to apply too broadly. This is as serious an error as choosing the wrong executor.
 
-Ví dụ một policy yêu cầu private_key_jwt chỉ khi client tự khai báo thuộc nhóm “nhạy cảm”. Nếu người đăng ký được bỏ nhãn đó mà vẫn xin cùng quyền API, họ có thể đi vòng yêu cầu.
+For example, a policy requires `private_key_jwt` only when the client self-declares as belonging to a "sensitive" group. If a registrant can omit that label while still requesting the same API permissions, they can bypass the requirement.
 
-Phân loại cần dựa trên dữ liệu và quy trình được quản trị:
+Classification must rely on governed data and processes:
 
-- Ai được thay đổi thuộc tính hoặc cấu hình dùng để chọn policy?
-- Có baseline nào vẫn áp dụng khi client chưa được phân loại?
-- Nếu client đổi loại hoặc bỏ một scope, nó có thoát khỏi yêu cầu dù vẫn giữ quyền không?
-- Quản trị viên có quyền rộng có thể tạo cấu hình ngoài đường được kiểm tra không?
-- Các condition dựa trên người cập nhật có áp dụng đúng ở request đăng nhập về sau không?
+- Who may modify attributes or configs used to select policies?
+- Is there a baseline still applying when a client is unclassified?
+- If a client changes type or removes a scope, does it escape requirements while keeping permissions?
+- Can broad administrators create configurations outside checked paths?
+- Do conditions based on the updater apply correctly to later login requests?
 
-Một condition chỉ có ý nghĩa trong ngữ cảnh đăng ký/cập nhật có thể không có cùng dữ liệu khi xử lý token request. Không tái sử dụng nó cho mọi sự kiện mà chưa kiểm chứng.
+A condition meaningful only during registration/update may not carry the same data when processing a token request. Do not reuse it across all events without verification.
 
-Điều kiện theo client scope cũng phải được đánh giá cẩn thận. Việc gắn hoặc bỏ một scope có thể thay đổi tập policy được chọn; scope không nên trở thành nút tự tắt yêu cầu bảo mật ngoài quyền cho phép.
+Conditions based on client scopes must also be evaluated carefully. Attaching or removing a scope can alter the selected policy set; scopes must not become a self-service off switch for security requirements outside authorized bounds.
 
-## 6. Ví dụ thiết kế các hồ sơ của tổ chức
+## 6. Example Design of Organizational Profiles
 
-Bảng sau là đặc tả thiết kế, không phải danh sách executor ID hay cấu hình có thể import trực tiếp.
+The following table is a design specification, not a list of executor IDs or directly importable configuration.
 
-| Profile nội bộ | Đối tượng | Các yêu cầu cần triển khai bằng cơ chế hỗ trợ |
+| Internal Profile | Target | Requirements to Implement via Supported Mechanisms |
 |---|---|---|
-| `org-browser-code` | Client trình duyệt dùng code flow | PKCE S256 theo hồ sơ, redirect URI được kiểm soát, không dùng luồng ngoài chính sách |
-| `org-server-confidential` | Backend có credential | Phương thức client authentication được phê duyệt, thuật toán phù hợp khi có chữ ký |
-| `org-machine-sensitive` | Worker truy cập nghiệp vụ nhạy cảm | Phương thức xác thực máy theo hồ sơ, hạn chế grant, ràng buộc token nếu bắt buộc |
+| `org-browser-code` | Browser clients using code flow | PKCE S256 per profile, controlled redirect URIs, no out-of-policy flows |
+| `org-server-confidential` | Backends with credentials | Approved client authentication method, appropriate algorithms when signed |
+| `org-machine-sensitive` | Workers accessing sensitive business | Machine auth method per profile, grant restrictions, token binding if mandated |
 
-Một số yêu cầu có executor tích hợp phù hợp; một số phải thực hiện ở cấu hình khác, API, hạ tầng hoặc quy trình cấp quyền. Không đặt một câu trong profile rồi coi nó đã được server thực thi.
+Some requirements have suitable built-in executors; others must be implemented in other configurations, APIs, infrastructure, or authorization workflows. Do not write a sentence in a profile and assume the server enforces it.
 
-Ví dụ yêu cầu “worker chỉ được đọc hóa đơn tenant A” cần role/scope cùng kiểm tra tenant tại API. Client Policies không tự biến câu đó thành quy tắc lọc dữ liệu.
+For example, the requirement "worker may only read tenant A invoices" needs roles/scopes plus tenant verification at the API. Client Policies do not turn that sentence into a data filtering rule.
 
-### Bảng truy vết yêu cầu đến kiểm soát
+### Requirement-to-Control Traceability Table
 
-| Yêu cầu | Nơi thực hiện | Bằng chứng |
+| Requirement | Where Enforced | Evidence |
 |---|---|---|
-| Client trình duyệt gửi PKCE đúng | Executor/cấu hình luồng phù hợp | Request thiếu hoặc sai bị từ chối |
-| Worker dùng phương thức xác thực đã duyệt | Authenticator và executor hỗ trợ | Method khác không được chấp nhận |
-| Không có quyền xuất hóa đơn | Role assignment và role scope mapping | Token/API không cho xuất |
-| Không truy cập tenant khác | Policy dữ liệu tại API | Request đúng role nhưng sai tenant bị từ chối |
-| Rotation credential | Cơ chế credential và vận hành consumer | Bản mới hoạt động, bản cũ bị loại đúng hạn |
+| Browser client sends valid PKCE | Executor/appropriate flow config | Missing or wrong request rejected |
+| Worker uses approved auth method | Authenticator and supporting executor | Other methods rejected |
+| No permission to export invoices | Role assignment and role scope mapping | Token/API disallows export |
+| No cross-tenant access | Data policy at API | Valid role with wrong tenant rejected |
+| Credential rotation | Credential mechanism and consumer operations | New version works, old removed on schedule |
 
-Cách này ngăn việc giao cho Client Policies những trách nhiệm nằm ngoài khả năng của nó.
+This prevents assigning Client Policies responsibilities outside their capabilities.
 
-## 7. Cấu hình profile và policy trên Keycloak
+## 7. Configuring Profiles and Policies in Keycloak
 
-Tên mục và tập executor phụ thuộc phiên bản. Khu vực Client Policies/Client Profiles thường nằm trong phần quản trị realm tương ứng.
+Item names and executor sets depend on version. The Client Policies/Client Profiles area typically resides in the corresponding realm administration section.
 
-### Bước 1: Kiểm kê khả năng triển khai
+### Step 1: Inventory Deployment Capabilities
 
-Xác định phiên bản Keycloak, các executor/condition sẵn có và cơ chế quản lý cấu hình. Nếu có built-in profile theo một hồ sơ tiêu chuẩn, đọc cấu hình thực tế của profile đó trong môi trường trước khi sử dụng.
+Identify the Keycloak version, available executors/conditions, and configuration management mechanisms. If built-in profiles exist for a standard profile, read the live configuration of that profile in your environment before using it.
 
-Built-in profile có thể là cấu hình dùng chung hoặc có giới hạn chỉnh sửa theo phiên bản. Nếu cần tùy biến, sử dụng cách tạo profile của realm được hỗ trợ thay vì giả định sửa trực tiếp bản tích hợp là phương án ổn định.
+Built-in profiles may be shared configs or have edit restrictions by version. When customization is needed, use supported realm profile creation rather than assuming directly editing built-in entries is stable.
 
-### Bước 2: Tạo profile có mục đích rõ ràng
+### Step 2: Create Purpose-Clear Profiles
 
-Đặt tên theo trách nhiệm, mô tả phạm vi và chủ sở hữu. Thêm từng executor cần thiết, thiết lập tham số theo hồ sơ đã thống nhất.
+Name by responsibility, describing scope and owner. Add each necessary executor and set parameters per the agreed profile.
 
-Với mỗi executor, ghi rõ một trường hợp được chấp nhận và một trường hợp bị từ chối. Nếu executor có thể tự đặt cấu hình, xác định kết quả sau ghi thay vì chỉ dự đoán rằng request sẽ bị chặn.
+For each executor, document one accepted case and one rejected case. If an executor auto-sets configuration values, verify the resulting state after saving rather than merely predicting that requests will be blocked.
 
-### Bước 3: Tạo policy và chọn condition
+### Step 3: Create Policies and Select Conditions
 
-Tạo policy, chọn condition nhận diện đúng tập client/ngữ cảnh và tham chiếu profile. Kiểm tra trạng thái bật/tắt của policy.
+Create the policy, select conditions identifying the right set of clients/contexts, and reference the profile. Check the policy's enabled/disabled state.
 
-Không chỉ thử client nằm trong tập mục tiêu. Phải thử client gần giống nhưng không thuộc tập đó, client chưa phân loại và client thay đổi phân loại.
+Do not test only clients inside the target set. Test similar clients outside the set, unclassified clients, and clients changing classification.
 
-### Bước 4: Kiểm tra policy chồng lấn
+### Step 4: Check Overlapping Policies
 
-Liệt kê mọi policy có thể áp dụng cho cùng đối tượng. Kiểm tra có executor đưa ra yêu cầu khác nhau về method, thuật toán hoặc giá trị cấu hình không.
+List all policies that can apply to the same target. Check whether executors impose conflicting requirements on methods, algorithms, or configuration values.
 
-Không để tên profile “baseline” che giấu một yêu cầu mạnh hơn hoặc mâu thuẫn với profile đặc thù. Mỗi yêu cầu cần có ngữ nghĩa rõ ràng khi kết hợp.
+Do not let a profile named "baseline" hide a requirement that is stronger than or conflicts with a specialized profile. Every requirement must have clear combined semantics.
 
-### Bước 5: Thử các đường quản trị đang sử dụng
+### Step 5: Test All Active Management Paths
 
-Kiểm tra Admin Console, Admin REST API, dynamic client registration và các đường import/triển khai thực tế trong phạm vi hệ thống. Không giả định một kết quả trên Console chứng minh mọi đường thay đổi cấu hình đều qua cùng hook.
+Test Admin Console, Admin REST API, dynamic client registration, and actual import/deployment paths within the system's scope. Do not assume a Console outcome proves every config-modification path goes through the same hook.
 
-Nếu một đường nhập cấu hình không phát sinh điểm kiểm tra tương ứng, cần bổ sung kiểm tra ở pipeline hoặc bước kiểm kê sau triển khai. Không dùng sự thiếu kiểm tra ở một đường như một cách lách policy cho vận hành thường ngày.
+If an import path does not trigger a corresponding check, add checks in pipelines or post-deployment audits. Never use a missing check on one path as a routine way to bypass policies.
 
-## 8. Quản lý cấu hình bằng API và mã nguồn
+## 8. Managing Configuration via API and Source Control
 
-Có thể đọc cấu hình qua các tài nguyên quản trị tương ứng, chẳng hạn:
+Configurations can be read via corresponding admin resources, such as:
 
 ```http
 GET /admin/realms/{realm}/client-policies/profiles
@@ -198,171 +198,171 @@ GET /admin/realms/{realm}/client-policies/policies
 Authorization: Bearer <admin-access-token>
 ```
 
-Kiểm tra hợp đồng endpoint và schema của phiên bản triển khai trước khi tự động hóa cập nhật. Không tự bịa executor ID, tên tham số hoặc payload từ một bảng thiết kế nghiệp vụ.
+Check the endpoint contract and schema of the deployed version before automating updates. Do not invent executor IDs, parameter names, or payloads from a business design table.
 
-Một quy trình quản trị cấu hình nên:
+A configuration management workflow should:
 
-1. Đọc trạng thái hiện tại và xác định phần do pipeline sở hữu.
-2. So sánh với cấu hình mong muốn đã được duyệt.
-3. Kiểm tra profile được tham chiếu thực sự tồn tại.
-4. Cập nhật theo cách API hỗ trợ và thứ tự phụ thuộc phù hợp.
-5. Đọc lại để xác minh trạng thái sau ghi.
-6. Chạy các request kiểm chứng có ý nghĩa.
+1. Read current state and identify pipeline-owned parts.
+2. Compare against approved desired configuration.
+3. Verify referenced profiles actually exist.
+4. Update per API-supported methods and dependency order.
+5. Read back to verify post-write state.
+6. Run meaningful verification requests.
 
-Không gửi một danh sách chỉ chứa policy mới rồi mặc định API sẽ giữ toàn bộ policy khác. Cần hiểu cập nhật đang thay thế tập cấu hình hay cập nhật một phần.
+Do not send a list containing only new policies and assume the API preserves all other policies. Understand whether updates replace the configuration set or patch partially.
 
-Có thể lưu cấu hình policy/profile trong kho mã nguồn nếu đã loại bỏ thông tin nhạy cảm và áp dụng quy trình review. Thay đổi policy là thay đổi hành vi bảo mật của realm nên cần diff đủ rõ cho người xem đánh giá phạm vi ảnh hưởng.
+Policy/profile configurations can be stored in source control once sensitive data is removed and review workflows apply. Policy changes alter realm security behavior, so diffs must be clear enough for reviewers to assess blast radius.
 
-Không để pipeline tự ghi đè những thay đổi ngoài phạm vi quản lý mà không phát hiện drift. Nếu cho phép thay đổi khẩn cấp tại Console, cần quy trình đưa thay đổi đó trở lại nguồn cấu hình chính thức.
+Do not let pipelines silently overwrite changes outside their managed scope without detecting drift. If emergency Console edits are allowed, have a process to reconcile those edits back into the authoritative config source.
 
-## 9. Áp dụng cho client đã tồn tại
+## 9. Applying to Existing Clients
 
-Đây là nơi dễ đánh giá quá mức tác dụng của policy.
+This is where policy impact is easiest to overestimate.
 
-Bật policy không mặc nhiên:
+Enabling a policy does not automatically:
 
-- Quét và sửa mọi client hiện có.
-- Tự thay credential tại các ứng dụng.
-- Đổi payload token đã phát hành.
-- Chấm dứt mọi phiên không đáp ứng hồ sơ mới.
-- Cập nhật thư viện của bên tích hợp.
+- Scan and fix all existing clients.
+- Change credentials at applications.
+- Alter already issued token payloads.
+- Terminate all sessions not meeting the new profile.
+- Update integrator libraries.
 
-Tác động phụ thuộc sự kiện mà executor xử lý. Một yêu cầu tại thời điểm cập nhật có thể chỉ xuất hiện khi client được sửa. Một yêu cầu tại authorization hoặc token request có thể khiến client cũ bị từ chối ở lần sử dụng tiếp theo.
+Impact depends on events handled by executors. An update-time requirement may only surface when a client is edited. An authorization or token request requirement may cause an old client to be rejected on its next use.
 
-Vì vậy cần tách:
-
-```text
-Kiểm kê: client hiện tại có đáp ứng không?
-Ngăn thay đổi sai: thao tác mới có bị kiểm soát không?
-Thực thi request: request không đáp ứng có bị từ chối không?
-Khắc phục: client và consumer được sửa bằng quy trình nào?
-```
-
-Một client cũ có thể vẫn đăng nhập được hôm nay nhưng không cập nhật được ngày mai vì cấu hình cũ vi phạm yêu cầu kiểm tra khi ghi. Cần thử cả cập nhật một field không liên quan để hiểu toàn bộ hành vi kiểm tra, thay vì chỉ thử tạo client mới.
-
-## 10. Triển khai tăng cường bảo mật có kiểm soát
-
-### Giai đoạn 1: Kiểm kê và phân loại
-
-Lập danh sách client, chủ sở hữu, loại luồng, phương thức xác thực, thư viện, callback và mức độ nhạy cảm. Xác định client nội bộ phục vụ quản trị để tránh một policy bao quát làm mất đường vận hành.
-
-Không coi các client không có chủ sở hữu là ngoại lệ vĩnh viễn. Chúng cần được xác định trách nhiệm hoặc xử lý theo vòng đời ứng dụng.
-
-### Giai đoạn 2: Thử trong môi trường tương đương
-
-Dùng cấu hình và thư viện đại diện. Kiểm tra hành vi đúng và sai của từng nhóm. Nếu dùng cụm, kiểm tra hành vi qua những node/đường định tuyến thực tế.
-
-Công cụ đánh giá hoặc so sánh cấu hình có thể giúp chuẩn bị, nhưng không giả định có một chế độ monitor-only thống nhất cho mọi executor. Nếu executor từ chối request khi được bật, cần coi đó là tác động thật.
-
-### Giai đoạn 3: Chuẩn bị consumer
-
-Cập nhật thư viện, PKCE, phương thức xác thực hoặc credential ở ứng dụng trước khi yêu cầu bắt buộc làm gián đoạn luồng cũ. Với khóa/chứng thư, chuẩn bị nguồn public key, trust và rotation theo hồ sơ.
-
-### Giai đoạn 4: Áp dụng theo tập nhỏ
-
-Chọn condition đủ hẹp và đáng tin để triển khai trước. Theo dõi lỗi, xác nhận những client ngoài tập không bị ảnh hưởng và giữ kế hoạch hoàn tác cụ thể.
-
-Nếu có nhiều policy chồng lấn, kiểm tra tập thực sự được áp dụng thay vì chỉ nhìn policy mới.
-
-### Giai đoạn 5: Mở rộng và kết thúc ngoại lệ
-
-Mở rộng khi các điều kiện đã được chứng minh. Ngoại lệ cần có lý do, chủ sở hữu, phạm vi, thời hạn và kế hoạch khắc phục.
-
-Không tạo một nhóm ngoại lệ mà người đăng ký tự thêm mình vào. Đường thoát policy phải được bảo vệ ít nhất tương xứng với yêu cầu mà nó cho phép bỏ qua.
-
-## 11. Rotation và ràng buộc token vẫn cần vận hành bên ngoài
-
-### Secret rotation
-
-Nếu dùng executor liên quan vòng đời client secret, cần hiểu trigger, mốc thời gian, cách sinh/tái tạo và việc chấp nhận secret cũ theo cấu hình thực tế.
-
-Policy không tự cập nhật secret tại mọi replica, worker hoặc kho bí mật của ứng dụng. Có thể xuất hiện tình trạng Keycloak đã chuyển credential nhưng consumer chưa nạp lại cấu hình.
-
-Bằng chứng cần bao gồm cả server và consumer, không chỉ trạng thái profile.
-
-### Private key và chứng thư
-
-Một yêu cầu về signed JWT hoặc X.509 phải đi cùng quản lý private key, public key/JWKS, trust store, cache và hết hạn. Chọn phương thức mạnh nhưng không vận hành được rotation có thể gây gián đoạn hoặc tạo ngoại lệ bảo mật kéo dài.
-
-### Token có ràng buộc bên gửi
-
-Nếu hồ sơ yêu cầu token ràng buộc chứng thư hoặc cơ chế tương ứng, việc phát hành đúng chỉ là một phần. API/gateway nhận token phải thực thi ràng buộc với bằng chứng thực tế.
-
-Không xem một executor yêu cầu client authentication mạnh là bằng chứng mọi access token đã trở thành sender-constrained. Hai mục tiêu này cần được kiểm tra riêng.
-
-## 12. Theo dõi lỗi và điều tra nguyên nhân
-
-Khi một request bắt đầu thất bại sau thay đổi policy, cần phân biệt:
+Therefore, separate:
 
 ```text
-condition đã chọn sai đối tượng?
-profile tham chiếu sai hoặc thiếu?
-executor không hỗ trợ sự kiện kỳ vọng?
-request thật đang vi phạm yêu cầu?
-consumer chưa được cập nhật?
-policy khác cũng đang áp dụng?
+Inventory: do current clients comply?
+Block bad changes: are new operations controlled?
+Enforce requests: are non-compliant requests rejected?
+Remediate: by what workflow are clients and consumers fixed?
 ```
 
-Các dữ liệu hữu ích gồm realm, Client ID, thời điểm, loại thao tác, request correlation, phiên bản cấu hình và lỗi liên quan. Khả năng quan sát chi tiết policy/executor phụ thuộc log và cơ chế phiên bản; không mặc định mọi quyết định đều có sẵn dưới một event schema thống nhất.
+An old client might still log in today yet fail to update tomorrow because its legacy config violates write-time checks. Test editing an unrelated field to understand full checking behavior, rather than testing only new client creation.
 
-Cấu hình user/admin events và log phù hợp với nhu cầu điều tra, đồng thời kiểm tra dữ liệu thực sự được phát hành. Giữ bằng chứng thay đổi profile/policy và bản cấu hình trước–sau để nối lỗi với nguyên nhân.
+## 10. Controlled Security Hardening Rollout
 
-Không ghi client secret, private key, client assertion, authorization code hoặc token đầy đủ vào log để “xem vì sao policy từ chối”. Các giá trị đó vẫn là bằng chứng nhạy cảm.
+### Phase 1: Inventory and Classify
 
-### Khi cần hoàn tác
+List clients, owners, flow types, auth methods, libraries, callbacks, and sensitivity levels. Identify internal administrative clients to avoid a blanket policy breaking operational access.
 
-Hoàn tác phải xác định rõ policy/profile và tập đối tượng cần khôi phục. Không tắt toàn bộ kiểm soát của realm chỉ vì một client chưa được chuẩn bị.
+Do not treat ownerless clients as permanent exceptions. They must be assigned ownership or handled per application lifecycles.
 
-Sau hoàn tác, kiểm tra cả đường đăng nhập mới, refresh và máy–máy đang dùng. Nếu executor đã làm thay đổi cấu hình hoặc credential, chỉ tắt policy có thể không hoàn nguyên tác động trước đó. Phải có kế hoạch khôi phục tương ứng với hành vi của executor.
+### Phase 2: Test in an Equivalent Environment
 
-## 13. Những giới hạn cần ghi vào thiết kế
+Use representative configs and libraries. Test valid and invalid behaviors for each group. If using a cluster, test through real nodes and routing paths.
 
-| Giới hạn | Hệ quả thực tế |
+Config evaluation or comparison tools can help prepare, but do not assume a uniform monitor-only mode exists across all executors. If an executor rejects requests when enabled, treat that as live impact.
+
+### Phase 3: Prepare Consumers
+
+Update libraries, PKCE, auth methods, or credentials in applications before mandatory enforcement breaks legacy flows. For keys/certificates, prepare public key sources, trust, and rotation per profile.
+
+### Phase 4: Apply to a Small Cohort
+
+Choose conditions narrow and trustworthy enough to roll out first. Monitor errors, confirm out-of-scope clients remain unaffected, and keep a concrete rollback plan.
+
+If multiple policies overlap, check the effective combined set rather than looking only at the new policy.
+
+### Phase 5: Expand and Sunset Exceptions
+
+Expand once conditions are proven. Exceptions need justification, owner, scope, expiration, and a remediation plan.
+
+Do not create an exception group that registrants can add themselves to. Policy bypass paths must be protected at least as strictly as the requirement they waive.
+
+## 11. Rotation and Token Binding Still Require External Operations
+
+### Secret Rotation
+
+If using executors tied to client secret lifecycles, understand triggers, timestamps, generation/regeneration behavior, and old secret acceptance in the live config.
+
+Policies do not update secrets across every replica, worker, or application secrets store. Situations can occur where Keycloak switched credentials while consumers haven't reloaded configs.
+
+Evidence must cover both server and consumers, not merely profile status.
+
+### Private Keys and Certificates
+
+A requirement for signed JWTs or X.509 must go alongside managing private keys, public keys/JWKS, trust stores, caches, and expirations. Picking a strong method without being able to operate rotation can cause outages or prolonged security exceptions.
+
+### Sender-Constrained Tokens
+
+If a profile requires certificate-bound tokens or an equivalent mechanism, proper issuance is only half the story. Receiving APIs/gateways must enforce binding against real evidence.
+
+Do not view an executor requiring strong client authentication as proof that all access tokens have become sender-constrained. These two goals must be verified separately.
+
+## 12. Error Monitoring and Root-Cause Investigation
+
+When requests begin failing after a policy change, distinguish:
+
+```text
+did the condition match the wrong target?
+is the referenced profile wrong or missing?
+does the executor not support the expected event?
+is the real request actually violating the requirement?
+has the consumer not been updated yet?
+is another policy also applying?
+```
+
+Useful data includes realm, Client ID, timestamp, operation type, request correlation, config version, and related errors. Granular policy/executor observability depends on logging and version mechanisms; do not assume every decision is available under one uniform event schema.
+
+Configure user/admin events and logs fitting investigative needs, while inspecting actually issued data. Retain profile/policy change evidence and before–after configs to link errors to causes.
+
+Do not log client secrets, private keys, client assertions, authorization codes, or full tokens just to "see why the policy rejected." Those values remain sensitive evidence.
+
+### When Rollback Is Needed
+
+Rollback must pinpoint the exact policy/profile and target set to restore. Do not disable all realm controls just because one client wasn't prepared.
+
+After rollback, check new logins, refreshes, and active machine-to-machine paths. If an executor altered configs or credentials, merely disabling the policy may not revert prior changes. Have a recovery plan matching the executor's behavior.
+
+## 13. Limitations to Document in the Design
+
+| Limitation | Practical Consequence |
 |---|---|
-| Executor chỉ xử lý những sự kiện được hỗ trợ | Không suy ra mọi đường nhập/cập nhật đều được kiểm tra giống nhau |
-| Điều kiện có thể dựa vào dữ liệu bị thay đổi | Phải bảo vệ nguồn phân loại và có baseline phù hợp |
-| Profile được dùng lại | Một thay đổi có thể tác động nhiều client |
-| Client hiện hữu không tự được khắc phục toàn bộ | Cần kiểm kê và kế hoạch migration |
-| Token/phiên cũ vẫn có vòng đời riêng | Cần xử lý thu hồi theo cơ chế thực tế |
-| Hồ sơ bảo mật gồm nhiều lớp | Client Policies không thay API authorization và hạ tầng |
-| Tính năng thay đổi theo phiên bản | Cần kiểm chứng khi nâng cấp Keycloak |
+| Executors handle only supported events | Do not assume all import/update paths undergo identical checks |
+| Conditions may rely on mutable data | Protect classification sources and maintain suitable baselines |
+| Profiles are reused | One change can affect multiple clients |
+| Existing clients are not all auto-remediated | Require inventory and migration plans |
+| Old tokens/sessions keep their own lifecycles | Handle revocation via actual mechanisms |
+| Security profiles span multiple layers | Client Policies do not replace API authorization and infrastructure |
+| Features evolve across versions | Re-verify behavior when upgrading Keycloak |
 
-Với realm nhiều tenant, điều kiện và quyền sửa policy cũng cần được coi là tài nguyên quản trị nhạy cảm. Một người sửa profile dùng chung có thể làm thay đổi yêu cầu cho nhiều tenant, dù không trực tiếp sửa từng client.
+In multi-tenant realms, conditions and policy edit permissions must also be treated as sensitive admin resources. Someone editing a shared profile can alter requirements for multiple tenants without touching individual clients directly.
 
-## 14. Tình huống áp dụng
+## 14. Applied Scenario
 
-Một doanh nghiệp có 80 client OIDC. Phần lớn dùng code flow nhưng một số SPA chưa gửi PKCE theo yêu cầu. Đội nền tảng muốn áp dụng hồ sơ trình duyệt nhất quán.
+An enterprise has 80 OIDC clients. Most use code flow, yet some SPAs do not send required PKCE. The platform team wants to enforce a consistent browser profile.
 
-Một cách triển khai thiếu chuẩn bị là tạo profile yêu cầu PKCE, gắn vào policy bao phủ mọi client rồi bật ngay. Kết quả có thể là một số ứng dụng ngừng đăng nhập, worker bị đưa vào phạm vi không phù hợp và đội vận hành không biết policy nào gây lỗi.
+An unprepared rollout creates a profile requiring PKCE, attaches it to a policy covering all clients, and enables it immediately. The result can be apps breaking login, workers swept into an inappropriate scope, and ops unsure which policy caused errors.
 
-Thiết kế phù hợp hơn cần:
+A better design requires:
 
-1. Phân loại SPA, backend đăng nhập và máy–máy bằng nguồn dữ liệu được quản trị.
-2. Xác định executor và điểm kiểm tra thực sự hỗ trợ yêu cầu.
-3. Cập nhật consumer, thử request đúng/sai và client cũ/cập nhật mới.
-4. Áp dụng trước cho tập client đã chuẩn bị.
-5. Theo dõi lỗi cùng phiên bản cấu hình và giới hạn ngoại lệ có thời hạn.
-6. Mở rộng sau khi chứng minh những client còn lại đáp ứng.
+1. Classifying SPAs, login backends, and machine-to-machine using governed data sources.
+2. Confirming executors and enforcement points truly support the requirement.
+3. Updating consumers, testing valid/invalid requests and legacy/newly updated clients.
+4. Enforcing first on a prepared cohort of clients.
+5. Monitoring errors alongside config versions and limiting time-bounded exceptions.
+6. Expanding after proving remaining clients comply.
 
-Yêu cầu PKCE được chứng minh bằng việc request thiếu hoặc không đáp ứng bị từ chối theo hồ sơ và request đúng tiếp tục hoạt động. Việc tên profile xuất hiện trên Console chỉ là bằng chứng cấu hình, chưa phải bằng chứng hành vi.
+The PKCE requirement is proven by missing or non-compliant requests being rejected per profile while compliant requests continue succeeding. Seeing a profile name in the Console is configuration evidence, not behavioral evidence.
 
-## 15. Ma trận kiểm chứng
+## 15. Verification Matrix
 
-| Trường hợp | Kết quả cần xác nhận |
+| Case | Result to Confirm |
 |---|---|
-| Client thuộc tập mục tiêu và đáp ứng yêu cầu | Luồng hợp lệ hoạt động |
-| Client mục tiêu gửi request vi phạm | Bị từ chối tại điểm kiểm tra đã xác định |
-| Client ngoài tập nhưng gần giống tên/cấu hình | Không bị chọn ngoài dự kiến |
-| Client bỏ nhãn hoặc scope dùng để phân loại | Không đi vòng yêu cầu nhạy cảm ngoài quyền cho phép |
-| Hai policy cùng áp dụng | Yêu cầu kết hợp có nghĩa, không dựa vào “luật cuối thắng” |
-| Tạo và cập nhật qua Console/API | Hành vi được kiểm tra theo từng đường thực tế |
-| Dynamic registration/import đang sử dụng | Biết điểm kiểm tra có chạy hay cần kiểm soát bổ sung |
-| Client cũ chưa sửa | Biết khi nào bắt đầu chịu tác động và cách khắc phục |
-| Cập nhật field không liên quan | Không bất ngờ vì toàn cấu hình cũ bị kiểm tra lại |
-| Profile dùng chung được sửa | Tập client ảnh hưởng được xác định |
-| Consumer chưa nạp credential mới | Phát hiện và xử lý được trong kế hoạch rotation |
-| Token đã phát hành trước thay đổi | Hiệu lực được đánh giá riêng |
-| Hoàn tác policy | Khôi phục hành vi mong muốn, tính cả tác động đã ghi trước đó |
-| Nâng cấp Keycloak | Bộ kiểm chứng hành vi xác nhận hồ sơ vẫn đúng |
+| Client in target set and compliant | Valid flow succeeds |
+| Target client sends violating request | Rejected at defined checkpoint |
+| Out-of-scope client with similar name/config | Not matched unexpectedly |
+| Client drops label or scope used for classification | Does not bypass sensitive requirements outside allowed rights |
+| Two policies apply together | Combined requirements make sense, not relying on "last rule wins" |
+| Create and update via Console/API | Behavior verified across each real path |
+| Active dynamic registration/import | Know whether checks run or supplemental controls are needed |
+| Unmodified legacy client | Know when it starts taking impact and how to remediate |
+| Updating unrelated field | No surprise from whole legacy config failing re-validation |
+| Shared profile modified | Impacted client set identified |
+| Consumer hasn't loaded new credential | Detected and handled within rotation plan |
+| Tokens issued before change | Validity assessed separately |
+| Policy rollback | Restores desired behavior, accounting for previously written effects |
+| Keycloak upgrade | Behavioral test suite confirms profiles remain accurate |
 
-Client Policies giúp chuyển những yêu cầu lặp lại thành cơ chế thực thi nhất quán. Thiết kế đạt yêu cầu khi biết rõ đối tượng được chọn, sự kiện được kiểm tra, executor thực hiện điều gì và những lớp kiểm soát nào vẫn phải được triển khai bên ngoài.
+Client Policies turn repetitive requirements into consistent enforcement. A design meets the bar when you know exactly which targets are selected, which events are checked, what executors do, and which control layers must still be implemented externally.

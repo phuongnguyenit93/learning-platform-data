@@ -1,87 +1,87 @@
-# Audit key operation
+# Auditing key operations
 
-Trong một hệ thống OAuth 2.0/OpenID Connect, **Authorization Server (AS)** phát access token JWT bằng khóa ký lưu tại KMS/HSM; **Resource Server (RS)** như `orders-api` hoặc `payments-api` dùng public verification key để kiểm chữ ký và claims. Nếu xuất hiện một chuỗi thao tác `Sign` bất thường trên key issuer lúc nửa đêm, đội vận hành cần biết **ai** gọi, **dùng khóa nào**, **đã được cho phép hay bị từ chối**, **đã ký thành công hay chưa**, và các thao tác đó có tương ứng với **token issuance/grant hợp lệ** không.
+In an OAuth 2.0 / OpenID Connect system, the **Authorization Server (AS)** issues JWT access tokens using a signing key stored in KMS/HSM; **Resource Servers (RS)** such as `orders-api` or `payments-api` use the public verification key to validate signatures and claims. If a midnight burst of anomalous `Sign` operations hits the issuer key, engineers need to know **who** called it, **which key** was used, whether it was **allowed or denied**, whether signing **succeeded or not**, and whether those operations correspond to **legitimate token issuances and grants**.
 
-**Audit key operation** là việc ghi nhận, bảo vệ và phân tích bằng chứng về sử dụng, quản trị và thay đổi trạng thái khóa mật mã. Nó không chỉ là bật log `KMS.Sign succeeded`. Một hệ thống cần đối chiếu **workload identity, key reference/version, operation, authorization decision, outcome, timestamp, correlation, policy version và OAuth issuance context**, đồng thời **không ghi private key, HMAC secret, raw access/refresh token hoặc dữ liệu nhạy cảm** vào logs.
+**Auditing key operations** means recording, protecting, and analyzing verifiable evidence of cryptographic key usage, administration, and state changes. It goes far beyond logging `KMS.Sign succeeded`. A system must correlate **workload identity, key reference/version, operation, authorization decision, outcome, timestamp, correlation IDs, policy version, and OAuth issuance context**, while **never writing private keys, HMAC secrets, raw access/refresh tokens, or sensitive payloads** into logs.
 
-Bài thuộc chương **Key management** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung kết nối mô hình tin cậy/vòng đời JWT và opaque token, access/refresh token, OAuth 2.0/OIDC, kiểm `iss`/`aud`/`scope`, lưu trữ, thu hồi và phòng chống đánh cắp/phát lại token. Trọng tâm là **audit thao tác khóa** tại AS, RS, OAuth Client, KMS/HSM và Secret Manager, không thay bài toán authorization của API.
+This lesson belongs to the **Key management** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It connects trust models and lifecycles of JWTs and opaque tokens, access/refresh tokens, OAuth 2.0/OIDC, `iss`/`aud`/`scope` validation, storage, revocation, and defense against token theft/replay. The focus here is **auditing key operations** across AS, RS, OAuth Clients, KMS/HSM, and Secret Managers—not replacing API authorization.
 
-> **Nguyên tắc:** Ghi **đủ metadata đáng tin để điều tra** mà không tạo kho lưu secrets thứ hai. `Sign=SUCCESS` chỉ chứng minh signer đã ký theo input nhận được; nó **không chứng minh input đó chứa claims hợp lệ** nếu thiếu bằng chứng kiểm client/grant/subject/scope của AS.
+> **Principle:** Record **enough trustworthy metadata to investigate incidents** without turning your logs into a second secret store. `Sign=SUCCESS` only proves the signer signed whatever input it received; it **never proves that input contained valid claims** without correlated evidence of AS client, grant, subject, and scope checks.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **audit key usage**, **audit key administration**, **AS token issuance audit**, **RS token validation audit** và **business authorization audit**.
-2. Liệt kê thao tác cần quan sát: `Generate`, `Import`, `Sign`, `Verify`, `Encrypt`, `Decrypt`, `Wrap/Unwrap`, `Rotate`, `Disable`, `Destroy`, `Export Attempt` và `PolicyChange`.
-3. Thiết kế structured events chứa actor, key reference/version, algorithm, purpose, phase, decision, outcome, timestamp và correlation.
-4. Phân biệt một **attempt** với **succeeded**, **denied**, **failed** hoặc **outcome unknown** khi hệ thống bị timeout.
-5. Liên kết KMS `Sign` với token issuance và OAuth grant của AS mà không ghi raw JWT/private key/credential.
-6. Đề xuất retention, quyền truy cập, bảo vệ integrity, clock synchronization và cơ chế phát hiện mất sự kiện audit.
-7. Viết detection rules cho signing rate spike, unauthorized decrypt/export, cấp IAM `Sign` bất thường, JWKS rotation và cross-tenant access.
-8. Thiết kế policy least privilege cho KMS/HSM, Vault/Secret Manager, OAuth client signer và RS verifier.
-9. Minh họa phát audit events an toàn bằng Java/Spring mà không làm lộ raw dữ liệu ký và token.
-10. Xây dựng negative tests, forensic correlation và playbook ứng cứu khi khóa bị lộ hoặc audit bị tấn công.
+1. Distinguish **key usage audits**, **key administration audits**, **AS token issuance audits**, **RS token validation audits**, and **business authorization audits**.
+2. Enumerate key operations requiring visibility: `Generate`, `Import`, `Sign`, `Verify`, `Encrypt`, `Decrypt`, `Wrap/Unwrap`, `Rotate`, `Disable`, `Destroy`, `Export Attempt`, and `PolicyChange`.
+3. Design structured events capturing actor, key reference/version, algorithm, purpose, phase, decision, outcome, timestamps, and correlation.
+4. Distinguish **attempt** from **succeeded**, **denied**, **failed**, and **outcome unknown** when requests time out.
+5. Correlate KMS `Sign` calls with AS token issuance and OAuth grants without logging raw JWTs, private keys, or credentials.
+6. Specify retention, access controls, integrity protection, clock synchronization, and dropped-event detection.
+7. Write detection rules for signing spikes, unauthorized decrypt/export attempts, anomalous `Sign` IAM grants, JWKS rotation errors, and cross-tenant access.
+8. Apply least-privilege IAM across KMS/HSM, Vault/Secret Manager, OAuth client signers, and RS verifiers.
+9. Emit safe audit events in Java/Spring without leaking raw signing inputs or tokens.
+10. Build negative tests, forensic correlation, and incident response playbooks for key compromise or audit tampering.
 
-## 2. Audit thao tác khóa là gì, khác audit token như thế nào?
+## 2. What is key-operation auditing, and how does it differ from token auditing?
 
-### 2.1. Các lớp bằng chứng
+### 2.1. Evidence layers
 
-| Lớp | Ví dụ sự kiện | Chứng minh được | Không tự chứng minh |
+| Layer | Sample event | Proves | Does NOT prove on its own |
 |---|---|---|---|
-| **KMS/HSM operation audit** | `SIGN_SUCCEEDED`, keyRef K7, actor AS. | Provider đã thực thi key operation theo khả năng quan sát. | JWT payload có `scope` đúng grant. |
-| **Key administration audit** | `KEY_POLICY_UPDATED`, `KEY_DISABLED`. | Một thay đổi quyền/trạng thái khóa đã diễn ra. | Tất cả RS đã ngừng tin key cũ. |
-| **AS token issuance audit** | `ACCESS_TOKEN_ISSUED`, scope/audience/grant. | AS quyết định phát token cho client/grant theo quy trình. | KMS operation chắc chắn hoàn tất nếu không có correlation. |
-| **RS token validation audit** | `INVALID_SIGNATURE`, `WRONG_AUDIENCE`. | RS kiểm và từ chối/chấp nhận request theo cấu hình. | Token đó có được người dùng yêu cầu hợp lệ hay không. |
-| **Business authorization audit** | `ORDER_READ_DENIED` theo object/tenant. | Policy trên đối tượng đã được kiểm. | Signing key được giữ an toàn. |
+| **KMS/HSM operation audit** | `SIGN_SUCCEEDED`, keyRef K7, actor AS. | The provider executed the key primitive as observable. | That JWT `scope` matched an approved grant. |
+| **Key administration audit** | `KEY_POLICY_UPDATED`, `KEY_DISABLED`. | A permission or key-state change occurred. | That every RS already stopped trusting the old key. |
+| **AS token issuance audit** | `ACCESS_TOKEN_ISSUED`, scope/audience/grant. | AS decided to mint a token for client/grant per workflow. | That KMS completed signing unless correlated. |
+| **RS token validation audit** | `INVALID_SIGNATURE`, `WRONG_AUDIENCE`. | RS verified and rejected/accepted per its config. | Whether the user legitimately requested that token. |
+| **Business authorization audit** | `ORDER_READ_DENIED` per object/tenant. | Object-level policy executed. | That the signing key itself remained safe. |
 
-Để điều tra `payments:refund` xuất hiện trái phép, phải nhìn đồng thời **AS grant policy, signer operations, RS validations và business authorization**, không chỉ tìm chữ ký đúng.
+Investigating an unauthorized `payments:refund` claim requires examining **AS grant policy, signer operations, RS validations, and business authorization** together—not just confirming a valid signature.
 
-### 2.2. Audit khác authorization
+### 2.2. Auditing is not authorization
 
-Một service gọi KMS `Sign` thành công không đồng nghĩa service **có quyền phát JWT `sub=admin`**. Tầng phát token phải kiểm client registration, grant, consent, principal/tenant, scope và audience **trước khi ký**. Audit giúp phát hiện và chứng minh vi phạm, **không được dùng để thay kiểm IAM hoặc token claims**.
+A service successfully calling KMS `Sign` never implies that service **was authorized to mint `sub=admin`**. The issuance layer must verify client registration, grant, consent, principal/tenant, scope, and audience **prior to signing**. Audits help detect and reconstruct violations; **they never substitute for IAM or claims validation**.
 
-### 2.3. Audit khác storage của key/token
+### 2.3. Auditing is not key or token storage
 
-Raw HMAC/private key là vật liệu bí mật. Raw access token hoặc refresh token là credential có thể bị replay dù không chứa secret ký. **Không sao chép chúng vào audit system**. Thay bằng internal references, operation IDs, status, key version, trusted actor và outcome.
+Raw HMAC/private keys are secret material. Raw access or refresh tokens are replayable bearer credentials even without the signing secret. **Never copy them into audit pipelines.** Log internal opaque references, operation IDs, statuses, key versions, trusted actors, and outcomes instead.
 
-### 2.4. Không phải thao tác nào cũng cần log từng request
+### 2.4. Not every operation demands per-request logging
 
-KMS/HSM `Sign`, `Decrypt` và policy changes thường có giá trị audit cao. **RS local `Verify`** xảy ra với lưu lượng rất lớn có thể dùng metrics/counts và security decision logs theo risk/retention policy. Yêu cầu thu thập **từng event hay aggregate** phải căn cứ khả năng provider, quy định và threat model; không giả định mọi KMS tự log mọi hoạt động data plane.
+KMS/HSM `Sign`, `Decrypt`, and policy changes carry high audit value. High-throughput **local RS `Verify`** calls may rely on metrics/counts plus security-decision logs tailored to risk and retention policy. Collecting **every event vs aggregates** depends on provider support, compliance rules, and threat models; never assume every KMS logs every data-plane call identically by default.
 
-## 3. Taxonomy: thao tác nào cần audit?
+## 3. Taxonomy: which operations must be audited?
 
-| Operation class | Ví dụ | Rủi ro chính | Metadata nên ghi |
+| Operation class | Examples | Primary risk | Metadata to record |
 |---|---|---|---|
-| **CREATE/GENERATE** | Tạo RSA issuer pair, AES KEK. | Sai thuật toán, strength, môi trường. | Actor, keyRef, algorithm class, purpose, approval. |
-| **IMPORT/RESTORE** | Import wrapped key, restore HSM backup. | Hồi sinh key bị thu hồi, nguồn key không rõ. | Provenance đã biên tập, source class, approval, key version. |
+| **CREATE/GENERATE** | Create RSA issuer pair, AES KEK. | Wrong algorithm, strength, or environment. | Actor, keyRef, algorithm class, purpose, approval. |
+| **IMPORT/RESTORE** | Import wrapped key, restore HSM backup. | Reviving revoked keys, untrusted provenance. | Redacted provenance, source class, approval, key version. |
 | **SIGN/MAC** | KMS Sign JWT JWS, HSM HMAC. | Issuer impersonation, token forgery. | Workload, keyRef, algorithm, purpose, outcome, correlation. |
-| **VERIFY** | HSM Verify, RS JWT verify. | Algorithm confusion, sai issuer/audience. | Key/profile metadata, error counts, outcome. |
-| **ENCRYPT/GENERATE_DEK** | Bọc DEK, AEAD data-at-rest. | Sai context/tenant, dữ liệu lộ. | Key purpose, resource class, operation, result. |
-| **DECRYPT/UNWRAP** | Unwrap token-store DEK, decrypt DB field. | Đọc dữ liệu trái quyền. | Actor, keyRef, trusted tenant/context, decision. |
-| **READ_SECRET** | Vault read HMAC/client secret. | Raw secret exfiltration. | Actor, secretRef/version, outcome; không log secret. |
-| **POLICY_CHANGE** | Cấp `Sign` cho RS, thay HSM role. | Privilege escalation. | Actor, approver, sanitized policy diff, policy version. |
-| **ROTATE/ACTIVATE** | K1 → K2, đổi active signer. | Token outage, tiếp tục tin key cũ. | Key IDs, phases, change request, JWKS publication. |
-| **DISABLE/ENABLE** | Tạm khóa K1. | Cắt dịch vụ hoặc hồi sinh key compromised. | Actor, reason, incident/change reference, outcome. |
-| **DELETE/DESTROY** | Hủy key version/KEK. | Mất khả năng decrypt, mất khả năng phục hồi. | Dependency check, dual approval khi cần, confirmation. |
-| **EXPORT_ATTEMPT** | Trích private JWK hoặc HMAC secret. | Credential leak. | Actor, keyRef, denied/allowed, policy, không log raw bytes. |
-| **BACKUP/REPLICATE** | Backup HSM, replication sang region. | Tăng bản sao bí mật, quyền ở vùng khác. | Actor, destination class, version, approval, result. |
+| **VERIFY** | HSM Verify, RS JWT verification. | Algorithm confusion, wrong issuer/audience. | Key/profile metadata, error counts, outcome. |
+| **ENCRYPT/GENERATE_DEK** | Wrap DEK, AEAD data at rest. | Wrong context/tenant, data leakage. | Key purpose, resource class, operation, result. |
+| **DECRYPT/UNWRAP** | Unwrap token-store DEK, decrypt DB field. | Unauthorized data access. | Actor, keyRef, trusted tenant/context, decision. |
+| **READ_SECRET** | Vault read of HMAC/client secret. | Raw secret exfiltration. | Actor, secretRef/version, outcome (never the secret). |
+| **POLICY_CHANGE** | Grant `Sign` to RS, modify HSM role. | Privilege escalation. | Actor, approver, sanitized policy diff, policy version. |
+| **ROTATE/ACTIVATE** | K1 -> K2, switch active signer. | Token outages, trusting stale keys. | Key IDs, phases, change request, JWKS publication. |
+| **DISABLE/ENABLE** | Temporarily disable K1. | Service outage or reviving compromised key. | Actor, reason, incident/change ref, outcome. |
+| **DELETE/DESTROY** | Destroy key version/KEK. | Loss of decryption/recoverability. | Dependency checks, dual approval where needed, confirmation. |
+| **EXPORT_ATTEMPT** | Attempt extracting private JWK or HMAC secret. | Credential leak. | Actor, keyRef, denied/allowed, policy (zero raw bytes). |
+| **BACKUP/REPLICATE** | HSM backup, cross-region replication. | Expanding secret copies, cross-region permissions. | Actor, destination class, version, approval, result. |
 
-### 3.1. Management plane và data plane
+### 3.1. Management plane vs data plane
 
-**Management plane:** tạo, rotate, thay policy, disable/delete, set alias hoặc key lifecycle. **Data plane:** `Sign`, `Verify`, `Encrypt`, `Decrypt`, `Wrap/Unwrap`. Một key có IAM ổn nhưng bị sử dụng ký bất thường vẫn cần phát hiện; do đó không chỉ audit thay đổi IAM.
+**Management plane:** creation, rotation, policy edits, disable/delete, alias updates, lifecycle controls. **Data plane:** `Sign`, `Verify`, `Encrypt`, `Decrypt`, `Wrap/Unwrap`. Even with stable IAM, a key can suffer anomalous data-plane signing abuse—never audit IAM changes alone.
 
-### 3.2. Risk ranking gợi ý
+### 3.2. Suggested risk ranking
 
-**Nhạy cảm nhất:** private signing key issuer, HMAC secret chung của nhiều RS, KEK bảo vệ token/PII, client authentication private keys và signing operations có thể cấp quyền lớn. **Ít nhạy cảm hơn về confidentiality:** public JWK fetch, nhưng nếu RS đổi trust anchor hoặc JWKS publish sai vẫn là sự kiện quan trọng về integrity.
+**Highest sensitivity:** issuer private signing keys, multi-RS shared HMAC secrets, KEKs guarding tokens/PII, client authentication private keys, and high-privilege signing operations. **Lower confidentiality sensitivity:** fetching public JWKs—though altering RS trust anchors or publishing broken JWKS remains a critical integrity event.
 
-### 3.3. Không giả định tên API provider là chuẩn chung
+### 3.3. Never assume provider API names are standardized
 
-Một nhà cung cấp gọi `AsymmetricSign`, hệ khác gọi `Sign`. Audit normalization nên giữ **provider_operation** (nếu có) và map sang một `operation_class=SIGN`. Với thao tác lạ, đánh dấu `UNKNOWN` để điều tra thay vì phân loại sai.
+One provider calls it `AsymmetricSign`, another `Sign`. Audit normalization should keep `provider_operation` (if available) while mapping to a canonical `operation_class=SIGN`. Tag unfamiliar operations as `UNKNOWN` for investigation rather than misclassifying them.
 
-## 4. Actor identity và ranh giới tin cậy
+## 4. Actor identity and trust boundaries
 
-### 4.1. Actor phải đến từ authentication đáng tin
+### 4.1. Actor identity must come from trusted authentication
 
 ~~~text
 Human operator:
@@ -100,9 +100,9 @@ External OAuth client:
   registered client_id + authenticated client identity
 ~~~
 
-Không ghi `actor=user-admin` chỉ vì HTTP body hoặc `X-User-Id` tự khai như vậy.
+Never record `actor=user-admin` solely from a self-asserted HTTP body or `X-User-Id` header.
 
-### 4.2. Actor ký khác subject trong token
+### 4.2. Signing actor differs from token subject
 
 ~~~text
 KMS Sign actor:
@@ -118,19 +118,19 @@ Access token audience:
   orders-api
 ~~~
 
-KMS thấy **workload AS**. Nó không tự biết `user-742` đã consent hay có role gì; phải liên kết tới **AS authorization decision log** theo correlation.
+KMS sees **the AS workload**. It cannot independently tell whether `user-742` granted consent or holds a role; link KMS operations to **AS authorization decision logs** via correlation IDs.
 
-### 4.3. Identity delegation qua proxy/sidecar
+### 4.3. Identity delegation via proxies or sidecars
 
-Nếu requests tới KMS đi qua proxy, provider có thể chỉ thấy actor proxy. Cần **authenticated propagation** của source workload và log proxy có integrity; không tin arbitrary `X-Original-Actor` từ public traffic.
+If KMS requests traverse a proxy, the provider may see only the proxy identity. Enforce **authenticated source-workload propagation** and integrity-protected proxy logs—never trust arbitrary `X-Original-Actor` headers from public traffic.
 
-### 4.4. Workload identity và environment isolation
+### 4.4. Workload identity and environment isolation
 
-KMS/HSM IAM phải kiểm service principal, namespace, environment, key ID/operation, thời hạn credentials và context. **Dev/staging không được ký bằng production issuer key** chỉ do cùng application name. Break-glass human credentials cũng cần expiry, approval và audit riêng.
+KMS/HSM IAM must validate service principal, namespace, environment, key ID/operation, credential lifetimes, and context. **Dev/staging workloads must never sign with production issuer keys** solely due to matching app names. Break-glass human credentials require expiration, approvals, and dedicated auditing.
 
-## 5. Thiết kế structured audit event
+## 5. Designing structured audit events
 
-### 5.1. Một sự kiện `Sign` được phép
+### 5.1. Example allowed `Sign` event
 
 ~~~json
 {
@@ -176,23 +176,23 @@ KMS/HSM IAM phải kiểm service principal, namespace, environment, key ID/oper
 }
 ~~~
 
-Đây là **schema giáo dục**, không phải KMS/RFC/OpenTelemetry schema bắt buộc. Các internal references có thể là PII/correlation identifiers; giảm tối thiểu, giới hạn RBAC/retention. Provider audit log có thể không có `grant_ref`; giữ grant mapping trong AS audit, nối qua operation ID.
+This is an **educational schema**, not a mandatory KMS/RFC/OpenTelemetry standard. Even internal references can act as PII/correlation identifiers; minimize fields and restrict RBAC/retention. Provider audit logs rarely know `grant_ref`; retain the grant mapping inside AS audits linked via operation IDs.
 
-### 5.2. Nguồn dữ liệu và field policy
+### 5.2. Field trust sources and prohibitions
 
-| Field | Nguồn đáng tin | Không được làm |
+| Field | Trusted source | Must NOT do |
 |---|---|---|
-| `actor.identity_ref` | Authenticated workload/IAM principal. | Copy user ID từ request body. |
-| `target.key_ref` | Trusted server key mapping/provider response. | Dùng JWT `kid` của caller làm KMS keyRef. |
-| `algorithm` | Signer policy/provider operation. | Tin `alg` attacker gửi mà bỏ allowlist. |
-| `authorization.decision` | IAM/policy enforcement kết quả xác thực. | Gán ALLOW chỉ vì event đã được tạo. |
-| `outcome` | Provider/result mà producer quan sát. | Coi mọi timeout là FAILED_NOT_EXECUTED. |
-| `issuer/audience_ref` | AS-issued token policy context. | Đọc từ raw unverified token rồi tin. |
-| `occurred_at` | Producer/provider clock đồng bộ. | Tin client-supplied timestamp. |
-| `observed_at` | Collector ingest time. | Coi là exact operation time. |
-| `grant_ref` | Internal authorization store. | Dùng raw refresh token hoặc authorization code. |
+| `actor.identity_ref` | Authenticated workload / IAM principal. | Copy user ID from request body. |
+| `target.key_ref` | Trusted server key mapping / provider response. | Use caller JWT `kid` as KMS keyRef. |
+| `algorithm` | Signer policy / provider operation. | Trust attacker `alg` bypassing allowlists. |
+| `authorization.decision` | Verified IAM/policy enforcement result. | Mark `ALLOW` merely because an event exists. |
+| `outcome` | Provider/result observed by producer. | Treat every timeout as `FAILED_NOT_EXECUTED`. |
+| `issuer/audience_ref` | AS-issued token policy context. | Parse from raw unverified tokens and trust blindly. |
+| `occurred_at` | Synchronized producer/provider clock. | Trust client-supplied timestamps. |
+| `observed_at` | Collector ingestion clock. | Treat as exact operation execution time. |
+| `grant_ref` | Internal authorization store. | Store raw refresh tokens or auth codes. |
 
-### 5.3. Dữ liệu tuyệt đối không nên ghi theo mặc định
+### 5.3. Data that must NEVER be logged by default
 
 ~~~text
 private_key_pem / private_jwk.d
@@ -206,19 +206,19 @@ raw KMS Sign message or digest if sensitive under policy
 raw decrypted plaintext / arbitrary ciphertext
 ~~~
 
-Ngay cả `SHA256(email)` hoặc digest từ không gian nhỏ có thể bị đoán/correlation. Chỉ dùng **internal opaque reference** hoặc keyed pseudonym nếu cần, phải bảo vệ và giới hạn thời hạn lưu.
+Even `SHA256(email)` or digests over small domains can be guessed or correlated. Prefer **opaque internal references** or keyed pseudonyms strictly where needed, protected with access controls and bounded retention.
 
-### 5.4. Schema version và trace IDs
+### 5.4. Schema versions and trace IDs
 
-Gắn `schema_version`, `event_id`, `trace_id`, `logical_operation_id` và `attempt_id`. Nếu retry, **một logical operation có nhiều attempts thật**; đừng xóa mất các attempts khi deduplicate. Correlation ID phải là định danh không bí mật, không chứa JWT/token string.
+Include `schema_version`, `event_id`, `trace_id`, `logical_operation_id`, and `attempt_id`. On retries, **one logical operation spans multiple real attempts**; never collapse distinct attempts during deduplication. Correlation IDs must remain non-secret identifiers without embedded JWTs or token strings.
 
-### 5.5. Producer vs provider audit
+### 5.5. Producer vs provider audits
 
-AS có thể ghi `SIGN_REQUESTED`; KMS ghi `Sign authorized/succeeded`; AS ghi `ACCESS_TOKEN_ISSUED`. Ba nguồn có độ tin cậy khác nhau. **Không coi một event do client app tự gửi có quyền chứng minh provider đã ký**. Đối chiếu producer identity, request IDs và provider logs.
+The AS may emit `SIGN_REQUESTED`, KMS emits `Sign authorized/succeeded`, and AS emits `ACCESS_TOKEN_ISSUED`. These three sources carry different trust weights. **Never treat an application-emitted event alone as proof the provider signed.** Correlate producer identities, request IDs, and provider logs.
 
-## 6. Attempt, denial, success, timeout và duplicate
+## 6. Attempts, denials, successes, timeouts, and duplicates
 
-### 6.1. Mốc thực thi
+### 6.1. Execution milestones
 
 ~~~mermaid
 sequenceDiagram
@@ -243,7 +243,7 @@ sequenceDiagram
     end
 ~~~
 
-### 6.2. Timeout không chứng minh Sign không xảy ra
+### 6.2. A timeout does not prove `Sign` did not happen
 
 ~~~text
 AS -> KMS: Sign O1
@@ -252,9 +252,9 @@ Network: drops response
 AS: timeout
 ~~~
 
-AS phải ghi **OUTCOME_UNKNOWN** nếu chưa có xác nhận. Khi retry, dùng `attempt_id` khác; xem provider request IDs để xác định có bao nhiêu ký operations thật. Không biến mọi timeout thành `SIGN_FAILED_NOT_EXECUTED`.
+AS must log **OUTCOME_UNKNOWN** whenever confirmation is lost. Retries use a fresh `attempt_id`, reconciled against provider request IDs to count actual signing executions. Never mark timeouts as `SIGN_FAILED_NOT_EXECUTED`.
 
-### 6.3. Sign thành công khác token được phát
+### 6.3. Signing succeeded != token issued
 
 ~~~text
 GRANT_APPROVED
@@ -264,21 +264,21 @@ TOKEN_ISSUANCE_COMMITTED
 TOKEN_RESPONSE_ATTEMPTED
 ~~~
 
-`SIGN_SUCCEEDED` chứng minh chữ ký đã tạo, còn `TOKEN_ISSUANCE_COMMITTED` chứng minh AS đã commit các metadata/grant/token state theo thiết kế. Việc ghi response ra socket **không chắc client đã nhận**. Không gộp các mốc này thành một event `token_delivered=true` thiếu bằng chứng.
+`SIGN_SUCCEEDED` proves a signature was computed; `TOKEN_ISSUANCE_COMMITTED` proves the AS persisted metadata/grant/token state per contract. Even writing bytes to a socket **does not prove the client received them**. Never merge these phases into a single unproven `token_delivered=true` event.
 
-### 6.4. Denied events cũng quan trọng
+### 6.4. Denied events matter too
 
-Một KMS `AccessDenied` cho `ExportPrivateKey` hoặc `Decrypt` sai tenant là tín hiệu đáng điều tra. Ghi actor, operation, keyRef, reason code **đã biên tập** và policy version; không echo secret, raw plaintext, PII hoặc internal access policy chi tiết cho caller không đáng tin.
+A KMS `AccessDenied` on `ExportPrivateKey` or cross-tenant `Decrypt` is an important investigative signal. Log actor, operation, keyRef, **redacted** reason code, and policy version—never echo secrets, raw plaintext, PII, or detailed internal policies back to untrusted callers.
 
-### 6.5. Duplicate audit events và retries
+### 6.5. Duplicate audit events and retries
 
-Collector thường cung cấp delivery **at least once**, có thể nhận trùng. Deduplicate cùng `event_id/source_event_id` khi tổng hợp, nhưng không gộp những Sign attempts có `attempt_id` khác. Event ordering nên dùng version/sequence/occurred_at theo nguồn; không chỉ tin thứ tự arrival ở SIEM.
+Collectors usually deliver **at least once**, causing duplicates. Deduplicate identical `event_id`/`source_event_id` entries when aggregating, without merging distinct signing attempts bearing different `attempt_id`s. Order events by source versions, sequence numbers, or `occurred_at`—not merely SIEM arrival order.
 
-## 7. Liên kết KMS Sign với OAuth token issuance
+## 7. Linking KMS `Sign` to OAuth token issuance
 
-### 7.1. Chữ ký không tự chứng minh grant hợp lệ
+### 7.1. A valid signature never proves a valid grant
 
-Giả sử client `shop-bff` có grant cho `orders:read` nhưng gửi yêu cầu thêm `payments:refund`. **Authorization Server (AS)** phải kiểm client registration, grant, consent, principal/tenant permissions, scope và audience trước khi gọi KMS. KMS/HSM chỉ biết **workload nào được quyền dùng key để ký**, không có đầy đủ bảng OAuth grants hoặc object-level authorization.
+Suppose client `shop-bff` holds a grant for `orders:read` yet asks for `payments:refund`. The **Authorization Server (AS)** must check client registration, grants, consent, principal/tenant permissions, scope, and audience before calling KMS. KMS/HSM only knows **which workload may sign with which key**, lacking full OAuth grant tables or object-level authorization.
 
 ~~~mermaid
 sequenceDiagram
@@ -300,17 +300,17 @@ sequenceDiagram
     AS-->>C: Token response; no raw JWT in logs
 ~~~
 
-### 7.2. Ba định danh không được nhầm
+### 7.2. Three identifiers never to conflate
 
-| Identifier | Dùng để | Không dùng làm |
+| Identifier | Used to | Never used as |
 |---|---|---|
-| `grant_ref` | Tra internal OAuth grant/consent outcome. | Raw refresh token/authorization code. |
-| `logical_operation_id` | Nối intent ký với token issuance logic. | `sub` hoặc token value. |
-| `provider_request_ref` | Tra operation trong KMS/HSM log. | Proof OAuth grant hợp lệ khi đứng độc lập. |
+| `grant_ref` | Look up internal OAuth grant/consent decisions. | Raw refresh token or authorization code. |
+| `logical_operation_id` | Link signing intent to issuance business logic. | `sub` or raw token value. |
+| `provider_request_ref` | Look up the operation in KMS/HSM logs. | Standalone proof of a valid OAuth grant. |
 
-Provider audit thường **không có grant_ref**, nên AS lưu mapping `logical_operation_id → grant_ref + provider_request_ref` trong audit store với quyền truy cập phù hợp. Không đưa raw JWT, `client_secret` hoặc plaintext signing input vào mapping.
+Because provider logs rarely include `grant_ref`, AS persists the mapping `logical_operation_id -> grant_ref + provider_request_ref` in an access-controlled audit store, omitting raw JWTs, `client_secret`s, and plaintext signing inputs.
 
-### 7.3. Đối chiếu `Sign` và token issuance
+### 7.3. Reconciling `Sign` vs token issuance
 
 ~~~text
 Last 5 minutes:
@@ -321,9 +321,9 @@ Last 5 minutes:
 Unexplained: investigate by purpose, operation ID and keyRef
 ~~~
 
-Đây là **ví dụ**, không phải công thức quy kết tấn công. Một token có thể cần nhiều ký operation, retry có thể sinh chữ ký không được gửi, và một key có thể được phép ký nhiều loại payload. Phải đối chiếu **purpose, signer, provider request ID, issuer và AS committed issuance**.
+This is an **illustrative example**, not an automatic formula proving an attack. One transaction might sign multiple tokens, retries sign without delivery, and keys may serve multiple legitimate profiles. Reconcile **purpose, signer, provider request ID, issuer, and AS committed issuances**.
 
-### 7.4. Refresh-token audit là sự kiện khác
+### 7.4. Refresh-token audits are a separate class
 
 ~~~text
 REFRESH_TOKEN_ROTATED / FAMILY_REVOKED
@@ -336,28 +336,28 @@ ACCESS_TOKEN_ISSUED
     -> AS issuance outcome
 ~~~
 
-Refresh token thường là opaque credential, dùng tại AS token endpoint. Không ghi raw R1/R2 vào logs. Rotation/reuse detection phụ thuộc token family state, **không tự được bảo đảm bởi việc xoay vòng key ký JWT**.
+Refresh tokens are typically opaque credentials redeemed at the AS token endpoint. Never log raw R1/R2 values. Rotation and reuse detection depend on token-family state, **not on rotating the JWT signing key**.
 
-### 7.5. AS phát sai claims dù khóa an toàn
+### 7.5. AS emitting wrong claims while the key remains safe
 
-Nếu AS bị lỗi issuance policy và phát `scope=payments:refund` cho client không được phép, KMS `Sign=SUCCEEDED` vẫn là sự kiện ký **đúng theo IAM**. Cần so **scope được yêu cầu, được đăng ký, grant/consent hiện hành, quyền chủ thể và scope thực phát** để tìm lỗi; audit cryptographic key không thay quyền nghiệp vụ.
+If an AS issuance policy bug emits `scope=payments:refund` to an unauthorized client, KMS `Sign=SUCCEEDED` was still **valid per IAM**. Find the bug by comparing **requested scopes, registered scopes, active grants/consent, subject privileges, and emitted scopes**; cryptographic key audits do not replace business authorization checks.
 
-## 8. Bảo vệ integrity của audit logs
+## 8. Protecting audit log integrity
 
-### 8.1. Attacker có thể xóa dấu vết như thế nào?
+### 8.1. How attackers cover their tracks
 
-Một workload bị xâm nhập có thể:
+A compromised workload may:
 
-- Tiếp tục gọi KMS `Sign` theo IAM hiện có.
-- Tắt application logger/SDK instrumentation.
-- Sửa/xóa local files hoặc lọc `SIGN_SUCCEEDED`.
-- Gửi event giả `SIGN_DENIED` che một operation thành công.
-- Thao túng timestamp từ local process hoặc tạo log injection.
-- Dồn sự kiện rác làm đầy queue và khiến logs thật bị drop.
+- Continue invoking KMS `Sign` under existing IAM grants.
+- Disable application loggers or SDK instrumentation.
+- Alter/delete local log files or filter out `SIGN_SUCCEEDED`.
+- Emit fake `SIGN_DENIED` events to mask successful calls.
+- Skew local process clocks or perform log injection.
+- Flood queues with junk events to drop real logs.
 
-Vì thế, một nguồn độc lập như **provider-side KMS/HSM audit** và **IAM/control-plane change log** có giá trị đối chiếu với AS logs. Không phải provider nào cũng phát mọi data-plane event theo cùng cấu hình; phải xác minh cụ thể.
+Independent sources—**provider-side KMS/HSM audits** and **IAM/control-plane change logs**—are vital for cross-checking AS logs. Verify exact data-plane logging behavior per provider configuration rather than assuming defaults.
 
-### 8.2. Pipeline đề xuất
+### 8.2. Recommended pipeline
 
 ~~~mermaid
 flowchart LR
@@ -371,14 +371,14 @@ flowchart LR
     SIEM --> SOC[Alerts and Triage]
 ~~~
 
-- Collector xác thực producer, kiểm schema và rate limits.
-- Archive được bảo vệ khỏi sửa/xóa bởi chính signer workload.
-- SIEM dùng bản sao thích hợp để truy vấn, không cấp quyền sửa raw evidence.
-- WORM/append-only bảo vệ **event sau khi đã nhận**, không chứng minh nội dung nguồn là thật hoặc không có event nào đã bị bỏ ghi.
+- Collectors authenticate producers and enforce schema and rate limits.
+- Archives block modification or deletion by the signer workload itself.
+- SIEM queries a derived/indexed copy without write access over raw evidence.
+- WORM/append-only protects **events once ingested**, not proof that producers logged honestly or dropped nothing beforehand.
 
-### 8.3. Tamper-evident hash chain
+### 8.3. Tamper-evident hash chains
 
-Trong mô hình cần chứng cứ integrity cao hơn, một stream có thứ tự/partition rõ có thể liên kết:
+Where stronger integrity evidence is needed, an explicitly ordered/partitioned stream can chain entries:
 
 ~~~text
 h0 = trusted anchor
@@ -388,32 +388,32 @@ h2 = SHA256(domain_separator || h1 || canonical_event_2)
 checkpoint = Sign(audit_attestation_key, h2 || range || timestamp)
 ~~~
 
-Đây là **pseudocode**: triển khai phải xác định canonical serialization, thứ tự, partition, trusted initial anchor, protected checkpoint và replay/retention policy. Không dùng **issuer JWT signing key** để ký audit checkpoint nếu có thể tách key usage: audit attestation và token issuance có trust/lifecycle khác nhau.
+This is **pseudocode**: implementations must define canonical serialization, ordering, partitioning, trusted initial anchors, protected checkpoints, and replay/retention rules. Never reuse the **issuer JWT signing key** for audit checkpoints when key separation is feasible: audit attestation and token issuance obey distinct trust and lifecycles.
 
-Hash chain không thay log collection từ nguồn độc lập. Nếu attacker kiểm producer và **không ghi một Sign event từ đầu**, chuỗi còn nguyên không chứng minh operation chưa xảy ra.
+Hash chains never replace independent log collection. If an attacker controls the producer and **never emits a `Sign` event**, an intact hash chain fails to prove the operation never happened.
 
-### 8.4. Quyền truy cập và xác thực nguồn
+### 8.4. Access control and source authentication
 
-- Dùng TLS/mTLS giữa producer–collector–archive khi phù hợp.
-- Chỉ authenticated provider/workload được đưa events vào đúng source stream.
-- Không chấp nhận caller-supplied `X-Audit-Actor` làm identity tin cậy.
-- Tách key admin, audit admin và signing workload; signer không có quyền xóa archive.
-- Giới hạn raw event access, cho SOC dùng sanitized/normalized views.
-- Audit việc thay đổi **log retention, collector policy và SIEM RBAC**, vì chính audit infrastructure cũng có thể bị tấn công.
+- Enforce TLS/mTLS across producer -> collector -> archive hops where appropriate.
+- Permit only authenticated providers/workloads to write to their designated source streams.
+- Reject caller-supplied `X-Audit-Actor` headers as trusted identity.
+- Separate key admins, audit admins, and signing workloads; signers cannot purge archives.
+- Restrict raw archive access; give SOC sanitized/normalized views.
+- Audit changes to **log retention, collector rules, and SIEM RBAC**, since the audit pipeline itself is a target.
 
-## 9. Độ tin cậy và mất sự kiện
+## 9. Reliability and dropped-event defenses
 
-### 9.1. Synchronous, outbox và asynchronous logging
+### 9.1. Synchronous, outbox, and asynchronous logging
 
-| Cách | Ưu điểm | Rủi ro |
+| Approach | Advantage | Risk |
 |---|---|---|
-| **Synchronous receipt trước operation** | Ý định thao tác được collector nhận trước ký. | Tăng latency, audit outage có thể làm dừng issuance; intent chưa chứng minh ký thành công. |
-| **Transactional outbox của AS** | Intent/issuance event commit cùng database transaction nội bộ. | Không có distributed transaction tự động với KMS; cần relay/retry. |
-| **Asynchronous buffered logging** | Ít overhead cho request. | Có thể mất events khi process crash, queue overflow, deploy sai. |
+| **Synchronous receipt pre-op** | Intent reaches collector before signing runs. | Adds latency; audit outages halt issuance; intent != signing success. |
+| **AS transactional outbox** | Intent/issuance commits atomically inside AS DB transaction. | No automatic distributed transaction with KMS; needs relay/retry. |
+| **Asynchronous buffered logging** | Minimal request overhead. | Drops events on process crashes, queue overflow, or bad deploys. |
 
-Chọn mô hình dựa trên mức độ quan trọng. Thao tác **Destroy/Export/PolicyChange** có thể yêu cầu audit/approval bền vững trước khi cho phép; với `Sign` throughput cao, cân bằng evidence completeness và availability theo risk policy.
+Choose per criticality. Actions like **Destroy/Export/PolicyChange** warrant durable audit/approval persistence upfront; high-QPS `Sign` paths balance evidence completeness against availability per risk policy.
 
-### 9.2. Audit outage không được thành insecure fallback
+### 9.2. Audit outages must never trigger insecure fallbacks
 
 ~~~text
 if audit sink unavailable:
@@ -422,26 +422,26 @@ if audit sink unavailable:
     do NOT automatically grant KeyAdmin or Export permissions
 ~~~
 
-Với high-risk key-management actions có thể **fail closed** khi không có bằng chứng audit theo policy. Với token signing, định nghĩa được phép ký tiếp trong **bounded degraded mode** hay phải ngừng issuance; khi còn vận hành cần telemetry loss alarm và provider-side audit đối chiếu.
+High-risk key management actions can **fail closed** when required audit trails fail. For token signing, decide upfront whether to operate in a **bounded degraded mode** or halt issuance—with immediate telemetry-loss alarms and provider-side reconciliation.
 
-### 9.3. Detect dropped events
+### 9.3. Detecting dropped events
 
-- Heartbeat từ các producers; cảnh báo “im lặng bất thường”.
-- Metrics `produced`, `accepted`, `persisted`, `dropped` và queue lag.
-- Provider Sign operation count đối chiếu với AS audit count theo window.
-- Source sequence/counters nếu có và có guarantee rõ.
-- Reprocess từ durable queue sau lỗi normalizer/collector.
-- Monitor IAM/event logging disable, policy changes và archive retention changes.
+- Producer heartbeats alerting on unexpected silence.
+- `produced`, `accepted`, `persisted`, `dropped`, and queue-lag metrics.
+- Provider `Sign` counts reconciled against AS audit counts per time window.
+- Source sequence numbers/counters where available and well-defined.
+- Replay from durable queues after collector/normalizer errors.
+- Alerts on IAM/logging disablement, policy edits, and archive retention reductions.
 
-**Không có audit event không phải bằng chứng không xảy ra thao tác khóa** nếu pipeline không đảm bảo completeness.
+**Missing audit events never prove zero key operations occurred** unless pipeline completeness is verified.
 
-### 9.4. Duplicate và out-of-order
+### 9.4. Duplicates and out-of-order delivery
 
-At-least-once delivery có thể tạo duplicate. Deduplicate theo `source_event_id`/`event_id` cho **cùng event**, nhưng giữ những `attempt_id` khác nhau. Đừng suy thứ tự tuyệt đối theo SIEM ingest time; dùng provider timestamps, source sequence/version, logical operation IDs và clock uncertainty.
+At-least-once delivery emits duplicates. Deduplicate by `source_event_id`/`event_id` for the **same event**, while keeping distinct `attempt_id`s intact. Never trust SIEM ingestion time for strict causal ordering; use provider timestamps, source sequences/versions, logical operation IDs, and explicit clock uncertainty bounds.
 
-## 10. Timestamp, thứ tự và consistency đa vùng
+## 10. Timestamps, ordering, and multi-region consistency
 
-### 10.1. Một operation có nhiều mốc
+### 10.1. One operation carries multiple timestamps
 
 ~~~text
 02:12:44.227Z  KMS completes Sign (occurred_at)
@@ -449,9 +449,9 @@ At-least-once delivery có thể tạo duplicate. Deduplicate theo `source_event
 02:13:01.000Z  SIEM indexes event (searchable_at)
 ~~~
 
-Thời gian do provider/workload đưa ra và thời gian collector nhận có thể lệch vì **network, queue, batching và clock skew**. Để điều tra cần đồng bộ time source, đo ingest lag và biết giới hạn độ chính xác. Không kết luận KMS ký sau AS commit chỉ vì provider log đến dashboard muộn.
+Producer/provider timestamps and collector timestamps diverge due to **networking, queuing, batching, and clock skew**. Forensic analysis requires synchronized clocks, lag monitoring, and documented uncertainty bounds. Never conclude KMS signed after AS committed merely because provider logs hit the dashboard later.
 
-### 10.2. Trace ID không tạo thứ tự toàn cục
+### 10.2. Trace IDs do not impose global causal order
 
 ~~~text
 AS region A -> queue A -> SIEM
@@ -462,9 +462,9 @@ Result:
   even if KMS Sign happened first.
 ~~~
 
-Đối chiếu `logical_operation_id`, provider request IDs, AS grant/issuance state, source sequence và timestamps có uncertainty. Nếu bằng chứng không cho phép xác định thứ tự, ghi **uncertain order**, không đoán.
+Reconcile using `logical_operation_id`, provider request IDs, AS grant/issuance state, source sequences, and clock uncertainty. Where evidence cannot settle exact ordering, record **uncertain order** rather than guessing.
 
-### 10.3. Audit timeline của key rotation
+### 10.3. Audit timeline for key rotation
 
 ~~~text
 K2_GENERATED
@@ -475,53 +475,53 @@ K1_LAST_AUTHORIZED_TOKEN_EXPIRED
 K1_PUBLIC_KEY_RETIRED
 ~~~
 
-Trong normal rotation, các RS có thể vẫn phải verify JWT K1 còn hạn. Nếu private K1 bị lộ, **emergency cutoff** khác và có thể phải ngừng tin K1 trước expiry. Audit phải theo dõi key state, rollout và xác minh tất cả RS nhận policy mới.
+During planned rotations, RSs continue verifying unexpired K1 JWTs. If private K1 leaks, an **emergency cutoff** diverges and cuts K1 trust prior to expiry. Audits track key states, rollouts, and confirmation that every RS picked up the policy change.
 
-### 10.4. Client-supplied timestamp không đáng tin
+### 10.4. Client-supplied timestamps are untrusted
 
-Không cho dữ liệu `X-Used-At` hoặc `request.timestamp` do caller tự gửi quyết định forensic order. Dùng server/provider clocks được quản lý và event source identity đáng tin. Với OAuth token assertions, thời gian claims trong token cũng **không thay provider operation timestamp**.
+Never let caller-supplied `X-Used-At` or `request.timestamp` govern forensic ordering. Rely on managed server/provider clocks and trusted source identities. For OAuth token assertions, token claim timestamps **never replace provider operation timestamps**.
 
-## 11. Privacy, retention và quyền xem audit
+## 11. Privacy, retention, and audit access controls
 
-### 11.1. Audit metadata vẫn có thể là dữ liệu nhạy cảm
+### 11.1. Audit metadata remains sensitive
 
-Ngay cả khi không có raw bearer token, subject, tenant, audience, client ID, timestamps và API usage có thể mô tả hoạt động của người dùng. Không mặc định mọi engineer được xem toàn bộ event stream.
+Even without raw bearer tokens, subjects, tenants, audiences, client IDs, timestamps, and API usage reconstruct user activity. Never give every engineer unrestricted visibility across the full stream.
 
-| Nhóm | Nhu cầu hợp lệ | Cần giới hạn |
+| Role | Legitimate need | Must restrict |
 |---|---|---|
-| SOC analyst | Key group, operation, outcome, actor risk category, anomalies. | Raw key, token và PII ngoài phạm vi. |
-| AS on-call | Signer latency/errors, issuance correlation, rollout. | Decrypted PII và secrets của service khác. |
-| Key administrator | Key policy/lifecycle và provider audit metadata. | Xóa/sửa immutable archive và user token values. |
-| Privacy/compliance | Reports theo policy, retention và access approvals. | Unredacted data không cần thiết. |
-| Forensic investigator | Evidence export được phê duyệt. | Sửa original evidence hoặc truy vấn ngoài case. |
-| AS signer workload | Gửi authenticated events. | Xóa/sửa audit history của chính mình. |
+| SOC analyst | Key group, operation, outcome, actor risk category, anomalies. | Raw keys, tokens, out-of-scope PII. |
+| AS on-call | Signer latency/errors, issuance correlation, rollout state. | Decrypted PII and unrelated service secrets. |
+| Key administrator | Key policy/lifecycle and provider audit metadata. | Deleting/editing immutable archives; raw user token values. |
+| Privacy / compliance | Policy/retention/access-approval reports. | Unredacted details beyond need. |
+| Forensic investigator | Approved evidence exports. | Altering original evidence or querying outside case scope. |
+| AS signer workload | Emit authenticated events. | Deleting or altering its own audit history. |
 
-### 11.2. Retention theo purpose và quy định
+### 11.2. Retention aligned to purpose and regulation
 
-- **Key policy/rotation/delete events** có thể cần giữ lâu hơn high-volume RS verify logs.
-- **Provider audit** và **normalized SIEM view** có thể có retention khác nhau.
-- Giảm chi tiết user/tenant khi không còn mục đích hợp lệ; dùng pseudonymization có quyền, không coi hash email là ẩn danh tuyệt đối.
-- Encryption-at-rest cho audit store dùng khóa riêng, không dùng issuer JWT signing key làm audit encryption key.
-- Thiết kế deletion/privacy obligations phù hợp với immutable/WORM archive và chính sách liên quan; WORM không miễn mọi nghĩa vụ.
-- Audit chính việc đổi retention, archive policy và quyền xem log.
+- **Key policy/rotation/deletion events** generally outlive high-volume RS verification logs.
+- **Provider audits** and **normalized SIEM views** may maintain separate retention windows.
+- Minimize user/tenant fields once operational windows pass; use authorized pseudonymization rather than assuming unsalted email hashes confer true anonymity.
+- Encrypt audit stores at rest with dedicated keys—never reuse the issuer JWT signing key for audit encryption.
+- Reconcile privacy deletion obligations with WORM archives upfront; immutability does not waive all legal duties.
+- Audit edits to retention windows, archive policies, and log-viewer permissions themselves.
 
-### 11.3. Forensic export và chain of custody
+### 11.3. Forensic exports and chain of custody
 
-1. Xác thực investigator và phạm vi case.
-2. Ghi incident/change ID, approval và mục đích export.
-3. Export source evidence và schema/provider version.
-4. Bảo tồn raw logs theo quyền, phân tích trên bản sao.
-5. Tạo checksum/export manifest; khi cần ký bằng **audit attestation key riêng**.
-6. Ghi các gaps, clock skew, queue lag và độ chắc chắn của kết luận.
-7. Không đưa raw JWT, private key hoặc unredacted PII vào ticket/chat thiếu bảo vệ.
+1. Authenticate the investigator and case scope.
+2. Record incident/change ID, approval, and export justification.
+3. Export raw source events alongside schema/provider versions.
+4. Preserve original logs read-only; run analysis on copies.
+5. Generate checksums/manifests, signed with a **dedicated audit attestation key** when required.
+6. Document gaps, clock skew, queue lag, and confidence bounds.
+7. Never paste raw JWTs, private keys, or unredacted PII into unprotected tickets or chat.
 
-### 11.4. Tránh token enumeration qua audit API
+### 11.4. Prevent token enumeration via audit APIs
 
-Đừng xây `GET /audit?token=RAW_BEARER`: token đi vào URL/proxy/history. Tra bằng internal opaque reference có RBAC, kiểm caller được phép xem metadata. Trong RFC 7662, `active=false` không cho phép công khai token subject/owner khi caller không có quyền.
+Never implement `GET /audit?token=RAW_BEARER`: that leaks tokens into URLs, proxies, and browser histories. Query via internal opaque references under strict RBAC verifying caller authority. Under RFC 7662, `active=false` never permits exposing token owners/subjects to unauthorized callers.
 
-## 12. Metrics và SIEM detection rules
+## 12. Metrics and SIEM detection rules
 
-### 12.1. Các metrics gợi ý
+### 12.1. Suggested metrics
 
 ~~~text
 crypto_key_operation_total{service,key_group,operation,outcome}
@@ -537,35 +537,35 @@ jwks_key_rotation_phase{issuer,phase}
 oauth_resource_invalid_signature_total{resource}
 ~~~
 
-Không dùng raw `kid` attacker tự khai, user ID, grant/family ID, email hoặc token bytes làm metric labels. Metrics tổng hợp giúp phát hiện spike nhưng không thay full metadata audit cần cho incident.
+Never put untrusted attacker-supplied `kid`s, user IDs, grant/family IDs, emails, or token bytes into metric labels. Aggregate metrics catch spikes yet cannot replace full metadata audits for investigations.
 
 ### 12.2. Detection matrix
 
-| Rule | Dấu hiệu | Phản ứng |
+| Rule | Signal | Response |
 |---|---|---|
-| **Unexpected Sign actor** | Workload ngoài issuer signer allowlist gọi key. | Alert cao, kiểm IAM và AS issuance correlation. |
-| **Sign rate spike** | KMS Sign tăng bất thường theo key/purpose. | Đối chiếu login burst, retry, issuance và deployments. |
-| **Unmatched Sign operations** | Provider Sign không map với AS issuance/approved jobs sau reconciliation. | Điều tra misuse hoặc audit gaps. |
-| **Cross-tenant decrypt** | Context key/tenant không khớp record policy. | Alert, kiểm object-level authorization. |
-| **Private key export attempt** | Actor thử `ExportPrivateKey`, kể cả denied. | Triage actor, source, token, policy; không log key material. |
-| **IAM policy broadened** | Cấp wildcard `Sign`/`Decrypt` hoặc KeyAdmin quyền sai. | Alert và kiểm change approval. |
-| **Unexpected key disable** | Disable/delete/enable ngoài approved workflow. | Kiểm account compromise hoặc outage. |
-| **JWKS secret exposure** | Public JWKS lộ private `d`/`kty=oct` secret. | Chặn deploy, emergency incident handling. |
-| **Rotation inconsistency** | K2 ký trước prepublish hoặc K1 vẫn ký sau cutoff. | Sửa rollout, kiểm RS key caches và alerts. |
-| **Audit stream silence** | Sign vẫn tăng nhưng audit producer ngừng ghi. | Kiểm logging tampering/dropped events. |
-| **Secret read anomaly** | Secret Manager read nhiều từ identity lạ. | Điều tra exfiltration, rotate theo risk. |
+| **Unexpected Sign actor** | Non-allowlisted workload invokes issuer key. | High alert; inspect IAM and AS issuance correlation. |
+| **Sign rate spike** | Abnormal KMS `Sign` spike per key/purpose. | Cross-check login bursts, retries, issuances, and deploys. |
+| **Unmatched Sign operations** | Provider `Sign` lacks matching AS issuance/job after reconciliation. | Investigate misuse or audit drops. |
+| **Cross-tenant decrypt** | Key/tenant context mismatches record policy. | Alert; inspect object-level authorization. |
+| **Private key export attempt** | Any `ExportPrivateKey` call, even denied. | Triage actor, source, token, policy; never log key bytes. |
+| **IAM policy broadened** | Wildcard `Sign`/`Decrypt` or improper KeyAdmin grants. | Alert and verify change approval. |
+| **Unexpected key disable** | Disable/delete/enable outside approved workflows. | Check account compromise or outage trigger. |
+| **JWKS secret exposure** | Public JWKS leaks private `d` or `kty=oct` secret. | Block deploy; launch emergency incident handling. |
+| **Rotation inconsistency** | K2 signs before prepublish or K1 signs post-cutoff. | Fix rollout; inspect RS caches and alerts. |
+| **Audit stream silence** | Signing continues while app audit producer goes quiet. | Check logger tampering or dropped events. |
+| **Secret read anomaly** | Surge of Secret Manager reads by unfamiliar identity. | Investigate exfiltration; rotate per risk. |
 
-### 12.3. Baseline giảm false positive
+### 12.3. Baselines curb false positives
 
-Một đợt login lớn hoặc AS restart có thể tăng Sign QPS hợp lệ. Một issuer rotation có thể tạm tăng `unknown_kid`. Baseline nên theo **issuer, key group, purpose, region, giờ, deployment window, token profile**. Không auto-disable issuer key chỉ vì vượt threshold nếu chưa có approved playbook và đo blast radius.
+A morning login wave or AS restart legitimately raises `Sign` QPS; a key rotation can briefly bump `unknown_kid`. Baseline metrics by **issuer, key group, purpose, region, time of day, deploy windows, and token profile**. Never auto-disable an issuer key on threshold crossings without an approved playbook and blast-radius assessment.
 
-### 12.4. Điều tra `Sign` nhiều hơn issuance
+### 12.4. Investigating `Sign` exceeding issuances
 
-Nếu KMS Sign count 1000 còn AS access token committed 900, kiểm ID tokens, metadata signing, key reuse hợp lệ, retries, cache/queue lag, missing AS events và incomplete correlation. Khi evidence thiếu, kết luận **unknown/pending investigation**, không đánh đồng toàn bộ 100 operations còn lại với token forgery.
+If KMS records 1,000 `Sign` calls while AS commits 900 access tokens, check ID tokens, metadata signing, valid multi-use keys, retries, cache/queue lag, missing AS logs, and incomplete correlations. When evidence is inconclusive, classify the remaining 100 as **unknown/under investigation**, rather than instantly labeling all 100 as token forgeries.
 
-## 13. Audit vòng đời khóa và key rotation
+## 13. Key lifecycle and key rotation auditing
 
-### 13.1. State machine cho issuer signing key
+### 13.1. State machine for issuer signing keys
 
 ~~~mermaid
 stateDiagram-v2
@@ -581,9 +581,9 @@ stateDiagram-v2
     DISABLED --> DESTROYED: Approved final destruction
 ~~~
 
-Đây là **mô hình logic**, không phải state values bắt buộc của JOSE/KMS. KEK dùng encryption có thể cần `DECRYPT_ONLY` để mở dữ liệu cũ. HMAC secret còn dùng để verify **vẫn có khả năng tạo MAC**; không có bảo đảm verify-only tách signer như public key bất đối xứng.
+This is a **logical model**, not mandatory JOSE/KMS state enums. Encryption KEKs often require `DECRYPT_ONLY` to read historical data. Any symmetric HMAC secret retained to verify **can still compute MACs**; unlike asymmetric public keys, HMAC has no true verify-only split.
 
-### 13.2. Audit normal rotation đầy đủ
+### 13.2. Full normal-rotation audit trail
 
 ~~~text
 K2_GENERATED
@@ -595,35 +595,35 @@ K1_LAST_VALID_TOKEN_EXPIRED
 K1_PUBLIC_KEY_RETIRED
 ~~~
 
-Ghi actor, approved change, keyRef/`kid`, old/new state version, relevant issuer, affected RS, timestamps và verification tests. Đừng chỉ log một sự kiện `ROTATION_DONE` vì không đủ điều tra giai đoạn gây 401 hàng loạt.
+Record actor, approved change ID, keyRef/`kid`, old/new state versions, issuer, affected RSs, timestamps, and verification canary results. Never log just a coarse `ROTATION_DONE` event that hides which stage broke into widespread 401s.
 
-### 13.3. Emergency cutoff khác normal retirement
+### 13.3. Emergency cutoff vs routine retirement
 
-Khi **private signing key K1 bị lộ**, giữ public K1 trong trusted JWKS có thể cho attacker tiếp tục ký giả. Incident response có thể cần **ngừng tin K1**, revoke/reissue tokens, cập nhật RS/JWKS caches và đo propagation; có thể gây downtime. Audit lý do cutoff và bằng chứng tất cả verifiers đã ngừng nhận K1.
+If **private signing key K1 leaked**, keeping public K1 inside trusted JWKS lets attackers mint valid forged tokens. Incident response may mandate **immediate distrust of K1**, token revocation/reissuance, RS/JWKS cache purging, and propagation measurement—accepting planned downtime. Audit the cutoff justification and verification that every RS dropped K1.
 
-### 13.4. Encrypting keys và key destroy
+### 13.4. Encryption keys and key destruction
 
-Với KEK/DEK, `REWRAP`/`DESTROY` audit cần biết key versions, số lượng wrapped DEKs còn phụ thuộc, backup/DR restore tests và approval. **Không ghi plaintext DEK** để “chứng minh” đã rotate. Nếu DEK đã lộ, chỉ rewrap dưới KEK mới **không bảo vệ ciphertext đã bị sao chép**; cần đánh giá reencrypt.
+For KEK/DEKs, `REWRAP`/`DESTROY` audits must capture key versions, remaining wrapped DEK dependencies, backup/DR restore checks, and approvals. **Never log plaintext DEKs** to "prove" rotation worked. If a DEK leaked, merely rewrapping it under a new KEK **fails to protect previously copied ciphertexts**; evaluate full re-encryption.
 
-## 14. IAM và separation of duties
+## 14. IAM and separation of duties
 
-| Principal | Quyền phù hợp | Không nên cấp |
+| Principal | Appropriate permissions | Must NOT hold |
 |---|---|---|
-| **AS signer workload** | `Sign` bằng issuer private key cụ thể. | Export private key, delete key hoặc decrypt mọi data stores. |
-| **Orders Resource Server** | Read trusted public JWKS, verify JWS. | `Sign` issuer key, đọc HMAC secret service khác. |
-| **Confidential OAuth client** | Dùng client-owned key cho `private_key_jwt`. | Dùng private key AS để phát access token. |
-| **Token metadata decryptor** | `Decrypt/Unwrap` đúng KEK/context đã duyệt. | Decrypt mọi tenant/record tùy ý. |
-| **Rotation controller** | Stage/activate theo approved workflow. | Tự cấp toàn quyền KeyAdmin và xóa audit archive. |
-| **Auditor/SOC** | Read sanitized audit, investigate. | Export raw key hoặc sửa original events. |
-| **Break-glass operator** | Privilege ngắn hạn, reason và approval. | Root/admin không hết hạn, không log. |
+| **AS signer workload** | `Sign` on specific issuer private key. | Export private key, delete key, or decrypt arbitrary data stores. |
+| **Orders Resource Server** | Read trusted public JWKS, verify JWS. | `Sign` issuer keys or read other services' HMAC secrets. |
+| **Confidential OAuth client** | Invoke client-owned key for `private_key_jwt`. | Use AS private keys to mint access tokens. |
+| **Token metadata decryptor** | `Decrypt`/`Unwrap` on approved KEK/context. | Arbitrary cross-tenant/cross-record decryption. |
+| **Rotation controller** | Stage/activate per approved workflow. | Self-grant full KeyAdmin or purge audit archives. |
+| **Auditor / SOC** | Read sanitized audits, investigate. | Export raw keys or edit original events. |
+| **Break-glass operator** | Short-lived privilege, reason, approval. | Standing unlogged root/admin rights. |
 
-### 14.1. Denied operation cũng là security evidence
+### 14.1. Denied operations are security evidence too
 
-RS thử gọi `KMS.Sign` bằng issuer key phải bị từ chối. Nếu provider phát audit cho denied call, log nó; điều tra **vì sao RS lại thử ký**. Đừng “chữa log đỏ” bằng cách cấp Sign cho RS.
+If an RS attempts calling `KMS.Sign` on an issuer key, KMS must deny it. When providers audit denials, ingest those events and investigate **why an RS attempted to sign**—never "silence red logs" by granting `Sign` to the RS.
 
-### 14.2. Audit IAM policy diff
+### 14.2. Auditing IAM policy diffs
 
-Một event policy change cần ghi:
+A policy change event should capture:
 
 ~~~json
 {
@@ -640,33 +640,33 @@ Một event policy change cần ghi:
 }
 ~~~
 
-Không log secrets/tokens hay toàn bộ policy chứa dữ liệu nhạy cảm chưa biên tập. Xác thực rằng approver có authority, policy diff khớp trạng thái cuối và change request chưa bị giả.
+Never log secrets, tokens, or unredacted sensitive policy contents. Confirm the approver held authority, the diff matches the resulting live policy, and the change request was authentic.
 
-### 14.3. Break-glass và hai người duyệt
+### 14.3. Break-glass and two-person approval
 
-Khóa issuer/KEK cấp cao có thể cần dual approval cho disable/export/delete hoặc IAM escalation. Break-glass phải có expiry, audit, ticket/case và post-use review. Các controls này **không thay non-exportable key, least-privilege IAM và cảnh báo Sign misuse**.
+High-tier issuer keys and KEKs may enforce dual approval for disablement, export, deletion, or IAM escalation. Break-glass requires expiry, auditing, ticket/case tracking, and post-use review. These controls **never replace non-exportable keys, least-privilege IAM, or `Sign`-misuse alerting**.
 
 ### 14.4. Multi-tenant context
 
-Một client/actor có `Decrypt` trên KEK tenant Beta **không được** dùng quyền đó với Anpha. Audit metadata nên chứa **tenant_ref đã xác minh** (hoặc security compartment) khi phù hợp. Đừng lấy `X-Tenant-Id` untrusted làm chứng cứ IAM; kiểm grant/record/encryption context tại service.
+A client/actor allowed `Decrypt` on Tenant Beta's KEK **must never** exercise it on Tenant Anpha's data. Audit metadata should capture a **verified `tenant_ref`** (or security compartment) where applicable. Never use untrusted `X-Tenant-Id` headers as IAM evidence; enforce grant/record/encryption-context checks inside the service.
 
-## 15. Nguồn audit theo công nghệ key store
+## 15. Audit sources across key store technologies
 
 ### 15.1. KMS/HSM operation-based keys
 
-Provider/HSM có thể audit `Sign`, `Decrypt`, key admin và permission denials theo tính năng/cấu hình. Kiểm thực nghiệm:
+Providers/HSMs audit `Sign`, `Decrypt`, key administration, and denials per product features and settings. Verify empirically:
 
-- Data-plane audit đã bật chưa và có sampling không.
-- Event fields gồm authenticated principal, key version và result không.
-- Operation IDs/latency/time semantics thế nào.
-- Logs nằm ở account/project/region nào, retention bao lâu.
-- Ai có thể disable/change audit settings.
-- `Sign` có bị ẩn nội dung ký (nên) và có thể correlate với AS issuance không.
-- Cách cảnh báo provider audit stream bị ngừng.
+- Is data-plane auditing enabled, and is any sampling applied?
+- Do events include authenticated principal, key version, and outcome?
+- What are operation ID, latency, and timestamp semantics?
+- Which account, project, or region stores the logs, and for how long?
+- Who can disable or alter audit settings?
+- Does `Sign` omit raw signed content (it should) while supporting AS correlation?
+- How do alerts fire if provider audit streams stop?
 
-**Không giả định mọi provider đều log từng Sign hoặc cùng một schema**.
+**Never assume all providers log every `Sign` or share one schema.**
 
-### 15.2. Secret Manager/Vault: read secret khác Sign
+### 15.2. Secret Manager / Vault: reading secrets differs from `Sign`
 
 ~~~json
 {
@@ -679,25 +679,25 @@ Provider/HSM có thể audit `Sign`, `Decrypt`, key admin và permission denials
 }
 ~~~
 
-Event này chứng minh truy cập **raw secret theo policy**, khác KMS non-exportable `Sign`. Nếu một RS đọc shared HMAC secret, RS có khả năng tạo MAC; audit unusual secret reads và rotate/contain khi bị lộ. Không log giá trị `k` hay HMAC secret trong event.
+This logs policy-governed access to **raw secret bytes**, unlike non-exportable KMS `Sign`. Any RS reading a shared HMAC secret gains MAC-forging ability; monitor unusual secret reads and rotate/contain on leaks. Never write `k` or HMAC secrets into events.
 
-### 15.3. File-based PKCS#12/Java KeyStore
+### 15.3. File-based PKCS#12 / Java KeyStores
 
-Một private key đọc từ `issuer.p12` vào Java heap rồi ký bằng JCA `Signature.sign()` có thể **không sinh provider audit độc lập**. Cần instrument application-level signing wrapper, file/OS access audit theo threat model và kiểm memory dump/diagnostics. KeyStore password bảo vệ file ở trạng thái lưu, **không tạo chứng cứ mọi lần ký**.
+Loading a private key from `issuer.p12` into the Java heap and invoking JCA `Signature.sign()` typically **emits zero independent provider audits**. Instrument an application signing wrapper, OS/file access auditing per threat model, and guard memory dumps/diagnostics. KeyStore passwords protect files at rest—**they do not audit individual signatures**.
 
-### 15.4. Browser/mobile key stores cho DPoP
+### 15.4. Browser / mobile key stores for DPoP
 
-DPoP private key có thể là non-extractable `CryptoKey` hoặc hardware-backed mobile key. Audit khả dụng phụ thuộc platform. Non-extractable giảm khả năng xuất raw key nhưng XSS/malware có thể **gọi API ký trong context đã chiếm**. Ghi proof failures/replay signals tại AS/RS theo profile; không log full DPoP proof token nếu chứa dữ liệu nhạy cảm.
+DPoP private keys can be non-extractable `CryptoKey`s or hardware-backed mobile keys. Auditability varies by platform. Non-exportability deters raw key theft, yet XSS or malware can still **call signing APIs inside the compromised context**. Log proof failures and replay signals at AS/RS per profile without logging full sensitive DPoP proof payloads.
 
-### 15.5. mTLS certificates và issuer key phải tách
+### 15.5. Separate mTLS certificates from issuer keys
 
-Client mTLS private key/certificate-bound access token dùng để chứng minh client identity/sender binding, khác private key AS ký access JWT. Audit certificate issuance/rotation/revocation và authentication failures theo nhu cầu; không dùng key mTLS client làm issuer token signer chỉ vì đều là RSA/EC keys.
+Client mTLS private keys and certificate-bound tokens prove client identity and sender binding, wholly separate from the AS key signing access JWTs. Audit cert issuance, rotation, revocation, and auth failures appropriately; never reuse mTLS client keys as issuer token signers just because both are RSA/EC keys.
 
-## 16. Java: thiết kế audit event theo allowlist
+## 16. Java: allowlist-based audit event design
 
-Một cách tránh leak là **không cho logger nhận raw token/key làm tham số**. Tạo immutable event từ các kiểu/IDs được phép và log metadata đã xác minh.
+Prevent leaks structurally by **never passing raw tokens or keys into logger methods**. Construct immutable events from allowlisted types and IDs populated only from verified metadata.
 
-### 16.1. Các type đơn giản
+### 16.1. Simple strongly typed event
 
 ~~~java
 import java.time.Instant;
@@ -761,17 +761,17 @@ public final class KeyAudit {
 }
 ~~~
 
-### 16.2. Ranh giới của ví dụ
+### 16.2. Boundaries of this example
 
-- `trustedActorRef` đến từ authenticated workload context, **không** từ arbitrary HTTP header.
-- `trustedKeyRef` đến từ trusted signer configuration/provider metadata, không từ JWT `kid` tự khai.
-- `logicalOperationId` được server sinh với một format/size cap, không mang token bytes.
-- Event **không có trường `token`, `privateKey`, `rawSignInput`, `plaintextDEK` hoặc `clientSecret`** để giảm nguy cơ truyền nhầm.
-- `Event` không tự là audit log durable hoặc cryptographically signed. Phải gửi qua authenticated collector/queue và bảo vệ archive.
-- `UUID.randomUUID` ở đây là **event correlation identifier**, không được dùng làm bearer token thay `SecureRandom` hoặc authorization code.
-- Không đưa `Exception.getMessage()` không kiểm soát vào event vì provider/HTTP exception có thể chứa raw request body/credentials.
+- `trustedActorRef` comes from verified workload context, **never** an arbitrary HTTP header.
+- `trustedKeyRef` comes from trusted signer config/provider metadata, never a self-asserted JWT `kid`.
+- `logicalOperationId` is server-generated with size/format limits, never carrying token bytes.
+- `Event` exposes **no `token`, `privateKey`, `rawSignInput`, `plaintextDEK`, or `clientSecret` fields**, curbing accidental leaks.
+- `Event` alone does not guarantee durable or cryptographically signed logs; ship via authenticated collectors/queues into protected archives.
+- `UUID.randomUUID` serves here solely as an **event correlation ID**, never as a bearer token or auth code in place of `SecureRandom`.
+- Never dump unchecked `Exception.getMessage()` strings into events, as HTTP/provider exceptions can embed request bodies or credentials.
 
-### 16.3. Adapter xuất event phải hạn chế fields
+### 16.3. Sink adapters must constrain output fields
 
 ~~~java
 public interface KeyAuditSink {
@@ -787,13 +787,13 @@ public final class AuditUnavailableException extends Exception {
 }
 ~~~
 
-Nếu audit sink unavailable, policy quyết định nên fail closed hay dùng bounded degraded mode. **Không chuyển sang ghi `Authorization`/signing input vào local debug file**.
+When the audit sink goes down, policy dictates whether to fail closed or run in a bounded degraded mode. **Never fall back to dumping `Authorization` headers or signing inputs to local debug files.**
 
-## 17. Java/Spring: wrap thao tác Sign mà không log JWT thô
+## 17. Java/Spring: wrapping `Sign` without logging raw JWTs
 
-### 17.1. Tách ý định, provider result và issuance result
+### 17.1. Separating intent, provider result, and issuance result
 
-Giả sử AS đã kiểm grant/claims và có `jwsSigningInput` đúng chuẩn. Về kiến trúc:
+Assume the AS has validated grants/claims and built a spec-compliant `jwsSigningInput`:
 
 ~~~text
 Authorization policy approves claims
@@ -805,9 +805,9 @@ Authorization policy approves claims
   -> record ACCESS_TOKEN_ISSUANCE_COMMITTED
 ~~~
 
-Một cách triển khai khái niệm là **wrapper** giữ correlation và mã lỗi đã biên tập. Đoạn Java sau **không tự gọi KMS thật** và không tự xây JWS; adapter signer phải tuân JOSE `RS256`/`PS256`/`ES256` signature encoding.
+A conceptual **wrapper** maintains correlation and redacted error codes. The Java abstractions below **do not call a live KMS** or assemble JWS on their own; real signer adapters must satisfy JOSE `RS256`/`PS256`/`ES256` signature encoding rules.
 
-### 17.2. Interface signer và kết quả đã xác minh
+### 17.2. Signer interface and verified result
 
 ~~~java
 public interface ExternalSigner {
@@ -835,9 +835,9 @@ public final class ProviderUnavailableException extends Exception {
 }
 ~~~
 
-**`providerRequestRef` là ID request do provider trả**, không phải raw private key hoặc token. Adapter phải xác thực workload, cố định keyRef/alg theo issuer policy và không cho untrusted request điều khiển arbitrary Sign.
+`providerRequestRef` is the **provider-returned request ID**, never a raw private key or token. The adapter must authenticate the workload, pin keyRef/alg per issuer policy, and refuse arbitrary signing from untrusted callers.
 
-### 17.3. Pseudocode wrapper có kiểm soát
+### 17.3. Controlled wrapper pseudocode
 
 ~~~text
 function issueSignedAccessToken(verifiedGrant, trustedASContext):
@@ -865,25 +865,25 @@ function issueSignedAccessToken(verifiedGrant, trustedASContext):
     return tokenResponseToAuthorizedClient()
 ~~~
 
-**Không log `exactJwsSigningInput`, token string hoặc `result.signature` theo mặc định**. Dù signature bytes thường không là private key, giữ đầy đủ message/signature trong log có thể lộ JWT/PII hoặc giúp correlation không phù hợp.
+**Never log `exactJwsSigningInput`, full token strings, or `result.signature` by default.** Even though signatures aren't private keys, pairing full messages with signatures in logs can expose JWTs/PII or create risky correlation trails.
 
-### 17.4. Nếu publish audit lỗi giữa đường
+### 17.4. When audit publishing fails mid-flight
 
-Ví dụ `SIGN_SUCCEEDED` xảy ra, sau đó AS crash trước `TOKEN_ISSUANCE_COMMITTED`. Không được giả rằng token đã được giao cho client. Điều tra đối chiếu provider request, AS DB/outbox và HTTP response instrumentation có giới hạn. Nếu cần bảo đảm hơn, có thể dùng **transactional outbox cho các event thuộc AS DB transaction**, nhưng không hứa transaction nguyên tử giữa KMS và AS database nếu không có giao thức phân tán hỗ trợ.
+Suppose `SIGN_SUCCEEDED` finishes and the AS crashes prior to `TOKEN_ISSUANCE_COMMITTED`. Never assume the client received the token. Reconcile provider requests, AS DB/outbox tables, and bounded HTTP response metrics. Consider a **transactional outbox for AS DB events**, without promising cross-system atomic transactions between KMS and the AS database unless backed by explicit distributed protocols.
 
-### 17.5. Không log exception nguyên văn
+### 17.5. Never log raw exception chains verbatim
 
-Một HTTP/KMS client có thể tạo exception chứa request headers, body hoặc credential. Thay vì:
+HTTP/KMS SDK exceptions frequently embed request headers, bodies, or credentials. Instead of:
 
 ~~~java
-// KHONG AN TOAN:
+// UNSAFE:
 logger.error("KMS failed for token {}", rawJwt, exception);
 ~~~
 
-nên log:
+log safely:
 
 ~~~java
-// Minh hoa: only safe constant/error code and operation ID.
+// Illustrative: safe constants/error codes and operation ID only.
 logger.warn(
     "KMS sign outcome unknown; operationId={}, keyGroup={}",
     operationId,
@@ -891,13 +891,13 @@ logger.warn(
 );
 ~~~
 
-Key group và operation ID phải từ trusted/validated data, có length cap. Chi tiết exception chỉ đưa vào restricted diagnostics đã scrub và thực sự cần, không mặc định serialize toàn bộ `Throwable`.
+Bound and validate key group and operation ID strings. Restrict scrubbed exception details to dedicated diagnostic channels only when genuinely required, rather than serializing full `Throwable`s by default.
 
-## 18. Java/Spring Security: audit validation khác audit signing
+## 18. Java/Spring Security: validation audits differ from signing audits
 
-### 18.1. RS chỉ cần public verifier key
+### 18.1. RS needs only public verification keys
 
-Một RS dùng Spring Security JWT decoder với issuer/JWKS đáng tin, không cần quyền KMS Sign:
+A Spring Security Resource Server configures trusted issuer/JWKS settings without KMS `Sign` access:
 
 ~~~yaml
 spring:
@@ -909,73 +909,73 @@ spring:
           jwk-set-uri: https://login.example.com/oauth2/jwks
 ~~~
 
-Cấu hình chỉ minh họa nguồn key; RS còn cần **audience validator, token purpose, scope và object/tenant authorization**. `issuer-uri`/`jwk-set-uri` phải là trusted settings, không lấy từ `jku` của raw JWT.
+This illustrates key sourcing only; RS still requires **audience validators, token purpose checks, scopes, and object/tenant authorization**. Both `issuer-uri` and `jwk-set-uri` come from trusted settings, never `jku` inside raw JWTs.
 
-### 18.2. RS nên ghi những lỗi nào?
+### 18.2. Which failures should RS log?
 
-| Error category | Event/metric an toàn | Tránh |
+| Error category | Safe event / metric | Avoid |
 |---|---|---|
-| Signature invalid | `JWT_SIGNATURE_INVALID`, issuer config ID, algorithm category. | In full token/signature/raw JWT. |
-| Unknown `kid` | `JWT_UNKNOWN_TRUSTED_KEY` count theo issuer. | Raw attacker-controlled `kid` làm metric label; fetch arbitrary URL. |
-| Wrong audience | `JWT_AUDIENCE_DENIED` theo resource. | Copy unverified claims/PII vào audit. |
-| Token expired | `JWT_EXPIRED` count. | Log raw expired token. |
-| Insufficient scope | `ACCESS_DENIED_SCOPE`, route template, required scope class. | Phát toàn bộ user roles/scope strings nhạy cảm vào public logs. |
-| Wrong tenant/object | `OBJECT_AUTHZ_DENIED` theo trusted record/tenant reference. | Ghi full order/PII khi không cần. |
-| Revoked opaque token | `INTROSPECTION_INACTIVE` theo issuer/resource. | Tiết lộ token owner/revoke reason cho caller. |
+| Signature invalid | `JWT_SIGNATURE_INVALID`, issuer config ID, algorithm class. | Printing full token/signature/raw JWT. |
+| Unknown `kid` | `JWT_UNKNOWN_TRUSTED_KEY` count per issuer. | Attacker-supplied `kid` in metric labels; fetching arbitrary URLs. |
+| Wrong audience | `JWT_AUDIENCE_DENIED` per resource. | Copying unverified claims/PII into audits. |
+| Token expired | `JWT_EXPIRED` counter. | Logging raw expired tokens. |
+| Insufficient scope | `ACCESS_DENIED_SCOPE`, route template, required scope class. | Exposing full user roles/scopes in public logs. |
+| Wrong tenant/object | `OBJECT_AUTHZ_DENIED` with trusted record/tenant ref. | Dumping full orders or PII unnecessarily. |
+| Revoked opaque token | `INTROSPECTION_INACTIVE` per issuer/resource. | Leaking token owner/revocation reason to callers. |
 
-Không gộp `SIGNATURE_INVALID` (mật mã), `INVALID_TOKEN` (authentication), `INSUFFICIENT_SCOPE` và `OBJECT_DENIED` thành một lý do lỗi “sai key” vì sẽ gây sai phân tích.
+Never collapse `SIGNATURE_INVALID` (crypto), `INVALID_TOKEN` (auth), `INSUFFICIENT_SCOPE`, and `OBJECT_DENIED` into one vague "bad key" label that corrupts triage.
 
-### 18.3. Audit endpoint access cần data minimization
+### 18.3. Endpoint access auditing needs data minimization
 
-Một route `GET /api/orders/{orderId}` có thể log **route template** thay vì toàn bộ URL/query chứa PII hoặc token. Nếu kiểm ACL tại service, record `decision=DENY` và safe internal subject/object refs theo chính sách, không log full bearer token.
+For `GET /api/orders/{orderId}`, log the **route template** rather than raw URLs/queries carrying PII or tokens. When checking service ACLs, record `decision=DENY` plus safe internal subject/object references per policy, omitting full bearer tokens.
 
 ### 18.4. Opaque token introspection
 
-Nếu RS dùng opaque access token, xác minh qua RFC 7662 introspection. `active=false` nghĩa token không được chấp nhận cho caller/context; **không phải sự kiện về signing key**. Audit đúng source: introspection outcome, AS token/grant state và resource policy. Nếu KMS key khác được dùng để mã hóa token store thì `Decrypt` audit là lớp riêng.
+If an RS validates opaque tokens via RFC 7662 introspection, `active=false` rejects the caller/context and **is not a signing-key event**. Audit the authoritative layers: introspection decision, AS token/grant state, and resource policy. Where a separate KMS key encrypts token stores, `Decrypt` audits live on that separate layer.
 
-## 19. Threat model cho audit key operation
+## 19. Threat model for auditing key operations
 
-| Lỗi/kiểu tấn công | Hậu quả | Biện pháp |
+| Threat / flaw | Consequence | Mitigation |
 |---|---|---|
-| **Log raw private key/JWK `d`** | Lộ issuer key, kẻ khác có thể ký token giả. | Không thu thập material; secret scanning và emergency rotation. |
-| **Log HS256 secret/JWK `oct.k`** | Một verifier/attacker có thể tạo MAC hợp lệ. | Strict allowlist fields, secret storage và access review. |
-| **Log raw access/refresh token** | Bearer replay, refresh grant takeover. | Scrub Authorization/body; reference-based correlation. |
-| **Log plain DEK hoặc decrypt plaintext** | Lộ dữ liệu mã hóa hoặc chìa khóa mở nhiều records. | Không ghi payload, chỉ safe operation metadata. |
-| **Application tự ghi `Sign=SUCCESS` mà provider không xác nhận** | Sai bằng chứng, che thao tác chưa xảy ra. | Provider-side logs, outcome semantics, request correlation. |
-| **Provider audit tắt nhưng app tiếp tục ký** | Mù khả năng phát hiện/forensic. | Audit completeness monitoring, bounded degraded/fail-closed policy. |
-| **Application có quyền xóa audit archive** | Attacker xóa dấu sau khi misuse signer. | Tách IAM, immutable/WORM archive, out-of-band copies. |
-| **Audit producer identity spoof** | Inject event giả che hoặc gây báo động giả. | Authenticated collector, source identity và signatures khi cần. |
-| **`kid` từ JWT được log vào labels** | High-cardinality DoS, log injection. | Normalize/size cap, không metric-label raw input. |
-| **KMS Sign không có issuance correlation** | Không biết chữ ký phục vụ token nào. | Operation ID và AS issuance ledger, reconcile. |
-| **Timeout ghi FAILED_NOT_EXECUTED** | KMS đã ký nhưng dấu vết phủ nhận. | `OUTCOME_UNKNOWN` và provider lookup. |
-| **Duplicate event bị xem là nhiều ký operations** | Alert giả, sai số đếm. | Event dedup theo source_event_id, giữ attempts riêng. |
-| **Đồng hồ lệch** | Sai điều tra time order. | NTP/clock monitoring, occurred/observed timestamps. |
-| **Key policy change chỉ ghi “success”** | Không biết ai thêm wildcard `Sign`. | Sanitized before/after diff, approver và version. |
-| **Sign signer có quyền KeyAdmin** | AS compromise có thể xóa key/logs. | Least privilege, separation of duties, deny tests. |
-| **RS được cấp KMS Sign** | RS compromise thành issuer impersonation. | Public verify-only RS, IAM rules. |
-| **AS ký claims mà chưa kiểm grant** | Token scope/audience sai dù chữ ký đúng. | Issuance policy validation và AS/RS audit correlation. |
-| **Export attempt bị coi noise** | Bỏ qua dấu hiệu exfiltration. | Alert denied `ExportPrivateKey`/`ReadSecret` bất thường. |
-| **Audit retention quá ngắn** | Không có evidence khi phát hiện compromise muộn. | Risk/requirements-based retention, protected backups. |
-| **Audit retention quá dài không giới hạn** | PII/tracing dataset nhạy cảm tích lũy. | Data minimization, lifecycle/retention policy. |
-| **Hash chain không có độc lập checkpoint** | Attacker có thể tái tạo cả chuỗi. | Independent attestation key/pinned checkpoint. |
-| **Tin hash chain là chứng minh sự thật** | Sự kiện giả/bị bỏ vẫn “có hash”. | Provider source/authentication và completeness controls. |
-| **Public JWKS vô tình chứa private fields** | Token signer secret bị công bố. | Automated public-only projection tests và incident. |
-| **Rotate key nhưng audit thiếu phase** | Unknown kid/401 hàng loạt, khó điều tra. | Key-state/issuer/JWKS/RS canary timeline events. |
-| **Audit query tìm theo raw token URL** | Token lộ ở HTTP logs/history. | Internal opaque references, authorized query API. |
+| **Logging raw private keys / JWK `d`** | Leaks issuer key enabling forged tokens. | Never collect key material; secret scanning + emergency rotation. |
+| **Logging HS256 secrets / JWK `oct.k`** | Verifier/attacker can forge valid MACs. | Strict allowlisted fields, secret storage, access reviews. |
+| **Logging raw access/refresh tokens** | Bearer replay, refresh grant takeover. | Scrub Authorization/bodies; reference-based correlation. |
+| **Logging plaintext DEKs or decrypted plaintext** | Compromises encrypted data or master record keys. | Zero payload logging; safe metadata only. |
+| **App logs `Sign=SUCCESS` unconfirmed by provider** | Fabricates evidence or masks skipped operations. | Provider-side logs, clear outcome semantics, request correlation. |
+| **Provider audit off while app keeps signing** | Forensic blind spot. | Completeness checks, bounded degraded/fail-closed rules. |
+| **Application holds archive-delete rights** | Compromised signer erases audit trails. | Separate IAM, WORM/immutable archives, out-of-band copies. |
+| **Audit producer identity spoofing** | Attacker injects fake alerts or suppresses alarms. | Authenticated collectors, source verification, signed streams. |
+| **JWT `kid` placed in metric labels** | High-cardinality DoS and log injection. | Normalize/cap lengths; keep raw inputs out of metric labels. |
+| **KMS `Sign` lacks issuance correlation** | Cannot map signatures to minted tokens. | Operation IDs + AS issuance ledger reconciliation. |
+| **Logging timeouts as `FAILED_NOT_EXECUTED`** | Denies signatures that KMS actually produced. | Log `OUTCOME_UNKNOWN` and reconcile provider side. |
+| **Counting duplicate events as distinct signs** | False alerts and inflated counts. | Deduplicate by `source_event_id` while keeping distinct `attempt_id`s. |
+| **Clock skew** | Corrupted forensic event ordering. | NTP/clock monitoring, occurred vs observed timestamps. |
+| **Key policy audits log only "success"** | Hides who added wildcard `Sign`. | Sanitized before/after diffs, approvers, policy versions. |
+| **Signer holds KeyAdmin rights** | Compromised AS can wipe keys and logs. | Least privilege, separation of duties, denial tests. |
+| **RS granted KMS `Sign`** | Compromised RS impersonates issuer. | Verify-only public keys at RS, tight IAM. |
+| **AS signs claims without checking grants** | Over-scoped tokens carry valid signatures. | Issuance policy validation and AS/RS audit correlation. |
+| **Treating export attempts as noise** | Misses early exfiltration probing. | Alert on unexpected denied `ExportPrivateKey`/`ReadSecret`. |
+| **Overly short audit retention** | Missing evidence on delayed breach discovery. | Risk-based retention and protected backups. |
+| **Unbounded indefinite retention** | Accumulates sensitive PII/trace stores. | Data minimization and lifecycle retention schedules. |
+| **Hash chain without independent checkpoints** | Attacker recomputes tampered chain cleanly. | Independent attestation keys / pinned checkpoints. |
+| **Mistaking intact hash chains for completeness** | Forged or omitted events stay "validly hashed." | Provider sources, authenticated streams, completeness monitoring. |
+| **Public JWKS leaks private fields** | Publishes token-signing secret globally. | Automated public-only schema tests + emergency incident plan. |
+| **Key rotation logs lack phase visibility** | Unexplained 401/unknown-kid outages. | Key-state/issuer/JWKS/RS canary timeline events. |
+| **Audit query API takes raw tokens in URLs** | Tokens leak into HTTP logs and histories. | Internal opaque references behind RBAC query APIs. |
 
-### 19.1. Security event không nhất thiết là incident
+### 19.1. Not every security event is a full incident
 
-Một `ACCESS_DENIED` đơn lẻ có thể do configuration bug, không phải tấn công. Nhưng một workload chưa đăng ký thử export key, cùng với key-policy modification và spike Sign là chuỗi đáng điều tra. Kết luận phải dựa trên **nhiều nguồn và evidence quality**.
+A single `ACCESS_DENIED` may be a config typo rather than an attack. Yet an unregistered workload probing key export alongside policy edits and a `Sign` spike forms an urgent chain. Ground conclusions across **multiple sources and evidence quality**.
 
-### 19.2. Dùng audit để bảo vệ privacy cũng quan trọng
+### 19.2. Protecting privacy inside audits matters just as much
 
-Một audit system có thể chứa subjects/tenants/grants đủ để tạo lịch sử hoạt động người dùng. Kiểm RBAC, justification, retention, cross-region sharing và truy cập investigator như dữ liệu an ninh nhạy cảm. Không biến `security` thành lý do để thu toàn bộ raw claims/token payload.
+Audit streams often aggregate subjects, tenants, and grants revealing user behavior. Enforce RBAC, justification checks, retention bounds, cross-region controls, and investigator access reviews like sensitive security data—never use "security" as an excuse to collect raw token payloads.
 
-## 20. Incident response: nghi ngờ key bị lạm dụng
+## 20. Incident response: suspected key misuse
 
-### 20.1. Tình huống
+### 20.1. Scenario
 
-SOC nhận alert:
+SOC receives an alert:
 
 ~~~text
 Time window: 10 minutes
@@ -986,36 +986,36 @@ AS access/ID token committed: 1,200
 Audit pipeline health: some delay in region B
 ~~~
 
-Không kết luận ngay có 3.300 token giả. Cần reconcile ký ID/access tokens, retries, provider audit lag và legitimate batch jobs, rồi đánh giá anomaly.
+Do not jump straight to "3,300 forged tokens exist." Reconcile ID/access tokens, retries, provider audit lags, and legitimate batch jobs first while triaging the anomaly.
 
 ### 20.2. Playbook
 
-1. **Xác minh alert:** actor thực, keyRef/version, data-plane outcome và provider timestamp.
-2. **Kiểm nguồn:** KMS/HSM operation audit, AS signer logs, OAuth grants, IAM policy diffs, deployment changes.
-3. **Khoanh vùng:** tạm chặn `Sign` cho workload bất thường theo approved incident policy; không làm gián đoạn mọi issuer nếu chưa cần.
-4. **Xác định blast radius:** key dùng ký ID/access/client assertion gì, audiences/RS nào trust public key, token lifetime và sessions.
-5. **Đánh giá kiểu compromise:** lộ **raw private key**, lộ **HS256 shared secret**, hay chỉ **misuse Sign API**? Ba trường hợp có phương án khác.
-6. **Bảo vệ evidence:** giữ raw provider events/AS ledgers, access logs và sanitized correlation mapping; chặn log deletion/tampering.
-7. **Containment token/grants:** revoke tokens/refresh family khi áp dụng; nếu private key bị lộ, cân nhắc emergency cutoff key trust ở mọi RS.
-8. **Xác minh RS:** token ký bằng key đã bị cutoff còn được chấp nhận ở đâu? JWKS caches/regions, stale auth context và issuer mapping.
-9. **Khắc phục gốc:** IAM/wildcard permissions, workload identity, AS policy, key custody, audit coverage.
-10. **Post-incident:** đo time-to-detect, time-to-contain, gaps và bổ sung tests/rules.
+1. **Validate the alert:** true actor, keyRef/version, data-plane outcomes, and provider timestamps.
+2. **Cross-check sources:** KMS/HSM logs, AS signer logs, OAuth grants, IAM diffs, and deployment events.
+3. **Contain:** suspend `Sign` for the anomalous workload per approved incident policy without unnecessarily taking down unrelated issuers.
+4. **Scope blast radius:** determine whether the key signs ID tokens, access tokens, or client assertions; which audiences/RSs trust it; and active lifetimes/sessions.
+5. **Classify compromise mode:** **raw private key leak**, **HS256 shared secret leak**, or **`Sign` API misuse**—each requires a distinct response.
+6. **Preserve evidence:** lock down raw provider events, AS ledgers, access logs, and sanitized correlation mappings; block tampering/deletion.
+7. **Token/grant containment:** revoke affected tokens/refresh families where applicable; if private bytes leaked, consider emergency cutoff of key trust across all RSs.
+8. **Verify RS convergence:** check where tokens signed by the disabled key still pass—JWKS caches across regions, stale auth state, and issuer mappings.
+9. **Fix root causes:** eliminate wildcard IAM, lock down workload identities, fix AS policies, harden key custody, and close audit blind spots.
+10. **Post-incident review:** measure time-to-detect, time-to-contain, forensic gaps, and add tests/detection rules.
 
-### 20.3. Key compromise khác bearer token theft
+### 20.3. Key compromise vs bearer token theft
 
-Một bearer JWT bị lộ có thể bị replay trong thời hạn/permission của nó. Một **issuer private signing key** bị lộ có thể cho phép tạo vô số JWT giả cho đến khi RS ngừng tin key. Hệ thống có thể phải rotate/disable key và reissue tokens. Không dùng key rotation diện rộng để xử lý một session logout nếu token revocation phù hợp.
+A leaked bearer JWT allows replay within its lifetime and claims. A compromised **issuer private signing key** allows minting unbounded forged JWTs until RSs stop trusting that key, often necessitating key rotation/disablement and token reissuance. Never rotate keys system-wide to handle an ordinary session logout when token revocation suffices.
 
-### 20.4. Lộ HMAC secret khác lộ public JWK
+### 20.4. HMAC secret leaks vs public JWK leaks
 
-Public JWK RSA/EC/OKP verification key được thiết kế để công bố. **Private JWK `d` hoặc symmetric `oct.k` xuất ra JWKS** là sự cố nghiêm trọng, cần rotate/cutoff. Việc đổi JWKS phải có audit trước/sau và kiểm verifiers không nhận sai key.
+Public RSA/EC/OKP verification JWKs are meant to be published. **Private JWK `d` or symmetric `oct.k` appearing in public JWKS** is a critical exposure requiring immediate rotation/cutoff, before-and-after JWKS audits, and verifier validation checks.
 
-### 20.5. Audit source bị nghi giả mạo
+### 20.5. Suspected tampered audit sources
 
-Nếu một AS instance bị chiếm và gửi events sai, không sửa original history; phân biệt source trust, giữ provider audit và kiểm độc lập. Khi báo cáo điều tra, nêu **gaps và độ chắc chắn**, không tô lại một event `SUCCEEDED` mà chưa xác minh thành provider success.
+If a breached AS instance injected false logs, never overwrite original records; segregate source trust, preserve provider logs, and inspect independently. Clearly state **gaps and confidence bounds** in incident reports rather than upgrading unverified events to provider-confirmed successes.
 
-## 21. Ma trận kiểm thử Audit key operation
+## 21. Test matrix for auditing key operations
 
-### 21.1. Fixtures và phạm vi
+### 21.1. Test fixtures and scope
 
 ~~~text
 Test issuer:    https://login.test.example
@@ -1044,88 +1044,88 @@ Audit sources:
   protected collector/archive
 ~~~
 
-Đây là **môi trường test giả lập/cô lập**, không dùng production private keys, HMAC secrets hay raw access tokens thật. Tất cả tests phải reset key/grant state và dùng clocks/trace IDs riêng.
+These run inside an **isolated sandbox/test environment**—never using live production private keys, HMAC secrets, or real raw tokens. Reset key/grant state cleanly and isolate test clocks and trace IDs.
 
-### 21.2. Operation và IAM tests
+### 21.2. Operation and IAM tests
 
-| Test | Điều kiện | Kỳ vọng |
+| Test | Condition | Expected outcome |
 |---|---|---|
-| AS signer gọi `Sign` đúng key | Workload đã được IAM cho phép. | Provider operation success, actor/key/alg/result được audit. |
-| RS chỉ giữ public verifier | Orders RS thử `KMS.Sign`. | Denied, có security event khi nguồn hỗ trợ. |
-| Rogue batch gọi issuer key | Actor không có permission. | Denied, alert unexpected actor. |
-| AS signer thử `ExportPrivateKey` | Non-exportable key/operation bị cấm. | Denied, export-attempt audit và alert. |
-| Auditor thử `Decrypt` token store | Auditor chỉ có quyền read logs. | Denied; không nâng quyền vì có audit role. |
-| KeyAdmin đổi IAM policy | Có approved change. | Before/after sanitized diff, actor, approver, version. |
-| KeyAdmin cấp wildcard `Sign` | Change không được phép. | Policy gate deny/cảnh báo và audit attempted change. |
-| Break-glass quá hạn | Token/role hết hạn. | Denied và recorded attempt. |
-| Dev workload dùng prod key | Sai environment/identity. | Denied, không dựa chỉ app name giống nhau. |
-| Cross-tenant `Decrypt` | Tenant Beta cố mở record Anpha. | Denied theo context/record authorization. |
-| HSM key disable | Approved operator, policy. | State transition audit chính xác. |
-| Key delete còn dữ liệu phụ thuộc | KEK còn wrapped DEK chưa migrate. | Block by dependency/approval policy hoặc audit failure an toàn. |
-| Secret Manager read H1 | Đúng actor/version. | Read event chỉ metadata, không có value. |
-| HMAC secret trong public JWKS | JWKS có `kty=oct`/`k`. | Security test fail, xử lý key exposure. |
+| AS signer calls `Sign` on allowed key | IAM grants workload permission. | Operation succeeds; actor/key/alg/outcome audited. |
+| RS holds public verifier only | Orders RS tries `KMS.Sign`. | Denied; security event logged where supported. |
+| Rogue batch invokes issuer key | Actor lacks permission. | Denied; unexpected-actor alert fires. |
+| AS signer tries `ExportPrivateKey` | Non-exportable key/operation blocked. | Denied; export-attempt audited and alerted. |
+| Auditor tries `Decrypt` on token store | Auditor holds log-read only. | Denied; audit role never grants crypto access. |
+| KeyAdmin updates IAM policy | Approved change request. | Sanitized before/after diff, actor, approver, version logged. |
+| KeyAdmin grants wildcard `Sign` | Unapproved policy expansion. | Policy gate rejects/alerts and audits attempted change. |
+| Expired break-glass role | Token/role past TTL. | Denied and attempt recorded. |
+| Dev workload invokes prod key | Environment/identity mismatch. | Denied; identical app name never grants cross-env access. |
+| Cross-tenant `Decrypt` | Tenant Beta accesses Tenant Anpha record. | Denied per context/record authorization. |
+| HSM key disablement | Approved operator per policy. | State transition audited accurately. |
+| Deleting KEK with live data | Wrapped DEKs still unmigrated. | Blocked by dependency/approval guard or safely audited failure. |
+| Secret Manager read of H1 | Authorized actor/version. | Read event logs metadata only, zero secret values. |
+| HMAC secret exposed in JWKS | JWKS contains `kty=oct`/`k`. | Security gate fails and flags key exposure. |
 
-### 21.3. Event schema, privacy và correlation tests
+### 21.3. Event schema, privacy, and correlation tests
 
-| Test | Thao tác | Kỳ vọng |
+| Test | Action | Expected outcome |
 |---|---|---|
-| Sign event đủ trường | Gửi `SIGN_SUCCEEDED`. | Có eventId, timestamp, trusted actor, keyRef, outcome và source. |
-| Actor spoofing | Client đặt `X-Audit-Actor=admin`. | Collector không dùng input này làm trusted principal. |
-| Raw JWT trong exception | Signer throw lỗi chứa request. | Event/log allowlist không ghi raw token. |
-| Raw refresh token | Mock request refresh credential. | Audit chỉ dùng grant/family reference nội bộ. |
-| Private JWK trong event | Test gửi `d`/`k` material. | Schema/logger scrub hoặc reject, security test fail. |
-| Plaintext DEK trong decrypt event | Inject canary DEK. | Không tồn tại trong log/archive/traces. |
-| Sensitive digest | Digest từ username/PII có thể dò. | Không log raw digest khi không có policy và purpose hợp lệ. |
-| Untrusted keyRef | HTTP request yêu cầu `keyRef=prod-root`. | AS chỉ chọn trusted configured key, không audit như key đã dùng nếu bị reject. |
-| KMS request ID correlation | Provider event và AS ledger cùng operation. | Liên kết đúng một logical operation/attempt theo schema. |
-| Wrong grant correlation | Client gửi `grant_ref` giả. | AS xác minh server-side, không gắn event với grant của user khác. |
-| Duplicate delivery | Collector nhận lại cùng source_event_id. | Aggregate dedup, original evidence preserved. |
-| Different attempts | Retry ký cùng logical operation. | Giữ cả attempt-1/attempt-2, không xóa nhầm. |
-| Timeout outcome | KMS ký xong nhưng response mất. | AS ghi UNKNOWN; provider reconciliation xác định. |
-| Token issuance vs Sign | Sign succeeded nhưng AS commit fail. | Không ghi TOKEN_ISSUANCE_COMMITTED khi chưa commit. |
-| Negative provider event | Unauthorized Sign. | Denial được ghi/alert, không chỉ thu successes. |
-| Audit query dùng raw token | Client thử URL `?token=...`. | Endpoint không chấp nhận/không log raw credential, query bằng internal ref. |
+| Complete `Sign` event fields | Emit `SIGN_SUCCEEDED`. | Includes eventId, timestamp, trusted actor, keyRef, outcome, source. |
+| Actor spoofing | Client sends `X-Audit-Actor=admin`. | Collector ignores header as trusted principal. |
+| Raw JWT inside exception | Signer throws error carrying request payload. | Logger/event allowlist strips raw token. |
+| Raw refresh token | Simulate refresh credential flow. | Audit uses internal grant/family ref only. |
+| Private JWK in event | Inject `d`/`k` material. | Schema/logger scrubs or blocks; security test fails. |
+| Plaintext DEK in decrypt event | Inject canary DEK. | Zero occurrences in logs, archives, or traces. |
+| Sensitive digests | Digest over guessable usernames/PII. | Blocked unless covered by valid policy and protection. |
+| Untrusted `keyRef` | HTTP call supplies `keyRef=prod-root`. | AS uses trusted config only; never logs rejected input as active key. |
+| KMS request ID correlation | Provider event meets AS ledger. | Joins cleanly via logical operation/attempt per schema. |
+| Fake grant correlation | Client submits forged `grant_ref`. | AS verifies server-side; never links to another user's grant. |
+| Duplicate delivery | Collector replays identical `source_event_id`. | Aggregates deduplicate while preserving raw evidence. |
+| Distinct retry attempts | Retries within same logical operation. | Preserves `attempt-1` and `attempt-2` cleanly. |
+| Timeout outcome | KMS signs cleanly, reply dropped. | AS logs `UNKNOWN`; provider reconciliation resolves truth. |
+| Token issuance vs `Sign` | `Sign` succeeds, AS DB commit fails. | Never logs `TOKEN_ISSUANCE_COMMITTED` on failed commit. |
+| Negative provider events | Unauthorized `Sign`. | Denials logged and alerted alongside successes. |
+| Raw token in audit query | Client hits `?token=...`. | Rejected and scrubbed; lookup accepts internal refs only. |
 
-### 21.4. Tamper resistance và audit reliability
+### 21.4. Tamper resistance and audit reliability
 
-| Test | Thao tác | Kỳ vọng |
+| Test | Action | Expected outcome |
 |---|---|---|
-| Signer xóa archive | Workload IAM cố delete logs. | Denied. |
-| Collector nhận event giả | Producer không authenticated. | Reject, security alert. |
-| Signed checkpoint bị sửa | Modify event cũ sau checkpoint. | Hash/integrity verification fails khi scheme dùng. |
-| Rebuild hash chain giả | Attacker tái tạo chuỗi không có trusted checkpoint. | Forensic verification không coi đó là bản chuẩn. |
-| Missing producer events | AS logger bị tắt, provider Sign vẫn có. | Audit completeness alert. |
-| Queue overflow | Tăng tải vượt capacity. | Dropped-event metric/alert, không silent loss. |
-| Collector timeout | Không gửi được event ngay. | Retry/queue policy rõ, không dump raw signing input. |
-| App crash after Sign | KMS success, AS không ghi completion. | Reconciliation xác định gap/unknown. |
-| Out-of-order arrival | Issuance log đến trước Sign log. | Correlation vẫn đúng, không suy order theo ingest time. |
-| Clock skew | Producer lệch 90 giây. | Drift monitoring, timestamps có source/uncertainty. |
-| Log injection | Client-controlled text chứa newline/JSON. | Serialization/escaping/size limits, không phá schema. |
-| Audit archive retention change | IAM actor cố giảm retention trái quyền. | Deny/alert; policy changes audited. |
-| Cross-region copy | Audit log đi sang vùng khác. | Data residency/retention policy được kiểm. |
-| Forensic export | Authorized investigator xuất case. | Approval, manifest/checksum, chain of custody. |
+| Signer deletes archive | Workload IAM attempts log purge. | Denied. |
+| Forged event sent to collector | Unauthenticated producer. | Rejected with security alert. |
+| Tampered event post-checkpoint | Alter historical record under hash chain. | Integrity check catches failure. |
+| Recomputed rogue hash chain | Attacker rebuilds chain lacking trusted checkpoint. | Forensics rejects untrusted chain. |
+| Dropped producer events | AS logger disabled while provider `Sign` runs. | Completeness alert fires. |
+| Queue overflow | Surge beyond capacity. | Dropped-event metric/alert fires; zero silent loss. |
+| Collector timeout | Sink briefly unreachable. | Follows bounded retry/queue policy without dumping raw inputs. |
+| Crash post-`Sign` | KMS succeeds, AS dies before commit log. | Reconciliation flags gap/unknown. |
+| Out-of-order arrival | Issuance log arrives ahead of `Sign` log. | Correlation holds; never infers causality from ingest order. |
+| Clock skew | Producer drifts by 90 seconds. | Drift alert fires; timestamps track source/uncertainty. |
+| Log injection | Client input contains newlines/JSON braces. | Escaped/serialized safely within size bounds. |
+| Retention reduction | IAM actor lowers retention unapproved. | Denied/alerted; policy change audited. |
+| Cross-region audit copy | Logs cross regional boundary. | Data residency and retention enforced. |
+| Forensic export | Authorized investigator exports case. | Records approval, manifest/checksum, chain of custody. |
 
-### 21.5. Token/crypto lifecycle tests
+### 21.5. Token and crypto lifecycle tests
 
-| Test | Điều kiện | Kỳ vọng |
+| Test | Condition | Expected outcome |
 |---|---|---|
-| JWT RS256 valid | AS signs with K1. | RS verifies using issuer public JWKS; audit metadata đúng. |
-| JWT wrong audience | `aud=payments-api` tại Orders. | RS rejects; không chấp nhận vì key đúng. |
-| JWT wrong issuer | Token từ issuer lạ. | Reject; validation audit không giả signer compromise. |
-| JWT ID token used as access | `aud=shop-web` tại Orders. | Reject token purpose/audience. |
-| OAuth scope escalation | Client xin `payments:refund` không có grant. | AS không gọi Sign cho token sai quyền; deny/audit. |
-| Refresh family revoked | R1/R2 state revoked. | Không phát access token mới; token-store audit và signer audit phân biệt. |
-| K2 prepublished | Public K2 trong JWKS trước khi ký. | Verifiers resolve K2, audit rollout/canary. |
-| K2 signer activated | AS phát `kid=K2`. | Provider operations và AS issuance map đúng K2. |
-| K1 verify-only | K1 không compromise, tokens còn hạn. | RS tiếp tục verify theo policy, AS ngừng ký K1. |
-| K1 private compromised | Incident cutoff. | Mọi RS trong scope từ chối K1 theo emergency SLA, audit checkpoints. |
-| JWKS unknown `kid` flood | Nhiều random key IDs. | Bounded refresh, high-cardinality protection. |
-| DPoP proof key mismatch | Holder key sai. | RS rejects; proof validation metadata an toàn. |
-| mTLS private key rotation | Client cert đổi. | Actor/cert binding audit, token rebind theo profile. |
+| Valid RS256 JWT | AS signs with K1. | RS verifies with trusted issuer JWKS; audit matches. |
+| Wrong-audience JWT | `aud=payments-api` sent to Orders. | RS rejects despite valid signature. |
+| Wrong-issuer JWT | Unknown issuer token. | Rejected; validation audit does not blame signer compromise. |
+| ID token presented as access token | `aud=shop-web` sent to Orders. | Rejected for wrong token purpose/audience. |
+| OAuth scope escalation | Client requests ungranted `payments:refund`. | AS never invokes `Sign`; denial audited. |
+| Revoked refresh family | R1/R2 revoked. | Issues zero new access tokens; token-store and signer audits stay distinct. |
+| K2 prepublished | Public K2 added to JWKS before signing. | Verifiers fetch K2; rollout/canary audited cleanly. |
+| K2 signer activated | AS emits `kid=K2`. | Provider calls and AS issuances track K2 consistently. |
+| K1 verify-only | Uncompromised K1, live tokens remain. | RS verifies within overlap; AS stops K1 signing. |
+| Compromised private K1 | Emergency cutoff. | Every in-scope RS drops K1 within emergency SLA; audited. |
+| Random unknown-`kid` flood | Bursts of garbage key IDs. | Bounded refreshes and cardinality guards block amplification. |
+| DPoP proof key mismatch | Wrong holder key. | RS rejects with safe proof-validation metadata. |
+| mTLS key rotation | Client cert rotated. | Actor/cert binding audited and token rebound per profile. |
 
-## 22. Pseudocode kiểm thử end-to-end và diễn giải kết quả
+## 22. End-to-end test pseudocode and interpreting outcomes
 
-### 22.1. Một Sign operation có đủ evidence
+### 22.1. End-to-end evidence for one `Sign` operation
 
 ~~~text
 test "AS issuance correlates to provider Sign":
@@ -1154,7 +1154,7 @@ test "AS issuance correlates to provider Sign":
     assert audit.containsNoRawTokenOrPrivateKey()
 ~~~
 
-### 22.2. Không nhầm timeout với failure chắc chắn
+### 22.2. Never confuse timeout with confirmed failure
 
 ~~~text
 test "sign result unknown after lost response":
@@ -1171,7 +1171,7 @@ test "sign result unknown after lost response":
     assert retriesHaveDistinctAttemptIds()
 ~~~
 
-### 22.3. RS không được dùng AS signing key
+### 22.3. RS cannot invoke AS signing keys
 
 ~~~text
 test "resource server has verify permission only":
@@ -1213,7 +1213,7 @@ test "tenant-bound KEK cannot decrypt unrelated record":
     assert audit.neverIncludesPlaintextDEKOrRecord()
 ~~~
 
-### 22.5. Log tampering và missing event
+### 22.5. Log tampering and missing events
 
 ~~~text
 test "provider audit reveals missing AS Sign event":
@@ -1243,15 +1243,15 @@ test "tampered event is detected after checkpoint":
     assert verifyAuditCheckpoint() == INTEGRITY_FAILURE
 ~~~
 
-### 22.6. Kiểm thử có ý nghĩa gì, không có ý nghĩa gì?
+### 22.6. What tests prove—and what they do not
 
-Pseudocode không phải mã chạy trực tiếp; integration test thật cần IAM provider/test KMS/HSM, AS/RS môi trường cô lập, reliable message bus/collector, fake clock, keys/token test và backend authorization policy. Một test báo `audit.has(...)` **không chứng minh provider audit gốc đã được xác thực** nếu toàn bộ dữ liệu đều do mock application tự sinh. Phải có tests kiểm **provenance, permission denial, delivery failure, correlation và forensic integrity**.
+Pseudocode is not runnable directly; real integration tests require a test IAM/KMS/HSM sandbox, isolated AS/RS deployments, reliable message buses/collectors, controllable clocks, test keys/tokens, and real backend authorization checks. A test asserting `audit.has(...)` **never validates real provider auditing** if mocked application code generated every event itself. Test **provenance, permission denials, delivery outages, correlation, and forensic integrity**.
 
-**Tuyệt đối không dùng private signing key production, thực hiện key disable/delete production hoặc cố lấy raw credentials thật** để chạy bài kiểm thử.
+**Never run tests using live production signing keys, disable/delete production keys, or attempt extracting real credentials.**
 
-## 23. Bài tập tình huống có đáp án
+## 23. Case exercises with answers
 
-### Bài 1 — KMS ký thành công nhưng AS không cấp token
+### Exercise 1 — KMS signs cleanly, AS fails to issue token
 
 ~~~text
 10:00:00  AS receives a valid grant.
@@ -1260,162 +1260,162 @@ Pseudocode không phải mã chạy trực tiếp; integration test thật cần
 10:00:03  Client receives HTTP 500.
 ~~~
 
-**Câu hỏi:** Có thể ghi `TOKEN_ISSUED=SUCCESS` chỉ vì KMS ký thành công không?
+**Question:** Can you log `TOKEN_ISSUED=SUCCESS` simply because KMS signed cleanly?
 
-**Đáp án:** **Không.** KMS đã tạo chữ ký, nhưng issuance commit/response chưa hoàn tất. Ghi `SIGN_SUCCEEDED` và `TOKEN_ISSUANCE_FAILED/UNKNOWN` theo contract thực. Đối chiếu grant record, operation ID và provider request ID; không gộp hai giai đoạn.
+**Answer:** **No.** KMS generated a signature, yet issuance commit and client delivery failed. Emit `SIGN_SUCCEEDED` alongside `TOKEN_ISSUANCE_FAILED/UNKNOWN` per real state, linked via grant record, operation ID, and provider request ID—never conflate the two stages.
 
-### Bài 2 — Timeout sau Sign
+### Exercise 2 — Timeout after `Sign`
 
-AS gửi request `Sign`, KMS ký xong nhưng network mất gói phản hồi. AS retry.
+AS sends `Sign`; KMS finishes signing, yet the network drops the reply and AS retries.
 
-**Đáp án:** Ghi kết quả request đầu là **OUTCOME_UNKNOWN**, giữ `attempt_id` riêng cho retry. Provider audit có thể xác nhận operation thứ nhất đã xảy ra. Không kết luận “khóa chưa được dùng” từ timeout và không gộp hai attempts thành một chỉ vì cùng grant.
+**Answer:** Record the first attempt as **OUTCOME_UNKNOWN** and assign a fresh `attempt_id` to the retry. Provider logs will confirm the first operation ran. Never declare "the key was not used" from a timeout, nor merge separate attempts simply because they share one grant.
 
-### Bài 3 — Dev workload có quyền ký production JWT
+### Exercise 3 — Dev workload granted production JWT signing rights
 
-Một thay đổi IAM vô tình cấp `kms:Sign` trên `as-prod-key` cho `workload/dev-batch`.
+An IAM edit accidentally grants `kms:Sign` on `as-prod-key` to `workload/dev-batch`.
 
-**Đáp án:** Đây là **privilege escalation** cần alert ngay cả khi dev-batch chưa ký token nào. Audit `KEY_POLICY_CHANGED` phải cho biết actor, approver, before/after diff, thời điểm và keyRef. Chặn/rollback quyền trái policy, kiểm Sign attempts và grant issuance trước/sau thay đổi.
+**Answer:** This is a **privilege escalation** warranting immediate alerts even before `dev-batch` signs anything. `KEY_POLICY_CHANGED` must reveal actor, approver, sanitized before/after diff, timestamp, and keyRef. Roll back permissions immediately and audit `Sign` attempts and issuances around that window.
 
-### Bài 4 — Có public JWKS là đủ để audit key operations?
+### Exercise 4 — Is scraping public JWKS daily sufficient key auditing?
 
-Một team chỉ lưu `/.well-known/jwks.json` theo ngày, không có KMS operation logs.
+A team snapshots `/.well-known/jwks.json` once a day with no KMS operation logs.
 
-**Đáp án:** **Không.** Public JWKS cho biết public verification keys theo thời điểm lấy mẫu, không cho biết ai gọi `Sign`, `Decrypt` hoặc sửa IAM. Cần provider-side/application audit, key activation timeline, permission checks và correlation với AS issuance.
+**Answer:** **No.** Public JWKS shows only public verification keys at sample times—nothing about who invoked `Sign`, `Decrypt`, or edited IAM. You need provider/application operation audits, key activation timelines, permission audits, and AS issuance correlations.
 
-### Bài 5 — KMS Sign nhiều hơn token phát
+### Exercise 5 — More KMS `Sign` calls than issued access tokens
 
-KMS báo 1.500 Sign successes; AS chỉ có 1.200 `ACCESS_TOKEN_ISSUED`.
+KMS reports 1,500 `Sign` successes while AS commits 1,200 `ACCESS_TOKEN_ISSUED` records.
 
-**Đáp án:** **Chưa đủ bằng chứng** có 300 tokens giả. KMS có thể ký ID tokens, metadata, canaries và retries; AS có thể thiếu events hoặc có issuance failed. Đối chiếu logical operation IDs, key purpose, provider request IDs, queue delay và AS grants trước khi kết luận.
+**Answer:** **Not enough proof** of 300 forged tokens. KMS may sign ID tokens, metadata, canaries, and retries; AS logs might lag or omit failed issuances. Reconcile logical operation IDs, key purposes, provider request IDs, queue lags, and AS grants before concluding.
 
-### Bài 6 — Một JWT Bearer bị ghi vào audit
+### Exercise 6 — Logging a raw JWT Bearer token in audits
 
-Một developer muốn log `Authorization: Bearer T1` vào `SIGN_REQUESTED` để dễ tìm.
+A developer proposes putting `Authorization: Bearer T1` inside `SIGN_REQUESTED` to simplify debugging.
 
-**Đáp án:** **Không được.** Raw bearer token còn hạn có thể bị replay; refresh token còn nguy hiểm hơn vì có thể xin access token mới. Dùng internal token record/grant reference với RBAC; không đưa raw token vào SIEM, ticket hoặc metrics.
+**Answer:** **Strictly forbidden.** Live raw bearer tokens can be replayed, and refresh tokens are even riskier because they mint new access tokens. Use RBAC-protected internal token/grant references—keep raw tokens out of SIEMs, tickets, and metrics.
 
-### Bài 7 — WORM archive chứng minh không có thao tác ký trái phép?
+### Exercise 7 — Does a WORM archive prove zero unauthorized signs occurred?
 
-Team thấy audit archive là immutable và không có event `SIGN_UNAUTHORIZED`.
+A team sees an immutable archive with zero `SIGN_UNAUTHORIZED` events.
 
-**Đáp án:** Không chắc. WORM ngăn sửa/xóa **những events đã ingest**, không chứng minh producer không bỏ event, KMS logging đã bật hay event bị drop ở queue. Cần provider audit source, completeness metrics, heartbeat, reconciliation và independent evidence.
+**Answer:** Not necessarily. WORM prevents editing **ingested events**, not proving producers didn't skip logging, KMS data-plane logs were enabled, or queues didn't drop records. Require independent provider audits, completeness metrics, heartbeats, reconciliation, and external evidence.
 
-### Bài 8 — `kid` bị attacker biến thành thousands labels
+### Exercise 8 — Attacker weaponizes `kid` into thousands of metric labels
 
-Một actor gửi hàng triệu JWT với random `kid`, RS ghi `jwt_unknown_kid_total{kid=...}`.
+An actor sends millions of JWTs with random `kid` values while RS increments `jwt_unknown_kid_total{kid=...}`.
 
-**Đáp án:** Đây có thể là high-cardinality DoS/telemetry abuse. **Không dùng raw `kid` làm metric label**. Giới hạn kích thước, sanitize nếu cần trong restricted logs, aggregate theo trusted issuer/resource và kiểm bounded JWKS refresh.
+**Answer:** Classic high-cardinality DoS / telemetry abuse. **Never put raw `kid` inside metric labels.** Cap/sanitize values inside restricted logs, aggregate metrics by trusted issuer/resource, and bound JWKS refreshes.
 
-### Bài 9 — K1 bị compromise nhưng vẫn verify-only
+### Exercise 9 — Compromised K1 kept verify-only
 
-Private issuer key K1 bị lộ; hệ thống giữ public K1 30 phút để không làm hỏng JWT cũ.
+Private issuer key K1 leaked; engineers keep public K1 live for 30 minutes to avoid breaking existing JWTs.
 
-**Đáp án:** Không áp normal rotation máy móc. Attacker có private K1 có thể ký giả token còn được RS nhận. Cần emergency trust cutoff/revoke/reissue, audit việc ngừng tin K1 trên tất cả RS, chấp nhận availability trade-off theo incident plan.
+**Answer:** Never mechanically follow normal rotation rules here. Attackers holding private K1 can forge brand-new tokens accepted by RS. Execute an emergency trust cutoff, revocation/reissuance, and verify every RS dropped K1—accepting availability trade-offs per the incident plan.
 
-### Bài 10 — Decrypt đúng key, sai tenant
+### Exercise 10 — Right key decryption for the wrong tenant
 
-Token metadata store dùng KEK tenant Beta. Một workload có quyền `Decrypt` chung gọi mở ciphertext Beta để xử lý request tenant Anpha.
+A token metadata store uses Tenant Beta's KEK. A workload holding broad `Decrypt` unwraps Beta's ciphertext while serving a Tenant Anpha request.
 
-**Đáp án:** KMS may decrypt nếu IAM quá rộng, nhưng **business authorization sai**. Cần record-level tenant ACL, encryption context/AAD và key policy phù hợp; audit phải ghi trusted actor/tenant context và denied hoặc suspicious outcome **không lộ plaintext/DEK**.
+**Answer:** KMS might allow decryption under overly broad IAM, yet **business authorization failed**. Enforce record-level tenant ACLs, AAD/encryption contexts, and scoped key policies; log trusted actor/tenant context and denied/anomalous events **without exposing plaintext or DEKs**.
 
-### Bài 11 — mTLS private key và DPoP key có được audit như issuer key?
+### Exercise 11 — Should mTLS and DPoP keys be audited identically to issuer keys?
 
-Một OAuth client dùng mTLS cho client authentication và DPoP cho sender-bound access token.
+An OAuth client authenticates via mTLS and uses DPoP for sender-bound tokens.
 
-**Đáp án:** Có thể audit key generation/registration/rotation và proof/authentication failures theo profile, nhưng **đó là key của client/token holder**, không phải issuer signing key. Provider audit availability khác nhau theo OS/TPM/browser/HSM. Không vì có `Sign` event DPoP mà kết luận AS đã ký access token.
+**Answer:** Audit key creation/registration/rotation and proof/auth failures per profile, remembering **these are client/holder keys**, not issuer signing keys. Telemetry differs across OS/TPM/browser/HSM keystores—never treat a DPoP `Sign` event as proof the AS signed an access token.
 
-### Bài 12 — Quyền audit của điều tra viên
+### Exercise 12 — Investigator access rights
 
-SOC cần điều tra issuer-key compromise và yêu cầu raw refresh tokens của mọi user để so sánh.
+SOC asks for raw refresh tokens across all users to investigate a suspected issuer-key compromise.
 
-**Đáp án:** Raw credentials không cần cho forensic correlation và làm tăng nguy cơ replay. Cung cấp sanitized evidence theo case ID, operation ID, client/grant refs và permissions đúng; bảo tồn original logs có RBAC/retention, audit chính hành động export.
+**Answer:** Raw credentials aren't required for forensic correlation and worsen replay risk. Share sanitized evidence scoped by case ID, operation ID, client/grant refs, and appropriate permissions; protect original archives with RBAC/retention and audit the export itself.
 
-### Bài 13 — Audit sink bị lỗi lúc disable key
+### Exercise 13 — Audit sink outage during emergency key disablement
 
-Operator disable key nghi bị lộ, nhưng audit collector đang unavailable.
+An operator disables a suspected leaked key while the audit collector is offline.
 
-**Đáp án:** Thiết kế phải phân biệt **security containment** và yêu cầu durable audit. Có thể cần provider-side key-management audit hoặc guarded emergency workflow; không mặc định bỏ qua disable để attacker tiếp tục dùng key, cũng không tuyên bố hoàn tất nếu không có xác nhận. Ghi incident evidence qua kênh thay thế được phép, kiểm provider final state và reconcile sau recovery.
+**Answer:** Separate **security containment** from durable audit pipelines. Rely on provider-side key-management logs or guarded break-glass procedures—never postpone disabling a compromised key just because the log sink is down, nor falsely declare full audit completion before verifying provider state and reconciling post-recovery.
 
-### Bài 14 — Một event `Sign=SUCCESS` có thể coi là user MFA không?
+### Exercise 14 — Does `Sign=SUCCESS` prove user MFA?
 
-KMS đã ký một OIDC ID token chứa `sub=user-742`.
+KMS signed an OIDC ID token containing `sub=user-742`.
 
-**Đáp án:** Không. KMS thấy signer workload và bytes; user MFA/assurance phải được kiểm tại OP authentication flow và các claims `auth_time`/`acr`/`amr` theo OIDC profile. Audit `Sign` không thay chứng cứ authentication event của user.
+**Answer:** No. KMS sees only the signer workload and byte payloads; user MFA/assurance must be enforced in the OP authentication flow and claims (`auth_time`/`acr`/`amr`) per OIDC profile. A `Sign` audit never replaces user authentication event evidence.
 
-## 24. Checklist triển khai Audit key operation
+## 24. Implementation checklist for auditing key operations
 
-- [ ] Có inventory keyRefs, version, algorithm, purpose, owner, environment và consumer dependencies.
-- [ ] Phân loại **issuer signing**, **HMAC shared secret**, **KEK/DEK**, **OAuth client key**, **DPoP/mTLS holder key** và public JWKS.
-- [ ] Chỉ ghi operation metadata; không ghi raw private/symmetric key, HSM PIN, plaintext DEK, raw access/refresh token hoặc authorization code.
-- [ ] Key operation taxonomy bao quát create/import/restore, Sign/Verify, Encrypt/Decrypt, Wrap/Unwrap, secret read, rotate, disable/delete, export attempt, policy change và backup.
-- [ ] Management-plane và data-plane events được thu thập theo risk/compliance/provider capabilities đã xác minh.
-- [ ] Event có schema version, unique event ID, operation class, phase, outcome, timestamp, trusted actor, keyRef/version, algorithm và source.
-- [ ] Có `logical_operation_id`/`attempt_id`/provider request reference để đối chiếu KMS Sign ↔ AS token issuance.
-- [ ] Actor/workload identity đến từ trusted IAM/authentication, không tin HTTP `X-User-Id` hoặc body tự khai.
-- [ ] KeyRef, issuer, audience, token purpose và policy fields đến từ server trusted configuration/verified grant.
-- [ ] Không dùng untrusted JWT `kid`/`jku`/`x5u` làm key source, signer keyRef hoặc metric label tùy ý.
-- [ ] Phân biệt `REQUESTED`, `SUCCEEDED`, `DENIED`, `FAILED` và `OUTCOME_UNKNOWN`, đặc biệt với KMS timeout.
-- [ ] `Sign=SUCCESS` không tự được coi là `ACCESS_TOKEN_ISSUED` hoặc OAuth grant hợp lệ.
-- [ ] AS kiểm client/grant/consent/subject/scope/audience trước khi gọi signer, audit policy decision riêng.
-- [ ] RS kiểm public issuer verification key, `iss`, `aud`, `exp`, token purpose, scope, tenant và object-level authorization.
-- [ ] Dùng separate RS validation/authorization audit, không nhầm với issuer signing audit.
-- [ ] RFC 7662 opaque token introspection và RFC 7009 revocation được audit ở lớp token/grant state riêng.
-- [ ] Có provider-side KMS/HSM logs độc lập với AS logger khi provider cho phép; audit coverage được kiểm thực tế.
-- [ ] Collector xác thực producer, kiểm schema/size, log injection và data minimization.
-- [ ] Audit archive có RBAC/append-only hoặc WORM khi yêu cầu; signer workload không thể xóa/sửa archive.
-- [ ] Có protected hash chain/signed checkpoints nếu cần tamper-evidence; key attestation tách issuer signer key.
-- [ ] Có heartbeat/lag/dropped-event metrics, queue retry/reconciliation và cảnh báo audit logging bị disable.
-- [ ] Duplicate source events được deduplicate mà không xóa các Sign attempts thật có IDs khác nhau.
-- [ ] Timestamp từ trusted producer/provider, ghi occurred/observed time, clock skew và time ordering uncertainty.
-- [ ] Bảo vệ audit at rest/in transit; retention phân loại theo purpose/privacy/compliance và quyền điều tra.
-- [ ] Audit exports có reason/approval/manifest/checksum, original evidence read-only và chain of custody.
-- [ ] IAM tách AS Sign, RS Verify, KEK Decrypt, KeyAdmin, AuditAdmin và forensic read-only roles.
-- [ ] Mọi `ExportPrivateKey` attempt, wildcard IAM expansion và key disable/delete đều có alert phù hợp.
-- [ ] Break-glass quyền ngắn hạn, phê duyệt có audit, không cấp root admin lâu dài.
-- [ ] Sign volume và provider-issuance mismatch được baseline theo key purpose/issuer/region/deployment window.
-- [ ] Không xem missing audit events là proof không có thao tác khi pipeline không đầy đủ.
-- [ ] Rotation audit gồm K2 generated, public JWKS prepublish, signer switch, K1 stop signing/retire và RS canaries.
-- [ ] Emergency compromised key được xử lý khác normal rotation; có trust cutoff/reissue/RS verification metrics.
-- [ ] KEK/DEK rotate/rewrap audit chứa versions/context và restore evidence, không log plaintext DEKs.
-- [ ] Có tests cho actor spoofing, unauthorized Sign/Decrypt/Export, raw-token leak, malformed events và audit tampering.
-- [ ] Có tests cho timeout unknown, duplicate/out-of-order, queue loss, disabled logging và provider reconciliation.
-- [ ] Có tests cho wrong `iss`/`aud`/scope/tenant/token type, signature confusion, refresh-family revoke và JWKS rotation.
-- [ ] Incident runbook phân biệt raw key exfiltration, Sign API misuse, token theft, audit pipeline compromise và availability incident.
-- [ ] Audit failure không dẫn đến bỏ JWT signature/issuer/audience checks hoặc mở quyền Decrypt/Sign.
-- [ ] Khi không xác thực được key operation authorization hoặc trust của token, hệ thống **fail closed** theo policy.
+- [ ] Maintain an inventory of keyRefs, versions, algorithms, purposes, owners, environments, and consumer dependencies.
+- [ ] Separate **issuer signing**, **HMAC shared secrets**, **KEK/DEKs**, **OAuth client keys**, **DPoP/mTLS holder keys**, and public JWKS.
+- [ ] Log operation metadata only—zero raw private/symmetric keys, HSM PINs, plaintext DEKs, raw access/refresh tokens, or authorization codes.
+- [ ] Cover the full taxonomy: create/import/restore, `Sign`/`Verify`, `Encrypt`/`Decrypt`, `Wrap`/`Unwrap`, secret reads, rotate, disable/delete, export attempts, policy edits, and backups.
+- [ ] Collect both management-plane and data-plane events matched to verified provider capabilities and risk rules.
+- [ ] Include schema version, unique event ID, operation class, phase, outcome, timestamps, trusted actor, keyRef/version, algorithm, and source.
+- [ ] Propagate `logical_operation_id`, `attempt_id`, and provider request references to join KMS `Sign` <-> AS token issuance.
+- [ ] Derive actor/workload identity strictly from trusted IAM/auth, rejecting HTTP `X-User-Id` or body assertions.
+- [ ] Pull keyRef, issuer, audience, token purpose, and policy fields solely from trusted server configs and verified grants.
+- [ ] Never use untrusted JWT `kid`/`jku`/`x5u` as key sources, signer keyRefs, or metric labels.
+- [ ] Distinguish `REQUESTED`, `SUCCEEDED`, `DENIED`, `FAILED`, and `OUTCOME_UNKNOWN`, especially on KMS timeouts.
+- [ ] Never treat `Sign=SUCCESS` alone as `ACCESS_TOKEN_ISSUED` or a valid OAuth grant.
+- [ ] Enforce AS client/grant/consent/subject/scope/audience validation prior to signing and audit policy decisions separately.
+- [ ] Ensure RS checks issuer public verification keys, `iss`, `aud`, `exp`, token purpose, scope, tenant, and object-level authorization.
+- [ ] Keep RS validation/authorization audits distinct from issuer signing audits.
+- [ ] Audit RFC 7662 opaque token introspection and RFC 7009 revocation at the token/grant state layer.
+- [ ] Pair AS loggers with independent provider-side KMS/HSM logs where supported, verifying actual coverage.
+- [ ] Authenticate producers at collectors and validate schemas, sizes, log-injection escaping, and data minimization.
+- [ ] Guard archives with RBAC and append-only/WORM controls; bar signer workloads from editing or deleting archives.
+- [ ] Use protected hash chains/signed checkpoints for tamper-evidence where needed, using attestation keys separate from issuer signers.
+- [ ] Instrument heartbeats, lag, dropped-event metrics, queue retries/reconciliation, and alerts on audit disablement.
+- [ ] Deduplicate identical source events without erasing distinct `Sign` attempts bearing unique IDs.
+- [ ] Capture timestamps from trusted producers/providers, tracking occurred vs observed times, skew, and ordering uncertainty.
+- [ ] Encrypt audits at rest/in transit; apply purpose/privacy-driven retention and scoped investigator access.
+- [ ] Require justification, approvals, manifests, checksums, read-only originals, and chains of custody on audit exports.
+- [ ] Isolate IAM roles across AS Sign, RS Verify, KEK Decrypt, KeyAdmin, AuditAdmin, and forensic read-only.
+- [ ] Alert on every `ExportPrivateKey` attempt, wildcard IAM expansion, and unexpected key disablement/deletion.
+- [ ] Bound break-glass privileges by short lifetimes, approvals, and mandatory auditing; never leave standing root admins.
+- [ ] Baseline `Sign` volume and provider-issuance reconciliation by key purpose, issuer, region, and deploy windows.
+- [ ] Never equate missing audit logs with proof of zero operations without completeness guarantees.
+- [ ] Audit full rotation timelines: K2 creation, public JWKS prepublish, signer cutover, K1 stop/retire, and RS canaries.
+- [ ] Handle compromised keys separately from planned rotations, tracking trust cutoffs, reissuance, and RS convergence metrics.
+- [ ] Include key versions, contexts, and restore checks in KEK/DEK rotate/rewrap audits without logging plaintext DEKs.
+- [ ] Test actor spoofing, unauthorized Sign/Decrypt/Export, raw-token leaks, malformed events, and log tampering.
+- [ ] Test unknown-outcome timeouts, duplicates/reordering, queue loss, disabled loggers, and provider reconciliation.
+- [ ] Test wrong `iss`/`aud`/scope/tenant/token type, signature confusion, refresh-family revocation, and JWKS rotation.
+- [ ] Maintain distinct incident runbooks for raw key exfiltration, `Sign` API misuse, token theft, audit tampering, and availability outages.
+- [ ] Ensure audit outages never disable JWT signature/issuer/audience checks or relax `Decrypt`/`Sign` restrictions.
+- [ ] Whenever key-operation authorization or token trust cannot be verified, **fail closed** per policy.
 
-**Ghi nhớ:** **Audit key operation** là ghi nhận có kiểm chứng các thao tác sử dụng và quản trị khóa theo **actor, operation, key/version, decision, outcome, thời gian và correlation**, đồng thời bảo vệ chính audit pipeline. **KMS Sign thành công không chứng minh OAuth token có grant/claims hợp lệ**; phải nối provider audit với AS issuance và RS authorization. **Immutable logs không tự bảo đảm sự kiện đã được ghi đầy đủ**, nên cần independent sources, completeness monitoring và reconciliation. Mọi thiết kế audit phải tránh tạo ra kho raw keys, JWT/opaque tokens và PII mới. Với nghi ngờ private key bị lộ, ứng cứu có thể cần emergency key cutoff; với bearer token bị lấy, xử lý token/grant revocation là lớp riêng.
+**Key takeaway:** **Auditing key operations** means recording verifiable evidence across cryptographic usage and key administration by **actor, operation, key/version, decision, outcome, time, and correlation**, while hardening the audit pipeline itself. **A successful KMS `Sign` never guarantees an OAuth token carries valid grants or claims**; reconcile provider logs with AS issuances and RS authorization. **Immutable storage alone does not guarantee every event was written**, requiring independent sources, completeness metrics, and reconciliation. Keep audit trails free of raw keys, JWT/opaque tokens, and unnecessary PII. On suspected private key exposure, execute emergency key cutoff; on stolen bearer tokens, execute token and grant revocation at the proper layer.
 
-## 25. Tài liệu chuẩn và tham khảo
+## 25. Standards and references
 
-- **NIST SP 800-57 Part 1 — Recommendation for Key Management:** key roles, generation, storage, lifetime, compromise, recovery và auditing considerations.
-- **NIST SP 800-57 Part 2 — Best Practices for Key Management Organizations:** key-management policies, role separation, procedures và accountability.
+- **NIST SP 800-57 Part 1 — Recommendation for Key Management:** key roles, generation, storage, lifetimes, compromise, recovery, and auditing guidance.
+- **NIST SP 800-57 Part 2 — Best Practices for Key Management Organizations:** key-management policies, role separation, procedures, and accountability.
 - **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** Audit and Accountability (AU), Access Control (AC), Identification and Authentication (IA), System and Communications Protection (SC).
-- **NIST SP 800-92 — Guide to Computer Security Log Management:** log generation, collection, storage, analysis, retention và incident use.
-- **NIST SP 800-61 — Computer Security Incident Handling Guide:** incident preparation, analysis, containment và evidence handling; dùng phiên bản và revision đang có hiệu lực theo tổ chức.
-- **NIST SP 800-131A — Transitioning the Use of Cryptographic Algorithms and Key Lengths:** key-strength/algorithm migration.
-- **RFC 7515 — JSON Web Signature (JWS):** signing input, protected headers và signature semantics.
-- **RFC 7516 — JSON Web Encryption (JWE):** encryption operation và ciphertext authentication.
-- **RFC 7517 — JSON Web Key (JWK):** `kid`, `kty`, public/private key parameters và JWKS representation.
+- **NIST SP 800-92 — Guide to Computer Security Log Management:** log generation, collection, storage, analysis, retention, and incident handling.
+- **NIST SP 800-61 — Computer Security Incident Handling Guide:** incident preparation, analysis, containment, and evidence handling; apply your organization's active revision.
+- **NIST SP 800-131A — Transitioning the Use of Cryptographic Algorithms and Key Lengths:** key-strength and algorithm migration.
+- **RFC 7515 — JSON Web Signature (JWS):** signing inputs, protected headers, and signature semantics.
+- **RFC 7516 — JSON Web Encryption (JWE):** encryption operations and ciphertext authentication.
+- **RFC 7517 — JSON Web Key (JWK):** `kid`, `kty`, public/private key parameters, and JWKS representations.
 - **RFC 7518 — JSON Web Algorithms (JWA):** `HS256`, `RS256`, `PS256`, `ES256`, key type/algorithm profiles.
-- **RFC 7519 — JSON Web Token (JWT):** issuer, audience, expiry và claims model.
-- **RFC 8725 — JSON Web Token Best Current Practices:** key/algorithm confusion, issuer trust, token substitution và validation.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** `at+jwt` token purpose, audience, scope và RS validation.
-- **RFC 6749 — OAuth 2.0 Authorization Framework:** AS/RS/client roles, grants, scopes, access/refresh token issuance.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer token replay/leakage và resource-server error behavior.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** token and authorization hardening, replay defense và OAuth security.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** server-side `active`/metadata checks cho opaque access tokens.
+- **RFC 7519 — JSON Web Token (JWT):** issuer, audience, expiry, and claims model.
+- **RFC 8725 — JSON Web Token Best Current Practices:** key/algorithm confusion, issuer trust, token substitution, and validation.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** `at+jwt` token purpose, audience, scope, and RS checks.
+- **RFC 6749 — OAuth 2.0 Authorization Framework:** AS/RS/client roles, grants, scopes, and access/refresh token issuance.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer replay/leakage and resource-server error handling.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** token and authorization hardening, replay defenses, and OAuth security.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** server-side `active`/metadata checks for opaque access tokens.
 - **RFC 7009 — OAuth 2.0 Token Revocation:** token/grant revocation requests.
-- **RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants:** `private_key_jwt`-style client assertions và key roles.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** certificate-bound access tokens và client key roles.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** holder proof keys, replay resistance và validation.
-- **OpenID Connect Core 1.0 / Discovery 1.0:** ID token, OP JWKS/issuer trust và claims validation.
-- **OASIS PKCS #11 — Cryptographic Token Interface:** HSM token objects, operation semantics và key attribute controls.
-- **OWASP Logging Cheat Sheet:** what/when to log, integrity, sanitization và sensitive data exclusion.
-- **OWASP Key Management Cheat Sheet:** key access, lifecycle, rotation, storage và compromises.
-- **OWASP Secrets Management Cheat Sheet:** access auditing, workload identity, vault usage và secret rotation.
-- **OWASP JSON Web Token Cheat Sheet:** signing keys, token validation, storage và revocation.
-- **OpenTelemetry specification — Logs and Trace Context:** structured log events, severity, trace correlation và context propagation; cần áp privacy/security policy.
-- **Java Security Reference / Java Cryptography Architecture / Java KeyStore API:** `KeyStore`, `Signature`, `Mac`, `Cipher` và provider-based operations.
-- **Spring Security Reference — OAuth2 Resource Server JWT/Opaque Tokens:** `NimbusJwtDecoder`, opaque introspection, validators và authorization events.
-- **Spring Authorization Server Reference:** OAuth2 token issuance, signing key/JWKSource và authorized client/grant management.
+- **RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants:** `private_key_jwt`-style client assertions and key roles.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** certificate-bound access tokens and client key roles.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** holder proof keys, replay resistance, and validation.
+- **OpenID Connect Core 1.0 / Discovery 1.0:** ID tokens, OP JWKS/issuer trust, and claims verification.
+- **OASIS PKCS #11 — Cryptographic Token Interface:** HSM token objects, operation semantics, and key attribute controls.
+- **OWASP Logging Cheat Sheet:** what/when to log, integrity, sanitization, and sensitive data exclusion.
+- **OWASP Key Management Cheat Sheet:** key access, lifecycle, rotation, storage, and compromise handling.
+- **OWASP Secrets Management Cheat Sheet:** access auditing, workload identity, vault usage, and secret rotation.
+- **OWASP JSON Web Token Cheat Sheet:** signing keys, token validation, storage, and revocation.
+- **OpenTelemetry specification — Logs and Trace Context:** structured log events, severity, trace correlation, and context propagation subject to privacy/security policy.
+- **Java Security Reference / Java Cryptography Architecture / Java KeyStore API:** `KeyStore`, `Signature`, `Mac`, `Cipher`, and provider-based operations.
+- **Spring Security Reference — OAuth2 Resource Server JWT/Opaque Tokens:** `NimbusJwtDecoder`, opaque introspection, validators, and authorization events.
+- **Spring Authorization Server Reference:** OAuth2 token issuance, signing keys/`JWKSource`, and authorized client/grant management.

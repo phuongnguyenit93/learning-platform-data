@@ -1,483 +1,483 @@
-# Kiểm thử luồng xác thực, MFA, khôi phục và đăng xuất
+# Testing authentication flows, MFA, recovery, and logout
 
-## 1. Mục tiêu kiểm thử
+## 1. Testing objectives
 
-Một luồng đăng nhập không được coi là đúng chỉ vì trình duyệt chuyển tới trang chủ. Hệ thống còn phải xác định đúng người dùng, thực thi đúng bước MFA, xử lý khôi phục mà không tạo đường vượt chính sách và kết thúc phiên trong phạm vi logout đã cam kết.
+A login flow is not considered correct merely because the browser reaches the home page. The system must also identify the right user, enforce the right MFA steps, handle recovery without creating policy-bypass paths, and terminate sessions within the committed logout scope.
 
-Trong kiến trúc dùng Keycloak làm nền tảng danh tính tập trung, các kết quả này phụ thuộc đồng thời vào realm, client, authentication flow, required actions, nguồn người dùng và cách ứng dụng quản lý phiên. Bài học hướng dẫn thiết kế kiểm thử chức năng và liên thông cho toàn bộ vòng đời đó, độc lập với ngôn ngữ hoặc framework của ứng dụng.
+In architectures using Keycloak as the centralized identity platform, these outcomes depend simultaneously on realm, client, authentication flows, required actions, user sources, and application session management. This lesson guides designing functional and integration tests across that full lifecycle, independent of application language or framework.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chuyển yêu cầu xác thực thành điều kiện kiểm thử quan sát được.
-- Thiết kế bộ dữ liệu bao phủ tài khoản, MFA, recovery, phiên và tenant.
-- Kiểm tra cả luồng thành công, từ chối, hủy và thử lại.
-- Phân biệt khôi phục mật khẩu, thay thế yếu tố MFA và recovery codes.
-- Kiểm chứng logout ở ứng dụng, Keycloak, các client khác và dịch vụ sử dụng token.
-- Tự động hóa các phần phù hợp mà vẫn giữ một tập kiểm thử trình duyệt thực tế.
+- Translate authentication requirements into observable test conditions.
+- Design test datasets covering accounts, MFA, recovery, sessions, and tenants.
+- Test happy paths, rejections, cancellations, and retries.
+- Distinguish password recovery, MFA factor replacement, and recovery codes.
+- Verify logout across the application, Keycloak, other clients, and token-consuming services.
+- Automate appropriate portions while maintaining realistic browser test suites.
 
-Các ví dụ dùng OIDC Authorization Code với PKCE làm luồng chính. Nếu hệ thống có SAML, LDAP hoặc identity brokering, mở rộng ma trận theo các quan hệ đang triển khai. Không coi một lần kiểm thử OIDC thành công là bằng chứng cho mọi protocol và nguồn danh tính.
+Examples use OIDC Authorization Code with PKCE as the primary flow. If the system uses SAML, LDAP, or identity brokering, extend the matrix across deployed relationships. Never treat one passing OIDC test as proof for all protocols and identity sources.
 
-## 2. Viết hợp đồng hành vi trước khi chạy test
+## 2. Writing a behavioral contract before running tests
 
-Một yêu cầu như “bật MFA” hoặc “logout tất cả” có thể được hiểu theo nhiều cách. Trước khi viết testcase, làm rõ:
+A requirement like "enable MFA" or "logout everywhere" can be interpreted in multiple ways. Before writing test cases, clarify:
 
-| Quyết định | Ví dụ cần chốt |
+| Decision | Examples to lock down |
 | --- | --- |
-| Ai phải MFA? | Mọi nhân viên, chỉ nhóm quản trị hay chỉ thao tác nhạy cảm? |
-| Khi nào phải MFA lại? | Mỗi phiên mới, sau khoảng thời gian hay khi cần nâng mức xác thực? |
-| User chưa đăng ký yếu tố thứ hai | Bắt buộc enrollment, từ chối hay có nhánh onboarding? |
-| Mất thiết bị | Recovery codes, quy trình hỗ trợ hay phương án đã được phê duyệt khác? |
-| Quên mật khẩu | Có đồng thời reset OTP không? Sau reset có bắt đăng nhập lại không? |
-| Logout từ ứng dụng A | Chỉ A hay cả phiên SSO đang gắn với các ứng dụng? |
-| Logout mọi thiết bị | Những phiên nào, gồm hay không gồm offline sessions? |
-| Token cũ sau logout | Được chấp nhận tới khi hết hạn hay phải bị chặn nhanh hơn? |
-| Nguồn danh tính bên ngoài | Phiên ở nhà cung cấp bên ngoài có thuộc phạm vi logout không? |
+| Who requires MFA? | Every employee, only admin groups, or only sensitive actions? |
+| When is MFA re-prompted? | Every new session, after an interval, or on step-up authentication? |
+| User has not enrolled a second factor | Mandatory enrollment, rejection, or onboarding branch? |
+| Lost device | Recovery codes, support workflow, or another approved option? |
+| Forgot password | Does it also reset OTP? After reset, is re-login required? |
+| Logout from application A | Only A, or the SSO session linked across applications? |
+| Logout all devices | Which sessions—including or excluding offline sessions? |
+| Old tokens after logout | Accepted until expiration, or must they be blocked sooner? |
+| External identity source | Are sessions at external providers within logout scope? |
 
-Ghi cấu hình phiên bản cụ thể làm baseline: Keycloak, client library, flow bindings, client overrides, required actions, OTP policy, timeout, SMTP và logout URLs. Tên tùy chọn hoặc mặc định có thể thay đổi theo phiên bản.
+Record exact version configurations as the baseline: Keycloak, client libraries, flow bindings, client overrides, required actions, OTP policy, timeouts, SMTP, and logout URLs. Option names or defaults can vary by version.
 
-Nếu chưa có hợp đồng cho một hành vi, kết quả quan sát được là dữ liệu cần quyết định, không tự động là PASS. Ví dụ, ứng dụng A xóa cookie nhưng Keycloak còn SSO có thể đúng với “logout riêng A”, nhưng không đáp ứng yêu cầu “kết thúc SSO”.
+If no contract exists for a behavior, the observed result is data needing a decision, not automatically a PASS. For example, application A clearing cookies while Keycloak retains SSO may satisfy "A-only logout," yet fail a "terminate SSO" requirement.
 
-## 3. Nhìn vòng đời theo trạng thái
+## 3. Viewing the lifecycle by state
 
 ```mermaid
 stateDiagram-v2
     [*] --> Anonymous
-    Anonymous --> PrimaryAccepted: Yếu tố đầu hợp lệ
-    PrimaryAccepted --> MFARequired: Chính sách yêu cầu MFA
-    MFARequired --> Authenticated: Yếu tố bổ sung hợp lệ
-    PrimaryAccepted --> Authenticated: Chính sách cho phép hoàn tất
-    MFARequired --> Anonymous: Hủy hoặc hết hạn giao dịch
-    Authenticated --> Recovery: Quy trình khôi phục được phép
-    Anonymous --> Recovery: Quên credentials
-    Recovery --> Anonymous: Yêu cầu đăng nhập lại
-    Recovery --> Authenticated: Chính sách cho phép tiếp tục
-    Authenticated --> LoggedOut: Logout trong phạm vi đã chọn
+    Anonymous --> PrimaryAccepted: Valid primary factor
+    PrimaryAccepted --> MFARequired: Policy requires MFA
+    MFARequired --> Authenticated: Valid second factor
+    PrimaryAccepted --> Authenticated: Policy permits completion
+    MFARequired --> Anonymous: Cancelled or transaction expired
+    Authenticated --> Recovery: Permitted recovery flow
+    Anonymous --> Recovery: Forgot credentials
+    Recovery --> Anonymous: Re-authentication required
+    Recovery --> Authenticated: Policy permits continuing
+    Authenticated --> LoggedOut: Logout within chosen scope
     LoggedOut --> Anonymous
 ```
 
-Đây là mô hình kiểm thử, không phải sơ đồ thực thi nội bộ của Keycloak. Điểm quan trọng là mỗi chuyển trạng thái phải có điều kiện. Một test cần kiểm chứng không thể đi từ “mật khẩu đúng” tới “phiên ứng dụng hợp lệ” khi MFA còn bắt buộc chưa hoàn tất.
+This is a testing model, not Keycloak's internal execution diagram. The key point is that every state transition requires conditions. A test must verify you cannot jump from "right password" to "valid app session" while mandatory MFA remains incomplete.
 
-Các lớp phiên cần được quan sát riêng:
+Session layers requiring separate observation:
 
 ```text
-Phiên ứng dụng A
-Phiên ứng dụng B
-Phiên SSO của Keycloak
-Phiên của identity provider bên ngoài nếu có
-Access token, refresh token và offline token đã phát hành nếu có
+Application A session
+Application B session
+Keycloak SSO session
+External identity provider session if present
+Issued access tokens, refresh tokens, and offline tokens if present
 ```
 
-Những lớp này liên quan nhưng không phải một đối tượng duy nhất. Việc giao diện A hiện “đã đăng xuất” không tự chứng minh các lớp còn lại đã kết thúc.
+These layers are related yet not a single object. Application A's UI displaying "logged out" does not prove the remaining layers terminated.
 
-## 4. Chuẩn bị môi trường và dữ liệu
+## 4. Preparing environments and data
 
-### 4.1. Môi trường đại diện
+### 4.1. Representative environment
 
-Dùng realm hoặc môi trường thử nghiệm có cấu hình được quản lý, không có dữ liệu người dùng sản xuất. Có thể tạo bản sao cấu hình đã làm sạch, nhưng không mang theo mật khẩu, MFA seed, client secret hoặc phiên thật.
+Use a test realm or environment with managed config and zero production user data. A sanitized configuration copy can be created, excluding real passwords, MFA seeds, client secrets, or active sessions.
 
-Các thành phần cần có tùy phạm vi:
+Components needed depending on scope:
 
-- Hai ứng dụng mẫu A và B để kiểm tra SSO và logout propagation.
-- Một API để kiểm tra hành vi của token cũ và token mới.
-- Hộp thư kiểm thử/SMTP sink để nhận liên kết reset và verify email.
-- Directory hoặc identity provider thử nghiệm nếu có federation/brokering.
-- Kho phiên ứng dụng và cấu hình nhiều replica tương tự môi trường cần bảo đảm.
-- Đồng hồ được đồng bộ trên các node liên quan.
+- Two sample applications A and B to test SSO and logout propagation.
+- An API to test behavior of old and new tokens.
+- Test mailbox/SMTP sink to capture password reset and email verification links.
+- Test directory or identity provider if federation/brokering is present.
+- Application session store and multi-replica setup matching the target environment.
+- Synchronized clocks across participating nodes.
 
-Kiểm tra đúng flow đang được bind cho realm và các override tại client. Một flow đã chỉnh nhưng chưa được sử dụng không tạo ra tác động mong đợi. Keycloak cho phép sao chép rồi sửa flow; quản lý flow thử nghiệm có tên và phiên bản rõ ràng để biết đang kiểm tra cấu hình nào. [Authentication flows của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html)
+Verify the exact flows bound to the realm and client overrides. Editing a flow that is not bound produces no expected effect. Keycloak supports duplicating and editing flows; name and version test flows clearly so you know what configuration is under test. [Keycloak authentication flows](https://www.keycloak.org/docs/latest/server_admin/index.html)
 
-### 4.2. Ma trận tài khoản
+### 4.2. Account matrix
 
-| User thử nghiệm | Trạng thái | Mục đích |
+| Test user | State | Purpose |
 | --- | --- | --- |
-| `password-only` | Có mật khẩu, chưa có MFA | Kiểm tra yêu cầu enrollment hoặc chính sách miễn MFA |
-| `otp-user` | Có TOTP và mật khẩu | Login MFA và lỗi OTP |
-| `recovery-user` | Có MFA và recovery codes theo cấu hình | Mất thiết bị, dùng và tái tạo codes |
-| `webauthn-user` | Có credential WebAuthn/passkey nếu được hỗ trợ | Login bằng thiết bị và lựa chọn yếu tố |
-| `disabled-user` | Bị vô hiệu hóa | Từ chối đăng nhập |
-| `locked-user` | Có trạng thái khóa theo chính sách thử nghiệm | Kiểm tra lockout và phục hồi |
-| `unverified-user` | Email chưa được xác minh | Required action và luồng email |
-| `federated-user` | Đến từ LDAP hoặc broker thử nghiệm | Khác biệt nguồn credentials và reset |
-| `tenant-a-user` | Thuộc tenant A | Cách ly danh tính/ứng dụng giữa tenant |
+| `password-only` | Has password, no MFA | Test enrollment requirement or MFA exemption policy |
+| `otp-user` | Has TOTP and password | MFA login and OTP errors |
+| `recovery-user` | Has MFA and configured recovery codes | Lost device, using and regenerating codes |
+| `webauthn-user` | Has WebAuthn/passkey credential if supported | Device-based login and factor selection |
+| `disabled-user` | Disabled | Reject login |
+| `locked-user` | Locked state per test policy | Test lockout and recovery |
+| `unverified-user` | Unverified email | Required actions and email flows |
+| `federated-user` | From test LDAP or broker | Differences in credential sources and resets |
+| `tenant-a-user` | Belongs to tenant A | Identity/application isolation across tenants |
 
-Không cần mọi user cùng có mọi credential. Tài khoản chuyên biệt làm cho điều kiện ban đầu của testcase rõ ràng và giảm xung đột giữa các lần chạy.
+Not every user needs every credential. Purpose-built accounts make test preconditions clear and minimize conflicts across runs.
 
-### 4.3. Cô lập browser và giao dịch
+### 4.3. Isolating browsers and transactions
 
-Dùng browser context mới khi kiểm tra “đăng nhập mới chưa có SSO”. Dùng cùng context có chủ đích khi kiểm tra SSO. Không để cookie từ test trước làm cho một testcase MFA bỏ qua màn hình mà người viết đang chờ.
+Use a fresh browser context when testing "fresh login without SSO." Intentionally reuse the same context when testing SSO. Do not let cookies from a prior test cause an MFA test case to skip the expected screen.
 
-Nếu testcase tiêu thụ recovery code, đổi mật khẩu hoặc khóa user, phải có cách tạo lại điều kiện ban đầu. Test song song không được cùng sửa một tài khoản, cùng dùng một code hoặc cùng xóa phiên của nhau.
+If a test case consumes a recovery code, rotates a password, or locks a user, ensure preconditions can be restored. Parallel tests must never mutate the same account, consume the same code, or clear each other's sessions.
 
-## 5. Kiểm thử luồng xác thực cơ bản
+## 5. Testing basic authentication flows
 
-### 5.1. Luồng thành công
+### 5.1. Happy path
 
-Với user hợp lệ và chính sách đã biết, kiểm tra:
+With a valid user and known policy, check:
 
-1. Ứng dụng bắt đầu authorization request tới issuer đúng.
-2. Client ID, redirect URI, PKCE và các tham số liên quan phù hợp cấu hình.
-3. Người dùng hoàn tất đúng bước xác thực và required actions.
-4. Callback được liên kết với đúng giao dịch; ứng dụng không chấp nhận phản hồi lạ.
-5. Code được đổi ở token endpoint của issuer đã cấu hình.
-6. ID token được xác minh và ánh xạ đúng danh tính.
-7. Phiên ứng dụng và quyền ban đầu đúng với user, client và tenant.
+1. Application starts authorization request to the right issuer.
+2. Client ID, redirect URI, PKCE, and related parameters match config.
+3. User completes expected authentication steps and required actions.
+4. Callback binds to the right transaction; app rejects foreign responses.
+5. Code is exchanged at the configured issuer's token endpoint.
+6. ID token is validated and mapped to the right identity.
+7. Application session and initial permissions match user, client, and tenant.
 
-Discovery của Keycloak cung cấp các endpoint OIDC theo realm. Dùng metadata và cấu hình client đã được tin cậy để đối chiếu, thay vì cố định URL từ môi trường cũ. [Các endpoint OIDC của Keycloak](https://www.keycloak.org/securing-apps/oidc-layers)
+Keycloak discovery provides per-realm OIDC endpoints. Use trusted metadata and client configs to compare rather than hardcoding URLs from legacy environments. [Keycloak OIDC endpoints](https://www.keycloak.org/securing-apps/oidc-layers)
 
-Kết quả cần gồm định danh chủ thể đã được xác minh, không chỉ tên hiển thị trên trang. Hai tài khoản có thể có cùng tên hiển thị.
+Results should assert the verified subject identifier, not just the display name on screen. Two accounts can share the same display name.
 
-### 5.2. Luồng từ chối và gián đoạn
+### 5.2. Rejection and interruption flows
 
-| Trường hợp | Điều cần chứng minh |
+| Case | What to prove |
 | --- | --- |
-| Mật khẩu sai | Không tạo phiên ứng dụng đã xác thực |
-| User không tồn tại | Không cấp quyền truy cập; thông báo tuân thủ chính sách tránh lộ danh tính |
-| User disabled | Không đi qua nhánh đăng nhập mới như user enabled |
-| Client/redirect không hợp lệ | Không cấp code tới địa chỉ ngoài hợp đồng |
-| State hoặc PKCE sai | Không hoàn tất giao dịch |
-| Người dùng hủy | Không để phiên ứng dụng ở trạng thái đã xác thực một phần |
-| Giao dịch hết hạn | Không tiếp tục dùng dữ liệu giao dịch cũ |
-| Callback bị xử lý lại | Không dùng lại code như một giao dịch mới |
-| Chuyển realm/tenant ngoài quyền | Không nhầm danh tính hoặc cấp quyền chéo |
+| Wrong password | No authenticated application session created |
+| Non-existent user | No access granted; messages follow policy avoiding user enumeration |
+| Disabled user | Cannot pass new login branch like enabled users |
+| Invalid client/redirect | Code never issued to out-of-contract addresses |
+| Wrong state or PKCE | Transaction does not complete |
+| User cancels | Application session not left partially authenticated |
+| Transaction expires | Stale transaction data cannot be reused |
+| Re-processed callback | Code cannot be reused as a fresh transaction |
+| Switching realm/tenant outside access | No identity confusion or cross-tenant privilege |
 
-Lockout cần kiểm tra bằng tài khoản và ngưỡng thử nghiệm được kiểm soát. Ghi số lần thử để không vô tình làm cho testcase sau thất bại do tài khoản đã bị khóa từ testcase trước.
+Lockout must be tested with controlled test accounts and thresholds. Track attempt counts so subsequent tests do not fail unexpectedly due to accounts left locked by an earlier test.
 
 ### 5.3. Required actions
 
-Kiểm tra các bước như cập nhật mật khẩu tạm thời, xác minh email hoặc đăng ký OTP nếu cấu hình yêu cầu. Xác nhận ứng dụng chưa được coi là hoàn tất đăng nhập trước khi những bước bắt buộc hoàn tất.
+Test steps such as updating temporary passwords, verifying email, or registering OTP if required by configuration. Confirm the application does not treat login as complete before mandatory actions finish.
 
-Thử hủy, nhập dữ liệu không hợp lệ, hết hạn link và mở link bằng ngữ cảnh khác theo chính sách. Required action là một phần của hành vi xác thực, không chỉ màn hình phụ cần tự động bấm qua.
+Test cancelling, entering invalid data, link expiration, and opening links in different contexts per policy. Required actions are part of authentication behavior, not mere popups to click past automatically.
 
-## 6. Kiểm thử MFA và enrollment
+## 6. Testing MFA and enrollment
 
-### 6.1. Tách enrollment khỏi login
+### 6.1. Separating enrollment from login
 
-| Nhóm kiểm thử | Điều kiện đầu | Kết quả chính |
+| Test group | Precondition | Key outcome |
 | --- | --- | --- |
-| Enrollment | Chưa có yếu tố yêu cầu | Đăng ký và xác minh credential đúng trước khi hoàn tất |
-| Login bằng MFA đã có | Có credential hợp lệ | Yếu tố bổ sung được yêu cầu và kiểm tra đúng |
-| Thay thế/xóa yếu tố | Có phiên hoặc credential hiện tại | Thực thi chính sách xác minh lại và quyền quản trị |
-| Mất yếu tố | Không dùng được thiết bị chính | Chỉ đi qua recovery path được phép |
+| Enrollment | Lacks required factor | Credential registered and verified properly before completion |
+| Login with existing MFA | Holds valid credential | Second factor prompted and verified accurately |
+| Replace/remove factor | Active session or existing credential | Re-authentication policy and admin permissions enforced |
+| Lost factor | Primary device unavailable | Only allowed recovery paths are reachable |
 
-Test user chưa có OTP trong flow conditional cần đặc biệt cẩn thận. Một điều kiện “user đã có credential” có thể dẫn tới hành vi khác với “mọi user phải đăng ký MFA”. Kiểm tra yêu cầu nghiệp vụ bằng cả user đã đăng ký và user chưa đăng ký.
+Testing users without OTP in conditional flows requires special care. A condition checking "user has credential" yields different behavior from "all users must enroll MFA." Test business requirements with both enrolled and unenrolled users.
 
 ### 6.2. TOTP
 
-TOTP phụ thuộc shared secret, thời gian và tham số thuật toán. Test generator phải dùng cùng thuật toán, số chữ số, period và cửa sổ chấp nhận đã được cấu hình; kiểm soát sai lệch đồng hồ trước khi quy lỗi cho flow. [TOTP, RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html)
+TOTP depends on a shared secret, time, and algorithm parameters. Test generators must match configured algorithm, digits, period, and acceptance window; control clock skew before blaming the flow. [TOTP, RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html)
 
-| Tình huống TOTP | Kỳ vọng cần xác định |
+| TOTP scenario | Expectation to define |
 | --- | --- |
-| Mã hợp lệ trong cửa sổ chấp nhận | Hoàn tất bước OTP |
-| Mã sai | Không vượt qua MFA |
-| Mã ngoài cửa sổ cho phép | Bị từ chối |
-| Nhập thiếu/thừa ký tự | Xử lý lỗi có kiểm soát |
-| Hủy ở bước OTP | Không tạo phiên ứng dụng đầy đủ |
-| Thử trực tiếp callback khi chưa OTP | Không nhận quyền như đã hoàn tất MFA |
-| Dùng lại mã đã thành công | Theo đúng chính sách Reusable code của phiên bản/cấu hình |
-| Mất kết nối hoặc reload | Không để trạng thái xác thực bị trộn giữa giao dịch |
+| Valid code within acceptance window | Completes OTP step |
+| Wrong code | Does not pass MFA |
+| Code outside allowed window | Rejected |
+| Too few/many digits entered | Handled error cleanly |
+| Cancelled at OTP step | No full app session created |
+| Direct callback attempt skipping OTP | Does not receive post-MFA privileges |
+| Reusing an already accepted code | Matches Reusable code policy of running version/config |
+| Connection drop or reload | Auth state does not bleed across transactions |
 
-Keycloak có tùy chọn Reusable code trong OTP policy ở các phiên bản tài liệu hiện hành. Do đó cần đọc cấu hình và thử hành vi thực tế, không chỉ dựa vào tên “one-time password” để đặt kỳ vọng cho mọi bản triển khai. [OTP policy của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html)
+Keycloak includes a Reusable code option in OTP policy in current documentation versions. Read configuration and test actual behavior rather than assuming from the name "one-time password" across every deployment. [Keycloak OTP policy](https://www.keycloak.org/docs/latest/server_admin/index.html)
 
-Trong tự động hóa, có thể dùng thư viện TOTP được duy trì với seed của tài khoản thử nghiệm. Không ghi seed hoặc ảnh QR enrollment vào log và screenshot chung. Tránh tạo mã ở sát ranh giới period rồi để giao diện xử lý quá lâu; nếu cần thử ranh giới thời gian, đó phải là một testcase riêng có điều kiện rõ ràng.
+In automation, maintained TOTP libraries can be used with test-account seeds. Never write seeds or enrollment QR images to shared logs or screenshots. Avoid generating codes right at period boundaries and letting UI steps lag; if testing boundary windows, make that an isolated test with explicit timing controls.
 
-### 6.3. WebAuthn và passkey nếu có
+### 6.3. WebAuthn and passkeys if applicable
 
-Kiểm tra ít nhất credential hợp lệ, người dùng hủy, credential không tồn tại, yêu cầu user verification và hành vi thiết bị không đáp ứng chính sách. Origin/RP ID cần khớp môi trường thực tế, nhất là khi chạy qua domain hoặc proxy khác.
+Test at minimum valid credential, user cancellation, non-existent credential, user verification requirements, and devices failing policy. Origin/RP ID must match the real environment, especially behind custom domains or proxies.
 
-Authenticator ảo giúp chạy hồi quy tự động nhưng không thay thế toàn bộ kiểm thử thiết bị thực. Các hành vi mở khóa thiết bị, đồng bộ passkey và giao diện chọn credential có thể khác nhau giữa nền tảng.
+Virtual authenticators aid automated regressions yet do not replace all real-device testing. Device unlocking, passkey syncing, and credential pickers can vary across platforms.
 
-Không suy rằng mọi cách đăng nhập passwordless đều đạt cùng mức xác thực với mọi cấu hình MFA. Nếu ứng dụng yêu cầu một mức cụ thể, kiểm chứng chính sách flow và claim/mức xác thực theo hợp đồng đã thiết kế.
+Do not assume every passwordless login achieves the same assurance level as every MFA config. If an application requires a specific level, verify flow policies and authentication level claims/values per contract.
 
-### 6.4. SSO và nâng mức xác thực
+### 6.4. SSO and step-up authentication
 
-Đăng nhập A với một mức xác thực, sau đó mở B trong cùng browser context. Kiểm tra B có được dùng SSO hay phải yêu cầu thêm bước theo chính sách.
+Sign into A at one authentication level, then open B in the same browser context. Check whether B reuses SSO or demands an additional step per policy.
 
-Nếu ứng dụng có thao tác nhạy cảm cần xác thực lại, kiểm tra cả phiên đã đủ mới và phiên không còn đủ mới. Đừng chỉ xác nhận có màn hình OTP; xác nhận thao tác nhạy cảm bị chặn trước khi yêu cầu bổ sung hoàn tất và kết quả xác thực mới được ứng dụng kiểm chứng.
+If the application has sensitive actions requiring re-authentication, test both sufficiently fresh sessions and stale sessions. Do not only assert an OTP screen appears; assert the sensitive action stays blocked until the extra step finishes and the app verifies the fresh auth result.
 
-## 7. Kiểm thử khôi phục credentials
+## 7. Testing credential recovery
 
-### 7.1. Khôi phục mật khẩu qua email
+### 7.1. Password recovery via email
 
-Một chuỗi kiểm thử đầy đủ gồm:
+A complete test sequence includes:
 
-1. Bắt đầu từ đúng luồng ứng dụng/Keycloak được hỗ trợ.
-2. Yêu cầu khôi phục bằng tài khoản thử nghiệm.
-3. Kiểm tra email được gửi tới địa chỉ đúng, với domain và scheme công khai đúng.
-4. Mở liên kết của đúng lần yêu cầu.
-5. Đặt mật khẩu theo password policy.
-6. Xác minh mật khẩu mới và hành vi của mật khẩu cũ trên lần đăng nhập mới.
-7. Kiểm tra required actions, OTP và trạng thái phiên sau reset theo baseline.
+1. Start from the supported application/Keycloak flow.
+2. Request recovery using a test account.
+3. Verify the email arrives at the right address with accurate public domain and scheme.
+4. Open the link from that exact request.
+5. Set a password satisfying password policy.
+6. Verify the new password and old password behavior on a fresh login.
+7. Check required actions, OTP, and post-reset session state against the baseline.
 
-Không chỉ test email được tạo. Domain nội bộ trong link, chứng chỉ lỗi hoặc đường dẫn đi qua proxy sai có thể khiến người dùng không hoàn tất recovery dù SMTP đã gửi thành công.
+Do not stop at checking that an email was generated. Internal domains inside links, broken certificates, or wrong proxy paths can prevent users from finishing recovery even when SMTP succeeded.
 
-### 7.2. Các trường hợp từ chối
+### 7.2. Rejection cases
 
-| Trường hợp | Điều cần kiểm chứng |
+| Case | What to verify |
 | --- | --- |
-| User/email không tồn tại | Phản hồi phù hợp chính sách không làm lộ thông tin ngoài mức được phép |
-| Link bị sửa | Không thực hiện reset |
-| Link hết hạn | Không thay đổi credentials; người dùng có đường yêu cầu mới |
-| Link đã được dùng | Không dùng lại để thực hiện thêm reset ngoài vòng đời cho phép |
-| Link của user A mở khi đang có phiên B | Không đổi nhầm tài khoản hoặc âm thầm nhập hai ngữ cảnh |
-| Nhiều yêu cầu reset | Xác định link nào còn dùng được theo chính sách, không giả định tất cả bị hủy tự động |
-| Mật khẩu mới không đạt policy | Không hoàn tất cập nhật |
-| SMTP không khả dụng | Không báo sai rằng credentials đã được đổi |
-| User LDAP/broker | Thực hiện đúng khả năng và nguồn có thẩm quyền của nguồn danh tính |
+| Non-existent user/email | Policy-compliant response leaking no disallowed info |
+| Tampered link | Reset does not execute |
+| Expired link | Credentials unchanged; user has path to request a new one |
+| Already used link | Cannot be reused for extra resets beyond allowed lifecycle |
+| Link of user A opened during user B session | Does not alter wrong account or silently merge contexts |
+| Multiple reset requests | Verify which links stay valid per policy; never assume automatic invalidation |
+| New password fails policy | Update does not complete |
+| SMTP unavailable | Never falsely reports credentials were changed |
+| LDAP/broker user | Follows capabilities and authoritative source of the identity provider |
 
-Timing và nội dung phản hồi liên quan user enumeration cần được đánh giá theo chính sách sản phẩm. Không kết luận “không lộ user” chỉ vì hai thông báo trông giống nhau trong một lần thử; đường gửi email và phản hồi có thể khác nhau.
+Response timing and content regarding user enumeration must be evaluated against product policy. Do not conclude "no user leakage" merely because two messages look alike in one test; email dispatch paths and response timing can differ.
 
-### 7.3. Reset password có thể ảnh hưởng OTP và phiên
+### 7.3. Password reset can affect OTP and sessions
 
-Reset Credentials flow và cấu hình Send Reset Email của Keycloak có thể điều khiển việc yêu cầu cấu hình lại OTP và việc đăng nhập lại sau reset. Hành vi có thể khác giữa user nội bộ, user federated, cùng browser và browser khác. Phải đưa những lựa chọn đó vào testcase thay vì giả định reset chỉ đổi một mật khẩu. [Reset Credentials flow của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html)
+Keycloak's Reset Credentials flow and Send Reset Email configuration can govern whether OTP reconfiguration or post-reset re-login is required. Behavior can differ across internal users, federated users, same browser, and different browsers. Include those options in test cases instead of assuming reset only updates a password. [Keycloak Reset Credentials flow](https://www.keycloak.org/docs/latest/server_admin/index.html)
 
-Kiểm tra riêng:
+Inspect separately:
 
-- Credentials nào đã thay đổi hoặc bị yêu cầu cấu hình lại?
-- Phiên đang có của user còn hoạt động tới mức nào?
-- Người dùng có cần xác thực lại trước khi quay về ứng dụng không?
-- Quyền của user có giữ đúng, không tăng ngoài dự kiến không?
-- Một link recovery có tạo đường bỏ qua yêu cầu MFA mà tổ chức không chấp nhận không?
+- Which credentials changed or were flagged for reconfiguration?
+- To what extent do existing user sessions remain active?
+- Must the user re-authenticate before returning to the application?
+- Do user permissions remain accurate without unexpected escalation?
+- Could a recovery link create a bypass around mandatory MFA unacceptable to the organization?
 
-Không coi “đổi mật khẩu thành công” là bằng chứng mọi phiên và token cũ đã bị thu hồi. Đó là yêu cầu cần được thiết kế và kiểm thử riêng.
+Never treat "password change succeeded" as proof all old sessions and tokens were revoked. That requirement must be designed and tested separately.
 
-### 7.4. Recovery codes và mất thiết bị
+### 7.4. Recovery codes and lost devices
 
-Recovery codes là một cơ chế dự phòng cho yếu tố MFA theo flow được cấu hình; chúng khác email reset password. Tài liệu Keycloak mô tả các code có thứ tự và sử dụng một lần. Khi kiểm thử, chọn code theo quy tắc mà phiên bản yêu cầu, không giả định mọi code chưa dùng đều được chấp nhận ở mọi thời điểm. [Recovery Codes của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html)
+Recovery codes are a backup mechanism for MFA factors per configured flow; they differ from password reset emails. Keycloak documentation describes codes as ordered and single-use. When testing, pick codes per the version's required rules rather than assuming any unused code works at any time. [Keycloak Recovery Codes](https://www.keycloak.org/docs/latest/server_admin/index.html)
 
-Các testcase cần có:
+Test cases needed:
 
-- Enrollment recovery codes hoàn tất và người dùng xác nhận đã lưu theo flow.
-- Code hợp lệ cho phép đi qua nhánh dự phòng được chỉ định.
-- Code đã tiêu thụ không được dùng lại.
-- Code sai, sai thứ tự nếu áp dụng, hoặc không thuộc user không được chấp nhận.
-- Tái tạo bộ code mới làm bộ cũ được xử lý theo đúng chính sách.
-- Hết code hoặc mất toàn bộ phương án dự phòng đưa người dùng tới quy trình hỗ trợ đã định.
+- Recovery code enrollment completes and user confirms saving per flow.
+- Valid code passes through the designated fallback branch.
+- Consumed code cannot be reused.
+- Wrong code, out-of-order code if applicable, or another user's code is rejected.
+- Regenerating a new set handles the old set strictly per policy.
+- Exhausting codes or losing all backup options routes users to the defined support process.
 
-Không đưa danh sách recovery codes vào artifact kiểm thử chung. Hệ thống test chỉ nên biết code nào đã được tạo/tiêu thụ trong kho dữ liệu thử nghiệm được bảo vệ.
+Do not place recovery code lists in shared test artifacts. Test runners should only track generated/consumed codes within protected test data stores.
 
-Nếu quy trình hỗ trợ xóa hoặc thay thế yếu tố, kiểm tra danh tính người yêu cầu, quyền của nhân viên hỗ trợ, audit và yêu cầu enrollment lại. Một thao tác quản trị thành công về kỹ thuật chưa chứng minh quy trình phục hồi danh tính đủ chặt chẽ.
+If support workflows remove or replace factors, verify requester identity, support staff permissions, audit trails, and re-enrollment enforcement. A technically succeeding admin action does not prove the identity-recovery procedure is rigorous.
 
-## 8. Kiểm thử đăng xuất theo từng phạm vi
+## 8. Testing logout by scope
 
-### 8.1. Bắt đầu từ hai ứng dụng và hai thiết bị
+### 8.1. Starting with two applications and two devices
 
-Chuẩn bị:
+Setup:
 
 ```text
 Browser context 1:
-    Ứng dụng A có phiên
-    Ứng dụng B có phiên SSO liên quan
+    Application A holds a session
+    Application B holds a linked SSO session
 
 Browser context 2:
-    User có một phiên độc lập khác
+    User holds another independent session
 
-API client thử nghiệm:
-    Đang giữ access token trước logout
+Test API client:
+    Holds an access token obtained prior to logout
 ```
 
-Cách bố trí này giúp phân biệt logout một phiên SSO với logout mọi thiết bị. Nếu chỉ mở một tab, khó phát hiện ứng dụng B vẫn giữ phiên cục bộ.
+This layout separates single-SSO-session logout from logout across all devices. Opening only one tab makes it easy to miss Application B retaining a local session.
 
-### 8.2. Local logout của ứng dụng
+### 8.2. Application local logout
 
-Kiểm tra cookie/phiên cục bộ của A đã được vô hiệu hóa ở phía server theo thiết kế, các route được bảo vệ yêu cầu xác thực và API của A không chỉ dựa vào giao diện đã ẩn.
+Verify A's local cookie/session is invalidated server-side by design, protected routes require auth, and A's API does not rely solely on a hidden UI.
 
-Thử mở lại A khi SSO Keycloak vẫn còn. Nếu tự đăng nhập lại là hành vi dự kiến của local logout, ghi rõ điều đó. Nếu sản phẩm yêu cầu đăng nhập lại bằng credentials, local logout đơn thuần chưa đáp ứng.
+Try reopening A while Keycloak SSO remains active. If silent re-login is expected for local logout, document it clearly. If product requires re-entering credentials, local logout alone is insufficient.
 
-Nút Back có thể hiển thị trang từ browser cache mà không tạo request mới. Tách việc nhìn thấy ảnh trang cũ với khả năng thực hiện request được bảo vệ; dữ liệu nhạy cảm trong cache cũng cần kiểm tra theo chính sách sản phẩm.
+The Back button may render pages from browser cache without firing new requests. Separate seeing cached page visuals from executing protected requests; sensitive data in browser caches must also follow product policy.
 
-### 8.3. RP-Initiated Logout của OIDC
+### 8.3. OIDC RP-Initiated Logout
 
-OIDC định nghĩa cách ứng dụng yêu cầu nhà cung cấp danh tính kết thúc phiên. Các tham số như `id_token_hint`, `post_logout_redirect_uri` và `state` phục vụ những mục đích khác nhau; URI sau logout phải thuộc hợp đồng đã đăng ký. [OIDC RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
+OIDC defines how an application requests the identity provider to end a session. Parameters such as `id_token_hint`, `post_logout_redirect_uri`, and `state` serve distinct purposes; post-logout URIs must match registered contracts. [OIDC RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
 
-Mẫu tham số minh họa trước URL-encode:
+Illustrative parameters before URL-encoding:
 
 ```text
-end_session_endpoint = giá trị từ discovery của issuer tin cậy
-id_token_hint = <ID_TOKEN_PHU_HOP_VOI_PHIEN>
+end_session_endpoint = value from trusted issuer discovery
+id_token_hint = <ID_TOKEN_MATCHING_SESSION>
 post_logout_redirect_uri = https://portal.example.com/signed-out
-state = <GIA_TRI_LIEN_KET_GIAO_DICH_LOGOUT>
+state = <LOGOUT_TRANSACTION_BINDING_VALUE>
 ```
 
-Không thay ID token hint bằng access token. Không tái sử dụng dữ liệu giao dịch login một cách tùy ý cho logout. Thư viện cần xử lý đúng dữ liệu liên kết và cấu hình phiên bản.
+Do not substitute an access token for the ID token hint. Do not arbitrarily reuse login transaction values for logout. Libraries must handle binding data and version configs properly.
 
-Kiểm tra:
+Check:
 
-- Request tới endpoint đúng realm và đúng phiên cần kết thúc.
-- Post-logout redirect hợp lệ được xử lý theo cấu hình.
-- Redirect không được phép không trở thành open redirect.
-- Hành vi có/không có hint hoặc có trang xác nhận phù hợp baseline của phiên bản.
-- Sau khi logout, một lần xác thực lại phản ánh đúng trạng thái SSO.
-- Ứng dụng không tiếp tục giữ phiên cục bộ đã bị yêu cầu kết thúc.
+- Request targets the right realm endpoint and right session to terminate.
+- Valid post-logout redirect behaves per configuration.
+- Unauthorized redirects do not become open redirects.
+- Behavior with/without hint or confirmation screen matches version baseline.
+- After logout, a fresh authentication reflects actual SSO state.
+- Application does not retain a local session requested to terminate.
 
 ### 8.4. Back-channel logout
 
-Back-channel logout dùng thông điệp từ nhà cung cấp danh tính tới endpoint của ứng dụng, giúp kết thúc phiên cục bộ mà không chỉ phụ thuộc việc trình duyệt tải các trang logout. Ứng dụng phải xác minh logout token và xác định đúng phiên/subject cần kết thúc. [OIDC Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html)
+Back-channel logout sends messages from the identity provider to application endpoints, terminating local sessions without relying solely on browser page loads. Applications must validate logout tokens and locate the exact session/subject to end. [OIDC Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html)
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Logout token hợp lệ cho phiên đang có | Phiên đích tại ứng dụng bị vô hiệu hóa |
-| Chữ ký, issuer hoặc audience không hợp lệ | Không xóa phiên dựa trên thông điệp giả |
-| Dữ liệu phiên/subject không khớp | Không đăng xuất nhầm user |
-| Thông điệp lặp hoặc phát lại | Xử lý theo yêu cầu chống replay và tính lặp an toàn của ứng dụng |
-| Endpoint tạm lỗi hoặc timeout | Có bằng chứng quan sát và hành vi phục hồi theo thiết kế |
-| Ứng dụng nhiều replica | Mọi request tới phiên đã kết thúc đều bị chặn theo cam kết |
+| Valid logout token for active session | Target session at application is invalidated |
+| Invalid signature, issuer, or audience | Does not clear sessions on forged messages |
+| Mismatched session/subject data | Does not log out wrong user |
+| Duplicate or replayed messages | Handled per replay resistance and app idempotency rules |
+| Endpoint transient error or timeout | Observable signals and designed recovery behavior |
+| Multi-replica application | All requests to ended session are blocked per commitment |
 
-Không chỉ assert Keycloak gửi HTTP request; assert phiên của B thực sự bị vô hiệu hóa. Ngược lại, một log “logout received” trong B chưa chứng minh kho phiên chia sẻ đã cập nhật.
+Do not merely assert Keycloak sent an HTTP request; assert B's session is actually invalidated. Conversely, a "logout received" log in B does not prove a shared session store updated.
 
 ### 8.5. Front-channel logout
 
-Front-channel logout phụ thuộc trình duyệt và khả năng tải tài nguyên/endpoint liên quan. Kiểm tra trên các trình duyệt được hỗ trợ và chính sách cookie thực tế; thử trường hợp không tải được một ứng dụng hoặc bị chặn trong ngữ cảnh nhúng. [OIDC Front-Channel Logout](https://openid.net/specs/openid-connect-frontchannel-1_0.html)
+Front-channel logout depends on the browser loading associated resources/endpoints. Test across supported browsers and real cookie policies; test cases where one app fails to load or is blocked in embedded contexts. [OIDC Front-Channel Logout](https://openid.net/specs/openid-connect-frontchannel-1_0.html)
 
-Không dùng một lần chạy trên trình duyệt cho phép mọi cookie để chứng minh mọi người dùng đều nhận logout đồng bộ. Cần ghi rõ những giới hạn do cơ chế và môi trường hỗ trợ.
+Do not use one run in a browser allowing all cookies to claim every user receives synchronized logout. Document limits imposed by the mechanism and supported environments.
 
-### 8.6. Access token, refresh token và offline sessions
+### 8.6. Access tokens, refresh tokens, and offline sessions
 
-Kiểm tra từng loại credentials sau logout:
+Inspect each credential type post-logout:
 
-| Đối tượng | Câu hỏi kiểm thử |
+| Target | Test question |
 | --- | --- |
-| Phiên ứng dụng | Request mới dùng cookie cũ còn được chấp nhận không? |
-| Phiên SSO | Có thể đăng nhập lại mà không xác thực theo yêu cầu không? |
-| Refresh token gắn phiên online | Còn đổi lấy token mới được không khi phiên liên quan đã kết thúc? |
-| Access token đã phát hành | API xác minh cục bộ còn chấp nhận tới khi hết hạn hay có cơ chế thu hồi bổ sung? |
-| Offline token/session | Phạm vi logout đang kiểm thử có tác động tới nó không? |
+| Application session | Are new requests with old cookies still accepted? |
+| SSO session | Can user log back in without required authentication? |
+| Online-session refresh token | Can it still exchange for new tokens after linked session ends? |
+| Issued access token | Do locally verifying APIs accept it until expiry, or is extra revocation active? |
+| Offline token/session | Does the tested logout scope affect it? |
 
-JWT access token được resource server xác minh cục bộ có thể còn dùng được tới khi hết hạn nếu không có cơ chế kiểm tra trạng thái/thu hồi bổ sung. Vì vậy phải viết tiêu chí theo thiết kế. Nếu yêu cầu là thu hồi truy cập tức thời, chỉ chứng minh SSO session biến mất là chưa đủ.
+JWT access tokens verified locally by resource servers may remain usable until expiry absent extra state/revocation checks. Write criteria matching the design. If immediate access revocation is required, proving the SSO session vanished is insufficient.
 
-Offline sessions có vòng đời riêng; không mặc định logout thông thường đã thu hồi chúng. Đưa thao tác thu hồi và trường hợp offline access vào bộ test nếu sản phẩm sử dụng khả năng đó.
+Offline sessions have independent lifecycles; never assume routine logout revokes them. Include revocation actions and offline access cases in tests if the product uses that capability.
 
-## 9. Mở rộng cho SAML và identity brokering
+## 9. Extending to SAML and identity brokering
 
 ### 9.1. SAML
 
-Nếu có client SAML, kiểm tra đăng nhập, xác minh assertion, SessionIndex/NameID theo hợp đồng, các binding được dùng và Single Logout. Phản hồi logout cần được kiểm chứng cùng cấu hình chữ ký, issuer, destination và quan hệ request/response phù hợp. [SAML Profiles 2.0, Single Logout](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf)
+With SAML clients, test login, assertion validation, SessionIndex/NameID per contract, used bindings, and Single Logout. Logout responses must be verified alongside signature, issuer, destination, and request/response correlation settings. [SAML Profiles 2.0, Single Logout](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf)
 
-Không coi endpoint OIDC logout là bài kiểm thử đủ cho SAML SLO. Một hệ thống có thể hỗ trợ đăng nhập SAML nhưng chưa phối hợp kết thúc phiên ứng dụng đúng.
+Do not treat OIDC logout endpoints as sufficient coverage for SAML SLO. A system may support SAML login while failing to coordinate application session termination properly.
 
-### 9.2. Nhà cung cấp danh tính bên ngoài
+### 9.2. External identity providers
 
-Khi Keycloak broker tới một IdP khác, kiểm tra hai quan hệ: ứng dụng–Keycloak và Keycloak–IdP. Tại mỗi bước, xác định bên nào thực thi MFA và phiên nào được sử dụng lại.
+When Keycloak brokers another IdP, test both relationships: application–Keycloak and Keycloak–IdP. At each step, identify which party enforces MFA and which session is reused.
 
-Sau logout Keycloak, IdP bên ngoài có thể vẫn có phiên và cho phép đăng nhập lại nhanh. Đó có thể là hành vi đúng hoặc không đạt yêu cầu, tùy phạm vi logout đã chốt. Không khẳng định người dùng đã bị buộc nhập lại credentials chỉ từ việc màn hình Keycloak hiện thông báo logout.
+After Keycloak logout, the external IdP may still hold a session allowing rapid re-login. That may be intended or unacceptable depending on agreed logout scope. Never claim users are forced to re-enter credentials simply because Keycloak showed a logout screen.
 
-Với user LDAP, recovery mật khẩu hoặc yếu tố có thể phụ thuộc quyền ghi và chế độ federation. Kiểm tra bằng user của đúng nguồn; testcase chỉ dùng user cục bộ không bao phủ những khác biệt này.
+For LDAP users, password or factor recovery may depend on write permissions and federation modes. Test with users from the exact source; local-only test users miss these differences.
 
-## 10. Thiết kế testcase có điều kiện đầu và hậu điều kiện
+## 10. Designing test cases with preconditions and postconditions
 
-Một testcase nên có cấu trúc:
+A test case should follow this structure:
 
 ```text
 ID: MFA-LOGIN-REQUIRED
-Mục tiêu: Không hoàn tất login trước yếu tố thứ hai bắt buộc
-Baseline: Flow/version/config tham chiếu được xác định
-Điều kiện đầu:
-    user đã có OTP
-    chính sách yêu cầu MFA cho client đang thử
-    browser context không có SSO
-Thao tác:
-    bắt đầu login, nhập mật khẩu đúng
-    quan sát trạng thái trước OTP
-    nhập OTP hợp lệ
-Kỳ vọng:
-    trước OTP chưa có phiên ứng dụng đủ quyền
-    sau OTP tạo đúng phiên và đúng danh tính
-Bằng chứng:
-    các mốc giao dịch và kết quả đã làm sạch dữ liệu nhạy cảm
-Dọn dữ liệu:
-    kết thúc phiên do testcase tạo
+Objective: Do not complete login before mandatory second factor
+Baseline: Identified reference flow/version/config
+Preconditions:
+    user has OTP enrolled
+    policy requires MFA for tested client
+    browser context has no SSO
+Actions:
+    start login, enter valid password
+    observe state prior to OTP
+    enter valid OTP
+Expectations:
+    before OTP, no fully privileged app session exists
+    after OTP, exact session and identity created
+Evidence:
+    sanitized transaction milestones and outcomes
+Cleanup:
+    terminate sessions created by test case
 ```
 
-Ví dụ Gherkin độc lập với công cụ:
+Tool-agnostic Gherkin example:
 
 ```gherkin
-Scenario: Không cấp truy cập khi người dùng hủy MFA bắt buộc
-  Given người dùng thử nghiệm đã có yếu tố OTP
-  And client yêu cầu MFA trong một phiên đăng nhập mới
-  And trình duyệt chưa có phiên SSO
-  When người dùng nhập đúng mật khẩu
-  And hủy bước xác minh OTP
-  Then ứng dụng không tạo phiên đã xác thực đầy đủ
-  And yêu cầu tới chức năng được bảo vệ vẫn bị từ chối
+Scenario: Deny access when user cancels mandatory MFA
+  Given test user already has an OTP factor enrolled
+  And client requires MFA in a new login session
+  And browser has no existing SSO session
+  When user enters the valid password
+  And cancels the OTP verification step
+  Then application does not create a fully authenticated session
+  And requests to protected functionality remain denied
 ```
 
-Kỳ vọng phải đo bằng trạng thái và hành vi được bảo vệ. Không chỉ assert một chuỗi chữ trong giao diện vì theme, ngôn ngữ hoặc cách diễn đạt có thể thay đổi mà chính sách không đổi.
+Expectations must be measured via protected state and behavior. Do not assert only UI text strings, since themes, locales, or copy can change without policy changing.
 
-## 11. Tự động hóa và quản lý tính ổn định
+## 11. Automation and managing stability
 
-### 11.1. Kết hợp nhiều lớp kiểm thử
+### 11.1. Combining multiple test layers
 
-| Lớp | Phù hợp để kiểm tra |
+| Layer | Best suited to verify |
 | --- | --- |
-| Kiểm tra cấu hình | Flow binding, required actions, redirect và chính sách MFA/logout dự kiến |
-| Kiểm thử giao thức/API | Token validation, lỗi tham số, logout token và quản lý phiên phía ứng dụng |
-| Kiểm thử trình duyệt | Cookie, redirect, nhập credentials, MFA UI, email và logout qua browser |
-| Kiểm thử thiết bị thực | WebAuthn/passkey và hành vi nền tảng không được mô phỏng đầy đủ |
-| Kiểm thử liên thông | Nhiều ứng dụng, nhiều replica, LDAP/broker và sự cố phụ thuộc |
+| Configuration checks | Flow bindings, required actions, redirects, and expected MFA/logout policies |
+| Protocol/API tests | Token validation, parameter errors, logout tokens, and app-side session handling |
+| Browser tests | Cookies, redirects, credential entry, MFA UI, email, and browser logout |
+| Real-device tests | WebAuthn/passkeys and platform behaviors not fully emulated |
+| Integration tests | Multiple apps, multiple replicas, LDAP/brokers, and dependency outages |
 
-Lấy token bằng client credentials hoặc một grant khác không chứng minh Browser flow và MFA đã chạy. Admin API có thể chuẩn bị dữ liệu thử nghiệm; không dùng nó để bỏ qua chính hành vi đăng nhập cần kiểm chứng.
+Obtaining tokens via client credentials or another grant does not prove Browser flow and MFA ran. Admin APIs may prepare test data; never use them to bypass the actual login behavior under verification.
 
-### 11.2. Tránh testcase chập chờn
+### 11.2. Avoiding flaky test cases
 
-- Tạo browser context và tài khoản riêng khi cần cô lập.
-- Chờ theo điều kiện quan sát được với timeout hữu hạn, thay vì sleep cố định dài.
-- Với email, dùng ID/ngữ cảnh của lần yêu cầu, không chọn bừa email mới nhất trong hộp thư chung.
-- Với TOTP, kiểm soát period và trường hợp reuse, không cho test song song tiêu thụ cùng điều kiện một cách ngẫu nhiên.
-- Với recovery codes, theo dõi dữ liệu dùng một lần của từng testcase.
-- Với logout propagation, đo thời gian tới khi phiên bị chặn và so với cam kết đã định.
-- Dọn phiên và dữ liệu do lần chạy tạo, trong đúng phạm vi môi trường thử nghiệm.
+- Create isolated browser contexts and accounts where separation is needed.
+- Wait on observable conditions with bounded timeouts rather than long fixed sleeps.
+- For email, match the request's ID/context instead of grabbing the newest email in a shared inbox.
+- For TOTP, control periods and reuse rules; never let parallel tests consume the same condition randomly.
+- For recovery codes, track single-use data per test case.
+- For logout propagation, measure time until session blocks and compare against defined SLAs.
+- Clean up test-created sessions and data strictly within the test environment.
 
-Khi cần thử timeout hoặc link hết hạn, dùng cấu hình thời hạn thử nghiệm phù hợp và một bài test dành riêng. Không thay clock cả cluster hoặc tắt xác minh thời hạn chỉ để rút ngắn test.
+When testing timeouts or link expiry, use test-appropriate lifetime settings and dedicated test cases. Never skew cluster-wide clocks or disable expiration validation just to shorten tests.
 
-### 11.3. Artifact không làm lộ credentials
+### 11.3. Artifacts must not leak credentials
 
-Trình duyệt, video và trace có thể ghi lại mật khẩu, code, email link, QR OTP hoặc recovery codes. Cấu hình che dữ liệu và giới hạn lưu trữ ngay từ đầu. Đừng đợi tới khi test lỗi mới phát hiện các artifact đã được tải lên nơi chia sẻ rộng.
+Browsers, videos, and traces can capture passwords, codes, email links, OTP QR codes, or recovery codes. Configure redaction and retention bounds upfront. Do not wait until a test fails to discover artifacts were uploaded to a broadly shared store.
 
-Báo cáo nên giữ ID testcase, version, điều kiện đầu, mốc thời gian, kết quả và correlation ID không nhạy cảm. Không cần lưu token thật để chứng minh token request thành công.
+Reports should keep test ID, version, preconditions, timestamps, outcomes, and non-sensitive correlation IDs. There is no need to save real tokens to prove a token request succeeded.
 
-## 12. Kiểm thử lỗi phụ thuộc và khả năng phục hồi
+## 12. Testing dependency failures and resilience
 
-Trên môi trường thử nghiệm, bổ sung các tình huống có phạm vi:
+In test environments, add scoped failure scenarios:
 
-| Sự cố | Điều cần quan sát |
+| Failure | What to observe |
 | --- | --- |
-| SMTP không gửi được | Recovery không bị báo hoàn tất sai; có log/sự kiện phù hợp |
-| LDAP/IdP bên ngoài không khả dụng | Thất bại theo chính sách, không đăng nhập nhầm nguồn danh tính |
-| Replica ứng dụng thay đổi giữa redirect và callback | Giao dịch vẫn được đối chiếu đúng hoặc bị từ chối có kiểm soát |
-| Một node khởi động lại | Không tạo phiên thiếu MFA hoặc dùng lại giao dịch không hợp lệ |
-| Backchannel endpoint lỗi | Logout propagation có tín hiệu lỗi và hành vi phù hợp thiết kế |
-| Token endpoint timeout | Không retry mù authorization code một lần để che lỗi |
-| Sai lệch thời gian | TOTP/token được xử lý theo chính sách; không tăng cửa sổ vô hạn |
+| SMTP unable to send | Recovery does not falsely report completion; proper logs/events recorded |
+| External LDAP/IdP unavailable | Fails per policy, never logs into wrong identity source |
+| App replica switches between redirect and callback | Transaction still correlates properly or rejects cleanly |
+| A node restarts | Never issues pre-MFA session or reuses invalid transactions |
+| Backchannel endpoint errors | Logout propagation emits failure signals and recovers per design |
+| Token endpoint timeout | Does not blindly retry single-use authorization codes to mask failures |
+| Clock skew | TOTP/tokens handled per policy; windows not widened indefinitely |
 
-Không cần gây mọi sự cố trong mỗi lần CI. Chọn tập nhỏ cho hồi quy thường xuyên và tập rộng hơn cho nâng cấp hoặc thay đổi flow, thời hạn, federation, logout hay topology triển khai.
+Not every failure needs to run on every CI commit. Pick a compact set for frequent regressions and a broader suite for upgrades or changes to flows, lifetimes, federation, logout, or deployment topology.
 
-## 13. Báo cáo và tiêu chí chấp nhận
+## 13. Reporting and acceptance criteria
 
-Mỗi kết quả cần phân biệt:
+Every result must distinguish:
 
-- **PASS:** điều kiện đầu đúng và các kỳ vọng đã được chứng minh.
-- **FAIL:** hành vi quan sát không đạt một kỳ vọng đã định nghĩa.
-- **BLOCKED:** phụ thuộc hoặc dữ liệu thiếu khiến chưa kiểm chứng được.
-- **NOT APPLICABLE:** khả năng không nằm trong phạm vi triển khai đã ghi rõ.
+- **PASS:** preconditions matched and all expectations proven.
+- **FAIL:** observed behavior missed a defined expectation.
+- **BLOCKED:** missing dependency or data prevented verification.
+- **NOT APPLICABLE:** capability explicitly outside deployed scope.
 
-Không chuyển BLOCKED thành PASS vì trang đăng nhập xuất hiện được. Không đánh dấu NOT APPLICABLE cho một nhánh recovery mà người dùng thực tế có thể truy cập.
+Never turn BLOCKED into PASS just because the login page rendered. Never mark a recovery branch NOT APPLICABLE if real users can reach it.
 
-Một báo cáo chấp nhận nên chỉ ra cấu hình và phiên bản đã kiểm tra, các luồng quan trọng đạt yêu cầu, lỗi còn tồn tại và giới hạn. Ví dụ: “Logout SSO và back-channel tới A/B đạt trong ngưỡng đã định; offline sessions chưa nằm trong lần kiểm thử” cụ thể hơn “logout hoạt động”.
+An acceptance report should identify tested configs and versions, passing critical flows, remaining defects, and limits. For example: "SSO and back-channel logout to A/B passed within committed bounds; offline sessions were outside this test run" is far more specific than "logout works."
 
-Các điều kiện tối thiểu nên bao gồm đúng danh tính/tenant, không vượt MFA bắt buộc, recovery không chấp nhận dữ liệu hết hiệu lực, không open redirect sau logout và các phiên/token được xử lý đúng phạm vi cam kết.
+Minimum criteria should include accurate identity/tenant, no mandatory MFA bypass, recovery rejecting expired data, no post-logout open redirect, and sessions/tokens handled within committed scopes.
 
-## 14. Bài thực hành
+## 14. Practice exercise
 
-Thiết kế một realm thử nghiệm với hai client A/B, một user có OTP, một user chưa có OTP và một user có recovery codes. Chốt trước hợp đồng MFA, reset và logout của môi trường.
+Design a test realm with two clients A/B, one user with OTP, one user without OTP, and one user with recovery codes. Lock down the environment's MFA, reset, and logout contracts beforehand.
 
-Thực hiện:
+Execute:
 
-1. Login mới bằng user có OTP; chứng minh chưa được truy cập trước khi OTP hoàn tất.
-2. Login bằng user chưa có OTP; đối chiếu enrollment với chính sách thực sự yêu cầu.
-3. Thử OTP sai và hủy bước MFA; xác nhận không tạo phiên đầy đủ.
-4. Khôi phục mật khẩu qua email thử nghiệm, dùng lại link và kiểm tra hành vi OTP/phiên sau reset.
-5. Dùng recovery code phù hợp rồi thử dùng lại code đó.
-6. Mở A/B trong cùng SSO context, thêm một context độc lập rồi thực hiện logout trong phạm vi đã chọn.
-7. Kiểm tra cookie/phiên ứng dụng, SSO, refresh và access token cũ riêng biệt.
-8. Ghi kết quả theo PASS/FAIL/BLOCKED với bằng chứng đã làm sạch credentials.
+1. Fresh login with the OTP user; prove access stays denied before OTP completes.
+2. Login with the non-OTP user; compare enrollment against actually required policy.
+3. Try a wrong OTP and cancel the MFA step; confirm no full session is created.
+4. Recover password via test email, reuse the link, and inspect post-reset OTP/session behavior.
+5. Use an eligible recovery code, then attempt reusing that code.
+6. Open A/B in the same SSO context, add an independent context, and execute logout within the chosen scope.
+7. Inspect app cookies/sessions, SSO, refresh tokens, and old access tokens separately.
+8. Record results as PASS/FAIL/BLOCKED with credential-sanitized evidence.
 
-Bài thực hành đạt yêu cầu khi người học giải thích được chính sách nào đã được thực thi ở mỗi bước, trạng thái nào còn tồn tại sau recovery/logout và phần nào chưa được kiểm chứng. Đây là cơ sở để thay đổi flow hoặc nâng cấp Keycloak mà vẫn biết hệ thống giữ đúng cam kết với người dùng.
+The exercise passes when the learner can explain which policy was enforced at each step, which states remain after recovery/logout, and what remains unverified. That forms the foundation for editing flows or upgrading Keycloak while knowing the system keeps its commitments to users.

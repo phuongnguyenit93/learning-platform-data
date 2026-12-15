@@ -1,103 +1,103 @@
-# Tính sẵn sàng, dự phòng và xử lý gián đoạn dịch vụ MFA
+# Availability, Redundancy, and Handling MFA Service Disruptions
 
-## 1. Vì sao MFA là hạ tầng trọng yếu
+## 1. Why MFA Is Critical Infrastructure
 
-Khi MFA gặp sự cố, người dùng hợp lệ có thể bị khóa khỏi hệ thống, còn tổ chức chịu áp lực tắt kiểm soát để khôi phục công việc. Thiết kế vận hành phải đạt hai mục tiêu đồng thời: **dịch vụ xác thực có khả năng tiếp tục hoặc phục hồi** và **việc suy giảm không biến thành đường bỏ qua kiểm tra bảo mật**. Đây là bài toán kiến trúc, quy trình và con người, không chỉ là thêm nhiều máy chủ.
+When MFA fails, legitimate users can be locked out of the system, and the organization faces pressure to disable controls to restore work. Operational design must achieve two goals simultaneously: **the authentication service can continue or recover**, and **degradation does not turn into a security bypass path**. This is an architectural, process, and people problem, not just adding more servers.
 
-Phân biệt tính sẵn sàng của toàn bộ hành trình: ứng dụng yêu cầu MFA, Identity Provider (IdP), nguồn danh tính, kho authenticator, dịch vụ phát challenge, bộ xác minh, cơ sở dữ liệu trạng thái, TOTP time source, WebAuthn verifier, nhà cung cấp SMS/push và mạng của người dùng. Một thành phần hoạt động không có nghĩa luồng đăng nhập đầu-cuối đang hoạt động.
+Distinguish availability across the entire journey: the application requiring MFA, the Identity Provider (IdP), identity source, authenticator store, challenge issuance service, verifier, state database, TOTP time source, WebAuthn verifier, SMS/push providers, and the user's network. One component being up does not mean the end-to-end sign-in flow is working.
 
-## 2. Các lớp phụ thuộc và điểm lỗi
+## 2. Dependency Layers and Failure Points
 
-Vẽ sơ đồ dependency của mỗi phương thức:
+Map the dependency graph for each method:
 
-- **TOTP:** dữ liệu secret được bảo vệ, thời gian hệ thống, chính sách lệch đồng hồ, trạng thái chống replay và phiên đăng nhập. Không phụ thuộc nhà mạng khi tạo mã trên thiết bị nhưng vẫn phụ thuộc dịch vụ xác minh.
-- **SMS/voice:** kho challenge + SMS gateway/carrier + thời gian giao mã + kênh liên lạc, có thể lỗi theo vùng hoặc bị SIM swap. Phương thức có giới hạn về phishing resistance.
-- **Push:** service phát challenge, push provider, thiết bị người dùng, callback, session binding, rate limit và xử lý MFA fatigue.
-- **FIDO2/passkey:** browser/platform authenticator, RP ID/origin, challenge server, public key store và xác minh chữ ký. Không giả định WebAuthn là offline chỉ vì không dùng SMS.
-- **SSO/federation:** IdP upstream, mapping mức bảo đảm, phiên downstream, token validation, JWKS/cache, endpoint federation.
+- **TOTP:** protected secret data, system time, clock skew policy, anti-replay state, and login session. Does not depend on the carrier network when generating codes on the device, but still depends on the verification service.
+- **SMS/voice:** challenge store + SMS gateway/carrier + delivery time + communication channel, which can fail regionally or suffer SIM swap. The method has limitations in phishing resistance.
+- **Push:** challenge issuance service, push provider, user device, callback, session binding, rate limit, and MFA fatigue handling.
+- **FIDO2/passkey:** browser/platform authenticator, RP ID/origin, challenge server, public key store, and signature verification. Do not assume WebAuthn is offline just because it does not use SMS.
+- **SSO/federation:** upstream IdP, assurance level mapping, downstream session, token validation, JWKS/cache, and federation endpoints.
 
-Mỗi điểm lỗi cần biết ảnh hưởng, phạm vi tenant/người dùng, giám sát, khả năng dự phòng và điều kiện dừng. Rủi ro split-brain giữa hai vùng có thể nghiêm trọng hơn việc một vùng tạm ngừng: nếu replay state không đồng bộ, cùng challenge có thể được chấp nhận hai lần.
+For each failure point, know its impact, tenant/user scope, monitoring, fallback capability, and stop conditions. Split-brain risk between two regions can be more severe than one region pausing temporarily: if replay state is not synchronized, the same challenge may be accepted twice.
 
-## 3. Thiết kế HA và tính nhất quán
+## 3. HA Design and Consistency
 
-Có thể dùng nhiều replica/stateless frontend, load balancer có health check, database cluster, hàng đợi bền vững, kết nối nhiều provider và vùng dự phòng. Tuy nhiên **trạng thái an ninh phải nhất quán**: challenge PENDING/CONSUMED/EXPIRED, secret rotation, revoke factor, session revocation, rate-limit counter và ngoại lệ khẩn cấp không được mỗi replica quyết định độc lập.
+You can use multiple replicas/stateless frontends, load balancers with health checks, database clusters, durable queues, multiple provider connections, and standby regions. However, **security state must be consistent**: challenge PENDING/CONSUMED/EXPIRED, secret rotation, factor revocation, session revocation, rate-limit counters, and emergency exceptions must not be decided independently by each replica.
 
-Phân biệt replication đồng bộ/bất đồng bộ, RPO và khả năng chịu mất dữ liệu. Nếu một region chưa nhận sự kiện revoke, chuyển vùng có thể làm phương tiện đã mất lại có hiệu lực. Hãy thiết kế failover chặn quyền nhạy cảm hoặc yêu cầu kiểm tra ở nguồn trạng thái mạnh hơn trong các khoảng không bảo đảm consistency.
+Distinguish synchronous/asynchronous replication, RPO, and data-loss tolerance. If a region has not received a revocation event, failing over may allow a lost authenticator to become valid again. Design failover to block sensitive privileges or require checks against a stronger source of truth during windows where consistency is not guaranteed.
 
-Bản sao secret/credential phải được mã hóa, kiểm soát khóa, phân quyền và kiểm tra khả năng phục hồi; nhiều bản sao không được tự động đồng nghĩa nhiều nơi có thể đọc plaintext secret.
+Copies of secrets/credentials must be encrypted, key-controlled, access-restricted, and tested for recoverability; multiple copies must not automatically mean multiple places can read plaintext secrets.
 
-## 4. Fail closed, degrade safely và ngoại lệ
+## 4. Fail Closed, Degrade Safely, and Exceptions
 
-**Fail closed:** nếu không chứng minh được MFA ở mức yêu cầu thì không cấp phiên hoặc quyền nhạy cảm. **Degrade safely:** nếu SMS gateway hỏng, có thể cho người dùng chọn passkey/TOTP đã đăng ký và chính sách chấp nhận, hoặc hướng dẫn quy trình hỗ trợ; không chuyển từ strong MFA xuống password-only vô điều kiện.
+**Fail closed:** if MFA cannot be proven at the required level, do not grant a session or sensitive privilege. **Degrade safely:** if the SMS gateway fails, allow users to choose a registered passkey/TOTP accepted by policy, or guide them through a support workflow; do not unconditionally downgrade from strong MFA to password-only.
 
-Phân loại ứng dụng theo rủi ro: truy cập sản xuất đặc quyền, dữ liệu nhạy cảm, hệ thống văn phòng thường và dịch vụ không tương tác. Với ứng dụng ít nhạy cảm, có thể duy trì session hiện có trong thời hạn chính sách; điều này không đồng nghĩa tạo phiên mới chưa MFA. Chính sách offline/cache assurance phải có TTL, ràng buộc chủ thể/thiết bị và điều kiện thu hồi.
+Classify applications by risk: privileged production access, sensitive data, standard office systems, and non-interactive services. For lower-sensitivity applications, existing sessions may be maintained within policy lifetime; this does not mean creating new unauthenticated-MFA sessions. Offline/cached assurance policies must have a TTL, subject/device binding, and revocation conditions.
 
-Break-glass là quy trình riêng có chủ sở hữu, approval, logging, giới hạn quyền, thời hạn, hậu kiểm, không phải một cờ “disable MFA” phổ quát.
+Break-glass is a separate process with an owner, approval, logging, privilege limits, expiration, and post-incident review—not a universal "disable MFA" flag.
 
-## 5. Bảng chiến lược dự phòng
+## 5. Redundancy Strategy Table
 
-| Sự cố | Dấu hiệu | Phương án phục hồi an toàn |
+| Incident | Symptoms | Safe Recovery Option |
 | --- | --- | --- |
-| Một replica verifier lỗi | Tăng 5xx ở một nút | Route sang replica khỏe, không mất consumed state |
-| DB challenge mất kết nối | Xác minh timeout | Chặn grant mới; khôi phục hoặc chuyển sang nguồn có tính nhất quán |
-| SMS provider 503 | Mã đến chậm/thất bại | Backoff, kênh đã đăng ký khác nếu policy cho, không bỏ MFA |
-| Push provider outage | Callback không tới | Thông báo rõ, chọn phương thức đủ bảo đảm khác |
-| Đồng hồ lệch | TOTP sai hàng loạt | Kiểm tra NTP/clock, không tăng cửa sổ tùy tiện |
-| IdP/JWKS lỗi | Token không verify được | Sử dụng cache khóa theo policy hoặc fail closed, không bỏ signature check |
-| Vùng đám mây lỗi | Nhiều phụ thuộc mất | Failover có kiểm thử replay/revoke/secret nhất quán |
-| Kho secret bị nghi lộ | Credential có nguy cơ | Điều tra, cô lập, rotate/revoke theo thứ tự đã lập kế hoạch |
+| One verifier replica fails | Elevated 5xx on one node | Route to healthy replicas without losing consumed state |
+| Challenge DB disconnected | Verification timeouts | Block new grants; restore or fail over to a consistent source |
+| SMS provider 503 | Codes delayed/failing | Backoff, another registered channel if policy allows, do not drop MFA |
+| Push provider outage | Callbacks not arriving | Clear notice, select another method with sufficient assurance |
+| Clock drift | Mass TOTP failures | Check NTP/clock; do not arbitrarily widen the window |
+| IdP/JWKS failure | Tokens cannot be verified | Use cached keys per policy or fail closed; do not skip signature checks |
+| Cloud region failure | Multiple dependencies lost | Failover with tested replay/revoke/secret consistency |
+| Secret store suspected exposed | Credentials at risk | Investigate, isolate, rotate/revoke in a planned sequence |
 
-Không coi việc đẩy lỗi sang kênh SMS là dự phòng đạt yêu cầu nếu tài khoản admin cần phishing-resistant assurance.
+Do not consider falling back to SMS acceptable redundancy if admin accounts require phishing-resistant assurance.
 
-## 6. RTO, RPO, SLO và sức chịu tải
+## 6. RTO, RPO, SLO, and Resilience
 
-Đặt mục tiêu theo đường đi và tác động: uptime của verify API, tỷ lệ xác thực thành công, p95/p99 thời gian, challenge expiration, provider delivery rate, tỷ lệ fallback, tỷ lệ người dùng bị khóa và số phiên có assurance không thỏa. SLO về bảo mật không được bị “đổi” lấy uptime: zero unauthorized grant là gate quan trọng.
+Set targets by path and impact: verify API uptime, authentication success rate, p95/p99 latency, challenge expiration, provider delivery rate, fallback rate, user lockout rate, and number of sessions with unsatisfied assurance. Security SLOs must not be "traded" for uptime: zero unauthorized grants is a critical gate.
 
-RTO là thời gian tổ chức chấp nhận để phục hồi chức năng; RPO là mức dữ liệu có thể mất khi phục hồi. Đối với dữ liệu revoke hoặc consumed, RPO lớn có thể gây rủi ro an ninh; các giá trị phải do chủ sở hữu rủi ro phê duyệt, không lấy một ngưỡng số chung áp cho mọi hệ thống.
+RTO is the time the organization accepts to restore functionality; RPO is the amount of data loss tolerable during recovery. For revocation or consumed state data, a large RPO can cause security risk; values must be approved by the risk owner, rather than applying a single generic threshold across every system.
 
-Thử nghiệm lúc cao điểm, khi provider throttle 429, network partitions, clock skew và khi các đội cùng thực hiện khôi phục. Một cụm có ba replica vẫn có thể trở thành điểm lỗi đơn nếu tất cả dùng cùng database hoặc cùng nhà cung cấp SMS.
+Test during peak load, provider 429 throttling, network partitions, clock skew, and concurrent team recovery actions. A three-replica cluster can still be a single point of failure if all replicas share the same database or the same SMS provider.
 
-## 7. Diễn tập khôi phục trong sandbox
+## 7. Sandbox Recovery Drills
 
-Tạo test tenant, account, phương tiện giả và challenge mới; chụp snapshot của phiên bản policy và cơ sở dữ liệu test. Diễn tập:
+Create a test tenant, accounts, dummy authenticators, and fresh challenges; take a snapshot of the policy version and test database. Drill:
 
-1. Baseline xác minh MFA hợp lệ, chứng minh audit và session binding.
-2. Cắt kết nối một replica; route lại mà không mất thông tin challenge.
-3. Tạo 20 request song song dùng một OTP trong lúc failover; chứng minh chỉ một lần consumed thành công.
-4. Revoke factor rồi mô phỏng region dự phòng chưa đồng bộ; chứng minh không dùng được factor đã revoke.
-5. Cho provider trả timeout/503; xác minh UI phản hồi và không cấp phiên.
-6. Phục hồi provider; callback đến muộn không hồi sinh challenge đã expired.
-7. Xác minh dashboard, cảnh báo, runbook, quyền quyết định và thời điểm phục hồi.
+1. Baseline valid MFA verification, proving audit and session binding.
+2. Disconnect one replica; reroute without losing challenge state.
+3. Send 20 concurrent requests using one OTP during failover; prove only one consumed attempt succeeds.
+4. Revoke a factor then simulate an unsynchronized standby region; prove the revoked factor cannot be used.
+5. Have the provider return timeout/503; verify the UI responds and does not grant a session.
+6. Recover the provider; late callbacks do not resurrect expired challenges.
+7. Verify dashboards, alerts, runbooks, decision authority, and recovery time.
 
-Không tiến hành fault injection trực tiếp lên provider hoặc tenant sản xuất khi chưa có ủy quyền và kế hoạch dừng.
+Do not perform fault injection directly against production providers or tenants without authorization and a stop plan.
 
-## 8. Runbook ứng phó sự cố
+## 8. Incident Response Runbook
 
-**Phát hiện:** xác định triệu chứng, phạm vi tenant/vùng/phương thức, mức ảnh hưởng và tài nguyên nhạy cảm. **Khoanh vùng:** chặn các thao tác gây thêm rủi ro, bảo vệ session và secret, xác định nguồn trạng thái chuẩn. **Giảm thiểu:** route traffic hoặc dùng phương thức dự phòng đủ assurance, không cấp ngoại lệ tràn lan. **Khôi phục:** kiểm tra revoked/consumed state, clock, policy, token issuer, thông báo còn tồn. **Hậu kiểm:** xác định lỗi thiết kế, cải tiến capacity, test, alert, owner.
+**Detection:** identify symptoms, affected tenant/region/method scope, impact level, and sensitive resources. **Containment:** block actions that introduce further risk, protect sessions and secrets, and establish the authoritative state source. **Mitigation:** route traffic or use an approved fallback method with sufficient assurance; do not grant blanket exceptions. **Recovery:** verify revoked/consumed state, clocks, policy, token issuer, and remaining notifications. **Post-incident review:** identify design flaws and improve capacity, tests, alerts, and ownership.
 
-Tình huống quyết định cần ghi: ai được bật failover; điều kiện cho phép; khi nào phải rollback; mọi exception có hết hạn không; ai kiểm tra số phiên được cấp trong lúc outage? Khi kích hoạt break-glass, quyền, TTL và audit phải được thực thi, không chỉ ghi trong tài liệu.
+Decision criteria to record: who is authorized to trigger failover; enabling conditions; when to roll back; whether all exceptions expire; and who reviews sessions granted during the outage. When break-glass is activated, privileges, TTL, and auditing must be enforced, not merely documented.
 
-## 9. Bằng chứng và kiểm thử chấp nhận
+## 9. Evidence and Acceptance Testing
 
-| ID | Bài thử | Kết quả mong đợi |
+| ID | Test Case | Expected Result |
 | --- | --- | --- |
-| H01 | Fail một replica | Verify tiếp tục, cùng challenge không double-grant |
-| H02 | DB mất kết nối | Không cấp phiên chưa verify |
-| H03 | Provider gửi callback trùng sau hồi phục | Idempotent, không tạo grant mới |
-| H04 | Revoke factor trước failover | Region mới không chấp nhận factor cũ |
-| H05 | Session cũ khi policy tăng | Không vượt step-up do cache |
-| H06 | Outage toàn bộ kênh yếu | Có thông báo/luồng dự phòng được phê duyệt, không bypass |
-| H07 | Break-glass trong lab | Có approval, TTL, scope và audit |
-| H08 | Khôi phục hoàn tất | Alert hạ, queue sạch theo policy, không mất audit |
+| H01 | One replica fails | Verification continues; same challenge does not double-grant |
+| H02 | DB disconnected | Unverified sessions are not granted |
+| H03 | Provider sends duplicate callback after recovery | Idempotent; does not create a new grant |
+| H04 | Revoke factor before failover | New region does not accept old factor |
+| H05 | Existing session when policy increases | Does not bypass step-up via cache |
+| H06 | Outage of all weak channels | Approved fallback notice/flow exists; no bypass |
+| H07 | Break-glass in lab | Has approval, TTL, scope, and audit |
+| H08 | Recovery completed | Alerts clear, queues drain per policy, no audit loss |
 
-Ghi timeline theo đồng hồ đồng bộ, correlation ID, policy version, trạng thái challenge và log đã khử secret. Không đưa OTP, TOTP seed, token hoặc recovery code vào báo cáo.
+Record the timeline against synchronized clocks, correlation IDs, policy versions, challenge states, and secret-scrubbed logs. Do not include OTPs, TOTP seeds, tokens, or recovery codes in reports.
 
-## 10. Bài tập
+## 10. Exercises
 
-1. Vẽ dependency graph cho MFA dùng TOTP, passkey, SMS và SSO; xác định ít nhất năm điểm lỗi chung.
-2. Chọn cơ chế failover DB challenge và giải thích cách bảo toàn trạng thái consumed/revoked.
-3. So sánh ba lựa chọn khi provider outage: fallback đủ assurance, tạm dừng grant mới, break-glass có kiểm soát.
-4. Thiết kế dashboard SLO kết hợp khả dụng và an ninh, nêu sai lầm nếu chỉ đo HTTP 200.
-5. Viết bài kiểm thử outage và phục hồi có bằng chứng không cấp phiên sai.
+1. Draw a dependency graph for MFA using TOTP, passkey, SMS, and SSO; identify at least five common failure points.
+2. Choose a challenge DB failover mechanism and explain how to preserve consumed/revoked state.
+3. Compare three options during a provider outage: sufficient-assurance fallback, pausing new grants, and controlled break-glass.
+4. Design an SLO dashboard combining availability and security, noting the mistake of measuring only HTTP 200.
+5. Write an outage and recovery test case with evidence showing no improper sessions are granted.
 
-**Kết luận:** dịch vụ MFA sẵn sàng là hệ thống có đường xác thực và khôi phục đáng tin cậy; không phải hệ thống luôn cho phép đăng nhập bất chấp trạng thái yếu tố xác thực.
+**Conclusion:** an available MFA service is a system with reliable authentication and recovery paths—not a system that always allows login regardless of authenticator state.

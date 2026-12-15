@@ -1,140 +1,140 @@
-# Yêu cầu kiểm tra dữ liệu đầu vào — Input validation requirement
+# Input Validation Requirements — Input validation requirement
 
-## 1. Từ “kiểm tra đầu vào” đến một yêu cầu bảo mật có thể kiểm chứng
+## 1. From "input checking" to a verifiable security requirement
 
-Một hệ thống nhận dữ liệu hợp lệ về mặt cú pháp vẫn có thể thực hiện thao tác sai. Chẳng hạn, JSON chứa số lượng mua hàng là -3 có thể được đọc thành công, nhưng không được phép tạo đơn. Ngược lại, một ghi chú có dấu nháy đơn có thể hoàn toàn hợp lệ; chặn ký tự đó không chứng minh hệ thống đã chống được SQL injection.
+A system that receives syntactically valid data can still perform an invalid operation. For example, JSON containing a purchase quantity of `-3` may be parsed successfully, yet must not be allowed to create an order. Conversely, a note containing a single quote can be completely valid; blocking that character does not prove the system is protected against SQL injection.
 
-**Yêu cầu kiểm tra dữ liệu đầu vào** mô tả chính xác dữ liệu nào được chấp nhận tại một ranh giới tin cậy, cách xác định tính hợp lệ và hành vi của hệ thống khi dữ liệu không đáp ứng hợp đồng. Đầu ra cần thiết là điều kiện mà lập trình viên có thể triển khai, người kiểm thử có thể quan sát và người sở hữu rủi ro có thể nghiệm thu.
+An **input validation requirement** precisely describes which data is accepted at a trust boundary, how validity is determined, and how the system behaves when data fails to meet the contract. The necessary output is a condition that developers can implement, testers can observe, and risk owners can sign off on.
 
-Trong thiết kế yêu cầu bảo mật, câu “mọi input phải an toàn” quá mơ hồ. Nó chưa trả lời được input nào, an toàn cho thao tác nào, giới hạn bao nhiêu và từ chối bằng cách nào.
+In security requirements design, the statement "all input must be safe" is too vague. It fails to answer which input, safe for which operation, within what limits, and how it is rejected.
 
-So sánh:
+Compare:
 
-> Yêu cầu mơ hồ: Hệ thống phải validate số lượng.
+> Vague requirement: The system must validate the quantity.
 
-> Yêu cầu có thể kiểm chứng: Tại API tạo đơn, máy chủ phải yêu cầu `quantity` là một số nguyên từ 1 đến 100, kể cả hai đầu. Thiếu trường, giá trị null, chuỗi, số thập phân hoặc giá trị ngoài khoảng phải bị từ chối trước khi tạo đơn, giữ hàng hay phát sự kiện nghiệp vụ.
+> Verifiable requirement: At the order creation API, the server must require `quantity` to be an integer from 1 to 100, inclusive. Missing fields, null values, strings, decimals, or out-of-range values must be rejected before creating an order, reserving inventory, or emitting business events.
 
-Câu thứ hai liên kết được bốn thành phần: **điểm kiểm tra → miền giá trị hợp lệ → hành vi thất bại → bằng chứng quan sát**. Đây là trọng tâm của bài học: chuyển rủi ro liên quan đến dữ liệu thành yêu cầu cụ thể, đo được và gắn với kiến trúc xử lý.
+The second sentence links four components: **checkpoint → valid domain → failure behavior → observable evidence**. This is the core of this lesson: turning data-related risks into concrete, measurable requirements tied to the processing architecture.
 
-Các endpoint, mã yêu cầu, thông số và mã lỗi dưới đây là **thiết kế minh họa cho một dịch vụ đặt hàng**, không phải giới hạn mặc định của một tiêu chuẩn bảo mật.
+The endpoints, requirement IDs, parameters, and error codes below are an **illustrative design for an ordering service**, not default limits mandated by a security standard.
 
-## 2. Xác định dữ liệu và ranh giới cần kiểm soát
+## 2. Identifying data and boundaries to control
 
-Trước khi viết quy tắc cho từng trường, phải biết dữ liệu đi vào đâu và ai có thể thay đổi nó. “Dữ liệu nội bộ” không đủ để kết luận dữ liệu đáng tin: một message có thể được tạo từ request bên ngoài, hoặc một bản ghi cũ có thể được nhập trước khi quy tắc hiện hành tồn tại.
+Before writing rules for each field, you must know where data enters and who can modify it. "Internal data" is not enough to conclude data is trustworthy: a message might have been constructed from an external request, or a legacy record might have been imported before the current rules existed.
 
-Trong ví dụ đặt hàng, những đường vào cần được nhận diện gồm:
+In the ordering example, the entry paths to identify include:
 
-| Đường vào | Dữ liệu tiêu biểu | Câu hỏi cần trả lời trong đặc tả |
+| Entry path | Typical data | Questions to answer in the specification |
 | --- | --- | --- |
-| HTTP body | Mã sản phẩm, số lượng, ghi chú | Đúng kiểu nào, trường nào bắt buộc, có nhận trường dư không? |
-| Path và query | Mã đơn, bộ lọc, số trang | Có cho phép lặp tham số, giá trị âm hoặc khoảng quá lớn không? |
-| Header do client gửi | Mã theo dõi từ client, lựa chọn phiên bản | Header nào được dùng, giới hạn bao nhiêu, có phải dữ liệu định danh đáng tin không? |
-| Message từ hệ thống khác | Yêu cầu nhập đơn từ đối tác | Schema phiên bản nào, xử lý message không hợp lệ ra sao? |
-| File nhập lô | Các dòng đơn hàng | Giới hạn cả file và mỗi dòng, xử lý lỗi từng phần như thế nào? |
+| HTTP body | Product ID, quantity, delivery note | Which exact types, which fields are required, are extra fields accepted? |
+| Path and query | Order ID, filters, page number | Are duplicate parameters, negative values, or oversized ranges allowed? |
+| Client-sent headers | Client tracking ID, version selection | Which headers are used, what are their limits, are they trusted identity data? |
+| Messages from other systems | Partner order import requests | Which schema version applies, how are invalid messages handled? |
+| Batch import files | Order line items | Limits on both the whole file and each line, how are partial errors handled? |
 
-Bảng này không có nghĩa mọi đường vào dùng chung một validator. Request HTTP có thể trả phản hồi ngay; message không hợp lệ cần một chính sách xác nhận, cách ly hoặc xử lý lỗi phù hợp với broker. Yêu cầu phải gắn với đường đi thực tế, không chỉ nêu một hàm tiện ích chung.
+This table does not mean every entry path shares a single validator. An HTTP request can return a response immediately; an invalid message requires an acknowledgment, quarantine, or error-handling policy appropriate to the broker. Requirements must be tied to the actual path, rather than just citing a generic utility function.
 
-Đối với một request đặt hàng, có thể mô tả chuỗi xử lý như sau:
+For an order request, the processing sequence can be described as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận request] --> B[Giới hạn kích thước và định dạng]
-    B --> C[Giải mã và parse theo hợp đồng]
-    C --> D[Kiểm tra cấu trúc và giá trị]
-    D --> E[Phân quyền và kiểm tra trạng thái nghiệp vụ]
-    E --> F[Ghi thay đổi có bảo vệ tính nhất quán]
-    B -->|Không đạt| R[Từ chối có kiểm soát]
-    C -->|Không đạt| R
-    D -->|Không đạt| R
-    E -->|Không đạt| R
+    A[Receive request] --> B[Enforce size and format limits]
+    B --> C[Decode and parse per contract]
+    C --> D[Validate structure and values]
+    D --> E[Authorize and check business state]
+    E --> F[Persist changes with consistency protection]
+    B -->|Fail| R[Controlled rejection]
+    C -->|Fail| R
+    D -->|Fail| R
+    E -->|Fail| R
 ~~~
 
-Sơ đồ mô tả thứ tự xử lý **payload đặt hàng**. Xác thực kết nối, xác thực người gọi, kiểm soát lưu lượng và kiểm tra header có thể diễn ra sớm hơn hoặc đan xen theo kiến trúc. Không nên hiểu sơ đồ là yêu cầu phải parse toàn bộ nội dung trước mọi kiểm soát danh tính.
+The diagram illustrates the processing order for the **order payload**. Connection authentication, caller authentication, rate limiting, and header checks may occur earlier or interleave depending on the architecture. The diagram should not be interpreted as requiring the entire body to be parsed before any identity controls.
 
-## 3. Các loại điều kiện thường cần đặc tả
+## 3. Types of conditions commonly needing specification
 
-Để tránh dùng một từ “validate” cho nhiều mục đích khác nhau, hãy tách điều kiện theo câu hỏi mà chúng giải quyết:
+To avoid using the single word "validate" for different purposes, separate conditions by the question they answer:
 
-| Loại điều kiện | Câu hỏi | Ví dụ trong dịch vụ đặt hàng |
+| Condition type | Question | Example in the ordering service |
 | --- | --- | --- |
-| Cấu trúc | Payload có đúng hình dạng được hỗ trợ không? | Root phải là object, không có trường ngoài hợp đồng |
-| Kiểu và cú pháp | Dữ liệu có được biểu diễn đúng định dạng không? | `quantity` phải là token số nguyên, không nhận chuỗi `"2"` |
-| Miền giá trị | Giá trị có thuộc tập cho phép không? | `quantity` thuộc [1, 100] |
-| Quan hệ giữa các trường | Các giá trị có nhất quán với nhau không? | Nếu hỗ trợ khoảng ngày, ngày kết thúc không trước ngày bắt đầu |
-| Trạng thái nghiệp vụ | Thao tác có phù hợp với trạng thái hiện tại không? | Sản phẩm còn được bán tại thời điểm tạo đơn |
-| Quyền truy cập | Người gọi có được thực hiện thao tác trên đối tượng không? | Người gọi được đặt sản phẩm thuộc danh mục của tenant hiện tại |
-| Giới hạn tài nguyên | Một đầu vào có buộc hệ thống dùng quá nhiều tài nguyên không? | Body và độ sâu parse đều có giới hạn |
+| Structure | Does the payload have the supported shape? | Root must be an object, with no fields outside the contract |
+| Type and syntax | Is the data represented in the right format? | `quantity` must be an integer JSON token, not string `"2"` |
+| Value domain | Does the value belong to the allowed set? | `quantity` is in `[1, 100]` |
+| Cross-field relationship | Are values consistent with one another? | If a date range is supported, end date is not before start date |
+| Business state | Is the operation valid for the current state? | The product is still available for sale when creating the order |
+| Access control | Is the caller allowed to act on the object? | The caller may order products in the current tenant's catalog |
+| Resource limits | Can an input force excessive resource consumption? | Both body size and parse depth have bounds |
 
-OWASP phân biệt kiểm tra cú pháp với kiểm tra ngữ nghĩa và khuyến nghị xác định miền đầu vào được chấp nhận. Kiểm tra định danh hợp lệ không thay thế kiểm tra quyền truy cập. [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
+OWASP distinguishes syntactic validation from semantic validation and recommends defining the accepted input domain. Validating identifier format does not replace access control checks. [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
 
-Một yêu cầu có thể tham chiếu nhiều loại điều kiện, nhưng từng điều kiện nên có tiêu chí riêng. Ví dụ “mã sản phẩm hợp lệ” có ít nhất ba nghĩa khác nhau:
+A requirement may reference multiple condition types, yet each condition should have its own criteria. For instance, "valid product ID" has at least three distinct meanings:
 
-- Chuỗi tuân theo định dạng mã.
-- Mã trỏ tới sản phẩm tồn tại và đang được bán.
-- Người gọi được phép đặt sản phẩm đó trong ngữ cảnh hiện tại.
+- The string matches the ID format.
+- The ID points to an existing product currently for sale.
+- The caller is permitted to order that product in the current context.
 
-Nếu cả ba đều trả cùng một thông báo bên ngoài để hạn chế tiết lộ thông tin, hệ thống vẫn cần phân biệt nguyên nhân nội bộ theo chính sách logging. Phản hồi giống nhau không có nghĩa ba phép kiểm tra là một.
+Even if all three return the same external message to limit information disclosure, the system still needs to distinguish the internal root cause according to the logging policy. Returning the same response does not mean the three checks are the same check.
 
-## 4. Cấu trúc của một yêu cầu đủ rõ
+## 4. Structure of a sufficiently clear requirement
 
-Một đặc tả hữu ích cần ghi được cả điều kiện chấp nhận và hậu quả khi không đạt. Có thể dùng mẫu:
+A useful specification should record both acceptance conditions and failure consequences. A template such as the following can be used:
 
 ~~~text
 ID:
-Rủi ro được xử lý:
-Phạm vi và điểm thực thi:
-Nguồn đầu vào:
-Điều kiện chấp nhận:
-Quy tắc biểu diễn/chuẩn hóa:
-Hành vi khi không đạt:
-Tác dụng phụ không được phép xảy ra:
-Bằng chứng nghiệm thu:
-Chủ sở hữu:
+Risk addressed:
+Scope and enforcement point:
+Input source:
+Acceptance criteria:
+Representation/normalization rules:
+Failure behavior:
+Prohibited side effects:
+Acceptance evidence:
+Owner:
 ~~~
 
-Không phải mọi dự án đều cần một biểu mẫu dài cho mỗi trường. Với nhiều trường cùng endpoint, một bảng hợp đồng có thể chứa miền dữ liệu; các yêu cầu chung mô tả cách parse, lỗi và giới hạn tài nguyên. Điều quan trọng là người triển khai không phải tự đoán các quyết định có ảnh hưởng đến bảo mật.
+Not every project needs a lengthy form for every field. When multiple fields share an endpoint, a contract table can capture data domains; general requirements describe parsing, errors, and resource limits. What matters is that implementers do not have to guess decisions that affect security.
 
-Các chi tiết hay bị bỏ sót gồm:
+Frequently missed details include:
 
-**Thiếu, null và rỗng.** Không gửi `deliveryNote`, gửi `null` và gửi `""` là ba trạng thái khác nhau của dữ liệu. Dự án phải quyết định có hợp nhất chúng hay giữ nguyên ý nghĩa.
+**Missing, null, and empty.** Omitting `deliveryNote`, sending `null`, and sending `""` are three different data states. The project must decide whether to unify them or preserve their distinct meanings.
 
-**Đơn vị của giới hạn.** “Tối đa 500 ký tự” chưa nói đang đếm byte UTF-8, đơn vị UTF-16, Unicode code point hay ký tự hiển thị. Chọn đơn vị khác nhau có thể làm frontend, backend và database bất đồng.
+**Units of limits.** "Maximum 500 characters" does not specify whether it counts UTF-8 bytes, UTF-16 code units, Unicode code points, or visible characters. Choosing different units can cause frontend, backend, and database to disagree.
 
-**Khoảng và tính bao hàm.** Viết rõ [1, 100] thay vì “từ 1 đến 100” nếu nhóm có nguy cơ hiểu khác nhau về hai đầu mút.
+**Ranges and inclusivity.** Write `[1, 100]` explicitly instead of "from 1 to 100" if the team risks interpreting the endpoints differently.
 
-**Ép kiểu.** Nếu client gửi `"2"` hoặc `2.0`, máy chủ có tự đổi thành số nguyên không? Việc DTO cuối cùng chứa một `Integer` không chứng minh đầu vào gốc đã tuân đúng hợp đồng.
+**Type coercion.** If a client sends `"2"` or `2.0`, does the server automatically convert it to an integer? Having an `Integer` in the final DTO does not prove the original input complied with the contract.
 
-**Trường không được nhận.** Cần quyết định rõ cách xử lý `price`, `approved` hoặc `tenantId` nếu chúng không thuộc request công khai. Việc không hiển thị chúng trên form không ngăn client tự gửi.
+**Disallowed fields.** Decide explicitly how to handle `price`, `approved`, or `tenantId` when they do not belong in a public request. Hiding them from the UI form does not stop a client from sending them.
 
-**Thời điểm kiểm tra.** Một điều kiện phải đúng trước khi ghi dữ liệu hoặc trước khi phát message nào? Nếu chỉ viết “trước xử lý”, người triển khai có thể kiểm tra sau khi tác dụng phụ đã xảy ra.
+**Timing of checks.** Must a condition hold before writing data or before emitting any message? Writing only "before processing" allows implementers to validate after side effects have already occurred.
 
-## 5. Hợp đồng minh họa cho API tạo đơn
+## 5. Illustrative contract for the order creation API
 
-Giả sử dịch vụ cung cấp `POST /orders`, nhận JSON để đặt một loại sản phẩm trong mỗi đơn. Giá bán và tenant thực thi do máy chủ xác định từ ngữ cảnh được tin cậy. Client không được đặt các giá trị đó trong body.
+Suppose the service exposes `POST /orders`, accepting JSON to order one product type per order. Sale price and execution tenant are determined by the server from trusted context. Clients must not set those values in the body.
 
-### 5.1. Hợp đồng trường
+### 5.1. Field contract
 
-| Trường | Bắt buộc | Hợp đồng chấp nhận |
+| Field | Required | Acceptance contract |
 | --- | --- | --- |
-| `productId` | Có | String ASCII dài 1–64; khớp toàn bộ `[A-Za-z0-9][A-Za-z0-9_-]{0,63}` |
-| `quantity` | Có | Token số JSON có dạng số nguyên không có phần thập phân hoặc số mũ; giá trị từ 1 đến 100 |
-| `deliveryNote` | Không | Nếu có phải là string; sau NFC dài tối đa 500 Unicode code point và 2.000 byte UTF-8; string rỗng được chấp nhận |
-| Trường khác | Không được nhận | Bất kỳ tên trường nào ngoài ba tên trên đều làm request bị từ chối |
+| `productId` | Yes | ASCII string, length 1–64; full match against `[A-Za-z0-9][A-Za-z0-9_-]{0,63}` |
+| `quantity` | Yes | JSON number token in integer form without decimal fraction or exponent; value from 1 to 100 |
+| `deliveryNote` | No | If present, must be a string; after NFC, at most 500 Unicode code points and 2,000 UTF-8 bytes; empty string accepted |
+| Other fields | Not accepted | Any field name outside the three above causes the request to be rejected |
 
-Quy tắc bổ sung cho hợp đồng này:
+Additional rules for this contract:
 
-1. Tên trường phân biệt hoa thường: `productId` khác `ProductId`.
-2. Không tự trim, đổi hoa/thường hoặc URL-decode `productId`.
-3. `quantity` không nhận string, boolean, null, array hoặc object; `2.0` và `2e0` cũng bị từ chối theo chính sách biểu diễn của endpoint này.
-4. `deliveryNote` thiếu có nghĩa “không có ghi chú”; `null` không được nhận.
-5. Ghi chú cho phép tiếng Việt, dấu câu và emoji; không cho phép code point điều khiển thuộc nhóm Cc, ngoại trừ tab U+0009 và xuống dòng U+000A.
-6. Không nhận surrogate đơn lẻ trong chuỗi Unicode sau giải mã. Bộ giải mã và parser phải thực hiện điều kiện này trước validator trường.
-7. Không chấp nhận tên trường JSON lặp lại, kể cả khi hai lần xuất hiện có cùng giá trị.
-8. Đối tượng root phải là object. Không nhận array hoặc giá trị scalar thay thế.
+1. Field names are case-sensitive: `productId` differs from `ProductId`.
+2. Do not auto-trim, change case, or URL-decode `productId`.
+3. `quantity` rejects string, boolean, null, array, or object; `2.0` and `2e0` are also rejected under this endpoint's representation policy.
+4. Omitting `deliveryNote` means "no note"; `null` is not accepted.
+5. Notes allow Vietnamese text, punctuation, and emoji; control code points in category Cc are disallowed, except tab U+0009 and newline U+000A.
+6. Reject lone surrogates in Unicode strings after decoding. The decoder and parser must enforce this before field validators run.
+7. Reject duplicate JSON field names, even when both occurrences have the same value.
+8. Root must be a JSON object. Do not accept an array or scalar value instead.
 
-Từ “token số nguyên” ở đây là chính sách riêng của API, chặt hơn việc chỉ hỏi giá trị toán học có phải số nguyên hay không. Nó đòi hỏi tầng đọc JSON còn quan sát được dạng token; một mapper tự chuyển `2.0` thành `2` có thể làm mất bằng chứng cần kiểm tra.
+The phrase "integer token" here is an API-specific policy, stricter than asking whether the mathematical value is an integer. It requires the JSON reading layer to still observe the token form; a mapper that silently turns `2.0` into `2` can erase the evidence needed for the check.
 
-Ví dụ được chấp nhận về cấu trúc và giá trị:
+Example accepted for structure and values:
 
 ~~~json
 {
@@ -144,7 +144,7 @@ Ví dụ được chấp nhận về cấu trúc và giá trị:
 }
 ~~~
 
-Ví dụ phải bị từ chối:
+Example that must be rejected:
 
 ~~~json
 {
@@ -155,83 +155,83 @@ Ví dụ phải bị từ chối:
 }
 ~~~
 
-Payload thứ hai vi phạm đồng thời kiểu của `quantity` và tập tên trường cho phép. Đặc tả lỗi phải quyết định có trả một lỗi hay một tập lỗi giới hạn; không để số lỗi phản hồi tăng không giới hạn theo payload.
+The second payload violates both the type of `quantity` and the allowed set of field names. The error specification must decide whether to return one error or a bounded list of errors; do not let the number of returned errors grow unbounded with the payload.
 
-### 5.2. Giới hạn ở cấp request
+### 5.2. Request-level limits
 
-Trong ví dụ này, nhóm thiết kế chọn:
+In this example, the design team chooses:
 
-| Thuộc tính | Giới hạn minh họa |
+| Attribute | Illustrative limit |
 | --- | --- |
-| Media type | Chỉ nhận `application/json` theo hợp đồng endpoint |
-| Encoding | UTF-8 hợp lệ; không tự thay byte sai bằng ký tự thay thế |
-| Content encoding | Không hỗ trợ body nén ở endpoint này; từ chối content encoding ngoài chính sách |
-| Kích thước body | Tối đa 8.192 byte payload trước parse, bao gồm whitespace JSON |
-| Độ sâu JSON | Tối đa 4 container lồng nhau; container root được tính là mức 1 |
-| Số lỗi trường trong phản hồi | Tối đa 3 mục |
-| Trường JSON lặp | Từ chối trước khi ánh xạ sang object nghiệp vụ |
+| Media type | Accept `application/json` only per endpoint contract |
+| Encoding | Valid UTF-8; do not silently replace malformed bytes with a replacement character |
+| Content encoding | Compressed bodies are not supported on this endpoint; reject content encodings outside policy |
+| Body size | Maximum 8,192 payload bytes before parsing, including JSON whitespace |
+| JSON depth | Maximum 4 nested containers; root container counts as level 1 |
+| Field errors in response | Maximum 3 entries |
+| Duplicate JSON fields | Reject before mapping to a business object |
 
-Giới hạn body phải được áp dụng bằng lượng dữ liệu thực tế đã đọc, không chỉ tin giá trị `Content-Length`. Hệ thống cũng cần áp dụng chính sách tương ứng khi request được truyền theo cơ chế không biết trước toàn bộ chiều dài.
+Body size limits must be enforced based on the actual amount of data read, not merely by trusting `Content-Length`. The system also needs a corresponding policy when the request is streamed without a known total length upfront.
 
-Các con số này phải được lựa chọn lại nếu API đổi thành đơn nhiều dòng hoặc nhận dữ liệu phong phú hơn. “Có giới hạn” chưa đủ; giới hạn phải phù hợp với tải hợp lệ và được đặt tại thành phần thực sự đọc hoặc cấp phát dữ liệu.
+These numbers must be revisited if the API changes to multi-line orders or richer data. "Having a limit" is not enough; limits must fit valid traffic and be placed on the component that actually reads or allocates the data.
 
-RFC 8259 cho phép implementation đặt giới hạn về kích thước, độ sâu và phạm vi số. RFC cũng mô tả khác biệt giữa các implementation khi object có tên thành viên lặp. Vì vậy, không nên mặc định mọi parser hoặc gateway sẽ tự có cùng hành vi. [RFC 8259, mục 4 và 9](https://www.rfc-editor.org/rfc/rfc8259.html).
+RFC 8259 allows implementations to set limits on size, depth, and numeric range. The RFC also notes differences between implementations when an object contains duplicate member names. Therefore, do not assume every parser or gateway naturally behaves the same way. [RFC 8259, Sections 4 and 9](https://www.rfc-editor.org/rfc/rfc8259.html).
 
-## 6. Bộ yêu cầu bảo mật và truy vết rủi ro
+## 6. Security requirement set and risk traceability
 
-Có thể chuyển hợp đồng thành các yêu cầu độc lập để phân công và nghiệm thu:
+The contract can be translated into independent requirements for assignment and sign-off:
 
-| ID minh họa | Rủi ro | Yêu cầu | Bằng chứng cần có |
+| Illustrative ID | Risk | Requirement | Required evidence |
 | --- | --- | --- | --- |
-| IV-001 | Đọc body quá lớn hoặc parse quá sâu | Áp dụng giới hạn body và độ sâu trước khi xử lý nghiệp vụ | Request vượt biên bị từ chối; không tạo đơn |
-| IV-002 | Ép kiểu làm nhận dữ liệu ngoài hợp đồng | Từ chối kiểu và dạng biểu diễn không được hỗ trợ | `"2"`, `2.0`, `2e0` không đi tới tạo đơn |
-| IV-003 | Nhận trường điều khiển do client chèn | Chỉ ánh xạ ba trường công khai; trường dư làm thất bại toàn request | Chèn `price`, `approved` hoặc `tenantId` đều thất bại |
-| IV-004 | Hai tầng hiểu khác giá trị cùng một trường | Từ chối tên trường lặp ngay tại parser | Payload chứa hai `quantity` không tạo object đầu vào hợp lệ |
-| IV-005 | Các tầng kiểm tra và lưu khác biểu diễn | Thực hiện chính sách biểu diễn nhất quán cho từng trường | Ghi chú lưu và kiểm tra theo cùng dạng NFC |
-| IV-006 | Giá trị ngoài miền gây thao tác sai | Chỉ nhận `quantity` trong [1, 100] | Các ca 0, 1, 100, 101 có kết quả đúng hợp đồng |
-| IV-007 | Yêu cầu sai vẫn gây thay đổi một phần | Request bị từ chối không tạo đơn, giữ hàng hoặc phát sự kiện tạo đơn | Kiểm tra kho dữ liệu và sự kiện cho correlation ID tương ứng |
-| IV-008 | Phản hồi lỗi hoặc log tiết lộ dữ liệu | Trả mã lỗi giới hạn; không phản chiếu toàn bộ body hoặc ghi chú | Response và log không chứa payload, token hay stack trace |
+| IV-001 | Oversized body read or overly deep parse | Enforce body size and depth limits before business processing | Out-of-bounds requests are rejected; no order is created |
+| IV-002 | Type coercion admits out-of-contract data | Reject unsupported types and representations | `"2"`, `2.0`, `2e0` never reach order creation |
+| IV-003 | Client-injected control fields accepted | Map only the three public fields; extra fields fail the entire request | Injecting `price`, `approved`, or `tenantId` all fail |
+| IV-004 | Two layers interpret the same field differently | Reject duplicate field names right at the parser | Payloads with two `quantity` fields do not produce a valid input object |
+| IV-005 | Validation and storage use different representations | Enforce a consistent representation policy per field | Notes are stored and checked in the same NFC form |
+| IV-006 | Out-of-domain values trigger invalid actions | Accept `quantity` only in `[1, 100]` | Cases 0, 1, 100, 101 match the contract |
+| IV-007 | Invalid requests still cause partial state changes | Rejected requests create no orders, inventory holds, or order-created events | Inspect data store and events for the corresponding correlation ID |
+| IV-008 | Error responses or logs leak data | Return bounded error codes; do not echo full body or note | Responses and logs contain no payloads, tokens, or stack traces |
 
-Bảng trên chỉ là tập yêu cầu **input validation** của ví dụ. Tính đúng đắn toàn hệ thống còn phụ thuộc các yêu cầu riêng về xác thực, phân quyền, xử lý đồng thời, audit và khôi phục.
+The table above covers only the **input validation** requirements of the example. Overall system correctness also depends on separate requirements for authentication, authorization, concurrency control, auditing, and recovery.
 
-Chẳng hạn, nếu số lượng còn trong kho là 2, hai request hợp lệ cùng đặt 2 đơn vị có thể gây vượt tồn nếu kiểm tra và cập nhật không được bảo vệ đúng. Đó không phải lỗi mà việc kiểm tra `quantity <= 100` có thể tự giải quyết.
+For instance, if inventory stock is 2, two valid requests each ordering 2 units can cause overselling if the check and update are not properly protected. That is not a flaw that checking `quantity <= 100` can solve on its own.
 
-Vì vậy, yêu cầu “chỉ tạo đơn khi đủ hàng” cần một cơ chế bảo đảm tính nhất quán khi cập nhật trạng thái, thay vì chỉ đọc tồn kho một lần tại bước validation. Có thể tham chiếu yêu cầu quản lý tồn kho từ IV-007 nhưng không gộp mọi vấn đề thành một validator.
+Thus, the requirement "only create an order when stock is sufficient" requires a consistency-preserving state-update mechanism rather than reading stock once during validation. The IV-007 inventory management requirement can cross-reference it without collapsing everything into a single validator.
 
-## 7. Biểu diễn, chuẩn hóa và ý nghĩa dữ liệu
+## 7. Representation, normalization, and data semantics
 
-Trong hợp đồng minh họa, `productId` là định danh ASCII do hệ thống cấp. Nhóm chọn từ chối khoảng trắng và ký tự ngoài tập, thay vì sửa chúng. Nếu nhận `" BOOK_101"` rồi tự trim, API đã chấp nhận một biểu diễn mà hợp đồng nói là không hợp lệ.
+In the illustrative contract, `productId` is a system-issued ASCII identifier. The team chooses to reject whitespace and out-of-set characters rather than fixing them. If `" BOOK_101"` were accepted and auto-trimmed, the API would admit a representation that the contract declares invalid.
 
-Với `deliveryNote`, nhóm chọn NFC trước khi kiểm tra giới hạn và lưu. Mục đích của lựa chọn này là tạo một biểu diễn ổn định cho nội dung văn bản trong ví dụ; nó không biến nội dung thành chuỗi “an toàn trong mọi ngữ cảnh”.
+For `deliveryNote`, the team chooses NFC normalization before checking limits and storing. The goal of this choice is a stable representation for text content in the example; it does not make the content "safe in every context."
 
-Thứ tự cho trường ghi chú được quy định cụ thể:
+The order of operations for the note field is explicitly specified:
 
 ~~~text
-Byte UTF-8 hợp lệ
-    → JSON parser tạo chuỗi Unicode hợp lệ
-    → chuẩn hóa NFC
-    → kiểm tra code point, số byte và ký tự điều khiển
-    → lưu đúng chuỗi đã kiểm tra
+Valid UTF-8 bytes
+    → JSON parser produces a valid Unicode string
+    → NFC normalization
+    → check code points, byte count, and control characters
+    → store the exact validated string
 ~~~
 
-Giới hạn body vẫn phải có trước các bước này. Một giới hạn đặt sau chuẩn hóa không ngăn việc đọc một body đầu vào quá lớn.
+Body size limits must still precede these steps. A limit placed after normalization does not prevent reading an oversized input body.
 
-Trong Java, `String.length()` đếm đơn vị UTF-16; `codePointCount(0, length())` đếm Unicode code point. Một emoji ngoài Basic Multilingual Plane có thể chiếm hai đơn vị UTF-16. Số code point cũng không phải số grapheme mà người dùng nhìn thấy. [Java SE 21 — String](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html).
+In Java, `String.length()` counts UTF-16 code units; `codePointCount(0, length())` counts Unicode code points. An emoji outside the Basic Multilingual Plane can take two UTF-16 units. Code point count is also not the number of user-perceived graphemes. [Java SE 21 — String](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html).
 
-Do đó, hợp đồng “500 code point và 2.000 byte UTF-8” phải được thực hiện đúng hai phép đo đó. Không được âm thầm thay bằng `String.length() <= 500` rồi coi là tương đương.
+Therefore, the contract "500 code points and 2,000 UTF-8 bytes" must be implemented using those exact two measurements. Do not silently substitute `String.length() <= 500` and treat it as equivalent.
 
-Quy tắc chuẩn hóa phải được quyết định theo **ý nghĩa trường**. Không áp dụng NFC, chuyển hoa/thường hoặc trim hàng loạt cho token bí mật, chữ ký, mật khẩu hay identifier mà giao thức khác yêu cầu giữ nguyên. Nếu hệ thống có xác minh chữ ký trên byte gốc, thứ tự xác minh và biến đổi dữ liệu phải tuân theo giao thức chữ ký đó, không suy từ quy tắc ghi chú của ví dụ.
+Normalization rules must be decided based on **field semantics**. Do not apply NFC, case folding, or trimming indiscriminately to secret tokens, signatures, passwords, or identifiers that another protocol requires keeping intact. If the system verifies signatures over raw bytes, the order of verification and transformation must follow that signature protocol, not be inferred from the example's note rule.
 
-## 8. Minh họa chuyển hợp đồng trường thành Java
+## 8. Illustrative translation of the field contract into Java
 
-Đoạn mã sau minh họa phần kiểm tra giá trị sau khi tầng transport đã áp dụng hợp đồng JSON. Nó không phải một HTTP server, JSON parser hay toàn bộ cơ chế bảo vệ endpoint.
+The following snippet illustrates value checks after the transport layer has enforced the JSON contract. It is not an HTTP server, JSON parser, or complete endpoint defense mechanism.
 
-Các tiền điều kiện của đoạn mã:
+Preconditions of the snippet:
 
-- Parser đã từ chối tên trường lặp, trường dư và Unicode không hợp lệ.
-- Parser chỉ ánh xạ `quantity` từ token số nguyên được hỗ trợ, không ép kiểu.
-- Nếu `deliveryNote` xuất hiện dưới dạng null thì parser đã từ chối; giá trị Java `null` ở đây chỉ biểu diễn trường không được gửi.
-- Giới hạn body và độ sâu đã được thực thi trước khi tạo DTO.
+- The parser has already rejected duplicate field names, extra fields, and invalid Unicode.
+- The parser maps `quantity` only from supported integer tokens, without type coercion.
+- If `deliveryNote` appeared as null, the parser already rejected it; a Java `null` here represents only an omitted field.
+- Body size and depth limits were enforced before constructing the DTO.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -299,30 +299,30 @@ public final class PurchaseInputRules {
 }
 ~~~
 
-`matches()` được dùng để kiểm tra toàn bộ mã sản phẩm; phần giới hạn chiều dài được thực hiện trước khi khớp mẫu. Đối tượng `Accepted` chứa chính ghi chú sau NFC đã vượt qua kiểm tra, giảm nguy cơ kiểm tra một chuỗi nhưng lưu chuỗi khác.
+`matches()` is used to validate the entire product ID; length bounds are checked before pattern matching. The `Accepted` object holds the exact NFC-normalized note that passed validation, reducing the risk of validating one string and storing another.
 
-`IllegalArgumentException` chỉ là cách minh họa trả lỗi trong phạm vi hàm. Tầng API cần chuyển lỗi có cấu trúc thành hợp đồng phản hồi đã chốt, thay vì mặc định trả exception hoặc stack trace cho client. Không cần đưa giá trị bị từ chối vào thông báo exception.
+`IllegalArgumentException` merely illustrates reporting errors within the function scope. The API layer must translate structured errors into the agreed response contract rather than letting exceptions or stack traces reach the client by default. There is no need to include the rejected value in the exception message.
 
-Một khác biệt quan trọng là đoạn mã không biết DTO `quantity = 2` đã xuất phát từ `2`, `"2"` hay `2.0` nếu mapper trước đó tự ép kiểu. Bởi vậy, đọc annotation trên DTO hoặc xem validator đơn lẻ chưa đủ để chứng minh IV-002 đã được triển khai.
+A critical distinction is that this snippet cannot tell whether `quantity = 2` in the DTO came from `2`, `"2"`, or `2.0` if an earlier mapper coerced types. Thus, reading DTO annotations or reviewing an isolated validator is insufficient to prove IV-002 is implemented.
 
-Tương tự, sau khi parser đưa JSON vào một map thông thường, bằng chứng về tên trường lặp có thể đã mất. IV-004 cần được thực thi tại nơi còn quan sát được từng thành viên của object.
+Likewise, once a parser places JSON into an ordinary map, evidence of duplicate field names may already be lost. IV-004 must be enforced where individual object members are still observable.
 
-Đối với annotation validation trong một framework, đặc tả vẫn phải nói rõ validation được kích hoạt trên đường vào nào và khi nào. Có annotation trên class không chứng minh đường nhập message hoặc đường gọi nội bộ đã thực sự chạy nó.
+For annotation-based validation in a framework, the specification must still state on which entry paths and when validation is triggered. Having annotations on a class does not prove a message ingestion path or internal call actually executes them.
 
-## 9. Hành vi thất bại phải là một phần của yêu cầu
+## 9. Failure behavior must be part of the requirement
 
-Với ví dụ này, nhóm chọn hợp đồng phản hồi:
+For this example, the team chooses the following response contract:
 
-| Tình huống | HTTP status minh họa | Mã lỗi |
+| Scenario | Illustrative HTTP status | Error code |
 | --- | --- | --- |
-| Body vượt giới hạn | 413 | `PAYLOAD_TOO_LARGE` |
-| Media type hoặc content encoding không được hỗ trợ | 415 | `UNSUPPORTED_REPRESENTATION` |
-| JSON không parse được, encoding sai hoặc cấu trúc bị cấm | 400 | `INVALID_REQUEST` |
-| Trường không đạt hợp đồng giá trị | 400 | `INVALID_INPUT` |
+| Body exceeds limit | 413 | `PAYLOAD_TOO_LARGE` |
+| Unsupported media type or content encoding | 415 | `UNSUPPORTED_REPRESENTATION` |
+| Unparseable JSON, invalid encoding, or forbidden structure | 400 | `INVALID_REQUEST` |
+| Field fails value contract | 400 | `INVALID_INPUT` |
 
-Đây là lựa chọn của API minh họa. Một dự án có thể dùng quy ước khác cho lỗi ngữ nghĩa, miễn là hợp đồng được chốt và nhất quán. Không nên để client phải đoán dựa trên tên exception của framework.
+This is an illustrative API choice. A project may use another convention for semantic errors, provided the contract is finalized and consistent. Clients should not have to guess based on framework exception names.
 
-Ví dụ phản hồi cho `quantity = 101`:
+Example response for `quantity = 101`:
 
 ~~~json
 {
@@ -337,23 +337,23 @@ Ví dụ phản hồi cho `quantity = 101`:
 }
 ~~~
 
-`requestId` ở ví dụ do máy chủ tạo hoặc chấp nhận qua một cơ chế kiểm soát riêng. Không phản chiếu vô điều kiện header tùy ý của client vào phản hồi và log.
+In this example, `requestId` is generated by the server or accepted via a dedicated controlled mechanism. Do not unconditionally echo arbitrary client headers into responses and logs.
 
-Một yêu cầu thất bại còn cần nói rõ:
+A failure requirement must also specify:
 
-**Không tiếp tục một phần.** Nếu `quantity` không hợp lệ, hệ thống không được tự đổi thành 1 rồi tạo đơn. Nếu một trường bị từ chối, không được âm thầm bỏ trường đó và tiếp tục, trừ khi hợp đồng đã cho phép hành vi ấy.
+**No partial continuation.** If `quantity` is invalid, the system must not turn it into `1` and create an order. If a field is rejected, do not silently drop that field and continue unless the contract explicitly permits that behavior.
 
-**Không gây tác dụng phụ nghiệp vụ.** Với request bị từ chối ở bước validation, số đơn tạo ra, lần giữ tồn kho và sự kiện tạo đơn phải bằng 0. Telemetry bảo mật được phép phát sinh theo chính sách; cần phân biệt telemetry với sự kiện nghiệp vụ.
+**No business side effects.** For a request rejected during validation, the number of orders created, inventory holds, and order-created events must be zero. Security telemetry may be emitted per policy; distinguish telemetry from business events.
 
-**Không trả chi tiết triển khai.** Phản hồi không bao gồm stack trace, câu SQL, đường dẫn nội bộ hoặc tên class. Thông báo cho người dùng có thể được dịch, nhưng mã lỗi phục vụ tích hợp cần ổn định.
+**No implementation details returned.** Responses must not include stack traces, SQL statements, internal paths, or class names. User-facing messages may be localized, while error codes used for integration must remain stable.
 
-**Không dùng validation làm kênh dò tài nguyên.** Sau khi qua định dạng, lỗi về quyền hoặc sự tồn tại của sản phẩm cần theo chính sách tiết lộ thông tin riêng. Đừng vô tình cho người gọi phân biệt toàn bộ danh mục sản phẩm qua các thông báo quá chi tiết.
+**Do not use validation as a resource enumeration channel.** Once format checks pass, authorization or product-existence errors must follow a separate information-disclosure policy. Do not inadvertently let callers enumerate the entire product catalog via overly detailed error messages.
 
-## 10. Logging và vận hành đối với đầu vào không hợp lệ
+## 10. Logging and operations for invalid input
 
-Một request sai không nhất thiết là tấn công. Nó có thể đến từ phiên bản client cũ, người dùng nhập nhầm, lỗi đồng bộ hoặc một tác nhân đang dò hệ thống. Vì thế, logging cần đủ để tìm nguyên nhân mà không thu thập toàn bộ nội dung người dùng.
+An invalid request is not necessarily an attack. It can come from an outdated client version, a user typo, a sync bug, or an actor probing the system. Therefore, logging must be sufficient to diagnose causes without capturing full user content.
 
-Với dịch vụ minh họa, bản ghi lỗi validation có thể chứa:
+For the illustrative service, a validation failure record may contain:
 
 ~~~json
 {
@@ -367,104 +367,104 @@ Với dịch vụ minh họa, bản ghi lỗi validation có thể chứa:
 }
 ~~~
 
-Không cần đưa nguyên body, ghi chú giao hàng, thông tin xác thực hoặc giá trị bí mật vào bản ghi. Nếu cần phân tích dữ liệu mẫu, phải có cơ chế thu thập, quyền xem, thời hạn lưu và che dữ liệu được phê duyệt riêng.
+There is no need to place the raw body, delivery note, credentials, or secrets into the log record. If sample data analysis is needed, it requires a separately approved collection mechanism, viewing permissions, retention period, and data masking.
 
-Các metric nên dùng tập nhãn có số lượng hữu hạn như route, rule ID và reason code. Dùng raw `productId` hoặc nội dung ghi chú làm nhãn sẽ làm số lượng nhãn phụ thuộc dữ liệu tùy ý của client.
+Metrics should use a bounded label set such as route, rule ID, and reason code. Using raw `productId` or note content as labels makes label cardinality depend on arbitrary client data.
 
-Đặc tả vận hành có thể yêu cầu theo dõi tỷ lệ lỗi theo phiên bản hợp đồng. Khi triển khai một thay đổi làm tỷ lệ `UNKNOWN_FIELD` tăng mạnh, nhóm có bằng chứng để phân biệt vấn đề tương thích với hành vi dò tìm. Ngưỡng cảnh báo cần dựa trên lưu lượng thật, không sao chép một con số chung cho mọi dịch vụ.
+Operational specifications may require tracking failure rates by contract version. When deploying a change that causes `UNKNOWN_FIELD` rates to spike, the team has evidence to distinguish compatibility issues from probing behavior. Alert thresholds should be based on actual traffic, not copied from a single universal number across all services.
 
-Trong trường hợp logging gặp lỗi, việc từ chối payload sai không được biến thành chấp nhận payload. Các yêu cầu về độ tin cậy của telemetry và hành vi khi hệ thống ghi log lỗi cần được quản lý riêng.
+If logging fails, rejecting an invalid payload must never turn into accepting it. Telemetry reliability requirements and behavior when logging fails must be managed separately.
 
-## 11. Tiêu chí nghiệm thu gắn với từng lớp
+## 11. Layer-tied acceptance criteria
 
-Tiêu chí nghiệm thu nên chỉ ra **đầu vào, kết quả bên ngoài và trạng thái bên trong cần quan sát**. “Có test validation” không đủ để kết luận yêu cầu đã đạt.
+Acceptance criteria should specify **inputs, external outcomes, and observable internal state**. "Has validation tests" is insufficient to conclude a requirement is met.
 
-Ma trận sau là đặc tả ca kiểm thử cho ví dụ, không phải báo cáo rằng các ca đã được chạy:
+The following matrix is a test case specification for the example, not a report that the cases have been executed:
 
-| Ca | Đầu vào hoặc điều kiện | Kết quả mong đợi |
+| Case | Input or condition | Expected outcome |
 | --- | --- | --- |
-| T01 | `productId = "BOOK_101"`, `quantity = 1` | Qua validation; còn phải qua kiểm tra quyền và nghiệp vụ |
-| T02 | `quantity = 100` | Qua giới hạn trường |
-| T03 | `quantity = 0` hoặc `101` | `INVALID_INPUT`; không có tác dụng phụ nghiệp vụ |
-| T04 | Thiếu `quantity` hoặc gửi null | Bị từ chối |
-| T05 | `quantity` là `"2"`, `true` hoặc `[]` | Bị từ chối, không tự ép kiểu |
-| T06 | `quantity = 2.0` hoặc `2e0` | Bị từ chối theo chính sách token của endpoint |
-| T07 | `productId` dài 64 và 65 ký tự ASCII hợp lệ | 64 qua giới hạn; 65 bị từ chối |
-| T08 | `productId = " BOOK_101"` | Bị từ chối; không trim thành mã khác |
-| T09 | Thêm `price`, `approved` hoặc `tenantId` | Bị từ chối vì trường dư |
-| T10 | Hai thành viên `quantity` trong cùng object | Bị từ chối tại parser |
-| T11 | Ghi chú thiếu, string rỗng, null | Thiếu và rỗng được nhận; null bị từ chối |
-| T12 | Ghi chú NFC đúng 500 và 501 code point | 500 được nhận nếu đạt điều kiện khác; 501 bị từ chối |
-| T13 | Ghi chú có emoji hợp lệ trong giới hạn | Được nhận; không nhầm code point với UTF-16 unit |
-| T14 | Ghi chú có U+0000 | Bị từ chối, không cắt chuỗi tại ký tự đó |
-| T15 | Body đúng 8.192 và 8.193 byte, cùng có cấu trúc hợp lệ | Mức 8.192 qua giới hạn kích thước; 8.193 bị từ chối |
-| T16 | UTF-8 sai, JSON lỗi hoặc surrogate đơn lẻ | Bị từ chối có kiểm soát |
-| T17 | Mã sản phẩm đúng định dạng nhưng ngoài phạm vi được phép | Validation trường có thể qua; kiểm tra quyền phải chặn thao tác |
-| T18 | Request sai có ghi chú nhạy cảm | Response và log không phản chiếu ghi chú |
+| T01 | `productId = "BOOK_101"`, `quantity = 1` | Passes validation; still subject to authorization and business checks |
+| T02 | `quantity = 100` | Passes field bounds |
+| T03 | `quantity = 0` or `101` | `INVALID_INPUT`; no business side effects |
+| T04 | Missing `quantity` or `null` | Rejected |
+| T05 | `quantity` is `"2"`, `true`, or `[]` | Rejected, no automatic coercion |
+| T06 | `quantity = 2.0` or `2e0` | Rejected per endpoint token policy |
+| T07 | `productId` of 64 and 65 valid ASCII characters | 64 passes bounds; 65 is rejected |
+| T08 | `productId = " BOOK_101"` | Rejected; not trimmed into another ID |
+| T09 | Extra `price`, `approved`, or `tenantId` | Rejected due to extra fields |
+| T10 | Two `quantity` members in the same object | Rejected at parser |
+| T11 | Note missing, empty string, null | Missing and empty accepted; null rejected |
+| T12 | NFC note of exactly 500 and 501 code points | 500 accepted if other checks pass; 501 rejected |
+| T13 | Note with valid emoji within limits | Accepted; code points not confused with UTF-16 units |
+| T14 | Note containing U+0000 | Rejected, string not truncated at that character |
+| T15 | Validly structured body of exactly 8,192 and 8,193 bytes | 8,192 passes size limit; 8,193 rejected |
+| T16 | Invalid UTF-8, malformed JSON, or lone surrogate | Controlled rejection |
+| T17 | Well-formed product ID outside permitted scope | Field validation may pass; authorization check must block the operation |
+| T18 | Invalid request containing a sensitive note | Response and logs do not echo the note |
 
-Khi tạo dữ liệu ở biên kích thước, có thể thêm whitespace JSON để đạt đúng số byte mà không thay đổi nội dung object. Nếu một ca đồng thời vi phạm nhiều điều kiện, đặc tả phải nói rõ có ưu tiên lỗi nào hay chỉ yêu cầu request bị từ chối đúng cách.
+When constructing boundary-size payloads, JSON whitespace can be added to hit the exact byte count without altering object contents. If a case violates multiple conditions simultaneously, the specification must clarify whether any error takes precedence or if controlled rejection alone is required.
 
-Giới hạn độ sâu cần ca thử riêng ở lớp parser, kể cả khi hợp đồng object đặt hàng không có trường container lồng nhau. Payload lồng nhau có thể đã sai schema, nhưng mục tiêu của ca giới hạn parse là chứng minh parser không tiếp tục đọc cấu trúc vượt ngân sách chỉ để phát hiện schema sai ở bước sau.
+Depth limits need dedicated parser-layer test cases, even when the order object contract has no nested container fields. A nested payload may already violate the schema, yet the goal of the parse-limit case is to prove the parser does not keep reading structures beyond budget only to detect a schema error later.
 
-Đối với hai ghi chú khác biểu diễn nhưng tương đương theo NFC, bằng chứng cần cho thấy chuỗi dùng để kiểm tra và chuỗi được lưu tuân cùng chính sách. Với yêu cầu không có tác dụng phụ, chỉ kiểm tra HTTP status là chưa đủ: cần quan sát kho đơn, tồn kho và nơi phát sự kiện trong môi trường kiểm thử.
+For two notes with different representations that are NFC-equivalent, evidence must show that the validated string and stored string follow the same policy. For no-side-effects requirements, checking HTTP status alone is insufficient: inspect the order store, inventory, and event emitter in the test environment.
 
-## 12. Phân công trách nhiệm và bằng chứng
+## 12. Responsibility assignment and evidence
 
-Một yêu cầu có thể cần nhiều thành phần cùng thực hiện:
+A requirement may involve multiple components working together:
 
-| Thành phần | Trách nhiệm trong ví dụ | Giới hạn trách nhiệm |
+| Component | Responsibility in the example | Responsibility boundary |
 | --- | --- | --- |
-| Frontend | Hướng dẫn nhập, hiển thị lỗi sớm | Không là căn cứ duy nhất để tin request |
-| Gateway hoặc HTTP server | Kiểm soát body và các giới hạn giao thức được giao | Không tự biết toàn bộ ngữ nghĩa sản phẩm |
-| JSON parser và mapper | Tuân chính sách token, field, Unicode và giới hạn parse | Không tự quyết định người gọi có quyền đặt hàng |
-| Validator ứng dụng | Kiểm tra miền giá trị và chuẩn hóa được cho phép | Không thay thế bảo vệ dữ liệu khi đưa vào SQL hoặc HTML |
-| Service nghiệp vụ | Kiểm tra quyền, trạng thái và thực hiện thao tác nhất quán | Không giả định mọi caller nội bộ đã kiểm tra đủ |
-| Database và eventing | Ràng buộc dữ liệu, giao dịch hoặc cơ chế nhất quán theo thiết kế | Không có nghĩa request sai được phép tới bước ghi |
+| Frontend | Input guidance, early error display | Not a sole basis for trusting requests |
+| Gateway or HTTP server | Enforces body and assigned protocol limits | Does not know full product semantics on its own |
+| JSON parser and mapper | Enforces token, field, Unicode, and parse-limit policies | Does not decide whether caller may place an order |
+| Application validator | Enforces value domains and permitted normalization | Does not replace data protection when passed to SQL or HTML |
+| Business service | Checks authorization, state, and executes consistent operations | Must not assume every internal caller validated enough |
+| Database and eventing | Data constraints, transactions, or consistency mechanisms by design | Does not mean invalid requests may reach the write step |
 
-Một đường gọi nội bộ đi thẳng vào service là một đường cần xem xét khi phân công. Nếu service chỉ nhận kiểu dữ liệu đã được kiểm tra, việc tạo kiểu đó phải được kiểm soát; nếu ai cũng tự dựng được object với giá trị tùy ý thì tên `Accepted` tự nó không tạo bảo đảm bảo mật.
+An internal call path straight into the service is a path to examine during assignment. If the service accepts only a validated data type, constructing that type must be controlled; if anyone can construct the object with arbitrary values, the name `Accepted` alone provides no security guarantee.
 
-Bằng chứng có thể gồm hợp đồng API, cấu hình parser, ánh xạ yêu cầu tới mã thực thi và kết quả kiểm thử qua đường vào thật. Mỗi loại chứng minh một phần; không thay thế tất cả bằng một ảnh chụp có annotation.
+Evidence may include the API contract, parser configuration, requirement-to-code mapping, and test results through real entry paths. Each type proves one part; do not replace all of them with a screenshot of annotations.
 
-Nếu frontend giới hạn 500 code point nhưng database chỉ chứa được số byte nhỏ hơn, nhóm cần xử lý sai khác trước khi nghiệm thu. Lỗi lưu trữ muộn không phải là một phản hồi validation đúng hợp đồng.
+If the frontend limits to 500 code points while the database holds fewer bytes, the team must resolve the mismatch before sign-off. A late storage failure is not a contract-compliant validation response.
 
-## 13. Giới hạn của validation và các lỗi đặc tả thường gặp
+## 13. Limitations of validation and common specification mistakes
 
-### Chặn chuỗi “đáng ngờ” thay cho xác định miền hợp lệ
+### Blocking "suspicious" strings instead of defining a valid domain
 
-Đối với mã sản phẩm có cấu trúc, yêu cầu tập ký tự và chiều dài là phù hợp. Đối với ghi chú tự do, cấm các từ `select`, `script` hoặc dấu nháy sẽ làm mất dữ liệu hợp lệ và không tạo bảo đảm an toàn khi dùng dữ liệu ở hệ thống khác.
+For structured product IDs, requiring a character set and length is appropriate. For free-form notes, banning words like `select`, `script`, or quotes breaks valid data and offers no safety guarantee when data is used in another system.
 
-Nếu giá trị được đưa vào câu SQL, cần một yêu cầu riêng về truy vấn tham số hóa cho giá trị dữ liệu. Không suy ra khả năng chống SQL injection từ việc ghi chú đã vượt qua validation. [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html).
+If a value is passed into an SQL query, a separate requirement for parameterized queries for data values is needed. Do not infer SQL injection resistance from a note passing validation. [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html).
 
-Nếu ghi chú được hiển thị trong giao diện, cần dùng API xử lý như văn bản hoặc cơ chế bảo vệ đúng ngữ cảnh hiển thị. Chấp nhận ký tự `<` trong văn bản không có nghĩa được phép chèn trực tiếp chuỗi đó vào HTML đang được diễn giải. [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html).
+If a note is rendered in a UI, use text-handling APIs or context-appropriate output protection. Accepting `<` in text does not mean inserting that string directly into interpreted HTML. [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html).
 
-### Viết “dùng regex cho mọi input”
+### Writing "use regex for all input"
 
-Mẫu đơn giản phù hợp với `productId` nhưng không phải lời giải cho JSON parser, phạm vi số hoặc toàn bộ văn bản tự do. Một yêu cầu tốt chỉ ra điều kiện phải đạt; regex, parser hoặc hàm kiểm tra là lựa chọn triển khai phải đáp ứng điều kiện đó.
+A simple pattern fits `productId` but is not the solution for a JSON parser, numeric ranges, or all free-form text. A good requirement specifies the condition to satisfy; regex, parser, or validation function is an implementation choice that must meet that condition.
 
-### Tự sửa giá trị sai mà không có hợp đồng
+### Auto-correcting invalid values without a contract
 
-Đổi số âm thành 1, cắt ghi chú quá dài hoặc bỏ trường lạ có thể che lỗi client và làm thay đổi ý định người dùng. Nếu sản phẩm muốn tự sửa một số dữ liệu, phải đặc tả rõ trường nào, phép biến đổi nào và cách thông báo. Không dùng từ “sanitize” để mặc định cho phép mọi biến đổi.
+Turning negative numbers into `1`, truncating oversized notes, or dropping unknown fields can hide client bugs and alter user intent. If the product wants to auto-correct certain data, explicitly specify which field, which transformation, and how it is communicated. Do not use the word "sanitize" to implicitly permit arbitrary mutations.
 
-### Tin dữ liệu vì đã lưu hoặc đã qua gateway
+### Trusting data because it is stored or passed through a gateway
 
-Bằng chứng dữ liệu đã lưu chỉ nói có một lần ghi. Nó không chứng minh dữ liệu tuân hợp đồng mới hoặc phù hợp với thao tác hiện tại. Tương tự, gateway cho request đi qua chỉ chứng minh các kiểm soát được cấu hình tại gateway đã cho phép; quyền và trạng thái nghiệp vụ vẫn thuộc phần được giao cho ứng dụng.
+Evidence that data was stored only means a write happened once. It does not prove the data meets a new contract or suits the current operation. Similarly, a gateway passing a request through proves only that controls configured at the gateway allowed it; authorization and business state remain assigned to the application.
 
-### Gộp mọi kiểm soát vào một câu “validate all”
+### Lumping all controls into "validate all"
 
-Câu này làm mất ownership. Khi có lỗi, nhóm không xác định được parser, validator, phân quyền hay giao dịch phải xử lý. Chia thành điều kiện độc lập giúp định vị nơi thực thi và đặt bằng chứng cụ thể cho từng rủi ro.
+This phrasing destroys ownership. When bugs occur, the team cannot tell whether the parser, validator, authorization, or transaction layer must handle them. Splitting into independent conditions helps pinpoint enforcement and attach concrete evidence to each risk.
 
-## 14. Quản lý thay đổi hợp đồng đầu vào
+## 14. Managing input contract changes
 
-Một thay đổi nhỏ về validation có thể làm client đang hoạt động bị từ chối. Ví dụ, từ chấp nhận trường dư sang từ chối trường dư sẽ ảnh hưởng client gửi metadata chưa được dùng. Thêm một trường mới cũng cần phối hợp nếu consumer cũ áp dụng tập trường đóng.
+A small validation change can break active clients. For example, switching from accepting extra fields to rejecting them affects clients sending unused metadata. Adding a new field also requires coordination if existing consumers enforce a closed field set.
 
-Vì vậy, thay đổi hợp đồng nên đi cùng:
+Therefore, contract changes should come with:
 
-- Phiên bản hoặc cơ chế tương thích được công bố cho API hay message.
-- Phân tích caller nào đang gửi dữ liệu bị ảnh hưởng.
-- Cập nhật giới hạn, mã lỗi và tiêu chí nghiệm thu liên quan.
-- Thứ tự triển khai giữa producer và consumer.
-- Kế hoạch xử lý dữ liệu cũ khi được đọc cho một thao tác mới.
+- A published version or compatibility mechanism for the API or message.
+- Analysis of which callers are sending affected data.
+- Updates to related limits, error codes, and acceptance criteria.
+- Deployment ordering between producers and consumers.
+- A plan for handling legacy data when read for a new operation.
 
-Không nên mở rộng miền chấp nhận chỉ để làm biến mất metric lỗi mà chưa biết nguyên nhân. Ngược lại, không nên siết quy tắc chỉ vì một regex mới có vẻ “an toàn hơn” mà bỏ qua dữ liệu hợp lệ và mục tiêu nghiệp vụ.
+Do not widen acceptance domains just to make error metrics disappear without knowing the root cause. Conversely, do not tighten rules merely because a new regex looks "safer" while breaking valid data and business goals.
 
-Một đặc tả input validation hoàn chỉnh giúp nhóm trả lời được: dữ liệu nào được nhận, tại ranh giới nào, được hiểu theo biểu diễn nào, bị từ chối ra sao và bằng chứng nào xác nhận hệ thống chưa thực hiện thao tác ngoài hợp đồng. Khi những điều này rõ ràng, yêu cầu bảo mật trở thành một phần có thể triển khai và kiểm chứng của thiết kế hệ thống.
+A complete input validation specification lets the team answer: which data is accepted, at which boundary, under which representation, how it is rejected, and what evidence confirms the system performed no out-of-contract operations. When these are clear, security requirements become an implementable and verifiable part of system design.

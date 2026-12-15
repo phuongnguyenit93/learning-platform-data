@@ -1,71 +1,71 @@
-# Username recovery throttling — Giới hạn yêu cầu khôi phục tên đăng nhập
+# Username recovery throttling — Rate limiting username recovery requests
 
-## 1. Vì sao cần giới hạn một luồng chỉ tìm lại username?
+## 1. Why throttle a flow that only looks up a username?
 
-Trong chương **Username Recovery** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, username recovery giúp người dùng tìm lại tên đăng nhập qua một kênh khôi phục đã thiết lập. Thao tác này không nhất thiết thay đổi mật khẩu, MFA hay passkey, nhưng vẫn có thể tiết lộ quan hệ giữa một người, một địa chỉ liên hệ và một tài khoản.
+In the **Username Recovery** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, username recovery helps users find their username through an established recovery channel. This operation does not necessarily alter passwords, MFA, or passkeys, yet it can still expose the relationship between a person, a contact address, and an account.
 
-Ví dụ, người dùng nhập email để nhận hướng dẫn tìm lại username. Nếu không có kiểm soát, một chương trình tự động có thể thử hàng triệu địa chỉ, làm ngập hộp thư của nạn nhân, phát sinh chi phí SMS hoặc chiếm tài nguyên của dịch vụ recovery.
+For example, a user enters an email to receive username recovery instructions. Without controls, an automated program can probe millions of addresses, flood a victim's inbox, incur SMS charges, or exhaust recovery service resources.
 
-**Throttling** là việc kiểm soát nhịp độ và số lượng thao tác theo những phạm vi xác định. Trong luồng này, cần giới hạn ít nhất hai loại công việc khác nhau: tiếp nhận yêu cầu công khai và thực hiện tra cứu, gửi thông tin khôi phục. Một API nhận ít request không bảo đảm số thư gửi ít nếu mỗi request có thể tạo nhiều thông báo.
+**Throttling** is controlling the pace and volume of operations within defined scopes. In this flow, at least two distinct kinds of work must be bounded: accepting public requests and performing lookups plus sending recovery information. An API accepting few requests does not guarantee few messages sent if each request can spawn multiple notifications.
 
-OWASP khuyến nghị các luồng quên mật khẩu có phản hồi nhất quán, tránh khác biệt thời gian và có biện pháp hạn chế yêu cầu tự động để chống dò tài khoản, làm ngập kênh liên hệ. Bài học áp dụng các nguyên tắc đó cho username recovery; những ngưỡng và mô hình triển khai dưới đây là thiết kế minh họa, không phải một chuẩn riêng cho khôi phục username. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends that forgot-password flows provide consistent responses, avoid timing differences, and implement controls against automated requests to prevent account enumeration and contact-channel flooding. This lesson applies those principles to username recovery; the thresholds and implementation models below are illustrative designs, not a standalone standard for username recovery. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Mục tiêu không chỉ là giảm lưu lượng. Một thiết kế tốt cần bảo vệ khả năng khôi phục của người dùng thật, không biến quota thành cách người ngoài khóa tài khoản hoặc phát hiện ai đã đăng ký dịch vụ.
+The goal is not merely reducing traffic. A good design protects legitimate users' ability to recover access, without turning quotas into a way for outsiders to lock accounts or discover who registered for the service.
 
-## 2. Xác định tác động và ranh giới cấp quyền
+## 2. Identifying impact and authorization boundaries
 
-Username có thể công khai trong một sản phẩm nhưng là dữ liệu nhạy cảm trong sản phẩm khác. Ngay cả khi tên đăng nhập công khai, việc xác nhận nó thuộc về một email cụ thể vẫn có thể tiết lộ thông tin không được công bố.
+A username may be public in one product yet sensitive data in another. Even when usernames are public, confirming that one belongs to a specific email can still disclose unpublished information.
 
-| Hành vi lạm dụng | Hậu quả | Điểm kiểm soát cần có |
+| Abuse behavior | Consequence | Required control point |
 | --- | --- | --- |
-| Thử danh sách email hoặc số điện thoại | Dò tài khoản, liên kết danh tính | Phản hồi công khai nhất quán và hạn chế theo nguồn |
-| Gửi liên tục đến một địa chỉ | Quấy rối, làm ngập hộp thư hoặc phát sinh phí | Quota theo địa chỉ nhận thực tế và cooldown |
-| Đổi IP liên tục nhưng giữ một đích | Vượt giới hạn chỉ dựa trên IP | Giới hạn độc lập theo đích và giao dịch |
-| Một nguồn thử rất nhiều đích | Dò diện rộng và tăng tải tra cứu | Ngân sách nguồn, tổng tải và kiểm soát hành vi |
-| Một địa chỉ gắn nhiều tài khoản | Một request tạo nhiều thư hoặc lộ quan hệ tài khoản | Giới hạn fan-out và quy tắc tiết lộ sau xác minh |
-| Cố ý làm cạn quota của nạn nhân | Ngăn người thật nhận hướng dẫn | Giữ liên kết hợp lệ, tránh khóa đăng nhập và có nhánh hỗ trợ |
-| Worker gửi lại sau timeout | Gửi trùng dù API đã giới hạn | Idempotency và ngân sách gửi ở tầng thực thi |
+| Probing lists of emails or phone numbers | Account enumeration, identity correlation | Consistent public responses and per-source limits |
+| Repeatedly sending to one address | Harassment, inbox flooding, or financial cost | Quota per actual destination and cooldown |
+| Rotating IPs while keeping one target | Bypassing IP-only limits | Independent limits per destination and transaction |
+| One source probing many targets | Broad enumeration and increased lookup load | Source budget, total load limits, and behavioral checks |
+| One address linked to multiple accounts | One request spawning many emails or leaking account relationships | Fan-out limits and post-verification disclosure rules |
+| Intentionally exhausting a victim's quota | Blocking legitimate users from receiving instructions | Preserve valid links, avoid sign-in lockouts, provide support path |
+| Worker resending after timeout | Duplicate sends despite API rate limits | Idempotency and delivery budgets at the execution layer |
 
-Vượt qua CAPTCHA hoặc còn quota không phải bằng chứng sở hữu tài khoản. Throttling chỉ quyết định có thực hiện một công việc hay không; nó không cho phép bỏ qua xác minh kênh khôi phục.
+Passing CAPTCHA or having remaining quota is not proof of account ownership. Throttling only decides whether to execute a task; it never allows bypassing recovery channel verification.
 
-Username recovery cũng không tạo một phiên đăng nhập. Nếu dùng liên kết để hiển thị username sau khi xác minh, quyền của liên kết chỉ phục vụ mục đích đó. Đặt lại mật khẩu, thay MFA hoặc xử lý mất passkey tiếp tục cần luồng và bằng chứng tương ứng.
+Username recovery also does not create a sign-in session. If a link is used to display the username after verification, that link's authority serves solely that purpose. Password resets, MFA changes, or lost passkey handling still require their respective flows and evidence.
 
-Thông tin khôi phục chỉ được gửi đến kênh đã được thiết lập hợp lệ cho tài khoản. Không gửi username đến một `callbackEmail` do người gọi tùy ý thêm vào request.
+Recovery information must only be sent to a channel validly established for the account. Never send the username to an arbitrary `callbackEmail` appended by the caller to the request.
 
-## 3. Chia giới hạn theo từng công đoạn
+## 3. Splitting limits across stages
 
-Không nên gom mọi việc vào một bộ đếm `recoveryAttempts`. Cần biết bộ đếm đo request, job, thông báo hay lần xác minh bí mật.
+Everything should not be lumped into a single `recoveryAttempts` counter. You must know whether a counter measures requests, jobs, notifications, or secret verification attempts.
 
-| Công đoạn | Tài nguyên cần bảo vệ | Đơn vị giới hạn minh họa |
+| Stage | Resource to protect | Illustrative limit unit |
 | --- | --- | --- |
-| Nhận request công khai | Kết nối, CPU, bộ nhớ, lớp chống bot | Request theo nguồn và toàn endpoint |
-| Tiếp nhận công việc | Hàng đợi, dung lượng lưu trữ, tải nền | Job theo nguồn, đầu vào và tenant |
-| Tra cứu thông tin | Kho định danh, dịch vụ liên kết tài khoản | Lần tra cứu và số đối tượng được đọc |
-| Gửi thông báo | Hộp thư người nhận, phí nhà cung cấp, uy tín gửi | Lần gửi theo đích, kênh, tenant và tổng dịch vụ |
-| Xác minh PIN hoặc token | Bí mật recovery và tài nguyên xác minh | Lần thử theo giao dịch, nguồn và tài khoản khi đã xác định |
-| Hiển thị kết quả sau xác minh | Dữ liệu liên kết danh tính | Lượt dùng quyền, hạn dùng và phạm vi dữ liệu |
+| Receiving public requests | Connections, CPU, memory, anti-bot layer | Requests per source and across the endpoint |
+| Admitting jobs | Queues, storage capacity, background load | Jobs per source, input, and tenant |
+| Looking up information | Identity store, account-binding service | Lookups and number of objects read |
+| Sending notifications | Recipient inbox, provider fees, sender reputation | Sends per destination, channel, tenant, and global service |
+| Verifying PIN or token | Recovery secret and verification resources | Attempts per transaction, source, and identified account |
+| Displaying results post-verification | Identity-linking data | Permission uses, lifetime, and data scope |
 
-Ví dụ, một request có thể được nhận nhưng không tạo thêm thư vì đang trong cooldown. Một thư được nhà cung cấp chấp nhận có thể chưa đến hộp thư. Một lần thử PIN sai không tương đương một lần gửi thư mới.
+For instance, a request might be accepted without generating another email because it is in cooldown. An email accepted by the provider may not yet have reached the inbox. A wrong PIN attempt is not equivalent to sending a new email.
 
-Các sự kiện và metric cần dùng tên phản ánh đúng đơn vị: `request_received`, `job_admitted`, `delivery_reserved`, `provider_accepted`, `verification_failed`. Tránh gọi tất cả là “recovery thành công”.
+Events and metrics need names reflecting exact units: `request_received`, `job_admitted`, `delivery_reserved`, `provider_accepted`, `verification_failed`. Avoid calling all of them "recovery succeeded."
 
-Không khóa tài khoản, thu hồi session hoặc xóa phương thức xác thực chỉ vì có nhiều yêu cầu tìm username chưa được xác minh. Điều đó cho phép người ngoài gây tác động đến tài khoản mà không cần sở hữu bằng chứng nào.
+Do not lock accounts, revoke sessions, or delete authentication methods merely due to high volumes of unverified username recovery requests. Doing so lets outsiders impact accounts without holding any proof.
 
-## 4. Chọn khóa giới hạn đúng đối tượng
+## 4. Choosing rate-limit keys for the right entity
 
-### 4.1. Nguồn yêu cầu
+### 4.1. Request source
 
-Giới hạn theo IP hữu ích ở lớp đầu nhưng không đủ. Nhiều người có thể dùng chung một IP của trường học hoặc doanh nghiệp; ngược lại, một người tấn công có thể phân phối request qua nhiều IP.
+IP rate limiting helps as an initial layer but is insufficient. Many users may share a school or corporate IP; conversely, an attacker can distribute requests across many IPs.
 
-Có thể kết hợp IP, ngữ cảnh trình duyệt do máy chủ cấp và tín hiệu hành vi. Cookie trình duyệt có thể bị xóa nên không được dùng làm lớp duy nhất. Phân nhóm dải mạng, đặc biệt với IPv6, cần đánh giá tác động chặn nhầm thay vì chọn một prefix rồi coi mọi người trong đó là cùng một chủ thể.
+You can combine IP, server-issued browser context, and behavioral signals. Browser cookies can be cleared and must not serve as the sole layer. Grouping network ranges, especially IPv6, requires evaluating collateral blocking impact rather than picking a prefix and treating everyone inside as one actor.
 
-Địa chỉ nguồn phải được xác định qua cấu hình proxy đáng tin cậy. Không tin trực tiếp một giá trị `X-Forwarded-For` do client ngoài hệ thống tự đặt; nếu không, client có thể thay khóa giới hạn trong mỗi request.
+Source addresses must be resolved through trusted proxy configuration. Never trust an `X-Forwarded-For` value set directly by an external client; otherwise, the client can change its rate-limit key on every request.
 
-### 4.2. Thông tin đầu vào chưa biết có tài khoản hay không
+### 4.2. Unresolved input before knowing whether an account exists
 
-Trước tra cứu, có thể giới hạn theo định danh ứng viên mà người dùng nhập. Khóa này phải được tạo cho cả đầu vào có liên kết tài khoản và đầu vào không có liên kết.
+Before lookup, you can throttle by the candidate identifier entered by the user. This key must be generated for both inputs linked to accounts and inputs without links.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 candidateKey = HMAC(
@@ -74,50 +74,50 @@ candidateKey = HMAC(
 )
 ```
 
-`encode` cần có cấu trúc rõ ràng để tránh nhập nhằng khi nối chuỗi. Namespace của mục đích giúp không trộn ngân sách username recovery với việc đăng nhập hoặc đặt lại mật khẩu.
+`encode` must be structured clearly to avoid concatenation ambiguity. Purpose namespacing prevents mixing username recovery budgets with sign-in or password reset.
 
-Dùng HMAC có khóa giúp tránh để email hoặc số điện thoại dạng rõ xuất hiện trong tên khóa limiter. Một hàm băm không khóa không ngăn được việc thử từ điển trên tập email dễ dự đoán. Dù dùng HMAC, khóa và bộ đếm vẫn là dữ liệu cần bảo vệ, không phải dữ liệu đã ẩn danh hoàn toàn.
+Using keyed HMAC avoids placing plaintext emails or phone numbers in limiter key names. An unkeyed hash does not stop dictionary probing over predictable email sets. Even with HMAC, keys and counters remain protected data, not fully anonymized data.
 
-Đầu vào phải có giới hạn độ dài, định dạng và chi phí chuẩn hóa. Không để chuỗi rất dài hoặc một lượng đầu vào ngẫu nhiên vô hạn tạo ra vô hạn khóa trong kho limiter. Cần TTL, giới hạn dung lượng và ngân sách nguồn trước khi tạo trạng thái theo ứng viên.
+Inputs need length, format, and normalization-cost bounds. Never let very long strings or unbounded random inputs create unbounded keys in the limiter store. TTLs, storage bounds, and source budgets are needed before creating per-candidate state.
 
-### 4.3. Địa chỉ nhận và tài khoản đã được xác định
+### 4.3. Resolved destination and identified account
 
-Sau tra cứu, quota gửi phải dựa trên đích nhận thực tế hoặc ID kênh đã xác minh. Nó giúp gom các biến thể đầu vào cùng dẫn đến một hộp thư và giới hạn tổng số thông báo gửi đến nạn nhân.
+After lookup, delivery quotas must rely on the actual destination or verified channel ID. This coalesces input variants pointing to the same mailbox and caps total notifications sent to a victim.
 
-Chuẩn hóa phải nhất quán với quy tắc đăng ký và tra cứu của sản phẩm. Không tự bỏ dấu chấm, xóa hậu tố `+...` hoặc viết thường toàn bộ địa chỉ email nếu hệ thống chưa xác định các biến đổi đó là tương đương. Gộp sai có thể hạn chế nhầm người khác; không gộp những alias thực sự cùng đích lại có thể tạo đường vượt quota.
+Normalization must match the product's registration and lookup rules. Do not automatically strip dots, remove `+...` suffixes, or lowercase entire email addresses unless the system has established those transformations as equivalent. Over-merging can wrongly throttle other users; failing to merge true aliases pointing to the same destination can create quota-bypass paths.
 
-Nếu một đích nhận xuất hiện trong nhiều tenant, giới hạn riêng từng tenant có thể vẫn cho phép tổng lưu lượng quá lớn đến một hộp thư. Có thể cần thêm ngân sách đích ở phạm vi toàn dịch vụ, với trạng thái không được lộ qua phản hồi công khai.
+If a destination appears across multiple tenants, tenant-by-tenant limits may still permit excessive total traffic to one mailbox. A service-wide destination budget may be needed, with its state never exposed via public responses.
 
-Giới hạn theo account ID vẫn hữu ích sau khi đã xác định tài khoản, nhưng không thay thế khóa đầu vào ở luồng chưa biết username. Một địa chỉ dùng chung cho nhiều tài khoản cần được kiểm soát ở cấp địa chỉ nhận để tránh nhân số thư theo số account.
+Per-account-ID limits remain useful once accounts are identified, but do not replace input keys in the unknown-username flow. An address shared across multiple accounts must be controlled at the destination level to avoid multiplying emails by account count.
 
-Tenant scope phải đến từ tuyến hoặc cấu hình mà hệ thống chấp nhận. Không cho client thay một trường tenant tùy ý để tạo vô hạn namespace và né giới hạn.
+Tenant scope must come from an accepted route or configuration. Do not let clients swap an arbitrary tenant field to create unlimited namespaces and evade limits.
 
-## 5. Phản hồi công khai mà không lộ quota của tài khoản
+## 5. Public responses without leaking account quotas
 
-Một giới hạn được thiết kế kém có thể trở thành công cụ dò tài khoản. Ví dụ, hệ thống trả `202` khi email không tồn tại nhưng `429` khi email có thật và đã nhận ba thư. Dù thông báo thân thiện giống nhau, status code vẫn tiết lộ khác biệt.
+A poorly designed limit can become an account enumeration oracle. For example, the system returns `202` when an email does not exist, yet `429` when a real email has already received three messages. Even with identical friendly text, the status code leaks the difference.
 
-Thiết kế minh họa tách hai lớp:
+The illustrative design separates two layers:
 
-| Loại quyết định | Dữ liệu quyết định | Phản hồi có thể công khai |
+| Decision type | Decision data | What can be publicly exposed |
 | --- | --- | --- |
-| Ngân sách nguồn hoặc tổng tải endpoint | Không phụ thuộc kết quả tồn tại tài khoản | Có thể trả `429` hoặc phản hồi quá tải phù hợp |
-| Giới hạn theo ứng viên, địa chỉ nhận hoặc tài khoản | Trạng thái đích cần được giữ riêng | Phản hồi chung; không lộ việc gửi bị bỏ qua |
-| Tra cứu không có kết quả phù hợp | Dữ liệu liên kết tài khoản | Cùng phản hồi chung với yêu cầu được xử lý nền |
-| CAPTCHA hoặc kiểm tra chống bot | Dựa trên nguồn và hành vi, không dựa riêng vào tài khoản tồn tại | Hành vi nhất quán với đầu vào có và không có tài khoản |
+| Source budget or endpoint total load | Independent of account existence | Can return `429` or appropriate overload response |
+| Limit per candidate, destination, or account | Target state that must remain private | Generic response; do not disclose that sending was skipped |
+| Lookup with no eligible matches | Account linkage data | Same generic response as requests processed in background |
+| CAPTCHA or anti-bot checks | Based on source and behavior, not account existence alone | Consistent behavior for inputs with and without accounts |
 
-Ví dụ phản hồi chung khi yêu cầu được tiếp nhận hoặc được gộp theo chính sách:
+Example generic response when a request is accepted or coalesced per policy:
 
 ```http
 HTTP/1.1 202 Accepted
 Cache-Control: no-store
 Content-Type: application/json
 
-{"message":"Đã tiếp nhận yêu cầu. Vui lòng kiểm tra kênh khôi phục đã đăng ký."}
+{"message":"Request accepted. Please check your registered recovery channel."}
 ```
 
-Phản hồi không cam kết một thư đã được gửi hoặc đã được giao. Không kèm `accountFound`, danh sách username, số thư đã gửi hoặc thời điểm cooldown của một tài khoản.
+The response does not promise an email was sent or delivered. Never include `accountFound`, username lists, sent count, or an account's cooldown timestamp.
 
-Khi chặn vì ngân sách nguồn, một phản hồi minh họa là:
+When blocking due to source budget, an illustrative response is:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -125,98 +125,98 @@ Retry-After: 60
 Cache-Control: no-store
 Content-Type: application/json
 
-{"message":"Có quá nhiều yêu cầu từ nguồn này. Vui lòng thử lại sau."}
+{"message":"Too many requests from this source. Please try again later."}
 ```
 
-RFC 6585 định nghĩa `429` cho trường hợp gửi quá nhiều request trong một khoảng thời gian, cho phép kèm `Retry-After` và không cho cache phản hồi này. RFC không quy định phải nhận diện người gửi hay đếm request theo thuật toán nào. Giá trị 60 giây ở ví dụ là lựa chọn của ứng dụng. [RFC 6585, mục 4 — 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
+RFC 6585 defines `429` for sending too many requests in a given time, allows `Retry-After`, and disallows caching this response. The RFC does not dictate how senders are identified or which algorithm counts requests. The 60-second value here is an application choice. [RFC 6585, Section 4 — 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
 
-Không thêm header về quota đích hoặc một API kiểm tra thời gian gửi tiếp mà người chưa xác minh có thể truy vấn. Một job ID công khai cũng không nên dẫn đến trạng thái “email này không có tài khoản” hoặc “đã tìm thấy ba username”.
+Do not add destination quota headers or a status-polling API allowing unverified callers to query the next send time. A public job ID should also never lead to states like "this email has no account" or "three usernames found."
 
-### Khác biệt thời gian cũng là một phản hồi
+### Timing differences are also a response
 
-Không nên tra cứu tài khoản trên nhánh có thật rồi gọi nhà cung cấp email đồng bộ, trong khi nhánh không có thật trả ngay. Có thể đưa việc phân giải và gửi thông báo vào tầng nền để đường tiếp nhận ít phụ thuộc kết quả tra cứu hơn.
+Do not look up accounts synchronously and call the email provider only on the matched branch while the unmatched branch returns immediately. Move resolution and notification delivery to the background layer so the intake path depends less on lookup results.
 
-Điều đó không tự bảo đảm mọi phân bố thời gian giống nhau. Cần kiểm tra cả status, nội dung, header, kích thước và thời gian trên các nhánh. Thêm một khoảng chờ ngẫu nhiên không xóa được một khác biệt lớn có thể đo lặp nhiều lần.
+That alone does not guarantee identical timing distributions. Status codes, bodies, headers, sizes, and timing across branches must still be tested. Adding a random delay does not erase a large discrepancy measurable across repeated samples.
 
-Nếu dùng trì hoãn, phải có giới hạn tài nguyên; không giữ vô hạn thread hoặc kết nối chỉ để làm phản hồi trông giống nhau. Khi hàng đợi thực sự quá tải, phản hồi lỗi năng lực cần được xác định theo trạng thái hệ thống, không dựa vào tài khoản có tồn tại.
+If delays are used, enforce resource bounds; do not hold unbounded threads or connections just to make responses look similar. When queues genuinely overload, capacity error responses must reflect system state, never account existence.
 
-## 6. Thuật toán và chính sách ngưỡng
+## 6. Algorithms and threshold policies
 
-### 6.1. Chọn thuật toán theo mục tiêu
+### 6.1. Choosing an algorithm by goal
 
-| Cơ chế | Ưu điểm | Điều cần chú ý |
+| Mechanism | Advantage | Caveats |
 | --- | --- | --- |
-| Fixed window | Dễ hiểu, ít trạng thái | Có thể có hai đợt lớn sát ranh giới hai cửa sổ |
-| Sliding window | Diễn đạt được giới hạn trong khoảng thời gian trượt | Tốn trạng thái hoặc cần chấp nhận xấp xỉ có kiểm soát |
-| Token bucket | Cho phép một burst hữu hạn và phục hồi dần | Capacity và tốc độ refill không tương đương một quota cửa sổ cố định |
-| Cooldown | Ngăn gửi quá sát nhau đến cùng đích | Không thay thế giới hạn tổng số lần trong khoảng dài |
-| Giới hạn số công việc đang chờ | Bảo vệ bộ nhớ và hàng đợi | Không tự giới hạn số thông báo đã gửi |
+| Fixed window | Simple to understand, minimal state | Can allow two large bursts straddling a window boundary |
+| Sliding window | Expresses limits over a moving interval | Higher state cost or requires controlled approximation |
+| Token bucket | Permits a finite burst and gradual recovery | Capacity and refill rate are not equivalent to a fixed-window quota |
+| Cooldown | Prevents rapid back-to-back sends to the same target | Does not replace total-count limits over longer periods |
+| Pending job cap | Protects memory and queues | Does not by itself bound notifications sent |
 
-Ví dụ token bucket có capacity `B`, tốc độ thêm token `r` và chi phí mỗi request `c`:
+Example token bucket with capacity `B`, refill rate `r`, and cost per request `c`:
 
 ```text
 T_now = min(B, T_previous + r * max(0, now - lastRefill))
 
-Nếu T_now >= c:
-    cho phép, số token mới = T_now - c
-Nếu T_now < c:
-    từ chối theo ngân sách này
+If T_now >= c:
+    allow, new tokens = T_now - c
+If T_now < c:
+    deny under this budget
 ```
 
-Việc tính, kiểm tra và cập nhật phải là một thao tác nguyên tử đối với bucket. Không đọc số token ở Redis hoặc cơ sở dữ liệu, quyết định ở Java rồi ghi lại bằng một thao tác rời; nhiều instance có thể cùng sử dụng một phần quota.
+Computing, checking, and updating must be atomic on the bucket. Never read the token count from Redis or a database, decide in Java, and write back separately; multiple instances could consume the same quota slice concurrently.
 
-Cần xác định nguồn thời gian và cách xử lý đồng hồ lùi. Không cho thời điểm refill đã ghi bị lùi rồi cộng lại cùng một khoảng thời gian ở lần sau. Khi dùng số học xấp xỉ hoặc làm tròn, phải kiểm tra rằng sai số không tạo thêm quyền gửi vượt dự kiến.
+Define the clock source and handling for backward clock jumps. Never allow a stored refill timestamp to move backward and double-count the same elapsed interval next time. When using approximate arithmetic or rounding, verify rounding error cannot grant extra deliveries beyond expectations.
 
-### 6.2. Một chính sách minh họa
+### 6.2. An illustrative policy
 
-Giả sử ứng dụng chọn các lớp sau để bắt đầu đo lường:
+Suppose an application chooses these layers as a baseline for measurement:
 
-| Phạm vi | Ngưỡng minh họa | Hành vi |
+| Scope | Illustrative threshold | Behavior |
 | --- | --- | --- |
-| Nguồn yêu cầu | Token bucket capacity 5, thêm 1 token mỗi 30 giây | Hết token thì có thể trả `429` |
-| Đầu vào ứng viên | Tối đa 3 job mới trong 10 phút | Gộp hoặc bỏ qua công việc lặp, vẫn phản hồi chung |
-| Địa chỉ nhận | Tối đa 3 thông báo trong một giờ trượt | Không tạo thêm lần gửi khi hết ngân sách |
-| Khoảng cách gửi cùng đích | Ít nhất 60 giây giữa các lần được cấp quyền gửi | Giảm dồn thư trong một đợt |
-| Tenant | Tối đa 500 job đang chờ của loại công việc này | Dừng nhận thêm theo chính sách năng lực |
+| Request source | Token bucket capacity 5, refill 1 token per 30 seconds | May return `429` when empty |
+| Candidate input | At most 3 new jobs in 10 minutes | Coalesce or drop repeated jobs, keep generic response |
+| Destination address | At most 3 notifications in a sliding hour | Do not issue further sends when budget exhausted |
+| Spacing per destination | At least 60 seconds between authorized sends | Reduces burst flooding into inbox |
+| Tenant | At most 500 pending jobs of this job type | Stop admitting more per capacity policy |
 
-Các con số chỉ là giả định giảng dạy, không phải mức an toàn chung. Cần điều chỉnh dựa trên tần suất dùng thật, độ trễ giao thư, nguy cơ lạm dụng, chi phí kênh và tỷ lệ người dùng bị chặn nhầm.
+These numbers are teaching assumptions, not universal safety thresholds. Tune them based on real usage frequency, delivery latency, abuse risk, channel cost, and false-positive blocking rate.
 
-Bucket nguồn có burst 5 và refill 1 token mỗi 30 giây có thể cho phép nhiều hơn 20 request trong 10 phút đầu nếu tính cả lượng token có sẵn. Không được mô tả nó là “tối đa 20 request trong mọi cửa sổ 10 phút”.
+A source bucket with burst 5 and refill 1 token per 30 seconds can allow more than 20 requests in the first 10 minutes once initial tokens are counted. Never describe it as "at most 20 requests in any 10-minute window."
 
-Quota 3 thông báo trong một giờ và cooldown 60 giây cũng có hai mục đích khác nhau. Cooldown ngăn dồn thư; quota giờ ngăn gửi rải đều liên tục trong thời gian dài.
+A quota of 3 notifications per hour and a 60-second cooldown also serve two different goals. Cooldown prevents inbox bursts; hourly quota prevents steady continuous sending over long spans.
 
-### 6.3. Không gia hạn hình phạt của đích bằng request bị chặn
+### 6.3. Do not extend target penalties via blocked requests
 
-Nếu mỗi request bị từ chối lại đặt `nextAllowedAt = now + 60 giây`, người ngoài có thể giữ một hộp thư trong cooldown mãi bằng cách gọi đều đặn. Trong thiết kế minh họa, cooldown của đích được đặt khi cấp một lượt gửi có kiểm soát, không bị đẩy ra xa bởi các lần yêu cầu không được cấp lượt gửi.
+If every rejected request sets `nextAllowedAt = now + 60 seconds`, an outsider can keep a mailbox in cooldown forever by polling steadily. In the illustrative design, destination cooldown is set only when an authorized send is granted, never pushed forward by ungranted requests.
 
-Hệ thống vẫn có thể tăng đánh giá lạm dụng hoặc hạn chế nguồn đó. Điều cần tránh là trộn hình phạt dành cho nguồn gửi với khả năng nhận hướng dẫn của nạn nhân.
+The system can still escalate abuse scoring or throttle that source. What must be avoided is mixing penalties meant for the sending source with the victim's ability to receive instructions.
 
-## 7. Luồng xử lý nhiều tầng
+## 7. Multi-layer processing flow
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu tìm username] --> B[Kiểm tra kích thước, định dạng và nguồn đáng tin]
-    B --> C{Còn ngân sách nguồn?}
-    C -- Không --> D[Giới hạn công khai theo nguồn]
-    C -- Có --> E[Chuẩn hóa đầu vào; tính candidate key]
-    E --> F{Cho tạo thêm công việc?}
-    F -- Không --> G[Phản hồi chung; không tạo gửi lặp]
-    F -- Có --> H[Tiếp nhận vào hàng đợi có giới hạn]
-    H --> I[Worker tra cứu kênh khôi phục hợp lệ]
-    I --> J{Có đích và dữ liệu được phép khôi phục?}
-    J -- Không --> K[Kết thúc nội bộ; không lộ kết quả tra cứu]
-    J -- Có --> L[Giữ quota và tạo delivery một lần]
-    L --> M{Được cấp lượt gửi?}
-    M -- Không --> N[Ghi reason nội bộ; không gửi thêm]
-    M -- Có --> O[Gửi bằng delivery ID ổn định]
+    A[Receive username recovery request] --> B[Validate size, format, and trusted source]
+    B --> C{Source budget remaining?}
+    C -- No --> D[Publicly throttle by source]
+    C -- Yes --> E[Normalize input; compute candidate key]
+    E --> F{Allow creating another job?}
+    F -- No --> G[Generic response; avoid duplicate send]
+    F -- Yes --> H[Admit into bounded queue]
+    H --> I[Worker looks up valid recovery channel]
+    I --> J{Permitted destination and data exist?}
+    J -- No --> K[Close internally; do not expose lookup outcome]
+    J -- Yes --> L[Reserve quota and create single delivery]
+    L --> M{Delivery slot granted?}
+    M -- No --> N[Record internal reason; do not send more]
+    M -- Yes --> O[Send using stable delivery ID]
 ```
 
-Phản hồi công khai không cần đợi worker tra cứu hoặc gọi nhà cung cấp. Lỗi năng lực tiếp nhận như hàng đợi đầy vẫn cần được xử lý thật; không thông báo đã đưa công việc vào hàng đợi nếu việc lưu bền vững thất bại.
+The public response need not wait for worker lookups or provider calls. Intake capacity failures such as full queues must be handled honestly; never claim a job was queued if durable persistence failed.
 
-### 7.1. Mã giả Java cho điểm tiếp nhận
+### 7.1. Java pseudocode for the intake point
 
 ```java
-// Mã giả: không tra cứu tồn tại tài khoản trong nhánh phản hồi này.
+// Pseudocode: does not query account existence in this response path.
 RecoveryResponse requestUsernameRecovery(RecoveryRequest request) {
     var scope = tenantPolicy.resolveTrustedScope(request.route());
     var source = sourceResolver.fromTrustedIngress(request);
@@ -244,177 +244,177 @@ RecoveryResponse requestUsernameRecovery(RecoveryRequest request) {
 }
 ```
 
-Đây là ví dụ ranh giới xử lý, không phải một thư viện rate limiter có thể chạy ngay. Các lớp kiểm tra kích thước và chống quá tải sớm phải bảo vệ cả bước chuẩn hóa; mã giả không yêu cầu thực hiện thao tác tốn kém trước khi có giới hạn nguồn.
+This is a processing-boundary example, not a runnable rate-limiter library. Size validation and early overload protection must also shield the normalization step; the pseudocode does not prescribe expensive work before source limiting.
 
-Ngân sách nguồn có thể bị tiêu thụ dù bước sau bị gộp hoặc lỗi. Đây là chi phí của một request đã xử lý, cần được định nghĩa rõ; không nhất thiết hoàn lại mọi tầng quota sau lỗi. Riêng quota tạo tác động gửi phải có cơ chế nhất quán để không cấp quá nhiều lượt gửi.
+Source budgets may be consumed even if a later step coalesces or fails. That is the cost of a processed request and must be clearly defined; not every quota layer should refund on error. Specifically, delivery-impacting quotas must have consistent mechanics to prevent over-issuing sends.
 
-Job chứa thông tin liên hệ vẫn là dữ liệu cần bảo vệ. Giới hạn quyền đọc hàng đợi, thời hạn lưu và cách mã hóa theo kiến trúc; không đưa đầu vào dạng rõ vào tên job hoặc nhãn metric.
+Jobs containing contact info remain protected data. Restrict queue read permissions, retention, and encryption per architecture; never put raw inputs in job names or metric labels.
 
-### 7.2. Quyết định ở tầng gửi
+### 7.2. Decisions at the delivery layer
 
-Worker cần phân giải đầu vào thành dữ liệu được phép khôi phục và đích đã thiết lập hợp lệ. Sau đó, trong một đơn vị công việc nguyên tử thích hợp:
+The worker must resolve input into recovery-permitted data and a validly established destination. Then, within an appropriate atomic unit of work:
 
-1. Kiểm tra job hoặc delivery tương ứng đã được xử lý chưa.
-2. Kiểm tra quota địa chỉ nhận, khoảng cách gửi và các giới hạn gửi bắt buộc khác.
-3. Giữ một lượt gửi và lưu bản ghi delivery có ID ổn định.
-4. Lưu công việc gửi bền vững để được thực hiện sau commit.
+1. Check whether the job or corresponding delivery has already been processed.
+2. Check destination quota, delivery spacing, and other mandatory send limits.
+3. Reserve one send slot and persist a delivery record with a stable ID.
+4. Persist the delivery task durably for execution after commit.
 
-Lượt đang được giữ phải được tính vào ngân sách thích hợp, nếu không nhiều worker cùng thấy quota trống rồi cùng gửi. Khi phải khóa nhiều bản ghi, cần thứ tự nhất quán để tránh deadlock.
+In-flight reserved slots must count against the appropriate budget; otherwise multiple workers will see free quota simultaneously and all send. When locking multiple records, use consistent lock ordering to avoid deadlocks.
 
-Giới hạn chỉ nằm trong bộ nhớ của một instance sẽ tăng theo số instance. Nếu có nhiều vùng xử lý cùng một đích, một quota có yêu cầu nghiêm ngặt cần nguồn trạng thái hoặc cơ chế phân quyền xử lý bảo đảm tổng giới hạn; đồng bộ trễ đơn thuần có thể cho gửi vượt.
+In-memory limits local to a single instance scale linearly with instance count. If multiple regions process the same destination, a strict quota needs shared state or partitioned ownership enforcing the global cap; naive lazy sync can allow oversends.
 
-Không giả định mọi bucket ở gateway, kho quota và hàng đợi cùng tham gia một giao dịch. Có thể phân biệt các lớp admission chấp nhận xấp xỉ với ngân sách gửi bắt buộc phải kiểm soát chính xác. Những cam kết này phải xuất hiện trong thiết kế và kiểm thử.
+Do not assume gateway buckets, quota stores, and queues all share one transaction. You can distinguish approximate admission layers from mandatory delivery budgets that must be enforced strictly. These guarantees must appear in design and tests.
 
-## 8. Retry không được nhân số thông báo
+## 8. Retries must not multiply notifications
 
-Một lần giữ quota không có nghĩa thư đã được gửi. Có thể dùng các trạng thái như `RESERVED`, `DISPATCHING`, `ACCEPTED`, `FAILED` và `UNCERTAIN`, với định nghĩa rõ ràng theo giao tiếp với nhà cung cấp.
+Reserving quota does not mean the message has been sent. States such as `RESERVED`, `DISPATCHING`, `ACCEPTED`, `FAILED`, and `UNCERTAIN` can be used, with clear definitions aligned to the provider interface.
 
-`ACCEPTED` chỉ nên nghĩa là nhà cung cấp đã chấp nhận yêu cầu theo giao thức của họ, không mặc nhiên nghĩa là thư đã đến hộp thư. Nếu có sự kiện giao nhận sau đó, cần lưu nó như một trạng thái riêng.
+`ACCEPTED` should mean only that the provider accepted the request under its protocol, not implicitly that the email reached the inbox. Subsequent delivery events should be stored as separate states.
 
-### Timeout khi gọi nhà cung cấp
+### Timeouts when calling the provider
 
-Giả sử worker gửi một thông báo rồi bị timeout. Nhà cung cấp có thể đã chấp nhận. Nếu worker trả lại quota và tạo delivery mới ngay, một request có thể tạo hai thư.
+Suppose a worker sends a notification and times out. The provider may already have accepted it. If the worker immediately refunds quota and creates a new delivery, one request can produce two emails.
 
-Nếu nhà cung cấp hỗ trợ idempotency, retry cần dùng cùng delivery ID theo đúng hợp đồng của họ. Nếu không hỗ trợ, không thể chỉ dựa vào giao dịch cơ sở dữ liệu nội bộ để bảo đảm gửi bên ngoài đúng một lần. Cần xử lý trạng thái chưa xác định, đối soát nếu có dữ liệu và chấp nhận một chính sách retry hữu hạn phù hợp.
+If the provider supports idempotency, retries must reuse the exact same delivery ID per its contract. If unsupported, internal database transactions alone cannot guarantee external exactly-once delivery. Handle uncertain states, reconcile where data exists, and apply an appropriate bounded retry policy.
 
-Không giải phóng lượt giữ chỉ vì client HTTP không nhận phản hồi. Chỉ hoàn lại phần ngân sách tương ứng khi có căn cứ rằng tác động chưa xảy ra và chính sách cho phép. Đồng thời nên có ngân sách riêng cho lần thử gửi, để lỗi nhà cung cấp không tạo vòng lặp thử vô hạn dù quota thông báo đã được hoàn.
+Do not release a reservation merely because an HTTP client missed a response. Refund the corresponding budget only when grounded evidence indicates the side effect never occurred and policy allows it. Also keep a separate attempt budget for send retries so provider failures cannot cause infinite retry loops even if notification quotas were refunded.
 
-### Worker trùng và lease hết hạn
+### Duplicate workers and expired leases
 
-Delivery ID ổn định và thao tác chuyển trạng thái có điều kiện giúp ngăn nhiều worker tạo công việc mới cho cùng một delivery. Tuy nhiên, worker cũ có thể tiếp tục chạy sau khi lease bị coi là hết hạn. Cơ chế lease cần phối hợp với idempotency hoặc biện pháp kiểm soát gửi tương ứng; tên gọi “đã khóa job” chưa đủ chứng minh không gửi trùng.
+Stable delivery IDs and conditional state transitions help prevent multiple workers from spawning new tasks for the same delivery. However, a stale worker may keep running after its lease is considered expired. Leases must work together with idempotency or matching delivery guards; labeling something "job locked" is not enough to prove zero duplicates.
 
-Retry cần có backoff, độ lệch ngẫu nhiên hợp lý, số lần tối đa và hạn cuối xử lý. Không tiếp tục gửi hướng dẫn đã hết giá trị hoặc giữ backlog vô hạn khi hệ thống email đang lỗi. Khi nhà cung cấp giới hạn tốc độ, worker cần tuân theo tín hiệu và hợp đồng gửi của họ, không tăng thêm worker để cố vượt giới hạn.
+Retries need backoff, reasonable jitter, maximum attempts, and processing deadlines. Never keep sending expired instructions or accumulate unbounded backlogs during mail-system outages. When providers rate-limit, workers must honor their signals and sending contracts rather than spinning up more workers to force through limits.
 
-### Một request có thể khớp nhiều tài khoản
+### One request may match multiple accounts
 
-Nếu cùng một kênh khôi phục được phép liên kết nhiều username, không gửi một thư cho mỗi tài khoản mà không có giới hạn. Có thể gộp một thông báo hoặc yêu cầu xác minh trước khi hiển thị danh sách có phân trang và phạm vi phù hợp.
+If one recovery channel is permitted to link multiple usernames, do not send one email per account without bound. You can coalesce into one notification or require verification before showing a paginated, properly scoped list.
 
-Việc một email xuất hiện ở vai trò liên hệ thanh toán, người được mời hoặc quản trị viên không tự cho phép tiết lộ mọi username liên quan. Chính sách lựa chọn dữ liệu phải dựa trên quan hệ khôi phục đã được thiết lập.
+An email appearing as billing contact, invitee, or administrator does not automatically permit disclosing every linked username. Data selection policy must rely on established recovery bindings.
 
-Vẫn phải giới hạn số bản ghi tra cứu, kích thước nội dung và số thông báo. Một khoản quota tính theo request không bảo vệ được trường hợp một request tạo hàng trăm thư hoặc danh sách quá lớn.
+You must still bound queried records, payload size, and notification count. A per-request quota alone does not protect against a single request spawning hundreds of emails or oversized lists.
 
-## 9. Giữ khả năng khôi phục cho người dùng thật
+## 9. Preserving recovery capability for legitimate users
 
-### Không dùng account lockout cho yêu cầu chưa xác minh
+### Never use account lockout for unverified requests
 
-Quota gửi hết không nên làm người dùng mất quyền đăng nhập bằng mật khẩu, passkey hoặc MFA còn hợp lệ. Nếu cần xử lý một sự cố chiếm đoạt tài khoản, đó là quyết định khác có căn cứ và phạm vi riêng.
+Exhausting delivery quota should not make users lose access via valid passwords, passkeys, or MFA. If an account takeover incident must be handled, that is a separate decision with its own evidence and scope.
 
-OWASP lưu ý rằng cơ chế khóa tài khoản có thể bị lợi dụng để gây từ chối dịch vụ đối với người khác. Với username recovery công khai, cần đặc biệt tránh chuyển một chuỗi request chưa xác minh thành hình phạt khóa tài khoản nạn nhân. [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
+OWASP notes that account lockout mechanisms can be abused to cause denial of service against others. For public username recovery, especially avoid turning a sequence of unverified requests into a lockout penalty against the victim's account. [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
 
-Nếu người dùng còn một phiên hợp lệ hoặc authenticator có thể nhận diện tài khoản theo chính sách, sản phẩm có thể cung cấp cách xem lại username trong luồng đã xác thực. Cách này không cần tạo thêm thư gửi công khai.
+If a user still holds a valid session or an authenticator able to identify the account per policy, the product can let them view their username inside the authenticated flow. That avoids generating more public emails.
 
-### Giữ hướng dẫn đã cấp còn dùng được
+### Keep previously issued instructions usable
 
-Nếu đã gửi liên kết hợp lệ rồi các request sau rơi vào cooldown, không vô hiệu liên kết trước chỉ vì có request mới chưa được xác minh. Nếu không, người ngoài có thể liên tục phá hướng dẫn mà người thật vừa nhận.
+If a valid link was already sent and later requests hit cooldown, do not invalidate the earlier link merely because a new unverified request arrived. Otherwise, outsiders can continuously break instructions the legitimate user just received.
 
-Khi dùng PIN hoặc token để mở kết quả, giới hạn thử bí mật là một lớp riêng. Request gửi lại không được reset bộ đếm thử một cách cho phép đoán vô hạn, và vượt quota gửi không tự biến token hợp lệ thành không hợp lệ.
+When using PINs or tokens to open results, secret-guessing limits are a separate layer. Resend requests must not reset attempt counters in a way allowing unlimited guessing, and exceeding delivery quotas must not automatically invalidate valid tokens.
 
-### CAPTCHA không phải vé bỏ qua mọi quota
+### CAPTCHA is not a pass to bypass all quotas
 
-CAPTCHA có thể hỗ trợ giảm tự động hóa ở một thời điểm, nhưng không chứng minh quyền nhận dữ liệu tài khoản. Token CAPTCHA cần được kiểm tra đúng phạm vi, thời hạn và chống dùng lại theo khả năng của cơ chế được chọn.
+CAPTCHA can help reduce automation at a point in time, yet it does not prove authority to receive account data. CAPTCHA tokens must be checked for scope, expiration, and replay resistance within the chosen mechanism's capabilities.
 
-Không cho việc giải CAPTCHA xóa mọi quota địa chỉ nhận. Người tấn công vẫn có thể giải hoặc thuê giải để làm ngập hộp thư. Đồng thời cần một phương án sử dụng được cho người gặp khó khăn với thử thách, thay vì buộc mọi người qua một loại tương tác duy nhất.
+Do not let solving a CAPTCHA wipe out all destination quotas. Attackers can still solve or pay humans to solve challenges to flood inboxes. Also provide an accessible path for users having trouble with challenges instead of forcing everyone through one interaction type.
 
-### Hạn chế tác động của việc làm cạn quota đích
+### Limiting the impact of destination quota exhaustion
 
-Một quota chung cho hộp thư có thể bị người ngoài tiêu thụ trước người thật. Điều này là đánh đổi cần nhận diện: giảm spam nhưng có thể trì hoãn một yêu cầu hợp lệ.
+A shared mailbox quota can be consumed by an outsider before the real user acts. This is an acknowledged trade-off: curbing spam while potentially delaying a legitimate request.
 
-Có thể giảm tác động bằng cách gộp request, giữ liên kết đã gửi, dùng cửa sổ khôi phục hữu hạn, cung cấp kênh thay thế đã đăng ký và có nhánh hỗ trợ. Nếu dành một phần năng lực cho luồng đã xác minh, quyền sử dụng phần đó phải đến từ bằng chứng độc lập được chấp nhận; không chỉ từ cookie mới tạo hoặc một tham số `priority=true`.
+Impact can be mitigated by coalescing requests, keeping sent links valid, using finite recovery windows, offering alternative registered channels, and providing a support path. If reserving capacity for authenticated flows, access to that lane must come from accepted independent proof—never just a freshly created cookie or a `priority=true` parameter.
 
-Kênh thay thế cũng cần ngân sách riêng và giới hạn tổng phù hợp. Không biến nút “thử SMS thay vì email” thành cách gửi không giới hạn qua một nhà cung cấp khác.
+Alternative channels also need separate budgets and overall caps. Do not turn "try SMS instead of email" into unlimited sending through another provider.
 
-## 10. Hành vi khi limiter hoặc hàng đợi gặp lỗi
+## 10. Behavior when limiters or queues fail
 
-Thiết kế cần xác định trước trạng thái suy giảm, thay vì ngầm mở toàn bộ việc gửi khi kho quota không phản hồi.
+Designs must pre-define degraded modes instead of silently opening unlimited sending whenever the quota store stops responding.
 
-| Lỗi | Hướng xử lý minh họa |
+| Failure | Illustrative handling |
 | --- | --- |
-| Limiter ở lớp nguồn không đọc được | Dùng một chế độ bảo vệ cục bộ có hạn hoặc tạm dừng theo chính sách năng lực |
-| Kho quota gửi không xác định được số lượt còn lại | Không tự cho gửi không giới hạn; trì hoãn công việc trong giới hạn hoặc dừng gửi |
-| Hàng đợi đầy | Phản hồi quá tải theo trạng thái tiếp nhận, không theo sự tồn tại tài khoản |
-| Nhà cung cấp tạm lỗi | Retry hữu hạn trên cùng delivery; kiểm soát quota và trạng thái chưa xác định |
-| Cache bị mất hoặc dịch vụ khởi động lại | Không mặc định rằng mọi đích vừa được cấp lại toàn bộ ngân sách gửi |
-| Một tenant chiếm phần lớn backlog | Có giới hạn và phân phối năng lực để không làm ngừng toàn bộ dịch vụ |
+| Source-layer limiter unreadable | Use bounded local fallback protection or pause per capacity policy |
+| Delivery quota store cannot determine remaining slots | Do not allow unlimited sending; defer work within bounds or halt sends |
+| Queue full | Overload response based on intake capacity, not account existence |
+| Provider transient failure | Bounded retries on the same delivery; control quotas and uncertain states |
+| Cache lost or service restarted | Do not assume every target just received a fresh full delivery budget |
+| One tenant dominates backlog | Enforce caps and capacity isolation so the entire service does not stall |
 
-Một giới hạn cục bộ ở từng instance có thể hữu ích để giảm tải khẩn cấp, nhưng tổng mức cho phép sẽ phụ thuộc số instance. Không dùng nó để tuyên bố đang giữ chính xác một quota đích toàn dịch vụ.
+Per-instance local limits can help shed emergency load, though total allowed throughput scales with instance count. Do not use local limits to claim strict enforcement of a service-wide destination quota.
 
-Nếu chọn phản hồi chung cho một job đã nhận nhưng đang trì hoãn do lỗi, phải giới hạn thời gian giữ và theo dõi kết quả. Không cam kết đã gửi thư khi chưa có bằng chứng tương ứng.
+If returning a generic response for a job accepted yet delayed by errors, bound hold duration and track outcomes. Never promise an email was sent without corresponding evidence.
 
-Việc khởi động lại, thay khóa HMAC hoặc đổi namespace limiter có thể làm mất liên hệ với bộ đếm cũ. Cần chiến lược chuyển phiên bản để không vô tình tạo một đợt cấp mới toàn bộ quota trong lúc đang bị lạm dụng.
+Restarts, HMAC key rotations, or limiter namespace changes can break continuity with old counters. Plan versioning transitions so you do not accidentally grant a full fresh quota burst during an active attack.
 
-## 11. Ví dụ: nhiều nguồn cùng nhắm một hộp thư
+## 11. Example: multiple sources targeting one mailbox
 
-Giả sử một hộp thư khôi phục có một số định danh đầu vào hợp lệ cùng trỏ đến nó. Xét riêng tầng gửi, các công việc dưới đây đã qua những giới hạn admission trước đó. Chính sách đích là tối đa 3 thông báo trong một giờ trượt và khoảng cách ít nhất 60 giây giữa các lượt được cấp quyền gửi.
+Suppose a recovery mailbox has several valid input identifiers pointing to it. Examining only the delivery layer, the jobs below have already passed earlier admission limits. Destination policy is at most 3 notifications in a sliding hour and at least 60 seconds between granted send slots.
 
-| Thời điểm tương đối | Yêu cầu tại tầng gửi | Quyết định |
+| Relative time | Request at delivery layer | Decision |
 | --- | --- | --- |
-| Giây 0 | Chưa có lượt gửi nào trong cửa sổ | Giữ lượt gửi thứ nhất; đặt mốc gửi tiếp không sớm hơn giây 60 |
-| Giây 20 | Một job khác cũng trỏ về đích đó | Không giữ thêm lượt; không đẩy mốc cooldown thành giây 80 |
-| Giây 61 | Còn quota giờ và đã qua cooldown | Có thể giữ lượt thứ hai |
-| Giây 122 | Còn quota giờ và đã qua cooldown | Có thể giữ lượt thứ ba |
-| Giây 183 | Đã hết cooldown nhưng đủ 3 lượt trong giờ | Không giữ lượt thứ tư |
+| Second 0 | No send slots in window yet | Reserve 1st send slot; set next send no earlier than second 60 |
+| Second 20 | Another job also points to that target | Do not reserve another slot; do not push cooldown to second 80 |
+| Second 61 | Hourly quota remains and cooldown passed | May reserve 2nd slot |
+| Second 122 | Hourly quota remains and cooldown passed | May reserve 3rd slot |
+| Second 183 | Cooldown passed, but 3 slots already used in hour | Do not reserve 4th slot |
 
-Việc các job đến từ IP khác nhau không thay đổi quota hộp thư. Việc nhập alias khác nhau cũng không tạo ngân sách mới khi tầng gửi đã phân giải chúng về cùng một đích.
+Jobs arriving from different IPs do not change the mailbox quota. Entering different aliases also creates no fresh budget once the delivery layer resolves them to the same target.
 
-Người gọi công khai vẫn không nhận danh sách username hoặc trạng thái quota đích. Thông tin chỉ được giao qua luồng khôi phục hợp lệ, và các hướng dẫn còn hạn đã gửi không bị hủy bởi request mới chưa xác minh.
+Public callers still receive neither username lists nor destination quota status. Information is delivered only through valid recovery flows, and valid already-sent instructions are not canceled by new unverified requests.
 
-Nếu ba lượt gồm hai lần nhà cung cấp chấp nhận và một lần timeout chưa xác định, không được tự báo cáo rằng chỉ dùng hai lượt rồi cho gửi thêm ngay. Cần phân biệt số lượt đã giữ, số lần thử, số lần được chấp nhận và kết quả giao nhận theo dữ liệu thực tế.
+If three slots consist of two provider-accepted sends and one uncertain timeout, do not report that only two slots were used and immediately permit another send. Distinguish reserved slots, send attempts, accepted sends, and actual delivery outcomes.
 
-Ví dụ này cho thấy vì sao giới hạn nguồn và giới hạn đích bổ sung cho nhau. Giới hạn nguồn giảm lưu lượng một người gọi có thể tạo ra; giới hạn đích bảo vệ kênh liên hệ ngay cả khi người gọi phân tán.
+This example shows why source limits and destination limits complement each other. Source limits curb traffic any single caller can generate; destination limits protect contact channels even against distributed callers.
 
-## 12. Quan sát mà không tạo thêm nơi lộ thông tin
+## 12. Observability without creating new leaks
 
-Các reason code nội bộ có thể gồm `SOURCE_LIMITED`, `CANDIDATE_COALESCED`, `DESTINATION_COOLDOWN`, `DESTINATION_QUOTA_EXHAUSTED`, `QUEUE_CAPACITY_REACHED` và `PROVIDER_OUTCOME_UNKNOWN`. Chúng phục vụ vận hành, không nhất thiết được trả nguyên dạng cho người chưa xác minh.
+Internal reason codes may include `SOURCE_LIMITED`, `CANDIDATE_COALESCED`, `DESTINATION_COOLDOWN`, `DESTINATION_QUOTA_EXHAUSTED`, `QUEUE_CAPACITY_REACHED`, and `PROVIDER_OUTCOME_UNKNOWN`. They serve operations and should not necessarily be returned verbatim to unverified callers.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Lưu lượng request, tỷ lệ bị giới hạn nguồn và tỷ lệ bị gộp theo đầu vào.
-- Số job đang chờ, độ trễ xử lý và tỷ lệ không thể tiếp nhận.
-- Số lượt gửi được giữ, bị chặn bởi cooldown, bị chặn bởi quota và số lần gửi thử.
-- Tỷ lệ nhà cung cấp chấp nhận, giao nhận thất bại và kết quả chưa xác định.
-- Tỷ lệ người dùng hoàn tất xem kết quả sau xác minh, số trường hợp cần hỗ trợ và dấu hiệu chặn nhầm.
-- Phân bố thời gian phản hồi ở các nhánh có và không có liên kết tài khoản trong môi trường kiểm thử được kiểm soát.
+- Request volume, source-limited rate, and input-coalesced rate.
+- Pending job count, processing latency, and intake rejection rate.
+- Delivery slots reserved, blocked by cooldown, blocked by quota, and send attempts.
+- Provider acceptance rate, delivery failure rate, and uncertain outcomes.
+- Rate of users completing result viewing after verification, support escalations, and false-positive signals.
+- Response-time distributions on matched vs. unmatched branches inside controlled test environments.
 
-Không dùng email, số điện thoại, username hoặc candidate key riêng của từng người làm nhãn metric không giới hạn số giá trị. Nếu cần đối soát sự kiện, dùng ID nội bộ và quyền truy cập phù hợp, giữ dữ liệu trong thời hạn cần thiết.
+Do not use individual emails, phone numbers, usernames, or candidate keys as unbounded-cardinality metric labels. When event correlation is needed, use internal IDs with appropriate access controls and bounded retention.
 
-Dashboard tổng hợp nên thể hiện rõ mẫu số và đơn vị. “90% yêu cầu được tiếp nhận” không có nghĩa 90% người dùng đã nhận thư; “nhà cung cấp chấp nhận” cũng không chứng minh username đã được người dùng xem.
+Aggregate dashboards should clearly label denominators and units. "90% of requests accepted" does not mean 90% of users received an email; "provider accepted" also does not prove the user viewed the username.
 
-Cảnh báo vận hành có thể dựa trên tăng mạnh lưu lượng, nhiều nguồn cùng nhắm một đích, một nguồn thử nhiều đích, backlog tăng hoặc số delivery chưa xác định bất thường. Chỉ một tỷ lệ `429` thấp không chứng minh hết lạm dụng, vì phần lớn quyết định theo đích được giữ kín sau phản hồi chung.
+Operational alerts can watch traffic spikes, many sources targeting one destination, one source probing many destinations, growing backlogs, or abnormal uncertain-delivery counts. A low `429` rate alone does not prove absence of abuse, because most destination-level decisions remain hidden behind generic responses.
 
-## 13. Các tình huống cần kiểm thử khi triển khai
+## 13. Scenarios to test during implementation
 
-Bảng dưới mô tả tiêu chí kiểm thử cho hệ thống hiện thực, không phải kết quả kiểm thử đã chạy trên một ứng dụng cụ thể.
+The table below describes test criteria for an implemented system, not test results run against a specific application.
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Observable outcome required |
 | --- | --- |
-| Cùng nguồn thử nhiều đầu vào không có tài khoản | Vẫn chịu giới hạn nguồn và năng lực tiếp nhận |
-| Đầu vào có và không có liên kết tài khoản | Không khác nhau về dữ liệu công khai tiết lộ tồn tại |
-| Đích hết quota nhưng nguồn còn ngân sách | Không gửi thêm; không lộ reason quota đích qua status, body hoặc header |
-| Nhiều IP nhắm một đích | Tổng lượt gửi vẫn giữ theo ngân sách đích |
-| Nhiều alias hợp lệ cùng đến một địa chỉ | Không nhân quota gửi theo chuỗi đầu vào |
-| Nhiều người hợp lệ dùng chung IP | Đo được mức chặn nhầm; có chính sách khôi phục và năng lực phù hợp |
-| Client giả `X-Forwarded-For` | Không tự đổi được danh tính nguồn do ingress tin cậy xác định |
-| Đầu vào dài hoặc hàng loạt ứng viên ngẫu nhiên | Có giới hạn chi phí, số khóa và thời hạn giữ trạng thái |
-| Request bị chặn lặp trong cooldown | Không liên tục đẩy mốc cho phép gửi của nạn nhân ra xa |
-| Nhiều worker cùng thấy đích còn một lượt | Chỉ cấp số lượt cho phép qua thao tác nguyên tử |
-| Worker nhận lại cùng job | Không giữ thêm quota hoặc tạo delivery mới ngoài chính sách |
-| Timeout sau khi nhà cung cấp có thể đã nhận | Không hoàn quota và gửi mới một cách mù quáng |
-| Lease worker hết hạn nhưng tiến trình cũ còn chạy | Cơ chế thực thi và idempotency xử lý được nguy cơ gửi trùng |
-| Nhà cung cấp liên tục lỗi hoặc giới hạn tốc độ | Retry hữu hạn, không tạo backlog và số lần gửi thử vô hạn |
-| Một đầu vào liên kết nhiều account | Giới hạn fan-out và chỉ tiết lộ dữ liệu được phép |
-| Giải CAPTCHA rồi gửi lặp | Không xóa quota hộp thư hoặc thay thế xác minh kênh khôi phục |
-| Gửi lại yêu cầu trong lúc token trước còn hạn | Không hủy token chỉ vì request mới chưa được xác minh |
-| Thử PIN sai rồi yêu cầu gửi lại | Không reset bộ đếm theo cách cho phép đoán bí mật không giới hạn |
-| Kho quota hoặc một vùng bị gián đoạn | Hành vi suy giảm không tự mở toàn bộ ngân sách gửi |
-| Restart, đổi namespace hoặc luân chuyển khóa HMAC | Không vô tình cấp lại toàn bộ quota đang cần giữ |
-| Gọi qua API cũ hoặc kênh SMS thay thế | Vẫn đi qua các giới hạn phù hợp, không có endpoint gửi tự do |
+| Same source probes many inputs without accounts | Still subject to source limits and intake capacity |
+| Inputs with and without account links | No difference in public data disclosing existence |
+| Target out of quota while source still has budget | No extra sends; no destination quota reason leaked via status, body, or headers |
+| Multiple IPs target one destination | Total sends still obey destination budget |
+| Multiple valid aliases map to one address | Delivery quota does not multiply by input string |
+| Many legitimate users share an IP | False-positive impact is measurable; recovery and capacity policies fit |
+| Client spoofs `X-Forwarded-For` | Cannot alter source identity resolved by trusted ingress |
+| Long inputs or floods of random candidates | Cost, key count, and state retention are bounded |
+| Requests repeatedly blocked during cooldown | Victim's next-allowed send timestamp is not continuously pushed back |
+| Multiple workers see one remaining target slot | Only the allowed count is granted via atomic operation |
+| Worker receives the same job again | Does not reserve extra quota or create new deliveries outside policy |
+| Timeout after provider may have accepted | Does not blindly refund quota and send anew |
+| Worker lease expires while old process still runs | Execution guards and idempotency handle duplicate-send risk |
+| Provider persistently fails or rate-limits | Retries are bounded, avoiding unbounded backlogs and send attempts |
+| One input links multiple accounts | Fan-out is bounded and only permitted data is disclosed |
+| Solving CAPTCHA then sending repeatedly | Does not clear mailbox quotas or replace recovery channel verification |
+| Resending request while prior token is still valid | Does not invalidate token solely because a new unverified request arrived |
+| Wrong PIN attempts followed by resend | Does not reset counters in a way enabling unlimited secret guessing |
+| Quota store or one region experiences outage | Degraded behavior does not open full unlimited delivery |
+| Restart, namespace change, or HMAC key rotation | Does not inadvertently re-grant full budgets that needed preservation |
+| Calling legacy API or alternative SMS channel | Still passes through appropriate limits, no unthrottled send endpoints |
 
-Ngoài kiểm thử từng nhánh, cần kiểm tra phân bố phản hồi bằng nhiều mẫu có kiểm soát; một lần đo thời gian giống nhau chưa chứng minh không có kênh dò tài khoản. Đồng thời kiểm tra tải thật ở hàng đợi và lớp gửi để xác nhận limiter không chỉ hoạt động trên đường xử lý đơn lẻ.
+Besides testing individual branches, inspect response distributions using multiple controlled samples; one matching timing measurement does not prove the absence of an enumeration channel. Also load-test queues and the delivery layer to confirm limiters work beyond single-path execution.
 
-## 14. Các quyết định phải được ghi rõ
+## 14. Decisions that must be documented
 
-Một bản thiết kế username recovery throttling cần nêu được: giới hạn ở công đoạn nào, mỗi bộ đếm đo đơn vị gì, khóa nào nhận diện nguồn và đích, thuật toán nào được dùng và thao tác nào phải nguyên tử.
+A username recovery throttling design must state: which stage each limit protects, what unit each counter measures, which keys identify sources and targets, which algorithms are used, and which operations must be atomic.
 
-Cũng cần ghi rõ phần quyết định nào có thể công khai, cách tránh lộ trạng thái tài khoản, cách xử lý retry và thời điểm được hoàn lại lượt gửi. Chính sách khi kho quota lỗi phải nhất quán với mức bảo vệ đã cam kết.
+It must also state which decisions may be public, how account-state leaks are avoided, how retries work, and when delivery slots may be refunded. Behavior when quota stores fail must align with promised protections.
 
-Throttling phục vụ cả chống lạm dụng lẫn duy trì khả năng khôi phục. Giới hạn đúng giúp giảm dò tài khoản và quấy rối kênh liên hệ, trong khi quyền tìm username vẫn được ràng buộc với bằng chứng phù hợp và không mở rộng thành quyền đăng nhập hay thay đổi phương thức xác thực.
+Throttling serves both abuse prevention and maintaining recovery availability. Proper limits curb account enumeration and contact-channel harassment, while keeping username lookup bound to appropriate proof without expanding into sign-in or authentication-method changes.

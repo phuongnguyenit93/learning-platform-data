@@ -1,191 +1,191 @@
 # Recovery failure notification
 
-## 1. Thông báo khôi phục thất bại nhằm mục đích gì?
+## 1. What is the purpose of a recovery failure notification?
 
-Thông báo khôi phục tài khoản thất bại giúp người dùng hiểu rằng một bước hoặc một yêu cầu recovery chưa đạt điều kiện hoàn tất, biết hành động tiếp theo phù hợp và nhận ra hoạt động đáng ngờ liên quan đến tài khoản.
+An account recovery failure notification helps users understand that a recovery step or request did not satisfy completion conditions, know the appropriate next action, and recognize suspicious activity associated with the account.
 
-Trong luồng khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực, “thất bại” có thể mang nhiều ý nghĩa:
+In password, MFA, passkey, or authentication device recovery flows, “failure” can mean many things:
 
-- Một mã xác minh không được chấp nhận.
-- Challenge đã hết hạn hoặc đã được sử dụng.
-- Người dùng chưa cung cấp đủ bằng chứng.
-- Yêu cầu không đáp ứng chính sách rủi ro.
-- Một bước xác minh thủ công không được phê duyệt.
-- Hệ thống tạm thời không thể xử lý.
+- A verification code was not accepted.
+- A challenge expired or was already used.
+- The user has not provided sufficient evidence.
+- The request did not meet risk policy.
+- A manual verification step was not approved.
+- The system is temporarily unable to process.
 
-Những tình huống này không nên dùng chung một thông điệp, cùng mức độ khẩn cấp hoặc cùng cách gửi. Một lỗi mạng tạm thời không phải kết luận rằng người dùng không có quyền khôi phục. Một token bất kỳ không hợp lệ cũng chưa đủ căn cứ để gửi cảnh báo tới chủ tài khoản.
+These situations should not share the same message, urgency level, or delivery method. A temporary network error is not a conclusion that the user lacks recovery eligibility. An arbitrary invalid token is also not sufficient grounds to send an alert to the account owner.
 
-Bài học sử dụng ví dụ: người dùng mất điện thoại chứa ứng dụng MFA, bắt đầu khôi phục tài khoản và gặp thất bại ở bước xác minh bổ sung. Hệ thống phải hướng dẫn được người dùng hợp lệ mà vẫn ngăn kẻ tấn công dò tài khoản, thu thập lý do từ chối hoặc gây ngập thông báo.
+This lesson uses an example: a user loses a phone containing an MFA app, initiates account recovery, and encounters a failure at an additional verification step. The system must guide legitimate users while preventing attackers from enumerating accounts, harvesting rejection reasons, or flooding notifications.
 
-## 2. Phân biệt ba lớp thông tin
+## 2. Distinguishing three layers of information
 
-| Lớp | Người nhận | Mục đích | Mức chi tiết |
+| Layer | Recipient | Purpose | Level of detail |
 | --- | --- | --- | --- |
-| Phản hồi trực tiếp | Client đang thực hiện thao tác | Cho biết thao tác hiện tại có tiếp tục được không | Phù hợp mức tin cậy của phiên recovery |
-| Thông báo ngoài luồng | Chủ thể qua kênh liên hệ đủ tin cậy | Hướng dẫn hoặc cảnh báo hoạt động liên quan | Giới hạn dữ liệu và không mang quyền khôi phục mới |
-| Sự kiện nội bộ | Vận hành, hỗ trợ, điều tra theo phân quyền | Ghi nguyên nhân và diễn biến để xử lý | Chi tiết kỹ thuật được kiểm soát, không chứa secret |
+| Direct response | Client performing the action | Indicate whether the current action can continue | Matches the trust level of the recovery session |
+| Out-of-band notification | Subject via a sufficiently trusted contact channel | Guide or alert about related activity | Data-minimized and carries no new recovery privileges |
+| Internal event | Operations, support, investigation per authorization | Record causes and progression for handling | Controlled technical details, containing no secrets |
 
-Không chuyển nguyên lỗi nội bộ sang email hoặc giao diện. Các mã như `RISK_DEVICE_REPUTATION_LOW` hay mô tả ngưỡng chống gian lận có thể giúp đối thủ điều chỉnh lần thử tiếp theo.
+Do not pass raw internal errors directly to emails or UI. Codes like `RISK_DEVICE_REPUTATION_LOW` or descriptions of anti-fraud thresholds can help adversaries tune their next attempt.
 
-Ngược lại, không nên chỉ ghi một chuỗi “Có lỗi xảy ra” cho mọi sự kiện nội bộ. Hệ thống cần biết đó là hết hạn, sai bằng chứng, từ chối theo chính sách hay lỗi phụ thuộc để xử lý đúng.
+Conversely, do not just log a generic string like “An error occurred” for all internal events. The system needs to know whether it was expiration, wrong evidence, policy denial, or a dependency error to handle it properly.
 
-**Nguyên nhân nội bộ, thông điệp công khai và quyết định gửi cảnh báo là ba đầu ra khác nhau của cùng một sự kiện.**
+**Internal cause, public message, and alert-sending decision are three different outputs of the same event.**
 
-## 3. Xác định rõ thất bại ở cấp nào
+## 3. Clearly identifying the level at which failure occurred
 
-### 3.1. Thất bại của một lần thử
+### 3.1. Failure of a single attempt
 
-Một lần nhập mã sai có thể chỉ làm tăng bộ đếm thất bại. Yêu cầu recovery vẫn đang chờ và còn cách tiếp tục hợp lệ.
+A wrong code entry may merely increment the failure counter. The recovery request remains pending and still has a valid path forward.
 
-Thông điệp phù hợp có thể là:
+An appropriate message might be:
 
-> Không thể xác minh bằng mã vừa nhập. Hãy kiểm tra mã và làm theo hướng dẫn trên màn hình.
+> Unable to verify using the code just entered. Please check the code and follow the on-screen instructions.
 
-Không gọi yêu cầu là đã bị đóng nếu người dùng vẫn còn được phép tiếp tục. Cũng không hứa rằng người dùng luôn còn lần thử khi chính sách đã có thể giới hạn hoặc tạm dừng bước đó.
+Do not call the request closed if the user is still allowed to continue. Also do not promise that the user always has remaining attempts when policy may already limit or pause that step.
 
-### 3.2. Thất bại của một challenge
+### 3.2. Failure of a challenge
 
-Một liên kết hết hạn hoặc đã dùng không còn được chấp nhận, nhưng chưa chắc toàn bộ quy trình recovery đã kết thúc. Người dùng có thể được tạo challenge mới theo chính sách.
+An expired or already-used link is no longer accepted, though the entire recovery process has not necessarily ended. The user may be able to generate a new challenge under policy.
 
-Không tự phát hành challenge mới chỉ vì hệ thống vừa gửi email thông báo thất bại. Phát hành lại phải đi qua endpoint và biện pháp chống lạm dụng tương ứng.
+Do not automatically issue a new challenge just because the system sent a failure notification email. Re-issuance must go through the corresponding endpoint and anti-abuse controls.
 
-### 3.3. Yêu cầu recovery bị từ chối hoặc đóng
+### 3.3. Recovery request rejected or closed
 
-Đây là kết luận ở cấp yêu cầu. Ví dụ, hồ sơ xác minh không đáp ứng chính sách và không còn bước được phép thực hiện trong yêu cầu đó.
+This is a request-level conclusion. For example, the verification dossier did not meet policy and no further steps are permitted in that request.
 
-Cần mô tả hành động tiếp theo có thật: bắt đầu lại qua ứng dụng, chờ tới thời điểm được phép hoặc dùng quy trình hỗ trợ đã được công bố. Không dựng một lối hỗ trợ “đặc biệt” có thể bỏ qua các điều kiện xác minh.
+Describe real next actions: restart through the app, wait until an allowed time, or use the published support process. Do not build a “special” support bypass that skips verification conditions.
 
-### 3.4. Không thể xử lý do lỗi kỹ thuật
+### 3.4. Unable to process due to technical error
 
-Timeout, hệ thống xác minh tạm ngừng hoặc lỗi truyền dữ liệu không tự chứng minh rằng yêu cầu không hợp lệ.
+Timeouts, temporary verification system downtime, or data transmission errors do not prove that the request is invalid.
 
-Giao diện có thể cho biết việc xử lý đang gián đoạn và khi nào nên thử lại nếu hệ thống có thông tin đó. Không gửi thư “Khôi phục bị từ chối” cho một quyết định chưa được tạo ra.
+The UI may indicate that processing is disrupted and when to retry if the system has that information. Do not send a “Recovery rejected” message for a decision that was never made.
 
-## 4. Chống lộ sự tồn tại của tài khoản
+## 4. Preventing account existence disclosure
 
-Endpoint công khai có thể nhận email hoặc số điện thoại từ bất kỳ ai. Nếu phản hồi hoặc thông báo khác nhau rõ rệt giữa tài khoản tồn tại và không tồn tại, đối thủ có thể dùng luồng recovery để dò danh tính.
+Public endpoints can receive emails or phone numbers from anyone. If responses or notifications differ noticeably between existing and nonexistent accounts, adversaries can use the recovery flow to enumerate identities.
 
-Ở giai đoạn chưa chứng minh được quyền đối với tài khoản:
+At the stage before privileges over the account are proven:
 
-- Dùng thông điệp công khai phù hợp cho các trường hợp cần che giấu sự tồn tại.
-- Tránh trả chi tiết về MFA, passkey, kênh liên hệ hoặc trạng thái hồ sơ.
-- Tránh khác biệt rõ rệt về mã HTTP, cấu trúc payload, chuyển trang hoặc thời gian xử lý do nhánh tra cứu tài khoản.
-- Không hiển thị địa chỉ liên hệ che một phần chỉ vì client đã nhập một username.
-- Không cung cấp API công khai để tra cứu trạng thái gửi thông báo theo email.
+- Use appropriate public messages for cases requiring existence hiding.
+- Avoid returning details about MFA, passkeys, contact channels, or dossier status.
+- Avoid noticeable differences in HTTP status codes, payload structure, page redirects, or processing times caused by account lookup branches.
+- Do not display a partially masked contact address just because a client entered a username.
+- Do not provide a public API to look up notification delivery status by email.
 
-Ví dụ phản hồi khi bắt đầu recovery:
+Example response when initiating recovery:
 
-> Nếu thông tin phù hợp với một tài khoản đủ điều kiện, hướng dẫn sẽ được gửi qua kênh liên hệ đã thiết lập.
+> If the information matches an eligible account, instructions will be sent through the configured contact channel.
 
-Câu này không bảo đảm email chắc chắn được gửi. Chính sách có thể tạm giữ hoặc không gửi do rủi ro, giới hạn tần suất hoặc kênh không còn khả dụng.
+This sentence does not guarantee an email is definitely sent. Policy may hold or suppress sending due to risk, rate limits, or an unavailable channel.
 
-Với một phiên recovery đã đạt mức xác minh nhất định, giao diện có thể cung cấp thông tin cụ thể hơn trong phạm vi được phép. Mức tiết lộ phải dựa trên bằng chứng đã có; chỉ biết một recovery ID không mặc nhiên đủ quyền đọc trạng thái tài khoản.
+For a recovery session that has reached a certain level of verification, the UI can provide more specific information within allowed scope. Disclosure level must be based on acquired evidence; merely knowing a recovery ID does not inherently grant permission to read account status.
 
-## 5. Khi nào nên gửi thông báo ngoài luồng?
+## 5. When should an out-of-band notification be sent?
 
-Không cần gửi một cảnh báo cho từng lỗi. Cần đánh giá sự kiện đã được gắn đáng tin cậy với tài khoản chưa, có ý nghĩa với chủ tài khoản không và liệu gửi thông báo có tạo thêm rủi ro không.
+There is no need to send an alert for every error. Evaluate whether the event is reliably bound to the account, meaningful to the account owner, and whether sending a notification creates additional risk.
 
-| Tình huống | Phản hồi trực tiếp | Thông báo ngoài luồng |
+| Situation | Direct response | Out-of-band notification |
 | --- | --- | --- |
-| Thông tin nhập không gắn được với tài khoản | Thông điệp công khai phù hợp | Không tự chọn người nhận từ dữ liệu client |
-| Token sai định dạng hoặc không tra được | Từ chối chung | Thường chỉ ghi nhận chống lạm dụng |
-| Một lần nhập mã sai trong phiên hợp lệ | Hướng dẫn tại bước hiện tại | Thường chưa cần cảnh báo riêng |
-| Nhiều lần xác minh thất bại trong yêu cầu đã gắn với tài khoản | Cho biết bước đang bị giới hạn theo chính sách | Có thể cảnh báo hoặc gom nhóm nếu đủ ý nghĩa |
-| Yêu cầu hợp lệ đã hết hạn | Hướng dẫn cách bắt đầu lại nếu được phép | Chỉ gửi nếu hữu ích, tránh thư đã lỗi thời |
-| Yêu cầu bị từ chối ở cấp hồ sơ | Trạng thái phù hợp với mức xác minh | Có thể gửi kết quả theo chính sách |
-| Phụ thuộc kỹ thuật không khả dụng | Thông báo gián đoạn | Không dùng mẫu từ chối quyền khôi phục |
+| Input cannot be bound to an account | Appropriate public message | Do not pick recipients from client data |
+| Malformed or unresolvable token | Generic rejection | Usually only recorded for anti-abuse |
+| One wrong code entry in a valid session | Guidance at the current step | Usually no separate alert needed yet |
+| Multiple verification failures in an account-bound request | Indicate the step is rate-limited per policy | May alert or coalesce if meaningful enough |
+| Valid request expired | Instructions on how to restart if allowed | Send only if useful; avoid stale emails |
+| Request rejected at dossier level | Status matching verification level | May send result per policy |
+| Technical dependency unavailable | Disruption notice | Do not use recovery-denial templates |
 
-Đây là cách phân loại thiết kế, không phải quy tắc gửi thư cứng cho mọi hệ thống.
+This is a design classification, not a rigid emailing rule for every system.
 
-Một recovery ID bị giả mạo hoặc một yêu cầu chưa có bằng chứng sở hữu kênh liên hệ không nên trở thành cách gửi email tùy ý tới người khác.
+A forged recovery ID or a request lacking proof of contact channel ownership should not become a way to send arbitrary emails to other people.
 
-Cảnh báo cho chủ tài khoản có thể cần thiết ngay cả khi người khởi tạo chưa được xác minh. Khi đó, tài khoản phải được xác định từ dữ liệu nội bộ đáng tin cậy, và đường gửi vẫn cần giới hạn chống lạm dụng.
+Alerting the account owner may be necessary even when the initiator is unverified. In that case, the account must be identified from trusted internal data, and the sending path still needs anti-abuse limits.
 
-## 6. Chọn kênh và người nhận đáng tin cậy
+## 6. Choosing trusted channels and recipients
 
-Người nhận phải được giải quyết từ dữ liệu tài khoản và chính sách hiện hành. Không gửi kết quả recovery nhạy cảm tới một địa chỉ chỉ được người yêu cầu nhập trong chính luồng chưa xác minh.
+Recipients must be resolved from current account data and active policy. Do not send sensitive recovery outcomes to an address only entered by the requester within the same unverified flow.
 
-Cần xem xét từng kênh:
+Each channel must be evaluated:
 
-- Email đã xác minh: có thể phù hợp, nhưng chính email đó cũng có thể bị nghi chiếm đoạt.
-- Số điện thoại đã đăng ký: có thể không còn khả dụng hoặc đang thuộc tình huống mất thiết bị.
-- Push trên thiết bị đã đăng ký: cần cân nhắc thiết bị nào đang bị khai mất hoặc nghi bị chiếm quyền.
-- Hộp thông báo trong ứng dụng: phù hợp khi người dùng còn một phiên đáng tin cậy hoặc đã đăng nhập lại an toàn.
-- Kênh hỗ trợ: chỉ dùng theo quy trình, không tự trở thành người nhận thay thế.
+- Verified email: may be suitable, though that email itself might be suspected of compromise.
+- Registered phone number: may no longer be available or may be part of the lost-device situation.
+- Push on registered devices: consider which device was reported lost or suspected compromised.
+- In-app notification inbox: suitable when the user still has a trusted session or has signed back in safely.
+- Support channel: used only per process, never automatically becoming a substitute recipient.
 
-“Đã xác minh trước đây” là một thuộc tính có ích, không phải bảo đảm kênh hiện tại còn an toàn.
+“Previously verified” is a useful attribute, not a guarantee that the channel is currently safe.
 
-Nếu người dùng đang khôi phục vì mất điện thoại, đừng thiết kế mọi hướng dẫn tiếp theo chỉ xuất hiện trên chiếc điện thoại đó. Tuy nhiên, tính tiện dụng cũng không cho phép đổi sang bất kỳ địa chỉ mới nào mà không xác minh.
+If a user is recovering because of a lost phone, do not design all subsequent instructions to appear only on that phone. However, convenience does not permit switching to any new address without verification.
 
-Khi thông tin liên hệ thay đổi trong lúc thông báo đang chờ gửi, cần giải quyết lại theo chính sách: gửi tới kênh trước thay đổi, kênh mới đã đủ điều kiện hoặc tạm giữ. Không để notification worker tự chọn “địa chỉ mới nhất” mà không biết ý nghĩa an toàn của thay đổi đó.
+When contact info changes while a notification is queued, re-resolve per policy: send to the pre-change channel, a newly eligible channel, or hold. Do not let the notification worker blindly pick the “latest address” without knowing the security meaning of that change.
 
-## 7. Nội dung tối thiểu và hành động tiếp theo
+## 7. Minimal content and next actions
 
-Một thông báo tốt trả lời được các câu hỏi:
+A good notification answers these questions:
 
-1. Sự kiện nào đã xảy ra?
-2. Đây là kết quả tại thời điểm nào?
-3. Người nhận cần làm gì nếu chính họ khởi tạo?
-4. Người nhận cần làm gì nếu không nhận ra hoạt động?
+1. What event occurred?
+2. At what time is this the outcome?
+3. What should the recipient do if they initiated it?
+4. What should the recipient do if they do not recognize the activity?
 
-Có thể bao gồm thời điểm kèm múi giờ hoặc cách hiển thị thời gian rõ ràng, loại yêu cầu và mã tham chiếu hỗ trợ không mang quyền truy cập.
+It can include the timestamp with time zone or a clear time format, request type, and a non-privileged support reference code.
 
-Không đưa vào thông báo:
+Do not include in the notification:
 
-- Token, OTP, recovery code hoặc URL chứa secret.
-- Ảnh giấy tờ, dữ liệu nhận dạng đầy đủ hoặc đáp án xác minh.
-- Điểm rủi ro, ngưỡng quyết định hoặc tín hiệu nội bộ chi tiết.
-- IP và vị trí được diễn đạt như bằng chứng chắc chắn về người thực hiện.
-- Tuyên bố rằng tài khoản đã bị chiếm đoạt chỉ vì một bước recovery thất bại.
+- Tokens, OTPs, recovery codes, or URLs containing secrets.
+- ID document photos, full identification data, or verification answers.
+- Risk scores, decision thresholds, or detailed internal signals.
+- IPs and locations phrased as definitive proof of who acted.
+- Claims that the account has been compromised solely because a recovery step failed.
 
-Nếu dùng vị trí hoặc thiết bị làm thông tin bổ sung, cần thừa nhận mức chính xác của tín hiệu và tránh nội dung gây hiểu nhầm. Thường thời gian, loại hoạt động và hướng dẫn truy cập ứng dụng chính thức đã đủ hữu ích.
+If location or device is used as supplemental info, acknowledge signal accuracy limits and avoid misleading wording. Usually time, activity type, and instructions to access the official app are sufficient.
 
-### Mẫu cho yêu cầu đã được gắn với tài khoản
+### Template for an account-bound request
 
-> **Một yêu cầu khôi phục tài khoản chưa được hoàn tất**
+> **An account recovery request was not completed**
 >
-> Yêu cầu khôi phục MFA vào 09:40 ngày 24/11/2026, giờ Việt Nam, đã không hoàn tất ở bước xác minh.
+> An MFA recovery request at 09:40 on 2026-11-24, Vietnam time, did not complete at the verification step.
 >
-> Nếu bạn thực hiện yêu cầu này, hãy mở ứng dụng hoặc truy cập trang chính thức để xem trạng thái và các bước tiếp theo.
+> If you made this request, open the app or visit the official site to check status and next steps.
 >
-> Nếu bạn không nhận ra hoạt động, hãy mở mục Bảo mật từ ứng dụng chính thức để xem hoạt động tài khoản và làm theo hướng dẫn bảo vệ tài khoản.
+> If you do not recognize this activity, open the Security section from the official app to review account activity and follow account-protection instructions.
 >
-> Bộ phận hỗ trợ không yêu cầu bạn gửi mật khẩu, mã OTP hoặc recovery code qua email.
+> Support will never ask you to send passwords, OTP codes, or recovery codes via email.
 >
-> Mã tham chiếu: RF-7K2M9.
+> Reference code: RF-7K2M9.
 
-Mẫu này chỉ phù hợp khi hệ thống đã xác định được tài khoản và có các màn hình được nhắc tới. Sản phẩm phải cung cấp đúng hành động mà thông báo hướng dẫn.
+This template is suitable only when the system has identified the account and the referenced screens exist. The product must actually provide the actions the notification directs users to.
 
-Không thêm lời khẳng định “mọi thông tin đăng nhập vẫn an toàn” nếu hệ thống không có căn cứ. Có thể nêu rằng yêu cầu cụ thể chưa hoàn tất, nhưng không suy rộng thành kết luận về mọi hoạt động khác.
+Do not add assertions like “all login credentials remain safe” if the system lacks evidence. It may state that the specific request did not complete, without generalizing to conclusions about all other activity.
 
-## 8. Thông báo không phải một yếu tố xác minh
+## 8. Notifications are not a verification factor
 
-Nhận được email báo recovery thất bại không chứng minh người nhận có quyền thay MFA hoặc lấy lại session. Nhấp vào mã tham chiếu cũng không được tự đổi trạng thái từ thất bại sang được phê duyệt.
+Receiving a recovery-failure email does not prove the recipient has permission to change MFA or regain a session. Clicking a reference code must also not automatically transition status from failed to approved.
 
-Nếu cần nút hành động:
+If an action button is needed:
 
-- Dẫn tới miền chính thức hoặc ứng dụng được nhận diện rõ.
-- Bắt đầu từ màn hình yêu cầu mức xác minh phù hợp.
-- Không nhúng quyền quản trị recovery vào một URL chỉ dùng cho thông báo.
-- Không dùng yêu cầu GET để tạo thay đổi nhạy cảm.
-- Không cho phép hỗ trợ bỏ qua xác minh chỉ vì người yêu cầu đọc được nội dung thư.
+- Point to a clearly recognized official domain or app.
+- Start from a screen requiring the appropriate verification level.
+- Do not embed recovery admin privileges into a notification-only URL.
+- Do not use GET requests to perform sensitive changes.
+- Do not allow support to bypass verification merely because the requester can read the email content.
 
-Một nút “Không phải tôi” cũng là một thao tác cần thiết kế rõ. Không để trình quét liên kết của nhà cung cấp email tự kích hoạt khóa tài khoản hoặc hủy yêu cầu hợp lệ chỉ bằng việc mở URL. Thay đổi trạng thái cần bước xác nhận và bảo vệ phù hợp.
+A “Not me” button is also an action that requires explicit design. Do not let email provider link scanners automatically trigger an account lock or cancel a legitimate request merely by visiting the URL. State changes need confirmation steps and appropriate safeguards.
 
-Thông báo và bằng chứng xác minh nên là hai khái niệm tách biệt ngay cả khi cùng sử dụng email làm kênh vận chuyển.
+Notifications and verification evidence should remain two separate concepts even when both use email as a transport channel.
 
-## 9. Tách kết quả recovery khỏi kết quả gửi thông báo
+## 9. Separating recovery outcome from notification delivery outcome
 
-Hai trạng thái sau không tương đương:
+The following two states are not equivalent:
 
 ```text
 recovery_outcome = FAILED
 notification_delivery = RETRY_PENDING
 ```
 
-Thất bại gửi thư không được làm yêu cầu recovery tự chuyển thành thành công, cũng không được đảo ngược một quyết định từ chối đã commit.
+Failure to send an email must not cause the recovery request to become successful, nor reverse a committed rejection decision.
 
-Mô hình dữ liệu khái niệm:
+Conceptual data model:
 
 ```text
 RecoveryOutcomeEvent
@@ -212,33 +212,33 @@ NotificationIntent
   attempt_count
 ```
 
-Dữ liệu vận chuyển chỉ chứa những trường cần thiết. Worker gửi email không cần quyền đọc hồ sơ bằng chứng xác minh hoặc mọi chi tiết rủi ro.
+Transport data should contain only the necessary fields. Email-sending workers do not need permission to read verification evidence dossiers or all risk details.
 
-Không dùng địa chỉ người nhận làm định danh công khai của job. Nếu phải giữ thông tin liên hệ trong hàng đợi để bảo đảm ý nghĩa tại thời điểm phát hành, cần giới hạn quyền đọc, bảo vệ dữ liệu và áp dụng vòng đời rõ ràng.
+Do not use the recipient address as the job's public identifier. If contact details must be kept in the queue to preserve meaning at issuance time, restrict read access, protect the data, and enforce a clear lifecycle.
 
-## 10. Ghi nhận sự kiện và gửi bằng outbox
+## 10. Recording events and sending via outbox
 
-Một tình huống thường gặp:
+A common failure scenario:
 
 ```text
-Giao dịch recovery đã commit kết quả thất bại
-→ tiến trình dừng trước khi gọi dịch vụ email
-→ người dùng không nhận được thông báo dự kiến
+Recovery transaction committed the failed outcome
+→ process stops before calling the email service
+→ user never receives the expected notification
 ```
 
-Có thể dùng transactional outbox để lưu ý định xử lý thông báo cùng giao dịch thay đổi trạng thái. Sau đó một worker giải quyết chính sách và chuyển thông báo sang hệ thống gửi.
+A transactional outbox can persist notification processing intent in the same transaction as the state change. A worker then resolves policy and hands the notification to the sending system.
 
 ```mermaid
 flowchart TD
-    A[Quyết định kết quả recovery] --> B[Ghi trạng thái và sự kiện outbox]
-    B --> C[Worker nhận sự kiện]
-    C --> D[Đánh giá mức tiết lộ và người nhận]
-    D --> E[Kiểm tra tần suất, trùng lặp và thời hạn gửi]
-    E --> F[Gửi qua kênh đủ điều kiện]
-    F --> G[Ghi nhận kết quả vận chuyển]
+    A[Decide recovery outcome] --> B[Persist state and outbox event]
+    B --> C[Worker claims event]
+    C --> D[Evaluate disclosure level and recipient]
+    D --> E[Check rate limit, duplicates, and send deadline]
+    E --> F[Send via eligible channel]
+    F --> G[Record transport outcome]
 ```
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```text
 recordRecoveryFailure(recovery, failure):
@@ -280,105 +280,105 @@ handleFailureEvent(event):
     scheduleOrSendAccordingToQuota(intent)
 ```
 
-Mỗi sự kiện phải có ID ổn định khi retry. Không tạo ID mới ở mỗi lần đọc lại cùng một outbox event.
+Each event must have a stable ID across retries. Do not generate a new ID each time the same outbox event is re-read.
 
-Outbox bảo vệ việc lưu ý định; nó không tự bảo đảm người dùng đã nhận hoặc đọc thông báo. Gửi tới nhà cung cấp thành công cũng chỉ chứng minh được mức chấp nhận mà nhà cung cấp thực sự báo cáo.
+An outbox protects persistence of intent; it does not guarantee the user received or read the notification. Successful submission to a provider also proves only the acceptance level that the provider actually reports.
 
-## 11. Chống gửi trùng, gửi quá nhiều và cảnh báo lỗi thời
+## 11. Preventing duplicates, flooding, and stale alerts
 
-### 11.1. Idempotency không thay thế giới hạn tần suất
+### 11.1. Idempotency does not replace rate limiting
 
-Idempotency ngăn xử lý lặp một sự kiện. Nhưng một kẻ tấn công có thể tạo nhiều sự kiện khác nhau cho cùng tài khoản.
+Idempotency prevents duplicate processing of one event. However, an attacker can create many distinct events for the same account.
 
-Cần hai lớp độc lập:
+Two independent layers are needed:
 
-- Khóa chống trùng theo sự kiện, kênh và ràng buộc người nhận.
-- Chính sách tần suất theo tài khoản, tenant, nguồn phát sinh và loại cảnh báo.
+- Deduplication keys by event, channel, and recipient binding.
+- Rate-limiting policies by account, tenant, origin source, and alert type.
 
-Với nhiều lỗi nhỏ gần nhau, có thể gom thành một cảnh báo có cửa sổ thời gian thay vì gửi từng lần. Cảnh báo có ý nghĩa an toàn cao hơn cần chính sách ưu tiên riêng; không để thư ít giá trị chiếm hết quota.
+For multiple minor errors close together, coalesce into one windowed alert rather than sending each time. Higher-security-value alerts need separate priority policies; do not let low-value emails exhaust the quota.
 
-Thông báo thất bại cũng không được trở thành cách khóa người dùng khỏi việc nhận một hướng dẫn hợp lệ bằng cách cố ý làm đầy hạn mức.
+Failure notifications must also not become a way to lock users out of receiving legitimate instructions by intentionally exhausting quotas.
 
-### 11.2. Retry có giới hạn
+### 11.2. Bounded retries
 
-Phân biệt lỗi tạm thời, lỗi vĩnh viễn và kết quả chưa xác định. Retry lỗi tạm thời có backoff, độ lệch ngẫu nhiên và hạn chót. Với địa chỉ không thể nhận, không lặp vô hạn hoặc tự đổi sang một địa chỉ chưa xác minh.
+Distinguish transient errors, permanent errors, and unknown outcomes. Retry transient errors with backoff, jitter, and a hard deadline. For undeliverable addresses, do not loop indefinitely or automatically switch to an unverified address.
 
-Nếu nhà cung cấp đã nhận thư nhưng phản hồi bị mất, gửi lại có thể gây trùng. Idempotency key của nhà cung cấp, nếu có, hỗ trợ giảm rủi ro; vẫn cần mô hình kết quả chưa xác định và nội dung chịu được việc nhận lặp.
+If the provider received the message but the response was lost, resending may cause duplicates. Provider idempotency keys, if available, help reduce risk; an unknown-outcome model and content tolerant of duplicate receipt are still required.
 
-Không khẳng định “exactly once tới hộp thư” chỉ từ một unique constraint trong cơ sở dữ liệu nội bộ.
+Do not claim “exactly once to the inbox” based solely on a unique constraint in an internal database.
 
-### 11.3. Thông báo phải phù hợp thời điểm
+### 11.3. Notifications must remain timely
 
-Yêu cầu có thể đã thành công hoặc được thay thế trước khi một thư thất bại được retry. Cần quy tắc bỏ, gộp hoặc diễn đạt lại các thông báo lỗi thời.
+A request may have succeeded or been superseded before a failure message is retried. Rules are needed to drop, coalesce, or rephrase stale notifications.
 
-Kiểm tra trạng thái ngay trước gửi giúp giảm thư sai ngữ cảnh nhưng không loại bỏ mọi race với thay đổi vừa xảy ra. Nội dung nên mô tả sự kiện tại thời điểm cụ thể và dẫn người dùng tới trạng thái hiện tại trong ứng dụng.
+Checking state right before sending reduces out-of-context messages but does not eliminate every race with just-occurred changes. Content should describe the event at its specific timestamp and direct the user to the current state in the app.
 
-Không gửi nhiều giờ sau một câu như “Tài khoản hiện đang bị khóa” nếu chỉ biết rằng nó từng bị giới hạn khi sự kiện được tạo.
+Do not send a message hours later saying “Your account is currently locked” if the system only knows it was rate-limited when the event was created.
 
-## 12. Hướng dẫn khi người dùng không nhận ra hoạt động
+## 12. Guidance when users do not recognize activity
 
-Cảnh báo cần hữu ích nhưng không gây hoảng loạn. Một lần recovery thất bại có thể xuất phát từ lỗi nhập, thiết bị cũ hoặc nỗ lực dò tài khoản.
+Alerts should be helpful without causing panic. A failed recovery attempt can stem from a typo, an old device, or an account enumeration attempt.
 
-Hướng dẫn nên gắn với khả năng thực tế:
+Guidance should match realistic capabilities:
 
-- Nếu còn đăng nhập trên thiết bị đáng tin cậy, xem hoạt động và session trong mục Bảo mật.
-- Nếu nghi email bị chiếm quyền, bảo vệ kênh email theo quy trình của nhà cung cấp trước khi dựa vào nó để recovery.
-- Nếu đã mất mọi yếu tố xác thực, dùng quy trình recovery hoặc hỗ trợ chính thức.
-- Không trả lời email kèm mật khẩu, OTP, passkey hoặc recovery code.
-- Không gọi số điện thoại lạ hay chuyển tiền theo nội dung một thông báo tự xưng là hỗ trợ.
+- If still signed in on a trusted device, check activity and sessions in the Security section.
+- If email compromise is suspected, secure the email channel via the provider's process before relying on it for recovery.
+- If all authentication factors are lost, use the official recovery or support process.
+- Do not reply to emails with passwords, OTPs, passkeys, or recovery codes.
+- Do not call unfamiliar phone numbers or transfer money based on a message claiming to be support.
 
-Đổi mật khẩu có thể là một bước phù hợp trong một số tình huống, nhưng không giải quyết mọi rủi ro MFA, passkey và session. Thông báo không nên hứa rằng chỉ đổi mật khẩu sẽ vô hiệu hóa mọi quyền truy cập trước đó.
+Changing a password may be an appropriate step in some cases, but it does not resolve all MFA, passkey, and session risks. Notifications should not promise that merely changing a password invalidates all prior access.
 
-Việc khóa tài khoản hay thu hồi session phải do chính sách an toàn quyết định. Không tự thực hiện các thay đổi đó chỉ vì một email báo lỗi đã được tạo.
+Locking an account or revoking sessions must be decided by security policy. Do not automatically execute those changes simply because a failure email was generated.
 
-## 13. Quan sát vận hành mà không lộ dữ liệu
+## 13. Operational observability without leaking data
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Chỉ số | Câu hỏi được trả lời |
+| Metric | Question answered |
 | --- | --- |
-| Số sự kiện thất bại theo nhóm nguyên nhân | Có tăng bất thường ở một bước recovery không? |
-| Số thông báo bị gom hoặc chặn theo chính sách | Có chiến dịch gây ngập cảnh báo không? |
-| Độ trễ từ sự kiện tới lần gửi đầu | Cảnh báo còn kịp thời không? |
-| Số lỗi gửi theo loại kênh | Kênh nào đang gặp sự cố? |
-| Số retry và ý định quá hạn | Hàng đợi có đang tích tụ không? |
-| Số thông báo bị loại do lỗi thời | Nội dung có theo kịp thay đổi trạng thái không? |
+| Count of failed events by cause category | Is there an unusual spike at a specific recovery step? |
+| Count of notifications coalesced or suppressed by policy | Is there an alert-flooding campaign? |
+| Latency from event to first send | Are alerts still timely? |
+| Send failure count by channel type | Which channel is experiencing an outage? |
+| Retry count and expired intents | Is the queue backing up? |
+| Notifications dropped as obsolete | Is content keeping up with state changes? |
 
-Không đưa email, số điện thoại hoặc recovery ID vào nhãn metric có số lượng giá trị lớn. Dùng mã tương quan nội bộ có phân quyền khi cần điều tra một trường hợp cụ thể.
+Do not put emails, phone numbers, or recovery IDs in high-cardinality metric labels. Use access-controlled internal correlation IDs when investigating a specific case.
 
-Log không chứa token, mã xác minh, nội dung giấy tờ hoặc toàn bộ payload nhạy cảm. Webhook của nhà cung cấp phải được xác thực, xử lý lặp an toàn và chỉ cập nhật trạng thái vận chuyển; nó không có quyền thay kết quả recovery.
+Logs must not contain tokens, verification codes, document contents, or full sensitive payloads. Provider webhooks must be authenticated, processed idempotently, and update only transport state; they have no authority to change recovery outcomes.
 
-Hỗ trợ nên tra được sự kiện từ mã tham chiếu theo quyền được cấp. Mã đó không phải bằng chứng danh tính và không cho phép tra cứu hồ sơ trên endpoint công khai.
+Support should be able to look up events from reference codes under granted permissions. That code is not identity proof and must not allow dossier lookup on public endpoints.
 
-## 14. Ví dụ xuyên suốt
+## 14. End-to-end example
 
-Người dùng mất điện thoại chứa MFA, bắt đầu recovery và nhập sai mã xác minh bổ sung.
+A user loses a phone containing MFA, initiates recovery, and enters an incorrect additional verification code.
 
-1. Lần nhập sai đầu tiên được phản hồi tại giao diện. Hệ thống ghi nhận số lần thử nhưng không lập tức gửi thư cảnh báo riêng.
-2. Các lần thử tiếp theo khiến bước xác minh bị tạm giới hạn theo chính sách. Yêu cầu đã gắn với tài khoản từ dữ liệu tin cậy.
-3. Hệ thống ghi sự kiện tương ứng và đánh giá cần gửi một cảnh báo đã gom nhóm.
-4. Kênh nhận được chọn theo trạng thái tin cậy hiện hành, không dùng địa chỉ mới do người yêu cầu tự nhập.
-5. Nội dung nêu rằng một bước xác minh đã không hoàn tất, kèm thời điểm và cách mở ứng dụng chính thức.
-6. Nhà cung cấp email tạm thời lỗi. Recovery vẫn giữ kết quả của nó; ý định thông báo được retry có hạn.
-7. Trước lần retry, người dùng hoàn tất một yêu cầu thay thế hợp lệ. Hệ thống áp dụng quy tắc loại hoặc điều chỉnh thông báo cũ.
-8. Người nhận xem trạng thái hiện tại trong ứng dụng. Nội dung thư không cho phép bỏ qua xác minh hoặc tạo session mới.
+1. The first wrong entry receives feedback in the UI. The system records the attempt count without immediately sending a separate alert email.
+2. Subsequent attempts cause the verification step to be temporarily rate-limited per policy. The request is bound to the account from trusted data.
+3. The system writes the corresponding event and evaluates that a coalesced alert should be sent.
+4. The receiving channel is chosen per current trust status, not using a new address entered by the requester.
+5. The content states that a verification step did not complete, with the timestamp and instructions to open the official app.
+6. The email provider suffers a temporary error. Recovery retains its outcome; the notification intent undergoes bounded retry.
+7. Before the retry, the user completes a valid replacement request. The system applies rules to drop or adjust the old notification.
+8. The recipient checks the current status in the app. The email content does not permit bypassing verification or creating a new session.
 
-Ví dụ cho thấy quyết định recovery, quyết định cảnh báo và kết quả gửi là ba tiến trình liên quan nhưng có trạng thái riêng.
+The example shows that recovery decision, alert decision, and delivery outcome are three related processes with separate states.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-**Gửi thư cho mọi token sai.** Token không gắn được với tài khoản không tạo căn cứ chọn người nhận; các lần thử có thể được dùng để gây ngập cảnh báo.
+**Sending emails for every bad token.** Tokens that cannot be bound to an account provide no basis for choosing a recipient; attempts can be used to cause alert flooding.
 
-**Hiển thị lý do rủi ro chi tiết.** Người dùng cần hành động tiếp theo phù hợp, còn quy tắc chống gian lận cần được giữ trong hệ thống có phân quyền.
+**Showing detailed risk reasons.** Users need appropriate next actions, while anti-fraud rules should remain in access-controlled systems.
 
-**Gửi tới email mới chưa xác minh.** Điều này có thể làm lộ trạng thái hoặc bằng chứng của tài khoản cho chính người đang tìm cách chiếm đoạt.
+**Sending to a new unverified email.** This can expose account status or evidence to the very actor trying to take over the account.
 
-**Dùng trạng thái gửi thư làm trạng thái recovery.** Email lỗi không chứng minh recovery thất bại về mặt xác minh; email gửi thành công cũng không chứng minh người nhận có quyền khôi phục.
+**Using email delivery status as recovery status.** A failed email does not prove recovery failed verification; a delivered email does not prove the recipient is entitled to recover.
 
-**Coi nhấp liên kết là xác nhận hành động nhạy cảm.** Trình quét liên kết có thể truy cập URL trước người dùng; hành động cần có bước và quyền phù hợp.
+**Treating link clicks as confirmation of sensitive actions.** Link scanners can visit URLs before users; actions need appropriate steps and permissions.
 
-**Retry không xét tuổi sự kiện.** Một cảnh báo từng đúng có thể gây hiểu nhầm khi đến muộn.
+**Retrying without considering event age.** An alert that was once accurate can become misleading when delivered late.
 
-**Hứa rằng tài khoản chắc chắn an toàn.** Kết quả của một yêu cầu recovery không đủ để kết luận về mọi session, credential và kênh liên hệ.
+**Promising the account is definitely safe.** The outcome of a single recovery request is insufficient to conclude anything about all sessions, credentials, and contact channels.
 
-Thông báo khôi phục thất bại cần cung cấp đúng lượng thông tin cho đúng người nhận, hướng dẫn được bước tiếp theo có thật và giữ nguyên các ranh giới xác minh của luồng recovery.
+Recovery failure notifications must deliver the right amount of information to the right recipients, guide real next steps, and preserve the verification boundaries of the recovery flow.

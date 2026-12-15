@@ -1,211 +1,211 @@
 # Template rendering
 
-Template rendering là quá trình kết hợp mẫu giao diện với dữ liệu để tạo HTML, email, tài liệu hoặc nội dung hiển thị cho người dùng. Trong ứng dụng web, template có thể được render trên server, trong trình duyệt hoặc ở cả hai phía. Dữ liệu đưa vào template thường đến từ người dùng, API, database, CMS, đối tác hoặc hệ thống nội bộ; do đó, cách template xử lý dữ liệu quyết định nội dung nào được trình duyệt diễn giải thành văn bản, thuộc tính, URL, mã JavaScript hay HTML có thể hoạt động.
+Template rendering is the process of combining a UI template with data to generate HTML, emails, documents, or content displayed to users. In web applications, templates can be rendered on the server, in the browser, or on both sides. Data passed into templates typically comes from users, APIs, databases, CMSs, partners, or internal systems; consequently, how the template handles data determines which content the browser interprets as text, attributes, URLs, JavaScript code, or active HTML.
 
-Trong quản lý output và browser attack surface, template rendering là một điểm chuyển đổi giữa dữ liệu và nội dung có thể được trình duyệt thực thi. Nếu dữ liệu không được encode theo đúng ngữ cảnh, ứng dụng có thể tạo ra Cross-Site Scripting (XSS). Nếu dữ liệu không tin cậy bị dùng làm chính source template, ứng dụng có thể gặp Server-Side Template Injection (SSTI), dẫn đến truy cập dữ liệu hoặc khả năng thực thi ngoài ý muốn tùy engine và cấu hình. Các lỗi khác có thể phát sinh khi template tải partial/include từ nguồn không tin cậy, hiển thị HTML giàu nội dung không được làm sạch, hoặc đưa trạng thái ứng dụng vào script một cách không an toàn.
+In managing the output and browser attack surface, template rendering is a transformation point between data and content that the browser can execute. If data is not encoded for the exact context, the application can produce Cross-Site Scripting (XSS). If untrusted data is used as the template source itself, the application can suffer from Server-Side Template Injection (SSTI), leading to data access or unintended execution capabilities depending on the engine and configuration. Other bugs can arise when templates load partials/includes from untrusted sources, render unsanitized rich HTML content, or embed application state into scripts unsafely.
 
-Mục tiêu là kiểm kê các điểm render, xác định nguồn và mức tin cậy của template cùng dữ liệu, áp dụng output encoding theo ngữ cảnh, ngăn dữ liệu không tin cậy trở thành template source, kiểm soát HTML chủ động và bảo vệ các sink phía trình duyệt. Inventory cần liên kết template với route, owner, engine/version, dữ liệu đầu vào, kiểu đầu ra, cơ chế escape, sanitizer, chính sách browser và bằng chứng kiểm thử.
+The goal is to inventory rendering points, determine the source and trust level of both templates and data, apply context-aware output encoding, prevent untrusted data from becoming template source, control active HTML, and protect browser-side sinks. The inventory should link templates to routes, owners, engine/version, input data, output types, escaping mechanisms, sanitizers, browser policies, and test evidence.
 
-## 1. Template rendering là gì?
+## 1. What Is Template Rendering?
 
-Template là một mẫu có cấu trúc chứa nội dung tĩnh cùng các vị trí được điền dữ liệu hoặc điều kiện khi render. Engine có thể thay biến, lặp qua danh sách, chọn nhánh điều kiện, gọi helper và đưa partial/component vào kết quả.
+A template is a structured pattern containing static content along with placeholders filled with data or conditional logic during rendering. The engine can substitute variables, iterate over lists, select conditional branches, invoke helpers, and include partials/components in the output.
 
-Ví dụ một template hiển thị tên người dùng:
+Example of a template displaying a username:
 
 ```html
-<p>Xin chào, {{ displayName }}</p>
+<p>Hello, {{ displayName }}</p>
 ```
 
-Engine sẽ thay displayName bằng giá trị tương ứng. Nếu giá trị là dữ liệu do người dùng nhập, engine cần xuất nó như văn bản an toàn trong ngữ cảnh HTML. Khi template hoặc helper tắt escaping, giá trị có thể bị trình duyệt diễn giải thành markup thay vì văn bản.
+The engine replaces displayName with the corresponding value. If the value is user-entered data, the engine must output it as safe text within the HTML context. When a template or helper disables escaping, the value may be interpreted by the browser as markup instead of plain text.
 
-Một luồng render thường gồm:
+A rendering flow typically includes:
 
-1. Nhận request hoặc sự kiện cần tạo nội dung.
-2. Lấy dữ liệu từ session, database, API, CMS hoặc payload.
-3. Chọn template và layout phù hợp.
-4. Chuẩn hóa dữ liệu và tạo view model.
-5. Render template bằng engine.
-6. Gửi kết quả đến browser, email service, file storage hoặc downstream system.
-7. Trình duyệt parse HTML, tạo DOM và có thể thực thi script hoặc tải tài nguyên.
+1. Receiving a request or event requiring content generation.
+2. Fetching data from session, database, API, CMS, or payload.
+3. Selecting the appropriate template and layout.
+4. Normalizing data and building a view model.
+5. Rendering the template using the engine.
+6. Sending the result to a browser, email service, file storage, or downstream system.
+7. The browser parses the HTML, builds the DOM, and may execute scripts or load resources.
 
-Template rendering không chỉ áp dụng cho trang HTML. Email HTML, PDF được tạo từ HTML, trang quản trị, notification, báo cáo, trang preview, nội dung CMS và template dùng cho mobile web đều có thể tạo ra output cần được bảo vệ.
+Template rendering does not apply solely to HTML pages. HTML emails, PDFs generated from HTML, admin pages, notifications, reports, preview pages, CMS content, and mobile web templates can all produce output that must be protected.
 
-## 2. Template rendering nằm ở đâu trong attack surface?
+## 2. Where Does Template Rendering Sit in the Attack Surface?
 
-Các điểm render có thể xuất hiện ở nhiều thành phần:
+Rendering points can appear across multiple components:
 
-| Điểm render | Ví dụ | Rủi ro cần xem xét |
+| Rendering point | Example | Risks to evaluate |
 |---|---|---|
-| Server-side page | Trang hồ sơ, tìm kiếm, đơn hàng | Reflected/stored XSS, template injection |
-| Client-side component | React/Vue/Angular component | DOM XSS, unsafe HTML insertion, hydration issues |
-| Email template | Email xác nhận, hóa đơn, reset password | HTML injection, link manipulation, data leakage |
-| CMS/content platform | Bài viết, landing page, rich text | HTML không an toàn, quyền biên tập quá rộng |
-| Admin dashboard | Log viewer, user notes, support ticket | Stored XSS trong ngữ cảnh đặc quyền |
-| PDF/report renderer | HTML-to-PDF, export | Template injection, resource access, output leakage |
-| Notification | Toast, activity feed, in-app message | Dữ liệu không tin cậy được render sai ngữ cảnh |
-| Search/result snippet | Từ khóa, highlight, excerpt | Reflected XSS, unsafe highlighting |
-| Preview/editor | Preview email, Markdown hoặc template | Nội dung preview và template source không được cách ly |
-| Shared component/partial | Header, footer, modal, reusable widget | Một lỗi escape có thể ảnh hưởng nhiều route |
+| Server-side page | Profile, search, order pages | Reflected/stored XSS, template injection |
+| Client-side component | React/Vue/Angular components | DOM XSS, unsafe HTML insertion, hydration issues |
+| Email template | Confirmation, invoice, password reset emails | HTML injection, link manipulation, data leakage |
+| CMS/content platform | Articles, landing pages, rich text | Unsafe HTML, overly broad editor permissions |
+| Admin dashboard | Log viewer, user notes, support tickets | Stored XSS in a privileged context |
+| PDF/report renderer | HTML-to-PDF, exports | Template injection, resource access, output leakage |
+| Notification | Toasts, activity feeds, in-app messages | Untrusted data rendered in the wrong context |
+| Search/result snippet | Keywords, highlighting, excerpts | Reflected XSS, unsafe highlighting |
+| Preview/editor | Email, Markdown, or template previews | Preview content and template source not isolated |
+| Shared component/partial | Headers, footers, modals, reusable widgets | One escaping flaw can impact multiple routes |
 
-Một template có thể được dùng bởi nhiều route hoặc nhiều tenant. Khi đó, cần xác định nơi gọi, dữ liệu truyền vào và ngữ cảnh đầu ra của từng lần sử dụng; không thể kết luận một template an toàn chỉ vì một route đang dùng nó đúng cách.
+A single template can be used by multiple routes or multiple tenants. Accordingly, it is necessary to identify every call site, passed data, and output context for each usage; a template cannot be deemed safe simply because one route uses it safely.
 
-## 3. Các mô hình render: server, client và hybrid
+## 3. Rendering Models: Server, Client, and Hybrid
 
-| Mô hình | Cách hoạt động | Điểm cần quản lý |
+| Model | How it works | Points to manage |
 |---|---|---|
-| Server-side rendering (SSR) | Server kết hợp template và dữ liệu để trả HTML | Contextual escaping, template source, dữ liệu được serialize vào HTML |
-| Client-side rendering (CSR) | Browser nhận JavaScript và dữ liệu rồi tạo DOM | DOM sinks, framework binding, API response và unsafe HTML |
-| Static site generation (SSG) | HTML được tạo trước khi deploy | Dữ liệu build-time, nội dung CMS và cache/CDN |
-| Hydration | Client gắn hành vi JavaScript vào HTML đã render | Serialization, markup mismatch và script state |
-| Incremental/dynamic rendering | Một phần trang được render theo request hoặc cache | Cache key, tenant isolation và dữ liệu cá nhân |
-| Email/document rendering | Server render HTML hoặc markup cho hệ thống khác | Context đầu ra, URL, attachment và engine riêng |
+| Server-side rendering (SSR) | Server combines templates and data to return HTML | Contextual escaping, template source, data serialized into HTML |
+| Client-side rendering (CSR) | Browser receives JavaScript and data, then constructs the DOM | DOM sinks, framework bindings, API responses, and unsafe HTML |
+| Static site generation (SSG) | HTML is generated prior to deployment | Build-time data, CMS content, and cache/CDN |
+| Hydration | Client attaches JavaScript behavior to rendered HTML | Serialization, markup mismatches, and script state |
+| Incremental/dynamic rendering | Part of a page is rendered per request or cached | Cache keys, tenant isolation, and personal data |
+| Email/document rendering | Server renders HTML or markup for another system | Output contexts, URLs, attachments, and separate engines |
 
-Một ứng dụng có thể dùng SSR cho trang đầu, CSR cho tương tác, rồi dùng API để cập nhật một phần DOM. Mỗi bước có thể có cơ chế escape khác nhau. Dữ liệu đã được escape cho HTML server-side không nhất thiết an toàn khi được đưa vào JavaScript, CSS hoặc một thuộc tính URL ở client.
+An application may use SSR for the initial page, CSR for interactivity, and then APIs to update parts of the DOM. Each step can have a different escaping mechanism. Data already escaped for server-side HTML is not necessarily safe when inserted into JavaScript, CSS, or a URL attribute on the client.
 
-## 4. Ranh giới tin cậy giữa template và dữ liệu
+## 4. Trust Boundary Between Templates and Data
 
-Điểm quan trọng nhất là phân biệt template source với dữ liệu được truyền vào template.
+The most important point is distinguishing template source from data passed into the template.
 
-- **Template source:** cấu trúc và logic render, thường được quản lý trong repository, package hoặc hệ thống CMS có quyền biên tập được kiểm soát.
-- **Template data:** giá trị dùng để điền vào mẫu, có thể đến từ người dùng, đối tác, database hoặc API; cần được coi là không tin cậy cho đến khi được xác minh.
-- **Trusted markup:** một phần HTML đã được tạo hoặc làm sạch bằng quy trình có kiểm soát và chỉ được dùng trong ngữ cảnh được chỉ định.
-- **Rendered output:** chuỗi hoặc DOM sau khi engine kết hợp template với dữ liệu; cần được xử lý an toàn ở nơi nó được đưa vào browser hoặc hệ thống đích.
+- **Template source:** rendering structure and logic, typically managed in a repository, package, or CMS with controlled editing permissions.
+- **Template data:** values used to populate the template, which may come from users, partners, databases, or APIs; must be treated as untrusted until verified.
+- **Trusted markup:** a fragment of HTML generated or cleaned through a controlled process and used strictly in its designated context.
+- **Rendered output:** the string or DOM produced after the engine combines the template with data; must be handled safely where delivered to the browser or target system.
 
-Không ghép dữ liệu do người dùng kiểm soát vào source template rồi biên dịch hoặc render như một mẫu mới. Hãy dùng template cố định và truyền dữ liệu qua context/parameter. Việc một chuỗi đến từ database không làm nó trở thành dữ liệu tin cậy; nội dung đã lưu có thể bắt nguồn từ người dùng hoặc tích hợp bên ngoài.
+Do not concatenate user-controlled data into template source and then compile or render it as a new template. Use fixed templates and pass data via context/parameters. The fact that a string comes from a database does not make it trusted data; stored content may originate from users or external integrations.
 
-Ví dụ an toàn về mặt thiết kế:
+Design-safe example:
 
 ```python
-# Template do ứng dụng quản lý; display_name là dữ liệu.
+# Template managed by the application; display_name is data.
 return render_template("profile.html", display_name=user_input)
 ```
 
-Thiết kế rủi ro là lấy user_input làm nội dung của template rồi chuyển nó cho hàm compile/render-string. Khi đó, ký hiệu điều khiển của template engine có thể được diễn giải như logic của mẫu. Đây là nguồn gốc phổ biến của SSTI.
+A risky design takes user_input as the content of the template and passes it to a compile/render-string function. In that case, control symbols of the template engine can be interpreted as template logic. This is a common root cause of SSTI.
 
-## 5. Output encoding phải theo đúng ngữ cảnh
+## 5. Output Encoding Must Match Exact Context
 
-Escaping không phải một thao tác chung có thể dùng ở mọi nơi. Ký tự có ý nghĩa trong HTML text có thể có ý nghĩa khác trong thuộc tính, JavaScript, CSS hoặc URL. Cần dùng encoder phù hợp với đúng vị trí output.
+Escaping is not a single generic operation applicable everywhere. Characters with special meaning in HTML text can have different meanings in attributes, JavaScript, CSS, or URLs. Use an encoder suited to the exact output position.
 
-| Ngữ cảnh | Cách xử lý phù hợp | Lưu ý |
+| Context | Appropriate handling | Notes |
 |---|---|---|
-| HTML text node | HTML entity encoding qua template autoescape | Dữ liệu hiển thị như văn bản |
-| HTML attribute | Attribute encoding và luôn đặt giá trị trong dấu nháy | Không đưa dữ liệu vào tên thuộc tính hoặc event handler |
-| URL trong href/src | Parse và allowlist scheme/host khi cần, encode từng URL component | HTML escaping đơn thuần không chặn scheme nguy hiểm |
-| JavaScript | Tránh nội suy dữ liệu trực tiếp; serialize bằng JSON serializer an toàn | Không nối chuỗi vào code hoặc script source |
-| CSS | Không đưa input tùy ý vào CSS; dùng giá trị/enum allowlist | CSS escaping phức tạp và không thay thế validation |
-| JSON response | Dùng JSON serializer chuẩn và đúng content type | Không tự ghép JSON bằng chuỗi |
-| HTML trong rich text | Sanitizer theo allowlist, sau đó chỉ render ở HTML context | Sanitization khác với encoding |
-| SVG/XML | Dùng parser và sanitizer phù hợp với định dạng, hạn chế external references | SVG có thể chứa hành vi chủ động tùy ngữ cảnh |
+| HTML text node | HTML entity encoding via template autoescape | Data is displayed as plain text |
+| HTML attribute | Attribute encoding and always quote the value | Do not place data in attribute names or event handlers |
+| URL in href/src | Parse and allowlist scheme/host as needed, encode each URL component | Plain HTML escaping does not block dangerous schemes |
+| JavaScript | Avoid direct data interpolation; serialize with a safe JSON serializer | Do not concatenate strings into code or script sources |
+| CSS | Do not pass arbitrary input into CSS; use allowlisted values/enums | CSS escaping is complex and does not replace validation |
+| JSON response | Use a standard JSON serializer and accurate content type | Do not manually concatenate JSON strings |
+| HTML in rich text | Allowlist-based sanitizer, then render only in HTML context | Sanitization differs from encoding |
+| SVG/XML | Use format-appropriate parsers and sanitizers, restrict external references | SVG can contain active behavior depending on context |
 
-### HTML text và attribute
+### HTML Text and Attributes
 
-Template engine có autoescape thường xử lý các ký tự đặc biệt khi dữ liệu được đặt trong text node hoặc thuộc tính HTML thông thường. Tuy vậy, thuộc tính phải được quote và không nên tạo tên thuộc tính động từ dữ liệu.
+Template engines with autoescape typically handle special characters when data is placed inside standard HTML text nodes or attributes. Even so, attributes must be quoted, and dynamic attribute names should not be constructed from data.
 
-Ví dụ:
+Example:
 
 ```html
 <input value="{{ displayName }}">
 ```
 
-Việc dùng thuộc tính có dấu nháy kết hợp autoescape giúp dữ liệu được xem như giá trị thuộc tính. Không dùng giá trị người dùng cho các thuộc tính sự kiện như onclick, onload hoặc các thuộc tính nhận JavaScript.
+Using quoted attributes combined with autoescape ensures data is treated as an attribute value. Do not use user values in event attributes such as onclick, onload, or attributes accepting JavaScript.
 
-### URL context
+### URL Context
 
-Khi tạo liên kết, ngoài encoding cần xác minh scheme và đích đến theo nhu cầu. Nếu ứng dụng chỉ cần liên kết web, có thể chỉ chấp nhận https (và http trong môi trường được phép), hoặc route nội bộ do ứng dụng tạo. Không tin URL chỉ vì nó đã được HTML-escape; một URL có scheme không phù hợp vẫn có thể mang hành vi nguy hiểm trong browser.
+When generating links, in addition to encoding, validate the scheme and destination as needed. If the application only needs web links, accept only https (and http in permitted environments), or application-generated internal routes. Do not trust a URL merely because it has been HTML-escaped; a URL with an inappropriate scheme can still trigger dangerous behavior in the browser.
 
-Với redirect hoặc liên kết ngoài, dùng parser URL chuẩn, allowlist host khi nghiệp vụ yêu cầu và tạo URL từ route helper. Không kiểm tra URL bằng phép so sánh chuỗi con đơn giản.
+For redirects or external links, use a standard URL parser, allowlist hosts when business logic requires it, and generate URLs via route helpers. Do not validate URLs using simple substring comparisons.
 
-### JavaScript context
+### JavaScript Context
 
-Tránh đặt dữ liệu người dùng trực tiếp vào mã JavaScript inline. Nếu cần truyền trạng thái từ server sang client, serialize thành JSON bằng thư viện chuẩn và dùng cơ chế nhúng dữ liệu được framework hỗ trợ. Không tạo script bằng cách nối chuỗi, vì dấu nháy, dấu gạch chéo và các chuỗi đặc biệt có thể làm thay đổi cấu trúc code.
+Avoid placing user data directly into inline JavaScript code. If state must be passed from server to client, serialize it to JSON using a standard library and use the data-embedding mechanism supported by the framework. Do not build scripts by string concatenation, as quotes, slashes, and special sequences can alter code structure.
 
-Ưu tiên đặt dữ liệu trong JSON response hoặc một phần tử dữ liệu có quy tắc serialize an toàn, rồi đọc nó bằng JavaScript. Không dùng HTML escaping như một cách thay thế cho JavaScript string encoding.
+Prefer placing data in a JSON response or a data element with safe serialization rules, then reading it via JavaScript. Do not use HTML escaping as a substitute for JavaScript string encoding.
 
-### CSS context
+### CSS Context
 
-Không ghép dữ liệu tùy ý vào selector, property hoặc stylesheet. Nếu cần cho phép người dùng chọn màu, kích thước hoặc theme, map giá trị đầu vào qua tập giá trị cho phép và tạo style từ các token đã xác định. Việc HTML-escape không bảo vệ dữ liệu được đưa vào CSS.
+Do not concatenate arbitrary data into selectors, properties, or stylesheets. If users must be allowed to choose colors, sizes, or themes, map input values through an allowed value set and generate styles from defined tokens. HTML-escaping does not protect data placed into CSS.
 
-## 6. Cross-Site Scripting trong template output
+## 6. Cross-Site Scripting in Template Output
 
-XSS xảy ra khi dữ liệu không tin cậy được đưa vào trang và trình duyệt diễn giải nó như nội dung chủ động thay vì dữ liệu thuần. Template rendering là một nguồn phổ biến vì nó chuyển dữ liệu server-side thành HTML.
+XSS occurs when untrusted data is inserted into a page and the browser interprets it as active content rather than plain data. Template rendering is a common source because it turns server-side data into HTML.
 
-Các dạng thường gặp:
+Common forms:
 
-- **Reflected XSS:** dữ liệu từ request được đưa vào response ngay trong cùng luồng xử lý, ví dụ từ khóa tìm kiếm hoặc thông báo lỗi.
-- **Stored XSS:** dữ liệu được lưu rồi render cho người dùng khác, ví dụ bình luận, tên hiển thị, ticket hoặc nội dung CMS.
-- **DOM-based XSS:** JavaScript phía client lấy dữ liệu từ nguồn như URL, fragment, postMessage hoặc API rồi đưa vào sink nguy hiểm.
-- **Client-side template injection:** dữ liệu không tin cậy bị diễn giải như cú pháp template hoặc expression ở browser framework.
+- **Reflected XSS:** data from a request is placed into the response immediately within the same processing flow, such as search terms or error messages.
+- **Stored XSS:** data is stored and later rendered for other users, such as comments, display names, tickets, or CMS content.
+- **DOM-based XSS:** client-side JavaScript reads data from sources like URLs, fragments, postMessage, or APIs and passes it to dangerous sinks.
+- **Client-side template injection:** untrusted data is interpreted as template syntax or expressions in browser frameworks.
 
-Stored XSS trong admin console hoặc support portal có thể đặc biệt nghiêm trọng vì người xem có quyền cao. Không chỉ kiểm tra trang public; cần rà soát dashboard, audit viewer, notification, email preview và màn hình nội bộ.
+Stored XSS in admin consoles or support portals can be particularly severe because viewers have high privileges. Do not inspect only public pages; audit dashboards, audit viewers, notifications, email previews, and internal screens.
 
-### Nguồn dữ liệu không tin cậy
+### Untrusted Data Sources
 
-Nguồn cần xem xét gồm query string, path parameter, form, header, cookie, API response, dữ liệu database có nguồn gốc người dùng, nội dung CMS, file import, tên file, metadata, log và message từ đối tác. Việc dữ liệu đã được lưu hoặc đã qua một service khác không tự động làm nó an toàn.
+Sources to examine include query strings, path parameters, forms, headers, cookies, API responses, user-originated database data, CMS content, imported files, filenames, metadata, logs, and partner messages. Data having been stored or passed through another service does not automatically make it safe.
 
-### Sink đầu ra
+### Output Sinks
 
-Các sink thường gặp gồm HTML response, thuộc tính DOM, innerHTML, outerHTML, insertAdjacentHTML, document.write, eval, dynamic script, URL navigation và CSS assignment. Hãy truy vết từ source đến sink và xác định encoder/sanitizer có phù hợp với context cuối cùng hay không.
+Common sinks include HTML responses, DOM properties, innerHTML, outerHTML, insertAdjacentHTML, document.write, eval, dynamic scripts, URL navigation, and CSS assignments. Trace from source to sink and verify whether the encoder/sanitizer matches the final context.
 
-## 7. Autoescaping và các trường hợp bị vô hiệu hóa
+## 7. Autoescaping and Cases Where It Is Disabled
 
-Autoescaping là cơ chế engine tự encode dữ liệu khi đưa vào một số ngữ cảnh output. Đây là lớp bảo vệ quan trọng, nhưng không thể coi là bảo đảm cho mọi vị trí.
+Autoescaping is the mechanism where an engine automatically encodes data when placed in certain output contexts. It is an important defense layer, but cannot be assumed to guarantee safety in every location.
 
-Các tình huống có thể làm mất tác dụng:
+Situations that can negate its effect:
 
-- Template tắt autoescape ở toàn bộ hoặc một phần block.
-- Dùng filter/helper như safe, raw, html_safe, mark_safe hoặc triple-brace để bỏ escaping.
-- Dữ liệu được đánh dấu trusted trước khi đã được kiểm tra/sanitize đúng cách.
-- Template đưa dữ liệu vào JavaScript, CSS hoặc URL context mà HTML encoder không phù hợp.
-- Custom helper tự nối chuỗi HTML hoặc trả về raw markup.
-- Một template dùng engine/configuration khác với phần còn lại của ứng dụng.
-- Output được render lần hai ở một context mới nhưng không được encode lại đúng cách.
+- The template disables autoescape for an entire file or block.
+- Using filters/helpers such as safe, raw, html_safe, mark_safe, or triple braces to bypass escaping.
+- Data is marked trusted before being properly validated/sanitized.
+- The template places data into a JavaScript, CSS, or URL context where an HTML encoder is unsuitable.
+- Custom helpers manually concatenate HTML strings or return raw markup.
+- A template uses a different engine/configuration from the rest of the application.
+- Output is rendered a second time in a new context without being re-encoded properly.
 
-Không nên gọi autoescape hai lần hoặc encode thủ công theo cảm tính; double-encoding có thể làm hỏng nội dung mà vẫn không giải quyết được sai context. Hãy dùng API của framework cho từng output context và giữ quy tắc nhất quán.
+Do not invoke autoescape twice or manually encode out of guesswork; double-encoding can corrupt content while still failing to address the wrong context. Use framework APIs for each output context and keep rules consistent.
 
 ## 8. Server-Side Template Injection (SSTI)
 
-SSTI xảy ra khi dữ liệu không tin cậy được đưa vào vị trí mà template engine coi là source template hoặc biểu thức cần đánh giá. Khác với XSS, vốn thường xảy ra ở browser, SSTI có thể thực thi logic trong môi trường server-side template engine. Mức độ ảnh hưởng phụ thuộc engine, quyền tiến trình, sandbox, helper được expose và khả năng truy cập tài nguyên.
+SSTI occurs when untrusted data is placed in a position that the template engine treats as template source or an expression to evaluate. Unlike XSS, which usually occurs in the browser, SSTI can execute logic within the server-side template engine environment. Impact depends on the engine, process privileges, sandbox, exposed helpers, and resource access capabilities.
 
-Các nguồn có thể tạo SSTI:
+Sources that can create SSTI:
 
-- Cho phép người dùng nhập hoặc sửa template email, invoice, notification hoặc report.
-- Dùng dữ liệu CMS hoặc database làm source template.
-- Ghép tên template, partial hoặc include path từ input mà không allowlist.
-- Render chuỗi được gửi từ request bằng API compile/render-string.
-- Cho phép plugin hoặc tenant tự định nghĩa template nhưng không cách ly.
-- Dùng template preview trong admin tool với quyền server quá rộng.
+- Allowing users to enter or edit email, invoice, notification, or report templates.
+- Using CMS or database data as template source.
+- Concatenating template names, partials, or include paths from input without an allowlist.
+- Rendering request-submitted strings via a compile/render-string API.
+- Allowing plugins or tenants to define custom templates without isolation.
+- Using template previews in admin tools with overly broad server privileges.
 
-Biện pháp:
+Controls:
 
-- Giữ template source trong repository/package hoặc kho template được kiểm soát quyền và review.
-- Truyền dữ liệu qua context parameter; không compile dữ liệu người dùng như source.
-- Nếu nghiệp vụ thật sự cần custom template, dùng ngôn ngữ template giới hạn, sandbox phù hợp và quyền tối thiểu; không expose object, helper hoặc API nhạy cảm.
-- Allowlist template ID, partial và include path; không dùng path tùy ý từ request.
-- Tách tenant và quyền chỉnh sửa template.
-- Chạy renderer với filesystem/network access tối thiểu và giới hạn CPU/memory/time.
-- Log ai tạo, sửa, publish và render template.
+- Keep template sources in repositories/packages or access-controlled and reviewed template stores.
+- Pass data through context parameters; never compile user data as template source.
+- If business logic genuinely requires custom templates, use a restricted template language, appropriate sandboxing, and least privilege; do not expose sensitive objects, helpers, or APIs.
+- Allowlist template IDs, partials, and include paths; do not accept arbitrary paths from requests.
+- Isolate tenants and template editing permissions.
+- Run renderers with minimal filesystem/network access and CPU/memory/time limits.
+- Log who creates, edits, publishes, and renders templates.
 
-Sandbox của template engine là lớp giảm thiểu, không phải ranh giới tin cậy tuyệt đối. Nếu custom template có thể gọi helper hoặc object mạnh, cần đánh giá capability được cấp và cô lập renderer.
+A template engine sandbox is a mitigation layer, not an absolute trust boundary. If custom templates can call powerful helpers or objects, evaluate the granted capabilities and isolate the renderer.
 
-## 9. HTML giàu nội dung và sanitization
+## 9. Rich HTML Content and Sanitization
 
-Một số chức năng cần cho phép người dùng định dạng văn bản bằng rich text, Markdown hoặc HTML. Trong trường hợp đó, encode toàn bộ nội dung sẽ làm mất định dạng; nhưng render raw HTML sẽ tạo nguy cơ XSS.
+Some features require allowing users to format text using rich text, Markdown, or HTML. In those cases, encoding all content breaks formatting, whereas rendering raw HTML creates XSS risk.
 
-Sanitization là quá trình phân tích markup và loại bỏ hoặc chuẩn hóa các phần tử, thuộc tính, URL hoặc cấu trúc không được phép theo policy. Một sanitizer cần được duy trì và cấu hình bằng allowlist phù hợp với sản phẩm.
+Sanitization is the process of parsing markup and removing or normalizing disallowed elements, attributes, URLs, or structures according to policy. A sanitizer must be maintained and configured with an allowlist suited to the product.
 
-Nguyên tắc:
+Principles:
 
-- Ưu tiên lưu nội dung ở dạng Markdown hoặc structured document nếu không cần HTML tùy ý.
-- Khi cần HTML, dùng sanitizer chuyên dụng, cập nhật thường xuyên và cấu hình allowlist.
-- Chỉ cho phép element, attribute và URL scheme cần thiết.
-- Loại bỏ event handler, script-capable content, dangerous URL và cấu trúc không cần thiết.
-- Xử lý SVG, MathML, style và embedded content riêng; không mặc định sanitizer HTML cơ bản bảo vệ tất cả.
-- Sanitize sau khi chuyển đổi Markdown sang HTML, trước khi render.
-- Không sửa chuỗi HTML đã sanitize bằng thao tác nối chuỗi hoặc biến đổi không an toàn sau đó.
-- Render kết quả đã sanitize chỉ trong HTML context dự kiến.
-- Không dùng sanitizer để thay thế authorization hoặc kiểm tra quyền truy cập nội dung.
+- Prefer storing content as Markdown or a structured document if arbitrary HTML is not needed.
+- When HTML is needed, use a dedicated, regularly updated sanitizer configured with an allowlist.
+- Permit only essential elements, attributes, and URL schemes.
+- Strip event handlers, script-capable content, dangerous URLs, and unnecessary structures.
+- Handle SVG, MathML, styles, and embedded content separately; do not assume a basic HTML sanitizer protects all of them.
+- Sanitize after converting Markdown to HTML, before rendering.
+- Do not alter the sanitized HTML string afterward with string concatenation or unsafe transformations.
+- Render sanitized output solely within the intended HTML context.
+- Do not use a sanitizer to replace authorization or content access checks.
 
-Ví dụ về quy trình:
+Example workflow:
 
 ```text
 User input
@@ -215,53 +215,53 @@ User input
    -> Render in HTML context
 ```
 
-Nếu lưu cả source và bản sanitized, cần xác định bản nào được render và khi policy sanitizer thay đổi thì nội dung cũ có được xử lý lại hay không.
+If both source and sanitized versions are stored, specify which version is rendered and whether legacy content is reprocessed when the sanitizer policy changes.
 
-## 10. Client-side rendering và DOM sink
+## 10. Client-Side Rendering and DOM Sinks
 
-Trong CSR, JavaScript nhận dữ liệu từ URL, API hoặc storage rồi cập nhật DOM. Framework hiện đại thường escape text binding mặc định, nhưng các API chèn HTML thô hoặc dynamic code vẫn có thể tạo DOM XSS.
+In CSR, JavaScript receives data from URLs, APIs, or storage and updates the DOM. Modern frameworks generally escape text bindings by default, but raw HTML insertion APIs or dynamic code can still create DOM XSS.
 
-Ví dụ ưu tiên text sink:
+Example preferring a text sink:
 
 ```javascript
 const message = apiResponse.message;
 document.querySelector("#notice").textContent = message;
 ```
 
-textContent đưa dữ liệu vào node dưới dạng văn bản. Nếu dùng innerHTML, browser sẽ parse chuỗi như markup:
+textContent inserts data into the node as text. If innerHTML is used, the browser parses the string as markup:
 
 ```javascript
-// Chỉ dùng khi nội dung HTML đã được sanitize theo policy phù hợp.
+// Use only when HTML content has been sanitized per an appropriate policy.
 container.innerHTML = sanitizedHtml;
 ```
 
-Các sink cần rà soát:
+Sinks to audit:
 
-- innerHTML, outerHTML, insertAdjacentHTML và document.write.
-- eval, Function hoặc timer API nhận chuỗi code.
-- Dynamic script URL, module loader và script element.
-- setAttribute với tên thuộc tính hoặc giá trị nhạy cảm.
-- Navigation hoặc resource URL được lấy từ dữ liệu không tin cậy.
-- Framework escape bypass như raw HTML directive hoặc dangerously-set-inner-html API.
+- innerHTML, outerHTML, insertAdjacentHTML, and document.write.
+- eval, Function, or timer APIs receiving code strings.
+- Dynamic script URLs, module loaders, and script elements.
+- setAttribute with sensitive attribute names or values.
+- Navigation or resource URLs taken from untrusted data.
+- Framework escape bypasses such as raw HTML directives or dangerously-set-inner-html APIs.
 
-Ưu tiên API đặt text hoặc tạo node bằng DOM methods. Nếu bắt buộc render HTML, dùng sanitizer đã được kiểm duyệt và cân nhắc Trusted Types để hạn chế các sink nhận chuỗi HTML tùy ý.
+Prefer text-setting APIs or constructing nodes with DOM methods. If HTML rendering is mandatory, use a vetted sanitizer and consider Trusted Types to restrict sinks accepting arbitrary HTML strings.
 
-## 11. Framework và engine template
+## 11. Frameworks and Template Engines
 
-Mỗi engine có quy tắc autoescape và cách đánh dấu trusted content khác nhau. Không nên suy rộng cấu hình từ một framework sang framework khác.
+Each engine has different autoescape rules and ways of marking trusted content. Do not extrapolate configurations from one framework to another.
 
-| Công nghệ | Hành vi thường gặp | Điểm cần rà soát |
+| Technology | Common behavior | Points to review |
 |---|---|---|
-| Jinja2 | Có autoescape khi được cấu hình; cấu hình phụ thuộc môi trường và file type | Bật autoescape cho HTML/XML phù hợp; tránh safe; không render user input như template source |
-| Django Templates | Autoescape thường bật mặc định trong template HTML | Tránh safe/mark_safe với dữ liệu không tin cậy; xem custom filter và template loader |
-| Handlebars | {{value}} escape HTML; {{{value}}} xuất raw content | Tránh triple braces với input không tin cậy; rà soát helper trả SafeString |
-| React | JSX text/attribute binding được escape mặc định | Tránh dangerouslySetInnerHTML; không đưa input vào script hoặc URL không kiểm tra |
-| Vue | Interpolation text được escape; directive render HTML thô cần thận trọng | Rà soát v-html, dynamic component và template compiler |
-| Angular | Có cơ chế contextual sanitization theo binding context | Tránh bypass security trust APIs nếu không có lý do và review |
-| Thymeleaf | Có cú pháp text và unescaped HTML riêng | Ưu tiên text output; rà soát th:utext và expression evaluation |
-| EJS/Pug và engine tương tự | Có cú pháp escaped/raw output khác nhau | Xác định đúng cú pháp escape của phiên bản và custom helper |
+| Jinja2 | Autoescape when configured; depends on environment and file type | Enable autoescape for HTML/XML appropriately; avoid safe; do not render user input as template source |
+| Django Templates | Autoescape typically enabled by default in HTML templates | Avoid safe/mark_safe with untrusted data; inspect custom filters and template loaders |
+| Handlebars | {{value}} escapes HTML; {{{value}}} outputs raw content | Avoid triple braces with untrusted input; audit helpers returning SafeString |
+| React | JSX text/attribute bindings are escaped by default | Avoid dangerouslySetInnerHTML; do not pass unvalidated input into scripts or URLs |
+| Vue | Text interpolation is escaped; raw HTML directives require caution | Audit v-html, dynamic components, and template compiler |
+| Angular | Provides contextual sanitization by binding context | Avoid bypass security trust APIs without justification and review |
+| Thymeleaf | Has separate text and unescaped HTML syntax | Prefer text output; audit th:utext and expression evaluation |
+| EJS/Pug and similar engines | Have distinct escaped/raw output syntax | Verify exact escaping syntax for the version and custom helpers |
 
-### Ví dụ Jinja2
+### Jinja2 Example
 
 ```python
 from flask import render_template
@@ -272,143 +272,143 @@ def profile():
     return render_template("profile.html", display_name=display_name)
 ```
 
-Trong HTML template, dùng biến với autoescape được bật. Không chuyển nội dung do người dùng nhập thành template source bằng hàm render chuỗi. Với Jinja2, cần cấu hình autoescape rõ ràng theo loại template thay vì phụ thuộc vào mặc định không được kiểm chứng.
+In HTML templates, use variables with autoescape enabled. Do not turn user-entered content into template source using string-rendering functions. With Jinja2, configure autoescape explicitly by template type rather than relying on unverified defaults.
 
-### Ví dụ React
+### React Example
 
 ```jsx
 function Profile({ displayName }) {
-  return <p>Xin chào, {displayName}</p>;
+  return <p>Hello, {displayName}</p>;
 }
 ```
 
-JSX escape giá trị text binding. Nếu component dùng API raw HTML, trách nhiệm sanitize và context trở lại thuộc về ứng dụng. Việc framework escape mặc định không bảo vệ URL scheme hoặc logic authorization.
+JSX escapes text binding values. If a component uses raw HTML APIs, responsibility for sanitization and context returns to the application. Default framework escaping does not protect URL schemes or authorization logic.
 
-### Ví dụ Handlebars
+### Handlebars Example
 
 ```handlebars
-<p>Xin chào, {{displayName}}</p>
+<p>Hello, {{displayName}}</p>
 ```
 
-Dạng double braces thực hiện HTML escaping theo engine. Dạng triple braces xuất raw markup và chỉ phù hợp với nội dung đã được kiểm soát, làm sạch đúng cách. Cần rà soát helper có trả về kiểu SafeString hoặc tương đương.
+Double braces perform HTML escaping per the engine. Triple braces output raw markup and are suitable only for controlled, properly cleaned content. Audit helpers that return SafeString or equivalent types.
 
-## 12. Template loader, include và partial
+## 12. Template Loaders, Includes, and Partials
 
-Template engine thường hỗ trợ include, inheritance, import hoặc partial. Nếu tên template hoặc đường dẫn được lấy từ request, người dùng có thể tác động đến mẫu được chọn hoặc đường dẫn được tải.
+Template engines often support include, inheritance, import, or partial mechanisms. If a template name or path is taken from a request, users may influence which template is selected or which path is loaded.
 
-Kiểm soát:
+Controls:
 
-- Dùng template ID hoặc tên trong allowlist; không nhận filesystem path tùy ý.
-- Giới hạn template loader vào thư mục/package được phép.
-- Không cho phép include từ URL hoặc filesystem bên ngoài nếu không cần.
-- Rà soát path normalization, symlink và quyền đọc của tiến trình.
-- Tách template theo tenant và môi trường; không để tenant đọc mẫu của tenant khác.
-- Kiểm soát quyền tạo, sửa, preview và publish template.
-- Review thay đổi template như thay đổi code vì template có thể chứa logic và markup.
-- Version hóa template, ghi người thay đổi và có khả năng rollback.
+- Use template IDs or names from an allowlist; do not accept arbitrary filesystem paths.
+- Restrict the template loader to permitted directories/packages.
+- Disallow includes from external URLs or filesystems if unneeded.
+- Audit path normalization, symlinks, and process read permissions.
+- Isolate templates by tenant and environment; prevent tenants from reading another tenant's templates.
+- Control permissions to create, edit, preview, and publish templates.
+- Review template changes like code changes because templates can contain logic and markup.
+- Version templates, record editors, and maintain rollback capability.
 
-Nếu cho phép tenant tùy biến email hoặc report template, hãy xác định rõ capability được cung cấp. Không expose object toàn cục, service container, filesystem helper hoặc API quản trị cho template tùy chỉnh nếu không cần.
+If tenants are permitted to customize email or report templates, explicitly define provided capabilities. Do not expose global objects, service containers, filesystem helpers, or admin APIs to custom templates unnecessarily.
 
-## 13. Serialization và hydration
+## 13. Serialization and Hydration
 
-SSR thường đưa một phần trạng thái ứng dụng vào HTML để JavaScript phía client tiếp tục hoạt động. Nếu trạng thái được nhúng vào script hoặc một node HTML mà không serialize/escape đúng cách, dữ liệu có thể làm thay đổi cấu trúc document hoặc script.
+SSR often embeds part of application state into HTML so client-side JavaScript can resume execution. If state is embedded in a script or HTML node without proper serialization/escaping, data can alter the document or script structure.
 
-Nguyên tắc:
+Principles:
 
-- Dùng JSON serializer chuẩn thay vì nối chuỗi JSON thủ công.
-- Dùng cơ chế framework khuyến nghị để nhúng trạng thái SSR.
-- Bảo đảm serializer xử lý các ký tự có thể kết thúc hoặc làm thay đổi ngữ cảnh script/HTML.
-- Không đưa secret, access token hoặc dữ liệu không cần thiết vào HTML gửi xuống browser.
-- Giữ dữ liệu hydration tối thiểu theo trang và người dùng.
-- Xác minh server và client diễn giải cùng một schema, tránh fallback sang HTML thô khi mismatch.
-- Kiểm tra cache không phục vụ trạng thái của user hoặc tenant khác.
+- Use a standard JSON serializer instead of manually concatenating JSON strings.
+- Use framework-recommended mechanisms to embed SSR state.
+- Ensure the serializer handles characters capable of closing or altering script/HTML contexts.
+- Do not place secrets, access tokens, or unnecessary data in HTML sent to the browser.
+- Keep hydration data minimal per page and per user.
+- Verify server and client interpret the same schema, avoiding fallback to raw HTML on mismatch.
+- Verify caching does not serve another user's or tenant's state.
 
-Một JSON response có content type application/json và được đọc bằng response.json() thường rõ ràng hơn việc nhúng dữ liệu vào inline script. Nếu cần nhúng, dùng helper/serializer được framework thiết kế cho mục đích đó.
+A JSON response with Content-Type application/json read via response.json() is usually cleaner than embedding data in inline scripts. If embedding is necessary, use a helper/serializer designed by the framework for that purpose.
 
-## 14. Cache và phân tách tenant trong rendered output
+## 14. Caching and Tenant Isolation in Rendered Output
 
-Rendered HTML có thể được cache ở browser, reverse proxy, CDN hoặc application cache. Nếu response chứa dữ liệu theo người dùng hoặc tenant mà cache key không phân biệt đúng ngữ cảnh, nội dung có thể bị trả cho người khác.
+Rendered HTML can be cached in browsers, reverse proxies, CDNs, or application caches. If a response contains per-user or per-tenant data and the cache key does not distinguish context properly, content may be returned to another person.
 
-Rà soát:
+Audit:
 
-- Trang có session hoặc dữ liệu cá nhân có được cache public không?
-- Cache key có bao gồm các thuộc tính cần thiết như tenant, locale hoặc role không?
-- Response có Set-Cookie hoặc thông tin xác thực có bị cache không?
-- Static page generation có chứa dữ liệu riêng được lấy từ thời điểm build không?
-- Preview template có dùng chung cache với trang production không?
-- Invalidation có xảy ra khi quyền hoặc dữ liệu thay đổi không?
-- CDN có tôn trọng cache-control và Vary policy của ứng dụng không?
+- Are pages with sessions or personal data cached publicly?
+- Does the cache key include necessary attributes such as tenant, locale, or role?
+- Are responses containing Set-Cookie or authentication details cached?
+- Does static page generation include private data fetched at build time?
+- Do template previews share a cache with production pages?
+- Does invalidation occur when permissions or data change?
+- Does the CDN honor the application's cache-control and Vary policies?
 
-Không thêm mọi header vào cache key một cách tùy tiện vì có thể gây cache fragmentation. Xác định chính xác biến nào ảnh hưởng đến output và chọn policy phù hợp. Với nội dung nhạy cảm theo người dùng, cân nhắc Cache-Control private hoặc no-store theo yêu cầu nghiệp vụ.
+Do not arbitrarily add every header to the cache key as this can cause cache fragmentation. Identify precisely which variables affect output and choose an appropriate policy. For sensitive per-user content, consider Cache-Control private or no-store as business needs dictate.
 
-## 15. Content Security Policy và Trusted Types
+## 15. Content Security Policy and Trusted Types
 
-Output encoding và sanitization là các kiểm soát chính để ngăn dữ liệu bị diễn giải thành code. Content Security Policy (CSP) là lớp phòng vệ bổ sung giúp giới hạn nguồn script, style, frame và các tài nguyên khác mà browser được phép tải hoặc thực thi.
+Output encoding and sanitization are the primary controls preventing data from being interpreted as code. Content Security Policy (CSP) is an additional defense layer restricting sources of scripts, styles, frames, and other resources that the browser is allowed to load or execute.
 
-Một CSP tốt thường:
+A strong CSP typically:
 
-- Dùng nonce hoặc hash cho script cần thiết thay vì cho phép script inline tùy ý.
-- Tránh unsafe-inline và unsafe-eval nếu ứng dụng có thể hoạt động không cần chúng.
-- Giới hạn script-src, object-src, base-uri, frame-ancestors và các directive liên quan theo kiến trúc.
-- Kiểm thử ở chế độ report-only trước khi enforce khi cần đánh giá tác động.
-- Thu thập violation report mà không ghi dữ liệu nhạy cảm.
-- Không coi CSP là biện pháp thay thế output encoding hoặc sửa XSS.
+- Uses nonces or hashes for required scripts rather than allowing arbitrary inline scripts.
+- Avoids unsafe-inline and unsafe-eval if the application can operate without them.
+- Restricts script-src, object-src, base-uri, frame-ancestors, and related directives per the architecture.
+- Tests in report-only mode before enforcing when impact assessment is needed.
+- Collects violation reports without logging sensitive data.
+- Does not treat CSP as a replacement for output encoding or fixing XSS.
 
-Trusted Types trên các browser hỗ trợ có thể yêu cầu dữ liệu đi vào một số DOM sink nguy hiểm phải qua policy được định nghĩa. Điều này giúp giảm việc vô tình đưa chuỗi không tin cậy vào innerHTML hoặc sink tương tự. Trusted Types không tự sanitize mọi dữ liệu; policy cần dùng sanitizer đúng và không tạo một default policy quá rộng chỉ để làm ứng dụng chạy.
+Trusted Types on supporting browsers can require data entering certain dangerous DOM sinks to pass through a defined policy. This helps reduce accidental insertion of untrusted strings into innerHTML or similar sinks. Trusted Types does not sanitize data automatically; policies must use proper sanitizers and avoid creating an overly broad default policy just to make the app run.
 
-## 16. Template cho email, PDF và nội dung ngoài browser
+## 16. Templates for Email, PDF, and Non-Browser Content
 
-Không phải mọi output đều được browser render ngay, nhưng nội dung có thể được mở trong browser sau đó hoặc đi qua một renderer khác.
+Not all output is rendered immediately by a browser, yet content may later be opened in a browser or processed by another renderer.
 
-### Email HTML
+### HTML Email
 
-Email có thể chứa tên, địa chỉ, mã đơn hàng và link xác nhận. Cần encode dữ liệu theo HTML context, tạo URL từ route helper, kiểm tra host và tránh đưa input vào CSS/HTML thô. Email reset password hoặc invitation cần token có thời hạn, scope hẹp và không xuất hiện trong log.
+Emails can contain names, addresses, order IDs, and confirmation links. Encode data for the HTML context, generate URLs using route helpers, validate hosts, and avoid passing input into raw CSS/HTML. Password reset or invitation emails require time-limited, narrowly scoped tokens that never appear in logs.
 
-### PDF và tài liệu
+### PDF and Documents
 
-HTML-to-PDF engine có thể tải font, image hoặc URL trong lúc render. Không cho template tùy chỉnh truy cập tài nguyên ngoài dự kiến; giới hạn filesystem/network, kích thước và thời gian xử lý. Tách renderer khỏi hệ thống có quyền truy cập rộng.
+HTML-to-PDF engines can fetch fonts, images, or URLs during rendering. Do not allow custom templates to access unintended resources; restrict filesystem/network access, size, and processing time. Isolate the renderer from systems with broad access privileges.
 
-### Markdown và rich text
+### Markdown and Rich Text
 
-Markdown parser có thể tạo HTML, link, image hoặc embedded content. Cần sanitize HTML sau khi chuyển đổi và kiểm soát URL scheme. Nếu ứng dụng hỗ trợ raw HTML trong Markdown, hãy xem đó là tính năng cần policy riêng.
+Markdown parsers can emit HTML, links, images, or embedded content. Sanitize HTML after conversion and control URL schemes. If the application supports raw HTML in Markdown, treat it as a feature requiring its own policy.
 
-## 17. Error handling và logging
+## 17. Error Handling and Logging
 
-Lỗi render có thể tiết lộ đường dẫn template, tên biến, stack trace, cấu trúc nội bộ hoặc dữ liệu truyền vào. Với template engine có expression evaluation, lỗi chi tiết đôi khi tiết lộ object hoặc helper được expose.
+Rendering errors can disclose template paths, variable names, stack traces, internal structures, or passed-in data. In template engines with expression evaluation, detailed errors sometimes reveal exposed objects or helpers.
 
-Nguyên tắc:
+Principles:
 
-- Trả lỗi chung và mã tham chiếu cho client.
-- Ghi log kỹ thuật có kiểm soát quyền, nhưng không ghi toàn bộ context chứa secret hoặc dữ liệu cá nhân.
-- Không đưa access token, session cookie, reset link hoặc dữ liệu nhạy cảm vào template debug output.
-- Ghi template ID/version, route, engine/version, request ID, thời gian render và loại lỗi.
-- Theo dõi các lần dùng raw HTML, template compile từ input hoặc helper bypass.
-- Bảo vệ preview và debug route bằng authentication/authorization.
-- Giới hạn quyền truy cập template source và render logs.
-- Không để thông báo lỗi hiển thị nội dung template hoặc expression nội bộ cho người dùng cuối.
+- Return generic errors and a reference code to clients.
+- Write access-controlled technical logs, but do not log full contexts containing secrets or personal data.
+- Do not place access tokens, session cookies, reset links, or sensitive data into template debug output.
+- Log template ID/version, route, engine/version, request ID, render duration, and error category.
+- Monitor usages of raw HTML, template compilation from input, or helper bypasses.
+- Protect preview and debug routes with authentication/authorization.
+- Restrict access to template sources and render logs.
+- Prevent error messages from displaying internal template contents or expressions to end users.
 
-## 18. Thiết kế inventory cho template rendering
+## 18. Designing a Template Rendering Inventory
 
-Inventory cần mô tả mỗi điểm render cùng engine, template source, dữ liệu và browser context. Một template dùng nhiều output context nên có các kiểm soát tương ứng cho từng context.
+The inventory should describe each rendering point along with its engine, template source, data, and browser context. A template used across multiple output contexts should have corresponding controls for each context.
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field group | Suggested fields | Purpose |
 |---|---|---|
-| Định danh | Render flow ID, application ID, template ID | Liên kết với ứng dụng và mẫu |
-| Điểm gọi | Route, job, event, component, email trigger | Xác định nơi render được kích hoạt |
-| Engine | Engine/framework, version, runtime | Xác định hành vi escape và dependency |
-| Template source | Repository, package, CMS, tenant editor | Xác định ai kiểm soát source |
-| Data sources | User input, database, API, CMS, partner | Xác định mức tin cậy |
-| Output context | HTML text, attribute, URL, JS, CSS, JSON, SVG, email | Chọn encoder/sanitizer |
-| Escape policy | Autoescape, context encoder, raw bypass | Xác minh cơ chế output |
-| Sanitizer | Library, version, allowlist, policy version | Quản lý rich HTML |
-| Template capability | Helpers, includes, filters, loader, sandbox | Đánh giá quyền của template |
-| Browser controls | CSP, Trusted Types, security headers | Ghi nhận lớp bảo vệ bổ sung |
-| Cache | Cache layer, key dimensions, private/public policy | Ngăn rò rỉ chéo user/tenant |
-| Ownership | Business owner, technical owner, content owner | Giao trách nhiệm |
-| Evidence | Source, test date, observed_at, review date | Truy vết và độ mới |
-| Lifecycle | Active, deprecated, retired, exception | Quản lý thay đổi |
+| Identity | Render flow ID, application ID, template ID | Link to application and template |
+| Call site | Route, job, event, component, email trigger | Identify where rendering is triggered |
+| Engine | Engine/framework, version, runtime | Identify escaping behavior and dependencies |
+| Template source | Repository, package, CMS, tenant editor | Identify who controls source |
+| Data sources | User input, database, API, CMS, partner | Identify trust level |
+| Output context | HTML text, attribute, URL, JS, CSS, JSON, SVG, email | Select encoder/sanitizer |
+| Escape policy | Autoescape, context encoder, raw bypass | Verify output mechanisms |
+| Sanitizer | Library, version, allowlist, policy version | Manage rich HTML |
+| Template capability | Helpers, includes, filters, loader, sandbox | Assess template privileges |
+| Browser controls | CSP, Trusted Types, security headers | Document additional defense layers |
+| Cache | Cache layer, key dimensions, private/public policy | Prevent cross-user/tenant leakage |
+| Ownership | Business owner, technical owner, content owner | Assign accountability |
+| Evidence | Source, test date, observed_at, review date | Traceability and freshness |
+| Lifecycle | Active, deprecated, retired, exception | Change management |
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
 render_flow_id: customer-profile-page
@@ -440,174 +440,174 @@ owner: customer-platform
 lifecycle_status: active
 ```
 
-Các giá trị chỉ minh họa. Không lưu nội dung người dùng, session data, token hoặc secret trong inventory. Ghi tham chiếu đến template source và policy version thay vì sao chép toàn bộ nội dung nhạy cảm.
+Values are illustrative only. Do not store user content, session data, tokens, or secrets in the inventory. Record references to template sources and policy versions rather than copying full sensitive content.
 
-## 19. Kiểm thử template rendering có phạm vi
+## 19. Scoped Template Rendering Testing
 
-Kiểm thử nên dùng ứng dụng và tài khoản thử nghiệm, dữ liệu marker không nhạy cảm và các route đã được phê duyệt. Mục tiêu là xác minh dữ liệu được hiển thị như dữ liệu, không bị diễn giải thành markup/script, và template source không bị điều khiển bởi input.
+Testing should use test applications and test accounts, non-sensitive marker data, and approved routes. The goal is to verify that data is displayed as data, not interpreted as markup/script, and that template sources cannot be controlled by input.
 
-Kế hoạch nên ghi:
+The plan should record:
 
-- Ứng dụng, route, template ID, engine/version và môi trường.
-- Nguồn dữ liệu và output context cần kiểm tra.
-- Tài khoản, tenant và quyền thử nghiệm.
-- Các trường hợp HTML text, attribute, URL, JavaScript, CSS và rich HTML nếu có.
-- Raw output bypass, custom helper, template include và template preview nằm trong phạm vi.
-- Giới hạn request, dữ liệu marker và điều kiện dừng.
-- Các chức năng production hoặc dữ liệu thật bị loại trừ.
-- Người liên hệ, ticket phê duyệt và cách lưu bằng chứng.
+- Application, route, template ID, engine/version, and environment.
+- Data sources and output contexts to test.
+- Test accounts, tenants, and permissions.
+- Cases for HTML text, attribute, URL, JavaScript, CSS, and rich HTML if applicable.
+- In-scope raw output bypasses, custom helpers, template includes, and template previews.
+- Request limits, marker data, and stop conditions.
+- Excluded production features or real user data.
+- Contacts, approval ticket, and evidence storage approach.
 
-Các bước xác minh:
+Verification steps:
 
-1. Đọc cấu hình engine và xác định autoescape theo file type/context.
-2. Truy vết dữ liệu từ request/database/API đến template và browser sink.
-3. Dùng marker văn bản an toàn để xác nhận ký tự đặc biệt được encode trong HTML text/attribute.
-4. Kiểm tra URL được parse và giới hạn scheme/host theo policy.
-5. Rà soát vị trí dữ liệu được serialize vào script hoặc JSON.
-6. Tìm raw HTML bypass, helper trusted, innerHTML và các sink tương đương.
-7. Kiểm tra rich text qua sanitizer bằng fixture an toàn, xác minh allowlist.
-8. Xác minh dữ liệu người dùng không được compile thành template source.
-9. Kiểm tra CSP/Trusted Types và cache policy nếu có.
-10. Kiểm tra log/error response không làm lộ template source, token hoặc dữ liệu nhạy cảm.
-11. Sau khắc phục, lặp lại test và cập nhật inventory.
+1. Read engine configuration and determine autoescape behavior by file type/context.
+2. Trace data from request/database/API to template and browser sink.
+3. Use harmless text markers to confirm special characters are encoded in HTML text/attributes.
+4. Check that URLs are parsed and restricted by scheme/host per policy.
+5. Audit locations where data is serialized into scripts or JSON.
+6. Search for raw HTML bypasses, trusted helpers, innerHTML, and equivalent sinks.
+7. Test rich text through the sanitizer with safe fixtures, verifying the allowlist.
+8. Verify user data is not compiled as template source.
+9. Check CSP/Trusted Types and cache policies if applicable.
+10. Verify logs/error responses do not expose template sources, tokens, or sensitive data.
+11. After remediation, repeat tests and update the inventory.
 
-Không thử payload gây tác động trên người dùng thật hoặc trang production ngoài phạm vi. Với test XSS, dùng môi trường thử nghiệm và marker không thực thi; chỉ thực hiện kiểm tra hành vi script trong lab được phê duyệt. Không kiểm tra template tùy chỉnh của tenant khác hoặc dữ liệu CMS ngoài quyền được cấp.
+Do not test impactful payloads against real users or out-of-scope production pages. For XSS testing, use a test environment and non-executable markers; run script-behavior verification only in an approved lab. Do not test another tenant's custom templates or CMS data outside granted permissions.
 
-## 20. Khắc phục khi phát hiện lỗi template
+## 20. Remediation When Template Flaws Are Found
 
-Khi phát hiện output không được encode đúng, SSTI hoặc raw HTML không được kiểm soát, cần xác định source, sink, context và phạm vi template dùng chung.
+When unencoded output, SSTI, or uncontrolled raw HTML is found, identify the source, sink, context, and scope of shared templates.
 
-Quy trình xử lý:
+Remediation process:
 
-1. Xác định route, template ID, engine/version và dữ liệu đầu vào liên quan.
-2. Tìm tất cả nơi dùng chung partial/helper/template để xác định phạm vi ảnh hưởng.
-3. Phân loại lỗi: contextual escaping, raw HTML, SSTI, URL handling, DOM sink, sanitizer hoặc cache leakage.
-4. Sửa tại điểm tạo output hoặc template source; không chỉ lọc một ký tự cụ thể.
-5. Dùng encoder phù hợp context hoặc sanitizer allowlist nếu cần rich HTML.
-6. Loại bỏ việc compile dữ liệu không tin cậy như template source và giới hạn template capabilities.
-7. Rà soát dữ liệu đã lưu có thể được render lại, chẳng hạn comment hoặc CMS content.
-8. Kiểm tra CSP, Trusted Types, cache và quyền template editor như lớp bổ sung.
-9. Thêm regression test cho route và component bị ảnh hưởng.
-10. Triển khai theo quy trình, xác minh lại và cập nhật inventory cùng bằng chứng.
+1. Identify affected routes, template IDs, engine/version, and input data.
+2. Locate all callers sharing the partial/helper/template to determine blast radius.
+3. Classify the flaw: contextual escaping, raw HTML, SSTI, URL handling, DOM sink, sanitizer, or cache leakage.
+4. Fix at the output generation point or template source; do not merely filter a specific character.
+5. Use a context-appropriate encoder or an allowlist sanitizer if rich HTML is required.
+6. Eliminate compiling untrusted data as template source and restrict template capabilities.
+7. Review stored data that may be re-rendered, such as comments or CMS content.
+8. Check CSP, Trusted Types, caching, and template editor permissions as supplementary layers.
+9. Add regression tests for affected routes and components.
+10. Deploy per workflow, re-verify, and update the inventory and evidence.
 
-Nếu nội dung độc hại đã được lưu, sửa template hiện tại có thể chưa đủ; cần xác định dữ liệu cũ được render ở đâu và làm sạch hoặc vô hiệu hóa theo quy trình. Nếu có dấu hiệu thực thi server-side hoặc truy cập dữ liệu, chuyển quy trình incident response phù hợp.
+If malicious content has already been stored, fixing the current template may not suffice; determine where legacy data is rendered and clean or neutralize it per policy. If there are signs of server-side execution or unauthorized data access, escalate to the appropriate incident response process.
 
-## 21. Tích hợp kiểm soát vào SDLC và content workflow
+## 21. Integrating Controls into SDLC and Content Workflows
 
-Template là một phần của code và content supply chain. Thay đổi template, helper, sanitizer hoặc CMS permission có thể thay đổi attack surface dù API route không đổi.
+Templates are part of the code and content supply chain. Changes to templates, helpers, sanitizers, or CMS permissions can alter the attack surface even if API routes remain unchanged.
 
-Các biện pháp:
+Controls:
 
-- Review template source như code, đặc biệt khi thêm helper, filter, include hoặc raw HTML.
-- Quản lý engine và sanitizer version; theo dõi advisory và bản vá.
-- Dùng secure default cho autoescape và kiểm tra cấu hình trong CI.
-- Tìm API escape bypass như safe, raw, mark_safe, triple braces, v-html hoặc dangerouslySetInnerHTML.
-- Static analysis và code review để phát hiện source-to-sink flow.
-- Dùng sanitizer allowlist được version hóa và test regression.
-- Phân quyền CMS theo role, tenant và workflow draft/review/publish.
-- Tách template preview khỏi quyền và dữ liệu production.
-- Giới hạn template loader, helper và resource access.
-- Đưa CSP/Trusted Types và cache policy vào baseline frontend.
-- Ghi nhận template ID/version trong deployment và audit event.
+- Review template source like code, especially when adding helpers, filters, includes, or raw HTML.
+- Manage engine and sanitizer versions; monitor advisories and patches.
+- Use secure defaults for autoescape and verify configurations in CI.
+- Scan for escape bypass APIs such as safe, raw, mark_safe, triple braces, v-html, or dangerouslySetInnerHTML.
+- Run static analysis and code review to detect source-to-sink flows.
+- Use versioned sanitizer allowlists and regression tests.
+- Enforce CMS permissions by role, tenant, and draft/review/publish workflows.
+- Separate template previews from production privileges and data.
+- Restrict template loaders, helpers, and resource access.
+- Include CSP/Trusted Types and cache policies in the frontend baseline.
+- Record template ID/version in deployments and audit events.
 
-Không nên tự động xóa mọi raw HTML API mà không hiểu mục đích nghiệp vụ; thay vào đó, yêu cầu owner chứng minh nguồn, sanitizer và context an toàn, rồi giới hạn các ngoại lệ có lý do.
+Do not automatically remove every raw HTML API without understanding business intent; instead, require owners to prove the source, sanitizer, and safe context, and restrict justified exceptions.
 
-## 22. Ưu tiên rủi ro và chỉ số quản lý
+## 22. Risk Prioritization and Governance Metrics
 
-Ưu tiên dựa trên nguồn dữ liệu, context output, khả năng thực thi, mức quyền của người xem và phạm vi tái sử dụng template.
+Prioritize based on data source, output context, executability, viewer privilege level, and template reuse scope.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment question |
 |---|---|
-| Data trust | Dữ liệu có đến từ user, partner, CMS hoặc log không? |
-| Output context | HTML, attribute, URL, JS, CSS, JSON hay SVG? |
-| Escaping | Engine có autoescape đúng context và có bypass không? |
-| Template source | Ai có thể sửa hoặc chọn source template? |
-| Render privilege | Engine/helper có quyền filesystem, network hoặc service access nào? |
-| Audience | Nội dung được xem bởi public user, admin, support hay tenant khác? |
-| Persistence | Dữ liệu được lưu rồi render lại ở nơi khác không? |
-| Browser sinks | Có raw HTML, dynamic script hoặc unsafe URL sink không? |
-| Defense in depth | CSP, Trusted Types, sanitizer và cache policy có phù hợp không? |
-| Confidence | Đường source-to-sink đã được xác minh hay chỉ suy đoán? |
+| Data trust | Does data come from users, partners, CMS, or logs? |
+| Output context | HTML, attribute, URL, JS, CSS, JSON, or SVG? |
+| Escaping | Does the engine autoescape the right context and are there bypasses? |
+| Template source | Who can edit or select the template source? |
+| Render privilege | What filesystem, network, or service access do the engine/helpers have? |
+| Audience | Is content viewed by public users, admins, support, or other tenants? |
+| Persistence | Is data stored and rendered elsewhere? |
+| Browser sinks | Are there raw HTML, dynamic script, or unsafe URL sinks? |
+| Defense in depth | Are CSP, Trusted Types, sanitizers, and cache policies appropriate? |
+| Confidence | Has the source-to-sink path been verified or only hypothesized? |
 
-Các tình huống thường cần ưu tiên cao:
+High-priority scenarios typically include:
 
-- User input được render raw trong trang admin/support.
-- Dữ liệu người dùng được compile như template source.
-- Template tùy chỉnh có thể gọi helper hoặc object với quyền rộng.
-- URL trong output có thể điều hướng đến scheme/host không mong muốn.
-- Nội dung rich HTML được lưu và render cho nhiều người dùng nhưng không sanitize.
-- SSR hydration đưa dữ liệu nhạy cảm hoặc không serialize an toàn vào HTML.
-- Cache phục vụ rendered output của user/tenant này cho user/tenant khác.
+- User input rendered raw in admin/support pages.
+- User data compiled as template source.
+- Custom templates able to call helpers or objects with broad privileges.
+- URLs in output able to navigate to unintended schemes/hosts.
+- Unsanitized rich HTML stored and rendered for multiple users.
+- SSR hydration embedding sensitive or unsafely serialized data into HTML.
+- Caches serving one user/tenant's rendered output to another user/tenant.
 
-Chỉ số có thể theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ render flow có owner và engine/version | Đo độ bao phủ inventory |
-| Tỷ lệ template HTML bật autoescape theo baseline | Đo mức áp dụng escaping |
-| Số raw HTML bypass chưa được review | Theo dõi ngoại lệ nguy hiểm |
-| Số route có dữ liệu không tin cậy đi đến DOM sink | Theo dõi source-to-sink risk |
-| Tỷ lệ rich text dùng sanitizer được duy trì | Đo quản trị nội dung HTML |
-| Số template source có thể bị user/tenant điều khiển | Theo dõi SSTI exposure |
-| Tỷ lệ CSP/Trusted Types policy được enforce | Đo lớp phòng vệ browser |
-| Số finding XSS/SSTI theo mức độ | Theo dõi rủi ro và remediation |
-| Thời gian khắc phục lỗi template nghiêm trọng | Đo hiệu quả xử lý |
+| Percentage of render flows with owner and engine/version | Measures inventory coverage |
+| Percentage of HTML templates enabling baseline autoescape | Measures escaping adoption |
+| Unreviewed raw HTML bypass count | Tracks risky exceptions |
+| Routes with untrusted data reaching DOM sinks | Tracks source-to-sink risk |
+| Percentage of rich text using a maintained sanitizer | Measures HTML content governance |
+| Template sources controllable by users/tenants | Tracks SSTI exposure |
+| CSP/Trusted Types enforcement rate | Measures browser defense layer |
+| XSS/SSTI findings by severity | Tracks risk and remediation |
+| Time to remediate critical template flaws | Measures remediation effectiveness |
 
-Mỗi chỉ số cần định nghĩa phạm vi, mẫu số, nguồn và chu kỳ. Không đánh giá an toàn chỉ bằng số lượng template bật autoescape; phải xét đúng output context và mọi bypass trong luồng.
+Each metric needs a defined scope, denominator, source, and cadence. Do not assess safety solely by the count of templates with autoescape enabled; evaluate exact output contexts and any bypasses in the flow.
 
-## 23. Ví dụ thực hành: stored content hiển thị trong trang quản trị
+## 23. Practical Example: Stored Content Rendered in an Admin Page
 
-Một ứng dụng hỗ trợ khách hàng cho phép người dùng gửi mô tả sự cố. Nội dung được lưu trong database và hiển thị trong trang quản trị cho nhân viên support. Trang này dùng một partial chung để hiển thị nội dung ticket. Nhóm rà soát phát hiện partial dùng raw HTML helper để giữ định dạng do CMS cung cấp, nhưng cùng helper cũng được gọi với nội dung ticket do người dùng nhập.
+A customer support application allows users to submit incident descriptions. Content is stored in the database and displayed in an admin page for support staff. That page uses a shared partial to display ticket content. The review team discovers the partial uses a raw HTML helper to preserve formatting provided by the CMS, yet the same helper is also invoked with user-entered ticket content.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation direction |
 |---|---|---|
-| Ticket text và CMS HTML dùng chung output path | Dữ liệu không tin cậy có thể được render như markup | Tách plain text khỏi rich content |
-| Partial dùng raw HTML helper | Autoescape bị bỏ qua | Mặc định dùng text binding; chỉ render sanitized HTML ở component riêng |
-| Nội dung được lưu lâu dài | Stored content có thể tác động nhiều nhân viên | Xử lý lại dữ liệu cũ và xác định mọi route render |
-| Trang support có quyền cao | Tác động XSS có thể ảnh hưởng tài khoản đặc quyền | Ưu tiên khắc phục, tăng CSP và audit |
-| Không có inventory cho partial | Không biết những route khác đang dùng cùng helper | Liên kết template, route, owner và output context |
+| Ticket text and CMS HTML share an output path | Untrusted data can be rendered as markup | Separate plain text from rich content |
+| Partial uses raw HTML helper | Autoescape is bypassed | Default to text binding; render sanitized HTML only in a dedicated component |
+| Content is persisted long-term | Stored content can impact many staff members | Reprocess legacy data and identify all rendering routes |
+| Support page has high privileges | XSS impact can compromise privileged accounts | Prioritize remediation, strengthen CSP, and audit |
+| No inventory for partial | Unknown which other routes use the same helper | Link templates, routes, owners, and output contexts |
 
-Nhóm thay đổi ticket content thành plain text, dùng text binding trong partial mặc định và tạo một component rich text riêng có sanitizer allowlist cho nội dung CMS đã được duyệt. Nhóm rà soát dữ liệu cũ, thêm regression test, kiểm tra CSP và cập nhật inventory cho tất cả route sử dụng partial. Bằng chứng sau sửa xác nhận nội dung ticket được hiển thị như văn bản và CMS content chỉ được render sau bước sanitize.
+The team changes ticket content to plain text, uses text binding in the default partial, and creates a separate rich-text component with an allowlist sanitizer for approved CMS content. The team audits legacy data, adds regression tests, checks CSP, and updates the inventory for all routes using the partial. Post-fix evidence confirms ticket content displays as plain text and CMS content is rendered only after sanitization.
 
-Ví dụ này cho thấy cùng một partial có thể nhận dữ liệu từ các mức tin cậy khác nhau. Cách xử lý phải dựa trên nguồn và context, không dựa vào việc dữ liệu đã nằm trong database hay được gọi là nội dung nội bộ.
+This example illustrates that a single partial can receive data from different trust levels. Handling must be based on source and context, not on whether data already sits in a database or is labeled internal content.
 
-## 24. Sai lầm thường gặp
+## 24. Common Pitfalls
 
-- **Cho rằng autoescape giải quyết mọi context:** HTML escaping không thay thế JavaScript, CSS hoặc URL handling.
-- **Dùng raw HTML cho dữ liệu từ database:** dữ liệu đã lưu vẫn có thể do người dùng kiểm soát.
-- **Compile input thành template source:** tạo nguy cơ SSTI.
-- **Chỉ kiểm tra trang public:** bỏ sót admin, support, email preview và report renderer.
-- **Tin framework escape mọi sink:** các API bypass và DOM sink vẫn có thể nguy hiểm.
-- **Sanitize trước khi chuyển đổi Markdown:** bước chuyển đổi sau đó có thể tạo markup mới chưa được làm sạch.
-- **Dùng regex để làm sạch HTML:** không hiểu đầy đủ cấu trúc và ngữ cảnh markup.
-- **HTML-escape URL rồi coi là an toàn:** không kiểm tra scheme hoặc host.
-- **Đưa input vào script bằng nối chuỗi:** làm thay đổi cú pháp JavaScript hoặc HTML.
-- **Cho phép template path tùy ý:** mở rộng khả năng chọn template/partial ngoài dự kiến.
-- **Không phân biệt dữ liệu giữa tenant:** cache hoặc template context có thể làm rò rỉ nội dung.
-- **Coi CSP là cách sửa XSS:** CSP là lớp bổ sung, không thay thế sửa source-to-sink.
-- **Không rà soát nội dung đã lưu:** lỗi stored XSS có thể còn tồn tại sau khi template được sửa.
+- **Assuming autoescape solves every context:** HTML escaping does not replace JavaScript, CSS, or URL handling.
+- **Using raw HTML for database data:** stored data can still be user-controlled.
+- **Compiling input as template source:** creates SSTI risk.
+- **Testing only public pages:** misses admin, support, email preview, and report renderers.
+- **Trusting the framework to escape every sink:** bypass APIs and DOM sinks can remain dangerous.
+- **Sanitizing before converting Markdown:** the subsequent conversion step can generate new uncleaned markup.
+- **Using regex to clean HTML:** does not fully understand markup structure and context.
+- **HTML-escaping URLs and treating them as safe:** fails to check schemes or hosts.
+- **Inserting input into scripts via string concatenation:** alters JavaScript or HTML syntax.
+- **Permitting arbitrary template paths:** expands unintended template/partial selection.
+- **Failing to isolate data across tenants:** caches or template contexts can leak content.
+- **Treating CSP as an XSS fix:** CSP is an additional layer, not a substitute for fixing source-to-sink paths.
+- **Skipping review of stored content:** stored XSS flaws can persist after templates are fixed.
 
-## 25. Checklist quản lý template rendering
+## 25. Template Rendering Management Checklist
 
-- [ ] Đã kiểm kê SSR, CSR, SSG, email, PDF, CMS, preview và shared partial/component.
-- [ ] Đã xác định engine/framework, version, template source và owner.
-- [ ] Template source được quản lý quyền; dữ liệu không tin cậy chỉ đi qua context parameter.
-- [ ] Không compile hoặc evaluate dữ liệu người dùng như template source.
-- [ ] Autoescape được bật theo đúng loại template và output context.
-- [ ] Raw HTML bypass/helper được inventory, review và giới hạn.
-- [ ] HTML text và attribute được encode đúng; attribute được quote.
-- [ ] URL được parse và allowlist scheme/host theo nhu cầu.
-- [ ] Dữ liệu không được nối trực tiếp vào JavaScript hoặc CSS.
-- [ ] JSON/hydration state được serialize bằng helper chuẩn và không chứa secret.
-- [ ] Rich HTML/Markdown được sanitize bằng allowlist trước khi render.
-- [ ] DOM sink như innerHTML, document.write và dynamic script được rà soát.
-- [ ] Template loader, include, partial và helper bị giới hạn theo allowlist/quyền tối thiểu.
-- [ ] CMS và tenant template có phân quyền, review, audit và versioning.
-- [ ] CSP/Trusted Types được áp dụng như lớp bảo vệ bổ sung khi phù hợp.
-- [ ] Cache không phục vụ output riêng của user/tenant cho người khác.
-- [ ] Error/log không làm lộ template source, token hoặc dữ liệu nhạy cảm.
-- [ ] Kiểm thử có scope, fixture, account và điều kiện dừng rõ ràng.
-- [ ] Nội dung đã lưu được rà soát khi sửa lỗi stored XSS.
-- [ ] Inventory có bằng chứng, ngày review và trạng thái vòng đời.
+- [ ] Inventoried SSR, CSR, SSG, email, PDF, CMS, previews, and shared partials/components.
+- [ ] Identified engine/framework, version, template source, and owner.
+- [ ] Template source access is controlled; untrusted data passes only through context parameters.
+- [ ] User data is never compiled or evaluated as template source.
+- [ ] Autoescape is enabled for the exact template type and output context.
+- [ ] Raw HTML bypasses/helpers are inventoried, reviewed, and restricted.
+- [ ] HTML text and attributes are properly encoded; attributes are quoted.
+- [ ] URLs are parsed and allowlisted by scheme/host as needed.
+- [ ] Data is not concatenated directly into JavaScript or CSS.
+- [ ] JSON/hydration state is serialized via standard helpers and contains no secrets.
+- [ ] Rich HTML/Markdown is sanitized using an allowlist prior to rendering.
+- [ ] DOM sinks such as innerHTML, document.write, and dynamic scripts are audited.
+- [ ] Template loaders, includes, partials, and helpers are restricted by allowlist/least privilege.
+- [ ] CMS and tenant templates have access control, review, audit, and versioning.
+- [ ] CSP/Trusted Types are applied as supplementary defenses where appropriate.
+- [ ] Caching does not serve user/tenant-specific output to others.
+- [ ] Errors/logs do not disclose template source, tokens, or sensitive data.
+- [ ] Testing defines explicit scope, fixtures, accounts, and stop conditions.
+- [ ] Existing stored content is audited when fixing stored XSS flaws.
+- [ ] Inventory includes evidence, review date, and lifecycle status.
 
-Template rendering là ranh giới giữa dữ liệu và nội dung mà browser hoặc renderer khác diễn giải. Khi template source được kiểm soát, dữ liệu được encode theo đúng context, rich HTML được sanitize, DOM sink được quản lý và các luồng cache/hydration được rà soát, tổ chức có thể giảm nguy cơ XSS, SSTI và rò rỉ dữ liệu trên toàn bộ output surface.
+Template rendering is the boundary between data and content interpreted by browsers or other renderers. When template sources are controlled, data is encoded per exact context, rich HTML is sanitized, DOM sinks are managed, and cache/hydration flows are audited, organizations can reduce XSS, SSTI, and data exposure across the entire output surface.

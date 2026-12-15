@@ -1,142 +1,142 @@
 # New service review
 
-Khi một dịch vụ mới được đưa vào môi trường công nghệ, tổ chức thường bổ sung nhiều thành phần cùng lúc: hostname, API, cổng mạng, workload, tài khoản dịch vụ, kho dữ liệu, pipeline triển khai, nhà cung cấp và luồng dữ liệu mới. Mỗi thành phần có thể tạo thêm điểm vào hoặc ranh giới tin cậy. Nếu chỉ xem xét chức năng nghiệp vụ mà không đánh giá các thay đổi này, dịch vụ có thể đi vào vận hành với endpoint công khai ngoài dự kiến, quyền quá rộng, bí mật khó quản lý hoặc thiếu khả năng giám sát.
+When a new service is introduced into a technology environment, organizations often add multiple components simultaneously: hostnames, APIs, network ports, workloads, service accounts, data stores, deployment pipelines, vendors, and new data flows. Each component can create additional entry points or trust boundaries. Reviewing only business functionality without assessing these changes can lead to a service entering operation with unexpected public endpoints, overly broad permissions, hard-to-manage secrets, or lacking monitoring.
 
-New service review là hoạt động đánh giá bảo mật trước khi phê duyệt và đưa một dịch vụ mới vào sử dụng. Việc đánh giá cần bắt đầu từ đề xuất, theo suốt thiết kế và triển khai, sau đó xác nhận trạng thái thực tế sau khi phát hành. Kết quả phải cho biết dịch vụ sở hữu tài sản nào, tiếp xúc với ai, xử lý dữ liệu gì, phụ thuộc vào hệ thống nào, ai chịu trách nhiệm và điều kiện nào phải đạt trước khi vận hành.
+A new service review is the security assessment performed before approving and putting a new service into operation. The evaluation should begin at the proposal stage, follow through design and implementation, and then verify the actual state after release. Results must show which assets the service owns, who it exposes to, what data it processes, which systems it depends on, who is accountable, and what conditions must be met before operation.
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Xác định thay đổi nào cần kích hoạt New service review và phạm vi cần đánh giá.
-- Thu thập thông tin về chủ sở hữu, kiến trúc, dữ liệu, danh tính, kết nối, phụ thuộc và nhà cung cấp.
-- Phân loại rủi ro để chọn mức review tương ứng.
-- Kiểm tra bề mặt tấn công và các ranh giới tin cậy do dịch vụ mới tạo ra.
-- Đặt tiêu chí bảo mật, bằng chứng và điều kiện Go/No-Go trước khi phát hành.
-- Theo dõi drift, quyền sở hữu và các thay đổi tiếp theo trong suốt vòng đời dịch vụ.
+- Identify which changes trigger a New service review and the scope to assess.
+- Gather information on owners, architecture, data, identities, connections, dependencies, and vendors.
+- Classify risk to select the corresponding review level.
+- Inspect the attack surface and trust boundaries created by the new service.
+- Define security criteria, evidence, and Go/No-Go conditions prior to release.
+- Track drift, ownership, and subsequent changes throughout the service lifecycle.
 
-## 1. New service review là gì?
+## 1. What is a New service review?
 
-New service review là quy trình xem xét một dịch vụ, ứng dụng, nền tảng hoặc tích hợp mới trước khi nó được cấp quyền truy cập vào môi trường của tổ chức hoặc phục vụ người dùng. “Dịch vụ mới” có thể là một microservice do nội bộ phát triển, một API công khai, một workload cloud, một cụm Kubernetes, một sản phẩm SaaS, một kết nối với nhà cung cấp, một hệ thống định danh hoặc một nền tảng dữ liệu.
+A New service review is the process of examining a new service, application, platform, or integration before it is granted access to the organization's environment or serves users. A "new service" can be an internally developed microservice, a public API, a cloud workload, a Kubernetes cluster, a SaaS product, a vendor connection, an identity system, or a data platform.
 
-Review cần trả lời sáu câu hỏi cốt lõi:
+The review must answer six core questions:
 
-1. Dịch vụ là gì, phục vụ mục đích nào và ai chịu trách nhiệm?
-2. Dịch vụ được triển khai ở đâu, có những tài sản và điểm vào nào?
-3. Dịch vụ xử lý dữ liệu gì và dữ liệu đi qua những ranh giới tin cậy nào?
-4. Danh tính nào có thể truy cập dịch vụ, và dịch vụ được cấp quyền tới những tài nguyên nào?
-5. Dịch vụ phụ thuộc vào thành phần nội bộ, nhà cung cấp và chuỗi cung ứng nào?
-6. Kiểm soát nào phải có trước phát hành và cách xác minh chúng trong vận hành là gì?
+1. What is the service, what purpose does it serve, and who is accountable?
+2. Where is the service deployed, and what assets and entry points does it have?
+3. What data does the service process, and which trust boundaries does the data cross?
+4. Which identities can access the service, and which resources is the service granted permission to access?
+5. Which internal components, vendors, and supply chains does the service depend on?
+6. Which controls must be in place before release, and how are they verified in operation?
 
-Review không phải một lần phê duyệt giấy tờ tách rời khỏi kỹ thuật. Kết quả cần liên kết với kiến trúc, cấu hình triển khai, kiểm thử, hồ sơ rủi ro, inventory tài sản và kế hoạch vận hành.
+A review is not a paperwork approval detached from engineering. Results must link to architecture, deployment configuration, testing, risk records, asset inventory, and operational plans.
 
-## 2. Khi nào cần kích hoạt review?
+## 2. When should a review be triggered?
 
-Nên kích hoạt quy trình khi một dịch vụ mới được tạo, mua, tích hợp, tiếp nhận hoặc chuyển vào phạm vi quản lý của tổ chức. Một dịch vụ hiện hữu cũng có thể cần review lại khi thay đổi làm tăng đáng kể bề mặt tấn công hoặc thay đổi cách xử lý dữ liệu.
+Trigger the process when a new service is created, purchased, integrated, onboarded, or moved into the organization's management scope. An existing service may also require re-review when changes significantly increase the attack surface or alter how data is processed.
 
-| Sự kiện | Ví dụ | Lý do cần review |
+| Event | Examples | Reason for review |
 |---|---|---|
-| Phát triển dịch vụ nội bộ | Microservice, API, portal hoặc worker mới | Có tài sản, điểm vào, danh tính và luồng dữ liệu mới |
-| Mua hoặc thuê SaaS | CRM, ticketing, analytics, file sharing | Dữ liệu và quyền truy cập được chuyển tới nhà cung cấp |
-| Tích hợp nhà cung cấp | Webhook, SFTP, API key, OAuth app | Tạo kết nối và ranh giới tin cậy mới |
-| Tạo workload cloud | VM, container, serverless, database hoặc storage | Có cấu hình mạng, IAM và public exposure mới |
-| Mở rộng môi trường | Region mới, tenant mới, production mới | Thay đổi nơi lưu dữ liệu, quyền truy cập và phụ thuộc |
-| Công bố endpoint | Public API, admin console, callback URL | Tạo điểm vào từ vùng mạng hoặc danh tính mới |
-| Thêm loại dữ liệu | Dịch vụ bắt đầu xử lý dữ liệu cá nhân hoặc bí mật | Tăng tác động nếu bị truy cập hoặc làm lộ |
-| Thay đổi mô hình xác thực | SSO, federation, workload identity hoặc API token | Thay đổi cách cấp và xác minh quyền |
-| Chuyển giao quyền sở hữu | Dịch vụ được tiếp nhận từ nhóm hoặc công ty khác | Cần xác minh inventory, quyền, cấu hình và trách nhiệm |
+| Internal service development | New microservice, API, portal, or worker | Introduces new assets, entry points, identities, and data flows |
+| SaaS purchase or subscription | CRM, ticketing, analytics, file sharing | Data and access permissions are transferred to a vendor |
+| Vendor integration | Webhook, SFTP, API key, OAuth app | Creates new connections and trust boundaries |
+| Cloud workload creation | VM, container, serverless, database, or storage | Introduces new network, IAM, and public exposure configurations |
+| Environment expansion | New region, new tenant, new production | Changes data storage locations, access permissions, and dependencies |
+| Endpoint publication | Public API, admin console, callback URL | Creates entry points from new network zones or identities |
+| Adding data types | Service begins processing personal or confidential data | Increases impact if accessed or exposed |
+| Authentication model change | SSO, federation, workload identity, or API token | Changes how permissions are issued and verified |
+| Ownership transfer | Service inherited from another team or company | Requires verifying inventory, permissions, configurations, and accountability |
 
-Không phải mọi bản sửa nhỏ đều cần một review mới hoàn chỉnh. Tổ chức có thể định nghĩa ngưỡng thay đổi đáng kể và quy trình review rút gọn. Quyết định rút gọn phải dựa trên tác động thực tế tới tài sản, dữ liệu, danh tính, kết nối và rủi ro.
+Not every minor fix requires a full new review. Organizations can define significant-change thresholds and a streamlined review process. Streamlining decisions must be based on actual impact to assets, data, identities, connections, and risk.
 
-## 3. Mục tiêu và nguyên tắc review
+## 3. Review objectives and principles
 
-**Xác định tài sản trước khi phát hành.** Dịch vụ phải có danh sách thành phần, hostname, endpoint, môi trường, tài khoản cloud, kho dữ liệu và chủ sở hữu. Những gì chưa biết cần được ghi thành câu hỏi mở có người xử lý.
+**Identify assets before release.** The service must have a list of components, hostnames, endpoints, environments, cloud accounts, data stores, and owners. Unknown items must be recorded as open questions with an assigned owner.
 
-**Đánh giá theo luồng dữ liệu và ranh giới tin cậy.** Cần biết dữ liệu đi từ người dùng hoặc hệ thống nguồn qua gateway, ứng dụng, queue, storage và nhà cung cấp nào. Mỗi lần dữ liệu vượt ranh giới cần có cơ sở chia sẻ, xác thực, phân quyền và bảo vệ phù hợp.
+**Evaluate by data flows and trust boundaries.** Know how data travels from users or source systems through gateways, applications, queues, storage, and vendors. Each boundary crossing requires a valid sharing basis, authentication, authorization, and appropriate protection.
 
-**Áp dụng quyền tối thiểu.** Tài khoản người dùng, tài khoản dịch vụ, pipeline và nhà cung cấp chỉ nhận quyền cần thiết cho chức năng được giao. Quyền phải có chủ sở hữu và cách thu hồi.
+**Apply least privilege.** User accounts, service accounts, pipelines, and vendors receive only the permissions needed for their assigned functions. Permissions must have an owner and a revocation mechanism.
 
-**Kiểm soát phơi lộ mặc định.** Endpoint, cổng quản trị, storage và giao diện vận hành chỉ được mở cho đối tượng và mạng cần thiết. Mọi điểm công khai phải có lý do, chủ sở hữu và kiểm soát tương ứng.
+**Control default exposure.** Endpoints, management ports, storage, and operational interfaces are opened only to necessary audiences and networks. Every public point must have a justification, owner, and corresponding control.
 
-**Xác minh cấu hình thực tế.** Tài liệu thiết kế cần khớp với IaC, manifest, policy, gateway, DNS và trạng thái cloud. Review phải có bằng chứng từ môi trường hoặc pipeline.
+**Verify actual configuration.** Design documentation must match IaC, manifests, policies, gateways, DNS, and cloud state. Reviews must include evidence from the environment or pipeline.
 
-**Gắn trách nhiệm với quyết định.** Mỗi điều kiện chưa đạt cần có mức rủi ro, người chấp nhận hoặc xử lý, hạn hoàn thành và tiêu chí kiểm tra lại.
+**Tie accountability to decisions.** Every unmet condition must have a risk level, risk acceptor or remediator, due date, and retest criteria.
 
-## 4. Vai trò và trách nhiệm
+## 4. Roles and responsibilities
 
-Một review có thể cần nhiều nhóm. Quy mô tổ chức quyết định số người tham gia, nhưng trách nhiệm phải rõ ràng.
+A review may involve multiple teams. Organization size determines headcount, but responsibilities must be clear.
 
-| Vai trò | Trách nhiệm chính |
+| Role | Key responsibilities |
 |---|---|
-| Service owner | Chịu trách nhiệm cuối cùng về mục đích, phạm vi, rủi ro và trạng thái vận hành của dịch vụ |
-| Technical owner/architect | Cung cấp kiến trúc, phụ thuộc, luồng dữ liệu, cấu hình và quyết định kỹ thuật |
-| Security reviewer | Đánh giá bề mặt tấn công, ranh giới tin cậy, kiểm soát, bằng chứng và rủi ro còn lại |
-| Platform/cloud/network team | Xác minh tài khoản, mạng, IAM, DNS, ingress/egress, logging và nền tảng triển khai |
-| Data owner/privacy | Phân loại dữ liệu, mục đích xử lý, nơi lưu, thời hạn lưu và yêu cầu chia sẻ |
-| IAM owner | Xác nhận danh tính, cơ chế xác thực, quyền và quy trình cấp/thu hồi |
-| Procurement/vendor owner | Đánh giá nhà cung cấp, hợp đồng, quyền hỗ trợ và phụ thuộc bên ngoài |
-| Operations/SRE | Xác nhận giám sát, cảnh báo, backup, khôi phục, SLA và quy trình ứng phó |
-| Change/release owner | Điều phối cửa kiểm soát, phê duyệt phát hành và lưu hồ sơ quyết định |
+| Service owner | Ultimately accountable for the service's purpose, scope, risk, and operational state |
+| Technical owner/architect | Provides architecture, dependencies, data flows, configurations, and technical decisions |
+| Security reviewer | Evaluates attack surface, trust boundaries, controls, evidence, and residual risk |
+| Platform/cloud/network team | Verifies accounts, network, IAM, DNS, ingress/egress, logging, and deployment platform |
+| Data owner/privacy | Classifies data, processing purpose, storage location, retention period, and sharing requirements |
+| IAM owner | Confirms identities, authentication mechanisms, permissions, and provisioning/revocation processes |
+| Procurement/vendor owner | Evaluates vendors, contracts, support access, and external dependencies |
+| Operations/SRE | Confirms monitoring, alerting, backup, recovery, SLA, and response procedures |
+| Change/release owner | Coordinates control gates, release approval, and decision record retention |
 
-Service owner chịu trách nhiệm bảo đảm các nhóm liên quan tham gia đúng lúc. Security reviewer không thể thay thế trách nhiệm của chủ sở hữu dịch vụ đối với dữ liệu, vận hành hoặc quyết định chấp nhận rủi ro.
+The service owner is responsible for engaging relevant teams on time. A security reviewer cannot substitute for the service owner's accountability regarding data, operations, or risk acceptance decisions.
 
-## 5. Tiếp nhận đề xuất dịch vụ
+## 5. Receiving a service proposal
 
-Review bắt đầu bằng một hồ sơ intake ngắn nhưng đủ để xác định phạm vi. Không nên bắt đầu quét hoặc đánh giá cấu hình khi chưa biết dịch vụ nào đang được đề xuất và ai có quyền cung cấp thông tin.
+A review begins with a short intake profile sufficient to define scope. Do not begin scanning or evaluating configurations before knowing which service is proposed and who is authorized to provide information.
 
-Hồ sơ intake cần có:
+The intake profile should include:
 
-| Nhóm thông tin | Trường cần ghi |
+| Information group | Fields to record |
 |---|---|
-| Định danh | Tên dịch vụ, mã dịch vụ, mô tả, phiên bản và môi trường dự kiến |
-| Nghiệp vụ | Mục đích, người dùng, quy trình quan trọng và mức độ phụ thuộc nghiệp vụ |
-| Chủ sở hữu | Service owner, technical owner, data owner và nhóm vận hành |
-| Triển khai | Cloud/on-premises/SaaS, tài khoản, project, region, cluster và nền tảng |
-| Kết nối | Domain, IP, port, API, webhook, ingress, egress và tích hợp |
-| Danh tính | Người dùng, service account, OAuth app, workload identity và nhóm quyền |
-| Dữ liệu | Loại dữ liệu, nguồn, đích, phân loại, nơi lưu, thời hạn và chia sẻ |
-| Nhà cung cấp | Tên nhà cung cấp, dịch vụ phụ, quyền hỗ trợ và vị trí xử lý dữ liệu |
-| Vận hành | SLA, giờ hỗ trợ, logging, monitoring, backup, DR và incident contact |
-| Vòng đời | Ngày dự kiến thử nghiệm, phát hành, đánh giá lại và kế hoạch ngừng dịch vụ |
+| Identification | Service name, service ID, description, version, and target environment |
+| Business | Purpose, users, critical processes, and business dependency level |
+| Ownership | Service owner, technical owner, data owner, and operations team |
+| Deployment | Cloud/on-premises/SaaS, account, project, region, cluster, and platform |
+| Connectivity | Domain, IP, port, API, webhook, ingress, egress, and integrations |
+| Identity | Users, service accounts, OAuth apps, workload identities, and permission groups |
+| Data | Data types, sources, destinations, classification, storage location, retention, and sharing |
+| Vendors | Vendor names, sub-services, support permissions, and data processing locations |
+| Operations | SLA, support hours, logging, monitoring, backup, DR, and incident contact |
+| Lifecycle | Planned testing date, release date, re-evaluation date, and retirement plan |
 
-Nếu chưa có thông tin, ghi “chưa xác định”, người chịu trách nhiệm và hạn bổ sung. Không tự suy ra rằng một dịch vụ không có dữ liệu nhạy cảm hoặc không công khai chỉ vì hồ sơ intake bỏ trống.
+If information is unavailable, record "undetermined," the responsible person, and a deadline to supply it. Never infer that a service has no sensitive data or is not public simply because the intake profile is blank.
 
-## 6. Phân loại mức độ review
+## 6. Classifying review depth
 
-Review cần tương xứng với tác động và độ phức tạp của dịch vụ. Có thể dùng ma trận sơ bộ sau để chọn chiều sâu đánh giá; chính sách nội bộ có thể quy định mức và ngưỡng cụ thể.
+Reviews must be proportional to the service's impact and complexity. The following preliminary matrix can be used to select assessment depth; internal policies may specify exact tiers and thresholds.
 
-| Mức | Dấu hiệu | Nội dung review |
+| Level | Indicators | Review content |
 |---|---|---|
-| Cơ bản | Dịch vụ nội bộ nhỏ, không xử lý dữ liệu nhạy cảm, không mở endpoint công khai, quyền và phụ thuộc hạn chế | Inventory, owner, mạng, IAM, cấu hình nền tảng, logging và quy trình thay đổi |
-| Nâng cao | Có API hoặc kết nối liên dịch vụ, xử lý dữ liệu nội bộ/khách hàng, có nhà cung cấp hoặc nhiều môi trường | Thêm threat modeling, DFD, phân quyền chi tiết, kiểm tra dependency, kiểm thử bảo mật và kế hoạch ứng phó |
-| Chuyên sâu | Dịch vụ công khai hoặc trọng yếu, dữ liệu nhạy cảm, quyền đặc quyền, thanh toán, danh tính, nhiều tenant hoặc chuỗi cung ứng phức tạp | Review kiến trúc chuyên sâu, attack path, kiểm soát đa lớp, kiểm thử độc lập, phục hồi và phê duyệt rủi ro cấp phù hợp |
+| Basic | Small internal service, no sensitive data, no public endpoints, limited permissions and dependencies | Inventory, owner, network, IAM, platform configuration, logging, and change process |
+| Enhanced | Has APIs or inter-service connections, processes internal/customer data, has vendors or multiple environments | Plus threat modeling, DFD, granular authorization, dependency checks, security testing, and response plan |
+| In-depth | Public or critical service, sensitive data, privileged access, payments, identity, multi-tenant, or complex supply chain | In-depth architecture review, attack paths, defense-in-depth controls, independent testing, recovery, and appropriate-level risk approval |
 
-Mức phân loại cần được điều chỉnh nếu phát hiện đường tấn công có thể dẫn tới hệ thống trọng yếu, dữ liệu nhạy cảm hoặc quyền quản trị. Một dịch vụ có ít thành phần vẫn có thể cần review chuyên sâu nếu nó là cổng xác thực hoặc có quyền truy cập rộng.
+The classification tier must be adjusted if an attack path is discovered leading to critical systems, sensitive data, or administrative privileges. A service with few components may still require an in-depth review if it acts as an authentication gateway or holds broad access permissions.
 
-## 7. Xác định tài sản và bề mặt tấn công
+## 7. Identifying assets and attack surface
 
-Lập inventory từ đề xuất, sơ đồ kiến trúc, cấu hình triển khai và nguồn dữ liệu nền tảng. Tìm cả tài sản trực tiếp lẫn tài sản được tạo tự động bởi pipeline hoặc nhà cung cấp.
+Build an inventory from proposals, architecture diagrams, deployment configs, and platform data sources. Look for both direct assets and assets automatically created by pipelines or vendors.
 
-Các nhóm cần xem xét:
+Groups to examine:
 
-- **Ứng dụng và API:** web app, REST/GraphQL/gRPC, endpoint nội bộ, webhook, callback và giao diện quản trị.
-- **DNS và chứng thư:** domain, subdomain, CNAME, zone, TLS certificate, SAN và quy trình gia hạn.
-- **Mạng:** IP, port, load balancer, ingress, egress, firewall, VPN, private link và network segment.
-- **Compute:** VM, container, Kubernetes workload, serverless function, job và runner.
-- **Dữ liệu:** database, cache, queue, object storage, backup, snapshot, data lake và export.
-- **Danh tính:** user group, service account, workload identity, role, key, token, certificate và OAuth client.
-- **Chuỗi cung ứng:** repository, dependency, build system, registry, artifact, image và nhà cung cấp.
-- **Quan sát và vận hành:** log, metric, trace, alert, dashboard, admin tool và kênh hỗ trợ.
+- **Applications and APIs:** web apps, REST/GraphQL/gRPC, internal endpoints, webhooks, callbacks, and admin interfaces.
+- **DNS and certificates:** domains, subdomains, CNAMEs, zones, TLS certificates, SANs, and renewal processes.
+- **Network:** IPs, ports, load balancers, ingress, egress, firewalls, VPNs, private links, and network segments.
+- **Compute:** VMs, containers, Kubernetes workloads, serverless functions, jobs, and runners.
+- **Data:** databases, caches, queues, object storage, backups, snapshots, data lakes, and exports.
+- **Identity:** user groups, service accounts, workload identities, roles, keys, tokens, certificates, and OAuth clients.
+- **Supply chain:** repositories, dependencies, build systems, registries, artifacts, images, and vendors.
+- **Observability and operations:** logs, metrics, traces, alerts, dashboards, admin tools, and support channels.
 
-Mỗi tài sản cần có định danh ổn định, môi trường, owner, vị trí, trạng thái phơi lộ, dữ liệu liên quan và nguồn bằng chứng. Nếu một hostname phân giải tới hạ tầng chia sẻ, xác định rõ phạm vi kiểm soát của tổ chức trước khi đưa IP đó vào hoạt động kiểm tra.
+Each asset needs a stable identifier, environment, owner, location, exposure status, related data, and evidence source. If a hostname resolves to shared infrastructure, clearly define the organization's scope of control before including that IP in testing activities.
 
-## 8. Kiến trúc, luồng dữ liệu và ranh giới tin cậy
+## 8. Architecture, data flows, and trust boundaries
 
-Sơ đồ kiến trúc cần cho thấy các thành phần, vùng mạng, danh tính và quan hệ phụ thuộc. Data Flow Diagram (DFD) cần thể hiện nguồn dữ liệu, xử lý, lưu trữ, đích nhận và ranh giới tin cậy.
+Architecture diagrams must show components, network zones, identities, and dependencies. A Data Flow Diagram (DFD) must depict data sources, processing, storage, destinations, and trust boundaries.
 
-Ví dụ một dịch vụ đơn hàng mới:
+Example of a new order service:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] -->|HTTPS| G[API Gateway]
+    U[User] -->|HTTPS| G[API Gateway]
     G -->|OIDC token| S[Order Service]
     S -->|Service identity| D[(Order Database)]
     S --> Q[Message Queue]
@@ -146,331 +146,331 @@ flowchart LR
     S --> L[Central Logging]
 ```
 
-Sơ đồ là điểm khởi đầu. Người review cần hỏi:
+A diagram is a starting point. Reviewers should ask:
 
-- Gateway có xác thực và kiểm tra quyền theo tenant, chức năng và đối tượng không?
-- Service identity có quyền đọc/ghi đúng database và queue không?
-- Worker có thể truy cập storage hoặc payment provider tới mức nào?
-- Queue có xác minh producer, consumer, encryption và retention không?
-- Dữ liệu nào được gửi tới payment provider và có trường nào không cần thiết?
-- Log có loại bỏ token, dữ liệu thanh toán và thông tin cá nhân không?
-- Có đường quản trị hoặc debug nằm ngoài luồng được mô tả không?
+- Does the gateway authenticate and check permissions by tenant, function, and object?
+- Does the service identity have read/write permissions scoped to the right database and queue?
+- To what extent can the worker access storage or the payment provider?
+- Does the queue verify producers, consumers, encryption, and retention?
+- What data is sent to the payment provider, and are any fields unnecessary?
+- Do logs strip tokens, payment data, and personal information?
+- Are there management or debug paths outside the documented flows?
 
-Mỗi ranh giới tin cậy cần ghi loại đối tượng vượt qua, giao thức, cơ chế xác thực, phân quyền, mã hóa, kiểm tra đầu vào và giám sát. Không chỉ vẽ ranh giới mạng; danh tính, tenant, môi trường, nhà cung cấp và pipeline cũng là ranh giới tin cậy.
+Each trust boundary must document the crossing object type, protocol, authentication mechanism, authorization, encryption, input validation, and monitoring. Do not draw only network boundaries; identities, tenants, environments, vendors, and pipelines are also trust boundaries.
 
-## 9. Review mạng, DNS và mức phơi lộ
+## 9. Reviewing network, DNS, and exposure
 
-Đối chiếu sơ đồ mạng với cấu hình thực tế. Xác định dịch vụ có cần truy cập Internet, mạng đối tác, mạng nội bộ hoặc chỉ một nhóm workload cụ thể.
+Reconcile network diagrams with actual configurations. Determine whether the service needs Internet access, partner networks, internal networks, or only a specific group of workloads.
 
-Các câu hỏi review:
+Review questions:
 
-1. Domain và endpoint nào được tạo? Có chủ sở hữu và mục đích rõ không?
-2. Cổng nào cần mở và giao thức nào chạy trên từng cổng?
-3. Ingress có đi qua WAF, API gateway hoặc reverse proxy phù hợp không?
-4. Có giao diện quản trị, health endpoint, metrics hoặc debug endpoint bị công khai không?
-5. Egress được giới hạn theo đích cần thiết hay workload có thể kết nối tùy ý ra ngoài?
-6. Security group, firewall, route và network policy có áp dụng nguyên tắc mặc định từ chối không?
-7. TLS có được bật đúng, chứng thư có owner và lịch gia hạn không?
-8. Tài nguyên staging/dev có bị nối vào dữ liệu hoặc danh tính production không?
+1. Which domains and endpoints are created? Do they have clear owners and purposes?
+2. Which ports need to be open, and which protocol runs on each port?
+3. Does ingress pass through an appropriate WAF, API gateway, or reverse proxy?
+4. Are admin interfaces, health endpoints, metrics, or debug endpoints publicly exposed?
+5. Is egress restricted to required destinations, or can the workload connect out arbitrarily?
+6. Do security groups, firewalls, routes, and network policies apply default-deny?
+7. Is TLS properly enabled, and do certificates have owners and renewal schedules?
+8. Are staging/dev resources connected to production data or identities?
 
-Chỉ mở cổng và tuyến mạng cần cho chức năng. Endpoint nội bộ vẫn cần xác thực và phân quyền vì ranh giới mạng có thể thay đổi hoặc bị vượt qua. Health check nên tiết lộ trạng thái tối thiểu; endpoint metrics và admin phải giới hạn người truy cập.
+Open only the ports and network paths needed for functionality. Internal endpoints still require authentication and authorization because network boundaries can change or be bypassed. Health checks should reveal minimal status; metrics and admin endpoints must restrict who can access them.
 
-## 10. Review danh tính và quyền truy cập
+## 10. Reviewing identity and access permissions
 
-Dịch vụ mới thường cần ít nhất một danh tính workload hoặc tài khoản dịch vụ. Cần kiểm tra vòng đời cấp, sử dụng, xoay vòng và thu hồi danh tính đó.
+New services typically need at least one workload identity or service account. Examine the provisioning, usage, rotation, and revocation lifecycle of that identity.
 
-| Thành phần | Câu hỏi review |
+| Component | Review questions |
 |---|---|
-| Người dùng | Ai được phép truy cập? Vai trò được gán theo nhóm hay theo từng cá nhân? |
-| Authentication | Dùng OIDC, SAML, mTLS, API key hay cơ chế nào? Có xác minh issuer/audience và vòng đời phiên không? |
-| Authorization | Quyền được kiểm tra ở cấp chức năng, đối tượng, tenant và trường dữ liệu như thế nào? |
-| Service identity | Có danh tính riêng cho từng workload và môi trường không? |
-| IAM role | Quyền có giới hạn tài nguyên và hành động cần thiết không? |
-| Secret | Bí mật được lưu ở secret manager nào, ai có quyền đọc và cách xoay vòng là gì? |
-| Certificate | Chứng thư được cấp, gia hạn và thu hồi ra sao? Có theo dõi hết hạn không? |
-| Break-glass | Có tài khoản khẩn cấp không, ai phê duyệt và mọi lần sử dụng có được giám sát không? |
-| Deprovisioning | Khi service hoặc nhân sự rời đi, quyền và credential được thu hồi như thế nào? |
+| Users | Who is allowed to access? Are roles assigned by group or per individual? |
+| Authentication | Does it use OIDC, SAML, mTLS, API keys, or another mechanism? Are issuer/audience and session lifecycle verified? |
+| Authorization | How are permissions checked at function, object, tenant, and data-field levels? |
+| Service identity | Is there a separate identity per workload and environment? |
+| IAM role | Are permissions restricted to needed resources and actions? |
+| Secrets | In which secret manager are secrets stored, who has read access, and what is the rotation method? |
+| Certificates | How are certificates issued, renewed, and revoked? Is expiration tracked? |
+| Break-glass | Are there emergency accounts, who approves them, and is every use monitored? |
+| Deprovisioning | When a service or staff member leaves, how are permissions and credentials revoked? |
 
-Không dùng chung một tài khoản dịch vụ cho nhiều ứng dụng nếu điều đó làm mờ trách nhiệm hoặc mở rộng phạm vi ảnh hưởng. Tách credential theo workload và môi trường; ưu tiên danh tính ngắn hạn hoặc cơ chế cấp token có kiểm soát khi nền tảng hỗ trợ.
+Do not share a single service account across multiple applications if doing so blurs accountability or expands blast radius. Separate credentials by workload and environment; prefer short-lived identities or controlled token issuance where supported by the platform.
 
-## 11. Review dữ liệu và quyền riêng tư
+## 11. Reviewing data and privacy
 
-Phân loại dữ liệu trước khi xác định kiểm soát. Dữ liệu có thể gồm thông tin công khai, nội bộ, bí mật kinh doanh, dữ liệu cá nhân, dữ liệu tài chính, thông tin xác thực hoặc dữ liệu được quản lý theo quy định chuyên ngành.
+Classify data before defining controls. Data may include public information, internal data, trade secrets, personal data, financial data, authentication data, or regulated data under sector rules.
 
-Đánh giá từng luồng dữ liệu:
+Evaluate each data flow:
 
-- Nguồn thu thập và mục đích xử lý.
-- Trường dữ liệu thực sự cần thiết cho chức năng.
-- Cách xác thực người gửi và kiểm tra quyền truy cập.
-- Mã hóa khi truyền và khi lưu, cùng cách quản lý khóa.
-- Vị trí xử lý, sao lưu, replication và nhà cung cấp phụ.
-- Thời hạn lưu, quy trình xóa và lan truyền yêu cầu xóa tới bản sao.
-- Quyền truy cập nhân sự vận hành, hỗ trợ và bên thứ ba.
-- Cách dữ liệu xuất hiện trong log, trace, analytics, crash dump và bản export.
+- Collection source and processing purpose.
+- Data fields strictly necessary for the function.
+- How senders are authenticated and access permissions verified.
+- Encryption in transit and at rest, along with key management.
+- Processing locations, backups, replication, and subprocessors.
+- Retention period, deletion procedures, and propagating deletion requests to copies.
+- Access permissions for operations, support, and third-party personnel.
+- How data appears in logs, traces, analytics, crash dumps, and exports.
 
-Không thu thập thêm dữ liệu chỉ vì nền tảng có thể lưu. Mỗi trường cần mục đích, owner và thời hạn. Nếu dịch vụ xử lý dữ liệu cá nhân hoặc dữ liệu được quản lý, phối hợp với data owner/privacy để xác định yêu cầu đánh giá, hợp đồng và thông báo cần thiết.
+Do not collect extra data just because the platform can store it. Every field requires a purpose, owner, and retention limit. If the service processes personal or regulated data, coordinate with the data owner/privacy team to identify required assessments, contracts, and notifications.
 
-## 12. Review ứng dụng, cấu hình và API
+## 12. Reviewing applications, configuration, and APIs
 
-Đánh giá các kiểm soát ứng dụng theo kiến trúc và loại giao diện:
+Assess application controls by architecture and interface type:
 
-- Xác thực và phân quyền ở phía máy chủ; không tin vào trạng thái do client gửi.
-- Kiểm tra input, schema, kích thước, encoding và giới hạn tài nguyên.
-- Bảo vệ khỏi injection, SSRF, path traversal, deserialization và xử lý tệp không an toàn.
-- CORS, CSRF, cookie, session, cache và security headers phù hợp với cách sử dụng.
-- API versioning, rate limit, quota, idempotency và bảo vệ webhook.
-- Upload/download, export, report, search và chức năng quản trị.
-- Error handling không để lộ stack trace, secret, query hoặc trạng thái nội bộ.
-- Cấu hình mặc định an toàn, tắt tài khoản mặc định và dịch vụ không cần thiết.
+- Server-side authentication and authorization; do not trust client-supplied state.
+- Validation of input, schema, size, encoding, and resource limits.
+- Protection against injection, SSRF, path traversal, deserialization, and unsafe file handling.
+- CORS, CSRF, cookies, sessions, caching, and security headers suited to usage.
+- API versioning, rate limiting, quotas, idempotency, and webhook protection.
+- Upload/download, export, reporting, search, and administrative functions.
+- Error handling that does not leak stack traces, secrets, queries, or internal state.
+- Secure default configurations; disable default accounts and unnecessary services.
 
-Với API, cần inventory route, method, authentication scheme, authorization policy, dữ liệu vào/ra và downstream dependency. Với webhook, xác minh chữ ký hoặc cơ chế xác thực nguồn, chống replay, giới hạn payload và cách xử lý retry.
+For APIs, inventory routes, methods, authentication schemes, authorization policies, input/output data, and downstream dependencies. For webhooks, verify signatures or source authentication mechanisms, replay protection, payload limits, and retry handling.
 
-## 13. Review cloud, container và nền tảng triển khai
+## 13. Reviewing cloud, containers, and deployment platforms
 
-Đối chiếu tài nguyên với baseline bảo mật của tổ chức. Kiểm tra account/project/subscription, region, network, IAM, storage, database, key management, audit logging và policy guardrail.
+Compare resources against the organization's security baseline. Inspect account/project/subscription, region, network, IAM, storage, database, key management, audit logging, and policy guardrails.
 
-Đối với container và Kubernetes, xem xét:
+For containers and Kubernetes, examine:
 
-- Image có nguồn đáng tin, được scan và có provenance phù hợp không?
-- Container có chạy non-root, quyền Linux tối thiểu và filesystem phù hợp không?
-- Service account có token tự động mount hoặc quyền cluster quá rộng không?
-- NetworkPolicy có giới hạn giao tiếp giữa namespace và workload không?
-- Secret được mount hoặc inject theo cách nào? Có bị đưa vào image, manifest hoặc log không?
-- Ingress, service type, node port và dashboard có phơi lộ ngoài dự kiến không?
-- Admission policy, resource limit, runtime security và audit log đã được cấu hình chưa?
+- Are images from trusted sources, scanned, and accompanied by proper provenance?
+- Do containers run as non-root with minimal Linux capabilities and an appropriate filesystem?
+- Do service accounts have auto-mounted tokens or overly broad cluster permissions?
+- Do NetworkPolicies restrict communication between namespaces and workloads?
+- How are secrets mounted or injected? Are they embedded in images, manifests, or logs?
+- Are Ingress, service types, node ports, and dashboards unexpectedly exposed?
+- Are admission policies, resource limits, runtime security, and audit logs configured?
 
-Đối với serverless, kiểm tra trigger, event source, permission, concurrency, timeout, egress, secret và quyền gọi dịch vụ khác. Với database/storage, xác minh public access, encryption, backup, access policy và audit trail.
+For serverless, inspect triggers, event sources, permissions, concurrency, timeouts, egress, secrets, and permissions to invoke other services. For databases/storage, verify public access, encryption, backups, access policies, and audit trails.
 
-## 14. Review dependency và chuỗi cung ứng
+## 14. Reviewing dependencies and the supply chain
 
-Dịch vụ mới kéo theo dependency trực tiếp và gián tiếp: thư viện, package, base image, plugin, build action, runner, artifact, registry và dịch vụ do nhà cung cấp vận hành.
+A new service pulls in direct and transitive dependencies: libraries, packages, base images, plugins, build actions, runners, artifacts, registries, and vendor-operated services.
 
-Review cần xác định:
+The review must determine:
 
-- Dependency có nguồn và phiên bản rõ ràng không?
-- Có lockfile, SBOM hoặc cơ chế inventory tương đương không?
-- Có kiểm tra lỗ hổng, malware, license và dependency confusion theo quy trình không?
-- Build có chạy trong môi trường được kiểm soát và quyền tối thiểu không?
-- Artifact có được ký hoặc xác minh tính toàn vẹn trước triển khai không?
-- Ai có thể sửa repository, pipeline, runner và release approval?
-- Nhà cung cấp có quyền hỗ trợ hoặc truy cập production không? Quyền đó có giới hạn và ghi log không?
-- Có quy trình cập nhật, vá lỗi, thông báo sự cố và chấm dứt hợp đồng không?
+- Do dependencies have clear sources and versions?
+- Is there a lockfile, SBOM, or equivalent inventory mechanism?
+- Are vulnerabilities, malware, licenses, and dependency confusion checked per process?
+- Do builds run in controlled environments with least privilege?
+- Are artifacts signed or integrity-verified prior to deployment?
+- Who can modify repositories, pipelines, runners, and release approvals?
+- Do vendors have support or production access? Are those permissions restricted and logged?
+- Are there processes for updates, patching, incident notification, and contract termination?
 
-Không chỉ đánh giá nhà cung cấp chính. Xem xét các subprocessors hoặc dịch vụ phụ có thể nhận dữ liệu, token hoặc quyền truy cập. Rủi ro chuỗi cung ứng phải được gắn với dữ liệu và quyền thực tế mà dependency có thể chạm tới.
+Do not assess only the primary vendor. Examine subprocessors or secondary services that may receive data, tokens, or access permissions. Supply chain risk must be linked to the actual data and permissions dependencies can touch.
 
-## 15. Logging, monitoring và ứng phó sự cố
+## 15. Logging, monitoring, and incident response
 
-Một dịch vụ chỉ có thể vận hành an toàn khi tổ chức phát hiện được hoạt động bất thường và biết ai chịu trách nhiệm xử lý. Trước khi phát hành, xác nhận:
+A service can operate safely only when the organization can detect abnormal activity and knows who is responsible for handling it. Before release, confirm:
 
-- Audit log ghi nhận đăng nhập, thay đổi quyền, thay đổi cấu hình và thao tác quản trị.
-- Application log và trace có request ID/correlation ID để liên kết sự kiện.
-- Cảnh báo cho lỗi xác thực, truy cập trái phép, thay đổi public exposure, quyền IAM và hoạt động dữ liệu bất thường.
-- Log được gửi tới nền tảng tập trung, có kiểm soát quyền và chống sửa đổi theo yêu cầu.
-- Secret, token, password, dữ liệu cá nhân và payload nhạy cảm được loại bỏ hoặc che.
-- Có owner nhận cảnh báo, lịch trực, escalation path và runbook.
-- Có quy trình cô lập, thu hồi credential, bảo toàn bằng chứng và phục hồi.
+- Audit logs capture logins, permission changes, configuration changes, and administrative actions.
+- Application logs and traces include request IDs/correlation IDs to link events.
+- Alerts cover authentication failures, unauthorized access, public exposure changes, IAM permissions, and anomalous data activity.
+- Logs are sent to a centralized platform with access controls and tamper resistance as required.
+- Secrets, tokens, passwords, personal data, and sensitive payloads are stripped or masked.
+- There is an alert owner, on-call schedule, escalation path, and runbook.
+- There are procedures for isolation, credential revocation, evidence preservation, and recovery.
 
-Thiết lập baseline cho hành vi bình thường sau khi phát hành. Cảnh báo cần có hướng dẫn xử lý, mức ưu tiên và tiêu chí xác nhận; tránh bật quá nhiều cảnh báo không có owner.
+Establish a baseline for normal behavior after release. Alerts need handling instructions, priority levels, and confirmation criteria; avoid enabling excessive alerts without an owner.
 
-## 16. Tính sẵn sàng, backup và phục hồi
+## 16. Availability, backup, and recovery
 
-Review tính sẵn sàng theo mức độ quan trọng nghiệp vụ. Xác định mục tiêu RTO/RPO, phụ thuộc đơn điểm, giới hạn quota, capacity, timeout, retry và hành vi khi dịch vụ phụ trợ không hoạt động.
+Review availability according to business criticality. Identify RTO/RPO targets, single points of failure, quota limits, capacity, timeouts, retries, and behavior when supporting services are down.
 
-Kiểm tra:
+Check:
 
-- Backup có bao phủ dữ liệu và cấu hình cần khôi phục không?
-- Backup có mã hóa, quyền truy cập riêng và khả năng chống xóa trái phép không?
-- Việc khôi phục đã được thử nghiệm theo tần suất phù hợp chưa?
-- Queue và retry có thể tạo duplicate hoặc xử lý sự kiện sai thứ tự không?
-- Rate limit, circuit breaker và bulkhead có bảo vệ dịch vụ khi dependency lỗi không?
-- Có phương án failover, rollback và thông báo người dùng không?
-- Dịch vụ có phụ thuộc vào một cá nhân, một khóa hoặc một nhà cung cấp duy nhất không?
+- Do backups cover the data and configurations needed for recovery?
+- Are backups encrypted, access-isolated, and protected against unauthorized deletion?
+- Has restoration been tested at an appropriate cadence?
+- Can queues and retries cause duplicates or out-of-order event processing?
+- Do rate limits, circuit breakers, and bulkheads protect the service when dependencies fail?
+- Are there failover, rollback, and user communication plans?
+- Does the service depend on a single individual, key, or vendor?
 
-Không chấp nhận kế hoạch backup chỉ dựa trên trạng thái “job thành công”. Cần bằng chứng khôi phục dữ liệu hoặc cấu hình trong điều kiện thử nghiệm phù hợp.
+Do not accept backup plans based solely on a "job succeeded" status. Evidence of restoring data or configuration under appropriate test conditions is required.
 
-## 17. Tiêu chí bảo mật và cửa phê duyệt
+## 17. Security criteria and approval gates
 
-Trước khi review, xác định tiêu chí bắt buộc và tiêu chí có thể chấp nhận theo mức rủi ro. Ví dụ:
+Before reviewing, define mandatory and acceptable criteria by risk level. Example:
 
-| Miền kiểm soát | Tiêu chí chấp nhận tối thiểu |
+| Control domain | Minimum acceptance criteria |
 |---|---|
-| Ownership | Có service owner, technical owner và vận hành owner được xác nhận |
-| Inventory | Tài sản, hostname, endpoint, cloud resource và dependency chính được ghi nhận |
-| Exposure | Ingress/egress, cổng và giao diện quản trị có mục đích và giới hạn rõ |
-| Identity | Authentication, authorization, service identity và secret có owner, quyền tối thiểu |
-| Data | Phân loại, luồng dữ liệu, mã hóa, retention và chia sẻ đã được đánh giá |
-| Application | Kiểm soát API, input, session, error handling và cấu hình nền tảng đã được kiểm tra |
-| Supply chain | Dependency, build, artifact và quyền nhà cung cấp được kiểm soát |
-| Monitoring | Audit log, cảnh báo, owner và runbook đã sẵn sàng |
-| Resilience | Backup, khôi phục, rollback và phụ thuộc trọng yếu đã được xác minh |
-| Evidence | Có kết quả kiểm thử, cấu hình hoặc bằng chứng vận hành hỗ trợ quyết định |
+| Ownership | Confirmed service owner, technical owner, and operations owner |
+| Inventory | Assets, hostnames, endpoints, cloud resources, and key dependencies documented |
+| Exposure | Ingress/egress, ports, and management interfaces have clear purpose and restrictions |
+| Identity | Authentication, authorization, service identity, and secrets have owners and least privilege |
+| Data | Classification, data flows, encryption, retention, and sharing assessed |
+| Application | API controls, input, session, error handling, and platform configuration checked |
+| Supply chain | Dependencies, build, artifacts, and vendor permissions controlled |
+| Monitoring | Audit logs, alerts, owners, and runbooks ready |
+| Resilience | Backups, recovery, rollback, and critical dependencies verified |
+| Evidence | Test results, configurations, or operational evidence support the decision |
 
-Có thể dùng ba trạng thái:
+Three statuses can be used:
 
-- **Go:** tiêu chí bắt buộc đạt; rủi ro còn lại được chấp nhận theo thẩm quyền.
-- **Conditional Go:** chỉ cho phép phát hành có giới hạn khi điều kiện, thời hạn, owner và kiểm soát bù được ghi rõ.
-- **No-Go:** còn lỗ hổng hoặc thiếu bằng chứng có thể gây rủi ro vượt ngưỡng; cần xử lý trước phát hành.
+- **Go:** mandatory criteria met; residual risk accepted under proper authority.
+- **Conditional Go:** limited release permitted only when conditions, deadlines, owners, and compensating controls are clearly recorded.
+- **No-Go:** vulnerabilities remain or missing evidence could cause risk above threshold; remediation required before release.
 
-Quyết định Conditional Go phải có người chấp nhận rủi ro đúng thẩm quyền, thời hạn hết hiệu lực và kế hoạch đóng điều kiện. Không dùng trạng thái này để biến một rủi ro nghiêm trọng chưa kiểm soát thành việc tồn đọng không thời hạn.
+A Conditional Go decision must have an authorized risk acceptor, expiration date, and condition closure plan. Do not use this status to turn an uncontrolled critical risk into an indefinite backlog item.
 
-## 18. Quy trình New service review từ đầu đến cuối
+## 18. End-to-end New service review process
 
-Quy trình tham khảo gồm các bước sau:
+A reference workflow consists of the following steps:
 
-1. **Intake:** service owner gửi mục đích, phạm vi, owner, dữ liệu, môi trường và thời điểm dự kiến.
-2. **Triage:** phân loại mức độ review và xác định nhóm cần tham gia.
-3. **Discovery:** lập inventory tài sản, endpoint, danh tính, dữ liệu, dependency và nhà cung cấp.
-4. **Design review:** xem kiến trúc, DFD, trust boundary, attack path và yêu cầu bảo mật.
-5. **Implementation review:** kiểm tra cấu hình, IaC, IAM, secret, pipeline, dependency và log.
-6. **Verification:** chạy kiểm thử phù hợp, xác minh bằng chứng và khắc phục phát hiện.
-7. **Decision:** ghi Go/Conditional Go/No-Go, rủi ro tồn dư và người phê duyệt.
-8. **Release:** phát hành theo change process, theo dõi telemetry và xác minh trạng thái thực tế.
-9. **Post-launch review:** đối chiếu inventory với tài sản đang chạy, kiểm tra drift và hoàn thành điều kiện còn lại.
+1. **Intake:** service owner submits purpose, scope, owners, data, environment, and target timeline.
+2. **Triage:** classify review tier and identify teams needed to participate.
+3. **Discovery:** inventory assets, endpoints, identities, data, dependencies, and vendors.
+4. **Design review:** review architecture, DFD, trust boundaries, attack paths, and security requirements.
+5. **Implementation review:** inspect configuration, IaC, IAM, secrets, pipelines, dependencies, and logs.
+6. **Verification:** run appropriate tests, verify evidence, and remediate findings.
+7. **Decision:** record Go/Conditional Go/No-Go, residual risk, and approver.
+8. **Release:** release via the change process, monitor telemetry, and verify actual state.
+9. **Post-launch review:** reconcile inventory against running assets, check for drift, and complete remaining conditions.
 
 ```mermaid
 flowchart TD
-    A[Đề xuất dịch vụ] --> B[Intake và phân loại]
-    B --> C[Inventory và sơ đồ luồng dữ liệu]
-    C --> D[Review kiến trúc và kiểm soát]
-    D --> E[Triển khai và kiểm thử]
-    E --> F{Tiêu chí bảo mật đạt?}
-    F -->|Chưa| G[Khắc phục hoặc No-Go]
+    A[Service proposal] --> B[Intake and triage]
+    B --> C[Inventory and data flow diagram]
+    C --> D[Review architecture and controls]
+    D --> E[Implementation and testing]
+    E --> F{Security criteria met?}
+    F -->|No| G[Remediate or No-Go]
     G --> D
-    F -->|Đạt| H[Phê duyệt phát hành]
-    H --> I[Go-live và giám sát]
-    I --> J[Post-launch review và cập nhật inventory]
+    F -->|Yes| H[Approve release]
+    H --> I[Go-live and monitoring]
+    I --> J[Post-launch review and inventory update]
 ```
 
-Mỗi bước cần đầu vào, người chịu trách nhiệm, đầu ra và tiêu chí hoàn thành. Không chuyển trạng thái chỉ vì đã tổ chức cuộc họp; cần có bằng chứng cho quyết định.
+Each step needs inputs, an accountable person, outputs, and completion criteria. Do not advance status merely because a meeting was held; decisions require evidence.
 
-## 19. Tình huống thực hành: đưa dịch vụ thông báo mới vào vận hành
+## 19. Practical scenario: onboarding a new notification service
 
-Một nhóm sản phẩm đề xuất dịch vụ thông báo gửi email giao dịch và webhook cho khách hàng. Dịch vụ chạy trên cloud, có public API nhận yêu cầu từ backend, queue xử lý bất đồng bộ, worker gửi email qua nhà cung cấp và lưu trạng thái gửi trong database. Dịch vụ cần thông tin email, mã khách hàng, mẫu thông báo và trạng thái giao dịch.
+A product team proposes a notification service to send transactional emails and webhooks to customers. The service runs in the cloud, with a public API receiving requests from backends, an async processing queue, a worker sending emails via a vendor, and delivery status stored in a database. The service requires email addresses, customer IDs, notification templates, and transaction statuses.
 
-### Bước 1: Intake và phân loại
+### Step 1: Intake and triage
 
-Service owner xác nhận mục đích, người dùng, môi trường, dữ liệu và SLA. Dịch vụ nhận dữ liệu khách hàng và gọi nhà cung cấp bên ngoài; review được xếp mức nâng cao. Data owner và vendor owner tham gia để xác định trường dữ liệu cần gửi, vị trí xử lý và điều khoản hỗ trợ.
+The service owner confirms purpose, users, environment, data, and SLA. The service receives customer data and calls an external vendor; the review is classified as enhanced. The data owner and vendor owner join to define required data fields, processing location, and support terms.
 
-### Bước 2: Inventory và luồng dữ liệu
+### Step 2: Inventory and data flows
 
-Nhóm lập danh sách API gateway, hostname, queue, worker, database, secret, service identity, DNS và endpoint webhook. DFD cho thấy email và mã khách hàng đi từ backend tới queue, sau đó worker gửi một phần dữ liệu tới nhà cung cấp. Nhóm xác định ranh giới tin cậy tại API gateway, queue, cloud account và nhà cung cấp.
+The team lists the API gateway, hostnames, queue, worker, database, secrets, service identities, DNS, and webhook endpoints. The DFD shows emails and customer IDs flowing from the backend to the queue, after which the worker sends a subset of data to the vendor. The team identifies trust boundaries at the API gateway, queue, cloud account, and vendor.
 
-### Bước 3: Review kiểm soát
+### Step 3: Control review
 
-Security reviewer yêu cầu xác thực service-to-service, quyền queue riêng cho producer/consumer, secret lưu trong secret manager và egress giới hạn tới endpoint nhà cung cấp cần thiết. API kiểm tra tenant và quyền gửi thông báo. Payload webhook có chữ ký, timestamp và cơ chế chống replay. Log ghi trạng thái gửi và request ID nhưng không ghi nội dung email hoặc token.
+The security reviewer requires service-to-service authentication, separate queue permissions for producer/consumer, secrets stored in a secret manager, and egress restricted to required vendor endpoints. The API verifies tenant and notification permissions. Webhook payloads include signatures, timestamps, and replay protection. Logs record delivery status and request IDs but exclude email contents or tokens.
 
-### Bước 4: Kiểm thử và bằng chứng
+### Step 4: Testing and evidence
 
-Nhóm kiểm tra quyền truy cập chéo tenant, xác thực webhook, retry, duplicate delivery, rate limit, secret rotation và public exposure. Kết quả kiểm thử được lưu cùng cấu hình IAM, network policy, log mẫu đã che dữ liệu và bằng chứng backup/restore database.
+The team tests cross-tenant access permissions, webhook verification, retries, duplicate delivery, rate limiting, secret rotation, and public exposure. Test results are stored alongside IAM configs, network policies, redacted sample logs, and database backup/restore evidence.
 
-### Bước 5: Quyết định và phát hành
+### Step 5: Decision and release
 
-Review xác nhận các tiêu chí bắt buộc đã đạt. Một cảnh báo về tỷ lệ gửi lỗi còn thiếu được ghi thành điều kiện Conditional Go với owner và thời hạn ngắn, đồng thời có dashboard và cảnh báo cơ bản thay thế trong giai đoạn đầu. Người có thẩm quyền chấp nhận rủi ro ký quyết định. Sau phát hành, nhóm xác minh DNS, endpoint, queue, quyền và log thực tế khớp inventory.
+The review confirms mandatory criteria are met. One missing alert on failed delivery rates is recorded as a Conditional Go condition with an owner and short deadline, paired with a basic dashboard and fallback alert during the initial phase. An authorized risk acceptor signs off on the decision. After release, the team verifies actual DNS, endpoints, queues, permissions, and logs match the inventory.
 
-### Bước 6: Đánh giá sau phát hành
+### Step 6: Post-launch review
 
-Sau giai đoạn vận hành đầu tiên, nhóm kiểm tra tỷ lệ lỗi, retry, egress, quyền truy cập, dữ liệu gửi tới nhà cung cấp và các endpoint mới xuất hiện. Điều kiện cảnh báo được hoàn tất; inventory và sơ đồ luồng dữ liệu được cập nhật theo trạng thái thực tế.
+After the initial operating period, the team inspects error rates, retries, egress, access permissions, data sent to the vendor, and any newly appearing endpoints. The alerting condition is completed; inventory and data flow diagrams are updated to reflect the actual state.
 
-Tình huống cho thấy review cần theo dõi cả dịch vụ, nhà cung cấp, danh tính workload, dữ liệu và hành vi sau khi phát hành. Một thiết kế ban đầu đúng vẫn có thể drift nếu cấu hình, quyền hoặc dependency thay đổi.
+This scenario shows that the review must track the service, vendor, workload identities, data, and post-release behavior. A sound initial design can still drift if configurations, permissions, or dependencies change.
 
-## 20. Hồ sơ review và bằng chứng cần lưu
+## 20. Review records and evidence to retain
 
-Hồ sơ cần đủ để người khác hiểu quyết định đã được đưa ra trên cơ sở nào. Có thể lưu:
+Records must be sufficient for others to understand the basis on which decisions were made. Retained items may include:
 
-- Intake và phân loại mức review.
-- Tên dịch vụ, mã, version, owner, môi trường và ngày phát hành.
-- Inventory tài sản, domain, IP, port, API, cloud resource và dependency.
-- Sơ đồ kiến trúc, DFD và trust boundary.
-- Phân loại dữ liệu, retention, vị trí xử lý và danh sách nhà cung cấp.
-- Ma trận danh tính, role, service account và quyền IAM.
-- Kết quả kiểm tra mạng, cấu hình, ứng dụng, dependency và pipeline.
-- Kết quả kiểm thử bảo mật, finding, mức rủi ro và bằng chứng khắc phục.
-- Quyết định Go/Conditional Go/No-Go và người phê duyệt.
-- Điều kiện còn lại, owner, deadline, biện pháp bù và tiêu chí đóng.
-- Kết quả post-launch review, thay đổi inventory và drift đã xử lý.
+- Intake and review tier classification.
+- Service name, ID, version, owner, environment, and release date.
+- Inventory of assets, domains, IPs, ports, APIs, cloud resources, and dependencies.
+- Architecture diagrams, DFDs, and trust boundaries.
+- Data classification, retention, processing location, and vendor list.
+- Matrix of identities, roles, service accounts, and IAM permissions.
+- Network, configuration, application, dependency, and pipeline check results.
+- Security testing results, findings, risk levels, and remediation evidence.
+- Go/Conditional Go/No-Go decision and approver.
+- Remaining conditions, owner, deadline, compensating controls, and closure criteria.
+- Post-launch review results, inventory changes, and resolved drift.
 
-Không lưu mật khẩu, token, private key hoặc dữ liệu thật không cần thiết trong hồ sơ review. Bằng chứng nhạy cảm phải được đặt trong kho có quyền truy cập, thời hạn lưu và kiểm soát chia sẻ phù hợp.
+Do not store passwords, tokens, private keys, or unnecessary real data in review records. Sensitive evidence must be placed in a repository with appropriate access controls, retention limits, and sharing restrictions.
 
-## 21. Theo dõi sau phát hành và quản lý drift
+## 21. Post-launch tracking and drift management
 
-Review không kết thúc ở thời điểm Go-live. Sau phát hành, so sánh inventory được duyệt với trạng thái thực tế:
+Reviews do not end at Go-live. After release, compare the approved inventory with the actual state:
 
-- Hostname, endpoint, port hoặc public IP mới xuất hiện.
-- IAM role, service account, key, token hoặc OAuth grant thay đổi.
-- Storage, database, queue hoặc snapshot đổi quyền truy cập.
-- Dependency, image, artifact, pipeline hoặc runner được cập nhật.
-- Nhà cung cấp thêm subprocessors, region hoặc quyền hỗ trợ.
-- Luồng dữ liệu, loại dữ liệu hoặc retention thay đổi.
-- Logging, alert, backup hoặc cấu hình phục hồi bị tắt hay suy giảm.
+- New hostnames, endpoints, ports, or public IPs appearing.
+- Changed IAM roles, service accounts, keys, tokens, or OAuth grants.
+- Changed access permissions on storage, databases, queues, or snapshots.
+- Updated dependencies, images, artifacts, pipelines, or runners.
+- Vendors adding subprocessors, regions, or support permissions.
+- Changed data flows, data types, or retention.
+- Logging, alerting, backups, or recovery configurations disabled or degraded.
 
-Mọi drift cần được phân loại: thay đổi đã được duyệt, thay đổi ngoài dự kiến, thay đổi tạm thời hoặc phát hiện sai. Với drift có rủi ro, mở change/incident phù hợp, gắn owner và xác minh khắc phục. Cập nhật inventory và DFD sau khi thay đổi được chấp thuận.
+Every drift must be classified: approved change, unexpected change, temporary change, or false positive. For risky drift, open an appropriate change/incident, assign an owner, and verify remediation. Update inventory and DFDs once changes are approved.
 
-Tần suất post-launch review nên theo rủi ro và chính sách nội bộ. Dịch vụ công khai, trọng yếu hoặc xử lý dữ liệu nhạy cảm cần giám sát liên tục và đánh giá lại khi có thay đổi đáng kể.
+Post-launch review cadence should align with risk and internal policy. Public, critical, or sensitive-data-processing services require continuous monitoring and re-evaluation upon significant changes.
 
-## 22. Ngừng dịch vụ và thu hồi quyền
+## 22. Service retirement and permission revocation
 
-Khi dịch vụ được thay thế hoặc ngừng sử dụng, cần đóng các điểm truy cập và xóa quyền còn sót:
+When a service is replaced or retired, access points must be closed and leftover permissions removed:
 
-1. Xác nhận service owner, thời điểm ngừng và hệ thống phụ thuộc cần chuyển đổi.
-2. Thông báo người dùng, nhà cung cấp và nhóm vận hành theo kế hoạch.
-3. Tắt endpoint, DNS, ingress, port, webhook và lịch chạy không còn cần thiết.
-4. Thu hồi service account, IAM role, API key, token, certificate và quyền nhà cung cấp.
-5. Di chuyển hoặc xóa dữ liệu theo retention, hợp đồng và yêu cầu áp dụng.
-6. Xử lý backup, snapshot, queue tồn đọng, log và bản sao dữ liệu.
-7. Xác minh không còn endpoint hoặc credential hoạt động ngoài dự kiến.
-8. Cập nhật inventory, sơ đồ kiến trúc, danh mục dependency và trạng thái dịch vụ.
+1. Confirm service owner, retirement date, and dependent systems requiring migration.
+2. Notify users, vendors, and operations teams per plan.
+3. Disable unnecessary endpoints, DNS, ingress, ports, webhooks, and scheduled jobs.
+4. Revoke service accounts, IAM roles, API keys, tokens, certificates, and vendor permissions.
+5. Migrate or delete data according to retention, contracts, and applicable requirements.
+6. Handle backups, snapshots, pending queues, logs, and data copies.
+7. Verify no unexpected active endpoints or credentials remain.
+8. Update inventory, architecture diagrams, dependency catalogs, and service status.
 
-Không chỉ xóa workload rồi coi dịch vụ đã biến mất. DNS cũ, token chưa thu hồi, bucket mồ côi hoặc tài khoản nhà cung cấp còn hiệu lực vẫn có thể tạo bề mặt tấn công.
+Do not merely delete workloads and assume the service is gone. Old DNS, unrevoked tokens, orphaned buckets, or active vendor accounts can still create an attack surface.
 
-## 23. Sai lầm thường gặp
+## 23. Common mistakes
 
-- **Review quá muộn:** dịch vụ đã được triển khai trước khi owner và security biết. Hãy đưa review vào quy trình intake và release.
-- **Chỉ xem tài liệu thiết kế:** cấu hình thực tế có thể khác sơ đồ. Hãy xác minh IaC, IAM, DNS và trạng thái cloud.
-- **Bỏ sót danh tính dịch vụ:** workload có thể dùng role mặc định hoặc credential dùng chung. Hãy lập ma trận identity và quyền.
-- **Bỏ qua nhà cung cấp phụ:** dữ liệu có thể được chuyển tiếp tới subprocessors. Hãy xem chuỗi xử lý và hợp đồng liên quan.
-- **Chỉ đánh giá ingress:** egress có thể mở đường tới dịch vụ bên ngoài hoặc dữ liệu nhạy cảm. Hãy kiểm tra cả hai chiều.
-- **Không có owner cho tài sản:** phát hiện và cảnh báo không được xử lý. Mỗi tài sản cần owner kỹ thuật và nghiệp vụ phù hợp.
-- **Chấp nhận ngoại lệ không thời hạn:** rủi ro tạm thời trở thành trạng thái lâu dài. Hãy đặt deadline, owner và điều kiện đóng.
-- **Không cập nhật inventory sau go-live:** tài sản thực tế lệch khỏi hồ sơ được duyệt. Hãy đối chiếu trạng thái sau phát hành.
-- **Coi kiểm thử đạt là bảo đảm tuyệt đối:** kiểm thử chỉ phản ánh phạm vi và thời điểm cụ thể. Hãy kết hợp thiết kế, cấu hình, giám sát và quản lý thay đổi.
-- **Quên ngừng dịch vụ:** DNS, credential, backup hoặc tích hợp vẫn còn hoạt động. Hãy có quy trình decommission và xác minh.
+- **Reviewing too late:** the service is already deployed before owners and security know. Embed reviews into intake and release workflows.
+- **Reviewing only design docs:** actual configurations may differ from diagrams. Verify IaC, IAM, DNS, and cloud state.
+- **Missing service identities:** workloads may use default roles or shared credentials. Build an identity and permission matrix.
+- **Ignoring sub-vendors:** data may be forwarded to subprocessors. Examine the processing chain and relevant contracts.
+- **Evaluating only ingress:** egress can open paths to external services or sensitive data exfiltration. Check both directions.
+- **No owner for assets:** findings and alerts go unaddressed. Every asset needs appropriate technical and business owners.
+- **Accepting indefinite exceptions:** temporary risks become permanent states. Set deadlines, owners, and closure conditions.
+- **Failing to update inventory after go-live:** actual assets diverge from approved records. Reconcile state after release.
+- **Treating passing tests as absolute assurance:** tests reflect only a specific scope and point in time. Combine design, configuration, monitoring, and change management.
+- **Forgetting service retirement:** DNS, credentials, backups, or integrations remain active. Maintain a decommission process and verification.
 
-## 24. Checklist New service review
+## 24. New service review checklist
 
-### Intake và phạm vi
+### Intake and scope
 
-- [ ] Có mô tả dịch vụ, mục đích, service owner và technical owner.
-- [ ] Xác định môi trường, mức quan trọng, người dùng và thời điểm phát hành.
-- [ ] Phân loại dữ liệu, nhà cung cấp, tích hợp và các hệ thống phụ thuộc.
-- [ ] Xác định mức review và các nhóm cần tham gia.
+- [ ] Service description, purpose, service owner, and technical owner exist.
+- [ ] Environment, criticality, users, and release timeline are defined.
+- [ ] Data classification, vendors, integrations, and dependent systems are identified.
+- [ ] Review tier and participating teams are determined.
 
-### Kiến trúc và bề mặt tấn công
+### Architecture and attack surface
 
-- [ ] Có inventory domain, IP, port, API, workload, storage và dependency.
-- [ ] Có sơ đồ kiến trúc, DFD và trust boundary.
-- [ ] Ingress, egress, DNS, TLS và giao diện quản trị được xem xét.
-- [ ] Danh tính người dùng, service identity, IAM role và secret được xác định.
-- [ ] Quyền được giới hạn theo chức năng, tài nguyên, tenant và môi trường.
-- [ ] Dữ liệu có mục đích, mã hóa, retention và quy tắc chia sẻ rõ.
-- [ ] Dependency, pipeline, artifact và quyền nhà cung cấp được đánh giá.
+- [ ] Inventory of domains, IPs, ports, APIs, workloads, storage, and dependencies exists.
+- [ ] Architecture diagram, DFD, and trust boundaries exist.
+- [ ] Ingress, egress, DNS, TLS, and management interfaces are reviewed.
+- [ ] User identities, service identities, IAM roles, and secrets are identified.
+- [ ] Permissions are restricted by function, resource, tenant, and environment.
+- [ ] Data has clear purpose, encryption, retention, and sharing rules.
+- [ ] Dependencies, pipelines, artifacts, and vendor permissions are assessed.
 
-### Kiểm soát và phát hành
+### Controls and release
 
-- [ ] Cấu hình nền tảng, ứng dụng và API được kiểm tra.
-- [ ] Logging, monitoring, alert, incident contact và runbook sẵn sàng.
-- [ ] Backup, restore, rollback và mục tiêu phục hồi được xác minh.
-- [ ] Kiểm thử phù hợp đã hoàn thành và finding được xử lý hoặc chấp nhận đúng thẩm quyền.
-- [ ] Quyết định Go/Conditional Go/No-Go có bằng chứng và người phê duyệt.
-- [ ] Ngoại lệ có owner, deadline, biện pháp bù và tiêu chí đóng.
+- [ ] Platform, application, and API configurations are inspected.
+- [ ] Logging, monitoring, alerting, incident contacts, and runbooks are ready.
+- [ ] Backups, restore, rollback, and recovery objectives are verified.
+- [ ] Appropriate testing is complete and findings are remediated or accepted under proper authority.
+- [ ] Go/Conditional Go/No-Go decision has evidence and an approver.
+- [ ] Exceptions have an owner, deadline, compensating controls, and closure criteria.
 
-### Sau phát hành và ngừng dịch vụ
+### Post-launch and service retirement
 
-- [ ] Trạng thái thực tế đã được đối chiếu với inventory được duyệt.
-- [ ] Drift và điều kiện còn lại có owner và thời hạn.
-- [ ] Review sau phát hành đã được lên lịch và hoàn thành theo mức rủi ro.
-- [ ] Khi ngừng dịch vụ, endpoint, DNS, credential, quyền nhà cung cấp và dữ liệu được xử lý.
-- [ ] Inventory và hồ sơ vòng đời được cập nhật.
+- [ ] Actual state has been reconciled with approved inventory.
+- [ ] Drift and remaining conditions have owners and deadlines.
+- [ ] Post-launch review is scheduled and completed per risk tier.
+- [ ] Upon service retirement, endpoints, DNS, credentials, vendor permissions, and data are handled.
+- [ ] Inventory and lifecycle records are updated.
 
-## 25. Kết luận
+## 25. Conclusion
 
-New service review đưa bảo mật vào toàn bộ quá trình tiếp nhận và vận hành một dịch vụ mới. Review cần bắt đầu từ mục đích và chủ sở hữu, sau đó xác định tài sản, luồng dữ liệu, ranh giới tin cậy, danh tính, mạng, dependency, nhà cung cấp và khả năng vận hành. Quyết định phát hành phải dựa trên tiêu chí rõ ràng và bằng chứng có thể kiểm tra. Sau go-live, inventory cần được đối chiếu với trạng thái thực tế, drift phải có người xử lý và khi dịch vụ ngừng hoạt động, mọi điểm truy cập cùng quyền còn lại phải được thu hồi.
+A New service review embeds security across the entire onboarding and operational lifecycle of a new service. Reviews must start with purpose and ownership, then identify assets, data flows, trust boundaries, identities, networks, dependencies, vendors, and operational readiness. Release decisions must rely on clear criteria and verifiable evidence. After go-live, inventory must be reconciled against actual state, drift must have an assigned handler, and upon service retirement, all remaining access points and permissions must be revoked.

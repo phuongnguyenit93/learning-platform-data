@@ -1,95 +1,95 @@
-# Factor replaced event — Sự kiện thay thế yếu tố xác thực trong khôi phục tài khoản
+# Factor replaced event in account recovery
 
-## 1. Sự kiện này xác nhận điều gì?
+## 1. What does this event assert?
 
-Trong luồng khôi phục tài khoản, **Factor replaced event** mô tả một sự thật đã được dịch vụ sở hữu thông tin xác thực ghi nhận: một authenticator cũ đã bị thay thế bằng một authenticator mới theo điều kiện của quy trình khôi phục.
+In an account recovery flow, a **Factor replaced event** describes a fact recorded by the service owning credentials: an old authenticator has been replaced with a new authenticator under the conditions of the recovery process.
 
-Ví dụ, người dùng mất điện thoại chứa ứng dụng TOTP. Sau khi hoàn thành phương thức khôi phục được cho phép và xác nhận thiết lập TOTP mới, dịch vụ credential vô hiệu hóa liên kết với authenticator cũ, kích hoạt liên kết mới và ghi nhận sự kiện thay thế. Các thành phần quản lý phiên, thông báo, audit và tiến độ có thể phản ứng với sự kiện đó.
+For example, a user loses the phone containing their TOTP app. After completing the permitted recovery method and confirming setup of a new TOTP, the credential service disables the binding to the old authenticator, activates the new binding, and records the replacement event. Session management, notification, audit, and progress components can react to that event.
 
-Trong tên sự kiện, từ “factor” thường được dùng để chỉ một authenticator đã đăng ký. Cần phân biệt nó với **nhóm yếu tố xác thực** như điều người dùng biết hoặc thứ người dùng sở hữu. Thay TOTP cũ bằng TOTP mới không có nghĩa tài khoản vừa có thêm một nhóm yếu tố độc lập. Hợp đồng nghiệp vụ cần nói rõ nó thay thế credential nào, thay vì chỉ ghi “MFA đã đổi”.
+In the event name, the word “factor” is often used to refer to a registered authenticator. It must be distinguished from **authentication factor categories** such as something you know or something you have. Replacing an old TOTP with a new TOTP does not mean the account just gained an additional independent factor category. The business contract must state clearly which credential it replaced, rather than merely writing “MFA changed”.
 
-Một hợp đồng minh họa có thể định nghĩa `FactorReplaced` như sau:
+An illustrative contract might define `FactorReplaced` as follows:
 
-> Tại phiên bản tập credential được ghi trong event, dịch vụ có thẩm quyền đã commit việc chấm dứt khả năng dùng authenticator cũ theo mô hình của dịch vụ và kích hoạt authenticator mới đã được xác minh cho đúng tài khoản, đúng mục đích.
+> At the credential-set version recorded in the event, the authoritative service committed terminating usability of the old authenticator per the service's model and activating the verified new authenticator for the exact account and purpose.
 
-Phạm vi này không tự khẳng định mọi session đã bị thu hồi, mọi cache đã cập nhật, thông báo đã đến người dùng hay toàn bộ recovery case đã hoàn tất. Những kết quả đó cần trạng thái và bằng chứng thực thi riêng.
+This scope does not by itself assert that all sessions have been revoked, all caches updated, notifications delivered to the user, or the entire recovery case completed. Those outcomes require their own state and execution evidence.
 
-Nếu hệ thống cho phép giữ đồng thời cả hai authenticator trong một thời gian chuyển tiếp, cần đặt tên hoặc mô tả sự kiện phù hợp với trạng thái đó. Không dùng cùng một tên với nghĩa “yếu tố cũ đã hết quyền sử dụng” rồi lại cho phép yếu tố cũ tiếp tục xác thực mà không thể hiện ngoại lệ.
+If the system allows keeping both authenticators concurrently for a transition period, name or describe the event according to that state. Do not use the same name meaning “old factor lost usability” while still letting the old factor authenticate without expressing the exception.
 
-## 2. Phân biệt yêu cầu thay thế với sự kiện đã thay thế
+## 2. Distinguishing replacement requests from the replaced event
 
-| Thông điệp | Ý nghĩa | Điều chưa thể kết luận |
+| Message | Meaning | What cannot yet be concluded |
 |---|---|---|
-| `ReplaceFactor` | Lệnh đề nghị thực hiện thay thế | Lệnh có được chấp nhận và thực thi hay không |
-| `FactorReplacementRequested` | Đã tiếp nhận một yêu cầu trong workflow | Bằng chứng khôi phục đã đủ hoặc yếu tố mới đã hoạt động |
-| `FactorEnrollmentStarted` | Đã bắt đầu thiết lập authenticator mới | Người dùng đã chứng minh kiểm soát authenticator mới |
-| `FactorReplaced` | Thay thế theo hợp đồng đã được commit tại dịch vụ sở hữu | Các hiệu ứng ở dịch vụ khác đã hoàn tất |
-| `RecoveryCompleted` | Các điều kiện hoàn tất của recovery workflow đã được đáp ứng | Mọi loại phiên hoặc hệ thống bên ngoài đều nằm trong phạm vi bảo đảm nếu hợp đồng không nói rõ |
+| `ReplaceFactor` | Command proposing to perform a replacement | Whether the command is accepted and executed |
+| `FactorReplacementRequested` | Accepted a request inside the workflow | That recovery evidence is sufficient or the new factor works |
+| `FactorEnrollmentStarted` | Started setting up the new authenticator | That the user proved control of the new authenticator |
+| `FactorReplaced` | Replacement per contract committed at the owning service | That effects in other services have completed |
+| `RecoveryCompleted` | Completion conditions of the recovery workflow have been met | That every session type or external system is covered unless specified by contract |
 
-Một event `FactorReplaced` không phải lệnh để consumer tự tạo authenticator mới từ dữ liệu trong message. Nó cũng không phải bằng chứng độc lập để đăng nhập, tăng quyền hoặc bỏ qua MFA. Quyền thay thế phải được kiểm tra **trước** khi thực hiện thay đổi ở dịch vụ sở hữu credential.
+A `FactorReplaced` event is not a command for consumers to create a new authenticator from message data. Nor is it standalone proof to log in, escalate privileges, or bypass MFA. Replacement authority must be checked **before** making the change at the service owning credentials.
 
-OWASP coi thay đổi yếu tố MFA là thao tác có rủi ro cao, khuyến nghị xác thực lại phù hợp, kiểm tra rủi ro và thông báo qua kênh ngoài luồng. Khi người dùng đã mất yếu tố hiện có, cần áp dụng phương thức khôi phục tương ứng thay vì coi một session đang mở là bằng chứng đủ. [OWASP: Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
+OWASP treats changing MFA factors as a high-risk operation, recommending appropriate re-authentication, risk checks, and out-of-band notifications. When a user has lost their existing factor, apply the corresponding recovery method instead of treating an open session as sufficient proof. [OWASP: Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
 
-NIST mô tả việc vô hiệu hóa authenticator là loại bỏ liên kết của nó với tài khoản, đồng thời phân biệt các sự kiện vòng đời như đăng ký, khôi phục và thông báo. Cách đặt event của ứng dụng cần phản ánh đúng thay đổi thật của liên kết đó. [NIST: Invalidation và Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b.html#invalidation)
+NIST describes invalidating an authenticator as removing its binding to the account, while distinguishing lifecycle events such as enrollment, recovery, and notification. An application's event naming should reflect actual changes to that binding. [NIST: Invalidation and Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b.html#invalidation)
 
-## 3. Điều kiện để phát `FactorReplaced`
+## 3. Conditions for emitting `FactorReplaced`
 
-### 3.1. Dịch vụ sở hữu credential xác nhận thay đổi
+### 3.1. The service owning credentials confirms the change
 
-Producer có thẩm quyền thường là credential service hoặc identity service thực sự ghi trạng thái authenticator. Recovery service có thể điều phối và yêu cầu thay thế; support service có thể hỗ trợ rà soát. Hai thành phần đó không nên tự phát sự kiện thành công chỉ vì đã gửi một lệnh hoặc nhận được phản hồi “đã tiếp nhận”.
+The authoritative producer is usually the credential service or identity service that actually writes authenticator state. The recovery service may orchestrate and request replacement; the support service may assist with review. Neither component should emit a success event merely because it sent a command or received an “accepted” response.
 
-Trước khi commit, dịch vụ sở hữu cần kiểm tra những điều kiện phù hợp với thiết kế, chẳng hạn:
+Before committing, the owning service must verify conditions appropriate to the design, such as:
 
-- Đúng tài khoản và tenant; authenticator cũ thuộc tài khoản đó.
-- Quyền thực hiện thay thế đến từ ngữ cảnh được xác thực và có phạm vi đúng.
-- Bằng chứng hoặc quyết định khôi phục còn hiệu lực, chưa bị thu hồi và phù hợp với hành động này.
-- Authenticator mới đã hoàn thành bước xác minh cần thiết và chưa bị gắn sai tài khoản.
-- Chính sách cho phép loại authenticator mới, kể cả yêu cầu tránh hạ mức bảo vệ.
-- Phiên bản credential hiện tại khớp điều kiện cạnh tranh của thao tác.
-- Một quyền dùng một lần không thể được sử dụng để thực hiện hai thay đổi ngoài ý định.
+- Matching account and tenant; the old authenticator belongs to that account.
+- Authority to perform replacement comes from an authenticated context with the right scope.
+- Recovery evidence or decision is still valid, unrevoked, and matches this action.
+- The new authenticator has completed the required verification step and is not bound to the wrong account.
+- Policy permits the new authenticator type, including requirements to prevent security downgrades.
+- The current credential-set version matches the operation's concurrency condition.
+- A single-use authority cannot be used to perform two unintended changes.
 
-Đây là các điều kiện của lệnh thay thế, không phải các cờ mà producer chỉ sao chép từ request. Trường `verified: true` do client hoặc một hệ thống ticket gửi lên không tự chứng minh các điều kiện đã đạt.
+These are conditions of the replacement command, not flags that the producer merely copies from the request. A `verified: true` field sent by the client or a ticketing system does not by itself prove the conditions were met.
 
-### 3.2. Đúng ý nghĩa cho TOTP, passkey và thiết bị
+### 3.2. Accurate semantics for TOTP, passkeys, and devices
 
-Với TOTP, việc tạo seed mới hoặc hiển thị mã QR mới chỉ là bắt đầu thiết lập. Sự kiện thay thế cần dựa trên trạng thái đăng ký đã được xác nhận theo quy trình, không phát ngay khi người dùng nhìn thấy QR. Seed cũ và seed mới không xuất hiện trong event.
+For TOTP, generating a new seed or displaying a new QR code is only starting setup. The replacement event must be based on confirmed enrollment state per the workflow, not emitted as soon as the user sees the QR code. Neither the old seed nor the new seed appears in the event.
 
-Với passkey, cần hoàn thành bước đăng ký và kiểm tra kết quả theo cơ chế xác thực sử dụng. Khôi phục quyền truy cập rồi đăng ký passkey mới khác với “khôi phục private key cũ”. Sự kiện chỉ tham chiếu credential mà máy chủ quản lý và thay đổi liên kết tương ứng.
+For passkeys, registration must complete and verification results must be checked per the authentication mechanism used. Recovering access and registering a new passkey is different from “recovering an old private key”. The event only references credentials managed by the server and the corresponding binding change.
 
-Một passkey đồng bộ có thể hiện diện trên nhiều thiết bị. Vì vậy, `factorId` không mặc nhiên là ID của một điện thoại vật lý. Nếu thu hồi credential đó, phạm vi ảnh hưởng cần được hiểu theo credential, không suy diễn rằng chỉ một bản sao trên thiết bị bị mất đã bị xóa.
+A synced passkey may exist across multiple devices. Therefore, `factorId` is not implicitly the ID of a physical phone. When revoking that credential, the impact scope must be understood at the credential level, without assuming only one copy on the lost device was deleted.
 
-Nếu người dùng chỉ thêm một phương thức dự phòng mà vẫn giữ yếu tố cũ hoạt động, đó thường là sự kiện đăng ký thêm. Nếu chỉ vô hiệu hóa yếu tố bị lộ mà chưa có yếu tố mới, đó là sự kiện thu hồi. Không dùng `FactorReplaced` để che đi các khác biệt ảnh hưởng đến consumer.
+If the user merely adds a backup method while keeping the old factor active, that is typically an additional enrollment event. If merely disabling a compromised factor with no new factor yet, that is a revocation event. Do not use `FactorReplaced` to obscure differences that affect consumers.
 
-## 4. Gắn thay đổi credential và event bằng một ranh giới giao dịch
+## 4. Binding the credential change and event in one transaction boundary
 
-Hai lỗi nguy hiểm của cách ghi kép trực tiếp là:
+Two dangerous errors of direct dual writes are:
 
-1. Phát event trước rồi giao dịch credential rollback: các consumer tin rằng việc thay thế đã xảy ra dù dữ liệu chuẩn chưa đổi.
-2. Commit credential rồi tiến trình chết trước khi phát event: thông báo, kiểm soát phiên hoặc tiến độ không nhận được thay đổi cần xử lý.
+1. Emitting the event first and then the credential transaction rolls back: consumers believe the replacement happened even though authoritative data did not change.
+2. Committing the credential and then the process dies before emitting the event: notifications, session controls, or progress trackers do not receive the change to process.
 
-**Transactional outbox** giải quyết khoảng trống này bằng cách lưu bản ghi event cùng giao dịch cục bộ với thay đổi nghiệp vụ. Relay chỉ phát các bản ghi đã commit. Relay vẫn có thể phát trùng, nên cần consumer xử lý idempotent. [AWS: Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
+The **transactional outbox** bridges this gap by storing the event record in the same local transaction as the business change. The relay only emits committed records. The relay can still emit duplicates, so idempotent consumer handling is required. [AWS: Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
 ```mermaid
 sequenceDiagram
     participant R as Recovery service
     participant C as Credential service
-    participant D as Credential DB và outbox
+    participant D as Credential DB and outbox
     participant P as Outbox relay
     participant B as Event broker
     participant K as Consumer
-    R->>C: ReplaceFactor với quyền và operation ID
-    C->>C: Kiểm tra bằng chứng, phạm vi và phiên bản
-    C->>D: BEGIN; thay credential; lưu event
+    R->>C: ReplaceFactor with authority and operation ID
+    C->>C: Check evidence, scope, and version
+    C->>D: BEGIN; replace credential; save event
     D-->>C: COMMIT
-    C-->>R: Thay thế đã được ghi nhận
-    P->>D: Đọc event đã commit
-    P->>B: Phát FactorReplaced
-    B->>K: Giao event, có thể giao lại
-    K->>K: Kiểm tra nguồn và lưu xử lý bền vững
-    K-->>B: Xác nhận theo cơ chế broker
+    C-->>R: Replacement recorded
+    P->>D: Read committed event
+    P->>B: Emit FactorReplaced
+    B->>K: Deliver event, possibly redelivered
+    K->>K: Verify source and persist processing durably
+    K-->>B: Acknowledge per broker mechanism
 ```
 
-Mã giả tại dịch vụ sở hữu credential:
+Pseudocode at the service owning credentials:
 
 ```text
 replaceFactor(authenticatedContext, command):
@@ -118,15 +118,15 @@ replaceFactor(authenticatedContext, command):
     return recorded result
 ```
 
-Mã giả giả định quyền dùng một lần được quản lý trong cùng ranh giới giao dịch hoặc đã được chuyển thành quyền cục bộ bằng một giao thức có bảo đảm rõ ràng. Nếu quyền nằm ở recovery DB khác, không thể gọi một API kiểm tra rồi tuyên bố toàn bộ thao tác đã nguyên tử. Cần thiết kế phối hợp việc giữ chỗ, tiêu thụ quyền và kết quả thay thế để retry không tái sử dụng quyền.
+The pseudocode assumes single-use authority is managed within the same transaction boundary or has already been converted into local authority via a protocol with clear guarantees. If the authority lives in a separate recovery DB, you cannot call a check API and declare the whole operation atomic. Design coordination for reservation, authority consumption, and replacement outcomes so retries do not reuse the authority.
 
-Operation ID cũng cần ràng buộc với tenant, tài khoản, loại thao tác và nội dung tương ứng. Việc trả kết quả cũ là tra cứu một thay đổi đã xảy ra; nó không cho phép chạy lại thay đổi chỉ vì quyết định khôi phục trước đây từng hợp lệ.
+Operation IDs must also bind to tenant, account, operation type, and corresponding content. Returning an old result is looking up a change that already occurred; it must not allow re-running the change merely because a past recovery decision was once valid.
 
-## 5. Thiết kế hợp đồng event rõ ràng và tối thiểu dữ liệu
+## 5. Designing an explicit, data-minimal event contract
 
-### 5.1. Một envelope minh họa
+### 5.1. An illustrative envelope
 
-Có thể dùng CloudEvents làm envelope chung và định nghĩa payload nghiệp vụ của ứng dụng:
+CloudEvents can be used as a shared envelope while defining the application's business payload:
 
 ```json
 {
@@ -160,66 +160,66 @@ Có thể dùng CloudEvents làm envelope chung và định nghĩa payload nghi�
 }
 ```
 
-Tên, ID và phiên bản là ví dụ thiết kế. CloudEvents chuẩn hóa envelope; các trường trong `data` vẫn cần hợp đồng riêng của hệ thống. Theo đặc tả, cặp `source` và `id` xác định một event duy nhất; khi giao lại cùng event, consumer có thể dùng cặp này để nhận diện bản trùng. `specversion: "1.0"` là phiên bản envelope, không phải phiên bản payload `v1`. [CloudEvents 1.0.2: Context Attributes](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md#context-attributes)
+Names, IDs, and versions are design examples. CloudEvents standardizes the envelope; fields inside `data` still require the system's own contract. Per the specification, the `source` and `id` pair uniquely identifies an event; when the same event is redelivered, consumers can use this pair to detect duplicates. `specversion: "1.0"` is the envelope version, not the payload version `v1`. [CloudEvents 1.0.2: Context Attributes](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md#context-attributes)
 
-### 5.2. Ý nghĩa của các định danh
+### 5.2. Meaning of identifiers
 
-| Trường | Dùng để làm gì | Không được dùng thay cho |
+| Field | What it is used for | Must not be used in place of |
 |---|---|---|
-| `source` + `id` | Nhận diện cùng event khi được giao lại | Kết quả xác thực danh tính producer chỉ dựa trên chuỗi tự khai |
-| `replacementOperationId` | Liên kết sự kiện với một thao tác thay thế nghiệp vụ | Bearer token hoặc quyền chạy lại thao tác |
-| `recoveryCaseId` | Truy nguyên workflow khôi phục liên quan | Bằng chứng rằng mọi bước của case đã hoàn tất |
-| `credentialSetVersion` | Phiên bản tăng dần của tập credential tại dịch vụ sở hữu | Phiên bản toàn cục của mọi session và mọi microservice |
-| `previousFactor.factorId` | Xác định binding cũ trong phạm vi tài khoản | Seed, private key hay định danh duy nhất của thiết bị vật lý |
-| `replacementFactor.factorId` | Xác định binding mới đã được commit | Dữ liệu để consumer tự tái tạo authenticator |
-| `authorizationDecisionRef` | Truy nguyên quyết định cho phép thay thế | Quyền truy cập không cần kiểm tra thêm |
-| `securityActionPlanRef` | Tham chiếu kế hoạch xử lý hậu quả bảo mật | Xác nhận các hành động trong kế hoạch đã thực thi |
+| `source` + `id` | Recognizing the same event on redelivery | Producer identity authentication based solely on a self-declared string |
+| `replacementOperationId` | Linking the event to one business replacement operation | Bearer token or authority to re-run the operation |
+| `recoveryCaseId` | Tracing the related recovery workflow | Proof that all steps of the case are complete |
+| `credentialSetVersion` | Monotonically increasing version of the credential set at the owning service | Global version across all sessions and all microservices |
+| `previousFactor.factorId` | Identifying the old binding within the account scope | Seed, private key, or unique identifier of a physical device |
+| `replacementFactor.factorId` | Identifying the committed new binding | Data for consumers to reconstruct the authenticator themselves |
+| `authorizationDecisionRef` | Tracing the decision permitting replacement | Access permission requiring no further checks |
+| `securityActionPlanRef` | Referencing the plan for handling security consequences | Confirmation that actions in the plan have executed |
 
-Trong hợp đồng một-cũ-một-mới này, hai factor ID phải khác nhau và thuộc đúng tài khoản. Nếu nghiệp vụ thay nhiều credential cùng lúc, cần hợp đồng biểu diễn rõ tập thay đổi và tính nguyên tử; không tự nhét danh sách vào một field vốn mang nghĩa một đối tượng.
+In this one-old-one-new contract, the two factor IDs must be distinct and belong to the right account. If business logic replaces multiple credentials at once, a contract explicitly representing the change set and atomicity is needed; do not stuff a list into a field meant for a single object.
 
-`time` biểu thị thời điểm xảy ra theo hợp đồng producer, không phải thời điểm broker giao hoặc consumer xử lý. Timestamp không tạo ra thứ tự toàn cục đáng tin giữa các dịch vụ. Có thể cần lưu thêm thời điểm nhận và xử lý để đo độ trễ, nhưng không đổi nghĩa của thời điểm sự kiện gốc.
+`time` represents occurrence time under the producer's contract, not broker delivery time or consumer processing time. Timestamps do not create reliable global ordering across services. You may need to additionally store reception and processing times to measure latency, without changing the meaning of the original event time.
 
-### 5.3. Dữ liệu không cần đi qua event bus
+### 5.3. Data that should not travel over the event bus
 
-Không đưa vào payload các dữ liệu như seed TOTP, QR provisioning, OTP, mã khôi phục, token đặt lại mật khẩu, cookie, refresh token hoặc private key. Consumer cần biết trạng thái thay đổi và tham chiếu nghiệp vụ, không cần cầm bí mật xác thực.
+Do not put TOTP seeds, provisioning QRs, OTPs, recovery codes, password reset tokens, cookies, refresh tokens, or private keys into the payload. Consumers need to know change states and business references, not hold authentication secrets.
 
-Email, số điện thoại và tài liệu định danh cũng không nên xuất hiện đầy đủ nếu consumer không cần. Có thể dùng reference đến dữ liệu được quản lý với quyền truy cập riêng. Reference, account ID và thông tin thời điểm vẫn có thể là dữ liệu nhạy cảm; không xem chúng là dữ liệu công khai chỉ vì không chứa mật khẩu.
+Emails, phone numbers, and identity documents should also not appear in full if consumers do not need them. Use references to data managed with separate access controls. References, account IDs, and timing information can still be sensitive data; do not treat them as public data merely because they contain no passwords.
 
-Không dùng ghi chú tự do của nhân viên làm trường bắt buộc trong event tích hợp. `reasonCode` có tập giá trị được kiểm soát thường dễ bảo vệ và diễn giải hơn một đoạn hội thoại chứa thông tin cá nhân.
+Do not use free-form agent notes as a required field in integration events. A `reasonCode` with a controlled value set is usually easier to protect and interpret than a conversation transcript containing personal data.
 
-## 6. Mỗi consumer thực hiện một trách nhiệm cụ thể
+## 6. Each consumer performs a specific responsibility
 
-| Consumer | Phản ứng phù hợp | Giới hạn cần giữ |
+| Consumer | Appropriate reaction | Boundary to maintain |
 |---|---|---|
-| Recovery workflow | Ghi nhận bước thay credential đã thành công cho đúng operation | Không đóng case khi các điều kiện hoàn tất khác còn thiếu |
-| Session hoặc security coordinator | Thực hiện hoặc điều phối kế hoạch kiểm soát phiên | Không coi việc nhận event là bằng chứng mọi phiên đã bị thu hồi |
-| Notification service | Tạo thông báo thay đổi yếu tố qua kênh được phép | Không lấy địa chỉ tùy ý từ client làm đích nhận quyền khôi phục |
-| Audit và phát hiện rủi ro | Ghi nhận thay đổi, tương quan với dấu hiệu tấn công | Không phát hành quyền đăng nhập từ một bản ghi audit |
-| Bản chiếu cho support hoặc giao diện | Hiển thị tiến độ và lịch sử được phép xem | Không dùng bản chiếu làm nguồn chuẩn để xác thực authenticator |
+| Recovery workflow | Record credential replacement step succeeded for the exact operation | Do not close the case while other completion conditions are missing |
+| Session or security coordinator | Execute or orchestrate the session control plan | Do not treat receiving the event as proof all sessions were revoked |
+| Notification service | Generate a factor-change alert via an authorized channel | Do not take an arbitrary address from the client as the recovery destination |
+| Audit and risk detection | Record change, correlate with attack signals | Do not issue login authority from an audit record |
+| Projection for support or UI | Display view-authorized progress and history | Do not use projections as the authoritative source for authenticator verification |
 
-Một event có thể kích hoạt nhiều hiệu ứng độc lập. Cần xác định hiệu ứng nào bắt buộc để recovery được coi là hoàn tất, hiệu ứng nào có thể tiếp tục xử lý sau và hành vi khi một hiệu ứng bị chậm.
+One event can trigger multiple independent effects. Determine which effects are mandatory for recovery to be considered complete, which can continue processing later, and behavior when one effect is delayed.
 
-Các consumer không nên tự suy đoán một kế hoạch bảo mật khác nhau từ cùng một mã lý do. Nếu hệ thống cần một kế hoạch thống nhất, thành phần có thẩm quyền tạo kế hoạch có phạm vi và phiên bản rõ ràng; event tham chiếu kế hoạch đó. Consumer thực thi phần được giao và báo kết quả theo cùng operation.
+Consumers should not infer different security plans independently from the same reason code. If the system needs a unified plan, an authoritative component creates a plan with explicit scope and version; the event references that plan. Consumers execute their assigned parts and report outcomes under the same operation.
 
-## 7. Xử lý trùng lặp ở cả event và hiệu ứng nghiệp vụ
+## 7. Handling duplication for both events and business effects
 
-### 7.1. Relay có thể phát cùng event nhiều lần
+### 7.1. Relays can emit the same event multiple times
 
-Relay có thể đã phát thành công nhưng chết trước khi lưu checkpoint. Khi chạy lại, nó phát lại bản ghi outbox. Cần giữ nguyên event ID cho cùng bản ghi, thay vì sinh ID mới ở mỗi lần publish.
+A relay can publish successfully and die before saving its checkpoint. Upon restart, it re-emits the outbox record. Preserve the same event ID for the same record instead of generating a new ID on every publish.
 
-Consumer có thể quản lý inbox với ràng buộc duy nhất theo:
+Consumers can manage an inbox with a unique constraint on:
 
 ```text
 (logicalConsumer, eventSource, eventId)
 ```
 
-`logicalConsumer` là danh tính ổn định của chức năng xử lý, không phải ID của một pod tạm thời. Nếu mỗi lần triển khai đổi khóa deduplication, các bản giao lại có thể bị xử lý như hoàn toàn mới.
+`logicalConsumer` is the stable identity of the processing function, not the ID of an ephemeral pod. If every deployment changes the deduplication key, redeliveries may be processed as brand new.
 
-Trong cùng giao dịch cục bộ, consumer ghi nhận đã tiếp nhận event và lưu công việc cần thực hiện. Chỉ xác nhận message theo cơ chế broker sau khi dữ liệu cần thiết đã được lưu bền vững.
+In the same local transaction, the consumer records event acceptance and saves the work to be performed. Acknowledge the message per the broker mechanism only after required data has been durably stored.
 
-### 7.2. Inbox không tự làm API bên ngoài trở nên nguyên tử
+### 7.2. An inbox does not make external APIs atomic
 
-Một cách xử lý thông thường có thể là:
+A typical handling pattern can look like:
 
 ```text
 handleFactorReplaced(event):
@@ -239,162 +239,162 @@ handleFactorReplaced(event):
     acknowledge delivery
 ```
 
-`ACCEPTED` nghĩa là công việc đã được nhận bền vững. Một worker riêng vẫn phải thực hiện công việc, lưu kết quả và retry theo trạng thái. Không được hiểu dòng inbox đó là thông báo đã gửi hoặc session đã bị thu hồi.
+`ACCEPTED` means the work was durably accepted. A separate worker must still execute the work, save results, and retry by state. Do not interpret that inbox row as meaning the notification was sent or sessions were revoked.
 
-Nếu gọi API ngoài trong giao dịch rồi ghi inbox, vẫn có khoảng trống: API có thể đã thành công nhưng giao dịch cục bộ rollback. Khi retry, API bị gọi lại. Cần idempotency ở API nhận hoặc một giao thức thực thi hiệu ứng có cùng khóa nghiệp vụ và khả năng đối soát kết quả.
+If calling an external API inside the transaction and then writing the inbox, a gap remains: the API may have succeeded while the local transaction rolled back. On retry, the API gets called again. You need idempotency at the receiving API or an effect execution protocol with the same business key and outcome reconciliation.
 
-Ví dụ, khóa hiệu ứng có thể gắn với:
+For example, an effect key can be bound to:
 
 ```text
 (tenantId, replacementOperationId, effectType, effectScope)
 ```
 
-Khóa này bổ sung cho event ID. Nó giúp phát hiện cùng một hiệu ứng bị yêu cầu lại qua cơ chế sửa lỗi, hai phiên bản event hoặc nhiều đường tích hợp. Phạm vi khóa phải được định nghĩa đủ để không gộp nhầm hai hành động hợp lệ.
+This key complements the event ID. It helps detect the same effect being requested again via remediation flows, two event versions, or multiple integration paths. Key scope must be defined carefully so two legitimate actions are not accidentally merged.
 
-Với gửi thông báo, việc nhà cung cấp nhận request rồi mất phản hồi có thể khiến hệ thống không biết đã gửi hay chưa. Không hứa “gửi đúng một lần” nếu nhà cung cấp và giao thức không bảo đảm điều đó. Thiết kế cần hạn chế trùng, có đối soát khi khả thi và nội dung thông báo chịu được trường hợp gửi lại.
+For sending notifications, a provider accepting a request and losing the response can leave the system unsure whether it was sent. Do not promise “delivered exactly once” if the provider and protocol do not guarantee it. Designs should minimize duplicates, reconcile when feasible, and make notification content tolerant of resends.
 
-### 7.3. Thời gian giữ deduplication phải khớp khả năng replay
+### 7.3. Deduplication retention must match replay capability
 
-Nếu broker giữ event lâu hơn inbox giữ khóa đã xử lý, một bản replay cũ có thể tạo lại hiệu ứng. Vì vậy, chính sách retention, khôi phục từ backup và replay cần được thiết kế cùng nhau.
+If the broker retains events longer than the inbox retains processed keys, an old replay can recreate effects. Therefore, retention policies, backup restoration, and replay must be designed together.
 
-Một số hiệu ứng có thể cần hồ sơ operation hoặc khóa nghiệp vụ bền vững hơn vòng đời inbox. Không xóa mọi dấu vết xử lý chỉ vì message đã được xác nhận ở broker.
+Some effects may need operation records or business keys more durable than the inbox lifecycle. Do not delete all processing trails merely because a message was acknowledged at the broker.
 
-## 8. Thứ tự, phiên bản và replay không có cùng ý nghĩa
+## 8. Ordering, versions, and replay do not share the same meaning
 
-### 8.1. Giữ thứ tự theo tài khoản khi hạ tầng hỗ trợ
+### 8.1. Maintaining per-account ordering when infrastructure supports it
 
-Một routing key minh họa là cặp tenant và account. Với broker hỗ trợ thứ tự trong từng partition hoặc queue tương ứng, việc giữ các thay đổi cùng tài khoản trên một luồng giúp consumer xử lý dễ hơn. Relay và cơ chế retry cũng phải giữ được giả định đó; chọn key giống nhau riêng lẻ chưa đủ bảo đảm toàn bộ pipeline.
+An illustrative routing key is the tenant and account pair. With brokers supporting ordering within each partition or queue, keeping changes for the same account on one stream makes consumer handling easier. Relays and retry mechanisms must also preserve that assumption; picking the same key alone is insufficient to guarantee the entire pipeline.
 
-Routing key chỉ là quyết định vận chuyển, không phải cơ chế phân quyền tenant. Consumer vẫn cần kiểm tra message thuộc phạm vi mà nó được phép xử lý.
+Routing keys are only a transport decision, not a tenant authorization mechanism. Consumers still need to verify that the message belongs to the scope they are allowed to handle.
 
-### 8.2. Không bỏ mọi event có phiên bản thấp hơn một mốc chung
+### 8.2. Do not drop every event with a lower version than a global watermark
 
-Giả sử có hai thay đổi độc lập của cùng tài khoản:
-
-```text
-credentialSetVersion 18: thay factor A thành factor B
-credentialSetVersion 19: thay factor C thành factor D
-```
-
-Nếu event 19 đến trước, một consumer cập nhật `lastVersion = 19` rồi bỏ event 18 có thể quên xử lý hậu quả của việc thay A. Đó là lỗi khi payload là **delta**, tức chỉ mô tả phần thay đổi, thay vì ảnh chụp đầy đủ của toàn bộ trạng thái.
-
-Cần phân biệt:
-
-- Bản chiếu toàn bộ trạng thái có thể áp dụng quy tắc phiên bản nếu hợp đồng thực sự cung cấp đủ thông tin để thay thế bản cũ.
-- Các hiệu ứng bắt buộc cho từng operation cần được theo dõi theo operation, không bị xóa chỉ vì đã thấy một phiên bản lớn hơn.
-- Nếu thiếu ngữ cảnh, consumer đối chiếu dữ liệu chuẩn hoặc chờ xử lý theo chiến lược đã định nghĩa; không tự đoán authenticator nào còn hoạt động.
-
-Khoảng nhảy của `credentialSetVersion` cũng chưa chắc chứng minh mất event. Phiên bản có thể tăng vì loại thay đổi khác mà consumer không đăng ký nhận. Hợp đồng luồng phải nói rõ phiên bản nào có tính liên tục cho subscriber cụ thể.
-
-### 8.3. Replay không được kích hoạt lại credential hoặc gây thu hồi sai phạm vi
-
-Một bản `FactorReplaced` từ tháng trước là sự thật lịch sử, không phải chỉ thị kích hoạt lại factor mới của tháng trước. Factor đó có thể đã bị thay tiếp hoặc thu hồi. Consumer dựng bản chiếu cần có chiến lược tái tạo trạng thái đúng và không ghi đè dữ liệu hiện tại bằng giả định cũ.
-
-Replay cũng không nên biến thành “thu hồi mọi session đang tồn tại lúc nhận message”. Nếu người dùng đã có phiên hợp lệ mới sau khôi phục, một event cũ đến muộn có thể vô tình thu hồi phiên đó.
-
-Kế hoạch kiểm soát phiên cần gắn với phạm vi gốc, chẳng hạn một thế hệ phiên hoặc tập phiên do dịch vụ có thẩm quyền xác định. Consumer tra cứu và thực hiện đúng kế hoạch. Nếu rủi ro mới đòi hỏi thu hồi rộng hơn, đó là quyết định bảo mật mới có truy nguyên riêng, không phải âm thầm đổi nghĩa của event cũ.
-
-Thông báo gửi lại một sự kiện cũ cũng phải tránh tạo cảm giác thay đổi vừa xảy ra. Nội dung và quy tắc replay cần phân biệt thông báo lần đầu, gửi lại do lỗi và dựng lại bản chiếu mà không gửi thông báo.
-
-## 9. Khoảng trễ sự kiện và kiểm soát session
-
-Thay authenticator không tự làm mất hiệu lực các session đã được cấp trước đó. Kẻ có cookie hoặc refresh token còn hợp lệ có thể tiếp tục truy cập nếu hệ thống chưa áp dụng chính sách thu hồi tương ứng.
-
-Một chuỗi thời gian cần được phân tích rõ:
+Suppose there are two independent changes for the same account:
 
 ```text
-t0: credential service commit thay thế
-t1: relay phát FactorReplaced
-t2: consumer nhận được event
-t3: session service thực hiện hành động được yêu cầu
-t4: các điểm kiểm tra truy cập quan sát được hiệu lực thu hồi
+credentialSetVersion 18: replace factor A with factor B
+credentialSetVersion 19: replace factor C with factor D
 ```
 
-Khoảng từ `t0` đến `t4` không biến mất chỉ vì message được giao nhanh trong thử nghiệm. Nếu yêu cầu an toàn là chặn một nhóm phiên ngay trong quá trình thay thế, cần một cơ chế thực thi đáp ứng yêu cầu đó: ví dụ trạng thái hạn chế được kiểm tra tại điểm truy cập, kiểm tra thế hệ phiên từ nguồn đủ mới hoặc một bước đồng bộ bắt buộc trong quy trình.
+If event 19 arrives first, a consumer updating `lastVersion = 19` and dropping event 18 may forget to process the consequences of replacing A. That is a bug when the payload is a **delta**—describing only what changed—rather than a full snapshot of the entire state.
 
-Mỗi lựa chọn cần nêu rõ phạm vi, độ mới của cache và hành vi khi nguồn kiểm tra không truy cập được. Tăng một số phiên bản trong credential DB nhưng các resource service không kiểm tra số đó sẽ không tạo ra hiệu lực thu hồi.
+Distinguish:
 
-Tương tự, xóa refresh token có thể chặn việc cấp access token mới nhưng chưa làm access token tự chứa đang còn hạn mất hiệu lực ngay. Workflow phải hiểu cơ chế token và session thực tế trước khi ghi nhận hoàn tất.
+- Full-state projections may apply version rules if the contract truly provides enough information to replace the old version.
+- Mandatory effects for each operation must be tracked per operation, not dropped merely because a higher version was seen.
+- If context is missing, the consumer reconciles with authoritative data or waits per a defined strategy; do not guess which authenticators remain active.
 
-Có thể hiển thị tiến độ theo các kết quả riêng:
+Gaps in `credentialSetVersion` also do not necessarily prove missing events. Versions may increment due to other change types that the consumer does not subscribe to. Stream contracts must clarify which versions are contiguous for specific subscribers.
 
-- Authenticator đã được thay thế.
-- Kế hoạch kiểm soát phiên đang xử lý hoặc đã đạt điều kiện cần thiết.
-- Thông báo đã được tiếp nhận để gửi hoặc đã có kết quả chuyển phát phù hợp.
-- Các điều kiện hoàn tất của recovery case đã được đáp ứng.
+### 8.3. Replay must not re-activate credentials or revoke the wrong scope
 
-Các trạng thái này giúp người dùng và nhân viên hỗ trợ hiểu đúng kết quả. Không tự cấp một phiên đăng nhập toàn quyền chỉ vì consumer nhìn thấy `FactorReplaced`; việc phát hành phiên phải theo luồng xác thực hoặc khôi phục được cho phép.
+A `FactorReplaced` from last month is a historical fact, not a directive to re-activate last month's new factor. That factor may have since been replaced again or revoked. Consumers building projections need a strategy to reconstruct state accurately without overwriting current data with stale assumptions.
 
-## 10. Tin cậy producer và bảo vệ luồng sự kiện
+Replay should also not turn into “revoke all sessions existing when the message is received”. If the user already has a valid new session after recovery, a late old event could accidentally revoke that session.
 
-### 10.1. Tên sự kiện không xác thực nguồn
+Session control plans must bind to the original scope, such as a session generation or session set determined by the authoritative service. Consumers look up and execute the exact plan. If new risk requires broader revocation, that is a new security decision with its own traceability, not silently changing the meaning of an old event.
 
-Một message mang `source: "urn:learning:credential-service"` vẫn có thể là dữ liệu giả nếu bất kỳ ứng dụng nào cũng có quyền ghi vào topic. Producer cần danh tính workload, quyền publish giới hạn và kênh truyền được bảo vệ; consumer cần xác định nguồn được phép tạo loại event này.
+Resending notifications for an old event must also avoid giving the impression the change just happened. Content and replay rules must distinguish initial sends, error retries, and projection rebuilds that do not send notifications.
 
-Khi sự kiện đi qua trung gian hoặc ranh giới tổ chức, có thể cần cơ chế kiểm chứng nguồn và toàn vẹn phù hợp với mô hình tin cậy. Chữ ký, nếu sử dụng, vẫn cần quy tắc về khóa, bên phát, nơi nhận và thời gian áp dụng; xác minh chữ ký riêng lẻ không biến một event thành quyền thay credential.
+## 9. Event latency and session control
 
-Không cấp cho support service hoặc frontend quyền publish sự kiện thành công vào cùng luồng của credential owner. Tách quyền gửi command, phát sự kiện kết quả và đọc dữ liệu theo đúng trách nhiệm.
+Replacing an authenticator does not automatically invalidate previously issued sessions. Someone holding a valid cookie or refresh token can continue accessing the account if the system has not applied the corresponding revocation policy.
 
-### 10.2. Kiểm tra trước khi tạo hiệu ứng
+A timeline must be analyzed clearly:
 
-Consumer nên kiểm tra envelope, loại event, phiên bản hỗ trợ, kích thước, cấu trúc payload, tenant, tính nhất quán của các reference và nguồn được tin cậy. Nếu `subject` và `data.accountId` mô tả hai tài khoản khác nhau, cần từ chối hoặc cách ly theo quy trình, không tùy ý chọn một trường rồi tiếp tục.
+```text
+t0: credential service commits replacement
+t1: relay emits FactorReplaced
+t2: consumer receives the event
+t3: session service performs the requested action
+t4: access checkpoints observe revocation effect
+```
 
-Reference đến action plan nên được giải quyết qua giao diện và định dạng được cho phép. Không nhận một URL tùy ý trong message rồi gọi theo, vì điều đó có thể tạo đường truy cập tới đích ngoài dự kiến.
+The interval from `t0` to `t4` does not disappear merely because messages are delivered fast in tests. If the safety requirement is to block a group of sessions immediately during replacement, an enforcement mechanism meeting that requirement is needed: for instance, restricted state checked at access points, session generation checked from a sufficiently fresh source, or a mandatory synchronous step in the workflow.
 
-Schema hợp lệ mới chứng minh dữ liệu có cấu trúc đúng. Nó chưa chứng minh operation thực sự tồn tại, người dùng đã được xác minh hay message đến từ producer được cho phép.
+Each option must explicitly state scope, cache freshness, and behavior when the check source is unreachable. Incrementing a version number in the credential DB while resource services do not check that number produces no revocation effect.
 
-### 10.3. Hạn chế bản sao trong log, DLQ và hệ thống phân tích
+Similarly, deleting refresh tokens can block issuing new access tokens, without immediately invalidating still-valid self-contained access tokens. The workflow must understand actual token and session mechanisms before recording completion.
 
-Event có thể xuất hiện ở nhiều nơi: broker, kho lưu lịch sử, dead-letter queue, trace, dashboard và môi trường dựng bản chiếu. Chính sách truy cập và retention cần bao phủ các bản sao đó.
+Progress can be displayed by separate outcomes:
 
-Không log toàn bộ payload mặc định nếu chỉ cần event ID, operation ID, loại event và kết quả xử lý. Khi chuyển sang DLQ, giữ đủ dữ liệu để điều tra và phát lại có kiểm soát, đồng thời bảo vệ DLQ như một phần của hệ thống dữ liệu bảo mật.
+- Authenticator has been replaced.
+- Session control plan is processing or has met required conditions.
+- Notification was accepted for sending or has an appropriate delivery result.
+- Completion conditions of the recovery case have been met.
 
-## 11. Retry, cách ly lỗi và đối soát
+These states help users and support staff understand exact outcomes. Do not automatically issue a full login session merely because a consumer saw `FactorReplaced`; session issuance must follow an authorized authentication or recovery flow.
 
-| Tình huống | Hành vi cần thiết |
+## 10. Trusting producers and protecting the event stream
+
+### 10.1. Event names do not authenticate origin
+
+A message carrying `source: "urn:learning:credential-service"` can still be forged data if any application has permission to write to the topic. Producers need workload identity, restricted publish permissions, and protected transport channels; consumers need to verify which sources are allowed to create this event type.
+
+When events cross intermediaries or organizational boundaries, origin and integrity verification mechanisms suited to the trust model may be needed. Signatures, if used, still require rules on keys, issuers, audiences, and validity periods; signature verification alone does not turn an event into credential-change authority.
+
+Do not grant support services or frontends permission to publish success events into the same stream as the credential owner. Separate command sending, outcome event emission, and data reading according to responsibility.
+
+### 10.2. Validating before producing effects
+
+Consumers should validate the envelope, event type, supported version, size, payload structure, tenant, reference consistency, and trusted origin. If `subject` and `data.accountId` describe two different accounts, reject or quarantine per procedure; do not arbitrarily pick one field and continue.
+
+Action plan references should be resolved through authorized interfaces and formats. Do not accept an arbitrary URL in a message and call it, as that can create access paths to unintended destinations.
+
+Valid schema only proves data is well-structured. It does not prove the operation truly exists, the user was verified, or the message came from an authorized producer.
+
+### 10.3. Limiting copies in logs, DLQs, and analytics systems
+
+Events can appear in many places: brokers, history stores, dead-letter queues, traces, dashboards, and projection-building environments. Access policies and retention must cover those copies.
+
+Do not log full payloads by default if only event ID, operation ID, event type, and processing outcome are needed. When moving to a DLQ, keep enough data for investigation and controlled replay, while protecting the DLQ as part of the security data system.
+
+## 11. Retries, quarantine, and reconciliation
+
+| Scenario | Required behavior |
 |---|---|
-| Giao dịch credential rollback | Không tồn tại event thành công có thể được relay phát từ giao dịch đó |
-| Commit thành công rồi producer chết | Outbox còn đủ thông tin để phát event sau khi phục hồi |
-| Broker nhận event nhưng relay chưa lưu checkpoint | Cho phép phát lại cùng event; consumer chống xử lý trùng |
-| Consumer chết sau khi commit local nhưng trước khi ACK | Giao lại không tạo thêm hiệu ứng nghiệp vụ ngoài ý định |
-| API session timeout sau khi nhận lệnh | Tra cứu bằng operation hoặc khóa idempotency; không mặc định thất bại rồi tạo lệnh rộng hơn |
-| Schema chưa được hỗ trợ | Cách ly hoặc dừng nhánh xử lý theo chính sách; không bỏ qua một hiệu ứng bảo mật bắt buộc mà không báo lỗi |
-| Một consumer chậm trong thời gian dài | Theo dõi độ trễ và tiến độ operation; recovery không được đóng sai điều kiện |
-| Event cũ được replay | Không tái kích hoạt factor cũ, không tạo lại quyền khôi phục và không thu hồi sai phạm vi phiên mới |
-| Thông báo gửi thất bại | Retry có giới hạn và giám sát; không tự phục hồi authenticator cũ để bù lỗi gửi |
+| Credential transaction rolls back | No success event exists that the relay could emit from that transaction |
+| Commit succeeds then producer dies | Outbox still holds enough data to emit the event after recovery |
+| Broker receives event before relay saves checkpoint | Allow re-emitting the same event; consumers guard against duplicate processing |
+| Consumer dies after local commit before ACK | Redelivery produces no unintended extra business effects |
+| Session API times out after receiving command | Look up by operation or idempotency key; do not assume failure and issue a broader command |
+| Unsupported schema | Quarantine or halt the processing branch per policy; do not silently skip a mandatory security effect |
+| A consumer lags for a long time | Monitor lag and operation progress; recovery must not close under false conditions |
+| Old event is replayed | Do not reactivate old factor, recreate recovery authority, or revoke the wrong scope of new sessions |
+| Notification delivery fails | Bounded retry with monitoring; do not reactivate the old authenticator to compensate for a send error |
 
-Retry nên phân biệt lỗi tạm thời với lỗi dữ liệu hoặc phân quyền. Retry vô hạn một message sai cấu trúc không giúp hoàn tất quy trình và có thể chặn các message khác.
+Retries should distinguish transient failures from data or authorization errors. Infinitely retrying a malformed message will not finish the workflow and can block other messages.
 
-Khi một hiệu ứng bắt buộc nằm trong DLQ, việc chuyển message sang DLQ không đồng nghĩa công việc bảo mật đã được giải quyết. Cần owner xử lý, trạng thái còn thiếu và đường đối soát rõ ràng.
+When a mandatory effect sits in a DLQ, moving the message to the DLQ does not mean the security task is resolved. There must be an owner, a pending state, and a clear reconciliation path.
 
-Đối soát có thể kiểm tra các operation đã commit nhưng chưa có kết quả xử lý cần thiết, outbox chưa được chuyển đi hoặc action plan còn dở. Việc sửa lỗi không nên sinh một event “thành công” giả để ép dashboard xanh. Nếu phát lại cùng sự kiện thì giữ nhận diện của sự kiện; nếu tạo hành động khắc phục mới thì cần định danh, quyền và quan hệ truy nguyên riêng.
+Reconciliation can inspect committed operations lacking required processing outcomes, undelivered outbox entries, or incomplete action plans. Remediation must not generate a fake “success” event to force dashboards green. If replaying the same event, preserve event identity; if creating a new corrective action, require separate identity, authorization, and traceability.
 
-Một lỗi ở notification hay bản chiếu không phải lý do tự bật lại authenticator đã bị thu hồi. Bù trừ trong nghiệp vụ bảo mật phải xét rủi ro; không áp dụng máy móc quy tắc đảo ngược mọi bước trước đó.
+A failure in notifications or projections is not a reason to re-enable a revoked authenticator. Compensation in security business logic must weigh risk; do not mechanically apply rules reversing all prior steps.
 
-## 12. Thay đổi schema và kiểm chứng triển khai
+## 12. Schema evolution and implementation verification
 
-Khi mở rộng event, có thể thêm trường tùy chọn với ý nghĩa rõ ràng và quy tắc mặc định an toàn. Không đổi nghĩa `ACTIVE` từ “đã có thể sử dụng” sang “đang chờ xác minh” mà giữ nguyên phiên bản hợp đồng.
+When extending events, optional fields with clear meanings and safe default rules may be added. Do not change the meaning of `ACTIVE` from “usable” to “pending verification” while keeping the same contract version.
 
-Nếu triển khai song song hai phiên bản event cho cùng một operation, cần ngăn hai consumer hoặc hai nhánh xử lý tạo trùng hiệu ứng. Quan hệ theo operation và khóa hiệu ứng nghiệp vụ giúp bảo vệ ngoài cơ chế deduplication theo event ID. Không dựa vào việc hai message có tên gần giống nhau để tự nhận ra chúng mô tả cùng thay đổi.
+If running two event versions concurrently for the same operation, prevent two consumers or two processing branches from duplicating effects. Operation linkage and business effect keys protect beyond event-ID deduplication. Do not rely on two messages having similar names to recognize they describe the same change.
 
-Các tình huống kiểm thử quan trọng cho một sản phẩm triển khai bài học:
+Key test scenarios for an implementation of this lesson:
 
-| Kiểm thử | Điều cần chứng minh |
+| Test | What must be proven |
 |---|---|
-| TOTP mới chưa được xác nhận | Không phát `FactorReplaced` với nghĩa đã kích hoạt |
-| Lệnh dùng sai tenant hoặc sai account | Không thay credential và không ghi event thành công |
-| Hai request cùng dùng một quyền thay thế | Chỉ có kết quả được phép; không dùng quyền một lần để tạo hai thay đổi |
-| Hai request cạnh tranh trên cùng phiên bản credential | Có xử lý xung đột hoặc tuần tự hóa phù hợp với hợp đồng |
-| Rollback sau khi đã ghi outbox trong transaction | Không có event từ giao dịch rollback được phát như sự thật đã commit |
-| Giao cùng event nhiều lần | Inbox và hiệu ứng nghiệp vụ không bị nhân đôi ngoài ý định |
-| Event 19 đến trước event 18 của hai delta khác nhau | Không bỏ mất hiệu ứng bắt buộc của operation trước |
-| Replay sau khi factor mới lại bị thay tiếp | Không khôi phục trạng thái authenticator đã lỗi thời |
-| Replay sau khi người dùng có session mới hợp lệ | Hành động session vẫn đúng phạm vi của kế hoạch gốc |
-| Consumer nhận event giả từ producer không được phép | Không tạo thông báo hoặc hành động bảo mật từ nguồn đó |
-| Event có reference và tenant mâu thuẫn | Bị từ chối hoặc cách ly, có dấu vết điều tra phù hợp |
-| Một hiệu ứng bắt buộc chưa hoàn tất | Recovery workflow phản ánh đúng trạng thái còn chờ |
-| Event được lưu ở log và DLQ | Không xuất hiện seed, OTP, token khôi phục hoặc bí mật phiên |
+| New TOTP not yet confirmed | Do not emit `FactorReplaced` meaning activated |
+| Command uses wrong tenant or wrong account | Does not change credentials and does not record a success event |
+| Two requests concurrently use one replacement authority | Only the permitted outcome occurs; single-use authority cannot create two changes |
+| Two requests race on the same credential version | Conflict handling or serialization matches contract |
+| Rollback after writing outbox inside transaction | No event from the rolled-back transaction is emitted as a committed fact |
+| Same event delivered multiple times | Inbox and business effects are not duplicated unintentionally |
+| Event 19 arrives before event 18 of two different deltas | Mandatory effect of the earlier operation is not dropped |
+| Replay after the new factor has been replaced again | Does not restore stale authenticator state |
+| Replay after user has a valid new session | Session action stays within the original plan's scope |
+| Consumer receives forged event from unauthorized producer | Does not produce notifications or security actions from that source |
+| Event has conflicting references and tenant | Rejected or quarantined with appropriate investigation trail |
+| A mandatory effect has not completed | Recovery workflow accurately reflects pending state |
+| Events stored in logs and DLQ | No seeds, OTPs, recovery tokens, or session secrets appear |
 
-Về vận hành, có thể đo độ tuổi bản ghi outbox chưa phát, thời gian từ commit đến consumer, số bản giao trùng, số hiệu ứng đang retry, số operation chưa hoàn tất và số message bị cách ly. Các phép đo nên liên kết được bằng event ID và operation ID mà không cần ghi bí mật.
+Operationally, you can measure age of unpublished outbox records, time from commit to consumer, duplicate deliveries, effects currently retrying, incomplete operations, and quarantined messages. Measurements should be correlatable via event ID and operation ID without logging secrets.
 
-Một `FactorReplaced` có ích khi nó mô tả chính xác một thay đổi đã commit và cho phép các dịch vụ thực hiện trách nhiệm tiếp theo có kiểm soát. Sự an toàn của luồng khôi phục còn phụ thuộc việc thay thế được cho phép đúng cách, hiệu ứng được thực thi đúng phạm vi và kết quả hoàn tất phản ánh những bảo đảm thật của hệ thống.
+A `FactorReplaced` is useful when it accurately describes a committed change and lets services carry out follow-up responsibilities in a controlled manner. Recovery safety still depends on the replacement being properly authorized, effects executed within exact scope, and completion outcomes reflecting the system's real guarantees.

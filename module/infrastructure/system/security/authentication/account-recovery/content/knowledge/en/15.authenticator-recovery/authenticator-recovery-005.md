@@ -1,424 +1,424 @@
-# Bằng chứng đăng ký authenticator trong khôi phục tài khoản
+# Authenticator Enrollment Proof in Account Recovery
 
-## 1. Đăng ký lại authenticator là một thay đổi quyền truy cập
+## 1. Re-enrolling an Authenticator Is an Access-Control Change
 
-**Authenticator enrollment proof** là bằng chứng cho thấy quá trình đăng ký một yếu tố xác thực đã đáp ứng các điều kiện cần thiết trước khi yếu tố đó được dùng cho tài khoản.
+**Authenticator enrollment proof** is evidence showing that the enrollment process for an authentication factor has met the necessary conditions before that factor can be used for the account.
 
-Trong khôi phục tài khoản, câu hỏi không chỉ là “đã tạo được mã QR hay public key chưa?”. Hệ thống cần trả lời đồng thời:
+In account recovery, the question is not just "was a QR code or public key generated?". The system must answer all of the following simultaneously:
 
-1. Người yêu cầu đã được phép đăng ký hoặc thay thế yếu tố xác thực của đúng tài khoản này chưa?
-2. Yếu tố mới có thực sự tạo được một bằng chứng hợp lệ mà máy chủ kiểm tra được không?
-3. Bằng chứng đó có thuộc đúng lần đăng ký, đúng mục đích và còn hiệu lực tại lúc kích hoạt không?
+1. Is the claimant already authorized to enroll or replace an authentication factor for this exact account?
+2. Can the new factor actually produce valid evidence that the server can verify?
+3. Does that evidence belong to the exact enrollment attempt, the intended purpose, and remain valid at activation time?
 
-NIST dùng khái niệm *authenticator binding* để chỉ việc thiết lập liên kết giữa một authenticator cụ thể và tài khoản thuê bao, nhờ đó authenticator có thể được dùng để xác thực cho tài khoản. Tạo vật liệu xác thực và gắn quyền sử dụng vật liệu đó vào tài khoản là hai trách nhiệm cần quản lý rõ ràng. [Nguồn: NIST SP 800-63B-4, Authenticator Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/#binding).
+NIST uses the concept of *authenticator binding* to describe establishing a link between a specific authenticator and a subscriber account so the authenticator can be used to authenticate for the account. Generating authentication material and binding authority to use that material to an account are two responsibilities that must be managed explicitly. [Source: NIST SP 800-63B-4, Authenticator Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/#binding).
 
-Bài học đặt việc chứng minh đăng ký trong luồng khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực. Hai ví dụ chính là ứng dụng TOTP và credential WebAuthn/passkey. Các trạng thái, tên trường và giao thức nghiệp vụ trong bài là mô hình thiết kế minh họa, không phải một chuẩn triển khai hoàn chỉnh.
+This lesson situates enrollment proof within recovery flows for passwords, MFA, passkeys, or authentication devices. The two primary examples are TOTP apps and WebAuthn/passkey credentials. The states, field names, and business protocols in this lesson are illustrative design models, not a complete implementation standard.
 
-Ví dụ, một người mất điện thoại chứa ứng dụng TOTP được cấp quyền đặt lại yếu tố sau quy trình khôi phục phù hợp. Máy chủ vẫn chưa nên bật TOTP mới ngay khi hiển thị mã QR. Cần kiểm tra mã từ secret mới, ghi nhận kết quả và hoàn tất việc kích hoạt theo chính sách.
+For example, someone who loses a phone containing a TOTP app is granted authority to reset the factor after an appropriate recovery workflow. The server still should not enable the new TOTP immediately upon displaying the QR code. It must verify a code from the new secret, record the result, and complete activation per policy.
 
-## 2. Phân biệt các loại bằng chứng
+## 2. Distinguishing Types of Evidence
 
-| Loại bằng chứng | Trả lời câu hỏi | Không tự chứng minh |
+| Evidence Type | Question Answered | What It Does Not Prove on Its Own |
 | --- | --- | --- |
-| Quyền đăng ký | Chủ thể nào được phép thay đổi yếu tố cho tài khoản? | Người đó đã cấu hình được yếu tố mới. |
-| Quyền kiểm soát yếu tố mới | Có thể tạo OTP hoặc chữ ký hợp lệ từ vật liệu mới không? | Người tạo bằng chứng là chủ tài khoản hợp lệ. |
-| Tương tác hoặc xác minh cục bộ | Có thao tác người dùng hoặc cơ chế mở khóa cục bộ theo yêu cầu không? | Danh tính pháp lý hoặc quyền khôi phục tài khoản. |
-| Thuộc tính authenticator | Loại yếu tố và đặc tính của nó có phù hợp chính sách không? | Mọi tuyên bố do client gửi đều đáng tin. |
-| Khả năng dùng về sau | Người dùng vừa thử thành công trong ngữ cảnh kiểm tra. | Secret đã được sao lưu an toàn hoặc thiết bị sẽ không bị mất. |
+| Enrollment authority | Which principal is permitted to change factors on the account? | That the person has configured the new factor. |
+| Control over new factor | Can valid OTPs or signatures be generated from the new material? | That the proof creator is the rightful account owner. |
+| Local interaction or verification | Did user interaction or local unlock occur as requested? | Legal identity or account recovery authority. |
+| Authenticator properties | Do the factor type and characteristics satisfy policy? | That every claim sent by the client is trustworthy. |
+| Future usability | The user just tested successfully in the verification context. | That the secret was backed up safely or the device will not be lost. |
 
-Hai loại đầu đặc biệt dễ bị đánh đồng. Kẻ tấn công có thể tự tạo một ứng dụng TOTP hoặc passkey rồi chứng minh quyền kiểm soát nó rất tốt. Bằng chứng đó vẫn không cấp quyền gắn yếu tố vào tài khoản của nạn nhân.
+The first two types are especially easy to conflate. An attacker can create their own TOTP app or passkey and prove control over it very well. That proof still grants zero authority to bind the factor to the victim's account.
 
-Ngược lại, người dùng có quyền khôi phục nhưng quét nhầm mã QR, cấu hình sai thông số hoặc đăng ký credential vào ngữ cảnh sai vẫn có thể tự khóa mình nếu yếu tố được kích hoạt trước khi kiểm tra.
+Conversely, a user with recovery authority who scans the wrong QR code, configures wrong parameters, or registers a credential into the wrong context can still lock themselves out if the factor is activated before verification.
 
-Một thông báo từ client như `enrollmentComplete: true`, ảnh chụp ứng dụng, tên thiết bị hoặc lời xác nhận “tôi đã lưu mã” chỉ là dữ liệu giao diện. Máy chủ phải xác minh đầu ra của giao thức và các điều kiện nghiệp vụ có thẩm quyền.
+A client message like `enrollmentComplete: true`, an app screenshot, a device name, or a confirmation statement "I saved the code" is merely UI data. The server must verify protocol outputs and authoritative business conditions.
 
-### Bằng chứng độc lập phải tồn tại trước quyền đang được cấp
+### Independent Evidence Must Exist Before Granting Authority
 
-Không được thiết kế vòng lặp:
+Never design a circular loop:
 
 ```text
-Người yêu cầu tạo authenticator mới
-    -> authenticator mới tạo được OTP
-    -> coi OTP đó là bằng chứng họ là chủ tài khoản
-    -> cho phép gắn authenticator vào tài khoản.
+Claimant creates new authenticator
+    -> new authenticator generates an OTP
+    -> treat that OTP as proof they are the account owner
+    -> allow binding the authenticator to the account.
 ```
 
-OTP từ yếu tố mới là bằng chứng sử dụng yếu tố, không phải nguồn ủy quyền để sở hữu tài khoản. Quyền đăng ký phải đến từ một trạng thái xác minh hoặc khôi phục đã được chấp thuận độc lập.
+An OTP from the new factor is proof of factor usage, not a source of authorization to own the account. Enrollment authority must come from an independently approved verification or recovery state.
 
-## 3. Những ràng buộc phải giữ từ đầu đến cuối
+## 3. Constraints That Must Hold From Start to Finish
 
-Một bằng chứng chỉ có ý nghĩa khi gắn đúng ngữ cảnh. Có thể xem quan hệ cần bảo vệ là:
+A piece of evidence is meaningful only when bound to the right context. The relationship needing protection can be viewed as:
 
 ```text
-tài khoản + tenant
+account + tenant
     + recovery attempt
-    + quyền đăng ký
+    + enrollment authorization
     + enrollment attempt
-    + authenticator đang chờ
-    + mục đích và loại thao tác
-    + challenge hoặc bước OTP
-    + phiên bản trạng thái bảo mật
+    + pending authenticator
+    + purpose and operation type
+    + challenge or OTP step
+    + security state version
 ```
 
-Các bất biến quan trọng:
+Critical invariants:
 
-- Pending authenticator chưa được dùng để đăng nhập hoặc nâng quyền ở endpoint thông thường.
-- Chỉ kết quả đã được máy chủ xác minh mới có thể làm enrollment chuyển sang đã chứng minh.
-- Bằng chứng cho enrollment A không thể kích hoạt pending authenticator B.
-- Bằng chứng cho thao tác thêm yếu tố không mặc nhiên cho phép xóa mọi yếu tố đang có.
-- Challenge hết hạn, đã dùng hoặc đã thu hồi không được kích hoạt lại bởi retry.
-- Thay đổi trạng thái recovery hoặc thu hồi quyền đăng ký phải có hiệu lực cả khi client giữ một trang cũ.
-- Kích hoạt yếu tố và tiêu thụ quyền tương ứng phải có cơ chế chống thực hiện trùng.
+- A pending authenticator is never used for login or step-up authentication at normal endpoints.
+- Only a server-verified result can transition an enrollment to proven.
+- Proof for enrollment A cannot activate pending authenticator B.
+- Proof for adding a factor does not implicitly permit deleting all existing factors.
+- An expired, used, or revoked challenge must not be reactivated by retries.
+- Recovery state changes or enrollment authorization revocations must take effect even if the client holds an old page.
+- Factor activation and corresponding authority consumption must have duplicate-execution protection.
 
-Tên hiển thị của yếu tố có thể do người dùng nhập để dễ quản lý. Nó không phải định danh bảo mật. “Điện thoại của tôi” không được thay cho `pending_authenticator_id` hoặc credential ID.
+A factor's display name may be entered by the user for convenience. It is not a security identifier. "My Phone" must not substitute for `pending_authenticator_id` or credential ID.
 
-Địa chỉ IP, user agent và thiết bị quen thuộc có thể hỗ trợ đánh giá rủi ro. Không nên dùng một thuộc tính dễ thay đổi như IP làm ràng buộc duy nhất của bằng chứng.
+IP address, user agent, and familiar device signals can assist risk assessment. Do not use an easily mutable attribute like IP as the sole binding for evidence.
 
-## 4. Mô hình dữ liệu và trạng thái chờ
+## 4. Data Model and Pending States
 
-Một mô hình tối thiểu có thể gồm:
+A minimal model may include:
 
-| Đối tượng | Dữ liệu tiêu biểu | Vai trò |
+| Object | Representative Data | Role |
 | --- | --- | --- |
-| Recovery attempt | Tài khoản, mục đích, trạng thái, deadline, phiên bản bảo mật | Ghi quá trình khôi phục đã đạt đến bước nào. |
-| Enrollment authorization | Phạm vi thao tác, nguồn xác minh, thời hạn, trạng thái sử dụng | Cấp quyền tạo và kích hoạt yếu tố trong giới hạn cụ thể. |
-| Enrollment attempt | ID, loại yếu tố, pending ID, trạng thái, bộ đếm, deadline | Liên kết mọi bước của một lần đăng ký. |
-| Pending authenticator | Secret được bảo vệ hoặc public key/credential chờ | Giữ vật liệu chưa được dùng để đăng nhập thông thường. |
-| Enrollment proof | Nguồn bằng chứng, pending ID, phiên bản, thời điểm xác minh | Lưu kết quả kiểm tra đã đạt. |
-| Active authenticator | Định danh, loại, vật liệu xác minh, trạng thái vòng đời | Yếu tố được phép dùng theo chính sách sau khi kích hoạt. |
+| Recovery attempt | Account, purpose, state, deadline, security version | Records how far the recovery process has progressed. |
+| Enrollment authorization | Action scope, verification source, expiration, usage state | Grants authority to create and activate a factor within specific bounds. |
+| Enrollment attempt | ID, factor type, pending ID, state, counters, deadline | Links all steps of a single enrollment attempt. |
+| Pending authenticator | Protected secret or pending public key/credential | Holds material not yet usable for normal login. |
+| Enrollment proof | Evidence source, pending ID, version, verification timestamp | Persists the passed verification outcome. |
+| Active authenticator | Identifier, type, verification material, lifecycle state | Factor permitted for use per policy after activation. |
 
-Có thể dùng state machine:
+A state machine can be used:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: Có quyền và tạo lần đăng ký
-    PENDING --> PROVEN: Máy chủ xác minh bằng chứng
-    PROVEN --> ACTIVE: Hoàn tất các điều kiện kích hoạt
-    PENDING --> CANCELLED: Người dùng hoặc chính sách hủy
-    PROVEN --> CANCELLED: Thu hồi quyền hoặc ngữ cảnh đổi
-    PENDING --> EXPIRED: Hết hạn
-    PROVEN --> EXPIRED: Hết hạn trước kích hoạt
-    ACTIVE --> REVOKED: Thu hồi sau kích hoạt
+    [*] --> PENDING: Authorized and enrollment created
+    PENDING --> PROVEN: Server verifies proof
+    PROVEN --> ACTIVE: Activation conditions satisfied
+    PENDING --> CANCELLED: Cancelled by user or policy
+    PROVEN --> CANCELLED: Authorization revoked or context changed
+    PENDING --> EXPIRED: Expired
+    PROVEN --> EXPIRED: Expired before activation
+    ACTIVE --> REVOKED: Revoked after activation
     CANCELLED --> [*]
     EXPIRED --> [*]
     REVOKED --> [*]
 ```
 
-`PROVEN` là trạng thái trung gian tùy chọn. Nếu không có lý do trì hoãn, hệ thống có thể xác minh và kích hoạt trong cùng một transaction sau khi mọi điều kiện đạt.
+`PROVEN` is an optional intermediate state. If there is no reason to defer, the system can verify and activate within the same transaction once all conditions are met.
 
-Nếu giữ `PROVEN` để chờ đánh giá rủi ro hoặc xác nhận bổ sung, cần deadline và kiểm tra lại quyền khi kích hoạt. Không để một bằng chứng tồn tại vô hạn rồi dùng sau khi recovery đã bị hủy.
+If keeping `PROVEN` to wait for risk review or additional confirmation, enforce a deadline and re-check authority at activation. Do not let a proof exist indefinitely and be used after recovery was cancelled.
 
-Không cần chuyển một bản ghi đã hết hạn hoặc bị hủy trở lại `PENDING`. Người dùng có thể bắt đầu một enrollment mới trong phạm vi quyền còn hợp lệ, với định danh và challenge mới.
+There is no need to transition an expired or cancelled record back to `PENDING`. The user can start a new enrollment within the still-valid authorization scope, with a new identifier and challenge.
 
-## 5. Cấp quyền đăng ký có phạm vi thay vì mở một session đầy đủ
+## 5. Granting Scoped Enrollment Authority Instead of Opening a Full Session
 
-Sau khi quy trình recovery chấp thuận, có thể cấp một quyền ngắn hạn như:
+After the recovery workflow approves, a short-lived grant can be issued such as:
 
 ```text
-subject: tài khoản đã được xác định ở máy chủ
+subject: server-identified account
 scope: ENROLL_REPLACEMENT_AUTHENTICATOR
 allowed_type: TOTP
 recovery_attempt: R
 security_version: V
-expires_at: thời hạn của quyền
-usage: một lần kích hoạt thành công
+expires_at: grant expiration
+usage: one successful activation
 ```
 
-Đây là một ví dụ về **enrollment authorization**, không phải mẫu bearer token để sao chép nguyên vào sản phẩm.
+This is an example of **enrollment authorization**, not a bearer token template to copy verbatim into production.
 
-Quyền này không nên cho phép đọc toàn bộ dữ liệu tài khoản, thay kênh khôi phục, xuất API key hoặc vô hiệu hóa mọi kiểm soát khác. Một trang enrollment chỉ cần những quyền tối thiểu để hoàn thành nhiệm vụ đó.
+This authorization should not permit reading all account data, changing recovery channels, exporting API keys, or disabling other controls. An enrollment page needs only the minimum privileges to complete that task.
 
-Có thể dùng một opaque token có bí mật đủ mạnh hoặc trạng thái phía máy chủ gắn với ngữ cảnh recovery. Nếu dùng bearer token, cần bảo vệ khi truyền/lưu, có khả năng thu hồi và tránh đưa vào query string hay log. Nếu dùng cookie, cần kiểm soát session và chống CSRF phù hợp.
+An opaque token with sufficient secret strength or server-side state bound to the recovery context can be used. If using a bearer token, protect it in transit/storage, support revocation, and avoid placing it in query strings or logs. If using cookies, apply appropriate session controls and CSRF protection.
 
-Các điều kiện cần kiểm tra khi bắt đầu enrollment:
+Conditions to check when starting an enrollment:
 
-1. Quyền thuộc đúng tài khoản, tenant và recovery attempt.
-2. Loại authenticator và thao tác thay thế nằm trong phạm vi được cho phép.
-3. Quyền chưa hết hạn, chưa tiêu thụ và chưa bị thu hồi.
-4. Rủi ro và trạng thái bảo mật vẫn đáp ứng chính sách.
-5. Số lượng pending enrollment và ngân sách thử chưa vượt giới hạn.
+1. The authorization belongs to the right account, tenant, and recovery attempt.
+2. The authenticator type and replacement operation lie within the permitted scope.
+3. The authorization is unexpired, unconsumed, and unrevoked.
+4. Risk and security state still satisfy policy.
+5. Pending enrollment counts and attempt budgets have not exceeded limits.
 
-Một cách triển khai là đặt quyền vào trạng thái dành riêng cho một enrollment ID trong lúc xử lý. Khi hủy hoặc thử lại, quy tắc giải phóng quyền phải rõ ràng, có giới hạn chung; không được tạo vô hạn pending authenticator để có thêm ngân sách đoán OTP.
+One implementation pattern puts the authorization into a reserved state for one enrollment ID while processing. On cancellation or retry, rules for releasing the authorization must be explicit with an overall cap; never allow creating unlimited pending authenticators to gain extra OTP-guessing budgets.
 
-Nếu recovery chưa đủ bằng chứng, việc tạo ra một yếu tố mới không bù được phần thiếu đó. Luồng phải dừng ở bước thích hợp hoặc yêu cầu thêm xác minh.
+If recovery still lacks sufficient evidence, creating a new factor does not compensate for that deficit. The flow must stop at the appropriate step or require additional verification.
 
-## 6. Chứng minh enrollment với TOTP
+## 6. Proving Enrollment With TOTP
 
-### 6.1. Tạo secret mới ở trạng thái chờ
+### 6.1. Generating a New Secret in Pending State
 
-Máy chủ sinh một secret ngẫu nhiên mới cho pending authenticator, ghi các thông số thuật toán cần dùng và lưu secret bằng cơ chế bảo vệ thích hợp. Không dùng lại secret của yếu tố đã báo mất hoặc bị nghi lộ chỉ để giữ cho mã cũ tiếp tục hoạt động.
+The server generates a new random secret for the pending authenticator, records the required algorithm parameters, and stores the secret with appropriate protection. Do not reuse the secret of a factor reported lost or suspected exposed merely to keep old codes working.
 
-TOTP dựa vào secret dùng chung và bước thời gian. Máy chủ và ứng dụng phải thống nhất các thông số; chỉ có hình ảnh một ứng dụng đang hiển thị mã không chứng minh mã đó thuộc secret của lần đăng ký hiện tại. [Nguồn: RFC 6238](https://www.rfc-editor.org/info/rfc6238/).
+TOTP relies on a shared secret and time steps. The server and app must agree on parameters; a picture of an app displaying a code does not prove the code belongs to the current enrollment's secret. [Source: RFC 6238](https://www.rfc-editor.org/info/rfc6238/).
 
-Mã QR provisioning hoặc khóa nhập tay chứa thông tin có thể tái tạo đầu ra của yếu tố. Vì vậy, cần xử lý chúng như bí mật:
+Provisioning QR codes or manual-entry keys contain information capable of reproducing the factor's outputs. Therefore, handle them as secrets:
 
-- Chỉ cung cấp trong ngữ cảnh enrollment đã được cho phép, qua kết nối được bảo vệ.
-- Không đặt secret trong URL trang có thể đi vào lịch sử, referrer hoặc access log.
-- Không cho công cụ phân tích, chụp phiên hoặc tài nguyên ngoài không cần thiết tiếp cận vùng provisioning.
-- Không gửi secret vào email, phiếu hỗ trợ hoặc thông báo audit.
-- Hủy vật liệu chờ khi enrollment bị hủy hoặc hết hạn theo quy tắc lưu trữ đã định.
+- Provide only within an authorized enrollment context, over a protected connection.
+- Never place the secret in page URLs that could enter browser history, referrer headers, or access logs.
+- Do not let analytics tools, session replay, or unnecessary external resources access the provisioning area.
+- Never send the secret in emails, support tickets, or audit notifications.
+- Destroy pending material when enrollment is cancelled or expires according to defined retention rules.
 
-Chỉ hash secret như password thường không đủ cho máy chủ tính TOTP về sau. Thiết kế cần cho phép thành phần xác minh sử dụng secret trong môi trường được bảo vệ, chẳng hạn thông qua mã hóa và quản lý khóa có kiểm soát quyền truy cập.
+Hashing the secret like a regular password is insufficient for the server to compute TOTP later. The design must allow the verification component to use the secret in a protected environment, such as via encryption and access-controlled key management.
 
-### 6.2. Kiểm tra mã từ đúng secret đang chờ
+### 6.2. Checking Codes Against the Exact Pending Secret
 
-Người dùng nhập mã do ứng dụng vừa cấu hình tạo ra. Máy chủ lấy pending secret từ enrollment hiện hành và xác minh trong cửa sổ thời gian đã định.
+The user enters a code generated by the newly configured app. The server retrieves the pending secret from the current enrollment and verifies it within the configured time window.
 
-Không nên thử mã nhập vào với mọi secret của tài khoản rồi kết luận enrollment thành công nếu bất kỳ secret nào khớp. Một mã từ yếu tố cũ có thể là bằng chứng ủy quyền nếu chính sách cho phép, nhưng không chứng minh yếu tố mới đã được cấu hình.
+Do not test the submitted code against every secret on the account and declare enrollment successful if any secret matches. A code from an old factor may be authorization evidence if policy permits, yet it does not prove the new factor was configured.
 
-Ví dụ contract:
+Example contract:
 
 ```text
 verifyPendingTotp(enrollmentId, code):
-    kiểm tra quyền và trạng thái enrollment
-    lấy đúng pending authenticator
-    kiểm tra deadline và ngân sách thử
-    so mã với secret và thông số của pending authenticator
-    nếu đạt: ghi bước thời gian đã được dùng cho bằng chứng này
-    nếu không đạt: cập nhật thất bại trong phạm vi chung thích hợp
+    check authorization and enrollment state
+    fetch the exact pending authenticator
+    check deadline and attempt budget
+    compare code against the pending authenticator's secret and parameters
+    if matched: record the used time step for this proof
+    if not matched: update failure within the appropriate shared scope
 ```
 
-Giữ mã ở dạng chuỗi để không làm mất số 0 ở đầu. Không mở rộng cửa sổ thời gian vô hạn khi người dùng liên tục nhập sai; cần xử lý lệch đồng hồ bằng quy tắc rõ ràng.
+Keep the code as a string so leading zeros are not lost. Do not widen the time window indefinitely when the user repeatedly enters wrong codes; clock skew must be handled with explicit rules.
 
-Ngân sách thử phải được áp dụng nguyên tử khi có request đồng thời. Regenerate QR, đổi tab hoặc tạo lại pending enrollment không được đặt lại mọi bộ giới hạn của cùng quyền recovery.
+Attempt budgets must be enforced atomically under concurrent requests. Regenerating QR codes, switching tabs, or recreating pending enrollments must not reset all limits for the same recovery authorization.
 
-### 6.3. Mang trạng thái chống replay sang yếu tố hoạt động
+### 6.3. Carrying Replay-Prevention State Into the Active Factor
 
-RFC 6238 yêu cầu không chấp nhận lại OTP sau một lần xác minh thành công của chính OTP đó. Nếu mã đã được dùng làm bằng chứng enrollment, việc kích hoạt không nên xóa sạch dấu vết sử dụng để cùng mã lập tức được dùng lại ở endpoint đăng nhập. [Nguồn: RFC 6238, Validation and Time-Step Size](https://www.rfc-editor.org/info/rfc6238/).
+RFC 6238 requires rejecting an OTP after a successful verification of that same OTP. If a code was used as enrollment proof, activation must not wipe usage traces so the same code can immediately be reused at the login endpoint. [Source: RFC 6238, Validation and Time-Step Size](https://www.rfc-editor.org/info/rfc6238/).
 
-Cần chuyển trạng thái chống replay phù hợp sang active authenticator, theo chính sách cửa sổ xác minh đang dùng. Việc lưu mốc bước lớn nhất hay tập các bước đã dùng có khác biệt khi nhận request sai thứ tự; phải dùng nhất quán giữa enrollment và xác thực thông thường.
+Appropriate replay-prevention state must be carried over to the active authenticator according to the verification window policy in use. Storing only the highest accepted step versus a set of used steps behaves differently for out-of-order requests; behavior must be consistent between enrollment and normal authentication.
 
-Một mã hợp lệ chỉ cho thấy có bên tạo được đầu ra từ secret mới. Nó không chứng minh secret chỉ tồn tại trên một thiết bị, không bị chụp lại hoặc đã được sao lưu an toàn. Nếu người dùng nhập lại cùng secret vào hai ứng dụng, hai bản sao đó không tự trở thành hai yếu tố độc lập.
+A valid code only shows some party produced output from the new secret. It does not prove the secret exists on only one device, was not photographed, or was backed up securely. If a user enters the same secret into two apps, those two copies do not automatically become two independent factors.
 
-## 7. Chứng minh enrollment với WebAuthn hoặc passkey
+## 7. Proving Enrollment With WebAuthn or Passkeys
 
-### 7.1. Lưu credential chờ từ một registration được xác minh
+### 7.1. Storing a Pending Credential From a Verified Registration
 
-WebAuthn phân biệt registration và assertion. Máy chủ kiểm tra challenge, origin, RP ID cùng yêu cầu của ceremony; assertion còn cần chữ ký hợp lệ từ public key của credential. Attestation `none` không cung cấp chứng thực nguồn gốc authenticator. [Nguồn: W3C WebAuthn, Registration và Assertion Verification](https://www.w3.org/TR/webauthn-3/#sctn-registering-a-new-credential).
+WebAuthn distinguishes registration from assertion. The server verifies the challenge, origin, RP ID, and ceremony requirements; assertion additionally requires a valid signature from the credential's public key. Attestation `none` provides no attestation of authenticator provenance. [Source: W3C WebAuthn, Registration and Assertion Verification](https://www.w3.org/TR/webauthn-3/#sctn-registering-a-new-credential).
 
-Để triển khai, dùng thư viện WebAuthn phía máy chủ được duy trì, cấu hình đúng RP, origin và chính sách yêu cầu. Danh sách khái niệm ở trên không thay thế toàn bộ thuật toán kiểm tra của chuẩn, bao gồm các tùy chọn, cờ và extension liên quan.
+For implementation, use a maintained server-side WebAuthn library configured with the right RP, origin, and requirement policies. The conceptual list above does not replace the standard's full verification algorithm, including relevant options, flags, and extensions.
 
-Tài khoản và user handle cần được xác định từ ngữ cảnh có thẩm quyền của máy chủ. Không cho client đổi `account_id` trong response rồi gắn credential sang tài khoản khác.
+Account and user handle must be determined from the server's authoritative context. Never let the client swap `account_id` in the response and bind the credential to another account.
 
-Credential mới được lưu ở trạng thái chờ. Pending record giữ credential ID, public key và các thuộc tính đã được xác minh cần cho chính sách. Những tên thiết bị hoặc mô tả do client cung cấp chỉ hỗ trợ giao diện.
+The new credential is stored in pending state. The pending record holds the credential ID, public key, and verified attributes needed by policy. Device names or descriptions supplied by the client only assist UI display.
 
-### 7.2. Kiểm tra dùng chính credential mới
+### 7.2. Testing Usage of the New Credential Itself
 
-Bài học chọn một chính sách minh họa: sau khi registration hợp lệ, thực hiện thêm một assertion bằng chính credential chờ trước khi kích hoạt.
+This lesson adopts an illustrative policy: after a valid registration, perform an additional assertion using the pending credential itself before activation.
 
-Mục tiêu của bước này là kiểm tra đường sử dụng credential mới trong ngữ cảnh recovery. Đây là bước kiểm tra bổ sung của thiết kế, không phải khẳng định mọi registration của mọi sản phẩm đều bắt buộc có thêm một ceremony như vậy.
+The goal of this step is verifying the usage path of the new credential in the recovery context. This is an added verification step of the design, not a claim that every registration in every product strictly requires such an extra ceremony.
 
-Một trình tự có thể là:
+A possible sequence:
 
 ```text
-1. Registration hợp lệ tạo pending credential C cho enrollment E.
-2. Máy chủ tạo challenge mới Q cho thao tác PROVE_PENDING_CREDENTIAL.
-3. Q gắn với E, C, quyền đăng ký và phiên bản bảo mật.
-4. Client yêu cầu sử dụng C để tạo assertion.
-5. Máy chủ xác minh assertion bằng public key của C.
-6. Nếu mọi ràng buộc còn hợp lệ, ghi proof cho chính E và C.
+1. Valid registration creates pending credential C for enrollment E.
+2. Server generates new challenge Q for operation PROVE_PENDING_CREDENTIAL.
+3. Q is bound to E, C, enrollment authorization, and security version.
+4. Client requests using C to generate an assertion.
+5. Server verifies the assertion with C's public key.
+6. If all bindings remain valid, record proof for exact E and C.
 ```
 
-Không dùng challenge registration làm challenge kiểm tra assertion. Hai bước khác mục đích và cần có trạng thái riêng để tránh phát lại hoặc nhầm response.
+Do not reuse the registration challenge as the assertion test challenge. The two steps have different purposes and need separate state to avoid replay or response confusion.
 
-Nếu tài khoản còn credential cũ D, assertion của D không được tính là bằng chứng sử dụng C. Nó có thể phục vụ bước ủy quyền riêng, nhưng proof enrollment phải trỏ đúng credential mới.
+If the account still has an old credential D, an assertion from D must not count as proof of using C. It may serve a separate authorization step, whereas enrollment proof must point strictly to the new credential.
 
-Chỉ khai báo danh sách credential dự kiến ở client chưa đủ. Máy chủ vẫn phải kiểm tra credential trả về đúng pending record và đúng enrollment. Endpoint đăng nhập thông thường tiếp tục từ chối credential chờ.
+Merely specifying the expected credential allowlist on the client is not enough. The server must still verify that the returned credential matches the exact pending record and exact enrollment. Normal login endpoints continue rejecting pending credentials.
 
-### 7.3. Đọc đúng ý nghĩa của thuộc tính xác thực
+### 7.3. Reading Authentication Flags Accurately
 
-User presence hoặc user verification của WebAuthn không tự chứng minh danh tính pháp lý hay quyền khôi phục tài khoản. Chúng cần được diễn giải trong đúng ceremony và chính sách. [Nguồn: W3C WebAuthn, Verifying an Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
+WebAuthn user presence or user verification does not by itself prove legal identity or account recovery authority. They must be interpreted within the right ceremony and policy. [Source: W3C WebAuthn, Verifying an Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
 
-Từ góc độ thiết kế recovery, không suy ra “có sinh trắc học” đồng nghĩa “đúng chủ tài khoản”. Một người kiểm soát thiết bị của họ cũng có thể thực hiện xác minh cục bộ trên thiết bị đó.
+From a recovery design perspective, do not infer that "biometrics present" equals "rightful account owner." Anyone who controls their own device can also perform local verification on that device.
 
-Tương tự, một passkey có thể liên quan đến cơ chế đồng bộ. Bằng chứng dùng được credential không tự chứng minh khóa chỉ tồn tại trên một thiết bị vật lý hay độc lập với mọi yếu tố dự phòng khác. Nếu sản phẩm yêu cầu đặc tính cụ thể, cần chính sách chấp nhận và bằng chứng thuộc tính tương ứng.
+Similarly, a passkey may involve synchronization mechanisms. Proof that a credential works does not by itself prove the key exists on a single physical device or is independent of every other backup factor. If the product requires specific properties, corresponding acceptance policies and attribute evidence are needed.
 
-## 8. Lưu proof đủ để kiểm tra quyết định
+## 8. Persisting Sufficient Proof to Audit Decisions
 
-Một bản proof có thể lưu:
+A proof record can store:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `proof_id` | Định danh kết quả xác minh phía máy chủ. |
-| `enrollment_id` | Lần đăng ký tạo ra bằng chứng. |
-| `pending_authenticator_id` | Yếu tố chờ thực sự được kiểm tra. |
-| `material_version` hoặc fingerprint phù hợp | Phiên bản secret/credential mà phép kiểm tra đã dùng. |
-| `authorization_id` | Quyền cho phép thực hiện enrollment. |
-| `proof_method` | Ví dụ TOTP từ secret mới hoặc assertion bằng credential mới. |
-| `challenge_id` hoặc thông tin replay cần thiết | Ràng buộc với một lần kiểm tra cụ thể. |
-| `verified_at`, `expires_at` | Thời điểm và giới hạn sử dụng kết quả. |
-| `policy_version`, `security_version` | Ngữ cảnh chính sách và trạng thái bảo mật. |
-| `state` | Ví dụ còn hiệu lực, đã dùng hoặc bị thu hồi. |
+| `proof_id` | Server-side identifier of the verification result. |
+| `enrollment_id` | Enrollment attempt that produced the evidence. |
+| `pending_authenticator_id` | Exact pending factor verified. |
+| `material_version` or appropriate fingerprint | Version of the secret/credential used by the check. |
+| `authorization_id` | Authority permitting the enrollment. |
+| `proof_method` | E.g., TOTP from new secret or assertion with new credential. |
+| `challenge_id` or required replay info | Binding to one specific verification check. |
+| `verified_at`, `expires_at` | Timestamp and validity limit for using the result. |
+| `policy_version`, `security_version` | Policy context and security state. |
+| `state` | E.g., valid, used, or revoked. |
 
-Không cần lưu OTP rõ hoặc private key để tạo audit. Với TOTP, secret vẫn được quản lý trong kho vật liệu xác thực; proof chỉ ghi lại kết quả kiểm tra và liên kết cần thiết.
+Plaintext OTPs or private keys need not be stored to create an audit trail. For TOTP, the secret remains managed in the authentication material store; the proof only records the check outcome and necessary links.
 
-Với chữ ký hoặc dữ liệu ceremony, không mặc định phải lưu toàn bộ response thô vô thời hạn. Cần cân nhắc mục đích điều tra, quyền truy cập và thời hạn giữ; hạn chế thông tin thiết bị có thể dùng để theo dõi người dùng.
+For signatures or ceremony data, storing entire raw responses indefinitely is not required by default. Consider investigative needs, access permissions, and retention periods; limit device details that could be used to track users.
 
-Fingerprint của public key có thể giúp phát hiện pending record đã đổi. Hash của một secret TOTP không nên được công khai hoặc đưa vào metric. Việc chọn thông tin ràng buộc phải phù hợp loại vật liệu và mức nhạy cảm.
+A public key fingerprint can help detect whether a pending record changed. Hashes of TOTP secrets should not be exposed or placed into metrics. Choosing binding metadata must suit the material type and sensitivity level.
 
-`proof_id` không tự là một bearer capability. Biết ID không được phép kích hoạt yếu tố hoặc lấy secret. Endpoint xử lý vẫn phải kiểm tra quyền, tài khoản, trạng thái và phạm vi của proof.
+`proof_id` is not itself a bearer capability. Knowing the ID must not allow activating a factor or fetching secrets. Processing endpoints must still verify authority, account, state, and proof scope.
 
-Nếu proof được truyền giữa các dịch vụ, bên nhận phải xác thực nguồn và tính toàn vẹn, không tin một cờ `verified = true` trong request do client có thể sửa.
+If proofs are passed between services, the receiver must authenticate the source and integrity, never trusting a `verified = true` flag in a client-modifiable request.
 
-## 9. Kích hoạt nguyên tử với tiêu thụ quyền và proof
+## 9. Atomic Activation With Authority and Proof Consumption
 
-Xác minh được mật mã là một phần của quyết định. Trước khi cấp quyền sử dụng cho authenticator mới, trạng thái recovery vẫn phải hợp lệ.
+Cryptographic verification is only part of the decision. Before granting usage rights to the new authenticator, recovery state must still be valid.
 
-Một mô hình hoàn tất:
+A completion model:
 
 ```text
 completeEnrollment(request):
-    đọc ngữ cảnh do máy chủ quản lý
-    kiểm tra định dạng và giới hạn tải
-    xác minh bằng chứng của đúng pending authenticator
-    tạo kết quả kiểm tra nội bộ gắn với các phiên bản đã đọc
+    read server-managed context
+    validate format and payload limits
+    verify evidence for the exact pending authenticator
+    produce internal check result bound to the read versions
 
     BEGIN
 
-    khóa các đối tượng theo thứ tự thống nhất:
+    lock objects in consistent order:
         account -> recovery -> authorization -> enrollment -> pending/challenge
 
-    đọc lại thời gian và trạng thái có thẩm quyền
-    kiểm tra recovery còn cho phép hoàn tất
-    kiểm tra authorization còn hạn, đúng scope và chưa tiêu thụ
-    kiểm tra enrollment còn đúng trạng thái và đúng pending ID
-    kiểm tra phiên bản vật liệu, challenge và phiên bản bảo mật chưa đổi
-    kiểm tra kết quả mật mã thuộc đúng các đối tượng vừa khóa
-    kiểm tra các điều kiện bổ sung của chính sách đã đạt
+    re-read authoritative time and state
+    verify recovery still permits completion
+    verify authorization is unexpired, properly scoped, and unconsumed
+    verify enrollment is in expected state and matches pending ID
+    verify material version, challenge, and security version have not changed
+    verify cryptographic result belongs to the exact locked objects
+    verify additional policy conditions are met
 
-    ghi proof hoặc tiêu thụ proof đang chờ
-    đánh dấu challenge đã dùng theo cơ chế của từng loại yếu tố
-    chuyển pending authenticator thành ACTIVE
-    mang trạng thái chống replay cần thiết sang ACTIVE
-    tiêu thụ quyền kích hoạt
-    xử lý yếu tố cũ đúng phạm vi được cho phép
-    cập nhật phiên bản/trạng thái recovery liên quan
-    ghi audit và công việc thông báo vào outbox
+    persist proof or consume pending proof
+    mark challenge used per factor-type mechanism
+    transition pending authenticator to ACTIVE
+    carry necessary replay-prevention state to ACTIVE
+    consume activation authorization
+    handle old factors within exact permitted scope
+    update related recovery version/state
+    write audit and notification work to outbox
 
     COMMIT
 
-    trả kết quả đã commit
+    return committed result
 ```
 
-Đây là giả mã nghiệp vụ. Phần xác minh ngoài transaction phải là logic đáng tin cậy của máy chủ, gắn với snapshot bất biến hoặc phiên bản rõ ràng. Không tiếp nhận một “kết quả kiểm tra nội bộ” do trình duyệt tự tạo.
+This is business pseudocode. Cryptographic verification outside the transaction must be trusted server logic bound to an immutable snapshot or explicit versions. Never accept an "internal check result" created by the browser.
 
-Làm mật mã trước khi giữ khóa có thể giúp transaction ngắn hơn, nhưng bắt buộc kiểm tra lại các phiên bản trong transaction. Nếu public key, pending secret hoặc challenge đã thay đổi, kết quả vừa tính không được áp dụng cho bản ghi mới.
+Performing cryptography before holding locks can keep transactions shorter, yet re-checking versions inside the transaction is mandatory. If the public key, pending secret, or challenge changed, the computed result must not apply to the new record.
 
-Nếu chọn lưu `PROVEN` trong một transaction trước, transaction kích hoạt phải kiểm tra proof đã lưu, thời hạn và các ràng buộc tương tự. Không thể bỏ kiểm tra quyền chỉ vì proof từng hợp lệ.
+If choosing to persist `PROVEN` in a prior transaction, the activation transaction must check the stored proof, expiration, and similar constraints. Authority checks cannot be skipped merely because the proof was once valid.
 
-### Các thao tác liên quan phải cùng phối hợp
+### Related Operations Must Coordinate Together
 
-Khóa account ở đường hoàn tất không giúp gì nếu đường hủy recovery hoặc thu hồi authorization không sử dụng cùng cơ chế phối hợp. Mọi đường ghi liên quan cần thống nhất khóa, phiên bản hoặc compare-and-set.
+Locking the account on the completion path helps nothing if recovery cancellation or authorization revocation paths do not use the same coordination mechanism. All related write paths must align on locking, versioning, or compare-and-set.
 
-Có thể dùng các ràng buộc duy nhất để bảo vệ thêm, chẳng hạn một authorization chỉ có một kết quả kích hoạt khi chính sách quy định dùng một lần. Credential ID cũng cần quy tắc duy nhất phù hợp phạm vi RP và mô hình tài khoản, tránh gắn nhầm cùng credential cho nhiều chủ thể.
+Unique constraints can provide extra protection, such as ensuring one authorization yields at most one activation result when policy specifies single-use. Credential IDs also need uniqueness rules fitting the RP scope and account model to avoid accidentally binding the same credential to multiple subjects.
 
-Nếu tăng security version trong lúc hoàn tất, cần nhất quán với trạng thái sau thay đổi của yếu tố vừa kích hoạt. Không để cơ chế thu hồi chung vô tình coi yếu tố mới là bằng chứng cũ ngay sau commit.
+If incrementing the security version during completion, stay consistent with the post-change state of the newly activated factor. Do not let a generic revocation mechanism accidentally treat the new factor as stale evidence right after commit.
 
-Kết quả thành công chỉ được trả sau commit. Một thông báo đã gửi hoặc một callback xử lý xong không thay thế trạng thái giao dịch.
+Success results are returned only after commit. A sent notification or finished callback does not substitute for transaction state.
 
-### Không giả định transaction cục bộ bao trùm dịch vụ khác
+### Do Not Assume Local Transactions Span Other Services
 
-Nếu authenticator ở một dịch vụ và quyền recovery ở dịch vụ khác, hai lần ghi độc lập có thể thất bại giữa chừng. Cần thiết kế giao thức hoàn tất có idempotency, trạng thái chuyển tiếp và đối soát phù hợp.
+If the authenticator lives in one service and recovery authority in another, two independent writes can fail halfway. Completion protocols must be designed with idempotency, transitional states, and appropriate reconciliation.
 
-Ví dụ, dịch vụ nhận lệnh kích hoạt phải kiểm tra lệnh hợp lệ và không tạo thêm yếu tố khi nhận lại cùng operation ID. Outbox giúp chuyển lệnh sau commit, nhưng không tự bảo đảm mọi thay đổi xuyên dịch vụ xảy ra nguyên tử.
+For instance, the service receiving the activation command must validate the command and avoid creating duplicate factors when receiving the same operation ID again. An outbox helps dispatch commands after commit, yet does not automatically make all cross-service changes atomic.
 
-Trong thời gian chưa xác định kết quả, không mở quyền rộng rồi chờ job nền “sửa lại nếu có lỗi”.
+While the outcome remains undetermined, do not open broad permissions and wait for a background job to "fix it if something fails."
 
-## 10. Request đồng thời, retry và response bị mất
+## 10. Concurrent Requests, Retries, and Lost Responses
 
-### Hai tab cùng đăng ký từ một quyền
+### Two Tabs Enrolling From One Authorization
 
-Giả sử tab A tạo pending TOTP P1, còn tab B tạo pending TOTP P2. Người dùng nhập mã từ P1 vào trang đang trỏ P2.
+Suppose tab A creates pending TOTP P1, while tab B creates pending TOTP P2. The user enters a code from P1 into the page pointing to P2.
 
-Nếu server tìm mã trong mọi pending secret rồi chấp nhận bất kỳ kết quả khớp nào, nó có thể kích hoạt yếu tố không tương ứng với giao diện. Cần ràng buộc request vào đúng enrollment và pending ID.
+If the server searches for the code across all pending secrets and accepts any match, it may activate a factor that does not match the UI. Requests must be bound to the exact enrollment and pending ID.
 
-Có thể chọn chỉ một pending enrollment hiện hành cho mỗi authorization hoặc hỗ trợ nhiều pending với quy tắc rõ ràng. Dù chọn cách nào, quyền cho một lần kích hoạt không được làm hai yếu tố cùng trở thành active do race.
+You can choose only one current pending enrollment per authorization or support multiple pending records with explicit rules. Either way, a single-activation grant must not allow two factors to become active due to a race.
 
-### Verify chạy đồng thời với cancel
+### Verify Running Concurrently With Cancel
 
-Nếu cancel commit trước, proof về sau phải bị từ chối dù phép kiểm tra mật mã đã tính xong.
+If cancel commits first, the subsequent proof must be rejected even if the cryptographic check already completed.
 
-Nếu activation commit trước, request cancel phải hiểu trạng thái đã chuyển sang active. Nó không được xóa tùy tiện một bản pending đã không còn tồn tại theo cách làm mất audit. Muốn thu hồi yếu tố active cần đi qua quy trình thu hồi có quyền phù hợp.
+If activation commits first, the cancel request must recognize the state has moved to active. It must not arbitrarily delete a pending record that no longer exists in a way that loses audit history. Revoking an active factor must go through a properly authorized revocation workflow.
 
-### Response thất lạc sau commit
+### Lost Response After Commit
 
-Người dùng có thể không nhận được thông báo thành công dù yếu tố đã active. Request thử lại cần nhận lại cùng kết quả đã commit trong ngữ cảnh được phép, hoặc được hướng dẫn kiểm tra trạng thái an toàn.
+The user may miss the success response even though the factor is already active. Retry requests should receive the same committed result within an authorized context, or be guided to check status safely.
 
-Không được:
+Never:
 
-- Kích hoạt thêm một yếu tố mới để “bù” response mất.
-- Đưa authorization đã dùng về chưa dùng.
-- Đặt challenge đã tiêu thụ thành hoạt động.
-- Hiển thị lại TOTP secret chỉ vì trang báo lỗi mạng.
+- Activate another new factor to "make up" for a lost response.
+- Reset a consumed authorization back to unused.
+- Mark a consumed challenge active again.
+- Re-display a TOTP secret merely because the page reported a network error.
 
-Khóa idempotency cần gắn với chủ thể, enrollment và ý định thao tác. Một khóa do client chọn không thể cho phép nhận kết quả của tài khoản khác.
+Idempotency keys must bind to the subject, enrollment, and operation intent. A client-chosen key cannot allow retrieving another account's result.
 
-## 11. Thay thế yếu tố cũ mà không mở khoảng trống bảo mật
+## 11. Replacing Old Factors Without Opening a Security Gap
 
-Có hai tình huống khác nhau:
+Two scenarios differ:
 
-| Tình huống | Hướng xử lý |
+| Scenario | Handling Direction |
 | --- | --- |
-| Đổi thiết bị có kế hoạch, yếu tố cũ còn đáng tin | Có thể giữ yếu tố cũ trong quá trình chờ và thu hồi theo chính sách sau khi yếu tố mới dùng được. |
-| Báo mất hoặc nghi bị lộ yếu tố cũ | Cần xử lý thu hồi/hạn chế yếu tố cũ theo rủi ro; không mặc định giữ hoạt động đến khi enrollment mới xong. |
+| Planned device swap, old factor still trusted | May keep old factor during pending stage and revoke per policy once new factor works. |
+| Reported lost or suspected compromised old factor | Must handle revoking/restricting old factor based on risk; do not leave active by default until new enrollment finishes. |
 
-Không có một thứ tự cố định an toàn cho mọi tình huống. Nếu yếu tố cũ bị nghi chiếm, việc tiếp tục tin nó có thể cho kẻ tấn công hủy recovery hoặc tạo enrollment cạnh tranh. Nếu chỉ đang đổi thiết bị bình thường, xóa yếu tố cũ trước khi kiểm tra yếu tố mới có thể tự khóa người dùng.
+There is no single fixed order safe for every scenario. If the old factor is suspected compromised, continuing to trust it could allow an attacker to cancel recovery or create a competing enrollment. If merely performing a normal device swap, deleting the old factor before testing the new one can lock the user out.
 
-Authorization cần nói rõ yếu tố nào đang được thay thế và quyền xóa đến đâu. “Đăng ký một TOTP thay thế” không mặc nhiên là quyền xóa mọi passkey hay đổi email khôi phục.
+The authorization must state explicitly which factor is being replaced and how far deletion extends. "Enroll a replacement TOTP" does not implicitly grant permission to delete all passkeys or change recovery email.
 
-Khôi phục một yếu tố không có nghĩa xóa các phương thức dự phòng hợp lệ khác. Đồng thời, các mã dự phòng hoặc proof đã lộ cần có chính sách thu hồi riêng; không giả định enrollment mới tự làm chúng mất hiệu lực.
+Recovering one factor does not mean deleting other valid backup methods. Meanwhile, exposed backup codes or proofs require separate revocation policies; do not assume the new enrollment automatically invalidates them.
 
-Nếu quá trình bị gián đoạn trước activation, pending secret hoặc credential chờ không được dùng để đăng nhập. Có thể dọn vật liệu đó sau khi giữ đủ dữ liệu audit cần thiết. Một bản backup cũ được phục hồi cũng không được tự làm pending enrollment đã hủy sống lại.
+If the process is interrupted before activation, pending secrets or pending credentials must not be usable for login. Such material can be cleaned up after retaining required audit data. Restoring an old backup must also not resurrect cancelled pending enrollments.
 
-## 12. Đăng ký qua nhiều thiết bị và chống gắn nhầm
+## 12. Multi-Device Enrollment and Preventing Misbinding
 
-Một người có thể mở luồng recovery trên máy tính rồi thêm authenticator ở điện thoại mới. Khi đó, mã liên kết hoặc QR ghép cặp chỉ là cầu nối giữa hai endpoint; nó không thay thế bằng chứng ủy quyền.
+Someone may start a recovery flow on a desktop computer and add an authenticator on a new phone. In that case, a linking code or pairing QR is only a bridge between two endpoints; it does not replace authorization evidence.
 
-Thiết kế cần bảo đảm:
+The design must ensure:
 
-- Mã liên kết ngẫu nhiên, có thời hạn, có kiểm soát thử và chỉ được dùng đúng mục đích.
-- Mã gắn với enrollment, tài khoản và endpoint đang được chấp thuận.
-- Endpoint phê duyệt thực sự có trạng thái xác minh hoặc recovery phù hợp.
-- Người dùng thấy rõ họ đang thêm yếu tố nào và cho tài khoản nào, với thông tin hiển thị được giảm lộ phù hợp.
-- Không lấy một callback từ endpoint mới làm sự chấp thuận thay cho endpoint có thẩm quyền.
-- Việc hủy ở một phía được kiểm tra tại quyết định hoàn tất.
+- Linking codes are random, time-bounded, attempt-controlled, and usable only for their intended purpose.
+- Codes bind to the approved enrollment, account, and endpoints.
+- The approving endpoint genuinely holds appropriate verification or recovery state.
+- The user clearly sees which factor they are adding and for which account, with displayed details appropriately minimized.
+- Never accept a callback from the new endpoint as approval in place of the authoritative endpoint.
+- Cancellation on one side is checked at the completion decision.
 
-Kẻ tấn công có thể gửi người dùng một QR do chính chúng tạo rồi nói đó là bước “đồng bộ” hoặc “xác minh danh tính”. Nếu người dùng phê duyệt nhầm, một bằng chứng kỹ thuật hợp lệ vẫn có thể nằm trong một giao dịch bị thao túng.
+An attacker could send a victim a QR code the attacker generated and call it a "sync" or "identity verification" step. If the victim approves by mistake, technically valid proof can still sit inside a manipulated transaction.
 
-Giao diện cần giải thích tác động bằng ngôn ngữ cụ thể, chẳng hạn “Thêm phương thức xác thực cho tài khoản này”. Không dùng một nút chung “Tiếp tục” cho cả xác nhận địa chỉ, phê duyệt thiết bị và thay thế MFA mà không cho người dùng thấy khác biệt.
+The UI must explain the impact in concrete language, such as "Add an authentication method to this account." Do not use a generic "Continue" button for address confirmation, device approval, and MFA replacement without showing the difference to the user.
 
-Các endpoint thay đổi trạng thái cần kiểm soát quyền và chống CSRF phù hợp. GET tải trang, ảnh QR hoặc link preview không được tự hoàn tất activation. Chống XSS và hạn chế tài nguyên ngoài ở trang provisioning cũng quan trọng vì một phiên trình duyệt bị chiếm có thể làm lộ secret hoặc thao túng ý định đăng ký.
+State-changing endpoints need authorization checks and appropriate CSRF protection. Loading a page via GET, QR images, or link previews must never automatically complete activation. XSS prevention and restricting external resources on provisioning pages are also vital because a compromised browser session can leak secrets or manipulate enrollment intent.
 
-Nếu có quyền hỗ trợ thủ công, nhân viên không nên yêu cầu người dùng gửi TOTP secret, ảnh QR hoặc private key. Quyền phê duyệt của nhân viên phải được giới hạn và có bằng chứng theo quy trình, không dựa vào việc họ nhìn thấy ảnh ứng dụng.
+If manual support authority exists, staff should not ask users to send TOTP secrets, QR images, or private keys. Staff approval authority must be scoped and backed by workflow evidence, not based on looking at an app screenshot.
 
-## 13. Session và thông báo sau khi đăng ký thành công
+## 13. Sessions and Notifications After Successful Enrollment
 
-Đăng ký yếu tố mới, hoàn tất recovery và cấp session đăng nhập là các quyết định khác nhau.
+Enrolling a new factor, completing recovery, and issuing a login session are separate decisions.
 
-Sau activation, hệ thống cần xác định:
+After activation, the system must determine:
 
-| Đối tượng | Quyết định cần có |
+| Object | Decision Needed |
 | --- | --- |
-| Enrollment authorization | Đã được tiêu thụ hoặc thu hồi đúng phạm vi chưa? |
-| Recovery proof và attempt còn dư | Có còn được dùng cho thao tác nào nữa không? |
-| Session recovery giới hạn | Đóng, giữ phạm vi hẹp hay chuyển qua một bước đăng nhập mới? |
-| Session hiện có | Session nào cần thu hồi theo sự kiện mất hoặc lộ yếu tố? |
-| Refresh token và trusted-device grant | Có phụ thuộc vào yếu tố hoặc trạng thái bảo mật đã thay đổi không? |
-| Phương thức dự phòng | Giữ, cấp lại hoặc thu hồi theo những bằng chứng và phạm vi nào? |
+| Enrollment authorization | Has it been consumed or revoked within the proper scope? |
+| Remaining recovery proofs and attempts | Can any still be used for further actions? |
+| Limited recovery session | Close, keep narrow scope, or transition through a fresh login step? |
+| Existing sessions | Which sessions must be revoked due to factor loss or exposure? |
+| Refresh tokens and trusted-device grants | Do they depend on factors or security state that just changed? |
+| Backup methods | Retain, re-issue, or revoke based on what evidence and scope? |
 
-Không nên đặt một cờ chung `mfa_verified = true` cho toàn tài khoản chỉ vì có enrollment proof. Bằng chứng có mục đích và thời điểm cụ thể; các session khác không tự được hưởng mức tin cậy đó.
+Do not set a global `mfa_verified = true` flag for the entire account merely because an enrollment proof exists. Evidence has a specific purpose and timestamp; other sessions do not automatically inherit that trust level.
 
-Nếu cấp session mới sau recovery, cần thực thi chính sách cấp và luân chuyển session tương ứng, tránh tiếp tục dùng một định danh phiên cũ do tác nhân khác đã biết. Một grant chỉ dùng để enrollment không tự được nâng thành session có mọi quyền.
+If issuing a new session after recovery, enforce corresponding session issuance and rotation policies, avoiding reuse of an old session identifier already known to another actor. An enrollment-only grant does not automatically escalate into a full-privilege session.
 
-NIST yêu cầu thông báo khi thêm authenticator qua một cơ chế độc lập với giao dịch binding. Trong thiết kế recovery, thông báo như vậy giúp chủ tài khoản phát hiện một thay đổi không do họ thực hiện. [Nguồn: NIST SP 800-63B-4, Post-Enrollment Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/#post-enrollment-binding).
+NIST requires notification when adding an authenticator via a mechanism independent of the binding transaction. In recovery design, such notification helps the account owner detect a change they did not perform. [Source: NIST SP 800-63B-4, Post-Enrollment Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/#post-enrollment-binding).
 
-Thông báo cần tránh secret và có hướng xử lý sự cố phù hợp. Không coi delivered, mở email hoặc nhấn xem thông báo là bằng chứng enrollment. Nếu có chức năng báo “không phải tôi”, tác động thu hồi hoặc tạm giữ phải được thiết kế để không biến thành công cụ phá hoại chỉ bằng một liên kết dễ lộ.
+Notifications should avoid secrets and include appropriate incident-handling guidance. Do not treat email delivery, opening, or clicking a notification as enrollment proof. If a "this wasn't me" reporting feature exists, its revocation or hold effect must be designed so it cannot become a sabotage tool via an easily leaked link.
 
-Thông báo gửi lỗi không nên làm bật lại quyền đã tiêu thụ. Có thể ghi công việc gửi trong outbox và retry theo chính sách mà giữ nguyên kết quả activation đã commit.
+Notification delivery failures should not reactivate a consumed authorization. Delivery jobs can be written to an outbox and retried per policy while preserving the committed activation outcome.
 
-## 14. Audit đủ rõ mà không sao chép bí mật
+## 14. Clear Audits Without Copying Secrets
 
-Các sự kiện có thể quan sát gồm:
+Observable events include:
 
 ```text
 enrollment.created
@@ -430,74 +430,74 @@ enrollment.expired
 authenticator.revoked
 ```
 
-Mỗi sự kiện cần có định danh tương quan nội bộ, thời gian máy chủ, loại thao tác, nguồn ủy quyền và nhóm nguyên nhân thích hợp. Không đưa TOTP secret, OTP, provisioning URI, recovery token hoặc cookie vào event.
+Each event needs an internal correlation identifier, server timestamp, operation type, authorization source, and appropriate reason category. Never place TOTP secrets, OTPs, provisioning URIs, recovery tokens, or cookies into events.
 
-Để điều tra, cần trả lời được:
+For investigation, it must be possible to answer:
 
-1. Quyền đăng ký đến từ trạng thái xác minh nào?
-2. Pending authenticator nào thực sự được kiểm tra?
-3. Bằng chứng có thuộc challenge và phiên bản vật liệu hiện hành không?
-4. Ai hoặc quá trình nào đã kích hoạt yếu tố và xử lý yếu tố cũ?
-5. Quyền đăng ký có bị dùng lại hoặc có attempt cạnh tranh không?
-6. Session và proof còn dư đã được xử lý ra sao?
+1. Which verification state did enrollment authority originate from?
+2. Which pending authenticator was actually verified?
+3. Did the proof belong to the current challenge and material version?
+4. Who or which process activated the factor and handled old factors?
+5. Was enrollment authority reused or were there competing attempts?
+6. How were remaining sessions and proofs handled?
 
-Metric tổng hợp có thể theo dõi số enrollment chờ, tỷ lệ hết hạn trước kiểm tra, thất bại proof theo nhóm nguyên nhân, xung đột trạng thái và tỷ lệ activation có lỗi kỹ thuật. Dùng label hữu hạn; không dùng account ID, credential ID hoặc enrollment ID làm label tùy ý.
+Aggregate metrics can track pending enrollment counts, expiration rate prior to verification, proof failures by reason category, state conflicts, and technical activation error rates. Use bounded labels; never use account IDs, credential IDs, or enrollment IDs as arbitrary labels.
 
-Nếu một hệ thống mất telemetry, không nên log toàn bộ response WebAuthn hoặc secret để “dễ debug”. Cần khôi phục khả năng quan sát mà vẫn giữ giới hạn dữ liệu.
+If a system lacks telemetry, do not log raw WebAuthn responses or secrets to "make debugging easier." Restore observability while maintaining data minimization.
 
-Các sự kiện này giúp tái dựng quyết định, không thay thế kho trạng thái có thẩm quyền. Một event `proof_verified` còn trong hàng đợi không cho phép bỏ qua việc recovery đã bị hủy sau đó.
+These events help reconstruct decisions; they do not replace the authoritative state store. A `proof_verified` event sitting in a queue does not allow ignoring that recovery was subsequently cancelled.
 
-## 15. Ví dụ một lần thay TOTP sau khi mất điện thoại
+## 15. Example: Replacing TOTP After Losing a Phone
 
-Giả sử người dùng đã hoàn thành một quy trình recovery được chấp thuận và nhận quyền A để thay đúng yếu tố TOTP đã báo mất.
+Suppose a user completed an approved recovery workflow and received authorization A to replace the exact TOTP factor reported lost.
 
 ```text
-09:00:00  Tạo enrollment E và pending authenticator P1.
-09:00:05  Hiển thị provisioning cho P1 trong phiên recovery giới hạn.
-09:01:00  Người dùng tạo lại cấu hình theo thao tác được cho phép.
-09:01:01  P1 bị hủy; tạo P2 với secret và phiên bản mới.
-09:01:10  Tab cũ gửi mã hợp lệ đối với P1.
-09:01:11  Server từ chối vì P1 không còn là pending hiện hành.
-09:02:00  Tab hiện tại gửi mã từ P2.
-09:02:01  Server xác minh P2 và ghi trạng thái chống replay.
-09:02:02  Transaction kích hoạt P2, tiêu thụ A và ghi audit/outbox.
-09:02:03  Response bị mất trên mạng.
-09:02:05  Client thử lại cùng thao tác.
-09:02:06  Server trả cùng kết quả đã commit trong ngữ cảnh được phép.
+09:00:00  Create enrollment E and pending authenticator P1.
+09:00:05  Display provisioning for P1 inside the limited recovery session.
+09:01:00  User triggers re-configuration via permitted action.
+09:01:01  P1 is cancelled; create P2 with a new secret and version.
+09:01:10  Old tab submits a code valid for P1.
+09:01:11  Server rejects because P1 is no longer the current pending record.
+09:02:00  Current tab submits a code from P2.
+09:02:01  Server verifies P2 and records replay-prevention state.
+09:02:02  Transaction activates P2, consumes A, and writes audit/outbox.
+09:02:03  Response is lost on the network.
+09:02:05  Client retries the same operation.
+09:02:06  Server returns the same committed result within the permitted context.
 ```
 
-Chỉ có P2 được kích hoạt. P1 không hoạt động trở lại do tab cũ hoặc vì mã của nó từng đúng. Retry sau commit không tạo P3 và không mở lại quyền A.
+Only P2 is activated. P1 does not come back to life due to the old tab or because its code was once valid. Retries after commit do not create P3 and do not reopen authorization A.
 
-Nếu recovery bị hủy ngay trước transaction lúc 09:02:02, kết quả mật mã của P2 vẫn không đủ để kích hoạt. Kiểm tra trạng thái có thẩm quyền quyết định lần hoàn tất có được phép commit hay không.
+If recovery was cancelled right before the 09:02:02 transaction, P2's cryptographic result is still insufficient to activate. Authoritative state checks determine whether completion is allowed to commit.
 
-Nếu yếu tố cũ bị nghi lộ, việc xử lý nó được thực hiện theo chính sách sự cố; không đợi một mã OTP từ yếu tố cũ để tự chứng minh quyền khôi phục. Nếu đó chỉ là thay thiết bị có kế hoạch, chính sách có thể giữ yếu tố cũ đến mốc phù hợp để giảm nguy cơ tự khóa.
+If the old factor is suspected exposed, handling it follows incident policy; do not wait for an OTP from the old factor to prove recovery authority. If it is merely a planned device swap, policy may retain the old factor until the appropriate milestone to reduce self-lockout risk.
 
-Các thời điểm và định danh trong ví dụ chỉ mô tả thứ tự xử lý, không phải cấu hình deadline được khuyến nghị.
+Timestamps and identifiers in the example illustrate processing order only, not recommended deadline configurations.
 
-## 16. Các tình huống cần kiểm chứng khi triển khai
+## 16. Scenarios to Verify During Implementation
 
-Bảng này nêu các yêu cầu kiểm chứng cho một hệ thống thực thi, không phải kết quả thử nghiệm đã được chạy trong bài.
+This table outlines verification requirements for an implementing system, not test results already executed in this lesson.
 
-| Tình huống | Điều phải được bảo toàn |
+| Scenario | Property to Preserve |
 | --- | --- |
-| Người chưa được ủy quyền tự tạo TOTP/passkey hợp lệ | Không được gắn yếu tố vào tài khoản chỉ từ proof của yếu tố mới. |
-| Trang QR đã tải nhưng người dùng chưa tạo mã | Yếu tố vẫn chờ, chưa được dùng để đăng nhập. |
-| Nhập mã đúng từ TOTP cũ vào enrollment mới | Không được tính là proof cho secret mới. |
-| Nhập mã có số 0 ở đầu hoặc lệch thời gian | Kiểm tra định dạng và cửa sổ nhất quán, không tự nới vô hạn. |
-| Hai tab dùng hai phiên bản pending khác nhau | Chỉ proof của phiên bản hiện hành được áp dụng. |
-| Assertion dùng credential khác pending credential | Không được kích hoạt credential chưa được kiểm tra. |
-| Response sai challenge, origin hoặc ngữ cảnh RP | Bị từ chối theo bước xác minh WebAuthn tương ứng. |
-| Client gửi `verified = true` hoặc tự đổi account ID | Không ảnh hưởng quyết định có thẩm quyền của máy chủ. |
-| Pending material đổi sau khi phép kiểm tra mật mã đã tính | Kiểm tra phiên bản chặn áp dụng kết quả cũ. |
-| Proof hợp lệ nhưng authorization đã hết hạn | Không được kích hoạt. |
-| Verify chạy cùng cancel hoặc thu hồi quyền | Kết quả tuân theo thứ tự commit được bảo vệ. |
-| Nhiều request hoàn tất cùng một quyền dùng một lần | Tối đa một kết quả activation theo phạm vi cho phép. |
-| Commit thành công nhưng response mất | Retry không tạo yếu tố mới hoặc khôi phục quyền đã dùng. |
-| Dùng lại OTP enrollment ở đăng nhập ngay sau kích hoạt | Trạng thái chống replay được giữ theo chính sách. |
-| Đăng nhập bằng credential/secret còn pending | Endpoint thông thường từ chối. |
-| Service đích nhận lệnh activation trùng | Xử lý idempotent, không nhân đôi yếu tố hoặc tác dụng phụ. |
-| Recovery hoàn tất và có session cũ còn tồn tại | Quyền session được xử lý theo chính sách, không hưởng proof enrollment ngoài phạm vi. |
-| Job dọn dữ liệu hoặc phục hồi backup | Không làm enrollment đã hủy/hết hạn hoạt động trở lại. |
-| Kiểm tra log, trace, thông báo và hỗ trợ thủ công | Không làm lộ secret, QR provisioning hoặc bearer token. |
+| Unauthorized person creates a valid TOTP/passkey themselves | Cannot bind factor to account solely from the new factor's proof. |
+| QR page loaded but user has not generated a code | Factor remains pending, unusable for login. |
+| Valid code from old TOTP entered into new enrollment | Must not count as proof for the new secret. |
+| Code with leading zeros or clock skew entered | Consistent format and window checks, no infinite auto-widening. |
+| Two tabs use two different pending versions | Only proof for the current version applies. |
+| Assertion uses a credential different from pending credential | Unverified credential must not be activated. |
+| Response has wrong challenge, origin, or RP context | Rejected per corresponding WebAuthn verification step. |
+| Client sends `verified = true` or alters account ID | Has no effect on authoritative server decision. |
+| Pending material changes after cryptographic check ran | Version check blocks applying stale result. |
+| Valid proof but authorization expired | Must not be activated. |
+| Verify runs concurrently with cancel or revocation | Outcome follows protected commit order. |
+| Multiple requests complete the same single-use authority | At most one activation outcome within permitted scope. |
+| Commit succeeds but response is lost | Retry does not create a new factor or restore consumed authority. |
+| Enrollment OTP replayed at login immediately after activation | Replay-prevention state preserved per policy. |
+| Login attempted with still-pending credential/secret | Normal endpoints reject. |
+| Target service receives duplicate activation command | Handled idempotently, no duplicate factor or side effects. |
+| Recovery completes while old sessions remain | Session privileges handled per policy; no out-of-scope inheritance of enrollment proof. |
+| Cleanup job or backup restoration runs | Must not revive cancelled/expired enrollments. |
+| Inspecting logs, traces, notifications, and manual support | Never expose secrets, provisioning QR data, or bearer tokens. |
 
-Bằng chứng enrollment có giá trị khi nó nối được quyền đăng ký đã chấp thuận với đúng authenticator vừa được kiểm tra, rồi được tiêu thụ trong một chuyển trạng thái có kiểm soát. Việc có một mã đúng hoặc một chữ ký hợp lệ chỉ là một mắt xích; quyền sử dụng tài khoản vẫn phụ thuộc toàn bộ luồng khôi phục và các quyết định kích hoạt, thu hồi, session liên quan.
+Enrollment proof has value when it connects approved enrollment authority to the exact newly verified authenticator and is consumed in a controlled state transition. Having a valid code or valid signature is only one link; account usage rights still depend on the entire recovery flow and related activation, revocation, and session decisions.

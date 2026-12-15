@@ -1,125 +1,125 @@
-# Signature length: độ dài chữ ký trong HMAC request authentication
+# Signature Length: Signature Length in HMAC Request Authentication
 
-Khi thiết kế xác thực HTTP request bằng HMAC, nhiều API đặt mã xác thực vào header có tên `X-Signature` hoặc `Authorization`. Từ **signature** trong ngữ cảnh này thường chỉ **HMAC tag** (mã xác thực đối xứng), không phải chữ ký số bất đối xứng như RSA hay Ed25519. Độ dài tag ảnh hưởng tới khả năng kẻ tấn công đoán một giá trị hợp lệ; song cần phân biệt **số byte MAC**, **số ký tự biểu diễn MAC** và **số byte khóa bí mật**.
+When designing HMAC HTTP request authentication, many APIs place the authentication code in a header named `X-Signature` or `Authorization`. The word **signature** in this context usually refers to an **HMAC tag** (a symmetric authentication code), not an asymmetric digital signature such as RSA or Ed25519. Tag length affects an attacker's ability to guess a valid value; however, you must distinguish **number of MAC bytes**, **number of characters representing the MAC**, and **number of secret key bytes**.
 
-Bài học thuộc chương **Request signature** trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Trọng tâm là chọn, biểu diễn và xác minh **signature length** nhất quán cho hợp đồng ký canonical HTTP request gồm method, URI, các header hoặc body. Để triển khai thực tế, bài còn liên hệ độ dài chữ ký với key rotation, chống replay bằng timestamp/nonce, proxy/gateway và việc tách bạch xác thực với phân quyền.
+This lesson belongs to the **Request signature** chapter in the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module. The focus is selecting, encoding, and verifying a consistent **signature length** for a signing contract over a canonical HTTP request containing method, URI, headers, or body. For practical deployment, the lesson also connects signature length to key rotation, replay protection using timestamp/nonce, proxies/gateways, and separating authentication from authorization.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích HMAC-SHA256 tạo **32 byte tag** và vì sao cùng tag có thể biểu diễn thành **64 ký tự hex**, **44 ký tự Base64 chuẩn có padding** hoặc **43 ký tự Base64URL không padding**.
-2. Phân biệt độ dài secret, digest, HMAC tag và nonce; không nhầm độ dài chuỗi sau encode với độ mạnh mật mã.
-3. Đánh giá việc cắt tag theo một độ dài cố định, hiểu xác suất đoán tag và vì sao không chấp nhận độ dài do client tùy ý khai báo.
-4. Viết client/verifier Java 17 tạo và kiểm tra đúng độ dài HMAC-SHA256, reject tag lỗi, dùng so sánh byte phù hợp.
-5. Xây test cho dấu padding, prefix, key rotation, canonical request, replay và biến đổi qua gateway.
+1. Explain that HMAC-SHA256 produces a **32-byte tag** and why the same tag can be represented as **64 hex characters**, **44 padded standard Base64 characters**, or **43 unpadded Base64URL characters**.
+2. Distinguish the lengths of secrets, digests, HMAC tags, and nonces; never confuse encoded string length with cryptographic strength.
+3. Evaluate truncating a tag to a fixed length, understand tag-guessing probabilities, and explain why arbitrary client-declared lengths must not be accepted.
+4. Write a Java 17 client/verifier that generates and verifies exact HMAC-SHA256 length, rejects malformed tags, and uses appropriate byte comparison.
+5. Build tests for padding characters, prefixes, key rotation, canonical requests, replay, and gateway transformations.
 
-## 2. Độ dài chữ ký là độ dài của dữ liệu nào?
+## 2. Which Data's Length Is Signature Length?
 
-Với HMAC-SHA256:
+For HMAC-SHA256:
 
 ~~~text
 canonicalBytes = UTF8(canonicalRequest)
 tagBytes       = HMAC_SHA256(sharedSecretBytes, canonicalBytes)
-                 └── 32 byte = 256 bit
+                 └── 32 bytes = 256 bits
 
 signatureHeader = Base64(tagBytes)
-                  └── 44 ký tự ASCII nếu dùng Base64 chuẩn có padding
+                  └── 44 ASCII characters if using padded standard Base64
 ~~~
 
-**`tagBytes` mới là kết quả mật mã.** Base64 và hex chỉ là cách biểu diễn byte trong HTTP header. Encode không tạo thêm entropy, không làm MAC mạnh hơn và cũng không làm mất bit nếu encode đủ toàn bộ tag.
+**`tagBytes` is the cryptographic output.** Base64 and hex are merely byte representations in HTTP headers. Encoding adds no entropy, does not make the MAC stronger, and loses no bits when encoding the entire tag.
 
-| Thuật toán MAC | Độ dài tag đầy đủ | Hex chữ thường | Base64 chuẩn có padding | Base64URL không padding |
+| MAC algorithm | Full tag length | Lowercase hex | Standard Base64 with padding | Base64URL without padding |
 | --- | ---: | ---: | ---: | ---: |
-| HMAC-SHA256 | **32 byte = 256 bit** | 64 ký tự | **44 ký tự** (thường kết thúc bằng `=`) | **43 ký tự** |
-| HMAC-SHA384 | 48 byte = 384 bit | 96 ký tự | 64 ký tự (không cần padding) | 64 ký tự |
-| HMAC-SHA512 | 64 byte = 512 bit | 128 ký tự | 88 ký tự (thường kết thúc bằng `==`) | 86 ký tự |
+| HMAC-SHA256 | **32 bytes = 256 bits** | 64 chars | **44 chars** (typically ends with `=`) | **43 chars** |
+| HMAC-SHA384 | 48 bytes = 384 bits | 96 chars | 64 chars (no padding needed) | 64 chars |
+| HMAC-SHA512 | 64 bytes = 512 bits | 128 chars | 88 chars (typically ends with `==`) | 86 chars |
 
-Những độ dài này giả định mã hóa đủ tag, không thêm prefix như `sha256=`, dấu ngoặc kép hoặc khoảng trắng. Nếu API gửi chuỗi `sha256=<base64>` thì tổng độ dài header value **lớn hơn** số ký tự Base64, nhưng số bit MAC không đổi.
+These lengths assume encoding the full tag without adding prefixes like `sha256=`, quotes, or whitespace. If an API sends `sha256=<base64>`, total header value length is **greater than** the Base64 character count, while the number of MAC bits stays unchanged.
 
-### Công thức độ dài Base64
+### Base64 length formula
 
-Với đầu vào `n` byte:
+For an input of `n` bytes:
 
 ~~~text
-Base64 chuẩn có padding: length = 4 × ceil(n / 3)
+Padded standard Base64: length = 4 × ceil(n / 3)
 
-32 byte -> 4 × ceil(32 / 3) = 44 ký tự
-16 byte -> 4 × ceil(16 / 3) = 24 ký tự
- 8 byte -> 4 × ceil(8 / 3)  = 12 ký tự
+32 bytes -> 4 × ceil(32 / 3) = 44 chars
+16 bytes -> 4 × ceil(16 / 3) = 24 chars
+ 8 bytes -> 4 × ceil(8 / 3)  = 12 chars
 ~~~
 
-Base64URL là một bảng chữ cái khác (`-` và `_` thay `+` và `/`); phiên bản **không padding** có thể ngắn hơn. Trong Java, `Base64.getEncoder()` khác `Base64.getUrlEncoder().withoutPadding()`. Client và verifier phải thống nhất **một** định dạng và quy tắc padding theo signing contract; không tự động chấp nhận tất cả các biến thể chỉ để “tương thích”.
+Base64URL uses a different alphabet (`-` and `_` instead of `+` and `/`); the **unpadded** variant can be shorter. In Java, `Base64.getEncoder()` differs from `Base64.getUrlEncoder().withoutPadding()`. Client and verifier must agree on **one** format and padding rule per the signing contract; never auto-accept all variants just for "compatibility."
 
-**Đừng nhầm lẫn:**
+**Do not confuse:**
 
-- **Secret length:** số byte khóa mà client và verifier cùng giữ; 32 byte được tạo ngẫu nhiên bằng CSPRNG là lựa chọn thực dụng cho HMAC-SHA256 mới. Đây là **độ dài khóa**, không phải độ dài chữ ký.
-- **Body digest length:** SHA-256(body bytes) cũng dài 32 byte; nhưng đây là **hash không khóa**, mọi bên có body đều tính được. Body digest thường được đưa vào canonical request để HMAC bảo vệ.
-- **Nonce length:** có thể sinh 16 byte ngẫu nhiên (128 bit) và biểu diễn thành 32 ký tự hex để chống replay khi server lưu nonce. Đây là **độ dài nonce**, không phải số bit tag HMAC.
-- **Signature length:** số byte tag HMAC mà client truyền và server chấp nhận, theo hợp đồng đã khóa cố định.
+- **Secret length:** number of key bytes shared by client and verifier; 32 CSPRNG-generated random bytes is a pragmatic choice for new HMAC-SHA256 deployments. This is **key length**, not signature length.
+- **Body digest length:** SHA-256(body bytes) is also 32 bytes; however, this is an **unkeyed hash** that anyone with the body can compute. The body digest is typically placed inside the canonical request to be protected by HMAC.
+- **Nonce length:** 16 random bytes (128 bits) can be generated and represented as 32 hex chars to prevent replay when stored by the server. This is **nonce length**, not HMAC tag bit length.
+- **Signature length:** number of HMAC tag bytes sent by the client and accepted by the server, fixed by the signing contract.
 
-## 3. Full tag và truncated tag
+## 3. Full Tag vs. Truncated Tag
 
-**Full tag:** sử dụng đủ 32 byte HMAC-SHA256. Đây là mặc định đơn giản cho hầu hết API HTTP mới; không phát sinh quy tắc cắt tag và không có lợi ích lớn khi tiết kiệm vài chục byte header.
+**Full tag:** uses all 32 bytes of HMAC-SHA256. This is the simple default for most new HTTP APIs; it introduces no truncation rules and offers little downside compared to saving a few dozen header bytes.
 
-**Truncated tag:** lấy đúng **t byte đầu** của tag đầy đủ để truyền, với `t` được quy định trước trong hợp đồng:
+**Truncated tag:** takes the exact **first `t` bytes** of the full tag for transmission, with `t` predefined in the contract:
 
 ~~~text
-fullTag = HMAC_SHA256(secret, canonicalBytes)   // 32 byte
-tag16   = first 16 bytes of fullTag             // 16 byte = 128 bit
+fullTag = HMAC_SHA256(secret, canonicalBytes)   // 32 bytes
+tag16   = first 16 bytes of fullTag             // 16 bytes = 128 bits
 
 client:    X-Signature = Base64(tag16)
 verifier:  expected = first 16 bytes of HMAC_SHA256(secret, canonicalBytes)
-           chấp nhận chỉ khi supplied.length == 16 và MAC đúng
+           accept only if supplied.length == 16 and MAC matches
 ~~~
 
-Đây chỉ là **hợp đồng ví dụ có chủ ý truncation**. Không phải vì `Mac.doFinal()` tự trả về 16 byte. Nếu dịch vụ chọn full tag 32 byte thì tag 16 byte **phải bị từ chối**, ngay cả khi nó trùng chính xác 16 byte đầu của tag server tính.
+This is merely an **example contract with intentional truncation**. It is not because `Mac.doFinal()` natively returns 16 bytes. If a service selects a full 32-byte tag, a 16-byte tag **must be rejected**, even if it matches the first 16 bytes of the server's computed tag.
 
-| Chính sách tag | Số bit | Số ký tự Base64 chuẩn có padding | Cách đánh giá |
+| Tag policy | Bit count | Padded standard Base64 chars | Assessment |
 | --- | ---: | ---: | --- |
-| Full HMAC-SHA256 | **256** | **44** | Nên là mặc định cho API mới. |
-| Cắt còn 16 byte | 128 | 24 | Có thể chấp nhận khi giao thức đã cố định và có đánh giá số lần thử, vòng đời khóa. |
-| Cắt còn 8 byte | 64 | 12 | Không nên là lựa chọn mặc định cho endpoint công khai hoặc cần bảo vệ lâu dài. |
-| Cắt còn 4 byte | 32 | 8 | Rất yếu trước nhiều lần thử; không phù hợp cho xác thực request. |
-| Client tự chọn số byte | Biến thiên | Biến thiên | **Nguy hiểm:** tạo cơ hội downgrade và lỗi so sánh prefix. |
+| Full HMAC-SHA256 | **256** | **44** | Should be the default for new APIs. |
+| Truncated to 16 bytes | 128 | 24 | Acceptable when the protocol is fixed and attempt counts and key lifetime have been evaluated. |
+| Truncated to 8 bytes | 64 | 12 | Should not be a default choice for public endpoints or long-lived protection. |
+| Truncated to 4 bytes | 32 | 8 | Very weak against repeated guessing; unsuitable for request authentication. |
+| Client-chosen byte count | Variable | Variable | **Dangerous:** opens downgrade opportunities and prefix comparison bugs. |
 
-Không được tự động “cắt cho bằng độ dài tag client gửi”:
+Never automatically "truncate to match the tag length sent by the client":
 
 ~~~java
-// SAI: phía đối thủ có thể gửi 1-2 byte đầu đúng của MAC.
+// WRONG: adversary can send the first 1-2 matching bytes of the MAC.
 byte[] expected = computeHmac(secret, canonicalBytes);
 byte[] prefix = Arrays.copyOf(expected, supplied.length);
 return MessageDigest.isEqual(prefix, supplied);
 ~~~
 
-Một số ngôn ngữ có hàm so sánh prefix hoặc `startsWith`; dùng chúng để verify MAC cũng sai. Nếu tag length bị rút đến một byte, kẻ tấn công có thể thử rất ít giá trị. Verifier phải **kiểm tra độ dài chính xác trước** và chỉ so sánh với đúng số byte mà **server policy** quy định.
+Some languages provide prefix comparison functions or `startsWith`; using them to verify a MAC is likewise wrong. If tag length drops to one byte, an attacker needs very few guesses. The verifier must **check exact length first** and compare solely against the exact byte count specified by **server policy**.
 
-## 4. Độ dài tag và xác suất đoán chữ ký
+## 4. Tag Length and Signature Guessing Probability
 
-Giả sử đối thủ **không biết secret**, mỗi lần gửi một tag đoán ngẫu nhiên độc lập và verifier trả về kết quả. Với tag có `t` bit, xác suất đoán đúng cho một lần thử gần bằng `1 / 2^t` trong mô hình lý tưởng. Với `q` lần thử và `q` nhỏ hơn rất nhiều so với `2^t`:
+Suppose an adversary **does not know the secret**, sends an independent random guess each time, and the verifier returns an outcome. For a `t`-bit tag, the probability of guessing right in one attempt is roughly `1 / 2^t` in an ideal model. With `q` attempts where `q` is much smaller than `2^t`:
 
 \[
-P(\text{đoán thành công ít nhất một lần}) \approx \frac{q}{2^t}
+P(\text{at least one successful guess}) \approx \frac{q}{2^t}
 \]
 
-Ví dụ với **một triệu lần thử** (chỉ để định lượng, không phải hạn mức đề xuất):
+Example with **one million attempts** (for quantification only, not a recommended rate limit):
 
-| Độ dài tag | Xác suất gần đúng với \(q=10^6\) | Ý nghĩa |
+| Tag length | Approximate probability for \(q=10^6\) | Significance |
 | --- | ---: | --- |
-| 32 bit | \(2{,}33 \times 10^{-4}\) | Không thể xem là an toàn cho API cần xác thực. |
-| 64 bit | \(5{,}42 \times 10^{-14}\) | Nhỏ trong ví dụ này nhưng kém bền vững hơn trước khối lượng thử lớn, nhiều key, thời gian dài. |
-| 128 bit | \(2{,}94 \times 10^{-33}\) | Rất nhỏ dưới các giả định nêu trên. |
-| 256 bit | \(8{,}64 \times 10^{-72}\) | Rất nhỏ đối với đoán ngẫu nhiên; không phải đánh giá toàn bộ hệ thống. |
+| 32 bits | \(2{,}33 \times 10^{-4}\) | Cannot be considered secure for APIs requiring authentication. |
+| 64 bits | \(5{,}42 \times 10^{-14}\) | Small in this example, yet less resilient against high attempt volumes, multiple keys, and long lifetimes. |
+| 128 bits | \(2{,}94 \times 10^{-33}\) | Very small under the stated assumptions. |
+| 256 bits | \(8{,}64 \times 10^{-72}\) | Very small against random guessing; not an assessment of the whole system. |
 
-Các phép tính trên **chỉ mô tả tấn công đoán tag ngẫu nhiên**, không thể dùng làm đảm bảo an toàn tổng thể. Nếu shared secret yếu hoặc bị lộ, cách tính này không còn thích hợp. Nếu canonical request bỏ method/URI/tenant, attacker có thể sửa trường đó mà **không cần đoán tag**. Nếu một request đã ký hợp lệ bị replay, signature vẫn đúng dù tag dài 256 bit.
+These calculations **describe only random tag-guessing attacks**, and cannot serve as an overall security guarantee. If the shared secret is weak or leaked, these numbers no longer apply. If the canonical request omits method/URI/tenant, an attacker can alter those fields **without guessing the tag**. If a validly signed request is replayed, the signature remains valid even with a 256-bit tag.
 
-**Lưu ý mật mã:** độ khó tìm va chạm tổng quát của SHA-256 thường được nêu cỡ `2^128`, nhưng điều đó **không có nghĩa** kẻ tấn công giả mạo HMAC-SHA256 full tag với xác suất `2^-128` mỗi lần đoán. Collision resistance của hash không khóa và unforgeability của MAC có khóa là các khái niệm khác nhau. HMAC còn phụ thuộc cấu trúc, khóa và mô hình tấn công, vì thế không thể suy ra “độ mạnh thật” chỉ từ độ dài digest.
+**Cryptographic note:** general collision resistance of SHA-256 is commonly cited around `2^128`, yet that **does not mean** an attacker can forge a full HMAC-SHA256 tag with probability `2^-128` per guess. Collision resistance of an unkeyed hash and unforgeability of a keyed MAC are distinct concepts. HMAC also depends on its construction, key, and threat model, so "effective strength" cannot be inferred from digest length alone.
 
-**Giới hạn thử online:** rate limit, quota, giám sát và giới hạn tuổi thọ khóa giúp giảm cơ hội thử tag. Chúng không thay thế key ngẫu nhiên hoặc tag đủ dài.
+**Limiting online attempts:** rate limits, quotas, monitoring, and key lifetime limits help reduce tag-guessing opportunities. They do not replace random keys or sufficiently long tags.
 
-## 5. Hợp đồng ký phải cố định signature length
+## 5. The Signing Contract Must Fix Signature Length
 
-Một hợp đồng minh họa cho API thanh toán:
+An illustrative contract for a payment API:
 
 ~~~text
 HMAC-V1
@@ -135,30 +135,30 @@ content-type:application/json
 x-content-sha256:<64-lowercase-hex-characters>
 ~~~
 
-Các dòng được nối bằng **LF (byte 0A)**, **không có LF cuối** rồi mã hóa UTF-8. `X-Content-SHA256` là hex chữ thường của SHA-256 trên đúng **byte body được gửi**, và trường hash đó được HMAC bảo vệ. Method, raw path/raw query, audience, client/key ID, timestamp, nonce và Content-Type đều có nghĩa bảo mật nên phải nhất quán trong hai phía.
+Lines are joined with **LF (byte 0A)**, **with no trailing LF**, then UTF-8 encoded. `X-Content-SHA256` is the lowercase hex of SHA-256 over the exact **body bytes sent**, and that hash field is protected by HMAC. Method, raw path/raw query, audience, client/key ID, timestamp, nonce, and Content-Type are all security-relevant and must match on both sides.
 
-Hợp đồng quyết định:
+The contract decides:
 
-1. **Thuật toán:** HmacSHA256, không fallback sang HmacSHA1/MD5 hoặc thuật toán tùy ý do request khai báo.
-2. **Số byte tag:** 32 (full tag). Nếu dùng phiên bản contract khác có truncation, phải công bố rõ **16 byte đầu** và không chấp nhận độ dài tùy biến.
-3. **Wire encoding:** ví dụ **Base64 chuẩn có padding**, nên 32 byte phải được biểu diễn thành 44 ký tự Base64 canonical.
-4. **Header mang tag:** ví dụ `X-Signature` có **đúng một giá trị**; từ chối header thiếu, lặp, mơ hồ hoặc sai định dạng. Giá trị Base64 được decode thành byte trước khi so sánh.
-5. **Key selection:** chỉ chọn key từ (client ID, key ID) đã cấp và chính sách server; key phải ràng buộc đúng algorithm, tag bytes, audience và thời hạn hiệu lực.
-6. **Canonical input:** verifier **tự xây** từ request thực nhận ở trust boundary đáng tin và đúng thứ tự/encoding đã định nghĩa, không tin một chuỗi canonical được client tự gửi.
+1. **Algorithm:** `HmacSHA256`, no fallback to `HmacSHA1`/MD5 or an arbitrary request-declared algorithm.
+2. **Tag byte count:** 32 (full tag). If using another contract version with truncation, publish **first 16 bytes** explicitly and reject variable lengths.
+3. **Wire encoding:** e.g. **standard Base64 with padding**, so 32 bytes must be encoded as 44 canonical Base64 characters.
+4. **Header carrying the tag:** e.g. `X-Signature` with **exactly one value**; reject missing, duplicate, ambiguous, or malformed headers. Decode Base64 to bytes before comparing.
+5. **Key selection:** look up keys strictly by provisioned (client ID, key ID) and server policy; the key must bind algorithm, tag bytes, audience, and validity window.
+6. **Canonical input:** verifier **constructs it independently** from the request actually received at a trusted boundary in the defined order/encoding; never trust a client-sent canonical string.
 
-Không nên để client gửi `X-Signature-Length: 8` rồi verifier thay chính sách full tag bằng 8 byte. Nếu contract hỗ trợ nhiều phiên bản, mỗi phiên bản và key record phải có **tag length cố định, kiểm tra trước khi xử lý**, và quy trình bỏ phiên bản cũ.
+Do not let clients send `X-Signature-Length: 8` and have the verifier swap a full-tag policy for 8 bytes. If a contract supports multiple versions, each version and key record must have a **fixed tag length checked prior to processing**, plus a deprecation process for old versions.
 
-### Signature length có nằm trong canonical request không?
+### Does signature length appear in the canonical request?
 
-Nếu **toàn bộ contract có version cố định** (`HMAC-V1` luôn HmacSHA256, full 32 byte, Base64 chuẩn), tag length đã được ràng buộc gián tiếp bởi version và policy của verifier. Không cần một trường `signature-length` có thể thay đổi.
+If **the entire contract has a fixed version** (`HMAC-V1` is always `HmacSHA256`, full 32 bytes, standard Base64), tag length is already bound indirectly by the version and verifier policy. No mutable `signature-length` field is needed.
 
-Nếu giao thức thực sự cho phép nhiều độ dài tag, cần định nghĩa lựa chọn **không thể bị hạ cấp**: gắn tag policy với key ID/algorithm và phiên bản được server cấu hình, và nếu có trường negotiation thì trường đó cũng phải nằm trong dữ liệu được xác thực. Không dùng giá trị chưa xác thực do client khai báo để tự do hạ thấp độ dài trước khi xác minh.
+If a protocol genuinely permits multiple tag lengths, selection must be **non-downgradeable**: tie the tag policy to the server-configured key ID/algorithm and version, and if a negotiation field exists, that field must also lie inside the authenticated data. Never use an unauthenticated client-declared value to freely lower length before verification.
 
-## 6. Java 17: ký, biểu diễn và kiểm tra đúng độ dài
+## 6. Java 17: Signing, Encoding, and Enforcing Exact Length
 
-Đoạn mã sau tập trung vào tính toán/kiểm tra MAC, dùng test vector **RFC 4231 test case 1**: key gồm 20 byte `0x0b` và thông điệp ASCII `Hi There`. Đây là **key test công khai**, không dùng làm secret thực tế.
+The snippet below focuses on MAC computation/verification using the **RFC 4231 test case 1** test vector: a 20-byte key of `0x0b` and ASCII message `Hi There`. This is a **public test key**, not for use as a real secret.
 
-Ví dụ triển khai hai policy **riêng biệt**: full 32 byte và truncated 16 byte. Một verifier đã chọn full tag sẽ từ chối 16 byte, kể cả khi prefix đúng. Mục đích minh họa cả cách biểu diễn Base64 lẫn cách khóa độ dài bằng chính sách.
+The example implements two **distinct** policies: full 32-byte and truncated 16-byte. A verifier configured for full tag rejects 16 bytes, even when the prefix matches. This illustrates both Base64 encoding and policy-locked length enforcement.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -182,18 +182,18 @@ public final class HmacSignatureLengthExample {
         return mac.doFinal(message);
     }
 
-    // Server policy quy định tagBytes là 32 hoặc 16 theo contract.
+    // Server policy sets tagBytes to 32 or 16 per contract.
     static String sign(byte[] secret, byte[] canonicalBytes, int tagBytes)
             throws GeneralSecurityException {
         if (tagBytes != FULL_TAG_BYTES && tagBytes != SHORT_TAG_BYTES) {
-            throw new IllegalArgumentException("Policy tag không hợp lệ");
+            throw new IllegalArgumentException("Invalid tag policy");
         }
         byte[] full = hmacSha256(secret, canonicalBytes);
         byte[] toSend = Arrays.copyOf(full, tagBytes);
         return Base64.getEncoder().encodeToString(toSend);
     }
 
-    // Chỉ dùng expectedTagBytes từ cấu hình server, KHÔNG lấy từ request.
+    // Use expectedTagBytes from server config only, NEVER from the request.
     static boolean verify(byte[] secret, byte[] canonicalBytes,
             String encodedSignature, int expectedTagBytes)
             throws GeneralSecurityException {
@@ -212,12 +212,12 @@ public final class HmacSignatureLengthExample {
             return false;
         }
         if (supplied.length != expectedTagBytes) {
-            return false; // Không cho phép giả mạo bằng prefix quá ngắn.
+            return false; // Disallow forgery via overly short prefix.
         }
 
-        // Nếu contract yêu cầu Base64 chuẩn canonical có padding, kiểm tra
-        // biểu diễn bằng cách encode lại. Đây là phép kiểm tra public text,
-        // không phải phép so sánh hai giá trị MAC bí mật.
+        // If contract mandates canonical padded standard Base64, verify
+        // representation by re-encoding. This checks public text syntax,
+        // not secret MAC values.
         String canonicalBase64 = Base64.getEncoder().encodeToString(supplied);
         if (!canonicalBase64.equals(encodedSignature)) {
             return false;
@@ -237,7 +237,7 @@ public final class HmacSignatureLengthExample {
         String expectedHex = "b0344c61d8db38535ca8afceaf0bf12b"
             + "881dc200c9833da726e9376c2e32cff7";
         if (!expectedHex.equals(HexFormat.of().formatHex(full))) {
-            throw new AssertionError("RFC 4231 test vector không khớp");
+            throw new AssertionError("RFC 4231 test vector mismatch");
         }
 
         String fullSignature = sign(testKey, message, FULL_TAG_BYTES);
@@ -245,24 +245,24 @@ public final class HmacSignatureLengthExample {
 
         if (fullSignature.length() != 44 ||
             shortSignature.length() != 24) {
-            throw new AssertionError("Độ dài Base64 không đúng");
+            throw new AssertionError("Incorrect Base64 length");
         }
         if (!verify(testKey, message, fullSignature, FULL_TAG_BYTES)) {
-            throw new AssertionError("Full tag phải hợp lệ");
+            throw new AssertionError("Full tag must be valid");
         }
         if (!verify(testKey, message, shortSignature, SHORT_TAG_BYTES)) {
-            throw new AssertionError("Tag 16 byte hợp lệ theo policy riêng");
+            throw new AssertionError("16-byte tag valid under its own policy");
         }
         if (verify(testKey, message, shortSignature, FULL_TAG_BYTES)) {
-            throw new AssertionError("Full-tag verifier phải từ chối prefix");
+            throw new AssertionError("Full-tag verifier must reject prefix");
         }
         String changed = "Hi There!";
         if (verify(testKey, changed.getBytes(StandardCharsets.US_ASCII),
                 fullSignature, FULL_TAG_BYTES)) {
-            throw new AssertionError("Không chấp nhận message đã bị sửa");
+            throw new AssertionError("Must not accept modified message");
         }
         if (verify(testKey, message, "not@base64!", FULL_TAG_BYTES)) {
-            throw new AssertionError("Không chấp nhận Base64 sai");
+            throw new AssertionError("Must not accept invalid Base64");
         }
 
         System.out.println("PASS: RFC 4231, encoding, tag length, tampering");
@@ -270,75 +270,75 @@ public final class HmacSignatureLengthExample {
 }
 ~~~
 
-**Giải thích từng kiểm tra quan trọng:**
+**Explanation of key checks:**
 
-- `Mac.getInstance("HmacSHA256")` và `SecretKeySpec` tính HMAC có khóa; `doFinal` trả **32 byte**.
-- `Arrays.copyOf(full, 16)` thực hiện truncation **chỉ theo policy**; nếu dịch vụ triển khai full tag, bỏ lựa chọn short tag khỏi code production.
-- `Base64.getDecoder().decode` đưa chữ ký về byte để kiểm tra số byte thật. Kiểm tra `encodedSignature.length() == 44` **một mình** không đủ, vì một chuỗi dài 44 ký tự có thể có ký tự sai hoặc biểu diễn không hợp lệ.
-- Kiểm tra **re-encode** minh họa cách bắt buộc Base64 chuẩn canonical có padding. Nếu contract chọn Base64URL thì phải thay đồng bộ cả encoder, decoder và quy tắc độ dài.
-- `MessageDigest.isEqual` dùng để so sánh byte MAC theo thời gian tương đối ổn định; kiểm tra độ dài trước khi so sánh là hợp lý vì tag length **không phải bí mật** mà là policy công khai.
-- 20 byte `0x0b` của test vector RFC **không** đại diện cho yêu cầu entropy của secret production; hệ thống mới nên dùng secret đủ ngẫu nhiên được quản lý qua key store, ví dụ 32 byte từ CSPRNG.
+- `Mac.getInstance("HmacSHA256")` and `SecretKeySpec` compute keyed HMAC; `doFinal` returns **32 bytes**.
+- `Arrays.copyOf(full, 16)` performs truncation **strictly by policy**; if a service deploys full tags, remove the short-tag option from production code.
+- `Base64.getDecoder().decode` converts the signature back to bytes to check actual byte count. Checking `encodedSignature.length() == 44` **alone** is insufficient, because a 44-character string can have invalid characters or non-canonical representation.
+- The **re-encode** check demonstrates enforcing canonical padded standard Base64. If a contract selects Base64URL, swap encoder, decoder, and length rule together.
+- `MessageDigest.isEqual` compares MAC bytes in relatively constant time; checking length before comparing is appropriate because tag length is **not a secret**, but public policy.
+- The 20 `0x0b` bytes of the RFC test vector **do not** represent production secret entropy requirements; new systems should use sufficiently random secrets managed in a key store, e.g. 32 bytes from a CSPRNG.
 
-Đoạn mã tập trung vào kiểm chứng độ dài tag; verifier HTTP thực tế còn phải parse request, tự dựng canonical, kiểm tra timestamp/nonce, key scope, chống replay và phân quyền. Không lấy trực tiếp tham số `expectedTagBytes` từ header do bên gọi cung cấp.
+This code focuses on tag-length verification; a real HTTP verifier must also parse requests, build canonical inputs, check timestamp/nonce, validate key scope, enforce anti-replay, and authorize. Never take `expectedTagBytes` directly from a caller-supplied header.
 
-## 7. Trong HTTP request thật: ký gì và ký ở đâu?
+## 7. In Real HTTP Requests: What Is Signed and Where?
 
-Các giá trị khác nhau có thể bị sửa trong quá trình request đi qua proxy/gateway:
+Different values can be altered while a request travels through proxies/gateways:
 
 ~~~mermaid
 flowchart LR
-    A["Client chuẩn bị raw URI, signed headers, body bytes"] --> B["SHA-256(body bytes)"]
+    A["Client prepares raw URI, signed headers, body bytes"] --> B["SHA-256(body bytes)"]
     B --> C["Canonical request bytes"]
-    C --> D["HMAC-SHA256 với secret"]
+    C --> D["HMAC-SHA256 with secret"]
     D --> E["32-byte tag -> Base64 -> X-Signature"]
     E --> F["Proxy / gateway"]
-    F --> G["Verifier: dựng canonical và kiểm tra full tag"]
-    G --> H["Timestamp + nonce, sau đó phân quyền"]
+    F --> G["Verifier: build canonical and verify full tag"]
+    G --> H["Timestamp + nonce, then authorization"]
 ~~~
 
-Hợp đồng ký trong mục 5 cần được triển khai đúng tại **client lẫn verifier**. Những lỗi phổ biến dù signature dài 32 byte và secret an toàn:
+The signing contract in Section 5 must be implemented accurately in **both client and verifier**. Common mistakes even with a 32-byte signature and secure secret:
 
-| Hiện tượng | Lý do | Biện pháp |
+| Symptom | Reason | Mitigation |
 | --- | --- | --- |
-| Chữ ký Base64 dài 44 ký tự nhưng không verify | Cùng độ dài không đảm bảo cùng nội dung; key/byte canonical khác nhau | So sánh digest/body bytes, method, raw URI, header và key ID theo contract. |
-| Server dùng hex còn client gửi Base64 | Hai encoding của cùng byte bị nhầm với nhau | Cố định wire encoding, reject sai định dạng thay vì đoán. |
-| Proxy đổi thứ tự query hoặc decode `%2F` | Request target khác khi dựng canonical | Xác minh ở trust boundary phù hợp, trước rewrite hoặc bảo vệ metadata gốc. |
-| Gateway thêm hoặc sửa Content-Type/Content-Encoding | Header đã ký hoặc body representation thay đổi | Ký giá trị cuối cùng theo contract; không tự ý biến đổi sau ký. |
-| Body được serialize lại sau khi ký | SHA-256 body bytes thay đổi | Serialize một lần; hash và gửi đúng byte đó. |
-| Client khai báo signature-length=8 | Verifier thiếu policy và có thể nhận prefix quá ngắn | Lấy tag length từ server key/contract policy, không tin header. |
-| Request có hai X-Signature | Proxy/backend chọn giá trị khác nhau | Reject duplicate/mơ hồ trước xác minh. |
-| Chữ ký hợp lệ nhưng request được phát lại | HMAC không tự ngăn replay | Timestamp và nonce được ký; nonce store nguyên tử dùng chung. |
+| 44-char Base64 signature fails verification | Same length does not guarantee same contents; key/canonical bytes differ | Compare digest/body bytes, method, raw URI, headers, and key ID per contract. |
+| Server expects hex while client sends Base64 | Two encodings of the same bytes confused | Lock wire encoding; reject malformed input instead of guessing. |
+| Proxy reorders query or decodes `%2F` | Request target differs when building canonical input | Verify at the proper trust boundary, before rewrites, or protect original metadata. |
+| Gateway adds or alters Content-Type/Content-Encoding | Signed header or body representation changed | Sign the final value per contract; disallow arbitrary transforms after signing. |
+| Body re-serialized after signing | Body SHA-256 bytes changed | Serialize once; hash and send those exact bytes. |
+| Client declares `signature-length=8` | Verifier lacks policy and may accept overly short prefix | Take tag length from server key/contract policy; ignore header. |
+| Request has two `X-Signature` headers | Proxy/backend pick different values | Reject duplicate/ambiguous headers before verification. |
+| Valid signature yet request is replayed | HMAC does not prevent replay by itself | Signed timestamp and nonce; shared atomic nonce store. |
 
-Nếu proxy do kẻ tấn công kiểm soát và thấy plaintext, nó có thể **đọc** request và replay bản sao chữ ký hợp lệ, dù không biết secret. HMAC không mã hóa nội dung hay xác thực response; **HTTPS đến điểm tin cậy thích hợp** vẫn cần thiết. Không tin `X-Verified`, `X-Authenticated-User` hay `X-Original-URI` do proxy ngoài kiểm soát tự khai báo. Gateway chỉ có thể chuyển tiếp identity “đã xác minh” cho backend qua kênh nội bộ được xác thực và không có đường bypass.
+If an attacker controls a proxy and sees plaintext, they can **read** the request and replay copies with valid signatures, even without the secret. HMAC neither encrypts content nor authenticates responses; **HTTPS to an appropriate trust point** remains necessary. Do not trust `X-Verified`, `X-Authenticated-User`, or `X-Original-URI` asserted by untrusted proxies. A gateway can forward a "verified" identity to the backend only over an authenticated internal channel with no bypass path.
 
-## 8. Replay protection, key rotation và phân quyền
+## 8. Replay Protection, Key Rotation, and Authorization
 
-### 8.1. Tag dài không thay thế chống replay
+### 8.1. A long tag does not replace anti-replay
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
-    participant P as Proxy giữ bản sao
+    participant P as Proxy holding a copy
     participant V as Verifier
     participant N as Nonce store
-    C->>P: Request + timestamp + nonce + tag 32 byte
-    P->>V: Forward request hợp lệ
-    V->>N: Claim nonce nguyên tử
-    N-->>V: Chưa tồn tại
-    V-->>P: Chấp nhận sau khi xác minh MAC
-    P->>V: Replay nguyên request, tag vẫn đúng
-    V->>N: Claim lại cùng nonce
-    N-->>V: Đã tồn tại
-    V-->>P: Từ chối replay
+    C->>P: Request + timestamp + nonce + 32-byte tag
+    P->>V: Forward valid request
+    V->>N: Atomic nonce claim
+    N-->>V: Not yet seen
+    V-->>P: Accept after verifying MAC
+    P->>V: Replay exact request, tag still valid
+    V->>N: Re-claim same nonce
+    N-->>V: Already exists
+    V-->>P: Reject replay
 ~~~
 
-Server phải kiểm tra timestamp trong cửa sổ có chính sách (ví dụ ±300 giây, **không phải hằng số bắt buộc của HMAC**), chỉ nhận nonce từ request có chữ ký hợp lệ và **claim nonce nguyên tử** trên store chia sẻ giữa các replica. Nonce 128 bit ngẫu nhiên tạo bằng CSPRNG giúp xác suất trùng tự nhiên thấp, nhưng không thay thế bước server ghi nhận nonce.
+The server must validate timestamp within a policy window (e.g., ±300 seconds, **not a mandatory HMAC constant**), accept nonces only from requests with valid signatures, and **atomically claim the nonce** in a store shared across replicas. A random 128-bit CSPRNG nonce keeps accidental collisions negligible, yet does not replace server-side nonce recording.
 
-Với giao dịch có side effect, một retry được **ký lại** bằng timestamp/nonce mới có thể là request hoàn toàn hợp lệ mà vẫn thực hiện nghiệp vụ hai lần khi response đầu mất. Cần **idempotency key** được ràng buộc bằng chữ ký và xử lý đúng trong logic giao dịch.
+For side-effecting transactions, a **re-signed** retry with a fresh timestamp/nonce can be a completely valid request that would still execute the business operation twice if the first response was lost. An **idempotency key** bound by the signature and handled cleanly in transaction logic is required.
 
-### 8.2. Key rotation và policy tag
+### 8.2. Key rotation and tag policy
 
-Gắn chính sách với từng cặp **(client ID, key ID)**:
+Attach policy to each **(client ID, key ID)** pair:
 
 ~~~text
 clientId       = partner-42
@@ -350,56 +350,56 @@ audience       = payments-api
 keyStatus      = ACTIVE
 ~~~
 
-Khi rotate, cấp secret và key ID mới qua kênh an toàn; verifier có thể cho phép cặp key cũ/mới trong thời gian chuyển đổi đã định, rồi thu hồi key cũ. Key ID và thuật toán phải được ràng buộc với phạm vi dịch vụ và thời gian hiệu lực. Không dùng key ID sai để fallback sang nhiều thuật toán hoặc độ dài tag khác nhau. Nếu một hệ thống đang di trú từ tag cắt 16 byte sang full 32 byte, hãy dùng **version/key policy rõ ràng** và chặn việc client tự hạ cấp về 16 byte ngoài giai đoạn được phép.
+During rotation, provision a new secret and key ID over a secure channel; the verifier can permit both old and new keys during a defined transition window, then revoke the old key. Key ID and algorithm must be bound to service scope and validity lifetime. Never use a mismatched key ID to fall back across multiple algorithms or tag lengths. If a system is migrating from 16-byte truncated tags to full 32-byte tags, use **explicit version/key policies** and block clients from downgrading to 16 bytes outside the permitted window.
 
-**Độ dài key khác độ dài tag:** secret 32 byte và tag 32 byte có thể cùng kích thước trong HMAC-SHA256, nhưng chúng có hai vai trò hoàn toàn khác nhau. Secret phải được bảo vệ; tag được phép xuất hiện công khai trên đường truyền. Độ dài tag cố định không chứng minh key có đủ entropy, được giữ an toàn hay chưa hết hạn.
+**Key length differs from tag length:** a 32-byte secret and a 32-byte tag can share the same byte size in HMAC-SHA256, yet play completely different roles. The secret must be protected; the tag is allowed to travel publicly on the wire. A fixed tag length does not prove the key has sufficient entropy, is kept safe, or has not expired.
 
-### 8.3. Authentication không tự cấp quyền
+### 8.3. Authentication does not automatically grant authorization
 
-Một chữ ký đúng chỉ xác nhận rằng request phù hợp với shared secret và các byte đã ký. Nó **không tự cho phép** client đọc hóa đơn của client khác, sửa tenant hoặc gọi endpoint quản trị. Sau bước xác minh HMAC, backend vẫn cần kiểm tra quyền theo client identity, scope, action, tenant và tài nguyên đích. Tag 512 bit cũng không làm thay bước kiểm tra này.
+A valid signature only confirms that the request matches the shared secret and signed bytes. It **does not automatically allow** the client to read another client's invoices, alter tenants, or call admin endpoints. After HMAC verification, the backend must still enforce permissions by client identity, scope, action, tenant, and target resource. Even a 512-bit tag cannot replace this check.
 
-## 9. Thực hành kiểm thử signature length
+## 9. Practicing Signature Length Testing
 
-Hãy dùng secret test, tạo canonical HTTP request ổn định và viết verifier tự dựng canonical tại trust boundary. Dùng các giá trị timestamp/nonce mới ở mỗi request test độc lập; riêng test replay phải gửi lại đúng nonce cũ. Bảng dưới đây mô tả kết quả mong đợi.
+Use a test secret, construct deterministic canonical HTTP requests, and write a verifier that reconstructs canonical inputs at the trust boundary. Use fresh timestamp/nonce values for each independent test request; for replay tests specifically resend the exact old nonce. The table below describes expected outcomes.
 
-| Ca kiểm thử | Đầu vào hoặc thao tác | Kết quả mong đợi |
+| Test case | Input or action | Expected result |
 | --- | --- | --- |
-| Độ dài full HMAC-SHA256 | 32 byte MAC | Hex 64 ký tự; Base64 chuẩn 44 ký tự; Base64URL không padding 43 ký tự. |
-| Độ dài truncated 16 byte | Cắt 16 byte đầu tag HMAC-SHA256 | 16 byte; hex 32; Base64 chuẩn 24; chỉ hợp lệ nếu policy cho phép. |
-| RFC 4231 case 1 | Key 20 byte 0x0b, message “Hi There” | Full tag bằng hex b0344c61…2e32cff7. |
-| Full-tag policy | Gửi đúng 32 byte tag | Được xét HMAC; kết quả còn tùy key/canonical. |
-| Prefix attack | Gửi 1, 8 hoặc 16 byte đầu HMAC tới verifier yêu cầu 32 byte | **Từ chối** vì sai độ dài, kể cả prefix trùng. |
-| Base64 không canonical | Bỏ `=`, dùng Base64URL hoặc thêm ký tự ngoài bảng | Từ chối nếu hợp đồng yêu cầu Base64 chuẩn có padding. |
-| Hex thay vì Base64 | Gửi 64 ký tự hex vào X-Signature | Từ chối theo encoding đã chọn. |
-| Không có/duplicate header chữ ký | Thiếu X-Signature hoặc có hai giá trị | Từ chối request sai contract/mơ hồ. |
-| Thay method/path/query/body | Giữ tag cũ sau khi sửa dữ liệu đã ký | Từ chối HMAC. |
-| Thay key ID/algorithm | Gửi tag của key A nhưng khai key B hoặc HMAC-SHA1 | Từ chối vì key/algorithm policy không khớp. |
-| Replay trong cửa sổ timestamp | Gửi lại đúng request, tag 32 byte vẫn hợp lệ | Từ chối theo nonce đã claim. |
-| Proxy rewrite/HTTP/2 | Đổi raw path/query hoặc chuyển protocol khiến target bị diễn giải khác | Verify và route dùng cùng nghĩa theo contract; reject dạng mơ hồ. |
-| Authorization | Client ký đúng nhưng truy cập tenant khác | Authentication PASS, authorization DENY. |
+| Full HMAC-SHA256 length | 32-byte MAC | 64 hex chars; 44 padded standard Base64; 43 unpadded Base64URL. |
+| Truncated 16-byte length | First 16 bytes of HMAC-SHA256 tag | 16 bytes; 32 hex; 24 standard Base64; valid only if policy permits. |
+| RFC 4231 case 1 | 20-byte key `0x0b`, message "Hi There" | Full tag equals hex `b0344c61…2e32cff7`. |
+| Full-tag policy | Send exact 32-byte tag | Evaluated by HMAC; outcome also depends on key/canonical input. |
+| Prefix attack | Send first 1, 8, or 16 bytes of HMAC to a 32-byte verifier | **Rejected** for wrong length, even if prefix matches. |
+| Non-canonical Base64 | Omit `=`, use Base64URL, or add non-alphabet chars | Rejected if contract mandates padded standard Base64. |
+| Hex instead of Base64 | Send 64 hex chars in `X-Signature` | Rejected per chosen encoding. |
+| Missing/duplicate signature header | Omit `X-Signature` or send two values | Rejected as non-compliant/ambiguous. |
+| Alter method/path/query/body | Keep old tag after modifying signed data | Rejected by HMAC. |
+| Swap key ID/algorithm | Send tag of key A while declaring key B or HMAC-SHA1 | Rejected due to key/algorithm policy mismatch. |
+| Replay within timestamp window | Resend exact request, 32-byte tag still valid | Rejected by claimed nonce. |
+| Proxy rewrite/HTTP/2 | Change raw path/query or switch protocol causing target re-interpretation | Verify and route share identical semantics per contract; reject ambiguous forms. |
+| Authorization | Client signs validly yet accesses another tenant | Authentication PASS, authorization DENY. |
 
-### Bài tập tình huống
+### Scenario exercises
 
-**Bài 1 — Dài bao nhiêu?** Một API dùng HMAC-SHA256 nhưng tài liệu ghi “signature dài 44 byte”. Đây có phải độ dài MAC không? Hãy giải thích 32 byte raw tag, 44 ký tự Base64 và trường hợp 43 ký tự Base64URL không padding.
+**Exercise 1 — How long is it?** An API uses HMAC-SHA256, yet the docs say "44-byte signature." Is that the MAC length? Explain the 32-byte raw tag, 44 Base64 characters, and the 43-character unpadded Base64URL case.
 
-**Bài 2 — Prefix hợp lệ?** Verifier tính HMAC-SHA256 đủ 32 byte nhưng cắt `expected` bằng độ dài byte mà client gửi để so sánh. Vì sao attacker có thể khai thác? Hãy sửa thiết kế để chấp nhận **chỉ** 32 byte hoặc **chỉ** 16 byte theo phiên bản giao thức do server quyết định.
+**Exercise 2 — Valid prefix?** A verifier computes a full 32-byte HMAC-SHA256, then slices `expected` to the byte length sent by the client for comparison. Why can an attacker exploit this? Fix the design to accept **only** 32 bytes or **only** 16 bytes per server-determined protocol version.
 
-**Bài 3 — Giảm băng thông.** Đội phát triển muốn tiết kiệm 20 ký tự trên header bằng truncation từ 32 byte xuống 16 byte. Những điều kiện contract, key management, giới hạn thử và đánh giá rủi ro nào phải có? Tại sao không nên chọn 4 byte?
+**Exercise 3 — Saving bandwidth.** A team wants to save 20 header characters by truncating from 32 bytes to 16 bytes. What contract conditions, key management practices, attempt limits, and risk assessments are required? Why should 4 bytes never be chosen?
 
-**Bài 4 — Chữ ký đúng mà giao dịch sai.** Client ký body nhưng không ký query `currency=VND`; proxy đổi nó thành `currency=USD`. Độ dài tag có giải quyết được lỗ hổng này không? Hãy bổ sung trường ký và điểm xác minh qua gateway.
+**Exercise 4 — Valid signature, wrong transaction.** The client signs the body without signing query `currency=VND`; a proxy changes it to `currency=USD`. Does tag length solve this vulnerability? Add the signed field and gateway verification point.
 
-**Bài 5 — Replay và rotation.** Server hỗ trợ key cũ tag 16 byte và key mới tag 32 byte. Thiết kế (client ID, key ID) → algorithm, tag bytes, audience và thời gian hiệu lực như thế nào để ngăn downgrade? Replay request có tag 32 byte cần kiểm soát thêm điều gì?
+**Exercise 5 — Replay and rotation.** The server supports an old key with 16-byte tags and a new key with 32-byte tags. Design the mapping (client ID, key ID) → algorithm, tag bytes, audience, and validity window to prevent downgrade. What additional controls does replaying a 32-byte-tagged request require?
 
-## 10. Checklist triển khai
+## 10. Implementation Checklist
 
-- [ ] Hợp đồng ký ghi rõ **thuật toán**, **số byte tag**, **Base64/hex và padding**, phiên bản và thứ tự canonical fields.
-- [ ] Với API mới, cân nhắc **HMAC-SHA256 full 32 byte** làm mặc định; không lấy ký tự Base64 làm độ dài mật mã.
-- [ ] Tag ngắn hơn chỉ được dùng khi **policy server cố định rõ** và đã đánh giá rủi ro; không dùng độ dài do client khai báo.
-- [ ] Verifier Base64 decode, kiểm tra **chính xác số byte**, kiểm tra encoding theo contract và so sánh MAC bytes bằng hàm phù hợp.
-- [ ] Secret được tạo đủ entropy và lưu trong secret manager; key ID chọn đúng algorithm/tag policy/audience; có rotation và thu hồi.
-- [ ] Canonical request bảo vệ method, raw URI/query, header nghiệp vụ và body hash/bytes, với quy tắc delimiter và charset thống nhất.
-- [ ] Đặt verifier tại trust boundary đáng tin, kiểm thử proxy rewrite, header trùng, HTTP/1.1↔HTTP/2 và body encoding.
-- [ ] Timestamp và nonce được ký, được server kiểm tra và ghi nhận bằng nonce store nguyên tử; idempotency bảo vệ side effect.
-- [ ] HTTPS, rate limits, monitoring và phân quyền được triển khai riêng; HMAC tag dài không thay các kiểm soát này.
+- [ ] Signing contract explicitly defines **algorithm**, **tag byte count**, **Base64/hex and padding**, version, and canonical field order.
+- [ ] For new APIs, consider **full 32-byte HMAC-SHA256** as default; never mistake Base64 character count for cryptographic length.
+- [ ] Shorter tags are used only when **server policy explicitly fixes them** and risk is evaluated; never use client-declared length.
+- [ ] Verifier Base64-decodes, checks **exact byte count**, validates contract encoding, and compares MAC bytes with an appropriate function.
+- [ ] Secrets are generated with sufficient entropy and stored in a secret manager; key ID selects exact algorithm/tag policy/audience; rotation and revocation exist.
+- [ ] Canonical request protects method, raw URI/query, business headers, and body hash/bytes with unified delimiter and charset rules.
+- [ ] Place the verifier at a trusted boundary; test proxy rewrites, duplicate headers, HTTP/1.1↔HTTP/2, and body encodings.
+- [ ] Timestamp and nonce are signed, checked by the server, and atomically recorded in a nonce store; idempotency protects side effects.
+- [ ] HTTPS, rate limits, monitoring, and authorization are implemented separately; a long HMAC tag does not replace these controls.
 
-**Ghi nhớ:** **Signature length** trong HMAC là số bit/byte của **tag đã được server cho phép**, khác với độ dài chuỗi Base64/hex. HMAC-SHA256 đầy đủ có **32 byte**, thường mã hóa thành **44 ký tự Base64 chuẩn**. Việc cắt tag phải là quyết định cố định của hợp đồng ký; verifier không bao giờ tự so sánh prefix theo độ dài mà bên gọi cung cấp. Độ dài chữ ký chỉ là một phần của bảo mật request: còn cần khóa đủ mạnh, canonical request đúng, chống replay, quản lý key và phân quyền.
+**Key takeaway:** **Signature length** in HMAC is the bit/byte count of **the tag permitted by the server**, distinct from Base64/hex string length. Full HMAC-SHA256 is **32 bytes**, commonly encoded as **44 standard Base64 characters**. Tag truncation must be a fixed decision of the signing contract; a verifier must never compare a prefix sized by the caller. Signature length is only one piece of request security: strong keys, exact canonical requests, anti-replay, key management, and authorization are still essential.

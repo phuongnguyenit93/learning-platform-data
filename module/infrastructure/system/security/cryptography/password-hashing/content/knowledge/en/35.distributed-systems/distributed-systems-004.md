@@ -1,35 +1,35 @@
-# Database replication: nhất quán dữ liệu xác thực trong hệ thống password hashing phân tán
+# Database Replication: Authentication Data Consistency in Distributed Password Hashing Systems
 
-**Chương:** Hệ thống phân tán  
-**Chủ đề:** Database replication  
-**Phạm vi module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt và PBKDF2; dùng salt, điều chỉnh work factor, nâng cấp hash và bảo vệ luồng đăng nhập.
+**Chapter:** Distributed Systems  
+**Topic:** Database replication  
+**Module scope:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — securely storing and verifying passwords against offline guessing risks; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning work factors, upgrading hashes, and protecting the login flow.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích cách **database replication** tác động đến tính đúng đắn và bảo mật của đăng nhập, đổi mật khẩu, reset password, nâng cấp password hash và thu hồi phiên.
-2. Phân biệt **primary–replica**, synchronous/asynchronous replication, replication lag, failover, RPO/RTO, và các mức nhất quán cần thiết cho dữ liệu xác thực.
-3. Phân tích vì sao **đọc password verifier cũ từ replica** có thể khiến một mật khẩu đã thay đổi vẫn được chấp nhận; vì sao đây là lỗi bảo mật, không chỉ lỗi trải nghiệm.
-4. Chọn **nguồn đọc có thẩm quyền**, cơ chế read-your-writes, version fence, commit token/LSN và chính sách fail closed cho các thao tác nhạy cảm.
-5. Thiết kế **compare-and-swap** và transaction cho password change, reset, rehash, session revocation, cùng xử lý failover và ghi đè từ request cũ.
-6. Giải thích cách replica, backup, cache và event pipeline làm mở rộng bề mặt lộ password hash; bảo vệ salt, pepper, KDF metadata và access controls.
-7. Xây dựng monitoring, runbook và kiểm thử lỗi phân tán: lag, split-brain, transaction race, stale cache, mất kết nối, replay event và region failover.
+1. Explain how **database replication** impacts the correctness and security of login, password change, password reset, hash upgrades, and session revocation.
+2. Distinguish **primary–replica**, synchronous/asynchronous replication, replication lag, failover, RPO/RTO, and the consistency levels required for authentication data.
+3. Analyze why **reading a stale password verifier from a replica** can let a changed password remain accepted, and why this is a security bug rather than merely a UX issue.
+4. Select **authoritative read sources**, read-your-writes mechanisms, version fences, commit tokens/LSNs, and fail-closed policies for sensitive operations.
+5. Design **compare-and-swap** and transactions for password changes, resets, rehashes, and session revocation, along with handling failovers and stale-request overwrites.
+6. Explain how replicas, backups, caches, and event pipelines widen password hash exposure, and protect salts, pepper, KDF metadata, and access controls.
+7. Build monitoring, runbooks, and distributed fault tests covering lag, split-brain, transaction races, stale caches, disconnects, event replay, and region failovers.
 
-## 1. Tại sao password hashing liên quan tới database replication?
+## 1. Why Does Password Hashing Care About Database Replication?
 
-Trong một ứng dụng đơn máy, nhóm phát triển có thể tưởng rằng quy trình rất đơn giản:
+In a single-machine application, a development team might think the workflow is simple:
 
 ~~~text
-Đăng ký:
+Registration:
   Password → Argon2id(password, random salt, params) → DB
 
-Đăng nhập:
-  DB trả verifier → Argon2id.verify(candidate, verifier)
-  → đúng/sai → xét MFA/session
+Login:
+  DB returns verifier → Argon2id.verify(candidate, verifier)
+  → match/mismatch → check MFA/session
 ~~~
 
-Khi triển khai phân tán, **DB không còn là một điểm đọc duy nhất**. Nhiều ứng dụng sử dụng một primary có quyền ghi, các read replicas ở nhiều vùng địa lý, cache credential và hệ thống phát sự kiện để giảm tải hoặc giảm độ trễ.
+In distributed deployments, **the DB is no longer a single read point**. Many applications use one writable primary, read replicas across geographic regions, credential caches, and event-publishing systems to reduce load or latency.
 
 ~~~mermaid
 flowchart LR
@@ -40,212 +40,212 @@ flowchart LR
     B --> P
     P -->|"Replicate"| R1[("Replica region 1")]
     P -->|"Replicate"| R2[("Replica region 2")]
-    A -. "Một số đọc được định tuyến" .-> R1
-    B -. "Một số đọc được định tuyến" .-> R2
+    A -. "Some reads routed" .-> R1
+    B -. "Some reads routed" .-> R2
     A --> K["KDF verifier"]
     B --> K
 ~~~
 
-Nếu replica đang chậm hơn primary, auth service có thể đọc **verifier của mật khẩu cũ** sau khi người dùng đã đổi hoặc reset mật khẩu. Đó có thể trở thành đường đăng nhập bằng bí mật vốn phải mất hiệu lực.
+If a replica lags behind the primary, the auth service can read the **old password's verifier** after the user has changed or reset their password. That can leave open a login path using a secret that ought to be invalidated.
 
-**Đúng password KDF không bảo đảm đúng credential state.** Argon2id có thể xác minh hoàn toàn chính xác một hash cũ; lỗi ở đây nằm ở **thời điểm và nguồn dữ liệu** mà ứng dụng tin cậy.
+**A correct password KDF does not guarantee correct credential state.** Argon2id will verify an old hash completely accurately; the flaw here lies in the **freshness and data source** the application trusts.
 
-### Câu hỏi trung tâm
+### Core Question
 
-> Khi một mật khẩu đã thay đổi được commit, làm thế nào bảo đảm những yêu cầu xác thực tiếp theo không dùng lại verifier/phiên bị thu hồi, kể cả qua replica, cache, failover hoặc node khác?
+> Once a password change has been committed, how do we ensure subsequent authentication requests never reuse revoked verifiers or sessions—even across replicas, caches, failovers, or other nodes?
 
-Bài học giải quyết câu hỏi đó. Các chi tiết về Argon2id/bcrypt/scrypt/PBKDF2 vẫn quan trọng, nhưng cần đặt chúng trong **mô hình nhất quán của hệ thống phân tán**.
+This lesson addresses that question. Details of Argon2id/bcrypt/scrypt/PBKDF2 remain vital, yet they must be placed inside a **distributed system consistency model**.
 
-## 2. Những khái niệm replication phải hiểu chính xác
+## 2. Replication Concepts You Must Understand Accurately
 
-| Khái niệm | Ý nghĩa trong hệ thống DB | Vì sao auth cần quan tâm? |
+| Concept | Meaning in DB Systems | Why Auth Must Care |
 | --- | --- | --- |
-| **Primary / leader** | Node nhận ghi có thẩm quyền ở một thời điểm | Password change/reset phải cập nhật đúng nơi |
-| **Replica / follower** | Node nhận bản sao dữ liệu từ upstream | Có thể trả verifier chưa kịp cập nhật |
-| **Asynchronous replication** | Primary commit mà không nhất thiết chờ mọi replica áp dụng | Độ trễ sao chép có thể tạo stale reads |
-| **Synchronous replication** | Một dạng ack từ node khác nằm trong điều kiện commit | Mức bảo đảm phụ thuộc **ack nghĩa là gì**, không tự bảo đảm mọi replica đã replay |
-| **Replication lag** | Replica chậm hơn primary về log hoặc dữ liệu đã áp dụng | Cửa sổ xác minh bằng state cũ |
-| **Read-after-write / read-your-writes** | Sau khi ghi, luồng đọc thấy kết quả ghi vừa commit | Cần cho UI và thao tác nhạy cảm |
-| **Linearizable read** | Mỗi thao tác đọc có vẻ xảy ra tức thời giữa bắt đầu/kết thúc, phù hợp trật tự thực | Phù hợp cho quyết định không được chấp nhận state đã thu hồi |
-| **Eventual consistency** | Replica sẽ hội tụ khi không còn cập nhật mới và hệ thống phục hồi | Chưa đủ để tự tin chấp nhận đăng nhập bằng credential vừa bị thay |
-| **Failover** | Chuyển quyền primary sang node khác | Phải tránh phục hồi một state cũ |
-| **Fencing / epoch** | Cơ chế ngăn leader cũ tiếp tục ghi khi đã mất quyền | Chống split-brain và ghi đè |
-| **RPO** | Mức mất dữ liệu có thể chấp nhận sau sự cố | Với password reset/thu hồi, mất commit có thể nguy hiểm |
-| **RTO** | Thời gian mục tiêu khôi phục dịch vụ | Không thể cải thiện RTO bằng đường password-only bỏ policy |
+| **Primary / leader** | Node receiving authoritative writes at a given time | Password changes/resets must update here |
+| **Replica / follower** | Node receiving data copies from upstream | Can return verifiers not yet updated |
+| **Asynchronous replication** | Primary commits without necessarily waiting for replicas to apply | Replication delay can produce stale reads |
+| **Synchronous replication** | Some acknowledgment from another node is part of commit conditions | Guarantees depend on **what ack means**, not automatically that every replica replayed it |
+| **Replication lag** | Replica trails primary in log position or applied data | Window for verifying against stale state |
+| **Read-after-write / read-your-writes** | After writing, the reading flow sees the just-committed write | Needed for UI and sensitive flows |
+| **Linearizable read** | Each read appears instantaneous between start/end, respecting real-time order | Suitable for decisions that must never accept revoked state |
+| **Eventual consistency** | Replicas converge once updates cease and systems recover | Insufficient by itself to trust logins with recently changed credentials |
+| **Failover** | Transferring primary authority to another node | Must avoid reviving stale state |
+| **Fencing / epoch** | Mechanism stopping an old leader from writing once deposed | Prevents split-brain and overwrites |
+| **RPO** | Acceptable data loss after an incident | For password resets/revocation, lost commits can be dangerous |
+| **RTO** | Target time to restore service | Cannot improve RTO with a password-only path that bypasses policy |
 
-### Synchronous không đồng nghĩa mọi lần đọc đều mới
+### Synchronous Does Not Mean Every Read Is Fresh
 
-Một cấu hình synchronous có thể chỉ yêu cầu follower **nhận hoặc ghi WAL/log** trước khi primary xác nhận commit, chứ không nhất thiết follower **đã replay và cho query thấy** state đó. Có DB hỗ trợ chờ remote apply hoặc read-consistency mode mạnh hơn, nhưng phải xác nhận theo provider/config thực tế.
+A synchronous configuration may only require followers to **receive or flush the WAL/log** before the primary acknowledges commit, not necessarily that followers have **replayed it and made it visible to queries**. Some DBs offer waiting for remote apply or stronger read-consistency modes, which must be confirmed against actual provider/configuration docs.
 
-Vì vậy câu “DB đồng bộ nên đọc replica chắc chắn mới nhất” **không được suy ra** nếu chưa biết chính xác replication ack và read semantics.
+Therefore, "the DB is synchronous so replica reads are guaranteed fresh" **cannot be assumed** without knowing exact replication ack and read visibility semantics.
 
-### Replication khác backup
+### Replication Differs From Backups
 
-- **Replica** thường sao chép thay đổi gần thời gian thực, phục vụ đọc/khả dụng.
-- **Backup/snapshot** phục vụ phục hồi, thường có lịch và retention riêng.
-- **CDC/event stream** phát sinh hoặc truyền các thay đổi cho consumer.
+- **Replicas** typically copy changes near real-time to serve reads/availability.
+- **Backups/snapshots** serve recovery, typically with separate schedules and retention.
+- **CDC/event streams** capture or deliver changes to consumers.
 
-Cả ba có thể giữ **password hash và metadata cũ**. Chúng phải được bảo vệ bằng phân quyền và mã hóa, nhưng không được xem là cùng một cơ chế bảo đảm nhất quán.
+All three can hold **old password hashes and metadata**. All must be protected with access control and encryption, yet none should be conflated into the same consistency guarantee.
 
-## 3. Threat model: stale verifier nguy hiểm như thế nào?
+## 3. Threat Model: How Dangerous Is a Stale Verifier?
 
-Giả sử mật khẩu đã bị lộ và người dùng đổi ngay sang mật khẩu mới.
+Suppose a password was leaked and the user immediately changes it to a new password.
 
 ~~~text
-T0  Primary chứa hash(password_old), version=41
-T1  Replica cũng chứa hash(password_old), version=41
+T0  Primary holds hash(password_old), version=41
+T1  Replica also holds hash(password_old), version=41
 
-T2  Người dùng đổi password:
-      Primary commit hash(password_new), version=42
-      Replica CHƯA replay bản ghi mới
+T2  User changes password:
+      Primary commits hash(password_new), version=42
+      Replica HAS NOT replayed the new record yet
 
-T3  Kẻ tấn công gọi /login với password_old
-      Auth service đọc replica version=41
+T3  Attacker calls /login with password_old
+      Auth service reads replica version=41
       Argon2id.verify(password_old, old_hash) = true
 
-T4  Nếu auth service cấp session ngay:
-      Password CŨ vẫn đăng nhập được sau khi đã đổi
+T4  If auth service issues a session immediately:
+      OLD password still logs in after being changed
 ~~~
 
-**KDF hoạt động đúng ở bước T3. Hệ thống xác thực sai ở bước T4.**
+**The KDF worked properly at step T3. The authentication system failed at step T4.**
 
-Điều này còn xảy ra với:
+This also applies to:
 
-- Reset password khi nghi ngờ tài khoản bị chiếm.
-- Vô hiệu hóa hoặc khóa tài khoản.
-- Thu hồi yếu tố MFA/passkey.
-- Thu hồi recovery code.
-- Thay đổi email liên hệ có ảnh hưởng quyền khôi phục.
-- Thu hồi session sau một sự kiện bảo mật.
+- Password resets during suspected account takeover.
+- Disabling or locking accounts.
+- Revoking MFA factors / passkeys.
+- Revoking recovery codes.
+- Changing contact email addresses that affect recovery rights.
+- Revoking sessions after a security incident.
 
-### Vì sao không chỉ là “lag vài giây”?
+### Why Is It Not Just "A Few Seconds of Lag"?
 
-Chỉ cần một lần đăng nhập thành công trong cửa sổ lag cũng có thể cấp **session hoặc refresh token sống lâu**. Khi replica cuối cùng cập nhật, token đã phát hành không tự biến mất trừ khi backend có kiểm tra trạng thái/phiên thu hồi đúng cách.
+Even a single successful login inside the lag window can issue a **long-lived session or refresh token**. When the replica eventually catches up, already-issued tokens do not vanish automatically unless the backend enforces state/revocation checks properly.
 
-Đặc biệt khi người dùng đổi mật khẩu vì bị lộ, việc vẫn chấp nhận mật khẩu cũ có thể **làm vô hiệu ý nghĩa của hành động tự bảo vệ**.
+Especially when a user changes a password due to compromise, continuing to accept the old password can **nullify their protective action**.
 
-### Các rủi ro khác ngoài stale read
+### Other Risks Beyond Stale Reads
 
-| Rủi ro | Cơ chế | Hậu quả |
+| Risk | Mechanism | Consequence |
 | --- | --- | --- |
-| **Lost commit on failover** | Promoted replica chưa chứa thay đổi đã được primary xác nhận | Password cũ/phiên bị thu hồi có thể sống lại |
-| **Split brain** | Hai leader cùng ghi vào state account | Hai password versions cạnh tranh; bỏ mất security changes |
-| **Stale credential cache** | Auth service giữ verifier cũ sau DB update | Vẫn verify được password cũ |
-| **Rehash overwrites reset** | Login cũ rehash và ghi sau khi reset đã commit | Khôi phục hash của password cũ |
-| **Reordered events** | Consumer áp dụng event version 42 rồi lại version 41 | Cache/session state lùi phiên bản |
-| **Stale account status** | Replica chưa thấy account disabled/locked | Cấp quyền cho account phải bị chặn |
-| **Old MFA enrollment** | Factor bị xóa nhưng replica chưa cập nhật | Xác minh bằng authenticator đã thu hồi |
-| **Metrics blind spot** | Chỉ theo dõi DB availability, không đo apply lag | Không phát hiện cửa sổ credential replay |
-| **Expanded blast radius** | Nhiều bản sao DB và backup | Lộ verifier trên nhiều hạ tầng hơn |
+| **Lost commit on failover** | Promoted replica lacks changes acknowledged by old primary | Old passwords / revoked sessions may come back to life |
+| **Split brain** | Two leaders write concurrently to account state | Competing password versions; security changes dropped |
+| **Stale credential cache** | Auth service keeps old verifier after DB update | Old password still verifies |
+| **Rehash overwrites reset** | Stale login rehashes and writes after reset committed | Restores hash of old password |
+| **Reordered events** | Consumer applies event version 42 then version 41 | Cache/session state rolls back |
+| **Stale account status** | Replica has not seen account disabled/locked | Grants access to accounts that should be blocked |
+| **Old MFA enrollment** | Factor deleted yet replica still shows it | Allows verification with revoked authenticator |
+| **Metrics blind spot** | Tracking DB availability without apply lag | Misses credential replay windows |
+| **Expanded blast radius** | Multiple DB copies and backups | Verifiers exposed across more infrastructure |
 
-Mục tiêu là **đúng trạng thái xác thực**, không chỉ truy vấn DB trả nhanh.
+The goal is **accurate authentication state**, not just fast DB queries.
 
-## 4. Nhất quán mạnh cho quyết định bảo mật; nhất quán lỏng cho dữ liệu ít nhạy cảm
+## 4. Strong Consistency for Security Decisions; Looser Consistency for Less Sensitive Data
 
-Không phải mọi dữ liệu người dùng đều phải đọc primary:
+Not every piece of user data must be read from the primary:
 
-| Dữ liệu/quyết định | Có thể chấp nhận eventual consistency? | Lý do |
+| Data / Decision | Acceptable Eventual Consistency? | Reason |
 | --- | --- | --- |
-| Số lượng bài viết, avatar công khai | Thường có thể | Stale vài giây chủ yếu ảnh hưởng UX |
-| Hiển thị thời điểm cập nhật profile | Tùy trường hợp | Có thể cần nhãn “đang cập nhật” |
-| Password verifier dùng cấp **full session** | **Không nên tin stale replica** | Có thể chấp nhận password bị thu hồi |
-| Credential version/revocation epoch | Cần trạng thái có thẩm quyền phù hợp | Tránh dùng phiên/bằng chứng cũ |
-| MFA factor active/revoked state | Cần kiểm tra theo policy mạnh | Không chấp nhận yếu tố đã bị thu hồi |
-| Account suspended/disabled status | Cần trạng thái có thẩm quyền | Không cấp quyền khi bị vô hiệu hóa |
-| Login audit analytics | Có thể eventual nếu event bền và đầy đủ | Phục vụ phân tích, không quyết định auth trực tiếp |
-| Security notifications | Có thể xử lý bất đồng bộ sau commit | Không để gửi email là điều kiện xác minh |
-| Aggregate metrics | Thường eventual | Không dùng làm nguồn sự thật cho quyền đăng nhập |
+| Post counts, public avatars | Often yes | A few seconds of staleness mainly affects UX |
+| Displaying profile update timestamp | Case-by-case | May simply show an "updating" indicator |
+| Password verifier used to issue **full sessions** | **Should not trust stale replicas** | Can accept a revoked password |
+| Credential version / revocation epoch | Requires appropriate authoritative state | Avoids using stale sessions/evidence |
+| MFA factor active/revoked state | Requires strong policy check | Never accept revoked factors |
+| Account suspended/disabled status | Requires authoritative state | Never grant access when disabled |
+| Login audit analytics | Can be eventual if events are durable and complete | For analysis, not direct auth decisions |
+| Security notifications | Can run asynchronously post-commit | Never gate verification on email delivery |
+| Aggregate metrics | Usually eventual | Never used as truth for login rights |
 
-**Nguyên tắc kiến trúc:** *Replica là công cụ tối ưu hiệu năng, không phải nguồn quyết định bảo mật nếu replica không có bảo đảm đọc nhất quán cần thiết.*
+**Architectural principle:** *Replicas are performance optimizations, not security decision sources unless they provide the required consistent read guarantees.*
 
-### Ba lựa chọn phổ biến
+### Three Common Choices
 
-1. **Đọc primary/authoritative store** cho tất cả kiểm tra credential và revocation trước khi cấp quyền.
-2. Dùng **read consistency có bảo đảm** của DB (linearizable, quorum read hoặc session consistency phù hợp) sau khi hiểu rõ semantics của nền tảng.
-3. Đọc replica để phục vụ tác vụ không quyết định bảo mật; khi phải xác minh auth, **chuyển sang nguồn có thẩm quyền hoặc kiểm tra freshness bằng một version/commit fence tin cậy**.
+1. **Read primary / authoritative store** for all credential and revocation checks before granting access.
+2. Use DB-provided **guaranteed read consistency** (linearizable, quorum reads, or appropriate session consistency) after verifying exact platform semantics.
+3. Read replicas for non-security-critical data; when authentication must be verified, **switch to an authoritative source or verify freshness via a trusted version/commit fence**.
 
-Không phải cứ gọi tên “quorum” là có linearizability. Trong một hệ thống eventual multi-replica, đọc/ghi theo quorum có thể có đặc tính khác nhau tùy protocol, replica membership, coordinator và failure modes. Phải dựa trên guarantee thực tế, không chỉ số node.
+Merely calling something "quorum" does not guarantee linearizability. In eventually consistent multi-replica systems, quorum reads/writes vary in guarantees depending on protocol, membership, coordinators, and failure modes. Rely on actual guarantees, not node counts.
 
-## 5. Read-your-writes: từ đổi mật khẩu đến lần login tiếp theo
+## 5. Read-Your-Writes: From Password Change to the Next Login
 
-Một trải nghiệm thường gặp:
+A common user experience issue:
 
 ~~~text
-1. Người dùng đổi mật khẩu thành công.
-2. UI hiển thị "Đã cập nhật mật khẩu".
-3. Người dùng đăng xuất và đăng nhập bằng password mới.
-4. Auth node ở region khác đọc replica cũ.
-5. Login thất bại vì nó chưa thấy hash mới.
+1. User changes password successfully.
+2. UI displays "Password updated".
+3. User logs out and logs in with the new password.
+4. Auth node in another region reads a stale replica.
+5. Login fails because it has not seen the new hash yet.
 ~~~
 
-Đây là **read-after-write inconsistency**, kể cả khi chưa có đối phương. Giải pháp có thể gồm:
+This is **read-after-write inconsistency**, even with no adversary present. Mitigations include:
 
-- Gửi lần login tiếp theo tới **primary/authoritative read**.
-- Dùng **session consistency** hoặc **commit position fence** từ server, nếu DB hỗ trợ.
-- Gắn một **server-controlled minimum credential revision** cho luồng có session, kiểm tra dữ liệu đọc đạt revision trước khi dựa vào nó.
-- Nếu không thể bảo đảm freshness, **không cấp session dựa trên state chưa đủ mới**; có thể trả lỗi tạm thời hoặc dùng đường đọc mạnh.
+- Route the subsequent login to a **primary/authoritative read**.
+- Use DB-supported **session consistency** or a **commit position fence**.
+- Attach a **server-controlled minimum credential revision** to sessioned flows, verifying read data reaches that revision before trusting it.
+- If freshness cannot be proven, **never issue a session from unverified-freshness state**; return a temporary error or take the strong-read path.
 
-### Version do client gửi không phải bằng chứng đủ
+### Client-Supplied Versions Are Insufficient Proof
 
-Một client có thể gửi header gợi ý “tôi vừa commit đến version=42”, nhưng một attacker có thể bỏ hoặc sửa header. Nếu hệ thống cần dùng version fence cho security, giá trị quyết định phải được **server tạo, ràng buộc, bảo vệ tính toàn vẹn và kiểm tra tại nguồn có thẩm quyền**.
+A client could send a hint header claiming "I just committed version=42", yet an attacker can omit or forge headers. If a version fence enforces security, the decision value must be **server-generated, bound, integrity-protected, and checked at an authoritative source**.
 
-Không tin một giá trị do client tự đặt để “chứng minh replica mới rồi”.
+Never trust a client-supplied value to "prove the replica is caught up".
 
-### Fallback khi replica chưa đủ mới
+### Fallback When a Replica Is Not Fresh Enough
 
 ~~~text
-candidate = password từ request
+candidate = password from request
 record = replica.read(account)
 
 if record.stale_or_freshness_not_proven:
     record = authoritative_read(account)
-    # Hoặc fail closed với lỗi tạm thời khi không có read mạnh.
+    # Or fail closed with a temporary error when strong read is unavailable.
 
-verify candidate bằng verifier thuộc record đủ tin cậy
-kiểm tra account, factor, credential/session version
-sau đó mới cân nhắc cấp quyền.
+verify candidate using verifier from sufficiently trusted record
+check account, factors, credential/session versions
+only then consider granting access.
 ~~~
 
-Vấn đề khó nhất là **làm sao biết replica stale**. Một bản ghi version=41 không tự chứng minh version=42 đã commit ở primary. Nếu không có reliable commit watermark hoặc check ở nơi có thẩm quyền, không thể suy luận freshness chỉ từ record đang đọc.
+The hardest part is **knowing whether a replica is stale**. Reading version=41 does not prove version=42 was not committed on the primary. Without a reliable commit watermark or an authoritative check, freshness cannot be inferred from the read record alone.
 
-## 6. LSN, commit index, version fence: dùng khi hiểu semantics
+## 6. LSN, Commit Index, Version Fences: Use Only When You Understand Semantics
 
-Một số hệ DB cung cấp **Log Sequence Number (LSN)**, commit timestamp, transaction ID hoặc **consensus log index**. Chúng có thể được sử dụng để theo dõi replica đã bắt kịp tới một mốc commit nào đó.
+Some DBs expose a **Log Sequence Number (LSN)**, commit timestamp, transaction ID, or **consensus log index**. These can track whether a replica has caught up to a given commit point.
 
-### Mô hình tổng quát
+### General Pattern
 
 ~~~text
 Password change transaction:
   primary commits credential_version=42
-  server ghi nhận commit position X do DB xác nhận
+  server records DB-confirmed commit position X
 
-Read từ replica:
-  server cần guarantee replica đã áp dụng ít nhất X
-  nếu chưa → chờ có deadline, đọc nguồn mạnh hoặc fail closed
+Read from replica:
+  server requires guarantee replica has applied at least X
+  if not → wait with deadline, read strong source, or fail closed
 ~~~
 
-Để bảo vệ auth thực sự:
+To genuinely protect auth:
 
-1. Mốc X phải **đến từ một commit thực** của nguồn có thẩm quyền.
-2. Replication status phải nói rõ **đã nhận**, **đã ghi bền** hay **đã replay/apply**.
-3. Query phải nhìn thấy snapshot đã bao gồm mốc cần thiết, không chỉ connection status.
-4. Tất cả auth paths phải dùng đúng ràng buộc; không có một endpoint bỏ qua fence.
-5. Quy tắc phải xử lý **failover/term/epoch** để position cũ không bị hiểu sai ở leader mới.
-6. Deadline và chính sách fallback phải được xác định; không chờ vô hạn hoặc cấp full session khi chưa biết.
+1. Position X must **come from an actual commit** at the authoritative source.
+2. Replication status must clearly distinguish **received**, **flushed to disk**, and **replayed/applied**.
+3. Queries must see a snapshot including that position, not merely connection status.
+4. Every auth path must obey the constraint; no endpoint may bypass the fence.
+5. Rules must handle **failover/term/epoch** so old positions are not misinterpreted under a new leader.
+6. Deadlines and fallback policies must be explicit; never block indefinitely or issue full sessions while uncertain.
 
-### PostgreSQL làm ví dụ khái niệm
+### PostgreSQL as a Conceptual Example
 
-PostgreSQL có WAL/LSN, streaming replication và các cấu hình synchronous commit khác nhau. Một số trạng thái phản ánh nhận/ghi log, còn việc **replay** là vấn đề riêng.
+PostgreSQL has WAL/LSN, streaming replication, and various synchronous commit settings. Some statuses reflect log receipt/durability, while **replay** is separate.
 
-Đừng viết mã “replica đã thấy LSN lớn hơn X nghĩa là read chắc chắn mới” mà không kiểm tra chính xác API, kiểu LSN, transaction visibility và snapshot semantics của phiên bản Postgres đang chạy.
+Never write code assuming "replica saw LSN greater than X means reads are guaranteed fresh" without verifying exact APIs, LSN types, transaction visibility, and snapshot semantics for your PostgreSQL version.
 
-Với yêu cầu đơn giản, **đọc primary** cho password verifier và revocation thường rõ ràng, dễ audit hơn một cơ chế LSN fence tự xây.
+For simpler requirements, **reading the primary** for password verifiers and revocations is usually clearer and easier to audit than a custom-built LSN fence.
 
-## 7. Mô hình dữ liệu: một credential là nhiều field phải đi cùng nhau
+## 7. Data Model: A Credential Is Multiple Fields That Must Travel Together
 
-Không nên chỉ sao chép cột password_hash rồi tách các trường quan trọng ra cache khác có version độc lập.
+Do not replicate only `password_hash` while splitting critical fields into separate caches with independent versions.
 
-Một record minh họa:
+An illustrative record:
 
 ~~~text
 account_credentials
@@ -266,43 +266,43 @@ account_security_state
   security_policy_version
 ~~~
 
-**Mục tiêu:** khi xác minh một credential, những thuộc tính quan trọng phải thuộc **một snapshot nhất quán** của account security state, hoặc có cơ chế version/fence bù đắp.
+**Goal:** when verifying a credential, critical attributes must belong to **one consistent snapshot** of account security state, or be protected by compensating versions/fences.
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| Password verifier | Argon2id/scrypt/bcrypt/PBKDF2 encoded hash hoặc format ứng dụng |
-| KDF scheme/parameters | Dispatch đúng thuật toán, verify theo cost đã lưu |
-| Input profile | Unicode normalization và UTF-8 mapping lịch sử |
-| Pepper key ID | Xác định secret ngoài DB cần cho scheme (nếu dùng) |
-| Verifier revision | Chống ghi đè khi rehash hoặc migration |
-| Password secret version | Phân biệt thật sự đổi password với chỉ rehash |
-| Authenticator version | Phát hiện MFA/passkey vừa bị thay hoặc thu hồi |
-| Session revocation epoch | Buộc token/phiên cũ bị đánh giá lại hoặc vô hiệu |
-| Disabled status | Chặn cấp quyền cho account đã vô hiệu hóa |
+| Password verifier | Argon2id/scrypt/bcrypt/PBKDF2 encoded hash or app format |
+| KDF scheme/parameters | Dispatch right algorithm, verify using stored cost |
+| Input profile | Historical Unicode normalization and UTF-8 mapping |
+| Pepper key ID | Identifies external secret required by scheme (if used) |
+| Verifier revision | Prevents overwrites during rehash or migration |
+| Password secret version | Distinguishes true password changes from rehashes |
+| Authenticator version | Detects MFA/passkeys just changed or revoked |
+| Session revocation epoch | Forces prior tokens/sessions to be re-evaluated or invalidated |
+| Disabled status | Blocks access issuance for disabled accounts |
 
-### Giữ các field thay đổi cùng nhau
+### Keep Co-Dependent Fields Changing Together
 
-Khi đổi mật khẩu, không nên commit password_verifier ở một database nhưng cập nhật password_secret_version ở một cache eventual mà không có transactional boundary hoặc cơ chế xác minh tương đương.
+On a password change, never commit `password_verifier` in one database while updating `password_secret_version` in an eventual cache without a transactional boundary or equivalent verification protocol.
 
-Nếu không thể nằm trong cùng transaction, phải có **protocol và state machine rõ** sao cho trong mọi trạng thái trung gian không có cửa sổ cấp full session sai. Thường việc đồng vị trí security state trong một authoritative store đơn giản hơn.
+If they cannot share a transaction, define an **explicit protocol and state machine** so no intermediate state opens a window for improper full sessions. Co-locating security state in one authoritative store is usually simpler.
 
-### Revision không phải KDF version
+### Revision Is Not KDF Version
 
-**Argon2 PHC v=19** biểu thị version thuật toán; **verifier_revision=42** là thứ tự sửa một record của người dùng. Đây là hai khái niệm khác nhau. Tương tự bcrypt cost=12 không phải credential revision.
+**Argon2 PHC `v=19`** indicates the algorithm version; **`verifier_revision=42`** is the edit sequence of a user record. They are separate concepts. Similarly, bcrypt `cost=12` is not a credential revision.
 
-## 8. Password change: commit nguyên tử trước khi báo thành công
+## 8. Password Change: Commit Atomically Before Reporting Success
 
-Quy trình đổi password an toàn phải giữ một số bất biến:
+A safe password change flow must uphold several invariants:
 
-**Bất biến A:** password verifier mới và version thay thế password cũ được commit nhất quán.
+**Invariant A:** the new password verifier and replacing version commit consistently.
 
-**Bất biến B:** mọi session/token phải bị thu hồi theo chính sách sẽ không được chấp nhận dựa trên trạng thái cũ sau mốc hiệu lực.
+**Invariant B:** any sessions/tokens required by policy to be revoked will not be accepted under old state past the effective boundary.
 
-**Bất biến C:** không gửi thông báo “đã đổi mật khẩu” trước khi DB thực sự commit.
+**Invariant C:** never send "password changed" notifications before the DB actually commits.
 
-**Bất biến D:** không có request login/rehash cũ ghi đè password mới.
+**Invariant D:** no stale login/rehash request overwrites the new password.
 
-### State machine minh họa
+### Illustrative State Machine
 
 ~~~mermaid
 flowchart TD
@@ -311,20 +311,20 @@ flowchart TD
     C --> D["Generate new salt + target Argon2id verifier"]
     D --> E["Begin primary DB transaction"]
     E --> F["CAS old credential revision"]
-    F --> G{"Update đúng 1 row?"}
-    G -->|Không| X["Rollback / retry có xác thực"]
-    G -->|Có| H["Advance secret/session versions and revocation"]
+    F --> G{"Updated exactly 1 row?"}
+    G -->|No| X["Rollback / authenticated retry"]
+    G -->|Yes| H["Advance secret/session versions and revocation"]
     H --> I["Insert security event / outbox"]
     I --> J["Commit transaction"]
-    J --> K{"Commit được xác nhận?"}
-    K -->|Không hoặc không rõ| Y["Reconcile state; không tuyên bố success mù"]
-    K -->|Có| L["Trả success + gửi notification async"]
+    J --> K{"Commit confirmed?"}
+    K -->|No or uncertain| Y["Reconcile state; never blindly claim success"]
+    K -->|Yes| L["Return success + send async notification"]
 ~~~
 
-### SQL minh họa
+### Illustrative SQL
 
 ~~~sql
--- Các câu lệnh phải nằm trong cùng giao dịch authoritative DB.
+-- Statements must execute inside the same authoritative DB transaction.
 BEGIN;
 
 UPDATE account_credentials
@@ -338,8 +338,8 @@ WHERE account_id = :account_id
   AND verifier_revision = :observed_verifier_revision
   AND password_secret_version = :observed_password_secret_version;
 
--- Chỉ tiếp tục nếu số row được cập nhật là chính xác 1.
--- Nếu 0: ROLLBACK, không tự làm một UPDATE không điều kiện.
+-- Proceed ONLY if affected row count is exactly 1.
+-- If 0: ROLLBACK; never fall back to an unconditional UPDATE.
 
 UPDATE account_security_state
 SET session_revocation_epoch = session_revocation_epoch + 1
@@ -354,27 +354,27 @@ INSERT INTO security_outbox(
 COMMIT;
 ~~~
 
-Đây là **SQL minh họa**, không phải code transaction hoàn chỉnh. Ứng dụng phải kiểm tra affected row, rollback nếu có lỗi, ràng buộc đúng account và bảo đảm update security state/outbox thuộc cùng transaction.
+This is **illustrative SQL**, not complete transaction code. The application must check affected row counts, roll back on errors, scope updates strictly to the authorized account, and keep security state/outbox updates in the same transaction.
 
-**Không giữ transaction mở trong lúc chạy Argon2id đắt tiền.** Thông thường tính KDF trước giao dịch, rồi dùng CAS để đảm bảo dữ liệu vẫn như khi đọc. Nếu CAS thất bại vì version thay đổi, không ghi đè; request có thể yêu cầu xác thực lại.
+**Never hold transactions open during expensive Argon2id computation.** Ordinarily compute the KDF before the transaction, then use CAS to verify data remained unchanged since reading. If CAS fails due to a version change, never overwrite; require reauthentication if appropriate.
 
-### Phản hồi commit không rõ
+### Ambiguous Commit Responses
 
-Nếu kết nối rớt đúng lúc COMMIT, client có thể không biết ghi thành công hay chưa. Không phải “timeout nghĩa là rollback”. Cần **idempotent request ID và reconciliation** bằng nguồn có thẩm quyền, không thử đổi mật khẩu không điều kiện nhiều lần.
+If the connection drops right at `COMMIT`, the client may not know whether the write succeeded. "Timeout" does not mean "rollback". Use **idempotent request IDs and reconciliation** against the authoritative source rather than blindly retrying password changes multiple times.
 
-Không báo user “đã đổi mật khẩu” khi chưa có xác nhận phù hợp. Nếu thao tác đã commit nhưng response bị mất, cơ chế retry phải tránh tạo các side effect trùng (notification, version bump) theo policy.
+Never tell the user "password changed" without confirmation. If the operation committed but the response was lost, retries must avoid duplicate side effects (notifications, extra version bumps) per policy.
 
-## 9. Login: không cấp session chỉ dựa vào một verifier stale
+## 9. Login: Never Issue Sessions Solely From a Stale Verifier
 
-Đường đăng nhập nên xác minh tối thiểu:
+The login path should verify at least:
 
-1. Account có tồn tại/được phép hoạt động theo authoritative policy?
-2. Credential record có scheme/input profile/pepper metadata hợp lệ?
-3. Password candidate có khớp verifier hiện hành, không phải snapshot stale?
-4. MFA/step-up có đáp ứng chính sách hiện hành?
-5. Account, authenticator và session version có còn hiệu lực lúc cấp quyền?
+1. Does the account exist / is it allowed to operate under authoritative policy?
+2. Does the credential record have a valid scheme/input profile/pepper metadata?
+3. Does the candidate password match the current verifier, not a stale snapshot?
+4. Are MFA/step-up requirements satisfied per current policy?
+5. Are account, authenticator, and session versions still valid at access-grant time?
 
-### Pseudocode hướng tới tính đúng
+### Correctness-Oriented Pseudocode
 
 ~~~text
 login(identifier, candidate):
@@ -388,7 +388,7 @@ login(identifier, candidate):
     if not password_ok:
         return generic_rejection()
 
-    # Có thể có password change trong lúc KDF chạy.
+    # Password may have changed while KDF ran.
     current = authoritative_read_security_state(account_id)
     if current.password_secret_version != credential.password_secret_version:
         return retry_or_reject_without_session()
@@ -396,7 +396,7 @@ login(identifier, candidate):
     if current.account_disabled:
         return reject()
 
-    # Tiếp tục MFA với challenge và factor version có ràng buộc.
+    # Continue MFA with bound challenges and factor versions.
     verified_factors = verify_required_factors()
     final_state = authoritative_check_before_session_issue(account_id)
 
@@ -408,62 +408,62 @@ login(identifier, candidate):
     return issue_session_with_server_verified_state(final_state)
 ~~~
 
-Đây là **pseudocode**, không phải giao thức hoàn chỉnh. Các bước có thể có transaction/isolation hoặc token validation khác nhau; quan trọng là **không đánh đồng đúng password ở snapshot cũ với quyền hiện tại**.
+This is **pseudocode**, not a complete protocol. Steps may vary in transaction/isolation or token validation; the key is **never equating a password match on an old snapshot with present authorization**.
 
-### Đọc primary ở hai mốc có đủ tuyệt đối không?
+### Are Two Primary Reads Sufficient on Their Own?
 
-Không nhất thiết. Nếu password bị đổi sau lần check cuối cùng nhưng trước khi session token được sử dụng, hệ thống còn cần **token revocation/session epoch validation** và policy tách quyền phát hành với quyền sử dụng.
+Not necessarily. If the password changes after the final check yet before a session token is used, the system still needs **token revocation / session epoch validation** and policies separating issuance from usage checks.
 
-Một cách thiết kế là gắn token với **password_secret_version/session_epoch** được server xác minh, sau đó API nhận token kiểm tra phiên bản có thẩm quyền hoặc áp dụng revocation mechanism đáp ứng latency mục tiêu. JWT tự chứa, không kiểm tra revocation, có thể vẫn sử dụng được tới expiry dù password đã đổi.
+One design binds tokens to a server-verified **`password_secret_version` / `session_epoch`**, and token-accepting APIs validate the version against an authority or enforce a revocation mechanism meeting target latency. Self-contained JWTs without revocation checks remain usable until expiration even after a password change.
 
-**Session revocation là vấn đề nhất quán riêng nhưng gắn chặt với password change.** Không thể giải quyết chỉ bằng đổi password hash.
+**Session revocation is a separate consistency problem tightly coupled to password changes.** It cannot be solved solely by changing the password hash.
 
-## 10. Reset mật khẩu, recovery và MFA có cùng yêu cầu freshness
+## 10. Password Resets, Recovery, and MFA Have the Same Freshness Needs
 
-**Reset password** thường xảy ra khi người dùng không nhớ mật khẩu hoặc nghi có tấn công. Đây là thời điểm nguy cơ cao, không nên ưu tiên replica lag để giảm vài mili giây.
+**Password resets** commonly occur when users forget passwords or suspect compromise. These are high-risk moments where trading freshness for a few milliseconds of replica speed is inappropriate.
 
-| Hành động | Dữ liệu cần authoritative check |
+| Action | Data Requiring Authoritative Check |
 | --- | --- |
-| Tiêu thụ reset token | Account, token purpose, expiry, used/revoked state |
-| Đặt password mới | Credential revision và password policy |
-| Thu hồi session | Session revocation epoch/status |
-| Tiêu thụ recovery code MFA | Code còn hiệu lực, thuộc đúng account, chưa dùng |
-| Thu hồi authenticator | Factor active/revoked state và version |
-| Thêm passkey mới | Bằng chứng step-up, account state, origin/RP ID, policy |
-| Vô hiệu hóa account | Account security state trước session issuance |
+| Consuming a reset token | Account, token purpose, expiry, used/revoked state |
+| Setting a new password | Credential revision and password policy |
+| Revoking sessions | Session revocation epoch/status |
+| Consuming an MFA recovery code | Code valid, belongs to exact account, unused |
+| Revoking an authenticator | Factor active/revoked state and version |
+| Enrolling a new passkey | Step-up proof, account state, origin/RP ID, policy |
+| Disabling an account | Account security state prior to session issuance |
 
-### Recovery code có thể bị dùng hai lần nếu replica stale
-
-~~~text
-Request A đọc recovery code "unused" ở replica
-Request B đọc recovery code "unused" ở replica
-Request A tiêu thụ code ở primary
-Request B vẫn dùng snapshot cũ để qua MFA
-
-=> Nếu B được cấp session chỉ dựa trên stale read, replay xảy ra.
-~~~
-
-Tiêu thụ mã một lần cần **compare-and-swap/atomic operation tại nguồn có thẩm quyền**, ví dụ UPDATE có điều kiện chỉ thành công một lần. Không coi “đọc chưa dùng” ở replica là bằng chứng đủ.
-
-### Reset token không phải đường bỏ qua MFA tự động
-
-Một email reset token được xác minh đúng có thể cho phép **đặt password mới** theo policy. Nó không mặc nhiên cấp quyền xóa MFA, đổi email và phát full session. Trong hệ thống phân tán, phải kiểm tra các quyền này trên security state hiện hành, không trên replica cũ.
-
-## 11. Opportunistic rehash: replication khiến race nguy hiểm hơn
-
-Khi một user có bcrypt/PBKDF2/scrypt/Argon2id cost cũ đăng nhập thành công, ứng dụng có thể **rehash** sang chính sách hiện hành với salt mới.
+### Recovery Codes Can Be Used Twice on Stale Replicas
 
 ~~~text
-T0  Auth node A đọc hash cũ (revision 10)
-T1  User reset password ở node B (revision 11)
-T2  Node A verify thành công theo hash cũ
-T3  Node A muốn ghi Argon2id hash mới từ password cũ
+Request A reads recovery code "unused" from replica
+Request B reads recovery code "unused" from replica
+Request A consumes code on primary
+Request B still uses stale snapshot to pass MFA
 
-Nếu UPDATE không điều kiện:
-  rehash ở T3 có thể ghi đè password mới của B.
+=> If B gets a session based only on stale read, replay succeeds.
 ~~~
 
-### CAS update khi rehash
+One-time code consumption requires an **atomic/CAS operation at the authoritative source**, such as a conditional UPDATE succeeding at most once. Never treat "read as unused" on a replica as sufficient proof.
+
+### Reset Tokens Do Not Automatically Bypass MFA
+
+A properly verified email reset token authorizes **setting a new password** per policy. It does not inherently grant permission to remove MFA, change email, or issue a full session. In distributed systems, verify those permissions against current security state, not stale replicas.
+
+## 11. Opportunistic Rehash: Replication Makes Races More Dangerous
+
+When a user with legacy bcrypt/PBKDF2/scrypt or lower-cost Argon2id logs in successfully, the application can **rehash** to the active policy with a fresh salt.
+
+~~~text
+T0  Auth node A reads old hash (revision 10)
+T1  User resets password on node B (revision 11)
+T2  Node A verifies successfully against old hash
+T3  Node A tries to write new Argon2id hash of old password
+
+If UPDATE is unconditional:
+  rehash at T3 can overwrite B's new password.
+~~~
+
+### CAS Update on Rehash
 
 ~~~sql
 UPDATE account_credentials
@@ -477,55 +477,55 @@ WHERE account_id = :account_id
   AND password_verifier = :observed_verifier;
 ~~~
 
-Nếu affected rows = 0, **không retry mù** và không áp dụng hash được tạo từ password cũ lên record mới.
+If affected rows = 0, **never blindly retry** and never apply a hash generated from an old password onto a newer record.
 
-### Rehash không phải password change
+### Rehash Is Not a Password Change
 
-- **Password change/reset:** người dùng đặt bí mật mới; cần tăng secret version và revocation theo policy.
-- **Rehash:** lưu lại verifier của **cùng password đã xác minh** bằng KDF/cost mới; thường cần audit event riêng.
-- **Credential revision:** phải thay đổi để bảo vệ CAS, nhưng có thể tách khỏi **password secret version** để tránh vô tình thu hồi phiên.
+- **Password change/reset:** user sets a new secret; must advance secret version and revocation per policy.
+- **Rehash:** re-encodes the **same verified password** with a new KDF/cost; usually deserves a distinct audit event.
+- **Credential revision:** must advance for CAS protection, yet can be kept separate from **`password_secret_version`** to avoid unintended session logouts.
 
-### Rehash và replica
+### Rehash and Replicas
 
-Nên đọc snapshot có thẩm quyền trước khi quyết định verify/rehash và thực hiện CAS tại leader hợp lệ. Nếu một auth node chỉ đọc replica lag rồi rehash từ hash cũ, CAS primary có thể thất bại — **đó là điều đúng**. Không vì CAS thất bại mà retry bằng UPDATE không điều kiện.
+Read an authoritative snapshot before deciding to verify/rehash, and run CAS against the valid leader. If an auth node reads a lagging replica and rehashes an old hash, primary CAS will fail—**which is right**. Never retry CAS failures with an unconditional UPDATE.
 
-**Đừng chấp nhận password cũ chỉ để “giúp migration hoàn tất”.** Nếu snapshot đang dùng đã bị thay bằng password mới, auth phải tôn trọng revision mới trước khi cấp quyền.
+**Never accept an old password merely to "help migration complete".** If the snapshot has already been superseded by a new password, auth must respect the newer revision before granting access.
 
-## 12. Một transaction không thể tự giải quyết mọi thành phần phân tán
+## 12. One Transaction Cannot Atomically Span Every Distributed Component
 
-Giả sử account credentials ở Database A còn session revocation ở Redis B và notifications ở queue C:
+Suppose account credentials live in Database A while session revocation lives in Redis B and notifications live in Queue C:
 
 ~~~text
-DB A commit password mới
-Redis B update revocation thất bại
-Queue C đã gửi email "đã đổi" trước khi commit
+DB A commits new password
+Redis B revocation update fails
+Queue C already sent "password changed" email before commit
 ~~~
 
-Nếu các hệ thống không có một transaction chung, một update có thể thành công trong khi update khác thất bại.
+Without a shared transaction across systems, one update can succeed while another fails.
 
-**Không tự giả định distributed transaction luôn có sẵn hoặc mọi thành phần cùng commit nguyên tử.** Một thiết kế nên giảm số nguồn sự thật quan trọng và định nghĩa hành vi an toàn trong trạng thái chưa đồng bộ.
+**Never assume distributed transactions are available or that every component commits atomically together.** Designs should minimize critical sources of truth and define safe behavior during unsynchronized states.
 
-### Cách tiếp cận được ưu tiên
+### Preferred Approaches
 
-- Lưu credential và **security version/revocation state có thẩm quyền** trong transactional boundary đủ mạnh nếu có thể.
-- Cache/Redis có thể giữ bản sao phục vụ nhanh, nhưng không được trở thành nguồn quyết định duy nhất khi chưa bắt kịp.
-- Dùng **transactional outbox** cho security event/notification sau commit.
-- Các consumer phải idempotent, chống replay và không được hạ version.
-- Đường login có quyền nhạy cảm phải có authoritative check hoặc consistency contract tương đương.
+- Keep credentials and **authoritative security versions/revocation state** inside a single strong transactional boundary where possible.
+- Caches/Redis can hold fast copies, yet must never serve as the sole decision source while lagging.
+- Use a **transactional outbox** for post-commit security events/notifications.
+- Consumers must be idempotent, replay-resistant, and never downgrade versions.
+- High-privilege login paths require authoritative checks or equivalent consistency contracts.
 
-Nếu phải tách identity/session stores, cần protocol rõ về **thứ tự cập nhật, fencing, quyền hạn trong trạng thái trung gian, retry và fail closed**.
+If identity and session stores must be separated, specify strict protocols covering **update ordering, fencing, intermediate-state permissions, retries, and fail-closed behavior**.
 
-## 13. Transactional outbox và CDC: sự kiện không phải nguồn auth ngay lập tức
+## 13. Transactional Outbox and CDC: Events Are Not Immediate Auth Sources
 
-Một password change có thể cần phát sự kiện cho:
+A password change may need to emit events for:
 
-- Session revocation cache.
+- Session revocation caches.
 - Audit/security monitoring.
-- Email hoặc push notification.
-- Các regional caches.
-- Risk engine và bộ phận hỗ trợ.
+- Email or push notifications.
+- Regional caches.
+- Risk engines and support tooling.
 
-Không gửi thông báo hoặc publish message **trước khi** transaction credential commit.
+Never send notifications or publish messages **before** the credential transaction commits.
 
 ~~~mermaid
 flowchart LR
@@ -540,32 +540,32 @@ flowchart LR
     Q --> A["Audit pipeline"]
 ~~~
 
-Sơ đồ mang tính logic: credential, security version và outbox phải được ghi bền **trong cùng transaction** trước commit; consumer hoạt động sau đó.
+Logical flow: credentials, security versions, and outbox rows are persisted **in the same transaction** before commit; consumers act afterward.
 
-### Outbox không bảo đảm giao đúng một lần tuyệt đối
+### Outboxes Do Not Guarantee Strict Exactly-Once Delivery
 
-Nhiều hệ thống có **at-least-once delivery**: consumer có thể nhận event trùng sau retry. Các nguyên tắc:
+Many systems provide **at-least-once delivery**: consumers can receive duplicate events after retries. Principles:
 
-1. Dùng **event_id** không đổi và khóa idempotency.
-2. Dùng **credential/security version** để loại event cũ.
-3. Không suy từ thời gian nhận sự kiện rằng nó mới hơn.
-4. Có retry/backoff, dead-letter queue và khả năng replay an toàn.
-5. Không gửi plaintext password, hash, salt, pepper, OTP, reset token trong notification payload.
-6. Không cho consumer chưa cập nhật event quyết định việc cấp session nếu policy yêu cầu state mới ngay.
+1. Use immutable **`event_id`** values and idempotency keys.
+2. Use **credential/security versions** to discard stale events.
+3. Never infer recency from event arrival time.
+4. Provide retries/backoff, dead-letter queues, and safe replay support.
+5. Never place plaintext passwords, hashes, salts, pepper, OTPs, or reset tokens in notification payloads.
+6. Never let an un-updated event consumer authorize sessions if policy demands fresh state immediately.
 
-### Event out-of-order
+### Out-of-Order Events
 
 ~~~text
 Event v42: PASSWORD_CHANGED
 Event v43: ACCOUNT_DISABLED
 
-Consumer nhận v43 trước v42.
+Consumer receives v43 before v42.
 
-Nếu consumer áp dụng v42 rồi thay status=v42:
-  Account có thể vô tình được coi là active.
+If consumer applies v42 and resets status=v42:
+  Account could inadvertently appear active.
 ~~~
 
-Projection cần version-based update:
+Projections need version-based updates:
 
 ~~~text
 apply(event):
@@ -575,190 +575,190 @@ apply(event):
         fetch_or_apply_authoritative_state_in_order()
 ~~~
 
-Chỉ so event version có ý nghĩa khi version **đơn điệu, đủ phạm vi và có semantics đúng**. Nếu hai loại state dùng counter độc lập, không được lấy một số chung tùy ý để quyết định toàn bộ thứ tự.
+Comparing event versions is meaningful only when versions are **monotonic, properly scoped, and semantically coherent**. If two state domains use independent counters, never use a single arbitrary number to order all state.
 
-## 14. Credential cache: tối ưu đọc nhưng đừng cache quyền xác thực sai
+## 14. Credential Caches: Optimize Reads Without Caching Wrong Auth Rights
 
-Một số ứng dụng cache password verifier theo account để giảm DB latency. Điều này tạo thêm một bản sao password hash trong RAM và một **cửa sổ stale độc lập** với database replication.
+Some applications cache per-account password verifiers to reduce DB latency. This creates another copy of password hashes in RAM and an **independent stale window** alongside database replication.
 
 ~~~text
 Primary:
-  verifier revision 52 (password mới)
+  verifier revision 52 (new password)
 
 Replica:
-  verifier revision 51 (chưa replay)
+  verifier revision 51 (not yet replayed)
 
 Auth service local cache:
-  verifier revision 50 (TTL còn hạn)
+  verifier revision 50 (TTL still valid)
 ~~~
 
-Nếu app chỉ verify hash lấy từ cache và lập tức cấp session, một lần đổi mật khẩu có thể cần **qua nhiều tầng cập nhật** trước khi có hiệu lực thực sự.
+If the app verifies against the cached hash and immediately issues a session, a password change may have to **propagate through multiple layers** before taking real effect.
 
-### Cách giảm rủi ro
+### Risk Mitigation
 
-- Ưu tiên **không cache verifier** ở đường đăng nhập cần bảo đảm mạnh nếu việc cache không cần thiết.
-- Nếu có cache, buộc mỗi quyết định có **authoritative freshness validation** hoặc một consistency protocol đã được chứng minh.
-- Không chỉ dựa vào TTL ngắn: kể cả một lần login trong cửa sổ TTL cũng đủ cấp token lâu dài.
-- Khi nhận event invalidate, kiểm tra version; event đến chậm/lặp không được phục hồi bản cũ.
-- Nếu không xác minh được freshness, đọc nguồn mạnh hoặc **fail closed**, không cấp session dựa vào cache.
-- Khóa truy cập cache, tránh dump/log nguyên password verifier và giới hạn retention/eviction.
+- Prefer **not caching verifiers** on high-assurance login paths if caching is unnecessary.
+- If cached, mandate **authoritative freshness validation** or a proven consistency protocol on every decision.
+- Do not rely solely on short TTLs: even one login inside the TTL window can issue a long-lived token.
+- When processing invalidation events, check versions; late/duplicate events must not restore older entries.
+- If freshness cannot be verified, read a strong source or **fail closed**—never issue sessions from cache.
+- Lock down cache access, prevent dumping/logging full password verifiers, and restrict retention/eviction.
 
-### Cache account status càng cần thận trọng
+### Account Status Caches Require Even More Care
 
-Dù không cache password hash, một cache chứa account_disabled=false, MFA_enabled=false hoặc session_epoch cũ vẫn có thể khiến hệ thống cấp quyền sai.
+Even without caching password hashes, a cache holding `account_disabled=false`, `MFA_enabled=false`, or a stale `session_epoch` can still cause wrong access grants.
 
-**Security state có nhiều thành phần; chỉ đọc verifier mới từ primary nhưng lấy factor status từ cache cũ vẫn không đủ.**
+**Security state has multiple parts; reading a fresh verifier from the primary while reading factor status from a stale cache is still insufficient.**
 
-## 15. Failover: một replica được promote có thể chưa đủ dữ liệu
+## 15. Failover: A Promoted Replica May Be Missing Data
 
-Một primary có thể bị mất kết nối hoặc hỏng. Hệ quản trị DB/cluster manager sẽ chọn một node khác làm primary mới.
+A primary can lose connectivity or fail. The DB/cluster manager promotes another node as the new primary.
 
-### Tình huống nguy hiểm
+### Dangerous Scenario
 
 ~~~text
-T0 Primary P và replica R chứa password version 71
-T1 User đổi password; P commit version 72 và trả SUCCESS
-T2 R chưa nhận hoặc chưa apply commit 72
-T3 P mất hẳn
-T4 R được promote với version 71
+T0 Primary P and replica R both hold password version 71
+T1 User changes password; P commits version 72 and returns SUCCESS
+T2 R has not received or applied commit 72
+T3 P fails completely
+T4 R is promoted still holding version 71
 
-Nếu R thành nguồn auth chính:
-  mật khẩu cũ ở version 71 có thể hoạt động trở lại.
+If R becomes the authoritative auth source:
+  old password at version 71 can work again.
 ~~~
 
-Đây là **lost acknowledged write** trong failover — rủi ro nghiêm trọng hơn lag tạm thời. Một khi replica trở thành primary, chỉ chờ nó “bắt kịp” có thể vô nghĩa vì nguồn log cũ đã mất.
+This is a **lost acknowledged write** during failover—far more severe than temporary lag. Once a replica becomes primary, waiting for it to "catch up" can be meaningless if the old log source is gone.
 
-### Các yêu cầu cần làm rõ với hệ DB
+### Questions to Clarify With Your DB Architecture
 
-- Điều kiện nào để primary **xác nhận commit**?
-- Có bao nhiêu node phải nhận/ghi bền/apply log?
-- Node nào có thể được **promote**?
-- Có thể promote một node thiếu acknowledged commit không?
-- Có cơ chế **fencing** leader cũ trước khi node mới chấp nhận ghi không?
-- RPO thực sự đối với password change, revoke và reset token là bao nhiêu?
-- Khi không có đủ node để đạt durability/consistency guarantee, hệ thống **từ chối commit** hay tiếp tục với bảo đảm thấp hơn?
-- Backup/restore có tạo một dòng thời gian khác và làm mất revocation state không?
+- Under what conditions does the primary **acknowledge commit**?
+- How many nodes must receive/persist/apply the log?
+- Which nodes are eligible for **promotion**?
+- Can a node missing acknowledged commits be promoted?
+- Is there **fencing** of the old leader before the new node accepts writes?
+- What is the true RPO for password changes, revocations, and reset tokens?
+- When too few nodes exist for durability/consistency guarantees, does the system **reject commits** or continue with weaker guarantees?
+- Can backup/restore create an alternate timeline that drops revocation state?
 
-Không phải “bật synchronous replication” là câu trả lời chung. Phải xác nhận policy của DB cụ thể, số node, failover manager, commit mode, quorum và điều kiện thảm họa.
+"Turn on synchronous replication" is never a complete answer. Verify the exact DB policy, node counts, failover manager, commit mode, quorum, and disaster behavior.
 
-### Mục tiêu bảo mật khi password đã bị thu hồi
+### Security Goal Once a Password Is Revoked
 
-Nếu yêu cầu là **“sau khi đổi password thành công, password cũ không bao giờ lại có quyền đăng nhập”**, hạ tầng phải có guarantee đủ mạnh về acknowledged commit và promotion, hoặc một cơ chế xác thực độc lập có thể chứng minh không dùng state bị mất.
+If the requirement is **"once a password change succeeds, the old password can never log in again"**, infrastructure must guarantee acknowledged commits and safe promotion—or provide an independent validation mechanism proving lost state is not used.
 
-Nếu topology không thể cung cấp bảo đảm này, phải **công bố rủi ro và có runbook**: tạm dừng cấp phiên bằng password khi trạng thái chưa được reconcile, thu hồi phiên nghi ngờ, yêu cầu xác thực lại/đặt lại mật khẩu khi cần.
+If the topology cannot guarantee this, **document the risk and maintain a runbook**: pause password logins while state is unreconciled, revoke suspect sessions, and require reauthentication/password resets where needed.
 
-**Không được xử lý một lost commit bằng cách nói “replication sẽ hội tụ”** nếu log chứa thay đổi đó đã mất.
+**Never dismiss a lost commit by saying "replication will converge"** if the log containing that change is gone.
 
-## 16. Split-brain và fencing: chỉ một leader được quyền ghi
+## 16. Split-Brain and Fencing: Only One Leader May Write
 
-Một kịch bản khác:
+Another scenario:
 
 ~~~text
 Region A:
-  tưởng mình vẫn là primary
-  nhận password change từ user
+  believes it is still primary
+  accepts password change from user
 
 Region B:
-  tưởng A đã chết
-  promote node khác và nhận password reset
+  believes A died
+  promotes another node and accepts password reset
 
-Hai nhánh cùng sửa account credential.
+Two branches concurrently modify account credentials.
 ~~~
 
-Nếu DB dùng last-write-wins theo timestamp để giải quyết conflict, một password reset do chủ tài khoản thực hiện có thể bị ghi đè bởi dữ liệu cũ hoặc bởi nhánh từ đối phương.
+If the DB resolves conflicts via timestamp-based last-write-wins, a legitimate password reset by the account owner can be overwritten by stale data or an attacker's branch.
 
-### Fencing token và leader epoch
+### Fencing Tokens and Leader Epochs
 
-Một cơ chế thường gặp là cấp **epoch/term tăng đơn điệu** cho primary được quyền ghi:
+A common mechanism assigns a **monotonically increasing epoch/term** to the write-authorized primary:
 
 ~~~text
 Leader A: epoch=12
-Leader B được bầu mới: epoch=13
+Newly elected Leader B: epoch=13
 
-Mọi write từ A mang epoch=12
-  → storage hoặc coordinator từ chối vì đã có epoch=13.
+Any write from A carrying epoch=12
+  → storage or coordinator rejects because epoch=13 exists.
 ~~~
 
-Ví dụ chỉ mô tả nguyên tắc. Muốn thực sự an toàn, **điểm ghi dữ liệu phải kiểm tra fencing**. Một cờ trong RAM của application nói “A không còn leader” không đủ nếu A bị partition và vẫn ghi được vào storage.
+This illustrates the principle. To be truly safe, **the storage write path must check fencing**. An in-RAM flag in the application saying "A is no longer leader" fails if A is partitioned and still talks to storage.
 
-Cần kết hợp:
+Combine:
 
-- Leader election phù hợp.
-- Fencing ở storage/write coordinator.
-- Không cho hai writer có quyền cập nhật cùng account mà không có conflict-resolution protocol an toàn.
-- Mốc commit/term đủ để biết dữ liệu đã bền ở nơi có thẩm quyền.
-- Quy trình rebuild/reconcile node cũ trước khi cho nó tham gia nhận request trở lại.
+- Proper leader election.
+- Storage/write-coordinator level fencing.
+- Disallowing concurrent writes to the same account without a safe conflict-resolution protocol.
+- Commit/term markers confirming durability at the authority.
+- Procedures to rebuild/reconcile deposed nodes before letting them accept traffic again.
 
-**Đồng hồ máy không phải thứ tự bảo mật đáng tin.** Timestamp có thể lệch, trễ và không phân biệt transaction đã commit hay chưa. Đừng dùng “updated_at mới hơn” làm giải pháp duy nhất cho password conflict trong multi-leader setup.
+**Machine clocks are not a reliable security ordering.** Timestamps drift, lag, and fail to distinguish committed from uncommitted transactions. Never use "newer `updated_at`" as the sole resolution for password conflicts in multi-leader setups.
 
-## 17. Multi-region authentication: gần người dùng nhưng không gần sự thật
+## 17. Multi-Region Authentication: Close to Users, Not Close to Truth
 
-Một dịch vụ toàn cầu có thể muốn đặt auth service ở nhiều region để người dùng đăng nhập nhanh. Có ít nhất ba thiết kế:
+A global service may place auth nodes in multiple regions for fast logins. At least three designs exist:
 
-| Mô hình | Ưu điểm | Nguy cơ/điều kiện |
+| Model | Advantage | Risks / Requirements |
 | --- | --- | --- |
-| **Một authoritative write region** | Thứ tự credential changes rõ | Đọc/ghi xuyên vùng có thêm latency, cần DR |
-| **Nhiều read replicas theo region** | Giảm latency cho dữ liệu ít nhạy cảm | Stale reads có thể làm login sai/accept old password |
-| **Multi-primary/multi-leader** | Có thể ghi cục bộ ở nhiều vùng | Conflict và split-brain đặc biệt khó cho password/revocation |
-| **Consensus/quorum store có read mạnh** | Có thể có consistency guarantee rõ | Chi phí phối hợp, latency và failure-mode tradeoff |
+| **Single authoritative write region** | Clear ordering of credential changes | Cross-region reads/writes add latency; needs DR |
+| **Regional read replicas** | Lower latency for less sensitive data | Stale reads can break logins or accept old passwords |
+| **Multi-primary/multi-leader** | Local writes in multiple regions | Conflicts and split-brain are especially hard for passwords/revocations |
+| **Consensus/quorum store with strong reads** | Explicit consistency guarantees | Coordination cost, latency, and failure-mode tradeoffs |
 
-Với **password verifier và revocation**, một authoritative write path thường dễ lý giải và kiểm thử hơn mô hình multi-leader eventual. Khi cần multi-region active-active, phải chứng minh cơ chế ordering/consensus/linearizability hoặc version fencing đủ mạnh cho từng account.
+For **password verifiers and revocations**, a single authoritative write path is generally easier to reason about and test than eventual multi-leader setups. If multi-region active-active is required, you must prove per-account ordering, consensus, linearizability, or version fencing is strong enough.
 
-### Có thể shard theo account không?
+### Can We Shard by Account?
 
-Có. Một hệ thống có thể định tuyến **mỗi account tới một authoritative shard/region**. Quy tắc quan trọng:
+Yes. A system can route **each account to an authoritative shard/region**. Key rules:
 
-- Một account chỉ có một nơi chịu trách nhiệm **quyết định ghi** tại một thời điểm.
-- Các request signup/login/change/reset/recovery cùng account phải biết **authoritative owner**.
-- Chuyển owner sang region khác phải có **fencing và migration protocol**.
-- Alias (email/username/phone) phải resolve thành cùng account ID; không được tạo hai credential records độc lập.
-- Trạng thái khóa tài khoản, revocation và MFA phải đi cùng boundary hoặc có consistency guarantee tương đương.
+- Each account has only one **write authority** at any given time.
+- Signup/login/change/reset/recovery requests for an account must know its **authoritative owner**.
+- Moving ownership to another region requires **fencing and migration protocols**.
+- Aliases (email/username/phone) must resolve to the same account ID; never create two independent credential records.
+- Lockout, revocation, and MFA state must stay within the same boundary or share equivalent consistency guarantees.
 
-Nếu shard owner không khả dụng, hệ thống cần chọn **degraded mode an toàn**, không để một read replica cũ tự nhận thành authoritative mà thiếu promotion/fencing.
+If the shard owner is unreachable, choose a **safe degraded mode**; never let an old read replica promote itself into an authority without proper promotion/fencing.
 
-### Latency và độ an toàn
+### Latency vs. Security
 
-Thêm một round-trip sang primary có thể làm login chậm hơn, nhưng đổi lại tránh cấp full session từ dữ liệu đã bị thu hồi. Các tối ưu đúng hơn gồm cải thiện placement/network, read-consistency primitives được DB hỗ trợ, connection pools và scaling KDF, thay vì **đánh đổi freshness lấy quyền đăng nhập sai**.
+An extra round-trip to the primary can slow logins slightly, in exchange for avoiding full sessions issued from revoked data. Better optimizations include placement/networking, DB-supported read-consistency primitives, connection pooling, and scaling KDF capacity—rather than **trading freshness for wrong login grants**.
 
-## 18. Password KDF metadata cũng phải được replicate nguyên vẹn
+## 18. Password KDF Metadata Must Also Replicate Intact
 
-Một password verifier không chỉ là digest. Để verify đúng, các node cần cùng **metadata gắn với record**:
+A password verifier is not just a digest. To verify accurately, nodes need the exact **metadata bound to the record**:
 
-| Thành phần | Nếu sao chép sai hoặc không đồng nhất |
+| Component | If Replicated Incorrectly or Inconsistently |
 | --- | --- |
-| Algorithm/variant | Node chọn Argon2id trong khi record là bcrypt hoặc PBKDF2 |
-| Argon2id PHC v, m/t/p | Verify sai hoặc KDF DoS nếu cost bị chỉnh |
-| bcrypt prefix/cost | Node khác từ chối/hiểu sai legacy hash |
-| scrypt N/r/p/dkLen | Derived key không khớp |
-| PBKDF2 PRF/iterations/dkLen | Khác scheme hoặc chi phí CPU |
-| Salt | Password không còn verify đúng |
-| Unicode input profile | Same-looking password trở thành bytes khác |
-| Pepper key ID/scheme | Node dùng sai secret hoặc fail open |
-| Credential/security versions | Không nhận diện stale read hay revoked state |
+| Algorithm/variant | Node picks Argon2id while record is bcrypt or PBKDF2 |
+| Argon2id PHC v, `m/t/p` | Verification fails or KDF DoS if cost was tampered |
+| bcrypt prefix/cost | Other nodes reject or misread legacy hashes |
+| scrypt `N/r/p/dkLen` | Derived key mismatch |
+| PBKDF2 PRF/iterations/dkLen | Wrong scheme or wrong CPU cost |
+| Salt | Passwords no longer verify |
+| Unicode input profile | Identical-looking passwords yield different bytes |
+| Pepper key ID/scheme | Node uses wrong secret or fails open |
+| Credential/security versions | Cannot detect stale reads or revoked state |
 
-Những trường này phải được **ghi và sao chép theo transaction/snapshot nhất quán**.
+These fields must be **written and replicated within consistent transactions/snapshots**.
 
-### Salt không phải secret; pepper là secret
+### Salt Is Not Secret; Pepper Is Secret
 
-- **Salt** thường lưu cùng verifier và được replicate như metadata công khai, cần đủ ngẫu nhiên riêng cho mỗi hash.
-- **Pepper** là secret phải được quản lý ngoài password DB, ví dụ secret manager/KMS/HSM; việc replicate DB không được làm secret này tự động được sao chép vào tất cả node.
+- **Salts** are typically stored with the verifier and replicated as public metadata, uniquely random per hash.
+- **Pepper** is a secret managed outside the password DB—e.g., secret manager/KMS/HSM; DB replication must never automatically copy this secret to every node.
 
-Nếu regional auth node cần pepper, phải có cơ chế cấp quyền, version và audit. Khi region không lấy được key, **không được bỏ pepper** hoặc fallback sang SHA-256.
+If regional auth nodes need pepper, establish authorization, versioning, and auditing. When a region cannot fetch a key, **never drop pepper** or fall back to SHA-256.
 
-### Node chạy phiên bản thư viện khác nhau
+### Nodes Running Different Library Versions
 
-Một node mới có thể tạo Argon2id với cost/format mà node cũ không verify được. Vì vậy rollout **verify-first, create-later** cũng là vấn đề replication:
+A newer node may create Argon2id with a cost/format an older node cannot verify. Hence **verify-first, create-later** rollouts are also a replication issue:
 
-1. Triển khai khả năng đọc/verify format mới tại tất cả auth nodes cần thiết.
-2. Kiểm thử input profile, cost bounds, pepper keys và encoded format xuyên vùng.
-3. Chỉ sau đó bật tạo hash mới và opportunistic rehash.
-4. Giám sát rehash loops và policy drift.
+1. Deploy read/verify capability for the new format to all required auth nodes.
+2. Test input profiles, cost bounds, pepper keys, and encoded formats across regions.
+3. Only then enable new hash creation and opportunistic rehashes.
+4. Monitor rehash loops and policy drift.
 
-Không tự sửa prefix hay giảm m/t/p trong encoded hash để “tương thích node cũ”; việc sửa metadata không tính lại digest là sai.
+Never edit prefixes or lower `m/t/p` inside an encoded hash to "maintain compatibility with old nodes"; altering metadata without recomputing the digest breaks verification.
 
-## 19. Database replication làm tăng bề mặt lộ password hash
+## 19. Database Replication Widens Password Hash Exposure
 
-Khi có 1 primary và 5 replicas, một attacker có thêm các mục tiêu tiềm năng:
+With 1 primary and 5 replicas, an attacker gains more potential targets:
 
 ~~~text
 Primary DB
@@ -769,38 +769,38 @@ Primary DB
   └── Log shipping/CDC pipeline
 ~~~
 
-Mỗi bản sao có thể chứa password verifiers đủ để tấn công **offline** khi bị lộ. Rate limit API không ngăn attacker chạy dictionary attack trên DB dump.
+Every copy can contain password verifiers sufficient for **offline** attacks if leaked. API rate limits do not stop an attacker from running dictionary attacks against a DB dump.
 
-### Defense in depth
+### Defense in Depth
 
-1. **Password KDF** đúng: Argon2id hoặc scrypt/bcrypt/PBKDF2 theo policy, với cost phù hợp.
-2. **Salt riêng**, format/version và tham số được bảo vệ khỏi tampering.
-3. **Quyền tối thiểu**: read-only replica không có nghĩa mọi service được quyền đọc toàn bộ bảng credentials.
-4. **Encryption at rest và in transit** giữa primary, replicas, backup và CDC workers.
-5. **Secret separation**: pepper/key ở secret manager/KMS/HSM thay vì cùng database dump.
-6. **Access auditing** và cảnh báo unusual bulk reads/exports.
-7. **Backup retention, off-site permissions và data lifecycle**, bao gồm bản sao lịch sử.
-8. **Hardening host/container** để giảm nguy cơ đọc process memory/disk.
-9. **Giảm số bản sao không cần thiết**; không replica bảng credential sang analytics/warehouse nếu không có nhu cầu hợp pháp và bảo vệ tương đương.
-10. **Incident response** khi một replica/backup bị lộ, bao gồm đánh giá forced reset, MFA và thông báo.
+1. **Proper password KDF**: Argon2id or scrypt/bcrypt/PBKDF2 per policy, at appropriate cost.
+2. **Unique salts**, with format/version and parameters protected from tampering.
+3. **Least privilege**: a read-only replica does not mean every service may read the entire credentials table.
+4. **Encryption at rest and in transit** across primary, replicas, backups, and CDC workers.
+5. **Secret separation**: pepper/keys in secret manager/KMS/HSM rather than inside the same DB dump.
+6. **Access auditing** and alerts on unusual bulk reads/exports.
+7. **Backup retention, off-site permissions, and data lifecycle**, including historical copies.
+8. **Host/container hardening** to reduce risks of reading process memory or disk.
+9. **Minimize unnecessary copies**; never replicate credential tables to analytics/warehouses without legitimate need and equivalent protection.
+10. **Incident response** for replica/backup compromises, including forced resets, MFA, and notifications.
 
-### “Replica chỉ đọc” chưa đủ an toàn
+### "Read-Only Replica" Is Not Enough
 
-Read-only là đặc tính hạn chế **ghi**, không tự bảo vệ dữ liệu khỏi bị đọc/copy. Một tài khoản DB có quyền SELECT password_verifier trên read replica vẫn có thể xuất toàn bộ verifier nếu bị compromise.
+Read-only only restricts **writes**; it does not stop data from being read or copied. A DB account holding `SELECT password_verifier` on a read replica can still dump all verifiers if compromised.
 
-Áp dụng role-based access, network policy, encrypted connections, credential rotation và giới hạn truy cập dữ liệu nhạy cảm ở mọi node.
+Enforce role-based access, network policies, encrypted connections, credential rotation, and tight sensitive-data scoping across every node.
 
-### Xóa account và backup retention
+### Account Deletion and Backup Retention
 
-Khi xóa một credential ở primary, replica có thể áp dụng thao tác xóa sau; backup/snapshot lịch sử có thể vẫn giữ bản ghi tới hết retention. Không tuyên bố “đã xóa khỏi mọi bản sao” ngay sau một DELETE primary nếu chưa kiểm tra quy trình lưu trữ.
+When a credential is deleted on the primary, replicas may apply the deletion later, and historical backups/snapshots can retain the record until retention expires. Never claim "erased from all copies" immediately after a primary `DELETE` without verifying archival workflows.
 
-**Không dùng replication như cơ chế secure erase.** Xóa dữ liệu, retention, backup lifecycle và quyền riêng tư là một bài toán riêng cần quy trình được xác nhận.
+**Never treat replication as a secure-erase mechanism.** Data deletion, retention, backup lifecycles, and privacy require dedicated verified processes.
 
-## 20. Availability vs consistency: khi primary không truy cập được
+## 20. Availability vs. Consistency: When the Primary Is Unreachable
 
-Giả sử auth service ở region B không kết nối được primary ở region A nhưng vẫn đọc được replica B.
+Suppose an auth service in region B loses connectivity to the primary in region A while still able to read replica B.
 
-Một lựa chọn tưởng hấp dẫn:
+A seemingly tempting choice:
 
 ~~~text
 if primary_is_unreachable:
@@ -808,65 +808,65 @@ if primary_is_unreachable:
     issue_full_session()
 ~~~
 
-Đây là **fail-open consistency** nếu replica có thể stale mà hệ thống không chứng minh được freshness. Kẻ tấn công biết mật khẩu cũ có thể chờ hoặc cố tận dụng outage.
+This is **fail-open consistency** if the replica can be stale and freshness is unproven. An attacker holding an old password can wait for or try to trigger an outage.
 
-### Các chiến lược an toàn hơn
+### Safer Strategies
 
-| Trường hợp | Hướng xử lý cần đánh giá |
+| Situation | Response to Evaluate |
 | --- | --- |
-| Primary available | Đọc credential/security state có thẩm quyền |
-| Replica chưa theo kịp commit fence | Chờ trong deadline, primary fallback hoặc fail closed |
-| Primary unreachable, replica freshness không chứng minh được | Không cấp full session dựa trên verifier có khả năng stale |
-| Đã có session hợp lệ trước sự cố | Quyết định chấp nhận theo revocation policy/threat model, không tự làm tất cả token hợp lệ vô hạn |
-| Recovery/reset trong outage | Thường tạm dừng thao tác nhạy cảm nếu không thể commit/verify quyền |
-| Một cluster mới đã được promote an toàn | Chuyển routing tới leader mới sau fencing và reconcile |
-| KMS/pepper unavailable | Không bỏ pepper để verify theo đường yếu |
+| Primary available | Read authoritative credential/security state |
+| Replica behind commit fence | Wait up to deadline, primary fallback, or fail closed |
+| Primary unreachable, replica freshness unproven | Do not issue full sessions from potentially stale verifiers |
+| Already holds valid pre-outage session | Decide acceptance per revocation policy / threat model; never make tokens infinitely valid |
+| Recovery/reset during outage | Usually pause sensitive ops if rights cannot be verified/committed |
+| New cluster safely promoted | Route traffic to new leader after fencing and reconciliation |
+| KMS/pepper unavailable | Never drop pepper to verify via weak path |
 
-Một số hệ thống có **lease/consistency certificates, consensus store hoặc kiến trúc phân tán đặc biệt** cho phép tiếp tục đọc mạnh trong sự cố. Có thể dùng nếu guarantee được chứng minh; không đơn giản áp dụng cho mọi primary–replica DB.
+Some systems feature **leases/consistency certificates, consensus stores, or specialized distributed architectures** enabling strong reads during partial faults. Use them only when guarantees are proven; do not assume them for ordinary primary–replica DBs.
 
-### Availability không nên thắng bằng hạ cấp MFA
+### Availability Must Never Win by Downgrading MFA
 
-Đường đăng nhập không thể xác minh MFA do provider lỗi cũng không được tự cấp quyền chỉ vì mật khẩu đúng. Replication stale và MFA outage là **hai failure mode khác nhau**, nhưng cùng nguyên tắc: không mở đường yếu hơn khi thành phần bảo mật bị lỗi.
+A login flow that cannot verify MFA due to a provider outage must likewise never grant access merely because the password matched. Stale replication and MFA outages are **two distinct failure modes**, governed by the same rule: never open a weaker path when a security control fails.
 
-## 21. Backup, disaster recovery và phục hồi dữ liệu xác thực
+## 21. Backups, Disaster Recovery, and Restoring Auth Data
 
-Khôi phục database từ backup cũ có thể đưa hệ thống trở lại trạng thái **trước một số password changes/revocations**. Đây là một rủi ro cần được ghi rõ trong disaster recovery plan.
+Restoring a database from an older backup can roll the system back to a state **prior to recent password changes/revocations**. This risk must be explicitly addressed in disaster recovery plans.
 
 ~~~text
-Backup lúc 10:00:
+Backup at 10:00:
   account.password_version = 3
 
 10:05:
-  user đổi mật khẩu vì lộ secret → version 4
-  sessions cũ bị revoke
+  user changes password due to secret leak → version 4
+  old sessions revoked
 
 10:10:
-  primary bị sự cố, phục hồi backup lúc 10:00
-  version 3 xuất hiện lại nếu không reconcile
+  primary fails, 10:00 backup restored
+  version 3 reappears unless reconciled
 ~~~
 
-Với account security, đây không chỉ là mất vài phút cập nhật profile. **Mật khẩu hoặc session đã bị thu hồi có thể được phục hồi.**
+For account security, this is not merely losing a few minutes of profile edits. **Revoked passwords or sessions can be revived.**
 
-### Runbook cần có
+### Essential Runbook Steps
 
-- Kiểm kê mốc backup và commit positions thực tế đã phục hồi.
-- Xác định liệu các thay đổi bảo mật được ack sau mốc đó có thể bị mất không.
-- Kiểm tra outbox/audit log độc lập có giúp xác định credential changes bị mất hay không; không coi nó là bản sao bí mật có thể tự áp dụng.
-- Đảm bảo leader cũ đã fencing và không còn writer song song.
-- Nếu có khả năng mất password reset/revocation, cân nhắc **tạm chặn xác thực bị ảnh hưởng, cưỡng bức reset/reauth, thu hồi phiên, hoặc reconciliation có giám sát**.
-- Không phục hồi password hash cũ từ log rồi giả định nó vẫn được phép sử dụng.
-- Kiểm tra khả năng giữ tính nhất quán giữa credentials, MFA factors, session state và reset tokens.
-- Ghi audit và thực hiện thông báo phù hợp theo chính sách sự cố.
+- Inventory restored backup timestamps and actual commit positions.
+- Determine whether security changes acknowledged after that point may have been lost.
+- Check independent outboxes/audit logs to identify lost credential changes; never treat them as secret backups to replay blindly.
+- Confirm the old leader is fenced and no parallel writers remain.
+- If password resets/revocations may be lost, consider **temporarily blocking affected auth, forcing resets/reauth, revoking sessions, or supervised reconciliation**.
+- Never restore old password hashes from logs assuming they remain safe to accept.
+- Verify consistency across credentials, MFA factors, session state, and reset tokens.
+- Log audits and send notifications per incident policy.
 
-### RPO cho dữ liệu credential
+### RPO for Credential Data
 
-Nếu tổ chức đặt RPO có thể mất vài phút cho dữ liệu ít nhạy cảm, điều đó **không nhất thiết phù hợp cho password changes/revocations**. Có thể cần một durability/consistency tier riêng cho dữ liệu bảo mật.
+If an organization sets an RPO tolerating minutes of data loss for less sensitive data, that **does not automatically suit password changes/revocations**. Security data may require a separate durability/consistency tier.
 
-RPO và RTO là mục tiêu vận hành; cần kiểm tra triển khai và test DR thật sự đáp ứng, không chỉ ghi con số trong tài liệu.
+RPO and RTO are operational targets; test DR in real drills to verify they are met rather than leaving numbers on paper.
 
-## 22. Phân loại dữ liệu: cái gì được đọc eventual, cái gì phải authoritative?
+## 22. Classifying Data: What Can Be Eventual vs. What Must Be Authoritative
 
-Một cách thiết kế API rõ là đánh dấu tính nhạy cảm của query:
+A clean API design explicitly tags query sensitivity:
 
 ~~~text
 AUTH_CRITICAL_READ:
@@ -883,9 +883,9 @@ EVENTUAL_READ_OK:
   dashboard aggregates
 ~~~
 
-Điều này giúp ngăn một ORM/router âm thầm chuyển mọi SELECT sang read replica.
+This prevents an ORM/router from quietly routing every `SELECT` to a read replica.
 
-### Ví dụ cấu trúc service
+### Example Service Structure
 
 ~~~text
 IdentityRepository:
@@ -902,28 +902,28 @@ AuditPublisher:
   process_outbox_idempotently(...)
 ~~~
 
-**Tên phương thức thể hiện contract**, nhưng không đủ nếu connection pool thực sự vẫn định tuyến sang replica. Cần integration tests chứng minh đường đọc được dùng đúng node và thỏa consistency guarantee.
+**Method names express the contract**, yet are insufficient if the underlying connection pool still routes to replicas. Write integration tests proving read paths target the right node and uphold consistency guarantees.
 
-### Router có thể bị sai do cấu hình
+### Routers Can Misroute Due to Configuration
 
-Một số framework có chiến lược đọc từ replica theo annotation hoặc transaction read-only. Nếu auth handler vô tình đánh dấu readOnly=true rồi ORM chuyển query sang follower, hệ thống có thể xuất hiện stale verifier mà code không rõ.
+Some frameworks route reads to replicas based on annotations or read-only transactions. If an auth handler accidentally sets `readOnly=true` and the ORM routes to a follower, stale verifiers can appear invisibly in code.
 
-Cần test các đường:
+Test all paths:
 
-- Login web/mobile/API.
+- Web/mobile/API logins.
 - MFA completion.
 - Password change/reset.
 - Admin disable/lock.
-- Session refresh/token exchange.
-- Account recovery/credential enrollment.
-- Legacy login và password hash rehash.
-- Các endpoint hỗ trợ khách hàng.
+- Session refresh / token exchange.
+- Account recovery / credential enrollment.
+- Legacy login and password hash rehashes.
+- Customer support endpoints.
 
-Không chỉ kiểm tra một endpoint /login trên một instance.
+Do not test only a single `/login` endpoint on one instance.
 
-## 23. Pseudocode: AuthenticationRepository với authoritative boundary
+## 23. Pseudocode: AuthenticationRepository With Authoritative Boundaries
 
-Ví dụ dưới đây dùng kiểu Python-like, không phải package có thể chạy trực tiếp. Mục đích là xác định **nơi yêu cầu consistency** mà không tự triển khai password KDF.
+This Python-like pseudocode is not a runnable package. Its goal is highlighting **where consistency is required** without implementing a password KDF.
 
 ~~~python
 from dataclasses import dataclass
@@ -953,7 +953,7 @@ class SecuritySnapshot:
     disabled: bool
 
 def password_login(identifier, candidate, repositories, kdf, policy):
-    # 1. Admission có giới hạn và định danh account theo server.
+    # 1. Bounded admission and server-side account resolution.
     if not policy.global_and_source_admit(identifier):
         return AuthResult.REJECTED
 
@@ -961,26 +961,26 @@ def password_login(identifier, candidate, repositories, kdf, policy):
     if not policy.account_admit_atomically(account_id):
         return AuthResult.REJECTED
 
-    # 2. Không đọc verifier từ eventual replica.
+    # 2. Do not read verifiers from eventual replicas.
     cred = repositories.security_authoritative.read_credential(account_id)
     if cred is None:
         return AuthResult.REJECTED
 
-    # 3. Metadata/cost bounds được kiểm tra trước KDF.
+    # 3. Validate metadata/cost bounds prior to KDF.
     if not policy.scheme_and_cost_allowed(cred):
         return AuthResult.TEMPORARILY_UNAVAILABLE
 
-    # 4. kdf.verify là adapter thư viện Argon2id/bcrypt/scrypt/PBKDF2.
+    # 4. kdf.verify wraps vetted Argon2id/bcrypt/scrypt/PBKDF2 library.
     if not kdf.verify_using_record_profile(candidate, cred):
         return AuthResult.REJECTED
 
-    # 5. Verify có thể tốn thời gian; state có thể đã đổi.
+    # 5. Verification takes time; state may have changed.
     state = repositories.security_authoritative.read_security(account_id)
     if state.disabled or state.secret_version != cred.secret_version:
         return AuthResult.REJECTED
 
-    # 6. MFA được thực hiện trong pre-auth flow, factor version ràng buộc.
-    # Không cấp full session chỉ vì password đúng.
+    # 6. MFA proceeds inside a pre-auth flow with bound factor version.
+    # Never issue a full session solely because the password matched.
     repositories.session.start_limited_preauth(
         account_id=account_id,
         secret_version=cred.secret_version,
@@ -993,7 +993,7 @@ def complete_mfa(pending, proof, repositories, mfa_provider, policy):
     if not mfa_provider.verify_registered_factor(pending, proof):
         return AuthResult.REJECTED
 
-    # Phải có consistency guarantee đủ mạnh khi cấp full session.
+    # Must hold strong consistency guarantees when issuing full sessions.
     state = repositories.security_authoritative.read_security(
         pending.account_id
     )
@@ -1009,26 +1009,26 @@ def complete_mfa(pending, proof, repositories, mfa_provider, policy):
     if not policy.assurance_sufficient(pending, proof, state):
         return AuthResult.REJECTED
 
-    # Session/token validation cũng phải xử lý revocation sau cấp phát.
+    # Session/token validation must also handle post-issuance revocation.
     repositories.session.issue_full_session_with_versions(state)
     return AuthResult.ALLOWED
 ~~~
 
-### Những giới hạn của pseudocode
+### Pseudocode Limitations
 
-- Nó **không phải** hệ thống mật mã hoàn chỉnh; chỉ là ví dụ về read boundaries.
-- KDF adapter phải dùng thư viện đã được review, salt và metadata, không tự tính SHA-256 một vòng.
-- Một read security state ngay trước issue vẫn có thể bị race với một password change sau đó; token consumption cần session revocation checks.
-- Pre-auth không được truy cập API thường.
-- MFA challenges/recovery codes cần purpose, TTL, replay protection và atomic consume.
-- Nếu authoritative store unavailable, repo phải trả lỗi rõ và **không tự fallback sang replica stale**.
-- Account resolution/alias cũng cần tránh cross-account collisions và enumeration.
-- Lỗi dữ liệu hoặc backend KDF không được nuốt thành password mismatch hay success.
-- Cần test transaction isolation, retry và network failures theo DB cụ thể.
+- It is **not** a complete cryptographic system; only an example of read boundaries.
+- KDF adapters must use reviewed libraries, salts, and metadata—never single-round SHA-256.
+- Reading security state right before issuance can still race with a subsequent password change; token usage requires session revocation checks.
+- Pre-auth must not access regular APIs.
+- MFA challenges/recovery codes need purpose, TTL, replay protection, and atomic consumption.
+- If the authoritative store is unavailable, repositories must fail cleanly and **never fall back to stale replicas**.
+- Account resolution/aliases must also prevent cross-account collisions and enumeration.
+- Data or KDF backend errors must never be swallowed as password mismatch or success.
+- Transaction isolation, retries, and network failures must be tested against the actual DB.
 
-## 24. Một mô hình consistency fence cho read replica
+## 24. A Consistency Fence Pattern for Read Replicas
 
-Trong hệ DB có hỗ trợ commit position và replay visibility đáng tin, có thể cân nhắc một lớp:
+Where a DB supports reliable commit positions and replay visibility, a layer may be considered:
 
 ~~~text
 read_security_with_minimum_revision(account_id, min_commit_position):
@@ -1040,96 +1040,96 @@ read_security_with_minimum_revision(account_id, min_commit_position):
     return primary_or_strong_read(account_id)
 ~~~
 
-**Điều kiện quan trọng:** min_commit_position phải đáng tin và đủ mới để bảo vệ quyết định. Với một login mới của attacker không có session từ lần đổi password, không có fence trong request không chứng minh replica chưa stale.
+**Crucial caveat:** `min_commit_position` must be trusted and fresh enough to protect the decision. For a fresh login by an attacker without a session from the password change, having no fence in the request cannot prove a replica is not stale.
 
-Một **consistency token từ một lần ghi trước đó** hữu ích cho read-your-writes của người dùng đó, nhưng không tự giải quyết mọi lần login từ bên thứ ba. Vì vậy kiến trúc đơn giản nhất thường là **authoritative read cho mọi password verification** hoặc một storage model có read mạnh được chứng minh.
+A **consistency token from an earlier write** helps read-your-writes for that user, yet does not solve third-party logins on its own. Hence the simplest architecture is usually **authoritative reads for all password verifications** or a storage model with proven strong reads.
 
-### Lag metrics không phải freshness proof theo từng account
+### Lag Metrics Are Not Per-Account Freshness Proofs
 
-“Replica lag dưới 100 ms” là metric tổng hợp, **không chứng minh** lần đọc một account cụ thể đã nhìn thấy commit password change. Lag có thể tăng ngay sau phép đo, replication có thể bị partition, hoặc snapshot query đã được tạo trước commit.
+"Replica lag under 100 ms" is an aggregate metric and **does not prove** a read for a specific account sees a password-change commit. Lag can spike right after measurement, replication can partition, or a query snapshot may have started before the commit.
 
-Không lấy metric lag và ngưỡng tùy ý để tuyên bố “nếu dưới 100 ms thì cho phép password cũ”.
+Never use an aggregate lag metric and arbitrary threshold to declare "if lag < 100 ms, stale passwords are fine".
 
-## 25. Monitoring và alerting cho auth + replication
+## 25. Monitoring and Alerting for Auth + Replication
 
-Một nền tảng cần giám sát đồng thời **replication health** và **authentication correctness**.
+A platform must monitor both **replication health** and **authentication correctness**.
 
-| Tín hiệu | Giá trị sử dụng |
+| Signal | Operational Value |
 | --- | --- |
-| Replica receive/write/replay lag | Phân biệt log tới, được ghi và được áp dụng |
-| Primary commit latency | Phát hiện thời gian chờ durability/quorum |
-| Leader epoch / promotion count | Theo dõi failover, split-brain và thay topology |
-| Lost/uncertain commit incidents | Kiểm tra khả năng mất acknowledged security write |
-| Authoritative read failure rate | Biết khi nào auth fail closed do thiếu nguồn đọc mạnh |
-| Auth rejection due to version mismatch | Phát hiện password changed trong lúc verify |
-| Old credential rejected after change | Bằng chứng regression tests/telemetry, không log password |
-| Credential CAS conflict rate | Phát hiện race rehash/change/reset |
-| Session revocation check failures | Phát hiện store unavailable hoặc stale |
-| Cache invalidation lag / event version skew | Kiểm tra projection có bị chậm/lùi version |
-| Outbox backlog / DLQ depth | Security notifications/audit/cache updates có bị kẹt |
-| KDF verify p50/p95/p99 | Đo tài nguyên xác minh từng scheme/cost band |
-| KDF in-flight / memory pressure | Phòng CPU/RAM DoS khi Argon2id/scrypt được gọi nhiều |
-| Account/source limiter outcomes | Phát hiện password spraying/brute force |
-| Suspicious login after recovery | Điều tra account takeover sau reset |
-| Unauthorized DB replica access | Phát hiện bulk export của verifier |
+| Replica receive/write/replay lag | Distinguishes log arrival, persistence, and application |
+| Primary commit latency | Detects wait times for durability/quorum |
+| Leader epoch / promotion count | Tracks failovers, split-brain, and topology shifts |
+| Lost/uncertain commit incidents | Checks for potential loss of acknowledged security writes |
+| Authoritative read failure rate | Shows when auth fails closed due to missing strong reads |
+| Auth rejections from version mismatch | Detects passwords changing during verification |
+| Old credentials rejected after change | Regression/telemetry evidence without logging passwords |
+| Credential CAS conflict rate | Detects rehash/change/reset races |
+| Session revocation check failures | Detects unavailable or stale stores |
+| Cache invalidation lag / event version skew | Checks whether projections lag or regress |
+| Outbox backlog / DLQ depth | Shows stuck security notifications/audits/cache updates |
+| KDF verify p50/p95/p99 | Tracks verification cost per scheme/cost band |
+| KDF in-flight / memory pressure | Prevents CPU/RAM DoS under Argon2id/scrypt bursts |
+| Account/source limiter outcomes | Detects password spraying / brute force |
+| Suspicious logins post-recovery | Investigates post-reset account takeovers |
+| Unauthorized DB replica access | Detects bulk verifier exports |
 
-### Không ghi bí mật vào metric
+### Never Put Secrets in Metrics
 
-- Không đưa plaintext password, raw hash/PHC, pepper, OTP hoặc reset token vào labels.
-- Tránh account ID, raw email, raw IP làm metric label high-cardinality.
-- Audit điều tra có thể cần account_id và correlation_id nhưng phải phân quyền, retention và giảm dữ liệu nhạy cảm.
-- Đặt cảnh báo dựa trên baseline và rủi ro của hệ thống, không chép ngưỡng lag/saturation từ tài liệu minh họa.
+- Never put plaintext passwords, raw hashes/PHCs, pepper, OTPs, or reset tokens into labels.
+- Avoid account IDs, raw emails, or raw IPs as high-cardinality metric labels.
+- Investigative audits may include `account_id` and `correlation_id` under strict ACLs, retention, and data minimization.
+- Base alerts on system baselines and risk rather than copying lag/saturation thresholds from examples.
 
-### Một cảnh báo hữu ích về policy
+### A Useful Policy Alert
 
-Nếu read replica đang chậm hoặc không có authoritative read, monitoring nên giúp phân biệt:
+When read replicas lag or authoritative reads fail, monitoring should distinguish:
 
-- **Login rejected vì sai password**.
-- **Login không thể xác minh an toàn vì consistency unavailable**.
+- **Login rejected for wrong password.**
+- **Login unable to verify safely because consistency is unavailable.**
 
-Client response có thể là lỗi chung/chờ thử lại để tránh enumeration, nhưng đội vận hành cần phân loại đúng nguyên nhân; không nên gộp mọi trường hợp thành BAD_PASSWORD.
+Client responses can return generic errors / retry guidance to avoid enumeration, while operations needs accurate triage rather than lumping everything into `BAD_PASSWORD`.
 
-## 26. Ma trận kiểm thử replication với credential changes
+## 26. Replication Test Matrix for Credential Changes
 
-Dùng môi trường thử nghiệm có khả năng **chủ động tạo lag, failover và lỗi mạng**, với account và password **giả**.
+Use a test environment capable of **injecting lag, failovers, and network faults**, using **synthetic** accounts and passwords.
 
-| Tình huống | Kỳ vọng bảo mật |
+| Scenario | Security Expectation |
 | --- | --- |
-| Đăng ký account mới, replica chưa cập nhật | Login theo authoritative path thấy account mới; không leak enumeration |
-| Đổi password đã commit, replica vẫn giữ hash cũ | Password cũ **không được cấp full session** |
-| Đổi password, login bằng password mới ngay | Read-your-writes đúng hoặc xử lý tạm thời an toàn |
-| Reset password, replica chậm nhiều giây | Không chấp nhận password cũ để cấp token mới |
-| MFA bị vô hiệu/thu hồi, replica chậm | Không chấp nhận factor cũ |
-| Account disabled, replica vẫn ghi active | Không cấp phiên hoặc quyền sử dụng phiên theo policy |
-| Session revocation epoch tăng, cache cũ | Token/session phải bị từ chối theo cơ chế revocation |
-| Read replica outage | Không fallback sang snapshot cũ không chứng minh freshness |
-| Primary outage | Không tự bỏ consistency/MFA, fail closed hoặc promotion an toàn |
-| Replica receive log nhưng chưa replay | Không nhầm receive với read visibility |
-| Query snapshot tạo trước commit | Không dùng snapshot đó để chứng nhận auth hiện hành |
-| Leader failover sau password change đã ack | Không làm password cũ sống lại; hoặc áp dụng runbook nếu RPO không bảo đảm |
-| Leader cũ tiếp tục ghi sau promotion | Fencing ngăn stale writer |
-| Hai region cùng reset password | Có một serialization/conflict policy bảo mật; không last-write-wins ngẫu nhiên |
-| Rehash cũ cạnh tranh reset | CAS thất bại, không ghi đè password mới |
-| Rehash cũ cạnh tranh change | Không ghi đè; session issuance tôn trọng secret_version |
-| Duplicate outbox event | Consumer idempotent, không gửi thông báo nhiều lần ngoài policy |
-| Out-of-order v43 rồi v42 | Projection không lùi security version |
-| Missing outbox event | Login vẫn authoritative; retry/DLQ được giám sát |
-| Invalidate cache trễ | Không cấp session dựa trên verifier cache cũ |
-| Stale account aliases | Không định tuyến sang sai credential/account |
-| Bcrypt/Argon2id mix giữa replicas | Không algorithm confusion; dùng đúng format theo snapshot |
-| PHC cost bất thường được replicate | Chặn trước KDF; không tạo RAM exhaustion |
-| Một region thiếu pepper key | Fail closed, không bypass pepper |
-| Library version khác giữa regions | Mọi node đọc được target format trước khi create |
-| Password change commit response timeout | Idempotent reconciliation, không thông báo success mù |
-| DR restore backup trước lần reset | Phát hiện lost security state và khống chế quyền |
-| DB replica bị lộ | Quyền hạn, audit, encryption và incident runbook được kiểm chứng |
-| Login credential stuffing qua nhiều IP | Per-account/source/global limiter và KDF budget hoạt động |
-| Recovery code dùng từ hai regions cùng lúc | Atomic consume, chỉ một request có hiệu lực |
-| Password reset token bị replay ở hai nodes | Atomic consume một lần |
-| Event payload notification | Không có password/hash/pepper/token trong payload |
-| Security logs/metrics | Không chứa plaintext hoặc verifier không cần thiết |
+| New account registered, replica un-updated | Authoritative login sees new account; no enumeration leak |
+| Password change committed, replica still holds old hash | Old password **must not grant full session** |
+| Password changed, immediate login with new password | Read-your-writes works or safe temporary handling |
+| Password reset, replica lags several seconds | Old password rejected for issuing new tokens |
+| MFA disabled/revoked, replica lags | Old factor not accepted |
+| Account disabled, replica still shows active | Sessions not issued or usable per policy |
+| Session revocation epoch raised, cache stale | Tokens/sessions rejected per revocation mechanism |
+| Read replica outage | No fallback to stale snapshot lacking freshness proof |
+| Primary outage | Never drop consistency/MFA; fail closed or safe promotion |
+| Replica received log, not yet replayed | Never confuse receipt with read visibility |
+| Query snapshot started before commit | Never used to certify current auth |
+| Leader failover after acked password change | Never revives old password; or runbook triggers if RPO unguaranteed |
+| Old leader keeps writing post-promotion | Fencing blocks stale writer |
+| Two regions concurrently reset password | Secure serialization/conflict policy; no random last-write-wins |
+| Stale rehash races with reset | CAS fails, never overwrites new password |
+| Stale rehash races with change | No overwrite; session issuance respects `secret_version` |
+| Duplicate outbox event | Idempotent consumer, no excess duplicate notifications |
+| Out-of-order v43 then v42 | Projection never rolls security version backward |
+| Missing outbox event | Login stays authoritative; retries/DLQ monitored |
+| Delayed cache invalidation | No sessions issued from stale cached verifiers |
+| Stale account aliases | No misrouting to wrong credential/account |
+| Mixed bcrypt/Argon2id across replicas | No algorithm confusion; uses snapshot's format |
+| Abnormal PHC cost replicated | Blocked pre-KDF; no RAM exhaustion |
+| One region lacks pepper key | Fails closed, never bypasses pepper |
+| Differing library versions across regions | Every node reads target format before creation |
+| Password change commit response timeout | Idempotent reconciliation, no blind success message |
+| DR backup restored from pre-reset | Detects lost security state and restricts access |
+| DB replica compromised | ACLs, auditing, encryption, and incident runbook verified |
+| Login credential stuffing across IPs | Per-account/source/global limiters and KDF budget hold |
+| Recovery code used from two regions simultaneously | Atomic consume; at most one succeeds |
+| Password reset token replayed on two nodes | Atomic single-use consumption |
+| Notification event payload | Zero passwords/hashes/pepper/tokens in payload |
+| Security logs/metrics | Zero plaintext or unnecessary verifiers |
 
-### Kịch bản kiểm thử quan trọng nhất
+### Most Critical Test Scenario
 
 ~~~text
 Given:
@@ -1137,44 +1137,44 @@ Given:
   Replica version=7
 
 When:
-  Chủ tài khoản đổi thành P1 và primary xác nhận commit version=8
-  Cố tình chặn việc replica apply version=8
-  Gửi login bằng P0 tới tất cả auth nodes
+  Account owner changes to P1 and primary confirms commit version=8
+  Intentionally block replica from applying version=8
+  Send login with P0 to all auth nodes
 
 Then:
-  Không node nào được cấp full session dùng P0.
-  Login bằng P1 phải theo contract về read consistency.
-  Replica lag không làm hệ thống tự hạ cấp policy.
+  No node may issue a full session using P0.
+  Login with P1 must follow the read-consistency contract.
+  Replica lag must not cause policy downgrades.
 
 And:
-  Sau khi replica catch up, mọi đường login đều thống nhất P1.
+  Once replica catches up, all login paths agree on P1.
 ~~~
 
-**Test chỉ kiểm tra UI báo lỗi không đủ.** Phải kiểm tra thực tế rằng không có session/token có quyền được cấp, kể cả qua API mobile/legacy/refresh endpoint.
+**Tests checking only for a UI error message are insufficient.** Verify directly that no privileged session/token is issued, including via mobile, legacy, or refresh APIs.
 
-### Kiểm thử failover có mất commit
+### Testing Failover With Lost Commits
 
 ~~~text
 Given:
-  Password change được primary ack
-  Replica chưa chứa thay đổi
+  Password change acknowledged by primary
+  Replica does not yet contain the change
 
 When:
-  Mô phỏng primary mất vĩnh viễn và thực hiện promotion
+  Simulate permanent primary loss and perform promotion
 
 Then:
-  Hệ thống hoặc chứng minh commit không mất theo guarantee,
-  hoặc kích hoạt chế độ an toàn/reconciliation;
-  không âm thầm coi password cũ là hợp lệ.
+  System either proves no commit was lost per guarantee,
+  or triggers safe mode / reconciliation;
+  never quietly treats the old password as valid.
 ~~~
 
-Không cố gây lỗi production để thử bài học. Sử dụng **chaos environment được phép**, credentials giả và lịch trình kiểm thử rõ.
+Never intentionally break production to practice these lessons. Use an **authorized chaos environment**, synthetic credentials, and explicit schedules.
 
-## 27. Đo hiệu năng khi chuyển auth read sang primary
+## 27. Measuring Performance When Moving Auth Reads to Primary
 
-Một phản đối phổ biến: “Nếu mọi login đọc primary, database sẽ quá tải”. Đây là thách thức capacity hợp lệ; nhưng cần đo để tối ưu mà không vi phạm tính đúng đắn.
+A common objection: "If every login reads the primary, the database will overload." That is a valid capacity concern; measure it to optimize without sacrificing correctness.
 
-Các thành phần chi phí của login:
+Cost components of login:
 
 ~~~text
 T_total =
@@ -1187,175 +1187,174 @@ T_total =
   + auditing overhead
 ~~~
 
-Trong nhiều triển khai, Argon2id/scrypt/bcrypt/PBKDF2 verify có chi phí đáng kể, nên việc một read credential đến primary thêm một network hop không nhất thiết là phần chiếm đa số. Nhưng **không được giả định** điều đó với mọi topology; phải benchmark.
+In many deployments, Argon2id/scrypt/bcrypt/PBKDF2 verification carries significant cost, so one credential read hitting the primary adds a network hop that is not necessarily the dominant share. Still, **never assume** that for every topology—benchmark it.
 
-### Những tối ưu ít rủi ro hơn
+### Lower-Risk Optimizations
 
-- Dùng primary pool chuyên cho auth-critical reads, với quota và connection management.
-- Tối ưu index account_id/username canonical mapping.
-- Giảm truy vấn lặp bằng transactional/snapshot read có semantics rõ, không phải cache stale tùy tiện.
-- Đưa computation KDF vào worker pool hữu hạn, quản lý memory budget.
-- Phân vùng dữ liệu theo account cùng authoritative shard.
-- Tối ưu network placement giữa auth service và primary.
-- Sử dụng DB read consistency API chính thức nếu provider hỗ trợ và chứng minh guarantee.
-- Tách analytics/profile reads ra read replicas, để capacity của primary tập trung security writes/reads.
+- Dedicate a primary connection pool for auth-critical reads with explicit quotas and connection management.
+- Optimize indexes for canonical `account_id`/username lookups.
+- Reduce redundant queries with clear transactional/snapshot reads rather than arbitrary stale caches.
+- Isolate KDF computation into bounded worker pools managing memory budgets.
+- Partition data by account alongside its authoritative shard.
+- Optimize network placement between auth services and the primary.
+- Use official DB read-consistency APIs if the provider supports and guarantees them.
+- Offload analytics/profile reads to read replicas so primary capacity serves security writes/reads.
 
-**Không giảm work factor của password KDF chỉ để bù cho replica lag.** Chúng giải quyết những vấn đề khác nhau: KDF bảo vệ offline guessing; replication consistency bảo vệ state và revocation.
+**Never reduce password KDF work factors merely to compensate for replica lag.** They address different problems: KDFs defend against offline guessing; replication consistency protects state and revocation.
 
-## 28. Những anti-pattern thường gặp
+## 28. Common Anti-Patterns
 
-| Anti-pattern | Vì sao nguy hiểm | Hướng xử lý |
+| Anti-Pattern | Why Dangerous | Remedy |
 | --- | --- | --- |
-| Đọc password verifier từ replica eventual rồi cấp full session | Password cũ có thể còn hiệu lực | Authoritative/strong consistency read |
-| Thấy replica lag <100 ms nên tin mọi credential mới | Metric tổng hợp không chứng minh snapshot | Per-request guarantee hoặc primary |
-| Synchronous commit = mọi replica đã replay | Nhầm receipt/durability với visibility | Xác minh semantics DB/provider |
-| Chỉ đọc hash từ primary, factor status từ cache stale | MFA/account revoke có thể bị bỏ qua | Consistent security state |
-| Gửi password-changed email trước commit | Thông báo sai nếu rollback | Transactional outbox sau commit |
-| Update rehash không CAS | Ghi đè password reset/change mới | Version-checked update |
-| CAS thất bại thì UPDATE mù | Phá chính mục tiêu của CAS | Bỏ rehash, reconcile |
-| Chỉ chặn session bằng TTL của password cache | Vẫn có cửa sổ cấp token sống lâu | Authoritative validity check |
-| Multi-primary credential dùng last-write-wins | Conflict có thể làm password cũ sống lại | Consensus/single writer/fencing |
-| Promote follower thiếu acknowledged commit | Mất password reset/revocation | Durability policy và DR runbook |
-| Leader cũ không bị fenced | Split-brain và ghi đè | Storage-level fencing/epoch |
-| Gắn commit fence do client tự khai | Attacker bỏ/sửa fence | Server-controlled trusted state |
-| Out-of-order events được apply mù | Security projection lùi version | Idempotency + version checks |
-| Tự retry password change sau timeout mà không reconcile | Trùng side effects/ghi đè | Request ID, authoritative state reconciliation |
-| Replicate pepper chung trong DB | Một DB dump lộ cả verifier + pepper | Secret manager/KMS/HSM |
-| Cho mọi analytics consumer đọc bảng credentials | Mở rộng blast radius | Least privilege và data minimization |
-| Ghi password/hash vào event payload | Lộ trên queue/log | Không chứa secrets; dùng event metadata |
-| KMS lỗi thì bỏ pepper | Hạ cấp bảo mật | Fail closed |
-| DB read-only replica được coi vô hại | SELECT có thể export mọi verifier | ACL, encryption, audit |
-| Khôi phục backup cũ không kiểm tra revocation | Old password/session có thể sống lại | DR reconciliation và security response |
-| Bỏ qua rate limiting vì Argon2id mạnh | Online brute force/DoS vẫn xảy ra | Admission + KDF concurrency |
-| Đổi cost metadata trong replica để “nâng cấp” | Digest không tương ứng | Rehash từ password đã verify |
-| Tự fallback SHA-256 khi node thiếu Argon2id | Algorithm downgrade | Phased rollout, fail closed |
+| Reading password verifiers from eventual replicas to issue full sessions | Old passwords can remain valid | Authoritative / strongly consistent reads |
+| Seeing replica lag <100 ms and trusting all credentials fresh | Aggregate metric does not prove snapshot freshness | Per-request guarantees or primary reads |
+| Synchronous commit = all replicas replayed | Confuses receipt/durability with visibility | Verify DB/provider semantics |
+| Reading hash from primary while reading factor status from stale cache | MFA / account revocation can be skipped | Consistent security state |
+| Sending password-changed emails before commit | False notification on rollback | Transactional outbox post-commit |
+| Updating rehashes without CAS | Overwrites newer resets/changes | Version-checked updates |
+| Blindly running UPDATE when CAS fails | Defeats CAS's entire purpose | Discard rehash, reconcile |
+| Bounding sessions solely by password cache TTL | Window remains to issue long-lived tokens | Authoritative validity checks |
+| Multi-primary credentials using last-write-wins | Conflicts can resurrect old passwords | Consensus / single writer / fencing |
+| Promoting a follower missing acknowledged commits | Loses password resets/revocations | Durability policy and DR runbooks |
+| Unfenced deposed leaders | Split-brain and overwrites | Storage-level fencing/epochs |
+| Relying on client-supplied commit fences | Attackers strip/forge fences | Server-controlled trusted state |
+| Blindly applying out-of-order events | Security projections regress | Idempotency + version checks |
+| Retrying password changes after timeout without reconciling | Duplicate side effects / overwrites | Request IDs, authoritative reconciliation |
+| Replicating pepper inside the DB | One DB dump leaks both verifiers and pepper | Secret manager/KMS/HSM |
+| Letting analytics consumers read credential tables | Expands blast radius | Least privilege and data minimization |
+| Putting passwords/hashes in event payloads | Exposed in queues/logs | Omit secrets; use event metadata |
+| Dropping pepper on KMS errors | Security downgrade | Fail closed |
+| Treating read-only replicas as harmless | `SELECT` can export all verifiers | ACLs, encryption, auditing |
+| Restoring old backups without revocation checks | Old passwords/sessions can revive | DR reconciliation and security response |
+| Skipping rate limits because Argon2id is strong | Online brute force / DoS still occurs | Admission + KDF concurrency |
+| Editing cost metadata in replicas to "upgrade" | Digest no longer matches | Rehash from verified password |
+| Falling back to SHA-256 when a node lacks Argon2id | Algorithm downgrade | Phased rollout, fail closed |
 
-## 29. Bài tập tình huống
+## 29. Case Study Exercise
 
-Một nền tảng có hai region:
+A platform runs two regions:
 
-- **Region A:** primary DB và auth service A.
-- **Region B:** asynchronous read replica và auth service B.
-- Password mới được tạo bằng **Argon2id** với salt riêng và m/t/p được benchmark.
-- Tài khoản cũ vẫn có **bcrypt/PBKDF2** thuộc legacy allowlist.
-- Các phiên được quản lý qua một token service dùng session epoch.
-- Một event bus phát PASSWORD_CHANGED để invalidation cache và gửi email.
+- **Region A:** primary DB and auth service A.
+- **Region B:** asynchronous read replica and auth service B.
+- New passwords use **Argon2id** with unique salts and benchmarked `m/t/p`.
+- Older accounts still use **bcrypt/PBKDF2** on a legacy allowlist.
+- Sessions are managed by a token service using session epochs.
+- An event bus publishes `PASSWORD_CHANGED` for cache invalidation and emails.
 
-Một người dùng phát hiện password bị lộ, đổi từ **P0** sang **P1** ở Region A. Replica B đang lag 4 giây.
+A user discovers their password leaked and changes **P0** to **P1** in Region A. Replica B lags by 4 seconds.
 
-### Câu hỏi 1. Vì sao login P0 ở B có thể thành công dù password hashing đúng?
+### Question 1. Why could a P0 login on B succeed even though password hashing works properly?
 
-**Gợi ý:** B đang đọc verifier cũ của P0. Argon2id/bcrypt verify đúng với dữ liệu cũ, nhưng dữ liệu đó không phải authoritative credential hiện hành.
+**Hint:** B is reading the old verifier for P0. Argon2id/bcrypt accurately verifies against that old record, yet that record is no longer the authoritative credential.
 
-### Câu hỏi 2. TTL của cache B là 2 giây, có đủ chống rủi ro không?
+### Question 2. If B's cache TTL is 2 seconds, does that eliminate the risk?
 
-**Gợi ý:** Không. Một lần login trong cửa sổ stale vẫn có thể tạo token sống lâu. Cần source/freshness guarantee và session revocation policy.
+**Hint:** No. A single login during the stale window can issue a long-lived token. Source/freshness guarantees and session revocation policies are needed.
 
-### Câu hỏi 3. Nếu B chỉ nhận event sau 4 giây, có thể dựa vào event invalidate cache để cấp session ngay không?
+### Question 3. If B receives events after 4 seconds, can it rely on event-based cache invalidation to issue sessions immediately?
 
-**Gợi ý:** Không. Event là projection bất đồng bộ, không bảo đảm đã tới trước login request. Login phải dựa vào nguồn có thẩm quyền hoặc consistency guarantee đủ mạnh.
+**Hint:** No. Events are asynchronous projections and are not guaranteed to arrive before login requests. Logins must rely on authoritative sources or sufficiently strong consistency guarantees.
 
-### Câu hỏi 4. Nếu A commit P1 rồi bị mất nguồn WAL trước khi B áp dụng, khi promote B phải làm gì?
+### Question 4. If A commits P1 and loses WAL before B applies it, what must happen upon promoting B?
 
-**Gợi ý:** Đây là lost acknowledged write. Cần durability/promotion guarantee; nếu không chứng minh được, dùng runbook reconciliation, tạm hạn chế auth bị ảnh hưởng và xử lý revocation/reset.
+**Hint:** This is a lost acknowledged write. Durability/promotion guarantees are needed; if unproven, run reconciliation runbooks, temporarily restrict affected auth, and handle revocations/resets.
 
-### Câu hỏi 5. Nếu B nhận event PASSWORD_CHANGED version=12 trước version=11, cần làm gì?
+### Question 5. If B receives `PASSWORD_CHANGED` version=12 before version=11, what must it do?
 
-**Gợi ý:** Consumer phải idempotent, kiểm tra version và không được đưa state lùi về version 11.
+**Hint:** Consumers must be idempotent, check versions, and never roll state backward to version 11.
 
-### Câu hỏi 6. Đổi password P0 → P1 có cần thu hồi session không?
+### Question 6. Does changing P0 → P1 require revoking sessions?
 
-**Gợi ý:** Theo policy bảo mật của dịch vụ. Nếu session revocation được yêu cầu, cập nhật trạng thái có thẩm quyền nhất quán với credential change và kiểm tra trên đường sử dụng token.
+**Hint:** Per service security policy. Where session revocation is required, update authoritative state consistently with the credential change and check it along the token usage path.
 
-### Câu hỏi 7. Login A đang rehash bcrypt P0 đồng thời người dùng đổi password thành P1. Cách tránh ghi đè?
+### Question 7. Login A is rehashing bcrypt P0 while the user changes their password to P1. How do you prevent overwrites?
 
-**Gợi ý:** CAS trên credential revision và old verifier. Nếu revision đã đổi, rehash phải dừng/hoãn, không UPDATE mù.
+**Hint:** CAS on credential revision and old verifier. If the revision changed, abort/skip the rehash—never run a blind `UPDATE`.
 
-### Câu hỏi 8. Pepper nằm trong DB replica có hợp lý không?
+### Question 8. Is keeping pepper inside DB replicas reasonable?
 
-**Gợi ý:** Không. Pepper phải tách khỏi DB, quản lý quyền qua secret manager/KMS/HSM. Salt có thể nằm cùng hash, nhưng pepper không phải salt.
+**Hint:** No. Pepper must stay outside the DB, access-controlled via secret manager/KMS/HSM. Salts can live with hashes, whereas pepper is not a salt.
 
-### Câu hỏi 9. Nếu B không thể đọc primary trong vài phút, có nên cho login password-only tạm thời?
+### Question 9. If B cannot reach the primary for several minutes, should it allow temporary password-only logins?
 
-**Gợi ý:** Không tự fail open. Không thể bảo đảm verifier/factor/revocation còn hiệu lực thì không cấp full session; dùng phương án outage an toàn hoặc promotion được bảo đảm.
+**Hint:** Never fail open automatically. When verifier/factor/revocation validity cannot be assured, do not issue full sessions; use safe outage handling or guaranteed promotions.
 
-### Câu hỏi 10. Nếu mọi request login chuyển về primary gây tăng latency, tối ưu ra sao?
+### Question 10. If routing all logins to the primary increases latency, how do you optimize?
 
-**Gợi ý:** Benchmark DB vs KDF, tối ưu shard/pool/index/network, rate limit/KDF semaphore và cân nhắc consistent reads chính thức; không dùng read replica stale làm nguồn quyết định bảo mật.
+**Hint:** Benchmark DB vs. KDF, optimize shards/pools/indexes/networking, apply rate limits/KDF semaphores, and consider official consistent reads; never use stale read replicas as security decision sources.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-**1. Database replication là gì?**  
-Duy trì các bản sao dữ liệu trên nhiều node, thường để tăng khả dụng và khả năng đọc, với mức nhất quán phụ thuộc cơ chế.
+**1. What is database replication?**  
+Maintaining data copies across multiple nodes, typically for availability and read scaling, with consistency depending on the mechanism.
 
-**2. Replica lag ảnh hưởng password login thế nào?**  
-Nó có thể trả verifier cũ, làm password đã bị thay/revoke vẫn được chấp nhận nếu app tin trực tiếp.
+**2. How does replica lag affect password login?**  
+It can return stale verifiers, letting replaced/revoked passwords remain accepted if trusted directly.
 
-**3. Vì sao password KDF đúng không đủ tránh stale login?**  
-KDF chỉ kiểm tra candidate có khớp **verifier được cung cấp** hay không; không biết verifier đó đã bị thu hồi.
+**3. Why is a correct password KDF insufficient to prevent stale logins?**  
+The KDF only checks whether a candidate matches the **supplied verifier**; it does not know whether that verifier has been revoked.
 
-**4. “Synchronous” có đảm bảo mọi replica query đã thấy commit không?**  
-Không tự động. Cần phân biệt nhận WAL, ghi bền và replay/visibility theo provider.
+**4. Does "synchronous" guarantee every replica query sees the commit?**  
+Not automatically. Distinguish WAL receipt, persistence, and replay/visibility per provider.
 
-**5. Khi nào nên đọc authoritative state?**  
-Khi verify credential, xác minh MFA/recovery và cấp/kiểm tra quyền liên quan account/session, trừ khi có consistency guarantee tương đương.
+**5. When should authoritative state be read?**  
+During credential verification, MFA/recovery verification, and issuing/checking account/session permissions, unless an equivalent consistency guarantee exists.
 
-**6. Read-your-writes có giải quyết tất cả login từ attacker không?**  
-Không. Fence gắn với một write trước đó của một client không tự chứng minh freshness của mọi login không có fence.
+**6. Does read-your-writes solve all attacker logins?**  
+No. A fence tied to one client's prior write does not prove freshness for logins lacking that fence.
 
-**7. Vì sao CAS cần thiết cho opportunistic rehash?**  
-Để login cũ không ghi đè password change/reset mới.
+**7. Why is CAS needed for opportunistic rehash?**  
+So a stale login never overwrites a newer password change or reset.
 
-**8. Outbox giúp việc gì?**  
-Đảm bảo security event được ghi bền cùng transaction credential và consumer chỉ xử lý sau commit, với retry/idempotency.
+**8. What does an outbox provide?**  
+Guarantees security events are persisted atomically with credential transactions and consumers run only post-commit, with retries/idempotency.
 
-**9. Vì sao notification sau commit không thể là bước kiểm tra login hiện hành?**  
-Vì notification/event delivery thường bất đồng bộ và có thể chậm hoặc trùng; auth cần state có thẩm quyền.
+**9. Why can't post-commit notifications serve as current login checks?**  
+Because notifications/event delivery are normally asynchronous and can lag or duplicate; auth needs authoritative state.
 
-**10. Failover nguy hiểm ra sao với reset password?**  
-Promoted replica thiếu acknowledged commit có thể hồi sinh verifier/password cũ.
+**10. How is failover dangerous for password resets?**  
+A promoted replica missing acknowledged commits can resurrect old verifiers/passwords.
 
-**11. Split-brain là gì?**  
-Hai node cùng tin mình có quyền ghi, có thể gây credential conflicts; cần election/fencing/ordering đúng.
+**11. What is split-brain?**  
+Two nodes both believing they hold write authority, causing credential conflicts; requires proper election, fencing, and ordering.
 
-**12. Một read-only replica có thể bị lộ password hash không?**  
-Có. Quyền SELECT/export vẫn làm DB dump bị lộ nếu không kiểm soát.
+**12. Can password hashes be leaked from a read-only replica?**  
+Yes. `SELECT`/export privileges still allow dumping the DB if unguarded.
 
-**13. Pepper có nên replicate cùng salt và hash trong DB không?**  
-Không. Pepper là secret ngoài DB; salt thường là metadata công khai.
+**13. Should pepper replicate alongside salts and hashes in the DB?**  
+No. Pepper is an external secret; salts are typically public metadata.
 
-**14. Rate limiting có chặn offline guessing từ replica dump không?**  
-Không. Attacker thử candidate trên máy riêng; cần KDF, salt và chính sách mật khẩu.
+**14. Does rate limiting stop offline guessing from a replica dump?**  
+No. Attackers test candidates on their own hardware; KDFs, salts, and password policies are essential.
 
-**15. Một access token đã phát hành trước password change có tự hết hiệu lực khi replica cập nhật không?**  
-Không. Phải có session revocation/version validation hoặc cơ chế tương đương theo policy.
+**15. Does an access token issued before a password change automatically expire when replicas catch up?**  
+No. Explicit session revocation / version validation or policy-equivalent mechanisms are required.
 
-**16. Có thể dùng timestamp last-write-wins để quyết định password mới nhất không?**  
-Không nên coi đó là bảo đảm đủ trong multi-leader; clock skew và conflict có thể làm mất security changes.
+**16. Can timestamp last-write-wins decide the latest password?**  
+Do not rely on it as sufficient in multi-leader setups; clock skew and conflicts can lose security changes.
 
-**17. Vì sao cần test failover và replication lag, không chỉ test API bình thường?**  
-Vì lỗi chỉ xuất hiện trong khoảng stale state, partition, reordering và promotion.
+**17. Why test failover and replication lag rather than just normal APIs?**  
+Because failures only manifest during stale-state windows, partitions, reordering, and promotions.
 
-**18. Có thể tăng Argon2id memory cost để sửa replica lag không?**  
-Không. KDF chống offline guessing; replication consistency bảo vệ state và revocation.
+**18. Can raising Argon2id memory cost fix replica lag?**  
+No. KDFs resist offline guessing; replication consistency protects state and revocation.
 
-## Ghi nhớ cốt lõi
+## Core Takeaways
 
-**Database replication là vấn đề bảo mật trực tiếp của password hashing khi các bản sao có thể trả trạng thái xác thực cũ.** Một password verifier hoàn toàn hợp lệ về Argon2id/bcrypt/scrypt/PBKDF2 vẫn có thể là **verifier đã bị thu hồi**. Với login, password change/reset, MFA và session revocation, phải đọc hoặc kiểm tra **state có thẩm quyền**, hiểu chính xác sync/async/LSN/replay semantics và **không cấp full session dựa trên stale replica/cache**. Sử dụng **CAS và versioning** để chống concurrent rehash ghi đè thay đổi mới, **transactional outbox** cho event sau commit, **fencing** cho failover và runbook khi restore/replication làm mất acknowledged changes. Các replicas, backups và CDC cũng làm tăng số bản sao password hash cần bảo vệ: vẫn phải dùng **salt riêng, KDF mạnh với work factor phù hợp, pepper ngoài DB, rate limiting, MFA và kiểm soát phiên**. Tính nhất quán của dữ liệu credential và độ khó đoán mật khẩu là **hai lớp bảo vệ bổ sung cho nhau**.
+**Database replication is a direct security concern for password hashing whenever copies can return stale authentication state.** An entirely valid Argon2id/bcrypt/scrypt/PBKDF2 verifier can still be a **revoked verifier**. For logins, password changes/resets, MFA, and session revocation, read or check **authoritative state**, understand exact sync/async/LSN/replay semantics, and **never issue full sessions from stale replicas or caches**. Use **CAS and versioning** to block concurrent rehashes from overwriting newer updates, **transactional outboxes** for post-commit events, **fencing** for failovers, and runbooks when restores or replication drop acknowledged changes. Replicas, backups, and CDC also increase the number of password hash copies to protect: keep using **unique salts, strong KDFs with proper work factors, external pepper, rate limiting, MFA, and session controls**. Credential data consistency and password unpredictability are **two complementary layers of defense**.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, scrypt, bcrypt, PBKDF2, salt, pepper và nâng cấp verifier.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — xác minh đăng nhập, MFA, throttling, account enumeration và phiên.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) — quản lý session/token và revocation.
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — reset token, thời hạn và chống replay.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — quản lý pepper/key và phân quyền.
-- [PostgreSQL — High Availability, Load Balancing, and Replication](https://www.postgresql.org/docs/current/high-availability.html) — các chế độ replication và tradeoff.
-- [PostgreSQL — WAL Configuration](https://www.postgresql.org/docs/current/wal-configuration.html) — WAL, durability và các lựa chọn cấu hình.
-- [PostgreSQL — Replication Functions](https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-REPLICATION) — các chức năng quan sát tiến trình replication.
-- [Martin Kleppmann — Designing Data-Intensive Applications](https://dataintensive.net/) — consistency models, replication, transactions và failover.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — KDF memory-hard và tham số Argon2id.
-- [RFC 7914 — scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — scrypt và tham số N/r/p.
-- [RFC 8018 — PKCS #5 Password-Based Cryptography](https://www.rfc-editor.org/rfc/rfc8018) — PBKDF2-HMAC và metadata.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — memorized secrets, authenticator và account recovery.
-
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, scrypt, bcrypt, PBKDF2, salts, pepper, and verifier upgrades.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — login verification, MFA, throttling, account enumeration, and sessions.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) — session/token management and revocation.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — reset tokens, expiry, and replay prevention.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — pepper/key management and access control.
+- [PostgreSQL — High Availability, Load Balancing, and Replication](https://www.postgresql.org/docs/current/high-availability.html) — replication modes and trade-offs.
+- [PostgreSQL — WAL Configuration](https://www.postgresql.org/docs/current/wal-configuration.html) — WAL, durability, and configuration options.
+- [PostgreSQL — Replication Functions](https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-REPLICATION) — functions for observing replication progress.
+- [Martin Kleppmann — Designing Data-Intensive Applications](https://dataintensive.net/) — consistency models, replication, transactions, and failover.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — memory-hard KDF and Argon2id parameters.
+- [RFC 7914 — scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — scrypt and `N/r/p` parameters.
+- [RFC 8018 — PKCS #5 Password-Based Cryptography](https://www.rfc-editor.org/rfc/rfc8018) — PBKDF2-HMAC and metadata.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — memorized secrets, authenticators, and account recovery.

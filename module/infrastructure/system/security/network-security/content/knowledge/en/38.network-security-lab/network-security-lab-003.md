@@ -1,48 +1,48 @@
-# Lab bảo mật mạng: Tạo subnet public, private và management có kiểm soát
+# Network Security Lab: Creating Controlled Public, Private, and Management Subnets
 
-## 1. Mục tiêu dự án và sản phẩm cần bàn giao
+## 1. Project Objectives and Deliverables
 
-Trong dự án thực hành này, người học thiết kế và triển khai một mạng ảo được phân thành **ba vùng có mục đích khác nhau**: **public** cho điểm vào được công bố có chủ đích, **private** cho ứng dụng/dữ liệu không được nhận kết nối Internet trực tiếp, và **management** cho hoạt động quản trị được xác thực, ghi log và giới hạn nguồn. Từ đó ta kiểm tra được các mục tiêu cơ bản của bảo mật mạng: giảm bề mặt tấn công, hạn chế chuyển ngang (*lateral movement*), bảo vệ kênh quản trị và giữ khả năng điều tra.
+In this practical project, learners design and deploy a virtual network segmented into **three distinct purpose-built zones**: **public** for intentionally exposed entry points, **private** for applications/data that must not accept direct Internet connections, and **management** for authenticated, logged, and source-restricted administrative operations. From there, we verify the core goals of network security: reducing attack surface, limiting *lateral movement*, protecting administrative channels, and preserving investigative visibility.
 
-Đây là một bài thực hành trong chương **Dự án thực hành bảo mật mạng** thuộc module **SECURITY_NETWORK_SECURITY**, kết hợp phân đoạn, firewall/security group, VPN/ZTNA, DNS, network telemetry, mô hình hóa mối đe dọa và xác minh các đường mạng ALLOW/DENY.
+This is a practical exercise in the **Network Security Lab Project** chapter under the **SECURITY_NETWORK_SECURITY** module, combining segmentation, firewalls/security groups, VPN/ZTNA, DNS, network telemetry, threat modeling, and verification of ALLOW/DENY network paths.
 
-**Sản phẩm cuối bài** gồm sơ đồ mạng, bảng cấp phát CIDR, các route table, policy theo nguồn–đích–port–identity, mã Infrastructure as Code (IaC) minh họa, hồ sơ kiểm thử, bằng chứng telemetry, checklist cleanup và bản tóm tắt quyết định kiến trúc.
+**Final deliverables** include a network diagram, CIDR allocation table, route tables, policies by source–destination–port–identity, illustrative Infrastructure as Code (IaC), test records, telemetry evidence, a cleanup checklist, and an architectural decision summary.
 
-### 1.1. Điều gì được coi là hoàn thành?
+### 1.1. What Counts as Done?
 
-Một lab đạt yêu cầu khi có thể chứng minh:
+A lab meets requirements when it can prove:
 
-1. **Public subnet** có route ra Internet Gateway, nhưng **không mặc nhiên công bố mọi máy** bên trong.
-2. **Private subnet** không chứa instance có public IP để nhận trực tiếp kết nối Internet; egress nếu cần đi qua cơ chế được kiểm soát.
-3. **Management subnet** không có public ingress mặc định, chỉ có đường quản trị cụ thể được phê duyệt và có audit.
-4. Các dịch vụ chỉ được nói chuyện qua **những luồng tối thiểu cần thiết**, không chỉ dựa vào nhãn subnet.
-5. IPv4/IPv6, DNS, NAT, route nội bộ và nguồn quản trị được đánh giá để không tạo đường vòng.
-6. Các **negative tests** cho Internet→private, public→management và private→management thất bại tại đúng điểm thực thi, trong khi các đường **positive** hợp lệ vẫn hoạt động.
-7. Mỗi kết quả có **evidence từ đúng điểm đo**: cấu hình, route, security group/firewall, flow logs, kiểm thử từ nguồn thực sự và thời gian UTC.
+1. **The public subnet** has a route to an Internet Gateway, yet **does not implicitly expose every host** inside it.
+2. **The private subnet** contains no instances with public IPs accepting direct Internet connections; egress, if required, goes through a controlled mechanism.
+3. **The management subnet** has no default public ingress, only specific approved and audited administrative paths.
+4. Services communicate only via **minimal required flows**, rather than relying solely on subnet labels.
+5. IPv4/IPv6, DNS, NAT, internal routes, and administrative sources are evaluated so no bypass paths exist.
+6. **Negative tests** for Internet→private, public→management, and private→management fail at the intended enforcement point, while valid **positive** paths still work.
+7. Every result has **evidence from the right measurement point**: configuration, routes, security groups/firewalls, flow logs, tests from authentic sources, and UTC timestamps.
 
-### 1.2. Điều kiện tiên quyết
+### 1.2. Prerequisites
 
-- Hiểu IPv4, CIDR, subnet mask, default route, DNS, NAT và TCP/UDP.
-- Có một **sandbox cloud account/project** hoặc môi trường mô phỏng riêng được phê duyệt; không sử dụng mạng doanh nghiệp sản xuất để chạy thử tùy tiện.
-- Có quyền tạo và xóa **chỉ tài nguyên lab được giao**, quota/budget giới hạn, người chịu trách nhiệm trả phí và quy trình dọn dẹp.
-- Nếu dùng Terraform, đã có **CLI và provider được đội vận hành phê duyệt**, tài khoản đăng nhập tạm thời/least privilege.
-- Có một máy/client kiểm thử được phê duyệt hoặc cơ chế reachability/flow analysis của cloud; **không cần mở SSH/RDP ra toàn Internet**.
+- Understand IPv4, CIDR, subnet masks, default routes, DNS, NAT, and TCP/UDP.
+- Have an approved **sandbox cloud account/project** or isolated simulation environment; do not use production corporate networks for ad-hoc testing.
+- Have permission to create and delete **only assigned lab resources**, with quota/budget limits, billing owner, and cleanup procedures.
+- If using Terraform, have **CLI and provider versions approved by operations**, with temporary/least-privilege login credentials.
+- Have an approved test host/client or cloud reachability/flow analysis capability; **there is no need to open SSH/RDP to the entire Internet**.
 
-> **An toàn và chi phí:** `10.42.0.0/16` là dải RFC 1918 minh họa; các IP `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` là dải dành cho tài liệu. Mọi lệnh triển khai thực tế có thể phát sinh chi phí cloud (đặc biệt NAT Gateway, IPv4 public address, logs và endpoints). Chỉ chạy `apply` hoặc kiểm thử lưu lượng trên **sandbox có quyền, budget và phương án rollback**. Không sử dụng network scanning/flooding hoặc thay route/firewall của production.
+> **Safety and cost:** `10.42.0.0/16` is an illustrative RFC 1918 range; IPs `192.0.2.0/24`, `198.51.100.0/24`, and `203.0.113.0/24` are documentation ranges. Any real deployment commands can incur cloud charges (especially NAT Gateway, public IPv4 addresses, logs, and endpoints). Only run `apply` or traffic tests in an **authorized sandbox with a budget and rollback plan**. Do not use network scanning/flooding or modify production routes/firewalls.
 
-## 2. Mô hình mạng đề xuất
+## 2. Proposed Network Model
 
-### 2.1. Ba vùng, ba nhiệm vụ
+### 2.1. Three Zones, Three Missions
 
-| Vùng | Mục tiêu | Thành phần điển hình | Quy tắc thiết kế |
+| Zone | Objective | Typical Components | Design Rules |
 |---|---|---|---|
-| **Public** | Điểm vào được phép công bố với Internet | Internet-facing load balancer, reverse proxy/WAF gateway, NAT Gateway trong một số cloud | Chỉ công bố đúng listener/port; không đặt database hoặc công cụ quản trị ở đây |
-| **Private** | Chạy logic nghiệp vụ và lưu trữ không cần public ingress | Application servers, worker nodes, databases, internal APIs | Không public IP, chỉ inbound từ nguồn/identity được phê duyệt, egress giới hạn |
-| **Management** | Truy cập vận hành, giám sát, configuration/backup theo thẩm quyền | Managed session endpoints, private management agents, monitoring collectors, jump service khi thực sự cần | Không tự mở SSH/RDP public; dùng SSO/MFA/ZTNA/VPN/private endpoints, PAM và audit |
+| **Public** | Entry point allowed to be exposed to the Internet | Internet-facing load balancers, reverse proxy/WAF gateways, NAT Gateways in some clouds | Expose only exact listeners/ports; do not place databases or admin tools here |
+| **Private** | Runs business logic and storage without needing public ingress | Application servers, worker nodes, databases, internal APIs | No public IP, inbound only from approved sources/identities, restricted egress |
+| **Management** | Authorized operational access, monitoring, configuration/backup | Managed session endpoints, private management agents, monitoring collectors, jump service when truly needed | Never expose SSH/RDP publicly; use SSO/MFA/ZTNA/VPN/private endpoints, PAM, and audit |
 
-Trong một số hệ thống thực tế, nên tách **database/data subnet** khỏi private application subnet hoặc tách management thành **nhiều vùng**. Bài dùng ba vùng để minh họa; đó là **đường cơ sở học tập**, không phải tuyên bố kiến trúc ba subnet luôn đủ cho mọi enterprise.
+In some production systems, you should separate **database/data subnets** from private application subnets or split management into **multiple zones**. This lesson uses three zones for illustration; it is a **learning baseline**, not a claim that a three-subnet architecture is always sufficient for every enterprise.
 
-### 2.2. Sơ đồ logic
+### 2.2. Logical Diagram
 
 ~~~mermaid
 flowchart TB
@@ -66,23 +66,23 @@ flowchart TB
     MGMT -. "Access audit" .-> LOG
 ~~~
 
-**Sơ đồ biểu diễn ý định bảo mật, không phải routing rule tự động.** Đặc biệt, trong nhiều VPC (ví dụ AWS), tất cả subnet cùng VPC có **đường local nội bộ**, nên **chỉ tạo ba route tables không hề tạo default deny giữa ba vùng**. Muốn ngăn public subnet truy cập management subnet, phải áp **security groups/firewall/NACL hoặc workload policy** tại đúng điểm thực thi.
+**The diagram expresses security intent, not automatic routing rules.** Specifically, in many VPCs (such as AWS), all subnets in the same VPC share an **internal local route**, so **merely creating three route tables does not create a default deny between the three zones**. To prevent the public subnet from reaching the management subnet, you must apply **security groups/firewalls/NACLs or workload policies** at the proper enforcement points.
 
-### 2.3. Public subnet không có nghĩa mọi host đều public
+### 2.3. A Public Subnet Does Not Mean Every Host Is Public
 
-Trong AWS, một subnet thường được gọi là **public** khi route table liên kết có đường `0.0.0.0/0` tới Internet Gateway. Nhưng một EC2 instance **chỉ có private IP** và security group không cho phép inbound từ Internet **không tự được truy cập từ Internet**. Internet-facing load balancer cũng có address/listener/security-group policy riêng.
+In AWS, a subnet is commonly called **public** when its associated route table has a `0.0.0.0/0` route to an Internet Gateway. However, an EC2 instance with **only a private IP** and a security group disallowing inbound Internet traffic **is not automatically reachable from the Internet**. An Internet-facing load balancer also has its own address/listener/security-group policies.
 
-Tương tự, một private subnet có NAT để **khởi tạo kết nối outbound IPv4** không đồng nghĩa Internet có thể tự mở phiên inbound vào private instances qua NAT. Tuy nhiên NAT **không phải firewall least privilege**: ứng dụng có thể đi ra destination ngoài ý định nếu egress policies không giới hạn.
+Similarly, a private subnet with NAT for **initiating outbound IPv4 connections** does not allow the Internet to initiate inbound sessions to private instances through NAT. However, NAT **is not a least-privilege firewall**: applications can still reach unintended destinations if egress policies are unrestricted.
 
-### 2.4. Management không nên được định nghĩa bằng tên subnet
+### 2.4. Management Should Not Be Defined by Subnet Name
 
-Một subnet tên `management` nhưng có route Internet Gateway, VM public IP và port 22 mở `0.0.0.0/0` **không thể được coi là vùng quản trị an toàn**. Ngược lại, một subnet chỉ có **private routing và audited access** thông qua approved VPN/ZTNA hoặc managed session infrastructure mới thực hiện đúng ý định management plane.
+A subnet named `management` that has an Internet Gateway route, VM public IPs, and port 22 open to `0.0.0.0/0` **cannot be considered a secure management zone**. Conversely, a subnet with **private-only routing and audited access** through an approved VPN/ZTNA or managed session infrastructure actually fulfills management-plane intent.
 
-## 3. Kế hoạch địa chỉ CIDR
+## 3. CIDR Addressing Plan
 
-### 3.1. Chọn một VPC CIDR đủ dư địa
+### 3.1. Choosing a VPC CIDR with Sufficient Headroom
 
-Ta chọn mạng lab:
+We choose the lab network:
 
 ~~~text
 VPC:            10.42.0.0/16
@@ -96,53 +96,53 @@ Private B:      10.42.21.0/24
 Management B:   10.42.31.0/24
 ~~~
 
-Các giá trị A/B là tên **nhóm ví dụ cho hai Availability Zones**, không phải các địa chỉ public của Internet. Các subnet không chồng nhau và đều nằm trong `10.42.0.0/16`.
+The A/B labels are **example names for two Availability Zones**, not public Internet addresses. The subnets do not overlap and all lie within `10.42.0.0/16`.
 
-### 3.2. Tính dung lượng subnet
+### 3.2. Calculating Subnet Capacity
 
-Với IPv4 prefix `/p`, số địa chỉ lý thuyết:
+For an IPv4 prefix `/p`, the theoretical number of addresses is:
 
 \[
 N = 2^{32-p}.
 \]
 
-Ví dụ `/24` có \(2^8=256\) IPv4 addresses. **Không được suy luôn có 254 addresses cấp được trong mọi cloud**: AWS giữ lại **5 địa chỉ IPv4 trong mỗi subnet** cho các chức năng nền, nên `/24` thường có **251 địa chỉ dùng cho ENI/host allocation** theo quy tắc đó. Các nhà cung cấp khác có tập địa chỉ dự trữ riêng; hãy dùng thông số của cloud thực tế.
+For example, `/24` has \(2^8=256\) IPv4 addresses. **Do not always assume 254 assignable addresses in every cloud**: AWS reserves **5 IPv4 addresses in each subnet** for platform functions, so a `/24` typically has **251 addresses usable for ENI/host allocation** under that rule. Other providers have their own reservation counts; use the exact specifications of the target cloud.
 
-| Prefix | Tổng số IPv4 addresses | Mục đích xem xét |
+| Prefix | Total IPv4 Addresses | Planning Considerations |
 |---|---:|---|
-| `/16` | 65.536 | VPC/address space tổng thể trong ví dụ |
-| `/20` | 4.096 | Workload segment có nhiều IP/scale |
-| `/24` | 256 | Lab subnet dễ quan sát, có khoảng trống |
-| `/26` | 64 | Subnet nhỏ, cần kiểm tra reservations/quota |
-| `/28` | 16 | Rất ít IP usable; cần chú ý endpoints/ENIs |
+| `/16` | 65,536 | Overall VPC/address space in the example |
+| `/20` | 4,096 | Workload segment requiring many IPs/scale |
+| `/24` | 256 | Easy-to-observe lab subnet with headroom |
+| `/26` | 64 | Small subnet; check reservations/quotas |
+| `/28` | 16 | Very few usable IPs; watch out for endpoints/ENIs |
 
-**Không chia CIDR chỉ theo số VM ngày đầu**. Load balancer nodes, NAT, interface endpoints, Kubernetes Pod networking, autoscaling và failover có thể cần thêm IP nhanh chóng. Cần xem **pod IP allocation model, ENI limits, reserve growth và secondary ranges**.
+**Do not size CIDRs solely by day-one VM count.** Load balancer nodes, NAT, interface endpoints, Kubernetes Pod networking, autoscaling, and failover can consume IPs quickly. Account for the **pod IP allocation model, ENI limits, growth reserves, and secondary ranges**.
 
-### 3.3. Nguyên tắc tránh chồng CIDR
+### 3.3. Principles for Avoiding CIDR Overlap
 
-1. Kiểm tra địa chỉ với **on-prem, VPN partners, các VPC/VNet khác và future peering/TGW**.
-2. Tránh dùng dải phổ biến trong môi trường có nhiều VPN client nếu dễ trùng.
-3. Đặt IPAM owner và bản ghi `CIDR → region/AZ → trust zone → lifecycle`.
-4. Tách subnet route requirements theo khả năng cần attach firewall/route services.
-5. Xem IPv6 plan ngay từ đầu; không giả định không có IPv6 nếu cloud có thể tự cấp.
+1. Check addressing against **on-prem, VPN partners, other VPCs/VNets, and future peering/TGW**.
+2. Avoid overused ranges in environments with many VPN clients where collisions are likely.
+3. Establish an IPAM owner and records mapping `CIDR → region/AZ → trust zone → lifecycle`.
+4. Separate subnet route requirements based on potential attachment of firewall/routing services.
+5. Plan IPv6 from the start; do not assume IPv6 is absent if the cloud can auto-assign it.
 
-Chồng CIDR không chỉ gây khó routing; nó có thể làm **NAT mappings, firewall policy, audit attribution và incident response** trở nên mơ hồ.
+CIDR overlap does not just complicate routing; it can make **NAT mappings, firewall policies, audit attribution, and incident response** ambiguous.
 
-## 4. Trust boundary và threat model trước khi tạo tài nguyên
+## 4. Trust Boundaries and Threat Model Before Creating Resources
 
-### 4.1. Tài sản cần bảo vệ
+### 4.1. Assets to Protect
 
-| Tài sản | Điểm nhạy cảm | Nguy cơ chính | Kiểm soát dự kiến |
+| Asset | Sensitive Points | Primary Threats | Expected Controls |
 |---|---|---|---|
-| Public application entry | TLS private key/edge config, endpoint availability | Internet scanning, HTTP abuse, DDoS, origin bypass | Chỉ 443, WAF/rate limit khi cần, strict TLS, upstream protection |
-| Private application server | Code, environment, API tokens, dữ liệu trong RAM | Lateral movement, compromised public tier, unapproved egress | SG inbound từ edge, workload identity, patch, secret control |
-| Private database | Business data, credentials, backup | Unauthorized reads, credential theft, network path bypass | App-only source identity, no public IP, database auth/TLS, audit |
+| Public application entry | TLS private key/edge config, endpoint availability | Internet scanning, HTTP abuse, DDoS, origin bypass | Port 443 only, WAF/rate limit as needed, strict TLS, upstream protection |
+| Private application server | Code, environment, API tokens, in-memory data | Lateral movement, compromised public tier, unapproved egress | SG inbound from edge, workload identity, patching, secret control |
+| Private database | Business data, credentials, backups | Unauthorized reads, credential theft, network path bypass | App-only source identity, no public IP, database auth/TLS, audit |
 | Management endpoint | Privileged sessions, access logs | Password brute force, stolen admin token, lateral movement | Private-only ingress, MFA/PAM, JIT access, centralized audit |
 | DNS and private resolver | Domain mappings, query telemetry | Poisoning, resolver bypass, outage | Controlled resolver paths, DNSSEC when applicable, split-horizon review |
 | Routing/firewall control plane | Routes, SG/NACL, infrastructure APIs | Misconfiguration, privilege misuse, IaC drift | Least-privilege IAM, approval, IaC policy, CloudTrail/control-plane audit |
 | Flow logs and evidence | Network activity, security findings | Log deletion/tampering, sensitive metadata leakage | Restricted log repository, retention, encryption, no-data alerts |
 
-### 4.2. Đường tấn công cần xét
+### 4.2. Attack Paths to Consider
 
 ~~~mermaid
 flowchart TD
@@ -156,106 +156,106 @@ flowchart TD
     CP -. "May invalidate network assumptions" .-> APP
 ~~~
 
-Kiến trúc ba subnet phải trả lời được: **nếu public edge bị chiếm quyền, app/private và management có còn bị hạn chế không?** Không được đặt mọi server trong cùng security group `allow all within VPC` rồi gọi là microsegmentation.
+The three-subnet architecture must answer: **if the public edge is compromised, are app/private and management still constrained?** You must not place all servers in the same `allow all within VPC` security group and call it microsegmentation.
 
-### 4.3. Mục tiêu ALLOW/DENY trước khi triển khai
+### 4.3. Pre-Deployment ALLOW/DENY Objectives
 
-| Nguồn | Đích | Giao thức/port mẫu | Kỳ vọng | Lý do |
+| Source | Destination | Sample Protocol/Port | Expected | Reason |
 |---|---|---|---|---|
-| Internet | Public load balancer | TCP/443 | ALLOW | Điểm nhận HTTPS có chủ đích |
-| Public load balancer SG | Private app SG | TCP/8443 | ALLOW | Chỉ frontend gọi backend ứng dụng |
-| Private app identity | Private DB | TCP/5432 | ALLOW có điều kiện | Chỉ ứng dụng được cấp quyền truy cập DB |
-| Authorized admin session | App management endpoint | TCP/22 hoặc management API | ALLOW có điều kiện | Quản trị theo identity, chỉ private path |
-| Private app | Approved update services | TCP/443 | ALLOW có kiểm soát | Cập nhật/phụ thuộc được phê duyệt |
-| Internet | Private app / DB | Mọi cổng | DENY | Không public inbound |
-| Internet | Management subnet | SSH/RDP/management APIs | DENY | Không công bố quản trị |
-| Public edge | Management subnet | TCP/22, 3389 | DENY | Ngăn public tier pivot sang quản trị |
-| Private app | Management subnet | Mọi cổng không khai báo | DENY | Ngăn lateral movement |
-| Unapproved workload | Database | TCP/5432 | DENY | Không cấp quyền ngang vùng |
-| Public tier | Arbitrary private workloads | Mọi cổng ngoài TCP/8443 | DENY | Thu hẹp blast radius |
-| Management host | Internet | Mọi cổng nếu không có yêu cầu | DENY | Giảm exfil / quản trị ngoài policy |
+| Internet | Public load balancer | TCP/443 | ALLOW | Intended HTTPS entry point |
+| Public load balancer SG | Private app SG | TCP/8443 | ALLOW | Only frontend calls application backend |
+| Private app identity | Private DB | TCP/5432 | Conditional ALLOW | Only authorized app accesses DB |
+| Authorized admin session | App management endpoint | TCP/22 or management API | Conditional ALLOW | Identity-based admin, private path only |
+| Private app | Approved update services | TCP/443 | Controlled ALLOW | Approved updates/dependencies |
+| Internet | Private app / DB | Any port | DENY | No public inbound |
+| Internet | Management subnet | SSH/RDP/management APIs | DENY | Do not expose administration |
+| Public edge | Management subnet | TCP/22, 3389 | DENY | Prevent public tier pivot to management |
+| Private app | Management subnet | All undeclared ports | DENY | Prevent lateral movement |
+| Unapproved workload | Database | TCP/5432 | DENY | No horizontal zone access |
+| Public tier | Arbitrary private workloads | All ports except TCP/8443 | DENY | Shrink blast radius |
+| Management host | Internet | Any port unless required | DENY | Reduce exfiltration / out-of-policy management |
 
-Đây là **ma trận ý định**. Trong bản IaC tối thiểu bên dưới chưa tạo database, application load balancer hoặc managed admin connection; những hàng ALLOW cho workload tương ứng là **bài kiểm thử sau khi triển khai thêm thành phần được cấp phép**, không phải lời khẳng định tài nguyên đã tồn tại. Luồng cập nhật qua NAT cần có **egress filtering thực sự** nếu muốn chặn mọi đích không nằm trong allowlist.
+This is an **intent matrix**. The minimal IaC below does not yet create a database, application load balancer, or managed admin connection; ALLOW rows for those workloads are **tests to run after deploying the authorized components**, not claims that those resources already exist. Update flows through NAT require **real egress filtering** if you want to block all destinations outside an allowlist.
 
-### 4.4. Khác biệt giữa segmentation và authorization
+### 4.4. Difference Between Segmentation and Authorization
 
-Security group có thể cho app server nói chuyện với database trên TCP/5432, nhưng **không kiểm tra người dùng có quyền đọc bản ghi nào**. TLS/mTLS chứng minh kênh và danh tính peer trong điều kiện đúng, nhưng **không thay application authorization**. Bài lab kiểm tra *đường mạng* trước; sau đó nên bổ sung database roles, service accounts, secret rotation, least privilege và request-level controls.
+A security group can let the app server talk to the database on TCP/5432, yet **it does not check which records a user is authorized to read**. TLS/mTLS proves transport security and peer identity under proper conditions, yet **does not replace application authorization**. This lab tests *network paths* first; afterward, add database roles, service accounts, secret rotation, least privilege, and request-level controls.
 
-## 5. Route tables: khác biệt giữa có đường đi và được phép truy cập
+## 5. Route Tables: Difference Between Having a Path and Being Permitted Access
 
-### 5.1. Ba route tables trong thiết kế một Availability Zone
+### 5.1. Three Route Tables in a Single-Availability-Zone Design
 
-| Route table | Destination | Target | Ý nghĩa |
+| Route Table | Destination | Target | Meaning |
 |---|---|---|---|
-| `rt-public-a` | `10.42.0.0/16` | `local` | Kết nối nội VPC theo routing |
-| `rt-public-a` | `0.0.0.0/0` | Internet Gateway (`igw-lab`) | Đường IPv4 ra Internet cho tài nguyên có điều kiện |
-| `rt-private-a` | `10.42.0.0/16` | `local` | Kết nối nội VPC theo routing |
-| `rt-private-a` | `0.0.0.0/0` | NAT Gateway (`nat-a`) | Initiated outbound IPv4 qua NAT theo policy |
-| `rt-management-a` | `10.42.0.0/16` | `local` | Chỉ routing nội VPC trong bản lab tối thiểu |
+| `rt-public-a` | `10.42.0.0/16` | `local` | Intra-VPC connectivity per routing |
+| `rt-public-a` | `0.0.0.0/0` | Internet Gateway (`igw-lab`) | IPv4 route to Internet for conditional resources |
+| `rt-private-a` | `10.42.0.0/16` | `local` | Intra-VPC connectivity per routing |
+| `rt-private-a` | `0.0.0.0/0` | NAT Gateway (`nat-a`) | Initiated outbound IPv4 via NAT per policy |
+| `rt-management-a` | `10.42.0.0/16` | `local` | Intra-VPC routing only in minimal lab |
 
-Với quản trị qua VPN/ZTNA/tunnel/managed sessions, **phải bổ sung endpoint/route/identity được thiết kế rõ**; `rt-management-a` chỉ có route `local` **chưa đủ để một admin từ on-prem truy cập được**. Mô hình hiện tại cố ý để management **không có default Internet route**; khi cần update agent/OS, ưu tiên VPC endpoints/private package mirrors hoặc egress proxy kiểm soát.
+For administration over VPN/ZTNA/tunnel/managed sessions, **explicitly designed endpoints/routes/identities must be added**; `rt-management-a` having only `local` **is not enough for an on-prem admin to reach it**. The current model intentionally leaves management **without a default Internet route**; when agent/OS updates are needed, prefer VPC endpoints/private package mirrors or a controlled egress proxy.
 
-### 5.2. Internet Gateway không tương đương một rule ALLOW
+### 5.2. An Internet Gateway Is Not Equivalent to an ALLOW Rule
 
-Internet Gateway cung cấp đường giao tiếp giữa VPC và Internet. Một instance có route tới IGW **còn cần public IPv4/IPv6 address theo kiểu kết nối, gateway/security policies và network path hợp lệ**. Security group/NACL có thể chặn ngay cả khi route tồn tại.
+An Internet Gateway provides a communication path between the VPC and the Internet. An instance with a route to the IGW **still needs a public IPv4/IPv6 address as required by the connection type, gateway/security policies, and a valid network path**. Security groups/NACLs can still block traffic even when the route exists.
 
-Ngược lại, **VPC local route** cho phép tìm đường tới subnet khác ngay trong VPC; không có Internet Gateway cũng **không bảo đảm traffic ngang VPC đã bị chặn**.
+Conversely, the **VPC local route** allows routing to other subnets inside the VPC; having no Internet Gateway **does not guarantee cross-VPC traffic is blocked**.
 
-### 5.3. NAT Gateway cho outbound, không là kiểm soát danh tính
+### 5.3. NAT Gateway Is for Outbound, Not Identity Control
 
-Với NAT Gateway public của AWS ở public subnet, private workload dùng route `0.0.0.0/0 → NAT Gateway` để khởi tạo **outbound IPv4** ra Internet, với IGW phía public. NAT không cho một client Internet tùy ý tự mở kết nối mới tới private VM qua IP của NAT. Tuy vậy:
+With an AWS public NAT Gateway in the public subnet, private workloads use `0.0.0.0/0 → NAT Gateway` to initiate **outbound IPv4** to the Internet, with the IGW on the public side. NAT does not let an arbitrary Internet client initiate new inbound connections to private VMs via the NAT IP. Still:
 
-- NAT **không thay SG/firewall egress allowlist**.
-- NAT có thể trở thành chokepoint/cost/failure domain; dùng nhiều AZ cho production khi phù hợp.
-- Không xem NAT như TLS inspection: nó không biết HTTP URL, user identity hoặc ciphertext payload.
-- IPv6 có model khác: cân nhắc **egress-only Internet Gateway**, firewall hoặc IPv6 NAT/translation theo nhu cầu thật; không dùng route IPv4 NAT để suy IPv6 cũng bị giới hạn.
-- Traffic tới cloud private services có thể qua **VPC endpoints** mà không cần NAT; phải quản lý endpoint policy và route/security rules.
+- NAT **does not replace SG/firewall egress allowlists**.
+- NAT can become a chokepoint/cost/failure domain; use multiple AZs in production where appropriate.
+- Do not treat NAT as TLS inspection: it has no visibility into HTTP URLs, user identities, or ciphertext payloads.
+- IPv6 has a different model: evaluate **egress-only Internet Gateways**, firewalls, or IPv6 NAT/translation per real requirements; do not assume IPv4 NAT routes restrict IPv6.
+- Traffic to private cloud services can traverse **VPC endpoints** without NAT; manage endpoint policies and route/security rules.
 
-### 5.4. Tại sao route table không là policy chặn lateral?
+### 5.4. Why Route Tables Are Not a Policy Blocking Lateral Movement
 
-Trên AWS, mỗi VPC route table có một route `local` nội VPC (thông thường không xóa tùy ý như một ACL); mặc định các subnet trong cùng VPC có thể tìm đường tới nhau. **Đường mạng tồn tại không có nghĩa SG sẽ cho phép traffic**, nhưng việc gán management route table "chỉ local" vẫn cho phép tìm đường đến private/public subnet.
+On AWS, every VPC route table has an intra-VPC `local` route (typically not arbitrarily removable like an ACL); by default, subnets in the same VPC can route to each other. **An existing network path does not mean SGs will allow traffic**, yet assigning a "local-only" management route table still leaves a route to private/public subnets.
 
-Nếu yêu cầu bắt buộc chặn **mọi kết nối giữa một số trust zones**, áp các controls phù hợp:
+If it is mandatory to block **all connections between certain trust zones**, apply appropriate controls:
 
-1. **Security groups theo workload identity**: stateful firewall cho ENIs/resources được hỗ trợ, tốt cho allowlist nguồn/đích.
-2. **Network ACLs**: stateless ở subnet boundary, cần xem inbound và outbound kể cả ephemeral return ports; dùng như lớp bổ trợ khi cần.
-3. **Central inspection/firewall**: đưa flows qua appliance/managed firewall theo routing có kiểm chứng, tránh asymmetric path.
-4. **NetworkPolicy / service mesh AuthorizationPolicy** nếu workload Kubernetes, lưu ý semantics thực thi của CNI/mesh.
-5. **Tách VPC/VNet** đối với isolation boundary mạnh hơn, kết hợp route propagation/firewall và IAM.
+1. **Workload-identity security groups**: stateful firewalls on supported ENIs/resources, suited for source/destination allowlisting.
+2. **Network ACLs**: stateless at the subnet boundary, requiring review of both inbound and outbound including ephemeral return ports; use as a supplementary layer when needed.
+3. **Central inspection/firewall**: steer flows through an appliance/managed firewall via verified routing, avoiding asymmetric paths.
+4. **NetworkPolicy / service mesh AuthorizationPolicy** for Kubernetes workloads, noting CNI/mesh enforcement semantics.
+5. **Separate VPCs/VNets** for stronger isolation boundaries, combined with route propagation/firewalls and IAM.
 
-### 5.5. Route changes có thể làm mất kênh quản trị
+### 5.5. Route Changes Can Break Management Channels
 
-Không sửa default route trên máy điều khiển từ xa hoặc trên production firewall để thử nghiệm. Một thay đổi route có thể làm rớt **management session, DNS, telemetry hoặc access path**. Luôn có **out-of-band recovery**, approval, configuration snapshot, rollback owner và success/abort criteria trước cutover.
+Never modify default routes on a remote control host or production firewall to experiment. A route change can drop **management sessions, DNS, telemetry, or access paths**. Always have **out-of-band recovery**, approval, configuration snapshots, a rollback owner, and success/abort criteria before cutover.
 
-## 6. Chính sách firewall/security group theo zero trust
+## 6. Zero-Trust Firewall/Security Group Policies
 
-### 6.1. Phân biệt những lớp chính
+### 6.1. Distinguishing the Main Layers
 
-| Lớp | Phạm vi | Stateful? | Khi nào dùng |
+| Layer | Scope | Stateful? | When to Use |
 |---|---|---|---|
-| **Security group** trong AWS | ENI/resource được hỗ trợ | Có | Chính sách ingress/egress theo workload; source SG khi phù hợp |
-| **Network ACL** trong AWS | Subnet boundary | Không | Lớp kiểm soát bổ trợ theo IPv4/IPv6, ports, hướng |
-| **Host firewall** | Trên OS/VM | Tùy implementation | Defense-in-depth, giới hạn local services |
-| **Managed network firewall** | Đường mạng được route qua PEP | Phụ thuộc policy/engine | Egress/domain/IPS hoặc inspection tập trung |
-| **Application authorization** | User/service/action/resource | Không phải packet filter | Kiểm tra quyền nghiệp vụ sau kết nối |
+| **Security group** in AWS | Supported ENI/resource | Yes | Workload ingress/egress policy; source SG references where suitable |
+| **Network ACL** in AWS | Subnet boundary | No | Supplementary control layer by IPv4/IPv6, ports, direction |
+| **Host firewall** | On OS/VM | Implementation-dependent | Defense-in-depth, restricting local services |
+| **Managed network firewall** | Network paths routed via PEP | Policy/engine-dependent | Centralized egress/domain/IPS or inspection |
+| **Application authorization** | User/service/action/resource | Not a packet filter | Business permission checks after connection |
 
-Một rule của security group cho phép TCP/443 từ `0.0.0.0/0` **không có nghĩa** endpoint nhận Internet nếu subnet không có đường inbound/public address; ngược lại việc instance private có NAT không tạo inbound public listener.
+A security group rule allowing TCP/443 from `0.0.0.0/0` **does not mean** the endpoint accepts Internet traffic if the subnet lacks an inbound path/public address; conversely, giving a private instance NAT does not create a public inbound listener.
 
-### 6.2. Không tự động gán default allow giữa ba vùng
+### 6.2. Do Not Automatically Grant Default Allow Between the Three Zones
 
-**Nguyên tắc cần đạt** cho lab:
+**Target principles** for the lab:
 
-- Public frontend chỉ nhận TCP/443 từ nguồn đã được phép (có thể là Internet trong lab public demo).
-- Backend app chỉ nhận TCP/8443 từ **security group của frontend**.
-- Database (nếu tạo) chỉ nhận DB port từ **SG app**, không từ cả CIDR private.
-- Management zone không nhận public SSH/RDP; sử dụng quản trị có danh tính và audit.
-- Egress app không được tự mặc định `allow all` nếu tổ chức yêu cầu kiểm soát đích; phải thiết kế firewall/proxy/endpoint controls tương ứng.
+- Public frontend accepts only TCP/443 from permitted sources (can be Internet in a public lab demo).
+- Backend app accepts only TCP/8443 from the **frontend's security group**.
+- Database (if created) accepts only the DB port from the **app SG**, not from the entire private CIDR.
+- Management zone accepts no public SSH/RDP; uses identity-aware, audited administration.
+- App egress must not default to `allow all` if the organization requires destination control; design corresponding firewall/proxy/endpoint controls.
 
-**Default deny** phải được xem theo *thực tế rule set*, không chỉ tên tài nguyên. Trong AWS, SG mới có mặc định quản lý egress khác tùy cách tạo/IaC provider; cần **kiểm tra rules sau apply**, không dựa vào giả định.
+**Default deny** must be judged by the *actual effective ruleset*, not resource names. In AWS, new SGs have default egress behavior depending on creation method/IaC provider; **inspect rules after apply** rather than assuming.
 
-### 6.3. Quy tắc chặt cho SSH/RDP
+### 6.3. Strict Rules for SSH/RDP
 
-Không dùng:
+Do not use:
 
 ~~~text
 Management ingress:
@@ -263,41 +263,41 @@ Management ingress:
   TCP/3389 source ::/0
 ~~~
 
-Thay bằng **managed session agent qua private endpoints**, VPN/ZTNA private path có MFA, JIT access và approvals. Nếu buộc dùng bastion, đặt access source hẹp, logging, hardened host, session recording, patched OS và tách path để bastion không trở thành single point of lateral movement.
+Instead, use **managed session agents over private endpoints**, or private VPN/ZTNA paths with MFA, JIT access, and approvals. If a bastion is unavoidable, use narrow access sources, logging, a hardened host, session recording, a patched OS, and path separation so the bastion does not become a single point of lateral movement.
 
-### 6.4. IPv6 không phải bản sao tự động của IPv4
+### 6.4. IPv6 Is Not an Automatic Mirror of IPv4
 
-Một security group rule `0.0.0.0/0` chỉ áp cho IPv4, không tự mở hoặc chặn `::/0`. Khi được cấp IPv6 và có route `::/0 → IGW`, một máy có IPv6 globally routable có thể nhận đường inbound mà **không cần public IPv4/NAT**, tùy firewall và route. Thiết kế phải có **IPv6 policy parity**, cả client/flow/logging và identity attribution.
+A security group rule `0.0.0.0/0` applies only to IPv4 and does not automatically open or block `::/0`. When IPv6 is assigned with a `::/0 → IGW` route, a host with a globally routable IPv6 address can receive inbound paths **without needing public IPv4/NAT**, depending on firewall and routes. Design for **IPv6 policy parity**, including clients/flows/logging and identity attribution.
 
-## 7. Bản thực hành AWS Terraform: phạm vi và cấu trúc
+## 7. AWS Terraform Lab Implementation: Scope and Structure
 
-Ví dụ dưới đây dùng **AWS VPC** để minh họa cụ thể việc tạo ba subnet. Đây là **mã hướng dẫn**, không phải một stack đã được chạy và kiểm chứng với tài khoản, provider hoặc version hiện tại của người học. Khi chuyển sang Azure VNet/GCP VPC/on-prem VLAN, **khái niệm tương đồng nhưng semantics routing, public/private addressing, managed NAT, firewall và subnet scope khác nhau**; không sao chép trực tiếp resource names hoặc cấu hình.
+The example below uses **AWS VPC** to concretely illustrate creating the three subnets. This is **illustrative reference code**, not a stack that has been executed and verified against the learner's current account, provider, or version. When moving to Azure VNet/GCP VPC/on-prem VLANs, **concepts are analogous while routing, public/private addressing, managed NAT, firewall, and subnet scope semantics differ**; do not copy resource names or configs verbatim.
 
-### 7.1. Lab tạo và không tạo gì?
+### 7.1. What Does the Lab Create and Not Create?
 
-**Tạo nếu áp dụng có phê duyệt:**
+**Creates if applied with approval:**
 
-- Một VPC `10.42.0.0/16` trong một region.
-- Ba subnets `/24` ở cùng một Availability Zone; **management subnet không có public IP**.
-- Một Internet Gateway, một NAT Gateway public, một Elastic IP cho NAT.
-- Ba route tables và associations tương ứng.
-- Ba security groups `edge`, `app`, `management`, với rules minh họa tối thiểu.
+- One VPC `10.42.0.0/16` in one region.
+- Three `/24` subnets in the same Availability Zone; **the management subnet has no public IPs**.
+- One Internet Gateway, one public NAT Gateway, one Elastic IP for NAT.
+- Three route tables and corresponding associations.
+- Three security groups `edge`, `app`, `management`, with minimal illustrative rules.
 
-**Không tạo:**
+**Does not create:**
 
-- EC2 instance, database, application load balancer hay Kubernetes cluster.
-- SSH/RDP public listener; không tạo access keys hay public server.
-- VPN/ZTNA, SSM private endpoints, flow logs hoặc centralized firewall; phần này sẽ có **thiết kế và kiểm thử tiếp theo**, cần triển khai riêng khi có quyền.
+- EC2 instances, databases, application load balancers, or Kubernetes clusters.
+- Public SSH/RDP listeners; no access keys or public servers.
+- VPN/ZTNA, SSM private endpoints, flow logs, or centralized firewalls; those require **subsequent design and testing**, deployed separately when authorized.
 
-Do không tạo instances/ALB, **không thể thực hiện end-to-end TCP test chỉ bằng stack này**. Người học cần thêm *test workloads do lab owner cấp phép* để kiểm tra luồng ứng dụng, hoặc dùng **cloud-native reachability/config analysis**; không tuyên bố PASS cho các luồng chưa có endpoint.
+Because no instances/ALBs are created, **end-to-end TCP tests cannot be run with this stack alone**. Learners must add *test workloads authorized by the lab owner* to test application flows, or use **cloud-native reachability/config analysis**; do not claim PASS for flows lacking endpoints.
 
-### 7.2. Chi phí trước khi apply
+### 7.2. Costs Before Apply
 
-**NAT Gateway, Elastic IP/public IPv4, CloudWatch logs, interface endpoints hoặc traffic egress** có thể bị tính phí ngay cả khi lab không có VM. Giá tùy region, thời điểm và hợp đồng; phải kiểm tra pricing chính thức từ tài khoản trước khi tạo. Bản lab **một AZ** giúp minh họa với ít tài nguyên hơn, **không phải kiến trúc HA cho production**.
+**NAT Gateway, Elastic IP/public IPv4, CloudWatch logs, interface endpoints, or egress traffic** can incur charges even when the lab has no VMs. Pricing varies by region, time, and agreement; check official account pricing before creating resources. This **single-AZ** lab uses fewer resources for illustration and is **not an HA production architecture**.
 
-Nếu chỉ cần học CIDR/route tables và không cần kiểm tra outbound thực tế, có thể **bỏ NAT Gateway và private default route** trong bản lab đã được reviewer chỉnh sửa; lúc đó private subnet sẽ không có Internet default egress. Không dùng `terraform apply` chưa kiểm tra plan, cost và account identity.
+If you only need to study CIDRs/route tables and do not need to test live outbound connectivity, you may **omit the NAT Gateway and private default route** in a reviewer-modified lab; the private subnet will then have no default Internet egress. Never run `terraform apply` without reviewing the plan, cost, and account identity.
 
-### 7.3. Các giả định cấu hình
+### 7.3. Configuration Assumptions
 
 ~~~text
 Cloud:               AWS (illustrative, one AZ)
@@ -313,11 +313,11 @@ NAT:                 One public NAT Gateway (billable)
 Management routing:  Local VPC only, no Internet default route
 ~~~
 
-`map_public_ip_on_launch=false` đối với public subnet là lựa chọn **cố ý**: subnet được phân loại public dựa vào route table; instance muốn public IPv4 phải được cấu hình riêng có review, không được tự nhận public address chỉ vì đặt trong subnet.
+`map_public_ip_on_launch=false` on the public subnet is an **intentional** choice: a subnet is classified as public by its route table; an instance needing a public IPv4 must be explicitly configured and reviewed rather than automatically receiving a public address simply by being placed in the subnet.
 
-## 8. Terraform HCL — VPC, subnets và Internet Gateway
+## 8. Terraform HCL — VPC, Subnets, and Internet Gateway
 
-**Đoạn này chỉ là nội dung tài liệu**, không tạo file `main.tf` trong workspace hiện tại. Khi thực hành trên sandbox cá nhân được cấp quyền, có thể lưu nội dung vào một IaC project riêng do người quản lý lab tạo và kiểm tra. Không copy lệnh có credential vào tài liệu hoặc source control.
+**This section is documentation content only** and does not create a `main.tf` file in the current workspace. When practicing in an authorized personal sandbox, you can save the content into a separate IaC project created and verified by the lab administrator. Do not copy commands containing credentials into documentation or source control.
 
 ~~~hcl
 terraform {
@@ -392,15 +392,15 @@ resource "aws_internet_gateway" "lab" {
 }
 ~~~
 
-Các provider/resource arguments tương ứng với **AWS Terraform provider 5.x** trong ví dụ. Nếu môi trường chạy provider khác, cần xem documentation tương ứng, lockfile/module versions và thử `terraform validate` trong sandbox. Không xem văn bản minh họa là bảo đảm tương thích mọi version năm 2026.
+Provider/resource arguments correspond to **AWS Terraform provider 5.x** in the example. If your environment runs another provider version, consult the corresponding documentation, pin lockfile/module versions, and test `terraform validate` in the sandbox. Do not treat illustrative text as guaranteed compatible across every version in 2026.
 
-### 8.1. Vì sao DNS support được bật?
+### 8.1. Why Is DNS Support Enabled?
 
-VPC DNS resolver và private hostnames giúp quản lý service discovery; **DNS được bật không tự tạo private DNS endpoints** và không tự hạn chế truy vấn ra DNS ngoài. Với private subnet có yêu cầu không egress Internet, cần thiết kế private hosted zone, DNS forwarding và endpoint strategy; DNS traffic/metadata vẫn phải được bảo vệ theo quyền.
+VPC DNS resolvers and private hostnames help manage service discovery; **enabling DNS does not automatically create private DNS endpoints** and does not automatically restrict queries to external DNS. For private subnets requiring no Internet egress, design private hosted zones, DNS forwarding, and an endpoint strategy; DNS traffic/metadata must still be protected per permissions.
 
-### 8.2. Kiểm chứng CIDR sau plan
+### 8.2. Verifying CIDRs After Plan
 
-Trong plan, kiểm tra:
+In the plan, verify:
 
 ~~~text
 VPC: 10.42.0.0/16
@@ -411,11 +411,11 @@ All three: map_public_ip_on_launch = false
 No overlapping subnets and no unexpected IPv6 assignments
 ~~~
 
-Nếu region/account không có AZ khả dụng trong kết quả data source hoặc bị **organization SCP/quota** hạn chế, không bỏ quyền bảo mật để chạy cho được; dùng approved region/AZ do người sở hữu sandbox chỉ định.
+If the region/account has no available AZ in the data source output or is restricted by an **organization SCP/quota**, do not bypass security permissions to force it to run; use an approved region/AZ designated by the sandbox owner.
 
-## 9. Terraform HCL — NAT Gateway và các route tables
+## 9. Terraform HCL — NAT Gateway and Route Tables
 
-Tiếp nối những resources của phần trước trong cùng **một cấu hình lab**:
+Continuing the resources from the previous section within the same **single lab configuration**:
 
 ~~~hcl
 # A public IPv4 allocation and NAT Gateway can incur charges.
@@ -476,27 +476,27 @@ resource "aws_route_table_association" "management_a" {
 }
 ~~~
 
-### 9.1. Tại sao phải associate route table?
+### 9.1. Why Associate Route Tables Explicitly?
 
-Tạo `rt-private` nhưng không gắn vào private subnet khiến subnet **tiếp tục dùng main route table** của VPC. Nếu main route table sau này bị thay đổi vì service khác, traffic có thể đi đường không mong đợi. Đặt **explicit associations** và kiểm tra sau apply để không phụ thuộc implicit behavior.
+Creating `rt-private` without attaching it to the private subnet causes the subnet to **continue using the VPC main route table**. If the main route table is later altered for another service, traffic could follow an unexpected path. Use **explicit associations** and verify after apply so you do not rely on implicit behavior.
 
-### 9.2. Ý nghĩa đường `local` mà Terraform không liệt kê
+### 9.2. Meaning of the `local` Route Not Listed by Terraform
 
-AWS VPC tự có local route cho CIDR VPC; tạo `aws_route_table` không cần thêm `aws_route` trỏ `local` trong ví dụ. Người kiểm thử phải xem **effective route table trong control plane**, không chỉ đếm các `aws_route` khai báo trong HCL.
+AWS VPCs automatically include a local route for the VPC CIDR; creating `aws_route_table` does not require adding an `aws_route` pointing to `local` in the example. Testers must inspect the **effective route table in the control plane**, rather than merely counting `aws_route` blocks declared in HCL.
 
-### 9.3. Nếu bỏ NAT vì không cần Internet egress?
+### 9.3. What If NAT Is Removed Because Internet Egress Is Unneeded?
 
-Trong sandbox, có thể thiết kế phương án **không NAT**: không tạo EIP/NAT resource và không tạo `private_default_ipv4`. Lúc đó private subnet có route nội VPC, không có default route ra Internet. Bất kỳ instance trong private subnet muốn cập nhật qua public repositories **sẽ không có Internet egress theo thiết kế**; cần private mirrors/endpoints hay đường đã được phê duyệt.
+In the sandbox, you can design a **NAT-free** option: omit the EIP/NAT resources and `private_default_ipv4`. Then the private subnet has intra-VPC routing and no default Internet route. Any instance in the private subnet trying to update via public repositories **will have no Internet egress by design**; private mirrors/endpoints or an approved path will be needed.
 
-Không áp patch tự phát lên một state đã tạo NAT mà không kiểm tra tác động đến hệ thống dùng chung. Trong ví dụ này tất cả tài nguyên là **dedicated lab**.
+Do not patch a live state that already created NAT without checking impacts on shared systems. In this example, all resources belong to a **dedicated lab**.
 
-### 9.4. Không mặc định đường IPv6 theo IPv4
+### 9.4. Do Not Assume IPv6 Paths Mirror IPv4
 
-Không có `assign_generated_ipv6_cidr_block=true` trên VPC và không có IPv6 subnet assignment trong ví dụ. Khi mở IPv6 thật, cần thêm IPv6 CIDR/subnets, SG/NACL rules IPv6, route `::/0` theo đúng intended boundary, flow logs và DNS AAAA coverage. Đừng mô tả `NAT IPv4` là hàng rào chặn IPv6.
+There is no `assign_generated_ipv6_cidr_block=true` on the VPC and no IPv6 subnet assignment in the example. When enabling real IPv6, you must add IPv6 CIDRs/subnets, IPv6 SG/NACL rules, `::/0` routes matching intended boundaries, flow logs, and DNS AAAA coverage. Never describe `NAT IPv4` as a barrier blocking IPv6.
 
-## 10. Terraform HCL — security groups cho edge, app và management
+## 10. Terraform HCL — Security Groups for Edge, App, and Management
 
-Đây là phần bổ sung vào cùng Terraform root module phía trên. Nó **khai báo chính sách chờ được gắn vào workloads trong bài thực hành tiếp theo**. Một security group **không bảo vệ tài nguyên nào nếu chưa được attach**. Ví dụ chưa tạo EC2/ALB, vì vậy không được coi tạo security group xong là luồng đã được chặn thực tế.
+This section adds to the same Terraform root module above. It **declares policies waiting to be attached to workloads in subsequent exercises**. A security group **protects no resources until it is attached**. Because the example creates no EC2/ALB, creating security groups must not be treated as proof that flows are actually blocked.
 
 ~~~hcl
 resource "aws_security_group" "edge" {
@@ -584,100 +584,100 @@ output "lab_security_group_ids" {
 }
 ~~~
 
-### 10.1. Security groups có trạng thái
+### 10.1. Security Groups Are Stateful
 
-Với AWS Security Group, phản hồi cho luồng đã được SG cho phép thường được chấp nhận nhờ **connection tracking/stateful behavior**, không cần tự thêm một inbound rule cho mọi ephemeral client port. Nếu chèn **stateless NACL** ở subnet boundary, cách xử lý return traffic khác và cần xét cả hai hướng; không áp cùng giả định của SG cho NACL.
+With AWS Security Groups, return traffic for an SG-permitted flow is generally accepted via **connection tracking/stateful behavior**, without needing a manual inbound rule for every ephemeral client port. If you insert a **stateless NACL** at the subnet boundary, return-traffic handling differs and both directions must be evaluated; do not apply SG assumptions to NACLs.
 
-### 10.2. Không trộn hai mô hình quản lý SG rules trong Terraform
+### 10.2. Do Not Mix Two SG Rule Management Models in Terraform
 
-Đoạn code sử dụng các resource riêng `aws_vpc_security_group_ingress_rule` và `aws_vpc_security_group_egress_rule`. Không thêm cùng các rules như nested `ingress`/`egress` blocks trong `aws_security_group` ở một IaC module khác vì có thể tạo **drift/xung đột ownership**. Nếu dùng module khác, phải thống nhất một chiến lược quản lý và kiểm tra **effective rules** sau apply.
+The code uses standalone `aws_vpc_security_group_ingress_rule` and `aws_vpc_security_group_egress_rule` resources. Do not also define nested `ingress`/`egress` blocks inside `aws_security_group` in another IaC module, as this causes **drift/ownership conflicts**. If using another module, standardize on one management strategy and verify **effective rules** after apply.
 
-### 10.3. Default SG và default egress không phải mô hình bảo mật
+### 10.3. Default SG and Default Egress Are Not a Security Model
 
-AWS tạo một **default security group** cùng VPC, vốn có default behavior riêng. Các SG tùy chỉnh trong bài không được phép kế thừa rule chỉ vì tên giống vùng; instance nào gắn **default SG hoặc nhiều SG khác** có thể được ALLOW nhiều hơn ý định. Về logic, **effective permissions của nhiều SG được cộng hợp**: một SG hạn chế không phủ quyết một SG khác cho phép.
+AWS creates a **default security group** with each VPC, which has its own default behavior. Custom SGs in this lesson do not inherit rules merely from region-aligned names; any instance attached to the **default SG or multiple SGs** may get broader ALLOW permissions than intended. Logically, **effective permissions across multiple SGs are additive**: a restrictive SG does not veto another permissive SG.
 
-Trong nhiều cách tạo SG trên AWS, tồn tại egress allow-all ban đầu; Terraform AWS provider có cơ chế quản lý mặc định egress khi tạo custom SG, nhưng **không coi điều đó là chứng cứ** nếu chưa kiểm tra. Với `sg-management`, sau apply phải xem effective ingress/egress; nếu còn default allow-all do phương pháp tạo/drift, phải **điều chỉnh policy có chủ đích** trước khi attach management instances.
+In many ways of creating SGs on AWS, an initial allow-all egress rule exists; the Terraform AWS provider handles default egress differently when creating custom SGs, yet **never treat that as evidence** without checking. For `sg-management`, inspect effective ingress/egress after apply; if a default allow-all remains due to creation method or drift, **explicitly adjust the policy** before attaching management instances.
 
-### 10.4. Security group không là URL allowlist
+### 10.4. A Security Group Is Not a URL Allowlist
 
-Rule `app_outbound_https` cho `0.0.0.0/0:443` **vẫn cho phép app kết nối tới nhiều Internet destinations**, dù đi qua NAT. Nó giới hạn protocol/port, **không giới hạn domain, HTTP path hay chủ sở hữu đích**. Nếu một tổ chức bắt buộc egress allowlist, cần:
+The `app_outbound_https` rule allowing `0.0.0.0/0:443` **still lets the app connect to many Internet destinations** via NAT. It restricts protocol/port, **not domain, HTTP path, or destination owner**. If an organization mandates an egress allowlist, you need:
 
-- SG tới một **egress proxy/firewall** được kiểm soát, hoặc approved endpoint CIDRs khi khả thi.
-- Domain/URL-aware enforcement ở lớp phù hợp, xử lý DNS/DoH/QUIC policy.
-- Không bỏ qua private link/VPC endpoint policies, IAM và workloads tự tạo alternative route.
-- Logs từ firewall/proxy cộng với positive/negative tests để chứng minh egress control.
+- SG targeting a controlled **egress proxy/firewall**, or approved endpoint CIDRs when feasible.
+- Domain/URL-aware enforcement at the proper layer, handling DNS/DoH/QUIC policies.
+- Guarding against bypass via private links/VPC endpoint policies, IAM, and workloads creating alternate routes.
+- Firewall/proxy logs plus positive/negative tests to prove egress control.
 
-### 10.5. Management chưa hoạt động là trạng thái an toàn của blueprint
+### 10.5. Inactive Management Is the Safe State of the Blueprint
 
-Trong stack cơ sở, management subnet và SG **có thể nhận tài nguyên về sau**, nhưng chưa có administrative ingress hay outbound permissions cụ thể. Điều đó là chủ ý để tránh mở rộng quyền trước khi xây access design. Để sử dụng quản trị an toàn, cần **bổ sung managed sessions qua private endpoints, VPN/ZTNA hoặc private peering** với routing/identity/SG/endpoint policies được thiết kế và test riêng.
+In the base stack, the management subnet and SG **can host resources later**, yet currently have no administrative ingress or outbound permissions. This is intentional to avoid opening access before building the access design. For safe administration, you must **add managed sessions via private endpoints, VPN/ZTNA, or private peering** with separately designed and tested routing/identity/SG/endpoint policies.
 
-## 11. Cách kiểm tra Terraform trước khi cấp quyền triển khai
+## 11. How to Validate Terraform Before Granting Deployment Approval
 
-**Lệnh bên dưới chạy trong một thư mục lab IaC được người quản lý cấp**, không phải trong repository bài học. `terraform init` có thể tải provider modules vào filesystem; `plan` có thể gọi cloud API, đọc state và ghi plan nếu được yêu cầu. **Không tự chạy `apply` trên tài khoản không xác nhận danh tính/budget**.
+**The commands below run in a lab IaC directory provided by the administrator**, not inside the lesson repository. `terraform init` may download provider modules onto the filesystem; `plan` may call cloud APIs, read state, and write plan files if requested. **Never run `apply` on an account without confirmed identity/budget.**
 
 ~~~bash
-# 1. Xác nhận đúng cloud identity/region/account theo runbook nội bộ.
+# 1. Confirm exact cloud identity/region/account per internal runbook.
 aws sts get-caller-identity
 
-# 2. Tại root thư mục lab chỉ chứa cấu hình được phê duyệt:
+# 2. At the lab root directory containing only approved configuration:
 terraform init
 terraform fmt -check
 terraform validate
 terraform plan
 ~~~
 
-Nếu dùng remote Terraform state, xem trước **workspace/backend, state lock, IAM và encryption**. Terraform state có thể chứa resource identifiers và **secrets** của nhiều tài nguyên; không upload state/plan chứa dữ liệu nhạy cảm lên chat hoặc ticket công khai.
+If using remote Terraform state, first review **workspace/backend, state lock, IAM, and encryption**. Terraform state can contain resource identifiers and **secrets** for many resources; do not post state/plans containing sensitive data in public chats or tickets.
 
-### 11.1. Review plan như một thay đổi bảo mật
+### 11.1. Review the Plan Like a Security Change
 
-Kiểm tra:
+Check:
 
-| Hạng mục | Giá trị mong đợi |
+| Item | Expected Value |
 |---|---|
 | VPC CIDR | `10.42.0.0/16` |
 | Subnet CIDRs | `10.42.10.0/24`, `10.42.20.0/24`, `10.42.30.0/24` |
 | Public subnet route | `0.0.0.0/0` → Internet Gateway |
 | Private subnet route | `0.0.0.0/0` → NAT Gateway |
-| Management subnet route | Chỉ local trong blueprint |
-| EC2 public IP auto-assign | False cả ba subnet |
-| IPv6 | Chưa bật trong blueprint |
-| Public SSH/RDP | **Không có rule** |
-| Edge HTTPS | Có inbound TCP/443 IPv4 trong SG mẫu |
-| App ingress | TCP/8443 chỉ từ SG edge |
-| Management SG | Không khai báo ingress/egress; phải kiểm tra effective state |
-| Data workloads/ALB | Chưa được tạo |
-| Cost-bearing resources | NAT Gateway, public IPv4/EIP; ghi owner/cost approval |
+| Management subnet route | Local only in blueprint |
+| EC2 public IP auto-assign | False on all three subnets |
+| IPv6 | Not enabled in blueprint |
+| Public SSH/RDP | **No rules** |
+| Edge HTTPS | Inbound TCP/443 IPv4 in sample SG |
+| App ingress | TCP/8443 only from edge SG |
+| Management SG | No ingress/egress declared; must inspect effective state |
+| Data workloads/ALB | Not yet created |
+| Cost-bearing resources | NAT Gateway, public IPv4/EIP; record owner/cost approval |
 
-### 11.2. Sau approval mới tạo resources
+### 11.2. Only Create Resources After Approval
 
 ~~~bash
-# KHÔNG chạy trừ khi đã có explicit approval và đúng sandbox.
+# DO NOT run unless explicit approval and correct sandbox are confirmed.
 terraform apply
 
-# Chỉ đọc outputs/state của đúng Terraform workspace sau triển khai.
+# Read outputs/state only for the exact lab Terraform workspace after deployment.
 terraform output
 terraform show
 ~~~
 
-Đây là các lệnh minh họa cho người thực hành được cấp quyền. Chúng **không được chạy như một phần biên soạn bài**. Với production, cần workflow PR/review, signed artifacts khi áp dụng, policy-as-code scan, plan approval và state ownership.
+These are illustrative commands for authorized practitioners. They **are not executed as part of authoring this lesson**. Production requires PR/review workflows, signed artifacts where applicable, policy-as-code scans, plan approvals, and state ownership.
 
-### 11.3. Chặn lỗi "apply nhầm tài khoản"
+### 11.3. Preventing "Apply to the Wrong Account" Mistakes
 
-1. Kiểm tra `aws sts get-caller-identity`, profile, role và account ID dự kiến.
-2. Xác nhận region phù hợp, account quota/budget và workspace/backend.
-3. Chỉ định resource tags/naming tránh trùng.
-4. So `terraform plan` với **khung tài nguyên đã duyệt**; không chấp nhận xóa/thay các tài nguyên ngoài lab.
-5. Có reviewer và rollback owner, đặc biệt vì NAT/IGW/routing có thể tạo kết nối mới.
+1. Verify `aws sts get-caller-identity`, profile, role, and expected account ID.
+2. Confirm the right region, account quota/budget, and workspace/backend.
+3. Specify resource tags/naming to prevent collisions.
+4. Compare `terraform plan` against the **approved resource scope**; reject deleting/modifying non-lab resources.
+5. Have a reviewer and rollback owner, especially since NAT/IGW/routing can create new connectivity.
 
-Không lưu access key tĩnh trực tiếp vào HCL. Ưu tiên IAM roles/SSO sessions và credentials ngắn hạn theo chính sách.
+Do not store static access keys directly in HCL. Prefer IAM roles/SSO sessions and short-lived credentials per policy.
 
-## 12. Xem cấu hình AWS thực tế bằng thao tác chỉ đọc
+## 12. Inspecting Live AWS Configuration with Read-Only Operations
 
-Trong sandbox được phép và sau khi có tài nguyên, **không kết luận từ HCL mà không đối chiếu control plane**. Các lệnh ví dụ dưới đây chỉ đọc API, vẫn tạo audit/API activity và có thể chịu rate limits; không dùng để dò tìm tài khoản không thuộc quyền.
+In an authorized sandbox after resources exist, **never draw conclusions from HCL without checking the control plane**. The sample commands below only read APIs, still generate audit/API activity and may hit rate limits; do not use them to probe accounts you do not own.
 
 ~~~bash
-# Thay các ID bằng outputs từ Terraform của đúng sandbox.
-# Các lệnh không mở cổng, không thay route hoặc security group.
+# Replace IDs with Terraform outputs from the exact sandbox.
+# Commands do not open ports or change routes or security groups.
 aws ec2 describe-vpcs --vpc-ids vpc-EXAMPLE
 
 aws ec2 describe-subnets \
@@ -693,16 +693,16 @@ aws ec2 describe-nat-gateways \
   --filter Name=vpc-id,Values=vpc-EXAMPLE
 ~~~
 
-Chuỗi như `vpc-EXAMPLE` là **placeholder**, không phải resource ID hợp lệ. Điền ID từ **authorized outputs** rồi so:
+Strings like `vpc-EXAMPLE` are **placeholders**, not valid resource IDs. Fill in IDs from **authorized outputs** and compare:
 
 - Subnet `SubnetId`, `VpcId`, `CidrBlock`, `AvailabilityZone`, `MapPublicIpOnLaunch`.
-- Route tables `Routes`, `Associations`, route `local` và target type (`igw-...`, `nat-...`).
+- Route tables `Routes`, `Associations`, `local` route, and target types (`igw-...`, `nat-...`).
 - Security group `IpPermissions`, `IpPermissionsEgress`, source SG references, IPv4/IPv6 CIDRs.
-- NAT `State`, public subnet association và các public IP allocations.
+- NAT `State`, public subnet association, and public IP allocations.
 
-### 12.1. Đừng nhầm subnet route table với bảng chính
+### 12.1. Do Not Confuse a Subnet Route Table with the Main Table
 
-Nếu một subnet không có explicit association, nó **dùng main route table**. Trong bài, mỗi subnet phải gắn route table riêng như thiết kế. Lưu lại mapping:
+If a subnet has no explicit association, it **uses the main route table**. In this lab, each subnet must be attached to its dedicated route table as designed. Record the mapping:
 
 ~~~text
 subnet-public-a      -> rt-public-a
@@ -710,14 +710,14 @@ subnet-private-a     -> rt-private-a
 subnet-management-a  -> rt-management-a
 ~~~
 
-Việc gắn đúng route table là **bằng chứng cấu hình**, chưa là bằng chứng traffic thực tế. Để chứng minh security outcome cần reachability analysis hoặc kiểm thử ở endpoints khi chúng được triển khai.
+Having the right route table attached is **configuration evidence**, not live traffic evidence. Proving security outcomes requires reachability analysis or endpoint testing once endpoints are deployed.
 
-### 12.2. Các trường cần quan sát khi có drift
+### 12.2. Fields to Observe When Drift Occurs
 
-Một reviewer nên lưu:
+A reviewer should record:
 
 ~~~yaml
-# Evidence template, chưa thực hiện.
+# Evidence template, not yet executed.
 assessment_id: NETLAB-003
 time_utc: pending
 account_id_reference: approved-redacted-identifier
@@ -740,24 +740,24 @@ reviewer: pending
 result: INCONCLUSIVE_UNTIL_VERIFIED
 ~~~
 
-Không đưa account ID, public IP của hệ thống thật hoặc raw cloud credentials vào bài tập chung. Evidence thực cần lưu trong restricted repository.
+Do not put real account IDs, production public IPs, or raw cloud credentials into shared exercises. Real evidence must be stored in a restricted repository.
 
-## 13. Thiết kế đường quản trị: VPN/ZTNA hay managed sessions?
+## 13. Designing the Administrative Path: VPN/ZTNA or Managed Sessions?
 
-### 13.1. Điều kiện chọn giải pháp
+### 13.1. Criteria for Selecting a Solution
 
-Ta đã có management subnet **không public route**. Bây giờ phải chọn một đường **quản trị có xác thực**:
+We now have a management subnet **with no public route**. Next we must choose an **authenticated administrative path**:
 
-| Phương án | Điểm mạnh | Điều kiện phải kiểm |
+| Option | Strengths | Conditions to Verify |
 |---|---|---|
-| **Managed session agent qua private endpoints** | Không cần public SSH port hoặc inbound user-to-VM | Agent/OS hỗ trợ, IAM, session logs, private endpoint dependencies và endpoint SG |
-| **VPN / ZTNA vào private network** | Quản trị theo identity và private routes, có thể dùng nhiều tools | MFA/device posture, least privilege, route/DNS, ACL/SG và monitoring |
-| **Private bastion / jump host** | Phù hợp legacy SSH/RDP tools | Hardened bastion, approved source, PAM/JIT, session recording, patched OS |
-| **Out-of-band console** | Recovery khi network route/agent lỗi | Authorized emergency access, audit, dual control và break-glass policy |
+| **Managed session agent via private endpoints** | No public SSH port or user-to-VM inbound needed | Agent/OS support, IAM, session logs, private endpoint dependencies, and endpoint SG |
+| **VPN / ZTNA into private network** | Identity-based administration and private routes, supports many tools | MFA/device posture, least privilege, routes/DNS, ACL/SG, and monitoring |
+| **Private bastion / jump host** | Suits legacy SSH/RDP tools | Hardened bastion, approved sources, PAM/JIT, session recording, patched OS |
+| **Out-of-band console** | Recovery when network routes/agents fail | Authorized emergency access, audit, dual control, and break-glass policy |
 
-Trong AWS, một managed session service điển hình là **Systems Manager Session Manager** với agent, IAM role và private connectivity thích hợp. Với subnet **không có Internet default route**, thường cần VPC interface endpoints cho các dịch vụ liên quan theo region/agent/version (như `ssm`, `ssmmessages` và trong một số bối cảnh `ec2messages`), cùng đúng **private DNS, endpoint security group, IAM permissions, time sync và audit/logging**. Không giả định chỉ bật role là session thành công.
+In AWS, a typical managed session service is **Systems Manager Session Manager** with the appropriate agent, IAM role, and private connectivity. For a subnet **without a default Internet route**, VPC interface endpoints are typically needed for relevant services by region/agent/version (such as `ssm`, `ssmmessages`, and in some contexts `ec2messages`), along with proper **private DNS, endpoint security groups, IAM permissions, time sync, and audit/logging**. Do not assume enabling a role alone makes sessions work.
 
-### 13.2. Mô hình quản trị không cần public SSH
+### 13.2. Management Model Without Public SSH
 
 ~~~mermaid
 flowchart LR
@@ -777,67 +777,67 @@ flowchart LR
     AGENT -. "Activity telemetry where configured" .-> LOG
 ~~~
 
-Sơ đồ là logic. Với Systems Manager, luồng kết nối thực có **agent chủ động kết nối service endpoints**, không phải console tự mở một inbound TCP/22 tới private VM. Session recording/command audit coverage thay đổi theo loại session, nền tảng và cấu hình; phải kiểm chứng **loại dữ liệu nào được ghi**, không mặc định mọi port-forwarded session đều có nội dung được ghi đầy đủ.
+The diagram is logical. With Systems Manager, the actual flow has the **agent initiating outbound connections to service endpoints**, rather than the console opening inbound TCP/22 to a private VM. Session recording/command audit coverage varies by session type, platform, and configuration; verify **what data is actually recorded**, rather than assuming every port-forwarded session captures full command transcripts.
 
-### 13.3. Những điều phải chặn
+### 13.3. What Must Be Blocked
 
-- Internet tới management TCP/22/3389/HTTPS admin: **DENY**.
-- Public edge workload tới management SG: **DENY**, trừ dependency được thiết kế riêng.
-- User VPN/ZTNA không có role tới protected management: **DENY**.
-- Session token/credential bị revoke vẫn giữ access vượt policy: **FAIL**.
-- Management instance tùy ý truy cập mọi private service hoặc Internet: **DENY** nếu không có use case.
-- Privileged cloud API không MFA/approval/audit: không đạt policy.
+- Internet to management TCP/22/3389/admin HTTPS: **DENY**.
+- Public edge workload to management SG: **DENY**, unless an explicitly designed dependency exists.
+- VPN/ZTNA user without role to protected management: **DENY**.
+- Revoked session token/credential still retaining access beyond policy: **FAIL**.
+- Management instance arbitrarily accessing all private services or the Internet: **DENY** without a use case.
+- Privileged cloud API without MFA/approval/audit: non-compliant with policy.
 
-### 13.4. Break-glass không phải cửa hậu vĩnh viễn
+### 13.4. Break-Glass Is Not a Permanent Backdoor
 
-Break-glass account/console cần có **owner, thời hạn, strong auth, restricted scope, sealed credential procedure và post-use review**. Nếu đường khôi phục dùng public SSH mở `0.0.0.0/0` "cho tiện", nó tạo permanent attack surface trái với mục tiêu của lab.
+Break-glass accounts/consoles need an **owner, expiration, strong auth, restricted scope, sealed credential procedure, and post-use review**. If recovery relies on public SSH open to `0.0.0.0/0` "for convenience", it creates a permanent attack surface contradicting the lab's goal.
 
-## 14. DNS và private endpoints
+## 14. DNS and Private Endpoints
 
-### 14.1. Ba loại DNS flows
+### 14.1. Three Types of DNS Flows
 
-1. **Public DNS resolution:** user Internet tìm IP của public application hostname.
-2. **Private service discovery:** app/management giải private hostnames trong VPC/private zone.
-3. **Management service endpoint discovery:** agent tìm FQDN của service quản trị và đi qua approved private endpoints.
+1. **Public DNS resolution:** Internet users find the IP of the public application hostname.
+2. **Private service discovery:** app/management resolves private hostnames inside the VPC/private zone.
+3. **Management service endpoint discovery:** agents look up management service FQDNs and traverse approved private endpoints.
 
-Cần test DNS theo đúng **client/zone/resolver/network path**. Một hostname có thể trả A/AAAA khác nhau trong split-horizon DNS; không vì cùng tên mà suy cùng route hoặc cùng TLS termination.
+Test DNS per exact **client/zone/resolver/network path**. A hostname may return different A/AAAA records under split-horizon DNS; do not assume identical routes or TLS termination just because the name matches.
 
-### 14.2. DNS không bảo đảm egress policy
+### 14.2. DNS Does Not Guarantee Egress Policy
 
-Cho phép DNS resolver trong VPC không tự giới hạn app đến approved external domains. Ngược lại chặn UDP/53 **không đủ** kiểm soát DoH/DoT hoặc client đã có IP cache. Thiết kế egress nên phối hợp:
+Allowing the VPC DNS resolver does not automatically limit apps to approved external domains. Conversely, blocking UDP/53 **is not enough** to control DoH/DoT or clients with cached IPs. Egress design should combine:
 
-- Host/browser/device DNS configuration và managed resolver policy.
-- Route/NAT, proxy/firewall và SG/CNI policy.
-- DNS query logs theo quyền, bảo vệ thông tin cá nhân.
-- App dependency inventory và tests khi DNS resolver unavailable.
+- Host/browser/device DNS configuration and managed resolver policies.
+- Route/NAT, proxy/firewall, and SG/CNI policies.
+- Access-controlled DNS query logs protecting personal information.
+- App dependency inventory and tests when the DNS resolver is unavailable.
 
-### 14.3. Private cloud service access
+### 14.3. Private Cloud Service Access
 
-Khi management subnet cần truy cập object storage, artifact repository, managed session hoặc secret service, **VPC gateway/interface endpoints** có thể giảm nhu cầu default Internet route. Tuy nhiên:
+When the management subnet needs object storage, artifact repositories, managed sessions, or secret services, **VPC gateway/interface endpoints** can reduce the need for a default Internet route. However:
 
-- **Gateway endpoints** và **interface endpoints** có semantics khác nhau về route tables, DNS, security groups và endpoint policies.
-- Interface endpoints tạo ENIs/SG dependencies và có thể phát sinh chi phí.
-- Endpoint policy, IAM, resource policy, DNS và TLS certificate validation **đều cần đúng**, không phải endpoint tồn tại là an toàn.
-- Một số API hoặc third-party services không hỗ trợ private endpoint tại region/tenant; cần kiểm tra alternatives, không tự mở Internet egress.
+- **Gateway endpoints** and **interface endpoints** have different semantics regarding route tables, DNS, security groups, and endpoint policies.
+- Interface endpoints create ENI/SG dependencies and can incur cost.
+- Endpoint policy, IAM, resource policy, DNS, and TLS certificate validation **must all be correct**; an endpoint merely existing does not make it secure.
+- Some APIs or third-party services do not support private endpoints in a given region/tenant; evaluate alternatives instead of unilaterally opening Internet egress.
 
-### 14.4. DNS/endpoint test matrix
+### 14.4. DNS/Endpoint Test Matrix
 
-| Test | Kỳ vọng |
+| Test | Expected |
 |---|---|
-| Private workload resolve private application name | Đúng private target, không bị public DNS leakage |
-| Management agent resolve private service endpoint | Đúng endpoint/DNS policy trong sandbox |
-| Unapproved workload access management endpoint SG | DENY |
-| Interface endpoint reachability from authorized agent | ALLOW với TLS/identity correct |
-| DNS resolution absent/incorrect | Không tự fallback ra unapproved public Internet |
-| Cloud endpoint IAM role without permission | DENY dù TCP/TLS kết nối được |
+| Private workload resolves private application name | Exact private target, no public DNS leakage |
+| Management agent resolves private service endpoint | Matches endpoint/DNS policy in sandbox |
+| Unapproved workload accesses management endpoint SG | DENY |
+| Interface endpoint reachability from authorized agent | ALLOW with valid TLS/identity |
+| DNS resolution absent/incorrect | Does not silently fall back to unapproved public Internet |
+| Cloud endpoint IAM role without permission | DENY even if TCP/TLS connects |
 
-## 15. Một hay nhiều Availability Zones?
+## 15. One or Multiple Availability Zones?
 
-### 15.1. Vì sao blueprint dùng một AZ?
+### 15.1. Why Does the Blueprint Use One AZ?
 
-Một AZ đủ để mô tả CIDR, route table và SG trong lab, nhưng **không chịu lỗi vùng sẵn sàng (AZ outage)**. NAT Gateway trong một AZ cũng là dependency cho private egress; nếu AZ đó hoặc NAT lỗi, app ở AZ khác dùng cross-AZ NAT có thể mất kết nối hoặc tăng chi phí.
+One AZ suffices to illustrate CIDRs, route tables, and SGs in a lab, yet **does not survive an Availability Zone outage**. A NAT Gateway in one AZ is also a single dependency for private egress; if that AZ or NAT fails, apps in another AZ using cross-AZ NAT can lose connectivity or incur extra cost.
 
-### 15.2. Mở rộng thiết kế production
+### 15.2. Scaling to a Production Design
 
 ~~~text
 VPC 10.42.0.0/16
@@ -854,68 +854,68 @@ Private-B route 0/0 -> NAT-B
 Management-A/B: local/private endpoints/approved connectivity only
 ~~~
 
-Đây là **pattern xem xét**, không phải bảo đảm HA tự động. Application còn cần multi-AZ deployment, health checks, DB replication, IAM availability, route failover, DNS behavior và DR testing.
+This is a **pattern to consider**, not automatic HA assurance. Applications also need multi-AZ deployment, health checks, DB replication, IAM availability, route failover, DNS behavior, and DR testing.
 
-### 15.3. Các lỗi khi mở rộng
+### 15.3. Mistakes When Scaling Out
 
-- Quên route association của subnet mới, rơi vào VPC main route table.
-- Private subnet AZ B vẫn đi qua NAT AZ A, tạo single-AZ egress dependency.
-- Quota ENI/IP cạn khi autoscaling, NAT/endpoint thêm địa chỉ.
-- SG của workload B không theo đúng source identity hoặc IPv6 policy.
-- Monitoring chỉ kiểm một AZ/route nên bỏ sót lỗi certificate/flow ở AZ còn lại.
-- Flow logs không đủ để phân biệt source subnet/AZ, làm điều tra khó.
+- Forgetting the route association for a new subnet, falling back to the VPC main route table.
+- Private subnet AZ B still routes through NAT AZ A, creating a single-AZ egress dependency.
+- ENI/IP quotas exhausted as autoscaling, NAT, and endpoints consume addresses.
+- Workload B's SG fails to track exact source identity or IPv6 policy.
+- Monitoring only checks one AZ/route and misses certificate/flow failures in the other AZ.
+- Flow logs lack granularity to distinguish source subnet/AZ, complicating investigations.
 
-### 15.4. Không nhầm multi-AZ với multi-region
+### 15.4. Do Not Confuse Multi-AZ with Multi-Region
 
-AZ resilience chủ yếu xử lý các sự cố trong một region. Multi-region thường yêu cầu **routing/DNS failover, data consistency, application state replication, PKI/trust, logging và data residency**; cost và blast radius lớn hơn. Chọn dựa **RTO/RPO và risk appetite**, không mặc định mọi lab phải multi-region.
+AZ resilience primarily handles failures within one region. Multi-region typically requires **routing/DNS failover, data consistency, application state replication, PKI/trust, logging, and data residency**; cost and blast radius are higher. Decide based on **RTO/RPO and risk appetite**, rather than assuming every lab must be multi-region.
 
-## 16. Hai mức kiểm thử: cấu hình tĩnh và kết nối thực
+## 16. Two Levels of Testing: Static Configuration and Live Connectivity
 
-Để tránh kết luận sai, chia verification làm **Level A: configuration verification** và **Level B: traffic/effective enforcement verification**.
+To avoid false conclusions, divide verification into **Level A: configuration verification** and **Level B: traffic/effective enforcement verification**.
 
-### 16.1. Level A — chưa cần tạo máy
+### 16.1. Level A — Before Creating Hosts
 
-Sau khi có VPC/subnets/route tables/SG, có thể:
+Once VPC/subnets/route tables/SGs exist, you can:
 
-- So `aws ec2 describe-*` với expected IaC state.
-- Kiểm tra CIDR overlap, AZ, IP allocation, route associations.
-- Chứng minh public route target là IGW, private route là NAT, management **không có default route**.
-- Phân tích security group rules, source-SG references, IPv4/IPv6 CIDRs.
-- Xác định có public IP–ENI–LB bị tạo ngoài scope hay không.
-- Dùng cloud **reachability/configuration analysis** nếu service hỗ trợ và đã chọn đúng source/destination model.
+- Compare `aws ec2 describe-*` against expected IaC state.
+- Verify CIDR non-overlap, AZ, IP allocation, and route associations.
+- Prove public route target is IGW, private route is NAT, and management **has no default route**.
+- Analyze security group rules, source-SG references, and IPv4/IPv6 CIDRs.
+- Check whether any out-of-scope public IP–ENI–LB was created.
+- Use cloud **reachability/configuration analysis** if supported by the service and configured with the right source/destination model.
 
-**Điểm giới hạn:** trong blueprint, SG edge/app chưa attach vào workload, không có listener nào hoạt động. Static validation có thể xác nhận **policy intent**; nó không chứng minh một request HTTPS 200, quản trị thành công hoặc Internet bị chặn tại runtime.
+**Limitation:** in the blueprint, edge/app SGs are not yet attached to workloads, and no listeners are running. Static validation confirms **policy intent**; it does not prove an HTTPS 200 request, working administration, or Internet blocking at runtime.
 
-### 16.2. Level B — cần endpoints được phép
+### 16.2. Level B — Requires Authorized Endpoints
 
-Chỉ sau khi owner phê duyệt, thêm:
+Only after owner approval, add:
 
-1. Một **managed load balancer hoặc test service** trên đường public, với SG `edge`.
-2. Một **private app test endpoint** với SG `app`, listener TCP/8443 và TLS certificate do lab sở hữu.
-3. Một **management test endpoint** được kết nối qua managed session/private endpoints hoặc VPN/ZTNA, với SG phù hợp được kiểm tra.
-4. Có thể thêm DB giả lập **không chứa dữ liệu thật**, protected bằng SG riêng nếu test thêm luồng.
-5. Một **client được phê duyệt** ở Internet và một client bên trong trust zone khác để chạy negative tests, không dùng port scan toàn mạng.
+1. A **managed load balancer or test service** on the public path, with the `edge` SG.
+2. A **private app test endpoint** with the `app` SG, TCP/8443 listener, and lab-owned TLS certificate.
+3. A **management test endpoint** connected via managed sessions/private endpoints or VPN/ZTNA, with an inspected appropriate SG.
+4. Optionally a mock DB **containing no real data**, protected by its own SG if testing additional flows.
+5. An **approved client** on the Internet and one inside another trust zone to run negative tests, without VPC-wide port scanning.
 
-Thử lần lượt từng đường, giới hạn số requests. Nếu chưa tạo endpoints, ghi kết quả `NOT_RUN`, không ghi `PASS`.
+Test one path at a time with bounded request counts. If endpoints have not been created, record `NOT_RUN`, never `PASS`.
 
-### 16.3. Kiểm thử bị chặn ở lớp nào?
+### 16.3. At Which Layer Was the Test Blocked?
 
-| Lớp từ chối | Dấu hiệu | Cách diễn giải |
+| Denial Layer | Symptom | Interpretation |
 |---|---|---|
-| DNS | Tên không phân giải hoặc trả IP khác | Chưa thể khẳng định SG/firewall deny |
-| Routing | Không có route/target không khả dụng | Có thể traffic chưa đến PEP |
-| Network SG/NACL/firewall | Logs/reachability cho thấy deny tại intended boundary | Bằng chứng mạnh hơn timeout đơn lẻ |
-| TLS | Certificate/handshake failure | TCP có thể đã thông, nhưng identity/encryption fail |
-| Application | HTTP 401/403 hoặc app-specific denial | Network đã đến endpoint, authorization từ chối |
-| Service unhealthy | TCP refused, timeout, HTTP 503 | Không tự tính là negative policy test PASS |
+| DNS | Name does not resolve or returns wrong IP | Cannot yet claim SG/firewall deny |
+| Routing | No route / target unreachable | Traffic may not have reached the PEP |
+| Network SG/NACL/firewall | Logs/reachability show deny at intended boundary | Stronger evidence than a standalone timeout |
+| TLS | Certificate/handshake failure | TCP may have succeeded, while identity/encryption failed |
+| Application | HTTP 401/403 or app-specific denial | Network reached endpoint; authorization rejected it |
+| Service unhealthy | TCP refused, timeout, HTTP 503 | Do not automatically count as negative policy test PASS |
 
-**Một kết nối timeout không chứng minh firewall hoạt động đúng** nếu server đã tắt trước khi test. Phải có **positive control** tới cùng healthy destination từ nguồn được phép và evidence từ đúng policy boundary.
+**A connection timeout does not prove the firewall works** if the server was stopped before testing. You need a **positive control** to the same healthy destination from an authorized source and evidence from the exact policy boundary.
 
-## 17. Bộ lệnh kiểm tra được giới hạn trong lab
+## 17. Lab-Bounded Verification Commands
 
-Các lệnh sau **chỉ dùng với endpoints và routes thuộc quyền quản lý**, từ **máy test đã được phê duyệt**, không thử toàn bộ dải CIDR và không sinh traffic làm gián đoạn hệ thống.
+The following commands are **only for endpoints and routes you manage**, run from an **approved test machine**, without probing entire CIDR ranges or generating disruptive traffic.
 
-### 17.1. Xem địa chỉ, interface và route trên Linux client
+### 17.1. Inspect Addresses, Interfaces, and Routes on a Linux Client
 
 ~~~bash
 # Read-only observation on a managed lab Linux client.
@@ -928,9 +928,9 @@ ip rule show
 ip route get 10.42.20.10
 ~~~
 
-`ip route get` trả lời kernel của **client hiện tại sẽ chọn route nào** tại thời điểm query; không chứng minh firewall cho phép hoặc destination thực sự nhận packet. Với VPC cloud, network route nằm ngoài OS/instance cũng ảnh hưởng đường đi.
+`ip route get` answers **which route the current client's kernel selects** at query time; it does not prove the firewall permits it or that the destination actually receives packets. In cloud VPCs, network routes outside the OS/instance also affect paths.
 
-### 17.2. Truy vấn private DNS theo phạm vi
+### 17.2. Query Scoped Private DNS
 
 ~~~bash
 # Use only authorized lab FQDN.
@@ -938,9 +938,9 @@ dig +time=2 +tries=1 app.lab.example.test A
 dig +time=2 +tries=1 app.lab.example.test AAAA
 ~~~
 
-Kết quả cần ghi resolver/address family, timestamp, TTL và câu trả lời. Việc nhận A record `10.42.20.10` không chứng minh có host tại IP đó. **Không chọn IP mẫu rồi coi là thật** trước khi inventory hoặc lab owner cấp.
+Record resolver/address family, timestamp, TTL, and answer. Receiving an A record `10.42.20.10` does not prove a host exists at that IP. **Do not pick a sample IP and treat it as real** until the inventory or lab owner provisions it.
 
-### 17.3. Một HTTPS request có verify TLS
+### 17.3. One HTTPS Request with TLS Verification
 
 ~~~bash
 # One bounded request to an authorized lab endpoint, not production.
@@ -951,41 +951,41 @@ curl --silent --show-error \
   https://app.lab.example.test/health
 ~~~
 
-Không thêm `-k`/`--insecure` để kết quả giả thành công. Khi private app chỉ listen TCP/8443, URL phải dùng `:8443` và FQDN/certificate hợp lệ **nếu lab thật thiết kế như vậy**. Một HTTPS response `200` từ test client đúng chưa xác minh người dùng không được phép bị deny; đó là phép thử riêng.
+Do not add `-k`/`--insecure` to fake a passing result. When the private app listens only on TCP/8443, the URL must use `:8443` and a valid FQDN/certificate **if the real lab is designed that way**. An HTTPS `200` from a legitimate test client does not yet verify unauthorized users are denied; that is a separate test.
 
-### 17.4. Kiểm tra một TCP port đã được phép thử
+### 17.4. Check One Approved TCP Port
 
 ~~~bash
 # Explicit host/port only. Never replace with a subnet-wide scan.
 nc -z -v -w 3 app.lab.example.test 8443
 ~~~
 
-`nc` có biến thể CLI giữa các OS; phiên bản GNU/OpenBSD/BusyBox có thể khác syntax. TCP port test **không kiểm TLS, app auth hoặc identity**. Nếu bị firewall drop có thể timeout; nếu port không có process nghe có thể `connection refused`, không nên đánh đồng.
+`nc` CLI flags vary across OSes; GNU/OpenBSD/BusyBox variants differ in syntax. A TCP port test **does not verify TLS, app auth, or identity**. A firewall drop may time out; a port with no listening process may return `connection refused`, which must not be conflated.
 
-### 17.5. Kiểm tra app không trực tiếp dùng Internet
+### 17.5. Verify the App Is Not Directly Internet-Facing
 
-Nếu một private test endpoint **không có public IP** và VPC route chỉ NAT outbound, từ external client không thể thực hiện direct inbound qua NAT theo cơ chế thông thường. Nhưng để chứng minh:
+If a private test endpoint **has no public IP** and the VPC route uses NAT outbound only, external clients cannot make direct inbound connections through NAT under normal behavior. Still, to prove it:
 
-- So metadata ENI/instance, public IPv4/IPv6 assignment và route.
-- Kiểm tra không có **public LB, port forwarding, proxy hoặc alternate route** gắn vào instance.
-- Test từ external source chỉ với **đích được phép**, không dò trùng IP của người khác.
-- Xem security group rules và flow logs để phân biệt deny với host không tồn tại.
+- Inspect ENI/instance metadata, public IPv4/IPv6 assignments, and routes.
+- Verify no **public LB, port forwarding, proxy, or alternate route** is attached to the instance.
+- Test from an external source against only **authorized targets**, never probing someone else's IP.
+- Review security group rules and flow logs to distinguish deny from a non-existent host.
 
-**NAT EIP không phải địa chỉ SSH vào mọi private VM.** Không dùng IP NAT như một địa chỉ public đại diện cho từng instance.
+**The NAT EIP is not an SSH address for every private VM.** Never treat the NAT IP as a public proxy address for individual instances.
 
-## 18. Reachability Analyzer và tính giới hạn của phân tích tĩnh
+## 18. Reachability Analyzer and Limits of Static Analysis
 
-Nhiều cloud cung cấp công cụ phân tích đường đi (chẳng hạn network reachability analyzer) dựa vào route tables, security groups, NACLs, gateways và một số mô hình kết nối. Chúng có giá trị tìm **misconfiguration** trước khi tạo tải thật, nhưng thường:
+Many clouds provide path-analysis tools (such as network reachability analyzers) based on route tables, security groups, NACLs, gateways, and connectivity models. They are valuable for catching **misconfigurations** before generating live load, yet they typically:
 
-- Mô hình hóa **một phần đường network/control** chứ không thay app response.
-- Không chứng minh HTTP handler, database authentication hoặc TLS SAN đúng.
-- Có thể không hỗ trợ mọi resource, overlay, appliance, service mesh hoặc trạng thái động.
-- Có thể cần **source/destination ENI/resource cụ thể**; blueprint không có VM chưa chắc cung cấp đủ điểm đầu-cuối để phân tích.
-- Kết quả phụ thuộc quyền API, topology snapshot và tool version.
+- Model **part of the network/control path** rather than replacing app responses.
+- Do not prove HTTP handlers, database authentication, or TLS SANs are right.
+- May not support all resources, overlays, appliances, service meshes, or dynamic state.
+- May require **specific source/destination ENIs/resources**; a VM-less blueprint may lack endpoints for full path analysis.
+- Depend on API permissions, topology snapshots, and tool versions.
 
-Sử dụng mô hình **configuration audit → reachability analysis → bounded runtime test → application/identity verification** thay vì chỉ dựa một màn hình xanh.
+Use the progression **configuration audit → reachability analysis → bounded runtime test → application/identity verification** instead of trusting a single green screen.
 
-### 18.1. Đường ALLOW mẫu
+### 18.1. Sample ALLOW Path
 
 ~~~text
 Source:  approved public HTTPS client
@@ -1000,7 +1000,7 @@ Evidence:
   app access log / request ID
 ~~~
 
-### 18.2. Đường DENY mẫu
+### 18.2. Sample DENY Path
 
 ~~~text
 Source:  unapproved workload in public zone
@@ -1016,21 +1016,21 @@ Evidence:
   independently verified source/target and UTC time
 ~~~
 
-Vì blueprint chưa có management listener, ví dụ là **test specification**, không phải hành động đã thực hiện.
+Because the blueprint has no management listener yet, this example is a **test specification**, not an executed action.
 
-## 19. VPC Flow Logs và giám sát sự phân đoạn
+## 19. VPC Flow Logs and Monitoring Segmentation
 
-### 19.1. Nên quan sát gì?
+### 19.1. What Should Be Observed?
 
-Một kiến trúc bảo mật mạng cần ít nhất ba nhóm telemetry:
+A network security architecture needs at least three telemetry groups:
 
-1. **Control-plane audit:** ai tạo/sửa subnet, route, IGW/NAT, SG/NACL và IAM policies; config revision/change ID.
-2. **Data-plane visibility:** flow records theo ENI/subnet/VPC scope, addresses/ports/protocol, bytes/packets, action (`ACCEPT`/`REJECT`) theo semantics của nguồn.
+1. **Control-plane audit:** who created/modified subnets, routes, IGW/NAT, SG/NACLs, and IAM policies; config revision/change ID.
+2. **Data-plane visibility:** flow records at ENI/subnet/VPC scope, addresses/ports/protocols, bytes/packets, action (`ACCEPT`/`REJECT`) per the source's semantics.
 3. **Application/identity telemetry:** reverse proxy/access logs, EDR process/socket, Session Manager/ZTNA auth events, TLS/application request IDs.
 
-VPC Flow Logs không phải PCAP; chúng **không cung cấp toàn bộ packet payload hoặc HTTP URL**, và fields/aggregation/sampling/record completeness phụ thuộc cấu hình/platform.
+VPC Flow Logs are not PCAPs; they **do not provide full packet payloads or HTTP URLs**, and fields/aggregation/sampling/record completeness depend on configuration/platform.
 
-### 19.2. Quan sát từ nhiều phía
+### 19.2. Multi-Vantage Observation
 
 ~~~mermaid
 flowchart LR
@@ -1044,19 +1044,19 @@ flowchart LR
     LOG --> SOC["Lab reviewer / SOC"]
 ~~~
 
-Nên gắn asset identity/ENI/Pod UID với IP theo **event time**, không dùng IP hiện tại để quy kết quá khứ. Với NAT, source IP/port trước và sau NAT có thể cần log bổ sung để nhận dạng workload nguồn.
+Correlate asset identity/ENI/Pod UID with IP by **event time**, rather than using current IPs to attribute past events. With NAT, pre-NAT and post-NAT source IPs/ports may require additional logs to identify the source workload.
 
-### 19.3. Những điều Flow Logs không nói chắc được
+### 19.3. What Flow Logs Cannot Conclusively Tell You
 
-- `ACCEPT` ở một lớp mạng **không chứng minh** ứng dụng đã xử lý HTTP thành công.
-- `REJECT` không nhất thiết do **SG bạn đang kiểm**; có thể từ NACL hoặc lớp khác.
-- Không có flow record **không chứng minh không có traffic**, nếu pipeline bị tắt, sampling/aggregation hoặc dữ liệu chưa ingest.
-- Một flow có bytes outbound không chứng minh **exfiltration dữ liệu cụ thể** nếu payload được TLS mã hóa.
-- Traffic đi qua service-specific networking hoặc resolver nội VPC có thể có observability đặc thù.
+- `ACCEPT` at one network layer **does not prove** the application returned HTTP success.
+- `REJECT` does not necessarily come from the **SG you are checking**; it could be from a NACL or another layer.
+- Absence of flow records **does not prove absence of traffic**, if the pipeline is off, sampling/aggregation drops records, or data is not yet ingested.
+- A flow with outbound bytes does not prove **specific data exfiltration** if the payload is TLS-encrypted.
+- Traffic traversing service-specific networking or the VPC-internal resolver may have distinct observability behavior.
 
-### 19.4. No-data là trạng thái riêng
+### 19.4. No-Data Is a Distinct State
 
-Giám sát nên có các trạng thái:
+Monitoring should recognize these states:
 
 ~~~text
 HEALTHY:      expected probes and logs arrive, tests meet policy
@@ -1065,17 +1065,17 @@ DEGRADED:     logs delayed, sampling/packet loss, or partial path coverage
 UNKNOWN:      no telemetry or tester cannot reach a valid observation point
 ~~~
 
-Không hiển thị **0 deny events = an toàn** nếu flow logging đã dừng hoặc không có nguồn test. Đánh giá independent **heartbeat/last-ingested-time, permission, storage quota và alert delivery**.
+Never treat **0 deny events = secure** if flow logging stopped or no test source ran. Independently monitor **heartbeat/last-ingested-time, permissions, storage quotas, and alert delivery**.
 
-### 19.5. Privacy, retention và chi phí
+### 19.5. Privacy, Retention, and Cost
 
-Flow logs, DNS logs và management session records có thể tiết lộ user identity/IP, thời gian kết nối hoặc hostname nội bộ. Giới hạn **log scope, retention, reader roles, encryption và export** theo quy định. Logging có thể phát sinh đáng kể **storage/ingest/egress cost**; tính trước khi bật toàn VPC với retention dài.
+Flow logs, DNS logs, and management session records can expose user identities/IPs, connection times, or internal hostnames. Restrict **log scope, retention, reader roles, encryption, and export** per policy. Logging can incur significant **storage/ingest/egress costs**; estimate before enabling VPC-wide with long retention.
 
-## 20. NACL, stateless filtering và return traffic
+## 20. NACLs, Stateless Filtering, and Return Traffic
 
-### 20.1. Security group và NACL khác nhau
+### 20.1. Security Groups and NACLs Differ
 
-Với AWS, **security groups stateful** kiểm soát kết nối của ENI/resource được hỗ trợ. **Network ACLs stateless** được áp ở subnet boundary và kiểm tra từng hướng; rule numbers/priorities/allow–deny semantics khác SG.
+In AWS, **stateful security groups** control connections for supported ENIs/resources. **Stateless Network ACLs** apply at the subnet boundary and evaluate each direction independently; rule numbers/priorities/allow–deny semantics differ from SGs.
 
 ~~~text
 Client (TCP source port 51000) -> App (TCP 8443)
@@ -1089,40 +1089,40 @@ Return packet:
   Dest   10.42.10.10:51000
 ~~~
 
-Nếu NACL cho forward TCP/8443 nhưng không cho phép return traffic đến **ephemeral client port**, TCP handshake có thể thất bại. Không copy một SG rule sang NACL rồi kỳ vọng behavior tương đồng.
+If a NACL allows forward TCP/8443 but omits return traffic to **ephemeral client ports**, the TCP handshake will fail. Do not copy an SG rule into a NACL expecting identical behavior.
 
-### 20.2. Khi nào bổ sung NACL?
+### 20.2. When to Add NACLs?
 
-NACL có thể hữu ích như một lớp **subnet-wide guardrail**, ví dụ deny nguồn/đích ngoài zone hoặc chặn một số protocols rõ ràng. Nhưng cần tránh:
+NACLs can serve as a **subnet-wide guardrail**, such as denying out-of-zone sources/destinations or blocking explicit protocols. However, avoid:
 
-- Rule quá rộng chặn DNS, health checks hoặc return traffic.
-- Rule priorities xung đột, log/trace khó hiểu.
-- Chỉ kiểm IPv4 mà quên IPv6.
-- Tự coi NACL bảo vệ traffic intra-subnet giống traffic qua subnet boundary.
-- Đánh đồng `ACCEPT` tại một point với end-to-end success.
+- Overly broad rules breaking DNS, health checks, or return traffic.
+- Conflicting rule priorities making logs/traces hard to follow.
+- Checking only IPv4 while forgetting IPv6.
+- Assuming NACLs protect intra-subnet traffic the same way as cross-subnet traffic.
+- Equating `ACCEPT` at one point with end-to-end success.
 
-**Bản lab tối thiểu không tạo custom NACL** để tránh phát sinh cấu hình stateless dễ sai trong bước đầu. Nếu yêu cầu NACL deny layer, thêm như một **bài mở rộng có bảng return ports và negative tests rõ**; kiểm tra default NACL/effective subnet association thực tế.
+**The minimal lab omits custom NACLs** to avoid error-prone stateless rules at the start. If a NACL deny layer is required, add it as an **extension exercise with an explicit return-port table and negative tests**; inspect the actual default NACL/effective subnet associations.
 
-### 20.3. Anti-pattern: dùng NACL làm quản lý danh tính
+### 20.3. Anti-Pattern: Using NACLs as Identity Management
 
-NACL xử lý CIDR/protocol/ports, **không hiểu user, IAM role, mTLS workload identity hoặc business authorization**. Với quyền quản trị, phải kết hợp **IAM, SSO/MFA, PAM/session recording, SG/host firewall**. Một subnet management không trở nên zero-trust chỉ vì NACL chặn toàn Internet.
+NACLs process CIDRs/protocols/ports and **do not understand users, IAM roles, mTLS workload identity, or business authorization**. For administrative privileges, combine **IAM, SSO/MFA, PAM/session recording, and SGs/host firewalls**. A management subnet does not become zero-trust merely because a NACL blocks the entire Internet.
 
-## 21. IPv6: thiết kế riêng trước khi enable
+## 21. IPv6: Design Independently Before Enabling
 
-### 21.1. Vì sao IPv6 cần một quyết định độc lập?
+### 21.1. Why Does IPv6 Require an Independent Decision?
 
-Trong AWS, một instance có thể dùng địa chỉ IPv6 globally routable khi subnet/VPC có IPv6 allocation và route phù hợp, **không cần NAT IPv4**. Nếu tổ chức tạo policy chỉ cho `0.0.0.0/0`, traffic IPv6 có thể đi theo rules khác hoặc không được giám sát đầy đủ.
+In AWS, an instance can receive a globally routable IPv6 address when the VPC/subnet has an IPv6 allocation and corresponding route, **without needing IPv4 NAT**. If an organization writes policies only for `0.0.0.0/0`, IPv6 traffic may follow different rules or go unmonitored.
 
-Để mở dual-stack:
+To enable dual-stack safely:
 
-1. Chọn VPC/subnet IPv6 CIDR allocation được cloud hỗ trợ.
-2. Xác định public IPv6 ingress (nếu thực sự cần) qua IGW và SG/NACL IPv6.
-3. Với private IPv6 egress, xem **egress-only Internet Gateway** hoặc egress firewall theo architecture.
-4. Management IPv6 không có public inbound; kiểm tra đúng private access path.
-5. Kiểm tra AAAA records, resolver, TLS SAN/reference names, flow logs và endpoint agents.
-6. Test IPv4/IPv6 positive và negative flows riêng.
+1. Choose cloud-supported VPC/subnet IPv6 CIDR allocations.
+2. Define public IPv6 ingress (if truly needed) via IGW and IPv6 SG/NACLs.
+3. For private IPv6 egress, evaluate an **egress-only Internet Gateway** or egress firewall per architecture.
+4. Management IPv6 must have no public inbound; verify the private access path.
+5. Verify AAAA records, resolvers, TLS SANs/reference names, flow logs, and endpoint agents.
+6. Test IPv4 and IPv6 positive and negative flows separately.
 
-### 21.2. Không tự sao chép route table
+### 21.2. Do Not Blindly Copy Route Tables
 
 ~~~text
 IPv4 public default:       0.0.0.0/0 -> IGW
@@ -1134,101 +1134,101 @@ IPv6 private default:      ::/0 -> egress-only IGW / approved PEP
 IPv6 management default:   none              (baseline intent)
 ~~~
 
-Đây là **thiết kế định hướng**, không phải cấu hình có thể apply ngay. Một IPv6 egress-only gateway vẫn **không tự thực hiện domain-aware filtering**, chỉ xử lý hướng kết nối theo semantics của cloud.
+This is **directional design guidance**, not a ready-to-apply config. An IPv6 egress-only gateway still **does not perform domain-aware filtering**, only handling connection direction per cloud semantics.
 
-### 21.3. IPv6 privacy addresses và attribution
+### 21.3. IPv6 Privacy Addresses and Attribution
 
-IPv6 endpoints có thể dùng nhiều addresses/suffixes thay đổi theo thời gian. Khi điều tra, map **ENI/asset identity, device/Pod UID, source IP theo UTC time**; không suy IPv6 address luôn là định danh user cố định.
+IPv6 endpoints may use multiple rotating addresses/suffixes over time. During investigation, map **ENI/asset identity, device/Pod UID, and source IP by UTC time**; do not assume an IPv6 address is always a fixed user identifier.
 
-## 22. Windows/Linux/cloud-specific network behavior
+## 22. Windows/Linux/Cloud-Specific Network Behavior
 
-### 22.1. Host firewall vẫn cần có
+### 22.1. Host Firewalls Remain Necessary
 
-Cloud SG/NACL bảo vệ ở network boundary, nhưng OS vẫn có **listeners, local firewall, container port mapping, reverse proxy và agent-based policy**. Nếu bật SSH/RDP trên OS rồi gắn SG sai, service có thể bị phơi bày.
+Cloud SGs/NACLs protect at the network boundary, yet the OS still has **listeners, local firewalls, container port mappings, reverse proxies, and agent-based policies**. Enabling SSH/RDP on the OS and attaching a bad SG can expose the service.
 
-Checklist host:
+Host checklist:
 
-- Chỉ chạy services cần thiết, bind đúng interface/port.
-- SSH dùng key-based auth/identity-aware access theo policy; không public SSH mặc định.
-- RDP qua private managed access, MFA/PAM, NLA và host hardening khi phù hợp.
-- TLS certificate SAN/chain hợp lệ cho ứng dụng, không bypass verify.
-- Agent/logging/patching có đường riêng và retention.
-- Không lưu cloud credentials trong startup scripts hoặc environment dumps.
+- Run only necessary services, bound to the proper interface/port.
+- SSH uses key-based auth/identity-aware access per policy; no public SSH by default.
+- RDP via private managed access, MFA/PAM, NLA, and host hardening where appropriate.
+- Valid TLS certificate SANs/chains for applications; never bypass verification.
+- Dedicated paths and retention for agents/logging/patching.
+- Never store cloud credentials in startup scripts or environment dumps.
 
-### 22.2. Kubernetes làm ranh giới phức tạp hơn
+### 22.2. Kubernetes Complicates Boundaries
 
-Pod IPs, service cluster IPs, node-level NAT, overlay CNI và NetworkPolicy có thể khiến **AWS SG của node** chỉ là một phần của kiểm soát. Khi thêm Kubernetes:
+Pod IPs, service cluster IPs, node-level NAT, overlay CNIs, and NetworkPolicies mean **node-level AWS SGs** are only part of the control surface. When adding Kubernetes:
 
-- Xem CNI có thực thi NetworkPolicy/SG-for-Pods hay không.
-- Standard Kubernetes NetworkPolicy **cho phép cộng dồn** giữa policies chọn cùng Pod, không có deny policy tuyệt đối theo mô hình mặc định.
-- `hostNetwork` và node-level services có thể ở path khác Pod overlay.
-- Service mesh mTLS không tự thực thi authorization cho toàn bộ traffic nếu dataplane bị bypass hoặc policy permissive.
-- Pod IP tái sử dụng làm attribution sai khi không ghi Pod UID/time.
+- Check whether the CNI enforces NetworkPolicy/SG-for-Pods.
+- Standard Kubernetes NetworkPolicy is **additive** across policies selecting the same Pod, with no absolute deny override by default.
+- `hostNetwork` and node-level services may take paths outside the Pod overlay.
+- Service mesh mTLS does not automatically enforce authorization for all traffic if the dataplane is bypassed or policies are permissive.
+- Reused Pod IPs break attribution unless Pod UID/time is logged.
 
-Không coi private subnet của worker nodes là bằng chứng mọi Pods được isolation theo yêu cầu.
+Never treat worker nodes sitting in a private subnet as proof that all Pods are isolated as required.
 
-### 22.3. Cloud platform khác nhau
+### 22.3. Different Cloud Platforms
 
-| Khái niệm | AWS minh họa | Azure / GCP và lưu ý |
+| Concept | AWS Example | Azure / GCP and Notes |
 |---|---|---|
-| Network boundary | VPC và AZ-scoped subnets | Azure VNet subnets và NSGs; GCP VPC subnets thường regional |
-| Internet egress | IGW/NAT Gateway theo routing | NAT gateway/cloud NAT và route/firewall semantics khác |
-| Instance firewall | SG/NACL | NSG, VPC firewall rules, hierarchical policies tùy cloud |
-| Public entry | ALB/NLB/IGW | Load balancer/application gateway và public IP specifics |
+| Network boundary | VPC and AZ-scoped subnets | Azure VNet subnets and NSGs; GCP VPC subnets are typically regional |
+| Internet egress | IGW/NAT Gateway via routing | NAT gateway/Cloud NAT and route/firewall semantics differ |
+| Instance firewall | SG/NACL | NSG, VPC firewall rules, hierarchical policies vary by cloud |
+| Public entry | ALB/NLB/IGW | Load balancer/application gateway and public IP mechanics differ |
 | Private service access | VPC endpoints | Private Link/Private Endpoint/Private Service Connect |
-| Management | Session Manager/private endpoint | Bastion/Arc/managed identity access theo dịch vụ |
-| Flow visibility | VPC Flow Logs | Network watcher/flow logs/cloud logging theo product |
+| Management | Session Manager/private endpoint | Bastion/Arc/managed identity access per service |
+| Flow visibility | VPC Flow Logs | Network Watcher/flow logs/cloud logging per product |
 
-Không map **AWS public/private subnet** từng dòng một sang GCP hoặc Azure: **GCP subnet không tự có "public route table" riêng theo cùng nghĩa AWS**, và cách firewall/route phân phối có thể ở phạm vi VPC/project. Chuyển cloud cần bắt đầu từ **security intent** rồi thiết kế lại các resource native.
+Do not map **AWS public/private subnets** line-by-line to GCP or Azure: **GCP subnets do not have a separate "public route table" in the exact AWS sense**, and firewall/route distribution can be VPC/project-scoped. Switching clouds starts from **security intent**, then redesigning using native resources.
 
-## 23. Bảng lỗi phổ biến trong lab và cách phân biệt
+## 23. Common Lab Errors and How to Distinguish Them
 
-| Triệu chứng | Nguyên nhân có thể | Xác minh an toàn |
+| Symptom | Possible Cause | Safe Verification |
 |---|---|---|
-| Public subnet có IGW nhưng không truy cập được VM | Không có public IP/listener, SG deny hoặc DNS sai | ENI/public IP, route, SG, listener |
-| Private app không cập nhật OS qua Internet | NAT chưa ready, route sai, SG egress thiếu hoặc DNS issue | NAT state, route association, allowed HTTPS test |
-| Private app truy cập public app nội VPC được dù không muốn | VPC local route và SG khác vẫn allow | Effective SG rules, attachments, flow logs |
-| Management SG vẫn truy cập outbound | SG khác gắn vào ENI hoặc default egress chưa được xử lý | Effective attached SG union, route + egress logs |
-| Management không vào được qua SSM | Thiếu IAM/agent/private endpoints/DNS/SG/clock | Session audit, endpoint services và permissions |
-| VPC endpoint tạo xong nhưng app không kết nối | Endpoint SG/policy/IAM/private DNS sai | Effective endpoint SG, DNS và API permission |
-| Private app có public IPv6 | Dual-stack/route `::/0`, IPv6 SG mở | ENI IPv6, routes, SG IPv6 |
-| NAT báo available nhưng app HTTPS fail | App SG, DNS, target outage hoặc firewall egress | Test request, flow logs, NAT metrics |
-| NAT Gateway bị lỗi deployment | EIP/quota/subnet/IGW availability | Resource status và account quota |
-| Route table được tạo nhưng subnet không đi theo | Thiếu explicit route association | Subnet association/effective main route |
-| App SG có ingress chỉ từ edge nhưng test từ máy khác PASS | Gắn SG bổ sung hoặc test qua proxy khác | ENI attached SGs, source identity, alternate path |
-| NACL chặn hợp lệ | Quên ephemeral return ports | Inbound/outbound NACL rules và flow |
-| DNS trả private IP nhưng curl timeout | Host không tồn tại, route/SG/listener/TLS | Inventory, listener logs và request path |
-| Flow Logs không có records | Collector off, delay, sampling, destination/permissions | No-data metrics, log config và time window |
-| Flow `ACCEPT` nhưng HTTP 403 | Network allowed, app authz deny | App access log và role policy |
-| Flow `REJECT` từ test deny | SG/NACL khác chặn, chưa chắc rule mong đợi | Effective rule/PEP attribution |
-| Multi-AZ private egress đi NAT AZ khác | Route associations hoặc NAT placement sai | Route per subnet/AZ, NAT AZ |
-| IaC plan muốn xóa tài nguyên ngoài lab | Wrong workspace/backend/account/state import | STOP; verify account/state/plan ownership |
-| Chi phí tăng dù không tạo VM | NAT/EIP/endpoints/logging vẫn tính phí | Resource inventory, cost explorer/budget |
-| Terraform `validate` PASS nhưng app không hoạt động | Validate chỉ kiểm syntax/provider schema, không vận hành | Config review, plan, runtime tests |
-| TLS error bị gán nhầm network deny | TCP thông nhưng certificate/CA/hostname sai | Strict client TLS diagnostics |
-| Port timeout bị ghi PASS của DENY | Destination down, DNS sai hoặc test sai source | Positive control, PEP logs, exact asset mapping |
+| Public subnet has IGW but VM unreachable | No public IP/listener, SG deny, or wrong DNS | ENI/public IP, route, SG, listener |
+| Private app cannot update OS via Internet | NAT not ready, wrong route, missing SG egress, or DNS issue | NAT state, route association, allowed HTTPS test |
+| Private app reaches public app inside VPC unexpectedly | VPC local route and another SG still allow it | Effective SG rules, attachments, flow logs |
+| Management SG still allows outbound access | Extra SG attached to ENI or default egress unhandled | Effective attached SG union, route + egress logs |
+| Management unreachable via SSM | Missing IAM/agent/private endpoints/DNS/SG/clock | Session audit, endpoint services, and permissions |
+| VPC endpoint created but app cannot connect | Wrong endpoint SG/policy/IAM/private DNS | Effective endpoint SG, DNS, and API permission |
+| Private app has public IPv6 | Dual-stack/`::/0` route, open IPv6 SG | ENI IPv6, routes, IPv6 SG |
+| NAT shows available but app HTTPS fails | App SG, DNS, target outage, or egress firewall | Test request, flow logs, NAT metrics |
+| NAT Gateway deployment fails | EIP/quota/subnet/IGW availability | Resource status and account quota |
+| Route table created but subnet does not follow it | Missing explicit route association | Subnet association/effective main route |
+| App SG allows only edge yet test from another host PASSes | Extra SG attached or tested via another proxy | ENI attached SGs, source identity, alternate path |
+| NACL blocks legitimate traffic | Forgotten ephemeral return ports | Inbound/outbound NACL rules and flows |
+| DNS returns private IP yet curl times out | Host non-existent, route/SG/listener/TLS | Inventory, listener logs, and request path |
+| Flow Logs have no records | Collector off, delayed, sampling, destination/permissions | No-data metrics, log config, and time window |
+| Flow `ACCEPT` yet HTTP 403 | Network allowed, app authz denied | App access log and role policy |
+| Flow `REJECT` from deny test | Blocked by different SG/NACL than intended rule | Effective rule/PEP attribution |
+| Multi-AZ private egress uses NAT in other AZ | Wrong route associations or NAT placement | Route per subnet/AZ, NAT AZ |
+| IaC plan wants to delete non-lab resources | Wrong workspace/backend/account/state import | STOP; verify account/state/plan ownership |
+| Costs rise even without VMs | NAT/EIP/endpoints/logging still bill | Resource inventory, cost explorer/budget |
+| Terraform `validate` PASSes yet app fails | Validate checks syntax/provider schema only, not runtime | Config review, plan, runtime tests |
+| TLS error misattributed as network deny | TCP connects yet certificate/CA/hostname invalid | Strict client TLS diagnostics |
+| Port timeout recorded as DENY PASS | Destination down, bad DNS, or wrong test source | Positive control, PEP logs, exact asset mapping |
 
-### 23.1. Thứ tự chẩn đoán từng lớp
+### 23.1. Layered Diagnostic Order
 
-1. **Đúng tài khoản/vùng/VPC/subnet/asset chưa?**
-2. Địa chỉ/hostname, DNS A/AAAA và protocol/port đúng chưa?
-3. Source/destination ENI identities, public/private IP mapping theo thời điểm đúng không?
-4. Route table/association/IGW/NAT/endpoint state có đúng ý định?
-5. Security groups **effective union** và NACL hai hướng có cho hay chặn?
-6. OS listener/host firewall/TLS handshake có bình thường?
-7. Application authorization và database privileges có đúng?
-8. Flow logs, session audit, app logs và monitoring coverage có dữ liệu thật?
-9. Khi sửa, ghi IaC diff/approval, kiểm **positive + negative** và rollback.
+1. **Correct account/region/VPC/subnet/asset?**
+2. Address/hostname, DNS A/AAAA, and protocol/port correct?
+3. Source/destination ENI identities and public/private IP mappings accurate at event time?
+4. Route tables/associations/IGW/NAT/endpoint state match intent?
+5. Security groups **effective union** and bidirectional NACLs allow or block?
+6. OS listener/host firewall/TLS handshake normal?
+7. Application authorization and database privileges valid?
+8. Flow logs, session audit, app logs, and monitoring coverage have real data?
+9. When fixing, record IaC diff/approval, check **positive + negative**, and rollback readiness.
 
-Không xử lý mọi lỗi bằng cách thêm `0.0.0.0/0` inbound hoặc gán public IP cho private instance.
+Never troubleshoot every issue by adding `0.0.0.0/0` inbound or assigning a public IP to a private instance.
 
-## 24. Case study 1 — Private subnet nhưng backend vẫn bị truy cập ngang
+## 24. Case Study 1 — Private Subnet Yet Backend Suffers Lateral Access
 
-### 24.1. Tình huống giả định
+### 24.1. Hypothetical Scenario
 
-Một kỹ sư triển khai public load balancer ở `10.42.10.0/24` và app ở `10.42.20.0/24`. App không có public IP; kỹ sư kết luận app "không thể bị truy cập từ vùng khác". Sau đó nhóm kiểm thử lab phát hiện một VM nằm trong public subnet **có thể trực tiếp gọi TCP/8443 tới private app**, dù nó **không phải load balancer được phê duyệt**.
+An engineer deploys a public load balancer in `10.42.10.0/24` and an app in `10.42.20.0/24`. The app has no public IP; the engineer concludes the app "cannot be reached from other zones". Later, the lab testing team discovers a VM inside the public subnet **can directly call TCP/8443 on the private app**, even though it is **not the approved load balancer**.
 
-Điều tra cho thấy app instance được attach **hai security groups**:
+Investigation shows the app instance has **two security groups** attached:
 
 ~~~text
 sg-app-restricted:
@@ -1241,41 +1241,41 @@ Effective SG permissions:
   union of both allow rules
 ~~~
 
-Tất cả tên, cổng và sự kiện ở đây là **case giả định**, không phải môi trường đang tồn tại.
+All names, ports, and events here are a **hypothetical case**, not an existing environment.
 
-### 24.2. Tại sao private subnet chưa đủ?
+### 24.2. Why Was a Private Subnet Not Enough?
 
-Trong VPC có **local route** giữa public và private CIDRs; route tới private subnet không đi qua Internet Gateway hay NAT. Nếu một SG khác mở `10.42.0.0/16`, bất kỳ source nào trong CIDR phù hợp có thể được phép đi thẳng tới app, tùy các controls còn lại. **Không có public IP** chỉ chặn một nhóm đường inbound trực tiếp từ Internet, không xóa tất cả các đường *east–west*.
+Within the VPC, there is a **local route** between public and private CIDRs; traffic to the private subnet does not traverse the Internet Gateway or NAT. If another SG opens `10.42.0.0/16`, any source in the matching CIDR can be permitted directly to the app, subject to remaining controls. **Having no public IP** only blocks one class of direct Internet inbound paths; it does not eliminate *east–west* paths.
 
-### 24.3. Cách kiểm chứng
+### 24.3. How to Verify
 
-1. Xác định app ENI/instance ID, tất cả SGs gắn vào ENI tại thời điểm test.
-2. Xem **effective union** của ingress rules, không chỉ `sg-app-restricted`.
-3. So association route của source public subnet, target private subnet và `local` route.
-4. Tạo hai **source test identities** được phê duyệt: một đại diện edge SG, một non-edge SG.
-5. Positive: edge SG → app TCP/8443 **ALLOW**, TLS/application health đạt.
-6. Negative: non-edge public VM → app TCP/8443 **DENY**, xác minh ở SG/PEP.
-7. Loại SG legacy theo change control; kiểm tra thêm application authorization và egress.
+1. Identify the app ENI/instance ID and all SGs attached to the ENI at test time.
+2. Inspect the **effective union** of ingress rules, not just `sg-app-restricted`.
+3. Compare route associations of the source public subnet, target private subnet, and `local` route.
+4. Create two approved **source test identities**: one representing edge SG, one non-edge SG.
+5. Positive: edge SG → app TCP/8443 **ALLOW**, TLS/application health passes.
+6. Negative: non-edge public VM → app TCP/8443 **DENY**, verified at SG/PEP.
+7. Remove the legacy SG via change control; also verify application authorization and egress.
 
-### 24.4. Bảng trước/sau giả định
+### 24.4. Hypothetical Before/After Table
 
-| Phép thử | Trước sửa | Sau sửa kỳ vọng |
+| Test | Before Fix | Expected After Fix |
 |---|---|---|
 | Edge LB → app:8443 | ALLOW | ALLOW |
-| Unapproved public VM → app:8443 | ALLOW sai policy | DENY |
-| Internet → app private IP trực tiếp | Không có route public trực tiếp theo thiết kế | Vẫn không được mở |
-| Management VM → app admin port | Tùy old SG; chưa chắc chắn | Chỉ authorized access |
-| App → unapproved outbound destination | Có thể ALLOW qua NAT/443 | Phải theo egress policy thực tế |
+| Unapproved public VM → app:8443 | Out-of-policy ALLOW | DENY |
+| Internet → app private IP directly | No direct public route by design | Still must not be opened |
+| Management VM → app admin port | Depends on old SG; uncertain | Authorized access only |
+| App → unapproved outbound destination | Possibly ALLOW via NAT/443 | Must match actual egress policy |
 
-### 24.5. Bài học
+### 24.5. Lesson Learned
 
-**Trust zone là tập hợp route, identity, firewall và application controls**, không phải nhãn `private`. Khi gắn nhiều SG, **một allow rộng có thể mở quyền ngoài ý định**; positive/negative tests từ đúng nguồn là bắt buộc.
+**A trust zone is a combination of routes, identities, firewalls, and application controls**, not a `private` label. When attaching multiple SGs, **one broad allow can open unintended access**; positive/negative tests from true sources are mandatory.
 
-## 25. Case study 2 — Management subnet không Internet nên agent mất kết nối
+## 25. Case Study 2 — No-Internet Management Subnet Causes Agent Disconnect
 
-### 25.1. Tình huống giả định
+### 25.1. Hypothetical Scenario
 
-Đội platform tạo management subnet chỉ có route local. Họ cài managed session agent trên một instance nội bộ, rồi thử mở session từ console và nhận lỗi **target not connected**. Một người đề xuất:
+The platform team creates a management subnet with only a local route. They install a managed session agent on an internal instance, then try opening a session from the console and receive **target not connected**. Someone proposes:
 
 ~~~text
 Emergency workaround:
@@ -1284,20 +1284,20 @@ Emergency workaround:
   Open TCP/22 from 0.0.0.0/0
 ~~~
 
-Đề xuất này **mở một đường quản trị công khai không cần thiết** và phá mục tiêu thiết kế.
+This proposal **opens an unnecessary public management path** and breaks the design objective.
 
-### 25.2. Nguyên nhân có thể
+### 25.2. Possible Causes
 
-- Agent chưa được cài hoặc không chạy, OS chưa hỗ trợ.
-- IAM instance profile/role không có quyền đúng.
-- Management subnet không có route tới **VPC interface endpoints** của service quản trị.
-- Private DNS/endpoint resolution sai.
-- Endpoint SG không cho agent outbound TLS connect và return traffic phù hợp.
-- Organization policy/service endpoint/region không hỗ trợ như giả định.
-- Agent time sync, endpoint certificates hoặc control-plane permissions lỗi.
-- Người quản trị đăng nhập console nhưng thiếu IAM authorization để mở session.
+- Agent not installed or not running, or unsupported OS.
+- IAM instance profile/role lacks exact required permissions.
+- Management subnet lacks routes to **VPC interface endpoints** for the management service.
+- Private DNS/endpoint resolution misconfigured.
+- Endpoint SG blocks outbound TLS connect from the agent or appropriate return traffic.
+- Organization policy/service endpoint/region unsupported as assumed.
+- Agent time sync, endpoint certificates, or control-plane permissions broken.
+- Console administrator lacks IAM authorization to start a session.
 
-### 25.3. Thiết kế khắc phục an toàn
+### 25.3. Safe Remediation Design
 
 ~~~mermaid
 flowchart TB
@@ -1314,38 +1314,38 @@ flowchart TB
     SERVICE -. "Session metadata" .-> LOG
 ~~~
 
-Triển khai **chỉ các endpoint services cần thiết** theo region/agent/version, endpoint policies, private DNS, IAM, SG và TLS. Giữ **management subnet không có default Internet route** nếu yêu cầu; không gắn public IP chỉ để sửa agent connection.
+Deploy **only the required endpoint services** per region/agent/version, with endpoint policies, private DNS, IAM, SGs, and TLS. Keep the **management subnet without a default Internet route** if required; never attach a public IP merely to fix agent connectivity.
 
-### 25.4. Kiểm thử kết quả
+### 25.4. Result Verification
 
-| Test | Kỳ vọng |
+| Test | Expected |
 |---|---|
-| Approved admin với role hợp lệ | Có thể tạo managed session qua private path |
-| Admin không thuộc nhóm | IAM/session creation DENY |
-| Target agent đến service endpoint | TLS/identity connection ALLOW |
+| Approved admin with valid role | Can start managed session via private path |
+| Admin outside authorized group | IAM/session creation DENY |
+| Target agent to service endpoint | TLS/identity connection ALLOW |
 | Internet → management TCP/22 | DENY |
 | Management → unapproved private service | DENY |
-| Revoke admin role/session | Session behavior phù hợp policy, logged |
-| Session service unavailable | Có break-glass/OOB plan được phê duyệt |
+| Revoke admin role/session | Session behavior matches policy, logged |
+| Session service unavailable | Approved break-glass/OOB plan available |
 
-### 25.5. Bài học
+### 25.5. Lesson Learned
 
-Khi một subnet quản trị bị cắt Internet, **đường private service và IAM** phải được thiết kế chủ động. "Không quản trị được" không phải lý do hợp lệ để mở public SSH cho cả Internet.
+When a management subnet is cut off from the Internet, **private service paths and IAM** must be proactively designed. "Cannot administer" is never a valid excuse to open public SSH to the entire Internet.
 
-## 26. Case study 3 — NAT một AZ, ứng dụng hai AZ và route không nhất quán
+## 26. Case Study 3 — Single-AZ NAT, Dual-AZ App, and Inconsistent Routes
 
-### 26.1. Bối cảnh giả định
+### 26.1. Hypothetical Context
 
-Doanh nghiệp mở rộng từ một AZ sang hai AZ, tạo thêm:
+An enterprise expands from one AZ to two AZs, adding:
 
 ~~~text
 AZ A: public 10.42.10.0/24, private 10.42.20.0/24
 AZ B: public 10.42.11.0/24, private 10.42.21.0/24
 ~~~
 
-Nhưng subnet private B **vẫn dùng NAT-A**, nằm ở AZ A. Khi AZ A/NAT-A có sự cố, application B vẫn xử lý requests nội bộ nhưng không thể gọi approved external API/updates. Ngoài ra, subnet management B chưa có explicit route table association nên theo main table bất ngờ.
+However, private subnet B **still uses NAT-A**, located in AZ A. When AZ A/NAT-A has an outage, application B still serves internal requests yet cannot call approved external APIs/updates. Moreover, management subnet B lacks an explicit route table association and unexpectedly follows the main table.
 
-### 26.2. Mô hình failure domain
+### 26.2. Failure Domain Model
 
 ~~~mermaid
 flowchart LR
@@ -1355,130 +1355,130 @@ flowchart LR
     FAIL["AZ A / NAT A unavailable"] -. "Egress outage both AZs" .-> APP_B
 ~~~
 
-### 26.3. Bản thiết kế điều chỉnh
+### 26.3. Adjusted Design
 
-| Thành phần | Trước | Sau kỳ vọng |
+| Component | Before | Expected After |
 |---|---|---|
 | Private A default IPv4 route | NAT-A | NAT-A |
-| Private B default IPv4 route | NAT-A | NAT-B ở AZ B |
-| Management B route association | Main RT | RT-management-B rõ ràng |
-| App deployment | Multi-AZ | Multi-AZ và kiểm external dependency |
-| NAT failure detection | Chỉ nhìn app uptime | Đo egress success từng AZ |
-| Cost | Một NAT, cross-AZ traffic | Hai NAT, so thêm phí/availability |
+| Private B default IPv4 route | NAT-A | NAT-B in AZ B |
+| Management B route association | Main RT | Explicit RT-management-B |
+| App deployment | Multi-AZ | Multi-AZ with external dependency checks |
+| NAT failure detection | Only watches app uptime | Measures egress success per AZ |
+| Cost | One NAT, cross-AZ traffic | Two NATs, compare extra fee/availability |
 
-Tạo NAT-B có **chi phí và quota bổ sung**; không thay route sản xuất mà không kiểm tra plan, owner và risk. Nếu cần yêu cầu "không Internet egress", giải pháp không phải tạo NAT-B mà là xem **private endpoints/mirrors** phù hợp.
+Creating NAT-B incurs **additional cost and quota**; do not alter production routes without checking plans, owners, and risks. If "no Internet egress" is required, the solution is not creating NAT-B, but evaluating appropriate **private endpoints/mirrors**.
 
-### 26.4. Các test xác nhận
+### 26.4. Verification Tests
 
-1. Kiểm subnet associations và target NAT theo **AZ của private subnet**.
-2. Từ app A/B authorized clients, test bounded HTTPS đến một test endpoint **được phép**.
-3. Đo DNS, route, TLS, app response và egress/NAT metrics theo từng AZ.
-4. Tabletop hoặc diễn tập có phê duyệt về mất NAT-A, xác nhận app B theo SLO.
-5. Kiểm tra management B không có default public route, SG không mở public admin.
-6. Đánh giá chi phí NAT/egress/cross-AZ, tránh tối ưu "HA" bằng cấu hình tạo bill shock.
+1. Check subnet associations and NAT targets by **the private subnet's AZ**.
+2. From authorized app A/B clients, run bounded HTTPS tests to an **approved** test endpoint.
+3. Measure DNS, routes, TLS, app responses, and egress/NAT metrics per AZ.
+4. Run a tabletop or approved drill for losing NAT-A, verifying app B meets its SLO.
+5. Verify management B has no default public route and SG opens no public admin.
+6. Assess NAT/egress/cross-AZ costs to avoid chasing "HA" with bill-shock configs.
 
-### 26.5. Bài học
+### 26.5. Lesson Learned
 
-**Nhiều AZ chỉ giúp resilience khi dependencies được phân tán tương xứng**. Việc có hai app nodes nhưng cùng phụ thuộc một NAT AZ tạo single failure domain ẩn.
+**Multiple AZs improve resilience only when dependencies are distributed proportionally.** Having two app nodes while both depend on one AZ's NAT creates a hidden single failure domain.
 
-## 27. Case study 4 — IPv6 tạo đường vào ngoài ý định
+## 27. Case Study 4 — IPv6 Creates an Unintended Inbound Path
 
-### 27.1. Bối cảnh giả định
+### 27.1. Hypothetical Context
 
-Một nhóm mở IPv6 cho VPC để thử dual-stack. Họ giữ IPv4 private app route qua NAT và security group inbound IPv4 rất chặt. Nhưng khi áp automation từ template khác, một instance nhận **IPv6 address**, subnet có `::/0 → IGW` và một SG phụ có IPv6 inbound `::/0` TCP/8443.
+A team enables IPv6 on a VPC to test dual-stack. They keep the IPv4 private app route via NAT and keep IPv4 inbound security groups very tight. Yet when applying automation from another template, an instance receives an **IPv6 address**, the subnet gets `::/0 → IGW`, and a secondary SG has IPv6 inbound `::/0` TCP/8443.
 
-Từ một IPv6-capable external client có quyền trong lab, nhóm kiểm thử thấy endpoint app có thể được truy cập **trực tiếp bằng IPv6**.
+From an authorized IPv6-capable external lab client, the test team discovers the app endpoint can be reached **directly over IPv6**.
 
-### 27.2. Vì sao NAT IPv4 không bảo vệ IPv6?
+### 27.2. Why Doesn't IPv4 NAT Protect IPv6?
 
-NAT Gateway IPv4 không nằm trên đường IPv6 trực tiếp đến address globally routable. IPv6 route/SG được xét riêng; **không có public IPv4** không bảo đảm host không có externally reachable IPv6.
+An IPv4 NAT Gateway is not in the direct IPv6 path to a globally routable address. IPv6 routes/SGs are evaluated separately; **having no public IPv4** does not guarantee a host lacks an externally reachable IPv6 address.
 
-### 27.3. Quy trình điều tra
+### 27.3. Investigation Process
 
-- Inventory VPC/subnet IPv6 CIDRs, ENI IPv6 addresses và actual routes.
-- Xem tất cả SGs gắn vào ENI, `::/0` inbound và NACL IPv6.
-- Xác định instance/container listener trên IPv6 socket.
-- Kiểm tra IPv6 DNS AAAA và hostname certificate path.
-- Gỡ public IPv6 route/rules **theo approval và rollback** để phù hợp intended zone.
-- Đặt IPv6 parity tests trong IaC policy và continuous audit.
+- Inventory VPC/subnet IPv6 CIDRs, ENI IPv6 addresses, and actual routes.
+- Inspect all SGs attached to the ENI, `::/0` inbound rules, and IPv6 NACLs.
+- Identify instance/container listeners on IPv6 sockets.
+- Check IPv6 DNS AAAA records and hostname certificate paths.
+- Remove public IPv6 routes/rules **with approval and rollback** to match the intended zone.
+- Add IPv6 parity tests to IaC policies and continuous audits.
 
-### 27.4. Kết luận
+### 27.4. Conclusion
 
-**Subnet private là một tính chất của effective network reachability**, không chỉ tên và cấu hình IPv4. IPv6, multi-homed interfaces và proxy routes phải được xét trong threat model.
+**A private subnet is a property of effective network reachability**, not merely its name and IPv4 configuration. IPv6, multi-homed interfaces, and proxy routes must be included in the threat model.
 
-## 28. Ma trận 50 phép kiểm thử của lab
+## 28. Lab 50-Test Verification Matrix
 
-Bảng dưới đây là **test specification**, không phải báo cáo đã chạy. Nhóm `CID` và một số `RTE` có thể kiểm **chỉ từ IaC/control-plane state** sau khi có tài nguyên; các test về **traffic, TLS, app auth, management** cần endpoints/service dependencies được lab owner triển khai và được phê duyệt riêng. Nếu chưa có test workload, kết quả phải ghi `NOT_RUN`, không tự chuyển sang PASS.
+The table below is a **test specification**, not a report of executed runs. `CID` and some `RTE` items can be checked **purely from IaC/control-plane state** once resources exist; **traffic, TLS, app auth, and management** tests require endpoints/service dependencies deployed by the lab owner with separate approval. If test workloads are not yet created, record `NOT_RUN`; never convert to PASS.
 
-| Test ID | Mục tiêu | Phương pháp/nguồn chứng cứ | PASS khi |
+| Test ID | Objective | Method / Evidence Source | PASS When |
 |---|---|---|---|
-| **CID-01** | VPC CIDR đúng scope | HCL/describe-vpcs | `10.42.0.0/16`, đúng sandbox |
-| **CID-02** | Public CIDR đúng | Describe subnet và IPAM | `10.42.10.0/24`, không overlap |
-| **CID-03** | Private CIDR đúng | Describe subnet và IPAM | `10.42.20.0/24`, không overlap |
-| **CID-04** | Management CIDR đúng | Describe subnet và IPAM | `10.42.30.0/24`, không overlap |
-| **CID-05** | AZ/region đúng | Account/AZ/subnet inventory | Tất cả nằm vùng đã duyệt |
-| **CID-06** | Không tự gán public IPv4 | Subnet auto-assign flags | `map_public_ip_on_launch=false` cho ba subnet |
-| **CID-07** | Không có public ENI/IPv6 ngoài kế hoạch | ENI/instances/LB/IP metadata | Không có asset với đường public ngoài scope |
-| **RTE-01** | Public subnet có IGW default | Effective route table + association | `0/0 → IGW` tại public subnet |
-| **RTE-02** | Private subnet dùng NAT theo plan | Effective route, NAT state | `0/0 → NAT`, NAT trong public route đúng |
-| **RTE-03** | Management không default Internet | Effective route table | Không có `0/0` hoặc `::/0` public route |
-| **RTE-04** | Ba associations explicit | Route associations | Không phụ thuộc main RT ngoài ý định |
-| **RTE-05** | Có local route nội VPC | Effective routes | Biết rõ nội subnet/VPC paths còn reachable |
-| **RTE-06** | NAT thực hiện outbound IPv4 | Controlled private lab test + flow logs | Approved outbound request thành công |
-| **RTE-07** | NAT không tạo inbound public vào private | Inventory/public mapping + approved test | Không có direct inbound path |
-| **RTE-08** | Multi-AZ expansion không cùng failure domain | Per-AZ route review/tabletop | NAT targets/availability theo design |
-| **SG-01** | Edge chỉ công bố HTTPS được duyệt | SG rules + assigned edge listener | Chỉ intended inbound listener ALLOW |
-| **SG-02** | App chỉ nhận edge SG TCP/8443 | SG attachment + positive source | Edge-to-app ALLOW |
-| **SG-03** | Non-edge public client không vào app | Negative source + target healthy | DENY ở SG/firewall |
-| **SG-04** | Internet không vào management | Effective SG/routes + permitted test | DENY, không public SSH/RDP |
-| **SG-05** | SG union không mở quyền rộng | ENI attached SG inventory | Không có legacy/default allow trái intent |
-| **SG-06** | Unapproved app→management bị chặn | Negative test source + flow logs | DENY ở đúng PEP |
-| **SG-07** | Egress app theo policy thật | SG/egress PEP/proxy evidence | Không coi NAT là destination allowlist |
-| **SG-08** | NACL return ports không phá ALLOW | Positive TCP/TLS test + NACL review | Stateful success phù hợp yêu cầu |
-| **ADM-01** | Approved admin có role hợp lệ | SSO/IAM + managed session audit | Admin connect theo đúng private path |
-| **ADM-02** | Non-entitled admin bị deny | IAM negative test trong lab | DENY ở identity layer |
-| **ADM-03** | Management agent có private endpoint path | Route/DNS/IAM/endpoint SG | Agent tới đúng service endpoint |
-| **ADM-04** | Không cần public SSH | Public IP/SG/listeners review | Không có 22/3389 public bypass |
-| **ADM-05** | Quyền quản trị resource được giới hạn | IAM policy + approved/denied target tests | Không truy cập mọi targets |
-| **ADM-06** | Session revocation hoạt động | Tabletop/lab authorized test | Session/token behavior đúng policy |
-| **ADM-07** | Có out-of-band recovery | Runbook/controlled drill | Không buộc mở public admin |
-| **DNS-01** | Private DNS phân giải đúng | Authorized private resolver query | A/AAAA target theo zone |
-| **DNS-02** | DNS public không lộ private-only name | Resolver zone config + scoped query | Không lộ thông tin ngoài intent |
-| **DNS-03** | DoH/alternate resolver policy | Managed client DNS config | Không có bypass ngoài policy |
-| **DNS-04** | VPC endpoint policy và DNS đúng | Endpoint reachability + IAM checks | Authorized service request ALLOW |
-| **DNS-05** | Endpoint không cấp quyền IAM tự động | Unapproved role test | DENY dù TLS/connect reachable |
-| **OBS-01** | Network flow logs đúng source | Flow log setup and sample records | Có source/target/time/action phù hợp |
-| **OBS-02** | Control-plane changes audit | Authorized route/SG change event | Actor, UTC, change ID traceable |
-| **OBS-03** | Positive/negative logs tương ứng | Join test ID/time/PEP decision | Không chỉ suy từ timeout |
-| **OBS-04** | No-data alarm hoạt động | Lab log-forwarder interruption/tabletop | UNKNOWN/alert, không false green |
-| **OBS-05** | IP/NAT attribution theo thời gian | DHCP/ENI/NAT identity mapping | Đúng workload và UTC window |
-| **OBS-06** | Privacy/retention đúng | Access/encryption/retention review | Evidence hạn chế đúng đối tượng |
-| **OPS-01** | IaC account/workspace đúng | STS/region/backend review | Không động vào production khác |
-| **OPS-02** | Terraform fmt/validate/plan review | CI/read-only plan | Không có unexpected changes |
-| **OPS-03** | Không để credential trong IaC/state export | Secret/role governance review | Không lộ key/token trong report |
-| **OPS-04** | NAT/public IPv4 cost được quản lý | Budget and resource inventory | Owner, threshold, cleanup plan rõ |
-| **OPS-05** | Failure of NAT/IGW có runbook | Tabletop/canary approved exercise | Tác động/rollback biết trước |
-| **OPS-06** | IPv6 controls theo intended zone | IPv6 address/route/SG review | Không có public management bypass |
-| **OPS-07** | Critical service positive/negative outcomes | Authorized canary test | ALLOW đúng, DENY đúng và app healthy |
-| **OPS-08** | Drift detection và policy review | IaC diff + cloud inventory | Không có route/SG drift bất ngờ |
-| **OPS-09** | Cleanup an toàn và billing dừng | Approved destroy plan + post-inventory | Chỉ xóa lab, không còn chargeable leftovers |
+| **CID-01** | VPC CIDR in scope | HCL/describe-vpcs | `10.42.0.0/16`, correct sandbox |
+| **CID-02** | Public CIDR accurate | Describe subnet and IPAM | `10.42.10.0/24`, no overlap |
+| **CID-03** | Private CIDR accurate | Describe subnet and IPAM | `10.42.20.0/24`, no overlap |
+| **CID-04** | Management CIDR accurate | Describe subnet and IPAM | `10.42.30.0/24`, no overlap |
+| **CID-05** | AZ/region accurate | Account/AZ/subnet inventory | All in approved region |
+| **CID-06** | No auto-assigned public IPv4 | Subnet auto-assign flags | `map_public_ip_on_launch=false` on all three subnets |
+| **CID-07** | No unplanned public ENI/IPv6 | ENI/instances/LB/IP metadata | No asset with out-of-scope public path |
+| **RTE-01** | Public subnet has IGW default | Effective route table + association | `0/0 → IGW` on public subnet |
+| **RTE-02** | Private subnet uses NAT per plan | Effective route, NAT state | `0/0 → NAT`, NAT in proper public route |
+| **RTE-03** | Management has no Internet default | Effective route table | No `0/0` or `::/0` public route |
+| **RTE-04** | Three explicit associations | Route associations | No unintended fallback to main RT |
+| **RTE-05** | Intra-VPC local route accounted for | Effective routes | Intra-subnet/VPC reachable paths clearly known |
+| **RTE-06** | NAT handles outbound IPv4 | Controlled private lab test + flow logs | Approved outbound request succeeds |
+| **RTE-07** | NAT creates no public inbound to private | Inventory/public mapping + approved test | No direct inbound path |
+| **RTE-08** | Multi-AZ expansion avoids shared failure domain | Per-AZ route review/tabletop | NAT targets/availability per design |
+| **SG-01** | Edge exposes only approved HTTPS | SG rules + assigned edge listener | Only intended inbound listener ALLOW |
+| **SG-02** | App accepts only edge SG TCP/8443 | SG attachment + positive source | Edge-to-app ALLOW |
+| **SG-03** | Non-edge public client barred from app | Negative source + healthy target | DENY at SG/firewall |
+| **SG-04** | Internet barred from management | Effective SG/routes + permitted test | DENY, no public SSH/RDP |
+| **SG-05** | SG union opens no broad access | ENI attached SG inventory | No legacy/default allow violating intent |
+| **SG-06** | Unapproved app→management blocked | Negative test source + flow logs | DENY at exact PEP |
+| **SG-07** | App egress follows actual policy | SG/egress PEP/proxy evidence | Do not treat NAT as destination allowlist |
+| **SG-08** | NACL return ports do not break ALLOW | Positive TCP/TLS test + NACL review | Stateful success meets requirement |
+| **ADM-01** | Approved admin has valid role | SSO/IAM + managed session audit | Admin connects via exact private path |
+| **ADM-02** | Non-entitled admin denied | IAM negative test in lab | DENY at identity layer |
+| **ADM-03** | Management agent has private endpoint path | Route/DNS/IAM/endpoint SG | Agent reaches exact service endpoint |
+| **ADM-04** | Public SSH unnecessary | Public IP/SG/listeners review | No public 22/3389 bypass |
+| **ADM-05** | Admin resource permissions scoped | IAM policy + approved/denied target tests | Cannot access arbitrary targets |
+| **ADM-06** | Session revocation works | Tabletop/authorized lab test | Session/token behavior matches policy |
+| **ADM-07** | Out-of-band recovery exists | Runbook/controlled drill | No need to open public admin |
+| **DNS-01** | Private DNS resolves properly | Authorized private resolver query | A/AAAA target matches zone |
+| **DNS-02** | Public DNS leaks no private-only names | Resolver zone config + scoped query | No unintended disclosure |
+| **DNS-03** | DoH/alternate resolver policy | Managed client DNS config | No out-of-policy bypass |
+| **DNS-04** | VPC endpoint policy and DNS valid | Endpoint reachability + IAM checks | Authorized service request ALLOW |
+| **DNS-05** | Endpoint grants no automatic IAM rights | Unapproved role test | DENY even when TCP/TLS reachable |
+| **OBS-01** | Network flow logs from right source | Flow log setup and sample records | Has appropriate source/target/time/action |
+| **OBS-02** | Control-plane changes audited | Authorized route/SG change event | Actor, UTC, change ID traceable |
+| **OBS-03** | Positive/negative logs match | Join test ID/time/PEP decision | Never inferred solely from timeout |
+| **OBS-04** | No-data alarm functions | Lab log-forwarder interruption/tabletop | UNKNOWN/alert, no false green |
+| **OBS-05** | Time-bound IP/NAT attribution | DHCP/ENI/NAT identity mapping | Exact workload and UTC window |
+| **OBS-06** | Privacy/retention compliant | Access/encryption/retention review | Evidence restricted to right audience |
+| **OPS-01** | IaC account/workspace accurate | STS/region/backend review | Never touches unrelated production |
+| **OPS-02** | Terraform fmt/validate/plan reviewed | CI/read-only plan | No unexpected changes |
+| **OPS-03** | No credentials in IaC/state exports | Secret/role governance review | No keys/tokens leaked in report |
+| **OPS-04** | NAT/public IPv4 cost managed | Budget and resource inventory | Clear owner, threshold, cleanup plan |
+| **OPS-05** | NAT/IGW failure has runbook | Tabletop/canary approved exercise | Impact/rollback known beforehand |
+| **OPS-06** | IPv6 controls match intended zones | IPv6 address/route/SG review | No public management bypass |
+| **OPS-07** | Critical service positive/negative outcomes | Authorized canary test | Exact ALLOW, exact DENY, healthy app |
+| **OPS-08** | Drift detection and policy review | IaC diff + cloud inventory | No unexpected route/SG drift |
+| **OPS-09** | Safe cleanup and billing stopped | Approved destroy plan + post-inventory | Deletes only lab, no chargeable leftovers |
 
-### 28.1. Phân loại kết quả
+### 28.1. Result Classification
 
-| Trạng thái | Khi nào ghi |
+| Status | When to Record |
 |---|---|
-| **PASS** | Có evidence đủ từ đúng asset, path, điểm thực thi và thời gian chứng minh kỳ vọng |
-| **FAIL** | Luồng trái policy ALLOW, luồng hợp lệ DENY do cấu hình, credential/secret lộ, hoặc có phát hiện thực tế trái yêu cầu |
-| **INCONCLUSIVE** | Đường test không chạm đúng PEP, target down, source identity không chắc, logs thiếu hoặc cloud API chưa đủ |
-| **NOT_RUN** | Chưa triển khai endpoint, chưa được phép, hoặc test có rủi ro chưa được approval |
-| **N/A** | Điều kiện không áp dụng; có reviewer, lý do và policy reference |
+| **PASS** | Sufficient evidence from exact asset, path, enforcement point, and timestamp proving expectation |
+| **FAIL** | Out-of-policy flow ALLOWed, valid flow DENYed by config, secret leaked, or live finding violates requirement |
+| **INCONCLUSIVE** | Test path missed intended PEP, target down, source identity uncertain, logs missing, or cloud API insufficient |
+| **NOT_RUN** | Endpoints not deployed, unauthorized, or test carries unapproved risk |
+| **N/A** | Condition inapplicable; includes reviewer, reason, and policy reference |
 
-**PASS của bài lab không đồng nghĩa kiến trúc sản xuất đạt tiêu chuẩn pháp lý hoặc HA**. Blueprint một AZ còn có dependencies/chi phí/management access cần xây trước khi sử dụng thực.
+**A lab PASS does not equate to production regulatory or HA compliance.** The single-AZ blueprint still has dependencies/costs/management access to build before real-world use.
 
-### 28.2. Mẫu hồ sơ test
+### 28.2. Test Record Template
 
 ~~~yaml
-# Chưa thực hiện. Thay placeholders bằng evidence khi test thật.
+# Not yet executed. Replace placeholders with evidence during live testing.
 lab_id: NETSEC-LAB-003
 test_id: SG-03
 status: NOT_RUN
@@ -1508,92 +1508,92 @@ observed: pending
 reviewer: pending
 ~~~
 
-### 28.3. Thử từ đúng nguồn quan trọng hơn số lượng tests
+### 28.3. Testing from the Right Source Matters More Than Test Count
 
-Một test gửi từ **inside app subnet** không thay thế test từ **Internet**, vì route/Security Group và NAT behavior khác. Một test gửi từ VM **có SG edge** không đại diện nguồn public không có quyền. Trong biên bản, phải ghi **source identity, network location, protocol, destination, route và effective permissions**.
+A test sent from **inside the app subnet** does not replace a test from the **Internet**, because routing/Security Group and NAT behavior differ. A test sent from a VM **with the edge SG** does not represent an unauthorized public source. In the record, document **source identity, network location, protocol, destination, route, and effective permissions**.
 
-### 28.4. Không chạy stress test hoặc quét mạng ngoài scope
+### 28.4. Do Not Run Stress Tests or Out-of-Scope Network Scans
 
-Kiểm thử có thể dùng **1–3 kết nối có giới hạn** đến endpoint lab được phép, IaC diff và cloud-native reachability analysis. Không cần port-scan toàn VPC, brute-force credentials, DoS traffic hoặc tắt firewall trên production để chứng minh ý tưởng.
+Testing can use **1–3 bounded connections** to authorized lab endpoints, IaC diffs, and cloud-native reachability analysis. There is no need for VPC-wide port scanning, credential brute-forcing, DoS traffic, or disabling production firewalls to prove concepts.
 
-## 29. Runbook triển khai, xác minh và thu hồi lab
+## 29. Lab Deployment, Verification, and Teardown Runbook
 
-Runbook dành cho **sandbox riêng** có chủ sở hữu, chi phí được phê duyệt và IaC backend/state rõ. Nó không cấp quyền can thiệp hệ thống thật. Nếu các giả định ban đầu không đúng, ưu tiên dừng tại **preflight** và trình người quản lý lab thay vì tự sửa account security controls.
+This runbook is for an **isolated sandbox** with an owner, approved budget, and clear IaC backend/state. It grants no permission to touch real systems. If initial assumptions fail, stop at **preflight** and escalate to the lab manager rather than modifying account security controls unilaterally.
 
-### Giai đoạn A — Chuẩn bị trước deployment
+### Phase A — Pre-Deployment Preparation
 
-**Bước 1: Xác định scope.** Ghi cloud account/project, IAM role, region, AZ, VPC CIDR, owner, contact và budget alert. Đối chiếu IPAM/peering/VPN routes để loại **CIDR overlap**.
+**Step 1: Define scope.** Record cloud account/project, IAM role, region, AZ, VPC CIDR, owner, contact, and budget alerts. Reconcile against IPAM/peering/VPN routes to eliminate **CIDR overlap**.
 
-**Bước 2: Phê duyệt security intent.** Có bảng public/private/management, authorized sources/destinations/ports, NAT/IPv6 policy, private management path và data classification.
+**Step 2: Approve security intent.** Have tables for public/private/management, authorized sources/destinations/ports, NAT/IPv6 policy, private management path, and data classification.
 
-**Bước 3: Review IaC.** Code review phải kiểm Terraform root module/provider version, remote state, SG rules, route associations, source references, resource tags và những tài nguyên tạo chi phí.
+**Step 3: Review IaC.** Code review must inspect Terraform root module/provider versions, remote state, SG rules, route associations, source references, resource tags, and cost-bearing resources.
 
-**Bước 4: Confirm identity.** Check SSO/IAM session, account/region/workspace, budget và quyền xóa đúng resources. Không tiếp tục nếu `plan` chứa thay đổi ngoài sandbox.
+**Step 4: Confirm identity.** Check SSO/IAM session, account/region/workspace, budget, and deletion permissions for exact resources. Do not proceed if `plan` modifies anything outside the sandbox.
 
-### Giai đoạn B — Tạo network skeleton
+### Phase B — Build the Network Skeleton
 
-**Bước 5: Deploy VPC/subnets.** Xác nhận CIDRs và AZ, disable auto public IP. Không deploy workloads trước khi route/security policies được review.
+**Step 5: Deploy VPC/subnets.** Confirm CIDRs and AZ, disable auto public IP. Do not deploy workloads before route/security policies are reviewed.
 
-**Bước 6: Deploy IGW/NAT/routes.** Kiểm các associations và NAT status. Với management không tạo default public route; nếu không cần private outbound, cân nhắc blueprint không NAT trước khi apply.
+**Step 6: Deploy IGW/NAT/routes.** Check associations and NAT status. On management, create no default public route; if private outbound is unnecessary, consider a NAT-less blueprint before apply.
 
-**Bước 7: Deploy SG policies.** Review edge→app source-SG references, app outbound policy và management default deny thực tế; xác minh không có unexpected SG attachments/default allow.
+**Step 7: Deploy SG policies.** Review edge→app source-SG references, app outbound policy, and actual management default deny; verify no unexpected SG attachments/default allows.
 
-**Bước 8: Set observability.** Bật controlled audit/flow logs/alerts theo budget và data policy khi có quyền, ghi nơi lưu, retention và quyền reader.
+**Step 8: Configure observability.** Enable controlled audit/flow logs/alerts within budget and data policy when authorized, recording storage, retention, and reader permissions.
 
-### Giai đoạn C — Xác minh nền tảng trước khi có workloads
+### Phase C — Verify Foundation Before Workloads
 
-**Bước 9: Configuration review.** So effective route, SG, NACL, subnet/public IP settings với ma trận, không chỉ `terraform validate`.
+**Step 9: Configuration review.** Compare effective routes, SGs, NACLs, and subnet/public IP settings against the matrix, not merely `terraform validate`.
 
-**Bước 10: Threat and cost review.** Xác nhận đường tới Internet và management không vô tình mở, NAT còn charge, không có IPv6 route nếu chưa duyệt.
+**Step 10: Threat and cost review.** Confirm Internet and management paths did not accidentally open, NAT billing is tracked, and no unapproved IPv6 routes exist.
 
-**Bước 11: Báo trạng thái đúng.** Kết quả network skeleton đạt `CONFIGURATION_VERIFIED`; traffic tests chưa có endpoints là `NOT_RUN`, không "production-ready".
+**Step 11: Report accurate state.** The network skeleton reaches `CONFIGURATION_VERIFIED`; endpoint-less traffic tests are `NOT_RUN`, not "production-ready".
 
-### Giai đoạn D — Test workloads có kiểm soát
+### Phase D — Controlled Workload Testing
 
-**Bước 12: Có approval riêng.** Chỉ thêm load balancer/VM/test service nếu scope cho phép, không dùng credentials/dữ liệu kinh doanh thực.
+**Step 12: Separate approval.** Only add load balancer/VM/test services if scope permits, using no real credentials/business data.
 
-**Bước 13: Positive tests trước.** Edge HTTPS và edge→app backend health, management path với authorized identity, outbound updates nếu yêu cầu.
+**Step 13: Positive tests first.** Edge HTTPS and edge→app backend health, management path with authorized identity, outbound updates if required.
 
-**Bước 14: Negative tests sau.** Internet→private/management, non-edge→app, app→management và IPv6/alternate path theo test plan.
+**Step 14: Negative tests second.** Internet→private/management, non-edge→app, app→management, and IPv6/alternate paths per test plan.
 
-**Bước 15: Correlate evidence.** Đối chiếu client exit codes, network PEP logs, route/SG decisions, app/TLS logs và UTC; **timeout không tự chứng minh DENY**.
+**Step 15: Correlate evidence.** Match client exit codes, network PEP logs, route/SG decisions, app/TLS logs, and UTC; **timeout does not by itself prove DENY**.
 
-**Bước 16: Failure mode exercises.** Khi được cho phép, tabletop về NAT unavailable, log pipeline broken, management endpoint fail, AZ outage, IAM compromise; không dùng chaos testing trực tiếp trên production.
+**Step 16: Failure mode exercises.** When permitted, run tabletop exercises for NAT unavailable, broken log pipeline, management endpoint failure, AZ outage, IAM compromise; never run live chaos testing on production.
 
-### Giai đoạn E — Kết thúc và dọn dẹp
+### Phase E — Wrap-Up and Cleanup
 
-**Bước 17: Niêm phong evidence.** Lưu bài học, IaC plan/diff, route/SG screenshots/exports nếu cần, test IDs, kết luận và hạn chế quan sát. Không giữ raw credentials trong artifact.
+**Step 17: Seal evidence.** Save lessons learned, IaC plans/diffs, route/SG exports if needed, Test IDs, conclusions, and observational limitations. Keep raw credentials out of artifacts.
 
-**Bước 18: Xem destroy plan.** Đảm bảo **mọi resource nằm trong state đều chỉ thuộc lab** và không có resource nào bị các nhóm khác dùng. Với state trộn nhiều systems hoặc shared workspace, **không chạy destroy**.
+**Step 18: Review destroy plan.** Ensure **every resource in state belongs solely to the lab** and none are used by other teams. With mixed-system states or shared workspaces, **never run destroy**.
 
-**Bước 19: Dọn theo phê duyệt.** Với một lab Terraform chuyên dụng, sau review:
+**Step 19: Clean up per approval.** In a dedicated lab Terraform workspace, after review:
 
 ~~~bash
-# CHỈ chạy trong đúng isolated lab IaC root, sau owner approval.
-# Không chạy trên production/shared Terraform state.
+# ONLY run inside the exact isolated lab IaC root, after owner approval.
+# Never run on production/shared Terraform state.
 terraform plan -destroy
 terraform destroy
 ~~~
 
-**Bước 20: Kiểm tồn dư và billing.** Xác minh NAT Gateway/EIP, endpoints, load balancer, ENI, log destinations, volumes, IAM temporary roles và billable resources không còn ngoài intent. Một số logs hoặc state được giữ theo retention/legal hold, không xóa chứng cứ đang cần điều tra.
+**Step 20: Check leftovers and billing.** Verify no unintended NAT Gateway/EIP, endpoints, load balancers, ENIs, log destinations, volumes, temporary IAM roles, or billable resources remain. Some logs or state may be preserved under retention/legal hold; do not delete evidence under active investigation.
 
-### 29.1. Tiêu chí dừng khẩn cấp
+### 29.1. Emergency Stop Criteria
 
-Ngừng triển khai hoặc test và chuyển escalation khi:
+Halt deployment or testing and escalate when:
 
-- Account/region/workspace hoặc state không đúng scope.
-- Plan muốn xóa/sửa route, SG hay IAM resource bên ngoài lab.
-- Public management SSH/RDP hoặc private data service bị expose ngoài ý định.
-- CIDR overlap tạo xung đột với on-prem/partner.
-- Kết quả test trái chính sách security nhưng không có rollback owner.
-- NAT/IPv4/public resource phát sinh chi phí ngoài budget đã duyệt.
-- Không thể phân biệt traffic fail do policy với host down nhưng người khác yêu cầu công bố PASS.
+- Account/region/workspace or state is out of scope.
+- Plan wants to delete/modify routes, SGs, or IAM resources outside the lab.
+- Public management SSH/RDP or private data services are unintentionally exposed.
+- CIDR overlap conflicts with on-prem/partners.
+- Test results violate security policy without a rollback owner.
+- NAT/IPv4/public resources incur costs exceeding the approved budget.
+- Cannot distinguish policy-caused traffic failure from a down host yet someone demands declaring PASS.
 
-### 29.2. Recovery không bằng "allow all"
+### 29.2. Recovery Never Means "Allow All"
 
-Nếu app không kết nối, dùng trình tự **DNS → route → SG/NACL → listener/TLS → application/identity**, rồi sửa đúng nguyên nhân. Đừng thêm inbound `0.0.0.0/0` cho app/management hay egress `all protocols/all ports` chỉ để vượt bài test. Nếu có emergency exception, phải có **narrow scope, approval, expiry, owner và post-change negative tests**.
+If the app fails to connect, follow **DNS → route → SG/NACL → listener/TLS → application/identity**, then fix the exact cause. Never add `0.0.0.0/0` inbound to app/management or `all protocols/all ports` egress just to pass a test. If an emergency exception is made, it needs **narrow scope, approval, expiry, owner, and post-change negative tests**.
 
-### 29.3. Mẫu handoff
+### 29.3. Handoff Template
 
 ~~~yaml
 lab_id: NETSEC-LAB-003
@@ -1631,290 +1631,289 @@ limitations:
   - no-production-security-certification
 ~~~
 
-Khi có test thật, reviewer cần thay **`pending/NOT_RUN` bằng nguồn chứng cứ**, không suy ra kết quả từ template. Trong tài liệu này không có Terraform command nào đã được chạy trên tài khoản người học.
+When live tests exist, the reviewer must replace **`pending/NOT_RUN` with evidence sources**, rather than inferring results from the template. No Terraform commands have been executed against the learner's account by this document.
 
-## 30. Bài tập và câu hỏi tự kiểm tra
+## 30. Exercises and Self-Check Questions
 
-### Bài 1 — Dung lượng một subnet `/24`
+### Exercise 1 — Capacity of a `/24` Subnet
 
-Subnet `10.42.20.0/24` có bao nhiêu IPv4 addresses về lý thuyết? Với AWS giữ lại năm địa chỉ mỗi subnet thì còn bao nhiêu có thể cấp theo quy tắc đó?
+How many theoretical IPv4 addresses does subnet `10.42.20.0/24` have? With AWS reserving five addresses per subnet, how many are assignable under that rule?
 
-*Đáp án:* \(2^{32-24}=256\) địa chỉ tổng; theo AWS, thông thường còn \(256-5=251\) địa chỉ có thể dùng cấp trong subnet. Không đem con số usable AWS áp cho cloud khác.
+*Answer:* \(2^{32-24}=256\) total addresses; under AWS rules, typically \(256-5=251\) addresses usable for allocation in the subnet. Do not apply AWS's usable count to other clouds.
 
-### Bài 2 — Kiểm tra CIDR overlap
+### Exercise 2 — Checking CIDR Overlap
 
-Ba subnet `10.42.10.0/24`, `10.42.20.0/24`, `10.42.30.0/24` có chồng nhau không? Chúng có thuộc `10.42.0.0/16` không?
+Do the three subnets `10.42.10.0/24`, `10.42.20.0/24`, `10.42.30.0/24` overlap? Do they belong to `10.42.0.0/16`?
 
-*Đáp án:* không overlap, cùng thuộc `/16`. Để chắc chắn với các subnet khác của tổ chức, cần IPAM/route inventory và kiểm trong mọi VPC/VPN/peering có liên quan.
+*Answer:* no overlap, all inside `/16`. To verify against other organizational subnets, consult IPAM/route inventories across all related VPCs/VPNs/peerings.
 
-### Bài 3 — Public hay private theo route
+### Exercise 3 — Public or Private by Route
 
-Một subnet có `0.0.0.0/0 → IGW` nhưng mọi instances chỉ có private IPv4 và không có public ingress SG. Có thể từ Internet tùy ý SSH tới chúng không?
+A subnet has `0.0.0.0/0 → IGW`, yet all instances have only private IPv4s and no public ingress SG. Can anyone on the Internet arbitrarily SSH to them?
 
-*Đáp án:* không. Có IGW route không tự cấp public IP, mở OS listener hay SG inbound.
+*Answer:* no. Having an IGW route does not assign public IPs, open OS listeners, or permit SG inbound.
 
-### Bài 4 — NAT outbound
+### Exercise 4 — Outbound NAT
 
-Một private instance có route `0.0.0.0/0 → NAT Gateway`. Điều này cho phép Internet chủ động SSH vào instance không?
+A private instance has route `0.0.0.0/0 → NAT Gateway`. Does this let the Internet initiate SSH into the instance?
 
-*Đáp án:* không. NAT Gateway public hỗ trợ các luồng outbound IPv4 được private host khởi tạo; không cung cấp inbound public port forwarding tùy ý.
+*Answer:* no. An AWS public NAT Gateway supports outbound IPv4 flows initiated by private hosts; it does not provide arbitrary inbound public port forwarding.
 
-### Bài 5 — NAT có phải firewall allowlist?
+### Exercise 5 — Is NAT a Firewall Allowlist?
 
-Một app instance chỉ cho outbound TCP/443 tới `0.0.0.0/0`, đi qua NAT. Liệu nó đã hạn chế destination tới approved update repositories chưa?
+An app instance allows outbound TCP/443 to `0.0.0.0/0` through NAT. Has it restricted destinations to approved update repositories?
 
-*Đáp án:* chưa. Rule chỉ giới hạn port, không giới hạn domain/đích. Cần approved proxy/firewall/endpoint policy và kiểm tra bypass.
+*Answer:* not yet. The rule only restricts ports, not domains/destinations. You need an approved proxy/firewall/endpoint policy and bypass checks.
 
-### Bài 6 — Local route
+### Exercise 6 — Local Route
 
-Management route table chỉ có `10.42.0.0/16 → local`. Nó có tự ngăn management kết nối sang private subnet `10.42.20.0/24` không?
+The management route table has only `10.42.0.0/16 → local`. Does it automatically prevent management from connecting to private subnet `10.42.20.0/24`?
 
-*Đáp án:* không. Local route cung cấp đường nội VPC; SG/NACL/firewall và workload policies quyết định ALLOW/DENY.
+*Answer:* no. The local route provides intra-VPC reachability; SG/NACL/firewalls and workload policies determine ALLOW/DENY.
 
-### Bài 7 — SG union
+### Exercise 7 — SG Union
 
-App gắn `sg-restricted` chỉ cho edge SG và `sg-legacy` cho TCP/8443 từ cả VPC. Kết quả effective permission có còn restricted không?
+An app attaches `sg-restricted` allowing only the edge SG and `sg-legacy` allowing TCP/8443 from the entire VPC. Are effective permissions still restricted?
 
-*Đáp án:* không. Security group rules cộng hợp; `sg-legacy` mở thêm nguồn ngoài intended edge.
+*Answer:* no. Security group rules are additive; `sg-legacy` opens sources outside the intended edge.
 
-### Bài 8 — Default SG
+### Exercise 8 — Default SG
 
-Kỹ sư chỉ kiểm tra `sg-app`, nhưng instance còn attach default SG. Có thể kết luận effective rules là những gì `sg-app` cho phép không?
+An engineer checks only `sg-app`, yet the instance still has the default SG attached. Can they conclude effective rules are just what `sg-app` allows?
 
-*Đáp án:* không. Phải xem **tất cả SGs gắn vào ENI** và các ingress/egress rules có hiệu lực.
+*Answer:* no. You must inspect **all SGs attached to the ENI** and their effective ingress/egress rules.
 
-### Bài 9 — NACL stateless
+### Exercise 9 — Stateless NACL
 
-Client dùng source TCP port 51000 tới app TCP/8443. Vì sao NACL chỉ allow destination port 8443 ở chiều đến có thể làm phiên TCP thất bại?
+A client uses source TCP port 51000 to app TCP/8443. Why can a NACL that only allows destination port 8443 inbound cause the TCP session to fail?
 
-*Gợi ý:* return traffic dùng destination port 51000; NACL stateless cần quy tắc hai chiều phù hợp, khác SG stateful.
+*Hint:* return traffic uses destination port 51000; stateless NACLs need matching bidirectional rules, unlike stateful SGs.
 
-### Bài 10 — Security group không thay application authorization
+### Exercise 10 — Security Groups Do Not Replace Application Authorization
 
-Edge có thể gọi app TCP/8443. Nếu edge bị chiếm và dùng bearer token sai, app có tự được quyền cho operation admin không?
+The edge can call the app on TCP/8443. If the edge is compromised and sends an invalid bearer token, is the app automatically forced to grant an admin operation?
 
-*Đáp án:* không. Network ALLOW chỉ mở kênh; app vẫn cần kiểm tra user/service identity, authorization và token/session policy.
+*Answer:* no. Network ALLOW only opens the channel; the app must still validate user/service identity, authorization, and token/session policy.
 
-### Bài 11 — Quản trị không public SSH
+### Exercise 11 — Administration Without Public SSH
 
-Management subnet không Internet route nhưng cần managed session agent. Những cấu phần phải có để agent kết nối service mà không mở public IP?
+A management subnet has no Internet route yet needs a managed session agent. What components are required for the agent to connect to the service without opening a public IP?
 
-*Gợi ý:* IAM role, agent, private endpoints/route/DNS, endpoint SG, time sync, service compatibility, session permissions và audit, tùy nền tảng.
+*Hint:* IAM role, agent, private endpoints/routes/DNS, endpoint SG, time sync, service compatibility, session permissions, and audit, depending on platform.
 
-### Bài 12 — Test IAM negative
+### Exercise 12 — IAM Negative Test
 
-Một admin không có quyền vẫn truy cập được app qua VPN. Có thể kết luận quyền quản trị được enforce vì tunnel TLS/mTLS đang mã hóa không?
+An unauthorized admin still reaches an app over VPN. Can you conclude administrative privileges are enforced simply because the TLS/mTLS tunnel is encrypted?
 
-*Đáp án:* không. VPN/mTLS network authentication khác IAM/app authorization; phải kiểm approved vs unapproved identities.
+*Answer:* no. VPN/mTLS network authentication differs from IAM/app authorization; you must test approved vs unapproved identities.
 
-### Bài 13 — Route association
+### Exercise 13 — Route Association
 
-Đã tạo route table private nhưng chưa associate với private subnet. Subnet sẽ dùng gì?
+You created the private route table but have not associated it with the private subnet. What will the subnet use?
 
-*Đáp án:* thường dùng **main route table** của VPC trong AWS cho tới khi có association rõ. Phải kiểm effective association.
+*Answer:* it typically uses the **main route table** of the VPC in AWS until explicitly associated. Always verify effective associations.
 
-### Bài 14 — Private endpoints
+### Exercise 14 — Private Endpoints
 
-Một VPC interface endpoint cho Secrets Manager đã tồn tại nhưng instance IAM role không được phép đọc secret. Có thể request thành công chỉ vì TCP/443 reachable không?
+A VPC interface endpoint for Secrets Manager exists, yet the instance IAM role lacks permission to read secrets. Will requests succeed merely because TCP/443 is reachable?
 
-*Đáp án:* không. Network reachability không thay IAM, endpoint/resource policy và application authorization.
+*Answer:* no. Network reachability does not replace IAM, endpoint/resource policies, and application authorization.
 
-### Bài 15 — IPv6
+### Exercise 15 — IPv6
 
-Instance không có public IPv4, nhưng nhận IPv6 globally routable, subnet `::/0 → IGW`, SG IPv6 mở TCP/22 từ `::/0`. Nó còn được coi là management-private theo intent không?
+An instance has no public IPv4, yet receives a globally routable IPv6 address, subnet `::/0 → IGW`, and an IPv6 SG opening TCP/22 from `::/0`. Can it still be considered management-private per intent?
 
-*Đáp án:* không. Có đường public IPv6 vào port quản trị nếu các điều kiện hiệu lực; phải đóng đường/rules theo policy.
+*Answer:* no. A public IPv6 path to the management port exists if conditions take effect; close paths/rules per policy.
 
-### Bài 16 — Multi-AZ NAT
+### Exercise 16 — Multi-AZ NAT
 
-App ở AZ B đi ra Internet qua NAT ở AZ A. Khi NAT-A hỏng, app B có thể vẫn xử lý nội bộ nhưng mất egress. Nên điều chỉnh gì?
+App in AZ B reaches the Internet via NAT in AZ A. When NAT-A fails, app B still processes internal traffic yet loses egress. What should be adjusted?
 
-*Gợi ý:* route private B tới NAT-B tại AZ B khi requirement có egress và budget/architecture phù hợp; kiểm các dependency khác và test failover.
+*Hint:* route private B to NAT-B in AZ B when egress is required and budget/architecture fit; check other dependencies and test failover.
 
-### Bài 17 — Flow logs
+### Exercise 17 — Flow Logs
 
-Flow Logs ghi `ACCEPT` cho một TCP connection. Có thể kết luận HTTP request trả 200 hoặc dữ liệu đã được server ghi không?
+Flow Logs record `ACCEPT` for a TCP connection. Can you conclude the HTTP request returned 200 or data was written by the server?
 
-*Đáp án:* không. Flow-level action khác TLS/application status; cần app/access logs và client result.
+*Answer:* no. Flow-level action differs from TLS/application status; you need app/access logs and client output.
 
-### Bài 18 — No-data
+### Exercise 18 — No-Data
 
-Dashboard không có `REJECT` logs trong 24 giờ nhưng log pipeline ngừng từ hôm qua. Có thể coi negative tests đã PASS không?
+A dashboard shows zero `REJECT` logs for 24 hours, yet the log pipeline stopped yesterday. Can negative tests be marked PASS?
 
-*Đáp án:* không. Phải xác nhận collector health/capture coverage và ghi `UNKNOWN/INCONCLUSIVE`.
+*Answer:* no. Verify collector health/capture coverage and record `UNKNOWN/INCONCLUSIVE`.
 
-### Bài 19 — Port timeout
+### Exercise 19 — Port Timeout
 
-Unapproved source không kết nối được TCP/8443, nhưng target instance đã tắt. Có thể ghi firewall deny PASS không?
+An unapproved source cannot connect to TCP/8443, yet the target instance is powered off. Can you record a firewall deny PASS?
 
-*Đáp án:* không. Cần positive control từ allowed source đến target healthy và flow/PEP evidence.
+*Answer:* no. You need a positive control from an allowed source to a healthy target plus flow/PEP evidence.
 
-### Bài 20 — Public LB
+### Exercise 20 — Public LB
 
-Terraform lab chỉ tạo subnet, routes, NAT và SG; không tạo load balancer/instances. Một báo cáo ghi "HTTPS Internet→app PASS" có hợp lệ không?
+The Terraform lab creates only subnets, routes, NAT, and SGs; no load balancer or instances exist. Is a report stating "HTTPS Internet→app PASS" valid?
 
-*Đáp án:* không. Chưa có endpoint/listener; có thể ghi **configuration verified, runtime tests NOT_RUN**.
+*Answer:* no. No endpoints/listeners exist; you may record **configuration verified, runtime tests NOT_RUN**.
 
-### Bài 21 — VPC Flow Logs và bảo mật dữ liệu
+### Exercise 21 — VPC Flow Logs and Data Protection
 
-Logs có source IP, device details và timestamps. Có nên đưa raw logs vào public GitHub repo để minh họa không?
+Logs contain source IPs, device details, and timestamps. Should raw logs be posted to a public GitHub repo as examples?
 
-*Đáp án:* không. Cần redaction, access control, retention và chỉ dùng synthetic examples cho tài liệu công khai.
+*Answer:* no. Apply redaction, access control, retention, and use only synthetic examples in public documentation.
 
-### Bài 22 — IaC nhầm account
+### Exercise 22 — IaC Wrong Account
 
-`terraform plan` cho biết sẽ delete một VPC chưa từng được nhóm lab tạo. Hành động đúng?
+`terraform plan` shows it will delete a VPC never created by the lab team. What is the right action?
 
-*Đáp án:* **STOP**, kiểm AWS account/role, region, backend/workspace, resource ownership và state history. Không apply/destroy trước khi giải quyết.
+*Answer:* **STOP**, inspect AWS account/role, region, backend/workspace, resource ownership, and state history. Never apply/destroy before resolving.
 
-### Bài 23 — Cost của lab không có VM
+### Exercise 23 — Cost of a VM-Less Lab
 
-Đã xóa toàn bộ test EC2 nhưng NAT Gateway và Elastic IP vẫn tồn tại. Vì sao hóa đơn có thể tiếp tục tăng?
+All test EC2 instances are deleted, yet NAT Gateway and Elastic IP remain. Why can the bill keep rising?
 
-*Gợi ý:* NAT Gateway và public IPv4/EIP allocations có thể tính phí theo resources/time/usage dù không có VM; cần cleanup có review.
+*Hint:* NAT Gateways and public IPv4/EIP allocations can accrue per-resource/time/usage charges even without VMs; perform reviewed cleanup.
 
-### Bài 24 — Chuyển sang Azure/GCP
+### Exercise 24 — Moving to Azure/GCP
 
-Có thể copy nguyên AWS route table pattern `public-subnet → IGW` sang GCP và coi semantics giống nhau không?
+Can you copy the AWS `public-subnet → IGW` route table pattern verbatim to GCP and assume identical semantics?
 
-*Đáp án:* không. Cloud native routing, subnet scope và firewall constructs khác; cần map **security intent** sang resource semantics của cloud đó.
+*Answer:* no. Cloud-native routing, subnet scope, and firewall constructs differ; map **security intent** to that cloud's resource semantics.
 
-### Bài 25 — Thiết kế tổng hợp
+### Exercise 25 — Synthesis Design
 
-Bạn phải xây sandbox có **Internet-facing HTTPS service, app private, management restricted, hai AZ, IPv6 nếu được cấp phép, logging và cloud-native session access**. Hãy trình bày:
+You must build a sandbox with **an Internet-facing HTTPS service, private app, restricted management, two AZs, IPv6 if approved, logging, and cloud-native session access**. Present:
 
-- CIDR plan và non-overlap/IPAM considerations.
-- Mỗi subnet route tables, IGW/NAT/private endpoints/failover.
-- Security group/host firewall policies cho **4 luồng ALLOW và 6 luồng DENY**.
-- Management IAM/SSO/MFA, session recording và break-glass.
-- Positive/negative tests có source/target/PEP/evidence, gồm IPv6.
-- Chi phí NAT/endpoint/logging, DR/cleanup và `NOT_RUN` states.
+- CIDR plan and non-overlap/IPAM considerations.
+- Per-subnet route tables, IGW/NAT/private endpoints/failover.
+- Security group/host firewall policies for **4 ALLOW flows and 6 DENY flows**.
+- Management IAM/SSO/MFA, session recording, and break-glass.
+- Positive/negative tests with source/target/PEP/evidence, including IPv6.
+- NAT/endpoint/logging costs, DR/cleanup, and `NOT_RUN` states.
 
-*Gợi ý:* Internet→edge443, edge→app8443, authorized admin→management/private app, private app→approved service là các đường ALLOW có điều kiện; Internet→private, Internet→management, non-edge→app, public→management, unapproved app→DB và IPv6 direct management là các DENY. Đặt egress allowlist ở enforcement phù hợp; đừng coi NAT là chặn destination. Chỉ tuyên bố kết quả sau khi có endpoints và kiểm thật.
+*Hint:* Internet→edge443, edge→app8443, authorized admin→management/private app, and private app→approved service are conditional ALLOW paths; Internet→private, Internet→management, non-edge→app, public→management, unapproved app→DB, and IPv6 direct management are DENY paths. Place egress allowlisting at an appropriate enforcement point; never assume NAT blocks destinations. Only declare results after endpoints exist and live measurements run.
 
-## 31. Checklist cuối lab
+## 31. End-of-Lab Checklist
 
-### 31.1. Chuẩn bị và quyền hạn
+### 31.1. Preparation and Permissions
 
-- [ ] Account/project là sandbox riêng được phê duyệt; biết đúng **account, region, IAM role và Terraform workspace/backend**.
-- [ ] Có owner của tài nguyên, người phê duyệt apply/destroy, budget, time window và liên hệ hỗ trợ.
-- [ ] Không sử dụng static access keys trong HCL/Git/logs; dùng identity ngắn hạn theo policy.
-- [ ] Không triển khai workload thật, database chứa PII hoặc Internet-facing admin tools trong lab không được duyệt.
-- [ ] Đã review NAT/public IPv4/EIP, endpoints, logs, LB/VM **đều có thể phát sinh chi phí**.
-- [ ] Có kế hoạch cleanup, xác minh tài nguyên khác không dùng chung state.
+- [ ] Account/project is a dedicated approved sandbox; exact **account, region, IAM role, and Terraform workspace/backend** are known.
+- [ ] Resource owner, apply/destroy approver, budget, time window, and support contact are assigned.
+- [ ] No static access keys in HCL/Git/logs; use short-lived identities per policy.
+- [ ] No real workloads, PII databases, or unapproved Internet-facing admin tools deployed in the lab.
+- [ ] Reviewed that NAT/public IPv4/EIP, endpoints, logs, and LB/VMs **can all incur charges**.
+- [ ] Cleanup plan exists, verifying no other resources share the state.
 
-### 31.2. Thiết kế mạng và CIDR
+### 31.2. Network Design and CIDR
 
-- [ ] VPC CIDR rõ ràng; không chồng với on-prem/VPN/peering hoặc reserve tương lai.
-- [ ] Public `10.42.10.0/24`, private `10.42.20.0/24`, management `10.42.30.0/24` không overlap.
-- [ ] CIDR/usable IP capacity xét cloud reservations, load balancer, NAT và interface endpoints.
-- [ ] Subnets nằm đúng AZ/region đã duyệt; multi-AZ nếu có phải có route design riêng.
-- [ ] Public/default routes tới **IGW** chỉ ở vùng được phép.
-- [ ] Private `0/0` tới **NAT** hoặc không có default route nếu egress không được phép.
-- [ ] Management **không có default public route** trong baseline.
-- [ ] Ba subnets có route table **explicit associations**, không vô tình phụ thuộc main RT.
-- [ ] Đã hiểu **VPC-local route không chặn lateral movement**.
-- [ ] Public subnet không auto-assign public IPv4 cho mọi instances.
-- [ ] Không có IPv6 allocation/`::/0` ngoài ý định; IPv6 rules được review riêng khi bật.
+- [ ] VPC CIDR is clear; does not overlap on-prem/VPN/peering or future reserves.
+- [ ] Public `10.42.10.0/24`, private `10.42.20.0/24`, management `10.42.30.0/24` do not overlap.
+- [ ] CIDR/usable IP capacity accounts for cloud reservations, load balancers, NAT, and interface endpoints.
+- [ ] Subnets sit in approved AZ/region; multi-AZ if present has dedicated route design.
+- [ ] Public/default routes to **IGW** only in permitted zones.
+- [ ] Private `0/0` to **NAT**, or no default route if egress is disallowed.
+- [ ] Management **has no default public route** in the baseline.
+- [ ] All three subnets have **explicit route table associations**, not accidentally falling back to main RT.
+- [ ] Understood that **VPC-local routes do not block lateral movement**.
+- [ ] Public subnet does not auto-assign public IPv4 to all instances.
+- [ ] No unintended IPv6 allocation/`::/0`; IPv6 rules reviewed separately if enabled.
 
-### 31.3. Firewall, identity và data security
+### 31.3. Firewall, Identity, and Data Security
 
-- [ ] Edge SG chỉ cho inbound HTTPS cần thiết; không mở SSH/RDP public.
-- [ ] App SG chỉ cho port ứng dụng từ approved edge identity/SG.
-- [ ] App không gắn SG legacy/default có allow rộng ngoài intended trust zone.
-- [ ] Management SG có effective deny mặc định; không gắn extra SG mở Internet/admin.
-- [ ] Mọi rule có **owner, business justification và review/TTL** khi là ngoại lệ.
-- [ ] SG stateful behavior và NACL stateless return ports được hiểu chính xác.
-- [ ] NAT không được dùng như egress allowlist; kiểm outbound destination policy nếu có yêu cầu.
-- [ ] Database/service-to-service access theo identity/source/port, có authorization riêng.
-- [ ] Host firewall, patching, TLS, secret management và workload identity được đánh giá.
-- [ ] CNI/NetworkPolicy, service mesh mTLS và Pod/ENI flows được kiểm thêm nếu có Kubernetes.
+- [ ] Edge SG allows only necessary inbound HTTPS; no public SSH/RDP open.
+- [ ] App SG allows application port only from approved edge identity/SG.
+- [ ] App has no legacy/default SG attached granting broad access outside the intended trust zone.
+- [ ] Management SG has effective default deny; no extra SG attached opening Internet/admin.
+- [ ] Every rule has an **owner, business justification, and review/TTL** when an exception.
+- [ ] SG stateful behavior and NACL stateless return ports accurately understood.
+- [ ] NAT is not treated as an egress allowlist; outbound destination policy checked if required.
+- [ ] Database/service-to-service access scoped by identity/source/port with separate authorization.
+- [ ] Host firewall, patching, TLS, secret management, and workload identity evaluated.
+- [ ] CNI/NetworkPolicy, service mesh mTLS, and Pod/ENI flows also verified if Kubernetes is used.
 
-### 31.4. Management plane
+### 31.4. Management Plane
 
-- [ ] Không có public IP hoặc `0.0.0.0/0`/`::/0` inbound quản trị trái chính sách.
-- [ ] Đã chọn một cơ chế có danh tính: **managed sessions, VPN, ZTNA hoặc private bastion** khi cần.
-- [ ] Có IAM/SSO/MFA, PAM/JIT, scope targets và logging phù hợp.
-- [ ] Nếu quản trị qua private endpoints, có đủ **endpoint DNS, endpoint SG, IAM, agent và service reachability**.
-- [ ] Không đánh đồng việc có access path với quyền thao tác trên mọi resource.
-- [ ] Có break-glass/OOB plan và cách thu hồi role/session được kiểm tra.
-- [ ] Management subnet không tự động egress Internet chỉ để cài package.
+- [ ] No public IP or `0.0.0.0/0`/`::/0` administrative inbound violating policy.
+- [ ] Chosen an identity-aware mechanism: **managed sessions, VPN, ZTNA, or private bastion** when needed.
+- [ ] IAM/SSO/MFA, PAM/JIT, target scoping, and appropriate logging present.
+- [ ] If managing via private endpoints, **endpoint DNS, endpoint SG, IAM, agent, and service reachability** are all in place.
+- [ ] Reaching an access path is not equated with permission to manipulate every resource.
+- [ ] Break-glass/OOB plan exists and role/session revocation tested.
+- [ ] Management subnet does not automatically egress to the Internet just to install packages.
 
-### 31.5. Kiểm thử cấu hình và vận hành
+### 31.5. Configuration and Operational Testing
 
-- [ ] Terraform format/validation/plan được review từ đúng workspace; plan không sửa tài nguyên ngoài scope.
-- [ ] Sau apply, effective routes, SG attachments, NAT/IGW state và subnets được kiểm qua cloud API.
-- [ ] Đã tách **configuration VERIFIED** khỏi **application traffic NOT_RUN** nếu chưa có workloads.
-- [ ] Positive tests có target khỏe, đúng source identity và TLS/application verification.
-- [ ] Negative tests có PEP evidence và positive control, không suy DENY chỉ từ timeout.
-- [ ] Có ít nhất một kiểm tra direct-to-private, direct-to-management, non-edge-to-app và IPv6 bypass khi áp dụng.
-- [ ] Flow logs và control-plane audit có dữ liệu, time sync UTC, source/target/rule details cần thiết.
-- [ ] `UNKNOWN/INCONCLUSIVE/NOT_RUN` được hiển thị đúng khi monitoring hoặc endpoint thiếu.
-- [ ] Test traffic nằm trong scope, có rate limit và không quét cả VPC/production.
-- [ ] Các lỗi được chẩn đoán theo **DNS → route → firewall → listener/TLS → app/identity**, không nới mọi quyền.
+- [ ] Terraform format/validation/plan reviewed from the right workspace; plan alters no out-of-scope resources.
+- [ ] After apply, effective routes, SG attachments, NAT/IGW states, and subnets verified via cloud API.
+- [ ] Separated **configuration VERIFIED** from **application traffic NOT_RUN** when workloads do not yet exist.
+- [ ] Positive tests use a healthy target, exact source identity, and TLS/application verification.
+- [ ] Negative tests have PEP evidence and positive controls, never inferring DENY solely from timeout.
+- [ ] At least one check each for direct-to-private, direct-to-management, non-edge-to-app, and IPv6 bypass where applicable.
+- [ ] Flow logs and control-plane audits have real data, UTC sync, and required source/target/rule details.
+- [ ] `UNKNOWN/INCONCLUSIVE/NOT_RUN` accurately displayed when monitoring or endpoints are missing.
+- [ ] Test traffic stays in scope, rate-limited, and never scans the entire VPC or production.
+- [ ] Errors diagnosed along **DNS → route → firewall → listener/TLS → app/identity**, never relaxing all rules.
 
-### 31.6. Resilience, evidence và cleanup
+### 31.6. Resilience, Evidence, and Cleanup
 
-- [ ] Đã ghi **single-AZ limitation** của lab, không tuyên bố HA production.
-- [ ] Khi mở multi-AZ, route NAT và dependencies của mỗi AZ đã được kiểm.
-- [ ] NAT/control plane/management endpoint outage có runbook hoặc tabletop.
-- [ ] Logs và test outputs được lưu restricted, không có keys/tokens/PII trong báo cáo chung.
-- [ ] Evidence inventory ghi UTC, tool/provider version, asset IDs, config revision và kết quả test.
-- [ ] Có reviewer độc lập hoặc peer review cho security outcome theo scope.
-- [ ] Destroy plan được duyệt, state không chứa tài nguyên ngoài lab.
-- [ ] Sau cleanup, xác minh không còn billable NAT Gateway/EIP/endpoints/VM/LB ngoài ý định.
-- [ ] Retained evidence/state được bảo vệ theo retention/legal hold, không xóa nếu còn nghĩa vụ.
+- [ ] Documented the **single-AZ limitation** of the lab; no production HA claims made.
+- [ ] When scaling multi-AZ, per-AZ NAT routes and dependencies verified.
+- [ ] NAT/control plane/management endpoint outages have runbooks or tabletops.
+- [ ] Logs and test outputs stored restricted, with no keys/tokens/PII in shared reports.
+- [ ] Evidence inventory records UTC, tool/provider versions, asset IDs, config revisions, and test results.
+- [ ] Independent reviewer or peer review verified security outcomes per scope.
+- [ ] Destroy plan approved; state contains no non-lab resources.
+- [ ] After cleanup, verified no unintended billable NAT Gateways/EIPs/endpoints/VMs/LBs remain.
+- [ ] Retained evidence/state protected under retention/legal hold; not deleted if obligations remain.
 
-### 31.7. Những dấu hiệu cần dừng trước khi công bố kết quả
+### 31.7. Red Flags Requiring a Stop Before Publishing Results
 
-Không công bố lab đạt security khi:
+Do not declare the lab passes security checks when:
 
-1. **Chỉ tạo ba subnets** nhưng chưa kiểm route associations, SG effective policy.
-2. Public, private và management đều attach cùng một security group allow-all.
-3. Management bị buộc mở public SSH do session agent chưa có private endpoint.
-4. NAT route được xem là bằng chứng mọi outbound destinations bị kiểm soát.
-5. IPv6 hoặc interface phụ tạo ingress ngoài intended trust boundary.
-6. Negative test timeout do target down, không có positive control hoặc PEP decision log.
-7. File IaC/state/report chứa cloud credentials hoặc private key.
-8. Terraform workspace có shared production resources và destroy plan chưa được duyệt.
+1. **Only three subnets were created** without checking route associations and effective SG policies.
+2. Public, private, and management all share an allow-all security group.
+3. Management was forced to open public SSH because the session agent lacked private endpoints.
+4. A NAT route is treated as proof that all outbound destinations are controlled.
+5. IPv6 or a secondary interface creates ingress outside the intended trust boundary.
+6. A negative test timed out due to a down target without positive controls or PEP decision logs.
+7. IaC/state/report files contain cloud credentials or private keys.
+8. The Terraform workspace holds shared production resources and the destroy plan lacks approval.
 
-**Kết luận:** ba subnet chỉ là **khung địa chỉ và định tuyến**. Một kiến trúc mạng có phòng vệ phải kết hợp **đúng CIDR, đúng route, đúng security groups/firewall, quản trị theo danh tính, kiểm soát outbound, observability và kiểm thử positive/negative có bằng chứng**. Public không có nghĩa mọi instance công khai; private không có nghĩa không thể bị truy cập ngang; management không có nghĩa an toàn nếu quyền truy cập rộng. Bản lab một AZ/Terraform trên đây cung cấp nền tảng để học và kiểm chứng cấu hình, còn các hành vi ứng dụng/SSM/HA cần **mở rộng có phê duyệt và đo thực tế** trước khi đánh giá cao hơn.
+**Conclusion:** three subnets are merely an **addressing and routing skeleton**. A defensible network architecture must combine **proper CIDRs, proper routes, proper security groups/firewalls, identity-based management, outbound control, observability, and evidenced positive/negative tests**. Public does not mean every instance is exposed; private does not mean immune to lateral access; management does not mean secure if access is overly broad. This single-AZ/Terraform lab provides a baseline to learn and verify configurations, while application/SSM/HA behaviors require **approved expansion and live measurement** before claiming higher assurance.
 
-## 32. Tài liệu tham khảo và mở rộng
+## 32. References and Further Reading
 
-Những nguồn dưới đây cung cấp kiến thức nền và documentation để **đối chiếu trước khi triển khai trên phiên bản cloud/provider cụ thể**. Bản bài không khẳng định đã chạy Terraform, tạo subnet hoặc đo network production.
+The resources below provide background knowledge and documentation to **cross-check before deploying on specific cloud/provider versions**. This lesson does not claim to have run Terraform, created subnets, or measured a production network.
 
-### 32.1. Địa chỉ IP, routing và segmentation
+### 32.1. IP Addressing, Routing, and Segmentation
 
-- [RFC 1918 — Address Allocation for Private Internets](https://www.rfc-editor.org/rfc/rfc1918): các dải IPv4 private.
-- [RFC 4632 — Classless Inter-domain Routing (CIDR)](https://www.rfc-editor.org/rfc/rfc4632): địa chỉ/prefix và route aggregation.
-- [RFC 8200 — Internet Protocol Version 6 (IPv6)](https://www.rfc-editor.org/rfc/rfc8200): IPv6 packet model và khái niệm địa chỉ.
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): thiết kế firewall policy và rule lifecycle.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): policy enforcement, identity và least privilege.
-- [NIST SP 800-125B — Secure Virtual Network Configuration for Virtual Machine Protection](https://csrc.nist.gov/pubs/sp/800/125/b/final): cách tiếp cận bảo vệ các mạng ảo/VM.
+- [RFC 1918 — Address Allocation for Private Internets](https://www.rfc-editor.org/rfc/rfc1918): private IPv4 ranges.
+- [RFC 4632 — Classless Inter-domain Routing (CIDR)](https://www.rfc-editor.org/rfc/rfc4632): address/prefix and route aggregation.
+- [RFC 8200 — Internet Protocol Version 6 (IPv6)](https://www.rfc-editor.org/rfc/rfc8200): IPv6 packet model and addressing concepts.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): firewall policy design and rule lifecycle.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): policy enforcement, identity, and least privilege.
+- [NIST SP 800-125B — Secure Virtual Network Configuration for Virtual Machine Protection](https://csrc.nist.gov/pubs/sp/800/125/b/final): approach to protecting virtual/VM networks.
 
-### 32.2. AWS VPC và Terraform
+### 32.2. AWS VPC and Terraform
 
-- [AWS VPC — What is Amazon VPC?](https://docs.aws.amazon.com/vpc/latest/userguide/what-is-amazon-vpc.html): VPC, subnets và route concepts.
-- [AWS VPC — Subnet CIDR blocks](https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html): địa chỉ dùng được và reservations.
+- [AWS VPC — What is Amazon VPC?](https://docs.aws.amazon.com/vpc/latest/userguide/what-is-amazon-vpc.html): VPC, subnets, and route concepts.
+- [AWS VPC — Subnet CIDR blocks](https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html): usable addresses and reservations.
 - [AWS VPC — Route tables](https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Route_Tables.html): route associations, main/local/default routes.
 - [AWS VPC — Internet Gateways](https://docs.aws.amazon.com/vpc/latest/userguide/VPC_Internet_Gateway.html): public IPv4/IPv6 connectivity.
-- [AWS VPC — NAT Gateways](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html): NAT outbound, route behavior và availability.
-- [AWS VPC — Security groups](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html): stateful allow rules và SG references.
+- [AWS VPC — NAT Gateways](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html): NAT outbound, route behavior, and availability.
+- [AWS VPC — Security groups](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html): stateful allow rules and SG references.
 - [AWS VPC — Network ACLs](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html): stateless subnet-level filtering.
-- [AWS VPC — VPC Flow Logs](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html): traffic visibility và limitations.
-- [AWS VPC — Interface endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/create-interface-endpoint.html): private connectivity, SG và DNS.
-- [AWS Systems Manager — Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html): managed sessions, prerequisites và audit.
-- [Terraform AWS Provider documentation](https://registry.terraform.io/providers/hashicorp/aws/latest/docs): resource/provider semantics; đối chiếu với version đã pin.
-- [Terraform — Plan](https://developer.hashicorp.com/terraform/cli/commands/plan): review proposed changes trước khi apply.
-- [Terraform — State](https://developer.hashicorp.com/terraform/language/state): state ownership và bảo vệ thông tin nhạy cảm.
+- [AWS VPC — VPC Flow Logs](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html): traffic visibility and limitations.
+- [AWS VPC — Interface endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/create-interface-endpoint.html): private connectivity, SGs, and DNS.
+- [AWS Systems Manager — Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html): managed sessions, prerequisites, and audit.
+- [Terraform AWS Provider documentation](https://registry.terraform.io/providers/hashicorp/aws/latest/docs): resource/provider semantics; cross-check with pinned version.
+- [Terraform — Plan](https://developer.hashicorp.com/terraform/cli/commands/plan): review proposed changes before apply.
+- [Terraform — State](https://developer.hashicorp.com/terraform/language/state): state ownership and protecting sensitive data.
 
-### 32.3. Application security, logging và incident readiness
+### 32.3. Application Security, Logging, and Incident Readiness
 
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): Pod traffic policies và CNI support.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): secure transport và peer authentication.
-- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): log retention, access và analysis.
-- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): incident handling và recovery.
-- [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS verification và cấu hình bảo mật.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ event logs và tránh ghi dữ liệu bí mật.
-
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): Pod traffic policies and CNI support.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): secure transport and peer authentication.
+- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): log retention, access, and analysis.
+- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): incident handling and recovery.
+- [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS verification and secure configuration.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting event logs and avoiding logging secrets.

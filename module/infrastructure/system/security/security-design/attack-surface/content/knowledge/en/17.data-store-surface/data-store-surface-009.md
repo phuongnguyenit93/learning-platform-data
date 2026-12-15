@@ -1,661 +1,661 @@
-# Object storage: kiểm soát quyền truy cập và bảo vệ dữ liệu dạng đối tượng
+# Object storage: access control and protecting object data
 
-Object storage là mô hình lưu dữ liệu dưới dạng các đối tượng độc lập trong một vùng lưu trữ logic, thường được gọi là bucket hoặc container. Mỗi object thường gồm nội dung dữ liệu, một định danh/key và metadata. Ứng dụng truy cập object qua API hoặc endpoint của nhà cung cấp cloud thay vì thao tác trực tiếp với block device hay filesystem truyền thống. Mô hình này phù hợp với ảnh, video, tài liệu, log, bản sao lưu, artifact, dữ liệu phân tích và nội dung tĩnh của website.
+Object storage is a storage model that holds data as independent objects inside a logical storage space, commonly called a bucket or container. Each object typically consists of data content, an identifier/key, and metadata. Applications access objects via cloud provider APIs or endpoints rather than operating directly on block devices or traditional filesystems. This model suits images, videos, documents, logs, backups, artifacts, analytics datasets, and static website content.
 
-Object storage là một phần quan trọng của **data store attack surface** vì dữ liệu có thể được truy cập từ nhiều workload, user, account, project hoặc dịch vụ bên ngoài. Một bucket public ngoài chủ đích, policy quá rộng, signed URL bị lộ, service account có quyền đọc toàn bộ dữ liệu hoặc replication sai phạm vi đều có thể tạo đường rò rỉ. Quyền ghi cũng quan trọng: attacker có thể thay nội dung, ghi đè object, đưa nội dung độc hại vào pipeline xử lý hoặc xóa dữ liệu và bản sao.
+Object storage is a critical part of the **data store attack surface** because data can be accessed from many workloads, users, accounts, projects, or external services. An accidentally public bucket, overly permissive policy, leaked signed URL, service account with full read permissions, or mis-scoped replication can create a leakage path. Write permissions matter too: attackers can alter content, overwrite objects, inject malicious inputs into processing pipelines, or delete data and backups.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, cần kiểm kê object storage từ bucket/container đến từng nhóm dữ liệu, policy, identity, endpoint, key mã hóa, replication và quy trình lifecycle. Mục tiêu là xác định dữ liệu nào tồn tại, ai có thể đọc/ghi/xóa/chia sẻ, dữ liệu đi qua những dịch vụ nào, bản sao được lưu ở đâu và bằng chứng truy cập có được ghi nhận hay không. Một thiết kế tốt kết hợp phân loại dữ liệu, quyền tối thiểu, ranh giới tenant, mã hóa, retention, logging và kiểm soát đường phân phối.
+Within the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, inventorying object storage spans buckets/containers down to data groups, policies, identities, endpoints, encryption keys, replication, and lifecycle rules. The objective is to determine what data exists, who can read/write/delete/share it, which services process it, where copies are kept, and whether access evidence is recorded. Effective design combines data classification, least privilege, tenant boundaries, encryption, retention, logging, and distribution controls.
 
-## 1. Object storage là gì?
+## 1. What is object storage?
 
-Trong object storage, dữ liệu được lưu thành object. Một object thường có:
+In object storage, data is stored as objects. An object typically includes:
 
-- **Object key/name:** định danh object trong bucket/container.
-- **Object data:** nội dung thực tế, ví dụ ảnh, file PDF, archive hoặc bản backup.
-- **Metadata:** thông tin mô tả như Content-Type, kích thước, thời gian tạo, checksum hoặc custom metadata.
-- **Version:** phiên bản của object nếu dịch vụ hỗ trợ versioning.
-- **Policy/context:** quyền truy cập có hiệu lực từ identity policy, resource policy, ACL hoặc cơ chế tương đương.
+- **Object key/name:** identifier of the object within a bucket/container.
+- **Object data:** actual content, such as an image, PDF file, archive, or backup.
+- **Metadata:** descriptive details such as `Content-Type`, size, creation time, checksum, or custom metadata.
+- **Version:** version of the object if versioning is enabled on the service.
+- **Policy/context:** effective access permissions derived from identity policies, resource policies, ACLs, or equivalent mechanisms.
 
-Bucket/container là vùng chứa object và thường là nơi cấu hình policy, versioning, lifecycle, encryption, logging, replication và network access. Cấu trúc object key có thể trông giống đường dẫn thư mục, nhưng trong nhiều hệ thống đây chỉ là chuỗi định danh có prefix. Prefix không mặc nhiên là thư mục hoặc ranh giới bảo mật.
+A bucket/container holds objects and is typically where policies, versioning, lifecycle, encryption, logging, replication, and network access are configured. Object key structures may resemble directory paths, yet in many systems they are flat identifier strings with prefixes. A prefix is not inherently a directory or a security boundary.
 
-### 1.1. Object storage khác file storage và block storage
+### 1.1. Object Storage vs. File Storage vs. Block Storage
 
-| Mô hình | Cách lưu | Truy cập thường gặp | Ví dụ sử dụng |
+| Model | Storage Structure | Common Access | Example Use Cases |
 |---|---|---|---|
-| Object storage | Object với key và metadata trong bucket/container | HTTP API, SDK, CLI, endpoint của cloud | Ảnh, tài liệu, log, backup, artifact, data lake |
-| File storage | File và directory theo cây filesystem | SMB, NFS hoặc file protocol | Shared drive, home directory, ứng dụng cần filesystem semantics |
-| Block storage | Các block dữ liệu được trình bày như volume | Block device gắn vào VM/server | Disk hệ điều hành, database volume, transactional workload |
+| Object storage | Objects with keys and metadata in buckets/containers | HTTP API, SDK, CLI, cloud endpoints | Images, documents, logs, backups, artifacts, data lakes |
+| File storage | Files and directories in a filesystem tree | SMB, NFS, or file protocols | Shared drives, home directories, apps requiring filesystem semantics |
+| Block storage | Data blocks presented as volumes | Block device attached to VM/server | OS disks, database volumes, transactional workloads |
 
-Object storage thường có khả năng mở rộng lớn và tích hợp tốt với dịch vụ cloud, nhưng ứng dụng cần hiểu API semantics, consistency, versioning, metadata và policy của nhà cung cấp. Không nên gắn bucket như một filesystem rồi giả định mọi hành vi rename, lock hoặc permission giống file server.
+Object storage offers massive scalability and tight integration with cloud services, but applications must respect provider API semantics, consistency, versioning, metadata, and policies. Never mount a bucket as a filesystem and assume rename, locking, or permission semantics match a file server.
 
-## 2. Mô hình của các nhà cung cấp cloud
+## 2. Cloud provider models
 
-Các nền tảng dùng tên và mô hình quản trị khác nhau:
+Platforms use different resource hierarchies and terminology:
 
-| Nhà cung cấp | Vùng chứa | Định danh object | Các cơ chế quyền thường gặp |
+| Provider | Container | Object Identifier | Common Permission Mechanisms |
 |---|---|---|---|
-| AWS | S3 bucket | Object key | IAM policy, bucket policy, access point policy, ACL trong các trường hợp còn dùng |
-| Google Cloud | Cloud Storage bucket | Object name | IAM policy ở bucket/project, uniform bucket-level access hoặc ACL trong cấu hình tương thích |
-| Microsoft Azure | Storage account và Blob container | Blob name | Azure RBAC, role assignment, container access level, SAS và cơ chế authorization của Storage |
+| AWS | S3 bucket | Object key | IAM policies, bucket policies, access point policies, legacy ACLs where enabled |
+| Google Cloud | Cloud Storage bucket | Object name | Bucket/project IAM policies, uniform bucket-level access, or legacy compatibility ACLs |
+| Microsoft Azure | Storage account and Blob container | Blob name | Azure RBAC, role assignments, container access levels, SAS, and Storage authorization mechanisms |
 
-Không nên coi bucket, container và storage account là cùng một cấp tài nguyên. Một storage account Azure có thể chứa nhiều dịch vụ và container; AWS S3 bucket và Google Cloud bucket có mô hình riêng. Khi kiểm kê đa cloud, hãy ghi đúng cấp resource, principal, policy và endpoint.
+Do not treat AWS buckets, Google Cloud buckets, and Azure containers/storage accounts as identical resource tiers. An Azure storage account holds multiple services and containers; AWS S3 and Google Cloud Storage have their own models. When inventorying across multiple clouds, record exact resource levels, principals, policies, and endpoints.
 
-## 3. Xác định object storage attack surface
+## 3. Mapping the object storage attack surface
 
-Một luồng object storage điển hình:
+A typical object storage flow:
 
 ~~~mermaid
 flowchart LR
-    User["Người dùng / đối tác"] --> App["Ứng dụng và API"]
+    User["User / partner"] --> App["Application and API"]
     App -->|Upload / download| Bucket["Bucket / container"]
     Bucket --> Event["Event notification"]
     Event --> Worker["Worker / serverless processor"]
     Worker --> Scan["Scan / transform / index"]
     Scan --> Approved["Approved object store"]
     Approved --> CDN["CDN / download endpoint"]
-    CDN --> Browser["Người nhận nội dung"]
+    CDN --> Browser["Content recipient"]
     Bucket --> Backup["Replication / backup"]
     Bucket --> Audit["Access logs / audit events"]
     App --> Identity["Workload identity"]
     Identity --> Bucket
 ~~~
 
-Các ranh giới tin cậy cần được ghi nhận:
+Trust boundaries to document:
 
-- User hoặc đối tác gửi object vào ứng dụng.
-- API xác thực caller và quyết định tenant/object scope.
-- Workload identity truy cập bucket.
-- Object storage áp dụng policy và encryption.
-- Event notification kích hoạt worker xử lý dữ liệu không tin cậy.
-- Worker ghi kết quả sang vùng lưu trữ khác.
-- CDN hoặc signed URL phân phối object ra ngoài.
-- Replication đưa dữ liệu sang account, project hoặc region khác.
-- Audit/log pipeline lưu dấu vết truy cập.
+- Users or partners submitting objects to the application.
+- API authenticating callers and determining tenant/object scope.
+- Workload identities accessing the bucket.
+- Object storage enforcing policies and encryption.
+- Event notifications triggering workers on untrusted data.
+- Workers writing processed outputs to another storage tier.
+- CDNs or signed URLs distributing objects externally.
+- Replication copying data across accounts, projects, or regions.
+- Audit/log pipelines recording access trails.
 
-Một bucket không phải lúc nào cũng là điểm cuối của luồng dữ liệu. Object có thể được copy, transform, export, replicate, index, preview hoặc gửi đến hệ thống bên thứ ba. Cần inventory cả các bản sao và consumer.
+A bucket is rarely the end of a data flow. Objects may be copied, transformed, exported, replicated, indexed, previewed, or sent to third-party systems. Inventory all copies and consumers alike.
 
-### 3.1. Nguồn phát hiện
+### 3.1. Discovery Sources
 
-- Cloud asset inventory và resource manager.
-- IaC repository, module storage và deployment pipeline.
-- Bucket/container policy, ACL và access point.
-- IAM binding, service account, managed identity và role assignment.
-- Storage access log, data access audit và event notification.
-- CDN, static website, custom domain, DNS và signed URL service.
-- Backup, replication, lifecycle và data export configuration.
-- Secret manager/KMS và key policy.
-- Ứng dụng, SDK, environment variable và storage endpoint được cấu hình.
-- Ticket/data catalog ghi nhận owner, classification và retention.
+- Cloud asset inventories and resource managers.
+- IaC repositories, storage modules, and deployment pipelines.
+- Bucket/container policies, ACLs, and access points.
+- IAM bindings, service accounts, managed identities, and role assignments.
+- Storage access logs, data access audits, and event notifications.
+- CDNs, static websites, custom domains, DNS, and signed URL services.
+- Backup, replication, lifecycle, and data export configurations.
+- Secret managers/KMS and key policies.
+- Applications, SDKs, environment variables, and configured storage endpoints.
+- Tickets/data catalogs documenting owners, classifications, and retention.
 
-Chỉ xem cấu hình trong IaC là chưa đủ. Bucket có thể được tạo thủ công, policy có thể thay đổi qua console hoặc một dịch vụ managed có thể tạo object/bucket phụ. Cần đối chiếu desired state với inventory thực tế của cloud.
+Checking IaC alone is insufficient. Buckets may be created manually, policies altered in consoles, or auxiliary objects/buckets created by managed services. Reconcile desired state against live cloud inventory.
 
-## 4. Inventory cho bucket và object
+## 4. Bucket and object inventory
 
-Inventory nên phản ánh tài sản, dữ liệu, quyền và cách phân phối.
+Inventories should reflect assets, data, permissions, and distribution paths.
 
-| Trường | Nội dung cần ghi |
+| Field | Details to Record |
 |---|---|
-| Storage ID | Resource ID đầy đủ của bucket/container/storage account |
-| Provider and scope | Nhà cung cấp, organization/account/project/subscription và region |
-| Name and endpoint | Bucket/container name, endpoint, custom domain và access point |
-| Owner | Business owner, technical owner và nhóm vận hành |
-| Purpose | Mục đích lưu trữ và ứng dụng sử dụng |
-| Data classification | Public, internal, confidential, restricted hoặc phân loại của tổ chức |
-| Data subjects | Loại dữ liệu cá nhân, khách hàng, tài chính, log hoặc dữ liệu hệ thống nếu có |
-| Access model | IAM, resource policy, ACL, SAS/signed URL, access point và public access |
-| Principals | User, group, service account, workload identity và external principal |
-| Network exposure | Public endpoint, private endpoint, VPC endpoint, firewall và CDN |
-| Encryption | TLS, encryption at rest, key type, KMS key reference và key owner |
-| Versioning/retention | Versioning, soft delete, object lock, legal hold và lifecycle |
-| Replication/backup | Destination, account/project, region, key và retention |
-| Events/integrations | Queue, function, worker, data pipeline và third-party consumer |
-| Logging | Data access audit, storage access log, retention và log destination |
-| Public distribution | Website hosting, CDN, signed URL và cache policy |
-| Lifecycle | Active, archived, migration, pending deletion hoặc decommissioned |
-| Evidence/review | Policy snapshot, audit evidence, last review và remediation owner |
+| Storage ID | Full resource ID of the bucket/container/storage account |
+| Provider and scope | Provider, organization/account/project/subscription, and region |
+| Name and endpoint | Bucket/container name, endpoint, custom domain, and access point |
+| Owner | Business owner, technical owner, and operations team |
+| Purpose | Storage purpose and consuming applications |
+| Data classification | Public, internal, confidential, restricted, or organizational tier |
+| Data subjects | Personal, customer, financial, log, or system data types if present |
+| Access model | IAM, resource policy, ACL, SAS/signed URL, access point, and public access |
+| Principals | Users, groups, service accounts, workload identities, and external principals |
+| Network exposure | Public endpoint, private endpoint, VPC endpoint, firewalls, and CDN |
+| Encryption | TLS, encryption at rest, key type, KMS key reference, and key owner |
+| Versioning/retention | Versioning, soft delete, object lock, legal hold, and lifecycle |
+| Replication/backup | Destination, account/project, region, key, and retention |
+| Events/integrations | Queues, functions, workers, data pipelines, and third-party consumers |
+| Logging | Data access audits, storage access logs, retention, and log destinations |
+| Public distribution | Website hosting, CDN, signed URLs, and cache policies |
+| Lifecycle | Active, archived, migration, pending deletion, or decommissioned |
+| Evidence/review | Policy snapshots, audit evidence, last review, and remediation owner |
 
-Không lưu object content, secret, signed URL hoặc token vào inventory. Với dữ liệu nhạy cảm, dùng resource ID, prefix đã phân loại, data catalog reference và metadata tối thiểu.
+Never store object contents, secrets, signed URLs, or tokens in the inventory. For sensitive data, record resource IDs, classified prefixes, data catalog references, and minimal metadata.
 
-## 5. Phân loại dữ liệu và mục đích lưu trữ
+## 5. Data classification and storage purpose
 
-Không thể áp dụng cùng một policy cho mọi bucket. Ảnh website public, bản backup database, log bảo mật và tài liệu khách hàng có nhu cầu truy cập, retention và phân phối khác nhau.
+The same policy cannot govern every bucket. Public website assets, database backups, security logs, and customer documents have distinct access, retention, and distribution needs.
 
-Một phân loại thực tế có thể gồm:
+A practical classification scheme may include:
 
-- **Public:** nội dung được phép công bố, ví dụ ảnh và tài liệu marketing đã duyệt.
-- **Internal:** tài liệu dùng trong tổ chức, không dành cho truy cập Internet công khai.
-- **Confidential:** dữ liệu khách hàng, hợp đồng, báo cáo nội bộ hoặc dữ liệu kinh doanh nhạy cảm.
-- **Restricted:** credential, bản backup có dữ liệu nhạy cảm, dữ liệu được quản lý bởi yêu cầu pháp lý hoặc dữ liệu có tác động cao nếu bị lộ.
+- **Public:** approved publishable content, such as marketing images and public docs.
+- **Internal:** organizational documents not intended for public Internet access.
+- **Confidential:** customer data, contracts, internal reports, or sensitive business records.
+- **Restricted:** credentials, backups containing sensitive data, regulated data, or high-impact secrets.
 
-Phân loại phải gắn với owner và mục đích. Một bucket chứa nhiều loại dữ liệu có thể cần tách thành các bucket/container hoặc prefix với policy được kiểm soát. Nếu dùng prefix, cần xác minh policy thực sự giới hạn principal theo prefix; tên prefix tự nó không tạo ra quyền riêng.
+Tie classification to an owner and purpose. A bucket holding mixed data classes may need splitting into separate buckets/containers or prefixes with enforced policies. If using prefixes, verify policies actually constrain principals by prefix; a prefix name alone creates no permissions.
 
-### 5.1. Tách bucket theo trust boundary
+### 5.1. Separating Buckets by Trust Boundary
 
-Tách bucket/container khi có khác biệt đáng kể về:
+Separate buckets/containers when significant differences exist in:
 
-- Mức độ nhạy cảm và đối tượng được phép đọc.
-- Nhóm owner hoặc vòng đời dữ liệu.
-- Môi trường production và non-production.
-- Public distribution và private storage.
-- Retention, legal hold hoặc object lock.
+- Sensitivity levels and authorized readers.
+- Owning teams or data lifecycles.
+- Production versus non-production environments.
+- Public distribution versus private storage.
+- Retention, legal holds, or object locks.
 - Region/data residency.
-- KMS key và người quản trị key.
-- Replication destination hoặc yêu cầu backup.
+- KMS keys and key administrators.
+- Replication destinations or backup requirements.
 
-Một bucket riêng giúp áp dụng policy độc lập, nhưng không tự động cô lập nếu IAM ở cấp account/project quá rộng hoặc service identity có quyền trên tất cả bucket. Cần đánh giá effective access từ mọi cấp policy.
+Separate buckets allow independent policies, yet do not automatically isolate access if account/project IAM is overly broad or service identities hold permissions across all buckets. Evaluate effective access across every policy tier.
 
-## 6. IAM, bucket policy và ACL
+## 6. IAM, bucket policies, and ACLs
 
-Object storage thường có nhiều lớp authorization. Một request có thể chịu ảnh hưởng từ identity policy, bucket/container policy, access point, ACL, organization policy, network policy hoặc cơ chế authorization riêng của nhà cung cấp.
+Object storage frequently involves layered authorization. A request can be governed by identity policies, bucket/container policies, access points, ACLs, organization policies, network policies, or provider-specific mechanisms.
 
-### 6.1. Identity-based và resource-based policy
+### 6.1. Identity-Based and Resource-Based Policies
 
-- **Identity-based policy:** gắn quyền vào user, group, role, service account hoặc principal.
-- **Resource-based policy:** gắn policy trực tiếp vào bucket/container/object hoặc access point.
-- **ACL:** cơ chế quyền cũ hoặc bổ sung theo từng object/bucket trong một số nền tảng/cấu hình.
-- **Organization guardrail:** policy cấp tổ chức/account/subscription có thể giới hạn hành động được phép.
+- **Identity-based policies:** attach permissions to users, groups, roles, service accounts, or principals.
+- **Resource-based policies:** attach policies directly to buckets/containers/objects or access points.
+- **ACLs:** legacy or supplementary per-object/per-bucket permissions in certain platforms/configurations.
+- **Organization guardrails:** org/account/subscription-level policies restricting allowable actions.
 
-Một policy ở bucket có thể cho phép principal từ account/project khác truy cập. Ngược lại, identity policy có thể cấp quyền đọc bucket mà người quản trị bucket không nhìn thấy nếu chỉ xem một lớp policy. Cần phân tích quyền hiệu lực bằng công cụ của nhà cung cấp và kiểm tra cả principal bên ngoài tổ chức.
+A bucket policy can grant access to external accounts/projects. Conversely, an identity policy can grant bucket read access invisible when inspecting only the bucket policy. Analyze effective permissions using provider tools and check for external principals.
 
-### 6.2. Least privilege theo thao tác
+### 6.2. Least Privilege by Operation
 
-Không gom mọi quyền storage vào một role đọc/ghi toàn bucket nếu ứng dụng chỉ cần một phần chức năng. Các thao tác cần phân biệt:
+Never collapse all storage permissions into a bucket-wide read/write role when an application needs a subset. Distinguish operations:
 
-- List bucket hoặc list object theo prefix.
-- Read/get object và metadata.
-- Create/put object.
-- Overwrite object.
-- Delete object hoặc delete version.
-- Get/set object ACL hoặc metadata.
-- Set bucket policy, CORS, lifecycle, replication hoặc website configuration.
-- Manage encryption/key configuration.
-- Read bucket inventory, access log hoặc audit configuration.
+- Listing buckets or listing objects by prefix.
+- Reading/getting objects and metadata.
+- Creating/putting objects.
+- Overwriting objects.
+- Deleting objects or deleting versions.
+- Getting/setting object ACLs or metadata.
+- Setting bucket policies, CORS, lifecycle, replication, or website configurations.
+- Managing encryption/key settings.
+- Reading bucket inventories, access logs, or audit configurations.
 
-Một workload upload có thể chỉ cần tạo object trong prefix riêng, không cần list toàn bucket hoặc xóa object cũ. Một worker xử lý ảnh có thể cần đọc từ bucket input và ghi vào bucket output, không cần thay đổi bucket policy.
+An upload workload may only need object creation within its own prefix, without listing the whole bucket or deleting prior objects. An image-processing worker may need read access on an input bucket and write access on an output bucket, without changing bucket policies.
 
-### 6.3. ACL và cơ chế quyền cũ
+### 6.3. ACLs and Legacy Permission Models
 
-ACL có thể làm quyền truy cập khó quan sát vì quyền được gắn ở cấp object hoặc bucket và không nằm trong policy chính mà nhóm vận hành thường review. Nếu nền tảng hỗ trợ chế độ quản lý quyền tập trung như uniform bucket-level access hoặc tắt ACL, cân nhắc dùng để giảm độ phức tạp sau khi xác minh tương thích.
+ACLs obscure effective access because permissions attach per object or bucket outside the primary policies teams usually review. Where platforms support centralized permission management such as uniform bucket-level access or disabling ACLs, consider adopting it after verifying compatibility to reduce complexity.
 
-Không bật/tắt ACL mode một cách đột ngột trên bucket đang có consumer phụ thuộc. Trước khi thay đổi, inventory ACL hiện tại, principal được cấp, ứng dụng sử dụng và hành vi migration; sau đó kiểm thử và chuyển đổi theo kế hoạch.
+Never toggle ACL modes abruptly on active buckets with dependent consumers. Before changing, inventory existing ACLs, granted principals, consuming apps, and migration behavior; then test and transition systematically.
 
-## 7. Public access và bucket exposure
+## 7. Public access and bucket exposure
 
-Một bucket public có thể là thiết kế hợp lệ cho nội dung được phép công bố, nhưng public access ngoài chủ đích thường là phát hiện nghiêm trọng. Rủi ro không chỉ là đọc object: public write có thể cho phép thay nội dung website, đưa file độc hại vào pipeline hoặc tạo chi phí lưu trữ lớn.
+A public bucket can be legitimate for intentionally public content, whereas unintended public access is usually a critical finding. Risk goes beyond reading objects: public write allows defacing website assets, injecting malicious files into pipelines, or incurring high storage costs.
 
-### 7.1. Các đường public access
+### 7.1. Paths to Public Access
 
-- Bucket/container policy cho phép anonymous principal.
-- ACL cấp quyền public cho bucket hoặc object.
-- Access point hoặc endpoint phụ có policy rộng.
-- Website hosting hoặc static website endpoint.
-- Signed URL/SAS được phát hành quá rộng hoặc có thời hạn dài.
-- CDN origin policy hoặc custom domain cấu hình sai.
-- IAM role hoặc federated principal bên ngoài được cấp quyền.
-- Cross-account/project resource policy cho phép principal không được dự kiến.
-- Object được copy sang bucket public hoặc vùng export không được bảo vệ.
+- Bucket/container policies allowing anonymous principals.
+- ACLs granting public access to buckets or objects.
+- Access points or auxiliary endpoints with broad policies.
+- Static website hosting endpoints.
+- Overly broad or long-lived signed URLs/SAS tokens.
+- Misconfigured CDN origin policies or custom domains.
+- External IAM roles or federated principals granted access.
+- Cross-account/project resource policies allowing unintended principals.
+- Objects copied to public buckets or unprotected export areas.
 
-### 7.2. Kiểm tra public access có hiệu lực
+### 7.2. Verifying Effective Public Access
 
-Không chỉ tìm một dòng policy có public hoặc wildcard principal. Cần xác minh:
+Do not merely grep a policy line for `public` or wildcard principals. Verify:
 
-1. Principal anonymous hoặc wildcard nào được cho phép?
-2. Quyền là list, read, write, delete hay quản trị policy?
-3. Policy áp dụng toàn bucket hay chỉ object/prefix?
-4. Có ACL hoặc access point nào cấp thêm quyền không?
-5. Organization/account-level guardrail có chặn public access không?
-6. CDN, website hosting hoặc custom domain có tạo đường truy cập riêng không?
-7. Signed URL/SAS có đang hoạt động và có thể được chia sẻ không?
-8. Có object public cũ hoặc cache còn tồn tại sau khi policy được sửa không?
+1. Which anonymous or wildcard principals are permitted?
+2. Are permissions list, read, write, delete, or policy admin?
+3. Does the policy span the entire bucket or specific objects/prefixes?
+4. Do any ACLs or access points grant extra access?
+5. Do organization/account-level guardrails block public access?
+6. Do CDNs, website hosting, or custom domains create separate access paths?
+7. Are signed URLs/SAS active and shareable?
+8. Do old public objects or cached copies persist after policies are fixed?
 
-Một bucket có endpoint Internet không đồng nghĩa object public. Dịch vụ có thể dùng public endpoint nhưng vẫn yêu cầu authentication và authorization. Ngược lại, private network không bảo vệ object nếu identity có quyền quá rộng hoặc dữ liệu được phát hành qua signed URL.
+Having an Internet-reachable service endpoint does not mean objects are public. Cloud services often use public endpoints while enforcing authentication and authorization. Conversely, private networks do not protect objects if identities hold broad permissions or data is distributed via signed URLs.
 
-### 7.3. Ngăn public access theo mặc định
+### 7.3. Blocking Public Access by Default
 
-Với dữ liệu private, bật các cơ chế public access prevention/block tương ứng của nhà cung cấp và dùng organization guardrail nếu phù hợp. Chỉ tạo ngoại lệ cho bucket public có owner, mục đích, dữ liệu đã duyệt và review date. Theo dõi thay đổi policy/ACL và phát hiện bucket mới không tuân thủ baseline.
+For private data, enable the provider's public access prevention/block controls and enforce organization guardrails where applicable. Allow exceptions only for public buckets with documented owners, purposes, approved data, and review dates. Monitor policy/ACL changes and detect non-compliant new buckets.
 
-## 8. Object key, prefix và tenant isolation
+## 8. Object keys, prefixes, and tenant isolation
 
-Object key thường là chuỗi định danh. Một ứng dụng có thể dùng prefix để nhóm dữ liệu theo tenant, user hoặc loại nội dung, ví dụ:
+Object keys are identifier strings. Applications often use prefixes to organize data by tenant, user, or content type, for example:
 
 ~~~text
 tenant-a/uploads/2026/contract.pdf
 tenant-b/uploads/2026/avatar.png
 ~~~
 
-Prefix hữu ích cho tổ chức, lifecycle và policy condition, nhưng không phải ranh giới bảo mật nếu ứng dụng chỉ dựa vào tên key do client gửi.
+Prefixes aid organization, lifecycle rules, and policy conditions, yet are not security boundaries if the application trusts client-supplied key names.
 
-### 8.1. Rủi ro IDOR trong object storage
+### 8.1. IDOR Risks in Object Storage
 
-Giả sử API nhận một object key từ client rồi tạo signed URL mà không xác minh object thuộc tenant hiện tại. Người dùng có thể thay key để nhận URL đến tài liệu của tenant khác. Đây là lỗi authorization kiểu IDOR/BOLA ở tầng ứng dụng, dù bucket policy không public.
+Suppose an API accepts an object key from a client and generates a signed URL without checking that the object belongs to the caller's tenant. A user can swap keys to obtain URLs for another tenant's documents. This is an application-layer IDOR/BOLA vulnerability even when bucket policies are private.
 
-Biện pháp:
+Mitigations:
 
-- Lấy tenant/user identity từ phiên đã xác thực, không lấy tenant ID từ input làm nguồn tin cậy.
-- Tra cứu quyền sở hữu object trong metadata/database hoặc policy mapping được bảo vệ.
-- Tạo object key phía server hoặc dùng ID khó đoán kết hợp authorization thực sự.
-- Kiểm tra quyền trên từng object trước khi tạo signed URL hoặc xử lý download.
-- Không coi UUID khó đoán là biện pháp thay thế authorization.
-- Giới hạn list operation theo prefix và tenant scope.
-- Dùng workload identity riêng hoặc policy condition phù hợp khi có thể.
+- Derive tenant/user identity from verified sessions; never trust client-supplied tenant IDs.
+- Look up object ownership in protected metadata/databases or policy mappings.
+- Generate object keys server-side or use unguessable IDs paired with real authorization.
+- Verify per-object permissions before generating signed URLs or streaming downloads.
+- Never treat unguessable UUIDs as substitutes for authorization.
+- Scope list operations strictly by prefix and tenant.
+- Use separate workload identities or policy conditions where supported.
 
-### 8.2. Prefix không thay thế authorization
+### 8.2. Prefixes Do Not Replace Authorization
 
-Nếu ứng dụng cho phép caller cung cấp tenantId và key, attacker có thể thay cả hai giá trị. Prefix condition trong bucket policy chỉ có ích khi principal và điều kiện được thiết kế để gắn với tenant identity đáng tin cậy. Không dùng label, metadata hoặc object key do client tự khai báo làm bằng chứng quyền sở hữu.
+If an app lets callers supply both `tenantId` and `key`, an attacker can alter both. Bucket-policy prefix conditions only help when principals and conditions bind to trusted tenant identities. Never use client-declared labels, metadata, or object keys as proof of ownership.
 
-### 8.3. Object key và tên file
+### 8.3. Object Keys and Filenames
 
-Không dùng trực tiếp tên file do người dùng cung cấp làm object key nếu có thể tránh. Tên file có thể chứa ký tự điều khiển, Unicode gây nhầm lẫn, thông tin cá nhân hoặc chuỗi ảnh hưởng đến URL/log. Tạo key bằng ID phía server và lưu original filename như metadata đã được kiểm tra, nếu nghiệp vụ cần hiển thị.
+Avoid using user-supplied filenames directly as object keys whenever possible. Filenames can contain control characters, confusing Unicode, personal data, or strings affecting URLs/logs. Generate keys using server-side IDs and store validated original filenames as metadata if display is required.
 
-## 9. Signed URL, SAS và capability link
+## 9. Signed URLs, SAS, and capability links
 
-Signed URL (ví dụ S3 presigned URL hoặc Google Cloud signed URL) và Azure SAS là credential tạm thời cho phép thực hiện một tập thao tác trên tài nguyên. Người giữ URL/token có thể dùng quyền được ký trong thời hạn và phạm vi cho phép mà không cần đăng nhập theo luồng thông thường của ứng dụng.
+Signed URLs (such as S3 presigned URLs or Google Cloud signed URLs) and Azure SAS are temporary credentials authorizing a specific set of operations on a resource. Anyone holding the URL/token can exercise those signed privileges within its validity window and scope without authenticating through the application's standard login flow.
 
-Đây là cơ chế hữu ích để upload/download trực tiếp, giảm tải backend và tránh cấp credential cloud cho client. Tuy nhiên, signed URL hoạt động như một **bearer capability**: ai có URL hợp lệ có thể sử dụng nó trong phạm vi được cấp.
+This is useful for direct uploads/downloads, offloading backends, and avoiding issuing cloud credentials to clients. However, a signed URL acts as a **bearer capability**: whoever holds a valid URL can use it within its granted scope.
 
-### 9.1. Phạm vi và thời hạn
+### 9.1. Scope and Lifetime
 
-Khi phát hành signed URL/SAS:
+When issuing signed URLs/SAS:
 
-- Chỉ cấp cho đúng object hoặc phạm vi cần thiết.
-- Chỉ cho phép HTTP method/operation cần thiết, ví dụ GET hoặc PUT.
-- Đặt expiry ngắn theo nhu cầu thực tế.
-- Giới hạn content type, content length hoặc checksum nếu cơ chế hỗ trợ và phù hợp.
-- Không cấp quyền list bucket hoặc truy cập prefix rộng cho thao tác tải một object.
-- Dùng HTTPS.
-- Không ghi URL đầy đủ vào log, analytics, ticket hoặc chat.
-- Không đặt signed URL trong query của trang có thể gửi referrer ra ngoài nếu có thể tránh.
-- Kiểm soát ai được quyền ký URL và credential nào được dùng.
+- Scope to a single specific object or minimal range.
+- Permit only required HTTP methods/operations, such as `GET` or `PUT`.
+- Set short expirations aligned with actual operational need.
+- Constrain content type, content length, or checksums where supported and appropriate.
+- Never grant list-bucket or broad prefix access for single-object downloads.
+- Require HTTPS.
+- Never log full URLs to logs, analytics, tickets, or chat.
+- Avoid placing signed URLs in query parameters of pages that may leak `Referer` headers where avoidable.
+- Control who can sign URLs and which signing credentials are used.
 
-### 9.2. Rủi ro của signed URL
+### 9.2. Risks of Signed URLs
 
-- URL bị lộ qua browser history, proxy log, analytics, screenshot, email forward hoặc referrer.
-- Thời hạn quá dài làm tăng cửa sổ sử dụng credential bị lộ.
-- URL cho phép PUT có thể bị dùng để upload object ngoài dự kiến hoặc ghi đè object.
-- URL có quyền quá rộng có thể cấp nhiều thao tác hơn nhu cầu.
-- Ứng dụng tạo URL mà không kiểm tra tenant/object ownership.
-- URL vẫn có thể được dùng cho đến khi hết hạn hoặc bị vô hiệu hóa bằng cơ chế phù hợp của nền tảng.
+- URLs leaking via browser history, proxy logs, analytics, screenshots, forwarded emails, or referrers.
+- Overly long lifetimes widening the window for leaked capability abuse.
+- `PUT`-enabled URLs used to upload unintended objects or overwrite existing ones.
+- Over-scoped URLs granting more operations than needed.
+- Applications issuing URLs without checking tenant/object ownership.
+- URLs remaining valid until expiration unless invalidated via platform-supported mechanisms.
 
-Không phải mọi signed URL có thể bị thu hồi độc lập ngay lập tức. Cách thu hồi phụ thuộc credential ký, key, policy, object, version và nhà cung cấp. Cần thiết kế thời hạn ngắn và quy trình xử lý khi URL bị lộ.
+Not every signed URL can be revoked individually on demand. Revocation options depend on signing credentials, keys, policies, objects, versions, and providers. Design short lifetimes and establish exposure response procedures.
 
-### 9.3. Upload trực tiếp bằng signed URL
+### 9.3. Direct Uploads via Signed URLs
 
-Một flow upload an toàn:
+A secure upload flow:
 
-1. Client đăng nhập và yêu cầu upload.
-2. Backend xác minh tenant, quyền và loại dữ liệu được phép.
-3. Backend tạo object key do server quản lý.
-4. Backend phát signed URL chỉ cho phép PUT đúng object, method và thời hạn ngắn.
-5. Client upload object trực tiếp.
-6. Backend xác minh upload hoàn tất, kích thước, checksum và metadata theo policy.
-7. Worker quét/kiểm tra nội dung trước khi đánh dấu object được phép sử dụng.
-8. Object chưa được kiểm tra nằm trong quarantine hoặc prefix/bucket riêng, không được phân phối công khai.
+1. Client logs in and requests an upload.
+2. Backend verifies tenant, permissions, and allowed data types.
+3. Backend generates a server-managed object key.
+4. Backend issues a short-lived signed URL permitting `PUT` only on that exact object.
+5. Client uploads the object directly.
+6. Backend verifies upload completion, size, checksum, and metadata against policy.
+7. Workers scan/inspect content before marking the object approved for use.
+8. Unverified objects remain in a quarantine bucket or prefix, blocked from public distribution.
 
-Không coi việc client upload thành công là object đã được duyệt. Backend cần xác minh object thực tế và trạng thái xử lý; tránh tin callback do client tự gửi nếu không có kiểm tra độc lập.
+Never treat client upload completion as object approval. The backend must verify the actual object and processing status independently rather than trusting client callbacks.
 
-## 10. Encryption và quản lý key
+## 10. Encryption and key management
 
-Object storage thường hỗ trợ TLS khi truyền và encryption at rest. Hai lớp giải quyết rủi ro khác nhau:
+Object storage generally supports TLS in transit and encryption at rest. These address different risks:
 
-- **Encryption in transit:** bảo vệ dữ liệu trên đường truyền giữa client, ứng dụng, proxy và storage endpoint.
-- **Encryption at rest:** bảo vệ dữ liệu lưu trên hạ tầng storage theo cơ chế của nhà cung cấp.
+- **Encryption in transit:** protects data traveling between clients, applications, proxies, and storage endpoints.
+- **Encryption at rest:** protects stored data on storage infrastructure per provider mechanisms.
 
-Encryption không thay thế authorization. Nếu principal có quyền đọc object qua API, dịch vụ thường trả dữ liệu đã giải mã theo quyền đó. Một bucket mã hóa vẫn có thể public; một signed URL vẫn có thể cấp quyền đọc nội dung.
+Encryption does not replace authorization. If a principal is permitted to read an object via API, the service typically returns decrypted data. An encrypted bucket can still be public; a signed URL can still grant read access.
 
-### 10.1. Server-side encryption
+### 10.1. Server-Side Encryption
 
-Các mô hình phổ biến:
+Common models:
 
-- Provider-managed keys: nhà cung cấp quản lý key và rotation.
-- Customer-managed keys (CMK/CMEK): tổ chức quản lý key trong KMS hoặc dịch vụ tương đương.
-- Customer-provided key: một số dịch vụ cho phép caller cung cấp key; cần quản lý vòng đời và tính sẵn sàng đặc biệt cẩn thận.
+- Provider-managed keys: the provider manages keys and rotation.
+- Customer-managed keys (CMK/CMEK): the organization manages keys in KMS or equivalent services.
+- Customer-provided keys: some services accept caller-supplied keys; lifecycle and availability require extreme care.
 
-Lựa chọn phụ thuộc yêu cầu compliance, data residency, quyền kiểm soát key, chi phí và khả năng vận hành. Với dữ liệu nhạy cảm, cần xác định ai có thể dùng key, ai có thể quản trị policy, ai có thể disable/destroy key và cách khôi phục.
+Choose based on compliance, data residency, key control, cost, and operational capacity. For sensitive data, define who can use keys, who administers policies, who can disable/destroy keys, and how recovery works.
 
-### 10.2. Tách quyền sử dụng key và quản trị key
+### 10.2. Separating Key Usage from Key Administration
 
-Tách quyền encrypt/decrypt hoặc use key khỏi quyền quản trị key/policy. Nếu cùng một principal có thể đọc dữ liệu, thay key policy và xóa audit, blast radius sẽ lớn. Dùng KMS audit, key rotation, separation of duties và quy trình disable/destroy có approval.
+Separate encrypt/decrypt (`use`) rights from key/policy administration rights. If one principal can read data, alter key policies, and delete audits, the blast radius is severe. Enforce KMS auditing, key rotation, separation of duties, and approval-gated disable/destroy workflows.
 
-Khi object storage dùng key ở project/account khác, phải kiểm tra quyền cross-account/project và replication. Một key bị disable có thể làm ứng dụng không đọc được object hoặc bản backup. Ngược lại, quyền decrypt rộng có thể cho phép đọc dữ liệu ngoài dự kiến nếu principal cũng truy cập được ciphertext.
+When object storage uses keys in another project/account, verify cross-account/project grants and replication permissions. Disabling a key can break application reads or backups. Conversely, broad decrypt rights allow reading data unexpectedly if principals also reach ciphertext.
 
-### 10.3. Client-side encryption
+### 10.3. Client-Side Encryption
 
-Client-side encryption mã hóa dữ liệu trước khi gửi lên object storage. Storage chỉ nhận ciphertext, còn key/plaintext được quản lý bên ngoài. Cách này có thể giảm khả năng nhà cung cấp hoặc principal chỉ có quyền storage đọc nội dung, nhưng làm phức tạp tìm kiếm, preview, malware scanning, key recovery và chia sẻ.
+Client-side encryption encrypts data prior to upload. Storage sees only ciphertext, while keys/plaintext remain externally managed. This limits provider or storage-only principal exposure, yet complicates search, previews, malware scanning, key recovery, and sharing.
 
-Thiết kế cần quy định:
+Designs must define:
 
-- Key được tạo, phân phối, rotate và thu hồi thế nào.
-- Metadata nào còn lộ dù payload đã mã hóa.
-- Làm sao quét/kiểm tra nội dung trước hoặc sau mã hóa.
-- Ai có thể khôi phục key khi người dùng rời tổ chức.
-- Backup ciphertext và key material có được bảo vệ độc lập không.
+- How keys are generated, distributed, rotated, and revoked.
+- What metadata remains exposed despite encrypted payloads.
+- How content is scanned/validated before or after encryption.
+- Who can recover keys when personnel leave the organization.
+- Whether ciphertext backups and key material are protected independently.
 
-## 11. Versioning, soft delete và bảo vệ khỏi xóa dữ liệu
+## 11. Versioning, soft delete, and deletion protection
 
-Versioning giữ lại các phiên bản object khi object bị ghi đè hoặc xóa theo semantics của dịch vụ. Soft delete hoặc retention có thể giữ object trong một khoảng thời gian trước khi xóa vĩnh viễn. Các cơ chế này hỗ trợ khôi phục khi thao tác nhầm hoặc một số sự cố ransomware.
+Versioning retains object versions upon overwrite or deletion per service semantics. Soft delete or retention keeps objects for a window before permanent deletion. These mechanisms aid recovery from operator errors and certain ransomware incidents.
 
 ### 11.1. Versioning
 
-Khi bật versioning, thao tác ghi mới có thể tạo version mới; thao tác xóa có thể tạo delete marker hoặc trạng thái xóa logic tùy nền tảng. Một số API có thể đọc version cụ thể, xóa version cụ thể hoặc list version.
+With versioning enabled, new writes create new versions; deletes may create delete markers or logical delete states depending on platform. APIs may permit reading, deleting, or listing specific versions.
 
-Kiểm soát:
+Controls:
 
-- Xác định bucket nào cần versioning.
-- Giới hạn quyền xóa version vĩnh viễn.
-- Kiểm tra lifecycle có xóa noncurrent version theo thời hạn nào.
-- Theo dõi số version và chi phí lưu trữ.
-- Bảo vệ version history khỏi principal có quyền quá rộng.
-- Kiểm tra ứng dụng có vô tình đọc version cũ hoặc ghi đè metadata không.
+- Determine which buckets require versioning.
+- Restrict permanent version-deletion permissions.
+- Check lifecycle rules governing noncurrent version expiration.
+- Monitor version counts and storage costs.
+- Protect version history from over-privileged principals.
+- Verify applications do not accidentally read stale versions or overwrite metadata.
 
-Versioning không phải backup độc lập. Principal có quyền quản trị bucket có thể xóa nhiều version hoặc thay đổi policy/lifecycle nếu không có guardrail.
+Versioning is not an independent backup. Principals with bucket admin rights can purge multiple versions or alter policies/lifecycles unless guardrails exist.
 
-### 11.2. Object lock, retention và legal hold
+### 11.2. Object Lock, Retention, and Legal Hold
 
-Một số dịch vụ hỗ trợ retention policy, WORM (write once, read many) hoặc legal hold để ngăn object bị sửa/xóa trong thời hạn. Chế độ governance có thể cho phép principal đặc quyền override theo điều kiện; chế độ compliance thường nghiêm ngặt hơn và khó rút ngắn retention. Tên và semantics khác nhau giữa nhà cung cấp.
+Some services offer retention policies, WORM (write once, read many), or legal holds preventing modification/deletion during a window. Governance modes may allow privileged overrides under conditions; compliance modes are stricter and resist shortening retention. Names and semantics vary by provider.
 
-Trước khi bật:
+Before enabling:
 
-- Xác định yêu cầu pháp lý, hợp đồng và thời gian lưu.
-- Phân biệt retention mặc định với retention gắn cho từng object.
-- Xác định ai có thể đặt/gỡ legal hold hoặc override governance.
-- Kiểm tra replication, lifecycle và khả năng xóa sau retention.
-- Thử quy trình khôi phục và decommission.
+- Confirm legal, contractual, and retention requirements.
+- Distinguish default bucket retention from per-object retention.
+- Define who can place/remove legal holds or override governance mode.
+- Check interactions with replication, lifecycle, and post-retention deletion.
+- Test recovery and decommissioning workflows.
 
-Không đặt retention quá dài chỉ để tăng an toàn nếu không có yêu cầu; điều đó có thể làm tăng chi phí và giữ dữ liệu cá nhân lâu hơn mức cần thiết.
+Never set unnecessarily long retention periods just to feel safer; doing so raises costs and retains personal data longer than justified.
 
-### 11.3. Backup độc lập
+### 11.3. Independent Backups
 
-Replication và versioning có thể sao chép cả thao tác xóa hoặc object bị mã hóa/ghi đè tùy cấu hình. Backup chống ransomware cần có ranh giới quản trị và retention độc lập, quyền xóa tách biệt, khả năng restore được kiểm thử và bản sao không thể bị workload production sửa/xóa tùy tiện.
+Replication and versioning can propagate deletions or encrypted/overwritten objects depending on configuration. Ransomware-resilient backups require an independent admin boundary and retention, segregated delete rights, tested restores, and copies that production workloads cannot arbitrarily modify/delete.
 
-## 12. Replication và data residency
+## 12. Replication and data residency
 
-Object replication có thể sao chép dữ liệu giữa bucket, account/project, region hoặc tenant. Mục tiêu gồm availability, disaster recovery, latency và tuân thủ yêu cầu lưu trú dữ liệu.
+Object replication copies data across buckets, accounts/projects, regions, or tenants for availability, disaster recovery, latency, and residency compliance.
 
-Các rủi ro:
+Risks:
 
-- Dữ liệu confidential được replicate sang region không được phép.
-- Replication role có quyền đọc/ghi/xóa quá rộng.
-- Destination bucket có policy yếu hơn source.
-- Encryption key ở destination không được bảo vệ hoặc không có owner.
-- Object deletion/overwrite được replicate theo cấu hình ngoài ý muốn.
-- Replication lag khiến dữ liệu backup chưa đủ mới khi cần restore.
-- Metadata, ACL hoặc tag không được sao chép như mong đợi.
+- Confidential data replicated into unauthorized regions.
+- Replication roles holding overly broad read/write/delete permissions.
+- Destination buckets carrying weaker policies than sources.
+- Destination encryption keys lacking protection or owners.
+- Unintended replication of deletions/overwrites.
+- Replication lag leaving backup data stale during recovery.
+- Metadata, ACLs, or tags failing to replicate as expected.
 
-Khi cấu hình replication:
+When configuring replication:
 
-- Ghi rõ source, destination, account/project, region và data classification.
-- Dùng identity replication riêng với quyền tối thiểu.
-- Kiểm tra policy và public access ở destination.
-- Xác minh encryption và key access ở cả hai đầu.
-- Xác định delete marker/version replication và retention.
-- Kiểm tra object lock/retention tương thích.
-- Theo dõi replication status, failure và lag.
-- Định kỳ thử restore từ destination.
+- Document source, destination, account/project, region, and data classification.
+- Use dedicated least-privilege replication identities.
+- Verify policies and public access blocks at destinations.
+- Confirm encryption and key access at both ends.
+- Define delete-marker/version replication and retention behavior.
+- Check object lock/retention compatibility.
+- Monitor replication status, failures, and lag.
+- Periodically test restores from destinations.
 
-Không coi replication là backup nếu cả source và destination dùng chung credential hoặc cùng quyền quản trị có thể xóa cả hai. Backup cần khả năng phục hồi đã kiểm thử, không chỉ có một bản copy.
+Never treat replication as backup if source and destination share credentials or admin privileges capable of wiping both. Backups require verified recoverability, not merely a copy.
 
-## 13. Lifecycle, retention và xóa dữ liệu
+## 13. Lifecycle, retention, and data deletion
 
-Lifecycle rule tự động chuyển object sang storage class khác, archive hoặc xóa object/version sau một khoảng thời gian. Rule sai có thể xóa dữ liệu còn cần, giữ dữ liệu nhạy cảm quá lâu hoặc chuyển dữ liệu đến lớp lưu trữ có yêu cầu phục hồi khác.
+Lifecycle rules automatically transition objects across storage classes, archive them, or delete objects/versions after set intervals. Flawed rules can delete needed data, retain sensitive data too long, or move data to tiers with different retrieval SLAs.
 
-Thiết kế lifecycle:
+Designing lifecycles:
 
-- Gắn rule với data classification và business owner.
-- Phân biệt current version, noncurrent version, incomplete multipart upload và delete marker.
-- Xác định thời gian lưu theo yêu cầu nghiệp vụ/pháp lý.
-- Kiểm tra thứ tự giữa replication, retention, object lock và lifecycle.
-- Không xóa object trước khi backup/replication đạt trạng thái cần thiết.
-- Test rule trên prefix/bucket thử nghiệm trước khi áp dụng rộng.
-- Audit thay đổi lifecycle và có quy trình rollback nếu hỗ trợ.
-- Theo dõi storage cost và số object được transition/delete.
+- Tie rules to data classification and business owners.
+- Distinguish current versions, noncurrent versions, incomplete multipart uploads, and delete markers.
+- Align retention periods with business/legal requirements.
+- Check sequencing across replication, retention, object locks, and lifecycle rules.
+- Never delete objects before backup/replication achieves required state.
+- Test rules on test prefixes/buckets before broad rollout.
+- Audit lifecycle changes and keep rollback options where supported.
+- Monitor storage costs and transitioned/deleted object counts.
 
-Xóa dữ liệu trong object storage có thể không đồng nghĩa dữ liệu biến mất ngay khỏi mọi bản sao, version, backup, cache hoặc replication destination. Cần mô tả rõ retention và deletion semantics trong inventory.
+Deleting data in object storage does not guarantee immediate disappearance from all copies, versions, backups, caches, or replication targets. Document retention and deletion semantics clearly in the inventory.
 
-## 14. Event notification và pipeline xử lý object
+## 14. Event notifications and object processing pipelines
 
-Object storage có thể phát event khi object được tạo, xóa hoặc thay đổi metadata. Event thường được gửi đến queue, topic, function hoặc worker để quét malware, tạo thumbnail, indexing hoặc xử lý dữ liệu.
+Object storage can emit events when objects are created, deleted, or metadata changes. Events commonly trigger queues, topics, functions, or workers for malware scanning, thumbnailing, indexing, or data processing.
 
-Event-driven pipeline mở rộng attack surface vì object không tin cậy có thể kích hoạt parser hoặc code xử lý tự động.
+Event-driven pipelines expand the attack surface because untrusted objects trigger automated parsers or code.
 
-Kiểm soát:
+Controls:
 
-- Chỉ subscribe event cần thiết và giới hạn bucket/prefix/event type.
-- Xác thực event source và resource ID trước khi xử lý.
-- Không tin payload event như bằng chứng object đã được quét.
-- Dùng idempotency key hoặc object version/generation để tránh xử lý trùng.
-- Chống event loop khi worker ghi output vào cùng bucket/prefix.
-- Giới hạn kích thước, định dạng và số lần retry.
-- Chạy parser/worker trong sandbox, không có quyền storage rộng hoặc network egress tùy ý.
-- Đưa object chưa duyệt vào quarantine.
-- Ghi trạng thái scan, version/hash và policy version để downstream xác minh.
+- Subscribe only to needed events and restrict buckets/prefixes/event types.
+- Validate event sources and resource IDs before processing.
+- Never treat an event payload as proof an object was scanned.
+- Use idempotency keys or object version/generation to avoid duplicate processing.
+- Prevent event loops when workers write outputs into the same bucket/prefix.
+- Cap sizes, formats, and retry counts.
+- Run parsers/workers in sandboxes without broad storage rights or arbitrary network egress.
+- Hold unapproved objects in quarantine.
+- Record scan status, version/hash, and policy version so downstream services verify state.
 
-Một event có thể bị gửi lặp hoặc đến trễ. Worker cần kiểm tra object version/generation hiện tại và xử lý idempotent. Không giả định event đến đúng một lần hoặc theo thứ tự tuyệt đối.
+Events can arrive multiple times or out of order. Workers must verify current object version/generation and process idempotently. Never assume exactly-once or strict ordering.
 
-## 15. Static website, CDN và cache
+## 15. Static websites, CDNs, and caches
 
-Object storage có thể phục vụ website tĩnh hoặc làm origin cho CDN. Khi đó, bucket/object trở thành nội dung hiển thị trực tiếp cho người dùng Internet.
+Object storage can host static websites or act as a CDN origin, making buckets/objects directly visible to Internet users.
 
-Các điểm cần kiểm tra:
+Check:
 
-- Bucket/website endpoint có public read theo chủ đích không?
-- Chỉ object đã duyệt mới được publish?
-- Ai có thể upload hoặc overwrite nội dung?
-- CI/CD có thể ghi đè file JavaScript, HTML, CSS hoặc cấu hình không?
-- Content-Type và cache-control có đúng không?
-- CDN origin access có bị giới hạn chỉ cho CDN không?
-- Cache purge/invalidation có hoạt động khi nội dung bị thu hồi?
-- Custom domain, DNS và certificate có owner?
-- CORS có cho phép origin và method cần thiết không?
-- Source map, backup, build artifact hoặc file cấu hình có bị publish nhầm không?
+- Are bucket/website endpoints intentionally public-read?
+- Are only approved objects published?
+- Who can upload or overwrite content?
+- Can CI/CD overwrite JavaScript, HTML, CSS, or config files?
+- Are `Content-Type` and `Cache-Control` headers set accurately?
+- Is CDN origin access restricted strictly to the CDN?
+- Do cache purges/invalidations work when content is retracted?
+- Do custom domains, DNS, and certificates have owners?
+- Does CORS allow only required origins and methods?
+- Were source maps, backups, build artifacts, or config files published accidentally?
 
-Public website bucket thường cần quyền đọc anonymous nhưng quyền ghi phải rất hẹp. Dùng deployment identity riêng, artifact signing/review, versioning và audit. Không cho developer hoặc runtime application ghi tùy ý vào bucket production nếu không có quy trình kiểm soát.
+Public website buckets usually allow anonymous reads while enforcing tight write controls. Use dedicated deployment identities, artifact signing/reviews, versioning, and auditing. Never let developers or runtime applications write arbitrarily into production website buckets without controls.
 
-### 15.1. CORS không phải authorization
+### 15.1. CORS Is Not Authorization
 
-CORS là policy của trình duyệt quyết định trang web ở origin khác có thể đọc response trong một số cross-origin request hay không. CORS không chặn mọi client như curl, server-to-server request hoặc người dùng truy cập trực tiếp endpoint. Nó không thay thế IAM, bucket policy hoặc authentication.
+CORS is a browser policy governing whether pages at another origin can read responses for certain cross-origin requests. CORS does not block non-browser clients like `curl`, server-to-server calls, or direct endpoint access. It does not replace IAM, bucket policies, or authentication.
 
-Không cấu hình Access-Control-Allow-Origin wildcard cùng credential nếu ứng dụng không có lý do rõ ràng và không hiểu giới hạn của trình duyệt. Chỉ cho phép origin, method và header cần thiết. Cần xác minh CORS ở endpoint thực tế, bao gồm CDN và custom domain.
+Never configure wildcard `Access-Control-Allow-Origin` alongside credentials without clear justification and understanding of browser limits. Allow only necessary origins, methods, and headers. Verify CORS behavior at live endpoints including CDNs and custom domains.
 
-## 16. Multipart upload và lạm dụng tài nguyên
+## 16. Multipart uploads and resource abuse
 
-Multipart upload chia object lớn thành nhiều phần để upload song song hoặc tiếp tục sau lỗi. Nếu client khởi tạo upload rồi không hoàn tất hoặc hủy, các part tạm có thể chiếm storage và phát sinh chi phí.
+Multipart uploads split large objects into parts for parallel or resumable uploading. If clients initiate uploads and abandon or fail to complete them, orphan parts consume storage and incur costs.
 
-Kiểm soát:
+Controls:
 
-- Giới hạn kích thước object và số upload đồng thời theo user/tenant.
-- Giới hạn thời gian hoàn tất upload.
-- Tự động abort incomplete multipart uploads bằng lifecycle rule phù hợp.
-- Xác thực caller trước khi cấp upload capability.
-- Giới hạn part count và kích thước nếu dịch vụ hỗ trợ.
-- Kiểm tra checksum/object integrity khi hoàn tất.
-- Theo dõi số upload đang mở, dung lượng part tạm và chi phí.
-- Không cho một user tạo hàng loạt upload session ngoài quota.
+- Cap object sizes and concurrent uploads per user/tenant.
+- Enforce upload completion deadlines.
+- Auto-abort incomplete multipart uploads via lifecycle rules.
+- Authenticate callers before issuing upload capabilities.
+- Limit part counts and part sizes where supported.
+- Verify checksums/object integrity upon completion.
+- Monitor open upload sessions, temporary part storage, and costs.
+- Prevent single users from creating excessive upload sessions beyond quotas.
 
-Với upload trực tiếp, backend cần quản lý upload session ID và object key. Không cho client chọn bucket tùy ý hoặc ghi vào prefix của tenant khác.
+For direct uploads, backends must manage upload session IDs and object keys. Never let clients pick arbitrary buckets or write into another tenant's prefix.
 
-## 17. Metadata, tags và thông tin có thể bị lộ
+## 17. Metadata, tags, and exposed details
 
-Object metadata và tags có thể chứa tên người dùng, email, customer ID, loại tài liệu, nguồn upload hoặc trạng thái nghiệp vụ. Metadata có thể được trả trong response API, log, inventory hoặc event notification ngay cả khi nội dung object không được đọc.
+Object metadata and tags can contain usernames, emails, customer IDs, document types, upload sources, or business states. Metadata can surface in API responses, logs, inventories, or event notifications even when object contents are unread.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ lưu metadata cần thiết.
-- Không đưa secret, token, số định danh nhạy cảm hoặc dữ liệu cá nhân vào key/tag nếu không cần.
-- Không coi object tag là authorization nếu người upload có thể tự đặt hoặc sửa.
-- Bảo vệ quyền set/get metadata và tags.
-- Xác minh metadata sau upload; không tin Content-Type hoặc custom metadata do client tự khai báo.
-- Redact metadata nhạy cảm trong log và event.
-- Có retention và quy trình xóa metadata khi object hết vòng đời.
+- Store only necessary metadata.
+- Never put secrets, tokens, sensitive IDs, or personal data into keys/tags unnecessarily.
+- Never treat object tags as authorization if uploaders can set or alter them.
+- Protect permissions to set/get metadata and tags.
+- Validate metadata post-upload; never trust client-supplied `Content-Type` or custom metadata.
+- Redact sensitive metadata in logs and events.
+- Enforce retention and deletion workflows for metadata when objects expire.
 
-Tags có thể được dùng trong lifecycle, billing hoặc policy condition. Nếu một principal có quyền thay tag để thay đổi policy hoặc retention behavior, tag mutation trở thành một đường tấn công cần được kiểm soát.
+Tags may drive lifecycle rules, billing, or policy conditions. If a principal can mutate tags to alter policies or retention behavior, tag mutation becomes an attack vector requiring control.
 
-## 18. Logging và giám sát data access
+## 18. Logging and data access monitoring
 
-Control-plane audit thường ghi thay đổi bucket policy, IAM, lifecycle hoặc encryption. Data-plane logging ghi hoạt động đọc/ghi object. Hai loại bằng chứng bổ sung cho nhau.
+Control-plane audits log changes to bucket policies, IAM, lifecycles, or encryption. Data-plane logging captures object reads and writes. Both evidence streams complement each other.
 
-### 18.1. Những sự kiện nên theo dõi
+### 18.1. Events to Monitor
 
 - Get/read/download object.
 - Put/upload/overwrite object.
-- Delete object hoặc delete version.
-- List bucket/object theo prefix.
-- Thay đổi bucket/container policy hoặc ACL.
-- Thay đổi public access block, CORS, website hosting hoặc access point.
-- Tạo hoặc sử dụng signed URL/SAS nếu nền tảng có thể audit.
-- Thay đổi encryption, KMS key policy và key state.
-- Thay đổi versioning, retention, object lock và lifecycle.
-- Tạo/xóa replication rule hoặc thay đổi destination.
-- Thay đổi logging, event notification, CDN origin hoặc cache policy.
-- Access denied, request bất thường và truy cập từ nguồn lạ.
+- Delete object or delete version.
+- List bucket/objects by prefix.
+- Bucket/container policy or ACL changes.
+- Public access block, CORS, website hosting, or access point changes.
+- Signed URL/SAS creation or usage where auditable by the platform.
+- Encryption, KMS key policy, and key state changes.
+- Versioning, retention, object lock, and lifecycle changes.
+- Replication rule creation/deletion or destination changes.
+- Logging, event notification, CDN origin, or cache policy changes.
+- Access denied events, anomalous requests, and access from unfamiliar sources.
 
-Data access logging có thể cần bật riêng, có thể phát sinh chi phí và có giới hạn theo dịch vụ. Xác minh loại event, coverage, retention và độ trễ trước khi coi log là bằng chứng đầy đủ.
+Data access logging may require explicit activation, incur costs, and carry service limits. Verify event types, coverage, retention, and latency before treating logs as complete evidence.
 
-### 18.2. Bảo vệ log
+### 18.2. Protecting Logs
 
-- Gửi log quan trọng đến account/project security riêng.
-- Tách quyền tạo, đọc, export, sửa retention và xóa log.
-- Bật immutability/retention lock cho log quan trọng nếu phù hợp.
-- Không log signed URL đầy đủ, authorization header hoặc secret.
-- Redact object key nếu key có dữ liệu cá nhân hoặc thông tin nghiệp vụ nhạy cảm.
-- Đồng bộ thời gian và liên kết request ID, principal, bucket, object version.
-- Giám sát thay đổi log configuration và destination.
+- Ship critical logs to a dedicated security account/project.
+- Separate rights to create, read, export, alter retention, and delete logs.
+- Enable immutability/retention locks for critical logs where appropriate.
+- Never log full signed URLs, authorization headers, or secrets.
+- Redact object keys if keys embed personal data or sensitive business identifiers.
+- Synchronize clocks and correlate request ID, principal, bucket, and object version.
+- Monitor changes to log configurations and destinations.
 
-### 18.3. Tín hiệu bất thường
+### 18.3. Anomaly Signals
 
-- Một principal đọc số lượng object lớn hơn baseline.
-- Download tăng đột biến hoặc truy cập nhiều prefix không liên quan.
-- Một workload đọc bucket ngoài phạm vi công việc.
-- Public access hoặc cross-account policy mới xuất hiện.
-- Nhiều object bị overwrite/delete hoặc version bị xóa hàng loạt.
-- Signed URL được phát hành với expiry dài hoặc scope rộng.
-- Replication destination thay đổi ngoài cửa sổ triển khai.
-- KMS key bị disable, policy bị sửa hoặc decrypt tăng bất thường.
-- Multipart upload không hoàn tất tăng nhanh.
-- Bucket mới được tạo mà không có owner/classification.
+- A principal reading far more objects than baseline.
+- Sudden download spikes or access across unrelated prefixes.
+- A workload reading buckets outside its job scope.
+- New public access or cross-account policies appearing.
+- Mass object overwrites/deletions or bulk version deletions.
+- Signed URLs issued with long lifetimes or broad scopes.
+- Replication destinations altered outside deployment windows.
+- KMS keys disabled, policies modified, or decrypt spikes.
+- Rapid growth in incomplete multipart uploads.
+- New buckets created lacking owners/classifications.
 
-Một lượt đọc lớn có thể là backup hoặc data pipeline hợp lệ. Kết hợp principal, request pattern, change ticket, source network và object classification trước khi kết luận.
+A large read burst may be a legitimate backup or data pipeline. Correlate principal, request pattern, change tickets, source networks, and object classifications before concluding.
 
-## 19. Kiểm thử object storage có kiểm soát
+## 19. Controlled object storage testing
 
-Review cần kiểm tra cả cấu hình lẫn hành vi truy cập thực tế. Chỉ sử dụng bucket/object thử nghiệm hoặc thao tác đọc được phê duyệt; không thử xóa, overwrite hoặc tải dữ liệu thật ngoài phạm vi.
+Reviews must check both configuration and actual access behavior. Use only test buckets/objects or approved read operations; never delete, overwrite, or download real data out of scope.
 
-### 19.1. Quy trình review
+### 19.1. Review Workflow
 
-1. **Chốt phạm vi:** account/project/subscription, bucket/container, region, endpoint và môi trường được phép kiểm tra.
-2. **Xác định owner và dữ liệu:** purpose, classification, retention và consumer.
-3. **Thu thập policy:** IAM, bucket/container policy, ACL, access point, organization guardrail và signed access model.
-4. **Kiểm tra public exposure:** anonymous access, website hosting, CDN, custom domain và object public.
-5. **Kiểm tra tenant isolation:** quyền list/read/write/delete theo tenant, prefix và object ownership.
-6. **Kiểm tra credential:** workload identity, access key, SAS, signed URL, expiry và secret storage.
-7. **Kiểm tra encryption:** TLS, at-rest encryption, KMS policy, key rotation và cross-project access.
-8. **Kiểm tra lifecycle:** versioning, retention, legal hold, delete behavior, replication và backup.
-9. **Kiểm tra event pipeline:** source validation, retry, idempotency, quarantine và worker permissions.
-10. **Kiểm tra distribution:** CDN, cache, CORS, Content-Type và origin restriction.
-11. **Kiểm tra audit:** data access log, policy change, retention, redaction và alert.
-12. **Mô hình hóa attack path:** principal → policy/capability → bucket/object → consumer/replica/CDN.
-13. **Khắc phục và xác minh:** thu hẹp quyền, sửa policy và kiểm tra lại bằng test identity.
+1. **Lock scope:** accounts/projects/subscriptions, buckets/containers, regions, endpoints, and environments authorized for testing.
+2. **Confirm owners and data:** purpose, classification, retention, and consumers.
+3. **Collect policies:** IAM, bucket/container policies, ACLs, access points, org guardrails, and signed access models.
+4. **Check public exposure:** anonymous access, website hosting, CDNs, custom domains, and public objects.
+5. **Check tenant isolation:** list/read/write/delete rights by tenant, prefix, and object ownership.
+6. **Check credentials:** workload identities, access keys, SAS, signed URLs, expiry, and secret storage.
+7. **Check encryption:** TLS, at-rest encryption, KMS policies, key rotation, and cross-project access.
+8. **Check lifecycles:** versioning, retention, legal holds, delete behavior, replication, and backups.
+9. **Check event pipelines:** source validation, retries, idempotency, quarantine, and worker permissions.
+10. **Check distribution:** CDNs, caches, CORS, `Content-Type`, and origin restrictions.
+11. **Check auditing:** data access logs, policy change audits, retention, redaction, and alerts.
+12. **Model attack paths:** principal → policy/capability → bucket/object → consumer/replica/CDN.
+13. **Remediate and verify:** narrow privileges, fix policies, and retest with test identities.
 
-### 19.2. Ma trận kiểm thử
+### 19.2. Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 |---|---|
-| Anonymous đọc bucket private | Bị từ chối |
-| Anonymous list bucket private | Bị từ chối |
-| Workload chỉ được upload prefix của tenant A | Không thể ghi vào prefix tenant B |
-| User tenant A yêu cầu object của tenant B | Backend từ chối trước khi cấp signed URL |
-| Signed URL chỉ cho GET một object | Không dùng được để PUT hoặc đọc object khác |
-| Signed URL hết hạn | Request bị từ chối |
-| Client upload object có metadata giả | Backend xác minh và chuẩn hóa metadata |
-| Principal không có quyền xóa version | Không thể xóa version |
-| Destination replication policy rộng hơn source | Phát hiện và yêu cầu khắc phục |
-| Worker nhận event trùng | Xử lý idempotent, không tạo output lặp |
-| Object chưa scan được yêu cầu download | Bị chặn hoặc giữ trong quarantine |
-| Public policy được thêm ngoài quy trình | Có alert và audit evidence |
-| KMS key bị disable | Có cảnh báo và recovery procedure |
-| Multipart upload bỏ dở | Được cleanup theo lifecycle/quota |
-| CDN cache object private | Không phân phối public hoặc chéo tenant |
-| Log chứa signed URL/token | Không được ghi hoặc được redaction |
+| Anonymous read of private bucket | Denied |
+| Anonymous list of private bucket | Denied |
+| Workload restricted to Tenant A upload prefix | Cannot write to Tenant B prefix |
+| Tenant A user requests Tenant B object | Backend denies before issuing signed URL |
+| Signed URL scoped to `GET` on one object | Cannot `PUT` or read another object |
+| Expired signed URL | Request rejected |
+| Client uploads object with spoofed metadata | Backend validates and normalizes metadata |
+| Principal lacking version-delete rights | Cannot delete versions |
+| Replication destination policy broader than source | Detected and flagged for remediation |
+| Worker receives duplicate event | Idempotent processing, no duplicate outputs |
+| Unscanned object requested for download | Blocked or held in quarantine |
+| Out-of-process public policy added | Triggers alerts and audit evidence |
+| KMS key disabled | Alerts fire and recovery procedure applies |
+| Abandoned multipart uploads | Cleaned up by lifecycle/quotas |
+| CDN caches private object | Never distributed publicly or cross-tenant |
+| Logs containing signed URLs/tokens | Not logged or redacted |
 
-Lưu bucket ID, test identity, object ID giả, policy version, request ID, thời điểm và kết quả. Không lưu URL có chữ ký, credential hoặc nội dung dữ liệu thật vào báo cáo.
+Record bucket ID, test identity, mock object ID, policy version, request ID, timestamp, and outcome. Never record signed URLs, credentials, or real data contents in reports.
 
-## 20. Ví dụ: upload/download tài liệu nhiều tenant
+## 20. Example: multi-tenant document upload/download
 
-Một ứng dụng SaaS cho phép mỗi khách hàng tải tài liệu lên và tải lại sau khi đăng nhập. Ứng dụng dùng một bucket chung, object key theo dạng customerId/fileName. Backend nhận customer ID và tên file từ request, sau đó tạo signed URL để client upload/download trực tiếp.
+A SaaS app lets each customer upload and re-download documents after login. It uses a shared bucket with keys structured as `customerId/fileName`. The backend takes `customerId` and filename from requests, then generates signed URLs for direct client upload/download.
 
-Review phát hiện ba vấn đề:
+Review uncovered three issues:
 
-- Backend tin customer ID do client gửi mà không kiểm tra quan hệ với session.
-- Signed URL download được tạo từ object key tùy ý, không xác minh object thuộc tenant.
-- Bucket có quyền list rộng cho một service account dùng chung; worker xử lý ảnh cũng có quyền xóa object trên toàn bucket.
+- The backend trusted the client-supplied `customerId` without checking session membership.
+- Download signed URLs were generated for arbitrary object keys without verifying tenant ownership.
+- A shared service account held broad bucket list rights; an image-processing worker also held bucket-wide delete permissions.
 
-Thiết kế cải thiện:
+Improved design:
 
-1. Backend lấy tenant ID từ identity đã xác thực và kiểm tra quyền trên tài nguyên.
-2. Server tạo object key bằng ID ngẫu nhiên/định danh nội bộ; original filename chỉ là metadata hiển thị đã kiểm tra.
-3. Signed URL chỉ cho phép một method, một object, thời hạn ngắn và HTTPS.
-4. Upload đi vào bucket/prefix quarantine; worker xác minh kích thước, checksum, loại file và scan result.
-5. Worker chỉ có quyền đọc input và ghi output đã duyệt; không có quyền xóa bucket hoặc sửa policy.
-6. Download chỉ được cấp sau khi backend xác minh tenant ownership và trạng thái object.
-7. Bucket private, public access prevention được bật; CDN chỉ phục vụ nội dung public đã duyệt từ origin riêng.
-8. Versioning/retention và backup được cấu hình theo classification; quyền xóa version tách biệt.
-9. Data access audit được gửi sang security project; alert khi một identity đọc nhiều tenant.
-10. Định kỳ kiểm tra policy, signed URL lifetime và cross-project permissions.
+1. Backend derives tenant ID from verified identity and checks resource permissions.
+2. Server generates object keys using random/internal IDs; validated original filenames remain display metadata only.
+3. Signed URLs permit only one method, one object, short lifetimes, and HTTPS.
+4. Uploads land in a quarantine bucket/prefix; workers verify size, checksum, file type, and scan results.
+5. Workers hold read rights only on input and write rights only on approved output; they cannot delete buckets or alter policies.
+6. Downloads are issued only after the backend confirms tenant ownership and object status.
+7. Buckets are private with public access prevention enabled; CDNs serve approved public content from a separate origin.
+8. Versioning/retention and backups follow classification; version-delete permissions are segregated.
+9. Data access audits ship to a security project; alerts trigger when one identity reads across multiple tenants.
+10. Periodically audit policies, signed URL lifetimes, and cross-project permissions.
 
-Trong thiết kế này, prefix hỗ trợ tổ chức dữ liệu nhưng authorization vẫn được quyết định từ identity và metadata ownership. Signed URL giảm tải backend nhưng được giới hạn như một capability tạm thời. Worker xử lý file không tin cậy với quyền tối thiểu và object chưa được duyệt không thể đi vào đường phân phối.
+In this design, prefixes aid organization while authorization relies on verified identity and ownership metadata. Signed URLs offload the backend while staying constrained as temporary capabilities. Workers process untrusted files with least privilege, and unapproved objects never enter distribution paths.
 
-## 21. Baseline bảo mật cho object storage
+## 21. Object storage security baseline
 
-| Miền | Baseline khuyến nghị |
+| Domain | Recommended Baseline |
 |---|---|
-| Ownership | Mỗi bucket/container có owner, purpose và data classification |
-| Public access | Private by default; public exception có approval, owner và review date |
-| IAM | Least privilege theo operation, bucket và prefix; rà soát policy kế thừa |
-| ACL | Tắt hoặc giảm sử dụng ACL cũ khi nền tảng và ứng dụng hỗ trợ |
-| Tenant isolation | Backend xác minh object ownership; prefix không thay thế authorization |
-| Signed access | Method/object scope hẹp, expiry ngắn, HTTPS và không log capability URL |
-| Upload | Server-generated key, size/checksum validation, quarantine và content scan |
-| Encryption | TLS và at-rest encryption; KMS policy/rotation theo classification |
-| Versioning | Bật cho dữ liệu cần khôi phục; giới hạn quyền xóa version |
-| Retention | Lifecycle, legal hold và object lock theo yêu cầu thực tế |
-| Replication | Destination có policy, key, owner và data residency tương ứng |
-| Events | Xác minh source, idempotency, retry limit và worker isolation |
-| Distribution | CDN/origin restriction, cache policy, CORS và Content-Type phù hợp |
-| Logging | Data access audit, policy change audit, redaction và log retention |
-| Recovery | Backup độc lập và restore test định kỳ |
-| Lifecycle | Quy trình tạo, review, archive, migrate và decommission bucket |
+| Ownership | Every bucket/container has an owner, purpose, and data classification |
+| Public access | Private by default; public exceptions require approval, owner, and review date |
+| IAM | Least privilege by operation, bucket, and prefix; review inherited policies |
+| ACLs | Disable or phase out legacy ACLs when platform and apps support it |
+| Tenant isolation | Backend verifies object ownership; prefixes do not replace authorization |
+| Signed access | Narrow method/object scope, short expiry, HTTPS, never log capability URLs |
+| Uploads | Server-generated keys, size/checksum validation, quarantine, and content scanning |
+| Encryption | TLS and at-rest encryption; KMS policies/rotation aligned to classification |
+| Versioning | Enabled for recoverable data; restrict version deletion |
+| Retention | Lifecycle, legal holds, and object locks aligned to real requirements |
+| Replication | Destinations maintain matching policies, keys, owners, and data residency |
+| Events | Source verification, idempotency, retry limits, and worker isolation |
+| Distribution | CDN/origin restrictions, cache policies, CORS, and accurate `Content-Type` |
+| Logging | Data access audits, policy change audits, redaction, and log retention |
+| Recovery | Independent backups and periodic restore tests |
+| Lifecycle | Workflows for bucket creation, review, archival, migration, and decommissioning |
 
-Ngoại lệ cần lý do, owner, phạm vi, thời hạn và biện pháp bù trừ. Không bật public access hoặc cấp quyền cross-account chỉ để giải quyết lỗi ứng dụng tạm thời.
+Exceptions require justification, owner, scope, expiration, and compensating controls. Never enable public access or grant cross-account permissions merely as a quick fix for an app error.
 
-## 22. Sai lầm thường gặp
+## 22. Common mistakes
 
-- **Coi bucket private là đã an toàn:** IAM hoặc workload identity vẫn có thể có quyền đọc quá rộng.
-- **Chỉ kiểm tra bucket policy:** bỏ sót identity policy, ACL, access point, organization policy hoặc signed URL.
-- **Coi prefix là thư mục bảo mật:** object key là định danh; ứng dụng vẫn phải xác minh quyền từng object.
-- **Tin object ID khó đoán:** UUID không thay thế authorization.
-- **Cấp signed URL quá rộng hoặc quá lâu:** tăng khả năng URL bị lộ và sử dụng ngoài dự kiến.
-- **Ghi signed URL vào log:** biến log thành nơi chứa bearer credential.
-- **Tin metadata do client upload:** Content-Type, filename và custom tags có thể bị giả mạo.
-- **Cho worker quyền quản trị bucket:** một lỗi parser có thể dẫn đến xóa hoặc đọc toàn bộ dữ liệu.
-- **Coi encryption là authorization:** dữ liệu mã hóa vẫn có thể được đọc bởi principal có quyền truy cập qua dịch vụ.
-- **Coi versioning là backup:** attacker có quyền cao có thể xóa version hoặc thay đổi retention.
-- **Coi replication là backup độc lập:** xóa hoặc mã hóa dữ liệu có thể lan sang destination.
-- **Không rà soát CDN/cache:** object đã thu hồi có thể còn được phân phối từ cache.
-- **Coi CORS là kiểm soát truy cập:** CORS chủ yếu là policy của trình duyệt, không chặn mọi client.
-- **Không quản lý multipart upload:** part tạm có thể chiếm dung lượng và chi phí.
-- **Không bật data access audit:** không có bằng chứng đầy đủ về ai đã đọc/ghi object.
-- **Không kiểm tra destination và bản sao:** dữ liệu có thể bị chuyển sang region/account có policy yếu hơn.
+- **Assuming a private bucket is safe:** IAM or workload identities may still hold overly broad read rights.
+- **Checking only bucket policies:** overlooks identity policies, ACLs, access points, org policies, or signed URLs.
+- **Treating prefixes as security folders:** object keys are identifiers; apps must still verify per-object permissions.
+- **Relying on unguessable object IDs:** UUIDs do not replace authorization.
+- **Issuing overly broad or long-lived signed URLs:** widens exposure and misuse risk if leaked.
+- **Logging signed URLs:** turns logs into stores of bearer credentials.
+- **Trusting client-uploaded metadata:** `Content-Type`, filenames, and custom tags can be spoofed.
+- **Granting workers bucket-admin rights:** a single parser bug can wipe or read all data.
+- **Treating encryption as authorization:** encrypted data remains readable to any principal authorized through the service.
+- **Treating versioning as backup:** privileged attackers can delete versions or alter retention.
+- **Treating replication as independent backup:** deletions or encryption can propagate to destinations.
+- **Ignoring CDNs/caches:** revoked objects may continue serving from cache.
+- **Treating CORS as access control:** CORS is primarily a browser policy and does not block non-browser clients.
+- **Leaving multipart uploads unmanaged:** orphan parts consume storage and inflate bills.
+- **Omitting data access audits:** leaves no reliable record of who read or wrote objects.
+- **Ignoring destinations and copies:** data can replicate to regions/accounts with weaker policies.
 
-## 23. Tự kiểm tra
+## 23. Self-check
 
-1. Object storage khác file storage và block storage như thế nào?
-2. Vì sao object key prefix không tự tạo ranh giới bảo mật giữa các tenant?
-3. IAM policy, resource policy và ACL có thể kết hợp tạo effective access ra sao?
-4. Public endpoint khác public object access ở điểm nào?
-5. Signed URL/SAS hoạt động như bearer capability và cần giới hạn những thuộc tính nào?
-6. Vì sao upload trực tiếp bằng signed URL vẫn cần quarantine, validation và scan?
-7. Encryption at rest và KMS không thay thế authorization như thế nào?
-8. Versioning, object lock, replication và backup có mục tiêu khác nhau ra sao?
-9. Vì sao CORS không phải cơ chế authorization cho object storage?
-10. Inventory cần ghi những gì để nối bucket, identity, object, replication, CDN và audit evidence?
+1. How does object storage differ from file storage and block storage?
+2. Why do object key prefixes fail to create tenant security boundaries by themselves?
+3. How can IAM policies, resource policies, and ACLs combine to form effective access?
+4. How does a public endpoint differ from public object access?
+5. How do signed URLs/SAS behave as bearer capabilities, and which attributes must be restricted?
+6. Why do direct uploads via signed URLs still require quarantine, validation, and scanning?
+7. How do encryption at rest and KMS fail to replace authorization?
+8. How do versioning, object locks, replication, and backups differ in objective?
+9. Why is CORS not an authorization mechanism for object storage?
+10. What must an inventory capture to connect buckets, identities, objects, replication, CDNs, and audit evidence?
 
-Khi trả lời được các câu hỏi này, bạn có thể kiểm kê object storage theo dữ liệu, quyền, endpoint và vòng đời; phát hiện public exposure và cross-tenant access; giới hạn signed URL; bảo vệ key; và xác minh các bản sao, event pipeline cùng đường phân phối. Bảo mật object storage cần được duy trì từ lúc tạo bucket, upload object, xử lý và chia sẻ đến retention, replication, backup và xóa dữ liệu.
+Once you can answer these questions, you can inventory object storage by data, privileges, endpoints, and lifecycle; detect public exposure and cross-tenant access; constrain signed URLs; protect keys; and verify copies, event pipelines, and distribution paths. Object storage security must be maintained from bucket creation, object upload, processing, and sharing through retention, replication, backup, and data deletion.

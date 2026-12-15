@@ -1,173 +1,173 @@
-# Giảm truy cập trái phép
+# Reducing Unauthorized Access
 
-## 1. Vì sao đây là mục tiêu cốt lõi của xác thực?
+## 1. Why Is This a Core Authentication Goal?
 
-**Truy cập trái phép** xảy ra khi một chủ thể sử dụng hệ thống, tài khoản hoặc tài nguyên mà không có quyền tương ứng. Trong thực tế, kẻ tấn công có thể biết mật khẩu bị lộ, giả mạo trang đăng nhập, chiếm phiên của người dùng, lợi dụng quy trình khôi phục tài khoản hoặc liên kết tài khoản ngoài ý muốn. Vì vậy, chỉ đặt một biểu mẫu đăng nhập trước ứng dụng không đủ để ngăn truy cập trái phép.
+**Unauthorized access** occurs when a subject uses a system, account, or resource without corresponding permission. In practice, attackers may know leaked passwords, spoof login pages, hijack user sessions, exploit account recovery processes, or abuse unintended account linking. Consequently, placing a login form in front of an application is not enough to prevent unauthorized access.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, chúng ta tìm hiểu cách dùng credential, mật khẩu, xác thực đa yếu tố (MFA), passkey, chứng chỉ, token và phiên để xác minh danh tính, đồng thời bảo vệ các luồng liên kết danh tính và khôi phục tài khoản. Với mục tiêu **giảm truy cập trái phép**, câu hỏi thiết kế quan trọng là:
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, we explore how to use credentials, passwords, multi-factor authentication (MFA), passkeys, certificates, tokens, and sessions to verify identity, while also securing identity-linking and account-recovery flows. With the goal of **reducing unauthorized access**, the critical design question is:
 
-> Bằng chứng nào đủ đáng tin để hệ thống tin rằng yêu cầu này thực sự đến từ chủ thể được khai báo, ở thời điểm và trong ngữ cảnh hiện tại?
+> What evidence is sufficiently trustworthy for the system to trust that this request genuinely comes from the claimed subject, at the current time and in the current context?
 
-Ba khái niệm thường đi cùng nhau nhưng giải quyết các việc khác nhau:
+Three concepts often appear together but address different problems:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| **Định danh (identification)** | Chủ thể tự nhận mình là ai? | Nhập tên đăng nhập alice@example.com. |
-| **Xác thực (authentication)** | Có bằng chứng đủ tin cậy cho tuyên bố đó không? | Kiểm tra passkey hoặc mật khẩu kèm MFA. |
-| **Phân quyền (authorization)** | Chủ thể đã xác thực được phép làm gì? | Alice chỉ được xem hóa đơn của chính mình. |
+| **Identification** | Who does the subject claim to be? | Entering username alice@example.com. |
+| **Authentication** | Is there sufficiently trustworthy evidence for that claim? | Verifying a passkey or password with MFA. |
+| **Authorization** | What is the authenticated subject allowed to do? | Alice may view only her own invoices. |
 
-Một phiên được xác thực hợp lệ **không** tự động cho phép truy cập mọi dữ liệu. Ngược lại, kiểm tra quyền trên API cũng không cứu được hệ thống nếu kẻ tấn công đã chiếm đúng tài khoản có quyền. Hai lớp bảo vệ phải phối hợp.
+A validly authenticated session **does not** automatically grant access to all data. Conversely, API authorization checks cannot save a system if an attacker has already compromised an account that legitimately holds the permissions. Both layers of defense must work together.
 
-Mục tiêu thực tế không phải tuyên bố loại bỏ tuyệt đối mọi tấn công. Mục tiêu là **làm giảm khả năng thành công, giới hạn thiệt hại khi một lớp thất bại, phát hiện hành vi bất thường và có cách thu hồi quyền truy cập**.
+The practical goal is not to claim absolute elimination of all attacks. The goal is to **reduce the likelihood of success, limit damage when one layer fails, detect anomalous behavior, and provide a way to revoke access**.
 
-## 2. Xác định tài sản, đối thủ và ranh giới tin cậy
+## 2. Identifying Assets, Adversaries, and Trust Boundaries
 
-Trước khi chọn cơ chế đăng nhập, hãy xác định thứ cần bảo vệ:
+Before choosing a login mechanism, identify what needs protection:
 
-- **Bằng chứng xác thực:** mật khẩu, khóa riêng của passkey hoặc chứng chỉ, mã OTP, mã khôi phục.
-- **Thông tin duy trì đăng nhập:** session ID, access token, refresh token và cookie.
-- **Thao tác nhạy cảm:** thêm thiết bị đăng nhập, đổi mật khẩu, thay phương thức MFA, liên kết nhà cung cấp danh tính, đổi email và khôi phục tài khoản.
-- **Dữ liệu, chức năng đích:** hồ sơ cá nhân, giao dịch, dữ liệu doanh nghiệp và các API yêu cầu quyền.
+- **Authentication evidence:** passwords, passkey or certificate private keys, OTP codes, recovery codes.
+- **Login persistence data:** session IDs, access tokens, refresh tokens, and cookies.
+- **Sensitive operations:** adding login devices, changing passwords, altering MFA methods, linking identity providers, changing emails, and recovering accounts.
+- **Target data and functions:** personal profiles, transactions, enterprise data, and permission-gated APIs.
 
-Kẻ tấn công không nhất thiết phải phá mật mã. Họ thường chọn mắt xích dễ khai thác hơn: dùng danh sách mật khẩu lộ từ dịch vụ khác, lừa người dùng nhập OTP, đánh cắp cookie, gửi nhiều yêu cầu đoán mật khẩu hoặc lợi dụng quy trình hỗ trợ để giành lại tài khoản.
+Attackers do not necessarily break cryptography. They usually target weaker links: reusing passwords leaked from other services, tricking users into entering OTPs, stealing cookies, sending bulk password guesses, or manipulating support workflows to take over accounts.
 
-### Sơ đồ ranh giới tin cậy
+### Trust Boundary Diagram
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / trình duyệt<br/>(môi trường không tin cậy)"]
-    E["Điểm vào ứng dụng<br/>TLS, chống lạm dụng"]
-    A["Dịch vụ xác thực<br/>kiểm tra bằng chứng"]
-    I[("Kho định danh<br/>và xác thực")]
-    S[("Kho phiên / token<br/>và trạng thái thu hồi")]
-    R["API tài nguyên<br/>kiểm tra quyền"]
-    U -->|"Credential hoặc phản hồi thử thách"| E
+    U["User / browser<br/>(untrusted environment)"]
+    E["Application entry point<br/>TLS, abuse prevention"]
+    A["Authentication service<br/>verifies evidence"]
+    I[("Identity and<br/>credential store")]
+    S[("Session / token store<br/>and revocation state")]
+    R["Resource API<br/>checks permissions"]
+    U -->|"Credential or challenge response"| E
     E --> A
     A <--> I
     A <--> S
-    E -->|"Yêu cầu kèm phiên"| R
-    R -->|"Xác minh phiên / quyền"| S
+    E -->|"Request with session"| R
+    R -->|"Verify session / permissions"| S
 ~~~
 
-Sơ đồ là mô hình khái niệm, không quy định bắt buộc phải triển khai thành các dịch vụ tách biệt. Ranh giới quan trọng nằm giữa **dữ liệu do client cung cấp** và **quyết định do server kiểm chứng**:
+The diagram is a conceptual model and does not mandate deploying separate services. The critical boundary lies between **client-supplied data** and **server-verified decisions**:
 
-1. Client có thể gửi tên tài khoản, credential, token hoặc cờ giao diện, nhưng không được tự quyết định “đã đăng nhập” hay “là quản trị viên”.
-2. Server phải kiểm tra bằng chứng xác thực bằng cơ chế phù hợp; mọi thao tác nhạy cảm dựa trên kết quả đã kiểm chứng.
-3. Mỗi yêu cầu tới tài nguyên được bảo vệ phải có cơ chế xác thực phiên/token hợp lệ và kiểm tra quyền tương ứng.
-4. Dữ liệu từ nhà cung cấp danh tính bên ngoài (IdP) cần được kiểm tra chữ ký, issuer, audience, thời hạn và liên kết danh tính đúng cách, thay vì tin mọi thông tin hiển thị trong trình duyệt.
+1. The client may send an account name, credential, token, or UI flag, but must never decide “logged in” or “is administrator”.
+2. The server must verify authentication evidence using an appropriate mechanism; all sensitive actions rely on the verified result.
+3. Every request to a protected resource must validate the session/token and enforce corresponding permissions.
+4. Data from external Identity Providers (IdPs) must be validated for signature, issuer, audience, expiration, and proper identity mapping, rather than trusting anything displayed in the browser.
 
-**Điểm suy luận:** nếu mật khẩu được bảo vệ rất tốt nhưng đường dẫn “quên mật khẩu” cho phép chiếm tài khoản chỉ nhờ một thông tin công khai, ranh giới tin cậy vẫn bị phá vỡ.
+**Key insight:** even if passwords are well protected, if the “forgot password” path allows account takeover using publicly available information, the trust boundary is still broken.
 
-## 3. Những con đường dẫn tới truy cập trái phép
+## 3. Pathways Leading to Unauthorized Access
 
-| Kiểu tấn công | Cách kẻ tấn công tiến hành | Rủi ro chính | Lớp giảm thiểu tiêu biểu |
+| Attack type | How attackers proceed | Primary risk | Typical mitigation layers |
 | --- | --- | --- | --- |
-| **Credential stuffing** | Dùng các cặp tài khoản/mật khẩu đã lộ ở nơi khác để thử hàng loạt. | Đăng nhập thành công do người dùng tái sử dụng mật khẩu. | Passkey, MFA, phát hiện đăng nhập bất thường, giới hạn tốc độ nhiều chiều. |
-| **Password spraying / brute force** | Thử một vài mật khẩu phổ biến trên nhiều tài khoản, hoặc đoán liên tục một tài khoản. | Khai thác mật khẩu yếu và năng lực thử nhiều lần. | Chặn mật khẩu yếu/lộ, kiểm soát tốc độ theo tài khoản và nguồn, cảnh báo. |
-| **Phishing và chuyển tiếp OTP** | Dẫn người dùng tới trang giả, thu thập mật khẩu và mã OTP gần như ngay lập tức. | Kẻ tấn công hoàn thành một lần đăng nhập hợp lệ. | Passkey/WebAuthn gắn với origin, giáo dục nhận biết, kiểm soát thiết bị và phiên. |
-| **Replay** | Phát lại một bằng chứng hoặc thông điệp xác thực đã ghi được. | Hệ thống chấp nhận bằng chứng cũ. | Thử thách có nonce, thời hạn ngắn, kiểm tra một lần và ràng buộc ngữ cảnh. |
-| **Chiếm phiên / token** | Lấy cookie hoặc token từ thiết bị, ứng dụng hay log bị lộ. | Vượt qua bước đăng nhập và đôi khi cả MFA. | Bảo vệ cookie/token, TTL phù hợp, phát hiện và thu hồi phiên, xác thực lại thao tác nhạy cảm. |
-| **Lạm dụng khôi phục tài khoản** | Chiếm email, số điện thoại, mã khôi phục hoặc thao túng hỗ trợ. | Đổi credential rồi khóa chủ tài khoản ra ngoài. | Luồng khôi phục chống lạm dụng, cảnh báo thay đổi, xác minh đủ mạnh và thu hồi phiên cũ. |
-| **Liên kết danh tính sai** | Gắn một danh tính đăng nhập bên ngoài vào tài khoản nội bộ không thuộc sở hữu của mình. | Chiếm tài khoản qua SSO/social login. | Kiểm tra issuer và subject ổn định, yêu cầu chứng minh quyền sở hữu và xác thực lại khi liên kết. |
+| **Credential stuffing** | Trying account/password pairs leaked elsewhere in bulk. | Successful login due to user password reuse. | Passkeys, MFA, anomalous login detection, multi-dimensional rate limiting. |
+| **Password spraying / brute force** | Trying a few common passwords across many accounts, or repeatedly guessing one account. | Exploiting weak passwords and unlimited attempt capacity. | Block weak/leaked passwords, rate controls per account and source, alerts. |
+| **Phishing and OTP relay** | Directing users to fake sites, capturing passwords and OTP codes nearly in real time. | Attacker completes a valid login. | Origin-bound passkeys/WebAuthn, user awareness, device and session controls. |
+| **Replay** | Replaying captured authentication evidence or messages. | System accepts stale evidence. | Nonce-backed challenges, short lifetimes, one-time checks, and context binding. |
+| **Session / token hijacking** | Extracting cookies or tokens from compromised devices, apps, or logs. | Bypassing login and sometimes MFA. | Cookie/token protection, appropriate TTLs, session detection and revocation, re-authentication for sensitive actions. |
+| **Account recovery abuse** | Compromising email, phone number, recovery codes, or manipulating support. | Changing credentials and locking out the owner. | Abuse-resistant recovery flows, change alerts, strong verification, and revoking old sessions. |
+| **Incorrect identity linking** | Binding an external login identity to an internal account they do not own. | Account takeover via SSO/social login. | Validate stable issuer and subject, require proof of ownership and re-authentication when linking. |
 
-Các cơ chế trên không thay thế lẫn nhau. **MFA** giúp khi mật khẩu đã lộ nhưng không tự ngăn một phiên đã bị đánh cắp; **rate limit** giảm thử mật khẩu hàng loạt nhưng không xử lý người dùng nhập mật khẩu và OTP vào trang giả; **token ngắn hạn** giới hạn thời gian lạm dụng nhưng không đảm bảo việc cấp token ban đầu là an toàn.
+These controls do not replace each other. **MFA** helps when a password leaks but does not by itself stop a stolen session; **rate limiting** reduces bulk guessing but does not address users entering passwords and OTPs on a phishing site; **short-lived tokens** limit abuse duration but do not ensure initial token issuance was secure.
 
-## 4. Thiết kế phòng vệ theo vòng đời danh tính
+## 4. Designing Defenses Across the Identity Lifecycle
 
-### 4.1. Đăng ký và thiết lập credential
+### 4.1. Enrollment and credential setup
 
-Ở thời điểm tạo tài khoản, hệ thống cần kiểm soát việc gắn danh tính với phương thức xác thực:
+At account creation time, the system must control how an identity is bound to authentication methods:
 
-- Xác minh quyền kiểm soát địa chỉ email hoặc số điện thoại khi dùng chúng làm kênh liên hệ hay khôi phục. Việc nhận được email **chỉ chứng minh quyền kiểm soát hộp thư tại thời điểm đó**, không chứng minh danh tính pháp lý.
-- Nếu dùng mật khẩu, khuyến khích mật khẩu dài, duy nhất và hỗ trợ trình quản lý mật khẩu. Phía server lưu **bản băm mật khẩu có salt**, với thuật toán chuyên dụng như Argon2id, scrypt hoặc bcrypt được cấu hình thích hợp; không lưu plaintext hoặc mã hóa có thể đảo ngược để dùng lại.
-- Nếu dùng passkey theo FIDO2/WebAuthn, server lưu **khóa công khai** và thông tin credential; khóa riêng được bảo vệ trong authenticator hoặc cơ chế đồng bộ khóa của nền tảng. Khi đăng nhập, authenticator ký dữ liệu thử thách, và server kiểm tra chữ ký, challenge, origin, RP ID cùng các yêu cầu chính sách liên quan.
-- Bảo vệ cả thao tác **đăng ký thêm credential**. Nếu ai đó có một phiên bị đánh cắp và được thêm passkey mới mà không cần xác thực lại, họ có thể duy trì quyền truy cập dài hạn.
+- Verify control of email addresses or phone numbers when using them as contact or recovery channels. Receiving an email **only proves mailbox control at that point in time**, not legal identity.
+- If using passwords, encourage long, unique passwords and support password managers. On the server, store **salted password hashes** using a dedicated algorithm like Argon2id, scrypt, or bcrypt properly configured; never store plaintext or reversible encryption for reuse.
+- If using FIDO2/WebAuthn passkeys, the server stores the **public key** and credential metadata; the private key is protected within the authenticator or platform key sync mechanism. At login, the authenticator signs challenge data, and the server checks the signature, challenge, origin, RP ID, and related policy requirements.
+- Protect **enrolling additional credentials** as well. If someone holding a stolen session can add a new passkey without re-authentication, they can maintain long-term access.
 
-### 4.2. Đăng nhập và xác minh nhiều yếu tố
+### 4.2. Login and multi-factor verification
 
-Mật khẩu là yếu tố **điều người dùng biết**; thiết bị/khóa bảo mật là yếu tố **điều người dùng sở hữu**; sinh trắc học thường là cách mở khóa authenticator cục bộ, không nhất thiết là dữ liệu sinh trắc học được gửi tới server.
+A password is **something the user knows**; a device/security key is **something the user has**; biometrics usually unlock a local authenticator rather than sending raw biometric data to the server.
 
-**MFA** kết hợp những loại yếu tố thích hợp để một mật khẩu bị lộ chưa đủ đăng nhập. Tuy nhiên, các phương thức MFA có khả năng chống phishing khác nhau:
+**MFA** combines appropriate factor categories so a leaked password alone is insufficient to log in. However, MFA methods vary in phishing resistance:
 
-| Cơ chế | Điểm mạnh | Giới hạn cần hiểu |
+| Mechanism | Strengths | Limitations to understand |
 | --- | --- | --- |
-| Mật khẩu đơn lẻ | Phổ biến, dễ tích hợp. | Có thể bị đoán, tái sử dụng hoặc phishing. |
-| Mật khẩu + mã TOTP | Giảm hiệu quả của mật khẩu bị lộ đơn lẻ. | Mã có thể bị phishing và chuyển tiếp trong thời gian hiệu lực. |
-| Mật khẩu + SMS OTP | Có thêm bước so với chỉ mật khẩu. | Phụ thuộc số điện thoại, có nguy cơ SIM swap và phishing. |
-| Passkey / khóa bảo mật WebAuthn | Xác thực dựa trên khóa mật mã, gắn với website/app hợp lệ; chống phishing tốt. | Cần quản lý thiết bị, đồng bộ và quy trình phục hồi/đăng ký khóa an toàn. |
-| Chứng chỉ máy khách trong mTLS | Hữu ích cho xác thực thiết bị hoặc hệ thống với hệ thống. | Cần quản lý vòng đời khóa, chứng chỉ, tin cậy CA và thu hồi; không tự chứng minh người vận hành hợp lệ. |
+| Password only | Ubiquitous, easy to integrate. | Can be guessed, reused, or phished. |
+| Password + TOTP code | Reduces the impact of a leaked password alone. | Codes can be phished and relayed within the validity window. |
+| Password + SMS OTP | Adds a step beyond password alone. | Relies on phone numbers; vulnerable to SIM swap and phishing. |
+| Passkey / WebAuthn security key | Cryptographic key-based authentication bound to legitimate website/app; strong phishing resistance. | Requires managing devices, syncing, and secure key recovery/enrollment workflows. |
+| Client certificates in mTLS | Useful for device or system-to-system authentication. | Requires managing key lifecycles, certificates, CA trust, and revocation; does not by itself prove the human operator. |
 
-Passkey có xác minh người dùng (user verification) phù hợp có thể đáp ứng yêu cầu xác thực mạnh mà không cần thêm mật khẩu. Không nên mặc định bắt người dùng nhập một mã dễ phishing sau mỗi lần xác thực bằng passkey; hãy chọn mức bảo đảm theo yêu cầu hệ thống và rủi ro của thao tác.
+Passkeys with proper user verification can meet strong authentication requirements without needing a password. Avoid forcing users into a phishable code after every passkey authentication by default; choose assurance levels matching system requirements and operation risk.
 
-Để giảm **đăng nhập tự động quy mô lớn**, triển khai lớp kiểm soát tổng hợp:
+To mitigate **large-scale automated login attempts**, deploy layered controls:
 
-1. Giới hạn số lần thử theo **tài khoản, nguồn truy cập và tín hiệu thiết bị/ngữ cảnh**, kể cả khi hệ thống có nhiều máy chủ.
-2. Có tăng thời gian chờ, thách thức bổ sung hoặc chặn có chọn lọc khi thấy dấu hiệu bất thường; tránh khóa tài khoản vô thời hạn chỉ vì một địa chỉ IP hoặc vài lần nhập sai, vì kẻ tấn công có thể lợi dụng để gây từ chối dịch vụ.
-3. Giữ phản hồi lỗi đủ thống nhất để hạn chế **liệt kê tài khoản** qua nội dung, mã lỗi hoặc khác biệt thời gian dễ khai thác.
-4. Không coi IP, vị trí hay fingerprint thiết bị là bằng chứng danh tính độc lập; đó chỉ là tín hiệu hỗ trợ đánh giá rủi ro.
+1. Limit attempts by **account, source, and device/context signals**, even across multi-server deployments.
+2. Apply progressive delays, additional challenges, or selective blocking on anomalous signals; avoid indefinite account lockouts based on a single IP or a few wrong guesses, which attackers can exploit for denial of service.
+3. Keep error responses uniform enough to limit **account enumeration** via message content, error codes, or exploitable timing differences.
+4. Never treat IP, location, or device fingerprint as standalone identity evidence; they are only signals supporting risk evaluation.
 
-### 4.3. Bảo vệ phiên và token sau khi đăng nhập
+### 4.3. Protecting sessions and tokens after login
 
-Đăng nhập thành công chỉ là **điểm bắt đầu** của một chuỗi yêu cầu. Nếu kẻ tấn công lấy được session ID hoặc bearer token, họ có thể truy cập mà không cần nhập lại credential.
+Successful login is only the **beginning** of a request sequence. If an attacker obtains a session ID or bearer token, they can access resources without re-entering credentials.
 
-Với **phiên dùng cookie** trên trình duyệt, một thiết kế điển hình cần:
+For **cookie-based browser sessions**, a typical design requires:
 
-- Phân phối qua HTTPS; gắn thuộc tính **Secure**, **HttpOnly** và **SameSite** phù hợp với luồng ứng dụng.
-- Tạo session ID khó đoán bằng bộ sinh ngẫu nhiên mật mã; đổi session ID khi đăng nhập hoặc nâng quyền để giảm session fixation.
-- Có thời hạn phiên, chính sách hết hạn khi không hoạt động nếu phù hợp, cùng khả năng đăng xuất và thu hồi phiên từ phía server.
-- Bảo vệ yêu cầu thay đổi trạng thái trước **CSRF** khi dùng cookie tự động gửi, chẳng hạn bằng CSRF token và kiểm tra Origin/Referer phù hợp. SameSite hỗ trợ giảm rủi ro nhưng không nên là lớp kiểm soát duy nhất cho mọi tình huống.
+- Delivery over HTTPS; setting **Secure**, **HttpOnly**, and **SameSite** attributes appropriate to the application flow.
+- Generating unpredictable session IDs with a cryptographic random generator; rotating the session ID on login or privilege elevation to reduce session fixation.
+- Enforcing session lifetimes, idle timeouts where appropriate, plus logout and server-side session revocation capabilities.
+- Protecting state-changing requests against **CSRF** when cookies are sent automatically, e.g., with CSRF tokens and appropriate Origin/Referer checks. `SameSite` helps reduce risk but should not be the sole control for all scenarios.
 
-Với **access token/refresh token**:
+For **access tokens/refresh tokens**:
 
-- Chỉ nhận token qua kênh bảo mật; không đưa token, mã xác thực, mật khẩu hoặc mã khôi phục vào URL, log hay công cụ phân tích.
-- Nếu token là JWT, kiểm tra chữ ký bằng thuật toán/khóa được tin cậy, cùng **issuer**, **audience**, thời hạn và các claim bắt buộc; tuyệt đối không chỉ giải mã payload rồi tin nội dung.
-- Thiết kế access token có thời gian sống phù hợp; bảo vệ refresh token chặt hơn, xoay vòng hoặc ràng buộc token khi kiến trúc cho phép và có cơ chế phát hiện/thu hồi khi bị lộ.
-- Đối với cookie/session hoặc token, cần xác thực lại khi đổi credential, thêm authenticator, chuyển tiền, xuất dữ liệu nhạy cảm hoặc hành động có mức rủi ro cao.
+- Accept tokens only over secure channels; never put tokens, verification codes, passwords, or recovery codes in URLs, logs, or analytics tools.
+- If the token is a JWT, validate the signature using trusted algorithms/keys, along with **issuer**, **audience**, expiration, and required claims; never just decode the payload and trust its contents.
+- Design access tokens with appropriate lifetimes; protect refresh tokens more tightly, rotate or sender-constrain tokens when architecture permits, and provide compromise detection/revocation.
+- For both cookie/sessions and tokens, require re-authentication when changing credentials, adding authenticators, transferring funds, exporting sensitive data, or performing high-risk actions.
 
-**OAuth 2.0** chủ yếu là khung ủy quyền, trong khi **OpenID Connect (OIDC)** bổ sung lớp xác thực danh tính. Một access token dùng để gọi API không mặc nhiên là bằng chứng thích hợp để ứng dụng tự kết luận ai đang đăng nhập; việc nhận danh tính từ OIDC phải kiểm tra ID token và ngữ cảnh giao thức đúng cách.
+**OAuth 2.0** is primarily an authorization framework, whereas **OpenID Connect (OIDC)** adds an identity authentication layer. An access token used to call an API is not inherently proper evidence for an application to conclude who just logged in; obtaining identity from OIDC requires properly validating the ID token and protocol context.
 
-### 4.4. Khôi phục và liên kết tài khoản
+### 4.4. Account recovery and linking
 
-Khôi phục là một **con đường xác thực thay thế**. Do đó, không thể đặt mức kiểm tra thấp đến mức vô hiệu hóa MFA hoặc passkey của đăng nhập thông thường.
+Recovery is an **alternative authentication path**. Consequently, its checks cannot be set so weak that they nullify MFA or passkeys used in normal login.
 
-- Cấp mã/đường dẫn khôi phục có ngẫu nhiên đủ mạnh, thời hạn ngắn, dùng một lần và gắn với tài khoản/luồng cụ thể; lưu dấu xác minh ở dạng an toàn nếu cần đối soát.
-- Không dùng câu hỏi bảo mật dựa trên dữ liệu dễ tra cứu (quê quán, tên người thân...) làm yếu tố duy nhất.
-- Xử lý yêu cầu quên mật khẩu với phản hồi không tiết lộ tài khoản tồn tại hay không; giới hạn tần suất gửi để chống spam và dò tài khoản.
-- Gửi thông báo khi thay đổi credential, địa chỉ khôi phục, MFA hoặc khi xuất hiện đăng nhập đáng ngờ; với tài khoản nhạy cảm, cân nhắc trì hoãn hay kiểm tra tăng cường cho thay đổi rủi ro cao.
-- Sau khi xác nhận sự cố chiếm tài khoản hoặc hoàn tất khôi phục nhạy cảm, thu hồi phiên/token cũ khi phù hợp và cung cấp cách xem, đăng xuất các thiết bị.
-- Khi liên kết đăng nhập Google, doanh nghiệp hoặc một IdP khác, liên kết theo cặp **issuer + subject ổn định** đã được xác minh. Không tự động hợp nhất chỉ vì email trong hai tài khoản trùng nhau; yêu cầu chứng minh quyền với cả tài khoản hiện tại và danh tính mới theo mức rủi ro.
+- Issue recovery codes/links with sufficient randomness, short lifetimes, single use, and bound to a specific account/flow; store verification records securely if auditing is needed.
+- Never use security questions based on easily discoverable data (hometown, relatives' names, etc.) as a sole factor.
+- Handle forgot-password requests with responses that do not disclose account existence; rate-limit dispatch frequency to prevent spam and enumeration.
+- Send notifications when changing credentials, recovery addresses, MFA, or upon suspicious logins; for sensitive accounts, consider delays or enhanced checks on high-risk changes.
+- After confirming an account takeover incident or completing sensitive recovery, revoke old sessions/tokens as appropriate and provide ways to view and sign out devices.
+- When linking Google, enterprise, or another IdP login, bind by the verified **stable issuer + subject** pair. Never automatically merge solely because emails match across two accounts; require proof of control over both the existing account and the new identity commensurate with risk.
 
-## 5. Ví dụ luồng đăng nhập có kiểm soát
+## 5. Example of a Controlled Login Flow
 
-Giả sử một dịch vụ quản lý hồ sơ cho phép đăng nhập bằng mật khẩu + TOTP hoặc passkey. Một người cố đăng nhập liên tiếp vào tài khoản nhân viên từ mạng lạ.
+Suppose a record management service allows login via password + TOTP or passkey. Someone attempts repeated logins to an employee account from an unfamiliar network.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu đăng nhập"] --> B{"Vượt giới hạn<br/>chống lạm dụng?"}
-    B -->|Có| X["Trì hoãn / chặn tạm thời<br/>và ghi nhận tín hiệu"]
-    B -->|Không| C["Kiểm tra credential<br/>trên server"]
-    C -->|Sai| F["Trả lỗi chung<br/>và ghi nhận thất bại"]
-    C -->|Đúng| D{"Chính sách yêu cầu<br/>xác minh bổ sung?"}
-    D -->|Có| E{"Yếu tố / thử thách<br/>hợp lệ?"}
-    E -->|Không| F
-    E -->|Có| G["Tạo phiên mới<br/>với phạm vi hợp lệ"]
-    D -->|Không| G
-    G --> H["Trả cookie/token an toàn<br/>ghi sự kiện đăng nhập"]
-    H --> I["Mỗi API tiếp tục kiểm tra<br/>phiên và quyền"]
+    A["Receive login request"] --> B{"Abuse limit<br/>exceeded?"}
+    B -->|Yes| X["Delay / temporary block<br/>and record signal"]
+    B -->|No| C["Verify credential<br/>on server"]
+    C -->|Invalid| F["Return generic error<br/>and log failure"]
+    C -->|Valid| D{"Policy requires<br/>additional verification?"}
+    D -->|Yes| E{"Additional factor /<br/>challenge valid?"}
+    E -->|No| F
+    E -->|Yes| G["Create fresh session<br/>with valid scope"]
+    D -->|No| G
+    G --> H["Return secure cookie/token<br/>log login event"]
+    H --> I["Each API continues checking<br/>session and permissions"]
 ~~~
 
-Mã giả dưới đây minh họa **thứ tự quyết định**, không phải đoạn mã hoàn chỉnh để đưa vào môi trường production:
+The pseudocode below illustrates the **decision order**, not complete production-ready code:
 
 ~~~text
 login(request):
-    signals = collectAbuseSignals(request)  // tài khoản, nguồn, nhịp thử, ngữ cảnh
+    signals = collectAbuseSignals(request)  // account, source, attempt rate, context
     if abusePolicy.denies(signals):
         audit("login_restricted", sanitizedMetadata)
         return genericLoginFailureOrRetryLater()
 
     account = findAccountByIdentifier(request.identifier)
     credentialValid = verifyCredentialSafely(account, request.proof)
-    // Khi tài khoản không tồn tại, vẫn dùng cách xử lý giúp hạn chế lộ thông tin.
+    // When the account does not exist, still handle in a way that limits info leakage.
     if not credentialValid:
         audit("login_failed", sanitizedMetadata)
         return genericLoginFailure()
@@ -182,53 +182,53 @@ login(request):
     return responseWithProtectedSession(session)
 ~~~
 
-Trong triển khai thực tế, **verifyCredentialSafely** cho mật khẩu phải dùng thuật toán kiểm tra hash phù hợp, còn với passkey phải kiểm tra chữ ký và ngữ cảnh WebAuthn. Việc phân loại yếu tố và mức bảo đảm phải dựa trên bằng chứng thật sự được kiểm tra; không được tin giá trị như “mfa=true” do client gửi. Cần xử lý đồng thời, giới hạn số lần thử OTP và đảm bảo thử thách một lần/đã hết hạn không bị chấp nhận lại.
+In production implementations, **verifyCredentialSafely** for passwords must use a proper hash verification algorithm, while for passkeys it must validate WebAuthn signatures and context. Factor classification and assurance level must be based on actually verified evidence; never trust client-sent values like `mfa=true`. Handle concurrency, limit OTP guesses, and ensure single-use/expired challenges are never accepted again.
 
-**Hai tình huống đối chiếu:**
+**Two contrasting scenarios:**
 
-- **Kẻ tấn công có mật khẩu từ vụ rò rỉ dữ liệu:** nếu tài khoản yêu cầu TOTP, họ chưa có đủ bằng chứng để hoàn thành đăng nhập. Passkey gắn origin còn giảm nguy cơ mật khẩu bị phishing ngay từ đầu. Nhưng các cơ chế này phải đi kèm phát hiện lạm dụng để tránh hàng nghìn lượt thử.
-- **Kẻ tấn công có cookie phiên từ thiết bị nhiễm mã độc:** màn hình đăng nhập và MFA có thể không được kích hoạt. Bảo vệ token, khả năng thu hồi phiên và xác thực lại các thao tác nhạy cảm mới là các lớp kiểm soát trực tiếp ở tình huống này.
+- **Attacker has a password from a data breach:** if the account requires TOTP, they lack sufficient evidence to complete login. Origin-bound passkeys also reduce password phishing risk from the start. Yet these mechanisms must be paired with abuse detection to prevent thousands of attempts.
+- **Attacker has a session cookie from a malware-infected device:** the login screen and MFA may not even be triggered. Token protection, session revocation, and re-authentication for sensitive operations are the direct controls in this scenario.
 
-## 6. Đo lường hiệu quả mà không làm hỏng trải nghiệm
+## 6. Measuring Effectiveness Without Breaking Usability
 
-Tăng số lần hỏi mật khẩu hoặc OTP không đồng nghĩa với tăng an toàn. Một thiết kế tốt cân bằng **khả năng chống tấn công**, **khả năng sử dụng** và **khả năng khôi phục hợp lệ**.
+Increasing how often passwords or OTPs are prompted does not equate to higher security. A good design balances **attack resistance**, **usability**, and **legitimate recovery**.
 
-Nên theo dõi các nhóm tín hiệu sau, với dữ liệu đã hạn chế hoặc ẩn danh theo chính sách riêng tư:
+Track the following signal groups, with data minimized or anonymized per privacy policy:
 
-| Nhóm | Câu hỏi đo lường | Cách diễn giải |
+| Group | Measurement question | Interpretation |
 | --- | --- | --- |
-| Đăng nhập bất thường | Có bao nhiêu đợt thử tự động, password spraying hoặc credential stuffing được phát hiện? | Thể hiện áp lực tấn công và khả năng quan sát; con số tăng không tự chứng minh an toàn giảm. |
-| Truy cập trái phép đã xác nhận | Có bao nhiêu sự cố chiếm tài khoản, phiên hoặc API được xác minh? | Đo kết quả thực, cần phân biệt với cảnh báo chưa xác thực. |
-| Mức bảo vệ credential | Bao nhiêu tài khoản có MFA/passkey; phương thức nào chịu phishing tốt? | Đo độ phủ và chất lượng của phòng vệ, không chỉ đếm số yếu tố. |
-| Hiệu quả phản ứng | Mất bao lâu từ khi phát hiện đến khi thu hồi phiên/credential bị lộ? | Đo khả năng giới hạn thiệt hại. |
-| Tác động tới người hợp lệ | Tỷ lệ đăng nhập thành công, khóa nhầm, rớt ở bước MFA và hoàn thành khôi phục là bao nhiêu? | Phát hiện kiểm soát quá chặt gây cản trở hoặc tăng yêu cầu hỗ trợ. |
+| Anomalous logins | How many automated attempts, password spraying, or credential stuffing waves are detected? | Reflects attack pressure and observability; rising numbers alone do not prove declining security. |
+| Confirmed unauthorized access | How many account, session, or API compromise incidents are verified? | Measures actual outcomes; distinguish from unverified alerts. |
+| Credential protection level | How many accounts have MFA/passkeys; which methods resist phishing well? | Measures coverage and defense quality, not just factor counts. |
+| Response effectiveness | How long does it take from detection to revoking compromised sessions/credentials? | Measures damage containment capability. |
+| Impact on legitimate users | What are login success rates, false lockouts, MFA drop-off, and recovery completion? | Detects overly strict controls creating friction or driving up support tickets. |
 
-Log xác thực cần đủ để điều tra: thời điểm, loại sự kiện, nguồn/ngữ cảnh đã giảm thiểu dữ liệu nhạy cảm, kết quả và mã tương quan. **Không ghi mật khẩu, OTP, mã khôi phục, cookie hay token thô.** Hệ thống cảnh báo nên phân biệt nhiều lượt thất bại hợp lệ với chiến dịch tấn công; một địa chỉ IP chung của văn phòng có thể đại diện cho nhiều người dùng.
+Authentication logs must suffice for investigation: timestamp, event type, minimized source/context, outcome, and correlation ID. **Never log raw passwords, OTPs, recovery codes, cookies, or tokens.** Alerting systems should distinguish legitimate failed attempts from attack campaigns; a shared office IP address may represent many users.
 
-## 7. Tự kiểm tra thiết kế
+## 7. Self-Checking a Design
 
-Xét một ứng dụng nội bộ có các đặc điểm:
+Consider an internal application with these characteristics:
 
-1. Nhân viên đăng nhập bằng mật khẩu và SMS OTP.
-2. Mỗi lần đăng nhập thành công tạo cookie phiên tồn tại 30 ngày.
-3. Trang đổi số điện thoại khôi phục chỉ yêu cầu phiên đang còn hiệu lực.
-4. Nút “đăng xuất” xóa cookie trên trình duyệt nhưng server không vô hiệu hóa phiên.
+1. Employees log in using password and SMS OTP.
+2. Each successful login creates a session cookie lasting 30 days.
+3. Changing the recovery phone number only requires a currently valid session.
+4. The “log out” button deletes the cookie in the browser, but the server does not invalidate the session.
 
-Hãy xác định ít nhất ba con đường khiến kẻ tấn công có thể tiếp tục truy cập trái phép. Một hướng phân tích:
+Identify at least three pathways enabling an attacker to continue unauthorized access. One analysis:
 
-- **SIM swap hoặc phishing OTP:** mật khẩu + SMS chưa chống phishing tốt; cân nhắc passkey hoặc khóa bảo mật cho tài khoản cần mức bảo đảm cao.
-- **Chiếm cookie:** phiên dài hạn bị lộ vẫn dùng được; cần cân nhắc thời hạn thích hợp, ràng buộc ngữ cảnh khi phù hợp, giám sát và thu hồi phía server.
-- **Đổi kênh khôi phục:** một phiên bị chiếm có thể chuyển số khôi phục sang số của kẻ tấn công; thao tác này nên yêu cầu xác thực lại, thông báo và kiểm soát rủi ro.
-- **Đăng xuất không thu hồi phiên:** bản sao cookie vẫn còn hiệu lực; server cần có trạng thái phiên hoặc cơ chế thu hồi phù hợp với kiến trúc token.
+- **SIM swap or OTP phishing:** password + SMS is not strongly phishing-resistant; consider passkeys or security keys for accounts needing high assurance.
+- **Cookie theft:** a long-lived leaked session remains usable; consider appropriate lifetimes, context binding where suitable, monitoring, and server-side revocation.
+- **Changing recovery channel:** a hijacked session can switch the recovery number to the attacker's number; this operation should require re-authentication, notifications, and risk controls.
+- **Logout without session revocation:** copied cookies remain valid; the server needs session state or a revocation mechanism aligned with the token architecture.
 
-Khi rà soát một luồng khác, có thể dùng năm câu hỏi cố định:
+When reviewing another flow, use five fixed questions:
 
-1. **Ai đang khẳng định danh tính, bằng chứng lấy từ đâu, ai thực sự xác minh?**
-2. **Bằng chứng có thể bị đoán, sao chép, phishing hoặc phát lại không?**
-3. **Sau đăng nhập, phiên/token được bảo vệ, hết hạn và thu hồi như thế nào?**
-4. **Nếu mất thiết bị hoặc credential, đường khôi phục có dễ bị lạm dụng hơn đường đăng nhập không?**
-5. **Nếu một lớp bảo vệ thất bại, hệ thống phát hiện, giới hạn phạm vi và phản ứng ra sao?**
+1. **Who is asserting identity, where does the evidence come from, and who actually verifies it?**
+2. **Can the evidence be guessed, copied, phished, or replayed?**
+3. **After login, how are sessions/tokens protected, expired, and revoked?**
+4. **If a device or credential is lost, is the recovery path easier to abuse than login?**
+5. **If one layer of defense fails, how does the system detect, contain scope, and respond?**
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-Giảm truy cập trái phép là **mục tiêu xuyên suốt vòng đời xác thực**. Hệ thống cần kiểm tra đúng danh tính ở thời điểm đăng nhập, chống đoán và phishing, bảo vệ phiên/token trong mọi yêu cầu, giữ an toàn khi liên kết hoặc khôi phục tài khoản, rồi tiếp tục kiểm tra quyền ở tài nguyên đích. Không một yếu tố riêng lẻ nào đủ cho mọi tình huống; thiết kế an toàn đến từ việc xác định đúng ranh giới tin cậy và phối hợp các lớp kiểm soát tương ứng với mối đe dọa.
+Reducing unauthorized access is a **goal spanning the entire authentication lifecycle**. The system must verify the right identity at login time, resist guessing and phishing, protect sessions/tokens on every request, preserve security during account linking or recovery, and continue enforcing permissions at the target resource. No single factor suffices for every situation; secure design comes from establishing proper trust boundaries and combining control layers aligned with threats.

@@ -1,112 +1,112 @@
 # Client authentication at token endpoint
 
-Một ứng dụng web dùng **Authorization Code + PKCE** để đăng nhập người dùng qua OAuth 2.0/OpenID Connect (OIDC). Sau khi người dùng được chuyển về ứng dụng với `code`, ứng dụng gửi yêu cầu đến **token endpoint** để đổi code lấy access token. Ở đây có hai câu hỏi bảo mật **khác nhau**:
+A web application uses **Authorization Code + PKCE** to sign in users via OAuth 2.0/OpenID Connect (OIDC). After the user is redirected back to the application with a `code`, the application sends a request to the **token endpoint** to exchange the code for an access token. Here there are two **distinct** security questions:
 
-1. **Authorization Server có thể xác minh ứng dụng đang đổi code là OAuth client nào không?** Đây là **client authentication at token endpoint**.
-2. **Người gửi yêu cầu đổi code có chứng minh mình biết `code_verifier` gắn với authorization request ban đầu không?** Đây là **PKCE verification**.
+1. **Can the Authorization Server verify which OAuth client is exchanging the code?** This is **client authentication at token endpoint**.
+2. **Does the party sending the exchange request prove knowledge of the `code_verifier` bound to the original authorization request?** This is **PKCE verification**.
 
-Với **confidential client** như backend/BFF có khả năng bảo vệ bí mật hoặc private key, Authorization Server (AS) thường **phải xác thực OAuth client** tại token endpoint bằng phương thức đã đăng ký, chẳng hạn `client_secret_basic`, `private_key_jwt` hoặc mutual TLS. Với **public client** như ứng dụng chạy trong browser hoặc ứng dụng mobile, client không thể giữ một shared client secret lâu dài bí mật với người dùng thiết bị; AS vẫn phải **ràng buộc authorization code với `client_id`, `redirect_uri` khi áp dụng và PKCE**, nhưng không được xem việc client chỉ gửi `client_id` là một bằng chứng xác thực client.
+For a **confidential client** such as a backend/BFF capable of protecting a secret or private key, the Authorization Server (AS) typically **must authenticate the OAuth client** at the token endpoint using a registered method such as `client_secret_basic`, `private_key_jwt`, or mutual TLS. For a **public client** such as a browser-based app or mobile app, the client cannot keep a long-lived shared client secret confidential from the device user; the AS must still **bind the authorization code to `client_id`, `redirect_uri` when applicable, and PKCE**, yet must never treat merely sending `client_id` as proof of client authentication.
 
-Nếu AS cấp access token chỉ vì một bên biết authorization code nhưng **không kiểm đúng client, PKCE và các ràng buộc của code**, kẻ tấn công có thể tìm cách đổi code bị chặn/đánh cắp hoặc dùng sai client. Nếu client authentication đúng nhưng AS **không kiểm `aud`, `scope` và grant**, token vẫn có thể bị cấp sai quyền. Các lớp bảo vệ này **bổ sung nhau**, không thay thế nhau.
+If an AS issues an access token solely because a caller knows an authorization code without **properly checking the client, PKCE, and code bindings**, an attacker can attempt to exchange an intercepted/stolen code or misuse another client. If client authentication succeeds yet the AS **fails to check `aud`, `scope`, and grant**, tokens can still be issued with wrong permissions. These defensive layers **complement one another**, never replacing each other.
 
-Bài thuộc chương **Authorization Code** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, tập trung đúng chủ đề **Client authentication at token endpoint**. Kiến thức liên hệ mô hình tin cậy OAuth 2.0/OIDC, JWT và opaque token, access/refresh token, kiểm claims, scope, audience, lưu trữ, thu hồi và chống đánh cắp hoặc phát lại.
+This lesson belongs to the **Authorization Code** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, focusing specifically on **Client authentication at token endpoint**. It connects to OAuth 2.0/OIDC trust models, JWT and opaque tokens, access/refresh tokens, claim verification, scope, audience, storage, revocation, and preventing theft or replay.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích client authentication tại token endpoint là gì, xảy ra lúc nào trong Authorization Code flow và khác với authentication của **resource owner**.
-2. Phân biệt **confidential client** và **public client**, cùng lý do không được nhúng client secret vào SPA/mobile như một bí mật đáng tin.
-3. Phân biệt **client authentication**, **client identification**, **PKCE**, **authorization code binding** và **sender-constrained tokens**.
-4. So sánh `client_secret_basic`, `client_secret_post`, `client_secret_jwt`, `private_key_jwt`, `tls_client_auth` và `none`.
-5. Phân tích token request/response HTTP, cấu trúc client assertion JWT, xác thực mTLS và các mã lỗi OAuth.
-6. Mô tả thứ tự AS cần kiểm client, authorization code, redirect URI, PKCE, grant và quyền trước khi cấp token.
-7. Thiết kế bảo vệ secret/private key, rotation, cấu hình discovery/registration, audit và phòng chống token leak/replay.
-8. Cấu hình hoặc kiểm thử ví dụ Spring Authorization Server, phát hiện code substitution, client impersonation và downgrade authentication.
+1. Explain what client authentication at the token endpoint is, when it occurs in the Authorization Code flow, and how it differs from **resource owner** authentication.
+2. Distinguish **confidential clients** from **public clients**, and explain why client secrets must never be embedded in SPAs/mobile apps as trusted secrets.
+3. Distinguish **client authentication**, **client identification**, **PKCE**, **authorization code binding**, and **sender-constrained tokens**.
+4. Compare `client_secret_basic`, `client_secret_post`, `client_secret_jwt`, `private_key_jwt`, `tls_client_auth`, and `none`.
+5. Analyze HTTP token requests/responses, JWT client assertion structure, mTLS authentication, and OAuth error codes.
+6. Describe the order in which the AS must check the client, authorization code, redirect URI, PKCE, grant, and permissions before issuing tokens.
+7. Design secret/private-key protection, rotation, discovery/registration configuration, auditing, and defenses against token leaks/replay.
+8. Configure or test Spring Authorization Server examples, catching code substitution, client impersonation, and authentication downgrades.
 
-## 2. Client authentication là gì?
+## 2. What is client authentication?
 
-Trong OAuth 2.0, **OAuth client** là ứng dụng muốn truy cập tài nguyên được bảo vệ, thường thay mặt người dùng hoặc theo quyền dịch vụ đã được cấp. Khi client gọi token endpoint, AS cần xác định **client đã đăng ký** nào đang tham gia và, nếu client có khả năng xác thực, kiểm chứng **bằng chứng xác thực client** đó.
+In OAuth 2.0, an **OAuth client** is an application requesting access to protected resources, typically on behalf of a user or under granted service permissions. When the client calls the token endpoint, the AS must identify which **registered client** is participating and, if the client can authenticate, verify that client's **authentication proof**.
 
-### 2.1. Bốn vai trò trong luồng
+### 2.1. Four roles in the flow
 
-| Vai trò | Trách nhiệm | Có phải bên được xác thực tại token endpoint không? |
+| Role | Responsibility | Is it authenticated at the token endpoint? |
 |---|---|---|
-| **Resource Owner (RO)** | Chủ thể có thẩm quyền cho phép truy cập tài nguyên; trong flow người dùng thường là end user. | Không trực tiếp là OAuth client. Người dùng được xác thực qua Authorization Server/OP trong luồng authorization. |
-| **OAuth Client** | Ứng dụng nhận code, trình code và PKCE verifier, đồng thời có thể trình client credentials. | **Có** với confidential client; public client chỉ có thể được nhận diện/binding theo phương thức thích hợp. |
-| **Authorization Server (AS)** | Phát authorization code, xác thực client/grant và phát token. | Là bên **xác thực client**, không phải caller cần tự chấp nhận secret của mình. |
-| **Resource Server (RS)** | Nhận access token và bảo vệ API theo issuer, audience, scope, expiry, object-level policy. | **Không** phải token endpoint của Authorization Code flow; nó không nhận client secret hoặc authorization code. |
+| **Resource Owner (RO)** | Entity with authority to grant access to resources; in user flows, typically the end user. | Not directly as the OAuth client. The user authenticates via the Authorization Server/OP during the authorization flow. |
+| **OAuth Client** | Application receiving the code, presenting code and PKCE verifier, and optionally presenting client credentials. | **Yes** for confidential clients; public clients can only be identified/bound via appropriate mechanisms. |
+| **Authorization Server (AS)** | Issues authorization codes, authenticates clients/grants, and issues tokens. | It is the party **authenticating the client**, not a caller validating its own secret. |
+| **Resource Server (RS)** | Receives access tokens and protects APIs by issuer, audience, scope, expiry, and object-level policy. | **No**, not the Authorization Code flow's token endpoint; it never receives client secrets or authorization codes. |
 
-Phải tách ba kiểu xác thực/ủy quyền:
+Three forms of authentication/authorization must stay separate:
 
-- **User authentication:** AS/OP xác minh người dùng qua passkey, mật khẩu, MFA, SSO, v.v.
-- **Client authentication:** AS xác minh confidential client đang dùng đúng secret/private key/chứng chỉ đã đăng ký.
-- **Resource authorization:** RS kiểm access token và quyền đối với request cụ thể.
+- **User authentication:** AS/OP verifies the user via passkey, password, MFA, SSO, etc.
+- **Client authentication:** AS verifies the confidential client is using the right registered secret/private key/certificate.
+- **Resource authorization:** RS checks the access token and permissions for the specific request.
 
-Một client được xác thực **không có nghĩa** client được cấp `scope=payments:refund` hoặc được truy cập mọi tenant. Ngược lại, user đã đăng nhập/MFA đúng **không thay** client authentication của một backend confidential client.
+An authenticated client **does not mean** the client is granted `scope=payments:refund` or access to every tenant. Conversely, a user completing login/MFA **does not replace** client authentication for a confidential backend client.
 
-### 2.2. `client_id` chỉ là định danh, không phải secret
+### 2.2. `client_id` is only an identifier, not a secret
 
-Ví dụ `client_id=shop-bff` giúp AS tra client registration. Nhưng một attacker cũng có thể biết `shop-bff` từ JavaScript, URL hoặc metadata công khai. **Chỉ biết client ID không chứng minh người gửi request là backend shop-bff**.
+For instance, `client_id=shop-bff` helps the AS look up the client registration. Yet an attacker can also learn `shop-bff` from JavaScript, URLs, or public metadata. **Merely knowing the client ID does not prove the request sender is the `shop-bff` backend**.
 
-Với confidential client, AS phải kiểm một **authentication method đã đăng ký** trước khi cho đổi code. Với public client, AS không có bí mật client đáng tin như vậy; AS phải kiểm chặt code binding/PKCE và không tự nâng niềm tin vào `client_id`.
+For confidential clients, the AS must verify a **registered authentication method** before allowing code exchange. For public clients, the AS lacks such a trusted client secret; the AS must strictly verify code binding/PKCE and never inflate trust in `client_id`.
 
-### 2.3. Token endpoint khác authorization endpoint
+### 2.3. Token endpoint differs from authorization endpoint
 
 ~~~text
 Authorization endpoint:
   /authorize
-  -> Người dùng tương tác với AS/OP.
-  -> AS phát authorization code cho client qua redirect URI.
+  -> User interacts with AS/OP.
+  -> AS issues authorization code to client via redirect URI.
 
 Token endpoint:
-  /token hoặc /oauth2/token, theo AS configuration
-  -> OAuth client trực tiếp gửi code và code_verifier.
-  -> Confidential client xác thực bằng phương thức đã đăng ký.
-  -> AS kiểm code/client/redirect/PKCE, sau đó cấp token nếu được phép.
+  /token or /oauth2/token, per AS configuration
+  -> OAuth client directly sends code and code_verifier.
+  -> Confidential client authenticates using registered method.
+  -> AS checks code/client/redirect/PKCE, then issues tokens if permitted.
 
 Resource Server:
   /api/orders/42
-  -> Client gửi access token (Bearer hoặc sender-constrained).
-  -> API kiểm token, scope, audience và quyền trên bản ghi.
+  -> Client sends access token (Bearer or sender-constrained).
+  -> API checks token, scope, audience, and record permissions.
 ~~~
 
-**Không gửi client secret, private key hoặc authorization code đến Resource Server**. Những dữ liệu này thuộc luồng với AS, không phải bằng chứng phân quyền của API.
+**Never send client secrets, private keys, or authorization codes to the Resource Server**. Those belong to interactions with the AS, not API authorization proofs.
 
-## 3. Authorization Code flow: điểm đặt client authentication
+## 3. Authorization Code flow: where client authentication fits
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant C as OAuth Client / BFF
     participant AS as Authorization Server / OP
     participant RS as Orders Resource Server
-    U->>B: Chọn đăng nhập
+    U->>B: Select sign in
     B->>C: GET /login
-    C->>C: Tạo state, PKCE verifier + challenge
-    C-->>B: Redirect sang /authorize
+    C->>C: Generate state, PKCE verifier + challenge
+    C-->>B: Redirect to /authorize
     B->>AS: Authorization request (client_id, redirect_uri, state, challenge)
-    AS->>U: Xác thực và xin consent nếu cần
-    U-->>AS: Hoàn tất tương tác
-    AS-->>B: Redirect về callback với code và state
+    AS->>U: Authenticate and prompt consent if needed
+    U-->>AS: Complete interaction
+    AS-->>B: Redirect to callback with code and state
     B->>C: GET /callback?code=...&state=...
-    C->>C: Kiểm state và ràng buộc callback
+    C->>C: Check state and callback bindings
     C->>AS: POST /token: code, redirect_uri, code_verifier + client authentication
-    AS->>AS: Xác thực client theo registration
-    AS->>AS: Kiểm code one-time, client binding, redirect_uri và PKCE
-    AS-->>C: Access token và token khác nếu chính sách cho phép
-    C->>RS: Access token dành cho orders-api
-    RS->>RS: Kiểm iss, aud, scope, time, resource policy
-    RS-->>C: Kết quả
+    AS->>AS: Authenticate client per registration
+    AS->>AS: Verify single-use code, client binding, redirect_uri, and PKCE
+    AS-->>C: Access token and other tokens if policy permits
+    C->>RS: Access token intended for orders-api
+    RS->>RS: Verify iss, aud, scope, time, resource policy
+    RS-->>C: Result
 ~~~
 
-**Điểm bắt buộc nhận ra:** client authentication diễn ra ở yêu cầu **POST tới token endpoint**, *sau khi* client đã nhận authorization code. PKCE proof cũng được kiểm tại bước này, nhưng **PKCE và client authentication là hai phép kiểm khác nhau**.
+**Essential point to recognize:** client authentication happens on the **POST request to the token endpoint**, *after* the client receives the authorization code. PKCE proof is also verified at this step, yet **PKCE and client authentication are two distinct checks**.
 
-### 3.1. Trước token request: authorization code được ràng buộc như thế nào?
+### 3.1. Before the token request: how is the authorization code bound?
 
-Khi phát authorization code, AS cần lưu hoặc bảo vệ thông tin ngữ cảnh, chẳng hạn:
+When issuing an authorization code, the AS must store or protect contextual metadata, such as:
 
 ~~~text
 authorization_code_record:
@@ -123,11 +123,11 @@ authorization_code_record:
   status:             UNUSED
 ~~~
 
-Đây là **schema minh họa**, không phải cấu trúc bắt buộc của mọi AS. Mục tiêu là khi code được đem đổi, AS có đủ thông tin để xác minh **đúng client, đúng redirect URI khi đã chỉ định, đúng PKCE và chỉ một lần sử dụng**.
+This is an **illustrative schema**, not a mandatory structure for every AS. The goal is that when the code is redeemed, the AS has enough state to verify **the right client, the right redirect URI when specified, valid PKCE, and single-use**.
 
-Authorization code nên **ngắn hạn**, khó đoán và dùng một lần; nếu client đổi code khác client ban đầu hoặc code đã được sử dụng, AS phải từ chối.
+Authorization codes should be **short-lived**, unpredictable, and single-use; if a different client than the original one exchanges the code or the code was already used, the AS must reject.
 
-### 3.2. Authorization request ví dụ
+### 3.2. Example authorization request
 
 ~~~http
 GET /oauth2/authorize?response_type=code&
@@ -141,72 +141,72 @@ GET /oauth2/authorize?response_type=code&
 Host: login.example.com
 ~~~
 
-Request được xuống dòng để dễ đọc. Trong thực tế nó phải là **một URL đã encode hợp lệ qua HTTPS**. `state` phải được sinh, lưu và kiểm đúng ngữ cảnh; `code_challenge` phải thực sự được tính từ `code_verifier` đủ ngẫu nhiên theo RFC 7636. `resource` thuộc RFC 8707 và chỉ dùng khi AS hỗ trợ.
+The request is wrapped across lines for readability. In production it must be **one properly encoded URL over HTTPS**. `state` must be generated, stored, and checked in context; `code_challenge` must actually derive from a sufficiently random `code_verifier` per RFC 7636. `resource` belongs to RFC 8707 and is used only when the AS supports it.
 
-**Không** truyền client secret trong authorization URL; browser history, referrer, log, extension và proxy có thể thu thập URL. Client authentication diễn ra tại **token endpoint** theo cơ chế phù hợp.
+**Never** pass a client secret in the authorization URL; browser history, referrers, logs, extensions, and proxies can capture URLs. Client authentication takes place at the **token endpoint** using an appropriate mechanism.
 
-## 4. Confidential client và public client
+## 4. Confidential clients and public clients
 
-### 4.1. Phân loại theo khả năng bảo vệ credentials
+### 4.1. Classification by ability to protect credentials
 
-| Loại client | Ví dụ | Khả năng bảo vệ secret | Cách xử lý ở token endpoint |
+| Client type | Examples | Ability to protect secrets | Token endpoint handling |
 |---|---|---|---|
-| **Confidential web backend/BFF** | `shop-bff` chạy trên server do tổ chức kiểm soát | Có thể giữ secret/private key/chứng chỉ ngoài quyền truy cập trực tiếp của user/browser. | AS xác thực client bằng phương thức được đăng ký, đồng thời kiểm code/PKCE. |
-| **Confidential service** | Server daemon/cổng tích hợp | Có thể bảo vệ credentials bằng secret manager/HSM hoặc mTLS. | AS xác thực ở token endpoint cho grant được cho phép; Authorization Code chỉ dùng nếu có tương tác tương ứng. |
-| **Public browser SPA** | JavaScript chạy trong trình duyệt | Bất kỳ secret dài hạn nhúng vào JS đều có thể bị đọc. | `token_endpoint_auth_method=none` hoặc cơ chế tương ứng; AS kiểm `client_id`, code binding, PKCE và policy. |
-| **Public native/mobile app** | App phân phối đến điện thoại/desktop người dùng | Không thể bảo vệ một embedded shared client secret như backend. | Nhận diện client, kiểm redirect URI/PKCE; có thể bổ sung khóa/binding theo profile nhưng không biến secret nhúng thành secret đáng tin. |
-| **Thiết bị hạn chế đầu vào** | TV/IoT tùy grant | Khả năng khác nhau theo phần cứng | Dùng grant/client type thích hợp; không áp Authorization Code flow một cách máy móc. |
+| **Confidential web backend/BFF** | `shop-bff` running on organization-controlled servers | Can keep secrets/private keys/certs outside direct access of users/browsers. | AS authenticates client using registered method while checking code/PKCE. |
+| **Confidential service** | Server daemon/integration gateway | Can protect credentials via secret manager/HSM or mTLS. | AS authenticates at token endpoint for allowed grants; Authorization Code used only when user interaction applies. |
+| **Public browser SPA** | JavaScript running in browser | Any long-lived secret embedded in JS can be read. | `token_endpoint_auth_method=none` or equivalent; AS checks `client_id`, code binding, PKCE, and policy. |
+| **Public native/mobile app** | App distributed to user phones/desktops | Cannot protect an embedded shared client secret like a backend. | Identifies client, checks redirect URI/PKCE; may add key-possession/attestation per profile without turning embedded secrets into confidential secrets. |
+| **Input-constrained device** | TV/IoT depending on grant | Capabilities vary by hardware | Use suitable grant/client type; do not blindly apply Authorization Code flow. |
 
-**Confidential/public không phụ thuộc tuyệt đối vào ứng dụng có giao diện hay không** mà phụ thuộc việc AS có thể dựa vào phương thức bảo vệ credential của client hay không. Cùng một sản phẩm có thể gồm **BFF confidential client** phía server và **public browser** chỉ giữ session cookie.
+**Confidential vs. public does not depend strictly on whether an app has a UI**, but on whether the AS can rely on the client's credential protection. A single product can pair a **confidential BFF client** on the server with a **public browser** holding only a session cookie.
 
-### 4.2. Vì sao không nhúng `client_secret` trong SPA/mobile?
+### 4.2. Why never embed `client_secret` in an SPA/mobile app?
 
-Nếu code bundle có:
+If a code bundle contains:
 
 ~~~javascript
-// VÍ DỤ SAI: không nhúng shared client secret vào public app.
+// BAD EXAMPLE: never embed a shared client secret in a public app.
 const clientId = "shop-mobile";
 const clientSecret = "HARD_CODED_SECRET_EXAMPLE";
 ~~~
 
-người dùng hoặc attacker có thể đọc source/binary, giải mã, hook runtime hoặc trích xuất network request. Việc obfuscate không biến giá trị đó thành **bí mật chỉ backend và AS biết**.
+a user or attacker can read the source/binary, decompile, hook the runtime, or extract network requests. Obfuscation does not turn that value into a **secret known only to the backend and AS**.
 
-Nếu AS xử lý secret này như confidential-client authentication, một bản sao app có thể mạo danh client. Hãy đăng ký đúng **public client** và dùng Authorization Code + PKCE, redirect URI an toàn và chính sách refresh token tương ứng. Có thể dùng cơ chế chứng minh sở hữu khóa/attestation bổ sung nếu được thiết kế và hỗ trợ, nhưng phải đánh giá riêng.
+If the AS treats that secret as confidential-client authentication, any copy of the app can impersonate the client. Register it properly as a **public client** and use Authorization Code + PKCE, safe redirect URIs, and appropriate refresh token policies. Additional key-possession or attestation mechanisms can be layered if designed and supported, evaluated independently.
 
-### 4.3. Confidential client vẫn cần PKCE?
+### 4.3. Do confidential clients still need PKCE?
 
-**Có thể và nên dùng cả hai**. Client authentication chứng minh backend đang gọi token endpoint bằng credential hợp lệ; PKCE chứng minh người đổi authorization code biết verifier được gắn với yêu cầu khởi tạo. Chúng giảm **các lớp tấn công khác nhau**.
+**Yes, both can and should be used.** Client authentication proves the backend is calling the token endpoint with valid credentials; PKCE proves the party exchanging the authorization code knows the verifier bound to the initiating request. They mitigate **different classes of attacks**.
 
-Với public client, PKCE là tuyến bảo vệ quan trọng vì không có shared client secret đáng tin. Với confidential client, client authentication **không làm PKCE trở nên vô nghĩa**: nó có thể giảm nguy cơ code injection/interception trong những tình huống khác.
+For public clients, PKCE is a primary line of defense because no trusted shared secret exists. For confidential clients, client authentication **does not make PKCE pointless**: PKCE still mitigates code injection/interception in other scenarios.
 
-## 5. Các phương thức xác thực client tại token endpoint
+## 5. Client authentication methods at the token endpoint
 
-OAuth/OIDC định nghĩa hoặc mở rộng nhiều `token_endpoint_auth_method`. Client phải dùng **phương thức được đăng ký và được AS hỗ trợ**; không tự thử ngẫu nhiên tới khi một cách nào đó thành công.
+OAuth/OIDC defines or extends several `token_endpoint_auth_method` values. Clients must use the **method registered and supported by the AS**; never probe methods randomly until one works.
 
-| Method | Bằng chứng | Thích hợp cho | Lưu ý |
+| Method | Proof | Suitable for | Notes |
 |---|---|---|---|
-| `client_secret_basic` | Client ID và secret trong HTTP Basic Authorization header. | Confidential client có shared secret. | Rộng rãi trong OAuth 2.0; cần TLS, xử lý Basic encoding đúng và tránh log header. |
-| `client_secret_post` | `client_id` và `client_secret` trong form body của token request. | Chỉ khi AS/provider cho phép, ví dụ tương thích legacy. | Secret dễ lọt vào body logging; OAuth khuyến nghị không dùng nếu có lựa chọn tốt hơn. |
-| `client_secret_jwt` | JWT assertion được ký bằng **shared client secret**. | Confidential client với JWT assertion/HMAC policy. | Phải kiểm HS algorithm, audience, exp và binding; cùng rủi ro quản lý shared secret. |
-| `private_key_jwt` | JWT assertion được ký bằng **private key** của client. | Confidential client có key pair/JWKS. | AS xác minh bằng public key đã đăng ký; hỗ trợ key rotation và chống replay. |
-| `tls_client_auth` | Chứng chỉ client được xác thực bằng mutual TLS. | Confidential service có PKI/mTLS. | AS ràng buộc cert với client registration; cần bảo vệ TLS termination/proxy. |
-| `self_signed_tls_client_auth` | Chứng chỉ client self-signed được khớp với public key/cert đã đăng ký theo profile. | Confidential client quản lý chứng chỉ riêng. | Không tự tin mọi cert tự ký; phải có trust/binding cụ thể. |
-| `none` | **Không có client authentication**. | Public client đăng ký `none`. | AS vẫn kiểm `client_id`/authorization code binding/PKCE; không coi client ID là secret. |
+| `client_secret_basic` | Client ID and secret in HTTP Basic Authorization header. | Confidential clients with shared secret. | Widely used in OAuth 2.0; needs TLS, proper Basic encoding, and avoiding header logs. |
+| `client_secret_post` | `client_id` and `client_secret` in token request form body. | Only when permitted by AS/provider, e.g., legacy compatibility. | Secret easily leaks into body logs; OAuth advises against it when better choices exist. |
+| `client_secret_jwt` | JWT assertion signed using **shared client secret**. | Confidential clients with JWT assertion/HMAC policy. | Must check HS algorithm, audience, exp, and binding; shares shared-secret management risks. |
+| `private_key_jwt` | JWT assertion signed using the client's **private key**. | Confidential clients with key pairs/JWKS. | AS verifies via registered public key; supports key rotation and anti-replay. |
+| `tls_client_auth` | Client certificate verified via mutual TLS. | Confidential services with PKI/mTLS. | AS binds cert to client registration; protect TLS termination/proxies. |
+| `self_signed_tls_client_auth` | Self-signed client cert matched to registered public key/cert per profile. | Confidential clients managing their own certs. | Do not trust arbitrary self-signed certs; requires explicit trust/binding. |
+| `none` | **No client authentication**. | Public clients registered with `none`. | AS still checks `client_id`/authorization code binding/PKCE; never treats client ID as secret. |
 
-**Lưu ý phạm vi tiêu chuẩn:** `client_secret_basic` và `client_secret_post` có trong OAuth 2.0; các method JWT client assertion liên quan RFC 7523/OIDC, còn mTLS ở RFC 8705. Việc hỗ trợ phương thức cụ thể phụ thuộc metadata/cấu hình AS. Có thể có cơ chế mở rộng khác ngoài bảng.
+**Standards scope note:** `client_secret_basic` and `client_secret_post` are in OAuth 2.0; JWT client assertion methods relate to RFC 7523/OIDC, and mTLS is in RFC 8705. Support for specific methods depends on AS metadata/configuration. Additional extensions may exist outside this table.
 
-### 5.1. Không dùng hai phương thức đồng thời
+### 5.1. Do not use two methods simultaneously
 
-OAuth 2.0 không cho client dùng **nhiều hơn một** phương thức xác thực trong một token request. Ví dụ vừa gửi HTTP Basic của client A, vừa gửi `client_secret` của client B trong body là tín hiệu mâu thuẫn/không hợp lệ; AS phải xử lý an toàn thay vì lựa chọn tùy tiện.
+OAuth 2.0 forbids clients from using **more than one** authentication method in a single token request. For example, sending HTTP Basic for client A alongside `client_secret` for client B in the body is contradictory/invalid; the AS must reject safely rather than picking arbitrarily.
 
-**Không cho phép fallback từ confidential sang `none`** khi secret sai. Đây là lỗi *authentication downgrade* nguy hiểm.
+**Never allow fallback from confidential to `none`** when a secret fails. That is a dangerous *authentication downgrade* flaw.
 
-### 5.2. AS biết method được phép từ đâu?
+### 5.2. How does the AS know which method is permitted?
 
-Một cách tổ chức thường gặp:
+A typical organization:
 
 ~~~yaml
-# Chính sách mô tả, KHÔNG phải cấu hình trực tiếp của thư viện.
+# Illustrative policy, NOT direct library configuration.
 clients:
   shop-bff:
     type: confidential
@@ -236,13 +236,13 @@ clients:
     clientJwksUri: https://billing.example.com/oauth-jwks.json
 ~~~
 
-Đây là **registration/policy minh họa**, không phải YAML chạy được với Spring. Method đăng ký, client type, grant, redirect URI, resource/scope và yêu cầu PKCE phải được kiểm **theo cùng một client**, tránh trộn quyền của nhiều client.
+This is an **illustrative registration/policy**, not runnable Spring YAML. Registered method, client type, grants, redirect URIs, resource/scopes, and PKCE requirements must all be checked **for the exact same client**, avoiding mixing permissions across clients.
 
 ### 5.3. Authorization Server metadata
 
-AS có thể công bố metadata theo **RFC 8414** hoặc OIDC Discovery, bao gồm các endpoint và `token_endpoint_auth_methods_supported` nếu được hỗ trợ. Client cần dùng metadata từ **issuer đã tin cậy**, không lấy một `token_endpoint` URL tùy ý từ request người dùng.
+An AS may publish metadata per **RFC 8414** or OIDC Discovery, including endpoints and `token_endpoint_auth_methods_supported` when supported. Clients should consume metadata from a **trusted issuer**, never taking an arbitrary `token_endpoint` URL from user requests.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -258,11 +258,11 @@ Ví dụ:
 }
 ~~~
 
-**Supported** không đồng nghĩa **mọi client đều có quyền dùng** cả ba cách. Phương thức được đăng ký cho từng client vẫn là ràng buộc riêng. `jwks_uri` của AS thường dùng cho khóa phát hành/metadata phía AS; nó **không tự là nơi AS lấy public key của client** để xác minh `private_key_jwt` — cần cấu hình key của client tương ứng.
+**Supported** does not mean **every client is permitted to use** all three methods. Each client's registered method remains a separate constraint. The AS's `jwks_uri` is normally for AS signing/metadata keys; it **is not where the AS fetches a client's public key** to verify `private_key_jwt`—configure the client's keys separately.
 
-## 6. `client_secret_basic`: HTTP Basic tại token endpoint
+## 6. `client_secret_basic`: HTTP Basic at the token endpoint
 
-Đây là phương thức phổ biến với **confidential client** có secret:
+This is the common method for **confidential clients** with a secret:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -277,11 +277,11 @@ redirect_uri=https%3A%2F%2Fshop.example.com%2Flogin%2Foauth2%2Fcode%2Fshop&
 code_verifier=ORIGINAL_RANDOM_PKCE_VERIFIER
 ~~~
 
-Các đoạn trong dấu ngoặc nhọn/chữ hoa là **placeholder không dùng được ngoài demo**. Dùng HTTPS thật và một form body được URL-encode hợp lệ, không đưa token/secret trong query string.
+Bracketed/uppercase tokens are **placeholders unusable outside a demo**. Use real HTTPS and a properly URL-encoded form body, never putting tokens or secrets in query strings.
 
-### 6.1. Basic secret được tạo như thế nào?
+### 6.1. How is the Basic secret constructed?
 
-Theo **RFC 6749 `2.3.1**, với OAuth client sử dụng HTTP Basic, giá trị `client_id` và `client_secret` được **application/x-www-form-urlencoded encode riêng** trước khi ghép:
+Per **RFC 6749 §2.3.1**, for OAuth clients using HTTP Basic, `client_id` and `client_secret` are each **`application/x-www-form-urlencoded` encoded separately** before joining:
 
 ~~~text
 encodedClientId = formUrlEncode(client_id)
@@ -293,36 +293,36 @@ HTTP header:
   Authorization: Basic <basicValue>
 ~~~
 
-Đừng chỉ tự ghép raw text và Base64 nếu `client_id`/secret có ký tự đặc biệt như dấu `:`, dấu `+` hoặc khoảng trắng; hãy dùng OAuth client library đã hỗ trợ chuẩn thay vì tự viết Basic handling.
+Do not just concatenate raw strings and Base64-encode if `client_id`/secret contains special characters like `:`, `+`, or spaces; use a standard-compliant OAuth client library rather than hand-rolling Basic handling.
 
-**Base64 không mã hóa secret.** Chỉ TLS bảo vệ credential trên đường truyền; server/proxy/tracing vẫn có thể rò secret nếu ghi raw `Authorization`. Không log `client_secret`, header Basic hoặc chuỗi Base64.
+**Base64 does not encrypt the secret.** Only TLS protects credentials in transit; servers, proxies, and tracing can still leak secrets if raw `Authorization` headers are logged. Never log `client_secret`, Basic headers, or Base64 strings.
 
-### 6.2. AS kiểm Basic như thế nào?
+### 6.2. How does the AS verify Basic?
 
-AS cần:
+The AS must:
 
-1. Parse header Basic đúng giao thức và giới hạn kích thước.
-2. Xác định client registration và method `client_secret_basic` đã được cho phép.
-3. Kiểm secret bằng phương pháp an toàn, không tiết lộ secret hoặc khác biệt “client ID tồn tại” quá mức.
-4. Kiểm client active, grant `authorization_code` được đăng ký và code phát hành cho đúng client.
-5. Kiểm redirect URI/code PKCE như phần sau, rồi mới phát token.
+1. Parse the Basic header strictly per protocol and enforce size limits.
+2. Locate the client registration and confirm `client_secret_basic` is permitted.
+3. Verify the secret securely without leaking secrets or excessively distinguishing "client ID exists."
+4. Verify client is active, `authorization_code` grant is registered, and the code was issued to that exact client.
+5. Check redirect URI/PKCE as described below before issuing tokens.
 
-Có một secret hợp lệ **không có nghĩa** mọi code đều được đổi. Code được phát cho `shop-spa` không được dùng bởi `shop-bff` kể cả `shop-bff` tự xác thực thành công.
+Having a valid secret **does not mean** any code can be exchanged. A code issued to `shop-spa` must not be exchanged by `shop-bff`, even if `shop-bff` authenticates successfully.
 
-### 6.3. Vì sao không gửi client secret trong URL?
+### 6.3. Why never send the client secret in the URL?
 
-Ví dụ cần **tránh tuyệt đối**:
+Example to **avoid strictly**:
 
 ~~~http
 POST /oauth2/token?client_id=shop-bff&client_secret=LEAKED_EXAMPLE HTTP/1.1
 Host: login.example.com
 ~~~
 
-Query string có thể lọt vào browser history, reverse proxy access log, trace `url.full`, analytics và gateway. Token endpoint có thể ghi dấu từ HTTP stack trước khi app redact. Credentials phải nằm trong cơ chế auth được AS hỗ trợ **qua TLS**, không đưa ra URL.
+Query strings leak into browser history, reverse proxy access logs, `url.full` traces, analytics, and gateways. The HTTP stack before the app may record them before redaction runs. Credentials must reside inside an AS-supported auth mechanism **over TLS**, never in URLs.
 
-## 7. `client_secret_post` và vấn đề body logging
+## 7. `client_secret_post` and the body logging problem
 
-Với một AS hỗ trợ legacy/provider-specific method `client_secret_post`:
+For an AS supporting the legacy/provider-specific `client_secret_post` method:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -338,22 +338,22 @@ client_id=shop-bff&
 client_secret=SECRET_EXAMPLE_ONLY
 ~~~
 
-Đừng dùng ví dụ này nếu client đã đăng ký `client_secret_basic`; **không tự gửi cả Basic và form-body secret**.
+Do not use this if the client is registered with `client_secret_basic`; **never send both Basic and a form-body secret**.
 
-OAuth 2.0 cho phép cách truyền client credentials trong request body với một số điều kiện nhưng **không khuyến nghị** khi có cách tốt hơn. Lý do thực tế:
+OAuth 2.0 allows passing client credentials in the request body under certain conditions, yet **discourages it** when better options exist. Practical reasons:
 
-- Token endpoint form body rất dễ bị request logging/debug middleware ghi toàn bộ.
-- Lỗi HTTP client có thể đính kèm raw form vào exception/message/trace.
-- Một reverse proxy hoặc APM cấu hình body capture có thể lưu secret trong telemetry.
-- Thay secret qua URL hoặc JSON tùy ý không phải phương án thay thế đúng giao thức.
+- Token endpoint form bodies are easily captured in full by request-logging/debug middleware.
+- HTTP client errors may attach raw form bodies to exceptions, messages, or traces.
+- Reverse proxies or APMs configured for body capture may store secrets in telemetry.
+- Moving secrets into URLs or arbitrary JSON is not a compliant workaround.
 
-Nếu phải hỗ trợ method này, đặt **deny-by-default body logging** cho token endpoint, bảo vệ telemetry ở cả app, proxy và collector, giới hạn quyền và retention. Thường ưu tiên `client_secret_basic` hoặc phương thức mạnh hơn phù hợp provider và kiến trúc.
+If you must support this method, enforce **deny-by-default body logging** on the token endpoint, lock down telemetry across app, proxy, and collectors, and restrict access and retention. Usually `client_secret_basic` or stronger methods suited to your provider and architecture are preferable.
 
-## 8. `private_key_jwt`: xác thực bằng JWT client assertion
+## 8. `private_key_jwt`: authenticating with a JWT client assertion
 
-Thay vì chia sẻ client secret lâu dài với AS, confidential client có thể giữ **private key** và đăng ký **public key/JWKS** tin cậy để AS xác minh JWT được ký bằng private key đó.
+Instead of sharing a long-lived client secret with the AS, a confidential client can hold a **private key** and register a trusted **public key/JWKS** so the AS verifies JWTs signed by that private key.
 
-### 8.1. Token request minh họa
+### 8.1. Illustrative token request
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -370,11 +370,11 @@ client_assertion_type=urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-
 client_assertion=SIGNED_CLIENT_ASSERTION_JWT_EXAMPLE
 ~~~
 
-`client_assertion` là một **JWT do client ký để xác thực tại AS**, **không phải** access token do AS phát cho Resource Server, và cũng **không phải** OIDC ID token xác thực end user.
+`client_assertion` is a **JWT signed by the client to authenticate to the AS**, **not** an access token issued by the AS for a Resource Server, and **not** an OIDC ID token authenticating an end user.
 
-### 8.2. Claims tiêu biểu trong client assertion
+### 8.2. Typical claims in a client assertion
 
-Protected JWS header minh họa:
+Illustrative protected JWS header:
 
 ~~~json
 {
@@ -383,7 +383,7 @@ Protected JWS header minh họa:
 }
 ~~~
 
-Payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -396,50 +396,50 @@ Payload minh họa:
 }
 ~~~
 
-Quy tắc cần hiểu:
+Rules to understand:
 
-| Trường | Vai trò | Cách xác minh |
+| Field | Role | How to verify |
 |---|---|---|
-| `iss` | Issuer của client assertion, thường là **client ID** theo profile client authentication. | AS kiểm trùng client đã đăng ký. |
-| `sub` | Subject của assertion, **client ID** khi dùng JWT để client authentication. | AS kiểm phù hợp cùng client, không phải end-user `sub`. |
-| `aud` | AS/token endpoint audience được hai bên thống nhất theo RFC 7523/profile. | So khớp chính xác với giá trị AS chấp nhận; không nhầm audience của Resource Server. |
-| `exp` | Hạn hiệu lực assertion. | Phải hợp lệ, ngắn theo chính sách; không chấp nhận assertion quá hạn. |
-| `iat` / `nbf` | Thời điểm phát hành/chưa có hiệu lực nếu dùng. | Kiểm hợp lý với clock skew. |
-| `jti` | Định danh assertion để phát hiện replay nếu được dùng. | AS nên cache/reject assertion ID đã dùng trong cửa sổ thích hợp. |
-| `kid` | Hỗ trợ chọn public key của client. | Chọn trong tập **khóa client đã tin**; không tải URL không tin từ assertion. |
-| `alg` | Thuật toán ký. | Cho phép danh sách thuật toán đã đăng ký; không tin lựa chọn tùy ý từ header. |
+| `iss` | Issuer of the client assertion, typically the **client ID** per client auth profile. | AS checks exact match with registered client. |
+| `sub` | Subject of the assertion, **client ID** when using JWT for client authentication. | AS checks same client, not end-user `sub`. |
+| `aud` | AS/token endpoint audience agreed by both parties per RFC 7523/profile. | Exact match with AS-accepted value; never confuse with Resource Server audience. |
+| `exp` | Assertion expiration time. | Must be valid and short per policy; reject expired assertions. |
+| `iat` / `nbf` | Issued-at / not-before time if used. | Validate reasonably with clock skew. |
+| `jti` | Assertion identifier to detect replay if used. | AS should cache/reject already-used assertion IDs within appropriate window. |
+| `kid` | Helps select the client's public key. | Choose only from **trusted client keys**; never fetch untrusted URLs from assertion. |
+| `alg` | Signing algorithm. | Allowlist registered algorithms; never trust arbitrary choice from header. |
 
-**Chi tiết về `aud`:** một số profile sử dụng URL token endpoint, một số cho phép định danh AS phù hợp metadata; **client và AS phải thống nhất giá trị được chấp nhận**. Không sao chép `aud=orders-api` của access token vào client assertion, vì assertion dành cho **AS**, không phải Orders API.
+**Detail on `aud`:** some profiles use the token endpoint URL while others allow the AS identifier matching metadata; **client and AS must agree on the accepted value**. Never copy `aud=orders-api` from an access token into a client assertion, because the assertion is for the **AS**, not the Orders API.
 
-### 8.3. JWT client assertion không được biến thành shared bearer secret dài hạn
+### 8.3. A JWT client assertion must not become a long-lived shared bearer secret
 
-Mỗi request cần assertion có thời hạn ngắn và, theo chính sách, `jti` duy nhất chống replay. Nếu client gửi lại cùng assertion quá lâu, kẻ sao chép nó có thể cố sử dụng tại token endpoint. AS phải:
+Each request needs a short-lived assertion and, per policy, a unique `jti` against replay. If a client reuses the same assertion for too long, someone who copies it can try presenting it at the token endpoint. The AS must:
 
-1. Kiểm signature bằng **public key đã đăng ký cho đúng client**.
-2. Kiểm `iss`/`sub`/`aud`/`exp` và các claim bắt buộc theo profile.
-3. Kiểm thuật toán trong allowlist, không nhận `alg=none` hoặc key confusion.
-4. Kiểm `jti` chống replay khi policy yêu cầu, giới hạn tần suất và cửa sổ sử dụng.
-5. Kiểm client state, grant và **authorization code binding** độc lập.
-6. Rotate key và xử lý `kid`/JWKS overlap theo chính sách được công bố.
+1. Verify signature using the **public key registered for that exact client**.
+2. Verify `iss`/`sub`/`aud`/`exp` and required claims per profile.
+3. Enforce an algorithm allowlist, rejecting `alg=none` or key confusion.
+4. Check `jti` against replay when required by policy, enforcing rate limits and time windows.
+5. Independently verify client state, grant, and **authorization code binding**.
+6. Rotate keys and handle `kid`/JWKS overlap per published policy.
 
-**Không chọn public key bằng URL tùy ý trong header assertion**, như `jku`/`x5u` do client gửi, mà không có trust boundary và allowlist rõ ràng. Một client có nhiều key cần key rotation có kiểm soát, không mở đường tự tin một public key do attacker cung cấp.
+**Never select a public key from an arbitrary URL in the assertion header**, such as `jku`/`x5u` sent by the client, without an explicit trust boundary and allowlist. A client with multiple keys needs controlled key rotation, not an open door to trust an attacker-supplied public key.
 
-### 8.4. `client_secret_jwt` khác gì?
+### 8.4. How does `client_secret_jwt` differ?
 
-`client_secret_jwt` cũng dùng JWT assertion, nhưng ký bằng **shared secret** (thường thuật toán HMAC theo profile) thay vì private key riêng. Vì AS cũng có secret tương ứng, cả hai bên có thể tạo chữ ký; không có tính tách biệt public/private key như `private_key_jwt`.
+`client_secret_jwt` also uses a JWT assertion, yet signs it with a **shared secret** (typically HMAC per profile) rather than an asymmetric private key. Since the AS holds the matching secret, both sides can generate signatures; there is no public/private key separation as in `private_key_jwt`.
 
-Nó vẫn là **client authentication** và yêu cầu kiểm `iss`, `sub`, `aud`, `exp`, thuật toán, chống replay/cửa sổ thời gian. Đừng nhầm client assertion với JWT access token của user chỉ vì cả hai cùng có ba đoạn Base64URL.
+It is still **client authentication** and requires checking `iss`, `sub`, `aud`, `exp`, algorithm, and anti-replay/time window. Never confuse a client assertion with a user's JWT access token simply because both have three Base64URL segments.
 
-## 9. Mutual TLS: `tls_client_auth` và `self_signed_tls_client_auth`
+## 9. Mutual TLS: `tls_client_auth` and `self_signed_tls_client_auth`
 
-Với **mutual TLS (mTLS)**, client chứng minh sở hữu private key tương ứng với một client certificate trong quá trình thiết lập kết nối TLS; AS xác định chứng chỉ đó có **khớp client đã đăng ký** hay không.
+With **mutual TLS (mTLS)**, the client proves possession of the private key matching a client certificate during the TLS handshake; the AS determines whether that certificate **matches a registered client**.
 
-Hai cách phổ biến trong RFC 8705:
+Two common methods in RFC 8705:
 
-- `tls_client_auth`: AS xác thực chứng chỉ khách theo PKI/trust policy và các thuộc tính đăng ký phù hợp.
-- `self_signed_tls_client_auth`: client dùng chứng chỉ tự ký nhưng **phải được khớp** với chứng chỉ/public key đã đăng ký; không có nghĩa AS tự tin mọi chứng chỉ self-signed.
+- `tls_client_auth`: AS validates the client certificate against PKI/trust policy and matching registered attributes.
+- `self_signed_tls_client_auth`: client uses a self-signed certificate that **must match** a registered certificate/public key; this does not mean the AS trusts arbitrary self-signed certs.
 
-### 9.1. Một request mTLS không chứa client secret trong form
+### 9.1. An mTLS request carries no client secret in the form
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -453,52 +453,52 @@ code_verifier=ORIGINAL_RANDOM_PKCE_VERIFIER&
 client_id=shop-bff
 ~~~
 
-**Bằng chứng mTLS không nằm trong body ví dụ**: nó nằm ở TLS handshake và chứng chỉ được AS/trusted TLS termination xác minh. AS cần ánh xạ **đúng chứng chỉ ↔ đúng client**; `client_id` trong body vẫn chỉ là định danh được ràng buộc với chứng chỉ, không tự là bằng chứng xác thực.
+**The mTLS proof is not in the example body**: it resides in the TLS handshake and certificate verified by the AS/trusted TLS termination. The AS must map the **right certificate ↔ right client**; `client_id` in the body remains merely an identifier bound to the certificate, not authentication proof on its own.
 
-### 9.2. Cẩn thận với reverse proxy/TLS termination
+### 9.2. Be careful with reverse proxies / TLS termination
 
-Nếu mTLS kết thúc ở gateway trước AS:
+If mTLS terminates at a gateway in front of the AS:
 
-- Chỉ tin thông tin client certificate do **proxy tin cậy và đã xác thực** chuyển tới.
-- Không tin raw header như `X-Client-Cert` từ Internet nếu attacker có thể tự gửi.
-- Bảo vệ kết nối proxy–AS và cấu hình đúng chain of trust, header removal/overwrite.
-- Kiểm certificate revocation/rotation, mapping và trạng thái client theo chính sách.
-- Không nhầm client certificate của **client authentication** với certificate-bound **access token**: nếu RS cần sender-constrained token, RS cũng phải kiểm binding tương ứng.
+- Trust client certificate details forwarded only by a **trusted, authenticated proxy**.
+- Never trust raw headers like `X-Client-Cert` from the Internet if attackers can set them directly.
+- Protect the proxy–AS link and properly configure the chain of trust and header stripping/overwriting.
+- Enforce certificate revocation/rotation, mapping, and client status per policy.
+- Do not confuse a client certificate for **client authentication** with certificate-bound **access tokens**: if the RS needs sender-constrained tokens, the RS must verify that binding too.
 
-### 9.3. mTLS và DPoP có thay PKCE không?
+### 9.3. Do mTLS and DPoP replace PKCE?
 
-Không. **mTLS** ở token endpoint có thể dùng cho client authentication, hoặc có thể dùng ràng buộc access token với chứng chỉ theo profile. **DPoP (RFC 9449)** chứng minh sở hữu khóa cho request và có thể ràng buộc token theo chính sách; nó **không tự biến public client thành confidential client có shared secret** và không thay PKCE/code binding.
+No. **mTLS** at the token endpoint can serve for client authentication, or bind access tokens to a certificate per profile. **DPoP (RFC 9449)** proves key possession per request and can bind tokens per policy; it **does not turn a public client into a confidential client with a shared secret** and does not replace PKCE/code binding.
 
-Trong Authorization Code flow, **PKCE kiểm một ràng buộc cụ thể của code**. Một hệ thống có thể cần đồng thời PKCE, client authentication và sender-constrained access token để giải quyết các rủi ro khác nhau.
+In the Authorization Code flow, **PKCE enforces a specific code binding**. A system may simultaneously need PKCE, client authentication, and sender-constrained access tokens to address distinct threats.
 
-## 10. PKCE và client authentication giải quyết hai bài toán khác nhau
+## 10. PKCE and client authentication solve two different problems
 
-Đây là phần cốt lõi: **không đánh đồng** PKCE, client identification, client authentication và kiểm access token ở Resource Server.
+This is central: **do not conflate** PKCE, client identification, client authentication, and access-token validation at the Resource Server.
 
-| Cơ chế | Bằng chứng | Phòng rủi ro chính | Có xác thực client không? |
+| Mechanism | Proof | Primary risk mitigated | Does it authenticate the client? |
 |---|---|---|---|
-| `client_id` | Định danh client đã đăng ký. | Tra registration, ràng buộc authorization code với client. | **Không**: client ID không phải secret. |
-| **PKCE S256** | Người đổi code biết `code_verifier` khớp challenge ban đầu. | Chỉ lấy được authorization code thì chưa đủ để đổi code. | **Không phải OAuth client authentication**; ràng buộc một giao dịch authorization. |
-| `client_secret_basic` | Biết shared client secret được AS đăng ký. | Mạo danh confidential client. | **Có**. |
-| `private_key_jwt` | Ký client assertion bằng private key, AS kiểm public key đã đăng ký. | Mạo danh client không có private key và replay assertion khi có kiểm phù hợp. | **Có**. |
-| mTLS client authentication | Trình certificate và chứng minh private key trong TLS handshake. | Mạo danh confidential client. | **Có** khi dùng đúng client authentication profile. |
-| DPoP | Proof ký với khóa bên gửi, ràng buộc request/token theo chuẩn. | Hạn chế sử dụng bản sao token thiếu khóa. | **Không tự là confidential client authentication**. |
-| RS access-token validation | Chữ ký/introspection, issuer, audience, expiry, scope, quyền. | Dùng token sai API, sai quyền, hết hạn. | Không: đây là xác minh token và phân quyền API. |
+| `client_id` | Registered client identifier. | Looking up registration, binding code to client. | **No**: client ID is not a secret. |
+| **PKCE S256** | Exchanger knows `code_verifier` matching original challenge. | Stealing authorization code alone is insufficient to exchange it. | **Not OAuth client authentication**; binds one authorization transaction. |
+| `client_secret_basic` | Knowledge of registered shared client secret. | Impersonating a confidential client. | **Yes**. |
+| `private_key_jwt` | Assertion signed with private key, verified via registered public key. | Impersonating client lacking private key, plus assertion replay when checked. | **Yes**. |
+| mTLS client authentication | Presenting certificate and proving private key in TLS handshake. | Impersonating a confidential client. | **Yes** when using a compliant client auth profile. |
+| DPoP | Proof signed with sender key binding request/token per spec. | Limiting reuse of copied tokens without the key. | **Not confidential client authentication on its own**. |
+| RS access-token validation | Signature/introspection, issuer, audience, expiry, scope, permissions. | Using tokens on wrong API, insufficient rights, or expired. | No: this is token verification and API authorization. |
 
-### 10.1. Nếu authorization code bị đánh cắp thì sao?
+### 10.1. What if the authorization code is stolen?
 
-Giả sử attacker chỉ lấy được `code=C1`:
+Suppose an attacker acquires only `code=C1`:
 
-- Với public client có **PKCE S256**, attacker không biết `code_verifier=V1`, nên AS phải từ chối yêu cầu đổi code không có hoặc sai verifier.
-- Với confidential client dùng **PKCE + client authentication**, attacker còn phải có credential hợp lệ của client để vượt lớp xác thực client.
-- Nếu client làm lộ **cả code và verifier**, hoặc AS bỏ kiểm code/client binding, vẫn có rủi ro. PKCE không khắc phục mọi tấn công.
-- Nếu backend bị compromise và attacker lấy được cả client secret/private key, phải dựa thêm vào TLS, key protection, token binding, monitoring và revocation.
+- With a public client using **PKCE S256**, the attacker lacks `code_verifier=V1`, so the AS must reject code exchange requests missing or mismatching the verifier.
+- With a confidential client using **PKCE + client authentication**, the attacker would also need valid client credentials to pass client authentication.
+- If the client leaks **both code and verifier**, or the AS skips code/client binding checks, risk remains. PKCE does not cure every attack.
+- If a backend is compromised and the attacker obtains the client secret/private key, you must rely on TLS, key protection, token binding, monitoring, and revocation.
 
-**Không có một phép kiểm nào thay thế tất cả những phép còn lại.** Client authentication, PKCE, redirect URI, one-time code, state/issuer binding và token validation bổ sung nhau.
+**No single check replaces all the others.** Client authentication, PKCE, redirect URI, single-use codes, state/issuer binding, and token validation reinforce each other.
 
-### 10.2. Java: sinh PKCE verifier và S256 challenge
+### 10.2. Java: generating a PKCE verifier and S256 challenge
 
-Đoạn code minh họa **PKCE**, không phải client authentication:
+Code illustrating **PKCE**, not client authentication:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -531,13 +531,13 @@ public final class Pkce {
 }
 ~~~
 
-Ví dụ 32 byte ngẫu nhiên trở thành `code_verifier` dài 43 ký tự Base64URL không padding. Client tính `code_challenge=S256(verifier)` rồi gửi challenge trong authorization request; **chỉ khi đổi code** mới gửi verifier. AS tính lại và so khớp với challenge đã ràng buộc code.
+For example, 32 random bytes become a 43-character unpadded Base64URL `code_verifier`. The client computes `code_challenge=S256(verifier)` and sends the challenge in the authorization request; **only during code exchange** does it send the verifier. The AS recomputes and matches against the challenge bound to the code.
 
-Không log verifier, không đưa verifier vào authorization URL và không dùng một verifier cố định cho mọi lần đăng nhập. Trong dự án thật, **ưu tiên thư viện OAuth có hỗ trợ PKCE chuẩn** thay vì tự viết các phần giao thức.
+Never log the verifier, never put the verifier in the authorization URL, and never reuse one fixed verifier across logins. In real projects, **prefer an OAuth library with standard PKCE support** instead of hand-rolling protocol pieces.
 
-## 11. So sánh hai token requests: confidential và public
+## 11. Comparing two token requests: confidential vs. public
 
-Giả sử AS đăng ký:
+Suppose the AS registers:
 
 ~~~text
 Client shop-bff:
@@ -555,7 +555,7 @@ Client shop-spa:
   PKCE = S256
 ~~~
 
-### 11.1. Backend confidential: Basic + PKCE
+### 11.1. Confidential backend: Basic + PKCE
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -569,9 +569,9 @@ redirect_uri=https%3A%2F%2Fshop.example.com%2Flogin%2Foauth2%2Fcode%2Fshop&
 code_verifier=VERIFIER_BOUND_TO_THIS_CODE
 ~~~
 
-AS xác thực `shop-bff` từ Basic, rồi kiểm **authorization code thực sự thuộc shop-bff**, redirect URI đúng và verifier khớp.
+The AS authenticates `shop-bff` from Basic, then checks that the **authorization code actually belongs to `shop-bff`**, the redirect URI matches, and the verifier matches.
 
-### 11.2. SPA public: `none` + PKCE
+### 11.2. Public SPA: `none` + PKCE
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -585,36 +585,36 @@ redirect_uri=https%3A%2F%2Fspa.example.com%2Fcallback&
 code_verifier=VERIFIER_BOUND_TO_THIS_CODE
 ~~~
 
-Không có client secret. AS dùng `client_id` để nhận diện client public, kiểm `none` được đăng ký, code được cấp cho **chính client này**, redirect URI và PKCE.
+There is no client secret. The AS uses `client_id` to identify the public client, confirms `none` is registered, and verifies the code was issued to **this exact client**, redirect URI, and PKCE.
 
-### 11.3. Đổi code giữa hai client phải bị từ chối
+### 11.3. Exchanging codes across two clients must be rejected
 
-Nếu `shop-bff` xác thực Basic thành công nhưng gửi `CODE_ISSUED_TO_shop-spa`, AS phải **từ chối**. Nếu `shop-spa` gửi code của `shop-bff`, AS cũng phải từ chối. Việc biết `client_id` hay URI callback **không** chứng minh sở hữu một code đã được cấp cho client khác.
+If `shop-bff` passes Basic auth yet sends `CODE_ISSUED_TO_shop-spa`, the AS must **reject**. If `shop-spa` sends `shop-bff`'s code, the AS must also reject. Knowing a `client_id` or callback URI **does not** prove ownership of a code issued to another client.
 
-Client authentication trả lời **client đang gọi là ai**; code binding trả lời **authorization code này được cấp cho client nào**.
+Client authentication answers **which client is calling**; code binding answers **which client this authorization code was issued to**.
 
-### 11.4. Không dùng chung một secret giữa nhiều client
+### 11.4. Never share one secret across multiple clients
 
-Mỗi confidential client nên có registration, credential, scopes/grants và vòng đời rotation riêng phù hợp. Public client không trở thành confidential chỉ vì chứa cùng secret trong JavaScript/binary. Một secret dùng chung tạo blast radius lớn khi lộ và làm khó thu hồi theo client.
+Each confidential client should have its own registration, credentials, scopes/grants, and rotation lifecycle. A public client does not become confidential by sharing the same secret inside JavaScript or binaries. A shared secret creates a large blast radius upon exposure and complicates per-client revocation.
 
-## 12. Authorization Server xử lý token request như thế nào?
+## 12. How does the Authorization Server process a token request?
 
-Khi nhận request Authorization Code Grant, AS phải kiểm đủ các lớp trước khi trả thành công.
+When receiving an Authorization Code Grant request, the AS must verify every layer before returning success.
 
-### 12.1. Các bước kiểm
+### 12.1. Verification steps
 
-1. **Nhận request qua TLS**, đúng token endpoint, HTTP POST và `Content-Type`/form encoding theo quy tắc; giới hạn kích thước/rate.
-2. **Phát hiện chính xác một** client authentication method: Basic, form secret, JWT assertion, mTLS hoặc `none` theo client registration. Không chọn tùy tiện khi có nhiều credential mâu thuẫn.
-3. **Tra client registration** active, kiểm confidential/public type, authentication method, grant `authorization_code` được cho phép.
-4. **Xác thực confidential client** bằng secret, JWT assertion hoặc certificate đã đăng ký; với public client, nhận diện client nhưng không giả vờ `client_id` là mật khẩu.
-5. **Tra authorization code** chưa hết hạn, chưa được đổi và **thuộc client đang gửi request**.
-6. **Kiểm `redirect_uri`** theo binding code/authorization request và quy tắc giao thức.
-7. **Kiểm PKCE verifier** so với challenge của code; không bỏ PKCE vì secret đã đúng.
-8. **Bảo đảm code được tiêu thụ một lần** với thao tác trạng thái nguyên tử.
-9. **Kiểm grant, principal, resource, scope, audience và security policy** đã được ủy quyền ban đầu.
-10. **Phát token** đúng issuer, audience, scope, TTL và token profile; trả response không cache, không log secrets.
+1. **Receive request over TLS**, at the right token endpoint, HTTP POST, and valid `Content-Type`/form encoding; enforce size/rate limits.
+2. **Detect exactly one** client authentication method: Basic, form secret, JWT assertion, mTLS, or `none` per client registration. Never pick arbitrarily when conflicting credentials appear.
+3. **Look up active client registration**, verifying confidential/public type, authentication method, and `authorization_code` grant allowance.
+4. **Authenticate confidential client** using registered secret, JWT assertion, or certificate; for public clients, identify client without pretending `client_id` is a password.
+5. **Look up authorization code** that is unexpired, unexchanged, and **belongs to the requesting client**.
+6. **Verify `redirect_uri`** against code/authorization request binding and protocol rules.
+7. **Verify PKCE verifier** against the code's challenge; never skip PKCE because a secret succeeded.
+8. **Enforce single-use code consumption** with an atomic state transition.
+9. **Check initially authorized grant, principal, resource, scope, audience, and security policy**.
+10. **Issue tokens** with proper issuer, audience, scope, TTL, and token profile; return non-cacheable response without logging secrets.
 
-Thứ tự thực hiện ở AS có thể được tối ưu khác nhau để chống enumeration và đảm bảo transaction, nhưng **mọi điều kiện bắt buộc phải đạt** trước khi token được cấp hợp lệ.
+Execution order at the AS may be tuned to resist enumeration and ensure transaction safety, yet **every mandatory condition must pass** before tokens are validly issued.
 
 ### 12.2. Pseudocode
 
@@ -645,7 +645,7 @@ function redeemAuthorizationCode(request, tlsContext):
     code = readCodeBySecureLookup(request.code)
     if code missing or expired or already used:
         reject invalid_grant
-    if code.client_id != client.client_id:
+    if code.client_id != client.id:
         reject invalid_grant
     if !matchesRedirectUriBinding(code, request.redirect_uri):
         reject invalid_grant
@@ -662,11 +662,11 @@ function redeemAuthorizationCode(request, tlsContext):
     return oauthTokenResponse()
 ~~~
 
-Đây là **pseudocode học tập**, không phải server hoàn chỉnh. Client authentication và grant validation có thể chạy qua các filters/validators khác nhau. Không lấy `request.user_id`, `request.tenant_id` hoặc `request.scope` ngoài grant rồi trực tiếp gán vào access token.
+This is **educational pseudocode**, not a complete server. Client authentication and grant validation may execute across distinct filters/validators. Never read `request.user_id`, `request.tenant_id`, or `request.scope` outside the grant and assign them directly into an access token.
 
-### 12.3. Một code chỉ được dùng một lần, kể cả khi có race
+### 12.3. A code is single-use, even under race conditions
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~text
 Request A: SELECT C1 with status=UNUSED
@@ -677,13 +677,13 @@ Request A: UPDATE C1 status=USED
 Request B: UPDATE C1 status=USED
 ~~~
 
-Nếu thao tác không nguyên tử, một code có thể đổi hai lần. AS cần transaction/compare-and-set/lock thích hợp để chỉ **một** request chuyển C1 từ `UNUSED` sang `USED`.
+Without atomicity, one code can be exchanged twice. The AS needs appropriate transactions/compare-and-set/locks so **only one** request transitions C1 from `UNUSED` to `USED`.
 
-RFC 6749 yêu cầu từ chối việc sử dụng lại authorization code, đồng thời khuyến nghị xem xét revoke token đã cấp từ code đó khi phát hiện reuse.
+RFC 6749 requires rejecting reuse of an authorization code and recommends considering revoking tokens issued from that code when reuse is detected.
 
-### 12.4. Client authentication không cho client chọn `sub`/`aud` tùy ý
+### 12.4. Client authentication does not let the client pick `sub`/`aud` arbitrarily
 
-Một request đổi code cố gửi thêm:
+A code exchange request attempts to inject:
 
 ~~~text
 sub=user-admin
@@ -692,11 +692,11 @@ scope=payments:refund
 aud=payments-api
 ~~~
 
-AS không được dùng các giá trị này như sự thật chỉ vì client secret hợp lệ. Principal, grant, tenant policy, scope và audience phải được xác định từ **authorization transaction đã được phê duyệt** và policy của AS.
+The AS must not treat these values as authoritative merely because the client secret is valid. Principal, grant, tenant policy, scope, and audience must come from the **approved authorization transaction** and AS policy.
 
-## 13. Token response và giới hạn quyền được cấp
+## 13. Token response and boundaries on granted permissions
 
-Nếu mọi phép kiểm đạt, AS có thể trả:
+If all checks pass, the AS can return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -712,11 +712,11 @@ Pragma: no-cache
 }
 ~~~
 
-Có thể có `refresh_token` nếu grant/chính sách cho phép. Với OIDC, có thể có `id_token` khi request/hồ sơ OIDC đáp ứng yêu cầu.
+`refresh_token` may be present if grant/policy allows. With OIDC, `id_token` may be present when OIDC request/profile requirements are satisfied.
 
-**Client authentication chứng minh danh tính ứng dụng**, không tự quyết scope/audience. AS phải cấp token theo grant, resource owner/consent và policy.
+**Client authentication proves application identity**, not self-granting scope or audience. The AS must issue tokens per grant, resource owner/consent, and policy.
 
-### 13.1. JWT access token minh họa
+### 13.1. Illustrative JWT access token
 
 ~~~json
 {
@@ -732,13 +732,13 @@ Có thể có `refresh_token` nếu grant/chính sách cho phép. Với OIDC, c�
 }
 ~~~
 
-Đây là **payload minh họa chưa ký**. `client_id=shop-bff` nói về OAuth client, không phải resource owner hoặc `aud` của access token. `aud=orders-api` xác định Resource Server, còn `scope=orders:read` xác định giới hạn quyền.
+This is an **unsigned illustrative payload**. `client_id=shop-bff` identifies the OAuth client, not the resource owner or access token `aud`. `aud=orders-api` identifies the Resource Server, while `scope=orders:read` bounds permissions.
 
-JWS ký đúng **không đồng nghĩa payload được mã hóa**. Không đặt client secret, private key hoặc thông tin nhạy cảm không cần thiết vào access token.
+A validly signed JWS **does not mean the payload is encrypted**. Never embed client secrets, private keys, or unnecessary sensitive data in access tokens.
 
 ### 13.2. Opaque access token
 
-Nếu AS phát opaque token, RS có thể tra metadata qua introspection:
+If the AS issues an opaque token, the RS can inspect metadata via introspection:
 
 ~~~json
 {
@@ -752,39 +752,39 @@ Nếu AS phát opaque token, RS có thể tra metadata qua introspection:
 }
 ~~~
 
-Các trường ngoài `active` tùy AS/profile. `active=true` không có nghĩa được gọi mọi API hoặc mọi endpoint. Resource Server vẫn phải kiểm issuer, audience, scope, thời hạn và object-level policy.
+Fields beyond `active` depend on the AS/profile. `active=true` does not mean access to every API or endpoint. The Resource Server must still verify issuer, audience, scope, expiration, and object-level policies.
 
-### 13.3. OIDC ID token khác access token
+### 13.3. OIDC ID token differs from access token
 
-ID token thường có `aud=shop-bff` vì dành cho **OIDC Client**. Access token cho Orders API có `aud=orders-api`. OIDC Client xác minh `iss`, `aud`, signature, expiry và các điều kiện flow như `nonce` khi áp dụng; Resource Server **không nhận ID token** làm access token.
+An ID token normally carries `aud=shop-bff` because it is intended for the **OIDC Client**. An access token for the Orders API carries `aud=orders-api`. The OIDC Client checks `iss`, `aud`, signature, expiry, and flow conditions like `nonce` when applicable; the Resource Server **never accepts an ID token** as an access token.
 
-### 13.4. Resource Server vẫn phải kiểm độc lập
+### 13.4. Resource Server must still validate independently
 
-Orders API cần kiểm access token theo profile/issuer/audience, scope, token validity, tenant membership và quyền trên đơn hàng. Nếu token có sender binding, RS còn phải kiểm proof. **Confidential client xác thực thành công tại token endpoint không có nghĩa user được đọc mọi đơn hàng.**
+The Orders API must check the access token per profile/issuer/audience, scope, validity, tenant membership, and per-order rights. If sender binding applies, the RS must verify proof as well. **A confidential client authenticating successfully at the token endpoint does not mean the user can read all orders.**
 
-## 14. Token endpoint errors: phân biệt lỗi client và lỗi grant
+## 14. Token endpoint errors: distinguishing client errors from grant errors
 
-Một Authorization Server cần trả mã lỗi OAuth phù hợp **mà không tiết lộ secret, authorization code hoặc chi tiết đăng ký client**.
+An Authorization Server must return standard OAuth error codes **without leaking secrets, authorization codes, or client registration internals**.
 
-| Tình huống | OAuth error thường dùng | Lưu ý |
+| Scenario | Common OAuth error | Notes |
 |---|---|---|
-| Confidential client secret sai hoặc thiếu xác thực bắt buộc | `invalid_client` | Khi dùng Authorization header, response `401` phải có `WWW-Authenticate` khớp scheme. |
-| JWT client assertion sai chữ ký, `iss`/`sub`/`aud`/`exp` | `invalid_client` | Không công bố private key, secret hoặc chính sách key cụ thể. |
-| mTLS cert không khớp registered client | `invalid_client` hoặc lỗi TLS | Có thể bị từ chối ở handshake trước khi OAuth handler chạy. |
-| Hai client auth methods trong một request | `invalid_request` | Không chọn một method tùy tiện. |
-| Thiếu `grant_type`, `code` hoặc form sai cấu trúc | `invalid_request` | Không tiếp tục cấp token. |
-| Client không được phép Authorization Code Grant | `unauthorized_client` | Client authentication đúng không tự cho phép mọi grant. |
-| Grant type không được AS hỗ trợ | `unsupported_grant_type` | Theo token endpoint capability/policy. |
-| Code không tồn tại, đã hết hạn hoặc đã dùng | `invalid_grant` | Không tiết lộ code thuộc client nào. |
-| Code được cấp cho client khác | `invalid_grant` | Ngăn code substitution. |
-| `redirect_uri` không khớp với code đã phát | `invalid_grant` | Kiểm binding chính xác. |
-| PKCE verifier thiếu/sai | `invalid_grant` | Không fallback bỏ qua PKCE. |
-| Scope yêu cầu không hợp lệ theo profile | `invalid_scope` hoặc lỗi grant tương ứng | Không nâng scope ngoài authorization. |
-| Resource indicator không chấp nhận | `invalid_target` khi AS hỗ trợ RFC 8707 | Không tự phát token audience bất kỳ. |
+| Wrong confidential client secret or missing required auth | `invalid_client` | When using Authorization header, `401` response must include matching `WWW-Authenticate` scheme. |
+| JWT client assertion bad signature, `iss`/`sub`/`aud`/`exp` | `invalid_client` | Never expose private keys, secrets, or exact key policy. |
+| mTLS cert mismatches registered client | `invalid_client` or TLS failure | May fail during handshake before the OAuth handler executes. |
+| Two client auth methods in one request | `invalid_request` | Never pick one method arbitrarily. |
+| Missing `grant_type`, `code`, or malformed form | `invalid_request` | Do not proceed with token issuance. |
+| Client not allowed Authorization Code Grant | `unauthorized_client` | Valid client auth does not automatically allow every grant. |
+| Grant type unsupported by AS | `unsupported_grant_type` | Per token endpoint capabilities/policy. |
+| Nonexistent, expired, or already-used code | `invalid_grant` | Never disclose which client owned the code. |
+| Code issued to another client | `invalid_grant` | Prevents code substitution. |
+| `redirect_uri` mismatches issued code | `invalid_grant` | Enforce exact binding. |
+| Missing/wrong PKCE verifier | `invalid_grant` | Never fall back to skipping PKCE. |
+| Requested scope invalid per profile | `invalid_scope` or matching grant error | Never escalate scope beyond authorization. |
+| Unacceptable resource indicator | `invalid_target` when AS supports RFC 8707 | Never issue tokens with arbitrary audience. |
 
-Bảng là các trường hợp phổ biến; mã lỗi chính xác và HTTP status phụ thuộc điều kiện và đặc tả áp dụng. Ví dụ handshake mTLS thất bại có thể **không phát sinh OAuth JSON response**.
+This table covers common cases; exact error codes and HTTP statuses depend on conditions and applicable specs. For example, a failed mTLS handshake may **not produce an OAuth JSON response at all**.
 
-### 14.1. Ví dụ `invalid_client` với Basic
+### 14.1. Example `invalid_client` with Basic
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -798,9 +798,9 @@ Pragma: no-cache
 }
 ~~~
 
-Không đưa `client_secret`, `client_assertion` hoặc raw Authorization header vào `error_description`. Khi dùng HTTP Basic, `401`/challenge tương ứng là một phần hợp đồng OAuth. Không thử đổi sang `none` để bypass lỗi Basic.
+Never put `client_secret`, `client_assertion`, or raw Authorization headers in `error_description`. When using HTTP Basic, `401` and its challenge are part of the OAuth contract. Never try switching to `none` to bypass a Basic error.
 
-### 14.2. Ví dụ `invalid_grant`
+### 14.2. Example `invalid_grant`
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -813,53 +813,53 @@ Pragma: no-cache
 }
 ~~~
 
-Client không nên retry cùng code vô hạn. Nếu code sai hoặc đã dùng, thường phải bắt đầu authorization flow mới. Không log code, verifier hoặc token để “so sánh” trong production.
+Clients should not retry the same code endlessly. If the code is wrong or already used, usually a new authorization flow must start. Never log codes, verifiers, or tokens to "compare" them in production.
 
-### 14.3. Tránh phân biệt client tồn tại qua lỗi
+### 14.3. Avoid client-existence enumeration through errors
 
-Thông điệp “client ID đúng nhưng secret sai”, “không thấy client ID”, “key của client hết hạn” có thể giúp attacker dò registration. AS cần cân bằng chuẩn OAuth với việc **không công khai chi tiết nội bộ không cần thiết**. Thông tin điều tra nên dùng mã lỗi/trace ID trong audit được giới hạn quyền, không echo secret.
+Messages like "valid client ID but wrong secret," "client ID not found," or "client key expired" help attackers enumerate registrations. The AS should balance OAuth standards with **not exposing unnecessary internal details**. Investigation data should use error codes and trace IDs in restricted audits without echoing secrets.
 
-## 15. Bảo vệ shared secret, private key và certificate
+## 15. Protecting shared secrets, private keys, and certificates
 
-### 15.1. Quản lý client secret của confidential client
+### 15.1. Managing confidential client secrets
 
-- Sinh credentials với entropy cao, cấp qua quy trình đáng tin và **không nhúng raw secret vào repository, log, SPA/mobile hoặc Docker image**.
-- Ở runtime, sử dụng secret manager hoặc cơ chế tương đương; tránh ghi trong process arguments, URL, exception, trace hoặc metrics.
-- Giới hạn service account/role có quyền đọc secret, phân tách dev/staging/production.
-- AS xác minh secret bằng cơ chế lưu trữ an toàn (ví dụ secret được encode theo password encoder phù hợp), không giữ raw cleartext khi không cần.
-- Có kế hoạch **rotate/revoke**, chính sách expiry và khôi phục khi client bị lộ secret.
-- Không gửi client secret đến Resource Server, authorization URL, browser hoặc các bên quan sát ngoài phạm vi AS.
+- Generate high-entropy credentials, provision through trusted pipelines, and **never embed raw secrets in repositories, logs, SPAs/mobile apps, or Docker images**.
+- At runtime, use a secret manager or equivalent; avoid placing secrets in process arguments, URLs, exceptions, traces, or metrics.
+- Restrict which service accounts/roles can read secrets, separating dev/staging/production.
+- AS verifies secrets via secure storage (e.g., encoded with a suitable password encoder), avoiding plaintext storage when unnecessary.
+- Maintain a **rotation/revocation** plan, expiration policy, and recovery procedure if a client secret leaks.
+- Never send client secrets to Resource Servers, authorization URLs, browsers, or observers outside the AS boundary.
 
-**Rotation phải phối hợp AS và OAuth client.** Một số provider cho phép overlap nhiều secret, số khác không; không mặc định mọi AS hỗ trợ hai secret song song hay tự rotate khi deploy.
+**Rotation must be coordinated between AS and OAuth client.** Some providers allow overlapping secrets while others do not; never assume every AS supports dual secrets or auto-rotates on deploy.
 
-### 15.2. `private_key_jwt` và key trust
+### 15.2. `private_key_jwt` and key trust
 
-Với phương thức JWT client authentication:
+With JWT client authentication:
 
-- Client giữ private key, có thể trong HSM/KMS hoặc secure key store.
-- AS chỉ tin **public keys/JWKS đã gắn với registered client** và đã được quản lý, không tin arbitrary `jku`/`x5u` từ assertion.
-- `kid` chọn key trong tập đã tin; `alg` phải thuộc allowlist theo client/profile, tránh `none`/algorithm confusion.
-- Assertion có `exp` ngắn, `aud` đúng AS/token endpoint, `iss`/`sub` đúng client ID và `jti`/replay policy nếu sử dụng.
-- Key rotation có overlap cần thiết cho request đang chạy và quy trình revoke khóa bị compromise.
+- Client protects the private key, e.g., in HSM/KMS or a secure key store.
+- AS trusts **only managed public keys/JWKS attached to the registered client**, never arbitrary `jku`/`x5u` from assertions.
+- `kid` selects from trusted keys; `alg` must be in the client/profile allowlist, preventing `none`/algorithm confusion.
+- Assertions carry short `exp`, exact AS/token endpoint `aud`, matching `iss`/`sub` client ID, and `jti`/replay policy if used.
+- Key rotation includes overlap for in-flight requests and procedures to revoke compromised keys.
 
-Đừng dùng chung **client private key** với **AS JWT access token signing key** chỉ vì cùng thuật toán. Hai khóa có ranh giới tin cậy và hậu quả compromise khác nhau.
+Do not share the **client private key** with the **AS JWT access token signing key** merely because they use the same algorithm. Those two keys have distinct trust boundaries and compromise impacts.
 
-### 15.3. mTLS qua gateway/reverse proxy
+### 15.3. mTLS through a gateway/reverse proxy
 
-Khi client certificate validation xảy ra ở API Gateway:
+When client certificate validation happens at an API Gateway:
 
-1. AS phải biết gateway nào đáng tin và gateway đã xác minh chứng chỉ gì.
-2. Gateway **xóa/ghi đè** mọi header chứng chỉ tự khai từ Internet.
-3. Kết nối proxy–AS được bảo vệ và chỉ cho phép proxy đã xác thực.
-4. AS ánh xạ đúng subject/public key/cert với client registration.
-5. Cert expired/revoked/rotated phải dẫn tới policy xác thực tương ứng.
-6. Nếu access token sau này được certificate-bound, RS cũng cần kiểm binding, không chỉ AS.
+1. AS must know which gateways are trusted and which certificate fields the gateway verified.
+2. Gateway **strips/overwrites** any self-supplied certificate headers from the Internet.
+3. Proxy–AS connections are protected and allow only authenticated proxies.
+4. AS maps subject/public key/cert accurately to the client registration.
+5. Expired/revoked/rotated certs trigger corresponding authentication policy rejections.
+6. If access tokens are later certificate-bound, the RS must verify that binding too, not just the AS.
 
-Không chỉ nhìn `X-Client-Cert` raw header rồi xác nhận client; attacker có thể tự gửi header đó nếu trust boundary sai.
+Never trust a raw `X-Client-Cert` header alone to authenticate a client; an attacker could forge that header if trust boundaries are misconfigured.
 
-### 15.4. Không để credentials lọt vào telemetry
+### 15.4. Keep credentials out of telemetry
 
-Những nguồn cần lọc hoặc không thu thập:
+Sources to filter or exclude from collection:
 
 ~~~text
 Authorization: Basic ...
@@ -875,9 +875,9 @@ full request/response body of token endpoint
 full callback URL query with code and state
 ~~~
 
-**Ưu tiên không thu thập tại nguồn**. Redaction chỉ trên dashboard không xóa được bản sao trong log files, agent, collector, APM và backup. Regex chỉ tìm JWT không bắt được Basic secret hoặc opaque authorization code.
+**Prefer excluding at the source.** Redacting only in the dashboard leaves copies in log files, agents, collectors, APM, and backups. A regex looking only for JWTs misses Basic secrets and opaque authorization codes.
 
-Ví dụ log an toàn:
+Safe log example:
 
 ~~~json
 {
@@ -891,13 +891,13 @@ Ví dụ log an toàn:
 }
 ~~~
 
-`client_ref` có thể ghi nếu policy audit cho phép; không sử dụng secret/token làm correlation ID. Không log nội dung code, Basic header hoặc client assertion JWT.
+`client_ref` can be logged if audit policy permits; never use secrets/tokens as correlation IDs. Never log raw codes, Basic headers, or client assertion JWTs.
 
-## 16. Token endpoint, issuer và chống nhầm Authorization Server
+## 16. Token endpoint, issuer, and preventing Authorization Server confusion
 
-Ứng dụng có thể đăng nhập qua nhiều IdP/AS. Một callback chứa code cần được ràng buộc với **AS đã khởi tạo authorization transaction**; gửi code hoặc confidential credentials nhầm sang token endpoint khác có thể làm lộ thông tin hoặc dẫn đến tấn công *mix-up*.
+Applications may sign in via multiple IdPs/ASs. A callback carrying a code must remain bound to the **AS that initiated the authorization transaction**; sending codes or confidential credentials to the wrong token endpoint leaks secrets or enables *mix-up* attacks.
 
-### 16.1. Một transaction cần giữ các ràng buộc
+### 16.1. Bindings a transaction should hold
 
 ~~~text
 state                    = high-entropy request identifier
@@ -910,27 +910,27 @@ created_at / expires_at  = ...
 consumed                 = false
 ~~~
 
-Client phải kiểm `state` và liên kết authorization response với issuer/client/redirect transaction đã tạo. Khi AS hỗ trợ **RFC 9207**, giá trị `iss` trong authorization response có thể hỗ trợ chống mix-up theo profile; client cần xác minh đúng, không chỉ đọc và bỏ qua.
+The client must check `state` and bind the authorization response to the created issuer/client/redirect transaction. When the AS supports **RFC 9207**, `iss` in the authorization response helps prevent mix-up per profile; the client must verify it accurately rather than ignoring it.
 
-**Không lấy `token_endpoint` URL từ callback query, email, input người dùng hoặc token chưa xác minh**. Chỉ gọi endpoint đã cấu hình/discover từ issuer tin cậy và dùng TLS certificate/hostname validation đầy đủ. Không tắt kiểm TLS để “đổi code cho nhanh”.
+**Never take `token_endpoint` URLs from callback queries, emails, user input, or unverified tokens.** Call only endpoints configured/discovered from trusted issuers with full TLS certificate/hostname validation. Never disable TLS checks to "exchange codes faster."
 
-### 16.2. `redirect_uri` là ràng buộc riêng với code
+### 16.2. `redirect_uri` is a separate binding on the code
 
-Client secret hợp lệ **không cho phép** đổi code được cấp cho redirect URI khác. Với code flow, nếu `redirect_uri` đã có trong authorization request, token request phải gửi lại và AS kiểm giá trị đúng theo quy tắc giao thức.
+A valid client secret **does not permit** exchanging a code issued for another redirect URI. In the code flow, if `redirect_uri` was in the authorization request, the token request must resend it and the AS verifies the exact match per protocol.
 
-AS phải đối chiếu redirect URI với client registration và code binding. Tránh wildcard/open redirect làm rò code; với native app có quy tắc redirect riêng theo profile, không dùng một so khớp lỏng lẻo chung cho mọi loại client.
+The AS must validate redirect URIs against client registration and code binding. Avoid wildcards/open redirects leaking codes; native apps follow profile-specific redirect rules rather than loose global matching across all client types.
 
-### 16.3. Code không cho phép mở rộng scope/audience tại token endpoint
+### 16.3. A code does not allow expanding scope/audience at the token endpoint
 
-Một code được cấp cho `orders:read` và `orders-api` không thể trở thành token `payments:refund`/`payments-api` chỉ vì confidential client xác thực thành công. AS phải kiểm grant đã được phê duyệt, resource indicators theo RFC 8707 nếu áp dụng, phạm vi/tenant và policy hiện hành.
+A code issued for `orders:read` and `orders-api` cannot become a `payments:refund`/`payments-api` token simply because the confidential client authenticated successfully. The AS must enforce the approved grant, RFC 8707 resource indicators if applicable, scopes/tenants, and current policy.
 
-## 17. Ví dụ Spring Authorization Server: đăng ký client
+## 17. Spring Authorization Server example: client registration
 
-Đối với hệ sinh thái Java, Spring Authorization Server có các abstractions **RegisteredClient**, **ClientAuthenticationMethod**, **AuthorizationGrantType** và **ClientSettings**. Nên dùng framework để xác thực token endpoint thay vì tự parse mọi client secret/JWT/mTLS proof.
+In the Java ecosystem, Spring Authorization Server provides **RegisteredClient**, **ClientAuthenticationMethod**, **AuthorizationGrantType**, and **ClientSettings** abstractions. Use the framework to authenticate at the token endpoint rather than manually parsing every client secret, JWT, and mTLS proof.
 
-Mã sau minh họa **registration**, không phải hệ thống AS tự chạy hoàn chỉnh. Cần phiên bản Spring/Spring Boot phù hợp, key/issuer/security filter chain và persistent repositories được cấu hình thêm.
+The code below illustrates **registration**, not a complete standalone AS. You still need matching Spring/Spring Boot versions, keys/issuer/security filter chains, and persistent repositories.
 
-### 17.1. Confidential backend: Basic và PKCE
+### 17.1. Confidential backend: Basic and PKCE
 
 ~~~java
 import java.util.UUID;
@@ -974,18 +974,18 @@ public final class ClientRegistrationExamples {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `shop-bff` được đăng ký `CLIENT_SECRET_BASIC`, không chấp nhận method `none` chỉ vì secret không khớp.
-- `encodedSecretFromProtectedSource` là representation đã được AS chuẩn bị theo password encoder/secret verification, **không phải raw secret gửi vào web UI**.
-- `requireProofKey(true)` yêu cầu PKCE, **bổ sung** client authentication.
-- Grant `AUTHORIZATION_CODE` và `REFRESH_TOKEN` được đăng ký, nhưng không có nghĩa AS buộc cấp refresh token ở mọi login.
-- Client registration scopes chỉ giới hạn điều client **có thể xin**, không tự cấp quyền mọi user/tenant.
-- Phương thức consent phải phù hợp policy và ứng dụng; `requireAuthorizationConsent(true)` ở đây chỉ là ví dụ.
+- `shop-bff` is registered with `CLIENT_SECRET_BASIC`, and must not accept `none` simply because the secret mismatches.
+- `encodedSecretFromProtectedSource` is formatted for the AS's password encoder/secret verification, **not a raw secret exposed in web UIs**.
+- `requireProofKey(true)` mandates PKCE, **in addition to** client authentication.
+- `AUTHORIZATION_CODE` and `REFRESH_TOKEN` grants are registered, which does not obligate the AS to issue a refresh token on every login.
+- Client registration scopes restrict only what the client **may request**, without granting rights for every user/tenant.
+- Consent handling must fit policy and the app; `requireAuthorizationConsent(true)` here is merely illustrative.
 
-**Quan trọng:** `UUID.randomUUID()` trong builder chỉ minh họa record ID. Ở production, dùng **registration ID ổn định trong persistent repository**, không tạo registration mới ở mỗi restart rồi làm mất/nhầm dữ liệu authorization/grant.
+**Important:** `UUID.randomUUID()` in the builder only illustrates a record ID. In production, use a **stable registration ID in a persistent repository**, never regenerating registrations on every restart and losing or scrambling authorization/grant records.
 
-### 17.2. Public browser client: `none` và PKCE
+### 17.2. Public browser client: `none` and PKCE
 
 ~~~java
 import java.util.UUID;
@@ -1018,47 +1018,47 @@ public final class PublicClientExample {
 }
 ~~~
 
-Không có `clientSecret(...)`. AS **vẫn kiểm** client ID, code binding, redirect URI, PKCE và grant. `ClientAuthenticationMethod.NONE` nghĩa public client **không có client authentication credential theo method đó**, chứ không có nghĩa bỏ kiểm authorization code.
+There is no `clientSecret(...)`. The AS **still verifies** client ID, code binding, redirect URI, PKCE, and grant. `ClientAuthenticationMethod.NONE` means the public client **has no client authentication credentials under that method**, not that authorization code checks are skipped.
 
-### 17.3. Client-side registration phải khớp server
+### 17.3. Client-side registration must match server
 
-Trong Spring Security OAuth2 Client/BFF, khai báo cùng `client_id`, `client_authentication_method`, redirect URI và token endpoint như AS. Nếu AS đăng ký Basic, client không được tự đổi sang POST hoặc `none` khi nhận `invalid_client`.
+In Spring Security OAuth2 Client/BFF, declare the exact same `client_id`, `client_authentication_method`, redirect URI, and token endpoint as the AS. If the AS registered Basic, the client must not silently switch to POST or `none` upon seeing `invalid_client`.
 
-Thư viện OAuth Client có thể thực hiện form encoding, PKCE, token handling và callback validation; ưu tiên dùng các abstraction sẵn có. Song song, token store phải bảo vệ access/refresh token, CSRF/session phải phù hợp kiến trúc BFF và phải xử lý secret rotation.
+The OAuth Client library handles form encoding, PKCE, token handling, and callback validation; prefer its built-in abstractions. Concurrently, the token store must protect access/refresh tokens, CSRF/sessions must fit BFF architecture, and secret rotation must be supported.
 
-### 17.4. Private JWT/mTLS cần cấu hình chuyên biệt
+### 17.4. Private JWT/mTLS require dedicated configuration
 
-Chỉ đổi field registration sang `PRIVATE_KEY_JWT` hoặc `TLS_CLIENT_AUTH` **không tự cung cấp khóa/chứng chỉ**. AS cần xác thực client assertion bằng JWK/certificate đã tin; client cần ký assertion hoặc trình cert đúng cách. Phải test key rotation, algorithm, audience, replay và proxy trust.
+Simply switching a registration field to `PRIVATE_KEY_JWT` or `TLS_CLIENT_AUTH` **does not automatically supply keys or certificates**. The AS must verify client assertions via trusted JWKs/certificates; the client must sign assertions or present certs properly. Test key rotation, algorithms, audience, replay, and proxy trust.
 
-## 18. Những lỗi thiết kế và tấn công thường gặp
+## 18. Common design flaws and attacks
 
-| Lỗi hoặc kiểu tấn công | Ví dụ | Điều phải chặn |
+| Flaw or attack type | Example | What must be blocked |
 |---|---|---|
-| **Client impersonation** | Attacker biết `client_id=shop-bff` và tự gửi form token request. | Confidential client phải trình đúng credential được AS kiểm. |
-| **Public client giả confidential** | SPA nhúng secret trong JavaScript/binary. | Đăng ký đúng client type; không xem embedded secret là bí mật đáng tin. |
-| **Authentication downgrade** | Basic sai, AS tự chuyển sang `none` hoặc `client_secret_post`. | Method phải khớp registration, không fallback. |
-| **Nhiều auth methods** | Basic cho client A, body `client_secret` cho client B. | Từ chối mâu thuẫn; không chọn tùy tiện. |
-| **Wrong client code substitution** | Client A dùng authorization code đã phát cho B. | Kiểm code/client binding sau khi xác thực client. |
-| **Code interception** | Attacker lấy code qua log/open redirect. | PKCE S256, redirect URI/one-time code, TLS. |
-| **PKCE bypass** | AS chỉ kiểm secret, bỏ `code_verifier`. | Kiểm verifier nếu code có challenge, bất kể Basic/JWT/mTLS. |
-| **PKCE downgrade** | Request flow bị thay thành không có challenge rồi AS chấp nhận. | AS/registration policy yêu cầu PKCE và ngăn bỏ challenge. |
-| **Redirect mismatch** | Code phát cho callback A, đổi code với redirect B. | Ràng buộc redirect URI chính xác. |
-| **Authorization code replay** | Hai request đổi C1 thành hai access tokens. | One-time code bằng transaction/CAS, xử lý reuse. |
-| **Mix-up giữa nhiều AS** | Code của IdP A được gửi tới token endpoint IdP B. | Ràng buộc state/issuer/endpoint, xác minh RFC 9207 khi hỗ trợ. |
-| **Client secret trong URL** | `?client_secret=...` tại token endpoint. | Không nhận/ghi credential qua query, TLS và schema chặt. |
-| **JWT assertion sai `aud`** | `private_key_jwt` đặt `aud=orders-api` thay vì AS. | AS kiểm chính xác audience client assertion. |
-| **JWT algorithm/key confusion** | Assertion có `alg=none` hoặc `kid` trỏ attacker key. | Chỉ dùng thuật toán và public keys đã đăng ký cho đúng client. |
-| **Assertion replay** | Attacker gửi lại JWT client assertion còn hạn. | Hạn ngắn, `jti`/replay cache theo policy, rate limit. |
-| **mTLS proxy spoofing** | Attacker tự gửi `X-Client-Cert` header. | Chỉ tin proxy được xác thực, strip untrusted header. |
-| **Scope/audience escalation** | Token endpoint copy `scope=admin` từ form dù code chỉ có `orders:read`. | Cấp token trong giới hạn grant và client/resource policy. |
-| **ID token confusion** | RS nhận ID token có `aud=shop-bff` làm access token. | RS kiểm token purpose, issuer, audience, scope. |
-| **Credential leakage qua APM** | HTTP client wire logger ghi Basic header hoặc JWT assertion. | Không thu thập secret, scrub theo field trước export. |
-| **Secret rotation không phối hợp** | Client đã đổi secret, AS chưa cập nhật. | Rollout/overlap/rollback theo provider và alert. |
-| **Confidential client compromised** | Attacker lấy cả secret và code verifier. | Key store, least privilege, anomaly detection, revoke và phòng thủ nhiều lớp. |
+| **Client impersonation** | Attacker knows `client_id=shop-bff` and posts form token request directly. | Confidential clients must present valid AS-verified credentials. |
+| **Public client pretending confidential** | SPA embeds a secret in JavaScript/binary. | Register accurate client type; never treat embedded secrets as confidential. |
+| **Authentication downgrade** | Basic fails, AS silently falls back to `none` or `client_secret_post`. | Method must match registration, no fallback. |
+| **Multiple auth methods** | Basic for client A, body `client_secret` for client B. | Reject conflicts; never pick arbitrarily. |
+| **Wrong-client code substitution** | Client A uses authorization code issued to B. | Check code/client binding after authenticating client. |
+| **Code interception** | Attacker steals code via logs/open redirect. | PKCE S256, redirect URI/single-use code, TLS. |
+| **PKCE bypass** | AS checks secret only and skips `code_verifier`. | Verify verifier whenever code has challenge, regardless of Basic/JWT/mTLS. |
+| **PKCE downgrade** | Flow altered to omit challenge and AS accepts it. | AS/registration policy mandates PKCE and blocks stripping challenges. |
+| **Redirect mismatch** | Code issued for callback A, exchanged with redirect B. | Exact redirect URI binding. |
+| **Authorization code replay** | Two requests exchange C1 into two access tokens. | Single-use code via transaction/CAS, handle reuse. |
+| **Mix-up across multiple ASs** | Code from IdP A sent to IdP B's token endpoint. | State/issuer/endpoint binding, verify RFC 9207 when supported. |
+| **Client secret in URL** | `?client_secret=...` at token endpoint. | Never accept/log credentials in queries; TLS and strict schemas. |
+| **JWT assertion wrong `aud`** | `private_key_jwt` sets `aud=orders-api` instead of AS. | AS checks exact client assertion audience. |
+| **JWT algorithm/key confusion** | Assertion has `alg=none` or `kid` pointing to attacker key. | Accept only registered algorithms and public keys for that client. |
+| **Assertion replay** | Attacker replays unexpired JWT client assertion. | Short lifetime, `jti`/replay cache per policy, rate limits. |
+| **mTLS proxy spoofing** | Attacker injects `X-Client-Cert` header. | Trust only authenticated proxies; strip untrusted headers. |
+| **Scope/audience escalation** | Token endpoint copies `scope=admin` from form despite code having `orders:read`. | Issue tokens strictly within grant and client/resource policies. |
+| **ID token confusion** | RS accepts ID token with `aud=shop-bff` as access token. | RS checks token purpose, issuer, audience, scope. |
+| **Credential leakage via APM** | HTTP client wire logger records Basic header or JWT assertion. | Never collect secrets; scrub per field before export. |
+| **Uncoordinated secret rotation** | Client rotates secret before AS updates. | Coordinated rollout/overlap/rollback per provider with alerts. |
+| **Confidential client compromised** | Attacker obtains both secret and code verifier. | Key stores, least privilege, anomaly detection, revocation, defense in depth. |
 
-### 18.1. Client authentication thành công không phải quyền vượt mọi grant
+### 18.1. Successful client authentication is not permission to override grants
 
-Giả sử `shop-bff` xác thực Basic đúng nhưng request:
+Suppose `shop-bff` passes Basic auth properly yet requests:
 
 ~~~text
 grant_type=authorization_code
@@ -1067,25 +1067,25 @@ scope=payments:refund
 resource=https://api.example.com/payments
 ~~~
 
-AS phải chặn do **code/client binding** và phạm vi/grant sai. Một confidential client không phải “superuser của Authorization Server”. Nếu hệ thống phát JWT sai scope/audience và ký hợp lệ, đó vẫn là **lỗi phát hành**, không được chữa bằng cách chỉ tăng độ mạnh của client secret.
+The AS must block this due to **code/client binding** and disallowed scope/grant. A confidential client is not an "Authorization Server superuser." If the system mints a signed JWT with wrong scope/audience, that remains an **issuance flaw** unfixable merely by strengthening client secrets.
 
-### 18.2. Đừng dùng client credentials như chứng chỉ Resource Owner đã đăng nhập
+### 18.2. Do not treat client credentials as a logged-in Resource Owner
 
-Một backend có thể tự xác thực tại token endpoint trong Authorization Code flow, nhưng **người dùng** phải được xác thực/ủy quyền đúng ở authorization flow trước. Nếu AS dùng client authentication thành công để tự đặt `sub=admin`, nó đã nhầm **danh tính client** với **principal của grant**.
+A backend can authenticate itself at the token endpoint in the Authorization Code flow, yet the **user** must have been properly authenticated/authorized in the prior authorization flow. If the AS uses successful client authentication to set `sub=admin` arbitrarily, it has confused **client identity** with the **grant principal**.
 
-Với `client_credentials` grant, service principal có ý nghĩa riêng. Không gán end-user `sub` tùy ý hoặc dùng một client secret để “mượn” quyền của mọi user.
+In the `client_credentials` grant, a service principal has its own semantics. Never arbitrarily assign an end-user `sub` or use a client secret to "impersonate" every user.
 
-### 18.3. DPoP hoặc mTLS không tự thay client registration
+### 18.3. DPoP or mTLS does not replace client registration
 
-Sender-constrained tokens làm giảm nguy cơ một bản sao token được dùng ở nơi khác nếu thiếu khóa, nhưng **AS vẫn phải biết token được cấp cho grant/client nào**, còn RS phải kiểm audience/scope/purpose và binding.
+Sender-constrained tokens reduce the risk of a copied token being used elsewhere without the key, yet the **AS must still know which grant/client received the token**, and the RS must check audience/scope/purpose and binding.
 
-Một DPoP proof được ký tốt không cho phép bỏ kiểm authorization code, PKCE, scope, consent hoặc resource owner policy.
+A well-signed DPoP proof does not permit skipping authorization code, PKCE, scope, consent, or resource owner policies.
 
-## 19. Chiến lược kiểm thử token endpoint
+## 19. Token endpoint testing strategy
 
-Để kiểm một client authentication implementation, chỉ gửi một code giả không tồn tại rồi nhìn response `invalid_grant` **chưa đủ**: request có thể bị từ chối vì code giả trước khi chạm vào logic client authentication. Test cần chuẩn bị **authorization code hợp lệ, chưa dùng và được ràng buộc client/method/verifier**, sau đó thay từng điều kiện để chứng minh AS thực sự kiểm nó.
+To test a client authentication implementation, merely sending a fake nonexistent code and seeing `invalid_grant` **is insufficient**: the request could be rejected for the fake code before ever reaching client authentication logic. Tests must prepare **valid, unused authorization codes bound to specific clients, methods, and verifiers**, then vary one condition at a time to prove the AS actually enforces each check.
 
-### 19.1. Chuẩn bị test fixture
+### 19.1. Preparing test fixtures
 
 ~~~text
 Issuer: https://login.example.com
@@ -1120,49 +1120,49 @@ Authorization Code C2:
   not expired
 ~~~
 
-Mọi token/secret trong test phải là **giá trị giả và độc lập production**. Khi mỗi test tiêu thụ code, fixture phải tạo code mới; **không tái sử dụng C1** giữa tests rồi nhầm lỗi `invalid_grant` thành kết quả của case đang kiểm.
+All tokens/secrets in tests must be **synthetic values isolated from production**. Since each test consumes a code, fixtures must mint fresh codes; **never reuse C1** across tests and mistake `invalid_grant` for the condition under test.
 
-### 19.2. Ma trận positive và negative tests
+### 19.2. Positive and negative test matrix
 
-| Test | Input thay đổi | Kỳ vọng |
+| Test | Varied input | Expectation |
 |---|---|---|
-| **Confidential success** | Basic hợp lệ + C1 + V1 + redirect URI đúng | Có thể cấp token với scope/audience của grant. |
-| **Public success** | `client_id=shop-spa`, method `none` + C2 + V2 | Có thể cấp token theo public-client policy. |
-| Basic secret sai | Dùng C1/V1 hợp lệ nhưng Basic sai | Không cấp token, lỗi `invalid_client` phù hợp. |
-| Thiếu Basic của confidential client | C1/V1 hợp lệ nhưng không có client auth | Không cấp token; không fallback sang `none`. |
-| Basic đúng nhưng code của client khác | shop-bff + C2/V2 | Từ chối do code/client mismatch. |
-| Public client giả có secret | shop-spa + `client_secret` giả | Không xem secret như confidential credential; xử lý method sai. |
-| Client ID sai | C2/V2 nhưng `client_id=another-client` | Từ chối do binding. |
-| Hai auth methods | Basic + `client_secret` trong body | Từ chối, không chọn tùy tiện. |
-| Client disabled | shop-bff bị vô hiệu nhưng secret đúng | Không phát access token. |
-| Grant bị cấm | Client không được `authorization_code` | `unauthorized_client`/lỗi phù hợp. |
-| Code không tồn tại | Code ngẫu nhiên | `invalid_grant`, không cấp token. |
-| Code hết hạn | C1 hết hạn theo clock test | Từ chối. |
-| Code đã được đổi | Dùng lại C1 sau thành công | Từ chối; xử lý reuse theo policy. |
-| Hai request cùng đổi C1 | Token requests song song | Chỉ một lần tiêu thụ code hợp lệ. |
-| PKCE verifier sai | Basic đúng, code C1, verifier khác V1 | `invalid_grant`; không bypass PKCE. |
-| PKCE verifier thiếu | C1 có challenge nhưng request không gửi verifier | Từ chối. |
-| PKCE method bị downgrade | Flow bị bỏ challenge dù registration yêu cầu PKCE | Không phát code/token theo policy. |
-| Redirect URI không khớp | Basic đúng, C1, redirect đổi hostname/path | `invalid_grant`. |
-| Redirect URI chứa open redirect/wildcard sai | Authorization request/callback không đăng ký | Từ chối theo registration/profile. |
-| Client assertion sai signature | `private_key_jwt` client được test, ký bằng key lạ | `invalid_client`. |
-| Assertion `iss` hoặc `sub` khác client ID | Client assertion mạo danh | Từ chối. |
-| Assertion sai `aud` | `aud=orders-api` thay AS/token endpoint | Từ chối. |
-| Assertion hết hạn | `exp` trong quá khứ | Từ chối. |
-| Assertion reuse | Cùng `jti`/assertion gửi lại trong cửa sổ policy | Từ chối theo replay protection. |
-| Assertion algorithm không được phép | `alg=none` hoặc thuật toán ngoài allowlist | Từ chối. |
-| mTLS thiếu certificate | Client đăng ký mTLS không có cert | TLS/authentication thất bại. |
-| mTLS cert khác registration | Cert hợp lệ nhưng thuộc client khác | Không xác thực client đang khai. |
-| Proxy tự khai cert header | Request có `X-Client-Cert` nhưng không từ proxy tin cậy | Không chấp nhận như mTLS. |
-| Issuer mix-up | Code của AS A, token endpoint AS B | Bị chặn bởi transaction/issuer binding. |
-| Client xin scope vượt grant | Code chỉ `orders:read`, request `payments:refund` | Không cấp scope vượt quyền. |
-| Resource đích ngoài grant | Đổi `resource` sang Payments | Không phát token Payments theo policy. |
-| Token response thành công | Token được trả có `client_id`/`aud`/`scope` đúng | Các claim/metadata khớp grant. |
-| ID token gửi tới Resource Server | OIDC `aud=shop-bff` | RS từ chối sai token purpose/audience. |
-| Secret trong error response | Gửi canary secret sai | Không echo secret/code/verifier trong response/log/trace. |
-| Token endpoint không có TLS | Request HTTP hoặc TLS cert lỗi | Không gửi/không nhận credentials không bảo vệ. |
+| **Confidential success** | Valid Basic + C1 + V1 + matching redirect URI | Issues tokens with grant's scope/audience. |
+| **Public success** | `client_id=shop-spa`, method `none` + C2 + V2 | Issues tokens per public-client policy. |
+| Wrong Basic secret | Valid C1/V1 yet wrong Basic | Issues no token, appropriate `invalid_client` error. |
+| Missing Basic on confidential client | Valid C1/V1 yet no client auth | Issues no token; no fallback to `none`. |
+| Right Basic yet another client's code | `shop-bff` + C2/V2 | Reject due to code/client mismatch. |
+| Public client pretends to have secret | `shop-spa` + fake `client_secret` | Does not treat secret as confidential credential; rejects wrong method. |
+| Wrong Client ID | C2/V2 yet `client_id=another-client` | Reject due to binding. |
+| Two auth methods | Basic + `client_secret` in body | Reject, do not pick arbitrarily. |
+| Disabled client | `shop-bff` disabled even with valid secret | Issue no access tokens. |
+| Disallowed grant | Client not permitted `authorization_code` | `unauthorized_client`/appropriate error. |
+| Nonexistent code | Random code | `invalid_grant`, issue no tokens. |
+| Expired code | C1 expired per test clock | Reject. |
+| Already-exchanged code | Reuse C1 after success | Reject; handle reuse per policy. |
+| Two requests exchanging C1 concurrently | Parallel token requests | At most one valid code consumption succeeds. |
+| Wrong PKCE verifier | Valid Basic, code C1, verifier != V1 | `invalid_grant`; no PKCE bypass. |
+| Missing PKCE verifier | C1 has challenge yet request omits verifier | Reject. |
+| PKCE method downgraded | Challenge stripped despite registration requiring PKCE | Issue no code/tokens per policy. |
+| Redirect URI mismatch | Valid Basic, C1, altered redirect host/path | `invalid_grant`. |
+| Redirect URI with open redirect/bad wildcard | Unregistered authorization request/callback | Reject per registration/profile. |
+| Client assertion invalid signature | Tested `private_key_jwt` client signed with unknown key | `invalid_client`. |
+| Assertion `iss` or `sub` differs from client ID | Impersonating client assertion | Reject. |
+| Assertion wrong `aud` | `aud=orders-api` instead of AS/token endpoint | Reject. |
+| Expired assertion | `exp` in the past | Reject. |
+| Assertion reuse | Same `jti`/assertion resubmitted within policy window | Reject per replay protection. |
+| Disallowed assertion algorithm | `alg=none` or algorithm outside allowlist | Reject. |
+| mTLS missing certificate | mTLS-registered client without cert | TLS/authentication fails. |
+| mTLS cert from another registration | Valid cert belonging to a different client | Do not authenticate claimed client. |
+| Spoofed proxy cert header | Request carries `X-Client-Cert` not from trusted proxy | Do not accept as mTLS. |
+| Issuer mix-up | Code from AS A sent to AS B token endpoint | Blocked by transaction/issuer binding. |
+| Client requests scope beyond grant | Code has `orders:read`, requests `payments:refund` | Do not issue overprivileged scope. |
+| Target resource outside grant | Change `resource` to Payments | Do not issue Payments token per policy. |
+| Successful token response | Returned token has right `client_id`/`aud`/`scope` | Claims/metadata match grant. |
+| ID token sent to Resource Server | OIDC `aud=shop-bff` | RS rejects wrong token purpose/audience. |
+| Secret in error response | Send wrong canary secret | No secret/code/verifier echoed in response/logs/traces. |
+| Token endpoint without TLS | Plain HTTP request or invalid TLS cert | Never send/accept unprotected credentials. |
 
-### 19.3. Kiểm các trường hợp concurrency
+### 19.3. Testing concurrency cases
 
 ~~~text
 test "authorization code is single-use":
@@ -1187,47 +1187,47 @@ test "PKCE cannot be bypassed with Basic":
     assert result is invalid_grant
 ~~~
 
-Pseudocode không thay thế các tests framework thật. Dùng test clock và in-memory/persistent store phù hợp để chứng minh atomicity, không chỉ dựa vào timing may rủi hoặc `Thread.sleep`.
+Pseudocode does not replace real framework tests. Use test clocks and suitable in-memory/persistent stores to prove atomicity rather than relying on lucky timing or `Thread.sleep`.
 
-### 19.4. Test key/certificate rotation và telemetry
+### 19.4. Testing key/certificate rotation and telemetry
 
-Ngoài các request chuẩn, cần mô phỏng:
+Beyond standard requests, simulate:
 
-- Secret cũ/mới trong cửa sổ rotation đúng policy; hết overlap thì secret cũ bị từ chối.
-- Client JWK `kid` cũ/mới với key registration/refresh đúng, đồng thời từ chối `kid` lạ.
-- Client assertion `jti` đã dùng và request bị replay.
-- mTLS cert gần hết hạn, bị revoke, chain không tin hoặc proxy config sai.
-- Cấu hình APM bật HTTP header/body capture; dùng canary để xác nhận không lưu client secret, code, verifier hay assertion.
-- AS chạy nhiều instance cùng đổi code: chỉ một thành công.
-- Rollback/deploy client auth method: không vô tình fallback sang `none` hoặc bật `client_secret_post` cho mọi client.
+- Old/new secrets within the policy rotation window; past overlap, old secret is rejected.
+- Old/new client JWK `kid` with proper key registration/refresh while rejecting unknown `kid`.
+- Already-used client assertion `jti` and replayed requests.
+- Near-expiry, revoked, untrusted-chain mTLS certs, or misconfigured proxies.
+- APM configured to capture HTTP headers/bodies; use canaries to verify no client secrets, codes, verifiers, or assertions are recorded.
+- Multi-instance AS exchanging the same code concurrently: only one succeeds.
+- Client auth method rollbacks/deploys: never accidentally fall back to `none` or enable `client_secret_post` for every client.
 
-## 20. Bài tập tình huống
+## 20. Case studies
 
-### Bài 1 — Phân loại client và chọn phương thức
+### Exercise 1 — Classify clients and choose methods
 
-Hệ thống gồm:
+A system comprises:
 
 ~~~text
-shop-bff:     Java backend, có Secret Manager và HTTPS
-shop-spa:     Browser JavaScript, không có backend riêng
-shop-mobile:  App native phân phối cho người dùng
-billing-bff:  Backend có KMS/HSM quản lý private key
-partner-api:  Confidential server có PKI và mTLS
+shop-bff:     Java backend, has Secret Manager and HTTPS
+shop-spa:     Browser JavaScript, no dedicated backend
+shop-mobile:  Native app distributed to users
+billing-bff:  Backend with KMS/HSM managing private key
+partner-api:  Confidential server with PKI and mTLS
 ~~~
 
-Hãy đề xuất `token_endpoint_auth_method`:
+Propose `token_endpoint_auth_method`:
 
-1. `shop-bff`: có thể dùng `client_secret_basic`, `private_key_jwt` hoặc mTLS tùy AS; yêu cầu PKCE cho Authorization Code flow.
-2. `shop-spa`: `none` với PKCE S256 và redirect URI an toàn; không nhúng shared secret.
-3. `shop-mobile`: public client với PKCE và native-app redirect rules; không coi secret nhúng vào binary là confidential credential.
-4. `billing-bff`: `private_key_jwt` nếu AS hỗ trợ và public JWK được đăng ký.
-5. `partner-api`: mTLS client authentication nếu PKI và AS đã triển khai đúng; lưu ý đây không nhất thiết là Authorization Code flow nếu service chỉ dùng client credentials.
+1. `shop-bff`: can use `client_secret_basic`, `private_key_jwt`, or mTLS depending on AS; require PKCE for the Authorization Code flow.
+2. `shop-spa`: `none` with PKCE S256 and safe redirect URIs; never embed a shared secret.
+3. `shop-mobile`: public client with PKCE and native-app redirect rules; never treat secrets embedded in binaries as confidential credentials.
+4. `billing-bff`: `private_key_jwt` if supported by AS and public JWK is registered.
+5. `partner-api`: mTLS client authentication if PKI and AS are properly deployed; note this is not necessarily Authorization Code flow if the service only uses client credentials.
 
-**Không chọn method chỉ vì tên nghe “an toàn nhất”**; cần đánh giá khả năng giữ khóa, threat model, key rotation, TLS termination, thư viện và các phương thức thực sự được AS hỗ trợ.
+**Never pick a method just because its name sounds "safest"**; assess key protection capability, threat model, key rotation, TLS termination, libraries, and what the AS genuinely supports.
 
-### Bài 2 — Tìm lỗi trong Authorization Server
+### Exercise 2 — Find the flaws in an Authorization Server
 
-Cho pseudocode sai:
+Given flawed pseudocode:
 
 ~~~text
 function exchange(code, client_id, client_secret, code_verifier):
@@ -1241,22 +1241,22 @@ function exchange(code, client_id, client_secret, code_verifier):
         )
 ~~~
 
-Những vấn đề:
+Issues:
 
-- Không xác minh secret hoặc method đã đăng ký; chỉ biết client ID.
-- Không kiểm confidential/public client type.
-- Không kiểm code phát cho client nào, redirect URI, TTL, one-time use.
-- Không kiểm PKCE verifier/challenge.
-- Không kiểm issuer, grant/consent hoặc subject từ nguồn đáng tin.
-- Copy audience/scope từ request không qua policy.
-- Không giới hạn TTL theo resource, không có audit/revocation.
-- Ký JWT khiến token sai quyền trở thành **đã ký hợp lệ**, không sửa được lỗi authorization.
+- Does not verify secret or registered method; only checks known client ID.
+- Does not check confidential/public client type.
+- Does not verify which client received the code, redirect URI, TTL, or single-use.
+- Does not verify PKCE verifier/challenge.
+- Does not verify issuer, grant/consent, or subject from a trusted source.
+- Copies audience/scope from the request without policy checks.
+- Does not bound TTL per resource, lacks auditing/revocation.
+- Signing the JWT makes an overprivileged token **validly signed** without fixing the authorization flaw.
 
-Hãy sửa theo thuật toán mục 12, rồi viết tests chứng minh không cấp token khi từng ràng buộc bị phá.
+Fix it following the algorithm in Section 12, then write tests proving no token is issued when each binding is violated.
 
-### Bài 3 — Phân biệt ba JWT
+### Exercise 3 — Distinguish three JWTs
 
-Một hệ thống thấy ba JWT:
+A system observes three JWTs:
 
 ~~~text
 JWT X:
@@ -1272,28 +1272,28 @@ JWT Z:
   scope=orders:read, signed by AS
 ~~~
 
-- **JWT X**: client assertion cho `private_key_jwt`; AS kiểm để xác thực client.
-- **JWT Y**: có hình thái ID token OIDC dành cho client; phải kiểm đúng OIDC profile, không đủ bằng vài claim đã viết.
-- **JWT Z**: có hình thái JWT access token dành cho Orders API; RS kiểm đúng access-token profile, scope/audience và quyền bản ghi.
+- **JWT X**: client assertion for `private_key_jwt`; verified by AS to authenticate the client.
+- **JWT Y**: resembles an OIDC ID token for the client; must be verified per OIDC profile, not just the few claims shown.
+- **JWT Z**: resembles a JWT access token for the Orders API; verified by RS per access-token profile, scope/audience, and record permissions.
 
-**Không** gửi X hoặc Y làm access token đến Orders API. Chữ ký hợp lệ chưa đủ; **purpose và audience** phải phù hợp.
+**Never** send X or Y as an access token to the Orders API. A valid signature is insufficient; **purpose and audience** must match.
 
-### Bài 4 — Sự cố sau deploy
+### Exercise 4 — Post-deployment incident
 
-Một BFF chuyển từ `client_secret_basic` sang `client_secret_post` vì gặp lỗi `invalid_client`; một phần người dùng không còn đổi authorization code thành token. Log hiện đang ghi toàn bộ form body của token request.
+A BFF switches from `client_secret_basic` to `client_secret_post` after encountering `invalid_client`; some users can no longer exchange authorization codes for tokens. Logs are currently capturing the entire form body of token requests.
 
-Các bước cần làm:
+Action steps:
 
-1. Kiểm client registration/metadata để xác định **method được phép**; không tự đổi method để bypass.
-2. Xác định secret đã rotate/chưa đồng bộ, lỗi encoding Basic hoặc proxy đã strip header.
-3. **Ngăn ghi form-body secret**, điều tra log/collector/APM/backup đã bị ảnh hưởng.
-4. Nếu credentials đã lộ, rotate/revoke theo playbook và đánh giá khả năng code/token bị lạm dụng.
-5. Sửa config/client library, test positive/negative authentication method và PKCE.
-6. Bật alert cho `invalid_client`, phân biệt với `invalid_grant`, nhưng không log raw credentials.
+1. Check client registration/metadata to confirm the **allowed method**; never switch methods to work around errors.
+2. Diagnose rotated/unsynced secrets, Basic encoding bugs, or proxy header stripping.
+3. **Stop logging form-body secrets**, and investigate affected logs, collectors, APM, and backups.
+4. If credentials were exposed, rotate/revoke per playbook and assess potential code/token abuse.
+5. Fix configuration/client library and run positive/negative tests on authentication method and PKCE.
+6. Alert on `invalid_client` separately from `invalid_grant`, without logging raw credentials.
 
-### Bài 5 — Thiết kế test chống downgrade
+### Exercise 5 — Designing anti-downgrade tests
 
-Client `shop-bff` được đăng ký confidential/Basic + PKCE. Thử bốn request dùng code hợp lệ mới cấp:
+Client `shop-bff` is registered as confidential/Basic + PKCE. Test four requests using newly issued valid codes:
 
 ~~~text
 A. Basic correct + code correct + verifier correct
@@ -1302,54 +1302,51 @@ C. Basic wrong + code correct + verifier correct
 D. Basic correct + code correct + verifier wrong
 ~~~
 
-Kỳ vọng: **A có thể thành công**, **B/C không cấp token vì client authentication**, **D không cấp token vì PKCE**. Thêm case Basic đúng nhưng code của client khác để chứng minh code/client binding độc lập.
+Expectation: **A may succeed**, **B/C issue no tokens due to client authentication**, **D issues no tokens due to PKCE**. Add a case with valid Basic yet another client's code to prove independent code/client binding.
 
-## 21. Checklist triển khai
+## 21. Implementation checklist
 
-- [ ] Đã phân biệt user authentication, OAuth client authentication, PKCE, access-token validation và authorization của RS.
-- [ ] Mỗi client có registration riêng với client type, grant, auth method, redirect URI, scope/resource được phép.
-- [ ] Confidential client xác thực tại token endpoint bằng method đã đăng ký; không fallback sang `none` khi credentials sai.
-- [ ] Public client không chứa shared secret giả trong JavaScript/mobile binary; dùng Authorization Code + PKCE theo profile.
-- [ ] `client_id` được coi là public identifier, không phải credential bảo mật.
-- [ ] Token endpoint chỉ nhận qua HTTPS với TLS validation đầy đủ; không nhận client secret trong URL query.
-- [ ] Không sử dụng nhiều hơn một client authentication method trong một request.
-- [ ] Nếu dùng `client_secret_basic`, Basic encoding/UTF-8 và form encoding tuân RFC 6749.
-- [ ] Nếu dùng `client_secret_post` do provider yêu cầu, token body không được log/trace.
-- [ ] Nếu dùng `private_key_jwt`, kiểm public key theo registration, `iss`/`sub`/`aud`/`exp`, algorithm và replay policy.
-- [ ] Nếu dùng mTLS, cert được xác minh/ánh xạ client đúng, proxy trust và key rotation an toàn.
-- [ ] Code phát cho đúng client, đúng redirect URI, còn hạn, chưa dùng và PKCE verifier khớp.
-- [ ] Code được redeem đúng một lần dưới concurrent requests.
-- [ ] AS kiểm grant/consent, principal, scope, audience/resource và token TTL trước khi phát token.
-- [ ] Không dùng ID token, client assertion hoặc refresh token như access token của Resource Server.
-- [ ] RS kiểm access token issuer, signature/introspection, audience, token purpose, expiry, scope và quyền trên từng resource/tenant.
-- [ ] Client secret/private key được giữ an toàn, rotate/revoke có kế hoạch; không hardcode hoặc chia sẻ giữa các client không cần thiết.
-- [ ] Authorization response/callback được ràng buộc `state`, issuer và đúng token endpoint; ngăn mix-up.
-- [ ] Logs/traces/APM không chứa code, verifier, secret, assertion, authorization header hoặc access/refresh token.
-- [ ] Đã kiểm negative cases: wrong client, wrong method, missing credentials, wrong redirect, PKCE mismatch, code reuse, scope/aud escalation, JWT assertion sai, mTLS spoofing.
-- [ ] Khi client/grant/credential không được xác minh, AS **fail closed** và trả OAuth error phù hợp.
+- [ ] Clearly separated user authentication, OAuth client authentication, PKCE, access-token validation, and RS authorization.
+- [ ] Every client has its own registration specifying client type, grants, auth method, redirect URIs, and allowed scopes/resources.
+- [ ] Confidential clients authenticate at the token endpoint using their registered method; never fall back to `none` when credentials fail.
+- [ ] Public clients contain no fake shared secrets in JavaScript/mobile binaries; use Authorization Code + PKCE per profile.
+- [ ] `client_id` is treated as a public identifier, not a security credential.
+- [ ] Token endpoint accepts HTTPS only with full TLS validation; never accepts client secrets in URL queries.
+- [ ] Never use more than one client authentication method in a single request.
+- [ ] If using `client_secret_basic`, Basic encoding/UTF-8 and form encoding comply with RFC 6749.
+- [ ] If using `client_secret_post` due to provider requirements, token bodies are excluded from logs/traces.
+- [ ] If using `private_key_jwt`, verify registered public keys, `iss`/`sub`/`aud`/`exp`, algorithms, and replay policy.
+- [ ] If using mTLS, certificates are properly verified/mapped to clients, with safe proxy trust and key rotation.
+- [ ] Codes are issued for the right client, right redirect URI, unexpired, unused, and matching PKCE verifier.
+- [ ] Codes are redeemed exactly once under concurrent requests.
+- [ ] AS verifies grant/consent, principal, scope, audience/resource, and token TTL before issuing tokens.
+- [ ] Never use ID tokens, client assertions, or refresh tokens as Resource Server access tokens.
+- [ ] RS verifies access token issuer, signature/introspection, audience, token purpose, expiry, scope, and per-resource/tenant rights.
+- [ ] Client secrets/private keys are stored securely with planned rotation/revocation; never hardcoded or unnecessarily shared across clients.
+- [ ] Authorization responses/callbacks bind `state`, issuer, and right token endpoint; prevent mix-up.
+- [ ] Logs/traces/APM contain no codes, verifiers, secrets, assertions, authorization headers, or access/refresh tokens.
+- [ ] Negative cases tested: wrong client, wrong method, missing credentials, wrong redirect, PKCE mismatch, code reuse, scope/aud escalation, bad JWT assertions, and mTLS spoofing.
+- [ ] Whenever client/grant/credentials fail verification, AS **fails closed** and returns appropriate OAuth errors.
 
-**Ghi nhớ:** **Client authentication at token endpoint** là phép xác minh OAuth client của **Authorization Server**, đặc biệt quan trọng với confidential clients. Nó **khác PKCE**, vốn ràng buộc người đổi code với authorization request ban đầu; **khác user authentication**, vốn xác minh Resource Owner; và **khác Resource Server validation**, vốn kiểm access token cùng quyền trên dữ liệu. Một Authorization Code flow an toàn cần **client/method đúng, authorization code đúng client/redirect URI, PKCE hợp lệ, code dùng một lần và grant/scope/audience được AS phê duyệt**. Không một lớp nào tự thay thế các lớp còn lại.
+**Remember:** **Client authentication at token endpoint** is how the **Authorization Server** verifies an OAuth client, which is especially critical for confidential clients. It **differs from PKCE**, which binds the code exchanger to the initial authorization request; **differs from user authentication**, which verifies the Resource Owner; and **differs from Resource Server validation**, which validates access tokens and data permissions. A secure Authorization Code flow needs the **right client/method, code bound to client/redirect URI, valid PKCE, single-use codes, and AS-approved grant/scope/audience**. No single layer replaces the others.
 
-### Tài liệu chuẩn tham khảo
+### Reference standards
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `2.1` client types, `2.3` client authentication, `3.2.1` token endpoint client authentication và `4.1.3` authorization code token request.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** code verifier/challenge, S256 và bảo vệ code interception.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** PKCE, client security, chống code injection/mix-up, bảo vệ tokens.
-- **RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants:** JWT client assertions, `iss`/`sub`/`aud`/`exp` và signature validation.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** `tls_client_auth`, `self_signed_tls_client_auth` và token binding.
-- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** discovery của token endpoint và authentication methods.
-- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** issuer identification trong authorization response.
-- **RFC 8252 — OAuth 2.0 for Native Apps:** phân loại native client và redirect URI/PKCE.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** proof-of-possession, khác client authentication/PKCE.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** tham số `resource` và audience constraints.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claims của access JWT và Resource Server validation.
-- **RFC 7519 — JSON Web Token (JWT):** cấu trúc claims, `iss`, `sub`, `aud`, `exp`.
-- **RFC 8725 — JSON Web Token Best Current Practices:** algorithm/key confusion và xác minh claims.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** trạng thái và metadata opaque access token.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** thu hồi token và hạn chế lạm dụng khi bị lộ.
-- **OpenID Connect Core 1.0 / OpenID Connect Discovery:** client authentication methods, ID token và mối quan hệ với OAuth client.
-- **Spring Authorization Server Reference / Spring Security OAuth2 Client Reference:** `RegisteredClient`, `ClientAuthenticationMethod`, PKCE và cấu hình token endpoint.
-- **OWASP OAuth 2.0 Cheat Sheet / Secrets Management Cheat Sheet:** bảo vệ client credentials, redirect, PKCE, logging và rotation.
-
-
-
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `2.1` client types, `2.3` client authentication, `3.2.1` token endpoint client authentication, and `4.1.3` authorization code token requests.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** code verifier/challenge, S256, and code interception defense.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** PKCE, client security, anti-code-injection/mix-up, token protection.
+- **RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants:** JWT client assertions, `iss`/`sub`/`aud`/`exp`, and signature validation.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** `tls_client_auth`, `self_signed_tls_client_auth`, and token binding.
+- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** discovery of token endpoints and authentication methods.
+- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** issuer identification in authorization responses.
+- **RFC 8252 — OAuth 2.0 for Native Apps:** native client classification and redirect URI/PKCE.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** proof-of-possession, distinct from client authentication/PKCE.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** `resource` parameter and audience constraints.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** access JWT claims and Resource Server validation.
+- **RFC 7519 — JSON Web Token (JWT):** claims structure, `iss`, `sub`, `aud`, `exp`.
+- **RFC 8725 — JSON Web Token Best Current Practices:** algorithm/key confusion and claims verification.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** status and metadata of opaque access tokens.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revoking tokens and limiting abuse upon exposure.
+- **OpenID Connect Core 1.0 / OpenID Connect Discovery:** client authentication methods, ID tokens, and relationship to OAuth clients.
+- **Spring Authorization Server Reference / Spring Security OAuth2 Client Reference:** `RegisteredClient`, `ClientAuthenticationMethod`, PKCE, and token endpoint configuration.
+- **OWASP OAuth 2.0 Cheat Sheet / Secrets Management Cheat Sheet:** protecting client credentials, redirects, PKCE, logging, and rotation.

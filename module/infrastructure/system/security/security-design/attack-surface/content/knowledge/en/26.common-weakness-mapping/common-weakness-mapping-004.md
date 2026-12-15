@@ -1,166 +1,166 @@
 # Cryptographic failure
 
-Cryptographic failure là tình trạng hệ thống không bảo vệ được tính bí mật, toàn vẹn, xác thực hoặc khả năng chứng minh nguồn gốc của dữ liệu vì thiếu cơ chế mật mã, dùng thuật toán không còn phù hợp, quản lý khóa sai hoặc triển khai giao thức không an toàn. Lỗi có thể nằm ở một API, một thư viện, một chứng thư, một kho lưu trữ, một pipeline triển khai hoặc toàn bộ quy trình vòng đời dữ liệu.
+Cryptographic failure occurs when a system fails to protect the confidentiality, integrity, authenticity, or origin non-repudiation of data due to missing cryptographic mechanisms, outdated algorithms, flawed key management, or insecure protocol implementations. Flaws can reside in an API, library, certificate, repository, deployment pipeline, or the entire data lifecycle.
 
-Trong thiết kế bề mặt tấn công, mật mã là lớp bảo vệ xuyên suốt nhiều ranh giới: người dùng và ứng dụng, dịch vụ và dịch vụ, workload và nền tảng, ứng dụng và cơ sở dữ liệu, hệ thống nội bộ và nhà cung cấp. Một cấu hình mã hóa tốt ở một điểm không bảo đảm toàn bộ luồng dữ liệu an toàn. Dữ liệu có thể được mã hóa khi truyền nhưng bị lộ trong log; bản sao lưu có thể được mã hóa nhưng khóa lại nằm cạnh bản sao; API có thể dùng TLS nhưng không xác minh chứng thư của máy chủ; mật khẩu có thể được băm nhưng dùng thuật toán quá nhanh để chống dò đoán.
+In attack surface design, cryptography is a protective layer spanning multiple boundaries: user and application, service and service, workload and platform, application and database, internal systems and vendors. Strong encryption at one point does not guarantee the entire data flow is safe. Data may be encrypted in transit yet exposed in logs; backups may be encrypted while keys sit alongside the backup; an API may use TLS without verifying the server certificate; passwords may be hashed using an algorithm too fast to resist guessing.
 
-Bài học này hướng dẫn cách kiểm kê tài sản mật mã, xác định dữ liệu và ranh giới cần bảo vệ, lựa chọn cơ chế phù hợp, quản lý khóa và chứng thư, kiểm tra cấu hình TLS, bảo vệ mật khẩu và token, phát hiện lỗi triển khai, kiểm thử có phạm vi và xử lý sự cố liên quan đến mật mã.
+This lesson guides how to inventory cryptographic assets, identify data and boundaries requiring protection, choose appropriate mechanisms, manage keys and certificates, audit TLS configurations, protect passwords and tokens, detect implementation errors, run scoped tests, and handle cryptography-related incidents.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích cryptographic failure và phân biệt mã hóa, băm, MAC, chữ ký số, dẫn xuất khóa và quản lý khóa.
-- Xác định dữ liệu, khóa, chứng thư, secret, thư viện và giao thức nằm trên bề mặt tấn công.
-- Chọn cơ chế mật mã dựa trên mục tiêu bảo mật và vòng đời dữ liệu.
-- Nhận diện thuật toán yếu, cấu hình TLS sai, nonce trùng, entropy thấp và lỗi xác minh chứng thư.
-- Thiết kế quy trình tạo, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy khóa.
-- Đánh giá cách bảo vệ mật khẩu, token, dữ liệu lưu trữ, bản sao lưu và giao tiếp liên dịch vụ.
-- Xây dựng trường hợp kiểm thử cho cả truy cập hợp lệ và hành vi phải bị từ chối.
-- Đề xuất cách khoanh vùng, thay khóa và phục hồi khi nghi ngờ mật mã hoặc khóa bị xâm phạm.
+- Explain cryptographic failure and distinguish encryption, hashing, MACs, digital signatures, key derivation, and key management.
+- Identify data, keys, certificates, secrets, libraries, and protocols on the attack surface.
+- Select cryptographic mechanisms based on security objectives and data lifecycles.
+- Identify weak algorithms, TLS misconfigurations, reused nonces, low entropy, and certificate validation flaws.
+- Design workflows for generating, storing, using, rotating, revoking, and destroying keys.
+- Assess protection of passwords, tokens, stored data, backups, and inter-service communications.
+- Build test cases covering both valid access and behaviors that must be denied.
+- Propose containment, key replacement, and recovery when cryptographic mechanisms or keys are suspected compromised.
 
-## 1. Cryptographic failure là gì?
+## 1. What is cryptographic failure?
 
-Mật mã là tập hợp các kỹ thuật toán học và giao thức giúp bảo vệ thông tin trước những chủ thể không được phép. Cryptographic failure xảy ra khi thuộc tính bảo mật mong muốn không đạt được do thiết kế, lựa chọn thuật toán, triển khai, cấu hình hoặc vận hành.
+Cryptography is the set of mathematical techniques and protocols that protect information against unauthorized actors. Cryptographic failure happens when intended security properties are not achieved due to design, algorithm choice, implementation, configuration, or operations.
 
-Các thuộc tính thường cần bảo vệ:
+Properties typically needing protection:
 
-| Thuộc tính | Ý nghĩa | Cơ chế thường dùng |
+| Property | Meaning | Common mechanisms |
 |---|---|---|
-| Tính bí mật (confidentiality) | Chỉ chủ thể được phép mới đọc được dữ liệu. | Mã hóa đối xứng hoặc bất đối xứng. |
-| Tính toàn vẹn (integrity) | Phát hiện dữ liệu bị sửa đổi trái phép. | AEAD, MAC, chữ ký số, hash kết hợp giao thức phù hợp. |
-| Xác thực (authentication) | Xác minh danh tính hoặc nguồn gửi. | Chứng thư, chữ ký số, MAC, giao thức xác thực. |
-| Không thể chối bỏ ở mức phù hợp | Có bằng chứng mật mã hỗ trợ xác minh hành động ký. | Chữ ký số cùng quản lý khóa và quy trình kiểm soát. |
-| Tính mới và chống phát lại | Phân biệt thông điệp mới với thông điệp cũ bị gửi lại. | Nonce, sequence number, timestamp, expiry và trạng thái chống replay. |
+| Confidentiality | Only authorized principals can read data. | Symmetric or asymmetric encryption. |
+| Integrity | Detect unauthorized modification of data. | AEAD, MAC, digital signatures, hashes combined with appropriate protocols. |
+| Authentication | Verify identity or sender origin. | Certificates, digital signatures, MACs, authentication protocols. |
+| Appropriate non-repudiation | Cryptographic evidence supporting verification of a signing action. | Digital signatures with key management and control procedures. |
+| Freshness and replay protection | Distinguish fresh messages from replayed old messages. | Nonces, sequence numbers, timestamps, expirations, and anti-replay state. |
 
-Không có một thuật toán duy nhất giải quyết mọi mục tiêu. Hash không phải mã hóa; Base64 không phải mã hóa; TLS không thay thế phân quyền; chữ ký số không che giấu nội dung; và mã hóa không tự chứng minh dữ liệu đầu vào là đúng.
+No single algorithm solves every objective. Hashing is not encryption; Base64 is not encryption; TLS does not replace authorization; digital signatures do not hide contents; and encryption does not automatically prove input data is valid.
 
-Một hệ thống có thể gặp cryptographic failure dù đang sử dụng một thuật toán mạnh. Ví dụ, AES-GCM có thể mất khả năng bảo vệ nghiêm trọng nếu nonce bị dùng lại với cùng khóa; một chứng thư có chữ ký hợp lệ vẫn có thể bị chấp nhận sai nếu ứng dụng bỏ qua hostname; một khóa riêng mạnh vẫn có thể bị đánh cắp nếu được ghi vào log hoặc nhúng trong image.
+A system can suffer cryptographic failure even when using a strong algorithm. For instance, AES-GCM can lose protection severely if nonces are reused under the same key; a certificate with a valid signature can still be accepted erroneously if an application skips hostname checks; a strong private key can still be stolen if logged or baked into an image.
 
-## 2. Xác định bề mặt tấn công mật mã
+## 2. Identifying the cryptographic attack surface
 
-Kiểm kê mật mã phải theo luồng dữ liệu và vòng đời của tài sản, không chỉ theo danh sách thư viện. Bắt đầu từ dữ liệu cần bảo vệ, các điểm dữ liệu đi qua, chủ thể sử dụng, cơ chế bảo vệ và nơi lưu khóa.
+Cryptographic inventory must follow data flows and asset lifecycles, not merely library lists. Start with data needing protection, points data traverses, consuming subjects, protective mechanisms, and key storage locations.
 
-Những khu vực cần đưa vào kiểm kê:
+Areas to include in inventory:
 
-- Ứng dụng web, mobile, desktop, API và giao thức giữa các dịch vụ.
-- Cơ sở dữ liệu, cache, object storage, file system, search index và kho tài liệu.
-- Bản sao lưu, snapshot, archive, log, trace, crash dump và dữ liệu xuất.
-- Hệ thống đăng nhập, kho mật khẩu, session, refresh token, API key và credential của workload.
-- TLS termination, reverse proxy, load balancer, service mesh, VPN và kết nối quản trị.
-- PKI, CA, certificate, trust bundle, HSM, KMS, secret manager và hệ thống cấp token.
-- CI/CD, image container, package, artifact, cấu hình triển khai và hệ thống ký phần mềm.
-- Tích hợp với nhà cung cấp, webhook, đối tác và dịch vụ cloud.
-- Thiết bị đầu cuối, thiết bị IoT, firmware, phần cứng bảo mật và khóa gắn với thiết bị.
+- Web, mobile, desktop apps, APIs, and inter-service protocols.
+- Databases, caches, object storage, filesystems, search indexes, and document stores.
+- Backups, snapshots, archives, logs, traces, crash dumps, and exported data.
+- Login systems, password stores, sessions, refresh tokens, API keys, and workload credentials.
+- TLS termination, reverse proxies, load balancers, service meshes, VPNs, and admin connections.
+- PKI, CAs, certificates, trust bundles, HSMs, KMS, secret managers, and token issuers.
+- CI/CD, container images, packages, artifacts, deployment configs, and software signing systems.
+- Integrations with vendors, webhooks, partners, and cloud services.
+- Endpoints, IoT devices, firmware, hardware security modules, and device-bound keys.
 
-Mỗi mục cần có chủ sở hữu, mục đích, loại dữ liệu, môi trường, thuật toán, kích thước khóa, thư viện hoặc dịch vụ thực hiện, nơi giữ khóa, thời hạn, quy trình xoay vòng và bằng chứng kiểm tra.
+Each item needs an owner, purpose, data type, environment, algorithm, key size, implementing library or service, key location, lifetime, rotation workflow, and verification evidence.
 
-### Bảng kiểm kê tài sản mật mã
+### Cryptographic asset inventory table
 
-| Tài sản | Câu hỏi cần trả lời | Bằng chứng |
+| Asset | Questions to answer | Evidence |
 |---|---|---|
-| Dữ liệu | Dữ liệu nào cần mã hóa, ký hoặc xác minh? | Data inventory và phân loại dữ liệu. |
-| Khóa | Ai tạo, ai dùng, lưu ở đâu và ai có quyền? | Key inventory, KMS policy, audit log. |
-| Chứng thư | Subject, issuer, SAN, mục đích và thời hạn là gì? | Certificate inventory và trust bundle. |
-| Giao thức | Phiên bản, cipher suite và xác minh peer ra sao? | Cấu hình TLS và kết quả kiểm tra. |
-| Thư viện | Phiên bản nào, nguồn nào, có cập nhật bảo mật không? | Dependency inventory và SBOM. |
-| Bí mật ứng dụng | Secret được cấp, phân phối, xoay vòng và thu hồi thế nào? | Secret manager policy và rotation record. |
-| Bản sao | Bản sao, archive và export có được bảo vệ cùng mức không? | Backup policy và restore test. |
-| Vòng đời | Khi đổi owner hoặc ngừng dịch vụ, tài sản được xử lý thế nào? | Quy trình revoke, destroy và decommission. |
+| Data | Which data requires encryption, signing, or verification? | Data inventory and data classification. |
+| Keys | Who creates, who uses, where stored, and who has access? | Key inventory, KMS policies, audit logs. |
+| Certificates | What are subject, issuer, SAN, purpose, and expiration? | Certificate inventory and trust bundles. |
+| Protocols | What are versions, cipher suites, and peer verification? | TLS configuration and test results. |
+| Libraries | Which versions, what sources, are security updates applied? | Dependency inventory and SBOM. |
+| Application secrets | How are secrets provisioned, distributed, rotated, and revoked? | Secret manager policies and rotation records. |
+| Copies | Are backups, archives, and exports protected at the same level? | Backup policies and restore tests. |
+| Lifecycle | When owners change or services retire, how are assets handled? | Revocation, destruction, and decommission workflows. |
 
-Không đưa giá trị khóa, token hoặc secret vào tài liệu kiểm kê. Chỉ lưu định danh tham chiếu, vị trí quản lý và metadata cần thiết.
+Never place raw keys, tokens, or secrets in inventory documents. Store only reference identifiers, management locations, and required metadata.
 
-## 3. Mô hình đe dọa và tác động
+## 3. Threat model and impact
 
-Khi đánh giá lỗi mật mã, hãy xem xét khả năng của đối thủ, vị trí dữ liệu, thời gian dữ liệu cần được giữ bí mật và hậu quả khi một khóa bị lộ.
+When assessing cryptographic flaws, consider adversary capabilities, data placement, required confidentiality duration, and consequences if a key is compromised.
 
-| Tình huống | Điểm yếu có thể bị khai thác | Tác động |
+| Scenario | Exploitable weakness | Impact |
 |---|---|---|
-| Nghe lén lưu lượng | HTTP không mã hóa hoặc TLS yếu. | Lộ thông tin đăng nhập, dữ liệu cá nhân hoặc token. |
-| Giả mạo máy chủ | Client không xác minh chứng thư hoặc hostname. | Người dùng gửi dữ liệu cho endpoint của kẻ tấn công. |
-| Sửa thông điệp | Dùng mã hóa không có xác thực hoặc bỏ qua kiểm tra MAC. | Thay đổi giao dịch hoặc lệnh điều khiển. |
-| Đoán khóa | Khóa ngắn, entropy thấp hoặc dùng chung. | Giải mã dữ liệu hoặc giả mạo chữ ký/MAC. |
-| Lặp nonce | Nonce trùng với cùng khóa trong chế độ yêu cầu nonce duy nhất. | Phá vỡ tính bí mật và toàn vẹn của AEAD. |
-| Dò mật khẩu ngoại tuyến | Lưu mật khẩu bằng hash nhanh hoặc không có salt riêng. | Chiếm tài khoản hàng loạt sau khi kho dữ liệu bị lộ. |
-| Lộ khóa gốc | Khóa mã hóa hoặc private key được lưu cạnh dữ liệu. | Giải mã diện rộng hoặc giả mạo danh tính. |
-| Hạ cấp giao thức | Cho phép phiên bản/cipher yếu hoặc fallback không an toàn. | Khai thác cấu hình cũ và giảm mức bảo vệ. |
-| Sai xác minh chữ ký | Không kiểm tra đầy đủ thuật toán, issuer, key ID hoặc ngữ cảnh. | Chấp nhận artifact, token hoặc message giả mạo. |
-| Khóa không được thu hồi | Credential bị lộ vẫn còn hiệu lực. | Đối thủ tiếp tục truy cập sau khi phát hiện sự cố. |
+| Traffic eavesdropping | Unencrypted HTTP or weak TLS. | Exposure of credentials, personal data, or tokens. |
+| Server spoofing | Client fails to verify certificates or hostnames. | Users send data to attacker endpoints. |
+| Message tampering | Unauthenticated encryption or skipped MAC checks. | Altered transactions or control commands. |
+| Key guessing | Short keys, low entropy, or shared keys. | Data decryption or forged signatures/MACs. |
+| Nonce reuse | Duplicate nonces under the same key in modes requiring uniqueness. | Breaks AEAD confidentiality and integrity. |
+| Offline password cracking | Passwords stored with fast hashes or without unique salts. | Mass account takeover after data store exposure. |
+| Root key exposure | Encryption or private keys stored alongside data. | Broad decryption or identity spoofing. |
+| Protocol downgrade | Weak versions/ciphers or insecure fallbacks allowed. | Exploiting legacy settings and lowering protection. |
+| Flawed signature validation | Failing to check algorithms, issuers, key IDs, or context. | Accepting forged artifacts, tokens, or messages. |
+| Unrevoked keys | Compromised credentials remain valid. | Adversary retains access after incident detection. |
 
-Phân biệt tác động trực tiếp và tác động lan truyền. Khóa của một dịch vụ có thể bảo vệ nhiều loại dữ liệu hoặc được dùng trong nhiều môi trường. Khi đó phạm vi sự cố lớn hơn tài nguyên ban đầu.
+Distinguish direct impact from cascading impact. A service's key may protect multiple data types or span multiple environments, making incident scope larger than the initial resource.
 
-Đánh giá cả dữ liệu đang lưu, dữ liệu đang truyền và dữ liệu đang được xử lý. Dữ liệu có thể giải mã trong bộ nhớ, xuất hiện trong log hoặc bị lộ qua crash dump dù ổ đĩa và đường truyền đều được mã hóa.
+Evaluate data at rest, data in transit, and data in use. Data can be decrypted in memory, appear in logs, or leak via crash dumps even when disks and transport are encrypted.
 
-## 4. Chọn đúng cơ chế mật mã
+## 4. Choosing the right cryptographic mechanism
 
-Cần xác định mục tiêu trước khi chọn thuật toán. Dùng cơ chế sai mục đích là nguồn lỗi phổ biến.
+Define the goal before picking algorithms. Using a mechanism for the wrong purpose is a common source of error.
 
-| Cơ chế | Dùng để | Không dùng thay cho |
+| Mechanism | Use for | Do not use instead of |
 |---|---|---|
-| Mã hóa đối xứng | Bảo vệ nội dung dữ liệu bằng khóa bí mật chung. | Chữ ký số hoặc phân quyền. |
-| Mã hóa bất đối xứng | Trao đổi khóa hoặc bảo vệ dữ liệu theo mô hình public/private key phù hợp. | Một giải pháp lưu trữ khóa riêng an toàn. |
-| Hash mật mã | Tạo dấu vết một chiều hoặc làm thành phần của giao thức. | Mã hóa hoặc lưu mật khẩu trực tiếp. |
-| MAC/HMAC | Xác minh tính toàn vẹn và nguồn gốc giữa các bên cùng giữ secret. | Chữ ký công khai có thể xác minh bởi bên thứ ba. |
-| Chữ ký số | Xác minh nguồn ký và tính toàn vẹn. | Mã hóa nội dung. |
-| KDF | Dẫn xuất khóa hoặc làm chậm việc đoán mật khẩu theo mục đích của KDF. | Một nguồn entropy mới. |
-| AEAD | Mã hóa đồng thời xác thực dữ liệu và metadata liên quan. | Kiểm tra quyền nghiệp vụ. |
-| CSPRNG | Sinh số ngẫu nhiên mật mã. | Bộ sinh giả ngẫu nhiên thông thường phục vụ mô phỏng. |
+| Symmetric encryption | Protecting data contents with a shared secret key. | Digital signatures or authorization. |
+| Asymmetric encryption | Key exchange or protecting data under suitable public/private key models. | A secure private-key storage solution. |
+| Cryptographic hash | Generating one-way digests or serving as a protocol building block. | Encryption or storing passwords directly. |
+| MAC/HMAC | Verifying integrity and origin among parties sharing a secret. | Publicly verifiable signatures checked by third parties. |
+| Digital signature | Verifying signing origin and integrity. | Encrypting content. |
+| KDF | Deriving keys or slowing password guessing per KDF purpose. | A fresh source of entropy. |
+| AEAD | Encrypting while authenticating data and associated metadata. | Business authorization checks. |
+| CSPRNG | Generating cryptographic random numbers. | Ordinary pseudo-random generators meant for simulation. |
 
-Ưu tiên thư viện và API mật mã đã được duy trì, có tài liệu rõ ràng và được tổ chức phê duyệt. Tránh tự thiết kế thuật toán, chế độ mã hóa hoặc giao thức riêng. Các wrapper nội bộ chỉ nên chuẩn hóa cách gọi thư viện đã được kiểm chứng, quản lý tham số và xử lý lỗi.
+Prefer maintained, well-documented, organizationally approved cryptographic libraries and APIs. Avoid inventing custom algorithms, modes, or protocols. Internal wrappers should only standardize calling vetted libraries, managing parameters, and handling errors.
 
-### 4.1. Mã hóa dữ liệu
+### 4.1. Data encryption
 
-Đối với mã hóa đối xứng, AES-GCM và ChaCha20-Poly1305 là các lựa chọn AEAD phổ biến khi được triển khai đúng. Chúng bảo vệ nội dung và phát hiện thay đổi. Cần tuân thủ yêu cầu nonce của chế độ đang dùng, quản lý khóa và xác minh tag trước khi sử dụng plaintext.
+For symmetric encryption, AES-GCM and ChaCha20-Poly1305 are common AEAD options when implemented correctly. They protect confidentiality and detect tampering. Adhere to nonce requirements for the chosen mode, manage keys, and verify the tag before using plaintext.
 
-AES-XTS thường được dùng cho mã hóa sector/thiết bị lưu trữ. Nó không cung cấp xác thực dữ liệu như AEAD và không phù hợp để thay thế mã hóa thông điệp ứng dụng.
+AES-XTS is typically used for sector/storage-device encryption. It does not provide message integrity like AEAD and is unsuitable as a replacement for application message encryption.
 
-Không tự động chọn CBC hoặc chế độ cũ chỉ vì thư viện còn hỗ trợ. Nếu hệ thống cũ buộc phải duy trì, cần đánh giá threat model, xác thực ciphertext theo thiết kế phù hợp, giới hạn khả năng tương thích và có kế hoạch di chuyển.
+Do not default to CBC or legacy modes simply because libraries still support them. If legacy systems must be retained, assess the threat model, authenticate ciphertexts appropriately by design, restrict compatibility scope, and maintain a migration plan.
 
-### 4.2. Hash và chữ ký
+### 4.2. Hashing and signatures
 
-SHA-256 hoặc SHA-384 có thể phù hợp cho nhiều mục đích hash mật mã hiện đại. Không dùng MD5 hoặc SHA-1 cho chữ ký mới hoặc mục tiêu chống giả mạo. Việc dùng hash đơn lẻ để kiểm tra mật khẩu là không phù hợp vì tốc độ cao giúp đối thủ thử rất nhiều phỏng đoán.
+SHA-256 or SHA-384 suit many modern cryptographic hashing needs. Never use MD5 or SHA-1 for new signatures or tamper-resistance goals. Using a standalone hash to verify passwords is unsuitable because high speed lets adversaries try huge numbers of guesses.
 
-Với chữ ký, dùng thuật toán và thư viện được hỗ trợ, kiểm tra đầy đủ thuật toán được phép, public key, key usage, ngữ cảnh ký và dữ liệu đã ký. Ví dụ các lựa chọn thường gặp gồm Ed25519, ECDSA với đường cong và tham số phù hợp, hoặc RSA-PSS với kích thước khóa hiện hành theo chính sách tổ chức.
+For signatures, use supported algorithms and libraries, verifying allowed algorithms, public keys, key usage, signing context, and signed data. Common choices include Ed25519, ECDSA with appropriate curves and parameters, or RSA-PSS with current key sizes per organizational policy.
 
-Không tự suy luận thuật toán từ dữ liệu không tin cậy rồi chấp nhận mọi lựa chọn. Chính sách phải quy định thuật toán cho phép và từ chối thuật toán không phù hợp.
+Never infer algorithms from untrusted data and accept any option. Policies must specify permitted algorithms and reject unsuitable ones.
 
-### 4.3. Khóa và kích thước khóa
+### 4.3. Keys and key sizes
 
-Kích thước khóa cần theo tiêu chuẩn hiện hành, yêu cầu pháp lý, nền tảng và thời gian bảo mật dữ liệu. Không tự chọn con số theo thói quen cũ hoặc sao chép từ ví dụ trên mạng. Với hệ thống dài hạn, cần xem xét cả thời gian lưu trữ, khả năng di chuyển và lộ trình thay thế thuật toán.
+Key sizes must follow current standards, regulatory requirements, platform support, and data protection lifetimes. Do not pick numbers from old habits or copy random online examples. For long-lived systems, consider retention durations, migration paths, and cryptographic agility.
 
-## 5. Sinh số ngẫu nhiên và entropy
+## 5. Random number generation and entropy
 
-Nhiều cơ chế mật mã phụ thuộc vào giá trị không thể đoán trước: khóa, nonce, salt, token reset, session identifier và challenge. Nếu dùng nguồn ngẫu nhiên yếu, thuật toán mạnh vẫn có thể thất bại.
+Many cryptographic mechanisms rely on unpredictable values: keys, nonces, salts, reset tokens, session identifiers, and challenges. With weak randomness, strong algorithms can still fail.
 
-Các lỗi thường gặp:
+Common flaws:
 
-- Dùng hàm random phục vụ mô phỏng hoặc giao diện thay cho CSPRNG.
-- Khởi tạo bộ sinh bằng timestamp, process ID hoặc giá trị dễ đoán.
-- Dùng lại seed giữa các instance hoặc container.
-- Tự viết bộ sinh pseudo-random.
-- Dùng nonce hoặc IV cố định khi chế độ mã hóa yêu cầu giá trị duy nhất hoặc khó đoán.
-- Sinh salt từ một giá trị chung hoặc dùng lại salt cho nhiều mật khẩu.
-- Tạo token bằng cách nối các giá trị có entropy thấp.
+- Using random functions meant for simulations or UI instead of CSPRNGs.
+- Seeding generators with timestamps, process IDs, or predictable values.
+- Reusing seeds across instances or containers.
+- Writing custom pseudo-random generators.
+- Using fixed nonces or IVs when encryption modes require unique or unpredictable values.
+- Generating salts from a shared constant or reusing salts across passwords.
+- Building tokens by concatenating low-entropy values.
 
-Hãy dùng CSPRNG của hệ điều hành hoặc API mật mã cấp cao của runtime. Không tự quản lý entropy pool nếu không có chuyên môn và lý do được phê duyệt.
+Use the operating system's CSPRNG or high-level cryptographic APIs of the runtime. Do not manage custom entropy pools without specialist expertise and approved justification.
 
-### 5.1. Nonce, IV và salt
+### 5.1. Nonces, IVs, and salts
 
-Các khái niệm này có vai trò khác nhau:
+These terms serve distinct roles:
 
-- **Nonce:** giá trị dùng một lần trong một giao thức hoặc lần mã hóa; yêu cầu cụ thể tùy chế độ.
-- **IV:** tham số khởi tạo của một chế độ mã hóa; yêu cầu về duy nhất hoặc ngẫu nhiên tùy thuật toán.
-- **Salt:** giá trị ngẫu nhiên công khai, riêng cho từng mật khẩu hoặc đầu vào KDF; giúp ngăn bảng tra cứu dùng chung.
+- **Nonce:** a value used once within a protocol or encryption operation; exact requirements depend on mode.
+- **IV:** initialization parameter of an encryption mode; uniqueness or randomness requirements depend on the algorithm.
+- **Salt:** a public random value unique to each password or KDF input; helps prevent shared lookup tables.
 
-Không dùng các từ này thay thế nhau. Không phải mọi IV đều phải bí mật và không phải mọi nonce đều phải ngẫu nhiên. Với AES-GCM, việc dùng lại nonce với cùng khóa có thể phá vỡ các bảo đảm bảo mật; thiết kế cấp phát nonce phải có tính duy nhất được chứng minh trong phạm vi khóa, kể cả khi nhiều tiến trình mã hóa song song.
+Do not use these terms interchangeably. Not every IV must be secret, and not every nonce must be random. With AES-GCM, reusing a nonce under the same key can break security guarantees; nonce issuance designs must prove uniqueness within the key's scope, even when multiple processes encrypt in parallel.
 
-Nếu hệ thống khởi động lại, scale ngang hoặc restore từ snapshot, cần đánh giá nguy cơ bộ đếm nonce bị quay về giá trị cũ. Không giả định rằng UUID hoặc timestamp tự động đáp ứng mọi yêu cầu của một chế độ mật mã.
+If systems restart, scale horizontally, or restore from snapshots, assess the risk of nonce counters reverting to prior values. Never assume UUIDs or timestamps automatically satisfy every requirement of a cryptographic mode.
 
-## 6. Mã hóa và xác thực dữ liệu bằng AEAD
+## 6. Encrypting and authenticating data with AEAD
 
-AEAD (Authenticated Encryption with Associated Data) mã hóa plaintext đồng thời tạo tag xác thực. Associated Data (AAD) là metadata không mã hóa nhưng được xác thực cùng ciphertext, chẳng hạn tenant ID, record type hoặc version.
+AEAD (Authenticated Encryption with Associated Data) encrypts plaintext while producing an authentication tag. Associated Data (AAD) is unencrypted metadata authenticated alongside the ciphertext, such as tenant ID, record type, or version.
 
-Luồng xử lý khái quát:
+General processing flow:
 
 ~~~mermaid
 flowchart TD
@@ -179,51 +179,51 @@ flowchart TD
     V -->|No| X[Reject and record safe error]
 ~~~
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Nonce đáp ứng yêu cầu của thuật toán và không bị lặp trong phạm vi khóa.
-- Key được quản lý theo mục đích, môi trường và phạm vi dữ liệu.
-- AAD được tái tạo từ metadata đáng tin cậy và xác minh đúng.
-- Không sử dụng plaintext nếu tag không hợp lệ.
-- Không trả lỗi chi tiết làm lộ thông tin nội bộ hoặc tạo oracle giải mã.
-- Không ghi plaintext, khóa hoặc toàn bộ ciphertext nhạy cảm vào log nếu không có mục đích được duyệt.
-- Có version hoặc key identifier để hỗ trợ giải mã trong thời gian chuyển đổi khóa.
+- Nonces meet algorithm requirements and never repeat within a key's scope.
+- Keys are managed by purpose, environment, and data scope.
+- AAD is reconstructed from trusted metadata and verified properly.
+- Never use plaintext if the tag is invalid.
+- Never return detailed errors that leak internal details or create decryption oracles.
+- Never log plaintext, keys, or entire sensitive ciphertexts without approved purpose.
+- Include key version or identifier to support decryption during key transitions.
 
-Không tự bỏ qua tag khi giải mã thất bại. Không thử lần lượt nhiều khóa hoặc thuật toán theo cách khiến attacker suy luận được khóa đúng từ phản hồi khác nhau mà không có thiết kế kiểm soát.
+Never skip tag verification when decryption fails. Do not sequentially try multiple keys or algorithms in ways that let attackers infer the right key from differing responses without controlled design.
 
-## 7. Quản lý khóa mật mã
+## 7. Cryptographic key management
 
-Khóa là tài sản có giá trị cao. Bảo vệ dữ liệu bằng mã hóa nhưng quản lý khóa yếu có thể khiến toàn bộ cơ chế trở nên vô nghĩa.
+Keys are high-value assets. Encrypting data with weak key management can render the entire protection meaningless.
 
-Vòng đời khóa gồm:
+The key lifecycle includes:
 
-1. Xác định mục đích và chủ sở hữu.
-2. Tạo khóa bằng nguồn mật mã phù hợp.
-3. Phân phối khóa qua kênh được bảo vệ.
-4. Lưu khóa trong KMS, HSM hoặc secret manager phù hợp.
-5. Cấp quyền sử dụng theo vai trò và mục đích.
-6. Theo dõi việc sử dụng, thay đổi và truy cập.
-7. Xoay vòng theo cryptoperiod hoặc khi có sự kiện.
-8. Thu hồi khi hết hạn, bị lộ hoặc không còn cần thiết.
-9. Hủy khóa an toàn khi hết vòng đời và đã xử lý yêu cầu lưu giữ dữ liệu.
+1. Defining purpose and owner.
+2. Generating keys using an appropriate cryptographic source.
+3. Distributing keys over protected channels.
+4. Storing keys in appropriate KMS, HSM, or secret managers.
+5. Granting usage permissions by role and purpose.
+6. Monitoring usage, changes, and access.
+7. Rotating per cryptoperiod or event triggers.
+8. Revoking when expired, compromised, or no longer needed.
+9. Securely destroying keys at end of life after handling data retention requirements.
 
-### 7.1. Phân loại khóa
+### 7.1. Key classification
 
-| Loại khóa | Mục đích | Kiểm soát quan trọng |
+| Key type | Purpose | Critical controls |
 |---|---|---|
-| Data Encryption Key (DEK) | Mã hóa một nhóm dữ liệu hoặc đối tượng. | Phạm vi hẹp, rotation và versioning. |
-| Key Encryption Key (KEK) | Mã hóa DEK trong mô hình envelope encryption. | Lưu trong KMS/HSM, hạn chế quyền unwrap. |
-| Private signing key | Ký artifact, token hoặc thông điệp. | Kiểm soát quyền ký và audit từng lần dùng. |
-| TLS private key | Xác thực endpoint hoặc workload. | Certificate lifecycle và bảo vệ private key. |
-| HMAC key | Xác thực message hoặc request giữa các bên. | Tách theo đối tác, endpoint và môi trường. |
-| Password pepper | Bí mật bổ sung cho quy trình bảo vệ mật khẩu nếu được thiết kế. | Lưu tách khỏi kho mật khẩu và có kế hoạch thay thế. |
-| Recovery key | Khôi phục dữ liệu hoặc hệ thống. | Quy trình hai người, kiểm soát ngoại tuyến và audit. |
+| Data Encryption Key (DEK) | Encrypts a dataset or object. | Narrow scope, rotation, and versioning. |
+| Key Encryption Key (KEK) | Encrypts DEKs in envelope encryption. | Stored in KMS/HSM, restricted unwrap permissions. |
+| Private signing key | Signs artifacts, tokens, or messages. | Controlled signing rights and per-use auditing. |
+| TLS private key | Authenticates endpoints or workloads. | Certificate lifecycle and private key protection. |
+| HMAC key | Authenticates messages or requests between parties. | Separated by partner, endpoint, and environment. |
+| Password pepper | Optional secret in password protection workflows if designed. | Stored separately from password store with replacement plan. |
+| Recovery key | Recovers data or systems. | Two-person workflows, offline controls, and auditing. |
 
-Không dùng một khóa cho nhiều mục đích độc lập. Phân tách khóa ký, khóa mã hóa, khóa TLS và khóa HMAC để giảm phạm vi ảnh hưởng khi một khóa bị lộ.
+Never use one key across multiple independent purposes. Separate signing keys, encryption keys, TLS keys, and HMAC keys to limit blast radius if one key is exposed.
 
 ### 7.2. Envelope encryption
 
-Envelope encryption dùng DEK để mã hóa dữ liệu, sau đó dùng KEK trong KMS/HSM để bảo vệ DEK. Ứng dụng lưu ciphertext và DEK đã được bọc, còn quyền truy cập KEK được kiểm soát riêng.
+Envelope encryption uses a DEK to encrypt data, then uses a KEK inside KMS/HSM to protect the DEK. Applications store ciphertext alongside the wrapped DEK, while access to the KEK is governed separately.
 
 ~~~mermaid
 flowchart TD
@@ -245,89 +245,89 @@ flowchart TD
     DEC --> P[Plaintext for authorized use]
 ~~~
 
-Mô hình này giúp thay KEK hoặc giới hạn quyền giải mã mà không cần mã hóa lại toàn bộ dữ liệu trong mọi trường hợp. Tuy nhiên, cần bảo vệ quyền gọi KMS, kiểm soát metadata, giới hạn số lần unwrap và bảo đảm DEK không bị lưu vào log hoặc file tạm.
+This model lets you rotate KEKs or restrict decryption access without re-encrypting all data in every case. However, protect KMS call permissions, validate metadata, bound unwrap rates, and ensure DEKs are never written to logs or temporary files.
 
-### 7.3. Quyền truy cập khóa
+### 7.3. Key access permissions
 
-Áp dụng least privilege cho các thao tác create, encrypt, decrypt, wrap, unwrap, sign, verify, rotate, disable và delete. Không cấp quyền quản trị khóa cho ứng dụng chỉ cần giải mã một nhóm bản ghi.
+Apply least privilege across create, encrypt, decrypt, wrap, unwrap, sign, verify, rotate, disable, and delete operations. Never grant key management rights to an application that only needs to decrypt a subset of records.
 
-Tách vai trò người vận hành, người phê duyệt và workload sử dụng khóa. Với thao tác có tác động lớn, cân nhắc approval nhiều bên, thời hạn quyền ngắn và quy trình khôi phục độc lập.
+Separate roles for operators, approvers, and key-using workloads. For high-impact operations, consider multi-party approvals, short-lived grants, and independent recovery workflows.
 
-### 7.4. Xoay vòng và cryptoperiod
+### 7.4. Rotation and cryptoperiod
 
-Cryptoperiod là khoảng thời gian khóa được phép sử dụng theo chính sách. Thời hạn phụ thuộc loại khóa, thuật toán, khối lượng dữ liệu, mức nhạy cảm, khả năng phát hiện lộ khóa và yêu cầu tổ chức.
+A cryptoperiod is the policy-defined duration a key is authorized for use. Duration depends on key type, algorithm, data volume, sensitivity, compromise detection capability, and organizational mandates.
 
-Kế hoạch rotation cần xác định:
+Rotation plans must specify:
 
-- Thời điểm cấp khóa mới.
-- Giai đoạn hai phiên bản cùng tồn tại.
-- Cách ghi key ID/version vào metadata.
-- Thời điểm dừng mã hóa bằng khóa cũ.
-- Cách giải mã dữ liệu cũ và re-encrypt nếu cần.
-- Cách thu hồi khóa cũ.
-- Cách kiểm chứng bản sao, cache và hệ thống downstream đã cập nhật.
+- When new keys are provisioned.
+- The overlap window where two versions coexist.
+- How key IDs/versions are recorded in metadata.
+- When encryption with old keys stops.
+- How old data is decrypted and re-encrypted if needed.
+- How old keys are retired/revoked.
+- How backups, caches, and downstream systems are verified updated.
 
-Rotation định kỳ không tự khắc phục khóa đã bị lộ. Khi có dấu hiệu compromise, cần quy trình incident response và revoke khẩn cấp.
+Scheduled rotation does not remediate an already-compromised key. When compromise is suspected, follow incident response and emergency revocation procedures.
 
-## 8. PKI, chứng thư và xác minh danh tính
+## 8. PKI, certificates, and identity verification
 
-Public Key Infrastructure (PKI) hỗ trợ cấp, phân phối, xác minh và thu hồi chứng thư số. Chứng thư liên kết public key với danh tính và thông tin sử dụng theo chính sách của issuer.
+Public Key Infrastructure (PKI) supports issuing, distributing, verifying, and revoking digital certificates. Certificates bind public keys to identities and usage constraints per issuer policy.
 
-Các thành phần thường gặp:
+Common components include:
 
-- Root CA và intermediate CA.
-- Registration Authority hoặc quy trình xác minh danh tính.
-- Certificate issuance và renewal.
-- Certificate repository hoặc trust bundle.
-- CRL, OCSP hoặc cơ chế thu hồi tương đương.
-- Hệ thống tự động phân phối và xoay vòng chứng thư.
-- Quy trình xử lý khi CA hoặc private key bị xâm phạm.
+- Root CAs and intermediate CAs.
+- Registration Authorities or identity-proofing workflows.
+- Certificate issuance and renewal.
+- Certificate repositories or trust bundles.
+- CRL, OCSP, or equivalent revocation mechanisms.
+- Automated certificate distribution and rotation systems.
+- Procedures for CA or private-key compromise.
 
-Khi xác minh chứng thư, cần kiểm tra chuỗi tin cậy, thời hạn, SAN/hostname hoặc URI identity, key usage, extended key usage, mục đích sử dụng, trạng thái thu hồi theo chính sách và trust domain. Không chỉ kiểm tra rằng chứng thư có chữ ký hợp lệ.
+When validating certificates, verify trust chain, validity period, SAN/hostname or URI identity, key usage, extended key usage, intended purpose, revocation status per policy, and trust domain. Never verify merely that a certificate bears a valid signature.
 
-### 8.1. Lỗi xác minh chứng thư thường gặp
+### 8.1. Common certificate verification flaws
 
-- Tắt kiểm tra certificate validation để tránh lỗi môi trường.
-- Chấp nhận mọi chứng thư tự ký mà không có pinning hoặc trust policy được thiết kế.
-- Bỏ qua hostname/SAN mismatch.
-- Tin vào Common Name cũ khi chính sách yêu cầu SAN.
-- Không kiểm tra chain hoặc cho phép CA không liên quan.
-- Không cập nhật trust bundle khi CA thay đổi.
-- Dùng cùng private key cho nhiều máy chủ hoặc nhiều môi trường.
-- Không thu hồi chứng thư sau khi workload bị xóa.
-- Đặt certificate hết hạn nhưng ứng dụng vẫn bỏ qua lỗi.
+- Disabling certificate validation to bypass environment errors.
+- Accepting arbitrary self-signed certificates without designed pinning or trust policies.
+- Ignoring hostname/SAN mismatches.
+- Trusting legacy Common Names when policy requires SAN.
+- Skipping chain validation or trusting unrelated CAs.
+- Failing to update trust bundles when CAs change.
+- Sharing one private key across multiple hosts or environments.
+- Failing to revoke certificates after workloads are decommissioned.
+- Letting applications ignore expired-certificate errors.
 
-Client cần xác minh server; server cần xác minh client khi yêu cầu mTLS. Mỗi phía phải kiểm tra danh tính đúng với dịch vụ dự kiến và áp dụng authorization sau xác thực.
+Clients must verify servers; servers must verify clients when mTLS is required. Each side must check identity against the intended service and enforce authorization after authentication.
 
-## 9. Bảo vệ dữ liệu khi truyền bằng TLS
+## 9. Protecting data in transit with TLS
 
-TLS tạo kênh bảo mật giữa hai đầu kết nối. Cấu hình an toàn cần xác định phiên bản giao thức, cipher suite, certificate validation, hostname verification, key exchange và xử lý session.
+TLS establishes a secure channel between connection endpoints. Secure configuration defines protocol versions, cipher suites, certificate validation, hostname verification, key exchange, and session handling.
 
-Khuyến nghị vận hành:
+Operational recommendations:
 
-- Ưu tiên TLS 1.3; dùng TLS 1.2 khi còn cần tương thích và cấu hình cipher suite an toàn.
-- Vô hiệu hóa SSL và các phiên bản TLS lỗi thời theo chính sách.
-- Loại bỏ cipher suite yếu, thuật toán lỗi thời và chế độ không cung cấp xác thực phù hợp.
-- Bật xác minh certificate chain và hostname ở client.
-- Dùng certificate có SAN phù hợp, quản lý expiry và rotation.
-- Không cho phép downgrade tùy tiện khi handshake thất bại.
-- Bảo vệ private key ở máy chủ, proxy, load balancer và service mesh.
-- Kiểm tra các hop sau điểm TLS termination.
-- Dùng HSTS cho website HTTPS khi phù hợp.
-- Kiểm soát redirect, cookie, token và header nhạy cảm.
-- Theo dõi handshake failure, certificate sắp hết hạn và phiên bản TLS không mong đợi.
+- Prefer TLS 1.3; use TLS 1.2 where compatibility remains required, configured with secure cipher suites.
+- Disable SSL and obsolete TLS versions per policy.
+- Remove weak cipher suites, outdated algorithms, and modes lacking proper authentication.
+- Enable certificate chain and hostname validation on clients.
+- Use certificates with accurate SANs; manage expirations and rotation.
+- Never allow arbitrary downgrades when handshakes fail.
+- Protect private keys on servers, proxies, load balancers, and service meshes.
+- Inspect hops behind TLS termination points.
+- Enable HSTS for HTTPS websites where appropriate.
+- Control redirects, cookies, tokens, and sensitive headers.
+- Monitor handshake failures, expiring certificates, and unexpected TLS versions.
 
-TLS kết thúc tại reverse proxy không có nghĩa dữ liệu được mã hóa xuyên suốt đến backend. Nếu backend nằm qua một ranh giới mạng hoặc trust domain khác, cần xác định yêu cầu bảo vệ cho đoạn tiếp theo, chẳng hạn TLS hoặc mTLS nội bộ.
+TLS terminating at a reverse proxy does not mean data stays encrypted all the way to backends. If backends sit across another network boundary or trust domain, define protection requirements for subsequent hops, such as internal TLS or mTLS.
 
-### 9.1. Downgrade và cấu hình fallback
+### 9.1. Downgrades and fallback configurations
 
-Một số hệ thống cố gắng tự động chuyển sang giao thức hoặc cipher yếu hơn khi kết nối thất bại. Fallback có thể mở ra đường tấn công nếu đối thủ có thể can thiệp handshake hoặc ép client dùng chế độ cũ.
+Some systems attempt to fall back automatically to weaker protocols or ciphers when connections fail. Fallbacks can open attack paths if adversaries interfere with handshakes or force legacy modes.
 
-Cần cấu hình một tập giao thức được phép, loại bỏ lựa chọn lỗi thời, kiểm thử tương thích và có thời hạn kết thúc cho ngoại lệ. Không dùng tùy chọn "accept all" hoặc "insecure" trong production để giải quyết sự cố certificate.
+Configure an explicit set of permitted protocols, remove obsolete choices, test compatibility, and set expiration dates on exceptions. Never use "accept all" or "insecure" flags in production to work around certificate errors.
 
-### 9.2. TLS termination và ranh giới tin cậy
+### 9.2. TLS termination and trust boundaries
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
 ~~~mermaid
 flowchart LR
@@ -341,164 +341,164 @@ flowchart LR
     K -.-> D
 ~~~
 
-Mỗi đoạn có endpoint, certificate, trust anchor và owner riêng. Kiểm tra cả kết nối phụ trợ, health check, metrics và cổng quản trị. Một endpoint phụ không được bảo vệ có thể bỏ qua lớp TLS của đường chính.
+Each segment has its own endpoints, certificates, trust anchors, and owners. Inspect auxiliary connections, health checks, metrics, and administrative ports too. One unprotected secondary endpoint can bypass TLS on the primary path.
 
-## 10. Bảo vệ mật khẩu và thông tin xác thực
+## 10. Protecting passwords and authentication credentials
 
-Mật khẩu người dùng không nên được lưu bằng mã hóa có thể giải mã hoặc hash nhanh thông thường. Hệ thống xác thực nên lưu password verifier bằng thuật toán chuyên dụng để làm chậm việc đoán mật khẩu, có salt riêng và tham số chi phí phù hợp.
+User passwords must not be stored using decryptable encryption or general-purpose fast hashes. Authentication systems should store password verifiers produced by dedicated algorithms designed to slow guessing, with unique salts and appropriate cost parameters.
 
-Các lựa chọn thường dùng gồm Argon2id, scrypt, bcrypt hoặc PBKDF2 theo yêu cầu nền tảng và tiêu chuẩn tuân thủ. Cần theo dõi khuyến nghị hiện hành của thư viện và tổ chức. Không tự đặt tham số quá thấp chỉ để tăng tốc đăng nhập.
+Common options include Argon2id, scrypt, bcrypt, or PBKDF2 depending on platform and compliance standards. Follow current library and organizational guidance. Never lower cost parameters just to speed up logins.
 
-### 10.1. Salt, pepper và tham số chi phí
+### 10.1. Salts, peppers, and cost parameters
 
-- Salt phải được tạo ngẫu nhiên, riêng cho mỗi mật khẩu và lưu cùng password verifier.
-- Pepper là bí mật bổ sung tùy kiến trúc, phải được lưu tách khỏi cơ sở dữ liệu mật khẩu.
-- Tham số chi phí cần đủ cao để tăng chi phí đoán ngoại tuyến nhưng không làm hệ thống dễ bị DoS.
-- Khi người dùng đăng nhập thành công, có thể nâng cấp verifier sang tham số mạnh hơn.
-- Không ghi mật khẩu, password verifier đầy đủ hoặc pepper vào log.
+- Salts must be randomly generated, unique per password, and stored alongside the password verifier.
+- Peppers are optional architectural secrets and must be stored separately from the password database.
+- Cost parameters must be high enough to raise offline guessing costs without making the system vulnerable to DoS.
+- Upon successful login, verifiers may be upgraded to stronger parameters.
+- Never log passwords, full password verifiers, or peppers.
 
-SHA-256 đơn lẻ không phải password hashing scheme. Hash nhanh cho phép attacker thử số lượng lớn mật khẩu khi có bản sao database.
+Standalone SHA-256 is not a password hashing scheme. Fast hashes allow attackers to test massive numbers of passwords if a database copy leaks.
 
-### 10.2. Token, session và API key
+### 10.2. Tokens, sessions, and API keys
 
-Token thường là bearer credential: bất kỳ ai sở hữu token có thể sử dụng nó trong phạm vi được cấp. Vì vậy:
+Tokens are typically bearer credentials: anyone holding a token can use it within its granted scope. Therefore:
 
-- Dùng token có thời hạn ngắn phù hợp với mục đích.
-- Giới hạn audience, scope, tenant và loại thao tác.
-- Bảo vệ refresh token và có cơ chế revoke.
-- Không đặt token trong URL hoặc log.
-- Không chia sẻ API key giữa nhiều ứng dụng hoặc môi trường.
-- Cấp key riêng cho từng đối tác, endpoint hoặc workload.
-- Xác minh chữ ký, issuer, audience, expiry và token type.
-- Không tin claim chỉ vì token có định dạng JWT; phải xác minh chữ ký và chính sách.
-- Có quy trình phát hiện và thay thế token bị lộ.
+- Issue short-lived tokens suited to purpose.
+- Restrict audience, scope, tenant, and operation types.
+- Protect refresh tokens and provide revocation mechanisms.
+- Never place tokens in URLs or logs.
+- Never share API keys across applications or environments.
+- Issue separate keys per partner, endpoint, or workload.
+- Verify signature, issuer, audience, expiration, and token type.
+- Never trust claims merely because a token is formatted as a JWT; verify signatures and policies.
+- Maintain processes to detect and replace leaked tokens.
 
-## 11. Chữ ký số, MAC và xác thực thông điệp
+## 11. Digital signatures, MACs, and message authentication
 
-Chữ ký số dùng private key để ký và public key để xác minh. MAC dùng secret chung để xác thực thông điệp giữa các bên cùng nắm khóa. HMAC là một cấu trúc MAC phổ biến dựa trên hash mật mã.
+Digital signatures use private keys to sign and public keys to verify. MACs use shared secrets to authenticate messages among parties holding the key. HMAC is a common MAC construction built on cryptographic hashes.
 
-Khi thiết kế xác thực thông điệp, cần quy định rõ:
+When designing message authentication, explicitly specify:
 
-- Byte sequence nào được ký; cách chuẩn hóa dữ liệu.
-- Thuật toán và key identifier nào được chấp nhận.
-- Ngữ cảnh, mục đích và đối tượng nhận của chữ ký.
-- Cách xác minh thời hạn, nonce hoặc sequence để chống replay.
-- Cách quản lý và thu hồi khóa.
-- Cách xử lý signature invalid và thông báo lỗi.
-- Cách bảo toàn provenance qua proxy, queue hoặc broker.
+- Which byte sequence is signed and how data is canonicalized.
+- Which algorithms and key identifiers are accepted.
+- Signing context, purpose, and intended recipient.
+- How expiration, nonces, or sequences are verified against replay.
+- How keys are managed and revoked.
+- How invalid signatures and error messages are handled.
+- How provenance is preserved across proxies, queues, or brokers.
 
-Không ký một phần dữ liệu nhưng lại dùng các trường không được ký để quyết định quyền. Với JSON hoặc dữ liệu có nhiều biểu diễn tương đương, cần canonicalization hoặc một định dạng ký đã được chuẩn hóa để tránh khác biệt giữa bên ký và bên xác minh.
+Never sign part of the data while letting unsigned fields drive authorization decisions. For JSON or formats with multiple equivalent encodings, enforce canonicalization or standardized signed envelopes to prevent discrepancies between signer and verifier.
 
-### 11.1. Xác minh chữ ký
+### 11.1. Signature verification
 
-Bên nhận cần từ chối khi chữ ký sai, khóa không đáng tin, thuật toán ngoài allowlist, key usage không phù hợp hoặc nội dung đã thay đổi. Không tự động thử thuật toán khác sau khi chữ ký thất bại.
+Recipients must reject messages when signatures fail, keys are untrusted, algorithms fall outside the allowlist, key usage mismatches, or content has changed. Never automatically retry another algorithm after signature verification fails.
 
-Chữ ký hợp lệ chỉ chứng minh dữ liệu được ký bằng khóa tương ứng và không bị thay đổi theo phép kiểm tra. Ứng dụng vẫn phải xác minh quyền của signer, trạng thái nghiệp vụ, thời hạn, audience và nguồn cấp khóa.
+A valid signature only proves data was signed by the corresponding key and unmodified under the check. Applications must still verify signer permissions, business state, expiration, audience, and key origin.
 
-### 11.2. Ký artifact và chuỗi cung ứng
+### 11.2. Artifact and supply chain signing
 
-Đối với package, container image, firmware và bản phát hành, chữ ký cần gắn với danh tính signer, quy trình build, nguồn artifact và metadata provenance. Bảo vệ private signing key trong HSM hoặc dịch vụ ký có kiểm soát; giới hạn ai có thể yêu cầu ký và audit mọi lần ký.
+For packages, container images, firmware, and releases, signatures must bind to signer identity, build process, artifact source, and provenance metadata. Protect private signing keys in HSMs or controlled signing services; restrict who can request signatures and audit every signing operation.
 
-Không chấp nhận artifact chỉ vì có file chữ ký. Cần xác minh chữ ký, trust root, signer identity, policy phát hành và artifact digest đúng với nội dung được triển khai.
+Never accept an artifact merely because a signature file exists. Verify the signature, trust root, signer identity, release policy, and that the artifact digest matches deployed contents.
 
-## 12. Mã hóa dữ liệu lưu trữ và bản sao
+## 12. Encrypting data at rest and backups
 
-Mã hóa at rest bảo vệ dữ liệu khi thiết bị, volume hoặc bản sao bị truy cập ngoài dự kiến. Phải xác định rõ lớp nào mã hóa và ai có quyền giải mã.
+Encryption at rest protects data if devices, volumes, or copies are accessed unexpectedly. Clarify which layer performs encryption and who holds decryption permissions.
 
-Các lớp cần xem xét:
+Layers to evaluate:
 
-- Database tablespace, volume hoặc field-level encryption.
-- Object storage, file share và file export.
-- Cache, search index, temporary file và spool directory.
-- Backup, snapshot, replica, archive và disaster recovery copy.
-- Laptop, thiết bị di động, removable media và thiết bị edge.
-- Log, trace, analytics warehouse và data lake.
+- Database tablespaces, volumes, or field-level encryption.
+- Object storage, file shares, and file exports.
+- Caches, search indexes, temporary files, and spool directories.
+- Backups, snapshots, replicas, archives, and disaster recovery copies.
+- Laptops, mobile devices, removable media, and edge devices.
+- Logs, traces, analytics warehouses, and data lakes.
 
-Mã hóa volume không nhất thiết bảo vệ dữ liệu khỏi ứng dụng có quyền đọc volume. Field-level encryption có thể giảm khả năng đọc dữ liệu ở một số tầng nhưng làm tăng độ phức tạp tìm kiếm, rotation và xử lý khóa. Chọn lớp mã hóa theo threat model và yêu cầu truy cập.
+Volume encryption does not necessarily protect data from applications permitted to read the volume. Field-level encryption reduces exposure across tiers but increases complexity for searching, rotation, and key handling. Pick encryption layers based on threat model and access requirements.
 
-### 12.1. Bản sao lưu
+### 12.1. Backups
 
-Bản sao lưu phải được bảo vệ bằng khóa và quyền truy cập phù hợp. Cần tách quyền quản trị backup khỏi quyền quản trị dữ liệu production, kiểm soát việc restore và kiểm tra khóa có thể sử dụng khi phục hồi.
+Backups must be protected with appropriate keys and access controls. Separate backup administration permissions from production data administration, control restores, and verify keys remain usable during recovery.
 
-Nếu backup được mã hóa bằng một khóa duy nhất không có bản sao phục hồi an toàn, mất khóa có thể khiến dữ liệu không thể khôi phục. Ngược lại, nếu khóa backup được lưu chung với backup và cùng quyền truy cập, attacker có thể lấy cả hai.
+If backups are encrypted with one key lacking a secure recovery copy, losing the key renders data unrecoverable. Conversely, if backup keys sit alongside backups under shared permissions, attackers can steal both.
 
-### 12.2. Xóa dữ liệu và crypto-erasure
+### 12.2. Data deletion and crypto-erasure
 
-Crypto-erasure là phương pháp làm dữ liệu mã hóa không thể giải mã bằng cách hủy hoặc thu hồi an toàn khóa cần thiết. Phương pháp này chỉ đáng tin khi mọi bản sao khóa, DEK đã bọc, replica, cache và bản export được xử lý đúng. Xóa một alias trong KMS không chứng minh tất cả bản sao khóa đã biến mất.
+Crypto-erasure renders encrypted data unreadable by securely destroying or revoking required keys. This method is reliable only when every key copy, wrapped DEK, replica, cache, and export is handled properly. Deleting one alias in KMS does not prove all key copies are gone.
 
-Cần xác định thời gian lưu giữ, yêu cầu legal hold, bản sao lưu, bản sao downstream và bằng chứng hủy theo chính sách.
+Define retention windows, legal hold rules, backups, downstream copies, and destruction evidence per policy.
 
-## 13. Quản lý secret trong ứng dụng và pipeline
+## 13. Secret management in applications and pipelines
 
-Secret gồm mật khẩu dịch vụ, API key, token, private key, database credential và bootstrap credential. Secret có thể bị lộ trong source code, image, CI logs, command history, biến môi trường, file cấu hình hoặc crash dump.
+Secrets include service passwords, API keys, tokens, private keys, database credentials, and bootstrap credentials. Secrets can leak in source code, images, CI logs, command histories, environment variables, configuration files, or crash dumps.
 
-Kiểm soát cần áp dụng:
+Controls to enforce:
 
-- Lưu secret trong secret manager hoặc KMS được phê duyệt.
-- Không commit secret vào repository; dùng secret scanning và pre-commit/CI checks.
-- Không nhúng secret trong container image hoặc package.
-- Cấp secret lúc runtime theo workload identity và quyền tối thiểu.
-- Tách secret theo môi trường và dịch vụ.
-- Giới hạn ai có thể đọc, cập nhật hoặc export secret.
-- Dùng secret ngắn hạn hoặc tự động xoay vòng khi có thể.
-- Che secret trong log, error message và trace.
-- Có quy trình revoke và thay thế khi phát hiện lộ.
-- Kiểm tra secret còn tồn tại trong lịch sử repository, artifact và bản sao.
+- Store secrets in an approved secret manager or KMS.
+- Never commit secrets to repositories; run secret scanning and pre-commit/CI checks.
+- Never bake secrets into container images or packages.
+- Inject secrets at runtime using workload identities and least privilege.
+- Isolate secrets by environment and service.
+- Restrict who can read, update, or export secrets.
+- Use short-lived or automatically rotated secrets where possible.
+- Mask secrets in logs, error messages, and traces.
+- Maintain revoke-and-replace workflows when leaks occur.
+- Check for lingering secrets in repository history, artifacts, and backups.
 
-Xóa một dòng secret khỏi commit mới không loại bỏ secret khỏi lịch sử Git hoặc artifact đã phát hành. Khi secret đã bị lộ, cần coi nó là compromised và thay thế theo quy trình; việc rewrite history chỉ là bước vệ sinh bổ sung.
+Deleting a secret line in a new commit does not remove the secret from Git history or released artifacts. Once exposed, treat the secret as compromised and replace it per process; rewriting history is only supplemental hygiene.
 
-## 14. Sai lầm triển khai mật mã
+## 14. Cryptographic implementation pitfalls
 
-Một số lỗi phổ biến xuất phát từ việc gọi API sai, xử lý lỗi không đúng hoặc bỏ qua các thuộc tính mà thư viện yêu cầu.
+Many common bugs stem from misusing APIs, mishandling errors, or violating invariants required by libraries.
 
-### 14.1. Dùng thuật toán tự chế
+### 14.1. Homegrown algorithms
 
-Tự tạo cipher, tự trộn hash và encryption hoặc thiết kế giao thức riêng có thể tạo ra lỗ hổng khó nhận ra. Dùng thư viện mật mã đã được duy trì và API cấp cao. Nếu cần wrapper, chỉ chuẩn hóa cách sử dụng chứ không thay đổi thuật toán.
+Rolling custom ciphers, mixing hashes and encryption ad hoc, or inventing proprietary protocols can introduce subtle flaws. Use maintained cryptographic libraries and high-level APIs. Wrappers, if needed, should standardize usage without altering underlying algorithms.
 
-### 14.2. Dùng chế độ mã hóa không xác thực
+### 14.2. Unauthenticated encryption modes
 
-Mã hóa chỉ bảo vệ nội dung khỏi đọc lén. Nếu không có cơ chế toàn vẹn, attacker có thể sửa ciphertext và tạo tác động lên dữ liệu giải mã. Ưu tiên AEAD hoặc một cấu trúc đã được thiết kế và kiểm chứng.
+Encryption alone only hides content from passive reading. Without integrity checks, attackers can alter ciphertexts and manipulate decrypted data. Prefer AEAD or a vetted authenticated construction.
 
-### 14.3. Dùng lại nonce hoặc IV
+### 14.3. Reusing nonces or IVs
 
-Dùng lại nonce trong chế độ yêu cầu tính duy nhất có thể làm lộ thông tin hoặc cho phép giả mạo. Thiết kế cơ chế cấp nonce có kiểm soát trên toàn bộ instance sử dụng cùng khóa. Theo dõi rotation và trạng thái bộ đếm sau restart/restore.
+Reusing nonces in modes requiring uniqueness can leak plaintext or allow forgeries. Design controlled nonce issuance across all instances sharing a key. Account for rotation and counter state across restarts/restores.
 
-### 14.4. Không kiểm tra kết quả xác minh
+### 14.4. Ignoring verification outcomes
 
-Không được tiếp tục xử lý khi tag, MAC, chữ ký hoặc certificate validation thất bại. Kiểm tra kết quả ở mọi nhánh và tránh fallback sang chế độ không xác thực.
+Never proceed when tag, MAC, signature, or certificate validation fails. Check outcomes across all branches and avoid falling back to unauthenticated modes.
 
-### 14.5. So sánh thời gian không an toàn
+### 14.5. Non-constant-time comparisons
 
-Khi so sánh MAC hoặc token secret, dùng hàm constant-time được thư viện cung cấp nếu phù hợp. So sánh thông thường có thể làm lộ thông tin qua thời gian phản hồi trong một số bối cảnh.
+When comparing MACs or secret tokens, use constant-time comparison functions provided by libraries where appropriate. Standard equality checks can leak timing side-channel details in certain contexts.
 
-### 14.6. Lộ thông tin qua lỗi và side channel
+### 14.6. Error leakage and side channels
 
-Thông báo lỗi khác nhau cho padding, tag, key ID hoặc trạng thái giải mã có thể tạo oracle. Cần thống nhất phản hồi bên ngoài, giới hạn tốc độ và giữ chi tiết chẩn đoán trong log được bảo vệ. Xem xét side channel về thời gian, cache, điện năng hoặc truy cập bộ nhớ khi hệ thống xử lý khóa và dữ liệu có giá trị cao.
+Distinct error messages for padding, tags, key IDs, or decryption states can create oracles. Standardize external responses, enforce rate limits, and keep diagnostic details in protected logs. Evaluate timing, cache, power, or memory access side channels when processing high-value keys and data.
 
-### 14.7. Không bảo vệ plaintext sau giải mã
+### 14.7. Failing to protect plaintext after decryption
 
-Sau khi giải mã, dữ liệu có thể xuất hiện trong bộ nhớ, file tạm, log hoặc telemetry. Giảm thời gian tồn tại của plaintext, giới hạn quyền truy cập tiến trình, tránh dump bộ nhớ không cần thiết và xóa dữ liệu nhạy cảm khỏi vùng nhớ khi nền tảng hỗ trợ đáng tin cậy.
+Once decrypted, data can linger in memory, temporary files, logs, or telemetry. Minimize plaintext lifetime, restrict process access, avoid unnecessary memory dumps, and clear sensitive buffers where platforms support it reliably.
 
-## 15. Lỗi giao thức và cấu hình thường gặp
+## 15. Common protocol and configuration errors
 
-| Lỗi | Cách phát hiện | Cách xử lý |
+| Flaw | How to detect | How to fix |
 |---|---|---|
-| HTTP cho dữ liệu nhạy cảm | Quan sát endpoint và luồng thực tế trong môi trường được duyệt. | Chuyển sang HTTPS và bảo vệ mọi hop. |
-| TLS lỗi thời | Kiểm tra cấu hình endpoint và handshake. | Loại bỏ phiên bản/cipher yếu. |
-| Certificate không được xác minh | Rà soát client code và cấu hình trust. | Bật chain, SAN/hostname và expiry validation. |
-| Private key dùng chung | Đối chiếu key ID, fingerprint và inventory. | Tách key theo service/môi trường và rotate. |
-| Secret hardcode | Secret scanning và kiểm tra artifact. | Thu hồi, cấp lại, chuyển sang secret manager. |
-| Token không có audience phù hợp | Kiểm tra claim và policy của resource server. | Ràng buộc audience và scope. |
-| Không chống replay | Kiểm thử request/message lặp. | Nonce, expiry, sequence hoặc idempotency phù hợp. |
-| Bỏ qua lỗi giải mã | Kiểm tra nhánh lỗi và phản hồi. | Fail closed và xử lý an toàn. |
-| Khóa không xoay vòng | Kiểm tra tuổi khóa và audit. | Lập rotation plan và thu hồi khóa cũ. |
-| Backup thiếu khóa phục hồi | Restore test trong môi trường được duyệt. | Bảo vệ bản sao khóa và quy trình recovery. |
+| HTTP for sensitive data | Observe live endpoints and flows in approved environments. | Switch to HTTPS and protect every hop. |
+| Outdated TLS | Inspect endpoint configs and handshakes. | Remove weak versions/ciphers. |
+| Unverified certificates | Review client code and trust configs. | Enable chain, SAN/hostname, and expiry validation. |
+| Shared private keys | Cross-check key IDs, fingerprints, and inventories. | Separate keys by service/environment and rotate. |
+| Hardcoded secrets | Secret scanning and artifact inspection. | Revoke, reissue, migrate to secret manager. |
+| Tokens lacking proper audience | Check claims and resource server policies. | Bind audience and scope. |
+| No replay protection | Test replaying requests/messages. | Apply nonces, expirations, sequences, or idempotency. |
+| Ignored decryption errors | Inspect error branches and responses. | Fail closed and handle safely. |
+| Unrotated keys | Inspect key ages and audits. | Establish rotation plans and retire old keys. |
+| Backups missing recovery keys | Test restores in approved environments. | Protect backup key copies and recovery workflows. |
 
-## 16. Tích hợp mật mã trong hệ thống phân tán
+## 16. Integrating cryptography in distributed systems
 
-Một request có thể đi qua gateway, service, broker, worker, database và nhà cung cấp. Mỗi hop có thể sử dụng danh tính, khóa và giao thức khác nhau.
+A request may traverse gateways, services, brokers, workers, databases, and external vendors. Each hop may use distinct identities, keys, and protocols.
 
-Sơ đồ luồng tham chiếu:
+Reference flow diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -521,121 +521,121 @@ sequenceDiagram
     A-->>U: Response over protected channel
 ~~~
 
-Không nên chuyển nguyên một khóa hoặc token qua tất cả các hop. Mỗi dịch vụ chỉ nhận credential và dữ liệu cần cho chức năng của nó. Nếu cần delegation, xác định actor, subject, audience và scope.
+Do not pass the same key or token unchanged across all hops. Each service should receive only the credentials and data needed for its function. When delegation is required, define actor, subject, audience, and scope.
 
-Với message bất đồng bộ, cần giữ metadata provenance và kiểm tra chữ ký/MAC theo thiết kế. Consumer không được tin message chỉ vì nó đi qua broker nội bộ. Với nhà cung cấp bên ngoài, đánh giá endpoint, chứng thư, cách ký request, scope token, lưu giữ dữ liệu và quy trình xử lý sự cố.
+For asynchronous messages, preserve provenance metadata and verify signatures/MACs per design. Consumers must not trust messages solely because they came through an internal broker. For external providers, evaluate endpoints, certificates, request signing, token scopes, data retention, and incident response processes.
 
-## 17. Kiểm thử cryptographic failure
+## 17. Testing cryptographic failures
 
-Kiểm thử phải xác minh hành vi bảo mật trong môi trường và phạm vi được phê duyệt. Dùng test identity, test key và dữ liệu giả lập. Không thử giải mã dữ liệu production, trích xuất private key thật hoặc làm thay đổi trust root production khi chưa được cấp phép.
+Testing must verify security behavior within approved environments and scope. Use test identities, test keys, and synthetic data. Never attempt to decrypt production data, extract real private keys, or alter production trust roots without authorization.
 
-### 17.1. Thuật toán và cấu hình
+### 17.1. Algorithms and configuration
 
-- Endpoint từ chối giao thức hoặc cipher ngoài allowlist.
-- Client xác minh certificate chain và hostname.
-- Certificate hết hạn hoặc không đúng SAN bị từ chối.
-- Client không chấp nhận certificate từ CA không tin cậy.
-- Downgrade không thể đưa kết nối về chế độ yếu.
-- API không tiếp tục khi xác minh MAC, signature hoặc AEAD tag thất bại.
+- Endpoints reject protocols or ciphers outside the allowlist.
+- Clients verify certificate chains and hostnames.
+- Expired or SAN-mismatched certificates are rejected.
+- Clients reject certificates from untrusted CAs.
+- Downgrades cannot force connections to weak modes.
+- APIs do not continue when MAC, signature, or AEAD tag verification fails.
 
-### 17.2. Khóa và nonce
+### 17.2. Keys and nonces
 
-- Khóa được tạo bằng CSPRNG.
-- Mỗi mục đích và môi trường có key scope riêng.
-- Nonce đáp ứng yêu cầu của thuật toán và không bị lặp trong test.
-- Restart/scale/restore không làm bộ đếm nonce quay lại giá trị cũ.
-- Quyền encrypt/decrypt/sign/unwrap được giới hạn.
-- Rotation tạo khóa mới và dừng sử dụng khóa cũ theo kế hoạch.
-- Revocation làm credential không còn được chấp nhận.
+- Keys are generated via CSPRNG.
+- Each purpose and environment has a distinct key scope.
+- Nonces satisfy algorithm requirements and never repeat in tests.
+- Restarts/scaling/restores do not revert nonce counters to prior values.
+- Encrypt/decrypt/sign/unwrap permissions are restricted.
+- Rotation creates new keys and retires old keys as planned.
+- Revocation prevents credentials from being accepted further.
 
-### 17.3. Mật khẩu và token
+### 17.3. Passwords and tokens
 
-- Password verifier dùng KDF chuyên dụng, salt riêng và tham số chi phí được phê duyệt.
-- Token sai issuer, audience, signature, expiry hoặc scope bị từ chối.
-- Token bị thu hồi hoặc hết hạn không thể tiếp tục sử dụng theo policy.
-- Secret không xuất hiện trong log, trace, URL hoặc error response.
-- Refresh token và API key có quy trình rotate/revoke.
+- Password verifiers use dedicated KDFs, unique salts, and approved cost parameters.
+- Tokens with wrong issuer, audience, signature, expiration, or scope are rejected.
+- Revoked or expired tokens cannot continue to be used per policy.
+- Secrets never appear in logs, traces, URLs, or error responses.
+- Refresh tokens and API keys have rotate/revoke workflows.
 
-### 17.4. Dữ liệu và backup
+### 17.4. Data and backups
 
-- Ciphertext bị sửa đổi không được giải mã thành dữ liệu được chấp nhận.
-- AAD không khớp làm thao tác thất bại.
-- Backup được mã hóa và chỉ vai trò được cấp mới có thể restore.
-- Quy trình recovery có thể truy cập khóa cần thiết mà không mở rộng quyền quá mức.
-- Bản export, cache và file tạm được kiểm tra theo data lifecycle.
+- Tampered ciphertext does not decrypt into accepted data.
+- Mismatched AAD causes operations to fail.
+- Backups are encrypted and only authorized roles can restore them.
+- Recovery workflows access needed keys without excessive permissions.
+- Exports, caches, and temporary files are inspected across the data lifecycle.
 
-### 17.5. Kiểm thử giới hạn
+### 17.5. Testing boundaries
 
-Dừng kiểm thử khi thao tác có thể làm hỏng dữ liệu thật, khóa production, trust root, dịch vụ xác thực hoặc hệ thống thanh toán; khi phát hiện dữ liệu ngoài scope; hoặc khi kiểm thử có nguy cơ gây gián đoạn. Ghi lại môi trường, test key identifier, endpoint, thuật toán, phiên bản, thời điểm và correlation ID. Không lưu secret hoặc private key trong báo cáo.
+Halt testing if operations risk corrupting real data, production keys, trust roots, authentication services, or payment systems; when out-of-scope data is discovered; or when testing risks service disruption. Record environment, test key identifier, endpoint, algorithm, version, timestamp, and correlation ID. Never store secrets or private keys in reports.
 
-## 18. Giám sát và phát hiện dấu hiệu bất thường
+## 18. Monitoring and detecting anomalies
 
-Telemetry cần cho phép truy vết việc sử dụng khóa mà không làm lộ khóa. Nên ghi key ID, principal, operation, resource scope, policy decision, kết quả và correlation ID.
+Telemetry must enable tracing key usage without exposing keys. Record key ID, principal, operation, resource scope, policy decision, outcome, and correlation ID.
 
-Các tín hiệu cần theo dõi:
+Signals to monitor:
 
-- Nhiều lần decrypt, unwrap hoặc sign bất thường.
-- Một workload sử dụng khóa ngoài baseline.
-- Truy cập KMS từ môi trường hoặc danh tính mới.
-- Thay đổi policy, key alias, trust bundle hoặc CA.
-- Certificate sắp hết hạn, gia hạn thất bại hoặc chứng thư bị thu hồi.
-- TLS handshake failure tăng đột biến hoặc xuất hiện phiên bản không mong đợi.
-- Tăng password verification failure hoặc credential reset bất thường.
-- Token có audience sai hoặc signature validation thất bại.
-- Nhiều lỗi AEAD tag/MAC/signature trong một khoảng thời gian ngắn.
-- Secret scanning phát hiện khóa hoặc token trong repository/artifact.
-- Backup không thể xác minh hoặc restore do thiếu khóa.
-- Khối lượng dữ liệu giải mã tăng bất thường.
+- Unusual spikes in decrypt, unwrap, or sign operations.
+- A workload using keys outside its baseline.
+- KMS access from new environments or identities.
+- Changes to policies, key aliases, trust bundles, or CAs.
+- Certificates nearing expiration, renewal failures, or revoked certificates.
+- Spikes in TLS handshake failures or unexpected protocol versions.
+- Increases in password verification failures or abnormal credential resets.
+- Tokens with wrong audiences or failed signature checks.
+- Multiple AEAD tag/MAC/signature errors within a short window.
+- Secret scanning detecting keys or tokens in repositories/artifacts.
+- Backups failing verification or restores failing due to missing keys.
+- Abnormal increases in decrypted data volume.
 
-Không ghi raw key, token, mật khẩu hoặc plaintext nhạy cảm. Log cần được bảo vệ khỏi sửa đổi, giới hạn quyền đọc và có retention phù hợp. Metric label không nên chứa token hoặc định danh cá nhân thô.
+Never log raw keys, tokens, passwords, or sensitive plaintext. Logs must be protected from tampering, read-restricted, and retained appropriately. Metric labels should not contain tokens or raw personal identifiers.
 
-## 19. Ứng phó khi khóa hoặc mật mã bị xâm phạm
+## 19. Responding to key or cryptographic compromise
 
-Khi nghi ngờ private key, secret hoặc khóa mã hóa bị lộ, cần coi đây là sự cố bảo mật có thể ảnh hưởng đến dữ liệu và danh tính đã được bảo vệ bởi khóa đó.
+When private keys, secrets, or encryption keys are suspected exposed, treat it as a security incident potentially affecting all data and identities protected by that key.
 
-### 19.1. Khoanh vùng
+### 19.1. Containment
 
-1. Xác định key ID, loại khóa, owner, mục đích và hệ thống sử dụng.
-2. Xác định thời điểm có thể bị lộ và các nguồn có thể chứa bản sao.
-3. Chặn hoặc giới hạn thao tác sử dụng khóa theo incident policy.
-4. Thu hồi certificate, token hoặc credential bị ảnh hưởng.
-5. Giữ audit log, KMS event, deployment record và evidence liên quan.
-6. Kiểm tra các workload, môi trường và đối tác dùng chung khóa.
-7. Đánh giá dữ liệu đã được giải mã, ký hoặc xác thực trong khoảng thời gian bị ảnh hưởng.
+1. Identify key ID, key type, owner, purpose, and using systems.
+2. Determine exposure timeframe and potential locations holding copies.
+3. Block or restrict key usage per incident policy.
+4. Revoke affected certificates, tokens, or credentials.
+5. Preserve audit logs, KMS events, deployment records, and related evidence.
+6. Check workloads, environments, and partners sharing the key.
+7. Assess data decrypted, signed, or authenticated during the affected window.
 
-### 19.2. Thay khóa và phục hồi
+### 19.2. Key replacement and recovery
 
-- Tạo khóa mới từ nguồn mật mã an toàn.
-- Cấp certificate/token mới và cập nhật trust policy.
-- Xoay vòng secret ở mọi nơi sử dụng.
-- Re-encrypt dữ liệu nếu khóa mã hóa dữ liệu đã bị lộ và rủi ro yêu cầu.
-- Thu hồi khóa cũ sau khi xác định khả năng phục hồi và yêu cầu lưu giữ.
-- Kiểm tra backup, replica, cache và downstream copy.
-- Cập nhật inventory, owner, rotation schedule và cảnh báo.
-- Xem xét dữ liệu đã bị đọc hoặc giả mạo; thay khóa không thể thu hồi bản sao plaintext mà đối thủ đã lấy.
+- Generate new keys from a secure cryptographic source.
+- Issue new certificates/tokens and update trust policies.
+- Rotate secrets everywhere they are used.
+- Re-encrypt data if data encryption keys were exposed and risk requires it.
+- Revoke old keys after confirming recoverability and retention requirements.
+- Check backups, replicas, caches, and downstream copies.
+- Update inventories, owners, rotation schedules, and alerts.
+- Assess data already read or forged; replacing keys cannot recall plaintext copies already stolen by adversaries.
 
-### 19.3. Khi CA hoặc trust root bị xâm phạm
+### 19.3. When a CA or trust root is compromised
 
-Đây có thể là sự cố có phạm vi lớn vì chứng thư giả có thể được cấp và được các hệ thống tin cậy chấp nhận. Cần xác định CA/issuer bị ảnh hưởng, dừng cấp phát theo quy trình, thu hồi hoặc thay trust anchor, phát hành lại chứng thư hợp lệ, cập nhật trust bundle và xác minh tất cả service peer.
+This can be a wide-ranging incident because fraudulent certificates can be issued and accepted by trusting systems. Identify affected CAs/issuers, halt issuance per procedure, revoke or replace trust anchors, reissue legitimate certificates, update trust bundles, and verify all service peers.
 
-Không xóa log hoặc certificate cũ trước khi bảo toàn bằng chứng phục vụ điều tra. Không chỉ thay private key của một endpoint nếu root hoặc intermediate CA có thể đã bị xâm phạm.
+Never delete old logs or certificates before preserving investigative evidence. Never replace only one endpoint's private key if the root or intermediate CA may have been compromised.
 
-## 20. Ví dụ: thiết kế mã hóa dữ liệu khách hàng
+## 20. Example: designing customer data encryption
 
-Một ứng dụng lưu thông tin định danh khách hàng và cần chia sẻ một số thuộc tính với dịch vụ xử lý đơn hàng. Thiết kế có thể dùng envelope encryption:
+An application stores customer identifying information and must share certain attributes with an order-processing service. The design can use envelope encryption:
 
-1. Ứng dụng xác thực workload và người dùng theo policy.
-2. Ứng dụng yêu cầu KMS tạo hoặc cấp quyền sử dụng DEK.
-3. DEK mã hóa trường nhạy cảm bằng AEAD.
-4. Metadata tenant, record type và schema version được đưa vào AAD.
-5. DEK được bọc bởi KEK và lưu cùng ciphertext dưới dạng wrapped key.
-6. Database chỉ lưu ciphertext, key version và metadata cần thiết.
-7. Dịch vụ đọc dữ liệu phải có quyền unwrap phù hợp và kiểm tra tenant/resource.
-8. Log chỉ ghi key ID, principal, operation và kết quả; không ghi khóa hoặc plaintext.
-9. Khi rotation, hệ thống ghi dữ liệu mới bằng key version mới và xử lý dữ liệu cũ theo kế hoạch.
-10. Khi service ngừng hoạt động, thu hồi quyền KMS, secret và certificate liên quan.
+1. The application authenticates workloads and users per policy.
+2. The application requests KMS to generate or authorize use of a DEK.
+3. The DEK encrypts sensitive fields using AEAD.
+4. Tenant, record type, and schema version metadata are placed in AAD.
+5. The DEK is wrapped by a KEK and stored alongside ciphertext as a wrapped key.
+6. The database stores only ciphertext, key version, and required metadata.
+7. Services reading data must hold unwrap rights and verify tenant/resource access.
+8. Logs record only key ID, principal, operation, and outcome; never keys or plaintext.
+9. On rotation, the system writes new data with the new key version and handles older data per plan.
+10. When a service retires, revoke KMS permissions, related secrets, and certificates.
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ~~~yaml
 cryptographic_record:
@@ -657,119 +657,118 @@ cryptographic_record:
     audit: required
 ~~~
 
-Đây là cấu trúc minh họa để mô tả metadata và policy. Nó không phải schema chuẩn của một KMS cụ thể. Nonce phải tuân theo yêu cầu của thuật toán được chọn; key reference không được chứa secret; và AAD phải được tạo từ nguồn đáng tin cậy để tránh attacker thay đổi metadata.
+This is an illustrative structure describing metadata and policy, not a standard schema for a specific KMS. Nonces must adhere to chosen algorithm requirements; key references must not contain secrets; and AAD must be built from trusted sources so attackers cannot tamper with metadata.
 
-## 21. Tình huống thực hành
+## 21. Practical scenario
 
-Một dịch vụ nội bộ mã hóa dữ liệu khách hàng trước khi lưu vào object storage. Nhóm vận hành phát hiện private key được đóng gói trong container image, client TLS bỏ qua lỗi certificate trong môi trường staging và một số bản ghi mới không giải mã được sau khi dịch vụ scale ngang.
+An internal service encrypts customer data before saving to object storage. Operations discovers a private key baked into a container image, TLS clients skipping certificate errors in staging, and some recent records failing to decrypt after horizontal scaling.
 
-Hãy phân tích:
+Analyze:
 
-1. Những tài sản mật mã và luồng dữ liệu nào cần kiểm kê?
-2. Việc private key nằm trong image tạo ra rủi ro nào với registry, build pipeline và mọi instance?
-3. Vì sao bỏ qua certificate validation có thể khiến staging trở thành đường tấn công?
-4. Những nguyên nhân nào có thể làm bản ghi không giải mã được khi scale ngang, đặc biệt liên quan đến nonce, key version hoặc metadata?
-5. Cần phân biệt lỗi nonce, lỗi tag, sai AAD và sai key như thế nào mà không tạo oracle giải mã?
-6. Cần thu hồi và thay thế khóa nào, theo thứ tự nào?
-7. Cần kiểm tra image cũ, artifact, cache, backup và log ra sao?
-8. Những test nào cần bổ sung trước khi triển khai lại?
+1. Which cryptographic assets and data flows must be inventoried?
+2. What risks does baking the private key into the image pose to the registry, build pipeline, and all instances?
+3. Why can skipping certificate validation turn staging into an attack path?
+4. What causes could make records fail to decrypt after horizontal scaling, especially regarding nonces, key versions, or metadata?
+5. How can nonce errors, tag errors, AAD mismatches, and wrong keys be distinguished without creating decryption oracles?
+6. Which keys must be revoked and replaced, and in what order?
+7. How must old images, artifacts, caches, backups, and logs be inspected?
+8. Which tests must be added prior to redeploying?
 
-Một hướng xử lý phù hợp là cô lập image có secret, thu hồi private key đã lộ, cấp credential runtime qua secret manager hoặc KMS, bật xác minh certificate đầy đủ, kiểm tra cơ chế tạo nonce trên mọi instance, xác minh key version/AAD và thử khôi phục dữ liệu trong môi trường cô lập. Sau đó đánh giá các bản ghi đã tạo, thay khóa theo kế hoạch và thêm kiểm thử cho restart, scale, restore và lỗi xác minh.
+An appropriate response isolates images containing secrets, revokes the exposed private key, injects runtime credentials via a secret manager or KMS, enables full certificate validation, audits nonce generation across all instances, verifies key versions/AAD, and tests data recovery in an isolated environment. Afterward, evaluate affected records, rotate keys per plan, and add tests for restarts, scaling, restores, and validation errors.
 
-## 22. Quy trình rà soát cryptographic failure
+## 22. Cryptographic failure review process
 
-Có thể dùng quy trình sau cho một ứng dụng hoặc nhóm dịch vụ:
+Use this workflow for an application or service group:
 
-1. Xác định dữ liệu, mức nhạy cảm, thời gian cần bảo vệ và chủ sở hữu.
-2. Vẽ data flow qua client, gateway, service, broker, database, backup và vendor.
-3. Liệt kê thuật toán, giao thức, thư viện, certificate, key, secret và nơi lưu.
-4. Xác định mục tiêu của từng cơ chế: confidentiality, integrity, authentication hay signature.
-5. Kiểm tra thuật toán, tham số, key size, nonce/IV, salt và CSPRNG.
-6. Kiểm tra TLS, certificate chain, hostname, SAN, trust bundle và downgrade policy.
-7. Rà soát KMS/HSM, quyền sử dụng khóa, key separation, rotation và revocation.
-8. Kiểm tra password hashing, token, API key và secret distribution.
-9. Kiểm tra dữ liệu at rest, backup, export, cache, log và file tạm.
-10. Xác minh signature, MAC, AEAD tag và chống replay.
-11. Kiểm tra dependency, phiên bản thư viện và quy trình cập nhật.
-12. Thực hiện negative test trong scope và kiểm tra xử lý lỗi.
-13. Rà soát audit, alert, incident response và recovery.
-14. Ghi nhận rủi ro, chủ sở hữu, mức ưu tiên và thời hạn khắc phục.
-15. Cập nhật inventory khi thuật toán, khóa, endpoint, dữ liệu hoặc vendor thay đổi.
+1. Identify data, sensitivity, required protection duration, and owners.
+2. Map data flows across clients, gateways, services, brokers, databases, backups, and vendors.
+3. List algorithms, protocols, libraries, certificates, keys, secrets, and storage locations.
+4. Clarify each mechanism's objective: confidentiality, integrity, authentication, or signatures.
+5. Check algorithms, parameters, key sizes, nonces/IVs, salts, and CSPRNGs.
+6. Check TLS, certificate chains, hostnames, SANs, trust bundles, and downgrade policies.
+7. Review KMS/HSM, key permissions, key separation, rotation, and revocation.
+8. Check password hashing, tokens, API keys, and secret distribution.
+9. Inspect data at rest, backups, exports, caches, logs, and temporary files.
+10. Verify signatures, MACs, AEAD tags, and replay protections.
+11. Inspect dependencies, library versions, and update procedures.
+12. Execute scoped negative tests and inspect error handling.
+13. Review auditing, alerting, incident response, and recovery.
+14. Record risks, owners, priorities, and remediation deadlines.
+15. Update the inventory when algorithms, keys, endpoints, data, or vendors change.
 
-### Bảng bằng chứng rà soát
+### Review evidence table
 
-| Hạng mục | Tiêu chí | Bằng chứng cần thu thập |
+| Item | Criterion | Evidence to collect |
 |---|---|---|
-| Data inventory | Dữ liệu nhạy cảm và bản sao đã được xác định. | Data flow, classification, retention. |
-| Algorithm | Thuật toán được phê duyệt và đúng mục đích. | Crypto configuration, dependency docs. |
-| Randomness | CSPRNG và nonce/salt đáp ứng yêu cầu. | Code review, API usage, test evidence. |
-| Key management | Khóa có owner, scope, rotation và revoke. | KMS policy, audit events, key inventory. |
-| PKI/TLS | Peer identity và certificate được xác minh. | TLS config, certificate chain, test results. |
-| Passwords | Dùng password KDF và tham số phù hợp. | Password verifier metadata và configuration. |
-| Integrity | MAC/signature/AEAD tag được xác minh. | Negative tests và error handling. |
-| Storage | Data, backup, export và cache được bảo vệ. | Storage policy, restore test. |
-| Secrets | Secret không nằm trong source/image/log. | Secret scan, image scan, CI evidence. |
-| Monitoring | Hoạt động khóa và lỗi mật mã được theo dõi. | Audit, alerts, dashboard. |
-| Recovery | Có thể thay khóa và khôi phục dữ liệu an toàn. | Rotation/recovery exercise. |
+| Data inventory | Sensitive data and copies identified. | Data flows, classification, retention. |
+| Algorithms | Approved algorithms suited to purpose. | Crypto configurations, dependency docs. |
+| Randomness | CSPRNG and nonces/salts meet requirements. | Code reviews, API usage, test evidence. |
+| Key management | Keys have owners, scope, rotation, and revocation. | KMS policies, audit events, key inventory. |
+| PKI/TLS | Peer identities and certificates verified. | TLS configs, certificate chains, test results. |
+| Passwords | Dedicated password KDF and proper parameters used. | Password verifier metadata and configuration. |
+| Integrity | MAC/signature/AEAD tags verified. | Negative tests and error handling. |
+| Storage | Data, backups, exports, and caches protected. | Storage policies, restore tests. |
+| Secrets | Secrets absent from source/images/logs. | Secret scans, image scans, CI evidence. |
+| Monitoring | Key usage and cryptographic errors tracked. | Audits, alerts, dashboards. |
+| Recovery | Keys can be replaced and data restored safely. | Rotation/recovery exercises. |
 
-## 23. Những sai lầm thường gặp cần tránh
+## 23. Common mistakes to avoid
 
-**Xem Base64 là mã hóa.** Base64 chỉ là biểu diễn dữ liệu; bất kỳ ai cũng có thể giải mã. Dùng mã hóa thực sự khi cần bảo mật nội dung.
+**Treating Base64 as encryption.** Base64 is merely data encoding; anyone can decode it. Use real encryption to protect contents.
 
-**Dùng hash nhanh để lưu mật khẩu.** Hash tổng quát không làm chậm việc dò đoán đủ mức. Dùng password KDF được duy trì và tham số chi phí phù hợp.
+**Using fast hashes to store passwords.** General-purpose hashes do not slow guessing enough. Use maintained password KDFs with appropriate cost parameters.
 
-**Tự tạo thuật toán hoặc protocol.** Một thiết kế nhìn đơn giản vẫn có thể sai ở nonce, padding, xác thực hoặc quản lý khóa. Dùng thư viện và giao thức chuẩn.
+**Inventing custom algorithms or protocols.** Even simple-looking designs can fail in nonces, padding, authentication, or key management. Use standard libraries and protocols.
 
-**Dùng chung khóa cho mọi môi trường.** Lộ khóa staging có thể ảnh hưởng production nếu cùng khóa. Tách khóa và quyền theo môi trường.
+**Sharing keys across all environments.** Compromising a staging key affects production if keys are shared. Separate keys and permissions by environment.
 
-**Bỏ qua certificate validation.** Mã hóa vẫn có thể thiết lập tới máy chủ giả mạo. Xác minh chain, SAN/hostname, expiry và mục đích chứng thư.
+**Skipping certificate validation.** Encrypted channels can still terminate at spoofed servers. Verify chains, SAN/hostname, expiration, and certificate purpose.
 
-**Chỉ mã hóa bản chính.** Export, backup, cache, log hoặc replica có thể chứa dữ liệu rõ. Theo dõi toàn bộ vòng đời và bản sao.
+**Encrypting only primary copies.** Exports, backups, caches, logs, or replicas may hold plaintext. Track the full lifecycle and copies.
 
-**Không có kế hoạch khôi phục khóa.** Mất khóa có thể làm dữ liệu không thể đọc. Bảo vệ recovery path và kiểm thử restore.
+**Lacking key recovery plans.** Losing a key can render data unreadable. Protect recovery paths and test restores.
 
-**Chỉ rotation định kỳ.** Khóa đã bị lộ cần revoke và thay ngay theo incident process. Rotation theo lịch không thay thế ứng phó sự cố.
+**Relying solely on periodic rotation.** Compromised keys need immediate revocation and replacement per incident processes. Scheduled rotation does not replace incident response.
 
-**Bỏ qua thông tin lỗi.** Phản hồi khác nhau có thể tạo oracle hoặc tiết lộ nội bộ. Chuẩn hóa lỗi bên ngoài và bảo vệ log chẩn đoán.
+**Ignoring error details.** Differing responses can create oracles or leak internal state. Standardize external errors and protect diagnostic logs.
 
-**Tin chữ ký hợp lệ là đủ.** Cần xác minh signer, ngữ cảnh, audience, thời hạn và quyền. Chữ ký không thay thế authorization.
+**Assuming a valid signature is enough.** Verify signer, context, audience, expiration, and permissions. Signatures do not replace authorization.
 
-## 24. Tiêu chí hoàn thành
+## 24. Completion criteria
 
-Một hệ thống có kiểm soát cryptographic failure khi có thể chứng minh:
+A system controls cryptographic failure when it can demonstrate:
 
-- Dữ liệu và ranh giới cần bảo vệ đã được kiểm kê theo luồng.
-- Mỗi cơ chế mật mã có mục đích rõ ràng và dùng đúng loại primitive.
-- Thuật toán, tham số và thư viện phù hợp chính sách hiện hành.
-- Khóa được tạo an toàn, tách mục đích, lưu trữ bảo vệ và cấp quyền tối thiểu.
-- Nonce, IV, salt và entropy tuân thủ yêu cầu của thuật toán.
-- TLS và certificate validation xác minh đúng danh tính hai đầu.
-- Mật khẩu dùng password KDF chuyên dụng; token có audience, scope và expiry.
-- Chữ ký, MAC và AEAD tag được xác minh trước khi sử dụng dữ liệu.
-- Backup, export, cache, log và bản sao downstream được đưa vào phạm vi bảo vệ.
-- Secret không bị nhúng trong source, image, artifact hoặc telemetry.
-- Có quy trình rotation, revocation, recovery và hủy khóa.
-- Có kiểm thử negative case và giám sát hoạt động mật mã.
-- Có quy trình ứng phó khi khóa, CA, token hoặc dữ liệu bị xâm phạm.
+- Data and boundaries needing protection are inventoried along flows.
+- Each cryptographic mechanism has a clear purpose and uses the right primitive.
+- Algorithms, parameters, and libraries comply with current policies.
+- Keys are generated securely, separated by purpose, stored safely, and granted least privilege.
+- Nonces, IVs, salts, and entropy comply with algorithm requirements.
+- TLS and certificate validation accurately verify identities on both ends.
+- Passwords use dedicated password KDFs; tokens have audience, scope, and expiration.
+- Signatures, MACs, and AEAD tags are verified prior to using data.
+- Backups, exports, caches, logs, and downstream copies fall within protection scope.
+- Secrets are never embedded in source, images, artifacts, or telemetry.
+- Rotation, revocation, recovery, and key destruction workflows exist.
+- Negative test cases and cryptographic monitoring are active.
+- Incident response plans exist for compromised keys, CAs, tokens, or data.
 
-Nếu không xác định được ai sở hữu khóa, khóa đang bảo vệ dữ liệu nào, dịch vụ nào có thể sử dụng hoặc cách thu hồi khi bị lộ, đó là khoảng trống cần được ưu tiên xử lý.
+If you cannot identify who owns a key, what data it protects, which services can use it, or how to revoke it upon exposure, that is a priority gap to address.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **Cryptographic failure:** thất bại trong bảo vệ dữ liệu hoặc xác thực do thiếu, yếu, sai hoặc triển khai sai cơ chế mật mã.
-- **CSPRNG:** bộ sinh số giả ngẫu nhiên an toàn cho mục đích mật mã.
-- **Nonce:** giá trị dùng một lần theo yêu cầu của giao thức hoặc thuật toán.
-- **IV:** tham số khởi tạo của một chế độ mật mã.
-- **Salt:** giá trị ngẫu nhiên riêng cho từng đầu vào KDF, thường dùng khi lưu password verifier.
-- **AEAD:** mã hóa có xác thực, bảo vệ nội dung và metadata liên quan.
-- **AAD:** dữ liệu phụ không mã hóa nhưng được xác thực cùng ciphertext.
-- **KDF:** hàm dẫn xuất khóa từ secret hoặc đầu vào khác.
-- **HMAC:** cơ chế xác thực thông điệp dựa trên hash và secret chung.
-- **PKI:** hạ tầng quản lý chứng thư và khóa công khai.
-- **KMS:** dịch vụ quản lý khóa mật mã.
-- **HSM:** phần cứng bảo mật dùng để bảo vệ và thực hiện thao tác với khóa.
-- **DEK:** khóa mã hóa dữ liệu.
-- **KEK:** khóa dùng để bảo vệ khóa khác.
-- **Cryptoperiod:** khoảng thời gian khóa được phép sử dụng theo chính sách.
-- **Crypto-erasure:** làm dữ liệu không thể giải mã bằng cách hủy khóa cần thiết.
-
+- **Cryptographic failure:** failure to protect data or authentication due to missing, weak, wrong, or misimplemented cryptographic mechanisms.
+- **CSPRNG:** cryptographically secure pseudo-random number generator.
+- **Nonce:** a value used once as required by a protocol or algorithm.
+- **IV:** initialization parameter for an encryption mode.
+- **Salt:** a unique random value per KDF input, commonly used when storing password verifiers.
+- **AEAD:** authenticated encryption protecting both content and associated metadata.
+- **AAD:** unencrypted auxiliary data authenticated alongside ciphertext.
+- **KDF:** function deriving keys from secrets or other inputs.
+- **HMAC:** message authentication mechanism built on hashing and a shared secret.
+- **PKI:** infrastructure managing digital certificates and public keys.
+- **KMS:** cryptographic key management service.
+- **HSM:** hardware security module protecting keys and performing key operations.
+- **DEK:** data encryption key.
+- **KEK:** key used to protect other keys.
+- **Cryptoperiod:** policy-defined period during which a key may be used.
+- **Crypto-erasure:** rendering data unreadable by destroying required keys.

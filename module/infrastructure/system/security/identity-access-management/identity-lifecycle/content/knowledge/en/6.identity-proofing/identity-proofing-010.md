@@ -1,250 +1,250 @@
-# Rà soát proofing trong vòng đời danh tính IAM
+# Proofing Reviews in the IAM Identity Lifecycle
 
-> **Chương: Identity proofing.** Rà soát proofing là hoạt động xem xét lại **độ tin cậy của việc xác minh danh tính** và sự liên kết giữa danh tính đã xác minh với người đang sở hữu hoặc sử dụng tài khoản. Mục đích là phát hiện bằng chứng không còn phù hợp, liên kết sai người, gian lận, dữ liệu mâu thuẫn hay những thay đổi làm mức bảo đảm danh tính không còn đáp ứng yêu cầu. Trong IAM theo **Joiner–Mover–Leaver (JML)**, việc rà soát cần dựa trên rủi ro, sự kiện vòng đời và bằng chứng kiểm toán.
+> **Chapter: Identity proofing.** Proofing review is the activity of re-evaluating **the trustworthiness of identity verification** and the binding between a verified identity and the person owning or using an account. Its goal is to detect evidence that is no longer suitable, mislinked people, fraud, conflicting data, or changes that cause identity assurance to no longer meet requirements. In IAM under **Joiner–Mover–Leaver (JML)**, reviews must be driven by risk, lifecycle events, and audit evidence.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích **identity proofing review** và phân biệt nó với xác thực đăng nhập, rà soát quyền truy cập, kiểm tra nhân sự và tái xác minh danh tính (re-proofing).
-2. Nhận biết **khi nào** cần rà soát: theo lịch, sự kiện JML, sự cố bảo mật, tranh chấp danh tính, khôi phục tài khoản hoặc yêu cầu quyền nhạy cảm.
-3. Xây dựng quy trình rà soát bằng chứng, tính nhất quán hồ sơ, chất lượng liên kết tài khoản và mức bảo đảm cần thiết.
-4. Quyết định khi nào chỉ cần đối chiếu nguồn, khi nào cần làm rõ, khi nào phải thực hiện re-proofing với biện pháp chống giả mạo và giám sát con người.
-5. Thiết kế trạng thái, nhật ký, giới hạn quyền, bảo vệ dữ liệu cá nhân và xử lý ngoại lệ trong một workflow IAM có IdP, SSO, SCIM, RBAC/ABAC.
+1. Explain **identity proofing review** and distinguish it from login authentication, access reviews, HR checks, and re-proofing.
+2. Recognize **when** a review is needed: scheduled intervals, JML events, security incidents, identity disputes, account recovery, or sensitive access requests.
+3. Build a workflow to review evidence, record consistency, account-linking quality, and required assurance levels.
+4. Decide when source reconciliation suffices, when clarification is needed, and when full re-proofing with anti-spoofing and human oversight is required.
+5. Design states, logs, access limits, personal data protections, and exception handling in an IAM workflow featuring IdP, SSO, SCIM, and RBAC/ABAC.
 
-## 1. Rà soát proofing là gì?
+## 1. What Is a Proofing Review?
 
-**Identity proofing** là quá trình thu thập và kiểm tra những bằng chứng cần thiết để thiết lập rằng một danh tính khai báo thực sự gắn với một con người cụ thể trong bối cảnh được tổ chức chấp nhận. Tùy chính sách, quy trình có thể gồm kiểm tra thuộc tính từ nguồn đáng tin cậy, xác minh tính hợp lệ của bằng chứng và **binding** — ràng buộc người tham gia quy trình với danh tính đã xác minh.
+**Identity proofing** is the process of collecting and inspecting necessary evidence to establish that a claimed identity genuinely ties to a specific human within an organizationally accepted context. Depending on policy, it may involve verifying attributes from trusted sources, validating evidence validity, and **binding**—linking the workflow participant to the verified identity.
 
-**Rà soát proofing (proofing review)** là hoạt động đánh giá lại kết quả hoặc cơ sở tin cậy của quy trình đó, chẳng hạn:
+**Proofing review** is the activity of re-evaluating the outcome or trust basis of that process, such as:
 
-- Hồ sơ có được xác minh bằng đúng quy trình và mức bảo đảm theo chính sách tại thời điểm cấp tài khoản không?
-- Bằng chứng hoặc xác nhận nguồn còn phù hợp với mục đích hiện tại không?
-- Mã nhân sự, danh tính IAM, User tại IdP và tài khoản ứng dụng có đang liên kết với đúng **một người được phép** không?
-- Có sự kiện mới làm giảm độ tin cậy, ví dụ hồ sơ trùng, cảnh báo gian lận, thay đổi giấy tờ/thuộc tính định danh quan trọng hoặc phục hồi tài khoản bất thường không?
-- Có cần kiểm tra lại một phần, re-proofing toàn bộ, chặn một quyền nhạy cảm hay chuyển điều tra thủ công không?
+- Was the profile verified using the right workflow and assurance level per policy at account creation?
+- Does the evidence or source confirmation remain suitable for the current purpose?
+- Are the worker ID, IAM identity, IdP User, and application accounts currently linked to **exactly one authorized individual**?
+- Have new events lowered confidence, such as duplicate records, fraud alerts, changes to key ID documents/identifying attributes, or anomalous account recovery?
+- Should we re-check partially, run full re-proofing, block a sensitive permission, or escalate to manual investigation?
 
-Rà soát có thể kết thúc bằng kết quả **giữ nguyên mức tin cậy**, **cập nhật bằng chứng và thuộc tính**, **đề nghị tái xác minh**, **áp dụng hạn chế truy cập có tỷ lệ phù hợp** hoặc **chuyển xử lý rủi ro**. Không nên mặc định mọi lần rà soát đều yêu cầu người dùng nộp lại giấy tờ.
+A review may conclude by **retaining the trust level**, **updating evidence and attributes**, **requesting re-verification**, **applying proportionate access restrictions**, or **escalating to risk handling**. Never assume every review forces users to resubmit ID documents.
 
-### Phân biệt với các công việc IAM khác
+### Distinguishing From Other IAM Activities
 
-| Hoạt động | Câu hỏi cần trả lời | Ví dụ |
+| Activity | Question to Answer | Example |
 | --- | --- | --- |
-| **Identity proofing ban đầu** | Người xin danh tính có đúng là người được khai báo không? | Kiểm tra và đối chiếu hồ sơ người mới gia nhập. |
-| **Proofing review** | Cơ sở tin cậy của danh tính đã cấp có còn đầy đủ và phù hợp không? | Đối chiếu lại liên kết HR–IAM sau khi thấy tài khoản trùng. |
-| **Re-proofing** | Có cần thực hiện lại bước xác minh danh tính để thiết lập độ tin cậy không? | Bắt đầu quy trình xác minh lại khi nghi ngờ người đang giữ tài khoản không phải chủ sở hữu hợp lệ. |
-| **Authentication** | Người thực hiện phiên đăng nhập có chứng minh được quyền sở hữu authenticator không? | Đăng nhập qua IdP bằng passkey/MFA. |
-| **Access review / recertification** | Người này có còn cần vai trò và quyền đã cấp không? | Quản lý xác nhận lại quyền vào ứng dụng kế toán. |
-| **Employment / eligibility verification** | Người này còn quan hệ công việc hoặc hợp đồng hợp lệ không? | HR xác nhận hợp đồng vẫn có hiệu lực. |
-| **Account recovery** | Làm sao khôi phục quyền kiểm soát tài khoản cho chủ sở hữu hợp lệ? | Khôi phục MFA bị mất và xác minh lại khi rủi ro cao. |
+| **Initial identity proofing** | Is the identity applicant really who they claim to be? | Checking and matching records for a new hire. |
+| **Proofing review** | Is the trust basis of an issued identity still complete and suitable? | Re-checking the HR–IAM link after spotting duplicate accounts. |
+| **Re-proofing** | Must the identity verification step be re-executed to re-establish trust? | Starting re-verification when suspecting the account holder is not the rightful owner. |
+| **Authentication** | Does the user executing a login session prove possession of the authenticator? | Logging into the IdP with passkey/MFA. |
+| **Access review / recertification** | Does this person still need their granted roles and permissions? | Manager re-confirming access to the accounting app. |
+| **Employment / eligibility verification** | Does this person still hold a valid work relationship or contract? | HR confirming a contract remains active. |
+| **Account recovery** | How to restore account control to the rightful owner? | Recovering lost MFA and re-verifying when risk is high. |
 
-Các hoạt động này có thể kích hoạt lẫn nhau, nhưng **mục đích và bằng chứng khác nhau**. Ví dụ, một người được xác minh danh tính rất chắc chắn vẫn có thể đang giữ quyền quản trị không cần thiết; proofing tốt không thay thế access review. Ngược lại, cấp lại mật khẩu thành công không tự chứng minh quá trình proofing ban đầu đạt mức tin cậy cần thiết.
+These activities can trigger one another, yet their **purposes and evidence differ**. For instance, a strongly proofed person may still hold unnecessary admin privileges; good proofing does not replace access reviews. Conversely, a successful password reset does not prove initial proofing met required trust levels.
 
-## 2. Rà soát những gì trong một hồ sơ proofing?
+## 2. What Should Be Inspected in a Proofing Profile?
 
-Đối tượng rà soát nên là **bằng chứng và kết quả kiểm soát** liên quan đến việc thiết lập và duy trì danh tính, thay vì chỉ nhìn tên, email hoặc cờ `verified=true`.
+Reviews should examine **evidence and control outcomes** tied to establishing and maintaining identity, rather than looking solely at name, email, or a `verified=true` flag.
 
-| Nhóm cần xem | Câu hỏi kiểm tra | Ví dụ phát hiện |
+| Area to Inspect | Verification Questions | Example Findings |
 | --- | --- | --- |
-| **Nguồn và định danh** | Nguồn nào có thẩm quyền đối với người này? Mã định danh có ổn định, đúng namespace và tenant? | Hai hồ sơ IAM cùng liên kết một mã nhân sự do lỗi đồng bộ. |
-| **Bằng chứng proofing** | Có hồ sơ về phương thức, kết quả, thời điểm và người/hệ thống thực hiện không? | Tài khoản đặc quyền không có bằng chứng từng hoàn tất quy trình xác minh yêu cầu. |
-| **Tính hợp lệ** | Bằng chứng có đủ độ tin cậy và còn phù hợp với loại danh tính/tác vụ đang xin? | Hồ sơ đối tác được xác nhận bởi sponsor đã hết hợp đồng. |
-| **Binding** | Người tham gia xác minh có được liên kết đúng với danh tính nguồn và tài khoản hay không? | Liên kết thủ công một User ở IdP vào nhầm hồ sơ HR. |
-| **Tính nhất quán** | Dữ liệu giữa HR, IAM, IdP và ứng dụng có mâu thuẫn quan trọng không? | Mã nhân viên trùng, ngày bắt đầu không khớp, email bị tái sử dụng. |
-| **Mức bảo đảm** | Kết quả proofing có đáp ứng mức tin cậy theo rủi ro của tác vụ? | Tài khoản được tạo qua lời mời email nhưng xin quyền xử lý dữ liệu rất nhạy cảm. |
-| **Sự kiện rủi ro** | Có cảnh báo giả mạo, khiếu nại danh tính, gian lận hoặc khôi phục tài khoản đáng ngờ không? | Người dùng báo không hề yêu cầu tạo tài khoản mang tên mình. |
-| **Bằng chứng kiểm toán** | Có thể truy vết ai xét duyệt, kết luận gì, ngoại lệ nào, hành động nào đã thực thi? | Hồ sơ đánh dấu đã kiểm tra nhưng không có dấu thời gian hoặc người chịu trách nhiệm. |
+| **Source and identifiers** | Which source is authoritative for this person? Are IDs stable, scoped to the right namespace and tenant? | Two IAM profiles linked to one worker ID due to sync bugs. |
+| **Proofing evidence** | Are method, outcome, timestamp, and acting person/system documented? | A privileged account lacking proof it ever completed required verification. |
+| **Validity** | Is the evidence reliable enough and still fitting for the requested identity type/task? | A partner record confirmed by a sponsor whose contract expired. |
+| **Binding** | Was the verified participant accurately bound to the source identity and accounts? | Manually linking an IdP User to the wrong HR record. |
+| **Consistency** | Are there material conflicts across HR, IAM, IdP, and apps? | Duplicate employee IDs, mismatched start dates, recycled email. |
+| **Assurance level** | Does the proofing outcome match the risk-based trust required for the operation? | Account created via email invite requesting access to highly sensitive data. |
+| **Risk events** | Are there spoofing alerts, identity complaints, fraud, or suspicious recoveries? | A user reports never having requested an account under their name. |
+| **Audit evidence** | Can we trace who reviewed, verdict, exceptions, and executed actions? | Record marked checked with no timestamp or accountable actor. |
 
-Trong một số khung đánh giá, **Identity Assurance Level (IAL)** được dùng để chỉ mức bảo đảm danh tính dựa trên quy trình proofing. Không nên tự gán IAL cao chỉ vì người dùng bật MFA hoặc vì tài khoản nằm trong IdP: **mức bảo đảm proofing** và **mức bảo đảm xác thực** là hai khía cạnh khác nhau. Khi dùng một mức IAL hoặc khung bảo đảm cụ thể, cần xác định yêu cầu và bằng chứng theo đúng chính sách, tiêu chuẩn và quy trình mà tổ chức áp dụng.
+In some frameworks, **Identity Assurance Level (IAL)** denotes identity assurance based on proofing. Never self-assign high IAL merely because a user enabled MFA or exists in the IdP: **proofing assurance** and **authentication assurance** are two separate dimensions. When applying a specific IAL or assurance framework, define requirements and evidence strictly per organizational policy, standards, and workflows.
 
-### Ba lớp độ tin cậy cần nối với nhau
+### Three Trust Layers That Must Connect
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn định danh có thẩm quyền<br/>HR / đối tác / quy trình đăng ký"] --> P["Kết quả identity proofing<br/>Bằng chứng, độ tin cậy, thời điểm"]
-    P --> I["Identity trong IAM<br/>ID ổn định và trạng thái"]
-    I --> A["Tài khoản tại IdP / ứng dụng"]
-    A --> R["Phiên, nhóm, vai trò và quyền"]
-    P --> V["Rà soát proofing theo rủi ro"]
+    S["Authoritative identity source<br/>HR / partner / registration flow"] --> P["Identity proofing result<br/>Evidence, trust level, timestamp"]
+    P --> I["Identity in IAM<br/>Stable ID and status"]
+    I --> A["Accounts in IdP / applications"]
+    A --> R["Sessions, groups, roles, and access"]
+    P --> V["Risk-based proofing review"]
     I --> V
     A --> V
-    V --> C["Kết luận và hành động có kiểm soát"]
+    V --> C["Conclusion and controlled actions"]
 ~~~
 
-Một chuỗi liên kết sai ở bất kỳ bước nào có thể khiến quyền gắn vào **nhầm người**. Việc User đăng nhập được chỉ cho thấy cơ chế xác thực chấp nhận người đang kiểm soát authenticator; chưa đủ chứng minh hồ sơ HR và bằng chứng danh tính ban đầu đã được nối đúng.
+A broken link at any step can bind permissions to the **wrong person**. A User logging in successfully shows only that authentication accepted whoever controls the authenticator; it does not prove the HR record and initial identity evidence were connected accurately.
 
-## 3. Khi nào phải kích hoạt proofing review?
+## 3. When Should a Proofing Review Be Triggered?
 
-Nên kết hợp **rà soát định kỳ theo rủi ro** với **rà soát do sự kiện**. Tần suất, ngưỡng kích hoạt và mức kiểm tra phải do chính sách của tổ chức quy định; không có một chu kỳ cố định phù hợp cho mọi danh tính.
+Combine **risk-based periodic reviews** with **event-driven reviews**. Frequency, trigger thresholds, and inspection rigor must be defined by organizational policy; no single cadence fits all identities.
 
-| Tác nhân kích hoạt | Điều cần đánh giá | Hành động có thể phù hợp |
+| Trigger | What to Evaluate | Potentially Appropriate Action |
 | --- | --- | --- |
-| **Đến kỳ rà soát** | Hồ sơ còn đủ bằng chứng, đúng người và đáp ứng yêu cầu hiện tại? | Đối chiếu hồ sơ, kiểm tra rủi ro; tái xác minh nếu thiếu hoặc giảm độ tin cậy. |
-| **Joiner / tái tuyển dụng** | Đã xác minh đúng người chưa; hồ sơ cũ có liên kết hợp lệ với người quay lại không? | Đối sánh nguồn, làm proofing theo chính sách; không tự hồi sinh toàn bộ quyền cũ. |
-| **Mover** | Thay đổi vai trò/nguồn có làm phát sinh yêu cầu tin cậy danh tính cao hơn hoặc mâu thuẫn định danh không? | Đánh giá mức bảo đảm; re-proofing khi cần, đồng thời access review riêng. |
-| **Leaver** | Có tài khoản, liên kết danh tính hoặc bằng chứng cần lưu để kiểm toán và chống tái sử dụng nhầm? | Thu hồi truy cập; giữ hồ sơ đúng hạn lưu giữ, không trì hoãn việc khóa quyền. |
-| **Yêu cầu quyền nhạy cảm** | Proofing hiện tại có đủ tin cậy cho thao tác/dữ liệu dự kiến? | Kiểm tra trước khi cấp quyền; yêu cầu xác minh bổ sung khi chính sách đòi hỏi. |
-| **Khôi phục tài khoản / MFA** | Có dấu hiệu kẻ khác đang tìm cách chiếm danh tính? | Tăng kiểm soát recovery; xác minh lại người sở hữu khi rủi ro cao. |
-| **Cảnh báo gian lận hoặc hồ sơ trùng** | Danh tính bị giả mạo, liên kết nhầm, nguồn bị xâm phạm hoặc dữ liệu sai? | Mở case điều tra, hạn chế hoạt động rủi ro, đối chiếu bằng chứng và xử lý thủ công. |
-| **Thay đổi nguồn dữ liệu** | HR chuyển hệ thống, di trú IdP hoặc thay đổi mapping có làm mất tính toàn vẹn danh tính? | Đối soát định danh và tập tài khoản theo manifest migration. |
-| **Khiếu nại danh tính / quyền riêng tư** | Người liên quan phủ nhận hoặc yêu cầu sửa thông tin định danh? | Xác minh yêu cầu, điều tra có kiểm soát và sửa nguồn dữ liệu hợp lệ. |
+| **Scheduled review due** | Does the profile still hold sufficient evidence, match the right person, and meet current mandates? | Reconcile records, assess risk; re-verify if missing or trust degraded. |
+| **Joiner / rehire** | Was the right person verified; does the prior record validly link to the returning worker? | Match against source, proof per policy; never blindly resurrect all old rights. |
+| **Mover** | Does the role/source change introduce higher identity trust mandates or ID conflicts? | Evaluate assurance level; re-proof when needed alongside separate access reviews. |
+| **Leaver** | Are there accounts, identity links, or evidence to retain for audit and prevent wrongful reuse? | Revoke access; keep records per retention rules without delaying access locks. |
+| **Sensitive access request** | Is current proofing trustworthy enough for intended operations/data? | Check prior to granting; mandate supplemental verification when policy requires. |
+| **Account / MFA recovery** | Are there signs someone else is attempting identity takeover? | Tighten recovery controls; re-verify owner when risk is elevated. |
+| **Fraud alert or duplicate profile** | Is identity spoofed, mislinked, source compromised, or data wrong? | Open investigation case, restrict risky activity, reconcile evidence manually. |
+| **Data source migration** | Did an HR switch, IdP migration, or mapping change break identity integrity? | Reconcile identifiers and account sets against migration manifests. |
+| **Identity / privacy dispute** | Does the subject repudiate or request corrections to identifying info? | Verify request, investigate under controls, fix authoritative source data. |
 
-### Không đồng nhất Mover với re-proofing bắt buộc
+### Do Not Equate Mover With Mandatory Re-Proofing
 
-Một nhân viên chuyển từ hỗ trợ sang kế toán cần **rà soát và thay đổi quyền** theo RBAC/ABAC, nhưng nếu định danh vẫn chắc chắn và loại truy cập mới không đòi mức tin cậy cao hơn, có thể **không cần** xác minh lại giấy tờ. Ngược lại, khi một tài khoản được đề nghị trở thành quản trị viên hệ thống nhạy cảm mà hồ sơ chỉ có bước xác minh tối thiểu, quy trình có thể phải kiểm tra lại mức bảo đảm danh tính trước khi cấp quyền.
+An employee moving from support to accounting needs an **RBAC/ABAC access review and update**, yet if identification remains solid and new access demands no higher trust, re-collecting ID documents may be **unnecessary**. Conversely, when an account is nominated as a sensitive system administrator after only minimal onboarding checks, the workflow may need to verify identity assurance before granting access.
 
-Sự kiện Mover là một **điểm đánh giá rủi ro**, không phải lệnh tự động thu thập lại toàn bộ dữ liệu cá nhân.
+A Mover event is a **risk evaluation checkpoint**, not an automatic command to re-collect all personal data.
 
-## 4. Quy trình rà soát proofing theo rủi ro
+## 4. Risk-Based Proofing Review Workflow
 
-Quy trình tham khảo gồm bảy bước có thể thực hiện bằng workflow IAM/IGA và đội bảo mật:
+A reference seven-step process executable by IAM/IGA workflows and security teams:
 
-1. **Khởi tạo review case.** Ghi nhận danh tính, sự kiện kích hoạt, phạm vi, hệ thống liên quan, độ nhạy tác vụ và mức ưu tiên. Dùng ID bất biến; không mở case chỉ dựa vào tên hiển thị.
-2. **Xác minh nguồn và quyền truy cập dữ liệu.** Xác định HR, hệ thống nhà thầu hoặc nguồn đăng ký được ủy quyền; kiểm tra reviewer có quyền hợp lệ để xem bằng chứng hay không.
-3. **Thu thập dữ liệu tối thiểu.** Truy vấn metadata proofing trước: loại phương thức, thời điểm, kết luận, nguồn, mức bảo đảm được ghi nhận, phiên bản chính sách, liên kết tài khoản. Chỉ mở bằng chứng nhạy cảm khi thật sự cần.
-4. **Đối chiếu và đánh giá rủi ro.** Kiểm tra tính toàn vẹn định danh, sự trùng lặp, sự kiện mới, nguồn bất thường, tuổi của hồ sơ, dấu hiệu gian lận và yêu cầu bảo đảm hiện tại.
-5. **Chọn biện pháp.** Có thể chấp nhận nguyên trạng, yêu cầu xác minh thuộc tính đơn lẻ, yêu cầu re-proofing, chuyển đánh giá thủ công, tạm chặn cấp quyền mới hoặc hạn chế đường truy cập có nguy cơ theo chính sách.
-6. **Thực thi và xác minh.** Cập nhật trạng thái tin cậy, chứng cứ và các luồng liên quan; nếu cần hạn chế truy cập thì áp dụng ở IdP/ứng dụng, thu hồi phiên khi phù hợp và đọc lại kết quả.
-7. **Đóng case và đặt lịch xem xét lại.** Lưu quyết định, lý do, người xử lý, kết quả từng hệ thống, hạn ngoại lệ và thời điểm tái đánh giá; xử lý dữ liệu bằng chứng theo lịch lưu giữ.
+1. **Initiate review case.** Record identity, trigger event, scope, involved systems, operation sensitivity, and priority. Use immutable IDs; never open cases solely by display name.
+2. **Verify source and data access permissions.** Identify HR, contractor systems, or authorized registration sources; verify the reviewer has valid rights to view evidence.
+3. **Collect minimal data.** Query prior proofing metadata: method type, timestamp, outcome, source, recorded assurance level, policy version, account links. Open sensitive raw evidence only when genuinely required.
+4. **Reconcile and assess risk.** Check identity integrity, duplicates, new events, anomalous sources, record age, fraud signals, and current assurance mandates.
+5. **Select remediation.** Options include keeping as-is, verifying a single attribute, requiring re-proofing, routing to human assessment, pausing new grants, or restricting at-risk access paths per policy.
+6. **Execute and verify.** Update trust status, evidence, and related flows; if restricting access, enforce at IdP/apps, revoke sessions where appropriate, and read back results.
+7. **Close case and schedule follow-up.** Store verdict, rationale, actor, per-system results, exception expirations, and next review date; handle evidence data per retention schedule.
 
 ~~~mermaid
 flowchart TD
-    T["Sự kiện hoặc kỳ rà soát"] --> K["Tạo review case<br/>Xác định scope, rủi ro và owner"]
-    K --> E["Đối chiếu nguồn, metadata proofing<br/>và liên kết tài khoản"]
-    E --> D{"Bằng chứng và mức tin cậy<br/>còn đáp ứng chính sách?"}
-    D -->|Có| P["Xác nhận kết quả<br/>ghi bằng chứng kiểm toán"]
-    D -->|Không chắc| M["Yêu cầu làm rõ / human review"]
-    D -->|Không| R["Re-proofing hoặc xử lý gian lận<br/>theo mức rủi ro"]
-    M --> Q{"Đã giải quyết?"}
-    Q -->|Có| P
-    Q -->|Chưa| R
-    R --> C["Kiểm soát quyền/phiên khi cần<br/>và xác minh hệ thống đích"]
-    C --> H["Lưu kết luận, ngoại lệ có hạn,<br/>kế hoạch theo dõi"]
+    T["Event or periodic review"] --> K["Create review case<br/>Define scope, risk, and owner"]
+    K --> E["Reconcile source, proofing metadata,<br/>and account links"]
+    E --> D{"Evidence and trust level<br/>still meet policy?"}
+    D -->|Yes| P["Confirm outcome<br/>write audit evidence"]
+    D -->|Uncertain| M["Request clarification / human review"]
+    D -->|No| R["Re-proofing or fraud handling<br/>per risk level"]
+    M --> Q{"Resolved?"}
+    Q -->|Yes| P
+    Q -->|No| R
+    R --> C["Control access/sessions as needed<br/>and verify target systems"]
+    C --> H["Store conclusion, time-bound exceptions,<br/>follow-up plan"]
     P --> H
 ~~~
 
-### Tại sao cần tách người đánh giá và người được đánh giá?
+### Why Separate Reviewer From Subject Under Review?
 
-Nếu người dùng tự xác nhận danh tính, tự phê duyệt bằng chứng và tự cấp đặc quyền cho chính mình, hệ thống mất khả năng kiểm soát gian lận. Với trường hợp nhạy cảm, nên có **separation of duties (SoD)** giữa người yêu cầu, người xác minh, người phê duyệt ngoại lệ và người cấp quyền. Hành động của nhân viên xử lý review cũng phải được ghi log, gồm mọi lần mở hoặc xuất dữ liệu chứng minh danh tính.
+If users can confirm their own identity, approve their own evidence, and grant themselves privileges, the system loses fraud control. For sensitive cases, enforce **separation of duties (SoD)** across requester, verifier, exception approver, and privilege granter. Reviewer actions must also be logged, including every view or export of identity evidence.
 
-## 5. Khi nào cần re-proofing và xác minh lại bằng cách nào?
+## 5. When Is Re-Proofing Needed and How Should It Work?
 
-**Re-proofing** là thực hiện lại một phần hoặc toàn bộ hoạt động xác minh danh tính theo chính sách hiện hành để nâng hoặc khôi phục độ tin cậy. Nó có thể cần thiết khi:
+**Re-proofing** means re-executing part or all of identity verification under current policy to elevate or restore confidence. It may be necessary when:
 
-- Hồ sơ ban đầu thiếu bước xác minh mà quyền/tác vụ mới yêu cầu.
-- Bằng chứng xuất hiện dấu hiệu giả mạo, không khớp với nguồn có thẩm quyền hoặc bị khiếu nại.
-- Có dấu hiệu chiếm đoạt tài khoản và recovery thông thường không đủ thiết lập người sở hữu.
-- Một phép gộp/trùng tài khoản hoặc di trú hệ thống làm mất độ tin cậy của ánh xạ người–tài khoản.
-- Kết quả proofing trước đây không thể chứng minh hoặc không còn phù hợp với chính sách đang áp dụng cho tác vụ rủi ro cao.
+- The initial profile lacked verification steps demanded by new permissions/operations.
+- Evidence displays forgery signs, conflicts with authoritative sources, or faces disputes.
+- Account takeover is suspected and standard recovery cannot establish ownership.
+- An account merge/duplication or system migration degraded user–account mapping reliability.
+- Prior proofing outcomes lack auditability or no longer satisfy policy for high-risk tasks.
 
-Tùy rủi ro, có thể:
+Depending on risk, choose:
 
-| Mức xử lý | Khi nào phù hợp | Ví dụ |
+| Response Level | When Appropriate | Example |
 | --- | --- | --- |
-| **Đối chiếu dữ liệu** | Có thay đổi hành chính nhưng danh tính cơ bản vẫn đáng tin cậy. | So sánh mã HR và trạng thái hợp đồng sau Mover. |
-| **Xác minh lại một thuộc tính** | Một dữ liệu có ảnh hưởng đến quyền bị sai hoặc chưa rõ. | Xác nhận lại sponsor và ngày kết thúc hợp đồng. |
-| **Rà soát thủ công** | Bằng chứng mâu thuẫn, nghi ngờ giả mạo hoặc nguồn cấp không đáng tin. | Hai hồ sơ cùng nhận một tài khoản đích. |
-| **Re-proofing đầy đủ** | Không còn cơ sở tin cậy để liên kết danh tính với người dùng hoặc cần mức bảo đảm cao hơn. | Quy trình onboarding cũ không xác định được ai thực sự hoàn tất xác minh. |
-| **Điều tra gian lận / xử lý sự cố** | Có dấu hiệu chủ đích đánh cắp, mua bán hoặc giả mạo danh tính. | Có người phủ nhận từng đăng ký tài khoản được cấp dưới tên mình. |
+| **Data reconciliation** | Administrative changes occurred while core identity remains trustworthy. | Comparing HR ID and contract status after Mover. |
+| **Single-attribute re-verification** | One access-impacting attribute is wrong or unclear. | Re-confirming sponsor and contract end date. |
+| **Manual review** | Evidence conflicts, suspected forgery, or untrusted provenance. | Two records claiming one target account. |
+| **Full re-proofing** | No remaining trust basis linking identity to user, or higher assurance needed. | Legacy onboarding cannot identify who actually completed checks. |
+| **Fraud investigation / incident handling** | Signs of deliberate identity theft, trading, or forgery. | Someone denies ever registering an account opened in their name. |
 
-**Không có một bộ giấy tờ hay phương thức kiểm tra phù hợp với mọi người.** Việc thu thập bằng chứng phải tương xứng rủi ro, yêu cầu pháp luật và chính sách dữ liệu. Với xác minh từ xa, hệ thống cần xét nguy cơ giả mạo tài liệu, danh tính tổng hợp, video giả và hành vi thao túng quy trình; biện pháp đối phó có thể gồm đối chiếu nguồn đáng tin cậy, kiểm tra bằng chứng và sự tham gia của người xử lý được đào tạo. Không nên hứa rằng một dấu hiệu sinh trắc học hoặc phép so khớp tự động sẽ loại bỏ hoàn toàn gian lận.
+**No single document set or check method fits everyone.** Evidence collection must be proportionate to risk, laws, and data policies. For remote verification, address document forgery, synthetic identities, deepfake videos, and workflow manipulation; countermeasures include checking trusted sources, validating evidence, and involving trained operators. Never promise that one biometric cue or automated match eliminates all fraud.
 
-### Người dùng không thể hoàn tất bước xác minh tiêu chuẩn
+### Users Unable to Complete Standard Checks
 
-Cần cung cấp đường xử lý thay thế có kiểm soát cho người không thể dùng phương thức tự động, không có đủ loại giấy tờ theo mặc định hoặc gặp rào cản thiết bị, ngôn ngữ hay khả năng tiếp cận. Luồng thay thế vẫn phải đạt yêu cầu bảo đảm phù hợp, có người xử lý, bằng chứng và giới hạn ngoại lệ; không nên mặc định xem khác biệt dữ liệu cá nhân là dấu hiệu gian lận.
+Provide controlled alternative workflows for individuals unable to use automated methods, lacking default document types, or facing device, language, or accessibility barriers. Alternative flows must still meet appropriate assurance with operators, evidence, and exception limits; never treat personal data differences as automatic fraud indicators.
 
-## 6. Trạng thái review và quy tắc quyết định
+## 6. Review States and Decision Rules
 
-Một hệ thống IAM có thể dùng state machine nội bộ như sau (tên trạng thái chỉ mang tính minh họa):
+An IAM system may employ an internal state machine as follows (state names are illustrative):
 
-| Trạng thái | Ý nghĩa | Hành động tiếp theo |
+| State | Meaning | Next Action |
 | --- | --- | --- |
-| `NOT_DUE` | Chưa đến kỳ và không có trigger đang mở. | Tiếp tục theo dõi sự kiện rủi ro. |
-| `REVIEW_REQUIRED` | Có trigger hoặc kỳ hạn cần đánh giá. | Gán người phụ trách, khóa phạm vi case. |
-| `UNDER_REVIEW` | Đang đối chiếu bằng chứng và nguồn. | Thu thập tối thiểu, ghi log thao tác. |
-| `NEEDS_CLARIFICATION` | Có dữ liệu chưa rõ hoặc nguồn mâu thuẫn. | Yêu cầu giải trình, chặn tự động kết luận đạt. |
-| `REPROOFING_REQUIRED` | Cần xác minh danh tính lại theo chính sách. | Mở quy trình re-proofing phù hợp. |
-| `VERIFIED` | Kết quả review đạt yêu cầu tại thời điểm đánh giá. | Lưu bằng chứng, đặt kỳ/sự kiện tái đánh giá. |
-| `REJECTED` | Không đạt sau các bước kiểm tra cần thiết. | Áp dụng kiểm soát rủi ro, thông báo và cơ chế xử lý theo chính sách. |
-| `EXCEPTION_APPROVED` | Có ngoại lệ được cấp bởi người có thẩm quyền. | Giới hạn phạm vi, thời hạn, người chịu trách nhiệm và giám sát. |
+| `NOT_DUE` | Not yet due and no open triggers. | Keep monitoring risk events. |
+| `REVIEW_REQUIRED` | Trigger or scheduled cycle requires evaluation. | Assign owner, lock case scope. |
+| `UNDER_REVIEW` | Reconciling evidence and sources. | Minimal collection, log actions. |
+| `NEEDS_CLARIFICATION` | Unclear data or conflicting sources. | Request clarification, block automatic approval. |
+| `REPROOFING_REQUIRED` | Identity re-verification required per policy. | Initiate appropriate re-proofing flow. |
+| `VERIFIED` | Review passed requirements at assessment time. | Store evidence, schedule next periodic/event review. |
+| `REJECTED` | Failed after required verification steps. | Apply risk controls, notify, and offer policy remediation. |
+| `EXCEPTION_APPROVED` | Exception granted by authorized party. | Enforce scope, duration, accountable owner, and monitoring. |
 
-Trạng thái proofing review **không phải** trạng thái đăng nhập của IdP hay trạng thái employment ở HR. Một User có thể đang `UNDER_REVIEW` nhưng vẫn cần một phần quyền công việc để xử lý case; ngược lại, tài khoản đã `VERIFIED` vẫn phải bị thu hồi khi HR phát Leaver hợp lệ.
+Proofing review state is **neither** IdP login state nor HR employment state. A User may be `UNDER_REVIEW` yet still retain partial work access while the case resolves; conversely, a `VERIFIED` account must still be revoked when HR emits a valid Leaver.
 
-### Chính sách quyết định minh họa
+### Illustrative Decision Policy
 
-Pseudocode sau chỉ thể hiện cách liên kết chính sách. Nó không phải chính sách sẵn dùng của IdP/SCIM:
+The pseudocode below merely illustrates how policies connect. It is not a turnkey IdP/SCIM policy:
 
 ~~~text
-KHI có yêu cầu cấp đặc quyền:
-    KIỂM TRA identity.active và employmentEligibility
-    KIỂM TRA trạng thái proofing và mức bảo đảm yêu cầu
+WHEN a privileged access request arrives:
+    CHECK identity.active and employmentEligibility
+    CHECK proofing status and required assurance level
 
-    NẾU proofing đang có nghi vấn nghiêm trọng:
-        TỪ CHỐI tự động cấp đặc quyền mới
-        MỞ review case và thông báo người có thẩm quyền
-    NGƯỢC LẠI NẾU mức bảo đảm chưa đáp ứng:
-        YÊU CẦU re-proofing phù hợp trước khi xét cấp
-    NGƯỢC LẠI:
-        TIẾP TỤC kiểm tra RBAC/ABAC, phê duyệt, SoD, thời hạn
-        CẤP theo nguyên tắc quyền tối thiểu và đối soát đích
+    IF proofing has serious unresolved suspicion:
+        DENY automatic granting of new privileges
+        OPEN review case and notify authorized personnel
+    ELSE IF assurance level not yet met:
+        REQUIRE appropriate re-proofing before considering grant
+    ELSE:
+        PROCEED to check RBAC/ABAC, approvals, SoD, expiration
+        GRANT under least privilege and reconcile target
 
-KHI có Leaver hợp lệ:
-    THU HỒI quyền theo sự kiện Leaver, không chờ review proofing
+WHEN a valid Leaver arrives:
+    REVOKE permissions per Leaver event, do not wait for proofing review
 ~~~
 
-Trường hợp nghi ngờ chiếm đoạt tài khoản đang hoạt động đòi hỏi đánh giá ứng phó sự cố riêng, có thể cần vô hiệu hóa hoặc rút ngắn phiên ngay. Mức kiểm soát phải phù hợp rủi ro và có chủ sở hữu, tránh cả việc bỏ mặc đường truy cập nguy hiểm lẫn khóa tùy tiện mọi người vì sai khác dữ liệu nhỏ.
+Suspected takeover of an active account demands separate incident response assessment, potentially needing immediate session termination or shortening. Controls must fit risk and have owners, avoiding both leaving dangerous paths open and arbitrarily locking out people over minor data typos.
 
-## 7. Liên hệ với IdP, SSO, SCIM, RBAC/ABAC và tài khoản dịch vụ
+## 7. Relationship With IdP, SSO, SCIM, RBAC/ABAC, and Service Accounts
 
-| Thành phần | Vai trò trong quản lý proofing review | Giới hạn cần nhận biết |
+| Component | Role in Managing Proofing Reviews | Limits to Recognize |
 | --- | --- | --- |
-| **HR/nguồn định danh** | Cung cấp thông tin về quan hệ lao động, mã nguồn, thuộc tính và sự kiện JML. | Hồ sơ việc làm hợp lệ không tự chứng minh tất cả bằng chứng identity proofing. |
-| **IAM / IGA** | Tổ chức case review, phê duyệt, bằng chứng, trạng thái và chính sách. | Cờ xác nhận nội bộ phải có nguồn chứng cứ, người chịu trách nhiệm và thời điểm. |
-| **IdP** | Gắn danh tính với phương thức xác thực, chính sách đăng nhập và nhóm. | MFA tốt không tự nâng kết quả proofing ban đầu. |
-| **SSO (OIDC/SAML)** | Chuyển thông tin xác thực đã được tin cậy tới ứng dụng liên kết. | Ứng dụng không nên tự coi claim tùy ý là chứng minh proofing nếu không có hợp đồng/đảm bảo về nguồn. |
-| **SCIM / provisioning** | Tạo, cập nhật, vô hiệu hóa User và nhóm tại đích theo yêu cầu. | SCIM không phải giao thức kiểm tra giấy tờ hoặc đảm bảo người đăng nhập đúng chủ hồ sơ. |
-| **RBAC/ABAC** | Giới hạn quyền theo vai trò, thuộc tính, rủi ro và điều kiện. | Trạng thái proofing là một đầu vào chính sách nếu được bảo vệ; không thay kiểm tra tài nguyên, tenant hay thời hạn. |
-| **PAM** | Quản lý truy cập đặc quyền có hạn và phê duyệt tăng cường. | Proofing đạt không đồng nghĩa tài khoản đủ điều kiện giữ quyền admin thường trực. |
-| **Audit/monitoring** | Phát hiện bất thường, liên kết sự kiện, xác nhận xử lý và lưu vết. | Log không được chứa bản sao giấy tờ, token hay dữ liệu nhạy cảm không cần thiết. |
+| **HR / identity source** | Supplies employment info, source IDs, attributes, and JML events. | Valid HR record does not prove all identity proofing evidence itself. |
+| **IAM / IGA** | Orchestrates review cases, approvals, evidence, states, and policies. | Internal confirmation flags require evidence sources, accountable actors, and timestamps. |
+| **IdP** | Ties identities to authenticators, login policies, and groups. | Good MFA does not automatically upgrade initial proofing results. |
+| **SSO (OIDC/SAML)** | Passes trusted authentication info to federated apps. | Apps should not treat arbitrary claims as proofing proof without source contracts/assurances. |
+| **SCIM / provisioning** | Creates, updates, disables target Users and groups on request. | SCIM is not a protocol to inspect IDs or guarantee the logged-in user is the record owner. |
+| **RBAC / ABAC** | Limits access by role, attribute, risk, and conditions. | Proofing state is one protected policy input; does not replace resource, tenant, or duration checks. |
+| **PAM** | Manages time-bound privileged access and heightened approvals. | Passing proofing does not qualify an account for standing admin rights. |
+| **Audit / monitoring** | Spots anomalies, correlates events, confirms execution, preserves trails. | Logs must not store ID scans, tokens, or unnecessary sensitive data. |
 
-Một thiết kế hợp lý có thể giữ kết quả review trong hệ thống IAM/IGA, rồi xuất **tín hiệu đáng tin cậy đã được quy ước** cho IdP hoặc policy engine nếu ứng dụng thật sự cần. Tín hiệu phải có tính toàn vẹn, thời hạn hiệu lực và ngữ cảnh sử dụng. Không truyền tự do ảnh giấy tờ hoặc toàn bộ chi tiết xác minh cho mọi ứng dụng chỉ để kiểm tra một điều kiện truy cập.
+A sound design keeps review outcomes in IAM/IGA and exports **agreed trustworthy signals** to the IdP or policy engine only if apps truly need them. Signals need integrity protection, validity windows, and usage context. Never pass ID photos or full verification details freely to every app just to evaluate one access rule.
 
-### Tài khoản dịch vụ và workload
+### Service Accounts and Workloads
 
-**Identity proofing theo nghĩa xác minh con người không được áp dụng máy móc cho service account.** Với danh tính máy, bài toán tương ứng là xác minh **dịch vụ có thật, ai chịu trách nhiệm, workload chạy ở đâu và nguồn nào có quyền tạo danh tính đó**. Hoạt động rà soát tập trung vào:
+**Human-style identity proofing must not be mechanically applied to service accounts.** For machine identities, the equivalent problem is verifying **the service is real, who is accountable, where the workload runs, and which source is authorized to create it**. Reviews focus on:
 
-- Owner nghiệp vụ và owner kỹ thuật có còn làm việc, được phân công và đủ thẩm quyền không?
-- Tài khoản máy có liên kết đúng ứng dụng, môi trường và workload đang tồn tại không?
-- Credential, trust policy, mối liên kết federation, chứng chỉ hoặc khóa có còn đúng scope và hạn dùng không?
-- Có credential/tài khoản mồ côi do dự án bị dừng hoặc do owner rời tổ chức không?
-- Khi thay đổi owner hoặc decommission, đã thu hồi quyền, khóa và phiên cần thiết chưa?
+- Are business and technical owners still employed, assigned, and authorized?
+- Does the machine account link to the right active app, environment, and workload?
+- Are credentials, trust policies, federation bindings, certificates, or keys still scoped and unexpired?
+- Are there orphan credentials/accounts from retired projects or departed owners?
+- Upon owner change or decommissioning, were required permissions, keys, and sessions revoked?
 
-Ví dụ, khi người phát triển một job CI/CD nghỉ việc, không cần buộc “job” nộp giấy tờ tùy thân. Cần xác minh lại **chủ sở hữu dịch vụ**, nguồn cấp danh tính máy, phạm vi quyền và trạng thái credential, rồi thu hồi những quan hệ tin cậy không còn hợp lệ.
+For example, when a CI/CD job's developer resigns, do not force the "job" to submit a passport. Re-verify the **service owner**, machine identity issuer, permission scope, and credential state, revoking invalid trust links.
 
-## 8. Bảo vệ dữ liệu và chất lượng bằng chứng
+## 8. Data Protection and Evidence Quality
 
-Hồ sơ proofing có thể chứa thông tin nhận dạng cá nhân nhạy cảm. Vì vậy, rà soát hiệu quả phải đồng thời bảo đảm **tính toàn vẹn, tính bảo mật và khả năng kiểm toán**.
+Proofing profiles can contain sensitive PII. Thus, effective reviews must simultaneously maintain **integrity, confidentiality, and auditability**.
 
-### Thu thập và lưu giữ tối thiểu
+### Minimal Collection and Retention
 
-- Ưu tiên lưu **metadata kết quả** (phương thức, thời điểm, đơn vị xác minh, mã case, trạng thái) thay vì bản chụp bằng chứng khi không cần giữ nội dung gốc.
-- Chỉ thu thập thông tin cần thiết cho mức bảo đảm theo chính sách; áp dụng giới hạn mục đích sử dụng và lịch lưu giữ.
-- Mã hóa dữ liệu khi lưu và truyền, giới hạn người xem, ghi nhận mọi lần truy cập hoặc xuất bằng chứng.
-- Khi phải dùng ảnh giấy tờ hoặc sinh trắc học, cần căn cứ và biện pháp xử lý dữ liệu chuyên biệt; không để chúng rò rỉ qua log, ticket, email thông thường hay báo cáo toàn hệ thống.
-- Hỗ trợ chỉnh sửa thông tin sai tại nguồn có thẩm quyền và đồng bộ lại, giữ lịch sử thay đổi phù hợp yêu cầu kiểm toán.
+- Prefer storing **outcome metadata** (method, timestamp, verifier unit, case ID, status) instead of document scans when keeping raw content is unnecessary.
+- Collect only data needed for policy-defined assurance; enforce purpose limitation and retention schedules.
+- Encrypt data at rest and in transit, restrict viewers, and log every access or export of evidence.
+- When ID images or biometrics are required, apply dedicated basis and safeguards; prevent leaks via logs, tickets, routine emails, or broad reports.
+- Support fixing wrong details at authoritative sources and resyncing, keeping audit history per compliance needs.
 
-### Bằng chứng kỹ thuật và bằng chứng nghiệp vụ
+### Technical Evidence and Business Evidence
 
-Một case review có thể cần cả:
+A review case may need both:
 
-1. **Bằng chứng kỹ thuật:** kết quả kiểm tra ở dịch vụ proofing, mã tham chiếu, phiên bản quy trình, tính toàn vẹn liên kết tài khoản, kết quả đối soát.
-2. **Bằng chứng nghiệp vụ:** nguồn HR, sponsor nhà thầu, phê duyệt ngoại lệ, căn cứ yêu cầu loại quyền, ngày hiệu lực.
+1. **Technical evidence:** proofing service check outcomes, reference IDs, workflow version, account-link integrity, reconciliation outcomes.
+2. **Business evidence:** HR sources, contractor sponsors, exception approvals, justification for requested access tiers, effective dates.
 
-Nên ghi **reference đến bằng chứng trong kho được kiểm soát**, không nhúng nội dung gốc vào mọi event. Nếu nguồn gặp sự cố hoặc dữ liệu trùng, lưu lại dấu vết kiểm tra và người xử lý đủ để điều tra nhưng tránh nhân bản dữ liệu cá nhân không cần thiết.
+Record **references to evidence in controlled vaults**, rather than embedding raw payloads into every event. When sources fail or records collide, keep sufficient investigation trails and actor logs while avoiding duplicating personal data unnecessarily.
 
-### Ví dụ một record review nội bộ
+### Example Internal Review Record
 
-JSON này là mô hình minh họa phục vụ thiết kế, không phải payload SCIM/OIDC hay schema tiêu chuẩn:
+This JSON is an illustrative design model, not an SCIM/OIDC payload or standard schema:
 
 ~~~json
 {
@@ -264,106 +264,106 @@ JSON này là mô hình minh họa phục vụ thiết kế, không phải paylo
 }
 ~~~
 
-Không nên lưu bất kỳ `proofingEvidenceRef` nào dưới dạng URL công khai cho phép xem trực tiếp tài liệu. Giá trị `riskTier` và trạng thái trong ví dụ là quy ước nội bộ, cần có định nghĩa và quy trình xử lý cụ thể nếu triển khai thật.
+Never store any `proofingEvidenceRef` as a public URL exposing documents directly. `riskTier` and states in the example are internal conventions requiring concrete definitions and workflows in production.
 
-## 9. Các tình huống điển hình và cách xử lý
+## 9. Typical Scenarios and How to Handle Them
 
-### Tình huống A — Nhân viên được tuyển lại sau thời gian dài
+### Scenario A — Employee Rehired After a Long Absence
 
-**Hoàn cảnh:** Minh từng làm việc tại công ty, nghỉ việc rồi quay lại. HR tạo hồ sơ hợp đồng mới, còn IdP có tài khoản cũ đang bị vô hiệu hóa. Email của Minh trùng với email đã dùng trước đó.
+**Situation:** Minh worked at the company, resigned, and returned. HR creates a new contract record while the IdP holds the old disabled account. Minh's email matches the email used previously.
 
-**Rủi ro:** Hệ thống có thể nối nhầm nhân viên mới với tài khoản cũ vì chỉ so email, hoặc bật lại các quyền đặc quyền trước khi kiểm tra tính liên tục danh tính.
+**Risk:** The system might mislink the new hire to the old account via email matching alone, or re-enable privileged rights before checking identity continuity.
 
-**Cách xử lý:** Đối chiếu định danh nguồn theo chính sách tái tuyển dụng, xác minh người quay lại liên quan hợp lệ với hồ sơ trước, xem lại kết quả proofing và thực hiện re-proofing nếu cần. Sau đó cấp lại **quyền theo công việc hiện tại**, không khôi phục nguyên trạng mọi vai trò cũ; xác minh các tài khoản đích và ghi audit.
+**Handling:** Cross-check source identifiers per rehire policy, verify the returning individual validly corresponds to the prior record, review proofing history, and execute re-proofing if needed. Then grant **permissions matching current work**, never restoring all old roles verbatim; reconcile target accounts and log audits.
 
-### Tình huống B — Hai tài khoản dùng cùng một mã nhân sự
+### Scenario B — Two Accounts Sharing One Worker ID
 
-**Hoàn cảnh:** Đợt di trú IdP khiến hai User cùng trỏ tới một `employeeId`; một tài khoản có đặc quyền.
+**Situation:** An IdP migration caused two Users to point to one `employeeId`; one account holds elevated privileges.
 
-**Rủi ro:** Hành vi truy cập có thể bị ghi cho sai người; quy trình Mover hoặc Leaver có thể thu hồi nhầm hoặc bỏ sót quyền.
+**Risk:** Access activity may be attributed to the wrong person; Mover or Leaver flows may revoke wrongly or miss permissions.
 
-**Cách xử lý:** Tạm ngừng việc **tự động cấp thêm quyền nhạy cảm** cho các liên kết chưa rõ; mở case, đối chiếu danh tính từ nguồn đáng tin cậy, kiểm tra mapping, lịch sử proofing, những tài khoản có quyền và chủ sở hữu. Khi xử lý, phải đối soát lại toàn bộ tài khoản liên quan và đánh giá quyền còn hiệu lực. Không gộp hồ sơ chỉ dựa vào tên/email.
+**Handling:** Pause **automated granting of extra sensitive access** on ambiguous links; open a case, reconcile identity against trusted sources, inspect mappings, proofing history, privileged accounts, and owners. Upon resolution, reconcile all involved accounts and audit active permissions. Never merge records solely by name/email.
 
-### Tình huống C — Người dùng mất MFA và yêu cầu recovery
+### Scenario C — User Loses MFA and Requests Recovery
 
-**Hoàn cảnh:** Một nhân viên yêu cầu đặt lại yếu tố MFA qua email. Cùng thời điểm, hệ thống phát hiện đăng nhập từ bối cảnh bất thường.
+**Situation:** An employee requests an MFA reset via email. Concurrently, the system detects logins from an anomalous context.
 
-**Rủi ro:** Người tấn công có thể kiểm soát kênh email và tìm cách chiếm tài khoản qua khôi phục.
+**Risk:** An attacker may control the email channel and attempt account takeover via recovery.
 
-**Cách xử lý:** Áp dụng quy trình recovery tương xứng rủi ro, tăng xác minh người sở hữu, giám sát và phê duyệt thủ công khi cần. Kiểm tra nguồn, bằng chứng và kết quả; nếu có chỉ dấu xâm nhập, xử lý sự cố phiên/credential. Sau recovery, không tự gán quyền cao hơn trước.
+**Handling:** Apply a risk-proportionate recovery workflow, heighten owner verification, and add monitoring and manual approvals when needed. Check sources, evidence, and outcomes; if compromise indicators exist, run session/credential incident handling. Post-recovery, never grant higher access than before.
 
-### Tình huống D — Mover sang vị trí nhạy cảm
+### Scenario D — Mover to a Sensitive Position
 
-**Hoàn cảnh:** Thảo chuyển sang nhóm vận hành tài chính và yêu cầu quyền duyệt thanh toán. Hồ sơ proofing ban đầu chỉ gồm bước xác minh tối thiểu trong onboarding.
+**Situation:** Thảo transfers to financial operations and requests payment approval rights. Initial proofing included only minimal onboarding checks.
 
-**Rủi ro:** Mức tin cậy danh tính có thể thấp hơn yêu cầu của tác vụ nhạy cảm.
+**Risk:** Identity trust level may fall below what sensitive operations demand.
 
-**Cách xử lý:** Kiểm tra yêu cầu mức bảo đảm cho quyền mới; nếu chưa đạt, yêu cầu proofing bổ sung trước khi cấp đặc quyền. Đồng thời kiểm tra SoD, RBAC/ABAC, phê duyệt của resource owner và thu hồi quyền vai trò cũ không còn cần thiết.
+**Handling:** Check assurance requirements for the new rights; if unmet, mandate supplemental proofing before granting privileges. Simultaneously verify SoD, RBAC/ABAC, resource owner approvals, and revoke unneeded old role access.
 
-### Tình huống E — Nhân sự nghỉ việc đang có case proofing chưa đóng
+### Scenario E — Departing Employee With an Open Proofing Case
 
-**Hoàn cảnh:** Hồ sơ của An đang chờ rà soát do dữ liệu trùng; HR phát sự kiện Leaver có hiệu lực hôm nay.
+**Situation:** An's record awaits review due to duplicate data; HR emits a Leaver event effective today.
 
-**Rủi ro:** Nếu hệ thống chờ case proofing hoàn tất rồi mới khóa tài khoản, An có thể tiếp tục truy cập sau thời điểm rời tổ chức.
+**Risk:** If the system waits for the proofing case to close before locking the account, An may continue accessing past their departure time.
 
-**Cách xử lý:** **Thực thi Leaver và thu hồi quyền đúng hiệu lực**, đồng thời giữ case bằng chứng để giải quyết trùng hồ sơ, tài khoản liên kết và lưu trữ theo chính sách. Đánh giá riêng liệu còn User/tài khoản nào cũng phải chịu tác động do ánh xạ sai.
+**Handling:** **Execute Leaver and revoke permissions at the effective time**, while retaining the evidence case to resolve duplicate records, linked accounts, and retention per policy. Separately assess whether other Users/accounts were impacted by the mis-mapping.
 
-## 10. Kiểm toán và chỉ số vận hành
+## 10. Auditing and Operational Metrics
 
-Một hệ thống review có khả năng kiểm toán cần trả lời:
+An auditable review system must answer:
 
-- **Ai** đã kích hoạt rà soát, dựa trên sự kiện hoặc kỳ hạn nào?
-- **Danh tính và tài khoản nào** thuộc phạm vi, nguồn dữ liệu có thẩm quyền là gì?
-- **Bằng chứng nào** được xem, loại/phương thức nào, kết luận của ai và phiên bản chính sách nào?
-- **Rủi ro nào** khiến case cần làm rõ, re-proofing, hạn chế quyền hoặc điều tra?
-- **Ai** chấp thuận ngoại lệ, phạm vi và thời hạn bao lâu, ai chịu trách nhiệm theo dõi?
-- **Hệ thống nào** đã được cập nhật, thực sự áp dụng thay đổi ra sao và còn sai lệch nào chưa giải quyết?
+- **Who** triggered the review, and based on which event or schedule?
+- **Which identities and accounts** are in scope, and what are the authoritative data sources?
+- **Which evidence** was inspected, type/method, whose verdict, and which policy version?
+- **Which risk** required clarification, re-proofing, access limits, or investigation?
+- **Who** approved exceptions, for what scope and duration, and who owns follow-up?
+- **Which systems** were updated, how were changes applied, and what discrepancies remain unresolved?
 
-Các chỉ số nên được phân tích theo mức rủi ro và loại danh tính:
+Metrics should be analyzed by risk level and identity type:
 
-| Chỉ số | Phát hiện vấn đề gì? | Lưu ý khi đọc |
+| Metric | What Issue Does It Detect? | Caveats When Interpreting |
 | --- | --- | --- |
-| Tỷ lệ hồ sơ thiếu bằng chứng phù hợp | Lỗ hổng quy trình proofing cũ hoặc migration. | Phân nhóm theo nhiệm vụ và mức bảo đảm cần thiết. |
-| Số hồ sơ trùng/liên kết không chắc chắn | Nguy cơ gán tài khoản cho nhầm người. | Ưu tiên hồ sơ có đặc quyền hoặc tài nguyên nhạy cảm. |
-| Thời gian giải quyết review case | Tốc độ xử lý rủi ro danh tính. | So sánh theo mức độ nghiêm trọng, không ép case khó đóng sớm. |
-| Số case re-proofing đang chờ quá hạn | Rủi ro truy cập chưa được xử lý hoặc chặn nhu cầu hợp lệ. | Cần theo dõi ảnh hưởng người dùng và biện pháp tạm thời. |
-| Tỷ lệ ngoại lệ còn hiệu lực sau hạn | Điểm yếu trong thu hồi kiểm soát tạm thời. | Đối soát thực tế và kiểm tra quyền phát sinh. |
-| Số tài khoản đích sai ánh xạ sau xử lý | Đánh giá hiệu quả cập nhật IdP, SCIM và connector. | Ghi theo từng hệ thống, tránh chỉ đếm lệnh gửi thành công. |
-| Tỷ lệ khiếu nại/kháng nghị thành công | Dấu hiệu quyết định review thiếu chính xác. | Có thể gợi ý cần cải thiện quy trình và khả năng tiếp cận. |
+| Rate of profiles lacking valid evidence | Gaps in legacy proofing or migrations. | Segment by job role and required assurance. |
+| Count of duplicate/uncertainly linked profiles | Risk of giving accounts to wrong people. | Prioritize profiles holding privileges or sensitive resources. |
+| Review case resolution time | Speed of addressing identity risk. | Benchmark by severity; do not rush complex cases closed. |
+| Count of overdue pending re-proofing cases | Unresolved access risk or blocked valid business needs. | Track user impact and interim controls. |
+| Rate of exceptions still active past expiration | Weaknesses in revoking temporary controls. | Reconcile actual state and audit emergent rights. |
+| Count of target accounts still mis-mapped post-handling | Effectiveness of IdP, SCIM, and connector updates. | Track per target system rather than just counting sent commands. |
+| Successful appeal/overturn rate | Signs of inaccurate review verdicts. | May indicate needed improvements in workflows and accessibility. |
 
-Nên có cơ chế **phản hồi, khiếu nại và sửa sai** khi người dùng bị chặn do thông tin nhầm lẫn. Với kết quả tự động có ảnh hưởng đáng kể, tổ chức cần xem xét kiểm tra con người, giải thích được lý do, lưu dấu quyết định và cách xử lý theo chính sách dữ liệu hiện hành.
+Provide **feedback, appeal, and correction** mechanisms when users are blocked by inaccurate data. For automated outcomes with significant impact, consider human review, explainable rationales, decision trails, and handling aligned with current data policies.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Câu 1.** Một nhân viên vừa đổi phòng ban nhưng hồ sơ định danh không thay đổi, không có dấu hiệu gian lận và vai trò mới không đòi mức bảo đảm cao hơn. Có phải re-proofing toàn bộ không?
+**Question 1.** An employee just switched departments while identity records remain unchanged, no fraud signals exist, and the new role needs no higher assurance. Must full re-proofing run?
 
-*Gợi ý:* Không mặc định. Thực hiện Mover và access review để tính lại quyền; chỉ yêu cầu proofing lại nếu có trigger hoặc yêu cầu bảo đảm cụ thể.
+*Hint:* Not by default. Execute Mover and access reviews to recompute permissions; require re-proofing only if triggers or specific assurance mandates apply.
 
-**Câu 2.** Tài khoản đã đăng nhập qua SSO bằng MFA. Có thể suy ra hồ sơ proofing ban đầu đủ tin cậy cho quyền quản trị nhạy cảm không?
+**Question 2.** An account logged in via SSO with MFA. Can we conclude initial proofing is trustworthy enough for sensitive admin rights?
 
-*Gợi ý:* Không. Xác thực và proofing giải quyết hai câu hỏi khác nhau; phải xem kết quả/bằng chứng proofing và chính sách cho quyền đó.
+*Hint:* No. Authentication and proofing answer different questions; inspect proofing outcomes/evidence and policies governing that permission.
 
-**Câu 3.** Một hệ thống phát hiện hai User cùng trỏ đến một mã HR và một User đang giữ quyền cao. Nên hành động ra sao?
+**Question 3.** A system detects two Users pointing to one HR ID, with one User holding high privileges. How should it respond?
 
-*Gợi ý:* Mở case kiểm tra mapping, hạn chế tự động cấp thêm quyền nhạy cảm, đối chiếu nguồn có thẩm quyền, đánh giá phiên và quyền hiện tại, khắc phục liên kết sai và readback ở hệ thống đích.
+*Hint:* Open a mapping review case, halt automated addition of sensitive rights, cross-check authoritative sources, evaluate active sessions and permissions, fix wrong links, and read back target systems.
 
-**Câu 4.** Vì sao không nên gửi ảnh giấy tờ định danh tới tất cả ứng dụng qua provisioning?
+**Question 4.** Why should ID document images not be pushed to all applications via provisioning?
 
-*Gợi ý:* Không cần thiết cho phần lớn quyết định truy cập, làm tăng diện lộ dữ liệu nhạy cảm. Nên giữ bằng chứng trong hệ thống kiểm soát và chia sẻ tín hiệu/trạng thái tối thiểu có hợp đồng tin cậy.
+*Hint:* Unnecessary for most access decisions and expands exposure of sensitive data. Keep evidence in controlled systems and share minimal trusted signals/statuses under trust agreements.
 
-**Câu 5.** Trong lúc đang rà soát proofing, HR phát Leaver hợp lệ. Quy trình nào phải được ưu tiên?
+**Question 5.** During a proofing review, HR emits a valid Leaver. Which workflow takes priority?
 
-*Gợi ý:* Thu hồi truy cập theo Leaver đúng thời điểm hiệu lực; tiếp tục xử lý hồ sơ proofing để bảo đảm tất cả tài khoản liên kết được xác định, điều tra và lưu giữ bằng chứng cần thiết.
+*Hint:* Revoke access per Leaver at the effective timestamp; continue processing the proofing case to ensure all linked accounts are identified, investigated, and necessary evidence retained.
 
-**Câu 6.** Với service account dùng cho job sao lưu, có nên thực hiện xác minh giấy tờ của chính tài khoản không?
+**Question 6.** For a service account running backup jobs, should document verification be performed on the account itself?
 
-*Gợi ý:* Không. Cần rà soát danh tính workload, owner, quyền, credential và vòng đời dịch vụ; proofing con người áp dụng khi cần xác minh chủ sở hữu hoặc người đại diện có thẩm quyền.
+*Hint:* No. Review workload identity, owner, permissions, credentials, and service lifecycle; human proofing applies when verifying accountable human owners or authorized representatives.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Rà soát proofing** kiểm tra lại độ tin cậy của danh tính và chất lượng liên kết người–tài khoản; **authentication** kiểm tra phiên đăng nhập, còn **access review** kiểm tra quyền cần thiết.
-- Kết hợp **lịch rà soát theo rủi ro** và **trigger theo sự kiện**; không mặc định Mover luôn cần nộp lại giấy tờ hay MFA có thể thay proofing.
-- Rà soát cần nguồn có thẩm quyền, metadata/bằng chứng đủ kiểm tra, đánh giá mức bảo đảm, khả năng re-proofing, phê duyệt độc lập, ngoại lệ có hạn và đối soát kết quả.
-- **IdP/SSO, SCIM, RBAC/ABAC** hỗ trợ đăng nhập, cấp phát và thực thi quyền; chúng chỉ sử dụng kết quả proofing đúng cách khi có liên kết, nguồn tin cậy và chính sách rõ ràng.
-- Trong **Joiner–Mover–Leaver**, phải giữ quyền truy cập phù hợp với trạng thái thật, thu hồi khi hết nhu cầu và kiểm tra quyền tồn dư tại mọi tài khoản đích.
-- Bảo vệ dữ liệu cá nhân bằng **thu thập tối thiểu, kiểm soát xem bằng chứng, thời hạn lưu giữ và audit**, kèm phương án xử lý thủ công khi người dùng có căn cứ khiếu nại.
+- **Proofing review** re-checks identity trustworthiness and person–account link quality; **authentication** checks login sessions, while **access review** checks needed permissions.
+- Combine **risk-based review schedules** with **event triggers**; never assume Mover always requires re-submitting documents or that MFA replaces proofing.
+- Reviews require authoritative sources, verifiable metadata/evidence, assurance assessment, re-proofing capability, independent approvals, time-bound exceptions, and outcome reconciliation.
+- **IdP/SSO, SCIM, and RBAC/ABAC** support login, provisioning, and access enforcement; they use proofing outcomes properly only with clear bindings, trusted provenance, and explicit policies.
+- Across **Joiner–Mover–Leaver**, keep access aligned with real state, revoke when needs end, and check residual access across all target accounts.
+- Protect personal data via **minimal collection, evidence-viewing controls, retention limits, and audits**, paired with manual remediation paths for valid user appeals.

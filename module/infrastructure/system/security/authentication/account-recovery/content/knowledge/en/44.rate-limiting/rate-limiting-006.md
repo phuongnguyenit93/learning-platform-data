@@ -1,132 +1,132 @@
 # Distributed limiter state
 
-Một giới hạn “mỗi tài khoản chỉ được gửi một số yêu cầu trong một khoảng thời gian” cần có trạng thái để nhớ những yêu cầu đã xảy ra. Khi dịch vụ khôi phục chạy trên nhiều instance, trạng thái đó phải phản ánh cùng một ngân sách thay vì mỗi instance tự cấp một ngân sách riêng.
+A limit stating "each account may send only a certain number of requests within a time period" requires state to remember requests that have already occurred. When the recovery service runs across multiple instances, that state must reflect a single shared budget rather than each instance granting its own separate budget.
 
-**Distributed limiter state** là dữ liệu và cơ chế phối hợp dùng để đưa ra quyết định giới hạn trong hệ thống phân tán. Bài toán không chỉ là đặt một bộ đếm vào Redis hoặc database. Cần xác định ai có quyền cập nhật, thao tác nào phải nguyên tử, dữ liệu tồn tại bao lâu và hệ thống sẽ làm gì khi không biết chắc kết quả của một lần cập nhật.
+**Distributed limiter state** comprises the data and coordination mechanisms used to make rate-limiting decisions in a distributed system. The problem is not simply putting a counter in Redis or a database. You must determine who has authority to update, which operations must be atomic, how long data persists, and what the system does when the outcome of an update is uncertain.
 
-Trong khôi phục tài khoản, sai lệch trạng thái có thể khiến SMS bị gửi quá mức, mã được thử thêm nhiều lần hoặc người hợp lệ bị hạn chế không đúng. Mức bảo đảm cần được chọn theo ý nghĩa của hành động, không chỉ theo tốc độ xử lý.
+In account recovery, state discrepancies can cause excessive SMS sends, extra code-guessing attempts, or legitimate users being throttled improperly. Guarantee levels must be chosen based on the meaning of the action, not solely on processing speed.
 
-## 1. Vì sao trạng thái cục bộ không biểu diễn ngân sách chung?
+## 1. Why does local state fail to represent a shared budget?
 
-Giả sử một policy minh họa cho phép tối đa 5 lần gửi trong một cửa sổ cho cùng một đích nhận. Dịch vụ có 3 instance, mỗi instance giữ bộ đếm riêng.
+Suppose an illustrative policy allows at most 5 sends in a window for the same recipient. The service has 3 instances, each maintaining its own counter.
 
-Nếu request được phân phối đều, cả ba instance có thể cho phép 5 lần, tạo ra tổng cộng 15 lần gửi. Khi autoscaling thêm instance hoặc tiến trình khởi động lại, ngân sách cục bộ có thể xuất hiện thêm.
+If requests are evenly distributed, all three instances may allow 5 sends, producing 15 sends total. When autoscaling adds instances or processes restart, additional local budgets can appear.
 
-Các con số này chỉ minh họa tác động của việc tách trạng thái, không phải ngưỡng khuyến nghị cho khôi phục.
+These numbers only illustrate the effect of splitting state, not recommended thresholds for recovery.
 
 ~~~text
-                     ┌─ Instance A: counter A
-Các request cùng đích ├─ Instance B: counter B
-                     └─ Instance C: counter C
+                         ┌─ Instance A: counter A
+Requests for same target ├─ Instance B: counter B
+                         └─ Instance C: counter C
 
-Nếu A, B, C không cùng phối hợp:
-  mỗi nơi có thể cho rằng ngân sách vẫn còn.
+If A, B, and C do not coordinate:
+  each may assume budget still remains.
 ~~~
 
-Sticky session không giải quyết đầy đủ vấn đề. Client có thể thay kết nối, một đường API khác có thể gọi tới instance khác, và failover có thể chuyển lưu lượng sang nơi chưa có lịch sử.
+Sticky sessions do not fully solve the problem. Clients can switch connections, another API path can hit a different instance, and failover can shift traffic to a node with no history.
 
-Trạng thái cục bộ vẫn có ích để bảo vệ tài nguyên của chính instance hoặc giảm tải đầu vào. Cần gọi đúng phạm vi của nó, thay vì coi đó là giới hạn toàn hệ thống.
+Local state remains useful for protecting an instance's own resources or shedding inbound load. Label its scope accurately rather than treating it as a system-wide limit.
 
-## 2. Trạng thái nào cần được chia sẻ?
+## 2. Which state must be shared?
 
-Trước khi chọn kho dữ liệu, hãy định nghĩa ngữ nghĩa của ngân sách:
+Before choosing a data store, define the semantics of the budget:
 
-| Loại ngân sách | Dữ liệu cần biểu diễn | Điều có thể sai nếu mất trạng thái |
+| Budget type | Data to represent | What goes wrong if state is lost |
 | --- | --- | --- |
-| Yêu cầu bắt đầu khôi phục | Số yêu cầu theo thực thể và thời gian | Dò hoặc tạo yêu cầu quá mức |
-| Gửi email, SMS hoặc cuộc gọi | Lượt gửi đã cấp quyền, đã giữ chỗ hoặc đã thực hiện | Khuếch đại tác dụng phụ và chi phí |
-| Thử OTP hoặc mã dự phòng | Lịch sử lần thử theo phạm vi bảo mật | Có thêm cơ hội đoán bằng chứng |
-| Resend trong giao dịch | Lần gửi gần nhất, thời điểm được gửi tiếp | Gửi dồn hoặc chặn người dùng quá lâu |
-| Ngân sách nhà cung cấp | Phần tài nguyên đã phân bổ hoặc tiêu thụ | Vượt khả năng xử lý hoặc chi phí dự kiến |
-| Idempotency của thao tác | Quan hệ giữa thao tác và kết quả đã ghi nhận | Retry làm tính phí hoặc thực hiện lặp |
+| Recovery initiation requests | Request count by entity and time | Excessive probing or request creation |
+| Sending email, SMS, or calls | Permitted, reserved, or executed sends | Amplified side effects and cost |
+| OTP or backup-code attempts | Attempt history per security scope | Extra evidence-guessing opportunities |
+| Resend within transaction | Most recent send, next permitted time | Burst sends or overly long user blocks |
+| Provider budget | Allocated or consumed resource share | Exceeding capacity or expected cost |
+| Operation idempotency | Mapping between operation and recorded outcome | Retries double-charge or repeat execution |
 
-Không phải tất cả dữ liệu trên phải nằm trong cùng một kho. Một limiter chống tải có thể chấp nhận sai số mà bộ đếm lần thử bảo mật không chấp nhận.
+Not all of the above data must reside in the same store. A load-shedding limiter may tolerate error margins that a security attempt counter cannot accept.
 
-Trạng thái token đã dùng, challenge đã tiêu thụ và session bị thu hồi có ý nghĩa riêng. Không gộp chúng vào một cache bộ đếm rồi mặc nhiên cho phép reset khi cache biến mất.
+Used token state, consumed challenges, and revoked sessions carry distinct semantics. Never lump them into a counter cache and allow them to reset by default whenever the cache disappears.
 
-## 3. Định danh ổn định quyết định khả năng chia sẻ
+## 3. Stable identifiers determine shareability
 
-Hai instance chỉ chia sẻ ngân sách nếu chúng tính ra cùng một thực thể và cùng một quy tắc.
+Two instances only share a budget if they compute the exact same entity and the exact same rule.
 
-Một khóa khái niệm có thể gồm:
+A conceptual key may consist of:
 
 ~~~text
 namespace / tenant / operation / subjectType / subjectReference
 ~~~
 
-Ví dụ, giới hạn gửi SMS và giới hạn thử OTP cần mục đích riêng. Ngân sách của tenant này cũng không được vô tình dùng chung với tenant khác.
+For example, SMS sending limits and OTP attempt limits need separate purposes. One tenant's budget must never accidentally be shared with another tenant.
 
-Các yếu tố cần thống nhất:
+Elements that must be consistent:
 
-- Quy tắc chuẩn hóa định danh của hệ thống tài khoản.
-- Nguồn xác định tenant và địa chỉ mạng đáng tin.
-- Cách ánh xạ các endpoint tới cùng một thao tác nghiệp vụ.
-- Đơn vị chi phí, cửa sổ thời gian và thuật toán.
-- Cách diễn giải dữ liệu khi policy hoặc schema thay đổi.
+- Account-system identifier normalization rules.
+- Authoritative sources for resolving tenants and network addresses.
+- How endpoints map to the same business operation.
+- Cost units, time windows, and algorithms.
+- How data is interpreted when policies or schemas change.
 
-Không tự sửa email bằng quy tắc của một nhà cung cấp khác. Không tin header địa chỉ mạng do client tùy ý khai báo.
+Do not rewrite emails using another provider's rules. Do not trust network address headers arbitrarily declared by the client.
 
-Có thể dùng HMAC cho tham chiếu định danh trong tên khóa để tránh đặt email hoặc số điện thoại thô vào kho limiter. Tham chiếu đó vẫn có khả năng liên kết và cần được bảo vệ.
+HMAC can be used for identifier references in key names to avoid storing raw emails or phone numbers in the limiter store. Those references remain linkable and must be protected.
 
-Thay secret HMAC hoặc đổi namespace có thể làm cùng một thực thể nhận một khóa mới và được cấp lại ngân sách. Việc luân chuyển khóa cần kế hoạch chuyển trạng thái; không chỉ đổi cấu hình rồi coi lịch sử cũ không còn liên quan.
+Changing the HMAC secret or namespace can give the same entity a fresh key and re-grant its budget. Key rotation requires a state-transition plan; do not simply swap config and treat old history as irrelevant.
 
-## 4. Điểm quyết định phải bao gồm kiểm tra và cập nhật
+## 4. The decision point must combine check and update
 
-Mẫu xử lý dưới đây có race condition dù mọi instance đọc cùng một Redis:
+The following pattern has a race condition even if every instance reads the same Redis:
 
 ~~~text
-A đọc số lượt còn lại: 1
-B đọc số lượt còn lại: 1
+A reads remaining attempts: 1
+B reads remaining attempts: 1
 
-A cho phép và ghi còn 0
-B cũng cho phép và ghi còn 0
+A allows and writes 0 remaining
+B also allows and writes 0 remaining
 ~~~
 
-Kết quả cuối vẫn là 0 nhưng hai thao tác đã được cấp quyền.
+The final value is still 0, yet two operations were authorized.
 
-Cần một thao tác có ngữ nghĩa tương đương:
+An operation with equivalent semantics to the following is needed:
 
 ~~~text
 tryAcquire(key, cost):
-  đọc trạng thái hiện tại
-  áp dụng quy tắc thời gian và policy
-  kiểm tra ngân sách
-  nếu đủ: trừ hoặc dành ngân sách
-  ghi trạng thái và thời hạn phù hợp
-  trả quyết định
+  read current state
+  apply time and policy rules
+  check budget
+  if sufficient: deduct or reserve budget
+  persist state and appropriate expiration
+  return decision
 ~~~
 
-Phần quyết định này phải được điều phối nguyên tử trong phạm vi mà policy yêu cầu, chẳng hạn bằng transaction với khóa phù hợp, cập nhật có điều kiện hoặc logic thực thi tại kho dữ liệu.
+This decision logic must be coordinated atomically within the scope required by policy, such as via transactions with proper locking, conditional updates, or execution inside the data store.
 
-Redis cung cấp thực thi Lua script nguyên tử; trong lúc script chạy, các hoạt động khác trên server bị chặn. Đây là công cụ để kết hợp đọc và ghi, không phải lý do đặt công việc dài hoặc không giới hạn vào script. Xem [Redis: Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+Redis provides atomic Lua script execution; while a script runs, other operations on the server are blocked. It is a tool for combining reads and writes, not a reason to put long or unbounded work inside scripts. See [Redis: Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
-Tính nguyên tử ở kho limiter không bao trùm một lần gọi SMS bên ngoài hay một transaction ở database khác. Ranh giới đó cần được thiết kế riêng.
+Atomicity in the limiter store does not cover an external SMS call or a transaction in another database. Those boundaries must be designed separately.
 
-## 5. Thuật toán khác nhau cần trạng thái khác nhau
+## 5. Different algorithms require different state
 
-| Thuật toán | Trạng thái cốt lõi | Lưu ý trong môi trường phân tán |
+| Algorithm | Core state | Distributed environment considerations |
 | --- | --- | --- |
-| Fixed window | ID cửa sổ và bộ đếm | Tăng bộ đếm phải phối hợp; biên cửa sổ có thể tạo burst |
-| Sliding log | Các sự kiện trong khoảng xét | Cần xóa dữ liệu cũ và giới hạn kích thước |
-| Sliding window xấp xỉ | Các bộ đếm theo khoảng cùng trọng số | Sai số phải được chấp nhận và hiểu rõ |
-| Token bucket | Số token hiện tại và mốc refill | Tính refill, trừ token và ghi mốc phải nhất quán |
-| Khoảng chờ resend | Thời điểm được gửi tiếp hoặc lần gửi đã ghi nhận | Không để request đồng thời cùng giành một lượt |
+| Fixed window | Window ID and counter | Counter increments must coordinate; window edges can cause bursts |
+| Sliding log | Events within the evaluation interval | Must prune old entries and bound size |
+| Approximate sliding window | Interval counters with weights | Approximation error must be acceptable and understood |
+| Token bucket | Current token count and refill timestamp | Refill calculation, deduction, and timestamp writes must stay consistent |
+| Resend cooldown | Next allowed time or recorded send time | Prevent concurrent requests from claiming the same slot |
 
-Không thể đổi thuật toán chỉ bằng đổi tên cấu hình nếu dữ liệu cũ vẫn được diễn giải theo thuật toán trước.
+You cannot switch algorithms merely by renaming configuration if old data is still interpreted under the previous algorithm.
 
-Với bộ đếm fixed window, cần định nghĩa rõ đang đếm mọi lần thử hay chỉ thao tác được cấp quyền. Tăng cả request bị từ chối có thể đúng với ngân sách chống thăm dò, nhưng không có cùng ý nghĩa với “đã gửi bao nhiêu SMS”.
+For fixed-window counters, define clearly whether every attempt or only admitted operations are counted. Incrementing rejected requests may fit anti-probing budgets, but does not share the same meaning as "how many SMS were sent."
 
-## 6. Ví dụ token bucket với thời gian do hệ thống kiểm soát
+## 6. Token bucket example with system-controlled time
 
-Mô hình dưới đây minh họa một bucket có capacity, refill rate và cost. Nó không phải mã thư viện hoàn chỉnh:
+The model below illustrates a bucket with capacity, refill rate, and cost. It is not complete library code:
 
 ~~~text
-Trong một thao tác nguyên tử:
+Within an atomic operation:
 
-  kiểm tra policy và cost hợp lệ
-  state = đọc bucket
+  validate policy and cost
+  state = read bucket
 
-  nếu bucket thực sự được phép khởi tạo:
+  if bucket is genuinely eligible to initialize:
       tokens = capacity
       lastRefill = trustedNow
 
@@ -135,163 +135,163 @@ Trong một thao tác nguyên tử:
 
   available = min(capacity, tokens + elapsed * refillRate)
 
-  nếu available >= cost:
+  if available >= cost:
       available = available - cost
       decision = ALLOW
-  ngược lại:
+  else:
       decision = DENY
 
-  ghi available và effectiveNow
-  đặt thời hạn lưu theo ngữ nghĩa bucket
-  trả decision
+  write available and effectiveNow
+  set retention period per bucket semantics
+  return decision
 ~~~
 
-Thời gian do client gửi không được quyết định refill. Các instance cần dùng nguồn thời gian hoặc cơ chế thời gian được thiết kế nhất quán cho điểm quyết định.
+Client-submitted time must not govern refills. Instances must use a time source or time-handling mechanism designed consistently for the decision point.
 
-Giữ mốc không lùi giúp tránh một lớp lỗi do đồng hồ lùi, nhưng không xử lý mọi vấn đề về clock. Nếu đồng hồ có thẩm quyền nhảy xa về phía trước, bucket có thể được refill sớm. Kiến trúc cần xét cả sai lệch đồng hồ và hành vi của kho dữ liệu khi đổi node.
+Keeping the timestamp monotonic avoids one class of backward-clock bugs, but does not solve all clock issues. If the authoritative clock jumps far forward, buckets can refill prematurely. The architecture must consider both clock skew and store behavior across node changes.
 
-Đơn vị tính cũng phải nhất quán. Trộn giây với mili giây hoặc làm tròn token khác nhau giữa các phiên bản có thể tạo ra mức cấp quyền ngoài dự kiến. Nếu dùng đơn vị nguyên để biểu diễn phần nhỏ của token, phải xác định giới hạn và cách làm tròn.
+Units must also match consistently. Mixing seconds with milliseconds or rounding tokens differently across versions can yield unexpected admission levels. If using integer units to represent fractional tokens, define bounds and rounding behavior.
 
-## 7. TTL là một phần của policy
+## 7. TTL is part of the policy
 
-TTL không chỉ là tối ưu dọn bộ nhớ. Khi một khóa biến mất, hệ thống thường khởi tạo trạng thái mới; điều đó có thể cấp lại quyền.
+TTL is not just memory-cleanup optimization. When a key disappears, the system typically initializes fresh state; that can re-grant permissions.
 
 ### Fixed window
 
-Thời hạn lưu cần bao phủ cửa sổ mà bộ đếm đại diện. Nếu mỗi lần đọc đều vô tình đẩy thời điểm hết hạn ra xa, policy có thể biến từ cửa sổ cố định thành một dạng chờ kéo dài.
+Retention duration must cover the window the counter represents. If every read inadvertently pushes expiration forward, the policy can morph from a fixed window into an extended lockout.
 
 ### Token bucket
 
-Nếu khóa hết hạn khi bucket vẫn chưa refill đầy, việc khởi tạo lại với capacity đầy sẽ cấp thêm ngân sách.
+If a key expires before the bucket has refilled completely, reinitializing at full capacity grants extra budget.
 
-Một cách suy nghĩ là chỉ xóa khi trạng thái không còn khác với một bucket được phép khởi tạo đầy. Với refill rate dương và policy không đổi, thời điểm bucket tự đầy phụ thuộc số token còn thiếu. Khoảng lưu cần xét điểm đó cùng yêu cầu vận hành của hệ thống.
+One way to think about it is deleting state only when it no longer differs from a bucket eligible to initialize full. With a positive refill rate and unchanged policy, the time until self-refill depends on missing tokens. Retention periods must account for that alongside operational requirements.
 
-### Bộ đếm lần thử bằng chứng
+### Evidence-attempt counters
 
-Thời gian giữ trạng thái phải phù hợp vòng đời bằng chứng và policy tổng hợp. Nếu giao dịch hoặc token vẫn còn giá trị nhưng bộ đếm biến mất sớm, bên gọi có thể được thử thêm.
+State retention must match the evidence lifecycle and aggregate policy. If a transaction or token remains valid while its counter vanishes early, the caller may gain extra attempts.
 
-Không đồng nhất “không tìm thấy khóa” với “chưa từng có yêu cầu”. Khóa có thể biến mất do hết hạn đúng policy, eviction, thao tác quản trị hoặc mất dữ liệu. Những nguyên nhân đó có ý nghĩa rất khác với một giới hạn bảo mật.
+Never equate "key not found" with "no request ever happened." Keys can disappear due to policy expiration, eviction, administrative action, or data loss. Those causes mean something very different from a security boundary.
 
-Tương tự, không nên để mọi request bị từ chối tự kéo dài thời gian hạn chế vô hạn. Người ngoài có thể lợi dụng việc đó để giữ nạn nhân trong trạng thái không thể khôi phục.
+Similarly, never let every rejected request extend the restriction duration indefinitely. Outsiders can exploit that to keep a victim unable to recover.
 
-## 8. Replication và failover có thể làm mất lịch sử
+## 8. Replication and failover can lose history
 
-Một primary có thể ghi nhận lượt đã tiêu thụ nhưng replica chưa nhận được cập nhật. Nếu failover diễn ra trong khoảng đó, primary mới có thể phục vụ trạng thái cũ.
-
-~~~text
-Primary P: đã cấp lượt, trạng thái mới là hết ngân sách.
-Replica R: vẫn còn bản cũ cho rằng có thể cấp thêm.
-
-P gặp sự cố.
-R được nâng lên.
-Request tiếp theo có thể được cấp theo lịch sử thiếu.
-~~~
-
-Redis sử dụng replication bất đồng bộ. Tài liệu cũng nêu rằng WAIT không biến các instance thành một hệ thống có strong consistency; ghi đã được xác nhận vẫn có thể bị mất khi failover tùy cấu hình. Tham khảo [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
-
-Điều này dẫn tới một quyết định kiến trúc:
-
-- Với bảo vệ tải, có thể chấp nhận một mức sai lệch được đánh giá rõ và có lớp giới hạn bổ sung.
-- Với giới hạn số lần thử bảo mật hoặc ngân sách cần bảo đảm nghiêm ngặt, cần kho có bảo đảm phù hợp hoặc một ranh giới kiểm soát bền vững bổ sung.
-- Không suy ra một cận sai lệch chắc chắn chỉ từ việc đã bật replica; lỗi lặp lại và phân vùng mạng có thể làm giả định đơn giản không còn đúng.
-
-Đọc replica để vẽ biểu đồ có thể phù hợp. Đọc trạng thái cũ rồi dùng nó cấp quyền mới là một quyết định khác.
-
-## 9. Nhiều chiều giới hạn không tự trở thành một transaction
-
-Một thao tác khôi phục có thể cần đồng thời ngân sách theo nguồn, đích nhận, tenant và toàn nhà cung cấp. Các khóa này thường được phân tán ở những nơi khác nhau.
-
-Trong Redis Cluster, các thao tác nhiều khóa liên quan cần xét hash slot. Hash tag cho phép bố trí các khóa về cùng slot để hỗ trợ trường hợp này, nhưng gom quá nhiều dữ liệu về một slot có thể tạo điểm nóng. Xem [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/#hash-tags).
-
-Một cách bố trí phù hợp cho bộ đếm theo tài khoản chưa chắc phù hợp cho ngân sách toàn dịch vụ. Không thể giả định một Lua script sẽ bao trùm mọi khóa trên mọi shard.
-
-Các lựa chọn thiết kế có thể gồm:
-
-| Cách tiếp cận | Đánh đổi |
-| --- | --- |
-| Một dịch vụ điều phối quyết định chung | Có điểm phối hợp rõ nhưng cần quản lý năng lực và sẵn sàng |
-| Các lớp limiter độc lập, cấp quyền chỉ khi mọi lớp cho phép | Có thể trừ ngân sách một lớp rồi bị lớp sau từ chối |
-| Giữ chỗ theo từng chiều rồi xác nhận | Cần xử lý hết hạn, retry và kết quả chưa rõ |
-| Phân bổ ngân sách nhỏ từ trung tâm cho các vùng | Giảm lượt gọi nhưng phải kiểm soát tổng phần đã cấp và vòng đời phân bổ |
-
-Nếu policy đếm mọi lần thử, việc lớp đầu đã tính một request rồi lớp sau từ chối có thể là chủ ý. Nếu policy đếm tác dụng phụ được phép, cần xác định cách hạch toán khác.
-
-Không hoàn ngân sách bằng một lệnh giảm tùy tiện. Chỉ được giải phóng đúng phần giữ chỗ còn thuộc thao tác đó, nếu không các retry đồng thời có thể tạo thêm ngân sách.
-
-## 10. Timeout nghĩa là chưa biết, không nhất thiết là chưa cập nhật
-
-Một request tới kho limiter có thể được thực thi nhưng phản hồi bị mất. Client thấy timeout rồi gọi lại có thể bị tính hai lần.
+A primary may record a consumed attempt while the replica has not yet received the update. If failover occurs in that gap, the new primary may serve stale state.
 
 ~~~text
-Ứng dụng gửi acquire cho thao tác X.
-Kho dữ liệu đã trừ ngân sách.
-Phản hồi bị mất.
+Primary P: granted attempt, new state is out of budget.
+Replica R: still holds old copy saying more can be granted.
 
-Ứng dụng chưa biết X đã được cấp hay chưa.
+P fails.
+R is promoted.
+Next request may be granted based on missing history.
 ~~~
 
-Với thao tác cần chống tính trùng, có thể dùng ID thao tác được ràng buộc với phạm vi và lưu kết quả quyết định trong khoảng thích hợp. Khi retry cùng thao tác, hệ thống tra kết quả tương ứng thay vì tự động trừ lần nữa.
+Redis uses asynchronous replication. Its documentation also notes that `WAIT` does not turn instances into a strongly consistent system; acknowledged writes can still be lost on failover depending on configuration. See [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
 
-ID do client cung cấp không được cho phép bỏ qua mọi giới hạn. Cần kiểm soát kích thước, phạm vi, thời gian lưu và việc tạo ID mới liên tục. Một quyết định đã cấp quyền cho một lần gửi cũng không phải giấy phép gửi lại nhiều lần.
+This leads to an architectural decision:
 
-Limiter và tác dụng phụ vẫn có hai trạng thái riêng:
+- For load protection, a clearly evaluated margin of error paired with additional limit layers may be acceptable.
+- For security attempt limits or budgets needing strict guarantees, choose a store with matching guarantees or an additional durable control boundary.
+- Never infer a strict error bound solely from enabling replicas; repeated faults and network partitions can invalidate simple assumptions.
 
-- Đã cấp ngân sách chưa chứng minh SMS đã được gửi.
-- Timeout từ nhà cung cấp không chứng minh SMS chưa được gửi.
-- Hoàn ngân sách quá sớm có thể khiến tổng tác dụng phụ vượt policy.
+Reading replicas to draw charts may be fine. Reading stale state and using it to grant fresh privileges is a different decision.
 
-Với workflow qua queue, giữ chỗ, trạng thái job và cơ chế idempotency phía thực thi cần phối hợp. Không thể suy ra “thực hiện đúng một lần” chỉ vì bộ đếm được cập nhật nguyên tử.
+## 9. Multiple limit dimensions do not automatically become one transaction
 
-## 11. Chọn hành vi khi không lấy được trạng thái
+A recovery operation may simultaneously require budgets by source, recipient, tenant, and global provider. Those keys are often distributed across different places.
 
-Hai phản ứng cực đoan đều có rủi ro:
+In Redis Cluster, multi-key operations must account for hash slots. Hash tags allow co-locating keys into the same slot to support this, though packing too much data into one slot can create hotspots. See [Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/#hash-tags).
 
-**Luôn cho qua:** lỗi kho limiter có thể biến endpoint gửi hoặc thử mã thành đường không giới hạn.
+A layout suited for per-account counters might not suit service-wide budgets. You cannot assume one Lua script spans all keys across all shards.
 
-**Luôn chặn mọi thứ:** một sự cố thành phần có thể làm người đang giữ token hợp lệ mất khả năng hoàn tất, dù kho xác minh token vẫn hoạt động.
+Design options may include:
 
-Hành vi nên được xác định theo thao tác:
-
-| Thao tác | Hướng dự phòng minh họa |
+| Approach | Trade-off |
 | --- | --- |
-| Tạo thêm lượt gửi tốn chi phí | Tạm từ chối hoặc trì hoãn theo ngân sách dự phòng đã thiết kế |
-| Thử mã ngắn khi không kiểm soát được số lần thử | Không bỏ qua điều kiện chống đoán |
-| Đọc trạng thái đã được bảo vệ | Có thể tiếp tục trong giới hạn tài nguyên cục bộ phù hợp |
-| Dùng token ngẫu nhiên hợp lệ | Chỉ tiếp tục nếu vẫn đáp ứng policy và kiểm tra trạng thái bảo mật có thẩm quyền |
-| Thay MFA hoặc passkey | Không giảm điều kiện xác minh chỉ vì limiter bị lỗi |
+| A centralized decision-coordination service | Clear coordination point, but requires capacity and availability management |
+| Independent limiter layers, allowing only when all layers pass | Earlier layer may deduct budget before a later layer rejects |
+| Per-dimension reservations followed by confirmation | Must handle expiration, retries, and uncertain outcomes |
+| Allocating small sub-budgets from center to regions | Reduces remote calls, but must bound total grants and allocation lifecycle |
 
-Bảng này là gợi ý phân loại, không phải quyền tự động cho qua một loại request.
+If policy counts all attempts, having an early layer charge a request that a later layer rejects may be intentional. If policy counts permitted side effects, different accounting rules are needed.
 
-Nếu dùng ngân sách cục bộ dự phòng, cần biết tổng số instance và thời gian nó được dùng. Mỗi instance tự có “một ít lượt” nhưng autoscaling không bị chặn có thể tạo ngân sách tổng không kiểm soát.
+Never refund budgets via an arbitrary decrement command. Only release the exact reservation belonging to that operation; otherwise concurrent retries can manufacture extra budget.
 
-Phân vùng mạng cũng không nên khiến mỗi vùng tự khởi tạo toàn bộ ngân sách toàn cục. Nếu ưu tiên tiếp tục phục vụ, phải xác định rõ sai số hoặc cách phân bổ quyền đã được chấp nhận.
+## 10. Timeout means unknown, not necessarily un-updated
 
-## 12. Triển khai policy và bảo vệ kho trạng thái
+A request to the limiter store may execute while the response is lost. A client seeing a timeout and retrying can be charged twice.
 
-Một lần rolling deployment có thể làm phiên bản cũ và mới cùng xử lý request. Nếu mỗi phiên bản dùng namespace riêng, tài khoản có thể đồng thời nhận hai ngân sách.
+~~~text
+Application sends acquire for operation X.
+Data store deducts budget.
+Response is lost.
 
-Cần có chiến lược tương thích:
+Application does not know whether X was granted.
+~~~
 
-- Cố định định danh thực thể khi thay đổi code không đổi ý nghĩa policy.
-- Ghi nhận schema hoặc phiên bản trạng thái khi cần.
-- Chuyển đổi dữ liệu bằng quy tắc không tự reset lịch sử.
-- Quy định phiên bản nào được phép ghi khi thuật toán thay đổi.
-- Xem việc đổi capacity, thời gian cửa sổ và cost là thay đổi ngữ nghĩa.
+For operations needing duplicate-charge protection, use an operation ID bound to the scope and store decision outcomes for an appropriate window. When retrying the same operation, look up the matching outcome instead of automatically deducting again.
 
-Bản thân kho limiter cần được bảo vệ khỏi lạm dụng tài nguyên. Hạn chế độ dài đầu vào, thời gian giữ khóa và số giá trị phát sinh. Với khóa nóng, cần đánh giá năng lực điểm điều phối; với khóa phân tán tùy ý, cần tránh cardinality không giới hạn.
+Client-supplied IDs must not allow bypassing all limits. Control size, scope, retention, and continuous minting of new IDs. A decision authorizing one send is also not a license to resend multiple times.
 
-Không để client có quyền ghi trực tiếp bộ đếm hoặc TTL. Quyền quản trị xóa dữ liệu cũng cần được kiểm soát vì nó có thể cấp lại ngân sách.
+The limiter and side effects still have two separate states:
 
-Dữ liệu quan sát có thể gồm độ trễ quyết định, timeout, lỗi failover, số lần khởi tạo bucket, eviction và tỷ lệ người hợp lệ hoàn tất khôi phục. Không đưa email, OTP hoặc token vào nhãn metric hoặc log.
+- Granted budget does not prove an SMS was sent.
+- A provider timeout does not prove an SMS was not sent.
+- Refunding budget too early can push total side effects past policy.
 
-## 13. Ví dụ: resend qua hai instance và một job đến trễ
+With queue-based workflows, reservations, job status, and execution-side idempotency must coordinate. You cannot infer "exactly-once execution" solely because a counter updated atomically.
 
-Mai mất thiết bị xác thực và yêu cầu gửi lại hướng dẫn. Hai request retry đến instance A và B.
+## 11. Choosing behavior when state cannot be retrieved
 
-Cả hai cùng gọi điểm quyết định cho cùng đích nhận và thao tác. Cơ chế nguyên tử chỉ cấp phần ngân sách phù hợp; nếu hai request thực chất là cùng một thao tác có idempotency được ràng buộc, chúng tham chiếu cùng kết quả thay vì tạo hai quyền gửi độc lập.
+Both extreme reactions carry risks:
 
-Một job đã được cấp quyền bị chậm trong queue. Khi nó chạy, hệ thống kiểm tra trạng thái giữ chỗ và điều kiện hiện tại trước khi gọi nhà cung cấp. Job đến trễ không được tự xem một lượt giữ chỗ đã hết hạn là quyền gửi vĩnh viễn.
+**Always allow:** limiter-store errors can turn send or code-attempt endpoints into unlimited paths.
 
-Trong lúc đó, nếu kho limiter failover và mất lịch sử gần nhất, hệ thống xử lý theo mức bảo đảm đã chọn cho gửi thông báo. Nó không dùng sự thiếu lịch sử ấy để khởi tạo lại số lần thử OTP hoặc làm token đã dùng trở thành hợp lệ.
+**Always block everything:** a single component outage can prevent someone holding a valid token from finishing, even when the token-verification store still works.
 
-Ví dụ cho thấy trạng thái limiter có ý nghĩa khi gắn với cùng thực thể, cùng thuật toán và cùng ranh giới cấp quyền. Kho dùng chung, thao tác nguyên tử, thời hạn và hành vi khi lỗi phải phối hợp để giới hạn vẫn giữ được ý nghĩa khi lưu lượng đi qua nhiều tiến trình.
+Behavior should be defined per operation:
+
+| Operation | Illustrative fallback direction |
+| --- | --- |
+| Creating new costly sends | Temporarily reject or delay under a designed fallback budget |
+| Short-code attempts when attempt counts cannot be controlled | Do not bypass anti-guessing conditions |
+| Reading already-protected state | May continue within appropriate local resource limits |
+| Using a valid high-entropy token | Proceed only if policy and authoritative security-state checks still pass |
+| Replacing MFA or passkeys | Do not relax verification requirements just because the limiter failed |
+
+This table is a classification guide, not automatic permission to wave a category of requests through.
+
+If using local fallback budgets, know the total instance count and how long the fallback applies. Each instance having "a few attempts" alongside unconstrained autoscaling can create an uncontrolled total budget.
+
+Network partitions must also not let every region initialize the full global budget independently. If prioritizing availability, explicitly define the tolerated overshoot or allocation split.
+
+## 12. Policy rollouts and protecting the state store
+
+A rolling deployment can have old and new versions handling requests simultaneously. If each version uses a separate namespace, an account can effectively receive two budgets at once.
+
+A compatibility strategy is needed:
+
+- Keep entity identifiers stable when code changes do not alter policy semantics.
+- Record state schemas or versions when needed.
+- Migrate data using rules that do not automatically reset history.
+- Specify which version may write when algorithms change.
+- Treat changes to capacity, window duration, and cost as semantic changes.
+
+The limiter store itself must be protected from resource abuse. Bound input lengths, lock hold times, and generated value counts. For hot keys, evaluate coordination-point capacity; for arbitrary distributed keys, avoid unbounded cardinality.
+
+Never give clients direct write access to counters or TTLs. Administrative deletion permissions must also be controlled because deleting state can re-grant budgets.
+
+Observability metrics can include decision latency, timeouts, failover errors, bucket initializations, evictions, and legitimate recovery completion rates. Never place emails, OTPs, or tokens in metric labels or logs.
+
+## 13. Example: resend across two instances and a delayed job
+
+Mai loses her authentication device and requests a resend of instructions. Two retry requests arrive at instances A and B.
+
+Both call the decision point for the same recipient and operation. The atomic mechanism grants only the appropriate budget share; if the two requests are genuinely the same operation with bound idempotency, they reference the same outcome rather than creating two independent send authorizations.
+
+An authorized job is delayed in the queue. When it runs, the system checks reservation state and current conditions before calling the provider. A delayed job must not treat an expired reservation as a permanent send authorization.
+
+Meanwhile, if the limiter store fails over and loses recent history, the system acts according to the guarantee level chosen for notification delivery. It does not use that missing history to reinitialize OTP attempt counts or make an already-used token valid again.
+
+The example shows that limiter state is meaningful only when tied to the same entity, the same algorithm, and the same authorization boundaries. Shared storage, atomic operations, retention periods, and failure behavior must work together so limits retain their meaning when traffic flows across multiple processes.

@@ -1,122 +1,122 @@
-# Cloud resource: kiểm kê tài nguyên cloud và xác định chủ sở hữu
+# Cloud Resource: Inventorying Cloud Resources and Identifying Ownership
 
-**Cloud resource** là tài nguyên được tạo, cấu hình hoặc vận hành trên nền tảng điện toán đám mây. Tài nguyên có thể là máy ảo, container, cụm Kubernetes, cơ sở dữ liệu, object storage, mạng ảo, load balancer, hàm serverless, khóa mã hóa, tài khoản dịch vụ, chính sách IAM hoặc thành phần quản trị khác. Mỗi tài nguyên có thể lưu trữ dữ liệu, xử lý yêu cầu, tạo kết nối hoặc cấp quyền cho tài nguyên khác, vì vậy đều có thể góp phần hình thành bề mặt tấn công.
+A **cloud resource** is a resource created, configured, or operated on a cloud computing platform. It can be a virtual machine, container, Kubernetes cluster, database, object storage, virtual network, load balancer, serverless function, encryption key, service account, IAM policy, or other management component. Each resource can store data, process requests, create connections, or grant permissions to other resources, and therefore can contribute to forming the attack surface.
 
-Kiểm kê cloud resource là quá trình phát hiện, định danh, phân loại và duy trì thông tin về các tài nguyên cloud trong phạm vi tổ chức quản lý. Mục tiêu không chỉ là đếm số máy ảo hay liệt kê dịch vụ đang chạy. Một danh mục hữu ích phải cho biết tài nguyên nào tồn tại, phục vụ mục đích gì, chứa hoặc xử lý dữ liệu nào, có thể được tiếp cận từ đâu, phụ thuộc vào thành phần nào và ai chịu trách nhiệm quản lý.
+Cloud resource inventorying is the process of discovering, identifying, classifying, and maintaining information about cloud resources within the scope managed by the organization. The goal is not merely counting virtual machines or listing running services. A useful catalog must tell you which resources exist, what purpose they serve, what data they hold or process, where they can be reached from, which components they depend on, and who is responsible for managing them.
 
-Trong bối cảnh quản lý bề mặt tấn công, **chủ sở hữu tài sản** là nhóm hoặc cá nhân chịu trách nhiệm về mục đích sử dụng, cấu hình, rủi ro và việc xử lý vấn đề của tài nguyên. Người tạo tài nguyên không nhất thiết là chủ sở hữu lâu dài. Nếu tài nguyên không có chủ sở hữu rõ ràng, tổ chức có thể bỏ sót cảnh báo, không đánh giá được tính cần thiết hoặc không biết ai có thẩm quyền thay đổi và ngừng tài nguyên.
+In attack surface management, the **asset owner** is the team or individual accountable for the resource's usage purpose, configuration, risk, and remediation of issues. The resource creator is not necessarily the long-term owner. Without a clear owner, the organization may miss alerts, fail to evaluate necessity, or not know who holds authority to modify or decommission the resource.
 
-## 1. Vì sao cần kiểm kê cloud resource?
+## 1. Why inventory cloud resources?
 
-Cloud cho phép tạo và hủy tài nguyên nhanh chóng qua console, API, CLI, pipeline hoặc mã hạ tầng. Một nhóm có thể triển khai nhiều tài nguyên trong vài phút; tài nguyên thử nghiệm có thể bị quên sau khi dự án kết thúc; một dịch vụ mới có thể tự tạo log, snapshot, role hoặc endpoint phụ trợ. Do đó, danh sách được lập thủ công một lần thường nhanh chóng không còn phản ánh thực tế.
+The cloud enables rapid creation and destruction of resources via console, API, CLI, pipelines, or infrastructure as code. A team can deploy many resources in minutes; test resources may be forgotten after a project ends; a new service may automatically generate logs, snapshots, roles, or auxiliary endpoints. Consequently, a one-time manual list quickly ceases to reflect reality.
 
-Kiểm kê có chủ sở hữu giúp tổ chức:
+An inventory with clear ownership helps the organization:
 
-- **Biết phạm vi đang bảo vệ:** xác định tài khoản, subscription, project, region, dịch vụ và tài nguyên thuộc phạm vi quản lý.
-- **Tìm điểm phơi lộ:** phát hiện endpoint công khai, cổng quản trị, storage mở, database có đường truy cập rộng hoặc dịch vụ không còn cần thiết.
-- **Hiểu quyền và dữ liệu:** nối tài nguyên với danh tính, chính sách IAM, secret, khóa mã hóa và loại dữ liệu mà tài nguyên xử lý.
-- **Phân tích quan hệ phụ thuộc:** biết một workload kết nối đến cơ sở dữ liệu nào, dùng role nào, lấy artifact ở đâu và được quản lý bởi pipeline nào.
-- **Giao trách nhiệm xử lý:** chuyển phát hiện đến đúng nhóm, theo dõi thời hạn và xác minh kết quả.
-- **Theo dõi thay đổi:** nhận biết tài nguyên mới, cấu hình thay đổi, tài nguyên bị bỏ quên hoặc thay đổi làm xuất hiện đường tấn công mới.
+- **Know the protected scope:** identify accounts, subscriptions, projects, regions, services, and resources under management.
+- **Find exposure points:** detect public endpoints, management ports, open storage, broadly accessible databases, or unneeded services.
+- **Understand permissions and data:** connect resources to identities, IAM policies, secrets, encryption keys, and the types of data they process.
+- **Analyze dependencies:** know which database a workload connects to, which role it uses, where it pulls artifacts from, and which pipeline manages it.
+- **Assign remediation accountability:** route findings to the right team, track deadlines, and verify outcomes.
+- **Track changes:** spot new resources, configuration changes, forgotten resources, or changes introducing new attack paths.
 
-Một tài nguyên chưa được xác định không thể được đánh giá đầy đủ. Ngược lại, có tên tài nguyên trong danh mục cũng chưa chứng minh tài nguyên an toàn. Danh mục là nền tảng để liên kết bằng chứng, kiểm soát và trách nhiệm.
+An unidentified resource cannot be fully assessed. Conversely, having a resource listed in the catalog does not prove it is secure. The catalog is the foundation for linking evidence, controls, and accountability.
 
-## 2. Phạm vi tài nguyên cloud cần nhận diện
+## 2. Scope of cloud resources to identify
 
-Phạm vi kiểm kê nên bao gồm cả tài nguyên đang chạy và tài nguyên có thể tạo ảnh hưởng đến môi trường cloud. Không nên chỉ giới hạn ở máy chủ hoặc dịch vụ có địa chỉ IP.
+Inventory scope should cover both running resources and resources capable of impacting the cloud environment. Do not limit scope to servers or services with IP addresses.
 
-| Nhóm tài nguyên | Ví dụ | Điểm cần chú ý khi kiểm kê |
+| Resource category | Examples | Points to note when inventorying |
 |---|---|---|
-| Tính toán | Virtual machine, autoscaling group, container, Kubernetes node, serverless function | Image, bản vá, cổng mở, workload identity, quyền thực thi |
-| Lưu trữ và dữ liệu | Object storage, block volume, file share, database, data warehouse, snapshot, backup | Phân loại dữ liệu, quyền truy cập, mã hóa, chia sẻ và lưu giữ |
-| Mạng | VPC/VNet, subnet, route table, security group, firewall, NAT, peering, load balancer | Ingress, egress, kết nối liên vùng và đường quản trị |
-| Danh tính và bảo mật | User, group, role, service principal, managed identity, policy, key, secret, certificate | Quyền hiệu lực, trust relationship, thời hạn và khả năng thu hồi |
-| Ứng dụng và tích hợp | API gateway, queue, event bus, webhook, function trigger, SaaS connector | Nguồn gọi, xác thực, dữ liệu trao đổi và giới hạn tin cậy |
-| Quản trị và quan sát | Logging workspace, monitoring, audit trail, backup vault, configuration service | Phạm vi bao phủ, quyền sửa log, lưu giữ và khả năng khôi phục |
-| Triển khai và chuỗi cung ứng | CI/CD runner, registry, artifact repository, deployment service, IaC state | Người sửa, danh tính triển khai, nguồn artifact và secret trong pipeline |
-| Tài nguyên quản lý | Cloud account, subscription, project, organization, folder, policy boundary | Chủ sở hữu cấp cao, phân tách môi trường và chính sách kế thừa |
+| Compute | Virtual machine, autoscaling group, container, Kubernetes node, serverless function | Images, patches, open ports, workload identity, execution permissions |
+| Storage and data | Object storage, block volume, file share, database, data warehouse, snapshot, backup | Data classification, access permissions, encryption, sharing, and retention |
+| Networking | VPC/VNet, subnet, route table, security group, firewall, NAT, peering, load balancer | Ingress, egress, cross-region connectivity, and management paths |
+| Identity and security | User, group, role, service principal, managed identity, policy, key, secret, certificate | Effective permissions, trust relationships, expiration, and revocability |
+| Applications and integration | API gateway, queue, event bus, webhook, function trigger, SaaS connector | Invocation sources, authentication, exchanged data, and trust limits |
+| Governance and observability | Logging workspace, monitoring, audit trail, backup vault, configuration service | Coverage, log modification permissions, retention, and recoverability |
+| Deployment and supply chain | CI/CD runner, registry, artifact repository, deployment service, IaC state | Who can edit, deployment identities, artifact sources, and pipeline secrets |
+| Management resources | Cloud account, subscription, project, organization, folder, policy boundary | High-level owners, environment separation, and inherited policies |
 
-Tùy nền tảng, cùng một khái niệm có thể có tên khác nhau. Ví dụ, phạm vi quản lý cấp cao có thể là account, subscription hoặc project. Khi xây dựng danh mục đa cloud, nên chuẩn hóa khái niệm chung nhưng vẫn lưu loại tài nguyên và định danh gốc của nhà cung cấp để tránh mất thông tin.
+Depending on the platform, the same concept may have different names. For example, a high-level management boundary may be an account, subscription, or project. When building a multi-cloud catalog, standardize common concepts while retaining native provider resource types and identifiers to avoid losing fidelity.
 
-### 2.1. Tài nguyên đang chạy và tài nguyên không hoạt động
+### 2.1. Running resources and inactive resources
 
-Tài nguyên không có trạng thái “running” vẫn có thể quan trọng. Snapshot, image, backup, disk, DNS record, khóa mã hóa, role, policy, registry và cấu hình mạng có thể tiếp tục chứa dữ liệu hoặc cho phép truy cập. Tài nguyên đã dừng có thể được khởi động lại; tài nguyên bị bỏ quên có thể chứa dữ liệu nhạy cảm hoặc giữ lại quyền truy cập.
+Resources not in a "running" state can still matter. Snapshots, images, backups, disks, DNS records, encryption keys, roles, policies, registries, and network configs can still contain data or permit access. Stopped resources can be restarted; forgotten resources may hold sensitive data or retain access privileges.
 
-Vì vậy, cần kiểm kê theo sự tồn tại và khả năng tạo tác động, không chỉ theo trạng thái sử dụng hiện tại. Trạng thái như `stopped`, `disabled`, `detached` hoặc `unused` cần được ghi nhận và xác minh với chủ sở hữu trước khi quyết định giữ, sửa hay loại bỏ.
+Therefore, inventory based on existence and potential impact, not solely current runtime state. Statuses such as `stopped`, `disabled`, `detached`, or `unused` must be recorded and verified with the owner before deciding to retain, modify, or remove.
 
-### 2.2. Tài nguyên tạm thời và tự động mở rộng
+### 2.2. Ephemeral and autoscaling resources
 
-Autoscaling, container orchestration, serverless và môi trường preview có thể tạo hoặc xóa tài nguyên liên tục. Nếu chỉ dựa vào danh sách chụp tại một thời điểm, tổ chức có thể bỏ lỡ workload tồn tại ngắn hạn hoặc không liên kết được instance với dịch vụ gốc.
+Autoscaling, container orchestration, serverless, and preview environments can create or delete resources continuously. Relying only on point-in-time snapshots risks missing short-lived workloads or failing to link instances back to parent services.
 
-Với tài nguyên động, hãy lưu quan hệ với workload, deployment, autoscaling group, cluster, namespace, service hoặc template đã tạo ra nó. Nên tổng hợp theo nhóm tài nguyên và đồng thời giữ khả năng truy vết đến instance cụ thể khi điều tra. Sự kiện tạo, thay đổi và xóa tài nguyên giúp bổ sung dữ liệu giữa các lần quét định kỳ.
+For dynamic resources, store relationships to the workload, deployment, autoscaling group, cluster, namespace, service, or template that created them. Aggregate by resource group while retaining traceability to specific instances during investigations. Resource creation, modification, and deletion events help fill gaps between scheduled scans.
 
-## 3. Các nguồn phát hiện và đối chiếu tài nguyên
+## 3. Discovery sources and resource reconciliation
 
-Không có một nguồn duy nhất luôn phản ánh đầy đủ mọi tài nguyên. Nên kết hợp nhiều nguồn có mục đích khác nhau và ghi nhận nguồn gốc của từng bản ghi.
+No single source always captures all resources completely. Combine sources serving different purposes and record the origin of each record.
 
-### 3.1. API kiểm kê và dịch vụ quản lý cloud
+### 3.1. Cloud inventory APIs and management services
 
-Cloud provider thường cung cấp API hoặc dịch vụ inventory/configuration để liệt kê tài nguyên theo account, subscription, project và region. Đây là nguồn quan trọng để truy vấn định danh, loại tài nguyên, trạng thái, cấu hình và một phần quan hệ. Cần xác nhận quyền đọc của tài khoản kiểm kê bao phủ đủ phạm vi, kể cả region hoặc dịch vụ ít được sử dụng.
+Cloud providers typically offer APIs or inventory/configuration services to list resources by account, subscription, project, and region. This is a primary source for querying identifiers, resource types, statuses, configurations, and partial relationships. Confirm that the inventory account's read permissions cover the full scope, including less-used regions or services.
 
-Nếu tổ chức có nhiều tài khoản, hãy dùng cơ chế truy cập tập trung được phê duyệt để thu thập dữ liệu. Không nên giả định tài khoản quản trị ở một project nhìn thấy toàn bộ tài nguyên của tổ chức. Các ngoại lệ về region, partition, tenant hoặc dịch vụ chuyên biệt cần được ghi nhận.
+In multi-account organizations, use an approved centralized access mechanism for collection. Do not assume an admin account in one project can see all organizational resources. Exceptions for regions, partitions, tenants, or specialized services must be documented.
 
-### 3.2. Infrastructure as Code và cấu hình triển khai
+### 3.2. Infrastructure as Code and deployment configs
 
-Terraform, CloudFormation, Bicep, Pulumi hoặc công cụ tương tự mô tả tài nguyên mong muốn và giúp xác định nhóm chịu trách nhiệm triển khai. Tuy nhiên, mã hạ tầng không phải danh mục đầy đủ của trạng thái thực tế: tài nguyên có thể được tạo thủ công, bị thay đổi ngoài pipeline, được tạo bởi dịch vụ quản lý hoặc tồn tại từ trước khi IaC được áp dụng.
+Terraform, CloudFormation, Bicep, Pulumi, or similar tools describe intended resources and help identify the team responsible for deployment. However, infrastructure code is not a complete catalog of live state: resources may be created manually, modified outside pipelines, generated by managed services, or predate IaC adoption.
 
-Hãy đối chiếu cấu hình khai báo với inventory thực tế để phát hiện drift, tài nguyên ngoài quản lý và tài nguyên đã khai báo nhưng không còn tồn tại. Trạng thái IaC cũng có thể chứa thông tin nhạy cảm hoặc định danh tài nguyên, nên cần bảo vệ quyền truy cập và lưu trữ.
+Reconcile declarative configs against live inventory to detect drift, unmanaged resources, and declared resources that no longer exist. IaC state can also hold sensitive info or resource identifiers, so protect its access and storage.
 
-### 3.3. Nguồn vận hành và bảo mật
+### 3.3. Operational and security sources
 
-Các nguồn bổ sung gồm CMDB, danh mục ứng dụng, hệ thống ticket, pipeline CI/CD, registry, DNS, certificate inventory, hệ thống IAM, công cụ giám sát, nhật ký audit, CSPM và hệ thống phát hiện workload. Mỗi nguồn nhìn thấy một góc khác nhau: DNS cho biết tên miền, IAM cho biết quan hệ quyền, pipeline cho biết đường triển khai, còn audit log cho biết ai đã tạo hoặc thay đổi tài nguyên.
+Additional sources include CMDBs, application catalogs, ticketing systems, CI/CD pipelines, registries, DNS, certificate inventories, IAM systems, monitoring tools, audit logs, CSPMs, and workload detection tools. Each source views a different angle: DNS reveals domains, IAM reveals permission relationships, pipelines reveal deployment paths, and audit logs reveal who created or altered a resource.
 
-Đối chiếu các nguồn giúp tìm ra tài nguyên chưa có chủ sở hữu, tài nguyên được tạo ngoài quy trình, tên miền trỏ đến endpoint cũ hoặc role không còn gắn với ứng dụng nào. Khi dữ liệu khác nhau, cần giữ lại thời điểm và nguồn quan sát để xác minh thay vì âm thầm ghi đè một giá trị.
+Reconciling sources helps uncover unowned resources, out-of-band provisioning, domains pointing to stale endpoints, or roles no longer tied to any application. When data conflicts, preserve observation timestamps and sources for verification rather than silently overwriting a value.
 
-### 3.4. Quan sát chủ động và xác minh có phạm vi
+### 3.4. Active observation and scoped verification
 
-Quét mạng, truy vấn endpoint và kiểm tra cấu hình chủ động có thể bổ sung thông tin về khả năng tiếp cận. Những hoạt động này cần tuân theo phạm vi và quyền hạn đã được phê duyệt. Kết quả quan sát từ bên ngoài không thay thế inventory của control plane vì nó không thể nhìn thấy đầy đủ tài nguyên nội bộ, tài nguyên không công khai hoặc quyền hiệu lực.
+Network scanning, endpoint querying, and active configuration checks can supplement reachability information. These activities must adhere to approved scope and authorization. External observations do not replace control-plane inventories because they cannot fully observe internal resources, private resources, or effective permissions.
 
-Ưu tiên nguồn API và cấu hình có quyền đọc phù hợp; sử dụng kiểm tra chủ động khi cần xác minh một giả định cụ thể. Ghi lại phương pháp, thời điểm, phạm vi và giới hạn của kết quả để người đọc không hiểu nhầm một lần quét là bằng chứng bao phủ toàn bộ cloud.
+Prioritize APIs and config sources with appropriate read access; use active checks to verify specific hypotheses. Record methodology, timestamps, scope, and result limitations so readers do not mistake a single scan for proof of full cloud coverage.
 
-## 4. Định danh và chuẩn hóa bản ghi tài nguyên
+## 4. Identifying and normalizing resource records
 
-Một danh mục đa nguồn cần tránh việc cùng một tài nguyên xuất hiện thành nhiều bản ghi hoặc hai tài nguyên khác nhau bị gộp nhầm. Tên hiển thị thường không đủ để định danh vì tên có thể trùng hoặc thay đổi.
+A multi-source catalog must avoid representing one resource as multiple records or mistakenly merging two distinct resources. Display names are usually insufficient as identifiers because names can collide or change.
 
-Nên dùng định danh ổn định của nhà cung cấp kết hợp với phạm vi chứa tài nguyên. Một định danh chuẩn có thể gồm:
+Use the provider's stable identifier combined with the containing scope. A standard identifier can include:
 
-- Nhà cung cấp cloud.
-- Organization, account, subscription hoặc project.
-- Region hoặc location nếu tài nguyên có phạm vi vùng.
-- Loại tài nguyên.
-- Resource ID gốc của nhà cung cấp.
-- Tên hiển thị và alias để hỗ trợ tìm kiếm.
+- Cloud provider.
+- Organization, account, subscription, or project.
+- Region or location if the resource is regionally scoped.
+- Resource type.
+- Provider-native Resource ID.
+- Display name and aliases to aid search.
 
-Ví dụ, `orders-db` có thể là tên hiển thị ở nhiều môi trường. Định danh cần phân biệt database production ở account sản xuất với database kiểm thử ở account QA. Không nên dùng tên ngắn làm khóa duy nhất trong danh mục.
+For example, `orders-db` may be a display name across multiple environments. The identifier must distinguish the production database in the production account from the test database in the QA account. Do not use short names as unique keys in the catalog.
 
-### 4.1. Trường thông tin cốt lõi
+### 4.1. Core information fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Resource ID | Định danh duy nhất trong phạm vi nhà cung cấp |
-| Provider và scope | Xác định cloud, organization, account/project và region |
-| Resource type | Phân loại máy tính, dữ liệu, mạng, IAM, ứng dụng hoặc quản trị |
-| Display name | Tên dễ đọc, không dùng làm định danh duy nhất |
-| Environment | Production, staging, test, development, sandbox hoặc shared |
-| Owner team | Nhóm chịu trách nhiệm chính và kênh liên hệ vận hành |
-| Business service | Dịch vụ hoặc năng lực nghiệp vụ mà tài nguyên hỗ trợ |
-| Data classification | Loại dữ liệu tài nguyên lưu trữ hoặc xử lý |
-| Exposure | Công khai, riêng tư, giới hạn theo mạng hoặc theo danh tính |
-| Effective access | Danh tính và quyền có thể tác động đến tài nguyên |
-| Dependencies | Tài nguyên, dịch vụ và pipeline liên quan |
-| Lifecycle state | Đang dùng, tạm dừng, thử nghiệm, ngừng dùng hoặc chờ xóa |
-| Source and observed time | Nguồn phát hiện và thời điểm quan sát gần nhất |
-| Review date | Thời điểm chủ sở hữu xác nhận lại thông tin |
+| Resource ID | Unique identifier within the provider scope |
+| Provider and scope | Identifies cloud, organization, account/project, and region |
+| Resource type | Categorizes compute, data, network, IAM, application, or governance |
+| Display name | Human-readable name, not used as unique ID |
+| Environment | Production, staging, test, development, sandbox, or shared |
+| Owner team | Primary accountable team and operational contact channel |
+| Business service | Business service or capability supported by the resource |
+| Data classification | Type of data stored or processed by the resource |
+| Exposure | Public, private, network-restricted, or identity-restricted |
+| Effective access | Identities and permissions capable of acting on the resource |
+| Dependencies | Related resources, services, and pipelines |
+| Lifecycle state | Active, paused, experimental, deprecated, or pending deletion |
+| Source and observed time | Discovery source and latest observation timestamp |
+| Review date | When the owner last reconfirmed information |
 
-Không phải loại tài nguyên nào cũng có đầy đủ mọi trường. Có thể đánh dấu `unknown`, `not-applicable` hoặc `pending-review`, nhưng cần phân biệt rõ các trạng thái này. Để trống không cho biết thông tin không áp dụng hay chưa được thu thập.
+Not every resource type populates every field. You can mark `unknown`, `not-applicable`, or `pending-review`, but distinguish these states clearly. Leaving a field blank fails to tell whether information does not apply or has not been collected yet.
 
-### 4.2. Tag và label
+### 4.2. Tags and labels
 
-Tag hoặc label giúp gắn metadata vào tài nguyên để tìm kiếm, phân bổ chi phí, tự động hóa và quản lý vòng đời. Một bộ tag phổ biến có thể gồm:
+Tags or labels attach metadata to resources for search, cost allocation, automation, and lifecycle management. A common tag set might include:
 
 ```yaml
 environment: production
@@ -128,59 +128,59 @@ managed_by: terraform
 criticality: high
 ```
 
-Tên trường và giá trị cần có quy ước chung, ví dụ chữ thường, danh mục giá trị hợp lệ và quy tắc kế thừa cho tài nguyên được tạo tự động. Tránh đưa thông tin nhạy cảm như email cá nhân, dữ liệu khách hàng hoặc secret vào tag vì metadata có thể hiển thị rộng hơn dự kiến.
+Field names and values need shared conventions, such as lowercase, allowed value lists, and inheritance rules for auto-created resources. Avoid putting sensitive info like personal emails, customer data, or secrets into tags because metadata can be exposed more broadly than expected.
 
-Tag là tín hiệu quản lý, không phải cơ chế phân quyền. Một tài nguyên gắn `environment=development` vẫn có thể có quyền production; một bucket mang tag `confidential` vẫn có thể bị cấu hình công khai. Cần đối chiếu tag với quyền, cấu hình và hành vi thực tế.
+Tags are management signals, not authorization mechanisms. A resource tagged `environment=development` can still hold production permissions; a bucket tagged `confidential` can still be configured as public. Cross-check tags against actual permissions, configs, and behavior.
 
-## 5. Xác định chủ sở hữu và trách nhiệm
+## 5. Identifying owners and accountability
 
-Chủ sở hữu cần là một đầu mối có khả năng quyết định mục đích, chấp nhận hoặc xử lý rủi ro, duy trì cấu hình và phối hợp khi có sự cố. Tên người tạo hoặc tài khoản triển khai có thể giúp truy vết nguồn gốc nhưng không đủ để xác định trách nhiệm dài hạn.
+An owner must be a contact capable of deciding purpose, accepting or remediating risk, maintaining configuration, and coordinating during incidents. Creator names or deployment accounts help trace origin but are insufficient for long-term accountability.
 
-Một mô hình trách nhiệm đơn giản có thể gồm:
+A simple accountability model can include:
 
-- **Owner team:** chịu trách nhiệm về mục đích nghiệp vụ, mức độ quan trọng, dữ liệu và việc xử lý phát hiện.
-- **Platform / cloud operations:** quản lý nền tảng, chuẩn cấu hình, kết nối, năng lực vận hành và hỗ trợ kỹ thuật.
-- **Security:** xác định yêu cầu bảo mật, tư vấn kiểm soát, đánh giá phát hiện và xác minh biện pháp giảm thiểu.
-- **Data owner:** quyết định phân loại, mục đích sử dụng, quyền truy cập và yêu cầu lưu giữ dữ liệu.
-- **Service manager:** điều phối mức dịch vụ, thay đổi, phụ thuộc và kế hoạch ngừng sử dụng.
+- **Owner team:** accountable for business purpose, criticality, data, and remediation of findings.
+- **Platform / cloud operations:** manages platform, config standards, connectivity, operational capacity, and technical support.
+- **Security:** defines security requirements, advises on controls, evaluates findings, and verifies mitigations.
+- **Data owner:** decides classification, usage purpose, access rights, and data retention requirements.
+- **Service manager:** coordinates service levels, changes, dependencies, and retirement plans.
 
-Một nhóm có thể đảm nhiệm nhiều vai trò, nhưng danh mục phải thể hiện ai chịu trách nhiệm cuối cùng cho từng quyết định. Với tài nguyên dùng chung, cần ghi rõ owner chính và các nhóm phụ thuộc; tránh gán trách nhiệm chung chung cho “IT” hoặc “Cloud Team”.
+One team can hold multiple roles, but the catalog must show who is ultimately accountable for each decision. For shared resources, specify the primary owner and dependent teams; avoid assigning generic accountability to "IT" or "Cloud Team."
 
-### 5.1. Khi chưa tìm được chủ sở hữu
+### 5.1. When no owner is found yet
 
-Tài nguyên không có owner là một phát hiện cần xử lý. Có thể lần theo creator, tag, repository, pipeline, DNS, log truy cập, kết nối mạng, tên dịch vụ hoặc ticket liên quan để tìm nhóm sử dụng. Các tín hiệu này chỉ giúp đề xuất owner; cần được nhóm có thẩm quyền xác nhận.
+A resource without an owner is an actionable finding. Trace creator, tags, repositories, pipelines, DNS, access logs, network connections, service names, or related tickets to locate the using team. These signals only suggest a candidate owner; confirmation by an authorized party is required.
 
-Trong thời gian xác minh, đánh dấu tài nguyên là `owner-pending`, đặt người hoặc nhóm điều phối việc truy tìm và thời hạn xử lý. Nếu tài nguyên có khả năng phơi lộ cao hoặc chứa dữ liệu quan trọng, cần ưu tiên đánh giá kiểm soát và giảm rủi ro trong khi xác định chủ sở hữu. Không tự xóa tài nguyên chỉ vì chưa tìm được người nhận trách nhiệm.
+While verifying, mark the resource as `owner-pending`, assign a coordinator to track ownership lookup, and set a deadline. If the resource has high exposure or holds critical data, prioritize reviewing controls and reducing risk while identifying the owner. Do not delete a resource solely because no one has claimed responsibility yet.
 
-### 5.2. Quy trình xác nhận ownership
+### 5.2. Ownership confirmation workflow
 
-Một quy trình thực tế có thể gồm:
+A practical workflow can include:
 
-1. Tạo bản ghi khi tài nguyên được phát hiện lần đầu.
-2. Tìm owner từ metadata, IaC, pipeline, dịch vụ liên quan và lịch sử tạo tài nguyên.
-3. Gửi yêu cầu xác nhận cho nhóm được đề xuất theo quy trình nội bộ.
-4. Owner xác nhận mục đích, môi trường, dữ liệu, mức độ quan trọng và đầu mối hỗ trợ.
-5. Ghi ngày xác nhận và chu kỳ rà soát tiếp theo.
-6. Khi owner thay đổi, cập nhật người nhận trách nhiệm và kiểm tra quyền, ticket, cảnh báo cùng quy trình vận hành liên quan.
+1. Create a record when the resource is first discovered.
+2. Derive candidate owner from metadata, IaC, pipelines, related services, and creation history.
+3. Send a confirmation request to the proposed team per internal workflows.
+4. Owner confirms purpose, environment, data, criticality, and support contacts.
+5. Record confirmation date and next review cycle.
+6. When owners change, update the accountable party and check related permissions, tickets, alerts, and operational workflows.
 
-Ownership cần được xác nhận lại khi chuyển giao dịch vụ, tái cấu trúc nhóm, thay đổi mục đích hoặc khi tài nguyên không còn hoạt động như dự kiến.
+Ownership should be reconfirmed during service handovers, team reorganizations, purpose changes, or when a resource stops behaving as expected.
 
-## 6. Nối tài nguyên với quan hệ phụ thuộc và đường tấn công
+## 6. Connecting resources to dependencies and attack paths
 
-Danh mục chỉ liệt kê từng tài nguyên sẽ chưa đủ để hiểu bề mặt tấn công. Một tài nguyên cloud thường có nhiều quan hệ: workload dùng role, role đọc bucket, ứng dụng gọi database, load balancer công khai chuyển yêu cầu đến service, pipeline triển khai image vào cluster, hoặc backup được sao chép sang account khác.
+A catalog listing isolated resources is insufficient to understand the attack surface. A cloud resource usually has many relationships: a workload assumes a role, the role reads a bucket, an app calls a database, a public load balancer forwards requests to a service, a pipeline deploys an image to a cluster, or backups replicate to another account.
 
-Hãy mô hình hóa các quan hệ có ý nghĩa:
+Model meaningful relationships:
 
-- **Runs on:** ứng dụng chạy trên VM, container, cluster hoặc serverless function nào.
-- **Connects to:** tài nguyên giao tiếp với database, queue, API hoặc mạng nào.
-- **Reads / writes:** tài nguyên đọc hoặc ghi vùng dữ liệu nào.
-- **Assumes / grants:** workload sử dụng role nào; role có thể cấp hoặc chuyển quyền gì.
-- **Exposed through:** tài nguyên được đưa ra ngoài qua DNS, CDN, gateway hoặc load balancer nào.
-- **Managed by:** tài nguyên được tạo và thay đổi qua repository, pipeline hoặc công cụ nào.
-- **Backed up to:** bản sao lưu nằm ở đâu và ai có quyền truy cập.
-- **Owned by / supports:** nhóm nào sở hữu và dịch vụ nghiệp vụ nào phụ thuộc.
+- **Runs on:** which VM, container, cluster, or serverless function an application runs on.
+- **Connects to:** which database, queue, API, or network a resource communicates with.
+- **Reads / writes:** which data stores a resource reads or writes.
+- **Assumes / grants:** which role a workload uses; what permissions the role can grant or pass.
+- **Exposed through:** via which DNS, CDN, gateway, or load balancer a resource is exposed.
+- **Managed by:** through which repository, pipeline, or tool a resource is created and modified.
+- **Backed up to:** where backups reside and who can access them.
+- **Owned by / supports:** which team owns it and which business service depends on it.
 
-Sơ đồ quan hệ giúp đặt câu hỏi về khả năng lan rộng. Nếu một VM có quyền đọc storage chứa bản xuất khách hàng, việc đánh giá VM cần xem xét cả role và storage. Nếu một pipeline có quyền triển khai nhiều workload, pipeline có thể là tài sản quan trọng dù không phục vụ trực tiếp người dùng.
+Relationship graphs prompt questions about lateral blast radius. If a VM has permission to read storage holding customer exports, evaluating the VM must also examine the role and storage. If a pipeline can deploy many workloads, the pipeline can be a critical asset even without serving end users directly.
 
 ```mermaid
 flowchart LR
@@ -191,74 +191,74 @@ flowchart LR
     ROLE --> STORE[(Object storage)]
     PIPE[CI/CD pipeline] --> REG[Container registry]
     REG --> APP
-    OWNER[Owner team] -. chịu trách nhiệm .-> APP
-    OWNER -. chịu trách nhiệm .-> PIPE
-    LOG[Audit và monitoring] -. quan sát .-> APP
-    LOG -. quan sát .-> ROLE
+    OWNER[Owner team] -. accountable for .-> APP
+    OWNER -. accountable for .-> PIPE
+    LOG[Audit and monitoring] -. observes .-> APP
+    LOG -. observes .-> ROLE
 ```
 
-Sơ đồ là ví dụ khái quát. Khi lập bản đồ thật, hãy phân biệt quan hệ đã xác minh với quan hệ suy đoán, ghi nguồn bằng chứng và thời điểm quan sát. Không nên suy ra rằng hai tài nguyên có cùng tag thì chắc chắn có quan hệ phụ thuộc.
+This diagram is a general example. When mapping real environments, distinguish verified relationships from inferred ones, and record evidence sources and observation timestamps. Do not assume two resources sharing a tag necessarily have a dependency relationship.
 
-### 6.1. Từ quan hệ đến đánh giá rủi ro
+### 6.1. From relationships to risk evaluation
 
-Một đường tấn công thường kết hợp nhiều điều kiện. Ví dụ:
+An attack path often combines multiple conditions. For example:
 
-1. Endpoint của workload được công khai ngoài dự kiến.
-2. Workload dùng role có quyền đọc nhiều vùng storage.
-3. Một vùng storage chứa bản xuất dữ liệu nhạy cảm.
-4. Nhật ký truy cập không đủ để phát hiện việc đọc bất thường.
+1. A workload endpoint is exposed publicly unexpectedly.
+2. The workload uses a role permitted to read multiple storage areas.
+3. One storage area holds sensitive data exports.
+4. Access logs are insufficient to detect anomalous reads.
 
-Mỗi tài nguyên trong đường đi có thể có owner khác nhau. Bản đồ quan hệ giúp xác định nhóm cần phối hợp và kiểm soát nào có thể chặn hoặc giới hạn đường đi. Khi báo cáo, hãy nêu rõ điều kiện và bằng chứng; không kết luận có thể khai thác chỉ dựa trên một kết nối hoặc một quyền được liệt kê.
+Each resource along the path may have a different owner. Relationship maps identify which teams must coordinate and which controls can break or constrain the path. When reporting, state conditions and evidence clearly; do not claim exploitability based solely on a single listed connection or permission.
 
-## 7. Ưu tiên tài nguyên cần rà soát
+## 7. Prioritizing resources for review
 
-Không thể xử lý mọi tài nguyên cùng lúc. Nên ưu tiên theo mức độ quan trọng và khả năng tạo tác động, dựa trên các yếu tố:
+Not all resources can be reviewed simultaneously. Prioritize by criticality and potential impact based on:
 
-- **Phơi lộ:** tài nguyên có endpoint công khai, cổng quản trị, chia sẻ liên tài khoản hoặc kết nối từ mạng rộng không?
-- **Dữ liệu:** tài nguyên có lưu trữ hoặc xử lý dữ liệu nhạy cảm, bí mật hoặc dữ liệu nghiệp vụ quan trọng không?
-- **Quyền:** danh tính gắn với tài nguyên có quyền quản trị, truy cập rộng hoặc khả năng nâng quyền không?
-- **Khả năng lan rộng:** tài nguyên có kết nối đến nhiều dịch vụ, account, môi trường hoặc miền tin cậy không?
-- **Mức độ quan trọng:** sự cố có thể làm gián đoạn dịch vụ, gây thiệt hại tài chính hoặc ảnh hưởng nghĩa vụ pháp lý không?
-- **Tình trạng kiểm soát:** tài nguyên có thiếu owner, thiếu log, cấu hình drift hoặc không được vá/cập nhật không?
+- **Exposure:** does the resource have public endpoints, admin ports, cross-account sharing, or broad network access?
+- **Data:** does the resource store or process sensitive, confidential, or business-critical data?
+- **Permissions:** does the attached identity hold administrative privileges, broad access, or privilege escalation potential?
+- **Blast radius:** does the resource connect across many services, accounts, environments, or trust boundaries?
+- **Criticality:** could an incident disrupt services, cause financial loss, or trigger regulatory obligations?
+- **Control status:** is the resource missing an owner, missing logs, drifting from baseline, or unpatched/outdated?
 
-Có thể dùng mức Thấp, Trung bình và Cao để sàng lọc. Một storage công khai có dữ liệu nhạy cảm hoặc một role có quyền quản trị trên nhiều account thường cần được rà soát sớm hơn tài nguyên thử nghiệm không có dữ liệu quan trọng và không có kết nối ra ngoài. Tuy nhiên, kết luận cần xét bối cảnh, biện pháp bù trừ và bằng chứng thực tế.
+Low, Medium, and High tiers can be used for triage. Public storage holding sensitive data or a role with multi-account admin privileges typically warrants earlier review than an isolated test resource with no critical data and no outbound connectivity. However, conclusions must consider context, compensating controls, and actual evidence.
 
-Một bảng ưu tiên nên có resource ID, owner, lý do ưu tiên, bằng chứng, hành động đề xuất, người xử lý và thời hạn. Nếu chưa biết owner, giao một đầu mối điều phối để tránh phát hiện bị bỏ quên.
+A prioritization table should include resource ID, owner, prioritization rationale, evidence, recommended action, assignee, and deadline. If the owner is unknown, assign a coordinator so findings are not dropped.
 
-## 8. Vòng đời tài nguyên và phát hiện drift
+## 8. Resource lifecycle and drift detection
 
-Kiểm kê cần theo dõi tài nguyên từ lúc được yêu cầu đến khi ngừng sử dụng. Vòng đời điển hình gồm:
+The inventory must track resources from request through retirement. A typical lifecycle includes:
 
-1. **Yêu cầu và phê duyệt:** xác định mục đích, owner, môi trường, dữ liệu, region và nhu cầu kết nối.
-2. **Tạo tài nguyên:** dùng mẫu hoặc IaC được quản lý; áp dụng tag và baseline bảo mật.
-3. **Vận hành:** theo dõi cấu hình, quyền, phơi lộ, bản vá, chi phí, log và thay đổi.
-4. **Rà soát:** xác nhận owner, mục đích, phụ thuộc và nhu cầu tồn tại theo chu kỳ.
-5. **Ngừng sử dụng:** kiểm tra phụ thuộc, lưu giữ dữ liệu, thu hồi quyền và secret, xử lý DNS, backup và bản sao.
-6. **Đóng hồ sơ:** lưu bằng chứng ngừng hoạt động và cập nhật danh mục để tránh coi tài nguyên đã xóa là còn tồn tại.
+1. **Request and approval:** define purpose, owner, environment, data, region, and connectivity needs.
+2. **Creation:** use managed templates or IaC; apply tags and security baselines.
+3. **Operations:** monitor configuration, permissions, exposure, patches, cost, logs, and changes.
+4. **Review:** periodically confirm owner, purpose, dependencies, and ongoing need.
+5. **Decommissioning:** verify dependencies, data retention, revoke permissions and secrets, and handle DNS, backups, and copies.
+6. **Record closure:** store decommissioning evidence and update the catalog to avoid treating deleted resources as still active.
 
-### 8.1. Phát hiện thay đổi ngoài quy trình
+### 8.1. Detecting out-of-band changes
 
-Drift là khác biệt giữa trạng thái được phê duyệt hoặc khai báo và trạng thái thực tế. Ví dụ, một security group được mở thêm cổng, một bucket đổi chính sách chia sẻ, một role được gắn quyền mới hoặc một máy ảo được tạo thủ công ngoài IaC. Drift có thể do thay đổi hợp lệ nhưng chưa cập nhật hồ sơ, thao tác khẩn cấp hoặc cấu hình sai.
+Drift is the difference between approved or declared state and actual state. For example, a security group opens an extra port, a bucket alters its sharing policy, a role receives a new permission, or a VM is created manually outside IaC. Drift may stem from legitimate undocumented changes, emergency actions, or misconfiguration.
 
-Khi phát hiện drift, cần xác định:
+When drift is detected, determine:
 
-- Giá trị trước và sau thay đổi là gì?
-- Thay đổi xảy ra khi nào và qua danh tính hoặc công cụ nào?
-- Có ticket, pull request hoặc phê duyệt tương ứng không?
-- Owner có xác nhận mục đích và tác động không?
-- Cần khôi phục cấu hình, cập nhật mã khai báo hay chấp nhận ngoại lệ có thời hạn?
+- What were the before and after values?
+- When did the change occur, and via which identity or tool?
+- Is there a corresponding ticket, pull request, or approval?
+- Has the owner confirmed the purpose and impact?
+- Should configuration be restored, declarative code updated, or a time-bound exception accepted?
 
-Không tự động ghi đè mọi drift mà chưa hiểu tác động. Một thay đổi có thể là biện pháp khẩn cấp hoặc phụ thuộc vận hành; cần đối chiếu với owner và quy trình thay đổi trước khi xử lý.
+Do not automatically overwrite every drift item without understanding its impact. A change may be an emergency fix or operational dependency; reconcile with the owner and change process before acting.
 
-### 8.2. Tài nguyên mồ côi và không còn cần thiết
+### 8.2. Orphaned and unneeded resources
 
-Tài nguyên mồ côi (*orphaned resource*) là tài nguyên không còn owner hoặc không còn liên kết rõ ràng với dịch vụ đang hoạt động. Ví dụ gồm disk không gắn VM, snapshot cũ, IP tĩnh không dùng, load balancer không có backend, role không còn workload sử dụng hoặc DNS record trỏ đến endpoint đã ngừng.
+An **orphaned resource** no longer has an owner or clear link to an active service. Examples include unattached VM disks, old snapshots, unused static IPs, load balancers with no backends, roles unused by any workload, or DNS records pointing to retired endpoints.
 
-Tài nguyên mồ côi có thể tiếp tục phát sinh chi phí, giữ dữ liệu hoặc tạo điểm truy cập. Trước khi loại bỏ, cần kiểm tra người sử dụng, phụ thuộc, chính sách lưu giữ, yêu cầu khôi phục và bằng chứng phê duyệt. Việc xóa tài nguyên cloud có thể không khôi phục được, vì vậy cần thực hiện theo quy trình quản lý thay đổi và lưu giữ dữ liệu của tổ chức.
+Orphaned resources can continue incurring costs, holding data, or creating access paths. Before removal, check consumers, dependencies, retention policies, recovery needs, and approval evidence. Deleting cloud resources can be irreversible, so follow organizational change management and data retention procedures.
 
-## 9. Ví dụ bản ghi cloud resource
+## 9. Example cloud resource record
 
-Giả sử nhóm thanh toán vận hành một workload xử lý đơn hàng trên cloud. Bản ghi dưới đây minh họa cách gắn định danh, owner, dữ liệu, khả năng tiếp cận và quan hệ. Giá trị là giả định, không đại diện cho cấu hình của một nhà cung cấp cụ thể.
+Suppose the payments team operates an order-processing workload in the cloud. The record below illustrates binding identifier, owner, data, reachability, and relationships. Values are hypothetical and do not represent a specific provider's configuration.
 
 ```yaml
 resource:
@@ -299,51 +299,51 @@ inventory:
   review_status: confirmed
 ```
 
-Từ bản ghi, người đánh giá biết database thuộc account và region nào, nhóm nào chịu trách nhiệm, dữ liệu có mức phân loại nào, workload nào truy cập và backup nằm ở đâu. Những trường như `public_endpoint: false` hoặc `encryption_at_rest: enabled` cần được xác minh bằng cấu hình thực tế và bằng chứng từ nền tảng; không nên chỉ tin vào giá trị do người tạo nhập.
+From this record, an assessor knows which account and region the database belongs to, which team is accountable, how the data is classified, which workloads access it, and where backups reside. Fields such as `public_endpoint: false` or `encryption_at_rest: enabled` must be verified against actual configurations and platform evidence rather than blindly trusting creator-supplied values.
 
-## 10. Tự động hóa kiểm kê và chất lượng dữ liệu
+## 10. Automating inventory and data quality
 
-Với môi trường cloud lớn, nên tự động thu thập dữ liệu từ API inventory, sự kiện audit, IaC và hệ thống quản lý dịch vụ. Tự động hóa giúp phát hiện tài nguyên mới nhanh hơn và giảm công việc nhập liệu thủ công, nhưng vẫn cần owner xác nhận mục đích, phân loại dữ liệu và mức độ quan trọng.
+In large cloud environments, automate collection from inventory APIs, audit events, IaC, and service management systems. Automation discovers new resources faster and reduces manual data entry, though owners must still confirm business purpose, data classification, and criticality.
 
-Một quy trình xử lý dữ liệu có thể gồm:
+A data processing workflow may include:
 
-1. Thu thập bản ghi từ từng account, subscription, project và region bằng quyền đọc được phê duyệt.
-2. Chuẩn hóa provider, scope, resource type, ID, trạng thái và timestamp.
-3. Hợp nhất bản ghi dựa trên định danh ổn định; lưu nguồn và lịch sử quan sát.
-4. Bổ sung owner, service, environment và data classification từ tag, IaC hoặc CMDB.
-5. Đánh dấu trường thiếu, dữ liệu xung đột, tài nguyên mới và tài nguyên không còn xuất hiện.
-6. Gửi yêu cầu xác nhận đến owner hoặc đầu mối điều phối.
-7. Đưa phát hiện về phơi lộ, quyền rộng và drift vào quy trình xử lý có người chịu trách nhiệm.
+1. Collect records from each account, subscription, project, and region with approved read permissions.
+2. Normalize provider, scope, resource type, ID, status, and timestamps.
+3. Merge records based on stable identifiers; retain sources and observation history.
+4. Enrich owner, service, environment, and data classification from tags, IaC, or CMDB.
+5. Flag missing fields, conflicting data, new resources, and resources no longer appearing.
+6. Send confirmation requests to owners or coordinators.
+7. Route findings on exposure, broad permissions, and drift into remediation workflows with accountable assignees.
 
-Chất lượng danh mục nên được đo bằng các tiêu chí cụ thể:
+Catalog quality should be measured with concrete criteria:
 
-- Tỷ lệ tài nguyên quan trọng có owner được xác nhận.
-- Tỷ lệ tài nguyên có môi trường và phân loại dữ liệu.
-- Tỷ lệ account/project/region nằm trong phạm vi kiểm kê đã được thu thập thành công.
-- Thời gian từ khi tạo tài nguyên đến khi xuất hiện trong danh mục.
-- Số tài nguyên không có owner hoặc có metadata xung đột.
-- Số phát hiện drift và thời gian xử lý.
-- Tỷ lệ tài nguyên đã ngừng sử dụng được đóng hồ sơ đầy đủ.
+- Percentage of critical resources with confirmed owners.
+- Percentage of resources with environment and data classification.
+- Percentage of in-scope accounts/projects/regions successfully collected.
+- Time from resource creation to appearance in the catalog.
+- Number of resources lacking owners or having conflicting metadata.
+- Number of drift findings and time to resolution.
+- Percentage of retired resources with fully closed records.
 
-Các chỉ số cần có mẫu số và phạm vi rõ ràng. “95% tài nguyên có owner” không có ý nghĩa đầy đủ nếu chưa xác định danh sách tài nguyên nào được coi là quan trọng hoặc một số account chưa được kiểm kê.
+Metrics need clear denominators and scopes. "95% of resources have owners" lacks full meaning without defining which resources count as critical or if some accounts remain uninventoried.
 
-## 11. Checklist kiểm kê cloud resource
+## 11. Cloud resource inventory checklist
 
-- [ ] Đã xác định organization, account, subscription, project và region thuộc phạm vi quản lý.
-- [ ] Danh mục bao gồm compute, storage, network, IAM, ứng dụng, quản trị và thành phần triển khai.
-- [ ] Tài nguyên tạm thời, snapshot, backup, role và tài nguyên không chạy vẫn được xem xét.
-- [ ] Bản ghi có định danh ổn định, loại tài nguyên, scope và nguồn phát hiện.
-- [ ] Owner team, dịch vụ nghiệp vụ, môi trường và mức độ quan trọng được ghi nhận.
-- [ ] Dữ liệu tài nguyên lưu trữ hoặc xử lý đã được phân loại.
-- [ ] Khả năng tiếp cận, danh tính, quyền và quan hệ phụ thuộc được liên kết.
-- [ ] Tag/label tuân theo quy ước và không được xem là biện pháp bảo mật độc lập.
-- [ ] Tài nguyên chưa có owner có đầu mối và thời hạn xác minh.
-- [ ] Inventory được đối chiếu với IaC, CMDB, IAM, pipeline và audit log.
-- [ ] Drift, tài nguyên mồ côi và thay đổi ngoài quy trình được rà soát.
-- [ ] Tài nguyên ngừng sử dụng được kiểm tra phụ thuộc, dữ liệu, quyền và quy trình đóng hồ sơ.
-- [ ] Danh mục có thời điểm quan sát và chu kỳ xác nhận của owner.
-- [ ] Phát hiện quan trọng có bằng chứng, người xử lý và thời hạn.
+- [ ] Organizations, accounts, subscriptions, projects, and regions in scope are defined.
+- [ ] The catalog covers compute, storage, network, IAM, applications, governance, and deployment components.
+- [ ] Ephemeral resources, snapshots, backups, roles, and stopped resources are included.
+- [ ] Records have stable identifiers, resource types, scopes, and discovery sources.
+- [ ] Owner team, business service, environment, and criticality are recorded.
+- [ ] Stored or processed data is classified.
+- [ ] Reachability, identities, permissions, and dependencies are linked.
+- [ ] Tags/labels follow conventions and are not treated as standalone security controls.
+- [ ] Unowned resources have a coordinator and verification deadline.
+- [ ] Inventory is reconciled with IaC, CMDB, IAM, pipelines, and audit logs.
+- [ ] Drift, orphaned resources, and out-of-band changes are reviewed.
+- [ ] Retired resources are checked for dependencies, data, permissions, and formal record closure.
+- [ ] The catalog tracks observation timestamps and owner attestation cycles.
+- [ ] Critical findings have evidence, assignees, and deadlines.
 
-## Kết luận
+## Conclusion
 
-Cloud resource là mọi thành phần cloud có thể lưu trữ dữ liệu, xử lý yêu cầu, tạo kết nối hoặc cung cấp quyền. Kiểm kê hiệu quả cần kết hợp nhiều nguồn, định danh tài nguyên ổn định, ghi nhận chủ sở hữu và liên kết tài nguyên với dữ liệu, danh tính, mạng cùng pipeline. Khi danh mục được cập nhật theo vòng đời, đối chiếu drift và xác nhận định kỳ, đội ngũ bảo mật có thể xác định điểm phơi lộ, tìm đường tấn công qua các quan hệ phụ thuộc và giao đúng nhóm xử lý rủi ro.
+Cloud resources encompass every cloud component that can store data, process requests, establish connections, or grant permissions. Effective inventorying requires combining multiple sources, assigning stable resource identifiers, recording ownership, and linking resources to data, identities, networks, and pipelines. When the catalog stays updated across the lifecycle, reconciles drift, and undergoes periodic confirmation, security teams can pinpoint exposure, trace attack paths through dependencies, and assign risks to the right teams.

@@ -1,170 +1,170 @@
-# SAML là gì?
+# What is SAML?
 
-## 1. SAML giải quyết việc chia sẻ kết quả xác thực
+## 1. SAML solves sharing authentication results
 
-**SAML — Security Assertion Markup Language** — là một chuẩn của OASIS để trao đổi thông tin bảo mật giữa các hệ thống. SAML 2.0 dùng các thông điệp và assertion biểu diễn bằng XML. Một ứng dụng có thể dựa vào kết quả xác thực do một nhà cung cấp danh tính tin cậy phát hành, thay vì tự hỏi lại mật khẩu của người dùng. [OASIS, SAML 2.0 Technical Overview](https://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-tech-overview-2.0.html).
+**SAML — Security Assertion Markup Language** — is an OASIS standard for exchanging security information between systems. SAML 2.0 uses messages and assertions represented in XML. An application can rely on authentication results issued by a trusted identity provider, instead of prompting the user for a password itself. [OASIS, SAML 2.0 Technical Overview](https://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-tech-overview-2.0.html).
 
-Ví dụ một nhân viên cần sử dụng cổng đào tạo, hệ thống nhân sự và dịch vụ quản lý công việc. Nếu ba ứng dụng tự xác thực riêng, tổ chức phải quản lý nhiều điểm đăng nhập và nhiều cấu hình bảo vệ tài khoản. Với một mô hình liên kết danh tính, các ứng dụng có thể tin cậy dịch vụ IAM của tổ chức để nhận kết quả xác thực.
+For example, an employee needs to use a training portal, an HR system, and a task management service. If the three applications authenticate independently, the organization must manage multiple sign-in points and multiple account protection configurations. With an identity federation model, applications can trust the organization's IAM service to receive authentication results.
 
-Một cách sử dụng SAML là **Web Browser Single Sign-On**, thường gọi là SAML SSO. Khi điều kiện phiên và chính sách cho phép, người đã đăng nhập ở nhà cung cấp danh tính có thể vào ứng dụng liên kết mà không nhập lại thông tin xác thực. SSO không có nghĩa mọi lần truy cập đều bỏ qua MFA hoặc yêu cầu xác thực lại.
+One use of SAML is **Web Browser Single Sign-On**, commonly called SAML SSO. When session conditions and policies permit, a user already signed in at the identity provider can access federated applications without re-entering credentials. SSO does not mean every access bypasses MFA or re-authentication requirements.
 
-## 2. Ba bên trong ví dụ SAML SSO
+## 2. Three parties in the SAML SSO example
 
-| Bên tham gia | Vai trò | Ví dụ |
+| Participant | Role | Example |
 |---|---|---|
-| **Principal** | Chủ thể được xác thực | Nhân viên Mai |
-| **Identity Provider — IdP** | Xác thực chủ thể và phát hành thông tin xác thực cho bên liên kết | Dịch vụ IAM doanh nghiệp |
-| **Service Provider — SP** | Ứng dụng sử dụng kết quả đó để thiết lập ngữ cảnh truy cập | Cổng đào tạo |
+| **Principal** | The subject being authenticated | Employee Mai |
+| **Identity Provider — IdP** | Authenticates the principal and issues authentication information to federated parties | Enterprise IAM service |
+| **Service Provider — SP** | Application that uses that result to establish an access context | Training portal |
 
-Trình duyệt vận chuyển một số thông điệp giữa IdP và SP, nhưng không trở thành nguồn tin cậy chỉ vì nó gửi dữ liệu đến SP. Các vai trò và quan hệ tin cậy này là nền tảng của mô hình SAML SSO. [OASIS, SAML 2.0 Technical Overview, mục 3](https://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-tech-overview-2.0.html).
+The browser transports some messages between the IdP and the SP, but does not become a source of trust simply because it sends data to the SP. These roles and trust relationships form the foundation of the SAML SSO model. [OASIS, SAML 2.0 Technical Overview, Section 3](https://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-tech-overview-2.0.html).
 
-Trong ví dụ, Mai nhập thông tin xác thực tại IdP. Cổng đào tạo nhận một kết quả liên kết danh tính để xử lý, không nhận mật khẩu của Mai qua assertion. IdP có thể dùng mật khẩu, passkey hoặc phương thức khác theo chính sách của tổ chức; việc chọn phương thức xác thực không được quyết định chỉ bởi tên “SAML”.
+In the example, Mai enters credentials at the IdP. The training portal receives an identity federation result to process, and does not receive Mai's password through the assertion. The IdP may use passwords, passkeys, or other methods according to the organization's policy; the choice of authentication method is not dictated solely by the name "SAML".
 
-## 3. Assertion là lời khẳng định có cấu trúc
+## 3. An assertion is a structured claim
 
-Assertion chứa thông tin về chủ thể cùng những phát biểu của bên phát hành. SAML định nghĩa các nhóm phát biểu như:
+An assertion contains information about the subject along with statements from the issuer. SAML defines statement groups such as:
 
-| Thành phần | Thông tin biểu đạt |
+| Element | Information expressed |
 |---|---|
-| `AuthnStatement` | Sự kiện xác thực chủ thể và ngữ cảnh liên quan |
-| `AttributeStatement` | Các thuộc tính của chủ thể |
-| `AuthzDecisionStatement` | Quyết định về việc truy cập một tài nguyên theo mô hình tương ứng |
+| `AuthnStatement` | The authentication event of the subject and related context |
+| `AttributeStatement` | Attributes of the subject |
+| `AuthzDecisionStatement` | Decision on accessing a resource under the corresponding model |
 
-Không phải assertion nào cũng phải có đủ cả ba loại phát biểu. Trong SSO, ứng dụng thường quan tâm kết quả xác thực và các thuộc tính cần thiết để nhận diện người dùng. [OASIS SAML Core, mục 2.7](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
+Not every assertion must contain all three types of statements. In SSO, applications usually care about the authentication result and the attributes needed to identify the user. [OASIS SAML Core, Section 2.7](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
 
-Các tên như `Issuer`, `Subject`, `NameID` và `Conditions` giúp biểu đạt bên phát hành, chủ thể, định danh và điều kiện sử dụng. `NameID` không mặc định là địa chỉ email. [OASIS SAML Core, mục 2.2–2.5](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
+Names such as `Issuer`, `Subject`, `NameID`, and `Conditions` express the issuer, subject, identifier, and conditions of use. `NameID` is not an email address by default. [OASIS SAML Core, Sections 2.2–2.5](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
 
-Ví dụ dưới đây chỉ phác thảo ý nghĩa, không phải XML hay assertion có thể dùng để đăng nhập:
+The example below only outlines the meaning; it is not XML or an assertion that can be used to sign in:
 
 ```text
 Response
-  Trả lời yêu cầu: _request_81
-  Trạng thái: thành công
+  In response to request: _request_81
+  Status: success
   Assertion
-    Bên phát hành: IAM doanh nghiệp
-    Chủ thể: employee-1042
-    Sự kiện: chủ thể đã được xác thực
-    Thuộc tính: department=Engineering
-    Đối tượng sử dụng: cổng đào tạo
-    Điều kiện: cửa sổ thời gian cho phép
+    Issuer: Enterprise IAM
+    Subject: employee-1042
+    Event: subject has been authenticated
+    Attribute: department=Engineering
+    Intended audience: training portal
+    Conditions: permitted time window
 ```
 
-Một trường trạng thái “thành công” không đủ để SP đăng nhập cho người dùng. SP còn phải xác minh tính xác thực của thông điệp và các ràng buộc tương ứng. Nếu không, một JSON hoặc XML tự khai “tôi là quản trị viên” cũng có thể bị nhầm thành kết quả của IAM.
+A status field saying "success" is not enough for the SP to sign the user in. The SP must also verify the authenticity of the message and its corresponding constraints. Otherwise, a self-declared JSON or XML stating "I am an administrator" could be mistaken for an IAM result.
 
-## 4. Một luồng SSO bắt đầu từ SP
+## 4. An SP-initiated SSO flow
 
-Xét cấu hình minh họa dùng HTTP Redirect cho yêu cầu và HTTP POST cho phản hồi:
+Consider an illustrative configuration using HTTP Redirect for the request and HTTP POST for the response:
 
 ```mermaid
 sequenceDiagram
     actor U as Mai
-    participant B as Trình duyệt
-    participant S as Cổng đào tạo - SP
-    participant I as IAM doanh nghiệp - IdP
-    U->>B: Mở cổng đào tạo
-    B->>S: Yêu cầu tài nguyên
-    S-->>B: Chuyển hướng với AuthnRequest
-    B->>I: Gửi yêu cầu xác thực
-    I->>U: Xác thực hoặc dùng phiên phù hợp
-    U-->>I: Hoàn tất bước cần thiết
-    I-->>B: Form chứa SAMLResponse
-    B->>S: POST phản hồi đến ACS
-    S->>S: Xác minh và ánh xạ danh tính
-    S-->>B: Thiết lập phiên ứng dụng
-    B->>S: Truy cập bằng phiên của SP
+    participant B as Browser
+    participant S as Training portal - SP
+    participant I as Enterprise IAM - IdP
+    U->>B: Open training portal
+    B->>S: Request resource
+    S-->>B: Redirect with AuthnRequest
+    B->>I: Send authentication request
+    I->>U: Authenticate or use appropriate session
+    U-->>I: Complete required steps
+    I-->>B: Form containing SAMLResponse
+    B->>S: POST response to ACS
+    S->>S: Verify and map identity
+    S-->>B: Establish application session
+    B->>S: Access using SP session
 ```
 
-`AuthnRequest` là yêu cầu xác thực. Phản hồi được nhận tại **Assertion Consumer Service — ACS** của SP. Sau khi xử lý hợp lệ, SP thiết lập ngữ cảnh hoặc phiên ứng dụng của mình. Đây là một luồng của Web Browser SSO Profile, không phải cách vận chuyển duy nhất của mọi triển khai SAML. [OASIS SAML Profiles, mục 4.1](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
+`AuthnRequest` is the authentication request. The response is received at the SP's **Assertion Consumer Service — ACS**. After valid processing, the SP establishes its application context or session. This is one flow of the Web Browser SSO Profile, not the only transport mechanism for every SAML deployment. [OASIS SAML Profiles, Section 4.1](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
 
-### Protocol, binding và profile khác nhau thế nào?
+### How do protocol, binding, and profile differ?
 
-- **Protocol** định nghĩa các loại thông điệp và cách tương tác, chẳng hạn yêu cầu xác thực và phản hồi.
-- **Binding** quy định cách đặt thông điệp lên cơ chế truyền tải, chẳng hạn HTTP Redirect hoặc HTTP POST.
-- **Profile** kết hợp các thành phần đó và bổ sung quy tắc cho một tình huống cụ thể, chẳng hạn đăng nhập web.
+- **Protocol** defines message types and interactions, such as authentication requests and responses.
+- **Binding** specifies how messages are placed onto a transport mechanism, such as HTTP Redirect or HTTP POST.
+- **Profile** combines those components and adds rules for a specific scenario, such as web sign-in.
 
-Với HTTP POST Binding, XML được mã hóa Base64 trong trường form; phản hồi dùng tên `SAMLResponse`. **Base64 là biểu diễn dữ liệu, không phải mã hóa bảo mật.** [OASIS SAML Bindings, mục 3.5](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf).
+With HTTP POST Binding, the XML is Base64-encoded in a form field; the response uses the name `SAMLResponse`. **Base64 is a data representation, not security encryption.** [OASIS SAML Bindings, Section 3.5](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf).
 
-Ví dụ chẩn đoán: ACS của cổng đào tạo nhận được một form có trường `SAMLResponse`. Điều này chỉ cho biết một dữ liệu đã đến endpoint. Nó chưa chứng minh form được IdP tin cậy tạo ra hoặc dữ liệu được phép sử dụng cho cổng đào tạo.
+Diagnostic example: the training portal's ACS receives a form with a `SAMLResponse` field. This only indicates that data arrived at the endpoint. It does not prove the form was created by a trusted IdP or that the data is authorized for use by the training portal.
 
-## 5. Metadata thiết lập thông tin liên kết
+## 5. Metadata establishes federation configuration
 
-Trước khi người dùng đăng nhập, IdP và SP cần thống nhất định danh, endpoint và thông tin khóa liên quan. **SAML metadata** cung cấp định dạng mô tả các thông tin này. `entityID` định danh thực thể SAML; ACS là endpoint tiếp nhận phản hồi của SP. Hai giá trị phục vụ mục đích khác nhau dù đều có thể trông giống URL. Metadata cũng cần được lấy và chấp nhận qua một cơ chế tin cậy. [OASIS SAML Metadata, mục 2 và 4](https://docs.oasis-open.org/security/saml/v2.0/saml-metadata-2.0-os.pdf).
+Before users sign in, the IdP and SP need to agree on identifiers, endpoints, and related key information. **SAML metadata** provides a format to describe this information. `entityID` identifies the SAML entity; ACS is the SP's endpoint for receiving responses. The two values serve different purposes even though both may look like URLs. Metadata must also be obtained and accepted through a trusted mechanism. [OASIS SAML Metadata, Sections 2 and 4](https://docs.oasis-open.org/security/saml/v2.0/saml-metadata-2.0-os.pdf).
 
-Ví dụ thông tin hai nhóm vận hành cần đối chiếu:
+Example of information two operations teams need to reconcile:
 
-| Thông tin minh họa | Giá trị hoặc quyết định |
+| Illustrative item | Value or decision |
 |---|---|
 | IdP entityID | `https://iam.example.com/saml/idp` |
 | SP entityID | `https://learning.example.com/saml/sp` |
-| ACS của SP | `https://learning.example.com/saml/acs` |
-| Định danh nhân viên | Hai bên thống nhất một giá trị và định dạng phù hợp |
-| Thuộc tính cần gửi | Chỉ những dữ liệu cổng đào tạo sử dụng |
-| Khóa xác minh chữ ký | Được cấu hình hoặc cập nhật qua nguồn metadata tin cậy |
+| SP ACS | `https://learning.example.com/saml/acs` |
+| Employee identifier | Both parties agree on an appropriate value and format |
+| Attributes to send | Only data used by the training portal |
+| Signature verification key | Configured or updated via a trusted metadata source |
 
-Một chứng thư đính kèm thông điệp không tự tạo ra quan hệ tin cậy. Ví dụ kẻ gửi có thể tạo cặp khóa riêng rồi ký dữ liệu do chính họ dựng. Nếu SP chỉ kiểm tra “có một chữ ký hợp lệ với chứng thư trong XML”, SP chưa chứng minh được người ký là IdP đã được duyệt.
+A certificate attached to a message does not create a trust relationship on its own. For example, a sender could generate their own key pair and sign data they fabricated themselves. If the SP only checks "there is a valid signature with the certificate inside the XML", the SP has not proven that the signer is the approved IdP.
 
-Về vận hành, nhóm IAM và nhóm ứng dụng cần có người chịu trách nhiệm cho việc thay endpoint và thay khóa. Khi cổng học đổi tên miền, việc cập nhật ACS cần được phối hợp với cấu hình IdP; không giải quyết bằng cách cho phép mọi URL tiếp nhận phản hồi.
+Operationally, the IAM team and the application team must have designated owners for endpoint changes and key rotation. When the training portal changes its domain name, updating the ACS must be coordinated with the IdP configuration; it should not be solved by allowing any URL to receive responses.
 
-## 6. SP phải xác minh những gì?
+## 6. What must the SP verify?
 
-Trong luồng SP khởi tạo ở trên, các kiểm tra có quan hệ trực tiếp với nhau:
+In the SP-initiated flow above, the checks have direct relationships with one another:
 
-| Nhóm kiểm tra | Câu hỏi SP cần trả lời |
+| Check group | Question the SP must answer |
 |---|---|
-| Nguồn phát hành | Có đúng IdP tin cậy của liên kết này không? |
-| Chữ ký và tính toàn vẹn | Nội dung được sử dụng có được xác thực đúng theo profile và cấu hình không? |
-| Audience | Assertion có dành cho SP này không? |
-| Nơi nhận | Recipient và Destination có phù hợp endpoint tiếp nhận theo quy tắc tương ứng không? |
-| Thời gian | Các giới hạn hiệu lực và sai lệch đồng hồ cho phép có được đáp ứng không? |
-| Liên kết giao dịch | Phản hồi có khớp yêu cầu đang chờ qua `InResponseTo` không? |
-| Chống phát lại | Assertion này đã được sử dụng trước đó chưa? |
+| Issuer | Is it the trusted IdP for this federation? |
+| Signature and integrity | Is the content being used properly authenticated according to the profile and configuration? |
+| Audience | Is the assertion intended for this SP? |
+| Destination | Do Recipient and Destination match the receiving endpoint according to the applicable rules? |
+| Timing | Are validity bounds and allowed clock skew satisfied? |
+| Transaction correlation | Does the response match a pending request via `InResponseTo`? |
+| Anti-replay | Has this assertion been used previously? |
 
-Các quy tắc xử lý bearer assertion và phản hồi SSO được quy định trong SAML Profiles. Chỉ kiểm tra chữ ký rồi bỏ qua audience, thời gian hoặc giao dịch là chưa đủ. [OASIS SAML Profiles, mục 4.1.4](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
+Processing rules for bearer assertions and SSO responses are specified in SAML Profiles. Checking only the signature while ignoring audience, timing, or transaction correlation is insufficient. [OASIS SAML Profiles, Section 4.1.4](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf).
 
-Kiểm tra XML Signature còn cần bảo đảm ứng dụng **dùng đúng phần tử đã được xác minh**. Nếu thư viện xác minh một assertion nhưng mã ứng dụng đọc danh tính từ một assertion khác, chữ ký hợp lệ vẫn không bảo vệ phần dữ liệu bị sử dụng sai. Đây là một dạng nguy cơ XML Signature Wrapping. Nên dùng thư viện SAML có cơ chế phân tích và xác minh đầy đủ, thay vì tự ghép XPath với một phép kiểm tra chữ ký riêng lẻ. [W3C, XML Signature Best Practices, mục 3.1.5](https://www.w3.org/TR/xmldsig-bestpractices/).
+XML Signature verification must also ensure the application **uses the exact element that was verified**. If the library verifies one assertion while application code reads the identity from a different assertion, a valid signature still fails to protect the misused data. This is a form of XML Signature Wrapping risk. Use a SAML library with comprehensive parsing and verification mechanisms, rather than combining XPath manually with an isolated signature check. [W3C, XML Signature Best Practices, Section 3.1.5](https://www.w3.org/TR/xmldsig-bestpractices/).
 
-Chữ ký bảo vệ tính xác thực và toàn vẹn; mã hóa bảo vệ tính bí mật theo phạm vi được mã hóa. Mã hóa không tự ngăn phát lại một thông điệp đã bị lấy được. Việc bảo vệ đường truyền, dữ liệu assertion và các điều kiện chấp nhận phải được thiết kế cùng nhau. [OASIS SAML Security and Privacy Considerations](https://docs.oasis-open.org/security/saml/v2.0/saml-sec-consider-2.0-os.pdf).
+Signatures protect authenticity and integrity; encryption protects confidentiality within the encrypted scope. Encryption does not prevent replay of an intercepted message on its own. Protection of transport, assertion data, and acceptance conditions must be designed together. [OASIS SAML Security and Privacy Considerations](https://docs.oasis-open.org/security/saml/v2.0/saml-sec-consider-2.0-os.pdf).
 
-Ví dụ: assertion dành cho cổng nhân sự không được cổng đào tạo chấp nhận chỉ vì cùng do IAM doanh nghiệp ký. Hai ứng dụng là hai bên nhận khác nhau. Tương tự, một bản phản hồi đã dùng không nên tạo được nhiều phiên mới chỉ bằng cách gửi lại form cũ.
+For example: an assertion intended for the HR portal must not be accepted by the training portal just because both are signed by enterprise IAM. The two applications are different recipients. Similarly, a response that has already been used should not be able to create multiple new sessions simply by resubmitting the old form.
 
-## 7. Đăng nhập liên kết chưa hoàn tất phân quyền và vòng đời tài khoản
+## 7. Federated sign-in does not complete authorization and account lifecycle
 
-Sau khi nhận diện Mai, cổng đào tạo vẫn phải quyết định Mai được học khóa nào, xem dữ liệu của phòng ban nào và có được quản trị nội dung không. Trong thiết kế ví dụ, thuộc tính `department=Engineering` có thể là đầu vào của chính sách; nó không tự đồng nghĩa với role quản trị.
+After identifying Mai, the training portal still must decide which courses Mai can take, which department's data she can view, and whether she can administer content. In the example design, the attribute `department=Engineering` can be an input to policy; it is not automatically synonymous with an administrative role.
 
-Một quy trình xử lý phù hợp có thể được mô tả như sau:
+An appropriate processing workflow can be described as follows:
 
 ```text
-Kết quả SAML đã xác minh
-  -> nhận diện đúng nhân viên trong đúng liên kết
-  -> tìm tài khoản ứng dụng theo quy tắc đã thống nhất
-  -> kiểm tra tài khoản còn được phép sử dụng
-  -> áp dụng chính sách quyền của ứng dụng
-  -> tạo phiên ứng dụng
+Verified SAML result
+  -> identify the correct employee within the right federation
+  -> look up the application account using agreed rules
+  -> verify the account is still permitted to be used
+  -> apply application authorization policy
+  -> create application session
 ```
 
-Nếu dùng địa chỉ email để liên kết tài khoản, nhóm triển khai phải xét trường hợp đổi email, tái sử dụng địa chỉ và dữ liệu trùng giữa các tổ chức. Không tự gộp hai tài khoản chỉ vì chuỗi email giống nhau mà chưa có quy tắc tin cậy cho liên kết đó.
+If an email address is used to link accounts, the implementation team must consider email changes, address reuse, and duplicate data across organizations. Do not automatically merge two accounts just because the email strings match without a trusted rule for that federation.
 
-Cũng cần phân biệt ba trạng thái trong ví dụ:
+It is also necessary to distinguish three states in the example:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| Assertion còn trong cửa sổ chấp nhận | Kết quả liên kết có thể được xử lý theo điều kiện tương ứng |
-| Phiên của cổng đào tạo còn hoạt động | Người dùng có thể tiếp tục tương tác theo chính sách phiên của SP |
-| Tài khoản nhân viên còn được phép truy cập | Quyết định về vòng đời và quyền hiện tại của tài khoản |
+| Assertion within acceptance window | The federation result can be processed under the corresponding conditions |
+| Training portal session active | The user can continue interacting according to the SP's session policy |
+| Employee account still permitted access | Current lifecycle and authorization decisions for the account |
 
-Ba trạng thái này không phải một đồng hồ duy nhất. Khi Mai nghỉ việc, tổ chức cần có quy trình xử lý tài khoản, quyền và phiên đang tồn tại. Không coi việc triển khai đăng nhập SAML là đã tự giải quyết đầy đủ cấp phát hoặc thu hồi tài khoản ở mọi ứng dụng.
+These three states are not a single clock. When Mai leaves the company, the organization needs a process to handle existing accounts, permissions, and active sessions. Do not treat deploying SAML sign-in as having automatically solved account provisioning or deprovisioning across all applications.
 
-## 8. Những hiểu nhầm cần tránh
+## 8. Misconceptions to avoid
 
-| Hiểu nhầm | Cách hiểu phù hợp |
+| Misconception | Appropriate understanding |
 |---|---|
-| Có SAML thì mặc nhiên có MFA | MFA phụ thuộc chính sách và ngữ cảnh xác thực được yêu cầu, xác minh |
-| Có chữ ký thì assertion dùng ở đâu cũng được | Còn phải đáp ứng đối tượng nhận, thời gian và các ràng buộc của profile |
-| Base64 khiến assertion không thể đọc | Base64 chỉ là biểu diễn; dữ liệu vẫn cần được bảo vệ |
-| SSO đồng nghĩa chia sẻ mật khẩu cho mọi ứng dụng | SP sử dụng kết quả liên kết thay vì nhận mật khẩu từ assertion |
-| Đăng nhập được thì có mọi quyền | Ứng dụng vẫn thực thi chính sách phân quyền |
-| Đăng xuất một ứng dụng là chắc chắn kết thúc mọi phiên | Phải xét cơ chế logout và trạng thái phiên của từng bên |
+| Having SAML automatically means having MFA | MFA depends on policy and the requested, verified authentication context |
+| With a signature, an assertion can be used anywhere | It must also satisfy audience, timing, and profile constraints |
+| Base64 makes an assertion unreadable | Base64 is only an encoding; data still needs protection |
+| SSO means sharing passwords with every application | The SP uses the federation result instead of receiving passwords from the assertion |
+| Signing in grants all permissions | The application still enforces authorization policies |
+| Signing out of one application guarantees ending all sessions | Must consider logout mechanisms and session state of each party |
 
-Tự kiểm tra với tình huống: Mai đã đăng nhập IAM, mở cổng đào tạo và nhận lỗi audience. Việc nhập lại mật khẩu không sửa được lỗi cấu hình bên nhận. Cần kiểm tra quan hệ IdP–SP, định danh SP và audience mà assertion được phát hành cho.
+Self-check with a scenario: Mai has signed in to IAM, opened the training portal, and received an audience error. Re-entering the password will not fix a recipient configuration error. One must check the IdP–SP relationship, the SP identifier, and the audience for which the assertion was issued.
 
-Khi đọc một tích hợp SAML, hãy xác định ai phát hành kết quả, ai sử dụng, thông điệp đi qua đâu và SP dựa vào điều kiện nào để tin cậy. Từ đó mới có thể nối đăng nhập liên kết với quản lý phiên, vòng đời danh tính và nguyên tắc ít quyền nhất trong IAM.
+When reviewing a SAML integration, identify who issues the result, who consumes it, where messages travel, and what conditions the SP relies on to establish trust. Only then can federated sign-in be properly connected with session management, identity lifecycle, and the principle of least privilege in IAM.

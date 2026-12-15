@@ -1,328 +1,328 @@
 # Passwordless admin authentication
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-**Passwordless admin authentication** là xác thực người quản trị mà không yêu cầu họ nhập mật khẩu tài khoản vào luồng xác thực đó. Trong PAM, mục tiêu không chỉ là bỏ một ô nhập liệu mà là giảm rủi ro từ mật khẩu dùng lại, bị phishing, chia sẻ hoặc phải tiết lộ cho người vận hành.
+**Passwordless admin authentication** is authenticating an administrator without requiring them to enter an account password into that authentication flow. In PAM, the goal is not merely removing an input field, but reducing risks from passwords that are reused, phished, shared, or having to be revealed to operators.
 
-Một thiết kế passwordless vẫn có private key, token, cookie và các bí mật khác cần bảo vệ. Nó cũng vẫn cần kiểm soát quyền, phê duyệt, JIT/JEA, vòng đời phiên và khả năng truy nguyên.
+A passwordless design still involves private keys, tokens, cookies, and other secrets that must be protected. It also still requires permission controls, approvals, JIT/JEA, session lifecycles, and traceability.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt passwordless, MFA, chống phishing và không lộ credential đích.
-- Mô tả cách xác thực bằng khóa công khai cho một danh tính quản trị.
-- So sánh khóa gắn thiết bị, credential đồng bộ và các cơ chế chứng thư.
-- Thiết kế đăng ký, sử dụng, khôi phục và thu hồi authenticator.
-- Kết nối xác thực passwordless với quyền PAM có phạm vi và thời hạn.
-- Xây dựng tiêu chí kiểm chứng mà không đồng nhất đăng nhập thành công với quản trị an toàn.
+- Distinguish passwordless, MFA, phishing resistance, and non-disclosure of target credentials.
+- Describe how public key authentication works for an administrative identity.
+- Compare device-bound keys, synced credentials, and certificate mechanisms.
+- Design enrollment, usage, recovery, and revocation of authenticators.
+- Connect passwordless authentication with scoped, time-bound PAM permissions.
+- Establish verification criteria without equating successful login with secure administration.
 
-## 1. Bỏ mật khẩu ở đâu?
+## 1. Where are passwords eliminated?
 
-Trong một hệ thống PAM, có nhiều chặng xác thực khác nhau:
+In a PAM system, there are multiple distinct authentication hops:
 
-1. Người dùng mở khóa máy trạm.
-2. Người dùng đăng nhập PAM hoặc IdP.
-3. PAM kiểm tra điều kiện trước thao tác nhạy cảm.
-4. Broker xác thực tới hệ thống đích.
-5. Hệ thống đích kiểm tra quyền cho hành động.
+1. The user unlocks their workstation.
+2. The user logs into PAM or the IdP.
+3. PAM checks conditions prior to sensitive operations.
+4. The broker authenticates to the target system.
+5. The target system checks permissions for the action.
 
-Bỏ mật khẩu ở chặng 2 không tự bỏ mật khẩu ở chặng 4. Người dùng có thể đăng nhập PAM bằng security key nhưng broker vẫn dùng một mật khẩu quản trị được lưu trong vault để kết nối với thiết bị cũ.
+Eliminating passwords at hop 2 does not automatically eliminate passwords at hop 4. A user may log into PAM with a security key while the broker still uses an administrative password stored in a vault to connect to a legacy device.
 
-Ngược lại, PAM có thể đăng nhập bằng mật khẩu và MFA, rồi cấp chứng thư SSH ngắn hạn cho đích. Đường xác thực tới đích không dùng mật khẩu, nhưng đăng nhập PAM chưa phải passwordless.
+Conversely, PAM may authenticate via password and MFA, then issue a short-lived SSH certificate for the target. The authentication path to the target uses no password, yet PAM login itself is not passwordless.
 
-Cần mô tả chính xác phạm vi:
+Describe the scope accurately:
 
-| Cách gọi | Điều cần kiểm chứng |
+| Description | What must be verified |
 |---|---|
-| Passwordless vào PAM | Luồng xác thực PAM không dựa vào mật khẩu tài khoản của người dùng |
-| Passwordless tới đích | Đích chấp nhận cơ chế không dùng mật khẩu như khóa hoặc chứng thư phù hợp |
-| Không tiết lộ credential đích cho người dùng | Broker giữ credential và môi giới phiên; credential vẫn có thể tồn tại |
-| Không còn password fallback | Không có đường mật khẩu thay thế ngoài chính sách trên phạm vi đã công bố |
-| Không còn secret | Đây là một tuyên bố khác; passwordless không chứng minh điều này |
+| Passwordless into PAM | The PAM authentication flow does not rely on the user's account password |
+| Passwordless to target | The target accepts a passwordless mechanism such as appropriate keys or certificates |
+| Target credentials not revealed to users | The broker holds credentials and mediates sessions; credentials may still exist |
+| No password fallback remaining | No alternative password path outside policy within the declared scope |
+| Zero secrets remaining | This is a different claim; passwordless does not prove this |
 
-### Ví dụ xuyên suốt
+### End-to-end example
 
-Lan quản lý dịch vụ staging. Lan dùng một authenticator đã đăng ký để xác thực với IdP, rồi vào PAM bằng danh tính cá nhân.
+Lan manages staging services. Lan uses an enrolled authenticator to authenticate to the IdP, then enters PAM with her personal identity.
 
-Sau khi đủ điều kiện và có approval, Lan nhận quyền JIT 15 phút để vận hành một dịch vụ. Hệ thống có thể:
+After meeting conditions and receiving approval, Lan receives a 15-minute JIT grant to operate a service. The system can:
 
-- Cấp chứng thư ngắn hạn cho một kết nối được phép.
-- Dùng broker mở phiên mà không trả credential cho Lan.
-- Liên kết danh tính tới vai trò tại ứng dụng đích.
+- Issue a short-lived certificate for a permitted connection.
+- Use a broker to open a session without returning credentials to Lan.
+- Link the identity to a role in the target application.
 
-Trong mọi trường hợp, quyền được thực thi vẫn phải là quyền hẹp đã duyệt. Việc dùng security key không cho Lan quyền quản trị toàn cụm.
+In every case, enforced permissions must remain the narrow approved permissions. Using a security key does not grant Lan cluster-wide administrative rights.
 
-## 2. Passwordless không tự đồng nghĩa với MFA hoặc chống phishing
+## 2. Passwordless does not automatically mean MFA or phishing-resistant
 
-**Passwordless** mô tả việc không dùng mật khẩu trong luồng được xét. **MFA** mô tả sự kết hợp các yếu tố xác thực độc lập theo thiết kế. **Chống phishing** liên quan đến khả năng ngăn bằng chứng bị dùng với bên giả mạo hoặc bị chuyển tiếp sang bên thật.
+**Passwordless** describes not using a password in the evaluated flow. **MFA** describes combining independent authentication factors by design. **Phishing resistance** relates to the ability to prevent evidence from being used with an impostor party or forwarded to the real party.
 
-Những thuộc tính này có liên quan nhưng không đồng nhất.
+These properties are related but not identical.
 
-| Cơ chế | Có thể không dùng mật khẩu? | Điểm cần đánh giá |
+| Mechanism | Can operate without passwords? | Points to evaluate |
 |---|---|---|
-| Magic link qua email | Có | Quyền kiểm soát email và khả năng bị lừa hoặc chuyển tiếp liên kết |
-| Mã dùng một lần | Có thể | Mã có thể bị nhập trên trang giả rồi chuyển tiếp |
-| Push xác nhận | Có thể | Ngữ cảnh, mệt mỏi do thông báo và khả năng chấp thuận nhầm |
-| WebAuthn/passkey được triển khai phù hợp | Có | Ràng buộc với relying party, xác minh người dùng và vòng đời credential |
-| Chứng thư client hoặc smart card | Có | Sở hữu private key, xác minh người dùng, ánh xạ danh tính và thu hồi |
-| Khóa SSH | Có | Bảo vệ private key, cấp quyền tại đích, thời hạn và quản lý agent |
+| Email magic link | Yes | Email access control and risk of tricked clicks or link forwarding |
+| One-time code | Possibly | Codes can be entered on a fake page and relayed |
+| Push confirmation | Possibly | Context, notification fatigue, and accidental approval risk |
+| Properly deployed WebAuthn/passkey | Yes | Relying party binding, user verification, and credential lifecycle |
+| Client certificate or smart card | Yes | Private key possession, user verification, identity mapping, and revocation |
+| SSH key | Yes | Private key protection, target authorization, lifetime, and agent management |
 
-Không chọn cơ chế cho quản trị chỉ vì nhãn “passwordless”. Hãy xác định những thuộc tính cần có và cách chứng minh chúng trong toàn bộ vòng đời.
+Do not choose an administrative mechanism solely because of a "passwordless" label. Define the required properties and how they are proven across the entire lifecycle.
 
-### PIN cục bộ không phải mật khẩu gửi lên server
+### Local PIN is not a password sent to the server
 
-Một authenticator có thể dùng PIN hoặc sinh trắc học để cho phép sử dụng private key. Trong thiết kế xác thực khóa công khai phù hợp, server kiểm tra bằng chứng mật mã; PIN cục bộ không được gửi như mật khẩu tài khoản tới server.
+An authenticator may use a PIN or biometrics to authorize use of a private key. In a proper public key authentication design, the server verifies cryptographic proof; the local PIN is not sent as an account password to the server.
 
-Tuy vậy, không suy ra mọi thao tác chạm hoặc mở khóa đều là MFA. Cần biết authenticator đã kiểm tra sự hiện diện hay xác minh người dùng như thế nào, và ứng dụng có yêu cầu cũng như kiểm tra đúng thuộc tính đó không.
+However, do not infer every touch or unlock action is MFA. Know how the authenticator verified user presence versus user verification, and whether the application actually requires and checks that exact property.
 
-## 3. Mô hình xác thực bằng khóa công khai
+## 3. Public key authentication model
 
-Ý tưởng cốt lõi là server lưu public key hoặc thông tin tin cậy tương ứng, còn authenticator kiểm soát private key.
+The core idea is that the server stores the public key or corresponding trust information, while the authenticator controls the private key.
 
-Một luồng khái niệm:
+A conceptual flow:
 
-1. PAM hoặc IdP tạo challenge mới và gắn với phiên đăng nhập đang chờ.
-2. Authenticator xác minh điều kiện sử dụng khóa, chẳng hạn xác minh người dùng nếu được yêu cầu.
-3. Authenticator tạo bằng chứng mật mã cho challenge và ngữ cảnh giao thức.
-4. Server kiểm tra bằng chứng, nguồn gốc, thời hạn và các thuộc tính bắt buộc.
-5. Server ánh xạ credential tới danh tính đúng rồi tạo phiên.
+1. PAM or the IdP generates a fresh challenge bound to the pending login session.
+2. The authenticator verifies key-usage conditions, such as user verification if required.
+3. The authenticator creates cryptographic proof over the challenge and protocol context.
+4. The server checks the proof, origin, validity period, and mandatory attributes.
+5. The server maps the credential to the right identity and creates a session.
 
-Private key không được gửi lên server để đăng nhập. Tuy nhiên, việc khóa có thể được sao chép, đồng bộ hay xuất ra ngoài phụ thuộc loại authenticator và chính sách triển khai.
+The private key is not sent to the server to log in. However, whether the key can be copied, synced, or exported depends on the authenticator type and deployment policy.
 
 ```mermaid
 sequenceDiagram
     participant U as Lan
     participant A as Authenticator
-    participant I as IdP hoặc PAM
-    participant P as Chính sách PAM
-    participant T as Hệ thống đích
+    participant I as IdP or PAM
+    participant P as PAM Policy
+    participant T as Target System
 
-    U->>I: Bắt đầu xác thực
-    I-->>U: Challenge và ngữ cảnh được phép
-    U->>A: Cho phép sử dụng credential
-    A-->>I: Bằng chứng xác thực
-    I->>I: Kiểm chứng và ánh xạ danh tính
-    I->>P: Danh tính và ngữ cảnh đã xác minh
-    P->>P: Kiểm tra quyền, approval và JIT
-    P->>T: Cấp quyền hoặc mở phiên theo phạm vi
+    U->>I: Initiate authentication
+    I-->>U: Challenge and allowed context
+    U->>A: Authorize credential usage
+    A-->>I: Authentication proof
+    I->>I: Verify and map identity
+    I->>P: Verified identity and context
+    P->>P: Check permissions, approvals, and JIT
+    P->>T: Grant permission or open scoped session
 ```
 
-Nếu PAM dùng federation, IdP thực hiện phần xác thực khóa; PAM kiểm chứng kết quả federation. PAM không tự có bằng chứng về phương thức chỉ vì người dùng được chuyển hướng tới một IdP có hỗ trợ passkey.
+If PAM uses federation, the IdP performs the key authentication part; PAM verifies the federation result. PAM does not automatically hold proof of the method merely because the user was redirected to a passkey-capable IdP.
 
-## 4. WebAuthn, passkey và những kiểm tra quan trọng
+## 4. WebAuthn, passkeys, and critical checks
 
-WebAuthn là một cách thực hiện xác thực khóa công khai trong ngữ cảnh web. Passkey thường được dùng để chỉ credential có thể hỗ trợ trải nghiệm đăng nhập không mật khẩu; các triển khai có thể gắn với thiết bị hoặc được đồng bộ theo cơ chế của nhà cung cấp.
+WebAuthn is a way of performing public key authentication in a web context. Passkey is commonly used to refer to credentials supporting passwordless login experiences; implementations may be device-bound or synced according to provider mechanisms.
 
-Các kiểm tra quan trọng ở phía relying party gồm:
+Critical relying-party checks include:
 
-- Challenge đúng với yêu cầu đang chờ và chưa hết hạn.
-- Ngữ cảnh origin và relying party phù hợp cấu hình.
-- Credential được phép và public key đúng.
-- Chữ ký và dữ liệu được ký hợp lệ.
-- Các cờ về hiện diện hoặc xác minh người dùng đáp ứng chính sách.
-- Danh tính được ánh xạ đúng trước khi tạo hoặc nâng phiên.
-- Kết quả không được dùng lại sai luồng.
+- Challenge matches the pending request and has not expired.
+- Origin and relying party context match configuration.
+- Credential is permitted and public key matches.
+- Signature and signed data are valid.
+- User presence or user verification flags meet policy.
+- Identity is accurately mapped before creating or elevating a session.
+- Results cannot be reused across the wrong flow.
 
-Không xây một cơ chế “gửi một chuỗi để ký” rồi gọi là tương đương đầy đủ với WebAuthn. Cần dùng triển khai giao thức phù hợp và hiểu những kiểm tra mà server thực sự thực hiện.
+Do not build a custom "send a string to sign" mechanism and call it fully equivalent to WebAuthn. Use a proper protocol implementation and understand the checks the server actually executes.
 
-### User presence và user verification
+### User presence and user verification
 
-Sự hiện diện của người dùng có thể được thể hiện bằng thao tác chạm. Xác minh người dùng có thể cần PIN hoặc cơ chế cục bộ khác được authenticator hỗ trợ.
+User presence may be demonstrated by a touch gesture. User verification may require a PIN or another local mechanism supported by the authenticator.
 
-Một thao tác chạm đơn thuần không nhất thiết chứng minh ai đang dùng authenticator. Với tài khoản quản trị cần xác minh người dùng, chính sách phải yêu cầu và server phải kiểm tra kết quả tương ứng; không chỉ hiện lời nhắc ở frontend.
+A mere touch does not necessarily prove who is using the authenticator. For administrative accounts requiring user verification, policy must demand it and the server must verify the corresponding outcome; do not merely show a prompt in the frontend.
 
-### Attestation không phải quyền quản trị
+### Attestation is not administrative permission
 
-Attestation có thể hỗ trợ đánh giá nguồn gốc hoặc thuộc tính của authenticator theo cơ chế được triển khai. Nó không thay thế xác minh danh tính nhân sự, approval hoặc phân quyền.
+Attestation can assist in evaluating authenticator provenance or properties per the deployed mechanism. It does not replace personnel identity verification, approvals, or authorization.
 
-Việc chấp nhận một loại authenticator cũng cần xem xét quyền riêng tư, khả năng quản lý và chính sách tổ chức. Không mặc định mọi luồng đều cần thu thập attestation hoặc một dữ liệu attestation bất kỳ đủ chứng minh mọi thuộc tính bảo mật.
+Accepting an authenticator type must also weigh privacy, manageability, and organizational policy. Do not assume every flow must collect attestation or that any attestation payload alone proves every security property.
 
-### Không dùng bộ đếm như bằng chứng duy nhất
+### Do not use signature counters as sole evidence
 
-Khả năng và ngữ nghĩa bộ đếm chữ ký có thể khác giữa các loại credential, đặc biệt với cơ chế đồng bộ. Không thiết kế phát hiện sao chép chỉ dựa vào giả định mọi authenticator luôn có bộ đếm tăng đơn điệu như nhau.
+Signature counter availability and semantics can vary across credential types, especially with synced mechanisms. Do not design cloning detection assuming every authenticator always maintains identically monotonic counters.
 
-Tín hiệu kỹ thuật cần được diễn giải theo loại credential và dữ liệu mà triển khai cung cấp. Một dấu hiệu bất thường có thể yêu cầu kiểm tra, nhưng không nên bị bỏ qua hoặc kết luận tùy tiện.
+Technical signals must be interpreted according to the credential type and the data the deployment provides. An anomaly may warrant investigation, yet should neither be ignored nor judged arbitrarily.
 
-## 5. Credential gắn thiết bị và credential đồng bộ
+## 5. Device-bound credentials and synced credentials
 
-| Thuộc tính cần xét | Credential gắn thiết bị | Credential đồng bộ |
+| Property to consider | Device-bound credential | Synced credential |
 |---|---|---|
-| Phạm vi sử dụng khóa | Gắn với authenticator hoặc thiết bị theo thiết kế | Có thể sử dụng trên nhiều thiết bị qua cơ chế đồng bộ |
-| Tính tiện dụng khi đổi máy | Cần kế hoạch chuyển hoặc authenticator dự phòng | Có thể thuận tiện hơn nếu phục hồi đồng bộ thành công |
-| Rủi ro cần quản trị | Mất thiết bị, bảo vệ khóa, đăng ký dự phòng | Tài khoản đồng bộ, thiết bị được thêm và cơ chế khôi phục |
-| Thuộc tính không được tự suy | Không phải mọi khóa gắn thiết bị đều có cùng bảo vệ phần cứng | Không phải mọi cơ chế đồng bộ có cùng mức bảo đảm |
-| Căn cứ chấp nhận | Thuộc tính có thể kiểm chứng và chính sách tài khoản | Thuộc tính có thể kiểm chứng, quản lý và chuỗi khôi phục |
+| Key usage scope | Tied to an authenticator or device per design | Usable across multiple devices via sync mechanism |
+| Convenience on device swap | Requires migration plan or backup authenticator | Can be more convenient if sync recovery succeeds |
+| Risks to govern | Lost device, key protection, backup registration | Sync account, added devices, and recovery mechanism |
+| Properties not to assume | Not all device-bound keys share identical hardware protection | Not all sync mechanisms carry identical assurance levels |
+| Basis for acceptance | Verifiable properties and account policy | Verifiable properties, governance, and recovery chain |
 
-Với quản trị nhạy cảm, tổ chức cần quyết định những loại credential nào được chấp nhận cho từng hành động, thay vì dùng một nhãn passkey chung.
+For sensitive administration, the organization must decide which credential types are accepted for each action rather than relying on a generic "passkey" label.
 
-Một lựa chọn có thể tốt cho người dùng phổ thông nhưng không đáp ứng yêu cầu riêng về quyền kiểm soát khóa quản trị. Ngược lại, yêu cầu cứng nhắc mà không có dự phòng có thể đẩy người dùng sang đường khôi phục yếu hoặc chia sẻ thiết bị.
+An option suited for general users may fail specific requirements around controlling administrative keys. Conversely, rigid requirements without backups can push users toward weak recovery paths or device sharing.
 
-Đánh giá cả vòng đời: ai có thể thêm thiết bị, tài khoản nào phục hồi được credential, bằng chứng nào tồn tại và một thiết bị bị mất được loại khỏi phạm vi tin cậy bằng cách nào.
+Evaluate the full lifecycle: who can add devices, which account can recover credentials, what evidence exists, and how a lost device is removed from the trust scope.
 
-## 6. Passwordless tới hệ thống đích
+## 6. Passwordless to target systems
 
-### SSH với khóa hoặc chứng thư ngắn hạn
+### SSH with short-lived keys or certificates
 
-Một hệ thống có thể xác thực người dùng tại PAM rồi cấp chứng thư SSH có principal và thời hạn phù hợp. Đích phải tin đúng CA, kiểm tra nội dung chứng thư và chỉ cho ánh xạ vào tài khoản được phép.
+A system may authenticate the user at PAM and then issue an SSH certificate with appropriate principals and validity. The target must trust the right CA, validate certificate contents, and map only into permitted accounts.
 
-Chứng thư không tự chứng minh người dùng đang sở hữu private key; luồng xác thực còn phải có bằng chứng sử dụng khóa tương ứng. Không coi file chứng thư công khai là secret tương đương private key, nhưng vẫn quản lý nó theo mục đích và tránh phát sai phạm vi.
+A certificate does not by itself prove the user possesses the private key; the authentication flow must still include proof of using the corresponding key. Do not treat a public certificate file as a secret equivalent to a private key, yet manage it according to its purpose and avoid over-scoped issuance.
 
-JEA còn phụ thuộc cấu hình tài khoản, lệnh được phép, quyền sudo hoặc cơ chế thực thi tại đích. Chứng thư cho phép đăng nhập không tự giới hạn mọi lệnh sau đăng nhập.
+JEA also depends on account configuration, allowed commands, sudo rights, or target enforcement mechanisms. A certificate permitting login does not automatically restrict every post-login command.
 
-Thời hạn chứng thư thường giới hạn khả năng bắt đầu xác thực mới, không tự đóng mọi kết nối SSH đã được mở. Cần cơ chế chấm dứt phiên và thu hồi phù hợp nếu yêu cầu vận hành cần điều đó.
+Certificate expiration typically limits starting new authentications, not automatically closing every already-open SSH connection. Appropriate session termination and revocation mechanisms are needed if operations require them.
 
-Không mặc định agent forwarding an toàn vì private key không được sao chép trực tiếp. Một agent được sử dụng từ nơi không tin cậy có thể trở thành đường ký hoặc xác thực ngoài ý muốn, tùy cơ chế và cấu hình.
+Do not assume agent forwarding is safe merely because the private key is not copied directly. An agent accessed from an untrusted host can become an unintended signing or authentication path, depending on mechanism and configuration.
 
-### Chứng thư client và smart card
+### Client certificates and smart cards
 
-Xác thực chứng thư client có thể chứng minh khả năng sử dụng private key tương ứng trong một ngữ cảnh giao thức. Cần thêm ánh xạ chứng thư tới chủ thể, kiểm tra chuỗi tin cậy, thời hạn và cơ chế thu hồi được áp dụng.
+Client certificate authentication can prove ability to use the corresponding private key within a protocol context. Mapping the certificate to a subject, verifying the trust chain, validity period, and applicable revocation mechanisms are also required.
 
-Nó không tự chứng minh một con người vừa hiện diện hoặc mọi lần dùng khóa đều được xác minh. Những thuộc tính đó phụ thuộc authenticator và chính sách sử dụng khóa.
+It does not by itself prove a human was just present or every key use was verified. Those properties depend on the authenticator and key-usage policy.
 
-### SSO và ticket trong môi trường doanh nghiệp
+### SSO and tickets in enterprise environments
 
-Một trải nghiệm SSO có thể cho phép quản trị mà không nhập lại mật khẩu. Tuy nhiên, ticket hoặc token vẫn có giá trị xác thực và cần được bảo vệ, giới hạn thời hạn, audience và quyền.
+An SSO experience can enable administration without re-entering passwords. However, tickets or tokens still carry authentication value and must be protected, time-bounded, audience-restricted, and scoped.
 
-Không đánh giá passwordless chỉ qua số lần người dùng thấy hộp thoại mật khẩu. Cần xác định bằng chứng nào được dùng tại từng chặng và cơ chế cấp, làm mới, thu hồi của chúng.
+Do not measure passwordlessness merely by how often users see a password prompt. Identify which evidence is used at each hop and how it is issued, refreshed, and revoked.
 
-### Đích cũ vẫn cần mật khẩu
+### Legacy targets still requiring passwords
 
-Nếu thiết bị không hỗ trợ cơ chế khác, PAM có thể giữ mật khẩu trong vault, môi giới phiên và luân chuyển theo chính sách. Khi đó, người quản trị có thể có trải nghiệm không nhập hoặc xem mật khẩu đích.
+If a device supports no other mechanism, PAM can hold passwords in a vault, broker sessions, and rotate them per policy. In that case, administrators can have an experience without entering or viewing target passwords.
 
-Cần nói rõ mật khẩu vẫn tồn tại tại đích và broker. Không công bố “đã loại bỏ mọi mật khẩu” nếu chỉ bỏ việc tiết lộ cho người dùng.
+State explicitly that passwords still exist at the target and broker. Do not announce "all passwords eliminated" if only user disclosure was removed.
 
-## 7. Đăng ký authenticator là một thao tác đặc quyền
+## 7. Authenticator enrollment is a privileged operation
 
-Nếu kẻ tấn công thêm được credential của họ vào tài khoản quản trị, các lần xác thực sau có thể hoàn toàn hợp lệ về mặt mật mã.
+If an attacker adds their own credential to an administrative account, subsequent authentications can be completely valid cryptographically.
 
-Vì vậy, đăng ký cần trả lời:
+Therefore, enrollment must answer:
 
-- Danh tính nào đang được đăng ký?
-- Bằng chứng ban đầu có đủ để ràng buộc người đó với tài khoản không?
-- Ai được thêm hoặc thay authenticator?
-- Có cần thiết bị được quản lý hoặc loại khóa được cho phép không?
-- Có thông báo và audit về thay đổi không?
-- Một phiên bị đánh cắp có thể tự thêm credential mới không?
+- Which identity is being enrolled?
+- Is initial evidence sufficient to bind that person to the account?
+- Who is allowed to add or replace authenticators?
+- Is a managed device or permitted key type required?
+- Are notifications and audits generated for changes?
+- Can a stolen session add a new credential on its own?
 
-### Bootstrap lần đầu
+### First-time bootstrap
 
-Lần đăng ký đầu tiên có thể dùng một quy trình xác minh nhân sự và cấp phát được quản lý. Nếu có thông tin kích hoạt tạm thời, cần hạn sử dụng, phạm vi hẹp và giới hạn sử dụng theo thiết kế.
+Initial enrollment can use a managed personnel verification and provisioning workflow. If temporary activation information exists, it needs short expiration, narrow scope, and usage limits by design.
 
-Không gửi một liên kết có thể chuyển tiếp rồi coi người mở liên kết chắc chắn là người quản trị cần được cấp credential. Phải xác định bằng chứng và kênh xác minh phù hợp.
+Do not send a forwardable link and assume whoever opens the link is guaranteed to be the administrator meant to receive credentials. Define appropriate verification evidence and channels.
 
-### Thêm khóa dự phòng
+### Adding backup keys
 
-Khóa dự phòng giảm nguy cơ mất truy cập, nhưng cũng là một phương tiện đăng nhập thật. Nó cần được đăng ký cho đúng người, bảo vệ độc lập và quản lý vòng đời như khóa chính.
+Backup keys reduce lockout risk, yet are also real login mechanisms. They must be enrolled to the right person, protected independently, and lifecycle-managed like primary keys.
 
-Không dùng một security key chung cho cả nhóm để thay cho danh tính cá nhân. Việc nhiều người cùng biết PIN hoặc dùng một thiết bị chung làm giảm khả năng quy kết và thu hồi theo người.
+Do not use one shared security key for an entire team as a substitute for individual identity. Sharing PINs or physical devices undermines individual attribution and targeted revocation.
 
-### Thay đổi phải được phát hiện
+### Changes must be detectable
 
-Ghi nhận thêm, xóa, đổi tên hoặc thay đổi chính sách credential. Gửi thông báo phù hợp cho chủ tài khoản và bộ phận quản lý, nhưng không đưa thông tin nhạy cảm không cần thiết vào thông báo.
+Log additions, deletions, renames, or credential policy changes. Send appropriate notifications to the account owner and management team, without putting unnecessary sensitive details in alerts.
 
-Nếu hành động đăng ký có mức tác động cao, có thể cần xác thực mới, approval hoặc sự kiểm tra độc lập theo chính sách. Không để cùng một phiên yếu vừa đăng nhập vừa tự nâng thành credential quản trị được tin cậy mạnh.
+If an enrollment action carries high impact, it may require fresh authentication, approval, or independent verification per policy. Do not let a single weak session log in and immediately elevate itself with a strongly trusted administrative credential.
 
-## 8. Khôi phục và mất authenticator
+## 8. Recovery and lost authenticators
 
-Độ mạnh thực tế của hệ thống không thể tách khỏi đường khôi phục. Một credential được bảo vệ tốt có thể bị vô hiệu hóa về mặt kiểm soát nếu helpdesk có thể thêm khóa mới chỉ dựa trên một cuộc gọi dễ giả mạo.
+The practical strength of the system cannot be separated from its recovery path. A well-protected credential can be bypassed as a control if a helpdesk can add a new key based on an easily spoofed phone call.
 
-### Phân biệt các tình huống
+### Distinguishing scenarios
 
-| Tình huống | Điều cần xử lý |
+| Scenario | What needs handling |
 |---|---|
-| Người dùng quên PIN cục bộ | Xử lý theo khả năng authenticator, không mặc định có thể lấy lại private key |
-| Mất một khóa nhưng còn khóa dự phòng | Xác thực bằng phương tiện còn hợp lệ, báo mất và thu hồi credential mất |
-| Mất mọi phương tiện | Quy trình khôi phục có xác minh lại danh tính và kiểm soát cấp mới |
-| Nghi tài khoản bị chiếm quyền | Ứng phó sự cố, thu hồi phiên và credential liên quan trước hoặc cùng với cấp lại |
-| Thiết bị đồng bộ bị thêm trái phép | Xử lý cả hệ sinh thái đồng bộ và các phiên/grant đã phát sinh |
+| User forgets local PIN | Handle per authenticator capability; do not assume private key extraction |
+| Lost one key while holding backup key | Authenticate with remaining valid method, report loss, and revoke lost credential |
+| Lost all methods | Recovery workflow with re-verified identity and controlled re-issuance |
+| Suspected account compromise | Incident response, revoking related sessions and credentials before or alongside re-issuance |
+| Unauthorized synced device added | Address the entire sync ecosystem and resulting sessions/grants |
 
-Khôi phục phải có căn cứ đủ mạnh cho tài khoản quản trị, có người chịu trách nhiệm và bằng chứng. Nếu có yêu cầu nhiều bên độc lập, phải kiểm tra độc lập thật sự, không chỉ hai lần bấm của cùng người.
+Recovery must have sufficiently strong grounds for administrative accounts, with clear accountability and evidence. If multiple independent parties are required, enforce genuine independence rather than two clicks from the same person.
 
-### Recovery code và fallback
+### Recovery codes and fallbacks
 
-Recovery code là secret có giá trị. Nếu sử dụng, cần sinh và lưu theo cơ chế an toàn, giới hạn sử dụng, bảo vệ nơi lưu và thu hồi khi cần.
+Recovery codes are valuable secrets. If used, generate and store them securely, limit uses, protect storage, and revoke when needed.
 
-Không bật một mật khẩu dự phòng dễ dùng trên mọi endpoint rồi chỉ gọi nó là “emergency”. Các đường fallback phải nằm trong inventory, có điều kiện rõ ràng và được kiểm thử như luồng chính.
+Do not enable an easy fallback password across all endpoints and merely call it "emergency." Fallback paths must be inventoried, strictly conditioned, and tested like primary flows.
 
-Một quy trình break-glass có thể cần tồn tại cho sự cố hạ tầng xác thực, nhưng phải tách khỏi fallback tự động: phạm vi nhỏ, thời hạn rõ, audit và hậu kiểm theo chính sách tổ chức.
+A break-glass procedure may need to exist for authentication infrastructure outages, yet must remain separate from automatic fallbacks: small scope, explicit time limit, audit, and post-use review per organizational policy.
 
-## 9. Ràng buộc passwordless với IAM và PAM
+## 9. Binding passwordless to IAM and PAM
 
-Một quyết định cấp quyền quản trị cần kết hợp:
+An administrative authorization decision must combine:
 
 ```text
-Danh tính được xác thực
-    + điều kiện phương thức và độ mới
-    + eligibility của người xin
-    + approval đúng phiên bản
-    + tài sản và vai trò được phép
-    + cửa sổ công việc và thời hạn JIT
-    + khả năng thực thi tại đích
+Authenticated identity
+    + method and freshness conditions
+    + requester eligibility
+    + version-matched approval
+    + permitted assets and roles
+    + work window and JIT duration
+    + enforcement capability on target
 ```
 
-Không biến credential mạnh thành một vai trò quản trị thường trực không cần kiểm tra.
+Do not turn a strong credential into an unchecked standing administrative role.
 
-### Danh tính cá nhân và danh tính quản trị
+### Personal identity and administrative identity
 
-Tổ chức có thể tách tài khoản sử dụng thông thường và tài khoản quản trị. Nếu tách, cần ánh xạ chúng tới cùng người có trách nhiệm mà vẫn giữ đúng ranh giới phiên và quyền.
+Organizations may separate daily-use accounts from administrative accounts. If separated, map them to the same accountable person while preserving session and permission boundaries.
 
-Không cho phép tên hiển thị hoặc email tự khai quyết định tài khoản quản trị nào được sử dụng. Định danh, nguồn và mapping cần có thẩm quyền.
+Do not let self-asserted display names or emails decide which administrative account is used. Identifiers, sources, and mappings must be authoritative.
 
-Với tài khoản đích dùng chung do broker quản lý, audit phải nối người xác thực → request → approval → phiên → tài khoản đích. Việc dùng passwordless ở đầu vào không tự làm log của tài khoản chung trở thành log danh tính cá nhân.
+For shared target accounts managed by a broker, audits must connect authenticating human → request → approval → session → target account. Using passwordless at entry does not automatically turn a shared-account log into an individual-identity log.
 
-### Step-up cho hành động nhạy cảm
+### Step-up for sensitive actions
 
-Một lần passwordless vào đầu ngày chưa chắc đáp ứng yêu cầu mở vault hoặc thay đổi chính sách vào cuối ngày. Xem xét độ mới, mức bảo đảm và phạm vi dùng lại.
+One passwordless login at the start of the day does not necessarily satisfy requirements to open the vault or alter policies late in the day. Consider freshness, assurance level, and reuse scope.
 
-Bằng chứng step-up cần gắn với đúng người, phiên và hành động theo thiết kế. Không dùng một cờ toàn cục để mở mọi quyền sau một lần xác thực.
+Step-up evidence must bind to the right person, session, and action by design. Do not use a global flag to unlock everything after one authentication.
 
-## 10. Các giới hạn cần đưa vào mô hình đe dọa
+## 10. Limits to include in the threat model
 
-### Phishing giảm nhưng session vẫn có thể bị đánh cắp
+### Phishing decreases, yet sessions can still be stolen
 
-Một phương thức có ràng buộc với relying party có thể chống việc dùng credential trên site giả, nhưng session cookie hoặc token sau đăng nhập vẫn có thể bị lộ qua những đường khác.
+A method bound to a relying party can resist credential use on fake sites, yet post-login session cookies or tokens can still leak through other paths.
 
-Cần bảo vệ ứng dụng và endpoint: chống XSS/CSRF, bảo vệ cookie, thời hạn, kiểm soát phiên và thu hồi. Không coi cookie đã phát sau passwordless là vô hại.
+Protect applications and endpoints: defend against XSS/CSRF, protect cookies, enforce lifetimes, control sessions, and revoke. Do not treat cookies issued after passwordless login as harmless.
 
-### Máy quản trị bị xâm nhập
+### Compromised administrative workstation
 
-Mã độc có thể can thiệp thao tác, lấy dữ liệu được hiển thị hoặc lạm dụng phiên đã mở. Authenticator mạnh không tự làm máy trạm sạch.
+Malware can tamper with operations, capture displayed data, or abuse open sessions. A strong authenticator does not make a workstation clean.
 
-Với quyền nhạy cảm, cần mô hình thiết bị quản trị và điều kiện truy cập phù hợp. Các thuộc tính đó phải được xác minh qua nguồn tin cậy, không qua checkbox do người dùng tự đánh dấu.
+For sensitive permissions, an administrative workstation model and appropriate access conditions are needed. Those attributes must be verified through trusted sources, not user-checked checkboxes.
 
-### Xác thực không chứng minh ý định cho mọi giao dịch
+### Authentication does not prove intent for every transaction
 
-Người dùng chạm khóa để đăng nhập không có nghĩa đã xác nhận mọi thay đổi cấu hình phía sau. Ràng buộc xác thực với action ở server có ích, nhưng không tự đồng nghĩa authenticator đã hiển thị và ký toàn bộ nội dung nghiệp vụ.
+A user touching a key to log in does not mean they approved every subsequent configuration change. Binding authentication to server actions helps, yet does not automatically mean the authenticator displayed and signed full business contents.
 
-Nếu yêu cầu xác nhận giao dịch cụ thể, cần thiết kế và bằng chứng tương ứng. Không gọi mọi lần sử dụng security key là phê chuẩn một thay đổi production.
+If specific transaction confirmation is required, design corresponding display and content-binding mechanisms. Do not call every security-key tap an approval for a production change.
 
-### Tài khoản đồng bộ và khôi phục là phần của trust
+### Synced accounts and recovery are part of trust
 
-Với credential đồng bộ, đánh giá việc thêm thiết bị và phục hồi tài khoản đồng bộ. Với credential gắn thiết bị, đánh giá cấp phát, mất thiết bị và dự phòng.
+For synced credentials, evaluate adding devices and recovering the sync account. For device-bound credentials, evaluate provisioning, device loss, and backups.
 
-Không có loại credential nào miễn quản trị vòng đời. Mỗi mô hình chuyển một phần rủi ro sang những thành phần khác nhau.
+No credential type is exempt from lifecycle governance. Each model shifts part of the risk to different components.
 
-## 11. Thu hồi phải đi qua nhiều lớp
+## 11. Revocation must traverse multiple layers
 
-Xóa public key hoặc credential khỏi tài khoản có thể ngăn các lần xác thực mới bằng credential đó. Nó không tự đóng mọi phiên PAM, token federation, kết nối đích hoặc grant JIT đã tồn tại.
+Removing a public key or credential from an account can block new authentications using that credential. It does not automatically close existing PAM sessions, federation tokens, target connections, or JIT grants.
 
-Một quy trình khi mất khóa có thể gồm:
+A lost-key procedure may include:
 
-1. Xác định credential, người dùng và các phiên liên quan.
-2. Chặn hoặc thu hồi credential tại nguồn xác thực.
-3. Vô hiệu các phiên hoặc token liên quan theo khả năng của nền tảng.
-4. Ngăn nhận thêm credential đích hoặc mở phiên mới.
-5. Gỡ grant JIT và đóng phiên đích khi cần.
-6. Đối soát và ghi phần chưa thu hồi được.
-7. Cấp lại sau xác minh và kiểm tra dấu hiệu sử dụng trái phép.
+1. Identify the credential, user, and related sessions.
+2. Block or revoke the credential at the authentication source.
+3. Invalidate related sessions or tokens per platform capability.
+4. Prevent receiving additional target credentials or opening new sessions.
+5. Remove JIT grants and close target sessions when needed.
+6. Reconcile and record unrevoked portions.
+7. Reissue after verification and inspect for signs of unauthorized use.
 
-Với chứng thư ngắn hạn, hạn chứng thư chỉ là một giới hạn của một lớp. Cần hiểu đích kiểm tra thu hồi khi nào và phiên đang chạy được xử lý ra sao.
+With short-lived certificates, certificate lifetime is only one layer's limit. Understand when the target checks revocation and how running sessions are handled.
 
-Nếu thu hồi thất bại ở một thành phần, không ghi nhận “hoàn tất” chỉ vì tài khoản đã bị disable tại IdP. Cần trạng thái tồn đọng, cảnh báo và trách nhiệm xử lý.
+If revocation fails at one component, do not record "completed" merely because the account was disabled at the IdP. Maintain pending states, alerts, and remediation ownership.
 
-## 12. Chính sách minh họa
+## 12. Illustrative policy
 
 ```yaml
-# Mô tả yêu cầu, không phải cấu hình có thể nạp trực tiếp.
+# Requirements description, not a configuration loadable directly.
 identity:
   human_admin_identity: individual_and_traceable
   account_linking: authoritative_mapping
@@ -353,21 +353,21 @@ audit:
   private_keys_and_recovery_secrets_in_logs: forbidden
 ```
 
-Mỗi dòng cần một thành phần thực thi và ca kiểm chứng. Chẳng hạn `user_verification` không được thực hiện chỉ bằng lời nhắc “hãy dùng PIN”; server phải nhận và kiểm tra bằng chứng phù hợp với phương thức.
+Each line requires an enforcement component and verification test cases. For example, `user_verification` is not enforced merely by a prompt saying "please use a PIN"; the server must receive and verify evidence matching the method.
 
-`accepted_methods` cũng cần mapping cụ thể từ nguồn xác thực. Một nhãn do client gửi hoặc tên thiết bị do người dùng đặt không chứng minh loại credential đáp ứng chính sách.
+`accepted_methods` also needs specific mapping from the authentication source. A client-sent label or user-entered device name does not prove the credential type meets policy.
 
-## 13. Audit và dữ liệu cần bảo vệ
+## 13. Audit and data requiring protection
 
-Nên ghi các sự kiện:
+Record events for:
 
-- Đăng ký, thay thế, vô hiệu và thu hồi credential.
-- Thay đổi phương thức được chấp nhận và đường khôi phục.
-- Xác thực thành công, thất bại hoặc không đạt điều kiện.
-- Step-up và phạm vi hành động liên quan.
-- Yêu cầu, approval, grant và phiên được tạo.
-- Lần dùng fallback hoặc break-glass.
-- Thu hồi chưa hoàn tất và kết quả đối soát.
+- Credential enrollment, replacement, deactivation, and revocation.
+- Changes to accepted methods and recovery paths.
+- Successful, failed, or non-compliant authentications.
+- Step-up events and associated action scope.
+- Requests, approvals, grants, and created sessions.
+- Fallback or break-glass usage.
+- Incomplete revocations and reconciliation results.
 
 ```json
 {
@@ -383,92 +383,92 @@ Nên ghi các sự kiện:
 }
 ```
 
-Đây là schema minh họa; thông tin thực tế phụ thuộc nơi kiểm chứng phương thức. PAM dùng federation chỉ nên ghi những thuộc tính đã được xác minh qua tích hợp, không bịa chi tiết về authenticator.
+This is an illustrative schema; actual data depends on where the method is verified. PAM using federation should log only attributes verified through the integration rather than fabricating authenticator details.
 
-Không ghi private key, PIN, recovery code, token nguyên vẹn hoặc dữ liệu sinh trắc học vào log. Credential ID hoặc metadata cũng có thể cần hạn chế truy cập dù không phải secret như private key.
+Do not log private keys, PINs, recovery codes, raw tokens, or biometric data. Credential IDs or metadata may also require restricted access even though they are not secrets like private keys.
 
-Bảo vệ tính toàn vẹn log, phân quyền xem và có chính sách lưu phù hợp. Liên kết được sự kiện xác thực với quyền và phiên, nhưng không suy rằng một lần xác thực thành công chứng minh mọi thao tác nghiệp vụ đã được phê duyệt.
+Protect log integrity, restrict viewing permissions, and apply appropriate retention policies. Link authentication events with permissions and sessions, without inferring that a successful login proves every business operation was approved.
 
-## 14. Lộ trình chuyển đổi có thể kiểm chứng
+## 14. Verifiable transition roadmap
 
-### Bước 1 — Kiểm kê đường truy cập
+### Step 1 — Inventory access paths
 
-Liệt kê PAM, IdP, vault, console đích, API, SSH, tài khoản local và đường hỗ trợ. Ghi đường nào dùng mật khẩu, khóa, chứng thư hoặc token, và có fallback nào.
+List PAM, IdP, vault, target consoles, APIs, SSH, local accounts, and support paths. Note which paths use passwords, keys, certificates, or tokens, and which fallbacks exist.
 
-Nếu chỉ kiểm kê giao diện web, một endpoint API dùng mật khẩu cũ có thể tiếp tục là đường vào đặc quyền.
+If only the web UI is inventoried, a legacy password-based API endpoint may remain a privileged entry path.
 
-### Bước 2 — Chốt thuộc tính cần đạt
+### Step 2 — Finalize target properties
 
-Xác định phương thức được chấp nhận cho từng loại quyền, điều kiện thiết bị, yêu cầu xác minh người dùng, độ mới và khả năng quản lý credential.
+Define accepted methods per permission type, device conditions, user verification requirements, freshness, and credential manageability.
 
-Định nghĩa rõ phạm vi tuyên bố passwordless: đầu vào PAM, tới đích hay cả hai.
+Clearly define the scope of any passwordless claim: PAM entry, target access, or both.
 
-### Bước 3 — Thử nghiệm enrollment và recovery trước
+### Step 3 — Test enrollment and recovery first
 
-Đăng ký credential, thử mất khóa, dùng dự phòng, khôi phục và thu hồi. Đường này phải vận hành được trước khi loại bỏ phương thức cũ.
+Enroll credentials, simulate lost keys, use backups, recover, and revoke. These paths must work operationally before removing legacy methods.
 
-Không đánh giá thử nghiệm chỉ bằng việc một người đăng nhập thành công một lần.
+Do not judge testing solely by one person logging in successfully once.
 
-### Bước 4 — Triển khai theo phạm vi
+### Step 4 — Roll out by scope
 
-Bắt đầu với nhóm và tài sản phù hợp, theo dõi lỗi xác thực, trợ giúp và đường truy cập còn tồn tại. Mở rộng sau khi các thuộc tính cần thiết đã được kiểm chứng.
+Start with suitable groups and assets, monitoring authentication errors, support load, and remaining access paths. Expand after required properties are verified.
 
-Chỉ loại bỏ fallback thuộc phạm vi được phép sau khi có khả năng khôi phục và emergency đã được kiểm tra. Không để một fallback rộng tồn tại vô thời hạn mà không có trách nhiệm quản lý.
+Remove in-scope fallbacks only after verified recovery and emergency capabilities are in place. Do not leave a broad fallback active indefinitely without governance ownership.
 
-### Bước 5 — Đối soát quyền và bằng chứng
+### Step 5 — Reconcile permissions and evidence
 
-Kiểm tra role, JIT, phiên và audit tại đích. Passwordless thành công nhưng cấp sai role vẫn là một triển khai PAM sai phạm vi.
+Inspect roles, JIT, sessions, and target audits. Passwordless succeeding while granting the wrong role is still a mis-scoped PAM deployment.
 
-Theo dõi thay đổi IdP, authenticator và cơ chế khôi phục vì chúng có thể làm thay đổi điều kiện tin cậy ban đầu.
+Monitor changes to the IdP, authenticators, and recovery mechanisms because they can alter initial trust conditions.
 
-## 15. Bài thực hành
+## 15. Practical lab exercise
 
-Dùng môi trường lab, danh tính thử nghiệm và tài sản giả. Không dùng private key hoặc recovery code production để minh họa.
+Use a lab environment, test identities, and mock assets. Do not use production private keys or recovery codes for illustration.
 
-### Chuẩn bị
+### Preparation
 
-Tạo người quản trị A, người dùng B không đủ quyền và một tài sản staging. Chuẩn bị authenticator chính, phương tiện dự phòng được phép, một vai trò hẹp và một đường truy cập legacy giả lập dùng vault.
+Create administrator A, insufficiently privileged user B, and a staging asset. Prepare a primary authenticator, an approved backup method, a narrow role, and a mock legacy access path using a vault.
 
-Ghi rõ nguồn xác thực, cơ chế passwordless, yêu cầu xác minh người dùng, mapping danh tính và thời hạn grant.
+Document the authentication source, passwordless mechanism, user verification requirement, identity mapping, and grant lifetime.
 
-### Ca kiểm thử
+### Test cases
 
-| Ca | Thao tác | Kết quả mong đợi |
+| Case | Action | Expected result |
 |---|---|---|
-| Xác thực đúng | A dùng credential đã đăng ký | Nhận đúng danh tính và ngữ cảnh được kiểm chứng |
-| Credential sai | B thử dùng credential của danh tính khác | Không được nối vào tài khoản A theo tên hoặc email tự khai |
-| Không đạt yêu cầu | Dùng phương thức chưa đủ hoặc thiếu xác minh bắt buộc | Không được nhận quyền nhạy cảm |
-| Challenge cũ | Dùng lại phản hồi của lần xác thực trước | Không tạo phiên mới trái phép |
-| Ngữ cảnh sai | Dùng kết quả không thuộc relying party hoặc luồng hợp lệ | Bị từ chối ở điểm kiểm chứng |
-| Thêm credential | Thử thêm khóa bằng phiên không đủ điều kiện | Không đăng ký được một đường xác thực mới |
-| Dự phòng | Dùng phương tiện dự phòng đã quản lý | Vẫn đúng danh tính, chính sách và audit |
-| Mất khóa | Thu hồi credential chính | Không xác thực mới bằng credential đó; đánh giá phiên/grant liên quan |
-| Recovery | Thực hiện quy trình khôi phục lab | Có xác minh, thẩm quyền và bằng chứng, không fallback âm thầm |
-| Không có approval | A xác thực mạnh nhưng chưa đủ phê chuẩn | Không cấp quyền tại đích |
-| Least privilege | A nhận role vận hành hẹp | Không thực hiện được thao tác quản trị ngoài role |
-| Legacy target | Broker dùng credential vault cho đích giả lập | Người dùng không nhận secret; báo cáo ghi đúng mật khẩu vẫn tồn tại |
-| API thay thế | Gọi đường cũ hoặc endpoint trực tiếp | Không bỏ qua chính sách xác thực và quyền |
-| Thu hồi phiên | Vô hiệu credential trong khi phiên đang mở | Hành vi theo chính sách, có kiểm chứng từng lớp và trạng thái tồn đọng |
-| Audit | Xem sự kiện thành công, thất bại và khôi phục | Có tương quan; không chứa secret hoặc dữ liệu sinh trắc học |
+| Valid authentication | A uses enrolled credential | Receives exact identity and verified context |
+| Wrong credential | B tries credential of another identity | Not linked to A's account via self-asserted name or email |
+| Requirements unmet | Use insufficient method or miss mandatory verification | Does not receive sensitive permissions |
+| Stale challenge | Replay response from a prior authentication | Does not create an unauthorized new session |
+| Wrong context | Use result not belonging to valid relying party or flow | Rejected at verification point |
+| Add credential | Try adding a key with an insufficiently verified session | Cannot enroll a new authentication path |
+| Backup | Use managed backup method | Preserves exact identity, policy, and audit |
+| Lost key | Revoke primary credential | No new auth with that credential; evaluate related sessions/grants |
+| Recovery | Execute lab recovery workflow | Has verification, authority, and evidence; no silent fallback |
+| Missing approval | A authenticates strongly without sufficient approval | No permissions granted on target |
+| Least privilege | A receives narrow operations role | Cannot perform admin operations outside role |
+| Legacy target | Broker uses vault credential for mock target | User does not receive secret; report accurately notes passwords still exist |
+| Alternative API | Call legacy path or direct endpoint | Does not bypass authentication and authorization policies |
+| Session revocation | Disable credential while session is open | Behaves per policy, with per-layer checks and pending state |
+| Audit | Inspect success, failure, and recovery events | Correlatable; contains no secrets or biometric data |
 
-Với ca thu hồi, tách kiểm tra xác thực mới, phiên PAM, token, grant và phiên đích. Với credential đồng bộ, kiểm tra những thiết bị và đường khôi phục thuộc mô hình lab.
+For revocation cases, test new authentication, PAM sessions, tokens, grants, and target sessions separately. For synced credentials, inspect devices and recovery paths belonging to the lab model.
 
-Báo cáo cần nêu thuộc tính đã kiểm chứng và giới hạn. Không kết luận “không còn mật khẩu” chỉ vì người dùng không gõ mật khẩu trong một lần truy cập.
+Reports must state verified properties and limits. Do not conclude "passwords eliminated" merely because the user did not type a password during one access attempt.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao magic link không tự có cùng thuộc tính chống phishing với một cơ chế ràng buộc relying party?
-2. PIN dùng để mở khóa authenticator khác gì mật khẩu gửi tới server?
-3. Vì sao đăng ký thêm authenticator cần được coi là thao tác nhạy cảm?
-4. Xóa credential khỏi IdP đã đủ để kết thúc mọi quyền quản trị chưa?
-5. Nếu PAM đăng nhập bằng passkey nhưng broker dùng mật khẩu vault, có thể tuyên bố điều gì?
+1. Why do magic links not automatically provide the same phishing resistance as a relying-party-bound mechanism?
+2. How does a PIN used to unlock an authenticator differ from a password sent to a server?
+3. Why must enrolling an additional authenticator be treated as a sensitive operation?
+4. Is deleting a credential from the IdP sufficient to end all administrative permissions?
+5. If PAM uses passkey login while the broker uses a vault password, what can be claimed?
 
-### Gợi ý đối chiếu
+### Suggested reference answers
 
-1. Liên kết hoặc mã có thể bị chuyển tiếp và phụ thuộc an toàn của kênh nhận; phải đánh giá cơ chế cụ thể thay vì chỉ nhãn passwordless.
-2. PIN cục bộ cho phép sử dụng khóa trong thiết kế tương ứng; server kiểm tra bằng chứng mật mã chứ không nhận PIN như mật khẩu tài khoản.
-3. Người thêm được credential có thể tạo đường đăng nhập hợp lệ cho tương lai, nên phải kiểm tra danh tính, thẩm quyền và bằng chứng.
-4. Chưa. Phiên, token, grant và kết nối tại đích có vòng đời riêng cần được thu hồi hoặc đối soát.
-5. Có passwordless ở đầu vào PAM và có thể không tiết lộ credential đích cho người dùng; mật khẩu tại vault và đích vẫn tồn tại.
+1. Links or codes can be relayed and depend on receiving-channel security; evaluate the concrete mechanism rather than only the "passwordless" label.
+2. A local PIN authorizes key usage in corresponding designs; the server verifies cryptographic proof rather than receiving the PIN as an account password.
+3. Anyone able to add a credential can create a valid future login path, requiring identity, authority, and evidence checks.
+4. No. Sessions, tokens, grants, and target connections have separate lifecycles requiring revocation or reconciliation.
+5. Passwordless applies at PAM entry and target credentials may not be revealed to users; passwords at the vault and target still exist.
 
-Passwordless admin authentication đạt mục tiêu khi loại bỏ được rủi ro mật khẩu trong phạm vi đã xác định mà vẫn giữ danh tính cá nhân, quyền hẹp, khôi phục có kiểm soát và thu hồi có thể kiểm chứng. Chất lượng triển khai được quyết định bởi toàn bộ vòng đời đó, không chỉ trải nghiệm đăng nhập.
+Passwordless admin authentication succeeds when it removes password risks within a defined scope while preserving individual identity, narrow permissions, controlled recovery, and verifiable revocation. Implementation quality is determined by that entire lifecycle, not merely the login experience.

@@ -1,46 +1,46 @@
-# Log permit decision: Ghi nhận quyết định cho phép truy cập
+# Log permit decision: Recording access allow decisions
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and objectives
 
-Trong chương **Logging** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, **Log permit decision** là việc ghi nhận một quyết định phân quyền **PERMIT** (cho phép) để biết chủ thể nào đã được cho phép thực hiện hành động gì, đối với tài nguyên nào, trong ngữ cảnh nào và dựa trên chính sách nào.
+In the **Logging** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, **Log permit decision** refers to recording a **PERMIT** (allow) authorization decision so you know which subject was permitted to perform which action, on which resource, in which context, and based on which policy.
 
-Một quyết định cho phép không đơn thuần là “HTTP 200” hoặc “đăng nhập thành công”. Chẳng hạn, Alice đã xác thực, có vai trò Analyst trong tenant A và được chia sẻ báo cáo R17. Backend cho Alice chạy báo cáo với phạm vi dữ liệu của phòng ban D1. Log hữu ích phải thể hiện quyết định **report:run → PERMIT** trên R17, kèm ranh giới tenant và chính sách áp dụng. Log này không nên chứa các dòng dữ liệu bán hàng được trả về hoặc access token của Alice.
+A permit decision is not simply an "HTTP 200" or a "successful login". For example, Alice is authenticated, holds the Analyst role in tenant A, and has been shared report R17. The backend allows Alice to run the report scoped to department D1's data. A useful log must reflect the **report:run → PERMIT** decision on R17, along with the tenant boundary and the applicable policy. This log should not contain the returned sales data rows or Alice's access token.
 
-Mục đích của việc ghi log quyết định PERMIT là hỗ trợ **kiểm toán, điều tra sự cố, phát hiện hành vi bất thường, xác nhận chính sách hoạt động như dự kiến và phân tích tác động khi thay đổi quyền**. Việc ghi log không thay thế kiểm tra quyền ở server, và một sự kiện PERMIT trong quá khứ không tự tạo ra quyền truy cập cho request hiện tại.
+The purpose of logging PERMIT decisions is to support **auditing, incident investigation, anomaly detection, verifying that policies behave as intended, and analyzing the impact of permission changes**. Logging does not replace server-side authorization checks, and a past PERMIT event does not by itself grant access to a current request.
 
-Bài học liên hệ trực tiếp với mô hình **subject – action – resource – context**, ranh giới giữa authentication và authorization, RBAC, ABAC, quyền cấp đối tượng, phân tách tenant, thực thi ở server và kiểm thử các lỗ hổng truy cập.
+This lesson connects directly to the **subject – action – resource – context** model, the boundary between authentication and authorization, RBAC, ABAC, object-level permissions, tenant isolation, server-side enforcement, and testing for access control vulnerabilities.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Xác định sự kiện nào là **quyết định PERMIT**, sự kiện nào là **hành động thực tế hoàn tất**.
-2. Thiết kế schema log đủ để truy vết quyết định mà không ghi lộ dữ liệu nhạy cảm.
-3. Đặt điểm ghi log phù hợp ở PDP, PEP, service, API và background job.
-4. Liên kết PERMIT với policy version, phạm vi dữ liệu được cấp và request/trace ID.
-5. Lựa chọn mức độ chi tiết, thời hạn lưu, cách bảo vệ và phương án xử lý khi log/audit không khả dụng.
-6. Kiểm thử để phát hiện quyết định cho phép sai, log thiếu và lệch nhau giữa quyết định với thực thi.
+1. Distinguish which events represent a **PERMIT decision** and which represent **actual action completion**.
+2. Design a log schema sufficient to trace decisions without leaking sensitive data.
+3. Place appropriate logging points at the PDP, PEP, service, API, and background job layers.
+4. Link PERMIT events with the policy version, granted data scope, and request/trace ID.
+5. Choose granularity, retention periods, protection mechanisms, and handling strategies when the log/audit sink is unavailable.
+6. Test to detect incorrect allow decisions, missing logs, and discrepancies between decisions and enforcement.
 
-## 2. PERMIT là kết quả chính sách, không phải kết quả nghiệp vụ
+## 2. PERMIT is a policy result, not a business outcome
 
-Khi nhận request, ứng dụng thường trải qua các bước:
+When receiving a request, an application typically goes through these steps:
 
-1. **Authentication:** xác minh danh tính hoặc thông tin phiên.
-2. **Authorization:** kiểm tra quyền theo subject, action, resource và context.
-3. **Enforcement:** áp dụng quyết định cùng mọi giới hạn dòng/cột, tenant, điều kiện hoặc nghĩa vụ bổ sung.
-4. **Execution:** thực thi hành động như đọc báo cáo, sửa tài nguyên, tạo export.
-5. **Result:** trả response hoặc kết quả của job.
+1. **Authentication:** verify identity or session credentials.
+2. **Authorization:** check permissions by subject, action, resource, and context.
+3. **Enforcement:** apply the decision along with any row/column restrictions, tenant boundaries, conditions, or additional obligations.
+4. **Execution:** execute the action such as reading a report, modifying a resource, or generating an export.
+5. **Result:** return a response or job outcome.
 
-Một quyết định **PERMIT** ở bước 2 có nghĩa là **chính sách cho phép trong ngữ cảnh được đánh giá**. Nó không đảm bảo bước 4 đã thành công: database có thể timeout, đối tượng có thể đổi trạng thái, hoặc một bước kiểm tra bổ sung có thể từ chối trước khi commit.
+A **PERMIT** decision at step 2 means **the policy allowed the action in the evaluated context**. It does not guarantee that step 4 succeeded: the database might time out, the object's state might change, or an additional check might reject the operation before commit.
 
-| Sự kiện | Câu trả lời | Ví dụ | Có nên dùng thay log PERMIT? |
+| Event | Question answered | Example | Should it replace a PERMIT log? |
 | --- | --- | --- | --- |
-| **Authentication success** | Ai đã xác thực? | Alice đăng nhập với MFA | Không; chưa chứng minh quyền trên R17 |
-| **Authorization decision: PERMIT** | Chính sách có cho hành động cụ thể trên tài nguyên này không? | Alice được phép chạy R17 trong tenant A | Đây là sự kiện cần ghi |
-| **Authorization decision: DENY** | Chính sách từ chối điều gì? | Bob không được tải R17 | Khác PERMIT nhưng cũng quan trọng |
-| **Action started** | Backend đã bắt đầu thực thi chưa? | Query report được gửi tới database | Không; có thể chỉ là trạng thái thực thi |
-| **Action succeeded** | Thao tác có hoàn tất? | Tệp báo cáo được tạo thành công | Bổ sung cho PERMIT, không thay thế |
-| **Action failed** | Vì sao thao tác thất bại? | Database timeout dù policy cho phép | Không có nghĩa quyết định PERMIT sai |
+| **Authentication success** | Who authenticated? | Alice logged in with MFA | No; does not prove permission on R17 |
+| **Authorization decision: PERMIT** | Does the policy allow this specific action on this resource? | Alice is permitted to run R17 in tenant A | This is the event to record |
+| **Authorization decision: DENY** | What did the policy deny? | Bob is not allowed to download R17 | Different from PERMIT, but also important |
+| **Action started** | Has the backend begun execution? | Report query sent to the database | No; may only reflect execution state |
+| **Action succeeded** | Did the operation complete? | Report file generated successfully | Complements PERMIT, does not replace it |
+| **Action failed** | Why did the operation fail? | Database timeout even though policy allowed it | Does not mean the PERMIT decision was wrong |
 
-Ví dụ:
+Example:
 
 ~~~text
 10:00:00.110  AUTHENTICATION_SUCCESS  Alice
@@ -49,34 +49,34 @@ Ví dụ:
 10:00:02.800  EXPORT_JOB_FAILED  DATA_SOURCE_UNAVAILABLE
 ~~~
 
-Nhật ký này chứng minh quyền export đã được cấp tại thời điểm đánh giá, nhưng **không chứng minh file đã được xuất thành công**. Vì vậy, không chỉ dựa vào mã HTTP, số lượng response 200 hoặc log “request completed” để suy ra số lần được cấp quyền.
+This log proves that export permission was granted at evaluation time, but **does not prove the file was exported successfully**. Therefore, do not rely solely on HTTP status codes, the count of 200 responses, or "request completed" logs to infer how many times access was granted.
 
-## 3. Ghi log PERMIT để trả lời những câu hỏi nào?
+## 3. Which questions should a PERMIT log answer?
 
-Một sự kiện PERMIT có giá trị khi hỗ trợ các câu hỏi điều tra cụ thể:
+A PERMIT event is valuable when it supports concrete investigative questions:
 
-- **Ai?** Chủ thể là người dùng, service identity hay tài khoản được ủy quyền? Ai là người khởi tạo trong trường hợp impersonation hoặc delegation?
-- **Đã được cho phép làm gì?** Action chuẩn hóa như invoice:read, report:export, role:grant, policy:update.
-- **Trên tài nguyên nào?** Resource type, resource ID, tenant sở hữu và nếu cần, phiên bản của tài nguyên.
-- **Trong ngữ cảnh nào?** Tenant đang hoạt động, loại kênh (API/job), mức độ nhạy cảm, điều kiện được policy sử dụng.
-- **Vì sao được phép?** Policy ID, version, rule hoặc reason code ổn định, không nhất thiết phải ghi toàn bộ nội dung policy.
-- **Có giới hạn gì?** Quyền đọc trường nào, phạm vi phòng ban nào, nghĩa vụ step-up/phê duyệt nào đã đáp ứng?
-- **Kết quả sau đó?** Request ID, operation ID, job ID hoặc trace ID liên kết với sự kiện thực thi.
-- **Khi nào?** Thời gian phát sinh quyết định và thời gian hệ thống ghi nhận, đủ để đối chiếu.
+- **Who?** Is the subject a user, a service identity, or a delegated account? Who is the initiator in cases of impersonation or delegation?
+- **What were they permitted to do?** A normalized action such as invoice:read, report:export, role:grant, or policy:update.
+- **On which resource?** Resource type, resource ID, owning tenant, and, if needed, the resource version.
+- **In what context?** Active tenant, channel type (API/job), sensitivity level, and conditions used by the policy.
+- **Why was it permitted?** Policy ID, version, rule, or a stable reason code—not necessarily the entire policy body.
+- **What constraints apply?** Which fields are readable, which department scope applies, and which step-up/approval obligations were satisfied?
+- **What happened afterward?** Request ID, operation ID, job ID, or trace ID linking to execution events.
+- **When?** The time the decision occurred and the time the system recorded it, accurate enough for correlation.
 
-### Tình huống nhiều tenant
+### Multi-tenant scenario
 
-Alice thuộc tenant A, còn Bob thuộc tenant B. Hai người có cùng role Analyst nhưng phạm vi dữ liệu khác nhau. Nếu chỉ log:
+Alice belongs to tenant A, while Bob belongs to tenant B. Both have the same Analyst role, but different data scopes. If you only log:
 
 ~~~text
 user=alice action=report:run decision=PERMIT
 ~~~
 
-thì rất khó biết Alice được phép xem báo cáo nào và ranh giới dữ liệu có được giữ đúng hay không. Một bản ghi tốt hơn cần bổ sung tenant, resource, policy version và dấu vết phạm vi dữ liệu được cấp, nhưng **không ghi toàn bộ dữ liệu kết quả báo cáo**.
+it is very hard to tell which report Alice was permitted to view and whether data boundaries were properly maintained. A better record must include tenant, resource, policy version, and a trace of the granted data scope, while **not logging the full report output data**.
 
-## 4. PDP, PEP và các điểm ghi log
+## 4. PDP, PEP, and logging points
 
-**Policy Decision Point (PDP)** tính quyết định; **Policy Enforcement Point (PEP)** áp dụng quyết định. Trong một monolith, hai phần có thể cùng process; trong microservices, PDP có thể là dịch vụ riêng. Thiết kế log phải phản ánh được sự khác nhau này.
+The **Policy Decision Point (PDP)** computes the decision; the **Policy Enforcement Point (PEP)** enforces it. In a monolith, both may run in the same process; in microservices, the PDP may be a separate service. Log design must reflect this distinction.
 
 ~~~mermaid
 sequenceDiagram
@@ -99,46 +99,46 @@ sequenceDiagram
     P-->>C: Response
 ~~~
 
-### Nên ghi log tại đâu?
+### Where should you log?
 
-| Vị trí | Ưu điểm | Điểm cần lưu ý |
+| Location | Advantages | Caveats |
 | --- | --- | --- |
-| **PDP** | Biết chính sách/rule nào đưa ra PERMIT | Chưa chắc PEP đã nhận hoặc dùng kết quả |
-| **PEP / authorization service** | Biết quyết định đã được áp dụng cho request nào | Phải chứng minh các nghĩa vụ/scope thực sự được enforcement |
-| **Business service** | Gắn với thao tác và kết quả cụ thể | Nếu chỉ log sau khi xử lý thành công sẽ bỏ sót PERMIT dẫn tới lỗi nghiệp vụ |
-| **Database/RLS audit** | Có thể quan sát truy cập dữ liệu ở tầng thấp | Khó liên kết người dùng cuối nếu dùng chung service account |
-| **Background worker** | Theo dõi quyết định ở lúc job thực thi | Cần lưu actor/tenant và policy context đáng tin cậy |
+| **PDP** | Knows which policy/rule produced PERMIT | Not guaranteed the PEP received or used the result |
+| **PEP / authorization service** | Knows which request the decision was applied to | Must prove obligations/scope were actually enforced |
+| **Business service** | Tied to the specific operation and outcome | Logging only after success misses PERMITs that led to business errors |
+| **Database/RLS audit** | Can observe low-level data access | Hard to tie to end users when using a shared service account |
+| **Background worker** | Tracks decisions at job execution time | Must store trustworthy actor/tenant and policy context |
 
-Đối với hệ thống quan trọng, **decision ID và correlation ID** giúp liên kết log PDP với log PEP và hành động nghiệp vụ. Nếu cả PDP và PEP ghi PERMIT, cần gắn **eventSource** hoặc **decisionId** để tránh đếm nhầm thành hai lần cấp quyền khác nhau.
+For critical systems, **decision ID and correlation ID** link PDP logs with PEP logs and business actions. If both the PDP and PEP log PERMIT, attach **eventSource** or **decisionId** to avoid double-counting a single grant as two separate authorizations.
 
-**Không có bất biến rằng cứ ghi PERMIT ở PDP là dữ liệu đã được trả.** Cần event riêng phản ánh PEP thực thi và operation hoàn tất khi mục tiêu điều tra yêu cầu.
+**There is no invariant that logging PERMIT at the PDP means data was returned.** Separate events reflecting PEP enforcement and operation completion are needed when investigation goals require them.
 
-## 5. Thiết kế schema sự kiện PERMIT
+## 5. Designing a PERMIT event schema
 
-Một schema nên đủ ổn định để tìm kiếm và đối soát tự động, nhưng chỉ ghi dữ liệu thực sự cần cho vận hành và kiểm toán.
+A schema should be stable enough for automated querying and reconciliation, while recording only data genuinely needed for operations and auditing.
 
-| Trường gợi ý | Ý nghĩa | Nguồn tin cậy |
+| Suggested field | Meaning | Source of truth |
 | --- | --- | --- |
-| **eventType / eventVersion** | Loại và phiên bản schema | Thành phần log của backend |
-| **eventId** | ID duy nhất cho bản ghi | Backend / audit service |
-| **decisionId** | ID của lần đánh giá quyền | PDP hoặc authorization service |
-| **requestId / traceId** | Liên kết các bước trong request | Middleware tracing tin cậy |
-| **occurredAt** | Thời điểm quyết định | Clock của thành phần xử lý |
-| **actorId / principalType** | Chủ thể được đánh giá | Principal đã xác thực |
-| **tenantId** | Tenant hiện hành, đã xác minh quyền sử dụng | Context tin cậy phía server |
-| **action** | Tên action chuẩn hóa | Server / policy vocabulary |
-| **resourceType / resourceId** | Loại và định danh đối tượng | Resource được tải và đối chiếu tenant |
-| **decision** | PERMIT | Kết quả policy đã kiểm tra hợp lệ |
-| **reasonCode** | Mã lý do hoặc loại rule | Policy engine, không dùng câu lỗi tùy ý |
-| **policyId / policyVersion** | Chính sách đưa ra quyết định | Kho quản lý policy |
-| **scopeRef / scopeFingerprint** | Tham chiếu hoặc dấu vân tay phạm vi được phép | Effective scope do PDP/PEP tính |
-| **obligationsSatisfied** | Nghĩa vụ như step-up/approval đã đáp ứng | Enforcement layer |
-| **channel / serviceName** | API, job, message, dịch vụ phát sinh | Runtime backend |
-| **outcomeRef** | Liên kết kết quả thực thi nếu có | Operation/job layer |
+| **eventType / eventVersion** | Event type and schema version | Backend logging component |
+| **eventId** | Unique identifier for the log record | Backend / audit service |
+| **decisionId** | ID of the authorization evaluation | PDP or authorization service |
+| **requestId / traceId** | Links steps within a request | Trusted tracing middleware |
+| **occurredAt** | Timestamp of the decision | Processing component's clock |
+| **actorId / principalType** | Subject being evaluated | Authenticated principal |
+| **tenantId** | Active tenant, with verified usage rights | Trusted server-side context |
+| **action** | Normalized action name | Server / policy vocabulary |
+| **resourceType / resourceId** | Target object type and identifier | Resource loaded and matched against tenant |
+| **decision** | PERMIT | Validated policy result |
+| **reasonCode** | Reason code or rule category | Policy engine, not arbitrary error strings |
+| **policyId / policyVersion** | Policy that produced the decision | Policy repository |
+| **scopeRef / scopeFingerprint** | Reference or fingerprint of the permitted scope | Effective scope computed by PDP/PEP |
+| **obligationsSatisfied** | Obligations such as step-up/approval met | Enforcement layer |
+| **channel / serviceName** | API, job, message, originating service | Backend runtime |
+| **outcomeRef** | Link to execution outcome if any | Operation/job layer |
 
-Đây là bộ trường tham khảo; hệ thống có thể tối giản với truy cập thông thường và mở rộng ở hành động nhạy cảm. Mọi trường đưa vào log nên có **data classification, người được phép đọc và thời hạn lưu**.
+This is a reference field set; a system may minimize it for routine access and expand it for sensitive actions. Every logged field should have a defined **data classification, authorized readers, and retention period**.
 
-### Ví dụ sự kiện JSON an toàn
+### Safe JSON event example
 
 ~~~json
 {
@@ -165,51 +165,51 @@ Một schema nên đủ ổn định để tìm kiếm và đối soát tự đ�
 }
 ~~~
 
-Trong hệ thống thực tế, **scopeFingerprint** có thể là HMAC hoặc mã tham chiếu tới scope đã được bảo vệ. Không ghi hash không khóa của thông tin dễ đoán rồi mặc định coi đó là đã ẩn danh. Ví dụ này dùng ID giả, không chứa mật khẩu, token, query raw hoặc dữ liệu cá nhân từ báo cáo.
+In real systems, **scopeFingerprint** may be an HMAC or a reference ID to a protected scope record. Do not log an unkeyed hash of predictable values and assume it is anonymized. This example uses synthetic IDs and contains no passwords, tokens, raw queries, or personal data from the report.
 
-### Dữ liệu tuyệt đối cần cân nhắc trước khi log
+### Data you must carefully avoid logging
 
-Không ghi nguyên văn các giá trị sau vào authorization decision log nếu không có lý do kiểm toán hợp lệ và biện pháp bảo vệ chuyên biệt:
+Do not log the following values verbatim into authorization decision logs without a valid audit justification and dedicated protections:
 
-- Access token, refresh token, session cookie, authorization header, API key, mật khẩu, OTP, WebAuthn secret.
-- Raw request/response body có dữ liệu cá nhân, hồ sơ y tế, số tài khoản hoặc nội dung báo cáo.
-- Toàn bộ query SQL kèm tham số nhạy cảm hoặc toàn bộ tập kết quả.
-- Full policy evaluation trace chứa bí mật/thuộc tính nhạy cảm; danh sách nhóm, quyền nội bộ không cần thiết.
-- Dữ liệu do người dùng kiểm soát có thể chèn ký tự xuống dòng, giả định dạng log hoặc nội dung tấn công.
+- Access tokens, refresh tokens, session cookies, authorization headers, API keys, passwords, OTPs, WebAuthn secrets.
+- Raw request/response bodies containing personal data, medical records, account numbers, or report contents.
+- Full SQL queries with sensitive parameters or complete result sets.
+- Full policy evaluation traces containing secrets/sensitive attributes; unnecessary lists of internal groups or permissions.
+- User-controlled data that could inject newline characters, spoof log formats, or carry attack payloads.
 
-Nếu cần lưu thuộc tính ngữ cảnh rủi ro, ưu tiên mã chuẩn hóa như **assurance=phishing-resistant**, **riskTier=high**, **dataClass=restricted** thay vì lưu toàn bộ đặc điểm thiết bị hoặc danh tính phụ.
+If risk context attributes must be stored, prefer normalized codes such as **assurance=phishing-resistant**, **riskTier=high**, or **dataClass=restricted** instead of storing full device fingerprints or secondary identifiers.
 
-## 6. Ghi PERMIT với giới hạn dữ liệu thực tế
+## 6. Logging PERMIT with real-world data restrictions
 
-Một quyết định cho phép có thể kèm các **obligations** hoặc giới hạn:
+A permit decision may carry **obligations** or restrictions:
 
 ~~~text
 subject: user-84 / tenant-a / role=analyst
 action: report:run
 resource: report-r17 / tenant-a
 decision: PERMIT
-effectiveDataScope: department D1, D2 (đã được policy kiểm tra)
+effectiveDataScope: department D1, D2 (checked by policy)
 visibleFields: date, department, totalRevenue
 excludedFields: customerEmail, personalPhone
 ~~~
 
-Trong trường hợp này, log chung **PERMIT** mà không biết đã áp dụng giới hạn dữ liệu sẽ khó giải thích vì sao hệ thống trả một kết quả nhất định. Nhưng **ghi nguyên danh sách mọi dòng dữ liệu được phép đọc** có thể làm log thành bản sao dữ liệu nhạy cảm.
+In this case, logging a generic **PERMIT** without knowing what data restrictions were applied makes it hard to explain why the system returned a particular result. However, **logging the full list of every permitted data row** can turn logs into a replica of sensitive data.
 
-Cách thiết kế thường là:
+A common design pattern is:
 
-1. **Decision event** ghi mã chính sách, phạm vi tối thiểu hoặc fingerprint của phạm vi.
-2. **Enforcement event** ghi rằng query builder/serializer đã áp dụng phạm vi, số lượng dòng kết quả nếu phù hợp và mã phạm vi tương ứng.
-3. **Access/result event** ghi loại thao tác, kết quả và operation ID, tránh ghi toàn bộ dữ liệu.
+1. **Decision event** records the policy ID and minimal scope or scope fingerprint.
+2. **Enforcement event** records that the query builder/serializer applied the scope, the result row count if appropriate, and the corresponding scope identifier.
+3. **Access/result event** records the operation type, outcome, and operation ID, avoiding logging the full data.
 
-Nếu người dùng được cấp **report:view** thì chưa chắc có **report:export**; mỗi action cần decision riêng. Nếu báo cáo được chia sẻ cho Alice nhưng dữ liệu thuộc tenant B, điều kiện tenant phải từ chối, chứ log PERMIT dựa duy nhất vào ACL báo cáo.
+If a user is granted **report:view**, that does not imply **report:export**; each action requires its own decision. If a report is shared with Alice but the underlying data belongs to tenant B, the tenant condition must deny access rather than logging PERMIT based solely on the report ACL.
 
-### Tại sao ghi scope ảnh hưởng bảo mật?
+### Why does logging scope affect security?
 
-Giả sử hai người cùng vai trò Analyst chạy một báo cáo nhưng có quyền xem các phòng ban khác nhau. Nếu event chỉ ghi **role=Analyst** và PERMIT, người điều tra có thể hiểu sai rằng cả hai được cấp quyền đọc tất cả phòng ban. Ghi **effective scope đã được thực thi** giúp phân biệt giữa quyền chức năng và quyền dữ liệu theo hàng/cột.
+Suppose two users with the same Analyst role run the same report but are permitted to view different departments. If the event only logs **role=Analyst** and PERMIT, an investigator could mistakenly infer that both were granted access to all departments. Logging the **enforced effective scope** distinguishes functional permissions from row/column-level data permissions.
 
-## 7. Ví dụ TypeScript: kiểm tra quyền và phát sự kiện PERMIT
+## 7. TypeScript example: checking permissions and emitting a PERMIT event
 
-Ví dụ sau trình bày một luồng backend rút gọn. Các interface và repository là thành phần minh họa; triển khai thực tế cần thêm cơ chế bảo vệ dữ liệu, chống cạnh tranh và tuân thủ hợp đồng policy.
+The following example illustrates a simplified backend flow. The interfaces and repositories are illustrative components; production implementations require additional data protection, concurrency safeguards, and policy contract compliance.
 
 ~~~typescript
 type Principal = {
@@ -246,7 +246,7 @@ async function runReport(
   reportId: string,
   requestId: string
 ) {
-  // Đối tượng phải được tải trong tenant đã xác thực.
+  // The resource must be loaded within the authenticated tenant.
   const report: Report | null = await reportRepo.findWithinTenant(
     reportId,
     actor.tenantId
@@ -273,7 +273,7 @@ async function runReport(
     );
   }
 
-  // Validate và áp dụng scope ở cùng đường truy vấn dữ liệu.
+  // Validate and apply scope on the same data query path.
   const scope = validateAndNormalizeScope(
     actor, report, decision.effectiveScope
   );
@@ -324,55 +324,55 @@ async function runReport(
 }
 ~~~
 
-**Các lưu ý khi áp dụng ví dụ:**
+**Notes when applying this example:**
 
-- Hàm **recordPermit** chỉ ghi event, không được tự cấp thêm quyền hoặc trả Permit. Quyết định PERMIT phải đến từ policy đã kiểm tra.
-- Việc tính và thực thi scope phải nằm ở backend. Nếu không thể kiểm tra hoặc áp dụng scope, **không truy vấn** với quyền rộng hơn.
-- **authorizationEvents** nên dùng schema cố định, chuẩn hóa/loại bỏ ký tự điều khiển trong các chuỗi do client có thể ảnh hưởng; tránh log injection.
-- Event **PERMIT** phản ánh thời điểm quyết định và các giới hạn có hiệu lực. Event **SUCCEEDED/FAILED** phản ánh kết quả thực thi, được liên kết bằng requestId/decisionId.
-- Nếu policy yêu cầu audit phải được ghi bền vững trước thao tác rủi ro cao, cần thiết kế đường ghi transactionally durable; một lời gọi **await** tới logging library tự nó không chứng minh đã được lưu bền vững.
-- Nếu quyền hoặc tài nguyên có thể thay đổi trước lúc ghi, cần tái kiểm tra theo chính sách, lock/version hoặc transaction phù hợp (TOCTOU).
+- **recordPermit** only logs the event; it must never grant additional permissions or return a Permit itself. The PERMIT decision must come from the evaluated policy.
+- Scope computation and enforcement must happen on the backend. If scope cannot be verified or applied, **do not query** with broader permissions.
+- **authorizationEvents** should use a fixed schema and normalize/strip control characters in client-influenced strings to prevent log injection.
+- The **PERMIT** event reflects the decision point and effective constraints. The **SUCCEEDED/FAILED** event reflects execution outcome, linked via requestId/decisionId.
+- If policy requires durable audit recording before high-risk operations, design a transactionally durable write path; an **await** call to a logging library does not by itself prove durable storage.
+- If permissions or resources can change before a write, re-check per policy using appropriate locking/versioning or transactions (TOCTOU).
 
-## 8. Permit log và audit log: chung dữ liệu, khác mục đích
+## 8. Permit logs vs. audit logs: shared data, different goals
 
-**Operational log** phục vụ chẩn đoán và quan sát ứng dụng. **Authorization audit** là bằng chứng giải trình quyết định và hành động, thường yêu cầu mức độ đầy đủ, tính toàn vẹn, phân quyền xem và lưu giữ chặt hơn.
+**Operational logs** serve diagnostics and application observability. **Authorization audit logs** provide accountability evidence for decisions and actions, usually requiring stricter completeness, integrity, read access control, and retention.
 
-| Tiêu chí | Operational logging | Authorization audit |
+| Criterion | Operational logging | Authorization audit |
 | --- | --- | --- |
-| Mục đích | Debug, hiệu năng, giám sát | Truy vết ai được phép làm gì, trên tài nguyên nào |
-| Dữ liệu | Có thể tổng hợp, giảm mức chi tiết theo độ quan trọng | Schema ổn định, đủ để đối chiếu quyết định |
-| Khối lượng | Có thể rất lớn ở endpoint đọc | Chọn mức độ đầy đủ theo rủi ro/quy định |
-| Sampling | Có thể phù hợp cho sự kiện ít rủi ro | Không sampling sự kiện bắt buộc kiểm toán |
-| Độ bền | Có thể ghi bất đồng bộ, chấp nhận mất một phần theo mục tiêu vận hành | Có thể yêu cầu durable, chống sửa và khả năng truy xuất |
-| Quyền xem | Đội vận hành được phân quyền | Nhóm kiểm toán, bảo mật hoặc người được ủy quyền |
-| Thời hạn lưu | Theo nhu cầu chẩn đoán, chi phí | Theo quy định và chính sách tổ chức |
+| Purpose | Debugging, performance, monitoring | Tracing who was permitted to do what, on which resource |
+| Data | Can be aggregated, detail reduced by severity | Stable schema, sufficient for decision reconciliation |
+| Volume | Can be very large on read endpoints | Completeness chosen by risk/regulation |
+| Sampling | May be appropriate for low-risk events | Do not sample mandatory audit events |
+| Durability | Can be asynchronous, accepting bounded loss per ops goals | May require durable, tamper-resistant storage and retrievability |
+| Read access | Authorized operations teams | Audit, security teams, or authorized personnel |
+| Retention | Based on diagnostic needs and cost | Based on regulations and organizational policy |
 
-Một hệ thống có thể phát cùng sự kiện PERMIT đã chuẩn hóa sang cả hai pipeline, nhưng phải định nghĩa rõ **đâu là nguồn audit có giá trị chính thức**. Không mặc định mọi bản ghi console đều có đủ độ tin cậy làm bằng chứng kiểm toán.
+A system may emit the same normalized PERMIT event to both pipelines, but must clearly define **which source constitutes authoritative audit evidence**. Do not assume every console log line is reliable enough as audit evidence.
 
-### Mức độ bao phủ theo rủi ro
+### Risk-based coverage
 
-Nên ưu tiên ghi đầy đủ quyết định cho phép liên quan tới:
+Prioritize full logging of permit decisions involving:
 
-- Cấp/thu hồi role, cập nhật policy, ủy quyền hoặc impersonation.
-- Truy cập dữ liệu đặc biệt nhạy cảm, xuất dữ liệu hàng loạt, thay đổi người thụ hưởng.
-- Quản lý API key, secret, thông tin đăng nhập và cấu hình an toàn.
-- Hành động break-glass, nâng quyền tạm thời, phê duyệt tác vụ rủi ro cao.
+- Role grant/revocation, policy updates, delegation, or impersonation.
+- Access to highly sensitive data, bulk data exports, or beneficiary changes.
+- API key, secret, credential, and security configuration management.
+- Break-glass actions, temporary privilege elevation, and approval of high-risk tasks.
 
-Với truy cập đọc có tần suất rất cao, có thể thiết kế log chi tiết theo sampling hoặc tổng hợp nếu chính sách cho phép. Việc sampling cần được **ghi rõ và nhất quán**; không được dùng làm cách bỏ qua các sự kiện audit bắt buộc hoặc che giấu đường truy cập rủi ro cao.
+For very high-frequency read access, detailed logging can use sampling or aggregation if policy permits. Any sampling must be **explicitly documented and consistent**; never use it to skip mandatory audit events or obscure high-risk access paths.
 
-## 9. Correlation, retry và đếm đúng số quyết định
+## 9. Correlation, retries, and counting decisions accurately
 
-Một request có thể được kiểm tra quyền nhiều lần: gateway, service A, service B và database. Retry cũng có thể tạo thêm lần đánh giá. Vì vậy:
+A single request may undergo multiple authorization checks: gateway, service A, service B, and the database. Retries can also produce additional evaluations. Therefore:
 
-| ID | Phân biệt điều gì? |
+| ID | What does it distinguish? |
 | --- | --- |
-| **eventId** | Bản ghi log cụ thể, dùng cho xử lý trùng trong pipeline log |
-| **decisionId** | Một lần đánh giá chính sách; có thể được nhiều thành phần cùng tham chiếu |
-| **requestId / traceId** | Toàn bộ đường xử lý request; có thể chứa nhiều decision |
-| **operationId** | Một ý định nghiệp vụ hoặc job; có thể gồm nhiều request/retry |
-| **challengeId / approvalId** | Bằng chứng step-up hoặc phê duyệt khi action yêu cầu |
+| **eventId** | A specific log record, used for deduplication in the log pipeline |
+| **decisionId** | A single policy evaluation; multiple components may reference the same ID |
+| **requestId / traceId** | The entire request processing path; may contain multiple decisions |
+| **operationId** | One business intent or job; may span multiple requests/retries |
+| **challengeId / approvalId** | Step-up or approval evidence when required by the action |
 
-Ví dụ:
+Example:
 
 ~~~text
 operationId = op-24
@@ -382,94 +382,94 @@ operationId = op-24
   operationId=op-24, outcome=SUCCEEDED once
 ~~~
 
-Có **ba decision events** nhưng chỉ **một operation** thành công. Nếu báo cáo “số giao dịch đã được phép” chỉ đếm mọi dòng PERMIT, kết quả có thể bị phóng đại. Phải chọn đúng đơn vị đo: decisions, distinct requests hay distinct operations.
+There are **three decision events** but only **one succeeded operation**. If a report on "number of permitted transactions" simply counts every PERMIT line, the result can be inflated. You must choose the right unit of measurement: decisions, distinct requests, or distinct operations.
 
-**Không nhận requestId hoặc decisionId từ client rồi tin vô điều kiện.** Trường trace từ client có thể hỗ trợ liên kết nhưng cần kiểm tra định dạng, giới hạn kích thước, phân biệt ID do backend tạo và ID do đối tác cung cấp. Không dùng ID là bằng chứng cấp quyền.
+**Do not accept client-supplied requestId or decisionId and trust them unconditionally.** Client-supplied trace fields can assist correlation, but must undergo format validation, size limits, and clear separation between backend-generated IDs and partner-provided IDs. Never use an ID as proof of authorization.
 
-## 10. Bảo vệ tính toàn vẹn, tính sẵn có và quyền riêng tư của log
+## 10. Protecting log integrity, availability, and privacy
 
-Một permit log tốt có thể trở thành nguồn thông tin nhạy cảm: ai quản trị tài nguyên nào, tenant nào có báo cáo nào, thời điểm hệ thống có hành động đặc quyền, thậm chí dấu vết thuộc tính người dùng. Vì vậy, bảo vệ log là một phần của thiết kế.
+A good permit log can become a sensitive information asset: who administers which resources, which tenant owns which reports, when privileged actions occur, and even hints about user attributes. Protecting logs is therefore part of the design.
 
-### Quyền truy cập và tách tenant
+### Access control and tenant isolation
 
-- Chỉ cho nhóm vận hành/kiểm toán có thẩm quyền xem log tương ứng; không để user tenant A truy vấn log PERMIT của tenant B.
-- Nếu cung cấp giao diện “Activity history” cho khách hàng, cần phân quyền chính giao diện đó theo tenant, đối tượng và mức độ thông tin.
-- Các phép tìm kiếm log, export log, API tải audit cũng phải có authorization ở server.
-- Áp dụng nguyên tắc tối thiểu cho service ghi log và service đọc log; chỉ cho ghi append khi phù hợp, hạn chế sửa/xóa.
+- Only allow authorized operations/audit groups to view relevant logs; never allow a tenant A user to query tenant B's PERMIT logs.
+- If exposing an "Activity history" UI to customers, enforce authorization on that UI by tenant, object, and information detail level.
+- Log search, log export, and audit download APIs must also enforce server-side authorization.
+- Apply least privilege to log writers and readers; grant append-only write access where appropriate and restrict modification/deletion.
 
-### Dữ liệu tối thiểu và thời hạn lưu
+### Data minimization and retention
 
-Không xem log là nơi lưu bản sao request/response. Chỉ giữ định danh hoặc mã lý do cần cho điều tra; cân nhắc pseudonymization, tokenization, HMAC hoặc kho tham chiếu bảo vệ để truy vết mà giảm lộ dữ liệu. Thiết lập chính sách lưu giữ và xóa có xét yêu cầu pháp lý, thời gian điều tra và tính nhạy cảm; không có một số ngày chuẩn phù hợp mọi hệ thống.
+Do not treat logs as a replica of requests/responses. Retain only identifiers or reason codes needed for investigation; consider pseudonymization, tokenization, HMAC, or a protected reference store to preserve traceability while reducing exposure. Set retention and deletion policies considering legal requirements, investigation windows, and sensitivity; no single number of days fits every system.
 
-### Tính toàn vẹn
+### Integrity
 
-Những hệ thống cần bằng chứng kiểm toán mạnh có thể dùng storage append-only, kiểm soát quyền chặt, versioning, immutable retention, chữ ký/hashing chuỗi sự kiện, sao lưu và giám sát chỉnh sửa. Bất kỳ thiết kế nào cũng phải xét việc đồng bộ thời gian, event đến trễ, mất sự kiện và đường phục hồi.
+Systems requiring strong audit evidence can use append-only storage, strict access control, versioning, immutable retention, event-chain signing/hashing, backups, and tamper monitoring. Every design must account for clock synchronization, late-arriving events, event loss, and recovery paths.
 
-### Log injection và dữ liệu không tin cậy
+### Log injection and untrusted data
 
-Đầu vào như userAgent, URL, resource name hoặc phần mô tả do người dùng đặt có thể chứa ký tự điều khiển hoặc dữ liệu cố tình giả log. Nên ghi **structured logging**, escape/normalize dữ liệu ở sink phù hợp, đặt giới hạn kích thước và tránh nối nguyên văn chuỗi vào một dòng log tự do.
+Inputs such as userAgent, URLs, resource names, or user-supplied descriptions can contain control characters or payloads designed to forge log entries. Use **structured logging**, escape/normalize data at the appropriate sink, enforce size limits, and avoid concatenating raw strings into free-form log lines.
 
-## 11. Xử lý khi logging hoặc audit sink gặp sự cố
+## 11. Handling logging or audit sink failures
 
-Khi log không ghi được, có hai câu hỏi riêng:
+When logging fails, two separate questions arise:
 
-1. **Có được cho phép hành động theo policy không?** Đây là quyết định của authorization.
-2. **Có được thực thi nếu không bảo đảm ghi audit không?** Đây là yêu cầu kiểm toán/kiểm soát của hành động cụ thể.
+1. **Is the action permitted by policy?** This is the authorization decision.
+2. **May it execute if audit recording cannot be guaranteed?** This is the audit/control requirement for that specific action.
 
-Với một endpoint đọc công khai ít rủi ro, lỗi operational logger có thể được ghi nhận qua bộ đếm và cảnh báo, trong khi request vẫn tiếp tục nếu chính sách cho phép. Với hành động cấp quyền quản trị hoặc chuyển tiền mà tổ chức yêu cầu lưu audit bền vững, không ghi được audit có thể là điều kiện **không cho phép commit**.
+For a low-risk public read endpoint, an operational logger error may be recorded via counters and alerts while the request proceeds if policy permits. For administrative role grants or fund transfers where the organization requires durable audit storage, failure to record the audit event may be a **condition that blocks commit**.
 
-### Ví dụ phân tầng xử lý
+### Tiered handling examples
 
-| Hành động | Audit expectation | Cách xử lý khi sink lỗi |
+| Action | Audit expectation | Behavior when sink fails |
 | --- | --- | --- |
-| Đọc dữ liệu ít nhạy cảm, tần suất cao | Có thể chỉ cần operational event được tổng hợp | Tùy policy, cảnh báo và giới hạn mất log |
-| Xem hoặc xuất dữ liệu nhạy cảm | Cần truy vết đầy đủ theo chính sách | Chặn hoặc dùng cơ chế lưu bền vững dự phòng đã phê duyệt |
-| Cấp role đặc quyền, sửa policy | Thường là audit bắt buộc | Không commit nếu không bảo đảm sự kiện audit theo chính sách |
-| Job nền xử lý lệnh rủi ro cao | Cần liên kết quyết định với thực thi | Lưu sự kiện cùng intent/outbox và đối soát |
+| Low-sensitivity, high-frequency reads | Aggregated operational events may suffice | Depends on policy; alert and bound log loss |
+| Viewing or exporting sensitive data | Full traceability required by policy | Block or use an approved durable fallback store |
+| Granting privileged roles, editing policies | Usually mandatory audit | Do not commit if audit event cannot be guaranteed per policy |
+| Background jobs processing high-risk commands | Need decision linked to execution | Persist event with intent/outbox and reconcile |
 
-Không đủ khi viết **await logger.info(...)** rồi mặc định log đã bền vững. Logging library có thể đẩy vào buffer; network có thể lỗi sau khi trả về. Các tác vụ cần audit nghiêm ngặt nên ghi sự kiện vào **transactional outbox** cùng thay đổi nghiệp vụ, hoặc thiết kế durable audit write có tính nhất quán được chứng minh phù hợp với hệ thống.
+Writing **await logger.info(...)** and assuming durability is insufficient. Logging libraries may buffer in memory; networks may fail after return. Operations requiring strict auditability should write the event into a **transactional outbox** alongside the business change, or design a durable audit write with consistency guarantees appropriate to the system.
 
 ~~~mermaid
 flowchart TD
-    A[Request thay đổi role] --> B[Kiểm tra quyền và nghĩa vụ step-up]
-    B --> C{PERMIT hợp lệ?}
-    C -- Không --> D[DENY, ghi sự kiện phù hợp]
-    C -- Có --> E[Database transaction]
-    E --> F[Thay đổi role và ghi audit outbox]
-    F --> G{Commit thành công?}
-    G -- Không --> H[Rollback, không đổi role]
-    G -- Có --> I[Trả kết quả]
-    I --> J[Publisher gửi audit từ outbox]
-    J --> K[Audit store lưu bền vững]
+    A[Role change request] --> B[Check permissions and step-up obligations]
+    B --> C{Valid PERMIT?}
+    C -- No --> D[DENY, log appropriate event]
+    C -- Yes --> E[Database transaction]
+    E --> F[Change role and write audit outbox]
+    F --> G{Commit succeeded?}
+    G -- No --> H[Rollback, role unchanged]
+    G -- Yes --> I[Return result]
+    I --> J[Publisher sends audit from outbox]
+    J --> K[Audit store persists durably]
 ~~~
 
-Outbox giúp bảo đảm có bản ghi audit intent bền vững cùng transaction nghiệp vụ, **không tự bảo đảm audit store nhận tức thì**. Cần theo dõi outbox tồn đọng, retry có idempotency và ngưỡng cảnh báo; nếu yêu cầu bắt buộc là audit store phải xác nhận trước khi cho phép, kiến trúc phải đáp ứng điều kiện đó riêng.
+An outbox guarantees a durable audit intent record alongside the business transaction, **not immediate receipt by the audit store**. Monitor outbox backlog, use idempotent retries, and configure alert thresholds; if policy mandates acknowledgement from the remote audit store before permitting, the architecture must satisfy that condition explicitly.
 
-## 12. Trường hợp đặc biệt: cache, microservices, job và delegation
+## 12. Special cases: caching, microservices, jobs, and delegation
 
-### Cache quyết định PERMIT
+### Caching PERMIT decisions
 
-Khi dùng cache authorization, sự kiện nên thể hiện decision được **tái sử dụng từ cache** hay được policy engine đánh giá mới. Ghi policy version, thời gian tạo quyết định và thời hạn hiệu lực nếu cần, để điều tra tình huống quyền thay đổi mà Permit cũ vẫn tồn tại.
+When using authorization caching, events should indicate whether the decision was **reused from cache** or freshly evaluated by the policy engine. Log the policy version, decision creation timestamp, and validity window if needed to investigate cases where permissions changed while an old Permit lingered.
 
-Cache key phải phụ thuộc vào các thuộc tính ảnh hưởng tới quyền: subject, tenant, action, resource, scope và policy version. Không xem PERMIT cũ như bằng chứng vĩnh viễn sau khi bị thu hồi quyền.
+The cache key must depend on all attributes affecting authorization: subject, tenant, action, resource, scope, and policy version. Never treat an old PERMIT as perpetual proof after permissions are revoked.
 
 ### Microservices
 
-Service A có thể kiểm tra cho phép request tới report nhưng service B sở hữu dữ liệu thật. B cần xác minh service caller và ngữ cảnh end-user đáng tin cậy; tùy kiến trúc, B thực hiện kiểm tra riêng hoặc xác minh một decision token có audience, scope, TTL và ràng buộc đầy đủ.
+Service A may authorize the request to a report, while Service B owns the actual data. Service B must verify the calling service and trusted end-user context; depending on architecture, B performs its own evaluation or verifies a decision token with full audience, scope, TTL, and bindings.
 
-Log ở B cần phân biệt **service identity** với **effective end-user principal**, tránh gắn mọi hành động vào service account chung mà không còn khả năng truy vết người yêu cầu. Tuy nhiên không tin actor ID từ header client có thể giả mạo.
+Logs at B must distinguish the **service identity** from the **effective end-user principal**, avoiding attributing all actions to a shared service account without traceability to the requester. However, never trust a spoofable actor ID from client headers.
 
-### Background job
+### Background jobs
 
-Một job export có thể được tạo khi người dùng còn quyền và thực thi nhiều phút sau. Log PERMIT tại thời điểm lập job chưa chắc đủ. Nếu policy đòi đánh giá quyền lại khi job chạy, cần event cho **job execution authorization** và sau đó là event export hoàn tất hoặc bị từ chối.
+An export job may be created while a user still holds permissions and execute minutes later. A PERMIT log at job creation time may not suffice. If policy requires re-evaluation at execution time, emit an event for **job execution authorization** followed by the export completion or denial event.
 
-Ghi jobId, initiatingActor, runAs identity, tenant, policy/version, resource và effective scope theo chính sách. Không cho worker dùng đặc quyền database rộng để bỏ qua scope người yêu cầu.
+Log jobId, initiatingActor, runAs identity, tenant, policy/version, resource, and effective scope per policy. Do not allow workers to use broad database privileges that bypass the requester's scope.
 
-### Delegation và impersonation
+### Delegation and impersonation
 
-Khi người quản trị thao tác thay người khác, nên phân biệt **actor** (ai thực sự gửi yêu cầu) và **effective subject** (quyền của ai đang được sử dụng). Nếu chỉ ghi effective subject, điều tra có thể gán nhầm hành động cho người được ủy quyền.
+When an administrator acts on behalf of another user, distinguish the **actor** (who actually sent the request) from the **effective subject** (whose permissions are being exercised). Logging only the effective subject can cause investigators to falsely attribute the action to the represented user.
 
-Ví dụ trường log:
+Example log fields:
 
 ~~~json
 {
@@ -483,55 +483,55 @@ Ví dụ trường log:
 }
 ~~~
 
-Không coi việc có delegation ID là đủ quyền: phải kiểm tra phạm vi ủy quyền, hạn dùng, đối tượng và các giới hạn nhạy cảm ở server.
+Do not treat the presence of a delegation ID as sufficient authorization: the server must still validate delegation scope, expiration, target resource, and sensitive restrictions.
 
-## 13. Phát hiện bất thường từ PERMIT log
+## 13. Anomaly detection from PERMIT logs
 
-Không chỉ các quyết định DENY mới hữu ích cho giám sát. PERMIT có thể chỉ ra **việc sử dụng quyền hợp lệ nhưng đáng chú ý**, chẳng hạn:
+Not only DENY decisions are useful for monitoring. PERMIT logs can reveal **authorized yet noteworthy permission usage**, such as:
 
-- Tài khoản vừa được cấp role đặc quyền rồi lập tức xuất hàng loạt dữ liệu.
-- Cùng một principal liên tục được PERMIT trên nhiều tài nguyên nhạy cảm trong thời gian ngắn.
-- Tăng đột biến số lần PERMIT cho action như secret:read, user:impersonate hoặc role:grant.
-- Hành động từ service account bình thường không tương tác, hoặc PERMIT ngoài nhịp vận hành.
-- Decision cho phép bởi policy version mới có phân phối khác biệt lớn so với bản cũ.
+- An account newly granted a privileged role immediately exporting bulk data.
+- The same principal continuously receiving PERMIT across many sensitive resources in a short window.
+- Sudden spikes in PERMIT counts for actions like secret:read, user:impersonate, or role:grant.
+- Interactive-looking actions from a normally non-interactive service account, or PERMITs outside normal operational cadence.
+- Decisions permitted by a new policy version showing a markedly different distribution from the prior version.
 
-Các phát hiện trên là **tín hiệu điều tra**, không tự chứng minh lạm dụng. Cần kết hợp bối cảnh nghiệp vụ, phê duyệt và kết quả thực thi. Không tự động thu hồi toàn bộ quyền chỉ vì một biến động thống kê đơn lẻ mà thiếu cơ chế xử lý sai lệch phù hợp.
+These findings are **investigative signals**, not standalone proof of abuse. Correlate with business context, approvals, and execution outcomes. Do not automatically revoke all permissions based on a single statistical spike without appropriate false-positive handling.
 
-### Chỉ số vận hành đề xuất
+### Suggested operational metrics
 
-| Chỉ số | Ý nghĩa và giới hạn |
+| Metric | Meaning and limitations |
 | --- | --- |
-| PERMIT theo action/resource class | Theo dõi sử dụng quyền, tránh đếm trùng do nhiều PDP/PEP |
-| Tỉ lệ PERMIT/DENY/INDETERMINATE | Phát hiện biến động chính sách hoặc sự cố PDP |
-| PERMIT không có outcome sau ngưỡng thời gian | Phát hiện thiếu liên kết hoặc hành động chưa hoàn tất |
-| Hành động nhạy cảm không có audit event | Kiểm tra độ bao phủ pipeline |
-| Độ trễ từ quyết định tới audit sink | Theo dõi backlog, thời gian truy xuất bằng chứng |
-| Sự kiện audit trùng eventId | Kiểm tra retry/deduplication của pipeline |
+| PERMITs by action/resource class | Track permission usage; avoid double-counting across multiple PDPs/PEPs |
+| PERMIT/DENY/INDETERMINATE ratio | Detect policy shifts or PDP outages |
+| PERMITs without an outcome after a timeout threshold | Detect broken correlation or incomplete operations |
+| Sensitive actions missing audit events | Verify pipeline coverage |
+| Latency from decision to audit sink | Track backlog and evidence retrieval lag |
+| Duplicate audit events by eventId | Monitor pipeline retries/deduplication |
 
-Khi dashboard báo tỷ lệ PERMIT tăng, phải kiểm tra sự thay đổi mẫu lưu/sampling, số request, cấu trúc ứng dụng và chính sách trước khi kết luận có mở rộng quyền.
+When a dashboard shows an increase in PERMIT rates, check changes in sampling, request volume, application structure, and policy before concluding permissions were broadened.
 
-## 14. Kiểm thử log permit decision
+## 14. Testing PERMIT decision logs
 
-Kiểm thử cần xác nhận **đúng quyết định được ghi, đúng ngữ cảnh, không rò rỉ dữ liệu, không sai khác với enforcement**. Nên dùng integration test ở API/service và log sink giả lập có cùng schema, thay vì chỉ mock một lời gọi logger.
+Testing must verify that **the right decision is logged, with accurate context, zero data leaks, and no divergence from enforcement**. Prefer integration tests at the API/service level with a test log sink using the same schema, rather than merely mocking a logger call.
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Alice có quyền report:run trên R17 của tenant A | Có PERMIT với actor, action, resource, tenant, policyVersion |
-| Bob thiếu quyền trên R17 | Không ghi PERMIT cho request của Bob; ghi DENY phù hợp |
-| Alice có quyền xem nhưng không có quyền export | PERMIT cho view không được tái dùng làm PERMIT cho export |
-| Alice đọc report được giới hạn phòng ban D1 | Log tham chiếu effective scope D1; query không đọc ngoài D1 |
-| Principal thuộc tenant B thử resource tenant A | Không ghi PERMIT sai; không lộ thông tin tenant A |
-| PDP timeout hoặc trả dữ liệu lỗi | Không có PERMIT; request fail closed |
-| PERMIT có nhưng truy vấn database lỗi | Có decision PERMIT và action FAILED riêng |
-| Job được lập khi có quyền nhưng quyền bị thu hồi trước khi chạy | Decision mới lúc job thực thi phải từ chối nếu policy yêu cầu |
-| Hai services cùng ghi một decisionId | Có thể đối soát nguồn, tránh đếm hai quyết định độc lập |
-| Retry cùng operationId | Có thể có nhiều decision event nhưng chỉ một hiệu ứng nghiệp vụ |
-| Input chứa newline hoặc nội dung giả log | Structured log giữ đúng một event, không chèn sự kiện giả |
-| Access token/raw response chứa dữ liệu cá nhân | Không xuất hiện trong decision event |
-| Log/audit sink lỗi khi cấp role đặc quyền | Không commit nếu chính sách bắt buộc durable audit |
-| Người dùng tenant A gọi API xem audit tenant B | Bị từ chối và không lộ dữ liệu audit |
+| Alice has report:run on R17 in tenant A | PERMIT logged with actor, action, resource, tenant, policyVersion |
+| Bob lacks permission on R17 | No PERMIT logged for Bob's request; appropriate DENY logged |
+| Alice has view permission but not export | View PERMIT is not reused as an export PERMIT |
+| Alice reads report restricted to department D1 | Log references effective scope D1; query reads nothing outside D1 |
+| Tenant B principal attempts tenant A resource | No erroneous PERMIT logged; no tenant A details leaked |
+| PDP times out or returns malformed data | No PERMIT; request fails closed |
+| PERMIT granted but database query fails | Separate PERMIT decision and FAILED action events |
+| Job created while permitted, permission revoked before run | New decision at job execution denies if required by policy |
+| Two services log the same decisionId | Sources can be reconciled without counting two independent grants |
+| Retries with the same operationId | Multiple decision events may exist, but only one business effect |
+| Input contains newlines or log-spoofing content | Structured log preserves a single event; no injected fake events |
+| Access token/raw response with personal data | Never appears in the decision event |
+| Log/audit sink fails during privileged role grant | Does not commit if policy requires durable audit |
+| Tenant A user calls API to view tenant B audits | Denied without leaking audit data |
 
-### Ví dụ integration test (minh họa)
+### Integration test example (illustrative)
 
 ~~~typescript
 it("records a scoped PERMIT without leaking report data", async () => {
@@ -574,52 +574,52 @@ it("records a scoped PERMIT without leaking report data", async () => {
 });
 ~~~
 
-Ví dụ kiểm tra một số bất biến quan trọng. Trong hệ thống thật cần kiểm tra thêm data classification, dữ liệu nhạy cảm cụ thể, nhiều tenant, status khi ghi audit lỗi và khả năng khử trùng lặp. Không lấy số dòng log bằng đúng số request làm kỳ vọng nếu kiến trúc có nhiều policy decisions hợp lệ cho cùng request.
+This example verifies several key invariants. Real systems should also test data classification, specific sensitive fields, multiple tenants, behavior on audit write failures, and deduplication. Do not expect log row counts to equal request counts when an architecture legitimately produces multiple policy decisions per request.
 
-## 15. Tình huống thực hành: export báo cáo và cấp role quản trị
+## 15. Practice scenario: report export and admin role grant
 
-Hệ thống SaaS có tenant A và B. Trong tenant A:
+A SaaS system has tenants A and B. Within tenant A:
 
-- **Alice** là Analyst, được chạy báo cáo R17 cho phòng ban D1; không có quyền export.
-- **Bob** là Finance Manager, có quyền chạy và export R17 với phạm vi D1, D2.
-- **Carol** là Tenant Admin, được cấp quyền role:grant sau khi step-up thành công và có phê duyệt theo policy.
-- **Dave** là nhân viên tenant B, biết URL báo cáo R17 nhưng không có quyền trong tenant A.
+- **Alice** is an Analyst, allowed to run report R17 for department D1; no export permission.
+- **Bob** is a Finance Manager, allowed to run and export R17 scoped to D1 and D2.
+- **Carol** is a Tenant Admin, eligible for role:grant after completing step-up authentication and obtaining policy-required approval.
+- **Dave** is an employee in tenant B who knows the URL for report R17 but has no permissions in tenant A.
 
-**Yêu cầu:** thiết kế decision logging để phân biệt quyền xem, chạy, export, cấp đặc quyền và việc thực thi thành công.
+**Requirement:** design decision logging to distinguish view, run, export, privilege grants, and successful execution.
 
-Hãy trả lời các câu hỏi:
+Answer the following questions:
 
-1. Alice chạy R17, nhận dữ liệu D1 và API trả HTTP 200. Log PERMIT tối thiểu cần gì?
-2. Alice gọi trực tiếp API export R17 dù frontend ẩn nút. Có log PERMIT cho export không?
-3. Bob được PERMIT cho report:export nhưng job export thất bại vì data warehouse lỗi. Log nên phản ánh thế nào?
-4. Dave thay ID từ URL và gọi R17. Vì sao không nên ghi một PERMIT?
-5. Carol đã hoàn thành MFA nhưng chưa có phê duyệt bắt buộc để cấp role. Có nên ghi PERMIT cho role:grant?
-6. Carol được PERMIT và đã cấp role thành công; log audit sink bắt buộc không khả dụng trước commit. Hệ thống phải hành xử thế nào theo chính sách durable audit?
-7. Một job retry ba lần sau khi được PERMIT. Vì sao không nên xem đó là ba nghiệp vụ thành công?
+1. Alice runs R17, receives D1 data, and the API returns HTTP 200. What is the minimum needed in the PERMIT log?
+2. Alice calls the R17 export API directly even though the frontend hides the button. Should an export PERMIT be logged?
+3. Bob receives PERMIT for report:export, but the export job fails due to a data warehouse outage. How should logs reflect this?
+4. Dave swaps the ID in the URL and calls R17. Why must a PERMIT not be logged?
+5. Carol has completed MFA but lacks the mandatory approval to grant a role. Should PERMIT be logged for role:grant?
+6. Carol gets PERMIT and the role grant is ready, but the mandatory audit sink is unavailable before commit. How must the system behave under a durable audit policy?
+7. A job retries three times after receiving PERMIT. Why should this not be counted as three successful business operations?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. Ghi actorId, tenantId, action=report:run, resourceId=R17, decision=PERMIT, policy ID/version, request/decision ID và tham chiếu phạm vi D1 đã được áp dụng; không ghi nội dung báo cáo.
-2. **Không.** Yêu cầu export phải qua policy riêng và bị từ chối do thiếu quyền; log DENY phù hợp.
-3. Ghi **AUTHORIZATION_DECISION=PERMIT** và **EXPORT_JOB_FAILED** với cùng operation ID; không biến thất bại nghiệp vụ thành DENY giả.
-4. Tenant và quyền đối tượng không hợp lệ; phải DENY hoặc trả 404 theo chính sách che giấu. Biết URL không tạo ra quyền.
-5. **Chưa.** MFA chỉ đáp ứng một nghĩa vụ; phê duyệt thiếu thì quyền thực thi action chưa hoàn tất.
-6. Không commit khi chính sách yêu cầu audit bền vững và không thể đáp ứng. Nếu dùng transactional outbox, phải ghi được audit intent cùng role change trong một transaction.
-7. Retry có thể sinh nhiều request và nhiều decision ID, nhưng operation ID và idempotency giữ nguyên; cần event outcome để đếm số hiệu ứng thực tế.
+1. Log actorId, tenantId, action=report:run, resourceId=R17, decision=PERMIT, policy ID/version, request/decision IDs, and a reference to the enforced D1 scope; do not log report contents.
+2. **No.** The export request must go through its own policy check and be denied for lacking permission; log an appropriate DENY.
+3. Log **AUTHORIZATION_DECISION=PERMIT** and **EXPORT_JOB_FAILED** sharing the same operation ID; do not turn a business/operational failure into a fake DENY.
+4. Tenant and object permissions are invalid; the system must DENY or return 404 per concealment policy. Knowing a URL does not grant permission.
+5. **Not yet.** MFA satisfies only one obligation; without the required approval, authorization to execute the action is incomplete.
+6. Do not commit when policy requires durable audit and it cannot be guaranteed. If using a transactional outbox, the audit intent and role change must be written in the same transaction.
+7. Retries can generate multiple requests and decision IDs, while the operation ID and idempotency remain the same; outcome events are needed to count actual business effects.
 
-## 16. Checklist triển khai
+## 16. Implementation checklist
 
-- [ ] Phân biệt AUTHENTICATION_SUCCESS, AUTHORIZATION_PERMIT, ACTION_STARTED và ACTION_SUCCEEDED.
-- [ ] Định nghĩa event schema chuẩn có actor, tenant, action, resource, decision, policy version và correlation IDs.
-- [ ] Ghi thông tin đã được xác minh ở server, không tin tenant, role hoặc decision do client tự khai.
-- [ ] Ghi nhận effective scope/obligations khi có ảnh hưởng tới kết quả phân quyền, tránh log dữ liệu thô.
-- [ ] Bao phủ các action nhạy cảm: cấp role, sửa policy, export, xóa, delegation, secret access và break-glass.
-- [ ] Liên kết PDP, PEP, API, worker và action outcome bằng ID thích hợp, tránh đếm trùng.
-- [ ] Không ghi credential, token, OTP, request/response body nhạy cảm hoặc full policy trace không cần thiết.
-- [ ] Áp dụng structured logging, hạn chế log injection, chuẩn hóa reason code và phân loại dữ liệu.
-- [ ] Có quyền đọc log theo tenant, chính sách lưu/xóa và biện pháp bảo vệ tính toàn vẹn.
-- [ ] Định nghĩa rõ audit nào bắt buộc không được mất và hành vi khi audit sink lỗi.
-- [ ] Policy cache và job nền thể hiện đúng version, quyền hiệu lực và thời điểm quyết định.
-- [ ] Kiểm thử PERMIT đúng, DENY không biến thành PERMIT, sự cố PDP fail closed và log không lộ dữ liệu.
+- [ ] Distinguish AUTHENTICATION_SUCCESS, AUTHORIZATION_PERMIT, ACTION_STARTED, and ACTION_SUCCEEDED.
+- [ ] Define a standard event schema with actor, tenant, action, resource, decision, policy version, and correlation IDs.
+- [ ] Log server-verified information; never trust client-asserted tenant, role, or decision values.
+- [ ] Record effective scope/obligations when they affect authorization outcomes, without logging raw data.
+- [ ] Cover sensitive actions: role grants, policy edits, exports, deletions, delegation, secret access, and break-glass.
+- [ ] Link PDP, PEP, API, worker, and action outcomes with appropriate IDs to prevent double-counting.
+- [ ] Never log credentials, tokens, OTPs, sensitive request/response bodies, or unnecessary full policy traces.
+- [ ] Use structured logging, mitigate log injection, standardize reason codes, and classify log data.
+- [ ] Enforce tenant-scoped log read access, retention/deletion policies, and integrity protections.
+- [ ] Define which audits are mandatory and how the system behaves when the audit sink fails.
+- [ ] Reflect accurate versions, effective permissions, and decision timestamps across policy caches and background jobs.
+- [ ] Test accurate PERMITs, ensure DENYs never become PERMITs, verify PDP outages fail closed, and confirm logs leak no data.
 
-**Ghi nhớ:** Một bản ghi **PERMIT** là dấu vết của **quyết định cho phép trong một ngữ cảnh cụ thể**, không phải bằng chứng thao tác đã thành công và cũng không phải quyền có thể sử dụng lại. Ghi đủ subject, action, resource, tenant, policy và phạm vi đã thực thi; đồng thời bảo vệ log như một nguồn dữ liệu nhạy cảm, gắn nó với kết quả nghiệp vụ và bảo đảm các yêu cầu kiểm toán bắt buộc.
+**Key takeaway:** A **PERMIT** record is a trace of an **allow decision in a specific context**, not proof that an operation succeeded and not a reusable permission. Record sufficient subject, action, resource, tenant, policy, and enforced scope details; protect logs as sensitive data, link them to business outcomes, and enforce mandatory audit requirements.

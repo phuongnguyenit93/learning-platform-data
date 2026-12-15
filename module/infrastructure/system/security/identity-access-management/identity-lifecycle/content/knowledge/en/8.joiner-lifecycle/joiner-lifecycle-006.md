@@ -1,174 +1,174 @@
-# Gán nhóm mặc định trong Joiner lifecycle của IAM
+# Default Group Assignment in the IAM Joiner Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **nhóm mặc định** (default group) và **birthright access** trong giai đoạn Joiner của quản lý vòng đời danh tính.
-2. Phân biệt group, group membership, role, entitlement, tài khoản IdP và quyền thực tế trong ứng dụng.
-3. Xây dựng điều kiện tự động gán nhóm dựa trên dữ liệu có thẩm quyền từ HRIS, trạng thái identity, identity proofing và mốc hiệu lực.
-4. Triển khai quy trình cấp nhóm qua IAM/IGA, IdP, directory, SCIM hoặc các connector mà vẫn tuân thủ least privilege, RBAC/ABAC và phân tách nhiệm vụ (SoD).
-5. Thiết kế workflow idempotent, xử lý lỗi đồng bộ, readback, kiểm toán và đối soát membership.
-6. Xác định khi nào phải giữ, điều chỉnh hoặc thu hồi nhóm khi một người Mover, Leaver hoặc tái tuyển dụng.
-7. Nhận diện rủi ro từ nhóm chung quá rộng, nested group, account service, token cũ và quyền truy cập tồn dư.
+1. Explain **default groups** and **birthright access** during the Joiner phase of identity lifecycle management.
+2. Distinguish group, group membership, role, entitlement, IdP account, and actual permissions in applications.
+3. Build conditions for automatic group assignment based on authoritative HRIS data, identity status, identity proofing, and effective dates.
+4. Implement group provisioning workflows across IAM/IGA, IdP, directory, SCIM, or connectors while complying with least privilege, RBAC/ABAC, and Segregation of Duties (SoD).
+5. Design idempotent workflows, sync error handling, readback, auditing, and membership reconciliation.
+6. Determine when to retain, adjust, or revoke groups when someone undergoes Mover, Leaver, or rehire.
+7. Identify risks from overly broad general groups, nested groups, service accounts, stale tokens, and residual access.
 
-## 1. Gán nhóm mặc định là gì?
+## 1. What Is Default Group Assignment?
 
-Trong **Identity and Access Management (IAM)**, **gán nhóm mặc định** là bước đưa một identity hoặc account **đủ điều kiện** vào một hoặc nhiều group theo quy tắc đã được phê duyệt. Bước này thường diễn ra khi người dùng gia nhập tổ chức (**Joiner**) để họ có được các quyền cơ sở cần thiết ngay khi bắt đầu làm việc.
+In **Identity and Access Management (IAM)**, **default group assignment** is the step of placing an **eligible** identity or account into one or more groups according to approved rules. This step typically happens when a user joins the organization (**Joiner**) so they gain the baseline permissions needed as soon as they start work.
 
-Ví dụ: nhân viên mới đã được xác minh danh tính, quan hệ lao động đang có hiệu lực, account trong IdP đã được liên kết đúng với hồ sơ HR. IAM có thể đưa account đó vào các nhóm sau:
+For example: a new employee has completed identity verification, their employment relationship is active, and their IdP account is properly linked to the HR record. IAM may add that account to the following groups:
 
-- `employees-active`: nhận diện tập nhân viên đủ điều kiện đang làm việc.
-- `employee-self-service`: cho phép truy cập một số chức năng nhân sự tự phục vụ.
-- `security-training`: phục vụ nhiệm vụ đào tạo an toàn thông tin.
+- `employees-active`: identifies eligible active employees.
+- `employee-self-service`: allows access to certain self-service HR functions.
+- `security-training`: supports information security training tasks.
 
-Đây chỉ là **tên minh họa**. Không có một danh mục nhóm mặc định chung cho mọi IdP. Cũng không được mặc định rằng nhóm “all users” hoặc “everyone” chỉ chứa nhân viên, vì nhiều nền tảng có thể bao gồm guest, bot và các loại account khác.
+These are **illustrative names** only. There is no universal default group catalog across all IdPs. Nor should you assume an "all users" or "everyone" group contains only employees, as many platforms include guests, bots, and other account types.
 
-**Mặc định không đồng nghĩa không điều kiện.** Membership phải xuất phát từ chính sách được kiểm tra, và quyền phát sinh phải tương ứng với nhu cầu và mức tin cậy của identity.
+**Default does not mean unconditional.** Membership must come from an audited policy, and resulting permissions must correspond to the identity's needs and trust level.
 
-### 1.1. Phân biệt identity, account, group và quyền
+### 1.1. Distinguishing Identity, Account, Group, and Permission
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Identity** | Đối tượng được IAM quản trị xuyên hệ thống | `identityId=IDN-1042` |
-| **Account** | Bản ghi người dùng tại IdP hoặc ứng dụng | `accountId=USR-8382` |
-| **Group** | Tập chủ thể/account hoặc tập thành viên được policy xác định | `employee-self-service` |
-| **Membership** | Quan hệ một account/principal thuộc group | `USR-8382` là thành viên nhóm |
-| **Role** | Tập nhiệm vụ/quyền theo mô hình RBAC | `EmployeePortalReader` |
-| **Entitlement** | Quyền hoặc khả năng cụ thể ở đích | `hr.profile.read` |
-| **Birthright access** | Quyền cơ sở tự động có khi đủ điều kiện | Đọc tài liệu hội nhập |
-| **Dynamic group** | Nhóm xác định membership từ các thuộc tính và rule | Nhân viên active và đúng loại hợp đồng |
+| **Identity** | Object governed by IAM across systems | `identityId=IDN-1042` |
+| **Account** | User record at the IdP or application | `accountId=USR-8382` |
+| **Group** | Set of subjects/accounts or members defined by policy | `employee-self-service` |
+| **Membership** | Relationship where an account/principal belongs to a group | `USR-8382` is a group member |
+| **Role** | Set of duties/permissions under RBAC | `EmployeePortalReader` |
+| **Entitlement** | Specific permission or capability at a target | `hr.profile.read` |
+| **Birthright access** | Baseline access automatically granted when eligible | Reading onboarding documentation |
+| **Dynamic group** | Group determining membership from attributes and rules | Active employees with the right contract type |
 
-Group có thể chỉ phục vụ phân loại mà không cấp quyền. Nhưng cũng có thể được IdP gắn trực tiếp vào ứng dụng, ánh xạ với một role, truyền trong SSO token hoặc đồng bộ thành group tại ứng dụng. **Cần kiểm tra quan hệ từ membership đến quyền có hiệu lực**, kể cả quyền kế thừa từ nhóm khác.
+A group may serve purely for classification without granting permissions. Or it may be assigned directly to apps by the IdP, mapped to a role, passed in an SSO token, or synced as a group inside an application. **Inspect the relationship from membership to effective permissions**, including permissions inherited from other groups.
 
-### 1.2. Vì sao Joiner cần nhóm mặc định?
+### 1.2. Why Does Joiner Need Default Groups?
 
-Nếu mỗi người mới phải gửi ticket để được cấp từng quyền cơ sở, quá trình onboarding dễ bị trễ và thiếu nhất quán. Tự động hóa nhóm phù hợp giúp:
+If every newcomer had to submit a ticket for every baseline permission, onboarding would easily lag and become inconsistent. Appropriate group automation helps:
 
-- Giảm thao tác cấp quyền lặp lại.
-- Cho phép người mới sử dụng những chức năng cần thiết theo ngày hiệu lực.
-- Chuẩn hóa chính sách giữa những người có cùng điều kiện nghiệp vụ.
-- Tách nhóm **birthright** khỏi nhóm phải phê duyệt riêng.
-- Tạo dấu vết rõ ràng về quyền ban đầu, nguồn dữ liệu và phiên bản policy.
+- Reduce repetitive access-granting tasks.
+- Enable newcomers to use needed features on their effective date.
+- Standardize policies across individuals sharing the same business conditions.
+- Separate **birthright** groups from groups requiring separate approvals.
+- Create a clear trail of initial permissions, data sources, and policy versions.
 
-Lợi ích chỉ tồn tại khi nguồn HR đáng tin, account correlation chính xác và mapping nhóm sang quyền được rà soát. Nếu một nhóm mặc định có quyền quản trị quá rộng, sự cố sẽ ảnh hưởng mọi Joiner mới và có thể cả người dùng cũ.
+The benefits hold only when the HR source is trustworthy, account correlation is accurate, and group-to-permission mappings are reviewed. If a default group gains overly broad admin privileges, an incident will impact every new Joiner and potentially existing users.
 
-## 2. Phân loại nhóm và phạm vi áp dụng
+## 2. Group Categories and Applicability Scope
 
-Không nên gom tất cả account mới vào cùng một group vì mỗi loại identity có nhu cầu khác nhau.
+Avoid putting every new account into the same group, because each identity type has different needs.
 
-| Loại nhóm | Điều kiện thường gặp | Mục đích | Lưu ý |
+| Group Type | Common Conditions | Purpose | Caveats |
 |---|---|---|---|
-| **Nhóm cơ sở toàn nhân viên** | `workerType=EMPLOYEE`, đang hoạt động, đáp ứng proofing | Truy cập cổng nhân sự, tài liệu chung | Không bao gồm guest hoặc service account nếu không có policy riêng |
-| **Nhóm cơ sở nhà thầu** | `workerType=CONTRACTOR`, sponsor và hợp đồng hợp lệ | Cổng nhà thầu, tài liệu được phép | Thời hạn theo hợp đồng |
-| **Nhóm thực tập sinh** | Quan hệ thực tập hợp lệ | Tài liệu và hoạt động đào tạo | Hạn chế dữ liệu nhạy cảm |
-| **Nhóm theo phòng ban** | `departmentId` có thẩm quyền và đang hiệu lực | Tài nguyên nghiệp vụ phổ thông | Không đồng nghĩa cấp quyền đặc biệt |
-| **Nhóm theo chức năng** | Vai trò công việc đã xác minh | Quyền ứng dụng theo nhiệm vụ | Có thể cần phê duyệt/SoD |
-| **Nhóm đặc quyền** | Chức trách và approval được cấp rõ | Quản trị, tài chính nhạy cảm | Không nên nằm trong birthright thông thường |
+| **All-employee baseline group** | `workerType=EMPLOYEE`, active, proofing met | Access HR portal, general docs | Exclude guests or service accounts unless covered by separate policy |
+| **Contractor baseline group** | `workerType=CONTRACTOR`, valid sponsor and contract | Contractor portal, permitted docs | Duration tied to contract |
+| **Intern group** | Valid internship relationship | Training materials and activities | Restrict sensitive data |
+| **Department group** | Authoritative and active `departmentId` | Common business resources | Not synonymous with special privilege grants |
+| **Functional group** | Verified job role | Duty-specific app permissions | May require approvals/SoD |
+| **Privileged group** | Explicit mandate and approval granted | Administration, sensitive finance | Should not sit in normal birthright |
 
-**Birthright access** là quyền mà chính sách cho rằng người dùng tự đủ điều kiện được nhận dựa trên thuộc tính đáng tin cậy. Quyền đó **vẫn có điều kiện mất hiệu lực** và phải được rà soát. Một nhân viên trở thành nhà thầu, bị đình chỉ hoặc rời tổ chức có thể không còn phù hợp với các nhóm birthright trước đây.
+**Birthright access** is access policy deems a user eligible to receive automatically based on trusted attributes. Those permissions **still have revocation conditions** and must be reviewed. An employee converting to contractor, being suspended, or leaving the organization may no longer qualify for prior birthright groups.
 
-### 2.1. Nhóm tĩnh, nhóm động và provisioning nhóm
+### 2.1. Static Groups, Dynamic Groups, and Group Provisioning
 
-Có hai cách vận hành phổ biến:
+Two operating models are common:
 
-**Dynamic group:** một rule trong IdP xác định thành viên từ thuộc tính, ví dụ `workerType == EMPLOYEE AND lifecycleState == ACTIVE`. Khi thuộc tính đổi, nền tảng sẽ đánh giá lại membership theo cơ chế và độ trễ của sản phẩm.
+**Dynamic group:** a rule in the IdP determines members from attributes, e.g., `workerType == EMPLOYEE AND lifecycleState == ACTIVE`. When attributes change, the platform re-evaluates membership according to its mechanism and latency.
 
-**Static group do IAM tự động quản lý:** IAM/IGA tính tập membership mong muốn rồi gửi yêu cầu thêm/bớt thành viên qua API, directory connector hoặc SCIM.
+**Static group auto-managed by IAM:** IAM/IGA computes desired membership and sends add/remove member requests via API, directory connectors, or SCIM.
 
-| Khía cạnh | Dynamic group | Static group + workflow |
+| Aspect | Dynamic Group | Static Group + Workflow |
 |---|---|---|
-| Điều kiện | Rule thực thi trong nền tảng group | Policy engine/workflow tính từ nguồn dữ liệu |
-| Cập nhật | Theo cơ chế evaluation của nền tảng | Theo event và quy trình cấp/thu hồi |
-| Chỗ dễ xảy ra sai lệch | Attribute stale, rule quá rộng, evaluation lag | Connector lỗi, event bị mất, thao tác không idempotent |
-| Xác minh | Đọc membership thực tế của group | Đọc lại sau gọi API/connector |
-| Khi Mover/Leaver | Rule phải tự loại đối tượng hết điều kiện | Workflow phải tính lại và gửi thao tác revoke |
+| Condition | Rule evaluated inside the group platform | Policy engine/workflow computing from data sources |
+| Updates | Per platform evaluation mechanism | Per events and grant/revoke workflows |
+| Common drift points | Stale attributes, overly broad rules, evaluation lag | Connector errors, lost events, non-idempotent operations |
+| Verification | Read actual group membership | Read back after API/connector calls |
+| On Mover/Leaver | Rule must auto-remove ineligible subjects | Workflow must recompute and send revoke operations |
 
-Không nên giả định chỉ cần cập nhật HR hoặc IdP profile là ứng dụng lập tức nhận quyền mới. Một số ứng dụng đọc role từ SCIM, một số giữ session/token từ lần đăng nhập trước.
+Never assume updating HR or an IdP profile means applications immediately receive updated permissions. Some apps read roles from SCIM, while others keep sessions/tokens from the previous login.
 
-## 3. Những dữ liệu cần kiểm tra trước khi gán nhóm
+## 3. Data to Check Before Assigning Groups
 
-Để tránh gán quyền cho sai người, workflow Joiner cần nhận dữ liệu từ nguồn có thẩm quyền và liên kết đến account đích.
+To avoid granting permissions to the wrong person, the Joiner workflow must ingest data from authoritative sources and link to the target account.
 
-| Trường | Nguồn thường gặp | Ý nghĩa đối với việc gán nhóm |
+| Field | Common Source | Meaning for Group Assignment |
 |---|---|---|
-| `personId` / `contractorId` | HRIS hoặc hệ thống nhà thầu | Khóa nhận diện thực thể nguồn |
-| `identityId` | IAM/identity registry | Khóa danh tính xuyên hệ thống |
-| `accountId` | IdP hoặc ứng dụng đích | Đối tượng thực sự được thêm vào group |
-| `workerType` | HR hoặc nguồn hợp đồng | Phân biệt employee, contractor, intern |
-| `employmentStatus` | Nguồn quan hệ lao động | Điều kiện active/suspended/terminated |
-| `effectiveStart` / `effectiveEnd` | HR/hợp đồng | Xác định thời điểm quyền có thể hoạt động |
-| `departmentId` / `jobCode` | Nguồn cơ cấu nhân sự | Điều kiện cho group theo đơn vị/chức năng |
-| `proofingStatus` | Hệ thống identity proofing | Mức tin cậy trước kích hoạt quyền cần kiểm chứng |
-| `sponsor` / `manager` | HR/chủ quản nhà thầu | Quy trách nhiệm và phê duyệt ngoại lệ |
-| `policyVersion` | IAM/IGA | Truy vết quy tắc quyết định membership |
+| `personId` / `contractorId` | HRIS or contractor system | Identifying key for the source entity |
+| `identityId` | IAM / identity registry | Cross-system identity key |
+| `accountId` | IdP or target app | Object actually added to the group |
+| `workerType` | HR or contract source | Distinguishes employee, contractor, intern |
+| `employmentStatus` | Employment relationship source | Conditions like active/suspended/terminated |
+| `effectiveStart` / `effectiveEnd` | HR/contract | Determines when permissions may operate |
+| `departmentId` / `jobCode` | HR org structure source | Conditions for unit/functional groups |
+| `proofingStatus` | Identity proofing system | Trust level before activating verified access |
+| `sponsor` / `manager` | HR/contractor owner | Accountability and exception approval |
+| `policyVersion` | IAM/IGA | Traces the rule deciding membership |
 
-**Một thuộc tính trong IdP không nhất thiết là nguồn chuẩn.** Ví dụ, HRIS có thể là nguồn quyết định loại nhân sự và department; IdP chỉ giữ bản sao để phát token và tính nhóm. IAM cần biết trường nào có thể sửa ở đâu.
+**An attribute in the IdP is not necessarily the source of truth.** For instance, HRIS may decide worker type and department, while the IdP holds a copy to issue tokens and evaluate groups. IAM must know which fields can be modified where.
 
-### 3.1. Account correlation và identity proofing
+### 3.1. Account Correlation and Identity Proofing
 
-Người dùng có thể thay đổi tên, email, số điện thoại. Hai người có thể có tên giống nhau hoặc địa chỉ email được tái sử dụng. Vì vậy:
+Users can change names, emails, or phone numbers. Two people can share names or an email address can be recycled. Therefore:
 
-1. Xác minh sự kiện Joiner từ nguồn được tin cậy.
-2. Liên kết hồ sơ nguồn với `identityId` ổn định.
-3. Xác định `targetAccountId` trong IdP/ứng dụng bằng mapping có bằng chứng.
-4. Kiểm tra hồ sơ trùng, tái tuyển dụng và account đã tồn tại.
-5. Kiểm tra trạng thái identity proofing tương ứng với quyền sắp được kích hoạt.
-6. Chỉ gán nhóm vào account sau khi mapping đủ chắc chắn.
+1. Verify the Joiner event from a trusted source.
+2. Link the source record to a stable `identityId`.
+3. Identify `targetAccountId` in the IdP/application via evidenced mapping.
+4. Check for duplicate records, rehires, and pre-existing accounts.
+5. Check identity proofing status matching the permissions about to be activated.
+6. Only assign groups to an account once mapping confidence is sufficient.
 
-Không dùng trùng email hoặc họ tên làm căn cứ tự tạo liên kết identity–account.
+Never use matching emails or full names as grounds to auto-create identity–account links.
 
-### 3.2. Tạo account trước và kích hoạt quyền sau
+### 3.2. Create Account First and Activate Access Later
 
-Doanh nghiệp có thể **pre-provision** account để chuẩn bị thiết bị, mailbox và phần mềm trước ngày bắt đầu. Tuy nhiên, account đã được tạo không có nghĩa được phép truy cập tài nguyên ngay.
+Enterprises can **pre-provision** accounts to prepare devices, mailboxes, and software before the start date. However, an existing account does not mean immediate resource access is allowed.
 
 ```text
-HR phê duyệt Joiner
-    → tạo/liên kết identity
-    → tạo account chờ hoặc account disabled (theo chính sách)
-    → kiểm tra proofing và điều kiện quyền
-    → đến thời điểm có hiệu lực
-    → gán/kích hoạt nhóm hợp lệ
-    → đọc lại quyền ở IdP và ứng dụng đích
+HR approves Joiner
+    → create/link identity
+    → create pending or disabled account (per policy)
+    → verify proofing and access conditions
+    → effective time arrives
+    → assign/activate eligible groups
+    → read back permissions at IdP and target apps
 ```
 
-Nếu gán group sớm để chuẩn bị hệ thống, cần bảo đảm quyền phát sinh **chưa có thể sử dụng ngoài ngày hiệu lực**. Một account disabled tại IdP chưa chắc cắt quyền đối với ứng dụng có local login hoặc token/API key hoạt động độc lập.
+If groups are assigned early for system preparation, ensure resulting permissions **cannot be used outside the effective date**. A disabled IdP account does not necessarily cut access to apps with local logins or independent tokens/API keys.
 
-## 4. Thiết kế chính sách nhóm mặc định theo least privilege
+## 4. Designing Default Group Policies Under Least Privilege
 
-Mỗi nhóm đủ điều kiện làm mặc định cần được đánh giá như một **đối tượng cấp quyền có owner**, gồm các thuộc tính: đối tượng đủ điều kiện, phạm vi, quyền phát sinh, hệ thống đích, thời hạn, điều kiện thu hồi và quy tắc ngoại lệ.
+Each group eligible as a default must be evaluated as an **owned access object** with attributes: eligible subjects, scope, resulting permissions, target systems, duration, revocation conditions, and exception rules.
 
-Ví dụ ma trận minh họa:
+Illustrative matrix example:
 
-| Dữ liệu đã xác minh | Nhóm mục tiêu | Quyền không tự động cấp |
+| Verified Data | Target Groups | Permissions Not Auto-Granted |
 |---|---|---|
-| Employee active, proofing đạt, đến ngày hiệu lực | `employees-active`, `employee-self-service` | `global-admin`, `payment-approver` |
-| Contractor active, sponsor hợp lệ, chưa hết hợp đồng | `contractors-active`, `contractor-portal` | Quyền riêng của nhân viên |
-| Intern active và đủ điều kiện | `interns-active`, `training-portal` | Dữ liệu khách hàng nhạy cảm |
-| Hồ sơ đang chờ proofing theo policy | Chưa cấp quyền phụ thuộc proofing | Nhóm có đường truy cập production |
-| Người chưa đến ngày bắt đầu | Chờ kích hoạt hoặc quyền chuẩn bị được phép | Quyền sử dụng công cụ ngoài mốc hiệu lực |
-| Người đã Leaver hoặc hết hạn hợp đồng | Không còn nhóm cung cấp truy cập hoạt động | Cấp lại do event Joiner cũ |
+| Active employee, proofing passed, effective date reached | `employees-active`, `employee-self-service` | `global-admin`, `payment-approver` |
+| Active contractor, valid sponsor, contract unexpired | `contractors-active`, `contractor-portal` | Employee-specific access |
+| Active and eligible intern | `interns-active`, `training-portal` | Sensitive customer data |
+| Record pending proofing per policy | Withhold proofing-dependent access | Groups with production access paths |
+| Person before start date | Pending activation or permitted prep access | Tool usage outside effective window |
+| Leaver or expired contract | No active access-granting groups remaining | Re-granting from stale Joiner events |
 
-Đây là **chính sách giả định cho bài học**, không phải cấu hình sẵn của sản phẩm IAM.
+This is a **hypothetical policy for the lesson**, not a built-in IAM product configuration.
 
-### 4.1. Các câu hỏi bắt buộc trước khi đánh dấu “default”
+### 4.1. Mandatory Questions Before Marking a Group "Default"
 
-- Group cho phép những thao tác nào: đọc, ghi, xóa, phê duyệt hay quản trị?
-- Có ánh xạ group sang app assignment, role hoặc quyền trong directory không?
-- Có nested group hoặc kế thừa permission không?
-- Nhóm có chứa khách mời và service principal, hay chỉ tài khoản nhân viên?
-- Ai là owner của nhóm và ai được phép sửa mapping?
-- Quyền nào cần approval, MFA nâng cao hoặc kiểm tra **Separation of Duties (SoD)**?
-- Khi gỡ group, hệ thống đích có thu hồi role và session/token liên quan không?
-- Có thể đọc lại bằng chứng đã cấp và đã gỡ hay không?
+- Which actions does the group permit: read, write, delete, approve, or admin?
+- Is the group mapped to app assignments, roles, or directory privileges?
+- Are there nested groups or inherited permissions?
+- Does the group hold guests and service principals, or strictly employee accounts?
+- Who owns the group and who is authorized to change its mappings?
+- Which permissions require approvals, elevated MFA, or **Separation of Duties (SoD)** checks?
+- When removing the group, does the target system revoke associated roles and sessions/tokens?
+- Can evidence of grants and removals be read back?
 
-Một nhóm tên `all-employees` có thể chỉ đọc cẩm nang nhân viên hôm nay, nhưng nếu owner ứng dụng bổ sung quyền xem tài liệu tài chính sau này, mọi thành viên hiện tại sẽ chịu ảnh hưởng. Vì vậy **thay đổi mapping nhóm–quyền cũng cần change review và kiểm tra tác động**.
+A group named `all-employees` might only grant read access to an employee handbook today, but if an app owner later grants it read access to financial reports, every current member is affected. Hence **changes to group–permission mappings also need change review and impact checks**.
 
-### 4.2. Quy tắc tên và ID ổn định
+### 4.2. Stable Naming and ID Rules
 
-Không nên dựa vào tên hiển thị để quyết định gán hoặc gỡ membership. Group có thể bị đổi tên và các tenant khác nhau có thể có tên trùng.
+Do not rely on display names to decide group additions or removals. Groups can be renamed and different tenants can have duplicate names.
 
-Ví dụ mô hình mapping nội bộ:
+Example internal mapping model:
 
 ```json
 {
@@ -183,38 +183,38 @@ Ví dụ mô hình mapping nội bộ:
 }
 ```
 
-`canonicalGroupId` là khóa quản trị trong ví dụ. `idpGroupId` và `targetGroupId` phải lấy từ hệ thống thực; các ID không nên suy từ chuỗi tên.
+`canonicalGroupId` is the governance key in the example. `idpGroupId` and `targetGroupId` must come from actual systems; IDs should never be guessed from name strings.
 
-## 5. Workflow gán nhóm khi Joiner
+## 5. Group Assignment Workflow During Joiner
 
-Một kiến trúc điển hình gồm HRIS, IAM/IGA, IdP, SCIM/connector, ứng dụng và hệ thống đối soát:
+A typical architecture includes HRIS, IAM/IGA, IdP, SCIM/connectors, applications, and reconciliation:
 
 ```mermaid
 sequenceDiagram
-    participant HR as HRIS / Nguồn nhân sự
+    participant HR as HRIS / HR Source
     participant IAM as IAM / IGA
     participant IDP as IdP / Directory
     participant SC as SCIM / Connector
-    participant APP as Ứng dụng
+    participant APP as Application
     participant AUD as Audit / Reconciliation
 
-    HR->>IAM: Joiner event + source ID + ngày hiệu lực
+    HR->>IAM: Joiner event + source ID + effective date
     IAM->>IAM: Proofing, identity/account correlation
-    IAM->>IAM: Tính membership mong muốn từ policy
-    IAM->>IDP: Tạo hoặc cập nhật account và nhóm
-    IDP-->>IAM: Trạng thái + ID thực tế
-    IAM->>SC: Provision user/group nếu ứng dụng yêu cầu
-    SC->>APP: Thực thi cấp account/membership
-    APP-->>SC: Kết quả
-    SC-->>IAM: Thông tin thực thi
-    IAM->>IDP: Đọc lại membership
-    IAM->>APP: Đối soát role/entitlement thực tế
-    IAM->>AUD: Kết quả, lỗi, bằng chứng, owner
+    IAM->>IAM: Compute desired membership from policy
+    IAM->>IDP: Create or update account and groups
+    IDP-->>IAM: Actual status + IDs
+    IAM->>SC: Provision user/group if app requires
+    SC->>APP: Execute account/membership grant
+    APP-->>SC: Result
+    SC-->>IAM: Execution details
+    IAM->>IDP: Read back membership
+    IAM->>APP: Reconcile actual role/entitlements
+    IAM->>AUD: Results, errors, evidence, owner
 ```
 
-Trên thực tế có thể chỉ dùng một số thành phần, hoặc IdP tự thực hiện đồng bộ nhóm. Điều bắt buộc vẫn là xác định **nguồn quyết định, hệ thống thực thi và cách kiểm chứng**.
+In practice, only some components may be used, or the IdP itself may sync groups. Defining **the decision source, execution system, and verification method** remains mandatory.
 
-### 5.1. Ví dụ dữ liệu Joiner
+### 5.1. Joiner Data Example
 
 ```json
 {
@@ -230,7 +230,7 @@ Trên thực tế có thể chỉ dùng một số thành phần, hoặc IdP t�
 }
 ```
 
-Ví dụ này là event nghiệp vụ, **không phải cấu trúc chuẩn chung của HRIS**. HR cung cấp trạng thái và thuộc tính có thẩm quyền; IAM quyết định các nhóm mục tiêu dựa trên policy riêng.
+This example is a business event, **not a universal standard HRIS schema**. HR provides authoritative statuses and attributes; IAM determines target groups based on its own policies.
 
 ```json
 {
@@ -248,25 +248,25 @@ Ví dụ này là event nghiệp vụ, **không phải cấu trúc chuẩn chung
 }
 ```
 
-Đây là **schema minh họa của hệ thống điều phối**, không phải SCIM schema hoặc trạng thái chuẩn IdP. Muốn xác định quyền đúng phải hiểu trạng thái account và từng group ở đích.
+This is an **illustrative orchestrator schema**, not a SCIM schema or standard IdP state. Accurately determining permissions requires understanding account status and per-group status at the target.
 
-### 5.2. Điều kiện hiệu lực phải tính cả thời gian
+### 5.2. Effective Conditions Must Account for Time
 
-Ví dụ event được nhận ngày 25/11 nhưng nhân viên bắt đầu ngày 01/12. Quy trình có thể chuẩn bị account trước, nhưng quyền cần được kích hoạt theo chính sách và mốc thời gian.
+For instance, an event is received on 25/11 while the employee starts on 01/12. The workflow may prepare the account ahead of time, while permissions must activate per policy and time milestones.
 
-Các tình huống cần xử lý:
+Scenarios to handle:
 
-- Ngày bắt đầu thay đổi hoặc Joiner bị hủy trước ngày đi làm.
-- Khác múi giờ giữa nguồn HR và ứng dụng.
-- Account chưa sẵn sàng vào ngày bắt đầu.
-- Proofing hoặc đăng ký MFA/passkey chưa hoàn tất.
-- Sự kiện đến muộn sau khi người dùng đã chuyển vai trò hoặc nghỉ việc.
+- Start date changes or Joiner is cancelled before the start date.
+- Timezone differences between HR source and applications.
+- Account not ready on the start date.
+- Proofing or MFA/passkey enrollment incomplete.
+- Late event arriving after the user has changed roles or left.
 
-Không chỉ kiểm tra `employmentStatus=ACTIVE`; còn phải xét `effectiveStart`, `effectiveEnd` và trạng thái lifecycle mới nhất.
+Do not check `employmentStatus=ACTIVE` alone; also inspect `effectiveStart`, `effectiveEnd`, and the latest lifecycle state.
 
-## 6. Tính desired membership và actual membership
+## 6. Computing Desired Membership and Actual Membership
 
-Để tránh cấp quyền dư, IAM cần tính tập nhóm **mong muốn (desired)** rồi so với nhóm **thực tế (actual)** đọc từ hệ thống đích.
+To prevent over-granting, IAM must calculate the **desired** group set and compare it against the **actual** groups read from target systems.
 
 ```text
 function desiredDefaultGroups(identity, employment, policy, now):
@@ -300,9 +300,9 @@ function desiredDefaultGroups(identity, employment, policy, now):
     return HOLD("REVIEW_REQUIRED")
 ```
 
-Pseudocode chỉ minh họa. Hệ thống thực cần xem xét suspension, mức tin cậy, ngoại lệ có thời hạn, legal entity và phạm vi áp dụng. Một trạng thái `HOLD` khi thiếu dữ liệu không nên mặc định hạ toàn bộ quyền hiện hữu xuống rỗng; quyền đang hiệu lực cần được đánh giá theo chính sách xử lý rủi ro của tổ chức.
+Pseudocode is illustrative only. Production systems must account for suspensions, assurance levels, time-bound exceptions, legal entities, and applicability scopes. A `HOLD` state upon missing data should not default to wiping all existing permissions to empty; currently valid access should be evaluated under organizational risk policy.
 
-### 6.1. Chỉ tự quản lý membership trong phạm vi sở hữu
+### 6.1. Only Self-Manage Membership Within Owned Scope
 
 ```text
 desired = evaluatePolicy(identity, authoritativeData)
@@ -315,39 +315,39 @@ applyAuthorizedChanges(toAdd, toRemove)
 verifyFromTarget()
 ```
 
-Nếu một account có group dự án hoặc nhóm đặc quyền được duyệt qua workflow khác, **không xóa nhóm đó chỉ vì nó không nằm trong danh sách birthright**. Quyền quản trị nhóm cần có owner rõ ràng: nhóm nào do birthright workflow sở hữu, nhóm nào do manager/IGA/PAM hoặc ứng dụng khác sở hữu.
+If an account holds a project group or privileged group approved through another workflow, **do not delete that group simply because it is absent from the birthright list**. Group governance requires clear ownership: which groups are owned by the birthright workflow versus manager/IGA/PAM or other applications.
 
-Đối với Mover/Leaver, hệ thống cần điều phối đầy đủ các workflow liên quan để không còn quyền tồn dư.
+For Mover/Leaver, the system must coordinate all related workflows so no residual access remains.
 
-### 6.2. Dữ liệu sai hoặc thiếu
+### 6.2. Incorrect or Missing Data
 
-| Điều kiện phát hiện | Kết quả nên xử lý |
+| Detected Condition | Appropriate Handling |
 |---|---|
-| Không tìm được `personId` tin cậy | Dừng gán, điều tra nguồn |
-| Một identity liên kết mơ hồ với nhiều account | Chuyển account correlation review |
-| Proofing chưa đạt cho quyền yêu cầu mức tin cậy cao | Không kích hoạt quyền đó |
-| Loại nhân sự chưa nhận diện được | Không tự gán group nhân viên |
-| Ngày bắt đầu trong tương lai | Chờ thời điểm được phép |
-| IdP/connector timeout | Retry an toàn và trạng thái chưa VERIFIED |
-| Mapping nhóm phát sinh quyền admin bất thường | Chặn mở rộng cấp quyền và escalation |
-| Người đã Leaver nhưng event Joiner cũ mới tới | Bỏ qua event cũ theo version và trạng thái hiện tại |
+| Unable to find trustworthy `personId` | Halt assignment, investigate source |
+| One identity ambiguously maps to multiple accounts | Route to account correlation review |
+| Proofing unmet for high-assurance access | Do not activate that access |
+| Unrecognized worker type | Do not auto-assign employee groups |
+| Start date in the future | Wait for permitted timestamp |
+| IdP/connector timeout | Safe retry and state remains un-VERIFIED |
+| Group mapping unexpectedly grants admin rights | Block privilege escalation and escalate |
+| User already Leaver when old Joiner event arrives | Ignore stale event per version and current state |
 
-## 7. IdP, SSO và SCIM trong gán nhóm mặc định
+## 7. IdP, SSO, and SCIM in Default Group Assignment
 
-### 7.1. Group ở IdP không phải luôn là group ở ứng dụng
+### 7.1. IdP Groups Are Not Always Application Groups
 
-Ứng dụng có thể nhận quyền từ một trong nhiều cơ chế:
+Applications can derive permissions from one of several mechanisms:
 
-1. **IdP app assignment:** group tại IdP quyết định ai được phép khởi tạo đăng nhập ứng dụng qua SSO.
-2. **Group claim trong SAML/OIDC:** nhóm được đưa vào assertion/token và ứng dụng dùng để ánh xạ role.
-3. **SCIM group provisioning:** connector tạo/cập nhật user, membership trong ứng dụng đích.
-4. **App-local authorization:** ứng dụng duy trì role/permission riêng không tự suy từ group IdP.
+1. **IdP app assignment:** IdP groups decide who is permitted to initiate SSO login into the application.
+2. **Group claims in SAML/OIDC:** groups are placed in assertions/tokens and used by the app to map roles.
+3. **SCIM group provisioning:** connectors create/update users and memberships inside target apps.
+4. **App-local authorization:** the app maintains its own roles/permissions not automatically inferred from IdP groups.
 
-SSO xác thực cho đăng nhập; nó **không tự bảo đảm đã provisioning đúng group hoặc entitlement** ở ứng dụng. Một token đã phát hành trước khi gỡ nhóm có thể giữ claim cũ cho tới khi hết hạn; application session hoặc local login còn có thể tồn tại.
+SSO authenticates login; it **does not automatically guarantee proper group or entitlement provisioning** inside the application. A token issued before group removal may retain old claims until expiry; application sessions or local logins may also persist.
 
-### 7.2. Ví dụ cập nhật thành viên nhóm bằng SCIM
+### 7.2. Example Updating Group Membership via SCIM
 
-Theo SCIM 2.0, resource `Group` có thuộc tính `members`; nếu server đích hỗ trợ, client có thể thêm thành viên bằng PATCH:
+Under SCIM 2.0, the `Group` resource has a `members` attribute; if the target server supports it, a client can add members using PATCH:
 
 ```http
 PATCH /scim/v2/Groups/{targetGroupId}
@@ -370,9 +370,9 @@ Authorization: Bearer <redacted>
 }
 ```
 
-`target-user-8382` phải là **ID của resource User tại SCIM server đích**, không tự dùng email hay `identityId` nội bộ thay thế. `targetGroupId` cũng là ID thật ở đích.
+`target-user-8382` must be the **User resource ID on the target SCIM server**, not an arbitrary email or internal `identityId`. `targetGroupId` is also the real target ID.
 
-Ví dụ yêu cầu thu hồi membership bằng SCIM PATCH:
+Example request removing membership via SCIM PATCH:
 
 ```http
 PATCH /scim/v2/Groups/{targetGroupId}
@@ -392,17 +392,17 @@ Authorization: Bearer <redacted>
 }
 ```
 
-Cú pháp là minh họa theo SCIM 2.0; cần kiểm tra server hỗ trợ filter/PATCH và loại membership của đối tượng. Sau lệnh PATCH, nên đọc lại `GET /Groups/{targetGroupId}` hoặc cơ chế tương đương. Nếu group đã đúng nhưng app role vẫn sai, việc cập nhật quyền **chưa được xác minh hoàn tất**.
+Syntax is illustrative per SCIM 2.0; verify whether the server supports filters/PATCH and the target's member types. After PATCH, read back `GET /Groups/{targetGroupId}` or equivalent. If the group matches yet app roles remain wrong, the permission update is **not verified complete**.
 
-### 7.3. Tính nhất quán giữa SSO, provisioning và quyền đích
+### 7.3. Consistency Across SSO, Provisioning, and Target Permissions
 
-Một số ứng dụng tạo account theo **JIT (Just-in-Time) provisioning** khi đăng nhập lần đầu. Chúng có thể thiếu account trước lúc người dùng bắt đầu, hoặc không tự xóa account khi người đó rời tổ chức. Cần kiểm tra cách ứng dụng nhận thuộc tính, group và việc thu hồi sau Leaver.
+Some apps create accounts via **JIT (Just-in-Time) provisioning** on first login. They may lack an account before the user starts, or fail to auto-remove the account when that person leaves. Inspect how the app ingests attributes, groups, and post-Leaver revocation.
 
-Đối với ứng dụng chứa thông tin nhạy cảm, nên xem xét kiểm tra policy ở request, vòng đời token ngắn hoặc cơ chế vô hiệu hóa phiên thích hợp; đừng chỉ dựa vào thay đổi group claim ở lần đăng nhập tiếp theo.
+For apps holding sensitive data, consider per-request policy checks, short token lifetimes, or proper session invalidation mechanisms; do not rely solely on group claim updates at next login.
 
-## 8. RBAC, ABAC, SoD và quyền kế thừa
+## 8. RBAC, ABAC, SoD, and Inherited Permissions
 
-Group là đầu vào thường dùng cho **RBAC**. Ví dụ `employee-self-service` ánh xạ role `ProfileReader`. Tuy nhiên, việc đọc hồ sơ của một nhân viên khác có thể vẫn bị hạn chế qua **ABAC**, dựa vào danh tính chủ tài nguyên:
+Groups are common inputs to **RBAC**. For example, `employee-self-service` maps to role `ProfileReader`. Yet reading another employee's profile can still be blocked via **ABAC**, based on the resource owner's identity:
 
 ```text
 ALLOW(subject, action, resource) WHEN
@@ -414,61 +414,61 @@ ALLOW(subject, action, resource) WHEN
     AND request.securityContext.isAcceptable
 ```
 
-Đây là policy giả lập. Group cho phép truy cập chức năng; ABAC giúp giới hạn **đúng đối tượng và điều kiện**.
+This is a hypothetical policy. Groups grant functional access; ABAC constrains **exact target objects and conditions**.
 
-### 8.1. Nested group và quyền lan truyền
+### 8.1. Nested Groups and Transitive Permissions
 
-Một group có thể thuộc group khác và kế thừa role theo cấu hình sản phẩm:
+One group can belong to another group and inherit roles depending on product configuration:
 
 ```mermaid
 flowchart LR
-    U["Account Joiner"] --> A["employees-active"]
+    U["Joiner Account"] --> A["employees-active"]
     A --> B["all-staff"]
     B --> C["portal-reader"]
-    B --> D["role cấp nhầm"]
-    D --> E["Tài nguyên nhạy cảm"]
+    B --> D["misassigned role"]
+    D --> E["Sensitive resource"]
 ```
 
-Nếu group cha `all-staff` bị thêm một role nhạy cảm, mọi thành viên gián tiếp có thể nhận quyền ngoài dự kiến. **Đánh giá effective permissions** là bắt buộc, không chỉ xem membership trực tiếp. Một số sản phẩm không hỗ trợ nested groups nên phải xác minh hành vi thực.
+If parent group `all-staff` receives a sensitive role, all indirect members may gain unintended permissions. **Evaluating effective permissions** is mandatory, not just checking direct memberships. Some products do not support nested groups, so actual behavior must be verified.
 
 ### 8.2. Separation of Duties
 
-Một người thuộc phòng Tài chính có thể có quyền tạo yêu cầu thanh toán, nhưng không mặc nhiên có quyền duyệt yêu cầu đó. Các role xung đột cần được ngăn hoặc phê duyệt theo SoD.
+Someone in Finance may have permission to create a payment request, yet not implicitly to approve that request. Conflicting roles must be prevented or approved under SoD.
 
-Do đó, nhóm mặc định tốt nên có quyền cơ sở nhỏ và dễ giải thích. Các quyền như `payment.approve`, `production.admin` hoặc `security.policy.edit` nên đi qua workflow chuyên biệt có approval, least privilege, giới hạn thời gian và có thể cần PAM/JIT access.
+Thus, good default groups should have small, easily explainable baseline permissions. Rights like `payment.approve`, `production.admin`, or `security.policy.edit` should go through specialized workflows with approvals, least privilege, time bounds, and potentially PAM/JIT access.
 
-### 8.3. Tránh nhầm “mọi người” với “nhân viên”
+### 8.3. Avoid Confusing "Everyone" with "Employees"
 
-Các đối tượng guest, contractor, service account, admin account có thể cùng tồn tại trong tenant. Nhóm `everyone` trên sản phẩm này có thể mang ý nghĩa khác `all-employees` trên sản phẩm khác.
+Guests, contractors, service accounts, and admin accounts may coexist in the same tenant. An `everyone` group on one product may mean something different from `all-employees` on another.
 
-Policy cần xét **loại identity, trạng thái, nơi quản lý và mục đích**, không chỉ có account đăng nhập được.
+Policies must evaluate **identity type, state, management authority, and purpose**, not merely having a login-capable account.
 
-## 9. Lỗi tích hợp, retry và idempotency
+## 9. Integration Errors, Retries, and Idempotency
 
-Một Joiner event có thể được gửi lại, connector có thể timeout, hoặc phản hồi API đến sau khi người dùng đã chuyển vai trò. Cần tính toán trạng thái và thứ tự sự kiện để tránh nhân đôi account/cấp lại nhóm.
+A Joiner event may be redelivered, a connector may time out, or an API response may arrive after the user has changed roles. Calculate state and event ordering to prevent duplicating accounts or re-granting groups.
 
-| Trạng thái nội bộ minh họa | Ý nghĩa |
+| Illustrative Internal State | Meaning |
 |---|---|
-| `ELIGIBILITY_PENDING` | Chưa đủ điều kiện hoặc chưa đến ngày hiệu lực |
-| `READY_TO_APPLY` | Đã tính policy và xác minh account |
-| `APPLYING` | Đang gửi cập nhật tới IdP/app |
-| `APPLIED_UNVERIFIED` | API trả thành công nhưng chưa đọc lại |
-| `VERIFIED` | Membership và quyền mục tiêu đã khớp |
-| `RETRYABLE_ERROR` | Lỗi tạm thời có thể thử lại |
-| `REVIEW_REQUIRED` | Mâu thuẫn dữ liệu hoặc policy |
-| `FAILED` | Không hoàn tất sau xử lý theo quy trình |
+| `ELIGIBILITY_PENDING` | Conditions unmet or effective date not yet reached |
+| `READY_TO_APPLY` | Policy evaluated and account verified |
+| `APPLYING` | Sending updates to IdP/apps |
+| `APPLIED_UNVERIFIED` | API returned success but not yet read back |
+| `VERIFIED` | Membership and target permissions match |
+| `RETRYABLE_ERROR` | Transient error eligible for retry |
+| `REVIEW_REQUIRED` | Data or policy conflict |
+| `FAILED` | Unfinished after workflow handling |
 
-Các trạng thái không phải schema chuẩn của SCIM.
+These states are not a standard SCIM schema.
 
-### 9.1. Retry phải idempotent
+### 9.1. Retries Must Be Idempotent
 
-Sử dụng `sourceEventId`, `sourceVersion`, `identityId`, `targetAccountId` và `groupId` để:
+Use `sourceEventId`, `sourceVersion`, `identityId`, `targetAccountId`, and `groupId` to:
 
-- Không tạo account trùng khi nhận lại cùng Joiner event.
-- Không thêm membership nhiều lần hoặc coi lỗi “đã là thành viên” như một thay đổi cần lặp vô hạn.
-- Không sử dụng dữ liệu HR cũ để ghi đè thuộc tính mới.
-- Phân biệt yêu cầu đã gửi với kết quả đã đọc lại.
-- Không cấp lại quyền từ Joiner event cũ sau khi có sự kiện Leaver.
+- Avoid creating duplicate accounts when receiving the same Joiner event again.
+- Avoid adding memberships repeatedly or treating "already a member" errors as endless change retries.
+- Avoid using stale HR data to overwrite newer attributes.
+- Distinguish submitted requests from readback results.
+- Avoid re-granting permissions from a stale Joiner event after a Leaver event.
 
 ```text
 onJoinerEvent(event):
@@ -494,121 +494,121 @@ onJoinerEvent(event):
     auditFinalOutcome()
 ```
 
-Đây là pseudocode, không phải implementation hoàn chỉnh. Ứng dụng thực cần transaction/optimistic locking, kiểm soát callback, retry backoff và phân quyền API. **Không đánh dấu thành công chỉ vì gửi request**.
+This is pseudocode, not a complete implementation. Real apps need transactions/optimistic locking, callback controls, retry backoff, and API authorization. **Never mark success merely for sending a request.**
 
-### 9.2. Phân biệt applied và verified
+### 9.2. Distinguish Applied from Verified
 
 ```text
 REQUESTED → APPLIED → VERIFIED
               ↘ FAILED / RETRY / REVIEW
 ```
 
-`APPLIED` có thể là API đích đã trả thành công. `VERIFIED` đòi hỏi đọc lại membership và các role/entitlement liên quan từ hệ thống thực thi. Có hệ thống đồng bộ bất đồng bộ nên cần đối soát sau một khoảng thời gian thích hợp, nhưng các quyền nhạy cảm bị cấp sai cần escalation ngay.
+`APPLIED` may indicate the target API returned success. `VERIFIED` requires reading back membership and related roles/entitlements from the enforcing system. Some systems sync asynchronously and need reconciliation after an appropriate interval, though misgranted sensitive permissions require immediate escalation.
 
-## 10. Ví dụ xuyên suốt: onboarding nhân viên mới
+## 10. End-to-End Example: Onboarding a New Employee
 
-**Bối cảnh:** Lan gia nhập bộ phận Vận hành ngày 01/12. HRIS đã xác minh hồ sơ, identity proofing của Lan đạt yêu cầu; hệ thống cần cung cấp cổng nhân sự, nội dung đào tạo và công cụ trao đổi nội bộ. Lan **không cần quyền quản trị hạ tầng**.
+**Context:** Lan joins Operations on 01/12. HRIS verified the record and Lan's identity proofing passed; systems must supply the HR portal, training content, and internal messaging tools. Lan **does not need infrastructure administration rights**.
 
-| Bước | Xử lý | Bằng chứng hoàn tất |
+| Step | Action | Completion Evidence |
 |---|---|---|
-| 1. Nhận sự kiện | HR thông báo Joiner, personId, ngày hiệu lực | Event nguồn hợp lệ |
-| 2. Liên kết identity | Correlate identity với personId, kiểm tra trùng | ID và mapping được xác minh |
-| 3. Tạo account | Provision account ở IdP, cấu hình xác thực | Đọc được account đúng chủ thể |
-| 4. Kiểm tra eligibility | Proofing, loại lao động, trạng thái, thời gian | Quyết định hợp lệ theo policy |
-| 5. Tính group | `employees-active`, `employee-self-service`, `security-training` | Desired groups và policy version |
-| 6. Thực thi | Gán group ở IdP, đồng bộ app nếu cần | Trạng thái connector |
-| 7. Đối soát | Đọc lại group, role và truy cập thực | Không thiếu hoặc thừa quyền |
-| 8. Audit | Ghi nguồn, request, policy, kết quả, owner | Có dấu vết truy vết |
+| 1. Receive event | HR notifies Joiner, personId, effective date | Valid source event |
+| 2. Link identity | Correlate identity with personId, check duplicates | ID and mapping verified |
+| 3. Create account | Provision IdP account, configure auth | Account readable for right subject |
+| 4. Check eligibility | Proofing, worker type, status, timeframe | Valid policy decision |
+| 5. Compute groups | `employees-active`, `employee-self-service`, `security-training` | Desired groups and policy version |
+| 6. Execute | Assign groups in IdP, sync apps if needed | Connector status |
+| 7. Reconcile | Read back groups, roles, and actual access | No missing or excess permissions |
+| 8. Audit | Record source, request, policy, outcome, owner | Traceable audit trail |
 
-Nếu Lan thuộc Vận hành, quyền `prod-dashboard-editor` có thể cần role/job function, owner approval, SoD và mức xác thực riêng. **Department không phải là căn cứ đủ để gán đặc quyền tự động.**
+Even though Lan belongs to Operations, `prod-dashboard-editor` may require role/job function, owner approval, SoD, and separate authentication levels. **Department alone is insufficient grounds for auto-granting privileges.**
 
-### 10.1. Trường hợp ngày bắt đầu thay đổi
+### 10.1. When the Start Date Changes
 
-Nếu HR đổi ngày hiệu lực từ 01/12 sang 05/12, IAM cần:
+If HR moves the effective date from 01/12 to 05/12, IAM must:
 
-1. Kiểm tra version sự kiện mới nhất.
-2. Điều chỉnh lịch cấp quyền và thông báo cho đầu mối vận hành.
-3. Nếu quyền đã được kích hoạt sớm, đánh giá thu hồi/tạm khóa phù hợp.
-4. Kiểm tra các account ứng dụng đã được tạo và khả năng login độc lập.
-5. Ghi nhận sai lệch và xác minh trạng thái mục tiêu mới.
+1. Check the latest event version.
+2. Adjust the access schedule and notify the operational contact.
+3. If permissions were already activated early, evaluate appropriate revocation/suspension.
+4. Check created app accounts and independent login paths.
+5. Record the discrepancy and verify the new target state.
 
-Điều này cho thấy gán nhóm mặc định là **quản lý trạng thái có hiệu lực**, không phải một lệnh thêm group duy nhất lúc tạo account.
+This shows default group assignment is **managing effective state**, not a single add-group call upon account creation.
 
-## 11. Mover và Leaver tác động đến nhóm mặc định ra sao?
+## 11. How Do Mover and Leaver Impact Default Groups?
 
-Dù bài tập trung vào Joiner, chính sách mặc định chỉ đầy đủ khi xác định cả **điều kiện mất quyền**.
+Although this lesson focuses on Joiner, default policies are complete only when **loss-of-access conditions** are also defined.
 
-### 11.1. Mover: giữ nhóm cơ sở đủ điều kiện, thu hồi nhóm không phù hợp
+### 11.1. Mover: Keep Eligible Baseline Groups, Revoke Unfit Groups
 
-Ví dụ một nhân viên chuyển từ Sales sang Finance. Identity ID không đổi; người đó vẫn là employee active, nên có thể giữ `employees-active`. Nhưng `sales-crm-user` có thể phải thu hồi và `finance-expense-reader` cần xác nhận nhiệm vụ/phê duyệt mới.
+For example, an employee moves from Sales to Finance. Identity ID stays unchanged; that person remains an active employee, so `employees-active` may stay. However, `sales-crm-user` may need revocation while `finance-expense-reader` requires verifying new duties/approvals.
 
 ```text
-Trước Mover:
+Before Mover:
   employees-active
   employee-self-service
   sales-crm-user
 
-Sau Mover (theo policy minh họa):
+After Mover (per illustrative policy):
   employees-active
   employee-self-service
   finance-expense-reader
 
-Phải xem xét thu hồi:
+Must evaluate revoking:
   sales-crm-user
 ```
 
-Chỉ thêm group mới mà không thu hồi group cũ tạo **privilege accumulation**. IAM cần xác định ai sở hữu từng loại membership, xử lý ngoại lệ đã được duyệt và đối soát quyền ở ứng dụng.
+Only adding new groups without removing old ones causes **privilege accumulation**. IAM must clarify who owns each membership type, handle approved exceptions, and reconcile in-app permissions.
 
-Nếu thay đổi loại quan hệ làm việc từ contractor sang employee, các group birthright theo loại nhân sự cũng phải thay đổi tương ứng. Không giữ nhóm contractor vô thời hạn chỉ vì account vẫn còn tồn tại.
+When relationship type changes from contractor to employee, birthright groups by worker type must update accordingly. Never leave contractor groups indefinitely simply because the account still exists.
 
-### 11.2. Leaver: gỡ nhóm chưa đủ để chặn mọi truy cập
+### 11.2. Leaver: Removing Groups Is Not Enough to Block All Access
 
-Khi nguồn nhân sự có thẩm quyền xác nhận Leaver, cần thực hiện theo chính sách:
+When authoritative HR confirms Leaver, execute per policy:
 
-- Chặn login tại IdP và xử lý các tài khoản local ở ứng dụng.
-- Thu hồi nhóm mặc định, nhóm nghiệp vụ, role và entitlement không còn hợp lệ.
-- Thu hồi hoặc giảm hiệu lực token/session/API key/credential khi nền tảng cho phép.
-- Kiểm tra quyền được gán trực tiếp và quyền kế thừa qua group khác.
-- Xử lý chuyển giao tài nguyên, mailbox, owner và retention theo chính sách.
-- Đọc lại quyền thực tế tại đích và đánh dấu các trường hợp tồn dư.
+- Block login at the IdP and handle local accounts in applications.
+- Revoke default groups, business groups, roles, and no-longer-valid entitlements.
+- Revoke or curtail tokens/sessions/API keys/credentials where supported by platforms.
+- Inspect directly assigned permissions and permissions inherited through other groups.
+- Handle resource, mailbox, owner handover, and retention per policy.
+- Read back actual permissions at targets and flag residual cases.
 
-**Không thể xem “đã xóa khỏi nhóm mặc định” là Leaver hoàn tất** khi còn account local, token đã phát hành hoặc quyền ở hệ thống không đồng bộ qua IdP.
+**Never treat "removed from default groups" as Leaver complete** when local accounts, issued tokens, or permissions in systems not synced through the IdP remain.
 
-### 11.3. Rehire: không khôi phục tất cả nhóm cũ
+### 11.3. Rehire: Do Not Restore All Old Groups
 
-Với người quay lại tổ chức, IAM cần kiểm tra identity mapping, dữ liệu HR hiện tại, hiệu lực hợp đồng và yêu cầu proofing trước khi cấp quyền. Tránh tự nối lại mọi group từng có chỉ từ email hay username giống nhau. Quyền phải được tính lại theo **trạng thái và nhiệm vụ mới**, không sao chép nguyên snapshot của lần làm việc trước.
+For returning workers, IAM must verify identity mapping, current HR data, contract validity, and proofing requirements before granting access. Avoid re-attaching every prior group based merely on matching email or username. Permissions must be recomputed from **current status and new duties**, not copied verbatim from the prior engagement snapshot.
 
-## 12. Ngoại lệ với nhà thầu, account đặc quyền và service account
+## 12. Exceptions for Contractors, Privileged Accounts, and Service Accounts
 
-### 12.1. Nhà thầu và guest
+### 12.1. Contractors and Guests
 
-Nhà thầu có thể có sponsor và ngày hết hạn hợp đồng, không thuộc policy birthright của employee. Nhóm `contractors-active` cần giới hạn tài nguyên, thời hạn, khả năng chia sẻ ngoài và quy trình thu hồi.
+Contractors may have sponsors and contract expiration dates, falling outside employee birthright policies. A `contractors-active` group needs resource limits, duration, external sharing limits, and revocation workflows.
 
-Guest có thể do người khác mời nhưng không có HR personId. Không cấp nhóm nhân viên chỉ vì địa chỉ email thuộc domain tổ chức hoặc được cấp account trong tenant.
+Guests may be invited by others without having an HR personId. Do not grant employee groups merely because an email matches the org domain or an account was created in the tenant.
 
-### 12.2. Service account và workload identity
+### 12.2. Service Accounts and Workload Identities
 
-Một bot, job CI/CD hay microservice được tạo trong cùng directory vẫn là **non-human identity**. Không áp dụng group nhân viên cho service account theo mặc định. Workload cần owner đội nhóm, mục đích, trust, credential ngắn hạn hoặc federation, RBAC/ABAC riêng và lịch rà soát.
+A bot, CI/CD job, or microservice created in the same directory remains a **non-human identity**. Do not apply employee groups to service accounts by default. Workloads need a team owner, purpose, trust, short-lived credentials or federation, dedicated RBAC/ABAC, and review schedules.
 
-Người viết job nghỉ việc không tự đồng nghĩa job phải bị tắt ngay; tổ chức cần chuyển giao owner và rà soát quyền của principal đó, không gắn quyền chạy production vào tài khoản cá nhân.
+A job author resigning does not automatically mean the job should shut down immediately; the organization must transfer ownership and review that principal's permissions, never binding production runtime permissions to personal accounts.
 
-### 12.3. Tài khoản đặc quyền
+### 12.3. Privileged Accounts
 
-Một admin có thể có account thường và account đặc quyền riêng. Không nên tự động gán toàn bộ birthright group tương tác thông thường sang account đặc quyền nếu không phục vụ nhiệm vụ. Quyền cao nên qua cơ chế PAM/JIT, approval, MFA mạnh và audit phù hợp.
+An admin may have a regular account and a separate privileged account. Do not auto-assign all standard interactive birthright groups to the privileged account unless required by duty. Elevated privileges should pass through PAM/JIT, approvals, strong MFA, and appropriate audits.
 
-### 12.4. Membership do hệ thống khác sở hữu
+### 12.4. Memberships Owned by Other Systems
 
-Một group được thêm thủ công có thể có quyết định hợp lệ, nhưng cũng có thể là quyền ngoài luồng. Workflow birthright cần:
+A manually added group may reflect a valid decision, or it may be out-of-band access. The birthright workflow must:
 
-- Chỉ thay đổi group trong phạm vi sở hữu được cấp.
-- Ghi nguồn và chủ sở hữu của membership.
-- Đưa nhóm ngoài policy vào access review.
-- Không xóa mù toàn bộ membership mà workflow khác đang quản lý.
-- Không cho nhóm thủ công trái policy tồn tại vô thời hạn mà không có review/expiry.
+- Modify only groups within its granted ownership scope.
+- Record the source and owner of the membership.
+- Route out-of-policy groups into access reviews.
+- Never blindly wipe all memberships managed by other workflows.
+- Never allow out-of-policy manual groups to persist indefinitely without review/expiry.
 
-## 13. Kiểm toán và đối soát
+## 13. Auditing and Reconciliation
 
-Một bản ghi audit minh họa:
+An illustrative audit record:
 
 ```json
 {
@@ -627,84 +627,84 @@ Một bản ghi audit minh họa:
 }
 ```
 
-Trong môi trường thực, cần thêm timestamps, owner, actor, identity/account mapping và lỗi. Không đưa mật khẩu, secret hoặc access token vào log.
+In production, add timestamps, owner, actor, identity/account mappings, and errors. Never put passwords, secrets, or access tokens in logs.
 
-### 13.1. Các trường hợp cần đối soát
+### 13.1. Cases to Reconcile
 
-| Phát hiện | Rủi ro | Hướng xử lý |
+| Finding | Risk | Remediation |
 |---|---|---|
-| Employee đủ điều kiện nhưng thiếu group birthright | Onboarding chậm | Kiểm tra connector, policy và thêm theo idempotent workflow |
-| Contractor nằm trong `employees-active` | Cấp vượt phạm vi | Thu hồi group sai và kiểm tra quyền đã kế thừa |
-| Account có group IdP đúng nhưng app không có role | Đồng bộ SCIM/role mapping lỗi | Kiểm tra trạng thái ứng dụng và retry |
-| Mover giữ group Sales quá hạn | Quyền tồn dư | Tính lại desired access, thu hồi quyền |
-| Leaver vẫn có group active | Deprovision thất bại | Chặn truy cập và khắc phục khẩn theo chính sách |
-| Group mặc định được gán quyền nhạy cảm mới | Tác động hàng loạt | Dừng/can thiệp thay đổi mapping, rà soát effective permissions |
-| Account đã gỡ group nhưng token còn dùng được | Quyền tồn dư theo session | Kiểm tra invalidation, TTL và policy runtime |
-| Joiner event cũ tạo lại membership | Race condition/replay | Kiểm tra version và lifecycle mới nhất |
+| Eligible employee missing birthright group | Delayed onboarding | Check connector, policy, and add via idempotent workflow |
+| Contractor inside `employees-active` | Over-scoped grants | Revoke wrong group and check inherited permissions |
+| Account has right IdP group but app lacks role | Broken SCIM/role mapping sync | Check app state and retry |
+| Mover retains Sales group past deadline | Residual access | Recompute desired access, revoke permissions |
+| Leaver still has active groups | Failed deprovisioning | Block access and remediate urgently per policy |
+| Default group assigned a new sensitive permission | Mass impact | Halt/intervene on mapping change, review effective permissions |
+| Group removed yet token still works | Session-based residual access | Check invalidation, TTL, and runtime policy |
+| Stale Joiner event recreates membership | Race condition/replay | Check version and latest lifecycle state |
 
-### 13.2. Chỉ số vận hành
+### 13.2. Operational Metrics
 
-Các chỉ số gợi ý:
+Suggested metrics:
 
-- **Joiner baseline provisioning latency:** từ mốc đủ điều kiện đến khi quyền cơ sở được xác minh sẵn sàng.
-- **Default membership accuracy:** tỷ lệ membership thực tế phù hợp điều kiện chính sách.
-- **Missing birthright membership:** số account đủ điều kiện nhưng chưa được cấp nhóm.
-- **Unauthorized membership:** số account nằm trong nhóm nhưng không đủ điều kiện.
-- **Inherited privilege anomalies:** số trường hợp group cơ sở dẫn tới entitlement vượt dự kiến.
-- **Reconciliation exception age:** thời gian sai lệch chưa được xử lý.
-- **Mover/Leaver revocation latency:** thời gian từ khi mất điều kiện đến khi quyền được xác minh thu hồi.
-- **Group ownership coverage:** tỷ lệ group có owner, policy và chu kỳ review.
+- **Joiner baseline provisioning latency:** from eligibility milestone to verified baseline access readiness.
+- **Default membership accuracy:** percentage of actual memberships matching policy conditions.
+- **Missing birthright membership:** count of eligible accounts not yet added to groups.
+- **Unauthorized membership:** count of accounts inside groups while ineligible.
+- **Inherited privilege anomalies:** count of cases where baseline groups yield unexpected entitlements.
+- **Reconciliation exception age:** how long discrepancies remain unresolved.
+- **Mover/Leaver revocation latency:** time from losing eligibility to verified permission revocation.
+- **Group ownership coverage:** percentage of groups with an owner, policy, and review cadence.
 
-Khi báo cáo, cần làm rõ mẫu số, phạm vi ứng dụng, cửa sổ đồng bộ và ý nghĩa **VERIFIED**. Chỉ số cấp group thành công ở IdP không phản ánh toàn bộ quyền ứng dụng nếu chưa đối soát.
+When reporting, clarify the denominator, application scope, sync window, and meaning of **VERIFIED**. IdP group assignment success alone does not reflect full app permissions without reconciliation.
 
-## 14. Tình huống thực hành: gán nhóm mặc định quá rộng
+## 14. Practical Scenario: Overly Broad Default Group Assignment
 
-**Bối cảnh:** Một tổ chức có rule “mọi account mới được tạo sẽ được đưa vào nhóm `all-users`”. Ban đầu nhóm chỉ đọc tài liệu onboarding. Sau đó một ứng dụng tài chính gán thêm quyền đọc báo cáo nội bộ cho group này. Tuần sau có ba account mới: nhân viên Lan, nhà thầu An và service account `backup-job`. Cả ba tự động vào `all-users`.
+**Context:** An organization has a rule: "every newly created account is placed into `all-users`." Initially the group only read onboarding docs. Later, a finance app granted this group read access to internal reports. Next week three new accounts arrive: employee Lan, contractor An, and service account `backup-job`. All three automatically join `all-users`.
 
-**Câu hỏi phân tích:**
+**Analysis questions:**
 
-1. Vì sao điều kiện “account mới” không đủ để gán cùng một nhóm?
-2. Những đối tượng nào không mặc nhiên cần đọc báo cáo tài chính?
-3. Cần thay đổi group và rule nào?
-4. Nếu đã gỡ `backup-job` khỏi `all-users`, đã đủ chứng minh nó hết mọi quyền tài chính chưa?
-5. Cần kiểm soát gì trước khi thêm quyền mới cho group mặc định?
+1. Why is "new account" insufficient grounds for assigning the same group?
+2. Which subjects do not automatically need to read financial reports?
+3. Which groups and rules need changing?
+4. After removing `backup-job` from `all-users`, is that enough to prove it lost all financial permissions?
+5. What controls are needed before adding a new permission to a default group?
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- Account mới không cho biết loại identity, mốc hiệu lực, owner, proofing và nhu cầu quyền.
-- Nhà thầu và service account cần chính sách riêng; nhân viên cũng không tự động cần quyền tài chính.
-- Tách nhóm onboarding chung khỏi nhóm nghiệp vụ nhạy cảm; áp dụng điều kiện `workerType`, lifecycle state, sponsor/expiry và approval.
-- Gỡ nhóm chỉ là một bước. Phải đọc lại app role, nested group, direct entitlement và token/session/credential còn hiệu lực.
-- Bổ sung owner cho group, approval khi sửa mapping, kiểm thử policy, access review định kỳ, audit và cảnh báo nhóm mặc định được gán quyền cao.
+- "New account" does not indicate identity type, effective milestone, owner, proofing, or access need.
+- Contractors and service accounts need separate policies; employees also do not automatically need financial report access.
+- Separate general onboarding groups from sensitive business groups; enforce conditions on `workerType`, lifecycle state, sponsor/expiry, and approval.
+- Removing the group is only one step. Must read back app roles, nested groups, direct entitlements, and active tokens/sessions/credentials.
+- Add group owners, approval on mapping changes, policy testing, periodic access reviews, audits, and alerts when default groups receive elevated permissions.
 
-### 14.1. Câu hỏi tự kiểm tra
+### 14.1. Self-Check Questions
 
-Đánh giá đúng/sai và giải thích:
+Evaluate true/false and explain:
 
-1. “Nhóm mặc định luôn phải chứa mọi account trong một tenant.”
-2. “Birthright access vẫn phải bị thu hồi khi không còn đáp ứng điều kiện.”
-3. “IdP đã tạo account nghĩa là identity proofing đã hoàn tất.”
-4. “Có thể gán group dựa trên account đã liên kết đáng tin cậy với identity.”
-5. “SSO thành công bảo đảm mọi membership ở ứng dụng qua SCIM đã đúng.”
-6. “Nested group có thể làm một nhóm cơ sở phát sinh quyền vượt mong muốn.”
-7. “Mover chỉ cần thêm nhóm mới, không cần bỏ nhóm cũ.”
-8. “Leaver cần xem cả account local, token và quyền trực tiếp.”
-9. “Event Joiner cũ gửi lại sau Leaver cần bị kiểm tra version và lifecycle.”
-10. “SCIM Group members có thể tự dùng email thay cho ID user resource mà không cần kiểm tra server.”
-11. “Service account nên được tự động gán nhóm mặc định của nhân viên.”
-12. “Kết quả API thêm group vẫn cần readback để kiểm tra trạng thái thực tế.”
+1. "A default group must always contain every account in a tenant."
+2. "Birthright access must still be revoked when conditions are no longer met."
+3. "IdP creating an account means identity proofing is complete."
+4. "Groups may be assigned based on an account reliably linked to an identity."
+5. "SSO success guarantees all app memberships via SCIM are accurate."
+6. "Nested groups can cause a baseline group to yield unintended permissions."
+7. "Mover only needs to add new groups, not remove old ones."
+8. "Leaver must inspect local accounts, tokens, and direct permissions too."
+9. "A stale Joiner event redelivered after Leaver must be checked against version and lifecycle."
+10. "SCIM Group members can safely use email instead of user resource IDs without checking the server."
+11. "Service accounts should automatically receive employee default groups."
+12. "API add-group results still require readback to verify actual state."
 
-**Đáp án:** 1 Sai; 2 Đúng; 3 Sai; 4 Đúng; 5 Sai; 6 Đúng; 7 Sai; 8 Đúng; 9 Đúng; 10 Sai; 11 Sai; 12 Đúng.
+**Answers:** 1 False; 2 True; 3 False; 4 True; 5 False; 6 True; 7 False; 8 True; 9 True; 10 False; 11 False; 12 True.
 
-## 15. Các nguyên tắc cần ghi nhớ
+## 15. Principles to Remember
 
-1. **Gán nhóm mặc định là quyết định theo policy và điều kiện thực tế**, không phải thao tác áp dụng cho mọi account mới.
-2. **Identity, account và group là các lớp khác nhau**; chỉ cấp membership sau khi đã xác định account đúng chủ thể và đủ mức kiểm chứng.
-3. **Birthright phải nhỏ, rõ owner và có điều kiện thu hồi**. Quyền nghiệp vụ đặc biệt cần RBAC/ABAC, approval, SoD và kiểm soát khác theo mức rủi ro.
-4. **Xem effective permissions**, bao gồm nested group, app role mapping và quyền trực tiếp.
-5. **IdP group, SSO và SCIM provisioning không đồng nghĩa**; phải biết ứng dụng thực tế nhận và thực thi quyền bằng cách nào.
-6. **Thiết kế Mover và Leaver cùng Joiner** để hạn chế tích lũy quyền, account mồ côi và residual access.
-7. **Retry idempotent, kiểm tra thứ tự sự kiện, readback và audit** là điều kiện để tự động hóa đáng tin cậy.
-8. **Nhân viên, nhà thầu, guest và workload identity cần policy riêng**, không tự chia sẻ nhóm mặc định không có kiểm soát.
+1. **Default group assignment is a policy- and condition-driven decision**, not an operation applied to every new account.
+2. **Identity, account, and group are distinct layers**; grant membership only after confirming the account belongs to the right subject with sufficient verification.
+3. **Birthright must stay small, clearly owned, and revocable**. Special business access needs RBAC/ABAC, approvals, SoD, and risk-appropriate controls.
+4. **Examine effective permissions**, including nested groups, app role mappings, and direct grants.
+5. **IdP groups, SSO, and SCIM provisioning are not identical**; know how each application actually receives and enforces permissions.
+6. **Design Mover and Leaver alongside Joiner** to curb privilege accumulation, orphan accounts, and residual access.
+7. **Idempotent retries, event order checks, readback, and auditing** are prerequisites for reliable automation.
+8. **Employees, contractors, guests, and workload identities need separate policies**, never sharing default groups unconditionally.
 
-Gán nhóm mặc định đúng cách giúp người mới làm việc đúng thời điểm, với tập quyền tối thiểu và có thể kiểm toán. Việc liên kết HR, identity proofing, IdP, SSO, SCIM và RBAC/ABAC khiến nhóm mặc định trở thành một phần an toàn của vòng đời Joiner–Mover–Leaver thay vì nguồn tạo quyền truy cập tồn dư.
+Proper default group assignment enables newcomers to work on time with least privilege and auditability. Connecting HR, identity proofing, IdP, SSO, SCIM, and RBAC/ABAC makes default groups a safe part of the Joiner–Mover–Leaver lifecycle rather than a source of residual access.

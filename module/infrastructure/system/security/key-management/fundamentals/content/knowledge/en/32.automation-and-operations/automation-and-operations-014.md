@@ -1,219 +1,219 @@
 # Operator approval
 
-Operator approval là bước phê duyệt có kiểm soát trước khi một operator hoặc automation thực hiện thao tác nhạy cảm trong hệ thống quản lý khóa. Approval xác nhận rằng một yêu cầu cụ thể đã được người có thẩm quyền xem xét trong đúng bối cảnh, đúng phạm vi tài nguyên và đúng thời hạn. Đây là một quyết định authorization có bằng chứng, không chỉ là một lời xác nhận trong chat hoặc một thao tác bấm nút.
+Operator approval is a controlled authorization step executed before an operator or automation performs a sensitive operation in a key management system. Approval confirms that a specific request has been reviewed by authorized personnel within the right context, resource scope, and time limit. It is an evidenced authorization decision, not merely a chat confirmation or clicking a button.
 
-Trong key management, nhiều thao tác có thể ảnh hưởng trực tiếp tới tính bí mật, tính toàn vẹn và khả năng khôi phục dữ liệu: import hoặc export key material, thay key policy, cấp grant, disable key, schedule deletion, restore key backup, thay KEK, rewrap hàng loạt DEK hoặc kích hoạt break-glass. Một lỗi phê duyệt có thể mở rộng quyền truy cập hoặc làm mất dữ liệu không thể phục hồi.
+In key management, many operations directly impact data confidentiality, integrity, and recoverability: importing or exporting key material, changing key policies, issuing grants, disabling keys, scheduling deletion, restoring key backups, replacing a KEK, bulk rewrapping DEKs, or activating break-glass access. An approval flaw can widen access privileges or cause irrecoverable data loss.
 
-Bài học trình bày cách thiết kế operator approval cho vận hành tự động và thủ công: phân loại rủi ro, maker-checker, quorum, ràng buộc approval với request bất biến, xác minh danh tính, policy gate, thực thi bằng service identity giới hạn quyền, chống replay, xử lý emergency, audit và kiểm thử.
+This lesson explains how to design operator approvals for automated and manual operations: risk tiering, maker-checker, quorum, binding approvals to immutable requests, identity verification, policy gates, execution via scoped service identities, anti-replay, emergency handling, auditing, and testing.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Sau bài học, người đọc cần có khả năng:
+After this lesson, readers should be able to:
 
-- Giải thích operator approval và phân biệt approval với authentication, authorization, audit và change ticket.
-- Xác định thao tác key management nào cần phê duyệt và mức phê duyệt tương ứng.
-- Thiết kế maker-checker, separation of duties và quorum theo blast radius.
-- Ràng buộc approval với đúng request, key ID/version, operation, parameters và policy revision.
-- Xác minh approver identity, role, MFA, quyền hạn và tính độc lập.
-- Thiết kế approval expiry, nonce, anti-replay và revocation.
-- Xử lý thay đổi context hoặc dependency giữa lúc phê duyệt và lúc execute.
-- Tách người phê duyệt khỏi service identity thực hiện operation tại KMS/HSM.
-- Tự động hóa low-risk operation bằng policy trong khi giữ human approval cho thao tác quan trọng.
-- Xây dựng break-glass flow có giới hạn, giám sát và hậu kiểm.
-- Ghi audit evidence không chứa key material hoặc secret.
-- Kiểm thử allow/deny, quorum, stale approval, duplicate execution và provider failure.
+- Explain operator approval and distinguish it from authentication, authorization, auditing, and change tickets.
+- Identify which key management operations require approval and their corresponding approval tiers.
+- Design maker-checker, separation of duties, and quorums based on blast radius.
+- Bind approvals to exact requests, key IDs/versions, operations, parameters, and policy revisions.
+- Verify approver identities, roles, MFA, privileges, and independence.
+- Design approval expiry, nonces, anti-replay, and revocation.
+- Handle context or dependency changes occurring between approval and execution.
+- Separate approvers from the service identity executing operations at the KMS/HSM.
+- Automate low-risk operations by policy while retaining human approval for critical actions.
+- Build bounded, monitored, and post-reviewed break-glass flows.
+- Record audit evidence without logging key material or secrets.
+- Test allow/deny, quorum, stale approvals, duplicate executions, and provider failures.
 
-Phạm vi là quy trình vận hành key management trong tổ chức. Tên API, quyền IAM, cơ chế HSM ceremony và tính năng approval phụ thuộc provider. Các mô hình và code trong bài là ví dụ kiến trúc, cần ánh xạ sang nền tảng đang triển khai.
+The scope covers organizational key management operational workflows. Exact API names, IAM permissions, HSM ceremony mechanisms, and native approval features depend on the provider. Models and code in this lesson serve as architectural examples to map onto your deployed platform.
 
-## 2. Operator approval là gì?
+## 2. What is operator approval?
 
-Operator approval là quyết định được ghi nhận bởi một hoặc nhiều người có thẩm quyền, cho phép một operation cụ thể được thực hiện khi các điều kiện policy đã thỏa mãn.
+Operator approval is a documented decision by one or more authorized individuals permitting a specific operation to execute once policy conditions are satisfied.
 
-Một approval hợp lệ phải trả lời:
+A valid approval must answer:
 
-- Ai đã phê duyệt?
-- Họ có identity đã xác thực và quyền phê duyệt đúng loại operation không?
-- Họ đã phê duyệt chính xác request nào?
-- Resource/key ID/version nào bị tác động?
-- Operation và parameters nào được phép?
-- Approval được tạo lúc nào và hết hạn lúc nào?
-- Policy version và dependency snapshot nào được xem xét?
-- Có cần nhiều approver độc lập không?
-- Approval còn hiệu lực ở thời điểm execute không?
-- Kết quả thực thi được đối chiếu với request đã duyệt ra sao?
+- Who approved?
+- Do they hold an authenticated identity and permission to approve that operation type?
+- Which exact request did they approve?
+- Which resource/key ID/version is affected?
+- Which operation and parameters are permitted?
+- When was the approval created and when does it expire?
+- Which policy version and dependency snapshot were reviewed?
+- Are multiple independent approvers required?
+- Is the approval still valid at execution time?
+- How is execution outcome reconciled with the approved request?
 
-Approval có thể là một bước trong workflow tự động. Operator xem nội dung request, đánh giá rủi ro, xác thực lại, rồi ký hoặc xác nhận một quyết định có thể kiểm chứng. Orchestrator chỉ chuyển sang trạng thái execute sau khi kiểm tra đủ điều kiện.
+Approval can be a stage inside an automated workflow. An operator reviews request details, assesses risk, re-authenticates, and signs or confirms a verifiable decision. The orchestrator transitions to execution only after verifying all preconditions.
 
-## 3. Phân biệt authentication, authorization và approval
+## 3. Distinguishing authentication, authorization, and approval
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Authentication | Bạn là ai? | Operator đăng nhập bằng identity doanh nghiệp và MFA |
-| Authorization | Identity này được phép làm gì? | Role KeyCustodian có quyền approve rotation request |
-| Approval | Request cụ thể này đã được người có thẩm quyền chấp thuận chưa? | Approver xác nhận rotate KEK version 4 |
-| Policy evaluation | Context và điều kiện có cho phép operation không? | Không có legal hold, dependency snapshot còn mới |
-| Audit | Điều gì đã xảy ra và ai chịu trách nhiệm? | Ghi request, approver, decision và execution result |
-| Change ticket | Công việc được quản lý theo quy trình nào? | Change CHG-1042 liên kết tới approval request |
+| Authentication | Who are you? | Operator signs in with corporate identity and MFA |
+| Authorization | What can this identity do? | Role `KeyCustodian` may approve rotation requests |
+| Approval | Has this specific request been accepted by authorized personnel? | Approver confirms rotating KEK version 4 |
+| Policy evaluation | Do context and conditions permit the operation? | No legal hold; dependency snapshot is fresh |
+| Audit | What happened and who is accountable? | Logs request, approver, decision, and execution result |
+| Change ticket | Which workflow tracks this work? | Change `CHG-1042` linked to the approval request |
 
-Đăng nhập thành công không có nghĩa operator được quyền approve. Có role approve cũng không có nghĩa mọi request đều được chấp thuận. Approval hợp lệ phải được kiểm tra cùng resource, action, context và policy.
+Successfully signing in does not mean an operator can approve. Holding an approver role does not mean every request should be granted. Valid approvals must be checked alongside resource, action, context, and policy.
 
-Một ticket có trạng thái Approved cũng chưa đủ nếu không xác thực được ai phê duyệt, họ đã xem request nào và request có bị thay đổi sau đó không.
+A ticket marked Approved is insufficient if you cannot verify who approved it, what exact request they viewed, and whether the request changed afterward.
 
-## 4. Vì sao cần operator approval trong key management?
+## 4. Why is operator approval needed in key management?
 
-Một số operation có tác động lớn hoặc khó đảo ngược:
+Certain operations carry massive impact or are hard to reverse:
 
-- Export private key hoặc symmetric key material.
-- Import key material từ bên ngoài.
-- Thay key policy, IAM binding hoặc HSM partition permission.
-- Cấp grant mới cho principal.
-- Disable hoặc schedule deletion key production.
-- Restore key backup hoặc recovery package.
-- Thay KEK dùng chung nhiều tenant.
-- Rewrap số lượng lớn DEK hoặc re-encrypt dữ liệu.
-- Kích hoạt break-glass access.
-- Thay cấu hình audit hoặc evidence retention.
-- Thực hiện CA/signing key ceremony.
+- Exporting private keys or symmetric key material.
+- Importing external key material.
+- Modifying key policies, IAM bindings, or HSM partition permissions.
+- Issuing new grants to principals.
+- Disabling or scheduling deletion of production keys.
+- Restoring key backups or recovery packages.
+- Replacing a KEK shared across multiple tenants.
+- Bulk rewrapping DEKs or re-encrypting data.
+- Activating break-glass access.
+- Modifying audit configuration or evidence retention.
+- Executing CA/signing key ceremonies.
 
-Approval tạo một điểm kiểm soát độc lập để xem xét mục đích, phạm vi, blast radius và khả năng phục hồi. Nó cũng tạo bằng chứng trách nhiệm giải trình khi cần điều tra.
+Approval establishes an independent checkpoint to inspect purpose, scope, blast radius, and recoverability. It also provides accountability evidence for investigations.
 
-Không nên yêu cầu con người duyệt từng encrypt/decrypt request thông thường nếu operation đã nằm trong workload policy. Làm vậy sẽ phá availability, tạo fatigue và khiến approver bấm đồng ý theo thói quen. Human approval nên tập trung vào thay đổi đặc quyền, lifecycle operation và thao tác có rủi ro cao.
+Do not require human approval for routine encrypt/decrypt requests already governed by workload policies. Doing so breaks availability, causes approval fatigue, and trains approvers to click approve out of habit. Human approval should focus on privilege changes, lifecycle operations, and high-risk actions.
 
-## 5. Phân loại operation theo rủi ro
+## 5. Classifying operations by risk
 
-Approval policy nên phân loại theo tác động, không chỉ theo tên API.
+Approval policies should classify by impact rather than API name alone.
 
-| Risk tier | Ví dụ | Kiểm soát gợi ý |
+| Risk tier | Examples | Suggested controls |
 |---|---|---|
-| Routine | Encrypt/decrypt theo workload policy | Machine authorization, audit và anomaly detection |
-| Low | Tạo key cho môi trường dev với scope hẹp | Policy auto-approve, owner và audit |
-| Medium | Rotate secret của một service | Owner approval hoặc change workflow |
-| High | Thay key policy production, tạo grant rộng, rewrap tenant | Maker-checker, security approval, canary |
-| Critical | Export root key, restore master key, schedule deletion KEK dùng chung | Quorum, dual control, ceremony, independent audit |
-| Emergency | Contain key/credential compromise | Break-glass giới hạn, ghi nhận lý do và hậu kiểm |
+| Routine | Encrypt/decrypt per workload policy | Machine authorization, auditing, and anomaly detection |
+| Low | Creating narrow-scope dev keys | Policy auto-approve, owner, and auditing |
+| Medium | Rotating a single service's secret | Owner approval or change workflow |
+| High | Changing production key policy, broad grants, tenant rewrap | Maker-checker, security approval, canary |
+| Critical | Exporting root keys, restoring master keys, scheduling deletion of shared KEKs | Quorum, dual control, ceremonies, independent auditing |
+| Emergency | Containing key/credential compromise | Bounded break-glass, justification logging, retrospective review |
 
-Mức risk phụ thuộc key type, environment, tenant count, dữ liệu phụ thuộc, khả năng rollback và quyền của operation. Cùng một thao tác disable có thể low risk trên key test nhưng critical trên KEK production đang phục vụ nhiều tenant.
+Risk level depends on key type, environment, tenant count, dependent data, rollback feasibility, and operation scope. The same disable action may be low risk on a test key yet critical on a multi-tenant production KEK.
 
-## 6. Operation nào cần approval?
+## 6. Which operations require approval?
 
-Một ma trận policy tham khảo:
+A reference policy matrix:
 
-| Operation | Approval cần cân nhắc |
+| Operation | Approval to consider |
 |---|---|
-| Create key trong sandbox | Auto-approval theo quota và template |
-| Create production KEK | Key owner và security approver |
-| Import key material | Dual control và custody verification |
-| Export key material | Mặc định cấm; ngoại lệ cần quorum và audit đặc biệt |
+| Create key in sandbox | Auto-approval within quotas and templates |
+| Create production KEK | Key owner and security approver |
+| Import key material | Dual control and custody verification |
+| Export key material | Denied by default; exceptions require quorum and dedicated auditing |
 | Change key policy | Independent approver, before/after diff |
-| Create/revoke grant | Approval theo scope và principal risk |
-| Rotate key | Owner approval hoặc policy automation có kiểm soát |
-| Rewrap hàng loạt DEK | Data owner/security approval, batch limits |
-| Disable key | Approval theo impact; emergency path khi compromise |
-| Schedule deletion | Quorum và dependency/retention clearance |
-| Cancel deletion | Recovery/custodian approval và reason |
-| Restore key backup | Quorum, integrity verification và recovery ticket |
-| HSM partition change | Operator ceremony và dual control |
-| Break-glass | Emergency authorization, TTL và retrospective review |
+| Create/revoke grant | Approval per scope and principal risk |
+| Rotate key | Owner approval or controlled policy automation |
+| Bulk rewrap DEKs | Data owner/security approval, batch limits |
+| Disable key | Impact-based approval; emergency path for compromise |
+| Schedule deletion | Quorum and dependency/retention clearance |
+| Cancel deletion | Recovery/custodian approval and justification |
+| Restore key backup | Quorum, integrity verification, and recovery ticket |
+| HSM partition change | Operator ceremony and dual control |
+| Break-glass | Emergency authorization, TTL, and retrospective review |
 
-Không áp dụng ma trận như một danh sách cứng cho mọi provider. Cần kiểm tra semantics operation, khả năng đảo ngược và quyền thực tế mà API thực hiện.
+Do not apply this matrix rigidly across all providers. Check operation semantics, reversibility, and actual privileges executed by the API.
 
-## 7. Maker-checker và separation of duties
+## 7. Maker-checker and separation of duties
 
-Maker-checker tách người tạo request khỏi người kiểm tra và phê duyệt request.
+Maker-checker separates the person creating a request from the person reviewing and approving it.
 
-Một flow cơ bản:
+Basic flow:
 
-1. Requester mô tả mục đích, resource, operation và thời gian thực hiện.
-2. Workflow lấy metadata từ nguồn authoritative và tạo request snapshot.
-3. Policy engine xác định approver role và quorum.
-4. Approver xem nội dung đầy đủ, xác thực lại và approve/reject.
-5. Orchestrator kiểm tra approval và policy lần cuối.
-6. Executor service thực hiện đúng operation đã duyệt.
-7. Kết quả provider được ghi lại và đối soát.
+1. Requester specifies purpose, resource, operation, and execution window.
+2. Workflow fetches metadata from authoritative sources and builds a request snapshot.
+3. Policy engine determines approver roles and quorum.
+4. Approvers inspect full details, re-authenticate, and approve/reject.
+5. Orchestrator performs final checks on approval and policy.
+6. Executor service performs the exact approved operation.
+7. Provider results are recorded and reconciled.
 
-Các vai trò có thể gồm:
+Roles may include:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Requester | Khởi tạo yêu cầu và cung cấp rationale |
-| Key owner | Xác nhận mục đích và phạm vi sử dụng |
-| Data owner | Xác nhận tác động tới dữ liệu |
-| Security approver | Đánh giá policy và rủi ro bảo mật |
-| Key custodian | Kiểm soát custody hoặc ceremony |
-| Executor | Thực hiện operation qua KMS/HSM |
-| Auditor | Kiểm tra bằng chứng độc lập |
+| Requester | Initiates the request and supplies rationale |
+| Key owner | Confirms purpose and usage scope |
+| Data owner | Confirms data impact |
+| Security approver | Evaluates policies and security risks |
+| Key custodian | Controls custody or ceremonies |
+| Executor | Runs operations via KMS/HSM |
+| Auditor | Inspects independent evidence |
 
-Requester không nên tự approve request của mình. Executor cũng không nên tự sửa request hoặc tự tạo approval để hợp thức hóa operation. Với operation critical, approver và executor nên là identity riêng.
+Requesters must never self-approve their own requests. Executors must never alter requests or fabricate approvals to legitimize operations. For critical operations, approvers and executors should be separate identities.
 
-## 8. Dual control và approval quorum
+## 8. Dual control and approval quorum
 
-Dual control yêu cầu ít nhất hai cá nhân độc lập tham gia vào một thao tác nhạy cảm. Quorum là số lượng approval hợp lệ cần đạt trước khi operation được phép chạy.
+Dual control requires at least two independent individuals to participate in a sensitive action. Quorum is the minimum count of valid approvals needed before an operation may run.
 
-Ví dụ:
+Examples:
 
-- 1-of-2: một trong hai approver được chỉ định có thể chấp thuận; đây là quorum một người, chưa phải dual control.
-- 2-of-3: cần hai approver độc lập trong ba custodian.
-- 3-of-5: cần ba approver độc lập, có thể dùng cho key cấp nền tảng hoặc recovery ceremony.
+- 1-of-2: either of two designated approvers may accept; this is a single-person quorum, not dual control.
+- 2-of-3: requires two independent approvers among three custodians.
+- 3-of-5: requires three independent approvers, suited for platform-level keys or recovery ceremonies.
 
-Quorum phải dựa trên danh tính độc lập. Hai tài khoản do cùng một người kiểm soát không tạo ra dual control. Một nhóm chat có nhiều thành viên nhưng chỉ một tài khoản approve cũng không tạo quorum.
+Quorum must rest on genuinely independent identities. Two accounts controlled by one person do not establish dual control. A group chat with many members where one account approves does not form a quorum either.
 
-Cần xác định:
+Define:
 
-- Tập approver đủ điều kiện.
-- Số lượng tối thiểu và role bắt buộc.
-- Có yêu cầu approver từ các team khác nhau không.
-- Approver có được đồng thời là requester hoặc executor không.
-- Cách xử lý approver unavailable.
-- Approval expiry và thay đổi membership.
-- Cách thu hồi approval trước khi execute.
+- Eligible approver set.
+- Minimum count and mandatory roles.
+- Whether approvers must span different teams.
+- Whether approvers may also act as requester or executor.
+- Handling unavailable approvers.
+- Approval expiry and membership changes.
+- Revoking approvals prior to execution.
 
-Với HSM ceremony, quorum có thể được enforcement bởi thiết bị hoặc security domain thông qua operator card/PIN. Approval workflow ở ứng dụng không thay thế enforcement dual control tại HSM.
+In HSM ceremonies, quorum may be enforced by the device or security domain via operator cards/PINs. Application-level approval workflows do not replace HSM-enforced dual control.
 
-## 9. Approval phải gắn với request bất biến
+## 9. Binding approval to an immutable request
 
-Một lỗi nguy hiểm là approver duyệt một request, sau đó requester thay resource hoặc parameters trước khi execute.
+A dangerous flaw occurs when an approver accepts a request and the requester modifies the resource or parameters prior to execution.
 
-Approval cần gắn với canonical request snapshot gồm:
+Approvals must bind to a canonical request snapshot containing:
 
-- Request ID duy nhất.
+- Unique request ID.
 - Provider/account/project.
-- Immutable key ID và key version.
-- Tenant, environment và purpose.
-- Operation cụ thể.
-- Parameters có ảnh hưởng tới security.
+- Immutable key ID and key version.
+- Tenant, environment, and purpose.
+- Specific operation.
+- Security-relevant parameters.
 - Requested state transition.
 - Requester identity.
-- Rationale và change/incident reference.
+- Rationale and change/incident reference.
 - Dependency snapshot/revision.
 - Policy version.
-- Created time và expiry.
+- Creation time and expiry.
 - Idempotency key.
 
-Có thể tạo digest từ biểu diễn canonical của request. Approval record phải tham chiếu digest này. Khi bất kỳ field quan trọng nào thay đổi, digest thay đổi và approval cũ không còn hợp lệ.
+Compute a digest over the canonical representation of the request. Approval records must reference this digest. Whenever any critical field changes, the digest changes and prior approvals become invalid.
 
-Không hash JSON tùy tiện nếu serialization không canonical: thứ tự field, Unicode normalization, number representation và omitted/null field có thể khiến hai nội dung tương đương có digest khác nhau hoặc nội dung khác nhau bị diễn giải sai. Dùng canonical serialization đã định nghĩa và version hóa.
+Never hash arbitrary JSON without canonical serialization: field ordering, Unicode normalization, number formatting, and omitted/null fields can cause equivalent inputs to yield different digests or differing inputs to be misinterpreted. Use a defined, versioned canonical serialization.
 
-## 10. Approval expiry, nonce và chống replay
+## 10. Approval expiry, nonces, and anti-replay
 
-Approval phải có thời hạn. Request đã được duyệt hôm qua không tự động được phép chạy hôm nay nếu context, key state hoặc policy đã đổi.
+Approvals must expire. A request approved yesterday must not automatically remain runnable today if context, key state, or policy changed.
 
-Các kiểm soát:
+Controls:
 
-- expiresAt ngắn phù hợp với risk tier.
-- Nonce hoặc approval ID duy nhất.
-- Request digest ràng buộc resource/action/parameters.
-- Approval chỉ dùng cho một execution hoặc một operation batch được chỉ định.
-- Lưu trạng thái consumed/revoked.
-- Dùng compare-and-set hoặc transaction để chỉ một executor claim approval.
-- Kiểm tra policy và resource state ngay trước execute.
-- Chặn approval trùng hoặc approval đã hết hạn.
-- Ghi provider operation ID để reconcile khi timeout.
+- Short `expiresAt` matching the risk tier.
+- Unique nonce or approval ID.
+- Request digest binding resource/action/parameters.
+- Approval valid for a single execution or designated operation batch.
+- Persisting consumed/revoked state.
+- Compare-and-set or transactions so only one executor claims an approval.
+- Verifying policy and resource state right before execution.
+- Blocking duplicate or expired approvals.
+- Logging provider operation IDs to reconcile on timeouts.
 
-Không cho phép copy một approval token sang request khác. Nếu execution thất bại và cần thử lại, phải xác định retry cùng operation ID hay tạo request mới; không tái sử dụng approval mù quáng.
+Never permit copying an approval token to another request. If execution fails and needs retrying, distinguish retrying the same operation ID from creating a new request; never blindly reuse approvals.
 
 ## 11. Approval state machine
 
-Một workflow có thể mô hình hóa như sau:
+A workflow can be modeled as follows:
 
 ~~~~mermaid
 stateDiagram-v2
@@ -242,192 +242,192 @@ stateDiagram-v2
     REVOKED --> [*]
 ~~~~
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| DRAFT | Request đang được soạn |
-| SUBMITTED | Request snapshot đã được đóng băng |
-| PENDING_APPROVAL | Chờ đủ approval |
-| APPROVED | Đạt quorum |
-| READY_TO_EXECUTE | Đã recheck policy và sẵn sàng |
-| EXECUTING | Executor đã claim operation |
-| SUCCEEDED | Provider xác nhận hoàn tất |
-| FAILED | Provider xác nhận operation thất bại |
-| UNKNOWN | Không rõ kết quả, thường do timeout |
-| RECONCILING | Đang truy vấn provider để xác định trạng thái |
-| REJECTED | Bị approver từ chối |
-| EXPIRED | Hết hạn trước execute |
-| INVALIDATED | Context hoặc request thay đổi |
-| REVOKED | Approval bị thu hồi trước execute |
+| DRAFT | Request being drafted |
+| SUBMITTED | Request snapshot frozen |
+| PENDING_APPROVAL | Awaiting sufficient approvals |
+| APPROVED | Quorum reached |
+| READY_TO_EXECUTE | Policy rechecked and ready |
+| EXECUTING | Executor claimed the operation |
+| SUCCEEDED | Provider confirmed completion |
+| FAILED | Provider confirmed operation failure |
+| UNKNOWN | Outcome uncertain, typically due to timeout |
+| RECONCILING | Querying provider to determine state |
+| REJECTED | Rejected by approvers |
+| EXPIRED | Expired before execution |
+| INVALIDATED | Context or request changed |
+| REVOKED | Approval revoked before execution |
 
-Không chuyển UNKNOWN trực tiếp về EXECUTING bằng cách gửi lại destructive command. Trước hết phải tra provider operation ID và state để tránh thực hiện hai lần.
+Never transition `UNKNOWN` straight back to `EXECUTING` by resending a destructive command. First query the provider operation ID and state to avoid executing twice.
 
-## 12. Quy trình phê duyệt từ đầu đến cuối
+## 12. End-to-end approval workflow
 
-### Bước 1: Tạo request
+### Step 1: Create request
 
-Requester chọn operation và resource. Hệ thống xác định key ID/version từ registry hoặc provider, không tin alias hoặc ID do caller tự khai báo.
+Requester selects operation and resource. The system resolves key ID/version from registry or provider rather than trusting caller-supplied aliases or IDs.
 
-### Bước 2: Enrich và đánh giá
+### Step 2: Enrich and evaluate
 
-Workflow lấy owner, purpose, environment, dependency, retention, legal hold, provider state, current policy và change ticket.
+Workflow retrieves owner, purpose, environment, dependencies, retention, legal holds, provider state, current policy, and change tickets.
 
-### Bước 3: Đóng băng request
+### Step 3: Freeze request
 
-Canonical request được tạo, digest được tính và request chuyển sang SUBMITTED. Sau thời điểm này, thay đổi field quan trọng phải tạo revision mới và invalidates approval cũ.
+Canonical request is built, digest computed, and request transitions to `SUBMITTED`. Afterward, changing critical fields must produce a new revision and invalidate old approvals.
 
-### Bước 4: Chọn approver
+### Step 4: Select approvers
 
-Policy engine xác định role, team, quorum, separation of duties và risk tier.
+Policy engine determines required roles, teams, quorum, separation of duties, and risk tier.
 
-### Bước 5: Approver xem xét
+### Step 5: Approver review
 
-Giao diện phải hiển thị resource, operation, impact, before/after, dependency, rollback, expiry và lý do. Không hiển thị raw key material.
+UI must display resource, operation, impact, before/after state, dependencies, rollback, expiry, and justification. Never display raw key material.
 
-### Bước 6: Xác thực và quyết định
+### Step 6: Authenticate and decide
 
-Approver xác thực lại bằng MFA phù hợp, sau đó approve/reject. Hệ thống lưu identity, time, decision, rationale và request digest.
+Approver re-authenticates using appropriate MFA, then approves/rejects. System records identity, time, decision, rationale, and request digest.
 
-### Bước 7: Recheck trước execute
+### Step 7: Pre-execution recheck
 
-Orchestrator kiểm tra approval còn hạn, chưa bị consume/revoke, quorum vẫn hợp lệ, policy revision và resource state không thay đổi, dependency snapshot còn mới.
+Orchestrator confirms approval is unexpired, unconsumed/unrevoked, quorum remains valid, policy revision and resource state are unchanged, and dependency snapshot is fresh.
 
-### Bước 8: Thực thi
+### Step 8: Execute
 
-Executor service dùng short-lived workload identity và quyền provider giới hạn cho đúng operation/resource. Operator không cần nhận key material.
+Executor service uses a short-lived workload identity with provider permissions scoped strictly to the approved operation/resource. Operators never receive key material.
 
-### Bước 9: Verify và audit
+### Step 9: Verify and audit
 
-Đọc trạng thái provider, kiểm tra postcondition, ghi operation ID và kết quả. Nếu provider timeout, chuyển UNKNOWN và reconcile.
+Read provider state, verify postconditions, and log operation ID and outcome. On provider timeout, move to `UNKNOWN` and reconcile.
 
-## 13. Giao diện approval cần hiển thị gì?
+## 13. What must the approval UI display?
 
-Một màn hình phê duyệt tốt phải giúp operator hiểu tác động trước khi quyết định.
+A sound approval screen helps operators grasp impact before deciding.
 
-Nội dung tối thiểu:
+Minimum contents:
 
-- Request ID và requester.
+- Request ID and requester.
 - Provider/account/project.
-- Key ID/version, tenant và environment.
-- Key purpose, algorithm và classification.
-- Operation và parameters.
-- Current state và requested state.
-- Tác động tới decrypt/unwrap/sign/verify.
-- Số lượng consumer và dữ liệu phụ thuộc.
-- Dependency/retention/legal hold result.
-- Rollback plan và recovery dependency.
-- Risk tier và policy rule áp dụng.
+- Key ID/version, tenant, and environment.
+- Key purpose, algorithm, and classification.
+- Operation and parameters.
+- Current state and requested state.
+- Impact on decrypt/unwrap/sign/verify.
+- Count of dependent consumers and data.
+- Dependency/retention/legal hold results.
+- Rollback plan and recovery dependencies.
+- Risk tier and applicable policy rules.
 - Change/incident reference.
-- Approval quorum hiện tại/còn thiếu.
-- Thời gian request hết hạn.
-- Request digest hoặc immutable revision.
+- Current/remaining approval quorum.
+- Request expiration timestamp.
+- Request digest or immutable revision.
 
-Không chỉ hiển thị nút Approve màu xanh mà giấu thông tin chi tiết trong một màn hình khác. Operator phải có khả năng kiểm tra chính xác điều mình đang duyệt.
+Do not show only a green Approve button while hiding details on another screen. Operators must be able to inspect exactly what they are approving.
 
-## 14. Phê duyệt thay đổi key policy và IAM
+## 14. Approving key policy and IAM changes
 
-Key policy hoặc IAM change có thể mở quyền cho principal mới hoặc mở rộng scope của operation hiện tại.
+Key policy or IAM modifications can grant access to new principals or expand scopes of existing operations.
 
-Approval nên hiển thị:
+Approvals should display:
 
-- Principal được thêm/bớt.
-- Action được thêm/bớt.
-- Resource scope và wildcard.
-- Condition, tenant, network và workload restriction.
-- Role inheritance và grant.
+- Added/removed principals.
+- Added/removed actions.
+- Resource scopes and wildcards.
+- Conditions, tenant, network, and workload restrictions.
+- Role inheritance and grants.
 - Before/after policy diff.
-- Effective permission sau khi tính deny/allow precedence.
-- Thời hạn của grant hoặc role.
-- Owner và change ticket.
+- Effective permissions after evaluating deny/allow precedence.
+- Expiration of grants or roles.
+- Owner and change ticket.
 
-Một policy change chỉ thay đổi một dòng nhưng có thể cấp quyền decrypt cho toàn bộ key trong account. Cần đánh giá effective permission, không chỉ review text diff.
+A one-line policy change might grant decrypt rights across every key in an account. Evaluate effective permissions, not just text diffs.
 
-## 15. Phê duyệt rotation và rewrap
+## 15. Approving rotation and rewrap
 
-Rotation và rewrap có thể là routine automation nếu policy đã xác định rõ, nhưng các thay đổi lớn hoặc key có blast radius cao cần approval.
+Rotation and rewrap may be routine automation under well-defined policies, yet large-scale changes or high-blast-radius keys need approval.
 
-Đối với key rotation:
+For key rotation:
 
-- Key mới và purpose có đúng không?
-- Consumer đã hỗ trợ version mới chưa?
-- Overlap window bao lâu?
-- Key cũ còn cần decrypt/verify không?
-- Có thể rollback không?
-- Có incident compromise khiến không được giữ overlap không?
+- Are the new key and purpose accurate?
+- Do consumers support the new version yet?
+- How long is the overlap window?
+- Is the old key still needed for decrypt/verify?
+- Is rollback feasible?
+- Does a compromise incident prohibit keeping overlap?
 
-Đối với KEK rewrap:
+For KEK rewrap:
 
-- Có bao nhiêu wrapped DEK cần chuyển?
-- Backup, archive và DR có nằm trong inventory không?
-- Rewrap có giữ nguyên DEK/data ciphertext không?
-- Có transaction/CAS để cập nhật blob và version metadata không?
-- Có thể retry idempotent không?
-- Khi batch lỗi giữa chừng, trạng thái nào được ghi nhận?
+- How many wrapped DEKs need converting?
+- Are backups, archives, and DR covered in inventory?
+- Does rewrapping preserve DEKs/data ciphertexts?
+- Do transactions/CAS update blobs and version metadata atomically?
+- Are retries idempotent?
+- If a batch fails mid-way, what state gets recorded?
 
-Approval cần ràng buộc với batch scope, không chỉ key ID. Nếu số lượng DEK hoặc tenant vượt giới hạn đã duyệt, cần request mới.
+Approvals must bind to batch scope, not just key ID. If DEK counts or tenants exceed approved limits, require a new request.
 
-## 16. Phê duyệt backup, restore và recovery
+## 16. Approving backup, restore, and recovery
 
-Restore key backup có thể đưa key material trở lại hệ thống hoặc thay đổi trạng thái trust. Approval cần kiểm tra:
+Restoring key backups can reintroduce key material or alter trust states. Approvals must verify:
 
-- Backup package có nguồn gốc và integrity hợp lệ không?
-- Package thuộc đúng key ID/version/provider/partition không?
-- Có anti-rollback protection không?
-- Recovery quorum có đủ không?
-- Backup có thể chứa key đã compromise hoặc bị revoke không?
-- Restore có ghi đè key hiện hành không?
-- Có kế hoạch kiểm thử trong môi trường quarantine không?
-- Ai chịu trách nhiệm xác nhận restore hoàn tất?
+- Does the backup package have valid provenance and integrity?
+- Does the package match the right key ID/version/provider/partition?
+- Is anti-rollback protection in place?
+- Is the recovery quorum met?
+- Might the backup hold a compromised or revoked key?
+- Does restoring overwrite an active key?
+- Is there a plan to test inside a quarantine environment?
+- Who is accountable for confirming restore completion?
 
-Không cho một operator vừa tạo backup package, tự xác nhận integrity, tự restore và tự đóng audit. Tách custody, approval và execution theo risk.
+Never let a single operator create a backup package, self-verify integrity, self-restore, and self-close the audit. Separate custody, approval, and execution per risk.
 
-## 17. HSM ceremony và dual control
+## 17. HSM ceremonies and dual control
 
-Một số thao tác HSM yêu cầu operator card, smart card, PIN, quorum hoặc ceremony tại thiết bị.
+Some HSM operations require operator cards, smart cards, PINs, quorum, or device-side ceremonies.
 
-Các nguyên tắc:
+Principles:
 
-- Mỗi custodian dùng credential cá nhân.
-- Không chia sẻ PIN hoặc operator card.
-- Ceremony có mục đích, key ID/partition, participants và witness.
-- Ghi nhận thời điểm, thiết bị, firmware, HSM state và operation.
-- Không quay/chụp nội dung bí mật hoặc key material.
-- Ghi nhận card custody và bàn giao.
-- Tách người chuẩn bị command khỏi người xác nhận.
-- Có independent audit và reconciliation với HSM event log.
+- Each custodian uses personal credentials.
+- Never share PINs or operator cards.
+- Ceremonies document purpose, key ID/partition, participants, and witnesses.
+- Record timestamps, device, firmware, HSM state, and operations.
+- Never photograph/film secret contents or key material.
+- Record card custody and handoffs.
+- Separate who prepares commands from who confirms them.
+- Maintain independent audits and reconcile with HSM event logs.
 
-Application approval có thể là lớp điều phối, nhưng HSM phải tiếp tục enforce policy nội bộ. Không bypass HSM quorum chỉ vì workflow đã có hai người bấm approve.
+Application approval can serve as an orchestration layer, yet the HSM must continue enforcing internal policies. Never bypass HSM quorum simply because two people clicked approve in a web workflow.
 
-## 18. Operator approval và automation
+## 18. Operator approval and automation
 
-Automation không loại bỏ approval; nó thực hiện các bước có thể lặp lại và đảm bảo policy được kiểm tra nhất quán.
+Automation does not eliminate approvals; it runs repeatable steps and ensures policies are checked consistently.
 
-Một automation controller có thể:
+An automation controller can:
 
-- Tạo request từ lịch rotation hoặc event.
-- Enrich key metadata và dependency.
-- Đánh giá risk tier.
-- Auto-approve các operation low-risk đã được policy cho phép.
-- Chờ human approval với operation high-risk.
-- Claim request sau khi quorum đạt.
-- Gọi KMS/HSM qua workload identity.
+- Generate requests from rotation schedules or events.
+- Enrich key metadata and dependencies.
+- Evaluate risk tiers.
+- Auto-approve low-risk operations permitted by policy.
+- Wait for human approval on high-risk operations.
+- Claim requests once quorum is met.
+- Invoke KMS/HSM via workload identities.
 - Reconcile provider state.
-- Ghi audit và cập nhật inventory.
+- Record audits and update inventories.
 
-### Auto-approval chỉ phù hợp khi
+### Auto-approval is only appropriate when
 
-- Operation đã được định nghĩa rõ và có scope hẹp.
-- Policy owner đã phê duyệt template.
-- Resource nằm trong inventory hợp lệ.
-- Dependency/retention gate tự động có độ tin cậy phù hợp.
-- Có rate limit, batch limit và circuit breaker.
-- Có audit và alert độc lập.
-- Có thể dừng tự động khi context bất thường.
+- The operation is well-defined with narrow scope.
+- Policy owners approved the template.
+- Resources reside in valid inventories.
+- Automated dependency/retention gates are sufficiently reliable.
+- Rate limits, batch limits, and circuit breakers exist.
+- Independent auditing and alerting exist.
+- Automation can pause automatically when context looks anomalous.
 
-Không dùng auto-approval cho thao tác export root key, thay CA trust anchor hoặc destroy key dùng chung nếu governance yêu cầu dual control.
+Never use auto-approval for exporting root keys, altering CA trust anchors, or destroying shared keys if governance mandates dual control.
 
-## 19. Tách approval khỏi execution identity
+## 19. Separating approval from execution identity
 
-Approver không nên cần quyền gọi API destroy hoặc export key trực tiếp. Approval service xác minh quyết định; executor service thực hiện operation bằng workload identity.
+Approvers should not need direct privileges to invoke KMS destroy or export APIs. The approval service verifies decisions; the executor service executes operations using a workload identity.
 
 ~~~~mermaid
 sequenceDiagram
@@ -450,21 +450,21 @@ sequenceDiagram
     E-->>W: Provider state and operation ID
 ~~~~
 
-Executor identity cần:
+The executor identity requires:
 
-- Chỉ được gọi action đã duyệt.
-- Chỉ truy cập key ID/version nằm trong scope.
-- Dùng credential ngắn hạn và workload attestation.
-- Không có quyền sửa approval record.
-- Không có quyền tự tạo request/approval.
-- Có rate limit và execution concurrency control.
-- Ghi provider operation ID và outcome.
+- Permission to invoke only the approved action.
+- Access scoped strictly to the in-scope key ID/version.
+- Short-lived credentials and workload attestation.
+- No permission to modify approval records.
+- No permission to self-create requests/approvals.
+- Rate limits and execution concurrency controls.
+- Recording provider operation IDs and outcomes.
 
-IAM/provider policy phải chặn direct API path từ operator thông thường. Nếu operator vẫn có quyền gọi API destructive trực tiếp, approval workflow có thể bị bypass.
+IAM/provider policies must block direct API paths from regular operators. If operators still hold privileges to call destructive APIs directly, the approval workflow can be bypassed.
 
-## 20. Java 17: mô hình request và approval
+## 20. Java 17: request and approval models
 
-Ví dụ sau biểu diễn request snapshot và approval metadata. Digest phải được tạo từ canonical serialization bên ngoài record; ví dụ không tự triển khai canonical JSON.
+The examples below represent a request snapshot and approval metadata. Digests must be computed from canonical serialization outside the records; the example does not implement canonical JSON itself.
 
 ~~~~java
 import java.time.Instant;
@@ -507,7 +507,7 @@ public record OperationRequest(
 }
 ~~~~
 
-Approval metadata có thể biểu diễn như sau:
+Approval metadata can be modeled as:
 
 ~~~~java
 import java.time.Instant;
@@ -542,11 +542,11 @@ public record OperatorApproval(
 }
 ~~~~
 
-signatureReference đại diện cho reference tới chữ ký hoặc bằng chứng approval được xác minh bởi hệ thống identity/workflow. Không tin một chuỗi do client gửi; cần kiểm tra chữ ký, issuer, audience, role, expiry và revocation theo cơ chế thực tế.
+`signatureReference` represents a reference to a signature or approval evidence verified by the identity/workflow system. Never trust a client-supplied string; verify signature, issuer, audience, role, expiry, and revocation using real mechanisms.
 
-## 21. Java 17: kiểm tra quorum trước execute
+## 21. Java 17: checking quorum before execution
 
-Ví dụ dưới đây minh họa policy gate cho approval. ApprovalVerifier phải kiểm tra chữ ký và identity bằng nguồn tin cậy; ApprovalStore phải hỗ trợ claim nguyên tử để chống replay.
+The example below illustrates a policy gate for approvals. `ApprovalVerifier` must validate signatures and identities against a trusted source; `ApprovalStore` must support atomic claims to block replay.
 
 ~~~~java
 import java.time.Clock;
@@ -629,307 +629,306 @@ public final class ApprovalGate {
 }
 ~~~~
 
-Đây là ví dụ policy gate, chưa phải implementation production. Quorum thực tế phải tính role diversity, organizational independence, approver revocation và approval consumption trong một transaction. claimOnce cần được tích hợp nguyên tử với trạng thái workflow để tránh hai executor cùng dùng một approval. Sau khi quorum đạt, hệ thống vẫn phải recheck provider state, policy version, dependency revision và request expiry ngay trước execute.
+This is an example policy gate, not a production implementation. Real quorums must enforce role diversity, organizational independence, approver revocation, and atomic approval consumption within a transaction. `claimOnce` must integrate atomically with workflow state so two executors cannot claim the same approval. After quorum passes, the system must still recheck provider state, policy version, dependency revision, and request expiry immediately before execution.
 
-## 22. Thay đổi context làm approval mất hiệu lực
+## 22. Context changes invalidating approvals
 
-Approval phải bị invalidated khi điều kiện quan trọng thay đổi.
+Approvals must be invalidated whenever critical conditions change.
 
-Ví dụ:
+Examples:
 
-- Key alias trỏ sang key ID khác.
-- Key version hoặc provider account thay đổi.
-- Policy revision thay đổi.
-- Dependency inventory có thêm consumer.
-- Legal hold được kích hoạt.
-- Key chuyển sang state khác.
-- Request parameters hoặc batch size thay đổi.
-- Approver bị thu hồi role.
-- Incident severity hoặc risk tier thay đổi.
-- Request hết hạn hoặc change window đóng.
+- Key alias points to a different key ID.
+- Key version or provider account changes.
+- Policy revision changes.
+- Dependency inventory adds a new consumer.
+- Legal hold is activated.
+- Key moves to another state.
+- Request parameters or batch size change.
+- Approver's role is revoked.
+- Incident severity or risk tier changes.
+- Request expires or change window closes.
 
-Workflow cần xác định rõ field nào là immutable và field nào phải re-evaluate. Không phải mọi metadata thay đổi đều cần xin approval lại, nhưng thay đổi ảnh hưởng đến security decision phải invalidate hoặc chạy policy evaluation mới.
+The workflow must clearly distinguish immutable fields from fields requiring re-evaluation. Not every metadata change requires re-approval, yet any change affecting the security decision must invalidate or run a fresh policy evaluation.
 
-## 23. Emergency approval và break-glass
+## 23. Emergency approval and break-glass
 
-Break-glass dùng khi quy trình bình thường không đáp ứng được thời gian phản ứng của incident. Đây là ngoại lệ có kiểm soát, không phải một role quản trị vĩnh viễn.
+Break-glass is used when standard workflows cannot meet incident response timelines. It is a controlled exception, never a permanent admin role.
 
-Điều kiện:
+Conditions:
 
-- Có incident hoặc emergency reference.
-- Lý do và scope được ghi rõ.
-- Identity mạnh, MFA và thiết bị phù hợp.
-- Quyền ngắn hạn, chỉ đúng provider/key/action.
-- Quorum hoặc second-person confirmation khi khả thi.
-- Alert độc lập tới security/key custodian.
-- Audit được ghi ở nguồn độc lập.
-- Hậu kiểm trong thời hạn policy quy định.
-- Thu hồi quyền break-glass sau khi xử lý.
+- An incident or emergency reference exists.
+- Justification and scope are explicitly recorded.
+- Strong identity, MFA, and compliant devices.
+- Short-lived permissions scoped strictly to the right provider/key/action.
+- Quorum or second-person confirmation whenever feasible.
+- Independent alerts sent to security/key custodians.
+- Audits logged to an independent store.
+- Retrospective review within policy deadlines.
+- Revoking break-glass privileges after resolution.
 
-Có thể có tình huống cần containment ngay như revoke session hoặc disable credential bị compromise. Policy phải định nghĩa trước action nào được phép tự động/khẩn cấp và action nào vẫn cần dual control. Không để emergency path trở thành cách schedule deletion hoặc export key mà không có review.
+Urgent containment situations may require immediate revocation of sessions or disabling compromised credentials. Policies must predefine which actions are allowed automatically/emergently and which still require dual control. Never let an emergency path become a shortcut to schedule deletion or export keys without review.
 
-## 24. Approval cho thao tác destructive
+## 24. Approvals for destructive operations
 
-Các thao tác như schedule deletion, destroy, purge hoặc xóa backup key cần gate chặt chẽ.
+Operations such as scheduling deletion, destroying, purging, or deleting backup keys require strict gates.
 
-Trước khi approve, kiểm tra:
+Before approving, verify:
 
-- Key ID/version bất biến.
-- Key đã retired hoặc state phù hợp.
-- Không còn consumer tạo dữ liệu mới.
-- Ciphertext, wrapped DEK, backup, archive và DR dependency đã được rà soát.
-- Retention/legal hold đã được kiểm tra.
-- Data owner xác nhận.
-- Provider deletion window và cancel semantics được hiểu.
-- Approval quorum và executor độc lập.
-- Dependency snapshot còn mới tại thời điểm execute.
+- Immutable key ID/version.
+- Key is retired or in an eligible state.
+- No consumers still create new data with it.
+- Ciphertexts, wrapped DEKs, backups, archives, and DR dependencies are reviewed.
+- Retention/legal holds are checked.
+- Data owner confirms.
+- Provider deletion windows and cancellation semantics are understood.
+- Approval quorum and executor are independent.
+- Dependency snapshot remains fresh at execution time.
 
-Approval không chứng minh key đã bị destroy. Sau khi execute, phải đọc lại provider state và lưu operation ID/kết quả. Nếu provider trả PENDING_DELETION, không ghi nhận DESTROYED.
+Approval does not prove the key is destroyed. Post-execution, re-read provider state and store the operation ID/result. If the provider returns `PENDING_DELETION`, never record `DESTROYED`.
 
-## 25. Tích hợp approval với KMS/HSM và IAM
+## 25. Integrating approvals with KMS/HSM and IAM
 
-Approval workflow cần phối hợp với enforcement thực tế:
+Approval workflows must coordinate with real enforcement:
 
-- IAM identity policy giới hạn principal nào có thể gọi provider action.
-- Key policy giới hạn resource/action.
-- Organization guardrail ngăn bypass.
-- Workflow service xác minh approval/quorum.
-- Executor identity có short-lived credential và scope hẹp.
-- HSM enforce operator role, partition policy và ceremony.
-- Audit pipeline nhận cả approval và provider event.
+- IAM identity policies limit which principals can call provider actions.
+- Key policies limit resources/actions.
+- Organization guardrails block bypasses.
+- Workflow service verifies approvals/quorum.
+- Executor identity holds short-lived credentials and narrow scope.
+- HSM enforces operator roles, partition policies, and ceremonies.
+- Audit pipelines capture both approval events and provider events.
 
-Không nên cấp quyền destructive trực tiếp cho requester hoặc approver. Chỉ executor service được phép gọi API tương ứng sau khi workflow authorize. Tuy nhiên, executor cũng phải kiểm tra request digest, resource và provider state; không nhận một lệnh tùy ý từ queue.
+Never grant destructive permissions directly to requesters or approvers. Only the executor service may invoke corresponding APIs after workflow authorization. However, the executor must also validate request digests, resources, and provider state rather than blindly running arbitrary commands from a queue.
 
-## 26. Audit và evidence của approval
+## 26. Approval auditing and evidence
 
-Approval record là evidence quan trọng. Cần ghi:
+Approval records are vital evidence. Record:
 
-- Request ID và request digest.
-- Operation, resource ID/version và provider.
-- Requester identity và rationale.
-- Approver identity, role, decision và rationale.
-- Authentication context/MFA evidence reference.
-- Approval time, expiry và revocation time.
-- Policy version và quorum requirement.
+- Request ID and request digest.
+- Operation, resource ID/version, and provider.
+- Requester identity and rationale.
+- Approver identities, roles, decisions, and rationales.
+- Authentication context/MFA evidence references.
+- Approval timestamps, expirations, and revocation timestamps.
+- Policy version and quorum requirements.
 - Dependency snapshot/revision.
-- Executor identity và provider operation ID.
-- Result, error category và postcondition.
-- Break-glass reason và retrospective review nếu có.
+- Executor identity and provider operation ID.
+- Outcome, error category, and postconditions.
+- Break-glass rationale and retrospective review if applicable.
 
-Không ghi raw key material, secret, password, PIN hoặc token vào approval record. Lưu reference tới identity assertion/signature theo access policy. Bảo vệ audit store khỏi chính role có quyền approve hoặc execute.
+Never store raw key material, secrets, passwords, PINs, or tokens in approval records. Store references to identity assertions/signatures per access policy. Protect audit stores from the very roles empowered to approve or execute.
 
-## 27. Failure handling và idempotency
+## 27. Failure handling and idempotency
 
-Approval workflow có thể lỗi ở nhiều giai đoạn:
+Approval workflows can fail at multiple stages:
 
-| Lỗi | Xử lý |
+| Failure | Handling |
 |---|---|
-| Approver unavailable | Chờ, thay approver qua policy hoặc để request expire |
-| Quorum thiếu | Không execute |
-| Approval service unavailable | Giữ request ở trạng thái an toàn |
-| Policy engine timeout | Không suy diễn allow |
-| Provider timeout | Chuyển UNKNOWN và reconcile operation ID |
-| Duplicate message | Deduplicate bằng request/operation ID |
-| Approval bị revoke | Invalidate trước execute |
-| Dependency revision đổi | Re-evaluate và yêu cầu approval mới nếu cần |
-| Executor credential hết hạn | Lấy credential mới và recheck approval |
-| Audit sink lỗi | Dùng durable buffer hoặc dừng operation theo policy |
-| Provider partial success | Đối soát từng resource/version, không đánh dấu cả batch thành công |
+| Approver unavailable | Wait, substitute approver per policy, or let request expire |
+| Insufficient quorum | Do not execute |
+| Approval service unavailable | Hold request in a safe state |
+| Policy engine timeout | Do not infer allow |
+| Provider timeout | Move to `UNKNOWN` and reconcile operation ID |
+| Duplicate message | Deduplicate via request/operation ID |
+| Approval revoked | Invalidate prior to execution |
+| Dependency revision changed | Re-evaluate and require fresh approval if needed |
+| Executor credential expired | Refresh credential and recheck approval |
+| Audit sink error | Use durable buffer or halt operation per policy |
+| Provider partial success | Reconcile per resource/version; never mark entire batch succeeded |
 
-Mọi operation cần idempotency key hoặc provider operation ID khi nền tảng hỗ trợ. Retry phải phân biệt “request chưa được provider nhận” với “provider đã thực hiện nhưng response bị mất”.
+Every operation requires an idempotency key or provider operation ID where supported by the platform. Retries must distinguish "provider never received the request" from "provider executed yet response was lost."
 
-## 28. Giám sát approval abuse và fatigue
+## 28. Monitoring approval abuse and fatigue
 
-Approval system cũng có thể trở thành mục tiêu tấn công.
+Approval systems themselves can become attack targets.
 
-Tín hiệu cần phát hiện:
+Signals to detect:
 
-- Một approver phê duyệt số lượng request tăng đột biến.
-- Approval được thực hiện ngoài giờ hoặc từ thiết bị/vị trí bất thường.
-- Requester và approver có quan hệ identity đáng ngờ.
-- Một role vừa được cấp rồi dùng ngay để approve.
-- Nhiều request gần giống nhau nhằm né batch limit.
-- Request digest thay đổi sau khi approver mở màn hình.
-- Approval bị tái sử dụng hoặc claim nhiều lần.
-- Break-glass kích hoạt thường xuyên.
-- Approver liên tục approve trong thời gian rất ngắn.
-- Một executor gọi provider action không có workflow reference.
+- Sudden spike in approvals by a single approver.
+- Approvals occurring off-hours or from anomalous devices/locations.
+- Suspicious identity links between requester and approver.
+- A role newly granted and immediately used to approve.
+- Multiple near-identical requests attempting to bypass batch limits.
+- Request digest changing after the approver opened the review screen.
+- Approvals reused or claimed multiple times.
+- Frequent break-glass activations.
+- Approvers repeatedly approving in abnormally short intervals.
+- An executor calling provider actions without a workflow reference.
 
-Để giảm fatigue:
+To reduce fatigue:
 
-- Gom request tương tự thành batch có scope và limit rõ.
-- Hiển thị risk và tác động rõ ràng.
-- Không yêu cầu human approval cho operation routine đã có policy.
-- Đặt giới hạn request theo principal và time window.
-- Định kỳ review approver role và access.
-- Dùng escalation khi quorum không đạt, không tự hạ quorum.
+- Group similar requests into bounded, scoped batches.
+- Display risk and impact clearly.
+- Eliminate human approvals for routine operations already governed by policy.
+- Rate-limit requests per principal and time window.
+- Periodically review approver roles and access.
+- Escalate when quorum stalls instead of lowering quorum thresholds.
 
-## 29. Kiểm thử Operator approval
+## 29. Testing operator approval
 
-| Test | Điều kiện | Kết quả mong đợi |
+| Test | Condition | Expected outcome |
 |---|---|---|
-| Valid single approval | Operation yêu cầu 1 approver | Cho phép khi role/context đúng |
-| Missing quorum | Chưa đủ approver | Từ chối execute |
-| Self approval | Requester approve request của mình | Từ chối |
-| Wrong role | Approver không có role phù hợp | Từ chối |
-| Wrong request digest | Approval gắn request khác | Từ chối |
-| Wrong key version | Key version thay đổi | Invalidate approval |
-| Expired approval | Approval hết hạn | Từ chối |
-| Revoked approver | Role bị thu hồi trước execute | Re-evaluate và từ chối |
-| Duplicate approver | Một người dùng nhiều account | Không tính quorum độc lập |
-| Replay approval | Cùng approval dùng hai lần | Lần claim sau bị từ chối |
-| Policy drift | Policy version thay đổi | Re-evaluate hoặc yêu cầu approval mới |
-| Dependency drift | Inventory revision thay đổi | Invalidate approval |
-| Alias substitution | Alias đổi resource | Từ chối |
-| Provider timeout | Không rõ kết quả operation | Reconcile, không retry mù |
-| Direct API bypass | Operator gọi provider ngoài workflow | IAM/guardrail từ chối |
-| Audit unavailable | Không ghi được evidence bắt buộc | Dừng hoặc dùng durable buffer theo policy |
-| Emergency path | Có incident và quyền TTL hợp lệ | Chỉ cho phép action trong scope |
-| Break-glass expiry | Quyền hết hạn | Từ chối operation tiếp theo |
-| Batch overflow | Số resource vượt limit đã duyệt | Dừng batch và yêu cầu approval mới |
-| Approval UI tampering | Nội dung hiển thị khác request digest | Không cho approve/execute |
+| Valid single approval | Operation requires 1 approver | Allowed when role/context match |
+| Missing quorum | Insufficient approvers | Execution denied |
+| Self-approval | Requester approves own request | Denied |
+| Wrong role | Approver lacks qualifying role | Denied |
+| Wrong request digest | Approval bound to another request | Denied |
+| Wrong key version | Key version changed | Approval invalidated |
+| Expired approval | Approval past expiry | Denied |
+| Revoked approver | Role revoked before execution | Re-evaluated and denied |
+| Duplicate approver | One person using multiple accounts | Does not count as independent quorum |
+| Replay approval | Same approval used twice | Second claim rejected |
+| Policy drift | Policy version changed | Re-evaluated or fresh approval required |
+| Dependency drift | Inventory revision changed | Approval invalidated |
+| Alias substitution | Alias switched resource | Denied |
+| Provider timeout | Operation outcome uncertain | Reconcile, do not blindly retry |
+| Direct API bypass | Operator calls provider outside workflow | Denied by IAM/guardrails |
+| Audit unavailable | Mandatory evidence cannot be logged | Halt or use durable buffer per policy |
+| Emergency path | Valid incident and TTL-scoped privilege | Allows scoped action only |
+| Break-glass expiry | Privilege expired | Subsequent operations denied |
+| Batch overflow | Resource count exceeds approved limit | Halt batch and require new approval |
+| Approval UI tampering | Displayed details differ from request digest | Block approval/execution |
 
-Nên kiểm thử end-to-end từ request creation, UI review, identity verification, quorum, policy evaluation, executor, provider result tới audit. Unit test riêng cho hàm isApproved không đủ chứng minh workflow an toàn.
+Test end-to-end from request creation, UI review, identity verification, quorum, policy evaluation, executor, provider results, through auditing. Unit testing an `isApproved` function alone cannot prove the workflow is secure.
 
-## 30. Tình huống thực tế
+## 30. Practical scenarios
 
-### Tình huống A: Thay key policy production
+### Scenario A: Changing production key policy
 
-Một operator cần cấp quyền decrypt cho workload mới. Workflow tạo request chứa key ID/version, principal, action, tenant scope và policy diff. Security approver xác minh workload identity và scope. Sau approval, executor service áp dụng policy revision. Audit ghi before/after và provider event. Nếu policy diff mở wildcard, policy engine từ chối dù approver đã bấm approve.
+An operator needs to grant decrypt access to a new workload. The workflow builds a request containing key ID/version, principal, action, tenant scope, and policy diff. The security approver verifies workload identity and scope. After approval, the executor service applies the policy revision. Audits record before/after diffs and provider events. If the policy diff introduces a wildcard, the policy engine rejects it even after the approver clicked approve.
 
-### Tình huống B: Rewrap KEK theo batch
+### Scenario B: Batched KEK rewrap
 
-Một KEK cũ cần được thay thế. Controller tạo batch gồm danh sách wrapped DEK, tenant và version. Data owner xác nhận phạm vi; security approver duyệt batch digest và giới hạn số lượng. Executor rewrap theo từng item với idempotency key. Nếu dependency revision hoặc batch membership đổi, request bị invalidated. Không được thêm tenant mới vào batch đã duyệt.
+An old KEK requires replacement. The controller constructs a batch listing wrapped DEKs, tenants, and versions. The data owner confirms scope; the security approver approves the batch digest and item limit. The executor re-wraps item-by-item with idempotency keys. If dependency revisions or batch membership change, the request is invalidated. New tenants cannot be added to an approved batch.
 
-### Tình huống C: HSM recovery
+### Scenario C: HSM recovery
 
-HSM cần restore key backup sau sự cố thiết bị. Custodians tham gia ceremony, xác thực bằng credential riêng và kiểm tra backup manifest. Approval gắn với partition, backup ID, key ID/version và recovery plan. HSM enforce quorum; executor ghi operation result. Nếu integrity check không đạt, dừng restore và mở incident.
+The HSM needs a key backup restore after a hardware failure. Custodians join the ceremony, authenticate with individual credentials, and inspect the backup manifest. Approvals bind to the partition, backup ID, key ID/version, and recovery plan. The HSM enforces quorum; the executor records operation outcomes. If integrity checks fail, halt the restore and open an incident.
 
-### Tình huống D: Emergency revoke credential
+### Scenario D: Emergency credential revocation
 
-Một workload credential bị phát hiện lộ. Incident playbook cho phép revoke session/credential theo quyền khẩn cấp có scope hẹp, đồng thời gửi alert cho security approver. Sau containment, team review evidence, phát hành credential mới và thực hiện retrospective approval. Quyền break-glass hết hạn tự động.
+A workload credential is found exposed. The incident playbook permits revoking sessions/credentials under narrowly scoped emergency privileges while alerting security approvers. Post-containment, the team reviews evidence, issues new credentials, and conducts retrospective approval. Break-glass privileges expire automatically.
 
-## 31. Checklist triển khai
+## 31. Implementation checklist
 
-### Governance và policy
+### Governance and policy
 
-- [ ] Có ma trận risk tier và operation cần approval.
-- [ ] Routine operation không bị human approval gây nghẽn.
-- [ ] Requester, approver và executor được phân tách.
-- [ ] Quorum dựa trên identity độc lập.
-- [ ] Approver role có owner và được review định kỳ.
-- [ ] Break-glass có scope, TTL và hậu kiểm.
+- [ ] Risk tiers and operations requiring approval are defined in a matrix.
+- [ ] Routine operations are not bottlenecked by human approvals.
+- [ ] Requesters, approvers, and executors are separated.
+- [ ] Quorums rely on genuinely independent identities.
+- [ ] Approver roles have owners and periodic reviews.
+- [ ] Break-glass has scope, TTL, and retrospective review.
 
-### Request và approval
+### Request and approval
 
-- [ ] Request có immutable ID và canonical digest.
-- [ ] Digest ràng buộc provider, key ID/version, action và parameters.
-- [ ] Approval có identity, role, decision, rationale và expiry.
-- [ ] Approval không thể replay hoặc dùng cho request khác.
-- [ ] Thay đổi policy/dependency/context làm re-evaluate.
-- [ ] UI hiển thị đầy đủ impact và rollback.
+- [ ] Requests carry immutable IDs and canonical digests.
+- [ ] Digests bind provider, key ID/version, action, and parameters.
+- [ ] Approvals include identity, role, decision, rationale, and expiry.
+- [ ] Approvals cannot be replayed or applied to other requests.
+- [ ] Changes in policy/dependency/context trigger re-evaluation.
+- [ ] UI displays complete impact and rollback details.
 
-### Execution và audit
+### Execution and audit
 
-- [ ] Executor dùng workload identity ngắn hạn.
-- [ ] IAM/provider guardrail chặn direct API bypass.
-- [ ] Operation có idempotency và reconciliation.
-- [ ] Provider state được xác minh sau execute.
-- [ ] Audit ghi request digest, approver, executor và provider operation ID.
-- [ ] Không log key material, secret hoặc token.
-- [ ] Có negative test cho self-approval, stale approval và quorum thiếu.
-- [ ] Có alert cho approval abuse và break-glass bất thường.
+- [ ] Executors use short-lived workload identities.
+- [ ] IAM/provider guardrails block direct API bypasses.
+- [ ] Operations support idempotency and reconciliation.
+- [ ] Provider state is verified post-execution.
+- [ ] Audits log request digest, approvers, executor, and provider operation ID.
+- [ ] No key material, secrets, or tokens are logged.
+- [ ] Negative tests cover self-approval, stale approvals, and missing quorum.
+- [ ] Alerts detect approval abuse and anomalous break-glass usage.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-check questions
 
-**1. Operator approval là gì?**
+**1. What is operator approval?**
 
-Quyết định có bằng chứng của người có thẩm quyền cho phép một operation cụ thể được thực hiện khi policy và context hợp lệ.
+An evidenced decision by authorized personnel permitting a specific operation to execute when policy and context are valid.
 
-**2. Approval khác authentication thế nào?**
+**2. How does approval differ from authentication?**
 
-Authentication xác định danh tính; approval là quyết định chấp thuận một request cụ thể.
+Authentication verifies identity; approval is the decision accepting a specific request.
 
-**3. Có role approver có nghĩa mọi request đều được phép không?**
+**3. Does holding an approver role allow every request?**
 
-Không. Vẫn phải kiểm tra resource, action, context, policy và request digest.
+No. You must still check resource, action, context, policy, and request digest.
 
-**4. Vì sao cần maker-checker?**
+**4. Why is maker-checker needed?**
 
-Để người tạo request không tự phê duyệt hành động của mình.
+So the person creating a request cannot self-approve their own action.
 
-**5. Quorum là gì?**
+**5. What is quorum?**
 
-Số lượng approval hợp lệ tối thiểu từ tập approver được phép.
+The minimum number of valid approvals required from an authorized approver set.
 
-**6. Hai account của cùng một người có tạo dual control không?**
+**6. Do two accounts owned by one person create dual control?**
 
-Không. Identity và quyền kiểm soát phải độc lập thực sự.
+No. Identities and control must be genuinely independent.
 
-**7. Approval cần gắn với những dữ liệu nào?**
+**7. What data must an approval bind to?**
 
-Request ID/digest, provider, key ID/version, operation, parameters, policy và dependency revision.
+Request ID/digest, provider, key ID/version, operation, parameters, policy, and dependency revision.
 
-**8. Vì sao approval cần expiry?**
+**8. Why do approvals need expiration?**
 
-Để ngăn quyết định cũ được sử dụng khi context hoặc trạng thái đã thay đổi.
+To prevent stale decisions from being used after context or states have changed.
 
-**9. Nonce và claim-once giúp gì?**
+**9. What do nonces and claim-once protect against?**
 
-Ngăn approval bị replay hoặc nhiều executor cùng sử dụng.
+They prevent approvals from being replayed or claimed concurrently by multiple executors.
 
-**10. Nếu key alias đổi sau approval thì sao?**
+**10. What happens if a key alias changes after approval?**
 
-Resolve lại immutable key ID/version; nếu khác target đã duyệt thì invalidate approval.
+Re-resolve the immutable key ID/version; if it differs from the approved target, invalidate the approval.
 
-**11. Ai nên gọi API destructive tại KMS?**
+**11. Who should call destructive APIs at the KMS?**
 
-Executor service có workload identity và quyền provider giới hạn, sau khi workflow xác minh approval.
+An executor service with a workload identity and narrow provider permissions, after the workflow verifies approvals.
 
-**12. Operator có nên giữ quyền destroy trực tiếp không?**
+**12. Should operators retain direct destroy permissions?**
 
-Thông thường không; direct permission có thể bypass approval workflow.
+Generally no; direct permissions allow bypassing the approval workflow.
 
-**13. Auto-approval phù hợp với loại operation nào?**
+**13. Which operations suit auto-approval?**
 
-Operation low-risk, scope hẹp, có policy rõ, rate limit, audit và điều kiện tự động đáng tin cậy.
+Low-risk, narrow-scope operations with clear policies, rate limits, auditing, and reliable automated checks.
 
-**14. HSM dual control có thể được thay bằng hai nút approve trên web không?**
+**14. Can two web approval clicks replace HSM dual control?**
 
-Không. HSM phải enforce operator role/quorum theo semantics của thiết bị.
+No. The HSM must enforce operator roles/quorums per device semantics.
 
-**15. Approval có thay thế dependency check không?**
+**15. Does approval replace dependency checks?**
 
-Không. Dependency và retention phải được kiểm tra trước và ngay trước execute.
+No. Dependencies and retention must be checked beforehand and immediately prior to execution.
 
-**16. Nếu provider timeout thì có retry ngay không?**
+**16. On provider timeout, should you retry immediately?**
 
-Không. Cần reconcile provider operation ID và state trước khi retry.
+No. Reconcile provider operation IDs and states before retrying.
 
-**17. Break-glass có phải quyền vĩnh viễn không?**
+**17. Are break-glass privileges permanent?**
 
-Không. Quyền phải ngắn hạn, giới hạn scope và được hậu kiểm.
+No. Privileges must be short-lived, narrowly scoped, and retrospectively reviewed.
 
-**18. Có nên để SIEM tự approve destroy khi alert critical không?**
+**18. Should a SIEM auto-approve destruction on critical alerts?**
 
-Không nếu chưa có policy và authorization được thiết kế trước; alert không tự thay thế approval.
+Not without pre-designed policies and authorizations; alerts do not substitute for approvals.
 
-**19. Approval record có nên lưu secret value không?**
+**19. Should approval records store secret values?**
 
-Không. Chỉ lưu metadata và reference tới evidence/identity assertion.
+No. Store only metadata and references to evidence/identity assertions.
 
-**20. Operator approval workflow được coi là an toàn khi nào?**
+**20. When is an operator approval workflow considered secure?**
 
-Khi approval gắn đúng request bất biến, identity/quorum hợp lệ, context được recheck, executor bị giới hạn, provider result được xác minh và audit đầy đủ.
+When approvals bind to immutable requests, identities/quorums are valid, context is rechecked, executors are constrained, provider outcomes are verified, and auditing is complete.
 
-## 33. Tài liệu tham khảo
+## 33. References
 
-- NIST SP 800-53 Rev. 5 — Security and Privacy Controls: separation of duties, least privilege, access enforcement, dual authorization và audit.
-- NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management: key lifecycle, protection và operational controls.
+- NIST SP 800-53 Rev. 5 — Security and Privacy Controls: separation of duties, least privilege, access enforcement, dual authorization, and auditing.
+- NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management: key lifecycle, protection, and operational controls.
 - NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management.
 - NIST SP 800-63B-4 — Digital Identity Guidelines: Authentication and Authenticator Management.
 - NIST SP 800-92 — Guide to Computer Security Log Management.
-- RFC 8785 — JSON Canonicalization Scheme (JCS), khi hệ thống dùng JSON canonicalization và đáp ứng đúng profile.
-- Tài liệu IAM, approval workflow, key policy và audit logging của KMS/HSM đang triển khai.
-- Quy trình nội bộ về change management, separation of duties, emergency access và HSM ceremony.
-
+- RFC 8785 — JSON Canonicalization Scheme (JCS), when systems use JSON canonicalization matching the profile.
+- Documentation for IAM, approval workflows, key policies, and audit logging of the deployed KMS/HSM.
+- Internal procedures for change management, separation of duties, emergency access, and HSM ceremonies.

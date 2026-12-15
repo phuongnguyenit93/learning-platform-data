@@ -1,143 +1,143 @@
-# Audit readiness — Sẵn sàng kiểm toán luồng khôi phục tài khoản
+# Audit readiness
 
-## 1. Mục tiêu: trả lời câu hỏi kiểm toán bằng bằng chứng có thể kiểm tra
+## 1. Goal: answer audit questions with verifiable evidence
 
-Một hệ thống gửi được email đặt lại mật khẩu chưa đủ chứng minh rằng luồng khôi phục tài khoản được kiểm soát. Khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, hệ thống có thể cấp lại một đường truy cập rất mạnh. Người đánh giá cần biết quyền đó được cấp cho ai, dựa trên bằng chứng nào, trong phạm vi nào và với những kiểm soát nào.
+A system that can send password-reset emails does not prove the account recovery flow is controlled. When users lose their password, MFA, passkey, or authentication device, the system can grant a very powerful access path. Assessors need to know to whom that privilege was granted, based on what evidence, within what scope, and with which controls.
 
-Audit readiness là trạng thái tổ chức có thể cung cấp bằng chứng phù hợp để người đánh giá kiểm tra các tuyên bố về thiết kế và hoạt động của kiểm soát trong một phạm vi, một khoảng thời gian xác định.
+Audit readiness is the state in which an organization can provide appropriate evidence for an assessor to verify claims about the design and operation of controls within a defined scope and timeframe.
 
-Trong module SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, trọng tâm là chứng minh được chuỗi:
+In the SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY module, the focus is proving the chain:
 
 ~~~text
-Yêu cầu được xác định là áp dụng
-    → Chính sách có hiệu lực
-    → Kiểm soát được triển khai
-    → Quyết định cho một giao dịch recovery
-    → Thay đổi thực tế tại hệ thống có thẩm quyền
-    → Kết quả và bằng chứng có thể đối chiếu
+Requirement identified as applicable
+    → Policy in effect
+    → Control implemented
+    → Decision for a recovery transaction
+    → Actual change at an authoritative system
+    → Reconcilable outcomes and evidence
 ~~~
 
-Một mắt xích thiếu làm giới hạn kết luận. Ví dụ, có policy yêu cầu thu hồi session không chứng minh API tài nguyên đã từ chối session cũ. Có log “recovery approved” không chứng minh người phê duyệt có quyền tại thời điểm phê duyệt.
+A single missing link limits the conclusion. For example, having a policy requiring session revocation does not prove resource APIs rejected old sessions. Having a log saying "recovery approved" does not prove the approver held authority at approval time.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định ranh giới kiểm toán cho từng đường khôi phục tài khoản.
-- Xây ma trận nối yêu cầu, kiểm soát, owner và bằng chứng.
-- Thiết kế bằng chứng nghiệp vụ mà không đưa bí mật xác thực vào log.
-- Phân biệt bằng chứng thiết kế với bằng chứng hoạt động trong kỳ.
-- Kiểm tra độ đầy đủ, tính toàn vẹn và nguồn gốc của bằng chứng.
-- Chuẩn bị tập giao dịch, mẫu kiểm tra và hồ sơ ngoại lệ có thể tái lập.
-- Trả lời trung thực những câu hỏi còn thiếu bằng chứng.
+- Define audit boundaries for each account recovery path.
+- Build a matrix connecting requirements, controls, owners, and evidence.
+- Design business evidence without putting authentication secrets into logs.
+- Distinguish design evidence from operating evidence across a period.
+- Verify completeness, integrity, and provenance of evidence.
+- Prepare reproducible transaction sets, test samples, and exception records.
+- Answer honestly on questions where evidence is still missing.
 
-Các control ID, schema, số liệu, trạng thái đánh giá và tình huống trong bài là thiết kế minh họa cho một sản phẩm giả định. Chúng không phải biểu mẫu bắt buộc của một cơ quan kiểm toán.
+The control IDs, schemas, metrics, assessment statuses, and scenarios in this lesson are illustrative designs for a hypothetical product. They are not mandatory forms of any auditing body.
 
-## 2. Xác định đúng điều cần chứng minh
+## 2. Determine exactly what needs to be proven
 
-### 2.1. Thiết kế, triển khai và hoạt động là ba lớp khác nhau
+### 2.1. Design, implementation, and operation are three distinct layers
 
-| Lớp đánh giá | Câu hỏi | Bằng chứng phù hợp | Giới hạn |
+| Assessment layer | Question | Appropriate evidence | Limitations |
 |---|---|---|---|
-| Thiết kế | Kiểm soát được đề xuất có xử lý rủi ro không? | Policy, threat model, thiết kế và phân tích đường đi vòng | Chưa chứng minh đã triển khai |
-| Triển khai | Cơ chế đó có tồn tại ở hệ thống trong phạm vi không? | Cấu hình thực tế, phiên bản, kiểm tra tích hợp và triển khai | Một thời điểm chưa đại diện cho cả kỳ |
-| Hoạt động | Kiểm soát có vận hành theo yêu cầu trong khoảng được xét không? | Tập giao dịch trong kỳ, mẫu đối chiếu, kết quả giám sát và xử lý ngoại lệ | Kết luận phụ thuộc phạm vi và phương pháp kiểm tra |
+| Design | Does the proposed control address the risk? | Policy, threat model, design, and bypass-path analysis | Does not prove implementation |
+| Implementation | Does the mechanism exist in the in-scope system? | Actual configuration, versions, integration checks, and deployment | A point in time does not represent the entire period |
+| Operation | Did the control operate as required during the review window? | Period transactions, reconciliation samples, monitoring outputs, and exception handling | Conclusions depend on scope and testing methodology |
 
-Một unit test cho token dùng một lần là bằng chứng hữu ích về một phần cơ chế. Nó không tự trả lời token trên production có bị tiêu thụ nguyên tử, mọi endpoint có dùng cùng kiểm tra hay cấu hình có bị đổi giữa kỳ hay không.
+A unit test for single-use tokens is useful evidence for part of a mechanism. It does not itself answer whether production tokens are consumed atomically, whether every endpoint uses the same check, or whether configuration changed mid-period.
 
-Ngược lại, một giao dịch production thành công cũng không tự chứng minh thiết kế chống replay đúng. Cần bằng chứng cho cả hành vi hợp lệ lẫn hành vi phải bị từ chối.
+Conversely, a successful production transaction does not prove anti-replay design is sound. Evidence is needed for both valid behavior and behavior that must be rejected.
 
-### 2.2. Chốt cơ sở áp dụng trước khi lập checklist
+### 2.2. Lock down applicability criteria before building checklists
 
-Một hồ sơ yêu cầu nên ghi nguồn, phiên bản, điều khoản liên quan, phạm vi áp dụng, cách diễn giải và người có trách nhiệm xác nhận. Nguồn có thể là hợp đồng, chính sách nội bộ, tiêu chuẩn được tổ chức lựa chọn hoặc nghĩa vụ được xác định bởi bộ phận có thẩm quyền.
+A requirement record should state source, version, relevant clauses, applicability scope, interpretation, and the accountable confirming owner. Sources may include contracts, internal policies, organization-selected standards, or obligations identified by an authoritative unit.
 
-[NIST SP 800-53A Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/a/r5/final) cung cấp phương pháp và thủ tục đánh giá kiểm soát bảo mật, quyền riêng tư, đồng thời cho phép điều chỉnh theo bối cảnh quản lý rủi ro. Bài học dùng tư duy lập kế hoạch và đối chiếu bằng chứng đó, không tuyên bố rằng hoàn thành một bảng là đạt chứng nhận.
+[NIST SP 800-53A Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/a/r5/final) provides methods and procedures for assessing security and privacy controls while allowing tailoring to risk management context. This lesson adopts that planning and evidence-reconciliation mindset without claiming that filling a table achieves certification.
 
-Đối với một hệ thống lựa chọn áp dụng hướng dẫn định danh số của NIST, cần đối chiếu đúng mức bảo đảm và phương thức recovery. [NIST SP 800-63B-4, phần Account Recovery và Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/) phân biệt các phương thức recovery và yêu cầu thông báo liên quan. Vì vậy, tuyên bố “có gửi OTP là đáp ứng recovery theo NIST” cần được kiểm tra lại theo điều khoản thực sự áp dụng.
+For a system choosing to apply NIST digital identity guidance, the exact assurance level and recovery method must be cross-checked. [NIST SP 800-63B-4, Account Recovery and Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/) distinguishes recovery methods and related notification requirements. Thus, a claim that "sending an OTP satisfies NIST recovery" must be re-examined against the actually applicable clauses.
 
-Bài học không ấn định một thời hạn lưu bằng chứng, thời hạn thông báo hay mức bảo đảm xác thực cho mọi sản phẩm. Những giá trị đó phải được xác định trong cơ sở áp dụng của hệ thống cụ thể.
+This lesson does not prescribe a universal evidence retention period, notification deadline, or authentication assurance level for every product. Those values must be determined in the applicability criteria of the specific system.
 
-### 2.3. Viết tuyên bố đủ cụ thể để bị bác bỏ
+### 2.3. Write claims specific enough to be falsified
 
-Tuyên bố “recovery của chúng tôi an toàn” khó kiểm tra. Một tuyên bố tốt chỉ rõ hành động, phạm vi, điều kiện và tiêu chí.
+A claim like "our recovery is secure" is hard to verify. A good claim specifies action, scope, conditions, and criteria.
 
 ~~~text
-Trong kỳ được xét, mọi thao tác thay MFA qua nhánh hỗ trợ
-phải có một phê duyệt còn hiệu lực, gắn với đúng tenant,
-account, loại thao tác và phiên bản bằng chứng.
+During the review period, every MFA replacement operation via the support branch
+must have a valid approval bound to the exact tenant,
+account, operation type, and evidence version.
 
-Thao tác commit phải kiểm tra các ràng buộc đó tại server.
-Các trường hợp ngoại lệ phải được nhận diện riêng.
+The commit operation must check those bindings on the server.
+Exception cases must be separately identified.
 ~~~
 
-Người đánh giá có thể tìm một mutation thiếu phê duyệt, một phê duyệt của tenant khác hoặc một đường ghi bỏ qua kiểm tra để bác bỏ tuyên bố. Khả năng kiểm tra này làm tuyên bố có giá trị hơn một khẩu hiệu.
+An assessor can look for an unapproved mutation, an approval from another tenant, or a write path bypassing checks to falsify the claim. This testability makes a claim far more valuable than a slogan.
 
-## 3. Ranh giới kiểm toán của account recovery
+## 3. Audit boundaries of account recovery
 
-### 3.1. Kiểm kê theo đường nghiệp vụ và nơi thực thi quyền
+### 3.1. Inventory by business path and enforcement point
 
-Tối thiểu cần xác định những đường tồn tại trong sản phẩm:
+At minimum, identify the paths that exist in the product:
 
-| Đường nghiệp vụ | Câu hỏi về ranh giới |
+| Business path | Boundary questions |
 |---|---|
-| Quên mật khẩu | Ai phát hành và xác minh quyền đặt lại mật khẩu? |
-| Mất MFA | Ai được cho phép loại bỏ hoặc thay factor? |
-| Mất passkey hoặc thiết bị | Làm thế nào ràng buộc authenticator mới sau khi xác minh? |
-| Recovery code | Mã được phát hành, thay thế và tiêu thụ ở đâu? |
-| Hỗ trợ thủ công | Công cụ nào có thể phê duyệt hoặc trực tiếp đổi credential? |
-| Quản trị tenant | Quyền quản trị có giới hạn đúng tenant và account không? |
-| Luồng cũ hoặc batch | Có đường thay credential không đi qua API chính không? |
-| Thu hồi quyền sau recovery | Session, refresh token và resource nào thực thi quyết định? |
-| Gửi thông báo | Ai chọn địa chỉ, gửi, retry và xác nhận trạng thái? |
+| Forgot password | Who issues and verifies permission to reset the password? |
+| Lost MFA | Who is permitted to remove or replace factors? |
+| Lost passkey or device | How is a new authenticator bound after verification? |
+| Recovery codes | Where are codes issued, replaced, and consumed? |
+| Manual support | Which tools can approve or directly change credentials? |
+| Tenant administration | Are admin privileges bounded to the exact tenant and account? |
+| Legacy or batch flows | Are there credential-modification paths bypassing the main API? |
+| Post-recovery privilege revocation | Which sessions, refresh tokens, and resources enforce the decision? |
+| Notification sending | Who picks addresses, sends, retries, and confirms status? |
 
-Trong trường hợp mất passkey, bằng chứng thường cần giải thích quyền đăng ký credential mới và việc xử lý credential cũ theo chính sách. Không mô tả recovery như một cơ chế lấy lại private key mà dịch vụ vốn không nắm giữ.
+In lost-passkey cases, evidence usually needs to explain authorization to register a new credential and handling of old credentials per policy. Do not describe recovery as a mechanism to retrieve private keys that the service never held.
 
-Chỉ bao quát những đường thực sự tồn tại. Nếu một đường không tồn tại, ghi căn cứ thay vì để người đọc tự đoán.
+Cover only paths that actually exist. If a path does not exist, record the basis rather than leaving readers to guess.
 
-### 3.2. Phân biệt bên sở hữu, bên vận hành và bên cung cấp bằng chứng
+### 3.2. Distinguish owners, operators, and evidence providers
 
-Một dịch vụ email có thể chứng minh đã nhận yêu cầu gửi. Nó không chứng minh ứng dụng đã chọn đúng địa chỉ thông báo theo policy.
+An email service can prove it accepted a send request. It does not prove the application picked the right notification address per policy.
 
-Một nhà cung cấp xác minh danh tính có thể trả kết quả. Ứng dụng vẫn cần chứng minh đã kiểm tra chữ ký hoặc nguồn kết quả, gắn đúng giao dịch và áp dụng đúng điều kiện trước khi cấp quyền.
+An identity verification provider can return a result. The application still must prove it verified the signature or source of the result, bound it to the right transaction, and applied the right conditions before granting permissions.
 
-Với từng dependency, nên ghi:
+For each dependency, record:
 
-- Bên nào quyết định cho phép recovery.
-- Bên nào thực hiện thay đổi credential.
-- Bên nào lưu dữ liệu và bản ghi có thẩm quyền.
-- Bên nào có quyền sửa cấu hình hoặc bỏ qua cơ chế bình thường.
-- Bằng chứng nào có thể lấy và bằng chứng nào nằm ngoài khả năng quan sát.
+- Which party decides to allow recovery.
+- Which party executes credential changes.
+- Which party holds data and authoritative records.
+- Which party has permission to alter configuration or bypass normal mechanisms.
+- Which evidence can be obtained and which lies outside observability.
 
-Một báo cáo đánh giá của provider chỉ hỗ trợ kết luận trong dịch vụ, thời kỳ và phạm vi mà báo cáo đó bao phủ. Không dùng tên chứng nhận của provider để thay cho bằng chứng tích hợp của ứng dụng.
+A provider's assessment report supports conclusions only for the service, period, and scope covered by that report. Do not use a provider's certification name in place of application integration evidence.
 
-### 3.3. Thời gian và phiên bản thuộc phạm vi
+### 3.3. In-scope timeframe and versions
 
-Hồ sơ phạm vi cần nêu thời gian bắt đầu, kết thúc, múi giờ, môi trường, nhóm account hoặc tenant, các phiên bản có hiệu lực và các loại giao dịch được xét.
+The scope record must state start time, end time, time zone, environment, account groups or tenants, active versions, and transaction types under review.
 
-Nếu policy thay đổi giữa kỳ, chia phần đánh giá theo phiên bản và thời điểm hiệu lực. Không dùng cấu hình hiện tại làm bằng chứng rằng toàn bộ kỳ trước cũng sử dụng cấu hình đó.
+If policy changed mid-period, split the assessment by version and effective timestamp. Do not use current configuration as evidence that the entire prior period used the same configuration.
 
-## 4. Xây ma trận kiểm soát và bằng chứng
+## 4. Building a control and evidence matrix
 
-Ma trận nên bắt đầu từ rủi ro và tuyên bố cần kiểm tra, thay vì bắt đầu từ những ảnh chụp màn hình đang có sẵn.
+The matrix should start from risks and claims to test, rather than starting from screenshots already on hand.
 
-| ID minh họa | Tuyên bố cần kiểm tra | Bằng chứng thiết kế | Bằng chứng hoạt động | Owner |
+| Illustrative ID | Claim to verify | Design evidence | Operating evidence | Owner |
 |---|---|---|---|---|
-| REC-01 | Bằng chứng xác minh đáp ứng policy của nhánh recovery | Quy tắc chấp nhận, ràng buộc mức rủi ro | Quyết định gắn policy và reference tới kết quả xác minh | Identity |
-| REC-02 | Quyền recovery chỉ có scope cho hành động được phép | Mô hình grant và kiểm tra authorization | Đối chiếu tenant, account, action ở grant và mutation | Recovery |
-| REC-03 | Quyền một lần không tạo thêm mutation ngoài hợp đồng | Ranh giới nguyên tử và quy tắc retry | Kết quả test cạnh tranh, đối chiếu mutation theo grant | Credential |
-| REC-04 | Thao tác hỗ trợ có actor và quyền hợp lệ | Ma trận quyền và quy trình phê duyệt | Lịch sử cấp quyền, phê duyệt, action và ngoại lệ | Support |
-| REC-05 | Quyền cũ bị xử lý theo policy sau recovery | Thiết kế revocation và inventory resource | Mốc yêu cầu, mốc hiệu lực và kiểm tra ở resource liên quan | Session |
-| REC-06 | Thông báo được phát sinh đúng sự kiện và địa chỉ | Quy tắc thông báo, retry, xử lý lỗi | Event, reference địa chỉ theo phiên bản, trạng thái provider | Messaging |
-| REC-07 | Bằng chứng được bảo vệ và truy xuất đúng quyền | Thiết kế quyền đọc/ghi và lưu giữ | Kiểm tra quyền, truy cập kho, xuất dữ liệu và phục hồi | Platform |
-| REC-08 | Thay đổi policy và ngoại lệ được kiểm soát | Quy trình thay đổi và phạm vi override | Approval, diff, deployment, thời hạn ngoại lệ và review | Security |
+| REC-01 | Verification evidence satisfies the recovery branch policy | Acceptance rules, risk-level bindings | Decisions bound to policy and references to verification outcomes | Identity |
+| REC-02 | Recovery permissions are scoped only to permitted actions | Grant model and authorization checks | Reconciliation of tenant, account, and action across grants and mutations | Recovery |
+| REC-03 | Single-use permissions do not create extra mutations outside contract | Atomic boundaries and retry rules | Concurrency test results, reconciliation of mutations per grant | Credential |
+| REC-04 | Support actions have valid actors and permissions | Permission matrix and approval workflows | Grant history, approvals, actions, and exceptions | Support |
+| REC-05 | Old privileges are handled per policy after recovery | Revocation design and resource inventory | Request timestamps, effective timestamps, and checks at relevant resources | Session |
+| REC-06 | Notifications are generated on the right events and addresses | Notification rules, retries, error handling | Events, versioned address references, provider statuses | Messaging |
+| REC-07 | Evidence is protected and retrieved under proper permissions | Read/write access and retention design | Permission checks, store access, data exports, and restores | Platform |
+| REC-08 | Policy changes and exceptions are controlled | Change process and override scope | Approvals, diffs, deployments, exception expirations, and reviews | Security |
 
-Mỗi hàng cần có tiêu chí chấp nhận đủ rõ. Với REC-03, “có cột usedAt” không phải tiêu chí chứng minh chống sử dụng lại. Một tiêu chí có thể yêu cầu hai yêu cầu cạnh tranh không tạo hai business mutation độc lập từ cùng một quyền chỉ cho phép một mutation.
+Each row requires clear acceptance criteria. For REC-03, "has a `usedAt` column" is not proof of anti-reuse. A criterion may require that two concurrent requests do not create two independent business mutations from a single permission allowing only one mutation.
 
-Không phải mọi kiểm soát cần cùng loại bằng chứng hoặc cùng phương pháp lấy mẫu. Chính sách phân quyền có thể cần kiểm tra cả quyền được cấp lẫn quyền đã bị từ chối; kiểm soát hoạt động liên tục có thể cần dữ liệu xuyên suốt kỳ thay vì một ảnh chụp tại thời điểm cuối.
+Not every control needs the same evidence type or sampling method. Authorization policies may require checking both granted and denied privileges; continuous operational controls may require data across the period rather than a single end-of-period snapshot.
 
-## 5. Thiết kế chuỗi bằng chứng cho một giao dịch
+## 5. Designing an evidence chain for a transaction
 
-### 5.1. Tách quyết định, mutation và hiệu lực
+### 5.1. Separate decisions, mutations, and enforcement
 
-Một chuỗi sự kiện minh họa:
+An illustrative event sequence:
 
 ~~~text
 recovery.request.received
@@ -151,23 +151,23 @@ recovery.request.received
     → recovery.notification.dispatched
 ~~~
 
-Chuỗi thực tế có thể khác; không phải giao dịch nào cũng có tất cả sự kiện. Điểm cần giữ là mỗi tên sự kiện có ý nghĩa rõ và được phát sinh ở nơi đủ thẩm quyền xác nhận.
+Actual sequences may differ; not every transaction emits all events. What matters is that each event name has clear meaning and is emitted where authority exists to confirm it.
 
-Một log tại controller nói “password changed” trước khi database commit không phải bằng chứng mutation đã thành công. Một event từ session service nói “revocation requested” không đồng nghĩa mọi resource đã từ chối access token.
+A controller log saying "password changed" before database commit is not evidence the mutation succeeded. An event from the session service saying "revocation requested" does not mean every resource has already rejected old access tokens.
 
-Thứ tự hiển thị tại collector cũng không tự chứng minh thứ tự commit. Cần giữ thời gian tại nguồn, thời gian nhận, version hoặc sequence khi cơ chế cung cấp được, và giới hạn về đồng bộ thời gian.
+Display ordering at a collector also does not prove commit ordering. Preserve source timestamps, ingestion timestamps, versions or sequences when the mechanism provides them, and clock-synchronization limits.
 
-### 5.2. Những định danh cần nối được với nhau
+### 5.2. Identifiers that must link together
 
-Nên có một recovery transaction reference ổn định, một mutation reference từ authority và những liên kết đủ để tìm lại quyết định cấp quyền.
+There should be a stable recovery transaction reference, a mutation reference from the authority, and links sufficient to locate the authorization decision.
 
-Các định danh dùng để audit phải là reference không có khả năng tự cấp quyền. Không dùng recovery token, session cookie hay bearer grant làm correlation ID.
+Audit identifiers must be references without self-authorizing capability. Do not use recovery tokens, session cookies, or bearer grants as correlation IDs.
 
-Trong hệ thống đa tenant, tenant là một phần của khóa đối chiếu. Account ID hoặc mutation ID chỉ duy nhất trong một tenant không được đem join như thể duy nhất toàn hệ thống.
+In multi-tenant systems, tenant is part of the reconciliation key. Account IDs or mutation IDs unique only within one tenant must not be joined as if globally unique.
 
-Một request từ người chưa xác thực có thể chưa liên kết được với account có thật. Bản ghi cần phản ánh mức biết thực tế, giữ response bên ngoài phù hợp với thiết kế chống dò account và hạn chế quyền đọc dữ liệu nội bộ có thể tiết lộ sự tồn tại của account.
+A request from an unauthenticated caller may not yet link to a real account. Records must reflect actual knowledge level, keep external responses aligned with anti-enumeration design, and restrict read access to internal data that could reveal account existence.
 
-### 5.3. Ví dụ event tối thiểu có ý nghĩa nghiệp vụ
+### 5.3. Example minimal business-meaningful event
 
 ~~~json
 {
@@ -205,91 +205,91 @@ Một request từ người chưa xác thực có thể chưa liên kết đư�
 }
 ~~~
 
-Đây là dữ liệu tổng hợp. Schema không chứa mã recovery, seed TOTP, private key, password, access token hoặc bản chụp giấy tờ.
+This is synthetic data. The schema contains no recovery codes, TOTP seeds, private keys, passwords, access tokens, or document scans.
 
-Principal thực hiện mutation và người khởi xướng có thể khác nhau. Nếu chỉ ghi principal dịch vụ, người đánh giá có thể không xác định được nhân viên nào đã phê duyệt. Tuy nhiên, các reference này chỉ có giá trị khi được gắn từ ngữ cảnh tin cậy và có bản ghi nguồn để đối chiếu; không tin actor ID do client tự gửi.
+The principal executing the mutation and the initiating actor may differ. Recording only the service principal can prevent assessors from identifying which staff member approved it. However, these references are valid only when attached from trusted context with source records to reconcile; do not trust client-submitted actor IDs.
 
-Ghi policyRef cũng chưa đủ nếu policy có thể bị sửa tại chỗ mà không giữ lịch sử. Reference phải trỏ tới nội dung có thể xác định lại trong kỳ được xét.
+Recording `policyRef` is also insufficient if policies can be edited in place without preserving history. References must point to content reconstructible for the period under review.
 
-### 5.4. Chọn dữ liệu theo mục đích
+### 5.4. Select data by purpose
 
-[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) đề xuất ghi rõ thời điểm, nguồn, chủ thể, hành động và kết quả; đồng thời chỉ dẫn loại trừ bí mật xác thực và bảo vệ dữ liệu log.
+[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) recommends clearly recording timestamp, source, subject, action, and outcome, while instructing to exclude authentication secrets and protect log data.
 
-Áp dụng vào recovery, ưu tiên loại bằng chứng, kết quả kiểm tra, policy áp dụng và reference có kiểm soát. Người được cấp quyền có thể truy cập hồ sơ xác minh chi tiết khi cần; một dashboard rộng không cần chứa toàn bộ hồ sơ đó.
+Applied to recovery, prioritize evidence type, check results, applied policy, and controlled references. Authorized personnel can access detailed verification records when needed; broad dashboards do not need to hold those full records.
 
-Dùng định danh giả làm giảm lộ dữ liệu trực tiếp nhưng không tự làm dữ liệu thành vô danh. Nếu có thể nối reference về một người, vẫn cần quản lý quyền và vòng đời dữ liệu phù hợp.
+Using pseudonymous identifiers reduces direct data exposure without making data anonymous. If references can link back to a person, appropriate access controls and data lifecycles remain required.
 
-## 6. Làm cho bằng chứng phản ánh commit thực tế
+## 6. Making evidence reflect actual commits
 
-### 6.1. Khoảng trống khi ghi nghiệp vụ và ghi audit tách rời
+### 6.1. Gaps when business writes and audit writes are decoupled
 
-Hai lỗi phổ biến:
+Two common mistakes:
 
 ~~~text
-Ghi audit trước:
-  audit ghi thành công
-  → transaction nghiệp vụ rollback
-  → audit mô tả một mutation chưa từng tồn tại
+Writing audit before:
+  audit records success
+  → business transaction rolls back
+  → audit describes a mutation that never existed
 
-Ghi audit sau:
-  transaction nghiệp vụ commit
-  → tiến trình dừng trước khi gửi audit
-  → mutation tồn tại nhưng luồng audit không có bản ghi tương ứng
+Writing audit after:
+  business transaction commits
+  → process crashes before sending audit
+  → mutation exists while audit stream lacks a matching record
 ~~~
 
-Không khắc phục bằng cách đổi tên mọi event thành “success”. Cần mô tả ý nghĩa tại thời điểm phát sinh và chọn cơ chế bảo đảm phù hợp.
+Do not fix this by renaming every event to "success". Describe meaning at emission time and select an appropriate guarantee mechanism.
 
-### 6.2. Transactional outbox trong trường hợp cùng database
+### 6.2. Transactional outbox in single-database architectures
 
-Với kiến trúc mà credential mutation và outbox nằm trong cùng database transaction, có thể ghi cả hai nguyên tử:
+In architectures where credential mutation and outbox share the same database transaction, both can be written atomically:
 
 ~~~text
 BEGIN TRANSACTION
-  kiểm tra quyền recovery, scope, thời hạn và trạng thái tại authority
-  kiểm tra điều kiện consume grant theo cơ chế cạnh tranh được chọn
-  thực hiện mutation credential được phép
-  ghi trạng thái consume grant
-  ghi outbox event mô tả mutation đã thực hiện
+  verify recovery privilege, scope, expiration, and state at authority
+  verify grant consumption condition under chosen concurrency mechanism
+  perform authorized credential mutation
+  record grant consumed state
+  write outbox event describing executed mutation
 COMMIT
 
 dispatcher:
-  lấy outbox record đã commit
-  gửi tới audit sink có xác thực nguồn
-  retry với cùng eventId khi cần
+  fetch committed outbox records
+  send to source-authenticated audit sink
+  retry with same eventId when needed
 ~~~
 
-Ví dụ này giả định các thao tác cần nguyên tử nằm trong cùng ranh giới transaction. Nếu credential authority ở dịch vụ khác, không thể chỉ thêm một outbox local rồi tuyên bố toàn bộ chuỗi phân tán đã nguyên tử.
+This example assumes the operations requiring atomicity sit inside the same transaction boundary. If the credential authority lives in another service, adding a local outbox alone does not make the entire distributed chain atomic.
 
-Dispatcher có thể gửi trùng khi không biết lần gửi trước đã được nhận hay chưa. Audit sink cần xử lý trùng theo định danh ổn định; không đếm mỗi lần nhận là một mutation mới.
+The dispatcher may send duplicates when uncertain whether a prior send was received. The audit sink must deduplicate by stable identifier; do not count every delivery as a new mutation.
 
-Outbox hỗ trợ việc giao event phản ánh commit, nhưng vẫn cần giám sát backlog, retry, dead letter, quyền sửa dữ liệu và tính đúng của nội dung event. Nó không chứng minh mọi đường mutation đều đã được instrument.
+An outbox helps ensure emitted events reflect commits, yet still requires monitoring backlogs, retries, dead letters, data-modification permissions, and event content accuracy. It does not prove every mutation path has been instrumented.
 
-### 6.3. Sự kiện không có mutation cũng cần bằng chứng riêng
+### 6.3. Events without mutations also need dedicated evidence
 
-Đối chiếu với mutation authority chỉ bao phủ những thay đổi đã commit. Nó không cho biết đã bỏ sót bao nhiêu lần từ chối, bao nhiêu lần dò mã hoặc bao nhiêu quyết định bị hủy.
+Reconciling against the mutation authority covers only committed changes. It does not reveal how many rejections, code-guessing attempts, or canceled decisions occurred.
 
-Đối với các sự kiện đó, cần nguồn kiểm kê phù hợp như transaction registry, authorization decision store hoặc bộ đếm có ranh giới rõ. Không dùng số mutation thành công làm mẫu số cho tỷ lệ ghi nhận toàn bộ lần thử recovery.
+For those events, use an appropriate inventory source such as a transaction registry, authorization decision store, or clearly bounded counters. Do not use the count of successful mutations as the denominator for logging coverage of all recovery attempts.
 
-Chính sách khi audit pipeline gián đoạn cũng cần rõ. Có thể tiếp tục một số bước ít rủi ro, giữ bền dữ liệu chờ gửi hoặc tạm hạn chế nhánh nhạy cảm theo thiết kế. Không tùy tiện khóa mọi người dùng vì collector lỗi, cũng không cho phép một đường đặc quyền hoạt động vô hạn mà mất dấu vết.
+Policies for audit pipeline outages must also be clear. Designs may allow low-risk steps to proceed, buffer pending records durably, or temporarily restrict sensitive branches. Do not arbitrarily lock out all users because a collector fails, nor let privileged paths run indefinitely without trace.
 
-## 7. Kiểm tra độ đầy đủ của tập bằng chứng
+## 7. Verifying completeness of the evidence set
 
-### 7.1. Xác định population trước khi chọn mẫu
+### 7.1. Define the population before sampling
 
-Population là tập các phần tử đủ điều kiện trong phạm vi kiểm tra. Phải ghi đơn vị: request, recovery transaction, grant, mutation, account, phê duyệt hay quyết định.
+The population is the set of eligible items within the test scope. Units must be recorded: requests, recovery transactions, grants, mutations, accounts, approvals, or decisions.
 
-Một account có thể có nhiều request và nhiều transaction. Một transaction có thể phát sinh nhiều lần giao lại cùng event. Nếu không phân biệt đơn vị, số liệu sẽ bị phóng đại hoặc đánh giá thiếu.
+One account can have multiple requests and multiple transactions. One transaction can trigger multiple redeliveries of the same event. Without distinguishing units, metrics get inflated or undercounted.
 
-Khi kiểm tra “mọi mutation nhạy cảm có audit”, nguồn population nên xuất phát từ nơi biết mutation thực sự đã commit, kết hợp kiểm kê những đường ghi có thể bỏ qua nguồn đó. Nếu chỉ lấy event từ audit sink rồi hỏi event nào có audit, phép kiểm tra trở thành vòng tròn.
+When checking "every sensitive mutation has an audit event", the population source should originate where mutations actually committed, combined with inventorying write paths that could bypass that source. Pulling events from the audit sink and asking which events have audits becomes circular.
 
-### 7.2. Ví dụ đối chiếu bằng SQL
+### 7.2. SQL reconciliation example
 
-Giả sử hệ thống có hai tập dữ liệu được xuất với quyền chỉ đọc:
+Suppose the system has two datasets exported with read-only permissions:
 
-- credential_mutation: bản ghi mutation đã commit từ authority.
-- audit_event_export: event đã thu thập, có thông tin nguồn và định danh mutation.
+- `credential_mutation`: committed mutation records from the authority.
+- `audit_event_export`: collected events, including source info and mutation identifiers.
 
-Ví dụ PostgreSQL dưới đây tìm mutation thiếu event tương ứng. Các tên bảng, trường và biến đầu vào là minh họa; truy vấn không được thực thi trong bài học.
+The PostgreSQL example below finds mutations missing a matching event. Table names, fields, and input parameters are illustrative; the query is not executed in this lesson.
 
 ~~~sql
 SELECT
@@ -318,113 +318,113 @@ WHERE m.committed_at >= :period_start
   );
 ~~~
 
-Điều kiện NOT EXISTS tránh việc giao event trùng làm nhân số dòng của phép đối chiếu này. Nó không kiểm tra được mọi lỗi nội dung như policyRef sai hay actorRef bị giả; những thuộc tính đó cần tiêu chí khác.
+`NOT EXISTS` prevents duplicate event deliveries from multiplying rows in this reconciliation. It cannot catch content bugs such as wrong `policyRef` or spoofed `actorRef`; those attributes need separate checks.
 
-Nếu mutation ID chỉ duy nhất theo authority, phải bổ sung authority ID vào khóa. Khóa đối chiếu phải theo schema thật, không được bỏ bớt thành phần chỉ vì truy vấn mẫu ngắn hơn.
+If mutation IDs are unique only per authority, include authority ID in the join key. Reconciliation keys must follow the real schema—never drop components simply to make sample queries shorter.
 
-### 7.3. Giữ rõ snapshot và event đến muộn
+### 7.3. Keep snapshots and late-arriving events explicit
 
-Cần ghi thời điểm export, khoảng commit được xét, nguồn dữ liệu, phiên bản truy vấn, điều kiện lọc và giới hạn phân trang.
+Record export time, committed window under review, data sources, query versions, filter criteria, and pagination limits.
 
-Ví dụ, mutation commit cuối kỳ có thể chưa tới collector khi export được tạo. Không lọc audit_event_export bằng một cửa sổ ingestion hẹp rồi kết luận event cuối kỳ bị mất. Cần có cutoff và cơ chế xác nhận dữ liệu đã tới mức đủ xét, hoặc ghi những phần chưa hoàn tất.
+For example, a mutation committed near the end of the period might not have reached the collector when the export was generated. Do not filter `audit_event_export` with a narrow ingestion window and conclude end-of-period events were lost. Establish a cutoff and confirmation mechanism showing data reached completeness, or record incomplete portions.
 
-“Chờ thêm một khoảng” không tự chứng minh pipeline đã đầy đủ. Có thể cần đối chiếu outbox, watermark của từng partition và các record thất bại. Cách chọn phụ thuộc kiến trúc; sự thiếu chắc chắn phải xuất hiện trong kết quả.
+"Waiting a bit longer" does not itself prove the pipeline is complete. One may need to check outboxes, per-partition watermarks, and failed records. The approach depends on architecture; remaining uncertainty must appear in the results.
 
-### 7.4. Không giải thích mọi chênh lệch bằng retry
+### 7.4. Do not explain away every discrepancy as a retry
 
-Một chênh lệch có thể đến từ event đến muộn, schema không tương thích, lọc sai tenant, phân trang thiếu, pipeline mất dữ liệu hoặc một đường mutation chưa được ghi nhận.
+A discrepancy may stem from late events, incompatible schemas, wrong tenant filters, incomplete pagination, pipeline data loss, or an uninstrumented mutation path.
 
-Mỗi nguyên nhân cần bằng chứng. Bản ghi được backfill phải giữ nguồn thực sự, thời điểm tạo lại và liên kết tới finding. Không giả thời gian ghi như thể event đã được thu thập đầy đủ ngay khi mutation xảy ra.
+Each root cause needs evidence. Backfilled records must preserve their real source, regeneration timestamp, and link to the finding. Do not falsify ingestion timestamps to make it look as though events were collected immediately when mutations occurred.
 
-Đối chiếu không có chênh lệch cũng chỉ có giá trị trong các nguồn và đường ghi đã bao phủ. Nó chưa loại trừ việc có người sửa trực tiếp credential ở một nơi nằm ngoài inventory.
+Zero discrepancies during reconciliation also holds value only within covered sources and write paths. It does not rule out someone directly editing credentials somewhere outside the inventory.
 
-## 8. Bảo vệ, lưu giữ và xuất bằng chứng
+## 8. Protecting, retaining, and exporting evidence
 
-### 8.1. Tính toàn vẹn đi cùng nguồn gốc và quyền quản trị
+### 8.1. Integrity accompanies provenance and governance
 
-Một manifest có SHA-256 giúp người nhận kiểm tra nội dung file có thay đổi kể từ lúc tạo manifest hay không. Nếu người sửa được cả file lẫn manifest, checksum đơn lẻ không cung cấp sự bảo vệ mong muốn.
+A manifest with SHA-256 helps recipients verify whether file contents changed since manifest creation. If someone can modify both the file and the manifest, a standalone checksum does not provide the desired protection.
 
-Cần kết hợp nguồn đã xác thực, kiểm soát người có quyền ghi, lịch sử xuất, phân tách quyền phù hợp và cơ chế phát hiện thay đổi. Chữ ký hoặc kho lưu trữ hạn chế sửa có thể hỗ trợ tùy kiến trúc.
+Combine authenticated sources, write-permission controls, export history, appropriate separation of duties, and tamper-detection mechanisms. Signatures or write-restricted stores may help depending on architecture.
 
-Ngay cả khi một file được ký đúng, chữ ký không chứng minh nguồn đã ghi đủ mọi sự kiện hoặc từng trường trong file phản ánh sự thật. Bằng chứng vẫn cần đối chiếu với authority và hiểu ranh giới tin cậy.
+Even when a file is validly signed, the signature does not prove the source recorded every event or that every field inside reflects reality. Evidence still needs cross-checking against authorities and clear trust boundaries.
 
-### 8.2. Kiểm soát quyền đọc và quyền xuất
+### 8.2. Control read and export permissions
 
-Nhân viên hỗ trợ cần xử lý recovery không nhất thiết được tải toàn bộ lịch sử xác minh của mọi tenant. Người đánh giá cũng chỉ cần phần dữ liệu tương ứng với phạm vi.
+Support staff handling recovery do not necessarily need to download full verification history for every tenant. Assessors also need only the slice corresponding to scope.
 
-Nên quản lý riêng quyền truy vấn, xem chi tiết nhạy cảm, xuất hàng loạt, thay cấu hình lưu giữ và xóa dữ liệu. Giữ record về hành động xuất để có thể biết ai đã lấy dữ liệu gì, vào lúc nào và phục vụ mục đích nào.
+Manage permissions separately for querying, viewing sensitive details, bulk exporting, changing retention settings, and deleting data. Keep records of export actions so it is clear who extracted what, when, and for what purpose.
 
-Nếu dùng bản đã che dữ liệu cho review, giữ phương thức nối có kiểm soát tới bản nguồn. Việc che dữ liệu cần thực hiện trước khi chia sẻ, không chỉ dựa vào lời nhắc người nhận đừng nhìn vào một cột.
+If using redacted versions for review, maintain a controlled linkage back to source records. Redaction must happen prior to sharing, not rely on asking recipients not to look at a column.
 
-### 8.3. Lưu giữ theo lớp dữ liệu và mục đích
+### 8.3. Retain by data class and purpose
 
-Hồ sơ quyết định, event kỹ thuật và ảnh giấy tờ xác minh có thể có nhu cầu lưu giữ khác nhau. Không suy rằng phải giữ toàn bộ dữ liệu thô trong suốt thời gian giữ bản tóm tắt kiểm toán.
+Decision records, technical events, and verification ID images may have different retention needs. Do not infer that all raw data must be kept as long as audit summaries.
 
-Một chính sách lưu giữ cần làm rõ chủ dữ liệu, mục đích, thời gian áp dụng, quyền thay đổi, cách truy xuất từ archive và cách xử lý khi có yêu cầu bảo toàn bằng chứng hợp lệ.
+A retention policy should clarify data owner, purpose, applicable duration, modification permissions, archive retrieval, and handling under valid preservation requests.
 
-Cơ chế bảo toàn phục vụ điều tra cần có phạm vi và người chịu trách nhiệm; không mặc định giữ mọi dữ liệu vô thời hạn. Những quyết định liên quan nghĩa vụ pháp lý phải dựa trên yêu cầu thực sự áp dụng.
+Preservation mechanisms for investigations need scope and accountable owners; do not retain all data indefinitely by default. Decisions tied to legal obligations must rest on actually applicable requirements.
 
-Cũng cần chứng minh dữ liệu còn đọc được. Một object vẫn tồn tại nhưng mất khóa giải mã, không còn schema decoder hoặc bị phân quyền sai có thể không đáp ứng nhu cầu cung cấp bằng chứng.
+Readability must also be demonstrated. An object that still exists without decryption keys, without a schema decoder, or with broken permissions may fail to satisfy evidence delivery needs.
 
-### 8.4. Không thu thập thêm bí mật để làm hồ sơ đẹp hơn
+### 8.4. Do not collect extra secrets to make records look nicer
 
-Không lưu recovery token plaintext chỉ để người đánh giá “thử lại”. Không yêu cầu cung cấp seed TOTP hoặc private key của passkey. Không gửi session cookie thật trong một file mẫu.
+Do not store plaintext recovery tokens just so assessors can "re-test". Do not request TOTP seeds or passkey private keys. Do not include live session cookies in sample files.
 
-Khi kiểm tra cơ chế, dùng dữ liệu tổng hợp hoặc tài khoản thử nghiệm được cho phép. Khi kiểm tra vận hành, dùng bản ghi quyết định, reference và kết quả có thể đối chiếu. Hai nhu cầu đó không đòi hỏi sao chép bí mật đang còn hiệu lực.
+When testing mechanisms, use synthetic data or authorized test accounts. When checking operations, use decision records, references, and reconcilable outcomes. Neither need requires copying live secrets.
 
-## 9. Lấy mẫu phản ánh rủi ro và biến thể của luồng
+## 9. Sampling reflecting risks and flow variants
 
-### 9.1. Chọn mẫu có thể giải thích và tái lập
+### 9.1. Explainable and reproducible sample selection
 
-Một kế hoạch nên ghi population, tiêu chí đủ điều kiện, cách chọn mẫu, khoảng thời gian, người thực hiện và mục tiêu của từng nhóm kiểm tra.
+A plan should document population, eligibility criteria, sampling method, timeframe, executor, and objective of each test group.
 
-Có thể kết hợp mẫu chọn theo phương pháp đã thống nhất với các trường hợp rủi ro cao, nhưng phải ghi rõ cách chọn từng phần. Không gộp các trường hợp chọn có chủ đích rồi diễn giải thành tỷ lệ đại diện thống kê cho toàn bộ hệ thống.
+Agreed sampling methods can be combined with high-risk judgmental selections, provided each part's selection method is clearly recorded. Do not mix targeted selections and interpret them as statistically representative rates for the whole system.
 
-Không có một cỡ mẫu duy nhất phù hợp mọi cuộc đánh giá. Cỡ mẫu và mức bảo đảm cần được thống nhất theo phương pháp đánh giá, rủi ro, tần suất kiểm soát và phạm vi.
+There is no single sample size fitting every assessment. Sample size and assurance must be agreed based on assessment methodology, risk, control frequency, and scope.
 
-### 9.2. Các nhóm dễ bị bỏ sót
+### 9.2. Groups easily missed
 
-| Nhóm giao dịch | Lý do cần chú ý |
+| Transaction group | Why attention is needed |
 |---|---|
-| Recovery thành công | Kiểm tra quyền cấp ra và hậu điều kiện |
-| Bị từ chối hoặc hết hạn | Kiểm tra hành vi chặn và lý do |
-| Replay, retry, yêu cầu đồng thời | Kiểm tra tính một lần và nhất quán |
-| Nhánh hỗ trợ hoặc override | Quyền mạnh, có yếu tố con người |
-| Tenant hoặc vùng triển khai khác | Cấu hình và ranh giới quyền có thể khác |
-| Thời điểm chuyển policy hoặc release | Có thể có hai phiên bản cùng phục vụ |
-| Provider lỗi hoặc gián đoạn | Dễ phát sinh fallback và mất bằng chứng |
-| Transaction bị hủy giữa chừng | Kiểm tra quyền đã cấp còn hoạt động hay không |
-| Account có MFA hoặc passkey | Cần chứng minh quyền đăng ký hay thay factor phù hợp |
+| Successful recovery | Verify granted privileges and post-conditions |
+| Denied or expired | Verify blocking behavior and reason codes |
+| Replays, retries, concurrent requests | Verify single-use and consistency |
+| Support or override branches | High privileges, human factor |
+| Different tenants or deployment regions | Configurations and permission boundaries may differ |
+| Policy or release transition points | Two versions may serve simultaneously |
+| Provider failures or outages | Prone to fallbacks and missing evidence |
+| Mid-flow canceled transactions | Verify whether already-issued permissions remain active |
+| Accounts with MFA or passkeys | Must prove permission to enroll or replace factors is proper |
 
-Nếu một nhánh không có giao dịch thực tế trong kỳ, ghi population bằng không với căn cứ. Có thể kiểm tra thiết kế và diễn tập bằng dữ liệu tổng hợp, nhưng không gọi đó là bằng chứng rằng nhánh đã vận hành thường xuyên trong production.
+If a branch had zero actual transactions in the period, record population as zero with rationale. Design and drills can be tested with synthetic data, without calling them proof of regular production operation.
 
-### 9.3. Tránh chỉ chọn những hồ sơ dễ giải thích
+### 9.3. Avoid picking only easy-to-explain records
 
-Một tập mẫu toàn các giao dịch cuối kỳ, cùng tenant, cùng release và không có lỗi sẽ che mất biến thể quan trọng.
+A sample consisting only of end-of-period transactions from one tenant, one release, and zero errors hides important variants.
 
-Giữ danh sách mẫu ban đầu, lý do thay mẫu nếu có và các hồ sơ không thể lấy được. Không loại một hồ sơ thiếu bằng chứng rồi thay bằng hồ sơ đẹp hơn mà không ghi nhận.
+Preserve the original sample list, reasons for any replacements, and unretrievable records. Do not drop a record lacking evidence and swap in a cleaner one unrecorded.
 
-## 10. Chuẩn bị evidence package có thể tái lập
+## 10. Preparing a reproducible evidence package
 
-### 10.1. Tổ chức theo câu hỏi và control
+### 10.1. Organize by question and control
 
-Một gói bằng chứng nên giúp người nhận đi từ tuyên bố tới dữ liệu nguồn mà không phải hỏi một kỹ sư riêng cho từng dòng.
+An evidence package should let a recipient trace from claims to source data without asking an engineer line by line.
 
-Các thành phần thường hữu ích:
+Commonly useful components:
 
-1. Phạm vi, kỳ kiểm tra và những phần bị loại.
-2. Danh mục yêu cầu áp dụng cùng phiên bản.
-3. Ma trận kiểm soát, owner và tiêu chí.
-4. Policy, cấu hình và lịch sử thay đổi liên quan.
-5. Population, quy tắc chọn mẫu và danh sách mẫu.
-6. Truy vấn hoặc phương pháp tạo từng tập dữ liệu.
-7. Bằng chứng theo giao dịch và bảng đối chiếu.
-8. Danh mục chênh lệch, ngoại lệ và việc khắc phục.
-9. Manifest về nguồn gốc, tính toàn vẹn và quyền truy cập.
+1. Scope, review period, and exclusions.
+2. List of applicable requirements with versions.
+3. Control matrix, owners, and criteria.
+4. Policies, configurations, and relevant change history.
+5. Population, sampling rules, and sample lists.
+6. Queries or generation methods for each dataset.
+7. Per-transaction evidence and reconciliation tables.
+8. Discrepancy list, exceptions, and remediation.
+9. Manifest covering provenance, integrity, and access permissions.
 
-Đây là cấu trúc tài liệu đề xuất, không phải yêu cầu tạo thêm file cho module học tập.
+This is a proposed documentation structure, not a requirement to create extra files for the learning module.
 
-### 10.2. Ví dụ manifest trong hồ sơ đánh giá
+### 10.2. Example manifest in an assessment record
 
 ~~~yaml
 evidencePackage:
@@ -453,210 +453,210 @@ evidencePackage:
     ownerRole: recovery-control-owner
 ~~~
 
-Các reference trong ví dụ không trỏ tới tài nguyên thật. Một manifest thực tế cần có giá trị đủ để người có quyền kiểm tra lại; không để placeholder trông như đã có bằng chứng.
+References in the example do not point to real resources. A real manifest needs values sufficient for authorized reviewers to re-verify; never leave placeholders looking like completed evidence.
 
-Không ghi “complete” chỉ vì đã nén đủ danh sách file dự kiến. Cần xem từng file có đúng phạm vi, có truy xuất được và có hỗ trợ kết luận liên quan không.
+Do not mark "complete" merely because the expected list of files was zipped. Verify each file fits scope, is retrievable, and supports the relevant conclusion.
 
-### 10.3. Bằng chứng nhạy cảm nên được dẫn chiếu có kiểm soát
+### 10.3. Sensitive evidence should be referenced under control
 
-Với một giao dịch bị nghi gian lận, bản tổng hợp có thể nêu kết quả xác minh, loại bằng chứng và reference. Người đánh giá được cấp quyền mới truy cập hồ sơ chi tiết nếu mục tiêu kiểm tra đòi hỏi.
+For a suspected-fraud transaction, summaries can state verification outcomes, evidence types, and references. Authorized assessors access detailed records only if test objectives require it.
 
-Nếu dữ liệu đã bị xóa theo chính sách trước kỳ yêu cầu cung cấp, ghi rõ điều gì vẫn còn, điều gì không thể chứng minh và căn cứ của quyết định lưu giữ. Không dựng lại một tài liệu giả như thể đó là bản được lưu từ đầu.
+If data was deleted per policy before the evidence request, state clearly what remains, what cannot be proven, and the basis of the retention decision. Do not fabricate a fake record as if it had been preserved from the beginning.
 
-## 11. Diễn tập trả lời một yêu cầu kiểm toán
+## 11. Walkthrough: answering an audit request
 
-Giả sử người đánh giá chọn transaction tổng hợp recovery-example-52 và hỏi: “Vì sao thao tác thay MFA này được cho phép, và sau đó quyền cũ đã bị xử lý thế nào?”
+Suppose an assessor picks synthetic transaction `recovery-example-52` and asks: "Why was this MFA replacement allowed, and how were old privileges handled afterward?"
 
-### 11.1. Đi theo một đường kiểm tra có thể đối chiếu
+### 11.1. Follow a reconcilable verification trail
 
-| Bước | Cần cung cấp | Kiểm tra chéo |
+| Step | What to provide | Cross-check |
 |---|---|---|
-| Xác định giao dịch | Tenant, account reference, loại recovery và thời điểm | Có thuộc population và kỳ xét không? |
-| Xác định quy tắc | Policy version có hiệu lực | Có khác phiên bản hiện tại không? |
-| Xác minh chủ thể | Kết quả và reference bằng chứng được chấp nhận | Có độc lập đủ với đường đang bị nghi chiếm không? |
-| Quyền phê duyệt | Actor, quyền tại thời điểm quyết định và scope | Có tự phê duyệt trái policy hoặc sai tenant không? |
-| Cấp quyền giới hạn | Grant audit reference, action, thời hạn | Có bị đổi scope hay tái sử dụng không? |
-| Xác nhận mutation | Bản ghi đã commit từ authority | Có cùng account, action và decision không? |
-| Hậu điều kiện | Trạng thái factor cũ, session và refresh theo policy | Có bằng chứng hiệu lực ở nơi cần thực thi không? |
-| Thông báo | Quy tắc địa chỉ, event gửi và trạng thái có thể quan sát | Có nhầm địa chỉ mới chưa được tin cậy không? |
+| Identify transaction | Tenant, account reference, recovery type, and timestamp | Does it belong to the population and period? |
+| Identify rules | Policy version in effect | Did it differ from current version? |
+| Subject verification | Accepted evidence outcomes and references | Sufficiently independent from suspected compromised path? |
+| Approval authority | Actor, permissions at decision time, and scope | Any policy-violating self-approval or wrong tenant? |
+| Scoped grant | Grant audit reference, action, expiration | Any scope change or reuse? |
+| Mutation confirmation | Committed record from authority | Matching account, action, and decision? |
+| Post-conditions | Old factor state, sessions, and refresh tokens per policy | Evidence of enforcement where required? |
+| Notification | Address rules, dispatch event, observable status | Any confusion with an untrusted new address? |
 
-Không nhất thiết đưa toàn bộ chuỗi lên một ảnh chụp. Một bảng có reference tới nguồn, kèm cách truy xuất và quyền truy cập rõ, thường kiểm tra được tốt hơn.
+There is no need to cram the entire chain into a single screenshot. A table with references to sources, retrieval instructions, and clear access permissions is usually far easier to inspect.
 
-### 11.2. Một khoảng trống không được biến thành PASS
+### 11.2. One gap cannot be turned into PASS
 
-Giả sử có bằng chứng thay MFA hợp lệ, có lệnh revoke session và resource API chính đã từ chối session cũ. Tuy nhiên, refresh path của client cũ chưa được kiểm tra.
+Suppose valid MFA replacement evidence exists, session revocation was issued, and the primary resource API rejected old sessions. However, a legacy client refresh path has not been checked.
 
-Kết luận nên phân tách:
+Conclusions should separate:
 
 ~~~text
-Đã có bằng chứng:
-  Thao tác thay MFA đáp ứng điều kiện đã xét.
-  Resource API chính từ chối session trong phạm vi verification.
+Evidence present:
+  MFA replacement met evaluated criteria.
+  Primary resource API rejected sessions within verification scope.
 
-Chưa đủ bằng chứng:
-  Refresh path của client cũ đã thực thi đầy đủ quyết định thu hồi.
+Insufficient evidence:
+  Legacy client refresh path fully enforced revocation decisions.
 
-Việc cần xử lý:
-  Xác định inventory client và resource liên quan.
-  Thực hiện verification được phép.
-  Ghi kết quả, owner và biện pháp bù đắp nếu cần.
+Action required:
+  Establish inventory of relevant clients and resources.
+  Perform authorized verification.
+  Record results, owner, and compensating measures if needed.
 ~~~
 
-Không kết luận toàn bộ session đã mất quyền chỉ vì một bảng session có trạng thái revoked.
+Do not conclude all sessions lost privileges merely because a session table shows revoked status.
 
-### 11.3. Không kéo suy luận về thông báo đi quá xa
+### 11.3. Do not over-extrapolate notification claims
 
-Trạng thái provider “accepted” cho thấy provider đã nhận yêu cầu theo giao thức liên quan. Trạng thái “delivered”, nếu provider cung cấp, vẫn có ý nghĩa riêng theo kênh và cơ chế của provider; nó không chứng minh đúng chủ tài khoản đã đọc.
+A provider status of "accepted" shows the provider received the request under the relevant protocol. A status of "delivered", if provided, carries its own meaning per provider channel and mechanism; it does not prove the rightful account owner read it.
 
-Bằng chứng cần tương ứng với tuyên bố đang đánh giá. Nếu tuyên bố là phát sinh và gửi thông báo theo policy, không tự đổi thành “chủ tài khoản đã biết”. Nếu quy trình đòi hỏi xác nhận độc lập của người dùng, cần một cơ chế và bằng chứng riêng.
+Evidence must match the claim under assessment. If the claim is generating and sending notices per policy, do not turn it into "account owner is aware". If the workflow requires independent user confirmation, a separate mechanism and evidence are needed.
 
-## 12. Quản lý finding, ngoại lệ và việc khắc phục
+## 12. Managing findings, exceptions, and remediation
 
-### 12.1. Phân biệt kiểm soát thất bại với thiếu bằng chứng
+### 12.1. Distinguish control failure from insufficient evidence
 
-Có thể dùng những kết quả đánh giá nội bộ sau:
+Internal assessment outcomes such as these may be used:
 
-| Kết quả minh họa | Ý nghĩa |
+| Illustrative outcome | Meaning |
 |---|---|
-| SUPPORTED | Bằng chứng hỗ trợ tiêu chí trong phạm vi đã kiểm tra |
-| CONTROL_FAILURE | Có bằng chứng hành vi không đáp ứng tiêu chí |
-| INSUFFICIENT_EVIDENCE | Chưa đủ bằng chứng để kết luận |
-| NOT_APPLICABLE | Không áp dụng, có lý do và căn cứ |
+| SUPPORTED | Evidence supports criteria within tested scope |
+| CONTROL_FAILURE | Evidence shows behavior failing to meet criteria |
+| INSUFFICIENT_EVIDENCE | Not enough evidence to conclude |
+| NOT_APPLICABLE | Not applicable, with rationale and basis |
 
-Các tên này chỉ dùng trong ví dụ hồ sơ đánh giá. Chúng không thay cho status kỹ thuật của bài học.
+These names are used only in illustrative assessment records. They do not replace technical statuses of the lesson.
 
-Một mutation không có event trong export chưa đủ xác định ngay cơ chế recovery đã cho phép chiếm account. Nhưng nó là một chênh lệch bằng chứng cần điều tra. Nếu phát hiện grant của tenant A thay được factor của tenant B, đó là hành vi vi phạm kiểm soát đã quan sát được.
+A mutation missing an event in an export does not immediately prove recovery allowed account takeover. Yet it is an evidence discrepancy requiring investigation. If a tenant A grant is observed replacing tenant B's factor, that is an observed control violation.
 
-### 12.2. Một finding cần mô tả hệ quả và phạm vi
+### 12.2. A finding must describe consequences and scope
 
 ~~~text
 Finding:
-  Nhánh hỗ trợ cũ chưa lưu policy version trong quyết định phê duyệt.
+  Legacy support branch did not store policy version in approval decisions.
 
-Ảnh hưởng tới đánh giá:
-  Không thể tái lập trực tiếp quy tắc áp dụng cho các mẫu thuộc nhánh đó.
+Assessment impact:
+  Cannot directly reconstruct applicable rules for samples from that branch.
 
-Phạm vi đã biết:
-  Các transaction đi qua endpoint cũ trong cửa sổ phiên bản xác định.
+Known scope:
+  Transactions routed through legacy endpoint within defined version window.
 
-Điều chưa biết:
-  Các nguồn cấu hình triển khai có đủ để tái dựng toàn bộ kỳ hay không.
+Unknowns:
+  Whether deployment config sources suffice to reconstruct the full period.
 
-Kế hoạch:
-  Bổ sung liên kết policy bất biến cho quyết định mới.
-  Đánh giá khả năng đối chiếu dữ liệu lịch sử từ nguồn độc lập.
-  Ghi rõ phần lịch sử vẫn không đủ bằng chứng.
+Plan:
+  Add immutable policy linkage for new decisions.
+  Evaluate reconstructing historical data from independent sources.
+  Explicitly mark unrecoverable history as insufficient evidence.
 
-Owner và nghiệm thu:
-  Có người chịu trách nhiệm, thời hạn và evidenceRef khi hoàn tất.
+Owner and acceptance:
+  Accountable owner, deadline, and evidenceRef upon completion.
 ~~~
 
-Không tự bịa policyRef cho dữ liệu lịch sử rồi xem như đã lưu đúng ngay từ đầu. Nếu tái dựng được, phải chỉ rõ phương pháp, nguồn và mức chắc chắn.
+Do not invent a `policyRef` for historical data and pretend it was properly recorded from the start. If reconstruction is possible, specify method, sources, and confidence level.
 
-### 12.3. Ngoại lệ cần ranh giới và thời hạn
+### 12.3. Exceptions need boundaries and expirations
 
-Một ngoại lệ hợp lệ trong quy trình của tổ chức cần người có thẩm quyền, lý do, phạm vi, thời điểm có hiệu lực, thời điểm kết thúc hoặc review và biện pháp bù đắp nếu có.
+A valid exception in organizational workflows needs an authorizing role, rationale, scope, effective time, end or review time, and compensating controls if any.
 
-Ngoại lệ không biến kiểm soát chưa đạt thành kiểm soát đã đạt. Người đánh giá vẫn cần biết điều gì bị bỏ qua và vì sao rủi ro được chấp nhận trong phạm vi đó.
+An exception does not convert an unmet control into a met control. Assessors still need to know what was bypassed and why the risk was accepted within that scope.
 
-Quyền override đặc biệt cần được ghi nhận riêng. Một tài khoản quản trị chung không đủ thông tin để quy hành động cho từng người nếu không có cơ chế nhận diện cá nhân phù hợp.
+Special override privileges must be logged separately. A shared admin account provides insufficient info to attribute actions to individuals without an appropriate individual identification mechanism.
 
-### 12.4. Nghiệm thu dựa trên bằng chứng mới
+### 12.4. Closure based on new evidence
 
-“Đã sửa code” chưa đủ đóng finding về hoạt động. Tùy vấn đề, cần xác nhận bản sửa đã được triển khai tới đúng đường gọi, cấu hình đã có hiệu lực, dữ liệu mới có đủ trường và phép đối chiếu đã cho kết quả mong muốn.
+"Code fixed" is insufficient to close an operational finding. Depending on the issue, confirm the fix deployed to the right call path, configuration took effect, new records carry required fields, and reconciliation yields expected results.
 
-Đồng thời giữ giới hạn về lịch sử. Một sửa đổi từ hôm nay không làm bằng chứng của tháng trước tự trở nên đầy đủ.
+Preserve historical boundaries at the same time. A fix deployed today does not retroactively make last month's evidence complete.
 
-## 13. Đưa readiness vào vận hành thường xuyên
+## 13. Embedding readiness into routine operations
 
-### 13.1. Mỗi thay đổi nhạy cảm phải giữ khả năng giải thích
+### 13.1. Sensitive changes must preserve explainability
 
-Khi bổ sung recovery channel, provider xác minh, phương thức passkey hoặc nhánh hỗ trợ mới, cần cập nhật inventory và ma trận tương ứng.
+When adding recovery channels, verification providers, passkey methods, or support branches, update the inventory and corresponding matrix.
 
-Một thay đổi schema event cũng có thể làm mất khả năng đối chiếu dù API recovery vẫn chạy. Owner của bằng chứng cần biết consumer nào sử dụng trường bị đổi, cách đọc dữ liệu cũ và cách phát hiện trường thiếu.
+An event schema change can also break reconciliation even while the recovery API keeps running. Evidence owners must know which consumers use changed fields, how to read legacy data, and how to detect missing fields.
 
-Không cần lưu mọi byte của hệ thống. Cần giữ những dữ kiện đủ để giải thích quyết định và kiểm tra tuyên bố trong thời gian được yêu cầu.
+There is no need to store every byte of the system. Retain facts sufficient to explain decisions and test claims for the required duration.
 
-### 13.2. Chỉ số đo khả năng chứng minh
+### 13.2. Metrics measuring provability
 
-| Chỉ số | Cần ghi kèm để diễn giải đúng |
+| Metric | What must accompany it for proper interpretation |
 |---|---|
-| Mutation có event tương ứng | Nguồn population, khóa đối chiếu, cutoff và độ bao phủ đường ghi |
-| Transaction có policy version truy xuất được | Các loại transaction áp dụng và phiên bản schema |
-| Ngoại lệ đang hiệu lực | Phạm vi, owner, thời hạn và biện pháp bù đắp |
-| Bằng chứng không thể truy xuất | Nguyên nhân, tuổi dữ liệu và tác động tới kỳ đánh giá |
-| Thời gian chuẩn bị một mẫu | Loại mẫu và những bước cần làm thủ công |
-| Finding quá hạn | Mức rủi ro và điều kiện nghiệm thu |
-| Khoảng thời gian pipeline chưa được đối chiếu | Nguồn, partition và dữ liệu có thể đến muộn |
+| Mutations with matching events | Population source, reconciliation key, cutoff, and write-path coverage |
+| Transactions with retrievable policy version | Applicable transaction types and schema version |
+| Active exceptions | Scope, owner, expiration, and compensating controls |
+| Unretrievable evidence | Root cause, data age, and impact on assessment period |
+| Time to prepare one sample | Sample type and manual steps required |
+| Overdue findings | Risk level and acceptance criteria |
+| Unreconciled pipeline windows | Sources, partitions, and potentially late data |
 
-Ví dụ giả định: authority ghi nhận 120 mutation trong population, audit export có event khớp cho 118 mutation. Hai mutation còn thiếu phải được điều tra; 118/120 chỉ mô tả kết quả đối chiếu của tập này tại cutoff đã ghi.
+Hypothetical example: the authority recorded 120 mutations in the population; audit export has matching events for 118 mutations. The two missing mutations must be investigated; 118/120 describes only the reconciliation result of this set at the recorded cutoff.
 
-Không gọi tỷ lệ đó là “độ tuân thủ toàn hệ thống”. Nó không đo các lần từ chối, quyền phê duyệt, chất lượng xác minh hay những đường mutation ngoài population.
+Do not call that ratio "system-wide compliance". It does not measure rejections, approval authority, verification quality, or mutation paths outside the population.
 
-### 13.3. Giữ trách nhiệm rõ ràng
+### 13.3. Keep responsibilities clear
 
-Owner kiểm soát chịu trách nhiệm giải thích thiết kế và hoạt động. Owner dữ liệu chịu trách nhiệm chất lượng nguồn và quyền truy xuất. Người đánh giá xác định bằng chứng có đủ cho mục tiêu đánh giá hay không theo phương pháp áp dụng.
+Control owners are accountable for explaining design and operations. Data owners are accountable for source quality and retrieval permissions. Assessors determine whether evidence suffices for assessment objectives under the applicable methodology.
 
-Một nhóm nhỏ có thể kiêm nhiều vai, nhưng không để một nhiệm vụ quan trọng bị hiểu rằng “đội khác chắc đã làm”. Đặc biệt cần thống nhất ai điều tra chênh lệch giữa credential authority, recovery service và audit platform.
+A small team may wear multiple hats, yet never let an essential duty fall into "the other team probably handled it". Specifically agree on who investigates discrepancies between credential authority, recovery service, and audit platform.
 
-## 14. Bài tập vận dụng
+## 14. Applied exercises
 
-### Bài tập 1: Ảnh chụp cấu hình cuối kỳ
+### Exercise 1: End-of-period configuration snapshot
 
-Nhóm chỉ cung cấp ảnh cấu hình ngày cuối kỳ để chứng minh toàn bộ kỳ đã giới hạn thời gian sống của grant.
+A team provides only a final-day configuration snapshot to prove grant lifetimes were bounded throughout the entire period.
 
-Hãy chỉ ra kết luận nào được hỗ trợ và bằng chứng nào còn cần.
+Identify what conclusion is supported and what evidence is still missing.
 
-Gợi ý: ảnh có thể hỗ trợ trạng thái tại thời điểm chụp nếu nguồn đáng tin. Cần lịch sử cấu hình, rollout và thời điểm hiệu lực để đánh giá cả kỳ; phải xem có tenant, instance hoặc nhánh cũ dùng quy tắc khác không.
+Hint: a snapshot can support state at capture time if the source is trustworthy. Configuration history, rollouts, and effective timestamps are needed to assess the full period; check whether any tenant, instance, or legacy branch used different rules.
 
-### Bài tập 2: Tập mẫu toàn giao dịch thành công
+### Exercise 2: Sample containing only successful transactions
 
-Một báo cáo kết luận kiểm soát chống replay hiệu quả vì 30 người dùng khôi phục thành công.
+A report concludes anti-replay controls are effective because 30 users recovered successfully.
 
-Hãy thiết kế cách kiểm tra bổ sung.
+Design additional checks.
 
-Gợi ý: giao dịch hợp lệ chứng minh khả năng hoàn tất, không kiểm tra đầy đủ replay. Cần xem cơ chế dùng một lần, kiểm tra cạnh tranh tại tầng phù hợp và dữ liệu vi phạm bất biến nếu có. Bằng chứng thử nghiệm và bằng chứng vận hành phải được ghi đúng loại.
+Hint: valid transactions prove completion capability, not replay protection. Inspect single-use mechanisms, concurrency checks at the right layer, and invariant violations if any. Test evidence and operational evidence must be labeled with their exact types.
 
-### Bài tập 3: Có checksum là đủ?
+### Exercise 3: Is having a checksum enough?
 
-Kỹ sư đặt file export và file chứa checksum trong cùng folder mà mọi quản trị viên ứng dụng đều có thể sửa.
+An engineer places export files and checksum files in the same folder editable by every application admin.
 
-Hãy phân tích giới hạn.
+Analyze the limitations.
 
-Gợi ý: người sửa được cả hai có thể tạo lại checksum. Cần xem nguồn dữ liệu, quyền sửa, lịch sử xuất và cơ chế bảo vệ manifest; checksum cũng không chứng minh export đã lấy đủ population.
+Hint: anyone able to edit both can regenerate checksums. Examine data sources, write permissions, export logs, and manifest protection; checksums also do not prove the export captured the full population.
 
-### Bài tập 4: Hai tenant dùng cùng mutation ID
+### Exercise 4: Two tenants sharing the same mutation ID
 
-Audit sink được join với authority chỉ bằng mutation_id. Mỗi tenant có sequence riêng.
+The audit sink joins with the authority using only `mutation_id`. Each tenant has its own sequence.
 
-Hãy mô tả lỗi kết luận có thể xảy ra.
+Describe the false conclusion that can occur.
 
-Gợi ý: event của tenant A có thể che một mutation thiếu event ở tenant B. Khóa phải bao gồm thành phần xác định duy nhất theo schema thật, như authority, tenant, account và mutation khi cần.
+Hint: tenant A's event can mask a missing event for a mutation in tenant B. Keys must include uniquely identifying components per real schema, such as authority, tenant, account, and mutation where required.
 
-### Bài tập 5: Provider đã nhận thông báo
+### Exercise 5: Provider accepted notification
 
-Nhóm nói “chủ tài khoản đã được xác nhận an toàn” vì provider trả accepted cho email thông báo.
+A team claims "the account owner has been confirmed safe" because the provider returned `accepted` for the alert email.
 
-Hãy sửa tuyên bố.
+Correct the claim.
 
-Gợi ý: chỉ khẳng định sự kiện mà response thực sự hỗ trợ. Cần đối chiếu địa chỉ được chọn, policy, kết quả gửi và các kiểm soát phục hồi quyền; accepted không chứng minh người nhận đã đọc hoặc actor không còn quyền.
+Hint: affirm only facts actually supported by the response. Cross-check selected address, policy, delivery outcomes, and privilege-recovery controls; `accepted` does not prove the recipient read it or that an adversary lost access.
 
-### Bài tập 6: Điền bù dữ liệu lịch sử
+### Exercise 6: Backfilling historical data
 
-Sau khi phát hiện event cũ thiếu policy version, nhóm muốn điền toàn bộ bằng phiên bản policy hiện tại.
+After discovering old events lacked policy versions, a team wants to backfill all of them with the current policy version.
 
-Hãy đề xuất hướng xử lý có thể kiểm tra.
+Propose a verifiable handling approach.
 
-Gợi ý: tái dựng từ lịch sử triển khai và cấu hình nếu có nguồn đủ tin cậy, ghi phương pháp cùng mức chắc chắn. Không suy phiên bản hiện tại áp dụng ngược cho lịch sử; những record không thể xác định cần được giữ là khoảng trống bằng chứng.
+Hint: reconstruct from deployment and configuration history if trustworthy sources exist, recording method and confidence level. Do not assume current versions apply retroactively; records that cannot be determined must remain recorded as evidence gaps.
 
-## 15. Kết quả cần đạt
+## 15. Target outcome
 
-Một luồng recovery sẵn sàng cho kiểm toán cho phép người có quyền lần theo một quyết định tới policy, bằng chứng xác minh, quyền được cấp, mutation thực tế và những hậu điều kiện cần thiết.
+An audit-ready recovery flow enables authorized reviewers to trace a decision to policies, verification evidence, granted permissions, actual mutations, and required post-conditions.
 
-Hồ sơ đáng tin cũng chỉ rõ phần chưa được chứng minh. Khi điều kiện đó được duy trì trong vận hành, audit readiness trở thành khả năng giải thích và kiểm tra việc cấp lại quyền truy cập, thay vì một đợt gom tài liệu trước ngày đánh giá.
+Trustworthy records also explicitly identify what remains unproven. When maintained in operations, audit readiness becomes the ongoing ability to explain and verify re-granting access, rather than a scramble to gather files right before an assessment date.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST SP 800-53A Rev. 5 — Assessing Security and Privacy Controls in Information Systems and Organizations](https://csrc.nist.gov/pubs/sp/800/53/a/r5/final): phương pháp và thủ tục đánh giá kiểm soát.
-- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): tham chiếu về account recovery và thông báo, cần đối chiếu theo phạm vi áp dụng.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): thiết kế log ứng dụng, dữ liệu cần loại trừ và bảo vệ log.
+- [NIST SP 800-53A Rev. 5 — Assessing Security and Privacy Controls in Information Systems and Organizations](https://csrc.nist.gov/pubs/sp/800/53/a/r5/final): control assessment methods and procedures.
+- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): reference on account recovery and notifications, to be cross-checked per applicable scope.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): application log design, data to exclude, and log protection.

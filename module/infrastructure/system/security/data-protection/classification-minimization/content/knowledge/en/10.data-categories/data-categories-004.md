@@ -1,110 +1,110 @@
-# Financial data — nhận diện, phân loại và tối thiểu hóa dữ liệu tài chính
+# Financial data — Identifying, Classifying, and Minimizing Financial Data
 
-**Financial data (dữ liệu tài chính)** là thông tin phản ánh **tiền, công cụ thanh toán, tài khoản, giao dịch, số dư, nghĩa vụ tài chính, doanh thu, chi phí hoặc hoạt động kế toán** của cá nhân và tổ chức. Một phần dữ liệu này có thể trực tiếp nhận diện cá nhân, một phần chứa bí mật kinh doanh, một phần đã được công bố hợp lệ; do đó **Financial data là nhóm nội dung, không tự động là một mức phân loại bảo mật duy nhất**.
+**Financial data** is information reflecting **money, payment instruments, accounts, transactions, balances, financial obligations, revenue, expenses, or accounting operations** of individuals and organizations. Part of this data can directly identify individuals, part contains trade secrets, and part has been lawfully published; therefore, **Financial data is a content category, not automatically a single security classification level**.
 
-Bài thuộc chương **Nhóm dữ liệu** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Mục tiêu là giúp người học nhận diện dữ liệu tài chính trong **data inventory và data map**, xác định mức nhạy cảm và mục đích, thiết kế thu thập/chia sẻ tối thiểu, áp dụng masking và bảo vệ tại API, database, log, backup, báo cáo, môi trường kiểm thử, đồng thời thiết lập retention và xóa dữ liệu phù hợp với vòng đời.
+This lesson belongs to the **Data Categories** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. Its objective is to help learners identify financial data in **data inventories and data maps**, determine sensitivity levels and purposes, design minimal collection/sharing, apply masking and protections across APIs, databases, logs, backups, reports, and test environments, and establish lifecycle-aligned retention and deletion.
 
-> **Nguyên tắc:** Chỉ xử lý **dữ liệu tài chính thực sự cần cho mục đích đã xác định**, với độ chi tiết tối thiểu và biện pháp kiểm soát tương ứng. Không đánh đồng việc dữ liệu được mã hóa hoặc thuộc hệ thống tài chính với việc được phép thu thập, lưu giữ hay chia sẻ vô hạn.
+> **Principle:** Process only **the financial data genuinely needed for a defined purpose**, at minimal granularity and with commensurate controls. Never equate encrypting data or housing it in a finance system with permission to collect, retain, or share it indefinitely.
 
-## 1. Phạm vi Financial data trong một hệ thống
+## 1. Scope of Financial Data in a System
 
-Dữ liệu tài chính không chỉ là số thẻ thanh toán. Các hệ thống thương mại điện tử, ngân hàng, kế toán, nhân sự, thanh toán, bảo hiểm và phân tích thường xử lý nhiều loại thông tin liên quan tiền bạc.
+Financial data is not limited to payment card numbers. E-commerce, banking, accounting, HR, payment, insurance, and analytics systems regularly handle many forms of money-related information.
 
-| Nhóm dữ liệu | Ví dụ trường/tập dữ liệu | Rủi ro cần lưu ý |
+| Data Subcategory | Example Fields / Datasets | Risks to Note |
 | --- | --- | --- |
-| **Phương tiện thanh toán** | Mã tham chiếu thanh toán, token nhà cung cấp, một phần thông tin thẻ được phép hiển thị. | Lộ phương tiện thanh toán, gian lận, mở rộng phạm vi kiểm soát theo chuẩn ngành. |
-| **Thông tin tài khoản thanh toán** | Số tài khoản ngân hàng, tên người thụ hưởng, thông tin ngân hàng nhận. | Chuyển tiền sai đối tượng, gian lận, lộ thông tin cá nhân. |
-| **Giao dịch** | Mã giao dịch, số tiền, tiền tệ, trạng thái, thời điểm, hoàn tiền. | Xuyên tạc giao dịch, truy vết hành vi tài chính của cá nhân. |
-| **Số dư và hạn mức** | Số dư ví, dư nợ, hạn mức, tài sản, nghĩa vụ phải trả. | Tổn thất tài chính, suy luận tình hình tài chính. |
-| **Kế toán và chứng từ** | Sổ cái, hóa đơn, phiếu thu/chi, bút toán, thông tin thuế. | Sửa sai chứng từ, lộ hoạt động kinh doanh, thiếu bằng chứng đối soát. |
-| **Lương và phúc lợi** | Lương, thưởng, khoản khấu trừ, tài khoản nhận lương. | Tiết lộ dữ liệu nhân sự và thông tin cá nhân nhạy cảm theo bối cảnh. |
-| **Đánh giá rủi ro tài chính** | Điểm gian lận, kết quả xác minh, lịch sử thanh toán, kết luận tín dụng. | Phân biệt đối xử hoặc quyết định sai; khả năng suy luận và liên kết danh tính. |
-| **Báo cáo và chỉ số tổng hợp** | Tổng doanh thu ngày, chi phí theo nhóm, số giao dịch. | Rò rỉ bí mật kinh doanh hoặc tái nhận diện nếu nhóm quá nhỏ. |
-| **Thông tin tài chính đã công bố** | Báo cáo tài chính công bố hợp lệ, bảng phí/giá công khai. | Thường ít yêu cầu bí mật với bản công bố, nhưng vẫn phải bảo vệ tính toàn vẹn và đúng phiên bản. |
+| **Payment instruments** | Payment reference codes, provider tokens, permitted partial card display info | Payment instrument exposure, fraud, expanding scope under industry standards. |
+| **Payment account details** | Bank account numbers, beneficiary names, receiving bank details | Misdirected payouts, fraud, personal data exposure. |
+| **Transactions** | Transaction ID, amount, currency, status, timestamp, refunds | Transaction tampering, profiling individual financial behavior. |
+| **Balances and limits** | Wallet balances, outstanding debt, credit limits, assets, liabilities | Financial loss, inferring financial standing. |
+| **Accounting and records** | Ledgers, invoices, receipts/vouchers, journal entries, tax info | Tampering with records, exposing business operations, missing reconciliation evidence. |
+| **Compensation and benefits** | Salaries, bonuses, deductions, payroll bank accounts | Disclosing HR data and contextually sensitive personal data. |
+| **Financial risk assessments** | Fraud scores, verification outcomes, payment histories, credit determinations | Discrimination or erroneous decisions; inference and identity linkage. |
+| **Reports and aggregate metrics** | Daily total revenue, expenses by group, transaction counts | Trade secret leakage or re-identification if groups are too small. |
+| **Published financial information** | Lawfully published financial statements, public price/fee schedules | Typically low confidentiality on the published copy, yet still requires integrity and version control. |
 
-Một trường có thể mang **nhiều nhãn nội dung**. Ví dụ `employee_salary` vừa là Financial data vừa là dữ liệu nhân sự và dữ liệu cá nhân; `supplier_bank_account` là thông tin tài chính của tổ chức hoặc cá nhân tùy chủ tài khoản.
+A single field can carry **multiple content labels**. For instance, `employee_salary` is financial data, HR data, and personal data simultaneously; `supplier_bank_account` is organizational or personal financial data depending on the account holder.
 
-**Phạm vi luật và chuẩn chuyên ngành** phải đánh giá theo loại hoạt động: dữ liệu thẻ thanh toán có thể nằm trong phạm vi kiểm soát của PCI DSS khi đáp ứng các điều kiện áp dụng; hồ sơ giao dịch, kế toán, ngân hàng, thuế hoặc dữ liệu cá nhân có thể chịu quy định khác. Không có một thời hạn retention hoặc một mức nhạy cảm chung cho mọi Financial data.
+**Legal and industry standard scope** must be assessed by activity type: payment card data may fall within PCI DSS control scope when applicable conditions are met; transaction, accounting, banking, tax, or personal data records may be governed by other regulations. No single retention period or sensitivity level applies universally to all financial data.
 
-## 2. Phân biệt Financial data, personal data và mức phân loại bảo mật
+## 2. Distinguishing Financial Data, Personal Data, and Security Classification
 
-Ba câu hỏi khác nhau:
+Three separate questions:
 
-1. **Data category:** Đây là dữ liệu nói về điều gì? — Ví dụ *financial*, *identity*, *health* hoặc *transactional*.
-2. **Classification level:** Nếu dữ liệu bị lộ, sửa hoặc mất khả dụng thì hậu quả ra sao? — Ví dụ theo chính sách tổ chức: Public, Internal, Confidential, Restricted.
-3. **Purpose and basis:** Vì sao được xử lý, ai cần và có điều kiện pháp lý nào áp dụng?
+1. **Data category:** What is this data about? — e.g., *financial*, *identity*, *health*, or *transactional*.
+2. **Classification level:** If this data is exposed, altered, or unavailable, what are the consequences? — e.g., per organizational policy: Public, Internal, Confidential, Restricted.
+3. **Purpose and basis:** Why is it processed, who needs it, and what legal conditions apply?
 
-| Tài sản | Nhóm nội dung | Mức phân loại minh họa | Lập luận |
+| Asset | Content Category | Illustrative Classification | Rationale |
 | --- | --- | --- | --- |
-| Giá niêm yết trên website đã phê duyệt | Financial/commercial | Public cho **bản đã công bố** | Khách cần thấy mức giá đang áp dụng. |
-| Báo cáo doanh thu chưa công bố | Financial/business | Confidential | Tiết lộ có thể ảnh hưởng kế hoạch và cạnh tranh. |
-| Tài khoản nhận lương của nhân viên | Financial + personal + HR | Restricted hoặc mức tương ứng chính sách | Tiết lộ có thể gây gian lận và ảnh hưởng quyền riêng tư. |
-| Tổng số giao dịch trong ngày của toàn hệ thống | Financial/aggregate | Internal hoặc Public sau review | Cần xét quyền công bố, quy mô nhóm và rủi ro suy luận. |
-| Token thanh toán do nhà cung cấp cấp | Financial/payment reference | Theo khả năng sử dụng và liên kết | Token không phải tự động an toàn; có thể cho phép thực hiện hành động tài chính. |
-| Khóa truy cập cổng thanh toán | Secret/credential trong luồng tài chính | Restricted | Là bí mật xác thực, không chỉ là trường Financial data thông thường. |
+| Approved price list on website | Financial/commercial | Public for **the published version** | Customers need to see active pricing. |
+| Unpublished revenue report | Financial/business | Confidential | Disclosure could affect planning and competition. |
+| Employee payroll bank account | Financial + personal + HR | Restricted or policy equivalent | Exposure could enable fraud and impact privacy. |
+| System-wide daily total transactions | Financial/aggregate | Internal or Public after review | Requires evaluating release rights, group size, and inference risk. |
+| Provider-issued payment token | Financial/payment reference | Based on usability and linkability | Tokens are not automatically safe; they may authorize financial actions. |
+| Payment gateway access key | Secret/credential in payment flow | Restricted | An authentication secret, not merely a regular financial field. |
 
-**Không suy mức phân loại từ tên trường đơn lẻ.** `amount` trong bảng giá công khai có thể Public, nhưng `amount` của giao dịch liên kết với `customer_id`, thời điểm và nơi mua có thể thể hiện lịch sử tài chính cá nhân.
+**Do not infer classification solely from field names.** `amount` in a public price catalog may be Public, whereas `amount` on a transaction linked to `customer_id`, timestamp, and merchant can reveal personal financial history.
 
-### Đánh giá tác động theo ba chiều
+### Three-Dimensional Impact Assessment
 
-- **Confidentiality:** Nếu người không được phép đọc, họ có thể suy ra tiền lương, lịch sử chi tiêu, số dư, thông tin tài khoản hoặc bí mật kinh doanh không?
-- **Integrity:** Nếu bị sửa số tiền, tài khoản nhận, trạng thái hoàn tiền hoặc bút toán, có thể thất thoát tiền, sai sổ sách và chứng từ không?
-- **Availability:** Nếu không đọc được dữ liệu giao dịch và đối soát, hoạt động thanh toán, hoàn tiền, phát lương hoặc báo cáo bắt buộc có bị ngừng không?
+- **Confidentiality:** If unauthorized parties read it, can they infer salaries, spending history, balances, account details, or trade secrets?
+- **Integrity:** If amounts, recipient accounts, refund statuses, or journal entries are altered, can financial loss or corrupted books and records result?
+- **Availability:** If transaction and reconciliation data cannot be read, do payments, refunds, payroll, or mandatory reporting halt?
 
-Financial data thường đặc biệt đòi hỏi **độ chính xác, khả năng đối soát và bảo vệ chống sửa đổi trái phép**. Tuy nhiên, việc gắn mức High/Restricted phải dựa vào tiêu chí tổ chức và rủi ro của **tập dữ liệu cụ thể**.
+Financial data frequently demands especially strong **accuracy, reconcilability, and tamper resistance**. However, assigning a High/Restricted level must rely on organizational criteria and the risk of the **specific dataset**.
 
-## 3. Nhận diện dữ liệu tài chính trực tiếp và gián tiếp
+## 3. Identifying Direct and Indirect Financial Data
 
-Không phải mọi thông tin tài chính đều hiển thị dưới dạng “số tiền”.
+Not all financial information appears explicitly as a "monetary amount."
 
-| Dạng | Ví dụ | Câu hỏi kiểm kê |
+| Form | Examples | Inventory Questions |
 | --- | --- | --- |
-| **Trực tiếp** | Số tài khoản, số tiền thanh toán, số dư, mã bút toán. | Trường có thể dùng để chuyển tiền hoặc suy ra tài sản, giao dịch không? |
-| **Định danh liên kết** | `payment_id`, `customer_id`, `merchant_id`, `payout_reference`. | Có thể liên kết với tài khoản và giao dịch tại hệ thống khác không? |
-| **Dữ liệu suy luận** | Điểm rủi ro, nhóm khả năng chi trả, dự đoán thu nhập. | Có thể tiết lộ thông tin về tình hình tài chính hoặc dẫn đến quyết định ảnh hưởng cá nhân không? |
-| **Dẫn xuất/tổng hợp** | Doanh thu theo khu vực, nhóm khách hàng, kỳ lương. | Nhóm có quá nhỏ hoặc có thể kết hợp nguồn khác để suy ra cá nhân/doanh nghiệp không? |
-| **Chứng cứ kỹ thuật** | Log callback thanh toán, nội dung lỗi PSP, file đối soát. | Có vô tình giữ PAN, tài khoản, thông tin nhận dạng hoặc token nhạy cảm không? |
+| **Direct** | Account number, payment amount, balance, journal entry code | Can the field initiate transfers or reveal assets/transactions? |
+| **Linkage identifiers** | `payment_id`, `customer_id`, `merchant_id`, `payout_reference` | Can it link to accounts and transactions in other systems? |
+| **Inferred data** | Risk scores, spending-tier segments, income estimates | Can it disclose financial status or drive decisions affecting individuals? |
+| **Derived/aggregated** | Revenue by region, customer segment, payroll period | Is the group too small or combinable with other sources to infer an individual/business? |
+| **Technical artifacts** | Payment callback logs, PSP error payloads, reconciliation files | Do they inadvertently retain PANs, accounts, identifiers, or sensitive tokens? |
 
-Khi một token hoặc ID được liên kết với tài khoản thanh toán, nên đánh giá nó theo **khả năng sử dụng, quyền truy cập và khả năng tra ngược**, không tự xem là phi nhạy cảm chỉ vì không giống số thẻ hay số tài khoản.
+When a token or ID is linked to a payment account, evaluate it by **usability, access permissions, and reverse-lookup capability**, rather than treating it as non-sensitive simply because it does not resemble a card or account number.
 
-## 4. Điều gì làm dữ liệu tài chính trở nên nhạy cảm?
+## 4. What Makes Financial Data Sensitive?
 
-Có thể dùng các yếu tố sau khi quyết định mức phân loại và kiểm soát:
+Use the following factors when deciding classification levels and controls:
 
-- **Khả năng chuyển tiền hoặc truy cập tài sản:** thông tin có thể tạo lệnh chi trả, xác thực thanh toán, thay đổi người thụ hưởng hoặc truy cập tài khoản không?
-- **Khả năng nhận diện và theo dõi:** có liên kết được giao dịch, thời gian và số tiền với một người không?
-- **Độ lớn và tác động nếu sửa sai:** thay đổi số tiền hoặc chi tiết ngân hàng có thể gây thiệt hại lớn không?
-- **Độ hiếm/khả năng suy luận:** một dòng báo cáo tổng hợp có làm lộ tình hình của một khách hàng, chi nhánh hoặc nhà cung cấp không?
-- **Tình trạng công bố:** báo cáo đã được công bố chính thức hay vẫn là bản nháp?
-- **Khả năng khôi phục:** có nguồn đối soát độc lập, audit trail đáng tin cậy hoặc backup phục hồi không?
-- **Yêu cầu pháp lý/hợp đồng/chuẩn ngành:** có quy định về bảo vệ, lưu trữ hoặc xử lý loại dữ liệu cụ thể không?
+- **Ability to move money or access assets:** Can the information initiate payouts, authorize payments, change beneficiaries, or access accounts?
+- **Identifiability and tracking potential:** Can transactions, timestamps, and amounts be linked to a person?
+- **Magnitude and impact of alteration:** Could modifying an amount or bank detail cause major loss?
+- **Rarity/inference potential:** Could a single line of an aggregate report expose the standing of one customer, branch, or supplier?
+- **Publication status:** Has a report been officially published, or is it still a draft?
+- **Recoverability:** Are there independent reconciliation sources, reliable audit trails, or recovery backups?
+- **Legal/contractual/industry requirements:** Are there rules governing protection, storage, or processing of this specific data type?
 
-Một tổ chức có thể dùng ma trận tác động theo Confidentiality–Integrity–Availability, đồng thời gắn nhãn nhóm Financial. Hai lớp metadata này nên bổ sung cho nhau trong data inventory.
+An organization may apply a Confidentiality–Integrity–Availability impact matrix alongside Financial category tags. These two metadata layers should complement each other in the data inventory.
 
-## 5. Data inventory tối thiểu cho Financial data
+## 5. Minimal Data Inventory for Financial Data
 
-Mỗi tập hoặc trường tài chính quan trọng nên có **chủ sở hữu, mục đích, nơi xuất hiện, phân loại, người nhận và vòng đời**.
+Every significant financial dataset or field should have an **owner, purpose, locations, classification, recipients, and lifecycle**.
 
-| Thuộc tính inventory | Câu hỏi cần trả lời | Ví dụ |
+| Inventory Attribute | Question to Answer | Example |
 | --- | --- | --- |
-| `asset_id` | Tài sản dữ liệu nào? | `payments_transactions` |
-| `data_category` | Nhóm dữ liệu? | `financial.transaction` |
-| `fields` | Trường thực sự được xử lý? | Mã đơn, mã tham chiếu PSP, số tiền, tiền tệ, trạng thái. |
-| `source` | Dữ liệu đến từ đâu? | Order Service, PSP webhook đã xác minh. |
-| `business_purpose` | Mục đích cụ thể? | Xác nhận đã thanh toán và xử lý hoàn tiền. |
-| `classification` | Mức bảo vệ được duyệt? | Confidential theo chính sách ví dụ. |
-| `personal_data_linkage` | Có liên kết với cá nhân không? | `order_id` có thể tra hồ sơ khách ở nguồn. |
-| `data_owner` | Ai chịu trách nhiệm sử dụng và retention? | Finance Operations. |
-| `technical_owner` | Ai bảo vệ/triển khai? | Payments Platform. |
-| `authorized_recipients` | Hệ thống/đối tác nào cần nhận? | PSP, ledger, nhóm đối soát theo quyền. |
-| `copies_and_flows` | Có ở DB, event, log, warehouse, backup, export? | Payment DB → ledger → report. |
-| `retention` | Giữ tới khi nào, theo mục đích/nghĩa vụ nào? | Theo chính sách và nghĩa vụ giao dịch/chứng từ. |
-| `deletion_or_restriction` | Xóa, rút gọn hoặc hạn chế sử dụng ra sao? | Workflow theo từng loại tài liệu và bản sao. |
-| `evidence` | Bằng chứng cho quyết định? | Schema, review, hợp đồng PSP, record chính sách. |
+| `asset_id` | Which data asset? | `payments_transactions` |
+| `data_category` | Which category? | `financial.transaction` |
+| `fields` | Which fields are actually processed? | Order ID, PSP reference, amount, currency, status |
+| `source` | Where does the data originate? | Order Service, verified PSP webhook |
+| `business_purpose` | What is the specific purpose? | Confirm payment capture and process refunds |
+| `classification` | Approved protection level? | Confidential per example policy |
+| `personal_data_linkage` | Is it linked to individuals? | `order_id` can look up customer profiles at the source |
+| `data_owner` | Who is accountable for usage and retention? | Finance Operations |
+| `technical_owner` | Who secures/implements it? | Payments Platform |
+| `authorized_recipients` | Which systems/partners need it? | PSP, ledger, authorized reconciliation team |
+| `copies_and_flows` | Present in DB, events, logs, warehouse, backups, exports? | Payment DB -> ledger -> report |
+| `retention` | Kept until when, for which purpose/obligation? | Per policy and transaction/recordkeeping obligations |
+| `deletion_or_restriction` | How is it deleted, reduced, or restricted? | Workflow per document type and copy |
+| `evidence` | Proof supporting the decision? | Schema, reviews, PSP contract, policy records |
 
-**Không đưa số thẻ, số tài khoản thật hoặc dữ liệu nhạy cảm vào file inventory**. Inventory ghi loại/trường, nguồn và tham chiếu được quản lý; bản chứng cứ có dữ liệu thật phải có quyền và thời hạn riêng.
+**Never place real card numbers, account numbers, or sensitive values in inventory files.** Inventories record field types, sources, and governed references; evidence records containing real data must have separate permissions and lifespans.
 
-### Ví dụ metadata inventory
+### Inventory Metadata Example
 
 ```yaml
 asset_id: checkout_payment_transactions
@@ -115,8 +115,8 @@ classification: CONFIDENTIAL
 business_owner: finance_operations
 technical_owner: payments_platform
 purpose:
-  - "Xác nhận tiền cho đơn đã đặt"
-  - "Đối soát, hoàn tiền và xử lý tranh chấp khi cần"
+  - "Confirm funds for placed orders"
+  - "Reconciliation, refunds, and dispute handling when needed"
 fields:
   - order_id
   - provider_payment_ref
@@ -131,8 +131,8 @@ excluded_from_storage:
 data_flows:
   - payment_provider_webhook
   - accounting_ledger
-retention_rule: "Theo chính sách và nghĩa vụ áp dụng cho từng loại giao dịch"
-deletion_rule: "Phân biệt dữ liệu hoạt động, bằng chứng cần giữ và bản sao"
+retention_rule: "Per applicable policy and obligations for each transaction type"
+deletion_rule: "Distinguish active operational data, required evidence, and copies"
 review_triggers:
   - new_payment_provider
   - schema_change
@@ -140,64 +140,64 @@ review_triggers:
   - retention_policy_change
 ```
 
-Đây là **mẫu hồ sơ thiết kế**, không phải cấu hình có hiệu lực pháp lý hoặc cơ chế kỹ thuật tự động. Giá trị phân loại và retention phải được owner phê duyệt theo hệ thống thật.
+This is a **design record template**, not a legally binding configuration or automated technical enforcement mechanism. Classification and retention values must be approved by owners for the actual system.
 
-## 6. Data minimization: chỉ thu những gì luồng tài chính cần
+## 6. Data Minimization: Collect Only What the Financial Flow Needs
 
-Một hệ thống thanh toán thường có nhiều **mục đích độc lập**: tạo yêu cầu thanh toán, xác nhận kết quả, ghi sổ, hoàn tiền, xử lý tranh chấp, phát hiện gian lận, hỗ trợ khách và báo cáo. Mỗi mục đích nên có **tập trường tối thiểu riêng**.
+A payment system typically serves multiple **independent purposes**: initiating payment requests, confirming outcomes, booking ledger entries, issuing refunds, handling disputes, detecting fraud, supporting customers, and reporting. Each purpose should have its own **minimal field set**.
 
-| Mục đích | Dữ liệu có thể cần | Dữ liệu không mặc nhiên cần |
+| Purpose | Fields Potentially Needed | Fields Not Needed by Default |
 | --- | --- | --- |
-| Tạo yêu cầu thanh toán đơn hàng | ID đơn, số tiền do server tính, tiền tệ, mã tham chiếu khách/merchant khi cần. | Toàn bộ hồ sơ khách, dữ liệu thẻ gốc nếu PSP có thể thu trực tiếp. |
-| Xác nhận trạng thái thanh toán | Mã giao dịch PSP, trạng thái đã xác minh, số tiền, tiền tệ. | Toàn bộ nội dung thẻ hoặc profile giao dịch thô. |
-| Ghi nhận vào sổ cái | Mã bút toán, tài khoản hạch toán phù hợp, giá trị, tiền tệ, nguồn tham chiếu. | Email và địa chỉ khách nếu không cần cho ghi sổ. |
-| Hoàn tiền | Mã giao dịch gốc, số tiền hợp lệ, trạng thái, tham chiếu hoàn tiền. | Số thẻ gốc nếu PSP hỗ trợ refund theo reference. |
-| Đối soát với PSP/ngân hàng | Tham chiếu, số tiền, phí, kỳ đối soát, kết quả. | Payload thanh toán đầy đủ nếu có thể đối soát bằng ID. |
-| Báo cáo doanh thu | Kỳ báo cáo, tổng tiền, đơn vị tiền tệ, số giao dịch. | Chi tiết định danh của từng khách khi chỉ cần số liệu tổng. |
-| Hỗ trợ khách | Mã đơn, trạng thái liên quan, thông tin xác minh vừa đủ. | Toàn bộ số thẻ, thông tin của khách khác, log hệ thống không liên quan. |
+| Initiate order payment request | Order ID, server-calculated amount, currency, customer/merchant ref if needed | Full customer profile, raw card data if a PSP can collect it directly |
+| Confirm payment status | PSP transaction ID, verified status, amount, currency | Full card details or raw transaction profile |
+| Post to accounting ledger | Journal entry ID, appropriate accounting accounts, amount, currency, source ref | Customer email and address unless required for bookkeeping |
+| Process refund | Original transaction ID, valid refund amount, status, refund ref | Raw card number if the PSP supports reference-based refunds |
+| Reconcile with PSP/bank | Reference, amount, fees, settlement period, outcome | Full payment payload if ID-based reconciliation works |
+| Revenue reporting | Reporting period, total amount, currency, transaction count | Individual customer identifying details when only totals are needed |
+| Customer support | Order ID, relevant status, minimal verification info | Full card numbers, other customers' data, unrelated system logs |
 
-**Tối thiểu hóa không phải cắt bỏ dữ liệu cần cho độ chính xác kế toán.** Trường `currency`, cách biểu diễn số tiền, khóa giao dịch, trạng thái và thông tin để tránh xử lý trùng có thể rất quan trọng. Việc bỏ chúng vì muốn ít byte hơn có thể gây sai lệch tài chính nghiêm trọng.
+**Minimization does not mean stripping data required for accounting accuracy.** Fields like `currency`, exact amount representation, transaction keys, statuses, and deduplication keys can be critical. Dropping them just to save bytes can cause severe financial discrepancies.
 
-### Thu thập đúng thời điểm
+### Just-in-Time Collection
 
-Thông tin ngân hàng thụ hưởng có thể chỉ cần khi thực hiện **payout**. Đừng hỏi tài khoản nhận tiền từ mọi người dùng ngay khi tạo tài khoản nếu chưa có nhu cầu chi trả rõ ràng. Khi phát sinh yêu cầu mới, phải kiểm tra lại mục đích, cơ sở/điều kiện xử lý áp dụng, trường cần thiết, bên nhận và thời hạn.
+Beneficiary bank details may only be needed when executing a **payout**. Do not ask every user for payout bank details at sign-up if there is no clear payout need. When a new requirement arises, re-evaluate purpose, applicable legal basis/conditions, required fields, recipients, and retention.
 
-## 7. Ví dụ kiến trúc: thanh toán qua nhà cung cấp (PSP)
+## 7. Architecture Example: Payment via a Provider (PSP)
 
-**Payment Service Provider (PSP)** có thể cung cấp trang thanh toán được lưu trữ hoặc thành phần nhập dữ liệu thẻ, nhờ đó ứng dụng thương mại không trực tiếp nhận số thẻ đầy đủ và mã bảo mật thẻ.
+A **Payment Service Provider (PSP)** can provide a hosted checkout page or card-entry UI component so the merchant application does not directly receive full card numbers and card security codes.
 
 ```mermaid
 flowchart LR
-    U["Người mua"] --> O["Checkout / Order Service"]
-    O --> A["Payment API: yêu cầu thanh toán tối thiểu"]
-    A --> P["PSP: trang/SDK thanh toán được kiểm soát"]
+    U["Buyer"] --> O["Checkout / Order Service"]
+    O --> A["Payment API: minimal payment request"]
+    A --> P["PSP: controlled checkout page/SDK"]
     U --> P
-    P --> W["Webhook trạng thái có xác minh"]
+    P --> W["Verified status webhook"]
     W --> A
-    A --> DB[("Payment DB: tham chiếu, tiền, trạng thái")]
-    A --> L["Ledger / đối soát"]
-    A --> E["Event: trạng thái tối thiểu"]
-    A --> G[("Log: mã yêu cầu, mã lỗi, độ trễ")]
-    L --> R[("Báo cáo tổng hợp")]
-    DB --> B[("Backup theo chính sách")]
+    A --> DB[("Payment DB: ref, amount, status")]
+    A --> L["Ledger / reconciliation"]
+    A --> E["Event: minimal status"]
+    A --> G[("Logs: request ID, error code, latency")]
+    L --> R[("Aggregate reports")]
+    DB --> B[("Policy-based backup")]
 ```
 
-Đường đi này giúp **giảm khả năng dữ liệu thẻ gốc xuất hiện trong máy chủ ứng dụng**, nhưng **không tự động loại toàn bộ nghĩa vụ PCI DSS**. Phạm vi kiểm soát còn phụ thuộc cách tích hợp, khả năng trang/SDK bị sửa, hệ thống liên quan, hợp đồng và yêu cầu chuẩn đang áp dụng.
+This flow **reduces the likelihood of raw card data entering application servers**, yet **does not automatically eliminate all PCI DSS obligations**. Control scope still depends on integration style, script/page integrity risks, connected systems, contracts, and applicable standard requirements.
 
-### Trách nhiệm từng ranh giới
+### Responsibilities at Each Boundary
 
-1. **Frontend/checkout:** không log số thẻ, CVV/CVC hay dữ liệu nhạy cảm; sử dụng thành phần PSP theo tài liệu được duyệt.
-2. **Order Service:** tính lại **số tiền và tiền tệ ở server**, không tin số tiền do trình duyệt tự gửi.
-3. **PSP:** xử lý các chi tiết phương tiện thanh toán mà PSP thực sự được giao quản lý; đánh giá nhà cung cấp và phạm vi trách nhiệm.
-4. **Webhook receiver:** xác minh tính xác thực và tính mới/replay theo cơ chế chính thức của nhà cung cấp; không chỉ tin JSON do client gửi.
-5. **Payment DB:** lưu trạng thái, tham chiếu và dữ liệu giao dịch cần thiết, không mặc định sao chép payload thô của PSP.
-6. **Ledger/Accounting:** ghi nhận bút toán có thể đối soát, phân quyền và chống sửa đổi không kiểm soát.
-7. **Log/Monitoring:** chỉ giữ thông tin chẩn đoán được duyệt, không ghi secret hoặc toàn bộ request body.
-8. **Backup/Recovery:** bảo vệ và kiểm thử khôi phục các bản ghi cần giữ, không coi backup là ngoại lệ vô hạn với retention.
+1. **Frontend/checkout:** never log card numbers, CVV/CVC, or sensitive data; integrate PSP components per approved documentation.
+2. **Order Service:** recompute **amount and currency on the server**; never trust amounts sent by the browser.
+3. **PSP:** process payment instrument details actually delegated to the PSP; assess the vendor and scope of responsibility.
+4. **Webhook receiver:** verify authenticity and freshness/anti-replay per the provider's official mechanism; do not simply trust client-submitted JSON.
+5. **Payment DB:** store status, references, and necessary transaction fields; do not copy raw PSP payloads by default.
+6. **Ledger/Accounting:** record reconcilable entries with access controls and tamper prevention.
+7. **Logs/Monitoring:** retain only approved diagnostics; never log secrets or full request bodies.
+8. **Backup/Recovery:** protect and test restoration of required records; do not treat backups as an unlimited exemption from retention.
 
-## 8. Hợp đồng API tối giản và kiểm soát độ chính xác
+## 8. Minimal API Contracts and Accuracy Controls
 
-Một API bắt đầu thanh toán có thể chỉ cần **mã đơn** và khóa chống thực hiện lặp, thay vì nhận số tiền, thông tin người mua hoặc thẻ từ client:
+An API that initiates payment may need only an **order ID** and an idempotency key, instead of receiving amounts, buyer info, or card details from the client:
 
 ```http
 POST /payments/intents
@@ -209,7 +209,7 @@ Idempotency-Key: checkout-order-982-attempt-01
 }
 ```
 
-Server tra trạng thái đơn và **tự tính tổng tiền**, sau đó tạo yêu cầu PSP theo cấu hình hợp lệ. Phản hồi có thể là:
+The server looks up the order state, **computes the total itself**, and creates the PSP request per valid configuration. The response might be:
 
 ```json
 {
@@ -219,9 +219,9 @@ Server tra trạng thái đơn và **tự tính tổng tiền**, sau đó tạo 
 }
 ```
 
-Nếu ứng dụng trả URL để điều hướng, URL phải xuất phát từ luồng tin cậy, có kiểm soát redirect và thời hạn; tránh hiển thị token dùng một lần trong log, analytics hoặc kênh không cần thiết.
+If the app returns a redirect URL, the URL must originate from a trusted flow with redirect validation and expiration; avoid exposing single-use tokens in logs, analytics, or unnecessary channels.
 
-### Một JSON Schema minh họa
+### An Illustrative JSON Schema
 
 ```json
 {
@@ -239,13 +239,13 @@ Nếu ứng dụng trả URL để điều hướng, URL phải xuất phát t�
 }
 ```
 
-Khi server thực sự **áp dụng schema**, request chứa `card_pan`, `card_cvv`, `customer_bank_account` hoặc thông tin dư ngoài hợp đồng sẽ bị từ chối; không ghi chúng vào error log. Cần có cơ chế xác thực và xác minh người gọi được phép thanh toán cho đơn cụ thể; schema một mình không giải quyết authorization.
+When the server strictly **enforces the schema**, requests containing `card_pan`, `card_cvv`, `customer_bank_account`, or unexpected fields are rejected—and must not be written into error logs. Authentication and authorization verifying the caller is permitted to pay for that specific order are still required; a schema alone does not solve authorization.
 
-### Lưu tiền ở đơn vị chính xác
+### Storing Money in Exact Units
 
-Trong hệ thống tài chính, nên xác định mô hình **độ chính xác tiền tệ và làm tròn** thống nhất. Nhiều API chọn `amount_minor` nguyên theo đơn vị nhỏ nhất của tiền tệ, hoặc kiểu `DECIMAL` có precision/scale phù hợp, thay vì sử dụng phép tính `float` không kiểm soát.
+In financial systems, define a consistent model for **currency precision and rounding**. Many APIs choose integer `amount_minor` in the currency's smallest unit, or a `DECIMAL` type with appropriate precision/scale, rather than uncontrolled `float` arithmetic.
 
-Ví dụ bản ghi nội bộ:
+Example internal record:
 
 ```json
 {
@@ -258,84 +258,84 @@ Ví dụ bản ghi nội bộ:
 }
 ```
 
-Quy ước `amount_minor` phải được định nghĩa theo **tiền tệ cụ thể**, đặc biệt vì không phải mọi tiền tệ đều có số chữ số thập phân giống nhau. Đừng tự suy đơn vị qua tên trường. Một amount lớn có thể cần kiểu số đủ phạm vi và logic tránh tràn.
+The `amount_minor` convention must be defined per **specific currency**, especially since not all currencies share the same number of decimal places. Do not infer units solely from a field name. Large amounts may also require sufficiently wide numeric types and overflow protection.
 
-### Webhook và idempotency
+### Webhooks and Idempotency
 
-Webhook trạng thái thanh toán là **đầu vào không đáng tin cậy cho tới khi được xác minh**. Trong thiết kế:
+Payment status webhooks are **untrusted input until verified**. In your design:
 
-- Kiểm chứng chữ ký/xác thực theo hướng dẫn PSP; quản lý và luân chuyển khóa.
-- Đối chiếu mã đơn, merchant, tham chiếu, số tiền và currency với yêu cầu server đã tạo.
-- Xử lý event trùng, đến muộn hoặc sai thứ tự bằng khóa duy nhất và trạng thái hợp lệ.
-- Không đổi trạng thái `PAID` chỉ vì client nói “đã thanh toán”; xác minh kết quả từ nguồn tin cậy.
-- Bảo vệ log lỗi webhook, DLQ và retry khỏi dữ liệu nhạy cảm ngoài mục đích.
+- Verify signatures/authentication per PSP guidance; manage and rotate keys.
+- Reconcile order ID, merchant, reference, amount, and currency against the server-created request.
+- Handle duplicate, late, or out-of-order events using unique keys and valid state transitions.
+- Never flip status to `PAID` simply because a client claims "paid"; verify outcomes from the trusted source.
+- Protect webhook error logs, DLQs, and retries from out-of-purpose sensitive data.
 
-**Ví dụ:** một webhook `CAPTURED` được gửi lại hai lần không được khiến hệ thống giao hàng hai lần hoặc cộng doanh thu hai lần. Tối thiểu hóa dữ liệu **phải đi cùng bảo vệ tính toàn vẹn giao dịch**.
+**Example:** receiving a `CAPTURED` webhook twice must never cause double fulfillment or double-counting revenue. Data minimization **must go hand in hand with transaction integrity protection**.
 
-## 9. Dữ liệu thẻ và ranh giới PCI DSS
+## 9. Card Data and PCI DSS Boundaries
 
-Nếu hệ thống xử lý dữ liệu thẻ thuộc phạm vi áp dụng, cần xác định **các thành phần trong môi trường dữ liệu chủ thẻ, cách tích hợp PSP và trách nhiệm theo PCI DSS**. Các khái niệm cơ bản:
+If a system processes card data within applicable scope, define **components in the cardholder data environment, PSP integration approach, and PCI DSS responsibilities**. Basic concepts:
 
-| Khái niệm | Ví dụ | Nguyên tắc thiết kế |
+| Concept | Example | Design Principle |
 | --- | --- | --- |
-| **PAN** (Primary Account Number) | Số tài khoản thẻ thanh toán. | Tránh thu/giữ nếu không cần; kiểm soát nghiêm ngặt nếu đi vào hệ thống. |
-| **Cardholder data** | PAN cùng một số thông tin liên quan trong phạm vi chuẩn. | Phân loại, bảo vệ khi lưu/truyền, kiểm soát truy cập theo chuẩn áp dụng. |
-| **Sensitive authentication data** | Mã xác minh thẻ (CVV/CVC), dữ liệu track/chip tương ứng, PIN/PIN block. | Theo yêu cầu PCI DSS, không lưu sau ủy quyền, kể cả ở dạng mã hóa; kiểm tra chi tiết ngoại lệ/phạm vi được quy định. |
-| **PSP token/payment reference** | Mã tham chiếu được PSP cấp. | Đánh giá token có thể làm gì, khả năng liên kết và quyền gọi PSP; không tự coi là dữ liệu Public. |
-| **Masked PAN/display** | Hiển thị một phần số thẻ theo chính sách. | Chỉ hiển thị phần cần cho nhận diện giao dịch; mask UI không có nghĩa bản gốc đã bị loại khỏi server. |
+| **PAN** (Primary Account Number) | Payment card account number | Avoid collecting/retaining unless needed; apply strict controls if entering the system. |
+| **Cardholder data** | PAN along with specified related attributes within standard scope | Classify, protect at rest and in transit, restrict access per applicable standard. |
+| **Sensitive authentication data** | Card verification code (CVV/CVC), corresponding track/chip data, PIN/PIN block | Per PCI DSS requirements, do not store post-authorization, even encrypted; check specific defined exceptions/scopes. |
+| **PSP token/payment reference** | Reference issued by a PSP | Assess what the token can trigger, linkability, and PSP API permissions; do not assume it is Public data. |
+| **Masked PAN/display** | Partial card number display per policy | Show only what is needed to recognize a transaction; UI masking does not mean the original was removed from servers. |
 
-Nên ưu tiên **hosted checkout, tokenization hoặc mô hình PSP được duyệt** khi phù hợp nghiệp vụ. Không xây kho lưu số thẻ đầy đủ chỉ vì muốn tự chủ giao diện. Ngay cả khi dùng PSP, phải bảo vệ trang thanh toán, cấu hình script, endpoint, tài khoản quản trị và dữ liệu giao dịch còn lưu.
+Prefer **hosted checkout, tokenization, or approved PSP models** where business needs fit. Do not build a full card-number storage vault merely for custom UI control. Even when using a PSP, protect the checkout page, script integrity, endpoints, admin accounts, and retained transaction records.
 
-Không nên đưa PAN/CVV thật vào tài liệu, source code, fixture, log hoặc bug report. Với kiểm thử, dùng tài khoản và phương thức test **do PSP cung cấp** ở môi trường sandbox; không dùng thẻ thanh toán thật.
+Never place real PAN/CVV values into documentation, source code, fixtures, logs, or bug reports. For testing, use **PSP-provided** test accounts and instruments in sandbox environments; never use real payment cards.
 
-**Lưu ý chuẩn:** yêu cầu PCI DSS phụ thuộc phiên bản, mô hình xử lý và đánh giá phạm vi cụ thể. Tài liệu học tập này không thay thế hướng dẫn chính thức từ PCI Security Standards Council và tổ chức đánh giá có thẩm quyền.
+**Standard note:** PCI DSS requirements depend on standard version, processing model, and specific scope assessments. This educational material does not replace official guidance from the PCI Security Standards Council or qualified assessors.
 
-## 10. Bảo vệ dữ liệu tài chính tại nơi lưu và trong truy cập
+## 10. Protecting Financial Data at Rest and in Access
 
-### Phân quyền theo nhiệm vụ
+### Duty-Based Access Control
 
-| Vai trò/tác vụ | Thông tin cần thấy | Không nên tự động thấy |
+| Role/Task | Information Needed | Should Not See by Default |
 | --- | --- | --- |
-| Khách xem đơn của mình | Trạng thái, số tiền, loại thanh toán được phép hiển thị, mã tham chiếu phù hợp. | Dữ liệu của người khác, PAN đầy đủ, secret PSP. |
-| Nhân viên hỗ trợ | Trạng thái giao dịch và tham chiếu tra cứu phù hợp. | Dữ liệu thẻ gốc, toàn bộ hồ sơ tín dụng/tiền lương. |
-| Kế toán đối soát | Mã giao dịch, số tiền, phí, kỳ, bút toán. | Mật khẩu, token bí mật, dữ liệu hồ sơ không liên quan. |
-| Bộ phận hoàn tiền | Giao dịch gốc, trạng thái đủ điều kiện, giới hạn và thao tác được phép. | Quyền sửa toàn bộ sổ cái hoặc thay tài khoản nhận không kiểm soát. |
-| Kỹ sư vận hành | Metadata, chỉ số, request ID và thông tin lỗi. | Mặc định tải toàn bộ dữ liệu giao dịch production. |
-| Nhân viên phân tích | Dữ liệu tổng hợp hoặc tập trường đã được phê duyệt. | Mặc định truy vấn trực tiếp tài khoản/người thụ hưởng từng cá nhân. |
+| Customer viewing their own order | Status, amount, displayable payment method type, appropriate ref | Other users' data, full PAN, PSP secrets |
+| Support agent | Transaction status and appropriate lookup ref | Raw card details, full credit/salary records |
+| Reconciliation accountant | Transaction ID, amount, fees, period, journal entries | Passwords, secret tokens, unrelated profile details |
+| Refund operator | Original transaction, eligible status, limits, allowed operations | Rights to alter the whole ledger or arbitrarily change payout accounts |
+| Operations engineer | Metadata, metrics, request ID, and error codes | Downloading entire production transaction datasets by default |
+| Analyst | Aggregated data or approved field subsets | Querying individual bank accounts/beneficiaries directly by default |
 
-Áp dụng **least privilege** theo trường, tài sản, mục đích và thao tác. Có thể tách nhiệm vụ tạo–duyệt lệnh chi trả, yêu cầu xác thực mạnh cho hành động nhạy cảm, ghi audit thay đổi thụ hưởng và quản lý quyền khẩn cấp có giới hạn.
+Apply **least privilege** across fields, assets, purposes, and actions. Separate duties between creating and approving payouts, require strong authentication for sensitive actions, audit beneficiary changes, and govern time-bound emergency access.
 
-### Bảo vệ dữ liệu tại rest và transit
+### Protection at Rest and in Transit
 
-- Mã hóa kênh truyền phù hợp; tránh để bí mật trong query string, URL, message lỗi hoặc referrer.
-- Mã hóa dữ liệu khi lưu theo chính sách và khả năng nền tảng; key management phải có phân quyền, giám sát và khả năng khôi phục.
-- Tokenization khi bên nhận chỉ cần mã tham chiếu; bảo vệ token vault hoặc quyền gọi PSP.
-- Tách thông tin định danh trực tiếp khỏi tập phân tích nếu có thể; vẫn đánh giá khả năng nối lại qua `customer_id`, `account_ref`.
-- Giám sát truy cập bất thường và hành động thay đổi tài khoản thụ hưởng, payout, hoàn tiền.
+- Encrypt transit channels appropriately; keep secrets out of query strings, URLs, error messages, and referrers.
+- Encrypt data at rest per policy and platform capabilities; key management must enforce access control, monitoring, and recoverability.
+- Use tokenization when recipients only need a reference; protect the token vault or PSP call permissions.
+- Separate direct identifiers from analytical datasets where possible; still evaluate re-linkage via `customer_id` or `account_ref`.
+- Monitor anomalous access and changes to beneficiary accounts, payouts, and refunds.
 
-**Mã hóa và tokenization không tạo ra mục đích hợp pháp**, không tự làm dữ liệu ẩn danh và không thay thế retention/xóa. Nếu dữ liệu không cần thiết, phương án tốt nhất thường là **không tạo hoặc không sao chép nó**.
+**Encryption and tokenization do not establish a lawful purpose**, do not automatically make data anonymous, and do not replace retention/deletion. If data is unnecessary, the best choice is usually **not to create or copy it**.
 
-## 11. Masking và redaction: hiển thị vừa đủ
+## 11. Masking and Redaction: Showing Just Enough
 
-**Masking** làm giảm thông tin nhìn thấy ở giao diện hoặc báo cáo; **redaction** loại dữ liệu nhạy cảm khỏi một nội dung như log, trace, file xuất. Cả hai phải đúng **ranh giới kỹ thuật**.
+**Masking** limits visible details in UIs or reports; **redaction** strips sensitive data from payloads such as logs, traces, and exports. Both must sit at the proper **technical boundary**.
 
-| Điểm tiếp xúc | Cách xử lý đề xuất | Cảnh báo |
+| Touchpoint | Recommended Handling | Warning |
 | --- | --- | --- |
-| Giao diện lịch sử thanh toán | Chỉ hiển thị loại phương thức, tham chiếu và phần được phép nhận diện. | Không gửi số thẻ đầy đủ rồi che bằng CSS. |
-| Màn hình hỗ trợ | Dùng mã giao dịch, kết quả và thông tin xác minh tối thiểu. | Không để nhân viên truy xuất toàn bộ hồ sơ chỉ vì có tài khoản hỗ trợ. |
-| API response | DTO projection theo nghiệp vụ; field allowlist. | Không trả entity nội bộ nguyên vẹn. |
-| Application log | `request_id`, tên thao tác, mã lỗi, trạng thái và độ trễ. | Không log PAN, CVV, token, tài khoản nhận, payload webhook đầy đủ. |
-| Trace/APM | Nhãn kỹ thuật không nhạy cảm, mã tương quan đã kiểm soát. | Header và exception message có thể tiết lộ dữ liệu. |
-| Data export | Chỉ trường được duyệt, có hạn dùng và quyền tải. | CSV/Excel dễ lan ra email hoặc máy cá nhân. |
-| Screenshot/bug report | Dữ liệu giả hoặc ảnh đã che đầy đủ trước khi chia sẻ. | Metadata, lịch sử phiên bản và comment có thể giữ bản gốc. |
+| Payment history UI | Display only method type, reference, and permitted identifying segment | Do not transmit full card numbers and hide them with CSS. |
+| Support screen | Use transaction ID, outcome, and minimal verification details | Do not allow agents to fetch entire profiles just because they hold a support account. |
+| API responses | Business-scoped DTO projections; field allowlists | Never return internal database entities intact. |
+| Application logs | `request_id`, operation name, error code, status, and latency | Never log PAN, CVV, tokens, payout accounts, or full webhook payloads. |
+| Traces/APM | Non-sensitive technical tags, controlled correlation IDs | Headers and exception messages can leak sensitive data. |
+| Data exports | Approved fields only, with expiration and download controls | CSV/Excel exports easily sprawl to emails or personal laptops. |
+| Screenshots/bug reports | Synthetic data or thoroughly redacted screenshots prior to sharing | Metadata, version history, and comments may retain originals. |
 
-Ví dụ log **không phù hợp**:
+Example of an **inappropriate** log:
 
 ```text
 PAYMENT_DEBUG request_body={...card_number, cvv, billing_address...}
 ```
 
-Ví dụ log cấu trúc an toàn hơn cho mục đích vận hành:
+Example of a safer structured operational log:
 
 ```json
 {
@@ -347,30 +347,30 @@ Ví dụ log cấu trúc an toàn hơn cho mục đích vận hành:
 }
 ```
 
-Ngay cả `provider_event_ref` cũng là dữ liệu có thể liên kết, nên cần giới hạn quyền, mục đích, độ chi tiết và retention log. Không nên dùng log toàn bộ payload trong thời gian dài để thay cho việc thiết kế audit có cấu trúc.
+Even `provider_event_ref` is linkable data, so log access, purpose, granularity, and retention must still be constrained. Do not log full payloads long-term as a substitute for designing structured audits.
 
-## 12. Dữ liệu tài chính trên queue, analytics, file export và đối tác
+## 12. Financial Data in Queues, Analytics, File Exports, and Partners
 
-Một giao dịch có thể tạo nhiều **bản sao dữ liệu**:
+A single transaction can spawn multiple **data copies**:
 
 ```mermaid
 flowchart TB
-    P["PSP / nguồn giao dịch"] --> S["Payments Service"]
+    P["PSP / transaction source"] --> S["Payments Service"]
     S --> DB[("Payments DB")]
-    S --> Q["Event/Queue trạng thái"]
+    S --> Q["Status Event/Queue"]
     Q --> F[("Finance Ledger")]
-    F --> D[("Đối soát và báo cáo")]
+    F --> D[("Reconciliation & Reporting")]
     S --> L[("Logs / traces")]
-    DB --> B[("Backup")]
-    D --> X["Export có kiểm soát"]
-    D --> A[("Analytics tổng hợp")]
+    DB --> B[("Backups")]
+    D --> X["Controlled Exports"]
+    D --> A[("Aggregate Analytics")]
 ```
 
-Với mỗi mũi tên, phải trả lời **trường gì, cho mục đích nào, bên nhận nào, ở đâu và bao lâu**.
+For each arrow, answer **which fields, for what purpose, which recipient, where, and for how long**.
 
-### Event/queue
+### Events/Queues
 
-Consumer thống kê số giao dịch không cần toàn bộ `billing_profile`. Một event có thể gồm:
+A consumer counting transaction volume does not need the entire `billing_profile`. An event might contain:
 
 ```json
 {
@@ -384,23 +384,23 @@ Consumer thống kê số giao dịch không cần toàn bộ `billing_profile`.
 }
 ```
 
-Không mặc nhiên mọi consumer cần cả `amount_minor` và `order_ref`; có thể phát sự kiện khác theo mục đích. Phải kiểm soát **retention broker, retry, dead-letter queue, archive và replay**, bởi một thông điệp có thể tồn tại lâu hơn dự kiến.
+Not every consumer automatically needs both `amount_minor` and `order_ref`; emit distinct purpose-aligned events if warranted. Control **broker retention, retries, dead-letter queues, archives, and replays**, as messages can persist far longer than anticipated.
 
-### Đối tác và chuyển dữ liệu
+### Partners and Data Transfers
 
-Khi gửi dữ liệu cho ngân hàng, PSP, dịch vụ kế toán hoặc bên đối soát, cần ghi:
+When sending data to banks, PSPs, accounting platforms, or reconciliation partners, record:
 
-- Loại dữ liệu và tập trường thực sự cần theo hợp đồng/chức năng.
-- Vai trò, trách nhiệm, địa điểm xử lý, bên xử lý tiếp và điều kiện bảo mật.
-- Kiểm soát vận chuyển, xác thực, chữ ký và quyền thao tác.
-- Retention và quy trình sửa/xóa/hạn chế sử dụng ở nơi nhận.
-- Cách xử lý sự cố, tranh chấp và yêu cầu truy xuất dữ liệu hợp lệ.
+- Data types and field subsets genuinely needed per contract/function.
+- Roles, responsibilities, processing locations, subprocessors, and security terms.
+- Transport security, authentication, signatures, and operational permissions.
+- Retention and procedures for correction/deletion/restriction at the recipient.
+- Handling for incidents, disputes, and valid data access requests.
 
-Hệ thống đối tác **có thể chấp nhận nhiều trường** không có nghĩa bên gửi được phép hoặc cần gửi tất cả.
+Just because a partner system **can accept many fields** does not mean the sender is authorized or needs to transmit them all.
 
-### Analytics và reporting
+### Analytics and Reporting
 
-Báo cáo doanh thu theo ngày có thể tạo từ dữ liệu giao dịch bằng phép tổng hợp:
+A daily revenue report can be generated from transaction data via aggregation:
 
 ```sql
 SELECT
@@ -413,168 +413,167 @@ WHERE status = 'CAPTURED'
 GROUP BY CAST(captured_at AS DATE), currency;
 ```
 
-Đây chỉ là ví dụ. Hệ thống thực phải xử lý đúng hoàn tiền, chargeback, điều chỉnh, ghi nhận doanh thu và múi giờ; không đồng nhất tổng tiền capture với doanh thu kế toán. Độ chính xác và tính đầy đủ cần đối soát với sổ cái.
+This is merely an illustration. Production systems must properly handle refunds, chargebacks, adjustments, revenue recognition, and timezones; never equate gross captured amounts with recognized accounting revenue. Accuracy and completeness must reconcile against the ledger.
 
-Bảng tổng hợp có thể giảm trường nhận diện, nhưng **nhóm nhỏ**, các bộ lọc hẹp hoặc phép liên kết nhiều báo cáo vẫn có thể làm lộ thông tin tài chính cá nhân hay bí mật kinh doanh. Việc công bố báo cáo cần được đánh giá riêng.
+Aggregated tables reduce identifying fields, yet **small groups**, narrow filters, or joining across multiple reports can still expose personal financial details or trade secrets. Public or external release of reports requires separate evaluation.
 
-## 13. Retention và xóa dữ liệu tài chính
+## 13. Retention and Deletion of Financial Data
 
-Dữ liệu tài chính thường phục vụ nhiều **mục đích có thời hạn khác nhau**:
+Financial data often serves multiple **purposes with different timeframes**:
 
-| Tập dữ liệu | Mục đích | Quyết định vòng đời cần có |
+| Dataset | Purpose | Lifecycle Decisions Required |
 | --- | --- | --- |
-| Payment intent chưa hoàn tất | Điều phối thanh toán đang chờ. | Hết hạn trạng thái tạm và xử lý retry. |
-| Giao dịch đã xác nhận | Đối soát, hoàn tiền, hỗ trợ/giải quyết tranh chấp. | Căn cứ và thời gian giữ phù hợp quy trình/nghĩa vụ. |
-| Chứng từ kế toán, hóa đơn | Lập sổ và thực hiện nghĩa vụ pháp lý/hợp đồng. | Xác định văn bản áp dụng, loại hồ sơ, mốc bắt đầu và thời hạn cần giữ. |
-| Log kỹ thuật thanh toán | Chẩn đoán, giám sát và điều tra sự cố. | Không giữ payload nhạy cảm; thời hạn vận hành riêng. |
-| Dữ liệu chống gian lận | Phát hiện và xử lý rủi ro cụ thể. | Nêu mục đích, tập tín hiệu, quyền và thời hạn riêng. |
-| Token/định danh PSP | Tham chiếu xử lý thanh toán/hoàn tiền khi cần. | Hết hiệu lực/thu hồi theo lifecycle và chính sách đối tác. |
-| Bản sao trong BI hoặc export | Báo cáo đã định nghĩa. | Ưu tiên tổng hợp, giảm cột và quy tắc hết hạn. |
-| Backup/snapshot | Phục hồi hệ thống. | Hạn lưu, bảo vệ quyền, xử lý dữ liệu đã xóa sau restore. |
+| Incomplete payment intents | Coordinating pending checkouts | Expiration of temporary state and retry handling |
+| Confirmed transactions | Reconciliation, refunds, support/dispute handling | Basis and retention matching workflow/obligations |
+| Accounting records, invoices | Bookkeeping and meeting legal/contractual obligations | Identify applicable regulations, record types, start triggers, and required duration |
+| Payment technical logs | Diagnostics, monitoring, and incident investigation | Exclude sensitive payloads; separate operational lifespan |
+| Anti-fraud data | Detecting and mitigating specific risks | Specify purpose, signal set, permissions, and separate lifespan |
+| PSP tokens/identifiers | References for payments/refunds when needed | Expire/revoke per lifecycle and partner policy |
+| Copies in BI or exports | Defined reporting | Prefer aggregation, reduced columns, and expiration rules |
+| Backups/snapshots | System recovery | Retention limits, access protection, handling deleted data post-restore |
 
-**Không có một TTL chung** cho mọi Financial data. Một yêu cầu xóa hợp lệ có thể cần phân biệt dữ liệu dành cho mục đích đã kết thúc với chứng từ vẫn có nghĩa vụ giữ; phần giữ lại phải được **giới hạn mục đích và quyền**, không dùng lại tùy ý cho marketing hoặc phân tích khác.
+**There is no single TTL** for all financial data. A valid deletion request may need to distinguish data whose purpose has ended from records still subject to retention obligations; retained records must be **restricted in purpose and access**, never freely reused for marketing or unrelated analytics.
 
-### Xóa dữ liệu và giữ tính toàn vẹn kế toán
+### Data Deletion vs. Accounting Integrity
 
-Không nên xóa hoặc sửa trực tiếp mọi bút toán để “dọn dữ liệu” nếu việc đó làm sai sổ sách hoặc vi phạm nghĩa vụ giữ. Hệ thống cần thiết kế giữa:
+Do not directly delete or alter ledger entries to "clean up data" if doing so corrupts financial books or violates retention obligations. Systems should balance:
 
-- **Xóa/rút gọn thông tin phụ không còn cần:** metadata, dữ liệu xác thực, bản sao thừa, định danh không cần cho bút toán.
-- **Giữ bằng chứng cần thiết có căn cứ:** số tiền, kỳ, tham chiếu và chứng từ theo nghĩa vụ thực tế.
-- **Hạn chế sử dụng và truy cập:** không cho dữ liệu được giữ vì nghĩa vụ bị sử dụng cho mục đích mới không hợp lệ.
-- **Điều chỉnh theo bút toán thích hợp:** khi có sai sót hoặc hoàn tiền, ghi nhận điều chỉnh theo quy trình kế toán thay vì âm thầm sửa lịch sử mà không có dấu vết.
+- **Deleting/reducing unnecessary auxiliary data:** metadata, authentication data, redundant copies, and identifiers unneeded for ledger entries.
+- **Retaining necessary justified evidence:** amounts, periods, references, and records required under actual obligations.
+- **Restricting use and access:** preventing data retained under obligation from being used for invalid new purposes.
+- **Adjusting via proper ledger entries:** when errors or refunds occur, record adjusting entries per accounting procedures rather than silently rewriting history without a trail.
 
-Với backup bất biến hoặc bản sao ở bên thứ ba, mô tả rõ **khả năng xử lý, thời hạn, ngoại lệ và cách áp dụng lại trạng thái xóa sau phục hồi**. Không hứa “xóa ngay mọi bản sao” khi kiến trúc không hỗ trợ.
+For immutable backups or third-party copies, clearly document **processing capabilities, lifespans, exceptions, and post-restore re-application of deletions**. Never claim "immediate deletion of every copy" if the architecture cannot support it.
 
-## 14. Backup, restore và khả năng sẵn sàng của dữ liệu tài chính
+## 14. Backups, Restores, and Availability of Financial Data
 
-Dữ liệu tài chính cần **phục hồi đúng và đủ**, không chỉ khởi động lại máy chủ.
+Financial data requires **accurate and complete recovery**, not simply restarting servers.
 
-**Tình huống:** payment service mất kết nối sau khi PSP đã capture tiền nhưng trước khi ứng dụng ghi `CAPTURED`. Khi hoạt động lại, không được tự tạo thanh toán mới hoặc đánh dấu thanh toán thất bại chỉ vì chưa có callback ở DB.
+**Scenario:** a payment service loses connectivity after the PSP has captured funds but before the app writes `CAPTURED`. Upon recovery, it must not automatically initiate a duplicate charge or mark the payment failed merely because the DB lacks the callback.
 
-Quy trình phục hồi nên có:
+Recovery procedures should include:
 
-1. Xác định **nguồn chân lý** cho kết quả PSP và trạng thái đơn/sổ cái.
-2. Dùng tham chiếu giao dịch, yêu cầu truy vấn tin cậy và webhook có xác minh để đối soát.
-3. Thiết kế idempotency, trạng thái hợp lệ và xử lý sự kiện trùng hoặc sai thứ tự.
-4. Khôi phục dữ liệu/keys/schema phù hợp và kiểm tra điểm dữ liệu đã phục hồi.
-5. Áp dụng lại các thay đổi/hạn chế/xóa sau snapshot khi cần.
-6. Đối chiếu tổng giao dịch, số tiền, currency, hoàn tiền và các trường hợp chưa rõ.
-7. Chỉ mở luồng trả tiền/hoàn tiền sau khi kiểm tra an toàn, quyền và khả năng phát sinh giao dịch trùng.
+1. Identifying the **source of truth** for PSP outcomes and order/ledger states.
+2. Using transaction references, trusted query APIs, and verified webhooks to reconcile.
+3. Designing idempotency, valid state machines, and handling for duplicate or out-of-order events.
+4. Restoring appropriate data/keys/schemas and verifying recovery checkpoints.
+5. Reapplying post-snapshot modifications, restrictions, or deletions as needed.
+6. Reconciling transaction totals, amounts, currencies, refunds, and ambiguous items.
+7. Re-opening payment/payout flows only after verifying safety, permissions, and duplicate-transaction protection.
 
-**Replica không thay thế backup**: lỗi logic như ghi sai số tiền hoặc xóa nhầm có thể lan sang replica. Backup tồn tại không chứng minh restore thành công; cần diễn tập với bộ dữ liệu phù hợp, đo thời gian phục hồi và độ chính xác.
+**Replicas do not replace backups**: logic errors like recording wrong amounts or accidental deletes propagate to replicas. Having backups does not prove restores work; test with realistic datasets, measuring recovery time and accuracy.
 
-Mỗi bản sao để khôi phục cũng phải được kiểm kê và gắn nhãn, quản lý khóa, quyền và retention. Không cần sao chép toàn bộ dữ liệu thẻ hoặc hồ sơ cá nhân sang mọi vùng chỉ để đạt availability nếu có kiến trúc ít dữ liệu hơn đáp ứng mục tiêu.
+Every recovery copy must also be inventoried, labeled, and governed for keys, permissions, and retention. You do not need to replicate raw card data or personal profiles across every region for availability if a leaner architecture meets targets.
 
-## 15. Môi trường kiểm thử, staging và dữ liệu giả
+## 15. Test Environments, Staging, and Synthetic Data
 
-Lỗi thường gặp là **dump production sang staging** để tái hiện vấn đề hoàn tiền, sau đó quên rằng staging có thể kém bảo vệ hơn.
+A common error is **dumping production to staging** to reproduce a refund bug, forgetting that staging typically has weaker controls.
 
-Thực hành an toàn hơn:
+Safer practices:
 
-- Sử dụng **sandbox của PSP** với token và phương thức thử nghiệm do họ cung cấp.
-- Sinh dữ liệu giả cho tài khoản, số tiền, loại tiền, trạng thái, bút toán và quan hệ tham chiếu.
-- Kiểm thử các trường hợp biên: giao dịch trùng, refund một phần, webhook đến muộn, mất kết nối, nhiều currency, điều chỉnh, lỗi phân quyền.
-- Tách khóa/credential test khỏi production; không ghi khóa hoặc webhook secret vào repository.
-- Tránh dùng tài khoản ngân hàng, dữ liệu thẻ, hồ sơ lương, chứng từ hoặc sao kê thật trong fixture.
-- Nếu trường hợp đặc biệt thực sự cần dữ liệu production theo quy trình được duyệt, phải giảm tập trường và số bản ghi, áp dụng biện pháp xử lý thích hợp, giới hạn quyền, thời hạn và ghi bản sao trong inventory.
+- Use **PSP sandboxes** with provider-supplied test tokens and instruments.
+- Generate synthetic data for accounts, amounts, currencies, statuses, entries, and reference relationships.
+- Test edge cases: duplicate transactions, partial refunds, late webhooks, disconnects, multi-currency, adjustments, and authorization failures.
+- Isolate test keys/credentials from production; never commit keys or webhook secrets to repositories.
+- Avoid using real bank accounts, card data, payroll records, documents, or statements in fixtures.
+- If an exceptional case truly requires production data under an approved process, minimize fields and record counts, apply appropriate transformations, restrict access and duration, and record the copy in the inventory.
 
-**Không coi dữ liệu đã băm/mask là ẩn danh mặc định**. Số tiền, thời điểm hiếm, mã giao dịch hoặc tổ hợp thuộc tính có thể cho phép nhận diện khi kết hợp với nguồn khác.
+**Never assume hashed/masked data is anonymous by default.** Amounts, rare timestamps, transaction IDs, or attribute combinations can still identify individuals when combined with external sources.
 
-## 16. Threat scenarios và biện pháp kiểm soát
+## 16. Threat Scenarios and Controls
 
-| Tình huống | Hậu quả | Kiểm soát phù hợp |
+| Scenario | Consequence | Appropriate Controls |
 | --- | --- | --- |
-| Đổi tài khoản nhận payout trái phép | Chuyển tiền nhầm hoặc bị chiếm đoạt. | Phân quyền tác vụ, xác minh thay đổi, tách phê duyệt, audit và cảnh báo. |
-| Gửi lại webhook thanh toán | Giao hàng/ghi sổ hai lần. | Kiểm tra xác thực và replay, idempotency, ràng buộc trạng thái, đối soát. |
-| API trả toàn bộ payment entity | Lộ tham chiếu, lịch sử giao dịch hoặc thông tin nhạy cảm. | DTO/allowlist, authorization theo khách và mục đích. |
-| Log request/response PSP đầy đủ | Rò dữ liệu thẻ, token, thông tin cá nhân. | Redaction trước khi ghi, không log body/secret mặc định, kiểm thử log. |
-| Nhân viên export mọi giao dịch | Lộ dữ liệu trên máy cá nhân, email, storage không quản lý. | Giới hạn cột, quyền export, dấu vết truy cập, thời hạn tải và xử lý file. |
-| Sửa trực tiếp bút toán mà không audit | Mất toàn vẹn và khả năng đối soát. | Quy trình điều chỉnh, phân quyền, lịch sử thay đổi và đối chiếu nguồn độc lập. |
-| Khôi phục snapshot cũ | Mất/nhân đôi thanh toán hoặc tái tạo dữ liệu phải xóa. | Đối soát PSP, xử lý replay, áp dụng thay đổi/xóa, kiểm tra trước mở dịch vụ. |
-| Lộ khóa tích hợp PSP | Giao dịch trái phép hoặc truy cập thông tin thanh toán. | Secret manager, quyền tối thiểu, rotation/thu hồi, giám sát sử dụng. |
+| Unauthorized payout account change | Misdirected funds or theft | Task authorization, change verification, dual approval, audit and alerts |
+| Replaying payment webhooks | Double fulfillment or double booking | Auth and replay checks, idempotency, state constraints, reconciliation |
+| API returning full payment entity | Exposing references, transaction history, or sensitive details | DTO/field allowlists, customer- and purpose-scoped authorization |
+| Logging full PSP requests/responses | Leaking card data, tokens, personal info | Pre-write redaction, no default body/secret logging, log tests |
+| Staff exporting all transactions | Data sprawl to personal devices, email, unmanaged storage | Column limits, export permissions, access trails, download expiration and file controls |
+| Direct ledger edits without audit | Loss of integrity and reconcilability | Adjustment workflows, access control, change history, independent source reconciliation |
+| Restoring stale snapshots | Lost/duplicated payments or resurrecting deleted data | PSP reconciliation, replay handling, reapplying changes/deletions, pre-launch checks |
+| Exposed PSP integration keys | Unauthorized transactions or access to payment info | Secrets manager, least privilege, rotation/revocation, usage monitoring |
 
-Lựa chọn biện pháp nên căn cứ vào **tác động thực tế**, không chỉ số lượng trường tài chính đang có. Một mã tham chiếu trông vô hại nhưng có quyền thực hiện hoàn tiền nếu bị lạm dụng có thể phải bảo vệ nghiêm ngặt.
+Control choices should be driven by **actual impact**, not just the count of financial fields present. A seemingly harmless reference code capable of triggering refunds if abused may warrant strict protection.
 
-## 17. Quy trình triển khai phân loại và tối thiểu hóa Financial data
+## 17. Implementation Workflow for Classifying and Minimizing Financial Data
 
-Một quy trình có thể áp dụng ngay trong review kiến trúc:
+A workflow ready for architecture reviews:
 
 ```mermaid
 flowchart TD
-    A["Nhận diện dữ liệu tài chính và owner"] --> B["Gắn category và đánh giá CIA"]
-    B --> C["Tách mục đích: thanh toán, kế toán, đối soát, hỗ trợ, phân tích"]
-    C --> D["Liệt kê trường tối thiểu cho từng mục đích"]
-    D --> E{"Có thể tránh thu/sao chép dữ liệu gốc?"}
-    E -- "Có" --> F["Dùng PSP, token, tham chiếu, projection hoặc tổng hợp"]
-    E -- "Không" --> G["Giới hạn trường và thiết kế kiểm soát"]
-    F --> H["Data map: nơi nhận, event, DB, log, backup, đối tác"]
+    A["Identify financial data and owner"] --> B["Assign category and assess CIA"]
+    B --> C["Separate purposes: payment, accounting, reconciliation, support, analytics"]
+    C --> D["List minimal fields per purpose"]
+    D --> E{"Can collecting/copying raw data be avoided?"}
+    E -- "Yes" --> F["Use PSP, tokens, references, projections, or aggregates"]
+    E -- "No" --> G["Limit fields and design controls"]
+    F --> H["Data map: recipients, events, DB, logs, backups, partners"]
     G --> H
-    H --> I["Access, masking, integrity, retention, xóa và kiểm thử"]
-    I --> J["Phê duyệt theo rủi ro và quy định áp dụng"]
-    J --> K["Triển khai, kiểm tra payload và đối soát thực tế"]
+    H --> I["Access, masking, integrity, retention, deletion, and tests"]
+    I --> J["Approve per risk and applicable rules"]
+    J --> K["Deploy, inspect payloads, and reconcile in production"]
 ```
 
-### Tiêu chí nghiệm thu kỹ thuật
+### Technical Acceptance Criteria
 
-- **Tính cần thiết:** mục đích, lý do cần từng trường và điều kiện pháp lý/hợp đồng được mô tả.
-- **Ranh giới thanh toán:** server không nhận dữ liệu thẻ gốc nếu thiết kế dựa trên PSP hosted; không ghi dữ liệu xác thực nhạy cảm.
-- **Hợp đồng API:** chỉ nhận/trả trường được duyệt, có authorization và validation; server xác định số tiền giao dịch.
-- **Toàn vẹn:** có cơ chế idempotency, đối soát số tiền/currency/trạng thái, kiểm soát hoàn tiền và payout.
-- **Bảo mật:** phân quyền theo nhiệm vụ, bảo vệ secret, masking, redaction trước khi ghi log.
-- **Bản sao:** data map có event, analytics, export, retry/DLQ, backup, đối tác và test.
-- **Vòng đời:** retention/xóa/hạn chế dùng được xác định theo loại dữ liệu và nghĩa vụ, không phải một TTL cho toàn hệ thống.
-- **Khôi phục:** kiểm tra restore/đối soát và trường hợp dữ liệu đã xóa hoặc thay đổi sau snapshot.
+- **Necessity:** purpose, rationale for each field, and legal/contractual conditions are documented.
+- **Payment boundaries:** servers never receive raw card data when using hosted PSPs; sensitive authentication data is never stored.
+- **API contracts:** accept/return only approved fields, enforce authorization and validation; servers calculate transaction amounts.
+- **Integrity:** idempotency, amount/currency/status reconciliation, and refund/payout controls are in place.
+- **Security:** duty-based authorization, secret protection, masking, and pre-log redaction.
+- **Copies:** data map covers events, analytics, exports, retry/DLQ, backups, partners, and tests.
+- **Lifecycle:** retention/deletion/restriction rules are defined per data type and obligation, rather than one system-wide TTL.
+- **Recovery:** tested restore/reconciliation and handling for post-snapshot deletions or updates.
 
-## 18. Bài tập thực hành: phân loại luồng thanh toán và đối soát
+## 18. Practice Exercise: Classifying Payment and Reconciliation Flows
 
-**Bối cảnh:** một ứng dụng bán hàng có đề xuất thiết kế như sau:
+**Context:** an e-commerce app proposes the following design:
 
-- Checkout form gửi **số thẻ đầy đủ, CVV, số tiền do trình duyệt cung cấp** lên backend.
-- Backend lưu tất cả request trong bảng `payment_requests` “để debug khi khách phản ánh”.
-- Event `payment_completed` phát toàn bộ hồ sơ khách, địa chỉ nhận và raw PSP response.
-- Data warehouse sao chép bảng đó để báo cáo doanh thu theo ngày.
-- Bộ phận hỗ trợ có quyền tải danh sách tất cả giao dịch và số tài khoản nhận tiền.
-- Staging tạo bản sao database production mỗi tuần.
-- Chính sách retention đề xuất: “mọi dữ liệu tài chính giữ vĩnh viễn để phòng khi cần”.
+- Checkout form sends **full card number, CVV, and browser-supplied amount** to the backend.
+- Backend saves all requests in a `payment_requests` table "to debug customer complaints."
+- `payment_completed` event broadcasts the full customer profile, shipping address, and raw PSP response.
+- Data warehouse copies that table for daily revenue reports.
+- Support agents have permission to download a list of all transactions and payout bank accounts.
+- Staging refreshes a copy of the production database weekly.
+- Proposed retention policy: "keep all financial data forever just in case."
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định các nhóm Financial data và những thông tin cũng là personal data hoặc secret.
-2. Phân loại rủi ro theo confidentiality, integrity và availability; nêu ví dụ hậu quả.
-3. Đề xuất thiết kế PSP/DTO giúp loại dữ liệu thẻ khỏi backend khi phù hợp.
-4. Định nghĩa event tối thiểu cho consumer đối soát và một tập tổng hợp cho BI.
-5. Thiết kế quyền hỗ trợ, masking, log, bảo vệ secret và kiểm soát refund/payout.
-6. Đề xuất inventory cho các bản sao và chính sách retention theo từng mục đích.
-7. Nêu phương án kiểm thử không sử dụng thông tin tài chính production theo mặc định.
+1. Identify financial data categories and items that are also personal data or secrets.
+2. Classify risks across confidentiality, integrity, and availability; give example consequences.
+3. Propose a PSP/DTO design removing card data from the backend where appropriate.
+4. Define a minimal event for the reconciliation consumer and an aggregate dataset for BI.
+5. Design support permissions, masking, logging, secret protection, and refund/payout controls.
+6. Propose an inventory for copies and purpose-specific retention policies.
+7. Outline testing approaches that avoid production financial data by default.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-- Thông tin thẻ gốc và CVV không cần đi qua backend khi sử dụng PSP hosted; không ghi chúng vào log, bảng giao dịch hay fixture. Kiểm tra PCI DSS và mô hình tích hợp thực tế.
-- Server tính tiền dựa trên đơn hàng đã xác minh; xác nhận từ PSP/webhook đáng tin cậy, có idempotency và đối chiếu amount/currency.
-- Payment DB giữ tối thiểu `order_id`, `payment_ref`, `amount_minor`, `currency`, `status`, các dấu thời gian và metadata thật sự cần đối soát.
-- Event cho ledger chỉ mang tham chiếu, tiền, trạng thái và khóa xử lý cần thiết; event BI có thể được tổng hợp theo ngày/tiền tệ, không gửi hồ sơ khách.
-- Vai trò hỗ trợ chỉ truy cập trạng thái/tham chiếu theo đơn có quyền; thông tin tài khoản nhận chi trả không nằm trong export mặc định.
-- Data inventory phải bao gồm payment DB, ledger, queue/DLQ, log, báo cáo, file export, PSP, backup, test. Mỗi nơi có owner, nhãn, mục đích, retention và xử lý xóa.
-- Staging dùng synthetic dataset và PSP sandbox; xây test cho webhook trùng, refund một phần, sai currency, restore snapshot và dữ liệu quá hạn.
-- Không chọn retention “vĩnh viễn”; phân biệt chứng từ phải giữ theo căn cứ áp dụng với log, intent tạm, dữ liệu thử nghiệm và bản sao thừa.
+- Raw card details and CVV do not need to traverse the backend when using a hosted PSP; never write them to logs, transaction tables, or fixtures. Check PCI DSS and actual integration scope.
+- Server calculates amounts from verified orders; verify outcomes via trusted PSP/webhook with idempotency and amount/currency reconciliation.
+- Payment DB stores minimal `order_id`, `payment_ref`, `amount_minor`, `currency`, `status`, timestamps, and metadata genuinely needed for reconciliation.
+- Ledger events carry only references, amounts, statuses, and required processing keys; BI datasets can be aggregated by day/currency without sending customer profiles.
+- Support roles only access statuses/references for authorized orders; payout account details are excluded from default exports.
+- Data inventory must cover payment DB, ledger, queues/DLQs, logs, reports, file exports, PSP, backups, and tests—each with owner, label, purpose, retention, and deletion handling.
+- Staging uses synthetic datasets and PSP sandboxes; build tests for duplicate webhooks, partial refunds, currency mismatches, snapshot restores, and expired records.
+- Reject "forever" retention; distinguish records retained under valid obligations from logs, temporary intents, test data, and redundant copies.
 
-**Tự đánh giá:** Nếu bài làm chỉ nêu “mã hóa số thẻ và lưu tiếp” mà không xem xét **loại bỏ việc thu thập**, vẫn chưa đạt mục tiêu minimization. Nếu bỏ bút toán/khóa tham chiếu khiến không thể đối soát, thiết kế cũng chưa đạt tính toàn vẹn và khả dụng.
+**Self-check:** if your solution merely suggests "encrypt card numbers and keep storing them" without examining **eliminating collection**, it has not met minimization goals. Conversely, if dropping journal entries/reference keys prevents reconciliation, the design fails integrity and availability.
 
-## 19. Checklist cuối bài
+## 19. End-of-Lesson Checklist
 
-- [ ] Nhận diện Financial data theo **nội dung, khả năng liên kết và mục đích**, không chỉ theo tên trường.
-- [ ] Phân biệt **data category**, dữ liệu cá nhân và **classification level** theo chính sách.
-- [ ] Ghi data inventory có nguồn, owner, trường, mục đích, người nhận, nhãn, bản sao và retention.
-- [ ] Chọn dữ liệu tối thiểu cho thanh toán, đối soát, refund, ledger, hỗ trợ và analytics.
-- [ ] Đánh giá ranh giới PSP/PCI DSS, tránh thu hoặc giữ dữ liệu thẻ gốc khi không cần.
-- [ ] Server kiểm soát số tiền/currency, xử lý webhook và idempotency.
-- [ ] API response, log, trace, DLQ, export và báo cáo không chứa trường ngoài mục đích đã duyệt.
-- [ ] Quyền xem, thay đổi, hoàn tiền, chuyển tiền và xuất dữ liệu được phân tách thích hợp.
-- [ ] Mã hóa/tokenization/masking không thay thế giới hạn thu thập và quyền xử lý.
-- [ ] Retention và xóa dữ liệu phân biệt theo mục đích, nghĩa vụ lưu giữ và từng bản sao.
-- [ ] Backup và restore được kiểm thử về trạng thái giao dịch, đối soát và xử lý dữ liệu đã xóa.
-- [ ] Staging/test không dùng bản sao thông tin tài chính thật theo mặc định.
-- [ ] Có trigger review khi thêm nhà cung cấp, thay schema, thêm mục đích, thay retention hoặc phát hiện lộ dữ liệu.
+- [ ] Identified financial data by **content, linkability, and purpose**, not field names alone.
+- [ ] Distinguished **data category**, personal data, and policy-based **classification level**.
+- [ ] Documented data inventory with source, owner, fields, purpose, recipients, labels, copies, and retention.
+- [ ] Selected minimal data for payments, reconciliation, refunds, ledgers, support, and analytics.
+- [ ] Assessed PSP/PCI DSS boundaries, avoiding collecting or retaining raw card data unnecessarily.
+- [ ] Enforced server-side amount/currency calculation, webhook verification, and idempotency.
+- [ ] Excluded out-of-purpose fields from API responses, logs, traces, DLQs, exports, and reports.
+- [ ] Appropriately separated permissions to view, modify, refund, transfer funds, and export data.
+- [ ] Ensured encryption/tokenization/masking do not substitute for collection limits and authorization.
+- [ ] Separated retention and deletion rules by purpose, retention obligations, and copy locations.
+- [ ] Tested backups and restores for transaction states, reconciliation, and handling deleted records.
+- [ ] Excluded real financial data copies from staging/test environments by default.
+- [ ] Defined review triggers for adding vendors, changing schemas, adding purposes, changing retention, or detecting data exposure.
 
-**Kết luận:** Financial data bao gồm nhiều loại thông tin về tiền bạc, giao dịch, tài khoản và sổ sách; mức độ nhạy cảm phụ thuộc **ngữ cảnh, khả năng liên kết và tác động**. Bảo vệ hiệu quả bắt đầu bằng kiểm kê và phân loại đúng, tránh thu thập dữ liệu gốc không cần thiết, thiết kế luồng thanh toán/đối soát có thể kiểm chứng, giới hạn quyền và bản sao, đồng thời quản lý đầy đủ retention và xóa dữ liệu trong toàn vòng đời.
-
+**Conclusion:** Financial data spans many types of information about money, transactions, accounts, and ledgers; its sensitivity depends on **context, linkability, and impact**. Effective protection begins with accurate inventory and classification, eliminating unnecessary raw collection, designing verifiable payment/reconciliation flows, constraining permissions and copies, and fully managing retention and deletion across the entire lifecycle.

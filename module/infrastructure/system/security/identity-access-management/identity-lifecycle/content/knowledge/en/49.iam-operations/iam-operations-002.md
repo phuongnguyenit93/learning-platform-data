@@ -1,52 +1,52 @@
-# Xử lý account lockout trong IAM: điều tra, khôi phục và phòng ngừa
+# Handling Account Lockout in IAM: Investigation, Recovery, and Prevention
 
-## 1. Mục tiêu của quy trình xử lý account lockout
+## 1. Objectives of the Account Lockout Procedure
 
-**Account lockout** là trạng thái tài khoản tạm thời không được phép xác thực sau khi vi phạm điều kiện khóa của hệ thống, thường là vượt ngưỡng đăng nhập sai trong một khoảng thời gian. Tùy nền tảng, khóa có thể tự hết hạn hoặc cần người có thẩm quyền thực hiện thao tác mở khóa. Lockout là một kiểm soát chống thử mật khẩu sai liên tiếp; đồng thời có thể trở thành tín hiệu cho thấy cấu hình ứng dụng bị lỗi hoặc đang có tấn công.
+**Account lockout** is a state where an account is temporarily prevented from authenticating after violating a system's lock condition, typically exceeding failed sign-in attempts within a time window. Depending on the platform, locks may expire automatically or require an authorized operator to unlock. Lockout is a control against consecutive password guessing; it can also signal a misconfigured application or an ongoing attack.
 
-Trong **IAM operations**, xử lý lockout không đơn giản là nhấn **Unlock**. Người vận hành phải xác định **hệ thống nào từ chối truy cập, nguyên nhân thất bại, tình trạng hợp lệ của danh tính và liệu có dấu hiệu tấn công hay không**. Mở khóa nhầm một tài khoản đang bị đình chỉ hoặc đã nghỉ việc có thể vô hiệu hóa các kiểm soát trong mô hình **Joiner–Mover–Leaver (JML)**.
+In **IAM operations**, handling a lockout is not as simple as clicking **Unlock**. The operator must determine **which system denied access, the root cause of failure, the validity status of the identity, and whether signs of an attack exist**. Mistakenly unlocking a suspended or terminated account can defeat controls in the **Joiner–Mover–Leaver (JML)** model.
 
-Bài học tập trung vào xử lý account lockout xuyên suốt **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và audit**, với mục đích khôi phục quyền truy cập hợp lệ, giảm quyền tồn dư và ngăn tình trạng tái khóa.
+This lesson focuses on handling account lockouts across **IdP, SSO, SCIM, RBAC/ABAC, service accounts, and audit**, aiming to restore legitimate access, reduce residual access, and prevent repeat lockouts.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt khóa do xác thực sai với vô hiệu hóa tài khoản, chặn do chính sách và thiếu quyền ứng dụng.
-2. Đọc đúng dấu hiệu từ IdP, directory, SSO và ứng dụng đích để xác định nguồn khóa.
-3. Áp dụng runbook xác minh danh tính, đánh giá rủi ro, sửa nguyên nhân, mở khóa và kiểm chứng.
-4. Xử lý các trường hợp đặc biệt: Joiner, Mover, Leaver, tài khoản đặc quyền, service account và lockout hàng loạt.
-5. Thiết lập kiểm toán, giám sát và bài học phòng ngừa sau sự cố.
+1. Distinguish authentication-failure lockouts from account disablement, policy blocks, and missing application permissions.
+2. Accurately interpret signals from the IdP, directory, SSO, and target applications to identify the lockout source.
+3. Apply a runbook for identity verification, risk assessment, root-cause remediation, controlled unlocking, and verification.
+4. Handle special cases: Joiner, Mover, Leaver, privileged accounts, service accounts, and mass lockouts.
+5. Establish auditing, monitoring, and post-incident preventive lessons.
 
-> **Giới hạn áp dụng:** Tên nút, mã lỗi, ngưỡng số lần đăng nhập sai, thời gian tự mở khóa và cách quản trị khác nhau giữa các nhà cung cấp. Các bước sau là runbook tham chiếu; mọi thay đổi trong hệ thống thật phải tuân theo quyền thao tác, chính sách bảo mật và quy trình ứng phó của tổ chức.
+> **Scope limitations:** Button labels, error codes, failed attempt thresholds, auto-unlock durations, and administrative procedures vary across providers. The steps below form a reference runbook; any changes in a real system must follow operator permissions, security policies, and organizational response procedures.
 
-## 2. Nhận biết đúng trạng thái: không phải mọi lỗi đăng nhập đều là lockout
+## 2. Recognizing the Actual State: Not Every Sign-In Error Is a Lockout
 
-| Trạng thái | Dấu hiệu điển hình | Hướng xử lý chính |
+| State | Typical Symptom | Primary Direction |
 |---|---|---|
-| **Account lockout** | Nhiều lần sai mật khẩu, nền tảng ghi nhận khóa tạm thời | Điều tra retry, xác minh chủ thể rồi mở theo chính sách |
-| **Disabled / deactivated** | Tài khoản bị tắt bởi quản trị viên, HR/JML hoặc đồng bộ SCIM | Kiểm tra quyết định vô hiệu hóa; không tự ý mở khóa |
-| **Suspended** | Bị đình chỉ tạm do nhân sự, pháp lý hoặc bảo mật | Chờ owner có thẩm quyền xác nhận điều kiện tái kích hoạt |
-| **Risk/Conditional Access block** | Địa điểm, thiết bị, mức rủi ro hoặc điều kiện đăng nhập không đạt | Xác định policy đã chặn, xử lý điều kiện; Unlock đơn lẻ không giúp |
-| **MFA failure** | Mất thiết bị, phương thức MFA lỗi, yêu cầu MFA bị từ chối | Khôi phục phương thức theo xác minh tăng cường |
-| **Password expired / reset required** | Người dùng phải đổi mật khẩu | Thực hiện đổi/reset hợp lệ; chưa chắc cần Unlock |
-| **SSO protocol failure** | OIDC/SAML lỗi cấu hình, token, trust, clock skew hoặc claim | Điều tra IdP và Service Provider |
-| **Authorization denied** | Đăng nhập IdP thành công nhưng ứng dụng thiếu RBAC role hoặc không thỏa ABAC | Kiểm tra quyền và phê duyệt; không reset mật khẩu |
-| **Local app lockout** | Tài khoản cục bộ của ứng dụng bị khóa dù SSO vẫn hoạt động | Xử lý ở ứng dụng và kiểm tra đường đăng nhập local |
-| **Throttling / rate limit** | API hoặc client nhận giới hạn tần suất | Giảm retry, chờ hạn mức, kiểm tra nguồn gửi yêu cầu |
+| **Account lockout** | Repeated wrong passwords, platform records temporary lock | Investigate retries, verify subject, then unlock per policy |
+| **Disabled / deactivated** | Account turned off by admin, HR/JML, or SCIM sync | Check disablement decision; do not unlock arbitrarily |
+| **Suspended** | Temporarily suspended due to HR, legal, or security | Wait for authorized owner to confirm reactivation conditions |
+| **Risk/Conditional Access block** | Location, device, risk level, or login condition not met | Identify blocking policy, resolve condition; Unlock alone won't help |
+| **MFA failure** | Lost device, MFA method failure, MFA prompt denied | Recover method using strengthened verification |
+| **Password expired / reset required** | User must change password | Perform valid change/reset; Unlock may not be required |
+| **SSO protocol failure** | OIDC/SAML misconfiguration, token, trust, clock skew, or claims error | Investigate IdP and Service Provider |
+| **Authorization denied** | IdP sign-in succeeded but app lacks RBAC role or fails ABAC | Check permissions and approvals; do not reset password |
+| **Local app lockout** | Application's local account locked even though SSO works | Resolve at application and inspect local login path |
+| **Throttling / rate limit** | API or client receives rate limiting | Reduce retries, wait out quota, inspect request source |
 
-**Authentication** trả lời “chủ thể có xác thực thành công không?”, còn **authorization** trả lời “chủ thể được phép thực hiện hành động nào?”. Một người có thể xác thực thành công nhưng không có quyền xem dữ liệu; tình huống đó không được sửa bằng cách mở khóa hoặc tự cấp lại vai trò cũ.
+**Authentication** answers "did the subject authenticate successfully?", whereas **authorization** answers "what actions is the subject permitted to perform?". A person may authenticate successfully yet lack permission to view data; that situation is not fixed by unlocking or re-granting old roles.
 
-Trạng thái **Active** trong IdP cũng không chứng minh account còn hợp lệ ở mọi ứng dụng: SCIM có thể đã deprovision tại ứng dụng, phiên đăng nhập còn hiệu lực có thể chưa bị thu hồi, hoặc tài khoản cục bộ không dùng SSO. Ngược lại, việc khóa IdP không mặc nhiên thu hồi mọi refresh token, API key và session độc lập ở ứng dụng.
+An **Active** status in the IdP also does not prove the account is valid across every application: SCIM may have deprovisioned it at the app, active sessions may not have been revoked, or local accounts may bypass SSO. Conversely, locking the IdP does not automatically revoke all refresh tokens, API keys, and independent sessions in applications.
 
-## 3. Khóa tài khoản có thể diễn ra tại nhiều lớp
+## 3. Account Lockouts Can Occur Across Multiple Layers
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng hoặc workload] --> APP[Ứng dụng]
+    U[User or workload] --> APP[Application]
     APP -->|OIDC / SAML SSO| IDP[Identity Provider]
     IDP --> DIR[Directory / Credential Store]
     IDP --> POLICY[MFA / Risk / Access Policy]
     APP --> LOCAL[Local Authentication]
-    HR[HRIS / Nguồn nhà thầu] --> JML[Điều phối JML]
+    HR[HRIS / Contractor Source] --> JML[JML Orchestration]
     JML --> IDP
     JML -->|SCIM / API| APP
     IDP --> LOG[Audit / SIEM]
@@ -55,96 +55,96 @@ flowchart LR
     POLICY --> LOG
 ~~~
 
-Trong luồng trên, cần xác định **điểm quyết định lỗi** thay vì chỉ nhìn màn hình thông báo:
+In the flow above, identify the **failure decision point** rather than looking solely at the UI error banner:
 
-- **IdP hoặc directory:** duy trì trạng thái lockout, bộ đếm thử sai và chính sách mật khẩu; có thể gây ảnh hưởng nhiều ứng dụng cùng dùng SSO.
-- **MFA/risk engine:** chặn theo ngữ cảnh, hành vi hoặc điều kiện bảo mật, không nhất thiết liên quan bộ đếm mật khẩu.
-- **Ứng dụng đích:** có thể giữ cơ chế local login, token, session hoặc policy riêng.
-- **SCIM/provisioning:** cập nhật tài khoản từ JML; trạng thái inactive có thể là hành vi Leaver đúng thiết kế.
-- **Các kênh phụ trợ:** VPN, SSH, Wi-Fi enterprise, ứng dụng di động, service agent và legacy protocol có thể tiếp tục gửi mật khẩu cũ gây lockout lặp.
+- **IdP or directory:** maintains lockout state, failure counters, and password policy; can impact multiple applications sharing SSO.
+- **MFA/risk engine:** blocks based on context, behavior, or security conditions, not necessarily tied to password counters.
+- **Target application:** may retain its own local login mechanism, tokens, sessions, or policies.
+- **SCIM/provisioning:** updates accounts from JML; an inactive status may be intentional Leaver behavior.
+- **Auxiliary channels:** VPN, SSH, enterprise Wi-Fi, mobile apps, service agents, and legacy protocols may keep sending stale passwords and cause repeated lockouts.
 
-**Quy tắc:** tra cứu log từ hệ thống tạo ra trạng thái khóa. Không suy luận rằng ứng dụng hiển thị thông báo chính là nơi phát sinh vấn đề.
+**Rule:** check logs from the system generating the lock state. Do not assume the application displaying the error message is where the problem originated.
 
-## 4. Dữ liệu đầu vào và trách nhiệm vận hành
+## 4. Input Data and Operational Responsibilities
 
-### 4.1. Hồ sơ tối thiểu cho một yêu cầu lockout
+### 4.1. Minimum Profile for a Lockout Request
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Ticket ID và correlation ID | Liên kết yêu cầu, sign-in event và hành động quản trị |
-| Subject ID bất biến | Đối chiếu cùng một chủ thể qua HR, IdP và ứng dụng; tránh dựa chỉ vào email |
-| Ứng dụng, client và phương thức login | Xác định IdP SSO, VPN, API hoặc local authentication |
-| Thời điểm phát sinh, múi giờ | Đối chiếu event chính xác và phát hiện lỗi xảy ra đồng thời |
-| Mã lỗi / error category | Phân biệt lockout, MFA, federation, provisioning và authorization |
-| Trạng thái vòng đời danh tính | Active, Pending, Suspended, Terminated hoặc Mover đang xử lý |
-| Dấu hiệu tấn công và ảnh hưởng | Một user, nhiều user, account admin, dịch vụ sản xuất |
-| Người phê duyệt và kết quả | Truy vết quyết định và xác minh sau xử lý |
+| Ticket ID and correlation ID | Link the request, sign-in events, and administrative actions |
+| Immutable Subject ID | Match the same subject across HR, IdP, and applications; avoid relying solely on email |
+| Application, client, and login method | Identify IdP SSO, VPN, API, or local authentication |
+| Occurrence timestamp, timezone | Correlate events accurately and detect simultaneous failures |
+| Error code / error category | Distinguish lockout, MFA, federation, provisioning, and authorization |
+| Identity lifecycle state | Active, Pending, Suspended, Terminated, or Mover in progress |
+| Attack indicators and impact | Single user, multiple users, admin account, production service |
+| Approver and outcome | Trace decisions and post-remediation verification |
 
-**Không** yêu cầu hoặc lưu mật khẩu, mã OTP, recovery code, access token hay bí mật thô trong ticket/log. Chỉ ghi ID tham chiếu và dữ kiện cần thiết, tuân thủ phân quyền truy cập PII.
+**Never** request or store passwords, OTP codes, recovery codes, access tokens, or raw secrets in tickets/logs. Record only reference IDs and necessary facts, adhering to PII access controls.
 
-### 4.2. Ai xử lý?
+### 4.2. Who Handles It?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Service Desk / L1 | Tiếp nhận, xác minh người yêu cầu theo quy trình cho phép, thu thập triệu chứng |
-| IAM Operations / L2 | Điều tra IdP/directory, xác định nguồn lockout, thực thi Unlock và kiểm chứng |
-| Security Operations (SOC) | Điều tra credential stuffing, password spraying, chiếm quyền, chỉ đạo containment |
-| HR hoặc sponsor | Xác nhận tình trạng lao động, nhà thầu, ngày hiệu lực, quyền tái kích hoạt |
-| Application Owner | Điều tra account cục bộ, retry từ connector và quyền ứng dụng |
-| PAM/Security Owner | Phê duyệt thao tác với tài khoản đặc quyền và break-glass |
+| Service Desk / L1 | Intake, verify requester per approved workflow, collect symptoms |
+| IAM Operations / L2 | Investigate IdP/directory, pinpoint lockout source, execute Unlock, and verify |
+| Security Operations (SOC) | Investigate credential stuffing, password spraying, account compromise, direct containment |
+| HR or sponsor | Confirm employment/contractor status, effective date, reactivation authority |
+| Application Owner | Investigate local accounts, connector retries, and application permissions |
+| PAM/Security Owner | Approve operations on privileged and break-glass accounts |
 
-**Điều kiện an toàn:** người yêu cầu được xác minh đủ tin cậy; nguồn JML xác nhận chủ thể được phép đăng nhập; không có hold do bảo mật/nhân sự đang có hiệu lực; nguyên nhân khóa đã được phân loại; người thực thi có quyền quản trị hợp lệ.
+**Safety conditions:** requester is reliably verified; JML source confirms the subject is allowed to sign in; no active security/HR hold exists; lock cause has been classified; operator holds valid administrative permissions.
 
-## 5. Cây quyết định khi nhận ticket account lockout
+## 5. Decision Tree Upon Receiving an Account Lockout Ticket
 
 ~~~mermaid
 flowchart TD
-    A[Nhận ticket / cảnh báo] --> B{Xác minh đúng chủ thể?}
-    B -->|Không| C[Giữ yêu cầu, xác minh qua kênh chuẩn]
-    B -->|Có| D{JML cho phép truy cập?}
-    D -->|Pending / Suspended / Leaver| E[Không Unlock; hỏi HR / Security]
-    D -->|Active| F{Có dấu hiệu compromise / tấn công?}
-    F -->|Có hoặc chưa loại trừ| G[Chuyển SOC và containment]
-    F -->|Không| H{Nguồn từ chối?}
-    H -->|IdP / Directory / App local| I[Phân tích log và nguồn retry]
-    H -->|MFA / Risk| J[Quy trình khôi phục bảo mật]
-    H -->|RBAC / ABAC| K[Quy trình quyền, không Unlock]
-    H -->|SSO / SCIM| L[Điều tra cấu hình / provisioning]
-    I --> M[Sửa nguyên nhân gây khóa]
-    M --> N{Đủ phê duyệt và điều kiện mở?}
-    N -->|Không| O[Giữ trạng thái và ghi ngoại lệ]
-    N -->|Có| P[Unlock tại nguồn chính xác]
-    P --> Q[Đăng nhập thử hợp lệ và verify quyền]
-    Q --> R[Audit, giám sát tái khóa, đóng ticket]
+    A[Receive ticket / alert] --> B{Right subject verified?}
+    B -->|No| C[Hold request, verify via standard channel]
+    B -->|Yes| D{JML permits access?}
+    D -->|Pending / Suspended / Leaver| E[Do not Unlock; consult HR / Security]
+    D -->|Active| F{Signs of compromise / attack?}
+    F -->|Yes or not ruled out| G[Escalate to SOC and containment]
+    F -->|No| H{Denial source?}
+    H -->|IdP / Directory / App local| I[Analyze logs and retry source]
+    H -->|MFA / Risk| J[Security recovery workflow]
+    H -->|RBAC / ABAC| K[Permission workflow, do not Unlock]
+    H -->|SSO / SCIM| L[Investigate config / provisioning]
+    I --> M[Fix cause of lockout]
+    M --> N{Approved and conditions met?}
+    N -->|No| O[Keep state and record exception]
+    N -->|Yes| P[Unlock at authoritative source]
+    P --> Q[Valid test sign-in and verify permissions]
+    Q --> R[Audit, monitor repeat lock, close ticket]
 ~~~
 
-Nhánh SOC có thể yêu cầu giữ tài khoản bị khóa, revoke phiên, rotate credential hoặc kiểm tra các login thành công bất thường. Không tự động chuyển từ cảnh báo bảo mật sang Unlock.
+The SOC branch may require keeping the account locked, revoking sessions, rotating credentials, or inspecting unusual successful logins. Do not automatically transition from a security alert to Unlock.
 
-## 6. SOP-AL01 — Tiếp nhận, xác minh danh tính và điều kiện JML
+## 6. SOP-AL01 — Intake, Identity Verification, and JML Conditions
 
-**Kích hoạt:** người dùng báo lỗi login hoặc hệ thống cảnh báo account lockout. **Owner:** Service Desk phối hợp IAM.
+**Trigger:** user reports login failure or system alerts on account lockout. **Owner:** Service Desk in coordination with IAM.
 
-1. Tạo ticket với source, thời điểm, ứng dụng, mã lỗi và kênh liên hệ. Tái sử dụng ticket cũ nếu cùng sự cố để tránh thao tác trùng.
-2. Đối chiếu chủ thể qua **subject ID bất biến** trong IAM/HR. Nếu trùng email, đổi tên hoặc mapping mơ hồ, tạm dừng xử lý và xác minh thủ công.
-3. Xác minh requester bằng **quy trình identity proofing được phê duyệt**; không chỉ dựa trên email khi email hoặc account đang có nguy cơ bị chiếm quyền. Không hỏi mật khẩu hay mã MFA.
-4. Kiểm tra nguồn nhân sự/nhà thầu để xác định **Active, Pending Joiner, Mover, Suspended hoặc Terminated Leaver**. Ghi thời điểm hiệu lực và các hold liên quan.
-5. Xác định tài khoản có quyền cao, ảnh hưởng sản xuất hoặc cảnh báo SOC không; nâng mức ưu tiên đúng quy trình nếu có.
-6. Thu thập triệu chứng với số lần thử tối thiểu: ứng dụng, phương thức đăng nhập, thiết bị, thời gian, hình thức lỗi và event/correlation ID. Hướng dẫn người dùng **ngừng thử lại liên tục** cho tới khi điều tra.
+1. Create a ticket with source, timestamp, application, error code, and contact channel. Reuse an existing ticket for the same incident to avoid duplicate actions.
+2. Match the subject via **immutable subject ID** in IAM/HR. If emails collide, names changed, or mappings are ambiguous, pause processing and verify manually.
+3. Verify the requester using an **approved identity proofing process**; do not rely solely on email when the email or account is at risk of compromise. Do not ask for passwords or MFA codes.
+4. Check the HR/contractor source to determine **Active, Pending Joiner, Mover, Suspended, or Terminated Leaver**. Record effective times and any holds.
+5. Check whether the account holds high privileges, affects production, or has SOC alerts; escalate priority accordingly if so.
+6. Collect symptoms with minimal attempts: application, login method, device, time, error appearance, and event/correlation ID. Instruct the user to **stop retrying repeatedly** during investigation.
 
-**Đạt:** người yêu cầu đã được xác minh, danh tính và trạng thái JML đúng, ticket có hệ thống đích và dữ kiện đủ để truy log. Nếu chủ thể bị Leaver/Suspended, **không mở khóa**; chuyển yêu cầu tới HR/Security/owner có thẩm quyền.
+**Pass criteria:** requester is verified, identity and JML state are accurate, and the ticket has target systems and sufficient facts to inspect logs. If the subject is Leaver/Suspended, **do not unlock**; route the request to authorized HR/Security/owners.
 
-## 7. SOP-AL02 — Điều tra nguồn khóa và dấu vết đăng nhập
+## 7. SOP-AL02 — Investigating the Lockout Source and Sign-In Trail
 
-### 7.1. Quy trình tra cứu
+### 7.1. Lookup Procedure
 
-1. Tìm **sign-in events** tại IdP theo subject ID, ứng dụng và cửa sổ thời gian, chú ý độ trễ log và múi giờ.
-2. Đọc kết quả xác thực, failure reason, loại client, MFA status, device context, location/risk signals và policy đã quyết định.
-3. Nếu xác thực được ủy thác cho directory hoặc kiến trúc hybrid, kiểm tra điểm quyết định lockout trong directory; tránh Unlock ở sai nguồn rồi bị đồng bộ ghi đè.
-4. Tra cứu log ứng dụng đích: local lockout, session, token, SAML/OIDC validation, user inactive, thiếu role hoặc lỗi access policy.
-5. Kiểm tra sự kiện gần nhất từ JML, SCIM và RBAC/ABAC. Một thay đổi quyền hoặc deactivation đúng chính sách có thể giải thích lỗi.
-6. Phân tích phạm vi: một chủ thể, một client, nhiều user chung IP hoặc nhiều ứng dụng cùng báo lỗi sau deploy.
+1. Search **sign-in events** at the IdP by subject ID, application, and time window, noting log latency and timezone.
+2. Inspect authentication outcome, failure reason, client type, MFA status, device context, location/risk signals, and evaluating policy.
+3. If authentication is delegated to a directory or hybrid architecture, check the lockout decision point inside the directory; avoid unlocking at the wrong source only to be overwritten by sync.
+4. Inspect target application logs: local lockout, session, token, SAML/OIDC validation, user inactive, missing role, or access policy errors.
+5. Check recent events from JML, SCIM, and RBAC/ABAC. A policy-compliant permission change or deactivation may explain the error.
+6. Analyze scope: single subject, single client, multiple users sharing an IP, or multiple apps failing simultaneously after a deploy.
 
-### 7.2. Log minh họa
+### 7.2. Illustrative Log
 
 ~~~json
 {
@@ -162,139 +162,139 @@ Nhánh SOC có thể yêu cầu giữ tài khoản bị khóa, revoke phiên, ro
 }
 ~~~
 
-Đây là **dữ liệu giả lập**; tên trường và mã lỗi thật phụ thuộc nền tảng. Trong production, không đưa raw token, mật khẩu hay PII nhạy cảm vào ticket.
+This is **mock data**; actual field names and error codes depend on the platform. In production, do not place raw tokens, passwords, or sensitive PII into tickets.
 
-### 7.3. Đọc mẫu lỗi
+### 7.3. Reading Error Patterns
 
-| Triệu chứng | Giả thuyết | Hướng điều tra |
+| Symptom | Hypothesis | Investigation Path |
 |---|---|---|
-| Thất bại lặp từ một thiết bị sau đổi mật khẩu | Credential cache, VPN hoặc client cũ | Xác định client gây retry, cập nhật credential an toàn |
-| Nhiều account cùng bị thử từ một hay nhiều IP | Password spraying / credential stuffing | Chuyển SOC, kiểm tra thành công bất thường xen giữa |
-| IdP báo success, app báo denied | Role, claim, SCIM, session, local app | So actual state với quyền RBAC/ABAC dự kiến |
-| Lỗi sau thay đổi thiết bị/vị trí | Conditional Access/MFA | Xem chính sách và trạng thái thiết bị |
-| Nhiều app lỗi sau thay đổi cấu hình | Federation, cert, routing, clock skew, outage | Kiểm tra các thay đổi gần nhất |
-| Lockout đều đặn dù user không thao tác | Scheduled task, agent, script, legacy auth | Lần theo source client và lịch retry |
-| Account disabled bởi JML | Leaver/Suspend hoặc sai dữ liệu nguồn | Xác thực quyết định ở HR/sponsor trước khi tái kích hoạt |
+| Repeated failures from one device after password change | Credential cache, VPN, or old client | Identify retrying client, update credentials safely |
+| Multiple accounts probed from one or more IPs | Password spraying / credential stuffing | Escalate to SOC, check for anomalous successes interspersed |
+| IdP reports success, app reports denied | Role, claim, SCIM, session, local app | Compare actual state against expected RBAC/ABAC permissions |
+| Errors after device/location change | Conditional Access/MFA | Review policy and device status |
+| Multiple apps fail after config change | Federation, cert, routing, clock skew, outage | Check recent changes |
+| Regular lockouts even when user is idle | Scheduled task, agent, script, legacy auth | Trace source client and retry schedule |
+| Account disabled by JML | Leaver/Suspend or bad source data | Verify decision with HR/sponsor before reactivation |
 
-Đừng xem IP lạ là bằng chứng chắc chắn có tấn công, cũng đừng xem IP quen là bằng chứng an toàn. Cần phối hợp các tín hiệu và đánh giá của Security.
+Do not treat an unfamiliar IP as definitive proof of an attack, nor a familiar IP as proof of safety. Combine multiple signals and Security assessment.
 
-## 8. SOP-AL03 — Xử lý theo từng nhóm nguyên nhân
+## 8. SOP-AL03 — Handling by Root-Cause Category
 
-### A. Người dùng hợp lệ nhập sai mật khẩu
+### A. Legitimate User Entered Wrong Password
 
-Khi người dùng đã được xác minh, danh tính Active và log khớp thao tác hợp lệ, hướng dẫn dừng retry. Nếu policy có **self-service unlock/timeout**, thực hiện theo cơ chế đó; nếu quên mật khẩu, dùng **Self-Service Password Reset (SSPR)** hoặc quy trình admin reset được phê duyệt. Xác nhận người dùng đã cập nhật credential trên các thiết bị khác trước khi Unlock. Không yêu cầu họ gửi lại mật khẩu, không tắt MFA và không tạo mật khẩu dùng chung.
+Once the user is verified, identity is Active, and logs match legitimate attempts, instruct them to stop retrying. If policy provides **self-service unlock/timeout**, follow that mechanism; if forgotten, use **Self-Service Password Reset (SSPR)** or an approved admin reset process. Confirm the user updated credentials on their other devices before unlocking. Never ask them to send their password, disable MFA, or create shared passwords.
 
-### B. Ứng dụng hoặc thiết bị giữ credential cũ
+### B. Application or Device Holding Stale Credentials
 
-Nguồn có thể là VPN, mail client, Wi-Fi doanh nghiệp, điện thoại, máy tính cũ, tác vụ theo lịch hay script. Xác định **client ID/thiết bị/khung thời gian**, phối hợp owner dừng retry có kiểm soát, xóa hoặc cập nhật credential qua công cụ phù hợp rồi mới mở khóa. Nếu dịch vụ production phụ thuộc, phải theo quy trình change/incident để tránh gián đoạn dây chuyền.
+Sources can include VPN, mail clients, enterprise Wi-Fi, phones, old laptops, scheduled tasks, or scripts. Identify the **client ID/device/time window**, coordinate with the owner to stop retries safely, clear or update credentials via appropriate tools, and only then unlock. If a production service depends on it, follow change/incident processes to prevent cascading outages.
 
-**Hiện tượng thường gặp:** Unlock thành công, vài phút sau lại lock vì job tiếp tục gửi mật khẩu cũ. Cứ mở khóa liên tục chỉ xử lý triệu chứng. Cần sửa nguồn retry và giám sát ít nhất một chu kỳ chạy liên quan.
+**Common phenomenon:** Unlock succeeds, then locks again minutes later because a job keeps sending the old password. Repeatedly unlocking treats only the symptom. Fix the retry source and monitor for at least one relevant execution cycle.
 
-### C. Nghi brute force, spraying, credential stuffing hoặc compromise
+### C. Suspected Brute Force, Spraying, Credential Stuffing, or Compromise
 
-Tín hiệu có thể gồm nhiều account bị khóa gần nhau, nguồn truy cập bất thường, account admin bị nhắm tới hoặc có login thành công đáng ngờ. Thao tác chính là **giữ bằng chứng và chuyển SOC**, kiểm tra sự kiện đăng nhập thành công, mức độ ảnh hưởng, trạng thái MFA, các session/token và credential có thể bị lộ.
+Signals may include multiple accounts locked close together, anomalous access origins, targeted admin accounts, or suspicious successful logins. The primary actions are **preserve evidence and escalate to SOC**, inspect successful sign-in events, impact scope, MFA status, active sessions/tokens, and potentially exposed credentials.
 
-SOC có thể chỉ đạo containment như chặn client theo chính sách, revoke session, reset/rotate credential và giữ tài khoản khóa. Việc mở lại phải chờ điều kiện khôi phục được phê duyệt; lời xác nhận của người dùng không tự loại trừ tấn công đang diễn ra.
+SOC may direct containment such as blocking clients per policy, revoking sessions, resetting/rotating credentials, and keeping the account locked. Reopening must await approved recovery conditions; user confirmation alone does not rule out an ongoing attack.
 
-### D. MFA, risk policy hoặc Conditional Access
+### D. MFA, Risk Policy, or Conditional Access
 
-Nếu sign-in bị chặn vì thiết bị không tuân thủ, MFA bị mất hoặc rủi ro tăng, xác định **policy cụ thể** rồi dùng quy trình sửa thiết bị, identity proofing và MFA recovery. Không nới policy toàn tổ chức hoặc bypass yếu tố xác thực để giải quyết một ticket. Với dấu hiệu chiếm quyền, Security phải kiểm tra trước khi reset phương thức MFA.
+If sign-in is blocked due to non-compliant device, lost MFA, or elevated risk, identify the **specific policy** and follow device remediation, identity proofing, and MFA recovery workflows. Do not relax org-wide policies or bypass authentication factors to resolve a single ticket. If compromise is indicated, Security must review before resetting MFA methods.
 
-### E. SSO, provisioning hoặc authorization
+### E. SSO, Provisioning, or Authorization
 
-Nếu IdP xác thực thành công nhưng ứng dụng từ chối, kiểm tra OIDC/SAML, audience/issuer, claim, trạng thái provisioning, RBAC role và điều kiện ABAC. Nếu user chưa được SCIM tạo hoặc đã inactive do Leaver, phải xử lý ở **nguồn JML và connector**. Nếu quyền chưa phê duyệt, chuyển quy trình access request; không tự gán nhóm cũ để vượt lỗi.
+If the IdP authenticates successfully but the application denies access, check OIDC/SAML, audience/issuer, claims, provisioning status, RBAC roles, and ABAC conditions. If the user was not SCIM-created or is inactive due to Leaver, handle at the **JML source and connector**. If permissions are unapproved, route to the access request workflow; never re-assign old groups just to bypass the error.
 
-## 9. SOP-AL04 — Mở khóa có kiểm soát và xác nhận kết quả
+## 9. SOP-AL04 — Controlled Unlock and Outcome Verification
 
-**Trigger:** đã xác định lockout thực sự, trạng thái JML cho phép truy cập, nguyên nhân đã xử lý hoặc kiểm soát, không có security hold đang có hiệu lực và có người có quyền thực thi.
+**Trigger:** genuine lockout confirmed, JML permits access, root cause resolved or controlled, no active security hold, and authorized operator available.
 
-1. Kiểm tra ticket, subject ID, nguồn khóa chính xác, bằng chứng identity proofing, đánh giá Security và phê duyệt theo mức nhạy cảm tài khoản.
-2. Chọn hành động nền tảng hỗ trợ: **đợi hết thời gian tự mở**, self-service recovery hoặc thao tác admin unlock tại **hệ thống sở hữu trạng thái khóa**. Không đoán lệnh dùng cho nền tảng khác.
-3. Nếu đã xác định credential có vấn đề, thực hiện password reset/rotation an toàn; xem xét revoke session/token khi có nghi ngờ compromise. Khôi phục MFA theo quy trình riêng.
-4. Hạn chế thử đăng nhập lặp; để **người dùng tự đăng nhập** qua kênh được phép, tránh việc người hỗ trợ biết mật khẩu. Xác nhận luồng MFA/Conditional Access thực sự đạt.
-5. Đối chiếu account và entitlement tại ứng dụng đích theo **desired state**. Đăng nhập được ở IdP chưa bảo đảm có đúng quyền dữ liệu; không mở quyền rộng để kiểm thử.
-6. Theo dõi lockout event mới và nguồn retry trong cửa sổ phù hợp lịch tác vụ; nếu account tái khóa, quay lại điều tra nguyên nhân.
-7. Ghi audit event, người thực hiện, thời điểm, kết quả đăng nhập hợp lệ, tình trạng quyền và các ngoại lệ còn mở. Chỉ đóng ticket khi điều kiện nghiệm thu đã đạt.
+1. Verify ticket, subject ID, exact lockout source, identity proofing evidence, Security assessment, and approvals matching account sensitivity.
+2. Choose a platform-supported action: **wait for auto-unlock expiration**, self-service recovery, or admin unlock at the **system owning the lockout state**. Do not guess commands meant for another platform.
+3. If credential issues were found, perform secure password reset/rotation; consider revoking sessions/tokens when compromise is suspected. Restore MFA via a separate workflow.
+4. Limit repeated sign-in tests; let the **user sign in themselves** via an authorized channel, avoiding support staff knowing passwords. Verify MFA/Conditional Access flows genuinely pass.
+5. Reconcile the account and entitlements at the target application against **desired state**. IdP login success does not guarantee correct data permissions; do not open broad permissions for testing.
+6. Monitor new lockout events and retry sources over a window matching task schedules; if the account re-locks, return to root-cause investigation.
+7. Record the audit event, operator, timestamp, valid sign-in result, permission state, and open exceptions. Close the ticket only when acceptance criteria are met.
 
-### Điều kiện trước Unlock
+### Pre-Unlock Conditions
 
-| Kiểm tra | Quyết định |
+| Check | Decision |
 |---|---|
-| Chủ thể và requester đã xác minh? | Chưa → giữ ticket, tiếp tục proofing |
-| Trạng thái HR/JML cho phép login? | Không → không Unlock |
-| Có hold hoặc tấn công chưa xử lý? | Có → chuyển SOC/owner |
-| Đã biết nguồn khóa và lý do? | Chưa → tiếp tục tra log |
-| Có retry từ client gây lỗi? | Có → sửa nguồn trước hoặc áp biện pháp kiểm soát |
-| Đã có approval/phân quyền phù hợp? | Chưa → không thao tác |
+| Subject and requester verified? | No → hold ticket, continue proofing |
+| HR/JML state allows login? | No → do not Unlock |
+| Unresolved hold or attack? | Yes → escalate to SOC/owner |
+| Lockout source and reason known? | No → continue checking logs |
+| Retries from failing client? | Yes → fix source first or apply controls |
+| Appropriate approval/authorization obtained? | No → take no action |
 
-### Kiểm chứng ba lớp
+### Three-Layer Verification
 
-| Lớp | Tín hiệu xác nhận | Giới hạn |
+| Layer | Confirmation Signal | Limitation |
 |---|---|---|
-| **IdP/directory** | Lockout state đã được xử lý, sign-in hợp lệ thành công | Không chứng minh tài khoản đích và role đã đúng |
-| **Ứng dụng** | Tạo phiên và thực hiện hành động được phép | Không chứng minh phiên/token cũ đã thu hồi sau incident |
-| **Giám sát** | Không có lockout mới từ nguồn lỗi trong cửa sổ hợp lý | Vẫn cần kiểm tra nếu job chỉ chạy theo lịch dài |
+| **IdP/directory** | Lockout state cleared, valid sign-in succeeds | Does not prove target account and roles are right |
+| **Application** | Session created and permitted actions succeed | Does not prove old sessions/tokens were revoked after incident |
+| **Monitoring** | No new lockouts from failing source in reasonable window | Still needs checking if jobs run on long schedules |
 
-## 10. Ảnh hưởng của Joiner–Mover–Leaver đến quyết định mở khóa
+## 10. Impact of Joiner–Mover–Leaver on Unlock Decisions
 
 ### 10.1. Joiner
 
-Người mới chưa tới ngày bắt đầu, chưa xác minh identity, chưa đăng ký MFA hoặc chưa được cấp tài khoản có thể nhận thông báo chung “Account blocked”. Thao tác đúng là đối chiếu **nguồn HR/sponsor → ngày hiệu lực → IdP active → MFA → SCIM user → role RBAC/ABAC**. Không kích hoạt trước thời điểm được phép. Nếu IdP hoạt động nhưng SCIM chưa provision, sửa connector và kiểm chứng app thay vì reset mật khẩu.
+New hires before their start date, without identity verification, MFA enrollment, or account provisioning may receive a generic "Account blocked" message. The proper action is tracing **HR/sponsor source → effective date → IdP active → MFA → SCIM user → RBAC/ABAC roles**. Do not activate prior to the authorized time. If the IdP is active but SCIM has not provisioned, fix the connector and verify the app rather than resetting passwords.
 
 ### 10.2. Mover
 
-Khi đổi bộ phận, người dùng có thể mất role cũ, được cấp role mới hoặc chịu điều kiện ABAC/MFA khác. Một thông báo “Access denied” sau chuyển vai trò có thể là kết quả **thu hồi quyền đúng chính sách**, không phải lockout. Đánh giá delta quyền cũ cần gỡ và quyền mới được phê duyệt, đồng thời kiểm tra SoD và session cũ. Không cấp lại nhóm cũ chỉ để làm thông báo biến mất: hành động đó tạo **quyền truy cập tồn dư**.
+When changing departments, users may lose old roles, receive new ones, or face different ABAC/MFA conditions. An "Access denied" message after a role change may reflect **policy-compliant permission revocation**, not a lockout. Evaluate the old-permission removal delta and approved new permissions, while checking SoD and old sessions. Never re-grant old groups just to make an error disappear: doing so creates **residual access**.
 
-### 10.3. Leaver và Suspended
+### 10.3. Leaver and Suspended
 
-Với người nghỉ việc, nhà thầu hết hạn hoặc tài khoản bị đình chỉ, login bị từ chối thường là mục tiêu bảo mật. Không đổi trạng thái IdP/SCIM từ inactive sang active chỉ dựa trên yêu cầu hỗ trợ. Nếu người cũ cần bàn giao dữ liệu, dùng quy trình ủy quyền người nhận phù hợp, không tái kích hoạt danh tính Leaver. Nếu HR ghi nhầm trạng thái, nguồn chủ quản phải sửa dữ liệu và tạo **sự kiện reactivation có phê duyệt**, sau đó review quyền hiện hành thay vì khôi phục toàn bộ grant lịch sử.
+For departed personnel, expired contractors, or suspended accounts, denied sign-in is usually the intended security goal. Do not flip IdP/SCIM status from inactive to active based merely on a support request. If a leaver needs to hand over data, use an appropriate recipient delegation workflow rather than reactivating the Leaver identity. If HR recorded the status by mistake, the authoritative source must fix the data and emit an **approved reactivation event**, followed by a current-permissions review instead of restoring all historical grants.
 
-### 10.4. SCIM và khóa tại ứng dụng
+### 10.4. SCIM and Application-Level Locks
 
-SCIM có thể cập nhật trạng thái người dùng ở ứng dụng đích, ví dụ trường **active = false** khi deprovision. Nếu sửa tay tại ứng dụng nhưng desired state ở nguồn IAM vẫn inactive, connector có thể đồng bộ lại. Vì vậy phải giải quyết **nguồn có thẩm quyền và sự sai lệch actual–desired**, rồi xác minh ở cả IdP và ứng dụng. SCIM deactivation không được mặc định phân loại là account lockout do mật khẩu.
+SCIM can update user state at target applications, e.g., **active = false** during deprovisioning. If manually edited in the app while desired state at the IAM source remains inactive, the connector may sync it back. Therefore, resolve the **authoritative source and actual–desired drift**, then verify in both the IdP and the application. SCIM deactivation must not be defaulted into a password-based account lockout classification.
 
-## 11. Trường hợp đặc biệt: tài khoản đặc quyền và service account
+## 11. Special Cases: Privileged Accounts and Service Accounts
 
-### 11.1. Tài khoản quản trị/PAM
+### 11.1. Admin / PAM Accounts
 
-Thất bại đăng nhập vào cloud admin, directory administrator, tài khoản PAM hoặc hệ thống sản xuất là tín hiệu rủi ro cao. Xác minh danh tính mạnh và kiểm tra sign-in history, nguồn bất thường, quyền đặc quyền, hoạt động gần đây. Nếu có nghi compromise, phối hợp SOC, giữ log, revoke session/rotate credential phù hợp và chỉ mở khi được chấp thuận.
+Sign-in failures on cloud admins, directory administrators, PAM accounts, or production systems are high-risk signals. Perform strong identity verification and inspect sign-in history, unusual origins, privileges, and recent activity. If compromise is suspected, coordinate with SOC, preserve logs, revoke sessions/rotate credentials appropriately, and unlock only with approval.
 
-**Break-glass** chỉ dùng theo quy trình khẩn cấp định sẵn: người có thẩm quyền, xác thực an toàn, logging, giới hạn thời gian, hậu kiểm và rotation khi cần. Không sử dụng tài khoản khẩn cấp để bỏ qua việc xác minh người dùng thông thường.
+**Break-glass** is used solely under predefined emergency procedures: authorized personnel, secure authentication, logging, time limits, post-review, and rotation when needed. Never use emergency accounts to bypass standard user verification.
 
-### 11.2. Service account và workload identity
+### 11.2. Service Accounts and Workload Identities
 
-Service account có thể bị khóa do job chạy theo lịch, nhiều instance dùng cùng secret, rotation thiếu đồng bộ hoặc script lưu mật khẩu cũ. Việc mở khóa mù quáng gây lặp lỗi và có thể gián đoạn dịch vụ.
+Service accounts can lock out due to scheduled jobs, multiple instances sharing a secret, unsynchronized rotation, or scripts storing old passwords. Blindly unlocking causes repeated failures and potential service outages.
 
-1. Tìm **owner kỹ thuật và owner nghiệp vụ**, dependency, lịch job, nguồn sign-in lỗi và mức ảnh hưởng.
-2. Kiểm tra secret version/rotation trong vault, cấu hình client, credential cache; tuyệt đối không in secret ra log/ticket.
-3. Phối hợp owner dừng hoặc điều chỉnh retry theo quy trình change/incident, cập nhật secret trên toàn bộ instance.
-4. Mở khóa theo phê duyệt, xác minh workload chạy bằng **least privilege**, không tăng quyền IAM chỉ để vượt lỗi.
-5. Giám sát qua các chu kỳ job và xem xét chuyển sang **managed identity**, workload federation hoặc short-lived credentials khi khả thi.
+1. Identify **technical and business owners**, dependencies, job schedules, failing sign-in origins, and impact scope.
+2. Check secret versions/rotation in the vault, client configuration, and credential caches; never print secrets to logs/tickets.
+3. Coordinate with the owner to pause or adjust retries under change/incident processes, updating the secret across all instances.
+4. Unlock per approval, verify the workload runs with **least privilege**, and do not elevate IAM permissions just to get past errors.
+5. Monitor across job cycles and consider migrating to **managed identities**, workload federation, or short-lived credentials where feasible.
 
-Khi nhân viên là owner cũ của service account nghỉ việc, phải chuyển owner và đánh giá lại các grant/secret. Không tự ý xóa service account còn dependency production; nhưng cũng không giữ quyền cá nhân hoặc khóa cá nhân của Leaver.
+When an employee who was the former owner of a service account leaves, transfer ownership and re-evaluate grants/secrets. Do not arbitrarily delete a service account with production dependencies; equally, do not retain a Leaver's personal permissions or keys.
 
-## 12. Lockout storm: nhiều tài khoản bị khóa cùng lúc
+## 12. Lockout Storm: Multiple Accounts Locked Simultaneously
 
-**Lockout storm** có thể do password spraying, đồng bộ mật khẩu sai, client lỗi, policy thay đổi, connector cấu hình sai hoặc outage của directory. Runbook cần giải quyết ở quy mô incident:
+A **lockout storm** can result from password spraying, bad password sync, faulty clients, policy changes, misconfigured connectors, or directory outages. The runbook must address this at incident scale:
 
-1. Đếm số **subject khác nhau** bị ảnh hưởng theo cửa sổ thời gian, client, IP/network, ứng dụng, user có đặc quyền và sự kiện triển khai gần nhất.
-2. Phân loại sự cố bảo mật hoặc vận hành; cả hai nhóm có thể cần phối hợp. Chọn incident commander và người chịu trách nhiệm theo mức ảnh hưởng.
-3. Duy trì bảo vệ chống thử sai; cách ly client gây retry có kiểm soát hoặc triển khai containment theo SOC.
-4. Tránh Unlock hàng loạt khi chưa sửa nguyên nhân, nhất là khi trộn lẫn tài khoản Active và Leaver.
-5. Khôi phục theo thứ tự ưu tiên hệ thống trọng yếu, quan sát sign-in success, lockout mới, MFA failures, session và lỗi ứng dụng.
-6. Ghi root cause, phạm vi ảnh hưởng, thời điểm khắc phục, cập nhật monitoring/rule và owner để tránh tái diễn.
+1. Count distinct **affected subjects** by time window, client, IP/network, application, privileged users, and recent deployments.
+2. Classify as a security or operational incident; both teams may need to coordinate. Assign an incident commander and accountable owners based on impact.
+3. Maintain brute-force protections; isolate retrying clients safely or deploy containment per SOC direction.
+4. Avoid bulk unlocking before fixing the root cause, especially when Active and Leaver accounts are mixed together.
+5. Recover in priority order of critical systems, observing sign-in successes, new lockouts, MFA failures, sessions, and app errors.
+6. Record root cause, impact scope, remediation time, monitoring/rule updates, and owners to prevent recurrence.
 
-### Tình huống: job dùng secret cũ trên nhiều server
+### Scenario: Job Using Stale Secret Across Multiple Servers
 
-Vault đã rotate secret của một service account nhưng ba server vẫn chạy cấu hình cũ và thử xác thực mỗi 15 phút. Người vận hành chỉ Unlock thì account sẽ sớm tái khóa. Quy trình hợp lý là **xác định nguồn lỗi qua log → cập nhật phiên bản secret ở các instance → chấm dứt retry sai → xác minh job/đặc quyền → Unlock → giám sát hơn một chu kỳ job**.
+The vault rotated a service account secret, yet three servers still run old configurations and retry authentication every 15 minutes. If the operator merely unlocks, the account will quickly re-lock. The sensible workflow is **identify failing source via logs → update secret version on instances → stop bad retries → verify job/privileges → Unlock → monitor across more than one job cycle**.
 
-### Tình huống: password spraying
+### Scenario: Password Spraying
 
-Hàng trăm nhân viên đồng loạt bị khóa, log ghi các lần thử mật khẩu sai tới nhiều account trong thời gian ngắn từ nhiều nguồn. Đây có thể là chiến dịch password spraying. Ưu tiên SOC xác định phạm vi, xem có đăng nhập thành công đáng ngờ hay không, bảo vệ log và containment trước khi khôi phục có kiểm soát.
+Hundreds of employees lock out simultaneously, with logs showing wrong password attempts across many accounts in a short span from multiple origins. This may be a password spraying campaign. Prioritize SOC scoping, checking for suspicious successful logins, preserving logs, and containment before controlled recovery.
 
-## 13. Pseudocode cho điều phối ticket
+## 13. Pseudocode for Ticket Orchestration
 
-Đây là **pseudocode**, không phải API hay lệnh có thể chạy trực tiếp trên IdP. Mỗi nền tảng có cơ chế khóa, permission và event semantics khác nhau.
+This is **pseudocode**, not executable IdP APIs or commands. Each platform has different lockout mechanisms, permissions, and event semantics.
 
 ~~~text
 handle_lockout(ticket):
@@ -333,40 +333,40 @@ handle_lockout(ticket):
     record_audit_and_close_or_escalate(ticket)
 ~~~
 
-Khi nhiều sự kiện xảy ra đồng thời phải chống race condition. Một yêu cầu Unlock cũ không được kích hoạt lại account vừa trở thành Leaver; workflow cần kiểm tra phiên bản/trạng thái JML **ngay trước thao tác** và bảo đảm lệnh deprovision ưu tiên theo chính sách. API timeout cũng không có nghĩa thao tác thất bại: phải đọc trạng thái đích trước khi retry idempotent.
+When multiple events occur concurrently, guard against race conditions. An old Unlock request must not reactivate an account that just became a Leaver; the workflow must check the JML version/state **immediately before acting** and ensure deprovisioning takes priority per policy. An API timeout also does not prove an operation failed: read target state before idempotent retries.
 
-## 14. Các lỗi chẩn đoán và khôi phục thường gặp
+## 14. Common Diagnosis and Recovery Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Unlock ngay khi người dùng nhắn “tôi bị khóa” | Có thể bật lại Leaver hoặc account bị security hold | Kiểm tra identity proofing, JML và Security |
-| Chỉ kiểm tra IdP, bỏ qua app | Người dùng vẫn bị khóa cục bộ hoặc thiếu role | Đối chiếu cả nguồn xác thực lẫn ứng dụng |
-| Reset mật khẩu khi IdP đã sign-in success | Không sửa lỗi SSO/authorization | Điều tra claim, SCIM, RBAC/ABAC, policy |
-| Nâng ngưỡng lockout/tắt MFA để giảm ticket | Làm suy yếu kiểm soát chống tấn công | Sửa root cause, rate-limit thích hợp và quy trình recovery |
-| Mở khóa lặp cho service account | Gây lockout định kỳ và nguy cơ gián đoạn | Dò retry, cập nhật secret và theo dõi job |
-| Chỉ dựa vào IP để đánh giá | Dễ nhận nhầm hợp lệ/tấn công | Tổng hợp nhiều tín hiệu rủi ro và lịch sử |
-| Unlock rồi đóng ticket ngay | Không phát hiện tái khóa hoặc entitlement sai | Kiểm tra sign-in, actual access và cửa sổ giám sát |
-| Cấp lại role cũ cho Mover | Tạo quyền truy cập tồn dư | Tôn trọng desired state và approval quyền |
+| Unlock immediately when user messages "I'm locked out" | May re-enable a Leaver or security-held account | Check identity proofing, JML, and Security |
+| Check only IdP, ignore apps | User remains locally locked or lacks roles | Reconcile both auth source and applications |
+| Reset password when IdP already reports sign-in success | Fails to fix SSO/authorization errors | Investigate claims, SCIM, RBAC/ABAC, policies |
+| Raise lockout threshold / disable MFA to cut tickets | Weakens anti-attack controls | Fix root cause, appropriate rate-limiting, recovery workflows |
+| Repeatedly unlock service accounts | Causes periodic lockouts and outage risk | Trace retries, update secrets, monitor jobs |
+| Rely solely on IP for assessment | Easy to misclassify legitimate traffic vs attacks | Aggregate multiple risk signals and history |
+| Unlock and immediately close ticket | Misses repeat lockouts or wrong entitlements | Verify sign-in, actual access, and monitoring window |
+| Re-grant old roles for a Mover | Creates residual access | Respect desired state and permission approvals |
 
-Trong hệ thống **hybrid directory**, nguồn lockout thực tế có thể là directory khác nơi người vận hành thấy giao diện cloud. Phải xác định authentication source, xem replication/propagation và log ở hệ thống ra quyết định; tránh thao tác ngẫu nhiên ở nhiều console.
+In **hybrid directory** environments, the actual lockout source may reside in a different directory than the cloud UI visible to the operator. Identify the authentication source, inspect replication/propagation and logs at the decision-making system, and avoid random actions across multiple consoles.
 
-## 15. Giám sát, đo lường và bằng chứng kiểm toán
+## 15. Monitoring, Metrics, and Audit Evidence
 
-### 15.1. Chỉ số nên theo dõi
+### 15.1. Metrics to Track
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Lockout rate** | Số tài khoản khác nhau bị khóa mỗi khoảng thời gian, phân nhóm người dùng/service/admin |
-| **Repeat lockout rate** | Tỷ lệ khóa lặp trong khoảng giám sát sau khi xử lý; cho thấy root cause chưa được giải quyết |
-| **Time to diagnose / restore** | Thời gian từ ticket đến lúc xác định nguyên nhân và khôi phục đúng chính sách |
-| **Security escalation ratio** | Tỷ lệ ticket liên quan nghi tấn công hoặc account nhạy cảm cần SOC |
-| **Client/source distribution** | Nguồn gây khóa phổ biến: browser, VPN, directory, agent, job, app local |
-| **JML conflict incidents** | Số yêu cầu mở khóa xung đột trạng thái Pending, Suspended hoặc Leaver |
-| **Unresolved retry backlog** | Số client/connector đang tạo lỗi xác thực và thời gian tồn tại |
+| **Lockout rate** | Distinct locked accounts per time window, segmented by user/service/admin |
+| **Repeat lockout rate** | Re-lockout rate within monitoring window post-remediation; reveals unresolved root causes |
+| **Time to diagnose / restore** | Elapsed time from ticket to cause identification and policy-compliant restoration |
+| **Security escalation ratio** | Share of tickets involving suspected attacks or sensitive accounts requiring SOC |
+| **Client/source distribution** | Common lockout sources: browser, VPN, directory, agent, job, local app |
+| **JML conflict incidents** | Unlock requests conflicting with Pending, Suspended, or Leaver states |
+| **Unresolved retry backlog** | Clients/connectors generating auth errors and their persistence duration |
 
-SLO/SLA cần được tổ chức tự xác định theo mức rủi ro. Ví dụ **P0** khi nghi tấn công vào account đặc quyền hoặc nhiều người dùng, **P1** khi service identity làm gián đoạn hệ thống trọng yếu và **P2/P3** cho trường hợp đơn lẻ theo ảnh hưởng. Đây là minh họa phân loại, không phải ngưỡng hay SLA tiêu chuẩn áp dụng mọi nơi.
+SLOs/SLAs must be defined by the organization based on risk levels. For example, **P0** when attacks target privileged accounts or many users, **P1** when a service identity disrupts critical systems, and **P2/P3** for single-user cases by impact. These are illustrative classifications, not universal thresholds or standard SLAs.
 
-### 15.2. Audit record mẫu
+### 15.2. Sample Audit Record
 
 ~~~yaml
 ticket_id: IAM-LOCKOUT-EXAMPLE-042
@@ -393,47 +393,47 @@ verification:
 case_status: CLOSED
 ~~~
 
-Các giá trị là **giả lập**. Bằng chứng cần liên kết được **ticket → subject/identity proofing → trạng thái JML → sự kiện log và chẩn đoán → phê duyệt → hành động → kiểm chứng → quyết định đóng hoặc chuyển SOC**. Giới hạn quyền truy cập audit, thời hạn lưu và dữ liệu cá nhân theo chính sách. Không đưa password, OTP, token hay secret vào hồ sơ.
+Values are **mock data**. Evidence must link **ticket → subject/identity proofing → JML state → log events and diagnosis → approval → action → verification → closure or SOC escalation**. Restrict audit access, retention periods, and personal data per policy. Never include passwords, OTPs, tokens, or secrets in records.
 
-## 16. Checklist nghiệm thu cho Service Desk và IAM
+## 16. Acceptance Checklist for Service Desk and IAM
 
-| Giai đoạn | Điều kiện cần đạt |
+| Stage | Criteria to Meet |
 |---|---|
-| **Tiếp nhận** | Ticket, subject ID, ứng dụng, thời điểm và mô tả lỗi đầy đủ |
-| **Xác minh** | Requester được identity proofing theo chính sách |
-| **JML** | Account được phép login, không có hold chưa xử lý |
-| **Điều tra** | Phân loại đúng authentication/authorization/provisioning; xác định nguồn khóa |
-| **Security** | Đánh giá compromise/spraying, chuyển SOC khi cần |
-| **Nguyên nhân** | Nguồn thử sai đã sửa hoặc được kiểm soát |
-| **Phê duyệt** | Người thao tác có thẩm quyền, có record |
-| **Khôi phục** | Thao tác tại authoritative source đúng subject |
-| **Kiểm chứng** | Sign-in hợp lệ và quyền RBAC/ABAC tại ứng dụng đích đúng |
-| **Đóng ticket** | Không tái khóa trong khoảng giám sát thích hợp; audit đầy đủ |
+| **Intake** | Ticket, subject ID, application, timestamp, and error description complete |
+| **Verification** | Requester identity-proofed per policy |
+| **JML** | Account permitted to log in, no unresolved holds |
+| **Investigation** | Correctly classified authentication/authorization/provisioning; lockout source identified |
+| **Security** | Compromise/spraying assessed, escalated to SOC when needed |
+| **Root cause** | Failing retry source fixed or controlled |
+| **Approval** | Authorized operator, recorded |
+| **Recovery** | Operated at the authoritative source for the exact subject |
+| **Verification** | Valid sign-in and target app RBAC/ABAC permissions accurate |
+| **Closure** | No repeat lockout within appropriate monitoring window; complete audit |
 
-Không đánh dấu **Resolved** chỉ dựa trên thông báo “Unlocked” ở console khi người dùng vẫn thất bại hoặc job vẫn thử sai.
+Never mark **Resolved** solely from a console "Unlocked" message while the user still fails or a job continues sending wrong credentials.
 
-## 17. Tình huống luyện tập
+## 17. Practice Scenarios
 
-### Tình huống A — Joiner bị chặn trước ngày bắt đầu
+### Scenario A — Joiner Blocked Before Start Date
 
-Một nhân viên ngày mai mới bắt đầu công việc được gửi lời mời app hôm nay, nhận thông báo “Account blocked”. HRIS đang ở trạng thái Pending. **Hướng xử lý:** xác minh ngày hiệu lực và quy trình kích hoạt. Không Unlock trước thời điểm cho phép; nếu dữ liệu HR sai, sửa tại nguồn chủ quản rồi chạy lại JML.
+An employee starting tomorrow receives an app invite today and gets an "Account blocked" notice. HRIS is in Pending state. **Approach:** verify effective date and activation workflow. Do not Unlock before the authorized time; if HR data is wrong, fix it at the authoritative source and rerun JML.
 
-### Tình huống B — Mover mất quyền ứng dụng
+### Scenario B — Mover Lost Application Access
 
-Một nhân viên chuyển từ Support sang Finance. IdP sign-in thành công, portal Finance báo “Access denied” vì role mới chưa được phê duyệt. **Hướng xử lý:** đưa qua access request, xác minh SoD và quyền Finance. Không reset mật khẩu hay khôi phục quyền Support cũ.
+An employee transfers from Support to Finance. IdP sign-in succeeds, Finance portal reports "Access denied" because the new role is not yet approved. **Approach:** route through access request, verify SoD and Finance permissions. Do not reset passwords or restore old Support permissions.
 
-### Tình huống C — Leaver yêu cầu đăng nhập để lấy tài liệu
+### Scenario C — Leaver Requests Login to Retrieve Documents
 
-Một nhà thầu hết hạn hợp đồng nói account bị khóa và cần tải file. SCIM đã đặt account ứng dụng inactive. **Hướng xử lý:** giữ nguyên trạng thái Leaver; chuyển yêu cầu sang quy trình bàn giao dữ liệu cho người có thẩm quyền.
+A contractor whose contract expired claims their account is locked and needs to download files. SCIM already set the app account inactive. **Approach:** maintain Leaver state; route the request to an authorized data handover workflow.
 
-### Tình huống D — Service account bị khóa mỗi 15 phút
+### Scenario D — Service Account Locks Every 15 Minutes
 
-Log cho thấy một server vẫn dùng secret cũ trong scheduled task. **Hướng xử lý:** sửa credential trong vault và cấu hình client, dừng retry gây lỗi, kiểm tra phụ thuộc rồi Unlock; chỉ đóng sau khi quan sát các chu kỳ job.
+Logs show a server still using an old secret in a scheduled task. **Approach:** update credentials in vault and client config, stop failing retries, check dependencies, then Unlock; close only after observing multiple job cycles.
 
-### Tình huống E — Cảnh báo spraying cùng lúc nhiều nhân viên bị khóa
+### Scenario E — Spraying Alert Alongside Simultaneous Employee Lockouts
 
-Nhiều tài khoản bị thử sai từ các nguồn bất thường; một nhân viên khẳng định mình chỉ quên mật khẩu. **Hướng xử lý:** SOC đánh giá phạm vi và containment trước, xác minh từng chủ thể, xử lý credential/session có rủi ro rồi mới mở khóa có kiểm soát.
+Multiple accounts face bad attempts from unusual sources; one employee insists they simply forgot their password. **Approach:** SOC assesses scope and containment first, verifies each subject individually, addresses at-risk credentials/sessions, and then performs controlled unlocks.
 
-## 18. Kết luận vận hành
+## 18. Operational Conclusions
 
-Xử lý account lockout đúng nghĩa phải **xác minh người yêu cầu, tôn trọng trạng thái JML, xác định chính xác nguồn lỗi, loại bỏ nguyên nhân retry, đánh giá dấu hiệu tấn công, khôi phục theo chính sách và xác minh quyền truy cập hiệu lực**. Nút Unlock chỉ là một thao tác trong chuỗi kiểm soát đó. Audit và giám sát sau xử lý giúp bảo đảm người hợp lệ lấy lại truy cập, trong khi tài khoản không còn hợp lệ và những quyền truy cập tồn dư vẫn bị chặn.
+Proper account lockout handling must **verify the requester, respect JML state, pinpoint the exact error source, eliminate retry causes, assess attack indicators, recover per policy, and verify effective access**. The Unlock button is just one action inside that control chain. Auditing and post-remediation monitoring ensure legitimate users regain access while invalid accounts and residual access remain blocked.

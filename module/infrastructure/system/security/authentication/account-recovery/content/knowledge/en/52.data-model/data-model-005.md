@@ -1,128 +1,128 @@
-# Recovery decision entity — Thực thể quyết định khôi phục tài khoản
+# Recovery Decision Entity — Account Recovery Decision Entity
 
-Một yêu cầu khôi phục có thể đi qua nhiều lần đánh giá: chưa đủ bằng chứng, cần nhân viên xem xét, được phép đặt lại mật khẩu hoặc bị từ chối. Nếu chỉ lưu một cờ `approved=true` trên tài khoản, hệ thống khó trả lời quyết định đó dành cho yêu cầu nào, dựa trên dữ liệu nào và còn áp dụng được hay không.
+A recovery request can go through multiple evaluations: insufficient evidence, requires staff review, permitted to reset password, or denied. If the system only stores an `approved=true` flag on the account, it is hard to tell which request that decision was for, what data it was based on, and whether it still applies.
 
-Trong module SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, **RecoveryDecision** biểu diễn kết luận của một lần đánh giá đã xác định rõ ngữ cảnh. Nó giúp giải thích và thực thi chính sách khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực.
+In the SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY module, **RecoveryDecision** represents the conclusion of an evaluation with a clearly defined context. It helps explain and enforce policy when a user loses a password, MFA, passkey, or authentication device.
 
-Các tên bảng, outcome, action và quy tắc trong bài là một thiết kế minh họa. Chúng không phải schema được NIST hoặc OWASP quy định sẵn.
+The table names, outcomes, actions, and rules in this article are an illustrative design. They are not a schema prescribed by NIST or OWASP.
 
-## 1. Quyết định khác yêu cầu, bằng chứng và quyền thực thi
+## 1. Decision Differs from Request, Evidence, and Execution Grant
 
-| Thành phần | Câu hỏi chính |
+| Component | Core Question |
 | --- | --- |
-| `RecoveryRequest` | Người dùng đang yêu cầu thay đổi gì cho tài khoản nào? |
-| Bằng chứng và kết quả xác minh | Người dùng đã cung cấp gì, được kiểm tra ra sao? |
-| `RecoveryContextSnapshot` | Tập dữ liệu cụ thể nào được dùng cho lần đánh giá? |
-| `RecoveryDecision` | Theo chính sách nào, hệ thống kết luận gì? |
-| `RecoveryGrant` | Quyền có giới hạn nào được cấp để thực hiện thay đổi? |
-| Kết quả thực thi | Thay đổi có thật sự được ghi nhận hay chưa? |
+| `RecoveryRequest` | What change is the user requesting for which account? |
+| Evidence and verification results | What did the user provide, and how was it checked? |
+| `RecoveryContextSnapshot` | What exact dataset was used for the evaluation? |
+| `RecoveryDecision` | Under which policy, what did the system conclude? |
+| `RecoveryGrant` | What scoped permission was granted to perform the change? |
+| Execution result | Was the change actually persisted or not? |
 
-Ví dụ:
+Example:
 
-1. Yêu cầu R1 muốn đăng ký lại MFA.
-2. Một mã dự phòng được xác minh và kết quả được đưa vào snapshot S1.
-3. Chính sách nhận thấy cần thêm bằng chứng độc lập.
-4. Quyết định D1 có outcome `MORE_EVIDENCE_REQUIRED`.
-5. Sau khi bổ sung bằng chứng, snapshot S2 được đánh giá.
-6. Quyết định D2 cho phép đúng hành động đã được yêu cầu.
-7. Hệ thống có thể cấp grant G1 theo D2, rồi xử lý đăng ký lại.
+1. Request R1 wants to re-register MFA.
+2. A backup code is verified and the result is placed into snapshot S1.
+3. Policy finds that additional independent evidence is needed.
+4. Decision D1 has outcome `MORE_EVIDENCE_REQUIRED`.
+5. After providing additional evidence, snapshot S2 is evaluated.
+6. Decision D2 allows the exact requested action.
+7. The system can issue grant G1 based on D2, and then process re-registration.
 
-D1 và D2 đều là dữ liệu lịch sử có ý nghĩa. Không nên sửa D1 từ “cần thêm bằng chứng” thành “đã chấp thuận” rồi mất dấu diễn biến.
+D1 and D2 are both meaningful historical data. Do not modify D1 from "more evidence required" to "approved" and lose the trace of progression.
 
-Một quyết định `APPROVE` cũng chưa đồng nghĩa thay đổi đã hoàn tất hoặc đã có session đăng nhập đầy đủ quyền.
+An `APPROVE` decision also does not mean the change has already completed or that a full-privilege login session already exists.
 
-NIST SP 800-63B mô tả các phương thức khôi phục và yêu cầu khác nhau theo bối cảnh bảo đảm của tài khoản. Điều này cho thấy một cờ chấp thuận chung không thể thay thế việc xác định phương thức và điều kiện áp dụng. [NIST SP 800-63B: Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
+NIST SP 800-63B describes different recovery methods and requirements depending on the account's assurance context. This shows that a generic approval flag cannot replace specifying the method and applicability conditions. [NIST SP 800-63B: Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
 
-## 2. Xác định outcome và phạm vi hành động
+## 2. Defining Outcome and Action Scope
 
-Trong mô hình này, outcome gồm:
+In this model, outcomes include:
 
-| Outcome | Ý nghĩa | Có tự cấp quyền thay đổi không? |
+| Outcome | Meaning | Does it automatically grant permission to modify? |
 | --- | --- | --- |
-| `APPROVE` | Bằng chứng và điều kiện đáp ứng chính sách cho hành động đang xét | Có thể làm căn cứ cấp grant, còn phải kiểm tra ngữ cảnh hiện tại |
-| `DENY` | Không chấp nhận theo chính sách của lần đánh giá | Không |
-| `MORE_EVIDENCE_REQUIRED` | Cần bổ sung bằng chứng phù hợp | Không |
-| `MANUAL_REVIEW_REQUIRED` | Cần đánh giá theo quy trình thủ công | Không |
+| `APPROVE` | Evidence and conditions satisfy policy for the action under evaluation | Can serve as the basis for issuing a grant; current context must still be checked |
+| `DENY` | Not accepted under the policy of this evaluation | No |
+| `MORE_EVIDENCE_REQUIRED` | Appropriate additional evidence is needed | No |
+| `MANUAL_REVIEW_REQUIRED` | Requires evaluation via a manual review workflow | No |
 
-Không dùng `PENDING` để biểu diễn kết luận của một lần đánh giá chưa chạy xong. Trạng thái thực thi tác vụ đánh giá nên nằm ở một đối tượng công việc riêng. Bản ghi decision trong thiết kế này là kết quả đã hình thành.
+Do not use `PENDING` to represent the conclusion of an evaluation that has not finished running. The execution state of an evaluation task should live in a separate job object. A decision record in this design is a formed result.
 
-Mỗi request có một hành động cố định, chẳng hạn:
+Each request has a fixed action, such as:
 
 - `RESET_PASSWORD`.
 - `REBIND_MFA`.
 - `REGISTER_REPLACEMENT_PASSKEY`.
 - `CHANGE_RECOVERY_CHANNEL`.
 
-Một approval cho `RESET_PASSWORD` không tự cho phép tắt MFA, đổi địa chỉ recovery hoặc tạo session không giới hạn.
+An approval for `RESET_PASSWORD` does not automatically permit disabling MFA, changing the recovery address, or creating an unrestricted session.
 
-Nếu thay đổi mục đích yêu cầu, thiết kế này tạo request mới. Không sửa action của một request đã có lịch sử quyết định rồi diễn giải lại các approval cũ.
+If the requested purpose changes, this design creates a new request. Do not alter the action of a request that already has decision history and reinterpret old approvals.
 
-Lưu ý rằng khôi phục MFA có nhiều tình huống và cần tránh biến nhánh recovery thành đường bỏ qua bảo vệ đang có. [OWASP: Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa)
+Note that MFA recovery has many scenarios and must avoid turning the recovery branch into a path to bypass existing protections. [OWASP: Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa)
 
-## 3. Những thuộc tính cần có
+## 3. Essential Attributes
 
-Có thể nhóm thuộc tính theo trách nhiệm:
+Attributes can be grouped by responsibility:
 
-| Nhóm | Thuộc tính minh họa | Mục đích |
+| Group | Illustrative Attributes | Purpose |
 | --- | --- | --- |
-| Định danh | `id`, `request_id` | Xác định quyết định và giao dịch |
-| Ngữ cảnh | `context_revision`, `snapshot_id` | Ràng buộc đúng phiên bản dữ liệu |
-| Kết luận | `outcome`, `requested_action` | Nêu rõ quyết định gì và cho hành động nào |
-| Chính sách | `policy_key`, `policy_version` | Giải thích luật được áp dụng |
-| Chủ thể đánh giá | `evaluator_kind`, `evaluator_id` | Phân biệt policy engine và người xét duyệt |
-| Thời gian | `decided_at`, `valid_until` | Biết thời điểm kết luận và cửa sổ áp dụng approval |
-| Giải thích | `reason_codes` | Lưu lý do có cấu trúc |
-| Lịch sử | `supersedes_id` | Liên kết quyết định mới với quyết định trước |
-| Chống trùng | `idempotency_key` | Nhận diện cùng thao tác ghi kết quả |
+| Identity | `id`, `request_id` | Identify the decision and transaction |
+| Context | `context_revision`, `snapshot_id` | Bind to the exact data version |
+| Conclusion | `outcome`, `requested_action` | State clearly what was decided and for which action |
+| Policy | `policy_key`, `policy_version` | Explain the applied rules |
+| Evaluator | `evaluator_kind`, `evaluator_id` | Distinguish policy engine from human reviewer |
+| Timing | `decided_at`, `valid_until` | Know when the conclusion was made and the approval applicability window |
+| Explanation | `reason_codes` | Store structured reasons |
+| History | `supersedes_id` | Link the new decision to the prior decision |
+| Deduplication | `idempotency_key` | Identify the same result-writing operation |
 
-Một số nguyên tắc:
+Several principles:
 
-- `request_id` không thay thế kiểm tra quyền đọc hoặc thao tác.
-- `policy_version` phải trỏ đến phiên bản chính sách có thể truy xuất theo chính sách lưu giữ, không chỉ là một nhãn tùy ý.
-- `evaluator_id` lấy từ danh tính dịch vụ hoặc nhân viên đã được xác thực, không lấy nguyên từ trường client gửi.
-- `reason_codes` là mã có kiểm soát, không phải nơi chứa token hoặc toàn bộ nội dung giấy tờ.
-- `valid_until` chỉ có ở approval trong mô hình này. Nó không quyết định thời gian lưu lịch sử của các outcome khác.
+- `request_id` does not replace read or operation authorization checks.
+- `policy_version` must point to a policy version retrievable per retention policy, not merely an arbitrary label.
+- `evaluator_id` is taken from the authenticated service or staff identity, not directly from a client-submitted field.
+- `reason_codes` are controlled codes, not a place to store tokens or full document contents.
+- `valid_until` applies only to approvals in this model. It does not determine historical retention time for other outcomes.
 
-Không cần sao chép `account_id` vào mọi bảng nếu request đã ràng buộc tài khoản và quan hệ đó bất biến. Nếu sao chép để tối ưu truy vấn, cần cơ chế bảo đảm không tạo hai giá trị mâu thuẫn.
+There is no need to copy `account_id` into every table if the request already binds the account and that relationship is immutable. If copied to optimize queries, a mechanism is needed to ensure two conflicting values cannot be created.
 
-## 4. Snapshot: quyết định dựa trên dữ liệu nào?
+## 4. Snapshot: Which Data Was the Decision Based On?
 
-Decision cần tham chiếu tập dữ liệu đã được đánh giá, thay vì chỉ trỏ đến một object luôn thay đổi.
+A decision should reference the dataset that was evaluated, rather than merely pointing to a constantly mutating object.
 
-Một snapshot có thể chứa tham chiếu đến:
+A snapshot can contain references to:
 
-- Kết quả xác minh bằng chứng.
-- Thời điểm xác minh và hạn sử dụng liên quan.
-- Kết quả đánh giá rủi ro và phiên bản mô hình.
-- Phiên bản trạng thái bảo mật của tài khoản.
-- Dấu hiệu thay đổi kênh recovery hoặc authenticator.
-- Nguồn và trạng thái kiểm tra của dữ liệu đầu vào.
+- Evidence verification results.
+- Verification timestamps and related expirations.
+- Risk evaluation results and model version.
+- Account security state version.
+- Indicators of recovery channel or authenticator changes.
+- Source and verification status of input data.
 
-Snapshot không nên là bản sao toàn bộ dữ liệu nhạy cảm. Ví dụ, tham chiếu đến kết quả “mã dự phòng đã được xác minh” không cần chứa lại raw mã.
+A snapshot should not be a copy of all sensitive data. For example, referencing a "backup code verified" result does not need to contain the raw code again.
 
-### Hai loại phiên bản cần phân biệt
+### Two Types of Versions to Distinguish
 
-| Phiên bản | Khi nào thay đổi? |
+| Version | When Does It Change? |
 | --- | --- |
-| `context_revision` | Khi dữ liệu có ý nghĩa đối với đánh giá thay đổi |
-| `row_version` | Khi bản ghi request được cập nhật để kiểm soát ghi đồng thời |
+| `context_revision` | When data meaningful to evaluation changes |
+| `row_version` | When the request record is updated for concurrent write control |
 
-Ví dụ, thêm bằng chứng mới làm tăng `context_revision` và `row_version`. Chọn một decision hiện tại có thể chỉ tăng `row_version`, vì không thay đổi dữ liệu bằng chứng đã đánh giá.
+For example, adding new evidence increments both `context_revision` and `row_version`. Selecting a current decision might only increment `row_version`, because it does not change the evaluated evidence data.
 
-Nếu không phân biệt, việc cập nhật con trỏ decision có thể vô tình làm decision vừa tạo trở nên “lỗi thời” ngay lập tức.
+Without distinguishing them, updating the decision pointer could inadvertently make the newly created decision immediately "stale."
 
-Trong thiết kế này:
+In this design:
 
-- Mỗi snapshot gắn với đúng một request và một context revision.
-- Snapshot đã được dùng để đánh giá không bị sửa tại chỗ.
-- Khi có dữ liệu mới, tạo revision và snapshot mới.
-- Decision cũ vẫn đọc được như lịch sử nhưng không tự áp dụng cho revision mới.
+- Each snapshot is bound to exactly one request and one context revision.
+- A snapshot already used for evaluation is not mutated in place.
+- When new data arrives, a new revision and snapshot are created.
+- Old decisions remain readable as history but do not automatically apply to the new revision.
 
-Một digest của dữ liệu chuẩn hóa có thể hỗ trợ đối chiếu nội dung snapshot. Digest không chứng minh nguồn dữ liệu đáng tin và không phải phương pháp che giấu an toàn cho bí mật có không gian giá trị nhỏ. Không băm raw OTP rồi coi đó là một snapshot vô hại.
+A digest of normalized data can help reconcile snapshot contents. A digest does not prove the data source is trustworthy and is not a safe hiding method for secrets with small value spaces. Do not hash a raw OTP and treat it as a harmless snapshot.
 
-## 5. Schema quan hệ minh họa
+## 5. Illustrative Relational Schema
 
-DDL dưới đây dùng PostgreSQL và tập trung vào quan hệ giữa request, snapshot và decision. Nó không bao gồm toàn bộ schema tài khoản, bằng chứng, grant, outbox hoặc phân quyền cơ sở dữ liệu.
+The DDL below uses PostgreSQL and focuses on the relationships among request, snapshot, and decision. It does not include the full schema for accounts, evidence, grants, outbox, or database permissions.
 
 ```sql
 CREATE TABLE recovery_request (
@@ -229,120 +229,120 @@ CREATE INDEX idx_recovery_decision_history
 ON recovery_decision (request_id, decided_at DESC, id);
 ```
 
-Các foreign key ghép giúp tránh decision dùng snapshot của request khác hoặc thay thế decision thuộc một request khác.
+Composite foreign keys prevent a decision from using another request's snapshot or superseding a decision belonging to a different request.
 
-Tuy nhiên, DDL chưa tự bảo đảm:
+However, DDL alone does not guarantee:
 
-- Approval không vượt hạn request hoặc hạn bằng chứng.
-- Snapshot phản ánh dữ liệu đã được kiểm tra.
-- Decision đang trỏ tới phù hợp context revision hiện tại.
-- Nhân viên có quyền duyệt hành động.
-- Các mã lý do đều thuộc danh mục và không chứa phần tử rỗng.
-- Decision và snapshot không bị sửa.
-- Không có chu trình bất hợp lệ trong lịch sử thay thế.
+- Approval does not exceed request expiration or evidence expiration.
+- Snapshot reflects verified data.
+- The pointed-to decision matches the current context revision.
+- Staff has permission to approve the action.
+- Reason codes all belong to the catalog and contain no blank elements.
+- Decisions and snapshots are not modified.
+- There are no invalid cycles in the supersession history.
 
-Những điều đó cần tầng nghiệp vụ, phân quyền và cơ chế transaction phù hợp. `evidence_bundle_ref` và `risk_snapshot_ref` là tham chiếu đến kho dữ liệu ngoài phần DDL minh họa; hệ thống thực tế cần kiểm soát tính tồn tại và quyền truy cập tương ứng.
+Those require the business logic layer, authorization, and appropriate transaction mechanisms. `evidence_bundle_ref` and `risk_snapshot_ref` are references to data stores outside the illustrative DDL; a real system must enforce corresponding existence and access control.
 
-PostgreSQL phân biệt `NOT NULL`, `CHECK`, `UNIQUE` và foreign key; `CHECK` không phù hợp để giả định bảo đảm dữ liệu tùy ý ở bảng khác luôn đúng. [PostgreSQL: Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html)
+PostgreSQL distinguishes `NOT NULL`, `CHECK`, `UNIQUE`, and foreign keys; `CHECK` is not suitable for assuming arbitrary data in other tables always remains valid. [PostgreSQL: Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html)
 
-Nếu hệ thống nhiều tenant, cần đưa tenant vào các khóa, quan hệ và phạm vi truy vấn thích hợp. Thêm một điều kiện lọc ở một API không tự biến schema trên thành thiết kế cách ly tenant đầy đủ.
+If the system is multi-tenant, tenant must be included in appropriate keys, relationships, and query scopes. Adding a filter condition in one API does not automatically turn the schema above into a complete tenant-isolation design.
 
-## 6. Decision nên được ghi theo kiểu bất biến
+## 6. Decisions Should Be Written Immutably
 
-Trong mô hình này, decision đã ghi không đổi outcome. Một lần đánh giá mới tạo bản ghi mới.
+In this model, a recorded decision never changes its outcome. A new evaluation creates a new record.
 
-Ví dụ:
+Example:
 
-| Decision | Revision | Outcome | Thay thế |
+| Decision | Revision | Outcome | Supersedes |
 | --- | --- | --- | --- |
-| D1 | 3 | `MORE_EVIDENCE_REQUIRED` | Không |
+| D1 | 3 | `MORE_EVIDENCE_REQUIRED` | None |
 | D2 | 4 | `MANUAL_REVIEW_REQUIRED` | D1 |
 | D3 | 4 | `APPROVE` | D2 |
 
-D3 có thể dùng cùng context revision với D2 nếu nhân viên đánh giá chính snapshot hiện có theo một quy trình được phép. Nếu nhân viên thu thập thêm bằng chứng, phải tạo context revision mới.
+D3 can use the same context revision as D2 if staff evaluates the existing snapshot under an allowed workflow. If staff gathers additional evidence, a new context revision must be created.
 
-`supersedes_id` thể hiện quan hệ lịch sử trong thiết kế này; không tự thu hồi grant đã cấp từ decision trước. Cơ chế sử dụng grant vẫn phải kiểm tra decision hiện hành và trạng thái request, hoặc được thu hồi nguyên tử theo chính sách tương ứng.
+`supersedes_id` expresses historical relationship in this design; it does not automatically revoke grants issued from the previous decision. Grant consumption mechanisms must still check the current decision and request state, or be atomically revoked per corresponding policy.
 
-`current_decision_id` là con trỏ điều phối, không phải dữ liệu do client được quyền chọn. Không tìm decision có `decided_at` lớn nhất rồi mặc nhiên coi nó là quyết định hiệu lực: timestamp có thể trùng, kết quả có thể đến muộn và thứ tự ghi không tự nói lên tính phù hợp.
+`current_decision_id` is an orchestration pointer, not data the client is permitted to choose. Do not select the decision with the greatest `decided_at` and assume it is the active decision: timestamps can collide, results can arrive late, and write order does not inherently indicate validity.
 
-Append-only ở đây là quy tắc đối với luồng nghiệp vụ. Cần dùng quyền cơ sở dữ liệu hoặc biện pháp thực thi tương ứng; một dòng tài liệu “không sửa” không ngăn tài khoản ứng dụng có quyền UPDATE.
+Append-only here is a rule for business flows. Database privileges or corresponding enforcement measures must be used; a line in documentation saying "do not modify" does not stop an application account with UPDATE privileges.
 
-Cũng không hiểu bất biến là giữ mọi dữ liệu vô thời hạn. Chính sách lưu giữ hoặc xóa có kiểm soát là trách nhiệm riêng, không phải quyền sửa outcome trong API thông thường.
+Nor should immutability be understood as retaining all data indefinitely. Controlled retention or deletion policies are a separate responsibility, not a right to edit outcomes in regular APIs.
 
-## 7. Ghi quyết định mà không nhận kết quả lỗi thời
+## 7. Writing Decisions Without Accepting Stale Results
 
-Giả sử policy engine bắt đầu đánh giá revision 7. Trong lúc chạy, người dùng bổ sung bằng chứng khiến request lên revision 8. Kết quả revision 7 đến sau không được tự trở thành approval hiện tại.
+Suppose the policy engine begins evaluating revision 7. While it runs, the user adds evidence causing the request to move to revision 8. The late-arriving result for revision 7 must not automatically become the current approval.
 
-Quy trình minh họa:
+Illustrative workflow:
 
 ```text
-1. Đọc request, context_revision và row_version.
-2. Tạo hoặc lấy snapshot bất biến của đúng revision.
-3. Đánh giá snapshot với phiên bản policy đã chọn.
-4. Mở transaction ngắn để ghi kết quả:
-   - kiểm tra lại quyền và nguồn kết quả;
-   - khóa request hoặc kiểm soát ghi tương đương;
-   - đối chiếu revision, row_version, state và hạn dùng;
-   - kiểm tra idempotency;
+1. Read request, context_revision, and row_version.
+2. Create or fetch the immutable snapshot for that exact revision.
+3. Evaluate the snapshot against the chosen policy version.
+4. Open a short transaction to write the result:
+   - re-check permissions and result provenance;
+   - lock the request or apply equivalent write control;
+   - compare revision, row_version, state, and expiration;
+   - check idempotency;
    - insert decision;
-   - cập nhật current_decision_id;
-   - ghi sự kiện/outbox liên quan nếu cần.
+   - update current_decision_id;
+   - record related events/outbox if needed.
 5. Commit.
 ```
 
-Không giữ một khóa cơ sở dữ liệu trong suốt thời gian gọi hệ thống chấm điểm từ xa hoặc chờ nhân viên thao tác.
+Do not hold a database lock for the duration of calling a remote scoring system or waiting for a staff member to act.
 
-Nếu context hoặc row version đã đổi, không tự “gắn lại” kết quả lên revision mới. Có thể yêu cầu đánh giá lại hoặc ghi một sự kiện tác vụ lỗi thời ngoài luồng decision có thể được kích hoạt.
+If context or row version has changed, do not automatically "re-attach" the result onto the new revision. A re-evaluation can be requested or an out-of-band stale-task event can be triggered outside the decision flow.
 
-Transaction chỉ là một phần giải pháp. Mức cô lập và cách khóa quyết định những gì có thể xảy ra khi ghi đồng thời; chẳng hạn các truy vấn trong Read Committed không mặc nhiên nhìn một snapshot duy nhất cho toàn transaction. [PostgreSQL: Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
+Transactions are only part of the solution. Isolation level and locking strategy determine what can happen under concurrent writes; for instance, queries in Read Committed do not implicitly see a single snapshot for the entire transaction. [PostgreSQL: Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
 
-### Gửi lại cùng thao tác
+### Retrying the Same Operation
 
-`UNIQUE(request_id, idempotency_key)` giúp nhận diện một thao tác ghi bị gửi lại. Khi trùng key:
+`UNIQUE(request_id, idempotency_key)` helps identify a re-submitted write operation. When the key collides:
 
-- Đọc bản ghi đã có trong đúng phạm vi được phép.
-- Đối chiếu action, snapshot, policy và dữ liệu ngữ nghĩa của thao tác.
-- Nếu cùng thao tác, trả kết quả cũ phù hợp.
-- Nếu khác nội dung, báo xung đột; không trả một approval không liên quan.
+- Read the existing record within the exact permitted scope.
+- Compare action, snapshot, policy, and semantic payload of the operation.
+- If it is the same operation, return the appropriate prior result.
+- If the content differs, report a conflict; do not return an unrelated approval.
 
-Không lấy idempotency key làm bằng chứng xác thực. Một key không được phép đổi request, nâng scope hoặc tái kích hoạt decision cũ.
+Do not treat an idempotency key as authentication proof. A key must not switch requests, escalate scope, or reactivate an old decision.
 
-Hai key khác nhau có thể cùng đánh giá một revision. Cơ chế khóa hoặc row version phải xác định việc chọn decision hiện tại; unique key chống trùng không tự giải quyết mọi tranh chấp.
+Two different keys may evaluate the same revision concurrently. Locking or row version must decide which becomes the current decision; a deduplication unique key alone does not resolve all races.
 
-## 8. Hiệu lực của approval không chỉ là một timestamp
+## 8. Validity of an Approval Is More Than a Timestamp
 
-Một approval có thể được dùng khi đồng thời thỏa các điều kiện của chính sách, ví dụ:
+An approval can be used when policy conditions are simultaneously met, for example:
 
 ```text
 outcome == APPROVE
-AND decision thuộc đúng request và action
-AND request vẫn ở trạng thái cho phép
-AND decision là quyết định hiện hành
-AND context_revision vẫn phù hợp
-AND trạng thái bảo mật tài khoản chưa làm quyết định mất giá trị
+AND decision belongs to the exact request and action
+AND request is still in an allowed state
+AND decision is the current decision
+AND context_revision is still valid
+AND account security state has not invalidated the decision
 AND decided_at <= now < valid_until
-AND các điều kiện bằng chứng và grant vẫn được đáp ứng
+AND evidence and grant conditions remain satisfied
 ```
 
-Đây là các điều kiện minh họa cho việc kiểm tra, không phải một biểu thức client có thể gửi lên để tự xác nhận.
+These are illustrative conditions for verification, not an expression a client can send up to self-validate.
 
-Cửa sổ approval thường phải nằm trong giới hạn của các dữ liệu liên quan:
+The approval window generally must stay within the limits of related data:
 
 ```text
 valid_until <= request.expires_at
-valid_until <= mốc hết hiệu lực của bằng chứng bắt buộc
-valid_until <= giới hạn approval theo policy
+valid_until <= expiration milestone of required evidence
+valid_until <= policy-defined approval limit
 ```
 
-Không suy rằng mọi loại bằng chứng đều có cùng mô hình hết hạn. Ví dụ, kết quả xác minh giấy tờ, mã một lần và dấu hiệu thiết bị có ý nghĩa khác nhau; policy cần định nghĩa độ mới cần thiết.
+Do not infer that all types of evidence share the same expiration model. For instance, document verification results, one-time codes, and device signals have different meanings; policy must define the required freshness.
 
-Nếu dịch vụ risk không trả kết quả, `risk_snapshot_ref=NULL` không nên được hiểu là “rủi ro bằng 0”. Kết luận khi thiếu tín hiệu cần được policy quy định, chẳng hạn yêu cầu bổ sung hoặc chuyển review.
+If a risk service returns no result, `risk_snapshot_ref=NULL` must not be interpreted as "zero risk." The conclusion when signals are missing must be specified by policy, such as requiring additional evidence or routing to review.
 
-Khi request bị hủy hoặc tài khoản có thay đổi bảo mật quan trọng, approval trong lịch sử vẫn tồn tại nhưng không được mặc nhiên sử dụng. “Đã từng được duyệt” khác “được phép thực thi ngay bây giờ”.
+When a request is cancelled or the account undergoes a significant security change, historical approvals still exist but must not be used by default. "Was previously approved" differs from "is permitted to execute right now."
 
-## 9. Ví dụ mô hình Java rút gọn
+## 9. Condensed Java Model Example
 
-Record sau minh họa ràng buộc nội bộ của một decision. Nó không chứa mọi trường persistence và không thực hiện kiểm tra liên bảng hoặc phân quyền.
+The following record illustrates the internal constraints of a decision. It does not contain all persistence fields and does not perform cross-table checks or authorization.
 
 ```java
 import java.time.Instant;
@@ -416,102 +416,102 @@ public record RecoveryDecision(
 }
 ```
 
-`hasApprovalWindowAt` chỉ kiểm tra outcome và khoảng thời gian. Không dùng nó làm toàn bộ quyết định authorize. Service còn phải kiểm tra request, action, snapshot, grant và trạng thái hiện tại trong cơ chế nhất quán.
+`hasApprovalWindowAt` only checks outcome and time interval. Do not use it as the entire authorization decision. The service must still check the request, action, snapshot, grant, and current state in a consistent mechanism.
 
-`Set.copyOf` tạo tập giá trị không sửa được thông qua record; nó không làm dữ liệu trong cơ sở dữ liệu tự bất biến. Danh mục reason code và độ dài dữ liệu cần được xác thực ở ranh giới thích hợp.
+`Set.copyOf` creates an unmodifiable set through the record; it does not make database data immutable on its own. Reason code catalogs and data lengths must be validated at appropriate boundaries.
 
-Không nhận một object như trên từ request body rồi lưu nguyên vào bảng. `outcome`, `policyVersion`, `decidedAt` và người đánh giá phải đến từ các thành phần được hệ thống tin cậy theo quyền hạn cụ thể.
+Do not accept an object like the above from a request body and persist it directly into the table. `outcome`, `policyVersion`, `decidedAt`, and the evaluator must come from trusted system components under specific permissions.
 
-## 10. Decision, grant và thay đổi tài khoản
+## 10. Decision, Grant, and Account Changes
 
-Sau approval, có thể tạo grant tham chiếu `decision_id` và giới hạn đúng action. Grant cần mô hình bí mật, thời hạn, sử dụng một lần hoặc thu hồi theo cơ chế riêng.
+After an approval, a grant can be created referencing `decision_id` and scoped strictly to the action. Grants require their own secret model, expiration, single-use, or revocation mechanism.
 
-Mối quan hệ minh họa:
+Illustrative relationships:
 
 ```mermaid
 flowchart LR
     R["RecoveryRequest"] --> S["Context snapshot"]
     S --> D["RecoveryDecision"]
-    D -->|APPROVE còn áp dụng| G["Grant có scope giới hạn"]
-    G --> E["Kiểm tra và thực thi thay đổi"]
-    E --> C["Ghi kết quả hoàn tất"]
+    D -->|Applicable APPROVE| G["Scoped grant"]
+    G --> E["Check and execute change"]
+    E --> C["Record completion result"]
 ```
 
-Các ranh giới quan trọng:
+Critical boundaries:
 
-- ID decision không phải bearer token.
-- Approval cho request này không được dùng với request khác.
-- Một quyết định bị thay thế hoặc ngữ cảnh thay đổi phải được xử lý nhất quán với grant đã phát hành.
-- Thực thi cần kiểm tra và tiêu thụ quyền theo cơ chế chống dùng đồng thời.
-- Hủy request và hoàn tất phải cạnh tranh trên một ranh giới trạng thái rõ.
-- Một sự kiện “decision approved” không chứng minh mọi thay đổi và thông báo đã hoàn tất.
+- Decision ID is not a bearer token.
+- An approval for this request must not be used for another request.
+- A superseded decision or changed context must be handled consistently with issued grants.
+- Execution must check and consume authorization under anti-concurrency controls.
+- Request cancellation and completion must contend on a clear state boundary.
+- A "decision approved" event does not prove all changes and notifications have completed.
 
-Nếu hệ thống nhiều dịch vụ, cần định nghĩa độ nhất quán, việc giao lại sự kiện và cách xử lý grant lỗi thời. Không giả định rằng phát một message sẽ lập tức vô hiệu hóa mọi quyền ở các consumer.
+If the system spans multiple services, consistency guarantees, event redelivery, and handling of stale grants must be defined. Do not assume publishing a message immediately invalidates all permissions across consumers.
 
-## 11. Review thủ công và thay đổi chính sách
+## 11. Manual Review and Policy Changes
 
-`MANUAL_REVIEW_REQUIRED` là kết luận rằng cần một quy trình khác tiếp tục xem xét, không phải quyết định chấp thuận đang bị trì hoãn ở giao diện.
+`MANUAL_REVIEW_REQUIRED` is the conclusion that another workflow is needed for further examination, not an approval waiting delayed in the UI.
 
-Khi nhân viên quyết định:
+When a staff member decides:
 
-1. Xác thực danh tính và quyền của người thao tác.
-2. Kiểm tra request và snapshot còn phù hợp.
-3. Xác định policy hoặc quy trình review đang áp dụng.
-4. Ghi decision mới với `evaluator_kind=HUMAN`.
-5. Lưu reason code và tham chiếu hồ sơ review theo phạm vi cần thiết.
-6. Cập nhật con trỏ hiện hành một cách có kiểm soát.
+1. Authenticate the identity and permissions of the acting operator.
+2. Verify the request and snapshot are still valid.
+3. Identify the applicable review policy or workflow.
+4. Record a new decision with `evaluator_kind=HUMAN`.
+5. Store reason codes and review dossier reference within the necessary scope.
+6. Update the current pointer in a controlled manner.
 
-Không dùng một ô ghi chú “đã kiểm tra qua điện thoại” để bỏ qua mọi điều kiện. Nếu có cơ chế override, quyền, bằng chứng và điều kiện dùng override phải được định nghĩa riêng.
+Do not use a note box saying "verified by phone" to bypass all conditions. If an override mechanism exists, permissions, evidence, and conditions for using overrides must be defined separately.
 
-Khi policy được cập nhật từ P1 lên P2, giữ lịch sử rằng D1 được đánh giá bằng P1. Nếu thay đổi cần làm approval cũ mất hiệu lực, thực hiện cơ chế vô hiệu hóa hoặc yêu cầu đánh giá lại rõ ràng.
+When a policy is updated from P1 to P2, retain history showing D1 was evaluated under P1. If the change must invalidate old approvals, execute an explicit invalidation or re-evaluation mechanism.
 
-Một nhãn version là chưa đủ cho khả năng giải thích nếu nội dung policy tương ứng đã bị ghi đè. Cần quản lý artifact policy và dữ liệu liên quan theo nhu cầu truy xuất của hệ thống.
+A version label is insufficient for explainability if the corresponding policy content has been overwritten. Policy artifacts and related data must be managed according to the system's traceability needs.
 
-Không thể luôn tái hiện kết quả bằng cách chạy lại: dịch vụ bên ngoài, dữ liệu risk hoặc mô hình có thể đã thay đổi. Lưu tham chiếu và provenance giúp giải thích, nhưng không nên hứa tái lập tuyệt đối khi chưa có thiết kế cho điều đó.
+Results cannot always be reproduced by re-running: external services, risk data, or models may have changed. Storing references and provenance helps explanation, though absolute reproducibility should not be promised unless designed for it.
 
-## 12. Lý do nội bộ, thông báo công khai và quyền riêng tư
+## 12. Internal Reasons, Public Messages, and Privacy
 
-Ví dụ reason code nội bộ:
+Examples of internal reason codes:
 
-| Mã minh họa | Ý nghĩa |
+| Illustrative Code | Meaning |
 | --- | --- |
-| `REQUIRED_EVIDENCE_MISSING` | Thiếu loại bằng chứng bắt buộc |
-| `EVIDENCE_TOO_OLD` | Bằng chứng không đáp ứng yêu cầu về độ mới |
-| `RECENT_RECOVERY_CHANNEL_CHANGE` | Có thay đổi kênh cần đánh giá theo policy |
-| `POLICY_REQUIREMENTS_SATISFIED` | Đáp ứng điều kiện của policy cho action |
-| `MANUAL_REVIEW_COMPLETED` | Đã hoàn thành quy trình review phù hợp |
+| `REQUIRED_EVIDENCE_MISSING` | Missing mandatory evidence type |
+| `EVIDENCE_TOO_OLD` | Evidence does not meet freshness requirements |
+| `RECENT_RECOVERY_CHANNEL_CHANGE` | Channel change occurred that requires evaluation per policy |
+| `POLICY_REQUIREMENTS_SATISFIED` | Policy requirements met for the action |
+| `MANUAL_REVIEW_COMPLETED` | Appropriate review workflow completed |
 
-Không trả toàn bộ reason code, điểm risk hoặc luật chống gian lận cho client công khai. Có thể ánh xạ sang thông điệp như “Cần thêm bước xác minh” trong ngữ cảnh người dùng được phép thấy.
+Do not return all reason codes, risk scores, or anti-fraud rules to public clients. They can be mapped to messages like "Additional verification step required" in contexts the user is permitted to see.
 
-Cũng không dùng một mã công khai khác nhau cho tài khoản tồn tại và không tồn tại ở giai đoạn tiếp nhận định danh. Decision nội bộ không phải hợp đồng tiết lộ tình trạng tài khoản.
+Also do not use different public codes for existing versus non-existing accounts during identifier intake. Internal decisions are not a contract for disclosing account existence.
 
-Không lưu trực tiếp trong decision:
+Do not store directly inside a decision:
 
-- Raw OTP, mã dự phòng hoặc token reset.
-- Mật khẩu hoặc seed MFA.
-- Toàn bộ URL chứa bí mật.
-- Ảnh giấy tờ hoặc dữ liệu sinh trắc học.
-- Payload risk không giới hạn chứa dữ liệu cá nhân ngoài nhu cầu.
+- Raw OTPs, backup codes, or reset tokens.
+- Passwords or MFA seeds.
+- Full URLs containing secrets.
+- Document images or biometric data.
+- Unbounded risk payloads containing personal data beyond necessity.
 
-OWASP khuyến nghị loại bỏ hoặc bảo vệ thông tin nhạy cảm trong logging và kiểm soát truy cập dữ liệu log. Lịch sử quyết định cũng cần kỷ luật tương tự về nội dung, quyền đọc và bảo vệ tính toàn vẹn. [OWASP: Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+OWASP recommends removing or protecting sensitive information in logging and controlling access to log data. Decision history needs similar discipline regarding content, read permissions, and integrity protection. [OWASP: Logging](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 
-Lưu một bản ghi trong bảng nghiệp vụ không tự làm nó an toàn hơn log. Cần xác định quyền của support, policy engine, dịch vụ thực thi và tác vụ lưu giữ. Các truy vấn phục vụ phân tích nên dùng dữ liệu đã giảm thiểu phù hợp.
+Storing a record in a business table does not automatically make it safer than logs. Permissions for support, policy engine, execution services, and retention jobs must be defined. Analytical queries should use appropriately minimized data.
 
-## 13. Truy vấn và những lỗi mô hình thường gặp
+## 13. Queries and Common Modeling Mistakes
 
-Truy vấn lịch sử theo `request_id` có thể dùng index đã nêu. Để quyết định thực thi, bắt đầu từ request và con trỏ hiện hành rồi kiểm tra lại các điều kiện; đừng dùng truy vấn “tìm bất kỳ approval nào của account”.
+History queries by `request_id` can use the index noted above. To decide execution, start from the request and current pointer and re-check conditions; do not query "find any approval for this account."
 
-| Cách làm | Nguy cơ | Hướng mô hình hóa |
+| Practice | Risk | Modeling Direction |
 | --- | --- | --- |
-| Một cờ `approved` trên account | Không biết request, action hoặc căn cứ | Decision theo giao dịch và snapshot |
-| Ghi đè outcome cũ | Mất diễn biến và khả năng giải thích | Bản ghi mới, liên kết lịch sử |
-| Chọn dòng mới nhất bằng timestamp | Nhận kết quả lỗi thời hoặc không phù hợp | Con trỏ được cập nhật có kiểm soát |
-| Lưu raw bằng chứng trong JSON tự do | Khó giới hạn truy cập và dữ liệu | Tham chiếu có schema và quyền rõ |
-| Dùng điểm risk làm quyết định duy nhất | Không thể hiện yêu cầu bằng chứng hoặc scope | Policy kết hợp tín hiệu và điều kiện |
-| Nhân viên sửa `APPROVE` trực tiếp | Không có actor, policy hoặc kiểm soát | Luồng review tạo decision mới |
-| Grant chỉ kiểm tra chữ ký và expiry | Có thể bỏ qua hủy hoặc context mới | Kiểm tra trạng thái theo thiết kế nhất quán |
-| Coi decision ID là bí mật cấp quyền | Lộ ID có thể trở thành chiếm quyền | Tách identifier và capability |
+| Single `approved` flag on account | Unknown request, action, or basis | Decision per transaction and snapshot |
+| Overwriting old outcome | Loss of progression and explainability | New record, linked history |
+| Picking latest row by timestamp | Accepting stale or inappropriate result | Controlled pointer updates |
+| Storing raw evidence in free-form JSON | Hard to restrict access and data | Referenced with explicit schema and permissions |
+| Using risk score as sole decision | Fails to express evidence requirements or scope | Policy combining signals and conditions |
+| Staff editing `APPROVE` directly | Missing actor, policy, or control | Review flow creating a new decision |
+| Grant checking only signature and expiry | Can miss cancellation or new context | Consistent state checks per design |
+| Treating decision ID as capability secret | ID leak becomes account takeover | Separate identifier and capability |
 
-Các tình huống làm rõ yêu cầu gồm: hai lần đánh giá cùng chạy, request bị hủy lúc policy engine chưa trả kết quả, nhân viên review snapshot cũ, policy khẩn cấp thay đổi và grant đến từ decision đã bị thay thế.
+Scenarios that clarify requirements include: two evaluations running concurrently, request cancelled while policy engine has not returned, staff reviewing a stale snapshot, emergency policy change, and a grant coming from a superseded decision.
 
-Một RecoveryDecision hữu ích phải trả lời được: **Ai hoặc thành phần nào kết luận, cho hành động gì, dựa trên snapshot và policy nào, và điều kiện nào khiến kết luận đó còn được áp dụng?** Giữ rõ những thông tin này giúp hệ thống tránh biến một approval lịch sử thành quyền khôi phục vô thời hạn.
+A useful RecoveryDecision must answer: **Who or which component concluded, for which action, based on which snapshot and policy, and under what conditions does that conclusion remain applicable?** Keeping this information clear helps the system avoid turning a historical approval into indefinite recovery permission.

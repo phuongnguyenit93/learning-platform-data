@@ -1,125 +1,125 @@
-# Service inventory: kiểm kê dịch vụ và điểm tương tác
+# Service Inventory: Inventorying Services and Interaction Points
 
-**Service inventory** là danh mục có cấu trúc về các dịch vụ mà tổ chức cung cấp, vận hành hoặc phụ thuộc. Một dịch vụ có thể là ứng dụng web, API, backend xử lý nghiệp vụ, nền tảng dữ liệu, dịch vụ định danh, thành phần mạng, workload cloud hoặc dịch vụ SaaS của nhà cung cấp. Danh mục dịch vụ giúp trả lời các câu hỏi: dịch vụ nào đang tồn tại, phục vụ ai, ai chịu trách nhiệm, có thể được tiếp cận qua đâu, xử lý dữ liệu gì và phụ thuộc vào thành phần nào?
+A **service inventory** is a structured catalog of the services an organization provides, operates, or depends on. A service may be a web application, API, business-processing backend, data platform, identity service, network component, cloud workload, or a vendor SaaS service. The service catalog helps answer key questions: which services exist, whom they serve, who is accountable, where they can be reached, what data they process, and which components they depend on.
 
-Trong quản lý bề mặt tấn công, kiểm kê dịch vụ là bước nối các tài sản kỹ thuật rời rạc thành những đơn vị có ý nghĩa vận hành và bảo mật. Một dịch vụ thường có nhiều tài nguyên phía dưới như load balancer, container, database, queue, role và secret. Ngược lại, một tài nguyên dùng chung có thể phục vụ nhiều dịch vụ. Vì vậy, danh mục dịch vụ cần giữ được quan hệ giữa dịch vụ logic, tài nguyên triển khai, giao diện, danh tính và luồng dữ liệu.
+In attack surface management, service inventorying connects fragmented technical assets into units with operational and security meaning. A service typically has many underlying resources such as load balancers, containers, databases, queues, roles, and secrets. Conversely, a shared resource may serve multiple services. Therefore, the service catalog must preserve the relationships between logical services, deployment resources, interfaces, identities, and data flows.
 
-Mục tiêu của bài học là xây dựng danh mục dịch vụ đủ tin cậy để nhận diện điểm vào, xác định chủ sở hữu, phân tích đường tấn công, ưu tiên gia cố và theo dõi thay đổi. Danh mục cần được cập nhật liên tục vì dịch vụ có thể được tạo mới, đổi endpoint, thêm tích hợp, chuyển chủ sở hữu hoặc ngừng hoạt động.
+The goal of this lesson is to build a service catalog reliable enough to identify entry points, determine ownership, analyze attack paths, prioritize hardening, and track changes. The catalog must be updated continuously because services can be newly created, change endpoints, add integrations, transfer ownership, or be decommissioned.
 
-## 1. Dịch vụ là đơn vị kiểm kê như thế nào?
+## 1. How Is a Service an Inventory Unit?
 
-Một dịch vụ là một năng lực kỹ thuật hoặc nghiệp vụ có mục đích và phạm vi trách nhiệm tương đối rõ. Ví dụ, “xử lý đơn hàng” có thể bao gồm API nhận đơn, dịch vụ tính giá, hàng đợi xử lý, database và tích hợp thanh toán. Các thành phần này phối hợp để cung cấp một năng lực cho người dùng hoặc dịch vụ khác.
+A service is a technical or business capability with a relatively clear purpose and scope of responsibility. For example, "order processing" may include an order-intake API, pricing service, processing queue, database, and payment integration. These components work together to provide a capability to users or other services.
 
-Không nên đồng nhất dịch vụ với một máy chủ, một repository hoặc một hostname. Một ứng dụng có thể triển khai trên nhiều workload và nhiều region; một API gateway có thể phục vụ nhiều dịch vụ; một hostname có thể trỏ qua CDN đến nhiều backend. Kiểm kê cần xác định đơn vị logic trước, sau đó liên kết các thành phần kỹ thuật và điểm tương tác có liên quan.
+A service should not be equated with a single server, repository, or hostname. An application may be deployed across multiple workloads and regions; an API gateway may serve multiple services; a hostname may point through a CDN to multiple backends. Inventorying should identify the logical unit first, then link the relevant technical components and interaction points.
 
-| Đối tượng | Vai trò trong kiểm kê | Ví dụ |
+| Object | Role in Inventory | Examples |
 |---|---|---|
-| Dịch vụ (*service*) | Đơn vị cung cấp năng lực, có owner và mục đích | Order Processing, Identity Service |
-| Ứng dụng (*application*) | Phần mềm hoặc nhóm phần mềm thực hiện chức năng | Web portal, mobile backend |
-| Giao diện (*interface*) | Cách người hoặc hệ thống tương tác với dịch vụ | REST API, GraphQL, webhook, giao diện quản trị |
-| Endpoint | Địa chỉ hoặc điểm định tuyến cụ thể của giao diện | `api.example.com/v1/orders` |
-| Tài nguyên triển khai | Thành phần chạy hoặc hỗ trợ dịch vụ | Container, VM, database, queue, load balancer |
-| Tích hợp (*integration*) | Quan hệ trao đổi dữ liệu hoặc lệnh với hệ thống khác | Payment provider, identity provider, SaaS connector |
+| Service | Unit delivering a capability, with an owner and purpose | Order Processing, Identity Service |
+| Application | Software or group of software implementing functionality | Web portal, mobile backend |
+| Interface | How people or systems interact with the service | REST API, GraphQL, webhook, admin interface |
+| Endpoint | Specific address or routing point of an interface | `api.example.com/v1/orders` |
+| Deployment resource | Component running or supporting the service | Container, VM, database, queue, load balancer |
+| Integration | Relationship exchanging data or commands with other systems | Payment provider, identity provider, SaaS connector |
 
-Danh mục dịch vụ không thay thế inventory tài nguyên cloud, CMDB, danh mục ứng dụng hay SBOM. Nó liên kết những nguồn này theo một góc nhìn dịch vụ để người đánh giá hiểu thành phần nào đang hỗ trợ một năng lực và điểm tương tác nào có thể ảnh hưởng đến năng lực đó.
+The service catalog does not replace the cloud resource inventory, CMDB, application catalog, or SBOM. It links those sources from a service perspective so evaluators understand which components support a capability and which interaction points can impact it.
 
-### 1.1. Phạm vi dịch vụ cần đưa vào danh mục
+### 1.1. Scope of Services to Include in the Catalog
 
-Phạm vi nên bao gồm dịch vụ do tổ chức tự phát triển, dịch vụ nền tảng dùng chung và dịch vụ bên ngoài mà hệ thống phụ thuộc. Có thể phân nhóm như sau:
+The scope should include internally developed services, shared platform services, and external services the system depends on. They can be grouped as follows:
 
-- **Dịch vụ hướng người dùng:** website, mobile backend, cổng khách hàng, cổng đối tác và ứng dụng nội bộ.
-- **Dịch vụ API và tích hợp:** REST, GraphQL, gRPC, webhook, message broker, event bus và API đối tác.
-- **Dịch vụ nghiệp vụ phía sau:** xử lý thanh toán, quản lý đơn hàng, tìm kiếm, thông báo, xử lý tệp và báo cáo.
-- **Dịch vụ nền tảng:** định danh, DNS, logging, monitoring, secrets, cấu hình, lưu trữ và cơ sở dữ liệu dùng chung.
-- **Dịch vụ vận hành và phát hành:** CI/CD, artifact registry, quản lý cấu hình, công cụ hỗ trợ và truy cập quản trị.
-- **Dịch vụ bên thứ ba:** SaaS, cổng thanh toán, gửi email/SMS, phân tích, hỗ trợ khách hàng và dịch vụ xác minh danh tính.
+- **User-facing services:** websites, mobile backends, customer portals, partner portals, and internal applications.
+- **API and integration services:** REST, GraphQL, gRPC, webhooks, message brokers, event buses, and partner APIs.
+- **Backend business services:** payment processing, order management, search, notifications, file processing, and reporting.
+- **Platform services:** identity, DNS, logging, monitoring, secrets, configuration, storage, and shared databases.
+- **Operations and release services:** CI/CD, artifact registries, configuration management, support tools, and administrative access.
+- **Third-party services:** SaaS, payment gateways, email/SMS delivery, analytics, customer support, and identity verification services.
 
-Một dịch vụ chỉ dùng nội bộ vẫn cần được kiểm kê nếu nó xử lý dữ liệu quan trọng, có quyền đặc quyền hoặc có thể tác động đến dịch vụ khác. Từ “internal” mô tả phạm vi dự kiến, không chứng minh rằng điểm vào chỉ có thể được tiếp cận bởi người đáng tin cậy.
+An internal-only service still needs to be inventoried if it processes critical data, holds privileged permissions, or can impact other services. The label "internal" describes intended scope; it does not prove that the entry point is reachable only by trusted parties.
 
-## 2. Những thông tin cần ghi nhận cho mỗi dịch vụ
+## 2. Information to Record for Each Service
 
-Một bản ghi dịch vụ nên đủ thông tin để đội ngũ hiểu mục đích, owner, mức độ quan trọng và bề mặt tương tác. Không phải trường nào cũng áp dụng cho mọi dịch vụ, nhưng trạng thái thiếu dữ liệu cần được thể hiện rõ.
+A service record should contain enough information for teams to understand its purpose, owner, criticality, and interaction surface. Not every field applies to every service, but missing data states should be made explicit.
 
-| Nhóm thông tin | Trường nên ghi nhận | Câu hỏi cần trả lời |
+| Information Group | Fields to Record | Questions to Answer |
 |---|---|---|
-| Định danh | Service ID, tên, mô tả, phiên bản hoặc trạng thái | Đây là dịch vụ nào và làm nhiệm vụ gì? |
-| Trách nhiệm | Owner team, technical owner, kênh liên hệ, đơn vị nghiệp vụ | Ai xử lý thay đổi và sự cố? |
-| Phân loại | Môi trường, mức độ quan trọng, tier, dữ liệu xử lý | Sự cố ảnh hưởng đến đâu và dữ liệu nào liên quan? |
-| Khả năng tiếp cận | Public/private, hostname, endpoint, cổng, giao thức, vùng mạng | Ai hoặc hệ thống nào có thể gọi dịch vụ? |
-| Xác thực và phân quyền | Cơ chế xác thực, danh tính workload, mô hình quyền | Ai được gọi và được thực hiện hành động gì? |
-| Luồng dữ liệu | Nguồn, đích, loại dữ liệu, lưu trữ, chia sẻ | Dữ liệu đi qua những ranh giới nào? |
-| Phụ thuộc | Dịch vụ gọi đến, dịch vụ được gọi, tài nguyên hỗ trợ | Sự cố ở đâu có thể ảnh hưởng dịch vụ? |
-| Vận hành | Repository, pipeline, lịch triển khai, logging, monitoring | Dịch vụ được thay đổi và quan sát ra sao? |
-| Vòng đời | Ngày tạo, ngày rà soát, trạng thái ngừng sử dụng | Thông tin còn đúng và dịch vụ còn cần thiết không? |
+| Identification | Service ID, name, description, version, or status | What service is this and what does it do? |
+| Accountability | Owner team, technical owner, contact channel, business unit | Who handles changes and incidents? |
+| Classification | Environment, criticality, tier, data processed | How far would an incident reach and what data is involved? |
+| Reachability | Public/private, hostname, endpoint, port, protocol, network zone | Who or which systems can call the service? |
+| Authentication and authorization | Authentication mechanism, workload identity, permission model | Who can call it and what actions are permitted? |
+| Data flows | Source, destination, data types, storage, sharing | Which boundaries does data cross? |
+| Dependencies | Calling services, called services, supporting resources | Where could an issue affect this service? |
+| Operations | Repository, pipeline, deployment schedule, logging, monitoring | How is the service changed and observed? |
+| Lifecycle | Created date, review date, retirement status | Is the information still accurate and is the service still needed? |
 
-Nên có định danh ổn định như `service_id` thay vì chỉ dùng tên hiển thị. Tên có thể thay đổi khi tái thương hiệu hoặc tái cấu trúc; định danh ổn định giúp liên kết ticket, phát hiện, sơ đồ, repository và tài nguyên qua thời gian.
+A stable identifier such as `service_id` should be used rather than relying solely on a display name. Names can change during rebranding or restructuring; stable identifiers link tickets, findings, diagrams, repositories, and resources over time.
 
-### 2.1. Ghi nhận giao diện và endpoint
+### 2.1. Recording Interfaces and Endpoints
 
-Mỗi dịch vụ có thể có nhiều giao diện: giao diện người dùng, API công khai, API nội bộ, endpoint quản trị, webhook, cổng truyền tệp, giao tiếp qua queue hoặc kênh điều khiển. Hãy lập bản ghi cho từng giao diện thay vì chỉ ghi một hostname chung.
+Each service may have multiple interfaces: user UI, public API, internal API, admin endpoint, webhook, file transfer port, queue-based communication, or control channel. Create records for each interface rather than recording only a generic hostname.
 
-Với API, thông tin hữu ích gồm base URL, path hoặc nhóm route, phương thức, phiên bản, giao thức, loại dữ liệu, yêu cầu xác thực, kiểm tra quyền và giới hạn tốc độ. Với webhook, cần ghi nguồn gửi hợp lệ, cơ chế xác minh chữ ký hoặc token, cách chống phát lại và chính sách xử lý sự kiện trùng lặp. Với giao diện quản trị, cần ghi rõ mạng hoặc danh tính được phép truy cập và quy trình cấp quyền.
+For APIs, useful details include base URL, path or route group, methods, version, protocol, data types, authentication requirements, authorization checks, and rate limits. For webhooks, record valid senders, signature or token verification mechanisms, replay protection, and duplicate event handling policies. For admin interfaces, specify allowed networks or identities and the access provisioning process.
 
-Không phải lúc nào cũng cần lưu mọi route ở cùng mức chi tiết. Có thể nhóm theo API product hoặc chức năng, nhưng các route nhạy cảm như quản trị, xuất dữ liệu, thay đổi quyền, hoàn tiền hoặc tải tệp cần được nhận diện riêng để đánh giá quyền và tác động.
+It is not always necessary to store every route at the same level of detail. Routes can be grouped by API product or function, but sensitive routes such as administration, data export, permission changes, refunds, or file uploads must be identified individually to evaluate permissions and impact.
 
-### 2.2. Ghi nhận danh tính và quyền
+### 2.2. Recording Identities and Permissions
 
-Đối với mỗi giao diện, xác định ai có thể gọi: người dùng cuối, nhân viên, đối tác, service account hay workload identity. Ghi cơ chế xác thực như session, OAuth/OIDC, mutual TLS, signed request hoặc token dịch vụ. Sau đó xác định quyền được kiểm tra ở cấp chức năng, đối tượng và dữ liệu như thế nào.
+For each interface, determine who can invoke it: end users, employees, partners, service accounts, or workload identities. Record authentication mechanisms such as sessions, OAuth/OIDC, mutual TLS, signed requests, or service tokens. Then determine how permissions are checked at the function, object, and data levels.
 
-Một dịch vụ có xác thực không đồng nghĩa mọi yêu cầu đã được phân quyền đúng. Ví dụ, API có thể xác minh token hợp lệ nhưng vẫn cho phép người dùng truy cập bản ghi của người khác nếu thiếu kiểm tra quyền theo đối tượng. Danh mục nên nêu cơ chế và phạm vi quyền cần xác minh, không chỉ đánh dấu “authentication enabled”.
+A service having authentication does not mean every request is properly authorized. For example, an API may validate a token properly yet still allow a user to access another user's records if object-level authorization checks are missing. The catalog should state the mechanisms and permission scopes to verify, rather than simply marking "authentication enabled".
 
-## 3. Nguồn phát hiện và xây dựng danh mục dịch vụ
+## 3. Discovery Sources and Building the Service Catalog
 
-Không có một nguồn đơn lẻ phản ánh đầy đủ dịch vụ đang hoạt động. Nên tổng hợp từ nguồn khai báo, nguồn triển khai và nguồn quan sát runtime, đồng thời lưu nguồn gốc và thời điểm thu thập.
+No single source fully reflects active services. Aggregate from declared sources, deployment sources, and runtime observations, while storing provenance and collection timestamps.
 
-### 3.1. Nguồn quản lý và kiến trúc
+### 3.1. Governance and Architecture Sources
 
-Các nguồn ban đầu có thể gồm danh mục ứng dụng, CMDB, service catalog, sơ đồ kiến trúc, tài liệu API, danh sách owner, hồ sơ mua sắm SaaS và danh mục nhà cung cấp. Chúng giúp xác định mục đích nghiệp vụ, trách nhiệm và phụ thuộc đã biết. Tuy nhiên, tài liệu có thể lỗi thời hoặc chưa bao gồm dịch vụ mới.
+Initial sources can include application catalogs, CMDBs, service catalogs, architecture diagrams, API documentation, owner lists, SaaS procurement records, and vendor catalogs. These help identify business purpose, accountability, and known dependencies. However, documentation may be outdated or omit newer services.
 
-### 3.2. Nguồn phát triển và triển khai
+### 3.2. Development and Deployment Sources
 
-Repository, manifest triển khai, IaC, pipeline CI/CD, container registry, service mesh, Kubernetes service discovery và cấu hình API gateway có thể cho biết dịch vụ nào được build, triển khai hoặc định tuyến. Dữ liệu này giúp nối tên dịch vụ với workload và phiên bản đang chạy.
+Repositories, deployment manifests, IaC, CI/CD pipelines, container registries, service meshes, Kubernetes service discovery, and API gateway configurations can show which services are built, deployed, or routed. This data helps connect service names to running workloads and versions.
 
-Một repository không nhất thiết tương ứng một dịch vụ; một dịch vụ có thể được tạo từ nhiều repository. Tương tự, một pipeline có thể triển khai nhiều service. Cần dùng metadata và quan hệ triển khai để liên kết, tránh suy luận chỉ từ tên repository.
+One repository does not necessarily correspond to one service; one service may be built from multiple repositories. Similarly, one pipeline may deploy multiple services. Use metadata and deployment relationships for linking rather than inferring solely from repository names.
 
-### 3.3. Nguồn mạng và runtime
+### 3.3. Network and Runtime Sources
 
-DNS, certificate inventory, load balancer, CDN, firewall, API gateway, ingress controller, service mesh, log truy cập và telemetry có thể cho thấy endpoint đang được sử dụng. Các nguồn này đặc biệt hữu ích để phát hiện hostname cũ, endpoint không có trong tài liệu hoặc dịch vụ được công khai ngoài dự kiến.
+DNS, certificate inventories, load balancers, CDNs, firewalls, API gateways, ingress controllers, service meshes, access logs, and telemetry can reveal endpoints in active use. These sources are especially useful for detecting legacy hostnames, undocumented endpoints, or unexpectedly exposed services.
 
-Quan sát runtime có thể không thấy dịch vụ ít được sử dụng hoặc chỉ được kích hoạt theo sự kiện. Vì vậy, kết quả không có traffic trong một khoảng thời gian không chứng minh dịch vụ không còn tồn tại. Cần đối chiếu với cấu hình, owner và lịch sử vận hành trước khi đưa ra quyết định.
+Runtime observation may miss infrequently used services or event-driven services. Therefore, zero traffic over a period does not prove a service no longer exists. Cross-check against configurations, owners, and operational history before making decisions.
 
-### 3.4. Nguồn danh tính và bên thứ ba
+### 3.4. Identity and Third-Party Sources
 
-Hệ thống IAM, SSO, OAuth application registry, danh sách service principal, secret manager, hệ thống quản lý nhà cung cấp và hồ sơ tích hợp giúp tìm dịch vụ hoặc kết nối có quyền truy cập dữ liệu. Đặc biệt, OAuth app và token cấp cho SaaS có thể tạo đường truy cập mà sơ đồ mạng truyền thống không thể hiện.
+IAM systems, SSO, OAuth application registries, service principal lists, secret managers, vendor management systems, and integration records help find services or connections with data access permissions. In particular, OAuth apps and tokens granted to SaaS tools can create access paths that traditional network diagrams do not show.
 
-Với dịch vụ bên thứ ba, ghi nhận tên nhà cung cấp, chủ sở hữu nội bộ, mục đích, loại dữ liệu chia sẻ, quyền tích hợp, phương thức xác thực, vị trí xử lý dữ liệu nếu đã biết và cách thu hồi quyền. Hợp đồng hoặc hồ sơ mua sắm có thể xác nhận dịch vụ được phê duyệt, nhưng vẫn cần xác minh tích hợp nào thực sự đang hoạt động.
+For third-party services, record the vendor name, internal owner, purpose, shared data types, integration permissions, authentication method, data processing locations if known, and how to revoke permissions. Contracts or procurement records can confirm a service was approved, but which integrations are actually active still requires verification.
 
-### 3.5. Hợp nhất và xác minh
+### 3.5. Consolidation and Verification
 
-Khi tổng hợp, chuẩn hóa Service ID, tên, owner, environment và loại giao diện. Dùng hostname, API identifier, deployment label, repository URL hoặc provider tenant ID làm khóa liên kết phù hợp. Giữ lại nguồn và thời điểm quan sát để có thể xử lý dữ liệu xung đột.
+During aggregation, normalize Service ID, name, owner, environment, and interface types. Use hostname, API identifier, deployment label, repository URL, or provider tenant ID as appropriate linking keys. Retain source and observation timestamps to resolve conflicting data.
 
-Một dịch vụ mới phát hiện từ runtime nhưng chưa có trong catalog cần được đưa vào trạng thái `pending-owner` hoặc `pending-validation`. Nhóm chịu trách nhiệm inventory có thể lần theo DNS, certificate, pipeline, IAM, repository và ticket để tìm owner; owner cần xác nhận mục đích và phạm vi trước khi bản ghi được coi là đã xác minh.
+A service newly discovered from runtime that is not yet in the catalog should be placed in a `pending-owner` or `pending-validation` state. The inventory team can trace DNS, certificates, pipelines, IAM, repositories, and tickets to locate an owner; the owner must confirm purpose and scope before the record is considered verified.
 
-## 4. Mô hình hóa quan hệ giữa dịch vụ
+## 4. Modeling Relationships Between Services
 
-Một dịch vụ hiếm khi hoạt động độc lập. Nó có thể nhận yêu cầu từ frontend, xác thực qua identity provider, ghi dữ liệu vào database, gửi sự kiện đến queue và gọi nhà cung cấp bên ngoài. Những quan hệ này tạo thành đường đi của dữ liệu và quyền, đồng thời cho biết sự cố có thể lan sang đâu.
+A service rarely operates in isolation. It may receive requests from a frontend, authenticate via an identity provider, write data to a database, send events to a queue, and call an external vendor. These relationships form data and permission paths and indicate where an incident could propagate.
 
-Nên ghi nhận các kiểu quan hệ sau:
+The following relationship types should be recorded:
 
-- **Consumes:** dịch vụ gọi hoặc sử dụng dịch vụ khác.
-- **Provides to:** dịch vụ cung cấp API hoặc dữ liệu cho dịch vụ khác.
-- **Authenticates with:** dịch vụ dựa vào nhà cung cấp danh tính nào.
-- **Stores in:** dịch vụ lưu dữ liệu ở database, object storage hoặc data platform nào.
-- **Publishes / subscribes:** dịch vụ gửi hoặc nhận sự kiện qua queue hay event bus.
-- **Integrates with:** dịch vụ trao đổi dữ liệu với nhà cung cấp hoặc hệ thống đối tác nào.
-- **Deployed by:** pipeline hoặc nền tảng nào triển khai dịch vụ.
-- **Owned by:** nhóm nào chịu trách nhiệm và nhóm nào là bên phụ thuộc.
+- **Consumes:** the service calls or uses another service.
+- **Provides to:** the service provides an API or data to another service.
+- **Authenticates with:** which identity provider the service relies on.
+- **Stores in:** which database, object storage, or data platform the service stores data in.
+- **Publishes / subscribes:** which queue or event bus the service sends or receives events through.
+- **Integrates with:** which vendor or partner system the service exchanges data with.
+- **Deployed by:** which pipeline or platform deploys the service.
+- **Owned by:** which team is accountable and which teams are dependents.
 
-Ví dụ một luồng đặt hàng có thể được biểu diễn như sau:
+For example, an ordering flow can be represented as follows:
 
 ```mermaid
 flowchart LR
-    USER[Khách hàng] --> WEB[Web storefront]
+    USER[Customer] --> WEB[Web storefront]
     WEB --> API[Order API]
     API --> IDP[Identity provider]
     API --> DB[(Orders database)]
@@ -129,80 +129,80 @@ flowchart LR
     WORKER --> MSG[Notification service]
 ```
 
-Sơ đồ cần được bổ sung nhãn về giao thức, loại dữ liệu, danh tính và ranh giới tin cậy khi áp dụng cho hệ thống thật. Ví dụ, cần phân biệt token người dùng được gửi đến Order API với danh tính workload mà worker dùng khi gọi Payment provider. Hai luồng có chủ thể, quyền và hậu quả khác nhau.
+Diagrams should be annotated with protocols, data types, identities, and trust boundaries when applied to real systems. For instance, distinguish the user token sent to Order API from the workload identity the worker uses when calling the Payment provider. The two flows have different principals, permissions, and consequences.
 
-### 4.1. Dùng quan hệ để nhận diện đường tấn công
+### 4.1. Using Relationships to Identify Attack Paths
 
-Giả sử một dịch vụ API công khai nhận yêu cầu, dùng role có quyền đọc dữ liệu đơn hàng và gửi sự kiện đến queue. Nếu API có lỗi phân quyền, dữ liệu có thể bị truy cập trái phép. Nếu queue cho phép producer không phù hợp gửi sự kiện giả, worker phía sau có thể thực hiện hành động ngoài ý muốn. Vì vậy, việc đánh giá API cần xem cả quyền truy cập dữ liệu, quyền publish sự kiện và hành vi của consumer.
+Suppose a public API service receives requests, uses a role with read permissions on order data, and sends events to a queue. If the API has an authorization flaw, data may be accessed without authorization. If the queue allows an inappropriate producer to inject forged events, downstream workers may perform unintended actions. Therefore, evaluating an API requires examining data access permissions, event publishing permissions, and consumer behavior.
 
-Khi lập một đường tấn công, hãy mô tả điểm bắt đầu, dịch vụ trung gian, giao diện, danh tính, dữ liệu, ranh giới tin cậy và tài sản đích. Phân biệt bước đã xác minh với giả định cần kiểm thử. Một quan hệ phụ thuộc tự nó không chứng minh có thể khai thác; rủi ro hình thành từ cách kết hợp khả năng tiếp cận, quyền và điểm yếu.
+When mapping an attack path, describe the starting point, intermediate services, interfaces, identities, data, trust boundaries, and target assets. Distinguish verified steps from assumptions needing testing. A dependency relationship by itself does not prove exploitability; risk arises from the combination of reachability, permissions, and weaknesses.
 
-## 5. Phân loại và ưu tiên dịch vụ
+## 5. Classifying and Prioritizing Services
 
-Danh mục cần giúp đội ngũ xác định dịch vụ nào cần rà soát trước. Có thể phân loại theo mức độ quan trọng nghiệp vụ, loại dữ liệu, phạm vi tiếp cận, quyền đặc quyền và vai trò trong kiến trúc.
+The catalog should help teams determine which services need review first. Classification can be based on business criticality, data type, reachability scope, privileges, and architectural role.
 
-### 5.1. Mức độ quan trọng
+### 5.1. Criticality Levels
 
-Một mô hình đơn giản có thể chia dịch vụ thành các mức:
+A simple model can divide services into tiers:
 
-| Mức | Đặc điểm tham khảo | Cách ưu tiên bảo mật |
+| Level | Reference Characteristics | Security Prioritization Approach |
 |---|---|---|
-| Critical | Hỗ trợ quy trình cốt lõi, xử lý dữ liệu nhạy cảm hoặc có quyền ảnh hưởng rộng | Owner rõ ràng, rà soát thay đổi chặt, giám sát liên tục và kiểm thử theo kế hoạch |
-| High | Ảnh hưởng đáng kể đến khách hàng, dữ liệu hoặc nhiều dịch vụ khác | Kiểm kê giao diện và quyền đầy đủ, theo dõi phụ thuộc và xử lý phát hiện ưu tiên |
-| Medium | Phạm vi ảnh hưởng có giới hạn, có biện pháp kiểm soát và phụ thuộc xác định | Rà soát theo chu kỳ, xác minh thay đổi và theo dõi rủi ro |
-| Low | Dịch vụ ít quan trọng, không xử lý dữ liệu nhạy cảm và có phạm vi giới hạn | Duy trì owner, inventory và baseline phù hợp |
+| Critical | Supports core processes, processes sensitive data, or holds broad-impact permissions | Clear owner, strict change review, continuous monitoring, and scheduled testing |
+| High | Significant impact on customers, data, or many other services | Full inventory of interfaces and permissions, dependency tracking, and prioritized remediation |
+| Medium | Limited impact scope, defined controls, and identified dependencies | Periodic review, change verification, and risk tracking |
+| Low | Low-criticality service, does not process sensitive data, and has limited scope | Maintain owner, inventory, and appropriate baseline |
 
-Tiêu chí cụ thể cần được tổ chức thống nhất. Một dịch vụ nội bộ có quyền quản trị trên nhiều account có thể có mức quan trọng cao dù không có endpoint công khai. Một website công khai chỉ cung cấp nội dung tĩnh có thể có tác động thấp hơn API quản lý giao dịch.
+Specific criteria must be agreed upon by the organization. An internal service with administrative permissions across multiple accounts may have high criticality even without a public endpoint. A public website serving only static content may have lower impact than a transaction management API.
 
-### 5.2. Đánh giá theo bề mặt tương tác
+### 5.2. Evaluating by Interaction Surface
 
-Với từng dịch vụ, xem xét:
+For each service, examine:
 
-- Có bao nhiêu giao diện và endpoint đang hoạt động?
-- Những giao diện nào công khai, nội bộ, quản trị hoặc dành cho đối tác?
-- Có cơ chế xác thực và phân quyền riêng cho từng loại tương tác không?
-- Dịch vụ xử lý dữ liệu nhạy cảm hoặc có quyền đặc biệt nào?
-- Có phụ thuộc vào dịch vụ dùng chung hoặc nhà cung cấp bên ngoài không?
-- Có endpoint cũ, phiên bản không còn hỗ trợ hoặc tích hợp không còn sử dụng không?
-- Có log, cảnh báo và owner đủ khả năng xử lý phát hiện không?
+- How many active interfaces and endpoints exist?
+- Which interfaces are public, internal, administrative, or partner-facing?
+- Are there distinct authentication and authorization mechanisms for each interaction type?
+- Does the service process sensitive data or hold special privileges?
+- Does it depend on shared services or external vendors?
+- Are there legacy endpoints, unsupported versions, or unused integrations?
+- Are logs, alerts, and an owner capable of handling findings in place?
 
-Không nên dùng số lượng endpoint làm thước đo rủi ro duy nhất. Một endpoint quản trị có quyền rộng có thể quan trọng hơn hàng trăm endpoint chỉ đọc dữ liệu công khai. Hãy kết hợp khả năng tiếp cận, quyền, dữ liệu, mức độ quan trọng và khả năng lan rộng.
+Endpoint count should not be used as the sole risk metric. One administrative endpoint with broad permissions can matter more than hundreds of endpoints reading only public data. Combine reachability, permissions, data, criticality, and lateral propagation potential.
 
-## 6. Duy trì service inventory theo vòng đời
+## 6. Maintaining the Service Inventory Across the Lifecycle
 
-Danh mục dịch vụ cần thay đổi cùng hệ thống. Nên tích hợp việc cập nhật inventory vào quy trình tạo dịch vụ, phát hành, thay đổi kiến trúc, mua dịch vụ bên thứ ba và ngừng hoạt động.
+The service catalog must evolve alongside the system. Inventory updates should be integrated into service creation, releases, architectural changes, third-party procurement, and decommissioning.
 
-Một vòng đời tham khảo gồm:
+A reference lifecycle includes:
 
-1. **Đăng ký:** khi đề xuất dịch vụ mới, cấp Service ID, xác định owner, mục đích, môi trường và mức độ quan trọng.
-2. **Thiết kế:** khai báo giao diện, dữ liệu, danh tính, phụ thuộc và ranh giới tin cậy.
-3. **Triển khai:** liên kết repository, pipeline, tài nguyên runtime, endpoint và cấu hình thực tế.
-4. **Vận hành:** cập nhật thay đổi, theo dõi phơi lộ, quyền, dependency và cảnh báo.
-5. **Rà soát:** owner xác nhận định kỳ rằng dịch vụ, endpoint và tích hợp còn cần thiết.
-6. **Ngừng sử dụng:** thu hồi DNS, chứng thư, token, quyền, endpoint, secret và dữ liệu theo chính sách; cập nhật các dịch vụ phụ thuộc.
+1. **Registration:** when proposing a new service, issue a Service ID and define the owner, purpose, environment, and criticality.
+2. **Design:** declare interfaces, data, identities, dependencies, and trust boundaries.
+3. **Deployment:** link repositories, pipelines, runtime resources, endpoints, and actual configurations.
+4. **Operations:** update changes and monitor exposure, permissions, dependencies, and alerts.
+5. **Review:** owners periodically confirm that the service, endpoints, and integrations are still needed.
+6. **Decommissioning:** revoke DNS, certificates, tokens, permissions, endpoints, secrets, and data per policy; update dependent services.
 
-### 6.1. Xử lý endpoint và dịch vụ mồ côi
+### 6.1. Handling Orphaned Endpoints and Services
 
-Endpoint mồ côi có thể xuất hiện khi dịch vụ đã chuyển phiên bản, đổi nhà cung cấp hoặc ngừng hoạt động nhưng DNS, certificate, API gateway route hay firewall rule vẫn còn. Những điểm này có thể tạo rủi ro chiếm quyền tên miền, truy cập nhầm backend hoặc để lộ giao diện cũ.
+Orphaned endpoints can appear when a service changes versions, switches vendors, or shuts down while DNS, certificates, API gateway routes, or firewall rules remain. These points can create domain takeover risks, misrouted backend access, or exposed legacy interfaces.
 
-Trước khi xóa endpoint, xác minh traffic, owner, phụ thuộc và thời gian lưu giữ. Nếu endpoint không còn cần thiết, thu hồi route, DNS, certificate, token và rule liên quan theo quy trình thay đổi. Ghi nhận bằng chứng đã ngừng hoạt động để tránh endpoint được tái tạo ngoài ý muốn.
+Before deleting an endpoint, verify traffic, owner, dependencies, and retention requirements. If an endpoint is no longer needed, revoke associated routes, DNS, certificates, tokens, and rules through change management. Record decommissioning evidence so the endpoint is not recreated unintentionally.
 
-### 6.2. Phát hiện thay đổi dịch vụ
+### 6.2. Detecting Service Changes
 
-Các thay đổi cần được phản ánh vào danh mục gồm:
+Changes that must be reflected in the catalog include:
 
-- Thêm hoặc xóa hostname, endpoint, route hoặc phiên bản API.
-- Thay đổi phạm vi công khai, ingress, egress hoặc cơ chế định tuyến.
-- Thay đổi xác thực, quyền, OAuth application hoặc danh tính workload.
-- Thêm dữ liệu, database, queue hoặc nhà cung cấp mới.
-- Thay đổi owner, repository, pipeline hoặc nền tảng triển khai.
-- Thay đổi mức độ quan trọng hoặc trạng thái vòng đời.
+- Adding or removing hostnames, endpoints, routes, or API versions.
+- Changing public exposure scope, ingress, egress, or routing mechanisms.
+- Changing authentication, permissions, OAuth applications, or workload identities.
+- Adding new data, databases, queues, or vendors.
+- Changing owner, repository, pipeline, or deployment platform.
+- Changing criticality or lifecycle status.
 
-Có thể dùng sự kiện từ API gateway, DNS, cloud audit, service mesh, CI/CD và hệ thống IAM để phát hiện thay đổi. Khi một thay đổi không khớp với hồ sơ được phê duyệt, cần xác định người thực hiện, mục đích và tác động trước khi cập nhật trạng thái chính thức.
+Events from API gateways, DNS, cloud audit logs, service meshes, CI/CD, and IAM systems can detect changes. When a change does not match approved records, determine who executed it, its purpose, and its impact before updating the official status.
 
-## 7. Ví dụ bản ghi service inventory
+## 7. Example Service Inventory Record
 
-Ví dụ dưới đây mô tả dịch vụ xử lý đơn hàng. Các giá trị chỉ nhằm minh họa cấu trúc bản ghi.
+The example below describes an order-processing service. Values are solely for illustrating record structure.
 
 ```yaml
 service:
@@ -251,53 +251,53 @@ inventory:
   validation_status: confirmed
 ```
 
-Từ bản ghi, người đánh giá có thể nhận ra dịch vụ có hai giao diện với phạm vi truy cập khác nhau. API công khai dùng token người dùng và cần kiểm tra quyền theo khách hàng cùng đơn hàng; Admin API dùng danh tính nhân viên và vai trò đặc quyền. Các phụ thuộc cho biết cần xem xét identity provider, pricing service, database, queue và payment provider khi phân tích đường tấn công.
+From the record, evaluators can see the service has two interfaces with different access scopes. The public API uses user tokens and requires customer- and order-level authorization checks; the Admin API uses workforce identity and a privileged role. Dependencies indicate that the identity provider, pricing service, database, queue, and payment provider must be considered when analyzing attack paths.
 
-Thông tin trong catalog cần được xác minh với cấu hình đang chạy. Nếu `exposure: restricted` nhưng route thực tế có thể truy cập từ Internet, cần ghi nhận sai lệch và xử lý. Không coi bản ghi do nhóm phát triển tự khai báo là bằng chứng duy nhất cho trạng thái runtime.
+Catalog information must be verified against running configurations. If `exposure: restricted` is declared while the actual route is reachable from the Internet, record the discrepancy and remediate it. Do not treat self-declared records from development teams as the sole proof of runtime state.
 
-## 8. Tự động hóa và đo lường chất lượng inventory
+## 8. Automating and Measuring Inventory Quality
 
-Ở quy mô lớn, có thể tự động hóa việc phát hiện endpoint, workload và quan hệ triển khai, sau đó hợp nhất vào service catalog. Tự động hóa nên giảm thời gian phát hiện và giúp so sánh thay đổi, trong khi owner vẫn xác nhận mục đích nghiệp vụ, mức độ quan trọng và trách nhiệm.
+At scale, discovering endpoints, workloads, and deployment relationships can be automated and then merged into the service catalog. Automation should reduce discovery time and assist change comparison, while owners still confirm business purpose, criticality, and accountability.
 
-Một quy trình tự động hóa có thể thực hiện như sau:
+An automation workflow can proceed as follows:
 
-1. Thu thập dịch vụ từ catalog, repository, IaC, pipeline, API gateway, DNS, certificate và runtime discovery.
-2. Chuẩn hóa định danh, tên, environment, owner, endpoint và loại giao diện.
-3. Ghép dịch vụ với tài nguyên triển khai và các dịch vụ phụ thuộc.
-4. Phát hiện bản ghi trùng, endpoint không có owner và dịch vụ runtime chưa được đăng ký.
-5. So sánh thay đổi với trạng thái đã xác nhận hoặc quy trình change management.
-6. Gửi yêu cầu xác minh cho owner và theo dõi thời hạn.
-7. Đưa điểm phơi lộ hoặc quyền bất thường vào quy trình quản lý rủi ro.
+1. Collect services from catalogs, repositories, IaC, pipelines, API gateways, DNS, certificates, and runtime discovery.
+2. Normalize identifiers, names, environments, owners, endpoints, and interface types.
+3. Map services to deployment resources and dependent services.
+4. Detect duplicate records, unowned endpoints, and unregistered runtime services.
+5. Compare changes against confirmed states or change management records.
+6. Send verification requests to owners and track deadlines.
+7. Feed abnormal exposures or permissions into the risk management process.
 
-Chất lượng danh mục có thể được theo dõi bằng:
+Catalog quality can be tracked with:
 
-- Tỷ lệ dịch vụ quan trọng có owner được xác nhận.
-- Tỷ lệ endpoint quan trọng có giao thức, exposure, cơ chế xác thực và owner.
-- Tỷ lệ dịch vụ có dependency và luồng dữ liệu được ghi nhận.
-- Số dịch vụ runtime chưa có trong catalog.
-- Số endpoint không còn owner hoặc không có traffic nhưng chưa được xác minh.
-- Thời gian từ khi endpoint mới xuất hiện đến khi được ghi nhận.
-- Tỷ lệ dịch vụ được owner rà soát đúng chu kỳ.
-- Thời gian xử lý thay đổi ngoài quy trình hoặc phát hiện rủi ro cao.
+- Percentage of critical services with confirmed owners.
+- Percentage of critical endpoints with protocol, exposure, authentication mechanism, and owner.
+- Percentage of services with documented dependencies and data flows.
+- Count of runtime services missing from the catalog.
+- Count of unowned endpoints or endpoints with zero traffic pending verification.
+- Time from when a new endpoint appears to when it is recorded.
+- Percentage of services reviewed by owners on schedule.
+- Time to remediate out-of-process changes or high-risk findings.
 
-Chỉ số cần có phạm vi đo và mẫu số rõ ràng. Ví dụ, tỷ lệ endpoint có owner chỉ đáng tin khi nguồn phát hiện endpoint đủ bao phủ các vùng mạng, tài khoản và gateway trong phạm vi tổ chức.
+Metrics require clear measurement scope and denominators. For example, the percentage of endpoints with owners is trustworthy only when endpoint discovery sources adequately cover the organization's networks, accounts, and gateways.
 
-## 9. Checklist kiểm kê dịch vụ
+## 9. Service Inventory Checklist
 
-- [ ] Dịch vụ hướng người dùng, API, backend, nền tảng dùng chung và dịch vụ bên thứ ba đã được nhận diện.
-- [ ] Mỗi dịch vụ có Service ID ổn định, mô tả, environment và trạng thái vòng đời.
-- [ ] Owner team, technical contact và đơn vị nghiệp vụ được ghi nhận.
-- [ ] Các giao diện công khai, nội bộ, quản trị và đối tác được liệt kê riêng.
-- [ ] Endpoint có giao thức, phạm vi tiếp cận, cơ chế xác thực và kiểm tra quyền.
-- [ ] Dữ liệu xử lý, nguồn, đích và ranh giới tin cậy được mô tả.
-- [ ] Quan hệ giữa dịch vụ và tài nguyên triển khai được liên kết.
-- [ ] Dịch vụ phụ thuộc, tích hợp và danh tính workload được ghi nhận.
-- [ ] Repository, pipeline, nguồn artifact và hệ thống giám sát có thể truy vết.
-- [ ] Dữ liệu từ catalog được đối chiếu với runtime, DNS, API gateway và IAM.
-- [ ] Dịch vụ hoặc endpoint mồ côi có owner xác minh và kế hoạch xử lý.
-- [ ] Thay đổi endpoint, quyền, tích hợp và owner được cập nhật theo vòng đời.
-- [ ] Dịch vụ quan trọng được rà soát định kỳ và có bằng chứng xác nhận.
+- [ ] User-facing, API, backend, shared platform, and third-party services have been identified.
+- [ ] Each service has a stable Service ID, description, environment, and lifecycle status.
+- [ ] Owner team, technical contact, and business unit are recorded.
+- [ ] Public, internal, administrative, and partner interfaces are listed separately.
+- [ ] Endpoints specify protocol, reachability scope, authentication mechanism, and authorization checks.
+- [ ] Data processed, sources, destinations, and trust boundaries are described.
+- [ ] Relationships between services and deployment resources are linked.
+- [ ] Dependent services, integrations, and workload identities are recorded.
+- [ ] Repositories, pipelines, artifact sources, and monitoring systems are traceable.
+- [ ] Catalog data is reconciled with runtime, DNS, API gateways, and IAM.
+- [ ] Orphaned services or endpoints have a verifying owner and remediation plan.
+- [ ] Changes to endpoints, permissions, integrations, and owners are updated across the lifecycle.
+- [ ] Critical services are reviewed periodically with confirmation evidence.
 
-## Kết luận
+## Conclusion
 
-Service inventory mô tả các dịch vụ logic mà tổ chức cung cấp hoặc phụ thuộc, cùng giao diện, endpoint, danh tính, dữ liệu, owner và quan hệ giữa chúng. Kết hợp nguồn catalog, phát triển, triển khai, mạng, runtime và IAM giúp phát hiện cả dịch vụ đã biết lẫn điểm tương tác phát sinh ngoài dự kiến. Khi danh mục được xác minh và duy trì theo vòng đời, đội ngũ có thể nhìn thấy đường đi của dữ liệu và quyền, xác định dịch vụ cần ưu tiên gia cố, đồng thời giao việc xử lý thay đổi và phát hiện cho đúng chủ sở hữu.
+A service inventory describes the logical services an organization provides or depends on, along with their interfaces, endpoints, identities, data, owners, and relationships. Combining catalog, development, deployment, network, runtime, and IAM sources uncovers both known services and unexpected interaction points. When the catalog is verified and maintained across the lifecycle, teams can see data and permission paths, identify services needing prioritized hardening, and assign changes and findings to the right owners.

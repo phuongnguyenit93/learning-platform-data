@@ -1,49 +1,49 @@
-# Rollback algorithm trong HMAC Request Authentication
+# Rollback algorithm in HMAC Request Authentication
 
-## 1. Vì sao thuật toán xác thực cần một phương án rollback?
+## 1. Why does an authentication algorithm need a rollback plan?
 
-Trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, client dùng một **shared secret** để ký các byte của HTTP request đã được canonicalize; server tính lại HMAC để xác minh bên gửi và tính toàn vẹn của những trường được ký. Contract có thể bao gồm HTTP method, URI/query, header, body digest, timestamp và nonce. Sau xác thực, server mới quyết định principal đó có quyền truy cập tài nguyên hay không.
+In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module, clients use a **shared secret** to sign canonicalized HTTP request bytes; the server recomputes the HMAC to verify the sender and the integrity of signed fields. The contract can include HTTP method, URI/query, headers, body digest, timestamp, and nonce. Only after authentication does the server decide whether the principal is authorized to access the resource.
 
-Giả sử một API đang dùng HMAC-SHA-256 và triển khai profile mới sử dụng HMAC-SHA-512. Khi chạy canary, một số client báo lỗi xác thực do SDK tạo sai canonical path sau khi qua reverse proxy. Nếu rollback thiếu kiểm soát, server có thể tự thử thuật toán cũ mỗi khi chữ ký mới thất bại; một tác nhân có khả năng gửi request tùy ý sẽ lợi dụng nhánh này để ép hệ thống chấp nhận cơ chế yếu hoặc hợp đồng ký không còn bảo vệ đầy đủ header quan trọng.
+Suppose an API currently uses HMAC-SHA-256 and deploys a new profile using HMAC-SHA-512. During canary rollout, some clients report authentication errors because their SDK produces a mismatched canonical path behind a reverse proxy. Without controlled rollback, the server might silently try the old algorithm whenever the new signature fails; an attacker able to send arbitrary requests could exploit that branch to force acceptance of a weaker mechanism or a signing contract missing critical headers.
 
-**Rollback algorithm** là hành động vận hành có chủ đích đưa một nhóm client hoặc dịch vụ từ profile ký/xác minh mới về **một profile cũ đã được xét duyệt và vẫn đủ an toàn**, trong phạm vi, thời hạn và chính sách được kiểm soát. Mục tiêu là khôi phục khả năng tương tác khi triển khai lỗi mà không làm mất các ràng buộc mật mã, chống replay, nhận dạng key và phân quyền.
+**Rollback algorithm** is an intentional operational action reverting a cohort of clients or a service from a new signing/verification profile back to a **previously approved, still sufficiently secure legacy profile**, within controlled scope, time bounds, and policy. The goal is restoring interoperability when a rollout fails without sacrificing cryptographic bindings, anti-replay, key identification, or authorization.
 
-Rollback là một thao tác **điều khiển từ cấu hình/chính sách đáng tin**; nó không phải quyền để request chưa xác thực tự chọn một thuật toán bất kỳ.
+Rollback is an action **controlled by trusted configuration/policy**; it is never a right for unauthenticated requests to pick an arbitrary algorithm.
 
-## 2. Phân biệt rollback với fallback, downgrade và key rotation
+## 2. Distinguishing rollback from fallback, downgrade, and key rotation
 
-| Thuật ngữ | Diễn giải | Tình huống HMAC |
+| Term | Meaning | HMAC scenario |
 | --- | --- | --- |
-| **Algorithm rollback** | Chủ hệ thống chủ động cho một principal quay về profile cũ còn được phép dùng. | Tạm chấp nhận profile `hmac-v1` cho partner A sau lỗi rollout `hmac-v2`. |
-| **Automatic fallback** | Verifier âm thầm thử thuật toán/profile khác khi kiểm tra ban đầu thất bại. | Nhận `hmac-v2`, kiểm tra HMAC-SHA-512 sai rồi tự thử HMAC-SHA-256. **Không được làm**. |
-| **Downgrade attack** | Kẻ tấn công khiến hai phía chấp nhận cơ chế yếu hơn mức chính sách quy định. | Client chỉ được dùng v2 nhưng request bị sửa version để server nhận theo v1. |
-| **Key rotation** | Thay key ID/shared secret nhưng có thể giữ nguyên thuật toán và canonical contract. | Chuyển từ `key-2026-a` sang `key-2026-b` cùng `HmacSHA256`. |
-| **Application rollback** | Quay về phiên bản phần mềm cũ; có thể hoặc không thay đổi signature profile được phép. | Triển khai lại server build trước nhưng phải giữ policy chống downgrade. |
-| **Protocol/contract rollback** | Quay về cách canonicalize hoặc tập trường được ký của version cũ. | Profile cũ chưa ký `X-Tenant-Id`, nên rủi ro khác với chỉ đổi HmacSHA512 thành HmacSHA256. |
+| **Algorithm rollback** | System operators proactively let a principal return to a still-permitted legacy profile. | Temporarily accepting `hmac-v1` for Partner A after a broken `hmac-v2` rollout. |
+| **Automatic fallback** | Verifier silently tries another algorithm/profile when the initial check fails. | Receiving `hmac-v2`, failing HMAC-SHA-512, then automatically trying HMAC-SHA-256. **Forbidden**. |
+| **Downgrade attack** | Attacker forces both sides to accept a weaker mechanism than policy requires. | Client is pinned to v2, yet request version is mutated so the server verifies as v1. |
+| **Key rotation** | Replacing key ID/shared secret while potentially keeping algorithm and canonical contract unchanged. | Moving from `key-2026-a` to `key-2026-b` under the same `HmacSHA256`. |
+| **Application rollback** | Reverting to a prior software build; may or may not change permitted signature profiles. | Redeploying the previous server build while keeping anti-downgrade policy intact. |
+| **Protocol/contract rollback** | Reverting to the older version's canonicalization or signed field set. | Old profile omitted `X-Tenant-Id`, carrying different risk from merely swapping HmacSHA512 to HmacSHA256. |
 
-Một hệ thống có thể gặp lỗi ở SDK, cấu hình proxy, thứ tự canonicalization, service tra cứu key hoặc rollout phần mềm, dù thuật toán HMAC không hỏng. Vì vậy phải xác định **lớp gây lỗi** trước khi lựa chọn rollback: quay lại code, cấu hình gateway, profile ký hay key có tác động an toàn khác nhau.
+Failures can happen in SDKs, proxy configs, canonicalization ordering, key lookup services, or software deployments even when the HMAC algorithm itself is fine. Always identify the **failing layer** before picking rollback: reverting code, gateway config, signing profile, or keys has different security consequences.
 
-> Nguyên tắc không thỏa hiệp: **không rollback về thuật toán/profile đã bị đánh dấu không an toàn hoặc không còn đáp ứng chính sách bảo mật, pháp lý của hệ thống**. Nếu profile cũ đã bị vô hiệu hóa do lộ key, thiếu ràng buộc trường phân quyền hoặc có lỗ hổng canonicalization, cần sửa tiếp trên profile mới (*fix-forward*), thay key hoặc tạm từ chối request; không mở lại profile cũ để giảm lỗi 401.
+> Non-negotiable principle: **never roll back to an algorithm/profile marked insecure or non-compliant with system security/regulatory policy**. If the old profile was disabled due to key compromise, missing authorization-field bindings, or canonicalization flaws, fix forward on the new profile (*fix-forward*), rotate keys, or temporarily reject requests; never reopen the broken old profile just to reduce 401s.
 
-## 3. Định nghĩa profile để rollback không phụ thuộc vào suy đoán
+## 3. Defining profiles so rollback never relies on guesswork
 
-Một **profile** phải cố định không chỉ tên thuật toán HMAC mà còn toàn bộ cách ký. Ví dụ minh họa trong bài, không phải một chuẩn giao thức HMAC mặc định:
+A **profile** must lock down not only the HMAC algorithm name, but the entire signing ruleset. Illustrative example for this lesson, not a default standard HMAC protocol:
 
-| Thuộc tính | `hmac-v1` | `hmac-v2` |
+| Attribute | `hmac-v1` | `hmac-v2` |
 | --- | --- | --- |
-| MAC primitive | `HmacSHA256` (32 byte) | `HmacSHA512` (64 byte) |
-| Wire signature | Base64url không padding của MAC | Base64url không padding của MAC |
-| Body digest | SHA-256 trên byte body gốc theo hợp đồng | SHA-256 trên byte body gốc theo hợp đồng |
-| Dữ liệu canonical | Profile ID, algorithm ID, method, path, query, signed headers, body digest, key ID, timestamp, nonce | Cùng nhóm trường, nhưng version và algorithm ID khác |
-| Encoding | UTF-8; LF giữa các dòng; path/query normalization theo hợp đồng version | Cố định theo specification v2 đã phát hành |
-| Key scope | Key ID liên kết với một principal, secret/version đã cấp phép | Key ID/principal và secret/version đã cấp phép riêng |
-| Policy | Chỉ principal được phép v1 mới được xác minh | Chỉ principal được phép v2 mới được xác minh |
+| MAC primitive | `HmacSHA256` (32 bytes) | `HmacSHA512` (64 bytes) |
+| Wire signature | Unpadded Base64url of MAC | Unpadded Base64url of MAC |
+| Body digest | SHA-256 over raw body bytes per contract | SHA-256 over raw body bytes per contract |
+| Canonical data | Profile ID, algorithm ID, method, path, query, signed headers, body digest, key ID, timestamp, nonce | Same field group, with distinct version and algorithm IDs |
+| Encoding | UTF-8; LF between lines; path/query normalization per version contract | Fixed per published v2 specification |
+| Key scope | Key ID bound to one principal, provisioned secret/version | Separate provisioned key ID/principal and secret/version |
+| Policy | Verified only for principals permitted v1 | Verified only for principals permitted v2 |
 
-**Quan trọng:** ví dụ trên chỉ thể hiện cấu trúc cần mô tả. Một profile triển khai thực phải công bố đầy đủ thứ tự dòng canonical, cách mã hóa query (kể cả duplicate và `%2F`), quy tắc header trùng, cách xử lý body qua gateway và **golden vector** chứa canonical bytes/MAC đúng cho từng version. Không thể triển khai chỉ từ bảng tóm tắt.
+**Important:** the table above illustrates only the structure to specify. A production profile must publish full canonical line ordering, query encoding (including duplicates and `%2F`), duplicate header rules, gateway body handling, and **golden vectors** with exact canonical bytes/MACs per version. You cannot implement from a summary table alone.
 
-### 3.1. Ràng buộc version và algorithm vào dữ liệu được ký
+### 3.1. Binding version and algorithm into signed data
 
-Với profile minh họa, client gửi:
+Under the illustrative profile, the client sends:
 
 ```http
 POST /v1/orders?tenant=alpha HTTP/1.1
@@ -56,69 +56,69 @@ X-Content-SHA256: <64-char-lowercase-hex-body-digest>
 X-HMAC-Signature: <base64url-of-64-byte-mac>
 ```
 
-Các trường **version, algorithm ID, key ID, timestamp, nonce, HTTP method, canonical URI, các header ràng buộc ngữ nghĩa và body digest** đều phải được đưa vào canonical bytes theo đúng profile. Giá trị `<...>` là placeholder giải thích định dạng, không phải một request ký hợp lệ để gửi đi. Header chữ ký tự nó không nằm trong dữ liệu cần ký. Nếu signature format dùng một scheme duy nhất để định danh profile và thuật toán, có thể không cần header thuật toán riêng, miễn là mọi lựa chọn đều được quy định và được MAC ràng buộc.
+**Version, algorithm ID, key ID, timestamp, nonce, HTTP method, canonical URI, semantically binding headers, and body digest** must all be included in canonical bytes per the profile. `<...>` values are format placeholders, not a sendable signed request. The signature header itself is excluded from the signed data. If a signature format uses a single scheme identifier for both profile and algorithm, a separate algorithm header may be omitted as long as every choice is fixed and bound by the MAC.
 
-Profile ID phải ánh xạ **một-một** tới một đặc tả bất biến và thuật toán đã kiểm thử. Chẳng hạn, `hmac-v2` luôn ánh xạ tới `HmacSHA512`; không để request yêu cầu `hmac-v2` nhưng lại nêu `hmac-sha-256`. Giá trị thuật toán được đưa vào header **không được** truyền trực tiếp cho `Mac.getInstance()` nếu chưa qua allowlist và kiểm tra policy. Từ chối header trùng, thiếu hoặc có encoding mơ hồ trước khi chọn profile.
+Profile IDs must map **one-to-one** to an immutable spec and tested algorithm. For example, `hmac-v2` always maps to `HmacSHA512`; reject requests claiming `hmac-v2` alongside `hmac-sha-256`. Header algorithm values must **never** go directly to `Mac.getInstance()` without passing an allowlist and policy check. Reject duplicate, missing, or ambiguously encoded headers before selecting a profile.
 
-### 3.2. Những invariant phải giữ qua mọi lần rollback
+### 3.2. Invariants preserved across every rollback
 
-1. **Một request chỉ được xác minh theo một profile đã khai báo và được chính sách cho phép**; MAC sai thì từ chối, không thử profile khác.
-2. **Profile và thuật toán được bảo vệ bởi chính MAC đó**, nên sửa version/algorithm mà giữ chữ ký cũ phải khiến xác minh thất bại.
-3. **Version policy gắn với principal/key thực**, không dựa hoàn toàn vào một client ID chưa xác thực do request tự nhập.
-4. **Shared secret không bị suy ra từ request**. Nếu duy trì cả hai profile, ưu tiên key khác nhau cho từng profile hoặc tạo key có tách biệt ngữ cảnh được thiết kế và phê duyệt; lưu secret trong key store, không log secret.
-5. **Timestamp và nonce vẫn bắt buộc**, kể cả trong thời gian rollback. Replay state cần ngăn cùng nonce được dùng lại trong phạm vi principal đã định ngay cả khi request được ký ở profile khác.
-6. **Phân quyền không thay đổi:** HMAC đúng chỉ chứng minh nguồn sở hữu secret và tính toàn vẹn của trường đã ký; không tự cấp quyền tenant/resource.
-7. **Canonicalization không được “nới lỏng” cho hợp với cả hai profile**. URI, query, header và body chỉ được xử lý theo profile đã cố định.
+1. **Each request verifies under only one declared, policy-permitted profile**; on MAC failure, reject without trying another profile.
+2. **Profile and algorithm are protected by that very MAC**, so changing version/algorithm while keeping an old signature must fail verification.
+3. **Version policy binds to the real principal/key**, never solely to an unverified client ID supplied in the request.
+4. **Shared secrets are never inferred from requests**. When maintaining both profiles, prefer distinct keys per profile or deliberately designed, approved context-separated key derivation; store secrets in a key store and never log them.
+5. **Timestamps and nonces remain mandatory**, even during rollback. Replay state must stop the same nonce from being reused within the defined principal scope even when signed under a different profile.
+6. **Authorization does not change:** a valid HMAC proves only secret possession and signed-field integrity; it never grants tenant/resource access.
+7. **Canonicalization is never "loosened" to fit both profiles**. URI, query, headers, and body are processed strictly per the pinned profile.
 
-## 4. Khi nào được rollback, khi nào phải fix-forward?
+## 4. When may you roll back, and when must you fix-forward?
 
-### Bảng quyết định
+### Decision table
 
-| Tình huống phát hiện | Có thể rollback algorithm? | Cách xử lý ưu tiên |
+| Observed issue | Algorithm rollback allowed? | Preferred action |
 | --- | --- | --- |
-| SDK v2 ký sai thứ tự query, v1 vẫn bảo vệ đủ trường và còn được phê duyệt | **Có điều kiện** | Tạm cho nhóm client bị ảnh hưởng dùng v1; phát hành SDK v2 đã sửa. |
-| Proxy mới rewrite path khiến v2 canonical request lệch | **Có điều kiện** | Xem xét rollback cấu hình gateway trước; chỉ mở v1 nếu v1 không chứa chính lỗi tương tự. |
-| Lỗi cấu hình thuật toán trên một replica, v1 còn an toàn | **Có điều kiện** | Sửa triển khai/roll back deployment; giới hạn policy v1 theo client nếu thật sự cần. |
-| Client không có key v2 do provisioning chưa xong | **Có điều kiện** | Hoàn tất cấp key hoặc tạm giữ v1 cho client đó; không dùng key lạ/bỏ qua MAC. |
-| Secret của profile v1 bị lộ hoặc bị revoke | **Không** | Giữ v1 bị chặn, rotate/revoke key, phục hồi bằng profile/key an toàn. |
-| v1 không ký `X-Tenant-Id` nhưng routing/authorization tin vào header này | **Không**, nếu có thể gây thay đổi quyền/tenant | Sửa hợp đồng ký, ràng buộc tenant; không mở lại đường bỏ qua kiểm tra tính toàn vẹn. |
-| Thuật toán cũ bị policy cấm, thiếu yêu cầu tuân thủ hoặc có kết luận mật mã không đủ an toàn | **Không** | Fix-forward hoặc tạm chặn; đánh giá rủi ro chính thức trước khi thiết kế một phương án khác. |
-| Nonce store/Redis không khả dụng | **Không phải lỗi thuật toán** | Fail-closed cho request cần replay protection; phục hồi dependency. |
-| Verifier từ chối sai do timestamp drift | Thường **không cần** | Đồng bộ clock và kiểm thử biên cửa sổ thời gian; không tắt timestamp check. |
+| v2 SDK signs wrong query order; v1 still protects all required fields and remains approved | **Conditionally yes** | Temporarily allow v1 for affected client cohort; ship fixed v2 SDK. |
+| New proxy rewrites path breaking v2 canonical request | **Conditionally yes** | Consider rolling back gateway config first; open v1 only if v1 avoids that bug. |
+| Algorithm misconfiguration on one replica; v1 still safe | **Conditionally yes** | Fix deployment/roll back build; scope v1 policy per client if truly needed. |
+| Client lacks v2 key due to incomplete provisioning | **Conditionally yes** | Finish key provisioning or keep v1 briefly for that client; never use stray keys or skip MAC. |
+| v1 profile secret leaked or revoked | **No** | Keep v1 blocked, rotate/revoke keys, recover using a secure profile/key. |
+| v1 omits `X-Tenant-Id` while routing/authorization trusts that header | **No**, if tenant/permissions can be tampered | Fix signing contract, bind tenant; never reopen an integrity-bypassing path. |
+| Legacy algorithm banned by policy, fails compliance, or deemed cryptographically inadequate | **No** | Fix-forward or temporarily block; perform formal risk review before alternative designs. |
+| Nonce store/Redis unavailable | **Not an algorithm bug** | Fail-closed for replay-protected requests; restore dependency. |
+| Verifier rejects falsely due to timestamp drift | Usually **unnecessary** | Sync clocks and test window boundaries; never disable timestamp checks. |
 
-Điều kiện cốt lõi là **trạng thái bảo mật của profile cũ tại thời điểm rollback**, không phải việc nó “đã từng chạy tốt”. HMAC-SHA-256 và HMAC-SHA-512 đều là những primitive có thể được dùng an toàn khi thiết kế đúng; việc chọn một loại không tự chứng minh phiên bản còn lại yếu. Rủi ro thường nằm ở key strength, tập trường được ký, canonicalization, chính sách client và vận hành replay store. Không phân loại độ an toàn chỉ từ tên gọi “v1/v2”.
+The decisive factor is the **current security posture of the old profile at rollback time**, not that it "used to work fine". Both HMAC-SHA-256 and HMAC-SHA-512 are primitives usable safely when designed properly; picking one does not automatically prove the other weak. Real risks usually reside in key strength, signed field coverage, canonicalization, client policy, and replay store operations. Never judge security solely from `"v1"`/`"v2"` labels.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện lỗi sau khi triển khai HMAC profile mới] --> B{Nguyên nhân là profile ký/xác minh?}
-    B -- Không --> C[Sửa thành phần gây lỗi hoặc rollback deployment]
-    B -- Có --> D{Profile cũ còn an toàn và được chính sách cho phép?}
-    D -- Không --> E[Fix-forward, thay key hoặc từ chối an toàn]
-    D -- Có --> F{Có thể giới hạn theo principal, key và thời hạn?}
-    F -- Không --> E
-    F -- Có --> G[Áp rollback policy tường minh trong cửa sổ ngắn]
-    G --> H[Canary, contract/security test và theo dõi]
-    H --> I{SLO và security invariant đều đạt?}
-    I -- Không --> E
-    I -- Có --> J[Khôi phục dịch vụ và lên lịch ngừng v1]
+    A[Failure detected after deploying new HMAC profile] --> B{Root cause in signing/verifying profile?}
+    B -- No --> C[Fix faulty component or roll back deployment]
+    B -- Yes --> D{Is old profile still secure and policy-approved?}
+    D -- No --> E[Fix-forward, rotate keys, or fail closed safely]
+    D -- Yes --> F{Can it be scoped by principal, key, and deadline?}
+    F -- No --> E
+    F -- Yes --> G[Apply explicit rollback policy for a short window]
+    G --> H[Canary, contract/security tests, and monitoring]
+    H --> I{Do SLOs and security invariants pass?}
+    I -- No --> E
+    I -- Yes --> J[Restore service and schedule v1 retirement]
 ```
 
-## 5. Mô hình điều khiển rollback theo policy
+## 5. Policy-driven rollback control model
 
-### 5.1. Không đồng nghĩa dual support với downgrade tự do
+### 5.1. Dual support does not mean unrestricted downgrade
 
-Để chuyển version an toàn, server có thể hỗ trợ code xác minh cả hai profile trong một thời gian, nhưng policy phải phân biệt chính xác nhóm nào được phép sử dụng version nào:
+During safe transitions, the server can keep verification code for both profiles while policy strictly partitions which cohort may use which version:
 
-| Principal / key scope | Trước sự cố | Trong rollback có kiểm soát | Sau khắc phục |
+| Principal / key scope | Before incident | During controlled rollback | Post-remediation |
 | --- | --- | --- | --- |
-| Partner A, `key-a-v1` | Đang chuyển lên v2; v1 tạm còn được phép | Cho phép **v1 chỉ với key và principal A** đến mốc hết hạn | Chặn v1 sau khi A chuyển thành công. |
-| Partner A, `key-a-v2` | Chỉ v2 | Tiếp tục chấp nhận v2 nếu đã hoạt động đúng | Chỉ v2. |
-| Partner B, v2-only | Chỉ v2 | **Vẫn chỉ v2** | Chỉ v2. |
-| Client mới | Chỉ v2 | **Vẫn chỉ v2** | Chỉ v2. |
+| Partner A, `key-a-v1` | Migrating to v2; v1 temporarily allowed | Allow **v1 only for key and principal A** until expiration | Block v1 once A migrates cleanly. |
+| Partner A, `key-a-v2` | v2 only | Continue accepting v2 if working properly | v2 only. |
+| Partner B, v2-only | v2 only | **Still v2 only** | v2 only. |
+| New clients | v2 only | **Still v2 only** | v2 only. |
 
-Sự tồn tại của code `HmacSHA256` trong server không có nghĩa mọi caller được phép dùng nó. Một client bị cấu hình `v2-only` mà gửi **MAC v1 đúng** vẫn phải bị từ chối. Ngay cả trong rollback, việc tạo ra v1 signed request là lựa chọn từ **cấu hình signer được triển khai tin cậy** cho đối tác A, không phải phản ứng tự động khi nhận `401`.
+Having `HmacSHA256` code in the server never entitles arbitrary callers to use it. A `v2-only` client sending a **valid v1 MAC** must still be rejected. Even during rollback, generating v1 signed requests comes from **trusted deployed signer config** for Partner A, never an automatic reaction to `401`.
 
-### 5.2. Ví dụ cấu hình rollback (minh họa)
+### 5.2. Illustrative rollback configuration
 
 ```yaml
 hmac:
@@ -145,27 +145,27 @@ hmac:
     expiresAtUtc: "2027-01-15T12:00:00Z"
 ```
 
-Đây chỉ là **mô hình cấu hình**, không phải tên property Spring Security có sẵn. Một hệ thống thực cần xác định cách bind key ID với principal, quyền chỉnh chính sách, cấu hình được ký/kiểm toán, cách phân phối xuống các replica, hết hạn tự động và trạng thái khi cập nhật thất bại. `verify-only` nghĩa là server chấp nhận xác minh request v1 cho nhóm được phép; các client mới không được tự động phát hành v1. Mốc ngày ở trên chỉ để minh họa một trường cấu hình, không phải thời hạn khuyến nghị chung.
+This is purely a **configuration model**, not built-in Spring Security property names. A real system must define how key IDs bind to principals, who can edit policy, signed/audited configs, distribution to replicas, automatic expiration, and failure modes when updates fail. `verify-only` means the server verifies v1 requests for the allowed cohort; new clients must never automatically issue v1. The date above merely illustrates a timestamp field, not a general recommended window.
 
-Để tránh tình trạng một replica đã chặn v1 nhưng replica khác vẫn chấp nhận, policy nên có version nội bộ và cơ chế cập nhật nhất quán. Khi policy hết hạn, server phải từ chối profile cũ kể cả khi cấu hình cục bộ hoặc cache key chưa làm mới; nếu làm mới lỗi, chọn hành vi fail-closed theo thiết kế. Không để kill switch mở v1 toàn cục theo biến môi trường không được kiểm soát.
+To avoid split-brain where one replica blocks v1 while another accepts it, version policies and distribute updates consistently. Once policy expires, the server must reject the old profile even if local config or key caches haven't refreshed; if refreshing fails, fail closed per design. Never use an uncontrolled global environment variable kill switch to reopen v1 system-wide.
 
-### 5.3. Luồng xác minh theo đúng một thuật toán
+### 5.3. Single-algorithm verification flow
 
-Pseudocode minh họa **ràng buộc policy và chọn thuật toán** (các hàm như `canonicalize`, `checkTimestamp`, `verifyBodyDigest`, `recordNonceAtomically` phải được hiện thực và kiểm thử riêng):
+Pseudocode illustrating **policy binding and algorithm selection** (helpers such as `canonicalize`, `checkTimestamp`, `verifyBodyDigest`, and `recordNonceAtomically` must be implemented and tested separately):
 
 ```java
 VerificationResult verify(HttpRequest request) {
-    // Không chấp nhận header bắt buộc trùng, sai encoding, sai độ dài.
+    // Reject duplicate required headers, bad encoding, oversized lengths.
     SignatureEnvelope e = parseStrictly(request);
 
-    // Profile ID chỉ được dùng như selector ban đầu, chưa được tin cậy.
+    // Profile ID serves only as initial selector, untrusted so far.
     HmacProfile p = approvedProfiles.get(e.version());
     if (p == null || !p.algorithmId().equals(e.algorithmId())) {
         return reject("unsupported_profile");
     }
 
-    // Key ID trỏ tới record gắn với principal, trạng thái key và profile.
-    // Tra cứu phải có giới hạn độ dài input, timeout và quota phù hợp.
+    // Key ID points to record binding principal, key state, and profile.
+    // Lookup must enforce input length limits, timeouts, and quotas.
     KeyRecord key = keyStore.findBounded(e.keyId());
     if (key == null || !policy.allows(key.principal(), key.id(), p.id())) {
         return reject("profile_not_allowed");
@@ -175,8 +175,8 @@ VerificationResult verify(HttpRequest request) {
     }
 
     byte[] canonical = canonicalizeStrictly(request, p);
-    // Canonical bytes bao gồm version, algorithm ID, key ID, timestamp,
-    // nonce, method, URI, signed headers và body digest theo profile.
+    // Canonical bytes include version, algorithm ID, key ID, timestamp,
+    // nonce, method, URI, signed headers, and body digest per profile.
     if (!verifyBodyDigest(request, e.digest())) {
         return reject("body_digest_mismatch");
     }
@@ -187,101 +187,101 @@ VerificationResult verify(HttpRequest request) {
     }
     byte[] expected = macWithFixedAlgorithm(p.jcaMacName(), key.secret(), canonical);
     if (!java.security.MessageDigest.isEqual(expected, supplied)) {
-        return reject("bad_mac"); // Tuyệt đối không thử profile khác.
+        return reject("bad_mac"); // Never try another profile.
     }
 
-    // Dùng namespace replay đủ bao trùm các version theo policy;
-    // ghi nonce nguyên tử với TTL phủ toàn bộ cửa sổ chấp nhận timestamp.
+    // Use a replay namespace spanning versions per policy;
+    // claim nonce atomically with TTL covering the full timestamp acceptance window.
     if (!replayStore.recordNonceAtomically(key.principal(), e.nonce(), e.timestamp())) {
         return reject("replay_or_replay_store_unavailable");
     }
-    return authenticated(key.principal()); // Sau đó kiểm tra authorization.
+    return authenticated(key.principal()); // Check authorization next.
 }
 ```
 
-Mã trên thể hiện **flow**, chưa phải implementation copy/paste an toàn: phải chốt cách lấy raw body từ Servlet/WebFlux, size limit, kiểm tra key đã revoke, xử lý lỗi store fail-closed, format canonical chính xác, đối chiếu tag có độ dài cố định và giới hạn logging. Quan trọng nhất là **không có nhánh `if HMAC v2 fails, try v1`**. Profile được chọn trước từ định danh công khai, nhưng chỉ trở thành đáng tin sau khi chữ ký đúng và policy key/principal đã được xác minh.
+The code illustrates **flow**, not a copy-paste-safe implementation: you must handle Servlet/WebFlux raw body extraction, size limits, revoked key checks, fail-closed store errors, exact canonical formatting, fixed-length tag validation, and bounded logging. Most importantly, **there is no `if HMAC v2 fails, try v1` branch**. The profile is picked early from public identifiers, yet becomes trusted only after the signature matches and key/principal policies pass.
 
-## 6. Runbook triển khai rollback có kiểm soát
+## 6. Runbook for executing a controlled rollback
 
-### Giai đoạn A — Đánh giá sự cố và khóa phạm vi
+### Phase A — Assess the incident and contain blast radius
 
-1. **Xác định triệu chứng:** tăng `401`, MAC mismatch, latency key provider, lỗi timestamp hay replay; tách nhóm theo principal, signature version, key state và đường qua proxy. Không log shared secret, raw body nhạy cảm hoặc chữ ký của khách hàng.
-2. **Phân loại nguyên nhân:** so sánh canonical bytes trên fixture đã được làm sạch, body digest, method/path/query/header ở điểm ký và điểm verify. Nếu lỗi do gateway rewrite, có thể cần rollback gateway thay vì algorithm.
-3. **Kiểm tra profile cũ có còn được phép không:** xem key compromise, tập trường đã ký, chính sách tuân thủ và mốc vô hiệu hóa trước đây. Nếu bị cấm, chuyển sang fix-forward.
-4. **Đóng băng mở rộng rollout mới:** dừng đưa thêm client vào profile lỗi; giữ client đã chạy v2 ổn định trên v2.
+1. **Identify symptoms:** spike in `401`s, MAC mismatches, key-provider latency, timestamp errors, or replays; group by principal, signature version, key state, and proxy route. Never log shared secrets, sensitive raw bodies, or customer signatures.
+2. **Isolate root cause:** compare canonical bytes on sanitized fixtures, body digests, and method/path/query/headers at signing vs. verification points. If a gateway rewrite caused it, consider rolling back the gateway rather than the algorithm.
+3. **Verify whether the old profile is still permitted:** review key compromise history, signed field coverage, compliance rules, and prior retirement dates. If forbidden, switch to fix-forward.
+4. **Freeze further new rollout:** pause onboarding additional clients onto the buggy profile; keep healthy v2 clients on v2.
 
-### Giai đoạn B — Áp policy và kiểm chứng
+### Phase B — Apply policy and verify
 
-5. **Chọn scope nhỏ nhất:** đúng principal + key ID + profile + region/endpoint nếu cần. Tạo incident ID, người chịu trách nhiệm, mốc hết hạn, điều kiện thu hồi và lịch kiểm tra lại; kích hoạt qua hệ thống cấu hình có phân quyền và audit log.
-6. **Triển khai ở server trước khi đổi client:** bảo đảm chỉ key/profile được whitelist mới được nhận, các replica đồng bộ policy và bộ kiểm tra replay dùng chung vẫn hoạt động. Khi cần rollback signer phía client, chọn profile bằng cấu hình phiên bản đáng tin, không tự thử lại với version cũ khi nhận lỗi.
-7. **Chạy canary có golden vectors:** gửi request ký hợp lệ theo profile cũ cho client trong scope; thử client v2-only với chữ ký cũ **đúng** để chứng minh bị từ chối; thử request sửa version/algorithm nhưng giữ MAC để chứng minh ràng buộc chữ ký.
-8. **Theo dõi tối thiểu:** tỷ lệ authentication theo version/principal, `401`/`429`/`5xx`, p95/p99, tỷ lệ replay reject, cache/key lookup, số request vượt policy và hiệu lực cấu hình giữa các replica.
+5. **Pick minimal scope:** exact principal + key ID + profile + region/endpoint if needed. Create an incident ID, owner, expiration time, revocation trigger, and review schedule; apply via authorized, audited configuration tooling.
+6. **Roll out on server before changing clients:** confirm only allowlisted keys/profiles are accepted, replicas sync policy, and the shared replay guard remains active. When reverting a client signer, select the profile via trusted versioned config, never by retrying an older version automatically on error.
+7. **Run canary with golden vectors:** send validly signed legacy-profile requests for scoped clients; send a **valid** legacy signature from a v2-only client to prove rejection; send requests altering version/algorithm while keeping the MAC to prove signature binding.
+8. **Monitor at minimum:** authentication rates by version/principal, `401`/`429`/`5xx`, p95/p99 latency, replay rejection rates, cache/key lookups, off-policy requests, and policy convergence across replicas.
 
-### Giai đoạn C — Khôi phục và đóng rollback
+### Phase C — Remediate and close the rollback
 
-9. **Sửa gốc lỗi và phát hành v2 đã khắc phục:** xác nhận canonical request, proxy rewrite, body handling và signed headers bằng contract test qua gateway thực.
-10. **Di chuyển client về version mục tiêu:** dùng canary và quota theo client; khi v2 ổn định, ngừng phát request v1. Không tái sử dụng nonce đã ký khi đổi profile.
-11. **Hết hạn policy rollback:** tự động chặn v1 theo mốc đã cấu hình; thử lại bằng **MAC v1 hợp lệ** để bảo đảm thực sự bị từ chối. Đánh giá revoke key cũ và gỡ profile code khi không còn khách hàng phụ thuộc.
-12. **Lưu dấu vết:** ghi nguyên nhân, phạm vi, thời gian, quyết định chấp nhận rủi ro, kết quả kiểm thử, metric trước/sau và người phê duyệt. Đưa case phát sinh thành contract/security regression test.
+9. **Fix the root cause and release repaired v2:** validate canonical requests, proxy rewrites, body handling, and signed headers using contract tests through the real gateway.
+10. **Migrate clients back to the target version:** use canaries and per-client quotas; once v2 stabilizes, stop issuing v1 requests. Never reuse signed nonces when switching profiles.
+11. **Expire the rollback policy:** automatically block v1 at the configured deadline; probe with a **valid v1 MAC** to confirm actual rejection. Evaluate revoking old keys and deleting legacy profile code once no clients depend on it.
+12. **Record the postmortem:** document root cause, scope, duration, risk-acceptance decisions, test results, before/after metrics, and approvers. Turn the incident case into contract/security regression tests.
 
-Phương án khôi phục cần được thử trước sự cố: nếu tool quản trị không cập nhật policy kịp hoặc cache không đồng nhất, ưu tiên giảm rollout, chuyển traffic về phiên bản server ổn định hoặc từ chối an toàn theo kế hoạch. Không “khôi phục dịch vụ” bằng cách bỏ qua MAC, tắt timestamp/nonce hoặc bỏ authorization.
+Recovery procedures must be rehearsed before an incident: if admin tooling fails to propagate policy promptly or caches diverge, prefer throttling rollout, reverting to a stable server build, or failing safely per plan. Never "restore service" by skipping MAC checks, turning off timestamps/nonces, or bypassing authorization.
 
-## 7. Giữ đúng replay protection, key rotation và phân quyền khi rollback
+## 7. Preserving replay protection, key rotation, and authorization during rollback
 
-### 7.1. Replay không được “reset” theo algorithm
+### 7.1. Replay state must not "reset" per algorithm
 
-Với HMAC request authentication, một request hợp lệ thường chứa `timestamp` và `nonce` được ký. Replay store có thể dùng khóa logic dựa trên **principal và nonce** trong phạm vi đã định, thay vì chỉ dựa trên `(profile, nonce)`; nếu tách cache theo profile mà không có cơ chế liên kết, cùng nonce có thể được nhận một lần ở v1 và một lần ở v2 khi caller ký lại cùng tác vụ.
+In HMAC request authentication, valid requests typically include signed `timestamp` and `nonce`. The replay store can key logically on **principal and nonce** within the defined scope, rather than solely `(profile, nonce)`; splitting caches by profile without linkage lets the same nonce pass once under v1 and once under v2 if the caller re-signs the same operation.
 
 ```text
-Ví dụ (cùng principal và cùng nonce N):
-  Request A: HMAC v2, nonce N -> ACCEPT, ghi (principal, N)
+Example (same principal and same nonce N):
+  Request A: HMAC v2, nonce N -> ACCEPT, record (principal, N)
   Request B: HMAC v1, nonce N -> REJECT replay
 
-Thiết kế thiếu liên kết:
+Unlinked design:
   Cache key (principal, hmac-v2, N) != (principal, hmac-v1, N)
-  -> Có nguy cơ cùng một nonce đi qua hai profile.
+  -> Risk of the same nonce passing through two profiles.
 ```
 
-Thiết kế chính xác phải cân nhắc namespace nonce, key rotation, principal scope và nghiệp vụ. TTL cần phủ **đến mốc timestamp hết hạn có thể được server chấp nhận**, kể cả khi đồng hồ lệch; `SET NX` với TTL (hoặc unique constraint tương đương) phải nguyên tử trên cụm node. Chỉ ghi nonce **sau khi xác minh MAC và body digest đúng**; MAC sai không được chiếm nonce của request hợp lệ. Nếu replay store cần thiết bị lỗi, fail-closed theo policy.
+Exact design must consider nonce namespace, key rotation, principal scope, and business logic. TTL must cover **up to the latest acceptable timestamp expiration**, accounting for clock skew; `SET NX` with TTL (or equivalent unique constraint) must be atomic across nodes. Record the nonce **only after MAC and body digest verify cleanly**; invalid MACs must never occupy nonces belonging to valid requests. If a required replay store fails, fail closed per policy.
 
-### 7.2. Key cũ và thuật toán cũ là hai quyết định riêng
+### 7.2. Old keys and old algorithms are two separate decisions
 
-- Nếu rollback phải dùng lại `key-a-v1`, kiểm tra trạng thái active, expiry, principal binding và lý do từng bị revoke. Key bị lộ hoặc đã revoke không thể được hồi sinh chỉ bằng cách mở lại thuật toán.
-- Nếu cả v1 và v2 cùng tồn tại, nên cấp secret riêng hoặc dùng KDF/tách ngữ cảnh có thiết kế rõ; việc dùng cùng byte secret cho hai profile cần đánh giá rủi ro và ràng buộc domain/version vào message được ký.
-- Trong thời gian key rotation, signer chọn một key ID/profile được cấp phép; verifier không thử một danh sách key cũ mới cho tới khi một MAC trùng. Key lookup nên theo key ID đã giới hạn và kiểm tra binding, có timeout/quota chống key ID churn.
-- Khi tắt rollback, revoke hoặc ngừng chấp nhận key chỉ dành cho v1 theo quy trình quản lý credential, thay vì xóa bừa key đang dùng ở profile khác.
+- If rollback requires using `key-a-v1`, check active status, expiry, principal binding, and why it was ever revoked. Compromised or revoked keys cannot be resurrected simply by reopening an algorithm.
+- When v1 and v2 coexist, prefer separate secrets or well-designed context-separated KDFs; sharing identical secret bytes across two profiles requires risk review and domain/version binding inside signed messages.
+- During key rotation, signers use one provisioned key ID/profile; verifiers never loop over old and new keys until a MAC matches. Look up strictly by bounded key ID and validate bindings, with timeouts/quotas against key-ID churn.
+- When ending rollback, revoke or disable only v1-dedicated keys per credential lifecycle rather than accidentally deleting keys serving other profiles.
 
-### 7.3. Authentication không phải authorization
+### 7.3. Authentication is not authorization
 
-Server có thể xác thực HMAC v1 thành công nhưng vẫn phải từ chối `403` nếu principal không được phép gọi API hoặc thao tác trên tenant/resource. Nếu profile v1 không ký một header ảnh hưởng đến quyết định phân quyền như `X-Tenant-Id` hoặc `Host`, việc mở lại v1 có thể là lỗi thiết kế nghiêm trọng ngay cả khi HMAC-SHA-256 còn an toàn về mặt mật mã. Trong trường hợp đó, phải sửa profile hoặc siết cách xác định tenant từ danh tính đã xác thực; không coi chữ ký đúng là bằng chứng rằng header chưa ký không bị sửa.
+A server can authenticate HMAC v1 cleanly and still return `403` if the principal lacks permission to invoke the API or access the tenant/resource. If profile v1 omitted an authorization-critical header like `X-Tenant-Id` or `Host`, reopening v1 can be a severe design flaw even if HMAC-SHA-256 remains cryptographically sound. In that case, fix the profile or derive the tenant strictly from authenticated identity; never treat a valid signature as proof that unsigned headers were untouched.
 
-## 8. Contract testing và security testing cho rollback
+## 8. Contract testing and security testing for rollback
 
-Mọi thay đổi algorithm agility phải có **golden vectors độc lập** cho từng profile, bao gồm byte canonical (có version/algorithm ID), body digest và MAC. Client SDK và server/gateway phải kiểm tra được cùng fixture nhưng không phụ thuộc vào một implementation canonicalization dùng chung có thể sai theo cùng một cách.
+Every algorithm agility change needs **independent golden vectors** per profile, covering canonical bytes (with version/algorithm ID), body digest, and MAC. Client SDKs and servers/gateways must test against the same fixtures without sharing a single canonicalization implementation that might fail identically on both sides.
 
-| Case | Input / điều kiện | Kỳ vọng |
+| Case | Input / condition | Expected |
 | --- | --- | --- |
-| R01 — v2 active | Key được phép v2, request ký đúng v2, timestamp/nonce hợp lệ | Authenticated; authorization xử lý độc lập. |
-| R02 — rollback v1 cho A | Principal A được whitelist tạm, key v1 active, MAC v1 hợp lệ | Authenticated trong cửa sổ rollback. |
-| R03 — v1 đúng nhưng ngoài scope | Principal B là v2-only; gửi MAC v1 **đúng** với key/test identity tương ứng | Từ chối vì profile không được phép. |
-| R04 — unknown profile | Header version/algorithm lạ, bị thiếu, lặp hoặc không khớp nhau | Từ chối; không gọi `Mac.getInstance()` theo chuỗi tùy ý. |
-| R05 — downgrade tampering | Đổi `hmac-v2` thành `hmac-v1` trong header nhưng giữ MAC v2 | Từ chối; không fallback. |
-| R06 — bad MAC | Key ID hợp lệ, profile cho phép nhưng sửa một byte body, URI/query/header đã ký hoặc MAC | Từ chối; không thử thuật toán thứ hai. |
-| R07 — rollback expiry | Clock test chuyển qua mốc `expiresAtUtc` | V1 bị từ chối ngay cả khi MAC v1 đúng. |
-| R08 — profile removed | Profile cũ bị policy cấm hoặc key revoke | Từ chối bất kể rollback flag còn bật. |
-| R09 — key binding | Dùng key ID của principal khác, hoặc key dùng không đúng profile | Từ chối, không ánh xạ sang principal do request tự khai. |
-| R10 — replay đa profile | Cùng principal + nonce ký hợp lệ lần lượt theo v2 rồi v1 | Lần sau bị chặn theo replay policy đã công bố. |
-| R11 — concurrent replay | Nhiều request hợp lệ cùng nonce đến các replica đồng thời | Tối đa một lần được authenticated/ghi nonce. |
-| R12 — timestamp skew | Timestamp cũ, tương lai và đúng hai biên cửa sổ | Xử lý đúng policy của profile; rollback không nới cửa sổ. |
-| R13 — dependency outage | Key store hoặc nonce store lỗi khi rollback bật | Fail-closed, không trả kết quả authenticated do bypass. |
-| R14 — proxy compatibility | Same signed request đi qua gateway rewrite path/host/query/body | Canonical bytes đúng contract hoặc request bị từ chối; không tự nới normalization. |
-| R15 — authorization | HMAC v1 hợp lệ nhưng resource/tenant không được phép | Authentication đúng; authorization từ chối, không có side effect trái quyền. |
-| R16 — cross-replica policy | Một replica nhận policy mới, replica còn stale cache hoặc kết nối rollout bị ngắt | Không có node tiếp tục chấp nhận version đã hết hạn ngoài chính sách đã công bố. |
-| R17 — observation | Canary rollback và việc chặn sau khi hết hạn | Metric/log thể hiện version, principal đã được kiểm soát, kết quả; không rò secret, MAC/nonce thô. |
+| R01 — v2 active | Key allowed v2, valid v2 request, valid timestamp/nonce | Authenticated; authorization handled independently. |
+| R02 — v1 rollback for A | Principal A temporarily allowlisted, v1 key active, valid v1 MAC | Authenticated within rollback window. |
+| R03 — valid v1 outside scope | Principal B is v2-only; sends **valid** v1 MAC with matching test key/identity | Rejected because profile is disallowed. |
+| R04 — unknown profile | Unknown, missing, duplicate, or mismatched version/algorithm headers | Rejected; never calls `Mac.getInstance()` with arbitrary strings. |
+| R05 — downgrade tampering | Change `hmac-v2` to `hmac-v1` in header while keeping v2 MAC | Rejected; no fallback. |
+| R06 — bad MAC | Valid key ID and allowed profile, yet 1 byte altered in body, URI/query/signed header, or MAC | Rejected; never tries a second algorithm. |
+| R07 — rollback expiry | Test clock advances past `expiresAtUtc` | v1 rejected even with valid v1 MAC. |
+| R08 — profile removed | Old profile banned by policy or key revoked | Rejected regardless of any rollback flag. |
+| R09 — key binding | Key ID of another principal, or key used with wrong profile | Rejected; never maps to request-declared principal. |
+| R10 — cross-profile replay | Same principal + nonce validly signed sequentially as v2 then v1 | Second request blocked per published replay policy. |
+| R11 — concurrent replay | Multiple valid requests with same nonce hit replicas simultaneously | At most one authenticated / nonce claimed. |
+| R12 — timestamp skew | Old, future, and both boundary timestamps | Handled strictly per profile policy; rollback never widens window. |
+| R13 — dependency outage | Key store or nonce store fails while rollback enabled | Fail-closed; never returns authenticated via bypass. |
+| R14 — proxy compatibility | Same signed request through gateway rewriting path/host/query/body | Canonical bytes match contract or rejected; never loosen normalization. |
+| R15 — authorization | Valid HMAC v1 yet unauthorized resource/tenant | Authentication succeeds; authorization denies with zero unauthorized side effects. |
+| R16 — cross-replica policy | One replica gets new policy while another has stale cache or dropped rollout link | No node continues accepting expired versions beyond published SLA. |
+| R17 — observability | Canary rollback and post-expiry rejection | Metrics/logs show version, controlled principal, outcome; zero leaks of secrets or raw MAC/nonces. |
 
-### Một kiểm thử Java minh họa: policy chặn fallback
+### Illustrative Java test: policy blocking fallback
 
-Đoạn JUnit 5 dưới đây kiểm tra riêng **hàm lựa chọn profile theo policy**; đây là unit test của selector, **không thay thế** test ký/xác minh HMAC, canonical byte, replay store và Spring Security filter thực tế.
+The JUnit 5 snippet below tests only the **profile selection policy function**; it is a selector unit test, **not a substitute** for HMAC signing/verifying, canonical byte, replay store, and real Spring Security filter tests.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -329,52 +329,52 @@ class RollbackProfilePolicyTest {
 }
 ```
 
-Trong production, tập `allowedVersions` phải lấy từ **policy gắn với key record/principal đã được xác minh**, có trạng thái key, phạm vi và thời hạn; không lấy nguyên từ request. Phép thử quyết định nhất là **một chữ ký v1 hợp lệ** bị từ chối với client v2-only: chỉ thử MAC giả sai không thể chứng minh server đã chống downgrade.
+In production, `allowedVersions` must come from **policy bound to the verified key record/principal**, incorporating key state, scope, and expiration—never straight from the request. The decisive test is **a valid v1 signature** rejected for a v2-only client: testing only fake/wrong MACs cannot prove downgrade protection.
 
-### Kiểm thử qua Spring Security và gateway
+### Testing through Spring Security and gateway
 
-Với ứng dụng Servlet, dùng `MockMvc` hoặc integration test qua HTTP thực đi qua filter HMAC rồi Spring Security authorization; với WebFlux, dùng `WebTestClient` qua authentication `WebFilter` thực. Kiểm tra cache/stream body đúng byte, filter ordering, principal chỉ được tạo sau khi MAC và nonce hợp lệ. Tiến hành thêm test end-to-end qua load balancer/reverse proxy để phát hiện rewrite URI, percent-encoding, forwarded host và content encoding làm sai canonical request. Có thể chạy compatibility matrix giữa client v1/v2 và policy trước/trong/sau rollback theo contract đã chốt.
+For Servlet apps, use `MockMvc` or real HTTP integration tests exercising the HMAC filter followed by Spring Security authorization; for WebFlux, use `WebTestClient` through the real authentication `WebFilter`. Verify exact-byte body caching/streaming, filter ordering, and that principals are created only after valid MAC and nonce checks. Add end-to-end tests through the load balancer/reverse proxy to catch URI rewrites, percent-encoding, forwarded hosts, and content encodings breaking canonical requests. Run the compatibility matrix across v1/v2 clients and pre-/during-/post-rollback policies per contract.
 
-## 9. Quan sát trong thời gian rollback và điều kiện đóng sự cố
+## 9. Observability during rollback and incident closure criteria
 
-Một rollback thành công phải vừa khôi phục khả năng tương tác vừa **không nới phạm vi chấp nhận chữ ký**. Dashboard cần theo dõi ít nhất:
+A successful rollback restores interoperability while **never widening signature acceptance scope**. Dashboards should track at least:
 
-- Số request theo `signature_profile`, `decision` (`accepted`, `bad_mac`, `profile_denied`, `replay`, `expired`, `key_revoked`) và nhóm principal đã phân loại, có cardinality kiểm soát.
-- Tỷ lệ MAC mismatch, 401/403/429/5xx, p95/p99 của request hợp lệ; so sánh canary rollback với nhóm v2 không bị ảnh hưởng.
-- Số key lookup lỗi, cache stale, độ trễ nonce store, tỷ lệ replay reject và chênh lệch policy version trên các replica.
-- Tỷ lệ client còn gửi v1, số lần request v1 ngoài allowlist bị chặn và thời gian còn lại tới `expiresAtUtc`.
-- Audit trail của mỗi lần bật/tắt rollback, người phê duyệt, incident ID, lý do, phạm vi và thời điểm hết hạn.
+- Request counts by `signature_profile`, `decision` (`accepted`, `bad_mac`, `profile_denied`, `replay`, `expired`, `key_revoked`), and bounded principal cohort, with controlled cardinality.
+- MAC mismatch rates, 401/403/429/5xx, and p95/p99 latency for valid requests; compare the rollback canary against unaffected v2 cohorts.
+- Key lookup errors, cache staleness, nonce store latency, replay rejection rates, and policy version skew across replicas.
+- Share of clients still sending v1, count of off-allowlist v1 requests blocked, and time remaining until `expiresAtUtc`.
+- Audit trail for every rollback enable/disable: approver, incident ID, reason, scope, and expiration time.
 
-Tránh log shared secret, raw signature, đầy đủ nonce, body nhạy cảm hoặc key ID chưa được kiểm soát. Ghi mã lỗi đã phân loại, request/correlation ID an toàn và thông tin version vừa đủ để điều tra. Khi mốc kết thúc được áp dụng, kiểm thử lại bằng request v1 có **MAC đúng** và đối chiếu toàn bộ replica; “không còn thấy traffic v1” chưa chứng minh server đã từ chối v1.
+Avoid logging shared secrets, raw signatures, full nonces, sensitive bodies, or unvalidated key IDs. Record categorized error codes, safe request/correlation IDs, and minimal version details for troubleshooting. Once the expiration deadline hits, retest with a **valid v1 MAC** across all replicas; "seeing zero v1 traffic" does not prove the server actually rejects v1.
 
-## 10. Tình huống thực hành: SDK v2 lỗi canonical path sau proxy
+## 10. Practical scenario: v2 SDK canonical path bug behind proxy
 
-**Bối cảnh:** API đặt sau gateway. Phiên bản cũ `hmac-v1` dùng HmacSHA256, phiên bản mới `hmac-v2` dùng HmacSHA512; cả hai có shared-secret/key ID và ràng buộc timestamp/nonce. Đội triển khai phát hành SDK v2 cho 10% đối tác. Một nhóm request có path chứa `%2F` bị SDK canonicalize khác với verifier sau gateway nên bị từ chối `401`.
+**Context:** An API sits behind a gateway. Legacy `hmac-v1` uses HmacSHA256, and new `hmac-v2` uses HmacSHA512; both have shared secrets/key IDs and bind timestamps/nonces. The team rolls out the v2 SDK to 10% of partners. Requests with paths containing `%2F` are canonicalized differently by the SDK than by the post-gateway verifier, failing with `401`.
 
-**Quyết định:** trước tiên xác nhận lỗi nằm ở cách canonicalize/path rewrite, không ở tính chất mật mã của SHA-512. Nếu v1 **vẫn có cùng đầy đủ trường cần ký, còn an toàn và được policy cho phép**, có thể mở rollback ngắn hạn cho các key v1 của nhóm đối tác bị ảnh hưởng. Giữ các đối tác v2 đã hoạt động bình thường trên v2. Nếu v1 từng bỏ qua đường dẫn sau gateway hoặc header định tuyến làm thay đổi tenant, không mở v1; sửa SDK/gateway và triển khai lại v2.
+**Decision:** first confirm the defect lies in canonicalization/path rewriting rather than SHA-512 cryptography. If v1 **still covers every required signed field, remains secure, and is permitted by policy**, open a short-term rollback for the v1 keys of the affected partner cohort. Keep unaffected v2 partners on v2. If v1 previously omitted post-gateway paths or routing headers controlling tenants, do not open v1; fix the SDK/gateway and redeploy v2.
 
-**Các bằng chứng cần có:** fixture độc lập chứng minh input `%2F` tạo canonical bytes kỳ vọng; request v1 hợp lệ của đối tác được whitelist được xác thực; request v1 hợp lệ của đối tác v2-only bị từ chối; sửa header version mà giữ MAC không hợp lệ; replay cùng nonce trên các replica bị chặn; request authenticated vẫn qua authorization bình thường. Sau khi SDK mới được triển khai, quan sát tỷ lệ 401 trở lại baseline, hết hạn rollback, bảo đảm không replica nào còn nhận v1 ngoài policy.
+**Required evidence:** independent fixtures proving `%2F` produces expected canonical bytes; valid v1 requests from allowlisted partners authenticate; valid v1 requests from v2-only partners are rejected; mutating version headers while keeping MACs fails; concurrent nonces across replicas are blocked; authenticated requests still pass normal authorization. Once the patched SDK deploys, observe 401 rates returning to baseline, expire the rollback, and confirm no replica still accepts v1 outside policy.
 
-**Câu hỏi kiểm tra:**
+**Check questions:**
 
-1. Vì sao giảm yêu cầu từ HmacSHA512 xuống HmacSHA256 **không tự động** có nghĩa là kém an toàn, nhưng quay về một profile bỏ qua tenant header lại nguy hiểm?
-2. Vì sao verifier thử HmacSHA256 sau khi HmacSHA512 thất bại là một đường downgrade, trong khi một allowlist rollback do operator cấu hình có thể chấp nhận được?
-3. Nếu Redis nonce store mất kết nối khi rollback đang bật, có thể “tạm bỏ qua replay” để phục hồi tỷ lệ thành công không? Hệ quả bảo mật là gì?
-4. Một client gửi request có MAC v1 đúng sau thời điểm hết hạn rollback phải nhận kết quả nào? Test ở lớp nào chứng minh điều này trên toàn cụm?
-5. Khi rollback, bạn cần kiểm tra đồng thời trường nào được ký, key ID/principal, timestamp/nonce, path gateway và quyền truy cập để kết luận không có bypass?
+1. Why does dropping from HmacSHA512 to HmacSHA256 **not automatically** weaken security, whereas reverting to a profile omitting the tenant header is dangerous?
+2. Why is a verifier trying HmacSHA256 after HmacSHA512 fails a downgrade path, while an operator-configured allowlist rollback can be acceptable?
+3. If the Redis nonce store disconnects while rollback is enabled, can you "temporarily skip replay checks" to restore success rates? What is the security impact?
+4. What outcome must a client sending a valid v1 MAC receive after rollback expires? Which test layer proves this cluster-wide?
+5. During rollback, which signed fields, key ID/principal, timestamp/nonce, gateway paths, and permissions must be checked together to confirm zero bypasses?
 
-## 11. Checklist trước khi tuyên bố rollback an toàn
+## 11. Checklist before declaring rollback safe
 
-- [ ] Đã phân loại nguyên nhân sự cố và xác nhận rollback đúng **profile** cần khôi phục.
-- [ ] Profile cũ vẫn được phê duyệt về thuật toán, canonicalization, signed fields, key state và yêu cầu tuân thủ.
-- [ ] Chỉ principal/key được chỉ định mới được phép dùng version cũ; có thời hạn, owner, incident ID và audit log.
-- [ ] Version/algorithm/key ID được MAC ràng buộc; verifier chọn đúng **một** profile và không fallback khi MAC sai.
-- [ ] Client v2-only bị từ chối ngay cả khi gửi MAC v1 hợp lệ; không có nhánh downgrade tự động.
-- [ ] Body digest, timestamp, nonce và distributed replay guard vẫn hoạt động; lỗi dependency không làm fail-open.
-- [ ] Key bị revoke/compromised vẫn bị chặn; key rotation và algorithm rollback được quản lý riêng.
-- [ ] HTTP method, URI/query/header/body qua gateway được xác minh theo đúng canonical contract, không hợp thức hóa dữ liệu mơ hồ.
-- [ ] Authentication và authorization được kiểm tra riêng; tenant/resource không thể bị đổi qua trường chưa ký.
-- [ ] Có golden vectors, contract tests, replay/concurrency tests, kiểm thử hết hạn policy và quan sát giữa các replica.
-- [ ] Đã có kế hoạch sửa gốc lỗi, ngừng rollback và xác minh hệ thống từ chối chữ ký v1 đúng sau khi kết thúc.
+- [ ] Incident root cause isolated and confirmed that rolling back the **profile** fixes the right layer.
+- [ ] Old profile remains approved for algorithm, canonicalization, signed fields, key state, and compliance.
+- [ ] Only designated principals/keys may use the old version, with deadline, owner, incident ID, and audit log.
+- [ ] Version/algorithm/key ID are MAC-bound; verifier picks exactly **one** profile and never falls back on bad MAC.
+- [ ] v2-only clients are rejected even when sending valid v1 MACs; zero automatic downgrade branches exist.
+- [ ] Body digest, timestamp, nonce, and distributed replay guard remain active; dependency outages fail closed.
+- [ ] Revoked/compromised keys remain blocked; key rotation and algorithm rollback are managed separately.
+- [ ] HTTP method, URI/query/headers/body across the gateway verify strictly per canonical contract without normalizing away ambiguity.
+- [ ] Authentication and authorization are tested independently; tenant/resource cannot be altered via unsigned fields.
+- [ ] Golden vectors, contract tests, replay/concurrency tests, policy expiration tests, and cross-replica monitoring are in place.
+- [ ] A plan exists to fix the root cause, close the rollback, and verify the system rejects valid v1 signatures afterward.
 
-**Kết luận:** Algorithm agility chỉ phát huy giá trị khi hệ thống có thể chuyển profile HMAC theo một hợp đồng rõ ràng và một chính sách được kiểm soát. Rollback an toàn là một thay đổi tạm thời, có phạm vi và có khả năng kiểm chứng; bất kể đang dùng profile nào, server vẫn phải xác minh đúng canonical request, chữ ký, timestamp/nonce, key/principal và phân quyền.
+**Conclusion:** Algorithm agility delivers value only when a system can switch HMAC profiles under an explicit contract and controlled policy. Safe rollback is a temporary, scoped, verifiable change; regardless of which profile is active, the server must still accurately verify canonical requests, signatures, timestamps/nonces, keys/principals, and authorization.

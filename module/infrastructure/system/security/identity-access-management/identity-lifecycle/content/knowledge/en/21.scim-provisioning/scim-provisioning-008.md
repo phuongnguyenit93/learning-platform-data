@@ -1,102 +1,102 @@
-# SCIM filter: truy vấn và đối soát tài nguyên danh tính trong IAM lifecycle
+# SCIM Filter: Querying and Reconciling Identity Resources in the IAM Lifecycle
 
-**SCIM filter** là cú pháp điều kiện dùng để tìm các tài nguyên **User**, **Group** hoặc tài nguyên SCIM khác dựa trên thuộc tính của chúng. Trong **SCIM 2.0 — System for Cross-domain Identity Management**, bộ lọc giúp client hỏi service provider những câu như: “User nào có `userName` này?”, “Nhóm nào có `displayName` phù hợp?”, “Những tài khoản nào đang `active`?” hoặc “Người dùng nào có email công việc thuộc một miền nhất định?”.
+A **SCIM filter** is a conditional syntax used to search for **User**, **Group**, or other SCIM resources based on their attributes. In **SCIM 2.0 — System for Cross-domain Identity Management**, filters let clients ask service providers questions like: “Which User has this `userName`?”, “Which group has a matching `displayName`?”, “Which accounts are currently `active`?”, or “Which users have a work email in a given domain?”.
 
-Ví dụ, trước khi provision nhân viên mới vào ứng dụng, IAM có thể dùng filter `userName eq "lan@example.invalid"` để kiểm tra ứng dụng đích đã có một User tương ứng hay chưa. Trong giai đoạn **Mover**, IAM có thể tra nhóm phù hợp rồi kiểm tra membership; trong **Leaver**, bộ lọc giúp **phát hiện tài khoản cần thu hồi** hoặc rà soát tài khoản còn `active`. Tuy nhiên, **kết quả tìm kiếm không phải là quyết định danh tính hoặc quyết định cấp quyền**: phải kiểm tra binding đúng người, nguồn dữ liệu có thẩm quyền, chính sách và trạng thái thực tế trước khi sửa tài nguyên.
+For example, before provisioning a new employee into an app, IAM may run the filter `userName eq "lan@example.invalid"` to check whether the target app already has a matching User. During **Mover**, IAM can look up relevant groups and check memberships; during **Leaver**, filters help **locate accounts to revoke** or audit accounts still `active`. However, **a search result is neither an identity decision nor an authorization decision**: verify binding to the right person, authoritative data sources, policies, and actual state before modifying resources.
 
-Bài thuộc chương **SCIM provisioning** trong module **quản lý vòng đời danh tính IAM (Identity and Access Management)** theo mô hình **Joiner–Mover–Leaver (JML)**. Nội dung liên hệ bộ lọc SCIM với **IdP, SSO, RBAC/ABAC, tài khoản dịch vụ, kiểm toán, deprovisioning và giảm quyền truy cập tồn dư**. Mục tiêu là biết viết, đọc và kiểm tra filter chính xác; nhận diện giới hạn của service provider; thiết kế truy vấn vừa an toàn vừa có ích cho đối soát.
+This lesson belongs to the **SCIM provisioning** chapter in the **IAM (Identity and Access Management) identity lifecycle** module under the **Joiner–Mover–Leaver (JML)** model. It connects SCIM filters to **IdP, SSO, RBAC/ABAC, service accounts, auditing, deprovisioning, and reducing residual access**. The goal is to write, read, and validate filters accurately, recognize service provider limits, and design queries that are both safe and effective for reconciliation.
 
-> **Nguyên tắc cần nhớ:** **SCIM filter dùng để lựa chọn tài nguyên**, không phải một cơ chế phân quyền. Server vẫn phải xác thực và cho phép client thực hiện truy vấn; ứng dụng vẫn phải đánh giá quyền trên từng tài nguyên, và IAM vẫn phải xác minh mối liên hệ giữa các account.
+> **Principle to remember:** **SCIM filters select resources**, not authorization grants. The server must still authenticate and authorize the client executing the query; the application must still evaluate per-resource permissions; and IAM must still verify links across accounts.
 
-## 1. Filter đứng ở đâu trong kiến trúc SCIM?
+## 1. Where Do Filters Sit in SCIM Architecture?
 
-SCIM mô tả tài nguyên và giao thức HTTP phục vụ quản lý danh tính giữa các hệ thống. Một bên thường đóng vai **SCIM client** (IdP, IAM/IGA hoặc provisioning connector), bên kia là **SCIM service provider** (ứng dụng đích).
+SCIM defines resources and an HTTP protocol for cross-system identity management. One side typically acts as the **SCIM client** (IdP, IAM/IGA, or provisioning connector), while the other is the **SCIM service provider** (target application).
 
 ~~~mermaid
 flowchart LR
     HR["HRIS / contractor source"] --> IAM["IAM/IGA: identity, JML, policy"]
-    IAM --> IDP["IdP: đăng nhập SSO và thuộc tính"]
+    IAM --> IDP["IdP: SSO login and attributes"]
     IAM --> CLIENT["SCIM client / connector"]
     CLIENT -->|GET /Users?filter=...| SCIM["SCIM service provider"]
     SCIM --> DB["User / Group / entitlement state"]
     SCIM -->|ListResponse / resource| CLIENT
-    CLIENT -->|POST / PATCH / DELETE được phép| SCIM
-    SCIM --> APP["Ứng dụng: account, nhóm, role"]
-    APP --> AUTHZ["RBAC/ABAC: kiểm soát tài nguyên"]
+    CLIENT -->|Authorized POST / PATCH / DELETE| SCIM
+    SCIM --> APP["Application: accounts, groups, roles"]
+    APP --> AUTHZ["RBAC/ABAC: resource controls"]
     APP --> AUD["Readback, reconciliation, audit"]
     AUD --> IAM
 ~~~
 
-Filter nằm ở **bước truy vấn hoặc tìm kiếm**. Nó có thể hỗ trợ các tác vụ provisioning, nhưng **không thay thế thao tác tạo/sửa/xóa tài nguyên**:
+Filters belong to the **query or search step**. They support provisioning tasks, yet **never replace create/update/delete operations**:
 
-| Công việc | Phương thức/cơ chế thường dùng | Vai trò của filter |
+| Task | Typical Method / Mechanism | Role of Filter |
 | --- | --- | --- |
-| Tìm user theo username | `GET /Users?filter=...` hoặc `POST /Users/.search` nếu được hỗ trợ. | Tìm những User thỏa điều kiện. |
-| Tìm group theo tên | `GET /Groups?filter=...`. | Tìm Group phù hợp; sau đó phải xác minh ID. |
-| Đọc user khi đã biết SCIM ID | `GET /Users/{id}`. | **Không cần filter** nếu ID đã được xác minh. |
-| Tạo user mới | `POST /Users`. | Có thể dùng tìm kiếm trước để giảm tạo trùng, nhưng `POST` mới là thao tác tạo. |
-| Cập nhật user | `PATCH /Users/{id}` hoặc `PUT` theo hỗ trợ. | Có thể dùng filter để tìm đúng ID trước; body PATCH là bước sửa riêng. |
-| Gỡ một thành viên group | `PATCH /Groups/{id}` với đường dẫn `members[value eq "..."]`. | Đây là **valuePath trong SCIM PATCH**, không phải query parameter `filter`. |
-| Thu hồi account trong Leaver | Thường là `PATCH active=false` hoặc thao tác target hỗ trợ theo chính sách. | Filter giúp xác định/đối soát account; không tự vô hiệu hóa account. |
-| Kiểm tra quyền truy cập tài nguyên | Policy ứng dụng, RBAC/ABAC hoặc engine tương ứng. | **Không sử dụng filter như bằng chứng được phép**. |
+| Find user by username | `GET /Users?filter=...` or `POST /Users/.search` if supported. | Finds Users matching conditions. |
+| Find group by name | `GET /Groups?filter=...`. | Finds matching Group; must verify ID afterward. |
+| Read user when SCIM ID is known | `GET /Users/{id}`. | **No filter needed** if ID is already verified. |
+| Create new user | `POST /Users`. | Search may run first to prevent duplicates, yet `POST` performs creation. |
+| Update user | `PATCH /Users/{id}` or `PUT` as supported. | Filter may find the exact ID first; PATCH body is a separate step. |
+| Remove a group member | `PATCH /Groups/{id}` with path `members[value eq "..."]`. | That is a **valuePath inside SCIM PATCH**, not the `filter` query parameter. |
+| Revoke account in Leaver | Typically `PATCH active=false` or target-supported action per policy. | Filter helps locate/reconcile accounts; does not itself deactivate accounts. |
+| Check resource access permission | Application policy, RBAC/ABAC, or corresponding engine. | **Never use a filter as proof of authorization.** |
 
-### 1.1. SCIM User khác account ở IdP
+### 1.1. SCIM Users Differ from IdP Accounts
 
-Một nhân viên có thể có IAM identity `person-2048`, account IdP `idp-user-581` và SCIM User `u-9008` tại một ứng dụng. Các ID này **khác phạm vi**. Filter từ client đến ứng dụng phải dùng **thuộc tính và giá trị trong schema của ứng dụng đích**, không mặc định lấy IAM ID làm `User.id` của provider.
+An employee might have IAM identity `person-2048`, IdP account `idp-user-581`, and SCIM User `u-9008` in an application. These IDs have **different scopes**. Filters from client to application must use **attributes and values in the target app's schema**, rather than assuming the IAM ID equals the provider's `User.id`.
 
-Nếu người dùng đã có **target account ID** được mapping và kiểm chứng, `GET /Users/u-9008` thường rõ ràng hơn `filter=userName eq "..."`. Filter hữu ích nhất ở bước **khám phá, đối chiếu hoặc điều tra**, không nhất thiết là thao tác mặc định cho mọi lần cập nhật.
+If a user already has a mapped and verified **target account ID**, `GET /Users/u-9008` is usually clearer than `filter=userName eq "..."`. Filters are most useful during **discovery, correlation, or investigation**, not necessarily as the default call for every update.
 
-## 2. Cú pháp nền tảng theo SCIM 2.0
+## 2. Core Syntax Under SCIM 2.0
 
-SCIM 2.0 định nghĩa cú pháp filter trong **RFC 7644, phần 3.4.2.2**, với đường dẫn thuộc tính theo mô hình **RFC 7643**. Filter diễn đạt một biểu thức có thể được đánh giá là **đúng hoặc sai** đối với mỗi tài nguyên.
+SCIM 2.0 defines filter syntax in **RFC 7644, Section 3.4.2.2**, with attribute paths following the **RFC 7643** model. A filter expresses a predicate evaluated as **true or false** for each resource.
 
-Mẫu đơn giản:
+Simple pattern:
 
 ~~~text
 <attributePath> <comparisonOperator> <comparisonValue>
 
-Ví dụ:
+Examples:
 userName eq "lan@example.invalid"
 active eq true
 name.familyName sw "Ng"
 meta.lastModified gt "2026-11-01T00:00:00Z"
 
-Hoặc kiểm tra hiện diện:
+Or presence check:
 nickName pr
 ~~~
 
-Bảng thuật ngữ:
+Terminology table:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Examples |
 | --- | --- | --- |
-| **`attrPath`** | Đường dẫn thuộc tính tài nguyên được schema nhận biết. | `userName`, `name.familyName`, `externalId`. |
-| **Comparison operator** | Phép so sánh trên giá trị/thuộc tính. | `eq`, `co`, `pr`. |
-| **Comparison value** | Literal có kiểu phù hợp với thuộc tính. | `"Lan"`, `true`, `25`, chuỗi ngày giờ. |
-| **Logical expression** | Kết hợp những biểu thức điều kiện. | `and`, `or`, `not (...)`. |
-| **ValuePath** | Kiểm tra một phần tử trong thuộc tính phức hợp nhiều giá trị. | `emails[type eq "work" and value co "@example.invalid"]`. |
+| **`attrPath`** | Schema-recognized resource attribute path. | `userName`, `name.familyName`, `externalId`. |
+| **Comparison operator** | Comparison over values/attributes. | `eq`, `co`, `pr`. |
+| **Comparison value** | Literal matching the attribute's type. | `"Lan"`, `true`, `25`, datetime string. |
+| **Logical expression** | Combines conditional expressions. | `and`, `or`, `not (...)`. |
+| **ValuePath** | Evaluates an element within a multi-valued complex attribute. | `emails[type eq "work" and value co "@example.invalid"]`. |
 
-**Filter không phải SQL**, không dùng `SELECT`, `JOIN` hoặc biểu thức tùy ý của ngôn ngữ lập trình. Nó cũng **không phải regex**. Thay vì cho người dùng nhập một “truy vấn toàn năng”, client nên xây dựng biểu thức từ những thuộc tính/toán tử mà sản phẩm và server thực sự hỗ trợ.
+**Filters are not SQL**—there is no `SELECT`, `JOIN`, or arbitrary programming expression. Nor are they **regex**. Instead of letting users enter an “all-powerful query,” clients should construct expressions strictly from attributes and operators actually supported by the product and server.
 
-### 2.1. Các toán tử so sánh
+### 2.1. Comparison Operators
 
-| Toán tử | Tên | Ví dụ | Ghi chú |
+| Operator | Name | Example | Notes |
 | --- | --- | --- | --- |
-| `eq` | equals | `userName eq "lan@example.invalid"` | So khớp bình đẳng theo ngữ nghĩa thuộc tính. |
-| `ne` | not equals | `userType ne "Employee"` | Không giống việc “thuộc tính không tồn tại”; cần xét giá trị thiếu theo filter semantics. |
-| `co` | contains | `displayName co "Lan"` | So khớp chuỗi chứa chuỗi con. |
-| `sw` | starts with | `userName sw "lan."` | So khớp chuỗi bắt đầu bằng chuỗi con. |
-| `ew` | ends with | `emails.value ew "@example.invalid"` | So khớp chuỗi kết thúc bằng chuỗi con. |
-| `pr` | present | `externalId pr` | Không cần literal so sánh; kiểm tra thuộc tính có hiện diện. |
-| `gt` | greater than | `meta.lastModified gt "2026-11-01T00:00:00Z"` | Dùng cho kiểu hỗ trợ thứ tự như dateTime, number. |
-| `ge` | greater/equal | `meta.created ge "2026-10-01T00:00:00Z"` | Lớn hơn hoặc bằng theo kiểu dữ liệu. |
-| `lt` | less than | `meta.created lt "2026-12-01T00:00:00Z"` | Nhỏ hơn. |
-| `le` | less/equal | `meta.created le "2026-11-30T23:59:59Z"` | Nhỏ hơn hoặc bằng. |
+| `eq` | equals | `userName eq "lan@example.invalid"` | Equality check per attribute semantics. |
+| `ne` | not equals | `userType ne "Employee"` | Not the same as “attribute absent”; consider missing values per filter semantics. |
+| `co` | contains | `displayName co "Lan"` | Substring match. |
+| `sw` | starts with | `userName sw "lan."` | Prefix match. |
+| `ew` | ends with | `emails.value ew "@example.invalid"` | Suffix match. |
+| `pr` | present | `externalId pr` | Takes no literal; checks whether attribute is present. |
+| `gt` | greater than | `meta.lastModified gt "2026-11-01T00:00:00Z"` | For orderable types like dateTime and number. |
+| `ge` | greater/equal | `meta.created ge "2026-10-01T00:00:00Z"` | Greater than or equal per data type. |
+| `lt` | less than | `meta.created lt "2026-12-01T00:00:00Z"` | Less than. |
+| `le` | less/equal | `meta.created le "2026-11-30T23:59:59Z"` | Less than or equal. |
 
-Điều kiện so sánh phụ thuộc **kiểu dữ liệu** và **metadata schema**, không phải chỉ kiểu ký tự nhìn thấy. `"25"` là chuỗi, còn `25` là số; `"true"` là chuỗi, còn `true` là boolean. Không dùng `co` cho một trường boolean hay hy vọng server chấp nhận cú pháp không phù hợp rồi tự sửa kiểu.
+Comparisons depend on **data type** and **schema metadata**, not just visual syntax. `"25"` is a string while `25` is a number; `"true"` is a string while `true` is a boolean. Never apply `co` to a boolean field or expect the server to auto-cast mismatched syntax.
 
-### 2.2. Toán tử logic và dấu ngoặc
+### 2.2. Logical Operators and Parentheses
 
-Có thể ghép điều kiện với `and`, `or` và phủ định `not`, dùng ngoặc để làm rõ ý định:
+Conditions can combine using `and`, `or`, and negation `not`, with parentheses to make intent unambiguous:
 
 ~~~text
 active eq true and userType eq "Employee"
@@ -110,31 +110,31 @@ not (active eq true)
 (userName sw "lan" or name.familyName eq "Tran") and active eq true
 ~~~
 
-**Ưu tiên đặt ngoặc khi trộn `and` và `or`** để người đọc lẫn server đều có ý định rõ ràng. Không dựa vào các cách “đoán” thứ tự ưu tiên từ SQL hay ngôn ngữ khác.
+**Prefer parentheses whenever mixing `and` and `or`** so both human readers and servers interpret intent clearly. Do not rely on guessing operator precedence from SQL or another language.
 
-Các toán tử/keyword và tên thuộc tính có quy tắc không phân biệt chữ hoa/thường theo SCIM; **giá trị chuỗi** vẫn phải được so sánh theo metadata `caseExact` của thuộc tính và quy định của provider. Không suy ra mọi tên người, email hoặc ID đều case-insensitive.
+Operators/keywords and attribute names follow case-insensitive rules under SCIM; **string values** are still compared according to the attribute's `caseExact` metadata and provider settings. Do not assume all person names, emails, or IDs are case-insensitive.
 
-### 2.3. Literal chuỗi, số, boolean và ngày giờ
+### 2.3. String, Number, Boolean, and DateTime Literals
 
 ~~~text
-userName eq "lan@example.invalid"             # Chuỗi
-active eq false                                 # Boolean, không có dấu nháy
-employeeNumber eq "004281"                      # Ví dụ HR identifier phải giữ số 0 đầu
-meta.lastModified ge "2026-11-01T00:00:00Z"    # Chuỗi biểu diễn dateTime
-roles pr                                        # Kiểm tra hiện diện
+userName eq "lan@example.invalid"             # String
+active eq false                                 # Boolean, unquoted
+employeeNumber eq "004281"                      # Example HR ID preserving leading zeros
+meta.lastModified ge "2026-11-01T00:00:00Z"    # DateTime string representation
+roles pr                                        # Presence check
 ~~~
 
-Các dòng sau `#` ở đây chỉ là **chú thích giải thích trong tài liệu**, không phải ký hiệu comment được định nghĩa trong grammar SCIM filter. **Không gửi nguyên cả dòng có `# ...`** làm filter.
+Lines after `#` here are **explanatory notes in the doc only**, not a comment syntax in the SCIM filter grammar. **Never send lines containing `# ...`** as filters.
 
-Trong biểu thức mở rộng Enterprise User, `employeeNumber` là thuộc tính thuộc extension URN, không mặc nhiên là thuộc tính top-level của SCIM User. Phần 5 giải thích cú pháp tham chiếu đúng.
+In the Enterprise User extension, `employeeNumber` belongs to the extension URN, not automatically as a top-level attribute of SCIM User. Section 5 explains the exact reference syntax.
 
-**Cần phân biệt `active eq false` và `active pr`:** thuộc tính `active` có giá trị `false` vẫn là một thuộc tính hiện diện; `pr` không phải phép kiểm tra “truthy” của JavaScript.
+**Distinguish `active eq false` from `active pr`:** an `active` attribute with value `false` is still present; `pr` is not JavaScript's “truthy” check.
 
-## 3. Filter trên thuộc tính đơn và thuộc tính lồng
+## 3. Filtering Simple and Nested Attributes
 
-Schema SCIM phân biệt thuộc tính đơn, phức hợp và thuộc tính nhiều giá trị (*multi-valued*). Đường dẫn của filter cần tôn trọng cấu trúc đó.
+The SCIM schema distinguishes simple, complex, and multi-valued attributes. Filter paths must respect that structure.
 
-Ví dụ một User minh họa:
+Illustrative User example:
 
 ~~~json
 {
@@ -166,23 +166,23 @@ Ví dụ một User minh họa:
 }
 ~~~
 
-Các biểu thức có thể là:
+Possible expressions:
 
-| Filter | Ý nghĩa |
+| Filter | Meaning |
 | --- | --- |
-| `userName eq "lan@example.invalid"` | So sánh thuộc tính chuỗi đơn. |
-| `active eq true` | So sánh boolean. |
-| `name.familyName eq "Nguyen"` | So sánh **sub-attribute** của một complex attribute. |
-| `meta.lastModified gt "2026-11-01T00:00:00Z"` | So sánh thuộc tính thời gian thuộc `meta`. |
-| `emails.value co "@example.invalid"` | Tìm User có ít nhất một giá trị email phù hợp, nếu provider hỗ trợ lọc sub-attribute này. |
-| `emails pr` | Tìm User có thuộc tính emails hiện diện theo ngữ nghĩa của provider/SCIM. |
-| `emails[type eq "work" and value eq "lan@example.invalid"]` | Có một phần tử email cụ thể đồng thời thỏa cả type và value. |
+| `userName eq "lan@example.invalid"` | Compares simple string attribute. |
+| `active eq true` | Compares boolean. |
+| `name.familyName eq "Nguyen"` | Compares a **sub-attribute** of a complex attribute. |
+| `meta.lastModified gt "2026-11-01T00:00:00Z"` | Compares timestamp attribute inside `meta`. |
+| `emails.value co "@example.invalid"` | Finds Users with at least one matching email value, if provider supports filtering this sub-attribute. |
+| `emails pr` | Finds Users where emails is present per provider/SCIM semantics. |
+| `emails[type eq "work" and value eq "lan@example.invalid"]` | Requires a single email element matching both type and value. |
 
-**Lưu ý quan trọng:** không được giả định mỗi server đều hỗ trợ filter với tất cả thuộc tính phức hợp/sub-attribute. Hãy kiểm tra **`/Schemas`**, `/ServiceProviderConfig`, khả năng tài nguyên và thử nghiệm thực tế.
+**Important note:** never assume every server supports filtering on all complex attributes/sub-attributes. Check **`/Schemas`**, `/ServiceProviderConfig`, resource capabilities, and run real tests.
 
-## 4. ValuePath: điều kiện trên cùng một phần tử của mảng
+## 4. ValuePath: Conditions on the Same Array Element
 
-Đây là phần dễ nhầm nhất khi lọc các thuộc tính **multi-valued complex**. Xét User có:
+This is the easiest mistake to make when filtering **multi-valued complex** attributes. Consider a User with:
 
 ~~~json
 {
@@ -193,37 +193,37 @@ Các biểu thức có thể là:
 }
 ~~~
 
-### 4.1. Hai điều kiện độc lập chưa chắc áp dụng trên cùng phần tử
+### 4.1. Two Independent Conditions Need Not Match the Same Element
 
 ~~~text
 emails.type eq "work" and emails.value co "personal"
 ~~~
 
-Biểu thức này có thể được đánh giá đúng vì **có một email type=work** và **có một email khác chứa "personal"**. Nó không buộc hai điều kiện cùng thuộc một phần tử. Đây là lỗi logic nguy hiểm nếu client dùng kết quả để suy ra email công việc đã được xác minh.
+This expression can evaluate to true because **one email has type=work** and **another email contains "personal"**. It does not bind both conditions to the same element. This is a dangerous logic bug if a client uses the result to infer a verified work email.
 
-### 4.2. ValuePath trong ngoặc vuông ràng buộc cùng phần tử
+### 4.2. Bracketed ValuePath Binds to the Same Element
 
 ~~~text
 emails[type eq "work" and value co "personal"]
 ~~~
 
-Biểu thức này yêu cầu **ít nhất một email trong mảng** thỏa **cả** điều kiện type và value. Với dữ liệu ví dụ, nó **không khớp**. Để tìm email công việc đúng:
+This requires **at least one email in the array** to satisfy **both** type and value conditions. On the sample data, it **does not match**. To find the right work email:
 
 ~~~text
 emails[type eq "work" and value eq "lan@company.example.invalid"]
 ~~~
 
-**Quy tắc thực hành:** nếu bạn cần một phần tử mảng thỏa đồng thời nhiều điều kiện, hãy dùng **valuePath** đúng cú pháp thay vì kết hợp các `emails.subAttribute` độc lập.
+**Practical rule:** whenever a single array element must satisfy multiple conditions simultaneously, use proper **valuePath** syntax instead of combining independent `emails.subAttribute` clauses.
 
-### 4.3. ValuePath không tự xác nhận email đã được kiểm chứng
+### 4.3. ValuePath Does Not Prove Email Verification
 
-Một User có `emails[type eq "work"]` không chứng minh người đó đang làm việc hoặc đã sở hữu email công việc. Thuộc tính có thể do client nhập hoặc đồng bộ từ nguồn chưa được xác minh. **Identity proofing, nguồn HRIS, trạng thái employment, account linking và quyền** vẫn phải được xử lý theo chính sách.
+Having `emails[type eq "work"]` does not prove the person is currently employed or owns that work email. The attribute may have been entered by a client or synced from an unverified source. **Identity proofing, HRIS source, employment state, account linking, and permissions** must still follow policy.
 
-## 5. Filter thuộc tính Enterprise User extension
+## 5. Filtering Enterprise User Extension Attributes
 
-Ngoài **Core User schema**, SCIM có extension **Enterprise User** với các trường phục vụ ngữ cảnh tổ chức, chẳng hạn `employeeNumber`, `department`, `division`, `costCenter` hoặc `manager` theo cấu trúc được hỗ trợ.
+Beyond the **Core User schema**, SCIM provides the **Enterprise User** extension with organizational fields such as `employeeNumber`, `department`, `division`, `costCenter`, or `manager` per supported structure.
 
-Một tài nguyên minh họa:
+Illustrative resource:
 
 ~~~json
 {
@@ -243,7 +243,7 @@ Một tài nguyên minh họa:
 }
 ~~~
 
-Filter dùng attribute path có **schema URI**:
+Filters use an attribute path with the **schema URI**:
 
 ~~~text
 urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber eq "004281"
@@ -251,24 +251,24 @@ urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber eq "00
 urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department eq "Finance"
 ~~~
 
-Một số provider hỗ trợ cú pháp rút gọn, mapping hoặc tên field riêng; những khác biệt đó **không phải bằng chứng syntax rút gọn là chuẩn SCIM portable**. Client cần tra `/Schemas` và hợp đồng target để biết extension có được công bố, có dữ liệu và có filter được hay không.
+Some providers accept shorthand syntax, custom mappings, or proprietary field names; those differences **do not make shorthand syntax portable standard SCIM**. Clients must consult `/Schemas` and the target contract to verify whether the extension is advertised, populated, and filterable.
 
-### 5.1. Employee number không phải ID tài khoản SCIM
+### 5.1. Employee Number Is Not a SCIM Account ID
 
-| Giá trị | Ai quản lý / phạm vi | Có thể dùng để làm gì? |
+| Value | Controller / Scope | What Can It Be Used For? |
 | --- | --- | --- |
-| `id` | Service provider gán cho resource tại target. | `GET /Users/{id}` hoặc thao tác chính xác tại target. |
-| `externalId` | Client cấp, do provider hỗ trợ, ý nghĩa/phạm vi do tích hợp xác định. | Hỗ trợ correlation nếu hợp đồng quản lý uniqueness rõ. |
-| Enterprise `employeeNumber` | Dữ liệu nhân sự trong extension, theo nguồn và chính sách tổ chức. | Hỗ trợ đối soát với HRIS; cần phạm vi duy nhất/nguồn chuẩn. |
-| `userName` | Giá trị tên đăng nhập/định danh được SCIM provider quản lý theo schema. | Hỗ trợ tìm account; có thể thay đổi theo chính sách. |
-| IAM identity ID | IAM/IGA nội bộ. | Liên kết người với nhiều account ở nhiều ứng dụng. |
-| IdP OIDC `(iss, sub)` | Issuer và subject do OP cung cấp. | Liên kết login SSO với account theo hợp đồng tin cậy. |
+| `id` | Assigned by service provider to resource at target. | `GET /Users/{id}` or exact target operations. |
+| `externalId` | Client-supplied, provider-supported; meaning/scope defined by integration. | Aids correlation if uniqueness contract is clear. |
+| Enterprise `employeeNumber` | HR data in extension, per org source and policy. | Aids reconciliation with HRIS; requires uniqueness scope/authoritative source. |
+| `userName` | Login/identifier managed by SCIM provider per schema. | Aids account lookup; mutable per policy. |
+| IAM identity ID | Internal IAM/IGA. | Links a person across multiple app accounts. |
+| IdP OIDC `(iss, sub)` | Issuer and subject supplied by OP. | Links SSO login to accounts per trust contract. |
 
-`externalId` **không phải** `User.id`, và `employeeNumber` có thể trùng giữa pháp nhân, đợt tái tuyển hoặc hai nguồn HRIS nếu không có namespace. **Không tự liên kết một User vào người chỉ vì filter trả một kết quả**; cần xem cả issuer/source, tenant, employment record và chính sách correlation.
+`externalId` is **not** `User.id`, and `employeeNumber` can collide across legal entities, rehires, or two HRIS sources without namespacing. **Never auto-bind a User to a person simply because a filter returned one result**; inspect issuer/source, tenant, employment record, and correlation policy.
 
-## 6. Thực hiện filter qua GET
+## 6. Executing Filters via GET
 
-SCIM hỗ trợ truy vấn collection bằng HTTP, thường với tham số query `filter`. Ví dụ:
+SCIM supports querying collections over HTTP, commonly with the `filter` query parameter. Example:
 
 ~~~http
 GET /scim/v2/Users?filter=userName%20eq%20%22lan%40example.invalid%22&startIndex=1&count=20 HTTP/1.1
@@ -277,15 +277,15 @@ Accept: application/scim+json
 Authorization: Bearer <provisioning-access-token>
 ~~~
 
-Dạng filter đã giải mã là:
+Decoded filter:
 
 ~~~text
 userName eq "lan@example.invalid"
 ~~~
 
-**Giá trị `filter` trong URL phải được percent-encode** theo quy tắc URI. Đặc biệt dấu cách, dấu nháy, dấu `@`, `[`, `]` và ký tự đặc biệt cần được encode đúng khi gửi URL. Không tự thay ký tự bằng cách cắt nối không escape.
+**The `filter` value in a URL must be percent-encoded** per URI rules. Spaces, quotes, `@`, `[`, `]`, and special characters in particular must be properly encoded in URLs. Never manipulate strings with unescaped slicing/concatenation.
 
-### 6.1. Mẫu kết quả ListResponse
+### 6.1. Sample ListResponse
 
 ~~~json
 {
@@ -306,16 +306,16 @@ userName eq "lan@example.invalid"
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `totalResults`: tổng số tài nguyên khớp theo đáp ứng của provider.
-- `startIndex`: vị trí trang trả về, đánh số từ **1** trong SCIM.
-- `itemsPerPage`: số mục thực sự trong trang.
-- `Resources`: các tài nguyên thỏa filter trên trang, có thể không chứa mọi thuộc tính nếu server áp dụng projection/permissions.
+- `totalResults`: total matching resources reported by the provider.
+- `startIndex`: page offset, **1-based** in SCIM.
+- `itemsPerPage`: actual item count in this page.
+- `Resources`: matching resources on the page, which may omit some attributes if the server applies projection/permissions.
 
-**`HTTP 200` kèm ListResponse không có nghĩa có user phù hợp.** Trường hợp không có kết quả thường có `totalResults: 0` và danh sách rỗng/không có resource theo hợp đồng provider. Client phải kiểm tra cả số kết quả và dữ liệu thực tế trước khi quyết định tạo tài khoản mới.
+**`HTTP 200` with a ListResponse does not mean a matching user exists.** Zero matches normally return `totalResults: 0` and an empty/omitted list per provider contract. Clients must inspect both counts and actual data before deciding to create a new account.
 
-### 6.2. Lọc Group theo tên
+### 6.2. Filtering Groups by Name
 
 ~~~http
 GET /scim/v2/Groups?filter=displayName%20eq%20%22finance-readers%22 HTTP/1.1
@@ -323,15 +323,15 @@ Accept: application/scim+json
 Authorization: Bearer <provisioning-access-token>
 ~~~
 
-Khi tìm đúng Group, **lưu `id` thực tế**. Group `displayName` có thể bị đổi tên hoặc trùng ở nhiều target/tenant nếu không có hợp đồng uniqueness toàn cục. Thao tác sửa membership nên nhắm tới Group ID đã xác minh.
+Once the right Group is found, **persist its actual `id`**. Group `displayName` can be renamed or collide across targets/tenants without global uniqueness contracts. Membership edits should target verified Group IDs.
 
-### 6.3. Filter không đồng nghĩa có quyền xem mọi User
+### 6.3. Filtering Does Not Mean Permission to View Every User
 
-SCIM endpoint thường phục vụ dữ liệu nhạy cảm về danh tính, quan hệ và nhóm. Server cần **xác thực client, phân quyền truy vấn, giới hạn trường trả về và kiểm soát tenant**. Một query hợp lệ về cú pháp có thể bị `403`, lọc dữ liệu theo phạm vi hoặc từ chối vì privacy. **Không chỉnh filter để vượt giới hạn truy cập**; phải dùng credential/scope được cấp hợp lệ cho workflow IAM.
+SCIM endpoints handle sensitive identity, relationship, and group data. Servers must **authenticate clients, authorize queries, restrict returned fields, and enforce tenant isolation**. A syntactically valid query may return `403`, scope-filtered results, or privacy denials. **Never tweak filters to bypass access limits**; use credentials/scopes properly authorized for the IAM workflow.
 
-## 7. POST search: filter nằm trong JSON thay vì query string
+## 7. POST Search: Filter Inside JSON Instead of Query String
 
-SCIM định nghĩa cơ chế **search request** dùng `POST` với body JSON, hữu ích khi biểu thức dài hoặc chứa nhiều ký tự cần encode. Endpoint có thể là `/Users/.search`, `/Groups/.search` hoặc `/.search` theo khả năng của provider.
+SCIM defines a **search request** using `POST` with a JSON body, useful when expressions are long or contain many characters requiring encoding. The endpoint may be `/Users/.search`, `/Groups/.search`, or `/.search` depending on provider capabilities.
 
 ~~~http
 POST /scim/v2/Users/.search HTTP/1.1
@@ -350,34 +350,34 @@ Accept: application/scim+json
 }
 ~~~
 
-Body JSON chứa chuỗi filter đã escape bằng quy tắc JSON. Sau khi parse, server nhận biểu thức:
+The JSON body holds the filter string escaped per JSON rules. Once parsed, the server evaluates:
 
 ~~~text
 active eq true and emails[type eq "work" and value co "@example.invalid"]
 ~~~
 
-**Không phải mọi service provider đều triển khai POST search hoặc mọi endpoint thay thế như nhau.** Cần kiểm tra metadata khả năng và kiểm thử target. Nếu ứng dụng chỉ hỗ trợ GET filter ở collection, client phải dùng cách tích hợp tương thích hoặc áp dụng chiến lược đối soát khác được phép.
+**Not every service provider implements POST search or identical alternative endpoints.** Inspect capability metadata and test the target. If the app only supports GET collection filters, the client must use compatible integration or other authorized reconciliation strategies.
 
-### 7.1. Khi nào chọn GET và khi nào chọn POST?
+### 7.1. When to Choose GET vs. POST
 
-| Tiêu chí | GET với `filter` | POST `.search` |
+| Criterion | GET with `filter` | POST `.search` |
 | --- | --- | --- |
-| Biểu thức ngắn, URL đơn giản | Thuận tiện. | Vẫn có thể dùng nếu hỗ trợ. |
-| Biểu thức dài, nhiều ký tự đặc biệt | Có giới hạn URL ở gateway/proxy. | Body JSON thường dễ quản lý hơn. |
-| Log hạ tầng | Query string có thể xuất hiện trong access log. | Body thường ít xuất hiện trong access log mặc định, nhưng vẫn cần bảo vệ. |
-| Cache/proxy | Có thể chịu ảnh hưởng cache nếu thiết kế không an toàn. | Đảm bảo cache và proxy áp dụng chính sách riêng. |
-| Tương thích | Phụ thuộc `filter.supported` và provider. | Phụ thuộc provider hỗ trợ search endpoint. |
+| Short expressions, simple URLs | Convenient. | Still usable if supported. |
+| Long expressions, many special characters | Subject to gateway/proxy URL limits. | JSON body is usually easier to manage. |
+| Infrastructure logs | Query strings may appear in access logs. | Bodies appear less in default access logs, though still need protection. |
+| Caching/proxies | May be affected by caching if designed unsafely. | Ensure caches and proxies apply appropriate policies. |
+| Compatibility | Depends on `filter.supported` and provider. | Depends on provider search endpoint support. |
 
-**POST search là đọc/tìm kiếm**, không có nghĩa “POST tạo mới”. Đừng trộn `POST /Users/.search` với `POST /Users`.
+**POST search is a read/search operation**, not “POST create.” Never confuse `POST /Users/.search` with `POST /Users`.
 
-## 8. SCIM PATCH valuePath khác query filter ra sao?
+## 8. How SCIM PATCH valuePath Differs from Query Filters
 
-Một bộ lọc xuất hiện ở hai ngữ cảnh dễ bị nhầm:
+A filter-like expression appears in two easily confused contexts:
 
-1. **Query filter** trong `GET /Users?filter=...` hoặc SearchRequest, dùng để **tìm tài nguyên**.
-2. **ValuePath** trong `PATCH`, ví dụ `members[value eq "u-9008"]`, dùng để chọn **phần tử bên trong tài nguyên đã biết**.
+1. **Query filter** in `GET /Users?filter=...` or SearchRequest, used to **find resources**.
+2. **ValuePath** in `PATCH`, such as `members[value eq "u-9008"]`, used to select **elements inside an already-known resource**.
 
-Ví dụ nhóm `g-prod-23` chứa User `u-9008`. IAM xác định phải thu hồi membership khi nhân viên Mover/Leaver:
+Example: group `g-prod-23` contains User `u-9008`. IAM determines membership must be revoked on Mover/Leaver:
 
 ~~~http
 PATCH /scim/v2/Groups/g-prod-23 HTTP/1.1
@@ -397,31 +397,31 @@ Content-Type: application/scim+json
 }
 ~~~
 
-**Giải thích chính xác:**
+**Exact explanation:**
 
-- `/Groups/g-prod-23` xác định **Group cần sửa**.
-- `members[...]` là **PATCH operation path**, không phải `filter` query.
-- `value eq "u-9008"` chọn phần tử member có `value` là SCIM User ID tại chính provider.
-- `remove` yêu cầu gỡ membership đó theo hành vi PATCH của server.
-- Kết quả PATCH thành công cần **GET lại Group/membership** và khi cần **kiểm tra quyền thực tế tại ứng dụng**.
+- `/Groups/g-prod-23` identifies **the Group to edit**.
+- `members[...]` is a **PATCH operation path**, not a `filter` query parameter.
+- `value eq "u-9008"` selects the member entry whose `value` is the SCIM User ID at that provider.
+- `remove` requests removing that membership per server PATCH behavior.
+- A successful PATCH requires **GETting the Group/membership again** and, when needed, **verifying actual permissions in the app**.
 
-**Đừng tự giả định “PATCH remove lặp lại vô hạn luôn trả thành công”.** Provider có thể khác nhau về xử lý đường dẫn không tồn tại, optimistic concurrency và response. Một retry an toàn nên **đọc lại trạng thái trước** rồi quyết định có cần thử tiếp.
+**Never assume “infinite PATCH remove retries always succeed.”** Providers differ in handling missing paths, optimistic concurrency, and responses. Safe retries should **re-read state first** before deciding to try again.
 
-### 8.1. Vì sao không nên thay danh sách members bằng snapshot cũ?
+### 8.1. Why Not Replace the members List with an Old Snapshot?
 
-Nếu thay toàn bộ mảng members bằng `PUT` hoặc PATCH replace, một bản ghi stale có thể vô tình **xóa người mới được thêm** hoặc **thêm lại người vừa bị gỡ**. Khi phải ghi theo snapshot, áp dụng đồng bộ/ETag/`If-Match` nếu provider hỗ trợ và đọc lại sau ghi.
+Replacing the entire `members` array via `PUT` or PATCH replace from a stale record can accidentally **delete newly added people** or **re-add someone just removed**. Whenever snapshot writes are unavoidable, use concurrency/ETag/`If-Match` if supported and read back after writing.
 
-**Không nhầm filter với một transaction.** Filter tìm resource hoặc phần tử, nhưng không cung cấp khóa đồng thời, nguyên tử xuyên ứng dụng hoặc bảo đảm kết quả áp dụng ngay lập tức.
+**Never confuse a filter with a transaction.** Filters locate resources or elements, yet provide no concurrency locking, cross-app atomicity, or instant enforcement guarantees.
 
-## 9. Khả năng filter của server: ServiceProviderConfig và Schemas
+## 9. Server Filter Capabilities: ServiceProviderConfig and Schemas
 
-SCIM định nghĩa các tài nguyên metadata phục vụ khám phá khả năng, đáng chú ý là:
+SCIM defines metadata resources for capability discovery, notably:
 
-- `GET /ServiceProviderConfig`: khả năng như hỗ trợ filter, PATCH, bulk, sort, ETag và giới hạn.
-- `GET /Schemas`: schema/attribute definition được provider công bố.
-- `GET /ResourceTypes`: loại tài nguyên và schema extension tương ứng.
+- `GET /ServiceProviderConfig`: capabilities such as filter, PATCH, bulk, sort, ETag support, and limits.
+- `GET /Schemas`: schema/attribute definitions published by the provider.
+- `GET /ResourceTypes`: resource types and corresponding extension schemas.
 
-Một phần response minh họa của `/ServiceProviderConfig`:
+Illustrative excerpt of `/ServiceProviderConfig`:
 
 ~~~json
 {
@@ -444,37 +444,37 @@ Một phần response minh họa của `/ServiceProviderConfig`:
 }
 ~~~
 
-**Đây là ví dụ rút gọn**, không phải toàn bộ resource bắt buộc. Không tự suy ra provider thực tế hỗ trợ mọi tổ hợp filter chỉ vì `filter.supported = true`. Các đường dẫn complex, extension schema, phân trang lớn hoặc giá trị `not` có thể có hạn chế triển khai và cần kiểm thử.
+**This is an abbreviated example**, not the full mandatory resource. Never infer that a real provider supports every filter combination merely because `filter.supported = true`. Complex paths, extension schemas, deep pagination, or `not` clauses may have implementation limits and need testing.
 
-### 9.1. `caseExact` và `returned` trong Schema
+### 9.1. `caseExact` and `returned` in Schemas
 
-SCIM schema metadata có thể mô tả kiểu, tính nhiều giá trị, `caseExact`, `uniqueness`, `mutability`, `returned` và thuộc tính phụ. Chúng ảnh hưởng cách client diễn giải filter và kết quả:
+SCIM schema metadata can describe types, multi-valuedness, `caseExact`, `uniqueness`, `mutability`, `returned`, and sub-attributes. They govern how clients interpret filters and results:
 
-| Thuộc tính schema | Ảnh hưởng |
+| Schema Property | Impact |
 | --- | --- |
-| `type` | Xác định giá trị chuỗi, boolean, number, dateTime, complex... để so sánh đúng. |
-| `multiValued` | Chỉ ra có thể có nhiều giá trị; cần cân nhắc valuePath và điều kiện cùng phần tử. |
-| `caseExact` | Quy định ngữ nghĩa phân biệt hoa/thường cho so sánh chuỗi. |
-| `uniqueness` | Cung cấp ràng buộc duy nhất trong phạm vi mà schema định nghĩa. |
-| `mutability` | Chỉ ra quy tắc sửa thuộc tính; ảnh hưởng workflow provisioning. |
-| `returned` | Quy định khi nào thuộc tính được trả trong representation; không nên xem “không thấy trong response” luôn đồng nghĩa “không có trong DB”. |
+| `type` | Identifies string, boolean, number, dateTime, complex, etc. for accurate comparison. |
+| `multiValued` | Indicates multiple values are possible; requires valuePath and same-element conditions. |
+| `caseExact` | Governs case sensitivity semantics for string matching. |
+| `uniqueness` | States uniqueness constraints within the schema-defined scope. |
+| `mutability` | Specifies edit rules; impacts provisioning workflows. |
+| `returned` | Governs when attributes appear in representations; never equate “absent from response” automatically with “absent from DB.” |
 
-Với extension hoặc thuộc tính không hỗ trợ lọc, provider có thể từ chối yêu cầu. **Không thay metadata schema bằng suy đoán từ một JSON response cá biệt**.
+For extensions or non-filterable attributes, providers may reject requests. **Never replace schema metadata with guesses from a single sample JSON response.**
 
-### 9.2. Khi provider không hỗ trợ filter
+### 9.2. When a Provider Does Not Support Filtering
 
-SCIM có thể từ chối filter vì không triển khai hoặc vì filter không hợp lệ. Theo SCIM protocol, **`501 Not Implemented`** có thể biểu thị không hỗ trợ filtering; lỗi cú pháp thường là **`400 Bad Request`**, có thể đi kèm SCIM error type `invalidFilter`.
+SCIM may reject filters either because filtering is unimplemented or because the filter is invalid. Under the SCIM protocol, **`501 Not Implemented`** may indicate lack of filtering support; syntax errors typically return **`400 Bad Request`**, possibly with SCIM error type `invalidFilter`.
 
-Client nên:
-1. Kiểm tra khả năng được công bố.
-2. Giới hạn filter ở các thuộc tính/toán tử provider hỗ trợ.
-3. Dùng bản ghi ID đã lưu khi có thể.
-4. Chỉ dùng fallback như **đọc trang có giới hạn và đối soát** nếu được phép về bảo mật, quy mô và dữ liệu.
-5. Cảnh báo operator khi không thể tìm đúng account với độ tin cậy cần thiết; **không đoán** target ID.
+Clients should:
+1. Inspect advertised capabilities.
+2. Restrict filters to attributes/operators supported by the provider.
+3. Use stored ID records whenever available.
+4. Fall back to **bounded paginated reads and reconciliation** only when allowed by security, scale, and data policies.
+5. Alert operators when accounts cannot be located with required confidence; **never guess** target IDs.
 
-## 10. Phân trang, sắp xếp và tập kết quả không ổn định
+## 10. Pagination, Sorting, and Unstable Result Sets
 
-SCIM dùng phân trang với `startIndex` và `count`. `startIndex` có **giá trị bắt đầu từ 1**, `count` là số mục client đề nghị lấy, provider có thể áp giới hạn hoặc trả ít hơn.
+SCIM paginates with `startIndex` and `count`. `startIndex` is **1-based**, and `count` is the page size requested by the client, though providers may cap or return fewer items.
 
 ~~~http
 GET /scim/v2/Users?filter=active%20eq%20true&startIndex=1&count=100 HTTP/1.1
@@ -482,50 +482,50 @@ Authorization: Bearer <provisioning-access-token>
 Accept: application/scim+json
 ~~~
 
-Để duyệt nhiều trang, client dùng `itemsPerPage` và `totalResults` được trả về theo ngữ nghĩa provider, đồng thời phải xử lý các trường hợp có thay đổi dữ liệu trong lúc quét.
+To walk multiple pages, the client uses returned `itemsPerPage` and `totalResults` per provider semantics while handling data mutations during scans.
 
-### 10.1. Ví dụ luồng quét đối soát
+### 10.1. Example Reconciliation Scan Flow
 
 ~~~text
-Filter mục tiêu: active eq true
+Target filter: active eq true
 
-Trang 1: startIndex=1, count=100
+Page 1: startIndex=1, count=100
 Response: totalResults=245, itemsPerPage=100
 
-Trang 2: startIndex=101, count=100
+Page 2: startIndex=101, count=100
 Response: totalResults=245, itemsPerPage=100
 
-Trang 3: startIndex=201, count=100
+Page 3: startIndex=201, count=100
 Response: totalResults=245, itemsPerPage=45
 ~~~
 
-Đây là **ví dụ tập dữ liệu đứng yên**. Trong thực tế, giữa các trang có thể phát sinh Joiner, Mover, Leaver; tổng số và vị trí phần tử thay đổi. **SCIM pagination không tự bảo đảm một snapshot nguyên tử** khi provider đang cập nhật dữ liệu.
+This is a **static dataset example**. In reality, Joiner, Mover, and Leaver events can occur between pages, shifting totals and element positions. **SCIM pagination does not guarantee an atomic snapshot** while the provider mutates data.
 
-### 10.2. Khuyến nghị khi cần đối soát tập lớn
+### 10.2. Recommendations for Large-Scale Reconciliation
 
-- Phân biệt **quét inventory** với **truy vấn lookup một user**; lookup một user nên dùng khóa có chỉ mục hoặc mapping sẵn.
-- Ưu tiên lọc hẹp theo `id`/`externalId`/`userName` hoặc thuộc tính tương thích, thay vì quét toàn bộ nếu không cần.
-- Đặt giới hạn `count` và thời gian; tôn trọng `maxResults`, rate limit và quyền truy cập dữ liệu.
-- Nếu provider hỗ trợ `sortBy` và `sortOrder`, có thể dùng để tăng tính ổn định, nhưng **sort không thay thế snapshot isolation**.
-- Khi cần incremental reconciliation, có thể xét `meta.lastModified` theo hợp đồng timestamp của provider, kèm **cửa sổ chồng lấn, deduplication và kiểm tra trạng thái hiện hành** để giảm bỏ sót.
-- Với dữ liệu biến động nhanh hoặc độ quan trọng cao, chạy **full reconciliation định kỳ** hoặc phương thức đồng bộ khác khi được cho phép.
-- Ghi lại điểm bắt đầu/kết thúc, phạm vi truy vấn, số trang, mục thiếu/trùng và các lỗi chưa xử lý.
+- Separate **inventory scans** from **single-user lookups**; single-user lookups should use indexed keys or stored mappings.
+- Prefer narrow filters on `id`/`externalId`/`userName` or compatible attributes instead of full scans when unnecessary.
+- Bound `count` and duration; respect `maxResults`, rate limits, and data access permissions.
+- If the provider supports `sortBy` and `sortOrder`, use them to improve stability, yet **sorting does not replace snapshot isolation**.
+- For incremental reconciliation, consider `meta.lastModified` per the provider's timestamp contract, paired with **overlap windows, deduplication, and current-state checks** to reduce missed records.
+- For fast-changing or high-criticality data, run **periodic full reconciliation** or other authorized sync mechanisms.
+- Log start/end times, query scope, page counts, missing/duplicate entries, and unresolved errors.
 
-**Không tự cho rằng `meta.lastModified` luôn phản ánh mọi thay đổi bên trong group hoặc mọi entitlement tại ứng dụng**. Cần kiểm chứng target có cập nhật timestamp tương ứng và có cho phép lọc trường này không.
+**Never assume `meta.lastModified` always reflects every group membership change or in-app entitlement.** Verify whether the target updates that timestamp and allows filtering on it.
 
-## 11. Lọc và chuẩn hóa chuỗi an toàn
+## 11. Safe String Filtering and Normalization
 
-### 11.1. Không nối giá trị người dùng vào filter mà không escape
+### 11.1. Never Concatenate User Values Unescaped Into Filters
 
-Filter dùng chuỗi trong dấu nháy. Nếu client xây:
+Filters wrap strings in quotes. If a client builds:
 
 ~~~text
 filter = 'userName eq "' + userSuppliedName + '"'
 ~~~
 
-một giá trị chứa dấu `"`, dấu `\\` hoặc ký tự đặc biệt có thể làm hỏng cú pháp, dẫn đến kết quả sai hoặc mở rộng filter ngoài dự kiến nếu ứng dụng/server xử lý không chặt chẽ.
+a value containing `"`, `\\`, or special characters can break syntax, producing wrong results or unexpected filter expansion if the app/server validates loosely.
 
-Ví dụ JavaScript **minh họa cách xây filter cho một attribute cố định**:
+JavaScript example **illustrating how to build a filter for a fixed attribute**:
 
 ~~~javascript
 function buildUserNameFilter(userName) {
@@ -533,9 +533,9 @@ function buildUserNameFilter(userName) {
     throw new Error("Invalid username");
   }
 
-  // Chỉ chấp nhận tên thuộc tính cố định từ ứng dụng.
-  // JSON string literal có quy tắc escape tương thích với
-  // string literal trong SCIM filter.
+  // Accept only a fixed attribute name from the application.
+  // JSON string literals have escaping rules compatible with
+  // string literals in SCIM filters.
   return "userName eq " + JSON.stringify(userName);
 }
 
@@ -543,117 +543,117 @@ const filter = buildUserNameFilter('lan"test@example.invalid');
 const uri = "/scim/v2/Users?filter=" + encodeURIComponent(filter);
 ~~~
 
-**Đây không phải thư viện SCIM hoàn chỉnh.** Trong sản phẩm thực, cần xác minh giới hạn ký tự, encoding, normalization, attribute type, cách escape của client library và provider. Nếu cho phép chọn thuộc tính để lọc, thuộc tính và toán tử phải lấy từ **allowlist schema được duyệt**, không lấy nguyên đoạn filter tùy ý do client không tin cậy gửi vào.
+**This is not a complete SCIM library.** Production code must verify character limits, encoding, normalization, attribute types, client library escaping, and provider specifics. If callers can choose filter attributes, attributes and operators must come from an **approved schema allowlist**, never raw filter fragments from untrusted clients.
 
-### 11.2. Chuẩn hóa có thể làm thay đổi kết quả
+### 11.2. Normalization Can Alter Results
 
-Các trường như `userName`, email hoặc mã nhân viên có chính sách:
-- Có phân biệt hoa/thường không?
-- Có chuẩn hóa Unicode hoặc khoảng trắng không?
-- Có cho phép nhiều email/alias không?
-- Có thể được tái sử dụng sau Leaver không?
-- Phạm vi uniqueness là một tenant, một directory hay toàn doanh nghiệp?
-- Có thể thay đổi khi đổi tên, chuyển bộ phận, tái tuyển không?
+Fields like `userName`, email, or employee number have policies:
+- Case-sensitive or case-insensitive?
+- Unicode or whitespace normalization?
+- Multiple emails/aliases allowed?
+- Recyclable after Leaver?
+- Uniqueness scoped to one tenant, one directory, or enterprise-wide?
+- Mutable on name change, department transfer, or rehire?
 
-Filter `eq` chỉ có ý nghĩa đúng khi client hiểu **ngữ nghĩa thuộc tính**. Không tự chuyển email thành lowercase hoặc xóa dấu tiếng Việt rồi giả định server áp dụng cùng quy tắc, nhất là trong trường `caseExact=true`.
+An `eq` filter is only accurate when the client understands **attribute semantics**. Never blindly lowercase emails or strip Vietnamese diacritics assuming the server applies the same rules, especially when `caseExact=true`.
 
-### 11.3. Không biến filter thành công cụ dò thông tin nhân sự
+### 11.3. Prevent Filters from Becoming Employee Enumeration Tools
 
-Các truy vấn như `userName sw "a"` hoặc `emails.value co "@company.example.invalid"` có thể được lạm dụng để liệt kê account. Cần:
+Queries like `userName sw "a"` or `emails.value co "@company.example.invalid"` can be abused to enumerate accounts. Enforce:
 
-- Authentication và authorization cho SCIM API client.
-- Scope quyền tối thiểu, giới hạn tenant và resource type.
-- Rate limiting, size/result caps, timeout và logging phù hợp.
-- Chỉ trả attribute cần thiết theo chính sách; bảo vệ PII và audit.
-- Không công khai endpoint SCIM cho người dùng cuối không có quyền.
-- Không dùng filter response để tiết lộ account tồn tại qua thông báo hỗ trợ công khai.
+- Authentication and authorization for SCIM API clients.
+- Least-privilege scopes, tenant isolation, and resource type limits.
+- Rate limiting, size/result caps, timeouts, and appropriate logging.
+- Returning only policy-required attributes; PII protection and auditing.
+- Never exposing SCIM endpoints to unauthorized end users.
+- Never using filter responses to leak account existence through public support messages.
 
-## 12. Filter trong workflow Joiner
+## 12. Filters in Joiner Workflows
 
-### 12.1. Bài toán account correlation trước khi tạo
+### 12.1. Pre-Creation Account Correlation
 
-Khi nhân viên mới bắt đầu, HRIS/Identity Enrollment thường xác nhận **person identity**, employment record và các thuộc tính có thẩm quyền. SCIM client cần biết liệu target đã có account hợp lệ hay chưa.
+When a new employee starts, HRIS/Identity Enrollment confirms **person identity**, employment record, and authoritative attributes. The SCIM client must check whether a valid target account already exists.
 
-Workflow tham khảo:
+Reference workflow:
 
 ~~~mermaid
 flowchart TD
-    H["HRIS: Joiner, identity/employee record"] --> I["IAM xác minh identity và effective date"]
-    I --> B{"Đã có target account binding?"}
-    B -->|Có| G["GET /Users/{id}, xác minh owner và trạng thái"]
-    B -->|Không| F["SCIM filter theo khóa correlation phù hợp"]
-    F --> R{"Số ứng viên và độ tin cậy?"}
-    R -->|0 ứng viên| C["Tạo mới sau kiểm tra policy và điều kiện"]
-    R -->|1 ứng viên nhưng cần xác minh| V["Xác nhận source, tenant, user mapping"]
-    R -->|Nhiều hoặc mâu thuẫn| M["Dừng: manual identity review"]
-    V -->|Khớp chắc chắn| L["Lưu IAM identity ↔ target account ID"]
-    V -->|Không khớp| M
+    H["HRIS: Joiner, identity/employee record"] --> I["IAM verifies identity and effective date"]
+    I --> B{"Target account binding exists?"}
+    B -->|Yes| G["GET /Users/{id}, verify owner and status"]
+    B -->|No| F["SCIM filter using valid correlation key"]
+    F --> R{"Candidate count and confidence?"}
+    R -->|0 candidates| C["Create new after policy & condition checks"]
+    R -->|1 candidate needing verification| V["Confirm source, tenant, user mapping"]
+    R -->|Multiple or conflicting| M["Halt: manual identity review"]
+    V -->|Certain match| L["Save IAM identity ↔ target account ID"]
+    V -->|Mismatch| M
     C --> L
     G --> L
-    L --> P["Provision entitlements theo RBAC/ABAC"]
-    P --> A["Readback và audit"]
+    L --> P["Provision entitlements per RBAC/ABAC"]
+    P --> A["Readback and audit"]
 ~~~
 
-### 12.2. Thứ tự lookup đề xuất
+### 12.2. Recommended Lookup Order
 
-| Bước | Điều kiện | Hành động |
+| Step | Condition | Action |
 | --- | --- | --- |
-| 1 | IAM đã lưu target account ID đáng tin. | `GET /Users/{id}` và đối chiếu thuộc tính/trạng thái. |
-| 2 | Không có binding, provider hỗ trợ `externalId` với uniqueness theo hợp đồng. | Query `externalId eq "..."` trong đúng tenant. |
-| 3 | Có extension employee number từ nguồn HR đã xác minh. | Lọc bằng attribute path Enterprise User, kiểm tra phạm vi uniqueness. |
-| 4 | Chỉ có username/email. | Lọc để tìm **ứng viên**, không dùng kết quả duy nhất như bằng chứng danh tính tuyệt đối. |
-| 5 | Không thể phân giải đáng tin. | Dừng hoặc chuyển review; không tự liên kết/tạo đè tài khoản. |
+| 1 | IAM stores a trusted target account ID. | `GET /Users/{id}` and verify attributes/status. |
+| 2 | No binding; provider supports `externalId` with contractual uniqueness. | Query `externalId eq "..."` within the right tenant. |
+| 3 | Verified HR extension employee number available. | Filter via Enterprise User attribute path; check uniqueness scope. |
+| 4 | Only username/email available. | Filter to find **candidates**; never treat a single hit as absolute proof of identity. |
+| 5 | Cannot resolve reliably. | Halt or route to review; never auto-link or overwrite accounts. |
 
-**Tìm 0 kết quả không chứng minh tuyệt đối user chưa tồn tại**: server có thể hạn chế scope, filter không hỗ trợ, dữ liệu chưa đồng bộ hoặc account dùng alias khác. Với ứng dụng quan trọng, cần xác định độ tin cậy của phương pháp correlation trước khi tạo mới, tránh duplicate và orphaned account.
+**Finding 0 results does not prove absolutely that no user exists**: the server may restrict scope, lack filter support, lag in sync, or store aliases. For critical apps, evaluate correlation reliability before creating anew to prevent duplicates and orphan accounts.
 
-## 13. Filter trong Mover: nhóm, vai trò và trạng thái
+## 13. Filters in Mover: Groups, Roles, and Status
 
-Khi nhân viên đổi vai trò, IAM cần tính lại **desired access** dựa trên các assignment đang có hiệu lực, RBAC/ABAC, approver và SoD. Filter giúp xác định tài nguyên sẽ cập nhật, nhưng không tự xác định tập quyền hợp lệ.
+When an employee changes roles, IAM must recompute **desired access** from active assignments, RBAC/ABAC, approvers, and SoD. Filters locate resources to update, yet do not themselves define valid permissions.
 
-Ví dụ một nhân viên chuyển từ Operations sang Finance:
+Example of an employee transferring from Operations to Finance:
 
-| Đối tượng | Trạng thái trước | Desired sau | Tác vụ |
+| Object | Prior State | Desired After | Task |
 | --- | --- | --- | --- |
-| `ops-prod-deployers` | Có membership. | Không còn hợp lệ. | Xác định Group ID và gỡ membership, readback. |
-| `finance-report-readers` | Chưa có. | Được cấp sau policy/approval. | Tìm Group ID, thêm đúng member và xác minh. |
-| `all-employees` | Có membership. | Vẫn hợp lệ. | Giữ nguyên. |
-| `cloud-admins` qua nested group | Có đường quyền gián tiếp. | Không còn hợp lệ. | Tìm đường quyền và thu hồi ở nguồn có thẩm quyền. |
-| `finance-payment-approve` | Chưa có. | Chưa đủ approval/SoD. | Không tự cấp chỉ vì role name phù hợp. |
+| `ops-prod-deployers` | Member. | No longer valid. | Locate Group ID, remove membership, read back. |
+| `finance-report-readers` | Not yet member. | Granted after policy/approval. | Locate Group ID, add exact member, verify. |
+| `all-employees` | Member. | Still valid. | Keep unchanged. |
+| `cloud-admins` via nested group | Indirect access path. | No longer valid. | Trace access path and revoke at authoritative source. |
+| `finance-payment-approve` | Not yet member. | Lacks approval/SoD. | Never auto-grant simply because role name matches. |
 
-### 13.1. Tìm Group và kiểm tra member
+### 13.1. Finding Groups and Checking Members
 
-Client có thể lọc:
+Clients can filter:
 
 ~~~text
 displayName eq "ops-prod-deployers"
 ~~~
 
-Sau đó lấy đúng `Group.id`, tra `members` nếu provider trả và hỗ trợ. Một số provider có thể hỗ trợ tìm Group chứa User bằng filter như:
+Then capture the exact `Group.id` and inspect `members` if returned and supported. Some providers support finding Groups containing a User via a filter like:
 
 ~~~text
 members.value eq "u-9008"
 ~~~
 
-Tuy nhiên, **khả năng lọc trên group members không được bảo đảm trong mọi provider**. Nhiều hệ thống không biểu diễn đầy đủ **nested group, dynamic group, role được cấp trực tiếp hoặc quyền cloud** qua Group resource SCIM. Phải dùng API hoặc đối soát bổ sung khi cần đánh giá quyền thực tế.
+However, **filtering on group members is not guaranteed across all providers**. Many systems do not represent **nested groups, dynamic groups, directly granted roles, or cloud permissions** fully through SCIM Group resources. Use supplemental APIs or reconciliation when evaluating effective permissions.
 
-### 13.2. Filter không xóa quyền cũ
+### 13.2. Filters Do Not Remove Old Permissions
 
-Sau khi tìm group, phải thực hiện **PATCH/logic provisioning** tương ứng và **kiểm tra actual state**. Một response filter không còn thấy user trong group SCIM **không chứng minh** role local, token, session hoặc quyền được cấp trực tiếp tại ứng dụng đã mất. Đây là khác biệt giữa **query** và **deprovisioning**.
+After locating a group, execute the corresponding **PATCH/provisioning logic** and **check actual state**. A filter response no longer showing the user in a SCIM group **does not prove** local roles, tokens, sessions, or directly granted app permissions are gone. That is the difference between **querying** and **deprovisioning**.
 
-## 14. Filter trong Leaver: disable, revoke và đối soát
+## 14. Filters in Leaver: Disabling, Revoking, and Reconciling
 
-Leaver là tình huống phải chặn quyền truy cập theo thời điểm tổ chức xác định. IAM có thể dùng filter để:
-- Tìm account đích khi không có binding ID đáng tin, trong phạm vi đã cho phép.
-- Xác nhận các account còn `active` sau sự kiện chấm dứt.
-- Tra nhóm/entitlement còn gắn với User tại target.
-- Tìm những trường hợp cần remediation khi provisioning thất bại.
-- Thực hiện reconciliation theo danh sách Leaver được nguồn nhân sự phê duyệt.
+Leaver requires blocking access at the organization-defined time. IAM can use filters to:
+- Locate target accounts when lacking a trusted ID binding, within permitted scope.
+- Identify accounts still `active` after termination events.
+- Check groups/entitlements still attached to the User at the target.
+- Spot cases needing remediation when provisioning failed.
+- Reconcile against HR-approved Leaver lists.
 
-**Tuyệt đối không dùng query `active eq false` như thao tác vô hiệu hóa tài khoản**: filter chỉ *đọc* các tài nguyên có thuộc tính false; nó **không đổi** `active` của bất kỳ User nào.
+**Never use an `active eq false` query as an account deactivation action**: a filter only *reads* resources whose attribute is false; it **does not change** `active` on any User.
 
-### 14.1. Ví dụ kế hoạch disable User
+### 14.1. Example User Disable Plan
 
-Khi đã xác minh `User.id = u-9008`, một thao tác hợp lệ nếu server hỗ trợ:
+Once `User.id = u-9008` is verified, a valid operation if supported by the server:
 
 ~~~http
 PATCH /scim/v2/Users/u-9008 HTTP/1.1
@@ -674,70 +674,70 @@ Content-Type: application/scim+json
 }
 ~~~
 
-**`active=false` là trạng thái tài nguyên theo SCIM**; ứng dụng có thể có cơ chế khác về khóa phiên, local login, token và entitlement. Sau PATCH, cần `GET /Users/u-9008` và kiểm tra thực tế application access, không chỉ nhìn response thành công.
+**`active=false` is a SCIM resource state**; the application may handle sessions, local logins, tokens, and entitlements separately. After PATCH, run `GET /Users/u-9008` and check actual application access rather than stopping at the success response.
 
-### 14.2. Từ chối đăng nhập tại IdP không đồng nghĩa toàn bộ đích đã bị chặn
+### 14.2. Denying Sign-In at the IdP Does Not Block All Targets
 
-**IdP/SSO** điều khiển xác thực đăng nhập của người dùng theo chính sách, còn **SCIM** cập nhật User/Group tại target. Disable IdP có thể chặn login mới, nhưng session ứng dụng, API key, personal access token hoặc local account vẫn có thể còn đường truy cập. **SCIM filter có thể giúp phát hiện account**, nhưng việc chặn quyền đòi hỏi deprovisioning và readback ở từng hệ thống.
+**IdP/SSO** controls user login authentication per policy, while **SCIM** updates Users/Groups at targets. Disabling the IdP blocks new logins, yet app sessions, API keys, personal access tokens, or local accounts may remain open. **SCIM filters can help discover accounts**, while blocking access requires per-system deprovisioning and readback.
 
-## 15. Trường hợp đặc biệt: tài khoản dịch vụ và workload
+## 15. Special Case: Service Accounts and Workloads
 
-**Service account** hoặc **workload identity** có thể xuất hiện dưới dạng SCIM User ở một số ứng dụng, nhưng không nên mặc định chúng thuộc một nhân viên HRIS hay chịu mọi sự kiện JML của người đó.
+**Service accounts** or **workload identities** may appear as SCIM Users in some applications, yet must never be assumed to belong to an HRIS employee or follow that person's JML events.
 
-Ví dụ, một job `billing-etl` có account `svc-billing-01` và được cấp group `report-readers`. Khi engineer sở hữu workload chuyển vai trò:
-1. Kiểm tra **owner/team** mới của service identity.
-2. Thu hồi quyền quản trị cá nhân đã hết căn cứ.
-3. Đánh giá secrets/certificates và khả năng người cũ còn truy cập.
-4. Chỉ thay group membership của workload khi **nhu cầu dịch vụ/chính sách quyền** thay đổi.
-5. Giữ audit và kế hoạch rotation/deprovision đúng vòng đời workload.
+For example, job `billing-etl` uses account `svc-billing-01` in group `report-readers`. When the engineer owning the workload changes roles:
+1. Check the service identity's new **owner/team**.
+2. Revoke unneeded personal administrative rights.
+3. Evaluate secrets/certificates and whether the former owner still has access.
+4. Change workload group memberships only when **service needs/permission policies** change.
+5. Maintain audit trails and rotation/deprovisioning schedules per workload lifecycle.
 
-Filter theo tên `svc-*` hoặc `userType eq "Service"` chỉ là **quy ước dữ liệu** nếu provider/tổ chức thực sự sử dụng nó; không có chuẩn chung rằng mọi service account phải có giá trị `userType` đó. Không gỡ quyền workload đang vận hành chỉ vì filter tên có chuỗi “svc”.
+Filtering by `svc-*` or `userType eq "Service"` is purely a **data convention** if actually adopted by the provider/org; no universal standard guarantees all service accounts carry that `userType`. Never strip permissions from a running workload simply because a name filter matched “svc”.
 
-## 16. Tình huống xuyên suốt: Joiner → Mover → Leaver
+## 16. End-to-End Scenario: Joiner → Mover → Leaver
 
-**Bối cảnh:** Công ty có HRIS, IAM/IGA, IdP dùng SSO và ứng dụng Analytics hỗ trợ SCIM. Nhân viên **Lan** có IAM identity `person-2048` và employee number `004281`. Provider Analytics sử dụng `User.id = u-9008` và Group resources riêng.
+**Context:** A company runs HRIS, IAM/IGA, an SSO IdP, and a SCIM-capable Analytics app. Employee **Lan** has IAM identity `person-2048` and employee number `004281`. The Analytics provider uses `User.id = u-9008` and dedicated Group resources.
 
-### 16.1. Joiner — tìm đúng User trước khi tạo
+### 16.1. Joiner — Finding the Exact User Before Creating
 
 ~~~text
-IAM đã biết: person-2048; employeeNumber=004281
-Target Analytics: chưa có account binding trong inventory
+IAM knows: person-2048; employeeNumber=004281
+Target Analytics: no account binding in inventory yet
 
-Bước 1: Kiểm tra target schema/ServiceProviderConfig.
-Bước 2: Query Enterprise employeeNumber hoặc externalId nếu hợp đồng hỗ trợ.
-Bước 3: Đánh giá các kết quả; nếu mâu thuẫn, chuyển manual review.
-Bước 4: Tạo hoặc liên kết User, lưu User.id=u-9008.
-Bước 5: Cấp nhóm/quyền được duyệt, readback.
+Step 1: Check target schemas/ServiceProviderConfig.
+Step 2: Query Enterprise employeeNumber or externalId if supported by contract.
+Step 3: Evaluate results; if conflicting, route to manual review.
+Step 4: Create or link User, store User.id=u-9008.
+Step 5: Grant approved groups/permissions, read back.
 ~~~
 
-Không kết luận tự động “một user có cùng email là cùng một người”. Hãy xác minh nguồn nhân sự, tenant, mã quan hệ và lịch sử tài khoản, nhất là khi email/username từng được tái sử dụng.
+Never auto-conclude “a user with the same email is the same person.” Verify HR source, tenant, relationship ID, and account history, especially when emails/usernames were ever recycled.
 
-### 16.2. Mover — gỡ nhóm cũ, không chỉ thêm nhóm mới
+### 16.2. Mover — Removing Old Groups, Not Only Adding New Ones
 
-Khi Lan chuyển sang Finance, IAM tính desired state:
+When Lan transfers to Finance, IAM computes desired state:
 
 ~~~text
 KEEP:      all-employees
 REMOVE:    ops-prod-deployers
-GRANT:     finance-report-readers (nếu policy/approval hợp lệ)
+GRANT:     finance-report-readers (if policy/approval valid)
 REVIEW:    direct app roles, nested groups, temporary exceptions
 ~~~
 
-Connector query Group `displayName` để lấy `Group.id` đúng tenant, dùng membership path chuẩn/được hỗ trợ để gỡ User ID tương ứng. Sau đó đọc lại Group và đối soát quyền thực tế. **Filter chọn đúng Group không tự gỡ quyền.**
+The connector queries Group `displayName` to get `Group.id` in the right tenant and uses standard/supported membership paths to remove the matching User ID. Then it reads back the Group and reconciles actual permissions. **A filter finding the right Group does not revoke permissions itself.**
 
-### 16.3. Leaver — dừng quyền vào đúng thời điểm
+### 16.3. Leaver — Stopping Access on Time
 
-Khi HRIS gửi Leaver event:
-- IAM dùng binding `u-9008` đã lưu, không cần dò lại bằng email.
-- SCIM PATCH hoặc thao tác tương đương disable account khi đến mốc chính sách.
-- Kiểm tra Group membership, ứng dụng session/token/local login.
-- Readback target và ghi trạng thái remediation nếu quyền còn truy cập.
+When HRIS emits a Leaver event:
+- IAM uses the stored `u-9008` binding instead of re-searching by email.
+- SCIM PATCH or equivalent disables the account at the policy cutoff.
+- Check Group memberships and app sessions/tokens/local logins.
+- Read back the target and record remediation status if access remains.
 
-**Kết quả mong muốn:** IdP từ chối đăng nhập mới và mọi đường truy cập bắt buộc của Lan tại Analytics đã bị chặn; không tự coi một lần GET filter thành công là bằng chứng hoàn tất offboarding.
+**Expected outcome:** IdP rejects new logins and all required Analytics access paths for Lan are blocked; never treat a passing GET filter as proof of completed offboarding.
 
-### 16.4. Ví dụ audit record cho truy vấn và correlation
+### 16.4. Example Audit Record for Queries and Correlation
 
-Đây là **JSON minh họa nội bộ**, không phải event schema của RFC SCIM:
+This is **illustrative internal JSON**, not an RFC SCIM event schema:
 
 ~~~json
 {
@@ -763,28 +763,28 @@ Khi HRIS gửi Leaver event:
 }
 ~~~
 
-**Không ghi nguyên giá trị nhạy cảm** trong query nếu log không cần; giữ template, correlation ID, resource ID theo chính sách. Không đưa access token hoặc credential vào log. Một filter result count **không thay thế** bằng chứng xác minh liên kết người–account.
+**Do not log raw sensitive values** in queries unless required; keep templates, correlation IDs, and resource IDs per policy. Never log access tokens or credentials. A filter result count **never substitutes** for verified person–account linking evidence.
 
-## 17. Lỗi thường gặp và troubleshooting
+## 17. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Troubleshooting |
 | --- | --- | --- |
-| `400 invalidFilter` | Sai cú pháp, quote, escaping, operator hoặc attributePath. | Kiểm tra grammar, string literal, percent encoding, schema. |
-| `501 Not Implemented` khi dùng filter | Provider không hỗ trợ filter. | Xem ServiceProviderConfig và fallback được phép. |
-| `200 totalResults=0` nhưng admin nhìn thấy account | Sai tenant, caseExact, attribute khác, dữ liệu chưa đồng bộ hoặc scope hạn chế. | Xác minh target, owner, readback theo ID và schema. |
-| `totalResults>1` khi lookup username | Dữ liệu trùng hoặc uniqueness không đúng phạm vi. | Không chọn hàng đầu; chặn correlation và điều tra. |
-| Filter `emails.type eq "work" and emails.value co ...` trả kết quả lạ | Hai điều kiện có thể thỏa ở hai phần tử khác nhau. | Dùng valuePath trên cùng phần tử. |
-| `employeeNumber` không tìm thấy | Extension không hỗ trợ, chưa có dữ liệu, sai schema URI hoặc số 0 đầu mất. | Tra Schemas/ResourceTypes và nguồn HR mapping. |
-| Filter Group membership trả 0 nhưng user vẫn có quyền | Nested group, dynamic group, direct grant, app-specific role hoặc session cũ. | Đối soát effective access, không chỉ SCIM Group. |
-| Query GET dài bị 414 hoặc proxy từ chối | URL quá dài hoặc encoding/gateway limitation. | Giảm phạm vi, dùng POST search nếu server hỗ trợ. |
-| Thay `active=false` nhưng account vẫn vào app | Session/token/local login độc lập, provider chưa áp policy hoặc propagation delay. | Readback app, kiểm tra access path, remediation. |
-| Query bị 401/403 | Credential provisioning hết hạn hoặc scope không đủ. | Refresh/rotate credential theo quy trình; không bypass policy. |
-| `429 Too Many Requests` | Rate limit, query quá nhiều hoặc retry ồ ạt. | Backoff có giới hạn và giám sát; không quét vượt quyền. |
-| Pagination lặp/thiếu user | Tập dữ liệu thay đổi trong lúc đọc, sort không ổn định. | Dedup, reconciliation nhiều lượt và kiểm tra target. |
-| PATCH Group bị conflict/version lỗi | Thay đổi đồng thời hoặc ETag stale. | Đọc lại trạng thái và xây kế hoạch thay đổi mới. |
-| Filter lookup đúng nhưng liên kết sai người | Dựa vào email/username làm bằng chứng định danh. | Kiểm tra authoritative identity, target binding và person correlation. |
+| `400 invalidFilter` | Bad syntax, quotes, escaping, operator, or attributePath. | Check grammar, string literals, percent encoding, schemas. |
+| `501 Not Implemented` on filter | Provider does not support filtering. | Check ServiceProviderConfig and approved fallback. |
+| `200 totalResults=0` yet admin sees account | Wrong tenant, caseExact, different attribute, unsynced data, or restricted scope. | Verify target, owner, readback by ID and schema. |
+| `totalResults>1` on username lookup | Duplicate data or mismatched uniqueness scope. | Never pick first row; block correlation and investigate. |
+| Filter `emails.type eq "work" and emails.value co ...` returns odd results | Two conditions satisfied by two different array elements. | Use valuePath on the same element. |
+| `employeeNumber` not found | Unsupported extension, missing data, wrong schema URI, or stripped leading zeros. | Check Schemas/ResourceTypes and HR mapping source. |
+| Group membership filter returns 0 yet user still has access | Nested group, dynamic group, direct grant, app role, or stale session. | Reconcile effective access, not SCIM Group alone. |
+| Long GET query returns 414 or proxy error | URL too long or encoding/gateway limit. | Narrow scope; use POST search if server supports it. |
+| Set `active=false` yet account still logs into app | Independent session/token/local login, policy not enforced, or propagation lag. | Read back app, inspect access paths, remediate. |
+| Query gets `401/403` | Expired provisioning credential or insufficient scope. | Refresh/rotate credentials per workflow; do not bypass policy. |
+| `429 Too Many Requests` | Rate limit, excessive queries, or retry storm. | Bounded backoff and monitoring; do not over-scan. |
+| Pagination duplicates/misses users | Dataset mutating mid-read; unstable sort order. | Deduplicate, multi-pass reconciliation, target checks. |
+| Group PATCH conflict/version error | Concurrent edit or stale ETag. | Re-read state and build fresh change plan. |
+| Filter lookup hits yet links wrong person | Relied on email/username as identity proof. | Check authoritative identity, target binding, and person correlation. |
 
-### 17.1. SCIM error response minh họa
+### 17.1. Illustrative SCIM Error Response
 
 ~~~json
 {
@@ -797,68 +797,67 @@ Khi HRIS gửi Leaver event:
 }
 ~~~
 
-Đây là ví dụ mô tả lỗi; nội dung `detail` và mã cụ thể tùy provider. **Không xử lý mọi `400` bằng cách gửi lại y hệt**. Trước khi retry, cần sửa filter hoặc kiểm tra schema/capability.
+This is an example error; specific `detail` text and codes vary by provider. **Never handle every `400` by resending verbatim.** Fix the filter or check schemas/capabilities before retrying.
 
-### 17.2. Cách tiếp cận để tìm nguyên nhân
+### 17.2. Root-Cause Investigation Approach
 
-1. **Tách lớp lỗi:** endpoint/tenant, HTTP authentication, SCIM filter syntax, attribute support, dữ liệu hay account correlation.
-2. **Kiểm tra ServiceProviderConfig/Schemas** trong phạm vi đã được phép.
-3. **Giảm filter về biểu thức nhỏ** trên thuộc tính có hỗ trợ để khoanh vùng, không dùng truy vấn quá rộng với dữ liệu nhạy cảm.
-4. **Đối chiếu tài nguyên qua ID** nếu đã có target ID hợp lệ.
-5. **Kiểm tra caseExact, timestamp, encoding** và dữ liệu trả về.
-6. **Giám sát rate limit và pagination**, tránh retry không giới hạn.
-7. **Ghi nguyên nhân và owner khắc phục**, rồi xác minh desired/actual state.
+1. **Isolate error layer:** endpoint/tenant, HTTP authentication, SCIM filter syntax, attribute support, data, or account correlation.
+2. **Inspect ServiceProviderConfig/Schemas** within authorized scope.
+3. **Minimize the filter** to supported attributes to isolate issues; avoid broad queries on sensitive data.
+4. **Verify resources by ID** when a valid target ID exists.
+5. **Check caseExact, timestamps, encoding**, and returned values.
+6. **Monitor rate limits and pagination**; avoid unbounded retries.
+7. **Record root cause and remediation owner**, then verify desired/actual state.
 
-## 18. Checklist đưa filter vào provisioning production
+## 18. Checklist for Deploying Filters in Production Provisioning
 
-- [ ] Hiểu rõ **filter chỉ chọn tài nguyên**, không cấp quyền và không tự vô hiệu hóa account.
-- [ ] Kiểm tra `/ServiceProviderConfig`, `/Schemas`, `/ResourceTypes` và các giới hạn thực tế của target.
-- [ ] Dùng operator đúng kiểu: `eq/ne/co/sw/ew/pr/gt/ge/lt/le`; điều kiện logic có ngoặc rõ ràng.
-- [ ] Dùng JSON string literal hợp lệ, đúng boolean/number/dateTime và URI percent encoding.
-- [ ] Với complex multi-valued attribute, dùng valuePath khi điều kiện phải khớp cùng phần tử.
-- [ ] Khi dùng extension Enterprise User, tham chiếu đầy đủ schema URN theo hợp đồng hỗ trợ.
-- [ ] Hiểu `caseExact` và phạm vi uniqueness; không tự biến email/employeeNumber thành khóa định danh tuyệt đối.
-- [ ] Có account binding ổn định; ưu tiên `GET /Users/{id}` khi biết ID.
-- [ ] Nếu có nhiều ứng viên hoặc dữ liệu mâu thuẫn, đưa vào manual review thay vì chọn ngẫu nhiên.
-- [ ] Search GET/POST được thực hiện bằng credential hợp lệ, scope tối thiểu, có giới hạn kết quả và rate limit.
-- [ ] Không cho client ngoài truyền filter/issuer/tenant tùy ý để đọc dữ liệu nhạy cảm.
-- [ ] Phân biệt query filter với PATCH `members[value eq "..."]`; PATCH có owner, concurrency control và readback.
-- [ ] Pagination/reconciliation xử lý tập dữ liệu thay đổi, giới hạn trang và đối soát theo thời gian.
-- [ ] Joiner xác minh source/account; Mover thu hồi quyền role cũ; Leaver disable và chặn các đường truy cập có hiệu lực.
-- [ ] Đã xét IdP/SSO, SCIM User/Group, application RBAC/ABAC, session/token và direct grants.
-- [ ] Service accounts có owner/vòng đời riêng; không gỡ quyền chỉ theo tên `svc` hoặc HR owner.
-- [ ] Audit đủ event/tenant/target ID/owner/outcome nhưng không chứa secret hoặc dữ liệu nhân sự dư thừa.
-- [ ] Các lỗi filter, 401/403/429, delay và unlinked account có remediation owner và trạng thái kiểm chứng.
+- [ ] Understand clearly that **filters only select resources**; they do not grant permissions or deactivate accounts.
+- [ ] Inspect `/ServiceProviderConfig`, `/Schemas`, `/ResourceTypes`, and actual target limitations.
+- [ ] Use type-appropriate operators: `eq/ne/co/sw/ew/pr/gt/ge/lt/le`; parenthesize logical conditions clearly.
+- [ ] Use valid JSON string literals, accurate boolean/number/dateTime types, and URI percent encoding.
+- [ ] For complex multi-valued attributes, use valuePath when conditions must match the same element.
+- [ ] When using the Enterprise User extension, reference the full schema URN per supported contract.
+- [ ] Understand `caseExact` and uniqueness scopes; never treat email/employeeNumber as absolute identity keys.
+- [ ] Maintain stable account bindings; prefer `GET /Users/{id}` when the ID is known.
+- [ ] On multiple candidates or conflicting data, route to manual review instead of picking arbitrarily.
+- [ ] Run GET/POST searches with valid credentials, least-privilege scopes, result limits, and rate limits.
+- [ ] Never allow external clients to pass arbitrary filters/issuers/tenants to read sensitive data.
+- [ ] Distinguish query filters from PATCH `members[value eq "..."]`; PATCH requires owners, concurrency control, and readback.
+- [ ] Pagination/reconciliation handles mutating datasets, page limits, and time-bounded checks.
+- [ ] Joiner verifies source/account; Mover revokes old roles; Leaver disables and blocks active access paths.
+- [ ] Account for IdP/SSO, SCIM User/Group, app RBAC/ABAC, sessions/tokens, and direct grants.
+- [ ] Service accounts have dedicated owners/lifecycles; never strip access solely by `svc` name or HR owner.
+- [ ] Audits cover event/tenant/target ID/owner/outcome without secrets or excess HR data.
+- [ ] Filter errors, 401/403/429, delays, and unlinked accounts have remediation owners and verification states.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-### 19.1. Tình huống A — Hai email trong một User
+### 19.1. Scenario A — Two Emails on One User
 
-User có một email `type=work` và một email `value=lan@personal.example.invalid` thuộc `type=home`. Tại sao filter `emails.type eq "work" and emails.value co "personal"` có thể khớp dù email công việc không chứa “personal”? Hãy viết lại bằng valuePath để yêu cầu **cùng một phần tử** thỏa cả hai điều kiện.
+A User has one email with `type=work` and another with `value=lan@personal.example.invalid` and `type=home`. Why can `emails.type eq "work" and emails.value co "personal"` match even though the work email does not contain “personal”? Rewrite it using valuePath to require **the same element** to match both conditions.
 
-### 19.2. Tình huống B — Tìm employee number trong extension
+### 19.2. Scenario B — Searching Employee Number in an Extension
 
-Một tổ chức muốn lookup nhân viên có employee number `004281`. SCIM User dùng Enterprise User extension, nhưng truy vấn `employeeNumber eq 4281` trả 0 kết quả. Hãy chỉ ra các lỗi có thể có: sai schema path, dùng number thay string, mất số 0 đầu, target không hỗ trợ extension, dữ liệu/tenant hoặc policy truy vấn.
+An organization wants to look up employee number `004281`. The SCIM User uses the Enterprise User extension, yet `employeeNumber eq 4281` returns 0 results. Identify possible causes: wrong schema path, number used instead of string, lost leading zeros, target lacks extension support, data/tenant mismatch, or query policy.
 
-### 19.3. Tình huống C — Joiner có account trùng email
+### 19.3. Scenario C — Joiner Collides on Email
 
-IAM tạo Joiner cho một nhân viên mới. Filter theo email trả **một User** nhưng email từng thuộc một nhân viên khác đã nghỉ việc. Có được tự liên kết và cấp quyền không? Hãy đề xuất tiêu chí person/HR source/target ID/tenant phải xác minh trước khi quyết định.
+IAM runs a Joiner for a new hire. Filtering by email returns **one User**, yet the email previously belonged to a departed employee. May it auto-link and grant access? Propose person/HR source/target ID/tenant criteria to verify before deciding.
 
-### 19.4. Tình huống D — Mover bỏ sót direct grant
+### 19.4. Scenario D — Mover Misses a Direct Grant
 
-Connector tìm nhóm `ops-prod-deployers` và gỡ User bằng SCIM PATCH. Group GET sau đó không còn member, nhưng ứng dụng vẫn cho deploy vì role được cấp trực tiếp. Hãy phân biệt **filter result**, **Group membership state** và **effective access**; đề xuất bước remediation.
+The connector finds `ops-prod-deployers` and removes the User via SCIM PATCH. Subsequent Group GET shows the member is gone, yet the app still lets them deploy because of a directly granted role. Distinguish **filter result**, **Group membership state**, and **effective access**; propose remediation steps.
 
-### 19.5. Tình huống E — Leaver và status của User
+### 19.5. Scenario E — Leaver and User Status
 
-Với `GET /Users?filter=active eq false`, IAM thấy user đã inactive nhưng API key tại ứng dụng vẫn dùng được. Vì sao filter không chứng minh offboarding hoàn tất? Hãy liệt kê các lớp cần readback và cách gắn ticket/owner cho quyền tồn dư.
+With `GET /Users?filter=active eq false`, IAM sees the user is inactive, yet an app API key still works. Why does the filter not prove offboarding is complete? List layers requiring readback and how to attach tickets/owners to residual access.
 
-### 19.6. Tình huống F — Query bị tiêm cú pháp
+### 19.6. Scenario F — Syntax-Injected Query
 
-Ứng dụng ghép `userName` trực tiếp từ input vào biểu thức `userName eq "..."`. Một giá trị chứa dấu nháy làm thay đổi cấu trúc filter. Hãy mô tả cách dùng **JSON string escaping, encodeURIComponent và allowlist attrPath/operator**, và vì sao server vẫn phải phân quyền SCIM API.
+An app concatenates `userName` directly from input into `userName eq "..."`. An input containing quotes alters the filter structure. Describe using **JSON string escaping, encodeURIComponent, and attrPath/operator allowlists**, and why the server must still authorize SCIM API calls.
 
-### 19.7. Tình huống G — Quét danh sách đang thay đổi
+### 19.7. Scenario G — Scanning a Changing List
 
-IAM quét `active eq true` theo trang `startIndex` và `count`. Trong lúc quét, HRIS phát ba Leaver và hai Joiner. Vì sao có thể bỏ sót hoặc lặp user? Hãy thiết kế cách dedup, incremental window và full reconciliation để giới hạn sai lệch.
+IAM scans `active eq true` using `startIndex` and `count`. Mid-scan, HRIS emits three Leavers and two Joiners. Why can users be missed or duplicated? Design deduplication, incremental windows, and full reconciliation to bound drift.
 
-**Điểm cần ghi nhớ:** **SCIM filter** là ngôn ngữ điều kiện để truy vấn **User/Group**; nó cần đúng **cú pháp, kiểu dữ liệu, attribute path, valuePath, schema extension, percent encoding và khả năng của provider**. Đừng nhầm filter với PATCH hoặc authorization; đừng liên kết account chỉ vì username/email trùng; đừng coi `active=false` trong response là đủ chặn mọi session/token. Trong IAM **Joiner–Mover–Leaver**, filter hỗ trợ **tìm đúng tài nguyên**, còn quyết định cấp/gỡ quyền phải dựa trên **nguồn danh tính có thẩm quyền, policy RBAC/ABAC, SCIM provisioning và readback/reconciliation tại ứng dụng đích**.
-
+**Key takeaway:** A **SCIM filter** is a conditional query language for **Users/Groups**; it requires accurate **syntax, data types, attribute paths, valuePaths, schema extensions, percent encoding, and provider support**. Never confuse filters with PATCH or authorization; never link accounts solely on matching username/email; never treat `active=false` in a response as sufficient to block all sessions/tokens. In IAM **Joiner–Mover–Leaver**, filters assist in **finding the right resources**, while grant/revocation decisions must rest on **authoritative identity sources, RBAC/ABAC policies, SCIM provisioning, and readback/reconciliation at the target application**.

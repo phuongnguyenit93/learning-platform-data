@@ -1,96 +1,96 @@
-# Attribute-based authorization: phân quyền dựa trên thuộc tính (ABAC)
+# Attribute-based authorization (ABAC)
 
-Một quản lý có vai trò `manager` được xem báo cáo của nhóm mình. Tuy nhiên, báo cáo R-18 chứa thông tin lương ở mức `restricted`; người này chỉ được phép xử lý dữ liệu ở mức `confidential`. Nếu hệ thống chỉ kiểm tra “có role manager”, thông tin nhạy cảm có thể bị lộ. Trường hợp khác: người quản lý được xem báo cáo nhưng không được xuất toàn bộ dữ liệu ra CSV khi chưa có mục đích nghiệp vụ được phê duyệt.
+A manager with the `manager` role is allowed to view their team's reports. However, report R-18 contains salary information classified as `restricted`; this person is only permitted to handle data at the `confidential` level. If the system only checks "has the manager role," sensitive information can be exposed. Another case: the manager is allowed to view the report but is not allowed to export all data to CSV without an approved business purpose.
 
-**Attribute-based authorization** là cách ra quyết định cấp quyền dựa trên **thuộc tính của chủ thể, hành động, tài nguyên và ngữ cảnh** của chính yêu cầu đang xử lý. Mô hình thường gọi là **ABAC (Attribute-Based Access Control)**.
+**Attribute-based authorization** is a way of making authorization decisions based on **attributes of the subject, action, resource, and context** of the specific request being processed. The model is commonly called **ABAC (Attribute-Based Access Control)**.
 
-Thay vì chỉ hỏi “người dùng thuộc role nào?”, ABAC có thể hỏi thêm: “Người đó thuộc tenant và nhóm nào?”, “Tài nguyên có độ nhạy cảm gì?”, “Đang yêu cầu đọc, sửa hay xuất?”, “Tài nguyên ở trạng thái nào?” và “Các điều kiện hiện tại có hợp lệ không?”.
+Instead of only asking "which role does the user belong to?", ABAC can also ask: "Which tenant and team does that person belong to?", "What sensitivity level does the resource have?", "Is the request to read, update, or export?", "What state is the resource in?", and "Are the current conditions valid?".
 
-Bài học này thuộc module `SECURITY_AUTHORIZATION_FUNDAMENTALS`: mục tiêu là hiểu cách ABAC đưa ra quyết định và thực thi ở **server**, kết hợp với RBAC, quyền cấp đối tượng, tenant isolation, kiểm toán và kiểm thử vượt quyền.
+This lesson belongs to the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module: the goal is to understand how ABAC makes decisions and enforces them on the **server**, combined with RBAC, object-level permissions, tenant isolation, auditing, and privilege-escalation testing.
 
-## 1. ABAC là gì?
+## 1. What is ABAC?
 
-Một quyết định authorization có thể được biểu diễn như sau:
+An authorization decision can be represented as follows:
 
 ```text
 authorize(subject, action, resource, context)
     -> ALLOW | DENY
 ```
 
-Trong ABAC, mỗi thành phần cung cấp những **attribute** (thuộc tính) có ý nghĩa đối với chính sách:
+In ABAC, each component provides **attributes** that are meaningful to the policy:
 
-| Thành phần | Thuộc tính điển hình | Ví dụ |
+| Component | Typical attributes | Example |
 | --- | --- | --- |
-| **Subject** | `userId`, `tenantId`, `role`, `department`, `teamIds`, `clearance`, trạng thái membership | Lan thuộc team Finance của tenant A, clearance confidential |
-| **Action** | Tên thao tác và mức độ tác động | `report.read`, `report.update`, `report.export` |
-| **Resource** | `id`, `tenantId`, `ownerId`, `teamId`, `classification`, `state` | R-17 thuộc A, team Finance, classification confidential |
-| **Environment / context** | Thời điểm, độ mới của MFA, purpose đã được duyệt, phiên giao dịch, chính sách đang áp dụng | MFA xác minh cách đây 2 phút, mục đích export hợp lệ |
+| **Subject** | `userId`, `tenantId`, `role`, `department`, `teamIds`, `clearance`, membership status | Lan belongs to the Finance team of tenant A, clearance confidential |
+| **Action** | Operation name and impact level | `report.read`, `report.update`, `report.export` |
+| **Resource** | `id`, `tenantId`, `ownerId`, `teamId`, `classification`, `state` | R-17 belongs to A, team Finance, classification confidential |
+| **Environment / context** | Timestamp, MFA freshness, approved purpose, transaction session, active policy | MFA verified 2 minutes ago, valid export purpose |
 
-**ABAC không nhất thiết phải dùng tất cả thuộc tính trong mọi quyết định.** Một policy đơn giản có thể chỉ xét tenant và owner; policy khác cần độ nhạy cảm dữ liệu, trạng thái, thời gian hoặc quan hệ nhóm. Chỉ thêm thuộc tính nếu chúng có vai trò rõ ràng trong nhu cầu bảo vệ.
+**ABAC does not necessarily have to use all attributes in every decision.** A simple policy might only check tenant and owner; another policy requires data sensitivity, state, time, or team relationships. Only add attributes if they play a clear role in the protection requirement.
 
-Ví dụ một quy tắc đọc:
+Example of a read rule:
 
 ```text
-ALLOW report.read khi:
+ALLOW report.read when:
   subject.active = true
   AND subject.tenantId = resource.tenantId
-  AND subject.teamIds chứa resource.teamId
+  AND subject.teamIds contains resource.teamId
   AND subject.clearance >= resource.classification
   AND action = report.read
 
-Nếu thiếu căn cứ cấp phép hoặc điều kiện không đúng => DENY.
+If a basis for granting is missing or conditions are not met => DENY.
 ```
 
-Tại đây, **cùng role** chưa chắc có cùng kết quả: hai manager ở hai nhóm khác nhau có thể chỉ được đọc tập báo cáo của nhóm mình. Một người có quyền đọc báo cáo `internal` cũng chưa chắc được đọc báo cáo `restricted`.
+Here, **having the same role** does not necessarily yield the same result: two managers in two different teams may only be allowed to read their own team's set of reports. A person allowed to read `internal` reports is not necessarily allowed to read `restricted` reports either.
 
-### Phân biệt authentication với authorization
+### Distinguishing authentication from authorization
 
-**Authentication** xác minh danh tính: token/session của Lan có hợp lệ không, service gọi thực sự là service nào. **Authorization** đánh giá yêu cầu cụ thể: Lan có được đọc **R-17** tại thời điểm này không?
+**Authentication** verifies identity: whether Lan's token/session is valid, which service is actually calling. **Authorization** evaluates the specific request: is Lan allowed to read **R-17** at this moment?
 
-Các thuộc tính như `role` hay `teamIds` có thể xuất phát từ danh tính đã xác thực hoặc membership trên server, nhưng chỉ có token hợp lệ **không** chứng minh mọi thuộc tính vẫn còn hiệu lực. User có thể bị chuyển nhóm, rời tenant hoặc thu hồi quyền sau khi token được phát hành.
+Attributes such as `role` or `teamIds` may originate from the authenticated identity or server-side membership, but merely having a valid token does **not** prove all attributes are still in effect. A user can be moved to another team, leave a tenant, or have permissions revoked after the token was issued.
 
-## 2. ABAC khác RBAC và quyền cấp đối tượng như thế nào?
+## 2. How does ABAC differ from RBAC and object-level permissions?
 
-Không cần chọn đúng **một** mô hình cho toàn hệ thống. Nhiều ứng dụng dùng RBAC cho quyền thao tác cơ sở, ABAC cho điều kiện phụ thuộc dữ liệu/ngữ cảnh, và ACL hoặc quan hệ để giới hạn đối tượng cụ thể.
+There is no need to pick exactly **one** model for the entire system. Many applications use RBAC for baseline action permissions, ABAC for data/context-dependent conditions, and ACLs or relationships to restrict specific objects.
 
-| Mô hình | Trọng tâm | Ví dụ | Giới hạn nếu dùng riêng |
+| Model | Focus | Example | Limitation if used alone |
 | --- | --- | --- | --- |
-| **RBAC** | Role → permission | `editor` có `document.update` | Có role chưa đủ để biết được sửa *tài liệu nào* |
-| **ABAC** | Điều kiện trên thuộc tính | Cho sửa nếu đúng tenant, đúng team và `state=draft` | Cần dữ liệu thuộc tính đúng, nhất quán và chính sách dễ kiểm toán |
-| **Object-level ACL / grant** | Quyền trên từng đối tượng | Bình được `document.read` trên D-10 | Nhiều grant cần quản lý vòng đời, scope và thu hồi |
-| **ReBAC (relationship-based)** | Quan hệ giữa các thực thể | Người dùng là thành viên dự án chứa tài liệu | Cần xác định/kiểm tra quan hệ đúng thời điểm |
+| **RBAC** | Role → permission | `editor` has `document.update` | Having the role is not enough to know *which document* may be edited |
+| **ABAC** | Conditions on attributes | Allow editing if same tenant, same team, and `state=draft` | Requires accurate, consistent attribute data and auditable policies |
+| **Object-level ACL / grant** | Permissions on individual objects | Binh has `document.read` on D-10 | Many grants require lifecycle, scope, and revocation management |
+| **ReBAC (relationship-based)** | Relationships between entities | User is a member of the project containing the document | Requires resolving/checking relationships at the right time |
 
-Ví dụ kết hợp:
+Combined example:
 
 ```text
-RBAC:     role analyst được report.read
-Object:   analyst là thành viên team sở hữu R-17, hoặc có ACL đọc R-17
-ABAC:     tenant trùng, clearance đủ, report không bị chặn theo state
-Kết quả: ALLOW khi tất cả điều kiện bắt buộc đều đúng.
+RBAC:     analyst role is allowed report.read
+Object:   analyst is a member of the team owning R-17, or has a read ACL on R-17
+ABAC:     tenant matches, clearance is sufficient, report is not blocked by state
+Result: ALLOW when all mandatory conditions hold.
 ```
 
-Một thuộc tính ABAC có thể mang thông tin quan hệ (`teamIds`, `ownerId`), nhưng hệ thống vẫn cần **nguồn sự thật** để chứng minh quan hệ đó. Chỉ vì client gửi `ownerId = currentUser` không có nghĩa người đó thực sự là chủ sở hữu.
+An ABAC attribute can carry relationship information (`teamIds`, `ownerId`), but the system still needs a **source of truth** to prove that relationship. Just because the client sends `ownerId = currentUser` does not mean that person is actually the owner.
 
-### Khi nào ABAC hữu ích?
+### When is ABAC useful?
 
-ABAC phát huy tác dụng khi quyền phụ thuộc vào những điều kiện khó mô tả bằng một danh sách role nhỏ:
+ABAC is effective when permissions depend on conditions that are hard to describe with a small list of roles:
 
-- Người có role `editor` chỉ sửa dữ liệu thuộc dự án được phân công.
-- Dữ liệu `restricted` đòi hỏi clearance hoặc điều kiện kiểm soát bổ sung.
-- Tài liệu chỉ được sửa ở trạng thái `draft`.
-- Thao tác xuất dữ liệu cần MFA đủ mới hoặc mục đích nghiệp vụ đã duyệt.
-- Người quản lý được phê duyệt yêu cầu khi số tiền nằm trong hạn mức.
-- Một service được truy cập tài nguyên chỉ trong tenant và audience đã được ủy quyền.
+- A user with the `editor` role may only edit data belonging to assigned projects.
+- `restricted` data requires clearance or additional control conditions.
+- A document may only be edited in the `draft` state.
+- Data export operations require sufficiently fresh MFA or an approved business purpose.
+- A manager may approve requests when the amount is within a limit.
+- A service may access resources only within an authorized tenant and audience.
 
-Nếu dùng RBAC thuần để diễn đạt tất cả tổ hợp trên, dễ xuất hiện *role explosion*: các vai trò như `editor_finance_confidential_draft` hoặc `manager_tenantA_project7_export` trở nên khó quản lý. ABAC cho phép định nghĩa **quy tắc kết hợp các thuộc tính** thay vì tạo role mới cho từng trường hợp.
+Using pure RBAC to express all the combinations above easily leads to *role explosion*: roles such as `editor_finance_confidential_draft` or `manager_tenantA_project7_export` become hard to manage. ABAC lets you define **rules combining attributes** instead of creating a new role for every case.
 
-## 3. Bốn nhóm thuộc tính và nguồn tin cậy
+## 3. Four attribute groups and trusted sources
 
-### Thuộc tính chủ thể (Subject attributes)
+### Subject attributes
 
-Ví dụ: `id`, trạng thái tài khoản, membership tenant, role, nhóm, clearance, quan hệ được ủy quyền.
+Examples: `id`, account status, tenant membership, role, team/group, clearance, delegated relationship.
 
-**Nguồn nên dùng:** hệ thống danh tính, kho membership, dịch vụ quản lý nhóm hoặc grant đã được server xác minh. Không tin trực tiếp dữ liệu từ request body như:
+**Recommended sources:** identity system, membership store, group management service, or server-verified grants. Do not directly trust data from the request body such as:
 
 ```json
 {
@@ -100,13 +100,13 @@ Ví dụ: `id`, trạng thái tài khoản, membership tenant, role, nhóm, clea
 }
 ```
 
-User có thể tự gửi JSON như trên. Server phải xác định role và clearance từ cơ chế cấp quyền có thẩm quyền, không để client “chọn” thuộc tính để tăng quyền.
+A user can send JSON like the above themselves. The server must determine role and clearance from an authoritative authorization mechanism, never letting the client "pick" attributes to escalate privileges.
 
-### Thuộc tính tài nguyên (Resource attributes)
+### Resource attributes
 
-Ví dụ: ID, tenant sở hữu, nhóm/dự án chứa tài nguyên, người tạo, phân loại nhạy cảm, trạng thái nghiệp vụ, phiên bản.
+Examples: ID, owning tenant, containing team/project, creator, sensitivity classification, business state, version.
 
-Một báo cáo có thể có dữ liệu:
+A report may have the following data:
 
 ```json
 {
@@ -120,112 +120,112 @@ Một báo cáo có thể có dữ liệu:
 }
 ```
 
-Các trường phải được lấy từ **resource thực trong database hoặc nguồn tin cậy tương đương**. Nếu URL ghi `/tenants/A/reports/R-17`, điều đó không chứng minh báo cáo thực sự thuộc tenant A.
+Fields must be retrieved from the **actual resource in the database or an equivalent trusted source**. If the URL says `/tenants/A/reports/R-17`, that does not prove the report actually belongs to tenant A.
 
-Một thuộc tính quan trọng có thể **nhạy cảm hơn tài nguyên bao ngoài**. Ví dụ cả hồ sơ nhân sự là `internal` nhưng trường `salary` là `confidential`; policy cho đọc hồ sơ không tự cho phép đọc từng trường.
+An important attribute may be **more sensitive than the enclosing resource**. For example, the overall HR profile is `internal`, but the `salary` field is `confidential`; a policy allowing profile reading does not automatically permit reading every field.
 
-### Thuộc tính hành động (Action attributes)
+### Action attributes
 
-`report.read`, `report.update`, `report.approve`, `report.export` và `report.share` là **những hành động khác nhau** dù có thể nằm trên cùng resource.
+`report.read`, `report.update`, `report.approve`, `report.export`, and `report.share` are **different actions** even though they may operate on the same resource.
 
-| Action | Điều kiện ABAC minh họa |
+| Action | Illustrative ABAC conditions |
 | --- | --- |
-| `report.read` | Cùng tenant, đúng nhóm/phạm vi, clearance đáp ứng |
-| `report.update` | Có quyền update, report đang `draft` |
-| `report.approve` | Đúng giai đoạn, trong hạn mức, không tự duyệt |
-| `report.export` | Có quyền export riêng, purpose hợp lệ, MFA đủ mới |
-| `report.share` | Người nhận và phạm vi chia sẻ phù hợp độ nhạy cảm |
+| `report.read` | Same tenant, matching team/scope, sufficient clearance |
+| `report.update` | Has update permission, report is in `draft` |
+| `report.approve` | Correct stage, within limit, no self-approval |
+| `report.export` | Separate export permission, valid purpose, sufficiently fresh MFA |
+| `report.share` | Recipient and sharing scope appropriate for sensitivity |
 
-**Không suy `export` từ `read`**, hoặc `approve` từ `update`. Chính sách phải đánh giá **đúng action** mà handler chuẩn bị thực hiện.
+**Do not infer `export` from `read`**, or `approve` from `update`. The policy must evaluate the **exact action** the handler is about to perform.
 
-### Thuộc tính môi trường/ngữ cảnh (Environment attributes)
+### Environment/context attributes
 
-Ví dụ: thời gian hiện tại ở phía server, trạng thái xác thực bổ sung, yêu cầu đã được phê duyệt, điều kiện truy cập hiện tại, nguồn/kênh được xác minh.
+Examples: current server-side time, step-up authentication status, approved request, current access conditions, verified source/channel.
 
-Những điều kiện này dễ sai nếu lấy từ client:
+These conditions are easy to get wrong if taken from the client:
 
-- Không lấy `Date.now()` hoặc múi giờ từ trình duyệt làm bằng chứng thời gian cấp quyền.
-- Không tin `mfa=true` do client gửi; dùng bằng chứng từ phiên xác thực đã được xác minh.
-- Không coi chuỗi `purpose="audit"` client tự khai là **purpose đã được phê duyệt**.
-- Không mặc định địa chỉ IP, vị trí địa lý hoặc thiết bị là thuộc tính đáng tin và quyết định duy nhất. Các tín hiệu này có thể thay đổi, bị proxy che hoặc không phù hợp để phân quyền rủi ro cao.
+- Do not take `Date.now()` or timezone from the browser as proof of authorization time.
+- Do not trust `mfa=true` sent by the client; use evidence from a verified authentication session.
+- Do not treat a self-declared string `purpose="audit"` from the client as an **approved purpose**.
+- Do not assume IP address, geolocation, or device is a trusted and sole deciding attribute. These signals can change, be masked by proxies, or be unsuitable for high-risk authorization.
 
-Đặt câu hỏi: **ai tạo giá trị này, ai có thể sửa nó, giá trị được kiểm chứng khi nào và có còn hợp lệ ở thời điểm quyết định không?**
+Ask: **who created this value, who can modify it, when was it verified, and is it still valid at decision time?**
 
-## 4. Đọc một chính sách ABAC từ tình huống thực tế
+## 4. Reading an ABAC policy from a practical scenario
 
-Giả định ứng dụng báo cáo của tenant A:
+Assume tenant A's reporting application:
 
-- Lan là `analyst`, membership còn hiệu lực, thuộc nhóm Finance, clearance `confidential`.
-- R-17 thuộc tenant A, team Finance, classification `confidential`, state `draft`.
-- R-18 thuộc tenant A, team HR, classification `internal`.
-- R-19 thuộc tenant B, team Finance, classification `internal`.
-- R-20 thuộc tenant A, team Finance, classification `restricted`.
-- Theo RBAC, `analyst` được `report.read` và `report.export`; action export còn có chính sách riêng.
+- Lan is an `analyst`, active membership, belongs to the Finance team, clearance `confidential`.
+- R-17 belongs to tenant A, team Finance, classification `confidential`, state `draft`.
+- R-18 belongs to tenant A, team HR, classification `internal`.
+- R-19 belongs to tenant B, team Finance, classification `internal`.
+- R-20 belongs to tenant A, team Finance, classification `restricted`.
+- Under RBAC, `analyst` is granted `report.read` and `report.export`; the export action also has its own policy.
 
-| Yêu cầu | Các thuộc tính chi phối | Kết quả |
+| Request | Governing attributes | Result |
 | --- | --- | --- |
-| Lan đọc R-17 | Tenant trùng, thuộc Finance, clearance đủ | **ALLOW** nếu điều kiện khác hợp lệ |
-| Lan đọc R-18 | Không ở team HR, không có grant đặc biệt | **DENY** dù R-18 ít nhạy cảm |
-| Lan đọc R-19 | Báo cáo thuộc tenant B | **DENY** dù tên nhóm trùng |
-| Lan đọc R-20 | Clearance confidential không đủ cho restricted | **DENY** |
-| Lan export R-17 chưa có purpose được duyệt | Action export yêu cầu purpose hợp lệ | **DENY export** dù được read |
-| Lan sửa R-17 nếu analyst không có permission update | RBAC không cấp action update | **DENY update** |
-| Lan đọc tài liệu không có classification đáng tin | Thiếu đầu vào chính sách bắt buộc | **Không thực thi**; lỗi đánh giá hoặc từ chối theo hợp đồng |
+| Lan reads R-17 | Tenant matches, belongs to Finance, sufficient clearance | **ALLOW** if other conditions are valid |
+| Lan reads R-18 | Not in HR team, no special grant | **DENY** even though R-18 is less sensitive |
+| Lan reads R-19 | Report belongs to tenant B | **DENY** even though team name matches |
+| Lan reads R-20 | Confidential clearance is insufficient for restricted | **DENY** |
+| Lan exports R-17 without an approved purpose | Export action requires a valid purpose | **DENY export** even though read is allowed |
+| Lan updates R-17 if analyst lacks update permission | RBAC does not grant the update action | **DENY update** |
+| Lan reads a document lacking a trusted classification | Missing mandatory policy input | **Do not execute**; evaluation error or deny per contract |
 
-Đây là **chính sách minh họa**, không có quy tắc chung rằng `confidential` luôn lớn hơn `internal` trong mọi tổ chức. Tổ chức cần định nghĩa nhãn và độ ưu tiên cụ thể trước khi dùng so sánh.
+This is an **illustrative policy**; there is no universal rule that `confidential` is always greater than `internal` in every organization. Organizations must define specific labels and precedence before using comparisons.
 
-### Policy không chỉ là một phép so sánh
+### A policy is not just a single comparison
 
-Nếu chỉ kiểm tra `clearance >= classification`, Lan có thể đọc dữ liệu tenant B miễn dữ liệu “ít nhạy cảm”. Sai vì **clearance không thay thế tenant isolation hoặc quyền cấp đối tượng**.
+If you only check `clearance >= classification`, Lan could read tenant B's data as long as the data is "less sensitive." This is wrong because **clearance does not replace tenant isolation or object-level permissions**.
 
-Quy tắc tổng hợp:
+Combined rule:
 
 ```text
-ALLOW khi
-  subject có danh tính và membership hợp lệ
-  AND resource đã được tải từ nguồn tin cậy
+ALLOW when
+  subject has a valid identity and membership
+  AND resource has been loaded from a trusted source
   AND subject.tenantId == resource.tenantId
-  AND role cho phép action
-  AND subject có quan hệ/grant với đúng resource cho action
-  AND subject.clearance đáp ứng resource.classification
-  AND resource.state hợp lệ cho action
-  AND context đáp ứng các điều kiện bổ sung của action
-  AND không có explicit DENY ưu tiên
+  AND role permits action
+  AND subject has a relationship/grant for the exact resource and action
+  AND subject.clearance satisfies resource.classification
+  AND resource.state is valid for action
+  AND context satisfies additional action conditions
+  AND no higher-precedence explicit DENY applies
 
-Ngược lại: không thực thi action.
+Otherwise: do not execute the action.
 ```
 
-## 5. PDP, PEP và luồng ra quyết định
+## 5. PDP, PEP, and the decision flow
 
-**Policy Decision Point (PDP)** đánh giá thuộc tính và trả kết quả. **Policy Enforcement Point (PEP)** đứng tại server để thực thi: chỉ chạy action khi nhận quyết định Permit phù hợp, thỏa mọi nghĩa vụ bắt buộc.
+The **Policy Decision Point (PDP)** evaluates attributes and returns a result. The **Policy Enforcement Point (PEP)** sits on the server to enforce it: it runs the action only when receiving a matching Permit decision that satisfies all mandatory obligations.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant API as API / PEP
     participant ATTR as Membership / Resource / ACL
     participant PDP as Policy Decision
     participant DB as Business data
     U->>API: Request action + resource ID
-    API->>API: Xác thực danh tính
-    API->>ATTR: Nạp thuộc tính tin cậy theo tenant/resource
+    API->>API: Authenticate identity
+    API->>ATTR: Load trusted attributes by tenant/resource
     ATTR-->>API: Subject + resource + scope + context
-    API->>PDP: Đánh giá ABAC với action thực
+    API->>PDP: Evaluate ABAC with actual action
     PDP-->>API: PERMIT / DENY / INDETERMINATE
-    alt PERMIT và đủ nghĩa vụ
-        API->>DB: Đọc/ghi trong phạm vi được cho phép
-        DB-->>API: Kết quả
-        API-->>U: Dữ liệu đã lọc / phản hồi hợp lệ
-    else DENY hoặc không đánh giá được
-        API-->>U: Từ chối/lỗi, không thực thi
+    alt PERMIT and obligations satisfied
+        API->>DB: Read/write within permitted scope
+        DB-->>API: Result
+        API-->>U: Filtered data / valid response
+    else DENY or unable to evaluate
+        API-->>U: Reject/error, do not execute
     end
 ```
 
-Không được nhầm **xác thực thành công** với **được cấp quyền**. Cũng không được coi “PDP không trả DENY” là PERMIT. Một số engine có kết quả nội bộ như `NotApplicable` hoặc `Indeterminate`; điểm thực thi phải quy định rõ cách xử lý và **fail closed** khi chưa có quyết định cho phép hợp lệ.
+Do not confuse **successful authentication** with **being authorized**. Nor should "PDP did not return DENY" be treated as PERMIT. Some engines have internal outcomes such as `NotApplicable` or `Indeterminate`; the enforcement point must clearly specify how to handle them and **fail closed** when there is no valid permit decision.
 
-### Obligation sau quyết định
+### Post-decision obligations
 
-Quyết định có thể kèm **nghĩa vụ bắt buộc**:
+A decision may include **mandatory obligations**:
 
 ```json
 {
@@ -237,22 +237,22 @@ Quyết định có thể kèm **nghĩa vụ bắt buộc**:
 }
 ```
 
-PEP phải loại bỏ trường `salary` và hoàn thành audit theo hợp đồng trước khi phát dữ liệu. Nếu không hỗ trợ nghĩa vụ bắt buộc, không được trả response gốc rồi bỏ qua nó.
+The PEP must strip the `salary` field and complete the audit per contract before releasing the data. If a mandatory obligation is not supported, it must not return the raw response and ignore it.
 
-Trong kiến trúc nhiều service, gateway, API, worker, GraphQL resolver và download handler đều có thể là PEP. Cần bảo vệ **mọi lối vào có thể thực hiện action**, không chỉ một route trong frontend.
+In a multi-service architecture, gateways, APIs, workers, GraphQL resolvers, and download handlers can all be PEPs. You must protect **every entry point capable of performing the action**, not just one route in the frontend.
 
-## 6. Ví dụ TypeScript: ABAC kết hợp RBAC, tenant và object grant
+## 6. TypeScript example: ABAC combined with RBAC, tenant, and object grants
 
-Giả sử mỗi report thuộc một tenant và một nhóm. Role quy định action nền, còn ABAC kiểm tra ranh giới tenant, thành viên nhóm, classification, trạng thái và điều kiện export.
+Suppose each report belongs to one tenant and one team. The role defines baseline actions, while ABAC checks tenant boundaries, team membership, classification, state, and export conditions.
 
-Chính sách minh họa:
+Illustrative policy:
 
-1. Người dùng phải có membership còn hoạt động trong tenant của report.
-2. Role phải được phép action; `viewer` chỉ đọc, `analyst` được đọc/xuất, `editor` được đọc/sửa.
-3. Người gọi phải thuộc nhóm của report **hoặc** có grant cấp đối tượng được server xác minh **cho action đó**.
-4. Clearance phải đáp ứng classification.
-5. Chỉ sửa report ở trạng thái `draft`.
-6. Export report `restricted` bị cấm trong luồng thông thường; report khác cần mục đích đã duyệt và MFA trong 5 phút gần nhất.
+1. The user must have an active membership in the report's tenant.
+2. The role must allow the action; `viewer` can only read, `analyst` can read/export, `editor` can read/update.
+3. The caller must belong to the report's team **or** have a server-verified object-level grant **for that action**.
+4. Clearance must satisfy classification.
+5. Only update reports in the `draft` state.
+6. Exporting `restricted` reports is forbidden in the normal flow; other reports require an approved purpose and MFA within the last 5 minutes.
 
 ```ts
 type Action = "report.read" | "report.update" | "report.export";
@@ -281,7 +281,7 @@ type Context = {
   nowMs: number;
   recentMfaAtMs: number | null;
   exportPurposeApproved: boolean;
-  // Grant đã được server nạp riêng cho subject + report + tenant.
+  // Grants loaded separately by the server for subject + report + tenant.
   verifiedObjectActions: ReadonlySet<Action>;
 };
 
@@ -364,19 +364,19 @@ function authorizeReport(
 }
 ```
 
-Đây là một **policy minh họa** chứ không phải quy tắc chung bắt buộc. Vai trò, mức classification, ngưỡng MFA 5 phút và cách kết hợp quyền nhóm/ACL phải được doanh nghiệp xác định theo rủi ro. Đặc biệt, không nên coi thời gian MFA “5 phút” là tiêu chuẩn pháp lý hoặc chuẩn áp dụng cho mọi hệ thống.
+This is an **illustrative policy**, not a mandatory universal rule. Roles, classification levels, the 5-minute MFA threshold, and how team/ACL permissions are combined must be determined by the business based on risk. In particular, the "5 minutes" MFA window should not be treated as a legal standard or a universal standard for every system.
 
-**Nguồn thuộc tính phải đáng tin cậy:**
+**Attribute sources must be trustworthy:**
 
-- `subject.role` và `subject.teamIds`: từ membership được server xác minh; không từ request body.
-- `report.tenantId`, `report.classification`, `report.state`: từ resource thật; không từ query string.
-- `verifiedObjectActions`: ACL/grant kiểm chứng cho **đúng actor, report và tenant**, không phải một tập quyền tùy ý client gửi.
-- `recentMfaAtMs`: từ phiên đã xác thực/cơ chế assurance tin cậy, không từ header `mfa=true`.
-- `exportPurposeApproved`: từ quy trình approval/nguồn tin cậy, không chỉ là chuỗi “purpose” client tự khai.
+- `subject.role` and `subject.teamIds`: from server-verified membership; not from the request body.
+- `report.tenantId`, `report.classification`, `report.state`: from the actual resource; not from the query string.
+- `verifiedObjectActions`: ACL/grants verified for the **exact actor, report, and tenant**, not an arbitrary permission set sent by the client.
+- `recentMfaAtMs`: from an authenticated session/trusted assurance mechanism, not from an `mfa=true` header.
+- `exportPurposeApproved`: from an approval workflow/trusted source, not merely a self-declared "purpose" string from the client.
 
-Hàm `authorizeReport` là **PDP thuần**, nên không có side effect. Nó cũng không thực thi việc giảm trường, audit, transaction hay tạo CSV: những việc đó thuộc PEP và lớp nghiệp vụ.
+The `authorizeReport` function is a **pure PDP**, so it has no side effects. Nor does it perform field reduction, auditing, transactions, or CSV generation: those belong to the PEP and the business layer.
 
-### Tại endpoint phải nạp thuộc tính theo resource thực
+### Endpoints must load attributes from the actual resource
 
 ```ts
 async function readReportEndpoint(request: Request) {
@@ -390,14 +390,14 @@ async function readReportEndpoint(request: Request) {
     });
     if (!membership) return forbidden();
 
-    // Không tin reportId hoặc tenantId là bằng chứng quyền.
+    // Do not trust reportId or tenantId as proof of permission.
     const report = await db.reports.findOne({
       id: request.params.reportId,
       tenantId: membership.tenantId,
     });
     if (!report) return notFound();
 
-    // Phải truy vấn grant của ĐÚNG subject, resource và tenant.
+    // Must query grants for the EXACT subject, resource, and tenant.
     const objectActions = await loadVerifiedObjectActions({
       userId: principal.id,
       reportId: report.id,
@@ -405,9 +405,9 @@ async function readReportEndpoint(request: Request) {
     });
 
     const context: Context = {
-      nowMs: Date.now(), // Đồng hồ server.
+      nowMs: Date.now(), // Server clock.
       recentMfaAtMs: await verifiedMfaTime(principal),
-      exportPurposeApproved: false, // Không cần cho action read.
+      exportPurposeApproved: false, // Not needed for read action.
       verifiedObjectActions: objectActions,
     };
 
@@ -419,8 +419,8 @@ async function readReportEndpoint(request: Request) {
     );
     if (decision.effect !== "ALLOW") return forbidden();
 
-    // Projection/field-level policy phải được áp dụng nếu report có
-    // các trường nhạy cảm hơn mức classification của toàn report.
+    // Projection/field-level policy must be applied if the report has
+    // fields more sensitive than the classification of the whole report.
     const safeView = await buildAuthorizedReportView(
       membership, report,
     );
@@ -429,140 +429,140 @@ async function readReportEndpoint(request: Request) {
     return ok(safeView);
   } catch (error) {
     await reportOperationalErrorSafely(error);
-    return serviceUnavailable(); // Lỗi không được thành PERMIT.
+    return serviceUnavailable(); // Errors must not turn into PERMIT.
   }
 }
 ```
 
-Ví dụ này là **pseudocode**: `authenticate`, `db`, `buildAuthorizedReportView` và các helper đại diện cho API đã có của ứng dụng. Khi dùng thực tế cần xác thực schema dữ liệu nhận từ HTTP/DB/service, tránh để role hoặc classification ngoài danh mục đi vào policy không được kiểm tra.
+This example is **pseudocode**: `authenticate`, `db`, `buildAuthorizedReportView`, and the helpers represent existing application APIs. In actual use, you must validate the schema of data received from HTTP/DB/services to prevent out-of-catalog roles or classifications from entering the policy unchecked.
 
-Với `report.update`, ngoài quyết định ABAC còn cần **validate trường được sửa**, kiểm tra trạng thái/`version` trong câu lệnh cập nhật nguyên tử và giữ quyền nhất quán khi membership/ACL thay đổi đồng thời. Với `report.export`, cần áp đúng action export, tạo file an toàn, thực thi obligations và kiểm tra lại quyền theo hợp đồng nếu job chạy nền.
+For `report.update`, in addition to the ABAC decision you also need to **validate modified fields**, check state/`version` in an atomic update statement, and keep permissions consistent when membership/ACL changes concurrently. For `report.export`, you must apply the export action, generate files safely, enforce obligations, and re-check permissions per contract if a job runs in the background.
 
-### Những gì mã minh họa chưa bao phủ
+### What the illustrative code does not cover
 
-Hàm không biểu diễn đầy đủ policy cho trường dữ liệu, delegated subject, tenant admin đặc biệt, quy tắc đồng tiền/hạn mức hoặc quan hệ dự án nhiều tầng. Đừng biến một ví dụ ngắn thành “policy chung” bằng cách bỏ các điều kiện đặc thù của sản phẩm.
+The function does not fully represent field-level policies, delegated subjects, special tenant admins, currency/limit rules, or multi-level project hierarchies. Do not turn a short example into a "universal policy" by omitting product-specific conditions.
 
-## 7. Dữ liệu thuộc tính: độ tin cậy, độ mới và vòng đời
+## 7. Attribute data: trustworthiness, freshness, and lifecycle
 
-Một chính sách ABAC chính xác về logic vẫn có thể cấp quyền sai nếu **attribute đầu vào sai hoặc đã cũ**.
+A logically correct ABAC policy can still grant permissions erroneously if **input attributes are wrong or stale**.
 
-### Nguồn gốc và thẩm quyền
+### Provenance and authority
 
-| Thuộc tính | Nguồn nên tin cậy | Vấn đề phải kiểm soát |
+| Attribute | Recommended trusted source | Issues to control |
 | --- | --- | --- |
-| Membership/role | IAM hoặc database membership của tenant | User đổi vai trò hoặc rời tenant |
-| Team/project | Quan hệ dự án phía server | Thành viên bị loại khỏi nhóm, tài liệu di chuyển nhóm |
-| Classification | Metadata do service tài nguyên quản trị | Nhãn bị hạ trái phép, thiếu nhãn hoặc đổi nhãn |
-| Owner | Resource thực trong database | Client giả mạo `ownerId` hoặc owner thay đổi |
-| Clearance | Cơ chế phê duyệt cấp clearance | Không cấp clearance chỉ do người dùng tự khai |
-| MFA freshness | Phiên xác thực được xác minh | Phiên hết hạn, mốc thời gian giả, token không đồng bộ |
-| Purpose approval | Quy trình phê duyệt nghiệp vụ | Purpose tự khai không bằng purpose đã được duyệt |
-| Object grant | ACL/quan hệ đúng resource và action | Grant bị thu hồi nhưng cache chưa cập nhật |
+| Membership/role | IAM or tenant membership database | User changes role or leaves tenant |
+| Team/project | Server-side project relationships | Member removed from team, document moved between teams |
+| Classification | Metadata managed by resource service | Unauthorized downgrade, missing label, or label change |
+| Owner | Actual resource in database | Client spoofs `ownerId` or owner changes |
+| Clearance | Clearance approval mechanism | Never grant clearance solely from user self-declaration |
+| MFA freshness | Verified authentication session | Expired session, spoofed timestamp, out-of-sync token |
+| Purpose approval | Business approval workflow | Self-declared purpose does not equal approved purpose |
+| Object grant | ACL/relationship for exact resource and action | Grant revoked while cache is not updated |
 
-### Thiếu thuộc tính phải xử lý ra sao?
+### How must missing attributes be handled?
 
-Giả sử không đọc được `classification` của R-17 vì dịch vụ metadata lỗi. Không thể tự gán `internal` cho nhanh rồi cho phép. Khi một thuộc tính **bắt buộc để đánh giá policy** không khả dụng, hệ thống phải **không thực thi action**, phân loại lỗi phù hợp và ghi nhận giám sát.
+Suppose `classification` of R-17 cannot be read because the metadata service fails. You cannot quickly default it to `internal` and allow access. When an attribute **mandatory for policy evaluation** is unavailable, the system must **not execute the action**, classify the error appropriately, and record monitoring telemetry.
 
-Phân biệt:
+Distinguish:
 
-- **DENY:** chính sách kiểm tra đầy đủ và kết luận chủ thể không có quyền.
-- **NOT_APPLICABLE:** không có policy cấp phép cho yêu cầu.
-- **INDETERMINATE:** không thể đánh giá vì lỗi hoặc thiếu dữ liệu tin cậy bắt buộc.
+- **DENY:** policy checks completely and concludes the subject does not have permission.
+- **NOT_APPLICABLE:** no policy grants permission for the request.
+- **INDETERMINATE:** cannot evaluate due to error or missing mandatory trusted data.
 
-Các engine có tên gọi khác nhau, nhưng **chỉ PERMIT hợp lệ** mới được tiếp tục thực thi. Lỗi database hoặc PDP không được biến thành kết quả ALLOW.
+Engines have different names for these, but **only a valid PERMIT** may proceed to execution. Database or PDP errors must never turn into an ALLOW result.
 
-### Cache và thu hồi quyền
+### Caching and permission revocation
 
-Để giảm độ trễ, hệ thống có thể cache membership, nhóm hoặc policy decision. Cần đánh giá rủi ro:
+To reduce latency, systems may cache memberships, teams, or policy decisions. Evaluate the risks:
 
-1. Cache key phải gắn đúng `subject, action, resource, tenant` và những yếu tố ngữ cảnh ảnh hưởng quyết định.
-2. TTL/phiên bản phải phản ánh yêu cầu thu hồi role/grant.
-3. Thay đổi resource, classification, nhóm hoặc policy phải làm cache hết hiệu lực khi cần.
-4. Không dùng bản payload đã cấp quyền cho admin để trả nguyên cho user ít quyền.
-5. Với hành động nhạy cảm, có thể cần đánh giá lại quyền tại thời điểm commit hoặc cấp dữ liệu.
+1. The cache key must bind the exact `subject, action, resource, tenant`, and context factors affecting the decision.
+2. TTL/version must reflect role/grant revocation requirements.
+3. Changes to resource, classification, team, or policy must invalidate caches when needed.
+4. Do not reuse a payload authorized for an admin to return verbatim to a less-privileged user.
+5. For sensitive actions, re-evaluating permissions at commit time or data issuance time may be necessary.
 
-Nếu một user bị loại khỏi P-10 nhưng quyền đọc cũ vẫn còn trong cache một giờ, ABAC đã đánh giá theo thuộc tính **không còn đúng**. Thu hồi quyền cần chiến lược nhất quán rõ ràng chứ không chỉ sửa một dòng database.
+If a user is removed from P-10 but old read permissions remain in cache for an hour, ABAC has evaluated against attributes that are **no longer true**. Permission revocation requires an explicit consistency strategy rather than just updating a single database row.
 
-## 8. Quy tắc kết hợp, ưu tiên và deny by default
+## 8. Combining rules, precedence, and deny by default
 
-Một hệ thống thường có nhiều policy:
+A system typically has multiple policies:
 
 ```text
-P1: RBAC cho role analyst được report.read
-P2: ABAC yêu cầu subject.tenantId = report.tenantId
-P3: Resource thuộc team subject đang tham gia hoặc có ACL
-P4: classification không vượt clearance
-P5: DENY report.export khi classification = restricted
+P1: RBAC grants analyst role report.read
+P2: ABAC requires subject.tenantId = report.tenantId
+P3: Resource belongs to a team subject participates in or has an ACL
+P4: classification does not exceed clearance
+P5: DENY report.export when classification = restricted
 ```
 
-**Không được nối các quy tắc thành “chỉ cần một policy Permit là đủ”** nếu các điều kiện bảo vệ phải đồng thời đúng. Ví dụ P1 cho phép role analyst đọc không được tự vượt qua P2 về tenant.
+**Do not combine rules as "a single Permit policy is enough"** if protective conditions must all hold simultaneously. For example, P1 allowing the analyst role to read must not automatically bypass P2 on tenant.
 
-Có thể diễn đạt một quyết định ABAC theo cấu trúc:
+An ABAC decision can be structured as:
 
 ```mermaid
 flowchart TD
-    A["Request subject + action + resource + context"] --> B{"Danh tính và membership hợp lệ?"}
-    B -- "Không" --> Z["DENY / không thực thi"]
-    B -- "Có" --> C{"Đúng tenant?"}
-    C -- "Không" --> Z
-    C -- "Có" --> D{"Role cho phép action?"}
-    D -- "Không" --> Z
-    D -- "Có" --> E{"Quan hệ/grant đúng resource?"}
-    E -- "Không" --> Z
-    E -- "Có" --> F{"Thuộc tính và ngữ cảnh thỏa policy?"}
-    F -- "Không / thiếu dữ liệu" --> Z
-    F -- "Có" --> G["PERMIT với obligations phù hợp"]
-    G --> H["PEP xác minh nghĩa vụ, rồi mới thực thi"]
+    A["Request subject + action + resource + context"] --> B{"Valid identity and membership?"}
+    B -- "No" --> Z["DENY / do not execute"]
+    B -- "Yes" --> C{"Correct tenant?"}
+    C -- "No" --> Z
+    C -- "Yes" --> D{"Role allows action?"}
+    D -- "No" --> Z
+    D -- "Yes" --> E{"Relationship/grant matches resource?"}
+    E -- "No" --> Z
+    E -- "Yes" --> F{"Attributes and context satisfy policy?"}
+    F -- "No / missing data" --> Z
+    F -- "Yes" --> G["PERMIT with appropriate obligations"]
+    G --> H["PEP verifies obligations, then executes"]
 ```
 
-Nếu dùng policy engine có nhiều rule, cần định nghĩa thuật toán *combining* (ví dụ **deny-overrides** cho những điều kiện cấm ưu tiên) và cách hợp nhất **obligations**. Hành vi phụ thuộc từng engine, không được tự khẳng định mọi hệ thống tự động ưu tiên Deny theo cùng một cách.
+When using a policy engine with multiple rules, you must define the *combining* algorithm (for example **deny-overrides** for priority prohibitive conditions) and how **obligations** are merged. Behavior depends on the specific engine; never assume every system automatically prioritizes Deny the same way.
 
-### Tránh policy mâu thuẫn
+### Avoiding conflicting policies
 
-Ví dụ:
+Example:
 
-- Policy A: analyst được đọc report của nhóm.
-- Policy B: tài liệu `restricted` chỉ được xem bởi user có clearance tương ứng.
-- Policy C: tenant admin được đọc mọi báo cáo trong tenant.
+- Policy A: analyst may read their team's reports.
+- Policy B: `restricted` documents may only be viewed by users with corresponding clearance.
+- Policy C: tenant admin may read all reports in the tenant.
 
-Nếu P3 được triển khai thành `OR role = tenant_admin` ở ngoài các điều kiện bảo vệ khác, admin có thể đọc cả dữ liệu `restricted` không được phép. Hãy quy định rõ **quyền admin có phải tuân thủ classification và tenant không**, và kiểm thử trường hợp đặc biệt.
+If P3 is implemented as `OR role = tenant_admin` outside other protective conditions, an admin could read unauthorized `restricted` data. Explicitly specify **whether admin permissions must obey classification and tenant**, and test edge cases.
 
-## 9. ABAC ở server: không chỉ với một GET
+## 9. Server-side ABAC: not just for a single GET
 
-**Đánh giá tại server** phải bao phủ mọi lối vào có thể thực hiện action. Frontend ẩn nút không ngăn người dùng gọi API trực tiếp.
+**Server-side evaluation** must cover every entry point capable of executing an action. Hiding a button in the frontend does not prevent a user from calling the API directly.
 
-| Đường thao tác | Điều cần kiểm tra | Lỗi dễ gặp |
+| Operation path | What to check | Common mistakes |
 | --- | --- | --- |
-| `GET /reports/:id` | Đúng tenant, scope, classification và quyền read | Đoán ID để đọc báo cáo khác (BOLA/IDOR) |
-| `PATCH /reports/:id` | Có update, state hợp lệ, field allowlist, version nhất quán | Được read thì cũng sửa được |
-| `POST /reports/:id/export` | Export riêng, mục đích và MFA hợp lệ, tập dữ liệu đúng quyền | Có read thì được export toàn bộ |
-| `GET /reports` / search | Lọc theo quyền trước trả list, count, pagination, snippet | Danh sách làm lộ report ngoài scope |
-| `POST /reports/bulk-update` | Kiểm tra từng report và điều kiện trạng thái | Chỉ kiểm tra ID đầu tiên rồi sửa cả lô |
-| GraphQL/field resolver | Quyền ở cấp record và cấp field | Trả field `salary` trong nested resolver |
-| Worker tạo PDF/CSV | Quyền/delegation của người khởi tạo, đúng thời điểm và scope | Service account bỏ qua kiểm tra |
-| File download/signed URL | Quyền cấp URL, thời hạn và khả năng dùng lại | URL có thể bị chia sẻ ngoài quyền |
-| Cache/search index | Khóa và lọc theo tenant, subject, classification phù hợp | User ít quyền nhận cache của admin |
-| WebSocket/RPC | Kiểm tra action/resource từng sự kiện nhạy cảm | Chỉ xác thực kết nối ban đầu |
+| `GET /reports/:id` | Correct tenant, scope, classification, and read permission | Guessing IDs to read other reports (BOLA/IDOR) |
+| `PATCH /reports/:id` | Has update, valid state, field allowlist, consistent version | Read access also allows editing |
+| `POST /reports/:id/export` | Dedicated export, valid purpose and MFA, authorized dataset | Read access allows exporting everything |
+| `GET /reports` / search | Filter by permissions before returning list, count, pagination, snippets | Listing exposes out-of-scope reports |
+| `POST /reports/bulk-update` | Check each report and state conditions | Checking only the first ID then updating the whole batch |
+| GraphQL/field resolver | Permissions at record level and field level | Returning `salary` field in nested resolver |
+| PDF/CSV worker | Initiator's permission/delegation, valid time and scope | Service account bypasses checks |
+| File download/signed URL | Permission to issue URL, expiration, and reusability | URL can be shared beyond authorized scope |
+| Cache/search index | Keyed and filtered by tenant, subject, appropriate classification | Low-privilege user receives admin cache |
+| WebSocket/RPC | Check action/resource on each sensitive event | Authenticating only the initial connection |
 
-### Độ nhạy cảm ở cấp trường và dữ liệu dẫn xuất
+### Field-level sensitivity and derived data
 
-Một báo cáo `internal` có thể chứa một trường `salary` ở mức `confidential`. Nếu policy chung chỉ đánh giá classification của report, có thể lộ field nhạy cảm. Cần kiểm soát cấp trường, projection hoặc masking theo chính sách:
+An `internal` report may contain a `salary` field at the `confidential` level. If a general policy only evaluates the report's classification, sensitive fields can leak. Field-level controls, projection, or masking must follow policy:
 
 ```json
 {
   "id": "R-17",
-  "title": "Báo cáo tháng 11",
+  "title": "November Report",
   "department": "Finance"
 }
 ```
 
-Đây là ví dụ response cho người không được xem salary; backend **không được trả salary rồi chỉ ẩn trên UI**. Với export, aggregate hoặc PDF, cần kiểm tra **mọi dữ liệu thực sự xuất ra**, gồm tài liệu đính kèm và kết quả suy luận.
+This is an example response for someone not permitted to view salary; the backend **must not return salary and only hide it in the UI**. For exports, aggregates, or PDFs, you must check **all data actually output**, including attachments and inferred results.
 
-### Thao tác ghi và lỗi cạnh tranh
+### Write operations and race conditions
 
-Một request có thể được ALLOW khi report còn `draft`. Nhưng sau đó người khác chuyển report thành `published` trước khi câu lệnh update chạy. Nếu backend chỉ kiểm tra một lần mà ghi vô điều kiện, điều kiện ABAC “chỉ sửa draft” có thể bị vượt qua.
+A request may get ALLOW while a report is still `draft`. Then someone else transitions the report to `published` before the update statement runs. If the backend only checks once and writes unconditionally, the ABAC condition "only edit draft" can be bypassed.
 
-Một câu lệnh ghi có ràng buộc giúp bảo vệ trạng thái:
+A constrained write statement protects state:
 
 ```sql
 UPDATE reports
@@ -574,20 +574,20 @@ WHERE id = :verifiedReportId
   AND version = :expectedVersion;
 ```
 
-Nếu không cập nhật đúng một bản ghi, trả conflict hoặc đánh giá lại theo quy trình. Và nếu membership/grant có thể bị thu hồi đồng thời, chỉ kiểm tra `version` của report **chưa đủ**: cần mô hình giao dịch hoặc kiểm tra quyền nhất quán thích hợp với yêu cầu nghiệp vụ.
+If exactly one record is not updated, return a conflict or re-evaluate according to the workflow. And if membership/grants can be revoked concurrently, checking only the report's `version` is **not enough**: you need a transaction model or consistent permission re-check matching business requirements.
 
-## 10. Kiểm thử ABAC theo bảng quyết định
+## 10. Testing ABAC with decision tables
 
-Kiểm thử tốt phải thay đổi **từng nhóm thuộc tính** trong subject–action–resource–context. Chỉ có test role `admin` và `viewer` sẽ không phát hiện lỗi sai tenant, sai team, classification hoặc thời gian.
+Good tests must vary **each attribute group** in subject–action–resource–context. Testing only `admin` and `viewer` roles will not catch wrong-tenant, wrong-team, classification, or time bugs.
 
-Giả định test fixture:
+Assumed test fixture:
 
 ```text
 Lan:
   tenant A, analyst, active
   teamIds = [Finance]
   clearance = confidential
-  object grant trên R-18: report.read
+  object grant on R-18: report.read
 R-17:
   tenant A, team Finance, confidential, draft
 R-18:
@@ -600,35 +600,35 @@ R-21:
   tenant A, team Finance, internal, published
 ```
 
-| Ca | Subject, action, resource, context | Kỳ vọng |
+| Case | Subject, action, resource, context | Expected |
 | --- | --- | --- |
 | 1 | Lan `report.read` R-17 | **ALLOW** |
-| 2 | Lan `report.read` R-18 với grant đọc đúng ID | **ALLOW** nếu điều kiện khác hợp lệ |
-| 3 | Lan `report.export` R-18 khi chỉ có grant đọc và không ở team HR | **DENY** vì grant không bao phủ export |
+| 2 | Lan `report.read` R-18 with read grant on exact ID | **ALLOW** if other conditions are valid |
+| 3 | Lan `report.export` R-18 with only read grant and not in HR team | **DENY** because grant does not cover export |
 | 4 | Lan `report.read` R-19 tenant B | **DENY** |
-| 5 | Lan `report.read` R-20 restricted | **DENY** do clearance |
-| 6 | Lan `report.export` R-17, purpose chưa phê duyệt | **DENY** |
-| 7 | Lan `report.export` R-17, purpose hợp lệ, MFA 2 phút trước | **ALLOW** nếu các điều kiện khác đúng |
-| 8 | Lan export R-17, MFA 10 phút trước | **DENY** trong policy ví dụ |
-| 9 | Lan export R-17, `mfaAtMs` do client tự gửi | **Không dùng dữ liệu tự khai** làm căn cứ ALLOW |
-| 10 | Lan dùng role analyst để `report.update` R-17 | **DENY** vì role không cho update |
-| 11 | Editor A được phân công sửa R-21 `published` | **DENY** do state |
-| 12 | Report thiếu classification đáng tin | **Không thực thi**; lỗi đánh giá / deny theo hợp đồng |
-| 13 | Membership Lan không còn `active` | **DENY** |
-| 14 | R-17 đổi team trong lúc request chạy | **Không thực thi** dựa trên scope đã mất hiệu lực |
-| 15 | Hai request cập nhật cùng report/version | Không commit hai bản ghi trái chính sách |
-| 16 | Query list và search có report tenant B | Không trả bản ghi/metadata ngoài quyền |
-| 17 | Worker export khi delegated grant đã hết hạn | **Không thực thi** action |
-| 18 | PDP timeout hoặc trả kết quả không xác định | **Fail closed**, không phát dữ liệu |
-| 19 | PERMIT kèm nghĩa vụ mask nhưng PEP không hỗ trợ | **Không phát dữ liệu nguyên bản** |
-| 20 | User cấp thấp yêu cầu cache report của payroll admin | Không nhận payload vượt quyền |
+| 5 | Lan `report.read` R-20 restricted | **DENY** due to clearance |
+| 6 | Lan `report.export` R-17, unapproved purpose | **DENY** |
+| 7 | Lan `report.export` R-17, valid purpose, MFA 2 minutes ago | **ALLOW** if other conditions hold |
+| 8 | Lan export R-17, MFA 10 minutes ago | **DENY** in example policy |
+| 9 | Lan export R-17, client-supplied `mfaAtMs` | **Do not use self-declared data** as basis for ALLOW |
+| 10 | Lan uses analyst role to `report.update` R-17 | **DENY** because role does not allow update |
+| 11 | Editor A assigned to edit `published` R-21 | **DENY** due to state |
+| 12 | Report missing trusted classification | **Do not execute**; evaluation error / deny per contract |
+| 13 | Lan's membership is no longer `active` | **DENY** |
+| 14 | R-17 changes team while request is running | **Do not execute** based on invalidated scope |
+| 15 | Two requests update the same report/version | Do not commit two updates violating policy |
+| 16 | List and search queries include tenant B report | Do not return out-of-scope records/metadata |
+| 17 | Export worker when delegated grant has expired | **Do not execute** action |
+| 18 | PDP times out or returns indeterminate result | **Fail closed**, do not release data |
+| 19 | PERMIT includes mask obligation but PEP does not support it | **Do not release original data** |
+| 20 | Low-privilege user requests cached payroll admin report | Do not receive privileged payload |
 
-Cần test cả **policy unit tests** lẫn **integration tests qua endpoint thật**. Một hàm `authorizeReport` đúng không bảo vệ được endpoint bỏ quên gọi nó. Với trường hợp Deny, phải xác minh không ghi database, không phát CSV/PDF, không lộ metadata qua lỗi, count hoặc cache.
+Test both **policy unit tests** and **integration tests through real endpoints**. A correct `authorizeReport` function cannot protect an endpoint that forgets to call it. For Deny cases, verify no database writes occur, no CSV/PDF is released, and no metadata leaks through errors, counts, or caches.
 
-### Mẫu pseudocode kiểm thử
+### Test pseudocode samples
 
 ```ts
-test("không được đọc report khác tenant", async () => {
+test("cannot read report from another tenant", async () => {
   const response = await api.get("/tenants/B/reports/R-19")
     .asUser("lan-tenant-A");
 
@@ -636,7 +636,7 @@ test("không được đọc report khác tenant", async () => {
   expect(response.body).not.toContain("Finance");
 });
 
-test("được read nhưng chưa chắc được export", async () => {
+test("read permission does not imply export permission", async () => {
   const response = await api.post("/tenants/A/reports/R-17/export")
     .asUser("lan-tenant-A")
     .withUnapprovedPurpose();
@@ -646,11 +646,11 @@ test("được read nhưng chưa chắc được export", async () => {
 });
 ```
 
-Pseudocode phụ thuộc test framework và hợp đồng API cụ thể. Giá trị là kiểm tra **kết quả và tác động phụ**, không chỉ đường đi trong hàm policy.
+Pseudocode depends on the specific test framework and API contract. The value lies in verifying **outcomes and side effects**, not just code paths inside the policy function.
 
-## 11. Audit và quản lý vòng đời policy ABAC
+## 11. Auditing and ABAC policy lifecycle management
 
-ABAC dùng nhiều thuộc tính hơn, nên việc truy vết **vì sao** một quyết định được đưa ra trở nên quan trọng. Audit nên ghi metadata cần thiết và được bảo vệ riêng:
+Because ABAC uses more attributes, tracing **why** a decision was made becomes critical. Audits should record necessary metadata and be protected separately:
 
 ```json
 {
@@ -666,58 +666,58 @@ ABAC dùng nhiều thuộc tính hơn, nên việc truy vết **vì sao** một 
 }
 ```
 
-Không ghi token, mật khẩu, raw nội dung báo cáo, salary hoặc dữ liệu cá nhân không cần thiết. Reason code nội bộ có thể tiết lộ thông tin về resource; phản hồi API cho người không có quyền nên tránh đưa chi tiết nhạy cảm.
+Do not log tokens, passwords, raw report contents, salaries, or unnecessary personal data. Internal reason codes can reveal information about resources; API responses to unauthorized callers should avoid exposing sensitive details.
 
-Một chính sách ABAC cần vòng đời quản trị:
+An ABAC policy requires a governance lifecycle:
 
-1. **Định nghĩa policy có phiên bản:** nêu chủ thể, action, resource, thuộc tính, nguồn dữ liệu, điều kiện Deny/Allow và obligation.
-2. **Review với người sở hữu nghiệp vụ/bảo mật:** kiểm tra đúng ý định, phạm vi tenant, tác động đối với role hiện hữu.
-3. **Kiểm thử bảng quyết định:** gồm ca Permit, Deny, thuộc tính thiếu/sai, cập nhật đồng thời và đường bypass.
-4. **Triển khai kiểm soát:** giám sát sự thay đổi số lượt Deny/Permit, không dùng feature flag để mặc định mở quyền.
-5. **Thay đổi và thu hồi:** cập nhật policy, membership, classification/grant và cơ chế cache theo ràng buộc nhất quán.
-6. **Audit và giải thích:** giữ policy version và reason code để điều tra khi người dùng báo “tôi từng xem được nhưng nay bị chặn”.
+1. **Define versioned policies:** specify subject, action, resource, attributes, data sources, Deny/Allow conditions, and obligations.
+2. **Review with business/security owners:** verify intended semantics, tenant scope, and impact on existing roles.
+3. **Decision-table testing:** include Permit, Deny, missing/invalid attribute, concurrent update, and bypass-path cases.
+4. **Controlled rollout:** monitor shifts in Deny/Permit counts; do not use feature flags to open permissions by default.
+5. **Changes and revocation:** update policies, memberships, classifications/grants, and caching mechanisms under consistency constraints.
+6. **Auditing and explainability:** retain policy version and reason codes to investigate when users report "I used to be able to view this, now I'm blocked."
 
-Tránh để chính sách nằm rải rác không đồng bộ ở frontend, API, batch job và worker. Nếu dùng PDP tập trung, vẫn cần mỗi PEP thực thi đúng quyết định và biết xử lý khi dịch vụ policy lỗi.
+Avoid scattering out-of-sync policies across frontend, APIs, batch jobs, and workers. Even when using a centralized PDP, every PEP must enforce decisions properly and know how to handle policy service failures.
 
-## 12. Bài tập tình huống
+## 12. Scenario exercise
 
-Một hệ thống phê duyệt hợp đồng có hai tenant A và B. Chính sách như sau:
+A contract approval system has two tenants A and B. The policy is as follows:
 
-- `legal_reviewer` có `contract.read` trong dự án được phân công.
-- `legal_approver` có thể `contract.approve` nếu đúng tenant, contract ở `submitted` và người duyệt **không phải người đã submit**.
-- Với contract `restricted`, người duyệt còn cần clearance tương ứng.
-- Contract của tenant khác luôn bị chặn.
-- `contract.export` là action riêng, cần grant export và nghĩa vụ watermark + audit.
-- Nếu thiếu thuộc tính bắt buộc hoặc policy service lỗi, không thực thi.
+- `legal_reviewer` has `contract.read` within assigned projects.
+- `legal_approver` may `contract.approve` if in the right tenant, the contract is `submitted`, and the approver **is not the submitter**.
+- For `restricted` contracts, the approver also needs corresponding clearance.
+- Contracts from another tenant are always blocked.
+- `contract.export` is a separate action, requiring an export grant and watermark + audit obligations.
+- If mandatory attributes are missing or the policy service fails, do not execute.
 
-Dữ liệu:
+Data:
 
-| Đối tượng | Thuộc tính |
+| Entity | Attributes |
 | --- | --- |
-| An | Legal approver của tenant A, clearance confidential, thuộc dự án P-1 |
-| Bình | Legal reviewer của tenant A, clearance restricted, thuộc P-1 |
-| C-10 | tenant A, project P-1, confidential, `submitted`, do Lan submit |
-| C-20 | tenant A, project P-1, restricted, `submitted`, do An submit |
+| An | Legal approver of tenant A, clearance confidential, belongs to project P-1 |
+| Binh | Legal reviewer of tenant A, clearance restricted, belongs to P-1 |
+| C-10 | tenant A, project P-1, confidential, `submitted`, submitted by Lan |
+| C-20 | tenant A, project P-1, restricted, `submitted`, submitted by An |
 | C-30 | tenant B, project P-1, internal, `submitted` |
 
-**Hãy quyết định và nêu điều kiện:**
+**Decide and state the conditions:**
 
-| Yêu cầu | Đáp án |
+| Request | Answer |
 | --- | --- |
-| An approve C-10 | **ALLOW** nếu role và các điều kiện còn lại hợp lệ |
-| An approve C-20 | **DENY**, vừa là người submit vừa thiếu clearance restricted |
-| An approve C-30 | **DENY**, khác tenant dù cùng tên dự án |
-| Bình đọc C-20 | **ALLOW** nếu role, scope và các điều kiện khác hợp lệ |
-| Bình approve C-10 | **DENY**, role reviewer không cho action approve |
-| An export C-10 khi chỉ có approve | **DENY** nếu chưa có grant export |
-| An approve C-10 khi contract đã được chuyển `approved` | **DENY**, trạng thái không phù hợp |
-| An approve khi server không tải được classification | **Không thực thi**, xử lý như lỗi đánh giá phù hợp |
-| Worker export khi PDP trả Permit nhưng watermark thất bại | **Không cấp file tải** vì nghĩa vụ bắt buộc chưa hoàn thành |
+| An approves C-10 | **ALLOW** if role and remaining conditions are valid |
+| An approves C-20 | **DENY**, both the submitter and lacks restricted clearance |
+| An approves C-30 | **DENY**, different tenant despite same project name |
+| Binh reads C-20 | **ALLOW** if role, scope, and other conditions are valid |
+| Binh approves C-10 | **DENY**, reviewer role does not grant approve action |
+| An exports C-10 with only approve | **DENY** without an export grant |
+| An approves C-10 when contract has transitioned to `approved` | **DENY**, invalid state |
+| An approves when server cannot load classification | **Do not execute**, handle as appropriate evaluation error |
+| Export worker when PDP returns Permit but watermark fails | **Do not issue download file** because mandatory obligation is incomplete |
 
-**Câu hỏi nâng cao:** Nếu Bình được chuyển sang nhóm khác nhưng token cũ vẫn chứa nhóm P-1, điều gì có thể xảy ra nếu API chỉ tin token chưa hết hạn?
+**Advanced question:** If Binh is transferred to another team but an old token still contains team P-1, what can happen if the API only trusts an unexpired token?
 
-**Gợi ý:** Quyền trên P-1 có thể tiếp tục được dùng dù membership thực đã bị thu hồi. Cần chính sách về độ mới của thuộc tính, TTL của token/cache, version/epoch hoặc kiểm tra nhóm hiện tại ở server, phù hợp yêu cầu thu hồi và rủi ro của action. Không “vá” lỗi bằng cách cho mọi người có role `legal_reviewer` đọc toàn tenant.
+**Hint:** Permissions on P-1 could continue to be used even though actual membership was revoked. You need policies for attribute freshness, token/cache TTL, version/epoch, or server-side current team checks appropriate to revocation requirements and action risk. Do not "patch" the issue by letting everyone with `legal_reviewer` read the entire tenant.
 
-## Ghi nhớ
+## Key takeaways
 
-**Attribute-based authorization (ABAC)** đánh giá quyền theo **thuộc tính của subject, action, resource và context**, chứ không chỉ dựa vào tên role. Trong thực tế, ABAC thường kết hợp với **RBAC, quyền trên từng đối tượng và tenant isolation** để quyết định chính xác ai được làm gì trên tài nguyên nào, khi nào. Dữ liệu thuộc tính phải đến từ nguồn đáng tin cậy, được cập nhật đúng thời điểm và kiểm tra ở **server**; kết quả thiếu hoặc lỗi không được biến thành Permit. Chính sách cần **deny by default, fail closed**, thực thi cả nghĩa vụ bắt buộc, kiểm thử với ma trận thuộc tính và ghi audit có kiểm soát.
+**Attribute-based authorization (ABAC)** evaluates permissions based on **attributes of the subject, action, resource, and context**, rather than relying solely on role names. In practice, ABAC is commonly combined with **RBAC, per-object permissions, and tenant isolation** to decide precisely who can do what on which resource, and when. Attribute data must come from trusted sources, be updated promptly, and be checked on the **server**; missing or erroneous results must never turn into Permit. Policies must be **deny by default, fail closed**, enforce mandatory obligations as well, be tested with an attribute matrix, and write controlled audit logs.

@@ -1,160 +1,160 @@
-# Rotation theo thời gian — Lập lịch thay khóa theo cryptoperiod
+# Time-Based Rotation — Scheduling Key Replacement by Cryptoperiod
 
-## 1. Rotation theo thời gian là gì?
+## 1. What is Time-Based Rotation?
 
-**Rotation theo thời gian (time-based key rotation)** là quy trình **chủ động đưa vật liệu khóa mới vào sử dụng theo một lịch hoặc thời hạn đã được chính sách xác định**, đồng thời chuyển khóa cũ sang trạng thái thích hợp và xử lý các phụ thuộc còn tồn tại. Ví dụ: hệ thống có lịch đánh giá và thay khóa ký định kỳ; trước ngày chuyển đổi, nó tạo private/public key pair mới, phân phối public key đến verifier, sau đó chỉ ký mới bằng private key mới.
+**Time-based key rotation** is the process of **proactively introducing new key material into service according to a policy-defined schedule or time boundary**, while transitioning the old key to an appropriate state and handling remaining dependencies. For example, a system has a schedule to periodically review and replace signing keys; prior to the transition date, it generates a new private/public key pair, distributes the public key to verifiers, and thereafter signs new artifacts only with the new private key.
 
-Rotation không chỉ là **đổi tên alias**, **đặt thời hạn trên dashboard**, **đổi password của keystore**, hay **đổi policy IAM**. Một lượt thay khóa có ý nghĩa mật mã khi **key material được thay** hoặc khi nền tảng thực hiện loại rotation vật liệu tương đương đúng semantics; sau đó các workload phải sử dụng đúng phiên bản mới cho hoạt động mới.
+Rotation is not merely **renaming an alias**, **setting an expiration date on a dashboard**, **changing a keystore password**, or **updating an IAM policy**. A key rotation is cryptographically meaningful when **key material is replaced** or when the platform performs an equivalent material rotation with proper semantics; workloads must then use the new version for new operations.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chủ đề thuộc chương **Cryptoperiod và rotation**, kết nối vòng đời khóa **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy** với mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, phân quyền và kiểm toán.
+Within the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, this topic belongs to the **Cryptoperiods and rotation** chapter, connecting the key lifecycle **generation → distribution → storage → usage → rotation → revocation → destruction** with symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, authorization, and auditing.
 
-Một thiết kế rotation tốt phải trả lời:
+A sound rotation design must answer:
 
-1. **Khi nào** không còn được tạo phép toán mật mã mới bằng khóa hiện tại?
-2. **Khóa nào** được sinh/thay, bằng nguồn ngẫu nhiên và ranh giới bảo vệ nào?
-3. **Dữ liệu, phiên, chữ ký hoặc các bên nhận nào** còn cần khóa cũ sau mốc chuyển đổi?
-4. **Ai có quyền** tạo khóa, kích hoạt, chuyển alias, rewrap dữ liệu, retire và destroy?
-5. **Bằng chứng nào** chứng minh cutover, khả năng đọc lại, thu hồi và phục hồi đã đạt?
+1. **When** may new cryptographic operations no longer be created using the current key?
+2. **Which key** is generated/replaced, from what randomness source, and inside what protection boundary?
+3. **Which data, sessions, signatures, or recipients** still require the old key after the transition point?
+4. **Who is authorized** to create keys, activate them, switch aliases, rewrap data, retire, and destroy keys?
+5. **What evidence** proves that cutover, readback, revocation, and recovery succeeded?
 
-> **Nguyên tắc cốt lõi:** **Kết thúc cryptoperiod cho hoạt động tạo mới không đồng nghĩa mọi hoạt động sử dụng khóa cũ đều bị cấm ngay lập tức.** Quyền Encrypt/Sign mới và quyền Decrypt/Verify lịch sử phải được xác định riêng theo thuật toán, loại khóa và chính sách.
+> **Core Principle:** **Ending a cryptoperiod for new creation does not mean all uses of the old key are immediately prohibited.** New Encrypt/Sign permissions and historical Decrypt/Verify permissions must be defined separately based on algorithm, key type, and policy.
 
-### 1.1. Ví dụ đơn giản
+### 1.1. Simple Example
 
-Giả sử **Invoice Service** dùng khóa đối xứng **DEK-v1** để mã hóa hóa đơn. Chính sách yêu cầu sau một thời gian nhất định phải dùng **DEK-v2** cho bản ghi mới. Khi đến hạn:
+Suppose **Invoice Service** uses symmetric key **DEK-v1** to encrypt invoices. Policy requires using **DEK-v2** for new records after a defined interval. When the deadline arrives:
 
-- **Encrypt mới:** Chỉ dùng DEK-v2 sau khi v2 được kích hoạt.
-- **Decrypt hóa đơn cũ:** Có thể còn cần DEK-v1 cho dữ liệu chưa được mã hóa lại.
-- **Wrapped DEK và key ID:** Metadata phải cho biết phiên bản nào bảo vệ từng ciphertext.
-- **Hủy DEK-v1:** Chỉ thực hiện khi không còn phụ thuộc hợp lệ hoặc đã có phương án chuyển đổi/khôi phục được kiểm chứng.
+- **New encryption:** Use only DEK-v2 once v2 is activated.
+- **Decrypting old invoices:** DEK-v1 may still be needed for data not yet re-encrypted.
+- **Wrapped DEK and key ID:** Metadata must indicate which version protects each ciphertext.
+- **Destroying DEK-v1:** Performed only when no valid dependencies remain or a verified migration/recovery plan is in place.
 
-Nếu hệ thống xóa DEK-v1 ngay khi tạo DEK-v2, các hóa đơn cũ có thể trở thành **không thể giải mã**. Ngược lại, nếu vẫn mã hóa hóa đơn mới bằng v1 vì cache chưa đổi, rotation chỉ thành công về mặt quản trị, không thành công về mặt vận hành.
+If the system deletes DEK-v1 immediately upon creating DEK-v2, old invoices can become **undecryptable**. Conversely, if it keeps encrypting new invoices with v1 because a cache did not refresh, rotation succeeded only administratively, not operationally.
 
-## 2. Cryptoperiod, lifetime, expiry và rotation khác nhau thế nào?
+## 2. How Do Cryptoperiod, Lifetime, Expiry, and Rotation Differ?
 
-**Cryptoperiod** là khoảng thời gian mà một khóa được **cho phép sử dụng để thực hiện một hoặc nhiều chức năng mật mã đã xác định**, theo chính sách và mục đích. Một khóa có thể có nhiều **giai đoạn sử dụng khác nhau** tùy vai trò bên tạo và bên nhận thông tin.
+A **cryptoperiod** is the time span during which a key is **authorized for use to perform one or more defined cryptographic functions**, according to policy and purpose. A single key can have multiple **distinct usage phases** depending on originator and recipient roles.
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Key generation time** | Thời điểm sinh vật liệu khóa | KMS tạo key-v2 lúc 08:00 |
-| **Activation time** | Thời điểm khóa được phép dùng cho chức năng mới | Key-v2 được bật Sign lúc 10:00 |
-| **Originator-usage period** | Giai đoạn khóa được dùng để **tạo bảo vệ mới** | Encrypt mới hoặc Sign tài liệu mới |
-| **Recipient-usage period** | Giai đoạn khóa được dùng để **xử lý dữ liệu đã bảo vệ trước đó** | Decrypt ciphertext cũ hoặc Verify chữ ký cũ |
-| **Cryptoperiod** | Khoảng sử dụng theo chức năng và policy | Một lịch dùng KEK để Wrap DEK mới |
-| **Rotation deadline** | Mốc chính sách yêu cầu chuyển sang vật liệu khóa mới | Cutover trước khi hết kỳ |
-| **Retirement** | Dừng dùng khóa cho hoạt động tạo mới; còn có thể có quyền lịch sử | KEK-v1 chỉ Unwrap blobs cũ |
-| **Revocation/disable** | Chặn một hoặc nhiều thao tác vì policy hoặc sự cố | Dừng Sign bằng private key bị nghi lộ |
-| **Destruction** | Loại bỏ key material theo quy trình | Hủy DEK sau khi hết retention |
-| **Certificate expiry** | Mốc hiệu lực của certificate theo PKI | Certificate TLS hết hạn; khác cryptoperiod của key material |
+| **Key generation time** | Time when key material is created | KMS creates key-v2 at 08:00 |
+| **Activation time** | Time when the key is allowed for new functions | Key-v2 enabled for Sign at 10:00 |
+| **Originator-usage period** | Phase when the key is used to **create new protection** | New Encrypt or Sign new documents |
+| **Recipient-usage period** | Phase when the key is used to **process previously protected data** | Decrypt old ciphertext or Verify old signature |
+| **Cryptoperiod** | Usage interval by function and policy | A schedule for a KEK to Wrap new DEKs |
+| **Rotation deadline** | Policy milestone requiring transition to new key material | Cutover before period end |
+| **Retirement** | Stopping key use for new creation; historical rights may remain | KEK-v1 only Unwraps old blobs |
+| **Revocation/disable** | Blocking one or more operations due to policy or incident | Stopping Sign on a suspected compromised private key |
+| **Destruction** | Eliminating key material per procedure | Destroying DEK after retention ends |
+| **Certificate expiry** | PKI validity boundary of a certificate | TLS certificate expires; distinct from key material cryptoperiod |
 
-### 2.1. Mốc sinh khóa không nhất thiết là mốc kích hoạt
+### 2.1. Generation Time Is Not Necessarily Activation Time
 
-Một cặp khóa ký có thể được sinh trước **ngày cutover** để phía xác minh đăng ký public key và kiểm tra tính tương thích. Do đó:
+A signing key pair can be generated ahead of the **cutover date** so verifiers can register the public key and test compatibility. Hence:
 
 ~~~text
-Ngày tạo key-v2  →  Kiểm thử và phân phối public key-v2
-                →  Ngày active Sign-v2
-                →  Hết thời hạn Sign-v2
-                →  Giai đoạn Verify lịch sử (nếu policy cho phép)
-                →  Hủy private key-v2 khi đủ điều kiện
+key-v2 creation date  →  Testing and distributing public key-v2
+                      →  Sign-v2 activation date
+                      →  Sign-v2 expiration
+                      →  Historical Verify phase (if policy allows)
+                      →  Destroy private key-v2 when conditions are met
 ~~~
 
-Nếu policy tính thời hạn từ **createdAt** nhưng scheduler lại tính từ **activatedAt**, hệ thống sẽ lệch lịch. Phải định nghĩa **mốc bắt đầu và loại period** trong policy, lưu nhất quán ở inventory.
+If policy calculates duration from **createdAt** while the scheduler calculates from **activatedAt**, schedules drift. Policy must define the **start anchor and period type**, storing them consistently in inventory.
 
-### 2.2. Thời hạn chứng chỉ không phải chính cryptoperiod
+### 2.2. Certificate Validity Is Not the Cryptoperiod Itself
 
-Một certificate mới có thể được **cấp lại bằng public key cũ** nếu quy trình cho phép. Như vậy **gia hạn certificate không tự thay private key**. Ngược lại, khi thay private key, cần phát hành/đăng ký public key/certificate phù hợp, nhưng thời hạn này có thể khác tuổi thọ vật liệu khóa và khoảng thời gian người nhận còn tin chữ ký lịch sử.
+A new certificate can be **reissued with the old public key** if procedures allow. Thus **renewing a certificate does not automatically replace the private key**. Conversely, when replacing a private key, a corresponding public key/certificate must be issued/registered, yet its validity period may differ from the key material lifetime and from how long relying parties trust historical signatures.
 
-Đặc biệt với TLS:
+Specifically for TLS:
 
-- **Certificate validity** kiểm soát điều kiện xác minh danh tính theo PKI.
-- **Private signing key use** quyết định endpoint có thể dùng khóa để xác thực handshake mới hay không.
-- **TLS traffic keys** được dẫn xuất theo handshake/session, không phải bản sao của certificate private key.
+- **Certificate validity** governs identity verification conditions under PKI.
+- **Private signing key use** determines whether the endpoint may use the key to authenticate new handshakes.
+- **TLS traffic keys** are derived per handshake/session, not copies of the certificate private key.
 
-Không chỉ xem ngày hết hạn certificate rồi kết luận **mọi khóa phiên và mọi DEK đều đã được rotate**.
+Do not inspect only a certificate expiration date and conclude **every session key and every DEK has been rotated**.
 
-### 2.3. Retirement không phải destruction
+### 2.3. Retirement Is Not Destruction
 
-Một khóa đã hết quyền dùng **Encrypt/Sign mới** có thể còn cần cho **Decrypt/Verify**. Ngược lại, nếu private key đã bị **compromised**, chính sách có thể buộc chặn cả một số dạng sử dụng lịch sử hoặc đánh giá độ tin cậy của chữ ký.
+A key whose right to **Encrypt/Sign new data** has ended may still be required for **Decrypt/Verify**. Conversely, if a private key is **compromised**, policy may force blocking certain historical uses as well or re-evaluating signature trustworthiness.
 
-Vì thế nên **quản lý trạng thái theo operation**, không đơn giản dùng một cờ active=true cho toàn bộ Encrypt, Decrypt, Sign, Verify và Unwrap.
+Therefore, **manage state per operation**, rather than using a single `active=true` flag for all of Encrypt, Decrypt, Sign, Verify, and Unwrap.
 
-## 3. Vì sao phải rotate theo thời gian?
+## 3. Why Rotate on a Time Schedule?
 
-Rotation chủ động giúp giới hạn **khoảng thời gian một khóa được tiếp tục dùng cho hoạt động mới**, làm cho kế hoạch thay khóa trở thành một quy trình đều đặn, đồng thời hỗ trợ crypto agility và giảm phụ thuộc vào material cũ. Tuy nhiên, lợi ích an ninh cụ thể phụ thuộc **kiểu khóa, lượng dữ liệu, primitive, tình trạng bị lộ và độ dài thời gian giữ dữ liệu**.
+Proactive rotation limits **the duration a key continues to be used for new operations**, makes key replacement a routine process, supports crypto agility, and reduces reliance on aging material. However, concrete security benefits depend on **key type, data volume, primitive, exposure status, and data retention length**.
 
-### 3.1. Mục tiêu bảo mật
+### 3.1. Security Objectives
 
-- **Giới hạn sử dụng key material:** Không để một khóa tạo dữ liệu/chữ ký mới vô thời hạn.
-- **Giảm phạm vi sử dụng theo thời gian:** Nếu một khóa bị lộ ở một thời điểm, khóa mới có thể hạn chế các hoạt động tương lai; dữ liệu cũ có thể vẫn bị ảnh hưởng.
-- **Hạn chế tích lũy usage:** Theo dõi số phép Encrypt/Sign, lượng dữ liệu, nonce/message limits; xoay trước ngưỡng nguy hiểm.
-- **Crypto agility:** Tạo cơ hội chuyển thuật toán, key size, KMS/HSM provider hoặc chính sách.
-- **Thực thi kiểm soát:** Buộc rà soát IAM, owner, môi trường, key inventory, trust distribution và DR định kỳ.
-- **Tăng khả năng ứng phó sự cố:** Có sẵn runbook, key versioning và phương án rollback an toàn.
+- **Bound key-material usage:** Prevent one key from creating new data/signatures indefinitely.
+- **Limit temporal exposure:** If a key is exposed at a point in time, a new key limits future operations; old data may still be impacted.
+- **Contain accumulated usage:** Track Encrypt/Sign counts, data volume, and nonce/message limits; rotate before dangerous thresholds.
+- **Crypto agility:** Provide an opportunity to migrate algorithms, key sizes, KMS/HSM providers, or policies.
+- **Control enforcement:** Force periodic review of IAM, owners, environments, key inventory, trust distribution, and DR.
+- **Improve incident readiness:** Keep runbooks, key versioning, and safe rollback paths exercised.
 
-### 3.2. Rotation không tự xóa rủi ro quá khứ
+### 3.2. Rotation Does Not Automatically Erase Past Risk
 
-| Tình huống | Rotation có ích ở đâu? | Điều rotation không tự làm |
+| Scenario | Where rotation helps | What rotation does not fix by itself |
 | --- | --- | --- |
-| Raw DEK cũ bị lộ | Dùng DEK mới cho dữ liệu mới | Không biến ciphertext cũ và raw DEK đã bị lấy thành an toàn |
-| Raw KEK cũ bị lộ | Ngừng Wrap bằng KEK cũ, chuyển key domain | Không làm mất những bản KEK/wrapped DEK attacker đã sao chép |
-| Private signing key cũ bị lộ | Tạo signer mới, ngừng Sign bằng v1 | Không tự làm verifier từ chối chữ ký giả v1 |
-| MAC key chia sẻ bị lộ | Chuyển cả hai phía sang key v2 | Không tự loại bỏ HMAC tag giả được tạo với v1 |
-| KMS IAM role quá rộng | Rotation tạo điểm rà soát grants | Không thay quyền bị cấp sai nếu policy vẫn như cũ |
-| AES-GCM nonce bị tái sử dụng | Khóa mới giới hạn sự cố tương lai | Không sửa được nonce reuse dưới DEK cũ |
-| Public key trust registry bị tráo | Có cơ hội cấp key/trust mới an toàn | Không tự phục hồi issuer trust nếu attacker vẫn kiểm soát registry |
+| Old raw DEK exposed | Use new DEK for new data | Does not make old ciphertexts or stolen raw DEK safe |
+| Old raw KEK exposed | Stop Wrapping with old KEK, switch key domain | Does not invalidate copies of KEK/wrapped DEKs already stolen |
+| Old private signing key exposed | Create new signer, stop Signing with v1 | Does not automatically make verifiers reject forged v1 signatures |
+| Shared MAC key exposed | Move both sides to key v2 | Does not automatically invalidate forged HMAC tags created with v1 |
+| Overly broad KMS IAM role | Rotation creates a grant-review checkpoint | Does not fix misconfigured permissions if policy stays unchanged |
+| AES-GCM nonce reused | New key limits future incidents | Does not fix nonce reuse under the old DEK |
+| Public key trust registry tampered | Opportunity to issue new key/trust safely | Does not restore issuer trust if the attacker still controls the registry |
 
-**Không dùng câu “đã rotate hôm nay” làm bằng chứng hệ thống không bị ảnh hưởng bởi một key compromise xảy ra hôm qua.** Phải điều tra dữ liệu đã mã hóa, chữ ký đã phát hành và những bản sao bị lộ.
+**Never use "we rotated today" as proof that the system was unaffected by a key compromise yesterday.** You must investigate encrypted data, issued signatures, and exposed copies.
 
-### 3.3. Rotation phải đi cùng inventory
+### 3.3. Rotation Must Accompany Inventory
 
-Không thể biết cần thay khóa nào nếu chỉ có tên tệp hoặc alias. Mỗi khóa nên có:
+You cannot know which keys to replace if you only have filenames or aliases. Each key should have:
 
-- **Key ID, version, algorithm, key usage và purpose**.
+- **Key ID, version, algorithm, key usage, and purpose**.
 - **Owner, environment, tenant/data domain, workload principals**.
-- **Creation/activation/rotation deadline** và chính sách period.
-- **State per operation** như SignActive/VerifyHistorical hoặc WrapActive/UnwrapHistorical.
-- **KMS/HSM/keystore reference**, export policy và dependency graph.
-- **Danh sách ciphertext/wrapped DEK, chứng chỉ, bên nhận public key hoặc MAC key** đang phụ thuộc.
-- **Backup/DR footprint, incident/change ID và bằng chứng audit**.
+- **Creation/activation/rotation deadline** and period policy.
+- **State per operation** such as SignActive/VerifyHistorical or WrapActive/UnwrapHistorical.
+- **KMS/HSM/keystore reference**, export policy, and dependency graph.
+- **List of dependent ciphertexts/wrapped DEKs, certificates, public-key recipients, or MAC keys**.
+- **Backup/DR footprint, incident/change ID, and audit evidence**.
 
-## 4. Chọn khoảng rotation theo rủi ro, không sao chép một con số
+## 4. Choose Rotation Intervals by Risk, Not by Copying a Number
 
-Không tồn tại một chu kỳ cố định “an toàn cho mọi khóa”. Khoảng phù hợp phụ thuộc **loại primitive, độ mạnh, lượng sử dụng, dữ liệu, lịch sử sự cố, chính sách pháp lý và khả năng vận hành**. Các tiêu chuẩn/quy định chuyên ngành có thể đặt giới hạn riêng; cần kiểm tra phiên bản và hệ thống áp dụng trước khi đưa vào policy.
+There is no fixed interval "safe for all keys." The proper interval depends on **primitive type, strength, usage volume, data, incident history, legal policies, and operational capability**. Industry standards/regulations may impose specific limits; verify the applicable version and system scope before placing them into policy.
 
-| Tiêu chí | Câu hỏi | Hệ quả lên lịch |
+| Criterion | Question | Impact on Schedule |
 | --- | --- | --- |
-| **Mục đích** | Encrypt at rest, Sign JWT, TLS, HMAC, KEK, ephemeral session? | Thời hạn và hoạt động lịch sử khác nhau |
-| **Data sensitivity** | PII, tài chính, chứng cứ pháp lý hay dữ liệu ít nhạy cảm? | Có thể cần rotation và kiểm soát chặt hơn |
-| **Threat model** | DB leak, API abuse, raw key compromise, insider? | Cần chuẩn bị emergency rotation bên cạnh lịch |
-| **Algorithm strength** | Thuật toán/key size còn phù hợp thời gian bảo vệ không? | Có thể cần chuyển thuật toán trước hạn |
-| **Use limits** | Bao nhiêu Encrypt/Sign, bytes, nonce/IV và messages? | Có thể phải rotate **trước** ngày lịch |
-| **Key distribution** | Bao nhiêu clients/partners/regions cùng phụ thuộc? | Cần thời gian chuẩn bị, staged rollout |
-| **Data retention** | Dữ liệu cần đọc lại bao lâu? | Recipient/decryption period có thể dài hơn kỳ Encrypt |
-| **Backup/DR** | Snapshots cũ còn wrapped DEK/cert nào? | Chưa được destroy quá sớm |
-| **Operational risk** | Rotation có tự động, idempotent và được test không? | Chọn lịch không gây outage hàng loạt |
-| **Provider semantics** | KMS auto-rotation thay material hay chỉ alias? | Xác định chính xác hành động cần có |
+| **Purpose** | Encrypt at rest, Sign JWT, TLS, HMAC, KEK, ephemeral session? | Different lifetimes and historical operations |
+| **Data sensitivity** | PII, financial, legal evidence, or low-sensitivity data? | May require tighter rotation and controls |
+| **Threat model** | DB leak, API abuse, raw key compromise, insider? | Requires emergency rotation alongside calendar schedule |
+| **Algorithm strength** | Are algorithm/key size still adequate for the protection lifetime? | May require migrating algorithms ahead of schedule |
+| **Usage limits** | How many Encrypt/Sign ops, bytes, nonces/IVs, and messages? | May force rotation **before** the calendar date |
+| **Key distribution** | How many clients/partners/regions depend on it? | Needs preparation window and staged rollout |
+| **Data retention** | How long must data remain readable? | Recipient/decryption period may exceed the Encrypt window |
+| **Backup/DR** | Which old snapshots still hold wrapped DEKs/certs? | Must not destroy too early |
+| **Operational risk** | Is rotation automated, idempotent, and tested? | Choose schedule without causing mass outages |
+| **Provider semantics** | Does KMS auto-rotation replace material or only an alias? | Determines exact required actions |
 
-### 4.1. Mẫu minh họa về chính sách chu kỳ
+### 4.1. Illustrative Schedule Policy Examples
 
-Các giá trị sau là **ví dụ bài học**, không phải yêu cầu chung của NIST, ISO, PCI hay bất kỳ cơ quan nào. Mỗi tổ chức phải xây policy được phê duyệt dựa trên nguy cơ và tiêu chuẩn áp dụng.
+The following values are **teaching examples**, not universal requirements from NIST, ISO, PCI, or any authority. Each organization must build an approved policy grounded in risk and applicable standards.
 
-| Key purpose | Chu kỳ thử nghiệm minh họa | Điều kiện bổ sung |
+| Key Purpose | Illustrative Experimental Cadence | Additional Conditions |
 | --- | --- | --- |
-| **JWT signing key** | Đánh giá và thay theo lịch nội bộ, chẳng hạn mỗi quý | Phát public key v2 trước cutover, expiry/token caches |
-| **AES KEK cho envelope** | Đánh giá mỗi năm hoặc theo chính sách KMS | Phân biệt auto-material rotation và rewrap wrapped DEKs |
-| **AES DEK per dataset** | Thay khi kết thúc một kỳ dữ liệu hoặc sớm hơn theo usage | AEAD nonce budget, volume và retention |
-| **Shared HMAC webhook secret** | Thay theo lịch có phối hợp đối tác | Overlap hữu hạn, key ID, chống replay |
-| **TLS server private key/certificate** | Theo certificate/PKI policy riêng | Có re-key thật hay chỉ reissue certificate? |
-| **Ephemeral TLS traffic/session keys** | Theo handshake/rekey của giao thức | Không chạy scheduler ứng dụng để thay từng key phiên |
+| **JWT signing key** | Review and replace on internal schedule, e.g., quarterly | Publish public key v2 before cutover, handle expiry/token caches |
+| **AES KEK for envelopes** | Review annually or per KMS policy | Distinguish auto-material rotation from rewrapping wrapped DEKs |
+| **Per-dataset AES DEK** | Replace at end of a data period or earlier by usage | AEAD nonce budget, volume, and retention |
+| **Shared HMAC webhook secret** | Replace on schedule coordinated with partner | Bounded overlap, key ID, anti-replay |
+| **TLS server private key/certificate** | Per dedicated certificate/PKI policy | Is it an actual re-key or merely certificate reissuance? |
+| **Ephemeral TLS traffic/session keys** | Per protocol handshake/rekey | Do not run an app scheduler to rotate individual session keys |
 
-**Không lấy các chu kỳ ví dụ làm cấu hình production mặc định.** Đặc biệt, calendar-driven rotation **không được vượt** giới hạn do key usage/nonce hoặc chính sách khẩn cấp đặt ra.
+**Do not treat example cadences as default production settings.** In particular, calendar-driven rotation **must never override** limits imposed by key usage/nonce bounds or emergency policies.
 
-### 4.2. Policy có thể đặt deadline từ nhiều nguồn
+### 4.2. Policy Can Derive Deadlines from Multiple Sources
 
-Một quy tắc có thể tính:
+A rule might compute:
 
 ~~~text
-rotationRequiredAt = thời điểm sớm nhất trong các giới hạn có hiệu lực:
+rotationRequiredAt = earliest point among active limits:
   createdAt + maximumAgeFromCreation
   activatedAt + maximumActiveUsageDuration
   approvedAbsoluteCutoverDate
@@ -163,155 +163,155 @@ rotationRequiredAt = thời điểm sớm nhất trong các giới hạn có hi�
   incidentEmergencyDeadline
 ~~~
 
-Các điều kiện này **không luôn cùng loại thời gian**: usage count và nonce exhaustion là **điều kiện**, không chỉ là Instant. Trong thực tế scheduler phải quan sát cả **clock** và **metrics/state events**, không chỉ chờ một cron job hằng đêm.
+These conditions are **not always of the same time type**: usage counts and nonce exhaustion are **conditions**, not merely an Instant. In practice, the scheduler must observe both **clocks** and **metrics/state events**, not just wait for a nightly cron job.
 
-### 4.3. Tách lịch tạo khóa và lịch chuyển đổi
+### 4.3. Separate Key Creation Schedule from Cutover Schedule
 
-Nếu nhiều bên nhận cần chuẩn bị public key hoặc secret v2, cần có:
+When multiple recipients must prepare a public key or secret v2, provide:
 
-- **Preparation window:** Tạo v2, kiểm thử, cấp quyền và cập nhật verifiers.
-- **Activation/cutover:** Thời điểm bắt đầu Sign/Encrypt/Wrap bằng v2.
-- **Observation window:** Đảm bảo không còn writers/senders sử dụng v1 trái policy.
-- **Historical-use window:** Cho Decrypt/Verify/Unwrap cũ theo policy.
-- **Destruction eligibility:** Chỉ sau dependency review, retention và phê duyệt.
+- **Preparation window:** Create v2, test, grant permissions, and update verifiers.
+- **Activation/cutover:** Moment when Sign/Encrypt/Wrap begins using v2.
+- **Observation window:** Ensure no writers/senders remain on v1 out of policy.
+- **Historical-use window:** For old Decrypt/Verify/Unwrap per policy.
+- **Destruction eligibility:** Only after dependency review, retention, and approvals.
 
-**Không lên lịch sinh v2 cùng giây với lúc v1 hết hạn** nếu còn PKI/JWKS caches, đối tác offline hoặc quy trình thẩm định HSM cần hoàn tất trước.
+**Do not schedule generating v2 at the exact second v1 expires** if PKI/JWKS caches, offline partners, or HSM vetting steps must complete first.
 
-## 5. Rotation theo lịch và rotation theo sự kiện
+## 5. Scheduled Rotation vs. Event-Driven Rotation
 
-**Time-based rotation** là **planned/proactive control**. **Event-driven rotation** là phản ứng với thay đổi trong hệ thống hoặc rủi ro. Hệ thống đáng tin cậy thường kết hợp cả hai.
+**Time-based rotation** is a **planned/proactive control**. **Event-driven rotation** responds to changes in the system or risk. Reliable systems typically combine both.
 
-| Tín hiệu | Loại | Cách xử lý |
+| Signal | Type | Response |
 | --- | --- | --- |
-| Đến mốc cryptoperiod theo policy | Theo thời gian | Chuẩn bị cutover, thay vật liệu khóa và xác minh kết quả |
-| Số Encrypt/bytes/nonce gần usage limit | Theo usage | Rotate sớm hơn deadline lịch |
-| Key/certificate/algorithm không còn phù hợp | Theo chính sách | Migration thuật toán/độ mạnh và cập nhật consumers |
-| Nhân viên/đối tác có quyền secret rời tổ chức | Theo thay đổi quyền/rủi ro | Thu hồi quyền, đánh giá cần rotate secret được chia sẻ |
-| Phát hiện raw key leak | Khẩn cấp | Containment, key replacement, data/trust impact assessment |
-| HSM/KMS principal bị chiếm | Khẩn cấp | Chặn grants, audit API abuse, cân nhắc rotate key theo phạm vi |
-| Public trust/JWKS registry bị sửa trái phép | Khẩn cấp | Khôi phục trust source và điều tra chữ ký/key đã chấp nhận |
-| DR failover sang vùng khác | Theo vận hành | Kiểm tra key availability/identity, không tự phát raw KEK |
+| Policy cryptoperiod milestone reached | Time-based | Prepare cutover, replace key material, and verify results |
+| Encrypt count/bytes/nonces near usage limit | Usage-based | Rotate earlier than calendar deadline |
+| Key/certificate/algorithm no longer compliant | Policy-based | Algorithm/strength migration and update consumers |
+| Staff/partner with secret access leaves organization | Access/risk change | Revoke access, evaluate rotating shared secrets |
+| Raw key leak detected | Emergency | Containment, key replacement, data/trust impact assessment |
+| HSM/KMS principal compromised | Emergency | Block grants, audit API abuse, consider scoped key rotation |
+| Public trust/JWKS registry altered without authorization | Emergency | Restore trust source and investigate accepted signatures/keys |
+| DR failover to another region | Operational | Verify key availability/identity; never ad-hoc emit raw KEK |
 
-### 5.1. Đến hạn và phát hiện compromise là hai đường quyết định khác nhau
+### 5.1. Due Date and Suspected Compromise Are Different Decision Paths
 
-Nếu private signing key bị lộ, không thể nói “đợi ba tháng nữa đến lịch rotation”. Cần **emergency revocation** theo mức rủi ro và kế hoạch phát public key mới.
+If a private signing key is leaked, you cannot say "wait three months until scheduled rotation." **Emergency revocation** is required based on risk level, along with a plan to distribute a new public key.
 
-Nếu chỉ đến hạn định kỳ và không có dấu hiệu lộ, có thể thiết kế **overlap hữu hạn** cho Verify cũ hoặc HMAC key trong thời gian chuyển tiếp, miễn đúng policy. **Không áp dụng cửa sổ chấp nhận khóa đã compromised** như planned rotation thông thường.
+If it is merely a routine due date with no sign of compromise, a **bounded overlap** for old Verify or HMAC keys can be designed during transition if compliant with policy. **Never apply a normal planned-rotation acceptance window to a compromised key.**
 
-### 5.2. Rotation deadline phải được thực thi
+### 5.2. Rotation Deadlines Must Be Enforced
 
-Một cảnh báo “key overdue” là tín hiệu; **không tự ngăn writer dùng key cũ**. Cần quyết định rõ policy khi quá hạn:
+A "key overdue" alert is a signal; **it does not by itself stop writers from using the old key**. Define clear policy for overdue keys:
 
-- Chặn **Encrypt/Sign/Wrap mới** bằng material cũ sau mốc cưỡng chế nếu an toàn/kinh doanh yêu cầu.
-- Duy trì **Decrypt/Verify/Unwrap lịch sử** theo chính sách.
-- Báo động hoặc chuyển sang chế độ degradation an toàn, không bỏ bảo vệ.
-- Cho phép exception **có owner, expiry, approval và audit**, không mở rộng vô thời hạn.
+- Block **new Encrypt/Sign/Wrap** with old material past the enforcement cutoff when security/business requires.
+- Maintain **historical Decrypt/Verify/Unwrap** per policy.
+- Alert or switch to a safe degraded mode without dropping protection.
+- Allow exceptions only **with owner, expiry, approval, and audit**, never open-ended extensions.
 
-**Không tự fallback sang v1 đã bị revoke** khi v2/KMS lỗi. Sự cố availability phải được xử lý bằng HA/DR và runbook được phê duyệt.
+**Never automatically fall back to a revoked v1** when v2/KMS fails. Availability failures must be handled via HA/DR and approved runbooks.
 
-## 6. State machine cho vòng đời rotation
+## 6. State Machine for Rotation Lifecycle
 
-Một hệ thống có thể dùng tên trạng thái khác nhau, nhưng cần **ngữ nghĩa rõ cho từng operation**.
+Systems may use different state names, but **clear per-operation semantics** are essential.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PRE_ACTIVE: Sinh key và đăng ký metadata
-    PRE_ACTIVE --> ACTIVE: Phê duyệt cutover
-    ACTIVE --> RETIRED: Không dùng cho operation tạo mới
-    ACTIVE --> SUSPENDED: Sự cố/điều tra
-    SUSPENDED --> ACTIVE: Phê duyệt khôi phục khi an toàn
-    SUSPENDED --> REVOKED: Xác nhận không còn được tin
-    RETIRED --> REVOKED: Phát hiện compromise
-    RETIRED --> DESTROY_PENDING: Hết dữ liệu/bằng chứng phụ thuộc
-    REVOKED --> DESTROY_PENDING: Xác minh retention và recovery
-    DESTROY_PENDING --> DESTROYED: Thực thi hủy và kiểm chứng
+    [*] --> PRE_ACTIVE: Generate key and register metadata
+    PRE_ACTIVE --> ACTIVE: Cutover approved
+    ACTIVE --> RETIRED: Stop use for new-creation ops
+    ACTIVE --> SUSPENDED: Incident / investigation
+    SUSPENDED --> ACTIVE: Recovery approved when safe
+    SUSPENDED --> REVOKED: Confirmed untrusted
+    RETIRED --> REVOKED: Compromise detected
+    RETIRED --> DESTROY_PENDING: Dependent data/evidence cleared
+    REVOKED --> DESTROY_PENDING: Verify retention and recovery
+    DESTROY_PENDING --> DESTROYED: Execute destruction and verify
     DESTROYED --> [*]
 ~~~
 
-**Sơ đồ chỉ mô tả mô hình policy**, không phải semantics mặc định của một KMS cụ thể. Các provider có thể có **Enabled/Disabled, PendingDeletion, PendingImport, Unavailable** hoặc trạng thái khác. Khi tích hợp, phải ánh xạ từng trạng thái thật sang những operation được phép.
+**This diagram depicts a policy model**, not the default semantics of any specific KMS. Providers may have **Enabled/Disabled, PendingDeletion, PendingImport, Unavailable**, or other states. During integration, map each actual provider state to allowed operations.
 
-### 6.1. Những quyền có thể thay đổi theo state
+### 6.1. Permissions That Change by State
 
-| State | Encrypt/Sign/Wrap mới | Decrypt/Verify/Unwrap lịch sử | Điều kiện |
+| State | New Encrypt/Sign/Wrap | Historical Decrypt/Verify/Unwrap | Conditions |
 | --- | --- | --- | --- |
-| **PRE_ACTIVE** | Thường không | Chỉ test/provision theo phạm vi được duyệt | Chưa cutover |
-| **ACTIVE** | Được phép theo IAM/purpose | Theo policy | Đúng key version, algorithm và principal |
-| **RETIRED** | **Không** | Có thể được phép | Dữ liệu/chữ ký cũ và retention còn tồn tại |
-| **SUSPENDED** | Chặn hoặc giới hạn | Tùy rủi ro và mục tiêu điều tra | Quyết định IR/Security |
-| **REVOKED** | **Không** | Thường bị hạn chế; Verify lịch sử cần quy tắc riêng | Đã mất tin cậy hoặc không được phép |
-| **DESTROY_PENDING** | **Không** | Chỉ đường phục hồi đặc biệt nếu được phê duyệt | Đang kiểm tra deletion/retention |
-| **DESTROYED** | **Không** | Không thể dùng key material đã hủy qua backend đó | Chứng cứ hủy và bản sao cần đánh giá |
+| **PRE_ACTIVE** | Usually no | Testing/provisioning within approved scope only | Not yet cut over |
+| **ACTIVE** | Allowed per IAM/purpose | Per policy | Correct key version, algorithm, and principal |
+| **RETIRED** | **No** | May be allowed | Old data/signatures and retention still exist |
+| **SUSPENDED** | Blocked or restricted | Depends on risk and investigation goals | IR/Security decision |
+| **REVOKED** | **No** | Usually restricted; historical Verify needs separate rules | Trust lost or disallowed |
+| **DESTROY_PENDING** | **No** | Special recovery path only if approved | Deletion/retention checks running |
+| **DESTROYED** | **No** | Destroyed key material unusable via that backend | Destruction evidence and copies evaluated |
 
-**Public verification key có thể còn cần để Verify chữ ký lịch sử sau khi private signing key đã destroy.** Ngược lại, khi private key bị compromised, verifier cần thêm **trust/revocation policy**; kết quả toán học Verify=true **không đủ để chấp nhận**.
+**A public verification key may still be needed to verify historical signatures after the private signing key has been destroyed.** Conversely, when a private key is compromised, verifiers need additional **trust/revocation policy**; mathematical `Verify=true` **is not sufficient to accept**.
 
-### 6.2. Tách canCreate và canConsume
+### 6.2. Separate `canCreate` and `canConsume`
 
-Một thiết kế tốt có thể định nghĩa hai quyết định:
+A clean design defines two separate decisions:
 
 ~~~text
 canCreateNewProtection(key, at, principal, purpose)
 canConsumeHistoricalProtection(key, at, record, trustEvidence)
 ~~~
 
-Trong đó:
+Where:
 
-- **Create** gồm Encrypt, Wrap, Sign hoặc tạo MAC mới.
-- **Consume** gồm Decrypt, Unwrap, Verify hoặc kiểm tra MAC cũ theo profile.
+- **Create** covers Encrypt, Wrap, Sign, or generating new MACs.
+- **Consume** covers Decrypt, Unwrap, Verify, or checking old MACs per profile.
 
-Không dùng một hàm **isActive(key)** chung rồi cho cả tạo mới và đọc lịch sử; nó thường dẫn tới một trong hai lỗi: **mất dữ liệu cũ** hoặc **tiếp tục dùng khóa hết hạn để bảo vệ dữ liệu mới**.
+Do not use a single `isActive(key)` function for both new creation and historical reads; that usually leads to one of two bugs: **losing access to old data** or **continuing to use an expired key to protect new data**.
 
-### 6.3. Kích hoạt phải có mốc có thể kiểm toán
+### 6.3. Activation Must Leave an Auditable Anchor
 
-Một alias như **current-billing-signer** có thể trỏ sang key-v2 sau khi cutover. Nhưng alias chỉ là con trỏ; hệ thống cần lưu **key ID/version thực đã dùng cho từng chữ ký**. Nếu chỉ lưu alias, khi alias chuyển mục tiêu, có thể không xác định được khóa nào đã ký chứng từ cũ.
+An alias like **current-billing-signer** may point to key-v2 after cutover. Yet an alias is just a pointer; the system must record the **actual key ID/version used for each signature**. Storing only the alias makes it impossible to determine which key signed an old document once the alias moves.
 
-Với ciphertext, envelope cũng cần chứa **key version hoặc encrypted data key blob đủ để KMS biết phiên bản**, không chỉ chuỗi “current”.
+For ciphertexts, the envelope must also contain the **key version or encrypted data key blob sufficient for KMS to identify the version**, not just the string "current."
 
-## 7. Timeline triển khai một lượt rotation có kiểm soát
+## 7. Timeline for Executing a Controlled Rotation
 
-Thay vì chỉ có “ngày hết hạn”, hãy xem rotation như một **change procedure** gồm các pha.
+Instead of just an "expiration date," treat rotation as a multi-phase **change procedure**.
 
 ~~~mermaid
 flowchart TD
-    DISCOVER["Inventory + dependency graph<br/>key ID, owner, consumers, backups"] --> POLICY["Đánh giá cryptoperiod, usage limits<br/>và phạm vi dữ liệu"]
-    POLICY --> NEW["Sinh key material v2 trong ranh giới được duyệt"]
-    NEW --> PREPARE["Chuẩn bị IAM/HSM policy,<br/>public trust, grants, code/schema"]
-    PREPARE --> TEST["Test v2: Sign/Verify, Encrypt/Decrypt,<br/>KMS access và negative cases"]
-    TEST --> GATE{"Approval + readiness<br/>đã đạt?"}
-    GATE -->|"Chưa"| HOLD["Giữ v1 theo policy hiện hành;<br/>cảnh báo deadline và xử lý blocker"]
+    DISCOVER["Inventory + dependency graph<br/>key ID, owner, consumers, backups"] --> POLICY["Evaluate cryptoperiod, usage limits<br/>and data scope"]
+    POLICY --> NEW["Generate key material v2 within approved boundary"]
+    NEW --> PREPARE["Prepare IAM/HSM policy,<br/>public trust, grants, code/schema"]
+    PREPARE --> TEST["Test v2: Sign/Verify, Encrypt/Decrypt,<br/>KMS access and negative cases"]
+    TEST --> GATE{"Approval + readiness<br/>met?"}
+    GATE -->|"Not yet"| HOLD["Keep v1 per current policy;<br/>alert on deadline and resolve blockers"]
     HOLD --> PREPARE
-    GATE -->|"Đạt"| CUTOVER["Atomic cutover: chỉ NEW operations dùng v2"]
+    GATE -->|"Met"| CUTOVER["Atomic cutover: NEW operations use v2 only"]
     CUTOVER --> VERIFY["Readback: metadata, logs,<br/>consumer acknowledgements, error rates"]
-    VERIFY --> DR{"Dữ liệu, backups, DR<br/>và readers lịch sử an toàn?"}
-    DR -->|"Chưa"| MIGRATE["Rewrap/re-encrypt/điều chỉnh consumer<br/>theo phụ thuộc được xác minh"]
+    VERIFY --> DR{"Data, backups, DR<br/>and historical readers safe?"}
+    DR -->|"Not yet"| MIGRATE["Rewrap/re-encrypt/adjust consumers<br/>per verified dependencies"]
     MIGRATE --> VERIFY
-    DR -->|"Đạt"| RETIRE["Retire v1 cho hoạt động tạo mới"]
-    RETIRE --> DESTROY["Chỉ destroy khi đủ retention, approval<br/>và bằng chứng kiểm chứng"]
+    DR -->|"Met"| RETIRE["Retire v1 for new-creation operations"]
+    RETIRE --> DESTROY["Destroy only when retention, approvals<br/>and verification evidence are met"]
 ~~~
 
-### 7.1. Pha 1 — Chuẩn bị
+### 7.1. Phase 1 — Preparation
 
-**Owner** lập danh sách:
+The **owner** compiles:
 
-- Đơn vị dùng khóa: services, pods, jobs, đối tác, mobile/offline clients.
-- Key purpose và thuật toán: AES DEK, KMS KEK, signing, HMAC, TLS identity.
-- Những nơi tham chiếu: alias, key resource ID, certificate/JWKS, API config.
-- Dữ liệu/chữ ký phụ thuộc và tuổi thọ bản sao: database, object store, cache, backup, DR.
-- Constraints: quota KMS, latency, key activation/certificate issuance và lịch thay đổi.
+- Key consumers: services, pods, jobs, partners, mobile/offline clients.
+- Key purpose and algorithm: AES DEK, KMS KEK, signing, HMAC, TLS identity.
+- Reference locations: aliases, key resource IDs, certificates/JWKS, API config.
+- Dependent data/signatures and copy lifetimes: databases, object stores, caches, backups, DR.
+- Constraints: KMS quotas, latency, key activation / certificate issuance, and change windows.
 
-### 7.2. Pha 2 — Sinh và kiểm thử khóa mới
+### 7.2. Phase 2 — Generating and Testing the New Key
 
-Key-v2 được tạo bằng **CSPRNG/KMS/HSM** có tham số/độ mạnh đúng. Không copy raw key-v1 rồi sửa tên hoặc chỉ reissue certificate khi policy yêu cầu **material mới**.
+Key-v2 is generated via **CSPRNG/KMS/HSM** with proper parameters and strength. Never copy raw key-v1 and rename it, or merely reissue a certificate when policy requires **new material**.
 
-Chuẩn bị:
+Prepare:
 
-- **Least-privilege grants** cho đúng environment/workload/operation.
-- Public verification key/certificate mới nếu có signing key rotation.
-- Key ID/version mapping và policy validation.
-- Kế hoạch trở lại trạng thái an toàn nếu v2 chưa thể dùng.
+- **Least-privilege grants** for the right environment/workload/operation.
+- New public verification key/certificate if rotating a signing key.
+- Key ID/version mapping and policy validation.
+- Safe fallback/recovery plan if v2 cannot yet be used.
 
-### 7.3. Pha 3 — Cutover
+### 7.3. Phase 3 — Cutover
 
-Đối với writer/signer, quyết định sử dụng khóa phải **dựa trên trạng thái có thẩm quyền**:
+For writers/signers, key selection must rely **on authoritative state**:
 
 ~~~text
 Before T_cutover:  New Encrypt/Sign/Wrap uses key-v1 (if still allowed)
@@ -319,68 +319,68 @@ At/after T_cutover: New Encrypt/Sign/Wrap uses key-v2
 Historical reads:   Resolve key version recorded with old data
 ~~~
 
-Nếu hệ thống có nhiều instances, không cho mỗi instance tự đoán “current key” từ file config đã cache. Cần **atomic/consistently versioned control-plane state**, kiểm tra epoch hoặc cơ chế phối hợp phù hợp.
+Across multiple instances, do not let each instance guess the "current key" from a cached config file. Use **atomic/consistently versioned control-plane state**, epoch checks, or proper coordination.
 
-### 7.4. Pha 4 — Readback và đóng đợt
+### 7.4. Phase 4 — Readback and Closure
 
-Một lần API Rotate thành công không chứng minh mọi workload đã chuyển. Cần:
+A successful `Rotate` API call does not prove every workload switched. You must:
 
-- Lấy mẫu hoặc đối soát **dữ liệu mới chỉ dùng key-v2**.
-- Kiểm tra tỷ lệ Sign/Encrypt/Wrap bằng v1 sau deadline.
-- Test **Decrypt/Verify lịch sử** qua đúng version và dữ liệu thật đã được phép.
-- Giám sát lỗi, latency, certificate chain và JWKS cache.
-- Đối soát các jobs chậm, khách hàng offline, DR và backup.
-- Ghi **change ID, cutover time, key ID/v1→v2, approval, validation result**.
+- Sample or reconcile **new data to confirm it uses only key-v2**.
+- Check the rate of Sign/Encrypt/Wrap under v1 after the deadline.
+- Test **historical Decrypt/Verify** across exact versions and authorized real data.
+- Monitor errors, latency, certificate chains, and JWKS caches.
+- Reconcile slow jobs, offline clients, DR, and backups.
+- Record **change ID, cutover time, key ID/v1→v2, approvals, validation result**.
 
-**Không đánh dấu COMPLETED nếu một region hoặc một consumer quan trọng vẫn dùng v1 ngoài cửa sổ được phê duyệt.**
+**Do not mark COMPLETED if a region or critical consumer still uses v1 outside the approved window.**
 
-## 8. Originator-usage và recipient-usage trong rotation
+## 8. Originator-Usage and Recipient-Usage in Rotation
 
-Sự khác nhau giữa thời gian **tạo bảo vệ mới** và thời gian **xử lý dữ liệu cũ** là trọng tâm của quản lý cryptoperiod.
+The distinction between **creating new protection** and **processing old data** is central to cryptoperiod management.
 
-### 8.1. Đối với AES DEK
+### 8.1. For AES DEK
 
-- **Originator use:** Encrypt payload bằng DEK.
-- **Recipient use:** Decrypt ciphertext đã tạo bằng DEK.
-- **Khi đến hạn:** Encrypt mới dưới DEK mới; dữ liệu cũ tiếp tục giải mã bằng DEK cũ nếu còn nằm trong retention và key vẫn được tin.
+- **Originator use:** Encrypt payloads with the DEK.
+- **Recipient use:** Decrypt ciphertexts produced with the DEK.
+- **At expiration:** Encrypt new data under a new DEK; old data continues decrypting with the old DEK while within retention and while the key remains trusted.
 
-Nếu muốn hủy DEK cũ, cần **re-encrypt** dữ liệu dưới DEK mới hoặc xác nhận ciphertext không còn cần. Việc **rewrap cùng DEK cũ** bằng một KEK mới **không thay DEK** và không làm mất rủi ro của DEK cũ.
+To destroy the old DEK, you must **re-encrypt** the data under a new DEK or confirm the ciphertexts are no longer needed. **Rewrapping the same old DEK** with a new KEK **does not change the DEK** and does not remove risks associated with the old DEK.
 
-### 8.2. Đối với KEK
+### 8.2. For KEK
 
-- **Originator use:** Wrap DEK mới bằng KEK.
-- **Recipient use:** Unwrap những wrapped DEKs đã tạo.
-- **Khi đến hạn:** Ngừng Wrap bằng KEK cũ; chọn KEK v2 cho wraps mới, nhưng không hủy KEK v1 nếu còn wrapped DEK cần đọc.
+- **Originator use:** Wrap new DEKs with the KEK.
+- **Recipient use:** Unwrap existing wrapped DEKs.
+- **At expiration:** Stop Wrapping with the old KEK; select KEK v2 for new wraps, but do not destroy KEK v1 while wrapped DEKs still need to be read.
 
-Một số KMS **automatic rotation** thay **material nội bộ của một logical KMS key** nhưng vẫn giải mã blobs cũ. Trong trường hợp đó, việc ứng dụng **không tự rewrap** mọi encrypted DEK có thể là hành vi đúng theo semantics provider. Cần kiểm tra dịch vụ thật, không suy ra từ nhãn “auto rotate”.
+Some KMS **automatic rotation** features swap **internal material of a logical KMS key** while still decrypting old blobs. In that case, an application **not automatically rewrapping** every encrypted DEK can be correct per provider semantics. Verify the actual service behavior rather than inferring from the label "auto rotate."
 
-### 8.3. Đối với signing key
+### 8.3. For Signing Keys
 
-- **Originator use:** Tạo chữ ký mới bằng private signing key.
-- **Recipient use:** Verify chữ ký trước đó bằng public verification key.
-- **Khi đến hạn:** Sinh key pair v2, chỉ Sign mới bằng private v2; lưu public v1/certificate/evidence để Verify lịch sử theo chính sách.
+- **Originator use:** Create new signatures with the private signing key.
+- **Recipient use:** Verify prior signatures with the public verification key.
+- **At expiration:** Generate key pair v2, sign new items only with private v2; retain public v1/certificate/evidence for historical Verify per policy.
 
-**Private signer v1 không cần được giữ chỉ để xác minh chữ ký cũ**. Nhưng dữ liệu xác minh/timestamps/trust chain có thể cần giữ, và trạng thái compromise của v1 có thể ảnh hưởng đánh giá chữ ký lịch sử.
+**Private signer v1 does not need to be retained just to verify old signatures.** However, verification data/timestamps/trust chains may need retention, and v1's compromise status can affect evaluating historical signatures.
 
-### 8.4. Đối với HMAC shared key
+### 8.4. For Shared HMAC Keys
 
-HMAC dùng **một secret** để tạo và kiểm tra MAC. Giai đoạn chuyển tiếp có thể cho phép verifier kiểm tra tag được tạo từ v1/v2, nhưng:
+HMAC uses **one secret** to generate and verify MACs. A transition period may allow verifiers to accept tags from v1 and v2, provided:
 
-- Key ID/version phải có định tuyến rõ.
-- Cửa sổ chấp nhận v1 phải **hữu hạn** trong planned rotation.
-- Không thử mọi HMAC keys một cách vô hạn hoặc thiếu kiểm soát.
-- HMAC chính nó **không chống replay**: cần timestamp/request ID/nonce được MAC và trạng thái chống lặp.
-- Nếu secret v1 bị lộ, chấp nhận HMAC v1 tiếp tục tạo cơ hội cho giả mạo.
+- Key ID/version routing is explicit.
+- The v1 acceptance window is **bounded** in planned rotation.
+- You do not try all HMAC keys indefinitely without bounds.
+- HMAC itself **does not prevent replay**: MAC-covered timestamps/request IDs/nonces and anti-replay state are required.
+- If secret v1 is compromised, continuing to accept HMAC v1 leaves room for forgery.
 
-### 8.5. Đối với key agreement/traffic keys
+### 8.5. For Key Agreement / Traffic Keys
 
-Với TLS 1.3 hoặc các giao thức an toàn hiện đại, ephemeral key shares và traffic keys được thiết lập/theo dõi trong **giao thức phiên**. Scheduler thay KEK hay JWT signing key **không tự thay traffic keys của kết nối TLS đang sống**.
+In TLS 1.3 or modern secure protocols, ephemeral key shares and traffic keys are established/managed within the **session protocol**. A scheduler rotating a KEK or JWT signing key **does not rotate traffic keys on active TLS connections**.
 
-Đừng tự chèn cron job vào quá trình sinh key material của TLS để “rotate ephemeral keys hằng tháng”. Hãy dùng đúng **handshake/key update/session lifecycle** theo giao thức và cấu hình provider.
+Never insert a cron job into TLS key-material generation to "rotate ephemeral keys monthly." Rely on the protocol's proper **handshake/key update/session lifecycle** and provider configuration.
 
-## 9. Rotation trong envelope encryption: KEK khác DEK
+## 9. Rotation in Envelope Encryption: KEK vs. DEK
 
-**Envelope encryption** tách hai lớp bảo vệ:
+**Envelope encryption** separates two layers of protection:
 
 ~~~text
 Payload ciphertext = AEAD_Encrypt(DEK, plaintext, nonce, AAD)
@@ -388,24 +388,24 @@ Wrapped DEK        = Wrap(KEK, DEK)
 Record metadata    = payloadAlg, nonce, tag, wrappedDEK, KEK ref/version, schema
 ~~~
 
-Nếu cần thay KEK, có hai trường hợp thường nhầm lẫn:
+When the KEK must change, two cases are frequently confused:
 
-### 9.1. Rewrap khi KEK đổi nhưng DEK vẫn được phép sử dụng
+### 9.1. Rewrap When KEK Changes While DEK Remains Permitted
 
 ~~~text
 Old: WrappedDEK_v1 = Wrap(KEK_v1, DEK_a)
 New: WrappedDEK_v2 = Wrap(KEK_v2, DEK_a)
-Payload ciphertext vẫn mã hóa bằng DEK_a
+Payload ciphertext remains encrypted with DEK_a
 ~~~
 
-Lợi ích: có thể thay KEK hoặc KMS policy mà **không bắt buộc đọc lại toàn bộ payload** để mã hóa lại. Nhưng:
+Benefit: KEK or KMS policy can change **without forcing a full payload read and re-encryption**. However:
 
-- **DEK_a không thay đổi**; nonce usage, dữ liệu lịch sử và raw DEK compromise vẫn như trước.
-- Cần **atomic update** giữa wrappedDEK blob và KEK reference/version.
-- Cần xử lý **backups/DR** chứa wrapped DEK v1.
-- Nếu dùng **KMS ReEncrypt** với encrypted data key blob, đó có thể là re-encrypt **blob DEK**, không phải payload.
+- **DEK_a does not change**; nonce usage, historical data, and raw DEK compromise status remain unchanged.
+- An **atomic update** between the wrappedDEK blob and KEK reference/version is required.
+- **Backups/DR** containing wrapped DEK v1 must be handled.
+- Using **KMS ReEncrypt** on an encrypted data key blob may re-encrypt only the **DEK blob**, not the payload.
 
-### 9.2. Re-encrypt khi chính DEK cần thay
+### 9.2. Re-Encrypt When the DEK Itself Must Change
 
 ~~~text
 Old: C_old = AEAD_Encrypt(DEK_a, P, nonce_old, aad)
@@ -413,57 +413,57 @@ New: C_new = AEAD_Encrypt(DEK_b, P, nonce_new, aad_new)
 New: WrappedDEK_b = Wrap(KEK_active, DEK_b)
 ~~~
 
-Thao tác này đòi hỏi:
+This operation requires:
 
-1. Quyền hợp lệ để mở dữ liệu cũ.
-2. Sinh **DEK_b mới** bằng CSPRNG/KMS.
-3. Giải mã **C_old**, chỉ dùng plaintext sau khi kiểm tra tag/AAD.
-4. Mã hóa lại bằng DEK_b với nonce mới, schema/context phù hợp.
-5. Ghi **C_new + nonce/tag + wrapped DEK_b + version** nhất quán.
-6. Kiểm thử đọc và chỉ retire/hủy đường cũ khi đủ retention/backup evidence.
+1. Valid authorization to open old data.
+2. Generating a **new DEK_b** via CSPRNG/KMS.
+3. Decrypting **C_old**, accepting plaintext only after verifying tag/AAD.
+4. Re-encrypting with DEK_b using a fresh nonce and appropriate schema/context.
+5. Persisting **C_new + nonce/tag + wrapped DEK_b + version** consistently.
+6. Verifying reads and retiring/destroying the old path only with retention/backup evidence.
 
-**Thay KEK không phải đáp án cho mọi trường hợp muốn giảm tuổi thọ DEK.** Hệ thống phải có **cryptoperiod riêng cho KEK và DEK**, cùng dependency graph giữa hai lớp.
+**Changing the KEK is not the answer whenever you want to shorten DEK lifetime.** Systems need **separate cryptoperiods for KEK and DEK**, plus a dependency graph between both layers.
 
-### 9.3. KMS automatic rotation có thể không đổi ciphertext
+### 9.3. KMS Automatic Rotation May Leave Ciphertexts Unchanged
 
-Một dịch vụ có thể giữ logical key ID không đổi trong khi tự thay key material để **Encrypt/Wrap mới**, đồng thời lưu material cũ để Decrypt/Unwrap. Trái lại, một dịch vụ khác có thể yêu cầu tạo resource mới và rewrap dữ liệu.
+A service may keep a logical key ID constant while rotating backing material for **new Encrypt/Wrap** and retaining old material for Decrypt/Unwrap. Conversely, another service may require creating a new resource and rewrapping data.
 
-Vì vậy cần kiểm tra:
+Therefore, verify:
 
-- Auto rotation **thực sự thay material nào** và ở lớp nào?
-- Existing wrapped DEK blobs có cần thay ngay không?
-- Key ID/version nào được trả trong ciphertext hoặc metadata?
-- Tính năng **Disable/Delete** ảnh hưởng toàn logical key hay chỉ một material version?
-- Backup, multi-region và import/export có duy trì khả năng giải mã không?
+- Which **material is actually replaced** by auto-rotation and at which layer?
+- Do existing wrapped DEK blobs require immediate replacement?
+- Which key ID/version is returned in ciphertext or metadata?
+- Does **Disable/Delete** affect the entire logical key or only one material version?
+- Do backups, multi-region copies, and import/export preserve decryption?
 
-**Không ghi trong policy “auto rotate KMS hằng năm = toàn bộ DEK và dữ liệu đã được mã hóa lại”** nếu nền tảng chỉ thay KEK material cho operation mới.
+**Never state in policy "annual KMS auto-rotation = all DEKs and data were re-encrypted"** if the platform only replaces KEK material for new operations.
 
-## 10. AES-GCM và usage limits: lịch không phải lá chắn cho nonce
+## 10. AES-GCM and Usage Limits: The Calendar Does Not Shield Nonces
 
-Rotation theo thời gian là một phần của key hygiene, nhưng **AEAD nonce reuse** và giới hạn số phép mã hóa có thể xảy ra **trước deadline**.
+Time-based rotation is part of key hygiene, but **AEAD nonce reuse** and encryption-count limits can be hit **before the deadline**.
 
-### 10.1. Nonce phải duy nhất dưới cùng key
+### 10.1. Nonces Must Be Unique Under the Same Key
 
-Với **AES-GCM**, nonce/IV **không được tái sử dụng dưới cùng DEK**. Nếu nhiều instances dùng chung một DEK và mỗi instance chạy counter từ 0, nonce collisions có thể xảy ra ngay trong ngày đầu tiên, dù chính sách sẽ rotate sau một tháng.
+With **AES-GCM**, a nonce/IV **must never be reused under the same DEK**. If multiple instances share a DEK and each starts a counter at 0, nonce collisions can occur on day one even if policy rotates monthly.
 
-Các lựa chọn cần đánh giá:
+Options to evaluate:
 
-- **DEK per object/message** theo threat model để hạn chế số phép Encrypt của cùng DEK.
-- **Uniqueness scheme** phân vùng nonce/counter giữa writers theo giao thức đã được đánh giá.
-- Giới hạn **max messages, max bytes và max time** đối với một DEK.
-- Giám sát usage và rotate trước ngưỡng; không đợi cron job nếu sắp vượt giới hạn.
+- **Per-object/message DEK** per threat model to bound Encrypt calls per DEK.
+- **Uniqueness scheme** partitioning nonces/counters across writers under a vetted protocol.
+- Bounds on **max messages, max bytes, and max time** per DEK.
+- Monitor usage and rotate ahead of thresholds; do not wait for a cron job if limits are approaching.
 
-**Rewrap KEK không reset nonce budget của DEK**, vì DEK không thay.
+**Rewrapping the KEK does not reset the DEK's nonce budget**, because the DEK did not change.
 
-### 10.2. Dùng nonce ngẫu nhiên vẫn cần ngân sách xác suất va chạm
+### 10.2. Random Nonces Still Require a Collision Probability Budget
 
-Nonce ngẫu nhiên 96-bit cho AES-GCM thường được dùng trong nhiều ví dụ. Nhưng độ an toàn phụ thuộc **số lần dùng một key, khả năng phân phối CSPRNG, rủi ro trùng nonce và giới hạn bảo mật của mode**.
+Random 96-bit nonces for AES-GCM appear in many examples. Yet safety depends on **invocations per key, CSPRNG distribution quality, collision risk, and mode security bounds**.
 
-Không thể kết luận “mỗi lần Encrypt tự random nonce nên không bao giờ trùng”. Với lưu lượng lớn và lifetime dài, thiết kế phải tính toán/giới hạn đúng chuẩn áp dụng hoặc chuyển mô hình DEK.
+You cannot assume "every Encrypt picks a random nonce so it will never collide." At high volume and long lifetimes, designs must calculate/bound usage per applicable standards or change the DEK model.
 
-### 10.3. Rotation phải có mốc ngắn hơn giới hạn usage
+### 10.3. Rotation Must Trigger Earlier Than Usage Limits
 
-Một quy tắc thực thi có thể là:
+An enforceable rule might be:
 
 ~~~text
 Rotate when:
@@ -474,27 +474,27 @@ Rotate when:
  OR risk/incident forces emergency rotation
 ~~~
 
-Thực tế **allowedCount/allowedBytes** phụ thuộc primitive, mode, nonce construction, threat model và tiêu chuẩn; không dùng một con số ngẫu nhiên. KMS/cryptographic provider có thể có limits riêng.
+In practice, **allowedCount/allowedBytes** depend on primitive, mode, nonce construction, threat model, and standards; do not pick an arbitrary number. The KMS or cryptographic provider may impose its own limits.
 
-### 10.4. Rotation không tự khôi phục thông điệp đã bị sửa/giải mã
+### 10.4. Rotation Does Not Recover Tampered or Exposed Messages
 
-Nếu attacker đã lợi dụng nonce reuse làm lộ thông tin hay giả mạo tag của ciphertext cũ, thay DEK từ ngày mai **không sửa được dữ liệu cũ**. Cần điều tra phạm vi, xác minh/integrity lại dữ liệu theo khả năng, cân nhắc re-encrypt và thông báo theo chính sách.
+If an attacker already exploited nonce reuse to leak information or forge tags on old ciphertexts, switching DEKs tomorrow **does not repair old data**. Investigate scope, re-verify data integrity where possible, consider re-encryption, and notify per policy.
 
-## 11. Rotation của chữ ký số, JWT/JWKS và chứng chỉ TLS
+## 11. Rotating Digital Signatures, JWT/JWKS, and TLS Certificates
 
-Thay signing key theo thời gian không chỉ là đổi private key. **Public verification key phải được phân phối và tin cậy đúng cách**, còn chữ ký/token cũ cần chính sách xử lý độc lập.
+Rotating a signing key over time is not just swapping a private key. The **public verification key must be properly distributed and trusted**, and old signatures/tokens need independent handling policies.
 
-### 11.1. Planned signing-key rotation
+### 11.1. Planned Signing-Key Rotation
 
-Một quy trình đề xuất:
+A recommended workflow:
 
-1. **Tạo private/public signing pair v2** bằng thuật toán/cường độ được phê duyệt; private key ở KMS/HSM nếu policy yêu cầu.
-2. **Đăng ký public verification key v2** vào PKI, certificate registry hoặc JWKS issuer **trước cutover**.
-3. **Verifier readiness:** Kiểm tra các bên nhận có nguồn trust và có thể Verify v2; đo cache TTL, đồng bộ regions và đối tác.
-4. **Cutover:** Sign mới chỉ bằng private v2; ghi **key ID/version** trên message/token hoặc metadata.
-5. **Observe:** Theo dõi lỗi Verify, tỷ lệ Sign bằng v1 sau cutover, những consumer chưa cập nhật.
-6. **Retire private v1:** Cấm Sign mới; giữ public v1 cho Verify lịch sử khi policy và tình trạng tin cậy cho phép.
-7. **Destroy private v1** sau approval và xác nhận hết nhu cầu ký hợp lệ; giữ verification evidence theo retention.
+1. **Generate private/public signing pair v2** with an approved algorithm/strength; keep private key in KMS/HSM if policy requires.
+2. **Register public verification key v2** in PKI, certificate registry, or JWKS issuer **before cutover**.
+3. **Verifier readiness:** Check that recipients have the trust source and can Verify v2; measure cache TTLs, region sync, and partners.
+4. **Cutover:** Sign new artifacts only with private v2; record **key ID/version** in messages/tokens or metadata.
+5. **Observe:** Track Verify errors, v1 Sign rates post-cutover, and un-updated consumers.
+6. **Retire private v1:** Block new Sign; keep public v1 for historical Verify while policy and trust status permit.
+7. **Destroy private v1** after approvals and confirming no legitimate signing need remains; retain verification evidence per retention.
 
 ~~~mermaid
 sequenceDiagram
@@ -502,98 +502,98 @@ sequenceDiagram
     participant HSM as KMS/HSM signer
     participant TRUST as PKI / JWKS registry
     participant V as Verifier / partner
-    AO->>HSM: Tạo signing key pair v2
+    AO->>HSM: Generate signing key pair v2
     HSM-->>AO: Key ID v2 + public material
-    AO->>TRUST: Đăng ký trusted public key v2
-    V->>TRUST: Refresh và xác thực issuer/key v2
+    AO->>TRUST: Register trusted public key v2
+    V->>TRUST: Refresh and validate issuer/key v2
     TRUST-->>V: Public key v2
-    V-->>AO: Readiness/ack v2 nếu quy trình yêu cầu
-    AO->>HSM: Cutover Sign mới từ v1 sang v2
+    V-->>AO: Readiness/ack v2 if workflow requires
+    AO->>HSM: Cut over new Sign from v1 to v2
     HSM-->>V: Signed message + key ID v2
-    V->>V: Verify v2 và kiểm tra issuer/audience/purpose
-    AO->>HSM: Retire private v1 cho Sign mới
-    Note over AO,V: Verify v1 lịch sử và revocation theo policy riêng
+    V->>V: Verify v2 and check issuer/audience/purpose
+    AO->>HSM: Retire private v1 for new Sign
+    Note over AO,V: Historical v1 Verify and revocation per separate policy
 ~~~
 
-### 11.2. JWT rotation không đồng nghĩa thu hồi mọi JWT đã ký
+### 11.2. JWT Rotation Does Not Automatically Revoke Issued JWTs
 
-Một JWT được ký bằng key-v1 có thể còn hiệu lực theo **exp/aud/iss** khi signer đã chuyển sang v2. Với planned rotation, issuer có thể giữ public-v1 trong JWKS để verifier kiểm tra token chưa hết hạn.
+A JWT signed with key-v1 may remain valid per **exp/aud/iss** after the signer switches to v2. In a planned rotation, the issuer may keep public-v1 in JWKS so verifiers can check unexpired tokens.
 
-Nhưng khi private-v1 bị **compromised**, attacker có thể tạo JWT có chữ ký toán học hợp lệ. Chỉ đổi private signer sang v2 **không khiến JWT giả v1 bị từ chối** ở các verifier còn tin v1. Cần kế hoạch **key revocation, cache invalidation, token/session invalidation và scope assessment** theo sự cố.
+However, when private-v1 is **compromised**, an attacker can mint mathematically valid JWTs. Simply switching the signer to v2 **does not cause forged v1 JWTs to be rejected** by verifiers that still trust v1. You need a plan for **key revocation, cache invalidation, token/session invalidation, and scope assessment** matching the incident.
 
-**Không lấy JWT header kid làm nguồn trust.** Verifier phải giới hạn issuer và allowed algorithms từ cấu hình đáng tin cậy; khi v1 bị revoked, không fallback nhận token ký bằng v1 chỉ vì JWKS cache lỗi.
+**Never treat the JWT header `kid` as a source of trust.** Verifiers must restrict issuer and allowed algorithms from trusted configuration; when v1 is revoked, never fall back to accepting v1-signed tokens just because JWKS caching failed.
 
-### 11.3. Certificate renewal không luôn sinh new key pair
+### 11.3. Certificate Renewal Does Not Always Generate a New Key Pair
 
-Với chứng chỉ TLS, cần phân biệt:
+For TLS certificates, distinguish:
 
-- **Renew/reissue certificate với cùng key pair:** Certificate bytes/serial/validity thay, nhưng private material không đổi.
-- **Rekey:** Sinh key pair mới và phát hành certificate phù hợp; thực sự thay private material.
-- **Trust anchor rotation:** Thay CA/intermediate hoặc trust roots; ảnh hưởng chain validation ngoài leaf certificate.
+- **Renew/reissue certificate with the same key pair:** Certificate bytes/serial/validity change, but private material stays identical.
+- **Rekey:** Generate a new key pair and issue a matching certificate; genuinely replaces private material.
+- **Trust anchor rotation:** Replace CA/intermediate or trust roots; affects chain validation beyond the leaf certificate.
 
-Nếu policy yêu cầu thay private key theo thời gian, **đếm số lần renew certificate là không đủ**. Cần bằng chứng key pair mới, key ID/fingerprint mới và app đang dùng nó.
+If policy requires rotating the private key periodically, **counting certificate renewals is not enough**. Require evidence of a new key pair, new key ID/fingerprint, and the application actually using it.
 
-### 11.4. Application reload và kết nối đang mở
+### 11.4. Application Reload and Active Connections
 
-Thay file keystore hoặc secret version trên disk không bảo đảm:
+Replacing a keystore file or secret version on disk does not guarantee:
 
-- JVM đã reload **KeyManager/SSLContext**.
-- Các kết nối TLS cũ tự động được thiết lập lại bằng certificate v2.
-- Load balancer, sidecar hoặc proxy đã cập nhật private key/cert.
-- Các clients đã cập nhật trust anchors/pins.
+- The JVM reloaded its **KeyManager/SSLContext**.
+- Existing TLS connections automatically re-established using certificate v2.
+- Load balancers, sidecars, or proxies updated their private key/cert.
+- Clients updated trust anchors/pins.
 
-Runbook phải kiểm tra **handshakes mới, certificate presented, service identity và mTLS authorization**, đồng thời tính đến connection draining hoặc restart có kiểm soát.
+Runbooks must verify **new handshakes, presented certificate, service identity, and mTLS authorization**, while planning for connection draining or controlled restarts.
 
-### 11.5. Chữ ký số dài hạn và timestamp
+### 11.5. Long-Term Signatures and Timestamps
 
-Với chứng từ cần Verify nhiều năm, planned signing rotation phải giữ:
+For documents needing verification over many years, planned signing rotation must preserve:
 
-- **Original signed bytes** và signature bytes.
-- Public verification key/certificate chain tương ứng với thời điểm.
-- Thông tin **thời điểm ký đáng tin cậy** khi profile yêu cầu.
-- Revocation/certificate validation evidence, algorithm profile và trust policy lịch sử.
+- **Original signed bytes** and signature bytes.
+- Corresponding public verification key / certificate chain for that time.
+- **Trusted signing-time information** when required by profile.
+- Revocation/certificate validation evidence, algorithm profile, and historical trust policy.
 
-Không tự coi timestamp nằm trong message đã ký là **trusted timestamp**: nếu private key bị lộ, attacker có thể tạo một chữ ký giả với trường thời gian tự khai. Cần mô hình chứng cứ thích hợp.
+Do not treat a timestamp embedded inside a signed message as a **trusted timestamp**: if the private key is compromised, an attacker can forge a signature with a self-declared timestamp. Use an appropriate evidence model.
 
-## 12. Rotation của MAC/shared secret giữa nhiều bên
+## 12. Rotating Shared MAC/Secret Keys Across Multiple Parties
 
-Với HMAC hoặc secret dùng chung giữa service và đối tác, **cả bên tạo lẫn bên kiểm tra MAC đều biết raw secret**. Rotation yêu cầu sự phối hợp khó hơn public-key Verify vì không thể công bố một “public HMAC key”.
+With HMAC or secrets shared between a service and partners, **both MAC generator and verifier know the raw secret**. Rotation requires tighter coordination than public-key verification because there is no "public HMAC key" to publish.
 
-### 12.1. Phân phối v2 cho đúng người nhận
+### 12.1. Distributing v2 to the Right Recipients
 
-Quy trình có thể gồm:
+A workflow can include:
 
-- Tạo **MAC key-v2 mới** bằng CSPRNG/secret manager, tách dev/test/prod và từng đối tác khi cần.
-- Phân phối qua **kênh xác thực và cơ chế bảo vệ được phê duyệt**; không gửi Base64 raw key qua email tùy tiện.
-- Mỗi bên xác minh **key ID/version, purpose, activation date, expiry/overlap**.
-- Gửi acknowledgement mà không tiết lộ raw key.
-- Chuyển bên tạo MAC sang v2 theo mốc cutover; verifier chọn key theo **authenticated key ID/context** và thời hạn cho phép.
+- Generating a **new MAC key-v2** via CSPRNG/secret manager, isolated by dev/test/prod and per partner as needed.
+- Distributing via an **approved authenticated and protected channel**; never send Base64 raw keys carelessly over email.
+- Each party verifying **key ID/version, purpose, activation date, expiry/overlap**.
+- Sending an acknowledgement without exposing the raw key.
+- Switching the MAC producer to v2 at cutover; the verifier selects keys by **authenticated key ID/context** and allowed time window.
 
-### 12.2. Khoảng chấp nhận song song có giới hạn
+### 12.2. Bounded Parallel Acceptance Window
 
-Trong planned rotation, một verifier có thể tạm chấp nhận HMAC-v1 cho các thông điệp **thật sự được tạo trước cutover** và HMAC-v2 cho thông điệp mới, tùy giao thức.
+In a planned rotation, a verifier may temporarily accept HMAC-v1 for messages **genuinely created before cutover** and HMAC-v2 for new messages, depending on the protocol.
 
-**Lưu ý:** Nếu thông điệp không mang key ID/timestamp/nonce được MAC và không có anti-replay state, chỉ cho phép “thử cả v1 và v2” có thể khiến attacker phát lại thông điệp cũ hoặc che giấu việc bên gửi chưa chuyển khóa.
+**Note:** If messages lack a MAC-covered key ID/timestamp/nonce and anti-replay state, simply allowing "try both v1 and v2" lets attackers replay old messages or masks senders that failed to switch keys.
 
-Quy định:
+Rules:
 
-1. Key ID là nhãn routing, phải được ràng buộc với **nội dung đã MAC hoặc context đáng tin cậy**.
-2. Thời gian overlap có deadline tuyệt đối.
-3. Các bên gửi không được tiếp tục tạo MAC v1 sau cutover.
-4. Replay/idempotency checks vẫn được áp dụng.
-5. Khi v1 bị compromised, xử lý **emergency cutoff** thay vì planned overlap.
+1. Key ID is a routing label and must be bound to **MAC-protected content or trusted context**.
+2. The overlap window has an absolute deadline.
+3. Senders must not keep generating v1 MACs after cutover.
+4. Replay/idempotency checks remain enforced.
+5. If v1 is compromised, execute an **emergency cutoff** rather than planned overlap.
 
-### 12.3. Vì sao không giữ v1 “để tương thích mãi mãi”?
+### 12.3. Why Not Keep v1 "Forever for Compatibility"?
 
-Nếu verifier luôn chấp nhận MAC-v1, attacker còn biết secret-v1 vẫn có thể tạo tag hợp lệ. Rotation **không giảm phạm vi rủi ro quá khứ** nếu quá trình xác minh cứ chấp nhận khóa cũ vô thời hạn.
+If verifiers keep accepting MAC-v1 indefinitely, an attacker who knows secret-v1 can still forge valid tags. Rotation **fails to reduce past risk exposure** if verification trusts old keys forever.
 
-Khi một đối tác không thể chuyển đúng hạn, cần **exception có approval và phạm vi rõ**, hoặc cơ chế chuyển giao nghiệp vụ được đánh giá; không âm thầm mở rộng thời gian.
+When a partner cannot migrate on time, require a **scoped, approved exception** or vetted business transition mechanism; never silently extend the window.
 
-## 13. Thiết kế scheduler rotation an toàn
+## 13. Designing a Safe Rotation Scheduler
 
-Scheduler là cơ chế kích hoạt; **nó không phải authority duy nhất** quyết định một khóa có được dùng. Quyền sử dụng phải được thực thi bởi **key state/policy và nơi thực hiện cryptographic operation**.
+The scheduler is a trigger mechanism; **it is not the sole authority** deciding whether a key may be used. Usage authorization must be enforced by **key state/policy and at the point of cryptographic execution**.
 
-### 13.1. Kiến trúc phối hợp
+### 13.1. Coordination Architecture
 
 ~~~mermaid
 flowchart LR
@@ -611,20 +611,20 @@ flowchart LR
     VERIFY --> AUDIT["Audit + incident/change record"]
 ~~~
 
-Một hệ thống có thể chọn **timer/cron, workflow engine, event bus hoặc KMS managed rotation**; cần chứng minh những điều sau:
+A system may choose **timers/cron, workflow engines, event buses, or KMS-managed rotation**; it must prove:
 
-- **Không có hai rotations cạnh tranh** tạo v2 và v3 bất ngờ vì scheduler chạy lặp.
-- **Retry idempotent** sau timeout, partial success hoặc leader failover.
-- **Atomic/consistent cutover** giữa version và policy theo backend.
-- **Readback verification** xác nhận mọi writer/signer đã chuyển.
-- **Out-of-band trigger** khi key bị lộ hoặc usage limit sắp vượt.
-- **Audit approval** cho những bước nhạy cảm như Delete/ChangePolicy.
+- **No two competing rotations** unexpectedly create v2 and v3 due to duplicate scheduler runs.
+- **Idempotent retries** after timeouts, partial successes, or leader failovers.
+- **Atomic/consistent cutover** between versions and policy per backend.
+- **Readback verification** confirming all writers/signers switched.
+- **Out-of-band triggers** when a key is compromised or usage limits approach.
+- **Audit approval** for sensitive steps such as Delete/ChangePolicy.
 
-### 13.2. Không dùng alias mutable làm toàn bộ lịch sử
+### 13.2. Do Not Use Mutable Aliases as the Entire History
 
-Alias như **current-data-kek** hoặc **current-jwt-signer** hữu ích cho **Encrypt/Sign mới**, nhưng nếu ciphertext hoặc chữ ký cũ chỉ lưu alias đó, sau khi alias chuyển sang v2 có thể không biết **version nào đã được dùng**.
+Aliases such as **current-data-kek** or **current-jwt-signer** are useful for **new Encrypt/Sign**, but if old ciphertexts or signatures store only that alias, once the alias points to v2 you may not know **which version was used**.
 
-Định dạng nên lưu:
+Store a format such as:
 
 ~~~json
 {
@@ -639,52 +639,52 @@ Alias như **current-data-kek** hoặc **current-jwt-signer** hữu ích cho **E
 }
 ~~~
 
-**Đây là ví dụ metadata, không phải schema một KMS cụ thể.** Một số managed KMS lưu version nội bộ trong ciphertext blob, nên ứng dụng không nhất thiết nhận field version vật liệu; inventory và API phải phản ánh semantics thật. Không tự tạo field giả rồi cho rằng provider có thể giải mã dựa trên giá trị đó.
+**This is a metadata example, not a specific KMS schema.** Some managed KMSs embed internal version metadata inside the ciphertext blob, so applications may not receive a material version field; inventory and APIs must reflect real semantics. Never fabricate fake fields assuming the provider can decrypt using them.
 
-### 13.3. Idempotency khi job chạy lặp
+### 13.3. Idempotency When Jobs Re-Run
 
-Giả sử scheduler chạy lúc 00:00, tạo key-v2 nhưng mất kết nối trước khi lưu trạng thái. Lần chạy lại lúc 00:05 không nên tự tạo key-v3 chỉ vì **status local chưa cập nhật**.
+Suppose the scheduler runs at 00:00, creates key-v2, then loses connectivity before persisting state. A retry at 00:05 must not create key-v3 just because **local status was not updated**.
 
-Một thiết kế hợp lý:
+A sound design uses:
 
-- **rotationRequestId** ổn định cho cùng key và kỳ rotation.
-- **Lease/lock có giới hạn** để một leader thực thi tại một thời điểm.
-- Reconcile với KMS/HSM bằng **resource references**, không chỉ dựa local memory.
-- Nếu key-v2 đã tồn tại, kiểm tra **algorithm/owner/purpose/state** trước khi tiếp tục.
-- Chỉ cutover khi **approval/readiness** còn hiệu lực.
-- CAS/optimistic concurrency khi đổi **activeVersion**.
-- Lưu audit ngay cả với các lần retry bị từ chối.
+- A stable **rotationRequestId** for the same key and rotation cycle.
+- **Bounded leases/locks** so only one leader executes at a time.
+- Reconciliation with KMS/HSM using **resource references**, not just local memory.
+- If key-v2 already exists, verifying **algorithm/owner/purpose/state** before continuing.
+- Cutting over only while **approvals/readiness** remain valid.
+- CAS/optimistic concurrency when switching **activeVersion**.
+- Audit logging even for rejected retries.
 
-### 13.4. Clock, timezone và DST
+### 13.4. Clocks, Timezones, and DST
 
-Một lỗi phổ biến là thiết kế “rotate vào ngày 1 hằng tháng lúc 00:00” nhưng các server dùng timezone khác nhau hoặc thời điểm DST bị nhảy/trùng.
+A common bug is scheduling "rotate on the 1st of every month at 00:00" while servers use different timezones or hit DST jumps/repeats.
 
-Khuyến nghị thiết kế:
+Design recommendations:
 
-- Lưu **Instant UTC** cho createdAt, activatedAt, nextDueAt và effectiveCutover.
-- Nếu nghiệp vụ cần “đầu tháng tại một múi giờ”, hãy lưu **ZoneId và lịch calendar rõ ràng**, chuyển thành Instant một lần cho từng kỳ.
-- Quy định cách xử lý giờ **không tồn tại hoặc lặp** khi DST; không dựa vào cấu hình timezone ngầm của container.
-- Dùng **Clock** tiêm vào code để có thể test chính xác các mốc.
-- Phân biệt **Duration** (khoảng thời gian thực) với **Period** (tháng/năm theo lịch). Không mặc định một “tháng” là 30 ngày nếu policy nói đầu tháng lịch.
+- Store **UTC Instants** for createdAt, activatedAt, nextDueAt, and effectiveCutover.
+- If business logic needs "start of month in a specific timezone," store an explicit **ZoneId and calendar rule**, converting to an Instant once per cycle.
+- Specify how to handle **non-existent or ambiguous DST hours**; never rely on implicit container timezone defaults.
+- Inject a **Clock** into code so boundary conditions can be tested precisely.
+- Distinguish **Duration** (exact elapsed time) from **Period** (calendar months/years). Do not assume a "month" equals 30 days when policy means calendar start-of-month.
 
-Việt Nam hiện dùng Asia/Ho_Chi_Minh (UTC+07:00), nhưng hệ thống đa vùng vẫn nên lưu UTC và không thiết kế phụ thuộc một server có timezone cố định.
+Vietnam currently uses Asia/Ho_Chi_Minh (UTC+07:00), yet multi-region systems should still store UTC and avoid designs tied to a fixed server timezone.
 
-### 13.5. Time source và clock drift
+### 13.5. Time Sources and Clock Drift
 
-Một scheduler dùng đồng hồ local bị lệch có thể thực hiện cutover quá sớm hoặc quá muộn. Khi key state có tính pháp lý/độ nhạy cao:
+A scheduler relying on a drifted local clock can execute cutover too early or too late. When key state carries legal/high sensitivity:
 
-- Đồng bộ NTP và giám sát clock drift.
-- Lấy thời gian effective từ **control plane có thẩm quyền**.
-- Tránh phụ thuộc vào thông điệp timestamp do client chưa xác thực cung cấp.
-- Dùng version/epoch để bảo đảm monotonic cutover dù có failover.
-- Nếu thời gian không đáng tin, fail safely và báo động theo policy; không tự chọn phiên bản ngẫu nhiên.
+- Synchronize via NTP and monitor clock drift.
+- Obtain effective time from an **authoritative control plane**.
+- Avoid relying on timestamps supplied by unauthenticated clients.
+- Use versions/epochs to ensure monotonic cutover across failovers.
+- If time cannot be trusted, fail safely and alert per policy; never pick versions arbitrarily.
 
-## 14. Mẫu policy/inventory cho rotation theo thời gian
+## 14. Sample Policy/Inventory for Time-Based Rotation
 
-Một bản policy nên xác định **mốc, hoạt động được phép và hành động khi quá hạn**, không chỉ một số nguyên **rotationDays**.
+A policy should specify **milestones, permitted operations, and overdue behavior**, not merely an integer **rotationDays**.
 
 ~~~yaml
-# MẪU KHÁI NIỆM - không phải cấu hình API KMS cụ thể.
+# CONCEPTUAL EXAMPLE - not a specific KMS API config.
 keyId: billing-data-kek
 owner: billing-platform
 environment: production
@@ -693,10 +693,10 @@ algorithmPolicy: approved-aes-key-wrapping
 rotationPolicy:
   policyId: billing-kek-rotation-v2
   basis: activation-time
-  plannedInterval: P6M           # 6 tháng lịch; chỉ là ví dụ nội bộ
+  plannedInterval: P6M           # 6 calendar months; internal example only
   zone: UTC
   prepareBefore: P14D
-  usageLimitRequired: true       # giới hạn thực phải cấu hình riêng
+  usageLimitRequired: true       # actual bounds must be configured separately
   incidentOverride: true
   overdueBehavior: block-new-wrap
   historicalUnwrap: allow-if-retired-and-authorized
@@ -717,30 +717,30 @@ audit:
   neverLogRawKey: true
 ~~~
 
-**Lưu ý:** P6M ở đây là **six-month calendar period**, còn **prepareBefore=P14D** là duration/period theo cách triển khai của policy engine. Các trường đều là **minh họa**; không được copy thẳng vào KMS SDK và cho rằng KMS tự áp dụng.
+**Note:** `P6M` here is a **six-month calendar period**, while `prepareBefore=P14D` is a duration/period per the policy engine's implementation. All fields are **illustrative**; never copy them straight into a KMS SDK assuming the KMS enforces them automatically.
 
-### 14.1. Những trường cần có trong inventory thực
+### 14.1. Fields Needed in a Real Inventory
 
-Ngoài policy ở trên, inventory nên theo dõi:
+Beyond the policy above, the inventory should track:
 
-- **Previous/current/next key references** với version thực.
-- **Creation/activation/retire/revoke/deletion timestamps** và sự khác nhau giữa planned/actual.
+- **Previous/current/next key references** with actual versions.
+- **Creation/activation/retire/revoke/deletion timestamps** and differences between planned and actual.
 - **Data dependencies**: encrypted objects, wrapped DEKs, client JWKS caches, certificates, backups.
-- **IAM grants/consumers** và region/tenant ownership.
-- **KMS provider semantics**: auto-material rotation, key ID alias rules, deletion waiting period.
-- **Change/incident ID, approvers, cutover acknowledgement và test evidence**.
+- **IAM grants/consumers** and region/tenant ownership.
+- **KMS provider semantics**: auto-material rotation, key ID alias rules, deletion waiting periods.
+- **Change/incident IDs, approvers, cutover acknowledgements, and test evidence**.
 
-**Không lưu raw KEK, DEK, HMAC secret hoặc private signing key** trong policy/inventory; đó là metadata và bằng chứng quản trị, không phải một secret store mới.
+**Never store raw KEKs, DEKs, HMAC secrets, or private signing keys** in the policy/inventory; it holds governance metadata and evidence, not another secret store.
 
-## 15. Java 17: quyết định một key đã đến hạn rotation hay chưa
+## 15. Java 17: Deciding Whether a Key Is Due for Rotation
 
-Đoạn Java sau minh họa **policy gate cho việc tạo bảo vệ mới**. Nó không sinh private signing key, không gọi KMS và không thay thế control plane, mà thể hiện cách:
+The following Java snippet illustrates a **policy gate for creating new protection**. It does not generate private signing keys, call a KMS, or replace a control plane; instead, it demonstrates how to:
 
-- Sử dụng **Clock** và **Instant** để test tại đúng thời điểm deadline.
-- Phân biệt **ACTIVE** với **RETIRED/REVOKED**.
-- Xét **thời hạn** và **usage limits**; chỉ cần một điều kiện đạt ngưỡng là phải dừng tạo mới.
-- Không tự động dùng khóa cũ khi key mới chưa sẵn sàng.
-- Giữ quyết định **Decrypt/Verify lịch sử** riêng với quyền Encrypt/Sign mới.
+- Use **Clock** and **Instant** to test right at the deadline.
+- Distinguish **ACTIVE** from **RETIRED/REVOKED**.
+- Evaluate both **time limits** and **usage limits**; reaching either condition stops new creation.
+- Avoid falling back to the old key when the new key is not ready.
+- Keep **historical Decrypt/Verify** separate from new Encrypt/Sign permission.
 
 ~~~java
 import java.time.Clock;
@@ -841,7 +841,7 @@ public final class RotationPolicyDemo {
                 State.ACTIVE, activation, deadline, true);
 
         UsagePolicy limits = new UsagePolicy(
-                100_000, 1_000_000_000L); // Chỉ là ngưỡng demo.
+                100_000, 1_000_000_000L); // Demo thresholds only.
         UsageSnapshot used = new UsageSnapshot(1000, 4096);
 
         Decision atDeadline = evaluateNewEncryption(
@@ -863,13 +863,13 @@ public final class RotationPolicyDemo {
 }
 ~~~
 
-**Điểm cần nhận ra:** Đoạn mã cố ý dùng **184 ngày** thay vì gọi đó là “6 tháng” bởi **Duration** tính ngày/giây, còn **calendar period** phải được tính qua date/time API với ZoneId phù hợp. Mốc deadline phải được **policy engine lập và lưu trước**, không để mỗi request tự diễn giải lại chu kỳ theo timezone ngầm.
+**Important observation:** The code deliberately uses **184 days** instead of calling it "6 months," because **Duration** computes exact days/seconds, whereas a **calendar period** must use date/time APIs with an explicit `ZoneId`. Deadlines must be **pre-computed and persisted by the policy engine**, rather than letting every request re-interpret periods under implicit timezones.
 
-### 15.1. Lưu ý về kết quả chạy tại mốc ví dụ
+### 15.1. Note on Output at the Example Boundary
 
-Trong ví dụ, activation là **2026-05-28T00:00:00Z**, cộng **184 ngày** thì deadline là **2026-11-28T00:00:00Z**. Đồng hồ cố định đúng tại deadline, điều kiện **now.isBefore(endAt)** không còn đúng.
+In the example, activation is **2026-05-28T00:00:00Z**; adding **184 days** yields a deadline of **2026-11-28T00:00:00Z**. With the clock fixed right at the deadline, `now.isBefore(endAt)` is false.
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 New Encrypt allowed: false
@@ -879,34 +879,34 @@ Historical Decrypt allowed: true
 Unauthorized Decrypt allowed: false
 ~~~
 
-Một ứng dụng có thể dùng policy yêu cầu **ngừng Encrypt** đúng tại deadline, trong khi vẫn **Decrypt dữ liệu cũ** nếu caller được phép và key RETIRED vẫn được giữ hợp lệ. Không có suy luận nào cho rằng bất kỳ key bị REVOKED cũng được Decrypt.
+An application can enforce a policy that **stops Encrypt** right at the deadline while still permitting **Decrypt of old data** if the caller is authorized and the RETIRED key remains valid. Nothing implies that a REVOKED key is permitted for Decrypt.
 
-### 15.2. Vì sao code không tự gọi Rotate?
+### 15.2. Why Does the Code Not Call Rotate Directly?
 
-Một hàm **evaluateNewEncryption** chỉ quyết định có cho phép một thao tác hay không. Việc tạo/kích hoạt key mới cần:
+An `evaluateNewEncryption` function only decides whether an operation is allowed. Creating/activating a new key requires:
 
-- **Idempotent rotation workflow**, approval và khóa chống cạnh tranh.
-- KMS/HSM CreateKey/GenerateDataKey theo loại vật liệu.
-- Key policy, grant và trạng thái PRE_ACTIVE/ACTIVE.
-- Consumer/readiness validation và audit.
-- Tương tác với vùng/instance đang chạy.
+- **Idempotent rotation workflow**, approvals, and concurrency locking.
+- KMS/HSM `CreateKey`/`GenerateDataKey` appropriate for the material type.
+- Key policies, grants, and `PRE_ACTIVE`/`ACTIVE` states.
+- Consumer/readiness validation and auditing.
+- Coordination across running regions/instances.
 
-Nếu để từng request Java tự “gặp deadline thì generate một key”, nhiều requests đồng thời có thể tạo hàng loạt keys không có inventory hoặc mapping nhất quán.
+If every Java request seeing a deadline tried to "generate a key on the spot," concurrent requests would spawn floods of keys without inventory or consistent mapping.
 
-### 15.3. Hạn chế của mô hình minh họa
+### 15.3. Limitations of the Illustrative Model
 
-1. **UsageSnapshot không atomic** với Encrypt. Production phải đồng bộ usage budget hoặc dùng provider/encryption service bảo đảm không vượt ngưỡng do concurrency.
-2. **Một lần Encrypt có thể vượt max bytes** dù count trước đó còn nhỏ; cần dự báo bytes sắp mã hóa, giới hạn input và cơ chế reserve/commit.
-3. **Historical Decrypt** còn phải chọn đúng key version từ envelope, kiểm tra tenant/resource authorization và AEAD tag/AAD. Boolean trên chỉ là một policy gate.
-4. **KeyState có thể không hoàn toàn khớp trạng thái backend**. Phải đối soát KMS/HSM state và IAM, không chỉ tin record local.
-5. **Duration.ofDays** không thay thế lịch theo tháng/năm hay chính sách compliance.
-6. **Không có cơ chế nonce allocation hoặc key material** trong ví dụ; đây là bài minh họa về deadline, không phải AES service.
+1. **`UsageSnapshot` is not atomic** with Encrypt. Production must synchronize usage budgets or use a provider/encryption service guaranteeing concurrency-safe enforcement.
+2. **A single Encrypt call could exceed max bytes** even when prior counts were small; forecast incoming payload bytes, bound inputs, and use reserve/commit semantics.
+3. **Historical Decrypt** must also select the exact key version from the envelope, enforce tenant/resource authorization, and verify AEAD tag/AAD. The boolean above is only a policy gate.
+4. **Local `KeyState` may drift from backend state.** Reconcile against KMS/HSM state and IAM rather than trusting only local records.
+5. **`Duration.ofDays`** does not replace calendar month/year schedules or compliance policies.
+6. **No nonce allocation or key material management** is present; this example demonstrates deadline logic, not an AES service.
 
-## 16. Java 17: chọn key version khi Encrypt mới và Decrypt cũ
+## 16. Java 17: Selecting Key Versions for New Encrypt and Old Decrypt
 
-Một yêu cầu quan trọng khác là **key version affinity**: ciphertext được mã hóa dưới v1 phải được đọc bằng v1 cho đến khi được re-encrypt, dù **Encrypt mới** đã chuyển sang v2.
+Another vital requirement is **key version affinity**: ciphertexts encrypted under v1 must be read with v1 until re-encrypted, even after **new Encrypt** has switched to v2.
 
-Ví dụ này dùng **AES-GCM** với key-v1/key-v2 mới sinh trong bộ nhớ để cho thấy bản chất của version routing. **Không sử dụng làm code quản lý KEK production**: keys trong ví dụ nằm trong JVM, không có persistence, IAM hay KMS wrapping.
+This example uses **AES-GCM** with in-memory generated key-v1/key-v2 to show the essence of version routing. **Do not use this as production KEK management code**: keys live in the JVM with no persistence, IAM, or KMS wrapping.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -991,14 +991,14 @@ public final class VersionedAeadDemo {
                 "dek-v1", v1, "dek-v2", v2);
         byte[] aad = "tenant-a/invoice-42/purpose=invoice-v1"
                 .getBytes(StandardCharsets.UTF_8);
-        byte[] plaintext = "Hoa don cu"
+        byte[] plaintext = "Old invoice"
                 .getBytes(StandardCharsets.UTF_8);
 
-        // Trước cutover: chỉ Encrypt mới bằng v1.
+        // Before cutover: new Encrypt uses v1 only.
         Envelope oldRecord = encryptNew(
                 "dek-v1", plaintext, aad, inventory, Set.of("dek-v1"));
 
-        // Sau cutover: chỉ Encrypt mới bằng v2, nhưng vẫn đọc v1.
+        // After cutover: new Encrypt uses v2 only, while v1 remains readable.
         Envelope newRecord = encryptNew(
                 "dek-v2", plaintext, aad, inventory, Set.of("dek-v2"));
 
@@ -1017,7 +1017,7 @@ public final class VersionedAeadDemo {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Old version: dek-v1
@@ -1026,490 +1026,485 @@ Old readable: true
 New readable: true
 ~~~
 
-### 16.1. Từ demo đến production
+### 16.1. From Demo to Production
 
-Trong môi trường thật:
+In a real environment:
 
-- **DEK không nên được nhét vào Map dùng chung vô hạn**. Có thể dùng wrapped DEK cạnh ciphertext, KEK trong KMS/HSM và quyền Unwrap giới hạn.
-- **Key reference/version cần được bảo vệ tính toàn vẹn** và kiểm tra nằm trong allowlist/tenant scope; không tin hoàn toàn chuỗi do client đưa vào.
-- **AAD phải được tạo từ metadata đã xác thực** (tenant/record/purpose), không lấy từ một request chưa có quyền.
-- **Nonce uniqueness dưới cùng DEK** phải được quản lý với usage limits và concurrency.
-- **Map và Set trong demo không phải policy authority bền vững**; dùng control plane/IAM/KMS state có chứng cứ.
-- **Record byte arrays có thể bị sửa**; production cần immutable envelopes/defensive copying, giới hạn kích thước và parser an toàn.
-- **Retire v1 không đồng nghĩa có thể xóa key-v1 ngay**; chỉ sau khi dữ liệu cũ được re-encrypt hoặc hết nghĩa vụ lưu trữ.
-- **AEADBadTagException** phải dẫn tới từ chối plaintext; không retry dưới key khác hoặc bỏ AAD để làm cho Decrypt thành công.
+- **DEKs should not sit in an unbounded shared `Map`.** Store wrapped DEKs alongside ciphertexts, keep KEKs in KMS/HSM, and restrict Unwrap permissions.
+- **Key references/versions must be integrity-protected** and validated against an allowlist/tenant scope; never blindly trust client-supplied strings.
+- **AAD must be built from authenticated metadata** (tenant/record/purpose), not an unauthorized request.
+- **Nonce uniqueness under the same DEK** must be managed alongside usage limits and concurrency.
+- **The demo's `Map` and `Set` are not durable policy authority**; use an evidenced control plane/IAM/KMS state.
+- **Record byte arrays can be mutated**; production needs immutable envelopes/defensive copies, size bounds, and safe parsers.
+- **Retiring v1 does not mean key-v1 can be deleted immediately**; wait until old data is re-encrypted or retention obligations expire.
+- **`AEADBadTagException`** must reject plaintext; never retry under other keys or strip AAD just to make Decrypt succeed.
 
-### 16.2. Rotation theo thời gian và re-encryption khác lịch
+### 16.2. Time-Based Rotation and Re-Encryption Have Different Schedules
 
-Code này **chỉ đổi key cho dữ liệu mới**. Nếu policy yêu cầu “sau một năm, toàn bộ ciphertext cũng phải được re-encrypt bằng DEK mới”, đó là **một migration job riêng**:
+This code **only changes the key for new data**. If policy requires "after one year, all ciphertexts must also be re-encrypted with a new DEK," that is **a separate migration job**:
 
-1. Tìm record tham chiếu DEK-v1.
-2. Giải mã theo quyền và kiểm tra tag/AAD.
-3. Sinh/vận hành DEK-v2 theo policy với nonce mới.
-4. Ghi envelope mới bằng transaction/optimistic version lock.
-5. Đọc lại và đối soát backups/DR.
-6. Chỉ xóa DEK-v1 khi dependency review đạt.
+1. Locate records referencing DEK-v1.
+2. Decrypt under authorization and verify tag/AAD.
+3. Generate/operate DEK-v2 per policy with a fresh nonce.
+4. Write the new envelope using a transaction/optimistic version lock.
+5. Read back and reconcile backups/DR.
+6. Delete DEK-v1 only when dependency review passes.
 
-**Không coi job đổi alias Encrypt mới là bằng chứng mọi dữ liệu đã được re-encrypt.**
+**Do not treat a job that switches the new-Encrypt alias as proof that all data has been re-encrypted.**
 
-## 17. Multi-tenant, multi-region và rotation đồng thời
+## 17. Multi-Tenant, Multi-Region, and Concurrent Rotation
 
-Một ứng dụng có hàng trăm tenants và nhiều regions có thể cùng chạy rotation; nếu không định nghĩa **scope**, một lần thay khóa có thể dẫn tới gián đoạn diện rộng hoặc tenant này dùng nhầm key của tenant khác.
+An application with hundreds of tenants and multiple regions may run rotations concurrently; without a defined **scope**, a key change can cause broad outages or let one tenant use another tenant's key.
 
-### 17.1. Chọn phạm vi policy và vật liệu khóa
+### 17.1. Choosing Policy Scope and Key Material Granularity
 
-| Mô hình | Ưu điểm | Đánh đổi |
+| Model | Advantages | Trade-offs |
 | --- | --- | --- |
-| **DEK per object/record** | Dễ giới hạn blast radius và vòng đời từng object | Nhiều wrapped DEKs, metadata và unwrap calls |
-| **DEK per tenant** | Dễ lên lịch/thu hồi theo tenant | Nonce/usage và dữ liệu phụ thuộc lớn hơn |
-| **DEK per batch/data domain** | Cân bằng chi phí và mức cô lập | Cần mapping rõ record → DEK version |
-| **KEK riêng per tenant/domain** | IAM/KMS scope riêng, có thể migrate theo miền | Nhiều key resources/policies, chi phí vận hành |
-| **Shared KEK với context và grants chặt** | Ít key resources hơn | Blast radius lớn hơn, authorization rất quan trọng |
-| **Signing pair per issuer/purpose** | Ít nhầm JWT/receipt/release keys | Cần quản lý nhiều public key versions và consumer rollouts |
+| **Per-object/record DEK** | Easy to bound blast radius and per-object lifecycle | More wrapped DEKs, metadata, and unwrap calls |
+| **Per-tenant DEK** | Easy to schedule/revoke per tenant | Larger nonce/usage footprint and data dependencies |
+| **Per-batch/data-domain DEK** | Balances cost and isolation | Requires clear record → DEK version mapping |
+| **Dedicated KEK per tenant/domain** | Separate IAM/KMS scope, domain-by-domain migration | More key resources/policies, operational overhead |
+| **Shared KEK with strict context and grants** | Fewer key resources | Larger blast radius; authorization is critical |
+| **Signing pair per issuer/purpose** | Fewer mix-ups across JWT/receipt/release keys | Must manage multiple public key versions and consumer rollouts |
 
-Không có yêu cầu tuyệt đối “mỗi tenant phải rotate một tháng một lần”. Lựa chọn **cryptoperiod và phạm vi khóa** phải xuất phát từ threat model, retention, đặc tính thuật toán và khả năng vận hành.
+There is no absolute mandate that "every tenant must rotate monthly." Choosing **cryptoperiod and key scope** must derive from the threat model, retention, algorithm properties, and operational capability.
 
-### 17.2. Avoid thundering herd tại cùng deadline
+### 17.2. Avoiding Thundering Herds at the Same Deadline
 
-Nếu tất cả tenants có lịch **ngày 1 hằng tháng lúc 00:00**, scheduler có thể đồng thời tạo hàng nghìn KMS keys, gọi unwrap/re-encrypt quá lớn, gặp quota/throttling và gây outage.
+If every tenant is scheduled for **the 1st of the month at 00:00**, the scheduler may simultaneously create thousands of KMS keys and burst unwrap/re-encrypt calls, hitting quotas/throttling and causing an outage.
 
-Nên:
+Best practices:
 
-- Phân bố **preparation windows** và migration workloads qua các khoảng được policy cho phép.
-- Giới hạn concurrency, tốc độ KMS/DB và có retry/backoff có kiểm soát.
-- Ưu tiên những keys **gần usage limit, bị nghi lộ hoặc có dependency lớn**.
-- Dùng **deadline tuyệt đối**: scheduling jitter không được đẩy vật liệu cũ vượt thời hạn cưỡng chế.
-- Tách **cutover** thường nhanh với **rewrap/re-encrypt backlog** vốn có thể kéo dài.
-- Giám sát phần việc chưa hoàn tất, không tuyên bố mọi tenants đã rotate chỉ vì scheduler không còn job mới.
+- Stagger **preparation windows** and migration workloads across policy-permitted intervals.
+- Bound concurrency, KMS/DB rates, and apply controlled retry/backoff.
+- Prioritize keys **near usage limits, suspected compromised, or with heavy dependencies**.
+- Use **absolute deadlines**: scheduling jitter must never push old material past its enforcement cutoff.
+- Separate **cutover** (typically fast) from **rewrap/re-encrypt backlogs** (which can run longer).
+- Track unfinished work; never declare all tenants rotated just because the scheduler has no new jobs queued.
 
-### 17.3. Cross-region consistency
+### 17.3. Cross-Region Consistency
 
-Trong hệ thống multi-region, một region có thể đã chuyển writer sang v2 trong khi region khác vẫn cache v1. Khi yêu cầu chính sách là cutover toàn cục:
+In multi-region systems, one region may switch writers to v2 while another still caches v1. When policy requires global cutover:
 
-1. Phát **policy/version epoch** từ nguồn có thẩm quyền.
-2. Xác minh v2 được tạo, cấp quyền và có thể dùng ở các regions cần thiết.
-3. Chặn hoạt động **Create bằng v1** sau khi epoch có hiệu lực.
-4. Ghi key version **vật liệu thực đã sử dụng** cạnh ciphertext/signature.
-5. Phát hiện các instances bị cách ly mạng hoặc giữ cache cũ.
-6. Không bỏ qua sự khác biệt **KMS regional keys/replication semantics**; không mặc định cùng alias có cùng key material ở mọi region.
+1. Publish **policy/version epoch** from an authoritative source.
+2. Verify v2 is created, granted permissions, and usable in all required regions.
+3. Block **Create with v1** once the epoch takes effect.
+4. Record the **actual key material version used** alongside every ciphertext/signature.
+5. Detect isolated instances or stale caches.
+6. Respect **KMS regional key/replication differences**; never assume identical aliases share identical key material across regions.
 
-**Consistency requirement phụ thuộc nghiệp vụ:** Có nơi chấp nhận một giai đoạn chuyển tiếp hữu hạn, nơi khác cần cutover nghiêm ngặt. Điều quan trọng là chính sách, metadata và tests phải phản ánh quyết định đó.
+**Consistency requirements depend on business needs:** Some systems accept a bounded transition window, while others require strict cutover. Policy, metadata, and tests must reflect that choice.
 
-### 17.4. IAM và tenant scope
+### 17.4. IAM and Tenant Scope
 
-Một principal được phép **Decrypt với KEK của tenant A** không tự được phép đọc tất cả records của tenant A, càng không được đọc B. Khi key version chuyển, phải giữ:
+A principal permitted to **Decrypt with tenant A's KEK** is not automatically allowed to read all of tenant A's records, let alone tenant B's. Across key transitions, preserve:
 
-- KMS/IAM grants đúng resource, tenant, environment và operation.
-- Application authorization theo record và data ownership.
-- AEAD AAD/encryption context từ nguồn tin cậy, không hoàn toàn do client tự khai.
-- Key ID/version allowlist và trạng thái không bị revoked cho thao tác đang yêu cầu.
+- KMS/IAM grants scoped to the right resource, tenant, environment, and operation.
+- Application authorization per record and data ownership.
+- AEAD AAD/encryption context from trusted sources, never solely client-supplied.
+- Key ID/version allowlists and unrevoked state for the requested operation.
 
-Đừng dùng rotation để vô tình **mở rộng quyền từ KEK-v1 sang KEK-v2** bằng việc cấp tạm wildcard permissions rồi quên thu hồi.
+Never use rotation to accidentally **widen permissions from KEK-v1 to KEK-v2** by granting temporary wildcard permissions and forgetting to revoke them.
 
-## 18. Backup, DR và dữ liệu lịch sử trong vòng đời rotation
+## 18. Backups, DR, and Historical Data in the Rotation Lifecycle
 
-Rotation chỉ thật sự an toàn nếu những **ciphertexts và chữ ký còn phải giữ** vẫn được xử lý đúng sau migration và disaster recovery.
+Rotation is truly safe only if **ciphertexts and signatures that must be retained** remain processable after migration and disaster recovery.
 
-### 18.1. Snapshot trước cutover
+### 18.1. Pre-Cutover Snapshots
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: Backup chứa wrappedDEK dưới KEK-v1
-T1: Production rewrap những wrappedDEKs sang KEK-v2
-T2: Production ngừng dùng KEK-v1
-T3: KEK-v1 bị destroy
-T4: DR restore backup T0
+T0: Backup contains wrappedDEK under KEK-v1
+T1: Production rewraps wrappedDEKs to KEK-v2
+T2: Production stops using KEK-v1
+T3: KEK-v1 is destroyed
+T4: DR restores T0 backup
 ~~~
 
-Nếu dữ liệu tại T0 còn cần phục hồi, nhưng KEK-v1 đã bị hủy và không có cơ chế recovery khác, **DR restore có thể thất bại dù bản backup còn nguyên**. Vì vậy, việc hủy một KEK phụ thuộc **toàn bộ bản sao dữ liệu và retention**, không chỉ database đang phục vụ.
+If data at T0 still needs recovery, yet KEK-v1 was destroyed with no alternative recovery mechanism, **DR restore can fail even though the backup is intact**. Destroying a KEK therefore depends on **all data copies and retention**, not just the active serving database.
 
-### 18.2. Không lưu raw KEK ngoài inventory để “phòng thân”
+### 18.2. Do Not Store Raw KEKs Outside Inventory "Just in Case"
 
-Một file chứa raw KEK cũ đặt ở ổ USB hoặc ticket nội bộ không phải DR strategy phù hợp khi policy yêu cầu non-exportable. Nó làm yếu ranh giới KMS/HSM và khiến destruction/crypto-erasure không còn kiểm chứng được.
+A file holding an old raw KEK on a USB drive or internal ticket is not a valid DR strategy when policy mandates non-extractability. It undermines the KMS/HSM boundary and makes destruction/crypto-erasure unverifiable.
 
-Giải pháp tùy môi trường:
+Depending on the environment, use:
 
-- **Managed KMS recovery/replication** theo semantics provider.
-- **HSM secure backup/quorum** được phê duyệt.
-- **Rewrap backup data keys** hoặc khôi phục/migrate encrypted data theo thủ tục được kiểm soát.
-- **Recovery key domain** riêng khi kiến trúc đã được review.
-- Kiểm thử readback sau restore bằng **key versions và trust hiện hành**.
+- **Managed KMS recovery/replication** per provider semantics.
+- **Approved HSM secure backup/quorum**.
+- **Rewrapping backup data keys** or restoring/migrating encrypted data under controlled procedures.
+- **Dedicated recovery key domains** when architecturally reviewed.
+- Post-restore readback verification using **current key versions and trust**.
 
-### 18.3. Restore không được hồi sinh key đã revoked
+### 18.3. Restores Must Not Resurrect Revoked Keys
 
-Một backup cũ có thể chứa:
+An old backup may contain:
 
-- Alias trỏ tới signer-v1 đã compromised.
-- KMS IAM grant chưa bị thu hồi.
-- Truststore/JWKS public-v1 đã hết hiệu lực.
-- Key inventory state ACTIVE cũ.
-- DEK plaintext cache hoặc secret manager version cũ.
+- An alias pointing to compromised signer-v1.
+- Unrevoked KMS IAM grants.
+- Invalidated truststore/JWKS public-v1 entries.
+- Stale `ACTIVE` key inventory states.
+- Cached plaintext DEKs or old secret-manager versions.
 
-Khi restore, cần đối soát **revocation epoch, tombstones, key state/IAM policy hiện hành**, không chỉ nạp lại snapshot và mở traffic. Một key bị thu hồi **không được trở lại ACTIVE** vì môi trường DR dùng dữ liệu cấu hình cũ.
+On restore, reconcile against **current revocation epochs, tombstones, key states, and IAM policies** rather than blindly mounting a snapshot and opening traffic. A revoked key **must never revert to ACTIVE** because DR loaded old configuration data.
 
-### 18.4. Khi nào destroy được khóa cũ?
+### 18.4. When Can an Old Key Be Destroyed?
 
-Đặt **destruction eligibility** độc lập với **rotation completed**. Các kiểm tra thường gồm:
+Keep **destruction eligibility** independent from **rotation completed**. Typical checks include:
 
-1. Không còn Encrypt/Sign/Wrap mới bằng key cũ.
-2. Những ciphertext/wrapped DEKs còn cần đã được rewrap/re-encrypt hoặc còn recovery path được phê duyệt.
-3. Những chữ ký lịch sử còn phải Verify có đủ public trust/certificate/timestamp evidence.
-4. Backup/DR và các bản sao của raw key được kiểm kê.
-5. Legal hold/retention không ngăn hủy.
-6. Owner và Security/KMS admin phê duyệt theo policy.
-7. KMS/HSM deletion state thật đã được kiểm tra; phân biệt scheduled/pending với executed.
+1. No new Encrypt/Sign/Wrap under the old key.
+2. Still-needed ciphertexts/wrapped DEKs have been rewrapped/re-encrypted or retain an approved recovery path.
+3. Historical signatures still requiring verification have sufficient public trust/certificate/timestamp evidence.
+4. Backups/DR and copies of raw keys are inventoried.
+5. Legal holds/retention do not prohibit destruction.
+6. Owner and Security/KMS Admin approve per policy.
+7. Actual KMS/HSM deletion state is verified; distinguish scheduled/pending from executed.
 
-**Xóa key không đồng nghĩa xóa dữ liệu attacker đã lấy được**. Crypto-shredding có ý nghĩa trong phạm vi các bản sao do tổ chức còn kiểm soát và khi không còn đường giải mã hợp lệ khác.
+**Deleting a key does not delete data an attacker already obtained.** Crypto-shredding applies only within copies still under organizational control and when no other valid decryption paths remain.
 
-## 19. Rotation gặp lỗi: fail closed nhưng không mất dữ liệu
+## 19. When Rotation Fails: Fail Closed Without Losing Data
 
-Một quy trình rotation tự động có thể hỏng ở mọi bước. Cần phân loại lỗi và chọn **hành vi an toàn**, không đưa ra một câu lệnh “rollback về v1” vô điều kiện.
+An automated rotation workflow can fail at any step. Classify failures and choose **safe behavior** rather than issuing an unconditional "roll back to v1."
 
-| Lỗi | Nguy cơ | Cách xử lý |
+| Failure | Risk | Handling |
 | --- | --- | --- |
-| **Không tạo được key-v2** | Overdue hoặc cutover chưa sẵn sàng | Cảnh báo, retry/idempotent; chặn tạo mới khi policy bắt buộc |
-| **v2 được tạo nhưng chưa có grants** | Writer/Signer bị lỗi sau cutover | Readiness test quyền trước khi activate |
-| **Public-v2 chưa tới verifier** | Chữ ký mới không thể Verify | Chuẩn bị JWKS/cert distribution trước cutover |
-| **Alias đổi nhưng app cache v1** | Encrypt/Sign vẫn dùng v1 sau deadline | Key version telemetry, invalidation, hard policy gate |
-| **KMS throttling khi rewrap hàng loạt** | Timeouts và migration backlog | Concurrency limit, backoff, phân kỳ workload |
-| **Metadata update không atomic** | Wrapped DEK và KEK ref lệch | Transaction/CAS, idempotent job, readback |
-| **Data migration sai AAD/tag** | Không đọc được dữ liệu hoặc integrity failure | Chặn publish bản lỗi, giữ bản hợp lệ, điều tra chính xác |
-| **Service offline trong cutover** | Dùng version cũ khi trở lại | Startup reconciliation, minimum epoch enforcement |
-| **DR restore từ snapshot cũ** | Key grants/trust bị hồi sinh | Reconcile key state với control plane hiện hành |
-| **Clock drift hoặc DST** | Thực hiện rotation lệch mốc | UTC Instant, ZoneId policy, monitoring |
-| **v1 compromised trong planned overlap** | Attacker tiếp tục lợi dụng v1 | Emergency revoke, không giữ overlap planned |
-| **Destroy v1 quá sớm** | Mất dữ liệu còn cần Decrypt | Dependency preflight và recovery review |
+| **Failed to create key-v2** | Overdue or cutover not ready | Alert, idempotent retry; block new creation if policy requires |
+| **v2 created without grants** | Writers/signers fail after cutover | Run permission readiness tests before activation |
+| **Public-v2 has not reached verifiers** | New signatures cannot be verified | Prepare JWKS/cert distribution before cutover |
+| **Alias changed but app caches v1** | Encrypt/Sign still uses v1 past deadline | Key version telemetry, invalidation, hard policy gate |
+| **KMS throttling during bulk rewrap** | Timeouts and migration backlog | Concurrency caps, backoff, staggered workloads |
+| **Non-atomic metadata update** | Wrapped DEK and KEK ref out of sync | Transaction/CAS, idempotent jobs, readback |
+| **Data migration corrupts AAD/tag** | Unreadable data or integrity failure | Block publishing bad records, keep valid ones, investigate thoroughly |
+| **Service offline during cutover** | Uses old version upon returning | Startup reconciliation, minimum epoch enforcement |
+| **DR restore from old snapshot** | Old key grants/trust resurrected | Reconcile key state with current control plane |
+| **Clock drift or DST** | Rotation executes off-schedule | UTC Instant, ZoneId policy, monitoring |
+| **v1 compromised during planned overlap** | Attacker keeps exploiting v1 | Emergency revoke, drop planned overlap |
+| **v1 destroyed prematurely** | Old data unreadable | Dependency preflight and recovery review |
 
-### 19.1. Hai kiểu rollback phải phân biệt
+### 19.1. Two Types of Rollback to Distinguish
 
-**Operational rollback khi v1 vẫn được tin:** Nếu v2 chưa hoạt động và policy cho phép, có thể cần một phương án khôi phục kiểm soát trong **approved exception window**. Phải ghi approval, thời gian và dữ liệu được bảo vệ.
+**Operational rollback while v1 remains trusted:** If v2 is broken and policy permits, a controlled recovery in an **approved exception window** may be needed. Record approval, duration, and protected data.
 
-**Security rollback về v1 đã compromised/revoked:** **Không được thực hiện.** Dùng v3 hoặc đường HA/DR an toàn; không giảm mức bảo vệ chỉ để hoàn thành request.
+**Security rollback to a compromised/revoked v1:** **Prohibited.** Move to v3 or a safe HA/DR path; never lower security protections just to let requests succeed.
 
-### 19.2. Overdue behavior cần được xác định trước
+### 19.2. Overdue Behavior Must Be Defined in Advance
 
-Một hệ thống có thể chọn:
+A system may choose:
 
-- **Fail closed:** Từ chối Encrypt/Sign/Wrap mới bằng material đã quá hạn. Phù hợp khi chính sách tuyệt đối không cho phép vượt mốc.
-- **Grace period được phê duyệt:** Cho phép giới hạn operations ở v1 trong một cửa sổ rõ ràng khi v1 **không bị nghi compromise**, kèm audit và owner approval.
-- **Degraded mode an toàn:** Cho đọc dữ liệu lịch sử theo quyền nhưng chặn tạo bản mã/chữ ký mới cho đến khi v2 sẵn sàng.
+- **Fail closed:** Reject new Encrypt/Sign/Wrap with expired material. Suitable when policy strictly forbids exceeding deadlines.
+- **Approved grace period:** Permit bounded v1 operations in an explicit window when v1 is **not suspected compromised**, with audit and owner approval.
+- **Safe degraded mode:** Allow reading historical data per authorization while blocking new ciphertexts/signatures until v2 is ready.
 
-Không được **im lặng tiếp tục dùng key cũ mãi mãi**, hoặc fallback sang hardcoded key/test secret khi KMS lỗi.
+Never **silently continue using an old key forever**, or fall back to a hardcoded key / test secret when KMS fails.
 
-### 19.3. HSM/KMS còn cần thực thi state
+### 19.3. HSM/KMS Must Still Enforce State
 
-Nếu app chỉ nhìn deadline trong local config mà principal vẫn được KMS Sign/Encrypt bằng v1, một service cũ hoặc bị chiếm có thể bỏ qua local check. Cần thực thi **IAM/key attributes/policy** ở đúng ranh giới có thể kiểm soát, đồng thời audit các thao tác trái kỳ vọng.
+If the app only checks deadlines in local config while a principal can still call KMS Sign/Encrypt on v1, an outdated or compromised service can bypass the local check. Enforce **IAM/key attributes/policies** at the controllable boundary while auditing unexpected calls.
 
-Trong hệ thống không thể gắn deadline ngay ở HSM, phải thiết kế **authorization gateway hoặc key service** với policy version có thẩm quyền, không coi comment hoặc enum local là đủ.
+Where an HSM cannot enforce deadlines natively, deploy an **authorization gateway or key service** backed by authoritative policy versions rather than relying on comments or local enums.
 
-## 20. Incident-driven rotation và key compromise
+## 20. Incident-Driven Rotation and Key Compromise
 
-Lịch định kỳ không phải giải pháp duy nhất. Khi xuất hiện thông tin mới về nguy cơ, **thời hạn rotation phải được rút ngắn** hoặc điều chỉnh ngay theo incident response.
+Calendar schedules are not the only control. When new risk information emerges, **rotation deadlines must be shortened** or acted upon immediately via incident response.
 
-### 20.1. Phân loại sự cố
+### 20.1. Incident Classification
 
-| Sự cố | Phạm vi ảnh hưởng có thể xảy ra | Cần làm ngoài thay key |
+| Incident | Potential Impact Scope | Required Beyond Key Replacement |
 | --- | --- | --- |
-| **Raw DEK bị lộ** | Dữ liệu được mã hóa dưới DEK đó | Re-encrypt dữ liệu còn cần, đánh giá ciphertext attacker có |
-| **Raw KEK bị lộ** | Nhiều DEK đã Wrap dưới KEK | Thay KEK, đánh giá wrapped DEK cũ, có thể phải thay DEKs/re-encrypt |
-| **KMS Unwrap grant bị lạm dụng** | Những DEK mà principal đã/được phép giải bọc | Thu hồi grant, điều tra audit, giới hạn data access |
-| **Private signing key bị lộ** | Chữ ký giả, token/chứng từ bị ảnh hưởng | Phân phối public-v2 và revocation tới verifiers |
-| **HSM Sign API bị lạm dụng** | Ký trái phép dù raw key có thể chưa lộ | Chặn principal, điều tra nội dung/tần suất ký |
-| **Shared MAC key bị lộ** | Đối tác/receiver có thể nhận MAC giả | Phân phối key mới, chống replay, dừng tin v1 |
-| **Public trust registry bị thay** | Verifier tin public key của attacker | Khôi phục trust source, thu hồi key giả, kiểm tra sessions |
-| **CSPRNG/DRBG lỗi khi sinh khóa** | Một tập khóa có thể yếu ngay từ lúc tạo | Khoanh vùng các keys đã sinh, tái tạo từ nguồn tin cậy |
+| **Raw DEK exposed** | Data encrypted under that DEK | Re-encrypt still-needed data, assess ciphertexts held by attacker |
+| **Raw KEK exposed** | Many DEKs wrapped under that KEK | Replace KEK, assess old wrapped DEKs, possibly replace DEKs/re-encrypt |
+| **KMS Unwrap grant abused** | DEKs the principal unwrapped or could unwrap | Revoke grant, investigate audit, restrict data access |
+| **Private signing key exposed** | Forged signatures, affected tokens/documents | Distribute public-v2 and revocation to verifiers |
+| **HSM Sign API abused** | Unauthorized signatures even if raw key unexported | Block principal, investigate signed content/frequency |
+| **Shared MAC key exposed** | Partners/receivers may accept forged MACs | Distribute new key, anti-replay, stop trusting v1 |
+| **Public trust registry altered** | Verifiers trust attacker's public key | Restore trust source, revoke rogue key, check sessions |
+| **CSPRNG/DRBG flaw during generation** | Batch of keys may be weak from creation | Isolate generated keys, regenerate from trusted source |
 
-### 20.2. Workflow xử lý
+### 20.2. Response Workflow
 
-1. **Triage:** Nhận diện key ID/version, algorithm, purpose, owner, environment và dấu hiệu compromise.
-2. **Containment:** Tạm khóa quyền Sign/Encrypt/Unwrap hoặc key trust đang gây rủi ro; bảo toàn audit.
-3. **Scope:** Liệt kê ciphertext, wrapped DEKs, public-key consumers, signed tokens/documents và backups có phụ thuộc.
-4. **Replacement:** Sinh key mới từ ranh giới an toàn, không copy secret cũ.
-5. **Distribution:** Thay IAM grants, phân phối public verification key/certificate hoặc MAC key đến recipients được xác thực.
-6. **Data remediation:** Rewrap **nếu chỉ KEK policy thay**, re-encrypt **khi DEK exposure đòi hỏi**, xử lý signatures/tokens theo policy.
-7. **Validation:** Negative tests đối với key cũ, kiểm tra readback, KMS operation logs và consumer caches.
-8. **Closure:** Lưu evidence, rủi ro tồn dư và điều kiện xử lý backups/DR, không tuyên bố tất cả bản sao đã bị xóa nếu chưa có chứng cứ.
+1. **Triage:** Identify key ID/version, algorithm, purpose, owner, environment, and compromise indicators.
+2. **Containment:** Suspend risky Sign/Encrypt/Unwrap permissions or key trust; preserve audits.
+3. **Scope:** Inventory dependent ciphertexts, wrapped DEKs, public-key consumers, signed tokens/documents, and backups.
+4. **Replacement:** Generate a new key within a safe boundary; never copy old secrets.
+5. **Distribution:** Update IAM grants, distribute public verification keys/certificates or MAC keys to authenticated recipients.
+6. **Data remediation:** Rewrap **if only KEK policy changed**, re-encrypt **when DEK exposure demands it**, handle signatures/tokens per policy.
+7. **Validation:** Run negative tests against the old key, verify readback, KMS operation logs, and consumer caches.
+8. **Closure:** Preserve evidence, residual risk, and backup/DR handling conditions; never claim all copies were erased without evidence.
 
-### 20.3. Vì sao planned rotation không đủ cho compromise?
+### 20.3. Why Planned Rotation Is Insufficient for Compromise
 
-Giả sử v1 có lịch thay ngày 01-12, nhưng raw key bị lấy ngày 20-11. Đợi đến 01-12 tạo v2 vẫn để attacker **tạo chữ ký giả hoặc giải mã dữ liệu** trong khoảng còn lại.
+Suppose v1 is scheduled for replacement on Dec 1, but the raw key is stolen on Nov 20. Waiting until Dec 1 to create v2 lets the attacker **forge signatures or decrypt data** throughout the remaining window.
 
-Ngay cả sau 01-12, nếu attacker đã giữ **raw key và ciphertext/token cũ**, việc thay material tại nguồn **không xóa quyền sử dụng của bản sao ngoài hệ thống**. Cần đánh giá **trust revocation, data access và lịch sử sự cố**.
+Even after Dec 1, if the attacker already holds the **raw key and old ciphertexts/tokens**, replacing material at the source **does not revoke external copies**. Evaluate **trust revocation, data access, and incident history**.
 
-## 21. Case study: rotation theo thời gian cho nền tảng hóa đơn Java
+## 21. Case Study: Time-Based Rotation for a Java Invoicing Platform
 
-Một nền tảng nhiều tenant dùng:
+A multi-tenant platform operates:
 
-- **Billing API:** Tạo và lưu hóa đơn được mã hóa bằng **AES-GCM DEK**.
-- **Envelope encryption:** DEK được bọc bởi **KEK trong managed KMS**.
-- **Invoice Signing Service:** Ký hóa đơn đã phát hành bằng **private signing key trong HSM**.
-- **Webhook Gateway:** Gửi thông báo tới đối tác với **HMAC key** được chia sẻ theo chính sách.
-- **Partner Verifiers:** Xác minh chữ ký và tính hợp lệ của hóa đơn bằng **public verification key**.
-- **SRE/Security/Data owner:** Quản lý lịch, IAM grants, KMS, retention, incident response và DR.
+- **Billing API:** Creates and stores invoices encrypted with **AES-GCM DEKs**.
+- **Envelope encryption:** DEKs are wrapped by a **KEK in managed KMS**.
+- **Invoice Signing Service:** Signs issued invoices using a **private signing key in an HSM**.
+- **Webhook Gateway:** Sends partner notifications with a **shared HMAC key** per policy.
+- **Partner Verifiers:** Validate invoice signatures and authenticity using a **public verification key**.
+- **SRE/Security/Data Owner:** Manage schedules, IAM grants, KMS, retention, incident response, and DR.
 
-Các key types không có cùng cryptoperiod chỉ vì cùng xuất hiện trong một hóa đơn:
+Key types do not share the same cryptoperiod merely because they appear in the same invoice flow:
 
-| Key | Operation mới | Operation lịch sử | Tác động khi rotate |
+| Key | New Operation | Historical Operation | Rotation Impact |
 | --- | --- | --- | --- |
-| **DEK invoice domain** | AES-GCM Encrypt | AES-GCM Decrypt | Dữ liệu mới dùng DEK mới, dữ liệu cũ cần đường đọc |
-| **KMS KEK** | Wrap encrypted data keys mới | Unwrap blobs cũ | Có thể dùng KMS rotation hoặc rewrap theo provider |
-| **Private invoice signer** | Sign chứng từ mới | Private key không cần Verify | Public key/certificate v2 phải được phân phối |
-| **Public verification key** | Verify v2 và lịch sử theo policy | Verify v1 nếu trust/retention cho phép | Key registry, cache và lịch sử chứng cứ |
-| **Shared webhook HMAC** | Tạo MAC mới | Kiểm tra MAC v1 trong overlap hữu hạn | Hai phía phải cutover và chống replay |
-| **TLS ephemeral traffic key** | Theo TLS session/key schedule | Theo session lifecycle | Không phụ thuộc deadline của KEK hay JWT signer |
+| **Invoice-domain DEK** | AES-GCM Encrypt | AES-GCM Decrypt | New data uses new DEK; old data needs a read path |
+| **KMS KEK** | Wrap new encrypted data keys | Unwrap old blobs | May use KMS rotation or rewrap per provider |
+| **Private invoice signer** | Sign new documents | Private key not needed for Verify | Public key/certificate v2 must be distributed |
+| **Public verification key** | Verify v2 and history per policy | Verify v1 if trust/retention allows | Key registry, caches, and evidence history |
+| **Shared webhook HMAC** | Generate new MACs | Check MAC v1 during bounded overlap | Both sides must cut over and prevent replay |
+| **TLS ephemeral traffic key** | Per TLS session/key schedule | Per session lifecycle | Independent of KEK or JWT signer deadlines |
 
-### 21.1. Kịch bản planned rotation
+### 21.1. Planned Rotation Scenario
 
-**Tình huống:** Security policy nội bộ quyết định có một đợt cutover KEK và signing key vào đầu kỳ vận hành tới, còn DEK rotation dựa thêm trên usage. Đây là **lịch minh họa**, không phải chu kỳ tiêu chuẩn bắt buộc.
+**Scenario:** Internal security policy schedules a KEK and signing-key cutover at the start of the next operational period, while DEK rotation additionally tracks usage. This is an **illustrative schedule**, not a mandatory standard cadence.
 
-**Pha A — Hai tuần trước cutover**
+**Phase A — Two weeks before cutover**
 
-1. Application owner kiểm kê KEK-v3, signer-v7, DEK domains, ciphertext và partners.
-2. KMS tạo KEK-v4 hoặc xác minh tính năng rotation đã phê duyệt; HSM sinh signing pair-v8.
-3. IAM grants được chuẩn bị theo **least privilege**, không cấp wildcard quyền admin tạm thời.
-4. Public signing key-v8 được đăng vào trusted registry/JWKS/certificate profile phù hợp.
-5. Partner verifier test v8 và xác nhận sẵn sàng; webhook receiver chuẩn bị HMAC-v2 nếu liên quan.
-6. SRE dry-run một tập encrypted data keys/records và DR restore.
+1. Application owner inventories KEK-v3, signer-v7, DEK domains, ciphertexts, and partners.
+2. KMS creates KEK-v4 or verifies approved rotation capability; HSM generates signing pair-v8.
+3. IAM grants are prepared under **least privilege**, avoiding temporary wildcard admin rights.
+4. Public signing key-v8 is published to the trusted registry/JWKS/certificate profile.
+5. Partner verifiers test v8 and confirm readiness; webhook receivers prepare HMAC-v2 if applicable.
+6. SRE dry-runs a sample set of encrypted data keys/records and DR restore.
 
-**Pha B — Cutover**
+**Phase B — Cutover**
 
-1. Control plane công bố **rotation epoch 8** và thời điểm hiệu lực bằng UTC Instant.
-2. **Wrap mới** sử dụng KEK-v4 nếu policy/provider yêu cầu resource mới.
-3. **Sign mới** sử dụng private signer-v8, cấm Sign v7.
-4. **Encrypt mới** sử dụng DEK active theo riêng policy của DEK; không tự coi việc đổi KEK đã thay DEK.
-5. Các writer instances phải ghi actual key ID/version; telemetry phát hiện instance nào vẫn dùng v7/v3.
+1. Control plane publishes **rotation epoch 8** and its effective time as a UTC Instant.
+2. **New Wraps** use KEK-v4 if policy/provider requires a new resource.
+3. **New Signs** use private signer-v8; Sign with v7 is blocked.
+4. **New Encrypts** use the active DEK per DEK policy; never assume rotating KEK replaced the DEK.
+5. Writer instances record actual key ID/version; telemetry flags any instance still on v7/v3.
 
-**Pha C — Sau cutover**
+**Phase C — Post-cutover**
 
-1. Verify các chữ ký v8 tại partner; đọc dữ liệu cũ bằng version đúng.
-2. Chạy rewrap backlog nếu yêu cầu; mỗi update có concurrency control, readback và audit.
-3. Đối soát snapshots/DR, data retention và outstanding wrapped DEKs.
-4. Retire những key versions không được dùng tạo mới.
-5. Không destroy KEK-v3 trước khi toàn bộ recovery obligations đã được xử lý.
+1. Verify v8 signatures at partners; read old data using exact versions.
+2. Run rewrap backlog if required; every update uses concurrency control, readback, and auditing.
+3. Reconcile snapshots/DR, data retention, and outstanding wrapped DEKs.
+4. Retire key versions no longer used for new creation.
+5. Do not destroy KEK-v3 until all recovery obligations have been resolved.
 
-### 21.2. Thất bại: một instance còn cache key-v1
+### 21.2. Failure: One Instance Still Caches key-v1
 
-Giả sử một pod Java không restart được và tiếp tục dùng **signer-v7** sau cutover. Nếu private v7 còn ở trạng thái HSM ACTIVE với IAM grant rộng, pod có thể ký mới dù central registry đã ghi v8.
+Suppose a Java pod fails to restart and continues using **signer-v7** after cutover. If private v7 remains HSM `ACTIVE` with broad IAM grants, the pod can still sign new artifacts even though the central registry lists v8.
 
-Biện pháp:
+Mitigations:
 
-- HSM/key service chặn Sign bằng v7 sau deadline theo policy.
-- Startup/readiness gate của pod so sánh **minimum accepted epoch** với control plane.
-- Log/metrics gồm **actual key version** của mỗi Sign.
-- Alert nếu có phép Sign v7 sau cutover.
-- Cung cấp đường retry an toàn với signer v8; không âm thầm chấp nhận v7.
+- HSM/key service blocks Sign under v7 past the policy deadline.
+- Pod startup/readiness gates compare **minimum accepted epoch** against the control plane.
+- Logs/metrics include **actual key version** per Sign.
+- Alert on any Sign with v7 after cutover.
+- Provide a safe retry path using signer-v8; never silently accept v7.
 
-**Điểm học:** Thay alias trong file cấu hình không phải bằng chứng cryptoperiod đã được thực thi ở nơi giữ private key.
+**Lesson:** Updating an alias in a config file is not proof that cryptoperiod is enforced where the private key lives.
 
-### 21.3. Thất bại: rewrap hoàn tất ở primary nhưng không ở backup
+### 21.3. Failure: Rewrap Completes on Primary but Not on Backup
 
-Nếu backup T0 vẫn chứa wrapped DEKs dưới KEK-v3, xóa KEK-v3 có thể làm restore thất bại. Application owner phải lấy dependency list và test DR, hoặc có recovery mechanism được phê duyệt với retention rõ ràng.
+If backup T0 still holds wrapped DEKs under KEK-v3, deleting KEK-v3 can break restores. The application owner must pull dependency lists and test DR, or maintain an approved recovery mechanism with explicit retention.
 
-Không “giải quyết” bằng cách xuất raw KEK-v3 thành file không kiểm soát. Kiểm soát bản sao khóa chính là lý do hệ thống sử dụng managed KMS/HSM.
+Never "solve" this by exporting raw KEK-v3 to an uncontrolled file. Controlling key copies is the entire reason for using a managed KMS/HSM.
 
-### 21.4. Sự cố: private signer-v7 bị lộ trước cutover
+### 21.4. Incident: Private signer-v7 Exposed Before Cutover
 
-Đây không còn là planned rotation:
+This is no longer a planned rotation:
 
-1. IR cô lập credential/KMS grants và đánh giá raw key exposure.
-2. HSM/issuer ngừng Sign v7, phân phối trạng thái revocation tới partner verifiers.
-3. Kích hoạt signer-v8 hoặc tạo key mới từ ranh giới sạch theo policy khẩn cấp.
-4. Đối soát chữ ký/tokens đã phát hành trong khoảng nghi lộ; không chỉ nhìn key ID.
-5. Xem xét trusted timestamp/evidence cho hóa đơn lịch sử.
-6. Không dùng planned overlap cho v7 chỉ để đối tác cũ còn Verify; áp dụng quyết định trust dựa trên sự cố và chứng cứ thời gian.
+1. IR isolates credentials/KMS grants and assesses raw-key exposure.
+2. HSM/issuer halts Sign v7 and propagates revocation status to partner verifiers.
+3. Activate signer-v8 or generate a new key inside a clean boundary per emergency policy.
+4. Reconcile signatures/tokens issued during the suspected exposure window; do not look at key ID alone.
+5. Review trusted timestamps/evidence for historical invoices.
+6. Do not grant v7 a planned overlap just so legacy partners can keep verifying; apply incident-driven trust and timestamp evidence decisions.
 
-## 22. Kiểm toán và các chỉ số chứng minh rotation thành công
+## 22. Auditing and Metrics Proving Successful Rotation
 
-Rotation cần **evidence** chứ không chỉ status trên dashboard.
+Rotation requires **evidence**, not merely a status badge on a dashboard.
 
-### 22.1. Audit record nên có
+### 22.1. Recommended Audit Record Fields
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| **rotationRequestId / changeId / incidentId** | Idempotency và nguồn phê duyệt |
-| **keyId, oldVersion, newVersion** | Xác định material đang thay |
-| **owner, environment, tenant, purpose** | Phạm vi trách nhiệm |
-| **algorithm / provider / storage boundary** | Kiểm tra ranh giới mật mã |
-| **cryptoperiodPolicyId / policyVersion** | Giải thích lý do deadline và cutover |
-| **createdAt / activatedAt / retiredAt** | Thời gian thực, không chỉ kế hoạch |
-| **plannedDueAt / actualCutoverAt** | Đo trễ và vi phạm policy |
+| **rotationRequestId / changeId / incidentId** | Idempotency and approval source |
+| **keyId, oldVersion, newVersion** | Identifies replaced material |
+| **owner, environment, tenant, purpose** | Accountability scope |
+| **algorithm / provider / storage boundary** | Cryptographic boundary verification |
+| **cryptoperiodPolicyId / policyVersion** | Explains deadline and cutover rationale |
+| **createdAt / activatedAt / retiredAt** | Actual timestamps, not only planned ones |
+| **plannedDueAt / actualCutoverAt** | Measures lag and policy violations |
 | **principal / approver / operation** | Separation of duties |
-| **KMS/HSM response / key state** | Bằng chứng thao tác backend |
-| **consumer ack / instance versions** | Relying parties và writers đã chuyển chưa |
-| **rewrap/re-encrypt counts** | Số bản ghi đã migration và còn outstanding |
-| **backup/DR validation** | Chứng minh đường recovery |
-| **revocation/destruction status** | Phân biệt queued, pending, completed |
-| **exception/residual-risk record** | Không báo hoàn tất quá mức bằng chứng |
+| **KMS/HSM response / key state** | Backend execution evidence |
+| **consumer ack / instance versions** | Whether relying parties and writers transitioned |
+| **rewrap/re-encrypt counts** | Records migrated vs. still outstanding |
+| **backup/DR validation** | Proves recovery path |
+| **revocation/destruction status** | Distinguishes queued, pending, completed |
+| **exception/residual-risk record** | Avoids overstating completion beyond evidence |
 
-**Không lưu raw private signing key, DEK, KEK, MAC secret hoặc plaintext dữ liệu** vào audit log. Key IDs và context có thể mang business metadata nên cũng phải phân loại/giới hạn quyền xem.
+**Never store raw private signing keys, DEKs, KEKs, MAC secrets, or plaintext data** in audit logs. Key IDs and context may carry business metadata, so classify and restrict read access as well.
 
-### 22.2. Những chỉ số nên đo
+### 22.2. Metrics to Measure
 
-- **Rotation overdue count:** Số keys quá hạn cho operation tạo mới.
-- **Key age by purpose:** Phân phối tuổi khóa theo loại và environment.
-- **Time to cutover:** Độ trễ từ scheduledDueAt đến actual cutover.
-- **Old-key new-use count:** Số Sign/Encrypt/Wrap mới vẫn dùng version cũ sau deadline.
-- **Consumer readiness coverage:** Tỷ lệ partners/regions/instances có thể dùng v2.
-- **Migration coverage:** Số wrapped DEKs/ciphertexts còn phụ thuộc material cũ.
-- **KMS/HSM error rate and latency:** Lỗi/quota/timeout trong giai đoạn migration.
-- **Historical read success:** Dữ liệu cũ vẫn Decrypt/Verify được theo policy.
-- **Revocation propagation lag:** Độ trễ khiến key compromised bị chặn thực tế.
-- **DR recovery coverage:** Có bằng chứng restore đúng với dữ liệu và key versions còn giữ.
-- **Unexpected grants/policy drift:** Quyền mới vượt phê duyệt trong đợt rotation.
+- **Rotation overdue count:** Keys past deadline for new-creation operations.
+- **Key age by purpose:** Age distribution by key class and environment.
+- **Time to cutover:** Delay from `scheduledDueAt` to actual cutover.
+- **Old-key new-use count:** New Sign/Encrypt/Wrap operations still using old versions past deadline.
+- **Consumer readiness coverage:** Share of partners/regions/instances able to consume v2.
+- **Migration coverage:** Remaining wrapped DEKs/ciphertexts tied to old material.
+- **KMS/HSM error rate and latency:** Errors/quotas/timeouts during migration.
+- **Historical read success:** Old data still decrypting/verifying per policy.
+- **Revocation propagation lag:** Delay until a compromised key is effectively blocked.
+- **DR recovery coverage:** Proof of successful restore across retained data and key versions.
+- **Unexpected grants/policy drift:** Unapproved permissions introduced during rotation.
 
-### 22.3. Cảnh báo gắn với hành động
+### 22.3. Actionable Alerts
 
-| Alert | Hành động đề xuất |
+| Alert | Suggested Action |
 | --- | --- |
-| Key sẽ hết hạn trong preparation window | Mở ticket, tạo v2 và test readiness |
-| Đến deadline nhưng v2 chưa active | Chặn operation mới theo policy; incident/escalation |
-| Old-key Sign sau cutover | Cô lập instance/grant, xem xét khả năng ký trái phép |
-| Old-key Encrypt sau cutover | Khoanh vùng ciphertext mới sai key, sửa writer và audit |
-| Wrapped DEKs còn dùng KEK sắp destroy | Chặn deletion, hoàn tất recovery/migration |
-| JWKS cache chưa có public-v2 | Hỗ trợ rollout hoặc thay lịch cutover có phê duyệt |
-| Key v1 revoked nhưng DR restore làm active | Ngăn traffic, reconcile trust/IAM state |
-| Usage/nonce sắp vượt giới hạn trước deadline | Rotate khẩn cấp theo usage, không đợi lịch |
+| Key expiring within preparation window | Open ticket, generate v2, and test readiness |
+| Deadline reached without v2 active | Block new operations per policy; escalate/incident |
+| Old-key Sign after cutover | Isolate instance/grant, investigate unauthorized signing |
+| Old-key Encrypt after cutover | Quarantine mis-encrypted new ciphertexts, fix writer, audit |
+| Wrapped DEKs still use KEK pending destruction | Block deletion, complete recovery/migration |
+| JWKS cache lacks public-v2 | Assist rollout or reschedule cutover with approval |
+| Key v1 revoked yet DR restore activates it | Block traffic, reconcile trust/IAM state |
+| Usage/nonce approaching limit ahead of deadline | Rotate urgently on usage without waiting for calendar |
 
-**Thresholds phải do chính sách và dữ liệu vận hành quyết định**, không tự coi mọi mức cảnh báo là mục tiêu chuẩn chung.
+**Thresholds must come from policy and operational telemetry**, rather than treating any warning level as a universal standard target.
 
-## 23. Kiểm thử rotation theo thời gian
+## 23. Testing Time-Based Rotation
 
-### 23.1. Ma trận kiểm thử thời gian và trạng thái
+### 23.1. Time and State Test Matrix
 
-| Bài kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| **now ngay trước deadline** | Cho phép tạo mới nếu state/usage/authorization đều hợp lệ |
-| **now đúng tại deadline** | Từ chối tạo mới bằng key cũ theo exclusive-end rule |
-| **now sau deadline** | Key cũ không còn Encrypt/Sign/Wrap mới |
-| **Key PRE_ACTIVE trước cutover** | Không dùng cho production operation tạo mới |
-| **Key RETIRED nhưng có ciphertext lịch sử hợp lệ** | Có thể Decrypt nếu policy và IAM cho phép |
-| **Key REVOKED/compromised** | Không tạo mới; Verify/Decrypt tùy trust/incident policy |
-| **Clock lệch hoặc đổi timezone** | Hệ thống dùng UTC Instant/control plane, không trượt mốc |
-| **Lịch đầu tháng rơi vào DST transition** | ZoneId rule định nghĩa rõ và conversion ổn định |
-| **CreatedAt khác activatedAt** | Deadline được tính từ mốc policy định nghĩa |
-| **Usage limit đạt trước deadline** | Dừng/rotate trước mốc lịch |
-| **Một request vượt bytes budget còn lại** | Không Encrypt nếu reservation/budget không đủ |
-| **Mất inventory state của key** | Không tự chấp nhận tạo mới với key không rõ trạng thái |
+| **now immediately before deadline** | New creation permitted if state/usage/authorization are valid |
+| **now exactly at deadline** | Old key denied for new creation per exclusive-end rule |
+| **now after deadline** | Old key can no longer Encrypt/Sign/Wrap new data |
+| **Key PRE_ACTIVE before cutover** | Not used for production new-creation operations |
+| **Key RETIRED with valid historical ciphertext** | Decrypt permitted if policy and IAM allow |
+| **Key REVOKED/compromised** | No new creation; Verify/Decrypt per trust/incident policy |
+| **Clock skew or timezone change** | System uses UTC Instant/control plane without drifting deadlines |
+| **Start-of-month schedule landing on DST transition** | ZoneId rule well-defined and conversion deterministic |
+| **createdAt differs from activatedAt** | Deadline computed from policy-defined anchor |
+| **Usage limit reached before deadline** | Stops/rotates ahead of calendar date |
+| **Single request exceeds remaining bytes budget** | Does not Encrypt if reservation/budget is insufficient |
+| **Missing key inventory state** | Never allows new creation with unknown key state |
 
-### 23.2. Ma trận vận hành, data và trust
+### 23.2. Operational, Data, and Trust Test Matrix
 
-| Bài kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Scheduler nhận cùng event hai lần | Idempotent, không tự sinh nhiều active keys |
-| Hai rotation workers chạy đồng thời | Chỉ một cutover hợp lệ; version/CAS giữ nhất quán |
-| Tạo v2 xong nhưng mất kết nối trước ghi inventory | Reconcile KMS resource, không tạo v3 trái ý |
-| KMS-v2 grant chưa sẵn sàng | Không cutover mù; readiness gate báo lỗi |
-| Một pod cache alias-v1 | Telemetry phát hiện, local/hard policy gate chặn new-use |
-| Thay private signing key | Verifiers tin public-v2 từ đúng issuer trước khi ký mới |
-| Old JWT key bị compromise | Revocation/invalidations và cache được xử lý đúng |
-| Renew certificate nhưng reuse private key | Không báo “rekey done” nếu policy cần material mới |
-| Planned HMAC key rotation | Sender và verifier chuyển v2, overlap hữu hạn, chống replay |
-| HMAC-v1 compromised trong overlap | V1 không được tiếp tục chấp nhận theo planned schedule |
-| KEK-v1 rewrap sang KEK-v2 | Wrapped DEK blob/key reference đổi, payload vẫn đọc được |
-| DEK-v1 cần thay | Re-encrypt payload bằng DEK-v2, dùng nonce mới |
-| AES-GCM tag/AAD bị sửa | Từ chối Decrypt, không thử fallback sai |
-| Metadata/wrapped DEK update bị race | CAS/transaction tránh mismatch |
-| KMS outage trong rotation | Fail closed/retry bounded, không dùng raw hardcoded key |
-| Primary thành công, DR dùng snapshot cũ | Recovery path có thể dùng đúng key hoặc blocker rõ |
-| Destroy key còn dữ liệu phụ thuộc | Dependency/retention preflight từ chối |
-| Restore IAM/JWKS từ backup trước revoke | Không hồi sinh trust/key state cũ |
+| Scheduler receives same event twice | Idempotent; does not spawn multiple active keys |
+| Two rotation workers run concurrently | Only one valid cutover; version/CAS stays consistent |
+| v2 created then disconnect before inventory write | Reconciles KMS resource without unintentionally creating v3 |
+| KMS-v2 grants not ready | Does not blindly cut over; readiness gate fails |
+| One pod caches alias-v1 | Telemetry detects, local/hard policy gate blocks new-use |
+| Rotating private signing key | Verifiers trust public-v2 from valid issuer before new signing |
+| Old JWT key compromised | Revocation/invalidations and caches handled properly |
+| Certificate renewed reusing private key | Does not report "rekey done" if policy needs new material |
+| Planned HMAC key rotation | Sender and verifier switch to v2, bounded overlap, anti-replay |
+| HMAC-v1 compromised during overlap | v1 no longer accepted on the planned schedule |
+| KEK-v1 rewrap to KEK-v2 | Wrapped DEK blob/key reference changes, payload stays readable |
+| DEK-v1 requires replacement | Re-encrypt payload with DEK-v2 using fresh nonce |
+| AES-GCM tag/AAD tampered | Decrypt rejected, no bad fallback |
+| Race on metadata/wrapped DEK update | CAS/transaction prevents mismatch |
+| KMS outage during rotation | Fail closed / bounded retry, no hardcoded raw key |
+| Primary succeeds, DR uses old snapshot | Recovery path can use right key or surfaces explicit blocker |
+| Destroy key with remaining dependencies | Dependency/retention preflight denies |
+| Restore IAM/JWKS from pre-revoke backup | Does not resurrect old trust/key state |
 
-### 23.3. Vấn đề cần kiểm tra bằng thực nghiệm
+### 23.3. Empirical Verification Matters
 
-**Unit test hàm dueAt chưa đủ**. Cần:
+**Unit testing `dueAt` is not enough.** You also need:
 
-- **Clock-injection tests** cho exact boundary, timezone và calendar month.
-- **Integration tests** với KMS/HSM/secret manager API thật ở môi trường được cấp quyền.
-- **Negative tests** cho key retired/revoked, cross-tenant và algorithm mismatch.
-- **Chaos/failure tests** cho timeout, KMS throttling, partial write, leader failover.
-- **Restore drills** để chứng minh backup lịch sử còn đọc được.
-- **Canary rollout** và đo những writer/consumer sử dụng v2 thực tế.
-- **Security incident tabletop** để kiểm tra rút ngắn lịch rotation khi compromise.
+- **Clock-injection tests** for exact boundaries, timezones, and calendar months.
+- **Integration tests** against real KMS/HSM/secret-manager APIs in an authorized test environment.
+- **Negative tests** for retired/revoked keys, cross-tenant attempts, and algorithm mismatches.
+- **Chaos/failure tests** for timeouts, KMS throttling, partial writes, and leader failover.
+- **Restore drills** proving historical backups remain readable.
+- **Canary rollouts** measuring which writers/consumers actually use v2.
+- **Security incident tabletop exercises** testing shortened rotation timelines during compromise.
 
-Không coi "đã tạo key-v2 thành công" là kết quả nghiệm thu cuối nếu ứng dụng vẫn tạo ciphertext mới dưới key-v1.
+Do not mark "created key-v2 successfully" as final acceptance if the application still produces new ciphertexts under key-v1.
 
-## 24. Các lỗi thường gặp khi rotation theo thời gian
+## 24. Common Pitfalls in Time-Based Rotation
 
-| Anti-pattern | Hậu quả | Khắc phục |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| **Một chu kỳ cố định cho mọi key types** | Không phản ánh cryptoperiod và threat model | Policy theo purpose, volume, algorithm và retention |
-| **Xem dueAt là ngày bắt buộc destroy** | Mất khả năng Decrypt/Verify lịch sử | Tách originator period và recipient period |
-| **Thay alias rồi tuyên bố đã thay vật liệu khóa** | Alias có thể vẫn trỏ key cũ | Xác minh key ID/fingerprint/material version |
-| **Gia hạn certificate rồi gọi là rekey** | Private signing key có thể chưa đổi | Sinh pair mới và kiểm tra provenance |
-| **Đổi KEK rồi báo mọi DEK đã rotate** | Raw DEKs và nonce budget vẫn cũ | Tách KEK rewrap và DEK re-encrypt |
-| **Chỉ đặt cron, không cưỡng chế deadline** | Old key vẫn được Encrypt/Sign mãi | Policy gate ở nơi thực hiện crypto + telemetry |
-| **Chọn key theo current alias khi Decrypt dữ liệu cũ** | Mở không được ciphertext v1 | Lưu version/wrapped key reference đúng |
-| **Xóa key v1 ngay sau cutover** | Backup/ciphertext cũ mất đường đọc | Dependency inventory, migration và retention |
-| **Giữ key-v1 làm fallback sau khi revoked** | Kẻ tấn công tiếp tục sử dụng bí mật bị lộ | Emergency cutoff và DR an toàn |
-| **Tự tạo key mới trong từng request gặp deadline** | Race, nhiều versions, không có inventory | Scheduler có lease/idempotency/approval |
-| **Cron job hằng tháng ở timezone ngầm** | Rotation lệch giờ/ngày hoặc DST | UTC Instant, ZoneId và Calendar rule |
-| **Đếm tháng bằng 30 ngày** | Sai lịch chính sách | Period/ZonedDateTime cho calendar schedule |
-| **Không đếm Encrypt/nonce trước deadline** | Có thể vượt giới hạn AEAD | Usage-triggered rotation và budget |
-| **Một DEK cho nhiều writers dùng cùng counter nonce từ 0** | GCM nonce reuse | Thiết kế nonce allocation hoặc scope DEK độc lập |
-| **KMS auto-rotation được hiểu là re-encrypt DB** | Không có migration thật, hiểu sai mức bảo vệ | Kiểm tra semantics provider và blob versions |
-| **Lưu chỉ alias, không lưu actual key version** | Không thể truy vết dữ liệu/chữ ký | Key ID/version trong envelope, signature metadata, audit |
-| **Không chuẩn bị verifiers trước Sign-v2** | Token/chứng từ mới bị từ chối | Pre-publish trusted public v2, readiness tests |
-| **Giữ JWT signing public-v1 mãi dù raw private v1 lộ** | Chữ ký giả có thể tiếp tục được chấp nhận | Revocation propagation, cache invalidation |
-| **HMAC verifier thử mọi keys không giới hạn** | Old secret vẫn có thể giả mạo, khó audit | Key ID, overlap hữu hạn, anti-replay |
-| **Tạm cấp IAM wildcard cho migration rồi quên thu hồi** | Tăng quyền quá mức sau rotation | Scoped grants, expiry, dual control, audit |
-| **Không dùng CAS khi rewrap** | Metadata mismatch, mất khả năng đọc | Atomic update, optimistic locking, readback |
-| **Primary rotate xong thì destroy ngay** | DR/snapshots lịch sử không đọc được | Backup dependency checks và restore drills |
-| **Chỉ kiểm tra status=WRITTEN/ROTATED trong dashboard** | Không chứng minh actual key use đã chuyển | Kiểm tra KMS logs, ciphertext metadata, instance versions |
-| **Log raw key hoặc plaintext để debug rotation** | Tạo đường rò bí mật mới | Log key ID, operation, result và correlation |
+| **One fixed period for all key types** | Ignores cryptoperiod and threat model | Policy per purpose, volume, algorithm, and retention |
+| **Treating `dueAt` as mandatory destroy date** | Loses historical Decrypt/Verify capability | Separate originator period from recipient period |
+| **Switching alias and claiming material rotated** | Alias might still point to old key | Verify key ID/fingerprint/material version |
+| **Renewing a certificate and calling it rekey** | Private signing key may remain unchanged | Generate new pair and check provenance |
+| **Rotating KEK and claiming all DEKs rotated** | Raw DEKs and nonce budgets stay unchanged | Separate KEK rewrap from DEK re-encryption |
+| **Cron only, no deadline enforcement** | Old key keeps Encrypting/Signing forever | Policy gate at crypto execution point + telemetry |
+| **Selecting key by current alias when Decrypting old data** | Fails to open v1 ciphertexts | Store exact version / wrapped key reference |
+| **Deleting key v1 right after cutover** | Old backups/ciphertexts lose read path | Dependency inventory, migration, and retention |
+| **Keeping key-v1 as fallback after revocation** | Attackers continue exploiting compromised secret | Emergency cutoff and safe DR |
+| **Generating new key inside every request hitting deadline** | Races, duplicate versions, missing inventory | Scheduler with leases/idempotency/approvals |
+| **Monthly cron job in implicit timezone** | Rotation slips by hours/days or DST | UTC Instant, ZoneId, and Calendar rules |
+| **Counting a month as 30 days*** | Policy schedule drifts | Period/ZonedDateTime for calendar schedules |
+| **Not counting Encrypts/nonces before deadline** | May exceed AEAD bounds | Usage-triggered rotation and budgets |
+| **Shared DEK across writers starting counter at 0** | GCM nonce reuse | Designed nonce allocation or isolated DEK scope |
+| **Interpreting KMS auto-rotation as DB re-encryption** | No real migration; false security assumptions | Verify provider semantics and blob versions |
+| **Storing only alias, not actual key version** | Unable to trace data/signatures | Key ID/version in envelope, signature metadata, audit |
+| **Not preparing verifiers before Sign-v2** | New tokens/documents rejected | Pre-publish trusted public v2, readiness tests |
+| **Keeping JWT public-v1 forever after raw private v1 leak** | Forged signatures may still be accepted | Revocation propagation, cache invalidation |
+| **HMAC verifier tries all keys indefinitely** | Old secret can still forge; hard to audit | Key ID, bounded overlap, anti-replay |
+| **Granting temporary IAM wildcards for migration and forgetting** | Excessive privilege persists after rotation | Scoped grants, expiry, dual control, audit |
+| **Omitting CAS during rewrap** | Metadata mismatch, unreadable data | Atomic update, optimistic locking, readback |
+| **Destroying immediately once primary rotates** | DR/historical snapshots unreadable | Backup dependency checks and restore drills |
+| **Checking only `status=WRITTEN/ROTATED` on dashboard** | Does not prove actual key usage shifted | Check KMS logs, ciphertext metadata, instance versions |
+| **Logging raw keys or plaintext to debug rotation** | Creates new secret-leak vector | Log key ID, operation, result, and correlation |
 
-## 25. Checklist đánh giá policy rotation theo thời gian
+## 25. Checklist for Reviewing Time-Based Rotation Policies
 
-Trước khi triển khai hoặc nghiệm thu, hãy trả lời:
+Before deploying or signing off, answer:
 
-1. **Mục đích:** Đây là DEK, KEK, signing key, TLS private key, shared MAC key hay session key?
-2. **Cryptoperiod:** Có phân biệt thời gian tạo bảo vệ mới và thời gian xử lý dữ liệu cũ?
-3. **Cơ sở chu kỳ:** Interval được xác định theo threat model, thuật toán, lượng dùng, dữ liệu và chính sách áp dụng?
-4. **Time origin:** Deadline tính từ createdAt, activatedAt hay mốc calendar được phê duyệt?
-5. **Time representation:** Mốc hiệu lực lưu bằng UTC Instant; calendar policy có ZoneId và DST rule rõ?
-6. **Usage threshold:** Có theo dõi nonce/count/bytes hoặc giới hạn provider có thể buộc rotate sớm?
-7. **Emergency trigger:** Có đường rút ngắn hạn khi raw key leak, IAM abuse, thuật toán yếu hoặc compromise?
-8. **Owner:** Có application owner, security approver, data owner và KMS/HSM operator phù hợp?
-9. **Key inventory:** Có key ID/version, purpose, owner, state, environment, region, consumers và dependencies?
-10. **Material:** Có sinh key mới thực sự khi policy yêu cầu, không chỉ đổi alias/certificate/password?
-11. **Private material boundary:** Có HSM/KMS, non-exportability và grants phù hợp?
-12. **Preflight:** v2 đã được tạo, policy/IAM cấp quyền, test Sign/Encrypt/Wrap và negative cases?
-13. **Verifier/recipient readiness:** Public keys, certificates, JWKS hoặc HMAC secrets đã tới đúng người nhận?
-14. **Cutover:** Active version có được cập nhật atomic/versioned và tất cả writers/senders có làm theo?
-15. **Old-key create operations:** Sau deadline, v1 có bị chặn đối với Sign/Encrypt/Wrap mới?
-16. **Historical-use:** Decrypt/Verify/Unwrap cũ có được định tuyến theo key version và đúng policy?
-17. **Encryption metadata:** Envelope giữ wrapped DEK, nonce/tag, AAD/algorithm và key reference chính xác?
-18. **KEK/DEK separation:** Có phân biệt auto KEK rotation, rewrap DEK và re-encrypt payload?
-19. **Concurrent migration:** Rotation jobs có lease, idempotency, retry và CAS/transaction?
-20. **Multi-tenant:** Có tách quyền/keys theo environment, tenant, purpose và kiểm tra record authorization?
-21. **KMS capacity:** Deadline, KMS quota, API latency và batch backlog có được tính cùng một kế hoạch?
-22. **Backup/DR:** Snapshots cũ có đường restore hợp lệ trước khi destroy key?
-23. **Revocation:** Key bị compromised có bị chặn trong KMS/HSM và tại verifiers/cache?
-24. **Rollback:** Có kế hoạch khôi phục an toàn không hồi sinh key revoked?
-25. **Destruction:** Retention/legal hold/dependency review và approval được kiểm tra trước hủy?
-26. **Audit:** Có planned/actual timestamps, old/new versions, approver, operation, result và incident links không lộ bí mật?
-27. **Monitoring:** Có alert overdue, old-key new-use, migration backlog, trust distribution lag và KMS outage?
-28. **Verification:** Có negative tests, readback, cross-region checks và restore drills cho cả planned/emergency rotation?
-29. **Exceptions:** Mọi grace period có owner, expiry, giới hạn scope và evidence?
-30. **Continuous review:** Chính sách được rà soát sau sự cố, thay thuật toán/KMS provider và thay đổi data retention?
+1. **Purpose:** Is this a DEK, KEK, signing key, TLS private key, shared MAC key, or session key?
+2. **Cryptoperiod:** Are new-protection creation lifetime and old-data processing lifetime separated?
+3. **Cadence basis:** Is the interval justified by threat model, algorithm, usage volume, data, and applicable policy?
+4. **Time origin:** Is the deadline measured from createdAt, activatedAt, or an approved calendar anchor?
+5. **Time representation:** Are effective instants stored in UTC `Instant`, with clear `ZoneId` and DST rules for calendar policies?
+6. **Usage thresholds:** Are nonces/counts/bytes or provider limits tracked to force early rotation if needed?
+7. **Emergency trigger:** Is there a path to shorten deadlines upon raw key leak, IAM abuse, weak algorithm, or compromise?
+8. **Owners:** Are application owner, security approver, data owner, and KMS/HSM operator assigned?
+9. **Key inventory:** Does it capture key ID/version, purpose, owner, state, environment, region, consumers, and dependencies?
+10. **Material:** Is genuinely new key material generated when policy requires, rather than just changing an alias/certificate/password?
+11. **Private material boundary:** Are HSM/KMS, non-exportability, and proper grants in place?
+12. **Preflight:** Was v2 created, policy/IAM granted, Sign/Encrypt/Wrap tested, and negative cases verified?
+13. **Verifier/recipient readiness:** Did public keys, certificates, JWKS, or HMAC secrets reach intended recipients?
+14. **Cutover:** Is active version updated atomically/versioned, and do all writers/senders follow it?
+15. **Old-key create operations:** Past the deadline, is v1 blocked for new Sign/Encrypt/Wrap?
+16. **Historical use:** Are old Decrypt/Verify/Unwrap operations routed by exact key version and policy?
+17. **Encryption metadata:** Do envelopes preserve wrapped DEK, nonce/tag, AAD/algorithm, and exact key reference?
+18. **KEK/DEK separation:** Are auto KEK rotation, DEK rewrap, and payload re-encryption properly distinguished?
+19. **Concurrent migration:** Do rotation jobs have leases, idempotency, retries, and CAS/transactions?
+20. **Multi-tenant:** Are permissions/keys isolated by environment, tenant, and purpose, with record-level authorization?
+21. **KMS capacity:** Are deadlines, KMS quotas, API latency, and batch backlogs planned together?
+22. **Backup/DR:** Do old snapshots have a valid restore path before keys are destroyed?
+23. **Revocation:** Are compromised keys blocked in KMS/HSM and across verifiers/caches?
+24. **Rollback:** Is there a safe recovery plan that never resurrects a revoked key?
+25. **Destruction:** Are retention/legal holds/dependency reviews and approvals verified before destruction?
+26. **Audit:** Are planned/actual timestamps, old/new versions, approvers, operations, results, and incident links logged without exposing secrets?
+27. **Monitoring:** Are there alerts for overdue keys, old-key new-use, migration backlogs, trust distribution lag, and KMS outages?
+28. **Verification:** Are negative tests, readback, cross-region checks, and restore drills run for both planned and emergency rotations?
+29. **Exceptions:** Does every grace period have an owner, expiry, scope limit, and evidence?
+30. **Continuous review:** Are policies reviewed after incidents, algorithm/KMS provider changes, and data retention updates?
 
-## 26. Ghi nhớ
+## 26. Takeaways
 
-- **Rotation theo thời gian** là quy trình thay **key material cho hoạt động mới** theo một cryptoperiod được quản lý; nó không chỉ là đổi alias, password hoặc certificate.
-- **Cryptoperiod có ngữ nghĩa theo operation.** Encrypt/Sign/Wrap mới thường phải chuyển v2 ở cutover; Decrypt/Verify/Unwrap dữ liệu lịch sử có thể còn cần v1 theo policy.
-- **Chu kỳ rotation phải dựa trên risk/algorithm/usage/retention và tiêu chuẩn áp dụng**, không sao chép một con số cho mọi key types.
-- **Scheduled deadline không thay usage limits**, đặc biệt là yêu cầu nonce duy nhất dưới cùng AES-GCM DEK và các giới hạn số phép Encrypt.
-- **KEK rotation, DEK rewrap và payload re-encrypt là những thao tác khác nhau.** Rewrap không đổi DEK hoặc xóa rủi ro của raw DEK đã lộ.
-- **Signing-key rotation đòi hỏi trusted public-key rollout.** JWKS/PKI/certificate cache và chữ ký lịch sử phải có kế hoạch; certificate renewal không nhất thiết thay private material.
-- **KMS automatic rotation có semantics theo provider.** Không mặc định nó thay mọi DEK/ciphertext hoặc tự quản lý toàn bộ retention.
-- **Scheduler phải idempotent và versioned**, dùng mốc UTC rõ ràng, hỗ trợ nhiều instances/regions, readback và kiểm soát các key cũ sau cutover.
-- **Không destroy key chỉ vì đã quá hạn tạo mới.** Backup, DR, wrapped DEKs, ciphertext và verification evidence có thể còn phụ thuộc.
-- **Sự cố compromise phải kích hoạt emergency rotation/revocation**, không chờ lịch. Thay key không thu hồi raw material đã bị attacker lấy.
-- **Audit và kiểm thử âm tính** phải chứng minh thực tế key v1 không còn tạo protection mới, v2 đã được dùng và dữ liệu cũ còn an toàn theo policy.
+- **Time-based rotation** replaces **key material for new operations** under a governed cryptoperiod; it is not merely swapping an alias, password, or certificate.
+- **Cryptoperiods carry per-operation semantics.** New Encrypt/Sign/Wrap must generally switch to v2 at cutover; historical Decrypt/Verify/Unwrap may still require v1 per policy.
+- **Rotation intervals must derive from risk/algorithm/usage/retention and applicable standards**, rather than copying one number across all key types.
+- **Scheduled deadlines do not replace usage limits**, especially AES-GCM nonce uniqueness per DEK and encryption-count caps.
+- **KEK rotation, DEK rewrap, and payload re-encryption are distinct actions.** Rewrapping does not replace a DEK or eliminate risk from an already exposed raw DEK.
+- **Signing-key rotation requires trusted public-key rollout.** JWKS/PKI/certificate caches and historical signatures must be planned; certificate renewal does not necessarily replace private material.
+- **KMS automatic rotation follows provider-specific semantics.** Never assume it replaces all DEKs/ciphertexts or handles all retention obligations automatically.
+- **Schedulers must be idempotent and versioned**, using unambiguous UTC anchors, multi-instance/multi-region coordination, readback, and post-cutover old-key controls.
+- **Never destroy a key just because its new-creation deadline passed.** Backups, DR, wrapped DEKs, ciphertexts, and verification evidence may still depend on it.
+- **Compromise incidents must trigger emergency rotation/revocation** without waiting for the schedule. Replacing a key does not revoke raw material already stolen by an attacker.
+- **Audits and negative tests** must prove in practice that v1 no longer creates new protection, v2 is actively used, and old data remains safe per policy.
 
-Để đánh giá **rotation theo thời gian**, hãy đặt ba câu hỏi: **“Khóa này đến hạn ngừng tạo bảo vệ mới dựa trên điều kiện nào?”, “Những ciphertext, chữ ký và bên nhận nào còn phụ thuộc vào khóa cũ?”, “Bằng chứng nào cho thấy mọi writer/signer đã chuyển sang khóa mới mà không gây mất dữ liệu hoặc hồi sinh key đã bị thu hồi?”** Khi trả lời được bằng **policy, key inventory, KMS/HSM state, key-version telemetry và kết quả kiểm thử**, rotation mới trở thành một kiểm soát bảo mật có thể vận hành và kiểm chứng.
-
-
-
-
-
+To evaluate **time-based rotation**, ask three questions: **"Under what conditions is this key due to stop creating new protection?", "Which ciphertexts, signatures, and recipients still depend on the old key?", and "What evidence proves all writers/signers switched to the new key without losing data or resurrecting a revoked key?"** Only when answered with **policy, key inventory, KMS/HSM state, key-version telemetry, and test results** does rotation become an operational and verifiable security control.

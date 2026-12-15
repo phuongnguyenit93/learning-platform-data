@@ -1,42 +1,42 @@
-# Fail-open và fail-closed
+# Fail-Open and Fail-Closed
 
-## 1. Fail-open và fail-closed là gì?
+## 1. What Are Fail-Open and Fail-Closed?
 
-**Fail-open** và **fail-closed** mô tả cách hệ thống xử lý request khi không thể hoàn tất một bước kiểm tra hoặc dependency bảo mật không hoạt động.
+**Fail-open** and **fail-closed** describe how a system handles requests when a verification step cannot be completed or a security dependency fails.
 
-- **Fail-open:** hệ thống tiếp tục cho request đi qua khi không thể xác minh đầy đủ điều kiện.
-- **Fail-closed:** hệ thống từ chối hoặc tạm dừng request khi không thể xác minh điều kiện bắt buộc.
+- **Fail-open:** the system lets requests proceed even when required conditions cannot be fully verified.
+- **Fail-closed:** the system denies or pauses requests when mandatory conditions cannot be verified.
 
-Trong authentication, ví dụ fail-open là API gateway không liên lạc được với session store nhưng vẫn cho request truy cập vì “có vẻ đã đăng nhập”. Ví dụ fail-closed là gateway từ chối request được bảo vệ vì không thể kiểm tra session hoặc token status.
+In authentication, an example of fail-open is an API gateway that cannot reach the session store yet still lets requests through because the user "looks signed in." An example of fail-closed is a gateway denying protected requests when it cannot verify session or token status.
 
-Hai cách xử lý có tác động khác nhau đến confidentiality, integrity, availability và safety. Fail-open có thể giữ dịch vụ hoạt động nhưng mở đường cho truy cập trái phép. Fail-closed giữ ranh giới bảo mật nhưng có thể khiến người dùng hợp lệ không đăng nhập hoặc không hoàn thành giao dịch.
+The two approaches affect confidentiality, integrity, availability, and safety differently. Fail-open can keep a service running while opening the door to unauthorized access. Fail-closed preserves security boundaries, though it may prevent legitimate users from signing in or completing transactions.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, fail-open và fail-closed liên quan tới password verification, MFA, passkey, certificate, session, token introspection, revocation, authorization policy và service-to-service authentication. Thiết kế đúng không chỉ chọn một chế độ cho toàn hệ thống; nó xác định kiểm tra nào là bắt buộc, lỗi nào có thể được xử lý bằng dữ liệu cache đáng tin cậy, hành động nào cần dừng và phạm vi degraded mode được giới hạn ra sao.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, fail-open and fail-closed apply to password verification, MFA, passkeys, certificates, sessions, token introspection, revocation, authorization policies, and service-to-service authentication. Proper design does not pick a single mode for the whole system; it defines which checks are mandatory, which failures can be served from trusted cached data, which actions must stop, and how degraded mode scope is bounded.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích fail-open và fail-closed trong authentication.
-- Phân biệt lỗi xác minh với credential không hợp lệ.
-- Đánh giá tác động bảo mật và availability theo từng endpoint/action.
-- Xác định dependency nào là security-critical.
-- Thiết kế cache, timeout, circuit breaker và retry an toàn.
-- Đặt giới hạn freshness cho session, revocation và policy data.
-- Xây dựng degraded mode có phạm vi, thời hạn và audit rõ.
-- Tránh fail-open do lỗi session store, IdP, JWKS, MFA hoặc policy engine.
-- Theo dõi outage, fallback, stale decision và security correctness.
-- Kiểm thử failure mode, recovery và failover trước khi production.
+- Explain fail-open and fail-closed in authentication.
+- Distinguish verification errors from invalid credentials.
+- Assess security and availability impact per endpoint/action.
+- Identify which dependencies are security-critical.
+- Design safe caches, timeouts, circuit breakers, and retries.
+- Set freshness bounds for session, revocation, and policy data.
+- Build degraded modes with clear scope, duration, and auditing.
+- Avoid fail-open failures caused by session store, IdP, JWKS, MFA, or policy engine errors.
+- Monitor outages, fallbacks, stale decisions, and security correctness.
+- Test failure modes, recovery, and failover before production.
 
-## 2. Security decision cần bằng chứng đáng tin cậy
+## 2. Security Decisions Require Trustworthy Evidence
 
-Một request được bảo vệ thường cần nhiều bước:
-1. Xác minh credential hoặc session.
-2. Xác định principal, client, actor và tenant.
-3. Kiểm tra issuer, audience, expiry, signature hoặc session state.
-4. Đánh giá authentication context, assurance và freshness.
-5. Đánh giá authorization cho resource/action.
-6. Thực hiện hành động và ghi audit.
+A protected request typically involves several steps:
+1. Verify credentials or session.
+2. Identify principal, client, actor, and tenant.
+3. Validate issuer, audience, expiry, signature, or session state.
+4. Evaluate authentication context, assurance, and freshness.
+5. Evaluate authorization for the resource/action.
+6. Execute the action and record an audit entry.
 
-Nếu một bước bắt buộc không thể đưa ra quyết định đáng tin, hệ thống phải xác định có thể dùng bằng chứng đã cache hay không, có thể yêu cầu retry/step-up không hoặc phải từ chối.
+If a mandatory step cannot reach a reliable decision, the system must determine whether cached evidence can be used, whether retry/step-up can be requested, or whether the request must be denied.
 
 ~~~mermaid
 flowchart TD
@@ -53,465 +53,465 @@ flowchart TD
     H --> I[Audit result]
 ~~~
 
-Không được nhầm lẫn hai trường hợp:
-- Credential được xác minh và kết luận không hợp lệ.
-- Hệ thống không thể xác minh vì dependency lỗi hoặc timeout.
+Do not confuse two distinct cases:
+- Credentials were verified and determined to be invalid.
+- The system could not verify them because a dependency failed or timed out.
 
-Cả hai có thể dẫn tới deny, nhưng reason code, metric, thông báo và cách điều tra phải khác nhau. Timeout của IdP không chứng minh password sai; ngược lại, timeout cũng không phải lý do để coi password đúng.
+Both may result in a denial, but reason codes, metrics, user messages, and investigation steps must differ. An IdP timeout does not prove a password is wrong; conversely, a timeout is no reason to assume a password is right.
 
-## 3. Fail-open không đồng nghĩa graceful degradation
+## 3. Fail-Open Does Not Mean Graceful Degradation
 
-Graceful degradation là giảm một phần chức năng để hệ thống tiếp tục cung cấp những dịch vụ vẫn có thể vận hành an toàn. Fail-open là bỏ qua một điều kiện kiểm soát khi không xác minh được.
+Graceful degradation reduces part of a system's functionality so it can continue delivering services that remain safe to operate. Fail-open bypasses a security check when it cannot be verified.
 
-Ví dụ graceful degradation:
-- Khi hệ thống risk scoring lỗi, API vẫn cho đọc nội dung ít nhạy cảm nếu authentication và authorization cơ bản đã được xác minh, nhưng tạm dừng thay đổi recovery method.
-- Khi email notification provider lỗi, hệ thống vẫn ghi nhận recovery request và đưa notification vào queue, nhưng chưa hoàn tất thay đổi email.
-- Khi dashboard metrics lỗi, authentication vẫn hoạt động vì metrics không nằm trên đường quyết định quyền.
+Examples of graceful degradation:
+- When risk scoring fails, the API still permits reading low-sensitivity content if basic authentication and authorization are verified, while pausing recovery method changes.
+- When the email notification provider fails, the system records a recovery request and queues the notification without finalizing an email change.
+- When dashboard metrics fail, authentication continues because metrics are not on the authorization decision path.
 
-Ví dụ fail-open:
-- Session store lỗi nhưng API chấp nhận mọi request có cookie bất kỳ.
-- Policy engine timeout nhưng gateway mặc định permit.
-- Không lấy được JWKS nên verifier chấp nhận JWT mà không kiểm tra chữ ký.
-- MFA provider không phản hồi nhưng hệ thống coi challenge đã thành công.
+Examples of fail-open:
+- Session store fails, yet the API accepts any request carrying any cookie.
+- Policy engine times out, yet the gateway defaults to `permit`.
+- JWKS cannot be fetched, so the verifier accepts JWTs without checking signatures.
+- MFA provider fails to respond, yet the system treats the challenge as succeeded.
 
-Graceful degradation giữ nguyên các điều kiện bảo mật cốt lõi và giảm chức năng ở phần có thể trì hoãn. Không dùng thuật ngữ này để che một quyết định fail-open.
+Graceful degradation preserves core security conditions and trims only deferrable functionality. Never use this term to disguise a fail-open decision.
 
-## 4. Fail-closed cũng cần được thiết kế
+## 4. Fail-Closed Must Also Be Designed
 
-Fail-closed không có nghĩa mọi lỗi trong toàn hệ thống đều phải làm toàn bộ ứng dụng ngừng hoạt động. Nó có nghĩa request không được thực hiện khi điều kiện bảo mật bắt buộc chưa được xác minh.
+Fail-closed does not mean every error anywhere must halt the entire application. It means a request must not proceed when its mandatory security conditions remain unverified.
 
-Có thể:
-- Từ chối một action nhạy cảm nhưng vẫn cho phép người dùng xem trang trợ giúp.
-- Cho phép đọc dữ liệu công khai nhưng dừng truy cập dữ liệu cá nhân.
-- Giữ một session đã xác minh trong thời gian cache được policy cho phép, nhưng từ chối khi cache quá hạn.
-- Trả trạng thái retryable khi IdP hoặc policy service tạm thời lỗi.
-- Queue một thao tác có thể trì hoãn nhưng không thực hiện side effect trước khi authorization hoàn tất.
+You can:
+- Deny a sensitive action while still letting users read help pages.
+- Allow reading public data while halting private data access.
+- Retain an already-verified session within a policy-approved cache window, denying once the cache expires.
+- Return a retryable error when the IdP or policy service suffers a transient fault.
+- Queue a deferrable operation without committing side effects before authorization completes.
 
-Fail-closed cần timeout hợp lý, thông báo rõ ràng và đường khôi phục. Nếu chỉ trả lỗi 500 không phân biệt, người dùng không biết nên thử lại, đăng nhập lại hay liên hệ hỗ trợ. Nếu mọi request đều retry vô hạn, hệ thống có thể tạo retry storm và làm outage nặng hơn.
+Fail-closed requires sensible timeouts, clear messaging, and recovery paths. Returning undifferentiated HTTP 500 errors leaves users unsure whether to retry, re-login, or contact support. If every request retries infinitely, the system can trigger a retry storm and worsen the outage.
 
-## 5. Phân loại dependency theo vai trò bảo mật
+## 5. Classifying Dependencies by Security Role
 
-Không phải mọi dependency đều cần cùng chế độ lỗi. Phải biết dependency đang cung cấp bằng chứng gì và điều gì xảy ra nếu bằng chứng đó không có.
+Not every dependency requires the same failure mode. Know what evidence each dependency provides and what happens when that evidence is missing.
 
-| Dependency | Vai trò | Khi lỗi cần cân nhắc |
+| Dependency | Role | Considerations on Failure |
 | --- | --- | --- |
-| Password verifier/database | Kiểm tra password và trạng thái credential | Không thể xác minh password thì không tạo session |
-| Identity Provider | Xác thực/federation và phát assertion/token | Không giả định login thành công; dùng session đã có chỉ theo policy |
-| JWKS endpoint | Cung cấp public key xác minh chữ ký | Dùng key cache còn tin cậy trong freshness policy hoặc từ chối |
-| Session store | Tra session, TTL, revoke và state | Không chấp nhận session không thể xác minh |
-| Token introspection | Kiểm tra opaque token active/revoked | Chỉ dùng cached result trong giới hạn rõ; quá hạn thì deny |
-| MFA provider | Gửi hoặc xác minh factor | Không coi timeout là factor success |
-| Risk engine | Cung cấp risk signal | Có thể dùng degraded policy theo action và baseline |
-| Authorization PDP | Quyết định quyền | Không permit khi không có decision đáng tin |
-| Membership/tenant service | Xác minh quan hệ principal-tenant | Không truy cập dữ liệu tenant nếu membership không xác minh được |
-| Audit pipeline | Lưu bằng chứng hành động | Có thể buffer theo thiết kế; action quan trọng có thể cần durable audit trước commit |
-| Metrics/dashboard | Quan sát vận hành | Có thể giảm observability; không thay quyết định authentication |
-| Email/SMS notification | Gửi thông báo hoặc OTP | Không hoàn tất action yêu cầu xác minh nếu delivery/verification chưa xong |
-| Secret manager/HSM | Cung cấp signing/decryption key | Không tự tạo key thay thế hoặc bỏ chữ ký khi key không khả dụng |
+| Password verifier/database | Check passwords and credential status | If passwords cannot be verified, do not create sessions |
+| Identity Provider | Authentication/federation and issuing assertions/tokens | Do not assume login succeeded; use existing sessions strictly per policy |
+| JWKS endpoint | Provide public keys for signature verification | Use trusted cached keys within freshness policy or deny |
+| Session store | Look up session, TTL, revocation, and state | Never accept unverifiable sessions |
+| Token introspection | Check whether opaque tokens are active/revoked | Use cached results only within explicit bounds; deny when expired |
+| MFA provider | Deliver or verify factors | Never treat timeouts as factor success |
+| Risk engine | Provide risk signals | May use degraded policy by action and baseline |
+| Authorization PDP | Render access decisions | Never permit without a trustworthy decision |
+| Membership/tenant service | Verify principal-tenant relationships | Do not access tenant data if membership cannot be verified |
+| Audit pipeline | Persist action evidence | May buffer by design; critical actions may require durable audit before commit |
+| Metrics/dashboard | Operational visibility | May reduce observability; never substitutes for auth decisions |
+| Email/SMS notification | Send alerts or OTPs | Do not complete verification-gated actions if delivery/verification is unfinished |
+| Secret manager/HSM | Provide signing/decryption keys | Never invent replacement keys or skip signatures when keys are unavailable |
 
-### 5.1. Security-critical và operational dependency
+### 5.1. Security-Critical vs. Operational Dependencies
 
-Security-critical dependency cung cấp dữ liệu cần thiết để xác minh identity hoặc quyền. Operational dependency hỗ trợ giám sát, hiển thị hoặc thông báo nhưng không nhất thiết nằm trên đường cho phép request.
+Security-critical dependencies supply data required to verify identity or authorization. Operational dependencies support monitoring, display, or notifications without necessarily sitting on the request authorization path.
 
-Ví dụ, metrics backend bị lỗi không nên làm gateway bỏ xác minh token. Ngược lại, session store lỗi có thể khiến server không biết session đã bị revoke, vì vậy cần chặn những request phụ thuộc vào trạng thái đó.
+For example, a metrics backend failure should not cause the gateway to skip token validation. Conversely, a session store failure can prevent a server from knowing whether a session was revoked, so requests depending on that state must be blocked.
 
-### 5.2. Dependency graph
+### 5.2. Dependency Graphs
 
-Vẽ dependency graph để biết failure lan tới đâu. Một login flow có thể phụ thuộc vào password database, rate limiter, MFA provider, session store, signing key và audit pipeline. Một API request có thể phụ thuộc vào JWT verifier, JWKS cache, policy engine, membership service và data store.
+Draw dependency graphs to see how far failures propagate. A login flow may depend on the password database, rate limiter, MFA provider, session store, signing keys, and audit pipeline. An API request may depend on the JWT verifier, JWKS cache, policy engine, membership service, and data store.
 
-Đánh giá từng dependency theo:
-- Security decision nào phụ thuộc vào nó?
-- Có thể xác minh bằng dữ liệu đã cache không?
-- Cache có expiry/version/revocation không?
-- Mức stale tối đa chấp nhận được là bao lâu?
-- Action nào phải dừng khi dependency lỗi?
-- Có thể queue hoặc retry an toàn không?
-- Có nguy cơ retry storm hoặc failover split-brain không?
+Evaluate each dependency on:
+- Which security decisions depend on it?
+- Can cached data verify it?
+- Does the cache enforce expiry/version/revocation?
+- What is the maximum acceptable staleness?
+- Which actions must stop when the dependency fails?
+- Can operations be safely queued or retried?
+- Is there a risk of retry storms or failover split-brain?
 
-## 6. Ma trận quyết định theo action và rủi ro
+## 6. Decision Matrix by Action and Risk
 
-Một ứng dụng có nhiều loại endpoint. Chọn fail behavior theo tác động nếu request bị cho phép sai và tác động nếu request hợp lệ bị từ chối.
+An application exposes many endpoint types. Choose failure behavior based on the impact of falsely permitting a request versus falsely denying a legitimate request.
 
-| Action | Ví dụ | Failure policy thường phù hợp |
+| Action | Example | Typical Appropriate Failure Policy |
 | --- | --- | --- |
-| Nội dung public | Đọc trang trợ giúp | Có thể tiếp tục nếu không cần identity |
-| Đọc dữ liệu cá nhân | Xem hồ sơ hoặc hóa đơn | Cần authentication và authorization đã xác minh |
-| Cập nhật hồ sơ | Đổi địa chỉ hoặc tùy chọn | Từ chối nếu session/policy không xác minh được |
-| Thay đổi credential | Đổi password, thêm passkey/MFA | Fail-closed và reauthentication khi cần |
-| Thay đổi recovery | Đổi email/phone khôi phục | Fail-closed, step-up và notification policy |
-| Thanh toán/chuyển tiền | Tạo giao dịch | Fail-closed với transaction authorization |
-| Quản trị quyền | Cấp role hoặc revoke access | Fail-closed và audit bền vững |
-| Service-to-service write | Reserve stock hoặc cập nhật ledger | Fail-closed nếu workload identity/authorization không xác minh được |
-| Telemetry | Gửi metrics không nhạy cảm | Có thể buffer/drop theo policy; không mở quyền |
-| Notification | Gửi email cảnh báo sau action | Có thể queue sau khi action đã commit nếu policy cho phép |
+| Public content | Reading help pages | May continue if identity is unnecessary |
+| Reading personal data | Viewing profiles or invoices | Requires verified authentication and authorization |
+| Updating profile | Changing address or preferences | Deny if session/policy cannot be verified |
+| Changing credentials | Changing password, adding passkey/MFA | Fail-closed and re-authenticate when needed |
+| Changing recovery | Changing recovery email/phone | Fail-closed, step-up, and notification policy |
+| Payment/transfer | Creating transactions | Fail-closed with transaction authorization |
+| Privilege admin | Assigning roles or revoking access | Fail-closed and durable audit |
+| Service-to-service write | Reserving stock or updating ledgers | Fail-closed if workload identity/authorization cannot be verified |
+| Telemetry | Sending non-sensitive metrics | May buffer/drop per policy; never grant access |
+| Notification | Sending post-action alert emails | May queue after action commits if policy allows |
 
-Không áp dụng bảng này máy móc. Một endpoint đọc dữ liệu cũng có thể rất nhạy cảm; một action nội bộ có thể ảnh hưởng trực tiếp tới tiền hoặc quyền. Phân loại dựa trên threat model và business impact.
+Do not apply this table mechanically. A read endpoint can also be highly sensitive; an internal action may directly impact funds or privileges. Classify based on threat model and business impact.
 
-### 6.1. Fail behavior theo mức độ nhạy cảm
+### 6.1. Failure Behavior by Sensitivity Level
 
-Có thể xác định ba nhóm:
-- **Low impact:** có thể dùng cache hoặc degraded mode với freshness giới hạn.
-- **Sensitive:** cần bằng chứng hiện tại hoặc cache rất ngắn, có kiểm tra bổ sung.
-- **Critical:** cần online verification hoặc bằng chứng mới; dependency bắt buộc lỗi thì từ chối.
+Three tiers can be defined:
+- **Low impact:** may use caches or degraded mode with bounded freshness.
+- **Sensitive:** requires current evidence or very short caches with additional checks.
+- **Critical:** requires online verification or fresh evidence; deny if a mandatory dependency fails.
 
-Ghi rõ nhóm và owner của policy. Không để mỗi service tự suy diễn cách xử lý outage.
+Document the tiers and policy owners. Never leave individual services to improvise outage behavior.
 
-## 7. Session store unavailable
+## 7. Session Store Unavailable
 
-Server-side session thường cần session store để tra session state, idle expiry, revoke và principal binding. Nếu store timeout hoặc unavailable, hệ thống không biết cookie đang gửi có đại diện cho session hợp lệ hay không.
+Server-side sessions typically need a session store to look up session state, idle expiry, revocation, and principal binding. If the store times out or is unavailable, the system cannot tell whether a presented cookie represents a valid session.
 
-Các phản ứng nguy hiểm:
-- Nếu không tìm thấy session thì tự tạo session mới từ cookie.
-- Chấp nhận mọi cookie có định dạng đúng.
-- Dùng principal ID do client gửi thay session lookup.
-- Bỏ qua revoke check vì Redis không phản hồi.
-- Coi lỗi store là session hợp lệ để tránh làm người dùng logout.
+Dangerous responses:
+- Creating a new session from the cookie if not found.
+- Accepting any syntactically valid cookie.
+- Using a client-supplied principal ID instead of a session lookup.
+- Skipping revocation checks because Redis is unresponsive.
+- Treating store errors as valid sessions to avoid logging users out.
 
-Thiết kế an toàn:
-1. Đặt timeout ngắn, có giới hạn cho session lookup.
-2. Phân biệt not found, expired, revoked và store unavailable.
-3. Không tạo authenticated session nếu lookup không thể hoàn tất.
-4. Với thao tác nhạy cảm, không dùng stale session state ngoài policy.
-5. Có thể dùng cache session đã xác minh trong thời gian tối đa được định nghĩa nếu cache có integrity và revoke freshness phù hợp.
-6. Từ chối request sau khi cache hết freshness.
-7. Hiển thị lỗi tạm thời hoặc yêu cầu retry, không báo password sai.
-8. Theo dõi store error, cache age và request bị từ chối do dependency.
+Safe design:
+1. Enforce short, bounded timeouts on session lookups.
+2. Distinguish `not found`, `expired`, `revoked`, and `store unavailable`.
+3. Never create an authenticated session if lookup cannot complete.
+4. For sensitive operations, never use stale session state outside policy.
+5. Verified sessions may use a local cache within a defined maximum window if the cache ensures integrity and adequate revocation freshness.
+6. Deny requests once cache freshness expires.
+7. Display a temporary error or request retry; do not report wrong password.
+8. Monitor store errors, cache age, and dependency-driven rejections.
 
-### 7.1. Cache session và giới hạn stale
+### 7.1. Session Caches and Staleness Bounds
 
-Cache có thể giữ snapshot session đã xác minh để giảm phụ thuộc vào store. Nhưng snapshot có thể không biết logout hoặc revoke mới xảy ra.
+Caches can hold snapshots of verified sessions to reduce store dependency. However, snapshots may miss recent logouts or revocations.
 
-Cần quy định:
-- TTL tối đa.
+Specify:
+- Maximum TTL.
 - Invalidation channel.
-- Version hoặc revoke epoch.
-- Behavior khi event invalidation bị mất.
-- Kiểm tra online cho action critical.
-- Maximum stale window được risk owner chấp thuận.
+- Version or revocation epoch.
+- Behavior when invalidation events are lost.
+- Online checks for critical actions.
+- Maximum stale window approved by the risk owner.
 
-Không gọi cache là source of truth nếu nó có thể chấp nhận session revoked lâu hơn policy.
+Never treat a cache as the source of truth if it can keep accepting revoked sessions longer than policy allows.
 
-## 8. Token introspection và JWT/JWKS outage
+## 8. Token Introspection and JWT/JWKS Outages
 
-### 8.1. Opaque token introspection
+### 8.1. Opaque Token Introspection
 
-Resource server có thể gọi authorization server để kiểm tra token active, expiry, scope và principal. Nếu introspection endpoint lỗi:
-- Không coi token active chỉ vì request trước đó thành công.
-- Có thể dùng cached introspection result trong TTL được giới hạn.
-- Cache key phải gắn với token reference, issuer và audience.
-- Không cache active vô thời hạn.
-- Từ chối khi cache quá hạn hoặc token bị biết là revoked.
-- Dùng circuit breaker để tránh dồn request vào authorization server đang lỗi.
+Resource servers may call the authorization server to check token active status, expiry, scope, and principal. If the introspection endpoint fails:
+- Do not assume a token is active simply because an earlier request succeeded.
+- Cached introspection results may be used within a bounded TTL.
+- Cache keys must bind to token reference, issuer, and audience.
+- Never cache `active` indefinitely.
+- Deny when caches expire or tokens are known to be revoked.
+- Use circuit breakers to avoid flooding a failing authorization server.
 
-Với action nhạy cảm, có thể yêu cầu introspection online hoặc cache cực ngắn. Với action ít rủi ro, policy có thể chấp nhận cache trong cửa sổ được phê duyệt, nhưng phải đo stale acceptance.
+Sensitive actions may require online introspection or ultra-short caches. Low-risk actions may accept caches within an approved window, while measuring stale acceptance.
 
-### 8.2. JWT và JWKS unavailable
+### 8.2. JWT and JWKS Unavailable
 
-JWT có chữ ký có thể được xác minh cục bộ bằng public key đã cache. JWKS endpoint tạm thời lỗi không nhất thiết làm mọi token lập tức không thể xác minh, nếu verifier đã có key đúng từ issuer tin cậy và cache còn trong policy.
+Signed JWTs can be verified locally using cached public keys. A temporary JWKS endpoint failure does not necessarily make every token immediately unverifiable if verifiers already hold valid keys from a trusted issuer and caches remain within policy.
 
-Cần:
-- Chỉ dùng key đã lấy từ issuer/JWKS URI tin cậy.
-- Cache key theo kid và issuer.
-- Kiểm tra cache age và key status policy.
-- Không tải key từ jku/x5u tùy ý trong token.
-- Không chấp nhận thuật toán hoặc key không được allowlist.
-- Khi gặp kid mới và không lấy được JWKS, từ chối token cần key chưa biết.
-- Không chấp nhận token chỉ vì payload decode được.
+Requirements:
+- Use only keys fetched from trusted issuer/JWKS URIs.
+- Cache keys by `kid` and `issuer`.
+- Check cache age and key status policy.
+- Never load keys from arbitrary `jku`/`x5u` headers in tokens.
+- Never accept algorithms or keys outside the allowlist.
+- When encountering an unknown `kid` and JWKS is unreachable, reject tokens requiring the unknown key.
+- Never accept a token merely because its payload decodes.
 
-### 8.3. Key rotation trong outage
+### 8.3. Key Rotation During an Outage
 
-Nếu issuer xoay signing key trong khi verifier không thể lấy JWKS mới, token ký bằng key mới có thể bị từ chối. Token ký bằng key cũ chỉ được chấp nhận nếu key cũ vẫn nằm trong trust set và còn trong rotation overlap policy.
+If the issuer rotates signing keys while verifiers cannot fetch updated JWKS, tokens signed with the new key may be rejected. Tokens signed with the old key may be accepted only if the old key remains in the trust set and within the rotation overlap policy.
 
-Không giữ key cũ vô hạn để tránh login failure. Điều đó làm mất khả năng thu hồi key bị compromise. Đặt maximum stale period và quy trình emergency key revoke.
+Never retain old keys indefinitely to avoid login failures; doing so defeats revocation of compromised keys. Set a maximum stale period and emergency key revocation procedures.
 
-## 9. Identity Provider outage và federation
+## 9. Identity Provider Outages and Federation
 
-Khi IdP không khả dụng:
-- Không hoàn tất login mới bằng cách tự tin vào callback chưa được xác minh.
-- Không bỏ kiểm tra signature, issuer, audience, state, nonce hoặc redirect binding.
-- Có thể giữ session RP hiện tại nếu session đó vẫn hợp lệ theo local policy.
-- Không tự gia hạn session vô hạn chỉ vì IdP outage.
-- Khi session hết hạn, cung cấp trạng thái retryable hoặc fallback đã được phê duyệt.
-- Với account có credential local độc lập, có thể cung cấp phương thức login thay thế nếu policy cho phép và không làm yếu assurance.
+When an IdP is unavailable:
+- Do not complete new logins by trusting unverified callbacks.
+- Do not skip signature, issuer, audience, `state`, `nonce`, or redirect binding checks.
+- Existing RP sessions may be kept if valid under local policy.
+- Do not extend sessions indefinitely just because the IdP is down.
+- When sessions expire, present a retryable status or approved fallback.
+- For accounts with independent local credentials, an alternative login method may be offered if permitted by policy and without weakening assurance.
 
-### 9.1. Session đã xác minh trước đó
+### 9.1. Previously Verified Sessions
 
-Một RP có thể duy trì session đã được tạo từ lần federation thành công trước đó. IdP outage không nhất thiết phải đăng xuất mọi user ngay lập tức. Nhưng cần xem xét:
+An RP can maintain sessions established from earlier successful federation. An IdP outage need not log every user out immediately. However, consider:
 - Local session expiry.
 - Absolute lifetime.
 - Revocation/logout event propagation.
-- Account disable hoặc credential compromise.
-- Risk/action hiện tại.
-- Yêu cầu reauthentication/step-up.
+- Account disablement or credential compromise.
+- Current risk/action.
+- Re-authentication/step-up requirements.
 
-Nếu RP không nhận được IdP logout hoặc account disable event, có thể còn session stale. Định nghĩa maximum stale window và kiểm tra trạng thái cho action critical.
+If the RP misses IdP logout or account disable events, stale sessions may persist. Define a maximum stale window and check status for critical actions.
 
-### 9.2. Break-glass account
+### 9.2. Break-Glass Accounts
 
-Một số hệ thống cần tài khoản khẩn cấp độc lập với IdP để khôi phục vận hành. Break-glass không phải bypass thông thường:
-- Credential lưu và kiểm soát riêng.
-- Số lượng rất hạn chế.
-- MFA mạnh và access scope tối thiểu.
-- Chỉ dùng theo incident procedure.
-- Có dual control/approval khi khả thi.
-- Alert tức thời khi sử dụng.
-- Audit bất biến và review sau incident.
-- Rotate credential sau khi sử dụng.
+Some systems require emergency accounts independent of the IdP to restore operations. Break-glass is not an ordinary bypass:
+- Credentials stored and controlled separately.
+- Very limited number of accounts.
+- Strong MFA and minimal access scope.
+- Used strictly under incident procedures.
+- Dual control/approval where feasible.
+- Immediate alerts upon use.
+- Immutable auditing and post-incident review.
+- Rotate credentials after use.
 
-Không để break-glass password trong runbook hoặc shared log.
+Never store break-glass passwords in runbooks or shared logs.
 
-## 10. MFA provider unavailable
+## 10. MFA Provider Unavailable
 
-Nếu SMS, email, push hoặc external MFA provider không hoạt động, timeout không phải bằng chứng factor thành công.
+If an SMS, email, push, or external MFA provider fails, a timeout is not proof of factor success.
 
-Hành vi phù hợp:
-- Không cấp session hoặc step-up grant nếu factor chưa được xác minh.
-- Cho phép retry có giới hạn.
-- Cung cấp authenticator khác đã đăng ký và được policy chấp nhận.
-- Cho phép recovery flow riêng với proofing phù hợp.
-- Không tự hạ từ phishing-resistant MFA xuống SMS chỉ vì provider lỗi.
-- Không hiển thị chi tiết account/factor cho người chưa xác minh.
-- Theo dõi provider outage và factor-specific failure.
+Appropriate behavior:
+- Do not grant a session or step-up grant if the factor has not been verified.
+- Allow bounded retries.
+- Offer another registered, policy-approved authenticator.
+- Provide a separate recovery flow with appropriate proofing.
+- Never automatically drop from phishing-resistant MFA to SMS because a provider failed.
+- Never expose account/factor details to unverified users.
+- Monitor provider outages and factor-specific failures.
 
-### 10.1. TOTP khác external delivery
+### 10.1. TOTP Differs from External Delivery
 
-TOTP có thể được xác minh cục bộ bởi server nếu secret và clock window sẵn sàng; không phụ thuộc SMS gateway. Tuy nhiên, nếu database chứa TOTP secret hoặc key-encryption service unavailable, không thể coi code là hợp lệ. Cần kiểm tra clock skew và replay counter theo policy.
+TOTP can be verified locally by the server if secrets and clock windows are available, independent of SMS gateways. However, if the database holding TOTP secrets or the key-encryption service is unavailable, codes cannot be treated as valid. Enforce clock skew bounds and replay counters per policy.
 
-### 10.2. Push fatigue và timeout
+### 10.2. Push Fatigue and Timeouts
 
-Timeout của push challenge có nghĩa chưa nhận được kết quả trong thời gian cho phép. Không coi timeout là approve. Nếu user nhận nhiều prompt do retry, cần rate limit và hiển thị transaction context để tránh push fatigue.
+A push challenge timeout means no outcome was received in the allotted window. Never treat a timeout as approval. If users receive multiple prompts from retries, enforce rate limits and display transaction context to prevent push fatigue.
 
-## 11. Authorization policy engine unavailable
+## 11. Authorization Policy Engine Unavailable
 
-PDP quyết định request có được phép thực hiện không. Nếu PDP lỗi, PEP không nên tự cho phép vì principal đã authenticated.
+The PDP decides whether a request is permitted. If the PDP fails, the PEP must not auto-permit solely because the principal is authenticated.
 
-Các lựa chọn:
-- Từ chối action cần PDP.
-- Dùng decision cache có policy version, context binding và TTL.
-- Cho phép một tập action public/read-only được policy định nghĩa độc lập.
-- Queue action có thể trì hoãn, nhưng chỉ thực hiện sau khi decision được xác minh.
-- Trả retryable error và ghi event.
+Options:
+- Deny actions requiring the PDP.
+- Use a decision cache with policy version, context binding, and TTL.
+- Permit an independently defined policy set of public/read-only actions.
+- Queue deferrable actions, executing them only after a decision is verified.
+- Return a retryable error and log an event.
 
-### 11.1. Cached authorization decision
+### 11.1. Cached Authorization Decisions
 
-Cache decision phải gắn với:
-- Principal/subject và issuer.
+Cached decisions must bind to:
+- Principal/subject and issuer.
 - Client/actor.
 - Tenant.
 - Resource/action.
 - Policy version.
-- Relevant attributes và relationship version.
+- Relevant attributes and relationship versions.
 - Authentication assurance/freshness.
-- Expiry và revocation state.
+- Expiry and revocation state.
 
-Nếu user bị thu hồi role hoặc resource đổi owner, decision cache có thể stale. Cần invalidation, version check hoặc TTL ngắn. Không cache permit tổng quát kiểu “user là admin” rồi áp dụng cho mọi resource.
+If a user loses a role or a resource changes owner, cached decisions can turn stale. Use invalidation, version checks, or short TTLs. Never cache broad permits like "user is admin" and apply them across all resources.
 
-### 11.2. Indeterminate không phải permit
+### 11.2. Indeterminate Is Not Permit
 
-Nếu PDP trả indeterminate vì PIP timeout, attribute missing hoặc policy evaluation error, không tự chuyển thành permit. Phải định nghĩa outcome rõ: deny, challenge, retry hoặc degraded action đã được phê duyệt.
+If the PDP returns `indeterminate` due to a PIP timeout, missing attributes, or policy evaluation errors, never default it to `permit`. Define explicit outcomes: deny, challenge, retry, or an approved degraded action.
 
-## 12. Risk engine và device intelligence unavailable
+## 12. Risk Engine and Device Intelligence Unavailable
 
-Risk scoring thường bổ sung tín hiệu về IP, device, behavior hoặc threat intelligence. Không phải mọi endpoint đều phải phụ thuộc vào một risk vendor để xác thực cơ bản.
+Risk scoring typically adds signals about IPs, devices, behavior, or threat intelligence. Not every endpoint must depend on a risk vendor for basic authentication.
 
-Có thể thiết kế:
-- Authentication cơ bản vẫn cần credential/session hợp lệ.
-- Action low impact có thể tiếp tục theo baseline policy nếu risk service lỗi.
-- Action sensitive yêu cầu step-up hoặc tạm từ chối.
-- Action critical fail-closed khi risk signal là điều kiện bắt buộc.
-- Ghi nhận rõ risk service unavailable để không nhầm với risk score thấp.
+Possible design:
+- Basic authentication still requires valid credentials/sessions.
+- Low-impact actions may proceed under baseline policy if the risk service fails.
+- Sensitive actions require step-up or temporary denial.
+- Critical actions fail closed when risk signals are mandatory.
+- Explicitly record `risk service unavailable` so it is not confused with a low risk score.
 
-Không biến “không có risk score” thành “risk thấp”. Missing, stale và low-risk là ba trạng thái khác nhau.
+Never turn "no risk score" into "low risk." `Missing`, `stale`, and `low-risk` are three distinct states.
 
-### 12.1. Không khóa account vì risk dependency outage
+### 12.1. Do Not Lock Accounts Over Risk Dependency Outages
 
-Nếu risk vendor outage, khóa mọi account có thể gây availability incident. Tốt hơn là áp dụng degraded policy theo action, giới hạn quyền nhạy cảm và theo dõi số request bị chuyển sang chế độ này.
+If the risk vendor goes down, locking all accounts can trigger an availability incident. It is better to apply action-based degraded policies, restrict sensitive privileges, and track requests routed through that mode.
 
-Không cho phép thao tác thay recovery email, reset MFA hoặc chuyển tiền chỉ vì risk engine không trả lời.
+Never permit changing recovery emails, resetting MFA, or transferring funds simply because the risk engine failed to answer.
 
-## 13. Secret manager, HSM và signing key unavailable
+## 13. Secret Manager, HSM, and Signing Keys Unavailable
 
-Signing key, encryption key hoặc HSM là dependency bảo mật. Khi key service lỗi:
-- Không ký token bằng key giả hoặc key mặc định.
-- Không bỏ signature validation.
-- Không dùng key cũ đã bị revoke chỉ để duy trì availability.
-- Không lưu private key plaintext tạm thời vào disk/log.
-- Có thể tiếp tục xác minh bằng public key đã cache nếu trust policy cho phép.
-- Dừng phát hành token mới nếu không thể ký an toàn.
-- Queue tác vụ có thể retry sau khi key service phục hồi.
+Signing keys, encryption keys, and HSMs are security dependencies. When key services fail:
+- Never sign tokens with fake or default keys.
+- Never skip signature validation.
+- Never reuse revoked old keys just to maintain availability.
+- Never write plaintext private keys temporarily to disk/logs.
+- Verification may continue using cached public keys if trust policy allows.
+- Stop issuing new tokens if safe signing is impossible.
+- Queue retryable tasks until the key service recovers.
 
-### 13.1. Key rotation và overlap
+### 13.1. Key Rotation and Overlap
 
-Trong rotation bình thường, issuer có thể phát token bằng key mới và giữ public key cũ trong một khoảng overlap để verifier xác minh token còn hạn. Khi key compromise, overlap thông thường có thể không còn an toàn; cần emergency revoke và chấp nhận gián đoạn có kiểm soát.
+During routine rotation, the issuer can mint tokens with the new key while keeping the old public key during an overlap window so verifiers validate unexpired tokens. During a key compromise, normal overlap may become unsafe; perform emergency revocation and accept controlled disruption.
 
-Metric cần phân biệt key service unavailable, unknown kid, signature invalid và revoked key. Không gộp thành một lỗi chung khiến đội vận hành bỏ qua compromise signal.
+Metrics must separate `key service unavailable`, `unknown kid`, `signature invalid`, and `revoked key`. Never lump them into a generic error that hides compromise signals.
 
-## 14. Circuit breaker, timeout và retry
+## 14. Circuit Breakers, Timeouts, and Retries
 
-Khi dependency lỗi, request retry không giới hạn có thể làm hệ thống sụp đổ theo dây chuyền. Authentication path thường nằm trên nhiều request; một outage nhỏ có thể tạo lượng retry rất lớn.
+When dependencies fail, unbounded request retries can trigger cascading collapses. Authentication paths sit in front of many requests; a small outage can generate massive retry volume.
 
-### 14.1. Timeout
+### 14.1. Timeouts
 
-Đặt timeout theo budget tổng của request. Không để login request chờ vô hạn session store, IdP, MFA provider và PDP. Timeout cần ngắn đủ để bảo vệ thread/connection pool nhưng phù hợp latency thực tế.
+Set timeouts within the overall request budget. Do not let login requests wait indefinitely on the session store, IdP, MFA provider, and PDP. Timeouts must be short enough to protect thread/connection pools yet realistic for normal latency.
 
-### 14.2. Circuit breaker
+### 14.2. Circuit Breakers
 
-Circuit breaker tạm ngừng gọi dependency đang lỗi sau một ngưỡng failure, chuyển sang trạng thái half-open để kiểm tra phục hồi. Nó bảo vệ dependency khỏi retry storm nhưng không tự quyết định cho phép request.
+A circuit breaker stops calling a failing dependency past a failure threshold and transitions to half-open to test recovery. It shields the dependency from retry storms, but does not itself decide to allow requests.
 
-Khi circuit open:
-- Security-critical check vẫn không được bỏ qua.
-- Dùng cache chỉ nếu policy cho phép và cache còn fresh.
-- Nếu không có bằng chứng đủ, trả retryable deny.
-- Ghi metric circuit state và fallback outcome.
+When the circuit is open:
+- Security-critical checks still must not be skipped.
+- Use caches only if permitted by policy and still fresh.
+- Without sufficient evidence, return a retryable denial.
+- Emit metrics for circuit state and fallback outcomes.
 
-### 14.3. Retry với backoff và jitter
+### 14.3. Retries with Backoff and Jitter
 
-Retry chỉ phù hợp với lỗi tạm thời và thao tác idempotent. Dùng exponential backoff, jitter, giới hạn số lần thử và deadline tổng. Không retry password verification hoặc OTP submit vô hạn vì có thể gây lockout hoặc abuse.
+Retries fit only transient faults and idempotent operations. Use exponential backoff, jitter, attempt caps, and an overall deadline. Never infinitely retry password verification or OTP submissions, which can trigger lockouts or abuse.
 
-Không retry side effect như chuyển tiền nếu không có idempotency key. Với session creation, tránh tạo nhiều session do client retry sau timeout không rõ kết quả.
+Never retry side effects like money transfers without an idempotency key. For session creation, avoid creating duplicate sessions when clients retry after ambiguous timeouts.
 
-### 14.4. Bulkhead
+### 14.4. Bulkheads
 
-Tách connection pool/thread pool cho IdP, MFA, session store và analytics để một dependency chậm không chiếm hết tài nguyên của authentication service. Analytics outage không nên làm nghẽn login verification.
+Isolate connection/thread pools for the IdP, MFA, session store, and analytics so one slow dependency does not exhaust all authentication service resources. An analytics outage must never stall login verification.
 
-## 15. Degraded mode có kiểm soát
+## 15. Controlled Degraded Mode
 
-Degraded mode là trạng thái dịch vụ tiếp tục hoạt động với một số giới hạn được xác định trước.
+Degraded mode is a service state continuing operations under pre-defined limits.
 
-Một degraded mode an toàn cần:
-- Điều kiện kích hoạt rõ.
-- Action/endpoint được phép và bị cấm.
-- Dependency nào đang lỗi.
-- Dữ liệu cache được sử dụng và maximum age.
-- Thời gian tối đa.
-- Người/automation có quyền kích hoạt.
-- Audit và metric riêng.
-- Cơ chế tự thoát khi dependency phục hồi.
-- Runbook và rollback.
+A safe degraded mode requires:
+- Explicit activation criteria.
+- Permitted and prohibited actions/endpoints.
+- Which dependency is failing.
+- Cached data used and maximum age.
+- Maximum duration.
+- Authorized human/automated activator.
+- Dedicated audits and metrics.
+- Automatic exit once the dependency recovers.
+- Runbooks and rollback.
 
-Ví dụ:
+Examples:
 
-| Dependency outage | Có thể duy trì | Nên dừng hoặc hạn chế |
+| Dependency Outage | Can Maintain | Should Halt or Restrict |
 | --- | --- | --- |
-| Metrics backend | Login và API auth tiếp tục; buffer metric nếu có | Không bỏ auth vì metrics không có |
-| Email notification | Tạo request và queue notification | Không hoàn tất thay đổi recovery nếu cần verification |
-| Risk engine | Public/low-risk action theo baseline | High-risk action hoặc step-up phụ thuộc risk |
-| JWKS endpoint | Verify bằng cached trusted key còn fresh | Token dùng kid chưa biết hoặc key cache stale |
-| Session store | Có thể dùng cache đã xác minh trong TTL hẹp nếu policy cho phép | Session không xác minh được, revoke-sensitive action |
-| PDP | Cached decision đúng context/version còn fresh nếu cho phép | Action không có decision đáng tin |
-| MFA provider | Phương thức factor thay thế đã đăng ký | Không cấp step-up khi chưa có proof |
-| HSM/signing service | Verify bằng public key tin cậy | Không phát token nếu không ký được an toàn |
+| Metrics backend | Login and API auth continue; buffer metrics if supported | Never drop auth because metrics are missing |
+| Email notification | Create requests and queue notifications | Do not finalize recovery changes requiring verification |
+| Risk engine | Public/low-risk actions per baseline | High-risk actions or risk-dependent step-ups |
+| JWKS endpoint | Verify with fresh cached trusted keys | Tokens using unknown `kid`s or stale key caches |
+| Session store | Verified cache within narrow TTL if policy allows | Unverifiable sessions, revocation-sensitive actions |
+| PDP | Fresh context/version-bound cached decisions if allowed | Actions lacking trustworthy decisions |
+| MFA provider | Registered alternative factor methods | Do not grant step-up without proof |
+| HSM/signing service | Verify with trusted public keys | Do not issue tokens if unable to sign safely |
 
-### 15.1. Degraded mode không được âm thầm bật
+### 15.1. Degraded Mode Must Never Activate Silently
 
-Khi vào degraded mode:
-- Ghi sự kiện bắt đầu/kết thúc.
-- Ghi dependency và policy version.
-- Theo dõi số request bị ảnh hưởng.
-- Alert owner.
-- Hiển thị trạng thái phù hợp cho operator.
-- Đặt deadline và tự quay về chế độ bình thường khi an toàn.
+When entering degraded mode:
+- Log start/end events.
+- Record dependency and policy version.
+- Track affected request volume.
+- Alert the owner.
+- Surface appropriate status to operators.
+- Set a deadline and return automatically to normal mode when safe.
 
-Không để một fallback tạm thời trở thành đường xử lý vĩnh viễn mà không được review.
+Never let a temporary fallback turn into a permanent unreviewed path.
 
-## 16. Availability của audit và side effect
+## 16. Availability of Audits and Side Effects
 
-Một câu hỏi quan trọng là action có được phép commit nếu audit service không hoạt động không.
+A key question is whether an action may commit if the audit service is down.
 
-Không phải mọi telemetry đều cần durable synchronous write. Metrics có thể buffer/drop theo policy. Nhưng một số hành động bảo mật hoặc tài chính cần audit record bền vững để điều tra và đáp ứng nghĩa vụ.
+Not all telemetry requires durable synchronous writes. Metrics may be buffered/dropped per policy. However, security or financial actions require durable audit records for investigation and compliance obligations.
 
-Có thể:
-- Ghi audit event vào durable local/outbox trước hoặc cùng transaction.
-- Dùng transactional outbox để commit business state và audit intent nhất quán.
-- Publish event bất đồng bộ sau khi commit.
+Approaches:
+- Write audit events to a durable local store/outbox before or within the same transaction.
+- Use a transactional outbox to commit business state and audit intent consistently.
+- Publish events asynchronously after commit.
 - Retry delivery idempotently.
-- Giám sát queue lag và dead-letter queue.
+- Monitor queue lag and dead-letter queues.
 
-Với action critical, nếu không thể bảo đảm audit intent được lưu bền vững, policy có thể từ chối action. Với action ít rủi ro, có thể tiếp tục nếu outbox local đã durable.
+For critical actions, if durable audit intent cannot be guaranteed, policy may deny the action. Low-risk actions may proceed if the local outbox is durable.
 
-### 16.1. Không đánh đồng audit với metrics
+### 16.1. Do Not Equate Audits with Metrics
 
-Metrics pipeline có thể bị mất một số điểm dữ liệu mà không làm mất bằng chứng kiểm toán. Audit record quan trọng cần schema, access control, integrity và retention riêng. Không để dashboard outage tự động làm login fail, cũng không bỏ audit bắt buộc vì SIEM đang chậm.
+Metrics pipelines can drop some data points without losing audit proof. Important audit records require dedicated schemas, access controls, integrity, and retention. Do not let dashboard outages break login, nor skip mandatory audits because the SIEM is slow.
 
-## 17. Fail-open/fail-closed cho sign-out và revocation
+## 17. Fail-Open/Fail-Closed for Sign-Out and Revocation
 
-Sign-out thường cần vô hiệu hóa session ở server. Nếu revoke service hoặc session store lỗi:
-- Không hiển thị “đã đăng xuất hoàn toàn” nếu server chưa ghi nhận revoke.
-- Có thể xóa cookie local để browser ngừng gửi session, nhưng session server có thể vẫn active.
-- Hiển thị trạng thái hoặc retry phù hợp.
-- Revoke refresh token family khi có thể.
-- Ghi logout intent vào durable queue/outbox nếu kiến trúc hỗ trợ.
-- Theo dõi propagation tới mọi verifier.
+Sign-out typically requires invalidating the server-side session. If the revocation service or session store fails:
+- Do not display "fully signed out" if the server has not recorded the revocation.
+- Local cookies may be cleared so the browser stops sending the session, though the server session may remain active.
+- Display accurate status or retry appropriately.
+- Revoke the refresh token family when possible.
+- Write logout intent to a durable queue/outbox if the architecture supports it.
+- Track propagation across all verifiers.
 
-Với token self-contained, xóa token ở client không thu hồi token đã bị sao chép. Nếu revoke registry không khả dụng, resource server có thể tiếp tục chấp nhận token tới expiry theo semantics đã thiết kế. Cần access token lifetime ngắn và policy cho action critical.
+With self-contained tokens, deleting the token on the client does not revoke copied tokens. If the revocation registry is unavailable, resource servers may keep accepting tokens until expiry per designed semantics. Keep access token lifetimes short and enforce policies for critical actions.
 
-### 17.1. Logout local và logout global
+### 17.1. Local Logout vs. Global Logout
 
-Phân biệt:
-- Local sign-out: xóa credential/session material ở thiết bị hiện tại.
-- Server session revoke: vô hiệu session cụ thể.
-- Revoke all sessions: vô hiệu các session của account.
-- IdP logout: kết thúc session tại identity provider.
-- Credential revoke: vô hiệu key/passkey/certificate hoặc refresh grant.
+Distinguish:
+- Local sign-out: deletes credential/session material on the current device.
+- Server session revoke: invalidates a specific session.
+- Revoke all sessions: invalidates all sessions for an account.
+- IdP logout: terminates the session at the identity provider.
+- Credential revoke: invalidates keys/passkeys/certificates or refresh grants.
 
-Metric và response cần phản ánh đúng phạm vi đã hoàn thành. Không tuyên bố revoke all nếu chỉ xóa cookie trên browser hiện tại.
+Metrics and responses must reflect the exact scope completed. Never claim "revoked all" when only clearing cookies in the current browser.
 
-## 18. Monitoring và alert cho failure policy
+## 18. Monitoring and Alerting for Failure Policies
 
-Theo dõi:
-- Dependency timeout/error rate.
+Monitor:
+- Dependency timeout/error rates.
 - Circuit breaker state.
-- Cache hit và cache age.
-- Stale decision sử dụng.
-- Fail-closed denial do dependency.
+- Cache hits and cache age.
+- Stale decisions used.
+- Dependency-driven fail-closed denials.
 - Degraded mode start/end.
-- Fallback method được chọn.
-- Session store outage.
-- Introspection/JWKS failure.
-- MFA delivery/verification failure.
-- PDP indeterminate.
+- Selected fallback methods.
+- Session store outages.
+- Introspection/JWKS failures.
+- MFA delivery/verification failures.
+- PDP `indeterminate` outcomes.
 - Revoke propagation delay.
 - Requests accepted using cached evidence.
-- Requests bị từ chối vì evidence stale/unknown.
-- Retry count và queue lag.
+- Requests denied due to stale/unknown evidence.
+- Retry counts and queue lag.
 
-Không chỉ đo availability của dependency; đo cả quyết định bảo mật trong thời gian dependency lỗi.
+Measure not only dependency availability, but also the security decisions made while dependencies are down.
 
-### 18.1. Alert có ý nghĩa
+### 18.1. Meaningful Alerts
 
-Một số alert:
-- Security-critical check bị bypass hoặc fallback permit ngoài policy.
-- Cache vượt maximum stale age.
-- Revoked session vẫn được chấp nhận.
-- Circuit breaker open quá lâu.
-- Degraded mode tồn tại quá deadline.
-- Unknown signing key tăng bất thường.
-- MFA timeout tăng sau deployment.
-- PDP indeterminate tăng.
-- Audit outbox/queue lag vượt SLA.
-- Retry storm hoặc connection pool saturation.
+Example alerts:
+- Security-critical check bypassed or fallback permitted outside policy.
+- Cache exceeds maximum stale age.
+- Revoked sessions still accepted.
+- Circuit breaker open too long.
+- Degraded mode exceeds deadline.
+- Spike in unknown signing keys.
+- MFA timeouts spike after deployment.
+- PDP `indeterminate` rate spikes.
+- Audit outbox/queue lag exceeds SLA.
+- Retry storm or connection pool saturation.
 
-Alert cần owner, severity, runbook và hành động cụ thể.
+Alerts need owners, severities, runbooks, and concrete actions.
 
-## 19. Ví dụ: session store outage trong ứng dụng tài chính
+## 19. Example: Session Store Outage in a Financial Application
 
-Ứng dụng tài chính dùng server-side session trong Redis. Redis cluster bị mất kết nối ở một region.
+A financial application stores server-side sessions in Redis. The Redis cluster loses connectivity in one region.
 
-Thiết kế:
-1. Gateway đặt timeout ngắn cho session lookup.
-2. Session service phân biệt store unavailable với session not found.
-3. Session đã xác minh có thể dùng local cache trong maximum stale window rất ngắn cho một số thao tác đọc ít rủi ro, nếu policy cho phép.
-4. Các thao tác chuyển tiền, thay đổi recovery, thêm MFA và quản trị quyền yêu cầu kiểm tra session/revocation hiện tại; khi không thể xác minh thì từ chối tạm thời.
-5. Circuit breaker ngăn request dồn vào Redis đang lỗi.
-6. Không tạo session mới dựa trên cookie không xác minh.
-7. Metrics ghi store failure, cache age, request denied và degraded mode.
-8. Alert gửi tới owner; runbook chuyển traffic hoặc failover.
-9. Sau phục hồi, synthetic check tạo, validate, revoke và xác nhận session bị từ chối.
-10. Đối chiếu session state giữa primary/replica và kiểm tra không có session revoked bị hồi sinh.
+Design:
+1. The gateway enforces a short timeout on session lookups.
+2. The session service distinguishes `store unavailable` from `session not found`.
+3. Verified sessions may use a local cache within a very short maximum stale window for selected low-risk reads, if permitted by policy.
+4. Fund transfers, recovery changes, adding MFA, and privilege administration require current session/revocation verification; when unverifiable, temporarily deny.
+5. Circuit breakers prevent requests from piling onto the failing Redis cluster.
+6. Never mint new sessions from unverified cookies.
+7. Metrics record store failures, cache age, denied requests, and degraded mode.
+8. Alerts notify the owner; runbooks shift traffic or fail over.
+9. Upon recovery, synthetic checks create, validate, revoke, and confirm session rejection.
+10. Reconcile session state across primary/replica and verify no revoked sessions were resurrected.
 
 ~~~mermaid
 flowchart TD
-    A[Request có session cookie] --> B[Session store lookup]
+    A[Request with session cookie] --> B[Session store lookup]
     B --> C{Store available?}
     C -- Yes --> D[Validate current session state]
     C -- No --> E[Check approved cache]
@@ -526,116 +526,116 @@ flowchart TD
     J --> L[Audit result]
 ~~~
 
-Không phải mọi request đọc đều có thể dùng cache. Dữ liệu tài chính hoặc dữ liệu cá nhân nhạy cảm có thể cần revoke freshness chặt hơn. Policy phải phân loại endpoint cụ thể.
+Not every read request can use a cache. Financial data or sensitive personal data may require tighter revocation freshness. Policies must classify specific endpoints.
 
-## 20. Kiểm thử fail-open và fail-closed
+## 20. Testing Fail-Open and Fail-Closed
 
-| Test case | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Session store timeout | Không chấp nhận session chưa xác minh |
-| Session store trả not found | Từ chối session; không nhầm với outage |
-| Session store trả revoked | Từ chối ngay theo policy |
-| Cache session còn fresh trong degraded mode | Chỉ action được allowlist mới tiếp tục |
-| Cache session vượt maximum age | Fail-closed |
-| JWKS endpoint lỗi, key đã cache còn tin cậy | Verify theo cache policy và freshness |
-| JWT có kid chưa biết khi JWKS lỗi | Từ chối |
-| JWT signature invalid | Từ chối, không fail-open |
-| Introspection timeout | Chỉ dùng cache còn fresh theo policy; quá hạn thì deny |
-| MFA provider timeout | Không coi challenge thành công |
-| MFA factor thay thế đã đăng ký | Chỉ dùng nếu policy cho phép |
-| IdP outage với session RP hiện tại | Áp dụng local expiry/revocation policy |
-| IdP outage với login mới | Không bỏ xác minh federation |
-| PDP timeout | Không permit mặc định |
-| Cached permit có policy version cũ | Invalidate/deny theo policy |
-| PIP trả attribute unknown | Không biến unknown thành allow |
-| Risk engine outage | Degraded behavior theo action, không coi missing là low risk |
-| HSM/signing service lỗi | Không phát token bằng key giả hoặc bỏ signature |
-| Audit backend lỗi | Outbox/durable audit hoặc từ chối action theo policy |
-| Metrics backend lỗi | Authentication vẫn giữ nguyên kiểm soát |
-| Email provider lỗi trong recovery | Không hoàn tất thay đổi cần email verification |
-| Circuit breaker open | Không bỏ security check |
-| Retry storm | Backoff, jitter, bounded attempts và bulkhead hoạt động |
-| Logout revoke timeout | Không tuyên bố server revoke hoàn tất |
-| Multi-region revoke outage | Đo propagation; action nhạy cảm bị chặn nếu stale |
-| Dependency phục hồi | Half-open/recovery và synthetic checks thành công |
-| Degraded mode quá deadline | Alert/escalation và tự thoát theo policy |
-| Fail-open config regression | Test phát hiện permit khi security dependency unknown |
+| Session store timeout | Unverified sessions are not accepted |
+| Session store returns not found | Reject session; do not confuse with outage |
+| Session store returns revoked | Reject immediately per policy |
+| Session cache fresh during degraded mode | Only allowlisted actions continue |
+| Session cache exceeds maximum age | Fail-closed |
+| JWKS endpoint fails, cached keys trusted | Verify per cache policy and freshness |
+| JWT with unknown `kid` when JWKS fails | Reject |
+| Invalid JWT signature | Reject; do not fail-open |
+| Introspection timeout | Use only fresh cache per policy; deny if expired |
+| MFA provider timeout | Do not treat challenge as succeeded |
+| Alternative registered MFA factor | Use only if policy permits |
+| IdP outage with existing RP session | Enforce local expiry/revocation policy |
+| IdP outage with new login | Do not skip federation verification |
+| PDP timeout | Do not permit by default |
+| Cached permit with old policy version | Invalidate/deny per policy |
+| PIP returns unknown attribute | Do not turn `unknown` into `allow` |
+| Risk engine outage | Degraded behavior per action; never treat `missing` as `low risk` |
+| HSM/signing service failure | Never issue tokens with fake keys or skip signatures |
+| Audit backend failure | Outbox/durable audit or deny action per policy |
+| Metrics backend failure | Authentication retains all controls |
+| Email provider fails during recovery | Do not finalize changes requiring email verification |
+| Circuit breaker open | Do not skip security checks |
+| Retry storm | Backoff, jitter, bounded attempts, and bulkheads operate |
+| Logout revoke timeout | Do not report server revocation complete |
+| Multi-region revoke outage | Measure propagation; sensitive actions blocked if stale |
+| Dependency recovery | Half-open/recovery and synthetic checks succeed |
+| Degraded mode past deadline | Alert/escalation and auto-exit per policy |
+| Fail-open config regression | Tests catch permits when security dependencies are unknown |
 
-### 20.1. Fault injection
+### 20.1. Fault Injection
 
-Trong môi trường test/staging, chủ động:
-- Ngắt kết nối session store.
-- Làm chậm IdP hoặc MFA provider.
-- Trả JWKS với key mới chưa cache.
-- Làm PDP timeout hoặc trả indeterminate.
-- Mất event invalidation.
-- Tạo clock skew.
-- Làm queue/audit outbox đầy.
-- Làm metrics collector unavailable.
-- Gửi duplicate/reordered revoke event.
+In test/staging environments, proactively:
+- Disconnect the session store.
+- Slow down the IdP or MFA provider.
+- Return JWKS with new uncached keys.
+- Cause PDP timeouts or `indeterminate` responses.
+- Drop invalidation events.
+- Introduce clock skew.
+- Fill up queues/audit outboxes.
+- Make the metrics collector unavailable.
+- Send duplicate/reordered revoke events.
 
-Kiểm tra response, side effect, audit, metric và khả năng phục hồi. Không thử fault injection trực tiếp trên production nếu chưa có change control và phạm vi được phê duyệt.
+Verify responses, side effects, audits, metrics, and recovery. Never run fault injection directly in production without change control and approved scope.
 
-## 21. Checklist review
+## 21. Review Checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Sign of Good Design |
 | --- | --- |
-| Security-critical dependency được liệt kê? | Có dependency graph và owner |
-| Credential invalid khác dependency unavailable? | Reason code và response tách biệt |
-| Mỗi action có failure policy? | Phân loại theo impact/risk |
-| Unknown có bị coi là allow? | Không; default-deny cho điều kiện bắt buộc |
-| Cache có freshness bound? | TTL, version, invalidation và maximum stale |
-| Session store outage được xử lý? | Không chấp nhận cookie không xác minh |
-| JWKS outage có policy? | Chỉ dùng trusted cached key còn fresh |
-| MFA timeout có bị coi là success? | Không |
-| PDP/PIP outage có fallback? | Cached decision có binding/version hoặc deny |
-| Risk missing khác low risk? | Missing/stale/low được phân biệt |
-| Circuit breaker có giữ security check? | Không tự biến outage thành permit |
-| Retry có bounded? | Timeout, backoff, jitter và deadline |
-| Degraded mode có giới hạn? | Endpoint, thời gian, owner và audit rõ |
-| Audit có bền vững? | Outbox/durable record cho action cần thiết |
-| Logout/revoke có đo hiệu lực? | Propagation và synthetic validation |
-| Break-glass được kiểm soát? | MFA, approval, alert, audit và rotation |
-| Monitoring có theo dõi fallback? | Cache age, degraded mode và stale acceptance |
-| Recovery đã được test? | Failover, cache refresh và revoke consistency |
-| Có fault injection? | Session, IdP, MFA, PDP, HSM, queue và metrics |
+| Are security-critical dependencies listed? | Dependency graph and owners exist |
+| Are invalid credentials distinct from unavailable dependencies? | Separate reason codes and responses |
+| Does every action have a failure policy? | Classified by impact/risk |
+| Is `unknown` ever treated as `allow`? | No; default-deny for mandatory conditions |
+| Do caches have freshness bounds? | TTL, version, invalidation, and maximum stale |
+| Are session store outages handled? | Unverified cookies are rejected |
+| Does JWKS outage have a policy? | Only fresh trusted cached keys are used |
+| Is MFA timeout treated as success? | No |
+| Do PDP/PIP outages have fallbacks? | Bound/versioned cached decisions or deny |
+| Is missing risk distinct from low risk? | `missing`/`stale`/`low` are separated |
+| Do circuit breakers preserve security checks? | Outages never turn into permits |
+| Are retries bounded? | Timeouts, backoff, jitter, and deadlines |
+| Is degraded mode bounded? | Explicit endpoints, duration, owner, and audit |
+| Are audits durable? | Outbox/durable records for required actions |
+| Is logout/revoke effectiveness measured? | Propagation and synthetic validation |
+| Is break-glass controlled? | MFA, approval, alerting, audit, and rotation |
+| Does monitoring track fallbacks? | Cache age, degraded mode, and stale acceptance |
+| Has recovery been tested? | Failover, cache refresh, and revoke consistency |
+| Is fault injection performed? | Session, IdP, MFA, PDP, HSM, queue, and metrics |
 
-### Tình huống tự kiểm tra
+### Self-Check Scenarios
 
-**Tình huống 1:** Session store không phản hồi. Gateway có nên chấp nhận cookie vì người dùng đã login trước đó không?
+**Scenario 1:** The session store is unresponsive. Should the gateway accept cookies because users logged in earlier?
 
-**Trả lời:** Không mặc định. Chỉ có thể dùng cache session đã xác minh nếu cache còn trong maximum stale window và action nằm trong degraded policy. Nếu không thể xác minh, từ chối tạm thời.
+**Answer:** Not by default. Previously verified session caches may be used only if within the maximum stale window and the action is permitted by the degraded policy. If unverifiable, temporarily deny.
 
-**Tình huống 2:** JWKS endpoint lỗi nhưng verifier có public key đã cache từ issuer tin cậy. Có phải luôn từ chối mọi JWT không?
+**Scenario 2:** The JWKS endpoint fails, but the verifier holds cached public keys from a trusted issuer. Must all JWTs always be rejected?
 
-**Trả lời:** Không nhất thiết. Có thể xác minh bằng key cache còn fresh theo policy. Token có kid chưa biết hoặc cache vượt maximum age phải bị từ chối.
+**Answer:** Not necessarily. Verification may proceed using fresh cached keys per policy. Tokens with an unknown `kid` or caches past maximum age must be rejected.
 
-**Tình huống 3:** MFA provider timeout. Có thể coi người dùng đã approve để giữ trải nghiệm không?
+**Scenario 3:** The MFA provider times out. Can we assume the user approved to preserve UX?
 
-**Trả lời:** Không. Timeout không phải proof. Cần retry có giới hạn hoặc factor thay thế đã đăng ký và được policy chấp nhận.
+**Answer:** No. A timeout is not proof. Use bounded retries or an alternative registered, policy-approved factor.
 
-**Tình huống 4:** Risk engine unavailable. Có thể cho phép mọi action vì không phát hiện rủi ro không?
+**Scenario 4:** The risk engine is unavailable. Can all actions be permitted because no risk was detected?
 
-**Trả lời:** Không. Missing risk signal không phải low risk. Áp dụng degraded policy theo action; hạn chế action nhạy cảm hoặc yêu cầu step-up.
+**Answer:** No. A missing risk signal is not low risk. Apply action-based degraded policy; restrict sensitive actions or require step-up.
 
-**Tình huống 5:** PDP lỗi nhưng JWT chứa scope write. API có thể tự cho phép không?
+**Scenario 5:** The PDP fails, yet the JWT contains a `write` scope. Can the API authorize on its own?
 
-**Trả lời:** Chỉ khi policy đã định nghĩa scope đó đủ cho đúng action/resource và backend có thể tự đánh giá toàn bộ điều kiện còn lại. Nếu PDP là dependency bắt buộc cho decision, phải deny hoặc dùng cached decision còn hợp lệ.
+**Answer:** Only if policy defines that scope as sufficient for that exact action/resource and the backend can independently evaluate all remaining conditions. If the PDP is a mandatory dependency for the decision, deny or use a valid cached decision.
 
-**Tình huống 6:** Metrics backend lỗi. Có nên từ chối login để bảo đảm có telemetry không?
+**Scenario 6:** The metrics backend fails. Should logins be denied to guarantee telemetry?
 
-**Trả lời:** Không nhất thiết. Metrics thường không phải security decision dependency. Có thể buffer/drop metrics theo policy nhưng authentication vẫn phải giữ các kiểm soát cốt lõi. Audit bắt buộc cần được xử lý riêng.
+**Answer:** Not necessarily. Metrics are usually not a security decision dependency. Metrics may be buffered/dropped per policy while authentication retains core controls. Mandatory audits must be handled separately.
 
-**Tình huống 7:** API revoke trả thành công nhưng một region vẫn chấp nhận session cũ. Có thể báo logout global hoàn tất không?
+**Scenario 7:** The revoke API returns success, yet one region still accepts the old session. Can global logout be reported as complete?
 
-**Trả lời:** Không. Cần đo propagation tới mọi verifier và chỉ báo phạm vi đã hoàn thành. Action nhạy cảm phải áp dụng policy khi revoke state chưa nhất quán.
+**Answer:** No. Measure propagation across all verifiers and report only the completed scope. Sensitive actions must apply policy when revocation state is inconsistent.
 
-**Tình huống 8:** Break-glass account được dùng khi IdP outage. Có nên để password tĩnh trong runbook để cả đội dùng không?
+**Scenario 8:** A break-glass account is used during an IdP outage. Should a static password be placed in the runbook for the whole team?
 
-**Trả lời:** Không. Credential phải được kiểm soát riêng, MFA, access scope hẹp, approval, alert, audit và rotation sau sử dụng.
+**Answer:** No. Credentials must be individually controlled with MFA, narrow access scope, approval, alerting, auditing, and post-use rotation.
 
-## 22. Ghi nhớ
+## 22. Takeaways
 
-**Fail-closed từ chối request khi không thể xác minh điều kiện bảo mật bắt buộc; fail-open cho request tiếp tục dù bằng chứng chưa được xác minh đầy đủ.** Fail-open có thể tạo bypass; fail-closed có thể làm giảm availability. Quyết định phải dựa trên loại dependency, action, dữ liệu, impact và khả năng dùng cache đáng tin cậy.
+**Fail-closed denies requests when mandatory security conditions cannot be verified; fail-open lets requests proceed even when evidence is not fully verified.** Fail-open can create bypasses; fail-closed can reduce availability. Decisions must be grounded in dependency type, action, data, impact, and availability of trustworthy caches.
 
-Không coi timeout là credential hợp lệ, missing risk là low risk, PDP indeterminate là permit hoặc MFA timeout là approval. Cache phải có TTL, version, invalidation và maximum stale window. Circuit breaker, timeout, backoff, jitter và bulkhead bảo vệ availability nhưng không được bỏ qua security check. Degraded mode cần endpoint allowlist, thời hạn, owner, audit và monitoring. Kiểm thử fault injection, session revoke, JWKS rotation, IdP/MFA/PDP outage và recovery để chứng minh hệ thống vừa duy trì availability hợp lý vừa giữ trust boundary.
+Never treat timeouts as valid credentials, missing risk as low risk, PDP `indeterminate` as `permit`, or MFA timeouts as approval. Caches must enforce TTLs, versions, invalidation, and maximum stale windows. Circuit breakers, timeouts, backoff, jitter, and bulkheads protect availability but must never skip security checks. Degraded modes require endpoint allowlists, time limits, owners, auditing, and monitoring. Test fault injection, session revocation, JWKS rotation, IdP/MFA/PDP outages, and recovery to prove the system preserves both reasonable availability and trust boundaries.

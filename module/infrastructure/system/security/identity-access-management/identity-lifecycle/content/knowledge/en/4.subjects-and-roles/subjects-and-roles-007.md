@@ -1,238 +1,238 @@
-# Application trong IAM: ứng dụng là tài nguyên, khách hàng định danh và chủ thể truy cập
+# Application in IAM: Applications as Resources, Identity Clients, and Access Subjects
 
-Trong quản lý định danh và truy cập (*Identity and Access Management*, IAM), **Application** là một khái niệm cần đọc theo ngữ cảnh. Một ứng dụng có thể là **tài nguyên mà người dùng muốn truy cập**, là **bên tích hợp đăng nhập với nhà cung cấp danh tính**, hoặc là **chủ thể phi con người tự gọi API và truy cập tài nguyên**. Ba góc nhìn có liên quan nhưng không đồng nhất; nhầm lẫn chúng sẽ dễ dẫn đến cấp quyền sai, giữ lại tài khoản mồ côi hoặc bỏ sót việc thu hồi thông tin xác thực.
+In Identity and Access Management (IAM), **Application** is a concept that must be read in context. An application can be **a resource that users want to access**, **a relying party integrating sign-in with an identity provider**, or **a non-human subject calling APIs and accessing resources on its own**. These three perspectives are related yet distinct; confusing them easily leads to misprovisioning permissions, leaving orphaned accounts behind, or failing to revoke credentials.
 
-Trong module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, ta xem Application trong chương **Chủ thể và vai trò** để kết nối danh tính của nhân viên, vai trò RBAC/ABAC, IdP, SSO, SCIM và danh tính dịch vụ với các sự kiện **Joiner–Mover–Leaver (JML)**. Mục tiêu của bài học là xác định ứng dụng đang đóng vai gì trong một yêu cầu truy cập, ai hoặc điều gì được phép thực hiện hành động, và cách kiểm soát quyền tương ứng trong suốt vòng đời.
+In the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module, we examine Application within the **Subjects and Roles** chapter to connect employee identities, RBAC/ABAC roles, IdP, SSO, SCIM, and service identities with **Joiner–Mover–Leaver (JML)** events. The objective of this lesson is to identify which role an application plays in an access request, who or what is permitted to perform an action, and how to control corresponding permissions throughout the lifecycle.
 
-Sau bài học, bạn có thể: phân biệt ứng dụng, người dùng và tài khoản dịch vụ; nhận biết ứng dụng trong các luồng SSO/OIDC/OAuth 2.0/SCIM; mô hình hóa quyền ứng dụng; thiết kế quy trình cấp, đổi, thu hồi quyền; và kiểm tra rủi ro từ ứng dụng hoặc thông tin xác thực còn tồn tại sau thay đổi nhân sự.
+After this lesson, you will be able to: distinguish applications, users, and service accounts; recognize applications in SSO/OIDC/OAuth 2.0/SCIM flows; model application permissions; design grant, change, and revocation workflows; and assess risks from lingering applications or credentials after personnel changes.
 
-## 1. Ba cách hiểu Application trong một hệ thống IAM
+## 1. Three Ways to Understand Application in an IAM System
 
-| Góc nhìn | Application đóng vai trò gì? | Câu hỏi IAM phải trả lời | Ví dụ |
+| Perspective | What Role Does Application Play? | Question IAM Must Answer | Example |
 | --- | --- | --- | --- |
-| **Ứng dụng đích** (*target/resource application*) | Nơi dữ liệu và chức năng được bảo vệ | Ai có thể đăng nhập? Được xem, sửa, phê duyệt gì? | CRM, hệ thống nhân sự, trang quản trị dự án |
-| **Ứng dụng tích hợp định danh** (*relying party/client*) | Hệ thống chuyển người dùng đến IdP hoặc lấy token để thực hiện luồng xác thực/ủy quyền | Ứng dụng nào được đăng ký, redirect URI nào hợp lệ, được yêu cầu scope gì? | Web app dùng OpenID Connect để đăng nhập |
-| **Ứng dụng như chủ thể máy** (*workload/application identity*) | Tiến trình hoặc dịch vụ tự yêu cầu truy cập tài nguyên khác | Ứng dụng được xác thực bằng gì và được gọi API nào, trong bao lâu? | Dịch vụ đồng bộ dữ liệu gọi API kho báo cáo |
+| **Target/resource application** | Where protected data and functions reside | Who can sign in? What can they view, edit, or approve? | CRM, HR system, project management portal |
+| **Relying party / client** | System redirecting users to IdP or obtaining tokens for authentication/authorization flows | Which apps are registered, which redirect URIs are valid, and which scopes can be requested? | Web app using OpenID Connect to sign in |
+| **Application as machine subject** (*workload/application identity*) | Process or service independently requesting access to another resource | How does the app authenticate, which APIs can it call, and for how long? | Data sync service calling reporting warehouse API |
 
-Ví dụ, ứng dụng quản lý đơn hàng vừa là **đích** nhân viên đăng nhập để xử lý đơn, vừa là **client OIDC** dùng IdP xác thực nhân viên, đồng thời có thể là **chủ thể máy** khi công việc chạy nền gửi thông tin giao hàng sang một API khác. Không nên dùng một tập quyền rộng duy nhất cho cả ba nhu cầu đó.
+For example, an order management app is simultaneously a **target** where employees sign in to process orders, an **OIDC client** using the IdP to authenticate employees, and potentially a **machine subject** when a background job sends shipping updates to another API. A single broad permission set should not be used for all three needs.
 
-Để phân tích một yêu cầu truy cập, xác định tối thiểu:
+To analyze an access request, identify at minimum:
 
-- **Subject (chủ thể):** người dùng, dịch vụ, workload hay ứng dụng thực hiện yêu cầu.
-- **Resource (tài nguyên):** dữ liệu, API, chức năng hoặc ứng dụng đích.
-- **Action (hành động):** đọc, cập nhật, xóa, phê duyệt, xuất dữ liệu, thực thi tác vụ.
-- **Context (ngữ cảnh):** trạng thái danh tính, vai trò, dự án, thiết bị, thời gian hoặc mức rủi ro.
-- **Decision / enforcement (quyết định và thực thi):** chính sách nào cho phép hoặc từ chối, thành phần nào thực sự chặn yêu cầu.
+- **Subject:** the user, service, workload, or application making the request.
+- **Resource:** the data, API, function, or target application.
+- **Action:** read, update, delete, approve, export data, execute task.
+- **Context:** identity state, role, project, device, time, or risk level.
+- **Decision / enforcement:** which policy allows or denies, and which component actually blocks requests.
 
-Một **application registration**, một **tài khoản người dùng trong ứng dụng** và một **quyền trên API** là các đối tượng khác nhau. Tạo đăng ký ứng dụng ở IdP không tự động có nghĩa là mọi nhân viên đã có tài khoản hoặc quyền nghiệp vụ trong ứng dụng đó.
+An **application registration**, a **user account in an application**, and an **API permission** are different objects. Creating an app registration in the IdP does not automatically mean every employee has an account or business permissions in that application.
 
-## 2. Application, User, Group, Role và Service Account khác nhau thế nào?
+## 2. How Do Application, User, Group, Role, and Service Account Differ?
 
-| Đối tượng | Ý nghĩa | Vòng đời chủ yếu | Điểm cần tránh |
+| Object | Meaning | Primary Lifecycle | Pitfall to Avoid |
 | --- | --- | --- | --- |
-| **User** | Danh tính của con người, thường gắn với nhân viên hoặc đối tác | Gia nhập, đổi vai trò, rời tổ chức | Gán quyền vĩnh viễn ngoài nhu cầu công việc |
-| **Group** | Tập hợp chủ thể để gán quyền hoặc áp chính sách | Thành viên được thêm/gỡ theo thuộc tính hay quy trình | Nhóm lồng nhau dẫn đến quyền khó nhận biết |
-| **Role** | Tập quyền hoặc trách nhiệm được định nghĩa theo hệ thống | Được định nghĩa, phân công, rà soát, thu hồi | Đồng nhất mọi vai trò giữa các ứng dụng dù ý nghĩa khác nhau |
-| **Application** | Phần mềm hoặc thực thể tích hợp, có thể là client, đích hoặc chủ thể | Đăng ký, cấu hình, vận hành, thay đổi, ngừng sử dụng | Coi ứng dụng luôn là người dùng, hoặc luôn là tài nguyên |
-| **Service account / workload identity** | Danh tính phi con người dùng cho tiến trình tự động | Khởi tạo, cấp quyền, luân chuyển xác thực, ngừng hoạt động | Không gắn chủ sở hữu; giữ khóa và quyền lâu dài |
+| **User** | Human identity, typically tied to an employee or partner | Join, change role, leave organization | Granting permanent permissions beyond job need |
+| **Group** | Collection of subjects for assigning permissions or applying policies | Members added/removed by attribute or workflow | Nested groups making effective permissions hard to trace |
+| **Role** | Set of permissions or responsibilities defined by a system | Defined, assigned, reviewed, revoked | Equating roles across applications despite differing meanings |
+| **Application** | Software or integrated entity; can be client, target, or subject | Register, configure, operate, modify, decommission | Treating an application as always a user or always a resource |
+| **Service account / workload identity** | Non-human identity used by automated processes | Create, grant permissions, rotate credentials, retire | Missing owner; keeping long-lived keys and permissions |
 
-**Application và service account không đồng nghĩa.** Một ứng dụng có thể chạy bằng danh tính workload do nền tảng cấp, một service principal của IdP hoặc một tài khoản kỹ thuật có quản lý. Ngược lại, một ứng dụng có thể sử dụng nhiều danh tính riêng cho môi trường phát triển, kiểm thử và sản xuất. Các tên gọi như *service principal*, *managed identity* hoặc *app role* phụ thuộc sản phẩm cụ thể; cần đối chiếu với mô hình của nền tảng đang sử dụng.
+**Application and service account are not synonymous.** An application may run using a platform-issued workload identity, an IdP service principal, or a managed technical account. Conversely, one application may use separate identities for development, testing, and production environments. Terms such as *service principal*, *managed identity*, or *app role* depend on the specific product; cross-check against the model of the platform in use.
 
-Một **role** thường được định nghĩa trong phạm vi ứng dụng: `order.viewer` trên hệ thống đơn hàng không tự động có ý nghĩa trên công cụ phân tích dữ liệu. Chỉ nên ánh xạ vai trò giữa các ứng dụng qua một chính sách có chủ sở hữu, tài liệu hóa và kiểm thử rõ ràng.
+A **role** is usually scoped to an application: `order.viewer` in an order system does not automatically have meaning in a data analytics tool. Only map roles across applications through a policy with a clear owner, documentation, and testing.
 
-## 3. Ứng dụng trong luồng xác thực và cấp quyền
+## 3. Applications in Authentication and Authorization Flows
 
-### 3.1. Đăng nhập SSO: ứng dụng là bên nhận định danh
+### 3.1. SSO Login: Application as Identity Consumer
 
-Trong mô hình **SSO**, ứng dụng thường tin cậy một **Identity Provider (IdP)** để xác thực người dùng. Một mô hình phổ biến là **OpenID Connect (OIDC)** trên OAuth 2.0; một số hệ thống sử dụng **SAML**. Ứng dụng đăng ký thông tin tích hợp như định danh client, đường dẫn chuyển hướng hợp lệ, cấu hình đăng xuất và cách kiểm tra thông tin xác thực.
+In an **SSO** model, an application typically trusts an **Identity Provider (IdP)** to authenticate users. A common model is **OpenID Connect (OIDC)** on top of OAuth 2.0; some systems use **SAML**. The application registers integration details such as client ID, valid redirect URIs, logout configuration, and how to validate credentials.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant App as Ứng dụng
+    participant U as User
+    participant App as Application
     participant IdP as Identity Provider
-    U->>App: Mở ứng dụng
-    App->>IdP: Chuyển hướng xác thực
-    IdP->>U: Xác thực / MFA theo chính sách
-    U->>IdP: Hoàn tất xác thực
-    IdP-->>App: Kết quả xác thực qua luồng chuẩn
-    App->>App: Kiểm tra kết quả, phiên và quyền ứng dụng
-    App-->>U: Cho phép chức năng hợp lệ hoặc từ chối
+    U->>App: Open application
+    App->>IdP: Redirect for authentication
+    IdP->>U: Authenticate / MFA per policy
+    U->>IdP: Complete authentication
+    IdP-->>App: Authentication result via standard flow
+    App->>App: Validate result, session, and app permissions
+    App-->>U: Allow valid features or deny
 ```
 
-Với OIDC, ứng dụng xác minh ID token và các thuộc tính liên quan theo chuẩn, hoặc hoàn tất luồng cấp mã ủy quyền trước khi thiết lập phiên. **ID token chứng minh kết quả xác thực cho client phù hợp; nó không mặc nhiên là access token để gọi API.** Một ứng dụng phải xác nhận issuer, audience, thời hạn và các thuộc tính bảo vệ tương ứng với luồng đã chọn. SSO làm thuận tiện việc đăng nhập nhưng **không thay thế phân quyền tài nguyên**.
+With OIDC, the application validates the ID token and related claims per standard, or completes the authorization code flow before establishing a session. **An ID token proves the authentication outcome for the intended client; it is not automatically an access token for calling APIs.** An application must verify issuer, audience, expiration, and security attributes corresponding to the chosen flow. SSO makes sign-in convenient, yet **does not replace resource authorization**.
 
-Ví dụ, nhân viên đăng nhập SSO thành công vào CRM nhưng chưa được phân công vai trò `sales.viewer`. Ứng dụng vẫn phải từ chối màn hình xem danh sách khách hàng hoặc chỉ dẫn cách yêu cầu quyền. Cho phép truy cập chỉ vì có phiên SSO là lỗi trộn lẫn **authentication** với **authorization**.
+For instance, an employee signs in via SSO to the CRM successfully yet has not been assigned the `sales.viewer` role. The application must still deny the customer list view or guide them on how to request access. Allowing access merely because an SSO session exists confuses **authentication** with **authorization**.
 
-### 3.2. Gọi API: application là OAuth client và có thể là chủ thể
+### 3.2. Calling APIs: Application as OAuth Client and Possible Subject
 
-Khi gọi API, phải phân biệt hai tình huống thường gặp:
+When calling APIs, distinguish two common scenarios:
 
-1. **Delegated access (thay mặt người dùng):** ứng dụng gọi API trong ngữ cảnh người dùng đã được xác thực và được ủy quyền. Quyền hiệu lực phải xét cả scope được cấp và quyền của chính người dùng; app không thể tự tạo quyền vượt quá chính sách của API.
-2. **Application-only / machine-to-machine:** ứng dụng hoặc workload gọi API không đại diện cho phiên người dùng tương tác cụ thể. Chủ thể được xét là danh tính ứng dụng; quyền của nó phải được cấp riêng và giới hạn theo nhiệm vụ.
+1. **Delegated access (on behalf of a user):** the application calls an API in the context of an authenticated and consenting/authorized user. Effective permissions must consider both granted scopes and the user's own permissions; the app cannot manufacture rights exceeding API policy.
+2. **Application-only / machine-to-machine:** the application or workload calls an API without representing an interactive user session. The evaluated subject is the application identity; its permissions must be granted separately and scoped to the task.
 
-Ví dụ, giao diện báo cáo có thể gọi API để xem các báo cáo người dùng được phép xem. Còn dịch vụ xử lý dữ liệu theo lịch có thể dùng **client credentials** hoặc danh tính workload để đọc dữ liệu đã được phê duyệt. Nếu API chỉ kiểm tra rằng “token hợp lệ” mà bỏ qua audience, scope, vai trò và chính sách tài nguyên, ứng dụng có nguy cơ bị cấp quyền vượt mức.
+For example, a reporting UI can call an API to view reports the user is allowed to read. Meanwhile, a scheduled data processor may use **client credentials** or a workload identity to read approved data. If an API only checks that a "token is valid" while ignoring audience, scope, roles, and resource policies, the application risks over-privileged access.
 
-**Public client** như ứng dụng trình duyệt không thể giữ client secret như một bí mật dài hạn an toàn trong mã phía người dùng. Với ứng dụng dạng này, chọn luồng và biện pháp bảo vệ phù hợp (chẳng hạn Authorization Code với PKCE cho OIDC/OAuth hiện đại). **Confidential client** ở backend có thể sử dụng cơ chế xác thực client thích hợp; khóa bí mật phải được giữ ở nơi được bảo vệ, có vòng đời và quy trình xoay vòng.
+A **public client** such as a browser app cannot keep a client secret safely as a long-term secret in client-side code. For such apps, choose appropriate flows and protections (such as Authorization Code with PKCE for modern OIDC/OAuth). A backend **confidential client** can use an appropriate client authentication mechanism; secret keys must be stored securely with a lifecycle and rotation procedure.
 
-### 3.3. SCIM: cấp tài khoản vào ứng dụng đích
+### 3.3. SCIM: Provisioning Accounts into Target Applications
 
-**SCIM (System for Cross-domain Identity Management)** hỗ trợ trao đổi và quản lý đối tượng danh tính/nhóm giữa hệ thống cấp phát và ứng dụng tương thích. Ứng dụng đích có thể nhận yêu cầu tạo người dùng, cập nhật thuộc tính, gán thành viên nhóm hoặc vô hiệu hóa tài khoản tùy tính năng thực thi.
+**SCIM (System for Cross-domain Identity Management)** supports exchanging and managing identity/group objects between provisioning systems and compatible applications. Target applications may receive requests to create users, update attributes, assign group memberships, or disable accounts depending on implemented features.
 
-Không nên nhầm **SCIM provisioning** với **SSO login**:
+Do not confuse **SCIM provisioning** with **SSO login**:
 
-| Hoạt động | Cơ chế điển hình | Điều nó chứng minh |
+| Activity | Typical Mechanism | What It Proves |
 | --- | --- | --- |
-| Người dùng xác thực để đăng nhập | OIDC/SAML qua IdP | Người dùng đã hoàn thành xác thực theo cấu hình |
-| Tài khoản hoặc nhóm được đồng bộ | SCIM hoặc API nhà cung cấp | Hệ thống đích đã nhận yêu cầu thay đổi danh tính/quyền theo khả năng hỗ trợ |
-| API nhận lệnh nghiệp vụ | OAuth access token và kiểm tra quyền phía API | Yêu cầu cụ thể có đủ quyền trong ngữ cảnh tài nguyên hay không |
-| Đối soát trạng thái thực tế | API đọc trạng thái, kiểm thử hoặc bằng chứng kỹ thuật | Tài khoản/quyền/phiên tại đích đã đúng kỳ vọng hay chưa |
+| User authenticates to sign in | OIDC/SAML via IdP | User completed authentication per configuration |
+| Account or group synced | SCIM or vendor API | Target system received the identity/permission change request per supported features |
+| API receives business call | OAuth access token and API-side authorization check | Whether the specific request has sufficient rights in resource context |
+| Reconcile actual state | State-read API, tests, or technical evidence | Whether target account/permissions/sessions match expectations |
 
-Nhận phản hồi thành công từ SCIM **không đồng nghĩa** mọi session đang mở đã hết hiệu lực. Đối với Leaver, cần xét thêm token, phiên ứng dụng và tài khoản cục bộ còn tồn tại.
+Receiving a successful response from SCIM **does not mean** all open sessions have expired. For Leaver, also check remaining tokens, application sessions, and local accounts.
 
-## 4. Phân quyền trong Application bằng RBAC và ABAC
+## 4. Application Authorization with RBAC and ABAC
 
-### 4.1. RBAC: quyền theo vai trò ứng dụng
+### 4.1. RBAC: Application Role-Based Permissions
 
-**Role-Based Access Control (RBAC)** gán quyền thông qua vai trò. Một ứng dụng quản lý đơn hàng có thể định nghĩa:
+**Role-Based Access Control (RBAC)** assigns permissions via roles. An order management app might define:
 
-| Vai trò | Quyền minh họa | Phạm vi |
+| Role | Illustrative Permissions | Scope |
 | --- | --- | --- |
-| `order.viewer` | Xem đơn hàng được phép | Dữ liệu đơn hàng |
-| `order.editor` | Xem và cập nhật một số trường đơn hàng | Dữ liệu đơn hàng |
-| `order.approver` | Phê duyệt điều chỉnh theo chính sách | Quy trình phê duyệt |
-| `app.admin` | Quản trị cấu hình được giao | Cấu hình ứng dụng, có kiểm soát đặc quyền |
+| `order.viewer` | View permitted orders | Order data |
+| `order.editor` | View and update certain order fields | Order data |
+| `order.approver` | Approve adjustments per policy | Approval workflow |
+| `app.admin` | Administer assigned configuration | App config, with privilege controls |
 
-Các tên và quyền trên chỉ minh họa. Trong hệ thống thực, vai trò phải được thiết kế theo nghiệp vụ, kiểm soát việc gộp những quyền xung đột (*Separation of Duties*, SoD), hạn chế vai trò quản trị và có quy trình rà soát định kỳ.
+These names and permissions are illustrative only. In real systems, roles must be designed around business needs, enforce **Separation of Duties (SoD)** on conflicting rights, restrict admin roles, and undergo periodic reviews.
 
-Một người được gán `order.editor` ở IAM nhưng ứng dụng có thể vẫn cho phép sửa **mọi đơn hàng** nếu thiếu kiểm tra phạm vi đối tượng. Vì vậy, RBAC cần kết hợp kiểm tra tài nguyên cụ thể.
+Someone assigned `order.editor` in IAM might still be able to edit **every order** in the app if object-level scope checks are missing. Therefore, RBAC must pair with resource-specific checks.
 
-### 4.2. ABAC: điều kiện theo thuộc tính và ngữ cảnh
+### 4.2. ABAC: Attribute- and Context-Based Conditions
 
-**Attribute-Based Access Control (ABAC)** xét thêm các thuộc tính của chủ thể, tài nguyên, hành động và môi trường. Ví dụ: người dùng có vai trò `order.viewer` chỉ được đọc đơn thuộc phòng ban hoặc chi nhánh được giao, với tài khoản còn hoạt động.
+**Attribute-Based Access Control (ABAC)** also considers attributes of the subject, resource, action, and environment. For example, a user with `order.viewer` may only read orders belonging to their assigned department or branch, with an active account.
 
-Quy tắc giả lập, không phải cú pháp của một nền tảng IAM cụ thể:
+Simulated rule, not the syntax of a specific IAM platform:
 
 ```text
-ALLOW khi:
+ALLOW when:
     subject.active == true
     AND subject.hasRole("order.viewer")
     AND action == "read"
     AND resource.type == "order"
     AND resource.branchId IN subject.allowedBranchIds
 
-DENY trong các trường hợp còn lại
+DENY in all other cases
 ```
 
-Với danh tính ứng dụng, thuộc tính có thể là môi trường (`production`), loại workload, chủ sở hữu, phạm vi API và thời hạn của một đợt cấp quyền. Các thuộc tính quan trọng phải đến từ nguồn đáng tin cậy và được **điểm thực thi chính sách** (*policy enforcement point*) sử dụng. Không thể coi một trường `branchId` do client tự gửi là bằng chứng đủ để cấp quyền.
+For application identities, attributes can include environment (`production`), workload type, owner, API scope, and grant expiration. Critical attributes must come from trusted sources and be consumed by the **policy enforcement point**. A `branchId` field self-submitted by a client cannot be treated as sufficient proof for granting access.
 
-### 4.3. Vai trò của ứng dụng không thay thế vai trò nhân viên
+### 4.3. Application Roles Do Not Replace Employee Roles
 
-Một nhân viên thuộc nhóm “kế toán” trong HRIS chưa chắc nên được cấp mọi vai trò mang tên “accountant” ở các ứng dụng. IAM cần duy trì ánh xạ từ **vai trò nghiệp vụ** sang **vai trò cụ thể của ứng dụng** có chủ sở hữu và điều kiện áp dụng rõ ràng. Khi người dùng chuyển bộ phận, ánh xạ phải được tính lại để tránh cộng dồn đặc quyền từ nhiều vị trí công tác.
+An employee in the "accounting" group in HRIS should not necessarily receive every role named "accountant" across all applications. IAM must maintain mappings from **business roles** to **application-specific roles** with explicit owners and conditions. When a user transfers departments, mappings must be recomputed to prevent privilege accumulation across multiple jobs.
 
-Quyền cấp trực tiếp cho user, nhóm lồng nhau và ngoại lệ tạm thời cũng phải nằm trong phạm vi đối soát. Nếu chỉ cập nhật vai trò từ một group trung tâm, quyền được cấp thủ công trong giao diện ứng dụng có thể tồn tại ngoài ý muốn.
+Directly assigned user permissions, nested groups, and temporary exceptions must also be in scope for reconciliation. Updating roles from only one central group can leave manually granted permissions inside the application UI intact unintentionally.
 
-## 5. Vòng đời Application và vòng đời quyền của người dùng
+## 5. Application Lifecycle and User Permission Lifecycle
 
-Vòng đời ứng dụng cần phối hợp với JML của con người. Một Application có thể được **đăng ký, tích hợp, cấp quyền, vận hành, thay đổi chủ sở hữu và ngừng sử dụng**. Đồng thời, mỗi user hoặc service identity liên kết với nó có vòng đời riêng.
+The application lifecycle must coordinate with human JML. An Application can be **registered, integrated, authorized, operated, transferred in ownership, and decommissioned**. Simultaneously, each user or service identity associated with it has its own lifecycle.
 
 ```mermaid
 flowchart TD
-    A[Đăng ký ứng dụng và chủ sở hữu] --> B[Thiết lập SSO / SCIM / API]
-    B --> C[Định nghĩa role, scope, quyền và policy]
-    C --> D[Vận hành và cấp quyền theo JML]
-    D --> E[Rà soát quyền, token, secrets, phiên và audit]
-    E --> F{Ứng dụng còn cần thiết?}
-    F -- Có --> D
-    F -- Không --> G[Thu hồi tích hợp, danh tính, quyền và secrets]
-    G --> H[Lưu trữ dữ liệu theo chính sách và đóng hồ sơ]
+    A[Register application and owner] --> B[Configure SSO / SCIM / API]
+    B --> C[Define roles, scopes, permissions, and policies]
+    C --> D[Operate and provision via JML]
+    D --> E[Review access, tokens, secrets, sessions, and audit]
+    E --> F{Application still needed?}
+    F -- Yes --> D
+    F -- No --> G[Revoke integrations, identities, permissions, and secrets]
+    G --> H[Archive data per policy and close record]
 ```
 
-### 5.1. Joiner: người dùng mới cần đúng ứng dụng, đúng vai trò
+### 5.1. Joiner: New Users Need the Right Apps and Right Roles
 
-Khi nhân viên mới gia nhập:
+When a new employee joins:
 
-1. HRIS hoặc nguồn thẩm quyền xác nhận danh tính, đơn vị, ngày bắt đầu và trạng thái hợp lệ.
-2. IAM xác định danh sách ứng dụng cần dùng theo vai trò công việc; tránh mặc định cấp mọi ứng dụng cho toàn bộ nhân viên.
-3. IdP chuẩn bị tài khoản và gán nhóm cơ sở; connector SCIM/API có thể tạo tài khoản tại đích.
-4. Đến thời điểm đủ điều kiện, người dùng được đăng nhập và sử dụng đúng role/entitlement; hệ thống kiểm tra tình trạng MFA khi cần.
-5. Đối soát cả việc **có tài khoản** và **có đúng khả năng thao tác**. Một account tồn tại nhưng thiếu role không giúp người dùng làm việc; ngược lại account có quyền cao vượt nhu cầu vẫn là lỗi.
+1. HRIS or authoritative source confirms identity, unit, start date, and valid status.
+2. IAM determines the application list required by job role; avoid granting all apps to all employees by default.
+3. IdP prepares the account and baseline groups; SCIM/API connectors can create target accounts.
+4. At the eligible time, the user signs in and uses the proper roles/entitlements; MFA status is checked when required.
+5. Reconcile both **having an account** and **having the right operational capabilities**. An account without roles prevents work; conversely, an account with excessive rights is a defect.
 
-**Ví dụ:** nhân viên chăm sóc khách hàng được cấp ứng dụng CRM với vai trò xem/sửa hồ sơ theo phạm vi được giao, nhưng chưa có quyền xuất toàn bộ dữ liệu khách hàng. Một yêu cầu cấp thêm quyền xuất dữ liệu cần căn cứ nghiệp vụ và phê duyệt riêng.
+**Example:** a customer support employee receives the CRM app with roles to view/edit profiles within an assigned scope, but lacks permission to export the entire customer database. Adding bulk export rights requires business justification and separate approval.
 
-### 5.2. Mover: thay quyền ứng dụng khi vai trò thay đổi
+### 5.2. Mover: Updating Application Permissions When Roles Change
 
-Khi người dùng chuyển dự án hoặc phòng ban, IAM phải so sánh **quyền kỳ vọng** theo vai trò mới với **quyền thực tế** trên từng ứng dụng:
+When a user switches projects or departments, IAM must compare **expected permissions** for the new role with **actual permissions** in each application:
 
-- Gỡ quyền của ứng dụng không còn phục vụ công việc, kể cả quyền cấp thủ công hoặc trực tiếp.
-- Điều chỉnh nhóm, entitlement hoặc vai trò cụ thể trong ứng dụng còn được sử dụng.
-- Cấp quyền cho ứng dụng mới sau khi xác minh điều kiện và phê duyệt phù hợp.
-- Nếu cần quyền chuyển tiếp khi bàn giao, ghi rõ phạm vi, chủ sở hữu, người duyệt và thời điểm hết hạn.
-- Kiểm tra SoD, ví dụ không để một người đồng thời tạo và phê duyệt cùng một loại giao dịch nhạy cảm nếu chính sách cấm.
+- Remove rights from applications no longer serving the job, including manually or directly granted rights.
+- Adjust groups, entitlements, or specific roles in applications still used.
+- Grant access to new applications after verifying conditions and appropriate approvals.
+- If transitional access is needed for handover, record scope, owner, approver, and expiration time.
+- Check SoD, e.g., preventing one person from both creating and approving the same sensitive transaction type when prohibited by policy.
 
-Điểm khó là nhiều ứng dụng **không hỗ trợ giao dịch thay đổi quyền nguyên tử**. IAM phải đặt thứ tự áp dụng phù hợp với rủi ro, ghi nhận bước thất bại và thực hiện đối soát. Không nên kết luận Mover hoàn tất chỉ vì ứng dụng mới đã được cấp; quyền từ vai trò cũ phải được xử lý rõ ràng.
+The challenge is that many applications **do not support atomic permission-change transactions**. IAM must sequence changes appropriately for risk, record failed steps, and perform reconciliation. Do not declare Mover complete simply because the new application was provisioned; permissions from the old role must be explicitly handled.
 
-### 5.3. Leaver: thu hồi cả account, phiên và quyền ứng dụng
+### 5.3. Leaver: Revoking Accounts, Sessions, and App Permissions
 
-Một trường hợp Leaver không kết thúc ở thao tác khóa tài khoản IdP. Danh mục cần xét thường bao gồm:
+A Leaver case does not end at locking the IdP account. The checklist typically includes:
 
-1. **Ứng dụng dùng SSO:** ngừng cho đăng nhập mới; xác định khả năng hủy session và token đang hoạt động.
-2. **Ứng dụng có SCIM/API:** vô hiệu hóa hoặc gỡ quyền ở tài khoản đích; xác minh trạng thái đã được áp dụng.
-3. **Ứng dụng có tài khoản cục bộ:** vô hiệu hóa tài khoản và kiểm tra các kênh đăng nhập ngoài IdP.
-4. **Ứng dụng quản trị:** thu hồi quyền đặc quyền, quyền phê duyệt và phiên quản trị.
-5. **Tích hợp do người nghỉ việc sở hữu:** rà soát secret, API key, webhook, quyền triển khai và danh tính máy liên quan; chuyển chủ sở hữu hoặc thu hồi theo nhu cầu.
-6. **Dữ liệu nghiệp vụ:** chuyển giao tài nguyên và áp dụng chính sách lưu trữ; không giữ quyền người nghỉ việc chỉ để giữ lại dữ liệu.
+1. **SSO-enabled apps:** block new logins; determine capabilities to invalidate active sessions and tokens.
+2. **SCIM/API-enabled apps:** disable or remove rights on the target account; verify the state took effect.
+3. **Apps with local accounts:** disable accounts and inspect non-IdP login channels.
+4. **Administrative apps:** revoke privileged permissions, approval rights, and admin sessions.
+5. **Integrations owned by the departing user:** review secrets, API keys, webhooks, deployment rights, and related machine identities; transfer ownership or revoke as needed.
+6. **Business data:** transfer resources and apply retention policies; do not keep a departed user's access active merely to preserve data.
 
-Ứng dụng có thể sử dụng cache phân quyền hoặc access token tự chứa còn thời hạn. Nếu đích không hỗ trợ thu hồi token tức thời, phải quản lý rủi ro còn lại bằng thời hạn token, kiểm tra trạng thái hoặc cơ chế bảo vệ bổ sung phù hợp. **Kết quả API thành công chưa thay thế được bằng chứng không còn truy cập thực tế.**
+Applications may cache authorization decisions or use unexpired self-contained access tokens. If the target does not support instant token revocation, manage residual risk with token lifetimes, status checks, or appropriate supplementary controls. **A successful API response does not replace evidence that actual access no longer works.**
 
-## 6. Application-to-Application: danh tính máy và quyền của ứng dụng
+## 6. Application-to-Application: Machine Identities and App Permissions
 
-Khi một dịch vụ tự động gọi dịch vụ khác, câu hỏi IAM chuyển từ “nhân viên nào đang đăng nhập?” sang “**workload nào** đang yêu cầu quyền và nó được tin cậy bằng gì?”. Ví dụ, dịch vụ đồng bộ đơn hàng cần gửi dữ liệu sang hệ thống báo cáo mỗi giờ. Cấp một tài khoản quản trị dùng chung hoặc đặt API key vĩnh viễn trong mã nguồn là cách triển khai khó kiểm soát vòng đời.
+When an automated service calls another service, the IAM question shifts from "which employee is logged in?" to "**which workload** is requesting access and how is it trusted?". For instance, an order-sync service needs to send data to a reporting system hourly. Granting a shared admin account or embedding a permanent API key in source code creates hard-to-govern lifecycles.
 
-Thiết kế có thể theo mô hình:
+Design can follow this model:
 
 ```mermaid
 sequenceDiagram
-    participant Job as Dịch vụ đồng bộ
+    participant Job as Sync Service
     participant IdP as Authorization Server / IdP
-    participant API as API báo cáo
-    Job->>IdP: Xác thực workload và yêu cầu token cho API
-    IdP-->>Job: Access token giới hạn audience / quyền / thời hạn
-    Job->>API: Gọi API với access token
-    API->>API: Xác minh token và quyền trên tài nguyên
-    API-->>Job: Trả kết quả được phép
+    participant API as Reporting API
+    Job->>IdP: Authenticate workload and request token for API
+    IdP-->>Job: Access token scoped to audience / permissions / lifetime
+    Job->>API: Call API with access token
+    API->>API: Verify token and resource permissions
+    API-->>Job: Return permitted result
 ```
 
-Tùy hạ tầng, có thể dùng managed identity, workload identity federation, chứng chỉ hoặc cơ chế xác thực client được hỗ trợ. Khi có thể, ưu tiên **thông tin xác thực ngắn hạn, không cần lưu bí mật tĩnh**. Dù dùng công nghệ nào, cần bảo đảm:
+Depending on infrastructure, use managed identities, workload identity federation, certificates, or supported client authentication mechanisms. Whenever possible, prefer **short-lived credentials without storing static secrets**. Regardless of technology, ensure:
 
-| Thuộc tính quản trị | Cách áp dụng |
+| Governance Attribute | How to Apply |
 | --- | --- |
-| Định danh riêng | Mỗi workload và môi trường nhạy cảm có danh tính riêng, tránh dùng chung với con người hoặc giữa production và test. |
-| Chủ sở hữu | Có nhóm chịu trách nhiệm khi dịch vụ thay đổi, sự cố hoặc ngừng sử dụng. |
-| Quyền tối thiểu | Chỉ gọi API/operation cần thiết; kiểm tra audience, scope/role và tài nguyên cụ thể. |
-| Hạn dùng và luân chuyển | Token/secret/certificate có thời hạn và cơ chế xoay vòng, thu hồi; không ghi bí mật vào log. |
-| Giám sát | Theo dõi danh tính gọi API, dấu hiệu bất thường, lỗi cấp token và tài khoản không còn được dùng. |
-| Kết thúc vòng đời | Gỡ quyền, hủy credential và tích hợp khi workload nghỉ hoạt động hoặc thay đổi chủ sở hữu. |
+| Dedicated identity | Each workload and sensitive environment has its own identity; avoid sharing with humans or between production and test. |
+| Owner | Accountable team for service changes, incidents, or decommissioning. |
+| Least privilege | Call only required APIs/operations; verify audience, scope/roles, and specific resources. |
+| Lifetime and rotation | Tokens/secrets/certificates have expiration and rotation/revocation processes; never log secrets. |
+| Monitoring | Track calling identities, anomalies, token issuance errors, and unused accounts. |
+| End of lifecycle | Remove permissions, invalidate credentials, and tear down integrations when the workload retires or changes owner. |
 
-### Khác biệt giữa ủy quyền người dùng và quyền ứng dụng
+### Difference Between User Delegation and Application Permissions
 
-Nếu API đang xử lý yêu cầu **thay mặt nhân viên**, ứng dụng không được chuyển sang một danh tính máy có quyền rất rộng rồi bỏ qua kiểm tra quyền của người dùng. Trường hợp này dễ hình thành lỗi *confused deputy*: một thành phần có quyền cao thực hiện thay yêu cầu mà chủ thể ban đầu không được phép.
+If an API processes a request **on behalf of an employee**, the application must not switch to a broadly privileged machine identity and skip checking the user's permissions. That easily creates a *confused deputy* bug: a high-privilege component executes a request on behalf of a subject who was not permitted to make it.
 
-Với luồng **application-only**, không có người dùng cuối để làm điều kiện quyền; policy phải dựa vào danh tính app, quyền được cấp và phạm vi tài nguyên. Với luồng **delegated**, policy cần giới hạn thêm theo người dùng và bối cảnh ủy quyền. Hai loại phải được biểu diễn và kiểm thử riêng.
+For **application-only** flows, there is no end user for policy conditions; policies must rely on app identity, granted permissions, and resource scope. For **delegated** flows, policies must additionally constrain by the user and delegation context. Both types must be modeled and tested separately.
 
-## 7. Quản lý quyền và cấu hình Application an toàn
+## 7. Managing Application Permissions and Secure Configuration
 
-### 7.1. Đăng ký, tích hợp và cấp quyền có người chịu trách nhiệm
+### 7.1. Registering, Integrating, and Authorizing with Accountability
 
-Trước khi kết nối ứng dụng với IdP, tổ chức nên ghi nhận **tên ứng dụng, môi trường, chủ sở hữu, mục đích, dữ liệu xử lý, phương thức xác thực, scope/role yêu cầu, tài khoản dịch vụ liên quan, nơi lưu credential và lịch rà soát**. Với ứng dụng bên thứ ba, cần xem xét quyền ủy quyền và các dữ liệu ứng dụng được phép tiếp cận.
+Before connecting an application to the IdP, record **application name, environment, owner, purpose, processed data, authentication method, requested scopes/roles, related service accounts, credential storage location, and review schedule**. For third-party apps, review delegated permissions and data the app can access.
 
-Một ứng dụng yêu cầu quyền đọc dữ liệu không cần thiết cho tính năng hiện tại phải được đánh giá lại. Quyền quản trị hoặc quyền API diện rộng cần phê duyệt phù hợp; không coi việc nhân viên “nhấn đồng ý” ở màn hình consent là đủ cho mọi yêu cầu nguy cơ cao.
+An application requesting data read rights unnecessary for current features must be re-evaluated. Admin permissions or broad API scopes require appropriate approval; do not treat an employee clicking "accept" on a consent screen as sufficient for high-risk requests.
 
-### 7.2. Kiểm soát quyền ở backend và tài nguyên
+### 7.2. Backend and Resource-Level Authorization Controls
 
-Ứng dụng có thể ẩn một nút “Xóa” ở giao diện khi người dùng không có role quản trị, nhưng API xóa tài nguyên vẫn phải xác minh quyền độc lập. Một giao diện chỉ đóng vai trò **hỗ trợ trải nghiệm**; kiểm soát thực tế phải nằm tại điểm xử lý yêu cầu.
+An application may hide a "Delete" button in the UI when a user lacks an admin role, yet the delete API must still verify permissions independently. The UI acts only as **experience support**; real control must sit at the request-handling point.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 deleteOrder(subject, orderId):
@@ -247,50 +247,50 @@ deleteOrder(subject, orderId):
     recordAudit(subject.id, "order.delete", order.id)
 ```
 
-Đây là mô tả nguyên lý, không phải thư viện xác thực hay đoạn mã có thể đưa trực tiếp vào production. Triển khai thật cần kiểm tra issuer, chữ ký, thời hạn, cách lấy danh tính từ token và các yêu cầu riêng của IdP/API. Đặc biệt, **không được tin vào `subject.id` tự gửi từ client** nếu chưa được liên kết với token đã xác thực.
+This illustrates the principle, not an authentication library or production-ready code. Real implementations must check issuer, signature, expiration, identity extraction from tokens, and IdP/API-specific rules. In particular, **never trust a `subject.id` self-sent by the client** unless bound to a verified token.
 
-### 7.3. Rà soát và thu hồi quyền ứng dụng tồn dư
+### 7.3. Reviewing and Revoking Residual Application Permissions
 
-Quyền thực tế có thể khác quyền kỳ vọng do nhiều nguồn: nhóm IdP, role trong ứng dụng, entitlement được gán thủ công, cấu hình API consent, token hiện hành, quyền đặc quyền JIT hoặc khóa của service account. Vì vậy, IAM cần đối soát cả **đường cấp quyền** lẫn **đường thực thi truy cập**.
+Actual permissions can diverge from expected permissions due to multiple sources: IdP groups, in-app roles, manually assigned entitlements, API consent settings, active tokens, JIT privileges, or service account keys. IAM must therefore reconcile both **grant paths** and **access enforcement paths**.
 
-Lập danh mục tài khoản không có người sở hữu, tài khoản không sử dụng lâu ngày, secret sắp hết hạn, quyền admin cố định, role xung đột và ứng dụng đã ngừng dùng nhưng còn tích hợp. Những mục này cần quy trình xử lý có bằng chứng và thời hạn; phát hiện tự động mà không có người nhận trách nhiệm sẽ không đóng được rủi ro.
+Inventory unowned accounts, long-unused accounts, expiring secrets, standing admin rights, conflicting roles, and retired apps with active integrations. These items need a workflow with evidence and deadlines; automated detection without an accountable owner does not close risk.
 
-## 8. Tình huống thực hành: một ứng dụng đặt hàng qua ba giai đoạn JML
+## 8. Practice Scenario: An Order App Across Three JML Stages
 
-Giả sử tổ chức dùng **OrderHub**, ứng dụng web xử lý đơn hàng. Người dùng xác thực qua IdP bằng OIDC; tài khoản và nhóm trong OrderHub được đồng bộ từ IAM qua SCIM. Một dịch vụ riêng **OrderSync** dùng danh tính workload để gửi báo cáo sang API phân tích.
+Suppose an organization uses **OrderHub**, a web app for order processing. Users authenticate via the IdP with OIDC; OrderHub accounts and groups sync from IAM via SCIM. A separate service **OrderSync** uses a workload identity to send reports to an analytics API.
 
-| Thời điểm | Sự kiện | Trạng thái đúng | Rủi ro cần kiểm tra |
+| Time | Event | Expected State | Risk to Check |
 | --- | --- | --- | --- |
-| Thứ Hai, nhân viên bán hàng gia nhập | Joiner | Có danh tính đã xác minh; đăng nhập OrderHub và chỉ đọc/sửa đơn thuộc phạm vi được giao | Tài khoản tạo sớm nhưng có quyền trước ngày bắt đầu; gán nhầm `app.admin` |
-| Thứ Tư, nhân viên sang bộ phận kiểm toán | Mover | Gỡ quyền sửa đơn; cấp quyền xem báo cáo theo chính sách mới | Quyền sửa cũ tồn dư do role cấp thủ công; SoD không được kiểm tra |
-| Thứ Sáu, nhân viên nghỉ việc | Leaver | IdP chặn đăng nhập; OrderHub vô hiệu hóa tài khoản và thu hồi quyền/phiên có thể thu hồi | Token chưa hết hạn, tài khoản cục bộ hoặc session vẫn còn truy cập |
-| Ngày OrderSync được thay thế | Application lifecycle | Tắt tích hợp cũ; gỡ quyền API; thu hồi danh tính/credential cũ | Secret tồn tại lâu, app-only token vẫn được cấp, không rõ người sở hữu |
+| Monday, sales rep joins | Joiner | Verified identity; signs in to OrderHub and reads/edits only assigned orders | Pre-created account having access before start date; mistakenly assigned `app.admin` |
+| Wednesday, rep moves to audit | Mover | Edit permission removed; report-view permission granted per new policy | Old edit right lingering via manual role; SoD unchecked |
+| Friday, employee leaves | Leaver | IdP blocks login; OrderHub disables account and revokes revocable rights/sessions | Unexpired tokens, local accounts, or sessions still accessing |
+| Day OrderSync is replaced | Application lifecycle | Disable old integration; remove API rights; revoke old identity/credentials | Long-lived secrets, app-only tokens still issued, unclear owner |
 
-Một lần SSO thành công không đủ để chứng minh user được xem mọi đơn hàng; một lần SCIM `200 OK` không đủ để chứng minh không còn phiên đang hoạt động; và vô hiệu hóa người dùng không tự động giải quyết danh tính OrderSync. Bài toán đòi hỏi **liên kết giữa chủ thể, tài nguyên, quyền và thời điểm hiệu lực**.
+One successful SSO login does not prove a user can view all orders; one SCIM `200 OK` does not prove no active session remains; and disabling a user does not automatically address OrderSync's identity. The problem requires **linking subject, resource, permission, and effective time**.
 
-Các câu hỏi kiểm thử hữu ích:
+Useful test questions:
 
-1. Nhân viên không có `order.editor` có gọi trực tiếp API sửa đơn được không, dù giao diện đã ẩn nút sửa?
-2. Sau Mover, role được cấp thủ công tại OrderHub có được đối soát và gỡ bỏ không?
-3. Sau Leaver, token hay session cũ có thể tiếp tục hoạt động trong bao lâu và có cách chặn sớm không?
-4. Khi OrderSync ngừng dùng, ai thu hồi quyền, khóa và app registration liên quan?
-5. Một client app-only có thể truy cập tài nguyên ngoài phạm vi được phê duyệt không?
+1. Can an employee without `order.editor` call the edit-order API directly even though the UI hid the edit button?
+2. After Mover, are manually granted roles in OrderHub reconciled and removed?
+3. After Leaver, how long can old tokens or sessions continue working, and is there a way to block them early?
+4. When OrderSync is retired, who revokes its permissions, keys, and app registration?
+5. Can an app-only client access resources outside its approved scope?
 
-## 9. Checklist khi thiết kế Application trong IAM
+## 9. Checklist When Designing Application in IAM
 
-Trước khi đưa một ứng dụng vào vận hành hoặc rà soát ứng dụng đang dùng, nên trả lời đầy đủ:
+Before putting an application into production or reviewing an active one, answer completely:
 
-- Ứng dụng là **đích**, **client tích hợp định danh**, **chủ thể máy** hay đồng thời nhiều vai? Có phân tách các loại quyền đó không?
-- Ai sở hữu ứng dụng và danh tính kỹ thuật? Danh tính được dùng cho môi trường nào, quyền nào và đến khi nào?
-- Người dùng được cấp quyền qua nhóm, role, SCIM hay cấp trực tiếp? Có bản đồ các nguồn quyền và chính sách RBAC/ABAC không?
-- Đăng nhập SSO có được tách khỏi quyết định ủy quyền từng chức năng và đối tượng dữ liệu không?
-- Token có được kiểm tra đúng issuer, audience, thời hạn và quyền không? Có cơ chế bảo vệ phiên và endpoint API không?
-- Joiner được cấp quyền cơ sở đúng lúc, Mover được gỡ quyền cũ, Leaver được chặn cả các đường đăng nhập và tài khoản còn tồn tại không?
-- Các ứng dụng và service account hết nhu cầu có được thu hồi credential, API consent, role và tích hợp không?
-- Có audit trail, đối soát quyền thực tế, cảnh báo lỗi đồng bộ và người chịu trách nhiệm xử lý ngoại lệ không?
+- Is the application a **target**, **identity-integrating client**, **machine subject**, or multiple roles simultaneously? Are those permission types separated?
+- Who owns the application and technical identities? Which environments, permissions, and durations apply to each identity?
+- Are users granted access via groups, roles, SCIM, or direct assignment? Is there a map of grant sources and RBAC/ABAC policies?
+- Is SSO login separated from per-function and per-object authorization decisions?
+- Are tokens validated for proper issuer, audience, expiration, and permissions? Are sessions and API endpoints protected?
+- Do Joiners receive baseline access on time, Movers lose old permissions, and Leavers get blocked across remaining login paths and accounts?
+- Do apps and service accounts no longer needed have credentials, API consents, roles, and integrations revoked?
+- Is there an audit trail, actual-permission reconciliation, sync-error alerts, and an accountable owner for handling exceptions?
 
-**Tự kiểm tra:** Một ứng dụng có client ID ở IdP, đã dùng SSO cho nhân viên và có quyền `orders.read` khi gọi API khác. Nếu nhân viên nghỉ việc, chỉ xóa client ID của ứng dụng có phải là giải pháp đúng không? **Không.** Việc rời tổ chức yêu cầu xử lý quyền và phiên của **nhân viên** ở những hệ thống liên quan; danh tính ứng dụng tiếp tục được quản lý theo vòng đời riêng nếu dịch vụ còn hoạt động. Ngược lại, khi chính ứng dụng ngừng dùng, phải thu hồi các quyền và credential thuộc ứng dụng mà không tùy tiện vô hiệu hóa danh tính của những nhân viên vẫn làm việc.
+**Self-check:** An application has a client ID in the IdP, uses SSO for employees, and holds `orders.read` when calling another API. If an employee leaves, is deleting the application's client ID the right solution? **No.** An employee departure requires handling **that employee's** permissions and sessions across relevant systems; the application identity continues under its own lifecycle if the service stays active. Conversely, when the application itself is retired, revoke the application's permissions and credentials without arbitrarily disabling the identities of employees who still work there.
 
-## Kết luận
+## Conclusion
 
-Trong IAM, **Application vừa có thể là nơi nhận yêu cầu truy cập, vừa có thể là bên tích hợp xác thực, vừa có thể là chủ thể phi con người**. Xác định đúng vai trò của ứng dụng giúp phân biệt xác thực với ủy quyền, thiết kế RBAC/ABAC và luồng OAuth/OIDC/SSO/SCIM chính xác, cũng như quản lý quyền theo Joiner–Mover–Leaver. Mỗi quyền phải có chủ sở hữu, mục đích, phạm vi, thời điểm hiệu lực và cách thu hồi/kiểm chứng; nhờ vậy hệ thống giảm quyền truy cập tồn dư mà vẫn hỗ trợ người dùng và dịch vụ thực hiện công việc hợp lệ.
+In IAM, an **Application can simultaneously be an access target, an authentication relying party, and a non-human subject**. Identifying the application's role accurately helps separate authentication from authorization, design OAuth/OIDC/SSO/SCIM and RBAC/ABAC flows properly, and manage permissions under Joiner–Mover–Leaver. Every permission must have an owner, purpose, scope, effective window, and revocation/verification mechanism; this reduces residual access permissions while enabling users and services to perform legitimate work.

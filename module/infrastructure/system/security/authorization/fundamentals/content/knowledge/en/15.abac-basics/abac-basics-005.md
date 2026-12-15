@@ -1,16 +1,16 @@
-# Environment attribute — Thuộc tính môi trường trong ABAC
+# Environment attribute — Environmental attributes in ABAC
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, hệ thống quyết định phân quyền dựa trên **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**, chứ không chỉ dựa trên việc người dùng đã đăng nhập. **ABAC (Attribute-Based Access Control)** mở rộng cách đánh giá bằng các thuộc tính được xác minh của chủ thể, tài nguyên, hành động và **môi trường thực hiện yêu cầu**.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, authorization decisions are based on the **subject, action, resource, and context**, not solely on whether the user has logged in. **ABAC (Attribute-Based Access Control)** extends policy evaluation with verified attributes of the subject, resource, action, and **the environment in which the request executes**.
 
-**Environment attribute** (thuộc tính môi trường) mô tả *điều kiện xung quanh một yêu cầu tại thời điểm đánh giá*: thời gian, vùng mạng, trạng thái thiết bị, bối cảnh phiên xác thực, vị trí được xác minh ở mức phù hợp, tín hiệu rủi ro hoặc tình trạng vận hành của hệ thống. Cùng một người dùng, cùng một action và cùng một resource có thể nhận kết quả phân quyền **khác nhau** khi môi trường thay đổi.
+An **environment attribute** describes *the surrounding conditions of a request at evaluation time*: time, network zone, device posture, authentication session context, appropriately verified location, risk signals, or system operational state. The same user, same action, and same resource can receive **different** authorization outcomes when the environment changes.
 
-Ví dụ: nhân viên có role `approver` được quyền xem hóa đơn mọi lúc, nhưng chỉ được **duyệt** hóa đơn khi đang trong khung giờ đã định, xác thực tăng cường còn hiệu lực và thiết bị thỏa yêu cầu bảo mật. Đăng nhập thành công hoặc có role approver **chưa đủ** để cho phép action `invoice:approve`.
+For example, an employee with the `approver` role may view invoices at any time, but may only **approve** invoices during an established time window, while step-up authentication is still valid, and from a compliant device. Simply logging in or holding the approver role is **not enough** to allow `invoice:approve`.
 
-> **Nguyên tắc:** thuộc tính môi trường chỉ là **bằng chứng bổ sung** cho một quyết định. Nó không tự biến một subject không có quyền thành subject có quyền; và một điều kiện môi trường không xác minh được thì không được tự suy diễn là an toàn.
+> **Principle:** environment attributes are only **supporting evidence** for a decision. They never turn an unauthorized subject into an authorized one; and an unverifiable environmental condition must never be assumed safe.
 
-## 1. Phân biệt environment attribute với ba nhóm thuộc tính còn lại
+## 1. Distinguishing environment attributes from the other three attribute groups
 
-Một request phân quyền minh họa:
+An illustrative authorization request:
 
 ```text
 Subject:
@@ -35,80 +35,80 @@ Environment:
   riskLevel = low
 ```
 
-| Nhóm | Câu hỏi | Ví dụ |
+| Group | Question | Examples |
 | --- | --- | --- |
-| **Subject attribute** | Người hoặc service đang gọi có đặc điểm, assignment nào? | `subject.id`, `role@tenant`, `clearance`, `accountStatus` |
-| **Action attribute** | Thao tác yêu cầu là gì và có nhạy cảm không? | `invoice:approve`, `document:read`, `export:sensitivity` |
-| **Resource attribute** | Đối tượng thực tế có thuộc tính và phạm vi nào? | `tenantId`, `ownerId`, `classification`, `state`, `amountMinor` |
-| **Environment attribute** | Điều kiện đang áp dụng **lúc yêu cầu xảy ra** là gì? | `serverTime`, `deviceCompliant`, `networkZone`, `riskLevel` |
+| **Subject attribute** | What characteristics and assignments does the calling user or service have? | `subject.id`, `role@tenant`, `clearance`, `accountStatus` |
+| **Action attribute** | What operation is being requested and how sensitive is it? | `invoice:approve`, `document:read`, `export:sensitivity` |
+| **Resource attribute** | What attributes and scope does the target object have? | `tenantId`, `ownerId`, `classification`, `state`, `amountMinor` |
+| **Environment attribute** | What conditions apply **at the moment the request occurs**? | `serverTime`, `deviceCompliant`, `networkZone`, `riskLevel` |
 
-Ranh giới phân loại có thể phụ thuộc **cách sản phẩm mô hình hóa**. Ví dụ thông tin MFA vừa có thể được mô tả là thuộc tính phiên xác thực của principal, vừa được đưa vào **ngữ cảnh yêu cầu** để PDP kiểm tra. Điều quan trọng không phải đặt tên nhóm nào, mà là xác định **nguồn dữ liệu, thời điểm hiệu lực và policy sử dụng**.
+Categorization boundaries can depend on **how a product models its domain**. For instance, MFA details might be modeled either as an authentication session attribute of the principal or passed into the **request context** for the PDP to inspect. What matters is not the bucket name, but establishing the **data source, validity window, and policy usage**.
 
-### Không nhầm lẫn context với dữ liệu do client tự khai
+### Do not confuse context with client-asserted data
 
-Client có thể gửi một header như `X-Device-Trusted: true` hoặc `X-Office-Network: yes`; đây **không** phải environment attribute đáng tin. Chỉ khi server xác minh bằng chứng qua hạ tầng thích hợp, nó mới có thể biến tín hiệu đầu vào thành thuộc tính đủ tin cậy cho authorization.
+A client might send headers like `X-Device-Trusted: true` or `X-Office-Network: yes`; these are **not** trustworthy environment attributes. Only when the server verifies evidence through appropriate infrastructure can input signals become trustworthy attributes for authorization.
 
-## 2. Tại sao ABAC cần thuộc tính môi trường?
+## 2. Why does ABAC need environment attributes?
 
-RBAC thường trả lời “role này có quyền gọi action nào?”. Với các nghiệp vụ nhạy cảm, **môi trường** giúp thu hẹp quyền theo điều kiện hiện tại:
+RBAC typically answers “which actions can this role invoke?”. For sensitive business operations, **environment** narrows access according to current conditions:
 
-- **Giới hạn thời gian:** chỉ cho duyệt lệnh vào ca trực hoặc trong cửa sổ bảo trì được phê duyệt.
-- **Yêu cầu xác thực nâng mức:** role quản trị đã hợp lệ, nhưng thay cấu hình an ninh cần MFA/step-up mới.
-- **Giới hạn thiết bị:** xem dữ liệu thường có thể từ thiết bị cá nhân, còn xuất dữ liệu nhạy cảm yêu cầu thiết bị đã quản lý.
-- **Giới hạn mạng theo nguy cơ:** một số chức năng vận hành chỉ từ đường kết nối đã xác minh, không dựa vào IP client tự gửi.
-- **Đánh giá rủi ro:** tín hiệu phát hiện phiên bất thường có thể dẫn tới yêu cầu xác thực thêm hoặc từ chối tạm thời theo policy.
-- **Trạng thái vận hành:** thao tác thay đổi cấu hình có thể bị hạn chế khi hệ thống đang ở trạng thái ứng cứu sự cố.
+- **Time restrictions:** allow approving orders only during an assigned shift or an approved maintenance window.
+- **Step-up authentication requirements:** an admin role is valid, yet changing security configuration requires recent MFA/step-up.
+- **Device restrictions:** viewing regular data may be allowed from personal devices, whereas exporting sensitive data requires a managed device.
+- **Risk-based network restrictions:** certain operational features are allowed only over a verified connection path, not based on a client-supplied IP.
+- **Risk evaluation:** anomalous session signals can trigger step-up verification or temporary denial according to policy.
+- **Operational state:** configuration changes can be restricted while the system is in incident-response mode.
 
-**Environment attribute không thay thế quyền gốc.** Ví dụ kết nối từ VPN nội bộ, đang trong giờ làm việc và thiết bị compliant vẫn **không cho phép** một `viewer` duyệt hóa đơn hoặc một admin ở tenant A truy cập tài nguyên tenant B.
+**Environment attributes do not replace baseline permissions.** For example, connecting from the corporate VPN during business hours on a compliant device still **does not allow** a `viewer` to approve invoices or a tenant A admin to access tenant B resources.
 
-### Hai quyết định có thể khác nhau
+### Two requests, different decisions
 
 ```text
 Request A: usr_42 -> invoice:approve -> inv_204
-  role = approver@org_a, tenant hợp lệ
+  role = approver@org_a, valid tenant
   businessWindowOpen = true
   deviceCompliant = true
-  stepUpMfaAge = 2 phút
-  => Có thể Permit nếu các điều kiện khác đều thỏa
+  stepUpMfaAge = 2 minutes
+  => May Permit if all other conditions are satisfied
 
 Request B: usr_42 -> invoice:approve -> inv_204
-  role = approver@org_a, tenant hợp lệ
+  role = approver@org_a, valid tenant
   businessWindowOpen = false
   deviceCompliant = true
-  stepUpMfaAge = 2 phút
-  => Deny theo chính sách giờ làm việc minh họa
+  stepUpMfaAge = 2 minutes
+  => Deny under the illustrative business-hours policy
 ```
 
-Không được lấy kết quả `Permit` của request A rồi tái sử dụng cho request B chỉ vì subject, action và resource giống nhau.
+You must not take the `Permit` result from request A and reuse it for request B merely because the subject, action, and resource are identical.
 
-## 3. Danh mục environment attribute và nguồn tin cậy
+## 3. Catalog of environment attributes and trusted sources
 
-| Thuộc tính | Ví dụ giá trị | Nguồn xác minh thích hợp | Điểm cần cảnh giác |
+| Attribute | Example value | Appropriate verification source | Pitfalls to watch for |
 | --- | --- | --- | --- |
-| **Thời gian** | `serverTime=...` | Đồng hồ server được đồng bộ | Không tin thời gian trình duyệt, sai timezone/DST |
-| **Khung giờ nghiệp vụ** | `businessWindowOpen=true` | Service/policy lịch làm việc, timezone tenant đã cấu hình đáng tin | Ngày nghỉ, ca đêm, thay đổi lịch và cutoff |
-| **Vùng mạng** | `networkZone=corp` | Gateway/ingress có xác thực, cấu hình trusted proxy, hạ tầng mạng | IP spoof, forwarded headers, NAT, proxy, VPN |
-| **Tình trạng thiết bị** | `deviceCompliant=true` | MDM/EDR/attestation hoặc broker xác minh phù hợp | Bản tin cũ, thiết bị bị thu hồi, device ID giả |
-| **Mức xác thực phiên** | `mfaVerifiedAt`, `assuranceLevel` | IdP/session server đã xác minh claim đúng issuer/audience | MFA cũ, claim tự gửi hoặc token sai mục đích |
-| **Vị trí** | Quốc gia/vùng hoặc một khu vực cho phép | Nguồn định vị và độ tin cậy được đánh giá | IP geolocation là ước lượng; VPN/di động gây sai |
-| **Rủi ro phiên** | `riskLevel=low` | Risk engine có nguồn sự kiện và phiên bản mô hình | False positive/negative, dữ liệu trễ |
-| **Trạng thái vận hành** | `changeFreeze=true` | Config/service quản trị có kiểm soát | Flag do caller tự khai, cache cũ |
-| **Kênh truy cập** | `accessChannel=admin-console` | Gateway/ứng dụng xác nhận luồng, credential scope | Header tự khai, dùng kênh làm “quyền” thay vì context |
+| **Time** | `serverTime=...` | Synchronized server clock | Never trust browser time, wrong timezone/DST |
+| **Business window** | `businessWindowOpen=true` | Calendar/schedule service or policy, trusted tenant timezone config | Holidays, night shifts, schedule changes, and cutoffs |
+| **Network zone** | `networkZone=corp` | Authenticated gateway/ingress, trusted proxy config, network infrastructure | IP spoofing, forwarded headers, NAT, proxies, VPNs |
+| **Device posture** | `deviceCompliant=true` | MDM/EDR/attestation or appropriate verification broker | Stale reports, revoked devices, spoofed device IDs |
+| **Session assurance level** | `mfaVerifiedAt`, `assuranceLevel` | IdP/session server with verified claims, issuer, and audience | Stale MFA, self-asserted claims, or wrong-purpose tokens |
+| **Location** | Country/region or allowed area | Assessed geolocation source and confidence level | IP geolocation is an estimate; VPNs/mobile networks distort it |
+| **Session risk** | `riskLevel=low` | Risk engine with documented event sources and model version | False positives/negatives, delayed telemetry |
+| **Operational state** | `changeFreeze=true` | Controlled config/administration service | Caller-asserted flags, stale caches |
+| **Access channel** | `accessChannel=admin-console` | Gateway/app confirming flow and credential scope | Self-asserted headers, treating channel as a “permission” instead of context |
 
-Không cần dùng tất cả thuộc tính trên cho mọi action. Càng nhiều điều kiện động càng tăng độ phức tạp, độ trễ và nguy cơ false deny. Hãy chọn những thuộc tính **có khả năng giảm rủi ro thực sự** và định nghĩa nguồn dữ liệu của chúng trước khi đưa vào policy.
+You do not need every attribute above for every action. More dynamic conditions increase complexity, latency, and false-deny risk. Choose attributes that **genuinely reduce risk** and define their data sources before adding them to policies.
 
-## 4. Thuộc tính thời gian: giờ server, timezone và ranh giới
+## 4. Time attributes: server clock, timezone, and boundaries
 
-Điều kiện “chỉ cho phép từ 09:00 đến 18:00” dễ bị triển khai sai nếu không xác định:
+A rule like “allow only from 09:00 to 18:00” is easy to implement incorrectly unless you specify:
 
-1. **Timezone nào?** Theo tenant, chi nhánh, người dùng hay UTC?
-2. **Ngày nào?** Ngày làm việc, cuối tuần, ngày nghỉ, ca đêm?
-3. **Quy tắc biên?** 09:00 có tính; 18:00 có tính hay không? Nên định nghĩa rõ `[09:00, 18:00)`.
-4. **Giờ đổi do DST?** Một số vùng có giờ mùa hè; không cộng offset UTC cố định.
-5. **Lịch được phê duyệt từ đâu?** Không lấy `timezone` và `workingHours` từ input client làm quyền.
-6. **Một request dài vượt biên giờ?** Kiểm tra lúc bắt đầu, lúc commit hoặc tại từng giai đoạn theo độ nhạy cảm.
+1. **Which timezone?** Tenant, branch, user, or UTC?
+2. **Which days?** Weekdays, weekends, holidays, night shifts?
+3. **Boundary rules?** Is 09:00 inclusive; is 18:00 inclusive or exclusive? Explicitly define `[09:00, 18:00)`.
+4. **DST transitions?** Some regions observe Daylight Saving Time; do not add a fixed UTC offset.
+5. **Where is the approved schedule sourced?** Never accept `timezone` and `workingHours` from client input as authoritative.
+6. **Long-running requests crossing a boundary?** Check at start, at commit, or per stage depending on sensitivity.
 
-Ví dụ, để không viết logic timezone rời rạc trong mỗi endpoint, một dịch vụ lịch đã kiểm soát có thể trả:
+For example, to avoid scattering timezone logic across every endpoint, a controlled calendar service can return:
 
 ```json
 {
@@ -120,154 +120,154 @@ Ví dụ, để không viết logic timezone rời rạc trong mỗi endpoint, m
 }
 ```
 
-Đây là **dữ liệu minh họa**, không phải kết quả lịch thực tế. Trường `nextBoundaryAt` đặc biệt hữu ích cho cache: một `Permit` dựa vào giờ làm việc **không được** có TTL vượt qua thời điểm điều kiện có thể đổi, trừ khi policy có một cơ chế tái xác minh tương đương.
+This is **illustrative data**, not an actual calendar response. The `nextBoundaryAt` field is especially useful for caching: a `Permit` relying on business hours **must not** have a TTL extending past the time when the condition can flip, unless policy enforces an equivalent re-verification mechanism.
 
-### Không trộn giờ client với giờ server
+### Do not mix client time with server time
 
 ```ts
-// SAI: thời điểm người dùng gửi lên có thể tự ý thay đổi.
+// WRONG: the timestamp sent by the user can be altered arbitrarily.
 const hour = new Date(request.body.clientTime).getHours();
 if (hour >= 9 && hour < 18) allowApprove();
 
-// ĐÚNG VỀ HƯỚNG THIẾT KẾ:
-// server clock + lịch tenant đã xác minh -> businessWindowOpen
+// RIGHT DIRECTION IN DESIGN:
+// server clock + verified tenant calendar -> businessWindowOpen
 const window = await trustedBusinessCalendar.evaluate({
   tenantId: resource.tenantId,
   evaluatedAtMs: Date.now()
 });
-// Bước tiếp theo vẫn cần kiểm tra role, resource, action, context.
+// Next steps must still verify role, resource, action, and context.
 ```
 
-Ngay cả với đồng hồ server, nên có cơ chế theo dõi lệch giờ giữa các node. Khi chính sách có ranh giới chặt, phải quyết định cách xử lý khi đồng hồ không đủ tin cậy thay vì mặc định cấp quyền.
+Even with a server clock, monitor clock drift across nodes. When a policy enforces tight boundaries, decide how to handle an untrusted clock rather than defaulting to granting access.
 
-## 5. Thuộc tính mạng: địa chỉ IP, trusted proxy và “mạng nội bộ”
+## 5. Network attributes: IP addresses, trusted proxies, and “internal network”
 
-`clientIp` có thể được sử dụng như một **tín hiệu** của policy, nhưng không phải giấy chứng nhận danh tính hay quyền.
+`clientIp` can serve as a policy **signal**, but it is neither an identity credential nor a permission.
 
-**Một tình huống dễ sai:**
+**An easy mistake to make:**
 
 ```ts
-// SAI nếu API truy cập trực tiếp hoặc proxy không kiểm soát header.
+// WRONG if the API is directly reachable or proxies do not sanitize headers.
 const clientIp = request.headers["x-forwarded-for"];
 if (String(clientIp).startsWith("10.")) {
   return "Permit";
 }
 ```
 
-Caller có thể tự gửi `X-Forwarded-For` khi hạ tầng không cấu hình tin cậy hoặc một hop ở giữa không xóa/ghi lại header đúng cách. Dải IP private cũng không chứng minh người dùng ở “văn phòng” trong mọi kiến trúc. NAT, reverse proxy, CDN, IPv6, VPN và service mesh đều làm thay đổi cách nhìn địa chỉ.
+Callers can forge `X-Forwarded-For` when infrastructure lacks trusted-proxy configuration or an intermediate hop fails to strip/overwrite the header properly. Private IP ranges also do not prove a user is “in the office” in every architecture. NAT, reverse proxies, CDNs, IPv6, VPNs, and service meshes all alter observed addresses.
 
-### Cách tạo network attribute đáng tin hơn
+### Building more trustworthy network attributes
 
-- Xác định các hop proxy/ingress **được phép tin**, cấu hình proxy chỉ chấp nhận hoặc ghi lại forwarded headers theo quy tắc rõ ràng.
-- Ở gateway, xác minh kết nối/identity giữa các thành phần khi phù hợp (ví dụ mTLS đối với workload), rồi chuẩn hóa metadata có nguồn gốc.
-- Tạo `networkZone` hoặc `accessPath` từ dữ liệu đã xác minh; không để ứng dụng nhận raw string từ client và gọi đó là “trusted”.
-- Trên mỗi đường gọi HTTP, gRPC, job hoặc nội bộ, có quy tắc kiểm tra tương đương; không đặt niềm tin vào tên route hoặc origin CORS.
-- Với yêu cầu độ tin cậy cao, kết hợp mạng với **identity, device posture, permission và bối cảnh phiên**, không dùng kết nối VPN như giấy phép truy cập tất cả.
+- Identify **trusted** proxy/ingress hops and configure proxies to accept or rewrite forwarded headers strictly per explicit rules.
+- At the gateway, verify peer connections/identities where appropriate (such as mTLS for workloads), then normalize provenance-tagged metadata.
+- Derive `networkZone` or `accessPath` from verified data; never let the application accept a raw client string and label it “trusted”.
+- Enforce equivalent checks across HTTP, gRPC, background jobs, and internal call paths; never place trust in route names or CORS origins.
+- For high-assurance requirements, combine network context with **identity, device posture, permissions, and session context** rather than treating VPN connectivity as a blanket pass.
 
-Một thuộc tính `networkZone="corp"` có thể giúp **thu hẹp** quyền đối với thao tác bảo trì, nhưng nếu actor không có `system:deploy` hoặc tenant scope đúng thì kết quả vẫn là `Deny`.
+A `networkZone="corp"` attribute can **restrict** a maintenance operation, yet if the actor lacks `system:deploy` or the right tenant scope, the result must still be `Deny`.
 
-## 6. Thiết bị, vị trí, phiên và rủi ro: ý nghĩa cùng giới hạn
+## 6. Device, location, session, and risk: meaning and limitations
 
 ### Device posture
 
-`deviceCompliant` có thể dựa trên chính sách MDM/EDR: thiết bị có đăng ký, được mã hóa, có cấu hình tối thiểu, không bị thu hồi và báo cáo đủ mới. PDP cần biết **ai phát hành**, **thiết bị nào gắn với phiên** và **bằng chứng còn hiệu lực tới lúc nào**.
+`deviceCompliant` may come from MDM/EDR policy: the device is enrolled, encrypted, meets baseline configuration, is not revoked, and has a sufficiently recent report. The PDP needs to know **who issued it**, **which device is bound to the session**, and **how long the evidence remains valid**.
 
-Một cờ `deviceCompliant=true` trong cookie tự sửa hoặc body JSON là không có giá trị bảo mật. Trường hợp thiết bị không báo cáo trạng thái phải được xử lý thành **thiếu/không sẵn sàng**, không tự suy đoán compliant.
+A `deviceCompliant=true` flag in a user-modifiable cookie or JSON body has zero security value. Devices failing to report posture must be treated as **missing/unavailable**, not assumed compliant.
 
-### Vị trí
+### Location
 
-Địa chỉ IP suy ra địa lý chỉ là một **ước lượng**; VPN, mạng di động, proxy và lỗi cơ sở dữ liệu có thể khiến vị trí sai. Một yêu cầu tại nhà không nhất thiết là tấn công; không nên biến vị trí ước lượng thành bằng chứng tuyệt đối về nơi ở hay danh tính của người dùng. Với quyết định quan trọng, xác định độ tin cậy tối thiểu, các kênh thay thế và tác động tới quyền riêng tư.
+Geolocation inferred from an IP address is only an **estimate**; VPNs, cellular networks, proxies, and database inaccuracies can produce wrong locations. A request from home is not inherently an attack; estimated location should not be treated as absolute proof of physical presence or identity. For consequential decisions, define minimum confidence thresholds, fallback channels, and privacy impact.
 
-### Assurance và step-up
+### Assurance and step-up
 
-`mfaVerifiedAt` cho biết thời điểm MFA/step-up được **server hoặc IdP đáng tin chứng nhận**. Khi yêu cầu action đặc quyền, policy có thể quy định MFA không quá 5 phút — đây chỉ là **ví dụ học thuật**, không phải chuẩn cho mọi ứng dụng. Cần kiểm tra đúng phiên/principal, phương thức hợp lệ, thời điểm server và khả năng token đã bị thu hồi.
+`mfaVerifiedAt` records when MFA/step-up was **certified by a trusted server or IdP**. For privileged actions, a policy might require MFA within the last 5 minutes—this is strictly an **academic example**, not a universal rule for every application. You must verify the right session/principal, valid authentication method, server timestamp, and whether the token/session has been revoked.
 
-MFA hợp lệ **không tạo ra** permission `member:grant-admin` cho một `viewer`; nó chỉ đáp ứng một điều kiện bổ sung khi subject đã có quyền phù hợp.
+Valid MFA **does not create** the `member:grant-admin` permission for a `viewer`; it merely satisfies an additional condition when the subject already holds the appropriate permission.
 
 ### Risk score
 
-Một risk engine có thể dùng tốc độ truy cập, tín hiệu bất thường của phiên, thông tin xác thực và dấu hiệu thiết bị để đưa ra `low/medium/high`. Nếu policy chỉ cho xuất dữ liệu khi `riskLevel=low`, cả `high` lẫn `unknown` đều không được âm thầm biến thành `low`.
+A risk engine might combine access velocity, session anomalies, authentication signals, and device indicators to output `low/medium/high`. If policy allows data export only when `riskLevel=low`, neither `high` nor `unknown` may silently degrade into `low`.
 
-Rủi ro là tín hiệu **có sai số** và có thể thay đổi nhanh; cần kiểm thử false positive, tác động tới người dùng và luồng xác minh lại/khôi phục quyền phù hợp. Tránh lưu quá nhiều dữ liệu nhạy cảm chỉ để giải thích một risk score.
+Risk is a **probabilistic signal** that can change rapidly; you must test for false positives, user impact, and proper re-verification/recovery flows. Avoid storing excessive sensitive data solely to explain a risk score.
 
-## 7. Xây dựng “attribute contract” cho môi trường
+## 7. Building an environment “attribute contract”
 
-Một **attribute contract** xác định thuộc tính nào cần cho từng action, giá trị hợp lệ, nguồn tin cậy và độ tươi. Ví dụ:
+An **attribute contract** defines which attributes each action requires, valid values, trusted sources, and freshness limits. Example:
 
-| Action | Environment bắt buộc trong chính sách minh họa | Khi thiếu/không tin cậy |
+| Action | Required environment in illustrative policy | When missing/untrusted |
 | --- | --- | --- |
-| `document:read-summary` | Có thể chỉ cần ngữ cảnh phiên server đã xác thực | Không tự thêm yêu cầu device/risk nếu policy không dùng |
-| `document:export` | Device compliant, MFA mới, risk level thích hợp | Không `Permit` nếu không xác minh được trường bắt buộc |
-| `invoice:approve` | Giờ nghiệp vụ hợp lệ, MFA mới, device compliant, risk low | Không `Permit`; có thể `Indeterminate` nếu PIP lỗi |
-| `member:grant-admin` | Step-up, thời hạn phê duyệt, kênh/quy trình được kiểm soát | Không `Permit`; không mặc định dùng role để bỏ qua |
-| `system:deploy` | Thời điểm change window, môi trường đích, tình trạng change freeze | Không `Permit` khi điều kiện vận hành bắt buộc không đáp ứng |
+| `document:read-summary` | Server-authenticated session context may suffice | Do not invent device/risk requirements if policy does not use them |
+| `document:export` | Compliant device, fresh MFA, appropriate risk level | Do not `Permit` if required fields cannot be verified |
+| `invoice:approve` | Valid business window, fresh MFA, compliant device, low risk | Do not `Permit`; may return `Indeterminate` if PIP fails |
+| `member:grant-admin` | Step-up auth, approval window, controlled channel/workflow | Do not `Permit`; never bypass via role alone |
+| `system:deploy` | Change window timing, target environment, change-freeze status | Do not `Permit` when mandatory operational conditions are unmet |
 
-Hợp đồng nên xác định ít nhất:
+At a minimum, the contract should specify:
 
-- **Tên/kiểu/miền giá trị**: `businessWindowOpen: boolean`, `riskLevel: low|medium|high`; không chấp nhận chuỗi `"true"` như boolean.
-- **Nguồn/provenance**: server clock, IdP, MDM, risk engine, gateway được phép tin; xử lý trường hợp nguồn tranh chấp.
-- **Độ tươi/expiry**: `observedAt`, `validUntil` hoặc revision; quyết định sẽ hết hạn khi bằng chứng hết hạn.
-- **Phạm vi gắn kết**: chủ thể, phiên, thiết bị, tenant, action và resource nào mà kết quả có ý nghĩa.
-- **Lỗi**: thiếu, sai kiểu, quá hạn, PIP timeout và trạng thái chưa xác định được mô hình hóa ra sao.
-- **Phiên bản contract/policy**: đảm bảo thay đổi schema không khiến hệ thống bỏ qua kiểm tra.
+- **Name/type/value domain**: `businessWindowOpen: boolean`, `riskLevel: low|medium|high`; do not accept the string `"true"` as a boolean.
+- **Source/provenance**: trusted server clock, IdP, MDM, risk engine, gateway; handling conflicting sources.
+- **Freshness/expiry**: `observedAt`, `validUntil`, or revision; decisions expire when evidence expires.
+- **Binding scope**: which subject, session, device, tenant, action, and resource the evidence applies to.
+- **Failure semantics**: how missing, invalid type, expired, PIP timeout, and unknown states are modeled.
+- **Contract/policy version**: ensures schema changes do not cause checks to be silently skipped.
 
-### Missing khác false, 0 và lỗi nguồn
+### Missing differs from false, 0, and source errors
 
-| Dữ liệu | Ý nghĩa đúng |
+| Data | Correct meaning |
 | --- | --- |
-| `{kind:"ok", value:false}` cho `deviceCompliant` | Có bằng chứng thiết bị **không** compliant ⇒ `Deny` |
-| `{kind:"missing"}` | Không có dữ liệu cần thiết ⇒ không được giả định `true` |
-| `{kind:"invalid"}` | Sai kiểu/giá trị ⇒ không dùng cho cấp quyền |
-| `{kind:"unavailable"}` | Nguồn dữ liệu lỗi ⇒ không cấp quyền khi trường đó bắt buộc |
-| `riskScore=0` có schema hợp lệ | Giá trị điểm bằng 0, **không** phải “không có score” |
+| `{kind:"ok", value:false}` for `deviceCompliant` | Evidence exists that device is **not** compliant ⇒ `Deny` |
+| `{kind:"missing"}` | Required data absent ⇒ must not assume `true` |
+| `{kind:"invalid"}` | Invalid type/value ⇒ cannot be used to grant access |
+| `{kind:"unavailable"}` | Data source errored ⇒ do not grant access when field is required |
+| `riskScore=0` with valid schema | Score value is 0, **not** “no score” |
 
-Đừng dùng `if (!riskScore)` để kết luận score thiếu: `0` có thể là giá trị hợp lệ. Đừng dùng `deviceCompliant ?? true` hoặc `riskLevel ?? "low"` để “giữ hệ thống hoạt động” — đây là lỗi **fail-open**.
+Never use `if (!riskScore)` to conclude a score is missing: `0` can be a valid value. Never use `deviceCompliant ?? true` or `riskLevel ?? "low"` to “keep the system running”—that is a **fail-open** vulnerability.
 
-## 8. Thiết kế luồng PEP – PDP – PIP cho environment attribute
+## 8. Designing the PEP – PDP – PIP flow for environment attributes
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant E as PEP / API
-    participant I as PIP môi trường
+    participant I as Environment PIP
     participant D as PDP
     participant R as Repository / DB
     C->>E: POST /invoices/{id}/approve
-    E->>E: Xác thực actor, parse action
-    E->>R: Tải invoice và tenant thật
+    E->>E: Authenticate actor, parse action
+    E->>R: Load invoice and real tenant
     R-->>E: Invoice + version
-    E->>I: Lấy business window, MFA, device, risk
-    I-->>E: Facts đã xác minh + provenance + độ tươi
+    E->>I: Fetch business window, MFA, device, risk
+    I-->>E: Verified facts + provenance + freshness
     E->>D: Subject + action + resource + context
     D-->>E: Permit/Deny/Indeterminate + policy version
-    alt Permit và guard hợp lệ
-      E->>R: Ghi với transaction/guard
-      R-->>E: COMMITTED hoặc CONFLICT
-      E-->>C: Response theo kết quả thực thi
-    else Không Permit
-      E-->>C: Không thực thi, lỗi an toàn
+    alt Permit and guards valid
+      E->>R: Write with transaction/guard
+      R-->>E: COMMITTED or CONFLICT
+      E-->>C: Response per execution outcome
+    else Not Permit
+      E-->>C: Do not execute, safe error
     end
 ```
 
-Trong hệ thống thật, các thành phần có thể cùng nằm trong một service. Điểm cốt lõi là PEP chỉ cho hành động xảy ra sau một `Permit` đáng tin; PIP cung cấp dữ liệu **được xác minh** và PDP có logic rõ ràng cho các thuộc tính vắng mặt hoặc quá hạn.
+In a real system, these components may live inside a single service. The core principle is that the PEP allows the action to proceed only after a trustworthy `Permit`; the PIP supplies **verified** data, and the PDP has explicit logic for absent or stale attributes.
 
-**Không chuyển việc xác minh sang frontend.** UI có thể cảnh báo “hãy xác thực lại MFA” hoặc “thiết bị không đủ điều kiện”, nhưng gọi API trực tiếp vẫn phải qua PEP ở server.
+**Do not offload verification to the frontend.** The UI may warn “please re-verify MFA” or “device does not meet requirements,” yet direct API calls must still pass through the server-side PEP.
 
-## 9. Ví dụ TypeScript: chính sách duyệt hóa đơn có environment attribute
+## 9. TypeScript example: invoice approval policy with environment attributes
 
-Ta thiết kế **chính sách ví dụ**, không phải quy định áp dụng cho mọi sản phẩm:
+Let us design an **illustrative policy**, not a prescription for every product:
 
-1. Principal đã xác thực, tài khoản `active`, role `approver` hiệu lực trong **tenant thật** của invoice.
-2. Invoice có trạng thái `submitted`, không do actor tạo, số tiền `amountMinor` không vượt `approvalLimitMinor` của actor.
-3. `businessWindowOpen=true` từ lịch nghiệp vụ đáng tin.
-4. `deviceCompliant=true` từ nguồn posture đáng tin.
-5. `riskLevel="low"` từ risk engine đủ mới.
-6. `mfaVerifiedAtMs` được xác minh, không ở tương lai và cách thời điểm server **ít hơn 5 phút**.
-7. Khi thuộc tính môi trường cần thiết thiếu/invalid/unavailable/quá cũ, kết quả là `Indeterminate`; PEP **không thực thi**. Khi thuộc tính đầy đủ nhưng điều kiện sai, trả `Deny`.
+1. Principal is authenticated, account is `active`, and `approver` role is active in the invoice's **real tenant**.
+2. Invoice is in `submitted` status, not created by the actor, and `amountMinor` does not exceed the actor's `approvalLimitMinor`.
+3. `businessWindowOpen=true` from a trusted business calendar.
+4. `deviceCompliant=true` from a trusted posture source.
+5. `riskLevel="low"` from a sufficiently fresh risk engine.
+6. `mfaVerifiedAtMs` is verified, not in the future, and **under 5 minutes** from server time.
+7. When a required environment attribute is missing/invalid/unavailable/stale, the result is `Indeterminate`; PEP **does not execute**. When attributes are complete but conditions fail, return `Deny`.
 
-Chú ý: action được kiểm tra là `invoice:approve`; quyền đọc invoice hoặc vai trò ở tenant khác không thể thay thế.
+Note: the evaluated action is `invoice:approve`; permission to read invoices or a role in another tenant cannot substitute for it.
 
-### Kiểu dữ liệu: mô hình hóa trạng thái của bằng chứng
+### Data types: modeling evidence state
 
 ```ts
 type Fact<T> =
@@ -305,8 +305,8 @@ type Decision =
   | { effect: "Deny"; reason: "BUSINESS_RULE_OR_CONTEXT_DENIED" }
   | { effect: "Indeterminate"; reason: "ENV_ATTRIBUTE_UNAVAILABLE" };
 
-const MAX_SIGNAL_AGE_MS = 30 * 1000; // ví dụ: 30 giây
-const MAX_MFA_AGE_MS = 5 * 60 * 1000; // ví dụ: 5 phút
+const MAX_SIGNAL_AGE_MS = 30 * 1000; // example: 30 seconds
+const MAX_MFA_AGE_MS = 5 * 60 * 1000; // example: 5 minutes
 
 function knownFresh<T>(
   fact: Fact<T>,
@@ -323,9 +323,9 @@ function knownFresh<T>(
 }
 ```
 
-Kiểu `Fact<T>` phân biệt **đã xác minh giá trị** với **thiếu/sai/không tải được**. Dữ liệu `kind:"ok"` phải được **parser và nguồn tin cậy ở server** xác minh trước khi gọi hàm policy; TypeScript tự nó không chống được payload giả hoặc dữ liệu JS sai kiểu lúc runtime.
+The `Fact<T>` type distinguishes a **verified value** from **missing/invalid/unavailable**. Data with `kind:"ok"` must be verified by **server-side parsers and trusted sources** before invoking the policy function; TypeScript alone cannot protect against forged payloads or mistyped JS values at runtime.
 
-### Hàm quyết định
+### Decision function
 
 ```ts
 function decideApproval(
@@ -334,7 +334,7 @@ function decideApproval(
   env: Environment,
   nowMs: number
 ): Decision {
-  // Các thuộc tính subject/resource đã được parser server xác minh.
+  // Subject/resource attributes have already been verified by server parsers.
   if (
     principal.accountStatus !== "active" ||
     principal.role !== "approver" ||
@@ -350,7 +350,7 @@ function decideApproval(
     };
   }
 
-  // Các signal động phải đủ mới và có nguồn xác minh.
+  // Dynamic signals must be sufficiently fresh and from verified sources.
   if (
     !knownFresh(env.businessWindowOpen, nowMs, MAX_SIGNAL_AGE_MS) ||
     !knownFresh(env.deviceCompliant, nowMs, MAX_SIGNAL_AGE_MS) ||
@@ -392,20 +392,20 @@ function decideApproval(
 }
 ```
 
-**Chi tiết quan trọng:** Có hai đồng hồ khác nhau cần phân biệt. `observedAtMs` là thời điểm PIP lấy/xác minh **fact**; `mfaVerifiedAtMs.value` là thời điểm diễn ra **MFA**. Một bản ghi MFA có thể vừa được PIP tải nhưng bản thân lần xác thực đã quá 5 phút. Code kiểm tra **cả độ tươi của fact lẫn tuổi của bằng chứng MFA**.
+**Important detail:** There are two distinct clocks to keep separate. `observedAtMs` is when the PIP fetched/verified the **fact**; `mfaVerifiedAtMs.value` is when **MFA** actually took place. An MFA record might have just been loaded by the PIP while the authentication event itself is over 5 minutes old. The code checks **both fact freshness and MFA evidence age**.
 
-Các giả định an toàn để ví dụ có ý nghĩa:
+Security assumptions for this example to be meaningful:
 
-- `Principal`, `Invoice` và mỗi `Fact.kind="ok"` là **dữ liệu server đã xác minh**, bao gồm tính hợp lệ của enum, số tiền, hạn mức và thời gian. Không được đưa trực tiếp request body vào hàm.
-- `source` không phải chuỗi client muốn điền gì cũng được; lớp thu thập phải kiểm tra nguồn được phép cho **từng loại attribute**, chữ ký/phiên/binding khi cần.
-- `businessWindowOpen` phải được tính theo timezone/lịch được phê duyệt và không được giữ kết quả `true` sau ranh giới của cửa sổ thời gian, dù timestamp lấy fact còn mới.
-- Một rủi ro/tín hiệu an ninh có thể thay đổi nhanh hơn 30 giây. Giá trị TTL minh họa cần điều chỉnh theo chính sách và cam kết thu hồi thực tế.
-- Tình huống có rule `Deny` độc lập (ví dụ role không phải approver) có thể trả `Deny` ngay cả khi môi trường không tải được. Nhưng **không được Permit** khi thiếu bất kỳ thuộc tính bắt buộc nào của nhánh cho phép.
+- `Principal`, `Invoice`, and every `Fact.kind="ok"` represent **server-verified data**, including validation of enums, amounts, limits, and timestamps. Never pass a request body directly into the function.
+- `source` is not an arbitrary string filled by the client; the collection layer must verify allowed sources per **attribute type**, along with signatures/session/binding as needed.
+- `businessWindowOpen` must be computed using an approved timezone/calendar and must not stay `true` past the window boundary, even if the fact-fetch timestamp is still recent.
+- Risk/security signals can change faster than 30 seconds. The illustrative TTL must be tuned to real policy and revocation guarantees.
+- Cases with an independent `Deny` rule (such as a non-approver role) may return `Deny` even if environment loading fails. However, **never return Permit** when any required attribute on the allow branch is missing.
 
-### Tích hợp tại PEP server
+### Server PEP integration
 
 ```ts
-// Pseudocode: service, repository, transaction do ứng dụng triển khai.
+// Pseudocode: service, repository, and transaction implemented by the app.
 const actor = await authenticateRequest(request);
 if (!actor) return reply.status(401).send({ error: "UNAUTHENTICATED" });
 
@@ -417,7 +417,7 @@ if (!principal) {
   return reply.status(403).send({ error: "ACCESS_DENIED" });
 }
 
-// PIP trả facts đã validate/provenance; không nhận cờ do client tự khai.
+// PIP returns validated/provenance-tagged facts; rejects client-asserted flags.
 let env: Environment;
 try {
   env = await environmentPip.loadTrustedFacts({
@@ -428,7 +428,7 @@ try {
   });
 } catch {
   await auditEnvironmentPipFailure(principal.id, invoice.id);
-  // Không dùng mặc định true hoặc Permit cũ khi nguồn môi trường lỗi.
+  // Do not default to true or reuse stale Permit when environment source fails.
   return reply.status(503).send({ error: "ACCESS_NOT_GRANTED" });
 }
 
@@ -443,7 +443,7 @@ await auditAuthorizationDecision({
 });
 
 if (decision.effect !== "Permit") {
-  // Indeterminate không thành Permit. Public response không lộ rule/PII.
+  // Indeterminate never becomes Permit. Public response hides rules/PII.
   return reply.status(
     decision.effect === "Indeterminate" ? 503 : 403
   ).send({ error: "ACCESS_NOT_GRANTED" });
@@ -461,13 +461,13 @@ if (!result.committed) {
 return reply.status(200).send({ data: { id: invoice.id, status: "approved" } });
 ```
 
-Đây là **giả mã kiến trúc**, không phải TypeScript chạy độc lập. `environmentPip.loadTrustedFacts` phải xử lý lỗi nguồn thành trạng thái không đủ bằng chứng, không được trả object mang `kind:"ok"` giả. `approveWithGuards` phải bảo đảm các điều kiện bảo mật còn đúng **tại bước ghi**; chỉ kiểm tra version của invoice không đủ nếu role, thiết bị hoặc session bị thu hồi đồng thời.
+This is **architectural pseudocode**, not standalone runnable TypeScript. `environmentPip.loadTrustedFacts` must map source failures to insufficient-evidence states and never fabricate `kind:"ok"` objects. `approveWithGuards` must guarantee security conditions remain valid **at write time**; checking only the invoice version is insufficient if the role, device, or session is revoked concurrently.
 
-Nếu hành động rủi ro cao cần bảo đảm chặt, hãy thiết kế **transaction/locking/version** cho tài nguyên và quyền, hoặc áp dụng cơ chế xác minh lại ngay trước commit. Khi không thể giữ môi trường đồng nhất trong toàn bộ transaction, sản phẩm phải xác định giới hạn độ trễ và hậu quả được chấp nhận.
+If a high-risk action needs strong guarantees, design **transactions/locking/versioning** across both resources and permissions, or re-verify immediately before commit. When the environment cannot be held consistent across the whole transaction, the product must define acceptable latency bounds and consequences.
 
-## 10. Quy tắc policy: kết hợp role, resource và environment
+## 10. Policy rules: combining role, resource, and environment
 
-Thực tế, policy có thể diễn đạt:
+In practice, a policy can be expressed as:
 
 ```text
 PERMIT invoice:approve IF
@@ -483,46 +483,46 @@ PERMIT invoice:approve IF
 ELSE do not Permit
 ```
 
-Đây là **pseudo-policy**, không phải ngôn ngữ của một PDP cụ thể. Khi sử dụng một policy engine thật, phải biết engine đó xử lý `undefined`, null, lỗi hàm, `NotApplicable`, `Indeterminate` và thuật toán gộp rule ra sao.
+This is **pseudo-policy**, not the syntax of a specific PDP. When using a real policy engine, understand how it handles `undefined`, null, function errors, `NotApplicable`, `Indeterminate`, and rule combining algorithms.
 
-### Environment là điều kiện bổ sung, không phải lối tắt
+### Environment is an additional condition, not a shortcut
 
-Sai:
+Wrong:
 
 ```ts
 if (environment.networkZone === "corp") {
-  return "Permit"; // Bỏ qua actor, action, tenant và resource
+  return "Permit"; // Ignores actor, action, tenant, and resource
 }
 ```
 
-Đúng về mặt nguyên tắc:
+Right in principle:
 
 ```text
-Permit = có quyền đúng action
-         AND có quyền trên resource thật
-         AND tenant/relationship hợp lệ
-         AND environment thỏa policy
-         AND không có rule Deny ưu tiên cao hơn
+Permit = authorized for the exact action
+         AND authorized on the real resource
+         AND valid tenant/relationship
+         AND environment satisfies policy
+         AND no higher-priority Deny rule applies
 ```
 
-Không giả định mọi rule trong một hệ thống đều dùng phép `AND` đơn giản; có thể có chính sách phê duyệt khẩn cấp hoặc role đặc biệt được định nghĩa tường minh. Nhưng mọi ngoại lệ phải có **scope, người phê duyệt, thời hạn và kiểm toán**, không phát sinh do một attribute thiếu.
+Do not assume every rule in a system uses simple `AND`; there may be explicit emergency-approval policies or special roles. Yet every exception must have an explicit **scope, approver, expiration, and audit trail**, never emerging accidentally from a missing attribute.
 
-## 11. Environment biến động, cache và thu hồi quyền
+## 11. Volatile environments, caching, and permission revocation
 
-Quyết định ABAC có thể đúng tại thời điểm `t0` nhưng sai tại `t1`:
+An ABAC decision can be valid at `t0` and invalid at `t1`:
 
-- Khung giờ kết thúc.
-- MFA quá 5 phút.
-- Thiết bị mất trạng thái compliant.
-- Risk engine nâng mức rủi ro phiên.
-- User rời tenant, role bị thu hồi hoặc resource đổi owner/tenant.
-- Chính sách hoặc lịch vận hành chuyển sang `changeFreeze`.
+- The business window closes.
+- MFA exceeds 5 minutes.
+- Device loses compliant status.
+- Risk engine raises session risk level.
+- User leaves the tenant, role is revoked, or resource changes owner/tenant.
+- Policy or operational calendar switches to `changeFreeze`.
 
-Vì vậy, **decision cache key** không thể chỉ gồm `subjectId:action:resourceId` nếu quyết định còn phụ thuộc môi trường. Cần một chiến lược phản ánh context/policy và độ tươi; ví dụ key gồm tenant, subject, action, resource, policy version, revision quyền và một phiên bản có ý nghĩa của môi trường. Không phải mọi attribute động đều nên đưa nguyên văn vào key (tránh PII và bùng nổ cardinality).
+Therefore, a **decision cache key** cannot consist only of `subjectId:action:resourceId` if the decision depends on environment. You need a strategy reflecting context/policy and freshness—for instance, keys incorporating tenant, subject, action, resource, policy version, permission revision, and a meaningful environment version. Not every dynamic attribute belongs verbatim in the key (avoid PII and cardinality explosions).
 
-### TTL phải bị chặn bởi thời hạn yếu tố ngắn nhất
+### TTL must be bounded by the shortest-lived factor
 
-Với quyết định `Permit` dựa vào MFA, giờ nghiệp vụ, device posture và role, thời hạn có hiệu lực an toàn không được vượt qua:
+For a `Permit` decision relying on MFA, business hours, device posture, and role, its safe validity period cannot exceed:
 
 ```text
 validUntil = min(
@@ -535,23 +535,23 @@ validUntil = min(
 )
 ```
 
-Đây là **công thức khái niệm**; nếu nguồn không cung cấp expiry đáng tin hoặc cần thu hồi tức thời, hệ thống có thể phải tái đánh giá trực tiếp, dùng version/invalidation hoặc không cache `Permit` cho action đó.
+This is a **conceptual formula**; if a source does not provide trustworthy expirations or immediate revocation is required, the system may need direct re-evaluation, version/invalidation checks, or no caching of `Permit` for that action.
 
-**Không dùng một bản `Permit` cũ khi PIP gặp lỗi** chỉ vì thời hạn cache ứng dụng chưa hết, nếu không chứng minh được nó vẫn đáp ứng giới hạn thu hồi và ngữ cảnh. `Deny` cũng cần được cache có kiểm soát để không giữ từ chối quá lâu sau khi user được cấp quyền hợp lệ.
+**Do not reuse a stale `Permit` when a PIP fails** merely because an application cache TTL has not expired, unless you can prove it still respects revocation and context bounds. `Deny` decisions also need controlled caching so users are not kept locked out long after receiving valid permissions.
 
-### TOCTOU và tác vụ nền
+### TOCTOU and background jobs
 
-Giả sử enqueue export vào giờ làm việc nhưng worker chạy sau giờ. `202 Accepted` không tự chứng minh **job được phép xuất lúc chạy**. Policy phải quy định quyền kiểm tra ở giai đoạn enqueue, execute, status và download; hoặc sử dụng capability có phạm vi và thời hạn rõ ràng. Không dùng context của một request cũ để cho hành động nhạy cảm tiếp diễn vô hạn.
+Suppose an export is enqueued during business hours, but the worker executes after hours. `202 Accepted` does not prove **the job is authorized to export at execution time**. Policy must specify permission checks at enqueue, execute, status, and download stages—or use explicitly scoped, time-limited capabilities. Never use an old request's context to keep sensitive actions running indefinitely.
 
-Với request dài hoặc streaming, phải thiết kế chính sách khi posture/session thay đổi giữa chừng. Byte đã gửi không thể thu hồi; yêu cầu nhạy cảm có thể cần tái kiểm tra theo từng đoạn hoặc tách thành tài nguyên ít rủi ro hơn.
+For long-running requests or streaming, define policy behavior when posture/session changes mid-flight. Bytes already sent cannot be recalled; sensitive requests may require periodic re-checks or splitting into lower-risk resources.
 
-## 12. Bảo mật dữ liệu, quyền riêng tư và khả năng quan sát
+## 12. Data security, privacy, and observability
 
-Environment attribute dễ chứa thông tin nhạy cảm: địa chỉ IP, vị trí, thiết bị và lịch sử hành vi. Thu thập chỉ những tín hiệu cần cho policy; không giữ dữ liệu chi tiết hơn mục đích phân quyền.
+Environment attributes easily contain sensitive data: IP addresses, locations, device details, and behavioral history. Collect only signals required by policy; do not retain data more granular than needed for authorization.
 
-### Bằng chứng kiểm toán nên có gì?
+### What should audit evidence contain?
 
-Một audit event có thể lưu:
+An audit event might record:
 
 ```json
 {
@@ -571,109 +571,109 @@ Một audit event có thể lưu:
 }
 ```
 
-Đây là sự kiện **minh họa**. Log ở server cần có quyền truy cập giới hạn theo vai trò/tenant, thời hạn lưu theo chính sách và khả năng truy vết thay đổi policy. Không ghi access token, OTP, secret, toàn bộ lịch sử vị trí hoặc payload riêng tư chỉ để giải thích một `Deny`.
+This is an **illustrative** event. Server logs need role/tenant-scoped access control, policy-defined retention, and policy-change traceability. Never log access tokens, OTPs, secrets, full location histories, or private payloads solely to explain a `Deny`.
 
-**Response công khai không nên trả tất cả chi tiết môi trường.** Một lỗi `403` có thể trả `ACCESS_DENIED` cùng request ID; thông báo “cần xác thực lại” có thể được cung cấp khi policy cho phép mà không làm lộ tài nguyên. Đừng mặc định tiết lộ `riskScore`, địa chỉ IP đã đánh giá, nhóm ACL hoặc lý do nội bộ nếu caller không có quyền biết.
+**Public responses should not return all environment details.** A `403` error may return `ACCESS_DENIED` with a request ID; a “re-authentication required” prompt may be returned when policy permits without exposing resource existence. Do not expose `riskScore`, evaluated IP addresses, ACL groups, or internal reasons by default to callers not entitled to know them.
 
-### Tính minh bạch và trải nghiệm người dùng
+### Transparency and user experience
 
-Chính sách dựa vào vị trí/thiết bị có thể gây từ chối sai, đặc biệt với người làm việc từ xa hoặc công cụ hỗ trợ tiếp cận. Nên có luồng hỗ trợ rõ ràng: đăng nhập lại, đăng ký thiết bị, xác minh theo cách khác hoặc yêu cầu cấp quyền theo quy trình được phê duyệt. **Không giải quyết sự cố bằng cách bỏ qua kiểm tra môi trường** hoặc cấp quyền quản trị rộng.
+Location- or device-based policies can cause false denials, especially for remote workers or assistive tools. Provide clear support paths: re-authenticating, enrolling a device, alternative verification, or requesting access through an approved workflow. **Never resolve incidents by disabling environment checks** or granting broad admin privileges.
 
-## 13. Các lỗi phổ biến
+## 13. Common mistakes
 
-| Lỗi | Biểu hiện | Cách phòng ngừa |
+| Mistake | Manifestation | Prevention |
 | --- | --- | --- |
-| **Tin thời gian client** | User sửa `clientTime` để vào giờ hợp lệ | Dùng giờ server và lịch tin cậy |
-| **Tin X-Forwarded-For tùy ý** | Caller giả IP nội bộ | Cấu hình trusted proxy/gateway; chuẩn hóa IP |
-| **Tin device header/cookie** | `X-Device-Compliant:true` tạo quyền | Verify MDM/attestation gắn đúng phiên/thiết bị |
-| **Nhầm authentication với authorization** | MFA hợp lệ ⇒ cho thao tác admin | Role/action/resource/tenant vẫn phải được kiểm tra |
-| **Thiếu attribute thành true** | `deviceCompliant ?? true` | Missing/invalid/unavailable ⇒ không `Permit` |
-| **Nhầm 0 với missing** | `if (!riskScore)` | Kiểm tra kiểu và sự hiện diện riêng |
-| **Timezone sai** | Dùng offset UTC cố định cho mọi tenant | Chính sách timezone và lịch đã định, xử lý DST |
-| **Cache context thiếu** | `Permit` ban sáng dùng cho ca đêm | Chặn TTL, phiên bản context, revalidation |
-| **Thiếu phạm vi tenant** | Dùng business window của tenant A cho B | Tenant từ resource thật, chính sách theo tenant |
-| **Dựa vào vị trí như bằng chứng tuyệt đối** | IP geo được coi là chính xác 100% | Đánh giá độ tin cậy, privacy và điều kiện phụ |
-| **Risk signal cũ** | User bị đánh dấu high risk nhưng cache vẫn low | Định nghĩa freshness, revocation và expiry |
-| **PDP lỗi thành success** | `catch(() => true)` | Fail closed, không biến lỗi thành `Permit` |
-| **Enforce chỉ trên UI** | Ẩn nút ngoài giờ nhưng API vẫn cho chạy | PEP ở server trên mọi đường gọi |
-| **Lưu raw telemetry quá mức** | Log đầy IP, device ID, vị trí, token | Minimize/aggregate/redact và kiểm soát truy cập audit |
+| **Trusting client time** | User alters `clientTime` to fall within allowed hours | Use server clock and trusted calendar |
+| **Trusting arbitrary X-Forwarded-For** | Caller spoofs an internal IP | Configure trusted proxies/gateways; normalize IP |
+| **Trusting device headers/cookies** | `X-Device-Compliant:true` grants access | Verify MDM/attestation bound to session/device |
+| **Confusing authentication with authorization** | Valid MFA ⇒ allows admin action | Role/action/resource/tenant must still be checked |
+| **Missing attribute treated as true** | `deviceCompliant ?? true` | Missing/invalid/unavailable ⇒ no `Permit` |
+| **Confusing 0 with missing** | `if (!riskScore)` | Check type and presence separately |
+| **Wrong timezone** | Fixed UTC offset applied across all tenants | Configured timezone and calendar policy, handle DST |
+| **Incomplete cache context** | Morning `Permit` reused during night shift | Bound TTL, context version, revalidation |
+| **Missing tenant scope** | Tenant A's business window applied to B | Tenant from real resource, per-tenant policy |
+| **Treating location as absolute proof** | IP geo assumed 100% accurate | Assess confidence, privacy, and supplementary controls |
+| **Stale risk signal** | User flagged high risk while cache still shows low | Define freshness, revocation, and expiry |
+| **PDP error turned into success** | `catch(() => true)` | Fail closed, never turn errors into `Permit` |
+| **UI-only enforcement** | Button hidden after hours while API still runs | Server-side PEP on all call paths |
+| **Excessive raw telemetry storage** | Logging full IPs, device IDs, locations, tokens | Minimize/aggregate/redact and control audit access |
 
-## 14. Ma trận kiểm thử Environment attribute
+## 14. Environment attribute test matrix
 
-Kiểm thử phải thay đổi **một thuộc tính tại một thời điểm**, giữ nguyên subject, action và resource khi có thể:
+Tests should vary **one attribute at a time**, keeping subject, action, and resource constant whenever possible:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| Approver đúng tenant, invoice submitted, mọi môi trường hợp lệ | `Permit` theo chính sách ví dụ |
-| Cùng actor nhưng ngoài business window | `Deny` |
-| `businessWindowOpen=false` có nguồn tin cậy | `Deny`, không coi như missing |
-| `businessWindowOpen` vắng mặt/`null` | Không `Permit`; báo thiếu thuộc tính bắt buộc |
-| Service lịch timeout hoặc lịch tenant không tải được | `Indeterminate`/không cấp quyền |
-| Đúng giờ theo client nhưng ngoài giờ theo server | Không dùng giá trị client để cấp quyền |
-| Request ở sát mốc đóng cửa sổ | Quy tắc biên và revalidation/commit đúng chính sách |
-| Tenant đổi timezone hoặc có ngày nghỉ mới | Cache/policy phản ánh revision và lịch mới |
-| User gửi `X-Forwarded-For` giả IP văn phòng | Không coi header chưa xác minh là network attribute tin cậy |
-| User kết nối VPN nhưng không có role approver | `Deny` |
+| Approver in right tenant, invoice submitted, all environment valid | `Permit` under illustrative policy |
+| Same actor outside business window | `Deny` |
+| `businessWindowOpen=false` from trusted source | `Deny`, not treated as missing |
+| `businessWindowOpen` absent/`null` | No `Permit`; report missing required attribute |
+| Calendar service timeout or tenant schedule unloadable | `Indeterminate` / deny execution |
+| In-window per client clock, out-of-window per server | Client value not used to grant access |
+| Request near window closing boundary | Boundary rules and commit revalidation follow policy |
+| Tenant changes timezone or adds a holiday | Cache/policy reflects new revision and schedule |
+| User sends `X-Forwarded-For` spoofing office IP | Unverified header not treated as trusted network attribute |
+| User on VPN without approver role | `Deny` |
 | `deviceCompliant=false` | `Deny` |
-| Device posture missing, stale hoặc mất nguồn MDM | Không `Permit` |
-| Device claim không gắn với phiên/principal hiện tại | Không dùng để cấp quyền |
-| MFA vừa được xác minh và đúng phiên | Có thể qua điều kiện MFA |
-| MFA đã quá 5 phút | `Deny` cho action yêu cầu fresh MFA |
-| MFA timestamp ở tương lai hoặc sai kiểu | Không `Permit` |
-| Risk level `high`, role hợp lệ | `Deny` theo policy ví dụ |
-| Risk level thiếu/PIP lỗi | Không `Permit` |
-| `riskScore=0` với schema hợp lệ | Không đánh đồng với missing |
-| Approver tenant A yêu cầu invoice tenant B | `Deny` dù môi trường hợp lệ |
-| Invoice không `submitted` hoặc do actor tạo | `Deny` dù môi trường hợp lệ |
-| Role bị thu hồi sau khi có `Permit` cache | Không tiếp tục cấp quyền ngoài độ trễ thu hồi cho phép |
-| Quyền hoặc posture đổi giữa quyết định và commit | Guard/tái kiểm tra ngăn thao tác trái quyền |
-| Job được enqueue trong giờ nhưng chạy ngoài giờ | Policy thời điểm thực thi được áp dụng đúng |
-| API REST, GraphQL, RPC hoặc worker cùng action | Mọi đường thực thi có kiểm tra tương đương |
-| Audit và response khi môi trường không hợp lệ | Audit đủ lý do nội bộ, response không lộ telemetry nhạy cảm |
+| Device posture missing, stale, or MDM unreachable | No `Permit` |
+| Device claim not bound to current session/principal | Not used to grant access |
+| MFA recently verified for the right session | Passes MFA condition |
+| MFA older than 5 minutes | `Deny` for actions requiring fresh MFA |
+| MFA timestamp in the future or wrong type | No `Permit` |
+| Risk level `high`, valid role | `Deny` under illustrative policy |
+| Risk level missing/PIP error | No `Permit` |
+| `riskScore=0` with valid schema | Not conflated with missing |
+| Tenant A approver requests tenant B invoice | `Deny` despite valid environment |
+| Invoice not `submitted` or created by actor | `Deny` despite valid environment |
+| Role revoked after `Permit` cached | Access stops within allowed revocation latency |
+| Permission or posture changes between decision and commit | Guard/re-check prevents unauthorized mutation |
+| Job enqueued in-window but executes after hours | Execution-time policy enforced properly |
+| REST, GraphQL, RPC, or worker sharing same action | All execution paths have equivalent checks |
+| Audit and response on invalid environment | Audit captures internal reason; response leaks no sensitive telemetry |
 
-### Bài tập tình huống
+### Scenario exercises
 
-**Tình huống A.** Một user có role `viewer`, kết nối từ IP văn phòng và thiết bị compliant. API `invoice:approve` chỉ kiểm tra `networkZone="corp"`. Có an toàn không?
+**Scenario A.** A user has the `viewer` role, connecting from an office IP on a compliant device. The `invoice:approve` API only checks `networkZone="corp"`. Is this safe?
 
-**Trả lời:** Không. Điều kiện mạng không thay cho permission; user vẫn cần role/action phù hợp, quyền trên invoice và tenant thực tế, cùng các điều kiện policy khác.
+**Answer:** No. Network conditions do not replace permissions; the user still needs the appropriate role/action, permission on the real invoice and tenant, and all other policy conditions.
 
-**Tình huống B.** Client gửi `clientTime` nằm trong giờ làm việc; server đang ở ngoài giờ. Tin giá trị nào?
+**Scenario B.** Client sends `clientTime` within business hours; server is after hours. Which value should be trusted?
 
-**Trả lời:** Tin thời điểm server đáng tin và lịch đã được phê duyệt. Thời gian client chỉ có thể là thông tin hiển thị hoặc gợi ý, không phải căn cứ cấp quyền.
+**Answer:** Trust the reliable server timestamp and approved calendar. Client time can only serve as display info or a hint, never as authorization grounds.
 
-**Tình huống C.** MFA được xác nhận cách đây 10 phút, nhưng PIP vừa trả record MFA cách đây 1 giây. Có được tính là “MFA dưới 5 phút” không?
+**Scenario C.** MFA was verified 10 minutes ago, but the PIP just returned the MFA record 1 second ago. Does this count as “MFA under 5 minutes”?
 
-**Trả lời:** Không. `observedAt` của bản ghi mới không làm thay đổi `mfaVerifiedAt` của sự kiện xác thực. Phải xét thời gian MFA thực xảy ra.
+**Answer:** No. A fresh `observedAt` on the fetched record does not alter the `mfaVerifiedAt` of the authentication event. You must evaluate when MFA actually occurred.
 
-**Tình huống D.** Risk engine timeout; developer dùng `riskLevel ?? "low"` để cho phép duyệt. Sai ở đâu?
+**Scenario D.** The risk engine times out; a developer uses `riskLevel ?? "low"` to allow approval. What is wrong?
 
-**Trả lời:** Đây là fail-open. Khi `riskLevel` là thuộc tính bắt buộc và không thể xác minh, PEP không được thực thi. Có thể trả lỗi phụ thuộc và ghi audit phù hợp.
+**Answer:** This is fail-open. When `riskLevel` is a required attribute and cannot be verified, the PEP must not execute. Return a dependency error and record an appropriate audit event.
 
-**Tình huống E.** Một quyết định `Permit` được cache trong 30 phút dù cửa sổ cho phép kết thúc sau 2 phút. Điều gì xảy ra?
+**Scenario E.** A `Permit` decision is cached for 30 minutes even though the allowed window closes in 2 minutes. What happens?
 
-**Trả lời:** Cache có thể cho tiếp tục action ngoài giờ. Phải giới hạn TTL trước ranh giới điều kiện, dùng revision/invalidation hoặc tái đánh giá theo độ nhạy cảm.
+**Answer:** The cache could allow the action to continue after hours. TTL must be bounded before condition boundaries, using revisions/invalidation or re-evaluation based on sensitivity.
 
-**Tình huống F.** Client gửi `X-Device-Compliant: true`, trong khi nguồn MDM báo thiết bị không compliant. Nên đánh giá theo nguồn nào?
+**Scenario F.** The client sends `X-Device-Compliant: true`, while the MDM source reports the device as non-compliant. Which source should be evaluated?
 
-**Trả lời:** Chỉ dùng chứng cứ posture đã xác minh qua nguồn tin cậy và được gắn với đúng session/device; header client không có thẩm quyền.
+**Answer:** Use only posture evidence verified through a trusted source and bound to the right session/device; client headers carry no authority.
 
-## 15. Checklist áp dụng
+## 15. Implementation checklist
 
-- [ ] Environment attribute có **mục đích cụ thể** và action nào phụ thuộc chúng được mô tả rõ?
-- [ ] Timezone, lịch, giờ server và quy tắc biên được xác định, không tin thời gian client?
-- [ ] Network/IP được chuẩn hóa qua trusted proxy/gateway, không tin forwarded header tùy ý?
-- [ ] Device posture và MFA được xác minh từ nguồn đáng tin, gắn đúng phiên và có expiry?
-- [ ] Risk signal có version, độ tươi và xử lý sai số phù hợp?
-- [ ] Có schema validation và phân biệt `false`/`0` với missing/invalid/unavailable?
-- [ ] PEP chỉ thực thi khi có `Permit` trên **subject–action–resource–context** hợp lệ?
-- [ ] Role, ACL, tenant và resource vẫn được kiểm tra độc lập với điều kiện môi trường?
-- [ ] Decision cache xét các thuộc tính động, phiên bản chính sách và thời hạn ngắn nhất?
-- [ ] Transaction, streaming và background job có chính sách đối với context thay đổi?
-- [ ] Audit lưu nguồn/phiên bản/lý do tối thiểu mà không ghi token hoặc telemetry quá mức?
-- [ ] Negative test có giờ biên, sai timezone, giả header, MFA stale, device/risk missing và cross-tenant?
+- [ ] Does each environment attribute have a **specific purpose**, with dependent actions clearly documented?
+- [ ] Are timezone, calendar, server clock, and boundary rules defined without trusting client time?
+- [ ] Are network/IPs normalized through trusted proxies/gateways without trusting arbitrary forwarded headers?
+- [ ] Are device posture and MFA verified from trusted sources, bound to the right session, and given expirations?
+- [ ] Do risk signals have versioning, freshness checks, and error handling?
+- [ ] Is there schema validation distinguishing `false`/`0` from missing/invalid/unavailable?
+- [ ] Does the PEP execute only upon a valid `Permit` over **subject–action–resource–context**?
+- [ ] Are role, ACL, tenant, and resource checks enforced independently of environment conditions?
+- [ ] Does decision caching account for dynamic attributes, policy versions, and shortest validity periods?
+- [ ] Do transactions, streaming, and background jobs have policies for changing context?
+- [ ] Do audits capture minimal source/version/reason without logging tokens or excessive telemetry?
+- [ ] Do negative tests cover boundary hours, wrong timezones, spoofed headers, stale MFA, missing device/risk, and cross-tenant requests?
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Environment attribute làm cho ABAC phản ánh ngữ cảnh thực tế tại thời điểm yêu cầu**: khung giờ, đường kết nối, tình trạng thiết bị, mức xác thực và tín hiệu rủi ro. Đây là công cụ **thu hẹp và điều kiện hóa quyền**, không phải cách thay thế xác thực principal, role, ACL hoặc kiểm tra resource/tenant ở server.
+**Environment attributes allow ABAC to reflect real-world context at request time**: time windows, connection paths, device posture, authentication assurance, and risk signals. They are tools to **narrow and condition access**, not replacements for principal authentication, roles, ACLs, or server-side resource/tenant checks.
 
-Muốn dùng thuộc tính môi trường an toàn, cần xác định **nguồn tin cậy, giá trị hợp lệ, độ tươi, giới hạn phạm vi và ngữ nghĩa khi thiếu dữ liệu**; đặt policy minh bạch ở PDP, enforce tại PEP, không để `Permit` cache vượt thời hạn môi trường và kiểm thử cả lúc điều kiện chuyển trạng thái. Khi kết hợp với RBAC, quyền theo đối tượng và tenant, auditing và fail-closed, những thuộc tính này giúp giảm nguy cơ truy cập trái phép mà không biến các header hay tín hiệu không đáng tin thành “quyền” mới.
+Using environment attributes safely requires defining **trusted sources, valid values, freshness, scope bounds, and missing-data semantics**; keeping policies transparent at the PDP, enforcing at the PEP, never letting cached `Permit` decisions outlive environmental limits, and testing transitions across conditions. Combined with RBAC, object- and tenant-level permissions, auditing, and fail-closed defaults, these attributes reduce unauthorized access risks without turning untrusted headers or signals into new “permissions.”

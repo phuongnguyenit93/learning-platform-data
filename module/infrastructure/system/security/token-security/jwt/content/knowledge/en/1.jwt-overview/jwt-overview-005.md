@@ -1,48 +1,48 @@
-# Phân biệt JWT, token truy cập, token làm mới và phiên đăng nhập
+# Distinguishing JWT, Access Token, Refresh Token, and Login Session
 
-## 1. Bốn khái niệm thường bị gọi chung là “token”
+## 1. Four Concepts Often Collectively Called "Tokens"
 
-Trong một ứng dụng có đăng nhập, ta thường gặp các thuật ngữ **JWT**, **access token**, **refresh token** và **login session**. Chúng có liên quan nhưng không cùng một lớp khái niệm:
+In an application with login, we frequently encounter the terms **JWT**, **access token**, **refresh token**, and **login session**. They are related, yet do not belong to the same conceptual layer:
 
-- **JWT** là một định dạng biểu diễn claims trong token, có thể được bảo vệ bằng chữ ký hoặc mã hóa.
-- **Access token (token truy cập)** là credential được dùng để yêu cầu truy cập tài nguyên trong phạm vi được cấp. Nó có thể là JWT hoặc chuỗi opaque.
-- **Refresh token (token làm mới)** là credential được dùng trong quy trình cấp token để yêu cầu access token mới theo chính sách. Nó thường được giữ kín và không gửi đến API tài nguyên.
-- **Login session (phiên đăng nhập)** là trạng thái hoặc khoảng thời gian mà hệ thống duy trì một tương tác đã được xác thực cho người dùng/chủ thể. Phiên có thể được quản lý phía máy chủ hoặc dựa trên credential phía client.
+- **JWT** is a format for representing claims inside a token, which can be protected by signature or encryption.
+- **Access token** is a credential used to request access to resources within a granted scope. It can be a JWT or an opaque string.
+- **Refresh token** is a credential used in a token issuance flow to request a new access token according to policy. It is typically kept confidential and not sent to resource APIs.
+- **Login session** is the state or period during which a system maintains an authenticated interaction for a user/subject. A session can be managed server-side or based on client-side credentials.
 
-Nhầm lẫn giữa chúng dẫn đến thiết kế sai: coi JWT là một phiên đăng nhập, dùng refresh token để gọi API, nghĩ rằng access token hết hạn đồng nghĩa người dùng phải đăng nhập lại, hoặc cho rằng xóa cookie tại trình duyệt sẽ thu hồi mọi token đã phát hành.
+Confusing them leads to flawed designs: treating a JWT as a login session, using a refresh token to call APIs, thinking access token expiration means the user must log in again, or assuming deleting a browser cookie revokes all issued tokens.
 
-**Cần xác định mỗi thành phần trả lời câu hỏi nào:** JWT nói về *cách biểu diễn dữ liệu*; access token nói về *quyền truy cập được trình bày*; refresh token nói về *khả năng xin credential mới*; session nói về *trạng thái tương tác đã xác thực và vòng đời của nó*.
+**It is necessary to identify which question each component answers:** JWT addresses *how data is represented*; access token addresses *what access rights are presented*; refresh token addresses *the ability to request new credentials*; session addresses *authenticated interaction state and its lifecycle*.
 
-Bài này thuộc phạm vi **Security - JSON Web Token (JWT)** theo hướng bảo mật tổng quát, độc lập với ngôn ngữ lập trình và framework.
+This article falls under the **Security - JSON Web Token (JWT)** domain from a general security perspective, independent of programming languages and frameworks.
 
-## 2. Bảng phân biệt nhanh
+## 2. Quick Comparison Table
 
-| Tiêu chí | JWT | Access token | Refresh token | Login session |
+| Criterion | JWT | Access token | Refresh token | Login session |
 | --- | --- | --- | --- | --- |
-| Bản chất | Định dạng token dựa trên claims JSON | Credential để truy cập tài nguyên | Credential để xin access token mới | Trạng thái/quan hệ tương tác đã xác thực |
-| Trả lời câu hỏi | Dữ liệu token được biểu diễn thế nào? | Được phép gọi tài nguyên nào? | Có thể yêu cầu cấp token mới không? | Người dùng còn trong phiên đã đăng nhập không? |
-| Có thể là JWT? | Bản thân nó là JWT | Có | Có thể, nhưng thường opaque | Có thể dùng JWT làm phương tiện biểu diễn, nhưng session không đồng nghĩa JWT |
-| Bên thường nhận | Thành phần hiểu và xác minh JWT | API/resource server | Authorization server hoặc dịch vụ cấp token | Ứng dụng, máy chủ phiên hoặc dịch vụ danh tính |
-| Mục đích | Mang claims và bảo vệ dữ liệu | Trình quyền truy cập được cấp | Tiếp tục quy trình cấp access token | Duy trì trạng thái đăng nhập qua nhiều yêu cầu |
-| Thời hạn | Theo claims/chính sách của token | Thường ngắn | Thường dài hơn access token nhưng chịu chính sách riêng | Có idle timeout, absolute timeout và điều kiện kết thúc riêng |
-| Thu hồi | Cần cơ chế bổ sung hoặc ngừng tin khóa/chính sách | Có thể hết hạn, bị thu hồi hoặc bị từ chối | Có thể bị thu hồi, xoay vòng hoặc vô hiệu hóa | Có thể kết thúc hoặc thu hồi trạng thái phiên |
+| Nature | Token format based on JSON claims | Credential to access resources | Credential to request a new access token | State/relationship of an authenticated interaction |
+| Question answered | How is token data represented? | Which resources are allowed to be called? | Can a new token issuance be requested? | Is the user still in a logged-in session? |
+| Can it be a JWT? | It is itself a JWT | Yes | Possible, though typically opaque | Can use JWT as a representation medium, but session does not equate to JWT |
+| Typical recipient | Component that understands and verifies JWT | API/resource server | Authorization server or token issuing service | Application, session server, or identity service |
+| Purpose | Carry claims and protect data | Present granted access rights | Continue the access token issuance flow | Maintain logged-in state across multiple requests |
+| Lifetime | Per token claims/policy | Usually short | Usually longer than access token, subject to separate policy | Has idle timeout, absolute timeout, and separate termination conditions |
+| Revocation | Requires additional mechanism or distrusting key/policy | Can expire, be revoked, or be rejected | Can be revoked, rotated, or invalidated | Session state can be terminated or revoked |
 
-Các đặc điểm như thời hạn, cách lưu, cơ chế thu hồi và hình thức token phụ thuộc giao thức cũng như chính sách hệ thống. Bảng trên mô tả các cách dùng phổ biến, không phải yêu cầu bắt buộc cho mọi sản phẩm.
+Characteristics such as lifetime, storage method, revocation mechanism, and token form depend on the protocol as well as system policy. The table above describes common usages, not mandatory requirements for every product.
 
-## 3. JWT là định dạng, không phải vai trò sử dụng
+## 3. JWT Is a Format, Not a Usage Role
 
-JWT được đặc tả trong [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519). Một JWT mang một tập claims được biểu diễn bằng JSON. JWT thường được bảo vệ theo một trong các cách:
+JWT is specified in [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519). A JWT carries a set of claims represented in JSON. A JWT is typically protected in one of the following ways:
 
-- **JWS:** chữ ký hoặc MAC bảo vệ tính toàn vẹn và nguồn gốc theo khóa. Với JWS compact, header và payload được Base64url nên người cầm token có thể đọc được; Base64url không phải mã hóa bí mật.
-- **JWE:** mã hóa nội dung để bảo vệ tính bí mật và tính toàn vẹn theo cơ chế được chọn.
+- **JWS:** signature or MAC protects integrity and origin by key. With compact JWS, the header and payload are Base64url-encoded so the token holder can read them; Base64url is not confidential encryption.
+- **JWE:** encrypts content to protect confidentiality and integrity according to the chosen mechanism.
 
-Một JWT dạng JWS compact thường có ba phần:
+A compact JWS-formatted JWT typically has three parts:
 
 ```text
 BASE64URL(protected-header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 ```json
 {
@@ -55,32 +55,32 @@ Ví dụ payload minh họa:
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `iss` là bên phát hành.
-- `sub` là chủ thể được nhắc đến.
-- `aud` là bên nhận dự kiến.
-- `iat` và `exp` là thời điểm phát hành và hết hạn theo kiểu NumericDate, tính bằng giây từ Unix epoch.
-- `scope` là claim theo quy ước/hồ sơ sử dụng; không phải registered claim bắt buộc của JWT cốt lõi.
+- `iss` is the issuer.
+- `sub` is the subject referred to.
+- `aud` is the intended recipient.
+- `iat` and `exp` are issuance and expiration times in NumericDate, measured in seconds since the Unix epoch.
+- `scope` is a claim per usage convention/profile; not a mandatory core JWT registered claim.
 
-Điểm quan trọng là **JWT không tự cho biết token đang đóng vai trò gì**. Một JWT có thể được dùng làm access token, ID token trong OpenID Connect, assertion giữa các dịch vụ hoặc một loại thông điệp khác theo hợp đồng. Bên nhận phải biết loại token và mục đích sử dụng dự kiến, sau đó kiểm tra đúng quy tắc.
+The key point is that **JWT does not indicate by itself what role the token is serving**. A JWT can be used as an access token, an ID token in OpenID Connect, an assertion between services, or another message type per contract. The recipient must know the token type and intended purpose, and then verify against the right rules.
 
-Ngược lại, một access token có thể là chuỗi opaque không có cấu trúc JWT. Do đó:
+Conversely, an access token can be an opaque string without JWT structure. Therefore:
 
 ```text
 JWT != Access Token
-Access Token có thể là JWT hoặc opaque token
-Refresh Token có thể là JWT hoặc opaque credential
+Access Token can be a JWT or an opaque token
+Refresh Token can be a JWT or an opaque credential
 Login Session != JWT
 ```
 
-## 4. Access token: credential để truy cập tài nguyên
+## 4. Access Token: Credential for Accessing Resources
 
-### 4.1. Access token dùng để làm gì?
+### 4.1. What Is an Access Token Used For?
 
-Access token đại diện cho quyền truy cập đã được cấp trong một phạm vi và ngữ cảnh nhất định. Client trình access token đến **resource server/API** khi muốn thực hiện thao tác được cho phép.
+An access token represents granted access rights within a specific scope and context. The client presents the access token to the **resource server/API** when wanting to perform a permitted operation.
 
-Ví dụ một yêu cầu HTTP dùng bearer access token:
+Example of an HTTP request using a bearer access token:
 
 ```http
 GET /orders HTTP/1.1
@@ -88,331 +88,331 @@ Host: api.example.org
 Authorization: Bearer <access-token>
 ```
 
-Đây là cách truyền phổ biến theo mô hình bearer token. Một bên có được bearer token có thể trình nó, vì vậy access token cần được bảo vệ như một credential. Không phải mọi access token đều dùng đúng header này; cách vận chuyển phụ thuộc giao thức và hồ sơ sử dụng.
+This is a common transmission method under the bearer token model. Any party that obtains a bearer token can present it, so the access token must be protected as a credential. Not every access token uses this exact header; transport depends on the protocol and usage profile.
 
-### 4.2. Access token không nhất thiết là JWT
+### 4.2. An Access Token Is Not Necessarily a JWT
 
-Có hai dạng phổ biến:
+There are two common forms:
 
-| Dạng | Đặc điểm | Cách resource server kiểm tra |
+| Form | Characteristics | How the resource server validates |
 | --- | --- | --- |
-| **JWT access token** | Mang claims như issuer, subject, audience, thời hạn và scope; có thể xác minh cục bộ | Kiểm tra chữ ký/thuật toán/khóa, issuer, audience, thời gian, loại token và chính sách |
-| **Opaque access token** | Chuỗi tham chiếu không tự bộc lộ claims | Tra cứu trạng thái/quyền qua cơ chế được hệ thống hỗ trợ, ví dụ token introspection hoặc kho dữ liệu nội bộ |
+| **JWT access token** | Carries claims such as issuer, subject, audience, expiration, and scope; can be verified locally | Verify signature/algorithm/key, issuer, audience, time, token type, and policy |
+| **Opaque access token** | Reference string that does not reveal claims on its own | Look up status/permissions via a system-supported mechanism, e.g., token introspection or internal data store |
 
-JWT có thể giảm nhu cầu gọi dịch vụ trung tâm trong mỗi yêu cầu nếu resource server đã có khóa và chính sách tin cậy. Opaque token có thể giúp kiểm soát tập trung và phản ánh trạng thái mới nhanh hơn thông qua tra cứu. Mỗi lựa chọn có đánh đổi về khả năng sẵn sàng, độ trễ, thu hồi và quản lý khóa.
+JWT can reduce the need to call a central service on every request if the resource server already has trusted keys and policies. Opaque tokens can help centralize control and reflect updated state faster through lookups. Each choice carries trade-offs in availability, latency, revocation, and key management.
 
-### 4.3. Access token nên giới hạn quyền và audience
+### 4.3. Access Tokens Should Limit Permissions and Audience
 
-Access token chỉ nên cấp quyền cần thiết cho mục đích cụ thể:
+An access token should grant only the permissions needed for a specific purpose:
 
-- **Audience:** token dành cho API hoặc resource server nào.
-- **Scope/permission:** thao tác hoặc phạm vi tài nguyên được phép.
-- **Thời hạn:** khoảng thời gian token có thể được chấp nhận.
-- **Subject/client:** token đại diện cho người dùng, ứng dụng hay workload nào theo giao thức.
+- **Audience:** which API or resource server the token is intended for.
+- **Scope/permission:** permitted operations or resource scope.
+- **Expiration:** the time window during which the token can be accepted.
+- **Subject/client:** which user, application, or workload the token represents under the protocol.
 
-Ví dụ token có `aud: "orders-api"` và `scope: "orders:read"` không mặc nhiên được dùng ở `payments-api` hoặc thực hiện thao tác ghi đơn hàng. Resource server phải kiểm tra audience, scope và chính sách trên tài nguyên cụ thể.
+For example, a token with `aud: "orders-api"` and `scope: "orders:read"` cannot automatically be used at `payments-api` or to perform order write operations. The resource server must verify audience, scope, and policy on the specific resource.
 
-**Access token hợp lệ không đồng nghĩa mọi yêu cầu đều được phép.** API vẫn cần đánh giá quyền trên hành động và tài nguyên mà client đang yêu cầu.
+**A valid access token does not mean every request is allowed.** The API still needs to evaluate permissions on the action and resource the client is requesting.
 
-## 5. Refresh token: credential để xin access token mới
+## 5. Refresh Token: Credential to Request a New Access Token
 
-### 5.1. Refresh token giải quyết vấn đề gì?
+### 5.1. What Problem Does a Refresh Token Solve?
 
-Access token thường có thời hạn ngắn nhằm giới hạn thiệt hại nếu bị lộ và giảm thời gian quyền cũ còn hiệu lực. Nếu cứ mỗi lần access token hết hạn người dùng phải nhập lại thông tin xác thực, trải nghiệm sẽ kém thuận tiện.
+Access tokens typically have short lifetimes to limit damage if leaked and reduce the window during which stale permissions remain valid. If users had to re-enter credentials every time an access token expired, the experience would be inconvenient.
 
-Refresh token cho phép client yêu cầu authorization server cấp access token mới **mà không phải lặp lại toàn bộ quy trình đăng nhập**, miễn là refresh token và phiên/chính sách liên quan vẫn hợp lệ.
+A refresh token allows the client to request a new access token from the authorization server **without repeating the entire login flow**, provided the refresh token and related session/policy remain valid.
 
-Refresh token thường:
+Refresh tokens typically:
 
-- Chỉ được gửi đến authorization server hoặc endpoint cấp token được chỉ định.
-- Không được gửi đến resource server để gọi API nghiệp vụ.
-- Có thời hạn và chính sách thu hồi riêng.
-- Được bảo vệ nghiêm ngặt vì có thể dùng để xin nhiều access token mới.
-- Có thể được xoay vòng (rotation), thay refresh token cũ bằng refresh token mới sau mỗi lần sử dụng.
+- Are sent only to the authorization server or designated token endpoint.
+- Are not sent to resource servers to call business APIs.
+- Have separate expiration and revocation policies.
+- Are strictly protected because they can be used to obtain many new access tokens.
+- May be rotated, replacing the old refresh token with a new refresh token after each use.
 
-### 5.2. Luồng làm mới access token
+### 5.2. Access Token Refresh Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Client / Ứng dụng
+    participant C as Client / Application
     participant AS as Authorization Server
     participant API as Resource Server
-    C->>API: Gọi API với access token
-    API-->>C: Từ chối vì access token hết hạn
-    C->>AS: Yêu cầu token mới + refresh token
-    AS->>AS: Kiểm tra refresh token, client và chính sách
-    alt Refresh token hợp lệ
-        AS-->>C: Access token mới (có thể kèm refresh token mới)
-        C->>API: Gọi lại API với access token mới
-        API-->>C: Xử lý theo quyền được cấp
-    else Refresh token không hợp lệ
-        AS-->>C: Từ chối cấp token mới
-        C-->>C: Yêu cầu đăng nhập lại theo chính sách
+    C->>API: Call API with access token
+    API-->>C: Reject because access token expired
+    C->>AS: Request new token + refresh token
+    AS->>AS: Verify refresh token, client, and policy
+    alt Refresh token valid
+        AS-->>C: New access token (possibly with new refresh token)
+        C->>API: Retry API with new access token
+        API-->>C: Process per granted permissions
+    else Refresh token invalid
+        AS-->>C: Deny new token issuance
+        C-->>C: Require re-login per policy
     end
 ```
 
-Sơ đồ mô tả ý tưởng chung. Cách gửi refresh token, xác thực client, xoay vòng và phản hồi lỗi phải theo giao thức cấp token cụ thể. Trong OAuth 2.0, refresh token được gửi đến authorization server tại token endpoint theo quy tắc của giao thức; resource server không dùng refresh token để truy cập tài nguyên.
+The diagram illustrates the general idea. How refresh tokens are sent, client authentication, rotation, and error responses must follow the specific token issuance protocol. In OAuth 2.0, refresh tokens are sent to the authorization server at the token endpoint according to protocol rules; the resource server does not use refresh tokens to access resources.
 
-### 5.3. Refresh token không phải “access token sống lâu”
+### 5.3. A Refresh Token Is Not a "Long-Lived Access Token"
 
-Hai credential có mục đích khác nhau:
+The two credentials have different purposes:
 
 | | Access token | Refresh token |
 | --- | --- | --- |
-| Được trình cho | Resource server/API | Authorization server |
-| Mục đích | Truy cập tài nguyên | Xin access token mới |
-| Quyền thể hiện | Phạm vi truy cập được cấp | Khả năng tiếp tục quy trình cấp token |
-| Thời hạn | Thường ngắn | Thường dài hơn, nhưng có giới hạn và chính sách riêng |
-| Khi bị lộ | Kẻ khác có thể dùng quyền truy cập trong giới hạn token | Kẻ khác có thể xin access token mới, nên rủi ro thường lớn hơn và kéo dài hơn |
+| Presented to | Resource server/API | Authorization server |
+| Purpose | Access resources | Request new access tokens |
+| Permissions represented | Granted access scope | Ability to continue the token issuance flow |
+| Lifetime | Usually short | Usually longer, yet subject to limits and separate policy |
+| When compromised | Attacker can use access rights within token limits | Attacker can request new access tokens, so risk is usually higher and longer-lasting |
 
-Refresh token không nên được gửi cùng mọi API request. Nếu một API tài nguyên nhận refresh token và coi nó như access token, đó là lỗi phân tách trách nhiệm.
+Refresh tokens should not be sent along with every API request. If a resource API accepts a refresh token and treats it like an access token, that is a separation-of-duties flaw.
 
-### 5.4. Rotation và phát hiện sử dụng lại
+### 5.4. Rotation and Reuse Detection
 
-Với **refresh token rotation**, sau khi client sử dụng refresh token hiện tại thành công, authorization server cấp refresh token mới và vô hiệu hóa token cũ. Nếu token cũ bị sử dụng lại, hệ thống có thể coi đó là dấu hiệu token đã bị sao chép và áp dụng biện pháp bảo vệ, ví dụ thu hồi cả nhóm token liên quan hoặc kết thúc phiên.
+With **refresh token rotation**, after a client successfully uses the current refresh token, the authorization server issues a new refresh token and invalidates the old one. If the old token is used again, the system can treat that as a sign the token was copied and apply protective measures, such as revoking the entire related token family or terminating the session.
 
-Rotation cần được triển khai theo một quy tắc rõ ràng:
+Rotation needs to be implemented under clear rules:
 
-1. Mỗi lần làm mới, server xác định refresh token còn hợp lệ và thuộc phiên/client nào.
-2. Server cấp access token mới và refresh token kế tiếp (nếu dùng rotation).
-3. Token refresh cũ bị vô hiệu hóa theo chính sách.
-4. Server lưu quan hệ giữa các lần cấp để nhận biết việc tái sử dụng token cũ.
-5. Khi phát hiện reuse, server áp dụng hành động ứng phó đã định nghĩa.
+1. On each refresh, the server determines whether the refresh token is still valid and which session/client it belongs to.
+2. The server issues a new access token and the next refresh token (if rotation is used).
+3. The old refresh token is invalidated per policy.
+4. The server records the lineage across issuances to detect reuse of old tokens.
+5. When reuse is detected, the server executes the defined response action.
 
-Rotation không tự có chỉ vì refresh token được biểu diễn dưới dạng JWT. Đây là cơ chế quản lý vòng đời và trạng thái ở tầng cấp token.
+Rotation does not exist automatically just because a refresh token is represented as a JWT. It is a lifecycle and state management mechanism at the token-issuance layer.
 
-## 6. Login session: trạng thái đăng nhập qua nhiều yêu cầu
+## 6. Login Session: Logged-In State Across Multiple Requests
 
-### 6.1. Phiên đăng nhập là gì?
+### 6.1. What Is a Login Session?
 
-HTTP về cơ bản không tự duy trì trạng thái đăng nhập giữa các yêu cầu độc lập. Sau khi xác thực thành công, hệ thống cần một cách nhận biết các yêu cầu tiếp theo thuộc cùng một phiên hoặc cùng một ngữ cảnh đã xác thực. **Login session** là khái niệm mô tả trạng thái tương tác đó.
+HTTP does not inherently maintain logged-in state between independent requests. After successful authentication, a system needs a way to recognize that subsequent requests belong to the same session or same authenticated context. **Login session** is the concept describing that interaction state.
 
-Một phiên đăng nhập có thể chứa hoặc tham chiếu đến:
+A login session can contain or reference:
 
-- Định danh người dùng/chủ thể.
-- Thời điểm đăng nhập và phương thức xác thực.
-- Trạng thái xác thực nhiều yếu tố hoặc mức độ bảo đảm.
-- Thời điểm hoạt động gần nhất.
-- Thời điểm hết hạn tuyệt đối.
-- Thiết bị/client hoặc ngữ cảnh phiên.
-- Trạng thái bị khóa, kết thúc hoặc cần xác thực lại.
-- Liên kết đến access token, refresh token hoặc các credential đã cấp.
+- User/subject identifier.
+- Login time and authentication method.
+- Multi-factor authentication status or assurance level.
+- Last activity time.
+- Absolute expiration time.
+- Device/client or session context.
+- Locked, terminated, or re-authentication-required state.
+- Links to issued access tokens, refresh tokens, or other credentials.
 
-Phiên đăng nhập thường có **vòng đời riêng**. Người dùng có thể vẫn còn phiên tại dịch vụ danh tính trong khi access token của API đã hết hạn. Ngược lại, access token có thể chưa hết hạn theo `exp` nhưng phiên đã bị kết thúc hoặc trạng thái tài khoản đã thay đổi; hệ thống cần cơ chế để resource server biết điều đó nếu yêu cầu bảo mật đòi hỏi.
+A login session typically has its **own lifecycle**. A user may still have a session at the identity service while the API's access token has expired. Conversely, an access token may not have expired per `exp` yet the session has been terminated or account status has changed; the system needs a mechanism for the resource server to know this if security requirements demand it.
 
-### 6.2. Session ID và cookie phiên
+### 6.2. Session ID and Session Cookies
 
-Một thiết kế stateful phổ biến:
+A common stateful design:
 
-1. Người dùng đăng nhập thành công.
-2. Máy chủ tạo một bản ghi phiên và sinh một session ID ngẫu nhiên, khó đoán.
-3. Trình duyệt lưu session ID trong cookie.
-4. Mỗi yêu cầu tiếp theo gửi cookie; máy chủ tra cứu session ID để tìm trạng thái phiên.
-5. Khi đăng xuất hoặc phiên hết hạn, máy chủ vô hiệu hóa bản ghi phiên.
+1. The user logs in successfully.
+2. The server creates a session record and generates a random, unpredictable session ID.
+3. The browser stores the session ID in a cookie.
+4. Each subsequent request sends the cookie; the server looks up the session ID to find session state.
+5. Upon logout or session expiration, the server invalidates the session record.
 
-Ví dụ header cookie:
+Example cookie header:
 
 ```http
 Set-Cookie: session_id=<opaque-random-value>; Secure; HttpOnly; SameSite=Lax; Path=/
 ```
 
-Cookie trên mang một **định danh tham chiếu**, không nhất thiết chứa toàn bộ dữ liệu phiên. Máy chủ dùng định danh này để tra cứu trạng thái. Các thuộc tính:
+The cookie above carries a **reference identifier**, not necessarily all session data. The server uses this identifier to look up state. Its attributes:
 
-- `Secure`: chỉ gửi cookie qua kênh bảo mật phù hợp (HTTPS).
-- `HttpOnly`: hạn chế việc truy cập cookie từ mã phía client.
-- `SameSite`: kiểm soát một phần việc gửi cookie trong ngữ cảnh site khác, giúp giảm một số rủi ro CSRF.
-- `Path` và các thuộc tính liên quan: giới hạn phạm vi gửi cookie.
+- `Secure`: send the cookie only over an appropriate secure channel (HTTPS).
+- `HttpOnly`: restricts accessing the cookie from client-side scripts.
+- `SameSite`: partially controls sending cookies in cross-site contexts, helping reduce some CSRF risks.
+- `Path` and related attributes: limit the scope where the cookie is sent.
 
-Các thuộc tính này cần được chọn theo kiến trúc và yêu cầu ứng dụng. Cookie tự nó không chứng minh một phiên còn hợp lệ; máy chủ vẫn phải kiểm tra trạng thái và chính sách.
+These attributes must be chosen according to architecture and application requirements. A cookie by itself does not prove a session is still valid; the server must still check state and policy.
 
-### 6.3. Phiên stateful và phiên dựa trên token
+### 6.3. Stateful Sessions vs. Token-Based Sessions
 
-| Đặc điểm | Phiên stateful phía máy chủ | Credential tự chứa như JWT |
+| Characteristic | Server-side stateful session | Self-contained credentials like JWT |
 | --- | --- | --- |
-| Trạng thái chính | Lưu tại máy chủ/kho phiên | Một phần claims nằm trong token |
-| Mỗi yêu cầu | Thường tra cứu session ID | Có thể xác minh cục bộ nếu token có chữ ký và khóa tin cậy |
-| Thu hồi tức thì | Có thể vô hiệu hóa bản ghi phiên tập trung | Cần cơ chế bổ sung, danh sách chặn, kiểm tra trạng thái hoặc thiết kế khác |
-| Thông tin mới nhất | Có thể đọc trạng thái mới tại kho phiên | Claims có thể cũ cho đến khi token hết hạn hoặc bị kiểm tra bổ sung |
-| Vận hành | Cần kho phiên sẵn sàng và chia sẻ giữa các instance | Cần quản lý khóa, thời hạn, chính sách và có thể vẫn cần trạng thái thu hồi |
+| Primary state | Stored on server/session store | Part of the claims reside in the token |
+| Each request | Usually looks up session ID | Can verify locally if token has signature and trusted key |
+| Immediate revocation | Can invalidate session record centrally | Requires additional mechanism, denylist, status check, or different design |
+| Latest information | Can read current state from session store | Claims can be stale until token expires or is additionally checked |
+| Operations | Requires available session store shared across instances | Requires managing keys, lifetimes, policies, and potentially still revocation state |
 
-Không nên gọi một kiến trúc là “stateless hoàn toàn” chỉ vì dùng JWT. Nếu hệ thống cần danh sách thu hồi, trạng thái phiên, quản lý refresh token hoặc kiểm tra quyền mới nhất, nó vẫn có trạng thái ở những thành phần đó.
+One should not call an architecture "completely stateless" merely because it uses JWT. If the system needs revocation lists, session state, refresh token management, or latest permission checks, it still maintains state in those components.
 
-## 7. Một phiên đăng nhập có thể liên quan đến nhiều token
+## 7. One Login Session Can Relate to Multiple Tokens
 
-Một phiên đăng nhập không nhất thiết tương ứng với đúng một JWT hoặc một access token. Sau khi xác thực, hệ thống có thể:
+A login session does not necessarily correspond one-to-one with a single JWT or a single access token. After authentication, the system can:
 
-- Duy trì phiên tại dịch vụ danh tính.
-- Cấp access token cho một hoặc nhiều resource server theo audience và quyền phù hợp.
-- Cấp refresh token để tiếp tục xin access token.
-- Cấp lại access token nhiều lần trong suốt phiên.
-- Kết thúc phiên, thu hồi refresh token và áp dụng chính sách cho các access token còn hiệu lực.
+- Maintain a session at the identity service.
+- Issue access tokens for one or more resource servers with appropriate audiences and permissions.
+- Issue a refresh token to continue requesting access tokens.
+- Re-issue access tokens multiple times throughout the session.
+- Terminate the session, revoke the refresh token, and apply policy to still-valid access tokens.
 
 ```mermaid
 flowchart TD
-    U["Người dùng xác thực thành công"] --> S["Phiên đăng nhập tại dịch vụ danh tính"]
-    S --> RT["Refresh token / cơ chế tiếp tục cấp token"]
+    U["User authenticates successfully"] --> S["Login session at identity service"]
+    S --> RT["Refresh token / token continuation mechanism"]
     RT --> A1["Access token #1<br/>aud = orders-api"]
     RT --> A2["Access token #2<br/>aud = profile-api"]
     A1 --> R1["Resource server: orders-api"]
     A2 --> R2["Resource server: profile-api"]
-    S --> E["Đăng xuất / phiên hết hạn / bị thu hồi"]
-    E -.->|"Chặn làm mới"| RT
-    E -.->|"Chính sách thu hồi hoặc chờ exp"| A1
-    E -.->|"Chính sách thu hồi hoặc chờ exp"| A2
+    S --> E["Logout / session expired / revoked"]
+    E -.->|"Block refresh"| RT
+    E -.->|"Revocation policy or wait for exp"| A1
+    E -.->|"Revocation policy or wait for exp"| A2
 ```
 
-Sơ đồ thể hiện quan hệ có thể có, không khẳng định mọi hệ thống đều cấp nhiều token hoặc lưu refresh token giống nhau. Điểm cần nhớ: **phiên là trạng thái rộng hơn một access token đơn lẻ**. Một phiên có thể tạo ra nhiều access token ở các thời điểm khác nhau.
+The diagram shows a possible relationship, without asserting that every system issues multiple tokens or stores refresh tokens identically. Key point to remember: **a session is a broader state than a single access token**. One session can produce many access tokens at different times.
 
-## 8. Thời hạn của phiên và token không nhất thiết giống nhau
+## 8. Session and Token Lifetimes Are Not Necessarily Identical
 
-Một hệ thống có thể áp dụng nhiều mốc thời gian:
+A system can enforce multiple time limits:
 
-| Thời hạn | Áp dụng cho | Ý nghĩa |
+| Lifetime | Applies to | Meaning |
 | --- | --- | --- |
-| **Access token lifetime** | Access token | Khoảng thời gian API có thể chấp nhận token nếu các kiểm tra khác đạt |
-| **Refresh token lifetime** | Refresh token | Khoảng thời gian credential còn có thể được dùng để xin token mới, nếu chưa bị thu hồi |
-| **Idle session timeout** | Phiên đăng nhập | Kết thúc phiên nếu không có hoạt động trong khoảng thời gian quy định |
-| **Absolute session timeout** | Phiên đăng nhập | Giới hạn tổng thời gian sống của phiên, kể cả khi người dùng hoạt động liên tục |
-| **Reauthentication interval** | Quy trình xác thực | Yêu cầu người dùng xác thực lại sau một khoảng thời gian hoặc trước thao tác nhạy cảm |
+| **Access token lifetime** | Access token | Duration during which an API can accept the token if other checks pass |
+| **Refresh token lifetime** | Refresh token | Duration during which the credential can still be used to request new tokens, if not revoked |
+| **Idle session timeout** | Login session | Ends session if there is no activity within a specified period |
+| **Absolute session timeout** | Login session | Caps total session lifespan, even when the user is continuously active |
+| **Reauthentication interval** | Authentication process | Requires user to re-authenticate after an interval or before sensitive operations |
 
-Ví dụ minh họa:
+Illustrative example:
 
-- Phiên đăng nhập có thời hạn tuyệt đối 8 giờ.
-- Phiên kết thúc nếu không hoạt động trong 30 phút.
-- Access token sống 10 phút.
-- Refresh token có thể được dùng trong thời gian phiên còn hợp lệ, chịu thêm chính sách riêng.
+- Login session has an absolute timeout of 8 hours.
+- Session ends after 30 minutes of inactivity.
+- Access token lives for 10 minutes.
+- Refresh token can be used while the session remains valid, subject to separate policy.
 
-Trong 8 giờ đó, client có thể nhận nhiều access token khác nhau. Khi một access token hết hạn, client có thể xin token mới bằng refresh token. Điều này **không nhất thiết tạo một phiên đăng nhập mới** và cũng không nhất thiết yêu cầu người dùng nhập lại thông tin xác thực.
+During those 8 hours, the client may receive many different access tokens. When an access token expires, the client can request a new one with the refresh token. This **does not necessarily create a new login session** and does not necessarily require the user to re-enter credentials.
 
-Nếu phiên bị kết thúc tại giờ thứ 2, authorization server cần từ chối các yêu cầu làm mới tiếp theo theo chính sách. Access token đã phát hành có thể vẫn vượt qua xác minh chữ ký cục bộ cho đến khi hết hạn, trừ khi resource server có cơ chế nhận biết việc thu hồi hoặc kết thúc phiên.
+If the session is terminated at hour 2, the authorization server must reject subsequent refresh requests per policy. Already-issued access tokens may still pass local signature verification until expiration, unless resource servers have a mechanism to detect revocation or session termination.
 
-## 9. Đăng xuất, thu hồi và hết hạn: ba hành động khác nhau
+## 9. Logout, Revocation, and Expiration: Three Different Actions
 
-Các hành động sau có phạm vi khác nhau:
+The following actions have different scopes:
 
-| Hành động | Điều gì xảy ra? | Điều gì chưa chắc xảy ra? |
+| Action | What happens? | What is not guaranteed to happen? |
 | --- | --- | --- |
-| **Xóa cookie/local credential** | Client không còn gửi credential đang lưu tại vị trí đó | Không tự thu hồi bản sao token đã bị đánh cắp hoặc token ở thiết bị khác |
-| **Kết thúc phiên** | Trạng thái phiên bị vô hiệu hóa tại nơi quản lý phiên | Không tự làm mọi access token tự chứa mất hiệu lực nếu resource server không kiểm tra trạng thái |
-| **Thu hồi refresh token** | Credential không còn dùng được để xin access token mới | Không nhất thiết vô hiệu hóa access token đã cấp trước đó |
-| **Thu hồi access token** | Token bị đánh dấu không còn được chấp nhận qua cơ chế thu hồi được hỗ trợ | Không có cơ chế tức thì chung chỉ nhờ JWT; verifier phải kiểm tra trạng thái |
-| **Hết hạn token** | Token không còn được chấp nhận sau `exp` theo chính sách thời gian | Không tự xóa token khỏi thiết bị hay kết thúc toàn bộ phiên |
-| **Đăng xuất tại identity provider** | Phiên tại dịch vụ danh tính có thể được kết thúc | Không mặc nhiên đăng xuất mọi ứng dụng hoặc thu hồi mọi credential nếu chưa có cơ chế phối hợp |
+| **Deleting cookie/local credential** | Client stops sending the credential stored at that location | Does not revoke stolen token copies or tokens on other devices |
+| **Ending session** | Session state is invalidated at the session manager | Does not automatically invalidate all self-contained access tokens if resource servers do not check state |
+| **Revoking refresh token** | Credential can no longer be used to request new access tokens | Does not necessarily invalidate previously issued access tokens |
+| **Revoking access token** | Token is marked no longer acceptable via supported revocation mechanism | No universal immediate effect via JWT alone; verifier must check state |
+| **Token expiration** | Token is no longer accepted after `exp` per time policy | Does not delete token from device or end the entire session |
+| **Logging out at identity provider** | Session at the identity service may be ended | Does not automatically log out all applications or revoke all credentials without a coordination mechanism |
 
-### Ví dụ khi người dùng đăng xuất
+### Example When a User Logs Out
 
-Giả sử người dùng có:
+Suppose a user has:
 
-- Một phiên đăng nhập tại dịch vụ danh tính.
-- Một refresh token đang lưu ở client.
-- Một access token JWT còn hiệu lực 7 phút.
+- A login session at the identity service.
+- A refresh token stored on the client.
+- A JWT access token still valid for 7 minutes.
 
-Khi người dùng bấm “Đăng xuất”, hệ thống có thể:
+When the user clicks "Log out", the system can:
 
-1. Xóa cookie/credential phía client.
-2. Gọi quy trình logout hoặc kết thúc phiên tại dịch vụ danh tính.
-3. Thu hồi refresh token hoặc nhóm token liên quan.
-4. Nếu cần chặn access token ngay, cập nhật trạng thái thu hồi và bảo đảm resource server kiểm tra trạng thái ấy; nếu không, token có thể còn được chấp nhận đến `exp`.
+1. Delete client-side cookies/credentials.
+2. Call the logout flow or terminate the session at the identity service.
+3. Revoke the refresh token or related token family.
+4. If the access token must be blocked immediately, update revocation state and ensure the resource server checks that state; otherwise, the token may still be accepted until `exp`.
 
-Vì vậy, giao diện báo “đã đăng xuất” không tự chứng minh mọi bản sao access token ở mọi nơi đã mất hiệu lực. Kiến trúc cần xác định rõ phạm vi đăng xuất: local app, phiên tại identity provider, một thiết bị, tất cả thiết bị hay toàn bộ credential.
+Thus, a UI displaying "logged out" does not by itself prove that every copy of the access token everywhere has become invalid. The architecture must clearly define logout scope: local app, identity provider session, single device, all devices, or all credentials.
 
-## 10. Các rủi ro và nguyên tắc bảo vệ
+## 10. Risks and Protection Principles
 
-### 10.1. Access token bị lộ
+### 10.1. Compromised Access Token
 
-Nếu access token là bearer credential, kẻ tấn công có thể trình token trong thời gian token còn được chấp nhận. Biện pháp giảm thiểu:
+If an access token is a bearer credential, an attacker can present it while the token remains accepted. Mitigations:
 
-- Dùng HTTPS/TLS.
-- Giới hạn audience, scope và thời hạn.
-- Không ghi token nguyên văn vào log hoặc đưa token vào URL.
-- Bảo vệ nơi lưu token theo mô hình đe dọa.
-- Cân nhắc sender-constrained token khi cần ràng buộc token với bên trình.
+- Use HTTPS/TLS.
+- Limit audience, scope, and lifetime.
+- Do not log raw tokens or place tokens in URLs.
+- Protect token storage according to the threat model.
+- Consider sender-constrained tokens when needing to bind tokens to the presenter.
 
-### 10.2. Refresh token bị lộ
+### 10.2. Compromised Refresh Token
 
-Refresh token thường có khả năng tạo ra access token mới, vì vậy có thể có giá trị cao hơn access token đơn lẻ. Cần:
+A refresh token typically has the capability to mint new access tokens, so it can carry higher value than a single access token. Need to:
 
-- Chỉ gửi refresh token đến authorization server đúng theo giao thức.
-- Lưu giữ với mức bảo vệ cao.
-- Áp dụng rotation và phát hiện reuse nếu phù hợp.
-- Ràng buộc với client/phiên khi giao thức và kiến trúc hỗ trợ.
-- Thu hồi khi phát hiện xâm phạm hoặc khi phiên kết thúc.
+- Send refresh tokens only to the authorization server strictly per protocol.
+- Store with high protection.
+- Apply rotation and reuse detection where appropriate.
+- Bind to client/session when supported by protocol and architecture.
+- Revoke when compromise is detected or when the session ends.
 
-### 10.3. Session fixation và chiếm đoạt phiên
+### 10.3. Session Fixation and Session Hijacking
 
-Nếu attacker có thể khiến nạn nhân sử dụng một session ID do attacker biết trước, rồi nạn nhân đăng nhập, attacker có thể thử dùng lại session ID đó. Một biện pháp quan trọng là **tạo session ID mới sau khi xác thực hoặc sau khi nâng mức quyền**, đồng thời vô hiệu hóa định danh phiên cũ theo chính sách.
+If an attacker can force a victim to use a session ID known beforehand by the attacker, and the victim then logs in, the attacker can attempt to reuse that session ID. An important measure is to **generate a new session ID after authentication or privilege elevation**, while invalidating the old session identifier per policy.
 
-Đối với cookie phiên, cần chọn thuộc tính Secure, HttpOnly, SameSite và phạm vi cookie hợp lý; kết hợp biện pháp chống CSRF khi mô hình gửi cookie tự động có rủi ro. XSS vẫn có thể thực hiện hành động thay người dùng ngay cả khi cookie được đặt HttpOnly, vì vậy cần bảo vệ ứng dụng khỏi mã độc.
+For session cookies, choose appropriate Secure, HttpOnly, SameSite, and cookie scope attributes; combine anti-CSRF measures when automatic cookie submission poses risks. XSS can still perform actions on behalf of the user even when cookies are set to HttpOnly, so the application must be protected against malicious scripts.
 
-### 10.4. Nhầm ID token với access token
+### 10.4. Confusing ID Token with Access Token
 
-Trong OpenID Connect, **ID token** truyền thông tin xác thực đến client theo quy tắc OIDC. **Access token** được dùng để truy cập resource server. Cả hai có thể được biểu diễn bằng JWT, nhưng audience và mục đích khác nhau. Resource server không được mặc định chấp nhận ID token như access token.
+In OpenID Connect, an **ID token** conveys authentication information to the client per OIDC rules. An **access token** is used to access resource servers. Both can be represented as JWTs, yet their audiences and purposes differ. Resource servers must not by default accept ID tokens as access tokens.
 
-### 10.5. Cho rằng JWT tự giải quyết thu hồi
+### 10.5. Assuming JWT Handles Revocation Automatically
 
-JWT dạng tự chứa có thể được xác minh cục bộ, nhưng điều đó khiến thông tin trong token không tự cập nhật khi phiên hoặc quyền thay đổi. Nếu cần thu hồi trước hạn, hệ thống phải có cơ chế trạng thái bổ sung, ví dụ denylist, introspection, kiểm tra phiên hoặc thời hạn access token ngắn kết hợp với yêu cầu rủi ro phù hợp.
+Self-contained JWTs can be verified locally, but that prevents token data from updating automatically when sessions or permissions change. If early revocation is required, the system must have an additional state mechanism, such as a denylist, introspection, session checks, or short access token lifetimes combined with appropriate risk requirements.
 
-## 11. Cách lựa chọn mô hình cho một hệ thống
+## 11. How to Choose a Model for a System
 
-Không có một mô hình duy nhất phù hợp mọi trường hợp. Có thể bắt đầu bằng các câu hỏi:
+No single model fits every case. You can start with these questions:
 
-| Nhu cầu | Hướng thiết kế có thể cân nhắc |
+| Need | Design direction to consider |
 | --- | --- |
-| Cần kiểm soát phiên và đăng xuất tức thì | Phiên stateful phía máy chủ hoặc cơ chế kiểm tra trạng thái tập trung |
-| Nhiều API cần xác minh claims cục bộ | JWT access token với issuer, audience, khóa và chính sách được cấu hình rõ |
-| Muốn thu hồi token tập trung | Opaque access token hoặc JWT kết hợp introspection/denylist |
-| Muốn giảm việc đăng nhập lại khi access token hết hạn | Refresh token với thời hạn, rotation và thu hồi rõ ràng |
-| Ứng dụng web dùng cookie phiên | Session ID ngẫu nhiên, cookie được bảo vệ, quản lý CSRF và vòng đời phiên |
-| Cần giảm khả năng token bị sao chép rồi dùng lại | Sender-constrained token và cơ chế xác minh bằng chứng tương ứng |
+| Need centralized session control and immediate logout | Server-side stateful session or centralized state-checking mechanism |
+| Multiple APIs need local claims verification | JWT access token with clearly configured issuer, audience, keys, and policies |
+| Want centralized token revocation | Opaque access token or JWT combined with introspection/denylist |
+| Want to reduce re-logins when access tokens expire | Refresh token with clear lifetime, rotation, and revocation |
+| Web application using session cookies | Random session ID, protected cookies, CSRF management, and session lifecycle |
+| Need to reduce risk of copied tokens being reused | Sender-constrained tokens and corresponding proof verification |
 
-Một hệ thống thực tế có thể kết hợp nhiều lựa chọn: phiên stateful tại identity provider, refresh token được quản lý tập trung, access token JWT thời hạn ngắn cho nhiều API, và cookie an toàn ở ứng dụng web. Điều quan trọng là định nghĩa rõ **ai quản lý trạng thái nào, credential nào được gửi đến đâu, và điều kiện nào khiến quyền sử dụng kết thúc**.
+A real system may combine multiple choices: stateful sessions at the identity provider, centrally managed refresh tokens, short-lived JWT access tokens for multiple APIs, and secure cookies in the web app. What matters is clearly defining **who manages which state, which credential is sent where, and what conditions terminate validity**.
 
-## 12. Bài tập phân biệt khái niệm
+## 12. Concept Distinction Exercise
 
-Một ứng dụng có các hành vi:
+An application exhibits the following behaviors:
 
-1. Người dùng đăng nhập thành công và ứng dụng nhận một cookie `session_id`.
-2. Ứng dụng dùng một access token để gọi `orders-api`.
-3. Access token hết hạn sau 10 phút.
-4. Ứng dụng gửi refresh token đến authorization server và nhận access token mới.
-5. Người dùng đăng xuất; server kết thúc phiên và vô hiệu hóa refresh token.
+1. The user logs in successfully and the application receives a `session_id` cookie.
+2. The application uses an access token to call `orders-api`.
+3. The access token expires after 10 minutes.
+4. The application sends a refresh token to the authorization server and receives a new access token.
+5. The user logs out; the server ends the session and invalidates the refresh token.
 
-Hãy phân loại:
+Classify each item:
 
-| Thành phần/sự kiện | Khái niệm |
+| Component/event | Concept |
 | --- | --- |
-| Chuỗi token có header, claims và chữ ký | JWT (nếu token được định dạng theo RFC 7519/JWS) |
-| Credential được gửi đến `orders-api` | Access token |
-| Credential được gửi đến authorization server để xin token mới | Refresh token |
-| Trạng thái đăng nhập được duy trì sau khi xác thực | Login session |
-| Cookie chứa định danh ngẫu nhiên tham chiếu đến bản ghi phiên | Session cookie/session ID |
-| Thời điểm access token không còn được chấp nhận | Access token expiration |
-| Sự kiện server chấm dứt trạng thái phiên | Session termination |
-| Việc vô hiệu hóa refresh credential | Refresh token revocation |
+| Token string with header, claims, and signature | JWT (if formatted per RFC 7519/JWS) |
+| Credential sent to `orders-api` | Access token |
+| Credential sent to authorization server to obtain a new token | Refresh token |
+| Logged-in state maintained after authentication | Login session |
+| Cookie containing random identifier referencing a session record | Session cookie/session ID |
+| Timestamp when the access token is no longer accepted | Access token expiration |
+| Event where the server terminates session state | Session termination |
+| Invalidating the refresh credential | Refresh token revocation |
 
-Nếu access token mới cũng là JWT, việc nó là JWT không làm nó trở thành refresh token. **Định dạng và chức năng credential là hai trục phân loại độc lập.**
+If the new access token is also a JWT, being a JWT does not turn it into a refresh token. **Token format and credential function are two independent classification axes.**
 
-## 13. Kết luận
+## 13. Conclusion
 
-JWT, access token, refresh token và login session có liên quan nhưng không thể thay thế tên gọi cho nhau:
+JWT, access token, refresh token, and login session are related but cannot be used interchangeably:
 
-- **JWT** mô tả định dạng biểu diễn claims và cơ chế bảo vệ token.
-- **Access token** cho phép client trình quyền truy cập tới resource server trong phạm vi được cấp.
-- **Refresh token** cho phép client yêu cầu access token mới qua quy trình cấp token nếu credential và chính sách còn hợp lệ.
-- **Login session** duy trì trạng thái tương tác đã xác thực và có vòng đời riêng.
+- **JWT** describes the format for representing claims and the token protection mechanism.
+- **Access token** enables the client to present access permissions to a resource server within a granted scope.
+- **Refresh token** enables the client to request a new access token via the issuance flow if the credential and policy remain valid.
+- **Login session** maintains authenticated interaction state and has its own lifecycle.
 
-Một access token có thể là JWT hoặc opaque. Một refresh token có thể dùng định dạng khác và thường được giữ kín. Một phiên có thể tồn tại qua nhiều lần cấp access token. Đăng xuất, thu hồi và hết hạn cũng có phạm vi khác nhau.
+An access token can be a JWT or opaque. A refresh token can use another format and is usually kept confidential. One session can span multiple access token issuances. Logout, revocation, and expiration also have different scopes.
 
-Thiết kế bảo mật tốt bắt đầu từ việc phân định đúng từng credential, nơi được phép gửi, bên chịu trách nhiệm xác minh, cách lưu giữ và điều kiện kết thúc hiệu lực.
+Good security design begins with clearly delineating each credential, where it is permitted to be sent, who is responsible for verifying it, how it is stored, and what conditions end its validity.
 
-## Tài liệu chuẩn để đọc tiếp
+## Standards for Further Reading
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định dạng JWT và registered claims.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): chữ ký và bảo vệ tính toàn vẹn.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): mã hóa nội dung JWT.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, refresh token và quy trình cấp quyền.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách sử dụng bearer access token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi access token và refresh token trong OAuth 2.0.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái token qua authorization server.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token và lớp định danh trên OAuth 2.0.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT format and registered claims.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signatures and integrity protection.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWT content encryption.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens, refresh tokens, and authorization flows.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): how bearer access tokens are used.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revoking access tokens and refresh tokens in OAuth 2.0.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): querying token status via the authorization server.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens and identity layer over OAuth 2.0.

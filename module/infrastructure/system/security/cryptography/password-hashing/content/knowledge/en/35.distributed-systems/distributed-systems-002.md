@@ -1,22 +1,22 @@
-# Đồng nhất cấu hình
+# Configuration Consistency
 
-**Đồng nhất cấu hình** (*configuration consistency*) trong hệ thống password hashing phân tán là việc bảo đảm những thành phần cùng phục vụ một chức năng xác thực hiểu và áp dụng **cùng hợp đồng bảo mật**, dù chúng chạy trên nhiều tiến trình, container, máy chủ, vùng địa lý hoặc phiên bản phần mềm đang triển khai xen kẽ. Hợp đồng đó gồm **chính sách tạo password hash mới**, **danh sách định dạng được phép xác minh**, **quy tắc chuyển Unicode thành byte**, **quản lý pepper/secret**, **giới hạn chi phí KDF**, **quy trình nâng cấp** và các kiểm soát đăng nhập liên quan.
+**Configuration consistency** in a distributed password hashing system ensures that all components serving an authentication function understand and enforce **the same security contract**, even across multiple processes, containers, servers, geographic regions, or staggered software releases. That contract covers **the policy for creating new password hashes**, **the allowlist of verifiable formats**, **Unicode-to-byte conversion rules**, **pepper/secret management**, **KDF cost limits**, **upgrade procedures**, and related login controls.
 
-Bài thuộc chương **Hệ thống phân tán** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Mục tiêu của module là lưu và xác minh mật khẩu trước nguy cơ **dò đoán ngoại tuyến**, phân biệt password hashing một chiều với mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, thực hành salt riêng, điều chỉnh cost, nâng cấp hash và bảo vệ luồng đăng nhập. Khi mở rộng từ một auth server thành nhiều replica hoặc nhiều vùng, những cơ chế đó không còn là lựa chọn trong một file cấu hình đơn lẻ: **nhiều phiên bản dịch vụ có thể cùng tạo và xác minh password record**.
+This article belongs to the **Distributed Systems** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The module's goal is to store and verify passwords against **offline guessing**, distinguish one-way password hashing from general encryption, compare **Argon2id, bcrypt, scrypt, and PBKDF2**, apply per-record salts, tune cost, upgrade hashes, and protect the login flow. When scaling from one auth server to multiple replicas or regions, these mechanisms are no longer choices inside a single configuration file: **multiple service versions may create and verify password records concurrently**.
 
-> **Nguyên tắc trọng tâm:** cần thống nhất **policy cho các bản ghi mới** và **khả năng hiểu các bản ghi cũ**, nhưng **không** lấy policy mới áp đè lên salt/cost đã lưu của một password hash cũ. Mỗi record phải có đủ metadata để được xác minh đúng. Một node chưa được hỗ trợ policy mới không nên phát hành record mới; một node dùng policy cũ không được **rehash xuống mức bảo vệ yếu hơn** sau khi node khác đã nâng cấp.
+> **Core principle:** you must align **the policy for new records** and **the ability to understand old records**, while **never** applying a new policy to override the stored salt/cost of an existing password hash. Every record must carry sufficient metadata to be verified accurately. A node that does not yet support a new policy must not issue new records; a node running an older policy must never **rehash down to weaker protection** after another node has upgraded.
 
-## 1. Từ một auth server tới nhiều replica: điều gì thay đổi?
+## 1. From One Auth Server to Multiple Replicas: What Changes?
 
-Một ứng dụng ban đầu có một process đăng nhập:
+An application starts with a single login process:
 
 ```text
 Client -> Auth service -> Password database
                 |
-          KDF config duy nhất
+          Single KDF config
 ```
 
-Khi tăng thành nhiều instance:
+When scaled to multiple instances:
 
 ```mermaid
 flowchart TB
@@ -35,80 +35,80 @@ flowchart TB
     D --> R
 ```
 
-Đối với cùng một tài khoản, request có thể đến node A hôm nay, node C vài giây sau và node B khi người dùng đặt lại mật khẩu. Nếu các node:
+For the same account, a request may reach node A today, node C seconds later, and node B when the user resets their password. If nodes:
 
-- Tạo hash với **thuật toán hoặc tham số khác nhau**;
-- Chọn **Unicode normalization** hoặc encoding khác nhau;
-- Không biết **định dạng PHC/bcrypt/legacy** mà node khác vừa ghi;
-- Dùng **pepper key khác** hoặc không truy cập được key version đã lưu;
-- Tự động rehash theo cost mặc định riêng của từng instance;
-- Có hạn mức KDF, fallback lỗi hoặc quy trình reset không đồng nhất;
+- Hash with **different algorithms or parameters**;
+- Choose different **Unicode normalization** or encodings;
+- Do not recognize a **PHC/bcrypt/legacy format** just written by another node;
+- Use **different pepper keys** or lack access to a stored key version;
+- Automatically rehash using each instance's own default cost;
+- Have inconsistent KDF quotas, error fallbacks, or reset flows;
 
-thì có thể xuất hiện **đăng nhập lúc được lúc không**, mất khả năng khôi phục, downgrade bảo mật, khóa tài khoản do rehash đua nhau hoặc DoS khi một node nhận cost ngoài ngân sách.
+the result can be **intermittent login failures**, loss of recovery capability, security downgrades, account lockouts from racing rehashes, or DoS when a node receives an out-of-budget cost.
 
-**Đồng nhất không có nghĩa mọi node phải thực thi phép KDF trong cùng số mili-giây.** Máy khác nhau có thể nhanh/chậm khác nhau. Điều cần giống nhau là **quy tắc đọc/ghi record, điều kiện chấp nhận, giới hạn bảo mật và thứ tự rollout**, trong khi ngưỡng concurrency của từng loại máy có thể khác để phù hợp tài nguyên.
+**Consistency does not mean every node must execute KDF operations in the exact same number of milliseconds.** Different machines vary in speed. What must match are **record read/write rules, acceptance conditions, security bounds, and rollout ordering**, while per-machine concurrency thresholds may differ to match available resources.
 
-## 2. Phân biệt bốn loại “cấu hình” dễ bị trộn lẫn
+## 2. Distinguishing Four Types of "Configuration" Easily Confused
 
-Không phải mọi giá trị liên quan đến password KDF đều phải bằng nhau trên mọi record.
+Not every value related to password KDFs must be identical across every record.
 
-| Loại trạng thái/cấu hình | Ví dụ | Cần đồng nhất như thế nào? |
+| State / Configuration Type | Example | How Must It Be Consistent? |
 | --- | --- | --- |
-| **Current creation policy** | Khi tạo hash mới dùng Argon2id, `m=65536 KiB, t=3, p=1` | Các node **được phép tạo record mới** phải theo chính sách phát hành đã định; rollout có kiểm soát |
-| **Per-record verification metadata** | Record cũ `bcrypt $2b$12$...` hoặc Argon2id `m=32768` | Verifier dùng **đúng metadata của record**, không thay bằng cost mới |
-| **Accepted verification profiles** | Chấp nhận `argon2id-v2`, `bcrypt-v1`, `pbkdf2-sha256-v1` ở chế độ verify-only | Fleet phục vụ login phải nhận diện được format đang có, theo allowlist/guard thống nhất |
-| **Operational capacity guards** | KDF slots = 4 trên node RAM thấp, = 8 trên node RAM cao; input/max work | Có thể **khác theo năng lực node** nhưng phải đáp ứng mức bảo vệ và ngân sách đã phê duyệt |
+| **Current creation policy** | New hashes use Argon2id, `m=65536 KiB, t=3, p=1` | Nodes **allowed to create new records** must follow the designated issuance policy; controlled rollout |
+| **Per-record verification metadata** | Old record `bcrypt $2b$12$...` or Argon2id `m=32768` | Verifier uses the **record's exact metadata**, never substituting the new cost |
+| **Accepted verification profiles** | Accept `argon2id-v2`, `bcrypt-v1`, `pbkdf2-sha256-v1` in verify-only mode | The login-serving fleet must recognize existing formats under a unified allowlist/guard |
+| **Operational capacity guards** | KDF slots = 4 on low-RAM nodes, = 8 on high-RAM nodes; input/max work | Can **differ by node capacity**, but must meet approved protection levels and budgets |
 
-Ngoài ra, **secret** như pepper key không phải “cost parameter”; **salt** là ngẫu nhiên riêng từng password hash, tuyệt đối **không** cần bằng nhau giữa các node hay tài khoản.
+Additionally, **secrets** like pepper keys are not "cost parameters"; **salts** are random per password hash and must **never** be identical across nodes or accounts.
 
-### Ví dụ quan trọng
+### Important Example
 
-Giả sử chính sách mới của ứng dụng là Argon2id `m=65536`. Một tài khoản được tạo năm trước có PHC:
+Suppose the application's new policy is Argon2id `m=65536`. An account created a year ago has PHC:
 
 ```text
-$argon2id$v=19$m=32768,t=3,p=1$<salt-cu>$<tag-cu>
+$argon2id$v=19$m=32768,t=3,p=1$<old-salt>$<old-tag>
 ```
 
-Node A và B đều dùng current creation policy `m=65536`, nhưng **cả hai vẫn phải verify record trên bằng `m=32768` và salt cũ**. Sau khi mật khẩu đúng, node được phép rehash thành `m=65536` với **salt mới**, cập nhật có điều kiện. Nếu node B cố thay `m=32768` trong chuỗi record thành `m=65536` mà không chạy lại KDF, tag cũ không còn phù hợp.
+Both nodes A and B use the current creation policy `m=65536`, yet **both must still verify that record using `m=32768` and the old salt**. After the password matches, a node may rehash to `m=65536` with a **new salt** via conditional update. If node B tried changing `m=32768` to `m=65536` in the record string without re-running the KDF, the old tag would no longer match.
 
-**Kết luận:** sự không đồng nhất hợp lệ giữa **các record theo thời gian** không phải configuration drift. Drift nguy hiểm xảy ra khi **node có cùng vai trò/phạm vi chính sách** tạo hoặc xử lý record trái với hợp đồng hệ thống.
+**Conclusion:** valid variation across **records over time** is not configuration drift. Dangerous drift occurs when **nodes sharing the same role/policy scope** create or process records contrary to the system contract.
 
-## 3. Threat model cho configuration drift
+## 3. Threat Model for Configuration Drift
 
-Đồng nhất cấu hình là yêu cầu bảo mật, không chỉ là yêu cầu DevOps. Những kịch bản điển hình:
+Configuration consistency is a security requirement, not merely a DevOps concern. Typical scenarios:
 
-| Sự cố | Hệ quả | Nguyên nhân thường gặp |
+| Incident | Consequence | Common Cause |
 | --- | --- | --- |
-| Một pod dùng bcrypt cost 10, pod khác cost 12 | Hash mới yếu/khác cost tùy nơi tạo | Biến môi trường khác, release cũ |
-| Node cũ chỉ hiểu bcrypt; node mới tạo Argon2id | Đăng nhập thành công/thất bại tùy replica | Bật ghi format mới trước khi nâng verifier toàn fleet |
-| Node A dùng NFC, B dùng raw UTF-8 | Mật khẩu có dấu đôi khi không khớp | Library hoặc text-profile config khác |
-| Node A có pepper key v2, B chưa được cấp quyền | Một số hash không verify ở B | Secret rollout/KMS ACL sai |
-| Node cũ gọi `check_needs_rehash` theo cost cũ | Hash mạnh bị ghi lại thành hash yếu | Không có chính sách chống downgrade |
-| Node nhận PHC có `m` cực lớn và không validate | Cạn RAM/CPU, ảnh hưởng cả cluster | Trust metadata mù quáng |
-| Redis rate limiter và fallback policy khác giữa node | Attacker tìm đường có nhiều lượt đoán hơn | Config guard phân tán không thống nhất |
-| Một vùng không cập nhật policy sau khi rollback | Record mới hoặc hành vi xác thực khác nhau giữa vùng | Thiếu cơ chế tương thích đa vùng |
+| One pod uses bcrypt cost 10, another uses cost 12 | New hashes vary in strength/cost by node | Different env vars, stale release |
+| Old node only knows bcrypt; new node writes Argon2id | Logins succeed or fail depending on replica | Enabling new format writes before fleet-wide verifier upgrade |
+| Node A uses NFC, B uses raw UTF-8 | Accented passwords intermittently fail | Differing library or text-profile config |
+| Node A has pepper key v2, B lacks permission | Certain hashes fail verification on B | Misconfigured secret rollout / KMS ACLs |
+| Old node calls `check_needs_rehash` against old cost | Strong hashes get rewritten as weak hashes | Missing anti-downgrade policy |
+| Node receives PHC with huge `m` without validation | RAM/CPU exhaustion impacting whole cluster | Blindly trusting metadata |
+| Redis rate limiter and fallback policy differ across nodes | Attackers find paths with more guesses | Inconsistent distributed guard configuration |
+| One region does not update policy after rollback | New records or auth behavior diverge across regions | Missing multi-region compatibility mechanism |
 
-### Drift không nhất thiết do kẻ tấn công chủ động
+### Drift Does Not Require an Active Attacker
 
-Configuration drift có thể đến từ:
+Configuration drift can stem from:
 
-1. Deployment không đồng bộ, rolling upgrade hoặc canary.
-2. ConfigMap/secret mount hoặc cache không được reload nhất quán.
-3. Environment override khác ở từng cluster/vùng.
-4. Thư viện Argon2/bcrypt/PBKDF2 hoặc phiên bản Unicode khác nhau.
-5. Đội vận hành thay cost “tạm” ở một node để xử lý tải.
-6. KMS key version/permission chỉ được cấp ở một phần fleet.
-7. Rollback binary sau khi schema/record format mới đã được ghi.
+1. Unsynchronized deployments, rolling upgrades, or canaries.
+2. ConfigMap/secret mounts or caches not reloading uniformly.
+3. Differing environment overrides across clusters/regions.
+4. Differing Argon2/bcrypt/PBKDF2 libraries or Unicode versions.
+5. Operations "temporarily" lowering cost on one node to handle load.
+6. KMS key versions/permissions granted to only part of the fleet.
+7. Binary rollbacks after new schemas/record formats have already been written.
 
-**Không phải mọi drift đều có thể tự động suy ra từ phiên bản container**: cùng image nhưng biến môi trường, secret ref, feature flag và thư viện hệ thống khác vẫn có thể cho hành vi khác.
+**Not all drift can be inferred automatically from container image versions**: identical images with different environment variables, secret refs, feature flags, and system libraries can still behave differently.
 
-## 4. Tách creation policy khỏi verifier policy
+## 4. Separating Creation Policy From Verifier Policy
 
-Một thiết kế bền vững dùng hai chính sách độc lập:
+A resilient design uses two independent policies:
 
-**Creation policy:** chỉ định cách tạo password hash **hiện hành** khi đăng ký, đổi mật khẩu, đặt lại mật khẩu hoặc rehash đủ điều kiện.
+**Creation policy:** specifies how to create **current** password hashes during signup, password change, password reset, or eligible rehash.
 
-**Verification policy:** chỉ định **danh sách định dạng lịch sử được phép** và bộ giới hạn tài nguyên/đầu vào cho từng định dạng khi user đưa mật khẩu ứng viên.
+**Verification policy:** specifies the **list of permitted historical formats** and resource/input limits for each format when a user submits a candidate password.
 
 ```text
                      Password request
@@ -141,18 +141,18 @@ Một thiết kế bền vững dùng hai chính sách độc lập:
                               MFA/session policy
 ```
 
-**Không dùng creation policy để quyết định record cũ “có đúng mật khẩu” hay không.** Record cũ đã được tính từ salt/cost/encoding riêng. Tương tự, **không dùng legacy verification policy để phát hành hash mới**: nếu một adapter bcrypt chỉ dành để verify, nó không được gọi từ signup hoặc reset.
+**Never use creation policy to decide whether an old record "has the right password".** Old records were computed with their own salt/cost/encoding. Likewise, **never use a legacy verification policy to issue new hashes**: if a bcrypt adapter exists only for verification, it must never be callable from signup or reset.
 
-### Quy tắc ở mọi node
+### Rules on Every Node
 
-- **Verify:** metadata lưu trong DB → kiểm tra schema/cost → một verifier tương ứng.
-- **Create:** policy hiện hành đã được phê duyệt → salt riêng từ CSPRNG → encoded hash mới.
-- **Rehash:** chỉ khi verify đúng, profile đủ điều kiện, policy mục tiêu **được phép nâng cấp** và ghi bằng CAS.
-- **Error:** KDF không khả dụng hoặc record không hợp lệ phải fail closed; không đổi sang `SHA256(password)` hoặc bỏ pepper để giữ login.
+- **Verify:** DB metadata → schema/cost checks → matching verifier.
+- **Create:** approved current policy → unique CSPRNG salt → new encoded hash.
+- **Rehash:** only after verified match, eligible profile, **permitted upgrade** target policy, and CAS write.
+- **Error:** unavailable KDF or invalid record must fail closed; never fall back to `SHA256(password)` or drop pepper to keep logins working.
 
-## 5. Một hợp đồng cấu hình minh họa
+## 5. An Illustrative Configuration Contract
 
-Cấu hình nên có **định danh policy rõ, cấu trúc kiểm tra được và ràng buộc phiên bản**. Mẫu YAML dưới đây chỉ dùng để giải thích ý tưởng, **không phải schema của một framework cụ thể**:
+Configuration should have **explicit policy identifiers, validatable structure, and version constraints**. The YAML below is solely to explain the concept, **not a schema for any specific framework**:
 
 ```yaml
 auth_password:
@@ -198,69 +198,69 @@ auth_password:
     rehash_write: compare_and_swap
 ```
 
-**Lưu ý về ý nghĩa của cấu hình:**
+**Notes on the meaning of the config:**
 
-1. `rollout_epoch` là **version quản lý triển khai**, không phải phiên bản Argon2 trong PHC. Có thể tăng epoch khi thay nội dung policy được phê duyệt.
-2. `creation_policies` chỉ mô tả chính sách được phép phát hành; các cấu hình legacy đầy đủ cần nằm ở **bộ định nghĩa verifier** được kiểm soát.
-3. `accepted_verifiers` không có nghĩa mọi record được thử lần lượt; mỗi record chọn **một verifier** theo scheme/profile hợp lệ.
-4. `pepper_strategy: none` là trường hợp **không dùng pepper** trong ví dụ; nếu dùng pepper thì tham chiếu secret/key ID, không nhét secret vào YAML.
-5. `max_kdf_inflight_per_instance` là **trần tài nguyên minh họa**, có thể thay theo phần cứng. Nó không tự giới hạn số request trên toàn cluster.
-6. Các con số `m/t/p`, giới hạn và cost chỉ minh họa; cần benchmark và đối chiếu yêu cầu an toàn đang áp dụng.
+1. `rollout_epoch` is a **deployment management version**, not the Argon2 version inside PHC. The epoch can increment whenever approved policy content changes.
+2. `creation_policies` describes only policies allowed for issuance; full legacy definitions belong in a controlled **verifier registry**.
+3. `accepted_verifiers` does not mean every record is tried sequentially against all of them; each record selects **one verifier** matching its valid scheme/profile.
+4. `pepper_strategy: none` represents the **no-pepper** case in this example; if pepper is used, reference a secret/key ID rather than embedding secrets in YAML.
+5. `max_kdf_inflight_per_instance` is an **illustrative resource ceiling** that can vary by hardware. It does not by itself limit cluster-wide request volume.
+6. The `m/t/p`, limits, and cost numbers are illustrative only; benchmark and verify against applicable security requirements.
 
-### Config không thay metadata của password record
+### Config Does Not Alter Existing Password Record Metadata
 
-Nếu bản ghi cũ dùng Argon2id `m=32768`, config mới ghi `m=65536` **không thay đổi record cũ**. Verifier vẫn phải đọc đúng `m=32768` của PHC; chỉ **sau verify thành công** và kiểm tra chính sách mới tạo record với `m=65536`.
+If an old record uses Argon2id `m=32768`, updating config to `m=65536` **does not alter old records**. The verifier must still read `m=32768` from the PHC; only **after successful verification** and policy checks is a new record created with `m=65536`.
 
-## 6. Bản ghi tự mô tả giúp các node verify nhất quán
+## 6. Self-Describing Records Enable Consistent Cross-Node Verification
 
-Một encoded hash nên chứa hoặc tham chiếu đủ thông tin để tái hiện phép tính:
+An encoded hash should contain or reference enough information to reproduce the computation:
 
-| Thuật toán | Thông tin cần verify | Ghi chú khi chạy đa node |
+| Algorithm | Information Needed for Verify | Multi-Node Notes |
 | --- | --- | --- |
-| **Argon2id** | Scheme/version, `memory_cost` (KiB), `time_cost`, `parallelism`, salt, tag | PHC thường mang metadata; mọi node phải hỗ trợ biến thể `argon2id` cần đọc |
-| **bcrypt** | Prefix/variant, cost, salt và hash encoded | Cần thư viện tương thích prefix và hành vi giới hạn 72 byte legacy |
-| **scrypt** | `N`/`r`/`p`, `dklen`, salt, digest và text profile | API cấp thấp thường không tạo record format chung; ứng dụng phải version hóa |
-| **PBKDF2-HMAC** | PRF, iterations, `dklen`, salt, digest và text profile | Không thay iterations cũ bằng current default; quản lý PRF allowlist |
+| **Argon2id** | Scheme/version, `memory_cost` (KiB), `time_cost`, `parallelism`, salt, tag | PHC typically carries metadata; every node must support all `argon2id` variants to be read |
+| **bcrypt** | Prefix/variant, cost, salt, and encoded hash | Libraries must agree on prefixes and legacy 72-byte truncation behavior |
+| **scrypt** | `N`/`r`/`p`, `dklen`, salt, digest, and text profile | Low-level APIs often lack a standard record format; application must version it |
+| **PBKDF2-HMAC** | PRF, iterations, `dklen`, salt, digest, and text profile | Never replace old iterations with current defaults; manage PRF allowlist |
 
-Ví dụ PHC minh họa:
+Illustrative PHC example:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<base64-salt>$<base64-tag>
 ```
 
-`m=65536` thường biểu diễn **KiB**, tức **64 MiB**, không phải 65536 byte. Việc tạo hash với salt mới cho mỗi lần đổi mật khẩu làm hai record có cùng password **thường cho tag khác nhau**. Điều này là đúng; **không cố tạo cùng salt trên mọi node để “đồng nhất hash”**.
+`m=65536` typically denotes **KiB**, i.e., **64 MiB**, not 65,536 bytes. Hashing with a fresh salt on every password change causes two records for the same password to **normally yield different tags**. This is correct; **never try to share salts across nodes to "make hashes identical"**.
 
-### Cẩn thận với output format giữa thư viện
+### Beware Output Format Differences Between Libraries
 
-Nhiều thư viện Argon2 dùng PHC, nhưng không phải mọi thư viện phiên bản cũ đều hỗ trợ cùng cách parse, charset, giới hạn hoặc biến thể. Một `PasswordHasher` có thể nhận `str` và tự encode UTF-8; API cấp thấp có thể yêu cầu `bytes`. Tránh băm đôi hoặc encode khác giữa Python, Java, Go, Node.js.
+Many Argon2 libraries use PHC, yet not all older library versions support the same parsing, character sets, limits, or variants. A `PasswordHasher` may accept `str` and encode UTF-8 automatically; low-level APIs may require `bytes`. Avoid double-hashing or encoding mismatches across Python, Java, Go, and Node.js.
 
-**Không chỉ so tên thuật toán.** Cần test **record thật theo định dạng giả lập** qua mọi phiên bản runtime đang được hỗ trợ. Với bcrypt, kiểm tra `$2a$`/`$2b$` và lịch sử cắt 72 byte; với PBKDF2/scrypt custom, kiểm tra JSON/schema, Base64, kiểu số nguyên, độ dài salt/tag và PRF.
+**Do not compare algorithm names alone.** Test **real records in realistic formats** across every supported runtime version. For bcrypt, test `$2a$`/`$2b$` and 72-byte truncation behavior; for custom PBKDF2/scrypt, check JSON/schema, Base64, integer types, salt/tag lengths, and PRF.
 
-## 7. Unicode/UTF-8 là cấu hình phân tán, không chỉ vấn đề UI
+## 7. Unicode/UTF-8 Is Distributed Configuration, Not Just a UI Issue
 
-Mật khẩu là chuỗi Unicode đối với người dùng, nhưng password KDF xử lý **byte**. Hai node áp dụng pipeline khác nhau có thể không tạo cùng byte từ cùng dữ liệu hiển thị.
+Passwords are Unicode strings to users, but password KDFs process **bytes**. Two nodes applying different pipelines can produce different byte sequences from the same visible text.
 
 ```text
 Node A: Unicode -> NFC -> UTF-8 -> KDF
 Node B: Unicode -> raw UTF-8 ------> KDF
 
-"café" dựng sẵn    : c a f U+00E9
-"cafe" + dấu sắc  : c a f e U+0301
+"café" precomposed : c a f U+00E9
+"cafe" + acute     : c a f e U+0301
 
-Trước NFC: byte khác nhau.
-Sau NFC: nhiều trường hợp tương đương chuẩn tắc trở về byte giống nhau.
+Before NFC: bytes differ.
+After NFC: many canonically equivalent forms converge to identical bytes.
 ```
 
-**Quy tắc:**
+**Rules:**
 
-1. Xác định `text_profile` cho **từng thế hệ password record**: ví dụ `raw-utf8-v1`, `nfc-utf8-v1`. Không chọn ngẫu nhiên theo node hoặc thiết bị.
-2. Khi verify, thực hiện đúng profile đã lưu; khi tạo hash mới, dùng profile hiện hành đã được phê duyệt.
-3. Không tự `lower()`, `casefold()`, `trim()`, bỏ dấu tiếng Việt hay NFKC vì “cho dễ đăng nhập” khi không có chính sách rõ. Những biến đổi có thể hợp nhất các chuỗi bí mật khác nhau.
-4. Tránh decoder dùng `ignore`/`replace` làm mất hoặc đổi ký tự; nhận UTF-8 hợp lệ và thống nhất xử lý malformed Unicode.
-5. Đặt **giới hạn byte** sau khi áp dụng profile. Với bcrypt, 72 **byte** không phải 72 ký tự; emoji có thể dùng 4 byte UTF-8.
-6. Kiểm tra version Unicode/runtime khi nâng thư viện hoặc phát hành mobile/backend mới, nhất là với dữ liệu lịch sử.
+1. Define `text_profile` **per generation of password records**: e.g., `raw-utf8-v1`, `nfc-utf8-v1`. Never choose randomly per node or device.
+2. When verifying, apply the stored profile; when creating new hashes, apply the currently approved profile.
+3. Never automatically call `lower()`, `casefold()`, `trim()`, strip Vietnamese diacritics, or apply NFKC "to make login easier" without explicit policy. Those transformations can collapse distinct secrets into one.
+4. Avoid decoders using `ignore`/`replace` that drop or alter characters; accept valid UTF-8 and handle malformed Unicode uniformly.
+5. Enforce **byte limits** after applying the profile. For bcrypt, 72 **bytes** is not 72 characters; an emoji can consume 4 UTF-8 bytes.
+6. Verify Unicode/runtime versions when upgrading libraries or shipping new mobile/backend builds, especially with historical data.
 
-### Ví dụ kiểm thử cross-runtime
+### Cross-Runtime Testing Example
 
 ```python
 import unicodedata
@@ -276,68 +276,68 @@ assert (
 )
 ```
 
-Trong ứng dụng thật, test nên gồm **tiếng Việt có dấu, emoji, ký tự kết hợp, khoảng trắng, 72-byte boundary bcrypt** và dữ liệu test không nhạy cảm. Không ghi byte mật khẩu người dùng thật vào log để điều tra Unicode mismatch.
+In real applications, tests should cover **Vietnamese diacritics, emoji, combining characters, whitespace, the bcrypt 72-byte boundary**, and non-sensitive test data. Never log raw user password bytes to investigate Unicode mismatches.
 
-## 8. Salt phải ngẫu nhiên riêng, còn pepper phải truy cập nhất quán
+## 8. Salts Must Be Uniquely Random; Pepper Must Be Consistently Accessible
 
-Hai thành phần này rất khác nhau trong triển khai phân tán.
+These two components behave very differently in distributed deployments.
 
-### Salt: không được làm giống nhau giữa các node
+### Salt: Must Not Be Made Identical Across Nodes
 
-Salt là giá trị ngẫu nhiên **riêng từng password hash**, thường **không bí mật**. Mỗi node khi tạo hash mới phải dùng **CSPRNG** đáng tin, tạo salt mới hoặc để thư viện password KDF tạo. Khi verify, node lấy salt từ password record. Không được:
+A salt is a **per-password-hash** random value, normally **not secret**. When creating a new hash, every node must use a trusted **CSPRNG** to generate a fresh salt or let the password KDF library generate one. When verifying, the node reads the salt from the password record. Never:
 
-- Cấu hình một biến môi trường `GLOBAL_SALT` dùng chung mọi người;
-- Tạo salt bằng username, ngày giờ, IP hoặc node ID;
-- Dùng lại salt cũ khi **tạo hash thay thế** chỉ vì muốn output giống bản trước;
-- Cố đồng bộ bộ sinh ngẫu nhiên giữa các node để hai lần tạo hash trùng nhau.
+- Configure a `GLOBAL_SALT` environment variable shared by everyone;
+- Derive salts from username, timestamp, IP, or node ID;
+- Reuse an old salt when **creating a replacement hash** just to keep outputs matching the prior record;
+- Try to synchronize PRNGs across nodes so two hash creations match.
 
-**Sự khác nhau của salt giữa record là yêu cầu an toàn**, không phải cấu hình bị lệch.
+**Salt variation across records is a security requirement**, not configuration drift.
 
-### Pepper: cùng chiến lược, đúng key version
+### Pepper: Same Strategy, Exact Key Version
 
-Pepper là secret phía server **không** lưu cùng password hash. Nếu hệ thống sử dụng sơ đồ pepper đã được đánh giá, mọi node xác minh record liên quan phải có khả năng thực hiện **đúng chiến lược và key version**. Điều này không nhất thiết có nghĩa mỗi node giữ raw pepper trong RAM: có thể dùng KMS/HSM hoặc một dịch vụ giữ khóa với hợp đồng API được kiểm soát.
+Pepper is a server-side secret **not** stored alongside the password hash. If the system uses an evaluated pepper scheme, every node verifying relevant records must be able to execute the **exact strategy and key version**. This does not necessarily mean every node holds the raw pepper in RAM: KMS/HSM or a key service with a controlled API contract can be used.
 
-| Thành phần | Đồng nhất cần đạt | Rủi ro |
+| Component | Required Consistency | Risk |
 | --- | --- | --- |
-| Pepper strategy/version | Record biết cách dùng key tương ứng | Đổi trình tự HMAC/KDF làm mọi verify sai |
-| Pepper key ID | Từng record/chính sách biết version cần tìm | Node gọi nhầm key hoặc không có quyền |
-| KMS IAM/ACL | Mọi node được phép phục vụ record phải có quyền cần thiết | Login thành công ở vùng A, lỗi ở vùng B |
-| Rotation state | Key cũ còn được giữ theo lịch migration | Xóa key cũ trước khi record được nâng khiến user bị khóa |
-| Failure policy | Không bỏ qua pepper khi secret service lỗi | Fail-open có thể phá tính đúng đắn scheme |
+| Pepper strategy/version | Record knows how to apply the corresponding key | Changing HMAC/KDF order breaks all verifications |
+| Pepper key ID | Each record/policy identifies which version to look up | Node calls wrong key or lacks permission |
+| KMS IAM/ACL | All nodes permitted to serve records have required permissions | Login works in region A, fails in region B |
+| Rotation state | Old keys retained according to migration schedule | Deleting old keys before records upgrade locks users out |
+| Failure policy | Never skip pepper when secret service fails | Fail-open breaks scheme soundness |
 
-**Không dùng pepper như “mật khẩu chung” nối tùy ý vào input** mà thiếu thiết kế. Không log pepper, không gắn raw pepper vào config fingerprint hoặc metrics, và không gửi secret qua broker để nhân bản “cho đồng nhất”.
+**Never use pepper as a "shared password" concatenated arbitrarily onto input** without proper design. Never log pepper, include raw pepper in config fingerprints or metrics, or replicate secrets over a message broker "for consistency".
 
-## 9. Quản lý cấu hình tập trung không đồng nghĩa mọi node cập nhật tức thì
+## 9. Centralized Config Management Does Not Mean Instant Updates on Every Node
 
-Một nguồn quản lý chính sách tập trung (version-controlled config, GitOps, service configuration hoặc control plane) giúp giảm drift, nhưng khi triển khai phân tán vẫn có:
+A centralized policy source (version-controlled config, GitOps, service configuration, or control plane) reduces drift, yet distributed deployments still experience:
 
-- **Propagation delay:** node này thấy version mới trước node khác.
-- **Cache TTL/hot reload:** một số process dùng policy đã cache dù file config được thay.
-- **Restart requirement:** thư viện hoặc worker pool chỉ đọc cấu hình khi khởi động.
-- **Partial deployment:** chỉ một phần node nhận feature flag hoặc secret.
-- **Network partition:** vùng bị cô lập có thể không nhận cập nhật mới.
-- **Rollback:** phiên bản application cũ có thể không hiểu schema config mới.
+- **Propagation delay:** one node sees a new version before another.
+- **Cache TTL/hot reload:** some processes continue using a cached policy even after config files change.
+- **Restart requirements:** libraries or worker pools only read configuration at startup.
+- **Partial deployment:** only a subset of nodes receives a feature flag or secret.
+- **Network partitions:** an isolated region may fail to receive new updates.
+- **Rollbacks:** older application builds may not understand a newer config schema.
 
-Một thiết kế ổn định nên tạo **snapshot cấu hình bất biến cho vòng đời request**, có version rõ. Không đọc lại một nửa policy giữa lúc đang hash:
+A stable design creates an **immutable configuration snapshot per request lifecycle** with an explicit version. Never reload half a policy mid-hash:
 
 ```text
-Request bắt đầu -> lấy PolicySnapshot(version=17)
+Request starts -> obtain PolicySnapshot(version=17)
        |
-       +-- validate/create/verify theo snapshot + record metadata
+       +-- validate/create/verify using snapshot + record metadata
        |
-Request kết thúc
+Request ends
 
-Control plane phát version=18 giữa request
+Control plane publishes version=18 mid-request
        |
-       +-- node xác nhận/áp ở điểm chuyển đổi được quản lý
-       +-- request mới dùng version=18 sau khi node sẵn sàng
+       +-- node validates/applies at managed transition point
+       +-- new requests use version=18 once node is ready
 ```
 
-**Config consistency không phải sự nhất quán của password database**: ngay cả khi policy snapshot đồng nhất, các bản ghi user được nhân bản bất đồng bộ giữa vùng vẫn có thể cũ/mới khác nhau. Hai vấn đề cần thiết kế **riêng**.
+**Config consistency is not password database consistency**: even with identical policy snapshots, asynchronously replicated user records across regions can still differ in freshness. Both problems require **separate** designs.
 
-## 10. Gắn version, kiểm tra drift và không công khai secret
+## 10. Versioning, Drift Detection, and Keeping Secrets Private
 
-Mỗi node có thể xuất metadata vận hành về **policy snapshot đang áp dụng**:
+Each node can expose operational metadata about its **active policy snapshot**:
 
 ```json
 {
@@ -354,39 +354,39 @@ Mỗi node có thể xuất metadata vận hành về **policy snapshot đang á
 }
 ```
 
-Đây là **JSON minh họa**, không phải response public endpoint. Các thông tin này nên được cung cấp qua **trang giám sát nội bộ có kiểm soát quyền**, không để một client Internet dùng để dò thuật toán của tài khoản.
+This is an **illustrative JSON**, not a public endpoint response. Such information should be exposed via **access-controlled internal monitoring**, never to Internet clients who could probe which algorithm an account uses.
 
-### Config digest tính trên cái gì?
+### What Is the Config Digest Computed Over?
 
-Một fingerprint có thể được tạo bằng `SHA-256` trên **cấu hình không bí mật đã chuẩn hóa thứ tự trường**, chẳng hạn scheme, cost, text profile, danh sách verifier và guardrails chính sách. Nó giúp phát hiện node đang dùng cấu hình **khác nhau**, nhưng:
+A fingerprint can be computed with `SHA-256` over **canonically ordered non-secret configuration**, such as scheme, cost, text profile, verifier list, and policy guardrails. It helps detect nodes running **different** configs, though:
 
-- **Không được đưa raw pepper, API key hoặc credential KMS** vào dữ liệu để hash/log.
-- **Digest không tự xác thực nguồn gốc config**: attacker có thể thay cả file lẫn digest nếu không có cơ chế tin cậy. Cần chữ ký, phân quyền, GitOps approval hoặc kênh phân phối được bảo vệ.
-- Nếu mỗi node có **capacity limits** được phép khác nhau theo lớp phần cứng, nên tách digest **security policy chung** khỏi digest **resource capacity profile**, tránh báo drift giả.
-- Một digest bằng nhau cũng không bảo đảm thư viện KDF hai bản build xử lý input hệt nhau; cần test tương thích.
+- **Never feed raw pepper, API keys, or KMS credentials** into the data hashed or logged.
+- **A digest does not authenticate config provenance**: an attacker could modify both the file and its digest without a trust mechanism. Signatures, access control, GitOps approvals, or protected distribution channels are needed.
+- If nodes are allowed different **capacity limits** per hardware class, separate the **shared security policy** digest from the **resource capacity profile** digest to avoid false drift alerts.
+- Matching digests also do not guarantee two KDF library builds process inputs identically; compatibility tests remain necessary.
 
-**Version/epoch không phải phép so sánh độ mạnh giữa thuật toán.** `argon2id-v4` có thể được tổ chức phê duyệt thay cho `bcrypt-v3`, nhưng không thể kết luận mật mã chỉ từ số hậu tố. Phải có **transition policy** rõ ràng.
+**Version/epoch numbers are not cryptographic strength comparisons.** An organization may approve `argon2id-v4` to replace `bcrypt-v3`, but cryptographic strength cannot be deduced solely from numeric suffixes. An explicit **transition policy** is required.
 
-## 11. Readiness gate: node không tương thích không được nhận traffic tạo hash
+## 11. Readiness Gates: Incompatible Nodes Must Not Serve Hash Creation Traffic
 
-Node nên kiểm tra cấu hình **khi khởi động** và trước khi báo `ready`:
+Nodes should validate configuration **at startup** and before reporting `ready`:
 
-1. Schema config có hợp lệ, phiên bản được hỗ trợ, không có trường bắt buộc thiếu?
-2. `current_creation_policy` có đúng một giá trị được chấp thuận, các tham số KDF có nằm trong profile đã benchmark?
-3. Mọi verifier cần thiết cho tập record hiện đang được hỗ trợ đã được cài đặt?
-4. Text profile và Unicode handling của ứng dụng có phù hợp chính sách?
-5. Pepper/KMS key ID cần cho các luồng được phép đã được provision và có quyền truy cập theo điều kiện vận hành?
-6. Giới hạn RAM/CPU/concurrency có phù hợp memory limit/container và được thực thi?
-7. Những biến môi trường/feature flag có mâu thuẫn giữa creation và verification policy?
-8. Policy version đang chạy có được rollout coordinator cho phép nhận **login, signup, reset** không?
+1. Is the config schema valid, version supported, and free of missing required fields?
+2. Does `current_creation_policy` resolve to a single approved value, with KDF parameters within benchmarked profiles?
+3. Are all verifiers needed for currently supported records installed?
+4. Does the application's text profile and Unicode handling match policy?
+5. Are pepper/KMS key IDs needed for permitted flows provisioned and accessible under operational conditions?
+6. Do RAM/CPU/concurrency limits fit container memory limits and get enforced?
+7. Do any environment variables or feature flags conflict between creation and verification policy?
+8. Is the running policy version permitted by the rollout coordinator to handle **login, signup, and reset**?
 
-**Không nhất thiết phải làm toàn service unavailable nếu một dependency không cần thiết cho mọi action bị lỗi.** Có thể tách readiness theo chức năng hoặc để node chỉ nhận các request an toàn trong degraded mode theo kiến trúc. Tuy nhiên, với một tác vụ cần pepper/MFA mà dependency đang lỗi, phải **fail closed cho tác vụ đó**; không tự bỏ qua bước bảo mật.
+**A failure in a dependency not needed for every action does not necessarily require taking the entire service unavailable.** Readiness can be split by capability, or nodes can handle safe requests in a designed degraded mode. However, for operations requiring pepper/MFA when that dependency is down, you must **fail closed for that operation**; never silently bypass security steps.
 
-Nếu node không thể đọc định dạng hash mới mà một node khác đã bắt đầu tạo, **không để node ấy nhận login cho những record đó** rồi trả “sai mật khẩu” giả. Cần triển khai verifier trước, hoặc có routing/migration gate được thiết kế rõ cho giai đoạn quá độ.
+If a node cannot read a new hash format that another node has already started creating, **do not let that node accept logins for those records** and return false "wrong password" errors. Deploy verifiers first, or use explicitly designed routing/migration gates during the transition.
 
-## 12. Ví dụ Python: policy snapshot bất biến và kiểm tra cấu hình
+## 12. Python Example: Immutable Policy Snapshot and Configuration Validation
 
-Một hướng triển khai là tải cấu hình đã được phát hành từ kênh tin cậy, **validate một lần ở startup**, rồi truyền một đối tượng **bất biến** vào các thành phần tạo hash hoặc xác minh. Ví dụ dưới đây không yêu cầu KDF để thấy rõ phần quản lý chính sách:
+One approach is to load published configuration from a trusted channel, **validate once at startup**, and pass an **immutable** object into hashing or verification components. The example below omits the KDF itself to highlight policy management:
 
 ```python
 from dataclasses import dataclass
@@ -436,7 +436,7 @@ def validate_snapshot(p: PolicySnapshot) -> None:
         if type(x) is not int:
             raise TypeError("policy numbers must be integers")
 
-    # Các dải minh họa cho môi trường đã benchmark, không là chuẩn chung.
+    # Illustrative bounds for a benchmarked environment, not a universal standard.
     if not (16384 <= p.creation.memory_cost_kib <= 262144):
         raise ValueError("memory outside approved range")
     if not (1 <= p.creation.time_cost <= 10):
@@ -454,8 +454,8 @@ def validate_snapshot(p: PolicySnapshot) -> None:
 
 
 def public_policy_digest(p: PolicySnapshot) -> str:
-    # KHÔNG truyền pepper, API key, reset token hoặc mật khẩu vào đây.
-    # Chuẩn hóa trường không bí mật để so cấu hình giữa các node.
+    # NEVER pass pepper, API keys, reset tokens, or passwords here.
+    # Canonicalize non-secret fields to compare configs across nodes.
     value = {
         "epoch": p.rollout_epoch,
         "policy_id": p.creation.policy_id,
@@ -499,22 +499,22 @@ validate_snapshot(SNAPSHOT)
 print(SNAPSHOT.rollout_epoch, public_policy_digest(SNAPSHOT))
 ```
 
-**Cách đọc đúng ví dụ:**
+**Reading the example accurately:**
 
-- `frozen=True` khiến field của dataclass không thể bị gán lại thông thường; nó giúp giảm thay đổi vô tình trong một request. **Không phải một ranh giới bảo mật tuyệt đối** hay chữ ký chứng nhận cấu hình.
-- `public_policy_digest` dùng `SHA-256` để **phát hiện khác biệt config không bí mật**, không dùng để hash password người dùng. Password vẫn cần Argon2id/bcrypt/scrypt/PBKDF2 có salt/cost.
-- Snapshot không chứa pepper secret. Nếu config thật chứa secret ref, phải phân loại thông tin có thể xuất ra metrics và quản lý quyền phù hợp.
-- Validator mô tả dải giá trị **minh họa**, không xác nhận các giá trị đã đủ bảo vệ. Nên kiểm tra tổ hợp `m/t/p` với giới hạn RAM/concurrency thực tế.
-- Trong triển khai có nhiều capacity class, `max_kdf_inflight` có thể khác theo node. Có thể tách **digest của policy bảo mật** và **digest của capacity profile** thay vì ép mọi node có cùng một số.
-- Chữ ký hoặc kênh phân phối được xác thực mới tạo niềm tin rằng đây là policy được phê duyệt. Chỉ một chuỗi hash tự tính không thể bảo đảm config do đúng tổ chức cấp.
+- `frozen=True` prevents normal reassignment of dataclass fields; it reduces accidental mutation within a request. It is **not an absolute security boundary** or a cryptographic signature certifying configuration.
+- `public_policy_digest` uses `SHA-256` to **detect differences in non-secret config**, not to hash user passwords. Passwords still require Argon2id/bcrypt/scrypt/PBKDF2 with salts and costs.
+- The snapshot contains no pepper secret. If real config holds secret references, classify what can be emitted to metrics and enforce proper permissions.
+- The validator shows **illustrative** ranges, not proof that those values give sufficient protection. Test `m/t/p` combinations against actual RAM/concurrency limits.
+- In deployments with multiple capacity classes, `max_kdf_inflight` may differ per node. Separate the **security policy digest** from the **capacity profile digest** instead of forcing every node to share one number.
+- Signatures or authenticated distribution channels establish trust that a policy was issued by the organization. A self-computed hash string alone cannot prove provenance.
 
-### Snapshot có phải thứ duy nhất verifier đọc?
+### Is the Snapshot the Only Thing the Verifier Reads?
 
-Không. Với record cũ, verifier cần **tham số thực tế từ record**, nhưng chỉ chấp nhận khi record thuộc allowlist và nằm trong resource bounds phù hợp. Snapshot cung cấp **quy tắc chấp nhận/nguồn phiên bản**; password record cung cấp **salt/cost đã dùng để tạo tag**.
+No. For old records, the verifier needs the **actual parameters from the record**, accepted only if the record is in the allowlist and within proper resource bounds. The snapshot supplies **acceptance rules / version source**; the password record supplies the **salt/cost used to compute the tag**.
 
-## 13. Ví dụ gắn Argon2id creation policy với verifier hiện hành
+## 13. Example: Binding Argon2id Creation Policy With the Active Verifier
 
-Giả sử ứng dụng Python dùng `argon2-cffi`. Cấu hình nhất quán cho **hash mới** có thể dùng API cấp cao như sau:
+Suppose a Python application uses `argon2-cffi`. Consistent configuration for **new hashes** can use the high-level API as follows:
 
 ```python
 import unicodedata
@@ -525,7 +525,7 @@ from argon2.exceptions import (
     InvalidHashError,
 )
 
-# SNAPSHOT được tạo và kiểm tra lúc startup ở ví dụ trước.
+# SNAPSHOT was constructed and validated at startup in the prior example.
 creation = SNAPSHOT.creation
 hasher = PasswordHasher(
     memory_cost=creation.memory_cost_kib,
@@ -544,7 +544,7 @@ def create_password_hash(password: str) -> str:
     utf8_bytes = normalized.encode("utf-8", "strict")
     if not (1 <= len(utf8_bytes) <= SNAPSHOT.max_password_bytes):
         raise ValueError("invalid password length")
-    # PasswordHasher tự sinh salt mới, dùng UTF-8 cho chuỗi Python.
+    # PasswordHasher generates a fresh salt automatically, using UTF-8 for Python str.
     return hasher.hash(normalized)
 
 
@@ -552,91 +552,91 @@ def verify_argon2id_password(
     password: str, stored_phc: str, stored_profile: str
 ) -> bool:
     if stored_profile != "nfc-utf8-v1":
-        return False  # Profile legacy khác cần adapter tương ứng.
+        return False  # Other legacy profiles require their matching adapter.
     normalized = unicodedata.normalize("NFC", password)
     if len(normalized.encode("utf-8")) > SNAPSHOT.max_password_bytes:
         return False
     try:
-        # Production: preflight phải kiểm tra PHC scheme/size/m,t,p
-        # TRƯỚC khi gọi verify(), vì cost đến từ stored_phc.
+        # Production: preflight must validate PHC scheme/size/m,t,p
+        # BEFORE calling verify(), because cost comes from stored_phc.
         return bool(hasher.verify(stored_phc, normalized))
     except VerifyMismatchError:
         return False
     except (VerificationError, InvalidHashError):
-        # Fail closed; phân loại lỗi kỹ thuật ở phía server.
+        # Fail closed; classify technical errors server-side.
         return False
 ```
 
-**Lưu ý quan trọng về an toàn của ví dụ:** phần **parse/validate PHC trước KDF** đang được mô tả bằng comment, chưa có implementation. Không sao chép đoạn mã này làm endpoint production mà bỏ qua guard. Cần giới hạn `m/t/p`, số byte record và loại scheme trên **encoded hash**, bằng parser/thư viện đã được kiểm định, trước khi để verifier cấp phát bộ nhớ. Ngoài ra còn cần rate limit, giới hạn KDF đồng thời, lỗi công khai an toàn và MFA.
+**Important safety note on the example:** **parsing/validating PHC before KDF** is represented only by a comment, with no implementation shown. Do not copy this snippet into a production endpoint without the guard. Bound `m/t/p`, record byte length, and scheme type on the **encoded hash** using a vetted parser/library before letting the verifier allocate memory. Rate limits, concurrent KDF limits, safe public errors, and MFA are also required.
 
-`hasher.verify(stored_phc, password)` của `argon2-cffi` dùng **tham số và salt của stored PHC**, ngay cả khi cấu hình `hasher` hiện hành khác. Ngược lại, `hasher.hash(password)` tạo record mới theo **creation policy đã cấu hình**, với salt mới. Đây chính là ranh giới cần giữ nhất quán qua nhiều node.
+In `argon2-cffi`, `hasher.verify(stored_phc, password)` uses the **parameters and salt from the stored PHC**, even if `hasher`'s current configuration differs. Conversely, `hasher.hash(password)` creates a new record using the **configured creation policy** and a new salt. That is the exact boundary to keep consistent across nodes.
 
-**Không so trực tiếp** `hasher.hash(candidate) == stored_phc`: mỗi lần tạo có salt mới nên kết quả thường khác, kể cả khi password đúng.
+**Never compare directly** via `hasher.hash(candidate) == stored_phc`: each creation uses a new salt so outputs normally differ even when the password is right.
 
-## 14. Rolling upgrade: thứ tự “đọc được trước, ghi mới sau”
+## 14. Rolling Upgrade: The "Readable First, Writable Later" Order
 
-Một kế hoạch thay policy cần tính tới thời gian hai phiên bản dịch vụ chạy xen kẽ. **Đây là khoảng dễ gặp drift nhất**, dù deployment tự động.
+A policy change plan must account for the period when two service versions run side by side. **This is when drift happens most easily**, even with automated deployments.
 
 ```text
-Phase 0: Fleet cũ
+Phase 0: Old fleet
   Read: bcrypt-v1, argon2id-v3
   Write: argon2id-v3
 
-Phase 1: Triển khai VERIFIER mới lên mọi node
+Phase 1: Deploy new VERIFIER to all nodes
   Read: bcrypt-v1, argon2id-v3, argon2id-v4
-  Write: argon2id-v3 (CHƯA bật creation mới)
+  Write: argon2id-v3 (new creation NOT yet enabled)
 
-Phase 2: Xác nhận fleet đều đọc được v4 và có năng lực
+Phase 2: Confirm entire fleet reads v4 and has capacity
   Read: bcrypt-v1, argon2id-v3, argon2id-v4
-  Write: argon2id-v4 (feature flag có kiểm soát)
+  Write: argon2id-v4 (controlled feature flag)
 
-Phase 3: Rehash sau login, theo policy transition và CAS
-  Read: như Phase 2
+Phase 3: Rehash on login, following transition policy and CAS
+  Read: same as Phase 2
   Write: argon2id-v4
-  Rehash: v3/legacy -> v4 khi đủ điều kiện
+  Rehash: v3/legacy -> v4 when eligible
 
-Phase 4: Retire legacy có kế hoạch
-  Read: v4 + legacy còn được phép
+Phase 4: Planned legacy retirement
+  Read: v4 + still-permitted legacy
   Write: v4
 ```
 
-### Không chỉ “đổi một biến môi trường”
+### Not Just "Flipping One Environment Variable"
 
-Nếu bật create v4 trên 10% node trước khi 90% node còn lại biết verify v4, tài khoản vừa reset mật khẩu qua node mới có thể **không đăng nhập được khi request sau tới node cũ**. Tăng cost trong cùng scheme đôi khi vẫn verify được vì record tự mô tả, nhưng thay **scheme/variant/text profile/pepper strategy** có thể yêu cầu nâng thư viện hoặc key trước.
+If v4 creation is turned on in 10% of nodes before the remaining 90% can verify v4, an account whose password was just reset via a new node **may fail to log in when the next request hits an old node**. Raising cost within the same scheme sometimes still verifies because records are self-describing, whereas changing **scheme, variant, text profile, or pepper strategy** may require upgrading libraries or keys first.
 
-**Feature flag cần được kiểm soát:** một cờ `write_new_hashes=true` không được tự bật ở pod vừa khởi động chỉ vì nó có image mới; nên có điều kiện toàn fleet đạt trạng thái **read-compatible**, kể cả vùng dự phòng dùng khi failover.
+**Feature flags must be controlled:** a `write_new_hashes=true` flag must not activate on a newly started pod merely because it has the new image; it should be conditioned on the whole fleet reaching **read-compatible** state, including standby regions used in failover.
 
-### Canary không đồng nghĩa tuân thủ chính sách vĩnh viễn
+### Canary Does Not Mean Permanent Compliance
 
-Trong canary, có thể chấp nhận **trong thời gian ngắn** hai creation policy nếu đó là quyết định được phê duyệt và mọi verifier có thể đọc cả hai. Khi đã tuyên bố cutover hoàn tất, việc một node tiếp tục tạo hash cost cũ là **drift cần cảnh báo**. Phân biệt **mixed deployment được chủ ý** và **stale configuration ngoài kế hoạch** qua rollout epoch, feature flag và thời hạn rõ.
+During a canary, two creation policies can be accepted **briefly** if that is an approved decision and all verifiers can read both. Once cutover is declared complete, a node still creating old-cost hashes is **drift requiring an alert**. Distinguish **intentional mixed deployments** from **unplanned stale configuration** via rollout epochs, feature flags, and clear deadlines.
 
-## 15. Chặn vòng lặp rehash và downgrade giữa các replica
+## 15. Preventing Rehash Loops and Downgrades Across Replicas
 
-Giả sử:
+Suppose:
 
 ```text
 Node A: current m=65536 KiB, t=3
 Node B: current m=32768 KiB, t=3
 
-User login qua A: record m=32768 -> rehash lên m=65536
-User login qua B: node B gọi check_needs_rehash()
-                  thấy m=65536 KHÁC default của B
-                  -> rehash xuống m=32768
-User login qua A: lại nâng lên...
+User logs in via A: record m=32768 -> rehash up to m=65536
+User logs in via B: node B calls check_needs_rehash()
+                  sees m=65536 DIFFERS from B's default
+                  -> rehash down to m=32768
+User logs in via A: upgrades again...
 ```
 
-Nhiều thư viện có hàm `check_needs_rehash` trả lời **“hash này có khớp tham số hiện tại của hasher không?”**. Hàm đó không nhất thiết biết **policy nào mạnh hơn**, và các thuật toán cũng không có một thang số đơn giản để so Argon2id với PBKDF2.
+Many libraries provide `check_needs_rehash` to answer **"does this hash match the hasher's current parameters?"**. That function does not necessarily know **which policy is stronger**, and algorithms lack a simple single scalar comparing Argon2id to PBKDF2.
 
-### Quy tắc chống hạ cấp
+### Anti-Downgrade Rules
 
-1. Có **transition graph/allowlist** được quản lý: ví dụ `bcrypt-v1 -> argon2id-v4` và `argon2id-v3 -> argon2id-v4`; **không** cho `argon2id-v4 -> argon2id-v3`.
-2. Node cũ không được tự rehash record có policy ID mới hơn nó hiểu.
-3. Chỉ rehash khi **record đã verify thành công**, profile cũ đủ tin cậy và transition được phê duyệt.
-4. Ghi hash bằng **CAS** để tránh ghi đè reset hoặc lần đổi mật khẩu xảy ra đồng thời.
-5. Audit cả **migration_skipped_downgrade** và **rehash_committed**, không chỉ log “login success”.
+1. Maintain a managed **transition graph/allowlist**: e.g., `bcrypt-v1 -> argon2id-v4` and `argon2id-v3 -> argon2id-v4`; **disallow** `argon2id-v4 -> argon2id-v3`.
+2. Old nodes must not rehash records with a policy ID newer than they understand.
+3. Rehash only when the **record verified successfully**, the old profile is trustworthy enough, and the transition is approved.
+4. Write hashes with **CAS** to avoid overwriting concurrent resets or password changes.
+5. Audit both **`migration_skipped_downgrade`** and **`rehash_committed`**, not just "login success".
 
 ```python
-# PSEUDOCODE: một bảng chuyển được quản lý, không tự so số m/t/rounds.
+# PSEUDOCODE: a managed transition table, not comparing raw m/t/rounds numbers.
 APPROVED_UPGRADES = frozenset({
     ("bcrypt-v1", "argon2id-v4"),
     ("scrypt-v1", "argon2id-v4"),
@@ -654,33 +654,33 @@ assert not may_rehash("argon2id-v4", "argon2id-v3")
 assert not may_rehash("unknown", "argon2id-v4")
 ```
 
-**Bảng này chỉ là điều kiện cần, không đủ.** Nếu bcrypt legacy đã cắt 72 byte hoặc text profile cũ không rõ, một lần verify “thành công” có thể chưa đủ để khẳng định mọi byte mật khẩu ứng viên đã được xác minh. Khi ấy cần **yêu cầu đặt mật khẩu mới qua quy trình an toàn** chứ không rehash mù toàn bộ ứng viên dài.
+**This table is necessary, not sufficient.** If legacy bcrypt truncated inputs at 72 bytes or the old text profile is ambiguous, a "successful" verification may not prove all bytes of the candidate password were checked. In that case, **require setting a new password through a secure flow** rather than blindly rehashing the full long candidate.
 
-### Version policy và version record khác nhau
+### Policy Version and Record Version Differ
 
-- **Rollout epoch/policy version:** quyết định node được phép phát hành loại hash nào.
-- **Password record version:** hỗ trợ **CAS** khi record bị thay bởi reset/change/rehash đồng thời.
-- **Credential version:** có thể phục vụ thu hồi phiên khi bí mật xác thực đổi. Rehash chỉ thay cách lưu cùng mật khẩu **không nhất thiết** làm mất hiệu lực mọi phiên.
+- **Rollout epoch / policy version:** governs which hash type nodes may issue.
+- **Password record version:** supports **CAS** when a record is modified concurrently by reset/change/rehash.
+- **Credential version:** can drive session revocation when the authentication secret changes. Rehashing to change only how the same password is stored **need not** invalidate all sessions.
 
-Không dùng một biến phiên bản duy nhất để suy ra tất cả những điều này mà thiếu định nghĩa.
+Do not overload a single version variable to infer all of these without explicit definitions.
 
-## 16. CAS và tính nhất quán của password record khi đổi mật khẩu
+## 16. CAS and Password Record Consistency During Password Changes
 
-Configuration consistency không thể thay thế transaction đúng. Một request login đang rehash có thể đua với reset:
+Configuration consistency cannot replace proper transactions. A login request performing a rehash can race with a reset:
 
 ```text
-t0 Login A đọc H_old, credential_version=5, record_version=10
-t1 A verify H_old đúng, bắt đầu tạo H_upgrade
-t2 Reset B được xác minh, ghi H_reset, credential_version=6,
+t0 Login A reads H_old, credential_version=5, record_version=10
+t1 A verifies H_old matches, begins computing H_upgrade
+t2 Reset B is verified, writes H_reset, credential_version=6,
    record_version=11, COMMIT
-t3 A cố ghi H_upgrade không có điều kiện
-   -> nếu UPDATE mù, H_reset bị ghi đè
+t3 A attempts to write H_upgrade unconditionally
+   -> if blind UPDATE, H_reset is overwritten
 ```
 
-Một cơ chế phòng vệ là cập nhật có điều kiện trên **record revision** hoặc giá trị hash cũ:
+One defense is a conditional update on **record revision** or the old hash value:
 
 ```sql
--- PSEUDOCODE SQL; cần điều chỉnh schema và transaction thực tế.
+-- PSEUDOCODE SQL; adapt to actual schema and transactions.
 UPDATE users
 SET password_hash = :new_hash,
     hash_policy_id = :new_policy_id,
@@ -689,29 +689,29 @@ WHERE id = :user_id
   AND password_record_version = :version_read_at_verify
   AND password_hash = :hash_read_at_verify;
 
--- row_count = 1: rehash đã commit.
--- row_count = 0: record đã đổi, KHÔNG ghi đè.
+-- row_count = 1: rehash committed.
+-- row_count = 0: record changed, DO NOT overwrite.
 ```
 
-Mọi thao tác **reset/change** cũng cần duy trì quy tắc version và invalidate session/token theo chính sách. Khi CAS trả 0, không retry vô hạn với `H_upgrade` cũ. Nếu quyết định tiếp tục cấp session dựa trên login vừa verify, cần **đọc/kiểm tra credential version hiện hành một cách nhất quán**; không cho một password đã bị thay ở t2 trở thành cơ sở cấp phiên không hạn chế ở t3.
+Every **reset/change** operation must also uphold version rules and invalidate sessions/tokens per policy. When CAS returns 0, do not retry blindly with the stale `H_upgrade`. If proceeding to issue a session based on the just-verified login, **read/check the current credential version consistently**; never let a password replaced at t2 serve as the basis for an unrestricted session at t3.
 
-### Dữ liệu nhân bản khác với policy nhân bản
+### Data Replication Differs From Policy Replication
 
-Trong cluster database có read replica hoặc active-active multi-region, một node có thể thấy **password record cũ** sau khi reset ở nơi khác đã commit. Khi ấy **dù config hoàn toàn giống nhau**, node vẫn có thể chấp nhận mật khẩu đã bị thay:
+In database clusters with read replicas or active-active multi-region setups, a node may see an **old password record** after a reset committed elsewhere. Even when **configs are completely identical**, a node can still accept a changed password:
 
 ```text
-Region A: reset password -> H_new đã commit
-Region B: read replica còn H_old trong vài giây
-Login ở B bằng password cũ -> verifier match H_old
+Region A: password reset -> H_new committed
+Region B: read replica still holds H_old for a few seconds
+Login at B with old password -> verifier matches H_old
 ```
 
-**Giảm rủi ro:** thiết kế read-after-write/strong read tại những điểm cấp quyền nhạy cảm, hoặc dùng một credential version/revocation state được xác minh từ nguồn đủ nhất quán trước khi cấp session. Truy vấn từ replica không đồng bộ có thể phù hợp với nhiều loại dữ liệu, nhưng **không nên mặc định** phù hợp để quyết định một mật khẩu vừa bị thu hồi có còn hợp lệ không.
+**Risk mitigation:** design read-after-write / strong reads at sensitive authorization points, or validate a credential version/revocation state from a sufficiently consistent source before issuing a session. Querying an asynchronous replica may suit many data types, but **should not be assumed** safe for deciding whether a just-revoked password is still valid.
 
-**Không tuyên bố chỉ cần GitOps config đồng nhất là session revocation và password change sẽ nhất quán.** Đây là yêu cầu giao dịch và tính nhất quán dữ liệu riêng.
+**Never claim that uniform GitOps configuration alone makes session revocation and password changes consistent.** Those are separate transaction and data-consistency requirements.
 
-## 17. Đa vùng: độ trễ cập nhật config và mức cho phép hoạt động
+## 17. Multi-Region: Config Propagation Delay and Permitted Operation Levels
 
-Với hai vùng xác thực, có thể có một control plane phân phối policy:
+Across two auth regions, a control plane may distribute policy:
 
 ```mermaid
 flowchart TB
@@ -726,303 +726,303 @@ flowchart TB
     B --> K
 ```
 
-**Một partition** có thể làm vùng B tiếp tục dùng policy snapshot 17 trong khi vùng A đã dùng 18. Cần có quy tắc rõ, ví dụ:
+**A partition** can leave region B on policy snapshot 17 while region A uses 18. Explicit rules are needed, for example:
 
-| Trạng thái vùng | Quyết định có thể cân nhắc | Điều kiện |
+| Region State | Decision to Consider | Condition |
 | --- | --- | --- |
-| Vùng B dùng epoch 17 nhưng **đọc được format epoch 18**, creation cũ còn được cho phép tạm | Cho phép verify; có thể tạm giữ create theo policy cũ trong cửa sổ được phê duyệt | Cảnh báo drift, thời hạn hết hiệu lực, ngăn downgrade |
-| Vùng B **không đọc được format mới** đã được nơi khác ghi | Không phục vụ login tới những record ấy cho đến khi tương thích | Routing có bảo vệ hoặc disable read-incompatible node |
-| Vùng B không nhận được policy cập nhật bắt buộc/thu hồi khẩn cấp | Hạn chế hoặc từ chối tác vụ nhạy cảm theo fail policy | Không dùng cache cũ vô hạn sau yêu cầu emergency |
-| Pepper key mới chưa sẵn sàng ở B | Không xác minh record cần key ấy, fail closed | Provision key trước khi bật tạo hash dùng key mới |
-| DB ở B có dữ liệu xác thực trễ so với reset ở A | Kiểm tra credential version với nguồn đủ nhất quán | Tránh chấp nhận mật khẩu đã bị thay |
+| Region B is on epoch 17 but **can read epoch 18 formats**, old creation still temporarily allowed | Allow verification; may temporarily keep creating under old policy within an approved window | Drift alert, expiration deadline, prevent downgrade |
+| Region B **cannot read new format** already written elsewhere | Do not serve logins for those records until compatible | Protective routing or disable read-incompatible nodes |
+| Region B missed a mandatory policy update / emergency revocation | Restrict or reject sensitive actions per fail policy | Never retain stale cache indefinitely after emergency revocations |
+| New pepper key not yet ready in B | Do not verify records needing that key; fail closed | Provision keys before enabling hash creation with new key |
+| DB in B has stale auth data relative to reset in A | Verify credential version with a sufficiently consistent source | Avoid accepting changed passwords |
 
-**Không có một mức nhất quán duy nhất cho mọi tổ chức.** Tùy rủi ro, một ứng dụng có thể tạm nhận policy cũ trong một khoảng kiểm soát để duy trì tính sẵn sàng; nhưng thao tác **gỡ MFA, reset password, đổi kênh khôi phục, cấp admin** có thể đòi bảo đảm cao hơn.
+**No single consistency level fits every organization.** Depending on risk, an application may temporarily accept an older policy within a bounded window to maintain availability; however, operations like **removing MFA, resetting passwords, changing recovery channels, or granting admin** may demand stricter guarantees.
 
-### Đồng nhất chính sách không bắt buộc một bộ đếm KDF toàn cầu
+### Policy Consistency Does Not Require a Global KDF Counter
 
-Tham số Argon2id/scrypt dùng để **xác minh từng record**; thông thường không cần một transaction giữa các node cho phép KDF chạy. Ngược lại, **rate limit toàn dịch vụ** cần trạng thái/budget chia sẻ hoặc phân bổ rõ, nếu không số request được phép có thể tăng theo replicas. Đây là một vấn đề liên quan nhưng khác với sự nhất quán của **policy version**.
+Argon2id/scrypt parameters apply to **verifying individual records**; ordinarily no cross-node transaction is needed to permit a KDF run. By contrast, **service-wide rate limits** require shared state or explicit budget allocation, otherwise permitted requests can multiply with replica count. That is a related problem distinct from **policy version** consistency.
 
-## 18. Giới hạn tài nguyên: policy nhất quán, capacity từng node có thể khác
+## 18. Resource Limits: Policy Must Be Uniform, Per-Node Capacity May Differ
 
-Một cấu hình bảo mật không thể tách rời **khả năng thực thi an toàn**. Argon2id/scrypt chủ động tiêu tốn RAM, bcrypt/PBKDF2 chủ yếu tiêu tốn CPU; nhiều request cùng lúc có thể làm dịch vụ quá tải dù mỗi phép verify được cấu hình đúng.
+A security configuration cannot be separated from **safe execution capacity**. Argon2id/scrypt actively consume RAM, while bcrypt/PBKDF2 primarily consume CPU; concurrent requests can overload a service even when each individual verify is configured properly.
 
-### Ước lượng RAM của Argon2id
+### Estimating Argon2id RAM
 
-Giả sử policy dùng Argon2id `memory_cost=65536 KiB`, tương đương **64 MiB vùng làm việc chính mỗi phép verify**. Nếu một process cho 12 verify chạy đồng thời:
+Suppose policy uses Argon2id `memory_cost=65536 KiB`, equivalent to **64 MiB primary working memory per verification**. If one process runs 12 verifications concurrently:
 
 \[
 12 \times 64\ \mathrm{MiB} = 768\ \mathrm{MiB}.
 \]
 
-Con số này **chưa bao gồm** heap, thread stacks, runtime, allocator, DB connections, HTTP buffers và OS. Trên một pod có memory limit 1 GiB, 12 slot có thể là quá nhiều. Hai node đều dùng Argon2id `m=65536` có thể cần **số KDF slots khác nhau** vì RAM thực tế khác.
+This figure **excludes** heap, thread stacks, runtime, allocator, DB connections, HTTP buffers, and OS overhead. On a pod with a 1 GiB memory limit, 12 slots may be too high. Two nodes both enforcing Argon2id `m=65536` may need **different KDF slot counts** due to differing physical RAM.
 
-| Kiểm soát | Đồng nhất cần đạt | Có thể khác theo node? |
+| Control | Required Consistency | Can Differ Per Node? |
 | --- | --- | --- |
-| Thuật toán/cost tạo record mới | Policy đã phê duyệt | Không tùy tiện thay đổi vì node yếu |
-| Upper bound cost **được phép verify** | Cận bảo mật/tài nguyên tương thích các record cần hỗ trợ | Có thể cần phân lớp node, nhưng không gây login thất thường |
-| KDF inflight slots | Luôn có trần, không chạy vô hạn | Có, theo memory/CPU limit |
-| Độ dài queue và timeout | Không cho backlog không giới hạn | Có, theo SLO và capacity |
-| Rate limit theo nguồn/identifier | Mục tiêu hạn mức toàn hệ thống và anti-enumeration | Phải có nghĩa nhất quán; bộ đếm per-node không tự là global |
-| Xử lý record/secret không hợp lệ | Fail closed, không fallback xuống hash nhanh | Không |
+| Algorithm/cost for new records | Approved policy | Do not arbitrarily change for weak nodes |
+| Upper bound on cost **allowed for verification** | Security/resource ceiling compatible with supported records | Nodes may be tiered, but never cause erratic login failures |
+| KDF in-flight slots | Always capped, never unbounded | Yes, per memory/CPU limits |
+| Queue depth and timeout | Disallow unbounded backlogs | Yes, per SLO and capacity |
+| Source/identifier rate limits | System-wide quota goals and anti-enumeration | Must have consistent semantics; per-node counters are not automatically global |
+| Invalid record/secret handling | Fail closed, never fall back to fast hashes | No |
 
-### Không dùng “node yếu hơn thì giảm cost hash mới”
+### Never Use "Weaker Node Lowers New Hash Cost"
 
-Đây là cách sai để tối ưu: node có ít RAM bí mật tạo Argon2id `m=8192` trong khi node khác tạo `m=65536`; người dùng bị phân vào node yếu vô tình nhận record kém bảo vệ ngoại tuyến. Giải pháp hợp lý hơn là:
+That is the wrong optimization: a low-RAM node secretly creates Argon2id `m=8192` while others create `m=65536`; users routed to the weak node receive weaker offline protection. Better solutions are:
 
-- Giảm **concurrency** hoặc số worker trên node nhỏ;
-- Giới hạn **admission** trước phép KDF;
-- Đặt hàng đợi có giới hạn, timeout và backpressure;
-- Điều chỉnh capacity của cụm hoặc chọn một policy phù hợp **trên tất cả node được phép tạo record**;
-- Không đưa node thiếu tài nguyên vào nhóm phục vụ tác vụ KDF có cost cao nếu không đáp ứng năng lực.
+- Lower **concurrency** or worker count on smaller nodes;
+- Enforce **admission control** before KDF execution;
+- Apply bounded queues, timeouts, and backpressure;
+- Adjust cluster capacity or select a policy suitable **across all nodes permitted to create records**;
+- Exclude under-resourced nodes from serving high-cost KDF workloads if they lack capacity.
 
-Đối với hệ thống có **nhiều lớp phần cứng**, có thể định nghĩa các **capacity classes** đã kiểm định và routing có chủ ý. Nhưng không để mỗi node tự chọn thuật toán yếu khi CPU/RAM bận.
+For systems with **multiple hardware classes**, vetted **capacity classes** and intentional routing can be defined. Never let individual nodes pick weak algorithms when CPU/RAM gets busy.
 
-### Validate record cost trước phép tính
+### Validate Record Cost Before Computing
 
-Password record được lưu có thể chứa Argon2id `m/t/p`, scrypt `N/r/p`, bcrypt rounds hoặc PBKDF2 iterations. Verifier phải kiểm tra **kiểu, định dạng, giới hạn trên, độ dài salt/tag và scheme allowlist** trước khi cấp phát CPU/RAM. Record có `m=999999999` hoặc `iterations=999999999` không được buộc một node chạy phép tính khổng lồ chỉ vì nó “đến từ DB”.
+Stored password records may contain Argon2id `m/t/p`, scrypt `N/r/p`, bcrypt rounds, or PBKDF2 iterations. The verifier must validate **types, format, upper bounds, salt/tag lengths, and the scheme allowlist** before allocating CPU/RAM. A record with `m=999999999` or `iterations=999999999` must never force a node into a massive computation merely because it "came from the DB".
 
-**Không coi PHC string hoặc metadata trong DB là lệnh cấu hình đặc quyền.** Nó là đầu vào để một verifier đã được cho phép thực thi, sau khi đi qua guard.
+**Never treat a PHC string or DB metadata as a privileged configuration directive.** It is untrusted input to an approved verifier, after passing guards.
 
-## 19. Failure mode: không đồng nhất lúc lỗi còn nguy hiểm hơn lúc bình thường
+## 19. Failure Modes: Inconsistency During Failures Is More Dangerous Than Normal Operation
 
-Một số sai lệch chỉ xuất hiện khi hệ thống bị lỗi:
+Some divergences only surface during faults:
 
-| Sự kiện | Phản ứng sai | Phản ứng được thiết kế rõ |
+| Event | Wrong Reaction | Explicitly Designed Reaction |
 | --- | --- | --- |
-| Một node không tải được current policy | Tự dùng default cost cũ hoặc `SHA256(password)` | Startup/readiness thất bại cho chức năng cần policy hoặc giữ snapshot hợp lệ trong thời hạn cho phép |
-| KMS không trả pepper key đúng phiên bản | Bỏ pepper và vẫn cấp login | Fail closed cho tác vụ cần key; sự cố kỹ thuật có audit |
-| Verifier legacy bị thiếu thư viện | Thử các thuật toán khác đến khi match | Không cấp quyền từ record không hỗ trợ; điều phối rollout/recovery |
-| Config service mất kết nối | Tự dùng bản cache không giới hạn tuổi | Dùng last-known-good có version/expiry nếu được policy cho phép; hạn chế hoạt động nhạy cảm khi quá hạn |
-| PHC có cost lớn hơn trần node | Bắt đầu KDF rồi OOM | Reject trước KDF, báo sự cố kỹ thuật; không cấp session |
-| Redis limiter không sẵn sàng | Mọi login fail-open và chạy KDF vô hạn | Degraded mode có quota/capacity guard theo loại hành động, telemetry |
-| DB read replica trễ sau password reset | Nhận password đã bị thay và cấp session | Đọc/truy vấn credential version từ nguồn đủ nhất quán trước quyết định cấp quyền |
-| Rollback code sau khi v4 đã tạo hash | Node cũ báo “sai mật khẩu” v4 | Giữ verifier tương thích hoặc tránh rollback không hỗ trợ record đã phát hành |
+| Node fails to load current policy | Fall back to old default cost or `SHA256(password)` | Fail startup/readiness for functions needing policy, or hold valid snapshot within permitted lifetime |
+| KMS fails to return the right pepper key version | Drop pepper and still grant logins | Fail closed for operations needing the key; log audited technical incident |
+| Legacy verifier missing library | Try other algorithms until one matches | Deny access for unsupported records; coordinate rollout/recovery |
+| Config service disconnects | Use cached config indefinitely | Use versioned/expiring last-known-good if policy permits; restrict sensitive ops past expiry |
+| PHC cost exceeds node ceiling | Start KDF and OOM | Reject pre-KDF, report technical fault; issue no session |
+| Redis limiter unavailable | All logins fail open with unbounded KDF | Degraded mode with per-action quota/capacity guards and telemetry |
+| DB read replica lags after password reset | Accept changed password and issue session | Read/query credential version from sufficiently consistent source before granting access |
+| Code rollback after v4 hashes were created | Old nodes return "wrong password" for v4 | Keep compatible verifiers or avoid rollbacks unsupported by issued records |
 
-### Last-known-good cần có hợp đồng
+### Last-Known-Good Requires a Contract
 
-Một policy snapshot được lưu cục bộ có thể cho phép hệ thống **tiếp tục verify** khi control plane lỗi. Nhưng phải có các điều kiện:
+A locally cached policy snapshot can let the system **keep verifying** during a control-plane outage. Conditions required:
 
-1. Snapshot trước đó đã được **xác thực nguồn gốc** và validate.
-2. Có epoch và thời hạn/điều kiện **hết hiệu lực** phù hợp rủi ro.
-3. Nó không cho phép tạo **hash mới yếu hơn** current policy đã được bắt buộc áp dụng.
-4. Nó hỗ trợ những định dạng record cần thiết hoặc từ chối có kiểm soát.
-5. Khi có một emergency policy thu hồi key/algorithm, cần một chiến lược không duy trì cache cũ vô hạn.
-6. Degraded mode được đo và alert; không được vô tình trở thành cấu hình bình thường lâu dài.
+1. The snapshot was previously **source-authenticated** and validated.
+2. It carries an epoch and **expiration** lifetime/condition appropriate to risk.
+3. It never permits creating **new hashes weaker** than an already enforced current policy.
+4. It supports required record formats or rejects in a controlled manner.
+5. When an emergency policy revokes a key/algorithm, a mechanism exists to prevent stale caches from persisting indefinitely.
+6. Degraded mode is metered and alerted; it must never quietly become permanent normal configuration.
 
-**Không có một lựa chọn fail-open/fail-closed duy nhất cho mọi yêu cầu.** Một request xem tài nguyên công khai và một request xóa security key admin có mức rủi ro khác nhau. Nhưng nếu không xác minh được bằng chứng bắt buộc, **không tự cấp quyền** chỉ vì dependency đang lỗi.
+**No single fail-open/fail-closed choice fits every request.** Viewing a public resource and deleting an admin security key carry different risks. Yet whenever mandatory evidence cannot be verified, **never grant access** just because a dependency failed.
 
-### Mã lỗi nội bộ khác phản hồi bên ngoài
+### Internal Error Codes Differ From External Responses
 
-Ở trong service, có thể phân loại `UNSUPPORTED_PROFILE`, `COST_OVER_LIMIT`, `KMS_UNAVAILABLE`, `STALE_POLICY_EPOCH`, `CAS_CONFLICT`. Tuy nhiên, HTTP response không nên tiết lộ **tài khoản nào dùng thuật toán gì hoặc tồn tại hay không**. Dùng thông báo chung cho xác thực thất bại, hoặc mã lỗi dịch vụ tạm thời khi phù hợp toàn bộ ngữ cảnh, nhất quán trên các node để không tạo **account enumeration oracle**.
+Internally, the service can classify `UNSUPPORTED_PROFILE`, `COST_OVER_LIMIT`, `KMS_UNAVAILABLE`, `STALE_POLICY_EPOCH`, and `CAS_CONFLICT`. However, HTTP responses must not leak **which algorithm an account uses or whether the account exists**. Use generic authentication-failure messages—or temporary-service errors where context-appropriate—consistently across all nodes to avoid creating an **account enumeration oracle**.
 
-## 20. Monitoring drift: đo cái gì để biết cấu hình đã thống nhất?
+## 20. Drift Monitoring: What to Measure to Verify Configuration Consistency
 
-Không thể suy ra “fleet đồng nhất” chỉ vì Kubernetes báo mọi pod healthy. Cần so sánh **thực tế node đang chạy** với **desired policy epoch** và kết quả record được tạo.
+You cannot conclude "the fleet is consistent" just because Kubernetes reports every pod healthy. Compare **what nodes are actually running** against the **desired policy epoch** and the records actually created.
 
-| Metric/event minh họa | Ý nghĩa | Cách tránh dữ liệu nhạy cảm |
+| Illustrative Metric / Event | Meaning | Avoiding Sensitive Data |
 | --- | --- | --- |
-| `auth_policy_epoch{region,release,epoch}` | Biết nhóm node ở epoch nào | Không gắn username |
-| `auth_policy_digest_mismatch_total` | Phát hiện khác biệt policy công khai trong cùng nhóm | Digest chỉ trên config không chứa secret |
-| `auth_node_read_compatible{scheme,release}` | Node có khả năng verify format cần hỗ trợ | Không tiết lộ qua endpoint public |
-| `auth_hash_created_total{policy_id,region}` | Phát hiện node vẫn tạo hash theo policy cũ | Chỉ policy ID, không ghi raw hash |
-| `auth_hash_rehash_total{from,to,outcome}` | Theo dõi nâng cấp/skip/downgrade blocked | Cardinality thấp; không dùng per-user label |
-| `auth_password_verify_duration_ms{scheme,profile}` | So chi phí KDF giữa các node | Không chứa password hoặc identifier |
-| `auth_kdf_inflight{instance}`, `auth_kdf_queue_depth` | Đánh giá năng lực và overload | Chỉ thông tin tài nguyên |
-| `auth_kdf_resource_errors_total` | Phát hiện cost vượt trần, OOM, timeout | Reason class, không log PHC đầy đủ |
-| `auth_pepper_key_access_errors{region,key_id}` | Kiểm tra quyền secret rollout | Chỉ key ID không bí mật; không raw pepper |
-| `auth_credential_stale_read_total` | Phát hiện đọc record/version lỗi thời | Correlation ID có phân quyền |
+| `auth_policy_epoch{region,release,epoch}` | Shows which epoch node groups run | Never attach username |
+| `auth_policy_digest_mismatch_total` | Detects non-secret policy differences within the same group | Digest covers only secret-free config |
+| `auth_node_read_compatible{scheme,release}` | Whether node can verify required formats | Never expose via public endpoints |
+| `auth_hash_created_total{policy_id,region}` | Catches nodes still creating hashes under old policies | Policy ID only, no raw hashes |
+| `auth_hash_rehash_total{from,to,outcome}` | Tracks upgrades / skips / blocked downgrades | Low cardinality; no per-user labels |
+| `auth_password_verify_duration_ms{scheme,profile}` | Compares KDF cost across nodes | No passwords or identifiers |
+| `auth_kdf_inflight{instance}`, `auth_kdf_queue_depth` | Evaluates capacity and overload | Resource data only |
+| `auth_kdf_resource_errors_total` | Detects over-limit costs, OOM, timeouts | Reason class only, never log full PHC |
+| `auth_pepper_key_access_errors{region,key_id}` | Validates secret rollout permissions | Non-secret key ID only; never raw pepper |
+| `auth_credential_stale_read_total` | Detects reading stale records/versions | Access-controlled correlation ID |
 
-### Alert cần dẫn đến hành động
+### Actionable Alerts
 
-- **Sau cutover:** vẫn có record được tạo bởi policy cũ → kiểm tra pod/release/feature flag.
-- **Config digest khác** trên hai node cùng capacity class/policy epoch → kiểm tra config distribution.
-- **Node không đọc được record mới** → ngăn nhận traffic liên quan và kiểm tra rollout verifier.
-- **Rehash downgrade bị chặn** → phát hiện node stale, không chỉ tăng counter.
-- **KMS access error tại một vùng** → kiểm tra permission/key version trước khi bật tạo hash dùng key mới.
-- **p95/p99 KDF, RSS hoặc queue tăng** → giảm concurrency có kiểm soát; không tự hạ cost.
-- **Tỷ lệ login lỗi sau reset tăng** → xem data replication lag, credential version và token/session invalidation.
+- **Post-cutover:** records still being created under old policies → inspect pods/releases/feature flags.
+- **Differing config digests** across two nodes in the same capacity class / policy epoch → inspect config distribution.
+- **Node cannot read new records** → stop routing affected traffic to it and inspect verifier rollout.
+- **Rehash downgrade blocked** → identify the stale node rather than merely incrementing a counter.
+- **KMS access error in one region** → fix permissions/key versions before enabling hash creation with the new key.
+- **Rising p95/p99 KDF, RSS, or queue depth** → reduce concurrency in a controlled way; never lower cost.
+- **Rising post-reset login errors** → inspect data replication lag, credential versions, and token/session invalidation.
 
-**Không dùng email, username, password, raw encoded hash, reset token hoặc pepper làm metric labels.** Dữ liệu nhạy cảm có thể tồn tại lâu trong dashboard, log collector và APM; ưu tiên policy ID, release, vùng, trạng thái và loại lỗi. Audit thay credential nên có correlation ID và quyền truy cập/retention chặt.
+**Never use email, username, password, raw encoded hash, reset token, or pepper as metric labels.** Sensitive data can linger in dashboards, log collectors, and APM; prefer policy ID, release, region, status, and error category. Credential-change audits should use correlation IDs with strict access control and retention.
 
-### Phân biệt ba mức xác nhận rollout
+### Three Levels of Rollout Confirmation
 
-**Desired:** hệ thống quản lý phát policy epoch 18.
+**Desired:** the management system published policy epoch 18.
 
-**Observed:** mỗi node báo đang dùng snapshot epoch 18, verifier set phù hợp và secret được provision.
+**Observed:** every node reports running snapshot epoch 18, the proper verifier set, and provisioned secrets.
 
-**Effective:** các password hash **thực sự được tạo** theo policy 18, không có downgrade, login verify hoạt động trên tất cả phiên bản cần hỗ trợ, và hệ thống vẫn trong ngân sách tài nguyên.
+**Effective:** password hashes are **actually being created** under policy 18, no downgrades occur, login verification works across all supported versions, and the system remains within resource budgets.
 
-Chỉ nhìn desired state là chưa đủ. Một node có thể báo version 18 nhưng thư viện cũ tạo định dạng khác hoặc còn flag mặc định để tạo bcrypt legacy.
+Checking desired state alone is insufficient. A node can report version 18 while an older library produces a different format or a leftover flag still defaults to legacy bcrypt creation.
 
-## 21. Ma trận kiểm thử và tình huống thực hành
+## 21. Test Matrix and Practical Scenarios
 
-### Ma trận kiểm thử cross-node/cross-region
+### Cross-Node / Cross-Region Test Matrix
 
-| Test case | Kỳ vọng |
+| Test Case | Expected Behavior |
 | --- | --- |
-| Node A và B dùng cùng creation policy, tạo hash cho cùng password | Hash **khác nhau bình thường** do salt mới; mỗi record đều verify đúng ở cả hai node |
-| Node A tạo PHC Argon2id mới, node B đã có verifier tương thích | B verify được với salt/cost PHC, không cần cost mặc định trùng record |
-| Node B chưa có verifier mới | B **không được nhận** traffic đòi format ấy khi cutover; rollout bị chặn |
-| Node A/B nhận Unicode composed/decomposed | Chuyển byte theo **text profile của record**, cho kết quả nhất quán |
-| Node A có pepper key v2, B chưa được cấp quyền | Gate tạo hash dùng key v2; verify lỗi phải fail closed |
-| Cùng policy nhưng máy khác RAM | Cost hash không tự giảm; KDF slots được đặt theo capacity |
-| Node cũ thử rehash hash mới | Không downgrade; ghi metric/cảnh báo |
-| Hai node login/rehash cùng một account | CAS đảm bảo không ghi đè lẫn nhau |
-| Login rehash đua với password reset | CAS không ghi đè reset; session issuance kiểm tra credential version |
-| Read replica vùng B còn hash cũ sau reset ở A | Không dùng stale credential để cấp full session không giới hạn |
-| Config service không khả dụng | Last-known-good/fail policy đúng version và expiry, có alert |
-| KMS mất kết nối | Không bỏ pepper; không cấp quyền thiếu bằng chứng |
-| Argon2id PHC m/t/p vượt trần | Từ chối trước khi cấp phát KDF tốn RAM |
-| PBKDF2 record iterations khổng lồ | Từ chối, không CPU exhaustion |
-| scrypt N/r/p lớn hoặc format lỗi | Từ chối trước KDF, không thử thuật toán khác |
-| Bcrypt legacy có password dài hơn 72 byte | Xử lý theo profile lịch sử, không rehash mù đuôi chưa được verify |
-| Redis rate limiter outage | Degraded mode có guard tài nguyên và không mở lượt thử vô hạn |
-| Logout/thu hồi phiên sau đổi mật khẩu | Session và credential version phản ánh trạng thái mới theo consistency contract |
-| Rollback binary sau khi record mới đã tồn tại | Phiên bản được chạy vẫn phải đọc được format đã phát hành |
-| Audit/metrics dưới tải | Không chứa plaintext, password hash đầy đủ, OTP, raw token hoặc pepper |
+| Nodes A and B use same creation policy, hash same password | Hashes **normally differ** due to fresh salts; each verifies cleanly on both nodes |
+| Node A creates new Argon2id PHC, node B has compatible verifier | B verifies using the PHC's salt/cost, without needing matching creation defaults |
+| Node B lacks new verifier | B **must not receive** traffic requiring that format at cutover; rollout blocked |
+| Nodes A/B receive composed/decomposed Unicode | Converted to bytes using the **record's text profile**, producing consistent results |
+| Node A has pepper key v2, B lacks permission | Gate blocks creating v2 hashes; verify failures must fail closed |
+| Same policy on machines with different RAM | Hash cost is not lowered; KDF slots match node capacity |
+| Old node tries to rehash a new hash | No downgrade; metric/alert emitted |
+| Two nodes log in / rehash the same account | CAS prevents overwriting each other |
+| Login rehash races with password reset | CAS does not overwrite reset; session issuance checks credential version |
+| Region B read replica still holds old hash after reset in A | Stale credential not used to issue unrestricted full sessions |
+| Config service unavailable | Last-known-good / fail policy enforces version and expiry with alert |
+| KMS unreachable | Never drops pepper; never grants access without proof |
+| Argon2id PHC `m/t/p` exceeds ceiling | Rejected before allocating memory-heavy KDF |
+| Huge PBKDF2 record iterations | Rejected, preventing CPU exhaustion |
+| Large scrypt `N/r/p` or invalid format | Rejected before KDF, no guessing other algorithms |
+| Legacy bcrypt with password > 72 bytes | Handled per historical profile; no blind rehash of unverified tail |
+| Redis rate limiter outage | Degraded mode enforces resource guards and never allows unlimited guesses |
+| Logout / session revocation after password change | Sessions and credential version reflect new state per consistency contract |
+| Binary rollback after new records exist | Running version must still read already-issued formats |
+| Audits/metrics under load | Contain no plaintext, full password hashes, OTPs, raw tokens, or pepper |
 
-**Điểm rất quan trọng của test đầu tiên:** hai node tạo hash khác nhau cho cùng password **không phải sai lệch cấu hình**. Salt ngẫu nhiên phải khác. Điều cần kiểm tra là **encoded hash phản ánh cùng policy và có thể xác minh qua các node**.
+**Crucial point of the first test:** two nodes generating different hashes for the same password **is not configuration drift**. Random salts must differ. What to check is that **encoded hashes reflect the same policy and verify across nodes**.
 
-### Golden test vectors và tương thích thư viện
+### Golden Test Vectors and Library Compatibility
 
-Trong môi trường test, có thể dùng **password giả cố định** và **salt cố định chỉ cho test vector**, để xác minh các implementation tạo hoặc xác minh cùng kết quả theo những tham số xác định. Điều này rất hữu ích khi nâng thư viện hoặc thay runtime. **Không dùng salt cố định của fixture trong production.**
+In test environments, you may use a **fixed dummy password** and **fixed salt solely for test vectors**, to confirm implementations produce or verify identical outputs under deterministic parameters. This is invaluable when upgrading libraries or runtimes. **Never use fixture static salts in production.**
 
-Test vector nên bao gồm:
+Test vectors should cover:
 
-1. Argon2id PHC theo phiên bản/`m/t/p` mà fleet hỗ trợ.
-2. Bcrypt prefix/cost hợp lệ, biên 72 byte và dữ liệu Unicode.
-3. Scrypt `N/r/p` và PBKDF2-HMAC PRF/iterations/salt/tag với schema custom.
-4. NFC/NFD, tiếng Việt có dấu, emoji, khoảng trắng và malformed input.
-5. Mismatch, record hỏng, unsupported scheme, resource-limit error và KMS outage.
+1. Argon2id PHCs across fleet-supported versions/`m/t/p`.
+2. Valid bcrypt prefixes/costs, the 72-byte boundary, and Unicode inputs.
+3. scrypt `N/r/p` and PBKDF2-HMAC PRF/iterations/salt/tag with custom schemas.
+4. NFC/NFD, Vietnamese diacritics, emoji, whitespace, and malformed inputs.
+5. Mismatches, corrupted records, unsupported schemes, resource-limit errors, and KMS outages.
 
-**Không chỉ so đầu ra hash** nếu API dùng salt ngẫu nhiên: với hash mới, so **metadata chính sách, salt uniqueness và khả năng verify chéo**. Với fixture có salt cố định, so expected digest để phát hiện hành vi encoding/algorithm thay đổi.
+**Do not compare hash outputs alone** when APIs use random salts: for new hashes, compare **policy metadata, salt uniqueness, and cross-verification**. For fixed-salt fixtures, compare expected digests to catch encoding or algorithm behavior changes.
 
-### Tình huống thực hành: sau autoscale, người dùng đăng nhập lúc được lúc không
+### Practical Scenario: Intermittent Logins After Autoscaling
 
-**Bối cảnh giả định:** một hệ thống đa vùng có sáu auth replicas. Đội bảo mật quyết định chuyển current policy từ bcrypt sang Argon2id `m=65536 KiB, t=3, p=1`. Đợt triển khai có:
+**Hypothetical scenario:** a multi-region system has six auth replicas. Security decides to migrate current policy from bcrypt to Argon2id `m=65536 KiB, t=3, p=1`. During rollout:
 
-- Node A/B chạy release mới, tạo Argon2id PHC và chuẩn hóa password theo NFC.
-- Node C/D chạy release cũ, chỉ biết bcrypt; vẫn tạo bcrypt cost thấp khi người dùng reset password.
-- Node E/F chạy mã mới nhưng biến môi trường cũ, tạo Argon2id `m=32768` và rehash theo default của node.
-- Vùng B chưa có quyền đọc pepper key version mới (một số record cũ cần pepper).
-- DB ở vùng B đọc từ replica bất đồng bộ, có lúc chậm vài giây sau reset.
-- Rate limit của gateway giới hạn theo IP, nhưng các endpoint mobile cũ bypass qua gateway khác.
+- Nodes A/B run the new release, creating Argon2id PHCs and normalizing passwords to NFC.
+- Nodes C/D run the old release, understanding only bcrypt; they still create low-cost bcrypt on password reset.
+- Nodes E/F run new code with stale env vars, creating Argon2id `m=32768` and rehashing to node defaults.
+- Region B lacks read permission on the new pepper key version (some older records require pepper).
+- Region B's DB reads from an asynchronous replica, occasionally lagging several seconds after reset.
+- Gateway rate limits apply by IP, yet legacy mobile endpoints bypass via another gateway.
 
-Một tài khoản có thể đăng nhập trên A, bị báo sai mật khẩu trên C, bị tạo hash cost thấp hơn khi đi qua E và đôi khi được xác minh bằng mật khẩu cũ ngay sau khi reset ở vùng B.
+An account can log in on A, get rejected for wrong password on C, be downgraded to lower cost through E, and sometimes still verify with an old password right after a reset in region B.
 
-#### Phân tích theo lớp
+#### Layer-by-Layer Analysis
 
-| Biểu hiện | Nguồn lỗi | Biện pháp |
+| Symptom | Root Cause | Fix |
 | --- | --- | --- |
-| C không verify được Argon2id PHC | Bật create trước read compatibility | Triển khai verifier trước trên toàn fleet |
-| E tạo hash `m=32768` | Env/config drift | Policy snapshot + epoch/digest + gate cutover |
-| E rehash xuống cost thấp | Không có transition allowlist | Ngăn downgrade, CAS, theo dõi policy ID |
-| NFC khác raw UTF-8 | Đường vào text profile không thống nhất | Version text profile trên record, cross-runtime vectors |
-| Vùng B không có pepper key | KMS permission chưa phân phối | Provision/kiểm tra key trước khi cho write policy mới |
-| Login được bằng mật khẩu cũ sau reset | Data replication lag | Đọc credential version từ nguồn đủ nhất quán |
-| Mobile API có số lượt đoán khác | Gateway/rate-limit coverage thiếu | Phủ tất cả entry points, chia sẻ/kiểm soát hạn mức |
+| C cannot verify Argon2id PHC | Creation enabled before read compatibility | Deploy verifiers fleet-wide first |
+| E creates `m=32768` hashes | Env/config drift | Policy snapshot + epoch/digest + cutover gate |
+| E rehashes down to lower cost | Missing transition allowlist | Prevent downgrades, CAS, monitor policy ID |
+| NFC diverges from raw UTF-8 | Inconsistent text-profile input path | Version text profile on records, cross-runtime vectors |
+| Region B lacks pepper key | KMS permissions not distributed | Provision/verify keys before enabling new write policy |
+| Logins succeed with old password after reset | Data replication lag | Read credential version from sufficiently consistent source |
+| Mobile API allows different guess counts | Incomplete gateway/rate-limit coverage | Cover all entry points, share/enforce budgets |
 
-#### Kế hoạch sửa theo thứ tự
+#### Ordered Remediation Plan
 
-**Bước 1 — Ngăn tạo record không tương thích:** tạm tắt creation policy mới trên node chưa đạt điều kiện hoặc điều phối traffic theo policy đã phê duyệt, nhưng không tự hạ bảo mật các hash đã phát hành.
+**Step 1 — Stop creating incompatible records:** temporarily disable the new creation policy on non-compliant nodes or steer traffic per approved policy, without lowering the security of already-issued hashes.
 
-**Bước 2 — Nâng khả năng verify:** mọi node được phép nhận login phải hiểu Argon2id mới, bcrypt legacy đang hỗ trợ và text profile tương ứng.
+**Step 2 — Upgrade verification capability:** every node permitted to handle logins must understand the new Argon2id, supported legacy bcrypt, and matching text profiles.
 
-**Bước 3 — Chuẩn hóa config:** dùng rollout epoch, policy ID, signed/controlled distribution, validate startup và so digest của phần không bí mật; phân loại capacity profile theo phần cứng.
+**Step 3 — Standardize config:** use rollout epochs, policy IDs, signed/controlled distribution, startup validation, and non-secret digest comparisons; tier capacity profiles by hardware.
 
-**Bước 4 — KMS/pepper:** đảm bảo mọi node phục vụ record dùng pepper có quyền với key version cần thiết. Không bỏ pepper khi key lỗi, có alert.
+**Step 4 — KMS/pepper:** ensure all nodes serving peppered records hold permissions for required key versions. Never drop pepper on key errors; set alerts.
 
-**Bước 5 — Bảo vệ ghi/đọc credential:** rehash chỉ sau verify, CAS chống reset race; yêu cầu nguồn đủ nhất quán trước khi cấp session khi credential version thay đổi.
+**Step 5 — Protect credential reads/writes:** rehash only after verification, use CAS against reset races, and require sufficient read consistency before issuing sessions when credential versions change.
 
-**Bước 6 — Benchmark tải:** giữ cùng cost creation policy, điều chỉnh KDF slots/queue theo RAM từng node. Thống nhất rate limiting và bảo vệ tất cả đường login/reset.
+**Step 6 — Load benchmark:** keep creation-policy cost identical, adjusting KDF slots/queues to each node's RAM. Unify rate limiting and guard all login/reset paths.
 
-**Bước 7 — Canary/cutover:** chỉ cho tạo hash policy mới khi toàn fleet read-compatible, theo dõi effective hash creation, login error, latency, downgrade blocked và drift theo vùng.
+**Step 7 — Canary/cutover:** enable new policy hash creation only once the entire fleet is read-compatible, monitoring effective hash creation, login errors, latency, blocked downgrades, and per-region drift.
 
-#### Câu hỏi thảo luận
+#### Discussion Questions
 
-- Hai hash Argon2id có salt khác nhau nhưng cùng `m/t/p` có chứng minh drift không? Vì sao?
-- Nếu B chỉ có verifier bcrypt mà A vừa tạo Argon2id, nên sửa theo thứ tự triển khai nào?
-- Tại sao chỉ so `check_needs_rehash` với local defaults có thể gây vòng lặp hạ cấp?
-- KMS không có key version đúng gây vấn đề **cấu hình bí mật** hay tham số cost?
-- Vì sao read replica lag sau reset là vấn đề khác với policy epoch drift?
-- Vì sao không được giảm `memory_cost` khi một pod sắp OOM?
-- Những metric nào chứng minh policy đã có hiệu lực trong record **thực sự được tạo**, không chỉ nằm trong file config?
+- Do two Argon2id hashes with different salts and the same `m/t/p` prove drift? Why or why not?
+- If B only has a bcrypt verifier while A just created Argon2id, in what deployment order should this be fixed?
+- Why can comparing `check_needs_rehash` only against local defaults cause a downgrade loop?
+- Does a missing pepper key version in KMS cause a **secret configuration** issue or a cost-parameter issue?
+- Why is read replica lag after a reset a different problem from policy epoch drift?
+- Why must `memory_cost` never be lowered when a pod nears OOM?
+- Which metrics prove a policy is effective in **actually created** records rather than just sitting in a config file?
 
-## 22. Những ngộ nhận, checklist và tự kiểm tra
+## 22. Misconceptions, Checklist, and Self-Check
 
-### Những ngộ nhận thường gặp
+### Common Misconceptions
 
-**“Mọi node phải tạo ra cùng hash cho một password.”** Sai. Salt CSPRNG riêng làm hash mới có thể khác; điều cần giống là scheme/policy và khả năng verify.
+**"Every node must generate the same hash for a password."** False. Unique CSPRNG salts make new hashes differ; what must match are the scheme/policy and cross-verification capability.
 
-**“Thay default cost ở tất cả node sẽ tự nâng cost của hash cũ.”** Không. Verifier đọc salt/cost trong record cũ; rehash cần mật khẩu được xác minh và salt mới.
+**"Changing default cost on all nodes automatically upgrades old hashes."** No. Verifiers read salt/cost from old records; rehashing requires a verified password and a fresh salt.
 
-**“Có Redis/Kubernetes/ConfigMap thì các node luôn đồng nhất.”** Không. Cache, feature flag, release, secret permission và propagation delay vẫn tạo drift.
+**"Having Redis/Kubernetes/ConfigMaps guarantees all nodes are consistent."** No. Caches, feature flags, releases, secret permissions, and propagation delays still create drift.
 
-**“Current creation policy cũng chính là verification policy.”** Không. Một hệ thống có thể tạo Argon2id mới trong khi vẫn verify bcrypt/scrypt/PBKDF2 cũ theo allowlist có giới hạn.
+**"Current creation policy is the same as verification policy."** No. A system may create new Argon2id hashes while still verifying legacy bcrypt/scrypt/PBKDF2 under a bounded allowlist.
 
-**“Cost thấp trên node nhỏ giúp hệ thống linh hoạt mà không ảnh hưởng bảo mật.”** Không. Hash tạo tại node nhỏ có thể yếu hơn; nên quản trị **concurrency/capacity**.
+**"Lowering cost on small nodes makes the system flexible without hurting security."** No. Hashes created on small nodes have weaker offline resistance; manage **concurrency/capacity** instead.
 
-**“Đổi policy epoch có nghĩa dữ liệu password cũng đã được chuyển.”** Không. Epoch là metadata quản trị deployment, không phải thao tác rehash tất cả record.
+**"Updating the policy epoch means password records have been migrated."** No. An epoch is deployment governance metadata, not an operation that rehashes all records.
 
-**“Cứ bật `check_needs_rehash` trên mọi phiên bản là luôn nâng bảo mật.”** Không. Node cũ có thể rehash xuống cost thấp hơn nếu không có thứ tự transition.
+**"Enabling `check_needs_rehash` on every release always improves security."** No. Older nodes can rehash down to lower costs without a transition order.
 
-**“Hash khác nhau giữa hai node nghĩa là có lỗi encoding.”** Không. Cần phân biệt salt ngẫu nhiên với byte encoding khác nhau; so test vector có salt cố định **chỉ ở môi trường test** khi cần.
+**"Different hashes between two nodes mean an encoding bug."** No. Distinguish random salts from byte-encoding mismatches; compare fixed-salt test vectors **only in test environments** when needed.
 
-**“Một config digest giống nhau bảo đảm secret và thư viện giống nhau.”** Không. Digest trên policy không bí mật không kiểm chứng KMS access, binary behavior hay dữ liệu DB.
+**"Matching config digests guarantee matching secrets and libraries."** No. Digests over non-secret policy do not verify KMS access, binary behavior, or DB data.
 
-**“Hash dùng Argon2id là không cần giới hạn số verify đồng thời.”** Không. Memory-hardness làm mỗi phép thử đắt hơn với attacker ngoại tuyến **và** tiêu tốn RAM của server khi bị flood.
+**"Using Argon2id removes the need to limit concurrent verifications."** No. Memory-hardness makes each guess expensive for offline attackers **and** consumes server RAM under floods.
 
-**“GitOps giải quyết được login bằng mật khẩu cũ sau reset.”** Không. Đây là vấn đề tính nhất quán dữ liệu/credential version và session issuance.
+**"GitOps prevents logins with old passwords after a reset."** No. That is a data consistency / credential version and session issuance problem.
 
-**“KMS lỗi ở một vùng thì có thể bỏ pepper.”** Không. Phải fail closed cho phương thức cần key và có phương án vận hành/recovery an toàn.
+**"If KMS fails in one region, we can skip pepper."** No. Fail closed for key-dependent methods and maintain safe operational/recovery procedures.
 
-**“Rollback image cũng rollback password hash mới.”** Không. Record đã commit vẫn tồn tại, nên phần mềm rollback phải đọc được hoặc có kế hoạch tương thích.
+**"Rolling back the image rolls back new password hashes."** No. Committed records remain, so rolled-back software must still read them or follow a compatibility plan.
 
-**“Config đã đồng nhất thì rate limiter per-node là global.”** Không. Bộ đếm request phân tán cần state chia sẻ/phân bổ có chủ ý.
+**"Once config is consistent, per-node rate limiters are global."** No. Distributed request counters need shared state or deliberate allocation.
 
-### Checklist triển khai
+### Implementation Checklist
 
-- [ ] Có **current creation policy** duy nhất hoặc canary nhiều policy được phê duyệt có giới hạn thời gian?
-- [ ] Có danh sách **accepted verifier profiles** rõ ràng, tách khỏi quyền tạo hash mới?
-- [ ] Password record lưu đủ scheme/version, salt, cost, tag, text profile và pepper key ID nếu có?
-- [ ] Mọi node verify **theo metadata record** và không dùng default cost mới để tính lại hash cũ?
-- [ ] Salt được tạo riêng từng record bằng **CSPRNG**, không dùng chung giữa node/tài khoản?
-- [ ] Argon2id `m/t/p`, bcrypt cost/72 byte, scrypt `N/r/p`, PBKDF2 PRF/iterations được validate và benchmark?
-- [ ] Có **policy version, rollout epoch, immutable snapshot**, schema validation và nguồn config được xác thực/phân quyền?
-- [ ] Có quan sát **desired / observed / effective** policy, phân biệt security digest với capacity profile?
-- [ ] Triển khai **verifier-first** trước khi bật tạo hash format hoặc pepper strategy mới?
-- [ ] Node không read-compatible có readiness/routing gate, không được đoán fallback thuật toán?
-- [ ] Mọi node/vùng cần key cũ/mới đều được provision/authorize đúng trên KMS/secret manager?
-- [ ] Text/Unicode normalization và UTF-8 dùng đúng profile trên record; có cross-runtime golden vectors?
-- [ ] Có policy **không downgrade**, transition allowlist và rehash sau khi password đã verify đúng?
-- [ ] Dùng CAS/record version để rehash không ghi đè password reset/đổi credential đồng thời?
-- [ ] Cấp session kiểm tra credential version/tình trạng thu hồi với mức nhất quán phù hợp?
-- [ ] Có giới hạn KDF in-flight, queue, RAM/CPU và rate limiting trước KDF, tách resource guard khỏi cost creation policy?
-- [ ] Có last-known-good/expiry và fail policy rõ khi config/KMS/Redis/DB gặp lỗi?
-- [ ] Rollback binary vẫn verify được những record mới đã được ghi, hoặc có kế hoạch tương thích được kiểm thử?
-- [ ] Metrics/audit không chứa mật khẩu, raw hash, OTP, reset token, pepper hoặc identifier cá nhân làm label?
-- [ ] Đã thử partial deployment, multi-region partition, stale read, Unicode mismatch, key rotation, CAS race và OOM?
-- [ ] Có kế hoạch bỏ verifier legacy và xử lý tài khoản cần password reset an toàn?
+- [ ] A single **current creation policy** or time-bounded approved canary policies?
+- [ ] An explicit list of **accepted verifier profiles**, separated from permission to create new hashes?
+- [ ] Do password records store complete scheme/version, salt, cost, tag, text profile, and pepper key ID if applicable?
+- [ ] Do all nodes verify **using record metadata** without recomputing old hashes with new default costs?
+- [ ] Are salts generated uniquely per record with a **CSPRNG**, never shared across nodes or accounts?
+- [ ] Are Argon2id `m/t/p`, bcrypt cost/72 bytes, scrypt `N/r/p`, and PBKDF2 PRF/iterations validated and benchmarked?
+- [ ] Are **policy version, rollout epoch, immutable snapshots**, schema validation, and authenticated/authorized config sources in place?
+- [ ] Is **desired / observed / effective** policy observed, separating the security digest from the capacity profile?
+- [ ] Is **verifier-first** deployed before enabling new hash formats or pepper strategies?
+- [ ] Do read-incompatible nodes have readiness/routing gates rather than guessing fallback algorithms?
+- [ ] Are all nodes/regions needing old/new keys properly provisioned/authorized in KMS/secret manager?
+- [ ] Do text/Unicode normalization and UTF-8 use exact record profiles, backed by cross-runtime golden vectors?
+- [ ] Are **no-downgrade** policies, transition allowlists, and rehashes after verified matches enforced?
+- [ ] Is CAS / record versioning used so rehashes never overwrite concurrent resets/changes?
+- [ ] Does session issuance validate credential version / revocation status with adequate consistency?
+- [ ] Are KDF in-flight slots, queues, RAM/CPU, and pre-KDF rate limits enforced separately from creation-policy cost?
+- [ ] Are last-known-good / expiry rules and fail policies clear when config/KMS/Redis/DB fails?
+- [ ] Can rolled-back binaries still verify newly written records, or is a tested compatibility plan in place?
+- [ ] Are metrics/audits free of passwords, raw hashes, OTPs, reset tokens, pepper, or personal identifiers as labels?
+- [ ] Have partial deployments, multi-region partitions, stale reads, Unicode mismatches, key rotations, CAS races, and OOMs been tested?
+- [ ] Is there a plan to retire legacy verifiers and handle accounts needing safe password resets?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao cấu hình giống nhau trên tất cả node không có nghĩa mọi record có cùng salt/cost lịch sử?
-2. **Creation policy** khác **verification policy** thế nào trong quá trình chuyển bcrypt sang Argon2id?
-3. Một node có `memory_cost=65536` và node khác có `memory_cost=32768`: những hoàn cảnh nào là drift không an toàn, hoàn cảnh nào chỉ là record lịch sử hợp lệ?
-4. Vì sao muốn rollback ứng dụng phải nghĩ tới record đã được ghi bằng scheme mới?
-5. Một config SHA-256 digest phát hiện điều gì, và nó **không** chứng minh điều gì về độ tin cậy?
-6. Tại sao pepper key ID phải được provision cho toàn bộ các node **trước khi** node mới phát hành record cần key ấy?
-7. Vì sao một node yếu RAM nên giảm KDF slots thay vì tự hạ Argon2id cost khi tạo hash?
-8. `check_needs_rehash` có thể làm vòng lặp downgrade giữa hai bản phát hành ra sao?
-9. CAS với `password_record_version` giúp tránh loại race nào khi login và reset xảy ra đồng thời?
-10. Vì sao đọc hash từ replica bất đồng bộ có thể làm chấp nhận mật khẩu cũ ngay sau reset, dù creation policy giống nhau?
-11. Tại sao cần test `NFC`/UTF-8/emoji và giới hạn bcrypt 72 **byte** ở nhiều runtime?
-12. Một pod không biết scheme PHC mới nên làm gì thay vì tự thử bcrypt hoặc coi record là sai mật khẩu?
-13. Cấu hình nào nên giống nhau giữa node, cấu hình nào được phép thay theo capacity và cần cách theo dõi riêng?
-14. Vì sao không được để client tự chỉ định `algorithm`, `memory_cost` hoặc `iterations` trên endpoint login?
-15. Sự khác nhau giữa sự cố **config distribution**, **pepper key access** và **credential database replication** là gì?
-16. Làm sao xác nhận rollout **effective** đã hoàn tất thay vì chỉ nhìn desired config trong Git?
-17. Những biện pháp nào vẫn cần thiết để chống dò đoán **trực tuyến**, dù toàn cluster đã dùng Argon2id đúng?
-18. Rate limiting phân tán có làm kẻ tấn công crack hash từ bản database dump bị lộ chậm lại không?
+1. Why does identical configuration across all nodes not mean every record shares the same historical salt/cost?
+2. How does **creation policy** differ from **verification policy** during a bcrypt-to-Argon2id migration?
+3. One node has `memory_cost=65536` and another has `memory_cost=32768`: when is this unsafe drift, and when is it valid historical records?
+4. Why must an application rollback account for records already written under a new scheme?
+5. What does a config SHA-256 digest detect, and what does it **not** prove about trustworthiness?
+6. Why must a pepper key ID be provisioned to all nodes **before** new nodes issue records requiring that key?
+7. Why should a RAM-constrained node reduce KDF slots rather than lowering Argon2id cost when creating hashes?
+8. How can `check_needs_rehash` trigger a downgrade loop between two releases?
+9. What race does CAS on `password_record_version` prevent when login and reset occur concurrently?
+10. Why can reading hashes from an asynchronous replica allow an old password right after a reset, even with identical creation policies?
+11. Why must `NFC`/UTF-8/emoji and bcrypt's 72-**byte** limit be tested across multiple runtimes?
+12. What should a pod that does not recognize a new PHC scheme do instead of trying bcrypt or treating the record as a wrong password?
+13. Which configs should match across nodes, and which may vary by capacity and require separate tracking?
+14. Why must clients never specify `algorithm`, `memory_cost`, or `iterations` on a login endpoint?
+15. What is the difference between a **config distribution** incident, a **pepper key access** incident, and a **credential database replication** incident?
+16. How do you confirm an **effective** rollout completed rather than just reading desired config in Git?
+17. Which controls are still needed against **online** guessing even after the entire cluster properly adopts Argon2id?
+18. Does distributed rate limiting slow down an attacker cracking hashes from a leaked database dump?
 
-**Ghi nhớ:** trong hệ thống password hashing phân tán, **đồng nhất cấu hình nghĩa là thống nhất hợp đồng an toàn và thứ tự thay đổi**, không phải ép mọi hash hoặc mọi node có cùng số byte, độ trễ hay số worker. Hãy tách **policy tạo hash hiện hành** khỏi **metadata và verifier của record lịch sử**; dùng salt CSPRNG riêng, phiên bản chính sách, phân phối config được kiểm soát, text profile và pepper key version rõ. Triển khai khả năng **đọc trước khi ghi mới**, ngăn rehash downgrade, dùng CAS/credential version và kiểm tra nhất quán khi đổi mật khẩu, đồng thời đo tài nguyên và drift thực tế. Các biện pháp này giúp **Argon2id, bcrypt, scrypt, PBKDF2** được vận hành đúng cùng rate limiting, MFA/passkey và quy trình khôi phục tài khoản an toàn.
+**Remember:** in a distributed password hashing system, **configuration consistency means consistency of the security contract and order of change**, not forcing every hash or node to have identical bytes, latency, or worker counts. Separate **current hash creation policy** from **historical record metadata and verifiers**; use unique CSPRNG salts, policy versioning, controlled config distribution, explicit text profiles, and pepper key versions. Deploy **read capability before new writes**, prevent rehash downgrades, use CAS/credential versions and consistency checks on password changes, and measure actual resources and drift. These practices ensure **Argon2id, bcrypt, scrypt, and PBKDF2** operate properly alongside rate limiting, MFA/passkeys, and safe account recovery.

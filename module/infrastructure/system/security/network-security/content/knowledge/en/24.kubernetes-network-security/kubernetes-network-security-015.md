@@ -1,62 +1,62 @@
-# Theo dõi thay đổi NetworkPolicy trong Kubernetes: Từ cấu hình mong muốn đến bằng chứng thực thi
+# Tracking NetworkPolicy Changes in Kubernetes: From Desired Configuration to Enforcement Evidence
 
-## 1. Vì sao cần theo dõi thay đổi network policy?
+## 1. Why Track Network Policy Changes?
 
-**Theo dõi thay đổi network policy** là quá trình ghi nhận, đánh giá và xác minh những thay đổi có thể làm **mở rộng, thu hẹp hoặc thay đổi đường giao tiếp mạng** của workload trong Kubernetes. Đối tượng theo dõi không chỉ là thao tác tạo/sửa/xóa tài nguyên **NetworkPolicy**: thay đổi **nhãn Pod/Namespace, Service/EndpointSlice, CNI, routing, hostNetwork, cluster network configuration** và các chính sách mở rộng của plugin cũng có thể làm thay đổi hiệu quả thực thi dù bản YAML NetworkPolicy không đổi.
+**Tracking network policy changes** is the process of recording, evaluating, and verifying modifications that can **widen, narrow, or alter network communication paths** for Kubernetes workloads. The scope extends beyond creating, modifying, or deleting **NetworkPolicy** resources: changes to **Pod/Namespace labels, Services/EndpointSlices, CNIs, routing, `hostNetwork`, cluster network configuration**, and plugin-specific extended policies can also shift effective enforcement even when NetworkPolicy YAML remains untouched.
 
-Trong chương **Bảo mật mạng Kubernetes** thuộc học phần **SECURITY_NETWORK_SECURITY**, khả năng phát hiện thay đổi chính sách là mắt xích giữa **phân đoạn, firewall, giám sát xâm nhập, bảo vệ DNS, mTLS, kiểm soát truy cập dịch vụ và quản trị cloud**. Một default-deny đúng hôm qua có thể không còn bảo vệ như mong muốn hôm nay nếu một selector bị mở rộng, một policy allow mới xuất hiện hoặc workload có thêm đường đi không qua CNI enforcement.
+In the **Kubernetes Network Security** chapter of the **SECURITY_NETWORK_SECURITY** module, policy change detection links **segmentation, firewalls, intrusion monitoring, DNS protection, mTLS, service access control, and cloud governance**. A default-deny boundary that held yesterday may fail to protect as intended today if a selector widens, a new allow policy lands, or a workload acquires a path bypassing CNI enforcement.
 
-**Tình huống mở đầu:** namespace **payments** có policy chỉ cho frontend đã được phê duyệt gọi API TCP/8443. Một lần sửa manifest làm namespaceSelector từ điều kiện theo namespace cụ thể thành selector rỗng, hoặc làm hai điều kiện namespaceSelector/podSelector từ **AND** thành **OR**. Kết quả có thể là nhiều workload hơn được phép truy cập payments, dù manifest vẫn hợp lệ và hệ thống không báo lỗi cú pháp.
+**Opening scenario:** the **payments** namespace has a policy permitting only approved frontends to call its API on TCP/8443. A manifest edit turns a namespace-specific `namespaceSelector` into an empty selector, or shifts `namespaceSelector`/`podSelector` from **AND** to **OR**. The result can expose `payments` to many more workloads even though the manifest remains valid and triggers zero syntax errors.
 
-Ngược lại, một sửa đổi làm **DNS egress bị chặn** có thể khiến cả một ứng dụng thất bại. Hệ thống giám sát phải phát hiện cả **mở quyền ngoài ý định** lẫn **giảm khả dụng do chặn nhầm**, phân biệt thay đổi được duyệt với drift, và đưa ra bằng chứng dữ liệu mạng thực.
+Conversely, a change that **blocks DNS egress** can bring down an entire application. Monitoring must catch both **unintended permission expansion** and **availability loss from mistaken blocks**, distinguish approved changes from drift, and supply evidence grounded in live network data.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nêu rõ semantics của Kubernetes NetworkPolicy chuẩn và các trường hợp **không được bảo vệ** bởi policy mặc định.
-2. Theo dõi create/update/patch/delete qua **Kubernetes API audit**, object watches và GitOps/IaC history mà không nhầm **khai báo** với **thực thi**.
-3. Đánh giá ảnh hưởng của thay đổi **Pod/Namespace labels, selectors, ports, ipBlock, policyTypes, ingress/egress, Service/NAT và CNI mode**.
-4. Thiết kế pipeline phát hiện drift giữa desired state, API state và **effective data-plane enforcement**.
-5. Xây rule cảnh báo cho **default-deny deletion, broad allow, cross-namespace reachability, rule scope changes, unexpected egress** và các lỗi vận hành.
-6. Tương quan thời gian thay đổi với **flow verdicts, DNS, service availability, audit identity** để xác minh.
-7. Thực hành kiểm chứng **read-only**, review YAML, kiểm thử allow/deny trong lab, rollout/rollback và quy trình ứng phó.
+1. State the exact semantics of standard Kubernetes NetworkPolicy and cases **left unprotected** by default rules.
+2. Track create/update/patch/delete via **Kubernetes API auditing**, object watches, and GitOps/IaC history without confusing **declaration** with **enforcement**.
+3. Assess the impact of changes to **Pod/Namespace labels, selectors, ports, `ipBlock`, `policyTypes`, ingress/egress, Service/NAT, and CNI modes**.
+4. Design a pipeline detecting drift between desired state, API state, and **effective data-plane enforcement**.
+5. Author alert rules covering **default-deny deletion, broad allows, cross-namespace reachability, rule scope shifts, unexpected egress**, and operational missteps.
+6. Correlate change timestamps with **flow verdicts, DNS, service availability, and audit identities** for verification.
+7. Practice **read-only verification**, YAML reviews, lab allow/deny tests, rollouts/rollbacks, and incident response workflows.
 
-## 2. NetworkPolicy chuẩn thật sự kiểm soát những gì?
+## 2. What Does Standard NetworkPolicy Actually Control?
 
-### 2.1. Phạm vi của NetworkPolicy
+### 2.1. Scope of NetworkPolicy
 
-Tài nguyên **networking.k8s.io/v1 NetworkPolicy** chọn một tập Pod trong **một namespace** thông qua **spec.podSelector**, và mô tả traffic ingress/egress được phép theo **peers, protocol, port** với các trường có trong API. Việc enforcement yêu cầu một **CNI/network plugin thực sự hỗ trợ NetworkPolicy**. API server có thể nhận manifest hợp lệ dù plugin không áp chính sách trên data plane.
+The **`networking.k8s.io/v1` NetworkPolicy** resource selects a set of Pods within a **single namespace** via **`spec.podSelector`**, and describes allowed ingress/egress traffic by **peers, protocol, and port** using fields defined in the API. Enforcement requires a **CNI/network plugin that genuinely supports NetworkPolicy**. The API server can accept a valid manifest even if no plugin enforces it on the data plane.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-| Thành phần | Ý nghĩa | Ảnh hưởng khi đổi |
+| Field / Component | Meaning | Impact When Modified |
 | --- | --- | --- |
-| **metadata.namespace** | Namespace chứa NetworkPolicy | Quyết định nhóm Pod mà spec.podSelector có thể chọn |
-| **spec.podSelector** | Chọn Pod đích của chính policy trong namespace đó | Có thể mở/thu tập workloads chịu isolation và allowances |
-| **spec.policyTypes** | Chỉ định Ingress, Egress hoặc cả hai | Làm thay đổi hướng traffic được policy xử lý |
-| **spec.ingress** | Danh sách các điều kiện traffic vào được phép | Có thể mở hoặc thu hẹp những nguồn vào |
-| **spec.egress** | Danh sách các điều kiện traffic ra được phép | Có thể mở hoặc thu hẹp đích outbound |
-| **from/to** | Chọn peers theo pod, namespace hoặc IPBlock | Đổi phạm vi nguồn/đích được kết nối |
-| **ports** | Chọn giao thức/cổng theo semantics API | Đổi loại dịch vụ được phép |
-| **metadata.labels/annotations** | Metadata cho quản trị và một số controller | Không tự thay hành vi Kubernetes NetworkPolicy chuẩn, nhưng có thể tác động tool ngoài |
+| **`metadata.namespace`** | Namespace containing the NetworkPolicy | Determines which Pods `spec.podSelector` can target |
+| **`spec.podSelector`** | Selects target Pods of the policy in that namespace | Can widen/narrow which workloads receive isolation and allowances |
+| **`spec.policyTypes`** | Specifies Ingress, Egress, or both | Alters which traffic directions the policy governs |
+| **`spec.ingress`** | List of allowed inbound traffic rules | Can expand or restrict inbound sources |
+| **`spec.egress`** | List of allowed outbound traffic rules | Can expand or restrict outbound destinations |
+| **`from`/`to`** | Selects peers by pod, namespace, or `ipBlock` | Alters reachable source/destination scope |
+| **`ports`** | Selects protocols/ports per API semantics | Alters allowed services/ports |
+| **`metadata.labels`/`annotations`** | Governance metadata and hints for certain controllers | Does not itself change standard NetworkPolicy behavior, yet may affect external tools |
 
-**NetworkPolicy không mặc nhiên là firewall L7:** nó không tự kiểm tra đường dẫn HTTP, JWT, người dùng cuối, JSON body hoặc quyền truy cập object của API. Các CNI có CRD chính sách L7 riêng phải được theo dõi như **một tập tài nguyên bổ sung**, không đánh đồng với API NetworkPolicy cơ sở.
+**NetworkPolicy is not inherently an L7 firewall:** it does not inspect HTTP paths, JWTs, end users, JSON bodies, or API object permissions. CNIs providing dedicated L7 policy CRDs must be tracked as an **additional resource set**, never conflated with the baseline NetworkPolicy API.
 
-### 2.2. Isolation và tính cộng dồn của các allow rules
+### 2.2. Isolation and the Additive Nature of Allow Rules
 
-Một Pod ban đầu **không bị isolation bởi NetworkPolicy** ở một hướng tương ứng thường không bị NetworkPolicy chuẩn hạn chế traffic ở hướng đó. Khi một hoặc nhiều policies chọn Pod và tác động hướng ingress/egress, những kết nối được phép dựa trên **hợp các rules allow tương ứng**, không phải rule đầu tiên được áp.
+A Pod that is initially **not isolated by NetworkPolicy** in a given direction is normally unrestricted by standard NetworkPolicy in that direction. Once one or more policies select a Pod and target ingress or egress, permitted connections follow the **union of applicable allow rules**, not first-match precedence.
 
-Đối với kết nối Pod A → Pod B, cần cân nhắc cả:
+For a Pod A → Pod B connection, consider both sides:
 
-- **Egress** từ A, nếu A chịu isolation ở chiều egress.
-- **Ingress** vào B, nếu B chịu isolation ở chiều ingress.
+- **Egress** from A, if A is egress-isolated.
+- **Ingress** to B, if B is ingress-isolated.
 
-Một allow ở A **không tự vượt qua deny/default-deny** ở B. Ngược lại, thêm một policy allow mới có thể **mở rộng hợp rules**, kể cả khi default-deny policy cũ vẫn còn nguyên.
+An allow rule on A **does not override a deny/default-deny** on B. Conversely, adding a new allow policy can **widen the rule union**, even when the original default-deny policy stays untouched.
 
-**Kết luận quan trọng cho giám sát:** chỉ kiểm tra “default-deny có tồn tại” là chưa đủ. Một allow policy mới, selector đổi hoặc workload đổi nhãn có thể làm phạm vi kết nối mở rộng dù default-deny vẫn hiển thị.
+**Key takeaway for monitoring:** checking merely whether "default-deny exists" is never enough. A new allow policy, an edited selector, or relabeled workloads can widen connectivity even while default-deny remains present.
 
-### 2.3. Ví dụ default deny ingress
+### 2.3. Default-Deny Ingress Example
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -70,9 +70,9 @@ spec:
     - Ingress
 ~~~
 
-Manifest chọn toàn bộ Pod trong namespace **payments-lab** để cách ly ingress theo API chuẩn. Nó **không đặt default-deny egress**. Không áp manifest này vào production chỉ vì muốn kiểm tra; bài viết sử dụng nó như dữ liệu phân tích và lab.
+This manifest selects all Pods in the **payments-lab** namespace for ingress isolation under the standard API. It **does not configure default-deny egress**. Do not apply this manifest to production merely as a test; this guide uses it for analysis and lab work.
 
-### 2.4. Ví dụ default deny egress
+### 2.4. Default-Deny Egress Example
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -86,19 +86,19 @@ spec:
     - Egress
 ~~~
 
-Nếu không có allow egress khác, các Pod được chọn chịu isolation chiều egress theo semantics NetworkPolicy. Trong hệ thống thật, phải xác định đường DNS, Kubernetes API, mTLS/identity service, health và telemetry cần được cho phép thế nào; **chặn nhầm dependencies** có thể gây outage.
+Without companion egress allows, selected Pods undergo egress isolation under NetworkPolicy semantics. In real systems, you must identify how DNS, the Kubernetes API, mTLS/identity services, health checks, and telemetry remain permitted; **accidentally blocking dependencies** can trigger outages.
 
-### 2.5. PolicyTypes và bẫy khi bỏ trường
+### 2.5. `policyTypes` and the Trap of Omitting Fields
 
-Trong Kubernetes NetworkPolicy, khi **policyTypes** không được chỉ định, API có quy tắc mặc định dựa trên ingress và sự hiện diện của egress rules. Bởi vậy thay đổi một manifest từ ghi rõ **Ingress, Egress** sang bỏ trường **không phải** thao tác chỉ mang tính trình bày.
+In Kubernetes NetworkPolicy, when **`policyTypes`** is omitted, the API defaults it based on whether ingress and egress rules are present. Therefore, editing a manifest from explicitly listing **Ingress, Egress** to omitting the field **is not** a purely cosmetic change.
 
-**Để review và theo dõi dễ hơn, nên khai báo policyTypes rõ ràng** và đưa nó vào các điều kiện phân tích semantics. Khi so sánh desired/live objects, cần xét **defaulted/normalized fields** do API server lưu trả về, tránh cảnh báo giả do manifest và object hiển thị khác cú pháp nhưng không khác hiệu lực.
+**For cleaner review and monitoring, declare `policyTypes` explicitly** and incorporate it into semantic evaluators. When diffing desired vs. live objects, account for **defaulted/normalized fields** returned by the API server to avoid false alerts caused by syntactic differences without behavioral change.
 
-## 3. Mối nguy: Một thay đổi nhỏ có thể mở rộng quyền rất lớn
+## 3. Hazard: One Small Edit Can Broaden Access Dramatically
 
-### 3.1. NamespaceSelector và podSelector cùng một phần tử là AND
+### 3.1. `namespaceSelector` and `podSelector` in One Item Means AND
 
-Ví dụ chỉ cho các Pod có nhãn **role: frontend** trong namespace **web-lab** gọi **payments** ở TCP/8443:
+Example permitting only Pods labeled **role: frontend** in the **web-lab** namespace to call **payments** on TCP/8443:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -125,14 +125,14 @@ spec:
           port: 8443
 ~~~
 
-Trong **một** mục from, namespaceSelector và podSelector được kết hợp theo nghĩa **chọn những Pods có nhãn phù hợp nằm trong namespace phù hợp**.
+Within **one** `from` item, `namespaceSelector` and `podSelector` combine to **select Pods with matching labels located inside namespaces with matching labels**.
 
-### 3.2. Tách selectors ra hai phần tử có thể thành OR
+### 3.2. Splitting Selectors Into Two Items Turns Into OR
 
-Ví dụ biến thể **rủi ro nếu không chủ ý**:
+Risky variant **if unintentional**:
 
 ~~~yaml
-# Trích đoạn from — KHÔNG coi là thay thế an toàn cho ví dụ trên.
+# Excerpt of `from` — DO NOT treat as a safe equivalent to the example above.
 from:
   - namespaceSelector:
       matchLabels:
@@ -142,38 +142,38 @@ from:
         role: frontend
 ~~~
 
-Ở đây có **hai phần tử** trong danh sách from. Chúng cho phép:
+Here there are **two items** in the `from` list. They allow:
 
-1. Pods trong **bất kỳ namespace nào khớp namespaceSelector** (không còn yêu cầu role=frontend), **hoặc**
-2. Pods có **role=frontend trong namespace của chính NetworkPolicy** (vì podSelector riêng thường xét namespace của policy).
+1. Pods in **any namespace matching `namespaceSelector`** (no longer requiring `role=frontend`), **or**
+2. Pods carrying **`role=frontend` inside the NetworkPolicy's own namespace** (since a standalone `podSelector` evaluates in the policy's namespace).
 
-Ví dụ không đơn giản là “frontend của mọi namespace”; phạm vi thứ hai nằm trong **payments-lab**. Điều này minh họa vì sao cần **parse cấu trúc YAML và tính tập đối tượng phù hợp**, không chỉ grep từ khóa.
+Notice it is not simply "frontend in every namespace"; the second branch scopes inside **payments-lab**. This shows why detectors must **parse YAML structure and compute matched sets**, never relying on naive keyword `grep`.
 
-### 3.3. Selector rỗng và thiếu selector
+### 3.3. Empty Selectors and Missing Selectors
 
-Trong NetworkPolicy chuẩn:
+In standard NetworkPolicy:
 
-- **spec.podSelector: {}** chọn **tất cả Pods trong namespace của policy**.
-- **namespaceSelector: {}** trong peer có thể chọn **tất cả namespaces**, với cách kết hợp các selectors khác như API quy định.
-- **podSelector: {}** trong peer có thể chọn **tất cả Pods thuộc phạm vi namespace được xác định**.
-- **from: []** và một rule with omitted/empty from có semantics khác nhau tùy cấu trúc API cụ thể. Không thay thế bằng text processing trước khi hiểu schema.
+- **`spec.podSelector: {}`** selects **all Pods in the policy's namespace**.
+- **`namespaceSelector: {}`** inside a peer can select **all namespaces**, combined with sibling selectors per API rules.
+- **`podSelector: {}`** inside a peer can select **all Pods within the resolved namespace scope**.
+- **`from: []`** versus a rule with omitted/empty `from` carry distinct semantics under exact API rules. Never substitute plain text processing before understanding the schema.
 
-**Không thể khẳng định policy rộng hay hẹp chỉ từ ký tự {}.** Phải xét nó nằm ở trường nào, có selectors khác đồng thời không, và những labels hiện tồn tại.
+**You cannot judge whether a policy is broad or narrow merely from the `{}` token.** You must check which field holds it, what sibling selectors accompany it, and which labels currently exist.
 
-### 3.4. Thay đổi nhãn có thể thay đổi quyền mà không sửa NetworkPolicy
+### 3.4. Label Edits Can Shift Access Without Touching NetworkPolicy
 
-Giả sử policy cho phép mọi Pods trong namespace có nhãn **access: payments**. Một admin sửa nhãn **namespace analytics** từ access=none thành access=payments. NetworkPolicy không đổi một byte, nhưng namespace analytics giờ có thể trở thành nguồn được cho phép.
+Suppose a policy admits any Pods in namespaces labeled **access: payments**. An admin updates the **analytics namespace** label from `access=none` to `access=payments`. Not a byte changed in NetworkPolicy, yet `analytics` can now become an allowed source.
 
-Hoặc một Pod đổi nhãn từ **role: worker** sang **role: frontend**, vô tình lọt vào allow selector. Vì vậy phải giám sát **Namespace và Pod/PodTemplate labels** bên cạnh NetworkPolicy resources.
+Similarly, changing a Pod label from **role: worker** to **role: frontend** inadvertently places it inside the allow selector. Monitoring must therefore watch **Namespace and Pod/PodTemplate labels** alongside NetworkPolicy objects.
 
-**Cần phân biệt tính năng động hợp lệ:** Deployment rollout, Pod replacement, autoscaling làm tập IP/pod names thay đổi; không phải cứ endpoint member đổi là có vi phạm. Phát hiện nên theo **workload owner, labels được bảo vệ và intended access graph**.
+**Distinguish legitimate churn from violations:** Deployment rollouts, Pod replacements, and autoscaling shift Pod names and IPs continuously; member changes alone do not signal compromise. Detection should track **workload owners, protected labels, and the intended access graph**.
 
-### 3.5. ipBlock và NAT/Service translation
+### 3.5. `ipBlock` and NAT/Service Translation
 
-Một rule dùng **ipBlock.cidr** có thể được dùng cho những dải mạng cụ thể:
+A rule using **`ipBlock.cidr`** can match explicit address ranges:
 
 ~~~yaml
-# Trích đoạn policy egress minh họa:
+# Illustrative egress excerpt:
 egress:
   - to:
       - ipBlock:
@@ -183,50 +183,50 @@ egress:
         port: 443
 ~~~
 
-Dải **198.51.100.0/24** dành cho tài liệu theo RFC 5737; không phải mạng production hoặc IP thật được đề xuất mở. Khi review, cần đánh giá:
+The **198.51.100.0/24** prefix is reserved for documentation per RFC 5737, not a live production network or recommended IP. When reviewing, check:
 
-- CIDR có mở rộng bất thường tới **0.0.0.0/0** hoặc **::/0** không?
-- **except** có bị gỡ không, hoặc phạm vi ngoại lệ có bị thay đổi?
-- Đích thực tế ở IP sau/before NAT/Service translation có đúng với kỳ vọng policy không?
-- Plugin thực thi ipBlock với **Pod IP, Service IP và ipBlock exceptions** như thế nào?
+- Did the CIDR unexpectedly widen to **0.0.0.0/0** or **::/0**?
+- Was **`except`** removed, or did excluded ranges shrink?
+- Does the actual IP before/after NAT/Service translation match policy expectations?
+- How does the active plugin evaluate `ipBlock` against **Pod IPs, Service IPs, and `ipBlock` exceptions**?
 
-**Không dùng ipBlock để tự suy ra pod identity mạnh.** Pod IP động và hành vi NAT/Service có khác nhau theo datapath/CNI; network identity theo Pod/Namespace selectors thường phù hợp hơn cho traffic cluster nội bộ.
+**Never infer strong Pod identity from `ipBlock`.** Dynamic Pod IPs and NAT/Service translation vary across datapaths/CNIs; Pod/Namespace selectors generally suit internal cluster traffic better.
 
-## 4. Những thay đổi cần đưa vào phạm vi giám sát
+## 4. Changes That Belong Inside Monitoring Scope
 
-### 4.1. Tài nguyên trực tiếp và tác động gián tiếp
+### 4.1. Direct Resources and Indirect Impacts
 
-| Đối tượng thay đổi | Khả năng tác động | Nguồn sự kiện |
+| Modified Object | Potential Impact | Event Source |
 | --- | --- | --- |
-| **NetworkPolicy create** | Cách ly Pod hoặc mở thêm allow rules | Kubernetes API audit và watch |
-| **NetworkPolicy update/patch** | Đổi selectors, peers, ports, policyTypes | API audit, before/after object diff |
-| **NetworkPolicy delete** | Xóa default deny hoặc allow, làm thay policy tổng | API audit, watch deleted object |
-| **Namespace labels** | Làm tập namespaces được chọn bởi namespaceSelector thay đổi | Namespace audit/watch |
-| **Pod labels** | Thay tập selected sources/destinations | Pod audit/watch, owner rollout |
-| **Deployment/StatefulSet/Job Pod template** | Tạo Pod mới với labels/identities khác | Controller workload audit |
-| **Service/EndpointSlice updates** | Đổi logical destination và selected target | API watch, traffic evidence |
-| **CNI configuration/revision** | Đổi datapath/policy enforcement semantics | Deployment/DaemonSet/IaC và CNI agent status |
-| **CNI policy CRDs** | Mở rộng/deny ở L3/L4/L7 tùy plugin | CRD audit/watch theo version |
-| **Cloud SG/NSG/firewall changes** | Thay reachability ngoài/phía dưới cluster | Cloud audit + network telemetry |
-| **hostNetwork/secondary interface** | Tạo đường đi ngoài điểm giám sát hiện tại | Pod spec/workload/admission events |
-| **Ingress/Gateway/Service LoadBalancer** | Tạo hoặc đổi đường public/internal vào service | K8s API audit + controller/cloud audit |
-| **Mesh authorization policy** | Đổi danh tính workload/HTTP permissions | Mesh resource audit, proxy configuration |
+| **NetworkPolicy create** | Isolates Pods or opens new allow rules | Kubernetes API audit and watch |
+| **NetworkPolicy update/patch** | Alters selectors, peers, ports, or `policyTypes` | API audit, before/after object diff |
+| **NetworkPolicy delete** | Removes default-deny or allow, shifting effective policy union | API audit, deleted-object watch |
+| **Namespace labels** | Changes namespaces matched by `namespaceSelector` | Namespace audit/watch |
+| **Pod labels** | Changes matched sources/destinations | Pod audit/watch, owner rollout |
+| **Deployment/StatefulSet/Job Pod template** | Launches new Pods with altered labels/identities | Workload controller audit |
+| **Service/EndpointSlice updates** | Shifts logical destinations and resolved targets | API watch, traffic telemetry |
+| **CNI configuration/revision** | Changes datapath/policy enforcement semantics | Deployment/DaemonSet/IaC and CNI agent status |
+| **CNI policy CRDs** | Expands/denies L3/L4/L7 per plugin | CRD audit/watch per version |
+| **Cloud SG/NSG/firewall changes** | Shifts reachability outside/underneath the cluster | Cloud audit + network telemetry |
+| **`hostNetwork`/secondary interfaces** | Opens paths outside standard CNI observation hooks | Pod spec/workload/admission events |
+| **Ingress/Gateway/Service LoadBalancer** | Creates or alters public/internal entry paths | K8s API audit + controller/cloud audit |
+| **Mesh authorization policies** | Changes workload identity / HTTP permissions | Mesh resource audit, proxy config |
 
-**Không phải thay đổi nào cũng là NetworkPolicy violation.** Một Service đổi endpoint có thể bình thường khi rollout; một security group mở cổng ngoài cluster vẫn có thể tạo đường bypass nguy hiểm dù NetworkPolicy của pods chưa đổi. Hệ thống theo dõi nên có **phạm vi lớp bảo vệ rõ ràng**.
+**Not every change is a NetworkPolicy violation.** A Service rotating endpoints during rollout may be routine; conversely, a security group opening external ports can bypass protections even while Pod NetworkPolicies stay intact. Monitoring must map **clear defensive-layer boundaries**.
 
-### 4.2. Khi nào “YAML đổi” chưa chắc “traffic đổi”?
+### 4.2. When "YAML Changed" Does Not Mean "Traffic Changed"
 
-Hai manifest khác nhau về **comment, thứ tự phần tử khi không ảnh hưởng semantics, nhãn quản trị hoặc định dạng** có thể cho cùng chính sách thực. Ngược lại, một trường bị bỏ đi và bị default bởi API server có thể thay hành vi.
+Two manifests differing only in **comments, order of order-independent items, governance labels, or formatting** can compile to identical effective policies. Conversely, deleting a field and letting the API server supply defaults can alter behavior.
 
-Phân biệt ba loại diff:
+Distinguish three diff layers:
 
-1. **Text diff:** source file YAML thay đổi dòng nào.
-2. **Semantic diff:** tập nguồn/đích/port và hướng kết nối được phép đã thay thế nào.
-3. **Effective behavior diff:** data plane thực sự chấp nhận/từ chối traffic nào sau deploy.
+1. **Text diff:** which lines changed in the YAML source.
+2. **Semantic diff:** how permitted sources/destinations/ports and directions changed.
+3. **Effective behavior diff:** which traffic the live data plane actually accepts/rejects post-deploy.
 
-**Chỉ text diff là chưa đủ cho security change detection.** Một hệ thống có thể cần parser/schema-aware comparison, Kubernetes object normalization, policy evaluation và kiểm thử traffic.
+**Text diffs alone are insufficient for security change detection.** Mature pipelines rely on schema-aware parsers, Kubernetes object normalization, policy evaluation, and traffic verification.
 
-## 5. Kiến trúc giám sát ba lớp: Desired, observed và enforced
+## 5. Three-Layer Monitoring Architecture: Desired, Observed, and Enforced
 
 ~~~mermaid
 flowchart TB
@@ -241,102 +241,102 @@ flowchart TB
     CHANGE -. "Controlled changes" .-> GIT
 ~~~
 
-### 5.1. Desired state
+### 5.1. Desired State
 
-**Desired state** là policy đã được phê duyệt trong GitOps/IaC hoặc quản trị cấu hình tương đương. Nó cung cấp:
+**Desired state** is the approved policy stored in GitOps/IaC or an equivalent system of record. It supplies:
 
-- Ai yêu cầu sửa, mã thay đổi, reviewer và lý do.
-- Trạng thái manifest trước/sau và các validation đã chạy.
+- Requester, change ID, reviewer, and rationale.
+- Before/after manifests and pre-merge validation outcomes.
 - Environment/namespace/cluster scope.
-- Policy version/commit và lộ trình rollout.
+- Policy version/commit and rollout plan.
 
-Nếu tổ chức không dùng GitOps, desired state có thể nằm ở một hệ quản trị chính sách có version và approvals khác. Điều cốt lõi là **tồn tại nguồn chính sách được phê duyệt**, không phải bắt buộc một nhà cung cấp GitOps cụ thể.
+Where teams do not use GitOps, desired state may live in another versioned, approval-gated policy repository. What matters is having an **approved source of policy intent**, not mandating a specific GitOps tool.
 
-### 5.2. API observed state
+### 5.2. API Observed State
 
-**Kubernetes API state** là objects hiện đang được control plane lưu. Nó cho biết chính sách Kubernetes **được khai báo hiện tại**, nhưng không chứng minh tất cả nodes/CNI đã áp đúng.
+**Kubernetes API state** reflects objects currently persisted by the control plane. It reveals the **currently declared** Kubernetes policy, without proving every node/CNI enforces it.
 
-Sử dụng **API audit events**, **watch resource changes**, và snapshot/periodic resync để ghi nhận:
+Use **API audit events**, **resource watches**, and periodic snapshots/resyncs to capture:
 
-- Resource UID/name/namespace và object generation/resourceVersion.
+- Resource UID/name/namespace plus `generation`/`resourceVersion`.
 - Verb: create, patch, update, delete.
-- Actor/user/service account/impersonation context nếu audit cung cấp.
-- Before/after semantics, timestamp và request context.
+- Actor/user/service account/impersonation context where provided by auditing.
+- Before/after semantics, timestamps, and request context.
 
-**ResourceVersion không phải thời gian UTC hoặc global sequence dễ ghép xuyên resources.** Dùng nó để quản lý đồng bộ watch đúng theo Kubernetes API, không thay sự kiện thời gian và audit record.
+**`resourceVersion` is neither a UTC timestamp nor a globally comparable sequence across resources.** Use it strictly for Kubernetes watch synchronization, never as a substitute for event timestamps and audit records.
 
-### 5.3. Enforced data-plane state
+### 5.3. Enforced Data-Plane State
 
-**Effective enforcement** là chính sách thực tế trên CNI datapath và network paths liên quan. Kiểm chứng bằng:
+**Effective enforcement** reflects the rules live inside the CNI datapath and surrounding network paths. Verify using:
 
-- CNI agent/policy repository status và policy revisions theo khả năng.
-- Flow logs có **verdict ALLOW/FORWARD/DROP** cùng observation point.
-- Test traffic từ nguồn cho phép và nguồn bị cấm trong lab/canary.
-- Cloud SG/NSG, node firewall, egress/ingress gateway policies.
-- Mesh enforcement khi threat model bao gồm mTLS/L7.
+- CNI agent/policy controller status and applied policy revisions where supported.
+- Flow logs containing **ALLOW/FORWARD/DROP verdicts** alongside observation points.
+- Lab/canary traffic tests from both authorized and prohibited sources.
+- Cloud SGs/NSGs, node firewalls, and egress/ingress gateway policies.
+- Service mesh enforcement whenever mTLS/L7 belongs to the threat model.
 
-Một flow được **FORWARDED ở một hook** không tự chứng minh ứng dụng đã trả HTTP 200; một ứng dụng trả 403 không tự chứng minh NetworkPolicy đã drop. **Control-plane event và data-plane evidence phải được diễn giải ở đúng lớp.**
+A flow marked **FORWARDED at one hook** does not prove the app returned HTTP 200; an app returning 403 does not prove NetworkPolicy dropped it. **Interpret control-plane events and data-plane evidence at their exact layers.**
 
-### 5.4. Đồng bộ và eventual consistency
+### 5.4. Synchronization and Eventual Consistency
 
-Khi API server chấp nhận thay đổi NetworkPolicy, agents trên các nodes có thể cần thời gian nhận watch, tính selector/endpoints, biên dịch rule và áp vào datapath. Trong khoảng ngắn có thể có sự khác biệt giữa **desired/API** và **enforced**.
+When the API server accepts a NetworkPolicy edit, node agents need time to receive watch events, resolve selectors/endpoints, compile rules, and program the datapath. Briefly, **desired/API** and **enforced** states can diverge.
 
-Theo dõi nên ghi:
+Monitoring timelines should capture:
 
-- **t0:** đề xuất/merge commit.
+- **t0:** change proposal / merged commit.
 - **t1:** API create/patch/delete accepted.
-- **t2:** CNI agent nhận/áp policy revision trên từng node nếu có dữ liệu.
-- **t3:** lưu lượng lab/synthetic cho thấy verdict đúng.
-- **t4:** app availability và metrics trở lại kỳ vọng.
+- **t2:** CNI agent applies policy revision on each node where observable.
+- **t3:** lab/synthetic traffic confirms expected verdicts.
+- **t4:** application availability and metrics return to steady state.
 
-Không gắn nhãn compromise chỉ vì hai tầng lệch trong vài giây nếu triển khai bình thường có độ trễ; cũng không bỏ qua trạng thái **policy chưa được áp suốt nhiều phút**. Ngưỡng phải dựa trên đặc tính triển khai và rủi ro từng namespace.
+Do not declare compromise over a few seconds of expected propagation lag; equally, do not ignore **policies remaining unapplied for minutes**. Tune thresholds to cluster dynamics and namespace risk.
 
-## 6. Kubernetes API audit: Ai đã sửa NetworkPolicy?
+## 6. Kubernetes API Auditing: Who Modified the NetworkPolicy?
 
-### 6.1. Audit là dữ liệu từ control plane
+### 6.1. Audit Data Comes From the Control Plane
 
-**Kubernetes auditing** có thể ghi lại các yêu cầu tới API server, bao gồm người/ServiceAccount thực hiện, verb, resource, namespace/name, request URI, giai đoạn xử lý và trạng thái kết quả. Đây là nguồn quan trọng để trả lời:
+**Kubernetes auditing** logs API server requests—capturing user/ServiceAccount, verb, resource, namespace/name, request URI, stage, and status code. It answers:
 
-- Chính sách bị tạo, thay hoặc xóa **lúc nào**?
-- Identity nào gọi API và thông qua phương thức xác thực nào?
-- Yêu cầu đến **resource nào, namespace nào, verb nào**?
-- API server có **chấp nhận** yêu cầu không?
-- Có nhiều yêu cầu PATCH/UPDATE/DELETE gần nhau không?
-- Có dấu hiệu **impersonation** hoặc controller automation bất thường không?
+- **When** was a policy created, changed, or deleted?
+- Which **identity** called the API and how did it authenticate?
+- Which **resource, namespace, and verb** did the request target?
+- Did the API server **accept** the call?
+- Were multiple PATCH/UPDATE/DELETE calls clustered tightly?
+- Was **impersonation** or unusual controller automation involved?
 
-**Audit log không mặc nhiên chứa trạng thái before/after đầy đủ.** Trường nào được ghi phụ thuộc audit policy **level**, stage, backend và cấu hình; một sự kiện ở level **Metadata** thường không chứa request object/response body. Nếu cần semantic diff, phải kết hợp **object snapshots hoặc GitOps version history** thay vì giả định mọi audit event đã có manifest hoàn chỉnh.
+**Audit logs do not automatically retain complete before/after bodies.** Recorded detail depends on audit policy **level**, stage, backend, and settings; a **`Metadata`-level** event typically omits request/response payloads. Semantic diffing therefore requires pairing **object snapshots or GitOps history** rather than expecting every audit record to contain full manifests.
 
-### 6.2. Các audit level có ý nghĩa khác nhau
+### 6.2. Audit Levels Carry Different Tradeoffs
 
-| Audit level | Nội dung khái quát | Đánh đổi |
+| Audit Level | Typical Contents | Tradeoffs |
 | --- | --- | --- |
-| **None** | Không ghi log theo rule đó | Mất bằng chứng cho phạm vi bị loại |
-| **Metadata** | Metadata request, actor, verb, resource, status/stage theo sự kiện | Ít dữ liệu nhạy cảm; thường không đủ dựng before/after |
-| **Request** | Bao gồm request body nếu có theo stage/semantics | Hữu ích cho create/patch nhưng phải bảo vệ dữ liệu và tốn dung lượng |
-| **RequestResponse** | Request và response body khi có, theo stage/semantics | Nhiều dữ liệu hơn, tăng privacy/storage risks |
+| **None** | Drops logging matching that rule | Creates blind spots across excluded scopes |
+| **Metadata** | Request metadata, actor, verb, resource, status/stage | Low sensitive-data risk; usually lacks before/after specs |
+| **Request** | Metadata plus request body where applicable per stage | Useful for creates/patches; requires data protection and storage |
+| **RequestResponse** | Request and response bodies where applicable | Maximum detail, highest privacy/storage footprint |
 
-Một audit event **DELETE thành công** ở Metadata level có thể cho biết object bị xóa nhưng **không chứa bản policy trước khi xóa**. Vì vậy cần object history; log audit chỉ là một phần bằng chứng.
+A successful **Metadata-level `DELETE`** tells you the object was deleted, **without recording the policy body before deletion**. Historical object snapshots fill that gap; audit logs alone are one piece of evidence.
 
-### 6.3. Các audit stages
+### 6.3. Audit Stages
 
-Kubernetes có các giai đoạn như **RequestReceived**, **ResponseStarted** (một số yêu cầu long-running), **ResponseComplete** và **Panic**. Cần phân biệt:
+Kubernetes emits stages such as **RequestReceived**, **ResponseStarted** (certain long-running requests), **ResponseComplete**, and **Panic**. Distinguish:
 
-- **RequestReceived:** API server đã nhận yêu cầu; chưa chứng minh thao tác thành công.
-- **ResponseComplete:** server đã hoàn thành phản hồi, cần kiểm tra status/result.
-- Các sự kiện watch/long-running có thể tạo pattern khác request CRUD thông thường.
+- **RequestReceived:** API server received the call; does not prove success.
+- **ResponseComplete:** server finished handling the request; check status/result.
+- Watches and long-running streams emit patterns distinct from short CRUD operations.
 
-**Không đếm tất cả audit events như những lần thay đổi thành công.** Có thể một request được ghi ở nhiều stages; một PATCH trả **403 Forbidden**, **409 Conflict** hoặc lỗi validation không có nghĩa policy đã đổi.
+**Never count all audit events as successful mutations.** One request can emit multiple stage events, and a `PATCH` returning **403 Forbidden**, **409 Conflict**, or a validation error never changed the policy.
 
-### 6.4. Audit policy minh họa trong lab
+### 6.4. Illustrative Audit Policy in a Lab
 
-Audit policy được cấu hình ở **API server/managed control plane** theo quyền và cơ chế nhà cung cấp hỗ trợ; **không phải NetworkPolicy được apply vào namespace**. Ví dụ dưới thể hiện ý định ghi metadata cho các thao tác ghi đối với NetworkPolicy và đối tượng có thể ảnh hưởng selector.
+Audit policy is configured on the **API server / managed control plane** per provider mechanisms and privileges; it is **not a NetworkPolicy deployed into a namespace**. The snippet below illustrates logging `Metadata` on write operations touching NetworkPolicy and selector-related objects.
 
 ~~~yaml
-# Ví dụ Kubernetes audit policy; do quản trị viên control plane phê duyệt.
+# Sample Kubernetes audit policy; approved by control-plane administrators.
 apiVersion: audit.k8s.io/v1
 kind: Policy
 rules:
-  # Chỉ metadata để giảm rủi ro log dữ liệu nhạy cảm.
+  # Metadata-only to minimize logging sensitive payloads.
   - level: Metadata
     verbs: ["create", "update", "patch", "delete", "deletecollection"]
     resources:
@@ -348,19 +348,19 @@ rules:
         resources: ["deployments", "statefulsets", "daemonsets"]
       - group: "batch"
         resources: ["jobs", "cronjobs"]
-  # Rule fallback tùy chính sách audit tổng thể của cluster.
+  # Fallback rule depends on cluster-wide audit standards.
   - level: Metadata
 ~~~
 
-**Quan trọng:**
+**Important:**
 
-1. Các rules audit được đánh giá theo thứ tự, quy tắc phù hợp đầu tiên quyết định level; chính sách thực tế cần tích hợp với những rules đã có.
-2. Rule fallback ở đây **rộng**, có thể tạo lượng log rất lớn; **không áp nguyên xi** vào control plane production.
-3. Chế độ ghi log, backend webhook/log và độ sẵn sàng trên managed Kubernetes khác nhau theo provider/tier; kiểm tra khả năng hỗ trợ.
-4. Ghi **Request/RequestResponse** cho resources có Secret/token/PII đòi hỏi đánh giá dữ liệu đặc biệt cẩn trọng.
-5. Một audit policy chỉ ghi events; nó **không chặn** thao tác thay NetworkPolicy.
+1. Audit rules evaluate top-to-bottom on first match; production policies must integrate into existing rules carefully.
+2. This fallback rule is **very broad** and would generate massive log volume; **never apply it verbatim** to production control planes.
+3. Logging backends, webhooks, and configurability differ across managed Kubernetes providers and tiers; verify platform support.
+4. Recording **Request/RequestResponse** on resources carrying Secrets, tokens, or PII requires strict data governance.
+5. An audit policy only logs events; it **does not block** NetworkPolicy mutations.
 
-### 6.5. Mẫu audit event giả lập
+### 6.5. Simulated Audit Event
 
 ~~~json
 {
@@ -389,46 +389,46 @@ rules:
 }
 ~~~
 
-Đây là **sự kiện minh họa**, không phải audit log thật từ cluster. Chỉ nhìn event này có thể biết ServiceAccount của controller đã gửi PATCH được chấp nhận, **chưa biết trường nào đã thay**. Muốn xác định ai là **người khởi tạo thay đổi ban đầu**, còn cần liên kết controller với **commit/PR/approval, CI identity, GitOps reconciliation**. Actor tại API server không nhất thiết là người đã merge pull request.
+This is an **illustrative event**, not a real cluster log. It shows a controller ServiceAccount sent an accepted `PATCH`, **without revealing which fields changed**. Tracing **who originated the change** requires linking that controller to **commits/PRs/approvals, CI identities, and GitOps reconciliation**. The API actor is often not the human who merged the PR.
 
-### 6.6. Làm sao tránh thiếu dữ liệu audit?
+### 6.6. Avoiding Audit Blind Spots
 
-- Kiểm tra audit policy đang ghi đúng **networkpolicies ở networking.k8s.io** và các resources liên quan.
-- Với CNI có CRDs riêng, bổ sung **apiGroup/resource plural** tương ứng theo tài liệu sản phẩm.
-- Giám sát **audit log ingestion latency, dropped events, webhook failures, storage retention và clock synchronization**.
-- Bảo vệ audit log khỏi người chỉ có quyền sửa chính sách mạng nếu mô hình threat yêu cầu tách trách nhiệm.
-- Dùng một **test thay đổi được phê duyệt trong lab** để xác minh một update thành công xuất hiện đúng nguồn và stage.
-- Giữ request/auditID, resource UID và timestamps khi tương quan; **không dựa vào username một mình**.
+- Verify the audit policy covers **`networkpolicies` in `networking.k8s.io`** and related objects.
+- For CNIs with custom policy CRDs, add their exact **`apiGroup`/plural resources** per vendor docs.
+- Monitor **audit ingestion latency, dropped events, webhook failures, retention, and clock sync**.
+- Protect audit logs from modification by actors permitted to edit network policies where separation of duties applies.
+- Run an **approved lab test change** confirming successful mutations appear under expected sources and stages.
+- Preserve `request`/`auditID`, resource UID, and timestamps for correlation; **never correlate on username alone**.
 
-## 7. Watch API: Phát hiện nhanh object thay đổi
+## 7. Watch API: Fast Detection of Object Mutations
 
-### 7.1. Watch khác audit log
+### 7.1. Watch Differs From Audit Logs
 
-**Kubernetes watch** cho phép client theo dõi các sự kiện **ADDED, MODIFIED, DELETED** (và các trường hợp watch protocol khác) đối với một loại resource. Với RBAC phù hợp, nó cung cấp **object state** hoặc thông tin theo semantics watch sau những thay đổi.
+**Kubernetes watches** stream **ADDED, MODIFIED, DELETED** events (and related watch protocol notifications) for a resource type. With appropriate RBAC, watches deliver **live object state** as changes occur.
 
-Khác biệt:
+Differences:
 
-| Đặc tính | API audit | Resource watch |
+| Property | API Audit | Resource Watch |
 | --- | --- | --- |
-| Câu hỏi chính | Ai gọi API, request/result gì? | Object nào được thêm/sửa/xóa? |
-| Actor trực tiếp | Có thể ghi user/service account | Thường không tự có actor của thay đổi |
-| Object sau thay đổi | Tùy audit level | Có thể cung cấp object state theo event |
-| Old object/before state | Không được bảo đảm | Collector phải giữ snapshot/cache trước |
-| Bằng chứng lịch sử | Phụ thuộc retention/backend | Watch không là archive nếu không tự lưu |
-| Mất kết nối | Audit backend có thể thiếu logs | Watch có thể disconnect, quá hạn resourceVersion |
+| Primary question | Who called the API, with what request and outcome? | Which objects were added, modified, or deleted? |
+| Direct actor | Captures user/ServiceAccount | Normally carries no change actor |
+| Post-change object | Depends on audit level | Delivers object state on events |
+| Previous object state | Not guaranteed | Collector must retain prior snapshots/caches |
+| Historical record | Depends on backend retention | Watch itself is not an archive unless stored |
+| Disconnections | Backend might drop events | Watches disconnect or hit expired `resourceVersion` |
 
-**Audit và watch bổ sung nhau**; không thay thế nhau.
+**Auditing and watches complement each other**; neither replaces the other.
 
-### 7.2. Quy trình List + Watch
+### 7.2. List + Watch Pattern
 
-Một collector đáng tin thường:
+A reliable collector typically:
 
-1. **LIST** NetworkPolicies/Namespaces/Pods có quyền đọc trong scope.
-2. Ghi snapshot và **resourceVersion** phù hợp từ list response.
-3. **WATCH** từ resourceVersion theo API semantics.
-4. Với ADDED/MODIFIED/DELETED, cập nhật local cache và lưu event/time.
-5. Khi watch bị ngắt hoặc resourceVersion không còn khả dụng (ví dụ **410 Gone/ResourceExpired**), **LIST lại để reconcile**, sau đó WATCH mới theo pattern được API hỗ trợ.
-6. Định kỳ đối chiếu desired/live state để tránh thiếu sự kiện khi collector downtime.
+1. **`LIST`s** readable NetworkPolicies/Namespaces/Pods within scope.
+2. Stores the initial snapshot and **`resourceVersion`** from the list response.
+3. **`WATCH`es** from that `resourceVersion` per API semantics.
+4. Processes `ADDED`/`MODIFIED`/`DELETED`, updating local state and recording timestamps.
+5. Upon disconnects or expired history (e.g., **410 Gone / ResourceExpired**), **re-`LIST`s to reconcile** before opening a fresh `WATCH`.
+6. Periodically reconciles desired/live state to catch misses during collector downtime.
 
 ~~~mermaid
 flowchart TD
@@ -442,38 +442,38 @@ flowchart TD
     SAVE --> CORRELATE["Audit actor + Git commit + CNI verdict"]
 ~~~
 
-**Watch không phải một event stream vĩnh viễn bảo đảm mọi thay đổi trong thời gian collector offline được phát lại.** Một policy có thể bị tạo rồi xóa trong khoảng mất kết nối, snapshot sau đó không thể chứng minh đã từng tồn tại nếu thiếu audit hoặc historical event store.
+**A watch is not an infinite replay stream guaranteed to recover changes missed while offline.** A policy can be created and deleted during a disconnect, leaving zero trace in the subsequent re-`LIST` unless audit logs or historical stores capture it.
 
-### 7.3. Kubectl watch chỉ để quan sát trong lab
+### 7.3. `kubectl watch` Is Only for Lab Observation
 
 ~~~bash
-# Chỉ đọc đối tượng; dừng Ctrl+C khi đủ quan sát.
+# Read-only object watch; stop with Ctrl+C once observed.
 kubectl get networkpolicies -A --watch
 
-# Theo dõi các namespaces, hữu ích khi namespaceSelector đổi membership.
+# Watch namespaces, useful when namespaceSelector membership changes.
 kubectl get namespaces --watch
 ~~~
 
-**Không dùng cửa sổ terminal watch làm hệ thống monitoring production.** Nó không tự cung cấp lưu trữ bền vững, actor attribution, cross-cluster correlation hay cảnh báo. Một tài khoản chỉ có RBAC xem namespace cụ thể có thể không dùng được cờ **-A**; đó là giới hạn quyền, không chứng minh NetworkPolicies không tồn tại.
+**Never use a terminal watch window as production monitoring.** It provides no durable storage, actor attribution, cross-cluster correlation, or alerting. An account limited to specific namespaces cannot use `-A`; that reflects RBAC bounds, not absence of NetworkPolicies.
 
-### 7.4. Object UID, generation và resourceVersion
+### 7.4. Object UID, Generation, and `resourceVersion`
 
-| Thuộc tính | Giá trị điều tra |
+| Attribute | Investigative Value |
 | --- | --- |
-| **metadata.uid** | Phân biệt object cũ bị xóa và object mới được tạo lại cùng tên |
-| **metadata.resourceVersion** | Giúp client phối hợp watch/concurrency đúng API |
-| **metadata.generation** | Có thể giúp nhận diện thay đổi desired spec theo semantics resource |
-| **metadata.creationTimestamp** | Lúc object được tạo, không phải lúc mỗi lần patch |
-| **managedFields** | Gợi ý manager/field ownership khi server-side apply hay các update phù hợp |
-| **labels/annotations** | Owner/process metadata hoặc selectors gián tiếp |
+| **`metadata.uid`** | Distinguishes a deleted object from a newly recreated one sharing the same name |
+| **`metadata.resourceVersion`** | Coordinates watch resumption and optimistic concurrency per API |
+| **`metadata.generation`** | Helps spot desired-spec mutations per resource semantics |
+| **`metadata.creationTimestamp`** | Creation time of the object, not each subsequent patch |
+| **`managedFields`** | Hints at field managers during server-side apply or compatible updates |
+| **`labels`/`annotations`** | Owner/process metadata or indirect policy selectors |
 
-**managedFields không phải bằng chứng danh tính người hoặc sự phê duyệt thay đổi.** Field manager có thể do công cụ khai báo, không đồng nghĩa một security principal được xác minh.
+**`managedFields` is not proof of human identity or change approval.** Tooling declares field-manager strings; they never replace verified security principals.
 
-**resourceVersion không là Unix timestamp**, cũng không là số thứ tự có thể so sánh tùy ý giữa hai clusters. Khi trình bày incident timeline, dùng audit timestamps, collector event/ingest time và object UID.
+**`resourceVersion` is not a Unix timestamp**, nor is it comparable across clusters. Construct incident timelines using audit timestamps, collector ingestion times, and object UIDs.
 
-## 8. GitOps, IaC và phát hiện cấu hình drift
+## 8. GitOps, IaC, and Detecting Configuration Drift
 
-### 8.1. Chu trình thay đổi được phê duyệt
+### 8.1. Approved Change Lifecycle
 
 ~~~mermaid
 flowchart LR
@@ -488,60 +488,60 @@ flowchart LR
     MON -. "Drift / unexpected outcome" .-> REVIEW
 ~~~
 
-Một thay đổi theo GitOps vẫn có thể sai. PR được merge không bảo đảm policy an toàn hoặc data plane đã áp; do đó cần **validation trước deploy** và **bằng chứng hậu kiểm**.
+Even GitOps changes can introduce errors. A merged PR guarantees neither safe semantics nor live data-plane enforcement; hence **pre-deploy validation** and **post-deploy verification** remain mandatory.
 
-### 8.2. Các trường hợp drift
+### 8.2. Types of Drift
 
-| Loại drift | Ví dụ | Cách phát hiện |
+| Drift Type | Example | How to Detect |
 | --- | --- | --- |
-| **Out-of-band write** | Người có quyền kubectl sửa policy không qua Git | API audit actor + live-vs-Git diff |
-| **Git desired chưa được apply** | Controller lỗi, API deny hoặc sync paused | Sync status, desired-vs-live diff |
-| **Live policy bị controller ghi đè** | Nhiều operators cùng quản lý object | managedFields context, audit series và reconciliation logs |
-| **Label drift** | Namespace/Pod đổi label làm allow selector rộng | Related resource events + membership diff |
-| **CNI enforcement drift** | API đã nhận nhưng node agent chưa cập nhật rules | CNI status/revision và negative tests |
-| **Multi-cluster parity drift** | Cluster DR thiếu default-deny | Inventory/policy checks theo cluster |
-| **Exception hết hạn** | Temporary allow vẫn tồn tại | Metadata/ticket expiration và review |
+| **Out-of-band write** | Authorized `kubectl` user patches policy outside Git | API audit actor + live-vs-Git diff |
+| **Git desired unapplied** | Controller error, API rejection, or sync paused | Sync status, desired-vs-live diff |
+| **Live policy overwritten** | Multiple operators fighting over the same object | `managedFields` clues, audit series, and reconciler logs |
+| **Label drift** | Namespace/Pod label edits widen an allow selector | Related-resource events + membership diff |
+| **CNI enforcement drift** | API updated, yet node agent fails applying rules | CNI status/revision and negative tests |
+| **Multi-cluster parity drift** | DR cluster missing default-deny | Per-cluster inventory/policy checks |
+| **Expired exception** | Temporary allow remains active past deadline | Change registry/ticket expiration review |
 
-### 8.3. Source-of-truth và quyền sửa trực tiếp
+### 8.3. Source of Truth and Direct Mutation Controls
 
-Khi Git là nguồn được phê duyệt, cần kiểm soát ai có quyền **update/patch/delete NetworkPolicies trực tiếp** trong API. Một emergency break-glass có thể cần thiết, nhưng:
+When Git serves as the approved source of truth, restrict who can **directly update/patch/delete NetworkPolicies** via the API. Emergency break-glass access may be warranted, provided:
 
-- Phải ghi **người thực hiện, thời gian, lý do, scope và ticket**.
-- Có hạn chót để reconcile thay đổi trở lại source-of-truth.
-- Tách quyền người duyệt thay đổi và quyền kiểm soát logging khi cần.
-- Cảnh báo khi ServiceAccount không thuộc bộ công cụ đã phê duyệt sửa policy.
+- You record **actor, timestamp, rationale, scope, and ticket**.
+- A strict deadline forces reconciliation back to the source of truth.
+- Approval powers are separated from audit-log tampering powers where required.
+- Alerts fire whenever any principal outside approved automation modifies policies.
 
-**Không cấm hoàn toàn sửa nóng trong incident khi quy trình tổ chức cho phép**, nhưng phải coi nó là ngoại lệ có audit và follow-up.
+**Do not forbid emergency hotfixes during incidents if policy permits them**, but govern them as audited exceptions with mandatory follow-up.
 
-### 8.4. Tránh drift alert do YAML noise
+### 8.4. Avoiding Drift Alerts From YAML Noise
 
-Không phải khác nhau về:
+Differences in:
 
-- Field ordering, whitespace và comments.
-- Defaulted fields của API server.
-- managedFields, resourceVersion, timestamps.
-- Annotations của controller không ảnh hưởng chính sách.
+- Field ordering, whitespace, and comments.
+- API-server defaulted fields.
+- `managedFields`, `resourceVersion`, and timestamps.
+- Non-policy controller annotations.
 
-...đều là thay đổi quyền mạng. Một tool nên chuẩn hóa object và chỉ tạo **high-severity semantic alert** nếu có thay đổi thực về **selected subjects, peer selectors, ports, protocols, direction hoặc effective reachability**. Các thay đổi metadata vẫn có thể có ý nghĩa audit/ownership nhưng nên có loại cảnh báo riêng.
+...do not alter network permissions. Detectors should normalize objects and emit **high-severity semantic alerts** strictly when **matched subjects, peer selectors, ports, protocols, directions, or effective reachability** change. Metadata edits may still merit lower-severity ownership/audit alerts.
 
-## 9. Semantic diff: So sánh điều được phép trước và sau
+## 9. Semantic Diff: Comparing Allowed Traffic Before vs. After
 
-### 9.1. Vì sao so sánh dòng chưa đủ?
+### 9.1. Why Line Diffs Are Insufficient
 
-Một diff chỉ cho:
+A diff showing only:
 
 ~~~diff
 -      role: frontend
 +      role: finance
 ~~~
 
-...chỉ cho biết một giá trị selector được đổi, **chưa cho biết số nguồn được mở hoặc bị chặn**. Có thể hiện tại không có Pod nào gắn nhãn finance, hoặc namespace đó lại chứa nhiều Pods finance hơn frontend. Ngoài ra, Kubernetes **matchLabels không hỗ trợ wildcard bằng ký tự dấu sao để khớp mọi giá trị**; muốn phân tích phạm vi, phải dùng đúng cấu trúc LabelSelector theo API thay vì suy đoán từ một ký tự.
+only indicates a changed selector string, **not how many sources gained or lost access**. Zero Pods might carry `finance`, or that namespace might run more `finance` Pods than `frontend`. Moreover, Kubernetes **`matchLabels` does not support `*` wildcards to match arbitrary values**; measuring scope requires full API `LabelSelector` evaluation rather than guessing from characters.
 
-Semantic diff đúng phải parse theo **API schema**, biết selector semantics, đánh giá những namespaces/Pods nào được chọn theo snapshot, và xét tập hợp policies khác.
+Proper semantic diffing parses the **API schema**, evaluates selector semantics against live Pod/Namespace snapshots, and computes across the full set of active policies.
 
-### 9.2. Mô hình quan hệ được phép
+### 9.2. Allowed-Edge Conceptual Model
 
-Với một thời điểm T, có thể xây một quan hệ khái niệm:
+At time T, construct a logical graph:
 
 ~~~text
 AllowedEdge(T) =
@@ -554,70 +554,70 @@ newly_allowed = after_set - before_set
 newly_blocked = before_set - after_set
 ~~~
 
-Đây là **mô hình logic**. Thuật toán thực tế cần tuân semantics Kubernetes, các CNI extensions, egress/ingress ở hai phía và các network paths đã kiểm soát; không thể giả định một allow edge suy từ NetworkPolicy chuẩn đồng nghĩa kết nối thực sự có route hoặc backend lắng nghe cổng đó.
+This is a **logical model**. Production evaluators must follow Kubernetes semantics, CNI extensions, bidirectional egress/ingress rules, and routing/NAT reality; a permitted edge in NetworkPolicy does not guarantee a working route or listening backend port.
 
-### 9.3. Một số loại mở rộng quyền cần đánh dấu
+### 9.3. Permission Expansions Worth Flagging
 
-| Diff semantics | Rủi ro | Ví dụ |
+| Semantic Change | Risk | Example |
 | --- | --- | --- |
-| Selected Pods tăng | Có thêm workload bị policy chọn, có thể thay isolation/allow | spec.podSelector chuyển sang {} |
-| Allowed sources tăng | Nhiều namespace/Pod được vào service | namespaceSelector mở rộng |
-| Allowed destinations tăng | Workload được gọi thêm dịch vụ | egress to CIDR rộng hơn |
-| Allowed ports tăng | Kết nối tới ports mới | TCP/8443 → mọi ports |
-| Allowed protocols tăng | Thêm UDP/SCTP nếu được hỗ trợ | Rule mới cho UDP |
-| Allow rule mới | Hợp rules có thể tăng dù default-deny còn | Tạo allow-all trong cùng namespace |
-| Policy DELETE | Có thể bỏ isolation hoặc bỏ một allowance | Xóa default-deny egress |
-| Label membership đổi | Không có NetworkPolicy diff nhưng tập peer đổi | namespace mới được gắn access=prod |
+| Matched Pods grow | More workloads fall under policy isolation/allows | `spec.podSelector` switched to `{}` |
+| Allowed sources grow | More namespaces/Pods can call a service | `namespaceSelector` broadened |
+| Allowed destinations grow | Workloads can contact more targets | Egress CIDR broadened |
+| Allowed ports grow | Reachability opens to additional ports | TCP/8443 → all ports |
+| Allowed protocols grow | Adds UDP/SCTP where supported | New UDP rule added |
+| New allow rule | Rule union expands even though default-deny stays | Allow-all rule added in same namespace |
+| Policy DELETE | Can strip isolation or remove an allowance | `default-deny-egress` deleted |
+| Label membership shift | Zero NetworkPolicy diff, yet peer set changes | New namespace labeled `access=prod` |
 
-**Xóa một policy không phải lúc nào cũng làm traffic rộng hơn.** Xóa allow policy có thể chặn kết nối; xóa **policy cuối cùng gây isolation** ở một hướng có thể khiến Pods quay về non-isolated và làm traffic rộng hơn. Cần đánh giá **toàn bộ hợp policies**, không dựa trên “DELETE luôn tốt/xấu”.
+**Deleting a policy does not always widen traffic.** Deleting an allow policy closes access; deleting the **last remaining isolation policy** in a direction returns Pods to non-isolated status and widens traffic. Evaluate the **entire union of policies** instead of assuming "`DELETE` is always good/bad".
 
-### 9.4. Named ports và nhãn workload
+### 9.4. Named Ports and Workload Labels
 
-NetworkPolicy có thể tham chiếu **named port** tùy loại rule; ý nghĩa port đó được giải thích theo object/pod semantics và plugin. Khi Pod spec thay đổi mapping named port, lưu lượng hiệu lực có thể thay đổi dù policy không sửa.
+NetworkPolicy rules can reference **named ports** depending on rule type; resolution follows Pod specs and plugin semantics. Editing a Pod's named-port mapping shifts effective network traffic even without touching NetworkPolicy.
 
-Do vậy bên cạnh selector labels còn cần xem **PodTemplate/spec.ports**, workloads được owner cập nhật, EndpointSlice, và những chỗ CNI hỗ trợ named port matching. Không tự suy ra một tên port luôn tương đương cùng một số TCP/UDP trên mọi Pod.
+Along with selector labels, monitor **`PodTemplate`/`spec.ports`**, owner workload updates, `EndpointSlice`s, and CNI named-port support. Never assume one port name maps identically to one TCP/UDP port number across all Pods.
 
-### 9.5. Thay đổi namespace membership
+### 9.5. Namespace Membership Shifts
 
-Nếu policy cho phép namespace có label **network-access=approved**, một namespace mới được gắn nhãn đó làm membership lớn hơn. Để tránh cảnh báo giả do scale, đếm **newly allowed namespace/workload owners** thay vì chỉ số IP/pods mới.
+If a policy admits namespaces labeled **`network-access=approved`**, labeling a new namespace expands membership. To avoid autoscaling alert fatigue, measure **newly allowed namespace/workload owners** rather than raw Pod/IP counts alone.
 
-Đối với namespaces nhạy cảm như **data, identity, finance, control**, có thể đặt guardrail: mọi thay đổi làm tăng cross-namespace allowed edges đều cần **owner approval** và hậu kiểm allow/deny.
+For sensitive namespaces such as **data, identity, finance, and control**, establish guardrails requiring **owner approval** and post-change allow/deny checks for any edit adding cross-namespace allowed edges.
 
-## 10. Xếp hạng thay đổi: Policy nào đáng báo động?
+## 10. Ranking Changes: Which Edits Warrant High Alert?
 
-### 10.1. Không phải mọi PATCH đều có cùng mức nguy cơ
+### 10.1. Not Every `PATCH` Carries Equal Risk
 
-Độ ưu tiên điều tra phụ thuộc:
+Investigation priority depends on:
 
-- **Độ nhạy cảm đích:** database, secret-management, identity, payments hoặc control plane.
-- **Hướng thay đổi:** mới được phép, mới bị chặn, hay chỉ metadata.
-- **Mức mở rộng:** thêm một workload đã duyệt hay mở toàn namespace/Internet.
-- **Đường đi:** public ingress, cross-namespace, egress Internet, cluster control plane.
-- **Người thao tác và nguồn thay đổi:** GitOps controller có commit approved hay một principal chưa rõ.
-- **Thời điểm và bối cảnh:** ngoài maintenance window, sát incident, sau namespace label change.
-- **Xác minh thực thi:** CNI đã áp policy mới chưa, traffic có thật sự thay đổi?
-- **Độ tin cậy của dữ liệu:** object snapshot, audit, pipeline loss, CNI mode.
+- **Target sensitivity:** databases, secrets management, identity, payments, or control plane.
+- **Change direction:** newly allowed, newly blocked, or metadata-only.
+- **Expansion scope:** adding one approved workload vs. opening an entire namespace or the Internet.
+- **Path exposure:** public ingress, cross-namespace, Internet egress, cluster control plane.
+- **Actor and change source:** GitOps controller backed by an approved commit vs. an unexpected principal.
+- **Timing and context:** outside maintenance windows, during active incidents, or right after namespace label edits.
+- **Enforcement proof:** whether CNIs applied the update and whether live flows changed.
+- **Telemetry reliability:** object snapshots, audit completeness, pipeline drops, CNI mode.
 
-**Không định nghĩa mọi mở quyền là tấn công.** Việc bổ sung microservice mới có thể cần mở một dependency hợp lệ. Công cụ cần đưa ra **rationale có thể kiểm tra** và phân biệt *rủi ro cấu hình*, *vi phạm quy trình* và *hành vi ác ý đã được chứng minh*.
+**Do not label every expansion an attack.** Adding a legitimate microservice rightly requires opening a valid dependency. Tooling should report **auditable rationale** distinguishing *configuration risk*, *process violation*, and *confirmed malicious activity*.
 
-### 10.2. Ví dụ bảng mức ưu tiên
+### 10.2. Example Priority Matrix
 
-| Thay đổi phát hiện | Mức quan tâm minh họa | Vì sao |
+| Detected Change | Illustrative Priority | Why |
 | --- | --- | --- |
-| Xóa policy duy nhất cô lập ingress của database pods | **Rất cao** | Có thể chuyển pods về trạng thái không bị isolation |
-| Egress từ namespace nhạy cảm mở CIDR 0.0.0.0/0 | **Cao** | Mở egress rộng, cần kiểm tra IPv6 và mạng dưới |
-| Namespace analytics được gắn nhãn nằm trong allow sources của payments | **Cao** | Mở mới cross-namespace trust |
-| Allow TCP/8443 từ một workload được duyệt trong approved PR | **Trung bình/kiểm chứng** | Có chủ đích nhưng phải xác minh scope |
-| Policy thêm giới hạn egress làm DNS bắt đầu drop | **Cao cho availability** | Có thể gây outage dù mục đích là siết quyền |
-| Reorder các YAML fields không đổi semantics | **Thấp/không tạo security alert** | Chỉ thay hình thức |
-| NetworkPolicy cập nhật nhưng CNI node chưa áp | **Phụ thuộc thời gian và phạm vi** | Control/data-plane drift |
-| CNI flow exporter mất log ngay sau policy change | **Cao cho khả năng quan sát** | Không đủ bằng chứng hậu kiểm |
+| Only policy isolating database ingress deleted | **Very High** | Can return Pods to non-isolated state |
+| Sensitive namespace egress opens `0.0.0.0/0` | **High** | Opens broad egress; also inspect IPv6 and underlay |
+| `analytics` namespace relabeled into `payments` allow sources | **High** | Opens new cross-namespace trust |
+| Approved PR allows TCP/8443 from one vetted workload | **Medium / Verify** | Intentional, yet scope still needs verification |
+| Restrictive egress edit causes DNS drops | **High (Availability)** | Can cause outages despite security intent |
+| Non-semantic YAML field reordering | **Low / Suppress security alert** | Formatting change only |
+| NetworkPolicy updated while CNI nodes lag behind | **Time- and scope-dependent** | Control/data-plane drift |
+| CNI flow exporter drops telemetry right after policy edit | **High (Visibility)** | Loses post-change enforcement proof |
 
-Các nhãn **cao/thấp** chỉ phục vụ bài học. Trong thực tế thiết lập mức theo **criticality, scope, exploitability, blast radius và mục tiêu dịch vụ**, không theo một bảng cố định.
+**High/Low** labels here are instructional. Production severity must reflect **criticality, scope, exploitability, blast radius, and service SLOs**, never a rigid static table.
 
-### 10.3. Risk scoring minh họa
+### 10.3. Illustrative Risk Scoring
 
-Một hệ thống có thể chấm điểm trên những trục:
+A scoring model may weigh:
 
 ~~~text
 Risk factors:
@@ -634,29 +634,29 @@ Decision:
   policy_normal -> log + periodic reconciliation
 ~~~
 
-Không dùng điểm số như **bằng chứng sự cố**. Một điều kiện mới như **Internet egress từ payment pods** có thể được thiết kế thành hard guardrail bất kể tổng điểm. Đồng thời, số lượng newly-allowed pods bị thay đổi bởi autoscaling không nhất thiết phản ánh quyền mở rộng nếu **workload identity/scope** không đổi.
+Never treat a numerical score as **proof of an incident**. Certain invariants—like **Internet egress from payment Pods**—should trigger hard guardrails regardless of composite score. Conversely, raw Pod counts shifting under autoscaling do not indicate broadened privilege if **workload identity/scope** stays unchanged.
 
-## 11. Detection engineering: Những rule cần có
+## 11. Detection Engineering: Essential Alert Rules
 
-### 11.1. Bảng rule theo thay đổi
+### 11.1. Rule Table by Change Type
 
-| Rule | Điều kiện cần quan sát | Nguồn tối thiểu | Giải thích/ngoại lệ |
+| Rule | Condition to Watch | Minimum Data Sources | Notes / Exceptions |
 | --- | --- | --- | --- |
-| **Default-deny removed** | Policy cuối gây isolation cho nhóm pod/hướng bị xóa hoặc mất selector | Before/after all policies, Pods | Phải đánh giá hợp rules, không chỉ tên object |
-| **Allow-all introduced** | Policy mới tạo ingress/egress rất rộng | Parsed policy, selector evaluation | Phân biệt namespace lab và production |
-| **Broad CIDR introduced** | Egress/ingress ipBlock tới 0.0.0.0/0 hoặc ::/0 | Semantic diff, routing context | Rule có thể bị ràng buộc bởi port/other controls |
-| **Cross-namespace access widened** | Newly allowed workload owner ở namespace khác | Policy + namespace/Pod labels | Kiểm tra approval/dependency owner |
-| **Sensitive port opened** | Đích quản trị/DB/API nhạy cảm được mở thêm | Effective peer/port matrix | Port không tự cho biết ứng dụng/identity |
-| **Protected namespace relabeled** | Namespace membership trong allow selector thay đổi | Namespace watch/audit + policy index | Không có NetworkPolicy PATCH cũng có thể rủi ro |
-| **Policy modified outside GitOps** | Live object không khớp desired, actor ngoài quy trình | Audit, GitOps, live snapshot | Break-glass có thể hợp lệ nhưng phải audit |
-| **CNI policy not applied** | API updated, node revisions cũ quá thời gian kỳ vọng | CNI agent health/status | Ngưỡng dựa trên môi trường |
-| **Unexpected egress observed** | Traffic được FORWARDED ngoài intended graph | Flow, NAT/service mapping | Không nhầm with traffic do NAT/mesh |
-| **Allowed connectivity lost** | Previously allowed/synthetic flow bị DROPPED sau change | Flow verdict + app tests | Có thể do policy hoặc network path khác |
-| **Logging disabled** | Audit/flow exporter/log sink mất dữ liệu quanh change | Pipeline status, config audit | Không tự suy ra actor xóa bằng chứng |
-| **Policy object recreated** | Cùng name nhưng UID mới sau delete/create | API audit + UID history | Có thể là reconcile/migration |
-| **Temporary exception expired** | Allow exception còn hiệu lực sau deadline | Change registry, policy inventory | Cần owner và approval mới |
+| **Default-deny removed** | Last policy isolating a Pod group/direction is deleted or loses selector | Before/after all policies, Pods | Must evaluate rule union, not object name alone |
+| **Allow-all introduced** | New policy creates broad ingress/egress access | Parsed policy, selector evaluation | Separate lab vs. production namespaces |
+| **Broad CIDR introduced** | Ingress/egress `ipBlock` to `0.0.0.0/0` or `::/0` | Semantic diff, routing context | May be constrained by ports/companion controls |
+| **Cross-namespace access widened** | Newly allowed workload owner in another namespace | Policy + namespace/Pod labels | Cross-check dependency owner approvals |
+| **Sensitive port opened** | Sensitive admin/DB/API port exposed | Effective peer/port matrix | Port alone does not prove app identity |
+| **Protected namespace relabeled** | Namespace membership inside allow selector changes | Namespace watch/audit + policy index | High risk even without a NetworkPolicy `PATCH` |
+| **Policy modified outside GitOps** | Live object diverges from desired; non-pipeline actor | Audit, GitOps, live snapshot | Break-glass may be valid if audited |
+| **CNI policy not applied** | API updated, node revisions stay stale beyond threshold | CNI agent health/status | Tune thresholds to cluster size |
+| **Unexpected egress observed** | Traffic `FORWARDED` outside intended graph | Flows, NAT/service mapping | Avoid false positives from NAT/mesh hops |
+| **Allowed connectivity lost** | Previously allowed/synthetic flow `DROPPED` post-change | Flow verdicts + app tests | Could stem from policy or routing changes |
+| **Logging disabled** | Audit/flow exporter/log sink goes silent near change | Pipeline health, config audit | Do not automatically assume intentional evasion |
+| **Policy object recreated** | Identical name with new UID after delete/create | API audit + UID history | May reflect normal reconcile/migration |
+| **Temporary exception expired** | Allow exception still live past deadline | Change registry, policy inventory | Requires owner renewal or removal |
 
-### 11.2. Một bản ghi sự kiện chuẩn hóa
+### 11.2. Standardized Event Record Example
 
 ~~~json
 {
@@ -682,14 +682,14 @@ Không dùng điểm số như **bằng chứng sự cố**. Một điều kiệ
 }
 ~~~
 
-**Đây là schema tưởng tượng cho giảng dạy**, không phải dữ liệu lấy từ cluster. Trong bản thật:
+**This schema is illustrative for teaching**, not captured from a live cluster. In real pipelines:
 
-- **actor_ref** lấy từ audit event, không lấy từ trường do client tự viết.
-- **commit_ref** phải được xác minh từ GitOps/CI; không dùng annotation do một editor tự khai làm bằng chứng approvals.
-- **newly_allowed_workload_owners** phải là kết quả tính toán policy và membership, không sao chép tên không kiểm chứng.
-- **policy_status** phải phân biệt API đã nhận với CNI đã thực thi.
+- Extract **`actor_ref`** from verified audit events, never self-asserted client fields.
+- Verify **`commit_ref`** directly against GitOps/CI rather than trusting self-edited annotations as proof of approval.
+- Compute **`newly_allowed_workload_owners`** from policy/membership evaluation rather than copying unverified labels.
+- Keep **`policy_status`** explicit about API acceptance vs. CNI enforcement.
 
-### 11.3. Tương quan thay đổi với dữ liệu lưu lượng
+### 11.3. Correlating Policy Changes With Traffic Data
 
 ~~~mermaid
 sequenceDiagram
@@ -709,114 +709,114 @@ sequenceDiagram
     D-->>G: Confirm, alert, or request rollback
 ~~~
 
-Mỗi hop có thể có **delay/loss**, và một update của Kubernetes API không tự chứng minh policy revision đã được áp trên tất cả nodes. Nếu detector không có CNI integration, phản hồi phải nói **“changed in API; enforcement unknown”** thay vì khẳng định đã mở quyền thành công.
+Each hop incurs **delay or potential loss**, and an API update never proves immediate cluster-wide enforcement. Where detectors lack CNI integration, status must explicitly state **"changed in API; enforcement unknown"** rather than claiming live enforcement succeeded.
 
-### 11.4. Dấu hiệu cần phân biệt lỗi cấu hình với compromise
+### 11.4. Distinguishing Misconfiguration From Compromise
 
-**Cấu hình sai** và **tấn công chủ đích** có thể tạo cùng một broad allow policy. Cần đối chiếu:
+Both **human error** and **malicious tampering** can yield identical broad allow rules. Cross-check:
 
-- Người merge PR, GitOps audit, change ticket và phê duyệt.
-- API actor, token/service account privileges và nguồn kết nối control plane.
-- Thời điểm policy đổi so với deployment và incident.
-- Các flow mới tới namespace nhạy cảm có thực sự xuất hiện không.
-- Có sửa log export/secret/RBAC hoặc thay đổi cloud routes đồng thời không.
-- Có sự kiện mTLS/authz denial hoặc app data access bất thường không.
+- PR approvers, GitOps audit logs, change tickets, and reviewers.
+- API actor, token/SA privileges, and source IP reaching the control plane.
+- Timing relative to deployments or active incidents.
+- Whether unauthorized flows to sensitive namespaces actually appeared.
+- Concurrent changes to log exports, Secrets, RBAC, or cloud routes.
+- Unexpected mTLS/authz denies or anomalous data access in application logs.
 
-Không phát biểu “cluster bị tấn công” chỉ vì phát hiện một rule rộng; cần evidence-driven incident triage.
+Never shout "cluster compromised" from one broad rule alone; run evidence-driven triage.
 
-## 12. Giám sát những nhãn có ảnh hưởng quyền truy cập
+## 12. Monitoring Labels That Govern Network Access
 
-### 12.1. Label selectors tạo trust boundary động
+### 12.1. Label Selectors Create Dynamic Trust Boundaries
 
-Một **namespaceSelector** hoặc **podSelector** dùng labels để xác định peer. Những labels có thể đồng thời dùng cho scheduling, ownership hoặc policy, nhưng khi chúng nằm trong **allow selectors**, thay đổi chúng có thể tương đương thay firewall rules.
+**`namespaceSelector`** and **`podSelector`** resolve peers via labels. While labels also support scheduling and ownership, placing them in **allow selectors** makes label edits equivalent to editing firewall rules.
 
-Ví dụ:
+Example:
 
 ~~~text
-NetworkPolicy ở payments-lab:
-  allow ingress từ namespace có:
+NetworkPolicy in payments-lab:
+  allow ingress from namespaces matching:
     network-tier = trusted-app
 
 Namespace web-lab:
-  network-tier = trusted-app  -> được chọn
+  network-tier = trusted-app  -> matched
 
 Namespace analytics-lab:
-  network-tier = research    -> không được chọn
+  network-tier = research    -> not matched
 
 Change:
-  analytics-lab network-tier đổi thành trusted-app
+  analytics-lab network-tier updated to trusted-app
 
 Effective membership:
-  analytics-lab có thể trở thành nguồn được phép.
+  analytics-lab can now become an allowed source.
 ~~~
 
-Vì vậy, nếu API audit chỉ giám sát **networkpolicies**, thay đổi Namespace label này có thể lọt khỏi các cảnh báo.
+If API monitoring watches only **`networkpolicies`**, that Namespace label mutation slips straight past alerts.
 
-### 12.2. Các label cần quản trị nghiêm
+### 12.2. Strictly Govern Security-Critical Labels
 
-Nên định nghĩa **protected labels/annotations** dùng trong security selectors, ví dụ:
+Define **protected labels/annotations** used in selectors, for example:
 
-| Label mục đích | Cần kiểm soát |
+| Label Purpose | Control Requirement |
 | --- | --- |
-| **security-zone** | Không cho namespace tự nâng từ guest sang trusted |
-| **network-access** | Quyết định namespace nào được vào service nhạy cảm |
-| **workload-role** | Vai trò frontend/backend/admin |
-| **environment** | Tách prod/dev/test |
-| **tenant/security-domain** | Phân vùng tenant và bí mật |
-| **node/identity admission labels** | Chỉ các hệ thống đáng tin được cấp/sửa khi được dùng cho security |
+| **`security-zone`** | Prevent namespaces from self-promoting guest → trusted |
+| **`network-access`** | Controls which namespaces can reach sensitive services |
+| **`workload-role`** | Separates frontend/backend/admin roles |
+| **`environment`** | Separates prod/dev/test |
+| **`tenant`/`security-domain`** | Segregates tenants and secrets |
+| **Node/identity admission labels** | Restrict edits strictly to trusted systems when security-relevant |
 
-Các tên trên chỉ **mang tính gợi ý**, không phải nhãn Kubernetes chuẩn bắt buộc. Kubernetes **không tự bảo vệ một label tùy chọn** khỏi người có quyền sửa object. Cần thiết kế RBAC, admission policy, controller quản lý labels và audit phù hợp để ngăn sửa vượt quyền.
+These names are **suggestions**, not built-in Kubernetes standards. Kubernetes **does not automatically protect custom labels** from anyone permitted to modify objects. Combine RBAC, admission policies, label-management controllers, and auditing to stop unauthorized label edits.
 
-### 12.3. Pod labels sinh từ PodTemplate
+### 12.3. Pod Labels Propagated From `PodTemplate`
 
-Khi Deployment thay **spec.template.metadata.labels**, những Pods mới có thể được gắn labels mới qua rollout, khiến tập được chọn bởi NetworkPolicy thay đổi **theo tiến trình triển khai**. Không chỉ lưu event PATCH Deployment; phải có **effective Pod membership timeline** vì policy áp cho Pod instances thực tế.
+When a Deployment updates **`spec.template.metadata.labels`**, rolling updates gradually spawn Pods with new labels, shifting NetworkPolicy matching **incrementally during rollout**. Capture not just the Deployment `PATCH`, but an **effective Pod membership timeline**, because policies bind to live Pod instances.
 
-Một deployment với 4 replicas có thể từng có cả Pods labels cũ và labels mới. Trong giai đoạn rollout, nguồn/đích được phép có thể là **hợp của hai phiên bản membership**.
+A 4-replica Deployment mid-rollout temporarily holds both old and new labels, making effective permitted sources/destinations the **union of both versions**.
 
-### 12.4. Cảnh báo theo membership, không chỉ giá trị label
+### 12.4. Alert on Effective Membership, Not Raw Label Strings
 
-Khi một label đổi:
+Whenever a label changes:
 
-1. Tìm những NetworkPolicies (và CNI CRDs) có selector **tham chiếu label đó**.
-2. Tính tập namespaces/Pods/workload owners được chọn **trước và sau**.
-3. So sánh reachability và các sensitive boundaries.
-4. Gắn context actor/change approval và CNI evidence.
-5. Cảnh báo nếu **newly allowed** vượt policy hoặc **previously allowed** quan trọng bị mất.
+1. Look up NetworkPolicies (and CNI CRDs) with selectors **referencing that label**.
+2. Compute matched namespaces/Pods/workload owners **before vs. after**.
+3. Diff effective reachability against sensitive trust boundaries.
+4. Enrich with actor, change approval, and CNI status.
+5. Alert if **newly allowed** edges violate policy or critical **previously allowed** edges break.
 
-**Không nên quét tất cả policies cho mỗi Pod event nếu cluster rất lớn** mà không có indexing/caching và giới hạn tải. Hệ thống detector cũng phải có budget và backpressure để không làm quá tải API server.
+**Never brute-force rescan all policies on every Pod event in large clusters** without indexing, caching, and load limits. Detectors need rate budgets and backpressure so they do not overload the API server.
 
-## 13. Admission controls: Ngăn thay đổi rủi ro trước khi xuất hiện
+## 13. Admission Controls: Blocking Risky Changes Before Persistence
 
-### 13.1. Prevention bổ sung detection
+### 13.1. Prevention Complements Detection
 
-**Theo dõi thay đổi** là phát hiện, còn **admission control** có thể từ chối một object không đáp ứng quy tắc trước khi được API server lưu. Kubernetes có cơ chế admission chuẩn và các hệ thống policy-as-code như **ValidatingAdmissionPolicy** (CEL), hoặc các policy engines bên ngoài theo phiên bản/cấu hình.
+**Change monitoring** detects events, whereas **admission control** rejects non-compliant objects before persistence. Options include native **`ValidatingAdmissionPolicy` (CEL)** or external policy engines depending on cluster version and architecture.
 
-Các quy tắc có thể đặt ra:
+Enforceable rules include:
 
-- Cấm **allow-all ingress/egress** trong namespaces nhạy cảm nếu không có ngoại lệ có phê duyệt.
-- Không chấp nhận ipBlock rộng ngoài phạm vi quy định.
-- Không cho **xóa default-deny** bởi những service accounts không có quyền hoặc không có quy trình break-glass.
-- Hạn chế thay **protected namespace labels** khi không đúng owner.
-- Buộc policy có **owner, purpose, review date** dưới metadata quản trị được bảo vệ/kiểm chứng.
-- Cấm tạo những entrypoints công khai không có segmentation tương ứng theo policy khác.
+- Reject **allow-all ingress/egress** in sensitive namespaces absent an approved exception.
+- Reject overly broad `ipBlock` ranges outside policy bounds.
+- Block **deleting default-deny** by unauthorized SAs or outside break-glass flows.
+- Restrict edits to **protected namespace labels** to authorized owners.
+- Require governed/verifiable **owner, purpose, and review date** metadata on policies.
+- Block exposing public entrypoints lacking companion segmentation policies.
 
-**Không nên giả định một CEL policy đơn giản có thể chứng minh toàn bộ effective NetworkPolicy reachability**, vì điều đó phụ thuộc nhiều objects và CNI semantics. Những kiểm tra liên-object phức tạp có thể cần controller/inventory, pre-merge evaluator hoặc admission webhook được thiết kế phù hợp.
+**Do not assume a single simple CEL expression proves full cluster NetworkPolicy reachability**, which depends on cross-object interactions and CNI semantics. Cross-object checks often require inventory-aware controllers, pre-merge evaluators, or purpose-built admission webhooks.
 
-### 13.2. Fail behavior của admission webhooks
+### 13.2. Fail Behavior of Admission Webhooks
 
-Khi sử dụng admission webhooks bên ngoài:
+When deploying external admission webhooks:
 
-- Giới hạn timeout và scope tài nguyên.
-- Xác định **failurePolicy** theo rủi ro và mục tiêu availability.
-- Không để webhook policy phụ thuộc vào chính traffic bị policy thay đổi mà gây deadlock.
-- Có HA, monitoring, logs và cách khôi phục khi webhook outage.
-- Kiểm soát quyền tạo/sửa webhook configuration và policy definitions.
+- Bound timeouts and watched resource scope tightly.
+- Choose **`failurePolicy`** intentionally against security risk vs. availability goals.
+- Avoid circular deadlocks where webhook traffic depends on the exact network policies being mutated.
+- Provide HA, monitoring, logging, and recovery playbooks for webhook outages.
+- Lock down permissions to edit webhook configurations and policy definitions.
 
-**Fail-open** có thể cho phép thay đổi trái policy khi webhook unavailable; **fail-closed** có thể chặn deployment/khắc phục khẩn cấp. Không có lựa chọn đúng tuyệt đối cho mọi namespace.
+**Fail-open** lets unsafe mutations slip through during outages; **fail-closed** can halt rollouts or emergency fixes. Choose intentionally per namespace criticality.
 
-### 13.3. RBAC là tuyến phòng thủ đầu tiên
+### 13.3. RBAC Is the First Line of Defense
 
-Một ví dụ **Role** cấp quyền **chỉ đọc** NetworkPolicies trong namespace lab:
+Example **Role** granting **read-only** NetworkPolicy access in a lab namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -830,13 +830,13 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-**Đây chỉ là Role, chưa gắn với người dùng nào**; cần RoleBinding riêng do admin phê duyệt nếu muốn dùng. Nó không cấp quyền patch/delete và không cấp quyền đọc tất cả namespaces. Để theo dõi cả cluster, một collector có thể cần **ClusterRole** với quyền phù hợp và bảo vệ service account nghiêm ngặt.
+**This is only a Role bound to no one yet**; admins must approve a companion RoleBinding before use. It grants zero `patch`/`delete` rights and zero access outside that namespace. Cluster-wide collectors require an appropriately scoped **`ClusterRole`** and a tightly protected service account.
 
-Đối với principal thực thi thay đổi, áp least privilege cho **create/update/patch/delete** và quyền sửa **namespaces/PodTemplates** có ảnh hưởng labels. Không trao **cluster-admin** chỉ để quản lý NetworkPolicy của một nhóm ứng dụng.
+For principals modifying policy, apply least privilege to **`create`/`update`/`patch`/`delete`** and mutations to **Namespaces/`PodTemplate`s** affecting labels. Never hand out **`cluster-admin`** merely to manage NetworkPolicies for one application team.
 
-### 13.4. GitOps policy-as-code gate
+### 13.4. GitOps Policy-as-Code Gate
 
-Trong một pipeline review:
+In a review pipeline:
 
 ~~~text
 PR opened
@@ -849,42 +849,42 @@ PR opened
   → Post-apply CNI/traffic verification
 ~~~
 
-**Chính sách kiểm tra trước merge và admission tại API không thay thế nhau.** Một người có quyền sửa trực tiếp có thể bỏ qua PR gate nhưng vẫn phải qua admission; ngược lại admission bị cấu hình sai có thể cần được phát hiện bằng GitOps drift và audit.
+**Pre-merge checks and live API admission never replace each other.** Direct `kubectl` edits bypass PR gates yet still hit admission; conversely, misconfigured admission needs GitOps drift checks and audits to surface gaps.
 
-## 14. Từ API state đến CNI: Xác minh thay đổi đã có hiệu lực
+## 14. From API State to CNI: Verifying Changes Took Effect
 
-### 14.1. API server không thực thi packet forwarding
+### 14.1. The API Server Does Not Enforce Packet Filtering
 
-Kubernetes API server lưu các NetworkPolicy objects, còn **CNI/network plugin** và những thành phần data plane liên quan chịu trách nhiệm chuyển chúng thành điều kiện lọc mạng. Các plugin có thể thực thi bằng **iptables/nftables, eBPF, Open vSwitch hoặc cơ chế khác**, tùy sản phẩm, version và mode.
+The Kubernetes API server merely stores NetworkPolicy objects; **CNIs/network plugins** and companion data-plane components translate them into live filters using **`iptables`/nftables, eBPF, Open vSwitch, or other engines** depending on product, version, and mode.
 
-Một update NetworkPolicy có thể:
+A NetworkPolicy update moves through stages:
 
-1. Được API server **chấp nhận**.
-2. Được controller/CNI agent **nhận qua watch**.
-3. Được giải quyết selectors thành identities/endpoints tương ứng.
-4. Được cài thành policy rules trên từng node/datapath.
-5. Có hoặc không tạo **thay đổi traffic thực tế**, tùy những policies khác, app readiness và network paths.
+1. **Accepted** by the API server.
+2. **Observed via watch** by the CNI controller/agent.
+3. Selectors resolved to matching identities/endpoints.
+4. Programmed as policy rules on each node/datapath.
+5. May or may not alter **actual live traffic**, depending on sibling policies, app readiness, and network paths.
 
-**Không báo đã bảo vệ đầy đủ chỉ khi bước (1) thành công.** Cần xem policy status/agent health và kiểm thử cho các nguồn bị cấm quan trọng.
+**Never mark protections complete right after step (1).** Verify agent health/policy revisions and run negative tests from prohibited sources.
 
-### 14.2. Các datasource để xác minh
+### 14.2. Verification Data Sources
 
-| Nguồn | Có thể chứng minh | Không tự chứng minh |
+| Source | What It Can Prove | What It Cannot Prove Alone |
 | --- | --- | --- |
-| **NetworkPolicy GET/LIST** | Object tồn tại và spec hiện tại | Plugin đã áp cho mọi node |
-| **Kubernetes API audit** | Yêu cầu, actor và kết quả ở control plane | Packets bị chặn/cho qua |
-| **CNI agent/policy status** | Node/endpoint đã đồng bộ rule theo khả năng | Tất cả lớp SG/mesh/app đều cho phép |
-| **Flow verdict logs** | ALLOW/FORWARD/DROP tại một hook | HTTP operation đã thành công |
-| **Cloud VPC flow logs** | Luồng mạng tại điểm đo cloud | Pod identity đầy đủ, trước/sau NAT |
-| **Service mesh policy logs** | Workload identity và L7/mTLS verdict nếu có | Traffic bỏ qua mesh |
-| **Synthetic allow/deny tests** | Kết quả của những đường thử cụ thể | Toàn bộ edge của cluster đều đã được kiểm |
-| **Application traces** | Operation/status/latency ở tầng ứng dụng | CNI packet policy đã áp đúng ở mọi lối |
+| **NetworkPolicy GET/LIST** | Object exists with current spec | Plugin applied rules across all nodes |
+| **Kubernetes API audit** | Request, actor, and control-plane outcome | Whether packets were blocked or allowed |
+| **CNI agent/policy status** | Node/endpoints synced rules per plugin capability | Whether SG/mesh/app layers allow traffic |
+| **Flow verdict logs** | `ALLOW`/`FORWARD`/`DROP` at a specific hook | Whether the HTTP operation succeeded |
+| **Cloud VPC flow logs** | Network flows at cloud capture point | Complete Pod identity before/after NAT |
+| **Service mesh policy logs** | Workload identity and L7/mTLS verdicts | Traffic bypassing the mesh |
+| **Synthetic allow/deny tests** | Outcomes along specific tested paths | Coverage across every cluster edge |
+| **Application traces** | App-layer status, latency, and operation | CNI packet enforcement across every path |
 
-**Negative tests** có giá trị đặc biệt: test một request **không được phép** và xác minh nó thật sự không tới ứng dụng. Tuy nhiên, phải thiết kế sao cho thất bại do NetworkPolicy được phân biệt với thất bại do DNS sai, ứng dụng không lắng nghe hoặc authentication.
+**Negative tests** hold special value: send an **unauthorized** request and prove it never reaches the application. Design them carefully so NetworkPolicy drops are clearly separated from DNS bugs, closed listeners, or auth rejections.
 
-### 14.3. NAT, Service và vị trí đo
+### 14.3. NAT, Services, and Measurement Vantage Points
 
-Một client pod có thể gọi:
+A client Pod call can traverse multiple translations:
 
 ~~~text
 Before service translation:
@@ -894,71 +894,71 @@ After destination translation:
   source Pod A  -> destination Pod B:8080
 
 On node underlay:
-  node-A IP    -> node-B IP    (nếu encapsulated/routed phù hợp)
+  node-A IP    -> node-B IP    (if encapsulated/routed accordingly)
 ~~~
 
-Nếu sensor chỉ thấy VIP trước DNAT, không thể quy ngay kết nối cho một Pod B mà chưa xem endpoint selection. Với **ipBlock**, Service/NAT và CNI mode có thể làm ý nghĩa matching khác mong đợi. Khi đánh giá ảnh hưởng policy, kết hợp **EndpointSlice, conntrack/NAT context, CNI flow logs** và thời điểm.
+If telemetry captures only pre-DNAT VIPs, you cannot directly blame or credit Pod B without endpoint-selection context. With **`ipBlock`**, Service NAT and CNI modes can alter expected matching. Correlate **EndpointSlices, conntrack/NAT context, CNI flow logs**, and timestamps when assessing policy effects.
 
-### 14.4. Truy cập tới host và đường đi đặc thù
+### 14.4. Host Access and Non-Standard Paths
 
-NetworkPolicy chuẩn tập trung vào pod network traffic theo mô hình API. Một số đường đi như:
+Standard NetworkPolicy focuses on standard Pod-network traffic. Alternative paths include:
 
-- **hostNetwork Pods** và node-originated traffic.
-- Truy cập từ node/host đến Pods theo semantics plugin.
-- SR-IOV/Multus secondary network interfaces.
-- Host ports/NodePort/externalTrafficPolicy và ingress entrypoints.
+- **`hostNetwork` Pods** and node-originated traffic.
+- Node/host access into Pods per plugin semantics.
+- SR-IOV/Multus secondary interfaces.
+- Host ports/NodePort/`externalTrafficPolicy` and ingress entrypoints.
 - Service mesh proxy/ambient paths.
-- Cloud private endpoints, SG/NSG hoặc network firewall bên ngoài CNI.
+- Cloud private endpoints, SGs/NSGs, or firewalls outside the CNI.
 
-...có thể cần các kiểm soát khác. **Không áp kết luận “NetworkPolicy đang bảo vệ tất cả”** nếu deployment có những data paths chưa được đo.
+...all needing separate controls. **Never claim "NetworkPolicy protects everything"** when deployments include unmonitored data paths.
 
-### 14.5. Flow verdict và ứng dụng không phải cùng một mức quan sát
+### 14.5. Flow Verdicts and Application Logs Observe Different Layers
 
-Ví dụ chuỗi sự kiện:
+Example timeline:
 
 ~~~text
 t=12:00:00 Kubernetes API: patch accepted
 t=12:00:02 CNI node-a: policy updated
 t=12:00:03 CNI flow: payments-lab ingress DROPPED
 t=12:00:04 Client: TCP timeout
-t=12:00:05 App: không có HTTP access log cho request đó
+t=12:00:05 App: zero HTTP access log for that request
 ~~~
 
-Đây là ví dụ dữ liệu giả lập cho phép liên kết **đúng thời điểm, đúng hook và đúng Pod identity**. Không kết luận timeout là do policy chỉ từ TCP timeout; cần flow verdict/agent log hoặc test đối chứng. Với stream đã tồn tại trước khi policy đổi, **connection tracking và semantics thực thi** có thể khiến kết quả khác việc mở kết nối mới; phải kiểm tra cách plugin xử lý established connections.
+This synthetic example correlates **exact time, hook, and Pod identity**. Never infer policy drops solely from a client TCP timeout—require flow verdicts, agent logs, or control tests. For already-established connections when policies update, **conntrack and enforcement semantics** may treat existing streams differently from new ones; check how your CNI handles active flows.
 
-### 14.6. Chênh lệch giữa các nodes
+### 14.6. Node-to-Node Divergence
 
-Khi một policy áp trên namespace có Pods chạy ở nhiều nodes, một node bị lỗi agent có thể chưa áp revision mới. Dữ liệu cần có nếu sản phẩm hỗ trợ:
+When a policy governs Pods spread across nodes, an unhealthy node agent can lag behind on policy revisions. Capture where supported:
 
-- Node ID, agent version và health.
-- Policy revision applied/desired.
-- Số endpoints chưa đồng bộ.
-- Thời gian từ API update tới enforcement.
-- Số flow drop/forward bất thường trên từng node.
-- Kết quả canary tests trên đại diện nodes/AZs.
+- Node ID, agent version, and health.
+- Applied vs. desired policy revision.
+- Count of unsynced endpoints.
+- Propagation latency from API acceptance to enforcement.
+- Anomalous per-node drop/forward counts.
+- Canary test coverage across representative nodes/AZs.
 
-Không dùng một request tới Service VIP làm bằng chứng **mọi endpoints** đúng policy; load balancer có thể chọn cùng một healthy pod nhiều lần.
+Never rely on one request through a Service VIP as proof that **all backend Pods** enforce the policy; load balancing may reuse one healthy node repeatedly.
 
-## 15. Theo dõi chính sách CNI mở rộng
+## 15. Monitoring Extended CNI Policies
 
-### 15.1. NetworkPolicy chuẩn và CRDs khác nhau
+### 15.1. Standard NetworkPolicy vs. CNI CRDs Differ
 
-Nhiều CNI cung cấp các policy CRDs mở rộng, ví dụ hỗ trợ:
+Many CNIs offer extended policy CRDs supporting:
 
-- Global hoặc cluster-scoped policy.
-- Deny rules và priority/order theo sản phẩm.
-- L7 HTTP/gRPC/DNS policy.
-- FQDN-based egress, policy theo identities hoặc entities.
-- Host endpoints / node policies.
-- Staged/dry-run policy theo edition hoặc mode.
+- Global or cluster-wide policies.
+- Explicit deny rules and priority/ordering semantics.
+- L7 HTTP/gRPC/DNS rules.
+- FQDN-based egress or identity/entity policies.
+- Host endpoint / node policies.
+- Staged or dry-run policy modes depending on edition/profile.
 
-**Không suy ra semantics của một CNI từ tài liệu CNI khác.** Tên field, thứ tự ưu tiên, additive/deny behavior, default action và API versions khác nhau.
+**Never infer one CNI's semantics from another vendor's docs.** Field names, priority ordering, additive/deny behavior, defaults, and API versions vary.
 
-Ví dụ, một Kubernetes NetworkPolicy chuẩn có mô hình **allow cộng dồn**; một policy engine riêng có thể hỗ trợ **explicit deny/priority** với cách giải xung đột khác. Một detector chỉ đọc NetworkPolicy chuẩn sẽ bỏ qua thay đổi hiệu lực từ CRDs đó.
+While standard NetworkPolicy uses **additive allows**, a vendor policy engine may use **explicit priority denies** with distinct conflict resolution. A detector watching only standard NetworkPolicy misses every change happening inside those CRDs.
 
-### 15.2. Inventory có phiên bản
+### 15.2. Versioned Cluster Inventory
 
-Đối với mỗi cluster:
+Maintain per cluster:
 
 ~~~text
 cluster_id
@@ -972,28 +972,28 @@ network_topology: IPv4/IPv6, overlay, hostNetwork, secondary interfaces
 flow_telemetry_capabilities
 ~~~
 
-Đừng tự biến những trường này thành file metadata mới ngoài phạm vi bài. Đây là **mẫu inventory cần tồn tại trong hệ thống vận hành thực tế**, để detector biết đang phân tích policy semantics nào.
+Do not invent external metadata files outside operational tooling—this represents the **live inventory** an accurate detector needs to select the right semantic engine.
 
-### 15.3. Một số sai lệch khi nâng cấp CNI
+### 15.3. Risks During CNI Upgrades
 
-Sau upgrade:
+Following upgrades:
 
-- Policy CRD version/fields có thể thay đổi.
-- Chế độ kube-proxy replacement hoặc service routing thay đổi.
-- Flow schema/verdict names thay đổi.
-- Agent cần thời gian đồng bộ lại policy.
-- L7 proxy integration hoặc FQDN policy có thể hoạt động theo giới hạn mới.
-- Collector cũ có thể mất events mà không báo “NetworkPolicy đổi”.
+- Policy CRD versions or fields may change.
+- Kube-proxy replacement or service routing modes may change.
+- Flow log schemas and verdict names may change.
+- Agents need resync time to rebuild rules.
+- L7 proxy integration or FQDN enforcement may hit new limits.
+- Older telemetry collectors may silently drop events without signaling "NetworkPolicy changed".
 
-Vì vậy, **theo dõi thay đổi network policy** cũng bao gồm **CNI deployment change, agent health và post-upgrade regression tests**, không chỉ audit CREATE/PATCH/DELETE.
+Therefore, **monitoring network policy changes** encompasses **CNI deployment updates, agent health, and post-upgrade regression suites**, not merely API `CREATE`/`PATCH`/`DELETE`.
 
-### 15.4. Thực hành vendor-specific
+### 15.4. Vendor-Specific Operational Checks
 
-Nếu dùng Cilium, Calico hoặc network policy engine cloud-specific, hãy đối chiếu tài liệu chính thức của **đúng phiên bản** về policy status, flow visibility và các lệnh inspection được hỗ trợ. Không đưa lệnh vendor-specific thiếu context vào runbook chung rồi coi nó là công cụ có sẵn trên mọi cluster.
+When using Cilium, Calico, or cloud-specific engines, check official documentation for your **exact version** covering policy status, flow visibility, and supported inspection tools. Never embed context-free vendor commands into generic runbooks assuming universal availability.
 
-## 16. Thiết kế pipeline giám sát có khả năng phục hồi
+## 16. Designing a Resilient Monitoring Pipeline
 
-### 16.1. Các thành phần chính
+### 16.1. Core Components
 
 ~~~mermaid
 flowchart TD
@@ -1010,128 +1010,128 @@ flowchart TD
     ALERT --> CASE["Ticket / incident / corrective change"]
 ~~~
 
-Mỗi nguồn dữ liệu có độ trễ/thiếu khác nhau. Pipeline cần ghi **bằng chứng có thật và mức tin cậy**, không gán actor/policy verdict bằng suy đoán.
+Each stream has distinct lag and failure modes. Pipelines should record **verified facts alongside confidence levels**, never guessing actors or enforcement verdicts.
 
-### 16.2. Một record chuẩn hóa
+### 16.2. Normalized Event Record
 
-| Trường | Tại sao cần? |
+| Field | Why Needed |
 | --- | --- |
-| **event_time_utc / ingest_time_utc** | Dựng timeline và đo log lag |
-| **cluster_id, environment** | Tránh lẫn nhiều clusters |
-| **resource apiGroup/kind/namespace/name/UID** | Gắn đúng object, kể cả delete/recreate |
-| **operation, API outcome, auditID** | Phân biệt request thất bại và thay đổi thành công |
-| **actor principal, auth context** | Truy vết quyền thực thi |
-| **source commit/change ID** | Liên hệ mục đích/phê duyệt nếu được xác minh |
-| **before/after object hash** | Kiểm tra integrity và idempotency của diff |
-| **semantic delta** | Newly allowed/blocked peer/port/direction |
-| **affected workload owners** | Đo blast radius bền vững hơn Pod IP |
-| **policy revision, CNI node health** | Kiểm tra enforcement |
-| **observed verdict evidence** | Xác minh behavior trên data plane |
-| **collector/sensor version, loss status** | Biết khi nào dữ liệu không đầy đủ |
-| **triage outcome, reviewer, deadline** | Hoàn tất vòng phản hồi |
+| **`event_time_utc` / `ingest_time_utc`** | Reconstructs timelines and measures pipeline lag |
+| **`cluster_id`, `environment`** | Prevents mixing clusters |
+| **Resource `apiGroup`/`kind`/`namespace`/`name`/`UID`** | Pinpoints exact objects across delete/recreate |
+| **`operation`, API outcome, `auditID`** | Separates rejected calls from applied mutations |
+| **`actor principal`, auth context** | Tracks who executed API actions |
+| **Source commit/change ID** | Links verified change intent and approvals |
+| **Before/after object hashes** | Verifies diff integrity and idempotency |
+| **Semantic delta** | Newly allowed/blocked peers, ports, directions |
+| **Affected workload owners** | Measures blast radius stably beyond Pod IPs |
+| **Policy revision, CNI node health** | Validates live enforcement |
+| **Observed verdict evidence** | Confirms data-plane behavior |
+| **Collector/sensor version, loss status** | Flags incomplete observability |
+| **Triage outcome, reviewer, deadline** | Closes operational feedback loops |
 
-Không dùng **full YAML dumps chứa annotation nhạy cảm** làm dữ liệu alert mặc định nếu chỉ cần các trường semantics. Hash/UID/links tới kho có RBAC phù hợp thường đủ, tùy yêu cầu pháp lý và điều tra.
+Avoid dumping **raw full YAMLs containing sensitive annotations** into every alert when semantic deltas suffice. Hashes, UIDs, and RBAC-protected links are usually cleaner and safer.
 
-### 16.3. Đảm bảo thứ tự, trùng lặp và mất sự kiện
+### 16.3. Ordering, Deduplication, and Missing Events
 
-Một event có thể được ghi qua **audit, watch, GitOps logs** cùng lúc. Detector phải tránh:
+One mutation can trigger **audit, watch, and GitOps events** concurrently. Pipelines must avoid:
 
-- Đếm **ba lần** một thao tác như ba policy changes khác nhau.
-- Tạo một incident mới cho mỗi watch reconnect.
-- Đánh giá current-state snapshot là bản ghi quá khứ trước khi sửa.
-- Gán actor audit của một PATCH này cho MODIFIED watch event khác vì cùng name nhưng khác UID/time.
+- Counting **one change three times** as separate policy edits.
+- Firing new incidents on every watch reconnect.
+- Mistaking post-reconnect current snapshots for pre-change history.
+- Attributing an audit `PATCH` actor from one change to an unrelated `MODIFIED` watch event sharing a name across distinct UIDs/times.
 
-Thiết kế idempotency theo **cluster + resource UID + observed version/event identity** tùy data source, lưu auditID và diff hash để liên kết. Một **khoảng thời gian gần nhau** chỉ là tín hiệu correlation, chưa đủ chứng minh hai sự kiện là cùng transaction.
+Ensure idempotency using **cluster + resource UID + observed version/event identity**, storing `auditID` and diff hashes for linkage. **Timestamp proximity alone** is only a correlation hint, never proof of a single transaction.
 
-### 16.4. Khi watch/audit bị mất dữ liệu
+### 16.4. Handling Watch/Audit Telemetry Loss
 
-| Tình huống | Ứng xử đúng |
+| Scenario | Correct Handling |
 | --- | --- |
-| Watch timeout hoặc disconnect | Reconnect/resync với List+Watch theo API |
-| ResourceVersion expired / 410 Gone | Re-LIST và ghi nhận khoảng trống history |
-| Audit sink mất kết nối | Alert telemetry outage; không giả định không có changes |
-| Cluster API unavailable | Giữ trạng thái chưa xác minh, thử theo runbook |
-| Object bị xóa rồi tạo lại cùng tên | Dùng UID, không nối nhầm lifecycle |
-| CNI flow exporter drop nhiều events | Hạ độ tin cậy của verification và phát cảnh báo sensor |
-| Node time drift | Dùng event/ingest timestamps và đồng bộ clock |
-| GitOps reconciler bị paused | Phát hiện desired/live divergence kéo dài |
+| Watch timeout or disconnect | Reconnect/resync with `List`+`Watch` per API |
+| `resourceVersion` expired / 410 Gone | Re-`LIST` and explicitly log history gap |
+| Audit sink disconnects | Alert on telemetry outage; never assume zero changes occurred |
+| Cluster API unreachable | Mark state unverified and follow recovery runbook |
+| Object deleted and recreated with same name | Track by UID so lifecycles do not merge |
+| CNI flow exporter drops events | Downgrade enforcement confidence and alert on sensor health |
+| Node clock drift | Track both event and ingestion timestamps and sync clocks |
+| GitOps reconciler paused | Detect prolonged desired-vs-live divergence |
 
-**Không có alert có thể là do collector ngừng hoạt động.** Monitoring phải có **heartbeat/coverage, last event timestamps, queue depth, parsing errors, audit sink health và test events đã được phê duyệt**.
+**"Zero alerts" can simply mean dead collectors.** Monitor **heartbeats/coverage, last-event timestamps, queue depths, parser errors, audit sink health, and authorized canary test events**.
 
-### 16.5. Quyền riêng tư và integrity của telemetry
+### 16.5. Telemetry Privacy and Integrity
 
-Logs về policy có thể tiết lộ **sơ đồ mạng nội bộ, các vùng nhạy cảm, workloads, service accounts và lịch thay đổi**. Kubernetes audit nếu cấu hình Request/RequestResponse có thể chứa thông tin nhạy cảm từ nhiều resource types.
+Policy logs reveal **internal network maps, sensitive zones, workloads, service accounts, and change schedules**. `Request`/`RequestResponse`-level Kubernetes audits can also capture sensitive payloads across resource types.
 
-Cần:
+Enforce:
 
-1. Dùng mức audit tối thiểu đáp ứng use case.
-2. Giới hạn service account đọc policies/Pod metadata và quyền truy cập SIEM.
-3. Không log raw authentication tokens, secrets hoặc body từ resources không cần thiết.
-4. Dùng TLS/xác thực từ agents đến sinks và hạn chế egress collector.
-5. Có retention, tách quyền sửa policy với quyền xóa audit và backup logs theo yêu cầu.
-6. Lưu evidence references, content hash, timestamps và chain of custody khi incident.
-7. Quản lý **metric cardinality**: tránh metric labels theo mọi pod UID/IP/name của từng event.
+1. Use the minimum audit level satisfying requirements.
+2. Restrict RBAC for metadata readers and SIEM access.
+3. Never log raw authentication tokens, secrets, or unnecessary resource bodies.
+4. Enforce TLS and auth between agents and sinks, locking down collector egress.
+5. Enforce retention, separate policy-edit rights from audit-delete rights, and secure backups.
+6. Retain evidence references, hashes, timestamps, and chain-of-custody records during incidents.
+7. Control **metric cardinality**: never emit Prometheus label series keyed per Pod UID/IP/name per event.
 
-Một hệ thống giám sát policy quá đặc quyền hoặc log quá nhiều secrets **có thể trở thành điểm xâm nhập mới**.
+An over-privileged policy monitor or secret-soaked log store **becomes an attractive target itself**.
 
-## 17. Từ phát hiện đến ứng phó: Runbook thay đổi NetworkPolicy
+## 17. From Detection to Response: NetworkPolicy Change Runbook
 
-### 17.1. Phân loại cảnh báo trước khi thao tác
+### 17.1. Triage Before Acting
 
-Khi phát hiện **policy changed**, đừng lập tức xóa rule hoặc cô lập toàn cluster. Trước tiên:
+Upon a **policy changed** alert, do not hastily delete rules or isolate the whole cluster. First:
 
-1. Xác định **cluster, namespace, object UID, thời điểm, before/after semantic diff**.
-2. Tìm **audit actor, API response, GitOps commit, change ticket** và owner.
-3. Kiểm tra các **labels/PodTemplates** khiến selector membership thay đổi.
-4. Xác định rủi ro **newly allowed** và **newly blocked** ở các workloads nhạy cảm.
-5. Kiểm tra **CNI enforcement status** và flow verdicts trên nodes liên quan.
-6. Xem **business availability**: 5xx, DNS errors, latency, health probes.
-7. Phân loại thay đổi **approved/expected**, **unapproved config drift**, **maliciously suspicious**, **unable to verify**.
+1. Identify **cluster, namespace, object UID, timestamp, and before/after semantic diff**.
+2. Locate **audit actor, API status, GitOps commit, change ticket**, and owner.
+3. Inspect **labels/`PodTemplate`s** that may have shifted selector membership.
+4. Assess risk of **newly allowed** and **newly blocked** flows on sensitive workloads.
+5. Check **CNI enforcement status** and flow verdicts across involved nodes.
+6. Check **business availability**: 5xx errors, DNS errors, latency, and health probes.
+7. Classify as **approved/expected**, **unapproved config drift**, **suspicious/potentially malicious**, or **unverified**.
 
-**Không kết luận malicious chỉ từ một ServiceAccount lạ** nếu đó là một controller mới được triển khai hợp lệ; cần đối chiếu quản lý identities và approval.
+**Never conclude malicious activity solely from an unfamiliar ServiceAccount**—it could be a newly deployed authorized controller; check identity registries and approvals first.
 
-### 17.2. Quyết định theo mức tác động
+### 17.2. Impact-Based Decisions
 
-| Tình huống | Hành động phù hợp | Cần tránh |
+| Situation | Appropriate Action | What to Avoid |
 | --- | --- | --- |
-| PR được duyệt, semantic delta phù hợp, tests PASS | Ghi nhận và theo dõi canary | Tạo incident chỉ vì policy thay đổi |
-| Broad allow không có approval vào namespace nhạy cảm | Tăng ưu tiên, xác minh actor và reachability, đề xuất rollback hẹp | Bỏ qua vì default-deny vẫn tồn tại |
-| Default-deny bị xóa và đã mở đường Internet | Áp incident response/containment theo quyền được cấp | Xóa log hoặc thử khai thác ngoài lab |
-| Egress bị chặn làm DNS outage | Xác nhận policy drop, khôi phục allow DNS chính xác | Mở egress 0.0.0.0/0 để sửa nhanh |
-| CNI agents không đồng bộ | Điều tra agent/node, giảm phạm vi rollout, dùng guardrails tầng khác | Chỉ tin trạng thái API |
-| Collector mất dữ liệu | Phục hồi telemetry, đánh dấu verification unknown | Kết luận không có vi phạm |
-| False positive từ YAML formatting | Điều chỉnh normalization/severity | Tắt toàn bộ semantic change detector |
+| Approved PR, expected semantic delta, tests PASS | Acknowledge and monitor canary | Opening incidents purely because a policy changed |
+| Unapproved broad allow into sensitive namespace | Escalate, verify actor and reachability, prepare narrow rollback | Ignoring it because default-deny still exists |
+| Default-deny removed exposing Internet path | Execute incident containment per authorization | Deleting logs or probing outside authorized scope |
+| Egress restriction broke DNS | Verify policy drops, restore exact approved DNS allow | Opening `0.0.0.0/0` egress as a quick fix |
+| CNI agents out of sync | Inspect agent/node health, pause rollout, verify fallback layers | Trusting API state alone |
+| Collector telemetry lost | Restore telemetry, mark enforcement unverified | Declaring zero violations occurred |
+| False positive from YAML formatting | Tune normalization and severity scoring | Disabling the semantic change detector |
 
-### 17.3. Bảo toàn bằng chứng trước khi rollback
+### 17.3. Preserve Evidence Before Rolling Back
 
-Trước khi thay đổi trạng thái (khi không ảnh hưởng yêu cầu containment khẩn cấp):
+Prior to modifying live state (unless urgent containment dictates otherwise):
 
-- Lưu reference **audit event ID**, actor, request/result và timestamp.
-- Ghi snapshot/commit ID của before/after policy theo quyền được phép.
-- Lưu **Pod UID, Namespace labels, CNI policy revision, flow samples, Node IDs**.
-- Ghi lại **policy dependency graph** và các đường newly allowed/blocked.
-- Lưu phiên bản thay đổi được phê duyệt hoặc ticket.
+- Record **audit event ID**, actor, request/response status, and timestamp.
+- Capture authorized before/after policy snapshots/commit IDs.
+- Record **Pod UIDs, Namespace labels, CNI policy revisions, flow samples, and Node IDs**.
+- Save the **policy dependency graph** and newly allowed/blocked edges.
+- Attach approved change records or tickets.
 
-Không tải xuống toàn bộ secrets hoặc PCAP có nội dung cá nhân chỉ để điều tra policy; giảm thiểu dữ liệu và dùng kho bằng chứng có RBAC.
+Never download entire Secrets or personal-data PCAPs just to inspect policy state; minimize collected data in RBAC-governed evidence stores.
 
-### 17.4. Rollback đúng cách
+### 17.4. Proper Rollback
 
-**Rollback** không phải xóa policy vừa thêm một cách mù quáng. Nếu xóa policy đã làm một pod từ isolated trở lại non-isolated, nguy cơ có thể tăng.
+**Rolling back** is not blindly deleting the newest policy. Deleting the last policy keeping Pods isolated increases risk.
 
-Quy trình an toàn:
+Safe procedure:
 
-1. Xác định **source of truth** và object UID.
-2. So sánh desired before/after, tính **reachability trước khi revert**.
-3. Kiểm tra một phiên bản rollback có làm **mất các thay đổi hợp lệ khác** được merge sau không.
-4. Thực hiện qua GitOps/change pipeline hoặc break-glass được phê duyệt.
-5. Theo dõi API audit và CNI applied revisions.
-6. Chạy allow/deny tests cho đúng **nguồn/đích/port**.
-7. Xác minh app health, DNS, mTLS và metrics.
-8. Ghi lý do, outcome, owner và follow-up.
+1. Verify the **source of truth** and object UID.
+2. Diff desired before/after and compute **reachability prior to reverting**.
+3. Ensure reverting does not accidentally wipe **other legitimate changes** merged afterward.
+4. Execute through GitOps/change pipelines or approved break-glass procedures.
+5. Watch API audits and applied CNI revisions.
+6. Run allow/deny tests across the exact **sources/destinations/ports**.
+7. Verify app health, DNS, mTLS, and metrics.
+8. Record rationale, outcome, owner, and follow-up actions.
 
-**Rollback source manifest chưa bảo đảm rollback data plane ngay lập tức**; phải có kiểm chứng hậu triển khai.
+**Rolling back a Git manifest never guarantees instant data-plane rollback**; always run post-deploy verification.
 
-### 17.5. Ví dụ chuỗi sự kiện cần phân tích
+### 17.5. Example Event Timeline to Analyze
 
 ~~~text
 14:00   PR #123 merged: allow catalog -> payment TCP/8443
@@ -1144,137 +1144,137 @@ Quy trình an toàn:
 14:08   Change monitor raises PARTIAL_ENFORCEMENT alert
 ~~~
 
-Đây là timeline giả định. **Một test pass trên node-a không chứng minh node-b đã đúng policy**. Nếu môi trường không expose per-node revision, cần có đại diện tests/flow evidence và ghi hạn chế coverage.
+Illustrative timeline. **One passing test on `node-a` never proves `node-b` enforces the same policy.** Where clusters do not expose per-node revisions, run representative cross-node tests/flow checks and document coverage bounds.
 
-## 18. Thực hành chỉ đọc: Kiểm tra policies và nguồn thay đổi
+## 18. Read-Only Practice: Inspecting Policies and Change Sources
 
-**An toàn:** các lệnh bên dưới chỉ nhằm đọc dữ liệu trong Kubernetes cluster bạn **được phép quản trị/quan sát**, không phải để quét hay sửa cluster ngoài quyền. Một số lệnh có thể cần RBAC; lỗi Forbidden không chứng minh resource không tồn tại. Các tên namespace trong ví dụ là giả định.
+**Safety:** commands below are strictly for reading state in clusters you are **authorized to administer/observe**, never for scanning or altering unauthorized environments. Some commands require RBAC; `Forbidden` does not prove a resource is absent. Namespace names below are illustrative.
 
-### 18.1. Xem policies, namespaces và pods liên quan
+### 18.1. Inspect Policies, Namespaces, and Related Pods
 
 ~~~bash
-# Xem toàn bộ policies nếu tài khoản có quyền list cluster-wide.
+# Inspect all policies if authorized cluster-wide.
 kubectl get networkpolicies -A
 
-# Xem chi tiết policy trong namespace lab.
+# Inspect policy details in a lab namespace.
 kubectl describe networkpolicy -n payments-lab allow-web-frontend
 kubectl get networkpolicy -n payments-lab allow-web-frontend -o yaml
 
-# Liệt kê namespace labels và Pod labels đang ảnh hưởng selectors.
+# List namespace and Pod labels affecting selectors.
 kubectl get namespaces --show-labels
 kubectl get pods -n payments-lab --show-labels -o wide
 kubectl get pods -n web-lab --show-labels -o wide
 ~~~
 
-**Giới hạn:** output GET hiện tại không cho biết **ai đã sửa** và **trạng thái trước đó**. Để trả lời, dùng audit/GitOps/history; không suy từ metadata.creationTimestamp hoặc managedFields là người sửa cuối.
+**Limitation:** live `GET` output never tells you **who modified it** or **its prior state**. Use audit logs, GitOps, and history; never guess last modifiers from `metadata.creationTimestamp` or `managedFields`.
 
-### 18.2. Đọc objects với field chi tiết
+### 18.2. Inspect Detailed Object Fields
 
 ~~~bash
-# Đọc định danh duy nhất và resourceVersion của policy.
+# Read unique identity and resourceVersion of a policy.
 kubectl get networkpolicy -n payments-lab allow-web-frontend \
   -o jsonpath='{.metadata.uid}{"\n"}{.metadata.resourceVersion}{"\n"}{.metadata.generation}{"\n"}'
 
-# Đọc namespace labels và resource version.
+# Read namespace labels and resourceVersion.
 kubectl get namespace web-lab \
   -o jsonpath='{.metadata.labels}{"\n"}{.metadata.resourceVersion}{"\n"}'
 
-# Kiểm tra Pod UID/owner/node/IP hiện tại.
+# Inspect live Pod UID/owner/node/IP.
 kubectl get pods -n payments-lab \
   -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,NODE:.spec.nodeName,IP:.status.podIP
 ~~~
 
-Các lệnh đọc chỉ hiển thị **current state**. Một Pod IP hiện tại có thể không phải owner của flow từ tuần trước; khi dựng incident timeline cần object history hoặc CNI identity snapshots theo thời điểm.
+Read commands reflect **point-in-time current state**. A Pod IP today may belong to a different workload than last week's flow; incident timelines need historical snapshots or time-indexed CNI identity logs.
 
-### 18.3. Theo dõi live events bằng kubectl
+### 18.3. Observing Live Events With `kubectl`
 
 ~~~bash
-# Watch object changes; dùng Ctrl+C để dừng.
+# Watch object changes; stop with Ctrl+C.
 kubectl get networkpolicies -n payments-lab --watch
 
-# Theo dõi namespace membership hiện tại.
+# Watch current namespace membership.
 kubectl get namespaces --watch
 ~~~
 
-CLI watch hữu ích để **quan sát trong lab**, không thay một collector có snapshot/resync/audit và retention. Một MODIFIED event có thể do field không thay semantics; cần parse diff.
+CLI watches help during **lab observation**, not as a replacement for collectors with snapshots, resyncs, audits, and retention. `MODIFIED` events can reflect non-semantic fields, so always parse diffs.
 
-### 18.4. Kiểm tra quyền đọc và sửa
+### 18.4. Check Read and Mutation Permissions
 
 ~~~bash
-# Kiểm tra quyền của identity đang sử dụng, không thay RBAC.
+# Verify current identity permissions without altering RBAC.
 kubectl auth can-i get networkpolicies -n payments-lab
 kubectl auth can-i list networkpolicies --all-namespaces
 kubectl auth can-i patch networkpolicies -n payments-lab
 kubectl auth can-i delete networkpolicies -n payments-lab
 ~~~
 
-**can-i trả lời về quyền theo ngữ cảnh auth đang dùng**, không chứng minh principal đã sửa object. Việc principal có quyền patch/delete rộng là một **rủi ro cần đánh giá**, không mặc định rằng nó đã lạm dụng quyền.
+**`can-i` answers strictly for the active auth context**, without proving whether an actor modified any object. Broad `patch`/`delete` rights represent a **risk requiring review**, not automatic proof of abuse.
 
-### 18.5. Tìm Pod membership của một selector
+### 18.5. Resolve Pod Membership of a Selector
 
-Giả sử policy dùng **role=frontend** và namespace được giới hạn là **web-lab**:
+Suppose a policy targets **`role=frontend`** restricted to namespace **`web-lab`**:
 
 ~~~bash
-# Chỉ liệt kê các Pods ở web-lab có nhãn role=frontend.
+# List only Pods in web-lab labeled role=frontend.
 kubectl get pods -n web-lab -l role=frontend -o wide
 
-# Xem namespaces nào có nhãn mạng được phép.
+# Inspect namespaces matching an allowed network label.
 kubectl get namespaces -l network-tier=trusted-app --show-labels
 ~~~
 
-**Hai truy vấn trên chưa đánh giá full effective NetworkPolicy.** Cần xét selectors kết hợp, toàn bộ allow policies, hướng egress/ingress, port/protocol và những CNI extensions liên quan.
+**These two lookups alone do not evaluate full effective NetworkPolicy.** Account for combined selectors, all additive allow policies, egress/ingress directions, ports/protocols, and CNI extensions.
 
-### 18.6. Đọc events có giới hạn
+### 18.6. Inspect Events Within Scope
 
 ~~~bash
-# Sự kiện Kubernetes về namespace lab (không phải API audit log).
+# Kubernetes Events in the lab namespace (NOT the API audit log).
 kubectl get events -n payments-lab --sort-by=.lastTimestamp
 ~~~
 
-**Kubernetes Events không thay API audit.** Một thao tác sửa NetworkPolicy có thể không tạo Event ứng dụng rõ ràng, và Events thường có retention ngắn hơn audit logs. Để tìm actor của một PATCH, dùng audit backend của control plane.
+**Kubernetes Events never replace API auditing.** Editing a NetworkPolicy may emit zero obvious Event objects, and Events retain far less history than audit sinks. To identify who executed a `PATCH`, consult control-plane audit logs.
 
-### 18.7. Kiểm tra resources trước khi thiết kế policy
+### 18.7. Inspect Resources Before Designing Policies
 
 ~~~bash
-# Pod/Service inventory hữu ích khi phân tích đường đi.
+# Pod/Service inventory helpful when tracing traffic paths.
 kubectl get services -n payments-lab -o wide
 kubectl get endpointslices -n payments-lab -o wide
 kubectl get deployments,statefulsets,daemonsets -n payments-lab
 
-# Xem cấu hình pod spec của một workload đã được phép đọc.
+# Read Pod template spec of an authorized workload.
 kubectl describe deployment -n payments-lab payment-api
 ~~~
 
-Việc truy vấn EndpointSlices chỉ mô tả endpoints hiện có; nó không cho biết source app có được gọi vào hay policy ở source có allow egress không. Kết quả phải được đưa vào **sơ đồ trust boundary**.
+Inspecting `EndpointSlice`s lists active backend endpoints; it does not show whether callers are allowed inbound or have outbound egress. Feed findings into a **trust-boundary diagram**.
 
-### 18.8. Xuất bản cấu hình để review mà không sửa cluster
+### 18.8. Exporting Configs for Off-Cluster Review
 
-Một nhóm có thể xuất dữ liệu policy từ **cluster lab được phép** và so sánh với **GitOps state** bằng công cụ nội bộ. Nhưng:
+Teams may export policy state from an **authorized lab cluster** and diff against **GitOps desired state** internally. Follow hygiene rules:
 
-- Không đăng manifest chứa topology nhạy cảm lên nơi công khai.
-- Loại/ẩn annotations chứa URLs/tokens/identifiers nếu có.
-- Tránh so toàn bộ runtime metadata như resourceVersion khi mục đích là semantics.
-- Sử dụng file history theo nguồn đã phê duyệt; không tự chỉnh live policy trong bước kiểm tra.
+- Never publish manifests containing sensitive topology publicly.
+- Strip/redact annotations carrying URLs, tokens, or internal IDs.
+- Exclude volatile runtime fields like `resourceVersion` when computing semantic diffs.
+- Diff against approved historical commits without mutating live policies during inspection.
 
-### 18.9. Thử allow/deny đã chuẩn bị sẵn
+### 18.9. Pre-Planned Lab Allow/Deny Verification
 
-Trong một lab đã có hai endpoints/Pods và NetworkPolicy được cấp quyền:
+Inside an authorized lab with controlled endpoints and NetworkPolicies:
 
-| Test | Source | Destination | Kỳ vọng |
+| Test | Source | Destination | Expectation |
 | --- | --- | --- | --- |
-| **Positive ingress** | frontend được duyệt | payment TCP/8443 | Kết nối được phép ở L3/L4 |
-| **Negative ingress** | analytics không được duyệt | payment TCP/8443 | Bị NetworkPolicy từ chối nếu CNI thực thi |
-| **Positive egress** | payment | DNS resolver cho phép | DNS hoạt động |
-| **Negative egress** | payment | đích Internet ngoài policy | Bị policy chặn theo coverage |
-| **Selector change** | Pod/Namespace nhãn mới trong lab | payment | Reachability đổi theo semantics đã tính |
-| **Deletion/recreation test** | Policy test duy nhất trong lab | nguồn/đích lab | UID history khác, update pipeline đầy đủ |
-| **Failure test** | Node agent test mất sync có kiểm soát | được chỉ định | Alert phát hiện enforcement lag |
+| **Positive ingress** | approved `frontend` | `payment` TCP/8443 | Permitted at L3/L4 |
+| **Negative ingress** | unapproved `analytics` | `payment` TCP/8443 | Blocked by NetworkPolicy when CNI enforces |
+| **Positive egress** | `payment` | approved DNS resolver | DNS succeeds |
+| **Negative egress** | `payment` | out-of-policy Internet host | Blocked within policy coverage |
+| **Selector shift** | relabeled lab Pod/Namespace | `payment` | Reachability shifts as computed |
+| **Delete/recreate test** | single lab test policy | lab source/target | Distinct UIDs tracked cleanly end-to-end |
+| **Failure test** | simulated lag on test node agent | designated target | Alert flags enforcement lag |
 
-Không thử truy cập admin/database thật hoặc quét cả subnet để chứng minh deny. Chọn **đích lab có listener và logs** để phân biệt policy DROP với app không lắng nghe. Một TCP timeout đơn lẻ chưa chứng minh mạng đã được chặn đúng bởi NetworkPolicy.
+Never probe live production admins/databases or sweep subnets just to demonstrate denies. Test against **dedicated lab listeners with logging** so policy `DROP`s remain distinct from dead ports. A lone TCP timeout never proves proper NetworkPolicy blocking.
 
-### 18.10. Đọc CNI evidence
+### 18.10. Reading CNI Telemetry Evidence
 
-Nếu cluster dùng CNI hỗ trợ policy verdict logs, nên thu:
+Where CNIs emit policy verdict logs, capture:
 
 ~~~text
 event_time
@@ -1288,21 +1288,21 @@ observation point
 sensor version and event-loss status
 ~~~
 
-**Không giả định Cilium/Hubble, Calico flow logs hoặc công cụ khác có sẵn**. Hãy dùng nguồn telemetry mà cluster thực tế hỗ trợ và ghi điểm mù. Flow verdict có thể phản ánh một hook trước NAT, sau NAT hoặc service mesh; cần tìm đúng điểm đo.
+**Never assume Cilium/Hubble, Calico flow logs, or any specific tool is installed.** Rely on what your cluster actually provides and document blind spots. Remember flow verdicts may observe pre-NAT, post-NAT, or service-mesh hooks depending on placement.
 
-## 19. Bảng xử lý sự cố khi policy change gây lỗi
+## 19. Troubleshooting Flowchart When Policy Changes Cause Failures
 
 ~~~mermaid
 flowchart TD
-    A["Sau một change, service lỗi hoặc trust boundary thay đổi"] --> B{"Có API audit/watch change?"}
-    B -->|Có| C["Actor + UID + semantic before/after"]
-    B -->|Không| D["Kiểm tra label changes, CNI/cloud/mesh và telemetry gap"]
-    C --> E{"CNI đã áp đúng policy?"}
-    E -->|Không| F["Node/agent health, policy revision, resync"]
-    E -->|Có| G{"Flow có policy DROP/ALLOW khác kỳ vọng?"}
-    G -->|Có| H["Tính lại selectors, peer, port, ingress/egress"]
-    G -->|Không| I["DNS, Service/NAT, TLS/mTLS, app authz, dependencies"]
-    D --> J["Tìm source-of-truth và đường bypass"]
+    A["After a change, service fails or trust boundary shifts"] --> B{"API audit/watch change recorded?"}
+    B -->|Yes| C["Actor + UID + semantic before/after"]
+    B -->|No| D["Check label changes, CNI/cloud/mesh, and telemetry gaps"]
+    C --> E{"Did CNI apply the right policy?"}
+    E -->|No| F["Node/agent health, policy revision, resync"]
+    E -->|Yes| G{"Do flow verdicts show unexpected DROP/ALLOW?"}
+    G -->|Yes| H["Recompute selectors, peers, ports, ingress/egress"]
+    G -->|No| I["Check DNS, Service/NAT, TLS/mTLS, app authz, dependencies"]
+    D --> J["Find source of truth and bypass paths"]
     F --> K["Canary test + bounded remediation"]
     H --> K
     I --> K
@@ -1310,61 +1310,61 @@ flowchart TD
     K --> L["Verify negative + positive flows and record outcome"]
 ~~~
 
-### 19.1. Một ứng dụng timeout ngay sau default-deny egress
+### 19.1. App Times Out Right After Default-Deny Egress
 
-**Khả năng:** ứng dụng không được phép gọi DNS resolver, identity/token service, database hoặc external API. Kiểm tra **DNS events, CNI DROPPED, egress policy của source**, network path và business dependency.
+**Likely cause:** the app lost egress to DNS resolvers, identity/token services, databases, or external APIs. Inspect **DNS events, CNI `DROPPED` logs, source egress policies**, network paths, and business dependencies.
 
-**Khắc phục:** thêm allow hẹp cho đúng destination/port/identity đã được duyệt; không bỏ default-deny hoặc mở Internet toàn bộ để chữa lỗi.
+**Fix:** add narrow allows for exact approved destinations/ports/identities; never remove default-deny or open all-Internet egress.
 
-### 19.2. Thấy allow-all mới nhưng traffic vẫn bị từ chối
+### 19.2. Broad Allow Policy Added Yet Traffic Keeps Failing
 
-**Khả năng:** ingress destination allow nhưng source egress deny; CNI chưa áp; node/cloud firewall drop; route thiếu; mesh mTLS reject hoặc backend không ready.
+**Likely cause:** destination ingress allows it while source egress blocks; CNI has not synced; node/cloud firewall drops it; routes are missing; mesh mTLS rejects it; or backends are unready.
 
-**Khắc phục:** xem cả hai hướng NetworkPolicy, CNI status, flow hook, service endpoint và logs ở các tầng. **Không coi một allow object là lệnh vượt mọi lớp firewall.**
+**Fix:** check both NetworkPolicy directions, CNI status, flow hooks, Service endpoints, and per-layer logs. **Never treat a NetworkPolicy allow object as overriding every outer firewall.**
 
-### 19.3. GitOps đã merge nhưng object không đổi
+### 19.3. GitOps Merged Yet Cluster Object Stays Unchanged
 
-**Khả năng:** sync paused, controller mất quyền, admission deny, manifest không render đến cluster/namespace mong muốn, hoặc controller lỗi.
+**Likely cause:** sync paused, controller lacks RBAC, admission rejected it, manifests rendered to wrong cluster/namespace, or controller errors.
 
-**Khắc phục:** kiểm tra reconcile status, Kubernetes API audit outcome và desired-vs-live; không áp thủ công bản khác mà chưa biết source-of-truth.
+**Fix:** inspect reconciler status, Kubernetes API audit verdicts, and desired-vs-live diffs rather than manually patching around the source of truth.
 
-### 19.4. Policy đã cập nhật nhưng một số nodes chưa nhận
+### 19.4. Policy Updated Yet Certain Nodes Miss It
 
-**Khả năng:** CNI agent trên node offline, watch lag, networking lỗi, agent phiên bản không tương thích hoặc policy rebuild chưa hoàn tất.
+**Likely cause:** CNI agent down on those nodes, watch lag, node networking errors, agent version mismatch, or incomplete rule compilation.
 
-**Khắc phục:** theo dõi agent health/revision, giảm phạm vi rollout, canary theo node, dùng control bổ sung nếu cần. Không đánh dấu PASS chỉ vì một pod test hoạt động.
+**Fix:** monitor per-node agent health/revisions, narrow rollout blast radius, canary per node, and rely on compensating layers if needed. Never declare PASS from one working test Pod.
 
-### 19.5. Alert cross-namespace allow xuất hiện sau label change
+### 19.5. Cross-Namespace Allow Alert Fires Right After a Label Edit
 
-**Khả năng:** Namespace label hoặc Pod template label làm selector membership mở rộng. Audit NetworkPolicy có thể hoàn toàn trống.
+**Likely cause:** Namespace or PodTemplate labels shifted selector membership while NetworkPolicy audit logs remained empty.
 
-**Khắc phục:** kiểm tra Kubernetes Namespace/Pod/workload events, quyền sửa labels, temporal mapping và effective allowed peers; xem thêm approval. Không giải thích bằng “không ai sửa policy nên an toàn”.
+**Fix:** inspect Kubernetes Namespace/Pod/workload events, label-mutation RBAC, temporal membership maps, and effective peers alongside change approvals. Never shrug it off saying "nobody edited any policy".
 
-### 19.6. Có flow FORWARDED nhưng API vẫn 403
+### 19.6. Flows Show `FORWARDED` Yet API Returns 403
 
-**Khả năng:** network path cho kết nối nhưng **mTLS service identity, gateway authorization hoặc ứng dụng** từ chối.
+**Likely cause:** network path succeeded while **mTLS service identity, gateway authorization, or application authz** rejected the call.
 
-**Khắc phục:** đọc mesh/proxy/app access logs, JWT authorization, user identity và route; không mở NetworkPolicy vì 403 chưa chứng minh network drop.
+**Fix:** inspect mesh/proxy/app access logs, JWT claims, user identity, and routes; never widen NetworkPolicy since 403 proves network connectivity already worked.
 
-### 19.7. Không có audit events trong thời gian nghi vấn
+### 19.7. Zero Audit Events Recorded During Suspected Time Window
 
-**Khả năng:** audit policy loại resource, sink mất kết nối, retention hết, cluster sai, watch collector lỗi hoặc thật sự không có thay đổi.
+**Likely cause:** audit policy excludes the resource, sink dropped logs, retention expired, wrong cluster checked, watch collector broke, or zero mutations truly occurred.
 
-**Khắc phục:** xác minh audit config, sink/collector health, clock, cluster identity và GitOps/object history. Không tự kết luận “không có thay đổi” khi coverage chưa chứng minh.
+**Fix:** audit sink/collector health, audit config, clock sync, cluster ID, and GitOps/object history. Never conclude "no changes happened" without verified coverage.
 
-### 19.8. CNI policy cho phép mới nhưng không thấy traffic
+### 19.8. New CNI Policy Permits Flow Yet Zero Traffic Appears
 
-Điều đó có thể tốt (không ai gọi dịch vụ), hoặc telemetry gap, endpoint không ready hoặc request đi đường khác. **Không cần tạo traffic trái phép** để kiểm chứng: dùng **synthetic allow/deny lab tests**, đối chiếu sensor health và policy evaluator.
+Could be normal idle state, a telemetry gap, unready endpoints, or traffic taking an alternate route. **Never inject unauthorized traffic** to verify: use **approved synthetic allow/deny lab tests**, sensor health checks, and policy evaluators.
 
-### 19.9. Flow drops tăng sau phiên bản app mới
+### 19.9. Flow Drops Spike After a New App Release
 
-Không nhất thiết là policy vừa bị sửa: app có thể gọi một dependency mới ngoài allowlist, Port đổi hoặc labels mới không khớp. Gắn timeline **Deployment revision, Pod UID, source/destination and CNI policy revision** rồi xem lại yêu cầu nghiệp vụ.
+Policy may not have changed at all: the new app release may hit a new unlisted dependency, shifted port, or updated Pod labels missing selectors. Correlate timelines of **Deployment revisions, Pod UIDs, sources/destinations, and CNI policy revisions** against business requirements.
 
-## 20. Case study: Namespace label change mở quyền vào payment API
+## 20. Case Study: Namespace Label Edit Opens Access to Payment API
 
-### 20.1. Kiến trúc ban đầu
+### 20.1. Initial Architecture
 
-Cluster **lab-east** có:
+Cluster **lab-east**:
 
 ~~~text
 Namespace web-lab:
@@ -1381,13 +1381,13 @@ Namespace payments-lab:
     listening port: TCP/8443
 
 Security objective:
-  Chỉ frontend đã được phê duyệt truy cập payment-api TCP/8443.
-  analytics batch-reader KHÔNG được truy cập payment-api.
+  Only approved frontend may reach payment-api TCP/8443.
+  analytics batch-reader MUST NOT reach payment-api.
 ~~~
 
-Giả sử policy hiện tại cho phép **role=frontend trong namespace có label security-zone=trusted**; namespace **web-lab** đang có security-zone=trusted, còn **analytics-lab** có security-zone=restricted.
+Suppose active policy admits **`role=frontend` inside namespaces labeled `security-zone=trusted`**; **`web-lab`** carries `security-zone=trusted`, while **`analytics-lab`** carries `security-zone=restricted`.
 
-### 20.2. Policy kiểm soát access trong lab
+### 20.2. Policy Controlling Access in the Lab
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -1414,61 +1414,61 @@ spec:
           port: 8443
 ~~~
 
-**Lưu ý:** security-zone là **nhãn tổ chức tự đặt**, không phải Kubernetes security principal mặc định. Chỉ những namespace và pods thỏa **cả hai selectors trong cùng phần tử** được rule này cho vào payment-api TCP/8443. Thực tế còn phải xét **những NetworkPolicies khác và egress ở source**.
+**Note:** `security-zone` is an **org-chosen label**, not a built-in Kubernetes security principal. Only namespaces and Pods matching **both selectors inside the same element** satisfy this rule for `payment-api` TCP/8443. Real systems must also inspect **sibling NetworkPolicies and source egress**.
 
-### 20.3. Hai lần thay đổi tạo hiệu ứng khác nhau
+### 20.3. Two Separate Edits Combining Into One Exposure
 
-**Lần A — nhãn namespace:** quản trị viên gắn **security-zone=trusted** cho analytics-lab. Tuy nhiên Pods batch-reader vẫn có **role=reader**, nên **chưa** thỏa điều kiện Pod role=frontend.
+**Change A — Namespace label:** an admin applies **`security-zone=trusted`** to `analytics-lab`. However, `batch-reader` Pods keep **`role=reader`**, so they do **not yet** match `role=frontend`.
 
-**Lần B — PodTemplate label:** một ứng dụng batch khác trong analytics-lab được đổi **role=frontend** (ví dụ để tái dùng template). Các Pods mới của workload đó có thể thỏa **cả security-zone=trusted và role=frontend**, nên trở thành peer mới được policy cho phép tới payment-api.
+**Change B — `PodTemplate` label:** another batch workload in `analytics-lab` receives **`role=frontend`** (for example, from reusing a deployment template). Its newly launched Pods satisfy **both `security-zone=trusted` and `role=frontend`**, becoming newly allowed peers targeting `payment-api`.
 
-Điểm mấu chốt là **hai sự kiện riêng lẻ có thể chưa làm mở đầy đủ đường đi**, nhưng **kết hợp** lại làm thay đổi effective allowed graph. Detector cần giữ lịch sử membership và không chỉ dò NetworkPolicy PATCH.
+Crucially, **each event alone might not open the path**, while **combining them** shifts the effective allowed graph. Detectors must track historical membership instead of watching only NetworkPolicy `PATCH`es.
 
-### 20.4. Timeline giả lập
+### 20.4. Simulated Timeline
 
-| UTC | Nguồn | Sự kiện |
+| UTC | Source | Event |
 | --- | --- | --- |
-| 08:00 | GitOps | Bản NetworkPolicy allow-trusted-frontend không đổi |
-| 08:10 | Kubernetes API audit | PATCH namespace analytics-lab, security-zone trở thành trusted |
-| 08:12 | Watch snapshot | analytics-lab nằm trong namespaceSelector membership |
-| 08:25 | GitOps Deployment update | batch-frontend template gắn role=frontend |
-| 08:27 | Pod watch | Pods mới trong analytics-lab khớp cả hai điều kiện |
-| 08:28 | Semantic evaluator | Newly allowed peer tới payment-api được phát hiện |
-| 08:29 | CNI agent | Target node đã nhận identity/policy changes |
-| 08:30 | Lab synthetic test | Kết nối từ workload test mới được phép ở network layer |
-| 08:31 | Payment application | Một request nhận HTTP 403 do authorization |
+| 08:00 | GitOps | `allow-trusted-frontend` NetworkPolicy unchanged |
+| 08:10 | Kubernetes API audit | `PATCH` namespace `analytics-lab`, `security-zone` becomes `trusted` |
+| 08:12 | Watch snapshot | `analytics-lab` enters `namespaceSelector` membership |
+| 08:25 | GitOps Deployment update | `batch-frontend` template sets `role=frontend` |
+| 08:27 | Pod watch | New Pods in `analytics-lab` match both conditions |
+| 08:28 | Semantic evaluator | Detects newly allowed peer toward `payment-api` |
+| 08:29 | CNI agent | Target node applies identity/policy updates |
+| 08:30 | Lab synthetic test | Connection from new test workload passes network layer |
+| 08:31 | Payment application | Request receives HTTP 403 from app authorization |
 
-**Đây là dữ liệu bài tập giả lập.** Nó chứng minh nhiều lớp: network policy có thể cho phép kết nối mới nhưng ứng dụng vẫn có **authorization** ngăn truy cập nghiệp vụ. HTTP 403 không biến network exposure thành không đáng quan tâm.
+**This is simulated exercise data.** It illustrates defense in depth: network policy opened a new path while application **authorization** still blocked business actions. HTTP 403 never turns unintended network exposure into a non-issue.
 
-### 20.5. Vì sao detector chỉ đọc NetworkPolicy sẽ thất bại?
+### 20.5. Why a Detector Watching Only NetworkPolicy Fails
 
-Vì bản NetworkPolicy **không đổi**. Một hệ thống chỉ theo dõi resource **networkpolicies** sẽ không có MODIFIED event cho object đó. Cần:
+Because the NetworkPolicy object **never changed**. A monitor watching only **`networkpolicies`** sees zero `MODIFIED` events. You must:
 
-1. Audit/watch **Namespaces và PodTemplates/Pods**.
-2. Chỉ mục selectors đang phụ thuộc labels **security-zone** và **role**.
-3. Đánh giá membership trước/sau bằng **workload owner + Pod UID + event time**.
-4. Tính lại newly allowed edges theo **all policies**.
-5. Xác minh traffic thực qua CNI hoặc test an toàn.
+1. Audit and watch **Namespaces and `PodTemplate`s/Pods**.
+2. Index selectors referencing labels like **`security-zone`** and **`role`**.
+3. Evaluate before/after membership by **workload owner + Pod UID + event time**.
+4. Recompute newly allowed edges across **all active policies**.
+5. Verify real behavior via CNI telemetry or safe lab tests.
 
-### 20.6. Kịch bản ứng phó
+### 20.6. Incident Response Actions
 
-Nhóm security/platform:
+Security/platform teams:
 
-- Xác minh **ý định thay namespace label và workload role** từ hai change owners.
-- Xem có sự phê duyệt mở quyền payments cho analytics hay không.
-- Nếu không hợp lệ, đề xuất **khôi phục đúng label/PodTemplate** hoặc bổ sung policy kiểm soát theo thiết kế, tránh xóa default-deny.
-- Kiểm tra liệu một allow policy khác vẫn cho analytics vào payments không.
-- Thực hiện change được phê duyệt và kiểm thử **negative**: analytics không thể kết nối network tới payment-api.
-- Thực hiện **positive**: web-lab/frontend vẫn truy cập được.
-- Kiểm tra CNI flow, app errors, endpoint readiness và tình trạng collector.
+- Confirm **intent behind both the namespace label and workload role edits** with their change owners.
+- Verify whether any approval existed exposing `payments` to `analytics`.
+- If unapproved, **restore intended labels/`PodTemplate`s** or tighten controls cleanly without deleting default-deny.
+- Check whether any sibling allow policy still permits `analytics` into `payments`.
+- Execute the approved fix and run **negative tests**: confirm `analytics` fails connecting to `payment-api`.
+- Run **positive tests**: confirm `web-lab`/`frontend` still succeeds.
+- Check CNI flows, app errors, endpoint readiness, and collector health.
 
-**Không nên cố sửa trực tiếp Pod labels rồi bỏ qua Deployment template**, vì controller có thể tiếp tục tạo Pods với nhãn cũ. Sửa tại nguồn quản lý hợp lệ để tránh drift/reconcile loop.
+**Never hand-patch live Pod labels while ignoring Deployment templates**, as controllers keep spawning new Pods with old labels. Fix the source controller to prevent reconciliation loops.
 
-### 20.7. Biến thể: Xóa default deny có thể nghiêm trọng hơn
+### 20.7. Variant: Deleting Default-Deny Can Be Even More Severe
 
-Giả sử một namespace có **chỉ một policy tạo ingress isolation cho payment-api**, và policy đó bị xóa. Nếu không còn policies nào chọn Pod cho ingress, nó có thể trở thành **non-isolated** ở chiều ingress theo Kubernetes NetworkPolicy.
+Suppose a namespace holds **only one policy enforcing ingress isolation on `payment-api`**, and it gets deleted. With zero policies left selecting that Pod for ingress, it reverts to **non-isolated** on ingress under Kubernetes NetworkPolicy.
 
-Một detector chỉ cảnh báo khi **ALLOW rule mới được thêm** sẽ bỏ lỡ nguy cơ này. Cần kiểm tra **isolation state transitions** khi policy DELETE/selector changes:
+A detector alerting only on **newly added ALLOW rules** completely misses this risk. Monitor **isolation state transitions** across policy `DELETE`s and selector edits:
 
 ~~~text
 Before:
@@ -1483,146 +1483,146 @@ Network/firewall/app controls may still restrict traffic,
 but Kubernetes NetworkPolicy boundary has changed.
 ~~~
 
-Không kết luận “mọi người đều truy cập được payment API” vì **routing, SG, mesh mTLS, application authorization** vẫn có thể giới hạn. Nhưng đó là **mất một lớp phòng vệ mạng** phải được nhận diện.
+Do not claim "anyone on Earth can hit the payment API" since **routing, SGs, mesh mTLS, and app authz** may still restrict it—yet recognize an **essential network defense layer was lost**.
 
-## 21. Checklist vận hành: Theo dõi thay đổi chính sách đúng lớp
+## 21. Operational Checklist: Tracking Policy Changes at the Right Layers
 
-| Hạng mục | Câu hỏi nghiệm thu | Bằng chứng mong đợi |
+| Item | Acceptance Question | Expected Evidence |
 | --- | --- | --- |
-| **Desired state** | Có source-of-truth, owner và version cho policy không? | GitOps/IaC review history hoặc system of record |
-| **Policy inventory** | Có danh sách NetworkPolicies/CRDs theo cluster/version? | Cluster-scoped inventory |
-| **API audit** | Ai create/patch/update/delete và status thế nào? | Audit event, actor, response status |
-| **Watch** | Collector bắt events và re-list sau disconnect? | Watch health/reconciliation tests |
-| **Object identity** | Phân biệt delete/recreate cùng name? | metadata.uid và history |
-| **Semantic diff** | Tính được allowed/isolation changes chứ không chỉ line diff? | Before/after peer/port/direction matrix |
-| **Additive policies** | Có xét hợp mọi policies chọn Pod? | Policy evaluation report |
-| **Namespace labels** | Có biết selector membership đổi khi labels đổi? | Related resource audit + diff |
-| **PodTemplate labels** | Rollout làm source/destination membership thay đổi có được ghi? | Deployment + Pod UID timeline |
-| **PolicyTypes** | Có theo dõi ingress/egress và defaulting? | Normalized policy parse |
-| **ipBlock** | CIDR và except được review, không lầm Pod CIDR/NAT? | CIDR diff + topology context |
-| **Named ports** | Pod spec/port changes có được tính? | Workload spec + effective policy mapping |
-| **CNI support** | Plugin thực thi policy theo mode hiện tại? | Agent status, verified negative test |
-| **Node consistency** | Có kiểm tra nodes/applied revision khi hỗ trợ? | Node-level telemetry và canary |
-| **CNI extensions** | Có monitor deny/priority/L7 CRDs? | Versioned list của CNI policy kinds |
-| **Cloud paths** | SG/NSG, NodePort, hostNetwork, IPv6 được xem xét? | Path inventory + negative tests |
-| **TLS/mesh** | Phân biệt network allow với mTLS/authz? | Mesh/proxy/app logs |
-| **GitOps drift** | Có cảnh báo out-of-band modifications? | Desired/live diff + audit actor |
-| **Admission** | Có guardrail chặn broad changes tại API? | Policy test + admission outcomes |
-| **RBAC** | Quyền edit/delete policies và labels được hạn chế? | Authz review, can-i results |
-| **Audit retention** | Log không bị xóa bởi cùng principal sửa policy? | Security log ownership và storage policy |
-| **Detection quality** | FP/FN, test coverage và detector lag được đo? | Labeled lab tests + metrics |
-| **Pipeline health** | Có alert khi audit/watch/CNI flow logs mất? | Synthetic events, queue/loss metrics |
-| **Rollback** | Có quy trình khôi phục không phá changes hợp lệ khác? | Versioned runbook, canary/negative test |
-| **Privacy** | Log không lộ secrets, PII và topology quá mức? | Access control, retention, audit |
+| **Desired state** | Do policies have a source of truth, owner, and version? | GitOps/IaC review history or system of record |
+| **Policy inventory** | Is there a per-cluster/version list of NetworkPolicies/CRDs? | Cluster-scoped inventory |
+| **API audit** | Who ran create/patch/update/delete, and with what outcome? | Audit event, actor, response status |
+| **Watch** | Do collectors capture events and re-`LIST` post-disconnect? | Watch health / reconciliation tests |
+| **Object identity** | Are delete/recreate cycles sharing a name distinguished? | `metadata.uid` and history |
+| **Semantic diff** | Are allowance/isolation deltas computed rather than line diffs alone? | Before/after peer/port/direction matrix |
+| **Additive policies** | Are all policies selecting the Pod evaluated together? | Policy evaluation report |
+| **Namespace labels** | Are selector membership shifts detected when labels change? | Related-resource audit + diff |
+| **`PodTemplate` labels** | Are rollout-driven source/destination shifts tracked? | Deployment + Pod UID timeline |
+| **`policyTypes`** | Are ingress/egress modes and API defaulting handled? | Normalized policy parser |
+| **`ipBlock`** | Are CIDRs and `except`s reviewed without confusing Pod CIDR/NAT? | CIDR diff + topology context |
+| **Named ports** | Are Pod spec/port edits incorporated? | Workload spec + effective policy mapping |
+| **CNI support** | Does the plugin enforce policy under its live mode? | Agent status, verified negative tests |
+| **Node consistency** | Are per-node revisions checked where supported? | Node-level telemetry and canaries |
+| **CNI extensions** | Are deny/priority/L7 CRDs also monitored? | Versioned list of CNI policy kinds |
+| **Cloud paths** | Are SGs/NSGs, NodePort, `hostNetwork`, and IPv6 covered? | Path inventory + negative tests |
+| **TLS/mesh** | Are network allows separated from mTLS/authz verdicts? | Mesh/proxy/app logs |
+| **GitOps drift** | Are out-of-band edits flagged? | Desired/live diff + audit actor |
+| **Admission** | Do API guardrails block overly broad changes? | Policy tests + admission verdicts |
+| **RBAC** | Are edit/delete rights on policies and labels tightly restricted? | Authz reviews, `can-i` results |
+| **Audit retention** | Are logs protected from actors who edit policies? | Security log ownership and storage policies |
+| **Detection quality** | Are FP/FN, test coverage, and detector lag measured? | Labeled lab tests + metrics |
+| **Pipeline health** | Do alerts fire when audit/watch/CNI flow logs drop? | Synthetic events, queue/loss metrics |
+| **Rollback** | Can safe rollbacks run without wiping sibling valid edits? | Versioned runbook, canary/negative tests |
+| **Privacy** | Do logs avoid leaking secrets, PII, or excess topology? | Access controls, retention, audits |
 
-**Một checkbox “default-deny tồn tại” không đủ nghiệm thu**. Phải có bằng chứng rằng **những kết nối bị cấm thực sự bị chặn và những kết nối hợp lệ vẫn hoạt động**, kể cả sau một lần thay đổi labels hoặc CNI.
+**A checkbox saying "default-deny exists" is never acceptance proof.** Prove that **prohibited flows are genuinely dropped and legitimate flows keep working**, even across label edits or CNI updates.
 
-## 22. Câu hỏi thực hành tổng hợp
+## 22. Comprehensive Practice Questions
 
-### 22.1. Câu hỏi
+### 22.1. Questions
 
-1. NetworkPolicy được ghi nhận thành công trong API có chắc CNI đã áp cho mọi nodes không?
-2. Vì sao không thể chỉ theo dõi sự kiện PATCH trên resources networkpolicies?
-3. Một Pod có nhiều NetworkPolicies cùng chọn, rules cho phép được kết hợp như thế nào?
-4. Xóa policy có luôn làm hệ thống an toàn hơn vì giảm số rules không?
-5. PodSelector rỗng ở spec của NetworkPolicy chọn tập nào?
-6. NamespaceSelector rỗng trong peer có nghĩa gì, và khi nào nó nguy hiểm?
-7. Trong một phần tử from, namespaceSelector + podSelector được kết hợp thế nào?
-8. Nếu tách selectors thành hai phần tử from, phạm vi có thể đổi ra sao?
-9. Audit level Metadata có luôn chứa nội dung manifest trước và sau PATCH không?
-10. Audit RequestReceived có chắc nghĩa là PATCH được chấp nhận không?
-11. Nếu ServiceAccount GitOps là actor trong Kubernetes audit, đã biết ai merge PR chưa?
-12. Watch collector bị mất kết nối và nhận 410 Gone thì làm gì?
-13. Vì sao metadata.resourceVersion không nên dùng như timestamp?
-14. Tên NetworkPolicy giống nhau sau delete/recreate có bảo đảm là một object không?
-15. Vì sao YAML text diff không đủ để phát hiện thay đổi quyền mạng?
-16. Nếu một NetworkPolicy không đổi nhưng namespace label đổi, điều gì có thể xảy ra?
-17. Cách đánh giá một newly allowed edge phải xét hai hướng nào?
-18. Vì sao allow-all ở NetworkPolicy không đồng nghĩa chắc chắn HTTP 200?
-19. Tại sao bộ giám sát NetworkPolicy cần biết CNI product/version?
-20. Làm thế nào phân biệt CNI DROP với HTTP 403?
-21. Vì sao kiểm tra một request qua ClusterIP chưa đủ để chứng minh mọi Pod endpoints được áp policy?
-22. Nếu một egress policy mới làm DNS lỗi, có nên mở 0.0.0.0/0 không?
-23. Khi lệnh kubectl get networkpolicies -A trả Forbidden, có thể kết luận policy không tồn tại không?
-24. Khi có policy change không được duyệt, cần lưu những bằng chứng nào trước rollback?
-25. Nếu audit logs đột nhiên không có policy changes, điều gì phải kiểm tra?
+1. If the API server accepts a NetworkPolicy, does that guarantee the CNI enforces it across all nodes?
+2. Why is watching `PATCH` events on `networkpolicies` alone insufficient?
+3. When multiple NetworkPolicies select the same Pod, how do their allow rules combine?
+4. Does deleting a policy always make the cluster safer by shrinking rules?
+5. What does an empty `spec.podSelector: {}` select?
+6. What does an empty `namespaceSelector: {}` inside a peer mean, and when is it risky?
+7. Inside a single `from` entry, how do `namespaceSelector` + `podSelector` combine?
+8. When split across two `from` entries, how does scope change?
+9. Do `Metadata`-level audit events always capture before/after manifests on `PATCH`?
+10. Does seeing `RequestReceived` in audit logs mean a `PATCH` succeeded?
+11. If a GitOps ServiceAccount appears as the Kubernetes audit actor, do you know who merged the PR?
+12. What should a watch collector do on disconnect receiving `410 Gone`?
+13. Why should `metadata.resourceVersion` not be used as a timestamp?
+14. Does an identical NetworkPolicy name after delete/recreate guarantee it is the same object?
+15. Why is a YAML text diff insufficient for detecting network access changes?
+16. If NetworkPolicy stays unchanged while a namespace label changes, what can happen?
+17. Evaluating a newly allowed edge requires checking which two directions?
+18. Why does an allow-all NetworkPolicy not guarantee HTTP 200?
+19. Why must a NetworkPolicy monitor track CNI product/version?
+20. How do you distinguish a CNI `DROP` from an HTTP 403?
+21. Why does one test through a ClusterIP Service fail to prove all Pod endpoints enforce policy?
+22. If a new egress policy breaks DNS, should you open `0.0.0.0/0`?
+23. When `kubectl get networkpolicies -A` returns `Forbidden`, can you conclude zero policies exist?
+24. Before rolling back an unapproved policy edit, which evidence should be preserved?
+25. If audit logs suddenly show zero policy edits, what must you verify?
 
-### 22.2. Gợi ý trả lời
+### 22.2. Suggested Answers
 
-**(1)** Không, API acceptance khác CNI enforcement. **(2)** Label changes, CNI/SG/mesh paths và policy CRDs có thể đổi reachability. **(3)** Allow rules được tính theo hợp theo từng hướng isolation. **(4)** Không: xóa policy cuối gây isolation có thể mở traffic. **(5)** Tất cả Pods trong namespace của policy. **(6)** Có thể chọn tất cả namespaces trong phạm vi peer, cần xét selectors khác và policy intent. **(7)** Cùng phần tử là AND. **(8)** Các phần tử riêng trong from là OR, có thể mở rộng scope.
+**(1)** No—API acceptance differs from CNI enforcement. **(2)** Label edits, CNI/SG/mesh paths, and policy CRDs also shift reachability. **(3)** Allow rules unite additively per isolated direction. **(4)** No: deleting the final isolation policy can reopen traffic. **(5)** All Pods in the policy's namespace. **(6)** Selects all namespaces within peer scope; evaluate sibling selectors and intent. **(7)** Combined inside one item means AND. **(8)** Separate items in `from` mean OR, potentially widening scope.
 
-**(9)** Không, Metadata thường không có request/response bodies. **(10)** Không, phải xem kết quả ở giai đoạn phản hồi và status. **(11)** Không, cần CI/GitOps commit, PR/approval history. **(12)** Re-LIST/reconcile rồi WATCH lại theo API, ghi nhận gap history. **(13)** Nó phục vụ API versioning/watch, không phải wall clock. **(14)** Không, dùng object UID. **(15)** Phải xét parser/defaulting, selectors, mọi policies, workloads và datapath. **(16)** Tập sources/destinations khớp selector có thể thay đổi.
+**(9)** No—Metadata normally omits request/response bodies. **(10)** No—check the response stage and status code. **(11)** No—trace CI/GitOps commits and PR approval history. **(12)** Re-`LIST`/reconcile, reopen `WATCH`, and record the history gap. **(13)** It tracks API concurrency/watch versions, not wall-clock time. **(14)** No—compare object UIDs. **(15)** Must apply schema parsing/defaulting, selectors, all policies, workloads, and datapath context. **(16)** The set of sources/destinations matched by selectors can shift.
 
-**(17)** Source egress và destination ingress khi các bên chịu isolation. **(18)** Route, SG, mTLS/authz và app còn có thể chặn. **(19)** CRDs, enforcement semantics, policy revisions, flow visibility khác nhau. **(20)** CNI verdict cho packet tại hook khác L7 status do app/mesh trả. **(21)** Service có thể chọn một endpoint, nodes khác có thể thiếu policy. **(22)** Không; bổ sung allow hẹp đúng resolver/port/path theo phê duyệt. **(23)** Không, đó là lỗi phân quyền. **(24)** Audit actor/UID/time, trước/sau policies, labels, Git commit, CNI revision, flow evidence. **(25)** Audit sink/collector health, audit policy scope, watch gap, retention, cluster/time context.
+**(17)** Source egress and destination ingress wherever those sides are isolated. **(18)** Routing, SGs, mTLS/authz, and app logic can still block. **(19)** CRDs, enforcement semantics, policy revisions, and flow telemetry vary. **(20)** CNI verdicts come from packet hooks vs. L7 statuses from apps/meshes. **(21)** Service routing may hit one synced node while another lags. **(22)** No; add targeted allows for approved resolvers/ports/paths. **(23)** No—that reflects missing read RBAC. **(24)** Audit actor/UID/time, before/after specs, labels, Git commits, CNI revisions, and flow evidence. **(25)** Sink/collector health, audit policy scope, watch gaps, retention, and cluster/clock context.
 
-## 23. Những hiểu lầm thường gặp
+## 23. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “NetworkPolicy có trong API nghĩa là đã được thực thi.” | Cần CNI hỗ trợ, agents khỏe và bằng chứng enforcement. |
-| “Bật audit là đã chặn được thay đổi sai.” | Audit ghi nhận; admission/RBAC/pre-merge controls mới giúp ngăn. |
-| “Audit Metadata chứa cả YAML cũ và mới.” | Metadata không bảo đảm request/response body, cần object history. |
-| “Thấy RequestReceived là thao tác đã thành công.” | Request có thể bị deny/validation error; phải xem response/result. |
-| “Actor trong audit là người merge PR.” | Actor có thể là GitOps controller; cần liên kết CI/PR/approval. |
-| “Chỉ theo dõi NetworkPolicy resources là đủ.” | Namespace/Pod labels, CNI CRDs, cloud policies và ingress paths cũng ảnh hưởng. |
-| “Một policy default-deny bảo đảm không có allow khác.” | Allow policies cộng dồn; rule mới có thể mở rộng nguồn/đích. |
-| “Xóa NetworkPolicy luôn siết bảo mật.” | Xóa policy cuối gây isolation có thể mở rộng traffic. |
-| “Một allow ingress đồng nghĩa source egress đã được phép.” | Nếu source chịu egress isolation, phải thỏa allow tương ứng. |
-| “Kubernetes NetworkPolicy kiểm tra API permission.” | Nó tập trung vào network peers/ports; application vẫn cần auth/authz. |
-| “Mỗi NetworkPolicy rule giống một firewall rule có deny/priority.” | NetworkPolicy chuẩn sử dụng allow semantics cộng dồn; deny/priority là phần mở rộng của plugin khi có. |
-| “NamespaceSelector và podSelector luôn là OR.” | Trong cùng peer item chúng được kết hợp; các peer items riêng là OR. |
-| “Dấu sao trong matchLabels là wildcard cho mọi Pod.” | LabelSelector API không dùng kiểu wildcard đó; cần semantics chuẩn. |
-| “Một diff chỉ đổi indentation là không quan trọng.” | YAML indentation có thể làm thay đổi cấu trúc selectors/rules. |
-| “YAML formatting đổi là thay security policy.” | Có thể chỉ là whitespace/metadata, cần semantic diff. |
-| “Một label là danh tính bất biến đã xác thực.” | Labels có thể bị sửa theo RBAC/admission; cần bảo vệ protected labels. |
-| “Pod IP hiện tại xác định chủ thể của flow cũ.” | Pod IP có thể tái sử dụng; dùng Pod UID và thời gian. |
-| “ManagedFields chứng minh ai phê duyệt change.” | Field manager không thay audit identity hoặc PR approval. |
-| “resourceVersion là Unix timestamp và so được trên mọi cluster.” | Là giá trị version dùng theo API semantics, không thay event time. |
-| “Watch không thể mất events khi collector ngừng.” | Có thể hết lịch sử; cần re-list/resync và audit history. |
-| “Một test qua Service chứng minh tất cả nodes giống nhau.” | Service chọn endpoint; cần node coverage/telemetry và canaries. |
-| “Flow FORWARDED nghĩa là ứng dụng trả 200.” | Network verdict khác TLS, authorization và business logic. |
-| “HTTP 403 có nghĩa NetworkPolicy đang drop.” | 403 là status L7; CNI DROP là sự kiện data plane khác. |
-| “Một CIDR rộng luôn có nghĩa client chắc chắn tới được đích.” | Routes, SG/NSG, mesh, policies khác và app có thể vẫn ngăn. |
-| “Không thấy policy changes thì không có thay đổi quyền mạng.” | Có thể do label change, CRD, SG, log gap hoặc CNI behavior. |
-| “Policy ghi trong Git đủ để khẳng định đang chạy.” | Cần đối chiếu actual API state và CNI enforcement. |
-| “GitOps reconcile làm mọi thay đổi ngay lập tức.” | Có độ trễ và failure cases; cần monitor sync/apply. |
-| “Tất cả policy engine đều có cùng semantics.” | CNI CRDs, deny/priority/L7 features khác theo sản phẩm. |
-| “Mở egress 0.0.0.0/0 là cách sửa DNS timeout tiêu chuẩn.” | Cần cho đúng resolver/port/path, không nới Internet tùy tiện. |
-| “Collector không có alert nghĩa là hệ thống đang an toàn.” | Collector có thể mất events, sai schema hoặc ngừng hoạt động. |
-| “Một rule rộng đã được merge thì chắc chắn an toàn.” | Approval bổ sung chứ không thay semantic analysis và negative tests. |
-| “Rollback = xóa policy mới.” | Xóa có thể bỏ isolation hoặc làm mất những thay đổi hợp lệ khác. |
+| "NetworkPolicy in the API means it is enforced." | Requires supporting CNI, healthy agents, and enforcement evidence. |
+| "Enabling audit blocks bad edits." | Auditing records events; admission/RBAC/pre-merge gates prevent them. |
+| "Metadata audit captures both old and new YAML." | Metadata omits request/response bodies; keep object snapshots/history. |
+| "Seeing `RequestReceived` means the mutation succeeded." | Request may still fail auth/validation; inspect `ResponseComplete` and status. |
+| "The audit actor merged the PR." | Actor may be a GitOps controller; correlate with CI/PR approvals. |
+| "Watching NetworkPolicy resources alone is enough." | Namespace/Pod labels, CNI CRDs, cloud policies, and ingress paths also matter. |
+| "One default-deny policy guarantees no allows exist." | Allow policies unite additively; new rules can widen sources/destinations. |
+| "Deleting NetworkPolicy always tightens security." | Deleting the final isolation policy reopens traffic. |
+| "Allowing ingress automatically allows source egress." | If source is egress-isolated, matching egress allows remain necessary. |
+| "Kubernetes NetworkPolicy checks API permissions." | It governs network peers/ports; apps still require authn/authz. |
+| "Every NetworkPolicy rule works like priority firewall deny rules." | Standard NetworkPolicy uses additive allows; deny/priority rules are CNI extensions. |
+| "`namespaceSelector` and `podSelector` are always OR." | Combined in one peer item is AND; separate peer items are OR. |
+| "An asterisk `*` in `matchLabels` wildcards all Pods." | `LabelSelector` API does not use `*` wildcards like that; follow standard schema. |
+| "Indentation-only diffs never matter." | YAML indentation can restructure selectors and rules completely. |
+| "Any YAML formatting edit changes security policy." | Formatting/metadata edits may leave semantics identical; run semantic diffing. |
+| "A label is an immutable verified identity." | Labels can be mutated under RBAC/admission; protect security-sensitive labels. |
+| "Today's Pod IP identifies last week's flow owner." | Pod IPs get reused; track Pod UIDs and timestamps. |
+| "`managedFields` proves who approved a change." | Field managers identify tooling, never human approvals or audit principals. |
+| "`resourceVersion` is a cross-cluster Unix timestamp." | It is an API concurrency token, not wall-clock time. |
+| "Watches never drop events when collectors stop." | History can expire; run re-`LIST`/resync paired with audit history. |
+| "One Service test proves all nodes behave identically." | Service LB picks single backends; check per-node telemetry and canaries. |
+| "Flow `FORWARDED` means the app returned HTTP 200." | Network verdict differs from TLS, authorization, and business logic. |
+| "HTTP 403 means NetworkPolicy dropped it." | 403 is an L7 response; CNI `DROP` happens in the network datapath. |
+| "A broad CIDR guarantees reachability." | Routes, SGs/NSGs, meshes, sibling policies, and apps can still reject. |
+| "Zero policy diffs mean zero access changes." | Label edits, CRDs, SGs, telemetry gaps, or CNI shifts can alter reachability. |
+| "Policy in Git proves it is running live." | Always cross-check live API state and CNI enforcement. |
+| "GitOps reconciliation applies instantaneously." | Propagation lags and failures occur; monitor sync/apply state. |
+| "All policy engines share identical semantics." | CNI CRDs, deny/priority, and L7 behavior vary by product. |
+| "Opening `0.0.0.0/0` egress is the standard fix for DNS timeouts." | Allow exact resolvers/ports/paths rather than broad Internet egress. |
+| "Zero collector alerts means the cluster is safe." | Collectors can drop events, misparse schemas, or die silently. |
+| "A merged broad rule must be safe." | Approvals supplement—never replace—semantic analysis and negative tests. |
+| "Rollback = delete the newest policy." | Deleting may strip isolation or wipe unrelated valid changes. |
 
-## 24. Tổng kết
+## 24. Summary
 
-**Theo dõi thay đổi NetworkPolicy** là kiểm tra liên tục sự khác biệt giữa **điều tổ chức muốn cho phép**, **điều Kubernetes API đang lưu** và **điều data plane thực sự đang cho phép/chặn**. Bài toán không kết thúc ở việc thấy một thao tác PATCH trong audit log: NetworkPolicy có **semantics cộng dồn**, selectors phụ thuộc **nhãn Pod/Namespace động**, và CNI có thể cần thời gian/điều kiện để áp rules lên từng node.
+**Tracking NetworkPolicy changes** means continuously comparing **what the organization intends to permit**, **what the Kubernetes API stores**, and **what the data plane actually permits/blocks**. The problem does not end upon spotting a `PATCH` in audit logs: NetworkPolicy carries **additive semantics**, selectors track **dynamic Pod/Namespace labels**, and CNIs need propagation time and healthy node agents to enforce rules across every node.
 
-Những nguyên tắc quan trọng:
+Essential principles:
 
-1. **Giám sát đa nguồn:** audit và watch cho change history/state; GitOps/IaC cho intent/approvals; CNI flows cho enforcement; app/mesh/cloud logs cho những lớp còn lại.
-2. **So sánh semantics, không chỉ text:** xét isolation state, allowed peer/port/protocol/direction, toàn bộ policies và membership trước/sau.
-3. **Bao phủ thay đổi gián tiếp:** Namespace/PodTemplate labels, service routing, named ports, CNI CRDs, cloud firewall, hostNetwork và interface ngoài default datapath.
-4. **Dùng identity có thời điểm:** Pod UID, owner, namespace, object UID, audit timestamps và CNI revisions, không dựa vào IP hoặc tên object hiện tại.
-5. **Giữ bằng chứng và quyền tối thiểu:** audit actor không thay approval; RBAC/admission/pre-merge checks giảm khả năng phát hành policy rủi ro, logs cần được bảo vệ.
-6. **Xác minh bằng hành vi:** chạy cả positive và negative tests trên đúng đường đi, phân biệt API acceptance với CNI enforcement và app authorization.
-7. **Có runbook phục hồi:** khi policy gây outage hoặc mở đường nhạy cảm, xác định phạm vi/owner, giữ bằng chứng, rollback hẹp, theo dõi và kiểm chứng lại.
+1. **Monitor multiple sources:** audits and watches for state/change history; GitOps/IaC for intent/approvals; CNI flows for enforcement; app/mesh/cloud logs for remaining layers.
+2. **Diff semantics, not plain text:** evaluate isolation states, allowed peers/ports/protocols/directions, combined policies, and before/after membership.
+3. **Cover indirect shifts:** Namespace/`PodTemplate` labels, service routing, named ports, CNI CRDs, cloud firewalls, `hostNetwork`, and non-default interfaces.
+4. **Use time-bound identities:** Pod UIDs, owners, namespaces, object UIDs, audit timestamps, and CNI revisions rather than transient IPs or names.
+5. **Preserve evidence and least privilege:** audit actors do not replace approvals; RBAC/admission/pre-merge checks prevent risky policies, and telemetry stores need protection.
+6. **Verify via behavior:** run positive and negative tests on exact paths, distinguishing API acceptance from CNI enforcement and app authorization.
+7. **Maintain recovery runbooks:** when policies cause outages or open sensitive paths, bound scope/owners, preserve evidence, perform narrow rollbacks, monitor, and re-verify.
 
-Trong **SECURITY_NETWORK_SECURITY**, việc giám sát chính sách mạng Kubernetes hỗ trợ **phân đoạn, firewall, IDS/IPS, DNS security, xác thực service qua mTLS, quan sát east–west traffic và cloud defense in depth**. Một chính sách tốt không chỉ được viết chính xác một lần, mà phải **duy trì đúng khi workload thay đổi, có khả năng chứng minh bằng lưu lượng thực và được phục hồi có kiểm soát khi sai lệch**.
+Within **SECURITY_NETWORK_SECURITY**, Kubernetes network policy monitoring reinforces **segmentation, firewalls, IDS/IPS, DNS security, mTLS service auth, east–west visibility, and cloud defense in depth**. A strong policy is not merely written right once—it **stays accurate as workloads evolve, remains provable via live traffic telemetry, and recovers cleanly under control whenever drift occurs**.
 
-### Tài liệu tham khảo và hướng đọc thêm
+### References and Further Reading
 
-- **Kubernetes Documentation — Network Policies:** mô hình ingress/egress isolation, selectors, peers, ipBlock và semantics additive.
-- **Kubernetes API Reference — NetworkPolicy (networking.k8s.io/v1):** schema policyTypes, rules, ports và cách API biểu diễn đối tượng.
-- **Kubernetes Documentation — Auditing:** audit policies, levels, stages, backends và ví dụ event.
-- **Kubernetes API Concepts — Efficient Detection of Changes:** List/Watch, resourceVersion, bookmarks và xử lý watch disconnect/expired history.
-- **Kubernetes Documentation — Labels and Selectors:** matchLabels/matchExpressions, cú pháp và semantics label selector.
-- **Kubernetes Documentation — Role-Based Access Control:** service account, Role/ClusterRole, verbs và quy tắc quyền tối thiểu.
-- **Kubernetes Documentation — Admission Controllers và ValidatingAdmissionPolicy:** phạm vi policy validation/admission trong control plane.
-- **Kubernetes Documentation — Services, EndpointSlices và DNS:** tác động của service routing và endpoint membership đến quan sát traffic.
-- **Kubernetes Documentation — Controllers, Pod Lifecycle và Owner References:** cách Deployment/StatefulSet/Job tạo Pod mới và thay labels.
-- **Cilium/Hubble Documentation:** network policy identities, eBPF flow verdicts, policy revision và observability theo version.
-- **Calico Documentation:** network policies, flow telemetry và những extension/edition-specific semantics.
-- **Open Policy Agent / Gatekeeper / Kyverno Documentation:** các phương pháp policy-as-code/admission theo bản triển khai thực tế.
-- **OpenTelemetry Documentation:** telemetry pipelines, metrics/logs/traces và Collector health.
-- **NIST SP 800-207 — Zero Trust Architecture:** network segmentation phải kết hợp identity, policy và validation.
-- **OWASP Kubernetes Security Cheat Sheet:** RBAC, admission controls, network segmentation và audit.
-- **Tài liệu cloud provider và CNI đang triển khai:** xác minh chính xác data path, phiên bản chính sách, namespace/Pod identity, log coverage, NetworkPolicy implementation và công cụ kiểm tra tương ứng.
+- **Kubernetes Documentation — Network Policies:** ingress/egress isolation model, selectors, peers, `ipBlock`, and additive semantics.
+- **Kubernetes API Reference — NetworkPolicy (`networking.k8s.io/v1`):** `policyTypes`, rules, ports schema, and API representation.
+- **Kubernetes Documentation — Auditing:** audit policies, levels, stages, backends, and event schemas.
+- **Kubernetes API Concepts — Efficient Detection of Changes:** `List`/`Watch`, `resourceVersion`, bookmarks, and handling disconnects/expired history.
+- **Kubernetes Documentation — Labels and Selectors:** `matchLabels`/`matchExpressions`, syntax, and selector semantics.
+- **Kubernetes Documentation — Role-Based Access Control:** ServiceAccounts, Roles/ClusterRoles, verbs, and least privilege.
+- **Kubernetes Documentation — Admission Controllers & ValidatingAdmissionPolicy:** control-plane policy validation/admission scope.
+- **Kubernetes Documentation — Services, EndpointSlices & DNS:** impact of service routing and endpoint membership on traffic observation.
+- **Kubernetes Documentation — Controllers, Pod Lifecycle & Owner References:** how Deployments/StatefulSets/Jobs spawn Pods and update labels.
+- **Cilium/Hubble Documentation:** network policy identities, eBPF flow verdicts, policy revisions, and version-specific observability.
+- **Calico Documentation:** network policies, flow telemetry, and edition-specific extension semantics.
+- **Open Policy Agent / Gatekeeper / Kyverno Documentation:** practical policy-as-code and admission enforcement approaches.
+- **OpenTelemetry Documentation:** telemetry pipelines, metrics/logs/traces, and Collector health.
+- **NIST SP 800-207 — Zero Trust Architecture:** combining network segmentation with identity, policy, and continuous verification.
+- **OWASP Kubernetes Security Cheat Sheet:** RBAC, admission controls, network segmentation, and auditing.
+- **Cloud provider and active CNI documentation:** verify exact datapaths, policy versions, namespace/Pod identity handling, log coverage, NetworkPolicy enforcement, and inspection tooling.

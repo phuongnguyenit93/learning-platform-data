@@ -1,20 +1,20 @@
-# Nested resource authorization: phân quyền cho tài nguyên lồng nhau
+# Nested Resource Authorization: Authorizing Hierarchical Resources
 
-Ứng dụng quản lý dự án có đường dẫn:
+A project management app has the endpoint:
 
 ```http
 PATCH /tenants/A/projects/P-10/tasks/T-17/comments/C-99
 ```
 
-Lan là thành viên dự án P-10 trong tenant A, có vai trò contributor và được sửa **bình luận do mình tạo**. Nhưng C-99 thực tế thuộc task T-99 trong P-20, và do Minh viết. Nếu backend chỉ lấy `commentId=C-99` rồi kiểm tra “Lan có role contributor”, Lan có thể sửa dữ liệu ngoài phạm vi dù URL trông như đang ở P-10/T-17.
+Lan is a member of project P-10 in tenant A, holds the contributor role, and may edit **comments she authored**. However, C-99 actually belongs to task T-99 in P-20, and was written by Minh. If the backend extracts `commentId=C-99` and only checks "Lan has the contributor role," Lan can modify out-of-scope data even though the URL looks like it is under P-10/T-17.
 
-Đây là một trường hợp điển hình của **Broken Object Level Authorization (BOLA)**, thường gặp dưới dạng **IDOR**: người gọi thay ID hoặc quan hệ trong request để thao tác trên một đối tượng cụ thể mà họ không được phép. Đường dẫn dài, ID ngẫu nhiên và việc đã đăng nhập không tự ngăn được lỗi.
+This is a classic **Broken Object Level Authorization (BOLA)** case, commonly encountered as **IDOR**: the caller tampers with an ID or relationship in the request to act on a specific object they are not permitted to access. Long paths, random IDs, and being logged in do not prevent this flaw.
 
-**Nested resource authorization** là việc đánh giá quyền đối với **tài nguyên con** trong quan hệ với các **tài nguyên cha**, gồm tính hợp lệ của chuỗi liên kết, quyền của chủ thể theo phạm vi và quyền của **action thực** trên đối tượng đích. Bài học đặt trong nền tảng `SECURITY_AUTHORIZATION_FUNDAMENTALS`: phân quyền phải xét **subject–action–resource–context**, kết hợp RBAC, ABAC, quyền cấp đối tượng và tenant, đồng thời được thực thi ở **server**.
+**Nested resource authorization** evaluates permissions on a **child resource** in relation to its **parent resources**, verifying chain integrity, scoped subject permissions, and permission for the **actual action** on the target object. This lesson sits on the foundation of `SECURITY_AUTHORIZATION_FUNDAMENTALS`: authorization must consider **subject–action–resource–context**, combine RBAC, ABAC, object-level grants, and tenant boundaries, and be enforced **on the server**.
 
-## 1. Tài nguyên lồng nhau là gì?
+## 1. What Are Nested Resources?
 
-Một mô hình dữ liệu thường có cấu trúc:
+A typical data model has a hierarchical structure:
 
 ```mermaid
 flowchart TD
@@ -24,11 +24,11 @@ flowchart TD
     K --> F["Attachment F-7"]
     T --> P2["Project P-20"]
     P2 --> O["Task T-99"]
-    U["Lan: project contributor"] -. "Membership ở P-10" .-> P
-    A["Policy: comment.update"] -. "Kiểm tra owner và trạng thái" .-> C
+    U["Lan: project contributor"] -. "Membership in P-10" .-> P
+    A["Policy: comment.update"] -. "Checks owner and state" .-> C
 ```
 
-Tùy sản phẩm, tài nguyên có thể gồm:
+Depending on the product, hierarchies may include:
 
 - `tenant → project → task → comment`;
 - `organization → department → document → attachment`;
@@ -37,25 +37,25 @@ Tùy sản phẩm, tài nguyên có thể gồm:
 - `workspace → folder → file → file version`;
 - `repository → issue → discussion → reaction`.
 
-Tài nguyên con thường lưu một **khóa ngoại tới cha**: `comment.taskId`, `task.projectId`, `project.tenantId`. Vì vậy một comment không được xác định đầy đủ bởi đường dẫn mà client khai báo; phải tra cứu **quan hệ thật của comment trong database**.
+Child resources typically store a **foreign key to their parent**: `comment.taskId`, `task.projectId`, `project.tenantId`. Therefore, a comment is never fully identified by the path declared by the client; the system must look up the **real relationship of the comment in the database**.
 
-### Các cấp kiểm tra khác nhau
+### Distinct Levels of Verification
 
-| Câu hỏi | Ví dụ cần xác minh |
+| Question | What must be verified |
 | --- | --- |
-| **Danh tính** | Ai đang gọi API? Lan hay một worker thực hiện thay Lan? |
-| **Action** | `comment.read`, `comment.update`, `comment.delete` hay `comment.create`? |
-| **Tenant** | Project P-10 thực sự thuộc tenant A không? Lan có membership hợp lệ trong A không? |
-| **Quan hệ cha–con** | T-17 thực sự thuộc P-10? C-42 thực sự thuộc T-17? |
-| **Quyền trên cha** | Lan có thể truy cập task T-17 theo chính sách dự án/task không? |
-| **Quyền trên con** | Lan có được **sửa C-42** không, hay chỉ được đọc? |
-| **Ngữ cảnh** | Comment đã bị khóa/xóa chưa? Task đang mở hay đóng? Quyền vừa bị thu hồi không? |
+| **Identity** | Who is calling the API? Lan, or a worker acting on Lan's behalf? |
+| **Action** | `comment.read`, `comment.update`, `comment.delete`, or `comment.create`? |
+| **Tenant** | Does project P-10 actually belong to tenant A? Does Lan hold active membership in A? |
+| **Parent–child link** | Does T-17 actually belong to P-10? Does C-42 actually belong to T-17? |
+| **Parent permission** | Can Lan access task T-17 under project/task policy? |
+| **Child permission** | Can Lan **edit C-42**, or only read it? |
+| **Context** | Is the comment locked/deleted? Is the task open or closed? Were permissions just revoked? |
 
-Các điều kiện thường được kết hợp, nhưng **chính sách của sản phẩm quyết định chính xác quyền nào phải có trên cha**. Một tài liệu được chia sẻ trực tiếp có thể đọc được dù người nhận không được liệt kê nội dung thư mục cha. Ngược lại, nếu bình luận mang dữ liệu riêng tư của task, việc chỉ có quyền trên comment ID không được tự bỏ qua ranh giới của task.
+These conditions are often combined, yet **the product's policy defines the exact permissions required on the parent**. A directly shared document may be readable even if the recipient cannot list its parent folder. Conversely, if a comment carries private task data, holding permission on a comment ID alone must never bypass task boundaries.
 
-## 2. Không nhầm quan hệ dữ liệu với quyền truy cập
+## 2. Do Not Confuse Data Relationships with Access Permissions
 
-Xét ba bản ghi:
+Consider three records:
 
 ```json
 {
@@ -70,36 +70,36 @@ Xét ba bản ghi:
 }
 ```
 
-Lan thuộc P-10, vì vậy chuỗi tài nguyên **có thể hợp lệ**, nhưng Lan chưa chắc được xem hoặc sửa bình luận riêng tư của Bình.
+Lan belongs to P-10, so the resource chain **may be valid**, yet Lan is not necessarily permitted to read or edit Binh's private comment.
 
-Phân biệt ba nhận định:
+Distinguish three statements:
 
-1. **Quan hệ hợp lệ:** C-42 nằm trong T-17, T-17 nằm trong P-10, P-10 thuộc A.
-2. **Quyền trên cha:** Lan được tham gia P-10 và xem T-17.
-3. **Quyền trên con cho action:** Lan được đọc hoặc cập nhật **C-42 cụ thể** theo chính sách comment.
+1. **Valid relationship:** C-42 is in T-17, T-17 is in P-10, P-10 belongs to A.
+2. **Parent permission:** Lan may participate in P-10 and view T-17.
+3. **Child permission for action:** Lan may read or update **specific C-42** under comment policy.
 
-Chỉ bước (1) không đủ cho Permit. Bước (2) cũng không tự dẫn đến (3).
+Step (1) alone is never enough for Permit. Step (2) does not automatically imply (3).
 
-### Quyền có được kế thừa từ cha sang con?
+### Do Permissions Inherit from Parent to Child?
 
-Một số hệ thống **kế thừa quyền** từ thư mục hoặc dự án. Hệ thống khác cho phép đối tượng con có ACL riêng, quyền chia sẻ trực tiếp hoặc rule hạn chế.
+Some systems **inherit permissions** from folders or projects. Others allow child objects to hold separate ACLs, direct shares, or restrictive rules.
 
-| Mô hình | Ví dụ | Điều phải quy định rõ |
+| Model | Example | What must be specified clearly |
 | --- | --- | --- |
-| **Kế thừa đầy đủ theo chính sách** | Viewer của P-10 được đọc tất cả task công khai và comment của dự án | Có loại trừ dữ liệu riêng tư, restricted hoặc đã xóa không? |
-| **Kế thừa có điều kiện** | Contributor của P-10 được tạo comment khi task đang mở | Có được sửa comment của người khác không? |
-| **Quyền riêng trên con** | C-42 chỉ tác giả và moderator được đọc | Cha cho quyền đọc không được làm mất ràng buộc riêng |
-| **Chia sẻ trực tiếp một con** | File F-7 được cấp grant đọc riêng | Grant có vượt ranh giới tenant hoặc yêu cầu an toàn khác không? |
-| **Kế thừa bị chặn** | Folder bí mật không nhận quyền đọc chung từ workspace | Cần kiểm tra đặc tính “break inheritance” tường minh |
+| **Full policy-based inheritance** | Viewer of P-10 reads all public tasks and project comments | Are private, restricted, or deleted items excluded? |
+| **Conditional inheritance** | Contributor of P-10 can create comments while task is open | Can they edit someone else's comments? |
+| **Child-specific restrictions** | C-42 readable only by author and moderator | Parent read access must not override child constraints |
+| **Direct child share** | File F-7 granted a standalone read grant | Does the grant respect tenant boundaries and security rules? |
+| **Broken inheritance** | Confidential folder stops inheriting workspace-wide read | Require explicit "break inheritance" enforcement |
 
-**Không có một quy tắc phổ quát rằng “được đọc cha thì được đọc mọi con” hoặc “phải có quyền đọc cha trước mọi hành động trên con”.** Hãy nêu hợp đồng nghiệp vụ và biến nó thành policy kiểm thử được. Nhưng dù có chia sẻ trực tiếp, ràng buộc tenant và quan hệ đối tượng vẫn cần được đánh giá.
+**There is no universal rule saying "reading the parent grants all children" or "reading the parent is required for every child action."** State the business contract clearly and turn it into testable policy. Even with direct child sharing, tenant boundaries and object relationships must still be evaluated.
 
-## 3. Các lỗi BOLA/IDOR đặc trưng với nested resource
+## 3. Characteristic BOLA/IDOR Flaws in Nested Resources
 
-### Lỗi 1: chỉ dùng ID của con, bỏ qua đường dẫn cha
+### Flaw 1: Using Only the Child ID and Ignoring the Parent Path
 
 ```ts
-// SAI: resource ID có thể thuộc project/task khác.
+// WRONG: resource ID could belong to another project/task.
 router.patch("/projects/:projectId/tasks/:taskId/comments/:commentId",
   requireLogin,
   async (req) => {
@@ -111,9 +111,9 @@ router.patch("/projects/:projectId/tasks/:taskId/comments/:commentId",
   });
 ```
 
-Request thay `commentId` thành một ID của task khác có thể cập nhật trái quyền. Ngay cả khi role contributor hợp lệ ở P-10, **role đó không thể được áp cho mọi comment**.
+A request substituting `commentId` from another task performs an unauthorized update. Even if the contributor role is valid in P-10, **that role cannot apply to arbitrary comments**.
 
-### Lỗi 2: tin cha do client tự khai
+### Flaw 2: Trusting Client-Asserted Parents
 
 ```json
 {
@@ -124,60 +124,60 @@ Request thay `commentId` thành một ID của task khác có thể cập nhật
 }
 ```
 
-Nếu C-42 thật sự thuộc T-99/P-20, các trường body không làm nó trở thành comment của T-17. Tương tự, `/tenants/A/...` trong URL **không chứng minh** user có membership tenant A.
+If C-42 actually belongs to T-99/P-20, those body fields do not make it a comment on T-17. Likewise, `/tenants/A/...` in the URL **does not prove** the user holds membership in tenant A.
 
-### Lỗi 3: kiểm tra cha rồi bỏ qua quyền riêng của con
+### Flaw 3: Checking Parent and Skipping Child-Specific Rules
 
-Một moderator hoặc project member có quyền xem task nhưng chưa chắc được **sửa comment do người khác tạo**. Nếu policy cho author sửa trong 15 phút sau khi tạo, phải kiểm tra `comment.authorId` và `comment.createdAtMs` từ database. Nếu chỉ kiểm tra `task.read` rồi cho `comment.update`, hệ thống bỏ qua quyền con.
+A moderator or project member may view a task without being permitted to **edit comments written by others**. If policy lets authors edit for 15 minutes after creation, the system must verify `comment.authorId` and `comment.createdAtMs` from the database. Checking only `task.read` and allowing `comment.update` skips child authorization.
 
-### Lỗi 4: chỉ bảo vệ endpoint chi tiết
+### Flaw 4: Protecting Only the Detail Endpoint
 
-`GET /comments/C-42` có thể an toàn, nhưng `GET /tasks/T-17/comments`, GraphQL nested resolver `task.comments`, `/tasks/:id/export` hoặc search có thể trả cả comment riêng tư.
+`GET /comments/C-42` may be safe while `GET /tasks/T-17/comments`, GraphQL nested resolver `task.comments`, `/tasks/:id/export`, or search returns private comments.
 
-**Nested authorization phải áp dụng trên mọi đường trả dữ liệu hoặc gây tác động**, không chỉ trên một route được chọn.
+**Nested authorization must apply across every path that returns data or causes mutations**, not just one selected route.
 
-### Lỗi 5: dùng ID khó đoán như cơ chế cấp quyền
+### Flaw 5: Using Hard-to-Guess IDs as Authorization
 
-UUID ngẫu nhiên làm khó đoán ID, nhưng ID vẫn có thể bị lộ qua email, trang danh sách, link chia sẻ, lịch sử trình duyệt hoặc log. Quyền phải được kiểm tra **mỗi lần truy cập**, không dựa vào khả năng đoán ID.
+Random UUIDs make IDs harder to guess, yet IDs can still leak through emails, list pages, share links, browser history, or logs. Permissions must be checked **on every access**, never relying on ID unpredictability.
 
-## 4. Mô hình quyết định theo chuỗi quan hệ
+## 4. Decision Model Along the Relationship Chain
 
-Một cách mô tả rõ cho action trên comment:
+An explicit way to specify an action on a comment:
 
 ```text
-PERMIT khi:
-  subject đã xác thực
-  AND subject có membership hợp lệ trong tenant của project
+PERMIT when:
+  subject is authenticated
+  AND subject holds active membership in project's tenant
   AND project.tenantId == subject.tenantId
   AND task.projectId == project.id
-  AND comment.taskId == task.id (nếu thao tác trên comment tồn tại)
-  AND role tại project cho phép action tương ứng
-  AND subject đủ quyền truy cập task theo policy
-  AND điều kiện riêng trên comment cho phép action
-  AND trạng thái/thời hạn/độ nhạy cảm phù hợp
-  AND không có rule DENY bắt buộc
+  AND comment.taskId == task.id (when operating on an existing comment)
+  AND project role allows the requested action
+  AND subject has sufficient task access per policy
+  AND child-specific comment conditions permit the action
+  AND state/time window/sensitivity are satisfied
+  AND no mandatory DENY rule applies
 
-Nếu thiếu quan hệ hoặc căn cứ cho phép => không thực hiện action.
+If any relationship or authorization ground is missing => do not execute action.
 ```
 
-**Subject** là người dùng/service đã được xác thực. **Action** phải do handler xác định theo thao tác thực, không do client tự ghi `action=comment.read` khi đang gửi `PATCH`. **Resource** là comment hoặc parent task cụ thể; **Context** có thể gồm membership dự án, quyền task, trạng thái, thời gian server và bằng chứng ủy quyền.
+**Subject** is the authenticated user/service. **Action** must be determined by the handler from the real operation, never letting clients send `action=comment.read` on a `PATCH`. **Resource** is the specific comment or parent task; **Context** may include project membership, task access, state, server time, and delegation proof.
 
-| Yêu cầu | Role | Quan hệ | Kết quả theo policy minh họa |
+| Request | Role | Relationship | Outcome under sample policy |
 | --- | --- | --- | --- |
-| Lan đọc comment công khai trong task được phép xem | viewer P-10 | Đúng P-10/T-17/C-10 | ALLOW |
-| Lan cập nhật comment do Bình tạo | contributor P-10 | Đúng chuỗi nhưng sai author | **DENY** |
-| Lan cập nhật comment của mình trong 15 phút | contributor P-10 | Đúng chuỗi, task mở | ALLOW |
-| Lan cập nhật comment của mình sau 15 phút | contributor P-10 | Đúng chuỗi nhưng quá hạn | **DENY** |
-| Lan đọc comment riêng tư của Bình | contributor P-10 | Có quyền task nhưng không có quyền comment | **DENY** |
-| Moderator P-10 xóa comment vi phạm | moderator P-10 | Đúng chuỗi và quyền `comment.delete` | ALLOW |
-| Lan truy cập C-99 bằng URL sai task | contributor P-10 | C-99 thực tế thuộc T-99/P-20 | **Không thực thi** |
-| Lan truy cập comment ở tenant B | contributor tenant A | Cross-tenant | **DENY** |
+| Lan reads public comment in readable task | viewer P-10 | Valid P-10/T-17/C-10 | ALLOW |
+| Lan updates comment authored by Binh | contributor P-10 | Valid chain, wrong author | **DENY** |
+| Lan updates own comment within 15 minutes | contributor P-10 | Valid chain, open task | ALLOW |
+| Lan updates own comment after 15 minutes | contributor P-10 | Valid chain, window expired | **DENY** |
+| Lan reads Binh's private comment | contributor P-10 | Task access, no comment access | **DENY** |
+| Moderator of P-10 deletes violating comment | moderator P-10 | Valid chain and `comment.delete` | ALLOW |
+| Lan accesses C-99 via wrong task URL | contributor P-10 | C-99 actually belongs to T-99/P-20 | **Do not execute** |
+| Lan accesses comment in tenant B | contributor tenant A | Cross-tenant | **DENY** |
 
-Policy minh họa cho phép moderator đọc comment riêng tư để kiểm duyệt. Trong một sản phẩm có chính sách riêng tư chặt hơn, moderator cũng có thể bị hạn chế và chỉ có đường truy cập được kiểm soát cho trường hợp điều tra.
+This illustrative policy allows moderators to read private comments for moderation. In products with stricter privacy rules, moderators may also be restricted and require dedicated audited investigation paths.
 
-## 5. Truy vấn dữ liệu phải ràng buộc chuỗi cha–con
+## 5. Data Queries Must Constrain the Parent–Child Chain
 
-Ví dụ này giả định các bảng:
+This example assumes tables:
 
 ```text
 projects(id, tenant_id, state)
@@ -187,20 +187,20 @@ project_memberships(user_id, project_id, role, active)
 task_read_grants(user_id, task_id, revoked)
 ```
 
-Một truy vấn **chỉ theo comment ID**:
+A query **using only comment ID**:
 
 ```sql
--- KHÔNG ĐỦ: chỉ chứng minh comment tồn tại.
+-- INSUFFICIENT: proves only that the comment exists.
 SELECT *
 FROM comments
 WHERE id = :commentId;
 ```
 
-Truy vấn ràng buộc **đường quan hệ thật**:
+A query constraining the **true relationship path**:
 
 ```sql
--- Lấy đúng comment C thuộc task T, project P và tenant đã chọn.
--- Đây mới là bước xác thực đường quan hệ, CHƯA phải toàn bộ authz.
+-- Load exact comment C belonging to task T, project P, and selected tenant.
+-- This validates only the relationship path, NOT full authz yet.
 SELECT
   c.id AS comment_id,
   c.task_id,
@@ -225,44 +225,44 @@ WHERE c.id = :commentId
   AND p.tenant_id = :tenantId;
 ```
 
-Nếu client cố gắn C-42 vào task T-17 trong khi quan hệ thật khác, truy vấn **không trả bản ghi**. Nhưng một kết quả khớp vẫn **chưa phải ALLOW**: tiếp tục kiểm tra membership của principal, quyền action trên task/comment, trạng thái và điều kiện nghiệp vụ.
+If a client tries to pair C-42 with task T-17 while the real relationship differs, the query **returns zero rows**. Yet a match is **still not an ALLOW**: proceed to check principal membership, action permissions on task/comment, state, and business rules.
 
-### Không dùng `OR` nới lỏng ranh giới
+### Never Relax Boundaries with `OR`
 
-Đoạn điều kiện dạng:
+A predicate like:
 
 ```sql
--- SAI: nhánh OR có thể bỏ qua giới hạn đường cha.
+-- WRONG: OR branch can bypass the parent path restriction.
 WHERE c.id = :commentId
   AND p.tenant_id = :tenantId
   OR c.author_id = :currentUserId;
 ```
 
-có thể làm lọt comment ngoài tenant vì nhánh `OR` thứ hai không bị ràng buộc như ý. Cần thiết kế điều kiện đầy đủ, dấu ngoặc đúng và kiểm thử dữ liệu chéo tenant. **Quyền sở hữu comment không tự thay thế tenant isolation**.
+can leak comments outside the tenant because the second `OR` branch is unconstrained. Construct complete predicates with explicit parentheses and test with cross-tenant data. **Comment ownership never replaces tenant isolation.**
 
-### Query theo chuỗi hay nạp rồi kiểm tra?
+### Scoped Query vs. Load-Then-Authorize
 
-Có hai cách triển khai thường gặp:
+Two common implementation styles:
 
-1. **Scoped query:** join/filter ở database để chỉ nạp những tài nguyên khớp chuỗi quan hệ, membership và phần policy có thể biểu diễn bằng SQL.
-2. **Load then authorize:** nạp resource và các ancestor từ nguồn đáng tin, sau đó PDP kiểm tra toàn bộ quan hệ và quyền. Phải tránh trả dữ liệu hoặc tạo tác động phụ **trước khi** PEP quyết định.
+1. **Scoped query:** join/filter in the database to load only resources matching the relationship chain, membership, and SQL-expressible policy parts.
+2. **Load then authorize:** load the resource and its ancestors from trusted sources, then evaluate the full chain and permissions in the PDP. Ensure no data is returned or side effects occur **before** the PEP decides.
 
-Một hệ thống có thể kết hợp hai cách: scoped query loại bỏ sai tenant/parent, rồi policy engine kiểm tra ACL, role, trạng thái hoặc ngữ cảnh phức tạp. Khi dùng database Row-Level Security, chính sách cấp DB là lớp phòng vệ bổ sung, không bảo đảm tự động mọi action nghiệp vụ hoặc luồng file/worker đã đúng.
+Systems can combine both: a scoped query eliminates wrong tenant/parent early, and the policy engine evaluates ACLs, roles, state, or complex context. When using database Row-Level Security, DB policies serve as defense in depth and do not automatically ensure every business action, file flow, or worker is safe.
 
-## 6. TypeScript: chính sách độc lập framework cho comment lồng trong task
+## 6. TypeScript: Framework-Independent Policy for Task-Nested Comments
 
-Ví dụ sau chọn quy tắc nghiệp vụ rõ ràng:
+The example below selects clear business rules:
 
-- `project_viewer` được đọc các comment có visibility `members` trong task được phép đọc.
-- `project_contributor` được đọc và tạo comment, chỉ được **sửa comment của mình trong 15 phút** khi task mở.
-- `project_moderator` được đọc, tạo và xóa comment trong project, có thể xem comment `private` để kiểm duyệt.
-- Comment `private` chỉ tác giả hoặc moderator được đọc; contributor không tự đọc của người khác.
-- Task `private` chỉ người có quyền task cụ thể hoặc moderator được thao tác.
-- Mọi action phải khớp đúng chuỗi tenant → project → task → comment; project phải còn hoạt động.
-- Tạo comment là action trên **task cha chưa có comment ID**; sửa/xóa/đọc yêu cầu comment tồn tại và thuộc task đích.
-- Client không được quyết định membership, vai trò, người tạo, thời điểm tạo hoặc quyền trên task.
+- `project_viewer` may read comments with `members` visibility inside readable tasks.
+- `project_contributor` may read and create comments, and **edit only their own comments within 15 minutes** while the task is open.
+- `project_moderator` may read, create, and delete comments in the project, including reading `private` comments for moderation.
+- `private` comments may only be read by their author or a moderator; contributors cannot read others' private comments.
+- `private` tasks may be acted on only by users with explicit task access or moderators.
+- Every action must match the exact chain tenant → project → task → comment; the project must be active.
+- Creating a comment targets the **parent task before a comment ID exists**; updating/deleting/reading requires an existing comment belonging to the target task.
+- Clients cannot specify membership, roles, authors, creation timestamps, or task access.
 
-### 6.1. Khai báo kiểu và ma trận permission
+### 6.1. Types and Permission Matrix
 
 ```ts
 type CommentAction =
@@ -334,9 +334,9 @@ function deny(reason: string): Decision {
 }
 ```
 
-Đây là policy riêng cho ví dụ. Nhiều sản phẩm cho moderator sửa comment, cho contributor xóa comment của mình hoặc cho xem comment private theo ACL; những ngoại lệ đó phải được **định nghĩa tường minh**, không suy tự động từ tên role.
+This is a policy specific to this example. Many products let moderators edit comments, contributors delete their own comments, or ACLs grant access to private comments; any such rules must be **explicitly defined**, never inferred from role names.
 
-### 6.2. Hàm quyết định trên toàn chuỗi
+### 6.2. Decision Function Across the Full Chain
 
 ```ts
 function authorizeComment(input: {
@@ -344,7 +344,7 @@ function authorizeComment(input: {
   membership: Membership | null;
   project: Project | null;
   task: Task | null;
-  comment: Comment | null; // null hợp lệ duy nhất khi create
+  comment: Comment | null; // null valid solely for create
   taskAccess: VerifiedTaskAccess | null;
   action: CommentAction;
   nowMs: number;
@@ -372,7 +372,7 @@ function authorizeComment(input: {
     return deny("ACTION_NOT_GRANTED");
   }
 
-  // Với task private, membership project chưa đủ để thao tác.
+  // For private tasks, project membership alone is insufficient.
   if (task.visibility === "private" &&
       membership.role !== "project_moderator") {
     const hasTaskAccess =
@@ -401,7 +401,7 @@ function authorizeComment(input: {
     return { effect: "ALLOW", reason: "POLICY_MATCHED" };
   }
 
-  // Mọi thao tác trên comment đã có phải xác minh quan hệ với task.
+  // Every operation on an existing comment must verify its task parent.
   if (!comment || comment.taskId !== task.id) {
     return deny("COMMENT_PARENT_MISMATCH");
   }
@@ -431,47 +431,47 @@ function authorizeComment(input: {
     return { effect: "ALLOW", reason: "POLICY_MATCHED" };
   }
 
-  // Chỉ moderator có "comment.delete" theo role matrix.
+  // Only moderator holds "comment.delete" per role matrix.
   if (action === "comment.delete") {
     return { effect: "ALLOW", reason: "POLICY_MATCHED" };
   }
 
-  return deny("UNKNOWN_ACTION"); // Bảo vệ khi có action mới.
+  return deny("UNKNOWN_ACTION"); // Guard against newly added actions.
 }
 ```
 
-**Vì sao phải kiểm tra cả task và comment?** Một user có role contributor ở P-10, nhưng comment C-42 của task khác không được phép sửa. Chỉ kiểm tra `comment.authorId` cũng có thể thiếu an toàn nếu comment đã được chuyển sang tenant/project khác hoặc tài khoản bị loại khỏi project.
+**Why check both task and comment?** A user may hold contributor rights in P-10, yet comment C-42 in another task must not be editable. Checking only `comment.authorId` can also be unsafe if a comment moved to another tenant/project or the user was removed from the project.
 
-**Vì sao comment private có hai lớp?** Người có quyền trên task chưa chắc được xem lời bình riêng của người khác. Policy kiểm tra visibility của task rồi đến visibility của comment. Đối với comment public thuộc task private, policy ví dụ vẫn yêu cầu quyền task trước khi đọc comment.
+**Why do private comments have two layers?** Having task access does not grant viewing someone else's private remarks. Policy checks task visibility first and then comment visibility. For public comments inside a private task, the sample policy still requires task access before reading the comment.
 
-**Giới hạn mô hình:** `taskAccess` phải do server tính cho **đúng actor và task**, không được lấy từ `req.body.canReadPrivateTask`. Kiểu `CommentAction` chỉ bảo vệ khi code tuân type; input runtime vẫn cần parse/mapping theo route. Nếu quyền private task cần thêm hạn dùng, purpose hay clearance, bổ sung rule ABAC tại đây.
+**Model limitations:** `taskAccess` must be computed server-side for **the exact actor and task**, never taken from `req.body.canReadPrivateTask`. The `CommentAction` type protects only type-checked callers; runtime inputs still need route-level parsing/mapping. If private task access also depends on expiration, purpose, or clearance, add those ABAC rules here.
 
-## 7. PEP: endpoint phải nạp parent và child từ nguồn tin cậy
+## 7. PEP: Endpoints Must Load Parent and Child from Trusted Sources
 
-Ví dụ API cập nhật comment:
+Example comment update API:
 
 ```http
 PATCH /tenants/A/projects/P-10/tasks/T-17/comments/C-42
 Content-Type: application/json
 
-{ "text": "Nội dung chỉnh sửa" }
+{ "text": "Updated content" }
 ```
 
-Một handler an toàn phải lấy **actor** từ phiên xác thực, nạp **chuỗi ancestor–child thật**, kiểm tra quyền `comment.update` và chỉ cập nhật trường được phép.
+A safe handler must extract **actor** from the authenticated session, load the **real ancestor–child chain**, evaluate `comment.update`, and update only allowed fields.
 
 ```ts
-// Pseudocode TypeScript độc lập framework/ORM.
+// Framework/ORM-independent TypeScript pseudocode.
 async function updateNestedComment(request: Request) {
   const principal = await authenticate(request);
   if (!principal) return unauthorized();
 
-  // Cho cập nhật duy nhất nội dung, không cho sửa author/parent/tenant.
+  // Allow updating only text; disallow changing author/parent/tenant.
   const newText = parseAndValidateCommentText(request.body);
   if (!newText) return badRequest();
 
   try {
     return await db.transaction(async (tx) => {
-      // Query ràng buộc comment -> task -> project -> tenant từ DB.
+      // Query binds comment -> task -> project -> tenant in DB.
       const chain = await tx.comments.loadChainForUpdate({
         commentId: request.params.commentId,
         taskId: request.params.taskId,
@@ -500,7 +500,7 @@ async function updateNestedComment(request: Request) {
         task: chain.task,
         comment: chain.comment,
         taskAccess,
-        action: "comment.update", // Server cố định action thực.
+        action: "comment.update", // Server fixes the real action.
         nowMs: Date.now(),
       });
       if (decision.effect !== "ALLOW") return forbidden();
@@ -513,7 +513,7 @@ async function updateNestedComment(request: Request) {
         text: newText,
       });
       if (updatedCount !== 1) {
-        // Rollback hoặc kết thúc giao dịch không ghi thay đổi.
+        // Roll back or end transaction without committing changes.
         return conflict();
       }
 
@@ -531,45 +531,45 @@ async function updateNestedComment(request: Request) {
     });
   } catch (error) {
     await recordOperationalFailureSafely(error);
-    return serviceUnavailable(); // Không biến lỗi thành Permit.
+    return serviceUnavailable(); // Never turn errors into Permit.
   }
 }
 ```
 
-Các helper `loadChainForUpdate`, `loadVerified`, `updateConditionally` và `db.transaction` là **pseudocode**, không phải API chính thức của một ORM. Một triển khai thực tế cần đảm bảo:
+Helpers `loadChainForUpdate`, `loadVerified`, `updateConditionally`, and `db.transaction` are **pseudocode**, not official APIs of a particular ORM. A real implementation must ensure:
 
-- `loadChainForUpdate` chỉ thành công khi toàn bộ khóa cha–con khớp, không ghép project từ URL với comment ID không liên quan.
-- `membership` được nạp từ kho quyền có thẩm quyền; không chấp nhận role do client gửi.
-- Quy tắc edit window, trạng thái task/comment và ACL được đánh giá trên dữ liệu nhất quán.
-- Transaction/khóa/version phù hợp phải ngăn quyền hoặc quan hệ thay đổi **trước commit** nếu chính sách yêu cầu quyền còn hiệu lực tại mốc đó. Chỉ kiểm tra version của comment không tự xử lý thu hồi membership đồng thời.
-- Khi update trả `0` do conflict, không ghi audit “SUCCESS”. Các nghĩa vụ audit bắt buộc phải có mức bảo đảm nhất quán với thao tác.
-- Không cho cập nhật `taskId`, `authorId`, `tenantId`, `visibility` bằng endpoint update text. Những action thay quan hệ hoặc privacy phải có chính sách riêng.
+- `loadChainForUpdate` succeeds only when every parent–child key matches, never pairing a URL project with an unrelated comment ID.
+- `membership` loads from an authoritative permission store; never accept client-sent roles.
+- Edit window, task/comment states, and ACLs are evaluated over consistent data.
+- Appropriate transactions/locks/versions prevent permissions or relationships from changing **before commit** when policy requires commit-time validity. Checking only comment `version` does not handle concurrent membership revocation on its own.
+- When update returns `0` on conflict, never audit "SUCCESS." Mandatory audit obligations must match the consistency level of the operation.
+- Disallow updating `taskId`, `authorId`, `tenantId`, or `visibility` through the text-update endpoint. Changing relationships or privacy needs separate policies.
 
-### Tại sao không chỉ kiểm tra project ở đầu route?
+### Why Not Check Only Project Membership at the Route Start?
 
-Một số middleware kiểm tra `memberOfProject(projectId)` rồi cho mọi handler bên dưới chạy. Điều này **không đủ** cho `comment.update`, vì membership không cho biết comment thuộc task nào, có private không và người viết là ai. Middleware cha hữu ích để loại yêu cầu sớm, nhưng **PEP ở hành động con** vẫn phải kiểm tra điều kiện riêng.
+Some middlewares check `memberOfProject(projectId)` and let every downstream handler execute. That is **insufficient** for `comment.update`, because membership does not tell you which task the comment belongs to, whether it is private, or who wrote it. Parent middleware is helpful for early rejection, yet **child-action PEPs** must still enforce their specific conditions.
 
-## 8. Xử lý create: comment chưa có ID vẫn cần authorization
+## 8. Handling Create: Comments Without an ID Still Need Authorization
 
-Khi tạo comment:
+When creating a comment:
 
 ```http
 POST /tenants/A/projects/P-10/tasks/T-17/comments
 ```
 
-Chưa có comment để nạp từ database. **Resource đích của authorization** lúc này là task/collection sẽ chứa comment, cùng **thuộc tính comment dự định tạo**.
+No comment exists in the database yet. The **target resource for authorization** here is the containing task/collection plus the **intended attributes of the new comment**.
 
-Quy trình:
+Flow:
 
-1. Xác thực subject, xác minh membership trong tenant/project.
-2. Nạp task thực, xác minh `task.projectId` và project.tenantId theo URL.
-3. Kiểm tra action `comment.create` và quyền viết trên task cụ thể.
-4. Kiểm tra task đang mở, visibility yêu cầu có được phép không, nội dung hợp lệ.
-5. Trong transaction, tạo comment với `taskId` từ **task đã xác minh**, `authorId` từ principal, `createdAt` từ server, tenant suy ra từ parent.
-6. Ghi audit/outbox nếu cần, chỉ trả ID mới sau khi tạo thành công.
+1. Authenticate subject; verify membership in tenant/project.
+2. Load real task; verify `task.projectId` and `project.tenantId` against URL.
+3. Check `comment.create` and write permissions on that specific task.
+4. Check task is open, requested visibility is allowed, and content is valid.
+5. Inside a transaction, create the comment with `taskId` from the **verified task**, `authorId` from principal, `createdAt` from server, and tenant derived from parent.
+6. Write audit/outbox if needed, returning the new ID only after creation succeeds.
 
 ```ts
-// Không cho client quyết định parent hoặc author bằng JSON body.
+// Never let clients choose parent or author via JSON body.
 const draft = {
   taskId: verifiedTask.id,
   authorId: authenticatedPrincipal.id,
@@ -579,29 +579,29 @@ const draft = {
 };
 ```
 
-**Không dùng** `req.body.taskId` hay `req.body.authorId` để gán parent/owner, ngay cả khi URL cũng có taskId. Nếu tạo comment riêng tư chỉ dành cho moderator, `requestedVisibility="private"` phải được policy xác nhận **trước khi insert**.
+**Never use** `req.body.taskId` or `req.body.authorId` to set parent/owner, even when the URL also carries `taskId`. If creating private comments is restricted to moderators, `requestedVisibility="private"` must be verified by policy **before insert**.
 
-### Parent bị đổi hoặc xóa trong lúc tạo
+### Parent Changed or Deleted During Creation
 
-Nếu task bị đóng hoặc xóa giữa kiểm tra và insert, ứng dụng cần bảo đảm thao tác thất bại hoặc được đánh giá lại theo contract. Foreign key bảo vệ tính tồn tại của parent nhưng **không tự bảo vệ** trạng thái `task.state=open` hoặc quyền actor. Dùng transaction, khóa hoặc điều kiện ghi nhất quán.
+If the task closes or is deleted between check and insert, the application must ensure the operation fails or re-evaluates per contract. Foreign keys guarantee parent existence yet **do not enforce** `task.state=open` or actor permissions. Use transactions, locks, or consistent write preconditions.
 
-## 9. List, search, count và nested expansion
+## 9. List, Search, Count, and Nested Expansion
 
-Một endpoint list có thể là đường rò rỉ lớn hơn endpoint chi tiết:
+A list endpoint can be a broader leak path than a detail endpoint:
 
 ```http
 GET /tenants/A/projects/P-10/tasks/T-17/comments
 ```
 
-Ngay cả khi người dùng được đọc task, không thể tự suy ra họ được đọc **mọi comment** của task: có thể có comment private, pending moderation, deleted hoặc có nhãn nhạy cảm.
+Even when a user may read the task, you cannot assume they may read **every comment** on the task: there may be private comments, pending moderation items, deleted comments, or sensitive labels.
 
-### Lọc quyền ngay ở truy vấn
+### Filtering Permissions Directly in the Query
 
-SQL minh họa theo chính sách ở mục 6:
+Illustrative SQL per the policy in Section 6:
 
 ```sql
--- Giả định người gọi đã được xác thực.
--- :userId là principal đã xác minh; IDs trong URL vẫn cần ràng buộc.
+-- Assumes caller is already authenticated.
+-- :userId is the verified principal; URL IDs still need binding.
 SELECT c.id, c.task_id, c.author_id, c.visibility, c.text
 FROM comments AS c
 JOIN tasks AS t ON t.id = c.task_id
@@ -637,26 +637,26 @@ ORDER BY c.id
 LIMIT :pageSize;
 ```
 
-Truy vấn trên là **minh họa**, không thay thế toàn bộ policy: thực tế cần xét expiration của grant, giới hạn phân trang, trạng thái block, field masking, action `comment.read` và tính nhất quán phiên bản chính sách. Nếu quyền task có thuộc tính khác ngoài `task_read_grants`, điều kiện SQL phải được mở rộng tương ứng.
+This query is **illustrative**, not a replacement for full policy: real systems must check grant expiration, pagination bounds, blocked state, field masking, `comment.read` action, and policy version consistency. If task access involves attributes beyond `task_read_grants`, expand the SQL predicates accordingly.
 
-**Đừng lọc trên frontend.** Nếu database trả tất cả comment rồi trình duyệt ẩn comment private, dữ liệu đã rời server và đã bị lộ.
+**Never filter on the frontend.** If the database returns all comments and the browser hides private ones, the data already left the server and leaked.
 
-### Đếm, phân trang và metadata cũng là dữ liệu
+### Counts, Pagination, and Metadata Are Also Data
 
-Ngay cả khi không trả nội dung comment, các thành phần sau có thể tiết lộ thông tin:
+Even without returning comment text, the following can leak information:
 
-- `COUNT(*)` tổng comment gồm cả private;
-- số trang và cursor có thể suy ra số bản ghi ẩn;
-- tên tác giả, snippet, thumbnail, thời điểm sửa/xóa;
-- response lỗi tiết lộ một comment bí mật có tồn tại;
-- kết quả search/autocomplete trên các comment chưa được phép đọc;
-- file export, PDF, thông báo và cache chứa nội dung comment private.
+- Total `COUNT(*)` including private comments;
+- Page numbers and cursors revealing hidden record counts;
+- Author names, snippets, thumbnails, edit/delete timestamps;
+- Error responses confirming a secret comment exists;
+- Search/autocomplete hits across unreadable comments;
+- Export files, PDFs, notifications, and caches containing private comment contents.
 
-Phạm vi dữ liệu dùng để **đếm, sắp xếp và phân trang** cần tương thích với tập bản ghi đã được cấp quyền. Chỉ che cột `text` không đủ nếu metadata cũng nhạy cảm.
+The dataset used for **counting, sorting, and pagination** must match the authorized record set. Masking only the `text` column is insufficient if metadata is sensitive too.
 
-## 10. Nested GraphQL, resolver và API gián tiếp
+## 10. Nested GraphQL, Resolvers, and Indirect APIs
 
-GraphQL có thể yêu cầu nhiều tầng trong một query:
+GraphQL can request multiple nesting levels in a single query:
 
 ```graphql
 query {
@@ -673,50 +673,50 @@ query {
 }
 ```
 
-Một resolver `project` được bảo vệ không tự làm các resolver `tasks` và `comments` an toàn, đặc biệt khi:
+Protecting the `project` resolver does not automatically secure `tasks` and `comments` resolvers, especially when:
 
-- nested resolver nhận ID khác hoặc nạp batch từ cache/DataLoader;
-- comment có ACL/visibility riêng;
-- field `text` có mức nhạy cảm khác metadata;
-- có query trực tiếp `comment(id: "C-42")` bỏ qua đường cha;
-- DataLoader được dùng chung xuyên request/tenant và trả cache của actor khác.
+- Nested resolvers accept different IDs or load batches from cache/DataLoader;
+- Comments carry separate ACLs/visibility;
+- The `text` field differs in sensitivity from metadata;
+- A direct `comment(id: "C-42")` query bypasses the parent path;
+- DataLoader is shared across requests/tenants and serves another actor's cached data.
 
-Nên kiểm tra policy ở lớp truy xuất hoặc resolver tương ứng **với từng tập resource**; đặt key cache gồm các yếu tố scope/authorization cần thiết, hoặc chỉ cache dữ liệu gốc phía server rồi **luôn lọc quyền trước khi trả**.
+Enforce policy at the retrieval layer or corresponding resolver **for each resource set**; include scope/authorization dimensions in cache keys, or cache only raw server-side data and **always filter permissions before returning**.
 
-REST, GraphQL, RPC, WebSocket và background job phải có cùng ranh giới authorization cho action thực. Chặn trong một framework controller không bảo vệ tự động đường gọi khác đến cùng hàm dữ liệu.
+REST, GraphQL, RPC, WebSockets, and background jobs must enforce the same authorization boundaries for the real action. Guarding one framework controller does not automatically protect other callers invoking the same data function.
 
-## 11. Attachment, file và signed URL là resource con
+## 11. Attachments, Files, and Signed URLs Are Child Resources
 
-Xét:
+Consider:
 
 ```text
 Tenant A -> Project P-10 -> Task T-17
                             -> Attachment F-7
 ```
 
-Một file có thể lưu ở object storage với key ngẫu nhiên. Nếu `GET /attachments/F-7/download` cấp signed URL cho bất cứ người nào biết ID file, bảo vệ của task đã bị bỏ qua.
+A file may live in object storage under a random key. If `GET /attachments/F-7/download` issues a signed URL to anyone knowing the file ID, task protections are bypassed.
 
-Kiểm soát cần có:
+Required controls:
 
-1. Nạp attachment thật và quan hệ `attachment.taskId`.
-2. Kiểm tra task/project/tenant mà attachment thuộc về.
-3. Kiểm tra quyền `attachment.download` hoặc `task.attachment.read` theo chính sách (không tự suy từ `task.read` nếu mức rủi ro khác).
-4. Xem xét classification/virus scan/state của file, thời hạn/đối tượng được phép dùng URL.
-5. Chỉ cấp link hoặc stream file **sau khi Permit** và obligations bắt buộc hoàn tất.
+1. Load the real attachment and `attachment.taskId` relationship.
+2. Verify the task/project/tenant to which the attachment belongs.
+3. Verify `attachment.download` or `task.attachment.read` per policy (never blindly infer from `task.read` if risk differs).
+4. Check file classification/virus-scan status/state, plus URL expiration and audience constraints.
+5. Issue the link or stream the file **only after Permit** and mandatory obligations complete.
 
-Với link đã phát, cần thiết kế expiry/revocation và scope; một URL tải tồn tại lâu có thể tiếp tục được sử dụng sau khi membership bị thu hồi. Nếu yêu cầu bảo mật cần thu hồi tức thời, signed URL đơn thuần có thể chưa đủ; cần cơ chế kiểm tra tại đường tải hoặc thời hạn rất ngắn và quy trình thu hồi phù hợp.
+For issued links, design expiry/revocation and scope; a long-lived download URL can keep working after membership is revoked. If immediate revocation is required, signed URLs alone may be insufficient; enforce checks on the download path or use very short lifetimes and proper revocation flows.
 
-### File đính kèm trong export bulk
+### Attachments in Bulk Exports
 
-Export một task có thể kéo theo comment và attachment. Quyền `task.read` không tự động cho phép đưa **mọi file và private comment** vào CSV/ZIP. Bộ tạo export phải kiểm tra đúng tập child resource và action export của từng loại dữ liệu, kể cả job chạy sau khi request gốc kết thúc.
+Exporting a task may pull in comments and attachments. Holding `task.read` does not automatically permit bundling **every file and private comment** into a CSV/ZIP. The exporter must verify each child resource set and export action for every data type, even in jobs running after the original request finishes.
 
-## 12. Di chuyển, đổi parent, share và delete cascade
+## 12. Moving, Reparenting, Sharing, and Cascade Deletion
 
-Nested authorization khó hơn khi **quan hệ cha–con được phép thay đổi**.
+Nested authorization grows harder when **parent–child relationships are allowed to change**.
 
-### Reparent/move là action riêng
+### Reparent/Move Is a Separate Action
 
-Giả sử người dùng muốn chuyển task T-17 từ P-10 sang P-20:
+Suppose a user wants to move task T-17 from P-10 to P-20:
 
 ```http
 POST /tasks/T-17/move
@@ -725,74 +725,74 @@ Content-Type: application/json
 { "targetProjectId": "P-20" }
 ```
 
-Không được coi đây chỉ là `task.update` đơn giản rồi cho thay `projectId` trong database. Cần kiểm tra:
+Never treat this as a simple `task.update` allowing `projectId` to change in the database. Verify:
 
-- **Source:** actor có quyền `task.move_out` trên T-17/P-10 không?
-- **Target:** actor có quyền `task.move_in` vào P-20 không?
-- **Tenant:** chuyển cross-tenant có được phép không? Có cần quy trình đặc biệt không?
-- **Descendants:** comments, attachments, ACL, grant và classification có phải thay đổi hoặc bị thu hồi không?
-- **Atomicity:** chuỗi liên kết sau move phải nhất quán, không để một phần dữ liệu thuộc tenant cũ và phần khác thuộc tenant mới.
+- **Source:** does the actor have `task.move_out` on T-17/P-10?
+- **Target:** does the actor have `task.move_in` into P-20?
+- **Tenant:** are cross-tenant moves permitted at all, or do they need a special workflow?
+- **Descendants:** must comments, attachments, ACLs, grants, and classifications update or be revoked?
+- **Atomicity:** the moved hierarchy must stay consistent, never leaving part in the old tenant and part in the new tenant.
 
-Một grant đọc comment cũ có thể không còn hợp lệ sau khi task chuyển parent. Cache quyền, link chia sẻ và audit phải phản ánh chuyển đổi theo chính sách.
+An old read grant on a comment may cease to be valid once its parent task moves. Permission caches, share links, and audits must reflect the move per policy.
 
-### Xóa parent và tác động lên child
+### Parent Deletion and Impact on Children
 
-Quyền `project.delete` có thể kéo theo xóa tasks, comments và attachments. Cần xác định **action xóa cha có bao gồm cascade không**, có cần xác nhận/approval bổ sung, và có đối tượng nào được giữ lại theo chính sách lưu trữ. Không thực hiện xóa cascade chỉ vì database có cấu hình `ON DELETE CASCADE` mà không đánh giá tác động nghiệp vụ.
+`project.delete` can cascade to tasks, comments, and attachments. Define whether **parent deletion includes cascading**, whether extra confirmation/approval is needed, and whether any objects must be retained under retention policy. Never let `ON DELETE CASCADE` in the database trigger cascade deletions without business-policy evaluation.
 
-### Chia sẻ một child
+### Sharing a Single Child
 
-Chia sẻ file F-7 trực tiếp cho người dùng ngoài dự án không nhất thiết phải cấp quyền xem toàn bộ task. Nhưng cũng không được tùy tiện bỏ tenant boundary. Policy phải quy định rõ **grant nào**, phạm vi child nào, thời hạn, quyền downstream nào, và người nhận có được xem metadata/ancestor hay không.
+Directly sharing file F-7 with a user outside the project need not grant access to the entire task. Yet it must not arbitrarily skip tenant boundaries either. Policy must clearly define **which grant**, which child scope, expiration, downstream permissions, and whether the recipient may see ancestor metadata.
 
-## 13. Đồng thời, transaction và deny by default
+## 13. Concurrency, Transactions, and Deny by Default
 
-Một request có thể trải qua:
+A request may experience:
 
 ```text
-T1: Lan được phép cập nhật C-42 ở T-17/P-10.
-T2: Admin chuyển T-17 sang P-20 hoặc thu hồi membership của Lan.
-T3: Request T1 cập nhật C-42 theo dữ liệu quyền cũ.
+T1: Lan is authorized to update C-42 in T-17/P-10.
+T2: Admin moves T-17 to P-20 or revokes Lan's membership.
+T3: Request from T1 updates C-42 under stale authorization data.
 ```
 
-Nếu chính sách yêu cầu quyền còn hợp lệ **khi commit**, chỉ kiểm tra ban đầu rồi ghi không điều kiện là chưa đủ.
+If policy requires permissions to remain valid **at commit time**, checking only upfront and writing unconditionally is insufficient.
 
-Các cơ chế phù hợp tùy kho dữ liệu:
+Appropriate mechanisms depend on the data store:
 
-- Transaction với mức nhất quán phù hợp; khóa những bản ghi quan hệ cần bảo vệ.
-- Version cho comment, task, project hoặc dữ liệu membership/ACL nếu chúng có thể thay đổi.
-- Câu lệnh `UPDATE ... WHERE` ràng buộc ID, trạng thái và version.
-- Re-evaluate authorization trong cùng phạm vi transaction nếu cần.
-- Transactional outbox cho event thay đổi và audit phải đi cùng commit.
-- Retry có idempotency và đánh giá lại quyền sau conflict, không dùng Permit đã cũ.
+- Transactions at suitable isolation levels; lock relationship records needing protection.
+- Versions on comments, tasks, projects, or membership/ACL data if they can mutate.
+- `UPDATE ... WHERE` statements binding ID, state, and version.
+- Re-evaluating authorization within the transaction scope if needed.
+- Transactional outboxes so change events and audits commit together.
+- Retries using idempotency and fresh authorization re-evaluation after conflict, never reusing stale Permits.
 
-**Deny by default / fail closed:** nếu không tải được ancestor, membership, ACL hoặc policy service lỗi, không coi dữ liệu thiếu là công khai. Phản hồi có thể là `404`, `403` hoặc lỗi vận hành như `503` tùy nguyên nhân, nhưng **không được thực thi action**.
+**Deny by default / fail closed:** if ancestors, memberships, or ACLs fail to load, or the policy service errors, never treat missing data as public. Return `404`, `403`, or an operational error like `503` depending on cause, yet **never execute the action**.
 
-### Chọn 403 hay 404
+### Choosing 403 vs. 404
 
-- `401 Unauthorized` (theo HTTP semantics) thường dùng khi chưa xác thực hợp lệ.
-- `403 Forbidden` phù hợp khi đã xác thực nhưng thiếu quyền.
-- `404 Not Found` có thể dùng cho ID không tồn tại, sai chuỗi quan hệ hoặc để tránh tiết lộ sự tồn tại của resource ngoài quyền, theo hợp đồng API.
-- `409 Conflict` phù hợp khi version/trạng thái đổi và yêu cầu không thể áp dụng.
-- `503 Service Unavailable` hoặc lỗi tương đương khi nguồn đánh giá quyền không khả dụng.
+- `401 Unauthorized` (per HTTP semantics) is used when valid authentication is missing.
+- `403 Forbidden` fits when authenticated yet lacking permission.
+- `404 Not Found` can apply to nonexistent IDs, broken parent chains, or to avoid disclosing out-of-scope resource existence per API contract.
+- `409 Conflict` fits when version/state changed and the request cannot be applied.
+- `503 Service Unavailable` or equivalent when authorization data sources are unavailable.
 
-Đừng dùng khác biệt giữa `403` và `404` để tiết lộ “comment tồn tại nhưng bạn không được phép đọc” nếu chính sách cần che giấu sự tồn tại. Trên mọi mã lỗi, response cũng không được lộ nội dung, author hoặc metadata ngoài quyền.
+Never use differences between `403` and `404` to create an oracle revealing "the comment exists but you cannot read it" when policy requires concealing existence. On all error codes, responses must leak no unauthorized content, author, or metadata.
 
-## 14. Kiểm thử nested authorization: thay đổi một ID mỗi lần
+## 14. Testing Nested Authorization: Vary One ID at a Time
 
-Một bộ test BOLA tốt cần **hai tenant, nhiều project, nhiều task và nhiều comment**; nếu chỉ test admin đọc dữ liệu của chính mình sẽ bỏ qua lỗi lồng nhau.
+A strong BOLA test suite needs **two tenants, multiple projects, multiple tasks, and multiple comments**; testing only an admin reading their own data misses nested flaws.
 
-Fixture minh họa:
+Illustrative fixture:
 
 ```text
 Tenant A
-  P-10: Lan = contributor, Bình = contributor,
+  P-10: Lan = contributor, Binh = contributor,
         Mai = moderator
     T-17: open, members
-      C-41: author Lan, members, vừa tạo
-      C-42: author Bình, private, vừa tạo
-      C-43: author Lan, members, tạo 30 phút trước
-    T-18: private, Lan không có task grant
-      C-44: author Bình, members
-  P-20: Lan không có membership
+      C-41: author Lan, members, just created
+      C-42: author Binh, private, just created
+      C-43: author Lan, members, created 30 minutes ago
+    T-18: private, Lan has no task grant
+      C-44: author Binh, members
+  P-20: Lan has no membership
     T-99: open, members
       C-99: author Minh, members
 
@@ -802,43 +802,43 @@ Tenant B
       C-30
 ```
 
-| Ca | Yêu cầu | Kỳ vọng |
+| Case | Request | Expected |
 | --- | --- | --- |
-| 1 | Lan đọc C-41 theo P-10/T-17 | **ALLOW** |
-| 2 | Lan sửa C-41 trong 15 phút | **ALLOW** nếu task còn mở |
-| 3 | Lan sửa C-43 sau 30 phút | **DENY** do hết edit window |
-| 4 | Lan đọc C-42 private của Bình | **DENY** |
-| 5 | Mai là moderator P-10 đọc C-42 private | **ALLOW** theo policy ví dụ |
-| 6 | Lan cập nhật C-42 do Bình tạo | **DENY** |
-| 7 | Lan xóa C-41 dù là author nhưng role không có delete | **DENY** theo role matrix |
-| 8 | Mai xóa C-42 thuộc P-10/T-17 | **ALLOW** theo chính sách moderator |
-| 9 | Lan sửa C-41 nhưng đổi `taskId` trên URL sang T-99 | **Không cập nhật** vì sai chuỗi |
-| 10 | Lan sửa C-99/P-20 với role contributor của P-10 | **DENY** |
-| 11 | Lan đọc C-30 tenant B | **DENY** |
-| 12 | Lan đọc C-44 thuộc task private không có grant | **DENY** |
-| 13 | Lan tạo comment mới ở T-17, visibility members | **ALLOW** nếu input hợp lệ |
-| 14 | Lan tạo comment mới ở T-17, visibility private | **DENY** nếu chỉ moderator được tạo private |
-| 15 | Viewer P-10 cố tạo comment | **DENY** |
-| 16 | Task T-17 chuyển sang closed rồi Lan sửa/tạo | **DENY** |
-| 17 | Client gửi `authorId=Lan` trong body sửa C-42 | **Không tăng quyền** |
-| 18 | Client gửi `tenantId=A` nhưng comment thực tế ở B | **DENY** |
-| 19 | API list comments T-17 cho Lan | Không lộ C-42 private của Bình |
-| 20 | `COUNT(*)` hoặc pagination T-17 | Không lộ số lượng private trái policy |
-| 21 | GraphQL `task.comments` trả C-42 private cho Lan | Phải bị lọc hoặc từ chối |
-| 22 | API file attachment của T-18 private | Không cấp signed URL khi thiếu quyền |
-| 23 | Hai request update C-41 cùng version | Không ghi đè trái điều kiện |
-| 24 | Quyền Lan bị thu hồi trước commit | Không commit trái chính sách nhất quán |
-| 25 | Task T-17 chuyển sang P-20 khi update đang xử lý | Không cập nhật với scope cũ nếu không còn hợp lệ |
-| 26 | PDP/database membership timeout | Fail closed, không cập nhật hay trả dữ liệu |
-| 27 | Batch delete gồm C-41 và C-99 | Không xóa C-99 ngoài scope |
-| 28 | Worker export task kéo theo comment private | Không đưa comment ngoài quyền vào file |
-| 29 | Resource đã soft-delete | Không trả hay cập nhật như bản đang active |
-| 30 | Client thử ID không tồn tại và ID ngoài quyền | Phản hồi không tạo oracle tiết lộ resource nếu chính sách yêu cầu |
+| 1 | Lan reads C-41 via P-10/T-17 | **ALLOW** |
+| 2 | Lan edits C-41 within 15 minutes | **ALLOW** while task is open |
+| 3 | Lan edits C-43 after 30 minutes | **DENY** due to expired edit window |
+| 4 | Lan reads Binh's private C-42 | **DENY** |
+| 5 | Mai (moderator P-10) reads private C-42 | **ALLOW** per sample policy |
+| 6 | Lan updates C-42 authored by Binh | **DENY** |
+| 7 | Lan deletes C-41 despite authoring it (role lacks delete) | **DENY** per role matrix |
+| 8 | Mai deletes C-42 in P-10/T-17 | **ALLOW** per moderator policy |
+| 9 | Lan edits C-41 but swaps URL `taskId` to T-99 | **No update** due to broken chain |
+| 10 | Lan edits C-99/P-20 with P-10 contributor role | **DENY** |
+| 11 | Lan reads C-30 in tenant B | **DENY** |
+| 12 | Lan reads C-44 in private task without grant | **DENY** |
+| 13 | Lan creates new comment in T-17, visibility members | **ALLOW** if input valid |
+| 14 | Lan creates new comment in T-17, visibility private | **DENY** if only moderators create private |
+| 15 | Viewer in P-10 tries to create comment | **DENY** |
+| 16 | Task T-17 closes, then Lan edits/creates | **DENY** |
+| 17 | Client sends `authorId=Lan` in body to edit C-42 | **No privilege escalation** |
+| 18 | Client sends `tenantId=A` while comment actually lives in B | **DENY** |
+| 19 | API lists T-17 comments for Lan | Does not leak Binh's private C-42 |
+| 20 | `COUNT(*)` or pagination on T-17 | Leaks no unauthorized private count |
+| 21 | GraphQL `task.comments` returning private C-42 to Lan | Filtered or denied |
+| 22 | File attachment API on private T-18 | Issues no signed URL without permission |
+| 23 | Two concurrent update requests on C-41 with same version | No overwrite violating precondition |
+| 24 | Lan's permission revoked before commit | Commits nothing against consistency policy |
+| 25 | Task T-17 moves to P-20 while update runs | Does not update under stale scope if no longer valid |
+| 26 | PDP/membership DB timeout | Fails closed; no update or data return |
+| 27 | Batch delete containing C-41 and C-99 | Does not delete out-of-scope C-99 |
+| 28 | Task export worker pulls private comments | Excludes unauthorized comments from file |
+| 29 | Soft-deleted resource | Not returned or updated as active |
+| 30 | Client probes nonexistent vs. unauthorized IDs | Responses create no existence oracle if policy requires hiding |
 
-### Test API minh họa
+### Illustrative API Tests
 
 ```ts
-test("đổi parent ID trong URL không cho sửa child khác scope", async () => {
+test("swapping parent ID in URL does not allow editing out-of-scope child", async () => {
   const response = await api.patch(
     "/tenants/A/projects/P-10/tasks/T-17/comments/C-99",
   ).asUser("user-lan").withBody({ text: "new text" });
@@ -847,7 +847,7 @@ test("đổi parent ID trong URL không cho sửa child khác scope", async () =
   expect(await comments.textOf("C-99")).not.toBe("new text");
 });
 
-test("không được sửa comment của người khác trong cùng task", async () => {
+test("cannot edit another user's comment in the same task", async () => {
   const response = await api.patch(
     "/tenants/A/projects/P-10/tasks/T-17/comments/C-42",
   ).asUser("user-lan").withBody({ text: "changed" });
@@ -856,7 +856,7 @@ test("không được sửa comment của người khác trong cùng task", asyn
   expect(await comments.textOf("C-42")).not.toBe("changed");
 });
 
-test("list không lộ comment private ngoài quyền", async () => {
+test("list does not leak unauthorized private comments", async () => {
   const response = await api.get(
     "/tenants/A/projects/P-10/tasks/T-17/comments",
   ).asUser("user-lan");
@@ -866,11 +866,11 @@ test("list không lộ comment private ngoài quyền", async () => {
 });
 ```
 
-Đây là pseudocode kiểm thử; fixture, helper và status cụ thể phụ thuộc API. Với request bị từ chối, hãy kiểm tra **database, response, cache, file, outbox và audit** để chắc chắn không có tác động phụ ngoài quyền.
+This is test pseudocode; specific fixtures, helpers, and statuses depend on the API. For denied requests, inspect **database, responses, caches, files, outbox, and audits** to guarantee zero unauthorized side effects.
 
-## 15. Audit và phát hiện truy cập trái phép theo chuỗi resource
+## 15. Auditing and Detecting Unauthorized Access Across Resource Chains
 
-Audit event nên cho phép điều tra **chính xác chủ thể đã yêu cầu hành động nào trên tài nguyên thuộc chuỗi cha nào**.
+Audit events should allow investigating **exactly which subject requested which action on a resource along which parent chain**.
 
 ```json
 {
@@ -890,70 +890,70 @@ Audit event nên cho phép điều tra **chính xác chủ thể đã yêu cầu
 }
 ```
 
-Chỉ ghi `verifiedProjectId`/`verifiedTaskId` khi chúng đã được xác minh bằng dữ liệu tin cậy; nếu đường URL sai chuỗi, không được tự coi ID client gửi là thông tin đã xác thực. Cũng cần cân nhắc **không ghi ID resource nhạy cảm ngoài quyền** vào kênh log mà nhiều người xem được.
+Record `verifiedProjectId`/`verifiedTaskId` only once verified from trusted data; if the URL chain did not match, never treat client-sent IDs as verified facts. Also consider **not logging out-of-scope sensitive resource IDs** into broadly readable log channels.
 
-Audit có thể hỗ trợ phát hiện các dấu hiệu:
+Audits can help detect indicators:
 
-- Một chủ thể thử nhiều comment ID hoặc đổi `taskId`/`projectId` liên tục.
-- Request Deny do `TENANT_OR_PARENT_RELATION_MISMATCH` tăng đột biến.
-- Một role cố gọi `comment.delete`, `attachment.download` hay `task.move` ngoài thẩm quyền.
-- Các bản ghi bị chỉnh sửa mà không có audit action tương ứng.
-- Cache/list/search trả dữ liệu ngoài phạm vi theo các kiểm thử hồi quy.
+- A subject probing many comment IDs or repeatedly switching `taskId`/`projectId`.
+- Spikes in Denies from `TENANT_OR_PARENT_RELATION_MISMATCH`.
+- A role repeatedly attempting unauthorized `comment.delete`, `attachment.download`, or `task.move`.
+- Records modified without corresponding action audit trails.
+- Caches/lists/searches returning out-of-scope items in regression checks.
 
-Ghi audit **không thay thế PEP**: log lại một lần dữ liệu đã bị đọc lộ không sửa được hậu quả. Audit cũng là dữ liệu nhạy cảm và phải có chính sách truy cập/retention riêng.
+Logging audits **does not replace the PEP**: logging that data leaked does not undo the leak. Audit logs themselves are sensitive data and need dedicated access and retention policies.
 
-## 16. Bài tập tình huống
+## 16. Case Study Exercise
 
-Một nền tảng chăm sóc khách hàng có cấu trúc:
+A customer-support platform has the hierarchy:
 
 ```text
 tenant -> customer -> ticket -> internal_note
 ```
 
-Chính sách:
+Policy:
 
-- Agent thuộc tenant A được đọc ticket do mình phụ trách.
-- `ticket.read` không tự cho quyền đọc mọi `internal_note`.
-- Note `public` có thể đọc khi có quyền ticket; note `supervisor_only` chỉ supervisor được đọc.
-- Agent được tạo note `public` trên ticket đang mở.
-- Agent được sửa note của mình trong 10 phút; supervisor có quyền `note.delete` riêng.
-- Không action nào được vượt tenant hoặc liên kết sai customer/ticket/note.
-- Tất cả thao tác được kiểm tra ở server; hệ thống fail closed khi thiếu dữ liệu quyền.
+- Agents in tenant A may read tickets assigned to them.
+- `ticket.read` does not automatically grant reading every `internal_note`.
+- `public` notes are readable when holding ticket access; `supervisor_only` notes are readable only by supervisors.
+- Agents may create `public` notes on open tickets.
+- Agents may edit their own notes within 10 minutes; supervisors hold a separate `note.delete` permission.
+- No action may cross tenants or mismatch customer/ticket/note links.
+- All operations are checked on the server; the system fails closed when authorization data is missing.
 
-Dữ liệu:
+Data:
 
-| Đối tượng | Quan hệ |
+| Object | Relationship |
 | --- | --- |
-| An | Agent tenant A, phụ trách ticket TK-10 |
-| Bình | Agent tenant A, phụ trách TK-20 |
-| Mai | Supervisor tenant A |
+| An | Agent in tenant A, assigned ticket TK-10 |
+| Binh | Agent in tenant A, assigned TK-20 |
+| Mai | Supervisor in tenant A |
 | TK-10 | Customer CU-1, tenant A |
 | TK-20 | Customer CU-2, tenant A |
 | TK-30 | Customer CU-3, tenant B |
-| N-10 | Note public, do An tạo, thuộc TK-10 |
-| N-11 | Note supervisor_only, do Mai tạo, thuộc TK-10 |
-| N-20 | Note public, do Bình tạo, thuộc TK-20 |
+| N-10 | Public note, authored by An, belongs to TK-10 |
+| N-11 | `supervisor_only` note, authored by Mai, belongs to TK-10 |
+| N-20 | Public note, authored by Binh, belongs to TK-20 |
 
-**Hãy quyết định:**
+**Decide each case:**
 
-| Hành động | Kết quả kỳ vọng |
+| Action | Expected outcome |
 | --- | --- |
-| An đọc N-10 qua CU-1/TK-10 | **ALLOW** nếu quyền ticket hợp lệ |
-| An đọc N-11 qua CU-1/TK-10 | **DENY** vì note supervisor_only |
-| An cập nhật N-20 bằng URL gắn sai vào TK-10 | **Không thực thi** do sai quan hệ cha–con |
-| An cập nhật N-10 sau 20 phút | **DENY** vì quá thời gian |
-| An tạo note public trên TK-10 đang mở | **ALLOW** |
-| An tạo note trên TK-20 do Bình phụ trách | **DENY** nếu không có quyền trên ticket |
-| Mai xóa N-11 trong tenant A | **ALLOW** nếu có quyền supervisor và điều kiện khác đúng |
-| Mai gọi note thuộc tenant B bằng role supervisor tenant A | **DENY** |
-| An gọi API list của TK-10 | **Không được nhận N-11** |
-| Worker export ticket TK-10 kèm internal notes | Chỉ xuất những note được phép theo action export và policy |
-| API không xác minh được note.ticketId vì database lỗi | **Không thực thi**, xử lý lỗi vận hành phù hợp |
+| An reads N-10 via CU-1/TK-10 | **ALLOW** if ticket access is valid |
+| An reads N-11 via CU-1/TK-10 | **DENY** because note is `supervisor_only` |
+| An updates N-20 via URL falsely pointing to TK-10 | **Do not execute** due to wrong parent–child link |
+| An updates N-10 after 20 minutes | **DENY** due to expired edit window |
+| An creates public note on open TK-10 | **ALLOW** |
+| An creates note on TK-20 assigned to Binh | **DENY** without ticket permission |
+| Mai deletes N-11 in tenant A | **ALLOW** if supervisor permission and other preconditions pass |
+| Mai accesses note in tenant B using tenant A supervisor role | **DENY** |
+| An calls list API for TK-10 | **Must not receive N-11** |
+| Worker exports ticket TK-10 with internal notes | Export only permitted notes per export action and policy |
+| API cannot verify `note.ticketId` due to DB error | **Do not execute**; handle operational failure safely |
 
-**Câu hỏi nâng cao:** Nếu quản trị viên di chuyển TK-10 từ customer CU-1 sang CU-2, một link cũ tới N-10 còn được sử dụng không?
+**Follow-up question:** If an administrator moves TK-10 from customer CU-1 to CU-2, should an old link to N-10 continue working?
 
-**Gợi ý:** Phải nạp lại quan hệ hiện tại và kiểm tra quyền ở **đường cha mới**. Link cũ không tự hợp lệ chỉ vì từng được cấp phép. Cần rà soát grant, cache, audit và thời điểm hiệu lực của việc chuyển để tránh truy cập dựa trên scope đã cũ.
+**Hint:** Reload current relationships and evaluate permissions under **the new parent path**. Old links are not automatically valid simply because they were once permitted. Review grants, caches, audits, and effective timing of the move to avoid stale-scope access.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Nested resource authorization** yêu cầu kiểm tra **đúng chuỗi quan hệ cha–con** và **quyền trên action cùng đối tượng đích**, không chỉ ID của child hay role trên một parent. Đường URL nhiều cấp không phải bằng chứng quan hệ; phải nạp project/task/comment (hoặc cấu trúc tương tự) từ nguồn đáng tin và áp chính sách RBAC, ABAC, tenant isolation, ownership/ACL cùng trạng thái resource. Các đường **create, read, update, delete, list, search, attachment, export, GraphQL, worker và move** đều có thể gây BOLA/IDOR nếu bỏ kiểm tra. Thực thi ở server, deny by default, xử lý đồng thời nhất quán, kiểm thử nhiều ID/scope/tenant và ghi audit có kiểm soát là những phần không thể thiếu.
+**Nested resource authorization** requires verifying both **the exact parent–child relationship chain** and **permissions for the specific action and target object**, not merely the child ID or a role on one parent. Multi-level URL paths are not proof of relationship; load project/task/comment (or equivalent structure) from trusted sources and enforce RBAC, ABAC, tenant isolation, ownership/ACLs, and resource state. Paths for **create, read, update, delete, list, search, attachments, exports, GraphQL, workers, and moves** can all suffer from BOLA/IDOR if checks are skipped. Server-side enforcement, deny by default, consistent concurrency handling, multi-ID/scope/tenant testing, and controlled auditing are all essential.

@@ -1,253 +1,253 @@
-# Ngăn tiết lộ dữ liệu cho sai người
+# Preventing Disclosure to the Wrong Person
 
-## 1. Vì sao xử lý yêu cầu quyền riêng tư lại có thể tạo sự cố lộ dữ liệu?
+## 1. Why Can Handling Privacy Requests Cause Data Breaches?
 
-Khi một cá nhân yêu cầu truy cập, nhận bản sao, chỉnh sửa, xóa, hạn chế xử lý hoặc thực hiện quyền khác, tổ chức thường phải **xác định người yêu cầu, tìm dữ liệu liên quan, đối chiếu nhiều nguồn và gửi phản hồi**. Mỗi bước đều có nguy cơ tiết lộ dữ liệu cá nhân cho **người không có quyền nhận**, dù mục đích ban đầu là hỗ trợ thực hiện quyền.
+When an individual requests access, a copy, rectification, erasure, restriction, or another right, the organization typically must **identify the requester, locate relevant data, cross-reference multiple sources, and send a response**. Every step carries a risk of disclosing personal data to **someone unauthorized to receive it**, even though the original intent is supporting rights.
 
-Ví dụ, một học viên yêu cầu bản sao dữ liệu tiến độ. Nhân viên hỗ trợ tìm theo tên và xuất nhầm hồ sơ của học viên trùng tên. Hệ thống gửi một tệp có điểm học tập, email, lịch sử hỗ trợ và nhãn suy luận cá nhân tới đúng địa chỉ email mà nhân viên đã nhập — nhưng **đó không phải người có dữ liệu**. Tính năng thực hiện quyền, nếu không được bảo vệ, có thể trở thành một kênh rò rỉ quy mô lớn.
+For example, a learner requests a copy of their progress data. A support agent searches by name and accidentally exports the profile of a namesake learner. The system sends a file containing grades, email, support history, and personal inference labels to the exact email address the agent typed—yet **that is not the data subject**. Unprotected rights-fulfillment features can become large-scale leakage channels.
 
-Bài **Ngăn tiết lộ dữ liệu cho sai người** nằm trong chương **Tiếp nhận và xử lý yêu cầu**, thuộc học phần **SECURITY_DATA_PROTECTION_PRIVACY**. Chủ đề kết nối trực tiếp với bảo vệ quyền riêng tư trên toàn vòng đời dữ liệu: xác định mục đích và căn cứ, giảm thu thập, minh bạch, Privacy by Design, quyền của chủ thể dữ liệu, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+The lesson **Preventing Disclosure to the Wrong Person** belongs to the **Request Intake and Handling** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. It connects directly to privacy protection across the full data lifecycle: purpose and legal-basis definition, data minimization, transparency, Privacy by Design, data subject rights, sharing governance, retention, deletion, and privacy impact assessment.
 
-**Mục tiêu không phải làm cho người dùng khó thực hiện quyền.** Mục tiêu là tạo một quy trình **xác minh tương xứng, tìm đúng dữ liệu, lọc đúng phạm vi, trao đúng người, đúng kênh, đúng thời điểm**, có thể chứng minh và khắc phục khi xảy ra sai sót.
+**The goal is not to make exercising rights hard for users.** The goal is a workflow with **proportionate verification, accurate data retrieval, precise scope filtering, and delivery to the right person, through the right channel, at the right time**, verifiable and remediable when errors occur.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện các kiểu tiết lộ dữ liệu sai người trong luồng tiếp nhận và xử lý yêu cầu quyền.
-2. Phân biệt **xác định danh tính (identification)**, **xác thực (authentication)**, **xác minh quyền đại diện (authority)** và **ủy quyền truy cập dữ liệu (authorization)**.
-3. Chọn mức xác minh người yêu cầu tương xứng với rủi ro, không thu thêm giấy tờ hoặc thông tin cá nhân vô lý.
-4. Ngăn liên kết nhầm hồ sơ giữa các tài khoản, thiết bị, tổ chức và người có tên/email gần giống nhau.
-5. Thiết kế quy trình truy xuất, rà soát và bàn giao dữ liệu có **kiểm soát truy cập, redaction và xác nhận người nhận cuối**.
-6. Áp dụng cách gửi phản hồi an toàn qua cổng web, liên kết tải, thư điện tử hoặc các kênh có điều kiện khác.
-7. Quản lý tệp tạm, token, bộ đệm, nhà cung cấp và bản sao phục vụ xử lý yêu cầu.
-8. Thiết kế kiểm thử, giám sát, ứng phó sự cố và đánh giá tác động đối với một hệ thống xử lý quyền riêng tư.
+1. Recognize different modes of wrong-person disclosure across rights request intake and handling.
+2. Distinguish **identification**, **authentication**, **authority verification**, and **data access authorization**.
+3. Choose requester verification proportionate to risk without demanding unreasonable documents or personal data.
+4. Prevent mislinking profiles across accounts, devices, organizations, and individuals with similar names or emails.
+5. Design retrieval, review, and delivery workflows with **access controls, redaction, and final recipient verification**.
+6. Apply secure response methods across web portals, download links, email, or conditional channels.
+7. Manage temporary files, tokens, caches, vendors, and working copies used during request fulfillment.
+8. Design testing, monitoring, incident response, and impact assessments for a privacy rights system.
 
-> **Lưu ý pháp lý:** GDPR được dùng làm một khung tham khảo có cấu trúc, đặc biệt Điều 12(6) về xác nhận danh tính khi có nghi ngờ hợp lý, Điều 15(4) về quyền và tự do của người khác, Điều 32 về an toàn xử lý và Điều 33–34 về thông báo vi phạm dữ liệu trong điều kiện áp dụng. Pháp luật Việt Nam và các quốc gia khác có quy định, thời hạn, quyền, điều kiện ngoại lệ và nghĩa vụ riêng. Không lấy các điều khoản này làm luật chung cho mọi trường hợp; triển khai phải dựa trên **văn bản hiện hành và bối cảnh cụ thể**.
+> **Legal Notice:** GDPR is used as a structured reference framework, notably Article 12(6) on confirming identity where reasonable doubts exist, Article 15(4) on rights and freedoms of others, Article 32 on security of processing, and Articles 33–34 on breach notification under applicable conditions. Vietnamese law and other jurisdictions have their own provisions, deadlines, rights, exceptions, and obligations. Do not treat these articles as universal law for all cases; implementations must rely on **currently effective legislation and concrete context**.
 
-## 2. “Sai người” không chỉ là gửi nhầm email
+## 2. “Wrong Person” Is More Than Just Mistyping an Email
 
-Một yêu cầu được tiếp nhận qua cổng người dùng có thể vẫn dẫn tới tiết lộ sai nếu hệ thống tìm nhầm dữ liệu hoặc cấp sai quyền. Có ít nhất bốn lớp cần phân biệt:
+A request submitted via a user portal can still cause misdisclosure if the system retrieves the wrong records or grants wrong permissions. At least four layers—and multiple failure types—must be distinguished:
 
-| Loại sai lệch | Ví dụ | Hậu quả chính |
+| Mismatch Type | Example | Primary Consequence |
 | --- | --- | --- |
-| **Sai người yêu cầu** | Kẻ mạo danh gửi yêu cầu dưới tên học viên khác | Tổ chức cung cấp dữ liệu cho người không có thẩm quyền |
-| **Sai hồ sơ được trích xuất** | Người học A nhận bản xuất của B do mapping email cũ sai | Lộ dữ liệu của người khác dù kênh gửi đúng người yêu cầu |
-| **Sai người nhận khi bàn giao** | Nhập sai địa chỉ email hoặc để link công khai | Người ngoài tải được dữ liệu |
-| **Sai nội dung trong hồ sơ đúng** | Bài nhóm chứa dữ liệu B, C nhưng tệp DSAR của A không được che | Tiết lộ dữ liệu của bên thứ ba trong gói của A |
-| **Sai quyền đại diện** | Người thân, giáo viên hoặc đồng nghiệp yêu cầu thay nhưng không có thẩm quyền phù hợp | Lộ dữ liệu cho người quen nhưng không được ủy quyền |
-| **Sai ranh giới tổ chức** | Quản trị viên của trường X tải dữ liệu của trường Y | Vi phạm cách ly nhiều khách hàng/tenant |
-| **Sai thời hạn truy cập** | Link tải không hết hạn hoặc vẫn hoạt động sau khi yêu cầu đóng | Người từng có link tiếp tục truy cập |
-| **Sai mục đích hoặc phạm vi** | Nhà cung cấp hỗ trợ có thể dùng gói dữ liệu DSAR cho phân tích tiếp thị | Tiết lộ và sử dụng ngoài phạm vi được phép |
+| **Wrong requester** | Impostor submits a request under another learner’s name | Organization discloses data to an unauthorized person |
+| **Wrong extracted profile** | Learner A receives B’s export due to faulty legacy email mapping | Leaks another person’s data even when sent to the right requester |
+| **Wrong delivery recipient** | Mis-typed email address or publicly accessible download link | Outsiders can download the data |
+| **Wrong content inside right profile** | Group project file holds B and C’s data, unredacted in A’s DSAR file | Discloses third-party data inside A’s package |
+| **Wrong representative authority** | Relative, teacher, or colleague requests on someone’s behalf without valid authority | Leaks data to an acquaintance lacking authorization |
+| **Wrong organizational boundary** | Admin of School X downloads data belonging to School Y | Breaks multi-tenant isolation |
+| **Wrong access duration** | Download link never expires or stays active after case closure | Past link holders retain ongoing access |
+| **Wrong purpose or scope** | Support vendor uses DSAR export packages for marketing analytics | Unauthorized disclosure and secondary use |
 
-Từ “người nhận” trong thiết kế cần hiểu bao gồm **người tải, người xem, tài khoản, tổ chức, dịch vụ, hệ thống và đối tác**. Một liên kết gửi đúng địa chỉ vẫn có thể bị người khác dùng nếu không có kiểm soát.
+In design, “recipient” encompasses **downloaders, viewers, accounts, organizations, services, systems, and partners**. Even a link emailed to the right address can be accessed by others without proper controls.
 
-### 2.1. Vì sao dữ liệu phục vụ quyền có rủi ro đặc biệt cao?
+### 2.1. Why Rights-Fulfillment Data Carries Elevated Risk
 
-Một gói trả lời quyền truy cập có thể tập hợp nhiều dữ liệu trong một nơi: thông tin tài khoản, tiến độ, nhận xét giáo viên, liên hệ, lịch sử hỗ trợ, log, dữ liệu suy luận, lựa chọn tiếp thị, nguồn và bên nhận. Nếu lộ, mức thiệt hại có thể lớn hơn lộ một bản ghi riêng lẻ.
+An access-request response package can consolidate vast data in one place: account info, progress, instructor comments, contacts, support history, logs, inferred labels, marketing choices, sources, and recipients. If leaked, harm can far exceed exposure of a single isolated record.
 
-Rủi ro càng cao khi tệp chứa:
+Risk rises sharply when exports contain:
 
-- Dữ liệu của trẻ em hoặc người dễ bị tổn thương.
-- Thông tin sức khỏe, hỗ trợ tiếp cận hoặc nội dung đặc biệt nhạy cảm.
-- Thông tin tài chính/thanh toán thuộc phạm vi được phép cung cấp.
-- Lịch sử vị trí, hành vi hoặc nhãn suy luận.
-- Tệp nhóm chứa thông tin người khác.
-- ID nội bộ, token hoặc chi tiết kỹ thuật có thể bị lạm dụng.
+- Data of children or vulnerable individuals.
+- Health, accessibility accommodation, or especially sensitive details.
+- Financial/payment information within disclosable scope.
+- Location history, behavioral logs, or inferred labels.
+- Group files containing information about others.
+- Internal IDs, tokens, or technical details susceptible to abuse.
 
-**Hậu quả đối với con người** cần là trọng tâm của thiết kế, không chỉ là số lượng byte hoặc số tệp đã gửi.
+**Human impact** must anchor design decisions, not merely byte counts or file numbers.
 
-## 3. Bốn nguyên tắc cốt lõi để ngăn tiết lộ sai người
+## 3. Four Core Principles to Prevent Wrong-Person Disclosure
 
-Một luồng xử lý quyền an toàn cần có bốn điểm tựa.
+A secure rights workflow rests on four pillars:
 
-1. **Đúng chủ thể và thẩm quyền:** Biết ai đang yêu cầu và người đó có quyền đại diện cho ai.
-2. **Đúng dữ liệu và phạm vi:** Chỉ tìm dữ liệu liên quan tới chủ thể đã xác minh; xem xét quyền của người khác và ngoại lệ hợp lệ.
-3. **Đúng người nhận và kênh:** Chỉ giao dữ liệu tới điểm nhận đã được xác thực, bảo vệ, có kiểm soát.
-4. **Đúng vòng đời:** Truy cập, link, token, bản sao và tài khoản dịch vụ chỉ tồn tại trong khoảng cần thiết; có bằng chứng và cơ chế xử lý sai sót.
+1. **Right subject and authority:** Know who is asking and whom they are authorized to represent.
+2. **Right data and scope:** Retrieve only data linked to the verified subject; account for others’ rights and valid exceptions.
+3. **Right recipient and channel:** Deliver data only to an authenticated, protected, controlled endpoint.
+4. **Right lifecycle:** Access, links, tokens, working copies, and service accounts exist only as long as needed, backed by evidence and error recovery.
 
-Những nguyên tắc này phải xuất hiện **cả ở giao diện, backend, hệ thống bên nhận và quy trình hỗ trợ**, không chỉ trong checklist của nhân viên.
+These principles must live **in the UI, backend, downstream systems, and support workflows**, not merely inside a staff checklist.
 
-### 3.1. Sự an toàn không thay thế việc thực hiện quyền
+### 3.1. Security Does Not Replace Rights Fulfillment
 
-Không được giải quyết nguy cơ lộ dữ liệu bằng cách **tự động từ chối mọi yêu cầu**, yêu cầu ai cũng nộp giấy tờ tùy thân hoặc trì hoãn vô thời hạn. Việc thực hiện quyền và bảo mật dữ liệu là hai nghĩa vụ phải được cân bằng theo luật. Các bước xác minh cần có lý do, tiêu chí và lộ trình thay thế cho trường hợp hợp lệ.
+Never solve leakage risks by **auto-rejecting every request**, forcing everyone to submit government IDs, or stalling indefinitely. Rights fulfillment and data security are dual obligations balanced under law. Verification steps require clear justification, criteria, and fallback paths for legitimate requesters.
 
-### 3.2. Cần đo cả sai cấp và từ chối sai
+### 3.2. Measure Both Over-Disclosure and False Rejections
 
-Một chương trình chỉ theo dõi “không có lần gửi nhầm nào” có thể bỏ sót hệ quả không mong muốn: người có quyền không thể hoàn tất yêu cầu vì quy trình xác minh quá nặng. Cần đo song song **tiết lộ sai người** và **rào cản đối với người yêu cầu hợp lệ**.
+A program tracking only “zero misdeliveries” can miss an unintended harm: rightful users failing to complete requests due to heavy verification hurdles. Measure **wrong-person disclosures** alongside **barriers to legitimate requesters**.
 
-## 4. Mô hình mối đe dọa theo từng giai đoạn yêu cầu
+## 4. Threat Model Across Request Stages
 
 ~~~mermaid
 flowchart LR
-    A[Người gửi yêu cầu] --> B[Tiếp nhận và định danh]
-    B --> C[Xác minh danh tính/quyền đại diện]
-    C --> D[Ánh xạ đúng hồ sơ/dữ liệu]
-    D --> E[Truy xuất đa nguồn]
-    E --> F[Rà soát nội dung và người thứ ba]
-    F --> G[Đóng gói, kiểm tra người nhận]
-    G --> H[Phân phối qua kênh an toàn]
-    H --> I[Thu hồi truy cập, xóa tệp tạm]
-    I --> J[Hậu kiểm và giải trình]
+    A[Requester] --> B[Intake & identification]
+    B --> C[Identity/authority verification]
+    C --> D[Correct profile/data mapping]
+    D --> E[Multi-source retrieval]
+    E --> F[Content & third-party review]
+    F --> G[Packaging & recipient check]
+    G --> H[Secure channel distribution]
+    H --> I[Revoke access, purge temp files]
+    I --> J[Post-audit & accountability]
 ~~~
 
-| Giai đoạn | Mối đe dọa | Kiểm soát ưu tiên |
+| Stage | Threat | Priority Control |
 | --- | --- | --- |
-| Tiếp nhận | Mạo danh, phishing, giả email | Kênh đã xác minh; không dựa vào tên hiển thị |
-| Xác minh | Kẻ tấn công biết thông tin dễ đoán | Chọn bằng chứng đủ mạnh theo rủi ro |
-| Ánh xạ hồ sơ | Trùng tên, email dùng chung, hợp nhất sai | ID ổn định và liên kết có bằng chứng |
-| Truy xuất | Query không giới hạn tenant, join sai | Least privilege, ràng buộc subject/tenant trong truy vấn |
-| Rà soát | Tài liệu chứa dữ liệu người khác | Review, redaction và đánh giá ngoại lệ |
-| Đóng gói | Trộn kết quả hai case, đặt tên file nhầm | Case ID, kiểm tra manifest, cách ly staging |
-| Phân phối | Gửi nhầm, link công khai, token rò rỉ | Kiểm tra người nhận, hạn link, kiểm soát quyền |
-| Đóng case | Tệp ở thư mục chia sẻ, quyền chưa thu hồi | TTL, dọn tệp, hết hạn phiên/token |
-| Hậu kiểm | Không biết ai tải hoặc bản nào được gửi | Audit tối thiểu, cảnh báo bất thường |
+| Intake | Impersonation, phishing, spoofed email | Verified channels; never trust display names |
+| Verification | Attacker knows guessable personal details | Choose risk-proportionate evidence |
+| Profile mapping | Duplicate names, shared emails, bad merges | Stable IDs and evidence-backed linkage |
+| Retrieval | Unscoped tenant queries, faulty joins | Least privilege; subject/tenant predicates in queries |
+| Review | Documents containing others’ data | Review, redaction, and exception assessment |
+| Packaging | Mixing outputs of two cases, misnamed files | Case IDs, manifest checks, isolated staging |
+| Distribution | Misdelivery, public links, leaked tokens | Recipient checks, link TTL, access control |
+| Case closure | Files left in shared folders, unrevoked access | TTL, cleanup, session/token expiry |
+| Post-audit | Unknown who downloaded or which version sent | Minimal audit trail, anomaly alerting |
 
-Thiết kế tốt tạo **nhiều lớp kiểm tra độc lập**. Chỉ dựa vào một lần nhân viên nhìn tên người nhận ở cuối quy trình là chưa đủ.
+Good design layers **independent checks**. Relying solely on a staff member glancing at a recipient name at the end is insufficient.
 
-## 5. Phân biệt identification, authentication, authority và authorization
+## 5. Distinguishing Identification, Authentication, Authority, and Authorization
 
-Bốn khái niệm dễ bị dùng lẫn nhau.
+Four concepts are often conflated:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Identification – xác định danh tính** | Người yêu cầu tự nhận là ai? | “Tôi là học viên có mã L102” |
-| **Authentication – xác thực** | Có bằng chứng hợp lý rằng người gửi thật sự kiểm soát danh tính/tài khoản đó? | Đăng nhập bằng cơ chế xác thực được chấp nhận |
-| **Authority – thẩm quyền đại diện** | Người này có quyền thay mặt chủ thể khác không? | Ủy quyền hợp lệ hoặc quan hệ đại diện theo luật |
-| **Authorization – ủy quyền truy cập** | Người đã xác thực được phép xem dữ liệu nào, hành động nào? | Chỉ tải dữ liệu cá nhân thuộc case đã xác minh |
+| **Identification** | Who does the requester claim to be? | “I am learner ID L102.” |
+| **Authentication** | Is there reasonable proof the sender controls that identity/account? | Signing in with an accepted authentication mechanism. |
+| **Authority** | Does this person have the right to act on another subject’s behalf? | Valid power of attorney or statutory representation. |
+| **Authorization** | What data and actions may the authenticated person access? | Downloading only personal data tied to the verified case. |
 
-### 5.1. Biết mã học viên không chứng minh quyền
+### 5.1. Knowing a Student ID Does Not Prove Rights
 
-Mã học viên có thể in trên thẻ, xuất hiện trong tài liệu lớp hoặc email. Một người nhập đúng tên, ngày sinh và mã học viên chưa chắc có quyền xem hồ sơ. Cần đánh giá chất lượng bằng chứng, đặc biệt với dữ liệu nhạy cảm.
+Student IDs may be printed on cards, class rosters, or emails. Entering a matching name, birth date, and student ID does not guarantee entitlement to view records. Assess evidence quality, especially for sensitive data.
 
-### 5.2. Đăng nhập đúng tài khoản không mặc nhiên có quyền của người khác
+### 5.2. Valid Login Does Not Grant Another Person’s Rights
 
-Giáo viên đăng nhập vào hệ thống và có quyền xem bài nộp để chấm điểm không tự động được yêu cầu/tải **toàn bộ hồ sơ đời tư** của học viên. Thẩm quyền theo nhiệm vụ khác với quyền đại diện thực hiện quyền dữ liệu.
+An instructor signed in to grade submissions cannot automatically request or download **a learner’s entire private dossier**. Role-based job access differs from authority to exercise data rights on someone’s behalf.
 
-### 5.3. Người có thẩm quyền cũng chỉ cần phạm vi phù hợp
+### 5.3. Authorized Representatives Have Bounded Scope
 
-Một người đại diện có thể có thẩm quyền với một số hoạt động nhưng không nhất thiết được xem tất cả thông tin riêng tư ở mọi bối cảnh. Phải xem văn bản/điều kiện đại diện và quyền của chủ thể, nhất là trẻ em hoặc người dễ bị tổn thương.
+A representative may hold authority for certain activities without being entitled to view every private detail across all contexts. Examine the authorization instrument/conditions and the subject’s own rights, particularly for children or vulnerable individuals.
 
-## 6. Xác minh danh tính tương xứng với rủi ro
+## 6. Risk-Proportionate Identity Verification
 
-**Xác minh càng nhiều dữ liệu không đồng nghĩa càng an toàn.** Việc đòi ảnh giấy tờ, thông tin sinh trắc hoặc địa chỉ cư trú cho mọi yêu cầu có thể tạo rủi ro mới và làm khó người có quyền.
+**More verification data does not automatically mean greater safety.** Demanding ID scans, biometrics, or home addresses for every request creates new risks and burdens rightful individuals.
 
-Theo **GDPR Điều 12(6)**, khi controller có nghi ngờ hợp lý về danh tính người đưa ra yêu cầu quyền, controller có thể yêu cầu **thông tin bổ sung cần thiết** để xác nhận danh tính. Đây không phải giấy phép đòi giấy tờ ở mọi trường hợp.
+Under **GDPR Article 12(6)**, where the controller has reasonable doubts concerning the identity of the natural person making a rights request, it may request **additional information necessary** to confirm identity. This is not a license to demand ID documents in every scenario.
 
-### 6.1. Ma trận mức xác minh gợi ý
+### 6.1. Suggested Verification Matrix
 
-| Tình huống | Nguy cơ | Phương án cân nhắc |
+| Situation | Risk | Options to Consider |
 | --- | --- | --- |
-| Người dùng đang đăng nhập, phiên vừa xác thực, yêu cầu thông tin hồ sơ thông thường | Thấp hơn nếu phiên đáng tin | Tận dụng xác thực hiện tại và giao trong cổng |
-| Người dùng yêu cầu qua email không liên kết hoặc chỉ nêu tên | Có thể mạo danh | Xác thực quyền kiểm soát tài khoản/kênh đã biết phù hợp |
-| Xuất dữ liệu sức khỏe hoặc hồ sơ nhạy cảm | Hậu quả cao nếu lộ | Xác thực tăng cường tương xứng, kiểm tra kênh nhận |
-| Người dùng mất thiết bị hoặc email cũ | Khó chứng minh bằng kênh cũ | Quy trình phục hồi có kiểm soát, nhiều bằng chứng phù hợp |
-| Người đại diện yêu cầu thay trẻ em hoặc người khác | Nguy cơ sai thẩm quyền | Kiểm tra danh tính và căn cứ đại diện đúng phạm vi |
-| Hệ thống phát hiện nhiều yêu cầu bất thường | Nguy cơ chiếm đoạt tài khoản hoặc lạm dụng | Review bổ sung, giới hạn truy cập và chống tự động hóa khi phù hợp |
+| Logged-in user, freshly authenticated session, requesting routine profile info | Lower if session is trustworthy | Leverage current authentication and deliver inside portal |
+| User emailing from an unlinked address or stating only a name | Impersonation risk | Verify control over known account/channel appropriately |
+| Exporting health data or sensitive records | High impact if leaked | Proportionate step-up authentication and delivery checks |
+| User lost old device or email | Hard to verify via legacy channel | Controlled recovery flow with multiple suitable signals |
+| Representative acting for a child or another person | Wrong-authority risk | Verify identity and scoped representation grounds |
+| System detects bursts of anomalous requests | Account takeover or abuse risk | Extra review, rate limits, anti-automation where appropriate |
 
-Bảng này không đặt một phương pháp xác thực bắt buộc cho mọi luật. Nhóm privacy, an toàn thông tin và chủ sở hữu sản phẩm cần đánh giá **mức nhạy cảm, cách thức gửi, độ tin cậy của phiên và khả năng người dùng hợp lệ thực hiện quyền**.
+This matrix does not mandate one universal auth method across all laws. Privacy, security, and product owners must weigh **sensitivity, submission context, session reliability, and feasibility for legitimate users**.
 
-### 6.2. Xác minh qua email cần thận trọng
+### 6.2. Caution with Email Verification
 
-Việc một email có vẻ giống địa chỉ trong hồ sơ không đủ khi:
+An email address appearing to match a file record is insufficient when:
 
-- Tên hiển thị bị giả mạo.
-- Email người dùng đã đổi hoặc bị chiếm quyền.
-- Địa chỉ là hộp thư dùng chung của gia đình/nhóm.
-- Một nhân viên đã gõ nhầm địa chỉ.
-- Hệ thống tự điền địa chỉ cũ không còn do người dùng kiểm soát.
+- Display names are spoofed.
+- The user’s email changed or was compromised.
+- The address is a shared family or group inbox.
+- Staff mistyped the address on record.
+- Systems auto-fill an outdated address no longer controlled by the user.
 
-Trong trường hợp nhạy cảm, nên gắn việc bàn giao với **kênh đã xác thực**, có xác nhận phù hợp về điểm nhận, thay vì chỉ tin chuỗi ký tự email.
+For sensitive cases, bind delivery to an **authenticated channel** with proper destination confirmation rather than trusting an email string alone.
 
-### 6.3. Không yêu cầu mật khẩu hoặc bí mật qua hỗ trợ
+### 6.3. Never Request Passwords or Secrets via Support
 
-Nhân viên không nên xin mật khẩu đăng nhập, mã OTP còn hiệu lực hoặc khóa khôi phục bằng email/chat. Cơ chế xác minh phải được thiết kế để **chứng minh danh tính mà không chuyển bí mật xác thực cho nhân viên**.
+Staff must never ask for login passwords, active OTPs, or recovery keys via email or chat. Verification must **prove identity without passing authentication secrets to staff**.
 
-## 7. Quyền đại diện, trẻ em và các quan hệ đặc biệt
+## 7. Representation Authority, Children, and Special Relationships
 
-Không phải người quen, người thân, giáo viên hay người quản lý nào cũng có thẩm quyền xem dữ liệu cá nhân đầy đủ của một người.
+Acquaintances, relatives, teachers, or managers do not automatically possess authority to view someone’s full personal data.
 
-### 7.1. Các tình huống cần phân biệt
+### 7.1. Scenarios to Distinguish
 
-- **Người giám hộ/người đại diện theo pháp luật** của trẻ trong phạm vi điều kiện áp dụng.
-- **Người đại diện theo ủy quyền** với phạm vi và thời hạn cụ thể.
-- **Người hỗ trợ kỹ thuật** chỉ có nhiệm vụ khôi phục tài khoản.
-- **Giảng viên** được xem dữ liệu học tập để dạy nhưng không mặc nhiên được xem thông tin y tế.
-- **Người sử dụng lao động/đối tác đào tạo** có vai trò riêng đối với một phần hồ sơ.
-- **Người thân có email liên hệ khẩn cấp** nhưng không mặc định có quyền nhận bản sao toàn bộ dữ liệu.
+- **Legal guardians/representatives** of a child within applicable statutory limits.
+- **Authorized agents** with explicit scope and validity periods.
+- **Technical support** tasked solely with account recovery.
+- **Instructors** permitted to view academic data for teaching, not medical records by default.
+- **Employers/training partners** holding distinct roles over portions of records.
+- **Relatives listed as emergency contacts**, who carry no default entitlement to full data exports.
 
-### 7.2. Quy trình kiểm tra thẩm quyền
+### 7.2. Authority Verification Workflow
 
-1. Xác định **ai là chủ thể dữ liệu** và **ai đang gửi yêu cầu**.
-2. Kiểm tra loại quan hệ được viện dẫn và văn bản/điều kiện áp dụng.
-3. Xác minh danh tính người gửi theo mức tương xứng.
-4. Xác định **phạm vi dữ liệu/quyền** mà người đại diện có thể yêu cầu.
-5. Xem quyền riêng tư độc lập của trẻ/người được đại diện và các giới hạn liên quan.
-6. Chỉ cung cấp qua kênh an toàn cho người được xác định đúng.
-7. Ghi bằng chứng thẩm quyền tối thiểu, có lịch lưu giữ.
+1. Identify **who the data subject is** and **who submitted the request**.
+2. Inspect the invoked relationship and governing document/conditions.
+3. Verify the sender’s identity proportionately.
+4. Determine the **scope of data/rights** the representative may request.
+5. Consider independent privacy rights of the child/represented person and applicable limits.
+6. Deliver only via a secure channel to the verified person.
+7. Record minimal authority evidence with a retention schedule.
 
-### 7.3. Tình huống đại diện hết hiệu lực
+### 7.3. Expired Representation
 
-Một văn bản ủy quyền có thể hết hạn hoặc bị thu hồi. Hệ thống không nên dựa vào một cờ “representative=true” vĩnh viễn; cần quản lý **thời hạn, phạm vi và hiệu lực** phù hợp. Khi quyền đại diện thay đổi, các liên kết tải dữ liệu đã tạo cũng phải được rà soát hoặc thu hồi nếu không còn hợp lệ.
+Authorizations can expire or be revoked. Systems should never rely on a permanent `representative=true` flag; manage **expiry, scope, and active validity**. When authority changes, already-generated download links must also be reviewed or revoked if no longer valid.
 
-## 8. Tìm đúng hồ sơ: nguy cơ trùng tên và nhiều định danh
+## 8. Finding the Right Profile: Duplicate Names and Multiple Identifiers
 
-Một số dữ liệu về cùng người có thể gắn với email cũ, tài khoản cũ, ID thiết bị, mã CRM và định danh của đối tác. Trong khi đó, hai người khác nhau có thể **trùng tên, cùng ngày sinh hoặc cùng địa chỉ gia đình**.
+One person’s records may span old emails, legacy accounts, device IDs, CRM codes, and partner IDs. Meanwhile, two different people may share **the same name, birth date, or family address**.
 
-### 8.1. Không dùng tên hiển thị làm khóa truy xuất
+### 8.1. Never Use Display Name as Retrieval Key
 
-Ví dụ hệ thống có:
+Suppose a system contains:
 
-| Học viên | Tên hiển thị | Mã tài khoản | Email |
+| Learner | Display Name | Account ID | Email |
 | --- | --- | --- | --- |
-| A | Nguyễn An | learner-102 | an.a@example.invalid |
-| B | Nguyễn An | learner-207 | an.b@example.invalid |
+| A | Nguyen An | learner-102 | an.a@example.invalid |
+| B | Nguyen An | learner-207 | an.b@example.invalid |
 
-Nếu nhân viên tìm tên “Nguyễn An” rồi xuất kết quả đầu tiên, rủi ro cao. **Subject reference đã xác minh** phải là cơ sở tra cứu; nếu nguồn không dùng cùng ID, cần ánh xạ có bằng chứng.
+If staff search “Nguyen An” and export the first match, risk is high. A **verified subject reference** must anchor lookups; if sources lack a shared ID, use evidence-backed mappings.
 
-### 8.2. Bằng chứng liên kết dữ liệu
+### 8.2. Evidence-Backed Data Linkage
 
-Một hồ sơ liên kết có thể dựa trên:
+Profile linkage can rely on:
 
-- Lịch sử thay đổi email đã được xác minh.
-- Mapping tài khoản qua quá trình di trú đã kiểm tra.
-- Liên kết ID nhà cung cấp được tạo trong quy trình tích hợp tin cậy.
-- Bằng chứng quản lý tài khoản, không phải chỉ trùng tên.
-- Bước xác minh bổ sung khi cần cho trường hợp mơ hồ.
+- Verified email change history.
+- Audited account migration mappings.
+- Provider ID links established during trusted integration flows.
+- Account-control evidence rather than mere name matches.
+- Extra verification steps for ambiguous cases.
 
-Một phép join có **khả năng đúng cao** chưa đủ khi hậu quả của việc gộp nhầm có thể nghiêm trọng. Cần quy định ngưỡng tin cậy và đưa các trường hợp mơ hồ tới review, thay vì xuất theo suy đoán.
+A **high-probability** join is not enough when mismerging causes severe harm. Set confidence thresholds and route ambiguous cases to manual review instead of guessing.
 
-### 8.3. Không tạo hồ sơ giám sát toàn diện chỉ để dễ trả lời quyền
+### 8.3. Do Not Build Universal Surveillance Profiles Just to Answer Rights
 
-Identity mapping nên dùng liên kết đã có và cần thiết, bảo vệ quyền truy cập. Xây thêm một “global tracking ID” để nối mọi hành vi người dùng có thể làm tăng rủi ro privacy. Cần thiết kế **khả năng tìm đúng dữ liệu** đồng thời **tránh liên kết dữ liệu ngoài mục đích hợp lệ**.
+Identity mapping should leverage existing necessary links under strict access controls. Building a “global tracking ID” stitching all user behavior together increases privacy risk. Design for **accurate retrieval** while **avoiding out-of-purpose data linking**.
 
-## 9. Cách ly tenant và quyền truy cập ở hệ thống nhiều tổ chức
+## 9. Tenant Isolation and Access Control in Multi-Organization Systems
 
-Một nền tảng học có thể phục vụ nhiều trường học, doanh nghiệp hoặc tổ chức. Người quản lý của trường A được xử lý hồ sơ học viên thuộc phạm vi thẩm quyền, nhưng không thể tra cứu dữ liệu của trường B chỉ vì các bảng nằm chung cơ sở dữ liệu.
+A learning platform may serve multiple schools, companies, or organizations. School A’s manager may handle learners within their authority, but must never look up School B’s data simply because rows share database tables.
 
-### 9.1. Lỗi phổ biến
+### 9.1. Common Vulnerability
 
-Một API xuất dữ liệu nhận đầu vào:
+An export API accepts:
 
 ~~~text
 GET /privacy/export?learner_id=102
 ~~~
 
-Nếu backend chỉ kiểm tra rằng người gửi có đăng nhập, không kiểm tra **tài khoản, tenant, quyền đại diện và phạm vi yêu cầu**, người gửi có thể đổi ID để lấy dữ liệu khác. Đây là kiểu rủi ro **Broken Object Level Authorization (BOLA/IDOR)**.
+If the backend checks only that the caller is logged in—without checking **account, tenant, representation authority, and request scope**—callers can swap IDs to pull others’ data. This is **Broken Object Level Authorization (BOLA/IDOR)**.
 
-### 9.2. Nguyên tắc truy xuất an toàn
+### 9.2. Secure Retrieval Principles
 
-Cần kiểm tra tại backend:
+Enforce in the backend:
 
-1. Phiên/yêu cầu được xác thực phù hợp.
-2. Subject được xác định từ trạng thái đã xác minh, không tin trực tiếp ID do client nhập.
-3. Tenant và vai trò của người yêu cầu phù hợp với tài nguyên.
-4. Quyền đại diện cụ thể nếu truy cập thay người khác.
-5. Phạm vi case cho phép hệ thống truy xuất dữ liệu gì.
-6. Mọi truy vấn tới adapter và provider dùng cùng giới hạn subject/tenant.
-7. Kết quả được rà soát trước khi phân phối.
+1. Session/request is properly authenticated.
+2. Subject derives from verified state, never trusting raw client-supplied IDs.
+3. Requester’s tenant and role match the target resource.
+4. Specific representative authority checked if acting for another person.
+5. Case scope defines which data categories may be queried.
+6. All queries to adapters and providers enforce the same subject/tenant constraints.
+7. Outputs undergo review prior to distribution.
 
-### 9.3. Pseudocode kiểm tra quyền
+### 9.3. Authorization Check Pseudocode
 
 ~~~text
 function getPrivacyExport(request, case):
@@ -269,28 +269,28 @@ function getPrivacyExport(request, case):
     return sendToRestrictedReviewWorkspace(data)
 ~~~
 
-Đây là ví dụ mô tả, chưa phải code production. Ngoài kiểm tra quyền, hệ thống còn cần rà soát dữ liệu người khác, giới hạn hợp lệ và kênh bàn giao.
+This is an illustrative example, not production code. Beyond permission checks, systems still require third-party content review, valid restriction handling, and secure delivery checks.
 
-### 9.4. Không để frontend quyết định quyền
+### 9.4. Never Let Frontend Enforce Permissions
 
-Ẩn nút xuất dữ liệu của học viên B trên giao diện là chưa đủ. Backend, job bất đồng bộ, API download và storage phải kiểm tra lại quyền. Một tài khoản có thể gửi request trực tiếp mà không qua các thao tác frontend.
+Hiding Learner B’s export button in the UI is insufficient. Backends, async jobs, download APIs, and storage layers must re-verify permissions. Any account can call endpoints directly bypassing frontend UI controls.
 
-## 10. Gắn ràng buộc case – subject – scope – recipient
+## 10. Binding Case – Subject – Scope – Recipient
 
-Một lỗi khó phát hiện xảy ra khi các hệ thống xử lý yêu cầu lưu các thuộc tính tách rời:
+Subtle bugs occur when rights systems store attributes loosely:
 
-- Case ID đúng.
-- Subject ID đúng ở một bước nhưng bị thay bởi bộ lọc UI.
-- File xuất đúng dữ liệu nhưng gắn nhầm tên.
-- Email nhận được chỉnh ở bước cuối.
-- Link tải chỉ kiểm tra người có link.
+- Correct case ID.
+- Subject ID correct in one step, altered later by a UI filter.
+- Export file contains the right data under the wrong filename.
+- Recipient email edited at the final step.
+- Download link checks only possession of the URL.
 
-Để giảm rủi ro, nên xem **case, người yêu cầu, chủ thể dữ liệu, phạm vi được duyệt, phiên bản phản hồi và kênh nhận** như một tập ràng buộc xuyên suốt quy trình.
+To lower risk, treat **case, requester, data subject, approved scope, response version, and delivery destination** as a unified binding throughout the workflow.
 
-### 10.1. Mô hình dữ liệu kiểm soát minh họa
+### 10.1. Illustrative Control Data Model
 
 ~~~yaml
-# Ví dụ học tập, không phải schema bắt buộc.
+# Educational example, not a mandatory schema.
 case_id: dsar-case-example-101
 right_type: access
 requester_ref: authenticated_requester_101
@@ -315,48 +315,48 @@ audit:
   retention: approved_schedule
 ~~~
 
-Giá trị **pending_review** phải được hoàn thiện trước khi gói được chuyển sang trạng thái có thể phát hành. Trường recipient không nên chỉ là một chuỗi email có thể sửa mà không qua xác nhận.
+`pending_review` values must be resolved before a package can move to releasable status. The `recipient` field must never be a free-text email string editable without re-verification.
 
-### 10.2. Kiểm tra chéo trước khi phát hành
+### 10.2. Cross-Checks Prior to Release
 
-Một bước phê duyệt nên so sánh:
+An approval gate should compare:
 
-- Chủ thể của yêu cầu sau xác minh.
-- Chủ thể trong metadata của từng nguồn dữ liệu.
-- Tenant và phạm vi.
-- ID gói/tệp cùng phiên bản được duyệt.
-- Điểm nhận cuối và cơ chế xác thực điểm nhận.
-- Tình trạng redaction, kiểm tra nội dung và các ngoại lệ.
-- Thời hạn truy cập và cách dọn dữ liệu.
+- Post-verification request subject.
+- Subject in metadata from every data source.
+- Tenant and scope.
+- Package/file ID and approved version.
+- Final destination and recipient authentication mechanism.
+- Redaction status, content inspection, and exceptions.
+- Access expiry and cleanup schedule.
 
-Nếu bất kỳ ràng buộc nào không khớp, **dừng giao** để điều tra thay vì tự chọn “có vẻ gần nhất”.
+If any binding mismatches, **halt release** to investigate rather than picking “what looks closest.”
 
-## 11. Thu thập dữ liệu đa nguồn mà không trộn hai hồ sơ
+## 11. Multi-Source Data Collection Without Mixing Profiles
 
-Một yêu cầu quyền có thể kéo dữ liệu từ CSDL học tập, CRM, ticket hỗ trợ, logs, kho phân tích, nhà cung cấp email và AI. Mỗi nguồn có schema và định danh khác nhau.
+A rights request can pull from learning DBs, CRMs, support tickets, logs, analytics warehouses, email providers, and AI systems. Each source carries its own schema and identifiers.
 
 ~~~mermaid
 flowchart TD
-    A[Case đã xác minh] --> B[Identity/tenant binding]
-    B --> C[DSAR orchestrator giới hạn quyền]
+    A[Verified case] --> B[Identity/tenant binding]
+    B --> C[Least-privilege DSAR orchestrator]
     C --> D[Account adapter]
     C --> E[Learning adapter]
     C --> F[Support/CRM adapter]
     C --> G[Analytics/AI adapter]
     C --> H[Processor adapter]
-    D --> I[Staging riêng theo case]
+    D --> I[Per-case isolated staging]
     E --> I
     F --> I
     G --> I
     H --> I
-    I --> J[Kiểm tra subject, tenant, nguồn và redaction]
-    J --> K[Gói dữ liệu được duyệt]
-    K --> L[Bàn giao có xác thực và hết hạn]
+    I --> J[Verify subject, tenant, sources & redaction]
+    J --> K[Approved data package]
+    K --> L[Authenticated, expiring delivery]
 ~~~
 
-### 11.1. Một adapter phải biết giới hạn của mình
+### 11.1. Adapters Must Know Their Boundaries
 
-Một adapter không nên trả mọi record có cùng tên hiển thị. Kết quả có thể kèm metadata giúp review:
+An adapter must never return every record sharing a display name. Outputs can carry review metadata:
 
 ~~~json
 {
@@ -378,174 +378,174 @@ Một adapter không nên trả mọi record có cùng tên hiển thị. Kết 
 }
 ~~~
 
-Đây là dữ liệu giả lập. Với hệ thống thật, metadata không thay thế quyền và kiểm chứng nội dung, nhất là khi nguồn có ID lỗi hoặc dữ liệu nhập thủ công.
+This is mock data. In real systems, metadata does not replace access control and content validation, especially where sources contain faulty IDs or manually entered values.
 
-### 11.2. Giữ ranh giới giữa các case
+### 11.2. Isolating Cases
 
-Một thư mục staging dùng chung cho mọi yêu cầu có thể dẫn đến:
+A shared staging folder across all requests risks:
 
-- Tệp kết quả case A bị gộp vào case B.
-- File cũ có cùng tên ghi đè file mới.
-- Nhân viên tải nhầm một ZIP.
-- Job retry lấy nhầm output của phiên trước.
+- Case A’s outputs merging into Case B’s package.
+- Older files with identical names overwriting newer files.
+- Staff downloading the wrong ZIP archive.
+- Retry jobs picking up stale output from a prior run.
 
-Nên dùng **định danh case bất biến, vùng lưu cách ly, tên gói không mơ hồ, quyền riêng theo case và kiểm tra manifest**. Không chỉ dựa vào việc đặt tên file gồm tên người dùng.
+Use **immutable case IDs, isolated storage paths, unambiguous package names, per-case permissions, and manifest checks**. Never rely solely on naming files after a user’s name.
 
-## 12. Không tiết lộ dữ liệu của người khác trong một hồ sơ có nhiều người
+## 12. Preventing Third-Party Data Leaks Inside Multi-Person Records
 
-Đúng chủ thể được yêu cầu chưa bảo đảm đúng phạm vi thông tin được gửi. Một tệp bài nhóm, ghi chú giảng viên, email hỗ trợ hoặc chat có thể chứa dữ liệu cá nhân của **nhiều người**.
+Identifying the right requester does not automatically validate disclosing everything in a record. A group project, instructor note, support email, or chat thread may contain personal data of **multiple people**.
 
-### 12.1. Ví dụ bài nhóm
+### 12.1. Group Project Example
 
-Người học A xin bản sao dữ liệu đánh giá bài nhóm. Tài liệu chứa:
+Learner A requests a copy of group assignment evaluations. The document contains:
 
-- Điểm, nhận xét và mức tham gia của A.
-- Email và số điện thoại của B.
-- Nhận xét riêng về C.
-- Thông tin nghiệp vụ của giảng viên.
+- A’s grades, feedback, and participation notes.
+- B’s email and phone number.
+- Private feedback about C.
+- Instructor operational details.
 
-Nếu gửi nguyên tài liệu, A có thể nhận dữ liệu B/C không cần thiết cho quyền của A. Nếu che toàn bộ, A lại có thể không biết những thông tin liên quan chính mình.
+Sending the raw document may leak B and C’s data outside A’s rights. Redacting everything leaves A without meaningful access to their own data.
 
-### 12.2. Đánh giá theo từng phần
+### 12.2. Part-by-Part Assessment
 
-1. Xác định dữ liệu cá nhân **liên quan A**.
-2. Xác định dữ liệu của người khác trong cùng ngữ cảnh.
-3. Đánh giá quyền và tự do của người khác, cùng ngoại lệ pháp lý áp dụng.
-4. Tìm phương án **trích xuất, che hoặc tách** phù hợp mà vẫn bảo đảm nội dung hữu ích.
-5. Kiểm tra bản sau xử lý bằng công cụ và con người khi cần.
-6. Ghi nhận lý do giới hạn ở mức có thể giải trình.
+1. Identify personal data **relating to A**.
+2. Identify other individuals’ data in the same context.
+3. Assess the rights and freedoms of others alongside applicable legal exceptions.
+4. Choose **extraction, redaction, or separation** approaches preserving useful content.
+5. Check the processed copy via tooling and human review when needed.
+6. Document limitation grounds to an accountable standard.
 
-Theo **GDPR Điều 15(4)**, quyền nhận bản sao không được ảnh hưởng bất lợi tới quyền và tự do của người khác. Quy định này **không cho phép từ chối toàn bộ một cách tự động** khi tài liệu có dữ liệu hỗn hợp; cần đánh giá các biện pháp phù hợp và luật áp dụng.
+Under **GDPR Article 15(4)**, the right to obtain a copy shall not adversely affect the rights and freedoms of others. This rule **does not permit blanket automatic refusal** whenever mixed data appears; proportionate measures and applicable law must be evaluated.
 
-### 12.3. Redaction phải thật sự loại được nội dung khỏi bản xuất
+### 12.3. Redaction Must Truly Remove Content from Exports
 
-Với PDF, ảnh hoặc tài liệu điện tử, đặt một hình chữ nhật đen đè lên chữ đôi khi vẫn để phần văn bản bên dưới có thể **copy, tìm kiếm hoặc trích xuất**. Cần dùng cơ chế redaction thật và kiểm tra lớp văn bản, metadata, ghi chú, lịch sử chỉnh sửa hoặc tệp đính kèm.
+In PDFs, images, or electronic documents, drawing a black rectangle over text often leaves underlying text **copyable, searchable, or extractable**. Use true redaction tools and inspect text layers, metadata, comments, edit histories, and embedded attachments.
 
-Với file CSV/JSON, không chỉ giấu cột trong giao diện khi trường vẫn nằm trong file tải. Với ảnh, kiểm tra metadata và nội dung ở vùng bị che. Đối với bản xuất có nguy cơ cao, cần **kiểm tra lại file thành phẩm** như một người nhận thực sự có thể mở, tìm và trích nội dung.
+For CSV/JSON files, do not merely hide columns in the UI while leaving fields in the downloadable payload. For images, inspect metadata and masked regions. For high-risk exports, **inspect the final deliverable** exactly as a recipient opening, searching, and extracting it would.
 
-## 13. Rà soát dữ liệu nhạy cảm và trường kỹ thuật nguy hiểm
+## 13. Reviewing Sensitive Data and Dangerous Technical Fields
 
-Một bản sao dữ liệu cá nhân có thể vô tình chứa token xác thực, cookie phiên, khóa API, mật khẩu trong ghi chú hỗ trợ, đường dẫn lưu trữ nội bộ hoặc dữ liệu đặc biệt nhạy cảm.
+A personal data copy might inadvertently capture auth tokens, session cookies, API keys, passwords pasted into support notes, internal storage paths, or highly sensitive attributes.
 
-### 13.1. Nguyên tắc cân bằng
+### 13.1. Balancing Principle
 
-Không nên tùy tiện xóa nội dung chỉ vì có vẻ bất lợi cho tổ chức, nhưng cũng **không gửi bí mật kỹ thuật còn hiệu lực qua kênh thiếu kiểm soát**. Cần đánh giá dữ liệu có thuộc phạm vi quyền, có giới hạn hợp pháp nào, có thể cung cấp thông tin hữu ích theo phương án an toàn khác không.
+Never strip content arbitrarily just because it looks unflattering to the organization, yet **never transmit live technical secrets over uncontrolled channels**. Assess whether fields fall within rights scope, what valid limits apply, and whether useful information can be delivered through safer representations.
 
-### 13.2. Những trường cần kiểm tra đặc biệt
+### 13.2. Fields Requiring Special Inspection
 
-| Loại nội dung | Nguy cơ | Hướng xử lý |
+| Content Type | Risk | Handling Direction |
 | --- | --- | --- |
-| Token phiên hoặc liên kết reset password | Chiếm đoạt tài khoản nếu rò rỉ | Tránh ghi nhận từ đầu; bảo vệ hoặc vô hiệu hóa token, đánh giá phạm vi cung cấp |
-| Password hoặc secret trong ticket | Lộ tài khoản/hệ thống | Xử lý sự cố bảo mật; không xuất thô mặc định |
-| Thông tin sức khỏe | Tác động riêng tư cao | Xác minh/kênh giao tăng cường theo rủi ro |
-| Dữ liệu trẻ em | Tổn hại đáng kể khi lộ | Xác minh quyền đại diện và kênh phù hợp |
-| Danh sách email người khác | Tiết lộ trái phạm vi | Redaction hoặc tách dữ liệu |
-| Địa chỉ, vị trí, lịch sử hoạt động | Có thể suy ra đời tư | Chỉ giao cho người có quyền và đúng phạm vi |
-| Định danh nhà cung cấp | Có thể gây liên kết chéo hoặc tiết lộ bí mật | Đánh giá thông tin cần cung cấp và cách giải nghĩa |
-| Ghi chú điều tra | Có thể có thông tin người khác hoặc ngoại lệ | Rà soát điều khoản luật phù hợp; không tự từ chối toàn bộ |
+| Session tokens or password-reset links | Account takeover if leaked | Avoid logging initially; protect/invalidate tokens, assess disclosure scope |
+| Passwords or secrets inside tickets | Account/system compromise | Treat as security incident; do not export raw by default |
+| Health information | High privacy impact | Risk-proportionate step-up verification and delivery channel |
+| Children’s data | Significant harm if exposed | Verify representative authority and suitable channel |
+| Lists of others’ emails | Out-of-scope disclosure | Redact or split records |
+| Addresses, location, activity logs | Can reveal private life | Deliver only to authorized recipients within scope |
+| Vendor identifiers | Risk of cross-linking or secret exposure | Evaluate disclosable details and meaningful explanation |
+| Investigation notes | May contain others’ data or legal exceptions | Review applicable statutory clauses; avoid blanket refusal |
 
-### 13.3. Không đưa dữ liệu thừa vào gói “cho chắc”
+### 13.3. Never Pad Packages with Extra Data “Just to Be Safe”
 
-Một phản hồi về trạng thái nhận bản tin có thể chỉ cần trạng thái, lịch sử lựa chọn và thông tin xử lý liên quan. Không cần xuất cả hệ thống marketing và danh sách liên hệ khác. **Tối thiểu hóa trong bước bàn giao** giúp giảm hậu quả nếu có lỗi gửi nhầm.
+A reply about newsletter subscription status may only need status, preference history, and relevant processing metadata. Do not dump the entire marketing platform or other contacts. **Minimization at handoff** limits fallout from any misdelivery.
 
-## 14. Cung cấp dữ liệu qua cổng tự phục vụ
+## 14. Delivering Data via a Self-Service Portal
 
-Một **cổng tự phục vụ** có thể là kênh an toàn nếu được thiết kế đúng, nhưng tên gọi “portal” không tự chứng minh rằng quyền đã chặt.
+A **self-service portal** can be a secure channel when engineered properly, though calling something a “portal” does not prove tight authorization.
 
-### 14.1. Kiểm soát cần xem xét
+### 14.1. Controls to Consider
 
-- Người dùng phải **được xác thực phù hợp** với dữ liệu nhạy cảm sẽ tải.
-- Backend kiểm tra **đúng subject và case** khi yêu cầu tạo gói.
-- Backend **kiểm tra lại quyền lúc tải**, không chỉ lúc tạo link.
-- Gói được gắn với người yêu cầu và phạm vi đã duyệt.
-- Không cho đổi ID case/tệp để truy cập gói của người khác.
-- Phiên tải có thời hạn, các cơ chế bảo vệ phiên và chính sách thiết bị phù hợp.
-- Link tải không hiện trong trang/công cụ mà bên không có quyền có thể truy cập.
-- Gói có thời hạn khả dụng và được xóa khỏi staging theo lịch.
-- Có nhật ký hành động ở mức cần cho điều tra/giải trình.
+- Users must **authenticate appropriately** for the sensitivity of data downloaded.
+- Backend verifies **exact subject and case** when package creation is requested.
+- Backend **re-checks permissions at download time**, not only at link creation.
+- Packages are bound to the requester and approved scope.
+- Changing case/file IDs must never expose another person’s package.
+- Download sessions enforce timeouts, session protections, and suitable device policies.
+- Download links never appear in pages or tools accessible to unauthorized parties.
+- Packages expire and purge from staging on schedule.
+- Action logs capture what is needed for investigation and accountability.
 
-### 14.2. Tách quyền xem trạng thái và quyền tải dữ liệu
+### 14.2. Separating Status Viewing from Data Downloading
 
-Một nhân viên hỗ trợ có thể cần xem **case đang xử lý đến đâu** nhưng không cần xem toàn bộ tệp phản hồi chứa dữ liệu nhạy cảm. Nên tạo quyền khác nhau cho:
+A support agent may need to check **case progress** without needing to read the full response file containing sensitive data. Define separate permissions for:
 
-- Xem trạng thái case.
-- Thực hiện xác minh danh tính.
-- Truy vấn/biên soạn dữ liệu.
-- Rà soát redaction và ngoại lệ.
-- Phê duyệt gói.
-- Giao gói cho chủ thể.
-- Xem nhật ký và hậu kiểm.
+- Viewing case status.
+- Performing identity verification.
+- Querying/compiling data.
+- Reviewing redactions and exceptions.
+- Approving packages.
+- Delivering packages to subjects.
+- Viewing logs and post-audits.
 
-**Least privilege** làm giảm rủi ro nhân viên tò mò, tài khoản bị lộ hoặc thao tác nhầm.
+**Least privilege** mitigates risks from curious staff, compromised staff accounts, or operator mistakes.
 
-## 15. Liên kết tải, token và thời hạn truy cập
+## 15. Download Links, Tokens, and Access Expiry
 
-Gửi một đường link có thể tiện lợi, nhưng **link có thể bị chuyển tiếp, chụp màn hình, ghi vào log, lịch sử trình duyệt hoặc hệ thống phân tích**.
+Sending a download link is convenient, yet **links can be forwarded, screenshotted, or recorded in logs, browser histories, and analytics tools**.
 
-### 15.1. Link có phải là “chìa khóa” duy nhất?
+### 15.1. Is the Link the Sole “Key”?
 
-Một URL dựa trên token ngẫu nhiên khó đoán có thể giảm rủi ro đoán URL, nhưng nếu **ai có link cũng tải được**, thì link trở thành một dạng **bearer credential**. Tùy mức nhạy cảm, nên cân nhắc ràng buộc link với **người dùng đã xác thực/case, phạm vi, thời hạn, số lượt hoặc cơ chế xác nhận bổ sung**.
+A URL containing an unguessable random token reduces guessing risk, but if **anyone holding the link can download**, the link becomes a **bearer credential**. Depending on sensitivity, bind links to an **authenticated user/case, scope, expiry window, download limit, or extra confirmation**.
 
-### 15.2. Các biện pháp kỹ thuật minh họa
+### 15.2. Illustrative Technical Safeguards
 
-| Biện pháp | Mục đích | Cảnh báo |
+| Measure | Purpose | Caveat |
 | --- | --- | --- |
-| HTTPS/TLS | Bảo vệ dữ liệu khi truyền | Không ngăn gửi đúng file tới sai người |
-| Token khó đoán | Giảm khả năng đoán link | Không thay thế xác minh và phân quyền |
-| Link hết hạn | Giảm cửa sổ lộ | Link hết hạn vẫn có thể lộ trước khi hết |
-| Kiểm tra quyền ở backend | Ngăn IDOR/BOLA | Không chỉ kiểm tra ở frontend |
-| Link một lần hoặc giới hạn lượt | Hạn chế sử dụng lại khi phù hợp | Cần xử lý download thất bại và trải nghiệm người dùng |
-| Thu hồi link | Khóa truy cập khi phát hiện sai sót | Phải hoạt động được trên storage/CDN/cache liên quan |
-| Gói mã hóa | Hạn chế rủi ro nếu tệp bị chuyển tiếp | Mật khẩu/khóa phải truyền qua kênh riêng phù hợp |
-| Giới hạn thời gian gói tồn tại | Giảm bản sao dữ liệu | Không để bản backup tạm thiếu quản lý |
+| HTTPS/TLS | Protects data in transit | Does not stop sending the right file to the wrong recipient |
+| Unguessable token | Reduces link-guessing | Does not replace verification and authorization |
+| Expiring link | Shrinks exposure window | Links can still leak before expiration |
+| Backend auth checks | Prevents IDOR/BOLA | Never enforce solely on frontend |
+| One-time or capped links | Limits reuse where suitable | Requires handling failed downloads and UX gracefully |
+| Link revocation | Cuts off access upon detecting errors | Must take effect across storage, CDN, and caches |
+| Encrypted packages | Limits risk if file is forwarded | Passwords/keys must travel over an independent appropriate channel |
+| Package TTL | Reduces lingering data copies | Avoid unmanaged temporary backups |
 
-### 15.3. Không để token lộ trong môi trường quan sát
+### 15.3. Keep Tokens Out of Observability Pipelines
 
-Tránh gửi URL đầy đủ chứa token vào analytics, hệ thống crash reporting, referrer, log thông thường hoặc ticket mở rộng. Không tự động gắn toàn bộ URL download vào sự kiện “người dùng đã tải”.
+Never send full download URLs containing tokens into analytics, crash reporting, HTTP referrers, standard logs, or broad tickets. Never attach full download URLs to a “user downloaded” telemetry event.
 
-### 15.4. Quy trình thu hồi phải được thử trước
+### 15.4. Test Revocation Workflows in Advance
 
-Nếu gửi nhầm link, tổ chức cần biết **có thể thu hồi ở đâu**, mất bao lâu để hệ thống thực thi và cache/CDN có tiếp tục phục vụ tệp không. Không nên hứa “đã thu hồi” khi mới tắt một nút trong UI nhưng object trên storage vẫn tải được công khai.
+If a link is misdelivered, teams must know **where revocation happens**, how fast it propagates, and whether caches/CDNs keep serving the object. Never claim “revoked” after toggling a UI flag while the underlying storage object stays publicly downloadable.
 
-## 16. Gửi dữ liệu qua email và các kênh khác
+## 16. Delivering Data via Email and Other Channels
 
-Email thuận tiện nhưng dễ sai người nhận do autocomplete, forwarding, hộp thư dùng chung, địa chỉ cũ hoặc thiết bị/hộp thư bị chiếm quyền.
+Email is convenient yet error-prone due to autocomplete, forwarding, shared mailboxes, stale addresses, or compromised accounts/devices.
 
-### 16.1. Một số mô hình cần cân nhắc
+### 16.1. Models to Consider
 
-- Gửi **thông báo rằng dữ liệu đã sẵn sàng** và yêu cầu người dùng đăng nhập cổng an toàn để tải.
-- Gửi **tệp mã hóa** qua kênh cho phép, truyền thông tin mở tệp qua kênh độc lập phù hợp.
-- Dùng dịch vụ trao đổi tài liệu có **xác thực và thời hạn** nếu chức năng cổng không khả thi.
-- Gửi trực tiếp trong những tình huống được đánh giá có mức rủi ro chấp nhận được và điều kiện pháp lý/kỹ thuật phù hợp.
+- Send a **readiness notification** prompting the user to log into a secure portal to download.
+- Send an **encrypted file** over an approved channel while transmitting decryption credentials via an appropriate independent channel.
+- Use an **authenticated, expiring document-exchange service** if portal capabilities are unavailable.
+- Send directly only in scenarios assessed as acceptable risk under valid legal and technical conditions.
 
-**Không có một kênh nào an toàn tuyệt đối.** Cần đánh giá mức nhạy cảm, khả năng người dùng truy cập, khả năng kiểm soát người nhận và rủi ro lộ.
+**No channel is 100% secure.** Evaluate sensitivity, user accessibility, recipient control, and exposure risk.
 
-### 16.2. Kiểm tra địa chỉ không chỉ là nhìn chuỗi email
+### 16.2. Checking Addresses Means More Than Reading a String
 
-Nếu một email khác địa chỉ đã xác minh, tổ chức không nên tự động dùng nó chỉ vì người yêu cầu gõ trong form. Cần cơ chế xác nhận điểm nhận theo rủi ro.
+If an email differs from the verified address on file, do not use it automatically simply because a requester typed it in a form. Verify destination control based on risk.
 
-Kiểm tra:
+Check:
 
-1. Địa chỉ có liên kết đáng tin với người đã xác minh không?
-2. Đây là email cá nhân, email doanh nghiệp có thể bị quản trị bởi tổ chức khác hay hộp thư dùng chung?
-3. Người gửi có chủ động chọn kênh này không?
-4. Nội dung có dữ liệu của người khác hoặc thông tin đặc biệt nhạy cảm?
-5. Có phương án cổng an toàn ít rủi ro hơn không?
+1. Is the address reliably linked to the verified person?
+2. Is it personal email, corporate email administered by another organization, or a shared inbox?
+3. Did the sender intentionally choose this channel?
+4. Does the payload include third-party data or highly sensitive details?
+5. Is a lower-risk secure portal option available?
 
-### 16.3. Cẩn thận với CC, BCC và nhóm chat
+### 16.3. Watch Out for CC, BCC, and Group Chats
 
-Một yêu cầu hỗ trợ có thể được chuyển trong chuỗi email kèm nhiều người nhận. Gửi file trả lời vào nguyên chuỗi đó có thể tiết lộ dữ liệu cho cả nhóm. Cần **tách kênh liên hệ về trạng thái** khỏi **kênh chuyển dữ liệu cá nhân** và không tự động trả lời tất cả.
+Support requests often circulate in multi-recipient email threads. Replying with an export attachment to the thread can expose data to everyone copied. **Separate status communication channels** from **personal data delivery channels**, and avoid auto-replying all.
 
-Không dùng các kênh chat nhóm rộng hoặc thư mục dùng chung để phát gói DSAR nếu chưa xác định đầy đủ quyền xem và cơ chế thu hồi.
+Never drop DSAR packages into broad group chats or shared folders without verified access controls and revocation.
 
-## 17. Gói phản hồi và kiểm tra trước khi giao
+## 17. Response Packages and Pre-Delivery Checks
 
-Một gói dữ liệu được tạo đúng vẫn có thể gửi nhầm vì **tên file, ID case hoặc bản đính kèm** bị trộn. Cần có quy trình kiểm tra thành phẩm.
+A properly built package can still be misdelivered if **filenames, case IDs, or attachments** get mixed up. Enforce finished-package inspection.
 
-### 17.1. Manifest nội bộ
+### 17.1. Internal Manifest
 
 ~~~yaml
-# Manifest nội bộ minh họa, không gửi nguyên cho người dùng nếu chứa bí mật không cần.
+# Illustrative internal manifest; do not send raw to users if it holds unneeded secrets.
 package_id: pkg_example_101_v2
 case_id: dsar_case_101
 subject_ref: learner_101
@@ -567,214 +567,214 @@ delivery:
   expiry: defined_by_policy
 ~~~
 
-**Ý nghĩa:** Mọi nguồn dữ liệu trong gói phải khớp với subject/tenant đã xác minh, và thông tin người nhận được khóa theo kết quả xác minh. Không tự tin rằng tên tệp có chữ “A” nghĩa nội dung chắc chắn của A.
+**Meaning:** Every source inside the package must match the verified subject and tenant, and the intended recipient is locked to verification results. Never assume a filename reading “A” guarantees the contents belong exclusively to A.
 
-### 17.2. Kiểm tra hai người đối với trường hợp rủi ro cao
+### 17.2. Four-Eyes Review for High-Risk Cases
 
-Một bước người thứ hai rà soát độc lập có thể hữu ích khi:
+An independent second reviewer helps when:
 
-- Gói chứa dữ liệu sức khỏe, trẻ em hoặc nội dung đặc biệt nhạy cảm.
-- Phải ghép dữ liệu từ nhiều hệ thống có mapping phức tạp.
-- Có dữ liệu của người thứ ba cần redaction.
-- Có nhiều người cùng tên, email dùng chung hoặc quan hệ đại diện phức tạp.
-- Xuất số lượng lớn bản ghi hoặc qua kênh không thường dùng.
+- The package holds health, children’s, or especially sensitive data.
+- Data is stitched across multiple systems with complex identity mapping.
+- Third-party content requires redaction.
+- Multiple namesakes, shared emails, or complex representation exist.
+- Large record exports or non-standard delivery channels are used.
 
-**Không nhất thiết** mọi yêu cầu dữ liệu đơn giản phải đợi hai người ký thủ công. Nên chọn kiểm soát theo rủi ro và có thể tự động hóa việc so khớp những ràng buộc có thể kiểm tra máy.
+**Not every simple request** requires two manual signatures. Apply controls proportionate to risk and automate machine-verifiable binding checks where possible.
 
-### 17.3. Hạn chế lỗi do thủ công
+### 17.3. Reducing Manual Human Error
 
-Một nhân viên tải ba tệp cùng tên “response.zip” vào Downloads rồi đính kèm file đầu tiên có thể gây sự cố. Thiết kế công cụ nên **không cho chọn tệp tùy ý từ máy cá nhân**, mà lấy đúng package ID đã duyệt từ staging và khóa recipient được xác minh.
+An agent downloading three files all named `response.zip` into Downloads and attaching the first one causes incidents. Tools should **disallow arbitrary local file selection**, instead pulling the exact approved package ID from staging bound to the verified recipient.
 
-## 18. Thiết kế quy trình hai giai đoạn: chuẩn bị và phát hành
+## 18. Two-Stage Workflow Design: Preparation and Release
 
-Không nên để cùng một bước tự động vừa **gom dữ liệu rộng** vừa **gửi ngay tới người dùng** mà không có kiểm tra tương xứng.
+Never combine **broad data gathering** and **immediate delivery to the user** in one unchecked automated step.
 
-### 18.1. Giai đoạn chuẩn bị
+### 18.1. Preparation Stage
 
-- Xác minh chủ thể và phạm vi.
-- Truy xuất từ nguồn có quyền giới hạn.
-- Gom dữ liệu vào vùng staging riêng theo case.
-- Xử lý bản ghi có người khác, bí mật và ngoại lệ.
-- Đối chiếu đủ nguồn và tính đúng dữ liệu.
-- Tạo manifest và phiên bản phản hồi.
+- Verify subject and scope.
+- Query from least-privilege sources.
+- Assemble data in per-case isolated staging.
+- Handle third-party records, secrets, and exceptions.
+- Reconcile source completeness and accuracy.
+- Generate manifest and response version.
 
-### 18.2. Giai đoạn phát hành
+### 18.2. Release Stage
 
-- Kiểm tra sự phê duyệt phù hợp.
-- Kiểm tra lại **case – subject – recipient – scope**.
-- Tạo đường giao có xác thực và thời hạn.
-- Gửi thông báo ít dữ liệu, không đính kèm nội dung nhạy cảm khi không cần.
-- Ghi nhận lần bàn giao mà không sao chép toàn bộ dữ liệu vào log.
-- Thu hồi và dọn tệp tạm khi hoàn thành.
+- Verify required approvals.
+- Re-check **case – subject – recipient – scope**.
+- Provision authenticated, time-limited delivery.
+- Send minimal notification without attaching sensitive content unnecessarily.
+- Log delivery event without copying full data into logs.
+- Revoke and purge temporary files upon completion.
 
-### 18.3. Khi nào tự động hóa?
+### 18.3. When to Automate?
 
-Một gói dữ liệu đơn giản từ tài khoản đã đăng nhập có thể xử lý tự động nếu kiểm tra được **đúng chủ thể, đúng dữ liệu, không có người khác, đúng kênh**. Trường hợp phức tạp cần review. Mục tiêu là **an toàn và thực hiện quyền kịp thời**, không phải tối đa số bước thủ công.
+A simple data export for a logged-in account can be automated if **right subject, right data, no third-party overlap, and right channel** are programmatically verified. Complex cases demand human review. The goal is **safety and timely rights fulfillment**, not maximizing manual friction.
 
-## 19. Xử lý yêu cầu bất đồng bộ và trạng thái thay đổi
+## 19. Handling Asynchronous Requests and Changing State
 
-DSAR có thể mất thời gian truy xuất từ nhiều hệ thống. Trong khoảng đó:
+DSAR retrieval across systems takes time. Meanwhile:
 
-- Người dùng đổi email hoặc tài khoản.
-- Người đại diện bị thu hồi quyền.
-- Case được gán cho nhân viên khác.
-- Gói được tạo nhiều phiên bản.
-- Vendor gửi dữ liệu muộn.
-- Quyền truy cập hoặc phạm vi yêu cầu thay đổi.
-- Job cũ hoàn tất sau khi case đã đóng.
+- Users change emails or accounts.
+- Representatives have authority revoked.
+- Cases get reassigned to new staff.
+- Packages undergo multiple versions.
+- Vendors return data late.
+- Access rights or request scope change.
+- Stale jobs finish after case closure.
 
-### 19.1. Chống kết quả cũ ghi đè kết quả mới
+### 19.1. Preventing Stale Results from Overwriting Newer Versions
 
-Mỗi gói nên có **case ID, phiên bản và trạng thái phát hành**. Job trễ với kết quả phiên bản 1 không được tự thay thế gói phiên bản 2 đã rà soát; việc retry không được gửi lại link hoặc email sau khi gói đã thu hồi.
+Every package needs **case ID, version, and release state**. Late jobs delivering Version 1 must never overwrite reviewed Version 2 packages; retries must never resend links or emails after a package is revoked.
 
-### 19.2. Kiểm tra quyền tại thời điểm giao
+### 19.2. Checking Permissions at Delivery Time
 
-Một người được ủy quyền lúc đầu nhưng ủy quyền hết hiệu lực trước khi tải: hệ thống cần đánh giá lại theo điều kiện áp dụng. **Quyền lúc khởi tạo yêu cầu không nhất thiết là quyền vĩnh viễn đối với một link tải**.
+If an agent held valid authority initially that expires before download, the system must re-evaluate under applicable rules. **Permission at request creation does not guarantee perpetual permission for a download link**.
 
-### 19.3. Tránh TOCTOU
+### 19.3. Avoiding TOCTOU
 
-**Time-of-check to time-of-use (TOCTOU)** là khoảng cách giữa lúc kiểm tra và lúc thực hiện thao tác. Ví dụ: kiểm tra recipient khi tạo package, sau đó một nhân viên sửa địa chỉ nhận trước khi gửi. Nên ràng buộc phiên bản của các trường quan trọng và kiểm tra lại ngay trước thao tác giao/tải.
+**Time-of-check to time-of-use (TOCTOU)** is the gap between checking a condition and acting on it. Example: recipient is verified at package creation, then an operator edits the recipient address right before dispatch. Version critical fields and re-validate immediately prior to dispatch/download.
 
-## 20. Quản lý file tạm, cache, log và backup
+## 20. Managing Temp Files, Caches, Logs, and Backups
 
-Một sự cố tiết lộ sai người có thể xảy ra trước khi người dùng nhận kết quả: tệp tạm chứa dữ liệu từ nhiều học viên bị đặt trong thư mục chia sẻ, hoặc bản export tự đẩy tới hệ thống log có quyền rộng.
+Wrong-person disclosure can happen before the user ever receives a reply: temp files holding multiple learners’ data placed in a shared drive, or exports automatically dumped into widely readable logs.
 
-### 20.1. Cần kiểm soát những nơi dữ liệu có thể nằm
+### 20.1. Locations Requiring Control
 
-| Vị trí | Rủi ro | Biện pháp |
+| Location | Risk | Control |
 | --- | --- | --- |
-| Workspace của nhân viên | File để trong Downloads hoặc ổ dùng chung | Hạn chế tải local, TTL/dọn file, quản lý thiết bị |
-| Staging backend | Lỗi phân quyền object hoặc cùng tên file | Cách ly case, quyền hẹp, mã hóa |
-| Object storage | Bucket công khai hoặc presigned URL quá rộng | Kiểm soát quyền, thời hạn, xác thực ở lớp phù hợp |
-| Hàng đợi xử lý | Payload chứa dữ liệu thô, bản ghi kẹt | Metadata tối thiểu, giới hạn quyền, TTL |
-| Email/chat | Gửi nhầm, forwarding, lịch sử rộng | Kênh giao an toàn, không đính kèm thừa |
-| Log/APM | Ghi nội dung phản hồi, token hoặc link | Redaction tại nguồn, allowlist metadata |
-| CDN/cache | Tệp tiếp tục phục vụ sau thu hồi | Kiểm soát cache, thu hồi và thử lại |
-| Backup | Bản xuất tạm được sao lưu ngoài ý muốn | Phạm vi backup/retention riêng, dọn và phục hồi an toàn |
-| Nhà cung cấp | File tồn tại trong ticket hay storage của vendor | Hợp đồng, quy trình hỗ trợ, xóa và bằng chứng |
+| Staff workstation | Files left in Downloads or shared drives | Limit local downloads, TTL/cleanup, device management |
+| Backend staging | Object permission bugs or filename collisions | Case isolation, narrow permissions, encryption |
+| Object storage | Public buckets or overly permissive presigned URLs | Access control, expiry, auth at appropriate layer |
+| Processing queues | Payloads with raw data, stuck messages | Minimal metadata, restricted permissions, TTL |
+| Email/chat | Misdelivery, forwarding, broad history | Secure delivery channel; avoid excess attachments |
+| Logs/APM | Logging response bodies, tokens, or links | Source redaction, metadata allowlists |
+| CDN/cache | Files still served after revocation | Cache control, purging, revocation testing |
+| Backups | Temp exports unintentionally backed up | Separate backup/retention scope, safe cleanup and restore |
+| Vendors | Files lingering in vendor tickets or storage | Contracts, support workflows, deletion, and evidence |
 
-### 20.2. Nguyên tắc lưu bằng chứng tối thiểu
+### 20.2. Minimal Evidence Retention Principle
 
-Có thể cần ghi **ai xử lý, case nào, bản nào được giao, khi nào, trạng thái và kết quả xác nhận**, nhưng không cần giữ một bản sao toàn bộ gói DSAR vô thời hạn để “phòng khi kiểm tra”.
+Log **who handled, which case, which version delivered, when, status, and confirmation**, without archiving complete DSAR packages forever “just in case of audit.”
 
-Audit log cũng có thể là dữ liệu cá nhân. Nó cần mục đích, quyền, thời hạn và bảo vệ riêng.
+Audit logs can themselves constitute personal data requiring their own purpose, permissions, retention, and protection.
 
-### 20.3. Khôi phục backup không được tái công khai link cũ
+### 20.3. Backup Restores Must Not Re-Expose Old Links
 
-Khi khôi phục một hệ thống, không được làm sống lại token tải, quyền đã thu hồi hoặc gói đã hết hạn theo trạng thái trước đó. Cần có thử nghiệm restore và logic xác định **nguồn trạng thái hiện hành**.
+Restoring a system must never resurrect expired download tokens, revoked permissions, or stale packages. Test restores and ensure logic reads the **current authoritative state**.
 
-## 21. Nhà cung cấp, processor và đối tác: ngăn tiết lộ qua chuỗi xử lý
+## 21. Vendors, Processors, and Partners: Preventing Chain Leakage
 
-Bộ phận privacy có thể yêu cầu nhà cung cấp email, analytics, hệ thống quản lý học tập hoặc AI truy xuất dữ liệu. Nếu yêu cầu hỗ trợ gửi **toàn bộ hồ sơ người học** cho vendor dù họ chỉ cần một subject reference, tổ chức đã tạo thêm điểm lộ không cần.
+Privacy teams may ask email, analytics, LMS, or AI vendors to retrieve data. Sending a **learner’s entire profile** to a vendor that only needs a subject reference creates unnecessary exposure.
 
-### 21.1. Xác định vai trò
+### 21.1. Determining Roles
 
-- **Controller:** chịu trách nhiệm xác định mục đích/điều kiện xử lý và cơ chế thực hiện quyền theo luật áp dụng.
-- **Processor:** xử lý theo chỉ dẫn và nghĩa vụ tương ứng, hỗ trợ cung cấp dữ liệu khi cần.
-- **Subprocessor:** bên xử lý phụ được cho phép, có ràng buộc liên quan.
-- **Controller độc lập:** tự quyết mục đích/phương tiện trong phạm vi của họ; có nghĩa vụ riêng và cần cơ chế phối hợp/giải thích phù hợp.
+- **Controller:** responsible for determining processing purposes/conditions and rights mechanisms under applicable law.
+- **Processor:** processes on instructions and corresponding obligations, assisting with data retrieval when needed.
+- **Subprocessor:** authorized sub-processor bound by relevant terms.
+- **Independent controller:** determines its own purposes/means within its scope; holds independent duties requiring coordination/explanation.
 
-Không dựa duy nhất vào nhãn “nhà cung cấp” để kết luận ai được truy cập gì.
+Never rely solely on the word “vendor” to decide who gets access to what.
 
-### 21.2. Yêu cầu gửi cho nhà cung cấp
+### 21.2. Requests Sent to Vendors
 
-Một ticket hỗ trợ tới processor nên chứa **case reference, subject/vendor reference, hệ thống, loại dữ liệu cần truy xuất và kênh hồi đáp an toàn**; không mặc định kèm ảnh hộ chiếu và bản sao toàn bộ hồ sơ.
+Support tickets sent to processors should carry **case reference, subject/vendor reference, system, data categories to retrieve, and secure reply channel**; never attach passport scans or full profiles by default.
 
-### 21.3. Hợp đồng và kiểm soát vận hành
+### 21.3. Contractual and Operational Controls
 
-Các điều khoản/thực hành cần xem gồm:
+Key clauses and practices:
 
-- Xác thực người đại diện của controller khi gửi yêu cầu.
-- Cơ chế đối chiếu subject ID và tenant.
-- Giới hạn nhân viên vendor được xem dữ liệu.
-- Kênh trả dữ liệu mã hóa hoặc được xác thực.
-- Hạn xử lý nội bộ để controller đáp ứng nghĩa vụ thời hạn.
-- Không dùng dữ liệu DSAR cho mục đích riêng không được phép.
-- Quản lý subprocessor, bản sao, log và xóa tệp tạm.
-- Thông báo/phối hợp khi nhà cung cấp phát hiện gửi nhầm.
-- Kết quả thử kiểm soát và bằng chứng đã thực hiện.
+- Verify controller representatives before accepting instructions.
+- Reconcile subject ID and tenant cleanly.
+- Restrict vendor staff allowed to view data.
+- Encrypted or authenticated data return channels.
+- Internal SLAs enabling the controller to meet statutory deadlines.
+- Prohibition on unauthorized secondary use of DSAR data.
+- Governance of subprocessors, copies, logs, and temp-file deletion.
+- Notification/coordination if the vendor discovers misdelivery.
+- Control test results and execution evidence.
 
-Một hợp đồng tốt không thay thế **kiểm thử API, quyền, payload và quy trình nhân viên**.
+A good contract never replaces **testing APIs, permissions, payloads, and staff workflows**.
 
-## 22. Yêu cầu từ nhiều kênh và rủi ro social engineering
+## 22. Multi-Channel Requests and Social Engineering Risks
 
-Kẻ gian có thể tận dụng tính cấp bách, sự đồng cảm hoặc quy trình hỗ trợ để lấy dữ liệu người khác. Ví dụ họ tự nhận là phụ huynh, luật sư, quản lý trường hoặc “người phụ trách khẩn cấp”.
+Malicious actors exploit urgency, sympathy, or support procedures to obtain others’ data—posing as parents, lawyers, school directors, or “emergency contacts.”
 
-### 22.1. Những dấu hiệu cần xem
+### 22.1. Signals to Watch
 
-- Yêu cầu gửi dữ liệu tới email khác với tài khoản đã xác minh, kèm lý do gấp.
-- Người gửi đòi bỏ qua xác minh hoặc dùng liên kết không kiểm soát.
-- Kẻ yêu cầu biết nhiều chi tiết cá nhân nhưng không có bằng chứng kiểm soát tài khoản.
-- Thư giả mạo nhân viên cấp cao hoặc cơ quan có thẩm quyền.
-- Tài khoản mới thay đổi phương thức khôi phục rồi lập tức yêu cầu xuất dữ liệu.
-- Nhiều yêu cầu về nhiều người từ cùng nguồn hoặc kênh bất thường.
+- Request to send data to an email differing from the verified account, paired with urgency.
+- Demand to bypass verification or use uncontrolled links.
+- Requester knows many personal facts without proof of account control.
+- Messages impersonating senior staff or authorities.
+- Account recently altered recovery methods and immediately requests data export.
+- Bulk requests about many individuals from one source or unusual channel.
 
-Không nên tự kết luận mọi tình huống bất thường là gian lận; người dùng thật có thể mất quyền truy cập tài khoản, chuyển nơi ở hoặc cần hỗ trợ. Hãy dùng **quy trình thay thế an toàn và xem xét con người**.
+Do not presume every anomaly is fraud; legitimate users lose access, move, or need help. Apply **safe fallback flows and human review**.
 
-### 22.2. Mẫu phản hồi hỗ trợ có kiểm soát
+### 22.2. Controlled Support Reply Template
 
-> “Để bảo vệ thông tin cá nhân, chúng tôi cần xác minh đúng người hoặc thẩm quyền đại diện trước khi cung cấp bản sao. Bạn có thể sử dụng phương thức xác minh trong kênh hỗ trợ an toàn. Chúng tôi sẽ chỉ yêu cầu thông tin cần thiết cho việc xác minh.”
+> “To protect personal information, we must verify the data subject or representative authority before providing copies. Please complete verification via our secure support channel. We will only ask for information necessary for verification.”
 
-Không nên trả lời bằng cách tiết lộ thêm dữ liệu để hỏi xác nhận, chẳng hạn “Bạn có đúng là người đang học lớp X và có tình trạng sức khỏe Y không?” qua một kênh chưa xác thực.
+Never reply by revealing extra personal data to confirm identity, such as “Are you the person taking Class X with medical condition Y?” over an unverified channel.
 
-### 22.3. Yêu cầu do người có quyền lực gửi
+### 22.3. Requests from Authority Figures
 
-Một chỉ đạo từ cấp quản lý hoặc đối tác lớn không tự cho phép phá vỡ điều kiện xử lý. Cần xác minh thẩm quyền và luật áp dụng; nếu có yêu cầu pháp lý/cơ quan thẩm quyền, xử lý theo quy trình riêng thay vì nhầm với yêu cầu quyền truy cập của chủ thể dữ liệu.
+Orders from executives or major partners never override processing conditions. Verify authority and applicable law; formal legal or regulatory demands follow their dedicated legal workflow rather than being treated as ordinary data subject access requests.
 
-## 23. Thời hạn xử lý quyền và sự an toàn phải cùng được theo dõi
+## 23. Rights Deadlines and Security Must Be Tracked Together
 
-Tổ chức không nên dùng bảo mật làm lý do kéo dài vô hạn. Ngược lại, áp lực thời hạn không được khiến nhân viên gửi gói dữ liệu chưa xác minh.
+Organizations must not use security as an excuse to stall indefinitely. Conversely, deadline pressure must never cause staff to send unverified data packages.
 
-### 23.1. Ví dụ GDPR
+### 23.1. GDPR Example
 
-GDPR Điều 12(3) quy định controller phản hồi về hành động đối với yêu cầu quyền **không chậm trễ không cần thiết và trong một tháng từ khi nhận yêu cầu**, với điều kiện gia hạn nhất định khi phức tạp hoặc có nhiều yêu cầu. Điều 12(6) liên quan thông tin bổ sung để xác nhận danh tính khi có nghi ngờ hợp lý.
+GDPR Article 12(3) requires controllers to provide information on action taken **without undue delay and within one month of receipt**, with conditional extensions for complex or numerous requests. Article 12(6) covers requesting necessary additional information when reasonable doubts exist about identity.
 
-Những điều khoản trên không nên được giản lược thành: “cứ còn hai ngày tới deadline thì gửi dữ liệu ngay”. Cần quy trình quản lý mốc thời gian, cảnh báo sớm và phân tầng ưu tiên để vừa đúng hạn vừa an toàn. Không mặc định hạn một tháng của GDPR là hạn tại Việt Nam.
+Never reduce these rules to: “if two days remain until deadline, send data right away.” Use milestone tracking, early alerts, and tiered prioritization to stay both timely and safe. Do not assume GDPR’s one-month period is the statutory deadline in Vietnam.
 
-### 23.2. Thiết lập SLA nội bộ
+### 23.2. Setting Internal SLAs
 
-Các mốc nội bộ có thể gồm:
+Internal milestones can track:
 
-- Thời gian nhận và phân loại yêu cầu.
-- Thời gian chuyển đầu mối xác minh.
-- Thời gian xác định hệ thống chứa dữ liệu.
-- Thời gian xử lý redaction và ngoại lệ.
-- Thời gian nhà cung cấp phản hồi.
-- Thời gian kiểm tra kênh bàn giao.
-- Thời gian xử lý lỗi và escalation.
+- Intake and triage time.
+- Verification routing time.
+- Data-source discovery time.
+- Redaction and exception review time.
+- Vendor response time.
+- Delivery-channel verification time.
+- Error handling and escalation time.
 
-Các mốc phải phục vụ thời hạn pháp lý thực tế; không được tạo cơ chế “đóng ticket đúng SLA” trong khi dữ liệu chưa thực sự được giao an toàn.
+Internal targets must serve real statutory deadlines; never create incentives to “close tickets inside SLA” before data is actually safely delivered.
 
-## 24. Kiểm thử kỹ thuật: đúng người, đúng dữ liệu, đúng quyền
+## 24. Technical Testing: Right Person, Right Data, Right Permission
 
-Các bài kiểm thử cần chứng minh từ backend rằng người không có quyền **không thể** đọc hoặc tải dữ liệu của người khác, ngay cả khi biết ID, URL hoặc tên file.
+Tests must prove from the backend that unauthorized users **cannot** read or download another’s data, even if they know IDs, URLs, or filenames.
 
-### 24.1. Bộ tình huống kỹ thuật
+### 24.1. Technical Test Suite
 
-| Test case | Thao tác kiểm thử | Kết quả mong đợi |
+| Test Case | Test Action | Expected Outcome |
 | --- | --- | --- |
-| **Cross-user export** | A thử truy xuất case/package của B | Bị từ chối; không lộ dữ liệu hoặc sự tồn tại nhạy cảm |
-| **Cross-tenant export** | Admin trường A dùng ID của trường B | Bị chặn ở backend và adapter |
-| **Recipient tampering** | Client thay email người nhận trong request cuối | Phải qua xác minh/ủy quyền theo quy trình; không gửi tùy ý |
-| **Expired link** | Dùng link sau hạn | Không thể tải |
-| **Revoked link** | Dùng link vừa thu hồi | Không thể tải kể cả qua đường cache phải kiểm soát |
-| **Logout/session switch** | A đăng xuất rồi B đăng nhập và dùng link của A | Không có quyền tải dữ liệu A |
-| **Case version mismatch** | Job cũ phát gói phiên bản trước | Không được phát hành thay bản đã duyệt |
-| **Duplicate job** | Retry sự kiện tạo gói | Không tạo và gửi nhầm gói khác |
-| **ID collision** | Hai người trùng tên hoặc email dùng chung | Không tự động hợp nhất hồ sơ |
-| **Representative expiry** | Ủy quyền hết hiệu lực trước download | Áp dụng quyền hiện hành theo điều kiện |
-| **Third-party content** | Bài nhóm có dữ liệu B/C | Không lộ ngoài phạm vi được phép |
-| **PDF redaction** | Thử copy/tìm text dưới vùng che | Nội dung cần che không truy xuất được |
-| **Vendor return** | Nhà cung cấp gửi dữ liệu khác tenant | Bị phát hiện và cách ly |
-| **Link in logs** | Quan sát log và referrer | Không lộ token hoặc URL nhạy cảm |
+| **Cross-user export** | A attempts to fetch B’s case/package | Denied; no data or sensitive existence leaked |
+| **Cross-tenant export** | School A admin uses School B IDs | Blocked at backend and adapters |
+| **Recipient tampering** | Client swaps recipient email in final request | Requires workflow verification/auth; never sent arbitrarily |
+| **Expired link** | Use link past expiry | Download blocked |
+| **Revoked link** | Use freshly revoked link | Blocked including across caches/CDNs |
+| **Logout/session switch** | A logs out, B logs in and uses A’s link | Denied access to A’s data |
+| **Case version mismatch** | Late job outputs older package version | Cannot release over approved version |
+| **Duplicate job** | Retry package-creation event | No duplicate or wrong package sent |
+| **ID collision** | Namesakes or shared family emails | Profiles never auto-merged |
+| **Representative expiry** | Authority expires prior to download | Current active permissions enforced |
+| **Third-party content** | Group work holding B/C data | Protected beyond permitted scope |
+| **PDF redaction** | Attempt copying/searching text under black boxes | Masked content is unrecoverable |
+| **Vendor return** | Vendor sends cross-tenant data | Detected and quarantined |
+| **Link in logs** | Inspect logs and HTTP referrers | No tokens or sensitive URLs exposed |
 
-### 24.2. Dữ liệu kiểm thử phải an toàn
+### 24.2. Test Data Must Be Safe
 
-Dùng **dữ liệu tổng hợp/giả lập** để tạo người có tên giống, hai tenant, email cũ và tệp nhóm. Không cần sao chép dữ liệu người dùng thực vào môi trường QA để kiểm tra việc gửi nhầm.
+Use **synthetic/mock data** to simulate namesakes, multi-tenant records, stale emails, and group files. Never copy real user data into QA environments just to test misdelivery bugs.
 
-### 24.3. Kiểm thử thuộc tính thay vì chỉ luồng “thành công”
+### 24.3. Property-Based Testing Instead of Only “Happy Paths”
 
-Các bất biến hữu ích:
+Useful invariants:
 
 ~~~text
 For every delivered package:
@@ -787,398 +787,398 @@ For every delivered package:
     download.not_expired == true
 ~~~
 
-Khi một bất biến không đạt, hành động **không được phát hành** và phải ghi sự kiện đủ để điều tra mà không log nội dung dữ liệu.
+Whenever an invariant fails, **halt release** and log enough context to investigate without dumping payload data.
 
-## 25. Theo dõi vận hành và chỉ số phát hiện sai lệch
+## 25. Operational Monitoring and Drift Indicators
 
-Một hệ thống cần biết có phát sinh hiện tượng bất thường sau triển khai hay không.
+Systems need visibility into post-deployment anomalies.
 
-| Chỉ số | Tín hiệu cần quan tâm | Lưu ý |
+| Metric | Signal to Watch | Caveat |
 | --- | --- | --- |
-| Số lần download bị từ chối do sai subject/tenant | Có thể có tấn công hoặc bug mapping | Không ghi dữ liệu gói vào log |
-| Số case cần xác minh bổ sung | Đo rủi ro mạo danh | Không tự đồng nhất với gian lận |
-| Tỷ lệ dữ liệu vendor sai định danh | Chất lượng ánh xạ dữ liệu | Cần kiểm tra lỗi do di trú/đổi ID |
-| Số gói phải thu hồi | Rủi ro trong quá trình bàn giao | Điều tra nguyên nhân, không chỉ giảm số đếm |
-| Số link còn tồn tại sau hạn | Rủi ro truy cập lâu dài | Kiểm tra storage/CDN và cache |
-| Số lỗi redaction | Bản sao có dữ liệu người khác | Cần review và công cụ phù hợp |
-| Thời gian tệp staging tồn tại | Khả năng có bản sao lưu quá hạn | Có tiêu chí theo chính sách |
-| Tỷ lệ phản hồi đúng hạn | Bảo đảm quyền được thực hiện | Đo cùng chất lượng và an toàn |
-| Số trường hợp người dùng hợp lệ không xác minh được | Rào cản quyền | Cần cải thiện kênh thay thế |
-| Số sự cố gửi nhầm/nhận nhầm | Tác động thực tế | Báo cáo và xử lý theo quy trình |
+| Denied downloads for subject/tenant mismatch | Possible attack or mapping bug | Do not log package contents |
+| Cases requiring step-up verification | Measures impersonation risk | Never equate directly with fraud |
+| Vendor identifier mismatch rate | Data mapping quality | Check migration/ID change bugs |
+| Packages revoked | Handoff reliability risk | Investigate root causes, not just counts |
+| Links surviving past TTL | Persistent access risk | Inspect storage/CDN and caches |
+| Redaction defects | Exports exposing others’ data | Improve review and redaction tooling |
+| Staging file lifespan | Excessive lingering copies | Enforce policy-driven TTLs |
+| On-time response rate | Ensures rights are fulfilled | Track alongside quality and safety |
+| Legitimate users failing verification | Rights barrier | Improve fallback channels |
+| Misdelivery / wrong-recipient incidents | Actual impact | Report and remediate per workflow |
 
-Không nên xây hệ thống giám sát DSAR bằng cách lưu toàn bộ dữ liệu cá nhân của mọi yêu cầu trong analytics mới. Dùng metadata tối thiểu, tổng hợp và truy cập case theo lý do cần thiết.
+Never build DSAR monitoring by warehousing full personal contents of every request inside new analytics tables. Use minimal, aggregated metadata and need-to-know case access.
 
-## 26. Ứng phó khi đã gửi dữ liệu cho sai người
+## 26. Incident Response When Data Was Sent to the Wrong Person
 
-Dù có kiểm soát, sai sót vẫn có thể xảy ra. Phản ứng phải ưu tiên **giảm tổn hại, bảo toàn bằng chứng cần thiết và tuân thủ nghĩa vụ thông báo**.
+Even with controls, mistakes happen. Response must prioritize **limiting harm, preserving necessary evidence, and fulfilling notification duties**.
 
-### 26.1. Quy trình phản ứng
+### 26.1. Response Flow
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện hoặc nghi ngờ gửi sai] --> B[Chặn tiếp tục phân phối và bảo toàn dấu vết cần thiết]
-    B --> C[Thu hồi link, khóa quyền, hạn chế tệp nếu có thể]
-    C --> D[Xác định dữ liệu, người bị ảnh hưởng và người đã nhận]
-    D --> E[Đánh giá truy cập thực tế, mức nhạy cảm và hậu quả]
-    E --> F[Phối hợp privacy, security, pháp lý và bên nhận]
-    F --> G[Đánh giá nghĩa vụ thông báo theo luật/hợp đồng]
-    G --> H[Khắc phục mapping, quyền, quy trình và công cụ]
-    H --> I[Hậu kiểm và kiểm thử chống tái diễn]
+    A[Suspected or detected misdelivery] --> B[Stop further distribution & preserve needed traces]
+    B --> C[Revoke links, lock permissions, restrict files if possible]
+    C --> D[Identify exposed data, affected subjects & recipients]
+    D --> E[Assess actual access, sensitivity & impact]
+    E --> F[Coordinate privacy, security, legal & recipients]
+    F --> G[Assess notification obligations under law/contracts]
+    G --> H[Fix mapping, permissions, workflows & tooling]
+    H --> I[Post-mortem & regression tests]
 ~~~
 
-### 26.2. Những câu hỏi đầu tiên
+### 26.2. Immediate Questions to Ask
 
-- Gói nào bị gửi và chứa **những loại dữ liệu** nào?
-- Người nhận không đúng là ai và có thể đã mở/tải/chuyển tiếp không?
-- Link còn hiệu lực, object còn tải qua đường khác không?
-- Có dữ liệu trẻ em, sức khỏe, tài chính hoặc thông tin đặc biệt nhạy cảm không?
-- Có bao nhiêu cá nhân liên quan?
-- Dữ liệu có xuất hiện trong email thread, chat, cache hoặc log không?
-- Nhà cung cấp nào có bản sao?
-- Có cần liên hệ người nhận sai để yêu cầu ngừng sử dụng/xóa theo cách phù hợp không?
-- Nghĩa vụ thông báo cơ quan/cá nhân được kích hoạt theo khuôn khổ nào?
-- Cần điều chỉnh quy trình để ngăn lặp thế nào?
+- Which package was sent and **what data categories** did it contain?
+- Who is the unintended recipient, and could they have opened, downloaded, or forwarded it?
+- Are links still active or objects reachable via another path?
+- Is children’s, health, financial, or especially sensitive data involved?
+- How many individuals are affected?
+- Did data appear in email threads, chat, caches, or logs?
+- Which vendors hold copies?
+- Should the unintended recipient be contacted to request cessation/deletion appropriately?
+- Which regulatory or individual notification duties are triggered under applicable frameworks?
+- What process fixes prevent recurrence?
 
-### 26.3. Không khẳng định đã thu hồi hết khi chưa có bằng chứng
+### 26.3. Never Claim Full Containment Without Evidence
 
-Thu hồi link có thể ngăn tải **trong tương lai**, nhưng không bảo đảm người nhận sai chưa tải hoặc sao chép tệp trước đó. Cần phân biệt “link đã bị vô hiệu hóa”, “không ghi nhận lượt tải” và “không có khả năng dữ liệu đã bị tiếp cận” — đó là những khẳng định rất khác nhau.
+Revoking a link stops **future downloads**, but cannot prove the wrong recipient did not download or copy the file beforehand. Distinguish “link disabled,” “zero download logs observed,” and “no possibility data was accessed”—those are very different claims.
 
-### 26.4. Nghĩa vụ thông báo
+### 26.4. Notification Obligations
 
-GDPR Điều 33 và 34 có các điều kiện và thời hạn riêng về thông báo **personal data breach** cho cơ quan giám sát và chủ thể dữ liệu. Không phải mọi sự cố đều tự động phải báo theo cùng cách, nhưng cũng không được coi gửi nhầm dữ liệu là “lỗi hỗ trợ nhỏ” mà bỏ qua quy trình đánh giá. Pháp luật Việt Nam và những nước khác cần đối chiếu độc lập.
+GDPR Articles 33 and 34 set specific conditions and timelines for notifying **personal data breaches** to supervisory authorities and data subjects. Not every incident triggers identical reporting, yet misdelivery must never be brushed off as a “minor support typo” bypassing assessment. Vietnamese and other applicable laws must be checked independently.
 
-## 27. Dữ liệu của trẻ em, người dễ bị tổn thương và nội dung cực kỳ nhạy cảm
+## 27. Children’s, Vulnerable Individuals’, and Highly Sensitive Data
 
-Với dữ liệu học viên trẻ tuổi, hồ sơ hỗ trợ khuyết tật, thông tin sức khỏe, lịch sử bị bạo lực hoặc những nội dung có thể gây tổn thương đáng kể khi lộ, hậu quả gửi nhầm rất khác dữ liệu tiến độ thông thường.
+For young learners, disability accommodations, health records, abuse histories, or content causing severe harm if exposed, misdelivery carries far heavier impact than routine progress logs.
 
-### 27.1. Kiểm soát bổ sung tùy rủi ro
+### 27.1. Risk-Adjusted Extra Controls
 
-- Thẩm quyền người đại diện được xác minh đúng bối cảnh.
-- Không dựa trên giả định “phụ huynh nào cũng được xem toàn bộ dữ liệu”.
-- Sàng lọc hồ sơ có người thứ ba, ghi chú nhạy cảm và tài liệu nhóm.
-- Giảm nội dung trong thông báo trạng thái để không vô tình tiết lộ chủ đề nhạy cảm.
-- Dùng kênh giao có xác thực tăng cường phù hợp.
-- Cân nhắc review độc lập trước khi phát hành.
-- Kiểm soát thời gian truy cập, bản sao tạm và lịch sử download.
-- Có cơ chế hỗ trợ cá nhân không có kỹ năng công nghệ hoặc quyền truy cập tài khoản thông thường.
+- Context-specific verification of representative authority.
+- Never assume “any parent can view all data.”
+- Screen mixed third-party records, sensitive notes, and group files.
+- Minimize details in status alerts so sensitive topics are not inadvertently revealed.
+- Use appropriately strengthened authenticated delivery channels.
+- Consider independent pre-release review.
+- Tighten access durations, temp copies, and download logs.
+- Support individuals lacking tech skills or normal account access.
 
-### 27.2. Quan hệ gia đình và quyền của trẻ
+### 27.2. Family Relationships and Children’s Rights
 
-Một phụ huynh có thể có trách nhiệm chăm sóc con nhưng phạm vi quyền nhận thông tin còn phụ thuộc pháp luật, tuổi, bối cảnh dịch vụ và lợi ích của trẻ. Không mặc định hệ thống gửi tất cả dữ liệu tài khoản học viên cho email phụ huynh ở mọi độ tuổi và mọi loại dữ liệu.
+Parents may carry care responsibilities while access rights still depend on law, age, service context, and the child’s best interests. Never configure systems to blindly send all learner account data to a parent’s email regardless of age or data type.
 
-### 27.3. Phân tách thông tin chuyên môn
+### 27.3. Separating Operational Info from Clinical Records
 
-Đơn vị tổ chức lớp có thể cần biết rằng người học cần phụ đề, hỗ trợ tiếp cận hoặc điều chỉnh thời gian thi; không nhất thiết cần bệnh án gốc. Trong quá trình trả lời yêu cầu, cần xác định ai là chủ thể dữ liệu và ai được quyền nhận **chi tiết**.
+Class organizers may need to know a learner needs captions, accessibility support, or extra exam time—without needing raw medical records. When answering requests, clarify who the data subject is and who is authorized to receive **details**.
 
-## 28. Privacy by Design: ngăn lộ ngay từ kiến trúc
+## 28. Privacy by Design: Preventing Leaks at the Architecture Level
 
-Privacy by Design không chỉ nói về mã hóa. Đây là việc thiết kế quy trình thực hiện quyền sao cho **khó gửi nhầm ngay cả khi một nhân viên sơ suất**, nhưng người dùng thật vẫn có thể thực hiện quyền.
+Privacy by Design is about more than encryption. It means engineering rights workflows so **misdelivery is hard even when staff make mistakes**, while genuine users can still exercise rights smoothly.
 
-### 28.1. Các nguyên tắc triển khai
+### 28.1. Implementation Principles
 
-1. **Minimal collection:** Đừng giữ dữ liệu không cần; càng ít dữ liệu nhạy cảm, hậu quả sai sót càng giảm.
-2. **Purpose limitation:** Chỉ dùng dữ liệu trong quy trình quyền theo mục đích có căn cứ.
-3. **Strong identity binding:** Case gắn với subject đã xác minh và phạm vi đại diện.
-4. **Least privilege:** Mỗi vai trò chỉ xem phần cần thiết cho công việc.
-5. **Defense in depth:** Có kiểm tra ở intake, truy xuất, review và download.
-6. **Default deny for mismatches:** Khi ràng buộc subject/tenant/recipient không khớp, không gửi gói.
-7. **Secure by default delivery:** Không mặc định tải qua link công khai.
-8. **Short-lived copies:** Staging, link, bản xuất có thời hạn và được dọn.
-9. **Auditability:** Có thể giải trình mà không lưu thêm dữ liệu nhạy cảm quá mức.
-10. **Usability:** Người có quyền hợp lệ vẫn có đường xác minh và nhận dữ liệu thực tế.
+1. **Minimal collection:** Do not retain unneeded data; less sensitive data shrinks error impact.
+2. **Purpose limitation:** Use data inside rights workflows strictly for valid purposes.
+3. **Strong identity binding:** Bind cases to verified subjects and representation scopes.
+4. **Least privilege:** Each role views only what its task requires.
+5. **Defense in depth:** Enforce checks at intake, retrieval, review, and download.
+6. **Default deny for mismatches:** Whenever subject/tenant/recipient bindings fail, block release.
+7. **Secure-by-default delivery:** Never default to unauthenticated public download links.
+8. **Short-lived copies:** Enforce expiry and cleanup across staging, links, and exports.
+9. **Auditability:** Maintain accountability without retaining excessive sensitive data.
+10. **Usability:** Legitimate rights-holders always have a practical verification and delivery path.
 
-### 28.2. Cơ chế kiểm soát độc lập
+### 28.2. Independent Control Layers
 
-Ví dụ một hệ thống có thể có:
+For example, a system can combine:
 
-- Kiểm tra quyền theo case trước truy xuất.
-- Adapter ràng buộc subject/tenant.
-- Manifest so khớp nội dung và metadata.
-- Review dữ liệu người khác.
-- Kiểm tra recipient và phê duyệt phát hành.
-- Kiểm tra lại tại download.
-- TTL và revocation.
-- Giám sát lỗi và hồi đáp sự cố.
+- Case-level authorization check before retrieval.
+- Subject/tenant-scoped adapters.
+- Manifest matching contents and metadata.
+- Third-party content review.
+- Recipient verification and release approval.
+- Re-verification at download time.
+- TTL and revocation.
+- Error monitoring and incident response.
 
-Nếu một lớp bị lỗi, các lớp còn lại có thể ngăn việc tiết lộ. Không nên tạo một “nút override” không kiểm soát cho mọi nhân viên chỉ vì cần thao tác nhanh.
+If one layer slips, remaining layers prevent disclosure. Never provide an uncontrolled “override button” to all staff just for speed.
 
-## 29. Đánh giá tác động quyền riêng tư (PIA/DPIA) cho hệ thống xử lý quyền
+## 29. Privacy Impact Assessment (PIA/DPIA) for Rights Systems
 
-Một hệ thống DSAR có thể tập trung dữ liệu từ nhiều nguồn, tạo ra **khả năng giám sát và tiết lộ vượt quá hệ thống gốc**. Vì vậy cần sàng lọc PIA/DPIA theo quy trình và luật áp dụng, đặc biệt với dữ liệu nhạy cảm, trẻ em hoặc xử lý quy mô lớn.
+A DSAR system centralizes data from many sources, creating **surveillance and leakage potential exceeding individual source systems**. Screen for PIA/DPIA under workflow rules and applicable law, especially for sensitive data, children, or large scale.
 
-### 29.1. Mẫu sổ rủi ro
+### 29.1. Sample Risk Register
 
-| Hoạt động | Tổn hại có thể xảy ra | Biện pháp giảm |
+| Activity | Potential Harm | Mitigation |
 | --- | --- | --- |
-| Tìm hồ sơ theo tên gần giống | Gửi sai người, gây lộ kết quả/đời tư | Xác minh subject ID và mapping có bằng chứng |
-| Hợp nhất dữ liệu tự động nhiều hệ thống | Gộp nhầm dữ liệu cá nhân của hai người | Kiểm tra liên kết, review trường hợp mơ hồ |
-| Xuất dữ liệu nhiều tenant bằng admin chung | Lộ dữ liệu tổ chức khác | Tenant isolation và least privilege |
-| Gửi qua email tự điền | Sai địa chỉ nhận hoặc hộp thư dùng chung | Cổng xác thực hoặc xác nhận kênh nhận |
-| File PDF che bằng hình chữ nhật | Văn bản bị che vẫn trích xuất được | Redaction thật, kiểm thử file thành phẩm |
-| Link tải không hết hạn | Người ngoài truy cập dài hạn | Token phù hợp, auth, TTL, thu hồi |
-| Vendor dùng gói DSAR cho mục đích riêng | Mở rộng xử lý, khó kiểm soát | DPA, giới hạn payload và điều phối bên nhận |
-| Staging tập trung không xóa | Tạo kho nhạy cảm mới | TTL, quyền, mã hóa, giám sát cleanup |
-| Xác minh quá mức | Thu thêm giấy tờ sinh trắc không cần | Mô hình xác minh tương xứng và cách khác |
-| Trì hoãn quyền do sợ rủi ro | Người dùng hợp lệ không thực thi được quyền | SLA, escalation, phương án an toàn thay thế |
+| Searching profiles by similar name | Wrong-person disclosure of grades/private life | Verify subject ID and evidence-backed mapping |
+| Auto-merging across multiple systems | Conflating two individuals’ personal data | Linkage verification and human review for ambiguity |
+| Multi-tenant export via shared admin | Cross-organization data leak | Tenant isolation and least privilege |
+| Sending via auto-filled email | Wrong address or shared inbox | Authenticated portal or destination confirmation |
+| PDFs masked with black boxes | Hidden text remains extractable | True redaction and output file testing |
+| Non-expiring download links | Long-term unauthorized access | Proper tokens, auth, TTL, revocation |
+| Vendor secondary use of DSAR exports | Uncontrolled purpose creep | DPAs, minimal payloads, recipient coordination |
+| Unpurged centralized staging | Creates a new sensitive honey pot | TTL, permissions, encryption, cleanup monitoring |
+| Excessive verification | Unnecessary ID/biometric collection | Risk-proportionate models and alternatives |
+| Delaying rights out of fear | Eligible users blocked from rights | SLAs, escalation, safe fallback options |
 
-Một PIA/DPIA tốt cần ghi **mục đích, cơ sở và điều kiện, dữ liệu, các bên liên quan, rủi ro thực tế cho cá nhân, phương án ít xâm nhập hơn, biện pháp, rủi ro còn lại, owner và bằng chứng**. Bảng trên là tài liệu học tập, không thay kết luận đánh giá cụ thể.
+A sound PIA/DPIA documents **purpose, legal grounds/conditions, data, stakeholders, real individual risks, less intrusive options, safeguards, residual risk, owner, and evidence**. The table above is educational material, not a substitute for concrete assessments.
 
-## 30. Tình huống xuyên suốt: gửi nhầm gói dữ liệu học tập
+## 30. End-to-End Case Study: Misdelivered Learning Export
 
-### 30.1. Bối cảnh giả định
+### 30.1. Fictional Context
 
-Nền tảng **EduFlow** phục vụ hai trường học Alpha và Beta. Có hai học viên cùng tên “Trần Minh”:
+The **EduFlow** platform serves two schools, Alpha and Beta. Two learners share the name “Tran Minh”:
 
-- **Minh A** thuộc Alpha, mã học viên AL-104, email được xác minh qua tài khoản của Alpha.
-- **Minh B** thuộc Beta, mã học viên BE-209, có tên gần giống và cùng học một khóa công khai.
+- **Minh A** belongs to Alpha, learner ID AL-104, email verified on Alpha’s account.
+- **Minh B** belongs to Beta, learner ID BE-209, with a similar name and enrolled in a public course.
 
-Minh A yêu cầu bản sao dữ liệu. Nhân viên hỗ trợ tìm theo tên, xuất bảng tiến độ và hỗ trợ rồi thấy một kết quả trùng. Một công cụ cũ tự tạo tên tệp “TranMinh_export.zip”. Nhân viên tải file đó về máy cá nhân, sau đó gửi link qua email người dùng A.
+Minh A requests a data copy. Support searches by name, exports progress and support records, and encounters a duplicate match. A legacy tool names the file `TranMinh_export.zip`. Support downloads it to a personal laptop and emails an object-storage link to User A.
 
-Trong gói có một phần điểm của Minh B và tệp nhóm chứa email người học khác. Link được tạo ở object storage và chưa có thời hạn.
+The package contains part of Minh B’s grades and a group assignment exposing other learners’ emails. The object-storage link requires no login and has no expiration.
 
-### 30.2. Điểm sai phải phát hiện
+### 30.2. Failures to Spot
 
-| Bước | Sai lệch | Vì sao nguy hiểm |
+| Step | Defect | Why Dangerous |
 | --- | --- | --- |
-| Tìm kiếm | Tìm theo tên thay subject đã xác minh | Hai học viên có thể bị nhầm |
-| Truy xuất | Không ràng buộc tenant | Dữ liệu Beta lẫn vào Alpha |
-| Đặt tệp | Tên file chung | Dễ đính kèm sai hoặc ghi đè |
-| Rà soát | Không kiểm tra dữ liệu người thứ ba | Lộ email người học khác |
-| Bàn giao | Link không có xác thực/hạn | Có thể chuyển tiếp/truy cập lâu dài |
-| Staging | File lưu trên máy nhân viên | Tạo bản sao ngoài kiểm soát |
-| Audit | Chỉ biết “đã gửi email” | Không xác định dữ liệu nào tới ai |
+| Search | Searched by name instead of verified subject | Two learners can be confused |
+| Retrieval | Missing tenant constraint | Beta data leaked into Alpha |
+| File naming | Generic filename | Easy to mis-attach or overwrite |
+| Review | No third-party check | Exposed peers’ emails |
+| Handoff | Unauthenticated, non-expiring link | Freely forwardable / persistent access |
+| Staging | Stored on staff laptop | Uncontrolled local copy |
+| Audit | Recorded only “email sent” | Cannot tell which data went to whom |
 
-### 30.3. Phương án thiết kế lại
+### 30.3. Redesigned Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Minh A gửi yêu cầu] --> B[Xác minh tài khoản Alpha]
-    B --> C[Khóa case với subject AL-104 và tenant Alpha]
-    C --> D[Truy xuất theo adapter giới hạn tenant]
-    D --> E[Staging riêng với manifest theo case]
-    E --> F[Rà soát dữ liệu của Minh A và người khác]
-    F --> G[Kiểm tra gói phiên bản đã duyệt]
-    G --> H[Thông báo cho Minh A qua kênh xác minh]
-    H --> I[Minh A đăng nhập để tải qua quyền giới hạn]
-    I --> J[Link hết hạn, xóa bản tạm và hậu kiểm]
+    A[Minh A submits request] --> B[Verify Alpha account]
+    B --> C[Lock case to subject AL-104 & tenant Alpha]
+    C --> D[Retrieve via tenant-scoped adapters]
+    D --> E[Isolated staging with per-case manifest]
+    E --> F[Review Minh A data & third-party content]
+    F --> G[Validate approved package version]
+    G --> H[Notify Minh A via verified channel]
+    H --> I[Minh A signs in to download under restricted auth]
+    I --> J[Link expires, purge temp copies, post-audit]
 ~~~
 
-### 30.4. Hành động nếu sự cố đã xảy ra
+### 30.4. Actions If the Incident Already Occurred
 
-- Thu hồi ngay link và kiểm tra object storage có đường truy cập khác không.
-- Xác định file/phiên bản được gửi và nội dung của Minh B/những người khác.
-- Xem bằng chứng link có được mở/tải hay không; không khẳng định chắc chắn chưa ai tải khi không có dữ liệu.
-- Kiểm tra tệp tồn tại trong email, máy cá nhân, backup, CDN hay nhà cung cấp không.
-- Phối hợp bộ phận privacy, security và pháp lý đánh giá nghĩa vụ thông báo và các bước bảo vệ người bị ảnh hưởng.
-- Thiết kế lại khóa tra cứu, tenant isolation, review, giao qua cổng và TTL.
-- Ghi chứng cứ tối thiểu, tạo test regression cho hai người trùng tên và multi-tenant.
+- Immediately revoke the link and verify no alternate object-storage paths remain open.
+- Identify exact file/version sent and which records belonged to Minh B or others.
+- Inspect access logs to check whether the link was opened/downloaded; never claim nobody accessed it without evidence.
+- Check whether copies sit in email threads, personal laptops, backups, CDNs, or vendors.
+- Coordinate privacy, security, and legal teams to assess notification duties and protective steps for affected individuals.
+- Redesign lookup keys, tenant isolation, redaction review, portal delivery, and TTLs.
+- Record minimal evidence and add regression tests for namesakes and multi-tenancy.
 
-### 30.5. Bài học từ tình huống
+### 30.5. Case Takeaway
 
-Một địa chỉ email **đúng** không cứu được gói chứa dữ liệu của **sai chủ thể**. Một gói chứa dữ liệu **đúng** cũng không an toàn nếu đường link cho **người không được phép** tải. Phải kiểm tra **cả dữ liệu lẫn người nhận**.
+A **correct email address** cannot save a package holding the **wrong subject’s data**. A package holding the **right data** is still unsafe if the link lets an **unauthorized person** download it. You must verify **both the data and the recipient**.
 
-## 31. Tình huống phụ: cha mẹ muốn nhận toàn bộ hồ sơ của con
+## 31. Mini Case: Parent Requesting Full Child Records
 
-Một phụ huynh yêu cầu tải toàn bộ lịch sử trò chuyện, bài học và ghi chú hỗ trợ của trẻ trong một nền tảng giáo dục. Tài khoản phụ huynh đã được liên kết để xem thời khóa biểu nhưng không có cấu hình quyền tải toàn bộ hồ sơ.
+A parent requests downloading all chat history, lessons, and support notes for a child on an education platform. The parent account is linked to view class schedules, with no configuration granting full record downloads.
 
-### 31.1. Những câu hỏi bắt buộc
+### 31.1. Mandatory Questions
 
-- Trẻ ở độ tuổi nào và luật nào áp dụng?
-- Quan hệ người giám hộ/đại diện đã được xác minh như thế nào?
-- Quyền phụ huynh hiện có chỉ là xem lịch hay bao gồm thực hiện quyền dữ liệu thay trẻ?
-- Loại dữ liệu nào có thể có quyền riêng tư độc lập của trẻ?
-- Tài liệu có dữ liệu của giáo viên, bạn học hoặc người khác không?
-- Có các giới hạn/ngoại lệ phù hợp?
-- Kênh gửi và quyền tải nào đáp ứng rủi ro?
+- How old is the child and which law applies?
+- How was the guardian/representative relationship verified?
+- Do existing parent permissions cover only schedule viewing or exercising data rights on the child’s behalf?
+- Which data categories carry independent privacy rights for the child?
+- Do documents include data of teachers, classmates, or third parties?
+- What valid restrictions or exceptions apply?
+- Which delivery channel and download controls match the risk?
 
-### 31.2. Hai sai lầm đối lập
+### 31.2. Two Opposite Mistakes
 
-**Sai lầm A:** Cho rằng phụ huynh đã liên kết tài khoản nên mặc nhiên được xem tất cả hồ sơ của trẻ, kể cả nội dung nhạy cảm.
+**Mistake A:** Assuming a linked parent account automatically entitles viewing every record of the child, including sensitive items.
 
-**Sai lầm B:** Từ chối bất kỳ yêu cầu nào từ người giám hộ dù họ có thẩm quyền hợp lệ và luật cho phép.
+**Mistake B:** Rejecting every request from guardians despite valid authority and statutory permission.
 
-Cần quy trình **xác minh thẩm quyền, đánh giá phạm vi và bảo vệ quyền theo bối cảnh**. Hệ thống không nên đưa ra quyết định bằng một cờ “parent=true” đơn giản cho mọi loại dữ liệu.
+Implement **authority verification, scope evaluation, and context-aware rights protection**. Systems should never decide across all data types using a simplistic `parent=true` flag.
 
-## 32. Tình huống phụ: người dùng đổi email và mất quyền truy cập
+## 32. Mini Case: User Changed Email and Lost Access
 
-Một học viên đã đổi email sau khi tốt nghiệp. Người đó yêu cầu bản sao dữ liệu bằng địa chỉ mới, nhưng thông tin trong CRM và email provider vẫn gắn với địa chỉ cũ.
+A learner changed email after graduation. They request a data copy from their new address, while CRM and email-provider records still link to the old address.
 
-### 32.1. Nguy cơ
+### 32.1. Risks
 
-- Gửi link tới email cũ mà người dùng không còn kiểm soát.
-- Tin ngay địa chỉ mới mà không xác minh, gây mạo danh.
-- Tìm theo email mới rồi bỏ quên dữ liệu cũ.
-- Hợp nhất hồ sơ dựa trên họ tên và ngày sinh giống nhau.
-- Nhân viên trả lời bằng câu “không có dữ liệu” vì tìm chưa đúng nguồn.
+- Sending the link to the old email no longer controlled by the user.
+- Blindly trusting the new address without verification, enabling impersonation.
+- Searching only by the new email and missing older records.
+- Merging profiles solely on matching full name and birth date.
+- Staff replying “no data found” due to incomplete source queries.
 
-### 32.2. Thiết kế xử lý
+### 32.2. Handling Design
 
-- Tạo kênh phục hồi/xác minh danh tính an toàn, tương xứng.
-- Xác nhận tài khoản gốc qua những bằng chứng phù hợp.
-- Kiểm tra lịch sử email được xác minh và liên kết có căn cứ.
-- Gắn subject reference ổn định cho case, không tùy đổi theo email hiện tại.
-- Chọn kênh giao mà người dùng hiện kiểm soát sau xác minh.
-- Khi không đủ tin cậy để nối một nguồn, tách nguồn đó để rà soát thay vì gửi nhầm.
-- Phản hồi trung thực về trạng thái và các bước theo thời hạn luật áp dụng.
+- Provide a secure, proportionate identity recovery/verification path.
+- Confirm the original account through suitable evidence.
+- Check verified email change history and evidence-backed links.
+- Anchor the case to a stable subject reference rather than mutable current email.
+- Deliver via a channel the user controls post-verification.
+- Where linkage to a source lacks confidence, quarantine for review instead of guessing.
+- Communicate status and steps truthfully within statutory timelines.
 
-Bài học: **truy cập được hộp thư cũ** và **là chủ thể dữ liệu** không phải lúc nào cũng là một điều; quy trình cần giải quyết hai yếu tố mà không tạo rào cản bất hợp lý.
+Takeaway: **accessing an old mailbox** and **being the data subject** are not always identical; workflows must address both without erecting unreasonable barriers.
 
-## 33. Checklist trước khi phát hành gói dữ liệu
+## 33. Pre-Release Checklist for Data Packages
 
-### A. Yêu cầu và danh tính
+### A. Request and Identity
 
-- [ ] Yêu cầu đã được phân loại là quyền nào theo luật áp dụng.
-- [ ] Người yêu cầu đã được xác minh tương xứng với dữ liệu định cung cấp.
-- [ ] Nếu yêu cầu thay người khác, thẩm quyền đại diện được xác minh đúng phạm vi.
-- [ ] Không đòi giấy tờ, mật khẩu, OTP hoặc thông tin thừa.
-- [ ] Đã xác định subject ID và tenant đáng tin cậy.
-- [ ] Không dùng tên hiển thị/email không xác minh làm khóa duy nhất.
-- [ ] Case có owner và mốc thời gian xử lý rõ.
+- [ ] Request classified to applicable rights under governing law.
+- [ ] Requester verified proportionately to data sensitivity.
+- [ ] Where acting for another, representative authority verified within scope.
+- [ ] No excessive documents, passwords, OTPs, or unneeded info collected.
+- [ ] Trusted subject ID and tenant determined.
+- [ ] Display name or unverified email never used as sole lookup key.
+- [ ] Case has clear owner and processing deadlines.
 
-### B. Tìm và chuẩn bị dữ liệu
+### B. Data Discovery and Preparation
 
-- [ ] Nguồn dữ liệu cần thiết đã được rà soát theo data inventory.
-- [ ] Adapter/query kiểm tra subject và tenant ở backend.
-- [ ] Kết quả từ vendor được đối chiếu định danh và phạm vi.
-- [ ] Không trộn dữ liệu giữa các case hoặc phiên bản job.
-- [ ] Có kiểm tra dữ liệu của người thứ ba.
-- [ ] Có quy trình xử lý trường nhạy cảm, bí mật và ngoại lệ hợp lệ.
-- [ ] Redaction đã được kiểm tra trên bản tệp cuối.
-- [ ] Manifest/metadata gói khớp case và chủ thể.
-- [ ] Gói nằm ở staging có quyền và thời hạn phù hợp.
+- [ ] Required sources checked against data inventory.
+- [ ] Adapters/queries enforce subject and tenant checks on backend.
+- [ ] Vendor outputs reconciled for identity and scope.
+- [ ] No mixing across cases or job versions.
+- [ ] Third-party data checked.
+- [ ] Sensitive fields, secrets, and valid exceptions handled via workflow.
+- [ ] Redaction verified on final output files.
+- [ ] Package manifest/metadata matches case and subject.
+- [ ] Package resides in staging with proper permissions and TTL.
 
-### C. Giao cho người nhận
+### C. Delivery to Recipient
 
-- [ ] Người nhận cuối được xác định bằng cơ chế có bằng chứng.
-- [ ] Kênh giao an toàn phù hợp mức rủi ro.
-- [ ] Backend kiểm tra quyền ngay tại thời điểm tải.
-- [ ] Không dùng link công khai không có giới hạn phù hợp.
-- [ ] Token/URL không lộ trong log, referrer, analytics hoặc hỗ trợ.
-- [ ] Link có hạn, có thể thu hồi khi cần và thực sự được kiểm thử.
-- [ ] Đã xác nhận đúng package version và recipient trước phát hành.
-- [ ] Không gửi gói nhạy cảm tới email thread/chat có nhiều người nhận.
-- [ ] Có xác nhận trạng thái bàn giao và kênh người dùng hỏi lại.
+- [ ] Final recipient verified via evidence-backed mechanism.
+- [ ] Delivery channel security matches risk level.
+- [ ] Backend re-checks authorization at actual download time.
+- [ ] No public unauthenticated links without proper limits.
+- [ ] Tokens/URLs excluded from logs, referrers, analytics, and support tools.
+- [ ] Links expire, can be revoked when needed, and revocation is tested.
+- [ ] Exact package version and recipient confirmed right before release.
+- [ ] Sensitive packages never sent into multi-recipient email threads or group chats.
+- [ ] Delivery status logged alongside user support path for follow-up.
 
-### D. Sau khi hoàn thành
+### D. Post-Completion
 
-- [ ] Thu hồi/hết hạn quyền và link theo chính sách.
-- [ ] Dọn staging, Downloads, queue và các bản tạm có thể kiểm soát.
-- [ ] Lưu audit ở mức cần, không nhân bản dữ liệu đầy đủ quá hạn.
-- [ ] Kiểm tra nhà cung cấp và processor có bản sao liên quan.
-- [ ] Có phát hiện/cảnh báo truy cập bất thường.
-- [ ] Đã sàng lọc nghĩa vụ ứng phó nếu phát sinh tiết lộ sai.
-- [ ] Có chủ sở hữu cải tiến và test regression.
+- [ ] Permissions and links revoked/expired per policy.
+- [ ] Staging, Downloads, queues, and controllable temp copies purged.
+- [ ] Minimal audit retained without storing full data beyond schedule.
+- [ ] Vendors and processors checked for lingering copies.
+- [ ] Anomaly alerting enabled for suspicious access.
+- [ ] Incident response screened if any wrong-person disclosure occurred.
+- [ ] Remediation owner and regression tests assigned.
 
-## 34. Những hiểu lầm cần tránh
+## 34. Misconceptions to Avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Gửi đúng email người yêu cầu là đủ an toàn.” | Gói có thể chứa dữ liệu người khác, hoặc email bị chiếm/quản lý bởi người khác. |
-| “Có đăng nhập thì được tải bất kỳ case nào.” | Phải kiểm tra subject, tenant, phạm vi và quyền tại backend. |
-| “Biết họ tên và ngày sinh là xác minh xong.” | Thông tin dễ bị biết/đoán, cần đánh giá rủi ro và nguồn tin cậy. |
-| “Phụ huynh được xem tất cả dữ liệu của trẻ trong mọi bối cảnh.” | Phải xem tuổi, thẩm quyền và giới hạn quyền theo luật. |
-| “Giảng viên có quyền xem điểm nên có quyền nhận toàn bộ DSAR.” | Vai trò công việc khác với quyền đại diện cho chủ thể. |
-| “Nếu dữ liệu nằm ở vendor thì không cần kiểm tra.” | Phải điều phối đúng vai trò, truy xuất và bàn giao an toàn. |
-| “Đã che chữ bằng hộp đen nên không thể trích xuất.” | Cần redaction thật và kiểm tra lớp dữ liệu còn lại. |
-| “Link khó đoán là link an toàn vô thời hạn.” | Link có thể bị chuyển tiếp, cần giới hạn và thu hồi phù hợp. |
-| “Kiểm tra một lần ở UI là đủ.” | Backend/adapter/download phải kiểm tra lại. |
-| “Muốn chắc chắn thì yêu cầu mọi người nộp ảnh giấy tờ.” | Xác minh quá mức gây rủi ro và có thể cản quyền hợp lệ. |
-| “Gói đúng tên file chắc đúng người.” | Tên có thể trùng và nội dung có thể bị ghép nhầm. |
-| “Tắt link nghĩa là chưa ai nhận dữ liệu.” | Tệp có thể đã được tải trước khi thu hồi. |
-| “Rà soát thủ công luôn an toàn hơn tự động hóa.” | Thủ công có thể copy/paste nhầm; nên kết hợp kiểm soát máy và review theo rủi ro. |
-| “Có yêu cầu quyền thì được xuất dữ liệu toàn công ty.” | Chỉ xử lý dữ liệu thuộc phạm vi đã xác minh và cần thiết. |
-| “Chỉ cần lo file gửi ra, dữ liệu staging không quan trọng.” | Staging, log, queue và máy nhân viên cũng là điểm lộ. |
-| “Bảo mật càng chặt thì có thể từ chối mọi yêu cầu.” | Phải bảo vệ dữ liệu và tạo cách thực hiện quyền khả thi theo luật. |
-| “Một sai sót gửi nhầm không phải vi phạm dữ liệu.” | Cần đánh giá bản chất sự cố, hậu quả và nghĩa vụ thông báo theo luật. |
-| “Lưu gói xuất vô thời hạn để làm bằng chứng là tốt.” | Bằng chứng phải tối thiểu, có mục đích và retention phù hợp. |
+| “Sending to the requester’s email is safe enough.” | Packages may hold third-party data, or the email may be compromised/managed by others. |
+| “Logged-in users can download any case.” | Backend must enforce subject, tenant, scope, and permissions. |
+| “Knowing full name and birth date completes verification.” | Easily known/guessed facts require risk review and trusted sources. |
+| “Parents can see all child data in every context.” | Must evaluate age, authority, and statutory limits. |
+| “Instructors view grades so they can get full DSARs.” | Job permissions differ from acting as subject representative. |
+| “If data sits at a vendor, no checks are needed.” | Must coordinate roles, retrieval, and secure handoff. |
+| “Black boxes over PDF text block extraction.” | True redaction and final-file inspection are mandatory. |
+| “Unguessable links are safe forever.” | Links can be forwarded; limits and revocation are needed. |
+| “One UI check is enough.” | Backend, adapters, and download endpoints must re-check. |
+| “To be certain, demand ID scans from everyone.” | Over-verification adds risk and blocks legitimate rights. |
+| “Right filename means right person.” | Names collide and contents can be mixed. |
+| “Disabling the link proves nobody got the data.” | Files may have been downloaded before revocation. |
+| “Manual review is always safer than automation.” | Manual copy/paste introduces errors; combine automated bindings with risk-based review. |
+| “A rights request allows exporting company-wide data.” | Retrieve only data within verified, necessary scope. |
+| “Only outgoing files matter; staging doesn’t.” | Staging, logs, queues, and laptops are prime leak points. |
+| “Tighter security lets us reject every request.” | Data security and accessible rights fulfillment are dual legal duties. |
+| “One misdelivery isn’t a data breach.” | Assess incident nature, impact, and statutory reporting duties. |
+| “Keeping exports forever is great audit proof.” | Evidence must be minimal, purpose-bound, and retained on schedule. |
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-**Câu 1.** Hai học viên cùng tên, nhân viên dựa vào kết quả tìm kiếm đầu tiên để xuất dữ liệu. Điểm kiểm soát nào bị thiếu?
+**Question 1.** Two learners share a name, and staff export the first search hit. Which control is missing?
 
-**Gợi ý:** Xác minh subject ID và liên kết hồ sơ có bằng chứng; không dùng tên hiển thị làm khóa duy nhất.
+**Hint:** Verified subject ID and evidence-backed profile linkage; never use display name as sole key.
 
-**Câu 2.** Một người đã đăng nhập nhưng sửa query parameter để tải gói của người khác. Đây là lỗi nào?
+**Question 2.** A logged-in user alters a query parameter to download someone else’s package. What bug is this?
 
-**Gợi ý:** Kiểm tra ủy quyền đối tượng không đầy đủ (IDOR/BOLA); cần ràng buộc quyền tại backend và endpoint download.
+**Hint:** Missing object-level authorization (IDOR/BOLA); enforce authorization bindings on backend and download endpoints.
 
-**Câu 3.** Vì sao kiểm tra người nhận email ở thời điểm tạo package vẫn chưa đủ?
+**Question 3.** Why is checking the recipient email at package creation insufficient?
 
-**Gợi ý:** Người nhận, quyền hoặc phiên bản có thể thay đổi giữa lúc kiểm tra và lúc gửi; cần kiểm tra lại tại thời điểm bàn giao.
+**Hint:** Recipient, authority, or package version can change between check and send; re-check at delivery time.
 
-**Câu 4.** Theo GDPR Điều 12(6), lúc nào có thể yêu cầu thông tin bổ sung để xác nhận danh tính?
+**Question 4.** Under GDPR Article 12(6), when can extra info be requested to confirm identity?
 
-**Gợi ý:** Khi có nghi ngờ hợp lý về danh tính; thông tin bổ sung phải cần thiết. Không mặc định yêu cầu ảnh giấy tờ với mọi trường hợp.
+**Hint:** When reasonable doubts exist about identity; extra info must be necessary. Never demand ID scans by default for all cases.
 
-**Câu 5.** Một file PDF được che dữ liệu bạn học bằng hộp đen, nhưng khi bôi đen và copy vẫn đọc được chữ. Đã redaction thành công chưa?
+**Question 5.** A PDF masks classmates’ data with black rectangles, yet highlighting and copying still extracts the text. Did redaction succeed?
 
-**Gợi ý:** Chưa. Cần loại bỏ nội dung khỏi lớp dữ liệu của file và kiểm thử bản thành phẩm.
+**Hint:** No. Content must be removed from the file’s data layer and verified on the finished export.
 
-**Câu 6.** Nếu một link tải chỉ có token khó đoán, không đăng nhập, không hết hạn, nó có rủi ro gì?
+**Question 6.** If a download link uses only an unguessable token without login or expiry, what risks remain?
 
-**Gợi ý:** Người có link có thể chuyển tiếp; token có thể lộ qua log/referrer. Cần giới hạn quyền, thời gian và revocation phù hợp.
+**Hint:** Anyone holding the link can forward it; tokens leak via logs/referrers. Enforce auth checks, TTLs, and revocation.
 
-**Câu 7.** Một phụ huynh có tài khoản liên kết để xem thời khóa biểu của con. Có được mặc nhiên tải mọi hội thoại riêng của trẻ không?
+**Question 7.** A parent has a linked account to view a child’s timetable. Can they automatically download all private chats of the child?
 
-**Gợi ý:** Không. Phải đánh giá quyền đại diện, tuổi, phạm vi và quyền riêng tư của trẻ theo luật áp dụng.
+**Hint:** No. Evaluate representative authority, age, scope, and the child’s privacy rights under applicable law.
 
-**Câu 8.** Tại sao không nên gửi toàn bộ gói DSAR cho nhà cung cấp chỉ để hỏi họ có dữ liệu của người học hay không?
+**Question 8.** Why should you avoid sending a full DSAR package to a vendor just to ask whether they hold data on a learner?
 
-**Gợi ý:** Gây chia sẻ quá mức; chỉ gửi định danh/thông tin cần cho yêu cầu hỗ trợ, qua kênh có bảo vệ.
+**Hint:** Causes excessive sharing; send only necessary identifiers/references over a protected channel.
 
-**Câu 9.** Sau khi thu hồi link gửi nhầm, tổ chức có thể nói chắc chắn dữ liệu chưa bị lộ không?
+**Question 9.** After revoking a misdelivered link, can the organization claim with certainty no data was exposed?
 
-**Gợi ý:** Không nếu chưa có bằng chứng. Link có thể đã được mở/tải hoặc sao chép trước khi bị thu hồi.
+**Hint:** Not without evidence. The link may have been opened, downloaded, or copied prior to revocation.
 
-**Câu 10.** Người dùng mất email cũ và muốn truy cập dữ liệu. Có nên từ chối vì không đăng nhập được không?
+**Question 10.** A user lost their old email and requests data access. Should the request be denied because they cannot log in?
 
-**Gợi ý:** Không mặc định. Cần một quy trình phục hồi/xác minh tương xứng và kênh giao an toàn thay thế.
+**Hint:** Not by default. Provide a proportionate recovery/verification flow and secure alternative delivery channel.
 
-**Câu 11.** Trong hệ thống có nhiều tenant, người quản trị trường A có thể xem tên học viên trường B trong API export. Vấn đề chỉ ở giao diện chứ?
+**Question 11.** In a multi-tenant system, School A’s admin sees School B learners’ names in the export API. Is this only a UI bug?
 
-**Gợi ý:** Không. Có nguy cơ rò rỉ tại backend, truy vấn/adapter và phân quyền tenant; phải kiểm tra xuyên suốt.
+**Hint:** No. It is a backend, query/adapter, and tenant-isolation failure requiring end-to-end enforcement.
 
-**Câu 12.** Vì sao việc tạo một kho tập trung mọi gói DSAR trong nhiều năm có thể làm tăng rủi ro?
+**Question 12.** Why does keeping a centralized archive of all DSAR packages for years increase risk?
 
-**Gợi ý:** Tạo tập dữ liệu rất nhạy cảm và nhiều bản sao; cần staging tạm, quyền hạn và lịch lưu giữ thích hợp.
+**Hint:** Creates a highly sensitive data concentration and extra copies; use temporary staging, strict permissions, and proper retention schedules.
 
-## 36. Bài tập tình huống: thiết kế quy trình “không giao nhầm”
+## 36. Case Exercise: Designing a “Zero-Misdelivery” Workflow
 
-**Bối cảnh:** Nền tảng đào tạo **LearnSafe** phục vụ ba tổ chức, có người học trùng tên, email dùng chung, học viên là trẻ em và dữ liệu hỗ trợ tiếp cận. Dữ liệu nằm trong hệ thống tài khoản, tiến độ, CRM, kho hỗ trợ, phân tích, log, dịch vụ gửi email và backup. Người học có thể yêu cầu bản sao thông tin qua tài khoản, email hoặc người đại diện.
+**Context:** Training platform **LearnSafe** serves three organizations, with namesake learners, shared family emails, child learners, and accessibility records. Data spans account, progress, CRM, support, analytics, logs, email service, and backups. Learners can request data copies via account, email, or representatives.
 
-Hiện LearnSafe đang:
+Currently LearnSafe:
 
-- Cho nhân viên tìm kiếm theo tên hoặc email tùy ý.
-- Tạo ZIP và lưu vào thư mục Downloads chung trên máy hỗ trợ.
-- Đặt tên ZIP theo tên người yêu cầu, không có case ID.
-- Gửi link object storage mà không cần đăng nhập và không hết hạn.
-- Có tính năng xuất bài nhóm nhưng chưa che dữ liệu của bạn học.
-- Có một số dữ liệu vendor trả về theo ID thiết bị không được liên kết chắc chắn với tài khoản.
-- Chưa có quy trình khi link đã gửi nhầm.
+- Lets staff search freely by name or email.
+- Generates ZIPs into a shared Downloads folder on support workstations.
+- Names ZIPs by requester name without case IDs.
+- Emails object-storage links requiring no login and never expiring.
+- Exports group assignments without masking classmates’ data.
+- Receives some vendor records keyed by device IDs lacking confident account linkage.
+- Has no playbook when a link is misdelivered.
 
-### Yêu cầu bài làm
+### Assignment Requirements
 
-1. **Threat model:** liệt kê ít nhất tám cách dữ liệu có thể tới sai người ở các giai đoạn intake, mapping, export và delivery.
-2. **Xác minh:** xây phân tầng xác minh cho người đang đăng nhập, người mất email, người đại diện và yêu cầu dữ liệu sức khỏe.
-3. **Authority:** xác định cách kiểm tra thẩm quyền phụ huynh/người đại diện mà không mặc định quan hệ gia đình đủ.
-4. **Identity mapping:** thiết kế khóa tra cứu ổn định, tenant scope và cách xử lý người trùng tên/email dùng chung.
-5. **Backend:** mô tả các kiểm tra quyền cần có trên API tạo gói và API tải.
-6. **Adapter:** thiết kế cách yêu cầu vendor trả dữ liệu theo ID đáng tin, cách xử lý dữ liệu không chắc liên kết.
-7. **Staging:** đề xuất cách tách case, version, manifest, thời hạn và quyền truy cập.
-8. **Redaction:** phân biệt dữ liệu về người yêu cầu và dữ liệu người khác trong bài nhóm, ticket, PDF/JSON.
-9. **Delivery:** chọn cơ chế cổng an toàn, token/link, expiration, revocation và log ở mức tối thiểu.
-10. **Concurrency:** xử lý recipient thay đổi, ủy quyền hết hạn, job retry và kết quả cũ.
-11. **Incident response:** trình bày hành động khi phát hiện link gửi nhầm đã được tải trước khi khóa.
-12. **PIA/DPIA:** đánh giá tác động đối với cá nhân và những biện pháp giảm thiểu.
-13. **Kiểm thử:** xây ít nhất mười test case, gồm cross-user, cross-tenant, PDF redaction, shared email, expired link, vendor wrong ID và backup restore.
-14. **Quyền và trải nghiệm:** giải thích cách tránh biến xác minh thành rào cản khiến người dùng hợp lệ không thực hiện được quyền.
+1. **Threat model:** List at least eight ways data can reach the wrong person across intake, mapping, export, and delivery.
+2. **Verification:** Design tiered verification for logged-in users, lost-email users, representatives, and health-data requests.
+3. **Authority:** Specify how to check parent/representative authority without assuming family ties suffice.
+4. **Identity mapping:** Design stable lookup keys, tenant scoping, and handling of namesakes/shared emails.
+5. **Backend:** Describe authorization checks needed on package-generation and download APIs.
+6. **Adapters:** Design how vendors query by trusted IDs and how uncertain links are handled.
+7. **Staging:** Propose case separation, versioning, manifests, TTLs, and access control.
+8. **Redaction:** Distinguish requester data from others’ data in group work, tickets, and PDF/JSON files.
+9. **Delivery:** Choose secure portal, token/link, expiry, revocation, and minimal logging designs.
+10. **Concurrency:** Handle recipient edits, expired authority, job retries, and stale results.
+11. **Incident response:** Detail actions upon discovering a misdelivered link was downloaded before locking.
+12. **PIA/DPIA:** Assess impacts on individuals and mitigation controls.
+13. **Testing:** Write at least ten test cases covering cross-user, cross-tenant, PDF redaction, shared email, expired link, wrong vendor ID, and backup restore.
+14. **Rights and UX:** Explain how to prevent verification from becoming a barrier blocking legitimate users.
 
-### Tiêu chí đạt
+### Passing Criteria
 
-Bản thiết kế phải chứng minh **mỗi gói dữ liệu được khóa vào đúng chủ thể và tenant, chỉ chứa dữ liệu hợp lệ, chỉ được giao cho người có thẩm quyền qua kênh phù hợp**, có cơ chế thu hồi và xử lý sự cố. Cần có bằng chứng kiểm thử các điều kiện trên và kế hoạch cải tiến trải nghiệm người dùng. Không chỉ viết “đào tạo nhân viên cẩn thận” hoặc “mã hóa dữ liệu” mà bỏ qua xác minh, ràng buộc hồ sơ và người nhận cuối.
+The design must demonstrate that **every package is locked to the verified subject and tenant, holds only valid scoped data, and is delivered solely to authorized recipients via an appropriate channel**, supported by revocation and incident response. Include test evidence for these invariants and UX improvement plans—never settle for vague claims like “train staff to be careful” or “encrypt data” while skipping verification, record binding, and recipient checks.
 
-## 37. Ghi nhớ
+## 37. Key Takeaways
 
-**Ngăn tiết lộ dữ liệu cho sai người** là một yêu cầu cốt lõi khi tiếp nhận và xử lý quyền của chủ thể dữ liệu. Rủi ro không chỉ nằm ở địa chỉ email nhập sai: nó còn xuất hiện khi **mạo danh, nhầm hồ sơ, liên kết định danh sai, vượt ranh giới tenant, lẫn dữ liệu người thứ ba, link tải thiếu quyền, bản sao staging hoặc nhà cung cấp**.
+**Preventing disclosure to the wrong person** is a core requirement in data subject rights intake and handling. Risk goes well beyond mistyped email addresses: it arises from **impersonation, wrong profile lookups, faulty identity linkage, broken tenant boundaries, unredacted third-party data, unprotected download links, staging copies, and vendors**.
 
-Một quy trình đáng tin cậy phải bảo đảm **xác minh danh tính và thẩm quyền tương xứng, tìm đúng dữ liệu, kiểm soát quyền ở backend, rà soát nội dung, bàn giao có xác thực và giới hạn thời gian, thu hồi/dọn bản sao và khả năng giải trình**. Privacy by Design giúp lồng các kiểm soát này ngay vào kiến trúc; PIA/DPIA, kiểm thử và ứng phó sự cố giúp chứng minh hiệu quả. **Chỉ khi dữ liệu đến đúng người có quyền và không làm lộ người khác thì việc thực hiện quyền riêng tư mới thực sự bảo vệ chủ thể dữ liệu.**
+A trustworthy workflow ensures **proportionate identity and authority verification, accurate data retrieval, backend access enforcement, content review, authenticated time-bound delivery, copy cleanup/revocation, and accountability**. Privacy by Design embeds these controls into architecture; PIA/DPIA, testing, and incident response prove they work. **Privacy rights fulfillment truly protects data subjects only when data reaches the right authorized person without exposing anyone else.**

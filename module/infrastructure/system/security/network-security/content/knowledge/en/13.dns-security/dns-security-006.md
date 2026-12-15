@@ -1,772 +1,772 @@
-# DoH và DoT: mã hóa truy vấn DNS và thiết kế bảo mật phân giải tên
+# DoH and DoT: Encrypting DNS Queries and Designing Secure Name Resolution
 
-**DNS over HTTPS (DoH)** và **DNS over TLS (DoT)** là hai cơ chế chuyển truy vấn DNS qua một kênh được bảo vệ bằng TLS. Chúng giúp hạn chế người quan sát trên đường truyền giữa **DNS client** và **DNS resolver được chọn** đọc hoặc sửa nội dung truy vấn và phản hồi DNS. Cả hai đều nhằm khắc phục một điểm yếu của DNS truyền thống: nhiều truy vấn DNS trước đây được gửi không mã hóa, dễ bị quan sát hoặc can thiệp tại một số điểm mạng.
+**DNS over HTTPS (DoH)** and **DNS over TLS (DoT)** are two mechanisms that carry DNS queries over a TLS-protected channel. They limit observers along the path between a **DNS client** and the **chosen DNS resolver** from reading or modifying query and response contents. Both address a traditional DNS weakness: historically, DNS queries were sent unencrypted, making them easy to observe or tamper with at certain network points.
 
-Trong chương **DNS security** của học phần **SECURITY_NETWORK_SECURITY**, DoH và DoT cần được hiểu trong bức tranh rộng hơn: phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ Wi-Fi và dịch vụ cloud. **Mã hóa DNS không đồng nghĩa DNS hoàn toàn riêng tư, không chứng minh bản ghi là đúng và không tự bảo vệ endpoint hay mạng trước mọi cuộc tấn công.**
+Within the **DNS security** chapter of **SECURITY_NETWORK_SECURITY**, DoH and DoT must be understood in the broader architecture: network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, Wi-Fi protection, and cloud services. **Encrypting DNS does not make DNS completely private, does not prove records are accurate, and does not automatically protect endpoints or networks from all attacks.**
 
-Bài học này giải thích giao thức, mô hình tin cậy, điểm mạnh và giới hạn, cách triển khai resolver cho mạng doanh nghiệp, vấn đề split DNS/VPN, giám sát an toàn, kiểm thử và cách xử lý các tình huống vận hành.
+This lesson explains the protocols, trust models, strengths and limitations, enterprise resolver deployment, split DNS/VPN challenges, security monitoring, testing, and operational troubleshooting.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả hành trình DNS từ ứng dụng, stub resolver đến recursive resolver và authoritative DNS.
-2. Giải thích vì sao DNS plaintext có thể gây lộ thông tin hoặc bị sửa đổi trên đường truyền.
-3. So sánh DoT với DoH về lớp giao thức, cổng, định danh resolver, khả năng quan sát và quản trị.
-4. Phân biệt **bảo mật kênh DNS bằng TLS** với **xác thực dữ liệu DNS bằng DNSSEC**.
-5. Xác định các giới hạn riêng tư: resolver vẫn nhìn thấy truy vấn, metadata mạng vẫn lộ ở mức nhất định.
-6. Thiết kế chính sách DNS cho máy trạm, trình duyệt, VPN, mạng khách, cloud và hệ thống nội bộ.
-7. Xác minh cấu hình mã hóa DNS bằng bằng chứng từ endpoint, resolver và mạng, không chỉ qua một phép thử cổng.
-8. Lập kế hoạch xử lý lỗi, giám sát và ngăn truy vấn DNS đi ra ngoài các resolver được quản lý.
+1. Describe the DNS journey from application and stub resolver to recursive resolver and authoritative DNS.
+2. Explain why plaintext DNS can leak information or be modified in transit.
+3. Compare DoT and DoH across protocol layers, ports, resolver identity, observability, and governance.
+4. Distinguish **securing the DNS channel with TLS** from **authenticating DNS data with DNSSEC**.
+5. Identify privacy limits: the resolver still sees queries, and network metadata still leaks to a degree.
+6. Design DNS policies for workstations, browsers, VPNs, guest networks, cloud, and internal systems.
+7. Verify encrypted DNS configs using endpoint, resolver, and network evidence rather than a single port probe.
+8. Plan error handling, monitoring, and prevention of DNS queries bypassing managed resolvers.
 
-## 2. DNS truyền thống hoạt động như thế nào?
+## 2. How Does Traditional DNS Work?
 
-Khi một ứng dụng cần kết nối tới tên miền, nó thường yêu cầu hệ điều hành hoặc bộ thư viện DNS tìm địa chỉ hoặc bản ghi tương ứng. Trong mô hình phổ biến:
+When an application needs to connect to a domain name, it asks the OS or a DNS library to look up the corresponding address or record. In the standard model:
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Ứng dụng
-    participant S as Stub resolver của máy
+    participant A as Application
+    participant S as Host stub resolver
     participant R as Recursive resolver
     participant Z as Authoritative DNS
-    A->>S: Cần địa chỉ của app.example
-    S->>R: Truy vấn DNS
-    alt Chưa có kết quả trong cache
-        R->>Z: Hỏi thông tin cần thiết
-        Z-->>R: Bản ghi và dữ liệu liên quan
+    A->>S: Need address for app.example
+    S->>R: DNS query
+    alt Not yet cached
+        R->>Z: Query required records
+        Z-->>R: Records and related data
     end
-    R-->>S: Phản hồi DNS
-    S-->>A: Kết quả phân giải
+    R-->>S: DNS response
+    S-->>A: Resolution result
 ~~~
 
-**Stub resolver** là thành phần ở máy khách hoặc ứng dụng tạo yêu cầu. **Recursive resolver** chịu trách nhiệm trả lời bằng cache hoặc tra cứu tiếp các máy chủ DNS khác. **Authoritative DNS** cung cấp dữ liệu có thẩm quyền cho vùng tên miền tương ứng.
+The **stub resolver** is the client or application component issuing the request. The **recursive resolver** responds from cache or queries additional DNS servers. **Authoritative DNS** supplies authoritative data for the target domain zone.
 
-Đường phân giải thực có thể phức tạp hơn sơ đồ, bao gồm cache của trình duyệt, hệ điều hành, proxy, recursive forwarder, DNS64 hoặc các cơ chế điều phối nội bộ.
+Real resolution paths can be more complex than this diagram, involving browser caches, OS caches, proxies, recursive forwarders, DNS64, or internal coordination mechanisms.
 
-### 2.1. DNS truyền thống và lớp vận chuyển
+### 2.1. Traditional DNS and Transport Layers
 
-DNS thường dùng **UDP/53** và cũng dùng **TCP/53**. TCP có thể cần cho những phản hồi hoặc tình huống DNS cụ thể; không nên coi DNS chỉ sử dụng UDP. Các cơ chế DNS qua HTTPS/TLS được thiết kế để sử dụng kênh bảo mật riêng, không đồng nghĩa tắt mọi nhu cầu DNS trên UDP/TCP 53 trong hạ tầng.
+DNS commonly uses **UDP/53** and also **TCP/53**. TCP is needed for specific responses and DNS situations; never treat DNS as UDP-only. DNS over HTTPS/TLS protects dedicated client–resolver paths and does not mean turning off all UDP/TCP 53 traffic inside infrastructure.
 
-Ví dụ khi client ở mạng Wi-Fi công cộng gửi DNS plaintext tới resolver:
+For example, when a client on public Wi-Fi sends plaintext DNS to a resolver:
 
 ~~~text
-Client --(DNS UDP/53 không mã hóa)--> Resolver
-                ^
-                |
-       Điểm quan sát trên đường đi
+Client --(Unencrypted UDP/53 DNS)--> Resolver
+                 ^
+                 |
+        On-path observation point
 ~~~
 
-Người có vị trí quan sát thích hợp có thể thấy những thông tin như **tên miền hỏi, loại bản ghi, địa chỉ resolver, thời điểm** và có thể ảnh hưởng gói nếu họ kiểm soát phần đường truyền. Tuy nhiên không nên tự giả định mọi thiết bị cùng Wi-Fi đều nhìn thấy toàn bộ lưu lượng unicast của nhau; isolation, switching và bảo vệ liên kết quyết định phạm vi thực tế.
+Someone positioned appropriately along the path can observe details such as **queried domain, record type, resolver IP, and timing**, and could tamper with packets if they control part of the path. However, do not assume every device on the same Wi-Fi sees all unicast traffic of others; isolation, switching, and link-layer protections determine actual exposure.
 
-### 2.2. DNS không phải nội dung HTTP
+### 2.2. DNS Is Not HTTP Content
 
-Khi người dùng mở một website HTTPS, DNS có thể phân giải tên miền trước khi thiết lập kết nối, nhưng nội dung truy vấn DNS và nội dung HTTP của website là hai luồng khác nhau. **HTTPS bảo vệ HTTP** tại phiên TLS ứng dụng; nó không mặc nhiên mã hóa DNS của hệ điều hành nếu DNS đang đi dưới dạng plaintext.
+When a user opens an HTTPS website, DNS resolves the domain name before the connection starts, yet the DNS query stream and the website's HTTP traffic are separate flows. **HTTPS protects HTTP** inside the application TLS session; it does not automatically encrypt OS-level DNS if DNS is sent in plaintext.
 
-DoH hoặc DoT bảo vệ **kết nối client → resolver**. Chúng không tự mã hóa HTTP của website, không thay thế TLS cho ứng dụng và không bảo đảm website đích là hợp pháp.
+DoH or DoT protects the **client → resolver connection**. Neither encrypts the website's HTTP traffic, replaces application TLS, nor guarantees the target website is legitimate.
 
-## 3. Động cơ dùng DNS mã hóa
+## 3. Motivations for Encrypted DNS
 
-DNS plaintext tạo nhiều vấn đề trong một số mô hình đe dọa:
+Plaintext DNS creates several issues in certain threat models:
 
-- **Lộ lịch sử phân giải tên:** điểm quan sát có thể biết một phần tên miền mà client truy vấn.
-- **Sửa đổi hoặc giả mạo phản hồi trên đường không được bảo vệ:** người có khả năng tác động tới lưu lượng có thể cố chuyển hướng kết quả.
-- **Chèn chính sách không minh bạch hoặc phát hiện sai:** một số mạng trung gian có thể trả kết quả khác so với resolver mong đợi.
-- **Khó bảo đảm tính toàn vẹn đường truyền:** client không có bằng chứng mật mã rằng nội dung trả về từ resolver định dùng đã nguyên vẹn.
+- **Exposure of name lookup history:** observers can learn portions of domains queried by a client.
+- **In-transit modification or spoofing on unprotected paths:** adversaries able to manipulate traffic can attempt to steer results.
+- **Opaque policy injection or misdetection:** intermediate networks can return answers different from the intended resolver.
+- **Lack of transport integrity:** clients have no cryptographic proof that replies from the intended resolver arrived unaltered.
 
-DoH và DoT giới hạn những năng lực đó **trên chặng TLS được thiết lập và xác thực đúng**. Chúng không bảo vệ nội dung khi chính resolver đã bị chiếm quyền hoặc khi ứng dụng/endpoint bị kiểm soát.
+DoH and DoT limit those capabilities **on a properly established and authenticated TLS hop**. They do not protect content if the resolver itself is compromised or if the application/endpoint is controlled by an attacker.
 
-### 3.1. Cụ thể bảo vệ những thuộc tính nào?
+### 3.1. Which Exact Properties Are Protected?
 
-| Thuộc tính | DNS plaintext không có bảo vệ kênh | DoH/DoT được cấu hình và xác thực đúng |
+| Property | Plaintext DNS without channel protection | Properly configured and authenticated DoH/DoT |
 |---|---|---|
-| Bí mật tên miền trong payload trên chặng client–resolver | Có thể bị đọc tại điểm quan sát phù hợp | Được mã hóa trong phiên TLS |
-| Toàn vẹn DNS message trên chặng đó | Có thể bị sửa nếu đối thủ kiểm soát đường đi | TLS bảo vệ tính toàn vẹn phiên |
-| Xác thực danh tính resolver | Thường không có xác thực mật mã ở lớp truyền DNS truyền thống | Có thể xác thực resolver theo tên/chứng chỉ và chính sách client |
-| Chống chặn hoặc làm mất kết nối | Không | Không; TLS không bảo đảm availability |
-| Resolver có thấy truy vấn không? | Có | **Có**: resolver là đầu kết thúc TLS |
-| Authoritative DNS có thấy truy vấn từ recursive resolver không? | Tùy quá trình truy vấn | Vẫn có thể thấy một phần tùy cấu hình recursive resolver |
-| Dữ liệu DNS có đúng theo DNSSEC không? | Không tự có | Không tự có; cần xác thực DNSSEC riêng nếu muốn |
+| Domain name confidentiality in payload on client–resolver hop | Readable at suitable observation points | Encrypted within the TLS session |
+| DNS message integrity on that hop | Modifiable if an adversary controls the path | TLS protects session integrity |
+| Resolver identity authentication | Usually no cryptographic authentication in classic DNS transport | Resolver can be authenticated by name/certificate and client policy |
+| Resistance to blocking or disruption | No | No; TLS does not guarantee availability |
+| Does the resolver see queries? | Yes | **Yes**: the resolver is the TLS termination endpoint |
+| Does authoritative DNS see queries from recursive? | Depends on query path | Still partially visible depending on recursive resolver config |
+| Is DNS data guaranteed valid per DNSSEC? | Not automatically | Not automatically; requires separate DNSSEC validation |
 
-**Nguyên tắc:** TLS bảo vệ một **kênh tới resolver được xác thực**, còn việc resolver trả câu trả lời nào là vấn đề **tin cậy và xác minh dữ liệu DNS**.
+**Principle:** TLS protects a **channel to an authenticated resolver**, whereas what answers the resolver returns is a matter of **trust and DNS data verification**.
 
-## 4. DoT (DNS over TLS) là gì?
+## 4. What Is DoT (DNS over TLS)?
 
-**DNS over TLS** vận chuyển thông điệp DNS qua một kết nối TLS, phổ biến trên **TCP/853**. Giao thức được chuẩn hóa, với nền tảng trong **RFC 7858** và các hồ sơ sử dụng quyền riêng tư trong **RFC 8310**.
+**DNS over TLS** transports DNS messages over a TLS connection, commonly on **TCP/853**. The protocol is standardized, grounded in **RFC 7858** and privacy usage profiles in **RFC 8310**.
 
 ~~~text
-Ứng dụng
+Application
    |
 Stub / system DNS resolver
    |
-TCP + TLS tới resolver được cấu hình
-   |       thường TCP/853
+TCP + TLS to configured resolver
+   |       typically TCP/853
    v
 DoT resolver
    |
 Recursive cache / DNS infrastructure
 ~~~
 
-DoT bảo vệ nội dung DNS query/response **trong phiên TLS từ client tới DoT resolver**. Resolver có thể tiếp tục truy vấn authoritative DNS theo các cơ chế khác; không được giả định toàn bộ hành trình tới authoritative DNS đã được mã hóa chỉ vì client dùng DoT.
+DoT protects DNS query/response contents **within the TLS session from client to DoT resolver**. The resolver may still query authoritative DNS over other mechanisms; never assume the entire path to authoritative DNS is encrypted solely because the client uses DoT.
 
-### 4.1. DoT dùng TLS và kết nối TCP như thế nào?
+### 4.1. How DoT Uses TLS and TCP Connections
 
-Ở mức khái niệm:
+Conceptually:
 
-1. Client biết hoặc khám phá endpoint DoT theo cơ chế được quản trị.
-2. Client thiết lập kết nối TCP tới resolver, thường trên port 853.
-3. Client và resolver thực hiện TLS handshake.
-4. Client kiểm tra danh tính resolver theo chính sách xác thực.
-5. Truy vấn và phản hồi DNS được gửi dưới dạng các message DNS bên trong kết nối TLS.
+1. Client knows or discovers the DoT endpoint through a managed mechanism.
+2. Client opens a TCP connection to the resolver, usually on port 853.
+3. Client and resolver perform a TLS handshake.
+4. Client verifies the resolver's identity according to authentication policy.
+5. DNS queries and responses travel as framed DNS messages inside the TLS connection.
 
-Trong DoT, thông điệp DNS được đóng khung theo cách phù hợp với DNS trên luồng TCP, gồm phần chiều dài thông điệp, thay vì dùng HTTP request/response. Một kết nối TLS có thể được tái sử dụng cho nhiều truy vấn; điều này giúp giảm chi phí handshake khi có nhiều yêu cầu.
+In DoT, DNS messages are framed as DNS-over-TCP streams with a length prefix, rather than using HTTP requests/responses. One TLS connection can be reused across multiple queries, reducing handshake overhead during bursts.
 
-### 4.2. Strict Privacy và Opportunistic Privacy
+### 4.2. Strict Privacy and Opportunistic Privacy
 
-Hai mô hình quan trọng khi dùng DoT:
+Two key profiles when deploying DoT:
 
-- **Strict Privacy Profile:** client yêu cầu resolver được xác thực đúng theo cấu hình/tên hoặc cơ chế pinning được chấp nhận và bảo đảm kênh TLS thích hợp. Nếu không đạt yêu cầu, client phải xử lý như lỗi kết nối bảo mật theo chính sách, thay vì âm thầm chuyển sang plaintext.
-- **Opportunistic Privacy Profile:** client cố dùng bảo vệ kênh khi khả thi nhưng có thể chấp nhận các điều kiện yếu hơn về xác thực hoặc chuyển về đường không mã hóa theo thiết kế. Vì vậy không nên tuyên bố mức bảo vệ giống strict mode.
+- **Strict Privacy Profile:** client requires the resolver to authenticate properly via configured name/certificate or accepted pinning and enforces an adequate TLS channel. If validation fails, the client must treat it as a security failure per policy rather than silently falling back to plaintext.
+- **Opportunistic Privacy Profile:** client tries to use channel encryption when feasible, yet may accept weaker authentication conditions or fall back to unencrypted transport by design. Therefore, never claim strict-mode protection guarantees for opportunistic mode.
 
-Khi quản trị doanh nghiệp, phải quy định rõ **fail closed, fail open hay fallback có điều kiện**. Cho phép chuyển về DNS không mã hóa sau một lỗi TLS có thể tạo cơ hội **downgrade** nếu mạng không tin cậy chủ động ngăn kết nối 853.
+In enterprise administration, explicitly decide **fail closed, fail open, or conditional fallback**. Allowing automatic fallback to unencrypted DNS on any TLS error creates a **downgrade** opportunity if an untrusted network blocks port 853.
 
-### 4.3. Cổng 853 không tự chứng minh đã có DoT an toàn
+### 4.3. Port 853 Alone Does Not Prove Secure DoT
 
-Quan sát kết nối **TCP/853** chỉ gợi ý khả năng DoT, không chứng minh:
+Seeing a **TCP/853** connection only suggests DoT usage; it does not prove:
 
-- Client đã kiểm tra đúng chứng chỉ resolver.
-- DNS message thật sự được truyền thành công.
-- Resolver là thành phần được doanh nghiệp phê duyệt.
-- Toàn bộ ứng dụng trên máy đều dùng DoT.
-- Không có truy vấn plaintext song song hoặc fallback.
+- The client properly verified the resolver's certificate.
+- Valid DNS messages actually traversed the link.
+- The resolver is enterprise-approved.
+- All applications on the host use DoT.
+- No parallel plaintext queries or fallbacks are happening.
 
-Cần kiểm tra cấu hình resolver, trạng thái TLS, log endpoint và log resolver, không chỉ nhìn firewall allow TCP/853.
+Check resolver configuration, TLS status, endpoint logs, and resolver logs—not merely a firewall rule permitting TCP/853.
 
-## 5. DoH (DNS over HTTPS) là gì?
+## 5. What Is DoH (DNS over HTTPS)?
 
-**DNS over HTTPS** vận chuyển các DNS message thông qua giao thức HTTPS, được chuẩn hóa trong **RFC 8484**. DoH thường đi qua **HTTPS trên TCP/443**, và có thể dùng HTTP/3 qua QUIC trên **UDP/443** nếu cả client và server hỗ trợ.
+**DNS over HTTPS** carries DNS messages over HTTPS, standardized in **RFC 8484**. DoH typically uses **HTTPS on TCP/443**, and can use HTTP/3 over QUIC on **UDP/443** if both client and server support it.
 
 ~~~text
 Browser / application / OS DNS client
                   |
                   v
              HTTPS request
-       thường /dns-query (tùy endpoint)
+       typically /dns-query (depends on endpoint)
                   |
                   v
                DoH server
                   |
-             DNS resolver
+              DNS resolver
 ~~~
 
-Khác với DoT vận chuyển DNS trực tiếp trên TLS, DoH sử dụng **HTTP request/response** làm lớp ứng dụng. Trong RFC 8484, dạng biểu diễn chuẩn thường dùng media type **application/dns-message**, chứa thông điệp DNS ở dạng wire format.
+Unlike DoT carrying DNS directly over TLS, DoH uses **HTTP requests/responses** as the application layer. Under RFC 8484, standard exchange typically uses media type **application/dns-message**, carrying wire-format DNS messages.
 
-### 5.1. Các phương thức DoH phổ biến
+### 5.1. Common DoH Methods
 
-- **HTTP POST:** gửi DNS message nhị phân trong request body, media type application/dns-message.
-- **HTTP GET:** mã hóa DNS message vào tham số **dns** dạng base64url không padding trên URI của endpoint.
+- **HTTP POST:** sends the binary DNS message in the request body with media type `application/dns-message`.
+- **HTTP GET:** encodes the DNS message into an unpadded base64url **dns** query parameter on the endpoint URI.
 
-Cả GET và POST đều được truyền bên trong phiên HTTPS khi sử dụng DoH chuẩn. Không nên kết luận GET luôn làm lộ tên miền cho người quan sát mạng: nội dung URI/path/query được TLS bảo vệ trong phiên HTTPS chuẩn. Tuy nhiên **DoH server, điểm TLS termination và hệ thống ghi access logs của nó** có thể thấy URI hoặc body, nên cần thiết kế quyền riêng tư và caching cẩn thận.
+Both GET and POST travel inside the HTTPS session in standard DoH. Do not assume GET automatically leaks domain names to network observers: URI path and query parameters are protected by TLS inside standard HTTPS. However, **the DoH server, TLS termination point, and its access logs** can see the URI or body, so design privacy and caching carefully.
 
-### 5.2. Đường dẫn endpoint không phải lúc nào cũng cố định
+### 5.2. Endpoint Paths Are Not Always Fixed
 
-Đường dẫn **/dns-query** thường gặp nhưng không phải mọi triển khai đều buộc dùng đúng URI này. Client cần endpoint/URI template được cấu hình hoặc khám phá phù hợp.
+The path **/dns-query** is common, but not every deployment mandates that exact URI. Clients need an appropriately configured or discovered endpoint/URI template.
 
-Các proxy, CDN hoặc load balancer có thể đứng trước DoH server. Nếu HTTPS kết thúc tại một proxy, **proxy có thể đọc DNS message sau giải mã**. Vì thế phải biết ai là điểm kết thúc TLS thật và bên nào được tin cậy xử lý dữ liệu.
+Proxies, CDNs, or load balancers may sit in front of a DoH server. If HTTPS terminates at a proxy, **the proxy can read DNS messages after decryption**. Know who holds the actual TLS termination point and who is trusted to process the data.
 
-### 5.3. Vì sao DoH khó phân biệt với HTTPS khác?
+### 5.3. Why Is DoH Hard to Distinguish from Other HTTPS Traffic?
 
-DoH có thể đi qua cùng port **443** mà nhiều website và API hợp lệ sử dụng. Firewall chỉ match IP/port có thể không phân biệt được một kết nối là truy vấn DoH hay truy cập website thông thường, nhất là khi có TLS, HTTP/2/HTTP/3 hoặc hạ tầng CDN chia sẻ IP.
+DoH can share port **443** used by countless legitimate websites and APIs. Firewalls matching only IP/port cannot reliably separate DoH queries from normal web traffic, especially with TLS, HTTP/2/HTTP/3, or shared CDN IPs.
 
-Đây là lợi ích về khả năng đi qua các mạng cho phép HTTPS, nhưng cũng tạo thách thức quản trị: **chặn port 53 hoặc 853 không đồng nghĩa đã buộc mọi ứng dụng dùng DNS resolver nội bộ**, vì một số ứng dụng có thể dùng DoH trên 443 tới resolver ngoài.
+This aids connectivity through HTTPS-permitting networks, yet poses a governance challenge: **blocking port 53 or 853 does not force every app onto internal DNS**, because apps may reach external DoH resolvers over 443.
 
-## 6. So sánh DoH, DoT và DNS truyền thống
+## 6. Comparing DoH, DoT, and Traditional DNS
 
-| Tiêu chí | DNS truyền thống | DoT | DoH |
+| Criterion | Traditional DNS | DoT | DoH |
 |---|---|---|---|
-| Mô hình lớp vận chuyển | UDP/TCP | DNS trong TLS qua TCP | DNS trong HTTPS |
-| Port thường dùng | UDP/53 và TCP/53 | TCP/853 | HTTPS TCP/443, có thể HTTP/3 qua UDP/443 |
-| Bảo vệ payload client–resolver | Không có mã hóa kênh mặc định | TLS | TLS qua HTTPS |
-| Xác thực resolver bằng TLS | Không | Có khi client kiểm tra theo chính sách | Có khi HTTPS client kiểm tra đúng endpoint |
-| Quan sát bằng firewall chỉ dựa trên port | Có thể nhận ra DNS/53 | Thường dễ nhận ra DoT/853 | Khó phân biệt với HTTPS khác/443 |
-| Phổ biến ở đâu | Hạ tầng DNS hiện hữu, mạng LAN | OS/router/forwarder/resolver được cấu hình DoT | Browser, OS, app, API client, DoH gateway |
-| Cần HTTP stack | Không | Không | Có |
-| Có thể tích hợp proxy/CDN HTTP | Không trực tiếp | Không theo lớp ứng dụng HTTP | Có, tùy kiến trúc |
-| Bảo vệ trước resolver độc hại | Không tự có | Không tự có | Không tự có |
-| DNSSEC có thay thế được không? | Không | Không | Không |
+| Transport layer model | UDP/TCP | DNS inside TLS over TCP | DNS inside HTTPS |
+| Common ports | UDP/53 and TCP/53 | TCP/853 | HTTPS TCP/443, optionally HTTP/3 over UDP/443 |
+| Client–resolver payload protection | No default channel encryption | TLS | TLS via HTTPS |
+| Resolver authentication via TLS | No | Yes, when client verifies per policy | Yes, when HTTPS client verifies endpoint |
+| Port-based firewall visibility | Identifiable as DNS/53 | Often identifiable as DoT/853 | Hard to separate from other HTTPS/443 |
+| Typical usage | Existing DNS infra, LAN | OS/routers/forwarders/resolvers configured for DoT | Browsers, OS, apps, API clients, DoH gateways |
+| Requires HTTP stack | No | No | Yes |
+| HTTP proxy/CDN integration | Not directly | Not at HTTP app layer | Yes, depending on architecture |
+| Protects against malicious resolver | Not automatically | Not automatically | Not automatically |
+| Can it replace DNSSEC? | No | No | No |
 
-Không có câu trả lời “DoH luôn an toàn hơn DoT” hoặc ngược lại. Với **mật mã TLS được cấu hình đúng**, hai cơ chế có mục tiêu bảo vệ đường truyền tương tự; khác biệt nằm ở lớp ứng dụng, cách triển khai, quản lý policy, đường đi, quyền riêng tư của resolver và hệ sinh thái hỗ trợ.
+There is no universal answer that "DoH is always safer than DoT" or vice versa. With **properly configured TLS cryptography**, both protect the transport path similarly; differences lie in application layering, deployment, policy management, routing, resolver privacy, and ecosystem support.
 
-### 6.1. Khác biệt DoH với DoQ
+### 6.1. Difference Between DoH and DoQ
 
-**DNS over QUIC (DoQ)** là một cơ chế khác, sử dụng QUIC và được tiêu chuẩn hóa riêng. DoQ không đồng nghĩa với **DoH chạy trên HTTP/3** dù cả hai có thể sử dụng QUIC làm lớp vận chuyển bên dưới. Khi phân tích gói mạng, phải xác định đúng giao thức và endpoint, không quy mọi traffic UDP liên quan DNS về DoH.
+**DNS over QUIC (DoQ)** is a distinct mechanism running over QUIC with its own standard. DoQ is not identical to **DoH over HTTP/3**, even though both can use QUIC underneath. When analyzing packets, identify the exact protocol and endpoint rather than labeling all DNS-related UDP traffic as DoH.
 
-## 7. TLS bảo vệ gì và còn điều gì phải tin cậy?
+## 7. What Does TLS Protect and What Still Must Be Trusted?
 
-DoT và DoH sử dụng TLS để bảo vệ tính bí mật và toàn vẹn các thông điệp trong phiên, đồng thời hỗ trợ xác thực đầu cuối resolver.
+DoT and DoH use TLS to protect confidentiality and integrity of messages in session while authenticating the resolver endpoint.
 
-### 7.1. Kiểm tra chứng chỉ và danh tính resolver
+### 7.1. Checking Resolver Certificates and Identity
 
-Một cấu hình bảo mật cần xác định:
+A secure configuration must specify:
 
-- Resolver endpoint được tin cậy là **tên nào hoặc danh tính nào**?
-- Client có kiểm tra chứng chỉ TLS, chuỗi tin cậy, tên dịch vụ và thời hạn không?
-- Nếu dùng pinning hoặc identity cụ thể, quy trình thay khóa/chứng chỉ có an toàn không?
-- Client có cho kết nối khi chứng chỉ sai, hết hạn hoặc tên không khớp không?
-- Khi TLS thất bại, ứng dụng có fallback sang plaintext không; fallback đó có được phép không?
+- Which **name or identity** represents the trusted resolver endpoint?
+- Does the client validate the TLS certificate, trust chain, service name, and expiration?
+- If using pinning or a fixed identity, is the key/certificate rotation procedure safe?
+- Does the client reject connections when certificates are invalid, expired, or mismatched?
+- When TLS fails, does the application fall back to plaintext, and is such fallback allowed?
 
-**Có biểu tượng ổ khóa hoặc handshake TLS không đủ nếu client bỏ kiểm tra danh tính.** TLS tới một resolver không đúng ý định chỉ bảo vệ kết nối tới **resolver đó**, không bảo đảm client đang dùng đúng nhà cung cấp DNS mong muốn.
+**A padlock icon or TLS handshake is insufficient if the client skips identity verification.** TLS to an unintended resolver only encrypts the link to **that rogue resolver**—it does not guarantee the client is talking to the intended DNS provider.
 
-### 7.2. Khởi tạo kết nối và bài toán bootstrap
+### 7.2. Connection Setup and the Bootstrap Problem
 
-Nếu cấu hình DoH endpoint bằng hostname (ví dụ **resolver.lab.example**), client có thể cần tìm IP của chính endpoint trước khi tạo HTTPS connection. Đây là bài toán **bootstrap DNS**.
+If a DoH endpoint is configured by hostname (e.g., **resolver.lab.example**), the client may first need to resolve that endpoint's IP before opening the HTTPS connection. This is the **DNS bootstrap** problem.
 
-Những phương án khác nhau:
+Common approaches:
 
-1. Hệ điều hành dùng một resolver sẵn có để phân giải tên DoH endpoint rồi nâng cấp sang DoH.
-2. Client được cấu hình sẵn địa chỉ IP liên quan, nhưng vẫn phải xác thực **tên TLS đúng**.
-3. Môi trường quản trị dùng cơ chế khám phá resolver mã hóa đáng tin cậy hoặc cấu hình tập trung.
-4. Một ứng dụng có kết nối resolver từ phiên trước có thể dùng thông tin cache trong điều kiện chính sách phù hợp.
+1. OS uses an initial resolver to look up the DoH endpoint name, then upgrades to DoH.
+2. Client is preconfigured with the endpoint IP addresses, while still verifying the **proper TLS server name**.
+3. Managed environments use trusted encrypted resolver discovery or centralized configuration.
+4. An application retaining resolver data from an earlier session may reuse cached entries under appropriate policy.
 
-**Bootstrap có thể làm lộ một truy vấn ban đầu** nếu dùng DNS plaintext. Điều đó không đồng nghĩa mọi truy vấn sau khi thiết lập DoH cũng ở dạng plaintext. Tuy nhiên cần xét DNS leakage, cache poisoning và khả năng giả mạo resolver khi bootstrap không được xác thực độc lập.
+**Bootstrapping can expose an initial lookup** if it uses plaintext DNS. That does not mean subsequent queries after DoH connects are plaintext. Still, account for DNS leakage, cache poisoning, and resolver spoofing if bootstrap is unauthenticated.
 
-### 7.3. Downgrade và lỗi kết nối
+### 7.3. Downgrades and Connection Failures
 
-Giả sử client ưu tiên DoT nhưng cho fallback sang DNS/53 bất cứ khi nào TCP/853 không kết nối được. Trên mạng không tin cậy, một bên có quyền chặn TCP/853 có thể khiến client dùng đường plaintext theo policy fallback.
+Suppose a client prefers DoT but falls back to DNS/53 whenever TCP/853 fails. On an untrusted network, an adversary blocking TCP/853 can force the client onto plaintext via its fallback policy.
 
-**Đề xuất thiết kế:** đối với tài nguyên nhạy cảm, quy định rõ **chỉ dùng resolver mã hóa đã phê duyệt** hoặc fallback có điều kiện được đánh giá rủi ro và ghi log. Không tự bật downgrade im lặng rồi quảng bá tính riêng tư “end-to-end”.
+**Design recommendation:** for sensitive workloads, explicitly require **approved encrypted resolvers only** or risk-assessed, logged conditional fallback. Never allow silent downgrades while claiming "end-to-end encrypted DNS."
 
-## 8. DoH/DoT và DNSSEC là những lớp khác nhau
+## 8. DoH/DoT and DNSSEC Are Different Layers
 
-Đây là một nhầm lẫn bảo mật thường gặp.
+This is a frequent security misconception.
 
-**DNSSEC** dùng chữ ký và chuỗi xác thực DNS để giúp một **validating resolver** hoặc thành phần kiểm tra xác định dữ liệu DNS từ những zone được ký có tính xác thực nguồn gốc và toàn vẹn phù hợp. DNSSEC **không mã hóa truy vấn DNS**.
+**DNSSEC** uses signatures and DNS validation chains so a **validating resolver** or checker can verify origin authenticity and integrity of data from signed zones. DNSSEC **does not encrypt DNS queries**.
 
-DoH/DoT mã hóa kênh **client → resolver**, nhưng không tự chứng minh rằng câu trả lời DNS của một zone là hợp lệ theo DNSSEC, hoặc resolver đang vận hành trung thực.
+DoH/DoT encrypts the **client → resolver** channel, yet does not verify whether a zone's DNS answer is DNSSEC-valid or whether the resolver operates honestly.
 
-| Tình huống | DoH/DoT có xử lý được? | DNSSEC có xử lý được? |
+| Scenario | Can DoH/DoT Handle It? | Can DNSSEC Handle It? |
 |---|---|---|
-| Người nghe lén trên Wi-Fi đọc tên miền từ DNS payload client–resolver | Giảm nguy cơ khi phiên TLS đúng | Không; DNSSEC không mã hóa |
-| Kẻ trung gian sửa DNS message trong phiên client–resolver | TLS có thể phát hiện/ngăn sửa đổi hữu hiệu | DNSSEC cũng có thể phát hiện sửa dữ liệu được ký khi có validation |
-| Resolver chủ ý trả dữ liệu sai cho zone không được ký | Không bảo đảm phát hiện | Không có chữ ký hợp lệ để kiểm chứng |
-| Resolver trả dữ liệu sai cho zone được ký và bên kiểm tra xác thực DNSSEC | Chỉ bảo vệ đường truyền, không đủ một mình | Có thể phát hiện dữ liệu không hợp lệ theo chuỗi xác thực |
-| Resolver ghi lại lịch sử tên miền của client | Không ngăn resolver quan sát | Không giải quyết |
-| Đứt mạng/DoS làm DNS không khả dụng | Không | Không |
+| Wi-Fi eavesdropper reading domains from client–resolver DNS payloads | Mitigates when TLS session is valid | No; DNSSEC does not encrypt |
+| On-path attacker altering DNS messages in client–resolver session | TLS detects/blocks tampering effectively | DNSSEC can also detect tampering of signed data when validated |
+| Resolver intentionally returning false data for an unsigned zone | No guarantee of detection | No valid signatures to verify |
+| Resolver returning false data for a signed zone when client/checker validates | Protects transit only; insufficient alone | Can detect invalid data along trust chain |
+| Resolver logging client domain history | Does not prevent resolver from observing | Does not address |
+| Outage/DoS making DNS unreachable | No | No |
 
-**Một mô hình mạnh** có thể dùng DoH/DoT tới resolver được tin cậy **và** DNSSEC validation ở vị trí phù hợp. Tuy nhiên phải xác định ai đang thực hiện DNSSEC validation và client có bằng chứng gì về hành vi đó. Không được đồng nhất việc nhận một phản hồi qua TLS với việc đã tự kiểm tra chữ ký DNSSEC.
+**A strong architecture** combines DoH/DoT to a trusted resolver **and** DNSSEC validation at the appropriate point. Always clarify who performs DNSSEC validation and what proof the client has of it. Never equate receiving a reply over TLS with verifying DNSSEC signatures yourself.
 
-### 8.1. QNAME minimization và các lớp giảm lộ dữ liệu khác
+### 8.1. QNAME Minimization and Other Data-Reduction Layers
 
-**QNAME minimization** là kỹ thuật tại recursive resolver nhằm hạn chế mức tên miền đầy đủ được đưa đến từng authoritative server trong các giai đoạn phân giải phù hợp. Nó giải quyết phần khác của quyền riêng tư: **resolver ↔ authoritative DNS**, không thay thế DoH/DoT client ↔ resolver.
+**QNAME minimization** is a recursive resolver technique limiting how much of the full domain name is sent to each authoritative server at intermediate steps. It addresses another privacy segment—**resolver ↔ authoritative DNS**—and does not replace DoH/DoT on client ↔ resolver.
 
-Ngoài ra một số hệ thống có **padding DNS**, chính sách giảm log, lựa chọn resolver đáng tin cậy hoặc cơ chế như **Oblivious DoH (ODoH)** trong những triển khai được hỗ trợ. ODoH cố tách bên nhìn thấy danh tính nguồn khỏi bên nhìn thấy nội dung truy vấn theo mô hình riêng, nhưng **không phải mặc định của DoH thường** và không bảo đảm ẩn danh tuyệt đối.
+Additionally, some systems use **DNS padding**, log-minimization policies, vetted resolver selection, or mechanisms like **Oblivious DoH (ODoH)** where supported. ODoH separates the party seeing client identity from the party seeing query contents under its architecture, yet it is **not standard DoH default** and does not guarantee absolute anonymity.
 
-## 9. Mô hình tin cậy: thông tin nào vẫn bị lộ?
+## 9. Trust Model: What Information Still Leaks?
 
-Mã hóa là một lớp bảo vệ, không xóa mọi dấu vết metadata.
+Encryption is one protective layer; it does not erase all metadata trails.
 
 ~~~mermaid
 flowchart LR
-    C[Client] -->|DoH hoặc DoT mã hóa| R[Recursive resolver]
-    R -->|Tra cứu tiếp, cache, chính sách| A[Authoritative DNS]
-    C -->|Kết nối ứng dụng sau DNS| W[Website / API]
-    N[Điểm mạng trung gian] -.Quan sát metadata.-> C
-    R -.Có thể ghi lại truy vấn.-> L[(Resolver logs)]
+    C[Client] -->|Encrypted DoH or DoT| R[Recursive resolver]
+    R -->|Further lookups, cache, policy| A[Authoritative DNS]
+    C -->|Application connection post-DNS| W[Website / API]
+    N[Intermediate network point] -.Observes metadata.-> C
+    R -.Can log queries.-> L[(Resolver logs)]
 ~~~
 
-### 9.1. Người quan sát trên mạng
+### 9.1. Network Observers
 
-Điểm quan sát phù hợp vẫn có thể thấy một phần:
+Suitably positioned observers can still learn:
 
-- IP client và IP resolver, thời gian và mức lưu lượng.
-- Giao thức/cổng hoặc fingerprint đủ để suy đoán đó là DoT/DoH trong một số điều kiện.
-- Kích thước, tần suất, hướng truyền và mẫu kết nối.
-- Những metadata TLS còn quan sát được tùy phiên bản, chức năng ECH và vị trí.
+- Client IP, resolver IP, timestamps, and traffic volumes.
+- Protocols/ports or fingerprints suggesting DoT/DoH under certain conditions.
+- Packet sizes, frequencies, directions, and connection patterns.
+- Observable TLS metadata depending on version, ECH support, and vantage point.
 
-**Không khẳng định người quan sát không biết website nào được mở.** Khi client kết nối trực tiếp tới website sau phân giải, IP đích và một số metadata có thể giúp suy luận, dù DNS payload đã mã hóa. HTTPS/ECH/VPN thay đổi những gì bị lộ nhưng không mặc nhiên cung cấp ẩn danh.
+**Never claim network observers cannot tell which website was opened.** Once the client connects directly to the website after resolution, destination IPs and metadata can still enable inference even when DNS payloads are encrypted. HTTPS/ECH/VPNs alter exposure, yet do not grant automatic anonymity.
 
-### 9.2. Recursive resolver vẫn thấy yêu cầu
+### 9.2. The Recursive Resolver Still Sees Requests
 
-Resolver là **điểm kết thúc TLS**, nên có thể đọc tên được truy vấn và áp caching, policy, lọc bảo mật hoặc logging. Quyền riêng tư phụ thuộc vào:
+The resolver is the **TLS termination endpoint**, so it reads queried names and applies caching, policies, security filtering, or logging. Privacy depends on:
 
-- Nhà vận hành resolver, chính sách ghi log và lưu trữ.
-- Dữ liệu tài khoản, IP, token, EDNS Client Subnet nếu có và bối cảnh sử dụng.
-- Khả năng chia sẻ thông tin với bên thứ ba hoặc hạ tầng khác.
-- Quy trình kiểm toán, phân quyền và bảo vệ hệ thống resolver.
-- Cấu hình DNSSEC, DNS filtering, QNAME minimization và các tính năng bảo mật được cấp.
+- The resolver operator, logging policies, and retention windows.
+- Account data, IP addresses, tokens, EDNS Client Subnet if sent, and usage context.
+- Potential data sharing with third parties or external infrastructure.
+- Auditing, access controls, and hardening of the resolver platform.
+- Configuration of DNSSEC, DNS filtering, QNAME minimization, and enabled security features.
 
-**DoH tới một resolver bên ngoài không chắc riêng tư hơn DoT tới resolver nội bộ**, nếu mô hình tin cậy và chính sách dữ liệu khác nhau. Người dùng phải chọn được **đối tượng mình tin**, không chỉ chọn tên giao thức.
+**DoH to an external resolver is not automatically more private than DoT to an internal resolver** when trust models and data policies differ. Users must evaluate **whom they trust**, not just pick a protocol acronym.
 
-### 9.3. Authoritative server và website đích
+### 9.3. Authoritative Servers and Destination Websites
 
-Authoritative DNS có thể thấy truy vấn từ recursive resolver theo cách recursive resolver thực hiện phân giải; thường không trực tiếp thấy IP client gốc nếu không có thông tin bổ sung được chuyển tiếp. Website đích cũng có log kết nối riêng, có thể nhìn thấy IP client/proxy hoặc danh tính đăng nhập theo thiết kế.
+Authoritative DNS sees queries coming from recursive resolvers per their resolution behavior; it usually does not directly see the originating client IP unless extra info is forwarded. Destination websites also keep connection logs seeing client/proxy IPs or login identities by design.
 
-DoH/DoT không che thông tin người dùng tự gửi tới website và không thay thế HTTP/TLS, bảo vệ cookie, quyền ứng dụng hoặc chính sách truy cập.
+DoH/DoT does not hide information users themselves send to websites and does not replace HTTP/TLS, cookie protections, app permissions, or access policies.
 
-## 10. Client sử dụng resolver nào? Hệ điều hành, trình duyệt và ứng dụng
+## 10. Which Resolver Does a Client Use? OS, Browser, and Applications
 
-Một máy có thể có **nhiều đường phân giải tên**:
+A single host can have **multiple name resolution paths**:
 
-- **OS stub resolver** dùng DNS server được cấu hình qua DHCP, VPN, MDM hoặc chính sách hệ thống.
-- **Browser secure DNS** có thể dùng DoH riêng, độc lập một phần với OS resolver.
-- **Ứng dụng** có thể tích hợp DNS client riêng hoặc dùng thư viện gọi DoH endpoint cụ thể.
-- **Container/Kubernetes** có thể dùng cluster DNS như CoreDNS, rồi forwarder mới quyết định đường upstream.
-- **Proxy** có thể phân giải tên ở phía proxy thay vì ở client.
-- **VPN client** có thể cấp DNS server, suffix và quy tắc split DNS.
+- **OS stub resolver** uses DNS servers assigned via DHCP, VPN, MDM, or system policy.
+- **Browser secure DNS** may use its own DoH resolver, partially independent of the OS resolver.
+- **Applications** may bundle custom DNS clients or libraries calling specific DoH endpoints.
+- **Containers/Kubernetes** may use cluster DNS such as CoreDNS, where forwarders govern upstream paths.
+- **Proxies** may resolve domain names on the proxy side rather than on the client.
+- **VPN clients** may inject DNS servers, suffixes, and split DNS rules.
 
-Vì vậy, cấu hình DoT ở hệ điều hành **không chứng minh** mọi browser/app đều dùng resolver đó. Ngược lại, bật DoH trong browser **không chứng minh** OS, VPN client hoặc ứng dụng khác đã chuyển sang DoH.
+Therefore, configuring DoT in the OS **does not prove** every browser or app uses that resolver. Conversely, enabling DoH in a browser **does not prove** the OS, VPN client, or other apps switched to DoH.
 
-### 10.1. Mô hình quản lý doanh nghiệp
+### 10.1. Enterprise Management Model
 
-Một tổ chức có thể ưu tiên:
+An organization may prefer:
 
-1. DNS client được quản lý gửi qua DoT/DoH tới resolver doanh nghiệp khi được hỗ trợ.
-2. Resolver doanh nghiệp thực hiện logging theo chính sách, DNSSEC validation khi áp dụng và security filtering.
-3. Firewall hạn chế đường DNS plaintext hoặc DoT trái phép tại các vùng cần kiểm soát.
-4. Endpoint/MDM và browser policies ngăn ứng dụng tự chọn resolver ngoài policy khi có khả năng quản trị.
-5. Resolver có HA, giám sát availability và quy trình xử lý lỗi an toàn.
+1. Managed DNS clients sending DoT/DoH to corporate resolvers where supported.
+2. Corporate resolvers enforcing policy-based logging, DNSSEC validation where applicable, and security filtering.
+3. Firewalls restricting plaintext DNS or unauthorized DoT in controlled zones.
+4. Endpoint/MDM and browser policies preventing apps from picking out-of-policy resolvers where manageable.
+5. High-availability resolvers with availability monitoring and safe failure handling.
 
-Không nhất thiết mọi tổ chức phải chặn DoH public; quyết định phụ thuộc **mức độ tin cậy của mạng, yêu cầu quyền riêng tư, quy định và nhu cầu phát hiện mối đe dọa**. Nếu chặn DoH tùy tiện, ứng dụng hợp lệ có thể bị lỗi hoặc chuyển sang đường không mong muốn.
+Not every organization must block public DoH; decisions depend on **network trust level, privacy requirements, regulations, and threat detection needs**. Blocking DoH carelessly can break legitimate apps or drive traffic onto unintended paths.
 
-### 10.2. Chính sách khác nhau cho các nhóm thiết bị
+### 10.2. Different Policies for Different Device Groups
 
-| Nhóm | Yêu cầu thường gặp | Cần làm rõ |
+| Group | Common Requirements | Items to Clarify |
 |---|---|---|
-| Máy nhân viên quản trị bằng MDM | Resolver doanh nghiệp, split DNS, audit, threat filtering | OS/browser/app có dùng cùng chính sách không? |
-| Mạng Guest/BYOD | Quyền riêng tư và internet access, giới hạn vào LAN | Có cần portal, DNS filtering và cách xử lý DNS ngoài? |
-| Máy chủ nội bộ | Resolver ổn định, zone private, DNSSEC khi phù hợp | Truy cập DNS qua VLAN/host firewall và HA |
-| Container/cloud workload | Cluster/service discovery, DNS upstream được kiểm soát | CoreDNS/kube-dns, policy egress, NAT, resolver identity |
-| Thiết bị IoT | Hỗ trợ TLS/DNS có thể hạn chế | Bảo vệ tại gateway, danh sách đích, phân đoạn |
-| VPN remote | Phân giải zone công ty và DNS policy | Full/split tunnel, DNS leak, resolver priority |
-| Mạng công cộng không tin cậy | Xác thực resolver và tránh downgrade | Captive portal, bootstrap, lỗi TLS |
+| MDM-managed employee endpoints | Corporate resolver, split DNS, auditing, threat filtering | Do OS, browsers, and apps obey the same policy? |
+| Guest/BYOD network | Privacy and Internet access, isolated from LAN | Captive portal needs, DNS filtering, handling external DNS? |
+| Internal servers | Stable resolvers, private zones, DNSSEC where suitable | DNS access across VLAN/host firewalls and HA |
+| Container/cloud workloads | Cluster/service discovery, controlled DNS upstreams | CoreDNS/kube-dns, egress policies, NAT, resolver identity |
+| IoT devices | Limited TLS/DNS protocol support | Gateway protection, destination allowlists, segmentation |
+| Remote VPN | Resolving corporate zones and DNS policy | Full/split tunnel, DNS leaks, resolver priority |
+| Untrusted public networks | Resolver authentication and anti-downgrade | Captive portals, bootstrap, TLS failures |
 
-## 11. Split DNS, private zones và VPN
+## 11. Split DNS, Private Zones, and VPNs
 
-**Split DNS (split-horizon DNS)** là tình huống cùng một tên hoặc một nhóm tên miền được trả lời khác nhau dựa trên resolver, mạng hoặc bối cảnh của client. Nhiều doanh nghiệp cần DNS nội bộ để phân giải tên của dịch vụ private.
+**Split DNS (split-horizon DNS)** returns different answers for the same name or domain group based on the client's resolver, network, or context. Many enterprises rely on internal DNS to resolve private service names.
 
-Ví dụ:
+Example:
 
 ~~~text
-Client từ Internet hỏi: api.corp.example
-  -> Public resolver: không trả IP private nội bộ theo thiết kế
+Internet client queries: api.corp.example
+  -> Public resolver: does not return internal private IP by design
 
-Client VPN được cấp quyền hỏi: api.corp.example
+Authorized VPN client queries: api.corp.example
   -> Internal resolver: 10.20.30.15
 
-Browser tự dùng public DoH resolver:
-  -> Có thể không nhận được record private phù hợp
+Browser independently uses public DoH resolver:
+  -> May fail to receive the matching private record
 ~~~
 
-Các tên miền có hậu tố **.example** chỉ dùng minh họa. Trong hệ thống thật, doanh nghiệp cần tổ chức zone/suffix và quyền truy cập DNS phù hợp.
+Domains ending in **.example** are purely illustrative. In production, organize zones/suffixes and DNS access controls carefully.
 
-### 11.1. DoH public có thể làm hỏng split DNS
+### 11.1. Public DoH Can Break Split DNS
 
-Nếu browser chuyển toàn bộ tên nội bộ sang public DoH resolver, public resolver có thể không biết zone private. Một số kết quả là **NXDOMAIN**, thiếu bản ghi nội bộ, hoặc trả record công khai khác kỳ vọng.
+If a browser routes internal names to a public DoH resolver, the public resolver has no knowledge of private zones. Outcomes include **NXDOMAIN**, missing internal records, or unexpected public records.
 
-**Giải pháp có thể dùng:** cấu hình browser/OS theo enterprise policy, split resolver theo suffix, DNS proxy được quản lý hoặc DoH/DoT doanh nghiệp hỗ trợ private zones. Cần kiểm tra hành vi cụ thể của client vì các sản phẩm khác nhau có cơ chế bypass/fallback và thứ tự resolver riêng.
+**Possible solutions:** manage browser/OS settings via enterprise policies, suffix-based split resolvers, managed DNS proxies, or enterprise DoH/DoT supporting private zones. Test specific client behavior because products differ in bypass/fallback logic and resolver precedence.
 
-### 11.2. VPN không bảo đảm không có DNS leak
+### 11.2. VPN Does Not Guarantee Zero DNS Leaks
 
-Khi máy kết nối VPN, DNS có thể đi:
+When a machine connects to a VPN, DNS queries may go:
 
-- Vào tunnel và đến resolver doanh nghiệp.
-- Ra Internet qua kết nối mặc định vì client/browser đang dùng resolver khác.
-- Qua một split tunnel theo đích và suffix.
-- Tới resolver có sẵn trước khi VPN kết nối, do cache/fallback/ưu tiên hệ điều hành.
+- Into the tunnel to the corporate resolver.
+- Directly to the Internet over the default interface if an app/browser uses another resolver.
+- Through a split tunnel determined by destination and suffix.
+- To a pre-VPN resolver due to caching, fallback, or OS interface priority.
 
-**DNS leak** ở đây chỉ việc một số truy vấn đi ra ngoài đường resolver/tunnel mà chính sách mong muốn. Không kết luận DNS leak chỉ từ việc máy có một truy vấn HTTPS ra Internet, vì đó có thể là hoạt động ứng dụng bình thường. Cần bằng chứng về resolver endpoint, query source và policy hiệu lực.
+**DNS leak** here means queries escaping the resolver/tunnel path mandated by policy. Do not declare a DNS leak solely because a host sends an HTTPS request to the Internet, as that may be normal app traffic. Collect evidence of resolver endpoints, query origins, and effective policy.
 
-### 11.3. Khi đường DNS mã hóa bị lỗi
+### 11.3. When Encrypted DNS Fails
 
-Nếu client dùng strict DoT/DoH tới resolver doanh nghiệp nhưng tunnel/đường mạng mất, client có thể không phân giải tên, dù địa chỉ IP vẫn reachable. Đây có thể là **fail-closed đúng theo bảo mật**, nhưng ảnh hưởng khả năng sử dụng.
+If a client enforces strict DoT/DoH to a corporate resolver and the tunnel/path drops, the client cannot resolve names even if target IPs remain reachable. That is **correct fail-closed security behavior**, though it impacts usability.
 
-Cần thiết kế resolver dự phòng **được xác thực**, bảo vệ availability/HA và thông báo lỗi rõ; không tự mở DNS plaintext hoặc public resolver ngoài policy chỉ để che lỗi.
+Provision **authenticated fallback resolvers**, maintain availability/HA, and surface clear errors; never silently open plaintext DNS or unapproved public resolvers just to mask failures.
 
-## 12. Captive portal, bootstrap và discovery
+## 12. Captive Portals, Bootstrap, and Discovery
 
-Mạng khách sạn, sân bay hoặc Wi-Fi công cộng có thể dùng **captive portal**, nơi người dùng phải hoàn tất đăng nhập/chấp nhận điều khoản trước khi có Internet.
+Hotels, airports, or public Wi-Fi often use **captive portals** requiring login or terms acceptance before granting Internet access.
 
-Một client ở strict DoH/DoT có thể gặp khó khăn khi DNS endpoint chưa reachable hoặc cần truy cập portal để mở mạng. Một số OS/browser có logic phát hiện captive portal và tạm điều chỉnh hành vi mạng theo chính sách.
+A client in strict DoH/DoT mode may struggle when the DNS endpoint is unreachable or the portal must be resolved to unlock the network. Some OSes/browsers implement captive-portal detection that temporarily adjusts network behavior per policy.
 
-**Cần phân biệt hai mục tiêu:**
+**Distinguish two objectives:**
 
-- **Khả năng vào mạng:** portal và DNS bootstrap phải hoạt động trong điều kiện giới hạn.
-- **Bảo mật sau khi vào mạng:** DNS mã hóa phải được thiết lập tới resolver xác thực đúng, không âm thầm duy trì chế độ plaintext khi policy yêu cầu strict.
+- **Network onboarding:** portal access and DNS bootstrap must function under restricted connectivity.
+- **Post-onboarding security:** encrypted DNS must establish cleanly to an authenticated resolver without quietly remaining in plaintext when policy mandates strict mode.
 
-### 12.1. Khám phá resolver mã hóa
+### 12.1. Encrypted Resolver Discovery
 
-Ngoài cấu hình tĩnh, một số nền tảng hỗ trợ **khám phá hoặc chỉ định resolver mã hóa** qua chính sách hệ điều hành, cấu hình mạng hoặc các cơ chế tiêu chuẩn liên quan như **Discovery of Designated Resolvers (DDR)** và **Discovery of Network-designated Resolvers (DNR)** khi được hỗ trợ.
+Beyond static configuration, some platforms support **discovering or designating encrypted resolvers** via OS policies, network configs, or standardized mechanisms such as **Discovery of Designated Resolvers (DDR)** and **Discovery of Network-designated Resolvers (DNR)** where supported.
 
-Các cơ chế này khác nhau về cách lấy thông tin và điều kiện xác thực. **Một quảng cáo resolver chưa được xác thực không đủ để tin endpoint**, nhất là trên Wi-Fi công cộng: cần đánh giá cơ chế chứng minh resolver mã hóa có liên hệ với resolver/mạng được kỳ vọng, và hành vi chống downgrade.
+These differ in how information is obtained and authenticated. **An unauthenticated resolver advertisement is not enough to trust an endpoint**, especially on public Wi-Fi: evaluate how the encrypted resolver proves its relationship to the expected resolver/network and how downgrades are prevented.
 
-Trong môi trường doanh nghiệp, cấu hình được quản trị bằng MDM, OS policy hoặc profile VPN thường giúp xác định rõ resolver và logging hơn là phụ thuộc vào discovery ngoài ý muốn.
+In enterprise environments, centralized provisioning via MDM, OS policies, or VPN profiles typically provides clearer resolver identity and logging than relying on opportunistic discovery.
 
-## 13. Kiến trúc triển khai DoH/DoT cho doanh nghiệp
+## 13. Enterprise DoH/DoT Deployment Architecture
 
-Một phương án minh họa là dùng resolver tập trung được quản lý, có upstream policy và cơ chế giám sát:
+An illustrative approach uses managed centralized resolvers with upstream policies and monitoring:
 
 ~~~mermaid
 flowchart TD
-    STAFF[Máy nhân viên / OS DNS] -->|DoT 853 hoặc DoH HTTPS| R[Enterprise DNS resolver]
-    BROWSER[Browser có chính sách quản trị] -->|DoH được phê duyệt| R
-    VPN[Thiết bị VPN từ xa] -->|DNS theo VPN/split policy| R
+    STAFF[Employee host / OS DNS] -->|DoT 853 or DoH HTTPS| R[Enterprise DNS resolver]
+    BROWSER[Policy-managed browser] -->|Approved DoH| R
+    VPN[Remote VPN device] -->|DNS via VPN/split policy| R
     APP[App / K8s workload] --> D[DNS proxy / CoreDNS]
-    D -->|Đường DNS đã được cấu hình| R
+    D -->|Configured DNS path| R
     R --> CACHE[(Cache / private zones)]
     R --> UP[Authoritative / upstream DNS]
     R -.DNS telemetry.-> SIEM[SIEM / SOC]
-    FW[Firewall / egress policy] -.Kiểm soát đường DNS.-> R
+    FW[Firewall / egress policy] -.Controls DNS path.-> R
 ~~~
 
-Sơ đồ là **thiết kế logic**, không phải một kết nối vật lý hay khẳng định mọi thiết bị trên mạng đều hỗ trợ đồng thời cả DoT và DoH. Máy chủ DNS có thể triển khai nhiều instance để bảo đảm HA; CoreDNS có thể forward theo giao thức và plugin cấu hình thực tế.
+This diagram is a **logical design**, not a physical wiring diagram or claim that every device simultaneously supports both DoT and DoH. DNS servers can be deployed as multi-instance HA clusters; CoreDNS forwards according to configured protocols and plugins.
 
-### 13.1. Những quyết định kiến trúc cần ghi rõ
+### 13.1. Architectural Decisions to Document
 
-| Quyết định | Lựa chọn cần thống nhất |
+| Decision | Choices to Align On |
 |---|---|
-| Resolver sở hữu bởi ai? | On-prem, cloud managed, đối tác hoặc public provider được cấp phép |
-| Client nào dùng DoH/DoT? | OS, browser, app, VPN client, IoT, workload |
-| Định danh endpoint | Hostname DoT, URI DoH, chứng chỉ TLS, policy xác thực |
-| DNS nội bộ | Private zones, search suffix, split DNS, resolver routing |
-| DNSSEC validation | Kiểm tra ở đâu, trả lỗi ra sao, xử lý zone chưa ký |
-| Availability | HA, health check, lưu cache, dự phòng resolver đã phê duyệt |
-| Egress | Cho phép DNS/53, TCP/853 và DoH/443 tới đâu, kiểm soát app bypass thế nào |
-| Logging | Query logs, allow/deny, TLS errors, audit thay đổi và retention |
-| Privacy | Ai xem log, thời hạn giữ, tối thiểu hóa dữ liệu và quyền của resolver |
-| Ứng phó | Khi resolver lỗi, chứng chỉ hết hạn, policy sai hoặc bị nghi chiếm quyền thì xử lý ra sao |
+| Who operates the resolver? | On-prem, cloud-managed, partner, or approved public provider |
+| Which clients use DoH/DoT? | OS, browsers, apps, VPN clients, IoT, workloads |
+| Endpoint identity | DoT hostname, DoH URI, TLS certificate, authentication policy |
+| Internal DNS | Private zones, search suffixes, split DNS, resolver routing |
+| DNSSEC validation | Where validation occurs, error handling, unsigned zone policy |
+| Availability | HA, health checks, caching, approved backup resolvers |
+| Egress | Where DNS/53, TCP/853, and DoH/443 are permitted; app bypass controls |
+| Logging | Query logs, allow/deny, TLS errors, change audits, retention |
+| Privacy | Who accesses logs, retention duration, data minimization, resolver privileges |
+| Incident response | Handling resolver outages, expired certs, bad policies, or suspected compromise |
 
-### 13.2. Phân đoạn mạng và chính sách DNS
+### 13.2. Network Segmentation and DNS Policy
 
-Một policy khái niệm:
+A conceptual policy:
 
 ~~~text
-STAFF_MANAGED -> ENTERPRISE_RESOLVER   TCP/853    ALLOW nếu dùng DoT
-BROWSER_MANAGED -> ENTERPRISE_DOH      HTTPS/443  ALLOW nếu dùng DoH
-APP_WORKLOAD  -> CLUSTER_DNS          UDP/TCP 53  ALLOW theo thiết kế
-CLUSTER_DNS   -> ENTERPRISE_RESOLVER  Kênh được duyệt ALLOW
-GUEST         -> INTERNAL_DNS_PRIVATE Theo policy DENY nếu không thuộc quyền
-UNKNOWN       -> EXTERNAL_DNS_53      UDP/TCP 53  DENY ở mạng managed, khi có yêu cầu
+STAFF_MANAGED -> ENTERPRISE_RESOLVER   TCP/853    ALLOW if using DoT
+BROWSER_MANAGED -> ENTERPRISE_DOH      HTTPS/443  ALLOW if using DoH
+APP_WORKLOAD  -> CLUSTER_DNS           UDP/TCP 53 ALLOW per design
+CLUSTER_DNS   -> ENTERPRISE_RESOLVER   Approved channel ALLOW
+GUEST         -> INTERNAL_DNS_PRIVATE  Policy DENY if unauthorized
+UNKNOWN       -> EXTERNAL_DNS_53       UDP/TCP 53 DENY in managed zones where required
 ~~~
 
-Đây là pseudo-rule, không phải cú pháp dùng trực tiếp cho firewall. Cần xác định IP/service identity thực tế, NAT, IPv4/IPv6, stateful/stateless, port phía server và đường dự phòng.
+These are pseudo-rules, not copy-paste firewall syntax. Specify real IP/service identities, NAT, IPv4/IPv6, stateful/stateless behavior, server ports, and backup paths.
 
-**Quan trọng:** nếu client/app gửi DoH đến resolver ngoài qua TCP/443 hoặc HTTP/3/UDP/443, rule chỉ chặn DNS/53 **không đủ** kiểm soát đường này. Việc nhận diện DoH ngoài policy có thể đòi hỏi endpoint/browser management, DNS egress governance và các biện pháp khác, không nên mặc định có thể chặn tùy ý toàn bộ HTTPS.
+**Important:** if clients/apps send DoH to external resolvers over TCP/443 or HTTP/3/UDP/443, rules blocking only DNS/53 **are insufficient** to control this path. Detecting out-of-policy DoH can require endpoint/browser management, DNS egress governance, and complementary controls rather than assuming arbitrary blocking of all HTTPS is viable.
 
-## 14. Tác động tới firewall, IDS/IPS, DNS filtering và giám sát
+## 14. Impact on Firewalls, IDS/IPS, DNS Filtering, and Monitoring
 
-Mã hóa DNS khiến IDS/NDR đứng trên đường mạng **không còn đọc tên truy vấn từ payload DNS** nếu không ở điểm giải mã.
+Encrypted DNS prevents in-path IDS/NDR sensors from **reading queried domain names out of DNS payloads** unless placed at a decryption point.
 
-### 14.1. Những nơi còn nhìn thấy DNS
+### 14.1. Where DNS Remains Visible
 
-- **Resolver logs:** điểm tin cậy có thể ghi QNAME, loại bản ghi, response code, client identity theo chính sách.
-- **OS/browser endpoint telemetry:** có thể cho biết ứng dụng nào yêu cầu phân giải, nếu sản phẩm hỗ trợ.
-- **DNS proxy/forwarder logs:** giúp xác định workload/namespace gắn với truy vấn.
-- **Firewall/flow logs:** thấy kết nối tới DoH/DoT endpoint, metadata và quyết định rule.
-- **SIEM/NDR:** tương quan metadata, domain classification từ nguồn hợp lệ và endpoint events.
-- **Cloud audit:** thay đổi DNS resolver config, policy, security group và IAM.
+- **Resolver logs:** trusted resolvers can record QNAME, record type, response code, and client identity per policy.
+- **OS/browser endpoint telemetry:** can show which application requested resolution where supported.
+- **DNS proxy/forwarder logs:** link queries to workloads and namespaces.
+- **Firewall/flow logs:** show connections to DoH/DoT endpoints, metadata, and rule verdicts.
+- **SIEM/NDR:** correlate metadata, vetted domain classifications, and endpoint events.
+- **Cloud audits:** track edits to DNS resolver configs, policies, security groups, and IAM.
 
-### 14.2. Một cảm biến chỉ nhìn ciphertext không thể phân tích QNAME
+### 14.2. Sensors Seeing Only Ciphertext Cannot Parse QNAME
 
-NIDS đứng giữa client và DoH resolver nhìn thấy HTTPS đã mã hóa có thể suy luận traffic tới IP/port resolver, nhưng không đọc được tên miền hỏi từ payload trong phiên TLS. Một rule IDS dựa trên QNAME chỉ hoạt động khi có **DNS data đã giải mã** từ resolver, endpoint hoặc nguồn logging phù hợp.
+A NIDS between client and DoH resolver sees encrypted HTTPS and can infer traffic to a resolver IP/port, yet cannot extract domain names from TLS payloads. QNAME-based IDS signatures only work when fed **decrypted DNS data** from resolvers, endpoints, or authorized logging sources.
 
-Nếu doanh nghiệp cần **malware domain detection**, cách hợp lý thường là giám sát tại resolver được quản lý hoặc tích hợp endpoint telemetry, chứ không tắt TLS cho toàn mạng mà không xem xét tác động riêng tư.
+When an enterprise needs **malware domain detection**, the sound path is usually monitoring at managed resolvers or integrating endpoint telemetry rather than disabling TLS network-wide without assessing privacy impact.
 
-### 14.3. DoH và việc thực thi DNS policy
+### 14.3. DoH and Enforcing DNS Policy
 
-Một số tổ chức dùng DNS filtering để chặn domain đã biết có rủi ro. Nếu client tự chọn resolver bên ngoài, chính sách đó có thể không còn tác dụng tại resolver doanh nghiệp. Giải pháp cần kết hợp:
+Many organizations rely on DNS filtering to block known risky domains. If clients pick external resolvers freely, corporate resolver policies no longer apply. Mitigations combine:
 
-1. Công bố resolver bắt buộc/được phép theo nhóm thiết bị.
-2. Cấu hình browser/OS/application đúng quyền quản trị.
-3. Hạn chế những đường DNS ngoài danh sách theo cách tương thích ứng dụng.
-4. Thu DNS logs ở resolver và giám sát những kết nối DoH/DoT khác lạ.
-5. Định kỳ kiểm chứng với cả client thuộc mạng nội bộ, VPN và guest.
+1. Publishing mandatory/approved resolvers per device group.
+2. Enforcing browser/OS/application configurations via admin controls.
+3. Restricting unapproved DNS paths in ways compatible with applications.
+4. Collecting DNS logs at resolvers and monitoring unusual DoH/DoT connections.
+5. Periodically testing across internal LAN, VPN, and guest networks.
 
-Không mặc định **mọi DoH public là độc hại**. Người dùng có thể sử dụng để bảo vệ riêng tư; quyết định hạn chế phải dựa trên mô hình đe dọa, chính sách thông báo và yêu cầu của tổ chức.
+Do not treat **all public DoH as inherently malicious**. Users may rely on it for privacy; any restrictions must rest on your threat model, disclosure policies, and organizational requirements.
 
-## 15. Hiệu năng, cache và độ tin cậy
+## 15. Performance, Caching, and Reliability
 
-DoH/DoT thêm TLS handshake và một số lớp giao thức, nhưng **không nhất thiết chậm hơn DNS plaintext trong mọi tình huống**. Kết quả phụ thuộc khoảng cách tới resolver, cache, tái sử dụng kết nối, HTTP version, cấu hình server và độ ổn định của mạng.
+DoH/DoT introduces a TLS handshake and extra protocol framing, yet **is not automatically slower than plaintext DNS in every scenario**. Real performance depends on resolver proximity, caching, connection reuse, HTTP version, server tuning, and network stability.
 
-### 15.1. Connection reuse và caching
+### 15.1. Connection Reuse and Caching
 
-- **DoT:** có thể giữ kết nối TLS/TCP để gửi nhiều DNS query thay vì handshake cho từng query.
-- **DoH:** có thể dùng connection reuse và multiplexing của HTTP/2 hoặc HTTP/3, tùy hỗ trợ.
-- **Client/OS/browser cache:** giảm số query phải gửi tới resolver.
-- **Recursive cache:** giảm số lần resolver phải tra cứu authoritative DNS.
-- **TTL:** quyết định thời gian cache bản ghi theo chính sách; ghi log có thể không thấy mỗi lần ứng dụng dùng một tên đã cache.
+- **DoT:** can keep a TLS/TCP connection open for many DNS queries rather than handshaking per query.
+- **DoH:** leverages HTTP/2 or HTTP/3 connection reuse and multiplexing where supported.
+- **Client/OS/browser cache:** cuts queries sent to the resolver.
+- **Recursive cache:** cuts lookups to authoritative DNS.
+- **TTL:** governs record cache lifetime per policy; resolver logs may not record every time an app reuses a cached name.
 
-DoH dùng HTTP cache còn phải tuân thủ ngữ nghĩa DNS, TTL và chính sách không làm sai dữ liệu; không được tự coi mọi response DNS đều có thể cache công khai như static HTML. Request/response chứa thông tin nhạy cảm cần kiểm soát log/cache tại server.
+DoH using HTTP caching must still obey DNS semantics, TTLs, and data integrity rules; never cache arbitrary DNS responses publicly like static HTML. Server logs and caches handling sensitive queries/responses must be strictly controlled.
 
-### 15.2. Đo độ trễ theo thành phần
+### 15.2. Component-Level Latency Metrics
 
-Các chỉ số thực tế:
+Practical metrics:
 
-| Chỉ số | Giải thích |
+| Metric | Explanation |
 |---|---|
-| DNS resolution latency p50/p95/p99 | Trải nghiệm phân giải tên ở client |
-| TLS handshake failures | Resolver name/certificate/protocol/network có vấn đề |
-| DoH HTTP status/error rate | Lỗi HTTP endpoint và lỗi bên trong DNS payload cần phân biệt |
-| DNS RCODE distribution | NOERROR, NXDOMAIN, SERVFAIL... theo nguồn dữ liệu |
-| Cache hit/miss ratio | Resolver có tận dụng cache không |
-| Connection reuse | Số phiên/kết nối được tái sử dụng |
-| Fallback to plaintext | Có vi phạm chính sách mã hóa hay không |
-| Resolver availability | Tỷ lệ client kết nối và nhận câu trả lời |
-| Query volume by identity/zone | Phát hiện hành vi bất thường và nhu cầu capacity |
-| Ingest/telemetry quality | Log có bị mất hoặc trễ không |
+| DNS resolution latency p50/p95/p99 | Client-observed resolution performance |
+| TLS handshake failures | Issues with resolver name, certificate, protocol, or network |
+| DoH HTTP status/error rate | Distinguish HTTP endpoint failures from errors inside DNS payloads |
+| DNS RCODE distribution | NOERROR, NXDOMAIN, SERVFAIL... per data source |
+| Cache hit/miss ratio | Whether resolvers effectively utilize caching |
+| Connection reuse | Share of sessions/connections reused |
+| Fallback to plaintext | Whether encryption policy is being violated |
+| Resolver availability | Rate of clients connecting and receiving answers |
+| Query volume by identity/zone | Spot anomalies and capacity needs |
+| Ingest/telemetry quality | Whether logs suffer drops or delays |
 
-**DoH HTTP 200 không tự chứng minh DNS query trả về bản ghi hợp lệ**: phải giải mã message DNS và xem RCODE/answer. Tương tự, TLS handshake thành công không đảm bảo resolver đã phân giải được tên.
+**DoH HTTP 200 does not prove the DNS query returned a valid record**: parse the DNS message and inspect RCODE/answers. Likewise, a successful TLS handshake does not ensure the resolver resolved the name.
 
-### 15.3. Capacity và nguy cơ DoS tới resolver
+### 15.3. Capacity and DoS Risks Against Resolvers
 
-Resolver tập trung có thể trở thành tài sản quan trọng; sự cố hoặc quá tải ảnh hưởng nhiều ứng dụng. Cần:
+Centralized resolvers are critical infrastructure; outages or overload impact numerous applications. Ensure:
 
-- Nhiều instance hoặc vùng sẵn sàng tùy SLO.
-- Cache và giới hạn tài nguyên theo client/tenant khi phù hợp.
-- Giám sát request/connection, CPU, memory, query rate và upstream latency.
-- Phòng vệ DDoS mạng và application-layer nếu resolver public.
-- Quy trình thay chứng chỉ/khóa không gián đoạn.
-- Thử failover và kiểm chứng các resolver dự phòng đều **được xác thực**.
+- Multiple instances or availability zones per SLO.
+- Caching and per-client/tenant resource limits where appropriate.
+- Monitoring of requests/connections, CPU, memory, query rates, and upstream latency.
+- Network and application-layer DDoS defenses for public resolvers.
+- Zero-downtime certificate and key rotation workflows.
+- Failover testing confirming backup resolvers are equally **authenticated**.
 
-## 16. Thực hành quan sát và kiểm tra an toàn
+## 16. Safe Observation and Verification Practices
 
-Các ví dụ dưới đây chỉ dùng cho **resolver, client và môi trường lab do người học quản trị hoặc được phép kiểm thử**. Không yêu cầu quét, phát tải hoặc truy cập DNS của bên thứ ba. Những domain có hậu tố **.example** là placeholder tài liệu, không phải endpoint hoạt động.
+The examples below apply strictly to **resolvers, clients, and lab environments you manage or are authorized to test**. Never scan, load-test, or probe third-party DNS infrastructure. Domains ending in **.example** are documentation placeholders, not live endpoints.
 
-### 16.1. Xem cấu hình DNS hệ điều hành
+### 16.1. Inspecting OS DNS Configuration
 
-Trên Linux có systemd-resolved:
+On Linux with systemd-resolved:
 
 ~~~bash
-# Đọc DNS server và domain routing của hệ thống
+# Read system DNS servers and domain routing
 resolvectl status
 
-# Đọc các DNS record theo resolver của hệ thống; không khẳng định kênh DoH/DoT
+# Query DNS records through the system resolver; does not itself prove DoH/DoT channel
 resolvectl query app.example
 ~~~
 
-Tùy distro, hệ thống có thể dùng NetworkManager, dnsmasq, unbound hoặc resolver khác. Nếu không có resolvectl, hãy xem công cụ quản trị DNS phù hợp. Nội dung file resolv.conf đơn lẻ có thể chỉ trỏ tới local stub nên **không đủ để xác định upstream có dùng TLS hay không**.
+Depending on distro, systems may use NetworkManager, dnsmasq, unbound, or another resolver. If `resolvectl` is absent, use your platform's DNS management tool. Reading `/etc/resolv.conf` alone may point only to a local stub and **is insufficient to confirm whether upstream uses TLS**.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
-# Xem những DNS server mà hệ điều hành gán cho interface
+# Inspect DNS servers assigned per interface
 Get-DnsClientServerAddress
 
-# Xem thông tin cấu hình DNS client theo interface
+# Inspect DNS client settings per interface
 Get-DnsClient | Select-Object InterfaceAlias, ConnectionSpecificSuffix
 ~~~
 
-Danh sách DNS server IP **chưa chứng minh** các truy vấn đã mã hóa. Hỗ trợ cấu hình DoH/DoT ở hệ điều hành phụ thuộc phiên bản và chính sách; phải xem công cụ setting tương ứng trên phiên bản đang dùng.
+A list of DNS server IPs **does not prove** queries are encrypted. OS support for DoH/DoT settings varies by version and policy; verify via the exact management tooling for your OS release.
 
-### 16.2. Kiểm tra điểm cuối DoT trong lab
+### 16.2. Testing a DoT Endpoint in a Lab
 
-Nếu trong lab có endpoint DoT thật ở tên **resolver.lab.example**, có thể kiểm tra TLS handshake bằng OpenSSL:
+If a real lab DoT endpoint exists at **resolver.lab.example**, you can inspect the TLS handshake with OpenSSL:
 
 ~~~bash
-# Thay tên bằng endpoint DoT do bạn quản trị và có DNS/IP phù hợp
+# Replace name with a DoT endpoint you administer with valid DNS/IP
 openssl s_client -connect resolver.lab.example:853 \
   -servername resolver.lab.example -brief
 ~~~
 
-Lệnh trên tạo kết nối TLS để xem thông tin handshake/chứng chỉ; **nó không gửi DNS query hợp lệ** và không chứng minh toàn bộ policy DNS client. Việc OpenSSL in một số thông tin chứng chỉ cũng không có nghĩa tự động đã xác minh tên resolver theo policy của ứng dụng; cần kiểm tra chain/name và yêu cầu xác thực thực tế.
+This opens a TLS connection to inspect handshake and certificate details; **it does not send a valid DNS query** and does not validate full DNS client policy. Seeing OpenSSL print certificate details also does not prove the app's own trust/name policy passes; verify chain, SANs, and client validation rules.
 
-Nếu muốn thử DNS qua DoT, dùng công cụ DNS client **có hỗ trợ DoT theo phiên bản cụ thể** và chỉ hướng tới resolver lab đã cấu hình. Không nên đoán một tùy chọn của mọi phiên bản dig/unbound/kdig là giống nhau.
+To test actual DNS over DoT, use a DNS client **whose version explicitly supports DoT** pointed only at your configured lab resolver. Never assume flags are identical across all builds of `dig`, `unbound`, or `kdig`.
 
-### 16.3. Kiểm tra DoH trong lab
+### 16.3. Testing DoH in a Lab
 
-Một số bản build **curl có hỗ trợ DoH** thông qua tùy chọn **--doh-url**. Ví dụ khái niệm:
+Some builds of **curl support DoH** via **`--doh-url`**. Conceptual example:
 
 ~~~bash
-# Chỉ chạy khi endpoint lab có thực và bản curl hỗ trợ DoH
+# Run only against a real lab endpoint using a DoH-enabled curl build
 curl --doh-url https://resolver.lab.example/dns-query \
   https://app.lab.example/
 ~~~
 
-Tùy chọn này yêu cầu curl sử dụng DoH để phân giải tên của **đích truy cập HTTP**, chứ không phải xuất bản toàn bộ raw DNS message ra màn hình. Nếu resolver.lab.example cần phân giải trước để khởi tạo kết nối, phải xem cách curl/bootstrap hoạt động và không được bỏ qua xác thực TLS. HTTP response của app cũng không tự chứng minh mọi truy vấn OS/browser khác dùng DoH.
+This instructs curl to use DoH to resolve the **HTTP target hostname**, not print raw DNS wire messages. If `resolver.lab.example` itself needs resolution first, examine how curl bootstraps and never disable TLS verification. An HTTP response from the app also does not prove other OS or browser queries use DoH.
 
-Nếu có DoH endpoint riêng do mình quản trị, một bài kiểm tra giao thức đầy đủ có thể gửi DNS wireformat theo RFC 8484 bằng client phù hợp và giải mã RCODE/answer; tránh gửi trực tiếp message ngẫu nhiên tới production vì có thể gây log/error noise.
+If you run your own lab DoH endpoint, full protocol tests send RFC 8484 wireformat DNS queries with a suitable client and decode RCODE/answers; avoid sending random queries to production endpoints where they create log/error noise.
 
-### 16.4. Quan sát luồng mạng có kiểm soát
+### 16.4. Controlled Network Flow Observation
 
-Ví dụ trên Linux khi có quyền capture trên interface lab:
+Example on Linux when authorized to capture on a lab interface:
 
 ~~~bash
-# Chỉ ghi metadata/packet của phiên bạn được phép quan sát
+# Capture only metadata/packets for sessions you are authorized to inspect
 sudo tcpdump -i eth0 -nn \
   'tcp port 53 or udp port 53 or tcp port 853 or tcp port 443 or udp port 443'
 ~~~
 
-Lệnh này không chứng minh gói **443** nào là DoH vì nhiều ứng dụng khác cũng dùng HTTPS/QUIC. Packet capture có thể chứa dữ liệu nhạy cảm, phải giới hạn giao diện và thời gian/đích theo quyền được cấp; ví dụ trên là biểu thức bộ lọc minh họa cần thu hẹp khi dùng thực tế.
+This command does not prove which **443** packets are DoH since many apps use HTTPS/QUIC. Captures can expose sensitive data, so scope interfaces, durations, and targets strictly per authorization; the filter above is illustrative and should be narrowed in practice.
 
-**Không nhìn thấy UDP/53 không đồng nghĩa chắc chắn không có DNS leak:** query có thể ở port/endpoint khác, được cache, đi qua giao diện khác hoặc do ứng dụng tự gửi.
+**Seeing no UDP/53 traffic does not guarantee zero DNS leaks:** queries may use other ports/endpoints, caches, different interfaces, or in-app stacks.
 
-### 16.5. Đối chiếu ba nguồn bằng chứng
+### 16.5. Cross-Checking Three Evidence Sources
 
-Một phép xác minh đáng tin nên có:
+A reliable verification combines:
 
-1. **Cấu hình client:** DoH/DoT endpoint, strict policy, browser/app settings.
-2. **Kết nối thực tế:** client thiết lập TLS tới đúng resolver và không fallback trái policy.
-3. **Resolver logs:** thấy query hợp lệ từ client/identity theo thời điểm, đúng zone và trả kết quả kỳ vọng.
+1. **Client config:** DoH/DoT endpoint, strict policy, browser/app settings.
+2. **Actual connections:** client establishes TLS to the right resolver without unauthorized fallback.
+3. **Resolver logs:** valid queries arrive from the expected client/identity, hitting the right zones and answers.
 
-Thử cả **positive case** (resolver hoạt động, truy vấn phân giải đúng) và **negative case** (chứng chỉ không hợp lệ hoặc endpoint không reachable) trong lab để biết client có âm thầm chuyển sang DNS plaintext hay không.
+Test both **positive cases** (resolver healthy, queries resolve) and **negative cases** (invalid certificate or unreachable endpoint) in a lab to confirm clients do not silently drop back to plaintext DNS.
 
-## 17. Ma trận kiểm thử triển khai DoH/DoT
+## 17. DoH/DoT Deployment Test Matrix
 
-| Test | Điểm xuất phát | Điều kiện | Kỳ vọng |
+| Test | Origin | Condition | Expected Outcome |
 |---|---|---|---|
-| T1 | Máy managed nội bộ | DoT resolver hợp lệ, chứng chỉ đúng | Phân giải được, kênh TLS được xác thực |
-| T2 | Máy managed nội bộ | Chứng chỉ resolver sai/hết hạn | Không chấp nhận như resolver đã xác thực; xử lý theo strict policy |
-| T3 | Máy managed nội bộ | Chặn tạm TCP/853 trong lab | Quan sát rõ fail/fallback theo chính sách; không downgrade lén |
-| T4 | Browser managed | DoH endpoint doanh nghiệp hợp lệ | Browser dùng resolver đã phê duyệt |
-| T5 | Browser dùng split DNS | Truy vấn tên nội bộ thuộc private zone | Đi đúng resolver nội bộ và nhận record đúng |
-| T6 | VPN remote | Kết nối VPN với DNS policy | Query của zone công ty đi đúng resolver/tunnel |
-| T7 | Workload Kubernetes | Pod truy vấn cluster service | CoreDNS và đường upstream đúng, không bị egress policy chặn |
-| T8 | Client không được phép | Cố truy vấn resolver ngoài policy | Bị quản lý/chặn theo policy thực thi được, không làm hỏng HTTPS hợp lệ |
-| T9 | Resolver HA | Một instance dừng trong lab | Client chuyển sang resolver dự phòng được xác thực; SLO phù hợp |
-| T10 | Sensor mạng | Quan sát traffic DoH/DoT mã hóa | Thấy metadata phù hợp, không tuyên bố đọc QNAME từ ciphertext |
-| T11 | DNSSEC validation | Tên có dữ liệu DNSSEC không hợp lệ trong lab | Resolver validating xử lý đúng chính sách |
-| T12 | Mạng dual-stack | IPv4 và IPv6 tới DNS endpoint | Cùng yêu cầu xác thực và ranh giới egress phù hợp |
+| T1 | Managed internal host | Valid DoT resolver, valid cert | Resolves cleanly; TLS channel authenticated |
+| T2 | Managed internal host | Wrong/expired resolver cert | Rejected as unauthenticated; handled per strict policy |
+| T3 | Managed internal host | TCP/853 temporarily blocked in lab | Fails or falls back explicitly per policy; no silent downgrade |
+| T4 | Managed browser | Valid corporate DoH endpoint | Browser uses approved resolver |
+| T5 | Browser with split DNS | Query internal private-zone name | Reaches internal resolver and receives private record |
+| T6 | Remote VPN | VPN connected with DNS policy | Corporate zone queries traverse approved resolver/tunnel |
+| T7 | Kubernetes workload | Pod queries cluster service | CoreDNS and upstream work without egress policy block |
+| T8 | Unauthorized client | Attempts out-of-policy external resolver | Governed/blocked per policy without breaking valid HTTPS |
+| T9 | Resolver HA | One instance stopped in lab | Client switches to authenticated backup; meets SLO |
+| T10 | Network sensor | Observes encrypted DoH/DoT traffic | Captures metadata without claiming to read QNAME from ciphertext |
+| T11 | DNSSEC validation | Lab name with broken DNSSEC data | Validating resolver enforces policy properly |
+| T12 | Dual-stack network | IPv4 and IPv6 to DNS endpoint | Consistent authentication and egress boundary enforcement |
 
-Test cần có **owner, phạm vi, cấu hình thiết bị, thời gian và kết quả thực tế**. Không ghi “PASS” chỉ vì ping một IP thành công; cần bằng chứng DNS query và chính sách TLS đã có hiệu lực.
+Document **owner, scope, device configuration, timestamp, and observed results** for every test. Never mark "PASS" just because pinging an IP succeeded; collect evidence of actual DNS queries and active TLS policy enforcement.
 
-## 18. Chẩn đoán lỗi thường gặp
+## 18. Troubleshooting Common Issues
 
-### 18.1. DoT timeout nhưng DNS plaintext chạy được
+### 18.1. DoT Times Out While Plaintext DNS Works
 
-**Triệu chứng:** client tới được resolver UDP/53 nhưng không mở được TLS TCP/853.
+**Symptom:** client reaches UDP/53 resolver yet cannot complete TLS on TCP/853.
 
-**Kiểm tra:** route, firewall egress, listener DoT, NAT, proxy, MTU, TLS handshake và chính sách nhà mạng. Nếu kết nối 853 bị chặn bởi Wi-Fi/ISP, strict mode có thể từ chối phân giải.
+**Checks:** routing, egress firewalls, DoT listener, NAT, proxies, MTU, TLS handshake, and ISP/network policies. If port 853 is blocked by Wi-Fi/ISP, strict mode rightly refuses resolution.
 
-**Không nên sửa bằng cách bật fallback plaintext mặc định** nếu chính sách yêu cầu mã hóa; ưu tiên resolver DoH được phê duyệt hoặc đường mạng đúng.
+**Do not fix by enabling plaintext fallback by default** if policy mandates encryption; prefer an approved DoH resolver or proper network path.
 
-### 18.2. DoH báo lỗi HTTP nhưng TCP/443 vẫn open
+### 18.2. DoH Returns HTTP Errors While TCP/443 Is Open
 
-**Triệu chứng:** kết nối HTTPS thiết lập được nhưng DoH client không phân giải tên.
+**Symptom:** HTTPS TCP connection opens, yet DoH client fails to resolve names.
 
-**Kiểm tra:** URI endpoint đúng chưa, HTTP status, Content-Type, DNS message format, RCODE, chứng chỉ, phương thức GET/POST được hỗ trợ, proxy authorization và rate limiting. TCP/443 open chỉ chứng minh khả năng thiết lập kết nối mạng, không đảm bảo DoH endpoint hoạt động.
+**Checks:** exact endpoint URI, HTTP status, Content-Type, DNS message wireformat, RCODE, certificate, GET/POST support, proxy auth, and rate limits. Open TCP/443 only proves basic reachability, not a functioning DoH service.
 
-### 18.3. Browser vào Internet được nhưng app nội bộ không hoạt động
+### 18.3. Browser Reaches the Internet, Internal Apps Fail
 
-**Nguyên nhân có thể:** browser dùng DoH công cộng không có private zone, trong khi OS/VPN dùng resolver doanh nghiệp.
+**Possible cause:** browser uses public DoH lacking private zones, while OS/VPN uses the corporate resolver.
 
-**Kiểm tra:** DNS policy của browser và OS, split DNS, VPN suffix/routing, cache và tên resolver được dùng thật. Không vội kết luận firewall API chặn khi ứng dụng còn chưa phân giải được hostname.
+**Checks:** browser and OS DNS policies, split DNS, VPN suffixes/routes, caches, and actual active resolver. Do not blame API firewalls before confirming the app can resolve the hostname.
 
-### 18.4. Hệ thống báo DNS leak sau khi kết nối VPN
+### 18.4. System Reports DNS Leaks Over VPN
 
-**Kiểm tra:** query thực sự tới resolver nào, qua interface nào, trong thời điểm nào; DNS cache và browser DoH settings; split tunnel và ưu tiên DNS của OS; IPv6/IPv4. Lưu lượng HTTPS tới một IP có thể là ứng dụng khác, không đủ xác định là DoH.
+**Checks:** which resolver queries actually reach, over which interface, at which timestamp; DNS caches and browser DoH settings; split tunneling and OS resolver priority; IPv6 vs. IPv4. HTTPS traffic to an external IP could belong to any app and does not prove DoH leakage.
 
-### 18.5. DNSSEC validation trả SERVFAIL
+### 18.5. DNSSEC Validation Returns SERVFAIL
 
-**Nguyên nhân có thể:** dữ liệu chữ ký/chuỗi xác thực DNSSEC không hợp lệ, lỗi kết nối/upstream hoặc sự cố resolver khác. Không tự kết luận DoH/DoT đã hỏng chỉ vì DNS trả SERVFAIL.
+**Possible cause:** invalid DNSSEC signatures/chain, upstream connectivity fault, or other resolver issues. Do not blame DoH/DoT solely because DNS returned SERVFAIL.
 
-**Kiểm tra:** logs DNSSEC validation và authoritative data, trạng thái resolver, clock, upstream connectivity. TLS xác thực resolver và DNSSEC validation là hai kiểm tra khác nhau.
+**Checks:** DNSSEC validation logs, authoritative data, resolver health, clocks, and upstream connectivity. TLS authentication of the resolver and DNSSEC validation are separate checks.
 
-### 18.6. IDS không còn hiển thị QNAME
+### 18.6. IDS Stops Displaying QNAMEs
 
-**Giải thích:** khi DNS được mã hóa và sensor không nằm ở điểm giải mã, payload DNS không còn quan sát được.
+**Explanation:** when DNS is encrypted and the sensor does not sit at a decryption point, DNS payloads are no longer readable in transit.
 
-**Giải pháp:** thu logging ở resolver hoặc endpoint được quản lý, dùng DNS security telemetry phù hợp và bảo vệ log theo quyền; không cố gắng giải mã tùy tiện traffic của người dùng.
+**Solution:** collect logs at managed resolvers or endpoints, deploy suitable DNS security telemetry, and protect logs via access control—never attempt indiscriminate user traffic decryption.
 
-### 18.7. DoH/DoT chậm hơn kỳ vọng
+### 18.7. DoH/DoT Slower Than Expected
 
-**Kiểm tra:** kết nối TLS có được tái sử dụng, resolver có quá xa, cache hit rate, HTTP/2/3 support, DNS retries, DNSSEC validation latency, proxy/CDN, IPv6 path, packet loss, CPU và quá tải resolver. Không quy mọi chậm trễ cho bản thân mã hóa.
+**Checks:** TLS connection reuse, resolver distance, cache hit rate, HTTP/2/3 support, DNS retries, DNSSEC validation latency, proxies/CDNs, IPv6 paths, packet loss, CPU, and resolver saturation. Do not attribute all latency to encryption overhead itself.
 
-## 19. Tình huống thực hành và đáp án gợi ý
+## 19. Practical Scenarios and Suggested Solutions
 
-### Tình huống A — Nhân viên trên Wi-Fi công cộng
+### Scenario A — Employee on Public Wi-Fi
 
-Một máy quản trị dùng DoT strict tới resolver doanh nghiệp và chứng chỉ được xác thực đúng. Người cùng mạng Wi-Fi hỏi liệu họ có thể xem nội dung DNS query qua traffic capture không.
+A managed laptop uses strict DoT to a corporate resolver with proper certificate validation. Someone on the same Wi-Fi asks whether they can inspect DNS query names via packet capture.
 
-**Gợi ý:** nếu không kiểm soát endpoint hoặc điểm giải mã, họ không thể đọc DNS payload trong phiên TLS chỉ từ packet capture. Họ vẫn có thể thấy một số metadata nếu ở vị trí quan sát phù hợp, và có thể gây mất kết nối; DoT không bảo đảm ẩn danh hay availability.
+**Hint:** without controlling the endpoint or decryption point, they cannot read DNS payloads inside the TLS session from packet capture alone. From a suitable vantage point, they may still observe metadata or disrupt connectivity; DoT does not guarantee anonymity or availability.
 
-### Tình huống B — Chặn port 53 để ép mã hóa DNS
+### Scenario B — Blocking Port 53 to Force Encrypted DNS
 
-Firewall chặn DNS UDP/TCP 53 ra Internet, nhưng browser vẫn dùng một DoH resolver ngoài trên HTTPS.
+The firewall blocks outbound UDP/TCP 53 to the Internet, yet browsers still reach an external DoH resolver over HTTPS.
 
-**Gợi ý:** đó không phải bằng chứng firewall lỗi. DoH có thể đi trên 443 và trông giống HTTPS khác; quản trị cần kết hợp policy trình duyệt/OS, danh sách resolver được phê duyệt, kiểm soát egress có điều kiện và telemetry endpoint.
+**Hint:** this does not mean the firewall is broken. DoH can run over 443 and look like regular HTTPS; admins must combine browser/OS policies, approved resolver lists, targeted egress controls, and endpoint telemetry.
 
-### Tình huống C — Tên miền nội bộ không phân giải được
+### Scenario C — Internal Domains Fail to Resolve
 
-Sau khi bật browser secure DNS dùng một resolver public, nhân viên mất khả năng truy cập **api.corp.example** dù VPN vẫn hoạt động.
+After enabling browser secure DNS with a public resolver, an employee loses access to **api.corp.example** even though VPN is connected.
 
-**Gợi ý:** kiểm tra split-horizon DNS, browser resolver override, suffix và OS/VPN DNS. Chọn resolver doanh nghiệp hoặc policy phân giải nội bộ phù hợp; không mở quyền truy cập trực tiếp tới DB hay ứng dụng chỉ vì lỗi DNS.
+**Hint:** inspect split-horizon DNS, browser resolver overrides, search suffixes, and OS/VPN DNS. Point to the corporate resolver or proper internal resolution policy; never open direct unauthenticated access to DBs or internal apps because of a DNS failure.
 
-### Tình huống D — Resolver bị lỗi chứng chỉ
+### Scenario D — Resolver Certificate Error
 
-DoT client trước đây hoạt động, nhưng sau thay chứng chỉ DNS server bắt đầu từ chối kết nối.
+A DoT client previously worked, then began rejecting connections right after a DNS server certificate rotation.
 
-**Gợi ý:** strict client có thể đang bảo vệ đúng bằng cách từ chối chứng chỉ không hợp lệ. Kiểm tra SNI, SAN, certificate chain, thời hạn, tên resolver và trust store; sửa endpoint/certificate theo quy trình thay vì tắt verification.
+**Hint:** strict clients may be protecting you properly by rejecting an invalid cert. Check SNI, SANs, certificate chain, expiration, resolver hostname, and trust store; fix the endpoint/certificate properly rather than disabling verification.
 
-### Tình huống E — Resolver công cộng ghi lại truy vấn
+### Scenario E — Public Resolver Logs Queries
 
-Người dùng chuyển từ DNS plaintext của mạng nội bộ sang DoH public và cho rằng “không ai có thể biết tôi đã truy cập tên nào”.
+A user switches from unencrypted local DNS to public DoH and assumes "nobody can see which domains I visit anymore."
 
-**Gợi ý:** người quan sát trên đường đi khó đọc DNS payload, nhưng DoH resolver vẫn nhận được query. Website đích, DNS authoritative và metadata mạng cũng có các mức quan sát riêng. Quyền riêng tư phải đánh giá nhà vận hành resolver, lưu log, endpoint và chính sách dữ liệu.
+**Hint:** on-path observers cannot easily read DNS payloads, yet the DoH resolver still receives every query. Destination websites, authoritative DNS, and network metadata also retain distinct visibility. Privacy depends on evaluating the resolver operator, logging, endpoint, and data policy.
 
-### Tình huống F — DNSSEC không hợp lệ dù DoH kết nối tốt
+### Scenario F — Invalid DNSSEC Despite Healthy DoH Connection
 
-DoH TLS handshake thành công, HTTP request trả lời, nhưng resolver validating báo kết quả DNSSEC không hợp lệ cho một tên đã ký.
+The DoH TLS handshake succeeds and HTTP responds, yet the validating resolver reports invalid DNSSEC for a signed domain.
 
-**Gợi ý:** đó là hai lớp độc lập. TLS chứng minh giao tiếp với endpoint được xác thực, không chứng minh DNS record đã đạt kiểm tra DNSSEC. Cần xem DNSSEC logs, authoritative chain, chữ ký và nguyên nhân lỗi; không tự bỏ validation để che lỗi.
+**Hint:** these are independent layers. TLS authenticates communication with the resolver endpoint; it does not validate DNSSEC records. Inspect DNSSEC logs, authoritative chains, signatures, and root cause rather than disabling validation to hide the error.
 
-### Tình huống G — Mạng Guest có captive portal
+### Scenario G — Guest Network with Captive Portal
 
-Thiết bị mới kết nối Wi-Fi guest nhưng strict DoH không tới được endpoint trước khi mở portal; trình duyệt báo DNS lỗi.
+A new device joins guest Wi-Fi, yet strict DoH cannot reach its endpoint before clearing the portal; the browser reports a DNS failure.
 
-**Gợi ý:** kiểm tra yêu cầu portal và mạng bootstrap; dùng cơ chế captive-portal detection phù hợp của OS theo chính sách. Sau khi hoàn tất portal, xác minh lại DoH endpoint và tránh fallback plaintext ngoài ý muốn.
+**Hint:** check portal requirements and bootstrap connectivity; use the OS's policy-governed captive-portal detection mechanism. Once portal authentication finishes, re-verify the DoH endpoint and prevent unintended plaintext fallback.
 
-### Tình huống H — SOC không còn thấy truy vấn DNS ở NIDS
+### Scenario H — SOC Loses DNS Queries in NIDS
 
-Sau khi chuyển tất cả máy managed sang DoT, dashboard NIDS dựa trên UDP/53 giảm mạnh.
+After migrating all managed endpoints to DoT, the UDP/53 NIDS dashboard drops sharply.
 
-**Gợi ý:** giảm log DNS plaintext tại sensor có thể là kết quả mong muốn, không chứng minh lưu lượng DNS đã biến mất. Cần chuyển nguồn quan sát sang resolver query logs, endpoint telemetry, giám sát TLS/DoT và quản lý privacy/retention hợp lý.
+**Hint:** reduced plaintext DNS at the sensor can be an expected outcome, not proof DNS traffic vanished. Shift visibility to resolver query logs, endpoint telemetry, TLS/DoT monitoring, and sensible privacy/retention controls.
 
-## 20. Sai lầm thường gặp
+## 20. Common Mistakes
 
-1. **DoH hoặc DoT là DNSSEC.** Mã hóa kênh khác xác thực dữ liệu DNS.
-2. **DoH an toàn tuyệt đối vì chạy trên 443.** HTTPS bảo vệ kênh đúng endpoint, không tự chứng minh resolver trung thực.
-3. **DoT 853 chắc chắn được xác thực.** Có kết nối không có nghĩa strict certificate validation đã diễn ra.
-4. **Mã hóa DNS là ẩn danh.** Resolver và một số điểm khác vẫn thấy truy vấn/metadata.
-5. **Bật browser DoH đồng nghĩa toàn máy dùng DoH.** OS, VPN, app và container có thể có resolver riêng.
-6. **Chặn port 53 là đã chặn mọi DNS ngoài.** DoH thường đi qua HTTPS/443; còn các cơ chế khác.
-7. **Vào VPN thì mọi DNS tự đi qua tunnel.** Split tunnel, browser override và IP version có thể làm lệch đường.
-8. **DNS plaintext và encrypted DNS cùng mức bảo mật khi fallback.** Downgrade có thể làm mất thuộc tính mật mã mong muốn.
-9. **Firewall TCP/853 allow chứng minh DNS đã mã hóa toàn hệ thống.** Phải xác minh truy vấn thực tế, TLS identity và client policy.
-10. **DoH GET làm lộ URI cho mọi người quan sát mạng.** HTTPS bảo vệ URI trong phiên; điểm TLS termination vẫn có thể thấy/log.
-11. **DoH luôn nhanh hơn hoặc chậm hơn DoT.** Hiệu năng phụ thuộc cache, route, TLS reuse, phiên bản HTTP và resolver.
-12. **Không cần DNSSEC nếu đã dùng DoH.** Khi cần kiểm tra tính xác thực dữ liệu vùng được ký, DNSSEC vẫn hữu ích.
-13. **Một resolver public tốt cho mọi private zone.** Split DNS và chính sách doanh nghiệp cần resolver phù hợp.
-14. **Không có UDP/53 nghĩa không có DNS leak.** Query có thể qua DoH/DoT, IPv6, interface khác hoặc cache.
-15. **IDS phải giải mã được QNAME từ DoH/DoT.** Không ở điểm TLS termination thì chỉ có metadata phù hợp.
-16. **Chỉ dùng một DoH endpoint là đủ availability.** Cần HA, quy trình thay chứng chỉ, dự phòng và kiểm soát DDoS.
-17. **Bỏ qua IPv6.** Một máy có thể dùng DNS resolver/đường IPv6 ngoài chính sách IPv4.
-18. **Thu toàn bộ DNS logs vô thời hạn.** Truy vấn DNS có thể nhạy cảm; cần retention và phân quyền.
-19. **Coi mọi encrypted DNS ngoài doanh nghiệp là ác ý.** Chính sách phải dựa trên mô hình tin cậy và mục tiêu bảo vệ.
-20. **Tin một phép test duy nhất.** Cần kiểm tra cả DNS answer, TLS identity, path, fallback và tính nhất quán OS/browser/app.
+1. **DoH or DoT is DNSSEC.** Channel encryption differs from DNS data authentication.
+2. **DoH is unconditionally safe because it runs on 443.** HTTPS secures the channel to the endpoint; it does not prove the resolver is honest.
+3. **DoT on 853 is definitely authenticated.** Establishing a connection does not mean strict certificate validation occurred.
+4. **Encrypted DNS equals anonymity.** Resolvers and other observers still see queries or metadata.
+5. **Enabling browser DoH means the whole machine uses DoH.** OS, VPN, apps, and containers may use separate resolvers.
+6. **Blocking port 53 stops all external DNS.** DoH typically uses HTTPS/443, and other transports exist.
+7. **Connecting to VPN forces all DNS through the tunnel.** Split tunnels, browser overrides, and IP versions can bypass it.
+8. **Plaintext and encrypted DNS provide equal security under fallback.** Downgrades strip expected cryptographic protections.
+9. **Permitting TCP/853 in the firewall proves system-wide encrypted DNS.** You must verify actual queries, TLS identity, and client policies.
+10. **DoH GET exposes the URI to all network observers.** HTTPS protects the URI in transit; TLS termination points still see and may log it.
+11. **DoH is always faster or slower than DoT.** Performance depends on caching, routing, TLS reuse, HTTP version, and resolvers.
+12. **DNSSEC is unnecessary if DoH is enabled.** When verifying signed zone authenticity, DNSSEC remains valuable.
+13. **One public resolver works for all private zones.** Split DNS and corporate policies require appropriate internal resolvers.
+14. **Zero UDP/53 traffic means zero DNS leaks.** Queries can traverse DoH/DoT, IPv6, other interfaces, or caches.
+15. **IDS must decrypt QNAMEs from DoH/DoT.** Outside TLS termination points, only metadata is legitimately visible.
+16. **A single DoH endpoint suffices for availability.** You need HA, cert rotation workflows, redundancy, and DDoS controls.
+17. **Ignoring IPv6.** A host may use IPv6 DNS resolvers or paths outside IPv4 rules.
+18. **Retaining all DNS logs indefinitely.** DNS queries can be sensitive; enforce retention and access controls.
+19. **Treating all external encrypted DNS as malicious.** Policies should rest on trust models and security objectives.
+20. **Trusting a single test.** Verify DNS answers, TLS identity, path, fallback, and OS/browser/app consistency.
 
-## 21. Checklist triển khai DoH và DoT
+## 21. DoH and DoT Deployment Checklist
 
-- [ ] Xác định tài sản, threat model và yêu cầu riêng tư của các nhóm client.
-- [ ] Chọn resolver được tin cậy và ghi rõ owner, nhà vận hành, logging policy.
-- [ ] Cấu hình DoT hostname hoặc DoH URI cùng xác thực chứng chỉ/TLS.
-- [ ] Quy định strict privacy, fallback và hành vi khi resolver bị lỗi.
-- [ ] Xác định cách bootstrap endpoint và cơ chế khám phá nếu sử dụng.
-- [ ] Đảm bảo split DNS/private zones hoạt động cho LAN và VPN.
-- [ ] Xem policy khác nhau giữa OS, browser, ứng dụng, container và proxy.
-- [ ] Kiểm tra cả IPv4 và IPv6, những đường ngoài VPN và đường egress khác.
-- [ ] Không đồng nhất DoH/DoT với DNSSEC; xác định DNSSEC validation nếu cần.
-- [ ] Bảo vệ quyền sửa resolver, certificate, browser policy, VPN DNS và firewall rules.
-- [ ] Thiết kế HA/resolver dự phòng được xác thực, health checks và kế hoạch thay chứng chỉ.
-- [ ] Thu telemetry ở resolver/endpoint; xác định điểm mù của NIDS trên traffic mã hóa.
-- [ ] Theo dõi latency, cache hit, TLS errors, DNS RCODE, fallback và resolver availability.
-- [ ] Bảo vệ DNS query logs bằng phân quyền, mã hóa, retention và audit.
-- [ ] Kiểm thử tên public và private, trường hợp allow/deny và lỗi chứng chỉ trong lab.
-- [ ] Xác minh sự kiện DoH HTTP được phân tích cùng DNS answer/RCODE, không chỉ mã HTTP.
-- [ ] Kiểm tra tương tác với captive portal, proxy, CDN, firewall, WAF và DoS protection.
-- [ ] Có quy trình xử lý sai cấu hình, downgrade, DNS leak và mất availability.
-- [ ] Review cấu hình khi có thay đổi mạng, VPN, browser, cloud, DNS provider hoặc policy.
-- [ ] Ghi lại bằng chứng end-to-end về **client → TLS endpoint → resolver → DNS answer**.
+- [ ] Identify assets, threat models, and privacy requirements across client groups.
+- [ ] Select trusted resolvers and document owners, operators, and logging policies.
+- [ ] Configure DoT hostnames or DoH URIs alongside certificate/TLS validation.
+- [ ] Define strict privacy, fallback, and resolver-failure behavior.
+- [ ] Specify endpoint bootstrap and discovery mechanisms if used.
+- [ ] Ensure split DNS/private zones work across LAN and VPN.
+- [ ] Align policies across OS, browsers, apps, containers, and proxies.
+- [ ] Test both IPv4 and IPv6, off-VPN paths, and alternate egress routes.
+- [ ] Avoid equating DoH/DoT with DNSSEC; enable DNSSEC validation where needed.
+- [ ] Protect edit rights for resolvers, certificates, browser policies, VPN DNS, and firewalls.
+- [ ] Design HA/authenticated backup resolvers, health checks, and certificate rotation plans.
+- [ ] Collect telemetry at resolvers/endpoints; account for NIDS blind spots on encrypted traffic.
+- [ ] Monitor latency, cache hits, TLS errors, DNS RCODEs, fallback events, and resolver availability.
+- [ ] Protect DNS query logs with RBAC, encryption, retention limits, and auditing.
+- [ ] Test both public and private names, allow/deny cases, and certificate failures in a lab.
+- [ ] Ensure DoH HTTP events are parsed down to DNS answers/RCODEs, not only HTTP status codes.
+- [ ] Verify interactions with captive portals, proxies, CDNs, firewalls, WAFs, and DoS defenses.
+- [ ] Maintain procedures for misconfigurations, downgrades, DNS leaks, and outages.
+- [ ] Review settings whenever network, VPN, browser, cloud, DNS provider, or policy changes occur.
+- [ ] Record end-to-end evidence of **client → TLS endpoint → resolver → DNS answer**.
 
-## 22. Kết luận
+## 22. Conclusion
 
-**DoT** và **DoH** đều dùng TLS để bảo vệ nội dung DNS trên chặng từ client tới resolver đã được xác thực. DoT thường sử dụng **TCP/853**, còn DoH vận chuyển DNS qua **HTTPS**, thường trên **443**. Khác biệt lớn nhất là cách đóng gói, khả năng tích hợp ứng dụng, quản trị và quan sát, chứ không phải DoH mặc nhiên “mạnh” hơn DoT hoặc ngược lại.
+**DoT** and **DoH** both use TLS to protect DNS contents along the hop from a client to an authenticated resolver. DoT typically uses **TCP/853**, whereas DoH transports DNS over **HTTPS**, typically on **443**. The main differences lie in framing, application integration, governance, and observability—not that DoH is inherently "stronger" than DoT or vice versa.
 
-Để triển khai đúng trong **SECURITY_NETWORK_SECURITY**, cần kết hợp **chọn resolver tin cậy, kiểm tra chứng chỉ, chống downgrade, DNSSEC validation khi phù hợp, split DNS/VPN, firewall/egress policy, logging tại resolver, giám sát IDS/IPS và khả năng sẵn sàng của hạ tầng**. Thiết kế thành công phải chứng minh vừa bảo vệ được truy vấn trên đường truyền, vừa phân giải đúng dịch vụ của người dùng và vẫn đáp ứng các yêu cầu bảo mật, riêng tư và vận hành của tổ chức.
+To deploy them effectively within **SECURITY_NETWORK_SECURITY**, combine **trusted resolver selection, certificate validation, anti-downgrade controls, DNSSEC validation where appropriate, split DNS/VPN alignment, firewall/egress policies, resolver logging, IDS/IPS monitoring, and infrastructure availability**. A successful design proves both that queries are protected in transit and that users reliably resolve the right services while meeting organizational security, privacy, and operational standards.

@@ -1,59 +1,59 @@
-# Logout một thiết bị hay mọi thiết bị
+# Single-Device vs. All-Device Logout
 
-## 1. Tình huống mở đầu: đăng xuất laptop hay ngắt quyền toàn bộ tài khoản?
+## 1. Opening scenario: log out of the laptop or cut off the entire account?
 
-Một nhân viên đăng nhập ứng dụng `orders-web` trên ba thiết bị:
+An employee logs into the `orders-web` application across three devices:
 
-- **Laptop công ty** — đang làm việc, có phiên ứng dụng và refresh token riêng.
-- **Điện thoại** — dùng ứng dụng native, còn phiên hoạt động.
-- **Máy tính công cộng** — đã đăng nhập trước đó để xử lý việc gấp.
+- **Company laptop** — actively working, holding its own app session and refresh token.
+- **Phone** — using the native app, with an active session.
+- **Public workstation** — logged in earlier to handle an urgent task.
 
-Người dùng bấm **“Đăng xuất thiết bị này”** trên máy tính công cộng. Họ kỳ vọng máy đó không thể tiếp tục truy cập đơn hàng, nhưng **laptop và điện thoại vẫn hoạt động**.
+The user clicks **"Log out of this device"** on the public workstation. They expect that machine to lose access to orders, while **the laptop and phone keep working**.
 
-Sau đó nhân viên phát hiện tài khoản có dấu hiệu bị xâm nhập. Họ chọn **“Đăng xuất mọi thiết bị”** trong trang bảo mật tài khoản. Lúc này mong đợi khác: tất cả phiên ứng dụng thuộc phạm vi đó phải bị ngắt, các refresh tokens liên quan phải không còn xin được access tokens mới và những access tokens đã phát cần bị vô hiệu theo chính sách an ninh.
+Later, the employee notices signs of account compromise. They choose **"Log out of all devices"** on the account security page. Now the expectation is different: all application sessions within that scope must be terminated, associated refresh tokens must no longer obtain new access tokens, and already-issued access tokens must be invalidated per security policy.
 
-Có bốn lỗi thiết kế dễ mắc:
+Four design errors are easy to make:
 
-1. Chỉ xóa cookie trên browser đang mở nhưng **không thu hồi refresh token ở authorization server**.
-2. Revoke nhầm một refresh token rồi xem như **mọi thiết bị đã được ngắt**.
-3. Thu hồi toàn bộ tài khoản khi user chỉ muốn logout **một phiên**, làm gián đoạn các thiết bị khác.
-4. Báo “đã đăng xuất mọi thiết bị” ngay lập tức trong khi **JWT access token cũ vẫn được resource server chấp nhận** đến hết hạn.
+1. Deleting only the cookie in the currently open browser without **revoking the refresh token at the authorization server**.
+2. Accidentally revoking a single refresh token and assuming **all devices were disconnected**.
+3. Revoking the entire account when the user only wanted to log out **one session**, disrupting other devices.
+4. Immediately reporting "logged out of all devices" while **old JWT access tokens are still accepted by resource servers** until expiry.
 
-Vì vậy, một hệ thống có logout an toàn cần trả lời chính xác: **đối tượng nào bị ngắt, ai có quyền ngắt, trạng thái nào được cập nhật, và mất bao lâu trước khi từng dịch vụ ngừng chấp nhận quyền truy cập?**
+Therefore, a system with secure logout must answer precisely: **which entities are severed, who has authority to sever them, which states are updated, and how long before each service stops accepting access?**
 
-> **Nguyên tắc:** “Logout” là hành động có **phạm vi và nhiều lớp trạng thái**. Xóa local session, kết thúc phiên SSO tại OpenID Provider, thu hồi OAuth grant/refresh-token family và vô hiệu access token tại API là các thao tác liên quan nhưng **không đồng nhất**. “Một thiết bị” phải có cách nhận diện phiên riêng; “mọi thiết bị” phải có tập phiên/grant và giới hạn tổ chức rõ ràng.
+> **Principle:** "Logout" is an action with **scope and multiple state layers**. Clearing local sessions, ending SSO sessions at the OpenID Provider, revoking OAuth grants/refresh-token families, and invalidating access tokens at APIs are related yet **distinct** operations. "One device" requires per-session identification; "all devices" requires a well-defined set of sessions/grants and organizational boundaries.
 
-Bài **“Logout một thiết bị hay mọi thiết bị”** thuộc chương **Logout**, module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. Nội dung sử dụng mô hình tin cậy và vòng đời security token để nối OAuth 2.0/OpenID Connect với JWT/opaque access tokens, refresh token rotation, scope, audience, lưu trữ, thu hồi và chống token theft/replay.
+The lesson **"Single-Device vs. All-Device Logout"** belongs to the **Logout** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. It uses the trust model and security token lifecycle to connect OAuth 2.0/OpenID Connect with JWT/opaque access tokens, refresh token rotation, scopes, audiences, storage, revocation, and protection against token theft/replay.
 
-## 2. Mục tiêu học tập
+## 2. Learning objectives
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **local logout**, **single-device logout**, **single-app global logout**, **OP SSO logout** và **cross-application/global account termination**.
-2. Giải thích sự khác nhau giữa **RP session**, **OP session**, **OAuth authorization grant**, **refresh-token family** và **access token**.
-3. Xác định cách ánh xạ một nút “Đăng xuất thiết bị này” tới **đúng session/grant/family**, không nhầm vật lý thiết bị với browser session.
-4. Thiết kế “Đăng xuất mọi thiết bị” theo phạm vi được định nghĩa trước, dựa trên subject đã xác minh và quyền của caller.
-5. Phối hợp **RFC 7009 Token Revocation**, OIDC RP-Initiated Logout, Front-Channel/Back-Channel Logout khi được hỗ trợ.
-6. Giải thích tại sao thu hồi refresh token **không tự làm JWT access token đã cấp mất hiệu lực tại mọi resource server**.
-7. Thiết kế refresh-vs-logout race handling, multi-tab/pod coordination, session generation và durable revocation events.
-8. Xử lý các trường hợp mất mạng, AS tạm không sẵn sàng và remote logout propagation có độ trễ.
-9. Thiết kế UX minh bạch cho trang quản lý thiết bị, khóa tài khoản, step-up, CSRF, chống session fixation và token theft.
-10. Viết kiểm thử đủ cho one-device/global logout, mixed OIDC/OAuth sessions, multi-issuer/tenant, shared devices và audit.
+1. Distinguish **local logout**, **single-device logout**, **single-app global logout**, **OP SSO logout**, and **cross-application/global account termination**.
+2. Explain the differences between an **RP session**, **OP session**, **OAuth authorization grant**, **refresh-token family**, and **access token**.
+3. Determine how to map a "Log out of this device" button to the **exact session/grant/family**, without confusing physical hardware with browser sessions.
+4. Design "Log out of all devices" within a predefined scope, grounded on a verified subject and caller permissions.
+5. Coordinate **RFC 7009 Token Revocation**, OIDC RP-Initiated Logout, and Front-Channel/Back-Channel Logout when supported.
+6. Explain why revoking a refresh token **does not automatically invalidate already-issued JWT access tokens at every resource server**.
+7. Design refresh-vs-logout race handling, multi-tab/pod coordination, session generations, and durable revocation events.
+8. Handle network loss, temporary AS unavailability, and delayed remote logout propagation.
+9. Design transparent UX for device management pages, account locks, step-up authentication, CSRF, session fixation defense, and token theft response.
+10. Write comprehensive tests for single-device/global logout, mixed OIDC/OAuth sessions, multi-issuer/tenant setups, shared devices, and auditing.
 
-## 3. Thuật ngữ: chính xác thứ gì đang được “đăng xuất”?
+## 3. Terminology: what exactly is being "logged out"?
 
-| Đối tượng | Nơi quản lý | Chức năng | Có bị xóa khi browser xóa cookie không? |
+| Object | Where it is managed | Function | Cleared when browser deletes cookies? |
 | --- | --- | --- | --- |
-| **Application session** | Relying Party (RP)/ứng dụng | Gắn browser/app client với user đã xác thực | Chỉ cookie bên client; session server-side cần invalidation |
-| **OP/SSO session** | OpenID Provider (OP) | Ghi nhận user đã đăng nhập tại IdP | **Không nhất thiết** |
-| **OAuth authorization grant** | Authorization Server (AS) | Quyền client được cấp để xin/sử dụng tokens | **Không nhất thiết** |
-| **Refresh token (RT)** | AS + client storage | Xin access token mới, có thể rotation | **Không nhất thiết** |
-| **Refresh-token family** | AS theo thiết kế | Chuỗi RT kế nhiệm liên quan cùng grant/session | **Không nhất thiết** |
-| **Access token (AT)** | AS phát hành, resource server (RS) kiểm tra | Truy cập protected APIs | **Không nhất thiết** |
-| **OIDC ID token** | OP phát hành cho RP | Assertion về authentication | Không phải API credential; tự hết hạn theo `exp` |
-| **Device/session registry entry** | App/AS/account security service | Cho phép liệt kê/thu hồi phiên hoặc kết nối | Cần cập nhật từ nguồn có thẩm quyền |
+| **Application session** | Relying Party (RP)/application | Binds browser/app client to authenticated user | Only client-side cookie; server-side session needs invalidation |
+| **OP/SSO session** | OpenID Provider (OP) | Tracks user login at the IdP | **Not necessarily** |
+| **OAuth authorization grant** | Authorization Server (AS) | Permission granted to client to obtain/use tokens | **Not necessarily** |
+| **Refresh token (RT)** | AS + client storage | Obtains new access tokens, optionally rotating | **Not necessarily** |
+| **Refresh-token family** | AS by design | Chain of successor RTs linked to the same grant/session | **Not necessarily** |
+| **Access token (AT)** | Issued by AS, validated by resource server (RS) | Accesses protected APIs | **Not necessarily** |
+| **OIDC ID token** | Issued by OP to RP | Assertion about authentication | Not an API credential; expires at `exp` |
+| **Device/session registry entry** | App/AS/account security service | Enables listing/revoking sessions or connections | Must be updated from an authoritative source |
 
-### 3.1. Ví dụ một người có nhiều lớp phiên
+### 3.1. Example of one person having layered sessions
 
 ```text
 Identity: (issuer=https://login.example.com, sub=user-123)
@@ -71,53 +71,53 @@ OP SSO session: OP-S1
         +-- App session N-S1 -> OAuth grant G4 -> RT family F4
 ```
 
-User click “Đăng xuất desktop khỏi orders-web” có thể chỉ đụng tới **RP-S2/G2/F2**. User click “Đăng xuất mọi phiên orders-web” có thể đụng **RP-S1/RP-S2/G1/G2/F1/F2** nhưng không tự động phá Reporting hoặc Native. “Đăng xuất mọi ứng dụng tại OP” là phạm vi khác và có thể cần nhiều giao thức, phối hợp, và giới hạn độ phủ.
+Clicking "Log out desktop from orders-web" might only touch **RP-S2/G2/F2**. Clicking "Log out all orders-web sessions" might touch **RP-S1/RP-S2/G1/G2/F1/F2** without automatically breaking Reporting or Native. "Log out all apps at the OP" is a different scope requiring additional protocols, coordination, and coverage limits.
 
-**Sơ đồ là mô hình minh họa**: không phải mọi ứng dụng tạo một OAuth grant riêng cho từng session hoặc luôn được cấp refresh token. Thiết kế phải ghi nhận thực tế của AS/RP.
+**The diagram is an illustrative model**: not every app creates a separate OAuth grant per session or always receives a refresh token. Your design must reflect the reality of your AS/RP.
 
-### 3.2. Định danh user không phải email
+### 3.2. User identity is not an email address
 
-Nếu có nhiều issuers, **`sub=user-123` ở Issuer A không mặc định cùng người với `sub=user-123` ở Issuer B**. Ánh xạ danh tính nên dùng cặp **`(iss, sub)`** hoặc internal user ID đã được liên kết an toàn.
+With multiple issuers, **`sub=user-123` at Issuer A is not by default the same person as `sub=user-123` at Issuer B**. Identity mapping should use the **`(iss, sub)`** pair or a securely linked internal user ID.
 
-Không tự làm:
+Never run:
 
 ```text
 DELETE sessions WHERE email = request.email
 ```
 
-với email do client gửi. Nó có thể gây unauthorized global logout hoặc ảnh hưởng nhầm người, nhất là email thay đổi hoặc nhiều IdPs.
+with a client-supplied email. That can cause unauthorized global logouts or affect the wrong person, especially if emails change or multiple IdPs exist.
 
-## 4. Một thiết bị hay mọi thiết bị: định nghĩa đúng phạm vi
+## 4. Single device vs. all devices: defining the exact scope
 
-| Hành động người dùng | Phạm vi cụ thể nên mô tả | Những điều không tự xảy ra |
+| User action | Specific scope to describe | Things that do not happen automatically |
 | --- | --- | --- |
-| **Đăng xuất ở tab hiện tại** | Phiên local/tab theo cách app quản lý | Không chắc ngắt browser tabs khác hoặc AS grant |
-| **Đăng xuất thiết bị này** | Session/client installation hoặc device session được xác thực | Không mặc nhiên logout các devices khác |
-| **Đăng xuất một thiết bị từ xa** | Session/grant/family của thiết bị được chọn trong registry | Không tự xóa token đang nằm trên thiết bị offline |
-| **Đăng xuất mọi thiết bị của ứng dụng** | Toàn bộ sessions/grants thuộc RP/app và user được chọn | Không mặc nhiên logout ứng dụng khác hay OP SSO |
-| **Đăng xuất tài khoản ở nhà cung cấp đăng nhập** | OP SSO session(s) theo hợp đồng OP | Không đảm bảo mọi RPs nhận thông báo hoặc AT bị revoke |
-| **Thu hồi kết nối ứng dụng bên thứ ba** | OAuth grant(s) cho client integration | Không luôn xóa cookie app hoặc local copied data |
-| **Đăng xuất mọi nơi sau sự cố** | Các sessions/grants/token families trong phạm vi issuer/tenant/account đã định | Không tự vượt sang AS/IdP khác nếu không có federation contract |
+| **Log out in current tab** | Local/tab session depending on how the app manages it | Not guaranteed to cut other browser tabs or AS grants |
+| **Log out this device** | Authenticated session/client installation or device session | Does not automatically log out other devices |
+| **Log out a device remotely** | Session/grant/family of the selected device in the registry | Does not automatically wipe tokens sitting on an offline device |
+| **Log out all devices for this app** | All sessions/grants belonging to that RP/app and user | Does not automatically log out other apps or OP SSO |
+| **Log out account at login provider** | OP SSO session(s) per OP contract | Does not guarantee all RPs receive notices or ATs are revoked |
+| **Revoke third-party app connection** | OAuth grant(s) for that client integration | Does not always wipe app cookies or locally copied data |
+| **Log out everywhere after incident** | Sessions/grants/token families within defined issuer/tenant/account scope | Does not cross to other ASs/IdPs without federation contracts |
 
-**Người dùng phải biết “mọi” là mọi cái gì.** Nhãn UI nên nói cụ thể “Đăng xuất tất cả thiết bị khỏi ứng dụng Quản lý đơn hàng” hay “Đăng xuất khỏi toàn bộ ứng dụng dùng tài khoản công ty” nếu hệ thống thực sự thực thi được phạm vi đó.
+**Users must know what "all" encompasses.** UI labels should specifically state "Log out all devices from Order Management" or "Log out of all apps using your company account" if the system actually enforces that scope.
 
-### 4.1. “Thiết bị” là khái niệm logic, không phải ID phần cứng tuyệt đối
+### 4.1. "Device" is a logical concept, not an absolute hardware ID
 
-Một laptop có thể có:
+A single laptop can hold:
 
-- Hai browsers với cookies khác nhau.
-- Browser profile thường và profile ẩn danh.
-- Native desktop app.
-- Nhiều user OS accounts.
-- Phiên đăng nhập ở các RP/OP khác nhau.
+- Two browsers with separate cookies.
+- A normal browser profile and an incognito profile.
+- A native desktop app.
+- Multiple OS user accounts.
+- Login sessions across different RPs/OPs.
 
-Hệ thống thường quản lý **session ID, installation ID, OAuth grant ID hoặc token family ID**, không thể dùng tên thiết bị “MacBook của An” như bằng chứng chính xác rằng chỉ có một phiên trên vật lý đó.
+Systems generally track **session IDs, installation IDs, OAuth grant IDs, or token family IDs**; a device label like "An's MacBook" cannot serve as exact proof that only one session exists on that physical machine.
 
-**Device fingerprint** dựa trên IP/User-Agent không phải danh tính đáng tin: nó thay đổi, có thể bị giả mạo và tạo rủi ro theo dõi người dùng. Hãy dùng **server-issued opaque session identifiers**, metadata thiết bị được trình bày như tín hiệu UX, và ranh giới thu hồi rõ.
+**Device fingerprints** based on IP/User-Agent are not trustworthy identities: they change, can be spoofed, and introduce user-tracking risks. Use **server-issued opaque session identifiers**, treat device metadata as UX signals, and enforce crisp revocation boundaries.
 
-### 4.2. Một refresh-token family cho một phiên: lựa chọn thường hữu ích
+### 4.2. One refresh-token family per session: a helpful option
 
-Nếu AS tạo **một family per session/device**, việc revoke một phiên trở nên rõ:
+If the AS creates **one family per session/device**, revoking a single session stays clean:
 
 ```text
 Session A -> Family A: RT-A0 -> RT-A1 -> RT-A2
@@ -126,74 +126,74 @@ Session C -> Family C: RT-C0
 
 Revoke Session B:
   Family B = REVOKED
-  Families A, C remain ACTIVE (trừ khi global/security policy rộng hơn)
+  Families A, C remain ACTIVE (unless broader global/security policy applies)
 ```
 
-Nếu mọi sessions cùng chia một refresh token family, khó hỗ trợ “chỉ logout một thiết bị” mà không ảnh hưởng cả tập. Thiết kế registration/grant model cần lựa chọn từ trước.
+If every session shares a single refresh token family, supporting "log out one device only" without disrupting the rest is hard. Your registration/grant model must make this choice upfront.
 
-## 5. Sơ đồ: logout một thiết bị
+## 5. Diagram: single-device logout
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng trên Laptop A
+    actor U as User on Laptop A
     participant RP as Orders Web/BFF
     participant AS as Authorization Server
     participant RS as Orders API
-    participant P as Phiên Phone B
+    participant P as Phone B Session
 
     U->>RP: POST /logout-this-session (session cookie + CSRF)
     RP->>RP: Verify session; mark Session A REVOKING
     RP->>AS: POST /revoke RT-family A, auth as client
     AS->>AS: Revoke family/grant A, prevent future refresh
-    AS-->>RP: HTTP 200 theo RFC 7009
+    AS-->>RP: HTTP 200 per RFC 7009
     RP->>RP: Invalidate Session A, clear AT/RT cache, expire cookie
     RP-->>U: Logged out on this session
-    P->>RS: API request với token phiên B
-    RS-->>P: Vẫn hợp lệ nếu phạm vi B không bị revoke
-    Note over RP,AS: AT A đã cấp có thể còn hiệu lực đến exp nếu RS không kiểm tra revocation
+    P->>RS: API request with Session B token
+    RS-->>P: Remains valid since B scope was not revoked
+    Note over RP,AS: Issued AT A may remain valid until exp if RS does not check revocation
 ```
 
-Hành động **đăng xuất thiết bị hiện tại** không nên xóa sessions của người khác chỉ vì chúng dùng chung `sub`. AS phải ràng buộc revoke request với token thuộc client/grant đúng, không cho client tự khai `family_id` rồi revoke tùy tiện.
+**Logging out the current device** must not delete another user's sessions just because they share `sub` (or another session of the same user). The AS must bind revocation requests to tokens owned by the right client/grant, never allowing a client to supply an arbitrary `family_id`.
 
-### 5.1. “Logout một tab” không luôn tương đương “một thiết bị”
+### 5.1. "Log out one tab" does not always equal "one device"
 
-Nếu các tabs chia chung **cookie/session của cùng origin**, server-side invalidate session làm **tất cả các tabs dùng session đó** bị logout. Điều này phù hợp với “đăng xuất phiên hiện tại”; không nên hứa “chỉ tab này” nếu kiến trúc không tách tab state thực sự.
+If tabs share the **same-origin cookie/session**, server-side invalidation logs out **every tab using that session**. That matches "log out current session"; never promise "this tab only" unless the architecture genuinely isolates tab state.
 
-### 5.2. Khi máy đã bị đánh cắp
+### 5.2. When the machine is stolen
 
-User không thể xóa cookie/RT từ xa bằng JavaScript trên máy bị mất. **Remote logout phải ngắt quyền ở backend/AS/RS**, không dựa vào việc thiết bị bị mất đang online và nhận thông báo “hãy xóa token”.
+Users cannot remotely run JavaScript to delete cookies/RTs on a lost machine. **Remote logout must sever permissions at the backend/AS/RS**, rather than expecting the lost device to be online and obey a "please delete tokens" push.
 
-Thiết bị offline có thể tiếp tục giữ **byte của RT/AT** trên ổ đĩa, nhưng AS/RS phải từ chối chúng theo revocation/status contract khi nó kết nối trở lại.
+An offline device may retain the **bytes of RT/AT** on disk, yet the AS/RS must reject them per the revocation/status contract once it reconnects.
 
-## 6. Sơ đồ: logout mọi thiết bị trong phạm vi một ứng dụng
+## 6. Diagram: all-device logout within one application
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant PORTAL as Trang bảo mật tài khoản
+    actor U as User
+    participant PORTAL as Account Security Page
     participant STORE as Session/Grant Registry
     participant AS as Authorization Server
     participant RP as Orders Web Instances
     participant RS as Orders API
 
-    U->>PORTAL: POST /sessions/revoke-all (đã xác thực + step-up)
-    PORTAL->>PORTAL: Verify subject, tenant, CSRF, permission
+    U->>PORTAL: POST /sessions/revoke-all (authenticated + step-up)
+    PORTAL->>PORTAL: Verify subject, tenant, CSRF, permissions
     PORTAL->>STORE: Find all sessions/grants of subject for Orders
     STORE-->>PORTAL: Session IDs + grant/family IDs
     PORTAL->>STORE: Mark sessions REVOKED, advance logout epoch
     PORTAL->>AS: Revoke corresponding grants/families (authorized admin API)
     AS->>AS: Block refresh; persist revocation state
-    AS-->>PORTAL: Outcome/acknowledgments by grant
+    AS-->>PORTAL: Outcomes/acknowledgments by grant
     PORTAL->>RP: Durable invalidation events for session caches
     PORTAL->>RS: AT invalidation via introspection/denylist/policy as designed
     PORTAL-->>U: Report scope, completion/pending by system
 ```
 
-Đây là **một kiến trúc minh họa**, không phải RFC chuẩn có một endpoint HTTP `/sessions/revoke-all` phổ quát. Endpoint quản trị phải được bảo vệ và ràng buộc quyền. RFC 7009 thu hồi token do client trình, nhưng **“revoke all sessions của user” thường cần AS/admin session management API riêng** hoặc logic server-side có thẩm quyền.
+This is an **illustrative architecture**, not a standard RFC specifying a universal `/sessions/revoke-all` HTTP endpoint. Administrative endpoints must be protected and permission-bound. RFC 7009 revokes a client-presented token, whereas **"revoke all user sessions" normally needs a dedicated AS/admin session management API** or privileged server-side logic.
 
-### 6.1. Không revoke theo `email` do client truyền
+### 6.1. Never revoke by client-supplied `email`
 
-Sai:
+Wrong:
 
 ```http
 POST /revoke-all HTTP/1.1
@@ -202,26 +202,26 @@ Content-Type: application/json
 {"email":"other-person@example.com"}
 ```
 
-rồi backend xóa tất cả phiên cho email đó.
+and the backend deletes all sessions for that email.
 
-Đúng hơn:
+Right:
 
-1. Xác thực người dùng bằng session/identity token hợp lệ tại **trusted authorization layer**.
-2. Resolve internal user theo `(iss, sub)` đã được xác minh.
-3. Kiểm tra quyền user/admin, tenant, phạm vi được phép.
-4. Với remote/global actions nhạy cảm, yêu cầu **re-auth/step-up** theo risk policy.
-5. Xác định sessions/grants từ backend registry, không từ danh sách tùy ý client gửi.
-6. Ghi trạng thái thu hồi bền vững và phản ánh tới AS/RS.
+1. Authenticate the user via a valid session/identity token at a **trusted authorization layer**.
+2. Resolve the internal user from verified `(iss, sub)`.
+3. Verify user/admin permissions, tenant, and permitted scope.
+4. For sensitive remote/global actions, require **re-auth/step-up** per risk policy.
+5. Fetch sessions/grants from the backend registry, never from an arbitrary client-supplied list.
+6. Persist revocation state durably and propagate to AS/RS.
 
-### 6.2. “Mọi thiết bị” của ứng dụng ≠ mọi ứng dụng trong SSO
+### 6.2. "All devices" of one app ≠ all apps in SSO
 
-Logout mọi phiên Orders không nhất thiết logout Reporting hay Chat nội bộ. Ngay cả khi cùng OP, việc revoke authorization grants của Orders **không đồng nghĩa** OP SSO cookies hoặc grants của các RPs khác đã bị vô hiệu.
+Logging out all Orders sessions does not necessarily log out Reporting or internal Chat. Even with the same OP, revoking Orders authorization grants **does not mean** OP SSO cookies or other RPs' grants were invalidated.
 
-Nếu cần doanh nghiệp-wide sign-out, phải có **phạm vi SSO logout, token revocation và fan-out giữa RPs**, thỏa thuận và khả năng của từng thành phần.
+Enterprise-wide sign-out requires **SSO logout scope, token revocation, and cross-RP fan-out**, agreed upon and supported by each component.
 
-## 7. Năm lớp trạng thái phải phân biệt
+## 7. Five state layers to distinguish
 
-Một logout workflow có thể tác động những trạng thái:
+A logout workflow can affect these states:
 
 ```text
 A. Local presentation state
@@ -240,22 +240,22 @@ E. Resource server acceptance state
    - AT (JWT/opaque), introspection cache, denylist/version, policy
 ```
 
-### 7.1. Bảng hiệu lực
+### 7.1. Effectiveness table
 
-| Hành động | A | B | C | D | E |
+| Action | A | B | C | D | E |
 | --- | --- | --- | --- | --- | --- |
-| Xóa UI/localStorage | Có thể | Không tự đảm bảo | Không | Không | Không |
-| Invalidate server-side RP session | Có với phiên hiện tại khi client cập nhật | Có | Không | Không mặc định | AT cũ vẫn có thể dùng |
-| RP-initiated logout tại OP | UI redirect/logout | RP tùy flow | Có theo OP policy | Không mặc định | Không mặc định |
-| RFC 7009 revoke RT | Client cleanup riêng | Không tự động | Không | Có theo AS policy | AT cũ cần state/TTL |
-| Admin revoke all grants | UI/clients eventual | Phụ thuộc registry/invalidation | Không luôn | Có trong phạm vi quản trị | Phụ thuộc AT invalidation |
-| Resource server denylist AT | Không trực tiếp | Không | Không | Không nhất thiết | Có tại RS áp dụng |
+| Clear UI/localStorage | Possible | Not guaranteed | No | No | No |
+| Invalidate server-side RP session | Yes for current session when client updates | Yes | No | Not by default | Old AT still usable |
+| RP-initiated logout at OP | UI redirect/logout | RP depends on flow | Yes per OP policy | Not by default | Not by default |
+| RFC 7009 revoke RT | Separate client cleanup | Not automatic | No | Yes per AS policy | Old AT needs state/TTL |
+| Admin revoke all grants | UI/clients eventual | Depends on registry/invalidation | Not always | Yes within admin scope | Depends on AT invalidation |
+| Resource server denylist AT | Not directly | No | No | Not necessarily | Yes at enforcing RS |
 
-**Không có một lời gọi “logout()” thần kỳ** làm tất cả lớp đồng bộ lập tức trên mọi hệ thống.
+**There is no magical "logout()" call** that instantaneously synchronizes all layers across every system.
 
-### 7.2. “Đã logout” cần định nghĩa điều kiện hoàn tất
+### 7.2. "Logged out" needs defined completion criteria
 
-Ví dụ SLO nội bộ:
+Example internal SLOs:
 
 ```text
 Single-session logout:
@@ -269,11 +269,11 @@ Global app logout:
   - all application APIs reject affected ATs within SLO
 ```
 
-Các mức thời gian không có một giá trị chuẩn toàn cầu. Sản phẩm nên mô tả khi **remote revocation còn đang pending** thay vì khẳng định hoàn tất mọi lớp.
+Timings have no universal standard value. Products should communicate when **remote revocation is still pending** rather than claiming all layers completed.
 
-## 8. OAuth 2.0 RFC 7009: thu hồi refresh token
+## 8. OAuth 2.0 RFC 7009: revoking refresh tokens
 
-Một **confidential client** như BFF có thể gọi token revocation endpoint:
+A **confidential client** such as a BFF can call the token revocation endpoint:
 
 ```http
 POST /revoke HTTP/1.1
@@ -285,16 +285,16 @@ Accept: application/json
 token=<refresh_token>&token_type_hint=refresh_token
 ```
 
-Theo RFC 7009:
+Per RFC 7009:
 
-- Dùng **POST** và form body.
-- `token` là **bắt buộc**; `token_type_hint` chỉ là gợi ý.
-- AS **MUST** hỗ trợ revocation của refresh tokens và **SHOULD** hỗ trợ access-token revocation.
-- Client auth và kiểm tra client/grant binding phải thực hiện theo registration/profile.
-- Với request được xử lý hợp lệ, AS trả **HTTP 200** kể cả token không tồn tại/đã bị revoke, tránh token status oracle.
-- Revoke RT có thể ảnh hưởng AT liên quan. Khi AS hỗ trợ access-token revocation, RFC 7009 **SHOULD** vô hiệu hóa AT thuộc cùng authorization grant; việc RS thực sự từ chối AT vẫn phụ thuộc kiến trúc.
+- Uses **POST** and form body.
+- `token` is **required**; `token_type_hint` is only a hint.
+- The AS **MUST** support revocation of refresh tokens and **SHOULD** support access-token revocation.
+- Client auth and client/grant binding checks must run per registration/profile.
+- For validly processed requests, the AS returns **HTTP 200** even when the token does not exist or is already revoked, avoiding a token status oracle.
+- Revoking an RT can affect related ATs. When the AS supports access-token revocation, RFC 7009 **SHOULD** invalidate ATs belonging to the same authorization grant; whether the RS actually rejects ATs still depends on the architecture.
 
-### 8.1. HTTP 200 không chứng minh mọi phiên bị thu hồi
+### 8.1. HTTP 200 does not prove all sessions were revoked
 
 ```http
 HTTP/1.1 200 OK
@@ -302,9 +302,9 @@ Content-Length: 0
 Cache-Control: no-store
 ```
 
-Điều này chỉ cho biết **request revoke token được xử lý theo contract**. Nó không cho biết token từng tồn tại và **không chứng minh** mọi grants khác của user hoặc OP SSO session đều bị kết thúc.
+This only indicates **the token revocation request was processed per contract**. It does not prove the token existed, nor does it prove **all other user grants or the OP SSO session have ended**.
 
-### 8.2. Refresh token rotation và family scope
+### 8.2. Refresh token rotation and family scope
 
 ```text
 Session A:
@@ -314,25 +314,25 @@ Session B:
   RB0 -> RB1 (active)
 ```
 
-Khi logout Session A:
+When logging out Session A:
 
-- AS phải xác định **family/grant của Session A**.
-- RT0/RT1 consumed không còn dùng để refresh.
-- RT2 active và successor (nếu có) phải bị chặn.
-- Family của Session B chỉ bị ảnh hưởng nếu đây là “logout all” hoặc security policy khác.
-- Nếu logout request mang RT1 đã consumed do client stale, AS không được chỉ đánh dấu RT1 rồi để RT2 tiếp tục sống nếu sản phẩm cam kết revoke family.
+- The AS must identify **Session A's family/grant**.
+- Consumed RT0/RT1 can no longer refresh.
+- Active RT2 and any successors must be blocked.
+- Session B's family is affected only if this is "logout all" or a broader security policy.
+- If a logout request carries consumed RT1 from a stale client, the AS must not merely mark RT1 while leaving RT2 alive if the product promises family revocation.
 
-**Đừng dùng raw RT như identifier duy nhất trong bảng sessions** mà không lưu mapping RT→family/grant đủ để xử lý rotation và remote logout.
+**Never use raw RTs as the sole identifier in session tables** without storing RT→family/grant mappings sufficient for rotation and remote logout.
 
-### 8.3. Client credentials khác user sessions
+### 8.3. Client credentials differ from user sessions
 
-Với `client_credentials`, AS thường **không cấp refresh token** (RFC 6749: response **SHOULD NOT** có RT). Nút “logout user” không áp dụng trực tiếp cho service workload grant. Nếu cần khóa workload, hãy xử lý client credential, issued AT, grant/policy và workload identity theo phạm vi phù hợp.
+With `client_credentials`, the AS normally **does not issue a refresh token** (RFC 6749: response **SHOULD NOT** include an RT). A "log out user" button does not apply directly to a service workload grant. To lock a workload, manage client credentials, issued ATs, grants/policies, and workload identities within the right scope.
 
-## 9. OIDC: OP session và RP session là hai thực thể
+## 9. OIDC: OP session and RP session are two distinct entities
 
-**OpenID Connect** thêm một lớp **authentication** trên OAuth 2.0. RP nhận **ID token** để xác minh user được OP xác thực. Sau đó RP thường tạo **application session riêng**.
+**OpenID Connect** layers **authentication** onto OAuth 2.0. The RP receives an **ID token** to verify the OP authenticated the user, then typically creates its own **application session**.
 
-Ví dụ:
+Example:
 
 ```text
 User enters orders-web
@@ -342,69 +342,69 @@ User enters orders-web
   -> RP creates RP app session cookie
 ```
 
-Khi user logout khỏi Orders:
+When the user logs out of Orders:
 
-- RP có thể xóa session cookie và server-side session.
-- OP SSO session vẫn còn nếu không thực hiện OP logout.
-- Lần tiếp theo user truy cập Orders, RP redirect tới OP và có thể nhận **SSO login nhanh** mà không nhập mật khẩu lại.
+- The RP can clear its session cookie and server-side session.
+- The OP SSO session remains unless OP logout is executed.
+- Next time the user visits Orders, the RP redirects to the OP and may receive **fast SSO login** without re-entering a password.
 
-Điều này không nhất thiết là “logout thất bại” nếu UX đúng nghĩa **logout khỏi ứng dụng**, nhưng phải rõ với user.
+This is not necessarily a "failed logout" if UX genuinely means **log out of this application**, yet it must be clear to the user.
 
-### 9.1. Ba cơ chế OIDC logout thường gặp
+### 9.1. Three common OIDC logout mechanisms
 
-| Cơ chế | Bên khởi tạo / kênh | Tác dụng |
+| Mechanism | Initiator / channel | Effect |
 | --- | --- | --- |
-| **RP-Initiated Logout** | RP yêu cầu OP kết thúc session thông qua browser | OP thực hiện logout theo chính sách, có thể trả về RP |
-| **Front-Channel Logout** | OP thông báo logout tới RP bằng user-agent/browser | RP dọn session nếu nhận/kiểm tra được thông báo |
-| **Back-Channel Logout** | OP gọi endpoint server-side của RP với **Logout Token** | RP xác định và kết thúc session phù hợp, không phụ thuộc tab hiện diện |
+| **RP-Initiated Logout** | RP asks OP to end session via browser | OP executes logout per policy, optionally returning to RP |
+| **Front-Channel Logout** | OP notifies RPs via user-agent/browser | RPs clear sessions if notification is received/verified |
+| **Back-Channel Logout** | OP calls RP's server-side endpoint with a **Logout Token** | RP identifies and ends matching sessions without needing open tabs |
 
-Chúng là **OIDC logout profiles/extensions**, không phải cùng một request RFC 7009 revoke RT. Không tự giả định OP/RP nào cũng hỗ trợ đủ cả ba.
+These are **OIDC logout profiles/extensions**, not the same as an RFC 7009 RT revocation request. Never assume every OP/RP supports all three.
 
 ### 9.2. RP-Initiated Logout
 
-Một RP đã xác minh ID token và muốn user logout OP có thể điều hướng tới `end_session_endpoint` **được OP công bố**. Tham số có thể gồm:
+An RP holding a verified ID token that wants the user logged out of the OP can navigate to the **OP-published `end_session_endpoint`**. Parameters can include:
 
 ```text
-id_token_hint = ID token liên quan phiên trước đó
-post_logout_redirect_uri = URI đã đăng ký để quay về RP
-state = giá trị để RP khớp logout response/return
-client_id = theo profile và điều kiện áp dụng
-logout_hint = thông tin gợi ý khi profile cho phép
+id_token_hint = ID token from the prior session
+post_logout_redirect_uri = registered URI to return to RP
+state = value for RP to match logout response/return
+client_id = per profile and applicable conditions
+logout_hint = hint info when permitted by profile
 ```
 
-Một URL minh họa (đã giản lược/percent-encoded ở nơi thích hợp):
+Illustrative URL (shortened/percent-encoded where appropriate):
 
 ```http
 GET /logout?id_token_hint=<encoded_id_token_hint>&post_logout_redirect_uri=https%3A%2F%2Forders.example.com%2Flogged-out&state=<random_state> HTTP/1.1
 Host: login.example.com
 ```
 
-**Lưu ý bảo mật:**
+**Security notes:**
 
-- Chỉ dùng **OP end-session endpoint trusted**, không lấy URL từ untrusted token claim/redirect parameter.
-- `post_logout_redirect_uri` phải được OP xác minh theo registration; không biến nó thành **open redirect**.
-- `state` nếu dùng phải được RP kiểm tra; không thay thế CSRF/session protections ở app.
-- `id_token_hint` có thể là JWT chứa claims nhạy cảm; không để redirect/proxy/analytics log tùy tiện.
-- Logout OP không tự chứng minh **mọi RT và AT của mọi clients** đã bị revoke.
-- RP vẫn cần kết thúc **session của chính RP**.
+- Use only a **trusted OP end-session endpoint**, never taking URLs from untrusted token claims/redirect parameters.
+- `post_logout_redirect_uri` must be verified by the OP against registration; never turn it into an **open redirect**.
+- `state`, if used, must be validated by the RP; it does not replace app CSRF/session protections.
+- `id_token_hint` can be a JWT holding sensitive claims; avoid careless logging in redirects/proxies/analytics.
+- OP logout does not prove **all RTs and ATs of all clients** were revoked.
+- The RP must still terminate **the RP's own session**.
 
 ### 9.3. Front-Channel Logout
 
-OP có thể dùng browser để gọi `frontchannel_logout_uri` của các RPs. Tuy nhiên browser có thể:
+The OP can use the browser to invoke RPs' `frontchannel_logout_uri`. However, browsers may:
 
-- Chặn third-party cookies.
-- Hạn chế iframes/storage partitioning.
-- Không mở tab của một RP.
-- Bị mất mạng trước khi request tới RP.
-- Không giữ đúng session context khi cookie bị hạn chế.
+- Block third-party cookies.
+- Restrict iframes/storage partitioning.
+- Have no open tab for an RP.
+- Lose network before hitting the RP.
+- Drop session context when cookies are restricted.
 
-Vì vậy, **không được cam kết global logout có hiệu lực tức thì chỉ nhờ front-channel notifications**. Cần kiểm thử theo browser/profile và có server-side session revocation khi yêu cầu an ninh cao.
+Therefore, **never promise immediate global logout solely from front-channel notifications**. Test across browsers/profiles and implement server-side session revocation when security requirements are high.
 
 ### 9.4. Back-Channel Logout
 
-Khi RP/OP hỗ trợ **OpenID Connect Back-Channel Logout**, OP gửi một **Logout Token** tới back-channel endpoint của RP. Logout Token là một JWT với **mục đích riêng**, có các claims và validation riêng.
+When RP/OP support **OpenID Connect Back-Channel Logout**, the OP sends a **Logout Token** to the RP's back-channel endpoint. A Logout Token is a **dedicated-purpose** JWT with its own claims and validation.
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 ```json
 {
@@ -420,35 +420,35 @@ Ví dụ payload minh họa:
 }
 ```
 
-Một validator phải kiểm tra theo profile, bao gồm:
+A validator must check per profile, including:
 
-- Chữ ký/JWKS và issuer trusted, thuật toán cho phép.
-- Audience chứa **đúng RP client ID**.
-- `iat`, `jti` và chính sách thời gian/replay.
-- `events` có đúng member logout event, không chứa message trái contract.
-- Có ít nhất `sub` hoặc `sid` theo profile.
-- **Logout Token không được chứa `nonce`** theo Back-Channel Logout specification.
-- Tìm đúng RP session(s) gắn với OP `sid`/`sub` và client/issuer.
+- Signature/JWKS and trusted issuer, allowed algorithms.
+- Audience containing **the exact RP client ID**.
+- `iat`, `jti`, and timing/replay policies.
+- `events` containing the exact logout event member, with no contract-violating messages.
+- At least `sub` or `sid` per profile.
+- **Logout Tokens must not contain `nonce`** per the Back-Channel Logout specification.
+- Locating the exact RP session(s) bound to OP `sid`/`sub` and client/issuer.
 
-**Không nhận một Logout Token như ID token đăng nhập**, không nhận email/client ID tự khai như lệnh “xóa mọi phiên” và không dùng JWT decode không verify.
+**Never accept a Logout Token as a login ID token**, never accept self-declared emails/client IDs as a "delete all sessions" command, and never decode JWTs without verification.
 
-### 9.5. `sid` của OP khác ID local session
+### 9.5. OP `sid` differs from local session ID
 
-Một OP có thể phát `sid` trong ID token theo OIDC session/logout profile. RP có thể ánh xạ:
+An OP may issue `sid` in an ID token per OIDC session/logout profiles. The RP can map:
 
 ```text
 (issuer, client_id, OP sid) -> RP local session IDs
 ```
 
-- `sid` OP không phải HTTP cookie session ID của RP.
-- Không suy ra `sid` luôn có trong mọi ID token; tùy OP/profile và registration.
-- Nếu Logout Token chỉ có `sub`, policy có thể yêu cầu logout nhiều sessions của RP thuộc subject đó.
-- Nếu có `sid`, nên nhắm đúng session context khi profile cho phép.
-- Không dùng `sid` từ unverified token/caller để xóa session.
+- OP `sid` is not the RP's HTTP cookie session ID.
+- Do not assume `sid` appears in every ID token; it depends on OP/profile and registration.
+- If a Logout Token carries only `sub`, policy may require logging out multiple RP sessions of that subject.
+- If `sid` is present, target that exact session context where permitted by profile.
+- Never use an `sid` from an unverified token/caller to delete sessions.
 
-## 10. Back-channel single session vs all sessions
+## 10. Back-channel single session vs. all sessions
 
-Hai Logout Tokens theo profile có thể mang ý nghĩa khác nhau:
+Two profile-compliant Logout Tokens can carry different meanings:
 
 ```json
 {
@@ -463,9 +463,9 @@ Hai Logout Tokens theo profile có thể mang ý nghĩa khác nhau:
 }
 ```
 
-Khi RP có mapping đúng, nó có thể kết thúc sessions **liên kết OP session A**.
+When the RP has the proper mapping, it can terminate sessions **linked to OP session A**.
 
-Một Logout Token có `sub` mà không có `sid` có thể yêu cầu RP xử lý **tất cả sessions của subject** theo Back-Channel Logout specification và RP policy:
+A Logout Token with `sub` and no `sid` can ask the RP to handle **all sessions of the subject** per the Back-Channel Logout specification and RP policy:
 
 ```json
 {
@@ -480,15 +480,15 @@ Một Logout Token có `sub` mà không có `sid` có thể yêu cầu RP xử l
 }
 ```
 
-**Không tùy tiện nâng phạm vi**: khi Logout Token có `sid` và `sub`, RP phải tuân semantics profile, không xem một event targeted `sid` như lệnh toàn cục nếu policy không yêu cầu. Ngược lại, không chỉ xóa “tab hiện tại” nếu OP yêu cầu kết thúc subject sessions theo profile.
+**Never arbitrarily broaden scope**: when a Logout Token has `sid` and `sub`, the RP must honor profile semantics rather than treating a `sid`-targeted event as global unless policy dictates. Conversely, do not clear only the "current tab" if the OP requested terminating subject sessions per profile.
 
-### 10.1. Back-channel chỉ giải quyết các RPs được đăng ký và reachable
+### 10.1. Back-channel only reaches registered and reachable RPs
 
-Nếu Reporting RP chưa đăng ký back-channel logout hoặc endpoint bị lỗi, OP không thể tự biến session reporting của RP thành invalid. Các hệ thống cần **retry/event delivery và fail-safe local session controls** theo hợp đồng, hoặc chia sẻ central session validity service với SLO rõ ràng.
+If the Reporting RP never registered back-channel logout or its endpoint is down, the OP cannot unilaterally invalidate Reporting's sessions. Systems need **retries/event delivery and fail-safe local session controls** per contract, or a shared central session validity service with clear SLOs.
 
-### 10.2. Browser logout và back-channel có thể đến không theo thứ tự
+### 10.2. Browser logout and back-channel can arrive out of order
 
-Ví dụ:
+Example:
 
 ```text
 T0: RP local user clicks logout
@@ -497,15 +497,15 @@ T2: OP sends back-channel logout event later
 T3: RP receives event again due to retry
 ```
 
-Handler phải **idempotent**: tìm session đã hết hạn/đã revoke thì xử lý như no-op, không tạo session mới, không trả dữ liệu user nhạy cảm.
+The handler must be **idempotent**: finding an already-expired/revoked session is a no-op, creating no new session and returning no sensitive user data.
 
-## 11. Access token đã phát: vấn đề khó nhất của global logout
+## 11. Already-issued access tokens: the hardest part of global logout
 
-AT được gửi tới **resource server** và có thể tiếp tục hoạt động độc lập với RP/OP cookie.
+ATs are sent to **resource servers** and can keep working independently of RP/OP cookies.
 
-### 11.1. JWT access token kiểm tra offline
+### 11.1. Offline-verified JWT access tokens
 
-Giả sử:
+Suppose:
 
 ```json
 {
@@ -518,20 +518,20 @@ Giả sử:
 }
 ```
 
-AT trên chỉ là **payload minh họa**, không có chữ ký thật. Nếu RS chỉ xác minh JWT chữ ký, issuer, audience, scope và thời gian, nó có thể **tiếp tục chấp nhận token đến hết `exp`** dù mọi RT đã bị revoke.
+This AT is an **illustrative payload only**, without a real signature. If the RS only verifies JWT signature, issuer, audience, scope, and timestamps, it may **keep accepting the token until `exp`** even after all RTs are revoked.
 
-Cách giảm khoảng trống:
+Ways to close the gap:
 
-1. **AT TTL ngắn** theo risk/SLO.
-2. Introspection hoặc state lookup tại RS khi cần trạng thái mới hơn.
-3. Denylist theo `jti` hoặc **grant/session version**.
-4. Event-driven invalidation, caches có bounded TTL.
-5. Current user/client/tenant policy check cho nghiệp vụ nhạy cảm.
-6. Sender-constrained tokens như DPoP/mTLS khi phù hợp để giảm replay của AT bị sao chép.
+1. **Short AT TTLs** aligned with risk/SLO.
+2. Introspection or state lookup at the RS when fresher state is needed.
+3. Denylist by `jti` or **grant/session version**.
+4. Event-driven invalidation, caches with bounded TTLs.
+5. Current user/client/tenant policy checks for sensitive operations.
+6. Sender-constrained tokens like DPoP/mTLS where appropriate to curb replay of copied ATs.
 
-### 11.2. Opaque access token và introspection
+### 11.2. Opaque access tokens and introspection
 
-RS có thể dùng **RFC 7662 introspection**:
+The RS can use **RFC 7662 introspection**:
 
 ```http
 POST /introspect HTTP/1.1
@@ -542,27 +542,27 @@ Content-Type: application/x-www-form-urlencoded
 token=<access_token>&token_type_hint=access_token
 ```
 
-Sau logout/revocation, AS có thể trả:
+After logout/revocation, the AS can return:
 
 ```json
 {"active":false}
 ```
 
-nhưng nếu RS cache `active:true` trong 60 giây, user có thể vẫn dùng API trong khoảng đó. **Revocation SLO phải tính cả cache và replication**, không chỉ DB flag ở AS.
+yet if the RS caches `active:true` for 60 seconds, the user can still call the API during that window. **Revocation SLOs must include caching and replication**, not just DB flags at the AS.
 
-### 11.3. Ba mức thời gian logout
+### 11.3. Three logout timing milestones
 
-| Mốc | Ý nghĩa | Định lượng thế nào? |
+| Milestone | Meaning | How to quantify? |
 | --- | --- | --- |
-| **T1: RP session invalidated** | Browser/session không được RP nhận nữa | Session store/epoch check |
-| **T2: refresh denied** | AS không cấp AT/RT mới từ grants bị revoke | Durable AS grant/family state |
-| **T3: AT rejected by RS** | Protected APIs không chấp nhận AT trước đó | JWT/opaque validation + state propagation |
+| **T1: RP session invalidated** | Browser/session no longer accepted by RP | Session store/epoch check |
+| **T2: refresh denied** | AS stops minting new AT/RTs from revoked grants | Durable AS grant/family state |
+| **T3: AT rejected by RS** | Protected APIs stop accepting prior ATs | JWT/opaque validation + state propagation |
 
-Nếu T1 và T2 đã xong nhưng T3 chưa, hệ thống **chưa thể nói “mọi access đã bị ngắt tức thì”**. Nên tách cam kết UI với security SLO backend.
+If T1 and T2 are done while T3 is not, the system **cannot say "all access was cut immediately"**. Separate UI messaging from backend security SLOs.
 
-### 11.4. Cache TTL và thời gian thu hồi
+### 11.4. Cache TTL and revocation time
 
-Một chính sách minh họa:
+An illustrative policy:
 
 ```text
 Security target:
@@ -578,11 +578,11 @@ Clock skew/network/retries:
   additional bounded allowance
 ```
 
-Các giá trị chỉ là ví dụ; không có “30 giây bắt buộc” trong OAuth/OIDC. **Không thiết kế positive cache 5 phút nếu sản phẩm hứa global logout hiệu lực sau 30 giây**, trừ khi có push invalidation đáng tin.
+Values are examples only; there is no "mandatory 30 seconds" in OAuth/OIDC. **Never configure a 5-minute positive cache if the product promises global logout within 30 seconds**, unless reliable push invalidation exists.
 
-## 12. Data model: quản lý những session/grant nào?
+## 12. Data model: which sessions/grants to manage?
 
-Một **session registry** nên cung cấp định danh ổn định cho những phiên có thể revoke:
+A **session registry** should provide stable identifiers for revocable sessions:
 
 ```text
 Account identity:
@@ -605,9 +605,9 @@ Session record:
   session_generation / user_logout_epoch
 ```
 
-**Không phải mọi RP được AS tiết lộ grant/family IDs**. Nếu AS giữ mapping riêng, RP có thể giữ **opaque token reference/session ID** rồi gọi AS thông qua API quản trị có quyền, thay vì tự lấy `family_id` từ JWT payload chưa được xác minh.
+**Not every RP gets grant/family IDs exposed by the AS.** If the AS keeps its own mapping, the RP can store an **opaque token reference/session ID** and call the AS via a privileged admin API, rather than extracting `family_id` from an unverified JWT payload.
 
-### 12.1. Database schema minh họa
+### 12.1. Illustrative database schema
 
 ```sql
 CREATE TABLE rp_sessions (
@@ -640,11 +640,11 @@ CREATE TABLE account_logout_epochs (
 );
 ```
 
-**Đây là schema khái niệm, không dùng trực tiếp cho production.** Nếu có tenants, khóa duy nhất/index/nullable tenant phải được thiết kế để **tránh cross-tenant collisions**; schema ví dụ chưa giải quyết đầy đủ điều đó. Bổ sung foreign keys, unique indexes, TTL/retention, session ID hash, row-level access controls, encryption và transaction isolation theo DB thực tế.
+**This is a conceptual schema; do not deploy verbatim to production.** With tenants, unique keys/indexes/nullable tenants must be designed to **prevent cross-tenant collisions**; this sample does not fully solve that. Add foreign keys, unique indexes, TTL/retention, session ID hashing, row-level access controls, encryption, and transaction isolation per your real DB.
 
-### 12.2. Một phiên có thể cần nhiều token references
+### 12.2. One session may hold multiple token references
 
-BFF có thể có AT/RT cho nhiều resource audiences và client registrations. Một `session_id` có thể dẫn tới **nhiều grants**:
+A BFF may hold AT/RTs for multiple resource audiences and client registrations. One `session_id` can point to **multiple grants**:
 
 ```text
 RP session S1
@@ -652,68 +652,68 @@ RP session S1
   -> grant G_calendar / family F_calendar
 ```
 
-Nếu logout yêu cầu ngắt **mọi resource access** của S1, workflow phải revoke **tất cả grants thuộc S1** trong phạm vi đã thông báo. Không tự suy ra chỉ có một RT.
+If logout must cut **all resource access** of S1, the workflow must revoke **all grants belonging to S1** within the communicated scope. Never assume there is only one RT.
 
-### 12.3. Không dùng device_label làm security key
+### 12.3. Never use `device_label` as a security key
 
-Tên thiết bị thường hiển thị để user nhận diện:
+Device labels are displayed to help users recognize sessions:
 
 ```text
-"Chrome trên Windows"
-"iPhone của tôi"
-"TV phòng khách"
+"Chrome on Windows"
+"My iPhone"
+"Living Room TV"
 ```
 
-Tên có thể do user agent/client tự khai, IP/geo có sai số và có thể bị giả mạo. Dùng **opaque session ID** làm key, có thể bổ sung key-bound device identity khi sản phẩm hỗ trợ và thật sự cần assurance cao.
+Labels can be self-reported by user agents/clients, and IP/geo can be inaccurate or spoofed. Use an **opaque session ID** as the key, optionally adding key-bound device identity when supported by the product and truly needed for high assurance.
 
-## 13. Giao diện “Quản lý phiên/thiết bị”
+## 13. "Manage sessions/devices" UI
 
-Một trang account security nên giúp user lựa chọn:
+An account security page should help the user choose:
 
 ```text
-Các phiên đăng nhập của ứng dụng Quản lý đơn hàng
+Signed-in sessions for Order Management
 
-[Đây là thiết bị hiện tại] Chrome · Windows
-  Hoạt động gần đây: Hôm nay
-  [Đăng xuất phiên này]
+[This is the current device] Chrome · Windows
+  Recent activity: Today
+  [Log out this session]
 
 Safari · iPhone
-  Hoạt động gần đây: Hôm qua
-  [Đăng xuất phiên này]
+  Recent activity: Yesterday
+  [Log out this session]
 
-TV phòng khách
-  Hoạt động gần đây: 3 ngày trước
-  [Đăng xuất phiên này]
+Living Room TV
+  Recent activity: 3 days ago
+  [Log out this session]
 
-[Đăng xuất tất cả phiên của ứng dụng]
+[Log out all sessions of this application]
 ```
 
-### 13.1. Thông tin có thể hiển thị
+### 13.1. Information that can be displayed
 
-- Ứng dụng/client và môi trường/issuer.
-- Loại browser/OS nếu thu thập theo privacy policy.
-- Thời điểm đăng nhập, hoạt động gần đây.
-- Chỉ báo phiên **hiện tại**.
-- Vị trí xấp xỉ nếu người dùng chấp thuận và tín hiệu đủ tin cậy; **không coi IP geo là bằng chứng**.
-- Trạng thái “đã thu hồi”, “đang chờ đồng bộ”, “đã hết hạn”.
-- Nút thu hồi từng phiên và toàn bộ phạm vi.
+- Application/client and environment/issuer.
+- Browser/OS type if collected under privacy policy.
+- Login time and recent activity.
+- **Current** session indicator.
+- Approximate location if user consents and signals are reliable; **never treat IP geo as proof**.
+- Statuses like "revoked", "pending sync", "expired".
+- Buttons to revoke individual sessions or the full scope.
 
-### 13.2. Tránh lộ dữ liệu nhạy cảm trong danh sách phiên
+### 13.2. Avoid exposing sensitive data in the session list
 
-Không hiển thị/lưu:
+Never display/store:
 
-- Raw session cookie.
+- Raw session cookies.
 - Refresh/access tokens.
-- Client secrets, private key.
-- Device fingerprint quá chi tiết không cần thiết.
-- Exact IP history cho những users không có quyền truy cập.
-- Full browser headers/PII không phục vụ bảo mật.
+- Client secrets, private keys.
+- Unnecessarily detailed device fingerprints.
+- Exact IP history to users lacking authorization.
+- Full browser headers/PII not serving security.
 
-Trang quản lý phiên cần **authentication và authorization**, chống CSRF, chống XSS, audit actions và cân nhắc step-up khi revoke trên phạm vi lớn.
+The session management page requires **authentication and authorization**, CSRF protection, XSS protection, action auditing, and step-up consideration for broad revocations.
 
-## 14. Single-device logout từ xa: session target và quyền
+## 14. Remote single-device logout: targeting sessions and permissions
 
-Một API minh họa của RP:
+An illustrative RP API:
 
 ```http
 POST /account/sessions/sess-opaque-42/revoke HTTP/1.1
@@ -725,29 +725,29 @@ Content-Type: application/json
 {"reason":"user_selected_device"}
 ```
 
-Backend phải:
+The backend must:
 
-1. Xác thực caller session/identity.
-2. Xác định **owner/tenant** của session target server-side.
-3. Kiểm tra caller có quyền revoke target, kể cả quyền admin/step-up nếu cần.
-4. Không cho caller kiểm soát arbitrary `subject_id`/`grant_id` ngoài quyền.
-5. Chuyển target session sang `REVOKED/REVOKING` bền vững.
-6. Revoke RT/family/grants liên quan theo AS policy.
-7. Phát invalidation events cho các ứng dụng/nodes liên quan.
-8. Trả response **không leak** thông tin về sessions của người khác.
+1. Authenticate the caller's session/identity.
+2. Determine the **owner/tenant** of the target session server-side.
+3. Verify the caller has permission to revoke the target, including admin/step-up rights if required.
+4. Never let the caller control arbitrary `subject_id`/`grant_id` outside their authority.
+5. Transition the target session to `REVOKED/REVOKING` durably.
+6. Revoke associated RT/families/grants per AS policy.
+7. Emit invalidation events to affected apps/nodes.
+8. Return a response **that leaks no information** about other users' sessions.
 
-### 14.1. BOLA/IDOR trên revoke endpoint
+### 14.1. BOLA/IDOR on the revoke endpoint
 
-Sai:
+Wrong:
 
 ```java
-// Anti-pattern: không kiểm tra session này thuộc user nào.
+// Anti-pattern: does not check whom this session belongs to.
 sessionRepository.deleteById(requestedSessionId);
 ```
 
-Attacker có thể thử session ID của người khác và gây **forced logout** (availability attack) hoặc dò phiên.
+An attacker can probe someone else's session ID and trigger **forced logout** (availability attack) or enumerate sessions.
 
-Đúng:
+Right:
 
 ```text
 target = findSessionByOpaqueId(requestedId)
@@ -758,34 +758,34 @@ require permission to revoke target
 then revoke
 ```
 
-Khi quản trị viên hỗ trợ users khác, phải có **admin role/tenant scope, audit và chính sách đặc biệt**. Không tự “lách” bằng client id hoặc email.
+When administrators assist other users, enforce **admin roles/tenant scopes, audits, and dedicated policies**. Never bypass via client ID or email.
 
-### 14.2. Revoked session vẫn có record audit trong thời gian phù hợp
+### 14.2. Revoked sessions retain audit records for an appropriate window
 
-Không nhất thiết xóa ngay mọi row, vì:
+Avoid immediately deleting every row, because:
 
-- Cần chứng minh session đã revoke.
-- Back-channel logout có thể gửi lại event.
-- Cần ngăn session ID bị tái sử dụng/session fixation.
-- Incident investigation cần biết các grants/AT bị tác động.
+- You need proof the session was revoked.
+- Back-channel logout may re-deliver events.
+- You must prevent session ID reuse/session fixation.
+- Incident investigation needs to know which grants/ATs were affected.
 
-Tuy nhiên retention phải có giới hạn, privacy controls và không giữ raw credentials.
+However, enforce bounded retention, privacy controls, and store no raw credentials.
 
-## 15. Global app logout: tránh quét toàn bộ token một cách thiếu kiểm soát
+## 15. Global app logout: avoid uncontrolled scanning of all tokens
 
-Giả sử user có 1.000 sessions historical và 30 sessions active trên nhiều regions. Dùng vòng lặp gọi RFC 7009 từng RT trong HTTP request có thể:
+Suppose a user has 1,000 historical sessions and 30 active sessions across multiple regions. Looping RFC 7009 calls per RT inside an HTTP request can:
 
-- Timeout.
-- Revoke một phần nhưng UI trả “all done”.
-- Bỏ sót grant của mobile/native app do session records không đồng bộ.
-- Bỏ sót refresh token vừa được rotate.
-- Gây deadlocks/rate limits.
+- Time out.
+- Partially revoke while UI returns "all done".
+- Miss mobile/native app grants due to out-of-sync session records.
+- Miss recently rotated refresh tokens.
+- Trigger deadlocks/rate limits.
 
-Một thiết kế tốt có **account/client logout epoch hoặc grant-state marker** làm ranh giới “từ thời điểm này các sessions cũ không được chấp nhận”, sau đó mới làm cleanup/invalidation fan-out.
+A good design uses an **account/client logout epoch or grant-state marker** as a boundary—"from this point onward older sessions are rejected"—followed by asynchronous cleanup/invalidation fan-out.
 
 ### 15.1. Logout epoch/version
 
-Ví dụ:
+Example:
 
 ```text
 subject = (issuer, sub)
@@ -801,9 +801,9 @@ Rule:
     AND session.epoch == currentAccountClientEpoch
 ```
 
-Khi user chọn logout-all, transaction tăng epoch từ 17→18. Các session cũ không được RP chấp nhận kể từ khi middleware đọc **authoritative epoch mới**. Các grant/RT cũ cũng cần AS revoke hoặc phiên bản/grant policy tương ứng, **không được chỉ tăng epoch tại RP** rồi để raw RT cũ tiếp tục refresh.
+When the user selects logout-all, a transaction bumps the epoch 17→18. Old sessions are rejected by the RP as soon as middleware reads the **new authoritative epoch**. Old grants/RTs also require AS revocation or matching version/grant policies; **never bump the epoch only at the RP** while letting old raw RTs keep refreshing.
 
-### 15.2. Tách thao tác cắt quyền và cleanup
+### 15.2. Separating cutover from cleanup
 
 ```text
 Phase 1: security cutover
@@ -822,15 +822,15 @@ Phase 3: new login
   - old tokens cannot impersonate this new session
 ```
 
-Nếu AS không tích hợp epoch với RP, cần workflow để bảo đảm **AT/RT issuance ở AS cũng bị chặn**; một RP-only epoch không có tác dụng với attacker gọi token endpoint trực tiếp.
+If the AS does not share epochs with the RP, build a workflow guaranteeing **AS AT/RT issuance is also blocked**; an RP-only epoch has no effect on an attacker calling the token endpoint directly.
 
-### 15.3. API quản trị toàn cục không phải phần của RFC 7009
+### 15.3. Global admin APIs are not part of RFC 7009
 
-Endpoint `POST /account/sessions/revoke-all` là **application-specific/admin API** cần có authN/authZ, audit, CSRF protection nếu dùng cookie, rate limit, idempotency và rõ nghĩa. RFC 7009 chỉ định cách **trình token** để revoke; nó **không chuẩn hóa** một “revoke all sessions by sub” HTTP operation.
+An endpoint like `POST /account/sessions/revoke-all` is an **application-specific/admin API** requiring authN/authZ, auditing, CSRF protection if cookie-authenticated, rate limits, idempotency, and explicit semantics. RFC 7009 only specifies how to **present a token** for revocation; it **does not standardize** a "revoke all sessions by sub" HTTP operation.
 
-## 16. Race: refresh thành công đúng lúc logout
+## 16. Race: refresh succeeds right during logout
 
-Trường hợp:
+Scenario:
 
 ```text
 T0: Session A holds RT5.
@@ -841,11 +841,11 @@ T4: R issues RT6 based on stale read.
 T5: Client stores RT6 and resumes authenticated state.
 ```
 
-Nếu AS không có transactional consistency, “logout” có thể bị **hồi sinh** bằng RT successor.
+Without transactional consistency at the AS, "logout" can be **resurrected** by the successor RT.
 
-### 16.1. Sắp xếp refresh và revoke theo family
+### 16.1. Ordering refresh and revocation per family
 
-Một thiết kế với DB transaction/row lock/CAS:
+A design using DB transactions/row locks/CAS:
 
 ```text
 refresh(rt):
@@ -871,16 +871,16 @@ revokeFamily(familyId):
     return committed
 ```
 
-- Nếu refresh commit **trước** revoke, revoke chặn family chứa RT6.
-- Nếu revoke commit **trước** refresh, refresh sau phải thấy `REVOKED` và từ chối.
-- Không có RT successor **active sau revocation commit** theo consistency contract.
-- Những AS nodes khác không được dựa trên replica stale để phát RT6.
+- If refresh commits **before** revoke, revoke blocks the family containing RT6.
+- If revoke commits **before** refresh, subsequent refresh sees `REVOKED` and rejects.
+- No successor RT becomes **active after the revocation commit** per consistency contract.
+- Other AS nodes must never mint RT6 off a stale replica.
 
-### 16.2. Late refresh response ở client
+### 16.2. Late refresh response at the client
 
-Dù AS đã revoke, một response AT/RT từ request refresh trước đó có thể tới client **sau** khi user logout. Client phải không lưu lại token và không tạo lại session.
+Even if the AS revoked, an AT/RT response from an earlier refresh request may reach the client **after** logout. The client must neither store those tokens nor recreate the session.
 
-Sử dụng **session generation/epoch**:
+Use **session generation/epoch**:
 
 ```text
 refresh:
@@ -900,48 +900,48 @@ logout:
    clear local credentials and session
 ```
 
-**Client epoch chỉ chống hồi sinh local session**, không thay server-side AS revoke. Nếu attacker giữ RT có giá trị, AS vẫn cần chặn refresh.
+**Client epoch only prevents reviving the local session**; it does not replace server-side AS revocation. If an attacker holds a valid RT, the AS must still block refreshes.
 
-### 16.3. Multi-tab, multi-pod và RT rotation
+### 16.3. Multi-tab, multi-pod, and RT rotation
 
-- **Browser tabs** có thể dùng cùng session/RT. Cần single-flight refresh và tránh tab B dùng RT0 đã consumed sau khi tab A nhận RT1.
-- **BFF pods** cần lock/transaction tại token store dùng chung hoặc điều phối theo session/grant.
-- **Mobile background tasks** phải dừng việc refresh khi logout.
-- **Refresh token reuse detection** có thể revoke toàn family khi RT cũ được trình lại, kể cả do client concurrency chứ không chỉ attacker.
+- **Browser tabs** may share the same session/RT. Use single-flight refresh and avoid tab B sending consumed RT0 after tab A got RT1.
+- **BFF pods** need locks/transactions on the shared token store or coordination by session/grant.
+- **Mobile background tasks** must stop refreshing on logout.
+- **Refresh token reuse detection** may revoke the entire family when an old RT is re-presented, even from client concurrency rather than an attacker.
 
-**Đừng “sửa” race bằng cách cho phép RT consumed đổi tiếp vô hạn**, vì làm yếu replay detection. Nếu AS có grace window, phải đánh giá threat model thật kỹ.
+**Never "fix" races by letting consumed RTs exchange endlessly**, as that weakens replay detection. If the AS implements a grace window, evaluate the threat model thoroughly.
 
-## 17. Race: logout-all và login mới
+## 17. Race: logout-all and new login
 
-Một tình huống khác:
+Another scenario:
 
 ```text
-T0: User bấm "logout all".
-T1: Revoke-all transaction bắt đầu quét active sessions.
-T2: User/attacker tạo login mới S_new.
-T3: Revoke-all quét thêm và vô tình revoke S_new.
+T0: User clicks "logout all".
+T1: Revoke-all transaction begins scanning active sessions.
+T2: User/attacker creates a new login S_new.
+T3: Revoke-all keeps scanning and accidentally revokes S_new.
 ```
 
-Phải định nghĩa **cutoff semantics**:
+Define explicit **cutoff semantics**:
 
-- “Đăng xuất tất cả phiên đang tồn tại **trước thời điểm T**”, cho phép login mới **sau** cutoff.
-- Hoặc “Khóa tài khoản **không cho phép login mới** cho đến khi mở khóa/step-up” (mạnh hơn, phù hợp incident).
-- Hoặc “Chấm dứt mọi grants đang có, yêu cầu re-authentication sau security action”.
+- "Log out all sessions existing **before time T**", allowing new logins **after** the cutoff.
+- Or "Lock account **forbidding new logins** until unlocked/step-up" (stronger, suited for incidents).
+- Or "Terminate all active grants, requiring re-authentication after a security action".
 
-Một implementation có thể dùng **monotonic account logout epoch/version** và cấp generation mới cho session tạo sau cutoff, hoặc policy **account suspension** chặn cả phiên mới.
+An implementation can use a **monotonic account logout epoch/version** assigning new generations to post-cutoff sessions, or an **account suspension** policy blocking new sessions too.
 
-### 17.1. Logout-all không tương đương account lock
+### 17.1. Logout-all is not equivalent to account lock
 
-| Hành động | Phiên cũ | Login mới |
+| Action | Old sessions | New login |
 | --- | --- | --- |
-| Logout-all theo cutoff | Bị revoke | Có thể được phép |
-| Account locked/disabled | Bị từ chối theo policy | Phải bị chặn cho đến khi được mở |
-| Password changed | Phụ thuộc security policy | Có thể cho phép bằng credential mới |
-| MFA reset | Có thể yêu cầu revoke sessions | Cần step-up/re-enroll theo policy |
+| Cutoff-based logout-all | Revoked | May be permitted |
+| Account locked/disabled | Rejected per policy | Must be blocked until unlocked |
+| Password changed | Depends on security policy | May be permitted with new credential |
+| MFA reset | May require revoking sessions | Needs step-up/re-enrollment per policy |
 
-Không tuyên bố “đổi mật khẩu luôn tự logout mọi nơi” nếu AS/OP không có chính sách tương ứng.
+Never claim "changing password always logs out everywhere" unless the AS/OP actually implements that policy.
 
-## 18. Không thể tin chỉ vào session cookie expiry
+## 18. Cannot rely solely on session cookie expiry
 
 Cookie:
 
@@ -949,19 +949,19 @@ Cookie:
 Set-Cookie: __Host-rp_session=<opaque_value>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Việc browser xóa cookie khiến browser hiện tại không gửi session handle nữa. Nhưng:
+When the browser deletes the cookie, the current browser stops sending the session handle. However:
 
-- **Server-side session record** có thể vẫn active nếu không invalidate.
-- Attacker có bản sao cookie cũ vẫn có thể thử dùng đến khi server từ chối.
-- RT server-side hoặc ở thiết bị khác vẫn hoạt động.
-- AT đã cấp cho API có thể còn hạn.
-- OP SSO cookie thuộc domain khác không tự bị xóa.
+- The **server-side session record** can remain active if un-invalidated.
+- An attacker holding a copy of the old cookie can keep trying it until the server rejects it.
+- Server-side or other-device RTs keep working.
+- API ATs already issued may stay unexpired.
+- OP SSO cookies on another domain are not deleted automatically.
 
-### 18.1. Session fixation và session ID rotation
+### 18.1. Session fixation and session ID rotation
 
-Sau user login, privilege elevation hoặc account recovery, RP nên **rotate session identifier** theo session-management policy. Khi logout, server phải vô hiệu session IDs đã cấp; không tái sử dụng ID cũ cho user mới.
+After user login, privilege elevation, or account recovery, the RP should **rotate the session identifier** per session-management policy. On logout, the server must invalidate issued session IDs; never reuse old IDs for new users.
 
-Một logout-all implementation cần ngăn:
+A logout-all implementation must prevent:
 
 ```text
 old_cookie_sid -> old session
@@ -969,33 +969,33 @@ logout_all() -> mark old session revoked
 attacker reuses cookie -> server must reject
 ```
 
-Không dựa vào client-side `document.cookie = ...` nếu cookie `HttpOnly`; browser không cho JS đọc hoặc thao tác trực tiếp giá trị HttpOnly. Server phải gửi `Set-Cookie` hết hạn cùng Name/Path/Domain phù hợp và invalidate backend.
+Do not rely on client-side `document.cookie = ...` for `HttpOnly` cookies; browsers forbid JS from reading or directly manipulating HttpOnly values. The server must return an expired `Set-Cookie` with matching Name/Path/Domain and invalidate the backend.
 
-### 18.2. Logout CSRF: không chỉ xóa trạng thái
+### 18.2. Logout CSRF: not just clearing state
 
-Khi RP dùng cookie cho authentication, **logout endpoint làm thay đổi trạng thái** và có thể bị CSRF ép người dùng đăng xuất, dẫn tới gián đoạn trải nghiệm hoặc hỗ trợ chuỗi tấn công login-CSRF/session confusion.
+When the RP authenticates via cookies, **the logout endpoint mutates state** and can be hit by CSRF to force users out, disrupting UX or enabling login-CSRF/session confusion chains.
 
-Biện pháp:
+Defenses:
 
-- Dùng **POST** (hoặc thao tác state-changing phù hợp), không tự logout bằng GET cross-site.
-- CSRF token/Origin/Referer checks theo threat model.
-- SameSite cookie, Secure, HttpOnly phù hợp.
-- Bảo vệ account-security revoke-all bằng re-auth/step-up khi rủi ro cao.
-- Không dùng URL `?session_id=...&revoke=true` có thể bị clickjacking/phishing.
+- Use **POST** (or suitable state-changing actions), never auto-logging out via cross-site GET.
+- CSRF token/Origin/Referer checks per threat model.
+- Appropriate `SameSite`, `Secure`, `HttpOnly` cookies.
+- Protect account-security revoke-all with re-auth/step-up when risk is high.
+- Never use `?session_id=...&revoke=true` URLs vulnerable to clickjacking/phishing.
 
-**SameSite không thay thế tất cả CSRF controls**; đặc biệt cần kiểm tra các tình huống same-site khác origin, browser support và subdomain trust.
+**SameSite does not replace all CSRF controls**; pay special attention to same-site different-origin scenarios, browser support, and subdomain trust.
 
 ### 18.3. Logout XSS
 
-XSS có thể đánh cắp tokens trong storage, gọi API bằng session đang mở, hoặc điều khiển UI logout. Xóa localStorage sau logout không tự vô hiệu **token đã bị sao chép**. Cần AS/RS revocation và bảo vệ app bằng output encoding, CSP/Trusted Types khi phù hợp, input controls và dependency security.
+XSS can steal tokens from storage, call APIs through open sessions, or drive logout UI. Clearing `localStorage` on logout does not invalidate **already-copied tokens**. AS/RS revocation and app defenses via output encoding, CSP/Trusted Types where appropriate, input controls, and dependency security are required.
 
-## 19. BFF, SPA và native app: cách triển khai logout khác nhau
+## 19. BFF, SPA, and native apps: logout differs by client
 
-Không có một cách lưu token và session phù hợp cho mọi OAuth client. **Nơi lưu refresh token và danh tính caller** quyết định bên nào có thể thu hồi token an toàn.
+No single token/session storage model fits all OAuth clients. **Where refresh tokens live and who the caller is** determine who can safely revoke tokens.
 
 ### 19.1. Backend for Frontend (BFF)
 
-Với **BFF**, browser thường chỉ giữ **session cookie**; OAuth access/refresh tokens được BFF giữ server-side.
+With a **BFF**, the browser usually holds only a **session cookie**; OAuth access/refresh tokens stay on the BFF server.
 
 ```mermaid
 flowchart LR
@@ -1005,38 +1005,38 @@ flowchart LR
     U["Logout click"] --> B
 ```
 
-Quy trình single-session logout thường:
+Typical single-session logout flow:
 
-1. Browser gửi `POST /logout` với session cookie và CSRF protection.
-2. BFF xác thực session, chuyển trạng thái sang `REVOKING/REVOKED` để chặn request mới.
-3. BFF ngăn in-flight refresh làm sống lại session.
-4. BFF gọi **RFC 7009** với RT từ token vault, theo registration/client authentication.
-5. BFF xóa AT/RT cache, invalidate session store.
-6. BFF gửi `Set-Cookie` hết hạn đúng Name/Path/Domain và hiển thị logout status.
-7. Nếu muốn kết thúc OP SSO session, thực hiện RP-Initiated Logout phù hợp.
-8. RS ngừng chấp nhận các AT cũ theo revocation SLO riêng.
+1. Browser sends `POST /logout` with session cookie and CSRF protection.
+2. BFF authenticates session, flips state to `REVOKING/REVOKED` to block new requests.
+3. BFF blocks in-flight refreshes from reviving the session.
+4. BFF calls **RFC 7009** with the RT from the token vault per registration/client authentication.
+5. BFF clears AT/RT cache and invalidates the session store.
+6. BFF sends expired `Set-Cookie` with exact Name/Path/Domain and renders logout status.
+7. If ending the OP SSO session is desired, perform RP-Initiated Logout properly.
+8. RS stops accepting old ATs per its own revocation SLO.
 
-**Lợi điểm:** RT/client credential không cần nằm trong JavaScript; dễ điều phối refresh và revoke theo session ID.
+**Strengths:** RTs/client credentials stay out of JavaScript; easy to coordinate refreshes and revocations by session ID.
 
-**Giới hạn:** Cookie vẫn có CSRF/XSS/session fixation risks; BFF có token vault, session store và logout fan-out là các thành phần security-sensitive. BFF không tự động revoke tokens tại AS chỉ vì xóa cookie.
+**Limitations:** Cookies still carry CSRF/XSS/session fixation risks; the BFF's token vault, session store, and logout fan-out are security-sensitive. The BFF does not automatically revoke AS tokens merely by deleting a cookie.
 
-### 19.2. SPA thuần browser
+### 19.2. Pure browser SPA
 
-Một SPA dùng Authorization Code + PKCE là **public client**. Nếu được cấp refresh token, nó phải cân nhắc rotation/sender-constraining theo RFC 9700 và XSS/storage threats.
+An SPA using Authorization Code + PKCE is a **public client**. If issued a refresh token, it must account for rotation/sender-constraining per RFC 9700 and XSS/storage threats.
 
-Logout ở SPA có thể yêu cầu:
+SPA logout may require:
 
-- Dừng API calls/refresh tasks cho session hiện tại.
-- Gọi revocation endpoint nếu AS hỗ trợ **public-client revocation** và CORS/registration phù hợp.
-- Xóa AT/RT ở memory/storage đã chọn.
-- Phát tín hiệu tới các tabs **cùng origin** để xóa state đồng bộ.
-- Không cho late refresh response ghi token vào storage.
-- Nếu OP logout cần thiết, điều hướng qua trusted OP end-session endpoint.
-- UI phân biệt **local sign-out** và remote revocation đã xác nhận hay chưa.
+- Stopping API calls/refresh tasks for the current session.
+- Calling the revocation endpoint if the AS supports **public-client revocation** and proper CORS/registration.
+- Deleting AT/RT from chosen memory/storage.
+- Signaling **same-origin** tabs to clear state synchronously.
+- Preventing late refresh responses from writing tokens to storage.
+- Navigating through a trusted OP end-session endpoint if OP logout is needed.
+- UI distinguishing **local sign-out** from confirmed remote revocation.
 
-**CORS không phải cơ chế xác thực client**. Cho phép request cross-origin không khiến một public SPA trở thành confidential client, và không ngăn script bị XSS đọc hoặc sử dụng token.
+**CORS is not a client authentication mechanism.** Allowing cross-origin requests does not make a public SPA confidential, nor does it stop XSS scripts from reading or using tokens.
 
-#### Multi-tab phối hợp logout
+#### Multi-tab logout coordination
 
 ```text
 Tab A                        Tab B
@@ -1056,50 +1056,50 @@ Both:
   server-side RT family/grant must already be or become revoked
 ```
 
-**BroadcastChannel là kênh thông báo same-origin, không phải bảo đảm bảo mật**. Các tabs có script độc hại cùng origin vẫn có thể phát message giả; server-side session/grant checks mới là nguồn quyết định quyền.
+**BroadcastChannel is a same-origin messaging channel, not a security guarantee**. Malicious scripts in same-origin tabs can inject fake messages; server-side session/grant checks decide real authority.
 
-Không broadcast raw access/refresh tokens hoặc client secret để “đồng bộ trạng thái”. Nếu tab không nhận được message vì đang ngủ/offline, nó phải phát hiện session invalid khi tương tác lại.
+Never broadcast raw access/refresh tokens or client secrets to "sync state". If a tab misses a message because it was sleeping/offline, it must detect the invalid session upon resuming interaction.
 
 ### 19.3. Native/mobile app
 
-Native app có thể sử dụng hệ điều hành **Keychain/Keystore/Secure Enclave** hoặc cơ chế tương đương để bảo vệ refresh token/key binding.
+Native apps can use OS **Keychain/Keystore/Secure Enclave** or equivalents to protect refresh tokens/key bindings.
 
-Một logout thiết bị hiện tại nên:
+Current-device logout should:
 
 1. Invalidate app session state.
-2. Dừng background refresh, scheduled requests và push notifications có dữ liệu nhạy cảm.
-3. Revoke RT/grant liên quan ở AS.
-4. Xóa tokens và app-specific cached data theo privacy policy.
-5. Clear/de-register device push token nếu app dùng notifications theo tài khoản.
-6. Không đăng nhập lại tự động bằng credential cũ khi app khởi động.
-7. Đảm bảo OS backup/restore không khôi phục credential đã revoked thành phiên hợp lệ.
+2. Stop background refreshes, scheduled requests, and sensitive push notifications.
+3. Revoke associated RT/grant at the AS.
+4. Delete tokens and app-specific cached data per privacy policy.
+5. Clear/deregister device push tokens if account-tied notifications are used.
+6. Prevent automatic re-login using old credentials on app launch.
+7. Ensure OS backups/restores do not resurrect revoked credentials into valid sessions.
 
-Một mobile app có thể có **nhiều accounts**. Logout account A không nên xóa nhầm token/key của account B nếu user chỉ chọn A.
+A mobile app can support **multiple accounts**. Logging out account A must not delete account B's tokens/keys if the user only chose A.
 
-### 19.4. TV, console, IoT hoặc thiết bị công cộng
+### 19.4. TVs, consoles, IoT, or public devices
 
-Thiết bị dùng **Device Authorization Grant** có thể nhận access/refresh token sau khi user xác thực trên điện thoại. Khi user rời TV khách sạn:
+Devices using the **Device Authorization Grant** receive access/refresh tokens after the user authenticates on a phone. When leaving a hotel TV:
 
-- Remote logout phải chặn RT tại AS; **không trông chờ TV online để xóa ngay**.
-- Nếu TV còn AT JWT, RS phải xử lý theo revocation/TTL policy.
-- Khi TV kết nối lại, app nên xử lý `401 invalid_token` bằng xóa local session, không tự làm thêm refresh bằng RT đã revoke.
-- App phải có nút “Xóa tài khoản khỏi thiết bị này”, và user nên có trang revoke từ xa.
-- Thông tin đã cache về người dùng cần xử lý theo privacy/retention policy.
+- Remote logout must block RTs at the AS; **do not expect the TV to be online for immediate deletion**.
+- If the TV holds JWT ATs, the RS must handle them per revocation/TTL policy.
+- When the TV reconnects, the app should handle `401 invalid_token` by clearing the local session, rather than blindly refreshing with a revoked RT.
+- The app must offer "Remove account from this device", and users need a remote-revocation portal.
+- Cached user information must follow privacy/retention policies.
 
-### 19.5. Shared-browser và profile switching
+### 19.5. Shared browsers and profile switching
 
-Nếu hai người dùng luân phiên dùng cùng browser, hãy tách sessions/tokens rõ ràng. Logout User A không được vô tình tạo phiên User B từ OP SSO session còn lại hoặc từ cached ID token sai subject.
+If two users take turns on the same browser, strictly isolate sessions/tokens. Logging out User A must never accidentally establish a User B session from a leftover OP SSO session or wrong-subject cached ID token.
 
-Khi RP nhận token sau login mới:
+When the RP receives tokens after a new login:
 
-- Xác minh `iss/sub/aud/nonce/state` theo OIDC flow.
-- Map user từ **(issuer, subject)**, không từ email/username.
+- Verify `iss/sub/aud/nonce/state` per OIDC flow.
+- Map the user by **(issuer, subject)**, never email/username.
 - Rotate session identifier.
-- Không hồi sinh account A bằng token cache thuộc account B.
+- Never revive account A using token caches belonging to account B.
 
-## 20. OIDC logout toàn hệ thống: giới hạn của “đăng xuất mọi nơi”
+## 20. System-wide OIDC logout: limits of "log out everywhere"
 
-Một tổ chức có thể có:
+An organization might have:
 
 ```text
 Corporate OP (login.corp.example)
@@ -1117,143 +1117,142 @@ Native Mobile App
   +-- AS tokens and local session
 ```
 
-Một người dùng có thể liên kết cả corporate và partner OP. **Không có một OIDC logout call tiêu chuẩn bảo đảm ngắt mọi account ở mọi issuers, RPs và devices trên Internet.**
+A user can link both corporate and partner OPs. **No single standard OIDC logout call guarantees cutting every account across all issuers, RPs, and devices on the Internet.**
 
-### 20.1. OP logout là thay đổi trạng thái tại OP
+### 20.1. OP logout is a state change at the OP
 
-RP-Initiated Logout có thể kết thúc **OP session** được xác định theo OIDC profile. OP có thể gửi Front-/Back-Channel Logout tới những RPs đã đăng ký và hỗ trợ.
+RP-Initiated Logout can end the **OP session** identified per OIDC profile. The OP can dispatch Front-/Back-Channel Logout to registered supporting RPs.
 
-Nhưng:
+However:
 
-- RP không reachable → event có thể thất bại/pending.
-- RP khác không triển khai logout profile → session vẫn còn.
-- Native apps không dùng cookies RPs trong browser → cần xử lý grant/RT riêng.
-- AT đã phát tại nhiều AS/RS → cần revocation/state propagation.
-- Một user có thể có nhiều OP sessions → phạm vi logout theo OP policies.
+- Unreachable RP → event may fail/stay pending.
+- Another RP didn't implement logout profiles → session stays alive.
+- Native apps don't use browser RP cookies → require separate grant/RT handling.
+- ATs issued across multiple ASs/RSs → require revocation/state propagation.
+- One user may have multiple OP sessions → logout scope follows OP policies.
 
-### 20.2. Enterprise-wide sign-out là bài toán orchestration
+### 20.2. Enterprise-wide sign-out is an orchestration problem
 
-Một **central account security service** có thể điều phối:
+A **central account security service** can orchestrate:
 
-1. Xác minh internal identity và quyền/cấp assurance hiện hành.
-2. Đặt account/session revocation epoch hoặc account suspended state.
-3. Thu hồi OP sessions phù hợp.
-4. Thu hồi OAuth grants/RT families tại ASs mà dịch vụ có quyền quản lý.
-5. Gửi signed, authenticated logout/revocation events tới RPs.
-6. Cập nhật caches/denylist/introspection tại RS.
-7. Theo dõi completion/partial failures của từng integration.
-8. Cho user thấy rõ các ứng dụng ngoài phạm vi hoặc không hỗ trợ remote sign-out.
+1. Verify internal identity and current permissions/assurance level.
+2. Set account/session revocation epoch or account suspended state.
+3. Revoke matching OP sessions.
+4. Revoke OAuth grants/RT families at ASs the service is authorized to manage.
+5. Dispatch signed, authenticated logout/revocation events to RPs.
+6. Update caches/denylists/introspection at RSs.
+7. Track completion/partial failures for each integration.
+8. Clearly show the user which apps are out of scope or lack remote sign-out support.
 
-Đây là **hệ thống do tổ chức thiết kế**, không phải chức năng có sẵn chỉ nhờ `scope=openid`.
+This is an **organization-engineered system**, not an out-of-the-box feature obtained merely by adding `scope=openid`.
 
 ### 20.3. Multiple account/tenant boundaries
 
-User A có quyền vào tenant Alpha và Beta. Khi user chọn “Đăng xuất tất cả thiết bị của tài khoản Alpha”:
+User A has access to tenants Alpha and Beta. When choosing "Log out all devices for tenant Alpha":
 
-- Security action chỉ được tác động các phiên/grants thuộc Alpha nếu registration/identity model cho phép tách.
-- Nếu một RT chứa quyền nhiều tenants chung grant, AS cần cách downscope/revoke phù hợp; revoke một grant có thể ảnh hưởng cả Beta.
-- UI phải nói rõ blast radius; không hứa tenant isolation nếu token architecture không tách được.
-- Không dùng cùng `sub` từ hai issuers như cùng internal account nếu chưa link an toàn.
+- The security action must only touch Alpha sessions/grants if the registration/identity model separates them.
+- If a single RT bundles permissions for multiple tenants in one grant, the AS needs appropriate downscoping/revocation; revoking the grant could impact Beta too.
+- UX must state the blast radius accurately; never promise tenant isolation if the token architecture does not separate them.
+- Never merge identical `sub` values across two issuers as one internal account without secure linking.
 
-Đây là lý do **thiết kế token scope/audience và grant boundaries** từ đầu có tác động trực tiếp đến khả năng logout chính xác sau này.
+This is why **token scope/audience and grant boundary design** upfront directly dictates how accurately you can log out later.
 
-## 21. Khi logout gặp lỗi mạng: trạng thái phải nói đúng
+## 21. When logout hits network errors: communicate state truthfully
 
-Xem ba trường hợp:
+Consider three cases:
 
-| Tình huống | Điều gì chắc chắn? | Cách xử lý |
+| Scenario | What is certain? | How to handle |
 | --- | --- | --- |
-| RP session invalidation thành công, AS revoke timeout | Browser hiện tại không còn session RP, nhưng remote RT grant chưa xác nhận | Local logout hoàn tất, remote revoke pending/unknown; retry/incident policy |
-| AS family revoke thành công, RP session store unavailable | RT không refresh mới, nhưng RP session/cached AT có thể còn | Fail closed ở RP/RS và retry session invalidation |
-| OP Back-Channel Logout tới RP lỗi 5xx | OP đã logout theo policy; RP chưa xác nhận xử lý event | Durable retry/delivery, RP session TTL/state checks |
+| RP session invalidation succeeds, AS revoke times out | Current browser no longer has RP session, remote RT grant unconfirmed | Local logout done, remote revoke pending/unknown; retry/incident policy |
+| AS family revoke succeeds, RP session store unavailable | RTs cannot refresh new tokens, RP session/cached AT may persist | Fail closed at RP/RS and retry session invalidation |
+| OP Back-Channel Logout to RP returns 5xx | OP logged out per policy; RP hasn't confirmed event processing | Durable retry/delivery, RP session TTL/state checks |
 
-### 21.1. Phân biệt báo thành công theo lớp
+### 21.1. Reporting success per layer
 
-Một message UX phù hợp:
+An appropriate UX message:
 
 ```text
-Bạn đã đăng xuất khỏi phiên hiện tại.
+You have logged out of the current session.
 
-Việc ngắt quyền truy cập từ xa trên các thiết bị khác
-đang được hệ thống hoàn tất. Bạn có thể xem trạng thái
-trong phần Bảo mật tài khoản.
+Remote revocation across your other devices is being finalized.
+You can view status under Account Security.
 ```
 
-Chỉ dùng thông báo này khi hệ thống **thực sự có trạng thái theo dõi/pending workflow**. Nếu không có monitoring/outbox/retry, không nên hứa quá trình sẽ hoàn tất tự động.
+Use this message only if the system **actually tracks pending workflows**. Without monitoring/outbox/retries, never promise the process will finish automatically.
 
-### 21.2. Remote logout không thể phụ thuộc 100% vào thiết bị nhận push
+### 21.2. Remote logout cannot depend 100% on the device receiving a push
 
-Nếu phone đang offline, gửi push “hãy xóa session” có thể đến muộn hoặc không đến. **AS/RP/RS** phải từ chối tokens/session khi phone kết nối lại. Push chỉ giúp client cập nhật UI và xóa local data nhanh hơn.
+If a phone is offline, a "please delete session" push may arrive late or never. **AS/RP/RS** must reject tokens/sessions when the phone reconnects. Pushes only help clients refresh UI and purge local data faster.
 
-### 21.3. Retry revocation request
+### 21.3. Retrying revocation requests
 
-RFC 7009 có response idempotent: request hợp lệ với RT đã revoked/unknown thường trả HTTP 200. Nếu HTTP response bị mất sau khi AS commit, client có thể retry cùng RT theo backoff/rate limit.
+RFC 7009 responses are idempotent: valid requests for already-revoked/unknown RTs usually return HTTP 200. If an HTTP response is dropped after AS commit, the client can retry the same RT with backoff/rate limits.
 
-Nhưng:
+However:
 
-- Không log RT trong retry queue.
-- Không tự redirect RT sang host khác.
-- Không retry vô hạn lỗi `invalid_client`.
-- Không dùng cùng retry policy cho **refresh-token rotation**: trình lại RT consumed có thể kích hoạt reuse detection.
-- Nếu local session đã xóa raw RT, hệ thống phải có phương án **secure outbox/revocation reference**, nếu vẫn cần retry sau lỗi.
+- Never log RTs in retry queues.
+- Never auto-redirect RTs to another host.
+- Never infinitely retry `invalid_client` errors.
+- Never apply the same retry policy to **refresh-token rotation**: resending a consumed RT can trigger reuse detection.
+- If the local session already deleted the raw RT, the system needs a **secure outbox/revocation reference** if post-error retries are required.
 
-### 21.4. Partial failure và idempotent fan-out
+### 21.4. Partial failures and idempotent fan-out
 
-Global logout có thể phải revoke 50 sessions và 5 integrations. Một vài nơi thất bại thì:
+Global logout may need to revoke 50 sessions and 5 integrations. If a few fail:
 
-- Đánh dấu **partially completed** và giữ idempotency key/security event ID.
-- Đặt **authoritative logout epoch** làm hàng rào ở những hệ thống tích hợp được.
-- Retry những targets còn pending, không rollback vô tình những sessions đã revoked.
-- Không gửi 200 “all done” nếu contract yêu cầu tất cả đã hoàn tất mà thực tế chưa.
-- Ghi audit từng hệ thống nhưng hạn chế PII.
+- Mark **partially completed** and keep an idempotency key/security event ID.
+- Place an **authoritative logout epoch** as a fence across integrated systems.
+- Retry pending targets without accidentally rolling back already-revoked sessions.
+- Never return 200 "all done" if the contract requires all targets completed and some haven't.
+- Audit per-system outcomes while minimizing PII.
 
-## 22. Security controls cho global logout
+## 22. Security controls for global logout
 
 ### 22.1. Step-up authentication
 
-Đăng xuất mọi thiết bị có thể được dùng sau sự cố compromise và có tác động lớn. Với risk model cao, RP có thể yêu cầu:
+Logging out all devices is often used after compromise and has wide impact. For high-risk models, the RP may require:
 
-- Password/passkey/MFA re-authentication theo OP.
-- OIDC `max_age` và kiểm tra `auth_time` để bảo đảm authentication gần đây.
-- `acr`/`amr` theo assurance contract với OP.
-- Device possession/approval theo sản phẩm.
-- Recovery path khi thiết bị giữ MFA đã mất.
+- Password/passkey/MFA re-authentication via the OP.
+- OIDC `max_age` and `auth_time` checks ensuring recent authentication.
+- `acr`/`amr` per assurance contract with the OP.
+- Device possession/approval per product.
+- Recovery paths when the MFA device itself was lost.
 
-**Không dùng `iat` của ID token mới để thay `auth_time`**. Một ID token mới từ SSO/refresh không chứng minh người dùng vừa thực hiện step-up.
+**Never substitute a new ID token's `iat` for `auth_time`**. A fresh ID token from SSO/refresh does not prove the user just performed step-up.
 
-### 22.2. Chống forced logout
+### 22.2. Preventing forced logout
 
-Một attacker có thể cố **logout người khác** như một dạng availability attack hoặc hỗ trợ phishing/login-CSRF:
+An attacker may try to **log out other users** as an availability attack or to aid phishing/login-CSRF:
 
-- Không cho một user revoke session của user khác chỉ bằng opaque session ID.
-- Bảo vệ endpoint bằng authorization/RBAC/ABAC.
-- Rate limit global logout và log security events.
-- Cân nhắc xác nhận người dùng trước global action.
-- Không phát thông tin session owner hay danh sách thiết bị cho caller không có quyền.
+- Never let one user revoke another user's session solely by opaque session ID.
+- Protect endpoints with authorization/RBAC/ABAC.
+- Rate-limit global logout and log security events.
+- Consider user confirmation before global actions.
+- Never disclose session owners or device lists to unauthorized callers.
 
-### 22.3. Chống session hijack
+### 22.3. Defending against session hijacking
 
-Nếu attacker đã đánh cắp session cookie/RT, họ có thể gửi request hợp lệ như user. Với “logout all” dùng làm security recovery, chỉ dùng session đang nghi compromise để chấp thuận hành động rủi ro có thể không đủ.
+If an attacker stole the session cookie/RT, they can submit valid requests as the user. For "logout all" used in security recovery, trusting only the potentially compromised session to approve high-risk actions may be insufficient.
 
-Cân nhắc **step-up từ phương thức đáng tin**, alternate recovery, đánh dấu risk, khóa account hoặc require re-enrollment khi sự cố nghiêm trọng. Không coi “đã đăng xuất mọi nơi” là bằng chứng thiết bị đã hết malware/XSS.
+Consider **step-up from a trusted method**, alternate recovery, risk flagging, account locking, or requiring re-enrollment during severe incidents. Never treat "logged out everywhere" as proof that malware/XSS was removed from devices.
 
-### 22.4. CSRF/XSS/redirect
+### 22.4. CSRF/XSS/redirects
 
-- Cookie-authenticated logout/revoke-all API phải có CSRF protection thích hợp.
-- SameSite, Secure, HttpOnly, session fixation controls.
-- OP `post_logout_redirect_uri` phải match registration.
-- Không tin `returnTo=https://attacker.example` để chuyển user sau logout.
-- Không chuyển raw ID token/AT/RT vào query/URL fragments của website lạ.
-- Tránh clickjacking của trang security action bằng CSP frame-ancestors và UI safeguards khi phù hợp.
-- XSS protection và token vault protection vẫn quan trọng; logout không sửa lỗ hổng origin.
+- Cookie-authenticated logout/revoke-all APIs require proper CSRF protection.
+- SameSite, Secure, HttpOnly, and session fixation controls.
+- OP `post_logout_redirect_uri` must match registration.
+- Never trust `returnTo=https://attacker.example` to redirect users after logout.
+- Never place raw ID tokens/ATs/RTs into query/URL fragments of external sites.
+- Prevent clickjacking of security action pages via CSP frame-ancestors and UI safeguards where appropriate.
+- XSS defense and token vault protection remain essential; logout does not patch origin vulnerabilities.
 
-### 22.5. Không lộ target session identifiers
+### 22.5. Never expose target session identifiers
 
-Opaque session IDs và family IDs có thể xuất hiện trong backend audit nhưng **không nên dùng làm public bearer credential cho các thao tác khác**. Nếu API chấp nhận session ID target từ URL, kiểm tra ownership và không cho enumerating sessions của người khác.
+Opaque session IDs and family IDs may appear in backend audits yet **must not serve as public bearer credentials for other actions**. If an API accepts a target session ID in the URL, enforce ownership checks and prevent enumerating other users' sessions.
 
-### 22.6. Rate limiting và account lockout
+### 22.6. Rate limiting and account lockout
 
-Attacker có thể spam revoke-all sau khi đoán được account identity. Rate limit/abuse detection nên phân biệt:
+An attacker might spam revoke-all after guessing an account identity. Rate limiting/abuse detection should differentiate:
 
 - Authentication failures.
 - Sensitive account-security actions.
@@ -1261,41 +1260,41 @@ Attacker có thể spam revoke-all sau khi đoán được account identity. Rat
 - OP logout events.
 - Repeated invalid session IDs.
 
-Không dùng rate limit làm lý do bỏ qua một **revocation security event đã xác thực và rất khẩn cấp**; thiết kế quota/admin override theo risk policy.
+Never let rate limits block an **urgent, verified security revocation event**; design quotas/admin overrides per risk policy.
 
-## 23. Sender-constrained tokens và khả năng logout
+## 23. Sender-constrained tokens and logout capabilities
 
 ### 23.1. Bearer tokens
 
-Nếu AT/RT là bearer, ai có chuỗi token có thể thử trình nó tại đúng endpoint/audience. Logout giúp AS/RS từ chối token bị đánh cắp trong tương lai theo revocation SLO, nhưng nó **không kéo lại dữ liệu đã bị attacker đọc trước đó**.
+If AT/RTs are bearer tokens, anyone holding the string can present it to the matching endpoint/audience. Logout causes AS/RS to reject stolen tokens going forward per the revocation SLO, yet it **cannot undo data already read by the attacker earlier**.
 
 ### 23.2. DPoP
 
-DPoP (RFC 9449) ràng buộc token với public key theo profile và yêu cầu proof ký khi token được dùng. Khi token bị revoke:
+DPoP (RFC 9449) binds tokens to a public key per profile and requires signed proofs on token usage. When tokens are revoked:
 
-- AS vẫn phải chặn refresh/token issuance trên RT/grant đã revoked.
-- RS vẫn phải xác minh DPoP proof trên từng HTTP request, kể cả nếu metadata AT được cache.
-- `jti`/nonce/freshness và `htm`/`htu`/`ath` được kiểm tra đúng profile.
-- Một attacker chiếm host/app và có thể sử dụng khóa vẫn có thể lạm dụng phiên trước khi bị revoke.
+- AS must still block refreshes/token issuance on revoked RTs/grants.
+- RS must still verify DPoP proofs on every HTTP request, even if AT metadata is cached.
+- `jti`/nonce/freshness and `htm`/`htu`/`ath` are validated per profile.
+- An attacker compromising the host/app and accessing the key can still abuse the session until revoked.
 
-**PoP không thay thế revocation**.
+**PoP does not replace revocation**.
 
 ### 23.3. mTLS certificate-bound tokens
 
-Với OAuth mTLS-bound token (RFC 8705):
+With OAuth mTLS-bound tokens (RFC 8705):
 
-- Client phải trình certificate tương ứng khi dùng AT/RT theo profile.
-- AS/RS kiểm tra certificate binding và client/grant status.
-- Thu hồi RT/grant vẫn cần khi user logout hoặc certificate/key bị compromise.
-- Không tin certificate identity trong header Internet do caller tự khai nếu gateway đã terminate TLS.
+- Clients must present the matching certificate when using AT/RTs per profile.
+- AS/RS check certificate bindings and client/grant status.
+- Revoking RTs/grants is still needed on user logout or certificate/key compromise.
+- Never trust self-declared certificate identity headers from the Internet if a gateway terminated TLS.
 
-### 23.4. Revoke key-bound session vs all sessions
+### 23.4. Revoking key-bound single sessions vs. all sessions
 
-Nếu một keypair được dùng **chung trên nhiều thiết bị**, việc revoke theo key có thể ảnh hưởng rộng hơn một session. Nếu keypair riêng per installation, scope revoke có thể hẹp hơn. Thiết kế key management phải phản ánh UX **“một thiết bị”**.
+If one keypair is **shared across multiple devices**, revoking by key affects more than one session. If each installation has its own keypair, revocation scope stays narrower. Key management design must align with **"single device"** UX.
 
-## 24. Java 17: gọi RFC 7009 từ BFF
+## 24. Java 17: calling RFC 7009 from a BFF
 
-Ví dụ sử dụng `java.net.http.HttpClient`. Nó minh họa client **confidential** có RT trong server-side token vault và dùng `client_secret_basic`, **không phải toàn bộ logout service**.
+Example using `java.net.http.HttpClient`. It demonstrates a **confidential** client holding RTs in a server-side token vault and using `client_secret_basic`, **not a complete logout service**.
 
 ```java
 import java.net.URI;
@@ -1326,7 +1325,7 @@ public final class OAuthRefreshTokenRevoker {
             throw new IllegalStateException("OAuth client credential missing");
         }
 
-        // Production còn cần fixed issuer/host allowlist và registration binding.
+        // Production also requires fixed issuer/host allowlists and registration binding.
         this.endpoint = trustedRevocationEndpoint;
         this.clientId = clientId;
         this.clientSecret = clientSecret;
@@ -1341,7 +1340,7 @@ public final class OAuthRefreshTokenRevoker {
     }
 
     private String basic() {
-        // RFC 6749: form-encode ID và secret RIÊNG trước khi nối ':'.
+        // RFC 6749: form-encode ID and secret SEPARATELY before joining with ':'.
         String pair = form(clientId) + ":" + form(clientSecret);
         return "Basic " + Base64.getEncoder().encodeToString(
                 pair.getBytes(StandardCharsets.UTF_8));
@@ -1368,7 +1367,7 @@ public final class OAuthRefreshTokenRevoker {
                 request, HttpResponse.BodyHandlers.discarding());
 
         if (response.statusCode() == 200) {
-            // Request processed, không tiết lộ RT từng tồn tại hay không.
+            // Request processed; does not disclose whether RT existed.
             return;
         }
 
@@ -1392,37 +1391,37 @@ public final class OAuthRefreshTokenRevoker {
 }
 ```
 
-### 24.1. Những gì ví dụ làm đúng
+### 24.1. What this example gets right
 
-- Dùng **HTTP POST** với form body và token hint.
-- Dùng Basic authentication của client được đăng ký.
-- Không in token/credential trong ví dụ.
-- Không follow redirects tới host ngoài.
-- Phân biệt **200** với 401/caller auth failure và 5xx/dependency failure.
-- Không suy ra 200 tức token từng tồn tại.
+- Uses **HTTP POST** with form body and token hint.
+- Uses registered client Basic authentication.
+- Does not print tokens/credentials in the example.
+- Never follows redirects to external hosts.
+- Distinguishes **200** from 401/caller auth failures and 5xx/dependency failures.
+- Does not infer from 200 that the token existed.
 
-### 24.2. Những gì ví dụ **chưa** làm
+### 24.2. What this example does **not** do yet
 
-1. Chưa kiểm tra **issuer/host allowlist** đầy đủ; constructor chỉ kiểm tra scheme HTTPS.
-2. Chưa xử lý limit response size/content, HTTP redirect loops hoặc trace filters toàn hệ thống.
-3. Chưa dùng secret manager/KMS/private_key_jwt/mTLS.
-4. Chưa xử lý retry/backoff, circuit breaker, durable outbox và rate limits.
-5. Chưa kiểm tra RT thuộc **đúng session/family**; đó là trách nhiệm session store/AS.
-6. Chưa triển khai **global logout**; một revoke call không đại diện toàn bộ sessions.
-7. Chưa xử lý CSRF, local cookie invalidation, OP logout và RS token invalidation.
-8. Chưa điều phối concurrent refresh và late response.
-9. Chưa xóa client secret/RT khỏi JVM memory; Java `String` có giới hạn zeroization.
-10. Chưa bảo đảm AS thực sự commit grant revocation hoặc xử lý propagation đến RS.
-11. Chưa hỗ trợ public client/cross-origin CORS.
-12. Không kiểm thử được toàn bộ OAuth/OIDC profiles nếu không có AS/RS integration tests.
+1. Lacks full **issuer/host allowlist** checks; constructor only checks HTTPS scheme.
+2. Lacks response size/content limits, HTTP redirect loop guards, or system-wide trace filters.
+3. Does not use secret manager/KMS/`private_key_jwt`/mTLS.
+4. Lacks retry/backoff, circuit breakers, durable outbox, and rate limits.
+5. Does not check whether the RT belongs to the **right session/family**; that is the session store/AS's job.
+6. Does not implement **global logout**; a single revoke call does not represent all sessions.
+7. Does not handle CSRF, local cookie invalidation, OP logout, or RS token invalidation.
+8. Does not coordinate concurrent refreshes and late responses.
+9. Does not wipe client secret/RT from JVM memory; Java `String` has zeroization limits.
+10. Does not guarantee the AS committed grant revocation or handle RS propagation.
+11. Does not support public clients/cross-origin CORS.
+12. Cannot test full OAuth/OIDC profiles without AS/RS integration tests.
 
-**Ưu tiên dùng thư viện OAuth/OIDC client đã được kiểm chứng**, có hỗ trợ RFC 7009 và configuration với AS. Code này chỉ minh họa một network operation trong logout workflow.
+**Prefer vetted OAuth/OIDC client libraries** supporting RFC 7009 and AS configuration. This code illustrates just one network operation inside a logout workflow.
 
-## 25. Java 17: tổ chức logout service ở tầng ứng dụng
+## 25. Java 17: structuring the logout service at the application layer
 
-Để thấy rõ khác biệt single-session và logout-all, có thể định nghĩa các ports/interfaces và một coordinator. Mẫu sau là **skeleton/giả lập kiến trúc**, các phương thức store cần được triển khai bằng **DB transaction thật, row locks/CAS hoặc state service** trên nhiều nodes.
+To clarify the difference between single-session and logout-all, we can define ports/interfaces and a coordinator. The pattern below is an **architectural skeleton/simulation**; store methods must be backed by **real DB transactions, row locks/CAS, or state services** across nodes.
 
-### 25.1. Interface quản lý sessions/grants
+### 25.1. Interfaces managing sessions/grants
 
 ```java
 import java.util.List;
@@ -1517,9 +1516,9 @@ public final class LogoutCoordinator {
 }
 ```
 
-**Cảnh báo:** Đoạn code cố tình đơn giản hóa và có thể để **partial success** nếu DB đã revoke local session nhưng AS call bị lỗi. Production phải dùng outbox/workflow có trạng thái, idempotency, retries, rate-limit và kết quả “pending” để tránh thông báo sai. Cũng cần phân biệt authorized admin khác với user tự revoke phiên của mình.
+**Warning:** This code is intentionally simplified and could leave **partial success** if the DB revoked the local session while the AS call failed. Production requires stateful outboxes/workflows, idempotency, retries, rate limits, and "pending" outcomes to prevent false reporting. Also distinguish authorized admins from users revoking their own sessions.
 
-### 25.3. Logout-all cần một primitive mạnh hơn vòng lặp
+### 25.3. Logout-all needs a stronger primitive than a loop
 
 ```text
 function logoutAllForCurrentApp(authenticatedIdentity, clientId):
@@ -1531,22 +1530,22 @@ function logoutAllForCurrentApp(authenticatedIdentity, clientId):
     return status(complete | pending | partially_failed)
 ```
 
-Không triển khai production chỉ bằng:
+Never implement production using only:
 
 ```java
-// Anti-pattern: không có account epoch/fence,
-// dễ bỏ sót sessions mới xoay RT hoặc xuất hiện trong lúc quét.
+// Anti-pattern: lacks account epoch/fence,
+// easily misses sessions rotating RTs or appearing during scan.
 for (SessionRecord s : sessions.findSessionsBeforeEpoch(
         owner, clientId, Long.MAX_VALUE)) {
     grants.revokeGrantForSession(s);
 }
 ```
 
-**Lưu ý:** Code này chỉ minh họa lỗi kiến trúc. Một hệ thống vẫn có thể iterate grants như một bước cleanup, nhưng cần authoritative cutoff/epoch và AS-side issuance constraints.
+**Note:** This illustrates an architectural flaw. A system may still iterate grants as a cleanup step, yet needs an authoritative cutoff/epoch and AS-side issuance constraints.
 
-## 26. Cơ chế cache, distributed systems và propagation
+## 26. Caching, distributed systems, and propagation
 
-### 26.1. Có ít nhất ba loại cache
+### 26.1. There are at least three cache layers
 
 ```text
 RP cache:
@@ -1556,14 +1555,14 @@ AS cache:
   grant/family -> active refresh permission
 
 RS cache:
-  access_token -> active:true metadata hoặc verified JWT claims
+  access_token -> active:true metadata or verified JWT claims
 ```
 
-Nếu chỉ invalid cache ở RP, RT vẫn có thể refresh tại AS. Nếu chỉ invalid AS, RP cookie có thể còn được chấp nhận. Nếu chỉ invalid cả RP/AS, AT đã phát có thể vẫn dùng ở RS tới `exp`.
+Invalidating only RP caches still lets RTs refresh at the AS. Invalidating only AS still lets RP cookies work. Invalidating both RP/AS still lets issued ATs work at the RS until `exp`.
 
-### 26.2. Invalidation phải có thứ tự và durability
+### 26.2. Invalidation requires ordering and durability
 
-Một thiết kế:
+One design:
 
 ```text
 T0 authenticated logout request accepted
@@ -1574,31 +1573,31 @@ T4 RS denies affected AT (per SLO)
 T5 all RP caches observe invalidation
 ```
 
-Thứ tự phụ thuộc kiến trúc và khả năng transaction giữa hệ thống. **Không có distributed transaction atomically across all nodes** trừ khi thiết kế thực sự hỗ trợ. Cần tránh khẳng định “mọi hệ thống đã xong” chỉ vì T1.
+Ordering depends on architecture and cross-system transactional capabilities. **There is no atomic distributed transaction across all nodes** unless explicitly engineered. Avoid claiming "every system finished" at T1.
 
-### 26.3. Retry và event idempotency
+### 26.3. Retries and event idempotency
 
-- Mỗi security event có ID duy nhất, source đáng tin và target scope.
-- Consumers reject unauthenticated/unsigned events theo transport/profile.
-- Duplicate event không tạo session, không đảo trạng thái REVOKED→ACTIVE.
-- Out-of-order event không thể làm epoch giảm.
-- Old logout event không được xóa **new login** sau cutoff nếu contract bảo vệ sessions mới.
-- Nếu một service unreachable, retry bền vững và có alert sau SLO.
-- Token/group metadata trong events phải tối thiểu, không chứa RT/AT thô.
+- Each security event has a unique ID, trusted source, and target scope.
+- Consumers reject unauthenticated/unsigned events per transport/profile.
+- Duplicate events never create sessions or flip REVOKED→ACTIVE.
+- Out-of-order events can never decrement the epoch.
+- Old logout events must not kill **new logins** after cutoff if the contract protects new sessions.
+- When a service is unreachable, retry durably and alert past SLO.
+- Event metadata on tokens/groups must be minimal, containing no raw RTs/ATs.
 
-### 26.4. Kiểm tra epoch trên mỗi request hay cache?
+### 26.4. Check epoch on every request or cache?
 
-Có thể:
+Options:
 
-- Middleware tra authoritative epoch mỗi request.
-- Cache epoch ngắn theo security SLO, có push invalidation.
-- Dùng signed/versioned session artifacts kèm introspection/state check.
+- Middleware queries authoritative epoch per request.
+- Short-TTL epoch cache aligned with security SLO, with push invalidation.
+- Signed/versioned session artifacts paired with introspection/state checks.
 
-**Nếu cache epoch 30 phút, global logout có thể còn cửa sổ chấp nhận 30 phút**, dù DB đã tăng epoch. Đây là trade-off tương tự introspection cache.
+**With a 30-minute epoch cache, global logout can leave a 30-minute acceptance window**, even though the DB already bumped the epoch. This is the same trade-off as introspection caching.
 
-### 26.5. Kết nối đang mở và long-running jobs
+### 26.5. Open connections and long-running jobs
 
-Khi session bị revoke, không chỉ HTTP requests mới cần bị chặn:
+When a session is revoked, not only new HTTP requests must be blocked:
 
 - WebSocket connections.
 - Server-Sent Events (SSE).
@@ -1606,27 +1605,27 @@ Khi session bị revoke, không chỉ HTTP requests mới cần bị chặn:
 - Long polling.
 - Streaming API sessions.
 - Background export/download jobs.
-- Scheduled tasks đang dùng refresh token.
+- Scheduled tasks using refresh tokens.
 - Push messaging subscriptions.
 
-Các kết nối đã xác thực một lần có thể tiếp tục chạy nếu không có **reauthorization/check on event/close-on-revoke**. Thiết kế phải chỉ rõ revoke ảnh hưởng ra sao tới **in-flight operations và continuous channels**.
+Once-authenticated connections can keep running without **reauthorization/event checks/close-on-revoke**. Designs must specify how revocation affects **in-flight operations and continuous channels**.
 
-### 26.6. Signed session cookies / stateless RP session
+### 26.6. Signed session cookies / stateless RP sessions
 
-Nếu RP dùng một cookie JWT ký số không có server-side state, nó có thể tiếp tục hợp lệ đến `exp` sau logout, tương tự AT JWT. Muốn remote/global logout nhanh, cần:
+If an RP uses signed JWT cookies with no server-side state, they remain valid until `exp` after logout, much like AT JWTs. Fast remote/global logout requires:
 
-- Server-side session registry/denylist/epoch.
-- Short cookie TTL.
-- Cookie key rotation theo policy (thường quá rộng nếu dùng để revoke một device).
-- Check session generation/account state tại mỗi request hoặc TTL cache nhỏ.
+- A server-side session registry/denylist/epoch.
+- Short cookie TTLs.
+- Cookie key rotation per policy (usually too blunt for single-device revocation).
+- Checking session generation/account state per request or with tiny cache TTLs.
 
-**Stateless session không làm yêu cầu revoke biến mất**; nó chuyển độ khó sang revocation state.
+**Stateless sessions do not eliminate revocation requirements**; they shift the complexity to revocation state.
 
-## 27. Quan sát, audit và quyền riêng tư
+## 27. Observability, auditing, and privacy
 
-Global logout là hành động bảo mật nhạy cảm và cần **truy vết kết quả**, nhưng không phải bằng cách log token thô.
+Global logout is a sensitive security action requiring **outcome traceability**, without logging raw tokens.
 
-### 27.1. Sự kiện audit minh họa
+### 27.1. Illustrative audit event
 
 ```json
 {
@@ -1645,428 +1644,428 @@ Global logout là hành động bảo mật nhạy cảm và cần **truy vết 
 }
 ```
 
-Những trường cần thiết trong một deployment phụ thuộc security/privacy policy. Không log:
+Required fields in a deployment depend on security/privacy policies. Never log:
 
 - Raw session cookies, access/refresh/ID tokens.
-- Client secret, private keys, DPoP proof material.
-- OAuth `Authorization` header hoặc raw revocation request body.
-- Full `sid`/`sub` hoặc định danh PII khi không cần, đặc biệt trong logs công khai.
-- Mã MFA, password, passkeys hoặc recovery secrets.
-- Lịch sử vị trí chi tiết nếu không có mục đích/ủy quyền phù hợp.
+- Client secrets, private keys, DPoP proof material.
+- OAuth `Authorization` headers or raw revocation request bodies.
+- Full `sid`/`sub` or PII identifiers unnecessarily, especially in public logs.
+- MFA codes, passwords, passkeys, or recovery secrets.
+- Detailed location histories without proper purpose/authorization.
 
-### 27.2. Chỉ số nên theo dõi
+### 27.2. Metrics to track
 
-1. Tỷ lệ single-session logout thành công.
-2. Tỷ lệ global logout hoàn tất toàn bộ targets.
-3. Số targets còn `pending` hoặc `partially_failed`.
-4. Từ lúc RP revoke đến khi **session middleware từ chối cookie cũ**.
-5. Từ lúc AS revoke đến khi **refresh token grant bị từ chối**.
-6. **Revoke-to-deny latency** trên mỗi RS/audience cho AT đã phát.
-7. Tỷ lệ late refresh response bị discard.
-8. Số RT reuse events sau logout, phân biệt concurrency vs suspicion.
-9. Thời gian propagation Back-Channel Logout đến RPs.
-10. Số OIDC logout events replayed/duplicate/invalid.
-11. Tỷ lệ logout không hoàn tất do AS/network failure.
-12. Tỷ lệ token accepted after revocation cutoff (phải trong security SLO).
-13. Số forced-logout attempts hoặc session ID enumeration.
-14. Tỷ lệ WebSocket/long-lived connections đóng sau revoke.
-15. Số sự kiện thiếu/không nhất quán giữa session registry và AS grant registry.
+1. Single-session logout success rate.
+2. Rate of global logouts completing across all targets.
+3. Count of targets remaining `pending` or `partially_failed`.
+4. Delay from RP revoke until **session middleware rejects old cookies**.
+5. Delay from AS revoke until **refresh token grants are rejected**.
+6. **Revoke-to-deny latency** per RS/audience for issued ATs.
+7. Rate of discarded late refresh responses.
+8. Count of post-logout RT reuse events, distinguishing concurrency vs. suspicion.
+9. Back-Channel Logout propagation time to RPs.
+10. Count of replayed/duplicate/invalid OIDC logout events.
+11. Rate of incomplete logouts due to AS/network failures.
+12. Rate of tokens accepted after revocation cutoff (must stay within security SLO).
+13. Count of forced-logout attempts or session ID enumerations.
+14. Rate of WebSocket/long-lived connections closed after revocation.
+15. Count of missing/inconsistent events between session registry and AS grant registry.
 
-**Metrics labels cần cardinality thấp**; không dùng raw token hoặc mỗi session ID làm metric label.
+**Metric labels must be low-cardinality**; never use raw tokens or individual session IDs as metric labels.
 
-### 27.3. Privacy của “thiết bị gần đây”
+### 27.3. Privacy of "recent devices"
 
-Device list chứa tín hiệu hành vi: thời gian đăng nhập, browser, IP, region. Cần:
+Device lists contain behavioral signals: login times, browsers, IPs, regions. You must:
 
-- Chỉ hiển thị khi user đã xác thực đúng account.
-- Giữ dữ liệu theo retention policy.
-- Không suy luận “địa điểm chính xác” từ IP.
-- Tránh lộ sessions của một user/tenant cho user/tenant khác.
-- Cho phép user kiểm tra và báo cáo phiên lạ.
-- Không dùng device fingerprint quá mức chỉ để làm nút logout.
+- Display only when properly authenticated as that account.
+- Retain data strictly per retention policy.
+- Avoid inferring "exact physical location" from IPs.
+- Prevent leaking one user/tenant's sessions to another user/tenant.
+- Let users review and report unfamiliar sessions.
+- Avoid invasive device fingerprinting solely to power a logout button.
 
-## 28. Ba case studies
+## 28. Three case studies
 
-### 28.1. Case study A — laptop mất, điện thoại vẫn cần dùng
+### 28.1. Case study A — laptop lost, phone still needed
 
-**Bối cảnh:** User sở hữu laptop A và phone B. Laptop bị mất, user dùng phone B vào trang “Thiết bị đã đăng nhập” để thu hồi riêng A.
+**Context:** User owns laptop A and phone B. Laptop is stolen; user opens "Signed-in devices" on phone B to revoke only A.
 
-**Thiết kế lỗi:**
+**Flawed design:**
 
 ```text
 POST /logout
   -> delete cookie on Phone B
-  -> display "Laptop A đã đăng xuất"
+  -> display "Laptop A logged out"
 ```
 
-Điều này chỉ ảnh hưởng phone B, còn laptop A vẫn giữ session/RT. Một lỗi khác là backend xóa **mọi grant của user** khi user chỉ chọn A, khiến phone B cũng bị mất quyền.
+This only affects phone B while laptop A keeps its session/RT. Another bug is the backend wiping **all user grants** when the user picked only A, cutting off phone B too.
 
-**Thiết kế phù hợp:**
+**Sound design:**
 
-1. Phone B xác thực với RP/AS, thực hiện step-up nếu policy yêu cầu.
-2. Backend tìm **session ID của laptop A** từ registry thuộc đúng subject/issuer.
-3. Đánh dấu session A revoked.
-4. Revoke RT family/grant A ở AS; không đụng B nếu không có nghi vấn account-wide compromise.
-5. Gửi invalidation tới RP nodes và RS theo AT revocation SLO.
-6. Trả trạng thái “Laptop A bị thu hồi” chỉ khi kết quả tương ứng đã được commit/track đúng.
-7. Theo dõi access attempts từ session/grant A sau khi revoke.
-8. Nếu dấu hiệu lộ credentials rộng, khuyến nghị global logout/credential recovery chứ không tự thực hiện ngoài ý muốn.
+1. Phone B authenticates with RP/AS, performing step-up if policy requires.
+2. Backend looks up **laptop A's session ID** from the registry for the verified subject/issuer.
+3. Marks session A revoked.
+4. Revokes RT family/grant A at AS; leaves B untouched absent account-wide compromise suspicion.
+5. Sends invalidations to RP nodes and RSs per AT revocation SLO.
+6. Returns "Laptop A revoked" only once committed/tracked properly.
+7. Monitors access attempts from session/grant A after revocation.
+8. If broad credential leakage appears, recommend global logout/credential recovery rather than silently forcing it.
 
-**Bài học:** Remote logout là **server-side security action** lên session/grant được xác minh, không phải lệnh bảo thiết bị bị mất tự xóa cookie.
+**Lesson:** Remote logout is a **server-side security action** against verified sessions/grants, not a command telling a lost device to delete its own cookie.
 
-### 28.2. Case study B — doanh nghiệp bấm “Sign out everywhere” sau sự cố
+### 28.2. Case study B — enterprise clicks "Sign out everywhere" after an incident
 
-**Bối cảnh:** Nhân viên phát hiện tài khoản SSO bị compromise. Tổ chức có Orders, Reports, Support, mobile app và API gateway.
+**Context:** Employee discovers SSO account compromise. Organization operates Orders, Reports, Support, mobile app, and API gateway.
 
-**Thiết kế lỗi:**
+**Flawed design:**
 
-- Frontend gọi `/logout` trên Orders.
-- Browser được redirect đến OP logout.
-- Hệ thống hiển thị “Đã đăng xuất khỏi mọi ứng dụng”.
-- Reports vẫn giữ server-side session cookie, mobile app vẫn refresh RT, RS chấp nhận JWT AT cũ.
+- Frontend calls `/logout` on Orders.
+- Browser redirects to OP logout.
+- System displays "Signed out of all apps".
+- Reports retains its server-side session cookie, mobile app keeps refreshing RTs, RS accepts old JWT ATs.
 
-**Thiết kế phù hợp:**
+**Sound design:**
 
-1. Xác thực người dùng hoặc admin qua **trusted recovery/step-up process**.
-2. Kích hoạt **account security operation** với phạm vi issuer/tenant/clients được liệt kê rõ.
-3. Đặt account lock hoặc logout epoch theo risk policy.
-4. Revoke OP SSO sessions, RP sessions của các apps tham gia và AS grants/RT families.
-5. Dùng Back-Channel Logout/events cho RPs có hỗ trợ; xử lý RPs không hỗ trợ bằng central state/TTL/điều phối khác.
-6. Đảm bảo RS kiểm tra state/introspection/denylist trong SLO; không nhầm JWT signature đúng với token còn active.
-7. Theo dõi targets pending và thông báo phạm vi còn ngoại lệ.
-8. Yêu cầu user reset credential, re-enroll MFA hoặc xử lý compromised device nếu cần.
+1. Authenticate user or admin via a **trusted recovery/step-up process**.
+2. Trigger an **account security operation** with explicitly enumerated issuer/tenant/clients scope.
+3. Apply an account lock or logout epoch per risk policy.
+4. Revoke OP SSO sessions, participating apps' RP sessions, and AS grants/RT families.
+5. Use Back-Channel Logout/events for supporting RPs; handle non-supporting RPs via central state/TTLs/other coordination.
+6. Ensure RSs verify state/introspection/denylists within SLO; never equate valid JWT signatures with active tokens.
+7. Track pending targets and surface remaining scope exceptions.
+8. Require credential resets, MFA re-enrollment, or compromised-device remediation if needed.
 
-**Bài học:** Enterprise-wide sign-out là **distributed security orchestration** với trust contracts và độ trễ có thể đo, không phải một HTTP redirect.
+**Lesson:** Enterprise-wide sign-out is **distributed security orchestration** with trust contracts and measurable latency, not a single HTTP redirect.
 
-### 28.3. Case study C — quên logout TV khách sạn
+### 28.3. Case study C — forgot to log out of a hotel TV
 
-**Bối cảnh:** User dùng Device Authorization Grant để liên kết tài khoản xem phim với TV khách sạn. Sau khi rời khách sạn, họ chọn “Ngắt kết nối TV này” trên điện thoại.
+**Context:** User uses Device Authorization Grant to link a movie account to a hotel TV. After checking out, they select "Disconnect this TV" on their phone.
 
-**Thiết kế lỗi:** Trang account-security chỉ xóa bản ghi device label. TV vẫn giữ RT và tiếp tục xin access tokens mới.
+**Flawed design:** Account-security page only deletes the device label record. The TV keeps its RT and continues minting access tokens.
 
-**Thiết kế phù hợp:**
+**Sound design:**
 
-1. User chọn đúng TV session/grant trong registry và xác nhận.
-2. AS revoke **grant/RT family** thuộc TV.
-3. TV có thể offline, nhưng mọi lần refresh sau revoke phải bị từ chối.
-4. AT đã phát bị từ chối theo resource-server revocation policy.
-5. Khi TV online, client nhận `401 invalid_token` hoặc refresh `invalid_grant`, xóa local credentials và profile cache.
-6. Account portal không hiển thị “đã xóa data trên TV” nếu TV chưa gửi xác nhận; thông báo đúng “đã thu hồi quyền truy cập”.
-7. TV có cơ chế factory reset/session cleanup theo platform policy.
+1. User selects the exact TV session/grant in the registry and confirms.
+2. AS revokes the **grant/RT family** belonging to the TV.
+3. The TV may be offline, yet every refresh post-revocation must be rejected.
+4. Already-issued ATs are rejected per resource-server revocation policy.
+5. Once the TV comes online, the client gets `401 invalid_token` or refresh `invalid_grant`, wiping local credentials and profile caches.
+6. Account portal does not show "data deleted on TV" without TV confirmation; accurately displays "access revoked".
+7. The TV includes factory-reset/session-cleanup mechanisms per platform policy.
 
-**Bài học:** Thu hồi quyền truy cập **không đồng nghĩa xóa vật lý mọi byte trên thiết bị offline**; nhưng phải ngăn token bị dùng trong tương lai.
+**Lesson:** Revoking access **does not physically erase bytes on an offline device**; yet it must stop tokens from being used in the future.
 
-## 29. Những anti-pattern cần tránh
+## 29. Anti-patterns to avoid
 
-| Anti-pattern | Rủi ro | Thay bằng |
+| Anti-pattern | Risk | Replace with |
 | --- | --- | --- |
-| `localStorage.clear()` là toàn bộ logout | Bản sao token vẫn còn ở attacker/AS | Server-side revoke, local cleanup và RS checks |
-| Xóa cookie nhưng session store còn active | Stolen cookie có thể tiếp tục dùng | Invalidate server-side session |
-| Nút “Đăng xuất một thiết bị” revoke mọi RT của user | Gián đoạn không cần thiết | Session/grant/family mapping riêng |
-| Nút “Đăng xuất mọi thiết bị” chỉ xóa current RT | Thiết bị khác còn refresh được | Global scope/epoch + revoke grants |
-| Dùng `email` làm khóa logout-all | Nhầm accounts/issuers | Trusted internal user hoặc `(iss, sub)` |
-| Tin `user_id` do client gửi để revoke | BOLA/IDOR, forced logout | Resolve identity server-side |
-| Chỉ dùng device name/IP làm khóa | Có thể trùng, giả mạo, biến động | Opaque session ID/AS grant reference |
-| Xóa thiết bị khỏi UI nhưng token family còn active | Remote logout giả | AS family/grant revoke |
-| Cho mã RT consumed bị revoke nhưng RT successor vẫn sống | Race/rotation bypass | Revoke entire intended family |
-| AS refresh và revoke không cùng transaction/fence | Cấp RT mới sau revoke | Lock/CAS/version trên family |
-| Late refresh response ghi token sau logout | Session resurrection | Client epoch/generation |
-| Logout-all dựa loop không có cutoff | Bỏ sót/invalidate nhầm phiên mới | Atomic epoch/fence + cleanup |
-| Chỉ logout OP SSO cookie | RP/native grants/AT còn | RP session + OAuth grant + RS revocation |
-| Chỉ dùng front-channel iframe | Bị browser chặn/không tin cậy | Back-channel/central state khi cần |
-| Back-channel Logout Token parse không verify | Attacker ép logout user khác | Verify issuer/signature/aud/events/jti/sid/sub |
-| Chấp nhận Logout Token như ID token | Token-type confusion | Separate validation pipelines |
-| `sid` OP tự coi là local HTTP cookie ID | Sai mapping | Map verified OP sid → RP sessions |
-| Revoke RT tức thì đảm bảo AT JWT chết | RS offline verify vẫn cho qua | TTL/state checks/revoke SLO |
-| Global logout không quan tâm WebSockets | Kết nối cũ vẫn hoạt động | Close/re-auth continuous channels |
-| JWT cookie stateless không có revoke state | Cookie cũ valid đến `exp` | Epoch/denylist/state lookup |
-| Thay đổi `session_id` ở client sau logout | Attacker giữ old ID vẫn dùng | Server invalidation |
-| GET /logout làm side effect tùy ý | Logout CSRF | POST + CSRF/Origin guards |
-| Trusted OP end-session URI lấy từ untrusted query | Open redirect/credential leak | Metadata/registered redirect URIs |
-| ID token hint/RT đưa vào URL của website khác | Lộ credential/PII | Strict endpoint/redirect handling |
-| Đưa OAuth client secret vào SPA để revoke | Secret công khai | Public-client flow hoặc BFF |
-| AS timeout thì báo “đăng xuất mọi nơi xong” | Sai sự thật về remote state | Track pending/partial + retry |
-| Không giới hạn quyền revoke theo tenant | Forced logout cross-tenant | AuthZ và tenant isolation |
-| API 401 sau logout tự refresh RT đã revoked | Loops/reuse incidents | Stop, clear tokens, re-auth |
-| Revoke actions không có audit | Khó điều tra account compromise | Privacy-minimized security audit |
-| Ghi RT/AT/cookie vào logs khi logout lỗi | Credential theft | Redaction/log minimal |
-| Global logout làm mất luôn pending security audit | Khó đối chiếu/replay handling | Durable events và retention |
-| Dựa User-Agent/IP để nói phiên “của tôi” | Caller có thể giả | Verified session ownership |
-| Logout mọi device làm account disabled không thông báo | UX/policy sai | Phân biệt logout-all và account lock |
-| Mọi RP đều phải hỗ trợ OP logout profile dù chưa đăng ký | Giả định interoperability | Capability detection/contract tests |
-| Coi CSRF logout là vô hại | Forced logout/session confusion | Explicit CSRF threat model |
-| Coi HttpOnly cookie chống mọi XSS | XSS vẫn gọi API bằng session | CSP/output encoding + server protections |
+| `localStorage.clear()` as full logout | Token copies stay with attacker/AS | Server-side revocation, local cleanup, and RS checks |
+| Deleting cookie while session store stays active | Stolen cookie remains usable | Invalidate server-side session |
+| "Log out one device" revokes all user RTs | Unnecessary disruption | Separate session/grant/family mappings |
+| "Log out all devices" deletes only current RT | Other devices keep refreshing | Global scope/epoch + revoke grants |
+| Using `email` as logout-all key | Collisions across accounts/issuers | Trusted internal user or `(iss, sub)` |
+| Trusting client-supplied `user_id` to revoke | BOLA/IDOR, forced logout | Resolve identity server-side |
+| Using device name/IP alone as key | Collisions, spoofing, volatility | Opaque session ID/AS grant reference |
+| Removing device from UI while token family stays active | Fake remote logout | AS family/grant revocation |
+| Revoking consumed RT while successor RT stays alive | Race/rotation bypass | Revoke entire intended family |
+| AS refresh and revoke without shared transaction/fence | New RT issued post-revocation | Lock/CAS/version on family |
+| Late refresh response saves tokens post-logout | Session resurrection | Client epoch/generation |
+| Loop-based logout-all without cutoff | Misses or kills new sessions | Atomic epoch/fence + cleanup |
+| Only clearing OP SSO cookie | RP/native grants/ATs remain | RP session + OAuth grant + RS revocation |
+| Relying solely on front-channel iframes | Blocked by browsers/unreliable | Back-channel/central state where needed |
+| Parsing Back-Channel Logout Token unverified | Attacker forces other users out | Verify issuer/signature/aud/events/jti/sid/sub |
+| Accepting Logout Token as ID token | Token-type confusion | Separate validation pipelines |
+| Treating OP `sid` as local HTTP cookie ID | Mapping errors | Map verified OP sid → RP sessions |
+| Assuming RT revocation kills JWT ATs immediately | Offline RS still permits them | TTL/state checks/revocation SLO |
+| Global logout ignoring WebSockets | Existing connections keep running | Close/re-auth continuous channels |
+| Stateless JWT cookies without revocation state | Old cookies valid until `exp` | Epoch/denylist/state lookup |
+| Changing `session_id` client-side on logout | Attacker still uses old ID | Server invalidation |
+| GET /logout causing arbitrary side effects | Logout CSRF | POST + CSRF/Origin guards |
+| Taking trusted OP end-session URI from untrusted query | Open redirect/credential leak | Metadata/registered redirect URIs |
+| Putting ID token hint/RT in third-party URLs | Credential/PII exposure | Strict endpoint/redirect handling |
+| Embedding OAuth client secret in SPA for revoke | Public secret exposure | Public-client flows or BFF |
+| Reporting "logged out everywhere" on AS timeout | False claim on remote state | Track pending/partial + retries |
+| Not restricting revoke permissions by tenant | Cross-tenant forced logout | AuthZ and tenant isolation |
+| Retrying revoked RT on API 401 after logout | Loops/reuse incidents | Stop, clear tokens, re-auth |
+| Unaudited revoke actions | Hard to investigate compromise | Privacy-minimized security audits |
+| Logging RT/AT/cookies on logout errors | Credential theft | Redaction/minimal logging |
+| Global logout wiping pending security audits | Breaks forensics/replay protection | Durable events and retention |
+| Relying on User-Agent/IP to claim "my session" | Caller can spoof | Verified session ownership |
+| Logout all devices silently disabling account | Wrong UX/policy | Separate logout-all from account lock |
+| Assuming every RP supports OP logout without registration | Interoperability assumptions | Capability detection/contract tests |
+| Treating CSRF logout as harmless | Forced logout/session confusion | Explicit CSRF threat model |
+| Assuming HttpOnly cookies stop all XSS | XSS still calls APIs via session | CSP/output encoding + server protections |
 
-## 30. Ma trận kiểm thử: một thiết bị hay mọi thiết bị?
+## 30. Test matrix: single device vs. all devices?
 
-Giả định:
+Assumptions:
 
-- OP/AS chính: `https://login.example.com`, OAuth issuer profile trusted.
-- RP client: `orders-web` với BFF server-side session.
-- User A: internal user từ verified `(iss, sub)`.
+- Primary OP/AS: `https://login.example.com`, trusted OAuth issuer profile.
+- RP client: `orders-web` with BFF server-side sessions.
+- User A: internal user from verified `(iss, sub)`.
 - Sessions: `A-laptop` (S1/F1), `A-phone` (S2/F2), `A-TV` (S3/F3).
-- User B có S4/F4; tenant khác có dữ liệu riêng.
-- Orders API kiểm tra access token audience/scope và authorization hiện hành.
-- AS hỗ trợ RFC 7009; OP logout features chỉ được test khi đã đăng ký/hỗ trợ.
-- “Logout all” mặc định ở đây là **tất cả sessions của user A trong Orders**, trừ những ca explicit yêu cầu OP/cross-app.
+- User B has S4/F4; another tenant has isolated data.
+- Orders API checks access token audience/scope and current authorization.
+- AS supports RFC 7009; OP logout features are tested only when registered/supported.
+- "Logout all" defaults here to **all sessions of user A in Orders**, unless cases explicitly specify OP/cross-app.
 
-### 30.1. Xác thực chủ thể, quyền và phạm vi
+### 30.1. Subject verification, permissions, and scope
 
-| # | Kịch bản | Kết quả kỳ vọng |
+| # | Scenario | Expected result |
 | --- | --- | --- |
-| 1 | User A logout current session S1 | S1 invalid, S2/S3 vẫn active theo scope |
-| 2 | User A remote revoke S3 | S3/F3 bị revoke, S1/S2 không bị ảnh hưởng |
-| 3 | User A logout all Orders sessions | S1/S2/S3 bị revoke; B/S4 không bị ảnh hưởng |
-| 4 | User A dùng session ID của B để revoke | Từ chối, không leak existence |
-| 5 | User A gửi `sub=userB` trong body | Backend bỏ qua/kiểm soát, không revoke B |
-| 6 | User A chọn target khác tenant ngoài quyền | Từ chối |
-| 7 | Admin đúng scope revoke session của user khác | Cho phép sau authZ, audit đúng |
-| 8 | Admin tenant Alpha cố revoke tenant Beta | Từ chối |
-| 9 | Session ID opaque không tồn tại | Non-disclosing/idempotent policy, không liệt kê users |
-| 10 | Session đã revoked được revoke lại | Idempotent, không hồi sinh |
-| 11 | Hai issuers có `sub` giống nhau | Không gom hai identities |
-| 12 | Email giống nhau giữa hai OPs | Không tự link/revoke chéo |
-| 13 | Một laptop có hai browser profiles | Revoke theo session scope, không giả định vật lý duy nhất |
-| 14 | One-device logout trên browser có 3 tabs dùng chung cookie | Cả 3 tabs không dùng tiếp server-side session |
-| 15 | Logout all được thực hiện chỉ trên Orders | Reporting RP giữ session nếu ngoài phạm vi |
-| 16 | Global enterprise logout được yêu cầu rõ | Tất cả integrated targets xử lý theo contract |
-| 17 | Client instance không được quyền dùng global revoke API | Từ chối |
-| 18 | Device label do client nhập trùng với device khác | Không sai target khi revoke |
-| 19 | Revoked session vẫn còn trong audit list theo retention | Hiển thị trạng thái revoked, không active |
-| 20 | User chỉ muốn current session logout | Không tự khóa toàn account |
+| 1 | User A logs out current session S1 | S1 invalid, S2/S3 stay active per scope |
+| 2 | User A remotely revokes S3 | S3/F3 revoked, S1/S2 unaffected |
+| 3 | User A logs out all Orders sessions | S1/S2/S3 revoked; B/S4 unaffected |
+| 4 | User A tries revoking B's session ID | Rejected, leaks no existence |
+| 5 | User A passes `sub=userB` in body | Backend ignores/guards, never revokes B |
+| 6 | User A selects out-of-authority tenant target | Rejected |
+| 7 | Properly scoped admin revokes another user's session | Permitted after authZ, audited properly |
+| 8 | Tenant Alpha admin tries revoking tenant Beta | Rejected |
+| 9 | Non-existent opaque session ID | Non-disclosing/idempotent policy, never lists users |
+| 10 | Already-revoked session revoked again | Idempotent, never revives |
+| 11 | Two issuers share identical `sub` | Never merges two identities |
+| 12 | Identical email across two OPs | Never cross-links/revokes |
+| 13 | One laptop has two browser profiles | Revokes per session scope, never assumes single hardware |
+| 14 | Single-device logout on browser with 3 tabs sharing cookie | All 3 tabs lose server-side session |
+| 15 | Logout all performed on Orders only | Reporting RP keeps session if out of scope |
+| 16 | Explicit global enterprise logout requested | All integrated targets handled per contract |
+| 17 | Client instance unauthorized for global revoke API | Rejected |
+| 18 | Client-entered device label matches another device | Does not hit wrong target on revoke |
+| 19 | Revoked session remains in audit list per retention | Displays revoked status, not active |
+| 20 | User only requests current-session logout | Does not lock whole account |
 
 ### 30.2. RP/OP OIDC logout profiles
 
-| # | Kịch bản | Kết quả kỳ vọng |
+| # | Scenario | Expected result |
 | --- | --- | --- |
-| 21 | RP cookie bị xóa nhưng session DB active | Test phát hiện stale server session; phải invalidate |
-| 22 | Server invalidates RP session, OP SSO còn | UI nói rõ app logout; không tự tuyên bố OP logout |
-| 23 | RP-Initiated Logout tới trusted end-session endpoint | OP xử lý theo registration/profile |
-| 24 | `post_logout_redirect_uri` khác registration | OP từ chối/không redirect tùy policy |
-| 25 | RP dùng endpoint logout từ untrusted URL | Không gửi user tới attacker origin |
-| 26 | Front-Channel Logout chạy trong browser chặn third-party cookies | Không coi propagation chắc chắn thành công |
-| 27 | Back-Channel Logout Token chữ ký sai | RP từ chối |
-| 28 | Back-Channel Logout Token `iss` sai | RP từ chối |
-| 29 | Logout Token `aud` là client khác | RP từ chối |
-| 30 | Logout Token `events` thiếu logout event | RP từ chối |
-| 31 | Logout Token chứa `nonce` trái profile | RP từ chối |
-| 32 | Logout Token không có cả `sub` và `sid` | RP từ chối |
-| 33 | Logout Token `jti` replay | Idempotent/reject theo replay policy |
-| 34 | Logout Token chỉ có verified `sid=S_OP1` | Revoke RP sessions mapped đúng OP session |
-| 35 | Logout Token chỉ có verified `sub=userA` | Revoke relevant RP subject sessions theo profile |
-| 36 | OP `sid` bị nhầm local session cookie ID | Test phát hiện mapping lỗi |
-| 37 | Back-channel event tới RP down | Durable retry/alert, không tuyên bố toàn hệ thống hoàn tất |
-| 38 | Front- và Back-Channel Logout cùng tới RP | Idempotent, không tạo/khôi phục session |
-| 39 | OP SSO đã logout nhưng native RT chưa revoke | Test phát hiện khoảng trống scope |
-| 40 | ID token OIDC được dùng để gọi Orders API | Orders API từ chối token type/audience |
+| 21 | RP cookie deleted while DB session active | Test exposes stale server session; must invalidate |
+| 22 | Server invalidates RP session, OP SSO remains | UI specifies app logout; never claims OP logout |
+| 23 | RP-Initiated Logout to trusted end-session endpoint | OP processes per registration/profile |
+| 24 | `post_logout_redirect_uri` differs from registration | OP rejects/skips redirect per policy |
+| 25 | RP gets logout endpoint from untrusted URL | Never sends user to attacker origin |
+| 26 | Front-Channel Logout runs in browser blocking third-party cookies | Never treats propagation as guaranteed |
+| 27 | Back-Channel Logout Token invalid signature | RP rejects |
+| 28 | Back-Channel Logout Token wrong `iss` | RP rejects |
+| 29 | Logout Token `aud` for another client | RP rejects |
+| 30 | Logout Token `events` missing logout event | RP rejects |
+| 31 | Logout Token contains `nonce` violating profile | RP rejects |
+| 32 | Logout Token missing both `sub` and `sid` | RP rejects |
+| 33 | Logout Token `jti` replay | Idempotent/rejected per replay policy |
+| 34 | Logout Token with verified `sid=S_OP1` only | Revokes RP sessions mapped to that OP session |
+| 35 | Logout Token with verified `sub=userA` only | Revokes relevant RP subject sessions per profile |
+| 36 | OP `sid` confused with local session cookie ID | Test catches mapping bug |
+| 37 | Back-channel event arrives while RP is down | Durable retry/alert, never claims full system done |
+| 38 | Front- and Back-Channel Logout both hit RP | Idempotent, creates/restores no session |
+| 39 | OP SSO logged out while native RT remains unrevoked | Test highlights scope gap |
+| 40 | OIDC ID token sent to call Orders API | Orders API rejects token type/audience |
 
-### 30.3. OAuth grant, RT rotation và AT
+### 30.3. OAuth grants, RT rotation, and ATs
 
-| # | Kịch bản | Kết quả kỳ vọng |
+| # | Scenario | Expected result |
 | --- | --- | --- |
-| 41 | RFC 7009 POST RT S1 và client auth hợp lệ | AS revoke RT/family theo policy |
-| 42 | Revoke một RT không tồn tại | HTTP 200; không tiết lộ existence |
-| 43 | Revoke RT đã hết hạn | HTTP 200 theo RFC 7009 |
-| 44 | Client secret revocation sai | AS từ chối caller, không coi RT chắc chắn revoked |
-| 45 | Public client nhúng fixed secret vào JS | Test phát hiện mô hình client auth sai |
-| 46 | Client A gửi RT thuộc Client B | Không revoke trái quyền/không leak chủ sở hữu |
-| 47 | `token_type_hint` sai | AS không tin hint là proof |
-| 48 | RT family F1 có RT0→RT1→RT2 | Revoke F1 chặn RT2 và successor |
-| 49 | Revoke RT0 consumed trong family F1 | Family mapping vẫn cho revoke scope đúng |
-| 50 | Revoke F1 nhưng F2 của device khác | F2 vẫn active khi one-device scope |
-| 51 | Logout all Orders | F1/F2/F3 không còn phát RT successor |
-| 52 | Reuse RT đã consumed sau logout | AS từ chối; security signal theo policy |
-| 53 | RT đã revoke tiếp tục gọi /token | `invalid_grant` hoặc lỗi tương ứng |
-| 54 | AT JWT cũ còn `exp` sau revoke RT | Kết quả RS theo security SLO, không giả định auto-invalid |
-| 55 | Opaque AT introspection sau AS revoke | `active:false` theo grant/revocation policy |
-| 56 | RS cached `active:true` lâu hơn revoke SLO | Test thất bại, cần invalidation/TTL |
-| 57 | AT có sai issuer | RS từ chối |
-| 58 | AT đúng issuer nhưng sai Orders audience | RS từ chối |
-| 59 | AT đúng scope nhưng user không có quyền đơn 42 | RS từ chối |
-| 60 | RT được gửi Orders API thay AT | RS từ chối token-type confusion |
+| 41 | RFC 7009 POST S1 RT with valid client auth | AS revokes RT/family per policy |
+| 42 | Revoke non-existent RT | HTTP 200; does not disclose existence |
+| 43 | Revoke expired RT | HTTP 200 per RFC 7009 |
+| 44 | Wrong revocation client secret | AS rejects caller, never assumes RT revoked |
+| 45 | Public client embeds fixed secret in JS | Test flags flawed client auth model |
+| 46 | Client A sends Client B's RT | Denies cross-client revoke/leaks no owner |
+| 47 | Wrong `token_type_hint` | AS does not trust hint as proof |
+| 48 | RT family F1 has RT0→RT1→RT2 | Revoking F1 blocks RT2 and successors |
+| 49 | Revoking consumed RT0 of family F1 | Family mapping still revokes right scope |
+| 50 | Revoke F1 while F2 belongs to another device | F2 stays active under single-device scope |
+| 51 | Logout all Orders | F1/F2/F3 stop issuing RT successors |
+| 52 | Reuse consumed RT after logout | AS rejects; security signal per policy |
+| 53 | Revoked RT calls /token | `invalid_grant` or matching error |
+| 54 | Old JWT AT unexpired after RT revocation | RS behavior matches security SLO, never assumes auto-invalid |
+| 55 | Opaque AT introspection after AS revoke | `active:false` per grant/revocation policy |
+| 56 | RS caches `active:true` longer than revoke SLO | Test fails; needs invalidation/TTL |
+| 57 | AT with wrong issuer | RS rejects |
+| 58 | AT right issuer yet wrong Orders audience | RS rejects |
+| 59 | AT right scope yet user lacks permission on order 42 | RS rejects |
+| 60 | RT sent to Orders API instead of AT | RS rejects token-type confusion |
 
-### 30.4. Races, phiên mới, caches và distributed systems
+### 30.4. Races, new sessions, caches, and distributed systems
 
-| # | Kịch bản | Kết quả kỳ vọng |
+| # | Scenario | Expected result |
 | --- | --- | --- |
-| 61 | Refresh RT5 commit **trước** revoke | Revoke family chứa RT6 |
-| 62 | Revoke family commit **trước** refresh | Refresh sau bị từ chối |
-| 63 | AS node B đọc replica stale sau revoke | Không phát successor trái authoritative state |
-| 64 | Hai tabs refresh cùng RT | Client single-flight; AS reuse detection theo policy |
-| 65 | Late refresh response sau logout | Client discard response, không hồi sinh session |
-| 66 | Client refresh job chạy nền sau logout | Job dừng/không refresh được |
-| 67 | Logout all tăng epoch khi RP session cache stale | Middleware chặn trong SLO |
-| 68 | User login mới sau cutoff logout-all | Session mới có epoch hợp lệ, không bị old event xóa |
-| 69 | Account locked trong khi attacker login mới | Login mới bị chặn theo account lock policy |
-| 70 | Duplicate revocation event tới hai pods | Idempotent; không đảo trạng thái |
-| 71 | Revocation event đến sai thứ tự | Không làm giảm epoch hoặc re-activate session |
-| 72 | Event broker outage sau DB commit | Durable outbox retry, security state vẫn giữ |
-| 73 | RP server unavailable khi AS đã revoke | Không cho session cũ hoạt động trái policy khi hồi phục |
-| 74 | AS 503 khi user logout local | Local session kết thúc; remote outcome pending/unknown |
-| 75 | AS response loss sau successful revoke | Retry an toàn theo RFC 7009 |
-| 76 | RT refresh response loss | Không retry RT consumed vô hạn |
-| 77 | WebSocket đã mở khi user logout all | Closed/revalidated trong security SLO |
-| 78 | SSE/subscription chạy sau revocation | Không tiếp tục phát dữ liệu ngoài quyền |
-| 79 | Long-running export job theo session bị revoke | Tạm dừng/hủy/revalidate theo policy |
-| 80 | JWT-signed RP session cookie chưa hết hạn nhưng đã logout | Bị state/epoch/denylist check từ chối |
+| 61 | Refresh RT5 commits **before** revoke | Revokes family containing RT6 |
+| 62 | Revoke family commits **before** refresh | Subsequent refresh rejected |
+| 63 | AS node B reads stale replica post-revoke | Never mints successor violating authoritative state |
+| 64 | Two tabs refresh same RT | Client single-flight; AS reuse detection per policy |
+| 65 | Late refresh response after logout | Client discards response, never revives session |
+| 66 | Background client refresh job runs post-logout | Job stops/fails to refresh |
+| 67 | Logout all bumps epoch while RP session cache stale | Middleware blocks within SLO |
+| 68 | User re-logs in after logout-all cutoff | New session gets valid epoch, unaffected by old events |
+| 69 | Account locked while attacker starts new login | New login blocked per account lock policy |
+| 70 | Duplicate revocation event hits two pods | Idempotent; never flips state |
+| 71 | Out-of-order revocation event arrives | Never decrements epoch or reactivates session |
+| 72 | Event broker outage after DB commit | Durable outbox retries, security state preserved |
+| 73 | RP server down while AS revoked | Old session cannot bypass policy on recovery |
+| 74 | AS 503 during user local logout | Local session ends; remote outcome pending/unknown |
+| 75 | AS response lost after successful revoke | Safe retry per RFC 7009 |
+| 76 | RT refresh response lost | Never infinitely retries consumed RT |
+| 77 | Open WebSocket during user logout all | Closed/revalidated within security SLO |
+| 78 | SSE/subscription running post-revocation | Stops pushing unauthorized data |
+| 79 | Long-running export job on revoked session | Paused/cancelled/revalidated per policy |
+| 80 | Unexpired JWT-signed RP session cookie post-logout | Rejected by state/epoch/denylist checks |
 
-### 30.5. Bảo mật endpoint và quyền riêng tư
+### 30.5. Endpoint security and privacy
 
-| # | Kịch bản | Kết quả kỳ vọng |
+| # | Scenario | Expected result |
 | --- | --- | --- |
-| 81 | Cross-site GET kích hoạt /logout | Không logout trái ý user |
-| 82 | POST /logout thiếu CSRF token ở cookie-auth app | Từ chối theo CSRF policy |
-| 83 | SameSite cookie cấu hình sai | Security review phát hiện |
-| 84 | Attacker nhúng session ID của user B trong URL | Không revoke B |
-| 85 | User chưa step-up gọi logout-all nhạy cảm | Yêu cầu step-up theo policy |
-| 86 | Session đã có ID token `iat` mới nhưng `auth_time` cũ | Không coi là recent authentication |
-| 87 | Return-to URL dẫn tới attacker domain | Không open redirect |
-| 88 | OP logout event không verified signature | RP từ chối |
-| 89 | Session list lộ IP/location của user khác | Privacy/authZ test thất bại |
-| 90 | Raw RT/AT/cookie được log trong logout failure | Test thất bại, phải redact |
-| 91 | Device label giả “Laptop CEO” | Không trở thành bằng chứng sở hữu |
-| 92 | API response nêu “session của user B tồn tại” | Information disclosure test thất bại |
-| 93 | Logout-all không có rate limit/abuse monitoring | Security review phát hiện |
-| 94 | XSS lấy bản RT trước logout | RT phải bị AS chặn sau revoke |
-| 95 | DPoP-bound AT nhưng RS bỏ proof khi cache hit | RS từ chối/kiểm tra proof mỗi request |
-| 96 | mTLS-bound AT trình bằng cert khác | RS từ chối |
-| 97 | Secret client được nhúng SPA để gọi revoke | Bị coi là secret exposure |
-| 98 | Browser xóa cookie nhưng attacker giữ stolen cookie | Backend session invalidation từ chối |
-| 99 | TV đang offline sau remote revoke | AT/RT bị từ chối khi kết nối lại theo SLO |
-| 100 | “Logout all” UI báo hoàn tất trong khi 2 RPs pending | Test thất bại hoặc UI nêu trạng thái partial rõ ràng |
+| 81 | Cross-site GET triggers /logout | Does not log out user unexpectedly |
+| 82 | POST /logout missing CSRF token in cookie-auth app | Rejected per CSRF policy |
+| 83 | Misconfigured SameSite cookie | Caught by security review |
+| 84 | Attacker embeds user B's session ID in URL | Never revokes B |
+| 85 | User without step-up calls sensitive logout-all | Prompts step-up per policy |
+| 86 | Session has fresh ID token `iat` yet stale `auth_time` | Not treated as recent authentication |
+| 87 | Return-to URL points to attacker domain | No open redirect |
+| 88 | OP logout event with unverified signature | RP rejects |
+| 89 | Session list leaks another user's IP/location | Privacy/authZ test fails |
+| 90 | Raw RT/AT/cookie logged on logout failure | Test fails; must redact |
+| 91 | Spoofed device label "CEO Laptop" | Never treated as proof of ownership |
+| 92 | API response says "user B's session exists" | Information disclosure test fails |
+| 93 | Logout-all lacks rate limiting/abuse monitoring | Caught by security review |
+| 94 | XSS captures RT copy before logout | RT blocked by AS after revocation |
+| 95 | DPoP-bound AT yet RS skips proof on cache hit | RS rejects/verifies proof on every request |
+| 96 | mTLS-bound AT presented with wrong cert | RS rejects |
+| 97 | Client secret embedded in SPA for revoke | Flagged as secret exposure |
+| 98 | Browser deletes cookie while attacker keeps stolen cookie | Backend session invalidation rejects |
+| 99 | Offline TV after remote revocation | AT/RT rejected on reconnect per SLO |
+| 100 | "Logout all" UI reports complete while 2 RPs pending | Test fails or UI clearly shows partial status |
 
-### 30.6. Bài integration test end-to-end
+### 30.6. End-to-end integration test
 
-Một bài test kết hợp:
+A combined test:
 
 ```text
-T0  User A login trên laptop, phone, TV.
+T0  User A logs in on laptop, phone, TV.
 T1  Verify S1/F1, S2/F2, S3/F3 active.
-T2  User remote revoke TV S3:
-      - S3 không còn RP session quyền
-      - RT family F3 không mint AT mới
-      - S1/F1, S2/F2 vẫn active
-      - AT S3 bị RS từ chối trong policy SLO
-T3  User chọn logout all Orders:
-      - account/client logout epoch tăng
-      - S1/S2 cũ bị middleware từ chối
-      - F1/F2 không refresh được
-      - existing ATs bị RS từ chối theo SLO
-T4  User login mới sau cutoff:
-      - new session/grant có epoch mới
-      - không bị late logout event phá nhầm
+T2  User remotely revokes TV S3:
+      - S3 loses RP session rights
+      - RT family F3 cannot mint new AT
+      - S1/F1, S2/F2 remain active
+      - AT S3 rejected by RS within policy SLO
+T3  User selects logout all Orders:
+      - account/client logout epoch increments
+      - old S1/S2 rejected by middleware
+      - F1/F2 cannot refresh
+      - existing ATs rejected by RS per SLO
+T4  User logs in freshly after cutoff:
+      - new session/grant gets new epoch
+      - not accidentally killed by late logout events
 T5  Replay old RP cookies/RTs/ATs:
-      - không được dùng trái chính sách
+      - rejected per policy
 ```
 
-Cần chạy trên **nhiều pods/regions**, không chỉ một instance mock. Với OIDC global/enterprise logout, bổ sung RPs khác và OP Back-Channel Logout delivery tests.
+Run across **multiple pods/regions**, not just one mocked instance. For OIDC global/enterprise logout, include other RPs and OP Back-Channel Logout delivery tests.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-check questions
 
-### Câu 1: Logout browser hiện tại có kết thúc phiên SSO tại OP không?
+### Q1: Does logging out of the current browser end the SSO session at the OP?
 
-**Không tự động.** RP local session và OP SSO session khác nhau. RP-Initiated Logout hoặc cơ chế OP logout được hỗ trợ có thể cần nếu muốn kết thúc OP session.
+**Not automatically.** RP local sessions and OP SSO sessions are distinct. RP-Initiated Logout or a supported OP logout mechanism may be needed to end the OP session.
 
-### Câu 2: Thu hồi refresh token một thiết bị có làm mọi thiết bị logout không?
+### Q2: Does revoking one device's refresh token log out all devices?
 
-**Tùy phạm vi.** Nếu mỗi thiết bị có grant/family riêng, revoke một family chỉ nhắm thiết bị đó. “Logout all” cần xử lý tất cả sessions/grants trong phạm vi được định nghĩa.
+**Depends on scope.** If each device has its own grant/family, revoking one family targets only that device. "Logout all" must handle all sessions/grants in the defined scope.
 
-### Câu 3: Vì sao cần server-side session registry?
+### Q3: Why is a server-side session registry needed?
 
-Để xác định đúng owner, client, issuer, tenant, device/session scope và grant/token family; hỗ trợ revoke từ xa, audit và không chỉ phụ thuộc local cookie/browser.
+To accurately track owner, client, issuer, tenant, device/session scope, and grant/token families; supporting remote revocation, auditing, and independence from local browser cookies.
 
-### Câu 4: Dùng Back-Channel Logout có thể bỏ RFC 7009 không?
+### Q4: Can Back-Channel Logout replace RFC 7009?
 
-**Không mặc định.** Back-Channel Logout giúp OP yêu cầu RP kết thúc session; RFC 7009 thu hồi OAuth token/grant. Hai giao thức có mục tiêu khác nhau; hệ thống cần phối hợp theo architecture.
+**Not by default.** Back-Channel Logout lets the OP ask RPs to end sessions; RFC 7009 revokes OAuth tokens/grants. The two protocols have different objectives and must be coordinated per architecture.
 
-### Câu 5: Một Logout Token có `sid` nhưng không có `sub` có hợp lệ không?
+### Q5: Is a Logout Token with `sid` but no `sub` valid?
 
-Trong Back-Channel Logout profile, token phải có ít nhất một trong `sub` hoặc `sid`. RP cần validate đầy đủ issuer/aud/signature/events/jti/time và xác định sessions theo verified `sid`, không chỉ đọc chuỗi `sid`.
+In the Back-Channel Logout profile, the token must contain at least one of `sub` or `sid`. The RP must fully validate issuer/aud/signature/events/jti/timestamps and locate sessions via verified `sid`, rather than reading raw `sid` strings.
 
-### Câu 6: Logout mọi thiết bị có đảm bảo không ai dùng JWT AT cũ không?
+### Q6: Does logging out of all devices guarantee nobody can use old JWT ATs?
 
-Không, trừ khi RS có **AT state/revocation check hoặc TTL/cache/SLO** đủ để ngắt. JWT signature vẫn có thể đúng đến `exp`.
+No, unless the RS enforces **AT state/revocation checks or TTL/cache/SLOs** tight enough to block them. JWT signatures can remain valid until `exp`.
 
-### Câu 7: Vì sao logout phải chống CSRF?
+### Q7: Why must logout defend against CSRF?
 
-Vì logout/revoke là hành động **thay đổi trạng thái**; attacker có thể ép user logout hoặc gây account/session confusion nếu endpoint có side effect không được bảo vệ.
+Because logout/revocation is a **state-changing** action; attackers could force users out or induce account/session confusion if side-effecting endpoints lack protection.
 
-### Câu 8: Nếu điện thoại bị mất và offline, remote revoke có tác dụng không?
+### Q8: If a phone is lost and offline, does remote revocation work?
 
-Có thể ngắt **quyền sử dụng token tại AS/RS** mà không cần chờ điện thoại online. Không có nghĩa byte dữ liệu/token đã được xóa khỏi bộ nhớ điện thoại ngay lập tức.
+It can sever **token usability at the AS/RS** without waiting for the phone to come online. It does not mean data/token bytes are immediately wiped from the phone's storage.
 
-### Câu 9: Nút logout-all nên cho login mới sau đó không?
+### Q9: Should a logout-all button allow subsequent logins?
 
-Phụ thuộc **cutoff policy**: logout-all thông thường có thể cho phiên mới sau cutoff, còn account lock/suspension cần chặn login mới cho đến khi được mở khóa/step-up.
+Depends on **cutoff policy**: ordinary logout-all typically permits new sessions after cutoff, whereas account lock/suspension must block new logins until unlocked/stepped up.
 
-### Câu 10: Nếu AS 503 sau request revoke, ứng dụng nên thông báo thế nào?
+### Q10: If the AS returns 503 after a revoke request, what should the app communicate?
 
-Local RP logout có thể đã xong, nhưng remote revocation **chưa được xác nhận**. Cần retry/monitoring và thông báo chính xác trạng thái pending/partial nếu sản phẩm có workflow theo dõi.
+Local RP logout may have finished, yet remote revocation **is unconfirmed**. Retry/monitoring is needed, accurately displaying pending/partial status if the product has tracking workflows.
 
-## 32. Checklist trước khi triển khai
+## 32. Pre-deployment checklist
 
-1. **Phạm vi:** “Một thiết bị”, “mọi thiết bị của app”, “mọi app qua OP” được định nghĩa và hiển thị rõ?
-2. **Principal:** Mapping user dựa verified `(iss, sub)`/internal ID, không email do client khai?
-3. **Device identity:** Session ID/grant ref opaque, không dựa IP/User-Agent/device label như bằng chứng?
-4. **Ownership:** API revoke session kiểm tra user/admin/tenant ownership và chống IDOR?
-5. **Step-up:** Hành động logout-all nhạy cảm yêu cầu recent authentication/assurance theo risk?
-6. **CSRF:** Cookie-authenticated endpoints có POST/CSRF/Origin guards thích hợp?
-7. **Cookies:** Secure/HttpOnly/SameSite, server invalidate, Path/Domain đúng khi expire cookie?
-8. **Session fixation:** Rotate session IDs sau login/privilege changes, reject old IDs sau logout?
-9. **Registry:** Session store liên kết đúng RP session → AS grant/RT family?
-10. **One-device scope:** Revoke session A không phá B/C ngoài chính sách?
-11. **Global scope:** Logout all có authoritative cutoff/epoch, xử lý sessions đang tạo?
-12. **RT family:** AS thu hồi current RT và successors dù request dùng stale RT consumed?
-13. **Refresh race:** Refresh/revoke dùng atomic family state trên mọi AS nodes?
-14. **Client race:** Late refresh response không ghi RT/AT và hồi sinh logout session?
-15. **OAuth revoke:** RFC 7009 POST form `token`; client authentication đúng registration?
-16. **AS errors:** 200 vs caller auth failure/5xx khác nhau; không coi token existence được xác nhận?
-17. **OIDC OP:** Có cần RP-Initiated Logout? Endpoint và redirect được tin cậy?
-18. **OIDC notifications:** Front-/Back-Channel Logout chỉ dùng khi hỗ trợ, delivery/retry theo SLO?
-19. **Logout Token:** JOSE validation + iss/aud/iat/jti/events/sid-or-sub, không `nonce`?
-20. **Session mapping:** OP `sid` không bị nhầm với RP local session ID?
-21. **AT existing:** JWT/opaque AT revocation/TTL/introspection xử lý đúng?
-22. **RS audience:** Orders API chỉ nhận access token đúng issuer/audience/scope, không ID/RT?
-23. **PoP:** DPoP/mTLS proof được kiểm tra từng request khi token-bound?
-24. **Cache:** RP session epoch, AS family, RS introspection caches không vượt SLO?
-25. **Long-lived connections:** WebSocket/SSE/jobs bị close/revalidate sau revoke?
-26. **Outbox:** Global logout xử lý partial failures, durable events, retries và idempotency?
-27. **New login:** Session mới sau cutoff không bị late event vô tình revoke?
-28. **Account lock:** Phân biệt logout-all và disable/lock account?
-29. **Multi-issuer:** Không hứa cross-IdP sign-out nếu không có federation/orchestration contract?
-30. **Shared device:** TV/native app clear local data, remote revoke không phụ thuộc online push?
-31. **Privacy:** Device list/audit không lộ PII, location, raw tokens/cookies?
-32. **Monitoring:** Có đo revoked-session acceptance và revoke-to-deny latency theo SLO?
-33. **UX:** Status local/AS/RS/OP được diễn đạt đúng, không tuyên bố hoàn tất sai?
-34. **Tests:** Đã chạy matrix 100 cases trên nhiều tabs, devices, pods, AS/RS regions và OP profiles?
+1. **Scope:** Are "one device", "all devices of app", and "all apps via OP" clearly defined and displayed?
+2. **Principal:** Is user mapping based on verified `(iss, sub)`/internal IDs rather than client-supplied emails?
+3. **Device identity:** Are session IDs/grant refs opaque rather than relying on IP/User-Agent/device labels as proof?
+4. **Ownership:** Do session revoke APIs enforce user/admin/tenant ownership and prevent IDOR?
+5. **Step-up:** Do sensitive logout-all actions require recent authentication/assurance per risk?
+6. **CSRF:** Do cookie-authenticated endpoints have proper POST/CSRF/Origin guards?
+7. **Cookies:** Are Secure/HttpOnly/SameSite, server invalidation, and exact Path/Domain used when expiring cookies?
+8. **Session fixation:** Are session IDs rotated after login/privilege changes, and old IDs rejected post-logout?
+9. **Registry:** Does the session store map RP sessions → AS grants/RT families accurately?
+10. **One-device scope:** Does revoking session A leave B/C untouched per policy?
+11. **Global scope:** Does logout-all use an authoritative cutoff/epoch, handling concurrently created sessions?
+12. **RT family:** Does the AS revoke the current RT and successors even if the request sent a consumed stale RT?
+13. **Refresh race:** Do refresh/revoke share atomic family state across all AS nodes?
+14. **Client race:** Do late refresh responses avoid saving RT/ATs and reviving logged-out sessions?
+15. **OAuth revoke:** RFC 7009 POST form `token`; client authentication matches registration?
+16. **AS errors:** Are 200 vs. caller auth failures/5xx handled distinctly without assuming token existence was confirmed?
+17. **OIDC OP:** Is RP-Initiated Logout needed? Are endpoints and redirects trusted?
+18. **OIDC notifications:** Are Front-/Back-Channel Logout used only when supported, with delivery/retries meeting SLO?
+19. **Logout Token:** JOSE validation + iss/aud/iat/jti/events/sid-or-sub, rejecting `nonce`?
+20. **Session mapping:** Is OP `sid` never confused with RP local session IDs?
+21. **Existing ATs:** Are JWT/opaque AT revocation/TTL/introspection behaviors handled properly?
+22. **RS audience:** Does Orders API accept only access tokens with right issuer/audience/scope, never ID/RTs?
+23. **PoP:** Are DPoP/mTLS proofs verified on every request when token-bound?
+24. **Caches:** Do RP session epochs, AS families, and RS introspection caches stay within SLO?
+25. **Long-lived connections:** Are WebSockets/SSE/jobs closed/revalidated on revocation?
+26. **Outbox:** Does global logout handle partial failures, durable events, retries, and idempotency?
+27. **New logins:** Are new sessions post-cutoff protected from accidental revocation by late events?
+28. **Account lock:** Is logout-all separated from disabling/locking accounts?
+29. **Multi-issuer:** Never promise cross-IdP sign-out without a federation/orchestration contract?
+30. **Shared devices:** Do TV/native apps clear local data, with remote revocation independent of online pushes?
+31. **Privacy:** Do device lists/audits avoid leaking PII, location, or raw tokens/cookies?
+32. **Monitoring:** Are revoked-session acceptance and revoke-to-deny latency measured against SLOs?
+33. **UX:** Are local/AS/RS/OP statuses communicated accurately without false completion claims?
+34. **Tests:** Was the 100-case matrix executed across multiple tabs, devices, pods, AS/RS regions, and OP profiles?
 
-## 33. Kết luận
+## 33. Conclusion
 
-**Logout một thiết bị** là thao tác có phạm vi hẹp: xác định đúng **RP session/device installation, OAuth grant và refresh-token family** của một phiên, thu hồi chúng ở các thành phần có thẩm quyền, đồng thời không vô tình chấm dứt các phiên khác.
+**Single-device logout** is a narrowly scoped operation: pinpoint the exact **RP session/device installation, OAuth grant, and refresh-token family** of one session and revoke them at authoritative components without accidentally cutting other sessions.
 
-**Logout mọi thiết bị** là thao tác phạm vi rộng hơn, nhưng phải định nghĩa “mọi” trong **ứng dụng, client, issuer, tenant hay toàn bộ hệ sinh thái SSO**. Một thiết kế đáng tin thường dùng **authoritative session registry, account/client logout epoch, AS-side grant/RT family revocation và cache/event propagation**. Nó phải chống race giữa refresh/logout và phân biệt login mới sau cutoff với những phiên cũ đã revoke.
+**All-device logout** is broader, requiring you to define what "all" covers—**application, client, issuer, tenant, or entire SSO ecosystem**. A reliable design normally uses an **authoritative session registry, account/client logout epochs, AS-side grant/RT family revocation, and cache/event propagation**. It must guard against refresh/logout races and distinguish fresh logins after cutoff from revoked old sessions.
 
-OIDC cung cấp các cơ chế **RP-Initiated, Front-Channel và Back-Channel Logout** để điều phối phiên **OP ↔ RP**, còn OAuth RFC 7009 thu hồi **token/grant**. Các giao thức này **không thay thế nhau**. Access tokens đã phát, đặc biệt **JWT offline**, cần chính sách TTL/introspection/denylist/revocation riêng ở resource servers nếu yêu cầu ngắt quyền nhanh.
+OIDC provides **RP-Initiated, Front-Channel, and Back-Channel Logout** to coordinate **OP ↔ RP** sessions, while OAuth RFC 7009 revokes **tokens/grants**. These protocols **do not replace one another**. Issued access tokens—especially **offline JWTs**—require dedicated TTL/introspection/denylist/revocation policies at resource servers if rapid access cut-off is required.
 
-Cuối cùng, logout an toàn không chỉ là thay đổi UI: nó là **security state transition được xác thực, được phân quyền, nguyên tử ở ranh giới phù hợp, có thời gian hiệu lực đo được và có thể kiểm toán**. Hệ thống phải báo cho người dùng đúng phạm vi và tình trạng hoàn tất, đồng thời bảo vệ token khỏi bị đánh cắp/phát lại.
+Ultimately, secure logout is not merely a UI change: it is an **authenticated, authorized, appropriately atomic security state transition with measurable effective latency and auditable outcomes**. The system must report exact scope and completion status to users while protecting tokens from theft and replay.
 
-## Tài liệu chuẩn để tìm hiểu thêm
+## Standards for further reading
 
-- **RFC 7009 — OAuth 2.0 Token Revocation:** revocation endpoint, `token`/`token_type_hint`, idempotent HTTP 200 và related token effects.
-- **RFC 6749 — OAuth 2.0 Authorization Framework:** OAuth roles, grants, access/refresh token, client authentication.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** refresh-token replay protection, rotation, sender-constraining và token lifecycle.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** active status, AS/RS trust boundary và revocation visibility.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** trình access token, token theft và error handling ở resource server.
-- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** issuer/endpoints và discovery tin cậy.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revocation endpoint, `token`/`token_type_hint`, idempotent HTTP 200, and related token effects.
+- **RFC 6749 — OAuth 2.0 Authorization Framework:** OAuth roles, grants, access/refresh tokens, client authentication.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** refresh-token replay protection, rotation, sender-constraining, and token lifecycle.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** active status, AS/RS trust boundaries, and revocation visibility.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** presenting access tokens, token theft, and resource-server error handling.
+- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** trusted issuer/endpoints and discovery.
 - **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** access-token claims/profile/audience.
-- **RFC 7519 — JSON Web Token (JWT):** `iss`/`sub`/`aud`/`exp` và NumericDate.
-- **RFC 8725 — JSON Web Token Best Current Practices:** chống JWT algorithm confusion và cross-JWT confusion.
-- **RFC 9449 — OAuth 2.0 DPoP:** sender-constrained access/refresh token và replay defense.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** client cert và proof binding.
-- **RFC 8628 — OAuth 2.0 Device Authorization Grant:** đăng nhập thiết bị input-constrained và token lifecycle.
-- **OpenID Connect Core 1.0:** ID token, OP/RP authentication model, `sid` theo session profiles.
-- **OpenID Connect RP-Initiated Logout 1.0:** end-session endpoint, hints và post-logout redirect semantics.
+- **RFC 7519 — JSON Web Token (JWT):** `iss`/`sub`/`aud`/`exp` and NumericDate.
+- **RFC 8725 — JSON Web Token Best Current Practices:** preventing JWT algorithm confusion and cross-JWT confusion.
+- **RFC 9449 — OAuth 2.0 DPoP:** sender-constrained access/refresh tokens and replay defense.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** client certs and proof binding.
+- **RFC 8628 — OAuth 2.0 Device Authorization Grant:** input-constrained device logins and token lifecycle.
+- **OpenID Connect Core 1.0:** ID token, OP/RP authentication model, `sid` in session profiles.
+- **OpenID Connect RP-Initiated Logout 1.0:** end-session endpoint, hints, and post-logout redirect semantics.
 - **OpenID Connect Front-Channel Logout 1.0:** browser-mediated OP-to-RP logout notifications.
-- **OpenID Connect Back-Channel Logout 1.0:** Logout Token, `sid`/`sub`, event JWT validation và RP session invalidation.
-- **OWASP Session Management Cheat Sheet:** session fixation, cookie management, expiration và server-side logout.
-- **OWASP OAuth2 Cheat Sheet / CSRF Prevention Cheat Sheet / Secrets Management Cheat Sheet:** OAuth token handling, CSRF, secure storage và revocation.
+- **OpenID Connect Back-Channel Logout 1.0:** Logout Token, `sid`/`sub`, event JWT validation, and RP session invalidation.
+- **OWASP Session Management Cheat Sheet:** session fixation, cookie management, expiration, and server-side logout.
+- **OWASP OAuth2 Cheat Sheet / CSRF Prevention Cheat Sheet / Secrets Management Cheat Sheet:** OAuth token handling, CSRF, secure storage, and revocation.

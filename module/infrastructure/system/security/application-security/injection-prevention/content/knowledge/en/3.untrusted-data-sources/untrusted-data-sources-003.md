@@ -1,24 +1,24 @@
-# Request body: nguồn dữ liệu không tin cậy trong ứng dụng web
+# Request Body: Untrusted Data Source in Web Applications
 
-> **Chương:** Nguồn dữ liệu không tin cậy  
+> **Chapter:** Untrusted Data Sources  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Phạm vi bài học:** Dữ liệu nằm trong HTTP request body, cách server tiếp nhận và kiểm soát dữ liệu này, cùng các ranh giới mà ở đó dữ liệu có thể bị diễn giải thành truy vấn, lệnh hoặc cú pháp thực thi.
+> **Lesson Scope:** Data contained in the HTTP request body, how the server ingests and controls this data, and the boundaries where data can be interpreted as queries, commands, or execution syntax.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao request body không đáng tin cậy, kể cả khi được gửi từ giao diện chính thức và qua HTTPS.
-2. Nhận diện những kiểu body thường gặp: JSON, form-urlencoded, multipart, XML, văn bản và nội dung nhị phân.
-3. Xây dựng quy trình xử lý body từ giới hạn tài nguyên, parse, validate đến xác thực, phân quyền và thao tác nghiệp vụ.
-4. Phân biệt **kiểm tra schema** với **phòng vệ injection theo ngữ cảnh** tại SQL/NoSQL, shell, template, HTML và prompt AI.
-5. Thiết kế test gửi request trực tiếp để phát hiện lỗi do tin dữ liệu phía client.
+1. Explain why the request body is untrusted, even when sent from the official UI and over HTTPS.
+2. Identify common body formats: JSON, form-urlencoded, multipart, XML, plain text, and binary content.
+3. Build a body-handling pipeline covering resource limits, parsing, validation, authentication, authorization, and business processing.
+4. Distinguish **schema validation** from **context-aware injection defense** across SQL/NoSQL, shell, templates, HTML, and AI prompts.
+5. Design tests sending direct requests to detect flaws caused by trusting client-side data.
 
-## 1. Request body là gì và ai kiểm soát nó?
+## 1. What Is a Request Body and Who Controls It?
 
-Trong HTTP, request body (phần thân yêu cầu) chứa dữ liệu mà client gửi tới server. Khi đăng ký tài khoản, tạo đơn hàng, bình luận, upload tài liệu hoặc gọi API, browser thường đặt dữ liệu cần gửi vào body của request `POST`, `PUT` hoặc `PATCH`. HTTP cũng có thể mang body ở các phương thức khác, nhưng ứng dụng nên quy định rõ endpoint nào có xử lý body.
+In HTTP, the request body contains data sent by the client to the server. When registering an account, placing an order, commenting, uploading a document, or calling an API, a browser typically places the payload in the body of a `POST`, `PUT`, or `PATCH` request. HTTP can also carry a body in other methods, so applications should explicitly define which endpoints process a body.
 
-Ví dụ body JSON:
+JSON body example:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -32,37 +32,37 @@ Content-Type: application/json
 }
 ```
 
-**Toàn bộ nội dung body là dữ liệu do phía gửi có thể kiểm soát.** Người dùng có thể thay đổi body qua DevTools, công cụ kiểm thử API, script tự viết hoặc HTTP client; họ không bắt buộc đi qua form và JavaScript do website cung cấp.
+**The entire body content is data controllable by the sender.** Users can alter the body via DevTools, API testing tools, custom scripts, or an HTTP client; they are not forced to go through the website's forms and JavaScript.
 
-Ba nhầm lẫn thường gặp:
+Three common misconceptions:
 
-- **“Đã validate ở browser”**: thuộc tính `required`, `min`, `maxlength` hoặc hàm JavaScript chỉ cải thiện trải nghiệm; request có thể bỏ qua chúng.
-- **“Đã gửi bằng HTTPS”**: HTTPS bảo vệ dữ liệu khỏi bị đọc/sửa trên đường truyền trong mô hình bảo mật phù hợp, nhưng không chứng minh dữ liệu do người gửi đưa vào là đúng hoặc được phép.
-- **“Đã xác thực người dùng”**: biết ai gửi request chưa chứng minh họ có quyền chỉnh mọi field hoặc mọi bản ghi trong body.
+- **"Already validated in the browser"**: attributes like `required`, `min`, `maxlength`, or JavaScript functions only improve UX; requests can bypass them.
+- **"Sent over HTTPS"**: HTTPS protects data from being read/modified in transit under an appropriate security model, but does not prove the data supplied by the sender is accurate or authorized.
+- **"User is already authenticated"**: knowing who sent the request does not prove they have permission to modify every field or every record in the body.
 
-Khác với một số giá trị cấu hình được backend kiểm soát, body là điểm nhập dữ liệu bên ngoài đi thẳng vào logic nghiệp vụ. Một chuỗi từ body có thể được ghi vào database rồi nhiều ngày sau mới được đưa vào HTML, shell hoặc lời nhắc của mô hình AI; ranh giới tin cậy vì thế cần được xem xét trên toàn bộ đường đi của dữ liệu.
+Unlike certain configuration values controlled by the backend, the body is an external data entry point flowing straight into business logic. A string from the body may be written to a database and days later fed into HTML, a shell, or an AI model prompt; trust boundaries must therefore be examined along the entire data path.
 
-## 2. Những định dạng body thường gặp
+## 2. Common Body Formats
 
-Header `Content-Type` giúp server chọn cách diễn giải body. Header này cũng do client có thể khai báo nên **không đủ để chứng minh nội dung thực tế hợp lệ**.
+The `Content-Type` header helps the server choose how to interpret the body. Because this header can also be declared by the client, it is **not enough to prove the actual content is valid**.
 
-| Content-Type | Nội dung điển hình | Đặc điểm và rủi ro cần kiểm soát |
+| Content-Type | Typical content | Characteristics and risks to control |
 |---|---|---|
-| `application/json` | Object/array chứa field, string, number, boolean, null | Kiểu dữ liệu sai, object lồng sâu, key trùng, field thừa, NoSQL operator, mass assignment. |
-| `application/x-www-form-urlencoded` | `name=Lan&quantity=2` | Giá trị thường bắt đầu dưới dạng chuỗi; key lặp lại và cách parse dấu ngoặc có thể tạo array/object ngoài ý muốn. |
-| `multipart/form-data` | Field form kèm file upload | Kích thước file, số lượng part, tên file, MIME tự khai báo, nội dung nhị phân và đường dẫn lưu trữ. |
-| `text/plain` | Văn bản tự do, nội dung mẫu, log | Không được mặc định là HTML, lệnh shell, biểu thức truy vấn hay mã template. |
-| `application/xml` hoặc `text/xml` | XML cho tích hợp/API cũ | Cấu hình parser, entity ngoài (XXE), mở rộng entity, độ sâu và kích thước tài liệu. |
-| `application/graphql` hoặc JSON chứa `query` | GraphQL operation và variables | Giới hạn độ sâu/độ phức tạp, kiểu biến, kiểm tra quyền theo resolver; không nối variables vào raw query downstream. |
-| `application/octet-stream` | Byte nhị phân | Giới hạn số byte, xác định định dạng thực tế và cách dùng nội dung. |
+| `application/json` | Object/array containing fields, strings, numbers, booleans, null | Wrong data types, deeply nested objects, duplicate keys, extra fields, NoSQL operators, mass assignment. |
+| `application/x-www-form-urlencoded` | `name=Lan&quantity=2` | Values usually start as strings; repeated keys and bracket parsing can produce unintended arrays/objects. |
+| `multipart/form-data` | Form fields with file uploads | File size, part count, filenames, self-declared MIME, binary content, and storage paths. |
+| `text/plain` | Free text, sample content, logs | Must not be assumed safe as HTML, shell commands, query expressions, or template code. |
+| `application/xml` or `text/xml` | XML for integrations/legacy APIs | Parser configuration, external entities (XXE), entity expansion, document depth, and size. |
+| `application/graphql` or JSON containing `query` | GraphQL operations and variables | Depth/complexity limits, variable types, resolver-level authorization; never concatenate variables into raw downstream queries. |
+| `application/octet-stream` | Binary bytes | Byte limits, identifying the true format and how the content is used. |
 
-Một endpoint chỉ cần JSON nên từ chối `Content-Type` không được hỗ trợ, thay vì thử đoán định dạng. Với mọi loại, server phải xử lý body lỗi hoặc không có body bằng kết quả xác định; không được mặc nhiên coi giá trị đã parse là một object hợp lệ.
+An endpoint that only expects JSON should reject unsupported `Content-Type` values instead of trying to guess the format. For every type, the server must handle malformed or missing bodies deterministically; never assume a parsed value is automatically a valid object.
 
-### Cùng một ý nghĩa, nhiều hình thức biểu diễn
+### Same Meaning, Multiple Representations
 
-Người dùng gửi `quantity=2` trong form, nhưng bộ parse thường đưa ra chuỗi `"2"`. Trong JSON, `"quantity": 2` tạo số còn `"quantity": "2"` tạo chuỗi. Nếu ứng dụng tự ép kiểu tùy tiện, `""`, `null`, `true`, chuỗi quá dài hoặc giá trị số vượt giới hạn có thể dẫn đến hành vi ngoài dự tính.
+A user submits `quantity=2` in a form, yet parsers usually yield the string `"2"`. In JSON, `"quantity": 2` produces a number while `"quantity": "2"` produces a string. If the application coerces types loosely, `""`, `null`, `true`, overly long strings, or out-of-range numbers can lead to unintended behavior.
 
-Đồng thời, cách biểu diễn trùng khóa có thể khác nhau giữa các parser hoặc tầng hệ thống:
+At the same time, duplicate key representations may differ across parsers or system layers:
 
 ```http
 Content-Type: application/x-www-form-urlencoded
@@ -70,110 +70,110 @@ Content-Type: application/x-www-form-urlencoded
 role=user&role=admin
 ```
 
-Một parser có thể lấy giá trị đầu tiên, parser khác lấy giá trị cuối hoặc tạo mảng. JSON cũng có thể chứa key trùng, với hành vi xử lý phụ thuộc thư viện. Cần quy định **chính sách thống nhất cho khóa trùng và giá trị nhiều phần tử**, lý tưởng là từ chối biểu diễn mơ hồ, để gateway, framework và logic ứng dụng không hiểu khác nhau.
+One parser may pick the first value, while another picks the last or builds an array. JSON can also contain duplicate keys, with handling depending on the library. Establish a **consistent policy for duplicate keys and multi-value fields**, ideally rejecting ambiguous representations so gateways, frameworks, and application logic do not interpret them differently.
 
-## 3. Đường đi của body qua các ranh giới tin cậy
+## 3. Path of the Body Across Trust Boundaries
 
 ```mermaid
 flowchart TD
-    C[Client gửi raw body] --> L[Giới hạn kích thước, thời gian và loại nội dung]
-    L --> P[Parse có cấu hình an toàn]
-    P --> V[Validate schema và ràng buộc nghiệp vụ]
-    V --> I[Xác thực danh tính]
-    I --> A[Kiểm tra quyền trên tài nguyên]
-    A --> B[Xử lý nghiệp vụ bằng dữ liệu đã chọn lọc]
-    B --> S{Dữ liệu đi vào đâu?}
-    S -->|SQL/NoSQL| Q[Parameterized query / query cố định]
-    S -->|HTML / template| H[Output encoding đúng ngữ cảnh]
-    S -->|Tiến trình| O[API không qua shell, đối số kiểm soát]
-    S -->|LLM| M[Giới hạn chỉ thị và quyền công cụ]
+    C[Client sends raw body] --> L[Limit size, timeout, and content type]
+    L --> P[Parse with safe configuration]
+    P --> V[Validate schema and business constraints]
+    V --> I[Authenticate identity]
+    I --> A[Check resource permissions]
+    A --> B[Process business logic with selected data]
+    B --> S{Where does the data go?}
+    S -->|SQL/NoSQL| Q[Parameterized query / fixed query]
+    S -->|HTML / template| H[Context-appropriate output encoding]
+    S -->|Process| O[Non-shell API, controlled arguments]
+    S -->|LLM| M[Instruction boundaries and tool permissions]
 ```
 
-Các bước trên thể hiện những trách nhiệm khác nhau, không nhất thiết là thứ tự thực thi cố định cho mọi endpoint. Chẳng hạn middleware xác thực có thể chạy trước khi parse body ở một API cần bảo vệ sớm. Tuy vậy, **không dùng dữ liệu từ body làm bằng chứng danh tính hoặc quyền hạn chỉ vì body đã parse thành công**.
+These steps represent distinct responsibilities, not necessarily a rigid execution order for every endpoint. For example, authentication middleware may run before parsing the body in an API requiring early protection. However, **never use data from the body as proof of identity or authorization simply because the body parsed successfully**.
 
-### 3.1. Giới hạn tài nguyên trước và trong lúc parse
+### 3.1. Resource Limits Before and During Parsing
 
-Một attacker không cần tạo injection để gây hại. Body quá lớn, JSON lồng sâu, số lượng phần tử cực nhiều hoặc file upload không giới hạn có thể tiêu tốn CPU, RAM, ổ đĩa và thời gian xử lý.
+An attacker does not need injection to cause harm. Oversized bodies, deeply nested JSON, excessive element counts, or unbounded file uploads can exhaust CPU, RAM, disk, and processing time.
 
-Cần đặt giới hạn phù hợp với từng endpoint:
+Set appropriate limits for each endpoint:
 
-- Giới hạn byte ở gateway/web server và ở body parser; khi hỗ trợ nén, chú ý cả kích thước sau giải nén.
-- Giới hạn số field, phần tử mảng, độ sâu cấu trúc và số lượng file/part.
-- Áp dụng timeout, rate limit/quota phù hợp và tránh giữ toàn bộ file lớn trong bộ nhớ.
-- Từ chối payload không đúng định dạng với lỗi rõ ràng; hạn chế lộ chi tiết kỹ thuật nội bộ.
+- Limit bytes at the gateway/web server and in the body parser; when compression is supported, account for decompressed size as well.
+- Limit field counts, array elements, structural depth, and file/part counts.
+- Apply timeouts, appropriate rate limits/quotas, and avoid holding large files entirely in memory.
+- Reject malformed payloads with clear errors; avoid leaking internal technical details.
 
-Chẳng hạn, endpoint nhận một thông tin liên hệ thường không cần cho phép body hàng chục megabyte. Ngược lại, upload video cần cơ chế streaming và chính sách giới hạn riêng.
+For instance, a contact-info endpoint typically does not need to allow bodies tens of megabytes in size. Conversely, video uploads require streaming and a dedicated limit policy.
 
-### 3.2. Parse đúng định dạng và diễn giải nhất quán
+### 3.2. Parse According to Format and Interpret Consistently
 
-Parser chỉ chuyển byte sang cấu trúc chương trình; nó **không tạo sự tin cậy**. Một object JSON parse thành công vẫn có thể chứa giá trị có hại với nghiệp vụ hoặc downstream.
+A parser only converts bytes into program structures; it **creates no trust**. A JSON object that parses cleanly can still hold values harmful to business logic or downstream components.
 
-- Với JSON: kiểm tra giá trị gốc phải là object nếu endpoint yêu cầu object; đặt chính sách cho field lạ, nested object, key trùng và độ sâu.
-- Với form: quy định có hỗ trợ array/nested field hay không; kiểm soát cách xử lý key lặp.
-- Với XML: nếu không có yêu cầu cụ thể, vô hiệu hóa external entity/DTD và dùng parser cấu hình an toàn để giảm rủi ro XXE, mở rộng entity.
-- Với multipart: xem `filename` và `Content-Type` từng part là thông tin không tin cậy; không ghép tên file trực tiếp thành đường dẫn server.
-- Khi nhận webhook được ký số: xác minh chữ ký trên **raw bytes theo giao thức nhà cung cấp** trước khi coi request là từ nguồn đã khai báo; việc serialize lại object sau khi parse có thể tạo byte khác. Chữ ký chỉ chứng minh tính toàn vẹn/xuất xứ theo khóa đã xác minh, không bảo đảm field an toàn khi đưa vào SQL hoặc HTML.
+- For JSON: verify the root value is an object if the endpoint requires an object; set policies for unknown fields, nested objects, duplicate keys, and depth.
+- For forms: specify whether arrays/nested fields are supported; control how repeated keys are handled.
+- For XML: unless specifically required, disable external entities/DTDs and configure the parser safely to reduce XXE and entity expansion risks.
+- For multipart: treat each part's `filename` and `Content-Type` as untrusted information; never concatenate filenames directly into server paths.
+- When receiving signed webhooks: verify the signature over **raw bytes per the provider's protocol** before treating the request as coming from the claimed source; re-serializing an object after parsing can produce different bytes. A signature only proves integrity/origin under the verified key, not that fields are safe for SQL or HTML.
 
-### 3.3. Validate cấu trúc và ngữ nghĩa
+### 3.3. Structural and Semantic Validation
 
-Validation nên bao gồm hai lớp:
+Validation should include two layers:
 
-**Cấu trúc:** object có field gì, kiểu dữ liệu nào, độ dài/định dạng ra sao, bắt buộc hay tùy chọn; có chấp nhận field không khai báo không.
+**Structural:** which fields the object contains, data types, lengths/formats, required vs. optional, and whether undeclared fields are accepted.
 
-**Nghiệp vụ:** số lượng đặt hàng có trong giới hạn tồn kho không, mã giảm giá còn hiệu lực không, chuyển trạng thái có hợp lệ không, người dùng có được thực hiện hành động này không.
+**Business:** whether order quantity is within stock limits, whether a coupon code is still valid, whether a state transition is legal, and whether the user is permitted to perform this action.
 
-Ví dụ schema cho body tạo ghi chú:
+Example schema for a note-creation body:
 
 ```json
 {
-  "title": "Việc cần làm",
-  "content": "Gửi báo cáo",
+  "title": "To do",
+  "content": "Send report",
   "ownerId": "user-other",
   "isPinnedForEveryone": true
 }
 ```
 
-Nếu API chỉ cho phép người dùng tạo ghi chú với `title` và `content`, các field `ownerId` và `isPinnedForEveryone` phải bị từ chối hoặc xử lý theo chính sách đã định. Backend phải lấy chủ sở hữu từ thông tin đăng nhập **đã xác minh**, không lấy từ field do client tự khai báo.
+If the API only allows users to create a note with `title` and `content`, the `ownerId` and `isPinnedForEveryone` fields must be rejected or handled per defined policy. The backend must derive the owner from **verified** login credentials, not from a client-declared field.
 
-Điều này giúp ngăn **mass assignment**: vô tình ghi những thuộc tính nội bộ qua cách làm như `Object.assign(record, req.body)` hoặc truyền nguyên body vào ORM.
+This prevents **mass assignment**: inadvertently writing internal properties via patterns like `Object.assign(record, req.body)` or passing the raw body straight into an ORM.
 
-### 3.4. Authorization là bước độc lập
+### 3.4. Authorization Is an Independent Step
 
-Body chứa `orderId` đúng UUID chưa có nghĩa người gửi được sửa đơn hàng đó. Endpoint phải kiểm tra tài nguyên thuộc tài khoản hay vai trò có quyền. Việc client giấu nút sửa trên giao diện không chặn được HTTP request gửi trực tiếp.
+A body containing a valid UUID `orderId` does not mean the sender is permitted to edit that order. The endpoint must verify the resource belongs to an authorized account or role. Hiding an edit button in the client UI does not block a directly sent HTTP request.
 
-Đặc biệt cẩn thận với các field như `userId`, `tenantId`, `accountId`, `role`, `price`, `approved`, `status`: một số endpoint có thể cần nhận chúng trong trường hợp được phân quyền rõ ràng, nhưng không được tự động tin chúng chỉ vì chúng có mặt trong schema.
+Be especially careful with fields like `userId`, `tenantId`, `accountId`, `role`, `price`, `approved`, `status`: some endpoints may legitimately accept them under explicit authorization rules, yet they must never be trusted automatically just because they appear in the schema.
 
-## 4. Khi nào request body biến thành lỗ hổng injection?
+## 4. When Does a Request Body Become an Injection Vulnerability?
 
-Injection xảy ra khi dữ liệu từ body đi vào một ngữ cảnh mà nó có thể bị **diễn giải như cú pháp điều khiển**, thay vì giữ vai trò giá trị.
+Injection occurs when data from the body enters a context where it can be **interpreted as control syntax**, rather than remaining in the role of a value.
 
-### 4.1. SQL injection: nối body vào chuỗi truy vấn
+### 4.1. SQL Injection: Concatenating Body Values into a Query String
 
 ```js
-// Không an toàn: input từ body có thể thay đổi cú pháp SQL.
+// Unsafe: input from body can alter SQL syntax.
 const sql = "SELECT id FROM users WHERE email = '" + req.body.email + "'";
 const result = await db.query(sql);
 ```
 
-Ở đây, giả định `email` là chuỗi không đủ bảo vệ: chuỗi vẫn có thể chứa ký tự đặc biệt mang ý nghĩa SQL. Dùng parameterized query:
+Here, assuming `email` is a string provides insufficient protection: a string can still contain special characters with SQL meaning. Use a parameterized query:
 
 ```js
 const sql = "SELECT id FROM users WHERE email = $1";
 const result = await db.query(sql, [validatedBody.email]);
 ```
 
-Placeholder `$1` (theo PostgreSQL) giữ giá trị nằm trong vị trí **dữ liệu**. Với tên cột, tên bảng hay hướng `ORDER BY` do người dùng chọn, nhiều driver không bind được identifier; cần **allowlist** ánh xạ lựa chọn từ body sang định danh hoặc biểu thức SQL cố định do ứng dụng định nghĩa.
+The `$1` placeholder (PostgreSQL style) keeps the value in a **data** position. For user-selected column names, table names, or `ORDER BY` directions, many drivers cannot bind identifiers; use an **allowlist** mapping the selection from the body to fixed SQL identifiers or expressions defined by the application.
 
-### 4.2. NoSQL injection: để body quyết định cấu trúc query
+### 4.2. NoSQL Injection: Letting the Body Dictate Query Structure
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```js
-// Không an toàn: client quyết định cấu trúc bộ lọc truy vấn.
+// Unsafe: client controls query filter structure.
 const user = await users.findOne(req.body);
 ```
 
-Nếu hệ quản trị và thư viện cho phép toán tử đặc biệt trong object, người gửi có thể chuyển một giá trị đáng lẽ là chuỗi thành object truy vấn. Ví dụ payload minh họa:
+If the database engine and library allow special operators inside objects, a sender can turn what should be a string value into a query object. Illustrative payload:
 
 ```json
 {
@@ -181,51 +181,51 @@ Nếu hệ quản trị và thư viện cho phép toán tử đặc biệt trong
 }
 ```
 
-Không cần cố “xóa ký tự `$`” khỏi mọi đầu vào. Hãy xác định schema chặt chẽ, yêu cầu `email` phải là chuỗi và **dựng query phía server từ field đã validate**:
+There is no need to try "stripping `$` characters" from every input. Define a strict schema, require `email` to be a string, and **build the query server-side from validated fields**:
 
 ```js
 const parsed = emailSchema.parse(req.body);
 const user = await users.findOne({ email: parsed.email });
 ```
 
-Cách phòng vệ cụ thể còn tùy database/driver và API đang dùng. Điểm mấu chốt là không truyền cấu trúc filter hoặc update tùy ý từ body vào cơ sở dữ liệu.
+Specific defenses also depend on the database/driver and API in use. The key point is never passing arbitrary filter or update structures from the body into the database.
 
-### 4.3. OS command injection: biến body thành shell syntax
+### 4.3. OS Command Injection: Turning the Body into Shell Syntax
 
 ```js
-// Không an toàn nếu gọi shell với chuỗi ghép từ body.
+// Unsafe if invoking a shell with a string concatenated from body.
 exec("convert " + req.body.inputFile + " output.png");
 ```
 
-Tên file có thể chứa ký tự shell hoặc bị hiểu thành đối số tùy chọn của chương trình. Tốt nhất là dùng thư viện xử lý ảnh thay cho lệnh shell. Khi phải gọi chương trình ngoài, dùng API chạy executable với mảng đối số và tắt shell; đồng thời kiểm tra file có thuộc vùng lưu trữ cho phép, tên file do server quản lý và cách chương trình diễn giải đối số.
+The filename can contain shell characters or be interpreted as a program option flag. Best practice is using an image-processing library instead of a shell command. When an external program must be invoked, use an API that launches the executable with an argument array and shell disabled; also verify the file lies in an allowed storage area, uses a server-managed filename, and check how the program parses arguments.
 
-**Không coi “truyền mảng argument” là biện pháp duy nhất**: một số chương trình có thể coi nội dung argument bắt đầu bằng dấu `-` là cờ điều khiển. Cần kiểm soát ngữ nghĩa đối số theo chương trình đích.
+**Do not treat "passing an argument array" as the sole defense**: some programs treat argument content beginning with `-` as control flags. Control argument semantics according to the target program.
 
-### 4.4. XSS và template injection: body được dùng lại lúc render
+### 4.4. XSS and Template Injection: Body Reused at Render Time
 
-Body chứa tên hiển thị hoặc bình luận có thể được ghi vào database một cách an toàn nhờ parameterized SQL, nhưng về sau gây XSS nếu UI đưa nó vào `innerHTML`.
+A body containing a display name or comment may be written safely to a database thanks to parameterized SQL, yet later cause XSS if the UI assigns it to `innerHTML`.
 
 ```js
-// Nguy hiểm nếu comment.body là dữ liệu chưa được tin cậy.
+// Dangerous if comment.body is untrusted data.
 commentElement.innerHTML = comment.body;
 
-// An toàn khi chỉ cần hiển thị văn bản:
+// Safe when only plain text display is needed:
 commentElement.textContent = comment.body;
 ```
 
-Nếu ứng dụng cho phép một tập HTML giới hạn, cần sanitize bằng thư viện phù hợp và kết hợp cơ chế bảo vệ ở đúng output context. Template engine cũng phải dùng template do ứng dụng kiểm soát và truyền dữ liệu người dùng như biến; không biên dịch chuỗi từ body thành mã template.
+If the application permits a restricted subset of HTML, sanitize with an appropriate library and combine protections for the exact output context. Template engines must also use application-controlled templates and pass user data as variables; never compile strings from the body into template code.
 
-**Validation lúc nhận body không thay thế cho output encoding lúc hiển thị.** Một mô tả có dấu `<`, `>` có thể là dữ liệu hợp lệ; khi render vào HTML, attribute, URL hoặc JavaScript context thì cần cách xử lý khác nhau.
+**Validation when receiving the body does not replace output encoding when displaying.** A description with `<` and `>` can be valid data; when rendered into HTML, attributes, URLs, or JavaScript contexts, different handling is required.
 
-### 4.5. LDAP, XPath và prompt injection
+### 4.5. LDAP, XPath, and Prompt Injection
 
-Với LDAP/XPath, body có thể trở thành nguy hiểm nếu ghép trực tiếp vào biểu thức lọc/truy vấn. Ưu tiên API hỗ trợ parameterization nếu có; nếu không, escape **theo đúng cú pháp đích** và giới hạn trường có thể tìm kiếm.
+For LDAP/XPath, the body can become dangerous if concatenated directly into filter/query expressions. Prefer APIs supporting parameterization where available; otherwise, escape **according to the exact target syntax** and restrict searchable fields.
 
-Với API tích hợp mô hình AI, body chứa tài liệu hoặc thông điệp người dùng là **nội dung có độ tin cậy thấp**. Nếu ứng dụng trao cho nội dung đó quyền sửa system instruction, quyết định tool call hoặc truy cập dữ liệu nhạy cảm, prompt injection có thể xảy ra. Cần phân biệt vai trò chỉ thị với dữ liệu tham chiếu, giới hạn quyền công cụ, kiểm tra hành động nhạy cảm ở backend và không tin nội dung body chỉ vì nó xuất hiện trong một prompt.
+For APIs integrating AI models, a body containing documents or user messages is **low-trust content**. If the application grants that content authority to alter system instructions, dictate tool calls, or access sensitive data, prompt injection can occur. Distinguish instruction roles from reference data, restrict tool permissions, enforce sensitive action checks in the backend, and never trust body content merely because it appears inside a prompt.
 
-## 5. Ví dụ endpoint nhận body JSON an toàn hơn
+## 5. Safer JSON Body Endpoint Example
 
-Giả sử ứng dụng có chức năng tạo ghi chú. Client được phép gửi `title` và `content`; trường `owner_id` bắt buộc do backend xác định từ session hợp lệ. Ví dụ sử dụng Express, Zod và PostgreSQL:
+Suppose an application has a note-creation feature. The client is allowed to send `title` and `content`; `owner_id` must be determined by the backend from a valid session. Example using Express, Zod, and PostgreSQL:
 
 ```ts
 import express from "express";
@@ -235,17 +235,17 @@ import { Pool } from "pg";
 const app = express();
 const db = new Pool();
 
-// Với API JSON nhỏ, giới hạn kích thước để tránh body quá lớn.
+// For small JSON APIs, limit size to prevent oversized bodies.
 app.use(express.json({ limit: "32kb", strict: true }));
 
 const createNoteBody = z.object({
   title: z.string().trim().min(1).max(120),
   content: z.string().max(5_000),
-}).strict(); // Từ chối field ngoài schema.
+}).strict(); // Reject fields outside schema.
 
 app.post("/api/notes", async (req, res, next) => {
-  // Middleware xác thực thực tế phải xác minh session/token trước
-  // và chỉ đặt res.locals.auth khi đã xác thực thành công.
+  // Real auth middleware must verify the session/token first
+  // and only set res.locals.auth after successful authentication.
   const auth = res.locals.auth as { userId: string } | undefined;
   if (!auth) return res.status(401).json({ error: "Unauthenticated" });
 
@@ -272,19 +272,19 @@ app.post("/api/notes", async (req, res, next) => {
 });
 ```
 
-Trong ví dụ:
+In this example:
 
-- `express.json` parse JSON với giới hạn byte; JSON sai cú pháp sẽ được chuyển qua cơ chế xử lý lỗi của Express. Cần cấu hình error handler chung phù hợp khi triển khai thực tế.
-- Kiểm tra `Content-Type` giúp endpoint chỉ chấp nhận định dạng được thiết kế.
-- `safeParse` kiểm tra field và kiểu; `.strict()` không cho client thêm `ownerId`, `role` hay `isPublic` ngoài ý muốn.
-- `auth.userId` đến từ middleware xác thực đã được backend kiểm tra; không lấy từ body. Các API đọc/sửa/xóa ghi chú cũng cần kiểm tra quyền theo bản ghi.
-- SQL sử dụng tham số; nội dung ghi chú được lưu như dữ liệu. Khi hiển thị lại ở UI, vẫn cần escape theo ngữ cảnh.
+- `express.json` parses JSON with a byte limit; malformed JSON is passed to Express's error-handling mechanism. Configure a proper global error handler in production deployments.
+- Checking `Content-Type` ensures the endpoint only accepts the intended format.
+- `safeParse` validates fields and types; `.strict()` prevents clients from injecting unintended `ownerId`, `role`, or `isPublic`.
+- `auth.userId` comes from backend-verified authentication middleware; never from the body. APIs reading/updating/deleting notes must also enforce record-level authorization.
+- SQL uses parameters; note content is stored as data. When displayed back in the UI, context-appropriate escaping is still required.
 
-Ví dụ minh họa luồng kiểm soát body; để chạy thành ứng dụng hoàn chỉnh phải triển khai middleware xác thực, schema database, cấu hình kết nối, xử lý lỗi và quyền truy cập phù hợp. Nếu cần cập nhật tồn kho, số dư hay nghiệp vụ nhiều bước, còn phải bảo vệ tính nhất quán bằng transaction và kiểm soát cạnh tranh theo yêu cầu.
+This example illustrates body control flow; running a complete application requires implementing authentication middleware, database schemas, connection setup, error handling, and appropriate access controls. If updating inventory, balances, or multi-step workflows, consistency must also be protected using transactions and concurrency controls as required.
 
-### Ví dụ trái ngược: client tự đặt giá và vai trò
+### Counter-Example: Client Setting Price and Role
 
-Body dưới đây có thể bị gửi tới API bất kể UI không hiển thị các trường tương ứng:
+The following body can be sent to the API regardless of whether the UI displays those fields:
 
 ```json
 {
@@ -296,44 +296,44 @@ Body dưới đây có thể bị gửi tới API bất kể UI không hiển th
 }
 ```
 
-Nếu đây là endpoint đặt hàng thông thường, backend nên chỉ nhận những trường thực sự cần: ID sản phẩm, số lượng và mã giảm giá nếu có. Giá phải được tra từ dữ liệu server quản lý; tài khoản từ session hợp lệ; mọi thao tác trên sản phẩm, đơn hàng và mã giảm giá cần kiểm tra quyền và quy tắc nghiệp vụ. Việc body chứa số `1` ở `unitPrice` là **rủi ro thay đổi logic nghiệp vụ**; nó chỉ trở thành injection khi một phần dữ liệu bị đưa vào cú pháp truy vấn/lệnh theo cách không an toàn. Phân biệt hai nhóm lỗi giúp chọn cách xử lý đúng.
+If this is a regular order-placement endpoint, the backend should only accept the fields genuinely needed: product ID, quantity, and coupon code if applicable. Prices must be looked up from server-managed data; account from a valid session; and every operation on products, orders, and coupons must check permissions and business rules. Having `1` in `unitPrice` is a **business logic manipulation risk**; it only becomes injection when part of the data enters query/command syntax unsafely. Distinguishing the two flaw classes helps choose the right fix.
 
-## 6. Multipart, file upload và body nhị phân
+## 6. Multipart, File Uploads, and Binary Bodies
 
-Upload cũng là request body. Một request `multipart/form-data` có thể chứa nhiều phần, mỗi phần mang tên field, giá trị hoặc nội dung file. Server không được mặc nhiên tin các thuộc tính do client đính kèm:
+Uploads are also request bodies. A `multipart/form-data` request can contain multiple parts, each carrying a field name, value, or file content. The server must not blindly trust client-attached attributes:
 
-- `filename` có thể chứa dấu phân cách đường dẫn hoặc tên không phù hợp; hãy tự sinh tên lưu trữ và giữ file trong vùng được cấp quyền.
-- `Content-Type: image/png` chỉ là lời khai của client. Nếu ứng dụng yêu cầu ảnh thực, cần kiểm tra định dạng/tính hợp lệ bằng công cụ phù hợp; tùy mức rủi ro có thể tái mã hóa ảnh.
-- Giới hạn số file, số part, kích thước mỗi file và tổng request; kiểm tra quota lưu trữ và tránh upload trực tiếp vào thư mục được thực thi.
-- Trường text trong cùng một multipart request vẫn phải qua schema và kiểm tra quyền giống JSON/form.
-- Khi phục vụ file hoặc metadata trở lại browser, đặt header và chính sách hiển thị phù hợp; tên file hay nội dung chưa tin cậy không được tự động trở thành HTML hoặc JavaScript.
+- `filename` may contain path separators or inappropriate names; generate a storage name server-side and keep files inside an authorized area.
+- `Content-Type: image/png` is merely a client claim. If the application requires a real image, verify format/validity with appropriate tools; depending on risk level, re-encode the image.
+- Limit file counts, part counts, per-file size, and total request size; check storage quotas and avoid uploading directly into executable directories.
+- Text fields in the same multipart request must still pass schema and authorization checks just like JSON/forms.
+- When serving files or metadata back to the browser, set appropriate headers and display policies; untrusted filenames or content must never automatically become HTML or JavaScript.
 
-Với tài liệu XML được gửi trong body, ngoài validation schema còn phải cấu hình parser phòng XXE và việc mở rộng entity không kiểm soát. Với nội dung văn bản dùng làm script/template, cần quyết định rõ có cho phép thực thi không; mặc định hãy lưu và xử lý như dữ liệu.
+For XML documents sent in the body, beyond schema validation, configure the parser to prevent XXE and uncontrolled entity expansion. For text content meant as scripts/templates, decide explicitly whether execution is allowed; by default, store and handle it as data.
 
-## 7. Kiểm thử request body bằng cách bỏ qua giao diện
+## 7. Testing Request Bodies by Bypassing the UI
 
-Kiểm thử chỉ nhập dữ liệu vào form là chưa đủ. Hãy gửi request trực tiếp vào endpoint thử nghiệm bằng HTTP client được phép và quan sát cả phản hồi lẫn dữ liệu lưu trữ.
+Testing solely by typing into forms is insufficient. Send requests directly to test endpoints with an authorized HTTP client and observe both responses and stored data.
 
-| Trường hợp | Ví dụ thử nghiệm | Kỳ vọng |
+| Case | Test example | Expectation |
 |---|---|---|
-| Thiếu hoặc sai loại body | Không gửi body; gửi array vào endpoint yêu cầu object | Trả lỗi có kiểm soát, không thực thi nghiệp vụ ngoài ý muốn. |
-| Sai kiểu | `quantity: "2"`, `quantity: null`, số âm, số cực lớn | Bị từ chối hoặc chuyển đổi theo quy tắc đã định nghĩa; không tự ép kiểu mơ hồ. |
-| Field lạ | Thêm `role`, `ownerId`, `approved`, `unitPrice` | Field bị từ chối hoặc xử lý theo schema được thiết kế; không thay đổi thuộc tính bảo vệ. |
-| Mâu thuẫn quyền | Gửi `accountId` của tài khoản khác | Server lấy danh tính đã xác thực và kiểm tra quyền trên tài nguyên; không truy cập chéo. |
-| Cú pháp truy vấn trong chuỗi | Gửi dấu nháy, dấu ngoặc, từ khóa SQL như dữ liệu văn bản | Không thay đổi cấu trúc query; lưu/tìm kiếm giá trị đúng cách. |
-| Object lồng sâu hoặc toán tử NoSQL | `{"email":{"$ne":null}}` ở field yêu cầu string | Validation từ chối, không truyền object tùy ý vào filter. |
-| Key trùng | Form có cùng tên field hai lần; JSON có key lặp | Hành vi parser được xác định và thống nhất; từ chối payload mơ hồ nếu chính sách yêu cầu. |
-| Kích thước lớn | Body vượt giới hạn, array quá nhiều phần tử, upload nhiều part | Kết thúc request có kiểm soát; không gây cạn tài nguyên. |
-| Sai Content-Type | Khai báo JSON nhưng gửi body khác định dạng | Không tự suy diễn hoặc parse lẫn lộn; trả lỗi thích hợp. |
-| Dữ liệu dành cho UI | Bình luận có dấu `<`, `>` hoặc mẫu HTML | UI render dạng text/HTML đã kiểm soát; không tạo DOM thực thi ngoài ý muốn. |
-| File upload giả dạng | MIME khai báo ảnh nhưng nội dung không phải ảnh | Server từ chối hoặc xử lý theo chính sách định dạng thực, không tin MIME khai báo. |
-| Tích hợp webhook | Body đã bị sửa nhưng chữ ký giữ nguyên | Chữ ký không hợp lệ bị từ chối trước khi áp dụng nghiệp vụ. |
+| Missing or wrong body type | Send no body; send array to an endpoint expecting an object | Return controlled error, no unintended business execution. |
+| Wrong type | `quantity: "2"`, `quantity: null`, negative or huge numbers | Rejected or converted by defined rules; no ambiguous coercion. |
+| Extra fields | Add `role`, `ownerId`, `approved`, `unitPrice` | Rejected or handled per designed schema; protected properties unchanged. |
+| Authorization conflict | Send another account's `accountId` | Server uses authenticated identity and checks resource permissions; no cross-account access. |
+| Query syntax in string | Send quotes, brackets, SQL keywords as text data | Does not alter query structure; stores/searches value properly. |
+| Deeply nested object or NoSQL operator | `{"email":{"$ne":null}}` in a field requiring a string | Rejected by validation; never passes arbitrary objects into filters. |
+| Duplicate keys | Form with same field name twice; JSON with repeated keys | Parser behavior is deterministic and consistent; ambiguous payloads rejected if policy requires. |
+| Large size | Oversized body, array with too many items, multi-part upload | Request terminates cleanly; no resource exhaustion. |
+| Wrong Content-Type | Declare JSON but send a different body format | Does not guess or cross-parse; returns appropriate error. |
+| Data destined for UI | Comment containing `<`, `>`, or HTML patterns | UI renders as text or controlled HTML; no unintended executable DOM. |
+| Spoofed file upload | MIME claims image but content is not an image | Server rejects or handles by real format policy, not claimed MIME. |
+| Webhook integration | Modified body while keeping signature intact | Invalid signature rejected before applying business logic. |
 
-Phải kiểm tra cả các hành vi phụ: bản ghi có bị tạo/sửa trước khi trả lỗi không, log có vô tình ghi token hoặc dữ liệu nhạy cảm không, tài nguyên của người dùng khác có bị ảnh hưởng không. Nếu endpoint dùng transaction, xác nhận lỗi giữa chừng không để lại trạng thái không nhất quán.
+Also verify side effects: was a record created/modified before returning an error, did logs accidentally record tokens or sensitive data, and were another user's resources affected? If the endpoint uses transactions, confirm mid-flight errors leave no inconsistent state.
 
-## 8. Bài tập tình huống
+## 8. Scenario Exercise
 
-Một API nhận body:
+An API receives the body:
 
 ```http
 PATCH /api/profile HTTP/1.1
@@ -341,37 +341,37 @@ Content-Type: application/json
 
 {
   "displayName": "Mai",
-  "bio": "Yêu thích bảo mật",
+  "bio": "Security enthusiast",
   "userId": "user-999",
   "isVerified": true
 }
 ```
 
-Theo yêu cầu, người dùng chỉ được sửa tên hiển thị và giới thiệu của **chính mình**.
+Per requirements, users may only edit **their own** display name and bio.
 
-**Hãy tự trả lời:**
+**Answer for yourself:**
 
-1. Những trường nào được phép có trong schema, và trường nào phải bị từ chối?
-2. Backend lấy user ID thực tế từ đâu?
-3. Nếu `bio` chứa dấu HTML, có nên từ chối mọi dấu `<` ở bước nhận body không?
-4. Nếu hồ sơ lưu vào SQL, phòng vệ nào phải dùng tại câu `UPDATE`?
-5. Khi hiển thị `bio` trên trang cá nhân, nên sử dụng cơ chế nào?
+1. Which fields are allowed in the schema, and which must be rejected?
+2. Where does the backend obtain the actual user ID?
+3. If `bio` contains HTML angle brackets, should every `<` be rejected when receiving the body?
+4. If the profile is stored in SQL, what defense must be used in the `UPDATE` statement?
+5. When displaying `bio` on the profile page, which mechanism should be used?
 
-**Gợi ý đáp án:** chỉ nhận `displayName` và `bio` với giới hạn hợp lý; lấy user ID từ session/token đã xác minh; cho phép ký tự văn bản hợp lệ nếu sản phẩm cần nhưng xử lý an toàn tại output; dùng parameterized query; render text với cơ chế escape tương ứng hoặc sanitize khi cho phép HTML giới hạn. Các API thay đổi trường được bảo vệ như `isVerified` phải có quy trình và phân quyền riêng.
+**Suggested answer:** accept only `displayName` and `bio` with reasonable limits; derive user ID from the verified session/token; allow valid text characters if the product needs them while handling them safely on output; use parameterized queries; render text with appropriate escaping or sanitize when limited HTML is permitted. APIs modifying protected fields like `isVerified` must have separate workflows and authorization.
 
-## 9. Checklist khi review endpoint nhận body
+## 9. Checklist When Reviewing Endpoints Accepting Bodies
 
-- [ ] Endpoint chỉ chấp nhận những `Content-Type` được hỗ trợ.
-- [ ] Có giới hạn kích thước, cấu trúc, số phần tử/part và timeout phù hợp.
-- [ ] Parser xử lý nhất quán key trùng, field lạ, array, null và lỗi cú pháp.
-- [ ] Schema mô tả rõ những field client được nhập, kiểu và ràng buộc; không đưa nguyên body vào model/query.
-- [ ] Identity được xác minh và quyền được kiểm tra cho từng tài nguyên, không theo dữ liệu tự khai trong body.
-- [ ] Giá, quyền, trạng thái và bất biến nghiệp vụ do server quyết định khi phù hợp.
-- [ ] Mọi sink SQL/NoSQL, shell, template, HTML, XPath/LDAP và prompt AI có biện pháp bảo vệ theo ngữ cảnh.
-- [ ] File và XML được parse, lưu trữ và phục vụ bằng cơ chế an toàn theo loại nội dung.
-- [ ] Có ca kiểm thử request trực tiếp, sai kiểu, field thừa, body lớn và dữ liệu chứa ký tự cú pháp.
-- [ ] Hành vi báo lỗi, side effect và log đã được kiểm tra để không lộ thông tin hoặc thay đổi dữ liệu trái phép.
+- [ ] Endpoint accepts only supported `Content-Type` values.
+- [ ] Appropriate limits exist for size, structure, item/part counts, and timeouts.
+- [ ] Parser handles duplicate keys, unknown fields, arrays, null, and syntax errors consistently.
+- [ ] Schema explicitly describes client-editable fields, types, and constraints; never passes the raw body into models/queries.
+- [ ] Identity is verified and permissions checked per resource, not via self-declared data in the body.
+- [ ] Prices, roles, states, and business invariants are server-determined where appropriate.
+- [ ] Every SQL/NoSQL, shell, template, HTML, XPath/LDAP, and AI prompt sink has context-aware protection.
+- [ ] Files and XML are parsed, stored, and served using mechanisms safe for the content type.
+- [ ] Test cases exist for direct requests, wrong types, extra fields, large bodies, and data containing syntax characters.
+- [ ] Error reporting, side effects, and logs have been checked so they neither leak information nor alter data unauthorizedly.
 
-## Điểm cần nhớ
+## Key Takeaways
 
-**Request body là một nguồn dữ liệu không tin cậy, kể cả sau khi parse thành công.** Hãy nhận đúng định dạng, giới hạn tài nguyên, kiểm tra schema, xác thực và phân quyền ở server, rồi bảo vệ từng điểm dữ liệu đi vào SQL/NoSQL, shell, template, HTML hoặc prompt. Sự khác biệt giữa “giá trị hợp lệ về cấu trúc” và “giá trị an toàn khi sử dụng ở một ngữ cảnh cụ thể” là nền tảng để phòng ngừa injection.
+**The request body is an untrusted data source, even after successful parsing.** Accept only the proper format, limit resources, validate schema, authenticate and authorize on the server, and protect every point where data enters SQL/NoSQL, shell, templates, HTML, or prompts. The distinction between "structurally valid value" and "safe value when used in a specific context" is the foundation of injection prevention.

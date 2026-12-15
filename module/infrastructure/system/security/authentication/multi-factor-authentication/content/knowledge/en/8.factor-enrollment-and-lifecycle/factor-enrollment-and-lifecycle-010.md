@@ -1,521 +1,521 @@
-# Thông báo độc lập khi có phương tiện mới hoặc thay đổi trái phép
+# Independent Notifications When Adding a New Authenticator or Unauthorized Changes Occur
 
-Một tài khoản có thể dùng MFA rất mạnh khi đăng nhập, nhưng vẫn bị chiếm quyền nếu kẻ tấn công **gắn thêm thiết bị xác thực của mình**, đổi email khôi phục rồi xóa yếu tố cũ. Trong những tình huống này, thông báo bảo mật là cơ hội quan trọng để chủ tài khoản phát hiện thay đổi mà họ không khởi tạo và phản ứng kịp thời.
+An account can use very strong MFA at sign-in yet still be hijacked if an attacker **attaches their own authentication device**, changes the recovery email, and deletes the old factor. In those situations, a security notification is a critical opportunity for the account owner to detect an uninitiated change and respond in time.
 
-Tuy nhiên, gửi một email “Đã thêm phương tiện mới” tới **chính địa chỉ email vừa bị thay đổi** có thể không giúp chủ tài khoản thật biết chuyện gì đã xảy ra. Đó là lý do cần **thông báo độc lập**: thông điệp được gửi qua một kênh đã được xác minh và tin cậy **từ trước**, không chỉ dựa vào thông tin mà thao tác đang thay đổi hoặc phiên đăng nhập vừa được sử dụng.
+However, sending a "New authenticator added" email to **the very email address that was just changed** may fail to let the real account owner know what happened. That is why **independent notifications** are needed: messages delivered over a channel **previously verified and trusted**, rather than relying solely on details altered by the action or the session just used.
 
-Bài thuộc chương **Đăng ký và vòng đời yếu tố** của kiến thức **bảo mật xác thực đa yếu tố (MFA)** nói chung. Nội dung áp dụng cho khóa bảo mật, passkey, TOTP, ứng dụng push, số điện thoại, kênh khôi phục và các dịch vụ trực tuyến; không phụ thuộc ngôn ngữ lập trình hay nhà cung cấp.
+This lesson belongs to the **Factor Enrollment and Lifecycle** chapter of general **Multi-Factor Authentication (MFA)** security knowledge. Its content applies to security keys, passkeys, TOTP, push apps, phone numbers, recovery channels, and online services, independent of programming languages or vendors.
 
-> **Nguyên tắc thiết kế:** Người thực hiện một thay đổi nhạy cảm không được có khả năng tự kiểm soát toàn bộ bằng chứng và kênh thông báo về chính thay đổi ấy. **Thông báo là lớp phát hiện và ứng cứu**, không thay thế xác minh danh tính, step-up MFA hoặc kiểm soát quyền thực hiện thay đổi.
+> **Design principle:** The actor performing a sensitive change must never be able to control the entire evidence and notification channel about that change itself. **Notifications are a detection and response layer**, not a substitute for identity verification, step-up MFA, or authorization controls over the change.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **thông báo độc lập**, xác minh ngoài băng (OOB), yêu cầu phê duyệt và yếu tố MFA.
-- Nhận diện những thay đổi cần cảnh báo: thêm, thay, xóa authenticator; đổi kênh khôi phục; reset MFA; thay quyền và thiết bị tin cậy.
-- Xác định **kênh nhận thông báo đã được xác minh trước thay đổi**, kể cả trường hợp kênh cũ đã mất hoặc bị chiếm.
-- Thiết kế nội dung thông báo đủ hữu ích nhưng **không tiết lộ OTP, khóa, mã khôi phục hay thông tin cá nhân không cần thiết**.
-- Quy định thời điểm gửi, chính sách chống mất thông báo, xử lý lỗi chuyển phát và kiểm soát thông báo giả mạo.
-- Xây dựng luồng phản ứng khi người dùng chọn **“Tôi không thực hiện thay đổi này”**.
-- Kiểm tra những ca khó: đổi email và passkey liên tiếp, kẻ tấn công có phiên hợp lệ, thu hồi phiên, khôi phục khi mất thiết bị.
-- Thiết lập bằng chứng kiểm toán, chỉ số giám sát và checklist triển khai thực tế.
+- Distinguish **independent notifications**, out-of-band (OOB) verification, approval requests, and MFA factors.
+- Identify changes requiring alerts: adding, replacing, or removing authenticators; changing recovery channels; MFA resets; changing privileges and trusted devices.
+- Determine **notification channels verified prior to the change**, including cases where the old channel is lost or compromised.
+- Design notification content that is useful yet **never discloses OTPs, keys, recovery codes, or unnecessary personal data**.
+- Define delivery timing, anti-loss policies, delivery failure handling, and spoofed-notification controls.
+- Build a response workflow when the user selects **"I did not make this change."**
+- Test edge cases: sequential email and passkey changes, attackers holding valid sessions, session revocation, and recovery upon device loss.
+- Establish audit evidence, monitoring metrics, and a practical implementation checklist.
 
-## 2. Thông báo độc lập là gì và không phải gì?
+## 2. What Is an Independent Notification and What Is It Not?
 
-**Thông báo độc lập** trong vòng đời MFA là thông điệp cảnh báo về một thao tác bảo mật, được gửi qua **cơ chế không phụ thuộc hoàn toàn vào phiên hoặc thông tin mới được dùng để thực hiện thao tác đó**.
+An **independent notification** in the MFA lifecycle is an alert message about a security action sent via **a mechanism that does not depend entirely on the session or new details used to execute that action**.
 
-Ví dụ:
+Examples:
 
-- Một passkey mới được đăng ký. Dịch vụ gửi cảnh báo tới **email đã xác minh trước đó** và/hoặc ứng dụng bảo mật đã liên kết từ trước, thay vì chỉ hiển thị thông báo trong phiên vừa thêm passkey.
-- Số điện thoại khôi phục được đổi. Hệ thống thông báo tới **số hoặc kênh liên hệ cũ còn tin cậy**, thay vì chỉ nhắn tới số mới.
-- Nhân viên hỗ trợ reset MFA. Hệ thống tạo thông báo tới kênh chủ tài khoản đã đăng ký và ghi sự kiện kiểm toán, không chỉ báo cho nhân viên vừa xử lý.
+- A new passkey is enrolled. The service sends an alert to **a previously verified email** and/or a previously linked security app, rather than displaying a notice solely inside the session that just added the passkey.
+- A recovery phone number is changed. The system notifies **the still-trusted old number or contact channel**, rather than messaging only the new number.
+- Support staff reset MFA. The system sends a notification to the account holder's registered channel and writes an audit event, rather than notifying only the agent who handled it.
 
-**Thông báo độc lập không phải:**
+**An independent notification is NOT:**
 
-- **Yếu tố MFA thứ hai:** nhận được email cảnh báo không chứng minh người đăng nhập có quyền sở hữu tài khoản.
-- **Xác thực ngoài băng (OOB):** thông báo một chiều không tự thực hiện giao thức chứng minh quyền kiểm soát authenticator OOB.
-- **Bằng chứng giao dịch được phê duyệt:** việc người dùng không trả lời cảnh báo **không đồng nghĩa họ đồng ý**.
-- **Bảo đảm thay đổi hợp lệ:** thông báo có thể đến sau khi một sự kiện đã hoàn tất; cần các kiểm soát **trước thay đổi**.
-- **Cơ chế khôi phục duy nhất:** kênh thông báo có thể mất khả dụng hoặc bị chiếm.
+- **A second MFA factor:** receiving an alert email does not prove the person signing in owns the account.
+- **Out-of-band (OOB) authentication:** a one-way notification does not execute a protocol proving control of an OOB authenticator.
+- **Proof of an approved transaction:** a user failing to reply to an alert **does not mean they consented**.
+- **A guarantee the change is valid:** notifications can arrive after an event already completed; **pre-change** controls are still required.
+- **The sole recovery mechanism:** notification channels can become unavailable or compromised.
 
-**Độc lập ở đây là độc lập về rủi ro và nguồn kiểm soát**, không đơn giản là gửi thêm hai bản sao của cùng một email tới hai hộp thư có thể bị chiếm bằng cùng thông tin đăng nhập.
+**Independence here means independence of risk and control source**, not merely sending two copies of the same email to two mailboxes that can be compromised with the same credentials.
 
-## 3. Vì sao vòng đời MFA cần một kênh cảnh báo riêng?
+## 3. Why Does the MFA Lifecycle Need a Dedicated Alert Channel?
 
-Phần lớn thao tác thay đổi yếu tố có thể tạo ra quyền truy cập **lâu dài hơn phiên đang sử dụng**.
+Most factor-change operations can grant access **outlasting the current session**.
 
-| Thao tác | Hậu quả nếu trái phép | Vì sao cần thông báo độc lập? |
+| Operation | Consequence If Unauthorized | Why an Independent Notification Is Needed |
 | --- | --- | --- |
-| Thêm passkey hoặc khóa FIDO2 | Kẻ tấn công có credential để xác thực ở lần sau | Chủ tài khoản cần biết có khóa mới không do mình đăng ký |
-| Thêm TOTP/app push | Kẻ khác có phương tiện xác thực bổ sung | Có thể không phát hiện nếu chỉ thấy thông báo trong phiên bị chiếm |
-| Đổi số điện thoại nhận OTP | Mã có thể chuyển sang người khác | Số mới không phải kênh đáng tin để xác nhận chính thao tác đổi số |
-| Thay email khôi phục | Người lạ có thể chi phối reset tài khoản | Hộp thư mới không bảo đảm thuộc chủ tài khoản ban đầu |
-| Xóa yếu tố cuối cùng/hạ MFA | Tài khoản trở nên yếu hơn | Chủ tài khoản phải được cảnh báo ngay |
-| Reset MFA qua help desk | Một quy trình hỗ trợ có thể trở thành đường vòng | Cần phát hiện lừa đảo, lạm quyền hoặc nhầm người |
-| Thêm thiết bị tin cậy | Phiên sau có thể được miễn một số bước | Thay đổi này mở rộng phạm vi truy cập |
-| Thay phương thức khôi phục | Tác động tới khả năng giành lại tài khoản | Kênh cũ có thể là cách cuối cùng để phát hiện |
-| Thu hồi authenticator | Có thể ngắt người dùng hợp lệ | Chủ tài khoản cần biết lý do và cách khôi phục an toàn |
+| Add passkey or FIDO2 key | Attacker gains a credential to authenticate later | Account owner must know a new key they did not enroll exists |
+| Add TOTP/push app | Outsider gains an additional authentication method | May go unnoticed if shown only inside the hijacked session |
+| Change OTP phone number | Codes can route to someone else | New number is not a trusted channel to confirm changing the number itself |
+| Change recovery email | Stranger can control account resets | New mailbox is not guaranteed to belong to the original owner |
+| Remove final factor / downgrade MFA | Account becomes weaker | Account owner must be alerted immediately |
+| MFA reset via helpdesk | Support workflow can become a bypass | Must detect social engineering, insider abuse, or misidentification |
+| Add trusted device | Future sessions may skip certain steps | This change expands access surface |
+| Change recovery method | Impacts ability to regain the account | Old channel may be the final way to detect it |
+| Revoke authenticator | May cut off legitimate users | Account owner needs to know why and how to recover safely |
 
-Thông báo **không bắt buộc có cùng nội dung và mức khẩn cấp** cho mọi sự kiện. Thêm thiết bị đầu tiên, thu hồi thiết bị mất và vô hiệu hóa toàn bộ MFA có mức độ rủi ro khác nhau.
+Notifications **need not share identical content and urgency** across every event. Adding a first device, revoking a lost device, and disabling all MFA carry different risk levels.
 
-## 4. Threat model: kẻ tấn công có thể kiểm soát những gì?
+## 4. Threat Model: What Might the Attacker Control?
 
-Xét một dịch vụ dùng mật khẩu, passkey và email khôi phục. Những giả định đe dọa chính:
+Consider a service using passwords, passkeys, and recovery email. Key threat assumptions:
 
-1. **Chiếm phiên đăng nhập:** kẻ tấn công giữ cookie/token hợp lệ và thử thêm authenticator mới.
-2. **Chiếm kênh liên hệ:** kẻ tấn công đọc được email hoặc nhận SMS của nạn nhân.
-3. **Đổi kênh trước khi thay yếu tố:** kẻ tấn công chuyển email/số điện thoại sang địa chỉ của mình để chặn cảnh báo.
-4. **Lạm dụng hỗ trợ:** một cuộc gọi giả mạo khiến help desk xóa yếu tố hiện hữu.
-5. **Mã độc trên thiết bị:** cùng thiết bị chứa phiên đăng nhập và kênh thông báo đã bị kiểm soát.
-6. **Chặn/phá cảnh báo:** kẻ tấn công chỉnh tùy chọn thông báo, đánh dấu đã đọc, xóa lịch sử hoặc đưa email vào thư rác.
-7. **Gây nhiễu:** nhiều thay đổi/yêu cầu giả làm người dùng mệt mỏi và bỏ qua cảnh báo thật.
+1. **Session hijacking:** attacker holds a valid cookie/token and tries to add a new authenticator.
+2. **Contact channel compromise:** attacker can read the victim's email or receive their SMS.
+3. **Changing channel before changing factor:** attacker switches email/phone to their own address to intercept alerts.
+4. **Support abuse:** an impersonated call convinces helpdesk to remove existing factors.
+5. **Device malware:** the same device holds both the active login session and the notification channel.
+6. **Suppressing/disrupting alerts:** attacker tweaks notification preferences, marks read, deletes history, or filters email to spam.
+7. **Alert fatigue:** repeated fake changes/requests exhaust the user into ignoring real alerts.
 
-**Mục tiêu an ninh** không chỉ là “đã gửi email”, mà là **có cơ hội hợp lý để người chủ tài khoản nhận biết thay đổi và có đường báo cáo/thu hồi đáng tin**.
+**The security objective** is not merely "email sent," but giving the account owner **a reasonable chance to notice the change and a trustworthy path to report/revoke it**.
 
-Một kênh cũ **cũng có thể đã bị chiếm**. Vì vậy không tuyên bố thông báo độc lập là bảo vệ tuyệt đối; phải đánh giá mức tin cậy và ưu tiên nhiều cơ chế phát hiện khi rủi ro cao.
+An old channel **could also already be compromised**. Never claim independent notifications are absolute protection; assess trust levels and favor multiple detection mechanisms when risk is high.
 
-## 5. Ranh giới tin cậy trong luồng thay đổi MFA
+## 5. Trust Boundaries in the MFA Change Flow
 
 ```mermaid
 flowchart LR
-    U["Người dùng / phiên hiện tại"] -->|"Yêu cầu thêm yếu tố"| ID["Dịch vụ danh tính"]
-    ID -->|"Step-up + xác minh quyền"| C{"Cho phép thay đổi?"}
-    C -->|"Không"| X["Từ chối + ghi nhận"]
-    C -->|"Có"| A["Cập nhật authenticator"]
-    A -->|"Sự kiện bảo mật"| E["Hệ thống cảnh báo"]
-    E -->|"Kênh đã xác minh từ trước"| OLD["Email / thiết bị tin cậy cũ"]
-    E -->|"Thông báo bổ sung"| NEW["Kênh vừa đăng ký"]
-    OLD --> R["Báo cáo 'Không phải tôi'"]
-    R --> IR["Ứng cứu, kiểm tra, thu hồi"]
+    U["User / current session"] -->|"Request to add factor"| ID["Identity service"]
+    ID -->|"Step-up + authz check"| C{"Allow change?"}
+    C -->|"No"| X["Deny + log"]
+    C -->|"Yes"| A["Update authenticator"]
+    A -->|"Security event"| E["Alerting system"]
+    E -->|"Pre-verified channel"| OLD["Old trusted email / device"]
+    E -->|"Additional notice"| NEW["Newly enrolled channel"]
+    OLD --> R["Report 'Not me'"]
+    R --> IR["Respond, investigate, revoke"]
 ```
 
-Trong sơ đồ, **kênh mới** có thể nhận thông báo phục vụ sử dụng bình thường, nhưng **không được là nguồn duy nhất** mà dịch vụ dựa vào để cảnh báo về chính việc nó vừa được tạo.
+In this diagram, **the new channel** may receive notifications for normal operation, yet **must never be the sole source** the service relies on to alert about its own creation.
 
-Cần phân biệt:
+Distinguish:
 
-- **Kênh thực hiện thay đổi:** phiên web, ứng dụng hoặc giao diện help desk.
-- **Kênh thông báo trước thay đổi:** địa chỉ/số/thiết bị đã được xác minh từ trước.
-- **Kênh hỗ trợ xử lý sự cố:** nơi người dùng có thể liên hệ an toàn khi nghi ngờ tài khoản bị chiếm.
+- **Channel executing the change:** web session, app, or helpdesk UI.
+- **Pre-change notification channel:** previously verified address/number/device.
+- **Incident response support channel:** where users can safely reach out when suspecting account compromise.
 
-Nếu cả ba phụ thuộc cùng một tài khoản cloud đã bị kẻ tấn công kiểm soát, **tính độc lập thực tế rất thấp** dù hệ thống ghi nhận là ba “kênh”.
+If all three rely on the exact same attacker-controlled cloud account, **effective independence is very low** even if the system counts three "channels."
 
-## 6. Chọn kênh nhận cảnh báo: ưu tiên trạng thái đã tin cậy trước đó
+## 6. Choosing Alert Channels: Prioritize Pre-Change Trusted State
 
-Khi một yêu cầu thay đổi yếu tố bắt đầu, hệ thống nên có **bản ghi kênh liên hệ có hiệu lực trước thay đổi** và dùng bản ghi này để xác định nơi gửi cảnh báo.
+When a factor-change request begins, the system should have a **record of contact channels valid prior to the change** and use that record to determine where to send alerts.
 
-| Kênh | Ưu điểm | Giới hạn cần đánh giá |
+| Channel | Advantages | Limitations to Evaluate |
 | --- | --- | --- |
-| Email đã xác minh trước đó | Rộng rãi, dễ truy vết lịch sử | Hộp thư có thể bị chiếm, lọc thư hoặc đồng bộ lên thiết bị khác |
-| Thiết bị/ứng dụng bảo mật đã bind trước đó | Có thể gắn với credential thiết bị cụ thể | Thiết bị có thể mất, hỏng, bị xâm nhập hoặc bị xóa |
-| SMS tới số đã xác minh trước đó | Có thể tiếp cận người không dùng ứng dụng riêng | SIM swap, chuyển số, chất lượng viễn thông; không bảo đảm chủ thuê bao |
-| Cổng thông báo bảo mật trên phiên khác còn tin cậy | Có thể cho người dùng xem lịch sử cảnh báo | Nếu mọi phiên đều bị chiếm thì không còn độc lập |
-| Thông báo trực tiếp qua cơ chế nội bộ đã kiểm soát | Phù hợp tài khoản quản trị rủi ro cao | Tốn chi phí, quy trình và không luôn sẵn có |
+| Previously verified email | Broad reach, easy history tracking | Mailbox can be compromised, filtered, or synced elsewhere |
+| Previously bound security device/app | Can tie to specific device credentials | Device may be lost, broken, compromised, or wiped |
+| SMS to previously verified number | Reaches users without dedicated apps | SIM swap, porting, telecom quality; does not guarantee subscriber |
+| Security alert portal on another trusted session | Lets users review alert history | If all sessions are compromised, independence is lost |
+| Direct notification via controlled internal mechanism | Fits high-risk admin accounts | Costly, procedural, and not always available |
 
-**Một thông báo email có thể là kênh cảnh báo độc lập** với thao tác bind MFA, nhưng điều đó **không biến email thành authenticator ngoài băng đạt NIST SP 800-63B-4**. *Cảnh báo sự kiện* và *chứng minh yếu tố xác thực* là hai chức năng khác nhau.
+**An email notification can serve as an independent alert channel** for an MFA binding action, yet that **does not turn email into a NIST SP 800-63B-4-compliant out-of-band authenticator**. *Event alerting* and *proving an authentication factor* are two different functions.
 
-### Nguyên tắc “đã đăng ký từ trước”
+### The "Pre-Registered" Principle
 
-Nếu người dùng đổi email từ `old@example.test` sang `new@example.test`:
+If a user changes email from `old@example.test` to `new@example.test`:
 
-- Gửi thông báo về việc đổi tới **địa chỉ cũ đã xác minh**, nếu còn được phép và phù hợp.
-- Có thể gửi thêm một thông điệp xác minh/quy trình onboarding tới địa chỉ mới.
-- Không lấy việc email mới đã nhận được thư làm bằng chứng rằng chủ tài khoản ban đầu chấp thuận thay đổi.
-- Nếu email cũ không còn hoạt động, chuyển sang **quy trình recovery/đánh giá rủi ro được định nghĩa trước**, không âm thầm bỏ cảnh báo.
+- Send notice of the change to **the previously verified old address**, if still permitted and appropriate.
+- An additional verification/onboarding message may go to the new address.
+- Never treat the new email receiving a message as proof that the original account owner approved the change.
+- If the old email no longer works, transition to a **pre-defined recovery/risk-evaluation workflow**, never silently dropping the alert.
 
-Kênh đã xác minh từ trước **không mặc nhiên đáng tin vô hạn**. Khi có dấu hiệu bị chiếm, phải dùng thêm xác minh độc lập phù hợp mức rủi ro.
+Previously verified channels **are not infinitely trustworthy**. When compromise signs exist, use additional independent verification matching risk.
 
-## 7. Thời điểm gửi thông báo: trước, lúc và sau thay đổi
+## 7. Notification Timing: Before, During, and After Changes
 
-Tùy rủi ro, một thao tác có thể có nhiều thời điểm thông báo:
+Depending on risk, an operation may trigger notifications at multiple points:
 
-| Thời điểm | Thông điệp | Giá trị | Cần tránh |
+| Timing | Message | Value | What to Avoid |
 | --- | --- | --- | --- |
-| **Trước thay đổi nhạy cảm** | “Có yêu cầu thêm/yêu cầu reset phương tiện” | Phát hiện sớm; có thể cho phép hủy theo chính sách | Coi việc không phản hồi là đồng ý |
-| **Khi trạng thái thay đổi** | “Một authenticator đã được thêm/xóa lúc…” | Ghi nhận việc **đã xảy ra** | Thông báo “thành công” trước khi ghi trạng thái thật |
-| **Sau thay đổi** | “Kiểm tra hoạt động mới và cách báo cáo” | Tăng khả năng người dùng phát hiện sau khi không trực tuyến | Gửi quá nhiều bản sao gây cảnh báo mệt mỏi |
+| **Before sensitive change** | "Request to add/reset authenticator initiated" | Early detection; may allow cancellation per policy | Treating non-response as consent |
+| **When state changes** | "An authenticator was added/removed at..." | Confirms what **actually happened** | Announcing "success" before real state commits |
+| **Post-change** | "Review recent activity and how to report" | Increases chance offline users spot it later | Sending excessive duplicates causing alert fatigue |
 
-Với một số hành động có quyền cao, tổ chức có thể đặt **thời gian chờ/đánh giá bổ sung trước khi yếu tố mới có quyền thực hiện tác vụ nhạy cảm**, nếu chính sách và yêu cầu khả dụng cho phép. Đây là **kiểm soát bổ sung**, không thay thế step-up khi đăng ký.
+For certain high-privilege actions, an organization may enforce a **waiting period / extra review before the new factor can perform sensitive tasks**, if policy and availability allow. This is an **additional control**, not a replacement for step-up at enrollment.
 
-### Tính nhất quán của trạng thái và sự kiện
+### Consistency Between State and Events
 
-Hệ thống chỉ nên gửi cảnh báo kiểu **“đã thêm thành công” khi thay đổi thật sự được ghi nhận**. Nếu tác vụ bị từ chối hoặc hủy, thông báo phải dùng trạng thái khác, ví dụ “đã có yêu cầu nhưng không hoàn tất”.
+The system should send **"successfully added"** alerts **only once the change is genuinely persisted**. If the action is denied or cancelled, notifications must use a different status, such as "a request occurred but did not complete."
 
-Ở hệ thống phân tán, cần thiết kế để sự kiện thay đổi và sự kiện gửi thông báo **không bị mất hoặc sai thứ tự**. Các kỹ thuật như hàng đợi bền vững, cơ chế phát lại sự kiện, đánh dấu xử lý và đối soát trạng thái có thể giúp đạt mục tiêu; không có lý do bắt người học dùng một công nghệ cụ thể.
+In distributed systems, design so change events and notification events **are not lost or reordered**. Techniques such as durable queues, event replay, processing markers, and state reconciliation help achieve this; there is no need to force learners into one specific technology.
 
-## 8. Nội dung thông báo: đủ để hành động, không tiết lộ bí mật
+## 8. Notification Content: Actionable Without Leaking Secrets
 
-Một cảnh báo hữu ích nên trả lời:
+A helpful alert should answer:
 
-- **Điều gì đã xảy ra?** Thêm passkey, đổi số khôi phục, reset MFA hoặc thu hồi yếu tố.
-- **Tài khoản nào bị ảnh hưởng?** Tên dịch vụ và định danh tài khoản được che bớt khi thích hợp.
-- **Khi nào?** Thời điểm kèm múi giờ rõ ràng, tránh mơ hồ “vừa nãy”.
-- **Có bao nhiêu/phương tiện nào?** Tên hiển thị thiết bị hoặc loại phương thức ở mức an toàn, không cần công bố dữ liệu định danh phần cứng nhạy cảm.
-- **Nếu không phải người dùng thực hiện thì làm gì?** Một đường báo cáo sự cố rõ ràng, có thể tự kiểm tra từ ứng dụng chính thức.
-- **Có cần hành động khi thay đổi hợp lệ không?** Thường chỉ cần rà soát, không phải nhập OTP để “xác nhận cảnh báo”.
+- **What happened?** Passkey added, recovery number changed, MFA reset, or factor revoked.
+- **Which account was affected?** Service name and masked account identifier where appropriate.
+- **When?** Timestamp with an explicit time zone, avoiding vague phrasing like "just now."
+- **How many / which method?** Safe display name of device or method type without publishing sensitive hardware identifiers.
+- **What if the user did not do it?** A clear incident reporting path, verifiable directly from the official app.
+- **Is action needed if legitimate?** Usually only review—no need to enter an OTP to "acknowledge the alert."
 
-**Không đưa vào thông báo:**
+**Never include in notifications:**
 
-- Seed TOTP, URI `otpauth://`, ảnh QR đăng ký.
-- Mã OTP, PIN, recovery code, private key, token phiên.
-- Liên kết chứa token có quyền đăng nhập hoặc vô hiệu hóa MFA.
-- Dữ liệu cá nhân, ID thiết bị hoặc địa chỉ IP đầy đủ khi không cần thiết.
+- TOTP seeds, `otpauth://` URIs, enrollment QR images.
+- OTPs, PINs, recovery codes, private keys, session tokens.
+- Links containing tokens capable of signing in or disabling MFA.
+- Unnecessary personal data, device IDs, or full IP addresses.
 
-### Mẫu thông báo dễ hiểu
+### Clear Notification Example
 
-> **Thông báo bảo mật: Đã thêm phương tiện xác thực**
+> **Security Alert: Authentication Method Added**
 >
-> Một passkey mới vừa được thêm vào tài khoản **a•••@example.test** trên dịch vụ Example Portal lúc **09:42 ngày 15/04/2030 (UTC+7)**.
+> A new passkey was added to account **a•••@example.test** on Example Portal at **09:42 on 2030-04-15 (UTC+7)**.
 >
-> Nếu bạn thực hiện thao tác này, không cần làm gì thêm. Nếu **không phải bạn**, hãy mở ứng dụng hoặc website chính thức của Example Portal từ địa chỉ bạn đã biết, vào **Bảo mật → Hoạt động tài khoản**, chọn **Báo cáo thay đổi trái phép**, hoặc liên hệ bộ phận hỗ trợ theo số trên trang chính thức.
+> If you performed this action, no further steps are needed. If **this was not you**, open the official Example Portal app or website at the address you know, go to **Security -> Account Activity**, select **Report Unauthorized Change**, or contact support via the number listed on the official page.
 >
-> Chúng tôi **không yêu cầu** bạn gửi mật khẩu, OTP, mã khôi phục hoặc PIN để xác minh thông báo.
+> We **never ask** you to send your password, OTP, recovery codes, or PIN to verify an alert.
 
-*Các tên và thời gian trên chỉ là ví dụ minh họa*. Thông báo không nên khiến người dùng phải bấm một đường link lạ mới có thể xem tình trạng tài khoản.
+*Names and timestamps above are illustrative examples only.* Notifications must not force users to click an unfamiliar link just to view account status.
 
-## 9. Chống giả mạo cảnh báo và lừa đảo qua liên kết
+## 9. Anti-Spoofing and Link Phishing Defenses
 
-Kẻ tấn công có thể gửi **cảnh báo MFA giả** để dẫn người dùng tới trang phishing: “Có thiết bị lạ, bấm ngay để khóa tài khoản”. Thiết kế cảnh báo thật cần tránh tạo thói quen nguy hiểm.
+Attackers can send **fake MFA alerts** to lure users to phishing sites: "Unfamiliar device detected, click immediately to lock account." Real alerts must avoid fostering dangerous habits.
 
-### Nguyên tắc UX và nội dung
+### UX and Content Principles
 
-- Không yêu cầu nhập **mật khẩu/OTP/PIN** vào form mở ra từ email hoặc tin nhắn bất thường.
-- Ưu tiên hướng dẫn người dùng **tự mở ứng dụng hoặc gõ địa chỉ dịch vụ đã biết** để xem hoạt động.
-- Nếu có liên kết, dùng tên miền chính thức được quản lý và không chứa credential bí mật; không dùng dịch vụ rút gọn liên kết khó kiểm chứng.
-- Có mục **“Lịch sử thông báo bảo mật”** trong tài khoản để đối chiếu thông báo nhận được, đồng thời tránh phụ thuộc hoàn toàn vào phiên đang nghi bị chiếm.
-- Với email doanh nghiệp, xác thực miền gửi và cấu hình chống giả mạo phù hợp; **SPF/DKIM/DMARC chỉ giảm một số rủi ro email**, không bảo đảm mọi email hiển thị tên thương hiệu đều thật.
-- Truyền đạt trước cho người dùng **những gì bộ phận hỗ trợ không bao giờ yêu cầu**: mật khẩu, seed, recovery code hay mã OTP hiện tại.
+- Never ask users to enter **passwords/OTPs/PINs** into forms opened from unusual emails or messages.
+- Prioritize instructing users to **open the app themselves or type the known service address** to view activity.
+- If including links, use official managed domains without secret credentials; never use hard-to-verify URL shorteners.
+- Provide a **"Security Notification History"** section inside the account to cross-check received alerts, while avoiding complete reliance on a suspected-hijacked session.
+- For corporate email, authenticate sending domains and configure anti-spoofing appropriately; **SPF/DKIM/DMARC reduce only certain email risks**, never guaranteeing every brand-displaying email is genuine.
+- Communicate upfront **what support will never ask for**: passwords, seeds, recovery codes, or live OTPs.
 
-**Không tạo nút “Xác nhận đây là tôi” trong email rồi coi một lần nhấp là bằng chứng đủ để giữ nguyên authenticator.** Nếu dịch vụ cần phê duyệt theo chính sách, phải thực hiện một **nghi thức xác thực phù hợp** với account và rủi ro; thông báo đơn thuần không đủ.
+**Never put a "Confirm this was me" button in an email and treat one click as sufficient proof to keep an authenticator.** If policy requires approval, perform an **authentication ceremony suited** to the account and risk; an alert alone is insufficient.
 
-## 10. Trường hợp kênh cũ đã bị mất hoặc không thể nhận thông báo
+## 10. When the Old Channel Is Lost or Unable to Receive Alerts
 
-Không phải lúc nào kênh cũ cũng tồn tại: người dùng có thể bị mất điện thoại, đổi chủ số điện thoại, mất quyền truy cập email hoặc không có kênh liên hệ nào đã được xác minh.
+Old channels do not always remain available: users may lose phones, have phone numbers reassigned, lose email access, or lack any previously verified contact channel.
 
-**Quyết định đúng tùy mức rủi ro**, không phải “gửi vào kênh mới là xong”.
+**The right decision depends on risk**, not "just send to the new channel and done."
 
-| Tình huống | Cách tiếp cận |
+| Scenario | Approach |
 | --- | --- |
-| Mất điện thoại nhưng email cũ còn tin cậy | Cảnh báo qua email và sử dụng quy trình recovery riêng để bind thiết bị mới |
-| Email cũ không truy cập được, còn khóa bảo mật dự phòng | Xác thực bằng khóa dự phòng và sử dụng kênh cũ khác đã đăng ký nếu có |
-| Đổi email cùng lúc mất thiết bị | Quy trình khôi phục có tăng cường xác minh, ghi log và thông báo tới mọi kênh cũ còn hợp lệ |
-| Không có kênh cũ nào | Dùng cơ chế hỗ trợ/kiểm tra danh tính được phê duyệt; xét hạn chế thay đổi có rủi ro cao |
-| Kênh cũ bị nghi chiếm | Không tin chỉ kênh đó để khẳng định thay đổi hợp lệ; cân nhắc kênh độc lập và ứng cứu |
-| Tài khoản mới đăng ký yếu tố đầu tiên | Phải kiểm chứng danh tính/kênh ban đầu theo chính sách; thông báo qua những kênh đáng tin có sẵn |
+| Lost phone yet old email remains trusted | Alert via email and use a dedicated recovery flow to bind new device |
+| Old email inaccessible, backup security key remains | Authenticate with backup key and use another pre-registered old channel if available |
+| Changed email simultaneously with device loss | Recovery flow with heightened verification, logging, and alerts to all remaining valid old channels |
+| No old channel exists | Use approved support/identity verification mechanisms; consider restricting high-risk changes |
+| Old channel suspected compromised | Do not trust that channel alone to confirm valid changes; consider independent channels and response |
+| New account enrolling first factor | Verify initial identity/channel per policy; notify via available trusted channels |
 
-**Không thể đòi một kênh cũ “độc lập tuyệt đối” trong mọi trường hợp.** Điều cần thiết là tổ chức nhận diện rõ mức tin cậy, có phương án phục hồi khi không còn kênh cũ và **không tự tuyên bố đã thông báo đầy đủ** khi tất cả lần gửi đều thất bại.
+**You cannot demand an "absolutely independent" old channel in every case.** What matters is clearly recognizing trust levels, having recovery plans when old channels vanish, and **never claiming full notification** when all delivery attempts fail.
 
-## 11. Thay đổi đồng thời email, điện thoại và passkey
+## 11. Simultaneous Changes to Email, Phone, and Passkey
 
-Đây là ca quan trọng trong mô hình đe dọa.
+This is a critical case in the threat model.
 
-**Kịch bản:** kẻ tấn công đã chiếm phiên. Họ đổi email khôi phục sang địa chỉ của mình, gắn passkey mới, sau đó xóa khóa cũ.
+**Scenario:** an attacker hijacks a session. They change the recovery email to their own address, bind a new passkey, and then delete the old key.
 
-Nếu hệ thống mỗi lần lại đọc **kênh liên hệ hiện tại** để gửi thông báo, cảnh báo về passkey có thể chỉ đến **địa chỉ của kẻ tấn công**.
+If the system reads **current contact channels** each time to send alerts, the passkey alert may go only to **the attacker's address**.
 
-### Thiết kế giảm rủi ro
+### Risk-Reducing Design
 
-1. Trước thay đổi nhạy cảm, lưu/định danh các kênh cảnh báo **đã được xác minh trước chuỗi thay đổi**, theo chính sách retention phù hợp.
-2. Không để người có một phiên bảo đảm thấp **đổi kênh khôi phục rồi ngay lập tức dùng kênh mới để phê duyệt thêm authenticator khác**.
-3. Yêu cầu **reauthentication/step-up** trước khi sửa các yếu tố tin cậy.
-4. Cân nhắc giới hạn thay đổi liên tiếp, kiểm tra rủi ro hoặc giữ tạm một số quyền nhạy cảm trong cửa sổ bảo vệ khi phù hợp.
-5. Gửi thông báo tới **kênh cũ**, đồng thời ghi sự kiện thay đổi kênh; không chỉ gửi về kênh mới.
-6. Nếu người dùng báo không phải mình, ưu tiên ngăn thêm thay đổi và bắt đầu ứng cứu, không giao toàn bộ quyền xử lý cho phiên đang nghi bị chiếm.
+1. Prior to sensitive changes, snapshot/identify alert channels **verified before the chain of changes**, subject to appropriate retention policy.
+2. Never let a low-assurance session **change a recovery channel and immediately use that new channel to approve adding another authenticator**.
+3. Require **reauthentication/step-up** before modifying trust anchors.
+4. Consider throttling consecutive changes, running risk checks, or temporarily holding sensitive privileges during a protection window when appropriate.
+5. Send alerts to **the old channel** while logging the channel-change event—never send solely to the new channel.
+6. If the user reports unauthorized activity, prioritize blocking further changes and starting response, never handing full control to the suspected-hijacked session.
 
-**Đây là lý do không nên để người vừa thay kênh liên hệ có toàn quyền quyết định thông báo đi đâu ngay lập tức.**
+**This is why someone who just changed contact channels must never immediately hold total control over where alerts go.**
 
-## 12. Khi người dùng chọn “Không phải tôi”
+## 12. When the User Selects "Not Me"
 
-Một thông báo chỉ hữu ích nếu người nhận có cách báo cáo và tổ chức **thực sự xử lý**.
+An alert is useful only if the recipient has a way to report and the organization **genuinely acts on it**.
 
-### Luồng ứng cứu tối thiểu
+### Minimum Response Flow
 
 ```mermaid
 flowchart TD
-    A["Người dùng nhận cảnh báo"] --> B{"Có phải họ thực hiện?"}
-    B -->|"Có"| C["Đối chiếu hoạt động, không cần gửi bí mật"]
-    B -->|"Không"| D["Báo cáo qua kênh chính thức"]
-    D --> E["Tạo sự kiện nghi chiếm tài khoản"]
-    E --> F["Xác minh người báo qua kênh đáng tin"]
-    F --> G["Đánh giá hạn chế truy cập/thu hồi phiên"]
-    G --> H["Rà soát authenticator và recovery"]
-    H --> I["Thu hồi yếu tố trái phép + khôi phục an toàn"]
-    I --> J["Thông báo kết quả, audit, hậu kiểm"]
+    A["User receives alert"] --> B{"Did they perform it?"}
+    B -->|"Yes"| C["Verify activity; no need to send secrets"]
+    B -->|"No"| D["Report via official channel"]
+    D --> E["Create suspected account takeover incident"]
+    E --> F["Verify reporter via trusted channel"]
+    F --> G["Evaluate access limits / session revocation"]
+    G --> H["Audit authenticators and recovery"]
+    H --> I["Revoke unauthorized factors + recover safely"]
+    I --> J["Notify outcome, audit, post-check"]
 ```
 
-Trong quá trình này, tổ chức nên:
+During this process, the organization should:
 
-- Đánh giá **khóa tạm thời thao tác nhạy cảm**, yêu cầu xác thực lại và thu hồi phiên/token đang có nguy cơ.
-- Kiểm tra **authenticator mới, kênh khôi phục, thiết bị tin cậy và quyền quản trị** vừa thay đổi.
-- Không tin phiên bị nghi chiếm như nguồn xác minh duy nhất khi người dùng yêu cầu khôi phục.
-- Thu hồi credential nghi trái phép **sau khi xác định được phạm vi và phương án bảo vệ hợp lệ**, tránh gây mất truy cập không cần thiết.
-- Ghi sự kiện, người xử lý, thời điểm và kết quả, nhưng không lưu bí mật đăng nhập.
-- Cảnh báo chủ tài khoản qua kênh còn tin cậy về kết quả xử lý.
+- Evaluate **temporarily locking sensitive actions**, requiring reauthentication, and revoking at-risk sessions/tokens.
+- Inspect recently changed **new authenticators, recovery channels, trusted devices, and admin rights**.
+- Never trust the suspected-hijacked session as sole verification when the user requests recovery.
+- Revoke suspected unauthorized credentials **after determining scope and valid protection options**, avoiding needless lockout.
+- Log events, handler, timestamp, and outcome without storing login secrets.
+- Alert the account owner via remaining trusted channels about the resolution outcome.
 
-**Một cú nhấp “Không phải tôi” không nên tự động xóa mọi authenticator mà không kiểm tra**, vì kẻ tấn công có thể dùng chính luồng báo cáo để gây từ chối dịch vụ. Nó là **tín hiệu sự cố có ưu tiên cao**, dẫn tới cơ chế bảo vệ/kiểm tra thích hợp.
+**A single click on "Not me" should not automatically wipe all authenticators without checks**, as attackers could abuse the reporting link itself for denial of service. It is a **high-priority incident signal** triggering appropriate protective checks.
 
-## 13. Lỗi gửi thông báo: không được im lặng coi là thành công
+## 13. Delivery Failures: Never Silently Treat Them as Success
 
-Các lỗi thường gặp:
+Common failures:
 
-- Email bị trả lại (bounce), bị chặn hoặc đi vào thư rác.
-- Số điện thoại không còn thuộc người dùng hoặc thiết bị offline.
-- Push token không còn hiệu lực sau đổi máy.
-- Dịch vụ thông báo/queue bị gián đoạn.
-- Hệ thống kiểm soát gửi bị rate limit.
-- Thông báo được tạo trong giao diện nhưng không được thực sự gửi.
+- Email bounced, blocked, or filtered to spam.
+- Phone number no longer belongs to user, or device is offline.
+- Push token invalid after device swap.
+- Notification service/queue interrupted.
+- Outbound system hit rate limits.
+- Notification generated in UI yet never actually sent.
 
-Một triển khai cần có **trạng thái vận chuyển rõ**:
+An implementation needs **explicit delivery states**:
 
-| Trạng thái | Ý nghĩa đúng |
+| State | True Meaning |
 | --- | --- |
-| `EVENT_RECORDED` | Hệ thống đã ghi nhận thay đổi cần cảnh báo |
-| `QUEUED` | Thông báo đã được nhận vào cơ chế xử lý |
-| `SENT` | Thành phần gửi báo đã chuyển thông điệp tới nhà cung cấp/kênh |
-| `DELIVERY_FAILED` | Có lỗi chuyển phát đã biết |
-| `DELIVERED` nếu nhà cung cấp hỗ trợ | Có tín hiệu chuyển phát, **không chứng minh người chủ tài khoản đã đọc** |
-| `ACKNOWLEDGED` nếu có luồng xác minh | Người dùng đã phản hồi qua cơ chế được thiết kế, **không tự tương đương MFA** |
+| `EVENT_RECORDED` | System recorded a change requiring an alert |
+| `QUEUED` | Notification entered the delivery pipeline |
+| `SENT` | Sender handed message to provider/channel |
+| `DELIVERY_FAILED` | Known delivery error occurred |
+| `DELIVERED` if provider supports | Delivery signal exists; **does not prove account owner read it** |
+| `ACKNOWLEDGED` if verification flow exists | User responded via designed mechanism; **not automatically equivalent to MFA** |
 
-Các tên trạng thái trên là **mẫu khái niệm**, không phải giao thức bắt buộc.
+These state names are **conceptual examples**, not a mandatory protocol.
 
-### Khi gửi thất bại
+### When Delivery Fails
 
-- Thử lại theo chính sách có **backoff** và chống gửi trùng vô hạn.
-- Thử kênh dự phòng **được đăng ký từ trước** khi phù hợp.
-- Cảnh báo đội vận hành với tài khoản/nhóm rủi ro cao nếu thông báo quan trọng không gửi được.
-- Có quy trình xử lý backlog và đối soát sự kiện thay đổi với sự kiện thông báo.
-- Ghi nhận thất bại; không tự đánh dấu người dùng đã được cảnh báo.
+- Retry per policy with **backoff** and protection against infinite duplicate sends.
+- Try **pre-registered** backup channels when appropriate.
+- Alert operations for high-risk accounts/groups if critical notifications fail to deliver.
+- Maintain backlog handling and reconciliation between change events and notification events.
+- Record failures; never mark the user as alerted when delivery failed.
 
-Không phải mọi thông báo lỗi đều phải **hoàn tác ngay thay đổi**: có thể người dùng hợp lệ mất kênh cũ và cần recovery. Hệ thống phải quyết định dựa trên **mức rủi ro và chính sách thay đổi**, không tùy tiện.
+Not every failed notification requires **immediately rolling back the change**: a legitimate user might simply have lost their old channel and need recovery. Decide based on **risk level and change policy**, never arbitrarily.
 
-## 14. Tránh gửi trùng, mất sự kiện và cảnh báo quá tải
+## 14. Preventing Duplicates, Dropped Events, and Alert Fatigue
 
-Một giao dịch thay đổi MFA có thể được thử lại hoặc cập nhật qua nhiều hệ thống. Cần quản lý quan hệ giữa **sự kiện gốc** và **thông báo**.
+An MFA change transaction may be retried or updated across multiple systems. Manage the relationship between **source events** and **notifications**.
 
-Những kiểm soát hữu ích:
+Helpful controls:
 
-- Mỗi sự kiện có **ID duy nhất**, ID tài khoản, loại thay đổi, thời gian và kết quả.
-- Một yêu cầu gửi lại không tạo vô hạn cảnh báo giống nhau; dùng **idempotency** cho việc phát sự kiện khi thích hợp.
-- Không gộp mất dấu các sự kiện **nguy hiểm khác nhau** chỉ để giảm số lượng thông báo. Ví dụ “đổi email” và “thêm passkey” cần truy vết độc lập.
-- Giới hạn số thông báo được phép phát sinh trong trường hợp spam, đồng thời **không làm mất cảnh báo bảo mật thực sự**.
-- Có cơ chế đối soát khi hàng đợi lỗi, ứng dụng crash hoặc sự kiện đến không đúng thứ tự.
-- Với tài khoản đặc quyền, cảnh báo tới kênh giám sát phù hợp và bảo đảm có người nhận xử lý.
+- Each event has a **unique ID**, account ID, change type, timestamp, and outcome.
+- Retries must not spawn infinite identical alerts; use **idempotency** for event emission where appropriate.
+- Do not merge away **distinct dangerous events** just to reduce alert counts. For example, "email changed" and "passkey added" need independent tracking.
+- Cap notification floods during spam bursts without **dropping genuine security alerts**.
+- Reconcile events when queues fail, apps crash, or events arrive out of order.
+- For privileged accounts, route alerts to appropriate monitoring channels and ensure an owner responds.
 
-**Tính kịp thời phải được đo**, nhưng không có một ngưỡng thời gian hợp lý cho mọi hệ thống. Tổ chức nên đặt mục tiêu xử lý theo mức rủi ro và năng lực gửi của từng kênh.
+**Timeliness must be measured**, yet no single time threshold fits every system. Organizations should set SLA targets aligned with risk and each channel's delivery capacity.
 
-## 15. Kiểm toán: ghi sự thật, không ghi bí mật
+## 15. Auditing: Record Facts, Not Secrets
 
-Một sự kiện thay đổi yếu tố thường cần tối thiểu:
+A factor-change event typically needs at minimum:
 
-| Nhóm thông tin | Ví dụ không nhạy cảm |
+| Information Group | Non-Sensitive Example |
 | --- | --- |
-| **Ai bị ảnh hưởng?** | Account ID/subject ID |
-| **Ai hoặc luồng nào thực hiện?** | User session, help desk agent, admin action |
-| **Đã thay đổi gì?** | `PASSKEY_ADDED`, `TOTP_REMOVED`, `RECOVERY_EMAIL_CHANGED` |
-| **Khi nào?** | Thời điểm có múi giờ chuẩn |
-| **Yếu tố nào?** | Credential ID nội bộ/nhãn an toàn, không phải private key |
-| **Kiểm soát đã áp dụng?** | Step-up required/met, approval decision |
-| **Kết quả?** | Thành công, thất bại, bị chặn |
-| **Thông báo?** | Kênh đã chọn từ trước, trạng thái gửi, mã sự kiện liên kết |
-| **Phản ứng người dùng?** | Đã báo cáo, đang điều tra, đã xử lý |
-| **Thu hồi?** | ID quyết định và thời điểm revoke khi cần |
+| **Who was affected?** | Account ID / subject ID |
+| **Who or which flow acted?** | User session, helpdesk agent, admin action |
+| **What changed?** | `PASSKEY_ADDED`, `TOTP_REMOVED`, `RECOVERY_EMAIL_CHANGED` |
+| **When?** | Timestamp with standard time zone |
+| **Which factor?** | Internal credential ID / safe label, never private key |
+| **Controls applied?** | Step-up required/met, approval decision |
+| **Outcome?** | Success, failure, blocked |
+| **Notification?** | Pre-selected channel, delivery status, linked event ID |
+| **User response?** | Reported, under investigation, resolved |
+| **Revocation?** | Decision ID and revocation timestamp when needed |
 
-**Không ghi:** mã OTP, seed TOTP, PIN, recovery code, khóa riêng, session token hoặc nội dung QR. Log có thể chứa địa chỉ email/số điện thoại là dữ liệu cá nhân; cần **giới hạn truy cập, retention và che bớt thông tin** theo chính sách.
+**Never log:** OTP codes, TOTP seeds, PINs, recovery codes, private keys, session tokens, or QR contents. Logs may hold emails/phone numbers that constitute personal data; **restrict access, retention, and mask details** per policy.
 
-Ngoài ra:
+Additionally:
 
-- Giữ nhật ký có khả năng chống sửa/xóa trái phép.
-- Tách quyền **xem log** khỏi quyền **reset MFA** khi phù hợp.
-- Đảm bảo thao tác của help desk cũng tạo sự kiện kiểm toán.
-- Có thể tương quan sự kiện thay đổi với thông báo và ticket ứng cứu.
+- Protect logs against unauthorized tampering/deletion.
+- Separate **log-viewing** permissions from **MFA-reset** permissions when appropriate.
+- Ensure helpdesk actions also generate audit events.
+- Correlate change events with notifications and incident tickets.
 
-**Chỉ có log “email_sent = true” không chứng minh chủ tài khoản đã biết về sự kiện.** Cần giữ đúng mức khẳng định của từng trạng thái vận chuyển.
+**A log entry `email_sent = true` alone does not prove the account owner knows about the event.** Keep assertions accurate for each delivery state.
 
-## 16. Rủi ro quyền riêng tư và khả năng tiếp cận
+## 16. Privacy and Accessibility Risks
 
-Thông báo độc lập **không được biến thành tiết lộ thông tin bảo mật**:
+Independent notifications **must not become security or privacy leaks**:
 
-- Thông điệp trên màn hình khóa có thể bị người đứng gần đọc.
-- Email hoặc SMS có thể được lưu trên thiết bị gia đình dùng chung.
-- Cảnh báo nêu địa chỉ IP/vị trí có thể không chính xác và tạo rủi ro riêng tư.
-- Người dùng có thể không có smartphone, không nhận SMS khi chuyển vùng hoặc không thể xem thông báo ngay.
-- Người dùng có thể không phân biệt được các cảnh báo nhiều màu hoặc chỉ có đường phản hồi bằng thao tác khó dùng.
+- Lock-screen previews can be read by bystanders.
+- Email or SMS may sit on shared family devices.
+- Alerts exposing IP addresses/locations can be inaccurate and create privacy risks.
+- Users may lack smartphones, lose SMS reception while roaming, or be unable to view alerts immediately.
+- Users may struggle to distinguish color-only alerts or rely on difficult response steps.
 
-**Thực hành tốt:** dùng ngôn ngữ rõ, dễ tiếp cận, nội dung tối thiểu, cách báo cáo thay thế và không bắt buộc truy cập kênh duy nhất mà người dùng đã mất. Với tài khoản có đặc quyền, các chi tiết điều tra sâu hơn nên xem qua kênh quản trị được xác thực, không nhồi vào email ngoài.
+**Good practice:** clear, accessible language, minimal content, alternative reporting paths, and never forcing access to the single channel the user just lost. For privileged accounts, deeper investigation details belong inside authenticated admin consoles rather than crammed into external emails.
 
-## 17. Quy định theo mức rủi ro và loại tài khoản
+## 17. Tiering by Risk Level and Account Type
 
-| Nhóm sự kiện | Tần suất/ưu tiên cảnh báo gợi ý | Kiểm soát bổ sung |
+| Event Group | Suggested Alert Priority / Cadence | Additional Controls |
 | --- | --- | --- |
-| Đăng ký authenticator đầu tiên | Thông báo sau khi đăng ký hợp lệ | Kiểm tra danh tính ban đầu và kênh liên hệ |
-| Thêm yếu tố mới trên tài khoản thường | Cảnh báo sớm qua kênh cũ | Step-up, lịch sử bảo mật |
-| Thêm yếu tố mới trên tài khoản quản trị | Cảnh báo ưu tiên cao, kênh độc lập và giám sát | Hạn chế phiên/quyền và phê duyệt tùy policy |
-| Đổi email/số khôi phục | Cảnh báo tới kênh **trước thay đổi** | Xác minh lại và kiểm soát thay đổi liên tiếp |
-| Tắt toàn bộ MFA/xóa yếu tố cuối | Cảnh báo ưu tiên rất cao; có thể không cho phép | Step-up, chính sách không hạ bảo đảm |
-| Reset MFA qua help desk | Cảnh báo và log có actor | Quy trình xác minh, phân quyền và approval |
-| Thu hồi yếu tố do người dùng báo mất | Thông báo tình trạng và kết quả | Đánh giá session/token, phương thức thay thế |
+| Enrolling first authenticator | Alert after valid enrollment | Initial identity and contact channel checks |
+| Adding new factor on general account | Prompt alert via old channel | Step-up, security history |
+| Adding new factor on admin account | High-priority alert, independent channel, monitoring | Session/privilege limits and approval per policy |
+| Changing recovery email/number | Alert to **pre-change** channel | Re-verification and throttling sequential changes |
+| Disabling all MFA / deleting final factor | Very high-priority alert; may disallow | Step-up, no assurance-downgrade policy |
+| MFA reset via helpdesk | Alert and log with actor | Verification workflow, separation of duties, approval |
+| Factor revoked due to user loss report | Status and outcome alert | Evaluate sessions/tokens, replacement method |
 
-Đây là **mẫu phân tầng**, không phải thời hạn hoặc nghĩa vụ pháp lý chung. Những sự kiện rủi ro rất cao nên được xem xét **ngăn chặn trước khi thực hiện**, không chỉ tăng số cảnh báo sau đó.
+This is a **tiering model**, not universal deadlines or legal mandates. Very high-risk events should be considered for **pre-execution prevention**, not merely increasing post-event alerts.
 
-## 18. Tình huống thực tế: đổi email rồi thêm passkey lạ
+## 18. Real-World Scenario: Changing Email Then Adding an Unfamiliar Passkey
 
-**Giả định:** một dịch vụ gửi thông báo bảo mật tới email đang lưu trong hồ sơ. Kẻ tấn công lấy được phiên còn hiệu lực, đổi email từ địa chỉ A sang B của họ rồi thêm passkey mới.
+**Assumption:** a service sends security alerts to the email currently in the profile. An attacker steals a valid session, switches email from address A to their address B, and adds a new passkey.
 
-### Thiết kế yếu
+### Weak Design
 
-1. Email cập nhật được đổi ngay lập tức thành B.
-2. Thông báo “Đã đổi email” gửi tới B.
-3. Thông báo “Đã thêm passkey” cũng gửi tới B.
-4. Chủ tài khoản ở địa chỉ A không nhận được gì.
+1. Updated email immediately switches to B.
+2. "Email changed" alert goes to B.
+3. "Passkey added" alert also goes to B.
+4. Account owner at address A receives nothing.
 
-**Kết quả:** có nhật ký “đã gửi email” nhưng **không có cảnh báo hữu ích đến chủ tài khoản thật**.
+**Outcome:** logs show "email sent," yet **no useful warning reaches the real account owner**.
 
-### Thiết kế được cải thiện
+### Improved Design
 
-1. Trước thao tác, dịch vụ yêu cầu **reauthentication/step-up** phù hợp.
-2. Khi email bị đổi, dịch vụ ghi nhận **kênh A đã xác minh trước thay đổi** trong dữ liệu phục vụ cảnh báo, với kiểm soát quyền/retention.
-3. Sự kiện đổi email được gửi tới A; email B chỉ được dùng cho thủ tục xác minh kênh mới.
-4. Nếu có yêu cầu thêm passkey ngay sau đó, dịch vụ đánh giá **chuỗi thay đổi nhạy cảm** và không chỉ dựa vào B để gửi cảnh báo.
-5. Người dùng nhận thông báo tại A có thể truy cập ứng dụng qua đường chính thức và chọn **“Không phải tôi”**.
-6. Dịch vụ/đội hỗ trợ tiến hành xác minh, thu hồi credential trái phép, rà soát phiên và khôi phục kênh tin cậy theo quy trình.
+1. Prior to action, the service requires appropriate **reauthentication/step-up**.
+2. When email changes, the service records **pre-change verified channel A** in alerting records with proper access/retention controls.
+3. The email-change event goes to A; email B is used only for verifying the new channel.
+4. If a passkey-addition request immediately follows, the service evaluates **the chain of sensitive changes** and does not rely solely on B for alerts.
+5. The user receiving notice at A can access the app via the official path and choose **"Not me."**
+6. Service/support verifies, revokes unauthorized credentials, audits sessions, and restores trusted channels per workflow.
 
-**Giới hạn:** nếu A cũng đã bị kẻ tấn công chiếm, cảnh báo có thể vẫn không đến người dùng thật. Vì vậy cần phương án phát hiện bổ sung và chính sách ngăn thay đổi mức rủi ro cao.
+**Limitation:** if A was also compromised by the attacker, alerts still might not reach the real user. Thus additional detection mechanisms and policies blocking high-risk changes are necessary.
 
-## 19. Các ca kiểm thử phải có
+## 19. Essential Test Cases
 
-Chỉ kiểm thử trên **tài khoản và môi trường được ủy quyền**. Không gây thay đổi MFA trên tài khoản của người khác.
+Test only on **authorized accounts and environments**. Never alter MFA on someone else's account.
 
-| Ca thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Thêm passkey hợp lệ | Thông báo đúng sự kiện tới kênh đã tin cậy trước thay đổi |
-| Đổi email A → B | Cảnh báo về thay đổi được gửi tới A, không chỉ B |
-| Đổi email rồi ngay lập tức thêm TOTP/passkey | Kênh B mới không tự trở thành kênh cảnh báo duy nhất |
-| Xóa yếu tố cuối hoặc hạ MFA trái policy | Bị ngăn; có log/cảnh báo phù hợp |
-| Help desk reset MFA | Có audit actor, thông báo tới chủ tài khoản qua kênh độc lập |
-| Phiên bị chiếm thêm yếu tố | Bị chặn bởi step-up hoặc dẫn tới sự kiện phát hiện và ứng cứu |
-| Kênh email cũ bị bounce | Ghi lỗi, áp dụng phương án khác, không đánh dấu “đã đọc” |
-| Push token hết hạn | Có trạng thái lỗi và cách fallback phù hợp |
-| Mất kết nối nhà cung cấp thông báo | Sự kiện không bị mất, có thử lại/đối soát |
-| Gửi trùng event | Không tạo vô hạn cảnh báo hoặc làm mất nội dung cần thiết |
-| Hai thao tác diễn ra sát nhau | Hai sự kiện vẫn được ghi nhận đúng thứ tự/ngữ cảnh |
-| Người dùng báo “Không phải tôi” | Tạo luồng ứng cứu, không yêu cầu gửi mật khẩu/OTP |
-| Người lạ lạm dụng nút báo cáo | Không tự xóa toàn bộ MFA nếu chưa có kiểm tra |
-| Thu hồi passkey lạ | Credential không còn được chấp nhận; session được xử lý đúng policy |
-| Email cảnh báo giả | Người dùng có cách đối chiếu qua ứng dụng/địa chỉ chính thức |
-| Tài khoản mới chưa có kênh cũ | Quy trình enrollment/định danh ban đầu đủ an toàn |
-| Tài khoản quản trị phát sinh thay đổi MFA | Cảnh báo tới đội giám sát phù hợp và có owner xử lý |
+| Valid passkey added | Correct event alert sent to channel trusted prior to change |
+| Email changed A -> B | Change alert sent to A, not solely B |
+| Email changed then immediately adds TOTP/passkey | New channel B does not become sole alert channel |
+| Deleting final factor or downgrading MFA against policy | Blocked; appropriate log/alert recorded |
+| Helpdesk resets MFA | Actor audited; account owner notified via independent channel |
+| Hijacked session adds factor | Blocked by step-up or triggers detection and response event |
+| Old email channel bounces | Error logged, fallback applied, never marked "read" |
+| Push token expired | Error status recorded with appropriate fallback |
+| Notification provider disconnected | Event not lost; retry/reconciliation occurs |
+| Duplicate event emitted | Does not spawn infinite alerts or drop key details |
+| Two rapid consecutive actions | Both events recorded in proper order/context |
+| User reports "Not me" | Triggers incident workflow without asking for password/OTP |
+| Stranger abuses report button | Does not auto-delete all MFA without checks |
+| Unfamiliar passkey revoked | Credential rejected; sessions handled per policy |
+| Spoofed alert email | User has a way to verify via official app/address |
+| New account lacking old channel | Initial enrollment/identity workflow sufficiently secure |
+| Admin account experiences MFA change | Alert routed to monitoring team with assigned owner |
 
-**Tiêu chí đạt không chỉ là “notification đã được tạo”.** Cần kiểm chứng **đúng người nhận, đúng thời điểm, đúng loại sự kiện, nội dung không tiết lộ bí mật và phản ứng sự cố hoạt động**.
+**Pass criteria go beyond "notification created."** Verify **right recipient, right timing, right event type, no leaked secrets in content, and working incident response**.
 
-## 20. Chỉ số vận hành và phân công trách nhiệm
+## 20. Operational Metrics and Ownership
 
-Các chỉ số có thể theo dõi:
+Metrics to track:
 
-- Tỷ lệ thay đổi authenticator có sự kiện thông báo được tạo.
-- Tỷ lệ cảnh báo gửi thành công hoặc có lỗi chuyển phát đã biết, **phân biệt gửi với đọc**.
-- Độ trễ từ thay đổi đến khi hệ thống phát cảnh báo.
-- Tỷ lệ sự kiện liên quan tới **kênh khôi phục vừa bị đổi** và đã được cảnh báo qua kênh trước đó.
-- Số báo cáo “Không phải tôi” và thời gian xử lý.
-- Số cuộc tấn công bị phát hiện từ thông báo, kèm kết quả điều tra.
-- Tỷ lệ sự kiện thiếu kênh liên hệ còn tin cậy.
-- Tỷ lệ reset MFA qua help desk có đủ audit/approval.
-- Số trường hợp bị spam hoặc cảnh báo trùng quá mức.
+- Percentage of authenticator changes producing a notification event.
+- Rate of alerts delivered successfully vs. known delivery failures, **distinguishing sent from read**.
+- Latency from change to alert emission.
+- Rate of events involving **a recently changed recovery channel** alerted via the prior channel.
+- Count of "Not me" reports and resolution time.
+- Attacks detected from alerts, with investigation outcomes.
+- Rate of events lacking any remaining trusted contact channel.
+- Percentage of helpdesk MFA resets with complete audit/approval.
+- Incidents of spam or excessive duplicate alerts.
 
-**Trách nhiệm vận hành cần rõ**: nhóm danh tính sở hữu logic bind/revoke; nhóm truyền thông đảm bảo sự kiện được gửi; đội ứng cứu xử lý báo cáo trái phép; chủ sở hữu hệ thống quyết định tác động và biện pháp tạm thời; nhóm bảo mật kiểm tra risk policy.
+**Clear operational ownership:** identity team owns bind/revoke logic; messaging team ensures event delivery; incident response handles unauthorized reports; system owners decide impact and temporary controls; security team audits risk policy.
 
-Không dùng các chỉ số kiểu “100% email đã gửi” để tuyên bố tài khoản hoàn toàn an toàn.
+Never use metrics like "100% emails sent" to claim accounts are completely safe.
 
-## 21. Bài tập tự đánh giá
+## 21. Self-Assessment Exercises
 
-### Bài A — Cảnh báo vào kênh mới
+### Exercise A — Alerting the New Channel
 
-Một người đổi email khôi phục từ A sang B. Dịch vụ chỉ gửi “Đã đổi email” đến B.
+A user changes recovery email from A to B. The service sends "Email changed" only to B.
 
-**Câu hỏi:** Điểm yếu ở đâu?
+**Question:** Where is the weakness?
 
-**Đáp án:** Dịch vụ để thông tin **vừa thay đổi** quyết định nơi nhận thông báo cho chính thay đổi ấy. Kênh A đã xác minh trước thay đổi nên được xem xét là đường cảnh báo chính; B có thể nhận yêu cầu xác minh riêng.
+**Answer:** The service lets the **newly changed** detail decide where alerts go for that very change. Pre-change verified channel A should serve as the primary alert path; B may receive a separate verification request.
 
-### Bài B — Người dùng không đọc cảnh báo
+### Exercise B — User Does Not Read Alert
 
-Dịch vụ gửi email và không nhận phản hồi trong 24 giờ, nên kết luận “người dùng đã chấp thuận passkey mới”.
+The service sends an email, receives no reply within 24 hours, and concludes "the user approved the new passkey."
 
-**Câu hỏi:** Kết luận có hợp lệ không?
+**Question:** Is this conclusion valid?
 
-**Đáp án:** **Không.** Không phản hồi không phải bằng chứng chấp thuận, và việc gửi email không chứng minh đã đọc. Nếu chính sách yêu cầu phê duyệt, phải có **bằng chứng xác thực phù hợp** trước khi cho phép thay đổi hoặc hành động nhạy cảm.
+**Answer:** **No.** Non-response is not proof of consent, and sending an email does not prove it was read. If policy demands approval, **appropriate authentication proof** is required prior to permitting changes or sensitive actions.
 
-### Bài C — Email và phiên cùng bị chiếm
+### Exercise C — Both Email and Session Compromised
 
-Kẻ tấn công đã vào email và trình duyệt của người dùng. Dịch vụ gửi email cảnh báo khi có passkey mới.
+An attacker entered the user's email and browser. The service sends an alert email when a new passkey is added.
 
-**Câu hỏi:** Cảnh báo có chắc đến người chủ tài khoản thật không?
+**Question:** Is the alert guaranteed to reach the real account owner?
 
-**Đáp án:** Không. **Tính độc lập thực tế đã suy giảm** do hai kênh đều bị kiểm soát. Cần xem xét phương thức phát hiện khác, step-up, hạn chế thay đổi và quy trình ứng cứu.
+**Answer:** No. **Effective independence degraded** because both channels are controlled. Alternative detection methods, step-up, change restrictions, and incident response workflows are needed.
 
-### Bài D — Một cú bấm “Không phải tôi”
+### Exercise D — One-Click "Not Me"
 
-Dịch vụ cho phép bất kỳ ai nhấp link trong email cảnh báo để lập tức xóa mọi passkey khỏi tài khoản.
+The service lets anyone clicking a link in the alert email instantly wipe all passkeys from the account.
 
-**Câu hỏi:** Có vấn đề gì?
+**Question:** What is the problem?
 
-**Đáp án:** Có thể bị lạm dụng để gây mất truy cập hoặc hạ bảo đảm. Nút báo cáo nên khởi tạo **xử lý sự cố an toàn**, có xác minh và các biện pháp giới hạn rủi ro theo chính sách; không trao quyền xóa MFA vô điều kiện.
+**Answer:** It can be abused for denial of service or assurance downgrade. Report buttons should trigger **safe incident handling** with verification and risk-limiting controls per policy, not unconditional MFA deletion.
 
-### Bài E — Thông báo sau reset help desk
+### Exercise E — Notification After Helpdesk Reset
 
-Nhân viên hỗ trợ reset MFA, hệ thống chỉ lưu ticket và không gửi thông báo nào cho chủ tài khoản.
+Support staff reset MFA; the system only saves a ticket and sends no alert to the account owner.
 
-**Câu hỏi:** Thiếu lớp bảo vệ nào?
+**Question:** Which defense layer is missing?
 
-**Đáp án:** Thiếu **cảnh báo độc lập và cơ hội phát hiện reset trái phép**. Cần thông báo tới kênh còn tin cậy, audit actor và người phê duyệt, cùng quy trình xử lý khi chủ tài khoản phản đối.
+**Answer:** Missing **independent alerts and detection of unauthorized resets**. Notify remaining trusted channels, audit actor and approver, and provide a dispute workflow for the account owner.
 
-### Bài F — Tài khoản mới không có kênh cũ
+### Exercise F — New Account Without Old Channels
 
-Một người đăng ký tài khoản lần đầu, chưa có email/số điện thoại đã xác minh trước đó.
+Someone registers an account for the first time with no previously verified email/phone.
 
-**Câu hỏi:** Có thể áp dụng y nguyên quy tắc “gửi về kênh cũ” không?
+**Question:** Can the "send to old channel" rule apply verbatim?
 
-**Đáp án:** Không. Đây là bài toán **xác minh danh tính và enrollment ban đầu**. Cần thiết lập kênh đáng tin theo chính sách, không giả định một kênh độc lập đã tồn tại.
+**Answer:** No. This is an **initial identity proofing and enrollment** problem. Establish trusted channels per policy rather than assuming an independent channel already exists.
 
-## 22. Checklist hoàn thành thiết kế
+## 22. Design Completion Checklist
 
-- [ ] Có danh sách những sự kiện vòng đời MFA **bắt buộc cảnh báo**.
-- [ ] Phân biệt **thông báo** với **xác thực ngoài băng**, **step-up** và **chấp thuận thay đổi**.
-- [ ] Có phương thức xác định **kênh đã được xác minh trước thay đổi**.
-- [ ] Kênh mới không tự thay thế ngay kênh cảnh báo cũ trong chuỗi thay đổi nhạy cảm.
-- [ ] Đã đánh giá rủi ro kênh cũ bị mất, hết hạn hoặc bị chiếm.
-- [ ] Yêu cầu reauthentication/step-up cho thao tác thêm/xóa/thay yếu tố theo chính sách.
-- [ ] Thông báo phản ánh **trạng thái thật**: yêu cầu, hoàn tất hay thất bại.
-- [ ] Nội dung có **loại sự kiện, tài khoản, thời điểm, hướng dẫn báo cáo**.
-- [ ] Thông báo không chứa OTP, seed, QR, PIN, recovery code hoặc token.
-- [ ] Không bắt buộc người dùng nhấp link khó xác minh; có đường truy cập chính thức độc lập.
-- [ ] Có chống giả mạo tên miền/kênh gửi và hướng dẫn nhận diện phishing.
-- [ ] Có quy trình báo cáo **“Không phải tôi”** và phân công đội xử lý.
-- [ ] Quy trình báo cáo không tự xóa toàn bộ yếu tố khi chưa kiểm tra.
-- [ ] Có xử lý lỗi chuyển phát, thử lại, kênh dự phòng và đối soát sự kiện.
-- [ ] Không nhầm **SENT/DELIVERED** với **người dùng đã đọc/chấp thuận**.
-- [ ] Có event ID, correlation, audit actor và bằng chứng thu hồi.
-- [ ] Có chính sách cho thay email/số/thiết bị liên tiếp và tài khoản đặc quyền.
-- [ ] Có kiểm tra session/token sau khi phát hiện thay đổi trái phép.
-- [ ] Nội dung cảnh báo bảo vệ quyền riêng tư và hỗ trợ người dùng không có smartphone.
-- [ ] Đã kiểm thử cả trường hợp hợp lệ, trái phép, kênh hỏng, thông báo giả và thu hồi.
+- [ ] Maintain a list of MFA lifecycle events **mandating alerts**.
+- [ ] Distinguish **notifications** from **out-of-band authentication**, **step-up**, and **change approval**.
+- [ ] Mechanism exists to identify **channels verified prior to the change**.
+- [ ] New channels do not immediately replace old alert channels during sensitive change sequences.
+- [ ] Evaluated risks of old channels being lost, expired, or compromised.
+- [ ] Require reauthentication/step-up for adding/removing/replacing factors per policy.
+- [ ] Notifications reflect **true status**: requested, completed, or failed.
+- [ ] Content includes **event type, account, timestamp, reporting guide**.
+- [ ] Notifications omit OTPs, seeds, QRs, PINs, recovery codes, or tokens.
+- [ ] Never force clicking hard-to-verify links; provide an independent official access path.
+- [ ] Domain/sender anti-spoofing and phishing recognition guidance exist.
+- [ ] **"Not me"** reporting workflow and assigned response team exist.
+- [ ] Reporting workflow does not auto-wipe all factors without checks.
+- [ ] Delivery failure handling, retries, backup channels, and event reconciliation exist.
+- [ ] Never confuse **SENT/DELIVERED** with **user read/approved**.
+- [ ] Event IDs, correlation, actor auditing, and revocation evidence exist.
+- [ ] Policies cover consecutive email/phone/device changes and privileged accounts.
+- [ ] Session/token inspection occurs after unauthorized changes are detected.
+- [ ] Alert content protects privacy and supports users without smartphones.
+- [ ] Tested legitimate, unauthorized, broken-channel, spoofed-alert, and revocation cases.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Thông báo độc lập là lớp phát hiện và ứng cứu** cho thay đổi vòng đời MFA; không tự chứng minh yếu tố xác thực hay phê duyệt.
-- **Kênh vừa được tạo hoặc thay đổi không được là nơi duy nhất nhận cảnh báo về chính thay đổi ấy.**
-- **Kênh cũ đã xác minh từ trước** là điểm khởi đầu quan trọng, nhưng vẫn phải xét nguy cơ kênh cũ bị chiếm/mất.
-- **Thêm authenticator, đổi kênh recovery và reset qua help desk** là các sự kiện nhạy cảm cần phát hiện.
-- **Cảnh báo phải đến đúng ngữ cảnh và có hành động rõ**, không kèm OTP, seed hoặc đường dẫn gây phishing.
-- **“Không phải tôi” cần kích hoạt ứng cứu có kiểm soát**, không phải tự động hạ MFA.
-- **Gửi không có nghĩa đã đọc; đã đọc không có nghĩa đã chấp thuận.**
-- Thiết kế an toàn phải kết hợp **ngăn chặn trước thay đổi, cảnh báo độc lập, bảo vệ phiên, khôi phục và kiểm toán**.
+- **Independent notifications are a detection and response layer** for MFA lifecycle changes; they do not prove authentication factors or approvals by themselves.
+- **A newly created or changed channel must never be the sole recipient of alerts about that change itself.**
+- **Pre-change verified channels** are an essential starting point, yet risks of old-channel loss or compromise must still be addressed.
+- **Adding authenticators, changing recovery channels, and helpdesk resets** are sensitive events requiring detection.
+- **Alerts must carry clear context and actionable steps**, without OTPs, seeds, or phishing-prone links.
+- **"Not me" must trigger controlled incident response**, not automatic MFA downgrades.
+- **Sent does not mean read; read does not mean approved.**
+- Secure designs combine **pre-change prevention, independent alerts, session protection, recovery, and auditing**.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): quản lý vòng đời authenticator, binding, thay thế, thu hồi, thông báo và bảo vệ khôi phục tài khoản.
-- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): thêm/thay yếu tố, cảnh báo sự kiện, recovery, phishing và quản lý tài khoản.
-- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác thực lại, thay đổi nhạy cảm, logging và phát hiện rủi ro.
-- [OWASP – Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): bảo vệ quy trình khôi phục, token một lần và thông báo về thay đổi.
-- [OWASP – Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): vòng đời session, thu hồi, thời hạn và các giới hạn sau đăng nhập.
-- [CISA – Implementing Phishing-Resistant MFA](https://www.cisa.gov/resources-tools/resources/implementing-phishing-resistant-mfa): bảo vệ danh tính và giảm rủi ro phishing khi triển khai MFA.
+- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticator lifecycle management, binding, replacement, revocation, notifications, and protecting account recovery.
+- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): adding/changing factors, event alerting, recovery, phishing, and account management.
+- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication, sensitive changes, logging, and risk detection.
+- [OWASP – Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): protecting recovery workflows, single-use tokens, and change notifications.
+- [OWASP – Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle, revocation, lifetimes, and post-login boundaries.
+- [CISA – Implementing Phishing-Resistant MFA](https://www.cisa.gov/resources-tools/resources/implementing-phishing-resistant-mfa): protecting identities and reducing phishing risks when deploying MFA.
 
-**Phạm vi sử dụng:** Những ví dụ và mẫu thông báo trong bài phục vụ học tập. Khi triển khai thực tế phải đối chiếu tiêu chuẩn, chính sách tổ chức, phân loại dữ liệu, quyền riêng tư và quy trình ứng cứu được ủy quyền; thông báo không thay thế bằng chứng xác thực và kiểm soát kỹ thuật khác.
+**Scope of use:** Examples and alert templates in this lesson are for educational purposes. Real implementations must cross-check standards, organizational policies, data classification, privacy rules, and authorized incident response procedures; notifications never replace authentication evidence and other technical controls.

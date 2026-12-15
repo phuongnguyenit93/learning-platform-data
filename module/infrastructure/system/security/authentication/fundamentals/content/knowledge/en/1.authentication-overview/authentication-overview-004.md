@@ -1,112 +1,112 @@
-# Identity và account
+# Identity and Account
 
-Trong hệ thống xác thực, hai từ *identity* (danh tính) và *account* (tài khoản) thường xuất hiện cùng nhau nhưng giải quyết hai câu hỏi khác nhau:
+In authentication systems, the two terms *identity* and *account* often appear together, yet they answer two different questions:
 
-- **Identity:** Chủ thể mà hệ thống đang nói đến hoặc cố gắng nhận diện là ai, trong một phạm vi và theo một tập thông tin nhất định?
-- **Account:** Hệ thống quản lý quyền truy cập, trạng thái sử dụng và các tài nguyên của chủ thể đó qua bản ghi nào?
+- **Identity:** Who is the subject that the system is referring to or trying to recognize, within a specific scope and according to a defined set of information?
+- **Account:** Through which record does the system manage that subject's access permissions, operational status, and resources?
 
-Phân biệt hai khái niệm này là nền tảng để thiết kế đăng nhập bằng mật khẩu, MFA, passkey, chứng chỉ, đăng nhập liên kết (federation), phiên, token và khôi phục tài khoản. Một lần đăng nhập thành công chỉ có ý nghĩa khi chứng cứ xác thực được gắn với **đúng tài khoản**, trong **đúng phạm vi tin cậy**, và tài khoản đó còn được phép hoạt động.
+Distinguishing these two concepts is foundational for designing login with passwords, MFA, passkeys, certificates, federation, sessions, tokens, and account recovery. A successful login only makes sense when authentication evidence is bound to the **right account**, within the **right trust scope**, and that account is still permitted to operate.
 
-## 1. Các khái niệm cốt lõi
+## 1. Core Concepts
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Subject / chủ thể** | Người, dịch vụ hoặc thiết bị mà hệ thống đưa ra quyết định bảo mật đối với họ. | Một nhân viên; một tác vụ đồng bộ chạy tự động. |
-| **Digital identity / danh tính số** | Cách một miền quản lý biểu diễn một chủ thể bằng định danh và các thuộc tính (claims). Không tự động là bằng chứng về danh tính pháp lý. | Chủ thể `sub=8f42` do nhà cung cấp danh tính phát hành. |
-| **Identifier / định danh** | Giá trị dùng để phân biệt một thực thể trong một phạm vi xác định. | `account_id`, cặp `(issuer, subject)`. |
-| **Account / tài khoản** | Bản ghi nội bộ giữ trạng thái, thiết lập, liên kết danh tính và căn cứ áp dụng quyền truy cập. | Account `a-123` thuộc tenant `t-01`, trạng thái `active`. |
-| **Credential / thông tin xác thực** | Dữ liệu hoặc chứng cứ dùng trong quá trình chứng minh quyền kiểm soát một authenticator. | Mật khẩu; khóa bí mật trong thiết bị; chứng chỉ gắn với khóa. |
-| **Authenticator / phương tiện xác thực** | Bí mật, thiết bị hoặc cơ chế người dùng kiểm soát để chứng minh một tuyên bố danh tính. | Passkey, ứng dụng TOTP, khóa bảo mật. |
-| **Principal** | Danh tính bảo mật mà ứng dụng dùng khi đánh giá quyền của một hành động. | `principal.account_id=a-123` trong ngữ cảnh một yêu cầu API. |
-| **Session / phiên** | Trạng thái được duy trì sau bước xác thực, gắn với một principal và có giới hạn thời gian/phạm vi. | Phiên web có cookie an toàn, gắn với account `a-123`. |
+| **Subject** | The person, service, or device about which the system makes security decisions. | An employee; an automated sync job. |
+| **Digital identity** | How a domain represents a subject using identifiers and attributes (claims). Does not automatically prove legal identity. | Subject `sub=8f42` issued by an identity provider. |
+| **Identifier** | A value used to distinguish an entity within a defined scope. | `account_id`, `(issuer, subject)` pair. |
+| **Account** | An internal record holding status, settings, identity links, and the basis for applying access permissions. | Account `a-123` in tenant `t-01`, status `active`. |
+| **Credential** | Data or evidence used in proving control over an authenticator. | Password; secret key in a device; certificate bound to a key. |
+| **Authenticator** | A secret, device, or mechanism controlled by a user to prove an identity claim. | Passkey, TOTP app, security key. |
+| **Principal** | The security identity an application uses when evaluating permissions for an action. | `principal.account_id=a-123` in the context of an API request. |
+| **Session** | State maintained after authentication, bound to a principal with time/scope limits. | Web session with a secure cookie, bound to account `a-123`. |
 
-**Tài khoản không phải là mật khẩu.** Một account có thể có nhiều authenticator, chuyển từ mật khẩu sang passkey hoặc đăng nhập qua nhiều nhà cung cấp danh tính mà vẫn giữ nguyên `account_id`. Ngược lại, biết địa chỉ email của một account không có nghĩa là người đó đã được xác thực.
+**An account is not a password.** One account can have multiple authenticators, migrate from passwords to passkeys, or sign in through multiple identity providers while retaining the same `account_id`. Conversely, knowing an account's email address does not mean someone is authenticated.
 
-**Danh tính số không đồng nhất với con người ngoài đời.** Xác minh quyền truy cập hộp thư chỉ chứng minh một bên đã kiểm soát hộp thư ở thời điểm kiểm tra; nó không mặc nhiên xác minh họ tên pháp lý, hợp đồng lao động hay quyền sở hữu tài khoản doanh nghiệp. Việc kiểm tra danh tính thực (*identity proofing*) cần quy trình và mức bảo đảm riêng, tùy nghiệp vụ.
+**A digital identity is not identical to a real-world human.** Verifying access to a mailbox only proves a party controlled that mailbox at verification time; it does not automatically verify legal name, employment status, or corporate account ownership. Real-world identity verification (*identity proofing*) requires separate processes and assurance levels depending on business needs.
 
-## 2. Quan hệ giữa con người, identity và account
+## 2. Relationships Among Humans, Identity, and Account
 
-Không tồn tại quy tắc phổ quát “một người = một identity = một account”. Quan hệ thay đổi theo miền ứng dụng.
+There is no universal "one person = one identity = one account" rule. Relationships vary by application domain.
 
-| Tình huống | Cách hiểu phù hợp |
+| Situation | Appropriate Understanding |
 | --- | --- |
-| Một nhân viên dùng hệ thống nhân sự và hệ thống học tập | Cùng một người có thể có **hai account nội bộ**, mỗi account thuộc một dịch vụ. |
-| Một người đăng nhập một ứng dụng bằng tài khoản công ty hoặc passkey | **Một account nội bộ** có thể liên kết với nhiều cách xác thực hoặc nhiều identity bên ngoài, theo chính sách rõ ràng. |
-| Hai người dùng chung tên đăng nhập và mật khẩu | Hệ thống khó truy vết ai thực hiện hành động. Account dùng chung nên được tránh; nếu bắt buộc phải có thì cần cơ chế quy trách nhiệm riêng. |
-| Một tác vụ nền gọi API | **Service account / workload identity** đại diện cho phần mềm, không nhất thiết có email, tên người hoặc luồng đăng nhập tương tác. |
-| Một người có account ở hai tổ chức trong cùng nền tảng | Hai account có thể thuộc **hai tenant khác nhau** với quyền và trạng thái tách biệt, dù cùng đăng nhập bằng một IdP. |
+| An employee uses both an HR system and a learning system | The same person may have **two internal accounts**, one per service. |
+| A person logs into one app using a corporate account or a passkey | **One internal account** may link to multiple authentication methods or external identities under clear policies. |
+| Two people share a username and password | The system struggles to trace who performed an action. Shared accounts should be avoided; if unavoidable, separate accountability mechanisms are needed. |
+| A background job calls an API | A **service account / workload identity** represents software and does not necessarily have an email, human name, or interactive login flow. |
+| A person has accounts in two organizations on the same platform | Two accounts can belong to **two different tenants** with separate permissions and statuses, even when signing in via the same IdP. |
 
-Điều cần thiết là xác định *phạm vi duy nhất* của từng loại định danh: toàn hệ thống, riêng tenant, riêng ứng dụng, hay riêng nhà cung cấp danh tính. Nếu hệ thống đa tenant, cùng một email hoặc identity ngoài có thể được gắn với những account khác nhau tùy mô hình; chính sách này phải được thiết kế, không suy ra từ chuỗi email.
+It is essential to define the *uniqueness scope* of each identifier type: system-wide, per-tenant, per-application, or per-identity-provider. In multi-tenant systems, the same email or external identity may map to different accounts depending on the model; this policy must be explicitly designed rather than inferred from email strings.
 
-### Ví dụ xuyên suốt
+### End-to-End Example
 
-Giả sử Lan có account `account_id=9c81` trong ứng dụng học tập của Công ty A. Lan đăng nhập qua nhà cung cấp danh tính doanh nghiệp có `issuer=https://login.example.org/tenant-a` và `sub=user-457`. Email làm việc ban đầu là `lan@old.example`, sau đổi thành `lan@new.example`.
+Suppose Lan has account `account_id=9c81` in Company A's learning app. Lan logs in via an enterprise identity provider with `issuer=https://login.example.org/tenant-a` and `sub=user-457`. Her initial work email was `lan@old.example` and later changed to `lan@new.example`.
 
-- `account_id=9c81` là khóa nội bộ ổn định dùng để tham chiếu dữ liệu học tập và chính sách phân quyền.
-- Cặp `(issuer, sub)` định danh Lan **trong miền của IdP**, sau khi ứng dụng xác minh thông điệp xác thực.
-- Email là thuộc tính liên lạc hoặc tên đăng nhập có thể thay đổi. Không nên dùng email làm khóa chính của dữ liệu học tập.
-- Nếu Lan bị vô hiệu hóa account, một token xác thực danh tính hợp lệ từ IdP không được tự động mở lại quyền sử dụng ứng dụng.
+- `account_id=9c81` is the stable internal key used to reference learning data and authorization policies.
+- The pair `(issuer, sub)` identifies Lan **within the IdP's domain**, after the app verifies the authentication message.
+- Email is a contact attribute or login alias that can change. Email should not be used as the primary key for learning data.
+- If Lan's account is disabled, a valid identity token from the IdP must not automatically re-enable access to the app.
 
-Ví dụ cho thấy hệ thống cần cả **xác thực bên ngoài** lẫn **quản lý account và phân quyền bên trong**.
+This example shows the system needs both **external authentication** and **internal account and permission management**.
 
-## 3. Từ lời khai danh tính đến principal được tin cậy
+## 3. From Identity Claims to a Trusted Principal
 
-Một biểu mẫu có trường `email`, một HTTP header `X-User-Id` do client gửi hoặc một ID tự khai trong JSON chỉ là **lời khai**, không đủ để xác định principal. Hệ thống phải chứng thực nguồn của thông tin, kiểm tra quan hệ liên kết và tình trạng account.
+A form with an `email` field, an `X-User-Id` HTTP header sent by a client, or a self-declared ID in JSON is only a **claim**, insufficient to establish a principal. The system must authenticate the source of the information, verify linking relationships, and check account status.
 
 ```mermaid
 flowchart TD
-    A["Chủ thể yêu cầu đăng nhập"] --> B["Chứng cứ từ authenticator hoặc IdP"]
-    B --> C{"Xác thực và kiểm tra nguồn chứng cứ thành công?"}
-    C -- "Không" --> X["Từ chối"]
-    C -- "Có" --> D["Lấy identity đã xác minh trong đúng miền"]
-    D --> E{"Có liên kết hợp lệ đến account?"}
-    E -- "Chưa" --> O["Đăng ký / liên kết qua quy trình có kiểm chứng"]
-    E -- "Có" --> F{"Account còn được phép hoạt động?"}
-    F -- "Không" --> X
-    F -- "Có" --> G["Thiết lập principal và phiên có giới hạn"]
-    G --> H["Kiểm tra quyền trên từng tài nguyên / hành động"]
+    A["Subject requests login"] --> B["Evidence from authenticator or IdP"]
+    B --> C{"Authentication and evidence source check succeeded?"}
+    C -- "No" --> X["Deny"]
+    C -- "Yes" --> D["Obtain verified identity in the right domain"]
+    D --> E{"Valid link to an account exists?"}
+    E -- "Not yet" --> O["Register / link via verified workflow"]
+    E -- "Yes" --> F{"Is account still permitted to operate?"}
+    F -- "No" --> X
+    F -- "Yes" --> G["Establish principal and bounded session"]
+    G --> H["Check permissions per resource / action"]
 ```
 
-Luồng này có những ranh giới tin cậy quan trọng:
+This flow has critical trust boundaries:
 
-1. **Client → hệ thống xác thực:** Dữ liệu từ trình duyệt hoặc ứng dụng khách chưa đáng tin. Cần kiểm tra chứng cứ xác thực, bảo vệ chống giả mạo, phishing hoặc phát lại (replay) theo cơ chế đang dùng.
-2. **IdP → ứng dụng sử dụng danh tính (relying party):** Ứng dụng chỉ tin token hoặc phản hồi từ IdP đã cấu hình và xác minh đầy đủ. Với OpenID Connect, cần kiểm tra các điều kiện thích hợp như chữ ký, `iss`, `aud`, hạn dùng và `nonce` trong luồng có sử dụng nonce.
-3. **Identity bên ngoài → account nội bộ:** Chỉ ánh xạ bằng liên kết được tạo hợp lệ; không tự nhập hai account chỉ vì email trùng.
-4. **Account → tài nguyên:** Xác thực thành công chưa có nghĩa là được xem hoặc sửa mọi dữ liệu. Authorization phải kiểm tra vai trò, phạm vi tenant, đối tượng và chính sách của mỗi thao tác.
+1. **Client → authentication system:** Data from browsers or client apps is untrusted. Authentication evidence must be verified and protected against tampering, phishing, or replay according to the mechanism used.
+2. **IdP → identity-consuming application (relying party):** The application only trusts tokens or responses from a configured IdP after full verification. With OpenID Connect, appropriate conditions such as signature, `iss`, `aud`, expiration, and `nonce` (in flows using nonce) must be verified.
+3. **External identity → internal account:** Map only through validly created links; never auto-merge two accounts merely because emails match.
+4. **Account → resource:** Successful authentication does not mean permission to view or edit all data. Authorization must check roles, tenant scope, objects, and policies on every operation.
 
-Vì vậy, câu “token hợp lệ” chưa đủ để trả lời “người này được dùng tài khoản nào và làm việc gì”. Token còn phải dành cho đúng dịch vụ, đúng mục đích, và không được thay thế bước kiểm tra trạng thái account hoặc quyền truy cập.
+Thus, "valid token" is not enough to answer "which account may this person use and what may they do." The token must also be meant for the right service and purpose, and must not replace account status or access control checks.
 
-## 4. Thiết kế các loại identifier
+## 4. Designing Identifier Types
 
-Một hệ thống có thể cần ít nhất ba lớp định danh khác nhau.
+A system may need at least three distinct identifier layers.
 
-### 4.1. Khóa account nội bộ
+### 4.1. Internal Account Key
 
-`account_id` nên là giá trị sinh bởi hệ thống, duy nhất trong phạm vi đã chọn, ổn định và không mang ý nghĩa cá nhân. UUID là một lựa chọn phổ biến. Tất cả dữ liệu nghiệp vụ, audit log và tham chiếu nội bộ nên sử dụng khóa này hoặc một khóa nội bộ tương đương.
+`account_id` should be system-generated, unique within the chosen scope, stable, and devoid of personal meaning. UUID is a common choice. All business data, audit logs, and internal references should use this key or an equivalent internal key.
 
-Trong ứng dụng đa tenant, cần buộc mọi thao tác tra cứu và phân quyền vào `tenant_id`, kể cả khi ID account có độ duy nhất toàn cục. Một ID khó đoán không thay thế kiểm soát quyền truy cập.
+In multi-tenant apps, enforce `tenant_id` on every lookup and authorization check, even if account IDs are globally unique. An unpredictable ID does not replace access control.
 
-### 4.2. Định danh do IdP cung cấp
+### 4.2. IdP-Provided Identifiers
 
-Với OpenID Connect, `sub` định danh subject theo phạm vi của `iss`; vì vậy, **cặp `(iss, sub)`** mới là khóa tham chiếu identity phù hợp. Không được lấy một `sub` đơn lẻ rồi coi nó là duy nhất giữa các IdP. Một số IdP có thể cấp các `sub` khác nhau cho cùng người dùng ở các ứng dụng khác nhau; không nên suy luận rằng chúng tương đương.
+In OpenID Connect, `sub` identifies a subject within the scope of `iss`; therefore, **the `(iss, sub)` pair** is the proper identity reference key. Never take a standalone `sub` and assume it is unique across IdPs. Some IdPs may issue different `sub` values for the same user across different apps; do not assume equivalence.
 
-Khi đọc các claims, phải dựa trên token đã được xác minh từ IdP đáng tin cậy. Không để client tự truyền `iss`, `sub` như tham số tùy ý rồi tạo phiên cho account tương ứng.
+When reading claims, rely on verified tokens from a trusted IdP. Never allow clients to pass arbitrary `iss` or `sub` parameters to create a session for the corresponding account.
 
-### 4.3. Tên đăng nhập và thông tin liên hệ
+### 4.3. Usernames and Contact Information
 
-Email, số điện thoại và tên hiển thị phục vụ tìm kiếm, liên lạc hoặc đăng nhập thuận tiện, nhưng có thể bị thay đổi, thu hồi, tái cấp hoặc nhập sai. Với email, còn có sự khác biệt về quy tắc chữ hoa/chữ thường, Unicode và chuẩn hóa theo nhà cung cấp. Hãy định nghĩa chính sách xử lý và tính duy nhất rõ ràng, tránh tự áp dụng các phép biến đổi tùy tiện lên mọi địa chỉ.
+Email, phone numbers, and display names serve search, contact, or convenient login, yet they can be changed, revoked, reassigned, or mistyped. With emails, there are also differences in casing rules, Unicode, and provider-specific normalization. Define explicit handling and uniqueness policies, avoiding arbitrary transformations across all addresses.
 
-Các nguyên tắc thực dụng:
+Practical principles:
 
-- Phân biệt **`login_identifier`**, **`contact_address`** và **`account_id`** ngay trong mô hình dữ liệu.
-- Lưu trạng thái và thời điểm xác minh địa chỉ liên hệ nếu quy trình cần dựa vào nó; việc từng xác minh không bảo đảm quyền sở hữu vĩnh viễn.
-- Không dùng email hoặc số điện thoại làm foreign key cho dữ liệu nghiệp vụ và không tự động chuyển quyền khi địa chỉ được người khác sử dụng lại.
-- Khai báo ràng buộc duy nhất trong cơ sở dữ liệu ở **đúng phạm vi tenant/nhà cung cấp**; xử lý xung đột trong giao dịch thay vì chỉ kiểm tra trước ở phía ứng dụng.
-- Không gắn quyền truy cập cho subject chỉ dựa trên tên hiển thị, domain email hoặc thuộc tính mà client tự khai.
+- Separate **`login_identifier`**, **`contact_address`**, and **`account_id`** directly in the data model.
+- Record verification status and timestamp for contact addresses if workflows rely on them; past verification does not guarantee permanent ownership.
+- Do not use email or phone numbers as foreign keys for business data, and never automatically transfer privileges when an address is reused by someone else.
+- Declare uniqueness constraints in the database at the **correct tenant/provider scope**; handle conflicts inside transactions rather than only pre-checking at the application layer.
+- Do not grant access rights to a subject solely based on display name, email domain, or client-asserted attributes.
 
-## 5. Mô hình dữ liệu tham khảo
+## 5. Reference Data Model
 
-Thiết kế tối thiểu sau tách account nội bộ khỏi liên kết identity ngoài. Đây là ví dụ khái niệm theo cú pháp PostgreSQL, không phải toàn bộ mô hình sản xuất.
+The minimal design below separates internal accounts from external identity links. This is a conceptual example in PostgreSQL syntax, not a complete production schema.
 
 ```sql
 CREATE TABLE accounts (
@@ -130,14 +130,14 @@ CREATE TABLE identity_links (
 );
 ```
 
-Trong ví dụ này, một subject của một IdP chỉ ánh xạ đến **một account trong một tenant**, nhưng một account có thể chứa nhiều liên kết identity. Nếu sản phẩm yêu cầu quy tắc khác, phải thay đổi ràng buộc có chủ đích và đánh giá nguy cơ trùng hoặc chiếm account. Danh sách authenticator, hồ sơ cá nhân, quyền và lịch sử xác thực cần được quản lý riêng theo nhu cầu.
+In this example, a subject from an IdP maps to only **one account in a tenant**, while one account can hold multiple identity links. If a product requires different rules, modify constraints deliberately and assess risks of collisions or account takeover. Authenticaton methods, personal profiles, permissions, and authentication history should be managed separately as needed.
 
-Giả mã cho bước nhận dạng qua IdP:
+Pseudocode for the IdP identification step:
 
 ```text
 login(tenantId, idToken):
     claims = verifyIdTokenFromTrustedIssuer(idToken)
-    # Kiểm chữ ký/issuer/audience/thời hạn/nonce theo luồng OIDC.
+    # Check signature/issuer/audience/expiration/nonce per OIDC flow.
 
     link = findIdentityLink(tenantId, claims.iss, claims.sub)
     if link is absent:
@@ -150,68 +150,68 @@ login(tenantId, idToken):
     return issueBoundedSession(account.tenantId, account.accountId)
 ```
 
-Hàm `requireExplicitOnboardingOrAccountLinking()` không được âm thầm tìm account bằng `email` rồi gắn identity. Liên kết thêm phương thức đăng nhập cần quy trình chứng minh người yêu cầu được kiểm soát account đích, chẳng hạn phiên đăng nhập hiện tại kèm xác thực lại khi hành động có rủi ro cao, và chứng minh quyền kiểm soát identity mới. Thao tác liên kết cần chống yêu cầu giả mạo, có nhật ký và xử lý nguyên tử khi nhiều yêu cầu chạy đồng thời.
+`requireExplicitOnboardingOrAccountLinking()` must not silently search for an account by `email` and attach the identity. Linking an additional login method requires a workflow proving the requester controls the target account—such as an active login session plus re-authentication for high-risk actions—and proving control of the new identity. Linking operations must resist request forgery, be logged, and execute atomically when concurrent requests occur.
 
-## 6. Vòng đời account và liên kết danh tính
+## 6. Account and Identity-Link Lifecycle
 
-Account có vòng đời riêng với credential, identity bên ngoài và phiên đăng nhập.
+An account has its own lifecycle separate from credentials, external identities, and login sessions.
 
-| Giai đoạn | Câu hỏi cần trả lời | Biện pháp liên quan |
+| Stage | Questions to Answer | Related Measures |
 | --- | --- | --- |
-| **Provision / tạo account** | Ai được tạo, tạo trong tenant nào và căn cứ nào xác định chủ sở hữu? | Kiểm tra lời mời, nguồn cấp phát, chính sách đăng ký và chống lạm dụng. |
-| **Pending / chờ kích hoạt** | Thông tin liên hệ đã được kiểm tra chưa? Có cần identity proofing bổ sung không? | Không cấp quyền nhạy cảm trước khi hoàn tất các bước cần thiết. |
-| **Active / hoạt động** | Account nào được ánh xạ từ chứng cứ đăng nhập? Quyền nào đang có hiệu lực? | Kiểm tra liên kết, trạng thái, quyền; giám sát đăng nhập bất thường. |
-| **Suspended / tạm khóa** | Đăng nhập mới và các phiên cũ xử lý thế nào? | Chặn cấp phiên mới, vô hiệu hóa hoặc thu hồi phiên/token theo mức rủi ro và khả năng của hệ thống. |
-| **Recovery / khôi phục** | Người yêu cầu có thực sự được nhận lại account không? | Xác minh độc lập phù hợp mức rủi ro; thông báo thay đổi; tránh phụ thuộc duy nhất vào yếu tố đã mất hoặc có thể tái cấp. |
-| **Closed / đóng và lưu trữ** | Dữ liệu, audit log, liên kết IdP, phiên và khóa được xử lý ra sao? | Thu hồi truy cập, gỡ liên kết phù hợp, áp dụng chính sách lưu giữ/xóa dữ liệu. |
+| **Provision / account creation** | Who may create it, in which tenant, and what establishes ownership? | Verify invitations, provisioning sources, registration policies, and anti-abuse controls. |
+| **Pending / awaiting activation** | Has contact information been verified? Is additional identity proofing needed? | Do not grant sensitive privileges before required steps complete. |
+| **Active** | Which account maps from login evidence? Which permissions are in effect? | Verify link, status, permissions; monitor anomalous logins. |
+| **Suspended** | How are new logins and existing sessions handled? | Block new session issuance; invalidate or revoke sessions/tokens per risk level and system capability. |
+| **Recovery** | Is the requester genuinely authorized to regain the account? | Independent verification matching risk; notify of changes; avoid relying solely on lost or reassignable factors. |
+| **Closed and archived** | How are data, audit logs, IdP links, sessions, and keys handled? | Revoke access, remove links appropriately, apply data retention/deletion policies. |
 
-Đổi email, đổi mật khẩu hoặc thêm passkey thường **không** tạo account mới. Xóa liên kết IdP cũng không tự động xóa dữ liệu học tập hay xóa account. Ngược lại, khi một nhân viên nghỉ việc, ứng dụng phải có cơ chế ngừng truy cập phù hợp; không thể giả định rằng IdP sẽ luôn thu hồi mọi phiên hoặc token đã phát hành cho ứng dụng ngay lập tức.
+Changing an email, changing a password, or adding a passkey normally **does not** create a new account. Removing an IdP link also does not automatically delete learning data or close the account. Conversely, when an employee leaves, the application must have appropriate mechanisms to terminate access; you cannot assume the IdP will immediately revoke every session or token already issued to the application.
 
-Đối với account dịch vụ, vòng đời thường bao gồm chủ sở hữu chịu trách nhiệm, quyền tối thiểu, thay đổi/thu hồi credential, theo dõi và thu hồi khi tác vụ bị gỡ bỏ. Không dùng account cá nhân của nhân viên làm danh tính lâu dài cho tiến trình tự động.
+For service accounts, the lifecycle usually includes an accountable owner, least privilege, credential rotation/revocation, monitoring, and deprovisioning when the job is retired. Do not use an employee's personal account as a long-lived identity for automated processes.
 
-## 7. Các sai lầm bảo mật thường gặp
+## 7. Common Security Mistakes
 
-| Sai lầm | Rủi ro | Thiết kế an toàn hơn |
+| Mistake | Risk | Safer Design |
 | --- | --- | --- |
-| Tự liên kết account khi email từ hai IdP giống nhau | Kẻ tấn công kiểm soát một email được tái cấp hoặc một IdP yếu có thể chiếm account cũ. | Ánh xạ theo `(issuer, subject)` đã xác minh; liên kết mới bằng thủ tục có kiểm chứng và sự chấp thuận phù hợp. |
-| Lấy `email` làm khóa chính và foreign key | Đổi email làm hỏng tham chiếu, tăng nguy cơ nhập nhầm dữ liệu giữa người dùng. | Dùng khóa account ổn định, tách email thành thuộc tính có lịch sử hoặc trạng thái xác minh. |
-| Dùng `sub` mà không ràng buộc `iss` | Định danh trùng giữa các nhà cung cấp, ánh xạ sang sai tài khoản. | Kiểm tra issuer được phép và tra cứu bằng cặp issuer–subject trong tenant phù hợp. |
-| Tin `user_id` hoặc vai trò gửi từ client | Giả mạo danh tính hoặc vượt quyền (IDOR). | Xây principal từ chứng cứ xác thực, kiểm tra quyền phía server trên từng đối tượng. |
-| Chỉ dựa vào xác thực IdP, bỏ qua trạng thái account cục bộ | Người đã bị khóa vẫn truy cập được tài nguyên nội bộ. | Kiểm tra trạng thái account khi tạo phiên và khi thực hiện thao tác quan trọng; có chiến lược thu hồi phiên. |
-| Dựa duy nhất vào mã gửi email/số điện thoại để khôi phục account đặc quyền | Hộp thư bị chiếm hoặc số điện thoại tái cấp có thể dẫn tới chiếm quyền. | Dùng quy trình khôi phục tương xứng rủi ro, xác minh bổ sung và thông báo các thay đổi nhạy cảm. |
-| Trả lời chi tiết “email có tồn tại” ở endpoint công khai | Lộ danh sách account, hỗ trợ dò quét và tấn công đăng nhập. | Giới hạn tốc độ, giám sát, thông báo phù hợp để hạn chế account enumeration mà vẫn hỗ trợ người dùng. |
-| Không kiểm tra tenant khi đọc account hoặc dữ liệu | Lộ hoặc sửa dữ liệu của tổ chức khác dù người dùng đã đăng nhập hợp lệ. | Ràng buộc tenant xuyên suốt từ principal, truy vấn dữ liệu và phân quyền. |
+| Auto-linking accounts when emails from two IdPs match | An attacker controlling a recycled email or a weak IdP can take over the old account. | Map by verified `(issuer, subject)`; link new identities via verified procedures and explicit approval. |
+| Using `email` as primary key and foreign key | Email changes break references and increase cross-user data mix-ups. | Use a stable account key; separate email into an attribute with history or verification state. |
+| Using `sub` without binding `iss` | Identifier collisions across providers map to the wrong account. | Validate allowed issuers and look up by issuer-subject pair within the proper tenant. |
+| Trusting `user_id` or roles sent by the client | Identity spoofing or privilege escalation (IDOR). | Build the principal from authentication evidence; enforce server-side per-object permissions. |
+| Relying only on IdP authentication, ignoring local account status | Locked users can still access internal resources. | Check account status when creating sessions and performing sensitive actions; have a session revocation strategy. |
+| Relying solely on email/SMS codes to recover privileged accounts | Compromised mailbox or recycled phone number leads to takeover. | Use risk-appropriate recovery flows, additional verification, and notifications for sensitive changes. |
+| Returning detailed "email exists" messages on public endpoints | Exposes account lists, aiding enumeration and login attacks. | Rate-limit, monitor, and craft responses to limit account enumeration while still assisting users. |
+| Omitting tenant checks when reading accounts or data | Exposing or modifying another organization's data even when validly logged in. | Bind tenant throughout the principal, data queries, and authorization checks. |
 
-Các biện pháp trên cần kết hợp với các kiểm soát xác thực tương ứng: chống phishing (ưu tiên cơ chế chống phishing khi cần mức bảo đảm cao), hạn chế đoán mật khẩu, phòng replay, bảo vệ cookie/token và phát hiện đăng nhập bất thường. Mô hình identity/account chính xác giúp các kiểm soát này áp dụng lên **đúng chủ thể và đúng tài khoản**.
+These measures must be combined with appropriate authentication controls: phishing resistance (preferring phishing-resistant methods when high assurance is required), password-guessing limits, replay prevention, cookie/token protection, and anomalous login detection. An accurate identity/account model ensures these controls apply to **the right subject and the right account**.
 
-## 8. Bài tập phân tích tình huống
+## 8. Scenario Analysis Exercise
 
-**Bối cảnh:** Minh có account `A1` trong ứng dụng nội bộ; email công việc `minh@company.example`. Sau khi Minh rời công ty, địa chỉ email ấy được cấp lại cho nhân viên khác. Ứng dụng có tính năng “đăng nhập bằng nhà cung cấp mới” và tự liên kết nếu email trong token trùng với email lưu ở account.
+**Context:** Minh has account `A1` in an internal app with work email `minh@company.example`. After Minh leaves the company, that email address is reassigned to another employee. The app has a "sign in with new provider" feature and automatically links accounts if the email in the token matches the email stored on the account.
 
-1. **Điểm yếu nằm ở đâu?** Ứng dụng dùng thuộc tính email có thể tái cấp để quyết định quyền sở hữu account. Email không đủ làm bằng chứng rằng chủ thể mới được phép tiếp quản dữ liệu của `A1`.
-2. **Hậu quả có thể xảy ra?** Người nhận email mới được liên kết vào `A1`, xem dữ liệu, lịch sử hoặc quyền mà Minh từng có. Đây là lỗi *account takeover* do liên kết identity không an toàn.
-3. **Cách sửa?** Khi xác thực qua IdP, kiểm tra issuer và subject, tra cứu liên kết có sẵn, kiểm tra trạng thái account. Identity chưa liên kết phải đi qua quy trình đăng ký hoặc liên kết chủ động có kiểm chứng; không gộp tự động theo email.
-4. **Quy trình nghỉ việc cần làm gì?** Vô hiệu hóa account/thu hồi truy cập theo chính sách, xử lý các phiên đang tồn tại, giữ dữ liệu theo quy định và không phụ thuộc vào tính duy nhất vĩnh viễn của email.
+1. **Where is the vulnerability?** The app uses a reassignable email attribute to decide account ownership. Email is insufficient proof that the new subject is authorized to take over `A1`'s data.
+2. **What could happen?** The recipient of the new email gets linked into `A1` and can view data, history, or permissions Minh previously held. This is an *account takeover* vulnerability caused by insecure identity linking.
+3. **How to fix it?** When authenticating via an IdP, verify issuer and subject, look up existing links, and check account status. Unlinked identities must go through explicit onboarding or verified linking; never auto-merge by email.
+4. **What should the offboarding process do?** Disable the account / revoke access per policy, handle existing active sessions, retain data per regulations, and avoid assuming permanent email uniqueness.
 
-**Bài tập tự thiết kế:** Nền tảng học tập có hai tenant `T1` và `T2`. Một người có cùng identity từ IdP `I` nhưng được tạo account `A1` ở `T1` và `A2` ở `T2`. Hãy xác định khóa tra cứu liên kết identity, dữ liệu nào cần gắn với tenant và cách ngăn phiên của `A1` đọc dữ liệu của `A2`. Với mô hình SQL ở trên, một lời giải là dùng `(tenant_id, issuer, subject)` để tìm liên kết; mọi truy vấn nghiệp vụ phải kiểm tra `(tenant_id, account_id)` và chính sách quyền của tài nguyên.
+**Self-design exercise:** A learning platform has two tenants `T1` and `T2`. One person has the same identity from IdP `I`, yet was provisioned account `A1` in `T1` and `A2` in `T2`. Determine the lookup key for identity links, which data must be scoped to a tenant, and how to prevent `A1`'s session from reading `A2`'s data. With the SQL model above, one solution is using `(tenant_id, issuer, subject)` to locate the link; all business queries must check `(tenant_id, account_id)` and resource permission policies.
 
-## 9. Checklist khi thiết kế tính năng đăng nhập
+## 9. Checklist When Designing a Login Feature
 
-- [ ] Định nghĩa rõ subject, account, principal và phạm vi duy nhất của từng identifier.
-- [ ] Có khóa account ổn định, độc lập với email, số điện thoại và tên hiển thị.
-- [ ] Chứng cứ xác thực từ bên ngoài được xác minh đầy đủ trước khi ánh xạ identity.
-- [ ] Liên kết hoặc gỡ liên kết identity yêu cầu chứng cứ về quyền kiểm soát account phù hợp mức rủi ro.
-- [ ] Tạo phiên bằng account nội bộ sau khi kiểm tra trạng thái và tenant; authorization vẫn diễn ra tại điểm dùng tài nguyên.
-- [ ] Có xử lý cho account bị khóa, nghỉ việc, mất authenticator, thay đổi email và các phiên đã phát hành.
-- [ ] Ghi log các sự kiện quan trọng như đăng nhập, liên kết identity, đổi yếu tố xác thực, khôi phục và thu hồi quyền; hạn chế ghi bí mật/token vào log.
-- [ ] Kiểm thử trường hợp email tái cấp, subject trùng giữa hai issuer, cùng identity trên hai tenant và hai yêu cầu liên kết chạy đồng thời.
+- [ ] Clearly define subject, account, principal, and uniqueness scope of each identifier.
+- [ ] Have a stable account key independent of email, phone number, and display name.
+- [ ] External authentication evidence is fully verified before mapping identity.
+- [ ] Linking or unlinking an identity requires evidence of account control commensurate with risk.
+- [ ] Create sessions using the internal account after checking status and tenant; authorization still happens at the point of resource use.
+- [ ] Handle locked accounts, offboarding, lost authenticators, email changes, and already-issued sessions.
+- [ ] Log key events such as login, identity linking, factor changes, recovery, and permission revocation; avoid logging secrets/tokens.
+- [ ] Test cases for recycled email, colliding subjects across two issuers, same identity across two tenants, and concurrent linking requests.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Check
 
-1. **Một người vừa đổi địa chỉ email. Có cần đổi `account_id` không?** Thông thường không. Email là thuộc tính có thể thay đổi; account ID là định danh nội bộ ổn định.
-2. **IdP trả về `email_verified=true`. Ứng dụng có được tự gộp với account có cùng email không?** Không. Claim này không chứng minh quyền kiểm soát account nội bộ; cần cơ chế liên kết có kiểm chứng.
-3. **Tại sao không tra cứu identity OIDC bằng `sub` riêng lẻ?** Vì `sub` có phạm vi theo issuer; cặp `(iss, sub)` mới xác định đúng identity trong ngữ cảnh liên kết.
-4. **Xác thực thành công có đồng nghĩa được truy cập tài nguyên không?** Không. Account phải được phép hoạt động và từng hành động phải vượt qua kiểm tra quyền phù hợp tenant và tài nguyên.
-5. **Một service account có phải gắn với một nhân viên không?** Không nhất thiết. Nó cần một chủ sở hữu chịu trách nhiệm và chính sách quản trị, nhưng principal có thể là workload hoặc dịch vụ.
+1. **A user just changed their email address. Does `account_id` need to change?** Usually no. Email is a mutable attribute; account ID is a stable internal identifier.
+2. **An IdP returns `email_verified=true`. Can the app automatically merge with an account sharing that email?** No. That claim does not prove control over the internal account; a verified linking mechanism is needed.
+3. **Why not look up OIDC identities by `sub` alone?** Because `sub` is scoped per issuer; only the `(iss, sub)` pair identifies the identity within federation.
+4. **Does successful authentication mean permission to access resources?** No. The account must be active and each action must pass permission checks appropriate for the tenant and resource.
+5. **Must a service account be tied to an employee?** Not necessarily. It needs an accountable owner and governance policy, but the principal can be a workload or service.
 
-**Điểm cần nhớ:** Identity giúp hệ thống xác định một chủ thể trong miền tin cậy; account là thực thể nội bộ mà ứng dụng dùng để quản lý trạng thái, liên kết và quyền truy cập. Khóa liên kết đúng, ranh giới tenant rõ ràng và quy trình quản lý vòng đời nhất quán là điều kiện để mọi cơ chế xác thực phía trên hoạt động an toàn.
+**Key takeaway:** Identity lets the system identify a subject within a trust domain; an account is the internal entity the application uses to manage state, links, and access permissions. Proper linking keys, clear tenant boundaries, and consistent lifecycle management are prerequisites for every authentication mechanism above them to operate safely.

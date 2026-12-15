@@ -1,70 +1,70 @@
-# Review lifecycle: Rà soát vòng đời dữ liệu từ thu thập đến xóa có kiểm chứng
+# Review lifecycle: Reviewing the data lifecycle from collection to verified deletion
 
-> **Chương:** Data lifecycle  
-> **Chủ đề:** Review lifecycle  
-> **Phạm vi:** Mô-đun SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION hướng dẫn thiết kế chính sách phân loại và tối thiểu hóa dữ liệu xuyên suốt kiểm kê, gắn nhãn nhạy cảm, xác định mục đích sử dụng, giới hạn chia sẻ, masking, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử. Bài này tập trung vào **cách tổ chức một cuộc rà soát vòng đời có bằng chứng, có người chịu trách nhiệm và có quyết định thực thi**, thay vì chỉ lập sơ đồ trạng thái dữ liệu.
+> **Chapter:** Data lifecycle  
+> **Topic:** Review lifecycle  
+> **Scope:** The SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION module guides data classification and minimization policies across inventory, sensitivity labeling, purpose definition, sharing limits, masking, retention, deletion, and protection of logs, copies, and test data. This lesson focuses on **how to organize a lifecycle review with evidence, accountable owners, and executable decisions**, rather than merely drawing a data state diagram.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích **lifecycle review** là hoạt động kiểm tra định kỳ hoặc theo sự kiện để xác nhận dữ liệu **vẫn cần thiết, được sử dụng đúng mục đích, bảo vệ và lưu giữ đúng phạm vi**, rồi điều chỉnh hoặc kết thúc xử lý khi điều kiện thay đổi.
-2. Phân biệt **review vòng đời** với **đánh giá phân loại, kiểm soát truy cập, đánh giá retention, dữ liệu sai, xóa dữ liệu, kiểm toán và review phần mềm**; biết phối hợp chúng trong một hồ sơ review.
-3. Thiết lập phạm vi review theo **dataset, field, record group, tenant, purpose, recipient, workflow, version, hệ thống nguồn và bản sao dẫn xuất**.
-4. Kiểm kê các giai đoạn **collect → validate/classify → use/process → share → store/retain → archive/restrict → delete/dispose → restore/reconcile**, không bỏ qua export, log, backup, OCR, AI, analytics, test và bên nhận.
-5. Xây dựng **review cadence và trigger**, phân quyền owner/reviewer/approver, quản lý conflict, exception và action item với điều kiện đóng có thể kiểm chứng.
-6. Phân biệt **giữ dữ liệu vì căn cứ đã được xác minh** với **quyền tiếp tục sử dụng hoặc chia sẻ**; xử lý retention exception, preservation hold, xóa sớm và hạn chế xử lý mà không trộn lẫn trạng thái.
-7. Định nghĩa **decision matrix, evidence ledger, policy-as-code, hợp đồng JSON, SQL và Java/Spring Boot ở mức kiến trúc** cho một workflow review lặp lại an toàn.
-8. Viết bộ kiểm thử, KPI và tình huống thực tế để đánh giá **có giảm raw data, bản sao, stale access, dữ liệu quá hạn và rủi ro sau restore hay không**.
+1. Explain that a **lifecycle review** is a periodic or event-driven inspection to confirm that data **is still necessary, used for the right purpose, and protected and retained within the proper scope**, and then adjust or terminate processing when conditions change.
+2. Distinguish **lifecycle review** from **classification assessment, access control review, retention review, inaccurate data handling, data deletion, auditing, and software review**; know how to coordinate them in a single review record.
+3. Establish review scope by **dataset, field, record group, tenant, purpose, recipient, workflow, version, source system, and derived copies**.
+4. Inventory the stages **collect → validate/classify → use/process → share → store/retain → archive/restrict → delete/dispose → restore/reconcile**, without overlooking exports, logs, backups, OCR, AI, analytics, tests, and recipients.
+5. Build **review cadence and triggers**, assign owner/reviewer/approver permissions, and manage conflicts, exceptions, and action items with verifiable closure conditions.
+6. Distinguish **retaining data on a verified basis** from **permission to continue using or sharing it**; handle retention exceptions, preservation holds, early disposal, and processing restrictions without mixing states.
+7. Define a **decision matrix, evidence ledger, policy-as-code, JSON contracts, SQL, and Java/Spring Boot at the architectural level** for a repeatable, safe review workflow.
+8. Write test suites, KPIs, and realistic scenarios to evaluate **whether raw data, redundant copies, stale access, overdue data, and post-restore risks are actually reduced**.
 
-## 1. Review lifecycle là gì?
+## 1. What is a lifecycle review?
 
-**Review lifecycle** (rà soát vòng đời dữ liệu) là quá trình đánh giá có cấu trúc để trả lời:
+A **lifecycle review** (data lifecycle review) is a structured evaluation process to answer:
 
-- Dữ liệu này **đang tồn tại ở đâu, dưới dạng nào, do ai chịu trách nhiệm**?
-- Mục đích ban đầu **còn hiệu lực không**, có mục đích thứ cấp mới nào đã được xem xét chưa?
-- Từng **field, bản ghi và bản dẫn xuất** còn cần thiết ở mức chi tiết hiện tại không?
-- Nhãn phân loại và mức nhạy cảm **đã phản ánh đúng nội dung thực tế chưa**?
-- Ai đang có **quyền xem raw, chỉnh sửa, tải, export, chia sẻ**, còn cần những quyền ấy không?
-- Dữ liệu đã chia sẻ cho **recipient và hệ thống nào**, có quyền tiếp tục dùng không?
-- **Retention, hold, archive và deletion** đã được xác định cho từng bản sao chưa?
-- Những kiểm soát đã được thực thi ở **API, database, object storage, event, log, backup và test** hay chỉ được ghi trên giấy?
-- Sau thay đổi, có bằng chứng cho thấy **hành động đã hoàn tất trong phạm vi nào**, còn điều gì chưa biết?
+- Where does this data **currently exist, in what form, and who is accountable for it**?
+- Is the original purpose **still valid**, and are there any new secondary purposes that have been reviewed?
+- Are individual **fields, records, and derived copies** still needed at the current level of granularity?
+- Do the classification labels and sensitivity levels **accurately reflect the actual content**?
+- Who currently holds **permission to view raw data, modify, download, export, or share**, and do they still need those permissions?
+- To which **recipients and systems** has the data been shared, and are they still authorized to use it?
+- Have **retention, hold, archive, and deletion** been defined for every copy?
+- Are controls enforced at the **API, database, object storage, event, log, backup, and test** layers, or only documented on paper?
+- After changes, is there evidence showing **within what scope the action has completed**, and what remains unknown?
 
-Kết quả review không chỉ là một nhãn **APPROVED**. Nó là một **quyết định có người chịu trách nhiệm, điều kiện, phạm vi, hành động và bằng chứng**. Quyết định có thể là tiếp tục xử lý ở scope hẹp, giảm độ chi tiết, sửa lỗi, hạn quyền, điều chỉnh retention, chấm dứt chia sẻ, xóa hoặc chuyển sang review chuyên biệt.
+The outcome of a review is not merely an **APPROVED** label. It is a **decision with an accountable owner, conditions, scope, actions, and evidence**. A decision may be to continue processing within a narrow scope, reduce granularity, rectify errors, restrict access, adjust retention, stop sharing, delete, or escalate to a specialized review.
 
-### 1.1. Ví dụ ngắn
+### 1.1. Short example
 
-Một dịch vụ giao vận lưu **recipientPhone, deliveryAddress, driverNote** trong cơ sở dữ liệu giao dịch. Khi một chuyến giao đã hoàn tất:
+A delivery service stores **recipientPhone, deliveryAddress, and driverNote** in its transactional database. Once a delivery trip is completed:
 
-1. Địa chỉ có thể không còn cần cho shipper trong nhiệm vụ cũ.
-2. Chứng từ giao nhận có thể còn phải lưu theo retention được duyệt.
-3. Analytics có thể chỉ cần **số chuyến theo vùng**, không cần địa chỉ gốc.
-4. Event, cache, log, ảnh chứng từ và OCR có thể chứa những bản copy.
-5. Khả năng **shipper đăng nhập bằng token cũ** vẫn xem raw phải được kiểm tra.
-6. Một review hợp lệ có thể đề xuất **revoke quyền shipper**, bỏ field khỏi event, làm aggregate, giữ chứng từ trong kho hạn quyền, và dọn cache theo policy.
+1. The address may no longer be needed by the courier for the completed assignment.
+2. Delivery proof documents may still need to be retained under an approved retention policy.
+3. Analytics may only need **trip counts by region**, without the raw street address.
+4. Events, caches, logs, proof photos, and OCR outputs may hold copies.
+5. Whether the **courier can still log in with an old token** to view raw data must be checked.
+6. A valid review may propose **revoking courier access**, removing the field from events, aggregating analytics data, keeping proof documents in a restricted store, and purging caches per policy.
 
-**Không thể kết luận “vòng đời đã hoàn tất” chỉ vì cột shipment_state = COMPLETED.**
+**You cannot conclude that the “lifecycle is complete” simply because column shipment_state = COMPLETED.**
 
-## 2. Review lifecycle khác quản lý trạng thái dữ liệu
+## 2. Lifecycle review vs. data lifecycle state management
 
-Một record có trạng thái **ACTIVE, ARCHIVED, EXPIRED, DELETED** là thông tin mô tả một phần vòng đời. Review là hoạt động **kiểm chứng liệu trạng thái, quyền và bản sao thực tế có phù hợp với chính sách và purpose hiện hành hay không**.
+A record having status **ACTIVE, ARCHIVED, EXPIRED, or DELETED** describes part of its lifecycle state. A review is the activity of **verifying whether the actual state, permissions, and copies align with current policy and purpose**.
 
-| Khía cạnh | Lifecycle state | Lifecycle review |
+| Aspect | Lifecycle state | Lifecycle review |
 | --- | --- | --- |
-| Câu hỏi | Record đang ở giai đoạn nào? | Có nên ở giai đoạn ấy và các đường dùng có đúng không? |
-| Đầu vào | Trạng thái workflow, timestamp | Inventory, purpose, label, quyền, retention, copies, evidence |
-| Chủ thể | Service/job cập nhật trạng thái | Owner, reviewer, approver và các hệ thống liên quan |
-| Tần suất | Khi transaction xảy ra | Theo lịch, trigger, incident hoặc thay đổi lớn |
-| Kết quả | Cập nhật một trạng thái | Quyết định, hành động, owner, hạn xử lý, bằng chứng |
-| Rủi ro khi thiếu | Trạng thái sai | Dữ liệu thừa, stale grants, copy không kiểm soát |
-| Bằng chứng | Row/event trạng thái | Truy vết từng bản sao/PEP và điều kiện đóng |
+| Question | Which stage is the record currently in? | Should it be in that stage, and are all usage paths valid? |
+| Inputs | Workflow state, timestamps | Inventory, purpose, labels, permissions, retention, copies, evidence |
+| Actor | Service/job updating state | Owner, reviewer, approver, and related systems |
+| Frequency | When transactions occur | Scheduled, event-triggered, incident-driven, or on major changes |
+| Output | State transition update | Decision, actions, owner, due date, evidence |
+| Risk if missing | Incorrect state | Excess data, stale grants, uncontrolled copies |
+| Evidence | State row/event | Per-copy/PEP trace and closure conditions |
 
-Một chương trình lifecycle review có thể **đề xuất và theo dõi chuyển trạng thái**, nhưng việc thực thi vẫn thuộc các service và quy trình có thẩm quyền.
+A lifecycle review program can **propose and track state transitions**, while execution still belongs to authorized services and procedures.
 
-## 3. Phạm vi không phải chỉ là database chính
+## 3. Scope is not just the primary database
 
-Dữ liệu có thể đổi hình thức và nơi lưu nhiều lần:
+Data can change format and storage location many times:
 
 ~~~mermaid
 flowchart LR
@@ -91,236 +91,236 @@ flowchart LR
     L --> I
 ~~~
 
-Các nhánh không phải trình tự bắt buộc của mọi asset. Một file có thể được lưu ngay rồi mới phân loại; một event có thể sinh bản sao trước khi dữ liệu nguồn được archive. Review phải phản ánh **lineage thực**, không dựng quy trình lý tưởng rồi bỏ qua đường đang tồn tại.
+These branches are not a mandatory linear sequence for every asset. A file may be stored immediately before classification; an event may create a copy before source data is archived. A review must reflect **actual lineage**, not build an idealized process while ignoring existing paths.
 
-### 3.1. Các lớp của một phạm vi review
+### 3.1. Layers of a review scope
 
-- **Business scope:** mục đích, workflow, người nhận, nhiệm vụ.
-- **Data scope:** dataset, record/field, category, label, version, dẫn xuất.
+- **Business scope:** purpose, workflow, recipients, assignments.
+- **Data scope:** dataset, record/field, category, label, version, derived data.
 - **Technical scope:** application, DB, object store, message broker, warehouse, backups, devices.
 - **Access scope:** user, role, service identity, partner, delegated grant, raw/aggregate export.
-- **Time scope:** nguồn thu thập, thời điểm kết thúc nhiệm vụ, retention, hold, review due.
-- **Evidence scope:** thao tác nào đã được xác nhận và bằng chứng kiểm tra ở đâu.
+- **Time scope:** collection source, task completion time, retention, hold, review due.
+- **Evidence scope:** which operations have been verified and where inspection evidence resides.
 
-## 4. Đặt phạm vi review đủ hẹp để ra quyết định
+## 4. Keep review scope narrow enough to make decisions
 
-Một kế hoạch kiểu **“review tất cả dữ liệu khách hàng”** thường quá rộng. Thay vào đó, đặt đơn vị review theo **data product, field family, purpose và recipient**.
+A plan like **“review all customer data”** is usually too broad. Instead, define review units by **data product, field family, purpose, and recipient**.
 
-| Đơn vị | Khi nên chọn | Rủi ro nếu chỉ chọn một cấp |
+| Unit | When to choose | Risk if choosing only one level |
 | --- | --- | --- |
-| Dataset/table | Rà soát ownership/schema/bản sao toàn nguồn | Bỏ sót field có purpose khác |
-| Field/category | Phone, address, identity, health note | Bỏ sót row/case quyền khác nhau |
-| Record cohort | Đơn đã giao xong hoặc hồ sơ không hoạt động | Có thể trộn retention theo căn cứ khác |
-| Tenant/purpose | Đối tác hoặc khu vực nghiệp vụ riêng | Một tenant có nhiều mục đích |
-| Consumer/recipient | Notification, Analytics, external partner | Không nhìn thấy sao chép nội bộ trước consumer |
-| Data flow/channel | Email, export, CDC, BI, AI prompt | Không nhìn toàn thời hạn lưu nguồn |
-| Storage copy | Backup, OCR index, log archive | Không tự cho biết purpose/business meaning |
+| Dataset/table | Reviewing source-wide ownership/schema/copies | Missing fields with different purposes |
+| Field/category | Phone, address, identity, health note | Missing row/case-level permission differences |
+| Record cohort | Completed orders or inactive profiles | May mix records with different retention bases |
+| Tenant/purpose | Specific partner or business domain | One tenant may have multiple purposes |
+| Consumer/recipient | Notification, Analytics, external partner | Misses internal copies created before consumer |
+| Data flow/channel | Email, export, CDC, BI, AI prompt | Does not show full source retention duration |
+| Storage copy | Backup, OCR index, log archive | Does not inherently indicate business purpose/meaning |
 
-**Đơn vị review và đơn vị thực thi có thể khác nhau**: review theo nhóm order hoàn tất nhưng xóa trên từng object/version, revoke theo từng assignment, còn backup purge theo lifecycle của bản snapshot.
+**The review unit and the execution unit can differ**: review by completed order cohort, but delete per object/version, revoke per assignment, and purge backups according to snapshot lifecycle.
 
-### 4.1. Định danh và lineage không nên dựa tên cột
+### 4.1. Identification and lineage should not rely on exact column names
 
-Một field **phone** có thể xuất hiện dưới tên recipientContact, mobile, payload.phone, OCR text hoặc JSON note. Inventory cần **canonical assetRef/fieldRef, parent/sourceRef, copyRef và owner**. Không khẳng định đầy đủ nếu chỉ tìm đúng chuỗi tên cột.
+A **phone** field can appear as `recipientContact`, `mobile`, `payload.phone`, OCR text, or a JSON note. Inventory needs **canonical assetRef/fieldRef, parent/sourceRef, copyRef, and owner**. Never claim completeness based solely on matching an exact column-name string.
 
-## 5. Inventory tối thiểu trước khi bắt đầu review
+## 5. Minimum inventory before starting a review
 
-Một review cần biết dữ liệu đang ở đâu và vì sao:
+A review needs to know where data resides and why:
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
-| assetRef, dataOwnerRef | ORDER_CONTACT_DEMO, OWNER-DEMO | Quy trách nhiệm và liên kết nhiều bước |
-| tenantRef, dataSubjectGroupRef | TENANT-DEMO, ACTIVE_DELIVERY | Tách phạm vi tổ chức/chủ thể |
-| sourceSystemRef, storageRefs | order-db, export-store | Tìm dữ liệu nguồn và bản sao |
-| fieldRefs/categories | recipientPhone, personal.contact | Tính cần thiết và classification |
-| sensitivityLabel + provenance | Confidential, approved_by_owner | Bảo vệ theo nhãn có căn cứ |
-| purposeRefs + lawful/business context | active_delivery, support_case | Xác định dùng/chia sẻ gì còn hợp lệ |
-| collectors/inputs | checkout form, partner API | Rà soát thu thập thừa |
-| consumers/recipients | courier, notification, analytics | Rà soát dữ liệu rời boundary |
-| allowedActions | read_masked, read_raw, export, share | Không nhầm quyền đọc với quyền tải |
-| retentionPolicyRef | approved_contact_lifecycle | Tính hạn xử lý theo rule |
-| hold/exception refs | HOLD-DEMO-021 | Chặn xử lý xóa không đúng |
-| derivedCopies | logs, OCR, thumbnails, embeddings | Không sót dẫn xuất |
-| lastReviewAt, reviewDue | Review ledger | Biết cadence và kết quả gần nhất |
-| classificationUncertainty | review_required | Không mặc định dữ liệu thiếu nhãn là Public |
+| assetRef, dataOwnerRef | ORDER_CONTACT_DEMO, OWNER-DEMO | Establishes accountability and links multiple steps |
+| tenantRef, dataSubjectGroupRef | TENANT-DEMO, ACTIVE_DELIVERY | Separates organizational/subject scope |
+| sourceSystemRef, storageRefs | order-db, export-store | Locates source data and copies |
+| fieldRefs/categories | recipientPhone, personal.contact | Necessity and classification |
+| sensitivityLabel + provenance | Confidential, approved_by_owner | Protects according to a substantiated label |
+| purposeRefs + lawful/business context | active_delivery, support_case | Determines what use/sharing remains valid |
+| collectors/inputs | checkout form, partner API | Reviews over-collection |
+| consumers/recipients | courier, notification, analytics | Reviews data leaving boundaries |
+| allowedActions | read_masked, read_raw, export, share | Avoids confusing read access with download permission |
+| retentionPolicyRef | approved_contact_lifecycle | Calculates retention window by rule |
+| hold/exception refs | HOLD-DEMO-021 | Prevents improper deletion |
+| derivedCopies | logs, OCR, thumbnails, embeddings | Ensures no derived data is missed |
+| lastReviewAt, reviewDue | Review ledger | Tracks cadence and latest outcome |
+| classificationUncertainty | review_required | Never defaults unlabeled data to Public |
 
-### 5.1. Không cần sao chép toàn bộ dữ liệu để kiểm kê
+### 5.1. Do not copy all data just to inventory it
 
-Inventory nên lưu **metadata/tham chiếu/lineage**. Chạy một job lấy full raw customer records rồi đổ vào bảng inventory sẽ tạo thêm bản sao nhạy cảm, trái mục đích minimization của review.
+Inventory should store **metadata, references, and lineage**. Running a job that pulls full raw customer records into an inventory table creates another sensitive copy, contradicting the minimization goal of the review.
 
-### 5.2. Dữ liệu nguồn thay đổi trong lúc review
+### 5.2. Source data changing during review
 
-Nếu có data ingestion liên tục, review phải ghi **snapshot/version/watermark** của trạng thái được đánh giá. Tránh ra quyết định trên bảng “đến hiện tại” mơ hồ rồi sau đó cho rằng mọi bản ghi mới cũng đã được phê duyệt.
+If continuous data ingestion exists, the review must record a **snapshot/version/watermark** of the evaluated state. Avoid making decisions over an ambiguous “up to now” table and assuming all newly arriving records are automatically approved.
 
-## 6. Rà soát mục đích sử dụng (purpose review)
+## 6. Purpose review
 
-Một dữ liệu có thể được thu cho mục đích A, sau đó bị dùng cho B và C. Review phải xác minh từng purpose:
+Data may be collected for purpose A and later used for B and C. A review must verify each purpose:
 
-1. **Mục đích có được mô tả cụ thể** và có owner không?
-2. Nó còn cần thiết ở giai đoạn hiện tại không?
-3. Những field nào là **necessary / optional / conditional / derived / do_not_collect**?
-4. Người nhận và mức độ chi tiết có phù hợp với purpose không?
-5. Có mục đích thứ cấp hoặc data product nào chưa được duyệt không?
-6. Khi kết thúc mục đích, hệ thống **ngừng quyền hoặc xử lý nào**?
-7. Nếu phải giữ chứng từ cho mục đích khác, quyền dùng có được tách riêng không?
+1. **Is the purpose specifically described** and does it have an owner?
+2. Is it still necessary at the current stage?
+3. Which fields are **necessary / optional / conditional / derived / do_not_collect**?
+4. Are the recipients and level of detail appropriate for the purpose?
+5. Are there any unapproved secondary purposes or data products?
+6. When the purpose ends, **which permissions or processing activities does the system stop**?
+7. If proof records must be kept for another purpose, are usage permissions separated?
 
-Ví dụ purpose **active_delivery** có thể kết thúc theo trạng thái chuyến đã được xác minh, nhưng purpose **approved_reconciliation** có thể còn cần các trường chứng từ khác. Không dùng một cờ **data_active=true** để mở mọi purpose.
+For example, the purpose **active_delivery** may end upon verified trip completion, whereas **approved_reconciliation** may still require other proof fields. Do not use a single **data_active=true** flag to unlock every purpose.
 
-### 6.1. Purpose không tự xác thực từ input client
+### 6.1. Purpose is not self-authenticated from client input
 
-API request có thể khai **purpose=security_review** nhưng policy phải kiểm tra actor đang có **case/task/approval thực**; không cấp raw access chỉ vì một string đúng tên.
+An API request may claim **purpose=security_review**, but policy must verify that the actor holds a **real case/task/approval**; never grant raw access merely because a string matches a name.
 
-### 6.2. Khi mục đích không còn rõ
+### 6.2. When the purpose is no longer clear
 
-Nếu data owner không xác minh được purpose, quyết định phù hợp có thể là **RESTRICT_USE + REVIEW**, giảm recipient và chặn thu mới, đồng thời kiểm tra nghĩa vụ lưu trước khi xóa. Không mặc định tiếp tục dùng vô hạn hoặc xóa mù quáng.
+If the data owner cannot verify a purpose, an appropriate decision may be **RESTRICT_USE + REVIEW**, reducing recipients and blocking new collection while checking retention obligations before deletion. Neither continue using indefinitely nor delete blindly by default.
 
-## 7. Rà soát từng field và mức độ chi tiết
+## 7. Reviewing each field and level of granularity
 
-| Field | Mục đích minh họa | Quyết định review có thể phù hợp | Bằng chứng cần |
+| Field | Illustrative purpose | Suitable review decision | Required evidence |
 | --- | --- | --- | --- |
-| recipientPhone | Giao hàng đang hoạt động | Giữ có thời hạn, dùng relay/masking nếu đủ | Assignment và API output |
-| deliveryAddress | Tìm điểm giao | Hạn raw khi nhiệm vụ xong | State + PEP deny |
-| dateOfBirth | Kiểm tra ngưỡng tuổi | Trả ageEligible thay raw DOB khi đủ | Contract/field matrix |
-| identityImage | Xác minh tài liệu | Raw trong kho hẹp, chỉ status cho consumer | OCR/file/copy inventory |
-| freeTextNote | Hỗ trợ xử lý ngoại lệ | Giới hạn thu, review nhạy cảm, rút trích cần thiết | Form và log test |
-| eventPayload | Thông báo trạng thái | Loại phone/address khỏi event | Schema và consumer evidence |
-| telemetryBody | Quan sát lỗi | Bỏ raw request/response | Logger/APM configuration |
-| BI dataset | Báo cáo theo vùng | Aggregate, không giữ raw address | SQL/query/output |
-| testFixture | Kiểm thử phần mềm | Synthetic data, không copy production | Environment/key inventory |
+| recipientPhone | Active delivery | Retain time-bounded, use relay/masking if sufficient | Assignment and API output |
+| deliveryAddress | Locate drop-off point | Restrict raw once task finishes | State + PEP deny |
+| dateOfBirth | Age threshold check | Return ageEligible instead of raw DOB when sufficient | Contract/field matrix |
+| identityImage | Document verification | Raw in narrow vault, status only for consumers | OCR/file/copy inventory |
+| freeTextNote | Exception support handling | Limit collection, review sensitivity, extract essentials | Form and log tests |
+| eventPayload | Status notification | Remove phone/address from events | Schema and consumer evidence |
+| telemetryBody | Error observability | Omit raw request/response | Logger/APM configuration |
+| BI dataset | Regional reporting | Aggregate, do not retain raw address | SQL/query/output |
+| testFixture | Software testing | Synthetic data, no production copy | Environment/key inventory |
 
-Một trường được mã hóa vẫn cần review **có thực sự cần thu/lưu/chia sẻ không**. Encryption không hợp thức hóa over-collection.
+An encrypted field still needs review on **whether it truly needs to be collected, stored, or shared**. Encryption does not legitimize over-collection.
 
-### 7.1. Review “optional” khác review “dùng được”
+### 7.1. Reviewing “optional” vs. “used in practice”
 
-Một trường optional trên UI vẫn có thể được gửi ngầm qua SDK/telemetry. Một trường required trong DB schema có thể là **di sản cũ không còn cần nghiệp vụ**. Review nên xét **runtime collection, validations, downstream contracts**, không chỉ nhãn trên form.
+An optional UI field can still be sent silently via SDK/telemetry. A required column in a DB schema may be a **legacy artifact no longer needed by the business**. Reviews should examine **runtime collection, validations, and downstream contracts**, not just form labels.
 
-## 8. Rà soát classification và độ tin cậy của nhãn
+## 8. Reviewing classification and label confidence
 
-Classification có thể thay đổi khi:
+Classification can change when:
 
-- scanner phát hiện nội dung PII trong free text;
-- người dùng gửi ảnh/scan mới;
-- dataset được kết hợp làm tăng nguy cơ tái nhận diện;
-- label ban đầu được gán nhầm;
-- dữ liệu dẫn xuất như OCR hoặc embedding được tạo;
-- asset chuyển tenant/recipient;
-- policy/taxonomy thay phiên bản.
+- a scanner detects PII content inside free text;
+- a user uploads a new image/scan;
+- datasets are combined, increasing re-identification risk;
+- an initial label was misassigned;
+- derived data such as OCR text or embeddings is generated;
+- an asset moves across tenants or recipients;
+- policy/taxonomy changes version.
 
-### 8.1. Xử lý missing/conflicting labels
+### 8.1. Handling missing/conflicting labels
 
-Không mặc định **unclassified = public**. Một record có thể đồng thời mang **category, sensitivity, purpose, retention, jurisdiction/owner** khác nhau, không nên gộp thành một chữ “nhạy cảm nhất” cho mọi quyết định.
+Never default **unclassified = public**. A single record may simultaneously carry different **category, sensitivity, purpose, retention, and jurisdiction/owner** attributes and should not be collapsed into a single “highest sensitivity” string for every decision.
 
-Review cần ghi:
+The review should record:
 
-- nhãn do ai/động cơ nào xác định;
-- nguồn detector và mức confidence;
-- xung đột với owner/schema/lineage;
-- biện pháp tạm thời khi chưa phân loại chắc chắn;
-- người duyệt và version mới;
-- những PEP, cache và data products phải cập nhật.
+- who or which engine determined the label;
+- detector source and confidence level;
+- conflicts with owner, schema, or lineage;
+- interim safeguards while classification remains uncertain;
+- approver and new version;
+- which PEPs, caches, and data products must be updated.
 
-### 8.2. Thay nhãn không sửa mọi bản copy
+### 8.2. Updating a label does not update every copy
 
-Cập nhật label trong catalog không tự làm PDF, CSV, object storage metadata, event backlog hoặc data warehouse thay nhãn. Cần liệt kê **copy propagation targets** và kiểm tra lại quyền trước khi đánh dấu review đã được áp dụng.
+Updating a label in the catalog does not automatically re-label PDFs, CSVs, object storage metadata, event backlogs, or data warehouses. **Copy propagation targets** must be listed and permissions rechecked before marking the review as applied.
 
-## 9. Rà soát quyền truy cập ở mọi giai đoạn
+## 9. Reviewing access across all stages
 
-**Access review** là một phần của lifecycle review, nhưng cần theo actor/action/resource/purpose:
+An **access review** is part of a lifecycle review, evaluated by actor/action/resource/purpose:
 
-| Quyền | Câu hỏi review |
+| Permission | Review question |
 | --- | --- |
-| read_summary | Actor còn cần biết record tồn tại và status không? |
-| read_masked | Các ký tự còn lại có thật sự cần không? |
-| read_raw | Có task hiện hành, label và scope hẹp không? |
-| export_detail | Có cần tải nhiều bản ghi hoặc toàn file không? |
-| download_document | File version, case và thời hạn còn hợp lệ không? |
-| share_external | Recipient và purpose mới có được phê duyệt không? |
-| admin/query | Có đường DB/BI trực tiếp bypass application policy không? |
-| decrypt/unwrap_key | Workload KMS có phạm vi quá rộng không? |
-| backup_restore | Ai có thể phục hồi bản dữ liệu và grant cũ? |
-| update/delete | Ai có quyền sửa dữ liệu hoặc điều kiện giữ? |
+| read_summary | Does the actor still need to know the record exists and its status? |
+| read_masked | Are the remaining visible characters truly needed? |
+| read_raw | Is there a current task, valid label, and narrow scope? |
+| export_detail | Is downloading multiple records or full files necessary? |
+| download_document | Are file version, case, and time limit still valid? |
+| share_external | Are the new recipient and purpose approved? |
+| admin/query | Is there a direct DB/BI path bypassing application policy? |
+| decrypt/unwrap_key | Is the workload KMS scope overly broad? |
+| backup_restore | Who can restore historical data and old grants? |
+| update/delete | Who can modify data or retention/hold conditions? |
 
-### 9.1. Đánh giá quyền hiệu lực, không chỉ role hiển thị
+### 9.1. Evaluate effective permissions, not just displayed roles
 
-Một actor có thể có quyền từ **role, group, direct grant, delegation, ReBAC assignment, API key hoặc session/token cũ**. Thu hồi một nguồn không có nghĩa đường quyền khác đã hết.
+An actor may derive permissions from **roles, groups, direct grants, delegations, ReBAC assignments, API keys, or old sessions/tokens**. Revoking one source does not mean other access paths are closed.
 
-### 9.2. Rà soát theo thời gian
+### 9.2. Time-bound access review
 
-Khi workflow kết thúc, quyền raw có thể cần revoke ngay cả khi bản gốc còn trong retention. Review phải nêu **effectiveAt, invalidation, session/token/caches, async jobs, signed URLs và đường direct query** có thuộc scope hay không.
+When a workflow ends, raw permissions may need immediate revocation even while the original record remains within its retention window. The review must specify whether **effectiveAt, invalidation, sessions/tokens/caches, async jobs, signed URLs, and direct query paths** are in scope.
 
-### 9.3. Người giữ chứng cứ không phải người sử dụng nghiệp vụ
+### 9.3. Evidence custodians are not business users
 
-Preservation hold hoặc nhu cầu bảo toàn hồ sơ không tự trao quyền tiếp tục đọc/chia sẻ cho các vai trò cũ. **Keep for retention** và **allow new access** là hai quyết định riêng.
+A preservation hold or record preservation need does not automatically grant ongoing read/share permissions to operational roles. **Keep for retention** and **allow new access** are two separate decisions.
 
-## 10. Rà soát chia sẻ và onward recipients
+## 10. Reviewing sharing and onward recipients
 
-Dữ liệu có thể rời nguồn qua API, email, webhook, file export, object link, SaaS, analytics, AI provider hoặc đối tác.
+Data can leave its source via APIs, email, webhooks, file exports, object links, SaaS tools, analytics, AI providers, or partners.
 
-Trả lời với mỗi flow:
+Answer for each flow:
 
-- Recipient thực, danh tính và owner là ai?
-- Vì sao recipient cần **những field, rows, precision, file version** này?
-- Chia sẻ có vượt purpose và permission không?
-- Recipient có tiếp tục chia sẻ (onward sharing) cho subrecipient không?
-- File đã tải khác link vẫn có thể được truy cập trong tương lai?
-- Có thể thay raw bằng **status, mask, relay, token hoặc aggregate** không?
-- Có chứng cứ ngừng chia sẻ khi purpose hết hiệu lực không?
-- Làm sao kiểm tra **ACK vs APPLIED vs VERIFIED** tại hệ thống đối tác?
+- Who is the actual recipient, identity, and owner?
+- Why does the recipient need **these exact fields, rows, precision, and file versions**?
+- Does sharing exceed the approved purpose and permissions?
+- Does the recipient onward-share to subrecipients?
+- Is an already downloaded file different from a link that can still be accessed later?
+- Can raw data be replaced by **status, masking, relay, token, or aggregate**?
+- Is there evidence that sharing stopped when the purpose expired?
+- How do you verify **ACK vs APPLIED vs VERIFIED** at the partner system?
 
-### 10.1. Không đồng nhất “đã thông báo” với “đã xóa”
+### 10.1. Do not equate “notified” with “deleted”
 
-Một webhook thành công hoặc email thông báo recipient không chứng minh mọi bản file, backup và thiết bị bên nhận đã được xóa. Review phải ghi **mức xác minh và phần không thể quan sát**, không khép toàn bộ data lineage dựa một ACK.
+A successful webhook or notification email to a recipient does not prove every file copy, backup, and recipient device has been deleted. The review must record the **verification level and unobservable gaps**, rather than closing the entire data lineage based on a single ACK.
 
-## 11. Rà soát storage, cache và mức độ bảo vệ dữ liệu
+## 11. Reviewing storage, cache, and data protection level
 
-Storage review kiểm tra:
+A storage review checks:
 
-- Có **plaintext không cần thiết** cùng tồn tại với ciphertext ở DB hoặc search index không?
-- Có bản **denormalized/materialized view** giữ raw ngoài mục đích không?
-- Redis/cache/session có TTL, key scope và access policy không?
-- Object ACL, public links, versions, replication có phù hợp nhãn không?
-- Secret, DEK/KEK, token hoặc keyRef có bị log hay chia sẻ rộng không?
-- Các khóa KMS/IAM có nguyên tắc least privilege không?
-- Dữ liệu đã archive có bị coi “không còn dùng” nhưng vẫn mở query công khai không?
-- WAL/snapshot/replication giữ dữ liệu với vòng đời được quản trị thế nào?
-- Dữ liệu trên máy trạm, thiết bị offline và export folder có được kiểm kê không?
+- Does **unnecessary plaintext** coexist with ciphertext in the DB or search index?
+- Are there **denormalized/materialized views** holding raw data outside purpose?
+- Do Redis/cache/session stores have TTLs, key scopes, and access policies?
+- Do object ACLs, public links, versions, and replication match the label?
+- Are secrets, DEKs/KEKs, tokens, or keyRefs logged or broadly shared?
+- Do KMS/IAM keys follow least privilege?
+- Is archived data assumed “unused” while still open to broad queries?
+- How are WAL/snapshots/replication retaining data governed across their lifecycle?
+- Are workstations, offline devices, and export folders inventoried?
 
-### 11.1. Không chỉ dựa vào storage encryption
+### 11.1. Do not rely solely on storage encryption
 
-TDE hoặc encryption ở object store có thể bảo vệ disk/snapshot nhưng không tự hạn chế DB query hoặc service account hợp lệ. Review cần kết hợp **field/row authorization, KMS separation và masking/recipient projection**.
+TDE or object store encryption protects disks/snapshots but does not restrict legitimate DB queries or service accounts on its own. Reviews must combine **field/row authorization, KMS separation, and masking/recipient projection**.
 
-## 12. Rà soát retention policy và mốc bắt đầu tính thời gian
+## 12. Reviewing retention policies and clock start triggers
 
-Retention review xác minh **policy nào áp cho asset/copy**, mốc tính thời hạn nào và điều kiện disposition có thể xảy ra.
+A retention review verifies **which policy applies to each asset/copy**, which event starts the retention clock, and when disposition can occur.
 
-| Yếu tố | Câu hỏi |
+| Element | Question |
 | --- | --- |
-| retentionPolicyRef | Rule có version/owner không? |
-| trigger event | Tính từ collectedAt, closedAt, contractEnd hay event đã xác minh nào? |
-| data category | Bản gốc, log, export, OCR, attachment có rule khác không? |
-| scope | Cả record hay field/file/version/cohort? |
-| hold/exception | Có lý do giữ có thẩm quyền, đúng scope và review due không? |
-| disposition | Delete, restrict, aggregate, archive hoặc retain? |
-| actual status | File đã xóa hay job chỉ được lên lịch? |
-| copies | Backup, replicas, provider đã được xem xét? |
-| verification | Kiểm tra không phục vụ dữ liệu quá hạn bằng cách nào? |
+| retentionPolicyRef | Does the rule have a version and owner? |
+| trigger event | Is it measured from collectedAt, closedAt, contractEnd, or another verified event? |
+| data category | Do originals, logs, exports, OCR, and attachments have distinct rules? |
+| scope | Whole record, or specific field/file/version/cohort? |
+| hold/exception | Is there an authorized hold reason with proper scope and review due? |
+| disposition | Delete, restrict, aggregate, archive, or retain? |
+| actual status | Has the file actually been deleted, or was a job merely scheduled? |
+| copies | Have backups, replicas, and providers been considered? |
+| verification | How is it verified that expired data is no longer served? |
 
-**Không ấn định một con số ngày lưu giữ chung** cho mọi loại dữ liệu. Thời hạn phải theo chính sách, nghĩa vụ và mục đích đã được kiểm tra trong bối cảnh tổ chức.
+**Do not hardcode a single global day count** for all data types. Retention durations must follow approved policy, obligations, and purpose verified in organizational context.
 
-### 12.1. Expiry không luôn kéo theo xóa ngay
+### 12.1. Expiry does not always mean immediate deletion
 
-Một bản ghi đến mốc baseline có thể chịu **preservation hold hợp lệ**, hoặc đang trong window chờ disposition theo hệ thống. Phải phân biệt **eligibility for deletion**, **scheduled**, **executed** và **verified**, không báo xóa thành công chỉ vì timestamp đã quá hạn.
+A record reaching its baseline expiry may be subject to a **valid preservation hold**, or sit in a system disposition window. Distinguish **eligibility for deletion**, **scheduled**, **executed**, and **verified**, rather than reporting deletion success merely because a timestamp has passed.
 
-## 13. Retention exception và preservation hold
+## 13. Retention exceptions and preservation holds
 
-Một cuộc review có thể phát hiện dữ liệu đã hết nhu cầu thường ngày nhưng có yêu cầu giữ riêng. Có các dạng quyết định khác nhau:
+A review may find data whose operational need has ended but that has a separate retention requirement. Different decision types exist:
 
-- **Preservation hold:** tạm giữ chứng cứ trong phạm vi có căn cứ, không tự mở quyền dùng.
-- **Early disposal:** xóa sớm nếu mục đích, nghĩa vụ và điều kiện cho phép, có phê duyệt.
-- **Technical deviation:** chưa thể xóa đúng hạn vì phụ thuộc kỹ thuật, cần theo dõi và kiểm soát bù trừ.
-- **Restrict processing:** ngừng dùng/chia sẻ cho purpose cũ trong khi giữ dữ liệu cần thiết.
-- **Conflict review:** nhiều policy/hold áp cùng tài sản, cần người có thẩm quyền giải quyết.
+- **Preservation hold:** temporarily retains evidence within a substantiated scope without automatically opening usage permissions.
+- **Early disposal:** deletes earlier if purpose, obligations, and conditions allow, with approval.
+- **Technical deviation:** cannot yet be deleted on schedule due to technical dependencies; requires tracking and compensating controls.
+- **Restrict processing:** stops use/sharing for prior purposes while preserving required data.
+- **Conflict review:** multiple policies/holds apply to the same asset, requiring an authorized decision maker to resolve.
 
-### 13.1. Những gì exception phải có
+### 13.1. What an exception must contain
 
 ~~~yaml
 exceptionRef: RET-EXC-DEMO-021
@@ -336,27 +336,27 @@ accessScopeRef: restricted_evidence_viewer
 state: ACTIVE
 ~~~
 
-**Đây là dữ liệu minh họa, không phải một policy có hiệu lực thật.** Bắt buộc kiểm tra thẩm quyền, căn cứ, asset/version scope và tình trạng nhiều holds. Không dùng một cờ held=true chung làm lý do giữ toàn bộ tenant vô thời hạn.
+**This is illustrative data, not an active real-world policy.** Authority, basis, asset/version scope, and overlapping holds must be verified. Do not use a single global `held=true` flag to retain an entire tenant indefinitely.
 
-### 13.2. Khi release hold
+### 13.2. When releasing a hold
 
-Kết thúc hold **không tự cho phép xóa ngay** mà phải tính lại baseline retention, những hold khác, trạng thái data subject/case và tác động tại copies. Cần quyết định disposition mới nếu đủ điều kiện.
+Ending a hold **does not automatically authorize immediate deletion**; baseline retention, other holds, data subject/case states, and copy impacts must be recalculated. A new disposition decision is required if eligible.
 
-## 14. Xóa dữ liệu, hạn chế sử dụng và crypto-erasure
+## 14. Deletion, use restriction, and crypto-erasure
 
-**Deletion** có thể liên quan nhiều kho và dạng dữ liệu. Review phải hỏi **đã xóa gì, ở đâu, bằng chứng nào**.
+**Deletion** may span multiple stores and data forms. Reviews must ask **what was deleted, where, and with what evidence**.
 
-| Hành động | Tác động | Giới hạn |
+| Action | Effect | Limitation |
 | --- | --- | --- |
-| Hard delete row | Loại row khỏi active store | Replica, logs, backup, exports có thể còn |
-| Soft delete flag | Ngăn một số đọc/sử dụng | Dữ liệu vẫn tồn tại, SQL reader có thể bypass |
-| Revoke permission | Ngừng quyền actor/action | Không xóa bản gốc hoặc file đã tải |
-| Remove from index | Ngăn truy vấn từ search | Bản nguồn và cache khác có thể còn |
-| Aggregate/anonymize có đánh giá | Giảm độ chi tiết/liên kết theo phương pháp | Không mặc định đạt anonymization từ một biến đổi |
-| Crypto-erasure | Mất khả năng giải mã khi khóa bị xử lý đúng | Còn key/plaintext copies, backup hoặc recipient |
-| Retire artifact | Ngừng xuất hoặc phục vụ bản file | Object cũ có thể còn tồn tại theo lifecycle |
+| Hard delete row | Removes row from active store | Replicas, logs, backups, exports may remain |
+| Soft delete flag | Blocks some reads/uses | Data still exists; direct SQL readers may bypass |
+| Revoke permission | Stops actor/action access | Does not delete original record or downloaded files |
+| Remove from index | Prevents search queries | Source records and other caches may remain |
+| Evaluated aggregate/anonymize | Reduces granularity/linkability by method | A single transformation does not guarantee anonymization |
+| Crypto-erasure | Removes decryption capability if key is properly handled | Remaining key/plaintext copies, backups, or recipients |
+| Retire artifact | Stops generating or serving file versions | Old objects may still persist per lifecycle |
 
-### 14.1. Một hành động “xóa” có nhiều mốc
+### 14.1. A “delete” action has multiple milestones
 
 ~~~text
 ELIGIBLE
@@ -369,15 +369,15 @@ ELIGIBLE
  -> RECONCILED_WITH_COPIES
 ~~~
 
-Nếu một target thất bại, trạng thái tổng hợp nên là **PARTIAL/PENDING**, không tự là VERIFIED. Không sửa hồ sơ review để che mất lỗi.
+If one target fails, the aggregate status should be **PARTIAL/PENDING**, never VERIFIED. Never alter review records to hide failures.
 
-### 14.2. Crypto-shredding có điều kiện
+### 14.2. Conditional crypto-shredding
 
-Hủy một khóa chỉ giảm khả năng đọc trong phạm vi nếu **mọi bản sao khóa cần thiết và plaintext liên quan được kiểm soát**. Nếu một DEK dùng chung nhiều record, hủy nó có thể làm mất chứng từ còn nghĩa vụ giữ. Review phải phân biệt **revoke decrypt permission** với **destroy key material**.
+Destroying a key only reduces readability within scope if **all necessary key copies and related plaintext are controlled**. If a DEK is shared across multiple records, destroying it could destroy records still under retention obligations. Reviews must distinguish **revoke decrypt permission** from **destroy key material**.
 
-## 15. Bản sao dẫn xuất: Event, log, analytics, OCR và AI
+## 15. Derived copies: Events, logs, analytics, OCR, and AI
 
-Một lỗi phổ biến là review chỉ cơ sở dữ liệu chính, trong khi dữ liệu đã lan ra:
+A common mistake is reviewing only the primary database while data has already propagated to:
 
 ~~~text
 Source record
@@ -394,31 +394,31 @@ Source record
 
 ### 15.1. Event/CDC
 
-Một field bị xóa khỏi API response không có nghĩa đã bị bỏ khỏi event schema. Consumer có thể giữ raw payload trong broker, retry topic, DLQ hoặc warehouse. Review cần **schema version, topic retention, consumer list, replay behavior và xóa bản dẫn xuất**.
+Removing a field from an API response does not mean it was removed from the event schema. Consumers may retain raw payloads in brokers, retry topics, DLQs, or warehouses. Reviews require **schema version, topic retention, consumer list, replay behavior, and derived copy deletion**.
 
 ### 15.2. Log/APM
 
-Một service có thể mask phone ở UI nhưng log full request body trước serializer. Review kiểm tra logging interceptors, debug traces, SQL parameters, audit, crash dumps và provider telemetry. Nếu dữ liệu không cần cho chẩn đoán, **ngừng ghi ở nguồn** thay vì chỉ xóa vài dòng sau sự cố.
+A service may mask phone numbers in the UI while logging the full request body before serialization. Reviews inspect logging interceptors, debug traces, SQL parameters, audit records, crash dumps, and provider telemetry. If data is unnecessary for diagnostics, **stop logging it at the source** rather than deleting lines post-incident.
 
 ### 15.3. OCR/document
 
-Ảnh/PDF có thể tạo **OCR text, layer chữ, annotation, metadata, thumbnail và search snippets**. Xóa ảnh gốc nhưng giữ OCR nội dung có thể không đạt kết quả mong muốn. Review cần **lineage theo từng derivative asset**.
+Images/PDFs can generate **OCR text, text layers, annotations, metadata, thumbnails, and search snippets**. Deleting the original image while leaving OCR content fails the intended outcome. Reviews need **per-derivative-asset lineage**.
 
 ### 15.4. AI/RAG/embedding
 
-Prompt, retrieval chunks, tool outputs, embeddings, provider logs và model-generated files đều có thể chứa hoặc làm suy ra dữ liệu cá nhân. Một lifecycle review phải xem **purpose/recipient của AI, hạn dữ liệu ở provider, bảo vệ vector store và cơ chế xóa/sửa bản dẫn xuất**. Không đưa full raw customer records vào prompt chỉ để chạy kiểm tra lifecycle.
+Prompts, retrieval chunks, tool outputs, embeddings, provider logs, and model-generated files can all contain or allow inference of personal data. A lifecycle review must check **AI purpose/recipient, provider data retention, vector store protection, and mechanisms to delete/rectify derived artifacts**. Never feed full raw customer records into prompts merely to run lifecycle checks.
 
-## 16. Backup và restore là phần của lifecycle review
+## 16. Backups and restores are part of lifecycle review
 
-Backup có thể chứa dữ liệu đã xóa khỏi active DB hoặc quyền cũ đã bị revoke. Vì vậy cần kiểm tra:
+Backups can contain data already deleted from the active DB or old revoked grants. Therefore check:
 
-- Snapshot/object version có retention/expiry nào?
-- Khóa giải mã bản backup và key version còn được phép giữ không?
-- Khi restore, app có phục hồi **grant, label, policy version hoặc dữ liệu sai** cũ?
-- Có deletion/revocation/correction ledger để re-apply trước mở traffic không?
-- Có bằng chứng restore rehearsal không?
-- Các bản backup bất biến được xử lý như thế nào khi không xóa từng record ngay?
-- Có thời hạn review cho technical exception và kiểm soát bù trừ không?
+- What retention/expiry applies to each snapshot/object version?
+- Are backup decryption keys and key versions still permitted to be retained?
+- Upon restore, does the app restore old **grants, labels, policy versions, or inaccurate data**?
+- Is there a deletion/revocation/correction ledger to re-apply before opening traffic?
+- Is there evidence of restore rehearsals?
+- How are immutable backups handled when per-record deletion is not immediately possible?
+- Is there a review due date for technical exceptions and compensating controls?
 
 ### 16.1. Restore reconciliation
 
@@ -433,115 +433,115 @@ Restore database snapshot
  -> Open serving only after policy checks pass
 ~~~
 
-Không cho rằng **backup encrypted** nghĩa không phải quản trị retention. Cũng không tự hủy key cần khôi phục chứng cứ đã xác minh.
+Do not assume **encrypted backup** means retention governance is unnecessary. Also do not destroy keys needed to recover verified evidence.
 
-## 17. Dữ liệu thử nghiệm và môi trường phi sản xuất
+## 17. Test data and non-production environments
 
-Production snapshot, CI artifact và log lỗi có thể trở thành bản sao tồn tại lâu ngoài inventory. Review phải bao gồm:
+Production snapshots, CI artifacts, and error logs can become long-lived copies outside inventory. Reviews must include:
 
-- Nguồn dữ liệu fixture và evidence nguồn synthetic.
-- Test tenant/subject refs khác production.
-- Không dùng production key/KMS grant ở staging.
-- Quyền developer và nhà cung cấp môi trường test.
-- Artifact lưu ở CI logs, screenshots, crash dumps và issue trackers.
-- TTL và cleanup của môi trường ephemeral.
-- Ảnh/PDF/OCR và dữ liệu free text dùng trong test.
-- Quy trình khi cần dữ liệu thật theo ngoại lệ đã duyệt.
+- Fixture data sources and evidence of synthetic generation.
+- Test tenant/subject refs distinct from production.
+- No production keys/KMS grants used in staging.
+- Developer and test environment vendor permissions.
+- Artifacts stored in CI logs, screenshots, crash dumps, and issue trackers.
+- TTLs and cleanup for ephemeral environments.
+- Images/PDFs/OCR and free-text data used in tests.
+- Procedures when real data is needed under an approved exception.
 
-### 17.1. Không gắn nhãn “test” là đủ
+### 17.1. A “test” label is not enough
 
-Một CSV có tên test-data.csv vẫn có thể chứa dữ liệu khách hàng thật. Review cần **provenance, quyền sử dụng, masking/anonymization đánh giá đúng và điều kiện dọn bản sao**, không chỉ dựa filename.
+A CSV named `test-data.csv` can still contain real customer data. Reviews require **provenance, usage authorization, properly evaluated masking/anonymization, and copy cleanup conditions**, not just filename checks.
 
-## 18. Review theo lịch và review theo sự kiện
+## 18. Scheduled reviews and event-driven reviews
 
-Một lịch review có ích, nhưng nhiều thay đổi rủi ro không thể chờ đến kỳ.
+A review schedule helps, but many risky changes cannot wait for the periodic cycle.
 
-| Trigger | Ví dụ | Scope review |
+| Trigger | Example | Review scope |
 | --- | --- | --- |
-| Scheduled cadence | Rà soát data product theo mức rủi ro | Purpose, owner, labels, copies, grants |
-| New field/schema | Thêm recipientNote hoặc free text | Collection necessity, label, event/log |
-| New consumer/provider | Analytics hoặc AI provider mới | Recipient/purpose/data minimization |
-| New export/report | Tạo CSV hoặc API bulk | Row/field access, retention và egress |
-| Classification upgrade | OCR phát hiện giấy tờ nhạy cảm | Labels, quyền, copied artifacts |
-| Incident/DLP alert | File gửi nhầm recipient | Exposure scope, copies, access |
-| Role/org change | Team khác quản lý case | Owner, grants, JIT, delegation |
-| Case/workflow closure | Giao hàng, hợp đồng, dự án kết thúc | Raw access, retention trigger |
-| Retention expiry | Record đủ điều kiện disposition | Holds, copies, purge status |
-| Hold created/released | Điều tra/tranh chấp có căn cứ | Recompute eligibility, access restriction |
-| Data quality correction | Thông tin gắn sai chủ thể | Downstream correction/retraction |
-| Restore/migration | Chuyển DB, reindex, rebuild | Stale rights/data and lineage |
+| Scheduled cadence | Risk-based data product review | Purpose, owner, labels, copies, grants |
+| New field/schema | Adding recipientNote or free text | Collection necessity, label, event/log |
+| New consumer/provider | New analytics or AI provider | Recipient/purpose/data minimization |
+| New export/report | Creating CSV or bulk API | Row/field access, retention, and egress |
+| Classification upgrade | OCR detects sensitive documents | Labels, permissions, copied artifacts |
+| Incident/DLP alert | File sent to wrong recipient | Exposure scope, copies, access |
+| Role/org change | Another team takes over case handling | Owner, grants, JIT, delegation |
+| Case/workflow closure | Delivery, contract, or project ends | Raw access, retention trigger |
+| Retention expiry | Records eligible for disposition | Holds, copies, purge status |
+| Hold created/released | Substantiated investigation/dispute | Recompute eligibility, access restriction |
+| Data quality correction | Information linked to wrong subject | Downstream correction/retraction |
+| Restore/migration | DB move, reindex, rebuild | Stale rights/data and lineage |
 | KMS/key event | Rotation/compromise | Encrypted copies, key scope |
-| Vendor exit | Chấm dứt hợp đồng xử lý dữ liệu | Return/deletion verification |
-| System decommission | Ngừng service cũ | Archive, dependencies, backups, credentials |
+| Vendor exit | Termination of data processing contract | Return/deletion verification |
+| System decommission | Retiring legacy service | Archive, dependencies, backups, credentials |
 
-### 18.1. Cadence theo rủi ro thay vì một chu kỳ cố định
+### 18.1. Risk-based cadence instead of a fixed interval
 
-Hệ thống chứa Restricted documents với nhiều recipient có thể cần review thường xuyên hơn một bảng kỹ thuật ít dữ liệu. Nhưng **một số sự kiện phải kích hoạt ngay** khi có thay đổi quan trọng. Không ấn định các mốc ngày/tuần cố định như nghĩa vụ pháp lý chung.
+A system holding Restricted documents with many recipients may require more frequent reviews than a low-data technical table. However, **certain events must trigger immediately** upon significant change. Do not hardcode fixed day/week counts as universal legal rules.
 
-### 18.2. Không tạo hàng loạt review trùng lặp
+### 18.2. Avoid generating duplicate reviews in bulk
 
-Nhiều trigger có thể cùng tác động một asset. Thiết kế **dedup/correlation theo asset, policy version, changeRef và review scope** để tránh analyst xử lý 20 ticket giống nhau, đồng thời không gộp nhầm quyết định cho những recipient/versions khác nhau.
+Multiple triggers can hit the same asset simultaneously. Design **deduplication/correlation by asset, policy version, changeRef, and review scope** to avoid analysts processing 20 identical tickets, while never merging decisions for distinct recipients or versions.
 
-## 19. Thiết lập RACI và quyền phê duyệt
+## 19. Establishing RACI and approval authority
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Data owner | Xác nhận purpose, necessity, nhãn, mức chia sẻ được phép |
-| Business process owner | Xác nhận workflow và điều kiện kết thúc nhiệm vụ |
-| Security/privacy reviewer | Đánh giá rủi ro, mức nhạy cảm, data minimization |
-| Retention/legal specialist | Xác minh retention/hold/notification nếu có căn cứ áp dụng |
-| System/API owner | Thực hiện thay đổi schema, auth, endpoint, masking |
-| Storage/backup owner | Xử lý bản sao, version, restore và evidence |
-| IAM/KMS owner | Grants, service identities, decrypt rights |
-| Data engineering/BI owner | Warehouse, analytics, CDC và export |
-| Partner/vendor owner | Recipient scope, onward sharing, xác nhận xử lý |
-| QA/reviewer độc lập | Kiểm tra kết quả và negative tests |
-| Review coordinator | Điều phối deadline, dependencies, trạng thái và risk register |
+| Data owner | Confirms purpose, necessity, labels, permitted sharing scope |
+| Business process owner | Confirms workflows and task completion conditions |
+| Security/privacy reviewer | Evaluates risk, sensitivity level, data minimization |
+| Retention/legal specialist | Verifies applicable retention/hold/notification basis |
+| System/API owner | Implements schema, auth, endpoint, and masking changes |
+| Storage/backup owner | Handles copies, versions, restores, and evidence |
+| IAM/KMS owner | Manages grants, service identities, decrypt rights |
+| Data engineering/BI owner | Manages warehouse, analytics, CDC, and exports |
+| Partner/vendor owner | Manages recipient scope, onward sharing, processing confirmations |
+| Independent QA/reviewer | Verifies outcomes and negative tests |
+| Review coordinator | Coordinates deadlines, dependencies, state, and risk register |
 
-### 19.1. Không tự phê duyệt thay đổi nhạy cảm
+### 19.1. Do not self-approve sensitive changes
 
-Một actor được giao thực hiện purge hoặc tăng quyền không nên **tự tạo phê duyệt cho chính mình** khi chính sách yêu cầu separation of duties. Với hành động khó đảo ngược như destroy key hoặc xóa chứng cứ có thể bị hold, cần kiểm soát thẩm quyền và preconditions riêng.
+An actor assigned to execute a purge or privilege expansion should not **self-approve their own request** when policy requires separation of duties. Irreversible actions such as destroying keys or deleting potentially held records require separate authority and preconditions.
 
-### 19.2. Ownership biến mất là một phát hiện
+### 19.2. Missing ownership is a finding
 
-Nếu không ai nhận trách nhiệm data product hoặc kho bản sao, đặt trạng thái **OWNER_MISSING/ESCALATE** và biện pháp hạn chế sử dụng phù hợp. Không tự đổi owner thành người chạy script rồi xem governance đã đủ.
+If no one claims ownership of a data product or copy store, assign **OWNER_MISSING/ESCALATE** along with appropriate usage restrictions. Never silently assign the script runner as owner and treat governance as satisfied.
 
-## 20. Quy trình review có bước rõ ràng
+## 20. A step-by-step review workflow
 
-Một lifecycle review thường đi qua:
+A lifecycle review typically progresses through:
 
-1. **Initiate:** trigger, scope, owner, priority và risk.
+1. **Initiate:** trigger, scope, owner, priority, and risk.
 2. **Freeze context:** snapshot refs, policy version, inventory/lineage watermark.
 3. **Discover:** datasets, fields, sources, copies, recipient flows.
 4. **Assess:** purpose/necessity, classification, accuracy, access, retention/holds.
-5. **Decide:** KEEP / MINIMIZE / RESTRICT / RECTIFY / ARCHIVE / DISPOSE / ESCALATE với điều kiện cụ thể.
-6. **Approve:** người có thẩm quyền chấp thuận action, ưu tiên và giới hạn.
-7. **Plan execution:** tách tasks theo DB/API/warehouse/log/backup/provider.
-8. **Execute:** change/cleanup/revoke/migrate/notify theo hệ thống.
-9. **Verify:** test đường đọc, bản sao và policy thực tế, không chỉ ticket state.
-10. **Close/review next:** bằng chứng, unresolved/exception, trigger review kế tiếp.
+5. **Decide:** KEEP / MINIMIZE / RESTRICT / RECTIFY / ARCHIVE / DISPOSE / ESCALATE with concrete conditions.
+6. **Approve:** authorized approver signs off on actions, priority, and limits.
+7. **Plan execution:** split tasks across DB/API/warehouse/log/backup/provider.
+8. **Execute:** change/cleanup/revoke/migrate/notify per system.
+9. **Verify:** test live read paths, copies, and enforced policy, not just ticket status.
+10. **Close/review next:** evidence, unresolved items/exceptions, next review trigger.
 
 ~~~mermaid
 flowchart TD
     A[Trigger / scheduled review] --> B[Scope + snapshot + owner]
     B --> C[Inventory + purpose + lineage]
     C --> D[Classification, access, sharing, retention]
-    D --> E{Có xung đột hoặc thiếu chứng cứ?}
-    E -->|Có| F[Restrict / owner escalation / evidence review]
+    D --> E{Conflicts or missing evidence?}
+    E -->|Yes| F[Restrict / owner escalation / evidence review]
     F --> D
-    E -->|Không| G[Quyết định scoped + phê duyệt]
-    G --> H[Action plan theo từng target]
-    H --> I[Thực thi API, DB, storage, consumers]
-    I --> J[Đối soát bản sao + test quyền]
-    J --> K{Tất cả target được xác minh?}
-    K -->|Không| L[PARTIAL / RETRY / EXCEPTION]
+    E -->|No| G[Scoped decision + approval]
+    G --> H[Per-target action plan]
+    H --> I[Execute API, DB, storage, consumers]
+    I --> J[Reconcile copies + test permissions]
+    J --> K{All targets verified?}
+    K -->|No| L[PARTIAL / RETRY / EXCEPTION]
     L --> I
-    K -->|Có| M[CLOSE VERIFIED + next review trigger]
+    K -->|Yes| M[CLOSE VERIFIED + next review trigger]
 ~~~
 
-## 21. Trạng thái review không phải trạng thái xóa
+## 21. Review state is not deletion state
 
-Gợi ý state machine:
+Suggested state machine:
 
 ~~~text
 CREATED
@@ -554,7 +554,7 @@ CREATED
  -> VERIFYING
  -> VERIFIED_CLOSED
 
-Nhánh:
+Branches:
   NEEDS_OWNER
   NEEDS_POLICY_REVIEW
   NEEDS_EVIDENCE
@@ -565,68 +565,68 @@ Nhánh:
   REOPENED_ON_NEW_CHANGE
 ~~~
 
-**VERIFIED_CLOSED** chỉ phù hợp cho phần scope đã được kiểm tra. Một review có nhiều target có thể **đóng một target** nhưng chưa đóng review chung vì external recipient hoặc backup còn PENDING.
+**VERIFIED_CLOSED** applies only to the verified scope. A review with multiple targets can **close one target** without closing the overall review if external recipients or backups remain PENDING.
 
-### 21.1. Bốn thời điểm riêng
+### 21.1. Four separate timestamps
 
-| Timestamp | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| triggeredAt | Có sự kiện hoặc đến kỳ review |
-| decidedAt | Quyết định được ghi với version |
-| executedAt per target | Hành động đã chạy ở một target |
-| verifiedAt per target | Bằng chứng chứng minh outcome ở target |
+| triggeredAt | Event occurred or review became due |
+| decidedAt | Decision recorded with version |
+| executedAt per target | Action ran at a specific target |
+| verifiedAt per target | Evidence proves outcome at target |
 
-Không lấy triggeredAt làm thời điểm data đã được xóa; không lấy provider ACK làm verifiedAt cho mọi bản đã tải.
+Do not treat `triggeredAt` as the time data was deleted; do not treat a provider ACK as `verifiedAt` for all downloaded copies.
 
-## 22. Decision matrix: Review nên đưa ra hành động gì?
+## 22. Decision matrix: What actions should a review produce?
 
-| Kết luận | Khi nào | Hành động / kiểm chứng |
+| Conclusion | When | Action / verification |
 | --- | --- | --- |
-| **KEEP_WITH_SCOPE** | Purpose còn và quyền đúng | Ghi điều kiện review lại; không giữ raw rộng hơn |
-| **MINIMIZE_COLLECTION** | Field không cần hoặc thu quá chi tiết | Thay form/API/SDK; test không thu |
-| **MINIMIZE_OUTPUT** | Consumer chỉ cần derived status | DTO/event projection, test raw absent |
-| **RECLASSIFY** | Label sai hoặc thiếu | Owner approve, update catalog + PEP |
-| **RESTRICT_ACCESS** | Actor/recipient hết nhiệm vụ | Revoke grants, token/caches, test DENY |
-| **RECTIFY** | Dữ liệu sai, gắn nhầm chủ thể | Sửa nguồn, propagate correction |
-| **STOP_SHARING** | Recipient/purpose không còn hợp lệ | Ngăn egress mới, xử lý bản đã chia sẻ riêng |
-| **ARCHIVE_AND_RESTRICT** | Còn nghĩa vụ giữ nhưng không cần dùng thường ngày | Vault/ACL hẹp, có restore plan |
-| **DISPOSE** | Hết nhu cầu và đủ điều kiện | Delete/purge theo bản sao, verify |
-| **PRESERVE_WITH_HOLD** | Có hold được xác minh | Hạn truy cập, track review due/release |
-| **ESCALATE/DEFER** | Thiếu owner, conflict hoặc không thể thực thi | Biện pháp tạm và deadline có chủ |
-| **NEW_APPROVAL_REQUIRED** | Purpose/recipient mới | Không tự tái sử dụng phê duyệt cũ |
+| **KEEP_WITH_SCOPE** | Purpose remains valid and access is right-sized | Record next review condition; do not retain broader raw access |
+| **MINIMIZE_COLLECTION** | Field unnecessary or overly granular | Change form/API/SDK; verify not collected |
+| **MINIMIZE_OUTPUT** | Consumer only needs derived status | DTO/event projection, test raw absent |
+| **RECLASSIFY** | Label wrong or missing | Owner approves, update catalog + PEP |
+| **RESTRICT_ACCESS** | Actor/recipient task ended | Revoke grants, tokens/caches, test DENY |
+| **RECTIFY** | Data inaccurate or linked to wrong subject | Fix source, propagate correction |
+| **STOP_SHARING** | Recipient/purpose no longer valid | Block new egress, handle already-shared copies separately |
+| **ARCHIVE_AND_RESTRICT** | Retention obligation remains but daily use unnecessary | Vault/narrow ACL, with restore plan |
+| **DISPOSE** | Need ended and conditions met | Delete/purge across copies, verify |
+| **PRESERVE_WITH_HOLD** | Verified hold exists | Restrict access, track review due/release |
+| **ESCALATE/DEFER** | Missing owner, conflict, or unexecutable | Interim safeguards and owned deadline |
+| **NEW_APPROVAL_REQUIRED** | New purpose/recipient | Do not automatically reuse old approval |
 
-### 22.1. Một dataset có thể cần nhiều quyết định
+### 22.1. One dataset may require multiple decisions
 
-Ví dụ **cùng một order**: giữ chứng từ trong archive theo retention, revoke shipper, xóa cache phone, giữ status cho Support và chuyển data warehouse sang aggregate. Vì vậy **một trường reviewStatus chung** không thể mô tả mọi quyết định.
+For example, **the same order**: keep proof documents in archive per retention, revoke courier access, purge cached phone numbers, retain status for Support, and switch the data warehouse to aggregates. Therefore, **a single global reviewStatus field** cannot capture every decision.
 
-## 23. Action plan có target, owner và điều kiện đóng
+## 23. Action plans with targets, owners, and closure criteria
 
-Một quyết định review phải chuyển thành **action items độc lập**, ví dụ:
+A review decision must translate into **independent action items**, for example:
 
-| ActionRef | Target | Hành động | Owner | Verified by |
+| ActionRef | Target | Action | Owner | Verified by |
 | --- | --- | --- | --- | --- |
-| ACT-01 | delivery-api | Chặn read_raw khi assignment kết thúc | API owner | Negative API tests |
-| ACT-02 | event topic | Loại contact khỏi event mới | Producer owner | Schema + consumer test |
+| ACT-01 | delivery-api | Block read_raw once assignment ends | API owner | Negative API tests |
+| ACT-02 | event topic | Remove contact from new events | Producer owner | Schema + consumer test |
 | ACT-03 | cache | Clear expired contact cache | Platform owner | Cache inspect/test |
-| ACT-04 | BI | Chuyển sang regional aggregate | BI owner | Query contract |
-| ACT-05 | export store | Xóa file hết retention không hold | Storage owner | Object/version inventory |
-| ACT-06 | evidence vault | Giữ chứng từ thuộc hold trong scope | Records owner | Hold + ACL audit |
-| ACT-07 | partner | Ngừng lượt share mới, xin xác nhận bản đã có | Partner owner | ACK/APPLIED evidence |
-| ACT-08 | restore | Ngăn stale grant/purged record hồi sinh | Backup owner | Restore rehearsal |
+| ACT-04 | BI | Switch to regional aggregate | BI owner | Query contract |
+| ACT-05 | export store | Delete expired unheld files | Storage owner | Object/version inventory |
+| ACT-06 | evidence vault | Retain held documents within scope | Records owner | Hold + ACL audit |
+| ACT-07 | partner | Stop new shares, request confirmation for existing copies | Partner owner | ACK/APPLIED evidence |
+| ACT-08 | restore | Prevent stale grants/purged records from returning | Backup owner | Restore rehearsal |
 
-### 23.1. Thực thi thành công khác xác minh thành công
+### 23.1. Execution success differs from verification success
 
-Một job trả exit code 0 có thể chỉ chứng minh script đã chạy; không bảo đảm **file version đã biến mất khỏi mọi region**, hay endpoint từ chối user cũ. Cần có **target-specific verification**.
+A job returning exit code 0 may only prove the script ran; it does not guarantee **file versions disappeared across all regions** or that endpoints deny former users. **Target-specific verification** is required.
 
-### 23.2. Quyết định không thể thực thi ngay
+### 23.2. Decisions that cannot execute immediately
 
-Nếu một storage bất biến chưa cho phép xóa từng bản, ghi **technical deviation**, owner, hạn review, biện pháp giảm quyền/khóa, expiry của bản sao và bằng chứng. Không đánh dấu DISPOSED chỉ vì thao tác bị lên lịch.
+If immutable storage does not yet allow per-record deletion, record a **technical deviation**, owner, review deadline, access/key restriction measures, copy expiry, and evidence. Do not mark DISPOSED merely because an operation was scheduled.
 
-## 24. Evidence ledger: Bằng chứng tối thiểu và có kiểm soát
+## 24. Evidence ledger: Minimal and controlled proof
 
-Cần lưu đủ dữ liệu kiểm chứng mà không tạo kho raw PII mới.
+Store enough verification data without creating a new raw PII repository.
 
-Một record minh họa:
+An illustrative record:
 
 ~~~json
 {
@@ -659,24 +659,24 @@ Một record minh họa:
 }
 ~~~
 
-**Đây là minh họa contract**, không phải thư viện/sản phẩm chạy sẵn. Không chứa raw phone, địa chỉ, file, API key, DEK hoặc toàn bộ subject list. **AssetRef và subject/tenant refs vẫn có thể liên kết cá nhân**, cần retention, quyền và mục đích riêng.
+**This is an illustrative contract**, not a production library or turnkey product. It contains no raw phone numbers, addresses, files, API keys, DEKs, or full subject lists. **AssetRef and subject/tenant refs can still be personally linkable**, requiring dedicated retention, permissions, and purpose controls.
 
-### 24.1. Các cấp evidence
+### 24.1. Evidence tiers
 
 - **Metadata:** policy version, action type, target, count band, timestamp, result code.
-- **Masked sample:** chỉ khi cần xác minh classification/masking và được phép.
-- **Scoped evidence link:** viewer có authorization theo case/field/time.
-- **Raw proof trong vault:** phục vụ review có căn cứ, có audit và retention riêng.
+- **Masked sample:** only when needed to verify classification/masking and authorized.
+- **Scoped evidence link:** viewer authorized by case/field/time.
+- **Raw proof in vault:** for substantiated reviews, with dedicated audit and retention.
 
-Không đưa raw snapshot vào ticket, email, chat hoặc SIEM chung “cho tiện kiểm chứng”.
+Never paste raw snapshots into tickets, emails, chats, or general SIEMs “for verification convenience.”
 
-### 24.2. Không ghi kết luận rộng hơn phép kiểm tra
+### 24.2. Do not record conclusions broader than the check performed
 
-Một lần API trả DENY cho user A không chứng minh mọi actor đã bị revoke. Một query không thấy row trên DB chính không chứng minh backup/provider đã xóa. Evidence nên ghi **method, target, scope, version và giới hạn**.
+One API call returning DENY for user A does not prove all actors were revoked. One query finding no row in the primary DB does not prove backups/providers deleted data. Evidence should record **method, target, scope, version, and limitations**.
 
-## 25. Policy-as-code để lập review và yêu cầu bằng chứng
+## 25. Policy-as-code for scheduling reviews and requiring evidence
 
-Pseudo YAML sau chỉ mô tả chính sách, không phải cấu hình sẵn của một engine:
+The following pseudo-YAML only describes policy semantics, not ready-made configuration for any specific engine:
 
 ~~~yaml
 policy_id: data_lifecycle_review
@@ -745,13 +745,13 @@ governance:
   audit_metadata_only: true
 ~~~
 
-### 25.1. Policy-as-code phải có điểm thực thi
+### 25.1. Policy-as-code must have enforcement points
 
-Viết YAML không tự xóa field hay revoke token. Cần mapping từng rule sang **PAP/PDP/PEP, DB jobs, access service, object storage, event producers, backups và provider workflows**. Review phải xác minh bản nào **được triển khai**, không đánh dấu hoàn tất chỉ dựa vào code merge.
+Writing YAML does not delete fields or revoke tokens on its own. Each rule must map to **PAP/PDP/PEP, DB jobs, access services, object storage, event producers, backups, and provider workflows**. Reviews must verify what **is actually deployed**, rather than marking complete upon code merge.
 
-## 26. Hợp đồng dữ liệu cho review workflow
+## 26. Data contracts for the review workflow
 
-Một service có thể tách:
+A service can separate:
 
 ~~~text
 lifecycle_review(
@@ -785,13 +785,13 @@ lifecycle_review_audit(
 )
 ~~~
 
-Không đưa raw customer columns hoặc full document bytes vào các bảng quản trị này.
+Do not place raw customer columns or full document bytes into these governance tables.
 
-### 26.1. Optimistic locking cho quyết định
+### 26.1. Optimistic locking for decisions
 
 ~~~sql
--- SQL minh họa. Source event, actor, tenant và quyền
--- phê duyệt phải được xác minh ở application/service policy.
+-- Illustrative SQL. Source event, actor, tenant, and approval
+-- authority must be verified in application/service policy.
 UPDATE lifecycle_review
 SET state = :approved_next_state,
     review_version = review_version + 1
@@ -800,12 +800,12 @@ WHERE review_ref = :trusted_review_ref
   AND state = :expected_state;
 ~~~
 
-Nếu 0 rows updated, có thể bản review đã đổi, trạng thái không phù hợp hoặc reviewRef không tồn tại. Không tự báo “approve thành công” khi transaction không đổi gì.
+If 0 rows are updated, the review may have changed, its state may be invalid, or `reviewRef` may not exist. Never report “approval succeeded” when the transaction changed nothing.
 
-### 26.2. Đóng một target có điều kiện
+### 26.2. Conditional target closure
 
 ~~~sql
--- Pseudo SQL, không thay xác minh thực tế ở target.
+-- Pseudo SQL, does not replace actual verification at the target.
 UPDATE lifecycle_review_targets
 SET action_state = 'VERIFIED',
     verified_at = CURRENT_TIMESTAMP,
@@ -816,11 +816,11 @@ WHERE target_ref = :trusted_target_ref
   AND :verification_checks_passed = TRUE;
 ~~~
 
-Biến **verification_checks_passed** phải được tính từ một quy trình kiểm tra có thẩm quyền; không nhận cờ true từ client để tự ghi VERIFIED.
+The `verification_checks_passed` flag must be computed by an authoritative verification process; never accept a client-supplied `true` flag to mark VERIFIED.
 
-## 27. Java/Spring Boot: Ranh giới orchestration
+## 27. Java/Spring Boot: Orchestration boundary
 
-Đoạn Java minh họa **mô hình domain**, không phải ứng dụng Spring Boot hoàn chỉnh hoặc code có thể chạy độc lập:
+The Java snippet illustrates a **domain model**, not a complete Spring Boot application or standalone runnable code:
 
 ~~~java
 import java.time.Instant;
@@ -868,11 +868,11 @@ public record LifecycleReviewResult(
 ) {}
 ~~~
 
-### 27.1. Review service phải tách đề xuất và thực thi
+### 27.1. Review service must separate proposal from execution
 
 ~~~java
-// Các interface phía dưới là ví dụ thiết kế,
-// không bao gồm implementation.
+// The interfaces below are design examples,
+// without implementations.
 public final class LifecycleReviewService {
     private final InventoryGateway inventory;
     private final LifecyclePolicyEvaluator policy;
@@ -891,14 +891,14 @@ public final class LifecycleReviewService {
             AuthenticatedReviewer reviewer,
             LifecycleScope scope) {
 
-        // Không tin tenantRef/owner/approver do client tự nhận.
+        // Do not trust client-asserted tenantRef/owner/approver.
         policy.requireReviewerAuthorized(reviewer, scope);
 
         var snapshot = inventory.loadTrustedSnapshot(scope);
         var findings = policy.evaluateCurrentContext(
                 reviewer, snapshot);
 
-        // Chỉ đề xuất quyết định, không tự xóa dữ liệu.
+        // Only propose decisions; do not delete data directly.
         var proposals = policy.proposeScopedActions(
                 snapshot, findings);
 
@@ -908,13 +908,13 @@ public final class LifecycleReviewService {
 }
 ~~~
 
-**InventoryGateway, LifecyclePolicyEvaluator, ReviewLedger, AuthenticatedReviewer** là interface/domain giả định. Bản thực tế cần service phê duyệt riêng, phân quyền, transactional outbox, versioning, plan thực thi, KMS/storage connectors, và test các trường hợp lỗi.
+**InventoryGateway, LifecyclePolicyEvaluator, ReviewLedger, and AuthenticatedReviewer** are hypothetical interfaces/domain types. Production implementations require a dedicated approval service, authorization, transactional outbox, versioning, execution planning, KMS/storage connectors, and failure-case testing.
 
-### 27.2. Đừng để một API review có quyền xóa toàn tenant
+### 27.2. Do not give a review API permission to delete an entire tenant
 
-Một review service có thể đề xuất DISPOSE, nhưng việc xóa hoặc destroy key nên ở **execution service có principal và authority riêng**, scope hẹp và preconditions. Tránh một service account vừa có quyền đọc mọi raw data vừa xóa tất cả hệ thống.
+A review service may propose DISPOSE, but actual deletion or key destruction should reside in an **execution service with a separate principal and authority**, narrow scope, and preconditions. Avoid a single service account that can both read all raw data and delete across every system.
 
-## 28. Orchestration: Từ trigger đến VERIFIED
+## 28. Orchestration: From trigger to VERIFIED
 
 ~~~text
 function reviewLifecycle(trigger, reviewerSession):
@@ -951,146 +951,146 @@ function reviewLifecycle(trigger, reviewerSession):
     return VERIFIED_CLOSED
 ~~~
 
-### 28.1. Snapshot không phải khóa vô hạn
+### 28.1. A snapshot is not an indefinite lock
 
-Nếu policy, role hoặc data changes trong khi review chạy, worker phải kiểm tra **decision version/expected state** trước action, nhất là xóa dữ liệu, revoke rộng hoặc phát file. Không dùng approval cũ cho asset/version mới không có trong scope.
+If policies, roles, or data change while a review runs, workers must verify **decision version/expected state** before acting, especially before deletion, broad revocation, or file release. Never apply an old approval to a new asset/version outside scope.
 
 ### 28.2. Event idempotency
 
-Nhiều trigger giống nhau có thể phát song song. Một cơ chế có thể dedup theo **triggerRef + scopeRef + snapshot/policy version**, nhưng không gom hai hành động khác recipient/copy chỉ vì cùng dataset. Retry phải **không tạo thêm xóa hoặc grant mới ngoài ý định**.
+Multiple identical triggers may fire in parallel. A mechanism can deduplicate by **triggerRef + scopeRef + snapshot/policy version**, but must not merge two actions targeting different recipients or copies simply because they belong to the same dataset. Retries must **never create unintended extra deletions or grants**.
 
-## 29. Khi policy và các hệ thống bất đồng
+## 29. When policies and systems disagree
 
-Các tình huống khó:
+Difficult scenarios:
 
-| Xung đột | Hệ quả | Hành vi phù hợp |
+| Conflict | Consequence | Appropriate behavior |
 | --- | --- | --- |
-| Catalog ghi Public, scanner thấy contact | Có thể lộ raw | Tạm hạn use/export, review label |
-| Retention expired nhưng hold active | Xóa có thể phá chứng cứ | Không xóa scope hold; review căn cứ |
-| API revoke nhưng BI có direct SELECT | Quyền hiệu lực còn | Xem full access graph |
-| DB đã delete nhưng event replay mang raw | Dữ liệu hồi sinh ở consumer | Reconcile stream/consumer và deletion ledger |
-| Key retired nhưng backup cần restore | Không đọc được bản cần giữ | Kiểm tra key lifecycle, rollback/restore |
-| Partner báo APPLIED nhưng chưa có evidence | Chưa chứng minh xử lý | Pending verification đúng target |
-| Owner muốn giữ raw vô thời hạn, mục đích không rõ | Dữ liệu thừa và rủi ro | Escalate, giới hạn quyền, yêu cầu căn cứ |
-| Product cần thêm field chưa phân loại | Schema drift | Không phát cho recipient mới trước review |
-| Analytics cần granularity cao, privacy yêu cầu coarse | Tranh chấp nhu cầu | Chứng minh business necessity và thiết kế tối thiểu |
-| Backup snapshot có grant cũ | Stale access sau restore | Reapply revocation và test trước serving |
+| Catalog says Public, scanner finds contact | Possible raw exposure | Temporarily restrict use/export, review label |
+| Retention expired but hold active | Deletion could destroy evidence | Do not delete held scope; review basis |
+| API revoked but BI has direct SELECT | Effective permission remains | Inspect full access graph |
+| DB deleted but event replay carries raw | Data resurfaces at consumer | Reconcile stream/consumers and deletion ledger |
+| Key retired while backup needs restore | Cannot read records required to retain | Check key lifecycle, rollback/restore |
+| Partner reports APPLIED without evidence | Processing not proven | Keep target status pending verification |
+| Owner wants indefinite raw, unclear purpose | Excess data and risk | Escalate, restrict access, require basis |
+| Product wants to add unclassified field | Schema drift | Do not emit to new recipients before review |
+| Analytics wants fine granularity, privacy wants coarse | Competing requirements | Substantiate business necessity and minimize design |
+| Backup snapshot contains old grants | Stale access after restore | Reapply revocations and test before serving |
 
-### 29.1. Bất đồng cần được ghi, không che
+### 29.1. Disagreements must be recorded, not hidden
 
-Một review **CONFLICTED** có thể là kết quả đúng tại thời điểm đó. Không sửa label/retention metadata chỉ để qua validation hoặc báo COMPLETED. Ghi owner, giải thích, biện pháp hạn chế tạm, deadline và điều kiện giải quyết.
+A **CONFLICTED** review can be the truthful outcome at that moment. Never alter label/retention metadata just to pass validation or report COMPLETED. Record owner, explanation, interim safeguards, deadline, and resolution criteria.
 
-## 30. Monitoring và chỉ số của chương trình lifecycle review
+## 30. Monitoring and metrics for the lifecycle review program
 
-| Metric | Câu hỏi | Giới hạn cần ghi |
+| Metric | Question | Limitation to note |
 | --- | --- | --- |
-| Review coverage | Có bao nhiêu asset/flow quan trọng đã có review hợp lệ? | Mẫu số phải từ inventory được quản trị |
-| Reviews overdue by risk | Scope nào trễ so với policy? | Không dùng một hạn cố định cho mọi asset |
-| Unknown owners | Bao nhiêu nguồn/bản copy chưa có owner? | Chỉ phản ánh coverage inventory |
-| Purpose gaps | Bao nhiêu field có purpose thiếu/không còn xác minh được? | Không tự kết luận tất cả bất hợp pháp |
-| Raw disclosures reduced | Đã giảm bao nhiêu đường/field phát raw? | Phải đo trên output thực, không chỉ config |
-| Stale entitlements | Grant còn sau assignment end? | Phải xét quyền hiệu lực |
-| Disposition eligible vs verified | Bao nhiêu target đủ điều kiện, bao nhiêu đã thực thi/kiểm chứng? | Không gộp scheduled với deleted |
-| Holds overdue for review | Hold không có review mới? | Hold hợp lệ có thể vẫn cần |
-| Copy reconciliation | Bao nhiêu hệ thống/recipient đã được xác nhận? | ACK không đồng nghĩa VERIFIED |
-| Derived copy leakage | Log, OCR, export có raw còn sót? | Detector có false negatives |
-| False classification rates | Label nào sai qua review? | Phụ thuộc tập đối soát |
-| Data quality propagation | Sửa nguồn có tới downstream không? | Cần test lineage |
-| Restore regressions | Có stale grants/data sau restore? | Diễn tập và scope rõ |
-| Actions without evidence | Có tác vụ chỉ ghi done nhưng thiếu verify? | Cần threshold/escalation |
-| Exception aging | Deviation còn hiệu lực quá lâu? | Không tự buộc xóa khi hold hợp lệ |
-| Cost/operational impact | Giảm lưu/compute mà không hỏng mục đích? | Không ưu tiên chi phí trước nghĩa vụ |
+| Review coverage | How many critical assets/flows have valid reviews? | Denominator must come from governed inventory |
+| Reviews overdue by risk | Which scopes are overdue relative to policy? | Do not use one fixed deadline for all assets |
+| Unknown owners | How many sources/copies lack an owner? | Reflects inventory coverage only |
+| Purpose gaps | How many fields have missing/unverified purpose? | Does not automatically mean all are unlawful |
+| Raw disclosures reduced | How many raw paths/fields were removed? | Measure on actual outputs, not just config |
+| Stale entitlements | Grants remaining after assignment end? | Must evaluate effective permissions |
+| Disposition eligible vs verified | How many targets are eligible vs executed/verified? | Do not conflate scheduled with deleted |
+| Holds overdue for review | Holds lacking renewed review? | Valid holds may still remain necessary |
+| Copy reconciliation | How many systems/recipients are confirmed? | ACK does not equal VERIFIED |
+| Derived copy leakage | Remaining raw data in logs, OCR, exports? | Detectors have false negatives |
+| False classification rates | Which labels failed review? | Depends on reference validation set |
+| Data quality propagation | Do source corrections reach downstream? | Requires lineage testing |
+| Restore regressions | Are there stale grants/data after restore? | Requires rehearsals and clear scope |
+| Actions without evidence | Tasks marked done without verification? | Needs thresholds and escalation |
+| Exception aging | Deviations remaining active too long? | Do not auto-delete under valid holds |
+| Cost/operational impact | Storage/compute reduced without breaking purpose? | Do not prioritize cost over obligations |
 
-### 30.1. Đếm số review không đủ
+### 30.1. Counting reviews is not enough
 
-100 cuộc review đóng nhanh nhưng không sửa field dư hoặc stale grants có thể kém hơn 10 review có evidence thực. KPI nên kết hợp **coverage, quality, remediation verified, residual risks và ảnh hưởng đến workflow hợp lệ**.
+100 reviews closed quickly without fixing excess fields or stale grants can be worse than 10 reviews backed by real evidence. KPIs should combine **coverage, quality, verified remediation, residual risks, and impact on legitimate workflows**.
 
-### 30.2. Mẫu số phải minh bạch
+### 30.2. Transparent denominators
 
-“98% assets reviewed” không đáng tin nếu inventory chỉ biết 50% bản sao. Review nên phân biệt **known coverage** với **unknown lineage/copy locations** và công khai blind spots cho owner.
+“98% assets reviewed” is untrustworthy if inventory only knows 50% of copies. Reviews should separate **known coverage** from **unknown lineage/copy locations** and expose blind spots to owners.
 
-## 31. Kiểm thử lifecycle review theo từng quyết định
+## 31. Testing lifecycle review per decision
 
-| Test case | Kết quả kỳ vọng |
+| Test case | Expected result |
 | --- | --- |
-| Field mới thêm nhưng chưa có purpose | Review được kích hoạt, không mặc định cho export |
-| Label thiếu hoặc conflict | Chuyển review/restrict theo policy |
-| Dataset không có owner | NEEDS_OWNER, không tự duyệt |
-| Actor chuyển team | Thu hồi quyền raw đúng assignment |
-| Role bị revoke nhưng JWT cache cũ | Sensitive API không phục vụ raw ngoài quyền |
-| Shipper hoàn thành task | Không đọc contact qua đường cũ |
-| Case khác còn active | Không thu hồi quyền hợp lệ ngoài scope |
-| Purpose hết nhưng retention còn | Ngừng use/share, giữ đúng chứng từ |
-| Retention expiry với hold active | Không xóa dữ liệu thuộc hold |
-| Release một hold nhưng hold khác còn | Không xóa trước khi review tổng thể |
-| Disposition job thành công trên DB | Không báo mọi copy đã xóa |
-| Backup chứa bản dữ liệu quá hạn | Có lifecycle/reconciliation riêng |
-| Restore snapshot cũ | Reapply correction/delete/revoke trước serving |
-| OCR text tồn tại sau xóa PDF | Không kết luận deletion hoàn tất |
-| DLP phát hiện export raw | Review egress and recipient scope |
-| Event producer bỏ field nhưng DLQ còn raw | Follow-up lifecycle cho backlog |
-| Analytics dùng field không cần | Chuyển projection/aggregate, xác minh query |
-| JSON/CSV export chứa sheet/metadata raw | Không coi UI masking là đầy đủ |
-| AI provider có prompt raw không cần | Rà lại input minimization và provider |
-| Staging snapshot dùng production PII | Kiểm soát exception hoặc synthetic migration |
-| KMS DEK dùng chung nhiều asset | Không hủy key cho một record mù quáng |
-| Reviewer tự cấp APPROVED cho mình | Từ chối nếu thiếu thẩm quyền |
-| Job chạy trên policy version cũ | Revalidate trước destructive action |
-| Trùng trigger/event | Không tạo duplicate irreversible action |
-| Target thất bại nhưng các target khác pass | PARTIAL, không VERIFIED_CLOSED |
-| Partner chỉ ACK request xóa | PENDING_EXTERNAL_CONFIRMATION |
-| Missing audit evidence | Không tự mark verified |
-| App log chứa raw trong error path | Scanner/test phát hiện và hành động |
-| Review closed rồi schema đổi | Trigger review mới thay vì tái dùng approval cũ |
-| User dữ liệu yêu cầu sửa sai | Có correction và downstream reconciliation khi áp dụng |
+| New field added without purpose | Review triggered; not defaulted for export |
+| Missing or conflicting label | Routed to review/restrict per policy |
+| Dataset without owner | NEEDS_OWNER, no self-approval |
+| Actor changes team | Raw access revoked for that assignment |
+| Role revoked but old JWT cache exists | Sensitive API denies unauthorized raw serving |
+| Courier completes task | Cannot read contact via old path |
+| Another case still active | Valid access outside scope is not revoked |
+| Purpose ended while retention remains | Use/sharing stopped, proof records preserved |
+| Retention expiry with active hold | Held data is not deleted |
+| One hold released while another remains | Not deleted before overall review |
+| Disposition job succeeds on DB | Does not claim all copies deleted |
+| Backup contains expired data copies | Has separate lifecycle/reconciliation |
+| Restore old snapshot | Reapply corrections/deletions/revocations before serving |
+| OCR text remains after PDF deletion | Do not declare deletion complete |
+| DLP detects raw export | Review egress and recipient scope |
+| Event producer drops field but DLQ retains raw | Backlog lifecycle follow-up |
+| Analytics uses unnecessary field | Switch to projection/aggregate, verify query |
+| JSON/CSV export contains raw sheet/metadata | Do not treat UI masking as sufficient |
+| AI provider receives unnecessary raw prompt | Re-review input minimization and provider |
+| Staging snapshot uses production PII | Enforce exception or synthetic migration |
+| KMS DEK shared across assets | Do not blindly destroy key for one record |
+| Reviewer grants APPROVED to self | Rejected if lacking authority |
+| Job runs on old policy version | Revalidate before destructive action |
+| Duplicate trigger/event | Does not execute duplicate irreversible action |
+| Target fails while other targets pass | PARTIAL, not VERIFIED_CLOSED |
+| Partner only ACKs deletion request | PENDING_EXTERNAL_CONFIRMATION |
+| Missing audit evidence | Not automatically marked verified |
+| App log leaks raw on error path | Scanner/test detects and remediates |
+| Review closed then schema changes | Triggers new review rather than reusing old approval |
+| Data subject requests correction | Correction applied with downstream reconciliation when applicable |
 
 ### 31.1. Given–When–Then
 
 ~~~text
 Given:
-  - shipment S đã kết thúc theo nguồn trạng thái tin cậy
-  - policy chỉ cho courier xem raw contact khi active assignment
+  - shipment S has ended according to a trusted status source
+  - policy allows courier to view raw contact only during active assignment
 When:
-  - review phát hiện quyền courier còn tồn tại
+  - review detects lingering courier permission
 Then:
-  - quyết định RESTRICT_ACCESS đúng scope
-  - auth/cache/token paths được cập nhật theo kiến trúc
-  - API raw contact từ chối courier ở shipment S
-  - review không tự xóa các chuyến khác đang active
+  - decision RESTRICT_ACCESS within exact scope
+  - auth/cache/token paths updated per architecture
+  - raw contact API denies courier for shipment S
+  - review does not revoke access on other active shipments
 
 Given:
-  - một chứng từ hết baseline retention
-  - có preservation hold hợp lệ trong scope file version V
+  - a proof document has reached baseline retention
+  - a valid preservation hold covers file version V
 When:
-  - disposition trigger chạy
+  - disposition trigger executes
 Then:
-  - file V không bị xóa bởi baseline job
-  - quyền xem thường ngày vẫn có thể bị hạn chế
-  - hold có owner, review due và release condition
+  - file V is not deleted by the baseline job
+  - routine operational read access can still be restricted
+  - hold has owner, review due, and release condition
 
 Given:
-  - source row được xóa và job báo thành công
-  - OCR index/backup còn bản dẫn xuất
+  - source row is deleted and job reports success
+  - OCR index/backup still holds derived copies
 When:
-  - review xác minh deletion
+  - review verifies deletion
 Then:
-  - kết luận PARTIAL hoặc scope-limited VERIFIED
-  - không tuyên bố mọi bản sao đã xóa
-  - tiếp tục action với index/backup theo policy
+  - conclusion is PARTIAL or scope-limited VERIFIED
+  - do not claim all copies were deleted
+  - continue action for index/backup per policy
 
 Given:
-  - review đã approved action cho schema version 2
-  - producer thêm field mới ở version 3
+  - review approved action for schema version 2
+  - producer adds a new field in version 3
 When:
-  - worker chuẩn bị áp quy tắc chia sẻ cũ
+  - worker prepares to apply old sharing rules
 Then:
-  - schema/policy version mismatch cần re-evaluation
-  - field mới không tự được phát ra recipient
+  - schema/policy version mismatch requires re-evaluation
+  - new field is not automatically emitted to recipients
 ~~~
 
-## 32. Case study: Review vòng đời contact và chứng từ giao hàng
+## 32. Case study: Lifecycle review of delivery contacts and proof documents
 
-Một nền tảng thương mại có:
+A commerce platform has:
 
 ~~~text
 orders(
@@ -1120,84 +1120,84 @@ lifecycle_review(
 )
 ~~~
 
-### 32.1. Hiện trạng qua kiểm kê
+### 32.1. Current state from inventory
 
-1. Phone và address đã được mã hóa ở tầng ứng dụng, nhưng Support vẫn có API raw rộng.
-2. Courier được giao một shipment có quyền xem contact trong chuyến; khi hoàn thành, token cũ đôi lúc vẫn được nhận.
-3. Notification Service chỉ cần status nhưng đang nhận full OrderEntity trong event.
-4. Analytics lưu raw address ở warehouse dù báo cáo chỉ dùng region.
-5. PDF chứng từ giao nhận có ảnh gốc, OCR text và thumbnail.
-6. Export job định kỳ tạo CSV cho đối tác, một số recipient đã kết thúc hợp đồng.
-7. Log request có thể chứa raw deliveryNote ở error path.
-8. Staging có bản snapshot production dùng để debug.
-9. Backup có ciphertext và grants cũ; restore chưa đối soát deletion ledger.
-10. Một số chứng từ có hold được xác minh; không phải mọi record đều có hold.
-11. Data owner chưa xác nhận purpose cho một field free text cũ.
-12. Lifecycle review trước chỉ nhìn DB schema, không kiểm tra bản sao.
+1. Phone and address are encrypted at the application layer, yet Support still has a broad raw API.
+2. A courier assigned to a shipment can view contact details during the trip; after completion, old tokens are sometimes still accepted.
+3. Notification Service only needs status but receives the full `OrderEntity` in events.
+4. Analytics stores raw addresses in the warehouse even though reports only use regions.
+5. Proof-of-delivery PDFs have original images, OCR text, and thumbnails.
+6. Periodic export jobs generate CSVs for partners, some of whose contracts have ended.
+7. Request logs can capture raw `deliveryNote` on error paths.
+8. Staging holds a production snapshot used for debugging.
+9. Backups hold ciphertext and old grants; restores do not reconcile the deletion ledger.
+10. Some proof documents have verified holds; not every record is held.
+11. The data owner has not yet confirmed the purpose of a legacy free-text field.
+12. Previous lifecycle reviews only looked at DB schemas and ignored copies.
 
-### 32.2. Scope và mục tiêu review
+### 32.2. Scope and review objectives
 
-Review theo **cohort shipment đã hoàn tất**, kết hợp:
+Review the **completed shipment cohort**, combining:
 
-- Tenant và khoảng thời điểm đã được chọn theo snapshot.
+- Selected tenant and time window per snapshot.
 - Asset/field refs: contact, address, note, evidence file.
-- Purpose: active_delivery, support_resolution, approved_reconciliation.
-- Consumers: Courier, Support, Notification, Analytics, BI, đối tác.
+- Purposes: `active_delivery`, `support_resolution`, `approved_reconciliation`.
+- Consumers: Courier, Support, Notification, Analytics, BI, partners.
 - Copies: DB, cache, event/DLQ, OCR, object versions, CSV, logs, staging, backups.
-- Permissions: read_status, read_masked, read_raw, export, download, share_external.
-- Retention/hold theo **chính sách của từng loại bản và hồ sơ**.
+- Permissions: `read_status`, `read_masked`, `read_raw`, `export`, `download`, `share_external`.
+- Retention/holds per **applicable policy for each record type and case**.
 
 ### 32.3. Findings
 
-| FindingRef | Phát hiện | Rủi ro |
+| FindingRef | Finding | Risk |
 | --- | --- | --- |
-| F-01 | Courier cũ còn raw permission | Hết mục đích nhưng vẫn đọc |
-| F-02 | Notification nhận phone trong event | Over-sharing |
-| F-03 | Warehouse giữ raw address | Dữ liệu chi tiết hơn nhu cầu |
-| F-04 | Error log chứa free text | Bản sao ngoài bảo vệ |
-| F-05 | OCR index không có lifecycle | Dẫn xuất bị bỏ sót |
-| F-06 | Partner export recipient hết nhiệm vụ | Sai recipient/time scope |
-| F-07 | Staging chứa dữ liệu thật | Test copy không cần thiết |
-| F-08 | Backup restore làm sống lại grant cũ | Sai quyền sau phục hồi |
-| F-09 | Một số chứng từ có hold | Không được purge mù quáng |
-| F-10 | Field note thiếu owner/purpose | Review cần quyết định thêm |
+| F-01 | Former courier retains raw permission | Purpose ended yet still readable |
+| F-02 | Notification receives phone in event | Over-sharing |
+| F-03 | Warehouse stores raw address | Data more granular than needed |
+| F-04 | Error log captures free text | Unprotected copy |
+| F-05 | OCR index has no lifecycle | Derived data overlooked |
+| F-06 | Partner export to inactive recipient | Wrong recipient/time scope |
+| F-07 | Staging contains real data | Unnecessary test copy |
+| F-08 | Backup restore resurrects old grants | Wrong permissions post-restore |
+| F-09 | Some proof documents have holds | Must not purge blindly |
+| F-10 | Note field lacks owner/purpose | Review requires further decision |
 
-### 32.4. Quyết định theo từng asset/recipient
+### 32.4. Decisions by asset/recipient
 
-| Asset | Quyết định | Điều kiện hoàn tất |
+| Asset | Decision | Completion criteria |
 | --- | --- | --- |
-| Courier raw contact | RESTRICT_ACCESS | API/stream/token paths từ chối quyền hết nhiệm vụ |
-| Notification event | MINIMIZE_OUTPUT | Chỉ status/ref trong schema và broker mới |
-| Warehouse | MINIMIZE_OUTPUT | Aggregate theo vùng, raw access loại khỏi BI |
-| Error log | MINIMIZE_COLLECTION | Không phát raw body/notes ở error path |
-| OCR/index | REVIEW_RETENTION_AND_DISPOSE | Có lineage, scope, purge và evidence |
-| Partner export | STOP_SHARING | Chặn lượt mới, đối soát bản đã nhận |
-| Staging | REPLACE_WITH_SYNTHETIC | Không còn copy production ngoài ngoại lệ |
-| Backup/restore | RECONCILE | Test restore không hồi sinh stale grants |
-| Evidence có hold | PRESERVE_WITH_HOLD | Giữ đúng file version, ACL hẹp, review due |
-| Free text note | ESCALATE/RESTRICT | Owner xác nhận purpose và field necessity |
+| Courier raw contact | RESTRICT_ACCESS | API/stream/token paths deny expired assignment access |
+| Notification event | MINIMIZE_OUTPUT | Only status/ref in schema and new broker messages |
+| Warehouse | MINIMIZE_OUTPUT | Regional aggregate, raw access removed from BI |
+| Error log | MINIMIZE_COLLECTION | Do not emit raw body/notes on error paths |
+| OCR/index | REVIEW_RETENTION_AND_DISPOSE | Lineage, scope, purge, and evidence |
+| Partner export | STOP_SHARING | Block new exports, reconcile received copies |
+| Staging | REPLACE_WITH_SYNTHETIC | No production copies outside exceptions |
+| Backup/restore | RECONCILE | Restore test does not resurrect stale grants |
+| Held evidence | PRESERVE_WITH_HOLD | Retain exact file version, narrow ACL, review due |
+| Free text note | ESCALATE/RESTRICT | Owner confirms purpose and field necessity |
 
-**Không thể thay tất cả bằng action DELETE.** Một số giá trị cần giữ có hạn, một số phải sửa quyền, một số cần giảm độ chi tiết hoặc xử lý bản sao.
+**You cannot replace every action with DELETE.** Some values must be retained for a limited period, some need permission fixes, and some require granularity reduction or copy handling.
 
-### 32.5. Kế hoạch thực thi
+### 32.5. Execution plan
 
-1. Chụp snapshot **metadata, policy/retention versions và lineage**, không xuất full raw dataset vào review tool.
-2. Xác minh cohort shipment thực sự hoàn tất; loại những case còn workflow active.
-3. Review actor/assignment graph, revoke chỉ grant liên quan và kiểm tra cache/token.
-4. Sửa producer event để chỉ gửi approved fields; kiểm tra consumer có contract mới.
-5. Đổi analytics thành dữ liệu aggregate theo purpose; revoke quyền raw warehouse không cần.
-6. Sửa logger/APM để không nhận raw deliveryNote.
-7. Kiểm kê OCR output, thumbnail, searchable text và object versions cho từng chứng từ.
-8. Tính retention eligibility theo từng asset và hold thực tế, không purge theo một ngày chung.
-9. Với file phải giữ, chuyển trạng thái **ARCHIVE_AND_RESTRICT** khi phù hợp.
-10. Tắt job export tới recipient đã hết nhiệm vụ; đánh giá files đã tải và partner confirmations.
-11. Dọn bản sao staging theo policy, dùng fixtures synthetic và test keys.
-12. Thực hiện restore rehearsal với ledger revocation/deletion và nhãn mới nhất.
-13. Chạy negative tests REST/GraphQL/BI/export/file/download bằng data giả.
-14. Ghi action-target outcomes: VERIFIED, FAILED, PENDING hoặc EXCEPTION.
-15. Đóng review khi target chính được xác minh, hoặc ghi rõ **PARTIAL** và kế hoạch xử lý dư.
+1. Capture a snapshot of **metadata, policy/retention versions, and lineage**; do not export full raw datasets into the review tool.
+2. Verify the shipment cohort is truly complete; exclude cases with still-active workflows.
+3. Review the actor/assignment graph, revoke only relevant grants, and verify caches/tokens.
+4. Update event producers to emit only approved fields; verify consumers adopt the new contract.
+5. Switch analytics to aggregated data per purpose; revoke unnecessary raw warehouse access.
+6. Fix loggers/APM so raw `deliveryNote` is never captured.
+7. Inventory OCR outputs, thumbnails, searchable text, and object versions for each proof document.
+8. Compute retention eligibility per asset and actual hold, rather than purging on a single global date.
+9. For files that must be retained, transition them to **ARCHIVE_AND_RESTRICT** where appropriate.
+10. Disable export jobs to inactive recipients; assess downloaded files and partner confirmations.
+11. Clean staging copies per policy using synthetic fixtures and test keys.
+12. Run a restore rehearsal applying revocation/deletion ledgers and latest labels.
+13. Execute negative tests across REST/GraphQL/BI/export/file/download using synthetic data.
+14. Record action-target outcomes: VERIFIED, FAILED, PENDING, or EXCEPTION.
+15. Close the review when primary targets are verified, or explicitly record **PARTIAL** and the follow-up plan.
 
-### 32.6. Ví dụ nhật ký quyết định
+### 32.6. Example decision ledger
 
 ~~~json
 {
@@ -1226,120 +1226,119 @@ Review theo **cohort shipment đã hoàn tất**, kết hợp:
 }
 ~~~
 
-Dữ liệu JSON chỉ là hợp đồng học tập; không nhúng raw addresses/contacts.
+This JSON is an instructional contract only; do not embed raw addresses/contacts.
 
-### 32.7. Tiêu chí nghiệm thu
+### 32.7. Acceptance criteria
 
-- Khi shipment kết thúc, quyền raw của Courier hết theo policy; quyền trên shipment khác vẫn hợp lệ.
-- Event mới không còn phone/address nếu recipient không cần.
-- Warehouse không còn phát raw address qua reports được duyệt.
-- Error logs không tạo thêm raw customer notes.
-- OCR, PDF, thumbnail và file export có lineage và disposition.
-- Chứng từ có hold không bị xóa khi purge các file khác.
-- Đối tác hết nhiệm vụ không được nhận thêm dữ liệu.
-- Bản đã tải ở đối tác được xử lý riêng, không tự gắn VERIFIED toàn hệ thống.
-- Staging không dùng production dataset mặc định.
-- Restore không phục hồi grants hoặc dữ liệu đã bị disposition trái chính sách.
-- Evidence được ghi theo từng target, reviewer không xem raw PII ngoài scope.
-- Review kết thúc với trạng thái trung thực, không che PENDING.
+- When a shipment ends, the courier’s raw access ends per policy; access to other active shipments remains valid.
+- New events no longer include phone/address if the recipient does not need them.
+- The warehouse no longer serves raw addresses via approved reports.
+- Error logs no longer generate new raw customer notes.
+- OCR, PDFs, thumbnails, and file exports have lineage and disposition.
+- Held documents are not deleted during purges of other files.
+- Inactive partners receive no new data.
+- Files already downloaded by partners are tracked separately, not auto-marked system-wide VERIFIED.
+- Staging does not use production datasets by default.
+- Restores do not resurrect grants or disposed data against policy.
+- Evidence is recorded per target; reviewers do not view out-of-scope raw PII.
+- Reviews close with honest states without hiding PENDING targets.
 
-### 32.8. Câu hỏi thực hành
+### 32.8. Practice questions
 
-1. Vì sao encryption chưa đủ để kết luận contact đã được tối thiểu hóa?
-2. Khi purpose active_delivery kết thúc, quyền shipper và retention chứng từ khác nhau thế nào?
-3. Khi nào nên chọn MINIMIZE_OUTPUT thay vì DISPOSE?
-4. Một record archived có thể còn bị export sai như thế nào?
-5. Làm sao đối soát OCR text khi PDF đã bị xóa khỏi active store?
-6. Vì sao ACK của partner chưa đủ cho kết luận VERIFIED?
-7. Khi release một hold, điều kiện xóa tiếp theo là gì?
-8. Vì sao review theo dataset chưa đủ cho field có nhiều purpose?
-9. Restore snapshot cũ có nguy cơ gì với stale grants và deleted data?
-10. Tại sao một review COMPLETED thiếu action evidence có thể là kết luận sai?
-11. Khi field chưa có owner hoặc label không chắc chắn, có nên mặc định cho dùng raw không?
-12. Nếu hai trigger cùng xảy ra, cách chống thực thi duplicate action như thế nào?
+1. Why is encryption alone insufficient to conclude that contact data has been minimized?
+2. When `active_delivery` ends, how do courier permissions and proof-document retention differ?
+3. When should `MINIMIZE_OUTPUT` be chosen over `DISPOSE`?
+4. How can an archived record still be improperly exported?
+5. How should OCR text be reconciled once the PDF has been deleted from the active store?
+6. Why is a partner ACK insufficient to conclude VERIFIED?
+7. After releasing a hold, what conditions must be checked before deletion?
+8. Why is dataset-level review insufficient for fields with multiple purposes?
+9. What risks does restoring an old snapshot pose regarding stale grants and deleted data?
+10. Why can a COMPLETED review lacking action evidence be a false conclusion?
+11. When a field lacks an owner or has an uncertain label, should raw usage be allowed by default?
+12. If two triggers occur simultaneously, how do you prevent duplicate action execution?
 
-## 33. Sai lầm thường gặp
+## 33. Common mistakes
 
-**Sai lầm 1 — “Đến kỳ review là tick Approved.”**  
-Không kiểm tra purpose, bản sao và kết quả PEP thì approval chỉ là hành chính.
+**Mistake 1 — “Review due means tick Approved.”**  
+Without checking purpose, copies, and PEP results, approval is purely administrative theater.
 
-**Sai lầm 2 — “Dữ liệu đã mã hóa nên có thể giữ vô hạn.”**  
-Encryption không thay nhu cầu, retention hay quyền giải mã.
+**Mistake 2 — “Data is encrypted so we can keep it forever.”**  
+Encryption does not replace necessity, retention, or decryption access controls.
 
-**Sai lầm 3 — “Đã hoàn thành task thì delete cả record.”**  
-Có thể có chứng từ cần giữ theo policy hoặc hold; phải tách loại dữ liệu và mục đích.
+**Mistake 3 — “Task finished, delete the whole record.”**  
+There may be proof records required by policy or hold; data types and purposes must be separated.
 
-**Sai lầm 4 — “Đã xóa khỏi DB thì xong.”**  
-OCR, warehouse, log, export, event, backup và recipient copies có vòng đời riêng.
+**Mistake 4 — “Deleted from DB means done.”**  
+OCR, warehouses, logs, exports, events, backups, and recipient copies have separate lifecycles.
 
-**Sai lầm 5 — “Archive nghĩa là không ai đọc được.”**  
-Storage archive không tự revoke quyền BI/API hoặc key decrypt.
+**Mistake 5 — “Archived means nobody can read it.”**  
+Archive storage does not automatically revoke BI/API permissions or decryption keys.
 
-**Sai lầm 6 — “Tất cả dữ liệu trong một tenant dùng chung retention.”**  
-Field, purpose, hợp đồng/nhu cầu và hold có thể khác nhau.
+**Mistake 6 — “All data in one tenant shares one retention rule.”**  
+Fields, purposes, contracts/needs, and holds can differ.
 
-**Sai lầm 7 — “Một client khai purpose được rồi.”**  
-Phải xác minh task/assignment/approval ở nguồn tin cậy.
+**Mistake 7 — “A client asserting purpose is good enough.”**  
+Task/assignment/approval must be verified against a trusted source.
 
-**Sai lầm 8 — “Grant bị xóa là quyền đã biến mất ở mọi nơi.”**  
-Token/cache/API key/DB roles và file URLs có thể còn.
+**Mistake 8 — “Grant deleted means access vanished everywhere.”**  
+Tokens, caches, API keys, DB roles, and file URLs may still persist.
 
-**Sai lầm 9 — “Reviewer phải được xem raw để review.”**  
-Metadata, counts và masked evidence thường đủ; raw vault chỉ khi cần.
+**Mistake 9 — “Reviewers must see raw data to review.”**  
+Metadata, counts, and masked evidence are usually sufficient; raw vaults only when necessary.
 
-**Sai lầm 10 — “Backup restore không liên quan review.”**  
-Nó có thể làm dữ liệu đã xóa và quyền cũ xuất hiện trở lại.
+**Mistake 10 — “Backup restores are unrelated to reviews.”**  
+Restores can bring deleted data and old grants back to life.
 
-**Sai lầm 11 — “Tắt logging một field thì log cũ tự mất.”**  
-Cần xử lý các bản log tồn tại theo retention và thẩm quyền.
+**Mistake 11 — “Disabling logging for a field deletes old logs automatically.”**  
+Existing log archives must still be handled per retention and authority.
 
-**Sai lầm 12 — “Một exception giữ chứng cứ mở quyền dùng cho mọi purpose.”**  
-Giữ và truy cập là hai quyết định riêng.
+**Mistake 12 — “An evidence hold opens usage for every purpose.”**  
+Retention and access are two distinct decisions.
 
-**Sai lầm 13 — “Job chạy thành công là VERIFIED.”**  
-Cần evidence theo từng target và giới hạn rõ.
+**Mistake 13 — “Job succeeded means VERIFIED.”**  
+Target-specific evidence and clear limitations are required.
 
-**Sai lầm 14 — “Có nhiều review đã đóng nghĩa là program hiệu quả.”**  
-Phải đo độ phủ, chất lượng quyết định, giảm bản sao thừa và quyền stale.
+**Mistake 14 — “Many closed reviews means an effective program.”**  
+You must measure coverage, decision quality, reduction of redundant copies, and stale permissions.
 
-## 34. Checklist thực hành cho lifecycle review
+## 34. Practical checklist for lifecycle reviews
 
-- **Scope:** Asset/dataset/field/cohort, tenant/purpose/recipient và snapshot có định danh.
-- **Owner:** Có data owner, business owner, technical owners và reviewer được ủy quyền.
-- **Inventory:** Nguồn, collectors, consumers, copies/lineage và unknowns đã ghi.
-- **Necessity:** Xác định field cần, optional, conditional, derived và không cần thu.
-- **Classification:** Category, sensitivity, provenance, conflicts/missing labels được xử lý.
-- **Accuracy:** Dữ liệu sai/ghép nhầm có correction và downstream propagation.
-- **Purpose:** Mục đích còn hiệu lực và có task/approval khi cần.
-- **Recipients:** Bên nhận nội/ngoại và onward sharing đúng scope.
-- **Permissions:** Role/group/assignment/direct grant/service key/tokens và KMS grants.
-- **Output:** Có masking/relay/status/aggregate thay raw khi đủ.
-- **Storage:** DB, object store, snapshots, replicas, cache và archived copies.
-- **Log/APM:** Không tiếp tục ghi raw payload thừa.
-- **Events:** Schema/CDC/DLQ/replay không giữ dữ liệu ngoài nhu cầu.
-- **Files/OCR:** Tài liệu gốc, derived text, thumbnails, metadata và export có lineage.
-- **AI:** Prompt, retrieved chunks, embeddings, provider records có purpose/retention.
-- **Nonprod:** CI/staging/test dùng synthetic hoặc ngoại lệ có duyệt.
-- **Retention:** Có baseline, trigger, copy policy, eligibility và disposition.
-- **Holds:** Phạm vi/authority/reviewDue/release condition được xác minh.
-- **Deletion:** Phân biệt scheduled/executed/verified và partial failures.
-- **Keys:** Revoke decrypt khác destroy key, không phá dữ liệu phải giữ.
-- **Backup/restore:** Reconcile correction/revoke/deletion trước phục vụ.
-- **Review cadence:** Có risk-based schedule và event triggers.
-- **Decisions:** KEEP/MINIMIZE/RESTRICT/RECTIFY/ARCHIVE/DISPOSE/ESCALATE có lý do.
-- **Approvals:** Separation of duties cho quyết định nguy cơ cao.
-- **Action items:** Owner, target, precondition, deadline và evidence.
-- **Tests:** Negative tests qua API, BI, export, download, stream, restore.
-- **Audit:** Metadata tối thiểu; không biến review ledger thành raw data lake.
-- **External:** ACK/APPLIED/VERIFIED phân biệt theo bằng chứng.
-- **Closure:** Không đóng VERIFIED khi còn target PENDING chưa được xử lý rõ.
-- **Next review:** Sự kiện hoặc lịch review tiếp được ghi theo scope/risk.
+- **Scope:** Asset/dataset/field/cohort, tenant/purpose/recipient, and snapshot identified.
+- **Owner:** Data owner, business owner, technical owners, and authorized reviewers assigned.
+- **Inventory:** Sources, collectors, consumers, copies/lineage, and unknowns documented.
+- **Necessity:** Necessary, optional, conditional, derived, and do-not-collect fields defined.
+- **Classification:** Category, sensitivity, provenance, and conflicts/missing labels handled.
+- **Accuracy:** Inaccurate/mislinked data has correction and downstream propagation.
+- **Purpose:** Purposes still valid, with task/approval verification where required.
+- **Recipients:** Internal/external recipients and onward sharing within scope.
+- **Permissions:** Roles/groups/assignments/direct grants/service keys/tokens and KMS grants.
+- **Output:** Masking/relay/status/aggregates used instead of raw where sufficient.
+- **Storage:** DB, object store, snapshots, replicas, caches, and archived copies.
+- **Log/APM:** No continued logging of unnecessary raw payloads.
+- **Events:** Schema/CDC/DLQ/replay do not retain unneeded data.
+- **Files/OCR:** Source documents, derived text, thumbnails, metadata, and exports have lineage.
+- **AI:** Prompts, retrieved chunks, embeddings, and provider records have purpose/retention.
+- **Nonprod:** CI/staging/test use synthetic data or approved exceptions.
+- **Retention:** Baseline, trigger, copy policy, eligibility, and disposition defined.
+- **Holds:** Scope/authority/reviewDue/release condition verified.
+- **Deletion:** Distinguish scheduled/executed/verified and partial failures.
+- **Keys:** Distinguish revoke decrypt from destroy key; never break required records.
+- **Backup/restore:** Reconcile corrections/revocations/deletions before serving.
+- **Review cadence:** Risk-based schedule and event triggers in place.
+- **Decisions:** KEEP/MINIMIZE/RESTRICT/RECTIFY/ARCHIVE/DISPOSE/ESCALATE substantiated.
+- **Approvals:** Separation of duties for high-risk decisions.
+- **Action items:** Owner, target, precondition, deadline, and evidence tracked.
+- **Tests:** Negative tests across API, BI, export, download, stream, and restore.
+- **Audit:** Minimal metadata; never turn the review ledger into a raw data lake.
+- **External:** ACK/APPLIED/VERIFIED distinguished by evidence.
+- **Closure:** Never close VERIFIED while PENDING targets remain unaddressed.
+- **Next review:** Trigger event or next review schedule recorded per scope/risk.
 
-## 35. Tổng kết
+## 35. Summary
 
-**Review lifecycle** là cơ chế kiểm soát liên tục giúp đảm bảo dữ liệu **chỉ được thu, dùng, chia sẻ, lưu và truy cập khi còn mục đích, đúng độ chi tiết và đúng quyền**. Nó không đơn thuần rà soát ngày xóa hoặc cập nhật trạng thái bản ghi; phải nhìn cả **nguồn, field, bản dẫn xuất, quyền, recipient, log, analytics, backup và môi trường test**.
+**Lifecycle review** is an ongoing control mechanism ensuring data **is only collected, used, shared, stored, and accessed while a purpose remains, at the right granularity, and under proper permissions**. It goes far beyond checking deletion dates or updating record status flags; it must inspect **sources, fields, derived copies, permissions, recipients, logs, analytics, backups, and test environments**.
 
-Chuỗi triển khai đáng tin cậy là **xác định scope/owner/snapshot → kiểm kê lineage và purpose → review classification/accuracy/access/sharing/retention → quyết định theo từng field/asset/recipient → phê duyệt có thẩm quyền → thực thi có version/idempotency → xác minh mỗi target → đối soát copies/restore → ghi kết quả trung thực và điều kiện review tiếp theo**.
+A reliable execution chain is **define scope/owner/snapshot → inventory lineage and purpose → review classification/accuracy/access/sharing/retention → decide per field/asset/recipient → obtain authorized approval → execute with versioning/idempotency → verify every target → reconcile copies/restores → record honest outcomes and next review conditions**.
 
-Một review chỉ thực sự có giá trị khi **những quyền đã hết được thu hồi, dữ liệu không cần được giảm hoặc xử lý theo lifecycle, chứng từ phải giữ được bảo vệ đúng scope, bản sao thừa được theo dõi và kết luận “VERIFIED” có bằng chứng tương xứng**. Những phần chưa thể kiểm chứng phải được nêu rõ thay vì bị gộp vào một dấu hoàn thành.
-
+A review only delivers real value when **expired permissions are revoked, unnecessary data is minimized or disposed of per lifecycle, required records are protected within proper scope, redundant copies are tracked, and a “VERIFIED” conclusion carries commensurate evidence**. Anything not yet verifiable must be stated explicitly rather than buried under a completed checkmark.

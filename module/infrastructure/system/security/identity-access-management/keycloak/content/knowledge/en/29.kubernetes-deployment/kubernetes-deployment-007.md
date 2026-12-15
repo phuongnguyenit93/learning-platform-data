@@ -1,90 +1,90 @@
-# Kết nối cơ sở dữ liệu cùng mạng nội bộ cụm
+# Cluster-Internal Database Connectivity
 
-Keycloak cần một đường kết nối database ổn định, được xác thực và có giới hạn truy cập. Trong Kubernetes, đường đó đi qua DNS, Service hoặc endpoint ngoài, CNI, NetworkPolicy, TLS và cơ chế xác thực database. Lỗi ở bất kỳ lớp nào cũng có thể xuất hiện dưới dạng Keycloak không khởi động hoặc không xử lý được token.
+Keycloak requires a stable, authenticated, and access-restricted database connection path. In Kubernetes, that path traverses DNS, a Service or external endpoint, CNI, NetworkPolicies, TLS, and database authentication. A fault at any layer can surface as Keycloak failing to start or unable to issue tokens.
 
-Mạng nội bộ không tự là mạng đáng tin cậy. Service `ClusterIP` không thay thế firewall, TLS hoặc quyền database. Đồng thời, một policy quá hẹp có thể chặn DNS, cluster transport hoặc tác vụ vận hành hợp lệ và làm hệ thống lỗi theo cách khó nhận ra.
+An internal network is not automatically a trusted network. A `ClusterIP` Service does not replace firewalls, TLS, or database privileges. At the same time, an overly narrow policy can block DNS, cluster transport, or legitimate operational tasks and break the system in subtle ways.
 
-Bài học thuộc chương **Triển khai Kubernetes**, tập trung vào cấu hình và kiểm chứng kết nối database, mạng giữa các thành viên Keycloak và các phụ thuộc cần thiết. Nội dung áp dụng cho nền tảng danh tính chung, không phụ thuộc ngôn ngữ hay framework của các ứng dụng tích hợp.
+This lesson in the **Kubernetes Deployment** chapter focuses on configuring and verifying database connectivity, inter-member Keycloak networking, and required dependencies. Content applies to a general identity platform, independent of integrated application language or framework.
 
-## 1. Vẽ đúng đường kết nối
+## 1. Mapping the Connection Path Correctly
 
-Hai mô hình phổ biến:
+Two common topologies:
 
 ```mermaid
 flowchart TB
-    KC[Keycloak pod] --> DNS[DNS của workload]
-    DNS --> INTERNAL[Service database nội bộ]
-    INTERNAL --> DBIN[(Database trong Kubernetes)]
-    DNS --> PRIVATE[Endpoint database ngoài cụm]
-    PRIVATE --> DBOUT[(Database được quản lý / hạ tầng riêng)]
-    KC <--> PEER[Keycloak peer qua mạng cluster riêng]
+    KC[Keycloak pod] --> DNS[Workload DNS]
+    DNS --> INTERNAL[Internal database Service]
+    INTERNAL --> DBIN[(In-cluster database)]
+    DNS --> PRIVATE[External cluster DB endpoint]
+    PRIVATE --> DBOUT[(Managed / dedicated infrastructure DB)]
+    KC <--> PEER[Keycloak peer over dedicated cluster network]
 ```
 
-Mỗi mô hình cần trả lời:
+Each topology must answer:
 
-- Tên DNS nào được dùng làm endpoint ổn định?
-- Ai chọn database primary hợp lệ khi failover?
-- Pod được phép đi tới địa chỉ/port nào?
-- Database xác thực server/client bằng cách nào?
-- Credential được cấp và rotation ra sao?
-- Pool xử lý kết nối chết và địa chỉ thay đổi thế nào?
+- Which DNS name serves as the stable endpoint?
+- What selects the valid database primary during failover?
+- Which addresses and ports may the Pod reach?
+- How does the database authenticate the server and client?
+- How are credentials provisioned and rotated?
+- How does the pool handle dead connections and address changes?
 
-Không dùng IP pod database làm endpoint cố định trong cấu hình ứng dụng. Pod có thể được thay và IP cũ không còn thuộc đúng đích.
+Never hardcode a database Pod IP as a fixed endpoint in application configuration. Pods get replaced and old IPs cease belonging to the target.
 
-## 2. Service không tự cung cấp database HA
+## 2. A Service Does Not Provide Database HA by Itself
 
-Một Service có thể giữ tên/địa chỉ ổn định và chuyển tới endpoint được chọn. Nó không tự bầu primary, replicate dữ liệu hoặc bảo đảm mọi database pod đều có thể nhận ghi.
+A Service provides a stable name/address and forwards to selected endpoints. It does not elect a primary, replicate data, or guarantee every selected database Pod accepts writes.
 
-Nếu Service chọn cả primary và read replica không theo topology được hỗ trợ, request có thể tới đích không chấp nhận ghi hoặc có dữ liệu trễ. Cần hệ quản trị database/operator/cơ chế failover xác định đúng endpoint phục vụ.
+If a Service selects both primary and read replicas outside a supported topology, requests may hit a target that rejects writes or serves stale data. A database engine/operator/failover mechanism must select the proper serving endpoint.
 
-Tương tự, một StatefulSet database không tự tạo backup, replication và khôi phục đúng chỉ vì pod có tên ổn định.
+Similarly, a database StatefulSet does not automatically provide backups, replication, and recovery simply because Pods have stable names.
 
-Với Keycloak, dùng topology database được phiên bản và hệ database hỗ trợ. Không tùy ý chia request giữa các replica hoặc nhiều database độc lập.
+For Keycloak, use a database topology supported by your Keycloak version and database engine. Never arbitrarily split requests across replicas or independent databases.
 
-### Database ngoài cụm
+### External Databases
 
-Một endpoint managed database có thể được truy cập qua mạng riêng, peering, private endpoint hoặc tuyến được tổ chức lựa chọn. Cần kiểm tra route, firewall/security group, DNS và chính sách nguồn ngoài NetworkPolicy trong cụm.
+A managed database endpoint may be reached over private networking, peering, private endpoints, or an organization-selected route. Verify routes, firewalls/security groups, DNS, and source policies outside in-cluster NetworkPolicies.
 
-Đường tới được từ node không chứng minh pod đi tới được. Pod có thể dùng IP nguồn khác hoặc chịu policy/NAT riêng.
+Reachability from a node does not prove a Pod can reach it. Pods may use different source IPs or pass through distinct policies/NAT.
 
-## 3. DNS và namespace
+## 3. DNS and Namespaces
 
-Ví dụ tên Service đầy đủ theo một cluster domain thông dụng:
+Example FQDN for a typical cluster domain:
 
 ```text
 postgres.database.svc.cluster.local
 ```
 
-Trong đó `database` là namespace. Cluster domain thực tế có thể khác; cần dùng cấu hình đúng của môi trường.
+Here `database` is the namespace. Actual cluster domains can differ; use your environment's exact setting.
 
-Một tên ngắn như `postgres` được giải quyết theo ngữ cảnh namespace/search domain của pod. Nó có thể trỏ sai hoặc không tồn tại khi workload chuyển namespace.
+A short name like `postgres` resolves relative to the Pod's namespace and search domains. It may resolve to the wrong target or fail if the workload moves namespaces.
 
-Cần kiểm tra:
+Check:
 
-- Pod đang dùng resolver nào trong cấu hình thực tế.
-- Service và namespace có đúng không.
-- Service có EndpointSlice/backend hợp lệ không.
-- DNS có được NetworkPolicy cho phép không.
-- Đường NodeLocal DNS, nếu có, khác gì với đường DNS qua Service.
-- IPv4/IPv6 mà endpoint trả về có route/policy tương ứng không.
+- Which resolver the Pod actually uses in runtime config.
+- Whether Service and namespace match.
+- Whether the Service has valid EndpointSlices/backends.
+- Whether DNS is permitted by NetworkPolicy.
+- How NodeLocal DNS, if present, differs from Service-based DNS paths.
+- Whether returned IPv4/IPv6 addresses have matching routes and policies.
 
-### ExternalName không phải proxy database
+### `ExternalName` Is Not a Database Proxy
 
-Một Service `ExternalName` chủ yếu cung cấp quan hệ DNS tương ứng. Nó không tự tạo đường proxy, mở firewall hoặc sửa chứng thư TLS của endpoint ngoài.
+An `ExternalName` Service primarily provides a DNS CNAME mapping. It does not create a proxy path, open firewalls, or fix TLS certificates on external endpoints.
 
-Nếu ứng dụng dùng tên alias nội bộ nhưng chứng thư chỉ bao phủ hostname managed database, kiểm tra TLS có thể thất bại. Chọn tên kết nối và chứng thư/trust phù hợp, không tắt hostname verification để che khác biệt.
+If the app connects using an internal alias while the certificate covers only the managed database hostname, TLS verification can fail. Align connection names and certificates/trust rather than disabling hostname verification to mask mismatches.
 
-## 4. Ví dụ cấu hình runtime với PostgreSQL
+## 4. Runtime Configuration Example with PostgreSQL
 
-Giả sử môi trường đã có endpoint writer hợp lệ tại `postgres.database.svc.cluster.local`, database `keycloak` và chứng thư bao phủ tên được dùng. Một ví dụ URL theo driver tương ứng:
+Assume the environment has a valid writer endpoint at `postgres.database.svc.cluster.local`, database `keycloak`, and a certificate covering the target name. Illustrative driver URL:
 
 ```text
 jdbc:postgresql://postgres.database.svc.cluster.local:5432/keycloak?sslmode=verify-full&sslrootcert=/etc/db-tls/ca.crt
 ```
 
-Ví dụ này cần được kiểm tra theo phiên bản driver/database của triển khai. Nó thể hiện ý định mã hóa và xác thực đầy đủ endpoint, không phải cấu hình dùng nguyên cho mọi hệ database.
+Verify this example against your deployment's driver and database versions. It expresses full encryption and server identity verification, not a verbatim template for every database engine.
 
-Đoạn cấu hình workload minh họa:
+Illustrative workload configuration excerpt:
 
 ```yaml
 env:
@@ -110,55 +110,55 @@ volumeMounts:
     readOnly: true
 ```
 
-Volume có thể cấp CA công khai từ nguồn cấu hình được kiểm soát. Nếu dùng private key/chứng thư client, vật liệu bí mật cần nguồn và quyền riêng phù hợp.
+The volume can supply a public CA from a controlled configuration source. If client certificates/private keys are used, secret material needs dedicated sourcing and permissions.
 
-Database vendor/build options, schema, pool và startup/migration phải được chuẩn bị theo phiên bản. Không coi ba biến runtime trên là toàn bộ cấu hình database.
+Database vendor/build options, schemas, pools, and startup/migration settings must be prepared per version. Never treat those three runtime variables as the entire database configuration.
 
-### CA không bí mật nhưng tính toàn vẹn vẫn quan trọng
+### CA Is Not Secret, Yet Integrity Matters
 
-Người sửa được trust material có thể thay đổi server mà workload tin. Vì vậy, quyền sửa ConfigMap/Secret chứa CA cần được kiểm soát dù chứng thư CA công khai không phải private key.
+Anyone who can alter trust material can change which servers a workload trusts. Therefore, permissions to edit ConfigMaps/Secrets holding CAs must be controlled even though public CA certs are not private keys.
 
-Không đưa password vào URL rồi in URL đầy đủ trong log chẩn đoán. Công cụ che bí mật cần xem cả chuỗi kết nối, không chỉ trường có tên `password`.
+Never embed passwords inside connection URLs and then print full URLs in diagnostic logs. Secret redaction tools must inspect full connection strings, not just fields named `password`.
 
-## 5. TLS và xác thực database là các lớp riêng
+## 5. TLS and Database Authentication Are Distinct Layers
 
-Một kết nối có TLS có thể vẫn thiếu kiểm tra đúng server nếu cấu hình chỉ mã hóa mà không xác thực danh tính endpoint theo yêu cầu.
+A TLS-encrypted connection may still omit proper server verification if configured to encrypt without validating endpoint identity as required.
 
-Cần xác định:
+Verify:
 
-- CA nào được tin.
-- Hostname nào phải khớp chứng thư.
-- Có dùng chứng thư client hay phương thức xác thực khác không.
-- Tài khoản database có quyền gì.
-- Chứng thư/credential hết hạn và rotation như thế nào.
+- Which CA is trusted.
+- Which hostname must match the certificate.
+- Whether client certificates or another authentication mechanism is used.
+- Which privileges the database account holds.
+- How certificates and credentials expire and rotate.
 
-NetworkPolicy cho phép pod đi tới port database không chứng minh server ở đó đúng. Database authentication cũng không tự bảo vệ dữ liệu trên đường nếu kênh truyền không được bảo vệ phù hợp.
+A NetworkPolicy allowing a Pod to reach the database port does not prove the server listening there is legitimate. Database authentication also does not protect data in transit if the transport channel lacks proper encryption.
 
-Tài khoản Keycloak cần quyền theo mô hình runtime/migration đã kiểm chứng, tránh dùng superuser để xử lý mọi lỗi khởi động.
+Keycloak's database account should hold permissions matching the verified runtime/migration model—avoid using superuser accounts to work around startup errors.
 
-## 6. NetworkPolicy giới hạn đường nào?
+## 6. Which Paths Does NetworkPolicy Restrict?
 
-NetworkPolicy chuẩn làm việc với pod/namespace selector, địa chỉ và port theo khả năng thực thi của CNI. Nó không thay thế xác thực ở tầng database hoặc ứng dụng.
+Standard NetworkPolicies operate on Pod/namespace selectors, IP blocks, and ports as enforced by the CNI. They do not replace authentication at the database or application tier.
 
-Những điểm cần nhớ:
+Key points:
 
-- Policy chỉ có tác dụng khi nền tảng/CNI thực thi cơ chế tương ứng.
-- Policy áp dụng theo pod được chọn và loại ingress/egress đã khai báo.
-- Nhiều policy cho phép có thể kết hợp mở phạm vi; một policy hẹp không tự phủ định quyền cho phép từ policy khác.
-- Cách xử lý Service/NAT hoặc endpoint ngoài cần kiểm tra trên CNI thực tế.
-- NetworkPolicy chuẩn không phải một danh sách hostname ngoài tổng quát; giới hạn FQDN cần khả năng bổ sung nếu nền tảng cung cấp.
+- Policies take effect only when the platform/CNI enforces the mechanism.
+- Policies apply to selected Pods and declared ingress/egress types.
+- Multiple allow policies are additive; a narrow policy does not override broader permissions from another policy.
+- Service/NAT handling and external endpoints must be checked on the real CNI.
+- Standard NetworkPolicy is not a generic external hostname allowlist; FQDN rules require platform extensions if supported.
 
-Quyền tạo/sửa pod và label trong namespace cũng ảnh hưởng ranh giới. Nếu một người có thể tạo workload mang label được tin, selector không tự phân biệt đó là workload hợp lệ hay không.
+Permissions to create/modify Pods and labels in a namespace also affect boundaries. If someone can launch a workload carrying trusted labels, selectors alone cannot tell whether that workload is legitimate.
 
-## 7. Ví dụ egress policy có giả định rõ
+## 7. Egress Policy Example with Explicit Assumptions
 
-Ví dụ sau giả định:
+This example assumes:
 
-- Keycloak ở namespace `iam`, label `app: keycloak`.
-- PostgreSQL nội bộ ở namespace `database`, label `app: postgres` và port `5432`.
-- DNS đi tới pod có label `k8s-app: kube-dns` ở `kube-system`.
-- Cluster transport đã được xác nhận dùng TCP `7800` giữa các Keycloak pod cùng namespace.
-- Môi trường thử này chưa cần LDAP, IdP ngoài, SMTP hoặc kho khóa qua mạng.
+- Keycloak runs in namespace `iam` with label `app: keycloak`.
+- Internal PostgreSQL runs in namespace `database` with label `app: postgres` on port `5432`.
+- DNS targets pods labeled `k8s-app: kube-dns` in `kube-system`.
+- Cluster transport is confirmed on TCP `7800` between Keycloak pods in the same namespace.
+- This test environment does not yet require LDAP, external IdP, SMTP, or network keystores.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -206,95 +206,95 @@ spec:
           port: 7800
 ```
 
-Các selector namespace và pod trong cùng một mục `to` được kết hợp để chọn pod thỏa cả hai. Đừng tách chúng thành hai mục nếu ý định là giới hạn pod database trong đúng namespace, vì phạm vi có thể rộng hơn dự kiến.
+Namespace and pod selectors within the same `to` item combine (AND) to match pods satisfying both. Do not split them into two separate list items when intending to restrict to database pods in that exact namespace, as doing so broadens scope beyond intent.
 
-Ví dụ chỉ đặt chính sách egress của Keycloak. Nó không tự giới hạn inbound tới Keycloak hoặc inbound tới database. Phải kiểm tra các policy ở cả hai đầu và các firewall khác.
+This example defines only Keycloak's egress policy. It does not restrict inbound traffic to Keycloak or inbound traffic to the database. Inspect policies on both ends plus any external firewalls.
 
-### Không dùng port/label ví dụ như mặc định bất biến
+### Do Not Treat Sample Ports or Labels as Immutable Defaults
 
-Port cluster, label DNS và đường resolver có thể khác. Với NodeLocal DNS, pod có thể gửi tới một địa chỉ mà selector DNS mẫu không bao phủ. Đọc cấu hình thực tế và chỉnh theo CNI/nền tảng được dùng.
+Cluster ports, DNS labels, and resolver paths vary. With NodeLocal DNS, pods may send queries to an address not covered by the sample DNS selector. Inspect real platform config and adapt to your CNI/platform.
 
-LDAP/IdP/SMTP hoặc key provider cần thêm egress hợp lệ nếu tính năng sử dụng chúng. Không mở toàn Internet như cách sửa chung sau khi một flow lỗi.
+LDAP, IdP, SMTP, or key providers require explicit allowed egress if enabled. Never open the entire Internet as a generic fix after a flow fails.
 
-## 8. Policy tại database và endpoint ngoài
+## 8. Policies at the Database and External Endpoints
 
-Database nội bộ cũng cần giới hạn nguồn kết nối theo thiết kế. Các nguồn hợp lệ có thể gồm Keycloak runtime, migration, backup, restore hoặc monitoring, với port và danh tính riêng theo nhu cầu.
+Internal databases must also restrict connection sources per design. Legitimate sources can include Keycloak runtime, migrations, backups, restores, or monitoring, each with distinct ports and identities as needed.
 
-Không chỉ cho Keycloak rồi vô tình chặn job backup hoặc quy trình failover; cũng không mở mọi namespace vì muốn job bất kỳ đều hoạt động.
+Do not permit only Keycloak and accidentally block backup jobs or failover workflows; nor open all namespaces just to let arbitrary jobs run.
 
-Với database ngoài cụm, pod selector không chọn được server ngoài như một pod nội bộ. Cần dùng khả năng IP/routing/firewall hoặc policy FQDN của nền tảng nếu có.
+For external databases, Pod selectors cannot select external servers like in-cluster pods. Use managed IP/routing/firewall controls or platform FQDN policies if available.
 
-Nếu endpoint có thể thay IP khi failover, một allowlist IP tĩnh cần kế hoạch cập nhật hoặc một đường ổn định được thiết kế phù hợp. Đừng hardcode IP hiện tại rồi tuyên bố đã có failover vì hostname database hỗ trợ nó.
+If an endpoint can change IPs during failover, static IP allowlists need an update workflow or a properly designed stable path. Never hardcode a current IP and claim failover works just because the database hostname supports it.
 
-## 9. Mạng cluster không đi qua public ingress
+## 9. Cluster Networking Does Not Go Through Public Ingress
 
-Các Keycloak instance có thể cần liên lạc node-to-node theo cache/transport được phiên bản hỗ trợ. Discovery và transport là hai việc khác nhau:
+Keycloak instances may require node-to-node communication per supported cache/transport stacks. Discovery and transport are distinct concerns:
 
-- Discovery tìm địa chỉ ứng viên thành viên.
-- Transport trao đổi giữa các thành viên qua địa chỉ/port thực tế.
+- Discovery locates candidate cluster member addresses.
+- Transport exchanges state between members over actual addresses/ports.
 
-Discovery qua database không có nghĩa transport cũng đi qua database. Cho phép `5432` nhưng chặn mọi đường peer có thể làm các node tìm thấy nhau mà không tham gia cụm đúng.
+Database-based discovery does not mean transport goes through the database. Allowing `5432` while blocking all peer paths can let nodes find each other without forming a healthy cluster.
 
-Cần kiểm tra bind/advertised address, địa chỉ pod có route được từ peer và policy các chiều cần thiết. Không dùng public ingress hoặc một load balancer ngẫu nhiên làm advertised address chung cho mọi peer.
+Verify bind/advertised addresses, Pod IP routability between peers, and bidirectional policies. Never use public ingress or an arbitrary load balancer as the shared advertised address for peers.
 
-### Headless Service và bootstrap
+### Headless Services and Bootstrap
 
-Một topology có thể dùng headless Service/DNS để hỗ trợ tìm địa chỉ node theo stack được hỗ trợ. Hành vi publish endpoint chưa ready và thứ tự bootstrap cần được hiểu rõ.
+A topology may use a headless Service/DNS for node discovery per supported stacks. Understand `publishNotReadyAddresses` and bootstrap ordering.
 
-Nếu discovery chỉ nhìn node ready nhưng readiness lại chờ điều kiện hình thành cụm, có thể phát sinh vòng phụ thuộc. Không đổi các tùy chọn Service theo thói quen; kiểm chứng theo hướng dẫn phiên bản và cơ chế discovery thật.
+If discovery only observes ready nodes while readiness waits on cluster formation, a circular dependency can occur. Do not toggle Service options by habit; verify against version docs and the real discovery mechanism.
 
-## 10. Failover database và connection pool
+## 10. Database Failover and Connection Pools
 
-Một endpoint có thể đổi backend/IP trong khi Keycloak đang giữ kết nối tới primary cũ. Cần hiểu:
+An endpoint can switch backends/IPs while Keycloak holds pooled connections to the old primary. Understand:
 
-- Pool phát hiện và loại kết nối lỗi ra sao.
-- Kết nối mới dùng tên/địa chỉ nào và DNS được cập nhật khi nào.
-- NetworkPolicy/firewall cho phép endpoint mới chưa.
-- TLS của đích mới còn khớp danh tính mong đợi không.
-- Giao dịch hoặc request đang dở có thể đã được xử lý một phần không.
+- How the pool detects and evicts dead connections.
+- Which name/address new connections use and when DNS refreshes.
+- Whether NetworkPolicies/firewalls allow the new endpoint.
+- Whether the new target's TLS certificate matches expected identity.
+- Whether in-flight transactions or requests may have partially completed.
 
-Không cấu hình retry mọi thao tác tùy ý chỉ vì có database failover. Token code/refresh và thao tác ghi có ngữ nghĩa cần được giữ.
+Do not configure blanket retries for all operations solely for database failover. Authorization code/refresh tokens and writes have strict semantics that must be preserved.
 
-Tính tổng pool theo mọi replica, node tăng tạm khi rollout và tác vụ vận hành. Scale-out có thể làm database mất khả năng phục hồi nhanh nếu các node cùng mở lại quá nhiều kết nối.
+Calculate total pool demand across all replicas, temporary surge nodes during rollouts, and operational tasks. Scaling out can prevent rapid database recovery if all nodes reopen excessive connections simultaneously.
 
-## 11. Rotation credential trong Kubernetes
+## 11. Credential Rotation in Kubernetes
 
-Cập nhật Secret không tự bảo đảm process đã dùng credential mới. Với biến môi trường, workload thường cần cơ chế rollout/restart phù hợp. Với file mount, phải xác nhận server có đọc lại tùy chọn đó hay không.
+Updating a Secret does not guarantee processes use the new credential. For environment variables, workloads generally require an appropriate rollout/restart. For file mounts, confirm whether the server actually reloads that setting.
 
-Một kết nối cũ trong pool có thể tiếp tục hoạt động sau khi credential đã thay. Cần buộc kiểm chứng mở kết nối mới bằng giá trị mới, không chỉ xem health của pod cũ.
+Existing connections in a pool can keep working after credentials change. Force verification of new connections with the new value rather than checking only health on old Pods.
 
-Quy trình nên bao gồm:
+Workflow should include:
 
-1. Chuẩn bị cơ chế chuyển credential theo database/nền tảng.
-2. Phân phối secret mới tới đúng workload và job.
-3. Thực hiện reload/rollout có kiểm soát.
-4. Kiểm tra kết nối mới thành công và tổng pool không tăng quá ngân sách.
-5. Kết thúc khả năng dùng credential cũ theo mục tiêu.
-6. Xử lý session database cũ nếu cần, đặc biệt khi có sự cố lộ credential.
+1. Preparing credential transition per database/platform capabilities.
+2. Distributing the new secret to the exact workloads and jobs.
+3. Executing a controlled reload/rollout.
+4. Verifying new connections succeed and total pools stay within budget.
+5. Disabling the old credential on schedule.
+6. Terminating stale database sessions if needed, especially after credential exposure.
 
-Vô hiệu login không luôn tự đóng mọi session đã xác thực. Hành vi phải được xác minh theo hệ database.
+Disabling new logins does not always close existing authenticated database sessions. Verify exact behavior for your database engine.
 
-## 12. Chẩn đoán theo từng lớp
+## 12. Layered Troubleshooting
 
-Thứ tự điều tra giúp tránh cấp thêm quyền không liên quan:
+A structured order avoids granting unrelated privileges:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Cấu hình đích | Đúng môi trường, hostname, port, database/schema chưa? |
-| DNS | Pod có phân giải được tên đúng không? |
-| Endpoint/route | Có backend hợp lệ và đường đi từ pod không? |
-| Policy/firewall | Egress, ingress và nguồn sau NAT có được cho phép không? |
-| TCP | Kết nối tới listener có thiết lập được không? |
-| TLS | CA, hostname, thời gian và handshake có đúng không? |
-| Authentication | Credential/phương thức có được chấp nhận không? |
-| Authorization/schema | Role có quyền cần và schema có đúng phiên bản không? |
-| Runtime | Pool, timeout, lock và tài nguyên có bị nghẽn không? |
+| Target configuration | Are environment, hostname, port, and database/schema correct? |
+| DNS | Can the Pod resolve the hostname accurately? |
+| Endpoint/route | Is there a valid backend and route from the Pod? |
+| Policy/firewall | Are egress, ingress, and post-NAT sources permitted? |
+| TCP | Can a connection establish to the listener? |
+| TLS | Are CA, hostname, validity period, and handshake valid? |
+| Authentication | Are credentials/auth method accepted? |
+| Authorization/schema | Does the role have required privileges and matching schema version? |
+| Runtime | Are pools, timeouts, locks, or resources bottlenecked? |
 
-Kết nối TCP thành công chưa chứng minh TLS/authentication đúng. Lỗi password không nên được sửa bằng cách mở policy mạng, và lỗi DNS không nên được sửa bằng cách cấp superuser.
+A successful TCP connection does not prove TLS or authentication succeeded. Password errors should never be fixed by opening network policies, and DNS failures should never be fixed by granting superuser.
 
-### Quan sát tài nguyên Kubernetes
+### Inspecting Kubernetes Resources
 
-Ví dụ lệnh đọc cấu hình ở phạm vi được phép:
+Read-only inspection examples within authorized scope:
 
 ```bash
 kubectl get service postgres -n database
@@ -307,90 +307,90 @@ kubectl get networkpolicy -n iam
 kubectl get networkpolicy -n database
 ```
 
-Các lệnh này chưa mô phỏng đường đi thực tế của process. Cần kết hợp bằng chứng từ cùng ngữ cảnh mạng và cấu hình database.
+These commands do not simulate the process's actual network path. Correlate with evidence from the same network context and database configuration.
 
-Không đưa output chứa secret vào ticket. Tránh in toàn bộ environment hoặc đọc file password chỉ để xác nhận nó tồn tại.
+Never paste secret-bearing output into tickets. Avoid dumping entire environments or reading password files just to confirm existence.
 
-## 13. Công cụ chẩn đoán không nên làm thay đổi image production
+## 13. Diagnostic Tools Must Not Mutate Production Images
 
-Image tối giản có thể không chứa shell, DNS client hoặc database client mà người vận hành quen dùng. Không cài thêm công cụ tùy ý vào container đang chạy để sửa một sự cố mạng.
+Minimal images may omit shells, DNS tools, or database clients operators are used to. Never install ad-hoc tools into running containers to debug a network issue.
 
-Dùng workload/container chẩn đoán được phê duyệt với phạm vi phù hợp. Nếu cần quan sát cùng network namespace hoặc policy, xác định rõ ngữ cảnh; một pod debug ở namespace khác có thể được cho phép đường mạng khác.
+Use an approved diagnostic workload/container with proper scope. If inspecting the same network namespace or policy, clarify context; a debug pod in another namespace may hit different network rules.
 
-Không cấp privileged, mount host hoặc sao chép database credential vào một công cụ không được quản lý chỉ vì thuận tiện. Nếu cấp quyền tạm, cần audit, giới hạn thời gian và dọn sau khi dùng.
+Never grant `privileged`, host mounts, or copy database credentials into an unmanaged tool for convenience. If granting temporary access, ensure auditing, time bounds, and cleanup afterward.
 
-Một phép thử truy vấn nên dùng tài khoản/phạm vi đủ để kiểm tra kết nối, không cần đọc bảng credential của Keycloak.
+Test queries should use accounts/scopes sufficient only to verify connectivity—not to read Keycloak credential tables.
 
-## 14. Ma trận kiểm thử
+## 14. Verification Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Pod mới khởi động | Phân giải đúng tên, TLS/authentication và schema startup thành công |
-| Keycloak gọi database đích | Được phép từ đúng workload |
-| Workload ngoài phạm vi gọi database | Bị chặn theo các lớp được thiết kế |
-| Sai CA/hostname chứng thư | Không được bỏ qua lỗi để tiếp tục |
-| Database chuyển primary | Kết nối mới phục hồi trong mục tiêu, policy và TLS vẫn đúng |
-| Pod/database endpoint đổi IP | Không phụ thuộc IP cũ ngoài kế hoạch |
-| DNS tạm lỗi | Timeout/phục hồi có giới hạn, không retry vô hạn |
-| Node Keycloak tham gia/rời cụm | Discovery và transport hoạt động theo topology |
-| Secret database đổi | Mọi workload/job nhận credential mới, kết nối mới được kiểm chứng |
-| Policy thay đổi | Login/token cùng LDAP/IdP/SMTP đang dùng không bị chặn ngoài ý định |
-| Rollout tăng replica tạm | Tổng pool/quota không vượt năng lực |
-| Monitoring/backup | Đường vận hành đúng phạm vi, không mở rộng cho mọi nguồn |
+| New Pod startup | Correct DNS resolution, TLS/auth, and schema startup succeed |
+| Keycloak calls target database | Permitted from exact authorized workload |
+| Out-of-scope workload calls database | Blocked across designed layers |
+| Wrong CA or certificate hostname | Error is not bypassed to continue |
+| Database switches primary | New connections recover within target; policy and TLS stay valid |
+| Pod/database endpoint changes IP | No unintended reliance on old IPs |
+| Brief DNS outage | Bounded timeouts/recovery without infinite retries |
+| Keycloak nodes join/leave cluster | Discovery and transport follow topology |
+| Database Secret changes | All workloads/jobs pick up new credential; new connections verified |
+| Policy changes | Login/tokens plus active LDAP/IdP/SMTP are not inadvertently blocked |
+| Rollout temporarily increases replicas | Total pools/quotas do not exceed capacity |
+| Monitoring/backups | Operational paths stay scoped rather than open to all sources |
 
-Kiểm thử cả chiều bị cấm và chiều được phép. “Keycloak chạy được” không chứng minh database không bị tiếp cận từ namespace khác.
+Test both denied and allowed paths. "Keycloak works" does not prove the database cannot be reached from an unrelated namespace.
 
-## 15. Những lỗi cấu hình thường gặp
+## 15. Common Configuration Pitfalls
 
-### Chỉ cho database, quên DNS
+### Allowing Database Only, Forgetting DNS
 
-Pod không resolve được hostname dù port database đã mở. Kiểm tra resolver thật và policy DNS, gồm NodeLocal DNS nếu có.
+Pods fail to resolve hostnames even though the database port is open. Inspect actual resolvers and DNS policies, including NodeLocal DNS if enabled.
 
-### Selector namespace và pod bị tách thành hai lựa chọn
+### Splitting Namespace and Pod Selectors into Two Rules
 
-Policy có thể cho mọi pod trong một namespace hoặc mọi pod có label ở phạm vi khác rộng hơn ý định. Review cấu trúc selector và kiểm thử nguồn không được phép.
+Policies can accidentally allow all pods in a namespace or all pods matching a label in unintended scopes. Review selector structure and test from unauthorized sources.
 
-### Service chọn nhầm read replica
+### Service Selects Read Replicas by Mistake
 
-Kết nối thành công nhưng ghi hoặc startup lỗi. Service phải trỏ tới endpoint theo topology database, không chỉ mọi pod có cùng nhãn ứng dụng.
+Connections succeed while writes or startup fail. Services must point to endpoints aligned with database topology rather than any pod sharing an app label.
 
-### Chứng thư không khớp tên Service alias
+### Certificate Does Not Match Service Alias Name
 
-Đường mạng vẫn thông nhưng TLS verification thất bại. Sửa tên/certificate/trust phù hợp, không bỏ xác thực server.
+Network connectivity works while TLS verification fails. Align connection names, certificates, and trust rather than disabling server verification.
 
-### Policy chặn cluster transport
+### Policy Blocks Cluster Transport
 
-Các pod cùng đọc database nhưng membership/cache không hoạt động đúng. Cho phép đường peer theo topology thực tế, không công khai listener cluster.
+Pods read the same database yet membership/caching fails. Allow peer paths per actual topology without exposing cluster listeners publicly.
 
-### Database failover đổi IP ngoài allowlist
+### Database Failover Shifts IP Outside Allowlist
 
-DNS đúng nhưng firewall/policy vẫn chặn đích mới. Thiết kế đường ổn định hoặc quy trình cập nhật dựa trên cơ chế được hỗ trợ.
+DNS updates while firewalls/policies still block the new target. Design stable paths or automated updates backed by supported mechanisms.
 
-### Health tốt nhưng pod mới không kết nối được
+### Health Passes While New Pods Fail to Connect
 
-Pod cũ có thể còn pool đã xác thực. Kiểm tra kết nối mới, secret version, DNS và policy của pod mới.
+Old Pods may still hold authenticated pools. Inspect new connections, secret versions, DNS, and policies on new Pods.
 
-## 16. Ví dụ nền tảng học tập
+## 16. Learning Platform Example
 
-Một cụm có Keycloak tại namespace `iam`, PostgreSQL tại namespace `database` và DNS của nền tảng. Đội dùng Service writer ổn định, TLS xác thực đúng tên và runtime credential riêng.
+A cluster runs Keycloak in namespace `iam`, PostgreSQL in namespace `database`, and platform DNS. The team uses a stable writer Service, hostname-verifying TLS, and dedicated runtime credentials.
 
-Ban đầu, egress policy chỉ cho database. Pod mới không khởi động vì không phân giải được tên. Nhóm bổ sung đúng đường resolver sau khi kiểm tra cấu hình pod, thay vì thay URL bằng IP pod database.
+Initially, the egress policy allowed only the database. New Pods failed to start because name resolution failed. The team added the exact resolver path after checking pod configuration instead of swapping the URL for a database Pod IP.
 
-Sau đó, kiểm thử nhiều instance phát hiện transport giữa peer bị chặn. Discovery qua database vẫn trả địa chỉ nên log ban đầu dễ gây nhầm. Nhóm bổ sung đúng đường cluster và kiểm thử các chiều kết nối.
+Next, multi-instance testing revealed blocked peer transport. Database discovery still listed addresses, making initial logs misleading. The team added the exact cluster paths and verified both directions.
 
-Trong diễn tập database failover, endpoint mới có chứng thư hợp lệ nhưng một rule ngoài cluster chỉ cho IP cũ. Bài kiểm thử toàn đường giúp phát hiện dependency này trước khi công bố mục tiêu phục hồi.
+During a database failover drill, the new endpoint had a valid certificate, yet an out-of-cluster rule allowed only the old IP. End-to-end testing uncovered that dependency before declaring recovery objectives met.
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion Criteria
 
-Một kết nối database và mạng nội bộ đủ cơ sở vận hành cần có bằng chứng rằng:
+Database connectivity and cluster-internal networking have sufficient operational basis when there is evidence that:
 
-- Endpoint ổn định trỏ tới database role đúng theo topology.
-- DNS, Service/EndpointSlice, route và policy được kiểm chứng từ workload.
-- TLS xác thực server và credential có quyền phù hợp.
-- Secret rotation bao phủ process, pool và các job phụ thuộc.
-- Database, DNS, cluster transport và phụ thuộc ngoài có đường riêng rõ ràng.
-- Nguồn không được phép bị chặn, không chỉ nguồn hợp lệ đi được.
-- Failover/đổi IP/rollout không làm policy hoặc trust trở nên sai.
-- Công cụ chẩn đoán và quyền vận hành không tạo thêm đường đọc bí mật.
+- A stable endpoint routes to the proper database role per topology.
+- DNS, Service/EndpointSlice, routes, and policies are verified from the workload.
+- TLS authenticates the server and credentials follow least privilege.
+- Secret rotation covers processes, pools, and dependent jobs.
+- Database, DNS, cluster transport, and external dependencies have clear separate paths.
+- Unauthorized sources are blocked, not only legitimate sources permitted.
+- Failover, IP changes, and rollouts do not invalidate policies or trust.
+- Diagnostic tools and operator privileges do not introduce new secret-read paths.
 
-Một đường mạng đúng cần vừa đi tới được đúng đích, vừa chứng minh đích đó đáng tin và chỉ những nguồn phù hợp được sử dụng. Database và truyền thông cluster phải được kiểm thử như các phần liên kết của cùng đường danh tính.
+A sound network path both reaches the right destination and proves that destination is authentic while permitting only legitimate sources. Database and cluster communications must be tested as linked parts of the same identity path.

@@ -1,83 +1,83 @@
-# Shared secret — Bí mật dùng chung trong xác thực request bằng HMAC
+# Shared secret — Shared secrets in HMAC request authentication
 
-> **Chương:** HMAC request authentication  
-> **Chủ đề:** Shared secret
+> **Chapter:** HMAC request authentication  
+> **Topic:** Shared secret
 
-**Shared secret** là một giá trị bí mật được chia sẻ trước giữa bên tạo request và bên xác minh request. Trong xác thực request bằng **HMAC (Hash-based Message Authentication Code)**, cả hai bên dùng cùng khóa bí mật để tạo hoặc kiểm tra mã xác thực cho một thông điệp. Nếu chữ ký hợp lệ, bên nhận có bằng chứng rằng request được tạo bởi một chủ thể đang kiểm soát khóa tương ứng và nội dung được ký không bị thay đổi trên đường truyền.
+A **shared secret** is a confidential value shared in advance between the party creating a request and the party verifying it. In **HMAC (Hash-based Message Authentication Code)** request authentication, both parties use the same secret key to generate or verify an authentication code for a message. If the signature is valid, the receiver has evidence that the request was created by a principal controlling the corresponding key and that the signed content was not altered in transit.
 
-Shared secret không phải password người dùng, API key chỉ dùng làm tên định danh, hay một chuỗi bí mật đặt trong mã nguồn rồi gửi cho mọi client. Nó là **khóa mật mã có vòng đời**: phải được sinh đủ ngẫu nhiên, phân phối qua kênh tin cậy, lưu trữ có kiểm soát, gắn với đúng client/phạm vi, luân chuyển và thu hồi khi cần. Nếu nhiều client dùng chung một secret, bên nhận khó phân biệt client nào đã tạo request và một client bị lộ khóa có thể ảnh hưởng tới tất cả.
+A shared secret is not a user password, an API key used purely as an identifier, or a secret string placed in source code and shipped to every client. It is a **cryptographic key with a lifecycle**: it must be generated with sufficient randomness, distributed over a trusted channel, stored with access controls, bound to the right client/scope, rotated, and revoked when needed. If multiple clients share one secret, the receiver has difficulty distinguishing which client created a request, and one compromised client can affect all of them.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, tập trung vào cách quản lý shared secret để xác thực request an toàn. Người học cần phân biệt tính toàn vẹn/xác thực thông điệp với mã hóa, authorization, chống replay và quản lý phiên; đồng thời hiểu ranh giới tin cậy giữa client, gateway, API và hệ thống quản lý khóa.
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module and focuses on how to manage shared secrets for secure request authentication. Learners need to distinguish message integrity/authentication from encryption, authorization, replay protection, and session management; and understand trust boundaries among the client, gateway, API, and key management system.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích shared secret và cách HMAC dùng khóa đối xứng để xác thực thông điệp.
-2. Phân biệt secret, key ID, API key, password, hash thường và HMAC.
-3. Thiết kế sinh, phân phối, lưu trữ, giới hạn phạm vi, rotation và revocation của secret.
-4. Mô tả dữ liệu request cần được ký và cách tạo canonical representation ổn định.
-5. Phòng chống sửa nội dung, replay, giả mạo client, rò rỉ secret và lỗi cấu hình proxy.
-6. Thiết kế xác minh HMAC với so sánh constant-time, nonce, timestamp và xử lý request đồng thời.
-7. Xây dựng test plan và threat model cho tích hợp service-to-service dùng HMAC.
+1. Explain shared secrets and how HMAC uses a symmetric key to authenticate messages.
+2. Distinguish secrets, key IDs, API keys, passwords, plain hashes, and HMAC.
+3. Design secret generation, distribution, storage, scoping, rotation, and revocation.
+4. Describe what request data must be signed and how to construct a stable canonical representation.
+5. Prevent content tampering, replay, client impersonation, secret leakage, and proxy misconfigurations.
+6. Design HMAC verification with constant-time comparison, nonces, timestamps, and concurrent request handling.
+7. Build a test plan and threat model for service-to-service integrations using HMAC.
 
-## 2. Shared secret và HMAC là gì?
+## 2. What are shared secrets and HMAC?
 
-HMAC là một cơ chế tạo mã xác thực thông điệp dựa trên một hàm băm mật mã và một khóa bí mật. Với HMAC-SHA-256, hai bên dùng cùng secret key và cùng thông điệp để tính mã xác thực. Bên nhận tự tính lại mã và so sánh với mã được gửi kèm request.
+HMAC is a mechanism for creating a message authentication code based on a cryptographic hash function and a secret key. With HMAC-SHA-256, both sides use the same secret key and the same message to compute the authentication tag. The receiver recomputes the tag and compares it with the tag sent with the request.
 
-Ở mức khái niệm:
+Conceptually:
 
 ~~~text
 message = canonical_request(request)
 tag = HMAC-SHA-256(shared_secret, message)
 
-Client gửi:
+Client sends:
   key_id
   timestamp
   nonce
   signature = tag
 
 Server:
-  tìm secret theo key_id
-  tự canonicalize request
-  tính HMAC với secret tương ứng
-  so sánh an toàn với signature nhận được
+  look up secret by key_id
+  canonicalize the request itself
+  compute HMAC with the corresponding secret
+  securely compare against the received signature
 ~~~
 
-HMAC không phải chỉ là SHA-256 của secret nối với nội dung. Không tự thiết kế công thức như hash(secret + message) hoặc hash(message + secret); hãy dùng thư viện HMAC chuẩn của nền tảng.
+HMAC is not simply SHA-256 of the secret concatenated with the content. Do not invent formulas like hash(secret + message) or hash(message + secret); use your platform's standard HMAC library.
 
-### 2.1. HMAC cung cấp điều gì?
+### 2.1. What does HMAC provide?
 
-Khi triển khai đúng, HMAC có thể cung cấp:
+When implemented properly, HMAC can provide:
 
-- **Message integrity:** phát hiện nội dung được ký bị thay đổi;
-- **Message authentication:** xác nhận bên tạo mã có khả năng sử dụng khóa bí mật tương ứng;
-- **Keyed verification:** người không có secret khó tạo mã hợp lệ cho một request mới.
+- **Message integrity:** detects modifications to signed content;
+- **Message authentication:** confirms the creator of the tag had the ability to use the corresponding secret key;
+- **Keyed verification:** anyone without the secret cannot easily forge a valid tag for a new request.
 
-HMAC không tự cung cấp:
+HMAC does not automatically provide:
 
-- **Confidentiality:** nội dung request không được mã hóa bởi HMAC; vẫn cần TLS;
-- **Authorization:** chữ ký hợp lệ không có nghĩa client được phép gọi mọi API;
-- **Replay protection:** một chữ ký hợp lệ có thể bị gửi lại nếu giao thức không ràng buộc thời gian/nonce và không lưu trạng thái chống replay;
-- **Non-repudiation:** vì nhiều bên cùng giữ một khóa, bên xác minh cũng có khả năng tạo chữ ký; HMAC không chứng minh riêng một cá nhân đã ký theo nghĩa chữ ký số bất đối xứng.
+- **Confidentiality:** request content is not encrypted by HMAC; TLS is still required;
+- **Authorization:** a valid signature does not mean the client is permitted to call every API;
+- **Replay protection:** a valid signature can be resent if the protocol does not bind time/nonces and store anti-replay state;
+- **Non-repudiation:** because multiple parties hold the same key, the verifier is also capable of generating the signature; HMAC does not prove a specific party signed in the sense of asymmetric digital signatures.
 
-### 2.2. Shared secret khác các loại credential nào?
+### 2.2. How do shared secrets differ from other credentials?
 
-| Thành phần | Đặc điểm | Có phải shared secret HMAC không? |
+| Component | Characteristics | Is it an HMAC shared secret? |
 | --- | --- | --- |
-| **Password** | Bí mật do người dùng nhớ, thường có entropy thấp và được xác minh bằng password hashing | Không |
-| **API key dạng bearer** | Chuỗi ai sở hữu có thể dùng để truy cập trong phạm vi được cấp | Không nhất thiết; có thể không ký nội dung request |
-| **HMAC key** | Khóa ngẫu nhiên được hai phía dùng để tạo/xác minh MAC | Có |
-| **Public key** | Khóa công khai dùng kiểm tra chữ ký bất đối xứng | Không |
-| **Private key** | Khóa bí mật riêng của một chủ thể để ký | Không phải shared secret; verifier dùng public key |
-| **Hash thông thường** | Tóm tắt nội dung, không có khóa bí mật | Không |
-| **Session token** | Giá trị đại diện phiên, thường hoạt động như bearer credential | Không, trừ khi một giao thức riêng định nghĩa khác |
+| **Password** | User-memorized secret, usually low entropy, verified via password hashing | No |
+| **Bearer API key** | String that anyone possessing it can use for access within granted scope | Not necessarily; may not sign request content |
+| **HMAC key** | Random key used by two parties to generate/verify MACs | Yes |
+| **Public key** | Publicly shared key used to verify asymmetric signatures | No |
+| **Private key** | Private key belonging exclusively to one principal for signing | Not a shared secret; verifier uses public key |
+| **Plain hash** | Digest of content without a secret key | No |
+| **Session token** | Value representing a session, typically acting as a bearer credential | No, unless defined otherwise by a specific protocol |
 
-Một API key có thể dùng làm **key ID** để tra cứu secret, nhưng không nên mặc định chính API key là khóa HMAC. Nên tách định danh công khai khỏi khóa ký bí mật.
+An API key may serve as a **key ID** to look up a secret, but the API key itself should not be assumed to be the HMAC key. Public identifiers should be separated from secret signing keys.
 
-## 3. HMAC request authentication hoạt động ra sao?
+## 3. How does HMAC request authentication work?
 
-Client và server cần thống nhất một giao thức: request nào được ký, cách biểu diễn request, thuật toán, key ID, timestamp, nonce, định dạng chữ ký và chính sách replay. Cả hai bên phải tính HMAC trên **cùng một chuỗi byte**.
+Client and server must agree on a protocol: which requests are signed, how requests are represented, algorithm, key ID, timestamp, nonce, signature format, and replay policy. Both parties must compute HMAC over the **exact same byte string**.
 
 ~~~mermaid
 sequenceDiagram
@@ -85,177 +85,177 @@ sequenceDiagram
     participant K as Secret store / KMS
     participant S as API server
     participant R as Replay store
-    C->>K: Lấy hoặc sử dụng secret được cấp cho client
-    K-->>C: Secret trong phạm vi bảo vệ
+    C->>K: Retrieve or use secret provisioned for client
+    K-->>C: Secret within protected scope
     C->>C: Canonicalize request
-    C->>C: Tính HMAC(secret, canonical request)
+    C->>C: Compute HMAC(secret, canonical request)
     C->>S: Request + key_id + timestamp + nonce + signature
-    S->>K: Tra secret theo key_id
-    K-->>S: Secret/handle xác minh
-    S->>S: Canonicalize đúng cùng quy tắc, tính HMAC
-    S->>S: So sánh tag bằng constant-time
-    S->>R: Kiểm tra và tiêu thụ nonce nguyên tử
-    R-->>S: Nonce mới và hợp lệ
-    S->>S: Xác thực principal và kiểm tra authorization
+    S->>K: Look up secret by key_id
+    K-->>S: Verification secret/handle
+    S->>S: Canonicalize with exact same rules, compute HMAC
+    S->>S: Compare tags in constant-time
+    S->>R: Check and consume nonce atomically
+    R-->>S: Fresh and valid nonce
+    S->>S: Authenticate principal and check authorization
     S-->>C: Response
 ~~~
 
-Sơ đồ thể hiện trách nhiệm logic; trong thực tế client và server có thể dùng KMS/HSM, secret manager hoặc thư viện mật mã tại runtime. Không nhất thiết đưa secret ra khỏi KMS nếu dịch vụ hỗ trợ thao tác HMAC trực tiếp.
+The diagram illustrates logical responsibilities; in practice client and server may use KMS/HSM, a secret manager, or runtime crypto libraries. It is not always necessary to export the secret out of KMS if the service supports HMAC operations directly.
 
-### 3.1. Trình tự xác minh ở server
+### 3.1. Server-side verification sequence
 
-1. Kiểm tra cấu trúc request, phương thức, kích thước và header bắt buộc.
-2. Đọc key ID từ trường đã quy định; xác định client/principal và trạng thái secret.
-3. Kiểm tra timestamp nằm trong cửa sổ chấp nhận.
-4. Tạo canonical request từ dữ liệu server thực sự nhận được.
-5. Tính HMAC bằng secret tương ứng.
-6. So sánh chữ ký theo cách constant-time, không dùng so sánh chuỗi thông thường có thể lộ timing.
-7. Chỉ sau khi chữ ký hợp lệ, kiểm tra nonce và tiêu thụ một lần theo thao tác nguyên tử.
-8. Ánh xạ key ID sang principal, áp dụng authorization theo action/resource/tenant.
-9. Ghi audit event đã loại bí mật và thực hiện request.
+1. Validate request structure, method, size limits, and required headers.
+2. Read the key ID from the specified field; identify the client/principal and secret status.
+3. Check that the timestamp falls within the acceptance window.
+4. Construct the canonical request from the data the server actually received.
+5. Compute HMAC with the corresponding secret.
+6. Compare the signature in constant time, avoiding ordinary string comparisons that may leak timing.
+7. Only after the signature is valid, check the nonce and consume it once atomically.
+8. Map the key ID to a principal and apply authorization by action/resource/tenant.
+9. Write a secret-redacted audit event and execute the request.
 
-Thứ tự kiểm tra có thể tối ưu theo tải và nguy cơ DoS, nhưng **không thực thi nghiệp vụ trước khi xác thực request**. Không cập nhật trạng thái nonce hoặc tài nguyên dựa trên một request chưa được xác minh.
+The checking order can be optimized for load and DoS risk, but **never execute business logic before authenticating the request**. Never update nonce state or resources based on an unverified request.
 
-## 4. Sinh shared secret đủ mạnh
+## 4. Generating sufficiently strong shared secrets
 
-Shared secret phải được sinh bằng **cryptographically secure random number generator (CSPRNG)**. Không dùng tên service, email, timestamp, UUID không rõ nguồn entropy, password con người hoặc chuỗi tự nghĩ làm HMAC key.
+Shared secrets must be generated using a **cryptographically secure random number generator (CSPRNG)**. Do not use service names, emails, timestamps, UUIDs of unclear entropy origin, human passwords, or self-invented strings as HMAC keys.
 
-Với HMAC-SHA-256, một khóa ngẫu nhiên 256 bit (32 byte) là lựa chọn thực tế phổ biến. Thuật toán HMAC cho phép khóa có độ dài khác, nhưng key phải có entropy đủ cao và phù hợp chính sách. Không cần tự băm password để biến nó thành HMAC key; password có thể bị đoán và cần cơ chế password KDF riêng.
+For HMAC-SHA-256, a 256-bit (32-byte) random key is a common practical choice. The HMAC algorithm allows keys of other lengths, but the key must have sufficiently high entropy and comply with policy. Do not hash a password yourself to turn it into an HMAC key; passwords can be guessed and require dedicated password KDF mechanisms.
 
-### 4.1. Nguyên tắc sinh khóa
+### 4.1. Key generation principles
 
-- Sinh khóa bằng API CSPRNG của nền tảng hoặc KMS/HSM.
-- Dùng entropy đủ lớn; tránh chuỗi có thể đoán hoặc có cấu trúc từ thông tin tổ chức.
-- Lưu key dưới dạng byte hoặc encoding chuẩn đã thống nhất; không vô tình đổi encoding khi tính HMAC.
-- Tạo một secret riêng cho từng client/integration và môi trường khi có thể.
-- Không sinh lại cùng một secret cho nhiều khách hàng chỉ để dễ cấu hình.
-- Không đưa secret vào log, ticket, source control, tài liệu onboarding hoặc biến môi trường được dump rộng rãi.
+- Generate keys using the platform's CSPRNG API or KMS/HSM.
+- Use high entropy; avoid predictable strings or patterns derived from organizational info.
+- Store keys as raw bytes or an agreed canonical encoding; do not accidentally change encoding when computing HMAC.
+- Create a dedicated secret per client/integration and environment whenever possible.
+- Never reuse the same secret across multiple customers merely for configuration convenience.
+- Never put secrets in logs, tickets, source control, onboarding docs, or broadly dumped environment variables.
 
-Ví dụ biểu diễn một secret ngẫu nhiên bằng Base64 hoặc Base64url:
+Example representation of a random secret in Base64 or Base64url:
 
 ~~~text
 key_id: client-school-a-v3
 secret_encoding: base64url
-secret: [giá trị ngẫu nhiên được cấp qua kênh bảo mật]
+secret: [random value provisioned via secure channel]
 algorithm: HMAC-SHA-256
 ~~~
 
-Đây là metadata minh họa, không phải secret thật. **Key ID không cần bí mật**, nhưng không nên chứa thông tin nhạy cảm; secret phải được bảo vệ riêng.
+This is illustrative metadata, not a real secret. **Key IDs do not need to be secret**, though they should not contain sensitive info; secrets must be protected separately.
 
-### 4.2. Độ dài khóa và tag
+### 4.2. Key and tag lengths
 
-HMAC-SHA-256 thường tạo tag 256 bit. Giữ đầy đủ tag là lựa chọn đơn giản và an toàn. Nếu một giao thức bắt buộc cắt ngắn tag, cần đánh giá xác suất đoán, giới hạn thử và quy định độ dài tối thiểu phù hợp; không tùy tiện cắt còn vài byte để tiết kiệm header. Không dùng HMAC-MD5 hoặc HMAC-SHA-1 cho thiết kế mới khi có lựa chọn hiện đại phù hợp.
+HMAC-SHA-256 normally produces a 256-bit tag. Keeping the full tag is the simplest and safest option. If a protocol requires truncating tags, evaluate guessing probability, brute-force limits, and specify an appropriate minimum length; do not arbitrarily truncate to a few bytes to save header space. Do not use HMAC-MD5 or HMAC-SHA-1 for new designs when modern alternatives are available.
 
-## 5. Phân phối secret giữa hai bên
+## 5. Distributing secrets between two parties
 
-Một khóa chỉ hữu ích khi cả client và server nhận đúng cùng một giá trị, nhưng quá trình phân phối chính là thời điểm secret dễ bị lộ. Cần có kênh provisioning tin cậy, xác minh danh tính đối tác và kiểm soát ai có thể đọc khóa.
+A key is only useful when both client and server receive the exact same value, yet distribution is precisely when secrets are most prone to exposure. Trusted provisioning channels, partner identity verification, and access controls over who can read the key are required.
 
-### 5.1. Kênh provisioning
+### 5.1. Provisioning channels
 
-Các lựa chọn thường gặp:
+Common options:
 
-- Secret manager/KMS tích hợp với workload identity để cấp quyền đọc hoặc sử dụng khóa;
-- Cổng quản trị tích hợp có xác thực mạnh, chỉ hiển thị secret một lần khi tạo;
-- Kênh trao đổi ngoài băng đã được xác minh cho tích hợp B2B;
-- Quy trình cấp credential có phê duyệt, audit, thời hạn và xác nhận nhận khóa.
+- Secret manager/KMS integrated with workload identity to grant read or signing access;
+- Authenticated admin portal displaying the secret only once upon creation;
+- Verified out-of-band exchange channel for B2B integrations;
+- Credential issuance workflow with approval, audit logging, expiration, and receipt confirmation.
 
-Không gửi secret qua email/chat thường, issue tracker, query string, mã QR công khai hoặc tài liệu dùng chung. Nếu phải chuyển một lần cho đối tác, dùng kênh mã hóa và xác minh người nhận qua một kênh độc lập. Sau khi trao đổi, hạn chế khả năng xem lại secret và ghi nhận thời điểm cấp.
+Never send secrets over plain email/chat, issue trackers, query strings, public QR codes, or shared documents. If transferring once to a partner, use an encrypted channel and verify the recipient through an independent channel. After exchange, restrict re-viewing the secret and record the issuance timestamp.
 
-### 5.2. Phân tách môi trường
+### 5.2. Environment separation
 
-Development, staging và production phải có key riêng. Không dùng khóa production trong ví dụ, test fixture, log CI hoặc môi trường local. Khi một môi trường bị lộ, phạm vi ảnh hưởng phải được giới hạn trong môi trường đó.
+Development, staging, and production must have separate keys. Never use production keys in examples, test fixtures, CI logs, or local environments. When one environment is compromised, the blast radius must be contained within that environment.
 
-### 5.3. Cấp quyền theo nguyên tắc tối thiểu
+### 5.3. Least-privilege access
 
-Một service chỉ nên được đọc hoặc sử dụng secret cần cho công việc của nó. Tách quyền:
+A service should only read or use the secrets needed for its job. Separate permissions:
 
-- Ai được tạo secret?
-- Ai được xem secret một lần?
-- Runtime nào được dùng secret để ký?
-- Server nào được xác minh bằng secret?
-- Ai được rotate/revoke?
-- Ai có quyền audit metadata?
+- Who can create secrets?
+- Who can view a secret once?
+- Which runtimes can use the secret to sign?
+- Which servers can verify using the secret?
+- Who can rotate/revoke?
+- Who has permission to audit metadata?
 
-Không cấp quyền đọc toàn bộ secret store cho một ứng dụng chỉ vì nó cần một khóa HMAC. Ưu tiên quyền theo secret ID, namespace, workload identity và môi trường.
+Do not grant read access to the entire secret store to an application just because it needs one HMAC key. Scope permissions by secret ID, namespace, workload identity, and environment.
 
-## 6. Lưu trữ và sử dụng secret an toàn
+## 6. Storing and using secrets securely
 
-Shared secret là dữ liệu xác thực có giá trị cao. Việc lưu trong database, file cấu hình hoặc biến môi trường cần được đánh giá theo mô hình đe dọa thực tế.
+Shared secrets are high-value authentication material. Storing them in databases, config files, or environment variables must be evaluated against the real threat model.
 
-### 6.1. Secret manager và KMS/HSM
+### 6.1. Secret managers and KMS/HSM
 
-Ưu tiên:
+Prefer:
 
-- Secret manager chuyên dụng với access policy, audit và rotation;
-- KMS/HSM có khả năng thực hiện HMAC mà không xuất khóa ra ứng dụng;
-- Workload identity để runtime lấy đúng quyền sử dụng khóa;
-- Mã hóa backup và giới hạn người có thể khôi phục;
-- Tách metadata không bí mật (key ID, trạng thái, thời hạn) khỏi material bí mật.
+- Dedicated secret managers with access policies, auditing, and rotation;
+- KMS/HSM capable of computing HMAC without exporting keys to the application;
+- Workload identity so runtimes obtain scoped permission to use keys;
+- Encrypting backups and restricting who can restore them;
+- Separating non-secret metadata (key ID, status, expiry) from secret material.
 
-Nếu ứng dụng cần lấy secret vào bộ nhớ, giảm thời gian tồn tại và không tạo bản sao không cần thiết. Tránh đưa secret vào command-line argument, crash dump, debug trace hoặc output của CI.
+If an application must load a secret into memory, minimize its lifetime and avoid unnecessary copies. Avoid putting secrets into command-line arguments, crash dumps, debug traces, or CI output.
 
-### 6.2. Biến môi trường có phải luôn an toàn?
+### 6.2. Are environment variables always safe?
 
-Environment variable tiện cho cấu hình nhưng có thể bị lộ qua process inspection, crash dump, diagnostic endpoint, log khởi động hoặc hệ thống triển khai. Không nên coi biến môi trường là secret manager. Nếu dùng, cần giới hạn quyền đọc tiến trình, tránh in cấu hình và có kế hoạch rotate. Với hệ thống nhạy cảm, ưu tiên KMS/secret manager và quyền truy cập ngắn hạn.
+Environment variables are convenient for configuration, but can leak via process inspection, crash dumps, diagnostic endpoints, startup logs, or deployment systems. Do not treat environment variables as a secret manager. If used, restrict process read permissions, avoid printing configuration, and have a rotation plan. For sensitive systems, prefer KMS/secret managers and short-lived access.
 
-### 6.3. Không dùng một secret cho mọi mục đích
+### 6.3. Do not reuse one secret for all purposes
 
-Không dùng chung HMAC key cho:
+Do not share an HMAC key across:
 
-- Xác thực request API;
-- Ký token hoặc cookie;
-- Mã hóa dữ liệu;
-- Tạo reset token;
-- Ký webhook cho nhiều đối tác không liên quan.
+- API request authentication;
+- Signing tokens or cookies;
+- Data encryption;
+- Generating reset tokens;
+- Signing webhooks for unrelated partners.
 
-Mỗi mục đích nên có khóa riêng hoặc khóa dẫn xuất theo cơ chế chuẩn với context separation, chẳng hạn HKDF khi kiến trúc thực sự cần dẫn xuất. Không tự nối tên mục đích vào secret rồi băm tùy tiện để tạo key.
+Each purpose should have its own key or a key derived via a standard mechanism with context separation, such as HKDF when architecture truly requires derivation. Never concatenate a purpose name to a secret and hash it ad hoc to make keys.
 
-## 7. Mỗi client nên có secret riêng
+## 7. Each client should have its own secret
 
-Nếu nhiều client cùng dùng một shared secret, mọi bên giữ khóa đều có khả năng tạo HMAC hợp lệ cho các request của nhau. Server khó xác định nguồn cụ thể, và việc thu hồi một client có thể buộc thay khóa cho tất cả.
+If multiple clients share one shared secret, every party holding the key can produce valid HMACs for one another's requests. The server cannot reliably identify the specific source, and revoking one client may force key changes for all.
 
 ~~~mermaid
 flowchart TD
     A["API verifier"] --> K[("Key registry / KMS")]
-    K --> S1["Secret riêng: client A"]
-    K --> S2["Secret riêng: client B"]
-    K --> S3["Secret riêng: client C"]
+    K --> S1["Dedicated secret: client A"]
+    K --> S2["Dedicated secret: client B"]
+    K --> S3["Dedicated secret: client C"]
     S1 --> P1["Principal A"]
     S2 --> P2["Principal B"]
     S3 --> P3["Principal C"]
 ~~~
 
-### 7.1. Lợi ích của khóa riêng theo client
+### 7.1. Benefits of per-client keys
 
-- Xác định được principal theo key ID;
-- Thu hồi một client mà không làm gián đoạn các client khác;
-- Giới hạn phạm vi khi một secret bị lộ;
-- Áp dụng quyền, quota, rate limit và audit theo từng client;
-- Luân chuyển khóa độc lập theo lịch và rủi ro.
+- Identify the principal via key ID;
+- Revoke one client without disrupting other clients;
+- Limit blast radius when one secret is exposed;
+- Enforce permissions, quotas, rate limits, and auditing per client;
+- Rotate keys independently based on schedule and risk.
 
-### 7.2. Key ID không phải secret
+### 7.2. Key ID is not a secret
 
-Request thường mang một key ID để server biết cần tra khóa nào. Key ID chỉ là **selector**, không phải bằng chứng xác thực. Kẻ tấn công có thể biết key ID; server vẫn phải xác minh HMAC bằng secret và kiểm tra trạng thái key.
+Requests typically carry a key ID so the server knows which key to look up. The key ID is only a **selector**, not authentication proof. An attacker may know the key ID; the server must still verify the HMAC with the secret and check key status.
 
-Không cho phép client tự chọn tenant hoặc principal tùy ý từ key ID mà thiếu mapping server-side. Key registry phải ràng buộc key ID với principal, tenant, scope, trạng thái và thuật toán được phép.
+Do not allow clients to arbitrarily select a tenant or principal from the key ID without server-side mapping. The key registry must bind the key ID to principal, tenant, scope, status, and allowed algorithms.
 
-## 8. Ký request: canonicalization quan trọng thế nào?
+## 8. Signing requests: why canonicalization matters
 
-HMAC xác thực **chuỗi byte chính xác**. Nhưng một HTTP request có nhiều thành phần và có thể được biểu diễn khác nhau mà vẫn có ý nghĩa tương tự. Client và server phải định nghĩa cùng một cách chuẩn hóa (*canonicalization*).
+HMAC authenticates an **exact byte string**. Yet an HTTP request has many components and can be represented differently while carrying the same meaning. Client and server must define the exact same normalization (*canonicalization*) rules.
 
-Một canonical request có thể bao gồm:
+A canonical request may include:
 
-1. HTTP method, viết theo quy tắc đã định;
-2. Authority/host hoặc audience API;
-3. Path đã chuẩn hóa theo quy tắc chính xác;
-4. Query parameters theo thứ tự/encoding được quy định;
-5. Các header được chọn và giá trị đã chuẩn hóa;
-6. Content digest của body;
+1. HTTP method, formatted according to defined rules;
+2. Authority/host or API audience;
+3. Path normalized according to exact rules;
+4. Query parameters in specified order/encoding;
+5. Selected headers and normalized values;
+6. Content digest of the body;
 7. Timestamp;
-8. Nonce hoặc request ID;
-9. Key ID/algorithm nếu giao thức quy định chúng trong chuỗi ký.
+8. Nonce or request ID;
+9. Key ID/algorithm if the protocol requires them in the signing string.
 
-Ví dụ chuỗi ký minh họa:
+Illustrative signing string example:
 
 ~~~text
 POST
@@ -268,61 +268,61 @@ created:1790000000
 nonce:random-unique-value
 ~~~
 
-Đây chỉ là một định dạng minh họa. Không phải chuẩn HTTP signature hoàn chỉnh. Client và server phải dùng một đặc tả đã thống nhất; khi có thể, ưu tiên tiêu chuẩn được đánh giá thay vì tự tạo canonical format không rõ quy tắc.
+This is merely an illustrative format, not a complete HTTP signature standard. Client and server must follow an agreed specification; whenever possible, prefer evaluated standards rather than inventing an ambiguous canonical format.
 
-### 8.1. Những lỗi canonicalization phổ biến
+### 8.1. Common canonicalization mistakes
 
-- Client sắp xếp query parameter nhưng server giữ nguyên thứ tự, hoặc ngược lại;
-- Một bên decode percent-encoding trước khi ký, bên kia ký chuỗi encoded;
-- Path có dấu gạch chéo lặp, dot segment hoặc ký tự Unicode được chuẩn hóa khác nhau;
-- Header trùng tên xuất hiện nhiều lần nhưng hai bên nối giá trị khác nhau;
-- Header có khoảng trắng, chữ hoa/thường hoặc dấu phẩy được xử lý không nhất quán;
-- Proxy thay đổi host, path, content encoding hoặc query trước khi verifier kiểm tra;
-- Body được parse rồi serialize lại, làm đổi whitespace, thứ tự field hoặc biểu diễn số;
-- Một bên ký body rỗng nhưng bên kia không phân biệt request không có body và body dài 0 byte.
+- Client sorts query parameters while server preserves order, or vice versa;
+- One side decodes percent-encoding before signing while the other signs the encoded string;
+- Paths with repeated slashes, dot segments, or Unicode characters are normalized differently;
+- Duplicate headers appear multiple times and both sides join values differently;
+- Header whitespace, casing, or commas are handled inconsistently;
+- A proxy alters host, path, content encoding, or query before the verifier checks it;
+- The body is parsed and re-serialized, changing whitespace, field order, or number representation;
+- One side signs an empty body while the other does not distinguish no body from a 0-byte body.
 
-### 8.2. Ký raw body hay digest?
+### 8.2. Sign raw body or digest?
 
-Có thể đưa raw body vào canonical string, nhưng request body lớn hoặc streaming khiến việc xử lý khó hơn. Một lựa chọn phổ biến là tính **digest** của body rồi ký digest đó. Server phải tính lại digest từ body nhận được và so khớp; không tin digest do client gửi nếu chưa đưa digest vào chuỗi HMAC.
+The raw body can be placed directly into the canonical string, but large or streaming request bodies make this harder to process. A common approach is to compute a **digest** of the body and sign that digest. The server must recompute the digest from the received body and match it; never trust a client-supplied digest unless the digest itself is included in the HMAC string.
 
-Nếu body được giải nén, biến đổi hoặc chuẩn hóa bởi proxy, hai phía phải thống nhất **body nào** được ký: byte nhận ở edge, byte chuyển tới backend hay biểu diễn khác. Không được để HMAC xác thực một body nhưng business logic xử lý một body khác.
+If the body is decompressed, transformed, or normalized by a proxy, both sides must agree on **which body** is signed: bytes received at the edge, bytes forwarded to the backend, or another representation. Never let HMAC verify one body while business logic processes a different body.
 
-### 8.3. Host, path và audience
+### 8.3. Host, path, and audience
 
-Ký host/authority hoặc audience giúp ngăn request đã ký cho một API bị chuyển sang API khác. Ký method và path giúp ngăn đổi GET thành POST hoặc chuyển request sang endpoint nhạy cảm hơn. Nếu hệ thống dùng reverse proxy, cần xác định giá trị nào là authority/path gốc và proxy nào được phép đặt lại chúng.
+Signing host/authority or audience helps prevent a request signed for one API from being redirected to another API. Signing method and path helps prevent switching GET to POST or routing a request to a more sensitive endpoint. If the system uses a reverse proxy, specify which values represent the original authority/path and which proxies are authorized to set them.
 
-## 9. Chống replay bằng timestamp và nonce
+## 9. Replay protection using timestamps and nonces
 
-Một HMAC hợp lệ có thể bị ghi lại rồi gửi lại. HMAC chứng minh người tạo request từng kiểm soát secret, nhưng không tự chứng minh request đang được gửi lần đầu.
+A valid HMAC can be captured and resent. HMAC proves the request creator controlled the secret, but does not prove the request is being sent for the first time.
 
 ### 9.1. Timestamp
 
-Client gửi thời điểm tạo request. Server chỉ chấp nhận request trong cửa sổ thời gian được cấu hình, có tính đến clock skew. Timestamp giúp giới hạn thời gian một chữ ký cũ có thể được chấp nhận.
+The client sends the request creation time. The server accepts requests only within a configured time window, accounting for clock skew. Timestamps limit how long an old signature can remain acceptable.
 
-Timestamp không đủ chống replay trong cửa sổ chấp nhận. Kẻ tấn công có thể gửi lại cùng request nhiều lần trong khoảng thời gian đó.
+Timestamps alone are not sufficient to stop replay within the acceptance window. An attacker can resend the exact same request multiple times during that interval.
 
 ### 9.2. Nonce
 
-Nonce là giá trị ngẫu nhiên hoặc duy nhất cho mỗi request. Server lưu/đánh dấu nonce đã dùng trong phạm vi key/principal và cửa sổ thời gian; request lặp lại bị từ chối.
+A nonce is a random or unique value per request. The server stores/marks used nonces scoped to key/principal and time window; duplicate requests are rejected.
 
-Yêu cầu:
+Requirements:
 
-- Nonce đủ khó đoán và không tái sử dụng trong phạm vi khóa;
-- Nonce được đưa vào canonical request để chữ ký bảo vệ nó;
-- Server lưu trạng thái trong TTL bao phủ cửa sổ timestamp;
-- Kiểm tra và tiêu thụ nonce phải **nguyên tử** để hai request đồng thời không cùng được chấp nhận;
-- Cache nonce được phân tán/nhất quán đủ cho mọi instance API nhận request;
-- Phản hồi retry và timeout phải có ngữ nghĩa rõ, tránh client vô tình tạo giao dịch trùng.
+- Nonces are sufficiently unpredictable and never reused within the key scope;
+- Nonces are included in the canonical request so the signature protects them;
+- The server retains state for a TTL covering the timestamp window;
+- Checking and consuming the nonce must be **atomic** so two concurrent requests cannot both be accepted;
+- The nonce cache is distributed/consistent enough across all API instances receiving requests;
+- Retry and timeout responses have clear semantics so clients do not inadvertently create duplicate transactions.
 
-### 9.3. Idempotency key khác nonce
+### 9.3. Idempotency key vs. nonce
 
-Nonce chống việc dùng lại một request đã ký; **idempotency key** giúp ứng dụng xử lý retry của cùng một thao tác nghiệp vụ mà không thực hiện hai lần. Hai khái niệm có thể cùng xuất hiện nhưng không thay thế nhau.
+Nonces prevent reusing the same signed request; **idempotency keys** help the application handle retries of the same business operation without executing it twice. The two concepts can coexist but do not replace each other.
 
-Ví dụ, client gửi lệnh tạo thanh toán, server xử lý xong nhưng response bị mất. Client cần retry an toàn theo idempotency key; nếu giao thức yêu cầu nonce một lần, retry có thể cần request mới với nonce mới nhưng cùng idempotency key. Server phải bảo đảm không tạo khoản thanh toán thứ hai.
+For example, a client sends a payment creation command, the server processes it, but the response is lost. The client needs to retry safely using the idempotency key; if the protocol requires a single-use nonce, the retry may need a new request with a fresh nonce but the same idempotency key. The server must ensure it does not create a second payment.
 
-## 10. So sánh HMAC an toàn
+## 10. Comparing HMAC securely
 
-Sau khi server tính tag mong đợi, cần so sánh với tag nhận được bằng hàm **constant-time comparison** do thư viện chuẩn cung cấp, trong phạm vi độ dài hợp lệ. Không dùng so sánh chuỗi thông thường có thể dừng ở byte khác biệt đầu tiên.
+After computing the expected tag, the server must compare it with the received tag using a **constant-time comparison** function provided by a standard library, within valid length bounds. Never use ordinary string comparison that can exit early at the first differing byte.
 
 Pseudocode:
 
@@ -333,19 +333,19 @@ if not constant_time_equal(expected_tag, supplied_tag):
     reject_request()
 ~~~
 
-Trước khi so sánh, kiểm tra encoding và độ dài tag theo giao thức. Không tự padding tag sai định dạng để cố làm nó hợp lệ. Phản hồi lỗi công khai nên chung chung; log nội bộ có thể ghi nhóm nguyên nhân đã lọc bí mật.
+Before comparing, check tag encoding and length per the protocol. Do not pad malformed tags to try to make them valid. Public error responses should be generic; internal logs may record secret-redacted reason categories.
 
-### 10.1. Không so sánh bằng hash thường
+### 10.1. Do not compare via plain hashes
 
-HMAC đã tạo tag có khóa. Không cần thêm SHA-256 của tag hoặc so sánh hash của hai chuỗi bằng hàm không phù hợp. Dùng API HMAC và API constant-time compare được nền tảng cung cấp.
+HMAC already produces a keyed tag. There is no need to take SHA-256 of the tag or compare hashes of two strings with an unsuitable function. Use the HMAC API and constant-time compare API provided by the platform.
 
-### 10.2. Thứ tự kiểm tra và chống DoS
+### 10.2. Check ordering and DoS prevention
 
-Server có thể kiểm tra nhanh định dạng, key ID, kích thước, timestamp và quota trước khi thực hiện HMAC tốn tài nguyên. Nhưng không nên tiết lộ quá nhiều thông tin về key registry qua lỗi chi tiết. Không thực hiện nghiệp vụ trước khi xác minh chữ ký và chống replay. Rate limit theo key ID, nguồn và toàn dịch vụ giúp giảm request rác.
+The server can quickly check formatting, key ID, size, timestamp, and quotas before performing resource-intensive HMAC computations. However, do not reveal excessive key registry details via granular errors. Do not run business logic before verifying the signature and preventing replay. Rate limiting by key ID, source, and service-wide helps reduce junk requests.
 
-## 11. Authorization sau HMAC
+## 11. Authorization after HMAC
 
-HMAC hợp lệ xác thực request theo một key đã được đăng ký. Server cần ánh xạ key ID thành **principal**, rồi kiểm tra quyền trên hành động, tài nguyên và tenant.
+A valid HMAC authenticates the request against a registered key. The server must map the key ID to a **principal**, then enforce permissions on action, resource, and tenant.
 
 ~~~text
 verified_key:
@@ -365,144 +365,144 @@ decision:
   tenant binding, scope and resource policy all pass
 ~~~
 
-Một request ký đúng bằng secret của trường A không được phép ghi dữ liệu trường B nếu principal không có quyền đó. Không lấy role, tenant hoặc scope do client gửi trong body làm căn cứ cuối cùng. Quyền phải đến từ mapping/policy server-side.
+A request validly signed with school A's secret must not be permitted to write school B's data if the principal lacks that permission. Never treat a role, tenant, or scope sent by the client in the body as authoritative. Permissions must come from server-side mapping/policy.
 
-### 11.1. Phân tách xác thực và phân quyền
+### 11.1. Separating authentication and authorization
 
-| Kiểm tra | Câu hỏi |
+| Check | Question |
 | --- | --- |
-| HMAC | Request có được tạo bởi bên kiểm soát secret tương ứng và nội dung ký có toàn vẹn không? |
-| Replay protection | Request này có còn mới và chưa được tiêu thụ không? |
-| Principal mapping | Secret thuộc client/service nào? |
-| Authorization | Principal được gọi action trên resource/tenant này không? |
-| Business validation | Dữ liệu có hợp lệ theo quy tắc nghiệp vụ không? |
+| HMAC | Was the request created by a party controlling the matching secret and is the signed content intact? |
+| Replay protection | Is this request fresh and not yet consumed? |
+| Principal mapping | Which client/service does this secret belong to? |
+| Authorization | Is the principal allowed to invoke this action on this resource/tenant? |
+| Business validation | Is the data valid according to business rules? |
 
-Một request có thể vượt qua HMAC nhưng thất bại ở authorization hoặc validation. Đây là hành vi đúng, không phải lỗi xác thực.
+A request can pass HMAC yet fail authorization or validation. This is correct behavior, not an authentication bug.
 
-## 12. TLS vẫn cần thiết
+## 12. TLS is still required
 
-HMAC không mã hóa request và response. Kẻ quan sát mạng có thể đọc body, metadata và tag nếu kết nối không được bảo vệ. TLS cũng giúp xác thực server, bảo vệ nội dung và giảm nguy cơ secret/request bị thu thập trên đường truyền.
+HMAC does not encrypt requests or responses. Network observers can read bodies, metadata, and tags if the connection is unprotected. TLS also authenticates the server, protects content, and reduces the risk of secrets/requests being harvested in transit.
 
-Sử dụng HTTPS với xác minh certificate và hostname đúng. Không tắt TLS verification để khắc phục lỗi môi trường. Nếu TLS kết thúc tại gateway, bảo vệ kết nối gateway-backend và xác định chính xác request bytes được HMAC kiểm tra ở tầng nào.
+Use HTTPS with proper certificate and hostname verification. Never disable TLS verification to work around environment issues. If TLS terminates at a gateway, protect the gateway-to-backend connection and specify precisely at which layer HMAC verifies request bytes.
 
-### 12.1. HMAC không che giấu dữ liệu
+### 12.1. HMAC does not conceal data
 
-Nếu body chứa thông tin cá nhân, điểm số hoặc thông tin thanh toán, HMAC chỉ bảo vệ tính toàn vẹn/xác thực của phần được ký; nó không làm nội dung bí mật. TLS, kiểm soát quyền, mã hóa lưu trữ và data minimization vẫn cần thiết.
+If the body contains personal info, grades, or payment details, HMAC only protects the integrity/authentication of signed parts; it does not keep content confidential. TLS, access control, encryption at rest, and data minimization remain necessary.
 
-### 12.2. TLS và HMAC có vai trò khác nhau
+### 12.2. TLS and HMAC have different roles
 
-- TLS bảo vệ kênh client-server và thường xác thực server.
-- HMAC có thể xác thực request ở cấp ứng dụng, kể cả qua một số lớp trung gian nếu canonicalization và trust boundary được thiết kế đúng.
-- mTLS xác thực client bằng certificate và proof of possession khóa riêng.
-- OAuth access token xác định quyền/ủy quyền trong audience và scope phù hợp.
+- TLS protects the client-server channel and typically authenticates the server.
+- HMAC can authenticate requests at the application layer, even across certain intermediaries if canonicalization and trust boundaries are designed properly.
+- mTLS authenticates clients using certificates and proof of possession of a private key.
+- OAuth access tokens convey delegated permissions within an appropriate audience and scope.
 
-Không nên thêm HMAC chỉ vì “có thêm lớp bảo mật” mà chưa xác định mối đe dọa. Với service-to-service, mTLS hoặc token sender-constrained có thể phù hợp hơn tùy hạ tầng và khả năng vận hành.
+Do not add HMAC simply to "have an extra security layer" without identifying the threat. For service-to-service communication, mTLS or sender-constrained tokens may be a better fit depending on infrastructure and operational capability.
 
-## 13. Rủi ro của shared secret và phạm vi ảnh hưởng
+## 13. Shared secret risks and blast radius
 
-### 13.1. Secret bị lộ
+### 13.1. Secret exposure
 
-Khi attacker lấy được secret, họ có thể tạo request HMAC hợp lệ trong phạm vi key đó cho tới khi key bị thu hồi hoặc thay thế. Timestamp và nonce không giúp chống kẻ đang kiểm soát secret tạo request mới.
+When an attacker obtains a secret, they can craft valid HMAC requests within that key's scope until the key is revoked or replaced. Timestamps and nonces do not stop someone controlling the secret from generating fresh requests.
 
-Phản ứng cần:
+Required response:
 
-1. Xác định key ID, principal, tenant, môi trường và các hệ thống sử dụng secret;
-2. Vô hiệu hoặc thu hồi key bị lộ theo quy trình có kiểm soát;
-3. Cấp secret mới qua kênh tin cậy, cập nhật client và server;
-4. Kiểm tra request bất thường, dữ liệu bị đọc/sửa và token/session phát sinh;
-5. Thu hồi credential/phần quyền liên quan nếu cần;
-6. Xóa secret khỏi source, artifact, log và backup theo chính sách, đồng thời đánh giá phạm vi lộ;
-7. Rà soát nguyên nhân và kiểm thử lại.
+1. Identify the key ID, principal, tenant, environment, and systems using the secret;
+2. Disable or revoke the exposed key through a controlled procedure;
+3. Provision a new secret over a trusted channel and update client and server;
+4. Audit anomalous requests, read/modified data, and any resulting tokens/sessions;
+5. Revoke related credentials/permissions if necessary;
+6. Purge the secret from source, artifacts, logs, and backups per policy, while assessing exposure scope;
+7. Perform root-cause review and retest.
 
-### 13.2. Một secret dùng chung cho nhiều client
+### 13.2. One secret shared across many clients
 
-Nếu 50 đối tác dùng cùng một secret, chỉ một đối tác bị xâm nhập có thể giả mạo request của các đối tác còn lại. Server cũng không thể quy trách nhiệm chính xác dựa trên chữ ký đó. Dùng key riêng theo client để giới hạn blast radius và hỗ trợ thu hồi độc lập.
+If 50 partners share the same secret, compromising just one partner enables forging requests for all remaining partners. Nor can the server accurately attribute responsibility based on that signature. Use per-client keys to limit blast radius and support independent revocation.
 
-### 13.3. Client công khai không giữ được static secret
+### 13.3. Public clients cannot keep static secrets
 
-Một secret nhúng trong JavaScript chạy trên browser, ứng dụng mobile có thể reverse engineer hoặc desktop client phân phối rộng **không thể được xem là bí mật lâu dài**. Người dùng có thể trích xuất nó từ bundle, binary, bộ nhớ hoặc runtime. Nếu mọi bản cài đặt có cùng secret, một bản bị phân tích có thể làm lộ khóa của tất cả.
+A secret embedded in browser-executed JavaScript, reverse-engineerable mobile apps, or widely distributed desktop clients **cannot be considered a long-term secret**. Users can extract it from bundles, binaries, memory, or runtime. If every app installation shares the same secret, analyzing one installation exposes the key for all.
 
-Đối với browser/mobile public client, cân nhắc:
+For browser/mobile public clients, consider:
 
-- Dùng backend-for-frontend để giữ secret ở server;
-- Dùng OAuth/OIDC với Authorization Code + PKCE cho user authentication;
-- Dùng mTLS/workload identity cho service được quản lý;
-- Dùng cơ chế proof-of-possession phù hợp như DPoP trong kiến trúc OAuth hỗ trợ;
-- Cấp credential riêng có thời hạn/ngữ cảnh cho từng client khi có cơ chế bảo vệ thực sự.
+- Using a backend-for-frontend to keep secrets server-side;
+- Using OAuth/OIDC with Authorization Code + PKCE for user authentication;
+- Using mTLS/workload identity for managed services;
+- Using an appropriate proof-of-possession mechanism like DPoP in supporting OAuth architectures;
+- Provisioning individual time/context-scoped credentials per client when genuine protection mechanisms exist.
 
-Không gọi một khóa nhúng trong app là “secret an toàn” chỉ vì đã obfuscate hoặc mã hóa bằng một khóa khác nằm cùng binary.
+Never call an embedded app key a "secure secret" merely because it was obfuscated or encrypted with another key sitting in the same binary.
 
-## 14. Rotation và quản lý vòng đời key
+## 14. Rotation and key lifecycle management
 
-Secret phải có trạng thái và vòng đời rõ ràng. Một key registry có thể lưu:
+Secrets must have explicit states and lifecycles. A key registry may store:
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 | --- | --- |
-| **key_id** | Định danh công khai của khóa |
-| **principal/tenant** | Client và phạm vi được gắn |
-| **algorithm** | Thuật toán HMAC được phép |
-| **created_at / expires_at** | Thời điểm cấp và hạn sử dụng nếu có |
+| **key_id** | Public identifier of the key |
+| **principal/tenant** | Bound client and scope |
+| **algorithm** | Permitted HMAC algorithm |
+| **created_at / expires_at** | Issuance timestamp and expiration if applicable |
 | **status** | pending, active, retiring, revoked |
-| **secret reference** | Tham chiếu tới KMS/secret manager, không phải secret plaintext |
-| **scopes/policy** | Quyền request mà principal có thể thực hiện |
-| **rotation metadata** | Khóa mới/cũ, overlap và thời điểm kết thúc |
+| **secret reference** | Reference to KMS/secret manager, not plaintext secret |
+| **scopes/policy** | Request permissions the principal may exercise |
+| **rotation metadata** | New/old keys, overlap, and end timestamp |
 
-### 14.1. Rotation không gián đoạn
+### 14.1. Zero-downtime rotation
 
-Một quy trình rotation có kiểm soát:
+A controlled rotation workflow:
 
-1. Tạo secret mới với key ID mới cho cùng principal.
-2. Phân phối secret mới tới client qua kênh bảo mật.
-3. Cho phép server xác minh cả key cũ và mới trong khoảng overlap ngắn, có ngày kết thúc.
-4. Client chuyển sang ký bằng key mới; theo dõi request theo key ID để xác nhận chuyển đổi.
-5. Ngừng chấp nhận key cũ và thu hồi secret cũ.
-6. Xóa hoặc vô hiệu material cũ khỏi nơi lưu theo retention policy; cập nhật inventory/audit.
+1. Create a new secret with a new key ID for the same principal.
+2. Distribute the new secret to the client over a secure channel.
+3. Allow the server to verify both old and new keys during a brief overlap window with an end date.
+4. Client switches to signing with the new key; monitor requests by key ID to confirm cutover.
+5. Stop accepting the old key and revoke the old secret.
+6. Delete or disable old material from storage per retention policy; update inventory/audit.
 
-Không để overlap kéo dài vô thời hạn. Nếu secret cũ bị lộ, không nên chờ hết lịch rotation bình thường; cần revoke nhanh và chấp nhận gián đoạn có kiểm soát nếu cần.
+Never let overlap drag on indefinitely. If the old secret is exposed, do not wait for the normal rotation schedule to end; revoke quickly and accept controlled disruption if needed.
 
-### 14.2. Thu hồi và trạng thái key
+### 14.2. Revocation and key status
 
-Server phải kiểm tra trạng thái key ID trước khi chấp nhận request. Key revoked/expired/disabled không được dùng chỉ vì HMAC đúng. Cache key status cần TTL và cơ chế invalidation để thu hồi có hiệu lực theo yêu cầu.
+The server must check key ID status before accepting requests. Revoked/expired/disabled keys must never be accepted just because the HMAC is valid. Key status caches need TTLs and invalidation mechanisms so revocations take effect promptly as required.
 
-Nếu một key bị thu hồi nhưng request đã xác minh và đang chạy, cần xác định chính sách cho transaction đang thực hiện. Với thao tác tài chính/nhạy cảm, có thể cần kiểm tra trạng thái principal lần cuối trước khi commit.
+If a key is revoked while an already-verified request is in flight, define the policy for in-progress transactions. For sensitive/financial operations, it may be necessary to re-check principal status before committing.
 
-### 14.3. Backup và khôi phục
+### 14.3. Backup and recovery
 
-HMAC verifier cần secret gốc để tính tag; mất khóa có thể làm client không thể xác thực. Backup phải được bảo vệ tương đương secret production, có quyền phục hồi giới hạn và audit. Không xuất toàn bộ secret thành một file backup không mã hóa để “phòng trường hợp”.
+The HMAC verifier needs the original secret to compute tags; losing keys can lock out clients. Backups must be protected at a level equivalent to production secrets, with restricted recovery permissions and auditing. Never export all secrets into an unencrypted backup file "just in case."
 
-## 15. Canonicalization qua proxy và nhiều tầng dịch vụ
+## 15. Canonicalization across proxies and multi-tier services
 
-Trong kiến trúc có CDN, WAF, load balancer, API gateway và backend, request có thể thay đổi trước khi HMAC verifier nhìn thấy nó.
+In architectures with CDNs, WAFs, load balancers, API gateways, and backends, requests can change before the HMAC verifier sees them.
 
-Ví dụ:
+Examples:
 
-- Gateway thay Host bằng tên nội bộ;
-- Path prefix được thêm/bỏ;
-- Query parameters được sắp xếp hoặc decode;
-- Header hop-by-hop bị loại;
-- Body được giải nén hoặc chuyển encoding;
-- Một header trùng tên bị gộp;
-- Gateway chuyển request thành HTTP/2 hoặc HTTP/1.1.
+- Gateway replaces Host with an internal name;
+- Path prefix is added/stripped;
+- Query parameters are sorted or decoded;
+- Hop-by-hop headers are stripped;
+- Body is decompressed or re-encoded;
+- Repeated headers with the same name are merged;
+- Gateway translates requests between HTTP/2 and HTTP/1.1.
 
-### 15.1. Chọn điểm xác minh
+### 15.1. Choosing the verification point
 
-Hai cách phổ biến:
+Two common approaches:
 
-**Xác minh tại edge/gateway:** gateway nhận request gốc, tạo canonical representation theo hợp đồng và kiểm tra HMAC. Backend nhận principal context được gateway bảo vệ. Cần bảo đảm backend chỉ tin gateway và không có đường truy cập bypass.
+**Verify at the edge/gateway:** the gateway receives the original request, creates the canonical representation per contract, and verifies the HMAC. The backend receives a gateway-protected principal context. Ensure the backend trusts only the gateway and has no bypass path.
 
-**Xác minh tại backend:** gateway chuyển tiếp request mà không thay đổi các thành phần đã ký, hoặc cung cấp metadata nguyên bản theo một hợp đồng được bảo vệ. Backend phải có đủ dữ liệu để tái tạo chính xác canonical request mà client đã ký.
+**Verify at the backend:** the gateway forwards the request without altering signed components, or provides original metadata under a protected contract. The backend must have enough data to recreate the exact canonical request the client signed.
 
-Không được để gateway kiểm tra HMAC trên request A rồi backend xử lý request B đã bị biến đổi. Nếu có chuyển đổi, cần xác định dữ liệu nào được xác thực và dữ liệu nào được xử lý.
+Never let the gateway verify HMAC on request A while the backend processes a transformed request B. If transformations occur, define which data is authenticated and which data is processed.
 
-### 15.2. Header chuyển tiếp không phải bằng chứng tự thân
+### 15.2. Forwarded headers are not proof on their own
 
-Một header như X-Authenticated-Client chỉ đáng tin nếu được tạo bởi gateway đã xác minh HMAC, header do client gửi đã bị xóa và backend xác thực gateway qua mạng/kênh tin cậy. Backend không được tin header cùng tên từ Internet.
+A header like X-Authenticated-Client is only trustworthy if created by a gateway that verified the HMAC, client-sent headers were stripped, and the backend authenticates the gateway over a trusted network/channel. The backend must never trust same-named headers coming from the Internet.
 
-## 16. Ví dụ thiết kế request ký bằng HMAC
+## 16. Example design of an HMAC-signed request
 
-Giả sử một hệ thống trường học cho phép integration server gửi bản ghi điểm danh tới API. Mỗi trường có key ID và secret riêng.
+Suppose a school system allows integration servers to submit attendance records to an API. Each school has its own key ID and secret.
 
-### 16.1. Request minh họa
+### 16.1. Illustrative request
 
 ~~~http
 POST /v1/attendance HTTP/1.1
@@ -517,9 +517,9 @@ X-Signature: BASE64URL_HMAC_TAG
 {"course_id":"course-101","student_id":"student-417","present":true}
 ~~~
 
-Các giá trị key ID, timestamp, nonce và chữ ký chỉ là dữ liệu giả minh họa. Secret không được gửi trong header hoặc body. Server dùng key ID để tra secret, tính lại digest và HMAC theo canonical format đã định nghĩa.
+Key ID, timestamp, nonce, and signature values are illustrative dummy data only. The secret is never sent in headers or the body. The server uses key ID to look up the secret and recompute the digest and HMAC per the defined canonical format.
 
-### 16.2. Canonical request minh họa
+### 16.2. Illustrative canonical request
 
 ~~~text
 HMAC-REQUEST-V1
@@ -533,9 +533,9 @@ nonce:7Qv3k9xP2mN8rT4w
 key-id:school-a-prod-v2
 ~~~
 
-Client và server phải thống nhất encoding, newline, chữ hoa/thường, thứ tự trường, xử lý query và header trùng. Prefix version giúp nâng cấp format có kiểm soát; server chỉ chấp nhận phiên bản được cấu hình.
+Client and server must agree on encoding, newlines, casing, field order, query handling, and duplicate headers. A version prefix helps upgrade the format in a controlled manner; the server accepts only configured versions.
 
-### 16.3. Pseudocode phía client
+### 16.3. Client-side pseudocode
 
 ~~~text
 sign_request(request, key_id, secret):
@@ -559,7 +559,7 @@ sign_request(request, key_id, secret):
     send_request_with(key_id, timestamp, nonce, body_digest, signature)
 ~~~
 
-### 16.4. Pseudocode phía server
+### 16.4. Server-side pseudocode
 
 ~~~text
 verify_request(request):
@@ -588,105 +588,105 @@ verify_request(request):
     process_business_request()
 ~~~
 
-Pseudocode chỉ là khung tư duy. Trong production cần xử lý key rotation, cache trạng thái, nonce phân tán, clock skew, idempotency, lỗi provider/KMS, giới hạn request và canonicalization đúng theo đặc tả đã chọn.
+Pseudocode is only a conceptual outline. In production, handle key rotation, status caching, distributed nonces, clock skew, idempotency, provider/KMS errors, request limits, and canonicalization exactly per the chosen specification.
 
-## 17. Kiểm thử HMAC request authentication
+## 17. Testing HMAC request authentication
 
-Test trong môi trường được phép, dùng key riêng cho từng client thử nghiệm. Không đưa secret production vào fixture hoặc log.
+Test in authorized environments using dedicated keys for each test client. Never place production secrets in fixtures or logs.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 | --- | --- | --- |
-| Signature | Chữ ký đúng với request nguyên vẹn | Được xác thực nếu key còn active và policy đạt |
-| Tampering | Sửa body sau khi ký | HMAC/digest không khớp, từ chối |
-| Method/path | Đổi POST thành GET hoặc đổi path | Chữ ký không hợp lệ |
-| Query | Thay, thêm hoặc đổi encoding query | Kết quả theo canonicalization; thay đổi ngoài hợp đồng phải bị phát hiện |
-| Header | Sửa content type hoặc header đã ký | Từ chối |
-| Body | Body rỗng, body lớn, encoding khác hoặc chunked | Xử lý đúng theo giao thức, không lệch bytes |
-| Key ID | Key ID không tồn tại hoặc đã revoked | Từ chối, không tiết lộ secret |
-| Wrong secret | Dùng secret của client khác | Từ chối |
-| Replay | Gửi lại cùng nonce/request | Request thứ hai bị từ chối |
-| Concurrent replay | Hai request cùng nonce đến hai instance | Chỉ một request được chấp nhận |
-| Timestamp | Timestamp quá cũ hoặc quá xa tương lai | Từ chối theo cửa sổ |
-| Clock skew | Client lệch đồng hồ trong giới hạn | Xử lý theo policy; không mở cửa sổ vô hạn |
-| Constant-time | Tag sai ở byte đầu/cuối | Dùng API constant-time; không có nhánh so sánh tự chế |
-| Tenant | Secret tenant A ký request tới resource tenant B | Authentication có thể hợp lệ, authorization phải từ chối |
-| Rotation | Client chuyển từ key cũ sang key mới | Overlap có giới hạn; key cũ bị từ chối sau cutover |
-| Proxy | Gateway thay path/host hoặc client gửi header giả | Hành vi đúng hợp đồng; backend không tin header ngoài |
-| Logging | Bật debug, tracing và error capture | Không xuất hiện secret, tag nhạy cảm hoặc dữ liệu xác thực không cần thiết |
-| Client exposure | Kiểm tra secret nhúng trong web/mobile bundle | Thiết kế không dựa vào static secret công khai |
+| Signature | Valid signature with intact request | Authenticated if key is active and policy passes |
+| Tampering | Modify body after signing | HMAC/digest mismatch, rejected |
+| Method/path | Change POST to GET or change path | Invalid signature |
+| Query | Modify, add, or change query encoding | Result matches canonicalization; out-of-contract changes detected |
+| Header | Modify content type or signed header | Rejected |
+| Body | Empty body, large body, different encoding, or chunked | Handled per protocol with zero byte mismatch |
+| Key ID | Nonexistent or revoked key ID | Rejected without disclosing secrets |
+| Wrong secret | Use another client's secret | Rejected |
+| Replay | Resend same nonce/request | Second request rejected |
+| Concurrent replay | Two requests with same nonce hit two instances | Only one request accepted |
+| Timestamp | Timestamp too old or too far in the future | Rejected per window |
+| Clock skew | Client clock skewed within tolerance | Handled per policy; never open infinite window |
+| Constant-time | Tag wrong at first/last byte | Use constant-time API; no custom comparison branches |
+| Tenant | Tenant A secret signs request for tenant B resource | Authentication may succeed, authorization must deny |
+| Rotation | Client switches from old key to new key | Bounded overlap; old key rejected after cutover |
+| Proxy | Gateway alters path/host or client sends forged headers | Behavior matches contract; backend distrusts external headers |
+| Logging | Enable debug, tracing, and error capture | No secrets, sensitive tags, or unnecessary auth data appear |
+| Client exposure | Inspect embedded secret in web/mobile bundle | Design does not rely on public static secrets |
 
-### 17.1. Kiểm tra bất biến bảo mật
+### 17.1. Checking security invariants
 
-- Không có request nào được xử lý nghiệp vụ trước khi HMAC hợp lệ;
-- Request bị sửa sau khi ký luôn bị từ chối;
-- Một nonce chỉ được chấp nhận một lần trong phạm vi quy định;
-- Key revoked không được chấp nhận dù chữ ký đúng;
-- Key của client này không xác thực được principal khác;
-- Chữ ký hợp lệ không vượt qua authorization hoặc tenant isolation;
-- Secret không xuất hiện trong log, response, URL, source control hoặc artifact;
-- Rotation không vô tình giữ key cũ hoạt động vô thời hạn.
+- No request undergoes business processing before HMAC is valid;
+- Requests altered after signing are always rejected;
+- A nonce is accepted only once within the defined scope;
+- Revoked keys are never accepted even if the signature is valid;
+- One client's key cannot authenticate another principal;
+- A valid signature does not bypass authorization or tenant isolation;
+- Secrets never appear in logs, responses, URLs, source control, or artifacts;
+- Rotation does not inadvertently keep old keys active indefinitely.
 
-## 18. Những lỗi triển khai thường gặp
+## 18. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Dùng password làm HMAC key | Entropy thấp, dễ đoán/offline guessing | Sinh khóa ngẫu nhiên bằng CSPRNG |
-| Dùng một secret cho mọi client | Một client bị lộ ảnh hưởng toàn hệ thống | Key riêng theo client/principal |
-| Gửi secret trong mỗi request | Lộ trực tiếp credential | Chỉ gửi key ID và HMAC tag |
-| Ký chỉ body, bỏ method/path | Request có thể bị chuyển endpoint hoặc đổi hành động | Ký method, authority, path/query và body digest |
-| Không ký timestamp/nonce | Request hợp lệ có thể bị replay | Timestamp + nonce và replay store |
-| Dùng hash(secret + message) | Công thức tự chế không phải HMAC | Dùng HMAC API chuẩn |
-| So sánh tag thông thường | Có thể tạo timing side channel | Constant-time compare |
-| Canonicalization không thống nhất | False reject hoặc request khác được chấp nhận | Đặc tả versioned và test vector chung |
-| Tin key ID do client khai như principal | Có thể nhầm tenant/identity | Server-side key registry |
-| HMAC đúng là cho phép mọi action | Authentication bị nhầm với authorization | Policy theo action/resource/tenant |
-| Secret nhúng trong browser/mobile | Có thể bị trích xuất từ client công khai | BFF, OAuth/PKCE, mTLS hoặc cơ chế phù hợp |
-| Rotation không có overlap/kết thúc | Outage hoặc key cũ còn hiệu lực quá lâu | Quy trình rotation có thời hạn và audit |
-| Tin header do client gửi sau proxy | Giả mạo principal | Gateway xóa header, backend xác thực gateway |
-| Không bảo vệ bằng TLS | Lộ nội dung request và metadata | HTTPS với xác minh server đúng |
+| Using password as HMAC key | Low entropy, easy offline guessing | Generate random keys via CSPRNG |
+| Sharing one secret across all clients | One client compromise affects entire system | Dedicated keys per client/principal |
+| Sending secret in every request | Direct credential exposure | Send only key ID and HMAC tag |
+| Signing only body, omitting method/path | Request can be redirected to another endpoint or action | Sign method, authority, path/query, and body digest |
+| Not signing timestamp/nonce | Valid request can be replayed | Timestamp + nonce and replay store |
+| Using hash(secret + message) | Custom formula is not HMAC | Use standard HMAC API |
+| Ordinary tag comparison | Can create timing side channel | Constant-time compare |
+| Inconsistent canonicalization | False rejects or different requests accepted | Versioned spec and shared test vectors |
+| Trusting client-claimed key ID as principal | Tenant/identity confusion | Server-side key registry |
+| Treating valid HMAC as permission for all actions | Authentication confused with authorization | Policy by action/resource/tenant |
+| Embedding secret in browser/mobile | Extractable from public clients | BFF, OAuth/PKCE, mTLS, or appropriate mechanism |
+| Rotation without overlap or end date | Outage or old key remains valid too long | Time-bounded rotation process and auditing |
+| Trusting client-sent headers behind proxy | Principal spoofing | Gateway strips headers, backend authenticates gateway |
+| No TLS protection | Request content and metadata exposed | HTTPS with proper server verification |
 
-## 19. Checklist vận hành shared secret
+## 19. Shared secret operations checklist
 
-1. **Mục đích:** Secret dùng cho request authentication nào? Có đang bị dùng chung cho token, encryption hoặc webhook không?
-2. **Chất lượng khóa:** Được sinh bằng CSPRNG, đủ entropy, đúng encoding và thuật toán không?
-3. **Phạm vi:** Mỗi client có key riêng? Key ID được ánh xạ server-side tới principal/tenant/scope chưa?
-4. **Provisioning:** Secret được phân phối qua kênh tin cậy, có xác minh người nhận và audit không?
-5. **Storage:** Dùng secret manager/KMS/HSM; quyền đọc/sử dụng có giới hạn theo workload không?
-6. **Request format:** Method, authority, path, query, header, body digest, timestamp và nonce được canonicalize thống nhất không?
-7. **Verification:** Dùng HMAC API chuẩn và constant-time compare; xử lý key ID/state đúng không?
-8. **Replay:** Timestamp có cửa sổ, nonce có TTL và tiêu thụ nguyên tử; idempotency được xử lý riêng không?
-9. **TLS:** Nội dung request có được bảo vệ; hostname/server certificate được xác minh đúng không?
-10. **Proxy:** Gateway và backend thống nhất request bytes/identity; header client gửi bị xóa và backend chỉ tin gateway?
-11. **Authorization:** Principal có quyền tối thiểu; tenant/resource được kiểm tra ở server?
-12. **Rotation/revocation:** Có key version, overlap có hạn, cutover, revoke khẩn cấp và cache invalidation không?
-13. **Incident response:** Có thể xác định client/key bị lộ, thay secret và rà soát request/phiên/token liên quan không?
-14. **Testing:** Có test tampering, replay, concurrency, canonicalization, key rotation và logging không?
+1. **Purpose:** What request authentication is the secret used for? Is it shared across tokens, encryption, or webhooks?
+2. **Key quality:** Generated via CSPRNG, sufficient entropy, correct encoding, and algorithm?
+3. **Scope:** Dedicated key per client? Is key ID mapped server-side to principal/tenant/scope?
+4. **Provisioning:** Distributed over trusted channel, with recipient verification and audit logging?
+5. **Storage:** Secret manager/KMS/HSM used; read/use access restricted by workload?
+6. **Request format:** Are method, authority, path, query, headers, body digest, timestamp, and nonce canonicalized consistently?
+7. **Verification:** Standard HMAC API and constant-time compare used; key ID/state handled properly?
+8. **Replay:** Timestamp windowed, nonce has TTL and atomic consumption; idempotency handled separately?
+9. **TLS:** Request content protected; hostname/server certificate verified properly?
+10. **Proxy:** Gateway and backend agree on request bytes/identity; client-sent headers stripped and backend trusts only gateway?
+11. **Authorization:** Principal follows least privilege; tenant/resource enforced server-side?
+12. **Rotation/revocation:** Key versioning, bounded overlap, cutover, emergency revoke, and cache invalidation in place?
+13. **Incident response:** Can compromised client/key be identified, secret replaced, and related requests/sessions/tokens audited?
+14. **Testing:** Tested for tampering, replay, concurrency, canonicalization, key rotation, and logging?
 
-## 20. Bài tập tình huống
+## 20. Scenario exercise
 
-Một nền tảng học tập tích hợp với 30 trường. Đội phát triển tạo một chuỗi secret cố định rồi nhúng vào JavaScript của cổng quản trị. Mọi trường dùng chung secret này. Client chỉ tính HMAC trên JSON body, không ký HTTP method, path, timestamp hoặc nonce. Gateway ghi request body khi lỗi. Backend chấp nhận mọi request có HMAC đúng và lấy tenant_id từ body để chọn dữ liệu. Khi một trường kết thúc hợp tác, đội vận hành không biết phải thu hồi secret nào.
+A learning platform integrates with 30 schools. The development team creates a static secret string and embeds it into the admin portal's JavaScript. All schools share this secret. The client computes HMAC only over the JSON body, omitting HTTP method, path, timestamp, or nonce. The gateway logs request bodies on errors. The backend accepts any request with a valid HMAC and reads tenant_id from the body to select data. When one school ends its partnership, operations does not know which secret to revoke.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định ít nhất **tám rủi ro** về secret exposure, identity, integrity, replay, authorization và vận hành.
-2. Thiết kế lại mô hình key registry với key ID, principal, tenant, scope và trạng thái.
-3. Đề xuất phương án thay shared secret nhúng trong browser bằng kiến trúc phù hợp hơn.
-4. Xác định canonical request cần ký và quy tắc xử lý body/query/header qua gateway.
-5. Thiết kế timestamp, nonce, replay store và idempotency cho request tạo bản ghi điểm danh.
-6. Đề xuất quy trình rotation và revocation khi một trường bị lộ khóa hoặc kết thúc hợp tác.
-7. Viết test chứng minh request hợp lệ của trường A không thể truy cập tenant B và request đã ký không thể replay.
+1. Identify at least **eight risks** across secret exposure, identity, integrity, replay, authorization, and operations.
+2. Redesign the key registry model with key ID, principal, tenant, scope, and status.
+3. Propose an architecture to replace browser-embedded shared secrets.
+4. Define the canonical request to sign and rules for handling body/query/headers across the gateway.
+5. Design timestamp, nonce, replay store, and idempotency for requests creating attendance records.
+6. Propose a rotation and revocation workflow when a school's key is exposed or its partnership ends.
+7. Write tests proving a valid request from school A cannot access tenant B and a signed request cannot be replayed.
 
-**Gợi ý đối chiếu:** secret công khai trong JavaScript không thể giữ bí mật; mỗi trường cần credential riêng; key ID chỉ là selector; HMAC không mã hóa và không cấp quyền; cần ký đủ ngữ cảnh request, timestamp/nonce, TLS, constant-time compare, server-side tenant mapping và lifecycle quản lý khóa.
+**Reference guide:** public secrets in JavaScript cannot remain confidential; each school needs its own credential; key ID is only a selector; HMAC neither encrypts nor grants permissions; must sign full request context, timestamps/nonces, use TLS, constant-time compare, server-side tenant mapping, and key management lifecycle.
 
-## 21. Ghi nhớ
+## 21. Takeaway
 
-- **Shared secret** là khóa bí mật hai phía cùng giữ; với HMAC, nó được dùng để tạo và kiểm tra mã xác thực thông điệp.
-- HMAC cung cấp **tính toàn vẹn và xác thực thông điệp**, không cung cấp mã hóa, authorization hay replay protection tự động.
-- Secret phải được sinh ngẫu nhiên, phân phối qua kênh tin cậy, lưu trong secret manager/KMS phù hợp và **tách riêng theo client/mục đích**.
-- Client và server phải ký cùng một canonical request; method, path, query, header và body digest cần quy tắc rõ ràng.
-- Timestamp giới hạn tuổi request; nonce và replay store ngăn sử dụng lại; idempotency xử lý retry nghiệp vụ.
-- Server dùng HMAC chuẩn, so sánh constant-time, ánh xạ key ID sang principal và kiểm tra authorization riêng.
-- Secret nhúng trong browser/mobile public client không thể được xem là bí mật lâu dài; chọn BFF, OAuth/PKCE, mTLS hoặc cơ chế thích hợp.
-- Rotation, revocation, audit và incident response là phần bắt buộc của vòng đời shared secret.
+- A **shared secret** is a confidential key held by two parties; with HMAC, it is used to generate and verify message authentication codes.
+- HMAC provides **message integrity and authentication**, not automatic encryption, authorization, or replay protection.
+- Secrets must be randomly generated, distributed over trusted channels, stored in an appropriate secret manager/KMS, and **separated per client/purpose**.
+- Client and server must sign the exact same canonical request; method, path, query, headers, and body digest require explicit rules.
+- Timestamps limit request age; nonces and replay stores prevent reuse; idempotency handles business retries.
+- The server uses standard HMAC, constant-time comparison, maps key ID to principal, and checks authorization separately.
+- Secrets embedded in browser/mobile public clients cannot be treated as long-term secrets; choose BFF, OAuth/PKCE, mTLS, or appropriate mechanisms.
+- Rotation, revocation, auditing, and incident response are mandatory parts of the shared secret lifecycle.
 
-Một thiết kế HMAC request authentication an toàn không chỉ tạo được chữ ký đúng. Nó phải biết **ai đang giữ khóa, request nào được ký, dữ liệu nào được bảo vệ, request có mới không, principal được làm gì và secret sẽ được thay thế hoặc thu hồi ra sao**.
+A secure HMAC request authentication design does more than produce a matching signature. It must establish **who holds the key, which request is signed, what data is protected, whether the request is fresh, what the principal is allowed to do, and how the secret will be rotated or revoked**.

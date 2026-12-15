@@ -1,262 +1,262 @@
-# Security owner review: Rà soát bảo mật có trách nhiệm đối với dữ liệu
+# Security owner review: accountable security review for data
 
-Một hệ thống có thể đã gắn nhãn dữ liệu nhạy cảm, khai báo mục đích thu thập và có chính sách xóa, nhưng nếu không ai xác minh rằng **các quy tắc này thật sự được thực thi** thì tài liệu chính sách có thể không phản ánh rủi ro thực tế. Ví dụ, dịch vụ tài khoản chỉ cần email để thông báo, song log vẫn ghi request body, kho phân tích giữ email gốc, còn bản sao dữ liệu được chuyển vào môi trường test mà chưa có giới hạn truy cập. Rà soát của **security owner** là một bước kiểm soát giúp phát hiện các khoảng trống đó trước và sau khi đưa hệ thống vào vận hành.
+A system may already have sensitive data labels, declared collection purposes, and deletion policies, yet if nobody verifies that **these rules are actually enforced**, policy documents may not reflect real risk. For instance, an account service only needs email for notifications, yet logs still record request bodies, the analytics warehouse keeps raw emails, and data copies sit in test environments lacking access restrictions. A **security owner** review is a control checkpoint that catches such gaps before and after systems enter operation.
 
-Bài học thuộc chương **Cơ sở và trách nhiệm** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Phạm vi module là thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong suốt vòng đời.
+This lesson belongs to the **Legal Basis and Accountability** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module scope covers designing data classification and minimization policies from inventory, sensitivity labeling, purpose definition, and sharing scope to masking, collection restriction, retention, deletion, and protecting logs, copies, and test data throughout the lifecycle.
 
-Sau bài học, người học có thể giải thích mục tiêu và ranh giới của security owner review; lập danh sách bằng chứng cần kiểm tra; phân biệt trách nhiệm bảo mật, chủ sở hữu dữ liệu và người phê duyệt cơ sở xử lý; đánh giá rủi ro còn lại, ghi quyết định và ngoại lệ; thiết lập điểm kiểm soát trước phát hành; đồng thời biết khi nào phải rà soát lại khi dữ liệu hoặc hệ thống thay đổi.
+After this lesson, learners can explain the goal and boundaries of security owner review; compile a checklist of evidence to inspect; distinguish responsibilities among security, data owners, and legal-basis approvers; assess residual risk and record decisions and exceptions; establish pre-release checkpoints; and know when to re-review as data or systems change.
 
-## 1. Security owner review là gì?
+## 1. What is a security owner review?
 
-**Security owner review** là hoạt động rà soát có người chịu trách nhiệm được chỉ định, nhằm xác định liệu một luồng hoặc tài sản dữ liệu đã nhận diện và xử lý phù hợp các **rủi ro an ninh thông tin**, yêu cầu bảo vệ và chính sách liên quan hay chưa. Người rà soát cần kiểm tra **bằng chứng thực thi**, chỉ rõ thiếu sót, đưa ra điều kiện và ghi nhận quyết định có thể truy vết.
+A **security owner review** is a review led by a designated accountable person to determine whether a data flow or data asset adequately identifies and addresses **information security risks**, protection requirements, and relevant policies. The reviewer must examine **execution evidence**, identify gaps, impose conditions, and record a traceable decision.
 
-Trong một tổ chức, *security owner* có thể là người chịu trách nhiệm an ninh của một sản phẩm, kiến trúc sư bảo mật, trưởng nhóm an ninh hoặc một vai trò được ủy quyền. Tên chức danh khác nhau giữa các tổ chức; điều quan trọng là **thẩm quyền, phạm vi trách nhiệm, quyền yêu cầu sửa và cơ chế chuyển cấp** phải rõ ràng.
+In an organization, the *security owner* may be a product security lead, security architect, security team manager, or a delegated role. Job titles vary across organizations; what matters is that **authority, scope of responsibility, power to require fixes, and escalation paths** are clear.
 
-Một review tốt trả lời được:
+A solid review answers:
 
-1. **Đối tượng được rà soát là gì?** Asset, API, pipeline, export, bản sao, bên nhận, thay đổi chính sách hoặc hệ thống mới?
-2. **Dữ liệu và mục đích nào liên quan?** Phân loại ra sao, có trường nhạy cảm nào, có mục đích đã phê duyệt không?
-3. **Rủi ro ở đâu?** Thu thập thừa, mất nhãn, lộ qua log, chia sẻ rộng, giữ quá lâu, thiếu xác minh khi xóa?
-4. **Biện pháp bảo vệ nào đang hoạt động?** Phân quyền, mã hóa, masking, giới hạn luồng, logging an toàn, retention, xóa?
-5. **Đã kiểm chứng bằng gì?** Cấu hình, kết quả kiểm thử, bằng chứng từ data map, truy vấn, log đã giảm dữ liệu hoặc quy trình vận hành?
-6. **Kết quả và trách nhiệm là gì?** Được chấp thuận trong phạm vi nào, phải sửa gì, ai sửa, khi nào kiểm tra lại?
+1. **What is under review?** An asset, API, pipeline, export, copy, recipient, policy change, or new system?
+2. **Which data and purposes are involved?** How is it classified, are sensitive fields present, and is there an approved purpose?
+3. **Where are the risks?** Over-collection, label loss, log leaks, overly broad sharing, excessive retention, unverified deletion?
+4. **Which protective controls are active?** Authorization, encryption, masking, flow limits, safe logging, retention, deletion?
+5. **How was it verified?** Configs, test results, data map evidence, queries, sanitized logs, or operational workflows?
+6. **What are the outcome and duties?** Approved within what scope, what must be fixed, who fixes it, and when is it re-checked?
 
-Security owner review là một **cơ chế ra quyết định và xác minh**. Bản thân việc có chữ ký duyệt không chứng minh rằng dữ liệu đã an toàn.
+Security owner review is a **decision-making and verification mechanism**. Having an approval signature alone does not prove data is safe.
 
-### 1.1. Vị trí của review trong quản trị dữ liệu
+### 1.1. Where review sits in data governance
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu thu thập / xử lý / chia sẻ dữ liệu"] --> B["Data owner xác định nhu cầu và phạm vi"]
-    B --> C["Privacy / legal kiểm tra điều kiện áp dụng"]
-    C --> D["Nhóm kỹ thuật thiết kế kiểm soát"]
-    D --> E["Security owner rà soát rủi ro và bằng chứng"]
-    E --> F{"Đạt yêu cầu bảo mật?"}
-    F -- "Có" --> G["Ghi phê duyệt có phạm vi, triển khai"]
-    F -- "Cần sửa" --> H["Khắc phục / kiểm thử lại"]
+    A["Request to collect / process / share data"] --> B["Data owner defines need and scope"]
+    B --> C["Privacy / legal checks applicable conditions"]
+    C --> D["Engineering designs controls"]
+    D --> E["Security owner reviews risks and evidence"]
+    E --> F{"Meets security requirements?"}
+    F -- "Yes" --> G["Record scoped approval, deploy"]
+    F -- "Needs fixes" --> H["Remediate / re-test"]
     H --> E
-    F -- "Rủi ro chưa thể chấp nhận" --> I["Dừng hoặc chuyển cấp"]
-    G --> J["Giám sát, rà soát lại khi thay đổi"]
+    F -- "Unacceptable risk" --> I["Halt or escalate"]
+    G --> J["Monitor, re-review on change"]
 ```
 
-Sơ đồ mô tả một mô hình tổ chức khả thi, không phải quy trình bắt buộc cho mọi nơi. Những vai trò có thể tham gia song song. Một cá nhân có thể kiêm nhiệm nhưng nên kiểm soát xung đột lợi ích, đặc biệt khi người tạo thay đổi cũng muốn tự chấp thuận rủi ro còn lại.
+This diagram illustrates one viable organizational model, not a universal mandatory sequence. Roles may participate in parallel. One person may hold multiple hats, yet conflicts of interest must be controlled—especially when the change author also wants to self-accept residual risk.
 
-## 2. Phân biệt security owner với các vai trò khác
+## 2. Distinguishing the security owner from other roles
 
-Security owner không mặc nhiên có quyền quyết định rằng mọi hình thức xử lý dữ liệu đều hợp lệ. Cần tách **quyết định về mục đích và căn cứ**, **quyết định về rủi ro bảo mật** và **quyền chấp nhận rủi ro kinh doanh còn lại**.
+The security owner does not implicitly hold authority to decide that every form of data processing is lawful. Separate **decisions on purpose and legal basis**, **decisions on security risk**, and **authority to accept residual business risk**.
 
-| Vai trò | Trách nhiệm thường gặp | Điều không nên tự quyết ngoài thẩm quyền |
+| Role | Typical responsibilities | Do not decide outside delegated authority |
 |---|---|---|
-| **Business/data owner** | Xác định mục đích nghiệp vụ, tập dữ liệu cần thiết, người nhận và retention theo quy trình | Tự tuyên bố kiểm soát kỹ thuật đã hoạt động khi chưa có bằng chứng |
-| **Privacy/legal hoặc người phụ trách điều kiện xử lý** | Đánh giá cơ sở, thông báo, quyền dữ liệu và các nghĩa vụ áp dụng | Dùng ý kiến về điều kiện xử lý thay thế kiểm thử bảo mật |
-| **Security owner** | Xem xét phân loại, đường đi dữ liệu, kiểm soát truy cập, rò rỉ, masking, log, bản sao, xóa và rủi ro còn lại | Tự tạo cơ sở pháp lý hoặc mở rộng mục đích kinh doanh |
-| **Engineering/technical owner** | Thiết kế, triển khai, kiểm thử và vận hành kiểm soát | Tự khẳng định mọi ngoại lệ chính sách đều được phê duyệt |
-| **Data steward / catalog owner** | Duy trì metadata, lineage, nhãn và tình trạng inventory | Thay owner quyết định thay đổi mục đích không có thẩm quyền |
-| **Risk owner / người được ủy quyền chấp nhận rủi ro** | Quyết định có chấp nhận rủi ro còn lại trong hạn mức và thời gian cho phép | Chấp nhận ngoại lệ cho nghĩa vụ không được phép miễn trừ |
+| **Business/data owner** | Defines business purpose, needed dataset, recipients, and retention per workflow | Self-declare technical controls work without evidence |
+| **Privacy/legal or processing-condition lead** | Assesses basis, notices, data rights, and applicable obligations | Substitute processing-condition sign-off for security testing |
+| **Security owner** | Reviews classification, data paths, access controls, leaks, masking, logs, copies, deletion, and residual risk | Invent a legal basis or expand business purposes |
+| **Engineering/technical owner** | Designs, implements, tests, and operates controls | Self-declare all policy exceptions approved |
+| **Data steward / catalog owner** | Maintains metadata, lineage, labels, and inventory state | Override owners to alter purposes without authority |
+| **Risk owner / delegated risk acceptor** | Decides whether to accept residual risk within allowed thresholds and duration | Accept exceptions for non-waivable obligations |
 
-**Ví dụ:** data owner đề xuất lưu nội dung ticket hỗ trợ trong 45 ngày vì mục đích giải quyết khiếu nại; bộ phận phụ trách điều kiện xử lý xác nhận yêu cầu áp dụng; security owner kiểm tra quyền xem ticket, mã hóa tệp đính kèm, log, backup và tác vụ xóa. Nếu rủi ro còn lại vượt thẩm quyền của security owner, phải chuyển đến người có quyền quyết định, không đơn giản đổi trạng thái thành `approved`.
+**Example:** the data owner proposes keeping support ticket content for 45 days to handle complaints; the processing-condition lead confirms applicable requirements; the security owner checks ticket view permissions, attachment encryption, logs, backups, and deletion jobs. If residual risk exceeds the security owner's threshold, escalate to the authorized decision-maker rather than simply flipping status to `approved`.
 
-### 2.1. RACI minh họa
+### 2.1. Illustrative RACI
 
-Trong bảng dưới, **R** là người thực hiện, **A** là người chịu trách nhiệm cuối cùng cho quyết định cụ thể, **C** là người được tham vấn và **I** là người được thông báo. Đây chỉ là mẫu để điều chỉnh theo cơ cấu tổ chức.
+In the table below, **R** is Responsible (executes), **A** is Accountable (ultimately answerable for that specific decision), **C** is Consulted, and **I** is Informed. This is a template to adapt to organizational structure.
 
-| Hoạt động | Data owner | Security owner | Privacy/legal | Engineering |
+| Activity | Data owner | Security owner | Privacy/legal | Engineering |
 |---|---|---|---|---|
-| Xác định mục đích và dữ liệu tối thiểu | A/R | C | C | C |
-| Xác nhận điều kiện xử lý áp dụng | C | C | A/R | I |
-| Phân loại và mô tả asset | A | C | C | R |
-| Thiết kế kiểm soát kỹ thuật | C | A/C | C | R |
-| Kiểm thử masking, quyền và xóa | I | A/C | C | R |
-| Đánh giá phát hiện an ninh | C | A/R | C | R |
-| Chấp nhận rủi ro ngoài ngưỡng | A hoặc risk owner được ủy quyền | C | C | I |
-| Vận hành job retention/xóa | A về chính sách | C | C | R |
+| Define purpose and minimum data | A/R | C | C | C |
+| Confirm applicable processing conditions | C | C | A/R | I |
+| Classify and describe asset | A | C | C | R |
+| Design technical controls | C | A/C | C | R |
+| Test masking, permissions, and deletion | I | A/C | C | R |
+| Evaluate security findings | C | A/R | C | R |
+| Accept risk beyond threshold | A or delegated risk owner | C | C | I |
+| Operate retention/deletion jobs | A on policy | C | C | R |
 
-Ở hàng “thiết kế kiểm soát kỹ thuật”, security owner có thể chịu trách nhiệm phê duyệt thiết kế trong phạm vi được giao, trong khi engineering chịu trách nhiệm triển khai. Tổ chức cần xác định rõ **mỗi quyết định chỉ có một chủ thể A phù hợp**, tránh dùng RACI máy móc để tạo nhiều người phê duyệt cuối cùng cho cùng một quyết định.
+On "design technical controls", the security owner may hold design-approval accountability within delegated remit while engineering holds implementation responsibility. Organizations should ensure **each decision has one clear A**, avoiding mechanical RACI setups with multiple final approvers for one decision.
 
-## 3. Khi nào phải thực hiện security owner review?
+## 3. When must a security owner review be performed?
 
-Nên có **điểm kích hoạt được công bố** thay vì chờ đến khi xảy ra sự cố.
+Maintain **published trigger criteria** rather than waiting for an incident.
 
-- **Thêm nguồn thu thập:** form mới, SDK analytics, webhook, import từ đối tác hoặc thiết bị thu dữ liệu tự động.
-- **Thêm dữ liệu nhạy cảm:** định danh cá nhân, vị trí chính xác, dữ liệu tài chính, nội dung tự do hoặc thuộc tính suy luận.
-- **Thay đổi mục đích:** sử dụng lại dữ liệu cho phân tích, AI/ML, marketing hoặc một tác vụ mới khác mục đích ban đầu.
-- **Mở rộng chia sẻ:** thêm vendor, xuất CSV, tạo API công khai, chia sẻ dữ liệu cho nhóm có quyền khác.
-- **Thay đổi luồng/hạ tầng:** pipeline ETL, message queue, data warehouse, replication, chuyển vùng lưu hoặc công cụ observability.
-- **Thay đổi bảo vệ:** bỏ masking, sửa phân quyền, thay cấu hình mã hóa, tăng thời hạn log, thay lịch backup.
-- **Thay đổi retention/xóa:** đổi quy tắc xóa, soft delete, legal hold, cơ chế restore hoặc yêu cầu xóa dữ liệu.
-- **Xảy ra sự cố hay phát hiện thiếu sót:** log lộ payload, xuất dữ liệu ngoài phạm vi, metadata phân loại sai, task xóa thất bại kéo dài.
-- **Đến kỳ rà soát:** tài sản có rủi ro cao cần kiểm tra lại ngay cả khi chưa có thay đổi được khai báo.
+- **Adding collection sources:** new forms, analytics SDKs, webhooks, partner imports, or automated data collectors.
+- **Adding sensitive data:** personal identifiers, precise location, financial data, free text, or inferred attributes.
+- **Changing purpose:** reusing data for analytics, AI/ML, marketing, or a task different from the original purpose.
+- **Expanding sharing:** adding vendors, CSV exports, public APIs, or sharing data with differently permissioned teams.
+- **Changing flows/infrastructure:** ETL pipelines, message queues, data warehouses, replication, storage region moves, or observability tools.
+- **Changing protections:** removing masking, altering authorization, changing encryption configs, extending log TTLs, changing backup schedules.
+- **Changing retention/deletion:** modifying deletion rules, soft deletes, legal holds, restore mechanisms, or data deletion workflows.
+- **Incidents or discovered gaps:** logs leaking payloads, out-of-scope exports, misclassified metadata, or chronically failing deletion tasks.
+- **Scheduled review:** high-risk assets need periodic re-checks even without declared changes.
 
-Có thể áp dụng **mức độ rà soát tỷ lệ với rủi ro**: thay đổi nhỏ, không chạm dữ liệu nhạy cảm có thể qua review rút gọn; thay đổi liên quan dữ liệu hạn chế hoặc bên nhận mới đòi hỏi chứng cứ sâu hơn. Tiêu chí chọn mức rà soát phải được định nghĩa rõ để nhóm phát triển không tự hạ mức cho thay đổi của mình.
+**Risk-proportional review depth** can apply: minor changes touching no sensitive data may take an expedited review; changes involving restricted data or new recipients demand deeper evidence. Criteria for selecting review tier must be explicit so development teams cannot downgrade their own changes.
 
-## 4. Hồ sơ đầu vào cần có trước khi review
+## 4. Required intake package before review
 
-Security owner không thể đánh giá đáng tin nếu yêu cầu chỉ ghi “tính năng đã xong” hoặc “dùng dữ liệu khách hàng”. Một **review package** tối thiểu cần liên kết tới:
+The security owner cannot evaluate reliably if a ticket merely says "feature complete" or "uses customer data". A minimum **review package** should link to:
 
-| Đầu vào | Nội dung phải làm rõ | Rủi ro nếu thiếu |
+| Input | What must be clarified | Risk if missing |
 |---|---|---|
-| Phạm vi hệ thống | Tên dịch vụ, môi trường, kiến trúc, điểm vào/ra | Bỏ sót ranh giới tin cậy |
-| Data inventory | Asset ID, schema, owner, dữ liệu nhạy cảm | Không biết tài sản cần bảo vệ |
-| Classification | Nhãn tài sản/trường, nguồn và người phê duyệt | Dùng nhầm chính sách ít nghiêm ngặt |
-| Collection map | Form, API, SDK, webhook, import và dữ liệu dẫn xuất | Không phát hiện nguồn thu thập thừa |
-| Purpose và điều kiện xử lý | Mục đích đã duyệt, căn cứ/điều kiện cần kiểm tra, trường tối thiểu | Dữ liệu bị dùng ngoài phạm vi |
-| Data flow và recipient | Producer, consumer, ranh giới, nơi lưu và nơi chia sẻ | Bỏ sót bên nhận hoặc bản sao |
-| Thiết kế kiểm soát | Phân quyền, masking, mã hóa, validation, log | Chỉ có chính sách trên giấy |
-| Retention/deletion | Mốc hết hạn, job, backup, xử lý sau restore | Dữ liệu tồn tại quá hạn |
-| Evidence | Kết quả thử nghiệm, cấu hình, audit metadata | Không chứng minh được hiệu lực bảo vệ |
-| Owner và thay đổi | Ai triển khai, ai phê duyệt, phiên bản và ngày phát hành | Không truy trách nhiệm khi có vấn đề |
+| System scope | Service name, environment, architecture, entry/exit points | Missing trust boundaries |
+| Data inventory | Asset ID, schema, owner, sensitive data | Unknown what assets need protection |
+| Classification | Asset/field labels, provenance, approver | Applying overly lenient policies |
+| Collection map | Forms, APIs, SDKs, webhooks, imports, derived data | Undetected over-collection sources |
+| Purpose and processing conditions | Approved purpose, basis/conditions to verify, minimum fields | Data used out of scope |
+| Data flows and recipients | Producers, consumers, boundaries, storage and sharing targets | Missed recipients or copies |
+| Control design | Authorization, masking, encryption, validation, logging | Policies exist only on paper |
+| Retention/deletion | Expiry triggers, jobs, backups, post-restore handling | Data persists past expiry |
+| Evidence | Test results, configs, audit metadata | Cannot prove controls work |
+| Owner and change | Implementer, approver, version, and release date | Unclear accountability when issues arise |
 
-Nếu một thành phần bắt buộc đang `unknown`, kết quả phù hợp thường là **yêu cầu bổ sung thông tin**. Không được suy từ việc “chưa thấy dữ liệu nhạy cảm” thành kết luận “không có dữ liệu nhạy cảm”.
+If a mandatory item is `unknown`, the proper outcome is **requesting additional information**. Never infer "no sensitive data" merely because "we haven't seen sensitive data yet".
 
-### 4.1. Chất lượng bằng chứng
+### 4.1. Evidence quality
 
-Bằng chứng có thể bao gồm: cấu hình policy có phiên bản, sơ đồ data flow đã xác minh, kết quả thử quyền bị từ chối, test che dữ liệu, kết quả purge tại search index, chính sách vòng đời object storage và quy trình xóa sau phục hồi backup.
+Evidence may include: versioned policy configs, verified data flow diagrams, access-denial test outcomes, masking tests, search-index purge results, object storage lifecycle policies, and backup-restore deletion workflows.
 
-Không cần đưa dữ liệu thật vào hồ sơ review. Dùng ID tài sản, dữ liệu thử giả lập, kết quả đã giảm định danh và link tới báo cáo được phân quyền. Các bằng chứng có thể chứa sơ đồ nội bộ hoặc thông tin bảo mật nhạy cảm cũng phải được bảo vệ và có retention riêng.
+Do not put real data into review records. Use asset IDs, synthetic test data, de-identified outputs, and links to permissioned reports. Evidence containing internal diagrams or sensitive security details must itself be protected with its own retention.
 
-## 5. Những nội dung security owner phải kiểm tra
+## 5. What the security owner must inspect
 
-### 5.1. Kiểm kê và phân loại dữ liệu
+### 5.1. Data inventory and classification
 
-Security owner cần xác định các **asset, trường nhạy cảm và nơi lưu dữ liệu** đã được kiểm kê đủ. Các trường trong payload API có thể khác mô tả trên form; các sự kiện tự động, request body bị ghi log và bản CSV export có thể không nằm trong sơ đồ nghiệp vụ.
+The security owner must confirm **assets, sensitive fields, and storage locations** are completely inventoried. API payload fields may differ from form descriptions; automated events, logged request bodies, and CSV exports may be absent from business diagrams.
 
-Câu hỏi kiểm tra:
+Checklist questions:
 
-- Asset có ID, owner và phân loại được phê duyệt không?
-- Các trường tự do có thể chứa dữ liệu nhạy cảm ngoài dự kiến không?
-- Độ nhạy cảm có tiếp tục được bảo toàn qua sao chép, tổng hợp và xuất dữ liệu không?
-- Nhãn mất, sai phiên bản hoặc không xác minh được có dẫn đến chặn hoặc rà soát không?
+- Do assets have approved IDs, owners, and classifications?
+- Could free-text fields unexpectedly carry sensitive data?
+- Is sensitivity preserved across copying, aggregation, and exports?
+- Do missing, mismatched, or unverified labels result in blocks or reviews?
 
-Nhãn phân loại là đầu vào của chính sách; **gắn nhãn không tự thay thế quyền truy cập và mã hóa**.
+Classification labels are policy inputs; **labeling does not replace access control and encryption**.
 
-### 5.2. Thu thập và mục đích sử dụng
+### 5.2. Collection and usage purposes
 
-Xem xét từng `field + purpose`: dữ liệu có thật sự cần, có lựa chọn ít chi tiết hơn, endpoint có chặn trường không thuộc schema, SDK có tự động ghi thêm thuộc tính, và mọi mục đích xử lý tiếp đã được đánh giá chưa.
+Examine each `field + purpose`: is data genuinely needed, are lower-granularity options available, do endpoints reject fields outside schema, do SDKs auto-capture extra attributes, and have all downstream purposes been assessed?
 
-Security owner nên kiểm tra **các điều kiện xử lý đã được người có thẩm quyền xác nhận** và thử khả năng ngăn các truy cập sai mục đích. Việc quyết định căn cứ pháp lý thuộc vai trò có thẩm quyền tương ứng, không phải nội dung security owner tự phán định.
+The security owner should check that **processing conditions are confirmed by competent roles** and test blocking wrong-purpose access. Deciding legal bases belongs to the corresponding competent function, not the security owner's unilateral judgment.
 
-### 5.3. Truy cập và chia sẻ
+### 5.3. Access and sharing
 
-Xác minh quyền theo tài khoản/dịch vụ/vai trò, giới hạn phạm vi bản ghi và trường, cơ chế xác thực, điều kiện mục đích và bên nhận. Một tài khoản có thể được phép vận hành database nhưng không đương nhiên được xuất email khách hàng để phân tích hoặc tiếp thị.
+Verify permissions by account/service/role, record and field boundaries, authentication, purpose conditions, and recipients. An account authorized to operate a database is not implicitly allowed to export customer emails for analytics or marketing.
 
-Kiểm tra cả các lối đi phụ: export CSV, BI, notebook, debug shell, backup console, tài khoản vendor, dashboard vận hành và bảng trung gian. Những nơi cho phép tạo bản sao hàng loạt có thể có rủi ro cao hơn một API trả về từng bản ghi.
+Check side doors too: CSV exports, BI, notebooks, debug shells, backup consoles, vendor accounts, ops dashboards, and staging tables. Paths enabling bulk copying often carry higher risk than single-record APIs.
 
-### 5.4. Masking, dữ liệu kiểm thử và log
+### 5.4. Masking, test data, and logs
 
-Cần phân biệt **che khi hiển thị** với **loại bỏ dữ liệu khỏi nơi không cần**. Nếu API đã masking email nhưng log còn nguyên request body, biện pháp che ở API chưa giải quyết được rủi ro.
+Distinguish **masking on display** from **removing data where unneeded**. If an API masks emails yet logs keep full request bodies, API masking has not solved the risk.
 
-Các kiểm tra quan trọng:
+Key checks:
 
-- Log không chứa mật khẩu, token, nội dung bí mật hoặc dữ liệu nhạy cảm không cần cho mục đích chẩn đoán.
-- Traces và error reports không tự động sao chép payload chứa thông tin cá nhân.
-- Môi trường dev/test ưu tiên dữ liệu giả lập; nếu phải dùng dữ liệu xuất từ production thì có quyền, mục đích, biến đổi, thời hạn và quy trình xóa được duyệt.
-- Đầu ra tổng hợp hoặc pseudonymized được đánh giá nguy cơ tái nhận diện trước khi hạ mức phân loại.
-- Người xem dashboard có quyền phù hợp; tính năng tải file không làm vô hiệu hóa masking.
+- Logs contain no passwords, tokens, secrets, or sensitive data unneeded for diagnostics.
+- Traces and error reports do not automatically copy payloads containing personal info.
+- Dev/test environments prefer synthetic data; any production-derived exception has approved permissions, purpose, transformations, expiry, and deletion workflow.
+- Aggregated or pseudonymized outputs are checked for re-identification risk before lowering classification.
+- Dashboard viewers hold appropriate permissions; file downloads do not bypass masking.
 
-### 5.5. Retention, xóa và bản sao
+### 5.5. Retention, deletion, and copies
 
-Một policy ghi “xóa sau 30 ngày” chưa đủ nếu không biết 30 ngày từ sự kiện nào, tác vụ nào thực hiện và dữ liệu còn trong những bản sao nào.
+A policy stating "delete after 30 days" is incomplete without knowing 30 days from which event, which job executes it, and which copies hold the data.
 
-Cần xác minh ít nhất:
+Verify at minimum:
 
-1. **Nguồn và mốc retention:** tạo bản ghi, đóng ticket, kết thúc hợp đồng, hết phiên hay sự kiện cụ thể.
-2. **Cách xóa:** hard delete, purge, lifecycle rule, anonymization được kiểm chứng hoặc cơ chế khác có căn cứ.
-3. **Tính đầy đủ:** database, cache, search index, data warehouse, object storage, queue/DLQ, bản export, log, backup và test data.
-4. **Khả năng khôi phục:** sau restore, dữ liệu đã xóa trước đó không được đưa vào sử dụng trở lại ngoài chính sách.
-5. **Ngoại lệ:** nghĩa vụ lưu giữ và legal hold có phạm vi, người duyệt, thời hạn và cơ chế rà soát.
-6. **Bằng chứng hoàn tất:** trạng thái task, thời điểm, vị trí đã xử lý, lỗi cần retry và người chịu trách nhiệm.
+1. **Retention source and trigger:** record creation, ticket close, contract end, session expiry, or specific event.
+2. **Deletion method:** hard delete, purge, lifecycle rule, verified anonymization, or other grounded mechanism.
+3. **Completeness:** databases, caches, search indexes, data warehouses, object storage, queues/DLQs, exports, logs, backups, and test data.
+4. **Restore resilience:** post-restore, previously deleted data must not re-enter active use outside policy.
+5. **Exceptions:** retention duties and legal holds have scope, approver, expiry, and review mechanisms.
+6. **Completion evidence:** task status, timestamp, processed locations, retry failures, and accountable owner.
 
-Backup có thể có chu kỳ luân chuyển và cơ chế xóa khác hệ thống chính. Security owner phải yêu cầu mô tả rõ **khoảng tồn tại, bảo vệ và xử lý khi restore**, thay vì chấp nhận phát biểu “đã xóa hoàn toàn” không có căn cứ.
+Backups may use different rotation cycles and deletion mechanisms than primary systems. Security owners must require explicit documentation of **retention windows, protections, and post-restore handling**, rather than accepting unsubstantiated claims of "completely deleted".
 
-### 5.6. Giám sát và ứng phó
+### 5.6. Monitoring and response
 
-Rà soát cả khả năng **phát hiện vấn đề trong vận hành**:
+Inspect operational **detection capabilities**:
 
-- Có cảnh báo khi export bị từ chối hàng loạt, truy cập sai mục đích, thiếu nhãn hoặc tăng bất thường lượng dữ liệu thu thập không?
-- Tác vụ xóa có theo dõi backlog, lỗi và thời gian hoàn tất?
-- Có thể đối chiếu thay đổi policy với phiên bản ứng dụng và thời điểm áp dụng?
-- Audit có đủ thông tin xác định actor, asset, hành động và quyết định mà không ghi payload nhạy cảm?
-- Khi xuất hiện sự cố, ai tạm dừng luồng xử lý và kích hoạt quy trình phản ứng?
+- Are alerts triggered on bulk export denials, wrong-purpose accesses, missing labels, or abnormal collection spikes?
+- Do deletion tasks track backlogs, failures, and completion times?
+- Can policy changes be correlated with application versions and enforcement timestamps?
+- Do audits capture actor, asset, action, and decision without logging sensitive payloads?
+- When an incident occurs, who halts processing flows and triggers incident response?
 
-## 6. Quy trình review có thể thực hiện được
+## 6. An actionable review workflow
 
-Một quy trình rõ ràng giúp đội phát triển biết cần chuẩn bị gì, còn người phê duyệt có căn cứ để quyết định.
+A clear workflow tells developers what to prepare and gives approvers grounded criteria to decide.
 
 ```mermaid
 flowchart TD
-    A["Tạo yêu cầu review có ID và phạm vi"] --> B["Kiểm tra đủ hồ sơ, owner và asset"]
-    B --> C{"Đủ bằng chứng bắt buộc?"}
-    C -- "Không" --> D["REQUEST_CHANGES: bổ sung bằng chứng"]
+    A["Create review request with ID and scope"] --> B["Verify complete dossier, owners, and assets"]
+    B --> C{"Required evidence complete?"}
+    C -- "No" --> D["REQUEST_CHANGES: supply missing evidence"]
     D --> B
-    C -- "Có" --> E["Đánh giá đe dọa, dữ liệu nhạy cảm và luồng"]
-    E --> F["Kiểm tra controls và kết quả thử nghiệm"]
-    F --> G["Lập phát hiện, mức độ rủi ro, người xử lý"]
-    G --> H{"Tất cả điều kiện bảo mật đã đạt?"}
-    H -- "Đạt" --> I["APPROVED với phạm vi/phiên bản"]
-    H -- "Cần sửa" --> J["REMEDIATION_REQUIRED"]
+    C -- "Yes" --> E["Assess threats, sensitive data, and flows"]
+    E --> F["Inspect controls and test outcomes"]
+    F --> G["Log findings, severity, remediation owner"]
+    G --> H{"All security conditions met?"}
+    H -- "Met" --> I["APPROVED with scope/version"]
+    H -- "Needs fixes" --> J["REMEDIATION_REQUIRED"]
     J --> F
-    H -- "Ngoại lệ/rủi ro vượt quyền" --> K["ESCALATE / BLOCK"]
-    I --> L["Triển khai, giám sát và rà soát khi thay đổi"]
+    H -- "Exception/risk exceeds authority" --> K["ESCALATE / BLOCK"]
+    I --> L["Deploy, monitor, and re-review on change"]
 ```
 
-### Bước 1. Xác định phạm vi và thời điểm ra quyết định
+### Step 1. Define scope and decision point
 
-Review phải ghi **change ID**, hệ thống, phiên bản, môi trường và những thay đổi cụ thể. Ví dụ: “Thêm endpoint xuất báo cáo đơn hàng theo tháng cho đối tác X”, không ghi chung “review bảo mật ứng dụng”.
+Reviews must record **change ID**, system, version, environment, and concrete changes. For example: "Add monthly order-report export endpoint for Partner X", not generically "app security review".
 
-Nên đặt điểm kiểm tra **trước khi dữ liệu được thu thập, gửi tới bên nhận hoặc phát hành tính năng mới**. Với luồng đang vận hành, có thể yêu cầu review khắc phục theo mức độ rủi ro, kèm hành động hạn chế ngay nếu phát hiện vấn đề nghiêm trọng.
+Place checkpoints **before data is collected, sent to recipients, or launched in a feature**. For live legacy flows, require risk-prioritized remediation reviews alongside immediate containment if severe gaps are found.
 
-### Bước 2. Kiểm tra phạm vi dữ liệu và điều kiện
+### Step 2. Verify data scope and conditions
 
-Đối chiếu các nguồn, tài sản, classification, purpose, quyền, địa điểm lưu, downstream, retention. Nếu mục đích chưa được xác định hoặc căn cứ chưa có xác nhận của vai trò liên quan, review phải ghi **dependency chưa đạt** và không cấp kết luận chấp thuận xử lý vượt phạm vi.
+Reconcile sources, assets, classification, purposes, permissions, storage locations, downstreams, and retention. If purposes are undefined or bases lack confirmation from relevant roles, record an **unmet dependency** and withhold out-of-scope approval.
 
-### Bước 3. Đánh giá kịch bản rủi ro
+### Step 3. Evaluate risk scenarios
 
-Thay cho một nhận xét chung “có nguy cơ lộ dữ liệu”, mô tả **đường tấn công hoặc sai sót và hậu quả**:
+Instead of a vague comment "risk of data leak", describe the **attack or failure path and consequence**:
 
-> “Nhân viên có quyền đọc bảng báo cáo có thể dùng chức năng export để lấy email nguyên bản; file tải về không có kiểm soát retention, khiến thông tin cá nhân tồn tại ngoài hệ thống nguồn.”
+> "Staff with report-read permissions can use the export button to retrieve unmasked emails; downloaded files lack retention controls, leaving personal info outside source systems."
 
-Một phát hiện tốt liên hệ được **tài sản, đường truy cập, dữ liệu ảnh hưởng, điều kiện khai thác, mức rủi ro và biện pháp cần sửa**.
+A strong finding links **asset, access path, affected data, exploit condition, severity, and required fix**.
 
-### Bước 4. Yêu cầu kiểm chứng kỹ thuật
+### Step 4. Require technical verification
 
-Kiểm tra một số tình huống dương tính và âm tính: người được phép truy cập đúng trường, người không được phép bị từ chối; luồng hợp lệ giữ metadata cần thiết; không ghi payload vào log khi lỗi; task xóa được thử trên dữ liệu giả lập và có theo dõi đến tất cả nơi liên quan.
+Verify positive and negative cases: authorized users read exact fields while unauthorized users are denied; valid flows keep needed metadata; error paths emit no payloads to logs; deletion tasks are tested on synthetic data and tracked across all relevant locations.
 
-### Bước 5. Ghi phát hiện và xử lý
+### Step 5. Record findings and remediation
 
-Với mỗi phát hiện, ghi severity theo quy ước tổ chức, chứng cứ, owner khắc phục, ngày cần hoàn tất, phương án sửa và tiêu chí nghiệm thu. Rủi ro không thể xử lý trong phạm vi review cần chuyển cấp đúng thẩm quyền. **Không dùng trạng thái “approved” để che những phát hiện chưa được giải quyết.**
+For each finding, record organizational severity, evidence, remediation owner, due date, fix plan, and acceptance criteria. Risks unresolvable within review scope must escalate to competent authority. **Never use "approved" status to hide unresolved findings.**
 
-### Bước 6. Quyết định có phạm vi và theo dõi sau duyệt
+### Step 6. Scoped decision and post-approval tracking
 
-Một review đã duyệt nên gắn với **phiên bản thiết kế và policy cụ thể**. Nếu sau đó thêm trường nhạy cảm, mở rộng bên nhận hoặc đổi retention, phê duyệt cũ có thể không còn bao phủ thay đổi. Tổ chức cần xác định tác nhân kích hoạt rà soát lại và quy trình thu hồi/đóng phê duyệt cũ.
+An approved review should bind to a **specific design and policy version**. If sensitive fields are later added, recipients expanded, or retention changed, old approvals may no longer cover the change. Organizations must define re-review triggers and procedures to revoke/close stale approvals.
 
-## 7. Các trạng thái review và quản lý ngoại lệ
+## 7. Review statuses and exception management
 
-Có thể dùng bộ trạng thái vận hành sau:
+Use an operational state set such as:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `DRAFT` | Yêu cầu mới tạo, chưa đủ hồ sơ |
-| `IN_REVIEW` | Đang kiểm tra rủi ro và bằng chứng |
-| `REQUEST_CHANGES` | Thiếu chứng cứ hoặc cần sửa trước quyết định |
-| `APPROVED` | Các điều kiện bảo mật trong phạm vi đã đánh giá đạt yêu cầu |
-| `APPROVED_WITH_CONDITIONS` | Chỉ được triển khai khi các điều kiện xác định đã được đáp ứng và xác minh theo quy trình |
-| `ESCALATED` | Có quyết định hoặc chấp nhận rủi ro cần cấp có thẩm quyền |
-| `REJECTED` | Đề xuất không được chấp thuận trong phạm vi hiện tại |
-| `EXPIRED` | Bản review hết hiệu lực hoặc thay đổi vượt phạm vi đã phê duyệt |
+| `DRAFT` | Newly created request, incomplete dossier |
+| `IN_REVIEW` | Risk and evidence checks underway |
+| `REQUEST_CHANGES` | Missing evidence or fixes required before decision |
+| `APPROVED` | Security conditions in evaluated scope meet requirements |
+| `APPROVED_WITH_CONDITIONS` | Deployable only once specified conditions are fulfilled and verified per process |
+| `ESCALATED` | Requires decision or risk acceptance from higher authority |
+| `REJECTED` | Proposal not approved in current scope |
+| `EXPIRED` | Review expired or changes exceeded approved scope |
 
-Nếu dùng `APPROVED_WITH_CONDITIONS`, phải xác định các điều kiện **cần hoàn tất trước phát hành** và điều kiện **theo dõi sau phát hành**. Không cho phép tự động triển khai khi vẫn thiếu điều kiện an toàn bắt buộc.
+When using `APPROVED_WITH_CONDITIONS`, distinguish conditions **required before release** from **post-release monitoring** conditions. Never allow automatic launch while mandatory safety conditions remain open.
 
-### 7.1. Risk acceptance khác với approval kỹ thuật
+### 7.1. Risk acceptance differs from technical approval
 
-**Risk acceptance** là việc người có thẩm quyền quyết định chấp nhận rủi ro còn lại trong **phạm vi, thời hạn và điều kiện cụ thể**, với trách nhiệm theo dõi. Security owner có thể đề xuất cách giảm rủi ro hoặc báo mức rủi ro nhưng không mặc định là người có quyền chấp nhận mọi rủi ro.
+**Risk acceptance** is a competent authority's decision to accept residual risk within a **specific scope, timeframe, and conditions**, with monitoring duties. The security owner can propose risk-reduction options or report risk levels, yet is not implicitly empowered to accept every risk.
 
-Ví dụ, hệ thống cũ chưa hỗ trợ xóa một nhóm snapshot ngay lập tức. Có thể cần phương án tạm thời gồm mã hóa, hạn chế quyền, chu kỳ hết hạn, quy trình restore và mốc khắc phục. Việc chấp nhận giải pháp tạm phải có owner và thẩm quyền phù hợp; không được dùng ngoại lệ để miễn trừ nghĩa vụ bắt buộc hoặc che phạm vi dữ liệu không thể kiểm soát.
+For example, a legacy system cannot yet delete one snapshot group immediately. An interim plan may combine encryption, restricted access, rotation expiry, restore procedures, and a remediation deadline. Accepting interim measures requires proper ownership and authority; exceptions must never waive mandatory obligations or mask uncontrollable data scopes.
 
-Mỗi ngoại lệ nên ghi: tài sản, lý do, rủi ro, biện pháp thay thế, người chấp nhận, thời hạn hết hiệu lực, điều kiện theo dõi, kế hoạch khắc phục và trigger đánh giá lại.
+Each exception should record: asset, rationale, risk, compensating controls, acceptor, expiry date, monitoring terms, remediation plan, and re-evaluation triggers.
 
-## 8. Mẫu hồ sơ security owner review
+## 8. Sample security owner review record
 
-Ví dụ YAML sau minh họa một review cho luồng xuất báo cáo. Những giá trị là **giả định phục vụ học tập**, không thể dùng như bằng chứng phê duyệt thực tế.
+The YAML below illustrates a review for a report export flow. Values are **hypothetical for study** and cannot serve as real approval evidence.
 
 ```yaml
 review_id: SEC-REVIEW-REPORT-2026-009
@@ -264,7 +264,7 @@ change_id: CHANGE-ORDER-EXPORT-042
 system: order-platform
 environment: production
 scope:
-  description: Export bao cao doanh thu theo thang cho finance
+  description: Export monthly revenue report for finance
   source_assets:
     - commerce/orders
   output_asset: analytics/monthly-order-summary
@@ -300,17 +300,17 @@ checks:
 findings:
   - id: SEC-FINDING-117
     severity: medium
-    title: Chua co bang chung purge tai output storage
+    title: Missing purge evidence at output storage
     remediation_owner: reporting-team
     status: open
-    acceptance_criteria: Chung minh xoa output theo retention policy
+    acceptance_criteria: Prove output deletion per retention policy
 
 decision:
   status: REQUEST_CHANGES
   reviewer: security-product-owner
   decided_on: "2026-11-30"
   conditions_before_release:
-    - Hoan thanh evidence retention_and_deletion
+    - Complete retention_and_deletion evidence
   expires_on_change: true
 
 evidence_refs:
@@ -319,13 +319,13 @@ evidence_refs:
   - DATA-MAP-ORDER-2026-V4
 ```
 
-Hồ sơ trên cố ý để `retention_and_deletion: pending_evidence` và `status: REQUEST_CHANGES`: có nhiều kiểm tra đã đạt **không đủ** để chấp thuận khi bằng chứng quan trọng vẫn thiếu. Khi sửa xong, reviewer cần xác nhận kết quả, cập nhật trạng thái và lưu lịch sử thay đổi; không xóa phát hiện khỏi audit.
+This record deliberately sets `retention_and_deletion: pending_evidence` and `status: REQUEST_CHANGES`: passing many checks is **insufficient** to approve while key evidence remains missing. Once fixed, the reviewer verifies the result, updates status, and preserves change history; never delete findings from audit records.
 
-Cách liên kết evidence bằng ID giúp hồ sơ review gọn và hạn chế sao chép dữ liệu nhạy cảm. Đường dẫn tài liệu chứng cứ cần quyền truy cập phù hợp.
+Linking evidence by ID keeps review records concise and avoids duplicating sensitive data. Evidence URLs require proper access controls.
 
-## 9. Ví dụ kiểm soát ở cổng chia sẻ dữ liệu
+## 9. Example control at a data sharing gateway
 
-Các hệ thống có thể tích hợp kết quả security review vào quy trình cấp phép chia sẻ hoặc triển khai. Mẫu pseudocode:
+Systems can integrate security review outcomes into sharing or deployment authorization flows. Pseudocode sample:
 
 ```text
 authorizeDataExport(request, actor, destination):
@@ -365,105 +365,105 @@ authorizeDataExport(request, actor, destination):
     auditMetadataOnly(actor.id, asset.id, review.id, "export_allowed")
 ```
 
-Pseudocode mô tả cách **tham chiếu một review có hiệu lực** như một điều kiện trong luồng xuất dữ liệu có rủi ro. Trong hệ thống thật, không phải mọi lần đọc đều phải truy vấn hệ thống quản lý review; có thể phát hành policy đã được phê duyệt xuống các điểm thực thi, kiểm tra phiên bản và thu hồi khi cần.
+This pseudocode illustrates **referencing an active review** as a gate in a risky export flow. In real systems, every read need not query the review system; approved policies can be published to enforcement points, version-checked, and revoked when needed.
 
-Những điểm cần nhớ:
+Key reminders:
 
-- `review_id` hoặc `purpose_id` do client gửi không tự tạo quyền. Backend phải xác minh phạm vi, danh tính và trạng thái chính sách.
-- Một review cho báo cáo tổng hợp **không cấp quyền** xuất danh sách email nguyên bản.
-- Phê duyệt không thay thế kiểm soát runtime. Quyền đọc, masking, giới hạn bản ghi, người nhận và retention vẫn phải được áp dụng.
-- Hệ thống phải xử lý trường hợp review hết hạn, bị thu hồi, thiếu bằng chứng hoặc policy đã đổi: ngăn hành động nằm ngoài phạm vi, đưa về quy trình rà soát.
-- Audit ghi metadata về quyết định và định danh, không ghi payload nhạy cảm.
+- A client-supplied `review_id` or `purpose_id` never grants access on its own. Backend must verify scope, identity, and policy state.
+- A review for an aggregated report **never authorizes** exporting raw email lists.
+- Approval does not replace runtime controls. Read permissions, masking, record boundaries, recipients, and retention must still be enforced.
+- Systems must handle expired/revoked reviews, missing evidence, or changed policies: block out-of-scope actions and route back to review.
+- Audits log decision metadata and identifiers, never sensitive payloads.
 
-## 10. Tình huống thực tế: xuất dữ liệu hỗ trợ sang môi trường thử nghiệm
+## 10. Real-world scenario: exporting support data to test environments
 
-**Bối cảnh:** Một dịch vụ hỗ trợ khách hàng lưu ticket, email, tệp đính kèm và ghi chú tự do. Nhóm phát triển muốn sao chép dữ liệu production vào staging để tái hiện lỗi hiếm gặp. Họ đề xuất “ẩn email trên giao diện” và chỉ cho phép một số kỹ sư truy cập.
+**Context:** A customer support service stores tickets, emails, attachments, and free-text notes. Developers want to copy production data into staging to reproduce a rare bug. They propose "hiding emails in the UI" and allowing only a few engineers access.
 
-Security owner cần đánh giá:
+The security owner must evaluate:
 
-1. **Mục đích:** tái hiện lỗi cụ thể có cần dữ liệu production thật không? Có thể tạo dữ liệu giả lập hoặc trích ra thông tin ít hơn không?
-2. **Phạm vi:** những trường nào được yêu cầu? Có cần nội dung ghi chú tự do hoặc tệp đính kèm chứa dữ liệu nhạy cảm không?
-3. **Nguồn và dòng dữ liệu:** đường export từ production đến staging, nơi tạo file tạm, logs, CI artifacts, snapshot, backup?
-4. **Phân loại và masking:** che ở UI có đảm bảo giá trị thô không tồn tại trong DB staging, trace, log, file dump và tài khoản quản trị không?
-5. **Quyền và môi trường:** quyền kỹ sư, service account, kết nối outbound, quyền của vendor và chính sách giữ dữ liệu?
-6. **Retention:** staging và bản export tạm bị xóa khi nào, ai xác nhận, backup của staging có lưu bản sao không?
-7. **Điều kiện xử lý:** sử dụng dữ liệu thật cho mục đích test có phù hợp các điều kiện đã được vai trò có thẩm quyền đánh giá không?
+1. **Purpose:** does reproducing this bug genuinely require real production data? Can synthetic data be crafted or minimal info extracted?
+2. **Scope:** which fields are required? Are free-text notes or attachments carrying sensitive data truly needed?
+3. **Source and data flow:** export path from production to staging, temp file locations, logs, CI artifacts, snapshots, backups?
+4. **Classification and masking:** does UI hiding ensure raw values don't sit in staging DB, traces, logs, dump files, and admin accounts?
+5. **Permissions and environment:** engineer rights, service accounts, outbound connections, vendor permissions, and retention policies?
+6. **Retention:** when are staging and temp exports deleted, who verifies, and do staging backups hold copies?
+7. **Processing conditions:** does using real data for testing comply with conditions evaluated by competent roles?
 
-**Kết quả review hợp lý khi chưa đủ bằng chứng:** `REQUEST_CHANGES`. Yêu cầu nhóm kỹ thuật thử dữ liệu giả lập trước; nếu vẫn cần dữ liệu production, cung cấp phương án tạo bộ test đã giảm dữ liệu và masking tại nguồn, giới hạn quyền, không ghi payload, retention ngắn, quy trình xóa và chứng cứ kiểm thử. Chỉ đánh giá phê duyệt khi điều kiện cần thiết được xác minh.
+**Reasonable review outcome while evidence is insufficient:** `REQUEST_CHANGES`. Require engineering to try synthetic data first; if production data remains strictly necessary, submit a plan for a minimized, source-masked subset with restricted permissions, no payload logging, short retention, deletion workflow, and verification evidence. Consider approval only once necessary conditions are verified.
 
-Đây là ví dụ cho thấy một câu “đã masking dữ liệu” không thể thay thế việc rà soát **nơi tạo bản sao, ai có quyền và dữ liệu còn tồn tại bao lâu**.
+This example demonstrates why "we masked the data" cannot replace reviewing **where copies are created, who holds access, and how long data persists**.
 
-### 10.1. Tiêu chí nghiệm thu mẫu
+### 10.1. Sample acceptance criteria
 
-| Điều kiện | Kiểm chứng mong đợi |
+| Condition | Expected verification |
 |---|---|
-| Không thu dữ liệu thừa | Export loại bỏ trường không cần để tái hiện lỗi |
-| Dữ liệu còn nhạy cảm được bảo vệ | Kiểm tra dữ liệu lưu thực tế và quyền truy cập, không chỉ UI |
-| Môi trường test bị cô lập | Quyền, mạng và tài khoản dịch vụ đáp ứng cấu hình đã duyệt |
-| Không lộ trong log/trace | Bài test cố ý gây lỗi không đưa dữ liệu nhạy cảm vào observability |
-| Có retention và xóa | TTL/job xóa, xóa file tạm, giám sát backup và kết quả hoàn tất |
-| Có owner và quyết định | Review ID, evidence, điều kiện, người phụ trách và ngày rà soát |
+| No excess data collected | Export drops fields unnecessary for reproducing the bug |
+| Remaining sensitive data protected | Check actual stored data and access rights, not just UI |
+| Test environment isolated | Permissions, network, and service accounts match approved config |
+| No leaks in logs/traces | Deliberate error tests emit no sensitive data into observability |
+| Retention and deletion exist | TTL/deletion jobs, temp file removal, backup monitoring, and completion logs |
+| Owner and decision exist | Review ID, evidence, conditions, owner, and review date |
 
-## 11. Kiểm thử và đo hiệu quả security owner review
+## 11. Testing and measuring security owner review effectiveness
 
-Chỉ số “bao nhiêu request đã được duyệt” không phản ánh chất lượng của cơ chế kiểm soát. Nên đo:
+Counting "how many requests were approved" does not reflect control quality. Measure instead:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ thay đổi nhạy cảm có review trước phát hành | Mức bao phủ checkpoint an ninh |
-| Tỷ lệ review có đủ inventory, purpose, lineage và classification | Chất lượng đầu vào |
-| Tỷ lệ phát hiện có owner, deadline và acceptance criteria | Khả năng khắc phục có trách nhiệm |
-| Số phát hiện quá hạn hoặc bị mở lại | Rủi ro tích tụ và chất lượng xử lý |
-| Số ngoại lệ đã hết hạn nhưng vẫn còn hiệu lực | Nguy cơ chấp nhận rủi ro vô thời hạn |
-| Tỷ lệ kiểm soát đã được thử nghiệm độc lập | Độ tin cậy của bằng chứng |
-| Tỷ lệ thay đổi schema/recipient kích hoạt rà soát lại | Khả năng bám sát hệ thống thật |
-| Thời gian từ phát hiện đến khắc phục/xác minh | Hiệu quả vận hành |
-| Tỷ lệ dữ liệu quá hạn được xóa ở các kho liên quan | Hiệu lực retention, không chỉ tài liệu |
-| Số sự cố lộ dữ liệu qua export/log/test | Phản hồi thực tế về chất lượng kiểm soát |
+| Share of sensitive changes reviewed pre-release | Security checkpoint coverage |
+| Share of reviews with full inventory, purpose, lineage, and classification | Intake quality |
+| Share of findings with owner, deadline, and acceptance criteria | Accountable remediation capability |
+| Overdue or reopened findings | Accumulated risk and fix quality |
+| Expired exceptions still active | Risk of indefinite risk acceptance |
+| Share of controls independently tested | Evidence reliability |
+| Share of schema/recipient changes triggering re-review | Alignment with live systems |
+| Time from finding to fix/verification | Operational efficiency |
+| Share of expired data purged across relevant stores | Retention effectiveness, not just paper policy |
+| Data leak incidents via exports/logs/tests | Real-world feedback on control quality |
 
-Các thử nghiệm quan trọng:
+Critical test cases:
 
-- **Thiếu owner:** tạo yêu cầu review không có data owner hoặc security reviewer, bảo đảm không tự chuyển thành `APPROVED`.
-- **Thiếu bằng chứng:** bỏ kết quả test xóa hoặc redaction trong gói review và xác nhận phát hiện còn mở.
-- **Vượt phạm vi:** dùng review cho báo cáo tổng hợp để export email gốc; hệ thống từ chối.
-- **Sai mục đích:** thay `purpose_id` từ thông báo tài khoản sang marketing mà không qua đánh giá; không cấp quyền mới.
-- **Thêm bên nhận:** sau phê duyệt thêm vendor mới; review cũ không tự bao phủ luồng đó.
-- **Thay đổi schema:** thêm một cột dữ liệu nhạy cảm; bắt buộc đánh giá lại classification và biện pháp bảo vệ.
-- **Ngoại lệ hết hạn:** hết ngày phê duyệt rủi ro tạm thời; hệ thống cảnh báo hoặc chặn theo quy trình.
-- **Log/test:** gây lỗi có payload giả lập chứa trường nhạy cảm; log/trace không giữ giá trị không cần thiết.
-- **Xóa/restore:** thử job xóa và khôi phục backup có bản ghi đã xóa; kiểm tra áp dụng lại quy tắc và ngăn dữ liệu sống lại ngoài chính sách.
-- **Thu hồi review:** hủy một phê duyệt; tác vụ chia sẻ mới theo policy đó không còn được thực hiện.
+- **Missing owner:** create a review request without a data owner or security reviewer; ensure it never auto-transitions to `APPROVED`.
+- **Missing evidence:** omit deletion or redaction test outcomes from the review package and verify findings stay open.
+- **Out-of-scope export:** use an aggregate-report review to export raw emails; system denies.
+- **Wrong purpose:** change `purpose_id` from account notifications to marketing without review; no new access granted.
+- **Added recipient:** add a new vendor post-approval; old review does not automatically cover that flow.
+- **Schema change:** add a sensitive column; force re-evaluation of classification and safeguards.
+- **Expired exception:** pass temporary risk acceptance expiry; system alerts or blocks per workflow.
+- **Logs/tests:** trigger errors with synthetic payloads holding sensitive fields; logs/traces retain no unneeded values.
+- **Deletion/restore:** run deletion jobs and restore backups containing deleted records; test rule re-application and prevent policy-violating resurrection.
+- **Revoked review:** cancel an approval; new sharing tasks under that policy cease executing.
 
-## 12. Sai lầm thường gặp
+## 12. Common mistakes
 
-1. **Duyệt dựa trên mô tả tính năng mà không xem data flow.** Sẽ bỏ sót log, export, backup, test và bên nhận.
-2. **Nhầm review bảo mật với xác nhận toàn bộ điều kiện pháp lý.** Mỗi quyết định cần người có thẩm quyền đúng chức năng.
-3. **Chỉ kiểm tra tài liệu, không kiểm thử hành vi.** Metadata ghi “masked” nhưng API/log vẫn trả email thật.
-4. **Một lần phê duyệt áp dụng mãi mãi.** Schema, mục đích, người nhận, hạ tầng và retention có thể thay đổi.
-5. **Bỏ qua dữ liệu suy diễn và trường tự do.** Có thể tạo ra hoặc vô tình chứa thông tin nhạy cảm cao hơn dự kiến.
-6. **Ghi trạng thái approved khi phát hiện bắt buộc còn mở.** Làm mất ý nghĩa của kiểm soát phát hành.
-7. **Chấp nhận rủi ro không có hạn.** Thiếu người chịu trách nhiệm, thời gian hết hiệu lực và kế hoạch khắc phục.
-8. **Dùng một chữ ký thay cho kiểm soát runtime.** Quản trị phê duyệt chỉ có ý nghĩa khi được nối với policy và enforcement.
-9. **Chỉ yêu cầu sửa ở hệ thống chính.** Các bản sao, log, DLQ, data warehouse, export, test và backup tiếp tục lưu dữ liệu.
-10. **Đưa payload thật vào bằng chứng.** Hồ sơ review trở thành nơi tập trung bí mật và dữ liệu cá nhân không cần thiết.
-11. **Mơ hồ về người chấp nhận rủi ro.** Người review kỹ thuật không nhất thiết có quyền chấp thuận việc vượt ngưỡng rủi ro của tổ chức.
-12. **Không có quy trình rà soát lại sau sự cố.** Những kiểm soát từng được duyệt có thể đã thất bại và cần thay đổi.
+1. **Approving from feature descriptions without checking data flows.** Misses logs, exports, backups, tests, and recipients.
+2. **Confusing security review with confirming all legal conditions.** Each decision requires its properly competent role.
+3. **Inspecting documents only without testing behavior.** Metadata says "masked" while APIs/logs still return real emails.
+4. **One approval lasts forever.** Schemas, purposes, recipients, infrastructure, and retention evolve.
+5. **Ignoring inferred data and free-text fields.** They can generate or inadvertently carry higher-sensitivity info than expected.
+6. **Marking approved while mandatory findings stay open.** Defeats the purpose of release checkpoints.
+7. **Time-unlimited risk acceptance.** Lacks owners, expiry dates, and remediation plans.
+8. **Substituting a signature for runtime controls.** Approval governance has value only when wired to policies and enforcement.
+9. **Requiring fixes only in the primary system.** Copies, logs, DLQs, data warehouses, exports, tests, and backups keep storing data.
+10. **Putting real payloads into evidence.** Review records become unnecessary concentrations of secrets and personal data.
+11. **Ambiguity over who accepts risk.** Technical reviewers do not automatically hold authority to accept breaches of organizational risk thresholds.
+12. **Lacking post-incident re-review workflows.** Previously approved controls may have failed and need adjustment.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-**Bối cảnh:** Một nền tảng quản lý thành viên thu tên, email, số điện thoại, lịch sử giao dịch và ghi chú hỗ trợ. Đội phát triển muốn tạo dashboard phân tích hành vi thành viên, đồng bộ dữ liệu sang một nhà cung cấp BI, bật log request đầy đủ để debug và sao chép cơ sở dữ liệu production sang test để thử pipeline. Data owner nói rằng việc sử dụng này sẽ “giúp nâng cao dịch vụ”, nhưng chưa có mô tả trường dữ liệu tối thiểu hoặc lịch xóa bản sao.
+**Scenario:** A membership platform collects names, emails, phone numbers, transaction history, and support notes. Developers want to build a member behavior analytics dashboard, sync data to a BI provider, enable full request logging for debugging, and copy the production database to test to try the pipeline. The data owner says this use will "help improve service", yet lacks minimum field lists or copy deletion schedules.
 
-Hãy đóng vai security owner và thực hiện:
+Play the role of security owner and:
 
-1. Xác định **tài sản, nguồn thu thập, mục đích, bên nhận, trường nhạy cảm và các bản sao** cần có trong review package.
-2. Chỉ ra ít nhất sáu rủi ro cụ thể từ luồng BI, log request và dữ liệu test; gắn mỗi rủi ro với một kiểm soát hoặc bằng chứng có thể kiểm tra.
-3. Nêu câu hỏi nào thuộc **data owner**, **privacy/legal**, **security owner** và **engineering**, phân biệt người đề xuất xử lý với người chấp nhận rủi ro.
-4. Thiết kế dashboard tối thiểu có thể đạt mục đích thống kê mà không cần xuất email, số điện thoại hoặc ghi chú gốc; đánh giá rủi ro nhóm có ít bản ghi.
-5. Lập bảng gồm `finding_id`, `severity`, `remediation_owner`, `acceptance_criteria`, `status` cho ít nhất ba phát hiện.
-6. Đề xuất quyết định review ban đầu và các điều kiện cần đạt **trước phát hành**. Nếu có yêu cầu ngoại lệ, ghi ai có quyền chấp nhận, phạm vi và ngày hết hiệu lực.
-7. Chọn bốn kiểm thử âm tính: tài khoản sai mục đích, export trường ngoài phạm vi, request gây lỗi có dữ liệu nhạy cảm và truy cập bản sao test sau thời hạn.
-8. Xác định các thay đổi tương lai nào bắt buộc kích hoạt review lại, kể cả thêm cột nhạy cảm, đổi vendor và tăng thời gian lưu.
+1. Identify **assets, collection sources, purposes, recipients, sensitive fields, and copies** needed in the review package.
+2. Pinpoint at least six concrete risks from the BI flow, request logs, and test data; pair each risk with a testable control or evidence item.
+3. State which questions belong to the **data owner**, **privacy/legal**, **security owner**, and **engineering**, distinguishing who proposes handling from who accepts risk.
+4. Design a minimal dashboard achieving statistical goals without exporting raw emails, phone numbers, or notes; evaluate small-cell risks.
+5. Build a table with `finding_id`, `severity`, `remediation_owner`, `acceptance_criteria`, and `status` for at least three findings.
+6. Propose an initial review decision and conditions to meet **before release**. If an exception is requested, state who holds acceptance authority, scope, and expiry date.
+7. Choose four negative tests: wrong-purpose account, out-of-scope field export, error request with sensitive data, and post-expiry test-copy access.
+8. Identify future changes that must trigger re-review, including adding sensitive columns, changing vendors, and extending retention.
 
-**Gợi ý hướng giải:** Với bối cảnh hiện tại, trạng thái phù hợp là `REQUEST_CHANGES` vì mục đích, dữ liệu tối thiểu, quyền chia sẻ và retention chưa được xác định hoặc kiểm chứng đầy đủ. Cần đánh giá tính tương thích của mục đích BI và điều kiện xử lý bởi vai trò có thẩm quyền; nhóm kỹ thuật phải giới hạn dữ liệu export, giảm chi tiết hoặc tổng hợp trước khi chia sẻ, tắt logging payload nhạy cảm, ưu tiên dữ liệu test giả lập và thiết kế purge có chứng cứ. Security owner ghi phát hiện, yêu cầu kiểm thử và phê duyệt trong phạm vi được giao sau khi điều kiện đạt, đồng thời chuyển cấp các rủi ro còn lại vượt thẩm quyền.
+**Solution guide:** Given the current context, the appropriate status is `REQUEST_CHANGES` because purpose, minimal data, sharing permissions, and retention remain insufficiently defined or verified. Purpose compatibility for BI and processing conditions must be assessed by competent roles; engineering must restrict exported fields, reduce granularity or aggregate before sharing, turn off sensitive payload logging, prefer synthetic test data, and design evidenced purges. The security owner records findings, requires tests, approves within delegated scope once conditions pass, and escalates residual risks exceeding authority.
 
-**Ghi nhớ:** *Security owner review* giúp biến các yêu cầu phân loại, tối thiểu hóa và trách nhiệm xử lý dữ liệu thành **một quyết định an ninh có bằng chứng và có người chịu trách nhiệm**. Review phải kiểm tra mục đích đã được xác nhận, data asset, luồng chia sẻ, masking, phân quyền, retention, xóa, log, backup và dữ liệu test. Quyết định phải có phạm vi, điều kiện, phiên bản và cơ chế rà soát lại; khi thiếu chứng cứ hoặc rủi ro vượt thẩm quyền, cần yêu cầu khắc phục hoặc chuyển cấp trước khi triển khai.
+**Remember:** *Security owner review* turns classification, minimization, and data-handling accountability requirements into **an evidenced security decision with an accountable owner**. Reviews must check confirmed purposes, data assets, sharing flows, masking, authorization, retention, deletion, logs, backups, and test data. Decisions must carry scope, conditions, versions, and re-review mechanisms; when evidence is missing or risk exceeds authority, require remediation or escalate before deployment.

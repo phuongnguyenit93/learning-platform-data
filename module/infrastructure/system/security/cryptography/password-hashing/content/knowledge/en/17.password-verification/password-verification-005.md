@@ -1,77 +1,77 @@
-# Kiểm tra định dạng đầu vào khi xác minh mật khẩu
+# Input format validation during password verification
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-Trong một hệ thống đăng nhập, **kiểm tra định dạng đầu vào** (*input format validation*) là bước xác nhận rằng dữ liệu được đưa vào quy trình xác minh mật khẩu có **kiểu, cấu trúc, cách mã hóa và kích thước hợp lệ** trước khi thực hiện các thao tác tốn tài nguyên hoặc nhạy cảm về bảo mật. Bước này **không đồng nghĩa** kiểm tra mật khẩu đúng hay sai, cũng không có nhiệm vụ đánh giá lại độ mạnh của một mật khẩu người dùng đã đặt từ trước.
+In a login system, **input format validation** is the step of confirming that data entering the password verification workflow has a **valid type, structure, encoding, and size** before executing resource-intensive or security-sensitive operations. This step **does not mean** checking whether the password is right or wrong, nor is its job to re-evaluate the strength of a password a user previously set.
 
-Bài **“Kiểm tra định dạng đầu vào”** thuộc chương **Xác minh mật khẩu**, trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module hướng tới lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt và PBKDF2; thực hành dùng salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ luồng đăng nhập. Kiểm tra định dạng là lớp bảo vệ cần thiết để các password KDF được gọi **đúng dữ liệu, đúng thuật toán và trong ngân sách tài nguyên cho phép**.
+The lesson **"Input format validation"** belongs to the **Password Verification** chapter in the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module aims at storing and verifying passwords safely against offline guessing; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; practicing salt usage, cost tuning, hash upgrades, and securing login flows. Format validation is a necessary safeguard so password KDFs are invoked with **valid data, the right algorithm, and within the allowed resource budget**.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **kiểm tra cấu trúc request**, **kiểm tra biểu diễn mật khẩu**, **kiểm tra password hash record** và **xác minh mật mã**.
-- Giải thích vì sao không được tự ý `trim`, cắt bớt, đổi chữ hoa/thường hoặc chuẩn hóa Unicode không nhất quán trên mật khẩu.
-- Kiểm tra kiểu dữ liệu, UTF-8, chiều dài byte và giới hạn kích thước request trước khi chạy KDF.
-- Nhận diện record Argon2id/bcrypt/scrypt/PBKDF2 bị lỗi hoặc có tham số chi phí quá lớn.
-- Phân biệt lỗi định dạng, lỗi thông tin xác thực và lỗi tài nguyên, đồng thời tránh lộ sự tồn tại của tài khoản.
-- Thực hiện ví dụ Python kiểm tra đầu vào và xác minh Argon2id theo tập tham số được cho phép.
+- Distinguish **request structure validation**, **password representation validation**, **password hash record validation**, and **cryptographic verification**.
+- Explain why you must not arbitrarily `trim`, truncate, change case, or inconsistently Unicode-normalize passwords.
+- Validate data types, UTF-8, byte length, and request size limits before running a KDF.
+- Detect corrupted Argon2id/bcrypt/scrypt/PBKDF2 records or records with oversized cost parameters.
+- Distinguish format errors, credential errors, and resource errors, while avoiding leaking account existence.
+- Implement a Python example validating inputs and verifying Argon2id against an allowed parameter set.
 
-## 2. Hai nguồn đầu vào cần được kiểm soát
+## 2. Two input sources requiring control
 
-Khi người dùng gửi yêu cầu đăng nhập, có ít nhất **hai nhóm dữ liệu** đi đến bộ xác minh:
+When a user submits a login request, at least **two groups of data** reach the verifier:
 
-1. **Dữ liệu request do người dùng gửi:** định danh tài khoản và mật khẩu, thường nằm trong body HTTPS đã được parse từ JSON hoặc form.
-2. **Password hash record lấy từ kho lưu trữ:** chuỗi hoặc cấu trúc chứa thuật toán, salt, tham số work factor và kết quả dẫn xuất. Dù lấy từ database nội bộ, record vẫn có thể bị hỏng, sai định dạng hoặc bị chỉnh sửa.
+1. **User-submitted request data:** account identifier and password, usually inside an HTTPS body parsed from JSON or form data.
+2. **Password hash record fetched from storage:** string or structure containing the algorithm, salt, work factor parameters, and derived output. Even when fetched from an internal database, a record can still be corrupted, malformed, or tampered with.
 
 ```mermaid
 flowchart TD
-    A["HTTPS login request"] --> B["Giới hạn body, parse và kiểm tra schema"]
-    B --> C{"Kiểu dữ liệu, UTF-8, kích thước hợp lệ?"}
-    C -- "Không" --> X["Từ chối theo chính sách lỗi request"]
-    C -- "Có" --> D["Tra cứu tài khoản theo định danh đã xử lý riêng"]
-    D --> E["Đọc password hash record"]
-    E --> F{"Thuật toán, salt, cost và format được hỗ trợ?"}
-    F -- "Không" --> Y["Từ chối an toàn, ghi lỗi nội bộ"]
-    F -- "Có" --> G["Verify bằng KDF, salt và cost của record"]
-    G --> H{"Mật khẩu khớp?"}
-    H -- "Không" --> I["Lỗi xác thực chung, rate limit"]
-    H -- "Có" --> J["Chính sách tài khoản, MFA, quản lý phiên"]
+    A["HTTPS login request"] --> B["Bound body, parse, and validate schema"]
+    B --> C{"Valid data types, UTF-8, and sizes?"}
+    C -- "No" --> X["Reject per request error policy"]
+    C -- "Yes" --> D["Look up account by separately processed identifier"]
+    D --> E["Read password hash record"]
+    E --> F{"Algorithm, salt, cost, and format supported?"}
+    F -- "No" --> Y["Reject safely, log internal error"]
+    F -- "Yes" --> G["Verify with record's KDF, salt, and cost"]
+    G --> H{"Password matches?"}
+    H -- "No" --> I["Generic auth error, rate limit"]
+    H -- "Yes" --> J["Account policy, MFA, session management"]
 ```
 
-**Không nên tin hoàn toàn một trong hai nguồn.** Request có thể chứa số, mảng, đối tượng lồng nhau hoặc chuỗi rất dài; record có thể chứa work factor cực lớn làm hết RAM/CPU. Ngược lại, quá trình kiểm tra cũng không được tùy tiện **sửa đổi mật khẩu** khiến một mật khẩu hợp lệ trở thành mật khẩu khác.
+**Never blindly trust either source.** Requests can contain numbers, arrays, nested objects, or huge strings; records can contain gigantic work factors that exhaust RAM/CPU. Conversely, validation must never arbitrarily **alter the password** and turn a valid password into a different one.
 
-| Nhóm kiểm tra | Ví dụ câu hỏi | Hành động đúng |
+| Validation group | Example questions | Right action |
 | --- | --- | --- |
-| **Cấu trúc request** | Body có đúng loại nội dung, JSON hợp lệ, trường `password` là chuỗi? | Từ chối request sai cấu trúc; không chuyển đối tượng thành chuỗi. |
-| **Kích thước** | Body hoặc mật khẩu có vượt mức tài nguyên cho phép? | Chặn trước thao tác cấp phát lớn và trước khi gọi KDF. |
-| **Biểu diễn mật khẩu** | Chuỗi UTF-8 có hợp lệ và giữ đúng các byte theo chính sách ban đầu? | Chuyển mã nhất quán; không tự `trim`, lowercase hoặc cắt âm thầm. |
-| **Định danh tài khoản** | Tên đăng nhập/email có thuộc dạng được hỗ trợ? | Áp dụng quy tắc định danh **riêng**, không áp dụng lên mật khẩu. |
-| **Password hash record** | Scheme, phiên bản, salt, tag và cost có thuộc cấu hình cũ được hỗ trợ? | Kiểm tra giới hạn trước khi chạy KDF; từ chối record lỗi. |
-| **Xác minh** | Mật khẩu ứng viên có tạo kết quả khớp record? | Dùng API `verify` hoặc phép so sánh digest an toàn. |
+| **Request structure** | Does body have the right content type, valid JSON, and string `password` field? | Reject malformed requests; never coerce objects into strings. |
+| **Size** | Does the body or password exceed allowed resource bounds? | Block before large allocations and before calling KDFs. |
+| **Password representation** | Is the UTF-8 string valid and preserving exact bytes per original policy? | Encode consistently; never silently `trim`, lowercase, or truncate. |
+| **Account identifier** | Does the username/email fit a supported form? | Apply identifier rules **separately**, never onto the password. |
+| **Password hash record** | Do scheme, version, salt, tag, and cost match a supported legacy or current config? | Enforce bounds before running KDFs; reject corrupted records. |
+| **Verification** | Does the candidate password yield a result matching the record? | Use `verify` API or safe digest comparison. |
 
-## 3. Kiểm tra định dạng request đăng nhập
+## 3. Validating login request format
 
-### 3.1. Giới hạn từ rìa hệ thống
+### 3.1. Limits at the system edge
 
-Các giới hạn có hiệu quả nhất khi được áp dụng **trước** khi request có thể tiêu tốn nhiều tài nguyên:
+Limits are most effective when applied **before** a request can consume significant resources:
 
-- **HTTPS/TLS** cho kênh chứa thông tin xác thực; không đưa mật khẩu vào URL hoặc query string.
-- **Giới hạn kích thước HTTP body** tại gateway/web server và tại ứng dụng; một body rất lớn không nên được parse hoặc lưu đầy đủ vào bộ nhớ trước khi kiểm tra.
-- **Loại nội dung được hỗ trợ** như `application/json` hoặc `application/x-www-form-urlencoded`; triển khai rõ cách xử lý charset, trường lặp và request lỗi.
-- **Giới hạn độ sâu JSON, số trường và số phần tử** theo khả năng framework; không nhận dữ liệu lồng nhau vô hạn vào endpoint đăng nhập.
-- **Chỉ cho phép phương thức/đường dẫn đã định nghĩa**. Endpoint đăng nhập không cần chấp nhận request với nội dung bất kỳ.
+- **HTTPS/TLS** for channels carrying credentials; never place passwords in URLs or query strings.
+- **HTTP body size limits** at the gateway/web server and application; huge bodies must not be parsed or buffered completely into memory before checking.
+- **Supported content types** such as `application/json` or `application/x-www-form-urlencoded`; define clear handling for charsets, duplicate fields, and malformed requests.
+- **JSON depth, field count, and element count limits** per framework capabilities; never accept unbounded nested payloads on the login endpoint.
+- **Allow only defined methods/paths.** The login endpoint does not need to accept arbitrary payloads.
 
-Ví dụ body hợp lệ theo một API minh họa:
+Example valid body for an illustrative API:
 
 ```json
 {
   "account": "member@example.test",
-  "password": "  mật khẩu minh họa 🔐  "
+  "password": "  sample password 🔐  "
 }
 ```
 
-Trong ví dụ trên, các dấu cách đầu/cuối thuộc **giá trị mật khẩu**. Nếu chính sách xác minh của hệ thống từ đầu coi chúng là ký tự mật khẩu, backend phải **giữ nguyên**; không được xóa chỉ vì giao diện muốn “làm sạch” dữ liệu.
+In this example, leading/trailing spaces are part of the **password value**. If the system's verification policy originally treats them as password characters, the backend must **preserve them unchanged**; never strip them just because the UI wants to "clean" input.
 
-Ví dụ body **sai kiểu**:
+Example **wrong-type** body:
 
 ```json
 {
@@ -80,91 +80,91 @@ Ví dụ body **sai kiểu**:
 }
 ```
 
-Backend không nên chuyển đối tượng thành chuỗi kiểu `"[object Object]"`, `"{'value': 'guess'}"` hoặc gọi `str(password)` một cách mù quáng. Tương tự, `null`, `true`, số hoặc mảng không phải giá trị mật khẩu dạng chuỗi theo hợp đồng API.
+The backend must not coerce objects into strings like `"[object Object]"`, `"{'value': 'guess'}"`, or blindly call `str(password)`. Likewise, `null`, `true`, numbers, or arrays are not string password values under the API contract.
 
-### 3.2. Tách riêng quy tắc định danh và mật khẩu
+### 3.2. Separate identifier rules from password rules
 
-Định danh tài khoản có thể có quy tắc sản phẩm riêng, như so khớp email không phân biệt hoa/thường ở miền, hoặc chuẩn hóa username theo chính sách đăng ký. **Không sao chép quy tắc đó sang trường mật khẩu**.
+Account identifiers may have product-specific rules, such as case-insensitive email domain matching or username normalization per signup policy. **Never copy those rules onto the password field.**
 
-| Xử lý dữ liệu | Định danh tài khoản | Mật khẩu |
+| Data operation | Account identifier | Password |
 | --- | --- | --- |
-| Loại bỏ khoảng trắng đầu/cuối | Có thể thuộc chính sách định danh, nếu được định nghĩa rõ và nhất quán. | **Không tự động**: khoảng trắng có thể là ký tự mật khẩu. |
-| Chuyển chữ hoa thành thường | Có thể áp dụng theo hệ thống account. | **Không**; mật khẩu có phân biệt chữ hoa/thường. |
-| Chuẩn hóa Unicode | Nếu có, phải nhất quán với cách tạo/tra cứu account. | Chỉ áp dụng khi **chính sách password gốc** quy định và dùng cùng cách ở lúc tạo/verify. |
-| Giới hạn chiều dài | Cần chống DoS và phù hợp cơ sở dữ liệu định danh. | Cần chặn đầu vào cực lớn nhưng không bí mật làm thay đổi mật khẩu đã tồn tại. |
-| Log giá trị gốc | Hạn chế theo phân loại dữ liệu cá nhân. | **Không log** mật khẩu trong mọi trường hợp. |
+| Strip leading/trailing whitespace | May belong to identifier policy if clearly defined and consistent. | **Never automatically**: spaces can be password characters. |
+| Convert uppercase to lowercase | May apply per account system. | **No**; passwords are case-sensitive. |
+| Unicode normalization | If used, must match account creation/lookup. | Apply only when **original password policy** mandates it, identically at creation and verify. |
+| Length limits | Needed against DoS and to match identifier DB schema. | Must block huge inputs without secretly altering existing passwords. |
+| Logging raw value | Restricted per personal data classification. | **Never log** passwords under any circumstance. |
 
-Không dùng giá trị mật khẩu đã bị thay đổi để thử lại nhiều quy tắc theo cách tùy hứng, ví dụ thử cả bản `trim`, bản lowercase và bản gốc để “tăng tỷ lệ đăng nhập thành công”. Điều đó có thể vô tình làm **nhiều mật khẩu khác nhau trở nên tương đương**, mở rộng tập giá trị được chấp nhận và gây khó khăn khi migration.
+Never retry multiple ad-hoc mutations of a submitted password—such as testing `trim`, lowercase, and raw versions—to "improve login success rates." Doing so can inadvertently make **multiple distinct passwords equivalent**, expanding the accepted input space and complicating migration.
 
-## 4. Biểu diễn mật khẩu: ký tự, byte và Unicode
+## 4. Password representation: characters, bytes, and Unicode
 
-### 4.1. Một ký tự không nhất thiết là một byte
+### 4.1. One character is not necessarily one byte
 
-Mật khẩu có thể chứa Unicode. Độ dài đếm theo **ký tự** hoặc **code point** và độ dài **byte UTF-8** là hai đại lượng khác nhau:
+Passwords can contain Unicode. Length measured by **characters** or **code points** differs from **UTF-8 byte** length:
 
-| Ví dụ | Số code point trong ví dụ | Độ dài UTF-8 | Ý nghĩa |
+| Example | Code points in example | UTF-8 byte length | Meaning |
 | --- | ---: | ---: | --- |
-| `abc` | 3 | 3 byte | Ký tự ASCII thường chiếm 1 byte. |
-| `đ` | 1 | 2 byte | Ký tự có dấu có thể chiếm nhiều byte. |
-| `🔐` | 1 | 4 byte | Emoji thường chiếm nhiều byte UTF-8. |
-| `é` (chữ `e` + dấu kết hợp) | 2 | 3 byte | Có thể hiển thị giống một ký tự đã ghép. |
+| `abc` | 3 | 3 bytes | ASCII characters typically occupy 1 byte. |
+| `đ` | 1 | 2 bytes | Accented characters can occupy multiple bytes. |
+| `🔐` | 1 | 4 bytes | Emojis typically occupy multiple UTF-8 bytes. |
+| `é` (`e` + combining mark) | 2 | 3 bytes | May render identically to a precomposed character. |
 
-Với một số nền tảng, hàm lấy độ dài chuỗi có thể đếm đơn vị UTF-16 thay vì code point. Vì vậy, cần hiểu chính xác thư viện và framework đang giới hạn **đơn vị nào**. Một ví dụ quan trọng là nhiều triển khai bcrypt chỉ xử lý **72 byte đầu vào**, không phải 72 “chữ” Unicode; không bao giờ áp dụng cắt âm thầm để ép vừa giới hạn.
+On some platforms, string length functions count UTF-16 code units rather than code points. Therefore, know precisely **which unit** your libraries and frameworks constrain. A key example is that many bcrypt implementations process only the **first 72 input bytes**, not 72 Unicode "letters"; never apply silent truncation to fit a limit.
 
-### 4.2. Có nên chuẩn hóa Unicode trước khi verify?
+### 4.2. Should Unicode be normalized before verification?
 
-Unicode cho phép những chuỗi byte khác nhau hiển thị gần giống nhau. Ví dụ:
+Unicode allows distinct byte sequences to render nearly identically. For example:
 
 ```text
-Chuỗi 1: "é"         -> một code point được ghép sẵn
-Chuỗi 2: "e" + "◌́"  -> chữ e rồi dấu kết hợp
+String 1: "é"         -> one precomposed code point
+String 2: "e" + "◌́"  -> letter e followed by combining acute accent
 ```
 
-Nếu hệ thống tạo password hash từ **byte UTF-8 nguyên trạng**, hai chuỗi này có thể cho hai hash khác nhau. Một sản phẩm có thể lựa chọn quy tắc chuẩn hóa Unicode được nghiên cứu (chẳng hạn NFC) theo chuẩn và chính sách áp dụng, nhưng phải dùng **cùng quy tắc lúc tạo, lúc verify và trong mọi client/server liên quan**.
+If a system creates password hashes from **raw UTF-8 bytes**, these two strings can yield two different hashes. A product may adopt a well-researched Unicode normalization rule (such as NFC) per applicable standards and policies, yet it must apply **the exact same rule at creation, verification, and across all relevant clients/servers**.
 
-**Không tự thêm chuẩn hóa vào một hệ thống đã có mật khẩu cũ** nếu lịch sử tạo hash không chuẩn hóa, vì người dùng có thể không đăng nhập được. Cũng không tự loại dấu, bỏ ký tự vô hình hay biến đổi mật khẩu thành ASCII để “dễ xử lý”. Nếu cần migration quy tắc biểu diễn, phải thiết kế phiên bản verifier và cách chuyển đổi an toàn sau khi xác minh đúng với quy tắc cũ.
+**Never retroactively add normalization to a system holding legacy passwords** if hash creation historically did not normalize, or users may be locked out. Nor should you strip accents, drop invisible characters, or fold passwords to ASCII to "simplify handling." If representation rules must migrate, design verifier versioning and safe conversion after verifying accurately under the old rule.
 
-### 4.3. Khoảng trắng và ký tự điều khiển
+### 4.3. Whitespace and control characters
 
-- `"secret"`, `" secret"`, `"secret "` và `"secret\n"` là những chuỗi khác nhau nếu chính sách lưu mật khẩu phân biệt các ký tự đó.
-- Không tự gọi `strip()`/`trim()`, `replace("\n", "")` hoặc xóa ký tự không hiển thị ở một phía mà không làm tương tự theo quy tắc đã định khi tạo hash.
-- Nếu ứng dụng có chính sách **từ chối** một loại ký tự điều khiển vì lý do vận hành, cần định nghĩa và kiểm thử chính sách đó ở **lúc đặt mật khẩu và xác minh**, không sửa âm thầm đầu vào.
-- Không cắt mật khẩu thành chuỗi rỗng hoặc giá trị mặc định nếu parsing gặp byte/chuỗi không hợp lệ; phải từ chối có kiểm soát.
+- `"secret"`, `" secret"`, `"secret "`, and `"secret\n"` are distinct strings if password storage policy distinguishes those characters.
+- Never unilaterally call `strip()`/`trim()`, `replace("\n", "")`, or remove non-printable characters on one side without following the exact rule defined at hash creation.
+- If an application has a policy **rejecting** a class of control characters for operational reasons, define and test that policy at **password creation and verification**, without silently editing inputs.
+- Never truncate a password to an empty string or default value if parsing encounters invalid bytes/strings; reject in a controlled way.
 
-Nên hỗ trợ thao tác **dán mật khẩu** và trình quản lý mật khẩu. Không đặt quy tắc giới hạn tùy tiện quá ngắn khiến các passphrase dài hoặc mật khẩu ngẫu nhiên không thể sử dụng.
+Support **pasting passwords** and password managers. Avoid arbitrary short length limits that block long passphrases or randomly generated passwords.
 
-## 5. Giới hạn chiều dài: bảo vệ tài nguyên mà không phá tương thích
+## 5. Length limits: protecting resources without breaking compatibility
 
-Mật khẩu cần đủ dài và hệ thống nên hỗ trợ passphrase, nhưng vẫn có lý do để đặt một **giới hạn trên đủ rộng** để tránh việc một request cực lớn ép backend cấp phát/encode dữ liệu hoặc thực hiện KDF ngoài ngân sách.
+Passwords should be sufficiently long and systems should support passphrases, yet there are still valid reasons to enforce a **generous upper bound** so a massive request cannot force the backend to allocate/encode huge payloads or execute KDF work beyond budget.
 
-Một chính sách minh họa là:
+An illustrative policy:
 
-- Giới hạn body ở gateway trước khi parse, tùy đặc thù API.
-- Giữ nguyên giá trị trường `password`, không `trim` hoặc tự cắt.
-- Giới hạn **số byte UTF-8** của password ở một ngưỡng sản phẩm đã công bố, ví dụ **1.024 byte** trong đoạn mã minh họa bên dưới. Đây **không phải** ngưỡng bắt buộc hay khuyến nghị cố định cho mọi sản phẩm.
-- Tại **đăng ký/đổi mật khẩu**, đánh giá các điều kiện tạo mật khẩu (độ dài tối thiểu, kiểm tra mật khẩu đã lộ) theo chính sách và hướng dẫn hiện hành.
-- Tại **đăng nhập**, không bất ngờ áp dụng quy tắc tạo mật khẩu mới làm các mật khẩu cũ hợp lệ không thể xác minh; quy trình chuyển đổi cần được thiết kế riêng.
+- Limit HTTP body size at the gateway before parsing, tailored to the API.
+- Preserve the `password` field verbatim, without `trim` or truncation.
+- Cap **UTF-8 byte length** of the password at a published product threshold, e.g., **1,024 bytes** in the sample code below. This is **not** a mandatory limit or universal recommendation for all products.
+- At **registration/password change**, enforce password creation rules (minimum length, breached-password checks) per current policy and guidance.
+- At **login**, avoid suddenly enforcing new creation rules that render valid legacy passwords unverifiable; design a separate migration path.
 
-**Giới hạn byte phải được áp dụng trước KDF**, nhưng nhớ rằng request parser đã có thể tiêu thụ tài nguyên nếu body không bị chặn ở tầng trước. Trong hệ thống nhiều thuật toán, một mật khẩu dài hợp lệ theo Argon2id có thể gặp vấn đề tương thích với một số phiên bản bcrypt; cần xử lý theo chính sách và kế hoạch nâng cấp đã định, không cắt đầu vào một cách lặng lẽ.
+**Byte limits must run before KDF**, while noting that the request parser may already consume resources if oversized bodies are not blocked upstream. In multi-algorithm systems, a long password valid under Argon2id may hit compatibility issues with some bcrypt versions; handle per defined policy and upgrade plans rather than silently truncating input.
 
-## 6. Ví dụ Python: kiểm tra payload mà không làm biến đổi mật khẩu
+## 6. Python example: validating payload without mutating the password
 
-Đoạn mã dưới đây mô phỏng lớp nhận request **sau khi JSON đã được parse**, không thay thế kiểm soát HTTP body, content-type, TLS hay schema của framework. Ngưỡng kích thước chỉ là **ví dụ để học**. Việc lựa chọn giới hạn cho hệ thống thật cần kiểm tra tương thích với các mật khẩu đã lưu và các phiên bản client.
+The snippet below simulates the request-receiving layer **after JSON parsing**; it does not replace HTTP body, content-type, TLS, or framework schema controls. Size thresholds are **educational examples**. Picking limits for real systems requires compatibility checks against stored passwords and client versions.
 
 ```python
 class InputFormatError(ValueError):
     pass
 
 
-MAX_ACCOUNT_BYTES = 320   # Giá trị minh họa, không phải giới hạn email chuẩn.
-MAX_PASSWORD_BYTES = 1024  # Giới hạn sản phẩm minh họa, đủ rộng cho passphrase.
+MAX_ACCOUNT_BYTES = 320   # Illustrative value, not a standard email limit.
+MAX_PASSWORD_BYTES = 1024  # Illustrative product limit, roomy enough for passphrases.
 
 
 def validate_login_payload(payload: object) -> tuple[str, str]:
     if type(payload) is not dict:
         raise InputFormatError("Invalid request shape")
 
-    # Hai trường bắt buộc; quy tắc cho phép thêm trường tùy API.
+    # Two required fields; extra fields allowed/disallowed per API contract.
     account = payload.get("account")
     password = payload.get("password")
 
@@ -183,62 +183,62 @@ def validate_login_payload(payload: object) -> tuple[str, str]:
     if len(password_bytes) > MAX_PASSWORD_BYTES:
         raise InputFormatError("Password exceeds size limit")
 
-    # Không strip(), lower(), tự đổi Unicode hoặc cắt password.
-    # Hàm lookup account có thể xử lý định danh theo chính sách riêng.
+    # No strip(), lower(), automatic Unicode change, or password truncation.
+    # Account lookup may process the identifier per its own policy.
     return account, password
 
 
 value = {
     "account": "member@example.test",
-    "password": "  có dấu và 🔐  ",
+    "password": "  accented and 🔐  ",
 }
 account, password = validate_login_payload(value)
-assert password == value["password"]  # Giữ nguyên khoảng trắng và Unicode
+assert password == value["password"]  # Preserves whitespace and Unicode
 ```
 
-Một số lựa chọn trong ví dụ cần được phân biệt:
+Key choices to note in the example:
 
-- `type(password) is str` loại cả boolean, số, danh sách và đối tượng lồng nhau; không ép kiểu tự động.
-- `encode("utf-8", errors="strict")` phát hiện chuỗi không thể biểu diễn đúng bằng UTF-8 (chẳng hạn surrogate đứng lẻ trong một số trường hợp parser).
-- `len(password_bytes)` đo **byte UTF-8**, không phải số đơn vị hiển thị. Phần `password` trả về **vẫn nguyên văn**.
-- Không có điều kiện **độ dài tối thiểu** tại đăng nhập trong ví dụ. Việc chặn mật khẩu yếu thuộc quy trình tạo/đổi và xử lý migration, không phải lý do mặc nhiên từ chối mọi mật khẩu lịch sử.
-- Code chưa kiểm tra định dạng email hoặc account canonicalization; đó là quy tắc khác, tùy hệ thống.
+- `type(password) is str` rejects booleans, numbers, lists, and nested objects; no automatic type coercion.
+- `encode("utf-8", errors="strict")` catches strings unrepresentable in valid UTF-8 (such as lone surrogates in certain parser cases).
+- `len(password_bytes)` measures **UTF-8 bytes**, not display units. The returned `password` remains **verbatim**.
+- There is no **minimum length** check at login in this example. Blocking weak passwords belongs to creation/change and migration handling, not blindly rejecting all historical passwords.
+- The code does not check email syntax or account canonicalization; those follow separate system-specific rules.
 
-**Không trả các thông báo chi tiết ở ví dụ ra trực tiếp cho người dùng** nếu chúng có thể lộ hành vi nội bộ. Endpoint có thể phân biệt lỗi request sai schema và thông tin xác thực không đúng ở mức HTTP theo thiết kế API, nhưng mọi phản hồi về việc tài khoản có tồn tại, bị khóa hoặc mật khẩu đúng/sai cần được cân nhắc để tránh enumeration.
+**Never return detailed messages from the example directly to users** if they could expose internal behavior. An endpoint may distinguish schema errors from invalid credentials at the HTTP layer per API design, yet responses revealing whether an account exists, is locked, or whether a password matched must be carefully controlled to prevent enumeration.
 
-## 7. Kiểm tra định dạng password hash record trước KDF
+## 7. Validating password hash record format before KDF
 
-Ngoài dữ liệu nhập của người dùng, một phần rất quan trọng của “kiểm tra đầu vào” là **record xác minh đã lưu**. Record có thể tự mô tả thuật toán và chi phí, ví dụ:
+Beyond user-submitted data, a crucial part of "input validation" is the **stored verification record**. Records can self-describe algorithm and cost, for instance:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt_b64>$<hash_b64>
 ```
 
-Đây là mẫu cấu trúc **không phải hash hợp lệ**; dấu ngoặc nhọn chỉ giữ chỗ. Verifier phải nhận diện format và giới hạn mọi giá trị có thể ảnh hưởng đến tính toán.
+This is a structural template, **not a valid hash**; angle brackets denote placeholders. The verifier must validate the format and bound every value that could affect computation.
 
-| Định dạng | Các trường phải được kiểm soát | Rủi ro khi thiếu kiểm tra |
+| Format | Fields that must be checked | Risk if unchecked |
 | --- | --- | --- |
-| **Argon2id PHC** | Tên biến thể, `v`, `m,t,p`, salt, tag và chiều dài dữ liệu. | `m` quá lớn có thể gây cấp phát RAM ngoài ngân sách; `t` cao gây chờ lâu. |
-| **bcrypt MCF** | Prefix biến thể, cost hợp lệ, encoding salt/hash. | Cost quá lớn gây tiêu thụ CPU; parser sai prefix gây lỗi tương thích. |
-| **scrypt record** | Scheme/schema, `N,r,p`, salt, `dklen`, digest. | Tham số có thể buộc CPU/RAM chạy quá tải. |
-| **PBKDF2-HMAC record** | PRF, iterations, salt, `dklen`, digest. | Iteration count cực lớn có thể làm cạn CPU; nhầm SHA-256 với SHA-512 dẫn đến kết quả sai. |
+| **Argon2id PHC** | Variant name, `v`, `m,t,p`, salt, tag, and data lengths. | Huge `m` can trigger out-of-budget RAM allocation; high `t` causes long stalls. |
+| **bcrypt MCF** | Variant prefix, valid cost, salt/hash encoding. | Excessive cost exhausts CPU; wrong prefix parsing breaks compatibility. |
+| **scrypt record** | Scheme/schema, `N,r,p`, salt, `dklen`, digest. | Parameters can force CPU/RAM overload. |
+| **PBKDF2-HMAC record** | PRF, iterations, salt, `dklen`, digest. | Huge iteration counts can exhaust CPU; confusing SHA-256 with SHA-512 causes wrong results. |
 
-Không xem record từ DB là “luôn đúng” chỉ vì nó được tạo bởi ứng dụng: quá trình migration, thao tác thủ công, sự cố dữ liệu hoặc kẻ tấn công sửa DB đều có thể tạo dữ liệu không hợp lệ.
+Do not assume a DB record is "always valid" just because the application created it: migrations, manual edits, data corruption, or DB tampering can all introduce invalid data.
 
-### Các nguyên tắc bắt buộc tại ranh giới record
+### Mandatory rules at the record boundary
 
-1. **Giới hạn chiều dài record trước parse**, không nhận chuỗi nhiều megabyte chỉ vì cột database dùng `TEXT`.
-2. **Allowlist thuật toán và phiên bản** còn được phép xác minh. Record không nhận diện được phải **fail closed**, không fallback sang MD5, SHA-1 hay SHA-256 nhanh.
-3. **Giới hạn tham số chi phí trước khi chạy KDF**: chỉ cho phép các profile đã được phê duyệt hoặc một miền giới hạn rõ ràng có lưu lịch sử cấu hình.
-4. **Kiểm tra cách mã hóa và kích thước salt/hash** theo định dạng và thư viện; Base64 lỗi không được biến thành byte im lặng.
-5. **Xác minh bằng cấu hình của record cũ**, không bằng cấu hình dùng để tạo record mới. Các profile cũ hợp lệ phải tiếp tục được đọc trong giai đoạn migration.
-6. **Phân loại lỗi nội bộ**: record sai cấu trúc/chi phí khác với mật khẩu không khớp, dù client có thể nhận thông báo chung.
+1. **Bound record length before parsing**, never ingesting multi-megabyte strings simply because a DB column is `TEXT`.
+2. **Allowlist algorithms and versions** permitted for verification. Unrecognized records must **fail closed**, never falling back to MD5, SHA-1, or fast SHA-256.
+3. **Bound cost parameters before running KDF**: permit only approved profiles or explicit ranges preserving historical configurations.
+4. **Validate encoding and salt/hash sizes** per format and library; malformed Base64 must never silently decode into bytes.
+5. **Verify using the old record's configuration**, not the configuration used to create new records. Valid legacy profiles must remain readable during migration.
+6. **Classify errors internally**: malformed/over-cost records differ from password mismatches, even if the client receives a generic message.
 
-Nếu validator chỉ cho phép profile mới, nó có thể làm những tài khoản còn hash cũ bị từ chối. Vì vậy allowlist cần bao gồm **những cấu hình legacy đã được kiểm chứng**, đồng thời có kế hoạch rehash hoặc đặt lại mật khẩu cho tài khoản không còn được hỗ trợ.
+If a validator permits only the newest profile, it can lock out accounts holding old hashes. Allowlists must therefore include **vetted legacy configurations**, paired with a rehash or password-reset plan for unsupported accounts.
 
-## 8. Ví dụ: preflight Argon2id record trước khi xác minh
+## 8. Example: preflighting an Argon2id record before verification
 
-Với hệ thống mới hỗ trợ Argon2id, API cấp cao `argon2-cffi` có thể quản lý salt và tham số từ chuỗi PHC. Đoạn mã sau minh họa một **validator có chủ đích rất hẹp**: chỉ nhận Argon2id v=19, salt 16 byte, tag 32 byte và hai profile minh họa.
+For newer systems using Argon2id, the high-level `argon2-cffi` API handles salt and parameters from the PHC string. The code below demonstrates an **intentionally narrow validator**: accepting only Argon2id v=19, 16-byte salts, 32-byte tags, and two illustrative profiles.
 
 ```python
 import re
@@ -248,13 +248,13 @@ from argon2.low_level import Type
 
 CURRENT = (65536, 3, 1)  # memory KiB, time, parallelism (demo)
 ALLOWED_COSTS = {
-    (32768, 2, 1),  # Legacy profile minh họa
+    (32768, 2, 1),  # Illustrative legacy profile
     CURRENT,
 }
 
-# Định dạng PHC cụ thể của ứng dụng demo:
-# salt 16 byte -> 22 ký tự Base64 không đệm
-# hash 32 byte -> 43 ký tự Base64 không đệm
+# Specific PHC format for this demo app:
+# 16-byte salt -> 22 unpadded Base64 chars
+# 32-byte hash -> 43 unpadded Base64 chars
 PHC_FORMAT = re.compile(
     r"\A\$argon2id\$v=19\$m=([0-9]{1,7}),t=([0-9]{1,3}),"
     r"p=([0-9]{1,3})\$([A-Za-z0-9+/]{22})\$([A-Za-z0-9+/]{43})\Z"
@@ -281,86 +281,86 @@ def valid_argon2id_record(stored_hash: object) -> bool:
 
 
 def verify_argon2id(password: str, stored_hash: str) -> bool:
-    # Không chạy KDF nếu record không thuộc những profile cho phép.
+    # Do not run KDF if the record does not match an allowed profile.
     if not valid_argon2id_record(stored_hash):
         return False
     try:
-        # Salt và cost được lấy từ bản ghi cũ, không sinh salt mới.
+        # Salt and cost come from the old record; no new salt generated.
         return hasher.verify(stored_hash, password)
     except (exceptions.VerificationError, exceptions.InvalidHashError):
         return False
 
 
-demo_hash = hasher.hash("  password-minh-hoa  ")
+demo_hash = hasher.hash("  sample-password  ")
 assert valid_argon2id_record(demo_hash)
-assert verify_argon2id("  password-minh-hoa  ", demo_hash)
-assert not verify_argon2id("password-minh-hoa", demo_hash)
+assert verify_argon2id("  sample-password  ", demo_hash)
+assert not verify_argon2id("sample-password", demo_hash)
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Regex không phải parser PHC tổng quát: thứ tự tham số, độ dài salt/tag hoặc phiên bản khác dù hợp lệ với thư viện khác có thể bị từ chối. Trong production, hãy dùng parser đáng tin, các profile hợp lệ của chính ứng dụng và kiểm thử tương thích.
-- Regex chỉ sàng lọc cấu trúc; `verify` của thư viện vẫn phải xử lý một chuỗi mã hóa sai nội dung. Các lỗi hạ tầng (hết RAM, lỗi native runtime) phải được phân loại riêng, **không được mặc nhiên xem như mật khẩu sai**.
-- `hasher.hash` **chỉ dùng khi tạo hash mới** hoặc rehash sau khi xác minh đúng. Không gọi `hash(password_vua_nhap)` rồi so chuỗi mới với hash cũ: salt mới sẽ tạo chuỗi khác.
-- Ví dụ chưa có rate limit, giới hạn tác vụ KDF đồng thời, lookup account, xử lý account không tồn tại hay MFA. Những lớp này phải có trong dịch vụ thật.
+- A regex is not a general-purpose PHC parser: differing parameter orders, salt/tag lengths, or other valid library versions could be rejected. In production, use a trusted parser, your application's actual valid profiles, and compatibility tests.
+- Regex only screens syntax; the library's `verify` must still handle malformed encoded payloads. Infrastructure errors (out-of-RAM, native runtime faults) must be classified separately and **never treated by default as a wrong password**.
+- `hasher.hash` is **only for creating new hashes** or rehashing after valid verification. Never call `hash(submitted_password)` and compare the new string to the old hash: a new salt produces a different string.
+- The example omits rate limits, concurrent KDF limits, account lookup, non-existent account handling, and MFA. Those layers are mandatory in a real service.
 
-## 9. Xác minh không được biến thành bước “sửa” mật khẩu
+## 9. Verification must not turn into a password "sanitization" step
 
-Một vấn đề thường gặp là code kiểm tra định dạng vô tình **thay đổi dữ liệu trước khi đối chiếu**:
+A common mistake is format-validation code accidentally **mutating data before verification**:
 
 ```python
-# SAI nếu hệ thống đặt mật khẩu giữ nguyên khoảng trắng:
+# WRONG if password creation preserved whitespace:
 candidate = raw_password.strip().lower()
 
-# ĐÚNG theo chính sách giữ nguyên biểu diễn:
+# RIGHT under representation-preserving policy:
 candidate = raw_password
-# Đưa candidate vào verifier sau khi đã kiểm tra kiểu/UTF-8/giới hạn.
+# Pass candidate to verifier after checking type/UTF-8/bounds.
 ```
 
-Đối với password hash, **khớp đúng byte theo chính sách đã thống nhất** quan trọng hơn ý định “làm sạch” văn bản. Nếu tài khoản được tạo bằng mật khẩu có dấu cách, dùng lowercase lúc verify sẽ khiến tài khoản không thể truy cập hoặc có thể vô tình chấp nhận một biến thể khác.
+For password hashes, **exact byte matching per the agreed policy** matters more than "cleaning" text. If an account was created with spaces in the password, lowercasing or stripping during verify locks the user out or may unintentionally accept another variant.
 
-Không được áp dụng một bộ lọc XSS/SQL injection lên mật khẩu theo cách **xóa hoặc thay thế ký tự trong giá trị bí mật**. Phòng chống SQL injection thuộc tầng truy vấn tham số hóa, còn XSS thuộc cách xuất dữ liệu ra HTML/JS; chúng không yêu cầu chỉnh sửa mật khẩu trước KDF. Phải tránh đặt mật khẩu vào HTML, log hoặc SQL string ghép tay ngay từ đầu.
+Never run an XSS/SQL-injection sanitizer over passwords in a way that **removes or alters characters inside the secret**. SQL injection prevention belongs to parameterized queries, and XSS belongs to output encoding in HTML/JS; neither requires altering passwords before KDF. Avoid placing passwords into HTML, logs, or concatenated SQL strings in the first place.
 
-## 10. Ranh giới giữa đăng ký, đổi mật khẩu và đăng nhập
+## 10. Boundaries between registration, password change, and login
 
-Các luồng có một số điều kiện chung nhưng mục đích kiểm tra khác nhau:
+Flows share certain checks yet serve different verification goals:
 
-| Luồng | Kiểm tra định dạng | Kiểm tra chính sách mật khẩu | Tạo hoặc đọc hash |
+| Flow | Format validation | Password policy checks | Hash creation or reading |
 | --- | --- | --- | --- |
-| **Đăng ký** | Kiểu, mã hóa, giới hạn tài nguyên. | Kiểm tra độ dài/mật khẩu phổ biến hoặc đã rò rỉ theo chính sách hiện hành. | Sinh salt mới, băm bằng KDF/cost hiện hành. |
-| **Đăng nhập** | Kiểu, mã hóa, giới hạn tài nguyên mà vẫn chấp nhận mật khẩu hợp lệ lịch sử. | **Không tự ý áp chính sách tạo mới** làm mật khẩu cũ không thể verify. | Đọc record cũ; xác minh với salt/cost cũ. |
-| **Đổi mật khẩu** | Kiểm tra cả mật khẩu hiện tại (nếu cần) và mật khẩu mới. | Mật khẩu mới theo chính sách hiện hành; không log giá trị cũ/mới. | Verify cũ rồi tạo hash mới với salt mới. |
-| **Đặt lại mật khẩu** | Kiểm tra form và token khôi phục, mật khẩu mới. | Mật khẩu mới theo chính sách hiện hành. | Tạo hash mới với salt mới sau khi token/quy trình được xác thực. |
-| **Rehash sau đăng nhập đúng** | Không cần biến đổi lại mật khẩu đầu vào. | Không tự động thay đổi mật khẩu người dùng. | Tạo hash mới với cost mới và salt mới; ghi có điều kiện. |
+| **Registration** | Types, encoding, resource limits. | Check length/common or breached passwords per current policy. | Generate fresh salt, hash with current KDF/cost. |
+| **Login** | Types, encoding, resource limits while accepting valid historical passwords. | **Never retroactively apply creation rules** that prevent old passwords from verifying. | Read old record; verify with old salt/cost. |
+| **Password change** | Validate both current password (if required) and new password. | New password meets current policy; never log old/new values. | Verify old, then create new hash with fresh salt. |
+| **Password reset** | Validate form, recovery token, and new password. | New password meets current policy. | Create new hash with fresh salt after token/flow is verified. |
+| **Rehash after valid login** | No need to re-transform input password. | Never silently change the user's password. | Create new hash with new cost and fresh salt; conditional write. |
 
-### Di chuyển quy tắc encoding hoặc thuật toán
+### Migrating encoding rules or algorithms
 
-Nếu hệ thống trước đây dùng một cách biểu diễn mật khẩu khác, không thay verifier cũ bằng quy tắc mới một cách đột ngột. Cần:
+If a system previously used another password representation, never abruptly swap the old verifier onto new rules. You need to:
 
-1. Biết chính xác quy tắc cũ đã dùng trong quá trình tạo hash, bao gồm encoding và normalization (nếu có).
-2. Chỉ chấp nhận những record/phiên bản cũ nằm trong **lộ trình hỗ trợ được phê duyệt**.
-3. Verify mật khẩu theo quy tắc **ứng với record cũ**.
-4. Sau khi xác minh đúng, tạo hash mới bằng KDF và quy tắc hiện hành, với **salt mới**.
-5. Cập nhật record theo phiên bản/hash cũ để tránh ghi đè thao tác đổi mật khẩu diễn ra đồng thời.
+1. Know the exact old rules used during hash creation, including encoding and normalization (if any).
+2. Accept only legacy records/versions within an **approved support roadmap**.
+3. Verify the password using the rules **matching the old record**.
+4. After valid verification, generate a new hash using the current KDF and rules, with a **fresh salt**.
+5. Update the record conditionally on the old version/hash to avoid overwriting concurrent password changes.
 
-Không thể tái tạo password hash của **mật khẩu gốc** chỉ từ một digest cũ nếu không biết mật khẩu. Những account không còn xác minh được phải theo quy trình khôi phục/đặt lại mật khẩu an toàn, không fallback sang phép hash yếu.
+You cannot reconstruct a password hash of the **original password** from an old digest alone without knowing the password. Accounts that can no longer be verified must follow a secure password recovery/reset flow, never falling back to a weak hash.
 
-## 11. Đầu vào không hợp lệ và an toàn của phản hồi đăng nhập
+## 11. Invalid input and login response safety
 
-**Một request sai cấu trúc không giống một mật khẩu sai.** Tuy nhiên, cách phản hồi cũng phải tránh tiết lộ trạng thái account:
+**A malformed request is not the same as a wrong password.** Still, responses must avoid revealing account status:
 
-- **Sai cấu trúc:** body không phải JSON hợp lệ, mật khẩu không phải string hoặc vượt giới hạn. API có thể dùng lỗi request phù hợp (ví dụ 400) theo hợp đồng công khai, độc lập với việc account có tồn tại hay không.
-- **Mật khẩu không khớp:** trả thông báo chung, tránh phân biệt “tên đăng nhập không tồn tại” với “mật khẩu sai” qua nội dung thông báo.
-- **Record không được hỗ trợ hoặc bị hỏng:** từ chối an toàn và ghi lỗi nội bộ để điều tra; không công bố thuật toán hoặc nội dung record cho client.
-- **Không đủ tài nguyên để verify:** sử dụng giới hạn KDF đồng thời, backpressure/timeout và cơ chế phản hồi phù hợp; không tự ghi nhận tất cả như người dùng nhập sai mật khẩu.
+- **Malformed structure:** invalid JSON body, non-string password, or exceeds bounds. The API may return an appropriate request error (e.g., 400) per its public contract, independent of whether the account exists.
+- **Password mismatch:** return a generic message, avoiding distinguishing "username does not exist" from "wrong password" in message text.
+- **Unsupported or corrupted record:** fail safely and log internally for investigation; never reveal the algorithm or record contents to the client.
+- **Insufficient resources to verify:** use concurrent KDF limits, backpressure/timeouts, and an appropriate response; never record every overload as a wrong password attempt.
 
-Không có nghĩa mọi nhánh phải có thời gian xử lý **bằng nhau tuyệt đối**. Mục tiêu là giảm các khác biệt có thể khai thác để dò account, nhất là giữa account tồn tại và không tồn tại. Nếu sử dụng **dummy hash** cho account không tồn tại để giảm timing signal, phép KDF giả cũng cần nằm trong ngân sách CPU/RAM và rate limit.
+This does not mean every branch must take **strictly identical wall-clock time**. The goal is reducing exploitable differences for account enumeration, especially between existing and non-existent accounts. If using a **dummy hash** for missing accounts to narrow timing signals, dummy KDF work must still fit inside CPU/RAM budgets and rate limits.
 
-Ngay cả khi record có định dạng hợp lệ và mật khẩu khớp, hệ thống vẫn phải kiểm tra **trạng thái tài khoản, MFA, rủi ro đăng nhập và chính sách phiên** trước khi cấp quyền truy cập.
+Even with a valid record format and matching password, the system must still enforce **account status, MFA, login risk, and session policies** before granting access.
 
-### Giới hạn tải đối với thuật toán tốn tài nguyên
+### Load bounds for resource-intensive algorithms
 
-Argon2id và scrypt có thể yêu cầu bộ nhớ lớn cho mỗi phép verify; PBKDF2-HMAC và bcrypt chủ yếu làm tăng công việc tính toán. Nếu một request chứa record cost rất cao, hoặc một bot gửi nhiều request sai liên tục, hệ thống có thể cạn CPU/RAM:
+Argon2id and scrypt can demand substantial memory per verify; PBKDF2-HMAC and bcrypt primarily increase computation. If a record contains huge costs or a bot floods wrong attempts, CPU/RAM can be exhausted:
 
 ```text
 Body size limit
@@ -372,74 +372,74 @@ Body size limit
      -> account policy + MFA
 ```
 
-Trình tự thực tế có thể áp dụng **rate limit trước và sau lookup** theo thiết kế; không để sơ đồ này ngụ ý rằng chỉ rate limit ở ngay trước KDF là đủ. Rate limit giúp giảm thử đoán **trực tuyến**, còn salt và password KDF có chi phí thích hợp giúp chống **dò đoán ngoại tuyến** sau khi hash bị lộ.
+Real implementations may apply **rate limiting both before and after lookup** by design; do not read this diagram as implying rate limiting only right before KDF suffices. Rate limits curb **online** guessing, whereas per-record salts and appropriately costed password KDFs defend against **offline guessing** after hash exposure.
 
-## 12. Bảng lỗi thường gặp
+## 12. Common mistake table
 
-| Lỗi | Vì sao nguy hiểm hoặc gây sai xác minh? | Cách xử lý phù hợp |
+| Mistake | Why is it dangerous or breaks verification? | Appropriate fix |
 | --- | --- | --- |
-| `password = str(payload["password"])` cho mọi kiểu | `null`, số, mảng hoặc object có thể thành mật khẩu giả không mong muốn. | Yêu cầu đúng kiểu string; reject dữ liệu sai cấu trúc. |
-| `trim()`/`strip()` mật khẩu trước verify | Làm mất khoảng trắng hợp lệ, tạo nguy cơ lệch với lúc tạo hash. | Giữ nguyên biểu diễn theo chính sách đã dùng khi hash. |
-| Tự lowercase hoặc loại dấu Unicode | Các mật khẩu khác nhau bị biến thành một giá trị hoặc mật khẩu cũ không khớp. | Không chỉnh sửa tùy ý; version hóa quy tắc normalization nếu cần. |
-| Dùng `len(str)` như thể luôn là số byte | Sai với UTF-8, emoji, dấu kết hợp và một số giới hạn bcrypt. | Hiểu byte/code point/UTF-16; đo đúng đơn vị được áp dụng. |
-| Cắt im lặng password để vừa giới hạn | Mất dữ liệu xác thực, có thể tạo nhiều password tương đương. | Từ chối đầu vào vượt ngưỡng hoặc xử lý tương thích theo chính sách cũ. |
-| Chỉ validate dữ liệu ở JavaScript client | Client có thể bị bỏ qua hoặc gửi API trực tiếp. | Validate bắt buộc ở server; client check chỉ cải thiện UX. |
-| Không giới hạn body trước parse | Request rất lớn vẫn tiêu thụ tài nguyên trước bước kiểm tra trường. | Giới hạn tại gateway/web server và framework. |
-| Không kiểm tra tham số của hash lưu | `m/t/p`, `N/r/p` hoặc iterations quá lớn có thể tạo DoS. | Kiểm tra record và profile được phê duyệt trước KDF. |
-| Chỉ cho phép cost hiện hành khi verify | Account có hash cũ hợp lệ bị khóa ngoài. | Hỗ trợ legacy profile được xác minh và rehash sau thành công. |
-| Không nhận diện thuật toán thì fallback SHA-256 | Mở đường hạ cấp và sai ngữ nghĩa xác minh. | Fail closed; không suy từ độ dài digest. |
-| Hash lại password lúc login bằng salt mới rồi so chuỗi | Hai chuỗi thường khác nhau dù mật khẩu đúng. | Dùng `verify` với hash/salt/cost đã lưu. |
-| Ghi password hoặc raw body vào log lỗi validation | Lộ bí mật ngoài kho hash, tăng bề mặt tấn công. | Log loại lỗi/ID sự kiện an toàn, không log trường password. |
+| `password = str(payload["password"])` for all types | `null`, numbers, arrays, or objects turn into unintended pseudo-passwords. | Require exact string type; reject malformed data. |
+| Calling `trim()`/`strip()` before verify | Strips valid whitespace, risking mismatch with hash creation. | Preserve representation per policy used at hash time. |
+| Auto-lowercasing or stripping Unicode accents | Distinct passwords collapse into one value or legacy passwords fail to match. | Do not alter arbitrarily; version normalization rules if used. |
+| Treating `len(str)` as always meaning byte count | Wrong for UTF-8, emojis, combining marks, and bcrypt limits. | Understand bytes/code points/UTF-16; measure the enforced unit. |
+| Silently truncating passwords to fit a limit | Loses authentication data and can make multiple passwords equivalent. | Reject inputs exceeding limits or handle legacy compatibility explicitly. |
+| Validating only in client-side JavaScript | Clients can be bypassed or APIs called directly. | Enforce validation server-side; client checks only aid UX. |
+| Not bounding body size before parsing | Huge requests consume resources before field checks run. | Enforce limits at gateway/web server and framework. |
+| Not validating stored hash parameters | Huge `m/t/p`, `N/r/p`, or iterations can trigger DoS. | Validate record and approved profiles before KDF. |
+| Allowing only current cost during verification | Accounts with valid legacy hashes get locked out. | Support vetted legacy profiles and rehash on match. |
+| Falling back to SHA-256 on unrecognized algorithms | Opens downgrade paths and breaks verification semantics. | Fail closed; never infer algorithm from digest length. |
+| Re-hashing login password with a new salt and comparing strings | Two strings usually differ even when password is right. | Use `verify` with the stored hash/salt/cost. |
+| Logging passwords or raw bodies on validation errors | Leaks secrets outside the hash store, widening attack surface. | Log error types/safe event IDs, never password fields. |
 
-## 13. Tình huống thực hành
+## 13. Practical scenarios
 
-**Tình huống A — Người dùng nhập mật khẩu có khoảng trắng.** Tài khoản được tạo với mật khẩu `" secret "`; bản web mới gọi `trim()` trước khi gửi request.
+**Scenario A — User enters a password containing whitespace.** The account was created with `" secret "`; a new web build calls `trim()` before sending the request.
 
-*Phân tích:* Client gửi `"secret"` thay vì mật khẩu thực. Dù backend xác minh đúng chuẩn, kết quả vẫn sai vì client đã thay đổi đầu vào. Cần giữ nguyên giá trị mật khẩu từ form đến verifier; kiểm thử đăng nhập bằng giá trị có khoảng trắng đầu/cuối.
+*Analysis:* The client sends `"secret"` instead of the real password. Even with a proper backend verifier, verification fails because the client mutated the input. Preserve the password value end-to-end from form to verifier; test login with leading/trailing spaces.
 
-**Tình huống B — API nhận JSON có `password` là mảng.** Một middleware tự động chuyển mọi giá trị sang string để “tránh lỗi type”.
+**Scenario B — API receives JSON with `password` as an array.** Middleware automatically casts every value to string to "prevent type errors."
 
-*Phân tích:* Đây là hợp đồng đầu vào không an toàn và không nhất quán giữa các môi trường. Phải từ chối mật khẩu không phải string; không serialize mảng thành một giá trị mật khẩu mới.
+*Analysis:* This creates an unsafe input contract inconsistent across environments. Reject non-string passwords; never serialize arrays into a new password string.
 
-**Tình huống C — Nâng work factor rồi người dùng cũ không thể đăng nhập.** Verifier chỉ chấp nhận Argon2id `m=65536,t=3,p=1`, nhưng nhiều tài khoản được tạo bằng profile cũ `m=32768,t=2,p=1`.
+**Scenario C — Raising work factor locks out legacy users.** The verifier accepts only Argon2id `m=65536,t=3,p=1`, yet many accounts hold legacy profile `m=32768,t=2,p=1`.
 
-*Phân tích:* Profile cũ đã được phê duyệt cần còn trong allowlist trong giai đoạn chuyển tiếp. Verify bằng salt và tham số của record cũ; khi mật khẩu đúng, tạo hash mới với cost hiện hành/salt mới và cập nhật có điều kiện.
+*Analysis:* Approved legacy profiles must stay in the allowlist during transition. Verify using the old record's salt and parameters; when the password matches, create a new hash with current cost/fresh salt and conditionally update.
 
-**Tình huống D — Dữ liệu DB bị sửa thành `m=999999999`.** Backend đưa chuỗi Argon2id thẳng vào thư viện không có bước kiểm tra resource limit.
+**Scenario D — DB record tampered to `m=999999999`.** The backend feeds the Argon2id string straight into the library without resource checks.
 
-*Phân tích:* Đây là rủi ro từ chối dịch vụ, không phải sự cố “mật khẩu khó”. Cần giới hạn format, cost, số phép KDF chạy đồng thời, timeout và theo dõi lỗi record; không để dữ liệu lưu quyết định cấp phát tài nguyên không giới hạn.
+*Analysis:* This is a Denial-of-Service risk, not a "hard password" issue. Bound format, cost, concurrent KDF count, timeouts, and monitor record errors; never let stored data dictate unbounded resource allocation.
 
-**Tình huống E — Một mật khẩu Unicode bị lỗi sau migration.** Ứng dụng cũ đã hash byte UTF-8 nguyên trạng, ứng dụng mới tự dùng NFC trước mọi phép verify.
+**Scenario E — A Unicode password breaks after migration.** The legacy app hashed raw UTF-8 bytes, while the new app applies NFC before every verify.
 
-*Phân tích:* Một số chuỗi Unicode có hiển thị tương tự nhưng byte khác nhau. Không được đổi quy tắc với record cũ. Cần phiên bản hóa chính sách biểu diễn, verify đúng quy tắc của record và rehash sau khi xác minh thành công.
+*Analysis:* Some Unicode strings look identical yet have different bytes. Never change rules over legacy records. Version representation policies, verify per each record's rule, and rehash after successful verification.
 
-### Checklist kiểm tra định dạng đầu vào
+### Input format validation checklist
 
-- [ ] Bảo vệ endpoint bằng TLS, giới hạn body trước parse và áp dụng schema rõ ràng.
-- [ ] Server yêu cầu `password` đúng kiểu chuỗi; không ép `null`, số, bool, mảng hoặc object.
-- [ ] Kiểm tra khả năng mã hóa UTF-8, giới hạn chiều dài byte hợp lý trước KDF.
-- [ ] Không tự `trim`, lowercase, bỏ dấu, normalize hoặc cắt mật khẩu trái với chính sách đã dùng khi tạo hash.
-- [ ] Quản lý quy tắc định danh tài khoản **tách riêng** quy tắc biểu diễn mật khẩu.
-- [ ] Không áp chính sách mật khẩu **mới** để loại mật khẩu cũ hợp lệ ngay tại bước đăng nhập.
-- [ ] Kiểm tra độ dài, thuật toán, phiên bản, salt, tag và work factor của hash record trước khi chạy KDF.
-- [ ] Duy trì các profile legacy được hỗ trợ; không fallback sang thuật toán yếu khi gặp record lạ.
-- [ ] Verify bằng **salt/cost cũ**; tạo salt mới chỉ khi tạo hash mới hoặc rehash sau mật khẩu đúng.
-- [ ] Phân biệt lỗi dữ liệu và lỗi tài nguyên trong quan sát nội bộ, hạn chế lộ thông tin account ở phản hồi.
-- [ ] Không log mật khẩu/raw body/pepper/hash đầy đủ; dùng truy vấn tham số hóa và kiểm soát quyền DB.
-- [ ] Có rate limit, giới hạn KDF đồng thời, MFA, kiểm tra trạng thái tài khoản và quản lý phiên.
-- [ ] Kiểm thử chuỗi rỗng (nếu có legacy), khoảng trắng, emoji, Unicode kết hợp, sai kiểu JSON, quá dài và hash hỏng.
+- [ ] Protect endpoint with TLS, bound body size before parsing, and enforce an explicit schema.
+- [ ] Server requires `password` to be an exact string type; never coerce `null`, numbers, booleans, arrays, or objects.
+- [ ] Validate valid UTF-8 encoding and enforce reasonable byte-length limits before KDF.
+- [ ] Do not silently `trim`, lowercase, strip accents, normalize, or truncate passwords against hash-creation policy.
+- [ ] Manage account identifier rules **separately** from password representation rules.
+- [ ] Never apply **new** password creation policies to reject valid legacy passwords at login.
+- [ ] Validate length, algorithm, version, salt, tag, and work factor of hash records before running KDF.
+- [ ] Maintain supported legacy profiles; never fall back to weak algorithms on unknown records.
+- [ ] Verify using **old salt/cost**; generate fresh salts only on new hash creation or rehash after a valid match.
+- [ ] Separate data errors and resource errors in internal observability while limiting account leakage in responses.
+- [ ] Never log passwords, raw bodies, peppers, or full hashes; use parameterized queries and DB access controls.
+- [ ] Enforce rate limits, concurrent KDF limits, MFA, account status checks, and session management.
+- [ ] Test empty strings (if legacy exists), spaces, emojis, combining Unicode, wrong JSON types, oversized payloads, and corrupted hashes.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-**Kiểm tra định dạng đầu vào khi xác minh mật khẩu có hai mục tiêu đồng thời:** từ chối những dữ liệu không hợp lệ hoặc vượt ngân sách xử lý và **giữ nguyên chính xác giá trị mật khẩu theo quy tắc đã được dùng để tạo hash**. Các phép biến đổi thuận tiện như `trim`, lowercase hay chuẩn hóa Unicode không kiểm soát có thể làm thay đổi bí mật hoặc khiến người dùng cũ mất quyền đăng nhập.
+**Input format validation during password verification has two simultaneous goals:** rejecting malformed or over-budget data and **preserving the exact password value according to the rules used to create the hash**. Convenience transformations such as `trim`, lowercasing, or uncontrolled Unicode normalization can alter the secret or lock out legacy users.
 
-Mặt khác, password hash record phải được kiểm tra thuật toán, phiên bản, salt và giới hạn work factor **trước khi chạy KDF**. Khi record hợp lệ, xác minh bằng đúng tham số cũ, rồi mới cân nhắc rehash với cost/salt mới. Kiểm tra định dạng chỉ là một phần của hệ thống: salt, Argon2id/bcrypt/scrypt/PBKDF2 phù hợp, rate limit, MFA và bảo vệ dữ liệu xác thực vẫn cần được triển khai đồng thời.
+Meanwhile, password hash records must be checked for algorithm, version, salt, and work factor limits **before running KDFs**. Once a record is valid, verify with the exact old parameters before considering rehashing with a new cost/salt. Format validation is only one layer of the system: unique salts, proper Argon2id/bcrypt/scrypt/PBKDF2 usage, rate limiting, MFA, and credential protection must all operate together.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — kiểm soát xác thực, thông báo lỗi và bảo vệ đăng nhập.
-- OWASP, [Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html) — phân biệt kiểu, schema và giới hạn đầu vào.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — password KDF, salt, tham số, chi phí và nâng cấp hash.
-- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — xác minh mật khẩu, giới hạn và xử lý bí mật xác thực.
-- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — tham số và phiên bản Argon2.
-- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/) — `PasswordHasher.verify` và cấu trúc Argon2id hash.
+- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — authentication controls, error messages, and login protection.
+- OWASP, [Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html) — type separation, schemas, and input limits.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — password KDFs, salts, parameters, costs, and hash upgrades.
+- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — password verification, bounds, and authentication secret handling.
+- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2 parameters and versions.
+- [argon2-cffi documentation](https://argon2-cffi.readthedocs.io/) — `PasswordHasher.verify` and Argon2id hash structure.

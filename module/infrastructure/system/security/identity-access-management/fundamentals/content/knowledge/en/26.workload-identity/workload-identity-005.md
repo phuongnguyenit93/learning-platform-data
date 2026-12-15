@@ -1,71 +1,71 @@
 # Pod identity
 
-Pod identity là cách xác lập danh tính cho workload chạy trong Pod để workload chứng minh mình là ai khi gọi Kubernetes API, API nội bộ hoặc dịch vụ bên ngoài. Trong Kubernetes, ServiceAccount là một thành phần nền tảng của cơ chế này. Danh tính workload giúp thay việc phân phối khóa dùng chung bằng thông tin xác thực gắn với ngữ cảnh triển khai và chính sách được quản lý.
+Pod identity is how an identity is established for a workload running in a Pod so the workload can prove who it is when calling the Kubernetes API, internal APIs, or external services. In Kubernetes, ServiceAccount is a foundational component of this mechanism. Workload identity replaces shared-key distribution with authentication information tied to deployment context and managed policies.
 
-Ví dụ, ứng dụng `lesson-reader` chỉ cần đọc nội dung bài học. Nó không nên dùng khóa của quản trị viên hoặc toàn bộ quyền cloud của node. Mục tiêu của thiết kế là cho ứng dụng đúng quyền đọc cần thiết, có vòng đời credential rõ ràng và đủ dấu vết để kiểm toán.
+For example, the `lesson-reader` application only needs to read lesson content. It should not use an administrator's key or all of a node's cloud permissions. The design goal is to give the application just the read permissions it needs, with a clear credential lifecycle and sufficient trail for auditing.
 
-## 1. Phân biệt các thành phần
+## 1. Distinguishing the components
 
-| Thành phần | Vai trò trong thiết kế danh tính |
+| Component | Role in identity design |
 |---|---|
-| Workload | Ứng dụng hoặc tác vụ cần truy cập tài nguyên |
-| Pod | Đơn vị triển khai chứa một hoặc nhiều container |
-| ServiceAccount | Danh tính Kubernetes mà Pod được cấu hình sử dụng |
-| Credential | Token hoặc tài liệu xác thực được cấp để chứng minh danh tính |
-| Trust policy | Quy định bên nhận tin issuer và chủ thể nào |
-| Authorization policy | Quy định chủ thể được làm gì trên tài nguyên nào |
+| Workload | Application or task needing resource access |
+| Pod | Deployment unit containing one or more containers |
+| ServiceAccount | Kubernetes identity the Pod is configured to use |
+| Credential | Token or authentication document issued to prove identity |
+| Trust policy | Defines which issuers and subjects the receiver trusts |
+| Authorization policy | Defines what a subject may do on which resources |
 
-ServiceAccount thuộc namespace; Pod chọn ServiceAccount bằng `spec.serviceAccountName`. Nếu không chỉ định, Kubernetes dùng ServiceAccount `default` trong namespace. Tài liệu [Kubernetes Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) mô tả việc sử dụng token ngắn hạn qua TokenRequest và projected volume trong các phiên bản hiện đại.
+A ServiceAccount belongs to a namespace; a Pod selects a ServiceAccount via `spec.serviceAccountName`. If unspecified, Kubernetes uses the `default` ServiceAccount in the namespace. The documentation [Kubernetes Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) describes using short-lived tokens via TokenRequest and projected volumes in modern versions.
 
-Pod có ServiceAccount không đồng nghĩa ServiceAccount đó được cấp mọi quyền. Xác thực danh tính và phân quyền vẫn là hai quyết định riêng.
+A Pod having a ServiceAccount does not mean that ServiceAccount is granted every permission. Identity authentication and authorization remain two separate decisions.
 
-## 2. Danh tính logic khác với một lần chạy Pod
+## 2. Logical identity differs from a single Pod run
 
-Giả sử Deployment của `lesson-reader` có ba replica cùng sử dụng:
+Suppose a Deployment of `lesson-reader` has three replicas all using:
 
 ```text
 Namespace: training
 ServiceAccount: lesson-reader
-Subject điển hình: system:serviceaccount:training:lesson-reader
+Typical subject: system:serviceaccount:training:lesson-reader
 ```
 
-Các replica có thể có cùng danh tính ServiceAccount, dù Pod name và Pod UID khác nhau. Vì vậy, “mỗi Pod có token riêng” không đồng nghĩa “mỗi replica có một principal logic hoàn toàn riêng”.
+Replicas can share the same ServiceAccount identity even though Pod names and Pod UIDs differ. Thus, “each Pod has its own token” does not mean “each replica has an entirely separate logical principal.”
 
-Trong thiết kế ứng dụng, nên tách:
+In application design, separate:
 
-- Danh tính logic để gán quyền cho dịch vụ, như `lesson-reader` của môi trường production.
-- Thông tin instance như Pod UID để đối chiếu một lần chạy khi điều tra.
-- Danh tính của node để thực hiện chức năng hạ tầng.
+- Logical identity for assigning service permissions, such as `lesson-reader` in the production environment.
+- Instance information such as Pod UID to correlate a specific run during investigation.
+- Node identity for performing infrastructure functions.
 
-Pod name, địa chỉ IP hoặc một label do workload tự đặt không đủ làm bằng chứng xác thực. Chúng có thể hữu ích cho quan sát vận hành nhưng phải được gắn với nguồn và ngữ cảnh đáng tin cậy.
+A Pod name, IP address, or self-declared workload label is not sufficient authentication evidence. They can be useful for operational observability, but must be tied to trustworthy sources and contexts.
 
-Nếu cần hai tác vụ có quyền khác nhau, nên cân nhắc ServiceAccount và đơn vị triển khai riêng. Không gom tác vụ đọc bài và tác vụ quản trị người dùng vào cùng một danh tính rồi hy vọng từng container luôn chỉ dùng phần quyền phù hợp.
+If two tasks need different permissions, consider separate ServiceAccounts and deployment units. Do not combine lesson reading and user administration into the same identity hoping each container will always use only its appropriate share of permissions.
 
-## 3. Một luồng dùng token trực tiếp với API nội bộ
+## 3. A flow using a token directly with an internal API
 
-Ví dụ này giả định API nội dung được cấu hình tin token từ issuer Kubernetes phù hợp. Đây là một phương án tích hợp, không phải hành vi tự có của mọi API:
+This example assumes the content API is configured to trust tokens from the appropriate Kubernetes issuer. This is one integration option, not inherent behavior of every API:
 
 ```mermaid
 sequenceDiagram
     participant P as Pod lesson-reader
-    participant K as Kubelet và Kubernetes API
-    participant A as API nội dung
-    K->>K: Cấp token ràng buộc với ngữ cảnh Pod
-    K-->>P: Project token vào file trong container
-    P->>A: Gọi API qua TLS kèm token
-    A->>A: Xác minh issuer, chữ ký, audience, thời hạn
-    A->>A: Ánh xạ principal và kiểm tra quyền đọc
-    A-->>P: Trả nội dung được phép
-    K-->>P: Cập nhật token khi đến kỳ rotation
+    participant K as Kubelet and Kubernetes API
+    participant A as Content API
+    K->>K: Issue token bound to Pod context
+    K-->>P: Project token into file inside container
+    P->>A: Call API over TLS with token
+    A->>A: Verify issuer, signature, audience, expiration
+    A->>A: Map principal and check read permission
+    A-->>P: Return allowed content
+    K-->>P: Update token on rotation cycle
 ```
 
-API cần biết trước issuer nào được tin, audience nào dành cho mình và subject nào có quyền. Không phải cứ là token ServiceAccount là được phép vào mọi dịch vụ trong cluster.
+The API must know in advance which issuer is trusted, which audience is intended for it, and which subject is authorized. Being a ServiceAccount token does not grant access to every service in the cluster.
 
-Khi kiểm tra danh tính qua nhiều cluster, đừng chỉ so chuỗi `system:serviceaccount:training:lesson-reader`. Cần gắn nó với issuer hoặc kết nối cluster đã được xác minh, vì cùng tên namespace và ServiceAccount có thể xuất hiện ở nhiều nơi.
+When verifying identities across multiple clusters, do not compare only the string `system:serviceaccount:training:lesson-reader`. Bind it to a verified issuer or cluster connection, because the same namespace and ServiceAccount name can exist in multiple places.
 
-## 4. Ví dụ cấu hình projected token
+## 4. Projected token configuration example
 
-Manifest dưới đây minh họa riêng phần danh tính. Nó giả định namespace `training` đã có; image là tên giả, API đích cần được cấu hình riêng. Đây không phải bộ manifest production hoàn chỉnh và không cần triển khai để hiểu bài:
+The manifest below illustrates only the identity portion. It assumes namespace `training` exists; image is a placeholder name, and the target API must be configured separately. This is not a complete production manifest and does not need to be deployed to understand the lesson:
 
 ```yaml
 apiVersion: v1
@@ -103,26 +103,26 @@ spec:
               expirationSeconds: 900
 ```
 
-Trong ví dụ, `automountServiceAccountToken: false` tắt cơ chế mount credential mặc định; projected volume được khai báo rõ vẫn cung cấp token cho ứng dụng. Audience hướng token tới API nội dung. `expirationSeconds` là thời hạn yêu cầu, không phải lý do để ứng dụng tự bỏ qua thời hạn thực của token.
+In the example, `automountServiceAccountToken: false` disables default credential mounting; the explicitly declared projected volume still provides a token to the application. The audience targets the token to the content API. `expirationSeconds` is a requested lifetime, not a reason for the application to ignore the token's actual expiration.
 
-`WORKLOAD_TOKEN_FILE` là biến do ứng dụng minh họa tự quy ước để chỉ đường dẫn file, không phải biến chuẩn tự được mọi SDK nhận biết. Tham khảo cơ chế tại [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+`WORKLOAD_TOKEN_FILE` is a custom convention chosen by the illustrative application to point to the file path, not a standard variable automatically recognized by all SDKs. Reference the mechanism at [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
 
-Manifest này không cấp RBAC và cũng không cấp quyền cloud. Nó chỉ thể hiện Pod dùng danh tính nào và nhận credential theo cách nào.
+This manifest grants neither RBAC nor cloud permissions. It only shows which identity the Pod uses and how it receives credentials.
 
-## 5. Kiểm tra token và quyền ở API đích
+## 5. Verifying tokens and permissions at the target API
 
-Với API nội dung trong ví dụ, một hợp đồng xác minh có thể gồm:
+For the content API in the example, a verification contract may include:
 
-| Nội dung kiểm tra | Điều kiện minh họa |
+| Verification item | Illustrative condition |
 |---|---|
-| Issuer và khóa | Đúng issuer/khóa của kết nối cluster được tin |
-| Audience | Dành cho `https://api.training.example.org` |
-| Thời hạn | Token đang trong cửa sổ được chấp nhận |
-| Subject | Đúng ServiceAccount đã được cấp quyền |
-| Ngữ cảnh ràng buộc | Phù hợp yêu cầu kiểm tra instance và trạng thái |
-| Chính sách dữ liệu | Chỉ đọc loại nội dung mà dịch vụ được phép |
+| Issuer and keys | Matches the trusted cluster connection's issuer/keys |
+| Audience | Intended for `https://api.training.example.org` |
+| Lifetime | Token is within the accepted window |
+| Subject | Matches the authorized ServiceAccount |
+| Binding context | Meets instance and state verification requirements |
+| Data policy | Reads only the content types the service is permitted to read |
 
-Mã giả cho quyết định ứng dụng:
+Pseudocode for the application decision:
 
 ```text
 identity = verifyWorkloadCredential(request.token, trustedCluster)
@@ -131,120 +131,120 @@ require policy.allows(identity.principal, "lesson:read", requestedLesson)
 return requestedLesson
 ```
 
-Không cấp quyền chỉ vì request gửi header tên namespace, Pod name hoặc ServiceAccount. Các thông tin tự khai có thể bị giả mạo; lớp nhận phải xác minh credential và ngữ nghĩa của thông tin được sử dụng.
+Do not grant permissions merely because a request sends headers with a namespace name, Pod name, or ServiceAccount. Self-declared values can be forged; the receiving layer must verify credentials and the semantics of the information used.
 
-Danh tính `lesson-reader` cũng không chứng minh một người dùng cụ thể có quyền đọc bài. Nếu nghiệp vụ cần kiểm tra quyền của người dùng cuối, phải mang và xác minh thêm ngữ cảnh ủy quyền phù hợp. Không dùng danh tính dịch vụ để vô tình bỏ qua ranh giới dữ liệu của người dùng hoặc tenant.
+The `lesson-reader` identity also does not prove a specific user has permission to read a lesson. If business logic needs end-user permission checks, it must carry and verify appropriate authorization context. Do not use a service identity to inadvertently bypass user or tenant data boundaries.
 
-## 6. Kubernetes RBAC, quyền cloud và quyền ứng dụng là các lớp riêng
+## 6. Kubernetes RBAC, cloud permissions, and application permissions are separate layers
 
-| Nơi thực thi | Chính sách chi phối |
+| Enforcement point | Governing policy |
 |---|---|
-| Kubernetes API | Cơ chế authorization của cluster, thường có RBAC |
-| Dịch vụ cloud | IAM của nhà cung cấp và cấu hình trust/association |
-| API nghiệp vụ | Chính sách của ứng dụng nhận yêu cầu |
-| Đường mạng | Chính sách mạng và kiểm soát kết nối tương ứng |
+| Kubernetes API | Cluster authorization mechanism, commonly RBAC |
+| Cloud services | Provider IAM and trust/association configuration |
+| Business API | Policy of the receiving application |
+| Network path | Network policies and corresponding connection controls |
 
-Một RoleBinding Kubernetes không tự cấp quyền đọc bucket cloud. Ngược lại, một quyền đọc object storage không cho phép ServiceAccount liệt kê Secret trong Kubernetes. NetworkPolicy cũng không thay thế xác thực hoặc quyết định quyền trong API.
+A Kubernetes RoleBinding does not automatically grant permission to read a cloud bucket. Conversely, object storage read permission does not allow a ServiceAccount to list Secrets in Kubernetes. NetworkPolicy also does not replace authentication or authorization decisions inside an API.
 
-Các sản phẩm dùng cơ chế khác nhau để nối danh tính Pod với cloud. Ví dụ, [Workload Identity Federation for GKE](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/workload-identity) phân biệt Kubernetes ServiceAccount với IAM service account và mô tả cách workload truy cập Google Cloud. Không nên coi hai đối tượng này là một tài khoản duy nhất.
+Products use different mechanisms to connect Pod identities to the cloud. For example, [Workload Identity Federation for GKE](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/workload-identity) distinguishes a Kubernetes ServiceAccount from an IAM service account and describes how workloads access Google Cloud. These two objects should not be treated as a single account.
 
-[Amazon EKS Pod Identity](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html) dùng association giữa IAM role và ServiceAccount trong namespace/cluster; nó không dùng cùng cơ chế OIDC identity provider như IRSA. Vì vậy, “Pod identity” là khái niệm rộng, còn tên tính năng và luồng cấp credential phải xem theo nền tảng cụ thể.
+[Amazon EKS Pod Identity](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html) uses an association between an IAM role and a ServiceAccount in a namespace/cluster; it does not use the same OIDC identity provider mechanism as IRSA. Therefore, “Pod identity” is a broad concept, while specific feature names and credential issuance flows must be checked for each platform.
 
-Trong mọi trường hợp, cần chỉ rõ principal nguồn, điều kiện trust, principal hoặc role đích và tập tài nguyên được phép. Chỉ bật một tính năng danh tính chưa chứng minh ứng dụng đã nhận đúng quyền ít nhất.
+In all cases, explicitly specify the source principal, trust conditions, target principal or role, and allowed resource set. Simply enabling an identity feature does not prove the application has received least-privilege permissions.
 
-## 7. Rotation phải được ứng dụng sử dụng đúng
+## 7. Rotation must be used properly by the application
 
-Kubelet có thể cập nhật projected token trước khi token hết hạn. Ứng dụng phải đọc được bản mới; giữ nguyên một token đọc lúc khởi động trong bộ nhớ vô hạn sẽ làm mất lợi ích của rotation.
+Kubelet can update projected tokens before they expire. The application must read the updated version; keeping a single token read at startup indefinitely in memory defeats the purpose of rotation.
 
-Một chiến lược ứng dụng đề xuất:
+A recommended application strategy:
 
-1. Đọc credential qua cơ chế được SDK hoặc thư viện hỗ trợ cho nền tảng.
-2. Nếu tự đọc file, thiết kế việc nạp lại theo cơ chế cập nhật của volume.
-3. Không sao chép token vào image, ConfigMap hoặc cấu hình bất biến của ứng dụng.
-4. Không đưa giá trị token vào log khi gặp lỗi xác thực.
-5. Quan sát lỗi refresh và hết hạn mà không tự chuyển sang credential rộng quyền hơn.
+1. Read credentials through a mechanism supported by the SDK or library for the platform.
+2. If reading files directly, design reloading around volume update mechanics.
+3. Do not copy tokens into images, ConfigMaps, or immutable application configurations.
+4. Do not log token values when authentication errors occur.
+5. Observe refresh and expiration errors without automatically falling back to broader-privileged credentials.
 
-Đối với ứng dụng Java, việc thay token ở file không tự sửa một HTTP client đã gắn cố định header Authorization từ lần đầu khởi động. Cần kiểm tra cách client hoặc SDK lấy credential mới. Nếu dùng SDK cloud, chọn cơ chế credential phù hợp với nền tảng thay vì tự quản lý token exchange khi không cần thiết.
+For Java applications, updating a token on disk does not automatically fix an HTTP client that hardcoded an Authorization header at initial startup. Check how the client or SDK fetches updated credentials. If using a cloud SDK, select the credential provider matching the platform rather than writing custom token exchange logic unnecessarily.
 
-Có cơ chế rotation không bảo đảm mọi lần gọi đều thành công: phụ thuộc cấp token, hệ thống trust và dịch vụ đích vẫn có thể lỗi. Khi không xác thực được, ứng dụng không nên tự dùng khóa quản trị dự phòng để tiếp tục thực hiện cùng thao tác.
+Having rotation does not guarantee every call succeeds: token issuance, trust systems, and target services can still fail. When unable to authenticate, the application should not fall back to an administrative key to keep performing the same operation.
 
-## 8. Quyền triển khai cũng là một phần của trust
+## 8. Deployment permissions are also part of trust
 
-Tách ServiceAccount chỉ có tác dụng khi quyền sử dụng và thay đổi workload được kiểm soát. Nếu một người có thể tạo hoặc sửa workload để chạy dưới một ServiceAccount đặc quyền, họ có thể hưởng khả năng truy cập của danh tính đó.
+Separating ServiceAccounts works only when permissions to use and modify workloads are controlled. If someone can create or modify a workload to run under a privileged ServiceAccount, they can gain the access of that identity.
 
-[Kubernetes RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/) nêu nguy cơ leo thang từ quyền tạo workload và khuyến nghị giới hạn quyền, xem xét ranh giới namespace và những tài nguyên workload có thể truy cập.
+[Kubernetes RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/) notes escalation risks from workload-creation permissions and recommends restricting permissions, reviewing namespace boundaries, and considering which resources workloads can access.
 
-Trong thiết kế đề xuất cho hệ thống đào tạo:
+In the proposed design for the training system:
 
-- `lesson-reader` không được cấp quyền quản trị cluster chỉ để đọc nội dung.
-- Tác vụ quản trị có ServiceAccount và quy trình triển khai riêng.
-- Quyền thay pod template, chọn ServiceAccount, exec hoặc thêm container chẩn đoán được kiểm soát theo mức rủi ro.
-- Admission policy có thể hạn chế các kết hợp workload–ServiceAccount được phép.
-- Không cấp rộng quyền tạo token cho ServiceAccount đặc quyền.
+- `lesson-reader` is not granted cluster admin permissions just to read content.
+- Administrative tasks have separate ServiceAccounts and deployment workflows.
+- Permissions to modify pod templates, select ServiceAccounts, exec, or add diagnostic containers are controlled according to risk.
+- Admission policies can restrict allowed workload–ServiceAccount combinations.
+- Broad permissions to create tokens for privileged ServiceAccounts are not granted.
 
-Việc tắt automount mặc định chỉ giảm cấp credential không cần thiết. Nó không ngăn người có quyền tạo Pod tùy ý khai báo một volume token hoặc chọn danh tính khác nếu chính sách triển khai vẫn cho phép.
+Disabling default automounting only reduces unnecessary credential mounting. It does not prevent someone with Pod creation rights from declaring a token volume or choosing another identity if deployment policy still allows it.
 
-## 9. Pod identity không thay thế cô lập runtime
+## 9. Pod identity does not replace runtime isolation
 
-Một Pod có nhiều container có thể có các bề mặt chia sẻ và mức tin cậy khác nhau. Chỉ mount credential vào container cần nó giúp giảm phơi lộ, nhưng không biến Pod thành môi trường có bảo đảm cô lập tuyệt đối giữa mọi thành phần.
+A Pod with multiple containers can have shared surfaces and differing trust levels. Mounting credentials only into the container that needs them reduces exposure, but does not turn a Pod into an environment with absolute isolation between all components.
 
-Cần kết hợp kiểm soát đặc quyền, quyền truy cập host, volume và runtime. [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) định nghĩa các mức kiểm soát giúp hạn chế cấu hình Pod nguy hiểm; chúng bổ sung cho quản lý danh tính chứ không tự cấp quyền nghiệp vụ.
+Combine privilege controls, host access limits, volume restrictions, and runtime controls. [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) define control levels that restrict dangerous Pod configurations; they complement identity management rather than granting business permissions themselves.
 
-Với môi trường cloud, còn cần kiểm tra Pod có lấy được credential của node qua metadata service hay không. Tài liệu EKS cảnh báo rằng nếu không hạn chế IMDS, workload có thể còn truy cập node role; bật Pod Identity không tự làm credential node biến mất.
+In cloud environments, also check whether a Pod can retrieve node credentials via the metadata service. EKS documentation warns that if IMDS is not restricted, workloads may still access the node role; enabling Pod Identity does not automatically make node credentials disappear.
 
-Một hệ thống khác có thể dùng danh tính workload theo SPIFFE và tài liệu xác thực SVID. [SPIFFE Overview](https://spiffe.io/docs/latest/spiffe-about/overview/) mô tả cách nhận diện workload mà không phải phân phối khóa tĩnh cho từng ứng dụng. Tuy nhiên, có ServiceAccount không đồng nghĩa cluster đã triển khai SPIFFE hoặc có chứng thực đầy đủ cho binary đang chạy.
+Another system may use workload identity according to SPIFFE and SVID authentication documents. [SPIFFE Overview](https://spiffe.io/docs/latest/spiffe-about/overview/) describes identifying workloads without distributing static keys to each application. However, having a ServiceAccount does not mean the cluster has deployed SPIFFE or has full attestation for running binaries.
 
-## 10. Vòng đời Pod và thu hồi quyền
+## 10. Pod lifecycle and permission revocation
 
-Token ràng buộc với Pod và token được xác minh offline có đặc tính thu hồi khác nhau. Theo [Managing Service Accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/), xác minh JWT offline không tự kiểm tra đối tượng ràng buộc còn tồn tại; token có thể vẫn được coi hợp lệ đến khi hết hạn. Khi cần xác nhận trạng thái ràng buộc hiện tại, dùng TokenReview với Kubernetes API theo cơ chế được hỗ trợ.
+Tokens bound to a Pod and tokens verified offline have different revocation characteristics. According to [Managing Service Accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/), offline JWT verification does not automatically check whether the bound object still exists; the token may continue to be considered valid until expiration. When current binding status must be confirmed, use TokenReview with the Kubernetes API per supported mechanisms.
 
-Không nên kết luận rằng xóa Pod làm mọi hệ thống bên ngoài lập tức từ chối mọi credential. Nếu token nguồn đã được đổi thành credential cloud, credential đích có thời hạn và cơ chế thu hồi riêng. Cache ở API đích cũng có thể kéo dài thời gian quan sát thay đổi.
+Do not conclude that deleting a Pod makes every external system immediately reject all credentials. If the source token was exchanged for cloud credentials, the target credentials have their own lifetime and revocation mechanism. Caching at the target API can also extend the time before changes are observed.
 
-Một quy trình ngừng workload cần xem xét:
+A workload retirement process needs to review:
 
-| Thành phần | Việc cần đánh giá |
+| Component | Items to evaluate |
 |---|---|
-| Pod và controller | Có còn instance cũ hoặc controller tạo lại Pod không? |
-| ServiceAccount và trust | Có còn được phép cấp hoặc đổi credential không? |
-| Chính sách tài nguyên | Principal còn quyền tại hệ thống đích không? |
-| Credential đã phát hành | Hết hạn hoặc bị vô hiệu hóa theo cơ chế nào? |
-| Cache và phiên | Khi nào điểm thực thi nhận biết thay đổi? |
+| Pod and controller | Are old instances still running or does a controller recreate Pods? |
+| ServiceAccount and trust | Is it still allowed to issue or exchange credentials? |
+| Resource policy | Does the principal still hold permissions at the target system? |
+| Issued credentials | How and when do they expire or get invalidated? |
+| Caches and sessions | When do enforcement points recognize the change? |
 
-Việc xóa rồi tạo lại ServiceAccount cùng tên cũng cần được xem như thay đổi vòng đời danh tính. Nếu hệ thống bên ngoài ánh xạ chỉ theo tên/subject, cần đánh giá nó có tiếp tục gán quyền cho đối tượng mới hay không; không tự coi mọi lần tái tạo là một principal nghiệp vụ đã được phê duyệt.
+Deleting and recreating a ServiceAccount with the same name must also be treated as an identity lifecycle change. If an external system maps only by name/subject, evaluate whether it will keep granting permissions to the new object; do not treat every recreation as an already approved business principal.
 
-## 11. Kiểm toán và khoanh vùng lỗi
+## 11. Auditing and fault isolation
 
-Nhật ký nên giúp liên kết principal logic với lần chạy mà không lưu token thô. Một tập thông tin minh họa gồm kết nối cluster/issuer đã xác minh, namespace, ServiceAccount, Pod UID nếu được cung cấp đáng tin cậy, tài nguyên đích, thao tác và kết quả chính sách.
+Logs should correlate a logical principal with a run without storing raw tokens. An illustrative set of information includes verified cluster/issuer connection, namespace, ServiceAccount, Pod UID if reliably provided, target resource, operation, and policy outcome.
 
-Khi truy cập thất bại, có thể khoanh vùng theo từng lớp:
+When access fails, isolate layer by layer:
 
-| Hiện tượng | Câu hỏi điều tra |
+| Symptom | Investigation question |
 |---|---|
-| Ứng dụng không thấy file token | Volume có được khai báo và mount vào đúng container không? |
-| Chạy một lúc rồi lỗi xác thực | Ứng dụng có đọc token mới sau rotation không? |
-| Token bị từ chối ngay | Issuer, audience, thời hạn và cấu hình trust có khớp không? |
-| Xác thực được nhưng không đọc dữ liệu | Quyền tại tài nguyên đích có đúng không? |
-| Workload có quyền lớn hơn dự kiến | Có dùng nhầm ServiceAccount, node role hoặc credential tĩnh không? |
-| Tắt workload nhưng vẫn thấy truy cập | Có replica khác, token cũ, credential đã đổi hoặc cache còn hiệu lực không? |
+| Application cannot find token file | Is the volume declared and mounted into the right container? |
+| Works briefly then fails authentication | Does the application read the new token after rotation? |
+| Token rejected immediately | Do issuer, audience, lifetime, and trust configuration match? |
+| Authenticates but cannot read data | Are permissions at the target resource correct? |
+| Workload has more permissions than expected | Is it using the wrong ServiceAccount, node role, or a static credential? |
+| Workload stopped but access still seen | Are other replicas, old tokens, exchanged credentials, or caches still valid? |
 
-Không giải quyết lỗi quyền bằng cách gán quyền quản trị toàn hệ thống trước khi xác định đúng principal đang được sử dụng. Chẩn đoán phải kiểm tra cả đường lấy credential, vì ứng dụng có thể đang dùng một nguồn khác với nguồn mà người vận hành dự kiến.
+Do not resolve permission errors by granting system-wide admin permissions before identifying the exact principal in use. Diagnosis must also check the credential retrieval path, because the application may be using a different source than the operator expects.
 
-## 12. Tự kiểm tra bằng tình huống
+## 12. Scenario-based self-check
 
-**Hai replica dùng cùng ServiceAccount. Chúng có nhất thiết là hai danh tính phân quyền riêng không?**
+**Two replicas use the same ServiceAccount. Must they be two separate authorization identities?**
 
-Không. Chúng có thể cùng principal ServiceAccount; thông tin instance được dùng để phân biệt lần chạy. Muốn quyền khác nhau cần mô hình assignment hoặc danh tính phù hợp.
+No. They can share the ServiceAccount principal; instance details are used to distinguish runs. Different permissions require an appropriate assignment model or identity.
 
-**Pod đã có ServiceAccount nhưng không đọc được object storage. Có nên thêm RoleBinding Kubernetes thật rộng không?**
+**The Pod has a ServiceAccount but cannot read object storage. Should we add a very broad Kubernetes RoleBinding?**
 
-Không. Cần xác định cơ chế credential và chính sách ở object storage/cloud IAM. RoleBinding không tự cấp quyền ở hệ thống bên ngoài.
+No. Determine the credential mechanism and policy in object storage/cloud IAM. A RoleBinding does not automatically grant permissions in external systems.
 
-**Token được rotate ở projected volume nhưng Java client vẫn gửi token cũ. Cần sửa ở đâu?**
+**The token is rotated in the projected volume, yet the Java client still sends the old token. Where should the fix be?**
 
-Cần kiểm tra cách ứng dụng hoặc SDK nạp lại credential. Rotation tại hạ tầng chỉ có ích khi phần gửi yêu cầu sử dụng bản mới.
+Check how the application or SDK reloads credentials. Infrastructure rotation only helps when the request-sending component uses the new version.
 
-**Xóa Pod có đảm bảo API offline lập tức phát hiện token bị thu hồi không?**
+**Does deleting a Pod guarantee an offline API immediately detects the revoked token?**
 
-Không. API xác minh offline thường cần chờ thời hạn hoặc cơ chế trạng thái bổ sung. Phải thiết kế và đo thời gian thu hồi theo điểm thực thi thực tế.
+No. APIs verifying offline typically must wait for expiration or use an additional status mechanism. Revocation timing must be designed and measured at actual enforcement points.
 
-Một thiết kế Pod identity tốt gắn danh tính với workload phù hợp, giới hạn ai được sử dụng danh tính đó, cấp credential có vòng đời rõ ràng và thực thi quyền tại đúng hệ thống đích. Danh tính, credential, trust và authorization phải được quản lý cùng nhau để đạt nguyên tắc ít quyền nhất.
+A good Pod identity design binds identity to the right workload, restricts who can use that identity, issues credentials with clear lifecycles, and enforces permissions at the right target systems. Identity, credentials, trust, and authorization must be managed together to achieve least privilege.

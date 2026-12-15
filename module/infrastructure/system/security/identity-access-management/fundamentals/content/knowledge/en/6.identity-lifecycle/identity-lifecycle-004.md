@@ -1,87 +1,87 @@
 # Identity update
 
-## 1. Cập nhật danh tính có thể làm thay đổi quyền truy cập
+## 1. Identity updates can alter access permissions
 
-Một nhân viên chuyển từ phòng Kỹ thuật sang Tài chính, đổi quản lý trực tiếp và nhận địa chỉ email công việc mới. Nhìn trên giao diện, đây là vài ô thông tin hồ sơ. Trong IAM, chúng có thể ảnh hưởng nhóm quyền, tuyến phê duyệt, phương thức đăng nhập, kênh khôi phục và dữ liệu được truyền sang nhiều ứng dụng.
+An employee transfers from Engineering to Finance, changes direct manager, and receives a new corporate email address. In the UI, these look like a few profile fields. In IAM, they can affect permission groups, approval chains, login methods, recovery channels, and data propagated to many applications.
 
-**Identity update** là quá trình thay đổi thông tin hoặc quan hệ gắn với một danh tính đã tồn tại, đồng thời giữ đúng chủ thể, thẩm quyền nguồn và các điều kiện bảo mật liên quan. Mục tiêu là đưa hệ thống về trạng thái mới có căn cứ, có thể truy vết và được thực thi tại các nơi sử dụng danh tính đó.
+**Identity update** is the process of modifying information or relationships attached to an existing identity while preserving the right subject, source authority, and related security conditions. The goal is to bring the system to an evidence-backed, traceable new state that is enforced wherever that identity is used.
 
-Một thao tác `UPDATE users SET ...` chỉ thay đổi bản ghi tại một điểm. Quá trình cập nhật đầy đủ còn phải trả lời: ai được sửa trường nào, giá trị mới cần kiểm tra gì, quyền nào bị ảnh hưởng, phiên cũ có còn phù hợp và các hệ thống đích đã nhận thay đổi chưa.
+An `UPDATE users SET ...` statement modifies a record at only one point. A complete update process must also answer: who can edit which field, what validation the new value requires, which permissions are affected, whether old sessions remain appropriate, and whether target systems have received the change.
 
-Trong bài, ví dụ chính là một doanh nghiệp có directory, IdP, hệ thống nhân sự và cổng dự án. Tên trường, trạng thái và quy trình là thiết kế minh họa; khi tích hợp một giao thức cụ thể phải áp dụng schema và yêu cầu tương ứng.
+In this lesson, the main example is an enterprise with a directory, IdP, HR system, and project portal. Field names, states, and workflows are illustrative designs; when integrating a specific protocol, apply the corresponding schema and requirements.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân loại thay đổi danh tính theo ảnh hưởng đến hiển thị, xác thực và phân quyền.
-2. Xác định nguồn được phép cập nhật từng thuộc tính và quan hệ.
-3. Bảo vệ thay đổi nhạy cảm như email khôi phục hoặc thông tin đã xác minh.
-4. Xử lý ghi đè đồng thời, sự kiện lặp và dữ liệu cũ đến muộn.
-5. Theo dõi việc áp dụng thay đổi vào quyền, phiên và ứng dụng đích.
+1. Classify identity changes by their impact on display, authentication, and authorization.
+2. Identify the sources authorized to update each attribute and relationship.
+3. Protect sensitive changes such as recovery email or verified information.
+4. Handle concurrent overwrites, duplicate events, and late-arriving stale data.
+5. Track the application of changes to permissions, sessions, and target applications.
 
-## 2. Phân biệt thuộc tính thay đổi với định danh cần giữ ổn định
+## 2. Distinguish mutable attributes from identifiers that must remain stable
 
-### 2.1. Không dùng thông tin dễ đổi để quyết định chủ thể
+### 2.1. Do not use mutable information to identify the subject
 
-Họ tên, email và username có thể thay đổi. Danh tính nội bộ cần một định danh ổn định trong phạm vi đã chọn để lịch sử tài khoản, liên kết và quyền tiếp tục gắn với đúng chủ thể.
+Full names, emails, and usernames can change. An internal identity needs a stable identifier within the chosen scope so account history, bindings, and permissions remain attached to the right subject.
 
-Ví dụ, đổi `displayName` hoặc email không phải lý do tự tạo `identity_id` mới. Ngược lại, việc người khác được cấp lại một địa chỉ email không có nghĩa họ được nhận lịch sử và quyền của người từng dùng địa chỉ đó.
+For instance, changing `displayName` or email is not a reason to generate a new `identity_id`. Conversely, reassigning an email address to another person does not mean they inherit the history and permissions of its prior holder.
 
-Khi cập nhật, máy chủ phải xác định tài nguyên bằng định danh có căn cứ, kiểm tra tenant và quyền của bên gọi. Một mã khó đoán không thay thế được kiểm tra truy cập.
+When updating, the server must identify the resource via an authoritative identifier, check the tenant, and verify caller permissions. An unpredictable ID does not replace access control checks.
 
-### 2.2. Phân loại theo cách dữ liệu được sử dụng
+### 2.2. Classify by how the data is used
 
-| Nhóm thay đổi | Ví dụ | Ảnh hưởng cần xem xét |
+| Change category | Examples | Impacts to consider |
 | --- | --- | --- |
-| Hiển thị và tùy chọn | Tên hiển thị, ngôn ngữ, múi giờ | Chất lượng dữ liệu, khả năng mạo danh trên giao diện, giới hạn tự sửa |
-| Thông tin liên hệ | Email, số điện thoại | Thông báo, lời mời, đăng nhập và khôi phục nếu có sử dụng |
-| Thuộc tính danh tính đã kiểm tra | Tên được xác minh, ngày sinh hoặc thuộc tính cốt lõi theo chính sách | Căn cứ xác minh của giá trị mới và phạm vi assurance còn phù hợp |
-| Quan hệ tổ chức | Phòng ban, quản lý, đơn vị, loại hợp đồng | Vai trò, nhóm, tuyến phê duyệt và phạm vi dữ liệu |
-| Quan hệ tài nguyên | Dự án, tenant, người bảo trợ | Membership, quyền gián tiếp và trách nhiệm thu hồi |
-| Liên kết đăng nhập | IdP, issuer và subject, username nếu dùng để đăng nhập | Nhận diện chủ thể, đường xác thực và nguy cơ liên kết sai |
-| Thành phần bảo mật | Authenticator, kênh recovery, trạng thái tài khoản | Quyền kiểm soát tài khoản, phiên và đường khôi phục |
+| Display and preferences | Display name, language, timezone | Data quality, UI impersonation risk, self-edit limits |
+| Contact information | Email, phone number | Notifications, invitations, login, and recovery if used |
+| Verified identity attributes | Verified name, date of birth, or core attributes per policy | Verification basis of the new value and whether assurance scope still holds |
+| Organizational relationships | Department, manager, unit, contract type | Roles, groups, approval routes, and data scope |
+| Resource relationships | Project, tenant, sponsor | Membership, indirect permissions, and revocation responsibility |
+| Login bindings | IdP, issuer and subject, username if used for login | Subject identification, authentication paths, and mis-linking risk |
+| Security components | Authenticators, recovery channels, account state | Account control, sessions, and recovery paths |
 
-Mức nhạy cảm phụ thuộc **cách dùng**, không chỉ tên trường. `department` là thông tin hiển thị trong một ứng dụng nhưng có thể quyết định quyền đọc dữ liệu tài chính ở ứng dụng khác. Một trường `manager` có thể làm thay đổi người phê duyệt yêu cầu đặc quyền.
+Sensitivity depends on **usage**, not just field name. `department` is display metadata in one application yet may govern financial data read permissions in another. A `manager` field can alter who approves privileged access requests.
 
-Không xử lý mọi dòng qua một endpoint chỉnh sửa hồ sơ với cùng quyền. Thêm authenticator, chuyển IdP, ghép danh tính hoặc chuyển tài khoản sang tenant khác thường cần quy trình riêng vì thay đổi ranh giới tin cậy.
+Do not route everything through a single profile-edit endpoint with uniform permissions. Adding authenticators, switching IdPs, merging identities, or moving an account to another tenant usually requires dedicated workflows because they alter trust boundaries.
 
-## 3. Quy định nguồn có thẩm quyền theo từng trường
+## 3. Specify authoritative sources per field
 
-Một danh tính có thể nhận dữ liệu từ HR, người dùng, quản lý, IdP và các connector. “Nguồn cập nhật cuối cùng thắng” là quy tắc nguy hiểm khi các nguồn có thẩm quyền khác nhau.
+An identity may receive data from HR, the user, managers, IdPs, and connectors. "Last source to update wins" is a dangerous rule when sources hold different authorities.
 
-Một ma trận cập nhật minh họa:
+An illustrative update matrix:
 
-| Thuộc tính hoặc quan hệ | Nguồn được ghi trong ví dụ | Cách xử lý nguồn khác |
+| Attribute or relationship | Authorized writer in example | How other sources are handled |
 | --- | --- | --- |
-| Tên hiển thị ưu tiên | Người dùng trong giới hạn chính sách | Không cho giá trị này thay thế tên đã xác minh |
-| Trạng thái và phòng ban nhân viên | HR đã được tích hợp | Yêu cầu từ ứng dụng chỉ là đề nghị sửa tại nguồn, không ghi đè trực tiếp |
-| Quan hệ quản lý | Nguồn quản lý tổ chức có thẩm quyền | Kiểm tra quan hệ hợp lệ, tránh tự quản lý hoặc vòng lặp không được phép |
-| Email công việc chính | Directory hoặc nguồn được chỉ định | Luồng tự sửa bị giới hạn nếu trường do doanh nghiệp quản lý |
-| Email recovery cá nhân | Luồng bảo mật dành cho chủ tài khoản | Không nhận từ một API cập nhật hồ sơ thông thường |
-| Quyền dự án | Chủ tài nguyên hoặc chính sách được duyệt | Phòng ban thay đổi chỉ là đầu vào đánh giá, không tự thay thế phê duyệt cần thiết |
-| Trạng thái đã xác minh | Dịch vụ hoặc quy trình kiểm tra tương ứng | Client không được tự gửi `verified = true` |
+| Preferred display name | User within policy limits | Do not allow this value to replace verified legal name |
+| Employee status and department | Integrated HR | Requests from applications are only proposals to fix at source, not direct overwrites |
+| Manager relationship | Authoritative org management source | Validate relationship, prevent self-management or disallowed loops |
+| Primary work email | Directory or designated source | Self-editing restricted if enterprise-managed |
+| Personal recovery email | Security flow for account owner | Do not accept from a general profile update API |
+| Project permissions | Resource owner or approved policy | Department change is only an evaluation input, not a substitute for required approval |
+| Verified status | Corresponding verification service or workflow | Client must not self-submit `verified = true` |
 
-Thẩm quyền ghi phải được thực thi ở máy chủ, theo tài nguyên và trường cụ thể. Người dùng được sửa tên hiển thị của mình không được sửa `tenant_id`, `account_status`, `role` hoặc nguồn của dữ liệu bằng cách thêm các trường này vào JSON.
+Write authority must be enforced on the server, per specific resource and field. A user allowed to edit their own display name must not be able to modify `tenant_id`, `account_status`, `role`, or data provenance by adding those fields to JSON.
 
-Nếu dùng PATCH với đường dẫn lồng nhau hoặc bộ lọc, phải kiểm tra cả đường dẫn sau khi được phân tích. Một allowlist chỉ kiểm tra tên đối tượng ngoài cùng có thể bỏ sót thuộc tính bảo mật nằm bên trong.
+If using PATCH with nested paths or filters, validate paths after parsing. An allowlist checking only top-level object names can miss nested security attributes.
 
-Với override thủ công, cần ghi người quyết định, lý do, phạm vi và thời hạn. Nếu không xác định override có ưu tiên thế nào, lần đồng bộ sau có thể tự hoàn tác; hoặc override tồn tại mãi khiến nguồn chính không còn khả năng cập nhật.
+For manual overrides, record the decision-maker, reason, scope, and expiration. Without defining override precedence, the next sync may silently revert it; or an indefinite override may permanently block the primary source from updating.
 
-## 4. Giá trị mới phải có căn cứ riêng
+## 4. New values require their own verification basis
 
-Một thuộc tính từng được xác minh không làm mọi giá trị thay thế về sau tự động được xác minh. Khi email thay đổi, trạng thái xác nhận của email cũ không được sao chép nguyên sang địa chỉ mới. Khi thông tin đã được proofing thay đổi, cần xác định bước kiểm tra nào phải thực hiện lại.
+A previously verified attribute does not make subsequent replacement values automatically verified. When an email changes, the verification status of the old email must not be copied verbatim to the new address. When proofed information changes, define which checks must be re-executed.
 
-NIST SP 800-63A-4 phân biệt việc tự cập nhật thuộc tính không cốt lõi với cập nhật thuộc tính cốt lõi cần validation; tài liệu cũng đề cập thông báo thay đổi và cách báo cáo cập nhật trái phép. Khi áp dụng chuẩn, phải đối chiếu đầy đủ quy tắc và ngoại lệ của từng loại thuộc tính. [NIST: Subscriber Account Maintenance and Updates](https://pages.nist.gov/800-63-4/sp800-63a/accounts/#subscriber-account-maintenance-and-updates).
+NIST SP 800-63A-4 distinguishes self-updating non-core attributes from core attribute updates requiring validation; it also addresses change notifications and reporting unauthorized updates. When applying standards, cross-check the complete rules and exceptions for each attribute category. [NIST: Subscriber Account Maintenance and Updates](https://pages.nist.gov/800-63-4/sp800-63a/accounts/#subscriber-account-maintenance-and-updates).
 
-Trong thiết kế nội bộ, có thể giữ riêng các thông tin sau:
+In internal design, the following can be stored separately:
 
 ```text
-Giá trị đang được sử dụng:
+Currently active value:
   current_value
   source
   checked_at
   check_method_reference
 
-Đề nghị thay đổi:
+Proposed change:
   proposed_value
   requested_by
   request_version
@@ -90,69 +90,69 @@ Giá trị đang được sử dụng:
   effective_at
 ```
 
-Tên trường chỉ để minh họa. Việc giữ đề nghị riêng giúp tránh sử dụng giá trị chưa được kiểm tra cho đăng nhập, recovery hoặc authorization.
+Field names are illustrative only. Separating proposals prevents unverified values from being used for login, recovery, or authorization.
 
-Không phải thay đổi nào cũng cần nộp lại toàn bộ giấy tờ. Nếu người dùng đổi tên hiển thị, có thể chỉ cần kiểm tra định dạng và quyền sửa. Nếu một thuộc tính dùng làm căn cứ nhận diện thay đổi, chọn các bước kiểm tra giải quyết đúng phần thay đổi thay vì mặc định yêu cầu dữ liệu không liên quan.
+Not every change requires resubmitting full identity documents. If a user changes display name, format validation and edit authorization may suffice. If an attribute used as an identification basis changes, select checks that address the specific change rather than demanding unrelated data by default.
 
-Người dùng không còn kiểm soát kênh xác minh cũ cần một đường recovery hoặc hỗ trợ được thiết kế trước. Không giải quyết bằng cách cho phép bỏ qua kiểm tra nhạy cảm ngay trong endpoint cập nhật.
+Users who lose control of an old verification channel need a pre-designed recovery or support path. Do not solve this by allowing sensitive checks to be skipped directly inside the update endpoint.
 
-## 5. Lập kế hoạch thay đổi trước khi áp dụng
+## 5. Plan changes before applying them
 
-### 5.1. Tính phần khác biệt có ý nghĩa
+### 5.1. Compute meaningful deltas
 
-Đầu vào cập nhật nên được diễn giải thành các thay đổi cụ thể, sau khi kiểm tra nguồn, kiểu dữ liệu và phạm vi. Không ghi đè toàn bộ hồ sơ chỉ vì frontend gửi một bản sao của dữ liệu đã đọc từ lâu.
+Update inputs should be interpreted into specific changes after checking source, data type, and scope. Do not overwrite the entire profile just because the frontend sends back a stale read snapshot.
 
-Cần định nghĩa rõ ý nghĩa của các trường hợp:
+Clarify the semantics of:
 
-- Thuộc tính không xuất hiện trong yêu cầu.
-- Thuộc tính được đặt thành `null` hoặc chuỗi rỗng.
-- Thao tác xóa một giá trị.
-- Thay toàn bộ một danh sách hay chỉ sửa một phần tử.
-- Giá trị giống hiện tại nhưng nguồn hoặc trạng thái kiểm tra khác.
+- Attribute omitted from the request.
+- Attribute set to `null` or empty string.
+- Operation removing a value.
+- Replacing an entire list versus modifying a single element.
+- Value matching current value yet differing in source or verification state.
 
-Ý nghĩa phụ thuộc API và schema. Không mặc định `null`, chuỗi rỗng và thao tác xóa là tương đương. Với danh sách nhiều giá trị như email hoặc group, thay toàn bộ danh sách có thể loại bỏ những phần tử mà bên gọi không có quyền quản lý.
+Semantics depend on the API and schema. Do not assume `null`, empty string, and delete operations are equivalent. For multi-valued lists like emails or groups, replacing the whole list could wipe out elements the caller has no authority to manage.
 
-### 5.2. Xác định ảnh hưởng kéo theo
+### 5.2. Determine downstream impact
 
-Một kế hoạch thay đổi có thể gồm:
+A change plan can include:
 
-| Phần việc | Ví dụ khi nhân viên chuyển phòng ban |
+| Work item | Example when employee transfers departments |
 | --- | --- |
-| Dữ liệu gốc | Cập nhật phòng ban và quản lý từ nguồn có thẩm quyền |
-| Điều kiện hiệu lực | Áp dụng từ thời điểm chuyển chính thức, theo múi giờ đã quy định |
-| Quyền cũ | Đánh giá nhóm và vai trò được cấp do phòng ban cũ |
-| Quyền mới | Xác định quyền nền của đơn vị mới và phê duyệt bổ sung cần thiết |
-| Xung đột nhiệm vụ | Kiểm tra việc giữ đồng thời hai nhóm quyền có được phép không |
-| Phiên và token | Quyết định có cần làm mất hiệu lực ngữ cảnh quyền cũ không |
-| Hệ thống đích | Cập nhật directory, nhóm và ứng dụng liên quan |
-| Thông báo và kiểm toán | Ghi căn cứ, thời điểm và người chịu trách nhiệm |
+| Source data | Update department and manager from authoritative source |
+| Effective condition | Apply at the official transfer timestamp, in defined timezone |
+| Old permissions | Evaluate groups and roles granted due to old department |
+| New permissions | Determine baseline permissions of new unit and required additional approvals |
+| Separation of duties | Check whether holding both permission groups simultaneously is allowed |
+| Sessions and tokens | Decide whether old permission context must be invalidated |
+| Target systems | Update directory, groups, and relevant applications |
+| Notification and audit | Record basis, timestamp, and accountable party |
 
-Thời điểm yêu cầu, thời điểm nghiệp vụ có hiệu lực và thời điểm từng hệ thống áp dụng có thể khác nhau. Nếu đặt lịch cập nhật tương lai, khi đến thời điểm áp dụng phải kiểm tra lại quan hệ và trạng thái, vì yêu cầu có thể đã bị hủy hoặc thay thế.
+Request time, business effective time, and target application time may differ. If scheduling a future update, re-verify relationships and state when the effective time arrives, as the request may have been cancelled or superseded.
 
-Một thay đổi được phê duyệt cho phòng ban B không tự cho phép cập nhật sang phòng ban C. Phê duyệt cần gắn với nội dung và phiên bản thay đổi được xem xét.
+An update approved for department B does not authorize updating to department C. Approval must bind to the reviewed change content and version.
 
-## 6. Quy trình cập nhật có kiểm soát
+## 6. Controlled update workflow
 
 ```mermaid
 flowchart TD
-    A["Nhận đề nghị cập nhật"] --> B["Kiểm tra bên gọi, tenant và quyền theo trường"]
-    B --> C["Đọc hồ sơ hiện hành và phiên bản"]
-    C --> D["Kiểm tra nguồn và tính hợp lệ của giá trị mới"]
-    D --> E["Tính thay đổi dữ liệu, quyền và ngữ cảnh bảo mật"]
-    E --> F{"Đủ xác minh và phê duyệt?"}
-    F -->|"Chưa"| G["Giữ đề nghị ở trạng thái chờ"]
-    F -->|"Có"| H["Kiểm tra lại điều kiện và ghi có kiểm soát phiên bản"]
-    H --> I["Ghi kiểm toán và ý định đồng bộ"]
-    I --> J["Áp dụng tác động đến quyền, phiên và hệ thống đích"]
-    J --> K["Đối soát trạng thái mong muốn với thực tế"]
-    K --> L{"Đủ điều kiện hoàn tất?"}
-    L -->|"Chưa"| M["Theo dõi phần thiếu và xử lý rủi ro còn lại"]
-    L -->|"Có"| N["Đánh dấu hoàn tất và thông báo"]
+    A["Receive update proposal"] --> B["Check caller, tenant, and field-level permissions"]
+    B --> C["Read current profile and version"]
+    C --> D["Validate source and new value validity"]
+    D --> E["Compute data, permission, and security context changes"]
+    E --> F{"Sufficient verification and approval?"}
+    F -->|"No"| G["Hold proposal in pending state"]
+    F -->|"Yes"| H["Re-check conditions and write with version control"]
+    H --> I["Write audit and sync intents"]
+    I --> J["Apply impacts to permissions, sessions, and target systems"]
+    J --> K["Reconcile desired state with observed state"]
+    K --> L{"Completion conditions satisfied?"}
+    L -->|"No"| M["Track missing items and handle residual risk"]
+    L -->|"Yes"| N["Mark complete and notify"]
 ```
 
-Quy trình phải kiểm tra lại điều kiện tại lúc commit hoặc lúc áp dụng, không chỉ khi người dùng mở biểu mẫu. Trong lúc xác minh hoặc chờ phê duyệt, bên gọi có thể mất quyền và tài khoản đích có thể bị đình chỉ.
+The workflow must re-check conditions at commit or application time, not only when the user opens the form. While awaiting verification or approval, the caller could lose authority and the target account could be suspended.
 
-Mã giả dưới đây minh họa phần xử lý nội bộ, không phải một triển khai hoàn chỉnh:
+The pseudocode below illustrates internal processing, not a complete implementation:
 
 ```text
 applyIdentityUpdate(caller, tenant, request):
@@ -181,122 +181,122 @@ applyIdentityUpdate(caller, tenant, request):
     return updateResultWithPendingEffects(plan)
 ```
 
-Các kiểm tra trừu tượng cần có quy tắc cụ thể. Ví dụ, một tài khoản đã đình chỉ có thể vẫn cho HR sửa thông tin hành chính, nhưng thao tác đó không được xóa trạng thái đình chỉ hoặc khôi phục đường đăng nhập. Không dùng một điều kiện chung như “có update thì đặt active”.
+Abstract checks need concrete rules. For instance, a suspended account may still allow HR to update administrative info, yet that operation must not clear suspension or restore login paths. Never use a blanket rule like "on update, set active."
 
-Mọi tác dụng phụ bên ngoài giao dịch phải được theo dõi riêng. Chỉ trả trạng thái hoàn tất toàn bộ khi đã có căn cứ về các điều kiện mà dịch vụ cam kết hoàn tất.
+All side effects outside the transaction must be tracked separately. Only return overall completion status once there is evidence for the conditions the service commits to completing.
 
-## 7. Chống ghi đè đồng thời và áp dụng dữ liệu cũ
+## 7. Preventing concurrent overwrites and stale data application
 
-### 7.1. Optimistic concurrency ngăn mất cập nhật
+### 7.1. Optimistic concurrency prevents lost updates
 
-Giả sử hai người đọc hồ sơ phiên bản 18. Quản lý sửa quan hệ dự án, còn nhân viên sửa tên hiển thị. Nếu cả hai gửi lại toàn bộ hồ sơ và hệ thống chỉ ghi đè, yêu cầu đến sau có thể làm mất thay đổi đến trước.
+Suppose two people read profile version 18. A manager edits project relationships, while the employee edits display name. If both submit the full profile and the system simply overwrites, the later request can wipe out the earlier change.
 
-Một cách kiểm soát là yêu cầu phiên bản dự kiến. Lệnh chỉ được ghi nếu phiên bản hiện tại còn khớp; nếu không, bên gọi đọc lại và tính lại thay đổi. Ở tầng lưu trữ, phép kiểm tra và ghi phải được thực hiện nguyên tử.
+One control is requiring an expected version. The write succeeds only if the current version still matches; otherwise, the caller re-reads and recomputes changes. At the storage layer, check-and-write must be atomic.
 
-Không tự retry nguyên một bản snapshot cũ sau xung đột. Với thay đổi bảo mật, phải đọc trạng thái mới, xác định lại quyền bên gọi và tính lại ảnh hưởng. Việc hợp nhất trường có thể phù hợp với dữ liệu độc lập, nhưng không nên tự hợp nhất các giá trị có quan hệ chặt như vai trò và tenant.
+Do not blindly retry the exact old snapshot after a conflict. For security changes, re-read the new state, re-verify caller authority, and recompute impact. Field-level merging can fit independent data, but should not auto-merge tightly coupled values like role and tenant.
 
-### 7.2. Phiên bản nguồn và phiên bản hồ sơ giải quyết hai vấn đề
+### 7.2. Source version and profile version solve two problems
 
-- **Phiên bản hồ sơ nội bộ** giúp phát hiện ai đó đã ghi thay đổi kể từ lúc đọc.
-- **Phiên bản hoặc số thứ tự từ nguồn** giúp xác định sự kiện nào mới hơn trong phạm vi nguồn đã định nghĩa.
+- **Internal profile version** detects whether someone wrote changes since read time.
+- **Source version or sequence number** determines which event is newer within the source's defined scope.
 
-Nếu HR phát sự kiện 28 rồi sự kiện 27 đến muộn, hệ thống không được đưa phòng ban về giá trị cũ chỉ vì sự kiện 27 được nhận sau. Nhưng cũng không lấy số phiên bản HR so với số phiên bản directory như thể chúng có cùng thang đo.
+If HR emits event 28 and event 27 arrives late, the system must not revert the department to the old value simply because event 27 was received later. Nor should an HR version number be compared directly against a directory version number as if they shared the same scale.
 
-Cần giữ điểm tiến triển riêng theo nguồn, đối tượng và luồng dữ liệu khi cần. Khi nguồn đặt lại số thứ tự hoặc thay cơ chế phát sự kiện, phải xử lý theo hợp đồng tích hợp; không tự coi mọi số nhỏ hơn là vô hiệu mãi mãi.
+Maintain separate progress watermarks per source, object, and data stream as needed. When a source resets sequence numbers or changes event emission mechanisms, handle it per integration contract; do not blindly treat all lower numbers as permanently invalid.
 
-### 7.3. Idempotency không thay thế kiểm soát thứ tự
+### 7.3. Idempotency does not replace ordering controls
 
-Xử lý lại cùng một yêu cầu cập nhật hợp lệ không nên gửi thông báo lặp vô hạn, tạo nhiều tác vụ phê duyệt hoặc thêm trùng membership. Có thể dùng mã yêu cầu được giới hạn theo tenant, bên gọi và thao tác, cùng cơ chế xử lý lặp ở consumer.
+Reprocessing the same valid update request should not send endless duplicate notifications, create multiple approval tasks, or add duplicate memberships. Request IDs scoped to tenant, caller, and operation can be combined with consumer deduplication.
 
-Tuy nhiên, hai sự kiện khác nhau vẫn có thể mang dữ liệu mới và cũ cho cùng người. Idempotency chỉ giúp nhận diện yêu cầu lặp; chính sách phiên bản và thẩm quyền nguồn mới quyết định dữ liệu nào được áp dụng.
+However, two distinct events can still carry newer and older data for the same person. Idempotency only identifies duplicate requests; version policy and source authority decide which data is applied.
 
-## 8. Ví dụ nhạy cảm: cập nhật email và kênh recovery
+## 8. Sensitive example: updating email and recovery channels
 
-Email có thể dùng cho hiển thị, liên hệ, username, nhận lời mời và recovery. Đổi một địa chỉ có thể cần nhiều quyết định khác nhau; không mặc định một trường email đại diện tất cả các mục đích đó.
+Email can be used for display, contact, username, receiving invitations, and recovery. Changing an address may require multiple distinct decisions; do not assume one email field represents all those purposes.
 
-### 8.1. Giữ riêng địa chỉ đề nghị và địa chỉ đang có hiệu lực
+### 8.1. Keep proposed and active addresses separate
 
-Một luồng đổi email recovery minh họa:
+An illustrative recovery email change flow:
 
-1. Kiểm tra người yêu cầu có quyền thực hiện, phiên còn hiệu lực và bằng chứng xác thực đủ mới theo chính sách.
-2. Ghi địa chỉ mới ở trạng thái chờ; chưa sử dụng nó để khôi phục tài khoản.
-3. Xác nhận quyền kiểm soát địa chỉ mới bằng cơ chế được thiết kế cho mục đích đó.
-4. Thực hiện các kiểm tra bổ sung hoặc phê duyệt nếu hồ sơ rủi ro yêu cầu.
-5. Kiểm tra lại đề nghị còn hiệu lực và chưa bị thay thế; áp dụng thay đổi bằng cập nhật có kiểm soát phiên bản.
-6. Xử lý token chờ, kênh cũ, phiên hoặc grant liên quan theo chính sách và gửi thông báo phù hợp.
+1. Verify the requester has authority, an active session, and sufficiently fresh authentication evidence per policy.
+2. Record the new address in a pending state; do not use it for account recovery yet.
+3. Confirm control of the new address using a mechanism designed for that purpose.
+4. Perform additional checks or approvals if required by the risk profile.
+5. Re-check that the proposal remains valid and un-superseded; apply the change via version-controlled update.
+6. Handle pending tokens, old channels, sessions, or related grants per policy and send appropriate notifications.
 
-Token xác nhận cần gắn với tài khoản, tenant, mục đích và đúng đề nghị email; có thời hạn và trạng thái chỉ dùng một lần. Khi người dùng đổi sang một địa chỉ đề nghị khác, token cho đề nghị cũ không được áp dụng cho địa chỉ mới.
+Confirmation tokens must bind to the account, tenant, purpose, and exact email proposal; have an expiration; and be single-use. If the user switches to another proposed address, the token for the old proposal must not apply to the new address.
 
-Chỉ mở một liên kết bằng HTTP GET không nên hoàn tất thay đổi nhạy cảm. Trình quét email có thể tự truy cập liên kết; thao tác thay đổi cần bước xác nhận có chủ đích và kiểm tra ở máy chủ.
+Merely opening a link via HTTP GET should not finalize sensitive changes. Email scanners may automatically fetch links; changing state requires an explicit confirmation step and server-side checks.
 
-### 8.2. Không dùng chính kênh chưa được tin để thay thế toàn bộ căn cứ
+### 8.2. Do not let an untrusted channel replace the entire basis
 
-Nếu kẻ tấn công giữ một phiên bị đánh cắp và có thể thay email recovery chỉ bằng cách xác nhận hộp thư mới của họ, họ có thể chuyển quyền kiểm soát tài khoản sang kênh do mình nắm. Vì vậy, xác nhận địa chỉ mới cần đi cùng kiểm tra thẩm quyền và xác thực phù hợp đối với tài khoản hiện tại.
+If an attacker holds a stolen session and can swap the recovery email merely by confirming their own new mailbox, they can shift account control to a channel they hold. Therefore, confirming the new address must be paired with authority checks and appropriate authentication for the existing account.
 
-Thông báo về kênh đã được thiết lập trước có thể giúp phát hiện cập nhật trái phép, nhưng thông báo không tự thay thế kiểm soát phòng ngừa. Khi kênh cũ bị nghi xâm phạm hoặc người dùng không còn truy cập được, chuyển sang quy trình recovery được kiểm soát thay vì tự bỏ qua mọi điều kiện.
+Notifications sent to previously configured channels help detect unauthorized updates, though notification alone does not replace preventive controls. When the old channel is suspected compromised or inaccessible, route to a controlled recovery workflow rather than bypassing all conditions.
 
-### 8.3. Đổi email không phải chuyển danh tính
+### 8.3. Changing email is not transferring identity
 
-Với OIDC, liên kết chủ thể dựa vào `iss` và `sub` đã được kiểm tra trong ngữ cảnh tin cậy, không dựa vào email. Email có thể thay đổi hoặc được cấp lại; thay giá trị này không tự cho phép ghép hai tài khoản. [OpenID Connect Core: Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+With OIDC, subject linking relies on verified `iss` and `sub` within a trusted context, not on email. Emails can change or be reassigned; changing this value does not allow merging two accounts. [OpenID Connect Core: Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Đổi username cũng cần kiểm tra tính duy nhất và alias cũ. Nếu giữ alias, phải biết nó còn dùng được cho đăng nhập hay chỉ để hiển thị hoặc nhận thư. Nếu cấp lại alias cho người khác, không để các mapping cũ tiếp tục trỏ đến dữ liệu của chủ trước.
+Changing username also requires checking uniqueness and old aliases. If retaining an alias, define whether it still works for login or only for display or mail delivery. If reassigning an alias to someone else, ensure old mappings do not continue pointing to the prior owner's data.
 
-## 9. Cập nhật thuộc tính phải đi cùng đánh giá lại quyền
+## 9. Attribute updates must trigger permission re-evaluation
 
-### 9.1. Phân biệt dữ liệu gốc với quyền suy ra
+### 9.1. Distinguish source data from derived permissions
 
-Ví dụ, HR cập nhật `department = FINANCE`. Chính sách có thể suy ra nhóm quyền nền cho phòng Tài chính, nhưng điều đó không tự cho phép quyền phê duyệt chi hoặc quản trị hệ thống.
+For example, HR updates `department = FINANCE`. Policy may derive a baseline Finance permission group, yet that does not automatically grant expense approval or system administration rights.
 
-RBAC có thể ánh xạ một vai trò nghiệp vụ sang tập quyền; ABAC có thể dùng thuộc tính phòng ban, dự án và trạng thái quan hệ. Mọi đầu vào đều cần nguồn có căn cứ. Cho người dùng tự sửa thuộc tính mà chính sách dùng để cấp quyền có thể trở thành một đường nâng quyền gián tiếp.
+RBAC can map a business role to a permission set; ABAC can use department, project, and relationship status attributes. Every input needs an authoritative basis. Allowing users to edit attributes used by policy for granting permissions can become an indirect privilege escalation path.
 
-Với một thay đổi, cần xác định:
+For a change, determine:
 
 ```text
-Quyền đang có do chính sách và quan hệ hiện tại
-Quyền cần có theo trạng thái mới
-Quyền phải loại bỏ
-Quyền có thể giữ vì căn cứ độc lập còn hiệu lực
-Quyền cần phê duyệt trước khi thêm
-Các tổ hợp quyền không được phép tồn tại đồng thời
+Existing permissions from current policy and relationships
+Required permissions per new state
+Permissions to remove
+Permissions retainable due to an independent valid basis
+Permissions requiring approval before addition
+Permission combinations disallowed from existing simultaneously
 ```
 
-Không xóa mọi quyền chỉ vì một thuộc tính đổi, nhưng cũng không giữ mọi quyền cũ để tránh gián đoạn. Cần biết từng quyền đến từ căn cứ nào: nhóm phòng ban, phê duyệt dự án, ngoại lệ có hạn hay cấp trực tiếp.
+Do not strip every permission just because one attribute changed, nor retain all old permissions merely to avoid disruption. Know the basis for each permission: department group, project approval, time-bound exception, or direct assignment.
 
-### 9.2. Kiểm soát khoảng thời gian có cả quyền cũ và mới
+### 9.2. Control the overlap window with both old and new permissions
 
-Nếu việc chuyển đơn vị khiến hai nhóm quyền không được phép tồn tại đồng thời, thiết kế có thể yêu cầu xác nhận thu hồi quyền xung đột trước khi mở quyền mới. Các quyền không xung đột có thể có thứ tự khác nếu chính sách chấp nhận.
+If a transfer results in two mutually exclusive permission groups, the design may require confirming revocation of conflicting permissions before opening new ones. Non-conflicting permissions may follow a different order if policy accepts it.
 
-Một ngoại lệ bàn giao cần nêu người phê duyệt, phạm vi, thời hạn và cách kết thúc. Không biến trạng thái “tạm giữ quyền cũ” thành mặc định vô thời hạn.
+A handover exception must specify the approver, scope, duration, and termination method. Do not turn "temporarily retain old permissions" into an indefinite default.
 
-Nếu chưa thu hồi được quyền cũ ở một ứng dụng quan trọng, phải có xử lý theo mức rủi ro: chặn thêm quyền mới, hạn chế truy cập tại điểm kiểm soát có hiệu lực hoặc chuyển xử lý khẩn theo quy trình. Không đánh dấu thành công chỉ vì thuộc tính phòng ban đã đổi ở directory.
+If old permissions have not yet been revoked in a critical application, handle it according to risk: block adding new permissions, restrict access at effective enforcement points, or escalate per procedure. Do not mark success simply because the department attribute changed in the directory.
 
-## 10. Phiên, token và cache có thể còn chứa trạng thái cũ
+## 10. Sessions, tokens, and caches may still hold stale state
 
-Sau khi cập nhật danh tính, các hệ thống có thể giữ bản sao dữ liệu trong phiên ứng dụng, JWT, cache authorization hoặc nhóm được đồng bộ từ trước. Quyền ở cơ sở dữ liệu mới chưa chắc đã được dùng ngay trong mọi quyết định.
+After an identity update, systems may retain copies of data in application sessions, JWTs, authorization caches, or pre-synced groups. Permissions in the updated database are not automatically reflected immediately in every decision.
 
-Một access token đã phát không tự thay nội dung khi phòng ban hoặc vai trò thay đổi. Refresh token cũng không tự bảo đảm mọi quyền được tính lại đúng; việc phát token mới phải đọc và áp dụng chính sách hiện hành.
+An already-issued access token does not alter its contents when a department or role changes. A refresh token also does not guarantee permissions are recalculated accurately unless new token issuance reads and applies current policy.
 
-Các lựa chọn thực thi cần được chọn theo kiến trúc và yêu cầu độ trễ:
+Enforcement options must be chosen based on architecture and latency requirements:
 
-| Cách xử lý | Điều kiện và giới hạn cần hiểu |
+| Approach | Conditions and limits to understand |
 | --- | --- |
-| Kiểm tra trạng thái hoặc quyền hiện hành khi gọi API | Điểm thực thi phải có dữ liệu đủ mới và xử lý được lỗi tra cứu |
-| Token thời hạn ngắn | Giới hạn thời gian sử dụng token cũ theo cấu hình, nhưng vẫn có cửa sổ tồn tại |
-| Thu hồi phiên hoặc grant liên quan | Phải biết phạm vi thu hồi và hệ thống nào thực sự thực thi |
-| Phiên bản quyền hoặc mốc thay đổi bảo mật | Dịch vụ phải đối chiếu với trạng thái máy chủ đủ mới; thêm một claim đơn thuần chưa có tác dụng |
-| Vô hiệu hóa hoặc cập nhật cache | Phải xác định cache nào, phạm vi key và điều gì xảy ra khi thông điệp làm mới bị mất |
+| Check current state or permissions on API calls | Enforcement point must have sufficiently fresh data and handle lookup errors |
+| Short-lived tokens | Limits stale token usage window per configuration, though a window still exists |
+| Revoke related sessions or grants | Must know revocation scope and which systems actually enforce it |
+| Permission version or security change watermark | Services must compare against sufficiently fresh server state; adding a claim alone has no effect |
+| Invalidate or update caches | Must identify which caches, key scope, and what happens if refresh messages are lost |
 
-Không cần bắt mọi người đăng nhập lại chỉ vì đổi ngôn ngữ hiển thị. Nhưng khi giảm quyền quan trọng, thay kênh recovery hoặc đổi liên kết đăng nhập, cần quyết định rõ phiên và token nào còn được tin.
+There is no need to force everyone to re-authenticate just for changing display language. However, when reducing critical permissions, changing recovery channels, or changing login bindings, explicitly decide which sessions and tokens remain trusted.
 
-Đăng xuất ở IdP không tự chứng minh mọi phiên ứng dụng đã kết thúc. Xóa cookie trên một trình duyệt cũng không đồng nghĩa đã thu hồi token ở các thiết bị hoặc client khác. Hồ sơ cập nhật cần ghi tác động bảo mật được yêu cầu và kết quả thực tế thay vì chỉ ghi “đã logout”.
+Logging out at the IdP does not prove all application sessions have ended. Clearing cookies in one browser does not mean tokens on other devices or clients are revoked. The update record must log the required security effects and actual outcomes rather than merely writing "logged out."
 
-## 11. Đồng bộ cập nhật bằng SCIM
+## 11. Syncing updates with SCIM
 
-SCIM mô tả đặc tính của thuộc tính như khả năng sửa đổi, tính duy nhất và cách trả về dữ liệu. Connector cần dùng schema thực tế; trường có thể ghi theo schema vẫn phải qua authorization của bên gọi. [RFC 7643: Attribute Characteristics](https://www.rfc-editor.org/rfc/rfc7643.html#section-2.2).
+SCIM describes attribute characteristics such as mutability, uniqueness, and returnability. Connectors must use the actual schema; fields writable per schema must still pass caller authorization. [RFC 7643: Attribute Characteristics](https://www.rfc-editor.org/rfc/rfc7643.html#section-2.2).
 
-SCIM PATCH dùng các thao tác `add`, `remove`, `replace`; tính nguyên tử áp dụng cho một request trên một resource. ETag và `If-Match` hỗ trợ kiểm soát phiên bản khi service provider triển khai khả năng đó. Cần kiểm tra hỗ trợ của đích trước khi dựa vào các cơ chế này. [RFC 7644: PATCH](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.5.2), [Versioning Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.14).
+SCIM PATCH uses `add`, `remove`, and `replace` operations; atomicity applies to a single request on a single resource. ETag and `If-Match` support versioning when implemented by the service provider. Verify target support before relying on these mechanisms. [RFC 7644: PATCH](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.5.2), [Versioning Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.14).
 
-Ví dụ dưới đây cập nhật tên hiển thị của một tài nguyên đã biết. Các giá trị đều giả định; ETag phải lấy từ phản hồi thực tế của server, không tự tính theo tên trường:
+The example below updates the display name of a known resource. Values are hypothetical; the ETag must be obtained from actual server responses, not guessed from field names:
 
 ```http
 PATCH /scim/v2/Users/user-demo-042 HTTP/1.1
@@ -311,84 +311,84 @@ If-Match: "version-demo-18"
     {
       "op": "replace",
       "path": "displayName",
-      "value": "Tên hiển thị mới"
+      "value": "New Display Name"
     }
   ]
 }
 ```
 
-Ví dụ lược bỏ credential tích hợp. Tích hợp thật cần xác thực connector, phân quyền và giới hạn tenant, trường có thể ghi.
+The example omits integration credentials. Real integrations must authenticate the connector, authorize it, and constrain tenant and writable fields.
 
-Nếu có lỗi điều kiện phiên bản như `412 Precondition Failed`, connector cần đọc lại và đánh giá thay đổi thay vì gửi lại nguyên dữ liệu cũ. Không dùng PUT với một bản snapshot thiếu thông tin mà chưa hiểu quy tắc thay thế và xử lý thuộc tính bị bỏ qua của API đích. [RFC 7644: Modifying Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.5), [Error Response Handling](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.12).
+On version condition errors such as `412 Precondition Failed`, the connector must re-read and evaluate the change rather than resending the old payload verbatim. Do not use PUT with an incomplete snapshot without understanding the target API's replacement rules and handling of omitted attributes. [RFC 7644: Modifying Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.5), [Error Response Handling](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.12).
 
-Một PATCH thành công trên User không đồng nghĩa mọi Group, phiên ứng dụng và hệ thống khác đã cập nhật. Các thao tác trên resource khác và tác động tại ứng dụng cần được theo dõi riêng.
+A successful PATCH on a User does not mean all Groups, application sessions, and other systems have updated. Operations on other resources and application-side effects must be tracked separately.
 
-Không tự sửa SCIM `id` để đổi tên người dùng. Mapping tài khoản đích cần tiếp tục gắn với đúng tài nguyên; nếu mục tiêu thực sự là thay chủ thể hoặc chuyển miền tin cậy, dùng quy trình chuyên biệt.
+Do not alter SCIM `id` to rename a user. Target account mappings must remain bound to the same resource; if the real goal is changing subjects or moving trust domains, use a dedicated workflow.
 
-## 12. Đồng bộ phân tán và trạng thái hoàn tất
+## 12. Distributed synchronization and completion state
 
-Một bản ghi danh tính có thể được cập nhật thành công trong hệ thống IAM nhưng connector của ứng dụng tài chính đang lỗi. Cần phân biệt **trạng thái mong muốn**, **trạng thái đã quan sát** và **tác động bảo mật còn thiếu**.
+An identity record may update successfully in IAM while the finance application connector is failing. Distinguish **desired state**, **observed state**, and **missing security effects**.
 
-Một mô hình theo dõi minh họa:
+An illustrative tracking model:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| REQUESTED | Đã nhận đề nghị, chưa kết luận được áp dụng |
-| VALIDATION_PENDING | Chờ kiểm tra giá trị hoặc nguồn |
-| APPROVAL_PENDING | Chờ phê duyệt khớp với thay đổi |
-| IDENTITY_APPLIED | Dữ liệu nội bộ đã ghi; chưa chứng minh mọi tác động đã hoàn tất |
-| EFFECTS_PENDING | Còn quyền, phiên hoặc hệ thống đích chưa áp dụng đủ |
-| PARTIAL_FAILURE | Một phần đã áp dụng, một phần cần xử lý lỗi |
-| COMPLETED | Đã đáp ứng các điều kiện hoàn tất được định nghĩa cho yêu cầu |
-| CANCELLED_OR_SUPERSEDED | Đề nghị đã hủy hoặc được thay bởi yêu cầu khác |
+| REQUESTED | Proposal received, not yet concluded as applied |
+| VALIDATION_PENDING | Waiting to verify values or source |
+| APPROVAL_PENDING | Waiting for approval matching the change |
+| IDENTITY_APPLIED | Internal data written; not yet proving all effects are complete |
+| EFFECTS_PENDING | Permissions, sessions, or target systems not yet fully applied |
+| PARTIAL_FAILURE | Partially applied, partially requiring error handling |
+| COMPLETED | Completion criteria defined for the request have been satisfied |
+| CANCELLED_OR_SUPERSEDED | Proposal cancelled or replaced by another request |
 
-Tên trạng thái phải có định nghĩa nhất quán. `COMPLETED` cần có tiêu chí: những đích nào bắt buộc, độ mới của dữ liệu quan sát và tác động bảo mật nào phải được xác nhận.
+State names must have consistent definitions. `COMPLETED` needs explicit criteria: which targets are mandatory, observed data freshness, and which security effects must be confirmed.
 
-Có thể ghi ý định đồng bộ cùng thay đổi nội bộ qua transactional outbox. Consumer xử lý lặp an toàn, lưu mapping đích và đối soát với trạng thái mong muốn. Outbox giúp giữ ý định phát sự kiện nhất quán với giao dịch nội bộ, nhưng không tự làm mọi hệ thống đích có giao dịch chung.
+Sync intents can be recorded with internal changes via a transactional outbox. Consumers handle duplicates safely, store target mappings, and reconcile against desired state. Outbox keeps event emission intent consistent with the local transaction, yet does not put all target systems into a shared transaction.
 
-Khi retry tác vụ cũ, phải biết nó còn phù hợp với trạng thái hiện hành không. Một lệnh thêm group vì phòng ban mới không được thực hiện sau khi nhân viên đã bị đình chỉ và lệnh đó đã bị chính sách mới vô hiệu hóa.
+When retrying an old task, verify whether it remains appropriate for current state. A command adding a group for a new department must not execute after the employee has been suspended and the command invalidated by newer state.
 
-Đối soát định kỳ hoặc theo sự kiện giúp phát hiện dữ liệu trôi lệch và cập nhật thủ công ngoài hệ thống trung tâm. Phát hiện khác biệt chưa đồng nghĩa tự ghi đè: cần áp dụng quy tắc nguồn có thẩm quyền và xử lý ngoại lệ đang hiệu lực.
+Periodic or event-driven reconciliation detects data drift and manual out-of-band updates. Detecting a discrepancy does not automatically mean overwriting it: apply authoritative source rules and honor active exceptions.
 
-Rollback cũng cần là một quyết định được kiểm tra ở thời điểm hiện tại. Nếu cập nhật A thất bại một phần rồi có thay đổi B hợp lệ, không ghi toàn bộ snapshot trước A để “hoàn tác”, vì có thể xóa B hoặc khôi phục quyền không còn được phép.
+Rollback must also be a decision checked against current time. If update A partially fails and then a valid change B occurs, do not write back the entire pre-A snapshot to "undo," as doing so can erase B or restore permissions no longer allowed.
 
-## 13. Ví dụ xuyên suốt: chuyển phòng ban và đổi email
+## 13. End-to-end example: department transfer and email change
 
-Giả sử một nhân viên có `identity_id = identity-demo-042`, đang thuộc Kỹ thuật. HR gửi thay đổi sang Tài chính, còn người dùng đồng thời đề nghị đổi email recovery.
+Suppose an employee with `identity_id = identity-demo-042` is in Engineering. HR sends a transfer to Finance, while the user simultaneously requests a recovery email change.
 
-| Tình huống | Xử lý đúng trong thiết kế ví dụ | Rủi ro nếu xử lý như sửa hồ sơ thông thường |
+| Scenario | Correct handling in example design | Risk if handled like a routine profile edit |
 | --- | --- | --- |
-| HR gửi phiên bản 28 đổi phòng ban | Kiểm tra thẩm quyền, thời điểm hiệu lực và tính kế hoạch quyền | Chỉ đổi chuỗi hiển thị, giữ nguyên toàn bộ quyền cũ |
-| Người dùng đổi tên hiển thị | Cho phép đúng trường, giữ nguyên định danh và căn cứ HR | Ghi đè snapshot cũ làm mất phòng ban mới |
-| Sự kiện HR phiên bản 27 đến muộn | Không áp dụng dữ liệu cũ theo hợp đồng thứ tự nguồn | Đưa nhân viên quay về đơn vị cũ và có thể thêm lại group cũ |
-| Chính sách mới yêu cầu bỏ một nhóm Kỹ thuật | Thu hồi theo căn cứ cấp quyền; xác nhận hiệu lực tại đích cần thiết | Chỉ gỡ ở directory trong khi ứng dụng còn dùng cache cũ |
-| Nhân viên đề nghị email recovery mới | Giữ trạng thái chờ, xác thực phù hợp và xác nhận giá trị mới | Cho email mới nhận recovery ngay khi người dùng bấm lưu |
-| Nhân viên gửi một email đề nghị khác | Thay thế đề nghị cũ theo chính sách; token cũ không còn dùng cho đề nghị mới | Token cho địa chỉ trước vẫn hoàn tất được một thay đổi không tương ứng |
-| Connector tài chính đang lỗi | Ghi trạng thái phần thiếu và áp dụng cách hạn chế theo rủi ro | Báo hoàn tất dù quyền cũ hoặc dữ liệu cũ còn hiệu lực |
-| Tài khoản bị đình chỉ trong lúc còn tác vụ chờ | Kiểm tra lại trạng thái, không cho tác vụ cập nhật làm mở lại tài khoản | Consumer ghi lại `active = true` từ payload cũ |
+| HR sends version 28 department change | Check authority, effective time, and compute permission plan | Only changes display string, keeping all old permissions |
+| User changes display name | Allow only permitted field, keep identifier and HR basis | Overwrite with stale snapshot, losing the new department |
+| HR event version 27 arrives late | Ignore stale data per source ordering contract | Reverts employee to old unit and may re-add old groups |
+| New policy requires removing an Engineering group | Revoke based on grant basis; confirm effect at required targets | Removed only in directory while app still uses old cache |
+| Employee proposes new recovery email | Hold in pending state, authenticate appropriately, and verify new value | Lets new email receive recovery immediately on save |
+| Employee submits a different proposed email | Supersede old proposal per policy; old token cannot apply to new proposal | Token for previous address completes an unrelated change |
+| Finance connector is failing | Record missing portion state and apply risk-based restrictions | Reports complete while old permissions or stale data remain active |
+| Account suspended while update tasks are pending | Re-check state; do not allow update task to reopen account | Consumer writes `active = true` from stale payload |
 
-Trong toàn bộ chuỗi này, định danh nội bộ vẫn gắn với cùng chủ thể. Mỗi đề nghị có nguồn, phiên bản và phạm vi riêng; quyền không được quyết định từ một thuộc tính tự khai.
+Throughout this sequence, the internal identifier stays bound to the same subject. Each proposal carries its own source, version, and scope; permissions are never decided from self-asserted attributes.
 
-## 14. Kiểm toán, đặc quyền và tiêu chí vận hành
+## 14. Auditing, privileges, and operational criteria
 
-### 14.1. Ghi đủ để giải thích quyết định
+### 14.1. Log enough to explain decisions
 
-Một sự kiện kiểm toán nên cho biết người hoặc dịch vụ yêu cầu, danh tính và tenant đích, những nhóm trường thay đổi, nguồn, phiên bản trước và sau, thời điểm hiệu lực, chính sách, phê duyệt liên quan và kết quả đồng bộ.
+An audit event should indicate the requesting person or service, target identity and tenant, changed field groups, source, before-and-after versions, effective time, policy, related approvals, and sync outcomes.
 
-Thông tin trước và sau có thể nhạy cảm. Nhật ký chung không nên chứa mật khẩu, token xác nhận, bí mật MFA, toàn bộ giấy tờ hoặc giá trị định danh đầy đủ không cần thiết. Dùng mã tham chiếu, dữ liệu được che phù hợp và quyền truy cập theo mục đích điều tra.
+Before-and-after values can be sensitive. General logs should not contain passwords, confirmation tokens, MFA secrets, full documents, or unnecessary full identifiers. Use reference IDs, appropriate masking, and access controls aligned with investigation purposes.
 
-Thông báo cần phản ánh thực tế: đề nghị đã nhận, giá trị đang chờ xác minh, dữ liệu nội bộ đã đổi hay toàn bộ tác động đã hoàn tất. Người dùng cần có cách báo cáo thay đổi trái phép và nhận hỗ trợ với dữ liệu không đúng.
+Notifications should reflect reality: proposal received, value pending verification, internal data changed, or all effects completed. Users must have a way to report unauthorized changes and receive support for inaccurate data.
 
-### 14.2. Tách thao tác quản trị nhạy cảm khỏi sửa hồ sơ
+### 14.2. Separate sensitive administrative actions from profile edits
 
-Đổi người sở hữu tenant, tài khoản quản trị, người bảo trợ cho danh tính quan trọng hoặc cấu hình liên kết IdP có thể thay đổi quyền kiểm soát của nhiều tài khoản. Các thao tác này cần authorization cụ thể, xác thực phù hợp, phê duyệt khi cần và dấu vết kiểm toán.
+Changing tenant owners, administrative accounts, sponsors for critical identities, or IdP federation configurations can alter control over many accounts. These operations require specific authorization, appropriate authentication, approval when needed, and audit trails.
 
-Với workload, thay chủ sở hữu, môi trường hoặc mục đích có thể làm thay đổi phạm vi tin cậy. Không cho một tác vụ sửa metadata chuyển workload từ môi trường thử nghiệm sang production cùng bộ quyền cũ. Đổi credential hoặc trust binding cần được quản lý theo quy trình phù hợp, không xem như chỉnh tên hiển thị.
+For workloads, changing owner, environment, or purpose can alter trust boundaries. Do not allow a metadata edit task to move a workload from testing to production with its old permission set. Credential or trust binding changes must follow appropriate workflows rather than being treated like editing a display name.
 
-### 14.3. Đo hiệu lực thực tế của cập nhật
+### 14.3. Measure actual effectiveness of updates
 
-Các chỉ báo hữu ích gồm thời gian từ thay đổi có hiệu lực đến khi quyền cũ hết tác dụng, số yêu cầu chờ xác minh quá hạn, số xung đột phiên bản, dữ liệu cũ bị bỏ qua, lỗi connector kéo dài và khác biệt phát hiện qua đối soát.
+Useful indicators include time from effective change to old permissions ceasing to apply, overdue pending verifications, version conflicts, ignored stale data, prolonged connector errors, and discrepancies found via reconciliation.
 
-Một HTTP response thành công không tự chứng minh cập nhật an toàn. Mức hoàn tất cần được đánh giá theo hậu quả mà dịch vụ phải kiểm soát: đúng dữ liệu, đúng quyền, đúng phiên và đúng chủ thể tại các điểm thực thi liên quan.
+A successful HTTP response does not prove a safe update. Completeness must be judged by the outcomes the service must control: right data, right permissions, right sessions, and right subject at relevant enforcement points.
 
-Trước khi triển khai, cần xác định rõ ai được sửa từng loại dữ liệu, giá trị mới được kiểm tra ra sao, phiên bản nào được chấp nhận, quyền nào phải đánh giá lại, tác động nào phải có hiệu lực ngay và ai xử lý phần chưa đồng bộ. Những câu trả lời này biến identity update thành một quá trình quản lý vòng đời có căn cứ và có thể truy vết.
+Before deployment, clarify who can edit each data type, how new values are validated, which versions are accepted, which permissions must be re-evaluated, which effects must apply immediately, and who handles un-synced portions. Those answers turn identity update into an evidence-based, traceable lifecycle process.

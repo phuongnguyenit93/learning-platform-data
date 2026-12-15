@@ -1,77 +1,77 @@
 # Federation error rate
 
-## 1. Chỉ số lỗi liên kết danh tính đo điều gì?
+## 1. What does the federation error rate measure?
 
-**Identity federation**, hay liên kết danh tính, cho phép một hệ thống dựa vào kết quả xác thực do hệ thống danh tính khác cung cấp. Trong một luồng đăng nhập liên kết, ứng dụng không chỉ cần nhận được phản hồi từ bên ngoài: nó phải xác minh nguồn phát hành, tính toàn vẹn, đối tượng nhận, thời hạn và mối liên hệ với giao dịch đăng nhập đang thực hiện trước khi thiết lập phiên cục bộ.
+**Identity federation** enables one system to rely on authentication results provided by another identity system. In a federated login flow, the application does not merely receive an external response: it must verify the issuer, integrity, intended audience, validity period, and binding to the active login transaction before establishing a local session.
 
-**Federation error rate** là tỷ lệ giao dịch liên kết danh tính gặp nhóm lỗi đã định nghĩa trong một phạm vi và khoảng thời gian xác định. Chỉ số giúp nhận ra những vấn đề như cấu hình trust sai, lỗi trao đổi code, chứng thư hoặc khóa ký không khớp, lỗi xác minh assertion/token, gián đoạn mạng và lỗi hoàn tất phiên tại ứng dụng.
+**Federation error rate** is the proportion of identity federation transactions encountering a defined error group within a specified scope and time window. This metric helps identify issues such as trust misconfiguration, code-exchange failures, mismatched certificates or signing keys, assertion/token validation errors, network disruptions, and session-completion failures at the application.
 
-Các thuật ngữ thường gặp:
+Common terms:
 
-| Thuật ngữ | Vai trò trong luồng |
+| Term | Role in the flow |
 | --- | --- |
-| Identity Provider, IdP | Hệ thống cung cấp dịch vụ xác thực và phát hành kết quả danh tính |
-| Relying Party, RP | Ứng dụng dựa vào kết quả danh tính, thường dùng trong ngữ cảnh OpenID Connect |
-| Service Provider, SP | Ứng dụng sử dụng assertion từ IdP, thường dùng trong ngữ cảnh SAML |
-| Identity broker | Trung gian kết nối nhiều IdP với ứng dụng; có thể đóng vai trò khác nhau ở hai phía |
-| Trust configuration | Cấu hình xác định bên được tin cậy, khóa/chứng thư, issuer, audience và các ràng buộc liên quan |
+| Identity Provider, IdP | System providing authentication services and issuing identity assertions |
+| Relying Party, RP | Application relying on identity results, commonly used in OpenID Connect |
+| Service Provider, SP | Application consuming assertions from an IdP, commonly used in SAML |
+| Identity broker | Intermediary connecting multiple IdPs with applications; may play different roles on each side |
+| Trust configuration | Configuration specifying trusted parties, keys/certificates, issuer, audience, and related constraints |
 
-Ví dụ, nhân viên đăng nhập cổng nội bộ qua IdP doanh nghiệp bằng OpenID Connect. Người dùng đã hoàn thành MFA tại IdP nhưng ứng dụng vẫn không nhận được phiên đăng nhập vì cấu hình audience sai. Đây là lỗi ở luồng federation sau bước xác thực tại IdP; không thể kết luận MFA hoặc mật khẩu là nguyên nhân.
+For example, an employee logs into an internal portal through the corporate IdP using OpenID Connect. The user completes MFA at the IdP, yet the application still fails to create a login session due to a wrong audience setting. This is a federation-flow error occurring after authentication at the IdP; one cannot blame MFA or passwords as the cause.
 
-Ngược lại, người dùng đăng nhập liên kết thành công nhưng không có quyền duyệt hóa đơn là vấn đề authorization. Nếu gộp cả hai loại vào một tỷ lệ, đội vận hành khó xác định nên kiểm tra trust, phiên đăng nhập hay chính sách quyền.
+Conversely, a user completing federated login successfully but lacking permission to approve invoices is an authorization issue. Combining both into one ratio makes it hard for operations to tell whether to check trust, login sessions, or permission policies.
 
-## 2. Xác định ranh giới của một giao dịch
+## 2. Defining transaction boundaries
 
-### 2.1. Đo ở góc nhìn của bên sử dụng danh tính
+### 2.1. Measuring from the identity-consumer perspective
 
-Trong bài này, một giao dịch federation bắt đầu khi RP/SP chấp nhận yêu cầu đăng nhập liên kết và tạo ngữ cảnh tương quan phía máy chủ. Giao dịch thành công khi RP/SP đã chấp nhận kết quả danh tính và hoàn tất việc thiết lập phiên cục bộ theo luồng đã chọn.
+In this lesson, a federation transaction begins when the RP/SP accepts a federated login request and creates server-side correlation context. The transaction succeeds when the RP/SP accepts the identity result and completes local session establishment per the chosen flow.
 
 ```text
-RP/SP tạo giao dịch đăng nhập
-  → chuyển người dùng sang IdP
-  → người dùng tương tác và xác thực tại IdP
-  → RP/SP nhận phản hồi liên kết
-  → trao đổi code nếu luồng yêu cầu, xác minh kết quả danh tính
-  → thiết lập phiên cục bộ
+RP/SP creates login transaction
+  → redirects user to IdP
+  → user interacts and authenticates at IdP
+  → RP/SP receives federation response
+  → exchanges code if flow requires, verifies identity result
+  → establishes local session
 ```
 
-Đây là hợp đồng quan sát minh họa, không phải mọi sản phẩm đều đặt ranh giới giống nhau. Có hệ thống chỉ đo đến lúc xác minh assertion/token, còn tạo phiên là một chỉ số riêng. Khi triển khai, phải ghi rõ điểm bắt đầu và điểm kết thúc; không so sánh trực tiếp các tỷ lệ có ranh giới khác nhau.
+This is an illustrative observability contract; not every product places boundaries identically. Some systems measure only up to assertion/token verification, tracking session creation as a separate metric. When implementing, document start and end points clearly; do not directly compare ratios with differing boundaries.
 
-`OAuth 2.0` tự nó là cơ chế ủy quyền, không phải giao thức đăng nhập danh tính. Trong trường hợp đăng nhập dựa trên OpenID Connect, cần quan sát đúng luồng OIDC và kiểm tra ID token theo hợp đồng của ứng dụng. Không coi việc nhận được một access token bất kỳ là bằng chứng giao dịch đăng nhập liên kết đã hoàn tất.
+`OAuth 2.0` by itself is an authorization mechanism, not an identity login protocol. For OpenID Connect logins, observe the proper OIDC flow and validate the ID token per the application contract. Do not treat receiving an arbitrary access token as proof that a federated login transaction completed.
 
-### 2.2. Phân biệt giao dịch với request và lần thử nội bộ
+### 2.2. Distinguishing transactions from requests and internal attempts
 
-Một giao dịch có thể gồm nhiều HTTP request: redirect, callback, gọi token endpoint, tải metadata hoặc lấy khóa. Vì vậy số request lỗi không phải số giao dịch federation lỗi.
+A single transaction can involve multiple HTTP requests: redirects, callbacks, token endpoint calls, metadata fetches, or key retrieval. Therefore, failed request count is not failed federation transaction count.
 
-Ví dụ, lần gọi token endpoint đầu tiên timeout nhưng retry được thực hiện an toàn theo cơ chế của thư viện và giao dịch cuối cùng thành công. Ở mức giao dịch, kết quả là một `success`; ở mức phụ thuộc, vẫn có một lần gọi bị timeout. Cần giữ cả hai góc nhìn để không che giấu độ bất ổn của phụ thuộc, nhưng không cộng timeout nội bộ thành một giao dịch lỗi bổ sung.
+For instance, the first token endpoint call times out, a safe library-managed retry succeeds, and the transaction ultimately succeeds. At the transaction level, the outcome is one `success`; at the dependency level, there was still one timeout call. Maintain both views so dependency instability is not hidden without turning internal timeouts into extra failed transactions.
 
-Không tự giả định mọi thao tác đều có thể retry. Authorization code thường có ràng buộc sử dụng một lần; sau timeout, bên gọi có thể chưa biết IdP đã xử lý yêu cầu hay chưa. Chiến lược retry phải theo giao thức, thư viện và hợp đồng của nhà cung cấp. Telemetry phản ánh kết quả thực tế thay vì tự gửi lại callback hoặc code để kiểm tra.
+Do not assume every operation can be retried. Authorization codes typically have single-use constraints; after a timeout, the caller may not know whether the IdP already processed the request. Retry strategies must follow the protocol, library, and provider contract. Telemetry should reflect actual outcomes rather than resending callbacks or codes to probe.
 
-Nếu người dùng khởi động một giao dịch đăng nhập mới, đó là một giao dịch khác. Muốn biết bao nhiêu người dùng cuối cùng đăng nhập được sau nhiều lần thử, cần một phép đo hành trình riêng với quy tắc liên kết và bảo vệ dữ liệu phù hợp.
+If a user initiates a new login transaction, that is a separate transaction. To know how many users eventually sign in across multiple attempts, build a separate journey metric with appropriate correlation and data-protection rules.
 
-## 3. Định nghĩa công thức bằng các kết quả loại trừ nhau
+## 3. Defining formulas with mutually exclusive outcomes
 
-Không có một con số có ý nghĩa nếu chưa xác định “error” gồm những gì. Trong bài này, mỗi giao dịch có đúng một kết quả cuối cùng:
+A number has no meaning without defining what counts as an “error.” In this lesson, each transaction has exactly one terminal outcome:
 
-| `result` | Ý nghĩa | Thuộc tử số lỗi federation? |
+| `result` | Meaning | Included in federation error numerator? |
 | --- | --- | --- |
-| `success` | Kết quả danh tính được chấp nhận và phiên cục bộ đã hoàn tất | Không |
-| `technical_error` | Không hoàn tất do lỗi xử lý, cấu hình, phụ thuộc hoặc giao thức | Có |
-| `validation_rejected` | Phản hồi không vượt qua kiểm tra trust, tính toàn vẹn hoặc tương quan | Có, nhưng cần xem tách riêng |
-| `provider_denied` | RP/SP nhận và chấp nhận phản hồi từ chối theo luồng hợp lệ, chẳng hạn không đáp ứng điều kiện truy cập của IdP | Không |
-| `user_cancelled` | Có tín hiệu hợp lệ cho biết người dùng đã hủy hoặc từ chối tương tác | Không |
-| `expired` | Giao dịch hết hạn mà chưa xác định được một kết quả thuộc các nhóm trên | Không đưa vào công thức chính; theo dõi riêng |
+| `success` | Identity result accepted and local session completed | No |
+| `technical_error` | Did not complete due to processing, config, dependency, or protocol error | Yes |
+| `validation_rejected` | Response failed trust, integrity, or correlation checks | Yes, though must be viewable separately |
+| `provider_denied` | RP/SP received and accepted a valid denial response per flow, e.g., failing IdP access conditions | No |
+| `user_cancelled` | Valid signal indicating the user cancelled or declined interaction | No |
+| `expired` | Transaction expired without resolving into any group above | Excluded from primary formula; tracked separately |
 
-Đây là các nhóm quan sát của hệ thống, không phải danh sách tên lỗi bắt buộc của một giao thức. Cần có quy tắc ánh xạ rõ và ổn định từ kết quả thư viện/giao thức sang từng nhóm. Nếu IdP không cung cấp đủ tín hiệu để phân biệt người dùng hủy với từ chối chính sách, không tự suy đoán: ghi nhận nhóm phù hợp với bằng chứng và giữ một nguyên nhân tổng quát.
+These are system observation groups, not a mandatory error-name list of any protocol. Establish clear, stable mapping rules from library/protocol outcomes into each group. If an IdP provides insufficient signal to distinguish user cancellation from policy denial, do not guess: record the group supported by evidence and keep a general reason.
 
-Trong cửa sổ thời gian `W`, đặt:
+In time window `W`, let:
 
 ```text
-S = số success
-E = số technical_error
-R = số validation_rejected
-D = số provider_denied
-C = số user_cancelled
+S = count of success
+E = count of technical_error
+R = count of validation_rejected
+D = count of provider_denied
+C = count of user_cancelled
 
 T = S + E + R + D + C
 
@@ -79,9 +79,9 @@ federation_error_rate = (E + R) / T
 federation_error_percent = 100 × (E + R) / T
 ```
 
-`T` là số giao dịch có kết quả đã phân loại trong cửa sổ. `expired` và giao dịch còn đang diễn ra không nằm trong mẫu số này. Quyết định loại chúng ra cần hiển thị rõ trên dashboard, vì tỷ lệ chính có thể ổn định trong khi rất nhiều người dùng không quay lại callback.
+`T` is the number of transactions with classified outcomes in the window. `expired` and still-in-progress transactions are outside this denominator. Display that exclusion clearly on dashboards, because the primary ratio can stay steady while many users never return to the callback.
 
-Nên trình bày thêm:
+Also present:
 
 ```text
 technical_error_rate     = E / T
@@ -89,89 +89,89 @@ validation_rejected_rate = R / T
 federation_success_rate  = S / T
 ```
 
-`1 - federation_error_rate` không bằng `federation_success_rate`, vì mẫu số còn có từ chối hợp lệ và hủy tương tác. Tương tự, tỷ lệ lỗi thấp không tự động chứng minh trải nghiệm đăng nhập tốt nếu nhiều giao dịch hết hạn hoặc bị từ chối theo chính sách.
+`1 - federation_error_rate` does not equal `federation_success_rate`, because the denominator includes valid denials and user cancellations. Similarly, a low error rate does not automatically prove a good login experience if many transactions expire or get denied by policy.
 
-### 3.1. Ví dụ số liệu
+### 3.1. Numerical example
 
-Trong 15 phút, hệ thống ghi nhận:
+In 15 minutes, the system records:
 
-| Kết quả đã phân loại | Số giao dịch |
+| Classified outcome | Transactions |
 | --- | ---: |
-| `success` | 9.400 |
+| `success` | 9,400 |
 | `technical_error` | 200 |
 | `validation_rejected` | 100 |
 | `provider_denied` | 200 |
 | `user_cancelled` | 100 |
-| Tổng `T` | 10.000 |
+| Total `T` | 10,000 |
 
-Tỷ lệ lỗi federation là `(200 + 100) / 10.000 = 3%`. Trong đó lỗi kỹ thuật chiếm 2%, phản hồi bị từ chối khi xác minh chiếm 1%, còn tỷ lệ thành công trên các kết quả đã phân loại là 94%.
+The federation error rate is `(200 + 100) / 10,000 = 3%`. Of that, technical errors account for 2%, responses rejected during validation account for 1%, and the success rate over classified outcomes is 94%.
 
-Nếu có thêm 300 giao dịch `expired` trong cùng cửa sổ, cần hiển thị số này ở panel riêng. Không tự cộng chúng vào công thức chính rồi tiếp tục so sánh với baseline 3% có mẫu số khác. Có thể tạo chỉ số trên toàn bộ giao dịch đã đóng gồm cả `expired`, nhưng phải đặt tên và định nghĩa riêng.
+If another 300 `expired` transactions occur in the same window, show that count in a separate panel. Do not add them into the primary formula and keep comparing against a 3% baseline using a different denominator. You may create a separate metric over all closed transactions including `expired`, provided it has a distinct name and definition.
 
-Khi `T = 0`, tỷ lệ là không xác định. Không hiển thị 0% như thể hệ thống đã xử lý thành công toàn bộ lưu lượng; có thể đang không có tải, luồng đang treo hoặc pipeline giám sát không nhận được dữ liệu.
+When `T = 0`, the ratio is undefined. Do not display 0% as though the system successfully processed all traffic; there may be no load, a hung flow, or a monitoring pipeline failing to receive data.
 
-## 4. Đếm theo thời điểm kết thúc và xử lý giao dịch hết hạn
+## 4. Counting by completion time and handling expired transactions
 
-### 4.1. Không trộn số bắt đầu với số hoàn tất trong cùng một cửa sổ
+### 4.1. Do not mix starts and completions in the same window
 
-Một giao dịch bắt đầu lúc 09:59 có thể kết thúc lúc 10:01. Nếu chia số lỗi kết thúc trong cửa sổ 10:00–10:05 cho số giao dịch bắt đầu trong chính cửa sổ đó, tử và mẫu thuộc hai tập khác nhau. Sai lệch càng rõ khi người dùng cần thời gian nhập MFA hoặc khi lưu lượng tăng giảm nhanh.
+A transaction started at 09:59 may end at 10:01. Dividing errors finishing in 10:00–10:05 by transactions starting in that same window uses two different sets for numerator and denominator. The skew widens when users take time entering MFA or when traffic ramps up or down quickly.
 
-Đối với chỉ số vận hành trong bài, cả tử và mẫu được ghi nhận khi giao dịch có kết quả cuối cùng. Đây là cách quan sát theo thời điểm kết thúc. Nếu muốn đo tỷ lệ thành công của tập giao dịch bắt đầu trong một khoảng cụ thể, cần phân tích theo cohort: theo dõi đúng tập đó đến khi kết thúc hoặc đến mốc quan sát đã định, rồi báo cả phần chưa có kết quả.
+For the operational metric in this lesson, both numerator and denominator are recorded when the transaction reaches its terminal outcome. This is completion-time observation. To measure the success rate of transactions starting in a specific interval, run cohort analysis: track that exact set until completion or a defined observation cutoff, and also report the unresolved share.
 
-Không tính `số started - số success trong 5 phút` là số federation error của 5 phút. Phần chênh lệch có thể gồm giao dịch còn tương tác, giao dịch bắt đầu từ trước cửa sổ hoặc giao dịch hết hạn chưa được đóng.
+Do not compute `started - success in 5 minutes` as the federation errors of those 5 minutes. The difference can include still-interacting transactions, transactions started before the window, or unclosed expired transactions.
 
-### 4.2. Hết hạn không tự chứng minh IdP bị lỗi
+### 4.2. Expiration does not automatically prove the IdP failed
 
-Người dùng có thể đóng trình duyệt, mất mạng, bỏ qua MFA hoặc không muốn tiếp tục. Cũng có thể browser không gửi cookie cần thiết, callback bị chặn hoặc IdP không phản hồi. Nếu không có bằng chứng bổ sung, `expired` chỉ cho biết ngữ cảnh giao dịch đã hết thời gian chờ.
+Users may close browsers, lose connectivity, skip MFA, or decide not to continue. Browsers might also drop required cookies, callbacks could be blocked, or the IdP might not respond. Without additional evidence, `expired` only tells you the transaction context timed out.
 
-Theo dõi thêm số giao dịch bắt đầu, số đang chờ, phân bố thời gian tồn tại, số hết hạn và độ trễ hoàn tất. Khi tính tỷ lệ hết hạn theo cohort, cần chờ đủ thời gian để tập quan sát trưởng thành; không so sánh một cohort mới bắt đầu với cohort đã có đủ thời gian kết thúc.
+Also monitor started transactions, pending counts, lifetime distribution, expirations, and completion latency. When calculating expiration rates by cohort, wait long enough for the cohort to mature; do not compare a brand-new cohort to one that has had time to finish.
 
-### 4.3. Một giao dịch chỉ đóng một lần
+### 4.3. Close each transaction exactly once
 
-Callback trùng, worker xử lý timeout và tác vụ dọn giao dịch hết hạn có thể chạy đồng thời. Cần chuyển trạng thái cuối cùng một cách nguyên tử để chỉ một kết quả được ghi nhận cho mỗi giao dịch tại ranh giới đã chọn.
+Duplicate callbacks, timeout workers, and expiration cleanup jobs can race concurrently. Transition terminal state atomically so only one outcome is recorded per transaction at the chosen boundary.
 
-Nếu giao dịch đã được đóng là `expired`, một callback đến muộn phải xử lý theo chính sách an toàn và ghi sự kiện chẩn đoán phù hợp. Không tăng thêm một kết quả cuối cùng khác cho cùng giao dịch. Việc xử lý phản hồi muộn không được bỏ qua kiểm tra tương quan hoặc mở lại giao dịch một cách tùy tiện.
+If a transaction has already closed as `expired`, a late-arriving callback must be handled under security policy with appropriate diagnostic logging. Do not increment another terminal outcome for the same transaction. Handling late responses must never bypass correlation checks or arbitrarily reopen transactions.
 
-Định danh nội bộ giúp chống trùng phải độc lập với dữ liệu bí mật. Không đưa nguyên giá trị `state`, authorization code hay assertion vào metric hoặc log để làm khóa đối chiếu.
+Internal identifiers used for deduplication must be independent of secret material. Do not place raw `state`, authorization codes, or assertions into metrics or logs as correlation keys.
 
-## 5. Phân loại lỗi theo giai đoạn và bằng chứng
+## 5. Classifying errors by stage and evidence
 
-### 5.1. Các giai đoạn quan sát
+### 5.1. Stages to observe
 
-| Giai đoạn | Ví dụ vấn đề | Hướng kiểm tra |
+| Stage | Example issue | Investigation direction |
 | --- | --- | --- |
-| Khởi tạo và chọn kết nối | Chọn sai cấu hình IdP, client hoặc trust relationship | Cấu hình ứng dụng và kết nối thực tế được sử dụng |
-| Chuyển hướng và tương tác | URI không khớp, trình duyệt không quay lại, người dùng hủy | Nhật ký an toàn của RP/IdP, cấu hình redirect và hành vi trình duyệt |
-| Nhận callback/phản hồi | Thiếu ngữ cảnh giao dịch, phản hồi trùng, không ghép được tương quan | Kho giao dịch, cookie cần thiết, thời gian tồn tại, tầng cân bằng tải |
-| Trao đổi code | Timeout, client authentication thất bại, code không được chấp nhận | Kết quả token endpoint và cấu hình client; không log code/secret |
-| Xác minh kết quả | Chữ ký không hợp lệ, issuer/audience sai, assertion/token hết hạn | Khóa/chứng thư và ràng buộc được cấu hình cho đúng kết nối |
-| Hoàn tất phiên cục bộ | Không tạo được session, lỗi lưu trạng thái hoặc mapping danh tính | Kho session, quy tắc mapping và ràng buộc tài khoản cục bộ |
+| Initialization and connection selection | Wrong IdP, client, or trust relationship chosen | Application config and actual connection used |
+| Redirect and interaction | URI mismatch, browser fails to return, user cancels | RP/IdP security logs, redirect config, and browser behavior |
+| Callback/response receipt | Missing transaction context, duplicate response, correlation failure | Transaction store, required cookies, TTL, load-balancer layer |
+| Code exchange | Timeouts, client authentication failure, code rejected | Token endpoint outcomes and client config; do not log codes/secrets |
+| Result verification | Invalid signature, wrong issuer/audience, expired assertion/token | Keys/certificates and constraints configured for that exact connection |
+| Local session completion | Cannot create session, state store error, or identity mapping failure | Session store, mapping rules, and local account constraints |
 
-Một số giai đoạn không xuất hiện trong mọi giao thức hoặc mọi flow. Luồng OIDC authorization code thường có bước đổi code tại token endpoint; một luồng SAML dùng assertion không vì thế mà có cùng bước đổi code. Chỉ đưa vào dashboard các giai đoạn có ý nghĩa với cấu hình được hỗ trợ.
+Not every stage appears in every protocol or flow. OIDC authorization code flows typically include code exchange at a token endpoint; SAML assertion flows do not have that same code-exchange step. Only include stages on dashboards that are meaningful for supported configurations.
 
-### 5.2. Nhóm xác minh cần tách khỏi lỗi hạ tầng
+### 5.2. Separating validation failures from infrastructure errors
 
-Các nguyên nhân như `signature_invalid`, `issuer_mismatch`, `audience_mismatch`, `correlation_failed` hoặc `replay_detected` nên được phân biệt trong sự kiện chẩn đoán. Chúng có thể xuất phát từ cấu hình sai, dữ liệu cũ, giao dịch bị trộn hoặc một phản hồi không đáng tin cậy.
+Reasons like `signature_invalid`, `issuer_mismatch`, `audience_mismatch`, `correlation_failed`, or `replay_detected` should be separated in diagnostic events. They may stem from misconfiguration, stale metadata, mixed transactions, or untrustworthy responses.
 
-`validation_rejected` không tự động chứng minh có tấn công. Sau luân chuyển khóa, một tập ứng dụng giữ metadata cũ có thể từ chối phản hồi hợp lệ của IdP. Tuy vậy, cũng không được coi mọi phản hồi bị từ chối là lỗi thư viện rồi tắt kiểm tra chữ ký để “khôi phục đăng nhập”.
+`validation_rejected` does not automatically prove an attack. After key rotation, a subset of applications holding stale metadata can reject valid IdP responses. Still, never assume every rejected response is a library bug and disable signature verification to “restore login.”
 
-Với SAML, kiểm tra phải theo profile và flow được hỗ trợ, gồm nguồn phát hành, chữ ký, thời hạn, đối tượng nhận và quy tắc tương quan thích hợp. Không áp dụng máy móc một điều kiện của luồng SP-initiated cho mọi luồng IdP-initiated mà không xét hợp đồng đã thiết kế.
+For SAML, verification must match supported profiles and flows, covering issuer, signature, validity period, audience, and proper correlation rules. Do not mechanically apply an SP-initiated constraint to all IdP-initiated flows without checking the designed contract.
 
-Với OIDC, việc xác minh ID token và ràng buộc giao dịch cần theo flow, thư viện và cấu hình của RP. Các tín hiệu như issuer, audience, chữ ký, thời hạn, `state` và `nonce` có vai trò khác nhau; không thay thế tất cả bằng việc giải mã payload hoặc nhìn thấy HTTP 200.
+For OIDC, validating ID tokens and transaction bindings must align with the RP's flow, library, and configuration. Signals like issuer, audience, signature, expiration, `state`, and `nonce` serve distinct roles; do not replace them with merely decoding the payload or seeing HTTP 200.
 
-### 5.3. Không phân loại chỉ bằng mã HTTP hoặc chuỗi lỗi
+### 5.3. Do not classify solely by HTTP status or error strings
 
-Callback trả 200 có thể chỉ là trang báo đăng nhập thất bại. Redirect 302 có thể dẫn đến phiên thành công hoặc trang lỗi. Token endpoint trả lỗi cũng chưa đủ để kết luận IdP mất sẵn sàng: yêu cầu có thể dùng sai client authentication hoặc code đã hết hiệu lực.
+A callback returning 200 might just be a login-failed page. A 302 redirect can lead either to a successful session or an error page. A token endpoint returning an error is also insufficient to conclude the IdP is down: the request may have used wrong client authentication or an expired code.
 
-Tương tự, một phản hồi mang `access_denied` cần được xử lý trong đúng ngữ cảnh giao dịch trước khi được tính là từ chối hợp lệ. Nếu phản hồi không vượt qua kiểm tra tương quan, không tin ngay nội dung lỗi do bên ngoài gửi để phân loại nó thành `provider_denied`.
+Similarly, a response carrying `access_denied` must be processed within the right transaction context before counting as a valid denial. If a response fails correlation checks, do not trust externally supplied error text to classify it as `provider_denied`.
 
-Ánh xạ nên dựa trên kết quả xử lý cuối cùng của thư viện và ứng dụng, kèm giai đoạn cùng nguyên nhân đã chuẩn hóa. Không dùng toàn bộ thông báo lỗi từ upstream làm nhãn metric hoặc hiển thị trực tiếp cho người dùng.
+Mapping should rely on the final processing outcome of the library and application, paired with standardized stage and reason. Do not use full upstream error messages as metric labels or display them directly to users.
 
-## 6. Thiết kế metric và sự kiện chẩn đoán
+## 6. Designing metrics and diagnostic events
 
-### 6.1. Counter giao dịch
+### 6.1. Transaction counter
 
-Một metric minh họa:
+An illustrative metric:
 
 ```text
 iam_federation_transactions_total{
@@ -183,15 +183,15 @@ iam_federation_transactions_total{
 }
 ```
 
-Counter tăng một lần khi giao dịch đóng, kể cả nhóm `expired` nếu hệ thống có tác vụ đóng giao dịch hết hạn. Mỗi nhãn phải có tập giá trị được quản lý: môi trường, ứng dụng, giao thức và alias của kết nối đã cấu hình. Với hệ thống có hàng nghìn kết nối khách hàng, cần đánh giá cách tổng hợp và giới hạn nhãn thay vì mặc định tạo mọi kết hợp trên toàn bộ hạ tầng.
+The counter increments once when the transaction closes, including `expired` if the system runs an expiration-closing job. Each label must have a managed value set: environment, application, protocol, and configured connection alias. For systems with thousands of customer connections, evaluate aggregation and label bounds instead of generating every combination globally by default.
 
-Không dùng email, subject ID, tenant ID động, URL callback nguyên bản, issuer tùy ý từ request hoặc `transaction_id` làm nhãn. Không để dữ liệu do bên ngoài gửi tạo ra chuỗi thời gian mới không giới hạn. Khi cần phân tích chi tiết theo khách hàng, dùng hệ thống sự kiện có kiểm soát truy cập và cơ chế truy vấn phù hợp.
+Do not use email, subject ID, dynamic tenant ID, raw callback URL, arbitrary request-supplied issuer, or `transaction_id` as labels. Never let externally supplied data create unbounded new time series. When per-customer detail is needed, use access-controlled event systems and appropriate query mechanisms.
 
-Nên có thêm metric cho độ trễ hoàn tất, giao dịch đang chờ và sức khỏe các phụ thuộc. Độ trễ toàn giao dịch có thể bao gồm thời gian người dùng nhập mật khẩu/MFA; phải tách khỏi độ trễ máy chủ, gọi token endpoint hoặc tải khóa để chẩn đoán đúng.
+Include additional metrics for completion latency, pending transactions, and dependency health. Total transaction latency may include human password/MFA entry time; separate it from server latency, token-endpoint calls, or key fetching for accurate diagnosis.
 
-### 6.2. Event phục vụ điều tra
+### 6.2. Investigative events
 
-Ví dụ một sự kiện đã giảm dữ liệu nhạy cảm:
+Example of a sanitized event:
 
 ```json
 {
@@ -212,21 +212,21 @@ Ví dụ một sự kiện đã giảm dữ liệu nhạy cảm:
 }
 ```
 
-`transaction_ref` là định danh nội bộ dành cho quan sát, không phải bản sao authorization code hoặc giá trị `state`. Có thể lưu thêm một số thông tin vận hành có kiểm soát như alias khóa đang dùng hoặc dấu mốc refresh metadata, nhưng tránh lưu toàn bộ tài liệu định danh chỉ để phục vụ tìm lỗi.
+`transaction_ref` is an internal observability identifier, not a copy of the authorization code or `state` value. Controlled operational fields like active key alias or metadata refresh timestamp can be stored, but avoid storing full identity documents just for debugging.
 
-Không ghi raw ID token, access token, refresh token, SAML assertion, client secret, session cookie hoặc URL chứa code. Những dữ liệu này có thể chứa thông tin cá nhân hoặc vật liệu truy cập. Thông báo lỗi chi tiết của nhà cung cấp cũng cần lọc trước khi lưu vì có thể chứa nội dung yêu cầu.
+Do not log raw ID tokens, access tokens, refresh tokens, SAML assertions, client secrets, session cookies, or URLs containing codes. These may contain personal data or access material. Detailed provider error messages also need filtering before storage because they may echo request contents.
 
-### 6.3. Độ đầy đủ của telemetry
+### 6.3. Telemetry completeness
 
-Tỷ lệ tính từ log lấy mẫu không đồng đều có thể sai. Nếu giữ mọi lỗi nhưng chỉ giữ 1% sự kiện thành công, phép chia trên số log thô sẽ phóng đại tỷ lệ lỗi. Counter giao dịch đầy đủ và log chẩn đoán có kiểm soát thường phục vụ hai mục đích khác nhau.
+Ratios computed from unequally sampled logs can be wrong. Keeping all errors while keeping only 1% of successes inflates error rates when dividing raw log counts. Complete transaction counters and controlled diagnostic logs typically serve two different purposes.
 
-Theo dõi lỗi xuất metric/event, số sự kiện bị bỏ, độ trễ pipeline và độ phủ của các instance. Với pipeline có cơ chế gửi lại, phải chống trùng khi tổng hợp event thành counter. Không cộng trực tiếp log RP, log broker và log IdP như thể đó là các giao dịch độc lập ở cùng một ranh giới.
+Monitor metric/event export errors, dropped events, pipeline latency, and instance coverage. For pipelines with redelivery, deduplicate when aggregating events into counters. Do not directly sum RP logs, broker logs, and IdP logs as if they were independent transactions at the same boundary.
 
-## 7. Ví dụ tính tỷ lệ bằng PromQL
+## 7. PromQL ratio calculation examples
 
-Các truy vấn dưới đây giả định metric có đúng sáu nhóm `result` đã định nghĩa. Tử số và mẫu số dùng cùng tập nhãn tổng hợp.
+The queries below assume the metric has the exact six defined `result` groups. Numerator and denominator share the same aggregation label set.
 
-### 7.1. Tỷ lệ lỗi theo dịch vụ và kết nối trong 15 phút
+### 7.1. Error rate by service and connection over 15 minutes
 
 ```promql
 100 *
@@ -243,9 +243,9 @@ sum by (environment, service, connection, protocol) (
 )
 ```
 
-Kết quả có đơn vị phần trăm. Dùng `rate()` trên từng counter trước khi cộng để xử lý counter reset của từng tiến trình. Nhóm `expired` được loại rõ bằng bộ lọc mẫu số.
+The result is in percent. Using `rate()` on each counter before summing handles individual process counter resets. The `expired` group is explicitly excluded via the denominator filter.
 
-Đặt cạnh tỷ lệ là số giao dịch đã phân loại:
+Place classified transaction volume beside the rate:
 
 ```promql
 sum by (environment, service, connection, protocol) (
@@ -255,9 +255,9 @@ sum by (environment, service, connection, protocol) (
 )
 ```
 
-`increase()` dựa trên dữ liệu scrape và có thể cho số không nguyên; nó phục vụ vận hành, không thay thế bản ghi audit cần đối soát chính xác từng giao dịch.
+`increase()` relies on scrape data and can yield non-integer numbers; it serves operations and does not replace audit records requiring exact per-transaction reconciliation.
 
-### 7.2. Xem lỗi theo từng nhóm kết quả
+### 7.2. Inspecting errors by outcome group
 
 ```promql
 sum by (environment, service, connection, protocol, result) (
@@ -267,100 +267,100 @@ sum by (environment, service, connection, protocol, result) (
 )
 ```
 
-Truy vấn này trả số lượng theo nhóm, không phải tỷ lệ. Nó giúp nhận ra một đợt tăng chỉ thuộc `validation_rejected`, hoặc tỷ lệ chính ít biến động nhưng `expired` tăng mạnh. Muốn nhìn giai đoạn hay nguyên nhân sâu hơn, truy vấn event theo kết nối và khoảng thời gian tương ứng.
+This query returns counts per group, not ratios. It helps spot a spike isolated to `validation_rejected`, or a steady main rate while `expired` climbs sharply. To inspect deeper stages or causes, query events by connection and corresponding time range.
 
-Nếu một kết quả chưa từng xuất hiện, chuỗi metric có thể chưa được tạo. Cần khởi tạo trước các tổ hợp nhãn hữu hạn cần thiết hoặc xử lý trường hợp thiếu chuỗi theo thiết kế dashboard. Không dùng giá trị 0 mặc định để che mất dữ liệu. Mẫu số bằng 0 và mất thu thập phải có trạng thái quan sát riêng.
+If an outcome has never occurred, the metric series might not exist yet. Pre-initialize necessary bounded label combinations or handle missing series in dashboard design. Do not use default 0 values to mask missing data. Zero denominators and lost collection must have separate observability states.
 
-### 7.3. Ngưỡng cảnh báo phải đi cùng lưu lượng và ý nghĩa lỗi
+### 7.3. Alert thresholds must pair with traffic and error semantics
 
-Một rule minh họa có thể yêu cầu tỷ lệ lỗi vượt 2%, ít nhất 500 kết quả đã phân loại trong 15 phút và điều kiện duy trì 10 phút. Đây là ví dụ cách giảm cảnh báo nhiễu, không phải ngưỡng chuẩn cho mọi hệ thống.
+An illustrative rule might require an error rate above 2%, at least 500 classified outcomes in 15 minutes, and a 10-minute persistence condition. This illustrates noise reduction, not a universal threshold for every system.
 
-Đối với kết nối ít người dùng nhưng quan trọng, điều kiện 500 có thể khiến một sự cố toàn phần không bao giờ cảnh báo. Cần thêm phép thử tổng hợp hoặc rule theo số lần thất bại liên tiếp. Một đợt `validation_rejected` lớn cũng cần tuyến điều tra riêng vì có thể liên quan trust hoặc phản hồi đáng ngờ, không chỉ mất sẵn sàng.
+For low-traffic yet critical connections, a 500-transaction threshold can prevent a total outage from ever alerting. Add synthetic probes or consecutive-failure rules. A large `validation_rejected` spike also needs its own investigation track because it may involve trust or suspicious responses rather than availability loss.
 
-So sánh baseline theo ứng dụng, giao thức và kết nối. Không lấy trung bình đơn giản các phần trăm của nhiều IdP để ra tỷ lệ toàn hệ thống; cần cộng tử số và mẫu số tương ứng rồi chia, đồng thời giữ panel chi tiết để không che một kết nối nhỏ đang hỏng.
+Compare baselines by application, protocol, and connection. Do not take a simple average of percentages across multiple IdPs for a system-wide rate; sum matching numerators and denominators before dividing, while keeping detailed panels so a small broken connection is not hidden.
 
-## 8. Các mẫu biến động và giả thuyết cần kiểm chứng
+## 8. Fluctuation patterns and hypotheses to verify
 
-| Mẫu quan sát | Giả thuyết | Bằng chứng cần đối chiếu |
+| Observed pattern | Hypothesis | Evidence to cross-check |
 | --- | --- | --- |
-| Lỗi chữ ký tăng sau luân chuyển khóa | RP/SP còn dùng khóa cũ hoặc trust mới không đúng | Phiên bản cấu hình, thời điểm refresh, kết quả xác minh khóa |
-| Audience/issuer mismatch chỉ ở một ứng dụng | Cấu hình client hoặc trust relationship sai | Kết nối thực tế, môi trường, audience/issuer được cấu hình |
-| Timeout ở nhiều ứng dụng cùng kết nối | Vấn đề mạng hoặc phụ thuộc IdP/broker | DNS, TLS, độ trễ và lỗi của endpoint liên quan |
-| Correlation failed chỉ ở một nhóm trình duyệt | Ngữ cảnh giao dịch hoặc cookie không được giữ đúng | Thuộc tính cookie, redirect, kho giao dịch, tuyến xử lý callback |
-| Giao dịch hết hạn tăng nhưng ít phản hồi lỗi | Người dùng không quay lại hoặc callback không tới nơi | Giao dịch đang chờ, truy cập callback, tín hiệu phía IdP nếu có |
-| Provider denied tăng, lỗi kỹ thuật ổn định | Chính sách IdP, consent hoặc điều kiện truy cập thay đổi | Sự kiện policy và kết quả đã được xác nhận từ IdP |
-| Federation thành công nhưng API trả 403 | Quyền ứng dụng hoặc mapping role có vấn đề sau đăng nhập | Quyết định authorization và quyền dự kiến |
-| Chỉ lỗi khi tải tăng | Nút thắt kho giao dịch/session hoặc phụ thuộc | Độ trễ, timeout, độ đầy đủ và phân bố tải giữa instance |
+| Signature errors rise after key rotation | RP/SP still uses old key or new trust config is wrong | Config version, refresh timestamp, key verification results |
+| Audience/issuer mismatch on only one app | Wrong client or trust relationship config | Actual connection, environment, configured audience/issuer |
+| Timeouts across multiple apps sharing a connection | Network issue or IdP/broker dependency failure | DNS, TLS, latency, and errors of relevant endpoints |
+| Correlation failed only in one browser group | Transaction context or cookies not preserved properly | Cookie attributes, redirects, transaction store, callback routing |
+| Expirations rise with few error responses | Users not returning or callbacks not arriving | Pending transactions, callback access, IdP-side signals if available |
+| Provider denied rises, technical errors steady | IdP policy, consent, or access conditions changed | Policy events and confirmed outcomes from IdP |
+| Federation succeeds yet API returns 403 | App permissions or role mapping broken post-login | Authorization decisions and expected permissions |
+| Errors only under rising load | Transaction/session store bottleneck or dependency limit | Latency, timeouts, completeness, and load distribution across instances |
 
-Mỗi hàng là một giả thuyết để điều tra. Không khẳng định IdP gặp sự cố chỉ vì RP ghi nhiều lỗi, và không khẳng định có tấn công chỉ vì xuất hiện chữ ký không hợp lệ. Bằng chứng phải đi cùng giai đoạn, phạm vi và thời điểm thay đổi.
+Each row is a hypothesis to investigate. Do not claim the IdP is down just because the RP logs many errors, and do not claim an attack just because invalid signatures appear. Evidence must align with stage, scope, and change timing.
 
-Trong kiến trúc có broker, nên có góc nhìn đầu cuối tại RP và các góc nhìn từng chặng tại broker. Một giao dịch đầu cuối lỗi có thể làm nhiều chặng ghi sự kiện; các số liệu này hỗ trợ tương quan, không được cộng thành số người dùng bị ảnh hưởng. Có thể dùng định danh liên kết nội bộ phù hợp nhưng không chuyển credential hoặc dữ liệu nhận dạng không cần thiết qua toàn bộ hệ thống log.
+In brokered architectures, keep an end-to-end view at the RP alongside hop-by-hop views at the broker. One failing end-to-end transaction can cause multiple hops to emit events; those counts aid correlation and must never be summed into affected users. Appropriate internal correlation IDs can be used without forwarding credentials or unnecessary identifying data across all logging systems.
 
-## 9. Runbook điều tra lỗi federation
+## 9. Runbook for investigating federation errors
 
-### Bước 1: Xác minh định nghĩa và dữ liệu
+### Step 1: Verify definitions and data
 
-Kiểm tra đúng counter, ranh giới giao dịch, bộ lọc kết quả, mẫu số và cửa sổ thời gian. Nhìn cả số lỗi, số thành công, từ chối hợp lệ và hết hạn. Kiểm tra mất scrape, thay đổi schema, lấy mẫu log hoặc lỗi xuất telemetry trước khi kết luận có sự cố đăng nhập.
+Check the exact counter, transaction boundary, outcome filters, denominator, and time window. Inspect errors, successes, valid denials, and expirations together. Check for scrape drops, schema changes, log sampling, or telemetry export errors before concluding a login outage.
 
-### Bước 2: Khoanh vùng kết nối và giai đoạn
+### Step 2: Isolate connection and stage
 
-Xác định ứng dụng, môi trường, giao thức, kết nối và nhóm kết quả tăng. Nếu chỉ một RP bị ảnh hưởng trong khi các RP khác dùng cùng IdP vẫn hoạt động, ưu tiên kiểm tra cấu hình và phiên bản tại RP đó. Nếu nhiều RP cùng lỗi, mở rộng kiểm tra các phụ thuộc chung nhưng vẫn cần bằng chứng ở từng chặng.
+Identify the application, environment, protocol, connection, and rising outcome group. If only one RP is affected while other RPs sharing the same IdP still work, check configuration and version at that RP first. If multiple RPs fail together, broaden checks to shared dependencies while still gathering hop-level evidence.
 
-### Bước 3: Đối chiếu thay đổi và sự kiện đại diện
+### Step 3: Correlate changes and representative events
 
-Tương quan thời điểm tăng lỗi với deploy ứng dụng, đổi redirect URI, luân chuyển secret/khóa/chứng thư, refresh metadata, thay đổi chính sách IdP hoặc hạ tầng mạng. Lấy một số giao dịch đại diện, dùng `transaction_ref`/trace để theo dõi mà không trích xuất raw token hoặc assertion vào ticket.
+Correlate error onset with app deployments, redirect URI changes, secret/key/certificate rotations, metadata refreshes, IdP policy changes, or network infrastructure changes. Pull a few representative transactions and follow `transaction_ref`/traces without pasting raw tokens or assertions into tickets.
 
-### Bước 4: Kiểm tra trust và trạng thái giao dịch
+### Step 4: Verify trust and transaction state
 
-Xác minh ứng dụng đang dùng đúng kết nối, issuer, audience, khóa/chứng thư và cấu hình flow. Kiểm tra đồng hồ hệ thống, thời hạn giao dịch, kho tương quan và việc duy trì trạng thái qua callback. Với các lỗi hết hạn, phân biệt thời gian người dùng tương tác với độ trễ xử lý máy chủ.
+Confirm the application uses the intended connection, issuer, audience, keys/certificates, and flow settings. Check system clocks, transaction TTLs, correlation stores, and state persistence across callbacks. For expirations, separate user interaction time from server processing latency.
 
-Không tùy tiện tăng clock skew hoặc thời hạn giao dịch để làm hết lỗi. Nếu đồng hồ sai, cần sửa nguồn đồng bộ thời gian; nếu cấu hình trust sai, cần sửa đúng quan hệ tin cậy. Mọi dung sai phải nằm trong thiết kế và phạm vi đã được chấp nhận.
+Do not arbitrarily widen clock skew or transaction lifetimes to clear errors. If clocks drifted, fix time synchronization; if trust config is wrong, fix the trust relationship properly. Any tolerance must fit approved design and scope.
 
-### Bước 5: Khắc phục đúng nguyên nhân
+### 5. Step 5: Remediate the actual cause
 
-Có thể sửa một mapping cấu hình, cập nhật trust đã xác minh, khôi phục kết nối mạng hoặc phục hồi kho session. Việc thay khóa/chứng thư hay rollback phải tuân theo kế hoạch trust và luân chuyển để không khôi phục một khóa đã bị thu hồi.
+Fixes may involve correcting a config mapping, updating verified trust, restoring network connectivity, or recovering the session store. Key/certificate replacements or rollbacks must follow trust and rotation plans so a revoked key is not restored.
 
-Không bỏ kiểm tra chữ ký, audience, issuer hoặc tương quan để phục hồi tỷ lệ thành công. Không dùng một IdP bất kỳ làm fallback chỉ vì endpoint đó phản hồi được. Phương án dự phòng, nếu có, phải thuộc thiết kế truy cập đã được kiểm soát.
+Never disable signature, audience, issuer, or correlation checks to recover success rates. Never fail over to an arbitrary IdP just because its endpoint responds. Any fallback, if present, must belong to a governed access design.
 
-### Bước 6: Xác nhận phục hồi ở cả hai phía
+### Step 6: Confirm recovery on both sides
 
-Xác nhận giao dịch hợp lệ tạo được phiên, các phản hồi không hợp lệ vẫn bị từ chối và không phát sinh lỗi tương quan mới. Theo dõi kết quả trên các instance, kết nối và khoảng thời gian đủ để thấy tác động cache/metadata. Kiểm tra các giao dịch hết hạn không bị bỏ quên khỏi báo cáo chỉ vì tỷ lệ chính đã giảm.
+Confirm legitimate transactions create sessions, invalid responses remain rejected, and no new correlation errors appear. Monitor across instances, connections, and long enough to observe cache/metadata effects. Verify expired transactions are not overlooked simply because the primary rate dropped.
 
-Ghi lại nguyên nhân, thời điểm ảnh hưởng, cấu hình đã sửa và bằng chứng khôi phục. Một tỷ lệ giảm sau thay đổi chỉ là tín hiệu hỗ trợ; cần kết hợp với phép thử và xác minh bảo vệ trust còn hoạt động.
+Document root cause, impact window, corrected configuration, and recovery evidence. A falling error rate after a change is only supporting signal; pair it with tests and verification that trust protections remain active.
 
-## 10. Tình huống minh họa: lỗi sau thay đổi audience
+## 10. Illustrative scenario: errors after an audience change
 
-Một cổng nhân viên sử dụng OIDC qua kết nối `corporate`. Trước deploy, tỷ lệ lỗi federation dưới baseline nội bộ. Sau deploy, trong 15 phút có 7.600 `success`, 200 `technical_error`, 1.800 `validation_rejected`, 300 `provider_denied` và 100 `user_cancelled`.
+An employee portal uses OIDC over the `corporate` connection. Before deployment, federation error rate stayed below internal baseline. After deployment, a 15-minute window shows 7,600 `success`, 200 `technical_error`, 1,800 `validation_rejected`, 300 `provider_denied`, and 100 `user_cancelled`.
 
-Tổng kết quả đã phân loại là 10.000; tỷ lệ lỗi `(200 + 1.800) / 10.000 = 20%`. Nhìn riêng nhóm kết quả cho thấy vấn đề chủ yếu là phản hồi bị từ chối khi xác minh, không phải timeout phụ thuộc.
+Total classified outcomes equal 10,000; error rate is `(200 + 1,800) / 10,000 = 20%`. Inspecting outcome groups separately shows the problem is primarily responses rejected during validation, not dependency timeouts.
 
-Event đại diện ghi `audience_mismatch`, tập trung ở instance chạy bản ứng dụng mới. Người dùng đã hoàn thành xác thực tại IdP, còn các ứng dụng khác dùng cùng IdP vẫn đăng nhập được. Đối chiếu cấu hình cho thấy bản mới dùng nhầm audience của môi trường kiểm thử.
+Representative events record `audience_mismatch`, concentrated on instances running the new app build. Users already completed authentication at the IdP, and other apps using the same IdP can still sign in. Checking configuration reveals the new build mistakenly used the test environment's audience.
 
-Đội vận hành sửa cấu hình theo trust dành cho production và triển khai có kiểm soát. Sau đó kiểm tra danh tính hợp lệ tạo được phiên, đồng thời token phát hành cho ứng dụng khác vẫn bị từ chối. Lỗi giảm về baseline đi cùng các bằng chứng này mới đủ để xác nhận khắc phục.
+Operations corrects the configuration to production trust and rolls it out under control. They then verify a valid identity creates a session, while a token issued for another app is still rejected. Errors returning to baseline paired with this evidence suffice to confirm remediation.
 
-Nếu chỉ bỏ kiểm tra audience, biểu đồ cũng có thể giảm nhưng ứng dụng sẽ chấp nhận kết quả không dành cho mình. Đây là lý do federation error rate luôn phải được đọc cùng hiệu lực của các kiểm tra trust.
+Simply disabling the audience check might also drop the chart, yet the application would accept assertions not meant for it. This is why federation error rate must always be read alongside the effectiveness of trust checks.
 
-## 11. Kiểm tra tổng hợp và trải nghiệm người dùng
+## 11. Synthetic checks and user experience
 
-Một phép thử tổng hợp dùng tài khoản chuyên dụng có thể quan sát toàn bộ luồng đăng nhập hợp lệ, thời gian hoàn tất và khả năng thiết lập phiên. Cần phân biệt lưu lượng kiểm thử với người dùng thực để tần suất chạy test không làm thay đổi ý nghĩa tỷ lệ chung.
+A synthetic check using a dedicated account can observe the full valid login flow, completion duration, and session establishment. Separate synthetic traffic from real users so test frequency does not distort overall user ratios.
 
-Có thể bổ sung kiểm thử có kiểm soát cho trường hợp audience sai, phản hồi hết hạn hoặc giao dịch không tương quan trong môi trường phù hợp. Kết quả mong muốn của các phép thử âm tính là bị từ chối; không đưa chúng vào cùng baseline người dùng thực mà không phân biệt mục đích.
+Controlled negative tests can be added for wrong audience, expired responses, or uncorrelated transactions in appropriate environments. The expected result of negative tests is rejection; do not fold them into real-user baselines without distinguishing intent.
 
-Tài khoản tổng hợp không đại diện cho mọi người dùng. Nó có thể không đi qua cùng điều kiện MFA, consent, thiết bị, tenant hoặc trình duyệt. Vì vậy cần ghép phép thử với tỷ lệ giao dịch thật, phản ánh hỗ trợ người dùng và dữ liệu từ từng kết nối.
+Synthetic accounts do not represent all users. They may not traverse the same MFA, consent, device, tenant, or browser conditions. Combine synthetic checks with live transaction ratios, user support reports, and per-connection data.
 
-Ở giao diện, nên cung cấp thông báo an toàn và mã tham chiếu nội bộ để hỗ trợ tra cứu. Không hiển thị token, assertion, nội dung chính sách hoặc chi tiết trust nhạy cảm. Với một giao dịch đã thất bại hoặc hết hạn, việc bắt đầu lại cần tạo ngữ cảnh mới theo luồng được hỗ trợ, không tái sử dụng tùy tiện vật liệu đăng nhập cũ.
+In the UI, provide safe messages and an internal reference code to support lookups. Do not display tokens, assertions, policy contents, or sensitive trust details. When restarting a failed or expired transaction, generate fresh context per supported flow rather than arbitrarily reusing old login material.
 
-## 12. Những sai lầm khi sử dụng chỉ số
+## 12. Common pitfalls when using the metric
 
-- Đếm mọi HTTP 4xx/5xx là federation error, dù lỗi xuất hiện trước hoặc sau ranh giới đo.
-- Tính mỗi lần retry hoặc mỗi chặng broker thành một giao dịch đầu cuối bị lỗi.
-- Coi MFA thành công ở IdP là phiên ứng dụng chắc chắn đã hoàn tất.
-- Trộn từ chối chính sách IdP, người dùng hủy và lỗi kỹ thuật mà không công bố định nghĩa.
-- Bỏ qua `expired`, khiến dashboard xanh dù nhiều người dùng không hoàn tất hành trình.
-- Chia số lỗi kết thúc cho số giao dịch bắt đầu trong cùng cửa sổ mà không xét cohort.
-- Tin chuỗi lỗi trong callback trước khi xác minh ngữ cảnh và tương quan phản hồi.
-- Tính tỷ lệ từ log lỗi đầy đủ nhưng log thành công đã lấy mẫu, không có hiệu chỉnh.
-- Dùng raw token, assertion hoặc định danh có cardinality cao trong metric/log.
-- Giảm tỷ lệ bằng cách nới kiểm tra trust hoặc coi một kết nối không được phê duyệt là fallback.
+- Counting every HTTP 4xx/5xx as a federation error, even when errors occur before or after the measurement boundary.
+- Counting each retry or broker hop as a failed end-to-end transaction.
+- Treating MFA success at the IdP as guaranteed completion of the application session.
+- Mixing IdP policy denials, user cancellations, and technical errors without publishing definitions.
+- Ignoring `expired`, leaving dashboards green while many users fail to complete their journey.
+- Dividing terminal errors by started transactions in the same window without cohort alignment.
+- Trusting error strings inside callbacks before verifying transaction context and response correlation.
+- Calculating ratios from unsampled error logs divided by sampled success logs without adjustment.
+- Placing raw tokens, assertions, or high-cardinality IDs in metrics/logs.
+- Lowering the rate by relaxing trust checks or falling back to an unapproved connection.
 
-Federation error rate có giá trị khi chỉ rõ ranh giới giao dịch, nhóm kết quả và mẫu số. Khi kết hợp số lượng, giai đoạn lỗi, trạng thái hết hạn, phiên bản trust và bằng chứng hoàn tất phiên, người vận hành có thể xác định luồng liên kết danh tính hỏng ở đâu mà vẫn giữ các kiểm tra bảo vệ danh tính hoạt động đúng.
+Federation error rate is valuable when transaction boundaries, outcome groups, and denominators are clearly specified. Combining counts, error stages, expiration status, trust versions, and session-completion evidence enables operators to locate where federated login broke while keeping identity-protection checks intact.

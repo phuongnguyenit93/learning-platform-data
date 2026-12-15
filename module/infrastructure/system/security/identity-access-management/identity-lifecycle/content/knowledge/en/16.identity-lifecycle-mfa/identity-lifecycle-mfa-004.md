@@ -1,199 +1,199 @@
-# Inherence factor trong xác thực đa yếu tố (MFA)
+# Inherence Factor in Multi-Factor Authentication (MFA)
 
-**Inherence factor** là yếu tố xác thực dựa trên **đặc điểm vốn có của một người** (*something you are*), thường được thể hiện qua thông tin sinh trắc học như vân tay, khuôn mặt hoặc mống mắt. Trong **Multi-Factor Authentication (MFA)**, inherence factor thuộc một nhóm khác với yếu tố tri thức (*something you know*, chẳng hạn mật khẩu) và yếu tố sở hữu (*something you have*, chẳng hạn khóa bảo mật). Khi thiết kế Identity and Access Management (**IAM**), cần hiểu rõ **sinh trắc học được dùng ở đâu, đang xác minh điều gì và không thể thay thế những kiểm soát nào**.
+**Inherence factor** is an authentication factor category based on **inherent characteristics of a person** (*something you are*), commonly represented via biometric data such as fingerprints, faces, or irises. In **Multi-Factor Authentication (MFA)**, the inherence factor belongs to a different category from the knowledge factor (*something you know*, such as a password) and the possession factor (*something you have*, such as a security key). When designing Identity and Access Management (**IAM**), it is essential to understand **where biometrics are used, what they are verifying, and which controls they cannot replace**.
 
-Ví dụ một nhân viên đăng nhập bằng **passkey** trên điện thoại, chạm cảm biến vân tay để mở khóa phương tiện xác thực. Vân tay có thể được thiết bị dùng để xác minh người dùng tại chỗ; còn dịch vụ từ xa nhận và kiểm tra **chữ ký mật mã của passkey**, chứ không nhất thiết nhận mẫu vân tay. Điều này khác với hệ thống trực tiếp thu ảnh khuôn mặt rồi so khớp sinh trắc học ở máy chủ.
+For example, an employee logs in with a **passkey** on a phone, touching the fingerprint sensor to unlock the authentication mechanism. The fingerprint may be used locally by the device to verify the user; meanwhile, the remote service receives and verifies the **cryptographic signature of the passkey**, not necessarily a fingerprint template. This differs from a system that directly captures a facial image and performs biometric matching on the server.
 
-Trong vòng đời **Joiner–Mover–Leaver (JML)**, việc đăng ký, sử dụng, khôi phục và chấm dứt phương thức xác thực có liên quan đến IdP, SSO, quản lý credential, kiểm toán và giảm truy cập tồn dư. Tuy nhiên, **inherence factor không tự quyết định quyền truy cập RBAC/ABAC**, cũng không tự chứng minh một nhân viên vẫn còn quan hệ hợp lệ với tổ chức.
+Across the **Joiner–Mover–Leaver (JML)** lifecycle, enrolling, using, recovering, and terminating authentication methods relate to IdP, SSO, credential management, auditing, and reducing residual access. However, **the inherence factor does not automatically determine RBAC/ABAC access permissions**, nor does it automatically prove an employee still has a valid relationship with the organization.
 
-## 1. Phân biệt ba nhóm yếu tố xác thực
+## 1. Distinguishing the three authentication factor categories
 
-| Nhóm yếu tố | Tên thường dùng | Ví dụ | Rủi ro tiêu biểu |
-| --- | --- | --- | --- |
-| **Knowledge** | Điều bạn biết | Mật khẩu, mã PIN được ghi nhớ | Phishing, đoán, tái sử dụng, lộ bí mật |
-| **Possession** | Điều bạn sở hữu hoặc kiểm soát | Khóa FIDO2, thiết bị giữ private key, authenticator | Mất thiết bị, đánh cắp, chiếm quyền đăng ký |
-| **Inherence** | Đặc điểm của chính bạn | Vân tay, khuôn mặt, mống mắt | Giả mạo mẫu, sai số, lộ dữ liệu sinh trắc học |
+| Factor category | Common name | Examples | Typical risks |
+|---|---|---|---|
+| **Knowledge** | Something you know | Passwords, memorized PINs | Phishing, guessing, reuse, secret exposure |
+| **Possession** | Something you have or control | FIDO2 keys, private-key devices, authenticators | Device loss, theft, enrollment hijacking |
+| **Inherence** | Something you are | Fingerprints, face, iris | Sample spoofing, error rates, biometric data leakage |
 
-**Hai phép kiểm tra không tự động tạo thành hai yếu tố.** Mật khẩu cộng câu hỏi bảo mật vẫn chủ yếu là yếu tố tri thức; hai cách quét khuôn mặt vẫn thuộc cùng nhóm inherence. Một xác thực nhiều yếu tố thực sự phải dựa trên các yếu tố độc lập theo cơ chế được thiết kế.
+**Two checks do not automatically create two factors.** A password plus a security question remains primarily a knowledge factor; two ways of scanning a face still belong to the same inherence category. True multi-factor authentication must rely on independent factors according to the designed mechanism.
 
-Khái niệm *inherence* không nên đánh đồng với mọi dấu hiệu hành vi. Gõ phím, nhịp di chuyển hoặc đặc điểm giọng nói có thể được hệ thống phân tích làm tín hiệu rủi ro, nhưng khả năng được chấp nhận như yếu tố xác thực còn phụ thuộc phương pháp và chính sách bảo đảm cụ thể.
+The concept of *inherence* should not be equated with every behavioral signal. Keystroke dynamics, movement cadence, or voice characteristics may be analyzed by systems as risk signals, yet whether they are accepted as an authentication factor depends on the specific method and assurance policy.
 
-## 2. Inherence factor xác minh điều gì?
+## 2. What does an inherence factor verify?
 
-Sinh trắc học thường dùng để **so khớp mẫu thu được khi xác thực với mẫu tham chiếu đã đăng ký**. Hệ thống phải trả lời: mẫu hiện tại có đủ giống mẫu đã đăng ký theo ngưỡng cho phép hay không?
+Biometrics typically **match a sample captured during authentication against a previously enrolled reference template**. The system must answer: is the current sample sufficiently similar to the enrolled template within the allowed threshold?
 
-Quá trình thường gồm:
+The process usually involves:
 
-1. **Enrollment:** thu mẫu ban đầu bằng phương thức và thiết bị được chấp thuận.
-2. **Tạo hoặc lưu tham chiếu:** xử lý thành dạng biểu diễn phù hợp; quản lý nơi lưu và quyền truy cập.
-3. **Verification:** thu mẫu mới và so khớp theo thuật toán, ngưỡng, chính sách.
-4. **Quyết định:** cho phép tiếp tục bước xác thực, từ chối hoặc dùng phương án dự phòng.
-5. **Audit:** ghi nhận kết quả và độ tin cậy cần thiết, không ghi dữ liệu sinh trắc học thô vào log.
+1. **Enrollment:** Capture the initial sample using an approved method and device.
+2. **Reference creation or storage:** Process into an appropriate representation; manage storage location and access permissions.
+3. **Verification:** Capture a new sample and match per algorithm, threshold, and policy.
+4. **Decision:** Allow proceeding with the authentication step, deny, or use a fallback option.
+5. **Audit:** Record the outcome and necessary confidence details without writing raw biometric data into logs.
 
-**So khớp thành công không tự chứng minh danh tính pháp lý.** Nếu mẫu sinh trắc học ban đầu bị đăng ký cho sai người, những lần so khớp sau chỉ xác nhận người hiện tại giống với mẫu đã gắn sai. Vì vậy **identity proofing** và **authenticator enrollment** là các khâu cần tách biệt.
+**A successful match does not automatically prove legal identity.** If the initial biometric template was enrolled for the wrong person, subsequent matches merely confirm the current person resembles the misbound template. Therefore, **identity proofing** and **authenticator enrollment** are stages that must be separated.
 
-## 3. Các loại sinh trắc học thường gặp
+## 3. Common types of biometrics
 
-| Loại | Cách sử dụng | Ưu điểm | Hạn chế cần xem xét |
-| --- | --- | --- | --- |
-| **Vân tay** | Quét cảm biến trên điện thoại hoặc thiết bị | Thao tác nhanh, phổ biến | Cảm biến, tay bị thương, mẫu giả |
-| **Khuôn mặt** | Camera và thuật toán so khớp | Tiện trên thiết bị có camera | Ảnh/video giả, thay đổi ánh sáng, thiên lệch |
-| **Mống mắt** | Thiết bị thu ảnh mống mắt | Có thể cho khả năng phân biệt tốt trong môi trường phù hợp | Thiết bị chuyên dụng, trải nghiệm và điều kiện thu mẫu |
-| **Giọng nói** | Phân tích đặc điểm âm thanh | Hữu ích cho một số kênh tương tác | Replay, tổng hợp giọng nói, môi trường ồn |
-| **Hành vi** | Nhịp gõ phím hoặc cách tương tác | Có thể hỗ trợ phát hiện bất thường liên tục | Biến động theo ngữ cảnh, khó coi là yếu tố độc lập |
+| Type | Usage | Advantages | Limitations to consider |
+|---|---|---|---|
+| **Fingerprint** | Sensor scan on phone or device | Fast operation, widespread | Sensor issues, injured fingers, fake samples |
+| **Face** | Camera and matching algorithm | Convenient on camera-equipped devices | Fake photos/videos, lighting changes, bias |
+| **Iris** | Iris-imaging device | Can offer strong discrimination in appropriate environments | Specialized hardware, user experience, and capture conditions |
+| **Voice** | Acoustic feature analysis | Useful for certain interactive channels | Replay, voice synthesis, noisy environments |
+| **Behavioral** | Typing rhythm or interaction patterns | Can support continuous anomaly detection | Contextual variability; hard to treat as an independent factor |
 
-Hiệu quả của từng công nghệ phụ thuộc thiết bị, thuật toán, điều kiện vận hành, nhóm người dùng và quy trình chống giả mạo. Không có loại sinh trắc học nào **bất biến, chính xác tuyệt đối hoặc miễn nhiễm với tấn công**.
+The effectiveness of each technology depends on the device, algorithm, operating conditions, user population, and anti-spoofing processes. No biometric modality is **immutable, 100% accurate, or immune to attack**.
 
-## 4. Sinh trắc học cục bộ và sinh trắc học phía máy chủ
+## 4. Local device biometrics vs. server-side biometrics
 
-Đây là sự phân biệt quan trọng khi đánh giá MFA.
+This is a critical distinction when evaluating MFA.
 
-### 4.1 So khớp cục bộ trên thiết bị
+### 4.1 Local on-device matching
 
-Thiết bị lưu hoặc quản lý tham chiếu sinh trắc học trong vùng bảo vệ thích hợp, sử dụng vân tay/khuôn mặt để **mở khóa authenticator hoặc cho phép thực hiện thao tác mật mã**. Dịch vụ từ xa thường nhận bằng chứng mật mã và kết quả xác minh người dùng theo giao thức, chứ không phải ảnh sinh trắc học.
+The device stores or manages the biometric reference in an appropriate protected area, using fingerprint/face to **unlock the authenticator or authorize cryptographic operations**. The remote service typically receives cryptographic evidence and the user verification result per protocol, rather than biometric images.
 
-Với **WebAuthn/FIDO2**, authenticator có thể hỗ trợ **user verification** bằng sinh trắc học hoặc PIN. Cả hai cách đều có thể cho phép sử dụng khóa riêng, nhưng **PIN thuộc nhóm tri thức**, còn sinh trắc học thuộc nhóm inherence. Relying party cần kiểm tra các điều kiện của chứng thực và chính sách áp dụng; không được suy rằng flag user verification luôn chứng minh vân tay đã được dùng.
+With **WebAuthn/FIDO2**, authenticators can support **user verification** via biometrics or PIN. Both approaches can unlock use of the private key, yet **PIN belongs to knowledge**, whereas biometrics belong to inherence. Relying parties must inspect attestation/assertion conditions and applicable policies; they must not assume a user verification flag always proves a fingerprint was used.
 
-### 4.2 So khớp phía máy chủ
+### 4.2 Server-side matching
 
-Hệ thống có thể gửi thông tin sinh trắc học đến một dịch vụ để so khớp với mẫu tham chiếu. Thiết kế này mở rộng phạm vi dữ liệu nhạy cảm phải bảo vệ: truyền tải, kho mẫu, quyền truy cập, nhà cung cấp, thời hạn lưu trữ, xóa dữ liệu và khả năng bị giả mạo.
+A system may send biometric data to a service for matching against a stored template. This design expands the scope of sensitive data requiring protection: transmission, template storage, access permissions, vendors, retention periods, data deletion, and spoofing potential.
 
-Các rủi ro gồm đánh cắp dữ liệu sinh trắc học, dùng lại mẫu, chèn ảnh/video, replay và việc người dùng khó thay đổi một đặc điểm cơ thể nếu dữ liệu bị lộ. Vì vậy không nên chọn lưu trữ sinh trắc học tập trung chỉ vì thuận tiện nếu có thể đáp ứng mục tiêu bằng cơ chế xác thực mật mã với so khớp cục bộ.
+Risks include biometric data theft, template reuse, photo/video injection, replay, and the difficulty for users to change a physical trait if data is leaked. Hence, centralized biometric storage should not be chosen merely for convenience if goals can be met via cryptographic authentication with local matching.
 
-## 5. Sinh trắc học trong passkey có phải MFA không?
+## 5. Are biometrics inside passkeys MFA?
 
-Cần phân tích **toàn bộ cơ chế**, không chỉ việc người dùng chạm vân tay.
+One must analyze **the entire mechanism**, not merely the user touching a fingerprint sensor.
 
 ```mermaid
 flowchart TD
-    A[Người dùng mở ứng dụng] --> B[Ứng dụng chuyển tới IdP / WebAuthn]
-    B --> C[Server gửi challenge và phạm vi origin]
-    C --> D[Authenticator yêu cầu user verification]
-    D --> E[Vân tay / khuôn mặt hoặc PIN trên thiết bị]
-    E --> F[Authenticator dùng khóa riêng ký challenge]
-    F --> G[Server xác minh chữ ký và thuộc tính giao thức]
-    G --> H{Đạt chính sách xác thực?}
-    H -->|Không| I[Từ chối hoặc xác thực bổ sung]
-    H -->|Có| J[Tạo phiên có kiểm soát]
-    J --> K[Ứng dụng kiểm tra RBAC / ABAC]
+    A[User opens application] --> B[App redirects to IdP / WebAuthn]
+    B --> C[Server sends challenge and origin scope]
+    C --> D[Authenticator prompts for user verification]
+    D --> E[Fingerprint / face or PIN on device]
+    E --> F[Authenticator signs challenge with private key]
+    F --> G[Server verifies signature and protocol attributes]
+    G --> H{Meets authentication policy?}
+    H -->|No| I[Deny or require additional auth]
+    H -->|Yes| J[Create controlled session]
+    J --> K[Application enforces RBAC / ABAC]
 ```
 
-Một passkey được bảo vệ bằng user verification có thể kết hợp **possession của authenticator** với **inherence** khi xác minh bằng vân tay, hoặc với **knowledge** khi xác minh bằng PIN. Theo cách đánh giá và thuộc tính của giao thức, đây có thể là **authenticator đa yếu tố**. Tuy nhiên, dịch vụ không nên tuyên bố luôn biết chắc phương thức user verification cụ thể đã được dùng nếu giao thức và thiết bị không cung cấp thông tin đó.
+A passkey protected by user verification can combine **possession of the authenticator** with **inherence** when verified via fingerprint, or with **knowledge** when verified via PIN. Depending on evaluation and protocol attributes, this can constitute a **multi-factor authenticator**. However, a service must not claim to always know for certain which specific user verification method was used if the protocol and device do not supply that detail.
 
-**Quét vân tay đơn lẻ không mặc nhiên là MFA.** Một ứng dụng chỉ so ảnh khuôn mặt với ảnh lưu trong cơ sở dữ liệu chưa chứng minh có yếu tố sở hữu độc lập. Ngược lại, một phương thức có mã hóa mạnh vẫn cần được đánh giá đúng việc đăng ký khóa, khôi phục tài khoản và giới hạn của thiết bị.
+**A standalone fingerprint scan is not automatically MFA.** An application that merely compares a facial image against an image stored in a database does not prove an independent possession factor. Conversely, a strongly encrypted method still requires proper assessment of key enrollment, account recovery, and device limitations.
 
-## 6. Các rủi ro bảo mật đặc thù
+## 6. Specific security risks
 
-### 6.1 Presentation attack và giả mạo
+### 6.1 Presentation attacks and spoofing
 
-Kẻ tấn công có thể đưa ảnh, video, mặt nạ hoặc mẫu nhân tạo vào cảm biến thay cho cơ thể người thật. **Presentation Attack Detection (PAD)** hoặc kiểm tra sống (*liveness detection*) có thể giúp giảm rủi ro nhưng không loại bỏ hoàn toàn giả mạo; mức hiệu quả phải được kiểm thử trong điều kiện thực tế.
+Attackers may present photos, videos, masks, or artificial replicas to a sensor in place of a real human body. **Presentation Attack Detection (PAD)** or *liveness detection* can reduce risk but does not eliminate spoofing completely; effectiveness must be tested under realistic conditions.
 
-Đối với giọng nói, công nghệ tổng hợp giọng nói tạo thêm rủi ro replay và giả mạo. Không nên tin một câu nói mẫu hoặc bản ghi âm như bằng chứng nhận diện duy nhất cho thao tác nhạy cảm.
+For voice, voice-synthesis technology adds replay and spoofing risks. A spoken passphrase or audio recording should not be trusted as the sole identification evidence for sensitive operations.
 
-### 6.2 False accept và false reject
+### 6.2 False accept and false reject
 
-Thuật toán sinh trắc học cho kết quả xác suất:
+Biometric algorithms yield probabilistic results:
 
-- **False Match Rate (FMR):** tỷ lệ một mẫu không thuộc cùng người vẫn bị so khớp nhầm trong điều kiện kiểm thử.
-- **False Non-Match Rate (FNMR):** tỷ lệ mẫu đúng người nhưng bị từ chối.
-- **False Accept/Reject Rate:** các chỉ số ở mức quyết định hệ thống có thể phụ thuộc thêm PAD, số lần thử và quy trình.
+- **False Match Rate (FMR):** Rate at which a sample not belonging to the same person is falsely matched under test conditions.
+- **False Non-Match Rate (FNMR):** Rate at which a legitimate person's sample is rejected.
+- **False Accept/Reject Rate:** System-decision-level metrics that may additionally depend on PAD, retry counts, and workflow.
 
-Điều chỉnh ngưỡng thường tạo đánh đổi giữa bảo mật và trải nghiệm. Tăng độ nghiêm ngặt để giảm chấp nhận nhầm có thể làm tăng từ chối nhầm. Không nên quảng cáo “chính xác 100%”, và cần đánh giá hiệu năng trên nhóm người dùng, thiết bị và điều kiện khác nhau.
+Adjusting thresholds typically creates a trade-off between security and usability. Tightening strictness to reduce false accepts can increase false rejects. Never advertise "100% accuracy," and evaluate performance across diverse user groups, devices, and conditions.
 
-### 6.3 Không thể thay đổi đặc điểm cơ thể dễ dàng
+### 6.3 Physical characteristics cannot be changed easily
 
-Người dùng có thể đổi mật khẩu khi lộ; nhưng không thể “đổi vân tay” theo nghĩa tương tự. Mẫu sinh trắc học hoặc dữ liệu dẫn xuất phải được coi là **dữ liệu nhạy cảm**, với thu thập tối thiểu, bảo vệ mạnh và thời hạn lưu giữ rõ ràng. Khi nghi lộ mẫu hoặc bị chiếm authenticator, cần thu hồi liên kết credential/thiết bị và chuyển sang phương thức khác theo chính sách.
+Users can change a leaked password; they cannot "change a fingerprint" in the same sense. Biometric samples or derived data must be treated as **sensitive data**, with minimal collection, strong protection, and clear retention limits. When template exposure or authenticator compromise is suspected, revoke the credential/device binding and transition to other methods per policy.
 
-### 6.4 Ép buộc, thiết bị bị chiếm và môi trường không tin cậy
+### 6.4 Coercion, compromised devices, and untrusted environments
 
-Sinh trắc học không thay thế kiểm soát thiết bị. Thiết bị bị chiếm hoặc quy trình đăng ký bị giả mạo có thể làm suy yếu hệ thống ngay cả khi cảm biến so khớp tốt. Với giao dịch nhạy cảm, chính sách có thể yêu cầu xác thực lại, thiết bị quản lý hoặc phê duyệt bổ sung.
+Biometrics do not replace device controls. A compromised device or spoofed enrollment workflow can undermine the system even when the sensor matches accurately. For sensitive transactions, policy may require re-authentication, managed devices, or additional approvals.
 
-## 7. Quy trình đăng ký inherence factor an toàn
+## 7. Secure inherence factor enrollment workflow
 
-Giai đoạn **Joiner** thường là lúc người dùng được hướng dẫn đăng ký authenticator mới. Quy trình cần:
+The **Joiner** phase is typically when users are guided to enroll new authenticators. The workflow requires:
 
-1. **Xác minh đúng identity:** dựa trên proofing và nguồn nhân sự/quan hệ có thẩm quyền tương ứng với rủi ro.
-2. **Liên kết đúng account:** dùng mã identity ổn định; tránh gắn thiết bị người này vào tài khoản người khác.
-3. **Khởi tạo từ luồng tin cậy:** IdP hoặc hệ thống xác thực yêu cầu enrollment bằng phiên/điều kiện phù hợp.
-4. **Đăng ký thiết bị/authenticator:** xác minh người dùng tại chỗ hoặc bằng phương thức được chấp thuận.
-5. **Kiểm chứng binding:** thử xác thực sau đăng ký, ghi loại authenticator và thời điểm.
-6. **Quản lý phương thức dự phòng:** bảo đảm người dùng hợp lệ có thể phục hồi khi thiết bị mất, cảm biến lỗi hoặc không thể sử dụng sinh trắc học.
-7. **Bảo vệ quyền riêng tư:** không thu mẫu nhiều hơn cần thiết, không chép ảnh/vân tay vào ticket hoặc log.
+1. **Verifying the right identity:** Based on proofing and authoritative HR/engagement sources commensurate with risk.
+2. **Binding to the right account:** Using stable identity IDs; avoiding binding one person's device to another person's account.
+3. **Initiating from a trusted flow:** IdP or authentication system requests enrollment under an appropriate session/condition.
+4. **Enrolling the device/authenticator:** Verifying the user locally or via an approved method.
+5. **Verifying the binding:** Testing authentication post-enrollment, recording authenticator type and timestamp.
+6. **Managing fallback methods:** Ensuring legitimate users can recover if a device is lost, a sensor fails, or biometrics cannot be used.
+7. **Protecting privacy:** Never collecting more samples than needed, and never pasting photos/fingerprints into tickets or logs.
 
-Việc người mới đăng ký vân tay trên một thiết bị **không tự động cho phép đăng nhập** nếu ngày bắt đầu làm việc chưa có hiệu lực. Khả năng xác thực cần phối hợp trạng thái tài khoản và chính sách **Joiner**.
+A new hire registering a fingerprint on a device **does not automatically permit login** if their employment start date has not taken effect. Authentication eligibility must align with account state and **Joiner** policy.
 
-## 8. Mover và Leaver: không nhầm xác thực với quyền truy cập
+## 8. Mover and Leaver: do not confuse authentication with access permissions
 
-| Giai đoạn JML | Thay đổi điển hình | Cách xử lý inherence/MFA |
-| --- | --- | --- |
-| **Joiner** | Danh tính và account mới | Đăng ký authenticator sau khi xác minh phù hợp |
-| **Mover** | Chuyển bộ phận hoặc nhận quyền nhạy cảm | Xem xét yêu cầu xác thực mạnh hơn; thu hồi RBAC/ABAC cũ |
-| **Leaver** | Hết quan hệ lao động/hợp đồng | Disable account, thu hồi credential/phiên và quyền tại ứng dụng |
-| **Rejoiner** | Người từng nghỉ việc quay lại | Đánh giá lại binding và chính sách enrollment, không khôi phục mọi quyền cũ |
+| JML phase | Typical change | How to handle inherence/MFA |
+|---|---|---|
+| **Joiner** | New identity and account | Enroll authenticator after appropriate verification |
+| **Mover** | Department transfer or receiving sensitive privileges | Consider requiring stronger authentication; revoke old RBAC/ABAC permissions |
+| **Leaver** | End of employment/contract relationship | Disable account, revoke credentials/sessions, and remove app permissions |
+| **Rejoiner** | Former leaver returns | Re-evaluate bindings and enrollment policy; do not restore all old permissions |
 
-**Mover:** khi nhân viên chuyển sang vị trí quản trị, tổ chức có thể yêu cầu passkey hoặc khóa bảo mật phù hợp mức bảo đảm cao hơn. Việc đổi vai trò **không mặc nhiên yêu cầu thu lại mẫu vân tay**; quan trọng là xác thực đáp ứng rủi ro mới, còn quyền được tính lại theo chính sách.
+**Mover:** When an employee moves into an administrative position, the organization may require passkeys or security keys suited to a higher assurance level. Changing roles **does not inherently require recapturing fingerprint templates**; what matters is that authentication satisfies the new risk while permissions are recalculated per policy.
 
-**Leaver:** việc một thiết bị vẫn nhận diện vân tay của người nghỉ không đồng nghĩa tài khoản còn được truy cập. IdP và ứng dụng phải chặn đăng nhập, thu hồi phiên/token phù hợp và gỡ entitlement. Xóa mẫu vân tay cục bộ khỏi thiết bị cá nhân không thể thay cho deprovisioning tại hệ thống đích.
+**Leaver:** A device continuing to recognize a departed employee's fingerprint does not mean the account retains access. The IdP and applications must block logins, revoke appropriate sessions/tokens, and remove entitlements. Removing a local fingerprint template from a personal device cannot substitute for deprovisioning in target systems.
 
-Nếu thiết bị thuộc tổ chức được bàn giao cho người khác, cần áp dụng quy trình quản lý thiết bị để xóa tài khoản, credential và dữ liệu cục bộ theo chính sách; không cố truy xuất mẫu sinh trắc học của người dùng từ thiết bị.
+If an organization-owned device is reassigned to someone else, apply device management workflows to wipe accounts, credentials, and local data per policy; never attempt to extract the previous user's biometric templates from the device.
 
-## 9. IdP, SSO, SCIM và RBAC/ABAC phối hợp như thế nào?
+## 9. How do IdP, SSO, SCIM, and RBAC/ABAC coordinate?
 
-| Thành phần | Vai trò | Giới hạn cần nhớ |
-| --- | --- | --- |
-| **Identity proofing** | Thiết lập căn cứ người đăng ký là đúng chủ thể | So khớp sinh trắc học sau đó không sửa được proofing sai |
-| **IdP** | Đăng ký authenticator, áp dụng MFA, quản lý đăng nhập | Không tự quyết định mọi quyền tài nguyên |
-| **SSO** | Cho phép dùng kết quả xác thực tại ứng dụng tin cậy | Phiên ứng dụng có thể tồn tại độc lập; logout cần kiểm chứng |
-| **SCIM/connector** | Tạo, cập nhật, vô hiệu hóa account và nhóm | Không phải giao thức trao đổi mẫu sinh trắc học phổ quát |
-| **RBAC** | Phân quyền theo role nghiệp vụ | Sinh trắc học thành công không tự cấp role |
-| **ABAC** | Giới hạn truy cập theo trạng thái, ngữ cảnh, loại tài nguyên | Cần thuộc tính mới và enforcement tại ứng dụng |
-| **Audit/IGA** | Theo dõi enrollment, đổi thiết bị, phục hồi và deprovisioning | Không lưu mẫu sinh trắc học hay bí mật trong log |
+| Component | Role | Limitations to remember |
+|---|---|---|
+| **Identity proofing** | Establishes basis that the registrant is the true principal | Subsequent biometric matching cannot fix faulty proofing |
+| **IdP** | Enrolls authenticators, enforces MFA, manages login | Does not automatically decide all resource permissions |
+| **SSO** | Allows consuming authN results in trusted apps | App sessions can exist independently; logout needs verification |
+| **SCIM/connector** | Creates, updates, disables accounts and groups | Not a universal protocol for exchanging biometric templates |
+| **RBAC** | Grants permissions by business role | Biometric success does not automatically grant roles |
+| **ABAC** | Restricts access by state, context, resource type | Requires fresh attributes and enforcement at the app |
+| **Audit/IGA** | Tracks enrollment, device changes, recovery, and deprovisioning | Never stores biometric templates or secrets in logs |
 
-Ví dụ: Lan đăng nhập CRM qua SSO bằng passkey có xác minh vân tay. CRM vẫn phải kiểm tra `teamId` và role trước khi cho xem ticket. Nếu Lan chuyển nhóm, **MFA thành công không hợp thức hóa quyền của nhóm cũ**. Nếu Lan nghỉ việc, session cũ phải bị xử lý dù cảm biến trên thiết bị vẫn xác minh đúng vân tay.
+Example: Lan signs in to CRM via SSO using a fingerprint-verified passkey. CRM must still check `teamId` and role before allowing ticket views. If Lan changes teams, **successful MFA does not validate old team permissions**. If Lan leaves the company, old sessions must be handled even if the device sensor still verifies her fingerprint properly.
 
-## 10. Service account và workload có inherence factor không?
+## 10. Do service accounts and workloads have an inherence factor?
 
-**Service account/workload identity** không có đặc điểm sinh trắc học của con người. Tác vụ tự động không nên dùng vân tay của kỹ sư vận hành như credential cho ứng dụng chạy nền.
+**Service accounts / workload identities** do not possess human biometric traits. Automated tasks should not rely on an operations engineer's fingerprint as a credential for background applications.
 
-Đối với workload, xác thực cần dựa trên định danh kỹ thuật, chứng thư, khóa mật mã, workload identity federation hoặc secret được quản lý. IAM xác minh **workload nào, môi trường nào, owner nào, phạm vi API nào** và áp dụng vòng đời credential tương ứng.
+For workloads, authentication must rely on technical identities, certificates, cryptographic keys, workload identity federation, or managed secrets. IAM verifies **which workload, which environment, which owner, and which API scope** and applies the corresponding credential lifecycle.
 
-Kỹ sư có thể sử dụng MFA sinh trắc học khi **quản trị** dịch vụ, nhưng đó là xác thực của **human identity**; nó không biến workload thành chủ thể có inherence factor. Cần giữ riêng audit của thao tác quản trị và danh tính được workload dùng khi gọi API.
+Engineers may use biometric MFA when **administering** a service, yet that is authentication of a **human identity**; it does not turn the workload into a principal with an inherence factor. Keep administrative operation audits separate from the identity used by the workload when calling APIs.
 
-## 11. Khôi phục, hỗ trợ tiếp cận và quyền riêng tư
+## 11. Recovery, accessibility, and privacy
 
-Một số người dùng không thể sử dụng nhất quán vân tay hoặc khuôn mặt do khuyết tật, chấn thương, thiết bị không tương thích hoặc môi trường làm việc. Hệ thống cần **phương án thay thế có mức bảo đảm phù hợp**, chẳng hạn PIN bảo vệ authenticator hoặc khóa bảo mật khác, không buộc mọi người dùng chỉ có một cách truy cập.
+Some users cannot consistently use fingerprints or facial recognition due to disabilities, injuries, incompatible devices, or working environments. Systems need **alternative options with appropriate assurance**, such as PIN-protected authenticators or different security keys, rather than forcing all users into a single access path.
 
-Quy trình phục hồi khi mất thiết bị cần xác minh danh tính theo rủi ro, thu hồi credential cũ khi cần và ghi audit. **Help desk không được mở đường vòng yếu hơn toàn bộ chính sách MFA** chỉ vì người yêu cầu khai đã mất điện thoại.
+Lost-device recovery workflows must verify identity per risk, revoke old credentials when needed, and write audit trails. **The help desk must never open a bypass path weaker than the entire MFA policy** simply because a requester claims to have lost their phone.
 
-Về quyền riêng tư, cần giải thích mục đích xử lý, căn cứ hợp lệ, bên có quyền truy cập, nơi lưu giữ, thời hạn, khả năng xóa và lựa chọn thay thế phù hợp. Ưu tiên thiết kế giữ mẫu trên thiết bị được bảo vệ thay vì tập trung hóa không cần thiết; không gửi hình ảnh khuôn mặt hoặc vân tay qua email/chat để “xác minh nhanh”.
+Regarding privacy, explain the processing purpose, lawful basis, authorized accessors, storage location, retention period, deletion capability, and appropriate alternatives. Prefer designs that keep templates on protected devices rather than unnecessary centralization; never send face or fingerprint images over email/chat for "quick verification."
 
-## 12. Kiểm toán và chỉ số vận hành
+## 12. Auditing and operational metrics
 
-Các sự kiện nên được ghi lại: đăng ký authenticator, thay đổi thiết bị, xác thực thành công/thất bại, khóa do thử lại, thay đổi chính sách, phục hồi tài khoản, thu hồi credential và sự kiện Joiner/Mover/Leaver có liên quan.
+Events that should be recorded: authenticator enrollment, device changes, authentication successes/failures, retry lockouts, policy changes, account recovery, credential revocation, and relevant Joiner/Mover/Leaver events.
 
-| Chỉ số | Điều phản ánh |
-| --- | --- |
-| **Enrollment success rate** | Người hợp lệ đăng ký phương thức thành công hay không |
-| **False rejection impact** | Tỷ lệ và tác động của việc từ chối người dùng hợp lệ |
-| **PAD effectiveness** | Khả năng phát hiện tấn công trình diện trong điều kiện kiểm thử phù hợp |
-| **Recovery failure rate** | Các trường hợp khôi phục không hoàn tất hoặc gặp lỗi |
-| **Authenticator revocation delay** | Thời gian từ sự kiện thu hồi đến khi credential thực sự không còn sử dụng được |
-| **Residual access count** | Số tài khoản/phiên/quyền còn hiệu lực trái chính sách JML |
+| Metric | What it reflects |
+|---|---|
+| **Enrollment success rate** | Whether eligible users successfully enroll the method |
+| **False rejection impact** | Rate and impact of rejecting legitimate users |
+| **PAD effectiveness** | Presentation attack detection capability under appropriate test conditions |
+| **Recovery failure rate** | Recovery cases that fail to complete or encounter errors |
+| **Authenticator revocation delay** | Time from revocation event until the credential can no longer be used |
+| **Residual access count** | Number of accounts/sessions/permissions remaining active contrary to JML policy |
 
-Không ghi ảnh sinh trắc học, template, mã PIN, private key, mã OTP, access token hoặc cookie phiên trong nhật ký thông thường. Dữ liệu kiểm toán cần đủ để truy vết nhưng phải được tối thiểu hóa, giới hạn truy cập và thời hạn lưu giữ.
+Never record biometric images, templates, PINs, private keys, OTP codes, access tokens, or session cookies in routine logs. Audit data must suffice for traceability while remaining minimized, access-restricted, and subject to retention limits.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**Tình huống A:** Một người đăng nhập bằng passkey và quét vân tay trên điện thoại. Server có nhất thiết nhận vân tay không? **Không.** Trong mô hình WebAuthn, server thường xác minh chữ ký mật mã; việc kiểm tra sinh trắc học có thể diễn ra cục bộ trên authenticator.
+**Scenario A:** A person logs in with a passkey and scans their fingerprint on their phone. Does the server necessarily receive the fingerprint? **No.** In the WebAuthn model, the server typically verifies a cryptographic signature; biometric checking can happen locally on the authenticator.
 
-**Tình huống B:** Ứng dụng quét khuôn mặt hai lần. Đó chắc chắn là MFA hai yếu tố không? **Không.** Hai lần kiểm tra cùng loại inherence không tự tạo hai yếu tố độc lập.
+**Scenario B:** An application scans a face twice. Is that definitely two-factor MFA? **No.** Two checks of the same inherence type do not inherently create two independent factors.
 
-**Tình huống C:** Nhân viên đã nghỉ việc vẫn mở khóa điện thoại bằng vân tay. Người đó còn được truy cập CRM không? **Không được nếu Leaver đã được thực thi đúng.** Trạng thái account, session và entitlement phải chặn truy cập dù xác minh cục bộ vẫn thành công.
+**Scenario C:** A departed employee still unlocks their phone with their fingerprint. Can they still access CRM? **Not if Leaver was properly executed.** Account state, sessions, and entitlements must block access even though local verification still succeeds.
 
-**Tình huống D:** Người dùng không có khả năng quét vân tay ổn định. Có phải loại họ khỏi hệ thống không? **Không.** Cần phương thức thay thế có bảo đảm phù hợp và quy trình phục hồi có kiểm soát.
+**Scenario D:** A user cannot scan fingerprints reliably. Must they be excluded from the system? **No.** Alternative methods with appropriate assurance and controlled recovery workflows are needed.
 
-**Tình huống E:** Đăng ký nhận diện khuôn mặt cho sai account, nhưng lần sau so khớp đều thành công. Hệ thống đã biết đúng danh tính chưa? **Chưa.** Sai sót identity proofing hoặc binding ban đầu không được khắc phục bởi việc so khớp lặp lại.
+**Scenario E:** Facial recognition is enrolled for the wrong account, yet subsequent matches all succeed. Does the system know the right identity? **No.** Initial identity proofing or binding errors are not corrected by repeated matching.
 
-## Ghi nhớ
+## Key takeaway
 
-**Inherence factor** là yếu tố xác thực dựa trên đặc điểm của người dùng, thường là **sinh trắc học**. Giá trị của nó trong MFA phụ thuộc vào **đăng ký đúng người, cơ chế chống giả mạo, nơi lưu mẫu, sự kết hợp với yếu tố độc lập và quy trình khôi phục an toàn**. Với passkey/FIDO2, sinh trắc học thường dùng để xác minh cục bộ nhằm mở khóa authenticator; server xác minh bằng chứng mật mã. Trong **IAM Joiner–Mover–Leaver**, phải phối hợp **IdP, SSO, SCIM, RBAC/ABAC, quản lý credential và audit** để xác thực đúng chủ thể mà không để lại quyền truy cập tồn dư.
+**Inherence factor** is an authentication factor based on a user's inherent traits, commonly **biometrics**. Its value in MFA depends on **enrolling the right person, anti-spoofing mechanisms, template storage location, combination with independent factors, and secure recovery workflows**. With passkeys/FIDO2, biometrics are often used for local verification to unlock the authenticator; the server verifies cryptographic evidence. In **IAM Joiner–Mover–Leaver**, **IdP, SSO, SCIM, RBAC/ABAC, credential management, and auditing** must work together to authenticate the right principal without leaving residual access.

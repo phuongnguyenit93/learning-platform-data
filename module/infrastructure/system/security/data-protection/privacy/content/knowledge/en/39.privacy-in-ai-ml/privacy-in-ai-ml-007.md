@@ -1,469 +1,469 @@
-# Suy diễn thông tin từ output
+# Information Inference from Outputs
 
-## 1. Mục tiêu học tập và bối cảnh
+## 1. Learning Objectives and Context
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao đầu ra của mô hình Machine Learning (ML), hệ thống AI và API có thể tiết lộ thông tin về dữ liệu đầu vào, dữ liệu huấn luyện hoặc cá nhân, kể cả khi response không trả trực tiếp bản ghi gốc.
-- Phân biệt các dạng tấn công suy diễn thường gặp: **membership inference**, **attribute/property inference**, **model inversion**, **model extraction**, **training data extraction** và suy luận qua side channel.
-- Xây dựng threat model dựa trên khả năng truy vấn, quyền quan sát, kiến thức nền của kẻ tấn công, mức độ nhạy cảm của dữ liệu và hậu quả đối với chủ thể dữ liệu.
-- Đánh giá rủi ro từ confidence score, xác suất từng lớp, embedding, logits, API response, kết quả tìm kiếm, báo cáo tổng hợp và nội dung sinh bởi LLM.
-- Lựa chọn kiểm soát phù hợp ở dữ liệu, mô hình, giao diện, API, giới hạn truy vấn, đầu ra, vận hành và quản trị vòng đời.
-- Thiết kế kiểm thử red-team và privacy evaluation có dữ liệu đại diện, ngưỡng rõ ràng, phân tích false positive/false negative và bằng chứng tái lập.
-- Hiểu rằng giảm khả năng suy diễn cần kết hợp nhiều biện pháp và không có một kỹ thuật đơn lẻ bảo đảm đầu ra không tiết lộ thông tin.
+- Explain why outputs from Machine Learning (ML) models, AI systems, and APIs can disclose information about input data, training data, or individuals, even when responses do not return raw source records.
+- Distinguish common inference attacks: **membership inference**, **attribute/property inference**, **model inversion**, **model extraction**, **training data extraction**, and side-channel inference.
+- Build threat models based on query capabilities, observability rights, attacker background knowledge, data sensitivity, and consequences for data subjects.
+- Assess risks from confidence scores, per-class probabilities, embeddings, logits, API responses, search results, aggregate reports, and LLM-generated content.
+- Select appropriate controls across data, models, interfaces, APIs, query limits, outputs, operations, and lifecycle governance.
+- Design red-team and privacy evaluation tests with representative data, clear thresholds, false positive/false negative analysis, and reproducible evidence.
+- Understand that reducing inference risk requires layered controls and no single technique guarantees zero information disclosure from outputs.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, quyền riêng tư cần được bảo vệ xuyên suốt vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, minh bạch, quản lý chia sẻ, lưu giữ, xóa dữ liệu, quyền của chủ thể dữ liệu và đánh giá tác động. Trong ML/AI, dữ liệu có thể được biến thành trọng số, embedding, vector, điểm số, dự đoán hoặc văn bản sinh ra. Vì vậy, chỉ kiểm soát quyền truy cập vào dataset gốc là chưa đủ.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, privacy must be protected throughout the personal data lifecycle: purpose specification, collection minimization, transparency, sharing management, retention, deletion, data subject rights, and impact assessment. In ML/AI, data can be transformed into weights, embeddings, vectors, scores, predictions, or generated text. Consequently, controlling access to raw source datasets alone is insufficient.
 
-**Tình huống mở đầu:** một dịch vụ dự đoán nguy cơ bệnh lý chỉ trả về xác suất “nguy cơ cao” hoặc “nguy cơ thấp”, không trả hồ sơ y tế. Kẻ tấn công có thể gửi nhiều đầu vào được kiểm soát, so sánh phản hồi với các mẫu giả định và kết hợp với thông tin công khai để suy ra một người có thể nằm trong tập dữ liệu huấn luyện hay có một đặc điểm sức khỏe nhất định. Rủi ro phát sinh từ **mẫu phản hồi qua nhiều lần truy vấn**, không nhất thiết từ một response riêng lẻ.
+**Opening scenario:** a medical risk prediction service returns only "high risk" or "low risk" probabilities without returning medical records. An attacker can send multiple controlled inputs, compare responses against hypothetical patterns, and combine them with public information to infer whether a person was in the training dataset or possesses a specific health trait. The risk emerges from **response patterns across multiple queries**, not necessarily from a single isolated response.
 
-> **Nguyên tắc:** đầu ra đã biến đổi, tổng hợp, giả danh hoặc chỉ gồm một điểm số vẫn có thể tiết lộ thông tin về cá nhân khi kết hợp với các truy vấn và dữ liệu nền khác.
+> **Principle:** outputs that are transformed, aggregated, pseudonymized, or consist solely of a score can still disclose information about individuals when combined with multiple queries and auxiliary data.
 
-## 2. Suy diễn thông tin từ output là gì?
+## 2. What Is Information Inference from Outputs?
 
-**Inference from output** là việc một người hoặc hệ thống suy ra thông tin không được công bố trực tiếp bằng cách quan sát đầu ra, cấu trúc phản hồi, sự thay đổi giữa nhiều phản hồi hoặc hành vi của mô hình.
+**Inference from output** occurs when a person or system deduces information not directly published by observing outputs, response structure, variations across multiple responses, or model behavior.
 
-Ví dụ:
+Examples:
 
-- Một điểm dự đoán có thể tiết lộ thông tin nhạy cảm về đầu vào.
-- Chênh lệch response có thể giúp đoán một người có nằm trong tập huấn luyện.
-- Embedding có thể giữ lại dấu hiệu danh tính hoặc thuộc tính trong dữ liệu gốc.
-- Nội dung LLM sinh ra có thể tái hiện một phần dữ liệu mà mô hình từng ghi nhớ.
-- Chênh lệch thời gian, lỗi hoặc kích thước response có thể để lộ trạng thái nội bộ.
-- Một báo cáo tổng hợp có thể bị kết hợp nhiều lần để cô lập thông tin của một cá nhân.
+- A prediction score may disclose sensitive information about inputs.
+- Response differences may help guess whether someone belonged to the training set.
+- Embeddings may retain identity signals or attributes from source data.
+- LLM-generated text may reproduce portions of memorized data.
+- Differences in timing, errors, or response size may expose internal state.
+- Aggregate reports may be queried repeatedly to isolate one individual's information.
 
-Cần phân biệt:
+Distinguish carefully:
 
-| Khái niệm | Mô tả | Ví dụ |
+| Concept | Description | Example |
 | --- | --- | --- |
-| **Disclosure trực tiếp** | Output chứa nguyên dữ liệu hoặc trường định danh. | API trả email hoặc nội dung hồ sơ. |
-| **Suy diễn (inference)** | Output cung cấp bằng chứng để đoán một thuộc tính ẩn. | Dự đoán điểm số gợi ý tình trạng sức khỏe. |
-| **Liên kết (linkage)** | Kết nối output với nguồn ngoài để xác định người hoặc bối cảnh. | Ghép thời gian/sự kiện hiếm với thông tin công khai. |
-| **Tái tạo (reconstruction)** | Dùng nhiều output để khôi phục xấp xỉ dữ liệu hoặc đặc trưng. | Model inversion tạo mẫu đại diện gần với đầu vào. |
-| **Trích xuất (extraction)** | Khôi phục thông tin đã ghi nhớ hoặc nội dung huấn luyện từ mô hình. | Prompt làm mô hình nhắc lại một chuỗi hiếm đã học. |
+| **Direct disclosure** | Output contains raw data or identifying fields. | API returns email or record contents. |
+| **Inference** | Output provides evidence to guess a hidden attribute. | Predicted score suggests a health condition. |
+| **Linkage** | Connecting output with external sources to identify a person or context. | Matching rare timestamps/events against public info. |
+| **Reconstruction** | Using multiple outputs to approximately recover inputs or features. | Model inversion generates a representative sample close to input. |
+| **Extraction** | Recovering memorized info or training content from the model. | Prompt causes model to recite a rare learned sequence. |
 
-Các khái niệm có thể giao nhau. Một cuộc tấn công trích xuất dữ liệu huấn luyện cũng có thể dẫn đến disclosure trực tiếp; model inversion có thể tạo đầu ra mang dấu hiệu nhận dạng.
+These concepts can overlap. A training data extraction attack can also result in direct disclosure; model inversion can produce outputs carrying identifying markers.
 
-### 2.1. Vì sao output cần được coi là một phần của bề mặt dữ liệu?
+### 2.1. Why Should Outputs Be Treated as Part of the Data Surface?
 
-Output không chỉ có một response. Bề mặt quan sát bao gồm:
+Outputs are more than one response body. The observable surface includes:
 
-- Giá trị trả về: nhãn, xác suất, score, logits, embedding, văn bản.
-- Cấu trúc: thứ tự trường, số lượng kết quả, độ dài, định dạng, mã lỗi.
-- Hành vi: tốc độ phản hồi, khác biệt giữa request hợp lệ và không hợp lệ.
-- Lịch sử: nhiều response theo thời gian, response trước/sau khi cập nhật mô hình.
-- Thông tin điều khiển: prompt, system message, tool trace, citation, explanation, debug metadata.
-- Giao diện: nội dung bị ẩn/hiện, autocomplete, pagination, kết quả tìm kiếm.
-- Kênh phụ: cache, log, telemetry, file export, stream, notification và API của bên thứ ba.
+- Returned values: labels, probabilities, scores, logits, embeddings, text.
+- Structure: field ordering, result counts, lengths, formats, error codes.
+- Behavior: response latency, differences between valid and invalid requests.
+- History: multiple responses over time, responses before/after model updates.
+- Control information: prompts, system messages, tool traces, citations, explanations, debug metadata.
+- Interface: hidden/shown content, autocomplete, pagination, search results.
+- Side channels: caches, logs, telemetry, file exports, streams, notifications, and third-party APIs.
 
-Một nhóm chỉ kiểm tra JSON body có thể bỏ qua việc API trả về embedding trong header hoặc ghi prompt chứa dữ liệu nhạy cảm vào trace.
+A team inspecting only JSON bodies may overlook APIs returning embeddings in headers or logging sensitive prompts into traces.
 
-## 3. Threat model: ai suy diễn điều gì, từ output nào?
+## 3. Threat Modeling: Who Infers What, from Which Outputs?
 
-Không thể đánh giá rủi ro nếu không xác định đối thủ quan sát được gì và có quyền gì.
+Risk cannot be evaluated without defining what an adversary can observe and what permissions they hold.
 
-### 3.1. Các kiểu đối thủ
+### 3.1. Adversary Types
 
-| Đối thủ | Khả năng có thể có | Mục tiêu |
+| Adversary | Potential Capabilities | Goals |
 | --- | --- | --- |
-| **Người dùng thông thường** | Truy vấn tính năng hợp lệ, quan sát kết quả của chính họ | Suy ra dữ liệu của người khác qua gợi ý, kết quả hoặc thống kê. |
-| **Người dùng nội bộ** | Quyền truy cập sản phẩm hoặc báo cáo rộng hơn nhu cầu công việc | Suy ra thuộc tính cá nhân hoặc tái sử dụng output ngoài mục đích. |
-| **Đối tác/API customer** | Gọi API nhiều lần, có dữ liệu đầu vào do mình kiểm soát | Membership inference, extraction, model extraction hoặc lập hồ sơ. |
-| **Kẻ tấn công bên ngoài** | Truy cập endpoint công khai, tài khoản bị chiếm hoặc dữ liệu rò rỉ | Thu thập output và kết hợp nguồn nền. |
-| **Nhà cung cấp/hệ thống tích hợp** | Quan sát input/output, log, embedding hoặc telemetry | Sử dụng dữ liệu ngoài phạm vi thỏa thuận hoặc vô tình làm lộ qua log. |
-| **Người có dữ liệu nền (auxiliary knowledge)** | Có một phần dữ liệu công khai hoặc thông tin đã biết | Kết hợp với output để suy ra thuộc tính chưa biết. |
+| **Ordinary user** | Queries legitimate features, observes own results | Infer others' data via suggestions, results, or statistics. |
+| **Internal user** | Product or reporting access broader than job need | Infer personal attributes or reuse outputs out of purpose. |
+| **Partner/API customer** | Calls API repeatedly with attacker-controlled inputs | Membership inference, extraction, model extraction, or profiling. |
+| **External attacker** | Accesses public endpoints, compromised accounts, or leaked data | Harvest outputs and combine with auxiliary sources. |
+| **Vendor/integrated system** | Observes inputs/outputs, logs, embeddings, or telemetry | Use data beyond agreement scope or expose accidentally via logs. |
+| **Holder of auxiliary knowledge** | Possesses partial public data or prior known info | Combine with outputs to infer unknown attributes. |
 
-Đối thủ có thể chỉ cần tài khoản hợp lệ. Vì vậy, xác thực người gọi không tự giải quyết rủi ro; cần xem cả quyền truy vấn, quota, phạm vi đối tượng và giá trị thông tin của output.
+An adversary may only need a valid account. Therefore, authenticating callers does not automatically resolve risk; inspect query permissions, quotas, target scope, and output information value as well.
 
-### 3.2. Sáu câu hỏi khi lập threat model
+### 3.2. Six Questions for Threat Modeling
 
-1. **Đối tượng cần bảo vệ là ai?** Người bệnh, học sinh, khách hàng, nhân viên, người đại diện hay nhóm nhỏ?
-2. **Thông tin cần giữ kín là gì?** Danh tính, tình trạng sức khỏe, quan hệ, hành vi, membership trong dataset, dữ liệu huấn luyện hoặc đặc điểm nhạy cảm?
-3. **Kẻ tấn công quan sát được output nào?** Một response, nhiều lần truy vấn, logits, confidence, embedding, stream hay báo cáo?
-4. **Có thể kiểm soát input không?** Kẻ tấn công chọn nội dung, thời điểm, đối tượng, nhóm truy vấn hoặc prompt như thế nào?
-5. **Thông tin nền nào có thể được kết hợp?** Dữ liệu công khai, hồ sơ khác, output trước đó, dữ liệu bị lộ hoặc thông tin người dùng tự chia sẻ?
-6. **Hậu quả nếu suy ra đúng là gì?** Theo dõi, phân biệt đối xử, lừa đảo, tiết lộ bệnh lý, mất quyền lựa chọn hoặc tổn hại danh dự?
+1. **Who must be protected?** Patients, students, customers, employees, representatives, or small groups?
+2. **What information must remain confidential?** Identity, health status, relationships, behavior, dataset membership, training data, or sensitive traits?
+3. **Which outputs can the attacker observe?** Single response, repeated queries, logits, confidence, embeddings, streams, or reports?
+4. **Can they control inputs?** How does the attacker pick content, timing, targets, query cohorts, or prompts?
+5. **What auxiliary data can be combined?** Public records, other profiles, prior outputs, breached data, or self-disclosed user info?
+6. **What is the consequence of successful inference?** Tracking, discrimination, fraud, medical disclosure, loss of choice, or reputational harm?
 
-### 3.3. Mức quyền truy cập và giả định
+### 3.3. Access Levels and Assumptions
 
-Nên phân tích riêng:
+Analyze separately:
 
-- **Black-box:** đối thủ chỉ thấy input/output của API, không biết trọng số hay kiến trúc.
-- **Gray-box:** biết một phần kiến trúc, loại mô hình, schema, feature hoặc cách triển khai.
-- **White-box:** có trọng số, gradient, checkpoint hoặc thông tin nội bộ rộng hơn.
-- **Insider:** có quyền hợp lệ nhưng sử dụng vượt nhiệm vụ.
-- **Repeated-query:** có thể gửi số lượng lớn request hoặc phối hợp nhiều tài khoản.
-- **Auxiliary data:** có dữ liệu nền để so sánh, đối chiếu hoặc xác nhận giả thuyết.
+- **Black-box:** adversary sees only API inputs/outputs, unaware of weights or architecture.
+- **Gray-box:** knows partial architecture, model family, schema, features, or deployment setup.
+- **White-box:** holds weights, gradients, checkpoints, or broader internal details.
+- **Insider:** holds legitimate access used beyond assigned duties.
+- **Repeated-query:** can issue high volumes of requests or coordinate multiple accounts.
+- **Auxiliary data:** possesses reference data to compare, cross-check, or validate hypotheses.
 
-Đừng mặc định một attacker phải có quyền vào kho huấn luyện mới gây được rủi ro. Nhiều nghiên cứu và hệ thống thực tế chỉ cần truy cập output.
+Do not assume an attacker needs access to training storage to pose a risk. Many real-world attacks and studies require only output access.
 
-## 4. Membership inference: suy đoán một người có nằm trong dữ liệu huấn luyện
+## 4. Membership Inference: Guessing Whether Someone Is in Training Data
 
-**Membership inference attack (MIA)** nhằm xác định một bản ghi hoặc cá nhân có thuộc tập dữ liệu huấn luyện của mô hình hay không.
+A **membership inference attack (MIA)** aims to determine whether a specific record or individual belonged to a model's training dataset.
 
-Một ví dụ khái niệm:
+Conceptual example:
 
-- Mô hình phân loại email có thể trả score hoặc xác suất cho một mẫu.
-- Đối thủ biết một người từng tham gia một chương trình chăm sóc sức khỏe và thử nhiều biến thể đầu vào.
-- Nếu phản hồi với mẫu bị nghi có đặc điểm khác biệt so với mẫu không thuộc tập huấn luyện, đối thủ có thể tăng niềm tin rằng dữ liệu của người đó đã được dùng để huấn luyện.
+- An email classification model returns scores or probabilities for a sample.
+- An adversary knows a person participated in a healthcare program and tests input variants.
+- If responses to the suspected sample differ systematically from non-training samples, the adversary gains confidence that the person's data was used in training.
 
-### 4.1. Vì sao overfitting có thể tăng rủi ro?
+### 4.1. Why Can Overfitting Increase Risk?
 
-Mô hình có thể phản hồi khác biệt hơn với ví dụ đã nhìn thấy trong huấn luyện so với ví dụ chưa từng thấy. Sự khác biệt có thể thể hiện qua loss, confidence hoặc cấu trúc response.
+Models may respond differently to examples seen during training versus unseen examples. Differences can show up in loss, confidence, or response structure.
 
-Tuy nhiên:
-- Không phải mô hình overfit nào cũng dễ bị tấn công theo cùng mức.
-- Không phải output confidence cao luôn chứng minh một mẫu đã được huấn luyện.
-- Chất lượng, phân phối dữ liệu, quy trình đánh giá, kiến trúc và loại output đều ảnh hưởng.
-- Membership inference có thể xảy ra cả khi mô hình không overfit rõ rệt nếu đối thủ có auxiliary knowledge hoặc quan sát nhiều output.
+However:
+- Not every overfitted model is equally vulnerable.
+- High output confidence does not always prove a sample was in training.
+- Data quality, distributions, evaluation protocols, architecture, and output types all matter.
+- Membership inference can occur even without obvious overfitting if the adversary holds auxiliary knowledge or observes many outputs.
 
-### 4.2. Ví dụ phân biệt khái niệm
+### 4.2. Conceptual Distinction Example
 
-| Bản ghi | Trạng thái | Ý nghĩa |
+| Record | Status | Meaning |
 | --- | --- | --- |
-| Bản ghi A | Có trong tập train | Đối tượng mà MIA muốn kiểm tra membership. |
-| Bản ghi B | Không có trong tập train nhưng cùng phân phối | Mẫu so sánh để đánh giá khả năng phân biệt. |
-| Bản ghi C | Có trong tập validation/test | Không được tự gộp vào train; cần biết quy trình dữ liệu. |
+| Record A | Present in train set | Target whose membership MIA tests. |
+| Record B | Not in train set, same distribution | Comparison sample to evaluate distinguishability. |
+| Record C | Present in validation/test set | Must not be merged into train; understand data workflow. |
 
-Mục tiêu của attacker thường là dự đoán “member/non-member”. Nhưng kết quả có xác suất và sai số; **không nên coi một dự đoán của cuộc tấn công là bằng chứng chắc chắn một cá nhân đã tham gia**.
+An attacker's goal is typically predicting "member/non-member". Yet outputs are probabilistic and error-prone; **never treat an attack prediction as conclusive proof that an individual participated**.
 
-### 4.3. Cách giảm rủi ro
+### 4.3. Risk Mitigation
 
-- Thu thập dữ liệu huấn luyện cần thiết và có điều kiện xử lý phù hợp.
-- Giảm overfitting bằng regularization, early stopping, data augmentation phù hợp và đánh giá trên tập độc lập.
-- Giới hạn output không cần cho người dùng, đặc biệt logits và confidence quá chi tiết.
-- Giảm khả năng truy vấn hàng loạt, phát hiện hành vi probing và abuse.
-- Cân nhắc differential privacy trong quá trình huấn luyện với accountant và tham số được xác định.
-- Kiểm thử membership inference trên từng nhóm dữ liệu nhạy cảm và từng phiên bản mô hình.
-- Giảm thời gian tồn tại của output/cache có thể liên kết; phân quyền báo cáo và endpoint.
+- Collect only necessary training data with appropriate processing conditions.
+- Reduce overfitting via regularization, early stopping, suitable data augmentation, and independent holdout evaluation.
+- Restrict outputs unnecessary for users, especially overly detailed logits and confidence scores.
+- Curb bulk querying, detect probing behavior, and monitor abuse.
+- Consider differential privacy during training with defined accountants and parameters.
+- Test membership inference across sensitive subgroups and model versions.
+- Shorten lifespans of linkable outputs/caches; restrict access to reports and endpoints.
 
-Regularization và giảm confidence có thể giúp trong một số trường hợp nhưng **không phải bằng chứng bảo đảm chống membership inference**. Cần đo trên threat model thực tế.
+Regularization and confidence suppression can help in some cases, yet are **not guarantees against membership inference**. Measure against realistic threat models.
 
-## 5. Attribute/property inference: suy luận thuộc tính hoặc đặc điểm của nhóm
+## 5. Attribute/Property Inference: Inferring Traits or Group Characteristics
 
-**Attribute inference** là suy ra một thuộc tính chưa biết của một cá nhân bằng thông tin liên quan đã quan sát. **Property inference** thường nhắm tới một đặc điểm thống kê hoặc thuộc tính của tập huấn luyện, chẳng hạn mô hình có được huấn luyện trên nhóm dữ liệu có một đặc điểm cụ thể hay không.
+**Attribute inference** deduces an unknown attribute of an individual from observed correlated outputs. **Property inference** typically targets statistical properties or traits of the training set—such as whether the model was trained on a cohort with a specific trait.
 
-Ví dụ:
+Examples:
 
-- Dữ liệu được công bố không chứa tình trạng bệnh, nhưng output dự đoán kết hợp với lịch sử mua sản phẩm có thể gợi ý tình trạng đó.
-- Đối thủ thử nhiều đầu vào để suy đoán mô hình được huấn luyện trên nhóm người thuộc một tổ chức hoặc khu vực.
-- Một báo cáo theo cohort có thể làm lộ tỷ lệ đặc điểm nhạy cảm trong nhóm rất nhỏ.
+- Published data omits medical conditions, yet predicted outputs paired with purchase history may suggest that condition.
+- An adversary tests inputs to guess whether a model was trained on people from a particular organization or region.
+- A cohort-level report may expose the prevalence of sensitive traits in a very small group.
 
-### 5.1. Phân biệt ba câu hỏi
+### 5.1. Distinguishing Three Questions
 
-| Dạng suy luận | Câu hỏi attacker tìm cách trả lời | Ví dụ |
+| Inference Type | Question Attacker Seeks to Answer | Example |
 | --- | --- | --- |
-| **Membership** | Người này có trong tập huấn luyện không? | Dữ liệu của bệnh nhân có được dùng train không? |
-| **Attribute** | Người này có thuộc tính ẩn nào? | Người này có một tình trạng sức khỏe nhất định không? |
-| **Property** | Tập huấn luyện có đặc tính nào? | Dataset có chứa tỷ lệ lớn một nhóm nhạy cảm không? |
+| **Membership** | Is this person in the training set? | Was this patient's record used in training? |
+| **Attribute** | What hidden attribute does this person have? | Does this person have a specific health condition? |
+| **Property** | What characteristic does the training set have? | Does the dataset contain a large share of a sensitive group? |
 
-Một cuộc tấn công có thể kết hợp các dạng này: trước tiên đoán membership, sau đó suy luận thuộc tính, hoặc dùng property inference để biết dữ liệu một tổ chức có trong tập train.
+Attacks can combine these forms: first predicting membership, then inferring attributes, or using property inference to learn whether an organization's data entered training.
 
-### 5.2. Giảm rủi ro attribute/property inference
+### 5.2. Reducing Attribute/Property Inference Risk
 
-- Không phát hành thuộc tính/score chi tiết nếu use case chỉ cần kết quả thô.
-- Tránh công bố báo cáo cohort rất nhỏ hoặc tổ hợp thuộc tính hiếm.
-- Kiểm thử khả năng liên kết output với dữ liệu bên ngoài.
-- Áp dụng suppression, aggregation, generalization hoặc differential privacy cho thống kê phù hợp.
-- Tách mục đích và quyền truy cập theo đối tượng; tránh API cho phép truy vấn hàng loạt các thuộc tính nhạy cảm.
-- Rà soát feature engineering để tránh proxy cho dữ liệu nhạy cảm không cần.
-- Đánh giá output theo nhóm khác nhau, vì một biện pháp có thể giảm rủi ro trung bình nhưng vẫn làm lộ một nhóm nhỏ.
+- Avoid releasing detailed attributes/scores if the use case needs only coarse outcomes.
+- Avoid publishing very small cohort breakdowns or rare attribute combinations.
+- Test output linkability against external datasets.
+- Apply suppression, aggregation, generalization, or differential privacy to appropriate statistics.
+- Segregate purposes and access rights per target; avoid APIs allowing bulk querying of sensitive traits.
+- Review feature engineering to eliminate unneeded proxies for sensitive data.
+- Evaluate outputs across subgroups, as controls reducing average risk may still expose small subgroups.
 
-Không phải mọi suy luận thuộc tính đều có thể ngăn chỉ bằng việc xóa một cột nhạy cảm. Feature khác có thể đóng vai trò **proxy** hoặc kết hợp với nguồn ngoài để tái suy ra thông tin.
+Not all attribute inference is stopped merely by deleting one sensitive column. Other features can act as **proxies** or combine with external sources to re-infer information.
 
-## 6. Model inversion và reconstruction
+## 6. Model Inversion and Reconstruction
 
-**Model inversion** là nhóm kỹ thuật tìm cách khôi phục một phần đặc trưng hoặc mẫu đầu vào từ output của mô hình, thường dựa trên việc tối ưu đầu vào để tạo phản hồi phù hợp với một nhãn/điểm mục tiêu.
+**Model inversion** refers to techniques attempting to recover partial features or representative inputs from model outputs, often by optimizing inputs to match a target label/score.
 
-Ví dụ khái niệm:
-- Một mô hình nhận dạng khuôn mặt trả điểm khớp.
-- Attacker thay đổi đầu vào và quan sát điểm.
-- Qua nhiều lần tối ưu, họ tìm một mẫu có đặc trưng gần với mẫu đại diện của một lớp hoặc một cá nhân, tùy khả năng truy cập và kiến trúc.
+Conceptual example:
+- A facial recognition model returns match scores.
+- An attacker modifies inputs and observes scores.
+- Across repeated optimization steps, they obtain a sample whose features resemble a representative class or individual, depending on access and architecture.
 
-Đối với hệ thống y tế, output có thể làm lộ đặc trưng của ảnh hoặc hồ sơ ngay cả khi API không trả ảnh gốc. Kết quả tái tạo không nhất thiết giống hệt bản ghi gốc, nhưng vẫn có thể tiết lộ thuộc tính nhạy cảm hoặc hỗ trợ nhận dạng.
+In healthcare systems, outputs can expose traits of images or records even when APIs do not return original images. Reconstructed results need not match source records identically yet can still disclose sensitive attributes or aid identification.
 
-### 6.1. Vì sao output chi tiết có thể nguy hiểm?
+### 6.1. Why Can Detailed Outputs Be Risky?
 
-- Xác suất từng lớp và logits cung cấp nhiều tín hiệu tối ưu hơn một nhãn đơn giản.
-- Endpoint cho phép truy vấn số lượng lớn giúp attacker tìm kiếm đầu vào có output mục tiêu.
-- Embedding hoặc vector đặc trưng có thể giữ thông tin về dữ liệu đầu vào.
-- Explanation hoặc saliency map có thể làm lộ vùng/thuộc tính mà mô hình dựa vào.
-- API trả similarity score cho phép so sánh các đầu vào và có thể làm lộ mối quan hệ.
+- Per-class probabilities and logits offer richer optimization signals than a simple label.
+- Endpoints allowing high-volume queries help attackers search for inputs matching target outputs.
+- Embeddings or feature vectors can retain information about inputs.
+- Explanations or saliency maps can reveal regions/attributes the model relied upon.
+- APIs returning similarity scores enable comparing inputs and may expose relationships.
 
-### 6.2. Biện pháp giảm thiểu
+### 6.2. Mitigation Controls
 
-1. Chỉ cung cấp độ chi tiết output cần cho chức năng; không công khai logits/embedding nội bộ khi không cần.
-2. Giới hạn truy cập vào endpoint nhạy cảm theo actor, mục đích, tenant và đối tượng.
-3. Áp dụng quota/rate limit phù hợp, đồng thời phát hiện pattern truy vấn probing.
-4. Kiểm tra khả năng truy vấn lặp lại và kết hợp nhiều response trong đánh giá red-team.
-5. Giảm lượng dữ liệu gốc đưa vào huấn luyện khi không cần; dùng kỹ thuật học phù hợp.
-6. Cân nhắc xử lý cục bộ, secure computation hoặc differential privacy khi phù hợp với use case.
-7. Kiểm soát lưu trữ và truy cập embedding; không xem embedding là dữ liệu vô danh mặc định.
+1. Provide only output granularity needed for functionality; avoid exposing internal logits/embeddings unnecessarily.
+2. Restrict access to sensitive endpoints by actor, purpose, tenant, and target entity.
+3. Enforce appropriate quotas/rate limits while detecting probing query patterns.
+4. Test repeated querying and multi-response combination in red-team reviews.
+5. Minimize raw data entering training when unnecessary; use appropriate learning methods.
+6. Consider local processing, secure computation, or differential privacy when suited to the use case.
+7. Govern storage and access to embeddings; never treat embeddings as anonymous by default.
 
-Output ít chi tiết hơn thường làm giảm một số tín hiệu nhưng có thể ảnh hưởng trải nghiệm và khả năng kiểm chứng. Phải thử cả **tính hữu ích** và **mức rủi ro còn lại**.
+Coarser outputs often reduce signal leakage while potentially impacting UX and verifiability. Evaluate both **utility** and **residual risk**.
 
-## 7. Model extraction và model stealing
+## 7. Model Extraction and Model Stealing
 
-**Model extraction** nhằm xây dựng một mô hình thay thế hoặc sao chép hành vi mô hình mục tiêu bằng cách truy vấn output. Bản thân model stealing chủ yếu là rủi ro tài sản trí tuệ và an ninh, nhưng cũng có thể làm tăng rủi ro quyền riêng tư nếu mô hình thay thế được dùng để phân tích, mô phỏng hoặc suy diễn về dữ liệu.
+**Model extraction** aims to build a surrogate model or replicate target model behavior by querying outputs. Model stealing is primarily an intellectual property and security risk, yet also heightens privacy risk if the surrogate is used to analyze, simulate, or infer about data.
 
-Các dấu hiệu:
-- Nhiều truy vấn có cấu trúc, trải rộng input space.
-- Tài khoản mới xuất hiện với pattern giống nhau.
-- Tần suất, loại input hoặc mức độ bao phủ bất thường.
-- Thu thập logits, confidence, ranking hoặc vector.
-- Mô phỏng hành vi API với nhiều phiên bản input.
+Indicators:
+- High volumes of structured queries spanning the input space.
+- Newly created accounts exhibiting identical query patterns.
+- Unusual query rates, input types, or coverage.
+- Harvesting logits, confidence scores, rankings, or vectors.
+- Simulating API behavior across input variations.
 
-Biện pháp:
-- Xác thực và ủy quyền theo đối tượng, giới hạn quota theo client/use case.
-- Theo dõi truy vấn lặp và dấu hiệu probing, có kiểm soát false positive.
-- Giảm output nội bộ và giới hạn endpoint chẩn đoán.
-- Quản lý API key, tenant, billing/usage, credential rotation và incident response.
-- Thử khả năng trích xuất với đội red-team và kiểm tra mức mô hình thay thế tái hiện được hành vi nhạy cảm.
+Controls:
+- Authenticate and authorize per entity; enforce quotas per client/use case.
+- Monitor repeated queries and probing signals while managing false positives.
+- Reduce internal output details and restrict diagnostic endpoints.
+- Manage API keys, tenants, billing/usage, credential rotation, and incident response.
+- Test extractability via red-teaming and assess how far surrogates reproduce sensitive behavior.
 
-**Rate limit đơn thuần không đủ:** attacker có thể dùng nhiều tài khoản, IP hoặc khoảng thời gian khác nhau. Cần kiểm soát ở cấp danh tính, tenant, mục đích, quota tổng hợp và phát hiện hành vi.
+**Rate limiting alone is insufficient:** attackers can rotate accounts, IPs, or time windows. Enforce controls at identity, tenant, purpose, aggregate quota, and behavioral detection layers.
 
-## 8. Training data extraction và memorization
+## 8. Training Data Extraction and Memorization
 
-Mô hình có thể ghi nhớ một số chuỗi hoặc mẫu hiếm trong dữ liệu huấn luyện, đặc biệt khi dữ liệu lặp lại, độc nhất hoặc có cấu trúc dễ tái tạo. **Training data extraction** là việc khai thác output để khôi phục các ví dụ đã ghi nhớ.
+Models can memorize rare sequences or patterns in training data, especially when repeated, unique, or structured memorably. **Training data extraction** exploits outputs to recover memorized examples.
 
-Với LLM, rủi ro có thể xuất hiện khi prompt hoặc chuỗi hội thoại dẫn tới mô hình tiếp tục một đoạn văn bản nhạy cảm đã học. Với mô hình khác, output có thể làm lộ bản ghi hiếm hoặc đặc trưng rất cụ thể.
+In LLMs, risk arises when prompts or conversation sequences lead the model to continue a learned sensitive passage. In other models, outputs may expose rare records or highly specific traits.
 
-### 8.1. Yếu tố làm tăng khả năng ghi nhớ
+### 8.1. Factors Increasing Memorization Likelihood
 
-- Dữ liệu cá nhân hiếm, duy nhất hoặc có cấu trúc dễ nhớ.
-- Một mẫu lặp nhiều lần trong tập huấn luyện.
-- Mô hình có dung lượng lớn so với lượng dữ liệu đa dạng.
-- Huấn luyện nhiều epoch hoặc có quy trình tối ưu làm tăng memorization.
-- Thiếu làm sạch, lọc, deduplication và phân loại dữ liệu.
-- Mô hình được fine-tune bằng dữ liệu cá nhân hoặc hội thoại riêng.
-- Prompting, decoding và API cho phép nhiều lần lấy mẫu hoặc tìm chuỗi tiếp diễn.
+- Rare, unique, or memorably structured personal data.
+- Samples repeated frequently in the training set.
+- High model capacity relative to dataset diversity.
+- Training across many epochs or optimization setups amplifying memorization.
+- Lack of cleaning, filtering, deduplication, and data classification.
+- Models fine-tuned on personal data or private conversations.
+- Prompting, decoding, and APIs permitting repeated sampling or continuation search.
 
-Không thể suy ra rằng mọi mô hình lớn đều rò rỉ dữ liệu hoặc mọi đoạn văn bản giống dữ liệu huấn luyện đều là extraction. Cần kiểm chứng nguồn gốc, độ hiếm, tính chính xác và khả năng liên kết tới cá nhân.
+Do not assume every large model leaks data or every text resembling training data constitutes extraction. Verify provenance, rarity, exactness, and linkability to individuals.
 
-### 8.2. Biện pháp bảo vệ dữ liệu huấn luyện
+### 8.2. Protecting Training Data
 
-- Lập data provenance và inventory: nguồn dữ liệu, mục đích, quyền, loại cá nhân, thời hạn và người nhận.
-- Loại dữ liệu không cần thiết, secret, token, credential và dữ liệu cá nhân ngoài phạm vi trước huấn luyện.
-- Deduplicate và làm sạch dữ liệu, nhưng không xem đó là bảo đảm không ghi nhớ.
-- Giảm hoặc giới hạn việc đưa dữ liệu nhận dạng trực tiếp/nhạy cảm vào prompt, fine-tuning và evaluation set khi không cần.
-- Tách tập dữ liệu theo mục đích, phân quyền truy cập và kiểm soát bản sao/cache/checkpoint.
-- Dùng quy trình huấn luyện privacy-aware, regularization và differential privacy khi phù hợp.
-- Kiểm thử extraction bằng dữ liệu canary được phép sử dụng và dữ liệu tổng hợp.
-- Có quy trình xử lý khi phát hiện output tái tạo dữ liệu: hạn chế endpoint, điều tra, khắc phục mô hình và đánh giá tác động.
+- Maintain data provenance and inventory: sources, purposes, rights, subject categories, retention, and recipients.
+- Strip unnecessary data, secrets, tokens, credentials, and out-of-scope personal data pre-training.
+- Deduplicate and clean data, without treating deduplication as a zero-memorization guarantee.
+- Minimize or restrict placing direct identifiers/sensitive data into prompts, fine-tuning, and evaluation sets when unneeded.
+- Partition datasets by purpose, restrict access, and control copies/caches/checkpoints.
+- Use privacy-aware training workflows, regularization, and differential privacy where appropriate.
+- Test extraction using authorized canary data and synthetic data.
+- Maintain incident procedures when outputs reproduce data: restrict endpoints, investigate, remediate models, and assess impact.
 
-### 8.3. Canary records và giới hạn
+### 8.3. Canary Records and Limitations
 
-Một số tổ chức sử dụng chuỗi canary tổng hợp được tạo riêng cho mục đích kiểm thử. Nếu chuỗi canary xuất hiện trong output ngoài điều kiện dự kiến, nó có thể giúp phát hiện việc ghi nhớ/trích xuất.
+Some organizations inject synthetic canary strings created specifically for testing. If a canary appears in outputs unexpectedly, it helps detect memorization/extraction.
 
-Tuy nhiên:
-- Canary không đại diện toàn bộ dữ liệu cá nhân hoặc mọi kiểu extraction.
-- Canary cần được quản lý để không vô tình trở thành dữ liệu thật.
-- Việc canary không xuất hiện không chứng minh mô hình không ghi nhớ thông tin khác.
-- Không dùng dữ liệu cá nhân thực làm canary chỉ để dễ nhận diện nếu không có mục đích và điều kiện xử lý phù hợp.
+However:
+- Canaries do not represent all personal data or every extraction vector.
+- Canaries must be governed so they never accidentally become real records.
+- Absence of a canary does not prove the model memorized nothing else.
+- Never use real personal data as canaries merely for easy recognition unless valid purpose and processing conditions exist.
 
-## 9. Suy diễn từ embedding và vector đặc trưng
+## 9. Inference from Embeddings and Feature Vectors
 
-**Embedding** biểu diễn dữ liệu bằng vector số, thường dùng cho tìm kiếm ngữ nghĩa, phân cụm, xếp hạng hoặc truy xuất tăng cường. Embedding không phải một dạng ẩn danh tự động.
+**Embeddings** represent data as numeric vectors, commonly used for semantic search, clustering, ranking, or retrieval augmentation. Embeddings are not an automatic form of anonymization.
 
-Rủi ro:
-- Vector có thể giữ dấu hiệu về danh tính, chủ đề nhạy cảm hoặc đặc trưng nguồn.
-- So khớp với embedding khác có thể tiết lộ quan hệ hoặc sự trùng lặp.
-- Embedding có thể bị truy vấn hàng loạt để lập hồ sơ.
-- Vector lưu trong kho tìm kiếm có thể bị lộ qua API, backup hoặc log.
-- Nếu có dữ liệu nền, attacker có thể liên kết embedding với người hoặc tài liệu cụ thể.
+Risks:
+- Vectors can retain signals of identity, sensitive topics, or source traits.
+- Matching against other embeddings can reveal relationships or overlap.
+- Embeddings can be bulk-queried for profiling.
+- Vectors in search stores can leak via APIs, backups, or logs.
+- With auxiliary data, attackers may link embeddings to specific people or documents.
 
-### 9.1. Bảng kiểm bảo vệ embedding
+### 9.1. Embedding Protection Checklist
 
-| Câu hỏi | Kiểm soát |
+| Question | Control |
 | --- | --- |
-| Ai tạo và đọc embedding? | IAM, service identity, quyền theo tenant và mục đích. |
-| Có cần lưu vector cá nhân không? | Xem xét truy xuất tại nguồn, TTL, hoặc xử lý không lưu nếu phù hợp. |
-| Vector có thể liên kết danh tính? | Kiểm thử linkage và membership; không gắn nhãn anonymous chỉ vì không có tên. |
-| API trả top-k kết quả có thể tiết lộ gì? | Giới hạn đối tượng, ranking, metadata và số lần truy vấn. |
-| Vector được dùng ở mục đích nào? | Purpose mapping cho search, recommendation, analytics hoặc model training. |
-| Xóa dữ liệu nguồn có xóa vector không? | Data lineage, deletion workflow, index rebuild và backup. |
+| Who generates and reads embeddings? | IAM, service identity, tenant and purpose permissions. |
+| Must personal vectors be stored? | Consider source-time retrieval, TTLs, or stateless processing where suitable. |
+| Can vectors link to identities? | Test linkability and membership; do not label anonymous solely for lacking names. |
+| What can top-k API results reveal? | Restrict targets, rankings, metadata, and query counts. |
+| For what purposes are vectors used? | Purpose mapping for search, recommendation, analytics, or model training. |
+| Does deleting source data delete vectors? | Data lineage, deletion workflows, index rebuilds, and backups. |
 
-Nếu một người yêu cầu xóa dữ liệu nguồn, cần biết embedding, index, cache và nội dung dẫn xuất có còn liên kết được hay không. Việc xóa bản ghi nguồn không tự động làm vector biến mất.
+When someone requests source data deletion, verify whether embeddings, indexes, caches, and derived contents remain linkable. Deleting a source record does not automatically vanish its vector.
 
-## 10. Suy diễn qua output của LLM và RAG
+## 10. Inference via LLM and RAG Outputs
 
-LLM tạo văn bản xác suất và có thể dùng dữ liệu từ prompt, fine-tuning, retrieval hoặc công cụ. **RAG (Retrieval-Augmented Generation)** có thể đưa tài liệu từ một kho dữ liệu vào ngữ cảnh sinh câu trả lời; do đó quyền truy cập phải được áp dụng ở cả bước truy xuất và bước tạo output.
+LLMs generate text probabilistically and may draw from prompts, fine-tuning, retrieval, or tools. **RAG (Retrieval-Augmented Generation)** injects documents from a knowledge store into generation context; thus access control must apply at both retrieval and output generation.
 
-### 10.1. Các đường rò rỉ thường gặp
+### 10.1. Common Leakage Paths
 
-- Prompt chứa PII nhưng bị lưu nguyên văn trong log, trace hoặc lịch sử hội thoại.
-- RAG truy xuất tài liệu của người dùng/tenant khác do thiếu ACL hoặc filter.
-- LLM tổng hợp nhiều mẩu thông tin, làm lộ dữ liệu mà từng tài liệu riêng lẻ khó nhận thấy.
-- Model có thể tái tạo đoạn dữ liệu hiếm từng học hoặc fine-tune.
-- Tool output chứa secret hoặc hồ sơ nhưng model đưa vào câu trả lời.
-- Citation hoặc metadata hiển thị tên file, đường dẫn, tenant hay thông tin nguồn nhạy cảm.
-- Hệ thống dùng output của model làm quyết định tự động mà không đánh giá tác động và quyền của cá nhân.
+- Prompts contain PII and are logged verbatim in traces or conversation history.
+- RAG retrieves another user's/tenant's document due to missing ACLs or filters.
+- LLMs synthesize multiple snippets, disclosing facts harder to spot in individual docs.
+- Models reproduce rare passages learned during training or fine-tuning.
+- Tool outputs contain secrets or records included by the model in responses.
+- Citations or metadata expose filenames, paths, tenants, or sensitive source info.
+- Systems use model outputs for automated decisions without assessing impact and individual rights.
 
-### 10.2. Kiểm soát cho RAG
+### 10.2. RAG Controls
 
-1. Kiểm quyền truy xuất **trước khi tài liệu được đưa vào prompt**.
-2. Gắn tenant, owner, purpose, retention và access policy cho nguồn tài liệu.
-3. Không chỉ dựa vào prompt bảo model “không tiết lộ” để bảo vệ dữ liệu.
-4. Giảm nội dung tài liệu theo đúng câu hỏi và quyền người dùng; không đưa toàn bộ hồ sơ vào context.
-5. Kiểm soát tool, connector và quyền của service account; least privilege.
-6. Giới hạn output/citation để không tiết lộ metadata hoặc nội dung ngoài phạm vi.
-7. Kiểm tra prompt injection và tài liệu độc hại có thể làm lộ nguồn dữ liệu khác.
-8. Bảo vệ log, session replay, conversation history và cache theo vòng đời.
-9. Test bằng tài khoản/tenant độc lập và dữ liệu mồi tổng hợp.
-10. Theo dõi output thực tế qua kiểm soát có giới hạn, tránh lưu thêm PII chỉ để giám sát.
+1. Verify retrieval permissions **before documents enter the prompt**.
+2. Tag document sources with tenant, owner, purpose, retention, and access policies.
+3. Never rely solely on instructing the model "do not disclose" to protect data.
+4. Minimize document excerpts to match the exact query and user rights; avoid dumping full records into context.
+5. Control tools, connectors, and service account privileges; enforce least privilege.
+6. Restrict outputs/citations to prevent leaking out-of-scope metadata or content.
+7. Test prompt injections and malicious documents attempting to expose other data sources.
+8. Protect logs, session replays, conversation history, and caches across their lifecycle.
+9. Test with isolated accounts/tenants and synthetic decoy data.
+10. Monitor real outputs through scoped controls, avoiding storing extra PII just for monitoring.
 
-### 10.3. Prompt instruction không phải access control
+### 10.3. Prompt Instructions Are Not Access Control
 
-Câu lệnh “không tiết lộ hồ sơ người khác” có thể hỗ trợ hành vi mô hình, nhưng không thay được:
-- Authorization tại retrieval layer.
-- Quyền tài nguyên ở connector/API.
-- Phân vùng tenant.
-- Schema filtering và output controls.
-- Quản lý lịch sử và cache.
+An instruction like "do not disclose others' records" can guide model behavior, yet cannot replace:
+- Authorization at the retrieval layer.
+- Resource permissions at connectors/APIs.
+- Tenant partitioning.
+- Schema filtering and output controls.
+- History and cache governance.
 
-Nếu LLM đã nhận dữ liệu không được phép, việc yêu cầu nó không nhắc lại không loại bỏ nguy cơ từ log, tool call hoặc output sai.
+Once an LLM receives unauthorized data, telling it not to repeat it does not eliminate risks from logs, tool calls, or erroneous outputs.
 
-## 11. Suy diễn từ thống kê, dashboard và báo cáo
+## 11. Inference from Statistics, Dashboards, and Reports
 
-Một báo cáo tổng hợp có thể làm lộ thông tin cá nhân khi nhóm nhỏ hoặc khi nhiều truy vấn chồng lấp.
+An aggregate report can disclose personal information when groups are small or overlapping queries exist.
 
-### 11.1. Ví dụ difference attack
+### 11.1. Difference Attack Example
 
-Giả định một dashboard công bố số người thuộc một nhóm bệnh lý:
+Suppose a dashboard publishes counts of people in a medical group:
 
-- Truy vấn A: số người trong toàn bộ nhóm là 20.
-- Truy vấn B: số người trong nhóm, trừ một cá nhân cụ thể, là 19.
-- Hiệu hai kết quả là 1, có thể tiết lộ thông tin về người bị loại ra nếu các giả định khác đều đúng.
+- Query A: count of people in the full group is 20.
+- Query B: count of people in the group excluding one specific individual is 19.
+- The difference is 1, potentially exposing that excluded person's status if other assumptions hold.
 
-Đây là minh họa **suy diễn từ các thống kê liên quan**. Kích thước nhóm tối thiểu có thể giúp giảm nguy cơ nhưng không luôn đủ khi có nhiều truy vấn hoặc dữ liệu nền.
+This illustrates **inference across related statistics**. Minimum group sizes help reduce risk yet are not always enough under repeated queries or auxiliary data.
 
-### 11.2. Biện pháp
+### 11.2. Controls
 
-- Suppression nhóm nhỏ, gộp các nhóm hoặc làm thô thuộc tính.
-- Kiểm soát truy vấn chồng lấp và số lần truy vấn có liên quan.
-- Áp dụng differential privacy khi có mô hình công bố phù hợp; quản lý ngân sách riêng tư và composition.
-- Kiểm quyền dashboard/export theo vai trò và mục đích.
-- Kiểm thử khả năng kết hợp nhiều kỳ báo cáo và nguồn ngoài.
-- Hạn chế hiển thị breakdown hiếm khi có trẻ em hoặc nhóm dễ bị tổn thương.
+- Suppress small groups, merge buckets, or coarsen attributes.
+- Control overlapping queries and counts of correlated queries.
+- Apply differential privacy where a suitable release model fits; manage privacy budgets and composition.
+- Restrict dashboard/export permissions by role and purpose.
+- Test combinability across reporting periods and external sources.
+- Restrict rare breakdowns involving children or vulnerable groups.
 
-Không nên dựa vào một ngưỡng k-anonymity hoặc min group size như bảo đảm toàn diện. Các công bố lặp lại, thuộc tính nhạy cảm đồng nhất hoặc liên kết với dữ liệu ngoài vẫn có thể làm lộ thông tin.
+Do not rely on a single k-anonymity or minimum group-size threshold as a total guarantee. Repeated releases, homogeneous sensitive attributes, or linkage with external data can still disclose information.
 
-## 12. Side channels: thông tin rò rỉ ngoài response chính
+## 12. Side Channels: Leakage Outside the Primary Response
 
-**Side channel** là tín hiệu phụ có thể tiết lộ thông tin về hoạt động hoặc trạng thái nội bộ của hệ thống. Ví dụ:
+**Side channels** are auxiliary signals that can reveal internal operations or system state. Examples:
 
-- Thời gian phản hồi khác nhau theo việc một record có tồn tại.
-- Kích thước response hoặc số kết quả khác nhau theo đặc điểm nhạy cảm.
-- Mã lỗi phân biệt “không tồn tại” và “tồn tại nhưng không được phép”.
-- Cache hit/miss cho phép suy ra một nội dung đã được truy vấn.
-- Pagination hoặc thứ tự xếp hạng tiết lộ đặc điểm của tập dữ liệu.
-- Streaming token hoặc tốc độ sinh có thể phản ánh đường đi nội bộ.
-- Hành vi rate limit khác nhau giữa các nhóm hoặc tài khoản.
+- Response latency differing based on whether a record exists.
+- Response size or result count varying by sensitive attributes.
+- Error codes distinguishing "does not exist" vs. "exists but unauthorized".
+- Cache hits/misses revealing whether specific content was queried.
+- Pagination or ranking order exposing dataset characteristics.
+- Streaming tokens or generation speed reflecting internal execution paths.
+- Rate-limit behavior differing across groups or accounts.
 
-### 12.1. Ví dụ đơn giản
+### 12.1. Simple Example
 
-Một endpoint trả về:
-- 404 nếu người bệnh không có trong hệ thống.
-- 403 nếu người bệnh có tồn tại nhưng người gọi không có quyền.
+An endpoint returns:
+- `404` if a patient is absent from the system.
+- `403` if the patient exists but the caller lacks permission.
 
-Người gọi có thể dùng response để xác định một người có phải bệnh nhân hay không. Trong một số bối cảnh, thiết kế response đồng nhất có thể giảm rủi ro tồn tại tài nguyên bị tiết lộ.
+Callers can use responses to determine whether someone is a patient. In certain contexts, uniform response design reduces resource-existence disclosure risk.
 
-**Lưu ý:** trả chung 404 không thay thế authorization và không phải lúc nào cũng phù hợp. Cần cân nhắc khả năng debug, hỗ trợ người dùng, audit nội bộ và yêu cầu nghiệp vụ.
+**Note:** uniformly returning `404` does not replace authorization and is not always appropriate. Weigh debugging, user support, internal audits, and business needs.
 
-### 12.2. Biện pháp side-channel
+### 12.2. Side-Channel Controls
 
-- Chuẩn hóa phản hồi và lỗi ở mức cần thiết để tránh tiết lộ sự tồn tại.
-- Xem xét timing và kích thước output khi thông tin nền nhạy cảm.
-- Kiểm soát cache, key partition, TTL và quyền xem cache.
-- Giới hạn truy vấn, pagination, ranking và khả năng probing.
-- Tránh để debug endpoint hoặc error message công khai.
-- Kiểm thử timing/behavior với nhiều lần chạy và môi trường phù hợp.
-- Không thêm độ trễ ngẫu nhiên một cách mù quáng; có thể ảnh hưởng hiệu năng mà không loại hết tín hiệu.
+- Standardize responses and errors as needed to avoid exposing existence.
+- Evaluate timing and output sizes when underlying existence is sensitive.
+- Govern caches, key partitioning, TTLs, and cache read access.
+- Bound queries, pagination, ranking, and probing vectors.
+- Avoid exposing debug endpoints or verbose error messages.
+- Test timing/behavior across repeated runs in representative environments.
+- Never inject random delays blindly; doing so can degrade performance without eliminating the signal.
 
-## 13. Các biện pháp giảm suy diễn theo từng lớp
+## 13. Layered Inference-Mitigation Controls
 
-Không có kiểm soát duy nhất đủ cho mọi dạng inference. Nên thiết kế theo lớp.
+No single control stops all forms of inference. Design in layers.
 
-| Lớp | Biện pháp | Rủi ro mục tiêu |
+| Layer | Controls | Target Risks |
 | --- | --- | --- |
-| **Dữ liệu** | Data minimization, loại dữ liệu không cần, deduplication, provenance, lọc secret/PII | Memorization, extraction, rủi ro dữ liệu huấn luyện. |
-| **Huấn luyện** | Regularization, early stopping, đánh giá overfitting, DP training khi phù hợp | Membership inference, một số dạng memorization. |
-| **Mô hình** | Giới hạn mô hình/checkpoint, phân vùng mục đích, bảo vệ embedding | Trích xuất và lạm dụng mô hình/đặc trưng. |
-| **Output** | Ẩn logits/confidence không cần, rút gọn precision, giảm metadata | Model inversion và suy diễn qua output chi tiết. |
-| **API** | Authentication, authorization, scope, quota, rate limit, abuse detection | Truy vấn hàng loạt và probing. |
-| **Thống kê** | Aggregation, suppression, generalization, differential privacy | Suy diễn từ báo cáo/cohort. |
-| **RAG/retrieval** | ACL ở nguồn, filter trước prompt, least privilege, citation filtering | Rò rỉ qua tài liệu và công cụ. |
-| **Vận hành** | Monitoring, audit metadata, incident response, model/version review | Phát hiện và giới hạn lạm dụng. |
-| **Quản trị** | Purpose review, DPIA/PIA, vendor controls, retention và quyền chủ thể | Sử dụng sai mục đích và rủi ro vòng đời. |
+| **Data** | Data minimization, dropping unneeded data, deduplication, provenance, secret/PII filtering | Memorization, extraction, training data risks. |
+| **Training** | Regularization, early stopping, overfitting checks, DP training when suitable | Membership inference, certain forms of memorization. |
+| **Model** | Restricting models/checkpoints, purpose partitioning, protecting embeddings | Model/feature extraction and misuse. |
+| **Output** | Hiding unneeded logits/confidence, coarsening precision, trimming metadata | Model inversion and detailed-output inference. |
+| **API** | Authentication, authorization, scoping, quotas, rate limits, abuse detection | Bulk querying and probing. |
+| **Statistics** | Aggregation, suppression, generalization, differential privacy | Cohort/report inference. |
+| **RAG/retrieval** | Source ACLs, pre-prompt filtering, least privilege, citation filtering | Document and tool-based leakage. |
+| **Operations** | Monitoring, audit metadata, incident response, model/version reviews | Detecting and containing abuse. |
+| **Governance** | Purpose reviews, DPIA/PIA, vendor controls, retention, and subject rights | Misuse of purpose and lifecycle risks. |
 
-### 13.1. Quy tắc lựa chọn
+### 13.1. Selection Rules
 
-- Nếu rủi ro xuất phát từ **thu dữ liệu dư**, giải pháp ưu tiên là giảm dữ liệu trước huấn luyện.
-- Nếu rủi ro đến từ **truy vấn lặp**, cần kiểm soát API, quyền, quota và phát hiện hành vi.
-- Nếu rủi ro từ **báo cáo tổng hợp**, cần đánh giá cấu trúc truy vấn, nhóm nhỏ và composition.
-- Nếu rủi ro từ **RAG**, kiểm quyền ở retrieval và nguồn, không chỉ ở câu trả lời.
-- Nếu rủi ro từ **memorization**, đánh giá dữ liệu, quá trình huấn luyện và khả năng extraction.
-- Nếu rủi ro từ **mục đích mới**, kiểm soát quản trị và điều kiện xử lý; thêm rate limit không giải quyết vấn đề mục đích.
+- If risk stems from **excessive data collection**, prioritize minimizing data pre-training.
+- If risk stems from **repeated querying**, strengthen API controls, authorization, quotas, and behavioral detection.
+- If risk stems from **aggregate reports**, evaluate query structure, small groups, and composition.
+- If risk stems from **RAG**, enforce authorization at retrieval and sources, not only in replies.
+- If risk stems from **memorization**, review data, training procedures, and extractability.
+- If risk stems from a **new purpose**, apply governance and processing conditions; adding rate limits does not fix invalid purpose.
 
-## 14. Differential privacy và giới hạn
+## 14. Differential Privacy and Limitations
 
-**Differential privacy (DP)** là một khung toán học để giới hạn ảnh hưởng của việc một cá nhân có mặt hoặc không có mặt trong dataset đến phân phối kết quả của một cơ chế công bố/thuật toán, dưới các giả định cụ thể.
+**Differential privacy (DP)** is a mathematical framework bounding how much an individual's presence or absence in a dataset affects the output distribution of a release mechanism/algorithm under explicit assumptions.
 
-Một cách diễn đạt trực quan: kết quả đầu ra trong hai dataset chỉ khác nhau bởi một cá nhân được thiết kế để không khác biệt quá mức theo bảo đảm định lượng đã chọn.
+Intuitively: outputs computed over two datasets differing by one individual are designed not to differ beyond a chosen quantitative guarantee.
 
-### 14.1. Epsilon và delta ở mức khái niệm
+### 14.1. Epsilon and Delta Conceptually
 
-Trong một định nghĩa phổ biến, cơ chế DP có tham số epsilon và delta. Epsilon nhỏ hơn thường tương ứng bảo đảm riêng tư mạnh hơn trong cùng thiết kế, nhưng có thể làm giảm utility; delta là phần xác suất vi phạm bổ sung trong định nghĩa approximate DP.
+In a common formulation, a DP mechanism has parameters epsilon and delta. Smaller epsilon generally indicates stronger privacy guarantees under the same design, though utility may decrease; delta is the small residual probability allowance in approximate DP.
 
-Không có giá trị epsilon/delta phù hợp mọi bài toán. Cần:
-- Xác định **unit of privacy**: một event, một record, một người hay một hộ gia đình.
-- Định nghĩa adjacency và mức đóng góp tối đa của mỗi chủ thể.
-- Tính composition qua nhiều lần truy vấn/huấn luyện.
-- Quản lý privacy accountant và ngân sách theo thời gian.
-- Đánh giá utility và rủi ro ở từng nhóm.
-- Công bố thông tin cần thiết cho người có thẩm quyền đánh giá.
+No single epsilon/delta fits all tasks. You must:
+- Define the **unit of privacy**: one event, one record, one person, or one household.
+- Define adjacency and maximum per-subject contribution.
+- Compute composition across repeated queries/training runs.
+- Manage a privacy accountant and budget over time.
+- Evaluate utility and risk across subgroups.
+- Disclose details needed for authorized reviewers.
 
-### 14.2. DP không giải quyết mọi rủi ro
+### 14.2. What DP Does Not Solve
 
-DP không tự:
-- Xác nhận dataset được thu thập với mục đích/điều kiện xử lý phù hợp.
-- Bảo vệ dữ liệu trong prompt, log, backup hoặc API không áp dụng DP.
-- Ngăn mọi suy luận thuộc tính về nhóm khi thuộc tính đó vốn đúng với phần lớn nhóm.
-- Bảo vệ output không thuộc cơ chế được phân tích.
-- Xóa dữ liệu ở hệ thống nguồn hoặc nhà cung cấp.
-- Loại bỏ sai lệch mô hình hoặc quyết định bất lợi.
+DP alone does not:
+- Validate that the dataset was collected under appropriate purposes/legal conditions.
+- Protect data in prompts, logs, backups, or APIs outside DP enforcement.
+- Prevent all group-level attribute inference when an attribute holds for most of a group.
+- Protect outputs outside the analyzed mechanism.
+- Delete data in source systems or at vendors.
+- Eliminate model bias or adverse decisions.
 
-DP là công cụ mạnh khi bài toán và giả định phù hợp, nhưng phải được triển khai, đo lường và quản trị đúng.
+DP is a strong tool when problem and assumptions align, yet requires proper implementation, measurement, and governance.
 
-## 15. Kiểm thử privacy inference
+## 15. Testing Privacy Inference
 
-Kiểm thử phải mô phỏng **quyền và kiến thức của attacker**, không chỉ chạy unit test cho model.
+Testing must simulate **attacker permissions and knowledge**, not merely run model unit tests.
 
-### 15.1. Các nhóm kiểm thử
+### 15.1. Test Categories
 
-| Test group | Mục tiêu | Bằng chứng |
+| Test Group | Objective | Evidence |
 | --- | --- | --- |
-| Membership inference | Đánh giá khả năng phân biệt member/non-member | ROC/AUC, attack advantage, TPR ở các FPR phù hợp |
-| Attribute/property inference | Đánh giá khả năng suy ra thuộc tính ẩn/tính chất tập | Độ chính xác so với baseline và prior knowledge |
-| Model inversion | Xem output có hỗ trợ tái tạo đặc trưng nhạy cảm | Chất lượng reconstruction và khả năng nhận dạng/liên kết |
-| Training data extraction | Tìm chuỗi hiếm hoặc canary tổng hợp có thể tái tạo | Ví dụ output, mức độ trùng khớp, provenance |
-| Embedding leakage | Kiểm membership/linkability/attribute trên vector | Kết quả thử với dữ liệu đối chứng |
-| RAG access isolation | Ngăn truy xuất và trả lời cross-tenant | Test tài liệu mồi, ACL và citation |
-| Side channel | Đo timing, status, size, cache behavior | Phân tích phân phối, chênh lệch và độ tin cậy |
-| Query abuse/model extraction | Kiểm soát probing và truy vấn hàng loạt | Usage pattern, quota enforcement và cảnh báo |
+| Membership inference | Assess ability to distinguish members/non-members | ROC/AUC, attack advantage, TPR at relevant FPRs |
+| Attribute/property inference | Assess ability to infer hidden traits/set properties | Accuracy relative to baselines and prior knowledge |
+| Model inversion | Check if outputs aid reconstructing sensitive features | Reconstruction quality and identifiability/linkability |
+| Training data extraction | Detect reproducible rare sequences or synthetic canaries | Sample outputs, match extent, provenance |
+| Embedding leakage | Test membership/linkability/attributes on vectors | Results using control datasets |
+| RAG access isolation | Prevent cross-tenant retrieval and answers | Decoy document tests, ACLs, and citations |
+| Side channels | Measure timing, status, size, cache behavior | Distribution analysis, differentials, and confidence |
+| Query abuse/model extraction | Control probing and bulk querying | Usage patterns, quota enforcement, and alerts |
 
-### 15.2. Vì sao cần baseline?
+### 15.2. Why Are Baselines Required?
 
-Một attack model có thể đạt độ chính xác cao chỉ vì thuộc tính vốn phổ biến hoặc dễ đoán từ auxiliary data. Cần so sánh:
+An attack model may achieve high accuracy merely because an attribute is already common or predictable from auxiliary data. Compare:
 
-- **Prior-only baseline:** đoán theo tỷ lệ phổ biến trước khi xem output.
-- **Output-based attack:** dùng output mô hình để cải thiện dự đoán.
-- **Attack advantage:** mức cải thiện so với baseline ở điều kiện xác định.
-- **Các threshold khác nhau:** cân nhắc false positive rate (FPR) và true positive rate (TPR).
-- **Subgroup evaluation:** đánh giá trên nhóm dữ liệu nhạy cảm và nhóm có mức đại diện khác nhau.
+- **Prior-only baseline:** predicting by base prevalence before observing outputs.
+- **Output-based attack:** using model outputs to improve prediction.
+- **Attack advantage:** improvement over baseline under defined conditions.
+- **Multiple thresholds:** weighing false positive rate (FPR) and true positive rate (TPR).
+- **Subgroup evaluation:** testing across sensitive groups and differing representation levels.
 
-Không chỉ báo một AUC duy nhất mà không nói dataset, sampling, attacker knowledge, threshold, số lần truy vấn và mức độ bất định.
+Never report a single AUC without stating dataset, sampling, attacker knowledge, thresholds, query count, and uncertainty.
 
-### 15.3. Mẫu kế hoạch kiểm thử
+### 15.3. Sample Test Plan
 
 ~~~yaml
 test_id: PRIV-AI-017
@@ -493,137 +493,137 @@ limitations:
 owner: ai-privacy-review
 ~~~
 
-Đây là mẫu khung, không phải ngưỡng chấp nhận. Việc dùng dữ liệu thực cho đánh giá phải có mục đích, quyền truy cập, bảo vệ, retention và điều kiện phù hợp.
+This is a skeleton template, not an acceptance threshold. Using real data for evaluation requires appropriate purpose, access control, safeguards, retention, and conditions.
 
-## 16. Thiết kế thí nghiệm membership inference an toàn
+## 16. Designing Safe Membership Inference Experiments
 
-Một kiểm thử có kiểm soát có thể gồm:
+A controlled test may include:
 
-1. Xây dựng tập member và non-member từ dữ liệu giả/tổng hợp hoặc dữ liệu được phép dùng cho đánh giá.
-2. Đảm bảo hai tập có phân phối và cách tiền xử lý được hiểu rõ.
-3. Truy cập mô hình với đúng quyền mà attacker được giả định có.
-4. Thu output trong giới hạn truy vấn được phê duyệt.
-5. Xây baseline chỉ dùng prior hoặc feature đầu vào để biết mức dự đoán nền.
-6. Đánh giá attack trên tập holdout tách theo **chủ thể**, tránh cùng một cá nhân xuất hiện ở train và test theo cách gây rò rỉ đánh giá.
-7. Tính AUC, TPR ở FPR xác định và sai số/tin cậy nếu phù hợp.
-8. Phân tích subgroup, dữ liệu hiếm và mẫu có độ nhạy cao.
-9. So sánh trước/sau biện pháp giảm thiểu.
-10. Ghi rõ giới hạn, không diễn giải kết quả attack như bằng chứng một người thực sự có trong train.
+1. Constructing member and non-member sets from synthetic data or data authorized for evaluation.
+2. Ensuring both sets have well-understood distributions and preprocessing.
+3. Accessing the model with exact permissions assumed for the attacker.
+4. Collecting outputs within approved query limits.
+5. Building baselines using only priors or input features to gauge background predictability.
+6. Evaluating attacks on holdout sets split by **subject**, avoiding the same individual spanning train and test in ways causing evaluation leakage.
+7. Computing AUC, TPR at specified FPRs, and error bars/confidence intervals where suitable.
+8. Analyzing subgroups, rare records, and highly sensitive samples.
+9. Comparing before/after mitigations.
+10. Documenting limitations without interpreting attack outputs as proof a real person was in training.
 
-Các phép thử nên dùng môi trường cô lập và dữ liệu được phép. Không thực hiện truy vấn suy diễn lên hồ sơ thật của người dùng hoặc dịch vụ bên ngoài khi không có thẩm quyền.
+Tests should run in isolated environments using authorized data. Never run inference queries against real user records or external services without authorization.
 
-## 17. Đánh giá output design trước khi phát hành
+## 17. Evaluating Output Design Before Release
 
-Một mô hình có thể giữ nguyên nhưng API output thay đổi đáng kể. Vì vậy, privacy review cần tham gia cả thiết kế API và UX.
+A model may stay unchanged while API output changes alter risk substantially. Privacy reviews must therefore cover API and UX design.
 
-### 17.1. Bảng lựa chọn output
+### 17.1. Output Selection Table
 
-| Output | Lợi ích | Rủi ro cần xem |
+| Output | Benefit | Risks to Examine |
 | --- | --- | --- |
-| Nhãn duy nhất | Đơn giản, dễ sử dụng | Vẫn tiết lộ phân loại nhạy cảm. |
-| Score đã làm tròn | Hữu ích cho thứ tự hoặc ngưỡng | Có thể cho phép suy luận qua nhiều truy vấn. |
-| Full probability vector | Hữu ích cho debug/decision analysis | Nhiều tín hiệu cho inversion và membership. |
-| Logits | Hỗ trợ phân tích mô hình | Mức chi tiết cao, thường không cần cho client phổ thông. |
-| Embedding | Search/retrieval và matching | Liên kết, membership, attribute inference. |
-| Explanation/saliency | Tăng khả năng hiểu kết quả | Có thể tiết lộ feature, nguồn dữ liệu hoặc thuộc tính nhạy cảm. |
-| Top-k kết quả | Tăng trải nghiệm tìm kiếm | Suy ra nội dung nằm trong index, kể cả nhóm nhỏ. |
-| Văn bản LLM | Dễ sử dụng, linh hoạt | Có thể tái tạo dữ liệu, kết hợp hồ sơ và tiết lộ nguồn. |
+| Single label | Simple, easy to consume | Still exposes sensitive classification. |
+| Rounded score | Useful for ordering or thresholds | May permit inference across repeated queries. |
+| Full probability vector | Useful for debugging/decision analysis | Strong signal for inversion and membership. |
+| Logits | Aids model diagnostics | High granularity; usually unneeded by standard clients. |
+| Embeddings | Search/retrieval and matching | Linkage, membership, attribute inference. |
+| Explanations/saliency | Improves interpretability | May disclose features, data sources, or sensitive traits. |
+| Top-k results | Improves search experience | Infers content presence in index, including small groups. |
+| LLM text | Usable, flexible | May reproduce data, link profiles, and expose sources. |
 
-### 17.2. Câu hỏi khi thiết kế API
+### 17.2. API Design Questions
 
-- Client thật sự cần nhãn, score hay cả vector xác suất?
-- Có cần trả score chính xác đến nhiều chữ số thập phân?
-- Có cần cung cấp endpoint so sánh arbitrary input với đối tượng cá nhân?
-- Client có thể truy vấn lặp hoặc thay đổi input để cô lập một cá nhân không?
-- Có cần trả metadata về nguồn tài liệu hoặc embedding?
-- Response có được cache, lưu lịch sử hoặc gửi tới analytics?
-- Người dùng có quyền xem output này và có thể xem output của người khác không?
-- Output có được dùng để ra quyết định có ảnh hưởng đáng kể tới cá nhân không?
-- Có phương án người dùng yêu cầu xem xét lại hoặc sửa dữ liệu đầu vào không?
+- Does the client genuinely need labels, scores, or full probability vectors?
+- Must scores be returned to many decimal places?
+- Is an endpoint comparing arbitrary inputs against personal entities truly necessary?
+- Can clients query repeatedly or perturb inputs to isolate an individual?
+- Must document source metadata or embeddings be returned?
+- Are responses cached, saved to history, or forwarded to analytics?
+- Is the user authorized to view this output and prevented from viewing others' outputs?
+- Is the output used to make decisions significantly impacting individuals?
+- Is there a way for users to request review or rectify input data?
 
-## 18. Theo dõi và giám sát trong production
+## 18. Production Monitoring and Surveillance
 
-Giám sát giúp phát hiện pattern bất thường, nhưng chính telemetry cũng là hoạt động xử lý dữ liệu.
+Monitoring helps detect anomalous patterns, yet telemetry itself is a data processing activity.
 
-### 18.1. Dấu hiệu cần theo dõi
+### 18.1. Signals to Monitor
 
-- Nhiều query có cấu trúc tương tự, input biến đổi nhỏ hoặc quét không gian đầu vào.
-- Một client yêu cầu logits/embedding hoặc output chi tiết bất thường.
-- Tần suất truy vấn khác biệt rõ so với baseline sản phẩm.
-- Tài khoản/tenant phối hợp truy vấn cùng một đối tượng hoặc cohort.
-- Truy vấn báo cáo có overlap lớn giữa các nhóm nhỏ.
-- RAG tìm cách truy cập tài liệu ngoài tenant hoặc citation không được phép.
-- Output lặp lại chuỗi canary tổng hợp hoặc nội dung đáng ngờ.
-- Tỷ lệ lỗi, response size và latency khác nhau theo trạng thái tài nguyên nhạy cảm.
+- Numerous similarly structured queries, slight input perturbations, or input-space sweeps.
+- A client requesting logits/embeddings or unusually detailed outputs.
+- Query rates deviating markedly from product baselines.
+- Accounts/tenants coordinating queries on the same entity or cohort.
+- Reporting queries heavily overlapping across small groups.
+- RAG attempts accessing out-of-tenant documents or unauthorized citations.
+- Outputs echoing synthetic canary strings or suspicious content.
+- Error rates, response sizes, and latencies differing by sensitive resource state.
 
-### 18.2. Metric giám sát an toàn hơn
+### 18.2. Safer Monitoring Metrics
 
-| Metric | Cách đo đề xuất |
+| Metric | Recommended Measurement |
 | --- | --- |
-| Query anomaly count | Đếm pattern theo client/endpoint, không lưu toàn bộ prompt nếu không cần. |
-| High-detail output requests | Số request truy cập logits/embedding/diagnostic, gắn với role. |
-| Cross-tenant retrieval denies | Số lần từ chối, mã nguồn và hệ thống; tránh ghi nội dung tài liệu. |
-| Canary exposure events | Đếm/phân loại sự kiện và tham chiếu bằng chứng ở kho riêng. |
-| Rate-limit triggers | Số lần vượt quota và nhóm hành vi. |
-| Privacy test drift | Thay đổi kết quả attack evaluation giữa model version. |
-| Output leakage findings | Findings được xác minh theo loại dữ liệu, không đưa PII thô vào dashboard. |
+| Query anomaly count | Count patterns per client/endpoint without storing full prompts unless needed. |
+| High-detail output requests | Count requests accessing logits/embeddings/diagnostics, tied to roles. |
+| Cross-tenant retrieval denies | Denial counts, source IDs, and systems; avoid logging document contents. |
+| Canary exposure events | Count/classify events and reference evidence in an isolated store. |
+| Rate-limit triggers | Quota breach counts and behavioral clusters. |
+| Privacy test drift | Changes in attack evaluation scores across model versions. |
+| Output leakage findings | Verified findings by data category; keep raw PII off dashboards. |
 
-Không nên tự động khóa người dùng chỉ từ một anomaly score mà không có kiểm tra thích hợp. Một hệ thống sử dụng hợp pháp với tần suất cao có thể bị false positive; cần chính sách escalation và cách khôi phục quyền nếu chặn nhầm.
+Do not automatically lock out users based solely on one anomaly score without appropriate checks. Legitimate high-frequency workflows can trigger false positives; provide escalation policies and reinstatement paths for erroneous blocks.
 
-## 19. Quản lý vòng đời dữ liệu và output dẫn xuất
+## 19. Managing Data Lifecycles and Derived Outputs
 
-Output của mô hình cũng cần có **mục đích, retention, quyền truy cập và cách xử lý yêu cầu quyền**.
+Model outputs also require **purpose, retention, access controls, and rights-request handling**.
 
-### 19.1. Phân loại tài sản AI/ML
+### 19.1. Classifying AI/ML Assets
 
-| Tài sản | Ví dụ | Câu hỏi vòng đời |
+| Asset | Examples | Lifecycle Questions |
 | --- | --- | --- |
-| Input/request | Prompt, features, hồ sơ truy vấn | Có lưu không? mục đích, retention và quyền là gì? |
-| Output | Prediction, confidence, generated response | Có lưu, chia sẻ, dùng ra quyết định hay gắn vào hồ sơ không? |
-| Embedding | Vector từ hồ sơ/tài liệu | Xóa hoặc tái tạo index thế nào? |
-| Training data | Tập dữ liệu huấn luyện | Nguồn, quyền, mục đích, bản sao và retention? |
-| Checkpoint/weights | Trọng số, bản fine-tune | Có khả năng memorization/extraction? |
-| Evaluation data | Prompt, canary, test fixtures | Có dữ liệu thật không, ai được truy cập? |
-| Logs/traces | Request metadata, token trace | Có prompt/output nhạy cảm không? |
-| Derived features | Risk score, cohort, profile | Còn liên kết với cá nhân không? |
-| Reports | Dashboard, export, thống kê | Có nhóm nhỏ hoặc truy vấn lặp làm lộ thông tin? |
+| Inputs/requests | Prompts, features, query records | Stored? What are purpose, retention, and permissions? |
+| Outputs | Predictions, confidence, generated responses | Stored, shared, used for decisions, or attached to profiles? |
+| Embeddings | Vectors from profiles/documents | How are indexes deleted or rebuilt? |
+| Training data | Training datasets | Provenance, rights, purpose, copies, and retention? |
+| Checkpoints/weights | Weights, fine-tuned adapters | Susceptible to memorization/extraction? |
+| Evaluation data | Prompts, canaries, test fixtures | Is real data present, and who has access? |
+| Logs/traces | Request metadata, token traces | Are sensitive prompts/outputs present? |
+| Derived features | Risk scores, cohorts, profiles | Still linkable to individuals? |
+| Reports | Dashboards, exports, statistics | Do small groups or repeated queries disclose info? |
 
-### 19.2. Khi chủ thể dữ liệu thực hiện quyền
+### 19.2. When Data Subjects Exercise Rights
 
-Tùy quy định và bối cảnh, cần đánh giá:
-- Dữ liệu nguồn có thể được truy cập, sửa, xóa hoặc hạn chế theo quy trình nào?
-- Output và hồ sơ dẫn xuất có thể tìm thấy và xử lý không?
-- Embedding/index, cache và bản sao có cần được xóa hoặc tái tạo?
-- Dữ liệu huấn luyện đã đưa vào checkpoint/model cần biện pháp nào và khả thi đến đâu?
-- Có thể sử dụng machine unlearning, retraining hoặc phương án khác không?
-- Làm sao kiểm chứng hiệu lực và giữ bằng chứng tối thiểu?
+Depending on regulations and context, evaluate:
+- Through what workflow can source data be accessed, rectified, deleted, or restricted?
+- Can outputs and derived profiles be located and processed?
+- Must embeddings/indexes, caches, and copies be deleted or rebuilt?
+- What measures apply to training data embedded in checkpoints/models, and how feasible are they?
+- Can machine unlearning, retraining, or alternative methods be used?
+- How is effectiveness verified while keeping minimal evidence?
 
-**Machine unlearning không phải nút xóa phổ quát.** Khả năng loại ảnh hưởng dữ liệu khỏi mô hình phụ thuộc kiến trúc, quy trình huấn luyện và phương pháp xác minh; việc xóa mẫu trong dataset không chứng minh weights không còn chứa thông tin liên quan.
+**Machine unlearning is not a universal delete button.** Removing data influence from a model depends on architecture, training workflow, and verification methods; deleting a sample from a dataset does not prove weights no longer contain related information.
 
-## 20. Đánh giá tác động quyền riêng tư cho hệ thống AI
+## 20. Privacy Impact Assessment for AI Systems
 
-Một DPIA/PIA liên quan AI nên mô tả rõ các rủi ro inference và quyết định giảm thiểu.
+An AI-related DPIA/PIA should clearly describe inference risks and mitigation decisions.
 
-Nội dung cần xem xét:
+Elements to review:
 
-1. **Mục đích và đối tượng:** hệ thống dùng để làm gì, ai chịu tác động, có nhóm dễ bị tổn thương không?
-2. **Nguồn và dữ liệu:** input, training, fine-tuning, RAG, embedding, log và dữ liệu tổng hợp.
-3. **Output:** loại response, độ chi tiết, số lần truy vấn, khả năng liên kết, khả năng gây hậu quả.
-4. **Threat model:** attacker, quyền, auxiliary knowledge, black/gray/white-box và collusion.
-5. **Rủi ro:** membership, attribute/property inference, inversion, extraction, side channel và linkage.
-6. **Tính cần thiết:** có thể giảm dữ liệu, đổi output, tính toán cục bộ hoặc bỏ mô hình không?
-7. **Biện pháp:** minimization, access control, output control, DP, query limit, RAG ACL, retention, deletion.
-8. **Đánh giá hiệu quả:** attack evaluation, subgroup, false positive, utility và giới hạn test.
-9. **Rủi ro còn lại:** thông tin chưa thể bảo vệ, nguồn quan sát thiếu, phụ thuộc vendor.
-10. **Quyết định:** chủ sở hữu, người phê duyệt, điều kiện phát hành, trigger đánh giá lại và quy trình ứng phó.
+1. **Purpose and subjects:** what is the system used for, who is affected, are vulnerable groups involved?
+2. **Sources and data:** inputs, training, fine-tuning, RAG, embeddings, logs, and synthetic data.
+3. **Outputs:** response types, granularity, query counts, linkability, potential consequences.
+4. **Threat model:** attackers, privileges, auxiliary knowledge, black/gray/white-box, and collusion.
+5. **Risks:** membership, attribute/property inference, inversion, extraction, side channels, and linkage.
+6. **Necessity:** can data be reduced, outputs changed, computation localized, or the model omitted?
+7. **Controls:** minimization, access control, output control, DP, query limits, RAG ACLs, retention, deletion.
+8. **Effectiveness evaluation:** attack evaluation, subgroups, false positives, utility, and test limits.
+9. **Residual risk:** information that cannot be fully shielded, missing observability, vendor dependencies.
+10. **Decision:** owners, approvers, release conditions, re-assessment triggers, and response workflows.
 
-Việc có cần DPIA/PIA theo hình thức hoặc ngưỡng pháp lý cụ thể phải được xác định theo quy định áp dụng và đặc điểm xử lý. Không thể kết luận chỉ vì hệ thống sử dụng AI hoặc có output score.
+Whether a formal DPIA/PIA is legally triggered must be determined under applicable regulations and processing characteristics—not simply because a system uses AI or outputs a score.
 
-## 21. Ví dụ xuyên suốt: API dự đoán nguy cơ sức khỏe
+## 21. End-to-End Example: Health Risk Prediction API
 
-### 21.1. Thiết kế ban đầu
+### 21.1. Initial Design
 
-Một dịch vụ nhận một số chỉ số sức khỏe và trả:
+A service accepts health indicators and returns:
 
 ~~~json
 {
@@ -634,15 +634,15 @@ Một dịch vụ nhận một số chỉ số sức khỏe và trả:
     "high": 0.80
   },
   "embedding": [0.12, -0.08, 0.33, 0.41],
-  "explanation": "Kết quả liên quan đến một số đặc điểm bệnh sử..."
+  "explanation": "Result relates to specific medical history traits..."
 }
 ~~~
 
-Client chỉ cần hiển thị nhóm khuyến nghị. Nhưng API trả cả xác suất, embedding và explanation. Các output chi tiết có thể hỗ trợ suy diễn, đối chiếu, membership testing hoặc tái tạo đặc trưng.
+The client only needs to display a recommendation tier. Yet the API returns full probabilities, embeddings, and explanations. Detailed outputs can aid inference, linkage, membership testing, or feature reconstruction.
 
-### 21.2. Cách giảm output theo nhu cầu
+### 21.2. Reducing Outputs to Fit Need
 
-Nếu chức năng chỉ cần hiển thị hướng dẫn tiếp theo, có thể cân nhắc:
+If the feature only needs to display next-step guidance, consider:
 
 ~~~json
 {
@@ -651,109 +651,108 @@ Nếu chức năng chỉ cần hiển thị hướng dẫn tiếp theo, có th�
 }
 ~~~
 
-Đây là ví dụ giản lược, không phải khuyến nghị y khoa hoặc bảo đảm riêng tư. Nhóm chuyên môn phải đảm bảo output không làm sai lệch ý nghĩa, không che thông tin cần thiết cho quyết định an toàn và có cơ chế giải thích phù hợp.
+This is a simplified example, not medical advice or a privacy guarantee. Domain experts must ensure reduced outputs do not distort meaning, hide details essential for safe decisions, and maintain suitable explainability mechanisms.
 
-### 21.3. Các kiểm soát bổ sung
+### 21.3. Additional Controls
 
-- Chỉ actor có quyền và mục đích phù hợp mới gọi API theo từng hồ sơ.
-- Không trả embedding hoặc full probability vector cho client phổ thông.
-- Giới hạn truy vấn thử và phát hiện thay đổi input có pattern probing.
-- Kiểm thử MIA/attribute inference trước và sau khi giảm output.
-- Không log raw input, bệnh sử hoặc output nhạy cảm vào APM/analytics.
-- Đặt retention cho request/response và bản sao dẫn xuất.
-- Xác minh nhà cung cấp không dùng dữ liệu cho mục đích khác ngoài phạm vi đã đánh giá.
-- Có quy trình tiếp nhận khi output tiết lộ hoặc phân loại sai một cá nhân.
+- Only actors with valid permissions and purpose may call the API per record.
+- Do not return embeddings or full probability vectors to standard clients.
+- Limit trial queries and detect probing input variations.
+- Test MIA/attribute inference before and after output reduction.
+- Do not log raw inputs, medical history, or sensitive outputs to APM/analytics.
+- Set retention limits for requests/responses and derived copies.
+- Verify vendors do not use data for purposes beyond reviewed scope.
+- Maintain intake workflows when outputs disclose info or misclassify an individual.
 
-### 21.4. Điều không được đánh đổi
+### 21.4. Non-Negotiable Trade-Offs
 
-Giảm output không được khiến người dùng mất thông tin cần thiết để hiểu quyết định hoặc thực hiện quyền phù hợp. Cần đánh giá **utility, safety, transparency và privacy** cùng lúc, nhất là với dự đoán có ảnh hưởng đến chăm sóc sức khỏe.
+Output reduction must not deprive users of information needed to understand decisions or exercise applicable rights. Evaluate **utility, safety, transparency, and privacy** together, especially for predictions impacting healthcare.
 
-## 22. Các lỗi thường gặp khi đánh giá suy diễn từ output
+## 22. Common Mistakes When Assessing Inference from Outputs
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra response có chứa PII trực tiếp không | Bỏ qua membership, inference, linkage và side channels. | Threat model các cuộc tấn công qua nhiều output. |
-| Cho rằng label đã đủ an toàn | Một nhãn nhạy cảm vẫn tiết lộ thông tin. | Đánh giá giá trị của nhãn trong bối cảnh và nguồn nền. |
-| Công khai confidence/logits để debug | Tăng tín hiệu cho inversion và membership inference. | Chỉ cung cấp khi cần, phân quyền và giới hạn truy vấn. |
-| Coi embedding là anonymous | Vẫn có thể liên kết, membership hoặc suy ra thuộc tính. | Kiểm thử vector và quản lý như dữ liệu có khả năng liên kết. |
-| Dùng rate limit làm biện pháp duy nhất | Attacker phân tán request qua tài khoản/tenant. | Kết hợp danh tính, quota tổng hợp, detection và output controls. |
-| Chỉ test mô hình trung bình | Bỏ sót subgroup có rủi ro cao hoặc dữ liệu hiếm. | Đánh giá subgroup và ngữ cảnh nhạy cảm. |
-| Dùng một AUC làm kết luận | Không thể hiện FPR/TPR, baseline, attacker knowledge hoặc bất định. | Báo cáo nhiều metric và phương pháp đánh giá. |
-| Tin prompt instruction thay access control | LLM đã nhận dữ liệu không đúng quyền. | ACL ở retrieval, connector, tool và backend. |
-| Xóa source nhưng quên embedding/weights/log | Dữ liệu dẫn xuất vẫn còn hoặc được tái tạo. | Data lineage và deletion workflow toàn vòng đời. |
-| Không kiểm thử query chồng lấp của dashboard | Có thể suy ra cá nhân qua nhiều thống kê. | Query auditing, suppression và privacy budget phù hợp. |
-| Coi DP bảo đảm mọi lớp dữ liệu | Prompt/log/API không dùng DP vẫn có thể lộ. | Xác định đúng cơ chế và biên bảo vệ. |
-| Không kiểm tra side channel | Timing/status/size/cache có thể để lộ sự tồn tại. | Behavioral tests trong threat model. |
-| Không ghi giới hạn kết luận | Người quản lý hiểu nhầm “không tìm thấy attack” thành “không có rủi ro”. | Ghi scope, coverage, giả định và vùng chưa thử. |
+| Checking only if responses contain direct PII | Misses membership, inference, linkage, and side channels. | Threat-model multi-output attacks. |
+| Assuming a label alone is safe | A sensitive label still discloses information. | Assess label value in context with auxiliary sources. |
+| Exposing confidence/logits for debugging | Boosts signals for inversion and membership inference. | Provide only when needed; enforce auth and query limits. |
+| Treating embeddings as anonymous | Remain linkable, vulnerable to membership or attribute inference. | Test vectors and govern as linkable data. |
+| Using rate limiting as the sole control | Attackers distribute requests across accounts/tenants. | Combine identity, aggregate quotas, detection, and output controls. |
+| Testing only average model performance | Misses high-risk subgroups or rare records. | Evaluate subgroups and sensitive contexts. |
+| Relying on one AUC as final conclusion | Fails to show FPR/TPR, baselines, attacker knowledge, or uncertainty. | Report multiple metrics and evaluation methods. |
+| Trusting prompt instructions instead of access control | LLM already ingested unauthorized data. | Enforce ACLs at retrieval, connectors, tools, and backends. |
+| Deleting sources while leaving embeddings/weights/logs | Derived data persists or gets reconstructed. | End-to-end data lineage and deletion workflows. |
+| Neglecting overlapping dashboard queries | Individuals can be inferred across multiple statistics. | Query auditing, suppression, and suitable privacy budgets. |
+| Assuming DP protects every data layer | Prompts/logs/APIs outside DP remain exposed. | Define exact mechanism scope and protection boundaries. |
+| Ignoring side channels | Timing/status/size/cache can leak existence. | Behavioral tests within threat model. |
+| Omitting conclusion limitations | Managers mistake "no attack found" for "zero risk". | Document scope, coverage, assumptions, and untested areas. |
 
-## 23. Checklist trước khi cung cấp output AI/ML
+## 23. Pre-Release Checklist for AI/ML Outputs
 
-- [ ] Mục đích của output và nhóm người nhận đã được xác định.
-- [ ] Loại dữ liệu/thuộc tính có thể suy ra và hậu quả với cá nhân đã được mô tả.
-- [ ] Threat model bao gồm attacker, mức truy cập, auxiliary data và số lần truy vấn.
-- [ ] Đã xem xét membership, attribute/property inference, inversion, extraction và side channels khi phù hợp.
-- [ ] Output chỉ có nhãn/score/embedding/logits/explanation cần thiết cho use case.
-- [ ] API kiểm quyền theo actor, resource, tenant và mục đích; quota và lạm dụng được xử lý.
-- [ ] RAG/retrieval/connector kiểm ACL trước khi dữ liệu vào prompt.
-- [ ] Dữ liệu huấn luyện được quản lý provenance, minimization, retention và quyền truy cập.
-- [ ] Embedding, weights, checkpoint, output, logs và cache được phân loại và quản lý vòng đời.
-- [ ] Đã kiểm tra khả năng liên kết với dữ liệu nền và rủi ro nhóm nhỏ.
-- [ ] Privacy evaluation có baseline, holdout theo chủ thể, subgroup và giới hạn diễn giải.
-- [ ] Có đánh giá utility, an toàn, khả năng hiểu và false positive của các biện pháp.
-- [ ] Differential privacy (nếu dùng) có unit of privacy, adjacency, accountant và ngân sách được ghi nhận.
-- [ ] Dashboard/telemetry đo an toàn, không tạo thêm kho PII dư thừa.
-- [ ] Quy trình quyền chủ thể và xử lý xóa bao gồm output dẫn xuất, vector, cache, checkpoint khi áp dụng.
-- [ ] Có giám sát, incident response và trigger đánh giá lại theo model/SDK/purpose version.
-- [ ] Rủi ro còn lại và người có thẩm quyền quyết định được ghi nhận trước khi phát hành.
+- [ ] Output purpose and recipient groups are defined.
+- [ ] Inferable data/attributes and consequences for individuals are documented.
+- [ ] Threat model covers attackers, access levels, auxiliary data, and query counts.
+- [ ] Membership, attribute/property inference, inversion, extraction, and side channels are considered where relevant.
+- [ ] Outputs include only labels/scores/embeddings/logits/explanations necessary for the use case.
+- [ ] APIs authorize per actor, resource, tenant, and purpose; quotas and abuse are handled.
+- [ ] RAG/retrieval/connectors check ACLs before data enters prompts.
+- [ ] Training data enforces provenance, minimization, retention, and access controls.
+- [ ] Embeddings, weights, checkpoints, outputs, logs, and caches are classified and lifecycle-managed.
+- [ ] Linkability with auxiliary data and small-group risks have been assessed.
+- [ ] Privacy evaluations include baselines, subject-level holdouts, subgroups, and interpretation limits.
+- [ ] Utility, safety, understandability, and control false positives are evaluated.
+- [ ] Differential privacy (if used) documents unit of privacy, adjacency, accountant, and budget.
+- [ ] Monitoring dashboards/telemetry avoid creating redundant PII repositories.
+- [ ] Subject rights and deletion workflows cover derived outputs, vectors, caches, and checkpoints where applicable.
+- [ ] Monitoring, incident response, and re-assessment triggers tied to model/SDK/purpose versions exist.
+- [ ] Residual risks and authorized decision makers are documented prior to release.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Assessment Questions
 
-**Câu hỏi 1.** Một mô hình chỉ trả về xác suất 0.95 cho một thuộc tính nhạy cảm, không trả hồ sơ gốc. Vì sao output này vẫn có thể là thông tin nhạy cảm?
+**Question 1.** A model returns only a 0.95 probability for a sensitive trait without returning source records. Why can this output still constitute sensitive information?
 
-*Gợi ý:* giá trị của dự đoán, người nhận, khả năng liên kết và hậu quả khi kết hợp dữ liệu nền.
+*Hint:* prediction value, recipient, linkability, and consequences when combined with auxiliary data.
 
-**Câu hỏi 2.** Membership inference khác attribute inference như thế nào?
+**Question 2.** How does membership inference differ from attribute inference?
 
-*Gợi ý:* “có trong tập train không?” khác với “có thuộc tính ẩn nào?”.
+*Hint:* "is it in the training set?" vs. "what hidden attribute does it have?".
 
-**Câu hỏi 3.** Vì sao việc ẩn logits nhưng vẫn cho phép truy vấn hàng nghìn lần có thể chưa đủ?
+**Question 3.** Why can hiding logits while permitting thousands of queries still be insufficient?
 
-*Gợi ý:* output đơn giản lặp lại và auxiliary knowledge có thể kết hợp tạo tín hiệu.
+*Hint:* repeated simple outputs and auxiliary knowledge can combine to form a signal.
 
-**Câu hỏi 4.** RAG có ACL trong giao diện nhưng không kiểm ACL tại retrieval layer thì có rủi ro gì?
+**Question 4.** What risk arises if RAG enforces ACLs in the UI but skips ACL checks at the retrieval layer?
 
-*Gợi ý:* dữ liệu trái quyền đã đi vào model context, log hoặc tool output trước khi câu trả lời được lọc.
+*Hint:* unauthorized data already entered model context, logs, or tool outputs before the reply was filtered.
 
-**Câu hỏi 5.** Differential privacy có thể bảo vệ prompt và log của ứng dụng không?
+**Question 5.** Can differential privacy protect application prompts and logs?
 
-*Gợi ý:* xác định đúng biên cơ chế DP và các đường xử lý không nằm trong cơ chế.
+*Hint:* identify exact DP mechanism boundaries and processing paths outside that mechanism.
 
-**Câu hỏi 6.** Nếu privacy attack evaluation không phát hiện extraction, có thể kết luận mô hình không ghi nhớ dữ liệu huấn luyện không?
+**Question 6.** If a privacy attack evaluation detects no extraction, can we conclude the model memorized no training data?
 
-*Gợi ý:* giới hạn tập test, phương pháp tấn công, attacker knowledge, dữ liệu hiếm và vùng chưa quan sát.
+*Hint:* test suite limits, attack methods, attacker knowledge, rare records, and unobserved regions.
 
-## 25. Bài tập thực hành: đánh giá suy diễn từ output của AI
+## 25. Practical Exercise: Assessing Inference from AI Outputs
 
-Một nền tảng chăm sóc sức khỏe có mô hình dự đoán rủi ro từ chỉ số người dùng và lịch sử tương tác. API hiện trả nhãn, confidence score, top features và embedding; đội sản phẩm muốn cung cấp API cho đối tác bảo hiểm để hỗ trợ phân tích. Mô hình được fine-tune bằng hồ sơ lịch sử, trong đó có thể có dữ liệu nhạy cảm.
+A healthcare platform has a risk prediction model using user metrics and interaction history. Its API currently returns labels, confidence scores, top features, and embeddings; the product team wants to offer the API to insurance partners for analytics. The model was fine-tuned on historical records potentially containing sensitive data.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Lập threat model cho ít nhất ba đối thủ: người dùng API hợp lệ, người nội bộ và đối thủ có auxiliary data.
-2. Xác định thông tin cần bảo vệ: membership, thuộc tính sức khỏe, danh tính, đặc trưng mô hình và nội dung huấn luyện có thể ghi nhớ.
-3. Phân loại từng trường output thành cần thiết/không cần/đang chờ đánh giá đối với mục đích sử dụng đã đề xuất.
-4. Mô tả ít nhất bốn dạng attack phù hợp và bằng chứng có thể thu thập trong môi trường thử nghiệm được phép.
-5. Đề xuất phương án giảm output, kiểm API, quota, kiểm RAG/connector nếu có và kiểm soát người nhận.
-6. Thiết kế kế hoạch MIA với baseline, member/non-member, holdout theo người, AUC, TPR tại FPR xác định và phân tích subgroup.
-7. Đề xuất kiểm tra memorization/extraction bằng fixture tổng hợp/canary; nêu giới hạn của việc không thấy canary.
-8. Đánh giá việc dùng output cho bảo hiểm có làm thay đổi mục đích và hậu quả đối với cá nhân không; xác định nội dung cần privacy/legal review và DPIA/PIA nếu áp dụng.
-9. Lập kế hoạch vòng đời cho input, output, embedding, checkpoint, log, export và bản sao bên nhận.
-10. Viết tiêu chí phát hành, rủi ro còn lại, giám sát production và điều kiện dừng/thu hồi API.
+1. Build a threat model for at least three adversaries: legitimate API user, insider, and adversary with auxiliary data.
+2. Identify information requiring protection: membership, health traits, identity, model features, and potentially memorized training content.
+3. Classify each output field as necessary/unnecessary/pending review for the proposed use case.
+4. Describe at least four relevant attack types and evidence collectible in an authorized test environment.
+5. Propose reductions to outputs, API checks, quotas, RAG/connector checks if any, and recipient controls.
+6. Design an MIA evaluation plan with baselines, member/non-member splits, subject-level holdouts, AUC, TPR at fixed FPR, and subgroup analysis.
+7. Propose memorization/extraction testing using synthetic/canary fixtures; note limitations of non-detection.
+8. Assess whether offering outputs for insurance alters purpose and consequences for individuals; identify items needing privacy/legal review and DPIA/PIA if applicable.
+9. Plan lifecycles for inputs, outputs, embeddings, checkpoints, logs, exports, and recipient copies.
+10. Draft release criteria, residual risks, production monitoring, and API halt/revocation conditions.
 
-**Tiêu chí hoàn thành:** giải pháp phải phân biệt được các dạng suy diễn, chỉ ra dữ liệu nào output có thể làm lộ, chọn kiểm soát theo threat model và chứng minh hiệu quả mà không thu thêm dữ liệu cá nhân không cần thiết.
+**Completion criteria:** the solution must distinguish inference types, pinpoint what data outputs could expose, align controls with the threat model, and evidence effectiveness without collecting unnecessary personal data.
 
-## 26. Kết luận
+## 26. Conclusion
 
-**Suy diễn thông tin từ output** là rủi ro quyền riêng tư quan trọng của Machine Learning và AI. Một mô hình không cần trả nguyên dữ liệu cá nhân mới làm lộ thông tin; nhãn, confidence score, embedding, lời giải thích, báo cáo tổng hợp hoặc chuỗi phản hồi qua nhiều lần truy vấn đều có thể hỗ trợ attacker suy đoán membership, thuộc tính, đặc trưng hoặc dữ liệu đã ghi nhớ.
+**Information inference from outputs** is a critical privacy risk in Machine Learning and AI. A model need not return verbatim personal data to expose information; labels, confidence scores, embeddings, explanations, aggregate reports, or response sequences across repeated queries can all help attackers infer membership, attributes, features, or memorized data.
 
-Quản lý rủi ro cần kết hợp **data minimization, kiểm soát mục đích, thiết kế output tối thiểu, authorization tại API và retrieval, giới hạn truy vấn, đánh giá privacy attack, bảo vệ dữ liệu dẫn xuất, retention/xóa và giám sát**. Mỗi kiểm soát cần gắn với threat model, bằng chứng và giới hạn cụ thể. Cách tiếp cận đó giúp tổ chức phát triển AI hữu ích mà vẫn bảo vệ con người và thông tin cá nhân trong toàn bộ vòng đời xử lý.
-
+Managing risk requires combining **data minimization, purpose controls, minimal output design, API and retrieval authorization, query limits, privacy attack evaluation, derivative protection, retention/deletion, and monitoring**. Each control must tie to specific threat models, evidence, and limitations. That approach enables organizations to build useful AI while protecting people and personal data across the full processing lifecycle.

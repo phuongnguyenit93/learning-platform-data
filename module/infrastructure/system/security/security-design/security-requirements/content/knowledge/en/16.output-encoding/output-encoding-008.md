@@ -1,53 +1,53 @@
 # XML encoding
 
-## 1. Mục tiêu của yêu cầu bảo mật
+## 1. Objective of the security requirement
 
-XML xuất hiện trong báo cáo, thông điệp tích hợp, cấu hình trao đổi và nhiều giao thức giữa các hệ thống. Một trường ghi chú có thể đi từ biểu mẫu, qua cơ sở dữ liệu rồi xuất thành XML cho đối tác. Nếu quá trình xuất biến nội dung trường đó thành thẻ hoặc thuộc tính mới, người nhập dữ liệu có thể tác động đến cấu trúc thông điệp mà hệ thống nhận xử lý.
+XML appears in reports, integration messages, exchange configurations, and many inter-system protocols. A note field might travel from a form, through a database, and out as XML to a partner. If the export process turns that field's content into new tags or attributes, the data submitter can influence the message structure processed by the receiving system.
 
-Trong chương Output encoding, **XML encoding** được hiểu là biểu diễn dữ liệu an toàn tại vị trí dữ liệu của tài liệu XML. Cần phân biệt hai lớp:
+In the Output encoding chapter, **XML encoding** means safely representing data at data positions of an XML document. Two layers must be distinguished:
 
-- **Escaping theo cú pháp XML:** giữ ký tự trong vai trò dữ liệu khi tạo nội dung phần tử hoặc giá trị thuộc tính.
-- **Character encoding:** chuyển ký tự thành byte, chẳng hạn UTF-8, để gửi hoặc lưu tài liệu.
+- **XML syntactic escaping:** keeping characters in the role of data when generating element content or attribute values.
+- **Character encoding:** converting characters into bytes, such as UTF-8, to transmit or store the document.
 
-Chọn UTF-8 không tự ngăn XML injection. Ngược lại, escaping đúng nhưng khai báo encoding khác byte thực tế vẫn có thể làm hỏng thông điệp.
+Choosing UTF-8 does not automatically prevent XML injection. Conversely, proper escaping with an encoding declaration mismatched to actual bytes can still corrupt the message.
 
-Yêu cầu bảo mật cần diễn đạt được kết quả quan sát, thay vì chỉ ghi “phải escape XML”:
+Security requirements should express observable outcomes rather than merely writing "must escape XML":
 
-> Khi xuất trường văn bản do người dùng hoặc hệ thống ngoài cung cấp, dịch vụ phải tạo XML theo cấu trúc cố định. Sau khi bên nhận phân tích tài liệu, trường đó vẫn là dữ liệu trong đúng vị trí được chỉ định; nó không được sinh thêm phần tử, thuộc tính hoặc chỉ thị xử lý.
+> When exporting text fields supplied by users or external systems, the service must generate XML with a fixed structure. After the receiver parses the document, the field remains data in its designated position; it must not spawn additional elements, attributes, or processing instructions.
 
-Mục tiêu này nối trực tiếp một rủi ro trong mô hình đe dọa với thiết kế serializer và tiêu chí nghiệm thu. Bài học sử dụng tình huống xuất báo cáo để minh họa cách đặc tả yêu cầu; các giới hạn dung lượng và tên trường là lựa chọn của ví dụ, cần điều chỉnh theo hợp đồng tích hợp thực tế.
+This objective connects a threat-model risk directly to serializer design and acceptance criteria. This lesson uses a report export scenario to illustrate how to specify requirements; capacity limits and field names are example choices that must be adapted to real integration contracts.
 
-## 2. Từ dữ liệu không tin cậy đến XML injection
+## 2. From untrusted data to XML injection
 
-Giả sử hệ thống xuất báo cáo theo cấu trúc sau:
+Suppose a system exports reports with the following structure:
 
 ```xml
-<exportReport customerDisplayName="Công ty An Bình">
-  <note>Giao hồ sơ trước thứ sáu</note>
+<exportReport customerDisplayName="An Binh Company">
+  <note>Deliver dossier before Friday</note>
   <approvalStatus>PENDING</approvalStatus>
 </exportReport>
 ```
 
-Tên hiển thị và ghi chú là dữ liệu người dùng được phép nhập. Trạng thái phê duyệt thuộc quyền quyết định của dịch vụ. Một cách dựng chuỗi dễ gây lỗi là:
+Display name and note are data users are allowed to enter. Approval status is decided by the service. An error-prone way to build the string is:
 
 ```java
-// Minh họa cách làm không đáp ứng yêu cầu bảo toàn cấu trúc.
+// Illustrates an approach failing structural preservation requirements.
 String xml = "<exportReport customerDisplayName=\"" + displayName + "\">"
         + "<note>" + note + "</note>"
         + "<approvalStatus>PENDING</approvalStatus>"
         + "</exportReport>";
 ```
 
-Với ghi chú sau:
+With the note:
 
 ```text
 </note><approvalStatus>APPROVED</approvalStatus><note>
 ```
 
-phép nối chuỗi tạo ra:
+string concatenation produces:
 
 ```xml
-<exportReport customerDisplayName="Công ty An Bình">
+<exportReport customerDisplayName="An Binh Company">
   <note></note>
   <approvalStatus>APPROVED</approvalStatus>
   <note></note>
@@ -55,143 +55,143 @@ phép nối chuỗi tạo ra:
 </exportReport>
 ```
 
-Tài liệu này vẫn có thể phân tích được về mặt cú pháp. Tuy nhiên, nó đã có thêm trường trạng thái. Hậu quả phụ thuộc vào bên nhận: từ chối, lấy giá trị đầu, lấy giá trị cuối hoặc xử lý cả hai. Vì vậy, “XML parse thành công” chưa chứng minh dữ liệu không tác động đến cấu trúc. Việc thử ký tự phân cách và chèn thẻ là những cách kiểm tra XML injection được mô tả trong [OWASP Web Security Testing Guide](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/07-Input_Validation_Testing/07-Testing_for_XML_Injection/).
+This document may still be syntactically parseable. However, it now has an extra status field. Consequences depend on the receiver: reject, take first value, take last value, or process both. Thus, "XML parsed successfully" does not prove data did not affect structure. Testing delimiter characters and tag insertion are XML injection tests described in the [OWASP Web Security Testing Guide](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/07-Input_Validation_Testing/07-Testing_for_XML_Injection/).
 
-Nếu tên hiển thị chứa dấu nháy rồi một thuộc tính mới, phép nối chuỗi còn có thể làm thay đổi tập thuộc tính của phần tử gốc. Vấn đề nằm tại ranh giới giữa dữ liệu và cú pháp, không phụ thuộc việc nguồn dữ liệu là request hiện tại hay bản ghi đã lưu từ nhiều tháng trước.
+If the display name contains a quote followed by a new attribute, string concatenation can also alter the root element's attribute set. The issue sits at the boundary between data and syntax, regardless of whether the data source is a current request or a record stored months ago.
 
-Yêu cầu cũng không được ngầm cho phép lấy trạng thái phê duyệt từ người dùng chỉ vì chuỗi đã được escape. Encoding bảo vệ cấu trúc thông điệp; kiểm soát quyền thay đổi trạng thái vẫn thuộc nghiệp vụ và phân quyền.
+The requirement must also not implicitly allow accepting approval status from users merely because strings are escaped. Encoding protects message structure; controlling state-change permissions remains a business and authorization concern.
 
-## 3. Phải xác định đúng ngữ cảnh đầu ra
+## 3. Must identify the exact output context
 
-### 3.1. Nội dung phần tử và giá trị thuộc tính
+### 3.1. Element content and attribute values
 
-Hai vị trí dữ liệu thông dụng là:
+Two common data positions are:
 
 ```xml
-<note>DỮ LIỆU VĂN BẢN</note>
-<customer displayName="DỮ LIỆU THUỘC TÍNH"/>
+<note>TEXT DATA</note>
+<customer displayName="ATTRIBUTE DATA"/>
 ```
 
-Một bảng đối chiếu giúp phân biệt ký tự nguồn và biểu diễn XML:
+A reference table helps distinguish source characters and XML representations:
 
-| Ký tự dữ liệu | Biểu diễn thường gặp | Ý nghĩa tại vị trí dữ liệu |
+| Data character | Common representation | Significance at data position |
 | --- | --- | --- |
-| `&` | `&amp;` | Không mở một entity reference ngoài ý muốn |
-| `<` | `&lt;` | Không mở thẻ mới |
-| `>` | `&gt;` | Có thể được serializer escape; cần lưu ý chuỗi `]]>` trong character data |
-| `"` | `&quot;` | Bảo vệ dấu phân cách của thuộc tính dùng nháy kép |
-| `'` | `&apos;` | Bảo vệ dấu phân cách của thuộc tính dùng nháy đơn |
+| `&` | `&amp;` | Prevents opening an unintended entity reference |
+| `<` | `&lt;` | Prevents opening a new tag |
+| `>` | `&gt;` | May be escaped by serializer; watch for `]]>` sequence in character data |
+| `"` | `&quot;` | Protects delimiters of double-quoted attributes |
+| `'` | `&apos;` | Protects delimiters of single-quoted attributes |
 
-Không cần ép mọi serializer tạo đúng một cách viết entity. Điều cần nghiệm thu là giá trị nhận lại và cấu trúc tài liệu. Ví dụ, tên người dùng `An & Bình` có thể được xuất thành:
+Do not force every serializer to emit one identical entity spelling. What must be verified is the recovered value and document structure. For example, the username `An & Binh` can be exported as:
 
 ```xml
-<customer displayName="An &amp; Bình"/>
+<customer displayName="An &amp; Binh"/>
 ```
 
-Bên nhận phân tích thuộc tính thành `An & Bình`; chuỗi `&amp;` là biểu diễn trên đường truyền, không phải dữ liệu tên khách hàng cần lưu vào cơ sở dữ liệu.
+The receiver parses the attribute into `An & Binh`; the `&amp;` string is a wire representation, not customer name data to store in a database.
 
-Với Java StAX, `writeCharacters` chịu trách nhiệm escape nội dung văn bản, còn `writeAttribute` xử lý giá trị thuộc tính. API không bảo đảm tự kiểm tra mọi điều kiện well-formedness của đầu vào. Vì vậy, không suy từ việc dùng writer rằng mọi ký tự, tên thẻ hoặc thứ tự lời gọi đều đã hợp lệ. Xem hợp đồng của [XMLStreamWriter trong Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/stream/XMLStreamWriter.html).
+With Java StAX, `writeCharacters` handles escaping text content, while `writeAttribute` handles attribute values. The API does not guarantee automatic checks for every well-formedness condition on inputs. Therefore, do not infer from using a writer that all characters, tag names, or call orders are automatically valid. See the contract of [XMLStreamWriter in Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/stream/XMLStreamWriter.html).
 
-### 3.2. Tên và cấu trúc XML
+### 3.2. XML names and structures
 
-Các vị trí sau không được coi là trường văn bản thông thường:
+The following positions must not be treated as ordinary text fields:
 
-| Vị trí | Chính sách thiết kế trong ví dụ |
+| Position | Design policy in example |
 | --- | --- |
-| Tên phần tử | Hằng số trong mã hoặc ánh xạ từ một tập lựa chọn đã phê duyệt |
-| Tên thuộc tính | Hằng số; không nhận trực tiếp tên từ request |
-| Namespace URI và prefix | Do hợp đồng tích hợp kiểm soát |
-| DOCTYPE, khai báo entity | Không được tạo từ dữ liệu người dùng |
-| Processing instruction | Không dùng để chứa ghi chú hoặc tên khách hàng |
-| Comment | Không dùng làm nơi mang trường nghiệp vụ tùy ý |
-| XML fragment được chèn nguyên dạng | Không chấp nhận qua API vốn chỉ cho phép văn bản |
+| Element name | Constant in code or mapped from an approved choice set |
+| Attribute name | Constant; never accept names directly from requests |
+| Namespace URI and prefix | Controlled by the integration contract |
+| DOCTYPE, entity declarations | Never generated from user data |
+| Processing instructions | Never used to hold notes or customer names |
+| Comments | Never used as carriers for arbitrary business fields |
+| Verbatim XML fragments | Never accepted via APIs intended only for text |
 
-Ví dụ, đổi một chuỗi tùy ý thành tên thẻ bằng `writeStartElement(userInput)` không phải là bảo vệ đầu ra theo ngữ cảnh text. Ngay cả khi tên được tạo hợp lệ về cú pháp, người dùng vẫn có thể chọn một tên làm thay đổi ý nghĩa nghiệp vụ. Nếu cần xuất các loại trường khác nhau, ứng dụng phải ánh xạ enum nội bộ sang tên cố định.
+For example, turning an arbitrary string into a tag name via `writeStartElement(userInput)` is not contextual text output protection. Even when the generated name is syntactically valid, users can choose a name altering business meaning. If different field types must be exported, the application must map internal enums to fixed names.
 
-Một tên như `p:item` còn liên quan tới namespace binding. Không cho người dùng tùy ý lựa chọn prefix rồi coi việc escape giá trị là đủ. Khi namespace có ý nghĩa trong giao thức, tiêu chí nghiệm thu phải đối chiếu cả namespace URI và local name; chỉ nhìn chuỗi prefix không xác định đầy đủ danh tính phần tử.
+A name like `p:item` also involves namespace bindings. Do not allow users to pick prefixes arbitrarily and assume value escaping suffices. When namespaces carry protocol meaning, acceptance criteria must verify both namespace URI and local name; checking only prefix strings does not fully establish element identity.
 
-## 4. Đặc tả yêu cầu có phạm vi và bằng chứng
+## 4. Specifying scoped requirements with evidence
 
-Yêu cầu tốt nêu rõ nguồn dữ liệu, điểm xuất, hành vi bắt buộc và cách chứng minh. Bộ dưới đây dành cho chức năng xuất báo cáo của ví dụ, không phải bộ mã yêu cầu bắt buộc áp dụng nguyên dạng cho mọi dự án.
+Good requirements state data source, output point, mandatory behavior, and proof method. The set below is for the example report export feature, not a mandatory code set applied verbatim to all projects.
 
-| Mã | Yêu cầu | Bằng chứng nghiệm thu dự kiến |
+| ID | Requirement | Expected acceptance evidence |
 | --- | --- | --- |
-| XML-OUT-01 | Mọi giá trị văn bản động trong chức năng xuất phải đi qua API tạo text hoặc attribute của serializer được chọn | Kiểm kê điểm xuất và kiểm thử từng trường động |
-| XML-OUT-02 | Người dùng không được thay đổi tên phần tử, thuộc tính, namespace, DOCTYPE hoặc processing instruction | Kiểm thử dữ liệu có cú pháp XML và đối chiếu cây kết quả |
-| XML-OUT-03 | Báo cáo phải có đúng cấu trúc đã đặc tả; trạng thái xuất phải lấy từ nguồn nghiệp vụ được phép | So sánh tập phần tử, số lần xuất hiện và giá trị trạng thái |
-| XML-OUT-04 | Chuỗi chứa ký tự không hợp lệ cho profile XML 1.0 phải bị từ chối trước khi phát hành báo cáo | Ca kiểm thử ký tự cấm và xác nhận không có artifact thành công |
-| XML-OUT-05 | Dữ liệu Unicode được chấp nhận phải được giữ theo chính sách chuẩn hóa đã công bố | Ca tiếng Việt, ký tự ngoài BMP và đối chiếu sau parse |
-| XML-OUT-06 | Byte đầu ra, XML declaration và metadata truyền tải phải thống nhất UTF-8 | Đọc byte thực tế tại biên HTTP, message hoặc file |
-| XML-OUT-07 | Giá trị được đưa vào serializer là dữ liệu nghiệp vụ, không phải chuỗi đã escape sẵn | Ca chứa `&`, entity dạng chữ và kiểm tra không decode thủ công |
-| XML-OUT-08 | Lỗi validation hoặc serialization không được tạo báo cáo thành công một phần | Kiểm thử đường lỗi, trạng thái tác vụ và khả năng tải artifact |
-| XML-OUT-09 | Phải áp dụng giới hạn đầu vào và đầu ra đã thống nhất với bên nhận | Ca tại biên độ dài và kích thước byte |
+| XML-OUT-01 | All dynamic text values in the export feature must flow through text or attribute APIs of the chosen serializer | Inventory of output points and tests for each dynamic field |
+| XML-OUT-02 | Users must not alter element names, attributes, namespaces, DOCTYPE, or processing instructions | Tests with XML-syntax data and comparison of resulting tree |
+| XML-OUT-03 | Reports must match the specified structure; export status must come from an authorized business source | Compare element set, occurrence counts, and status values |
+| XML-OUT-04 | Strings containing characters disallowed under the XML 1.0 profile must be rejected before issuing a report | Tests with disallowed characters confirming no successful artifact |
+| XML-OUT-05 | Accepted Unicode data must be preserved under the published normalization policy | Vietnamese and non-BMP character tests and post-parse comparison |
+| XML-OUT-06 | Output bytes, XML declaration, and transport metadata must consistently use UTF-8 | Inspect actual bytes at HTTP, message, or file boundaries |
+| XML-OUT-07 | Values passed to the serializer are business data, not pre-escaped strings | Cases with `&`, literal entity-like strings, and checks for no manual decoding |
+| XML-OUT-08 | Validation or serialization errors must not produce a partially successful report | Failure path tests, job status, and artifact download checks |
+| XML-OUT-09 | Input and output limits agreed with the receiver must be enforced | Boundary length and byte size tests |
 
-Nên gắn mỗi yêu cầu với chủ sở hữu. Nhóm nghiệp vụ quyết định trường nào được xuất; nhóm phát triển sở hữu serializer; nhóm tích hợp thống nhất profile XML và charset; nhóm kiểm thử thực hiện ca nghiệm thu. Nếu mọi trách nhiệm chỉ được ghi chung là “đội bảo mật”, yêu cầu dễ thiếu người thực hiện.
+Each requirement should have an owner. The business team decides which fields are exported; the development team owns the serializer; the integration team agrees on XML profile and charset; the testing team executes acceptance cases. Assigning everything broadly to "the security team" risks missing implementation accountability.
 
-Ví dụ diễn đạt chưa đủ rõ:
+Example of an insufficiently clear phrasing:
 
-> Hệ thống phải chống XML injection bằng thư viện an toàn.
+> The system must prevent XML injection using a safe library.
 
-Diễn đạt cụ thể hơn:
+More concrete phrasing:
 
-> Với mọi báo cáo xuất qua chức năng Export Report v1, trường `note` phải được ghi vào một text node của phần tử `note` bằng serializer đã chọn. Dữ liệu chứa thẻ đóng, khai báo entity hoặc chuỗi kết thúc CDATA phải không tạo thêm phần tử hay thuộc tính. Dữ liệu bị cấm theo profile XML 1.0 phải gây lỗi trước khi có artifact tải xuống.
+> For all reports exported through Export Report v1, the `note` field must be written into a text node of the `note` element using the chosen serializer. Data containing closing tags, entity declarations, or CDATA end sequences must not create additional elements or attributes. Characters disallowed by the XML 1.0 profile must fail before any downloadable artifact exists.
 
-Để tránh tuyên bố phạm vi quá rộng, danh mục điểm xuất phải bao gồm cả xuất trực tiếp, tác vụ nền, xuất lại báo cáo cũ và nhánh định dạng dành cho từng đối tác. Một endpoint được bảo vệ không đủ để kết luận toàn bộ module đã đáp ứng yêu cầu.
+To avoid overly broad scope claims, the output-point inventory must include direct exports, background jobs, re-exports of old reports, and partner-specific formatting branches. One protected endpoint does not suffice to conclude the entire module satisfies the requirement.
 
-## 5. Dữ liệu gốc, escaping và ranh giới xử lý
+## 5. Raw data, escaping, and processing boundaries
 
-### 5.1. Một ranh giới tuần tự hóa có trách nhiệm rõ ràng
+### 5.1. A serialization boundary with clear responsibilities
 
-Luồng thiết kế có thể được mô tả như sau:
+The design flow can be described as:
 
 ```text
-Request / dữ liệu đã lưu / phản hồi đối tác
+Request / stored data / partner response
                     |
                     v
-      Validation nghiệp vụ + chính sách Unicode
+    Business validation + Unicode policy
                     |
                     v
-      Mô hình dữ liệu được phép xuất
+      Data model permitted for export
                     |
                     v
-      XML serializer với cấu trúc cố định
+    XML serializer with fixed structure
                     |
                     v
-      Byte UTF-8 + metadata truyền tải phù hợp
+    UTF-8 bytes + matching transport metadata
 ```
 
-Validation xác định dữ liệu có được phép tham gia thao tác hay không. Serializer quyết định cách biểu diễn dữ liệu trong XML. Không chuyển trách nhiệm escaping cho cơ sở dữ liệu hoặc bộ lọc request chung, vì cùng một giá trị có thể còn xuất ra JSON, HTML hay CSV.
+Validation determines whether data is allowed to participate in the operation. The serializer decides how data is represented in XML. Do not push escaping responsibility onto the database or a global request filter, as the same value may also be exported to JSON, HTML, or CSV.
 
-Ví dụ, dữ liệu nghiệp vụ là:
+For example, business data is:
 
 ```text
 A & B
 ```
 
-Nếu một lớp đổi nó thành `A &amp; B`, rồi lớp xuất tiếp tục coi đó là dữ liệu thường, tài liệu có thể chứa:
+If one layer turns it into `A &amp; B`, and then the export layer treats that as ordinary data, the document can contain:
 
 ```xml
 <note>A &amp;amp; B</note>
 ```
 
-Bên nhận đọc thành `A &amp; B`, khác dữ liệu ban đầu. Không sửa lỗi này bằng cách unescape toàn bộ XML sau khi serialize: thao tác đó có thể đưa các ký tự cấu trúc trở lại vị trí đang được bảo vệ.
+The receiver reads `A &amp; B`, differing from the original data. Do not fix this by unescaping the entire XML after serialization: that can reintroduce structural characters into protected positions.
 
-### 5.2. Chuỗi trông giống entity vẫn có thể là dữ liệu hợp lệ
+### 5.2. Entity-like strings can still be valid data
 
-Người dùng có thể thực sự muốn ghi sáu ký tự `&lt;` trong tài liệu hướng dẫn. Với đầu vào đó, kết quả chứa `&amp;lt;` có thể hoàn toàn đúng: sau khi parse, trường văn bản phải vẫn là `&lt;`.
+A user might genuinely want to write the six characters `&lt;` in a guide document. With that input, output containing `&amp;lt;` can be completely right: after parsing, the text field must remain `&lt;`.
 
-Vì vậy, không dùng quy tắc “thấy `&amp;lt;` là double encoding” cho mọi trường hợp. Cần đối chiếu với giá trị nguồn. Phân biệt hai sự kiện:
+Therefore, do not apply a universal rule that "seeing `&amp;lt;` means double encoding." Cross-check against source values. Distinguish two events:
 
-- Hệ thống đã thay đổi dữ liệu nghiệp vụ thành chuỗi escape trước khi tới serializer: thiết kế trách nhiệm có vấn đề.
-- Dữ liệu nghiệp vụ vốn chứa các ký tự tạo thành tên entity: serializer phải giữ đúng dữ liệu đó.
+- The system converted business data into an escaped string before reaching the serializer: flawed responsibility design.
+- Business data originally contained characters spelling an entity name: the serializer must preserve that exact data.
 
-Một yêu cầu có thể ghi: “Tại ranh giới xuất XML, serializer nhận dữ liệu chưa escape cho XML; bộ xử lý sau serializer không thực hiện unescape hoặc thay thế chuỗi để khôi phục markup.” Điều này rõ hơn việc yêu cầu một hàm escape có tính idempotent, vì escaping thông thường không có hợp đồng đó.
+A requirement can state: "At the XML export boundary, the serializer receives unescaped-for-XML data; post-serializer processors perform no unescaping or string replacement to restore markup." This is clearer than requiring an escape function to be idempotent, since standard escaping does not carry that contract.
 
-## 6. Ví dụ Java: dựng cấu trúc bằng StAX
+## 6. Java example: building structure with StAX
 
-Đoạn mã sau minh họa một serializer nhỏ cho Java 17 trở lên. Nó giữ tên cấu trúc cố định, kiểm tra ký tự đầu vào và chỉ trả byte sau khi tạo xong tài liệu trong bộ nhớ. Hai giới hạn theo code point là ví dụ hợp đồng của chức năng, không phải giới hạn của XML.
+The snippet below illustrates a small serializer for Java 17 or later. It keeps structural names fixed, validates input characters, and returns bytes only after completing the document in memory. The two code-point limits are functional contract examples, not XML limits.
 
-Trong profile minh họa, tên hiển thị không nhận tab hoặc ký tự xuống dòng. Ghi chú cho phép nhiều dòng nhưng chuẩn hóa CRLF/CR thành LF trước khi xuất. Chính sách này giúp việc đối chiếu sau parse không phụ thuộc cách mỗi bên xử lý xuống dòng của chuỗi nguồn.
+In the illustrative profile, display names disallow tabs and line breaks. Notes allow multiline text but normalize CRLF/CR to LF before export. This policy ensures post-parse comparison does not depend on how each side handles source line endings.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -221,7 +221,7 @@ public final class ReportXmlWriter {
                     "customerDisplayName must be a single-line value");
         }
 
-        // Kiểm tra đầu vào gốc trước khi chuẩn hóa theo hợp đồng.
+        // Validate original input before normalizing per contract.
         String rawNote = requireXml10(report.note(), "note", 2_000);
         String note = rawNote.replace("\r\n", "\n").replace('\r', '\n');
 
@@ -257,8 +257,8 @@ public final class ReportXmlWriter {
             String value, String field, int maxCodePoints) {
         Objects.requireNonNull(value, field);
 
-        // Mỗi code point cần ít nhất một UTF-16 code unit.
-        // Chặn sớm chuỗi chắc chắn quá dài trước khi quét nội dung.
+        // Each code point needs at least one UTF-16 code unit.
+        // Reject clearly oversized strings early before scanning content.
         if (value.length() > 2 * maxCodePoints) {
             throw new IllegalArgumentException(field + " is too long");
         }
@@ -287,198 +287,198 @@ public final class ReportXmlWriter {
 }
 ```
 
-Các nhánh tạo XML đều truyền dữ liệu vào `writeCharacters` hoặc `writeAttribute`, không vào API tạo tên thẻ hoặc khai báo DTD. Phần `approvalStatus` cố định chỉ để làm rõ ranh giới tin cậy của ví dụ; trong ứng dụng thực tế, nó phải lấy từ trạng thái nghiệp vụ có nguồn và quyền thay đổi rõ ràng.
+All XML-creating branches pass data to `writeCharacters` or `writeAttribute`, never to tag-name or DTD-declaration APIs. The fixed `approvalStatus` only clarifies the example's trust boundary; in real applications, it must come from business state with clear provenance and modification permissions.
 
-Một số điểm cần đưa vào thiết kế khi sử dụng mẫu này:
+Design points to include when using this pattern:
 
-- Nếu `null` có ý nghĩa khác chuỗi rỗng, hợp đồng phải quy định bỏ phần tử, dùng giá trị mặc định hay báo lỗi. Ví dụ hiện tại từ chối `null`.
-- `isXml10Character` kiểm tra phạm vi ký tự XML 1.0; không kiểm tra tính hợp lệ nghiệp vụ của tên khách hàng hay nội dung ghi chú.
-- Surrogate đơn lẻ trong Java `String` không đi qua điều kiện kiểm tra. Một cặp surrogate hợp lệ đại diện cho ký tự ngoài BMP vẫn có thể được chấp nhận.
-- Không trả hoặc ghi `output` ra response trước khi `serialize` kết thúc thành công.
-- Lớp HTTP cần ánh xạ lỗi phù hợp, giới hạn request trước khi cấp phát chuỗi lớn và áp dụng giới hạn byte đầu ra. Giới hạn code point trong hàm không thay thế toàn bộ các giới hạn đó.
+- If `null` differs in meaning from an empty string, the contract must specify whether to omit the element, use a default value, or raise an error. The current example rejects `null`.
+- `isXml10Character` checks the XML 1.0 character range; it does not check business validity of customer names or note content.
+- Lone surrogates in a Java `String` do not pass the check condition. A valid surrogate pair representing a non-BMP character is still accepted.
+- Do not return or write `output` to the response before `serialize` completes successfully.
+- The HTTP layer must map errors appropriately, limit request size before allocating large strings, and apply output byte limits. Code-point limits in the function do not replace those overall limits.
 
-Các phạm vi ký tự trong hàm theo profile [XML 1.0, mục Characters](https://www.w3.org/TR/xml/#charsets). XML 1.1 có hợp đồng khác; không thay declaration thành `1.1` để né một ca lỗi mà chưa thống nhất với bên nhận.
+Character ranges in the function follow the [XML 1.0 Characters section](https://www.w3.org/TR/xml/#charsets). XML 1.1 has a different contract; do not change the declaration to `1.1` to dodge a failing case without agreement from the receiver.
 
-Đây là ví dụ triển khai để đọc và đối chiếu yêu cầu. Khi tích hợp vào sản phẩm, cần kiểm chứng bằng provider XML và môi trường chạy thực tế, đặc biệt nếu dependency có thể thay đổi implementation của factory.
+This is an implementation example for reading and cross-checking requirements. When integrating into production, verify against the actual XML provider and runtime environment, especially if dependencies can swap factory implementations.
 
-## 7. Ký tự cấm, CDATA và các vị trí dễ nhầm
+## 7. Disallowed characters, CDATA, and confusing positions
 
-### 7.1. Ký tự cấm không được cứu bằng numeric reference
+### 7.1. Disallowed characters cannot be rescued by numeric references
 
-Một lỗi thiết kế phổ biến là cho rằng mọi giá trị Unicode đều có thể chuyển thành `&#...;`. Với profile XML 1.0, NUL không hợp lệ; viết `&#0;` không biến nó thành dữ liệu được phép. Hợp đồng cần chọn hành vi rõ ràng: từ chối hoặc chuyển đổi có kiểm soát, thay vì để thư viện âm thầm loại ký tự.
+A common design mistake is assuming any Unicode value can be turned into `&#...;`. Under the XML 1.0 profile, NUL is invalid; writing `&#0;` does not make it permitted data. The contract must choose explicit behavior: reject or perform controlled conversion, rather than letting libraries silently drop characters.
 
-Trong báo cáo nghiệp vụ, từ chối thường dễ kiểm toán hơn việc mất dữ liệu mà không thông báo. Nếu cần thay thế một ký tự vì yêu cầu tương thích, phải chỉ rõ ký tự thay thế, tác động đến đối chiếu và cách người dùng nhận biết. Không ghi chung “làm sạch dữ liệu” rồi để từng dịch vụ tự chọn.
+In business reporting, rejection is usually easier to audit than silent data loss. If a character must be replaced for compatibility, specify the replacement character, reconciliation impact, and how users are notified. Do not write vaguely "sanitize data" and let each service choose independently.
 
-### 7.2. CDATA không phải đường tắt bảo mật
+### 7.2. CDATA is not a security shortcut
 
-CDATA có dấu kết thúc `]]>`. Bọc nguyên chuỗi người dùng bằng dấu mở và đóng CDATA sẽ hỏng khi dữ liệu chứa dấu kết thúc đó. Các quy tắc về CDATA được mô tả tại [W3C XML 1.0, CDATA Sections](https://www.w3.org/TR/xml/#sec-cdata-sect).
+CDATA has the closing delimiter `]]>`. Wrapping raw user strings in CDATA opening and closing markers breaks when data contains that closing sequence. Rules for CDATA are described in [W3C XML 1.0, CDATA Sections](https://www.w3.org/TR/xml/#sec-cdata-sect).
 
-Ví dụ ghép chuỗi cần tránh:
+Concatenation example to avoid:
 
 ```java
 String xml = "<note><![CDATA[" + note + "]]></note>";
 ```
 
-Nếu yêu cầu chỉ là vận chuyển văn bản, `writeCharacters(note)` đơn giản hơn. Nếu một giao thức thật sự yêu cầu CDATA, cần dùng implementation có hành vi đã kiểm chứng đối với `]]>` và kiểm tra giá trị sau parse. Không giả định mọi lệnh `writeCData` tự chia section hoặc từ chối nội dung giống nhau.
+If the requirement is simply transporting text, `writeCharacters(note)` is simpler. If a protocol genuinely mandates CDATA, use an implementation with verified behavior on `]]>` and inspect post-parse values. Do not assume every `writeCData` call splits sections or rejects content identically.
 
-Không nên đặt yêu cầu rằng chuỗi `]]>` phải bị cấm trong mọi ghi chú. Đây có thể là nội dung hợp lệ của một tài liệu kỹ thuật; hệ thống cần giữ nó như text bằng cách tuần tự hóa phù hợp.
+Do not impose a requirement banning `]]>` in all notes. That can be valid technical document content; the system should preserve it as text through proper serialization.
 
-### 7.3. Comment và processing instruction
+### 7.3. Comments and processing instructions
 
-Ghi chú nghiệp vụ nên nằm trong phần tử dữ liệu, không trong comment hoặc processing instruction. Hai vị trí đó có cú pháp và ý nghĩa riêng; dùng hàm escape text cho chúng không tạo ra một hợp đồng an toàn tương đương.
+Business notes belong inside data elements, not inside comments or processing instructions. Those two positions have special syntax and semantics; using a text-escaping function for them does not yield an equivalent safety contract.
 
-Chẳng hạn, đẩy nội dung người dùng vào processing instruction khai báo stylesheet có thể liên quan đến việc lựa chọn tài nguyên được tải hoặc cách trình bày tài liệu. Chính sách của ví dụ loại bỏ nhu cầu đó: serializer không nhận các chỉ thị do người dùng cung cấp. Nếu sản phẩm có tính năng riêng cho stylesheet hoặc XML template, phải có mô hình đe dọa và yêu cầu riêng cho tính năng đó.
+For instance, pushing user content into a processing instruction declaring a stylesheet can relate to which resources are loaded or how a document renders. The example's policy eliminates that need: the serializer accepts no user-supplied directives. If a product has dedicated features for stylesheets or XML templates, it must have its own threat model and requirements.
 
-## 8. Tính toàn vẹn dữ liệu và character encoding
+## 8. Data integrity and character encoding
 
-### 8.1. Hợp đồng Unicode phải đủ cụ thể
+### 8.1. Unicode contracts must be sufficiently concrete
 
-Với văn bản nhiều dòng, yêu cầu “giữ nguyên đầu vào” cần định nghĩa giữ nguyên ở lớp nào. Một chuỗi nguồn có CRLF có thể không giữ cùng biểu diễn sau vòng serialize/parse thông thường. Thuộc tính cũng không nên được chọn cho dữ liệu mà khoảng trắng chính xác có ý nghĩa nhưng hợp đồng chưa quy định cách bảo toàn.
+For multiline text, "preserve input" needs to define at which layer preservation applies. A source string with CRLF may not retain identical representation across a typical serialize/parse cycle. Attributes should also not be chosen for data where exact whitespace matters unless the contract defines preservation behavior.
 
-Trong ví dụ Java:
+In the Java example:
 
-- `customerDisplayName` là một dòng và không chứa tab.
-- `note` nhận văn bản nhiều dòng, chuẩn hóa xuống dòng thành LF.
-- Các ký tự còn lại được đối chiếu theo chuỗi Unicode sau chính sách trên.
+- `customerDisplayName` is single-line and contains no tabs.
+- `note` accepts multiline text, normalizing line endings to LF.
+- Remaining characters are compared against Unicode strings under that policy.
 
-Nếu hợp đồng cần bảo toàn chính xác một dãy byte, chẳng hạn tệp đính kèm, hãy đặc tả một trường nhị phân với encoding như Base64, giới hạn byte và cách giải mã tương ứng. Base64 ở đây là định dạng vận chuyển, không cấp quyền tin cậy cho nội dung sau giải mã và không thay thế mã hóa bảo mật.
+If the contract needs exact preservation of a byte sequence, such as an attachment, specify a binary field with an encoding like Base64, byte limits, and corresponding decoding. Base64 here is a transport format; it grants no trust to decoded content and does not replace cryptographic encryption.
 
-Chữ tiếng Việt có thể được biểu diễn theo nhiều chuỗi code point. Không tự ý áp dụng NFC/NFD tại serializer nếu hợp đồng chưa cho phép; thay đổi chuẩn hóa có thể tác động đến đối chiếu, chữ ký hoặc định danh. Nếu có chuẩn hóa, phải thực hiện tại một vị trí được xác định và đưa nó vào expected value của kiểm thử.
+Vietnamese characters can be represented by multiple code-point sequences. Do not arbitrarily apply NFC/NFD in the serializer unless permitted by contract; changing normalization can affect matching, signatures, or identifiers. If normalization occurs, perform it at a defined step and reflect it in test expected values.
 
-### 8.2. Byte, declaration và metadata truyền tải
+### 8.2. Bytes, declarations, and transport metadata
 
-Ví dụ đầu ra HTTP có thể dùng:
+HTTP output example may use:
 
 ```http
 Content-Type: application/xml; charset=UTF-8
 ```
 
-với byte được tạo bằng UTF-8 và declaration tương ứng:
+with bytes produced in UTF-8 and the matching declaration:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 ```
 
-Đây là một hợp đồng nhất quán cho ví dụ. Với SOAP hoặc một định dạng chuyên biệt, media type phải theo giao thức tương ứng; không áp dụng cứng `application/xml` cho mọi thông điệp có XML bên trong.
+This is a consistent contract for the example. For SOAP or a specialized format, media type must follow the corresponding protocol; do not hardcode `application/xml` for all messages containing XML.
 
-Nếu dùng `StringWriter`, declaration chỉ là văn bản trong chuỗi, chưa quyết định cách chuỗi được chuyển thành byte sau đó. Vì vậy, cần xác minh điểm thực sự ghi ra stream hoặc gửi qua message broker. Một bước `getBytes()` không chỉ định charset, hoặc một lớp trung gian tái encode sai, có thể phá vỡ hợp đồng dù serializer ban đầu đúng.
+If using `StringWriter`, the declaration is merely text inside a string and does not yet determine how the string becomes bytes afterward. Therefore, verify the actual point writing to a stream or sending through a message broker. An unspecified-charset `getBytes()` call, or an intermediate layer re-encoding incorrectly, can break the contract even when the initial serializer was right.
 
-Giới hạn dung lượng cũng phải ghi đơn vị rõ ràng. Hai nghìn code point không bằng hai nghìn byte UTF-8. Một biểu diễn chứa nhiều entity có thể dài hơn dữ liệu nguồn. Yêu cầu vận hành nên đặt cả giới hạn trường, tổng số bản ghi và tổng byte artifact thay vì dựa vào một con số “độ dài” không có đơn vị.
+Capacity limits must also state units clearly. Two thousand code points do not equal two thousand UTF-8 bytes. A representation containing many entities can be longer than source data. Operational requirements should bound field sizes, total record counts, and total artifact bytes instead of relying on a unitless "length" number.
 
-## 9. Những rủi ro XML encoding không tự giải quyết
+## 9. Risks XML encoding does not solve by itself
 
-### 9.1. XML injection và XXE là hai ranh giới khác nhau
+### 9.1. XML injection and XXE are two different boundaries
 
-Trong bài này, serializer ngăn dữ liệu văn bản trở thành cấu trúc do ứng dụng xuất ra. Khi hệ thống tiếp nhận một tài liệu XML hoàn chỉnh, parser còn có thể xử lý DTD, external entity hoặc tài nguyên bên ngoài. Đây là phạm vi khác.
+In this lesson, the serializer prevents text data from becoming structure emitted by the application. When the system ingests a complete XML document, the parser may also process DTDs, external entities, or external resources. That is a different scope.
 
-Yêu cầu nhập XML phải kiểm soát DTD, external entity, external resource và giới hạn tài nguyên theo parser cụ thể. Không giả định chức năng xuất đã escape đúng thì mọi chức năng nhập cũng an toàn. [OWASP XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html) hướng dẫn tắt DTD khi có thể, chặn truy cập ngoài và coi cấu hình bảo mật không được hỗ trợ là lỗi cấu hình.
+XML input requirements must control DTDs, external entities, external resources, and resource limits per specific parser. Do not assume that because export escapes properly, all import features are safe. The [OWASP XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html) advises disabling DTDs when possible, blocking external access, and treating unsupported security settings as misconfiguration.
 
-Hàm kiểm thử dùng để đọc lại XML cũng cần cấu hình parser an toàn. Không tạo một lỗ hổng tại công cụ kiểm thử hoặc tác vụ kiểm tra artifact chỉ vì tài liệu được gọi là “do hệ thống sinh ra”.
+Test helpers that re-read XML must also configure parsers safely. Do not introduce a vulnerability in test tools or artifact-inspection jobs merely because the document is labeled "system-generated."
 
-### 9.2. XPath, schema và nghiệp vụ
+### 9.2. XPath, schemas, and business logic
 
-XML escaping không phải XPath parameterization. Nếu một giá trị được lấy ra từ XML rồi nối vào biểu thức XPath, đó là một điểm sử dụng mới cần bảo vệ riêng. Tương tự, một URL nằm trong thuộc tính vẫn có thể trỏ tới đích không được phép dù thuộc tính đã được escape chính xác.
+XML escaping is not XPath parameterization. If a value is extracted from XML and concatenated into an XPath expression, that is a new usage point needing separate protection. Likewise, a URL inside an attribute can still point to a disallowed target even when the attribute was escaped properly.
 
-Schema validation có thể kiểm tra cấu trúc, số lượng và kiểu dữ liệu theo schema được chọn. Nó không tự chứng minh người xuất có quyền xem báo cáo, số tài khoản thuộc về ai hoặc trạng thái phê duyệt là hợp lệ. Schema của hợp đồng cũng không nên được tải tùy ý từ địa chỉ do người dùng cung cấp; cấu hình validation cần kiểm soát nguồn tài nguyên. Các rủi ro về schema và tài nguyên XML được trình bày trong [OWASP XML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_Security_Cheat_Sheet.html).
+Schema validation can check structure, cardinality, and data types against a chosen schema. It does not prove the exporter is authorized to view the report, whom an account number belongs to, or that approval status is legitimate. Contract schemas should also not be loaded arbitrarily from user-supplied addresses; validation configuration must control resource origins. XML schema and resource risks are covered in the [OWASP XML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_Security_Cheat_Sheet.html).
 
-### 9.3. Tái sử dụng dữ liệu XML trong trình duyệt
+### 9.3. Reusing XML data in the browser
 
-Sau khi parser đọc một text node, giá trị như `<script>...</script>` lại là chuỗi văn bản bình thường. Nếu giao diện lấy chuỗi đó gán vào `innerHTML`, nó đi vào một ngữ cảnh mới. Escaping đã thực hiện trên đường truyền XML không bảo vệ lần sử dụng HTML này.
+After a parser reads a text node, a value like `<script>...</script>` becomes an ordinary text string again. If the UI takes that string and assigns it to `innerHTML`, it enters a new context. Escaping performed on the XML wire does not protect this HTML usage.
 
-SVG và XHTML còn có thể mang ngữ nghĩa chủ động trong môi trường trình duyệt. Một tài liệu XML well-formed không đồng nghĩa một tài liệu phù hợp để nhúng hoặc thực thi. Với nội dung văn bản trên giao diện, chọn API hiển thị text và áp dụng bảo vệ theo ngữ cảnh đích. Nguyên tắc dùng safe sink và bảo vệ theo ngữ cảnh được giải thích trong [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html).
+SVG and XHTML can also carry active semantics in browser environments. A well-formed XML document is not synonymous with a document safe to embed or execute. For text content in UIs, choose text display APIs and apply target-context protection. Safe sink principles and contextual protection are explained in the [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html).
 
-### 9.4. Chữ ký và bảo mật đường truyền
+### 9.4. Signatures and transport security
 
-Escaping không mã hóa bí mật và không xác thực người gửi. Nếu báo cáo chứa dữ liệu nhạy cảm, vẫn cần phân quyền, bảo vệ đường truyền, chính sách lưu artifact và thời hạn tải xuống.
+Escaping does not encrypt secrets and does not authenticate senders. If reports contain sensitive data, authorization, transport security, artifact retention policies, and download expirations are still required.
 
-Nếu dùng XML Signature, việc chọn chính xác phần được ký và phần được xử lý là một yêu cầu riêng. Không unescape, pretty-print hoặc chỉnh chuỗi sau bước ký rồi mặc định chữ ký vẫn có ý nghĩa như trước. Bộ yêu cầu về chữ ký cần nêu rõ phạm vi dữ liệu, quy trình xác minh và hành vi khi thất bại; nó không được thay bằng yêu cầu “escape XML”.
+If using XML Signature, selecting the exact signed and processed parts is a separate requirement. Do not unescape, pretty-print, or alter strings after signing and assume the signature retains its prior meaning. Signature requirements must state data scope, verification flow, and failure behavior; they must not be replaced by "escape XML."
 
-## 10. Thiết kế tiêu chí nghiệm thu
+## 10. Designing acceptance criteria
 
-Các ca dưới đây mô tả kế hoạch nghiệm thu cho chức năng minh họa. Chúng không phải tuyên bố rằng một hệ thống thực tế đã được kiểm thử.
+The cases below describe an acceptance plan for the illustrative feature. They are not a claim that a real system has been tested.
 
-| Trường hợp | Dữ liệu đại diện | Kết quả cần quan sát |
+| Case | Representative data | Observable outcome |
 | --- | --- | --- |
-| Văn bản thông thường | `Công ty An Bình` | Giữ đúng giá trị sau parse |
-| Ký tự cú pháp | `A & B < C > D` | Là dữ liệu của đúng một trường, không thêm node |
-| Dấu nháy trong thuộc tính | `An "Bình" 'Minh'` | Không phát sinh thuộc tính mới |
-| Chèn phần tử nghiệp vụ | `</note><approvalStatus>APPROVED</approvalStatus><note>` | Chỉ là text; có đúng một phần tử trạng thái do dịch vụ tạo |
-| Chuỗi giống entity | `&lt;`, `&#65;`, `&unknown;` | Giữ đúng chuỗi người dùng đã nhập, không decode tùy ý |
-| Chuỗi kết thúc CDATA | `trước ]]> sau` | Được vận chuyển như text hợp lệ |
-| Unicode ngoài BMP | Một emoji hợp lệ | Không mất ký tự hoặc tách hỏng surrogate pair |
-| Ký tự không được phép | NUL hoặc surrogate đơn lẻ | Từ chối trước khi có artifact thành công |
-| Nhiều dòng | CRLF, CR và LF trong ghi chú | Kết quả theo chính sách chuẩn hóa LF |
-| Độ dài biên | 120/121 code point cho tên; 2.000/2.001 cho ghi chú | Chấp nhận hoặc từ chối theo đúng giới hạn đã đặc tả |
-| Lỗi trong đường xuất | Serializer hoặc nơi lưu artifact lỗi | Không có response/tác vụ thành công với tệp thiếu |
-| Truyền qua kênh thực tế | Văn bản tiếng Việt và ký tự nhiều byte | Byte và metadata đúng UTF-8 sau mọi lớp trung gian |
+| Ordinary text | `An Binh Company` | Exact value preserved after parse |
+| Syntax characters | `A & B < C > D` | Remains data of a single field, adds no nodes |
+| Quotes in attribute | `An "Binh" 'Minh'` | Spawns no new attributes |
+| Business element insertion | `</note><approvalStatus>APPROVED</approvalStatus><note>` | Remains text only; exactly one service-created status element |
+| Entity-like strings | `&lt;`, `&#65;`, `&unknown;` | Preserves exact user-entered string, no arbitrary decoding |
+| CDATA closing sequence | `before ]]> after` | Transported as valid text |
+| Non-BMP Unicode | A valid emoji | No character loss or broken surrogate pairs |
+| Disallowed characters | NUL or lone surrogate | Rejected before a successful artifact exists |
+| Multiline | CRLF, CR, and LF in note | Output matches LF normalization policy |
+| Boundary lengths | 120/121 code points for name; 2,000/2,001 for note | Accepted or rejected strictly per specified limits |
+| Export path failure | Serializer or artifact storage fails | No success response/job with missing or incomplete file |
+| Real channel transmission | Vietnamese text and multibyte characters | Bytes and metadata accurate UTF-8 across all intermediaries |
 
-### 10.1. Kiểm tra cấu trúc thay vì chỉ tìm chuỗi
+### 10.1. Structural checks instead of string searches alone
 
-Một ca kiểm tra không nên chỉ tìm `&lt;` trong kết quả. Cách đó có thể bỏ sót một đường xuất khác hoặc đánh trượt một cách tuần tự hóa hợp lệ bằng character reference.
+A test case should not just search for `&lt;` in output. That can miss another export path or falsely fail valid character-reference serialization.
 
-Với ví dụ báo cáo, tiêu chí mạnh hơn là:
+For the report example, stronger criteria are:
 
-1. Parse byte kết quả bằng parser đã cấu hình an toàn.
-2. Xác nhận đúng phần tử gốc và namespace của hợp đồng.
-3. Xác nhận tập thuộc tính của gốc chỉ có các thuộc tính được phép.
-4. Xác nhận đúng một `note`, đúng một `approvalStatus`, và không có phần tử ngoài hợp đồng.
-5. Xác nhận `note` không có phần tử con do dữ liệu đầu vào tạo ra.
-6. Đối chiếu giá trị text/attribute sau parse với dữ liệu sau chính sách Unicode và xuống dòng.
-7. Xác nhận giá trị trạng thái xuất phát từ nguồn nghiệp vụ mong đợi.
+1. Parse resulting bytes using a securely configured parser.
+2. Confirm exact root element and contract namespace.
+3. Confirm root's attribute set contains only permitted attributes.
+4. Confirm exactly one `note`, exactly one `approvalStatus`, and no out-of-contract elements.
+5. Confirm `note` contains no child elements created from input data.
+6. Compare post-parse text/attribute values against data under Unicode and line-ending policies.
+7. Confirm status value originates from the expected business source.
 
-Cần kiểm tra quan hệ cha–con và namespace, không chỉ đếm mọi thẻ trùng tên trên toàn tài liệu. Với profile có namespace, một phần tử cùng local name nhưng namespace khác không được coi là phần tử hợp lệ của hợp đồng.
+Inspect parent–child relationships and namespaces rather than merely counting same-named tags document-wide. In namespace-aware profiles, an element with the same local name but a different namespace must not count as a valid contract element.
 
-### 10.2. Thuộc tính bất biến cho kiểm thử sinh dữ liệu
+### 10.2. Invariants for generative testing
 
-Có thể bổ sung kiểm thử sinh nhiều chuỗi Unicode trong phạm vi được phép. Một bất biến hữu ích là:
+Property-based tests generating diverse Unicode strings within allowed bounds can be added. A useful invariant is:
 
 ```text
 parse(serialize(report)).note == normalizeLineEndings(report.note)
 ```
 
-với điều kiện đầu vào thỏa giới hạn và profile ký tự. Đồng thời, số lượng và danh tính các phần tử/thuộc tính được phép phải giữ nguyên. Đối với tên hiển thị, expected value là chuỗi đã được chấp nhận theo chính sách một dòng.
+provided inputs satisfy limits and the character profile. Simultaneously, the counts and identities of permitted elements/attributes must remain unchanged. For display name, the expected value is the string accepted under the single-line policy.
 
-Bất biến cần đi kèm kiểm thử âm cho đầu vào bị cấm; nếu bộ sinh chỉ tạo ký tự hợp lệ thì không thể chứng minh đường từ chối hoạt động. Kiểm thử vòng serialize/parse cũng không thay thế ca tích hợp với đối tác, vì bên nhận có thể áp dụng quy tắc riêng hoặc kỳ vọng khác về namespace, khoảng trắng và giới hạn.
+Invariants must be paired with negative tests for disallowed inputs; if generators only emit valid characters, they cannot prove rejection paths work. Serialize/parse round-trip tests also do not replace partner integration tests, as receivers may apply custom rules or differing expectations on namespaces, whitespace, and limits.
 
-### 10.3. Bằng chứng phục vụ truy vết yêu cầu
+### 10.3. Evidence for requirement traceability
 
-Với mỗi mã yêu cầu, lưu được tên ca kiểm thử, phiên bản serializer/provider, kết quả quan sát và phạm vi chức năng đã kiểm. Những thông tin này cho phép xác định việc nâng JDK hoặc đổi XML library có đòi hỏi chạy lại ca liên quan hay không.
+For each requirement ID, record test case names, serializer/provider versions, observed results, and tested functional scope. This lets teams determine whether upgrading the JDK or swapping XML libraries requires re-running related cases.
 
-Tỷ lệ “100% ca kiểm thử đã chạy thành công” chỉ có ý nghĩa đối với tập ca đã xác định. Nó không tự chứng minh mọi điểm xuất đều được bao phủ. Vì vậy, phải có danh mục điểm xuất để liên kết XML-OUT-01 với thực tế triển khai, tránh biến một tỷ lệ đẹp thành bằng chứng quá mức.
+A "100% of executed test cases passed" rate is meaningful only relative to the defined suite. It does not prove every output point is covered. Therefore, maintain an output-point inventory linking XML-OUT-01 to actual implementation to avoid turning a nice ratio into an overstated claim.
 
-## 11. Lỗi, dung lượng và artifact xuất một phần
+## 11. Failures, capacity, and partial export artifacts
 
-Gửi trực tiếp XML ra HTTP stream có ưu điểm ít tốn bộ nhớ, nhưng nếu lỗi xuất hiện sau khi response đã bắt đầu thì khó đổi sang một phản hồi lỗi nguyên vẹn. Yêu cầu an toàn cần lựa chọn theo kích thước tài liệu và cơ chế vận hành.
+Streaming XML directly to an HTTP stream saves memory, but if an error occurs after the response has begun, switching to an intact error response is difficult. Safety requirements must choose based on document size and operational mechanics.
 
-Với tài liệu nhỏ như ví dụ, tạo hoàn chỉnh trong bộ nhớ trước khi phát hành là một lựa chọn. Với tác vụ xuất lớn, có thể ghi vào artifact tạm có kiểm soát, chỉ chuyển trạng thái “sẵn sàng tải” khi serialization và lưu trữ hoàn tất. Không để người dùng tải tệp đang ghi rồi mặc định đó là báo cáo thành công.
+For small documents like the example, building completely in memory before publishing is an option. For large export jobs, write to a controlled temporary artifact and flip status to "ready for download" only after serialization and storage finish. Never let users download an in-progress file and assume it is a successful report.
 
-Một hợp đồng lỗi nên trả lời rõ:
+An error contract must clearly answer:
 
-- Ai nhận được lỗi và mã lỗi nào phân biệt dữ liệu không hợp lệ với sự cố hệ thống?
-- Có tồn tại đường dẫn tải xuống hoặc bản ghi thành công sau thất bại không?
-- Tác vụ có được retry không, và retry có tạo artifact trùng hay dùng nhầm dữ liệu cũ không?
-- Artifact tạm được thu hồi theo thời hạn nào và ai có quyền truy cập?
+- Who receives the error and which error codes distinguish invalid data from system failure?
+- Does any download link or success record exist after failure?
+- Can jobs be retried, and do retries create duplicate artifacts or reuse stale data?
+- Under what retention window are temporary artifacts purged and who has access?
 
-Thông điệp lỗi không cần chứa nguyên chuỗi ghi chú hoặc toàn bộ XML. Có thể ghi mã yêu cầu, tên trường, loại lỗi và định danh tác vụ theo chính sách logging. Việc log cả payload nhạy cảm chỉ để chẩn đoán encoding có thể tạo thêm một điểm lộ dữ liệu hoặc một ngữ cảnh đầu ra cần bảo vệ.
+Error messages do not need to echo raw note strings or entire XML documents. Request IDs, field names, error types, and job IDs can be recorded per logging policy. Logging entire sensitive payloads solely to diagnose encoding can create another data leak or output context requiring protection.
 
-Các giới hạn nên được áp dụng ở nhiều lớp phù hợp: request size trước khi xử lý, độ dài trường trong mô hình, số bản ghi trong báo cáo và tổng byte tại đầu ra. Nếu một giới hạn bị vượt, phải kết thúc tác vụ theo đường lỗi đã quy định; không cắt chuỗi XML ở một số byte tùy ý vì có thể làm hỏng cả ký tự UTF-8 lẫn cấu trúc tài liệu.
+Limits should apply at appropriate layers: request size before processing, field lengths in models, record counts in reports, and total output bytes. When a limit is exceeded, terminate the job via the defined error path; never truncate an XML string at an arbitrary byte offset, as doing so can break both UTF-8 characters and document structure.
 
-## 12. Cách dùng bài học khi thiết kế yêu cầu
+## 12. Using this lesson in requirements design
 
-Khi phân tích một chức năng xuất XML, bắt đầu từ dữ liệu và người nhận: trường nào có nguồn bên ngoài, trường nào do hệ thống quyết định, người nhận dùng chúng để hiển thị hay ra quyết định nghiệp vụ. Sau đó xác định đúng vị trí dữ liệu, serializer và profile XML; viết tiêu chí nghiệm thu cho cả cấu trúc, giá trị và đường lỗi.
+When analyzing an XML export feature, start with data and recipients: which fields have external sources, which are system-decided, and whether recipients use them for display or business decisions. Then identify exact data positions, serializers, and XML profiles; write acceptance criteria covering structure, values, and failure paths.
 
-Một hồ sơ thiết kế có thể đủ gọn nhưng vẫn truy vết được:
+A design record can be concise yet traceable:
 
 ```text
-Tài sản: tính toàn vẹn báo cáo xuất cho đối tác.
-Đe dọa: ghi chú hoặc tên hiển thị làm phát sinh cấu trúc XML mới.
-Ranh giới: dữ liệu nghiệp vụ -> XML serializer -> kênh truyền.
-Biện pháp: cấu trúc cố định; API text/attribute; profile XML 1.0;
-           byte UTF-8; không unescape sau serialize.
-Kiểm chứng: đối chiếu cây và giá trị sau parse; ca ký tự cấm;
-            ca giới hạn; kiểm tra artifact không hoàn tất.
-Giới hạn: parser đầu vào, phân quyền, XPath và ngữ cảnh trình duyệt
-          có bộ yêu cầu riêng.
+Asset: integrity of reports exported to partners.
+Threat: notes or display names spawn new XML structures.
+Boundary: business data -> XML serializer -> transport channel.
+Controls: fixed structure; text/attribute APIs; XML 1.0 profile;
+          UTF-8 bytes; no unescaping after serialization.
+Verification: compare tree and post-parse values; disallowed-character cases;
+              limit cases; incomplete artifact checks.
+Scope boundaries: input parsers, authorization, XPath, and browser contexts
+                  have separate requirement sets.
 ```
 
-Điểm cốt lõi là bảo toàn quyền kiểm soát cấu trúc thông điệp của ứng dụng, đồng thời vận chuyển đúng dữ liệu mà hợp đồng cho phép. Khi yêu cầu nêu rõ ngữ cảnh, cấu trúc, chính sách Unicode và bằng chứng nghiệm thu, XML encoding trở thành một kiểm soát có thể thiết kế và kiểm chứng, thay vì một nhãn chung gắn vào bất kỳ hàm escape nào.
+The core point is preserving the application's control over message structure while accurately transporting contract-permitted data. When requirements specify context, structure, Unicode policy, and acceptance evidence, XML encoding becomes an engineerable and verifiable control rather than a generic label attached to any escape function.

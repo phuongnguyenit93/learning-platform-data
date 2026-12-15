@@ -1,85 +1,85 @@
-# Quyền được delegated từ user sang client
+# Delegated Permissions From User to Client
 
-Trong OAuth 2.0, **delegated authorization (ủy quyền truy cập theo phạm vi)** cho phép một ứng dụng (**client**) được phép truy cập tài nguyên được bảo vệ của người dùng thông qua **access token**, trong giới hạn mà Authorization Server (AS), người có thẩm quyền và Resource Server (API) chấp nhận. Client không cần thu thập và lưu mật khẩu của người dùng để gọi API bên thứ ba.
+In OAuth 2.0, **delegated authorization** allows an application (**client**) to access a user's protected resources through an **access token**, within boundaries accepted by the Authorization Server (AS), the authorizing party, and the Resource Server (API). The client does not need to collect and store the user's password to call third-party APIs.
 
-Đây là nội dung cốt lõi của phần **Authorization** trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**: nắm đúng mô hình tin cậy và vòng đời token, phân biệt JWT/opaque, access/refresh token, hiểu cách **scope**, **audience**, **claims**, lưu trữ, thu hồi và chống token bị đánh cắp hoặc phát lại ảnh hưởng tới quyền mà client có thể thực sự sử dụng.
+This is core material of the **Authorization** section in the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module: understanding the token trust model and lifecycle, distinguishing JWT/opaque and access/refresh tokens, and understanding how **scope**, **audience**, **claims**, storage, revocation, and preventing stolen or replayed tokens affect what permissions a client can actually exercise.
 
-Một câu hỏi xuyên suốt bài học là: **“Ứng dụng A được phép làm gì với tài nguyên của người dùng B, tại API C, vào thời điểm này?”** Có access token không đồng nghĩa được truy cập mọi dữ liệu; người dùng đồng ý không đồng nghĩa có quyền vượt chính sách của hệ thống.
+A guiding question throughout this lesson is: **"What is application A allowed to do with user B's resources, at API C, at this time?"** Having an access token does not mean accessing all data; user consent does not mean permissions exceeding system policies.
 
-## 1. Delegation là gì và vì sao cần?
+## 1. What Is Delegation and Why Is It Needed?
 
-Giả sử ứng dụng bên thứ ba **ReportReader** cần đọc một số tệp trên dịch vụ **FileBox** để tạo báo cáo. Cách làm cũ, nguy hiểm, là yêu cầu người dùng nhập mật khẩu FileBox trực tiếp vào ReportReader. Khi đó ứng dụng có thể có khả năng sử dụng nhiều quyền hơn cần thiết, mật khẩu khó giới hạn theo API, và việc thu hồi thường phức tạp.
+Suppose a third-party application **ReportReader** needs to read certain files on the **FileBox** service to generate reports. The old, dangerous approach is asking users to type their FileBox password directly into ReportReader. Then the app could exercise far more privileges than needed, passwords are hard to scope per API, and revocation is usually messy.
 
-Với OAuth 2.0, ReportReader chuyển người dùng đến **Authorization Server** của FileBox. Sau khi kiểm tra danh tính và quyền, AS có thể hỏi người dùng có cho ReportReader **đọc tệp** hay không. Nếu yêu cầu được cho phép, ReportReader nhận access token dùng cho FileBox API với phạm vi thích hợp. ReportReader không cần biết mật khẩu FileBox.
+With OAuth 2.0, ReportReader redirects the user to FileBox's **Authorization Server**. After checking identity and permissions, the AS may ask the user whether to allow ReportReader to **read files**. If the request is allowed, ReportReader receives an access token for the FileBox API with appropriate scope. ReportReader never needs to know the FileBox password.
 
-**Một quyền delegated có ba đặc trưng:**
+**A delegated permission has three characteristics:**
 
-1. **Có bên được ủy quyền:** client nhận quyền truy cập trong một grant cụ thể.
-2. **Có giới hạn:** loại thao tác, tài nguyên, người dùng/tenant, audience và thời hạn đều bị ràng buộc bởi chính sách.
-3. **Có thể kết thúc hoặc thay đổi:** token hết hạn, grant bị thu hồi, client bị chặn, người dùng mất quyền hoặc chính sách thay đổi.
+1. **Has a delegated party:** the client receives access rights under a specific grant.
+2. **Has boundaries:** operation types, resources, user/tenant, audience, and lifetime are all constrained by policy.
+3. **Can end or change:** tokens expire, grants get revoked, clients get blocked, users lose permissions, or policies change.
 
-Đừng hiểu delegation là “chuyển toàn bộ quyền của user” hay “client trở thành user”. OAuth 2.0 cấp cho client **khả năng truy cập được giới hạn**; việc định danh người dùng, quyết định quyền và thực thi chính sách vẫn được phân chia giữa các hệ thống tin cậy.
+Do not misunderstand delegation as "transferring all of the user's rights" or "the client becomes the user". OAuth 2.0 grants the client **bounded access capabilities**; identifying the user, deciding permissions, and enforcing policies remain divided among trusted systems.
 
-## 2. Các vai trò trong luồng delegated authorization
+## 2. Roles in a Delegated Authorization Flow
 
-| Thành phần | Trách nhiệm | Không nên mặc định |
+| Component | Responsibility | Must Never Be Assumed |
 |---|---|---|
-| **Resource owner / người có thẩm quyền** | Có quyền cho phép hoặc chịu sự kiểm soát của chính sách cấp quyền truy cập tài nguyên | Bất kỳ người đăng nhập nào cũng có quyền ủy quyền mọi dữ liệu |
-| **End user** | Có thể là resource owner hoặc người sử dụng tài nguyên do tổ chức quản lý | End user luôn có quyền tự cấp scope vượt quyền của tổ chức |
-| **Client** | Ứng dụng muốn sử dụng API được bảo vệ, ví dụ ReportReader | Client được phép toàn bộ quyền của user hoặc có thể tin mình là user |
-| **Authorization Server (AS)** | Xác thực khi cần, quản lý grant, quyết định phát hành và thu hồi token | Consent UI là điều kiện đủ để bỏ qua policy |
-| **Resource Server (RS)** | API giữ dữ liệu, xác minh token và thực thi quyền với từng tài nguyên | JWT có chữ ký hợp lệ thì thao tác nào cũng được |
-| **Browser / user agent** | Điều hướng qua authorization endpoint và callback | Browser tự là nơi tin cậy để giữ mọi bí mật |
+| **Resource owner / authorizing party** | Has authority to grant or is governed by resource access grant policies | Any signed-in person is entitled to delegate any data |
+| **End user** | May be the resource owner or a user of organization-managed resources | End users can always self-grant scopes exceeding org policy |
+| **Client** | Application wanting to use a protected API, e.g., ReportReader | Client gets all user permissions or can claim to be the user |
+| **Authorization Server (AS)** | Authenticates as needed, manages grants, decides token issuance and revocation | Consent UI alone is sufficient to bypass policy |
+| **Resource Server (RS)** | API holding data, verifies tokens, and enforces permissions on each resource | A validly signed JWT permits any operation |
+| **Browser / user agent** | Orchestrates redirects through authorization endpoint and callback | Browser itself is trusted to hold arbitrary secrets |
 
-Trong một doanh nghiệp, quyền được cấp có thể do **admin consent**, cấu hình quản trị hoặc chính sách tổ chức quyết định. Một người dùng thấy màn hình yêu cầu truy cập không mặc nhiên có thể cấp quyền cho dữ liệu ngoài thẩm quyền của họ.
+In an enterprise, granted permissions may be governed by **admin consent**, administrative configuration, or organizational policy. A user seeing a permission prompt cannot implicitly authorize access to data outside their authority.
 
-### Ranh giới tin cậy
+### Trust Boundaries
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / người có thẩm quyền"]
+    U["User / authorizing party"]
     C["Client: ReportReader"]
     AS["Authorization Server"]
     API["Resource Server: FileBox API"]
-    DB[("Tệp và ACL/tenant policy")]
+    DB[("Files and ACL/tenant policy")]
 
-    U -->|"Đăng nhập / cho phép khi cần"| AS
-    C -->|"Yêu cầu authorization grant"| AS
-    AS -->|"Code rồi token có giới hạn"| C
-    C -->|"Access token cho API này"| API
-    API -->|"Kiểm tra quyền từng đối tượng"| DB
-    API -->|"Kết quả được phép"| C
+    U -->|"Sign in / authorize as needed"| AS
+    C -->|"Request authorization grant"| AS
+    AS -->|"Code then bounded token"| C
+    C -->|"Access token for this API"| API
+    API -->|"Check per-object permissions"| DB
+    API -->|"Permitted result"| C
 ~~~
 
-Người dùng không giao mật khẩu cho client; token cấp cho client phải dành cho API cụ thể. API tiếp tục kiểm tra quyền tài nguyên của chủ thể, chứ không coi grant như lệnh mở khóa toàn bộ kho dữ liệu.
+The user never hands their password to the client; tokens issued to the client must target a specific API. The API continues enforcing resource permissions for the subject rather than treating the grant as a skeleton key to the entire data store.
 
-## 3. OAuth delegation khác authentication và impersonation
+## 3. OAuth Delegation Differs From Authentication and Impersonation
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Primary Question | Example |
 |---|---|---|
-| **Authentication** | Ai vừa chứng minh danh tính với ai? | Lan đăng nhập tại AS của FileBox |
-| **Delegated authorization** | Client được phép làm thao tác nào trên tài nguyên nào? | ReportReader được đọc một số tệp của Lan |
-| **Authorization enforcement** | Request hiện tại có đủ quyền hay không? | FileBox API chỉ trả tệp Lan được xem |
-| **Impersonation** | Một thành phần hành động dưới danh nghĩa chủ thể khác theo cơ chế cho phép | Một hệ thống nội bộ có quyền “đăng nhập thay” đã được kiểm soát riêng |
+| **Authentication** | Who just proved their identity to whom? | Lan signs in at FileBox's AS |
+| **Delegated authorization** | Which operations on which resources is the client allowed to perform? | ReportReader can read some of Lan's files |
+| **Authorization enforcement** | Does the current request hold sufficient permissions? | FileBox API only returns files Lan is permitted to view |
+| **Impersonation** | One component acts under another subject's identity via a permitted mechanism | An internal system holding a separately controlled "act-as/login-as" privilege |
 
-OAuth 2.0 là **authorization framework**. Một OAuth access token đơn thuần không nhất thiết là bằng chứng người dùng vừa đăng nhập hoặc cung cấp đầy đủ danh tính user cho client. Khi client cần đăng nhập người dùng và nhận thông tin xác thực chuẩn hóa, **OpenID Connect (OIDC)** bổ sung **ID token** và các quy tắc xác minh riêng.
+OAuth 2.0 is an **authorization framework**. A bare OAuth access token is not necessarily proof that the user just signed in or provides complete user identity info to the client. When a client needs user sign-in and standardized authentication claims, **OpenID Connect (OIDC)** adds an **ID token** and dedicated verification rules.
 
-Cũng cần phân biệt hai tình huống:
+Also distinguish two scenarios:
 
-- **User-delegated access:** ứng dụng truy cập theo một authorization grant gắn với user, theo những ràng buộc đã được cấp. Access token có thể chứa `sub` là user theo profile.
-- **Client credentials:** service tự dùng danh tính và quyền của **chính client** để xin token; không có user đang ủy quyền trong lần cấp token đó. Không được suy diễn có user chỉ từ việc token có chữ ký hợp lệ.
+- **User-delegated access:** the application accesses resources under a user-bound authorization grant, within granted bounds. The access token may contain `sub` representing the user per profile.
+- **Client credentials:** a service uses the **client's own** identity and permissions to obtain a token; no user is delegating during that issuance. Never infer a user exists solely because a token has a valid signature.
 
-## 4. Quyền thực tế là giao của nhiều điều kiện
+## 4. Effective Permissions Are the Intersection of Multiple Conditions
 
-Nhiều hệ thống sai ở chỗ chỉ kiểm tra `scope` hoặc chỉ đọc `sub`. Một quyết định an toàn cần cân nhắc đồng thời:
+Many systems fail by checking only `scope` or reading only `sub`. A safe decision evaluates simultaneously:
 
-- **Quyền nền của user / chủ sở hữu:** người dùng có quyền xem tệp này không?
-- **Quyền client được đăng ký:** client có được xin và dùng grant/scope này không?
-- **Quyền được ủy quyền trong grant:** resource owner/admin đã cho phép loại hành động nào?
-- **Ràng buộc của token:** issuer, audience, scope, loại token, thời hạn, trạng thái thu hồi và sender constraint nếu có.
-- **Chính sách Resource Server:** tenant boundary, ACL, quan hệ sở hữu, phân loại dữ liệu và kiểm soát theo ngữ cảnh.
+- **Baseline user/owner rights:** does the user have permission to view this file?
+- **Registered client rights:** is the client allowed to request and use this grant/scope?
+- **Permissions delegated in the grant:** which action types did the resource owner/admin approve?
+- **Token constraints:** issuer, audience, scope, token type, lifetime, revocation status, and sender constraint if any.
+- **Resource Server policy:** tenant boundary, ACL, ownership relationships, data classification, and context-based controls.
 
-Một mô hình suy nghĩ đơn giản (không phải công thức đầy đủ của mọi authorization engine):
+A simple mental model (not a complete formula for every authorization engine):
 
 ~~~text
 Allowed(request) =
@@ -90,23 +90,23 @@ Allowed(request) =
     AND organization_and_context_policy_pass
 ~~~
 
-Ví dụ, ReportReader có scope `files:read` nhưng user chỉ đọc được tệp `file-17`. Khi client gọi `GET /files/file-99` thuộc tenant khác, API phải từ chối dù scope có vẻ đủ. **Scope thường giới hạn loại quyền của token; nó không tự đảm bảo quyền với từng đối tượng dữ liệu.**
+For example, ReportReader holds scope `files:read`, yet the user can only read `file-17`. When the client calls `GET /files/file-99` belonging to another tenant, the API must deny it even though the scope looks sufficient. **Scope usually bounds token privilege categories; it does not by itself guarantee rights on individual data objects.**
 
-### Scope, audience, consent và ACL không phải một
+### Scope, Audience, Consent, and ACL Are Not the Same Thing
 
-| Cơ chế | Nó ràng buộc điều gì? | Câu hỏi API hoặc AS trả lời |
+| Mechanism | What Does It Constrain? | Question the API or AS Answers |
 |---|---|---|
-| **Scope** | Thao tác/phạm vi quyền được AS cấp theo hợp đồng API | Token có `files:read` hay `files:write`? |
-| **Audience (`aud`)** | Resource Server dự kiến nhận token | Token có dành cho FileBox API này? |
-| **Consent/grant** | Việc resource owner/admin/policy cho phép client sử dụng một tập quyền | ReportReader đã được ủy quyền ở cấp cần thiết chưa? |
-| **ACL/RBAC/ABAC/ReBAC** | Quyền đối với tài nguyên, vai trò, thuộc tính, quan hệ và ngữ cảnh | Người dùng này được xem tệp cụ thể không? |
-| **Token lifetime/state** | Khi nào token còn hiệu lực | Token hết hạn hoặc đã bị thu hồi chưa? |
+| **Scope** | Operations/access range granted by AS per API contract | Does the token have `files:read` or `files:write`? |
+| **Audience (`aud`)** | Intended Resource Server receiving the token | Is the token meant for this FileBox API? |
+| **Consent/grant** | Resource owner/admin/policy approving a client to use a set of rights | Has ReportReader been delegated access at the required level? |
+| **ACL/RBAC/ABAC/ReBAC** | Resource permissions, roles, attributes, relationships, and context | Is this user permitted to view this specific file? |
+| **Token lifetime/state** | When the token remains valid | Has the token expired or been revoked? |
 
-Tên scope như `files:read` chỉ là ví dụ. Mỗi AS/API phải định nghĩa **ngữ nghĩa chính xác** của scope, quyền cần có, và cách map sang policy. Scope tương tự nhau giữa hai dịch vụ không đồng nghĩa được dùng chéo.
+Scope names like `files:read` are merely examples. Each AS/API must define the **exact semantics** of scopes, required rights, and policy mappings. Identically named scopes across two services do not allow cross-service use.
 
-## 5. Authorization Code + PKCE: cách user ủy quyền cho client
+## 5. Authorization Code + PKCE: How a User Delegates Access to a Client
 
-Đối với ứng dụng bên thứ ba có người dùng, **Authorization Code flow kết hợp PKCE** là luồng phổ biến. Ví dụ dưới đây minh họa một **public client** (ứng dụng native dùng claimed HTTPS redirect URI mà hệ điều hành định tuyến về app) với `client_id=report-reader`. Nếu client là backend confidential, token endpoint còn yêu cầu xác thực client theo phương thức đã đăng ký.
+For third-party applications with interactive users, **Authorization Code flow with PKCE** is the standard flow. The example below illustrates a **public client** (a native app using a claimed HTTPS redirect URI routed back to the app by the OS) with `client_id=report-reader`. If the client is a confidential backend, the token endpoint also requires client authentication per its registered method.
 
 ~~~mermaid
 sequenceDiagram
@@ -116,60 +116,60 @@ sequenceDiagram
     participant AS as FileBox Authorization Server
     participant API as FileBox Resource Server
 
-    U->>C: Chọn nhập tệp để tạo báo cáo
-    C->>C: Tạo state + code_verifier + code_challenge
+    U->>C: Choose to import files to build report
+    C->>C: Generate state + code_verifier + code_challenge
     C->>AS: /authorize (client_id, scope, state, PKCE)
-    AS->>U: Xác thực nếu cần
-    AS->>AS: Kiểm tra client, quyền và policy
-    AS->>U: Xin consent khi cần
-    U-->>AS: Cho phép đọc theo phạm vi phù hợp
-    AS-->>C: Redirect callback với code + state
-    C->>C: Kiểm tra state
+    AS->>U: Authenticate if needed
+    AS->>AS: Verify client, permissions, and policy
+    AS->>U: Request consent if needed
+    U-->>AS: Allow read within appropriate scope
+    AS-->>C: Redirect callback with code + state
+    C->>C: Verify state
     C->>AS: /token (code, client_id, code_verifier)
-    AS->>AS: Xác minh code, client, redirect, PKCE và grant
-    AS-->>C: Access token (+ refresh token nếu cho phép)
+    AS->>AS: Verify code, client, redirect, PKCE, and grant
+    AS-->>C: Access token (+ refresh token if permitted)
     C->>API: GET /files/file-17 + Bearer access token
-    API->>API: Kiểm tra token, scope, audience, ACL/tenant
-    API-->>C: Trả nội dung tệp được phép
+    API->>API: Verify token, scope, audience, ACL/tenant
+    API-->>C: Return permitted file contents
 ~~~
 
-### 5.1. Client yêu cầu quyền
+### 5.1. Client Requests Permissions
 
-Client đưa người dùng đến authorization endpoint qua browser/system browser với request minh họa:
+The client sends the user to the authorization endpoint via a browser/system browser with an illustrative request:
 
 ~~~http
 GET /authorize?response_type=code&client_id=report-reader&redirect_uri=https%3A%2F%2Fclient.example.test%2Fcallback&scope=files%3Aread&state=<RANDOM_STATE>&code_challenge=<S256_CHALLENGE>&code_challenge_method=S256 HTTP/1.1
 Host: auth.filebox.example.test
 ~~~
 
-Một số hệ thống còn hỗ trợ `resource` theo **RFC 8707** để chỉ rõ API dự kiến, ví dụ `https://api.filebox.example.test`. Đây là tham số cần được AS hỗ trợ và kiểm tra theo policy; không giả định mọi AS đều hiểu hoặc chấp nhận.
+Some systems also support `resource` per **RFC 8707** to specify the target API, such as `https://api.filebox.example.test`. This parameter must be supported and validated by the AS per policy; never assume every AS understands or honors it.
 
-Ý nghĩa quan trọng:
+Key semantics:
 
-- `client_id` nhận diện client đã đăng ký, không phải bí mật.
-- `redirect_uri` phải đúng với callback đã đăng ký/chấp nhận theo chính sách.
-- `scope=files:read` là **yêu cầu quyền**, không phải AS đã chấp thuận quyền.
-- `state` phải được client tạo ngẫu nhiên, gắn với transaction và kiểm tra khi callback nhằm ngăn nhầm response/login CSRF.
-- `code_challenge` với S256 được tạo từ `code_verifier` bí mật; verifier chỉ gửi tại token endpoint, không gửi ở authorization request.
+- `client_id` identifies the registered client, not a secret.
+- `redirect_uri` must match the callback registered/accepted under policy.
+- `scope=files:read` is a **permission request**, not AS approval.
+- `state` must be randomly generated by the client, bound to the transaction, and verified on callback to prevent response mix-ups/login CSRF.
+- `code_challenge` with S256 is derived from the secret `code_verifier`; the verifier is sent only at the token endpoint, never in the authorization request.
 
-### 5.2. AS xác thực, đánh giá grant và consent
+### 5.2. AS Authenticates, Evaluates Grant and Consent
 
-AS kiểm tra client, redirect URI, request, quyền đã cấp trước đó, yêu cầu xác thực lại, tài khoản/tenant và policy. Nếu người dùng chưa đăng nhập, AS thực hiện authentication trên miền của AS. Nếu consent cần thiết, UI phải mô tả ứng dụng nào yêu cầu quyền gì, với mức cụ thể đủ để người dùng hiểu quyết định.
+The AS validates the client, redirect URI, request, previously granted permissions, re-authentication requirements, account/tenant, and policy. If the user is not signed in, the AS performs authentication on the AS's own domain. When consent is required, the UI must clearly state which app is requesting which permissions, with sufficient specificity for the user to understand the decision.
 
-AS **không nhất thiết luôn hỏi consent mỗi lần**. Grant đã cấp trước, admin consent hoặc policy tổ chức có thể chi phối. Điều bắt buộc là **quyền được phát hành phải hợp lệ theo chính sách**, không phải luôn có một màn hình nút “Đồng ý”.
+The AS **does not necessarily prompt for consent every time**. Pre-existing grants, admin consent, or organizational policies may govern. What is mandatory is that **issued privileges are valid under policy**, not that a screen with an "Allow" button always appears.
 
-Nếu user từ chối, AS trả về lỗi authorization thích hợp (ví dụ `access_denied` qua callback theo quy tắc) và không cấp code/token cho yêu cầu bị từ chối. Nếu phạm vi được chấp thuận nhỏ hơn phạm vi xin ban đầu, client phải tuân thủ grant/scope thực tế; không suy ra mình có toàn bộ scope đã yêu cầu.
+If the user declines, the AS returns an appropriate authorization error (such as `access_denied` via callback per rules) and issues neither code nor tokens for the rejected request. If the approved scope is narrower than originally requested, the client must abide by the actual granted scope/grant; never assume it received all requested scopes.
 
-### 5.3. AS phát hành authorization code và token
+### 5.3. AS Issues Authorization Code and Tokens
 
-Sau khi điều kiện được thỏa, AS chuyển về callback đã đăng ký:
+Once conditions are satisfied, the AS redirects to the registered callback:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: https://client.example.test/callback?code=<AUTH_CODE>&state=<ORIGINAL_STATE>
 ~~~
 
-Client kiểm tra `state` tương ứng với authorization transaction đang chờ. Client gửi code tới token endpoint qua TLS:
+The client checks `state` against the pending authorization transaction. The client sends the code to the token endpoint over TLS:
 
 ~~~http
 POST /token HTTP/1.1
@@ -179,7 +179,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=<AUTH_CODE>&redirect_uri=https%3A%2F%2Fclient.example.test%2Fcallback&client_id=report-reader&code_verifier=<ORIGINAL_CODE_VERIFIER>
 ~~~
 
-AS phải xác nhận authorization code còn hạn, chưa sử dụng, ràng buộc đúng client, redirect URI và PKCE challenge. Code **dùng một lần**, không phải access token. Nếu điều kiện hợp lệ, AS mới cấp token:
+The AS must confirm the authorization code is unexpired, unused, and bound to the right client, redirect URI, and PKCE challenge. The code is **single-use**, not an access token. When valid, the AS issues tokens:
 
 ~~~json
 {
@@ -190,24 +190,24 @@ AS phải xác nhận authorization code còn hạn, chưa sử dụng, ràng bu
 }
 ~~~
 
-Đây là response minh họa; AS có thể trả refresh token khi chính sách cho phép và client đủ điều kiện. OIDC chỉ bổ sung ID token trong luồng OIDC thích hợp, ví dụ có `openid`; ID token không phải bằng chứng cấp quyền gọi FileBox API.
+This is an illustrative response; the AS may return a refresh token if policy permits and the client qualifies. OIDC only adds an ID token in appropriate OIDC flows, e.g., when `openid` is included; ID tokens are not proof of authorization to call FileBox API.
 
-**Điểm mấu chốt:** client phải dùng quyền **được cấp trong response/token**, không dùng danh sách quyền từng xin trước đó để tự quyết định API call hợp lệ.
+**Key point:** the client must rely on the permissions **granted in the response/token**, not the list of permissions it originally requested, to decide which API calls are valid.
 
-## 6. Access token thể hiện quyền delegated thế nào?
+## 6. How Does an Access Token Represent Delegated Permissions?
 
-**Access token** là hiện vật client trình cho API. Có hai kiểu thường gặp:
+An **access token** is the artifact the client presents to an API. Two common styles exist:
 
-| Định dạng | Cách API kiểm tra | Khả năng cập nhật quyền/thu hồi |
+| Format | How the API Checks It | Permission Update / Revocation Capability |
 |---|---|---|
-| **JWT access token** (thường ký JWS) | Xác minh chữ ký, issuer, audience, thời gian, loại token/profile, scope và chính sách quyền | Claims đã ký thường cố định đến hết hạn; muốn thu hồi trước hạn cần trạng thái bổ sung |
-| **Opaque access token** | Introspection hoặc cơ chế tra trạng thái được API tin cậy | AS có thể phản ánh quyền/thu hồi hiện tại; cache tại API có thể tạo độ trễ |
+| **JWT access token** (often JWS-signed) | Verify signature, issuer, audience, timestamps, token type/profile, scopes, and permission policy | Signed claims usually remain fixed until expiration; revoking early requires extra state |
+| **Opaque access token** | Introspection or state lookup mechanism trusted by the API | AS can reflect current entitlements/revocation; API-side caching can introduce lag |
 
-JWT và opaque là **định dạng hoặc cách xác minh**, còn delegated access là **mô hình cấp quyền**. Không có quy tắc rằng user-delegated access bắt buộc là JWT; opaque token hoàn toàn có thể biểu diễn cùng grant.
+JWT and opaque are **formats or verification mechanisms**, whereas delegated access is an **authorization model**. There is no rule that user-delegated access must use JWTs; opaque tokens can represent the exact same grant.
 
-### Minh họa JWT access token có delegation
+### Illustrative Delegated JWT Access Token
 
-Giả sử AS phát hành JWT access token theo một profile chấp nhận các claim dưới đây:
+Suppose the AS issues a JWT access token under a profile accepting the claims below:
 
 ~~~json
 {
@@ -223,25 +223,25 @@ Giả sử AS phát hành JWT access token theo một profile chấp nhận các
 }
 ~~~
 
-Ví dụ chỉ cho thấy **payload**, không phải JWT đã được ký. Thời gian là Unix seconds minh họa; giá trị trường và cách biểu diễn tùy profile AS.
+The example shows only the **payload**, not a signed JWT. Timestamps are illustrative Unix seconds; field names and representations depend on the AS profile.
 
-| Claim | Ý nghĩa trong ví dụ | Sai lầm cần tránh |
+| Claim | Meaning in Example | Mistake to Avoid |
 |---|---|---|
-| `iss` | AS đã phát hành | Chấp nhận issuer bất kỳ miễn chữ ký nào đó hợp lệ |
-| `sub` | Chủ thể user theo hợp đồng token này | Mặc định `sub` có cùng ý nghĩa ở mọi grant hoặc mọi issuer |
-| `aud` | FileBox API được phép nhận token | Dùng token FileBox cho Billing API |
-| `client_id` | Client đã được cấp access token theo profile | Tưởng `client_id` là danh tính người dùng |
-| `scope` | Quyền loại thao tác được cấp | Dùng `files:read` để sửa/xóa tệp hoặc đọc tệp tenant khác |
-| `exp` / `nbf` | Mốc hết/bắt đầu hiệu lực | Bỏ qua thời gian hoặc tùy tiện gia hạn token ở client |
-| `jti` | Định danh riêng của JWT nếu có | Dùng định danh này làm bằng chứng duy nhất rằng token chưa bị thu hồi |
+| `iss` | Issuing AS | Accepting any issuer as long as some signature verifies |
+| `sub` | User subject per this token contract | Assuming `sub` means the same thing across every grant or issuer |
+| `aud` | FileBox API permitted to accept token | Sending a FileBox token to Billing API |
+| `client_id` | Client issued the access token per profile | Mistaking `client_id` for the human user's identity |
+| `scope` | Granted operation category rights | Using `files:read` to edit/delete files or read another tenant's files |
+| `exp` / `nbf` | Expiration / not-before timestamps | Ignoring timestamps or arbitrarily extending token life on the client |
+| `jti` | Unique JWT identifier, if present | Treating this ID alone as proof the token has not been revoked |
 
-Trong các profile khác, tên field có thể là `scp`, `azp`, claim tùy biến hoặc kết quả introspection. Không tự suy diễn định dạng: API và client phải dùng **hợp đồng token đã cấu hình**, hiểu rõ ý nghĩa actor/subject/client của grant đó.
+In other profiles, field names may be `scp`, `azp`, custom claims, or introspection fields. Never guess formats: API and client must follow the **configured token contract**, clearly understanding actor/subject/client semantics for that grant.
 
-**JWT ký không mặc định được mã hóa.** Base64url decode chỉ cho biết payload, chưa chứng minh issuer hoặc claims đáng tin; API phải xác minh chữ ký bằng khóa tin cậy và thuật toán cho phép. Không đưa mật khẩu, refresh token hoặc dữ liệu riêng tư không cần thiết vào payload có thể đọc được.
+**Signed JWTs are not encrypted by default.** Base64url decoding reveals the payload without proving the issuer or claims are trustworthy; the API must verify the signature using trusted keys and allowlisted algorithms. Never place passwords, refresh tokens, or unnecessary private data into readable payloads.
 
-### Khi token là opaque
+### When the Token Is Opaque
 
-API có thể gửi token đến introspection endpoint của AS bằng kết nối và client authentication phù hợp:
+The API can send the token to the AS's introspection endpoint over a properly secured connection with client authentication:
 
 ~~~http
 POST /introspect HTTP/1.1
@@ -252,7 +252,7 @@ Authorization: Basic <RESOURCE_SERVER_AUTHENTICATION>
 token=<OPAQUE_ACCESS_TOKEN>&token_type_hint=access_token
 ~~~
 
-AS có thể trả trạng thái và các thuộc tính đã cho phép API xem:
+The AS may return token state and attributes permitted for the API to see:
 
 ~~~json
 {
@@ -266,11 +266,11 @@ AS có thể trả trạng thái và các thuộc tính đã cho phép API xem:
 }
 ~~~
 
-`active: true` mới là một phần của quyết định. API vẫn cần kiểm tra audience, scope, subject/client theo profile và quyền trên từng file. Introspection response là dữ liệu từ nguồn đáng tin cậy qua kênh xác thực; không tin response giả hoặc bất kỳ token string nào client tự trình bày.
+`active: true` is only one part of the decision. The API still must check audience, scope, subject/client per profile, and permissions on each file. Introspection responses are data from a trusted source over an authenticated channel; never trust spoofed responses or arbitrary token strings presented by the client.
 
-## 7. Resource Server phải kiểm tra quyền nào?
+## 7. Which Permissions Must the Resource Server Check?
 
-Giả sử ReportReader gọi:
+Suppose ReportReader calls:
 
 ~~~http
 GET /files/file-17 HTTP/1.1
@@ -279,16 +279,16 @@ Authorization: Bearer <ACCESS_TOKEN>
 Accept: application/json
 ~~~
 
-API cần xác định:
+The API must determine:
 
-1. Có access token đúng cách trong `Authorization` không? Nếu thiếu hoặc sai định dạng, trả lỗi authentication thích hợp.
-2. Access token có hợp lệ không? Với JWT, xác minh chữ ký/`iss`/`aud`/thời hạn/loại token; với opaque, introspection hoặc trạng thái tương đương. Không tin claims trước khi xác minh.
-3. Scope có cho phép **đọc** tệp không? `files:read` có thể đủ cho endpoint GET theo hợp đồng; `files:write` không tự đồng nghĩa có quyền đọc trừ khi API quy định rõ.
-4. User/subject được ủy quyền có quyền xem **file-17** tại thời điểm gọi không? Phải kiểm tra ACL/tenant/policy.
-5. Client có bị hạn chế tài nguyên, loại dữ liệu hoặc chính sách không? Nếu AS/RS có ràng buộc client/tenant/consent/resource chi tiết, API cũng phải thực thi.
-6. Token đã bị thu hồi, bị chặn hoặc bị yêu cầu sender constraint chưa? Nếu thiết kế yêu cầu, kiểm tra trạng thái/bằng chứng sở hữu khóa tương ứng.
+1. Is there a properly formatted access token in `Authorization`? If missing or malformed, return the appropriate authentication error.
+2. Is the access token valid? For JWTs, verify signature/`iss`/`aud`/lifetime/token type; for opaque tokens, use introspection or equivalent state. Never trust claims before verification.
+3. Does scope permit **reading** files? `files:read` may suffice for the GET endpoint per contract; `files:write` does not implicitly grant read access unless the API explicitly defines it.
+4. Does the delegated user/subject have permission to view **file-17** at request time? Check ACL/tenant/policy.
+5. Is the client constrained by specific resources, data types, or policies? If AS/RS impose granular client/tenant/consent/resource bounds, the API must enforce them too.
+6. Has the token been revoked, blocked, or required to pass sender constraints? If the design mandates it, verify status/key-possession proof accordingly.
 
-Pseudocode diễn giải:
+Explanatory pseudocode:
 
 ~~~text
 function readFile(request, fileId):
@@ -314,7 +314,7 @@ function readFile(request, fileId):
         return 404
 
     if file.tenantId != principal.authorizedTenant:
-        return 404  // ví dụ theo chính sách không tiết lộ tài nguyên
+        return 404  // example per policy hiding resource existence
 
     if not accessPolicy.canRead(
         subject = principal.userSubject,
@@ -327,49 +327,49 @@ function readFile(request, fileId):
     return 200, file.allowedProjection()
 ~~~
 
-Đây là mã giả, **không** là API cụ thể của thư viện hay ngôn ngữ; `grantContext` và `authorizedTenant` chỉ tồn tại nếu hệ thống phát hành/tra cứu được thông tin đáng tin cậy tương ứng. Nếu token không mang đủ ngữ cảnh, API cần tra policy/trạng thái server hoặc thiết kế ràng buộc thích hợp, không tự tạo dữ liệu thiếu.
+This is pseudocode, **not** a specific library or language API; `grantContext` and `authorizedTenant` exist only if the system issues or retrieves corresponding trusted info. If the token lacks sufficient context, the API must query server-side policy/state or design proper bindings, never fabricating missing data.
 
-Một lỗi kinh điển là **Broken Object Level Authorization (BOLA/IDOR)**: API xác minh JWT và `scope` rồi trả dữ liệu theo ID mà không kiểm tra user/tenant có quyền với đối tượng đó. Delegation có phạm vi phù hợp vẫn không sửa được lỗi này.
+A classic bug is **Broken Object Level Authorization (BOLA/IDOR)**: the API verifies the JWT and `scope` and returns data by ID without checking whether the user/tenant has rights to that object. Properly scoped delegation still cannot compensate for omitting this check.
 
-### Phản hồi lỗi thường gặp
+### Common Error Responses
 
-| Tình huống | Phản hồi phù hợp | Ý nghĩa |
+| Scenario | Appropriate Response | Meaning |
 |---|---|---|
-| Không có token hoặc token không hợp lệ/hết hạn | `401 Unauthorized` với `WWW-Authenticate: Bearer` khi áp dụng | Client cần credential hợp lệ |
-| Token hợp lệ nhưng thiếu `files:read` | Thường `403 Forbidden`, có thể dùng Bearer error `insufficient_scope` | Client không được quyền thao tác |
-| Token có scope nhưng file thuộc tenant khác | `403` hoặc `404` theo chính sách hạn chế lộ thông tin | Token hợp lệ không đồng nghĩa quyền trên object |
-| Người dùng từ chối cấp quyền tại AS | Authorization response có lỗi như `access_denied` | Client không được tự cấp scope đã bị từ chối |
+| Missing token or invalid/expired token | `401 Unauthorized` with `WWW-Authenticate: Bearer` when applicable | Client needs valid credentials |
+| Valid token but missing `files:read` | Usually `403 Forbidden`; may include Bearer error `insufficient_scope` | Client lacks operation permission |
+| Token has scope but file belongs to another tenant | `403` or `404` per information-hiding policy | Valid token does not imply object permission |
+| User denied permission at AS | Authorization response carries error such as `access_denied` | Client must not self-grant denied scopes |
 
-Lỗi thiếu scope không phải lý do để client refresh token vô hạn. Refresh theo cùng grant không được tự động mở rộng quyền đã cấp.
+An insufficient-scope error is not a reason for a client to endlessly refresh tokens. Refreshing under the same grant must not automatically expand granted permissions.
 
-## 8. Consent và phạm vi ủy quyền phải dễ hiểu và vừa đủ
+## 8. Consent and Delegation Scope Must Be Understandable and Minimal
 
-Trong các hệ thống có màn hình consent, người dùng nên nhận được thông tin rõ ràng: **ứng dụng nào**, **tài nguyên nào**, **thao tác gì**, **trong khoảng thời gian/quyền tiếp tục nào**, và **cách thu hồi** nếu sản phẩm hỗ trợ.
+In systems displaying a consent screen, users should receive clear information: **which application**, **which resources**, **which operations**, **for what duration/ongoing access**, and **how to revoke** if supported by the product.
 
-Ví dụ:
+Example:
 
-| Client yêu cầu | Giải thích cho người dùng | Đánh giá |
+| Client Requests | Explanation to User | Assessment |
 |---|---|---|
-| `files:read` | “Đọc các tệp bạn chọn hoặc tệp được policy cho phép” | Có thể phù hợp nếu có ràng buộc tệp/nguồn dữ liệu cụ thể |
-| `files:write` | “Tạo, thay đổi hoặc xóa tệp” | Không cần cho tính năng chỉ xem hoặc tổng hợp dữ liệu |
-| `offline_access` (OIDC khi hỗ trợ) | “Duy trì quyền truy cập khi bạn không mở ứng dụng”, theo policy | Cần giải thích rõ khả năng nhận refresh token và cơ chế thu hồi |
-| Quyền quản trị toàn bộ tenant | “Quản lý toàn bộ nội dung của tổ chức” | Chỉ admin/policy có thẩm quyền mới có thể cấp trong phạm vi thích hợp |
+| `files:read` | "Read files you select or files permitted by policy" | Appropriate if bound to specific files/data sources |
+| `files:write` | "Create, modify, or delete files" | Unnecessary for read-only or aggregation features |
+| `offline_access` (OIDC when supported) | "Maintain access while you are not actively using the app", per policy | Clearly explain refresh token issuance and revocation |
+| Full tenant admin rights | "Manage all organization content" | Only authorized admins/policies can grant within proper boundaries |
 
-Đây là các **scope minh họa**, không phải một danh sách scope chuẩn dùng chung. `offline_access` là scope OIDC có ý nghĩa yêu cầu refresh token và chịu điều kiện của OP/policy; không mặc định rằng xin scope sẽ được cấp refresh token.
+These are **illustrative scopes**, not a universal standard list. `offline_access` is an OIDC scope requesting a refresh token subject to OP/policy rules; never assume requesting a scope guarantees receiving a refresh token.
 
-**Consent fatigue** xảy ra khi người dùng thường xuyên thấy hộp thoại xin quyền khó hiểu và bấm chấp nhận theo thói quen. Để giảm rủi ro:
+**Consent fatigue** happens when users repeatedly face confusing permission dialogs and click accept out of habit. To reduce risk:
 
-- Chỉ yêu cầu quyền cần cho tính năng hiện tại; khi người dùng kích hoạt tác vụ mới mới xin quyền bổ sung (**incremental authorization**) nếu AS hỗ trợ.
-- Đưa ra mô tả gần với tác động thực tế; tách quyền đọc và ghi.
-- Không đổi tên ứng dụng hoặc dùng logo gây hiểu nhầm danh tính nhà cung cấp; tránh chuyển người dùng tới trang đăng nhập không phải AS đáng tin cậy.
-- Cung cấp nơi kiểm tra các ứng dụng đang được cấp quyền, thời điểm cấp và cách thu hồi, theo khả năng của hệ thống.
-- Nếu cần giới hạn đến một tệp, thư mục hoặc giao dịch, chỉ scope chung có thể chưa đủ; dùng policy tài nguyên và/hoặc cơ chế ủy quyền chi tiết.
+- Request only permissions needed for the active feature; request additional permissions only when the user triggers a new task (**incremental authorization**) if supported by the AS.
+- Provide descriptions closely matching actual impact; separate read and write rights.
+- Never alter app names or use misleading provider logos; avoid redirecting users to login pages other than the trusted AS.
+- Provide a place to review authorized apps, grant timestamps, and revocation controls, per system capabilities.
+- When access must be limited to a single file, folder, or transaction, broad scopes alone may fall short; use resource policies and/or fine-grained authorization mechanisms.
 
-### Ủy quyền chi tiết ngoài scope
+### Fine-Grained Delegation Beyond Scope
 
-Một số AS hỗ trợ **Rich Authorization Requests (RAR, RFC 9396)** với `authorization_details` để mô tả cấu trúc quyền chi tiết hơn một chuỗi scope, ví dụ loại tác vụ, đối tượng và thông số nghiệp vụ. Đây là **tính năng tùy khả năng AS**, phải được AS và RS cùng hiểu; client không thể tự thêm JSON tùy ý rồi coi là quyền đã có.
+Some AS implementations support **Rich Authorization Requests (RAR, RFC 9396)** with `authorization_details` to express structured permissions finer than a scope string, such as task types, target objects, and business parameters. This is an **AS-dependent capability** that both AS and RS must understand; clients cannot arbitrarily inject JSON and treat it as granted rights.
 
-Ví dụ một tập ràng buộc ở tầng nghiệp vụ:
+Example of a business-layer constraint object:
 
 ~~~json
 {
@@ -379,166 +379,166 @@ Ví dụ một tập ràng buộc ở tầng nghiệp vụ:
 }
 ~~~
 
-Đây là mô hình giải thích ý tưởng, **không phải profile RAR chính thức của FileBox**. Tên trường và giá trị cụ thể phải được định nghĩa trong hợp đồng AS/RS. Ngay cả khi yêu cầu mô tả `file-17`, API vẫn cần đối chiếu quyền thực tế và trạng thái dữ liệu.
+This illustrates the concept, **not an official FileBox RAR profile**. Specific field names and values must be defined in the AS/RS contract. Even when a request specifies `file-17`, the API must still verify actual permissions and data state.
 
-## 9. Phân biệt access token, refresh token và ID token khi delegated access
+## 9. Distinguishing Access Tokens, Refresh Tokens, and ID Tokens in Delegated Access
 
-| Token | Được trình cho ai? | Chức năng | Rủi ro khi dùng sai |
+| Token | Presented to Whom? | Function | Risk When Misused |
 |---|---|---|---|
-| **Access token** | Resource Server có audience phù hợp | Cho phép client gọi API trong grant/scope hợp lệ | Đưa đến API khác, lộ bearer token, vượt quyền object |
-| **Refresh token** | Token endpoint của AS | Xin access token mới trong giới hạn grant/policy | Gửi đến API, bị đánh cắp để duy trì khả năng truy cập |
-| **ID token (OIDC)** | Client/Relying Party | Thông tin sự kiện xác thực user cho client | Dùng như access token hoặc nhầm `aud` client thành `aud` API |
+| **Access token** | Resource Server with matching audience | Lets client call API within valid grant/scope | Sent to wrong API, leaked bearer token, object-level privilege bypass |
+| **Refresh token** | AS token endpoint | Obtain new access tokens within grant/policy limits | Sent to APIs, stolen to maintain persistent access |
+| **ID token (OIDC)** | Client / Relying Party | Convey user authentication event details to client | Used as access token or mistaking client `aud` for API `aud` |
 
-**Refresh token** không là “quyền vô hạn”. Nó có thể hết hạn, bị luân phiên (rotation), bị thu hồi khi user gỡ quyền, client không còn tin cậy hoặc policy thay đổi. Một lần refresh phải tuân theo grant đã cấp và điều kiện cấp hiện hành; không được mở rộng scope vượt quyền.
+A **refresh token** is not "unlimited authority". It can expire, be rotated, or be revoked when the user removes access, the client loses trust, or policies change. Every refresh must obey the granted scope and current issuance conditions; never expand scopes beyond authorized bounds.
 
-**ID token** chỉ xuất hiện khi luồng có OIDC; trong ví dụ delegated OAuth thuần, client không nhất thiết nhận ID token. API không được chấp nhận ID token có `aud` là client để thay access token có `aud` là Resource Server.
+An **ID token** appears only in OIDC flows; in pure delegated OAuth examples, the client does not necessarily receive an ID token. APIs must never accept an ID token whose `aud` is the client in place of an access token whose `aud` is the Resource Server.
 
-Nếu ứng dụng muốn vừa “Đăng nhập bằng FileBox” vừa “Đọc tệp của bạn”, có thể kết hợp OIDC với OAuth authorization trong một kiến trúc, nhưng hai mục đích và cách kiểm tra cần tách bạch.
+If an application wants both "Sign in with FileBox" and "Read your files", OIDC and OAuth authorization can be combined in one architecture, while keeping both purposes and verification checks strictly separated.
 
-## 10. Vòng đời grant, token và quyết định thu hồi
+## 10. Grant Lifecycle, Token Lifecycle, and Revocation Decisions
 
-Một delegated grant có thể tồn tại lâu hơn một access token, và việc token hết hạn không nhất thiết chấm dứt quyền ủy quyền đã cấp.
+A delegated grant can outlive a single access token, and token expiration does not necessarily terminate the underlying authorization grant.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Requested: Client yêu cầu quyền
-    Requested --> Denied: User/admin/policy từ chối
-    Requested --> Authorized: Grant được phép
-    Authorized --> Active: AS phát hành access token
-    Active --> Active: Access token mới theo grant còn hợp lệ
-    Active --> Suspended: Token hết hạn / chính sách chặn
-    Suspended --> Active: Cấp token mới nếu grant hợp lệ
-    Authorized --> Revoked: Người có thẩm quyền/AS thu hồi
-    Active --> Revoked: Thu hồi grant/refresh token
-    Suspended --> Revoked: Thu hồi grant
+    [*] --> Requested: Client requests permission
+    Requested --> Denied: User/admin/policy denies
+    Requested --> Authorized: Grant permitted
+    Authorized --> Active: AS issues access token
+    Active --> Active: New access token while grant remains valid
+    Active --> Suspended: Token expired / policy blocks
+    Suspended --> Active: New token issued if grant valid
+    Authorized --> Revoked: Authorizing party/AS revokes
+    Active --> Revoked: Grant/refresh token revoked
+    Suspended --> Revoked: Grant revoked
     Denied --> [*]
     Revoked --> [*]
 ~~~
 
-Sơ đồ là mô hình khái niệm: thực tế **grant, access token và refresh token có trạng thái riêng**. Hết hạn một access token không đồng nghĩa grant chuyển sang “denied”; thu hồi grant không làm JWT tự biến mất khỏi thiết bị đã giữ bản sao.
+The diagram is a conceptual model: in practice **grants, access tokens, and refresh tokens have independent states**. An access token expiring does not turn the grant into "denied"; revoking a grant does not automatically vanish a JWT from devices holding copies.
 
-Ví dụ:
+Example:
 
-1. **10:00:** User cho ReportReader quyền `files:read`.
-2. **10:01:** AS phát hành access token có hạn 10 phút.
-3. **10:08:** ReportReader gọi API; API xác minh token và ACL.
-4. **10:09:** Client được phép dùng refresh token còn hiệu lực để nhận access token mới có hạn đến 10:19.
-5. **10:11:** Access token ban đầu hết hạn; API từ chối token cũ.
-6. **10:12:** User thu hồi quyền trong trang “Connected apps”. AS vô hiệu hóa grant/refresh token theo chính sách; access token mới có thể cần API introspection, denylist hoặc cơ chế phân phối trạng thái để từ chối sớm.
-7. **10:15:** Nếu access token mới là JWT tự xác minh, API không tra trạng thái thu hồi và token chưa hết hạn (đến 10:19), một bản sao có thể còn dùng được; thiết kế phải chọn mức trễ thu hồi chấp nhận được.
+1. **10:00:** User grants ReportReader `files:read`.
+2. **10:01:** AS issues a 10-minute access token.
+3. **10:08:** ReportReader calls API; API verifies token and ACL.
+4. **10:09:** Client uses valid refresh token to obtain a new access token expiring at 10:19.
+5. **10:11:** Original access token expires; API rejects the old token.
+6. **10:12:** User revokes access in "Connected apps". AS invalidates the grant/refresh token per policy; the newer access token may require API introspection, denylist, or state-distribution mechanisms for early rejection.
+7. **10:15:** If the newer access token is a self-validated JWT, the API performs no revocation status check, and the token is still unexpired (until 10:19), a copy could still work; design must choose an acceptable revocation lag.
 
-**Hết hạn (`exp`)** là mốc thời gian của token; **revocation** là hành động hủy hiệu lực theo trạng thái/chính sách. Với opaque token và introspection, AS có thể trả `active:false` sau thu hồi. Nếu API cache introspection, hiệu lực thu hồi có thể bị trễ tới khi cache hết hạn. Với JWT tự xác minh, cần token ngắn hạn, denylist/trạng thái phiên hoặc cơ chế hỗ trợ khác nếu bắt buộc thu hồi gần như tức thời.
+**Expiration (`exp`)** is the token's timestamp limit; **revocation** is an explicit invalidation by state/policy. With opaque tokens and introspection, the AS can return `active:false` after revocation. If the API caches introspection, revocation effect lags until the cache expires. With self-validated JWTs, short lifetimes, denylists/session state, or other supporting mechanisms are needed if near-instant revocation is mandatory.
 
-### Refresh token rotation và reuse
+### Refresh Token Rotation and Reuse
 
-Nếu AS áp dụng **refresh token rotation**, client gửi refresh token RT1 để nhận access token mới và RT2; RT1 không còn được dùng. Nếu AS thấy RT1 được dùng lại, đây có thể là dấu hiệu replay và chính sách có thể thu hồi cả chuỗi token liên quan. Client cần điều phối các request refresh đồng thời để tránh reuse giả do hai request cùng dùng RT1.
+If the AS enforces **refresh token rotation**, the client presents refresh token RT1 to receive a new access token and RT2; RT1 becomes invalid. If the AS sees RT1 reused, it may indicate replay and policy can revoke the entire token family/session. Clients must coordinate concurrent refresh requests to avoid false reuse triggered by two parallel requests sending RT1.
 
-Với public client, AS nên dùng những cơ chế theo chính sách an toàn hiện đại như **refresh rotation hoặc sender-constrained refresh token** khi cấp refresh token. Quyền ủy quyền vẫn bị giới hạn bởi người có thẩm quyền, consent/grant và chính sách.
+For public clients, AS implementations should apply modern security controls such as **refresh token rotation or sender-constrained refresh tokens** when issuing refresh tokens. Delegated privileges remain constrained by the authorizing party, consent/grant, and policy.
 
-## 11. Bảo vệ delegated token khỏi bị đánh cắp hoặc phát lại
+## 11. Protecting Delegated Tokens From Theft or Replay
 
-**Bearer access token** là thông tin mà người đang nắm giữ có thể sử dụng, trong phạm vi server chấp nhận. Vì thế, khi token lộ qua log, XSS, URL, storage hoặc malware, kẻ tấn công có thể gọi API như client cho đến khi token bị hết hạn/chặn.
+A **bearer access token** can be used by whoever holds it, within server-accepted constraints. Therefore, when leaked via logs, XSS, URLs, storage, or malware, attackers can call APIs as the client until the token expires or is blocked.
 
-| Mối đe dọa | Tác động lên delegation | Biện pháp |
+| Threat | Impact on Delegation | Mitigation |
 |---|---|---|
-| **Phishing/consent phishing** | User bị lừa cấp quyền cho client độc hại | Hiển thị nhận diện client rõ, kiểm tra nguồn AS, cảnh báo quyền nhạy cảm, admin policy |
-| **Access token leak** | Attacker dùng token trong thời gian còn hiệu lực | HTTPS, không log token, không đưa token vào URL, TTL ngắn, scope/audience tối thiểu |
-| **Refresh token leak** | Attacker liên tục xin access token mới nếu chưa bị chặn | Bảo vệ lưu trữ, rotation/reuse detection, sender constraint, thu hồi grant |
-| **Replay** | Bản sao bearer token được gửi lại nhiều lần | DPoP/mTLS theo khả năng, kiểm tra trạng thái/định danh nếu áp dụng, giám sát bất thường |
-| **Token substitution** | ID token hoặc access token API A được gửi tới API B | Xác minh loại token, issuer, audience, scope, profile |
-| **Confused deputy** | Client/API bị lợi dụng dùng quyền của mình cho yêu cầu không được phép | Ràng buộc token với audience, client, subject, resource và hành động; kiểm tra từng hop |
-| **BOLA/IDOR** | Client đọc object ngoài quyền dù có scope đọc | ACL/tenant/resource policy trên mỗi request |
-| **Overbroad grant** | Ứng dụng chỉ cần đọc nhưng được quyền ghi/xóa | Least privilege, incremental authorization, scope/resource cụ thể |
-| **JWT verification bypass** | API chỉ decode payload hoặc chấp nhận thuật toán không an toàn | Xác minh chữ ký với khóa issuer tin cậy, allowlist thuật toán, kiểm tra claims |
+| **Phishing / consent phishing** | User tricked into granting access to malicious client | Clear client identity display, verify AS origin, warn on sensitive scopes, admin policy |
+| **Access token leak** | Attacker uses token while unexpired | HTTPS, never log tokens, keep tokens out of URLs, short TTL, minimal scope/audience |
+| **Refresh token leak** | Attacker keeps minting new access tokens unless blocked | Protect storage, rotation/reuse detection, sender constraint, grant revocation |
+| **Replay** | Copied bearer token resent multiple times | DPoP/mTLS where supported, state/ID checks if applicable, anomaly monitoring |
+| **Token substitution** | ID token or API A access token sent to API B | Verify token type, issuer, audience, scope, profile |
+| **Confused deputy** | Client/API tricked into exercising its own rights for unauthorized request | Bind tokens to audience, client, subject, resource, and action; check at every hop |
+| **BOLA/IDOR** | Client reads unauthorized objects despite read scope | ACL/tenant/resource policy on every request |
+| **Overbroad grant** | Read-only app receives write/delete rights | Least privilege, incremental authorization, specific scopes/resources |
+| **JWT verification bypass** | API only decodes payload or accepts unsafe algorithms | Verify signature with trusted issuer keys, allowlist algorithms, validate claims |
 
-### Token lưu ở đâu?
+### Where Should Tokens Be Stored?
 
-- **Ứng dụng web dùng Backend-for-Frontend:** giữ access/refresh token phía backend, browser giữ cookie phiên `Secure`/`HttpOnly`/`SameSite` phù hợp; chống CSRF/XSS và bảo vệ session.
-- **Browser SPA:** ưu tiên giảm khả năng lưu token lâu dài trong JavaScript-accessible storage; token lưu bộ nhớ vẫn bị ảnh hưởng bởi XSS. Cân nhắc BFF để bảo vệ refresh token.
-- **Native mobile:** dùng nơi lưu bí mật an toàn theo hệ điều hành (Keychain/Keystore) và luồng đăng nhập với system browser; tránh nhúng client secret như một bí mật thực trong binary.
-- **Server-side client:** bảo vệ client credential, khóa và refresh token bằng kho bí mật, giới hạn quyền và mã hóa phù hợp; không đưa thông tin vào source, log, analytics hoặc error report.
+- **Web apps using Backend-for-Frontend (BFF):** store access/refresh tokens server-side; browser holds a `Secure`/`HttpOnly`/`SameSite` session cookie; prevent CSRF/XSS and protect sessions.
+- **Browser SPA:** avoid storing long-lived tokens in JavaScript-accessible storage; in-memory tokens remain exposed during XSS. Consider BFF to protect refresh tokens.
+- **Native mobile:** use OS secure secret storage (Keychain/Keystore) and system-browser login flows; avoid embedding client secrets as real secrets inside binaries.
+- **Server-side clients:** protect client credentials, keys, and refresh tokens in secret stores with access limits and encryption; never place them in source code, logs, analytics, or error reports.
 
-**DPoP** và **mTLS** là các cách **sender-constrain** token, buộc request có bằng chứng sở hữu khóa phù hợp. Chúng giúp giảm khả năng dùng một token bị sao chép đơn lẻ, nhưng không thay thế kiểm tra scope, audience, ACL, chính sách hoặc thu hồi.
+**DPoP** and **mTLS** are ways to **sender-constrain** tokens, requiring requests to include proof of key possession. They mitigate reuse of a lone copied token, yet do not replace scope, audience, ACL, policy, or revocation checks.
 
-## 12. Khi API gọi API khác thay mặt user
+## 12. When One API Calls Another API on Behalf of a User
 
-Giả sử ReportReader gọi FileBox API để đọc tệp, rồi FileBox API cần gọi Search API. Một lỗi thường gặp là **chuyển nguyên access token FileBox sang Search API**, dù token chỉ có `aud` là FileBox. Search API phải từ chối token không dành cho nó.
+Suppose ReportReader calls FileBox API to read a file, and FileBox API then needs to call Search API. A common mistake is **forwarding the raw FileBox access token to Search API**, even though the token's `aud` is only FileBox. Search API must reject tokens not intended for it.
 
-Các lựa chọn thiết kế gồm:
+Design options include:
 
-1. **Tách các quyền và token theo resource:** client xin quyền phù hợp cho từng API; AS phát hành access token có audience phù hợp với API cụ thể.
-2. **Delegated token exchange / on-behalf-of theo thiết kế hỗ trợ:** một thành phần tin cậy có thể xin token khác từ AS để gọi downstream API theo **RFC 8693 Token Exchange** hoặc cơ chế tương đương mà AS hỗ trợ. AS phải xác minh subject token, actor/client, mục đích, audience và policy; token mới có quyền phù hợp.
-3. **Truy cập bằng danh tính service khi đúng nghiệp vụ:** API có thể sử dụng client credentials của chính nó cho tác vụ nội bộ nếu mô hình quyền cho phép. Không gọi đó là quyền “user đã đồng ý” khi thực chất không có grant của user.
+1. **Separate permissions and tokens per resource:** the client requests appropriate permissions for each API; the AS issues access tokens with the audience matching each specific API.
+2. **Delegated token exchange / on-behalf-of where supported:** a trusted component requests another token from the AS to call the downstream API via **RFC 8693 Token Exchange** or an AS-supported equivalent. The AS must verify subject token, actor/client, purpose, audience, and policy; the new token carries appropriate privileges.
+3. **Service-identity access when business logic warrants it:** an API can use its own client credentials for internal tasks when the permission model allows. Never label that as "user-consented access" when no user grant actually exists.
 
-Ví dụ mục tiêu của token thứ hai:
+Target example for the second token:
 
 ~~~text
 Token A: iss = FileBox AS, aud = FileBox API, scope = files:read
 Token B: iss = Trusted AS, aud = Search API, scope = index:search
 
 FileBox API -> Search API:
-    Không gửi Token A để thay Token B.
-    Chỉ gửi Token B khi AS đã cho phép chuyển/trao đổi quyền tương ứng.
+    Do not send Token A in place of Token B.
+    Send Token B only when the AS has authorized the corresponding permission exchange/transition.
 ~~~
 
-**Token exchange không phải cách tự nâng quyền.** Nếu user chỉ có quyền đọc tệp A, token downstream không được tự trở thành quyền đọc mọi chỉ mục hoặc chỉnh sửa tệp. Cần bảo tồn ngữ cảnh delegation và ràng buộc actor/subject theo profile, với giới hạn do AS và downstream API quyết định.
+**Token exchange is not a way to self-escalate.** If the user only has permission to read file A, the downstream token must not become permission to read all indexes or edit files. Preserve delegation context and bind actor/subject per profile, with boundaries enforced by both the AS and downstream API.
 
-## 13. Ví dụ quyết định quyền trên tài nguyên
+## 13. Resource-Level Permission Decision Examples
 
-Giả sử Lan sử dụng ReportReader và dịch vụ FileBox có dữ liệu:
+Suppose Lan uses ReportReader and FileBox holds this data:
 
-| Tệp | Tenant | Quyền của Lan | Ghi chú |
+| File | Tenant | Lan's Rights | Notes |
 |---|---|---|---|
-| `file-17` | `acme` | Đọc | Tệp Lan được chia sẻ |
-| `file-18` | `acme` | Đọc và sửa | Tệp Lan sở hữu |
-| `file-99` | `other-org` | Không có | Tệp thuộc tenant khác |
+| `file-17` | `acme` | Read | File shared with Lan |
+| `file-18` | `acme` | Read and edit | File owned by Lan |
+| `file-99` | `other-org` | None | File belongs to another tenant |
 
-AS đã cấp ReportReader access token cho `https://api.filebox.example.test` với scope `files:read`, còn hạn và được API chấp nhận. Quyết định:
+The AS issued ReportReader an access token for `https://api.filebox.example.test` with scope `files:read`, currently unexpired and accepted by the API. Decisions:
 
-| Yêu cầu từ ReportReader | Kết quả | Lý do |
+| Request From ReportReader | Outcome | Reason |
 |---|---|---|
-| `GET /files/file-17` | Cho phép | Token hợp lệ, đủ scope đọc, user được đọc file |
-| `GET /files/file-18` | Cho phép | Token đủ scope đọc, user được đọc file |
-| `PATCH /files/file-18` | Từ chối | User có quyền sửa nhưng **client/token chỉ được ủy quyền đọc** |
-| `GET /files/file-99` | Từ chối | Token có scope đọc nhưng user/tenant không có quyền |
-| `GET /billing/invoices` trên Billing API | Từ chối | Sai audience; token FileBox không dành cho Billing API |
-| `GET /files/file-17` sau khi token hết hạn | Từ chối | `exp` đã đến; client cần token hợp lệ mới |
-| `GET /files/file-17` sau khi user thu hồi grant | Từ chối **khi API nhận biết được thu hồi** | Mức độ tức thời phụ thuộc cơ chế token/state/cache |
+| `GET /files/file-17` | Allowed | Valid token, sufficient read scope, user can read file |
+| `GET /files/file-18` | Allowed | Token has sufficient read scope, user can read file |
+| `PATCH /files/file-18` | Denied | User can edit, yet **client/token was only delegated read access** |
+| `GET /files/file-99` | Denied | Token has read scope, yet user/tenant lacks rights |
+| `GET /billing/invoices` on Billing API | Denied | Wrong audience; FileBox token is not for Billing API |
+| `GET /files/file-17` after token expires | Denied | `exp` passed; client needs a new valid token |
+| `GET /files/file-17` after user revokes grant | Denied **once API detects revocation** | Immediacy depends on token/state/cache mechanism |
 
-### Những hiểu nhầm cần nhận ra
+### Misconceptions to Spot
 
-1. **“User đã login, vậy client được dùng mọi API?”** Không. Login chứng minh danh tính tại một hệ thống; delegated access đòi hỏi grant, scope, audience và policy phù hợp.
-2. **“User có quyền admin, vậy token `files:read` sửa được file?”** Không. Quyền user không tự mở rộng scope của token.
-3. **“Scope đúng là đủ để GET file của bất kỳ ai?”** Không. Cần ACL, tenant và chính sách dữ liệu.
-4. **“ID token có `sub` và chữ ký tốt, vậy API dùng nó để phân quyền?”** Không. ID token dành cho client; API cần access token thích hợp.
-5. **“Người dùng thu hồi quyền thì JWT đã cấp tự hết hiệu lực tức thì?”** Không mặc định. Tác dụng phụ thuộc AS/RS và cách kiểm tra trạng thái.
-6. **“Đổi refresh token là xin thêm được `files:write`?”** Không. Refresh tuân thủ grant/policy; quyền bổ sung cần được cấp đúng quy trình.
+1. **"User logged in, so the client can call every API?"** No. Login proves identity in one system; delegated access requires appropriate grant, scope, audience, and policy.
+2. **"User has admin rights, so a `files:read` token can edit files?"** No. User rights never expand the token's scope.
+3. **"Matching scope is enough to GET anyone's file?"** No. ACL, tenant, and data policies are required.
+4. **"ID token has `sub` and a good signature, so APIs can use it for authorization?"** No. ID tokens are for clients; APIs require proper access tokens.
+5. **"When a user revokes access, issued JWTs immediately stop working?"** Not by default. Effect depends on AS/RS architecture and status checking.
+6. **"Exchanging a refresh token lets the client ask for `files:write`?"** No. Refresh honors existing grant/policy; extra privileges require proper authorization.
 
-## 14. Checklist triển khai delegated authorization
+## 14. Delegated Authorization Implementation Checklist
 
-Khi tích hợp client thứ ba hoặc xây Resource Server nhận access token do AS cấp, kiểm tra:
+When integrating third-party clients or building a Resource Server accepting AS-issued access tokens, verify:
 
-1. **Đúng luồng:** dùng Authorization Code + PKCE cho ứng dụng người dùng; xác thực confidential client phù hợp; không thu thập mật khẩu tài khoản dịch vụ khác.
-2. **Đúng client và callback:** `client_id` được đăng ký, redirect URI được so khớp, `state` gắn với transaction; PKCE verifier được AS kiểm tra.
-3. **Đúng người có thẩm quyền:** user/admin/policy có quyền cấp loại truy cập đó; consent có ý nghĩa và không vượt quyền nền.
-4. **Đúng scope và resource:** chỉ xin/cấp quyền cần dùng; API hiểu rõ scope, audience và phân quyền object/tenant.
-5. **Đúng token:** access token dùng cho API; ID token dùng cho client OIDC; refresh token chỉ đi tới token endpoint.
-6. **Đúng kiểm tra bảo mật:** JWT phải xác minh issuer/chữ ký/thuật toán/`aud`/thời gian; opaque phải introspect/tra trạng thái đáng tin cậy.
-7. **Đúng lưu trữ và truyền:** HTTPS, `Authorization: Bearer` khi áp dụng, không URL/log token, refresh token được bảo vệ, triển khai sender constraint nếu phù hợp.
-8. **Đúng vòng đời:** TTL, refresh rotation, revocation, cache introspection, quyền tenant thay đổi và logout có hành vi rõ ràng.
-9. **Đúng theo mỗi request:** kiểm tra hành động, resource ownership, tenant, policy; tránh BOLA/IDOR.
-10. **Đúng khi gọi downstream:** không phát tán token sang API có audience khác hoặc tự nâng quyền qua token exchange.
+1. **Right flow:** use Authorization Code + PKCE for user-facing apps; authenticate confidential clients properly; never harvest passwords for other service accounts.
+2. **Right client and callback:** `client_id` is registered, redirect URI is matched, `state` binds to the transaction; PKCE verifier is checked by the AS.
+3. **Right authority:** user/admin/policy is authorized to grant that access; consent is meaningful and never exceeds baseline rights.
+4. **Right scope and resource:** request/issue only needed permissions; APIs understand scopes, audiences, and enforce object/tenant authorization.
+5. **Right token:** access tokens go to APIs; ID tokens stay with OIDC clients; refresh tokens go only to the token endpoint.
+6. **Right security validation:** JWTs must verify issuer/signature/algorithm/`aud`/timestamps; opaque tokens must use trusted introspection/state lookups.
+7. **Right storage and transport:** HTTPS, `Authorization: Bearer` where applicable, no tokens in URLs/logs, protected refresh tokens, sender constraints when warranted.
+8. **Right lifecycle:** TTL, refresh rotation, revocation, introspection cache, tenant permission changes, and logout have well-defined behavior.
+9. **Right per-request checks:** check action, resource ownership, tenant, and policy; prevent BOLA/IDOR.
+10. **Right downstream calls:** never spray tokens to APIs with different audiences or escalate via token exchange.
 
-**Ghi nhớ:** delegated authorization trao cho client **một tập quyền đã được phê duyệt có giới hạn** để thao tác với tài nguyên. Quyền thực tế chỉ tồn tại khi **token hợp lệ, client và grant được phép, người dùng/chủ thể có thẩm quyền, API đúng audience và chính sách trên tài nguyên đều chấp nhận**. Bảo vệ delegation phải diễn ra từ lúc user cấp quyền tới khi token hết hạn hoặc grant được thu hồi.
+**Key Takeaway:** delegated authorization gives a client **a bounded, approved set of rights** to act on resources. Effective permission exists only when **the token is valid, client and grant are permitted, the user/subject holds authority, the API matches audience, and resource-level policies all allow it**. Protecting delegation spans from the moment the user grants consent until the token expires or the grant is revoked.
 
-### Tài liệu chuẩn để tham khảo
+### Reference Standards
 
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): resource owner, authorization grant, scope, client và token.
-- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): hướng dẫn giảm rủi ro trong OAuth.
-- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): ràng buộc code với client yêu cầu.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): chỉ rõ tài nguyên/API đích.
-- [RFC 9396 — Rich Authorization Requests](https://www.rfc-editor.org/rfc/rfc9396): mô tả authorization details có cấu trúc.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token.
-- [RFC 7009 — Token Revocation](https://www.rfc-editor.org/rfc/rfc7009) và [RFC 7662 — Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): thu hồi và xác định trạng thái token.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): trao đổi token khi gọi giữa các service theo chính sách.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): phân biệt OIDC ID token và OAuth access token.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): resource owner, authorization grant, scope, client, and tokens.
+- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700): guidance for mitigating OAuth risks.
+- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): binding authorization codes to the requesting client.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): explicitly specifying target resources/APIs.
+- [RFC 9396 — Rich Authorization Requests](https://www.rfc-editor.org/rfc/rfc9396): structured authorization details.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [RFC 7009 — Token Revocation](https://www.rfc-editor.org/rfc/rfc7009) and [RFC 7662 — Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): revoking and determining token state.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): exchanging tokens in service-to-service calls per policy.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): distinguishing OIDC ID tokens from OAuth access tokens.

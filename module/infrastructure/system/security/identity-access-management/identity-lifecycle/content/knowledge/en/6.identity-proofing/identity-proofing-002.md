@@ -1,196 +1,196 @@
-# Thu thập thuộc tính trong Identity Proofing
+# Attribute Collection in Identity Proofing
 
-Một nhân viên mới bắt đầu làm việc. Hệ thống Identity and Access Management (IAM) cần biết người đó là ai, thuộc đơn vị nào, khi nào được kích hoạt tài khoản và ai phê duyệt quyền truy cập. Nếu chỉ yêu cầu nhập họ tên và địa chỉ email, người quản trị khó xác định hồ sơ có đáng tin cậy hay không; nếu thu thập quá nhiều dữ liệu nhạy cảm, tổ chức lại tăng nguy cơ rò rỉ và vi phạm chính sách bảo vệ dữ liệu.
+A new employee starts work. The Identity and Access Management (IAM) system needs to know who that person is, which organizational unit they belong to, when their account should be activated, and who approves their access rights. If the system only asks for a full name and an email address, administrators have difficulty determining whether the profile is trustworthy; if it collects too much sensitive data, the organization increases the risk of data leakage and policy violations.
 
-**Thu thập thuộc tính (attribute collection)** là một công đoạn quan trọng trong **identity proofing**: chọn, tiếp nhận và ghi nhận những thông tin cần thiết để thiết lập hoặc xác minh một danh tính, cùng **nguồn gốc và bằng chứng** giúp đánh giá mức độ tin cậy của từng thông tin. Thu thập đúng dữ liệu từ đầu giúp hệ thống giảm hồ sơ trùng, tạo tài khoản chính xác, cấp quyền phù hợp và xử lý thay đổi theo mô hình **Joiner–Mover–Leaver (JML)**.
+**Attribute collection** is an essential stage in **identity proofing**: selecting, receiving, and recording the information necessary to establish or verify an identity, along with the **provenance and evidence** needed to evaluate the trustworthiness of each piece of information. Collecting the right data from the start helps the system reduce duplicate profiles, create accounts accurately, grant appropriate permissions, and handle changes under the **Joiner–Mover–Leaver (JML)** model.
 
-Bài này tập trung vào việc **thu thập thuộc tính** chứ không đồng nhất nó với xác thực đăng nhập hay cấp quyền. Ta sẽ xem những nhóm thuộc tính thường gặp, cách xác định nguồn có thẩm quyền, kiểm soát chất lượng dữ liệu và các rủi ro khi dùng thuộc tính trong IdP, SSO, SCIM và chính sách RBAC/ABAC.
+This lesson focuses on **attribute collection** rather than conflating it with login authentication or access authorization. We will examine common attribute groups, how to identify authoritative sources, data quality controls, and the risks of using attributes across IdP, SSO, SCIM, and RBAC/ABAC policies.
 
-## 1. Thuộc tính danh tính là gì?
+## 1. What Is an Identity Attribute?
 
-**Thuộc tính danh tính (identity attribute)** là một đặc điểm hoặc thông tin được gắn với một chủ thể, chẳng hạn mã định danh, tên hiển thị, đơn vị công tác, loại quan hệ với tổ chức hoặc ngày kết thúc hợp đồng.
+An **identity attribute** is a characteristic or piece of information attached to a subject, such as an identifier, display name, organizational unit, relationship type with the organization, or contract end date.
 
-Một thuộc tính có thể là:
+An attribute can be:
 
-- Thông tin do chủ thể **tự khai báo**, ví dụ tên muốn hiển thị.
-- Thông tin do **nguồn quản trị có thẩm quyền** cung cấp, ví dụ trạng thái việc làm trong hệ thống nhân sự.
-- Thông tin được **xác minh từ bằng chứng**, ví dụ kết quả đối chiếu hồ sơ theo một quy trình được phê duyệt.
-- Thông tin **được suy ra hoặc tính toán**, ví dụ nhóm quyền mục tiêu từ vai trò và phòng ban đã được xác minh.
-- Thông tin **động theo ngữ cảnh**, ví dụ trạng thái thiết bị hoặc thời điểm truy cập.
+- Information **self-declared** by the subject, such as a preferred display name.
+- Information provided by an **authoritative management source**, such as employment status in an HR system.
+- Information **verified from evidence**, such as the result of cross-checking a record under an approved process.
+- Information **derived or computed**, such as target permission groups calculated from verified roles and departments.
+- Information **dynamic by context**, such as device posture or time of access.
 
-Các nhóm đó có mức độ tin cậy và thời hạn sử dụng khác nhau. Việc một thuộc tính đã được ghi trong cơ sở dữ liệu **không tự chứng minh rằng nó đúng, hiện hành hoặc đủ điều kiện dùng để cấp quyền**.
+These categories have different levels of trust and lifespans. The fact that an attribute has been recorded in a database **does not by itself prove that it is accurate, current, or eligible to be used for granting permissions**.
 
-### 1.1. Ví dụ về thuộc tính trong hệ thống IAM
+### 1.1. Examples of Attributes in an IAM System
 
-| Thuộc tính | Câu hỏi trả lời | Ví dụ minh họa | Lưu ý |
+| Attribute | Question Answered | Illustrative Example | Notes |
 |---|---|---|---|
-| `subjectId` | Bản ghi danh tính nào? | `person-00457` | Nên ổn định, không tái sử dụng tùy tiện. |
-| `displayName` | Hiển thị tên gì? | `Nguyễn Minh A` | Có thể đổi; không phù hợp làm khóa định danh duy nhất. |
-| `workEmail` | Liên hệ công việc qua đâu? | `user457@example.invalid` | Có thể thay đổi hoặc được cấp lại cho người khác. |
-| `employmentStatus` | Tư cách công tác hiện tại? | `ACTIVE` | Nên nhận từ nguồn có thẩm quyền với thời điểm hiệu lực. |
-| `department` | Thuộc đơn vị nào? | `support` | Có thể ảnh hưởng trực tiếp đến RBAC/ABAC. |
-| `managerId` | Ai phê duyệt theo tuyến quản lý? | `person-00211` | Cần kiểm tra quan hệ và vòng đời của người quản lý. |
-| `contractEndAt` | Khi nào quan hệ kết thúc? | `2027-03-31` | Quan trọng với contractor/partner; cần nguồn và múi giờ phù hợp. |
-| `proofingResult` | Đã hoàn tất kiểm chứng danh tính chưa? | `VERIFIED` | Trạng thái kết quả, không thay thế bằng chứng hoặc chính sách. |
+| `subjectId` | Which identity record? | `person-00457` | Should be stable, not arbitrarily reused. |
+| `displayName` | What name to display? | `Nguyễn Minh A` | Can change; unsuitable as a unique primary key. |
+| `workEmail` | Where to contact for work? | `user457@example.invalid` | Can change or be reassigned to someone else. |
+| `employmentStatus` | Current work status? | `ACTIVE` | Should come from an authoritative source with an effective timestamp. |
+| `department` | Which organizational unit? | `support` | Can directly affect RBAC/ABAC. |
+| `managerId` | Who approves along the reporting line? | `person-00211` | Requires checking the manager's relationship and lifecycle. |
+| `contractEndAt` | When does the relationship end? | `2027-03-31` | Important for contractors/partners; requires appropriate source and timezone. |
+| `proofingResult` | Has identity verification completed? | `VERIFIED` | Result status; does not replace evidence or policy. |
 
-Dữ liệu trong bảng chỉ là **mẫu thiết kế**, không phải cấu trúc bắt buộc của một sản phẩm IdP hoặc chuẩn dữ liệu.
+Data in the table is only a **design pattern**, not a mandatory structure of a specific IdP product or data standard.
 
-### 1.2. Thuộc tính không phải là credential
+### 1.2. Attributes Are Not Credentials
 
-Ba đối tượng dễ bị nhầm:
+Three concepts are easily confused:
 
-1. **Attribute**: thông tin về chủ thể, ví dụ mã nhân viên hoặc đơn vị.
-2. **Credential**: yếu tố hoặc bí mật dùng chứng minh quyền kiểm soát tài khoản, ví dụ khóa bảo mật, chứng chỉ, mật khẩu.
-3. **Entitlement**: quyền truy cập, ví dụ được xem hồ sơ khách hàng thuộc phòng ban A.
+1. **Attribute**: information about a subject, such as employee ID or department.
+2. **Credential**: a factor or secret used to prove control of an account, such as a security key, certificate, or password.
+3. **Entitlement**: an access permission, such as being allowed to view customer records in department A.
 
-Ví dụ, `department=support` là thuộc tính; nó có thể được chính sách dùng để tính quyền. Bản thân thuộc tính này **không phải mật khẩu**, cũng **không tự động là một quyền**. Một kẻ tấn công không được phép tự sửa `department` để nhận quyền quản trị.
+For example, `department=support` is an attribute; it can be used by a policy to compute permissions. This attribute itself is **not a password**, nor is it **automatically a permission**. An attacker must not be allowed to self-modify `department` to obtain administrative privileges.
 
-## 2. Thu thập thuộc tính nằm ở đâu trong Identity Proofing?
+## 2. Where Does Attribute Collection Fit in Identity Proofing?
 
-**Identity proofing** là quá trình thiết lập mức tin cậy phù hợp rằng một chủ thể đại diện cho một danh tính được khai báo, theo mục đích và mức rủi ro của dịch vụ. Các bước có thể bao gồm thu thập thông tin, đối chiếu dữ liệu hoặc bằng chứng, kiểm tra tính hợp lệ và xác minh mối liên hệ giữa người thực hiện và danh tính được yêu cầu.
+**Identity proofing** is the process of establishing an appropriate level of confidence that a subject represents a claimed identity, according to the purpose and risk level of the service. Steps may include collecting information, matching data or evidence, validating validity, and verifying the link between the participating person and the requested identity.
 
-Một cách phân chia hữu ích:
+A useful breakdown:
 
-| Công đoạn | Mục tiêu | Ví dụ |
+| Stage | Objective | Example |
 |---|---|---|
-| **Collection — thu thập** | Tiếp nhận dữ liệu cần thiết, nguồn, thời điểm và bằng chứng liên quan. | Nhận mã nhân viên, ngày bắt đầu, bộ phận từ HRIS. |
-| **Validation — kiểm tra tính hợp lệ** | Kiểm tra dữ liệu/bằng chứng có định dạng, đặc tính và trạng thái phù hợp hay không. | Kiểm tra mã hồ sơ có tồn tại trong nguồn quản trị. |
-| **Verification — xác minh liên kết** | Xác định chủ thể đang tham gia có thực sự gắn với danh tính và bằng chứng đó. | Đối chiếu ứng viên với hồ sơ đã xác minh theo quy trình tuyển dụng. |
-| **Enrollment / account setup** | Tạo hoặc liên kết bản ghi danh tính và cơ chế truy cập. | Tạo `subjectId`, liên kết tài khoản IdP. |
-| **Authentication** | Xác định ai đang đăng nhập trong một phiên cụ thể. | Đăng nhập bằng passkey và MFA. |
-| **Authorization** | Quyết định cho phép hành động theo chính sách. | Cấp quyền ứng dụng cho nhóm support đang hoạt động. |
+| **Collection** | Receive required data, source, timestamp, and related evidence. | Receive employee ID, start date, and department from HRIS. |
+| **Validation** | Check whether data/evidence has valid format, characteristics, and status. | Verify that the record ID exists in the authoritative source. |
+| **Verification** | Confirm that the participating subject is truly linked to that identity and evidence. | Match the candidate with the verified record per the hiring process. |
+| **Enrollment / account setup** | Create or link the identity record and access mechanisms. | Create `subjectId`, link IdP account. |
+| **Authentication** | Identify who is logging in during a specific session. | Log in with passkey and MFA. |
+| **Authorization** | Decide whether to allow an action per policy. | Grant application access to active support staff. |
 
-Đây là **mô hình khái niệm để học**, không ngụ ý mọi tổ chức phải dùng đúng sáu bước hoặc cùng tên trạng thái. Điểm cốt lõi là: **thu thập xong không có nghĩa đã xác minh; xác minh xong cũng không có nghĩa được tự động cấp mọi quyền**.
+This is a **conceptual model for learning**, not implying that every organization must use the exact six steps or identical status names. The core point is: **completing collection does not mean it is verified; completing verification does not mean all permissions are automatically granted**.
 
-### 2.1. Luồng tổng quan
+### 2.1. Overview Flow
 
 ```mermaid
 flowchart TD
-    A["Nguồn có thẩm quyền / chủ thể / bằng chứng"] --> B["Xác định tập thuộc tính tối thiểu"]
-    B --> C["Thu thập và ghi nguồn gốc"]
-    C --> D["Chuẩn hóa và kiểm tra chất lượng"]
-    D --> E{"Đủ mức tin cậy cho mục đích?"}
-    E -->|"Chưa"| F["Bổ sung bằng chứng / xác minh thủ công"]
+    A["Authoritative source / subject / evidence"] --> B["Define minimal attribute set"]
+    B --> C["Collect and record provenance"]
+    C --> D["Normalize and check quality"]
+    D --> E{"Sufficient trust for purpose?"}
+    E -->|"Not yet"| F["Provide additional evidence / manual verification"]
     F --> D
-    E -->|"Đủ"| G["Tạo hoặc liên kết identity"]
-    G --> H["Tính quyền theo chính sách IAM"]
-    H --> I["Provisioning tới IdP / ứng dụng"]
-    I --> J["Readback, audit và cập nhật vòng đời"]
+    E -->|"Sufficient"| G["Create or link identity"]
+    G --> H["Compute permissions per IAM policy"]
+    H --> I["Provision to IdP / applications"]
+    I --> J["Readback, audit, and lifecycle updates"]
 ```
 
-Đường xử lý ngoại lệ là cần thiết: một hồ sơ thiếu dữ liệu có thể được giữ ở trạng thái chờ xác minh, trong khi yêu cầu đặc quyền nhạy cảm chưa được cấp cho tới khi đáp ứng chính sách.
+An exception-handling path is necessary: an incomplete profile can be held in a pending-verification state, while sensitive privilege requests are withheld until policy requirements are met.
 
-## 3. Xác định cần thu thập những thuộc tính nào
+## 3. Determining Which Attributes Need to Be Collected
 
-Không có một danh sách thuộc tính đầy đủ áp dụng cho mọi loại danh tính. Tập cần thu thập phải xuất phát từ **mục đích xử lý, yêu cầu nghiệp vụ, rủi ro, chính sách và loại chủ thể**.
+There is no single complete list of attributes applicable to all identity types. The set to collect must derive from the **processing purpose, business requirements, risk, policy, and subject type**.
 
-### 3.1. Các nhóm thuộc tính
+### 3.1. Attribute Categories
 
-| Nhóm | Ví dụ | Mục đích thường gặp |
+| Category | Examples | Common Purpose |
 |---|---|---|
-| **Định danh và ánh xạ** | `subjectId`, mã hồ sơ nguồn, mã nhân viên nội bộ | Nhận diện bản ghi ổn định, chống liên kết nhầm. |
-| **Thông tin mô tả** | Tên, tên hiển thị, ngôn ngữ | Giao diện, liên lạc, hỗ trợ. |
-| **Quan hệ tổ chức** | Loại người dùng, phòng ban, vị trí, quản lý, bên bảo trợ | Tạo quyền mục tiêu và người chịu trách nhiệm. |
-| **Trạng thái vòng đời** | `PENDING`, `ACTIVE`, `SUSPENDED`, ngày bắt đầu/kết thúc | Kích hoạt hoặc thu hồi đúng thời điểm. |
-| **Kênh liên hệ** | Email công việc, điện thoại dùng cho mục đích phù hợp | Gửi thông báo, hoàn tất đăng ký. |
-| **Thông tin nguồn/bằng chứng** | Mã sự kiện, bên phát hành, ngày xác minh, mức tin cậy | Truy vết và xác định khả năng sử dụng thuộc tính. |
-| **Thông tin kiểm soát truy cập** | Tenant, region, role nghiệp vụ, cấp nhạy cảm | RBAC/ABAC khi được xác minh hợp lệ. |
-| **Thuộc tính hệ thống** | Thời điểm tạo/sửa, trạng thái đồng bộ | Đối soát, retry, kiểm toán. |
+| **Identification and mapping** | `subjectId`, source record ID, internal employee ID | Identify records stably, prevent mislinking. |
+| **Descriptive information** | Name, display name, language | UI, communication, support. |
+| **Organizational relationship** | User type, department, position, manager, sponsor | Derive target entitlements and accountable owners. |
+| **Lifecycle status** | `PENDING`, `ACTIVE`, `SUSPENDED`, start/end dates | Activate or revoke at the right time. |
+| **Contact channels** | Work email, phone used for appropriate purposes | Send notifications, complete registration. |
+| **Source / evidence metadata** | Event ID, issuer, verification date, confidence level | Traceability and determining attribute usability. |
+| **Access control attributes** | Tenant, region, business role, sensitivity tier | RBAC/ABAC when validly verified. |
+| **System attributes** | Created/modified timestamps, sync status | Reconciliation, retries, auditing. |
 
-Có thể cần dữ liệu bổ sung để chứng minh danh tính theo quy trình cụ thể, nhưng chỉ thu thập những gì **thực sự cần** và được phép xử lý. Dữ liệu rất nhạy cảm như số giấy tờ, dữ liệu sinh trắc học hoặc hình ảnh nhận dạng cần mục đích, bảo vệ và thời hạn lưu giữ riêng; không đưa vào IAM chỉ vì có sẵn trong hồ sơ khác.
+Additional data may be needed to prove identity under a specific workflow, but collect only what is **truly needed** and authorized for processing. Highly sensitive data such as document numbers, biometric data, or identification photos require dedicated purpose, protection, and retention periods; do not bring them into IAM simply because they exist in another system.
 
-### 3.2. Một bộ tối thiểu theo tình huống
+### 3.2. Minimal Sets by Scenario
 
-**Nhân viên chính thức**
+**Regular Employees**
 
-- Mã liên kết tới hồ sơ nhân sự đã xác minh.
-- Trạng thái công tác, ngày bắt đầu và đơn vị/role hiện hành.
-- Người quản lý hoặc chủ sở hữu yêu cầu cấp quyền.
-- Thông tin liên hệ công việc nếu cần để kích hoạt và thông báo.
+- Linking identifier to a verified HR record.
+- Employment status, start date, and current unit/role.
+- Manager or owner requesting access provisioning.
+- Work contact information if needed for activation and notifications.
 
-**Nhà thầu hoặc đối tác**
+**Contractors or Partners**
 
-- Mã hợp đồng/hồ sơ có thẩm quyền và loại quan hệ.
-- Bên bảo trợ/owner nội bộ chịu trách nhiệm.
-- Phạm vi dự án, ngày hiệu lực và ngày kết thúc.
-- Danh tính liên hệ đã xác minh theo mức rủi ro của quyền được yêu cầu.
+- Contract/authoritative record ID and relationship type.
+- Accountable internal sponsor/owner.
+- Project scope, effective date, and end date.
+- Contact identity verified according to the risk level of requested permissions.
 
-**Danh tính dịch vụ (service account/workload)**
+**Service Identities (Service Accounts / Workloads)**
 
-- Mã workload hoặc ứng dụng trong service catalog.
-- Đội owner, mục đích kỹ thuật và môi trường hoạt động.
-- Bằng chứng nguồn được phép triển khai/phát hành danh tính.
-- Tài nguyên và hành động cần thiết, phương thức xác thực, ngày review/expiry.
+- Workload or application ID in the service catalog.
+- Owner team, technical purpose, and operating environment.
+- Evidence of an authorized source to deploy/issue the identity.
+- Required resources and actions, authentication method, review/expiry date.
 
-Với máy hoặc workload, “proofing” thường là **xác thực nguồn gốc, danh tính workload, quyền tạo và người sở hữu**; không thể áp dụng máy móc quy trình kiểm tra giấy tờ của con người cho một container hoặc CI job.
+For machines or workloads, "proofing" typically means **verifying provenance, workload identity, creation authority, and ownership**; human document-checking procedures cannot be mechanically applied to a container or CI job.
 
-### 3.3. Data minimization và tách mục đích
+### 3.3. Data Minimization and Purpose Separation
 
-Giả sử hệ thống chấm công có ngày sinh, địa chỉ nhà, số định danh và dữ liệu lương, trong khi IAM chỉ cần mã nhân viên, trạng thái công tác và phòng ban. Việc sao chép toàn bộ hồ sơ sang IdP sẽ mở rộng bề mặt dữ liệu nhạy cảm mà không cải thiện quyết định cấp quyền tương ứng.
+Suppose the timekeeping system holds date of birth, home address, national ID number, and payroll data, while IAM only needs employee ID, employment status, and department. Copying the entire HR record into the IdP expands the sensitive data surface without improving authorization decisions correspondingly.
 
-Thiết kế nên xuất phát từ:
+Design should start from:
 
-1. **Mục đích:** thuộc tính phục vụ chức năng IAM nào?
-2. **Tính cần thiết:** có thể dùng dữ liệu ít nhạy cảm hơn không?
-3. **Nguồn:** hệ thống nào là nguồn chuẩn cho thuộc tính này?
-4. **Độ mới:** quyền còn đúng nếu thuộc tính chậm cập nhật vài giờ/ngày không?
-5. **Thời hạn:** cần giữ dữ liệu đến khi nào?
-6. **Phạm vi chia sẻ:** ứng dụng đích có thực sự cần nhận thuộc tính gốc hay chỉ cần kết quả quyết định?
+1. **Purpose:** which IAM function does the attribute serve?
+2. **Necessity:** can less sensitive data be used instead?
+3. **Source:** which system is the canonical source for this attribute?
+4. **Freshness:** will permissions still be valid if the attribute updates a few hours or days late?
+5. **Retention:** until when does the data need to be kept?
+6. **Sharing scope:** does the target application really need the raw attribute, or only the decision outcome?
 
-Thu thập ít nhưng đúng giúp giảm rủi ro về quyền riêng tư, sai lệch dữ liệu và chi phí vận hành.
+Collecting less—but collecting the right data—reduces privacy risks, data drift, and operational overhead.
 
-## 4. Nguồn thuộc tính: không phải nguồn nào cũng đáng tin như nhau
+## 4. Attribute Sources: Not All Sources Are Equally Trustworthy
 
-Trong IAM, **authoritative source** là hệ thống được tổ chức công nhận có thẩm quyền đối với một tập thuộc tính hoặc sự kiện cụ thể. “Có thẩm quyền” phải được xác định **theo trường dữ liệu**, không nhất thiết toàn bộ hồ sơ.
+In IAM, an **authoritative source** is a system recognized by the organization as having authority over a specific set of attributes or events. "Authoritative" must be defined **per data field**, not necessarily for the entire profile.
 
-Ví dụ:
+Examples:
 
-| Thuộc tính | Nguồn ưu tiên có thể chọn | Nguồn không nên mặc định quyết định |
+| Attribute | Preferred Authoritative Source | Sources That Should Not Decide by Default |
 |---|---|---|
-| Trạng thái việc làm | HRIS/nguồn nhân sự đã phê duyệt | Người dùng tự chọn trên form. |
-| Phòng ban hiện hành | HRIS hoặc hệ thống tổ chức được ủy quyền | Trường `department` tự gửi từ trình duyệt. |
-| Quyền tham gia dự án | Hệ thống dự án và người có thẩm quyền | Nội dung email không được xác minh. |
-| Ngày hết hạn nhà thầu | Hợp đồng/hệ thống quản trị nhà thầu | Ngày cũ được sao chép từ ticket. |
-| Tên hiển thị | Nguồn hồ sơ được chấp thuận hoặc người dùng cập nhật theo quy trình | Dữ liệu tự nhận không có kiểm tra nếu cần hồ sơ pháp lý. |
-| Xác minh kênh email | Quy trình xác minh quyền kiểm soát địa chỉ | Việc địa chỉ “có hình thức giống email” là đủ. |
-| Danh tính workload | Nền tảng triển khai, registry, issuer được tin cậy | Workload tự điền tên `production-admin` rồi xin quyền. |
+| Employment status | Approved HRIS / HR source | User self-selection on a form. |
+| Current department | HRIS or delegated org system | `department` field self-submitted from a browser. |
+| Project participation rights | Project system and authorized approvers | Unverified email content. |
+| Contractor expiration date | Contract / contractor management system | Old date copied from a ticket. |
+| Display name | Approved profile source or user-updated per workflow | Unchecked self-claimed data where a legal record is required. |
+| Email channel verification | Process verifying control of the address | Simply checking that the string "looks like an email". |
+| Workload identity | Deployment platform, registry, trusted issuer | Workload self-declaring `production-admin` and requesting access. |
 
-**Nguồn có thẩm quyền không đồng nghĩa dữ liệu luôn chính xác.** Hệ thống nhân sự vẫn có thể chưa cập nhật chuyển bộ phận; hệ thống nhà thầu có thể quên ghi ngày kết thúc. Vì vậy phải có quy trình phát hiện và sửa sai ở nguồn, tránh “sửa trực tiếp ở IdP cho nhanh” rồi để bản ghi bị đồng bộ ngược trở lại trạng thái sai.
+**An authoritative source does not guarantee the data is always accurate.** The HR system may still lag in recording a department transfer; the contractor system may omit an end date. Therefore, processes must exist to detect and fix errors at the source, avoiding "quick manual edits directly in the IdP" that later get overwritten back to the wrong state on the next sync.
 
-### 4.1. Các phương thức thu thập
+### 4.1. Collection Methods
 
-- **Đồng bộ trực tiếp từ nguồn:** API, connector hoặc event từ HRIS, hệ thống hợp đồng, service catalog.
-- **Biểu mẫu có kiểm soát:** cho phép tự khai những trường phù hợp và thu thập tài liệu/bằng chứng khi cần.
-- **Nhân sự hoặc người bảo trợ nhập thay:** áp dụng khi chủ thể không tự thao tác; phải ghi actor và thẩm quyền.
-- **Tích hợp liên kết/federation:** nhận claims từ một issuer/IdP đã được cấu hình tin cậy.
-- **Đối chiếu dữ liệu quản trị:** xác nhận một mã hoặc trạng thái qua nguồn nội bộ hợp lệ.
-- **Xác minh thủ công:** dành cho trường hợp độ tin cậy chưa đủ, bất thường hoặc không thể tự động hóa.
+- **Direct sync from source:** APIs, connectors, or events from HRIS, contract systems, or service catalogs.
+- **Controlled forms:** allow self-declaration of appropriate fields and collect documents/evidence when needed.
+- **Entry by HR or sponsor:** applied when the subject cannot act directly; must record the actor and authority.
+- **Federation integration:** receive claims from a trusted configured issuer/IdP.
+- **Management data cross-check:** confirm a code or status against a valid internal source.
+- **Manual verification:** for cases with insufficient confidence, anomalies, or inability to automate.
 
-Mỗi kênh cần được đánh giá về **khả năng bị giả mạo**, **độ trễ**, **độ chính xác**, **tính đầy đủ** và **khả năng chứng minh ai đã xác nhận thông tin**.
+Each channel must be evaluated for **spoofing risk**, **latency**, **accuracy**, **completeness**, and **ability to prove who confirmed the information**.
 
-### 4.2. Claims từ IdP chưa đủ để chứng minh mọi thuộc tính
+### 4.2. Claims from an IdP Are Not Enough to Prove Every Attribute
 
-Một token từ IdP có thể mang claim như `email`, `sub`, `department` hoặc `groups`. Chữ ký hợp lệ chứng minh thông điệp do issuer hợp lệ phát hành và chưa bị sửa đổi theo cơ chế xác minh; nó **không tự đảm bảo mọi giá trị trong token đều được kiểm chứng cùng mức**.
+A token from an IdP may carry claims such as `email`, `sub`, `department`, or `groups`. A valid signature proves the message was issued by a valid issuer and has not been altered under the verification mechanism; it **does not automatically guarantee that every value inside the token was verified to the same level**.
 
-Ví dụ, nếu IdP cho người dùng tự sửa `department`, ứng dụng dùng claim này để mở dữ liệu tài chính có thể tạo lỗ hổng nâng quyền. Cần biết **ai cập nhật claim, nguồn gốc, quy tắc đồng bộ, độ mới và mức tin cậy của issuer**.
+For instance, if the IdP lets users edit `department` themselves, an application relying on that claim to unlock financial data could introduce a privilege escalation vulnerability. It is necessary to know **who updates the claim, its provenance, sync rules, freshness, and issuer trust level**.
 
-SSO giải quyết đăng nhập liên kết; nó không thay thế việc đánh giá dữ liệu đầu vào và yêu cầu proofing phù hợp cho nghiệp vụ.
+SSO solves federated login; it does not replace input data evaluation or business-appropriate proofing requirements.
 
-## 5. Quy trình thu thập thuộc tính từng bước
+## 5. Step-by-Step Attribute Collection Process
 
-Một workflow có thể tổ chức thành bảy bước:
+A workflow can be organized into seven steps:
 
-1. **Xác định use case**: đăng ký nhân viên, nhà thầu, người dùng ứng dụng, quyền truy cập đặc biệt hoặc service principal.
-2. **Chọn schema tối thiểu**: bắt buộc/tùy chọn, kiểu dữ liệu, giới hạn, phân loại nhạy cảm, mục đích.
-3. **Xác định nguồn và bên chịu trách nhiệm**: trường nào do HRIS, người quản lý, IdP hay chủ thể tự khai.
-4. **Tiếp nhận qua kênh an toàn**: API được xác thực, biểu mẫu được bảo vệ hoặc luồng onboarding nội bộ.
-5. **Kiểm tra cấu trúc và chuẩn hóa**: kiểu, định dạng, khoảng giá trị, mã đơn vị, ngày giờ, trùng lặp.
-6. **Kiểm tra nguồn gốc và mức tin cậy**: có cần bằng chứng hoặc bước verification bổ sung không?
-7. **Lưu thuộc tính đã được chấp nhận cùng metadata**: nguồn, thời gian, trạng thái kiểm chứng và khả năng truy vết.
+1. **Identify the use case**: employee onboarding, contractor, application user, privileged access, or service principal.
+2. **Define the minimal schema**: required/optional, data types, constraints, sensitivity classification, and purpose.
+3. **Identify sources and accountable owners**: which fields come from HRIS, managers, IdP, or self-declaration.
+4. **Ingest over secure channels**: authenticated APIs, protected forms, or internal onboarding flows.
+5. **Validate structure and normalize**: types, formats, value ranges, org codes, date/times, duplicates.
+6. **Verify provenance and trust level**: is additional evidence or a verification step required?
+7. **Store accepted attributes with metadata**: source, timestamp, verification status, and traceability.
 
-Nếu yêu cầu bị thiếu dữ liệu quan trọng, hệ thống nên đưa hồ sơ vào trạng thái chờ hoàn thiện, từ chối cấp quyền nhạy cảm hoặc chuyển xử lý thủ công tùy chính sách. **Không nên bù dữ liệu thiếu bằng quyền mặc định quá rộng**.
+If a request lacks critical data, the system should place the record in a pending-completion state, withhold sensitive permissions, or route to manual handling per policy. **Missing data should never be compensated for with overly broad default permissions.**
 
-### 5.1. Ví dụ luồng Joiner
+### 5.1. Example Joiner Flow
 
 ```mermaid
 sequenceDiagram
@@ -198,99 +198,99 @@ sequenceDiagram
     participant IAM as Identity workflow
     participant PROOF as Proofing / Validation
     participant IDP as IdP
-    participant APP as Ứng dụng đích
+    participant APP as Target application
     participant AUD as Audit
 
-    HR->>IAM: Sự kiện Joiner + thuộc tính công tác
-    IAM->>IAM: Gắn nguồn, mã sự kiện, thời điểm hiệu lực
-    IAM->>PROOF: Kiểm tra dữ liệu/bằng chứng cần thiết
-    PROOF-->>IAM: Trạng thái kiểm chứng và ngoại lệ
-    IAM->>IAM: Ghép/tạo subjectId, tính quyền mục tiêu
-    IAM->>IDP: Tạo hoặc liên kết tài khoản
-    IAM->>APP: Cấp quyền đã phê duyệt
-    IDP-->>IAM: Trạng thái tài khoản
-    APP-->>IAM: Quyền thực tế sau provisioning
-    IAM->>AUD: Lưu quyết định, nguồn, kết quả
+    HR->>IAM: Joiner event + employment attributes
+    IAM->>IAM: Attach source, event ID, effective time
+    IAM->>PROOF: Check required data/evidence
+    PROOF-->>IAM: Verification status and exceptions
+    IAM->>IAM: Match/create subjectId, compute target entitlements
+    IAM->>IDP: Create or link account
+    IAM->>APP: Grant approved permissions
+    IDP-->>IAM: Account status
+    APP-->>IAM: Actual permissions after provisioning
+    IAM->>AUD: Store decision, source, outcome
 ```
 
-Sơ đồ là một ví dụ thiết kế. Các bước có thể là bất đồng bộ và phải hỗ trợ xử lý lỗi ở từng hệ thống.
+The diagram is a design example. Steps may be asynchronous and must support error handling in each system.
 
-## 6. Chuẩn hóa thuộc tính và quản lý schema
+## 6. Attribute Normalization and Schema Management
 
-Thuộc tính có thể đúng về ý nghĩa nhưng khác biểu diễn:
+Attributes can be semantically correct yet represented differently:
 
-- `Full Time`, `full-time`, `FT` cùng chỉ một loại hợp đồng trong một hệ thống.
-- Ngày `01/03/2027` có thể bị hiểu khác nếu thiếu quy ước ngày/tháng.
-- Phòng ban có thể được ghi tên hiển thị tiếng Việt, tiếng Anh hoặc mã tổ chức.
-- Email có thể đổi khi nhân viên đổi tên; Unicode trong tên người cần được xử lý đúng thay vì ép sang ASCII thiếu căn cứ.
+- `Full Time`, `full-time`, `FT` may refer to the same contract type in a system.
+- The date `01/03/2027` can be misinterpreted without a day/month convention.
+- A department may be recorded using a Vietnamese display name, an English name, or an organizational code.
+- Email can change when an employee changes their name; Unicode in personal names must be handled properly rather than coerced to ASCII without basis.
 
-Nên thiết lập **data dictionary** và quy tắc chuẩn hóa rõ ràng.
+A clear **data dictionary** and normalization rules should be established.
 
-| Trường | Kiểu và quy tắc | Kiểm tra |
+| Field | Type and Rules | Checks |
 |---|---|---|
-| `subjectId` | Chuỗi định danh ổn định, cấp bởi hệ thống quản trị identity. | Không rỗng, duy nhất trong miền danh tính. |
-| `sourceEmployeeId` | Khóa liên kết bản ghi từ nguồn; giữ namespace nguồn. | Không tự tái sử dụng; kiểm tra collision. |
-| `departmentCode` | Giá trị từ danh mục đơn vị có kiểm soát. | Mã hợp lệ tại thời điểm hiệu lực. |
-| `employmentStatus` | Enum đã thống nhất. | Không chấp nhận giá trị tự đặt từ kênh không đáng tin. |
-| `effectiveAt` | Thời điểm có múi giờ hoặc quy ước thời điểm rõ ràng. | Phân biệt thời điểm hiệu lực và thời điểm nhận event. |
-| `sourceUpdatedAt` | Thời điểm nguồn ghi nhận sửa đổi. | Phát hiện sự kiện cũ đến sau. |
-| `assuranceStatus` | Trạng thái xác minh theo policy nội bộ. | Chỉ quy trình có thẩm quyền được cập nhật. |
+| `subjectId` | Stable identifier string issued by the identity management system. | Non-empty, unique within the identity domain. |
+| `sourceEmployeeId` | Record link key from source; retain source namespace. | Do not reuse arbitrarily; check for collisions. |
+| `departmentCode` | Value from a controlled organizational directory. | Valid code at the effective timestamp. |
+| `employmentStatus` | Agreed-upon enum. | Reject self-set values from untrusted channels. |
+| `effectiveAt` | Timestamp with explicit timezone or clear time convention. | Distinguish effective time from event ingestion time. |
+| `sourceUpdatedAt` | Timestamp when the source recorded the modification. | Detect out-of-order stale events arriving late. |
+| `assuranceStatus` | Verification status per internal policy. | Only authorized workflows may update. |
 
-### 6.1. Trường nào được phép rỗng?
+### 6.1. Which Fields Are Allowed to Be Null?
 
-Không nên biến tất cả trường thành “required”. Ví dụ, một service principal không có họ tên con người hay ngày sinh; một contractor có thể chưa có phòng ban chuẩn như nhân viên.
+Do not make every field "required". For example, a service principal has no human full name or date of birth; a contractor may not have a standard employee department.
 
-Thay vào đó:
+Instead:
 
-- Đặt **required field theo loại subject và use case**.
-- Phân biệt **chưa thu thập**, **không áp dụng** và **được thu thập nhưng chưa xác minh**.
-- Không tự dùng giá trị giả để vượt validation, như `department=ADMIN` hoặc `managerId=system`, nếu những giá trị ấy có thể tham gia authorization.
-- Gắn **deadline** và luồng xử lý ngoại lệ cho trường bắt buộc còn thiếu.
+- Define **required fields by subject type and use case**.
+- Distinguish between **not yet collected**, **not applicable**, and **collected but unverified**.
+- Do not insert dummy values to pass validation, such as `department=ADMIN` or `managerId=system`, if those values could participate in authorization.
+- Attach **deadlines** and exception workflows for missing required fields.
 
-### 6.2. Biến đổi dữ liệu phải giữ ý nghĩa gốc
+### 6.2. Data Transformations Must Preserve Original Meaning
 
-Nếu nguồn gốc dùng `contractType=TEMPORARY`, hệ thống IAM có thể ánh xạ thành `employmentType=CONTRACTOR` theo quy tắc đã duyệt. Nên lưu dấu vết **source value → normalized value → rule version** để giải thích quyết định sau này.
+If the source uses `contractType=TEMPORARY`, IAM may map it to `employmentType=CONTRACTOR` under an approved rule. Maintain a **source value → normalized value → rule version** trail to explain decisions later.
 
-Không nên sửa bản ghi nguồn chỉ vì mô hình quyền trong IdP chưa hỗ trợ một loại dữ liệu. Việc chuẩn hóa là trách nhiệm của lớp ánh xạ, còn độ chính xác của nguồn thuộc phạm vi quản trị dữ liệu.
+Do not alter source records simply because the IdP permission model does not yet support a certain data type. Normalization is the mapping layer's responsibility, while source accuracy belongs to data governance.
 
-## 7. Chống trùng danh tính và liên kết tài khoản
+## 7. Preventing Duplicate Identities and Linking Accounts
 
-Thu thập thuộc tính thường dẫn tới câu hỏi: hồ sơ mới đại diện cho một người hoàn toàn mới, hay là người đã có danh tính trong tổ chức?
+Attribute collection often leads to the question: does a new record represent a completely new person, or someone who already has an identity in the organization?
 
-### 7.1. Vì sao không nên ghép chỉ bằng tên hoặc email?
+### 7.1. Why Should Matching Not Rely Solely on Name or Email?
 
-Hai người có thể trùng họ tên. Một người có thể đổi email sau khi kết hôn hoặc chuyển miền công ty. Một địa chỉ email có thể được tái sử dụng. Nếu hệ thống tự ghép hồ sơ dựa vào chuỗi giống nhau, nó có thể:
+Two people can share the same full name. One person can change their email after marriage or a company domain migration. An email address can be recycled. If a system automatically merges records based on string similarity, it can:
 
-- Liên kết quyền của người cũ cho người mới.
-- Ghi đè hồ sơ đang tồn tại.
-- Tiếp tục cho phép truy cập sau khi một quan hệ công tác đã kết thúc.
-- Đánh mất lịch sử audit của một trong hai danh tính.
+- Link a former employee's permissions to a new hire.
+- Overwrite an existing profile.
+- Continue permitting access after an employment relationship has ended.
+- Lose the audit history of one of the two identities.
 
-Vì vậy, **matching** cần dựa trên khóa nguồn có phạm vi rõ ràng, dữ liệu đã được xác minh và quy trình giải quyết xung đột.
+Therefore, **matching** must rely on scoped source keys, verified data, and conflict resolution workflows.
 
-### 7.2. Các mức xử lý kết quả matching
+### 7.2. Handling Matching Outcomes
 
-| Kết quả | Ý nghĩa | Hành động phù hợp |
+| Outcome | Meaning | Appropriate Action |
 |---|---|---|
-| **Không có bản ghi phù hợp** | Có thể là chủ thể mới. | Tạo identity khi đã thỏa proofing. |
-| **Một bản ghi khớp đáng tin cậy** | Có liên kết đã xác minh với nguồn chuẩn. | Gắn tài khoản hoặc cập nhật trạng thái theo quy tắc. |
-| **Nhiều bản ghi khả dĩ** | Chưa thể khẳng định identity nào đúng. | Tạm dừng auto-merge, chuyển xác minh có kiểm soát. |
-| **Thông tin mâu thuẫn** | Khóa/thuộc tính của nguồn không nhất quán. | Điều tra nguồn; không cấp quyền dựa trên suy đoán. |
+| **No matching record** | Likely a new subject. | Create identity once proofing is satisfied. |
+| **Single reliable match** | Verified link to canonical source exists. | Link account or update status per rules. |
+| **Multiple candidate records** | Cannot yet confirm which identity is right. | Pause auto-merge, route to controlled verification. |
+| **Conflicting information** | Source keys/attributes are inconsistent. | Investigate source; do not grant access based on guesswork. |
 
-Nếu có nhu cầu tái tuyển dụng, hệ thống cần chính sách cho việc **phục hồi identity**, **tạo quan hệ công tác mới** và **liên kết lịch sử**. Không được mặc nhiên khôi phục mọi entitlement cũ chỉ vì cùng một người trở lại.
+If rehiring occurs, the system needs policies for **identity restoration**, **creating a new employment relationship**, and **linking history**. Previous entitlements must not be implicitly restored simply because the same person returns.
 
-## 8. Lưu nguồn gốc, độ tin cậy và thời điểm hiệu lực
+## 8. Storing Provenance, Trust Level, and Effective Timestamps
 
-Một giá trị đơn lẻ như `"department": "finance"` không trả lời được:
+A single bare value like `"department": "finance"` cannot answer:
 
-- Ai khẳng định giá trị này?
-- Giá trị đã được đối chiếu hay chỉ tự khai?
-- Nó có hiệu lực từ khi nào?
-- Hệ thống nhận giá trị khi nào?
-- Nếu nguồn sửa lại, bản nào đang là phiên bản mới?
-- Giá trị có được phép dùng để cấp quyền nhạy cảm không?
+- Who asserted this value?
+- Has the value been cross-checked or is it merely self-declared?
+- From when is it effective?
+- When did the system receive the value?
+- If the source corrects it, which version is the latest?
+- Is this value permitted for granting sensitive access?
 
-Một thiết kế dữ liệu có thể lưu **metadata theo thuộc tính**, ví dụ (dữ liệu hư cấu và schema minh họa):
+A data design can store **per-attribute metadata**, for example (fictitious data and illustrative schema):
 
 ```json
 {
@@ -315,136 +315,136 @@ Một thiết kế dữ liệu có thể lưu **metadata theo thuộc tính**, v
 }
 ```
 
-Các giá trị `SOURCE_CONFIRMED`, `SELF_DECLARED` và `v3` chỉ để minh họa; một hệ thống thực tế cần định nghĩa trạng thái assurance và policy chính thức, nhất quán.
+Values such as `SOURCE_CONFIRMED`, `SELF_DECLARED`, and `v3` are purely illustrative; a real system must define formal, consistent assurance states and policies.
 
-**Điểm cần nhớ:** “đến sau” không luôn đồng nghĩa “có hiệu lực sau”. Một sự kiện HRIS nhận lúc 10:00 có thể yêu cầu thay đổi quyền từ 08:00. Đồng thời, một sự kiện cũ phát lại lúc 11:00 không được xóa quyết định Leaver có hiệu lực lúc 09:00.
+**Key takeaway:** "arriving later" does not always mean "effective later". An HRIS event received at 10:00 might request an access change effective from 08:00. At the same time, an old event replayed at 11:00 must not erase a Leaver decision effective at 09:00.
 
-### 8.1. Thuộc tính có thời hạn
+### 8.1. Time-Bound Attributes
 
-Một số thuộc tính thay đổi chậm, như mã danh tính ổn định; một số thay đổi nhanh, như vai trò dự án, hợp đồng hoặc trạng thái thiết bị. Cần thiết kế:
+Some attributes change slowly, like a stable identity ID; some change rapidly, like project roles, contracts, or device posture. Designs must address:
 
-- **Ngày có hiệu lực** của thuộc tính và sự kiện.
-- **Ngày hết hiệu lực/review** cho những quyền hoặc quan hệ tạm thời.
-- **Độ trễ chấp nhận được** giữa nguồn, IdP và ứng dụng.
-- **Quy tắc làm mới** dữ liệu đã cũ trước khi quyết định nhạy cảm.
-- **Cách xử lý mất kết nối nguồn**: có nên từ chối cấp mới hoặc giữ trạng thái bị hạn chế không?
+- **Effective dates** of attributes and events.
+- **Expiration/review dates** for temporary permissions or relationships.
+- **Acceptable latency** between the source, IdP, and applications.
+- **Refresh rules** for stale data prior to sensitive decisions.
+- **Source outage handling**: should new grants be denied or held in a restricted state?
 
-Không nên coi mọi thuộc tính trong token đăng nhập là dữ liệu luôn mới; token đã phát hành có thể giữ claim cũ tới khi hết hạn.
+Do not assume all attributes in a login token are always fresh; an issued token may carry stale claims until it expires.
 
-## 9. Bảo vệ dữ liệu cá nhân ngay tại bước thu thập
+## 9. Protecting Personal Data Right at Collection
 
-Thu thập thuộc tính có thể liên quan đến thông tin cá nhân. Một hệ thống IAM cần tôn trọng **chính sách bảo vệ dữ liệu và pháp luật áp dụng**, không chỉ tính đúng/sai của kỹ thuật.
+Attribute collection may involve personal information. An IAM system must respect **data protection policies and applicable laws**, not just technical correctness.
 
-Các biện pháp quan trọng:
+Key measures:
 
-1. **Giới hạn mục đích**: dùng dữ liệu cho hoạt động proofing/IAM đã được xác định; không mặc nhiên tái sử dụng cho phân tích khác.
-2. **Giảm dữ liệu**: thu thập ít nhất đủ cho mục đích; hạn chế sao chép toàn bộ giấy tờ/bằng chứng.
-3. **Cơ sở xử lý hợp lệ**: xác định căn cứ pháp lý và thông báo thích hợp theo tình huống; không mặc định lúc nào cũng dùng cơ chế đồng ý.
-4. **Phân quyền dữ liệu**: chỉ người và hệ thống cần thiết được xem hoặc sửa từng nhóm thuộc tính.
-5. **Bảo vệ dữ liệu khi truyền/lưu**: dùng kênh bảo mật, mã hóa hoặc biện pháp tương đương phù hợp mức độ nhạy cảm và kiến trúc.
-6. **Tách dữ liệu và bằng chứng**: khi có thể, IAM chỉ giữ mã tham chiếu/kết quả xác minh thay vì bản sao tài liệu nhận dạng.
-7. **Giới hạn retention**: định nghĩa khi nào dữ liệu/bằng chứng cần được xóa, ẩn danh hoặc lưu giữ để đáp ứng nghĩa vụ hợp lệ.
-8. **Kiểm toán truy cập dữ liệu**: ghi ai đã truy cập hoặc thay đổi thuộc tính quan trọng, không ghi bí mật hay toàn bộ dữ liệu nhạy cảm vào log.
+1. **Purpose limitation**: use data for the defined proofing/IAM activities; do not implicitly reuse it for unrelated analytics.
+2. **Data minimization**: collect the minimum sufficient for the purpose; avoid copying entire ID documents/evidence.
+3. **Valid processing basis**: determine legal grounds and appropriate notices for the situation; do not assume consent is always the right mechanism.
+4. **Data access control**: only necessary personnel and systems can view or modify each attribute group.
+5. **Protection in transit and at rest**: use secure channels, encryption, or equivalent controls suited to sensitivity and architecture.
+6. **Separation of data and evidence**: where possible, IAM retains only reference IDs/verification outcomes rather than copies of ID documents.
+7. **Retention limits**: define when data/evidence must be deleted, anonymized, or retained to meet valid obligations.
+8. **Data access auditing**: log who accessed or changed critical attributes, without logging secrets or full sensitive payloads.
 
-**Ví dụ:** nếu quá trình proofing dùng một giấy tờ có ảnh, ứng dụng SaaS nhận quyền truy cập thường chỉ cần biết tài khoản đã qua bước proofing bắt buộc. Không có lý do mặc định để gửi bản chụp giấy tờ đến mọi ứng dụng SaaS.
+**Example:** if proofing uses a photo ID, a SaaS application receiving access usually only needs to know the account passed the mandatory proofing step. There is no default reason to send the document scan to every SaaS application.
 
-### 9.1. Quy tắc với log và lỗi validation
+### 9.1. Rules for Logs and Validation Errors
 
-Một lỗi nhập liệu nên phản hồi đủ để người hợp lệ sửa sai, nhưng không lộ bản ghi của người khác. Ví dụ:
+An input validation error should return enough detail for a legitimate user to correct mistakes without exposing another person's record. For example:
 
-- Phù hợp: “Thông tin chưa đủ để hoàn tất xác minh; vui lòng kiểm tra qua kênh hỗ trợ.”
-- Rủi ro: “Mã định danh này thuộc về Nguyễn Văn B, số điện thoại xxx, nhân viên phòng C.”
+- Appropriate: "Insufficient information to complete verification; please check through the support channel."
+- Risky: "This identifier belongs to Nguyễn Văn B, phone xxx, department C employee."
 
-Log nghiệp vụ nên ưu tiên `subjectId`, mã sự kiện, trường bị lỗi và loại lỗi. Không ghi mật khẩu, token, hình ảnh giấy tờ hoặc toàn bộ hồ sơ như một phần thông báo lỗi mặc định.
+Business logs should prioritize `subjectId`, event ID, failing field, and error category. Do not log passwords, tokens, document images, or full profiles as part of default error messages.
 
-## 10. Đe dọa và kiểm soát khi thu thập thuộc tính
+## 10. Threats and Controls During Attribute Collection
 
-| Đe dọa/sai sót | Hậu quả | Biện pháp giảm thiểu |
+| Threat / Error | Consequence | Mitigation |
 |---|---|---|
-| **Tự khai role/department nhạy cảm** | Kẻ gian xin quyền không hợp lệ qua ABAC/RBAC. | Lấy quyền quyết định từ nguồn có thẩm quyền, giới hạn trường người dùng có thể sửa. |
-| **Mạo danh hồ sơ người khác** | Chiếm quyền sở hữu identity hoặc account. | Proofing phù hợp rủi ro, xác minh liên kết với chủ thể, kiểm tra trùng. |
-| **Dữ liệu nguồn bị làm giả** | Sự kiện Joiner/Mover/Leaver sai dẫn tới cấp/thu hồi sai. | Xác thực nguồn, phân quyền thay đổi, ghi provenance và audit. |
-| **Nhận sự kiện cũ sau sự kiện mới** | Kích hoạt lại quyền đã thu hồi. | Versioning, thời điểm hiệu lực và đối chiếu trạng thái nguồn mới nhất. |
-| **Ghép identity sai** | Chuyển quyền từ người này sang người khác. | Matching dựa vào khóa chuẩn, xử lý xung đột thủ công. |
-| **Đồng bộ rộng dữ liệu nhạy cảm** | Rò rỉ PII tới nhiều ứng dụng. | Data minimization, whitelist thuộc tính, phân loại và giới hạn chia sẻ. |
-| **Thiếu xác nhận nguồn khi dữ liệu mâu thuẫn** | Policy dùng giá trị không đáng tin. | Quy tắc ưu tiên nguồn theo trường và luồng xử lý ngoại lệ. |
-| **Thiếu ngày hết hạn contractor** | Tài khoản tồn dư sau hợp đồng. | Bắt buộc expiration/owner và rà soát trước gia hạn. |
-| **Không xác định được owner service identity** | Khóa API hoặc tài khoản kỹ thuật bị bỏ quên. | Inventory workload, owner, mục đích và sự kiện offboarding. |
+| **Self-declaring sensitive role/department** | Attacker requests unauthorized access via ABAC/RBAC. | Source decisions from authoritative systems; restrict user-editable fields. |
+| **Impersonating someone else's record** | Takeover of identity or account ownership. | Risk-appropriate proofing, subject binding verification, duplicate checks. |
+| **Forged source data** | False Joiner/Mover/Leaver events leading to improper grants/revocations. | Authenticate sources, restrict change permissions, record provenance and audits. |
+| **Stale event arriving after a newer event** | Re-activating revoked access. | Versioning, effective timestamps, and reconciling latest source state. |
+| **Incorrect identity merge** | Transferring permissions from one person to another. | Canonical-key matching, manual conflict resolution. |
+| **Broad synchronization of sensitive data** | Leaking PII to multiple applications. | Data minimization, attribute allowlists, classification, and sharing limits. |
+| **Unconfirmed source during data conflicts** | Policy relies on untrusted values. | Per-field source-of-authority rules and exception queues. |
+| **Missing contractor end date** | Residual accounts remain after contract ends. | Mandatory expiration/owner and pre-renewal reviews. |
+| **Unidentified service identity owner** | Abandoned API keys or technical accounts. | Workload inventory, owner, purpose, and offboarding triggers. |
 
-Cần quan tâm cả **tính chính xác (integrity)**, **tính sẵn sàng** và **tính bảo mật**: nếu nguồn danh tính ngừng hoạt động, tổ chức vẫn phải có cách xử lý Leaver khẩn cấp theo quy trình được phê duyệt, đồng thời đối soát sau khi nguồn phục hồi.
+Consider **integrity**, **availability**, and **confidentiality**: if an identity source goes down, the organization must still have an approved process for emergency Leaver handling, followed by reconciliation once the source recovers.
 
-## 11. Thu thập thuộc tính phục vụ Joiner–Mover–Leaver
+## 11. Attribute Collection for Joiner–Mover–Leaver
 
-Thuộc tính không chỉ được thu thập một lần ở onboarding. Trong IAM lifecycle, dữ liệu cần được cập nhật theo trạng thái nghiệp vụ hiện hành.
+Attributes are not collected only once at onboarding. Across the IAM lifecycle, data must remain updated to reflect current business state.
 
-### 11.1. Joiner: thuộc tính để tạo danh tính và quyền ban đầu
+### 11.1. Joiner: Attributes to Create Identity and Initial Access
 
-Ví dụ khi một nhân viên mới gia nhập:
+Example when a new employee joins:
 
-1. Nguồn nhân sự phát hành sự kiện đã xác minh gồm mã hồ sơ, ngày bắt đầu, phòng ban và quản lý.
-2. IAM thu thập và chuẩn hóa những thuộc tính cần thiết.
-3. Quy trình proofing kiểm tra xem đã đủ độ tin cậy để thiết lập danh tính hay chưa.
-4. Hệ thống kiểm tra trùng và cấp `subjectId` ổn định.
-5. Chính sách RBAC/ABAC tính **quyền mục tiêu ban đầu** từ các thuộc tính đáng tin và phê duyệt.
-6. IdP và các ứng dụng được provisioning theo thời điểm hiệu lực.
-7. Kết quả cấp quyền được đọc lại và lưu dấu vết.
+1. HR source emits a verified event containing record ID, start date, department, and manager.
+2. IAM collects and normalizes the required attributes.
+3. The proofing workflow checks whether sufficient confidence exists to establish the identity.
+4. The system checks for duplicates and assigns a stable `subjectId`.
+5. RBAC/ABAC policies compute **initial target entitlements** from trusted attributes and approvals.
+6. IdP and applications are provisioned according to the effective date.
+7. Provisioning results are read back and logged for audit.
 
-Ví dụ, `department=engineering` không tự động có nghĩa “được quản trị production”. Quyền nhạy cảm cần bằng chứng nhu cầu và quy trình cấp riêng.
+For example, `department=engineering` does not automatically mean "allowed production admin access". Sensitive access requires proof of need and a separate grant workflow.
 
-### 11.2. Mover: thay đổi một trường có thể thay đổi nhiều quyền
+### 11.2. Mover: Changing One Field Can Change Many Permissions
 
-Một nhân viên chuyển từ support sang finance. Các thuộc tính cần chú ý gồm phòng ban mới, chức danh/role, quản lý mới, thời điểm chuyển và các ngoại lệ được phê duyệt.
+An employee transfers from support to finance. Attributes to watch include new department, title/role, new manager, transfer timestamp, and approved exceptions.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
-Thuộc tính nguồn mới
+New source attributes
     ↓
-Chuẩn hóa + xác nhận nguồn + thời điểm hiệu lực
+Normalize + confirm source + effective timestamp
     ↓
-Tính quyền mục tiêu bằng RBAC/ABAC
+Compute target permissions via RBAC/ABAC
     ↓
-So sánh với quyền thực tế
+Compare against actual permissions
     ↓
-Cấp quyền cần thiết và thu hồi quyền cũ
+Grant needed permissions and revoke old ones
     ↓
-Đọc lại trạng thái, ghi audit
+Read back state, write audit log
 ```
 
-Không nên chỉ cập nhật `department` trong profile rồi giả định ứng dụng đã gỡ quyền cũ. Quyền trực tiếp, nhóm, phiên, quyền PAM và dữ liệu phân quyền nội bộ ứng dụng có thể cần thao tác hoặc xác minh riêng.
+Do not simply update `department` in the profile and assume applications have removed old access. Direct entitlements, groups, sessions, PAM permissions, and internal application authorizations may require separate action or verification.
 
-### 11.3. Leaver: thuộc tính trạng thái và thời điểm phải đáng tin cậy
+### 11.3. Leaver: Status and Timestamp Attributes Must Be Trustworthy
 
-Đối với Leaver, trường như `employmentStatus`, `contractEndAt` hoặc `effectiveAt` là đầu vào quyết định thời điểm chặn truy cập. Nếu ngày kết thúc hợp đồng sai, việc thu hồi có thể bị trễ.
+For Leaver, fields such as `employmentStatus`, `contractEndAt`, or `effectiveAt` determine when access is blocked. If the contract end date is wrong, revocation may be delayed.
 
-Quy trình cần:
+The process must:
 
-- Nhận sự kiện từ nguồn có thẩm quyền.
-- Xác định thời điểm hiệu lực chính xác.
-- Chặn đăng nhập và truy cập đặc quyền theo mức khẩn cấp.
-- Thu hồi quyền, phiên và credential liên quan ở ứng dụng đích.
-- Đối soát trạng thái thực tế và ngoại lệ còn tồn.
-- Lưu hồ sơ cần thiết theo chính sách lưu giữ, thay vì duy trì truy cập.
+- Receive the event from an authoritative source.
+- Determine the exact effective timestamp.
+- Block login and privileged access according to urgency.
+- Revoke related permissions, sessions, and credentials at target applications.
+- Reconcile actual state and remaining exceptions.
+- Retain necessary records per retention policy, rather than retaining access.
 
-**Leaver không có nghĩa xóa ngay toàn bộ dữ liệu danh tính**; việc giữ hồ sơ phục vụ kiểm toán hoặc nghĩa vụ pháp lý cần tách khỏi khả năng đăng nhập.
+**Leaver does not mean immediately deleting all identity data**; retaining records for audit or legal obligations must be separated from the ability to log in.
 
-## 12. Kết nối thuộc tính với IdP, SSO, SCIM và RBAC/ABAC
+## 12. Connecting Attributes with IdP, SSO, SCIM, and RBAC/ABAC
 
-| Thành phần | Vai trò của thuộc tính | Điểm cần kiểm tra |
+| Component | Role of Attributes | Points to Verify |
 |---|---|---|
-| **IdP / Directory** | Lưu hoặc tham chiếu thuộc tính, nhóm và trạng thái phục vụ đăng nhập. | Nguồn của từng trường, quyền sửa, tần suất đồng bộ. |
-| **SSO / Federation** | Chuyển claims từ hệ thống phát hành tới ứng dụng. | Issuer, audience, thời hạn, trust, nguồn gốc và mức tin cậy claim. |
-| **SCIM / Provisioning** | Đồng bộ đối tượng User/Group và các thuộc tính hệ thống đích hỗ trợ. | Mapping, trạng thái áp dụng, lỗi connector, quyền ngoài SCIM. |
-| **RBAC** | Dùng thuộc tính đã xác minh để xác định vai trò phù hợp. | Không biến role từ người tự khai thành quyền trực tiếp. |
-| **ABAC** | Dùng thuộc tính chủ thể/tài nguyên/ngữ cảnh để quyết định chi tiết. | Độ tin cậy, độ mới, nguồn và hành động khi dữ liệu thiếu. |
-| **IGA / Access Review** | Rà soát xem thuộc tính và quyền còn phù hợp không. | Owner, approver, kết quả và thời hạn ngoại lệ. |
-| **Audit / SIEM** | Ghi nguồn thay đổi, quyết định và hiệu lực. | Tránh ghi lộ PII/secret; bảo vệ toàn vẹn log. |
+| **IdP / Directory** | Stores or references attributes, groups, and status for login. | Source of each field, edit permissions, sync frequency. |
+| **SSO / Federation** | Transports claims from the issuer to applications. | Issuer, audience, lifetime, trust, claim provenance and assurance. |
+| **SCIM / Provisioning** | Syncs User/Group objects and supported target attributes. | Mapping, applied status, connector errors, out-of-band permissions. |
+| **RBAC** | Uses verified attributes to determine appropriate roles. | Do not turn self-declared roles directly into permissions. |
+| **ABAC** | Uses subject/resource/context attributes for fine-grained decisions. | Trustworthiness, freshness, source, and fail-safe behavior when data is missing. |
+| **IGA / Access Review** | Reviews whether attributes and permissions remain appropriate. | Owner, approver, outcomes, and exception expiration. |
+| **Audit / SIEM** | Logs source of change, decisions, and effective status. | Avoid logging PII/secrets; protect log integrity. |
 
-**SCIM không thực hiện identity proofing thay cho hệ thống nguồn**. Nó là cơ chế đồng bộ đối tượng theo khả năng các bên triển khai. **SSO không làm dữ liệu tự khai trở thành dữ liệu đã xác minh**. Còn **RBAC/ABAC** chỉ ra quyết định đáng tin nếu đầu vào và policy được quản trị tốt.
+**SCIM does not perform identity proofing on behalf of source systems**. It is an object synchronization mechanism subject to each party's implementation capabilities. **SSO does not turn self-declared data into verified data**. And **RBAC/ABAC** only produce trustworthy decisions if inputs and policies are well-governed.
 
-### 12.1. Chỉ chuyển những thuộc tính ứng dụng cần
+### 12.1. Only Pass Attributes That Applications Need
 
-Ví dụ một ứng dụng báo cáo cần:
+For example, a reporting application needs:
 
 ```json
 {
@@ -455,23 +455,23 @@ Ví dụ một ứng dụng báo cáo cần:
 }
 ```
 
-Dữ liệu này cũng chỉ là **mẫu minh họa**; token thực tế cần cấu trúc và kiểm tra riêng theo giao thức. Ứng dụng không tự nhiên cần số giấy tờ, ngày sinh hoặc ảnh bằng chứng của nhân viên.
+This payload is also only an **illustrative example**; real tokens require protocol-specific structure and validation. Applications do not inherently need an employee's national ID number, date of birth, or document images.
 
-Nếu ứng dụng chỉ cần quyết định **cho phép/không cho phép**, có thể thiết kế một lớp authorization đưa ra quyết định thay vì phân phối mọi thuộc tính thô.
+If an application only needs an **allow/deny** decision, an authorization layer can return the decision rather than distributing all raw attributes.
 
-## 13. Thiết kế workflow an toàn khi có nhiều nguồn
+## 13. Designing Safe Workflows with Multiple Sources
 
-Trong hệ thống lớn, các thuộc tính có thể đến từ nhiều nguồn và đôi khi mâu thuẫn. Một quy trình đáng tin cần có **quy tắc giải quyết theo thuộc tính**, không đơn thuần áp dụng “bản ghi cập nhật cuối cùng luôn thắng”.
+In large systems, attributes can originate from multiple sources and occasionally conflict. A reliable process needs **per-attribute resolution rules**, rather than naively applying "last write wins".
 
-### 13.1. Ví dụ xung đột nguồn
+### 13.1. Source Conflict Example
 
-Giả sử HRIS đã cập nhật `department=finance`, trong khi profile ở IdP còn `department=support`. Người dùng lại tự nhập `department=admin` ở một form.
+Suppose HRIS updated `department=finance`, while the IdP profile still holds `department=support`. Meanwhile, the user self-entered `department=admin` on a form.
 
-Nếu chính sách xác định HRIS là nguồn có thẩm quyền cho phòng ban, giá trị finance phải được xem là nguồn mục tiêu; giá trị cũ ở IdP cần đồng bộ lại; giá trị tự khai không được dùng để nâng quyền.
+If policy defines HRIS as the authoritative source for department, `finance` must be treated as the target state; the stale IdP value must be resynchronized; and the self-declared value must not be used to elevate privileges.
 
-Trường hợp HRIS đang lỗi hoặc có thông tin khác mâu thuẫn, không nên tự suy luận phòng ban theo email hoặc tên nhóm. Hệ thống cần gắn trạng thái chưa xác minh và chuyển cho owner xử lý, đặc biệt với yêu cầu quyền nhạy cảm.
+If HRIS is malfunctioning or other data conflicts, do not infer the department from an email address or group name. The system must flag the state as unverified and route to the owner, especially for sensitive permission requests.
 
-### 13.2. Đồng bộ phải đối chiếu trạng thái mục tiêu
+### 13.2. Synchronization Must Reconcile Target State
 
 ```mermaid
 flowchart LR
@@ -487,155 +487,155 @@ flowchart LR
     RECON --> REG
 ```
 
-Các sự kiện nên mang mã duy nhất và thông tin thời điểm/phiên bản. Với thay đổi quyền, hệ thống cần xử lý **idempotent**: nhận cùng một sự kiện hai lần không được tạo hai danh tính hoặc cấp quyền lặp.
+Events should carry unique IDs and timestamp/version metadata. For entitlement changes, processing must be **idempotent**: receiving the same event twice must not create two identities or grant duplicate permissions.
 
-### 13.3. Xử lý trường hợp mất dữ liệu đầu vào
+### 13.3. Handling Missing Input Data
 
-Có thể dùng quy tắc phân nhánh:
+Branching rules can be applied:
 
-| Tình huống | Hành vi gợi ý |
+| Situation | Suggested Behavior |
 |---|---|
-| Thiếu thuộc tính tùy chọn như tên hiển thị | Cho phép hoàn tất nếu nghiệp vụ vẫn đủ và có giá trị mặc định an toàn phù hợp. |
-| Thiếu khóa định danh nguồn cần chống trùng | Chặn liên kết tự động, yêu cầu xác minh. |
-| Thiếu thuộc tính dùng để xác định quyền production | Không cấp quyền production cho tới khi dữ liệu/phê duyệt hợp lệ. |
-| Thuộc tính mâu thuẫn giữa hai nguồn | Theo quy tắc source-of-authority; nếu không giải được thì đưa vào hàng đợi xử lý. |
-| Trạng thái công tác đã TERMINATED nhưng ứng dụng chưa khóa | Ưu tiên tác vụ chặn truy cập và cảnh báo độ trễ. |
-| Sự kiện cũ đến sau Leaver | Không để dữ liệu cũ tái kích hoạt danh tính hoặc entitlement. |
+| Missing optional attribute like display name | Allow completion if business needs are met and a safe appropriate default exists. |
+| Missing source key needed for deduplication | Block automatic linking, require verification. |
+| Missing attribute used to determine production access | Withhold production access until valid data/approval is present. |
+| Attribute conflict between two sources | Follow source-of-authority rules; if unresolved, place in review queue. |
+| Employment status is TERMINATED but app is unlocked | Prioritize access-blocking task and alert on latency. |
+| Stale event arrives after Leaver | Prevent stale data from reactivating identity or entitlements. |
 
-Quy tắc cụ thể phải được xác định theo mức rủi ro và yêu cầu vận hành, nhất là đối với trường hợp khẩn cấp.
+Specific rules must be defined according to risk level and operational requirements, especially for emergencies.
 
-## 14. Ví dụ hoàn chỉnh: thu thập thuộc tính của nhà thầu
+## 14. Complete Example: Attribute Collection for a Contractor
 
-Một nhà thầu được thuê hỗ trợ triển khai trong 90 ngày. Người bảo trợ nội bộ yêu cầu cấp quyền xem tài liệu dự án. Người đó đã từng làm cộng tác viên hai năm trước.
+A contractor is hired to support deployment for 90 days. An internal sponsor requests read access to project documentation. This person previously worked as a collaborator two years ago.
 
-**Bối cảnh đầu vào**
+**Input Context**
 
-| Thuộc tính | Giá trị minh họa | Nguồn dự kiến |
+| Attribute | Illustrative Value | Expected Source |
 |---|---|---|
-| `externalPersonId` | `contractor-731` | Hệ thống hợp đồng |
-| `sponsorId` | `person-021` | Người bảo trợ được xác minh |
-| `projectId` | `project-alpha` | Hệ thống dự án |
-| `contractStartAt` | `2026-12-05` | Hợp đồng |
-| `contractEndAt` | `2027-03-05` | Hợp đồng |
-| `accessPurpose` | Đọc tài liệu triển khai | Yêu cầu đã duyệt |
-| `proofingState` | Chờ xác minh | Quy trình identity proofing |
+| `externalPersonId` | `contractor-731` | Contract system |
+| `sponsorId` | `person-021` | Verified sponsor |
+| `projectId` | `project-alpha` | Project system |
+| `contractStartAt` | `2026-12-05` | Contract |
+| `contractEndAt` | `2027-03-05` | Contract |
+| `accessPurpose` | Read deployment docs | Approved request |
+| `proofingState` | Pending verification | Identity proofing workflow |
 
-**Bước 1 — Thu thập:** IAM nhận mã hồ sơ, bên bảo trợ, thời hạn, dự án và nhu cầu truy cập từ các nguồn được ủy quyền. Chủ thể cung cấp những thông tin bổ sung cần thiết qua kênh có kiểm soát.
+**Step 1 — Collection:** IAM ingests record ID, sponsor, term, project, and access need from authorized sources. The subject provides required supplementary information via a controlled channel.
 
-**Bước 2 — Xác minh:** quy trình kiểm tra tính hợp lệ của hồ sơ và liên kết giữa người tham gia với danh tính được yêu cầu. Chỉ đổi trạng thái proofing khi có kết quả phù hợp chính sách.
+**Step 2 — Verification:** the workflow validates record validity and binds the participating person to the requested identity. Proofing status changes only when policy-compliant results exist.
 
-**Bước 3 — Chống trùng:** do người này từng cộng tác trước đây, IAM tìm liên kết danh tính cũ bằng khóa/bằng chứng đáng tin. Không tự động khôi phục quyền dự án cũ.
+**Step 3 — Deduplication:** since this person collaborated previously, IAM searches for the prior identity link using reliable keys/evidence. It does not automatically restore old project permissions.
 
-**Bước 4 — Cấp quyền:** hệ thống tính quyền đọc tài liệu trong đúng dự án, giới hạn thời gian và có owner bảo trợ. Dù chức danh “contractor” đã xác nhận, nó không đủ căn cứ cấp quyền quản trị.
+**Step 4 — Granting Access:** the system computes document-read access scoped to the exact project, time-bounded, with an accountable sponsor. Even though the "contractor" status is confirmed, it is insufficient basis for administrative rights.
 
-**Bước 5 — Mover:** nếu nhà thầu được chuyển sang dự án khác, IAM cập nhật nguồn và thu hồi quyền dự án không còn phù hợp.
+**Step 5 — Mover:** if the contractor transfers to another project, IAM updates from the source and revokes permissions for the project no longer applicable.
 
-**Bước 6 — Leaver:** khi hợp đồng hết hạn hoặc kết thúc sớm, IAM chặn đăng nhập, thu hồi nhóm/quyền/phiên liên quan và đối soát kết quả. Thông tin cần thiết được giữ theo chính sách mà không giữ lại truy cập.
+**Step 6 — Leaver:** when the contract expires or terminates early, IAM blocks login, revokes related groups/permissions/sessions, and reconciles outcomes. Necessary records are retained per policy without retaining access.
 
-Tình huống cho thấy **thu thập thuộc tính tốt giúp quản trị cả ba giai đoạn JML**, chứ không chỉ tạo tài khoản ở Joiner.
+This scenario shows that **good attribute collection governs all three JML phases**, not just account creation at Joiner.
 
-## 15. Kiểm toán và đo chất lượng dữ liệu thuộc tính
+## 15. Auditing and Measuring Attribute Data Quality
 
-Khi không biết nguồn và độ mới của dữ liệu, tổ chức khó giải thích vì sao một quyền đã được cấp hoặc vì sao một tài khoản nghỉ việc vẫn còn truy cập.
+Without knowing data provenance and freshness, an organization struggles to explain why a permission was granted or why a terminated account still has access.
 
-Bản ghi sự kiện thu thập/cập nhật nên cho biết:
+A collection/update event log should show:
 
-- **Ai hoặc hệ thống nào** tạo ra thay đổi; event/source ID.
-- **Thuộc tính nào** được thay đổi và phạm vi chủ thể liên quan.
-- **Nguồn có thẩm quyền** và phiên bản mapping/policy.
-- **Thời điểm nguồn ghi nhận**, thời điểm IAM tiếp nhận và thời điểm có hiệu lực.
-- **Trạng thái xác minh**, phê duyệt hoặc quyết định xử lý ngoại lệ.
-- **Quyền nào bị ảnh hưởng** và kết quả cập nhật IdP/ứng dụng.
-- **Readback và audit status** của các hệ thống đích.
+- **Who or which system** initiated the change; event/source ID.
+- **Which attribute** changed and the affected subject scope.
+- **Authoritative source** and mapping/policy version.
+- **Source timestamp**, IAM ingestion timestamp, and effective timestamp.
+- **Verification status**, approval, or exception handling decision.
+- **Which permissions were affected** and IdP/application update results.
+- **Readback and audit status** of target systems.
 
-Với thuộc tính nhạy cảm, audit có thể ghi **loại thay đổi**, mã tham chiếu và hash/thông tin kỹ thuật phù hợp, thay vì chép toàn bộ giá trị vào log. Cần cân bằng khả năng truy vết với quyền riêng tư và chính sách lưu trữ.
+For sensitive attributes, audits can record the **change type**, reference ID, and appropriate hash/technical metadata rather than copying full raw values into logs. Balance traceability with privacy and retention policies.
 
-### 15.1. Các chỉ số nên theo dõi
+### 15.1. Metrics to Track
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 |---|---|
-| **Attribute completeness** | Tỷ lệ hồ sơ có đủ trường bắt buộc theo loại identity. |
-| **Verified attribute coverage** | Tỷ lệ thuộc tính quan trọng có nguồn và trạng thái kiểm chứng phù hợp. |
-| **Source-to-IAM latency** | Thời gian từ khi nguồn thay đổi tới khi IAM cập nhật. |
-| **Duplicate identity cases** | Bao nhiêu trường hợp nghi ngờ trùng/ghép nhầm cần xử lý. |
-| **Stale attribute rate** | Bao nhiêu thuộc tính dùng ra quyết định đã quá ngưỡng độ mới. |
-| **Provisioning divergence** | Bao nhiêu thuộc tính ở ứng dụng đích khác với trạng thái mục tiêu. |
-| **Leaver data delay** | Có bao nhiêu sự kiện kết thúc công tác đến muộn hoặc thiếu thời điểm hiệu lực. |
-| **Attribute correction turnaround** | Mất bao lâu để sửa dữ liệu sai tại đúng nguồn. |
+| **Attribute completeness** | Percentage of profiles with all required fields by identity type. |
+| **Verified attribute coverage** | Percentage of critical attributes with appropriate source and verification status. |
+| **Source-to-IAM latency** | Time from source change until IAM updates. |
+| **Duplicate identity cases** | How many suspected duplicate/mismerged cases require handling. |
+| **Stale attribute rate** | How many attributes used in decisions exceed freshness thresholds. |
+| **Provisioning divergence** | How many attributes at target applications differ from target state. |
+| **Leaver data delay** | How many termination events arrive late or lack effective timestamps. |
+| **Attribute correction turnaround** | How long it takes to fix incorrect data at the proper source. |
 
-Các chỉ số giúp phát hiện không chỉ lỗi thu thập ban đầu mà cả vấn đề vận hành phát sinh khi hệ thống, con người và trách nhiệm thay đổi.
+Metrics help uncover not only initial collection errors but also operational issues arising as systems, people, and responsibilities change.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hậu quả | Hướng khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Thu thập toàn bộ dữ liệu từ HRIS vào IdP | Tăng dữ liệu nhạy cảm và phạm vi rò rỉ. | Chọn whitelist thuộc tính cần thiết theo mục đích. |
-| Tin trường `role` người dùng tự nhập để cấp quyền | Có thể tự nâng đặc quyền. | Dùng nguồn đã ủy quyền và kiểm tra chính sách. |
-| Đồng nhất collection với verification | Dữ liệu chưa xác minh vẫn được dùng cho quyết định rủi ro cao. | Ghi trạng thái proofing và kiểm tra assurance trước khi cấp. |
-| Dùng email/tên làm ID duy nhất | Ghép sai khi đổi tên hoặc email được tái sử dụng. | Dùng khóa ổn định, namespace nguồn và quy trình matching. |
-| Đồng bộ theo “last write wins” không xét nguồn | Dữ liệu tự khai có thể ghi đè nguồn chuẩn. | Source-of-authority theo thuộc tính, version/effective time. |
-| Không có ngày kết thúc cho danh tính ngoài tổ chức | Nhà thầu hoặc đối tác giữ quyền lâu hơn cần thiết. | Owner, ngày hết hạn và quy trình gia hạn. |
-| Chỉ cập nhật profile nhưng không kiểm tra quyền | Mover vẫn giữ entitlement cũ. | Recalculate, provision/deprovision, readback. |
-| Ghi giá trị nhạy cảm vào log | Lộ PII/bí mật trên hệ thống quan sát. | Chỉ ghi metadata cần thiết, phân quyền và retention. |
-| Để source data lỗi nhưng sửa tay tại IdP | Lần đồng bộ sau ghi đè hoặc tạo lệch dữ liệu. | Sửa tại nguồn chuẩn, có quy trình ngoại lệ được kiểm soát. |
-| Không phân biệt identity người và workload | Áp chính sách không phù hợp hoặc bỏ qua service accounts. | Phân loại subject và nguồn proofing tương ứng. |
+| Pulling all HRIS data into the IdP | Expands sensitive data and exposure surface. | Select an allowlist of attributes necessary for the purpose. |
+| Trusting user-entered `role` fields to grant access | Allows self-elevation of privileges. | Use authorized sources and enforce policy checks. |
+| Conflating collection with verification | Unverified data gets used for high-risk decisions. | Track proofing status and check assurance before granting. |
+| Using email/name as unique ID | Mislinking upon name change or email recycling. | Use stable keys, source namespaces, and matching workflows. |
+| Syncing with "last write wins" regardless of source | Self-declared data overwrites canonical sources. | Per-attribute source-of-authority, versions/effective time. |
+| Missing end date for external identities | Contractors or partners retain access longer than needed. | Owner, expiration date, and renewal workflows. |
+| Updating profile only without reviewing permissions | Movers retain old entitlements. | Recalculate, provision/deprovision, readback. |
+| Logging sensitive values | Leaks PII/secrets into observability systems. | Log only required metadata, enforce access control and retention. |
+| Leaving source errors and hand-editing in the IdP | Next sync overwrites or causes data drift. | Fix at canonical source with controlled exception workflows. |
+| Not distinguishing human vs. workload identities | Applying unsuitable policies or neglecting service accounts. | Classify subject types and apply corresponding proofing sources. |
 
-## 17. Bài tập tình huống
+## 17. Scenario Exercises
 
-### Tình huống 1 — Một trường tự khai quyết định quyền
+### Scenario 1 — A Self-Declared Field Determines Permissions
 
-Một ứng dụng nội bộ cho nhân viên tự chọn `department` trong hồ sơ cá nhân. Chính sách ABAC của ứng dụng cho phép đọc số liệu tài chính nếu `department=finance`.
+An internal application lets employees choose their `department` in their personal profile. The application's ABAC policy permits reading financial figures if `department=finance`.
 
-**Câu hỏi:** Thu thập thuộc tính đã sai ở đâu? Có thể tiếp tục cho người dùng sửa tên hiển thị mà không cấp quyền sửa phòng ban bằng cách nào?
+**Question:** Where did attribute collection go wrong? How can users continue editing their display name without being able to modify their department?
 
-**Gợi ý:** tách trường tự khai và trường có thẩm quyền. Tên hiển thị có thể được cập nhật qua self-service theo quy tắc; `department` dùng cho quyền phải lấy từ nguồn tổ chức được phê duyệt và được bảo vệ khỏi tự sửa.
+**Hint:** separate self-declared fields from authoritative fields. Display name may be updated via self-service under rules; `department` used for permissions must come from an approved organizational source and be protected from self-editing.
 
-### Tình huống 2 — Tái tuyển dụng
+### Scenario 2 — Rehiring
 
-Một nhân viên quay lại làm việc sau một năm. Hồ sơ tuyển dụng mới có email khác, trong khi IdP còn lưu identity cũ đã khóa.
+An employee returns to work after one year. The new hiring record has a different email, while the IdP still holds the disabled old identity.
 
-**Câu hỏi:** Có nên tạo một identity mới ngay không? Có được tự khôi phục nhóm quản trị cũ không?
+**Question:** Should a new identity be created immediately? Should old administrative groups be automatically restored?
 
-**Gợi ý:** dùng khóa/quan hệ nguồn và quy trình matching để xác định cùng người hay không. Quyết định liên kết hoặc tạo mới theo chính sách; tính quyền mục tiêu từ nhiệm vụ mới, không khôi phục entitlement cũ mặc định.
+**Hint:** use source keys/relationships and matching workflows to determine if it is the same person. Decide to link or create anew per policy; compute target permissions from the new role rather than restoring old entitlements by default.
 
-### Tình huống 3 — Contractor thiếu ngày hết hạn
+### Scenario 3 — Contractor Missing Expiration Date
 
-Người quản lý yêu cầu cấp quyền hệ thống production cho nhà thầu nhưng chỉ gửi họ tên, email và mô tả “cần gấp”. Không có mã hợp đồng, owner xác nhận hay ngày kết thúc.
+A manager requests production system access for a contractor but sends only full name, email, and the note "urgent". There is no contract ID, confirmed owner, or end date.
 
-**Câu hỏi:** Những thuộc tính và bằng chứng nào còn thiếu? Hệ thống nên xử lý yêu cầu quyền nhạy cảm thế nào?
+**Question:** Which attributes and evidence are missing? How should the system handle the sensitive access request?
 
-**Gợi ý:** xác định quan hệ có thẩm quyền, bên bảo trợ, phạm vi nhiệm vụ, ngày hiệu lực/hết hạn, proofing phù hợp và người phê duyệt. Không suy ra quyền production chỉ từ email và lời mô tả.
+**Hint:** establish the authoritative relationship, sponsor, task scope, effective/expiration dates, appropriate proofing, and approver. Do not derive production access merely from an email and a text note.
 
-### Tình huống 4 — Sự kiện đến sai thứ tự
+### Scenario 4 — Out-of-Order Events
 
-IAM nhận sự kiện nhân viên rời tổ chức và khóa tài khoản lúc 09:00. Lúc 09:05, một sự kiện Mover đã tạo từ hôm trước mới được chuyển đến và yêu cầu đổi nhóm sang finance.
+IAM receives a termination event and locks the account at 09:00. At 09:05, a Mover event created the previous day finally arrives and requests switching groups to finance.
 
-**Câu hỏi:** Vì sao áp dụng sự kiện Mover ngay có thể nguy hiểm?
+**Question:** Why is immediately applying the Mover event dangerous?
 
-**Gợi ý:** event đến sau có thể mô tả trạng thái nghiệp vụ **cũ hơn**. So sánh version/effective time, đối chiếu nguồn hiện hành và bảo đảm không được kích hoạt lại quyền sau Leaver.
+**Hint:** an event arriving later may describe an **older** business state. Compare version/effective time, reconcile against the current source, and ensure access is never reactivated after Leaver.
 
-## 18. Checklist thiết kế thu thập thuộc tính
+## 18. Attribute Collection Design Checklist
 
-Trước khi triển khai một luồng proofing hoặc cập nhật IAM, có thể tự kiểm tra:
+Before deploying a proofing flow or IAM update, verify:
 
-1. Đã xác định **loại subject** và **mục đích thu thập** chưa?
-2. Bộ thuộc tính bắt buộc có thực sự tối thiểu theo nghiệp vụ không?
-3. Mỗi thuộc tính quan trọng đã có **source-of-authority** và owner phụ trách chưa?
-4. Có phân biệt giá trị **tự khai**, **xác minh** và **tính toán** không?
-5. Schema có kiểm tra kiểu, giá trị hợp lệ, thời điểm và namespace ID không?
-6. Có quy trình xử lý hồ sơ thiếu, mâu thuẫn hoặc nghi trùng không?
-7. Kết quả proofing đã tách khỏi quyết định **authentication** và **authorization** chưa?
-8. Thuộc tính dùng cho RBAC/ABAC có được bảo vệ khỏi người không có thẩm quyền sửa không?
-9. Có lưu provenance, trạng thái kiểm chứng, thời điểm hiệu lực và phiên bản mapping không?
-10. Khi đổi vai trò, hệ thống có tính lại **quyền mục tiêu** và gỡ quyền cũ không?
-11. Khi Leaver, dữ liệu và sự kiện có đủ để chặn truy cập đúng lúc không?
-12. IdP/SCIM/ứng dụng có readback và đối soát khác biệt với nguồn không?
-13. Đã giới hạn chia sẻ PII, dữ liệu bằng chứng và quyền đọc audit chưa?
-14. Có chính sách retention và sửa sai tại nguồn có thẩm quyền không?
-15. Có owner, ngày rà soát và vòng đời cho contractor cùng machine identity không?
+1. Are **subject type** and **collection purpose** clearly defined?
+2. Is the required attribute set truly minimal for the business need?
+3. Does every critical attribute have a **source-of-authority** and accountable owner?
+4. Are **self-declared**, **verified**, and **computed** values distinguished?
+5. Does the schema validate types, allowed values, timestamps, and ID namespaces?
+6. Are there workflows for handling missing, conflicting, or suspected duplicate profiles?
+7. Are proofing outcomes separated from **authentication** and **authorization** decisions?
+8. Are attributes used by RBAC/ABAC protected against unauthorized modification?
+9. Are provenance, verification state, effective timestamp, and mapping version stored?
+10. Upon role change, does the system recompute **target entitlements** and remove old ones?
+11. Upon Leaver, are data and events sufficient to block access on time?
+12. Do IdP/SCIM/applications perform readback and discrepancy reconciliation against the source?
+13. Are sharing of PII, evidence data, and audit read permissions restricted?
+14. Are there retention policies and correction workflows at authoritative sources?
+15. Are owners, review dates, and lifecycles defined for contractors and machine identities?
 
-## Kết luận
+## Conclusion
 
-**Thu thập thuộc tính** là nền tảng dữ liệu của **identity proofing** và toàn bộ **IAM lifecycle**. Một hồ sơ đáng tin không chỉ có giá trị như tên, email hay phòng ban; nó cần **mục đích thu thập rõ ràng, nguồn có thẩm quyền, bằng chứng/trạng thái xác minh, định danh ổn định, thời điểm hiệu lực và khả năng kiểm toán**.
+**Attribute collection** is the data foundation of **identity proofing** and the entire **IAM lifecycle**. A trustworthy record is not just values like name, email, or department; it requires a **clear collection purpose, authoritative source, evidence/verification status, stable identifier, effective timestamp, and auditability**.
 
-Trong mô hình **Joiner–Mover–Leaver**, các thuộc tính đúng và cập nhật giúp tạo tài khoản, cấp quyền, điều chỉnh khi đổi nhiệm vụ và thu hồi khi quan hệ kết thúc. **IdP và SSO** có thể xác thực và truyền claims, **SCIM** có thể đồng bộ dữ liệu tới ứng dụng, còn **RBAC/ABAC** sử dụng thuộc tính để đưa ra quyết định quyền. Các cơ chế này chỉ hoạt động an toàn khi dữ liệu được thu thập, xác minh, giới hạn sử dụng và **đối soát theo trạng thái hiện hành**, từ đó giảm **quyền truy cập tồn dư** và tránh lộ dữ liệu không cần thiết.
+In the **Joiner–Mover–Leaver** model, accurate and up-to-date attributes support account creation, access provisioning, adjustments upon role changes, and revocation when relationships end. **IdP and SSO** authenticate and pass claims, **SCIM** syncs data to applications, and **RBAC/ABAC** use attributes to make access decisions. These mechanisms only operate safely when data is collected, verified, usage-scoped, and **reconciled against current state**, thereby reducing **residual access** and preventing unnecessary data exposure.

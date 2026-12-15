@@ -1,62 +1,62 @@
-# Session creation trong quản lý phiên và vòng đời danh tính IAM
+# Session Creation in Session Management and the IAM Identity Lifecycle
 
-## 1. Session creation là gì?
+## 1. What is Session Creation?
 
-**Session creation** là quá trình thiết lập **một ngữ cảnh phiên có thể kiểm chứng** sau khi hệ thống xác thực chủ thể và áp dụng chính sách cho phép bắt đầu phiên. Với người dùng, phiên thường giúp ứng dụng nhận ra họ qua nhiều HTTP request mà không yêu cầu nhập mật khẩu ở từng lần tải trang. Với máy và workload, một phiên có thể là kết nối mTLS hoặc một ngữ cảnh truy cập có giới hạn riêng; không phải mọi máy đều dùng browser cookie.
+**Session creation** is the process of establishing a **verifiable session context** after the system authenticates a subject and applies policies permitting a session to begin. For human users, a session typically helps the application recognize them across multiple HTTP requests without requiring a password on every page load. For machines and workloads, a session may be an mTLS connection or a scoped access context; not all machines use browser cookies.
 
-Ví dụ, nhân viên Lan mở cổng quản trị nhân sự. Ứng dụng chuyển Lan đến **Identity Provider (IdP)** đăng nhập bằng passkey/MFA; sau khi nhận và xác minh phản hồi OIDC, **Relying Party (RP)** tạo **phiên ứng dụng** với session identifier ngẫu nhiên, gắn bản ghi phiên với `identityId` của Lan và gửi cookie an toàn về trình duyệt. Ở các request tiếp theo, ứng dụng dùng cookie để tìm phiên, **đánh giá trạng thái còn hiệu lực và quyền của Lan**, rồi mới quyết định hành động có được phép.
+For example, employee Lan opens the HR administration portal. The application redirects Lan to the **Identity Provider (IdP)** to log in with a passkey/MFA; after receiving and verifying the OIDC response, the **Relying Party (RP)** creates an **application session** with a random session identifier, binds the session record to Lan's `identityId`, and sends a secure cookie back to the browser. On subsequent requests, the application uses the cookie to look up the session, **evaluates Lan's current validity and permissions**, and only then decides whether the action is allowed.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, bài học nằm ở chương **Session management** và gắn với vòng đời **Joiner–Mover–Leaver (JML)**: xác minh danh tính, tạo account, cấp quyền qua **IdP/SSO, SCIM, RBAC/ABAC**, cập nhật vai trò khi Mover và chặn phiên khi Leaver hoặc rủi ro bảo mật. Session creation là điểm nối giữa **authentication** và **authorization runtime**; nếu xử lý sai, tài khoản đã bị disable hoặc đã thu hồi role vẫn có thể sử dụng một phiên cũ.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, this lesson sits in the **Session management** chapter and connects to the **Joiner–Mover–Leaver (JML)** lifecycle: identity proofing, account creation, entitlement provisioning via **IdP/SSO, SCIM, RBAC/ABAC**, updating roles on Mover, and blocking sessions on Leaver or security risk. Session creation is the bridge between **authentication** and **runtime authorization**; if handled improperly, a disabled account or one with revoked roles could still use an old session.
 
-Sau bài học, bạn có thể:
-- Phân biệt **session, authentication transaction, access token, ID token, refresh token và credential**.
-- Thiết kế luồng tạo phiên ở ứng dụng local, OIDC hoặc SAML SSO có kiểm tra ranh giới tin cậy.
-- Chọn session identifier, cookie, lưu trữ, thời hạn và rotation an toàn.
-- Phòng chống **session fixation, hijacking, replay, CSRF, XSS và cross-tenant authorization bypass**.
-- Kết nối phiên với **MFA/step-up, trạng thái JML, deprovisioning, service identity, audit và reconciliation**.
-- Kiểm thử cả **tạo phiên hợp lệ** lẫn **ngăn phiên và hành động không hợp lệ**.
+After this lesson, you will be able to:
+- Distinguish between **session, authentication transaction, access token, ID token, refresh token, and credential**.
+- Design session creation flows in local apps, OIDC, or SAML SSO with trust boundary checks.
+- Choose session identifiers, cookies, storage, lifetimes, and rotation safely.
+- Defend against **session fixation, hijacking, replay, CSRF, XSS, and cross-tenant authorization bypass**.
+- Connect sessions with **MFA/step-up, JML states, deprovisioning, service identities, auditing, and reconciliation**.
+- Test both **valid session creation** and **preventing invalid sessions and actions**.
 
-> **Nguyên tắc:** xác thực thành công là một điều kiện quan trọng để tạo phiên, nhưng **không có nghĩa mọi quyền đã được cấp**; còn việc tạo phiên thành công **không đảm bảo phiên sẽ tự mất ngay khi role, account hoặc phiên IdP thay đổi** nếu hệ thống không có cơ chế kiểm tra và thu hồi phù hợp.
+> **Principle:** successful authentication is an important prerequisite for creating a session, but it **does not mean all permissions have been granted**; moreover, successfully creating a session **does not guarantee the session disappears immediately when roles, accounts, or IdP sessions change** unless the system has appropriate checking and revocation mechanisms.
 
-## 2. Session, authentication và authorization là những lớp khác nhau
+## 2. Session, Authentication, and Authorization Are Distinct Layers
 
-| Khái niệm | Câu hỏi | Ví dụ | Lỗi suy luận phổ biến |
+| Concept | Question | Example | Common Reasoning Error |
 | --- | --- | --- | --- |
-| **Identity** | Chủ thể nào đang được nói tới? | `identityId=id-1042` | Email là khóa định danh bất biến |
-| **Account** | Danh tính có tài khoản ở hệ thống nào? | IdP user, SaaS local user | Một người chỉ có một account |
-| **Credential** | Chủ thể chứng minh mình bằng gì? | Passkey, mật khẩu, certificate, signed token | Có credential là có quyền |
-| **Authentication event** | Việc xác thực xảy ra khi nào và đạt mức nào? | WebAuthn + MFA tại 09:00 | Login một lần thì tin cậy mãi |
-| **Authentication transaction** | Luồng xác thực đang chờ gì? | OIDC state/nonce/PKCE verifier | Transaction cookie chính là session đã login |
-| **Application session** | Ứng dụng duy trì ngữ cảnh đã xác thực ra sao? | Server-side session + cookie | Session của IdP và RP luôn giống nhau |
-| **Access token** | Resource server nhận ủy quyền như thế nào? | OAuth token cho API cụ thể | ID token là access token dùng cho API |
-| **Refresh token** | Client có thể nhận token mới theo điều kiện nào? | Refresh token được cấp cho client phù hợp | Xóa cookie RP tự vô hiệu refresh token ở IdP |
-| **Authorization** | Actor được làm action nào trên resource nào? | `user:read` trong tenant VN | Login SSO thành công là admin |
-| **Provisioning/SCIM** | User/Group/entitlement được cấp hoặc gỡ thế nào? | SCIM disable account/gỡ Group | SCIM PATCH tự đóng mọi session đã có |
+| **Identity** | Which subject is being referred to? | `identityId=id-1042` | Email is an immutable identifier key |
+| **Account** | Which systems does the identity have accounts on? | IdP user, SaaS local user | One person only ever has one account |
+| **Credential** | What does the subject prove themselves with? | Passkey, password, certificate, signed token | Having a credential means having permission |
+| **Authentication event** | When did authentication occur and at what level? | WebAuthn + MFA at 09:00 | Log in once and trust forever |
+| **Authentication transaction** | What is the pending authentication flow waiting for? | OIDC `state`/`nonce`/PKCE verifier | A transaction cookie is an already-logged-in session |
+| **Application session** | How does the app maintain authenticated context? | Server-side session + cookie | IdP and RP sessions are always the same |
+| **Access token** | How does the resource server receive authorization? | OAuth token for a specific API | An ID token is an access token for APIs |
+| **Refresh token** | Under what conditions can the client obtain new tokens? | Refresh token issued to an eligible client | Deleting an RP cookie auto-revokes the IdP refresh token |
+| **Authorization** | Which action on which resource is the actor allowed? | `user:read` in tenant VN | Successful SSO login means admin |
+| **Provisioning/SCIM** | How are Users/Groups/entitlements granted or removed? | SCIM disables account / removes Group | SCIM PATCH auto-closes all existing sessions |
 
-**Authentication** chứng minh danh tính; **session creation** lưu một ngữ cảnh để nhận diện request sau; **authorization** xác định quyền tại một tài nguyên cụ thể. Về mặt kiểm soát IAM, ba hoạt động này phải có ranh giới rõ ràng.
+**Authentication** proves identity; **session creation** stores a context to recognize later requests; **authorization** determines permissions at a specific resource. For IAM control, these three activities must have clear boundaries.
 
-Một phiên có thể tồn tại mà **không có quyền nghiệp vụ nào** trên ứng dụng. Ngược lại, một service principal có quyền nhưng **chưa có credential/token hợp lệ** không được phép gọi API. Mỗi request quan trọng phải kiểm tra cả **ngữ cảnh phiên hoặc token hợp lệ** và **chính sách quyền tương ứng**.
+A session can exist with **no business permissions** in the application. Conversely, a service principal with permissions but **no valid credential/token** must not be allowed to call the API. Every critical request must check both a **valid session or token context** and the **corresponding permission policy**.
 
-## 3. Các kiểu phiên và ngữ cảnh đăng nhập thường gặp
+## 3. Common Session Models and Login Contexts
 
-| Mô hình | Client dùng gì để duy trì phiên? | Hệ thống kiểm tra | Lưu ý |
+| Model | What Does the Client Use to Maintain the Session? | System Check | Notes |
 | --- | --- | --- | --- |
-| **Web server-side session** | Cookie chứa session ID ngẫu nhiên | Backend tra session store | Dễ revoke tập trung khi có store đáng tin |
-| **BFF (Backend for Frontend)** | Browser cookie tới BFF | BFF giữ token phía server, gọi API | Hạn chế token OAuth lộ ra JavaScript trình duyệt |
-| **Stateless signed session token** | Cookie/token được ký, có claim và expiry | Verifier kiểm chữ ký, claim, chính sách | Revocation tức thời khó nếu chỉ xác minh chữ ký |
-| **OIDC RP session** | Cookie/session do ứng dụng RP phát | RP sau khi xác minh phản hồi IdP | Khác với browser SSO session tại IdP |
-| **SAML SP session** | Cookie/session do Service Provider phát | SP sau khi xác minh assertion SAML | SAML assertion không phải session cookie |
-| **Mobile application session** | Token/session qua app và API | Backend/authorization server | Secure storage, refresh và device lifecycle riêng |
-| **Machine-to-machine access** | mTLS, OAuth token hoặc workload credential | API gateway/resource server | Không nên mô phỏng user browser session nếu không cần |
-| **Long-lived WebSocket** | Handshake được xác thực + connection context | Server và policy trong vòng đời kết nối | Revoke có thể cần chấm dứt connection đang mở |
+| **Web server-side session** | Cookie containing a random session ID | Backend queries the session store | Easy to revoke centrally with a reliable store |
+| **BFF (Backend for Frontend)** | Browser cookie to the BFF | BFF holds tokens server-side and calls APIs | Limits exposing OAuth tokens to browser JavaScript |
+| **Stateless signed session token** | Signed cookie/token with claims and expiry | Verifier checks signature, claims, and policy | Immediate revocation is hard with signature-only checks |
+| **OIDC RP session** | Cookie/session issued by the RP app | RP after validating the IdP response | Separate from the browser SSO session at the IdP |
+| **SAML SP session** | Cookie/session issued by the Service Provider | SP after validating the SAML assertion | A SAML assertion is not a session cookie |
+| **Mobile application session** | Tokens/session across app and API | Backend/authorization server | Separate secure storage, refresh, and device lifecycle |
+| **Machine-to-machine access** | mTLS, OAuth token, or workload credential | API gateway/resource server | Should not imitate user browser sessions needlessly |
+| **Long-lived WebSocket** | Authenticated handshake + connection context | Server and policy during connection lifecycle | Revocation may require closing open connections |
 
-**Không mặc định tất cả mô hình phải lưu một bảng `sessions` giống nhau.** Đối với ứng dụng web có cookie, server-side session thường giúp revoke tập trung. Với OAuth API, access token có thể mang authorization context. Với dịch vụ dùng mTLS, “phiên” có thể là một kết nối bảo mật và cần kiểm tra identity/permissions khi kết nối hoặc thao tác.
+**Do not assume every model must share the same `sessions` table.** For cookie-based web apps, server-side sessions usually simplify centralized revocation. For OAuth APIs, access tokens may carry authorization context. For services using mTLS, a "session" may be a secure connection requiring identity/permission checks at connection or operation time.
 
-**Không coi “stateless” đồng nghĩa “không cần state bảo mật”**: các quyết định thu hồi, role thay đổi, refresh token rotation hoặc phát hiện replay vẫn có thể cần state tại server.
+**Do not treat "stateless" as "requiring no security state"**: revocation decisions, role changes, refresh token rotation, or replay detection may still require state on the server.
 
-## 4. Ranh giới tin cậy trong quy trình tạo phiên
+## 4. Trust Boundaries in the Session Creation Flow
 
-Một luồng SSO có nhiều thành phần độc lập; không thành phần nào được tin một kết luận chỉ do trình duyệt tự khai.
+An SSO flow involves multiple independent components; no component may trust a claim asserted solely by the browser.
 
 ```mermaid
 flowchart LR
@@ -74,38 +74,38 @@ flowchart LR
     RES --> AUD["Audit and reconciliation"]
 ```
 
-Các ranh giới:
+The boundaries:
 
-1. **Client → RP:** browser, cookie hoặc HTTP header từ client là dữ liệu không tin cậy cho đến khi được xác minh.
-2. **RP → IdP:** RP chỉ tin kết quả xác thực từ **issuer và client registration được cấu hình**, không tin URL callback hoặc token ngẫu nhiên.
-3. **IdP → identity registry:** cặp `(issuer, subject)` phải được liên kết đúng với identity/account; không chỉ so email hoặc display name.
-4. **Identity → session store:** tạo phiên sau kiểm tra lifecycle, risk và login policy.
-5. **Session → API/PEP:** session chỉ chứng minh actor; từng action/resource vẫn cần authorization.
-6. **JML/IGA → RP/API:** thay đổi trạng thái account và quyền phải được **đưa vào quyết định runtime/revocation**, không chỉ cập nhật DB quản trị.
+1. **Client → RP:** browser inputs, cookies, or HTTP headers from the client are untrusted until verified.
+2. **RP → IdP:** the RP trusts authentication results only from **configured issuers and client registrations**, not arbitrary callback URLs or tokens.
+3. **IdP → identity registry:** the `(issuer, subject)` pair must be mapped accurately to an identity/account; do not match solely by email or display name.
+4. **Identity → session store:** create the session after checking lifecycle, risk, and login policy.
+5. **Session → API/PEP:** the session only proves the actor; each action/resource still requires authorization.
+6. **JML/IGA → RP/API:** changes to account status and permissions must be **fed into runtime/revocation decisions**, not only updated in an admin DB.
 
-### Session tại IdP khác session tại ứng dụng
+### IdP Session vs. Application Session
 
-Một IdP có thể giữ phiên SSO cho Lan; ứng dụng A và B tự tạo **hai RP sessions** riêng. Lan logout ứng dụng A không nhất thiết logout IdP hay ứng dụng B. Ngược lại, khi IdP session bị kết thúc, RP session **không mặc nhiên bị thu hồi tức thì** nếu không có logout propagation, back-channel, session check hoặc điều kiện hiệu lực tương ứng.
+An IdP may maintain an SSO session for Lan; applications A and B each create **two separate RP sessions**. Lan logging out of application A does not necessarily log out of the IdP or application B. Conversely, when the IdP session ends, RP sessions **are not automatically revoked immediately** without logout propagation, back-channel logout, session checks, or corresponding validity conditions.
 
-## 5. Điều kiện trước khi cấp một phiên đã xác thực
+## 5. Preconditions Before Issuing an Authenticated Session
 
-Trước khi phát phiên ứng dụng có quyền nhận diện người dùng, backend cần kiểm soát các điều kiện thích hợp với chính sách:
+Before issuing an application session capable of identifying a user, the backend must enforce conditions aligned with policy:
 
-- **Đã hoàn tất authentication thật:** không tạo `AUTHENTICATED` session chỉ vì người dùng mở trang login hoặc đi tới callback URL.
-- **Issuer/protocol hợp lệ:** local authenticator, OIDC hoặc SAML response phải được kiểm tra đúng chuẩn và cấu hình.
-- **Correlation identity rõ:** ánh xạ principal được chứng minh vào `identityId`/`accountId` đúng tenant; không gộp nhầm người trùng email.
-- **Lifecycle hợp lệ:** account chưa bị disable/Leaver, contract/guest chưa hết hiệu lực theo nguồn có thẩm quyền.
-- **Policy/risk đáp ứng:** MFA, device posture, step-up hoặc anti-bot theo mức rủi ro và tính năng nền tảng.
-- **Không bị khóa hoặc yêu cầu reset:** account đang bị chặn, credential bị nghi lộ hoặc policy bắt re-enrollment không được nhận phiên full-authentication như bình thường.
-- **Phiên có scope rõ:** tenant, ứng dụng, authentication method/assurance, thời điểm tạo và thời hạn.
-- **Session fixation được ngăn:** sau login phải cấp **session identifier mới**, không tái dùng ID từ phiên anonymous.
-- **Audit có thể truy nguyên:** ghi event nhận dạng và kết quả tạo phiên mà **không lưu session secret**.
+- **Real authentication completed:** never create an `AUTHENTICATED` session merely because the user opened the login page or visited the callback URL.
+- **Valid issuer/protocol:** local authenticator, OIDC, or SAML responses must be validated against standards and configuration.
+- **Clear identity correlation:** map the proven principal to `identityId`/`accountId` in the right tenant; do not merge two people with duplicate emails.
+- **Valid lifecycle:** the account is not disabled/Leaver, and contract/guest status has not expired per authoritative source.
+- **Policy/risk satisfied:** MFA, device posture, step-up, or anti-bot requirements per risk level and platform capabilities.
+- **Not locked or requiring reset:** blocked accounts, credentials suspected of compromise, or accounts requiring re-enrollment must not receive normal full-authentication sessions.
+- **Explicit session scope:** tenant, application, authentication method/assurance, creation time, and expiration.
+- **Session fixation prevented:** after login, issue a **new session identifier**, do not reuse the ID from an anonymous session.
+- **Traceable auditing:** log identifying events and session creation outcomes **without storing session secrets**.
 
-Một số ứng dụng cho phép **anonymous session** trước login để giữ giỏ hàng, locale hoặc CSRF token. Khi user đăng nhập, cần **nâng trạng thái và phát ID mới một cách an toàn**, tránh giữ nguyên identifier đã có trước authentication.
+Some applications allow an **anonymous session** before login to hold a shopping cart, locale, or CSRF token. When the user logs in, **upgrade the state and issue a new ID safely**, avoiding keeping the pre-authentication identifier.
 
-## 6. State machine cho session creation và lifecycle
+## 6. State Machine for Session Creation and Lifecycle
 
-Session creation không phải một thao tác đơn lẻ với hai giá trị `true/false`. Có các trạng thái đang chờ, xác thực bổ sung, active, locked, expired và revoked.
+Session creation is not a single operation with two values `true/false`. There are pending states, additional verification, active, locked, expired, and revoked states.
 
 ```mermaid
 stateDiagram-v2
@@ -128,65 +128,65 @@ stateDiagram-v2
     REVOKED --> [*]
 ```
 
-**Mô hình trên là minh họa**, không phải enum chuẩn mà mọi framework phải dùng. Một hệ thống thực có thể chỉ lưu `ACTIVE/REVOKED` và tính expiry từ timestamp; vẫn phải bảo đảm các chuyển trạng thái có ý nghĩa bảo mật.
+**The model above is illustrative**, not a standard enum that every framework must use. A real system may only store `ACTIVE/REVOKED` and compute expiry from timestamps; it must still guarantee security-meaningful state transitions.
 
-### Không có “login một phần” như login đầy đủ
+### No "Partial Login" Treated as Full Login
 
-Nếu người dùng mới nhập đúng mật khẩu nhưng MFA chưa hoàn tất, backend có thể giữ một **authentication transaction tạm thời**. Transaction này **không được sử dụng để gọi API nghiệp vụ như phiên đã xác thực đầy đủ**. Tương tự, một OIDC state cookie hoặc password-reset ticket không được coi là session truy cập.
+If a user has entered a valid password but MFA is not yet complete, the backend may maintain a **temporary authentication transaction**. This transaction **must not be used to call business APIs like a fully authenticated session**. Likewise, an OIDC state cookie or password-reset ticket must never be treated as an access session.
 
-### Session state vs authorization state
+### Session State vs. Authorization State
 
-Session `ACTIVE` chỉ có nghĩa đã đáp ứng kiểm tra phiên; nếu nhân viên Mover mất role `finance-admin`, API phải Deny hành động quản trị dù session vẫn `ACTIVE`, hoặc revoke session theo chính sách rủi ro. **Đừng lưu quyết định Permit vĩnh viễn trong session object**.
+An `ACTIVE` session only means session checks passed; if a Mover employee loses the `finance-admin` role, the API must Deny administrative actions even while the session remains `ACTIVE`, or revoke the session per risk policy. **Do not store permanent Permit decisions inside the session object**.
 
-## 7. Session identifier: entropy, bí mật và khả năng đoán
+## 7. Session Identifier: Entropy, Secrecy, and Predictability
 
-Trong mô hình **server-side session**, browser thường giữ một **opaque session ID** có tính chất bearer secret. Kẻ có ID hợp lệ có thể dùng để đại diện cho phiên nếu không có cơ chế bảo vệ bổ sung.
+In the **server-side session** model, the browser typically holds an **opaque session ID** that acts as a bearer secret. Anyone possessing a valid ID can represent the session if no additional safeguards exist.
 
-Yêu cầu thiết kế:
+Design requirements:
 
-1. **Không thể đoán thực tế:** sinh bằng **CSPRNG**; không dựa vào thời gian, username, IP, bộ đếm hoặc UUID có cấu trúc dự đoán được.
-2. **Đủ độ ngẫu nhiên:** ví dụ sinh **32 bytes ngẫu nhiên (256 bit)** rồi mã hóa base64url; đây là lựa chọn triển khai mạnh, **không phải chuẩn bắt buộc cho mọi framework**.
-3. **Không chứa PII hoặc role:** session ID không phải nơi encode email, tenant hoặc quyền.
-4. **Quản lý bí mật:** chỉ truyền qua kênh TLS, cookie bảo mật hoặc cơ chế client hợp lệ, không đưa vào URL/query string.
-5. **Đổi sau authentication/privilege boundary:** không giữ ID anonymous khi user hoàn tất login; cân nhắc rotate khi reauthentication/step-up quan trọng.
-6. **Thu hồi được:** session lookup cần hỗ trợ invalidation; với token tự chứa cần chiến lược hạn và revocation riêng.
-7. **Không log giá trị thô:** có thể ghi session record ID nội bộ hoặc digest/reference phù hợp để tương quan audit.
+1. **Practically unguessable:** generated by a **CSPRNG**; not derived from time, username, IP, counters, or predictable UUID structures.
+2. **Sufficient randomness:** for example, generating **32 random bytes (256 bits)** encoded in base64url; this is a strong implementation choice, **not a mandatory standard for every framework**.
+3. **No PII or roles:** the session ID is not a place to encode email, tenant, or permissions.
+4. **Secret handling:** transmit only over TLS, secure cookies, or valid client mechanisms; never place in URLs/query strings.
+5. **Rotate after authentication/privilege boundaries:** do not keep the anonymous ID once login completes; consider rotating on significant reauthentication/step-up.
+6. **Revocable:** session lookup must support invalidation; self-contained tokens require separate expiration and revocation strategies.
+7. **Never log raw values:** internal session record IDs or suitable digests/references may be logged for audit correlation.
 
-### Phân biệt session ID và record ID
+### Distinguishing Session ID and Record ID
 
-Một thiết kế có thể lưu **session token thô chỉ ở cookie**, còn DB tra theo **HMAC/digest bảo vệ của token** và giữ một `sessionRecordId` không phải secret cho audit. Khi key HMAC hoặc session store thay đổi, phải có kế hoạch rotate/migrate; không đánh đồng sessionRecordId công khai với bearer token.
+A design may store the **raw session token only in the cookie**, look up the DB using a **protected HMAC/digest of the token**, and keep a non-secret `sessionRecordId` for auditing. When HMAC keys or session stores change, plan rotation/migration; never equate a public `sessionRecordId` with a bearer token.
 
-**Đừng dùng session ID bằng hash của email hoặc password.** Hash của dữ liệu dễ đoán không tạo ra một bearer secret đủ an toàn.
+**Do not use a hash of an email or password as a session ID.** Hashing predictable data does not produce a sufficiently secure bearer secret.
 
-## 8. Session fixation: vì sao cần tạo ID mới sau login?
+## 8. Session Fixation: Why Create a New ID After Login?
 
-**Session fixation** xảy ra khi attacker biết hoặc kiểm soát một session ID trước khi nạn nhân xác thực, rồi hệ thống giữ nguyên ID đó sau khi login. Attacker có thể dùng ID đã biết để truy cập phiên đã nâng cấp.
+**Session fixation** occurs when an attacker knows or controls a session ID before the victim authenticates, and the system retains that same ID after login. The attacker can use the known ID to access the upgraded session.
 
-Một luồng sai:
-
-```text
-1. Client nhận anonymousSessionId = known-to-attacker
-2. User xác thực thành công
-3. Backend giữ nguyên anonymousSessionId và gắn identityId
-4. Attacker dùng anonymousSessionId cũ để truy cập
-```
-
-Thiết kế đúng:
+An incorrect flow:
 
 ```text
-1. Anonymous state có ID riêng và quyền hạn tối thiểu
-2. Authentication/MFA hoàn tất
-3. Backend phát authenticatedSessionId mới bằng CSPRNG
-4. Liên kết dữ liệu anonymous được phép chuyển một cách an toàn
-5. Vô hiệu ID cũ, lưu session mới với policy/thời hạn
-6. Gửi cookie mới; các request dùng ID cũ không nhận quyền login
+1. Client receives anonymousSessionId = known-to-attacker
+2. User authenticates successfully
+3. Backend keeps the same anonymousSessionId and attaches identityId
+4. Attacker uses the old anonymousSessionId for access
 ```
 
-Việc rotate ID cần được triển khai **nhất quán và an toàn khi request đồng thời**. Nếu giữ grace period để tránh mất request, **ID cũ không được tiếp tục có quyền authentication mới** hoặc mở cửa cho fixation/hijack. Với bước nâng quyền đặc biệt, ưu tiên kiểm soát chặt hơn tính tiện lợi.
+Correct design:
 
-## 9. Schema lưu phiên: trường nào nên có?
+```text
+1. Anonymous state has its own ID and minimal privileges
+2. Authentication/MFA completes
+3. Backend issues a new authenticatedSessionId using CSPRNG
+4. Permitted anonymous data is transferred safely
+5. Invalidate old ID, save new session with policy/expiration
+6. Send new cookie; requests using the old ID receive no login privileges
+```
 
-Một session record hữu ích cần đủ dữ liệu phục vụ kiểm tra **chủ thể, lifecycle, thời hạn, mức xác thực và revocation**. Đây là schema ứng dụng **minh họa**, không phải chuẩn OIDC/SCIM.
+ID rotation must be implemented **consistently and safely under concurrent requests**. If a grace period is kept to avoid dropping requests, **the old ID must not gain new authentication privileges** or open a window for fixation/hijack. At high-privilege elevation steps, prioritize strict control over convenience.
+
+## 9. Session Storage Schema: Which Fields Should Be Included?
+
+A useful session record needs enough data to validate **subject, lifecycle, expiration, assurance level, and revocation**. This is an **illustrative** application schema, not an OIDC/SCIM standard.
 
 ```json
 {
@@ -218,15 +218,15 @@ Một session record hữu ích cần đủ dữ liệu phục vụ kiểm tra *
 }
 ```
 
-**Lưu ý:** mốc 30 phút idle/8 giờ absolute trong ví dụ chỉ là giá trị minh họa để giải thích hai kiểu timeout, **không phải khuyến nghị thời hạn áp dụng toàn tổ chức**. Tùy mức rủi ro, đặc biệt với admin session, yêu cầu có thể chặt hơn.
+**Note:** the 30-minute idle / 8-hour absolute values in the example are only illustrative to explain the two timeout types, **not an organization-wide expiration recommendation**. Depending on risk—especially for admin sessions—requirements may be stricter.
 
-Không nhúng **raw password, MFA OTP, private key, raw access token, refresh token hoặc session cookie secret** vào bản ghi audit/JSON xuất cho reviewer. Nếu RP giữ refresh token phía server, phải bảo vệ bằng secret storage/encryption, quyền hạn tối thiểu và chính sách rotation riêng.
+Do not embed **raw passwords, MFA OTPs, private keys, raw access tokens, refresh tokens, or session cookie secrets** in audit records or JSON exported to reviewers. If the RP retains refresh tokens server-side, protect them with secret storage/encryption, least privilege, and separate rotation policies.
 
-## 10. Cookie bảo mật cho browser session
+## 10. Secure Cookies for Browser Sessions
 
-Browser thường gửi cookie tự động tới origin/path phù hợp. Vì cookie có thể là **bearer credential**, các thuộc tính cookie và HTTPS cực kỳ quan trọng.
+Browsers normally send cookies automatically to matching origins/paths. Because a cookie can serve as a **bearer credential**, cookie attributes and HTTPS are critical.
 
-Ví dụ response tạo phiên ứng dụng:
+Example response creating an application session:
 
 ```http
 HTTP/1.1 303 See Other
@@ -235,50 +235,50 @@ Set-Cookie: __Host-app_session=<OPAQUE_RANDOM_VALUE>; Path=/; Secure; HttpOnly; 
 Cache-Control: no-store
 ```
 
-**Ý nghĩa của thuộc tính:**
+**Meaning of attributes:**
 
-| Thuộc tính | Vai trò | Lưu ý |
+| Attribute | Role | Notes |
 | --- | --- | --- |
-| `Secure` | Cookie chỉ được gửi qua HTTPS trong ngữ cảnh tiêu chuẩn phù hợp | Dùng TLS end-to-end; bảo vệ cả reverse proxy |
-| `HttpOnly` | JavaScript không thể đọc giá trị cookie qua `document.cookie` | Không tự ngăn XSS thực hiện request trong origin |
-| `SameSite=Lax` | Hạn chế một số hành vi gửi cookie cross-site | Không thay thế CSRF token/origin check |
-| `SameSite=Strict` | Hạn chế cross-site mạnh hơn | Có thể ảnh hưởng hành trình SSO/deep links |
-| `SameSite=None; Secure` | Cần trong một số kịch bản cross-site hợp lệ | Làm tăng yêu cầu chống CSRF và quản lý third-party cookie |
-| `Path=/` | Phạm vi path cookie | Cookie prefix `__Host-` đòi Path=/ |
-| **Không có Domain** | Cookie host-only | Bắt buộc nếu dùng prefix `__Host-` |
-| `Max-Age`/`Expires` | Thời gian lưu ở client | Không thay thời hạn và revocation phía server |
+| `Secure` | Cookie is only sent over HTTPS in standard compliant contexts | Use end-to-end TLS; protect reverse proxies too |
+| `HttpOnly` | JavaScript cannot read cookie value via `document.cookie` | Does not automatically prevent XSS from making same-origin requests |
+| `SameSite=Lax` | Restricts certain cross-site cookie sending behaviors | Does not replace CSRF tokens / origin checks |
+| `SameSite=Strict` | Stronger cross-site restriction | May affect SSO journeys / deep links |
+| `SameSite=None; Secure` | Required in certain valid cross-site scenarios | Increases CSRF protection needs and third-party cookie considerations |
+| `Path=/` | Cookie path scope | `__Host-` prefix requires `Path=/` |
+| **No `Domain`** | Host-only cookie | Mandatory if using the `__Host-` prefix |
+| `Max-Age`/`Expires` | Client storage duration | Does not replace server-side lifetime and revocation |
 
-**Prefix `__Host-`** giúp chống một số tình huống cookie scope/overwrite khi có `Secure`, `Path=/` và **không có `Domain`**. Nếu dùng prefix khác như `__Secure-`, các điều kiện có thể khác. Không tạo cookie bearer cho toàn parent domain khi không cần, vì subdomain ít tin cậy có thể tăng rủi ro.
+**The `__Host-` prefix** mitigates certain cookie scoping/overwrite scenarios when `Secure`, `Path=/`, and **no `Domain`** are used. Other prefixes like `__Secure-` have different rules. Do not issue bearer cookies for the entire parent domain when unnecessary, as less trusted subdomains increase risk.
 
-### Cookie có persist qua restart hay không?
+### Does a Cookie Persist Across Restarts?
 
-Không khai báo `Max-Age/Expires` thường tạo **session cookie của browser**, nhưng browser có thể phục hồi phiên sau restart tùy cơ chế. **Không suy rằng đóng tab/trình duyệt đã revoke login**. Absolute/idle expiration và invalidation phải được thực thi phía server.
+Omitting `Max-Age`/`Expires` typically creates a **browser session cookie**, though browsers may restore sessions after restart depending on settings. **Do not assume closing a tab/browser revokes a login.** Absolute/idle expiration and invalidation must be enforced server-side.
 
-## 11. CSRF, XSS, HTTPS và các lớp phòng vệ bổ sung
+## 11. CSRF, XSS, HTTPS, and Additional Defense Layers
 
-**Cross-Site Request Forgery (CSRF)** khai thác việc browser tự đính cookie vào request. **Cross-Site Scripting (XSS)** có thể thực thi mã không tin cậy trong origin và thực hiện hành động với quyền người dùng.
+**Cross-Site Request Forgery (CSRF)** exploits browsers automatically attaching cookies to requests. **Cross-Site Scripting (XSS)** can execute untrusted code inside the origin and perform actions with the user's permissions.
 
-| Rủi ro | Ví dụ | Phòng vệ |
+| Risk | Example | Defense |
 | --- | --- | --- |
-| **CSRF** | Trang ngoài kích hoạt thay email khi browser còn session | CSRF token ràng buộc phiên, Origin/Referer checks, SameSite và endpoint design |
-| **XSS** | Mã injected gọi API thay user | Output encoding, sanitization, CSP phù hợp; HttpOnly giảm khả năng đọc cookie |
-| **Cookie theft** | Cookie lộ qua network hoặc log | TLS, Secure, no URL session IDs, redaction |
-| **Session fixation** | ID anonymous bị nâng cấp | Regenerate ID sau login/step-up |
-| **Subdomain cookie injection** | Subdomain không tin cậy đặt cookie phạm vi rộng | Host-only cookie, `__Host-`, domain segmentation |
-| **Mixed content** | App HTTPS gọi tài nguyên không an toàn | HTTPS mọi điểm liên quan, HSTS khi phù hợp |
-| **Clickjacking** | UI thao tác nguy hiểm bị frame | CSP `frame-ancestors`/X-Frame-Options phù hợp |
-| **Login CSRF / account confusion** | Browser bị gắn phiên của người khác | OIDC state binding, transaction correlation, session handling |
-| **Open redirect** | `returnUrl` dẫn ra domain attacker | Allowlist/internal paths, không redirect tùy ý |
+| **CSRF** | External site triggers email change while browser has an active session | Session-bound CSRF tokens, Origin/Referer checks, `SameSite`, and endpoint design |
+| **XSS** | Injected code calls APIs on user's behalf | Output encoding, sanitization, appropriate CSP; `HttpOnly` reduces cookie reading |
+| **Cookie theft** | Cookie exposed via network or logs | TLS, `Secure`, no URL session IDs, redaction |
+| **Session fixation** | Anonymous ID is upgraded | Regenerate ID after login/step-up |
+| **Subdomain cookie injection** | Untrusted subdomain sets wide-scope cookie | Host-only cookie, `__Host-`, domain segmentation |
+| **Mixed content** | HTTPS app loads insecure resources | HTTPS everywhere relevant, HSTS where appropriate |
+| **Clickjacking** | Dangerous action UI is framed | CSP `frame-ancestors` / `X-Frame-Options` as appropriate |
+| **Login CSRF / account confusion** | Browser is bound to someone else's session | OIDC `state` binding, transaction correlation, session handling |
+| **Open redirect** | `returnUrl` leads to attacker domain | Allowlists/internal paths, no arbitrary redirects |
 
-**SameSite không phải cơ chế chống CSRF duy nhất** và một số request/same-site subdomain có thể vẫn nguy hiểm. Với ứng dụng cookie-based, cần token hoặc kiểm tra origin theo risk và framework contract. `HttpOnly` cũng **không ngăn mã XSS cùng origin gọi API**, vì browser vẫn gửi cookie.
+**`SameSite` is not a standalone CSRF defense**, and certain requests or same-site subdomains may still pose risks. Cookie-based applications need tokens or origin checks aligned with risk and framework contracts. `HttpOnly` also **does not stop same-origin XSS code from calling APIs**, as the browser still attaches cookies.
 
-### Không gửi session token qua URL
+### Never Send Session Tokens in URLs
 
-URL dễ bị lưu trong history, analytics, referrer, proxy logs và screenshot. Không dùng `?sessionId=...` làm cách chia sẻ phiên. Các token một lần cho reset/invite cần **scope, TTL và replay control riêng**, không phải session cookie trực tiếp.
+URLs easily end up in browser history, analytics, referrers, proxy logs, and screenshots. Do not use `?sessionId=...` to share sessions. One-time tokens for resets/invites need **their own scope, TTL, and replay controls**, not direct use as session cookies.
 
-## 12. Luồng tạo phiên với đăng nhập local
+## 12. Session Creation Flow with Local Login
 
-Khi ứng dụng tự xác thực người dùng (không có IdP bên ngoài), cần tách bước **xác minh credential** và bước **tạo session**. Không sao chép raw credential vào session store.
+When an application authenticates users directly (without an external IdP), separate **credential verification** from **session creation**. Do not copy raw credentials into the session store.
 
 ```mermaid
 sequenceDiagram
@@ -306,18 +306,18 @@ sequenceDiagram
     P-->>U: Permit or Deny
 ```
 
-### Thứ tự không nên đảo
+### Order That Should Not Be Inverted
 
-- **Không** cấp authenticated session ngay khi password đúng nếu chính sách yêu cầu MFA.
-- **Không** cấp session `ACTIVE` cho account disabled/Leaver chỉ vì password hash còn đúng.
-- **Không** copy password hay OTP vào session record hoặc log.
-- **Không** cấp role admin từ body login request; quyền phải lấy từ policy/entitlement có thẩm quyền.
-- **Không** giữ session ID pre-login sau khi xác thực thành công.
-- **Không** dựa vào một câu trả lời cũ từ account source khi trạng thái có thể đã thay đổi trong cửa sổ rủi ro lớn; áp version/freshness policy.
+- **Do not** issue an authenticated session immediately upon a correct password if policy requires MFA.
+- **Do not** issue an `ACTIVE` session for a disabled/Leaver account just because the password hash still matches.
+- **Do not** copy passwords or OTPs into session records or logs.
+- **Do not** grant an admin role from the login request body; permissions must come from authoritative policies/entitlements.
+- **Do not** retain the pre-login session ID after authentication succeeds.
+- **Do not** rely on stale responses from the account source when status could have changed in a high-risk window; apply version/freshness policies.
 
-## 13. OIDC Authorization Code Flow: tạo RP session sau SSO
+## 13. OIDC Authorization Code Flow: Creating an RP Session After SSO
 
-**OpenID Connect (OIDC)** cho phép Relying Party xác thực danh tính thông qua OpenID Provider (OP). Với ứng dụng web hiện đại, **Authorization Code Flow** kết hợp **PKCE** và các biện pháp bảo vệ transaction là mô hình phổ biến.
+**OpenID Connect (OIDC)** enables a Relying Party to authenticate identities via an OpenID Provider (OP). For modern web applications, the **Authorization Code Flow** combined with **PKCE** and transaction protections is the common pattern.
 
 ```mermaid
 sequenceDiagram
@@ -342,107 +342,107 @@ sequenceDiagram
     RP-->>B: Secure cookie + redirect to app
 ```
 
-### Những bước kiểm tra quan trọng
+### Key Verification Steps
 
-1. **`state`**: tạo ngẫu nhiên, gắn với transaction/session của browser đã khởi tạo, dùng một lần, ngăn CSRF/account confusion trong luồng callback.
-2. **PKCE `code_verifier`/`code_challenge`**: RP giữ verifier theo transaction và dùng khi đổi code; tránh code bị người khác sử dụng.
-3. **Issuer/endpoint binding**: OP trả lời phải khớp issuer và cấu hình client; tránh mix-up giữa nhiều IdP.
-4. **ID token validation**: kiểm chữ ký/key tin cậy, `iss`, `aud`, thời hạn `exp` và các claim bắt buộc theo flow; `azp` khi điều kiện áp dụng.
-5. **`nonce`**: khi đã dùng nonce trong authorization request, xác minh nonce tương ứng trong ID token; giảm replay/mix-up của chứng cứ xác thực.
-6. **Subject mapping**: dùng `(iss, sub)` ổn định; email chỉ là thuộc tính có thể đổi hoặc chưa được xác minh theo policy.
-7. **Authentication assurance**: xét `auth_time`, `acr`, `amr` theo contract nếu ứng dụng yêu cầu reauthentication/step-up.
-8. **Account/lifecycle**: dù OP xác thực thành công, RP vẫn có thể từ chối tạo phiên nếu user không đủ điều kiện truy cập ứng dụng.
-9. **New RP session**: sau khi token được xác minh, tạo cookie/session riêng; không dùng `id_token` làm cookie session một cách tùy tiện.
+1. **`state`**: randomly generated, bound to the initiating browser's transaction/session, single-use, preventing CSRF/account confusion in the callback flow.
+2. **PKCE `code_verifier`/`code_challenge`**: RP retains the verifier per transaction and presents it on code exchange; prevents authorization code misuse by others.
+3. **Issuer/endpoint binding**: the responding OP must match the configured issuer and client registration; prevents mix-ups across multiple IdPs.
+4. **ID token validation**: verify signature/trusted keys, `iss`, `aud`, `exp` expiration, and flow-required claims; `azp` where applicable.
+5. **`nonce`**: when `nonce` was sent in the authorization request, verify the matching `nonce` in the ID token; mitigates replay/mix-up of authentication evidence.
+6. **Subject mapping**: use a stable `(iss, sub)`; email is merely an attribute that may change or remain unverified depending on policy.
+7. **Authentication assurance**: inspect `auth_time`, `acr`, `amr` per contract if the application requires reauthentication/step-up.
+8. **Account/lifecycle**: even if the OP authenticates successfully, the RP may still refuse session creation if the user is ineligible to access the application.
+9. **New RP session**: once tokens are validated, create a separate cookie/session; do not arbitrarily use `id_token` as the session cookie.
 
-**Không dùng OAuth access token như bằng chứng login chỉ vì token decode được một tên người.** OIDC sử dụng ID token và ràng buộc xác thực theo client; access token có audience/resource riêng, phục vụ resource server.
+**Do not treat an OAuth access token as login proof solely because decoding it yields a person's name.** OIDC uses ID tokens and client-bound authentication validation; access tokens have separate audiences/resources intended for resource servers.
 
-### Transaction data phải được bảo vệ
+### Transaction Data Must Be Protected
 
-`state`, `nonce`, PKCE verifier và redirect URI cần được liên kết với **một login attempt cụ thể** và có TTL ngắn, dùng một lần. Tránh để các giá trị có khả năng hoàn tất login bị đưa vào application logs hoặc URL ngoài ý muốn. Callback phải ngăn việc dùng lại code hoặc liên kết response với transaction đã hoàn tất.
+`state`, `nonce`, PKCE verifier, and redirect URI must be bound to a **specific login attempt** with short TTLs and single-use semantics. Avoid writing login-completing values into application logs or unintended URLs. Callbacks must prevent code reuse or matching responses against already-completed transactions.
 
-## 14. SAML SSO: từ assertion tới phiên Service Provider
+## 14. SAML SSO: From Assertion to Service Provider Session
 
-Với **SAML 2.0**, Service Provider (SP) nhận **SAML Response/Assertion** sau khi IdP xác thực user. SP phải xác minh assertion và chỉ tạo phiên ứng dụng khi các điều kiện tin cậy được đáp ứng.
+With **SAML 2.0**, the Service Provider (SP) receives a **SAML Response/Assertion** after the IdP authenticates the user. The SP must validate the assertion and create an application session only when trust conditions are met.
 
-Các kiểm tra quan trọng theo profile/flow:
+Key checks per profile/flow:
 
-- **Issuer và metadata trust:** IdP phát hành phải là đối tác đã cấu hình, khóa ký/certificate tin cậy đúng mục đích.
-- **Signature validation:** xác minh chữ ký trên đối tượng được yêu cầu theo profile, chống **XML Signature Wrapping**; ứng dụng phải sử dụng đúng assertion đã được xác minh.
-- **Destination/Recipient/ACS:** response đến đúng Assertion Consumer Service của SP.
-- **AudienceRestriction:** assertion chỉ dành cho SP/đối tượng nhận được phép.
-- **SubjectConfirmationData:** `Recipient`, `InResponseTo` và giới hạn thời gian theo flow.
-- **Conditions:** `NotBefore`, `NotOnOrAfter` và các hạn liên quan được kiểm với clock skew hợp lý.
-- **Replay prevention:** theo dõi assertion/response ID đã sử dụng trong cửa sổ hiệu lực.
-- **Identity mapping:** Subject/NameID format phù hợp, mapping ổn định, không tự cho rằng một email là ID bất biến.
-- **JML/authorization:** account vẫn được phép dùng ứng dụng không, entitlement còn phù hợp không.
-- **New SP session:** sau validate, SP cấp session ID mới cho ứng dụng; SAML assertion không phải cookie dùng ở mọi request.
+- **Issuer and metadata trust:** the issuing IdP must be a configured partner with trusted signing keys/certificates valid for the purpose.
+- **Signature validation:** verify signatures on required elements per profile to prevent **XML Signature Wrapping**; the application must use the exact assertion that was verified.
+- **Destination/Recipient/ACS:** the response arrives at the SP's proper Assertion Consumer Service endpoint.
+- **`AudienceRestriction`:** the assertion is intended only for the permitted SP/audience.
+- **`SubjectConfirmationData`:** `Recipient`, `InResponseTo`, and time bounds per flow.
+- **`Conditions`:** `NotBefore`, `NotOnOrAfter`, and related constraints checked with reasonable clock skew.
+- **Replay prevention:** track used assertion/response IDs within their validity window.
+- **Identity mapping:** proper Subject/NameID format, stable mapping; never assume an email is an immutable ID.
+- **JML/authorization:** is the account still permitted to use the application, and are entitlements still valid?
+- **New SP session:** after validation, the SP issues a new application session ID; a SAML assertion is not a cookie sent on every request.
 
-### Không nhầm session IdP và SP
+### Do Not Confuse IdP and SP Sessions
 
-Một phản hồi SAML có thể làm SP login mà không cần thêm nhập mật khẩu nếu user đã có IdP session. **SP session có TTL/revocation riêng**. SAML Single Logout (SLO) chỉ nên được xem là một luồng tích hợp cần kiểm thử theo capability của hai bên, **không được giả định triển khai SAML là mọi SP tự đồng bộ logout**.
+A SAML response can log the user into an SP without re-entering a password if the user already has an IdP session. **The SP session has its own TTL/revocation.** SAML Single Logout (SLO) should only be treated as an integration flow requiring testing against both sides' capabilities; **do not assume deploying SAML automatically synchronizes logout across all SPs**.
 
-## 15. IdP SSO session, RP session và logout propagation
+## 15. IdP SSO Sessions, RP Sessions, and Logout Propagation
 
-Trong môi trường nhiều ứng dụng, mỗi nơi có thể quản lý phiên khác nhau:
+In a multi-application environment, each party may manage sessions differently:
 
-| Lớp | Ai phát hành/quản lý? | Dùng để | Không được suy luận |
+| Layer | Who Issues/Manages It? | Used For | Must Not Infer |
 | --- | --- | --- | --- |
-| **IdP session** | IdP | Cho phép SSO/reauth ở IdP | Logout RP tự logout IdP |
-| **RP/SP application session** | Từng ứng dụng | Duy trì ngữ cảnh login của ứng dụng | Logout IdP tự revoke mọi RP session tức thì |
-| **OAuth access token** | Authorization Server | Truy cập API có audience/scopes thích hợp | Xóa cookie RP tự vô hiệu token đã phát |
-| **Refresh token** | Authorization Server | Xin token mới theo điều kiện | Logout UI luôn revoke mọi refresh token |
-| **Privileged session** | PAM/PIM hoặc ứng dụng quản trị | Kiểm soát hoạt động đặc quyền | Người dùng logout web là PAM session kết thúc |
-| **Machine session/connection** | API gateway/mesh/DB | Xác thực workload | Browser SSO có tác dụng trên mTLS client |
+| **IdP session** | IdP | Enabling SSO/reauth at the IdP | RP logout automatically logs out the IdP |
+| **RP/SP application session** | Each application | Maintaining the application's login context | IdP logout automatically revokes all RP sessions immediately |
+| **OAuth access token** | Authorization Server | Accessing APIs with appropriate audience/scopes | Deleting the RP cookie automatically invalidates issued tokens |
+| **Refresh token** | Authorization Server | Requesting new tokens under policy | UI logout always revokes every refresh token |
+| **Privileged session** | PAM/PIM or admin app | Controlling privileged activity | Web user logout ends the PAM session |
+| **Machine session/connection** | API gateway/mesh/DB | Authenticating workloads | Browser SSO governs mTLS clients |
 
-Một hệ thống có thể hỗ trợ **OIDC RP-Initiated Logout**, **Front-Channel/Back-Channel Logout** hoặc cơ chế riêng để truyền sự kiện logout. Mức bảo đảm phụ thuộc **integration thực tế, event delivery, session identifiers được ánh xạ và cách SP/RP xử lý**.
+A system may support **OIDC RP-Initiated Logout**, **Front-Channel/Back-Channel Logout**, or custom mechanisms to propagate logout events. Assurance depends on **actual integration, event delivery, mapped session identifiers, and SP/RP handling**.
 
-### Back-channel logout cần correlate chính xác
+### Back-Channel Logout Requires Accurate Correlation
 
-Nếu RP nhận logout token/event từ OP, phải xác minh issuer, audience, chữ ký, event type/claim và liên kết `sid` hoặc subject theo contract; chỉ thu hồi các RP sessions thuộc đúng đối tượng. **Không chấp nhận một HTTP request ẩn danh nói “logout user X”** vì đó có thể biến thành công cụ ngắt phiên người khác.
+If an RP receives a logout token/event from the OP, it must validate issuer, audience, signature, event type/claims, and match `sid` or subject per contract; revoke only RP sessions belonging to the right target. **Do not accept an unauthenticated HTTP request saying "logout user X"**, as that could become a tool to terminate other users' sessions.
 
-## 16. MFA, passkey, assurance và step-up trong session creation
+## 16. MFA, Passkeys, Assurance, and Step-Up in Session Creation
 
-**Multi-Factor Authentication (MFA)** và passkey/WebAuthn thường giúp tăng mức bảo đảm của authentication. Nhưng các ứng dụng cần phân biệt **bằng chứng mức xác thực** với **quyền**.
+**Multi-Factor Authentication (MFA)** and passkeys/WebAuthn typically raise authentication assurance. Applications must distinguish **proof of authentication level** from **permissions**.
 
-Một session có thể lưu `authenticatedAt`, các chỉ dấu phương thức xác thực và assurance theo nguồn đáng tin. Với OIDC, RP có thể sử dụng `auth_time`, `acr` hoặc `amr` nếu OP hỗ trợ đúng contract. **Không tự bịa `acr=MFA`** dựa vào việc người dùng thấy một trang đăng nhập.
+A session may store `authenticatedAt`, authentication method indicators, and assurance from trusted sources. With OIDC, an RP may use `auth_time`, `acr`, or `amr` if the OP supports the contract accurately. **Do not fabricate `acr=MFA`** merely because the user visited a login page.
 
-### Step-up cho thao tác nhạy cảm
+### Step-Up for Sensitive Operations
 
-Ví dụ người dùng đã đăng nhập cổng nhân sự được 3 giờ; khi muốn xem dữ liệu lương hàng loạt hoặc cấp quyền admin, chính sách có thể yêu cầu **reauthentication gần đây** hoặc bước xác minh mạnh hơn. Quy trình:
+For example, a user has been logged in to the HR portal for 3 hours; when attempting bulk payroll export or granting admin roles, policy may require **recent reauthentication** or a stronger verification step. Flow:
 
-1. API xác định action/resource có rủi ro cao.
-2. Kiểm mức assurance và độ mới của authentication hiện tại.
-3. Nếu không đạt, yêu cầu step-up ở IdP hoặc auth backend.
-4. Xác minh kết quả step-up **gắn đúng identity, session và transaction**.
-5. Cập nhật assurance/`auth_time` hoặc phát phiên mới theo policy.
-6. Chỉ cho phép thao tác sau khi authorization bổ sung cũng Permit.
+1. API identifies a high-risk action/resource.
+2. Check current authentication assurance level and freshness.
+3. If insufficient, require step-up at the IdP or auth backend.
+4. Verify the step-up result is **bound to the exact identity, session, and transaction**.
+5. Update assurance/`auth_time` or issue a new session per policy.
+6. Allow the operation only after additional authorization also Permits.
 
-**Không mở toàn bộ quyền admin chỉ vì user vừa hoàn thành MFA.** Step-up đáp ứng điều kiện xác thực, còn entitlement RBAC/ABAC/PBAC mới quyết định thao tác có hợp lệ.
+**Do not unlock all admin permissions just because a user completed MFA.** Step-up satisfies authentication conditions, while RBAC/ABAC/PBAC entitlements determine whether the operation is valid.
 
-## 17. Thời hạn phiên: idle, absolute và reauthentication
+## 17. Session Lifetimes: Idle, Absolute, and Reauthentication
 
-**Session expiration** có nhiều lớp và không nên đánh đồng:
+**Session expiration** has multiple layers that should not be conflated:
 
-| Cơ chế | Ý nghĩa | Điều phải kiểm tra |
+| Mechanism | Meaning | What Must Be Checked |
 | --- | --- | --- |
-| **Idle timeout** | Hết hạn sau khoảng không hoạt động theo định nghĩa backend | Hoạt động nào làm reset idle clock? |
-| **Absolute timeout** | Hết hạn kể từ thời điểm bắt đầu hoặc authentication | Không kéo dài vô hạn bằng activity |
-| **Authentication freshness** | Mức độ mới của bước xác minh danh tính | Step-up khi thao tác nhạy cảm |
-| **Cookie expiration** | Client còn giữ cookie bao lâu | Không thay server-side expiration |
-| **Access-token expiry** | Token còn hợp lệ đến lúc nào | Không tự đồng nhất với RP session lifetime |
-| **Refresh token lifetime** | Khả năng tiếp tục xin token | Rotation/revocation và client storage |
-| **PAM activation TTL** | Đặc quyền đang active bao lâu | Role/session riêng với web session |
-| **Workload credential TTL** | M2M token/certificate còn hiệu lực | Khác browser idle timeout |
+| **Idle timeout** | Expires after a backend-defined period of inactivity | Which activities reset the idle clock? |
+| **Absolute timeout** | Expires relative to session start or authentication | Never extended indefinitely by activity |
+| **Authentication freshness** | Recency of identity verification | Step-up for sensitive operations |
+| **Cookie expiration** | How long the client retains the cookie | Does not replace server-side expiration |
+| **Access-token expiry** | Until when the token remains valid | Does not equate to RP session lifetime |
+| **Refresh token lifetime** | Ability to continue obtaining tokens | Rotation/revocation and client storage |
+| **PAM activation TTL** | How long elevated privilege stays active | Separate role/session from web session |
+| **Workload credential TTL** | Validity of M2M token/certificate | Distinct from browser idle timeout |
 
-Ví dụ **minh họa**: một portal có idle timeout 30 phút, absolute timeout 8 giờ và yêu cầu xác thực mới trong 5 phút trước khi cấp role admin. Các con số này **không phải policy mặc định**; mức rủi ro, nghĩa vụ tuân thủ và trải nghiệm ứng dụng có thể dẫn đến thời hạn khác.
+**Illustrative** example: a portal has a 30-minute idle timeout, an 8-hour absolute timeout, and requires fresh authentication within 5 minutes before granting admin roles. These numbers **are not default policy**; risk levels, compliance obligations, and application UX may lead to different lifetimes.
 
-### Sliding expiration và long-running request
+### Sliding Expiration and Long-Running Requests
 
-Nếu dùng sliding idle expiration, chỉ những **request có authentication hợp lệ và được xác định là hoạt động thực** mới nên gia hạn. Không để background polling hoặc request từ bot giữ phiên admin sống mãi ngoài mục tiêu. Với một request xử lý lâu, cần biết **kiểm phiên/quyền trước khi bắt đầu, giữa các bước nhạy cảm và tại commit** theo policy.
+If sliding idle expiration is used, only **validly authenticated requests classified as genuine activity** should renew it. Do not let background polling or bot requests keep an admin session alive indefinitely beyond intent. For a long-running request, define **session/permission checks before starting, at sensitive milestones, and at commit** per policy.
 
-## 18. Session creation và RBAC/ABAC/PBAC authorization
+## 18. Session Creation and RBAC/ABAC/PBAC Authorization
 
-Khi ứng dụng tạo session, nó có thể ghi một snapshot quyền để tối ưu, nhưng **không được coi snapshot ấy bất biến**. Quyền có thể thay đổi khi Mover, Leaver, SoD review, role edit hoặc resource chuyển tenant.
+When an application creates a session, it may record a permission snapshot for optimization, but **must never treat that snapshot as immutable**. Permissions can change on Mover, Leaver, SoD review, role edit, or resource tenant transfer.
 
 ```text
 authenticated session:
@@ -463,106 +463,106 @@ PDP/PEP:
   Permit or Deny
 ```
 
-**RBAC** quản lý tập permission qua role; **ABAC** xét thuộc tính chủ thể, tài nguyên và môi trường; **PBAC** tổ chức các quy tắc đó thành chính sách có thể thực thi. Hệ thống có thể kết hợp các mô hình.
+**RBAC** manages permission sets through roles; **ABAC** evaluates subject, resource, and environment attributes; **PBAC** organizes these rules into enforceable policies. Systems may combine these models.
 
-### Tenant isolation
+### Tenant Isolation
 
-Session gắn `tenant-vn` không được tự cho phép tải `/tenants/tenant-sg/reports/42`. **Resource server phải lấy tenant thật của resource từ nguồn đáng tin**, so với tenant mà subject được ủy quyền, không chỉ tin `tenantId` trong URL/query hoặc role claim do client gửi.
+A session bound to `tenant-vn` must not permit downloading `/tenants/tenant-sg/reports/42`. **The resource server must fetch the resource's real tenant from a trusted source**, compare it against the tenant authorized for the subject, and never trust a `tenantId` from URL/query or client-supplied role claims.
 
-### Quyền có thể thay đổi giữa phiên
+### Permissions Can Change Mid-Session
 
-Một người giữ role `FINANCE_APPROVER` từ lúc login nhưng bị thu hồi lúc 10:00. Nếu server cache role đến khi session hết hạn sau 8 giờ, thao tác nhạy cảm có thể tiếp tục Permit sai. Cần chọn **authorization freshness**, entitlement version/refresh, runtime policy evaluation, revocation event hoặc session invalidation tùy risk và khả năng nền tảng.
+Someone holds the `FINANCE_APPROVER` role at login, then it is revoked at 10:00. If the server caches roles until the session expires 8 hours later, sensitive operations could continue being Permitted wrongly. Select **authorization freshness**, entitlement versioning/refresh, runtime policy evaluation, revocation events, or session invalidation depending on risk and platform capability.
 
-## 19. Joiner: phiên đầu tiên gắn với account và quyền hợp lệ
+## 19. Joiner: First Session Bound to Valid Account and Permissions
 
-Với **Joiner**, chuỗi nghiệp vụ thường là xác minh quan hệ nhân sự/hợp đồng, identity proofing/enrollment, tạo account, cấp quyền và cho phép login đúng thời điểm.
+For a **Joiner**, the business sequence typically includes verifying employment/contract relationship, identity proofing/enrollment, account creation, entitlement provisioning, and permitting login at the right time.
 
-Trước khi tạo session đầu tiên, ứng dụng/IdP cần xác định:
+Before creating the first session, the application/IdP must verify:
 
-- Identity đã qua quy trình xác minh phù hợp, account được active theo ngày bắt đầu?
-- Credential/MFA/passkey enrollment đã hoàn tất và recovery methods có được bảo vệ?
-- Account tại RP đã được provision hoặc JIT account creation được chính sách cho phép?
-- User đã được gán tenant, role và application access theo nguồn IGA/SCIM hay chưa?
-- Có tránh việc self-signup hoặc account mapping từ email tạo nhầm người?
-- Trạng thái `PENDING_START` có bị chặn full access cho đến `effectiveAt` không?
+- Has the identity passed appropriate proofing and is the account active per start date?
+- Is credential/MFA/passkey enrollment complete and are recovery methods protected?
+- Has the account at the RP been provisioned, or is JIT account creation permitted by policy?
+- Has the user been assigned tenant, roles, and application access per IGA/SCIM sources?
+- Is self-signup or email-based account mapping prevented from matching the wrong person?
+- Is `PENDING_START` blocked from full access until `effectiveAt`?
 
-**JIT provisioning khi login** có thể tạo local user record nếu RP hỗ trợ, nhưng đó là **account provisioning** và cần authorization/approval riêng. **Không cấp role cao chỉ vì OIDC claim `email_verified=true`**; xác minh email không tương đương chứng minh công việc, entitlement hoặc quan hệ với tenant.
+**JIT provisioning at login** can create a local user record if the RP supports it, but that is **account provisioning** and requires separate authorization/approval. **Do not grant high roles solely because the OIDC claim `email_verified=true` is present**; verifying email does not prove employment, entitlement, or tenant relationship.
 
-### Joiner bị hủy
+### Cancelled Joiner
 
-Nếu HRIS hủy onboarding trước ngày đi làm, các scheduled account grants, pending invitations và login transactions phải bị vô hiệu theo nguồn có thẩm quyền. Không cấp session chỉ vì một invitation/reset link vẫn còn trong email.
+If HRIS cancels onboarding before the start date, scheduled account grants, pending invitations, and login transactions must be invalidated per the authoritative source. Do not issue a session simply because an invitation/reset link remains in email.
 
-## 20. Mover: phiên cũ và privilege creep
+## 20. Mover: Old Sessions and Privilege Creep
 
-**Mover** gồm đổi vai trò, team, dự án, tenant hoặc pháp nhân. Session có thể đã tồn tại từ trước thay đổi; các quyền cũ không được phép tiếp tục chỉ vì người dùng chưa logout.
+**Mover** covers changing role, team, project, tenant, or legal entity. Sessions may already exist from before the change; old permissions must not persist merely because the user has not logged out.
 
-Ví dụ:
+Example:
 
 ```text
-08:50  User login với role SALES_EXPORTER
-09:00  HRIS Mover sang Finance có hiệu lực
-09:02  IGA thu hồi SALES_EXPORTER, cấp FINANCE_READER
-09:05  Browser vẫn giữ RP session tạo lúc 08:50
-09:06  User thử API /sales/export
-Expected: Deny dù session còn ACTIVE
+08:50  User logs in with role SALES_EXPORTER
+09:00  HRIS Mover to Finance takes effect
+09:02  IGA revokes SALES_EXPORTER, grants FINANCE_READER
+09:05  Browser still holds RP session created at 08:50
+09:06  User attempts API /sales/export
+Expected: Deny even though session is still ACTIVE
 ```
 
-Các cơ chế cần phối hợp:
+Mechanisms that must coordinate:
 
-1. Đồng bộ HRIS/identity lifecycle event có `sourceVersion` và `effectiveAt`.
-2. Tính desired entitlements `toGrant/toRevoke/toKeep` theo role mới và SoD.
-3. Gỡ SCIM Group/direct grant/PAM eligibility ở các target tương ứng.
-4. Cập nhật hoặc invalidate authorization caches, session role snapshots, JWT claims theo khả năng nền tảng.
-5. Reevaluate các phiên còn sống; có thể **revoke toàn phiên** nếu quyền rất nhạy cảm hoặc mapping tenant đổi.
-6. Thực hiện negative tests trên API cũ và readback quyền thực tế.
+1. Sync HRIS/identity lifecycle events carrying `sourceVersion` and `effectiveAt`.
+2. Compute desired entitlements `toGrant/toRevoke/toKeep` based on the new role and SoD.
+3. Remove SCIM Groups/direct grants/PAM eligibility on corresponding targets.
+4. Update or invalidate authorization caches, session role snapshots, and JWT claims per platform capabilities.
+5. Re-evaluate surviving sessions; optionally **revoke entire sessions** if permissions are very sensitive or tenant mappings changed.
+6. Run negative tests on old APIs and read back effective permissions.
 
-**Đổi phòng ban trong HRIS không tự đóng mọi RP sessions.** Cũng không phải luôn cần logout tất cả nếu application authorization kiểm trạng thái quyền hiện hành đúng; policy phải chọn mức phản ứng theo risk.
+**Changing departments in HRIS does not automatically close all RP sessions.** Nor is logging out everywhere always required if application authorization checks current permission state properly; policy must choose the response level based on risk.
 
-## 21. Leaver: tạo phiên mới phải bị chặn, phiên cũ phải được xử lý
+## 21. Leaver: New Session Creation Blocked, Old Sessions Handled
 
-Khi một người **Leaver**, mục tiêu là **ngăn authentication mới và chặn quyền sử dụng phiên/credential còn tồn tại** trong thời hạn xử lý được chính sách chấp nhận.
+When someone becomes a **Leaver**, the goal is to **prevent new authentication and block use of existing sessions/credentials** within the policy-accepted remediation window.
 
-| Lớp | Hành động cần cân nhắc | Giới hạn |
+| Layer | Action to Consider | Limitations |
 | --- | --- | --- |
-| **HRIS/contract** | Phát event Leaver có identity ID, version và effectiveAt | Không tự cập nhật mọi app ngay lập tức |
-| **IdP account** | Disable account, chặn login mới, revoke IdP session/refresh token khi hỗ trợ | RP sessions có thể còn |
-| **RP application** | Revoke local session IDs, login transactions và refresh token RP đang giữ | Cần locate theo identity/account ID |
-| **SCIM/Directory** | Disable User, gỡ Groups và entitlements theo provider | Không tự làm invalid mọi self-contained token |
-| **PAM** | Terminate privileged sessions, remove eligible/active assignments | Có thể có direct cloud grants khác |
-| **API/Resource server** | Kiểm lifecycle/deny, token revocation hoặc TTL strategy | Phụ thuộc semantics token và PEP |
-| **Service/account ownership** | Chuyển owner service identities do người tạo | Không xóa nhầm workload production vẫn hợp lệ |
-| **Audit/reconciliation** | Xác minh không còn unauthorized active access | Không được báo hoàn tất chỉ vì connector HTTP 200 |
+| **HRIS/contract** | Emit Leaver event with identity ID, version, and `effectiveAt` | Does not automatically update all apps immediately |
+| **IdP account** | Disable account, block new logins, revoke IdP sessions/refresh tokens where supported | RP sessions may remain |
+| **RP application** | Revoke local session IDs, login transactions, and RP-held refresh tokens | Requires locating by identity/account ID |
+| **SCIM/Directory** | Disable User, remove Groups and entitlements per provider | Does not automatically invalidate self-contained tokens |
+| **PAM** | Terminate privileged sessions, remove eligible/active assignments | Direct cloud grants may exist separately |
+| **API/Resource server** | Check lifecycle/deny, token revocation, or TTL strategy | Depends on token semantics and PEP |
+| **Service/account ownership** | Transfer ownership of creator-owned service identities | Do not accidentally delete valid production workloads |
+| **Audit/reconciliation** | Verify no unauthorized active access remains | Never report complete solely from connector HTTP 200 |
 
-**Không chờ chiến dịch access review phê duyệt Leaver mới chặn phiên.** HRIS/contract source đã xác nhận sự kiện có thẩm quyền thì workflow deprovision phải chạy theo SLA.
+**Do not wait for an access review campaign to approve a Leaver before blocking sessions.** Once the authoritative HRIS/contract source confirms the event, the deprovisioning workflow must execute per SLA.
 
-### JML event cũ và rehire
+### Stale JML Events and Rehire
 
-Một Mover/Joiner event cũ đến muộn **không được tạo lại session hoặc quyền** sau khi Leaver có version mới. Rehire cần lifecycle generation/quan hệ mới, policy mới, credential enrollment phù hợp; một session record thuộc thế hệ cũ không được “hồi sinh” chỉ vì email trùng.
+A late-arriving old Mover/Joiner event **must not recreate sessions or permissions** after a newer-version Leaver. Rehire requires a new lifecycle generation/relationship, new policy, and proper credential enrollment; an old-generation session record must not be "resurrected" merely due to matching email.
 
-## 22. Concurrent sessions, thiết bị và quản lý phiên
+## 22. Concurrent Sessions, Devices, and Session Management
 
-Một user có thể đăng nhập đồng thời trên laptop, điện thoại và thiết bị quản trị. Session creation policy cần biết **có cho nhiều phiên không**, giới hạn số lượng nếu cần, cách hiển thị các phiên và cách revoke từng hoặc tất cả.
+A user may be logged in concurrently on a laptop, phone, and admin workstation. Session creation policy must address **whether multiple sessions are permitted**, count limits if needed, how sessions are displayed, and how to revoke one or all.
 
-| Tính năng | Lợi ích | Cần bảo vệ |
+| Feature | Benefit | What Must Be Protected |
 | --- | --- | --- |
-| **Session inventory** | User/security xem các phiên đang active | Không lộ raw session secret hoặc fingerprint quá nhạy cảm |
-| **Revoke one session** | Đăng xuất thiết bị thất lạc | Xác minh user sở hữu phiên hoặc operator có quyền |
-| **Revoke all sessions** | Đổi credential/Leaver/sự cố | Không chỉ xoá browser cookie hiện tại |
-| **Concurrent session limits** | Giảm bề mặt sử dụng tài khoản | Tránh race và phá phiên hợp lệ vô cớ |
-| **Device metadata** | Nhận diện phiên khả nghi | User-agent/IP chỉ là tín hiệu, không phải định danh tuyệt đối |
-| **Risk-based challenge** | Step-up khi device/location/risk thay đổi | Không đưa quyết định dựa vào IP đơn lẻ |
-| **Idle/absolute expiration** | Giới hạn cửa sổ phiên | Đồng bộ giữa nodes và cleanup |
-| **Session anomaly alert** | Phát hiện replay hoặc hành vi lạ | Tôn trọng privacy và false positives |
+| **Session inventory** | Users/security inspect active sessions | Never expose raw session secrets or overly sensitive fingerprints |
+| **Revoke one session** | Sign out a lost device | Verify user owns the session or operator has authority |
+| **Revoke all sessions** | Credential change / Leaver / incident | Not merely clearing the current browser cookie |
+| **Concurrent session limits** | Reduce account exposure surface | Avoid races and breaking legitimate sessions arbitrarily |
+| **Device metadata** | Identify suspicious sessions | User-Agent/IP are signals, not absolute identity proof |
+| **Risk-based challenge** | Step-up when device/location/risk changes | Do not make decisions on IP alone |
+| **Idle/absolute expiration** | Bound session window | Synchronize across nodes and cleanup |
+| **Session anomaly alert** | Detect replay or unusual behavior | Respect privacy and manage false positives |
 
-**Gắn cứng session với IP** có thể gây logout bất thường khi user đổi mạng di động, NAT hay proxy; nếu dùng IP/device signal, nên xét **risk-based policy** thay vì coi đó là bằng chứng identity tuyệt đối.
+**Hard-binding sessions to IP** can cause unexpected logouts when users switch mobile networks, NAT, or proxies; if using IP/device signals, apply **risk-based policies** rather than treating them as absolute identity proof.
 
-### Không lộ bearer token khi hiển thị danh sách phiên
+### Do Not Expose Bearer Tokens When Listing Sessions
 
-Một API quản lý phiên nên trả metadata `sessionRecordId`, thời điểm tạo, activity, trạng thái và thiết bị ở mức phù hợp; **không trả raw cookie value**. Một người biết session record ID không được mặc định có quyền hành động thay user hoặc revoke phiên người khác.
+A session management API should return metadata such as `sessionRecordId`, creation time, activity, status, and appropriate device info; **never return raw cookie values**. Knowing a session record ID must not default to permission to act on the user's behalf or revoke someone else's session.
 
-## 23. Logout, revoke và expire: ba việc khác nhau
+## 23. Logout, Revoke, and Expire: Three Different Actions
 
-**Logout** là hành động kết thúc phiên theo thao tác của chủ thể/ứng dụng. **Revoke** là làm một session/credential không còn được chấp nhận theo quyết định có thẩm quyền. **Expire** là phiên hoặc token hết thời hạn theo policy.
+**Logout** is ending a session initiated by the subject/application. **Revoke** is invalidating a session/credential by an authoritative decision. **Expire** is a session or token reaching its policy time limit.
 
 ```http
 POST /api/session/logout HTTP/1.1
@@ -573,7 +573,7 @@ Content-Type: application/json
 {}
 ```
 
-Ví dụ là **API ứng dụng giả định**, không phải endpoint chuẩn OIDC/SAML. Trong ứng dụng dùng cookie, logout thay đổi state nên cần phòng CSRF theo cơ chế của hệ thống. Backend phải **revoke server-side session**, rồi gửi cookie hết hạn đúng name/path:
+The example is a **hypothetical application API**, not an OIDC/SAML standard endpoint. In cookie-based applications, logout mutates state and therefore needs CSRF defense per the system's mechanism. The backend must **revoke the server-side session**, then send an expired cookie with matching name/path:
 
 ```http
 HTTP/1.1 204 No Content
@@ -581,113 +581,113 @@ Set-Cookie: __Host-app_session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=L
 Cache-Control: no-store
 ```
 
-**Xóa cookie trên browser không tương đương revoke session ở server**; kẻ đã đánh cắp cookie có thể vẫn còn secret. Ngược lại, revoke server session là kiểm soát mạnh hơn nhưng các access token đã phát độc lập hoặc phiên IdP/PAM có thể vẫn tồn tại.
+**Deleting the cookie in the browser is not equivalent to revoking the session on the server**; an attacker who stole the cookie still holds the secret. Conversely, revoking the server session is a stronger control, though independently issued access tokens or IdP/PAM sessions may still persist.
 
-### Chống logout nhầm phiên
+### Preventing Accidental Cross-Session Logout
 
-API `DELETE /sessions/{id}` hoặc `revokeAll` phải kiểm quyền **actor–session object** và tránh BOLA. Nếu hỗ trợ logout mọi thiết bị sau password change hoặc sự cố, cần biết phạm vi những RP/IdP/refresh tokens mà thao tác thực sự chạm tới, ghi limitation và kết quả.
+`DELETE /sessions/{id}` or `revokeAll` APIs must enforce **actor–session object** authorization to prevent BOLA. When supporting logout across all devices after a password change or incident, clarify which RPs/IdPs/refresh tokens the action actually reaches, recording limitations and outcomes.
 
-## 24. JWT session và server-side session: chọn đúng ngữ nghĩa
+## 24. JWT Sessions vs. Server-Side Sessions: Choosing the Right Semantics
 
-Một số hệ thống đưa claim vào **signed JWT** rồi dùng nó như session token tự chứa. Cách này không cần truy vấn session store ở mọi request, nhưng có đánh đổi.
+Some systems place claims into a **signed JWT** and use it as a self-contained session token. This avoids querying a session store on every request, at the cost of trade-offs.
 
-| Tiêu chí | Server-side opaque session | Self-contained signed session |
+| Criterion | Server-Side Opaque Session | Self-Contained Signed Session |
 | --- | --- | --- |
-| **Client giữ** | Opaque random bearer ID | Token chứa claims/chữ ký |
-| **Kiểm tra** | Lookup session store | Verify signature/issuer/audience/expiry |
-| **Thu hồi từng phiên** | Có thể thay state store và deny ở lookup | Cần denylist/version/introspection hoặc chờ expiry |
-| **Role/lifecycle freshness** | Có thể đọc policy mới theo request | Claims có thể stale đến khi token expire |
-| **State/scale** | Store HA, cleanup, caching cần quản trị | Key management, size, replay/revocation cần quản trị |
-| **Rủi ro lộ client** | Opaque ID vẫn là bearer secret | JWT cũng là bearer secret, payload thường đọc được |
-| **Đổi khóa** | Rotation session secret/store riêng | Signing key rollover/JWKS/certificate trust |
-| **Khả năng debug** | Có metadata server-side | Claims tiện quan sát nhưng dễ lộ PII nếu nhúng quá nhiều |
+| **Client holds** | Opaque random bearer ID | Token containing claims/signature |
+| **Verification** | Lookup session store | Verify signature/issuer/audience/expiry |
+| **Per-session revocation** | Change store state and deny at lookup | Requires denylist/version/introspection or waiting for expiry |
+| **Role/lifecycle freshness** | Can read fresh policy per request | Claims may be stale until token expires |
+| **State/scale** | Store HA, cleanup, caching must be managed | Key management, size, replay/revocation must be managed |
+| **Client exposure risk** | Opaque ID is still a bearer secret | JWT is also a bearer secret; payload is usually readable |
+| **Key changes** | Rotate session secrets/store independently | Signing key rollover/JWKS/certificate trust |
+| **Debuggability** | Metadata stored server-side | Claims are easy to inspect but risk PII leakage if over-embedded |
 
-**JWT payload thường chỉ được mã hóa kiểu base64url chứ không được bảo mật bằng mã hóa nội dung** nếu là JWS thông thường; không đưa mật khẩu, token khác, secrets hoặc PII không cần vào JWT. Ký token không chặn sử dụng lại khi bị đánh cắp.
+**JWT payloads are typically only base64url-encoded rather than encrypted for confidentiality** in standard JWS; do not place passwords, other tokens, secrets, or unnecessary PII inside JWTs. Signing a token does not prevent reuse if stolen.
 
-Nếu app cần **Leaver revocation gần tức thời**, chỉ dựa vào JWT `exp` dài là không đủ. Có thể dùng token ngắn hạn kết hợp refresh có kiểm soát, entitlement/session version checks, denylist hoặc session lookup theo risk. Quyết định phải phản ánh giới hạn thực tế, không hứa “revoke tất cả token ngay” khi verifier vẫn chấp nhận chữ ký đến `exp`.
+If an app needs **near-instant Leaver revocation**, relying solely on a long JWT `exp` is insufficient. You can use short-lived tokens paired with controlled refresh, entitlement/session version checks, denylists, or risk-based session lookups. Decisions must reflect real limitations rather than promising "instant revocation of all tokens" while verifiers still accept signatures until `exp`.
 
-## 25. Browser SPA, BFF và ứng dụng mobile
+## 25. Browser SPA, BFF, and Mobile Applications
 
 ### Browser Single-Page Application (SPA)
 
-SPA có thể được xem là **public OAuth client** và dùng Authorization Code + PKCE theo cấu hình. Nếu access token nằm trong JavaScript runtime, **XSS có thể đánh cắp hoặc lạm dụng token**; localStorage/sessionStorage không có bảo vệ HttpOnly. Các kiến trúc như **BFF giữ token phía server và cung cấp cookie session bảo mật** có thể giảm việc phơi bearer token trong JavaScript.
+An SPA can be viewed as a **public OAuth client** using Authorization Code + PKCE per configuration. If access tokens reside in the JavaScript runtime, **XSS can steal or abuse the token**; `localStorage`/`sessionStorage` lack `HttpOnly` protection. Architectures such as a **BFF keeping tokens server-side and issuing protected session cookies** can reduce exposure of bearer tokens in JavaScript.
 
-**Không có kiến trúc nào tự chống toàn bộ XSS/CSRF.** BFF phải bảo vệ cookie và CSRF, xử lý token server-side; SPA trực tiếp dùng token cần threat model, storage và token lifetime phù hợp. Tránh token trong URL trừ các giá trị protocol cần thiết trong callback, được xử lý theo best practices.
+**No architecture alone defeats all XSS/CSRF.** A BFF must protect cookies and CSRF while handling tokens server-side; an SPA using tokens directly needs an appropriate threat model, storage, and token lifetimes. Avoid tokens in URLs except required protocol parameters during callbacks, handled according to best practices.
 
-### Mobile/native application
+### Mobile/Native Applications
 
-Native app thường lưu token hoặc credential bằng **OS secure storage** thích hợp (Keychain/Keystore tùy nền tảng), dùng authorization code + PKCE và redirect URI/binding đúng security contract. Không nhúng client secret cố định trong app phân phối công khai rồi xem đó là bí mật đáng tin.
+Native apps typically store tokens or credentials in **OS secure storage** appropriate to the platform (Keychain/Keystore), using Authorization Code + PKCE and proper redirect URI/binding per security contract. Never embed a static client secret in a publicly distributed app and treat it as a trusted secret.
 
-Khi người dùng logout/revoke trên mobile, có thể cần dọn token local và thu hồi server/refresh token; thiết bị offline có thể chỉ nhận thay đổi khi kết nối lại. **Không coi xóa storage app là bảo đảm token đã phát bị invalid tại API**.
+When a user logs out or is revoked on mobile, clean up local tokens and revoke server/refresh tokens; offline devices may only receive updates upon reconnecting. **Do not treat clearing app storage as proof that issued tokens are invalidated at the API.**
 
-## 26. Distributed session store, HA và nhất quán
+## 26. Distributed Session Stores, HA, and Consistency
 
-Khi RP chạy nhiều instances, session creation và lookup phải hoạt động nhất quán qua **load balancer, regions và failover**.
+When an RP runs multiple instances, session creation and lookup must operate consistently across **load balancers, regions, and failovers**.
 
-Các lựa chọn phổ biến:
+Common options:
 
-- **Centralized shared session store** (ví dụ cache/DB phân tán) với HA, TTL và quyền truy cập giới hạn.
-- **Sticky sessions** với state cục bộ: đơn giản nhưng dễ mất phiên khi instance restart và khó revoke toàn cụm.
-- **Replicated session store**: cần hiểu độ trễ replication và khả năng đọc session vừa bị revoke.
-- **Signed/encrypted cookie sessions**: giảm server state nhưng cần key rotation và revocation design.
-- **Hybrid**: signed token + central session generation/status hoặc policy service.
+- **Centralized shared session store** (e.g., distributed cache/DB) with HA, TTL, and restricted access control.
+- **Sticky sessions** with local state: simple, but loses sessions on instance restart and is hard to revoke cluster-wide.
+- **Replicated session store**: requires understanding replication lag and the possibility of reading recently revoked sessions.
+- **Signed/encrypted cookie sessions**: reduces server state, but requires key rotation and revocation design.
+- **Hybrid**: signed token + central session generation/status or policy service.
 
-### Những race cần xét
+### Races to Consider
 
-1. User login tại node A; request ngay sau đến node B **trước khi session record replicate**.
-2. Logout/revoke tại region A nhưng region B vẫn đọc cache cũ.
-3. Hai request refresh idle expiry cùng lúc ghi đè trạng thái mới.
-4. Reauthentication phát ID mới nhưng request với ID cũ vẫn đang xử lý.
-5. Leaver event tới IGA trước nhưng RP chưa nhận revocation notification.
-6. Cleanup job xóa session record mới do đồng hồ hoặc version không đồng bộ.
-7. Deployment cũ dùng signing key/cookie encryption key cũ không còn được chấp nhận.
+1. User logs in at node A; the immediate next request hits node B **before the session record replicates**.
+2. Logout/revoke at region A while region B reads stale cache.
+3. Two requests refresh idle expiry simultaneously, overwriting newer state.
+4. Reauthentication issues a new ID while an in-flight request with the old ID is still processing.
+5. Leaver event reaches IGA first while the RP has not yet received the revocation notification.
+6. Cleanup job deletes a new session record due to unsynchronized clocks or versions.
+7. Older deployments use outdated signing or cookie encryption keys no longer accepted.
 
-Với thao tác nhạy cảm, cần **điểm kiểm tra trạng thái đủ mới** hoặc revocation fence, không chỉ cache thời gian dài. Những giới hạn eventual consistency phải được đo bằng SLA và kiểm thử, không che bằng một cờ `loggedOut=true` ở UI.
+For sensitive operations, **sufficiently fresh state checks** or revocation fences are needed rather than long-lived caches. Eventual consistency limits must be measured by SLAs and tested, not masked with a UI `loggedOut=true` flag.
 
-### Session store availability
+### Session Store Availability
 
-Nếu backend không truy vấn được session store, **không cho phép request nhạy cảm dựa trên “last known good session” vô hạn**. Fail-closed hoặc giải pháp dự phòng phải được thiết kế và phê duyệt; người dùng có thể cần đăng nhập lại khi store hồi phục.
+If the backend cannot query the session store, **do not allow sensitive requests based on a "last known good session" indefinitely**. Fail-closed or fallback strategies must be designed and approved; users may need to log in again once the store recovers.
 
-## 27. Service identity, mTLS và workload session
+## 27. Service Identities, mTLS, and Workload Sessions
 
-**Tài khoản dịch vụ/machine identity** không nhất thiết có browser session hoặc `Set-Cookie`. Một service có thể dùng:
+**Service accounts/machine identities** do not necessarily have browser sessions or `Set-Cookie`. A service may use:
 
-- OAuth 2.0 **client credentials** để nhận access token scoped cho API.
-- **mTLS client certificate** để chứng minh workload qua TLS handshake.
-- **Workload identity federation** để đổi signed assertion lấy credential/token ngắn hạn.
-- **Managed identity** do nền tảng cung cấp.
-- Database credentials/connection contexts được kiểm soát riêng theo khả năng target.
+- OAuth 2.0 **client credentials** to obtain an API-scoped access token.
+- **mTLS client certificate** to prove workload identity over the TLS handshake.
+- **Workload identity federation** to exchange a signed assertion for short-lived credentials/tokens.
+- **Managed identity** provided by the platform.
+- Database credentials/connection contexts governed separately per target capability.
 
-Với các trường hợp này, “session creation” có thể nghĩa là **thiết lập connection context** hoặc **cấp token** sau khi xác thực service principal, không phải tạo phiên người dùng. Cần quản trị **issuer, audience, subject/SAN, tenant, environment, role, token TTL và revocation** đúng protocol.
+In these cases, "session creation" may mean **establishing a connection context** or **issuing a token** after authenticating the service principal, rather than creating a human user session. Govern **issuer, audience, subject/SAN, tenant, environment, role, token TTL, and revocation** per protocol.
 
-### Human owner Leaver khác workload Leaver
+### Human Owner Leaver vs. Workload Leaver
 
-Một kỹ sư sở hữu service account nghỉ việc **không tự làm workload phải ngừng ngay** nếu service còn nhiệm vụ hợp lệ; cần chuyển owner, rà credential và quyền vận hành. Khi **service Retired**, phải gỡ trust, role, token/credential và chặn phiên/connection mới, kể cả khi controller vẫn đang tự rotate credentials.
+An engineer who owns a service account leaving the company **does not automatically mean the workload must stop immediately** if the service retains a valid business duty; transfer ownership, review credentials, and audit operational permissions. When a **service is Retired**, remove trust, roles, tokens/credentials, and block new sessions/connections, even if a controller continues auto-rotating credentials.
 
-### Tránh dùng user session cho backend automation
+### Avoid Using User Sessions for Backend Automation
 
-Không lấy cookie/refresh token của nhân viên để chạy batch job dài hạn. Khi nhân viên Leaver hoặc đổi vai trò, job có thể hỏng hoặc tạo lỗ hổng attribution. Dùng **service principal riêng, scope tối thiểu, owner và lifecycle độc lập**.
+Do not borrow an employee's cookie or refresh token to run long-lived batch jobs. When the employee becomes a Leaver or changes roles, the job can break or create attribution gaps. Use a **dedicated service principal with minimal scope, an owner, and an independent lifecycle**.
 
-## 28. Delegation và confused deputy: user session không đủ cho API downstream
+## 28. Delegation and Confused Deputy: User Session Is Insufficient for Downstream APIs
 
-Một backend đôi khi gọi API khác **thay mặt người dùng**, ví dụ portal bán hàng gọi service xuất báo cáo. Nếu backend có quyền ứng dụng mạnh mà chỉ kiểm tra **quyền của chính backend**, nó có thể trở thành **confused deputy**: người không có quyền yêu cầu backend thực hiện hành động vượt quyền.
+A backend sometimes calls another API **on behalf of a user**, such as a sales portal calling a report-export service. If the backend holds broad application permissions and checks only **the backend's own permissions**, it can become a **confused deputy**: an unauthorized user tricks the backend into performing an over-privileged action.
 
-Phải phân biệt:
+Distinguish between:
 
-| Kiểu gọi | Identity được tin | Kiểm soát cần có |
+| Call Pattern | Trusted Identity | Required Controls |
 | --- | --- | --- |
-| **User session → RP** | Identity của user đã login | Session valid + user action/resource authorization |
-| **RP → downstream on behalf of user** | User/actor context + client/service identity | Delegation/token exchange đúng audience/scope và user authorization |
-| **Service-to-service application permission** | Service principal | Policy service/resource, tenant và action |
-| **Impersonation privileged** | Service được cho phép đóng vai principal khác | Approval/SoD, target principal scope, audit và hạn |
+| **User session → RP** | Logged-in user's identity | Valid session + user action/resource authorization |
+| **RP → downstream on behalf of user** | User/actor context + client/service identity | Delegation/token exchange with proper audience/scope and user authorization |
+| **Service-to-service application permission** | Service principal | Service/resource, tenant, and action policy |
+| **Privileged impersonation** | Authorized service acting as another principal | Approval/SoD, target principal scope, audit, and time limit |
 
-**Không chuyển raw browser session cookie sang downstream API** như một “access token chung”. Mỗi lớp nên có credential và trust boundary thích hợp; downstream cần biết actor và scope đã được xác minh theo contract.
+**Never forward raw browser session cookies to downstream APIs** as a "universal access token." Each layer should have proper credentials and trust boundaries; downstream services need verified actor and scope per contract.
 
-Một phiên hợp lệ của nhân viên ở tenant A không được khiến backend có quyền cloud rộng xuất dữ liệu của tenant B. PEP phải kiểm object-level authorization và nguồn resource ownership đáng tin.
+A valid employee session in tenant A must not cause a backend with broad cloud permissions to export data from tenant B. The PEP must enforce object-level authorization and trusted resource ownership sources.
 
-## 29. Pseudocode: tạo server-side session sau khi authentication hoàn tất
+## 29. Pseudocode: Creating a Server-Side Session After Authentication Completes
 
-Giả mã sau nhấn mạnh **session ID mới, policy lifecycle, TTL và audit**; không phải code của framework cụ thể.
+The pseudocode below emphasizes **new session IDs, lifecycle policy, TTLs, and auditing**; it is not framework-specific code.
 
 ```text
 createAuthenticatedSession(authResult, clientContext):
@@ -742,21 +742,21 @@ createAuthenticatedSession(authResult, clientContext):
     )
 ```
 
-### Những chi tiết triển khai cần giải quyết
+### Implementation Details to Address
 
-- **Atomic consumption:** login transaction phải không thể dùng lại; concurrent callbacks phải xử lý idempotent/replay đúng.
-- **Session ID handling:** cookie chứa secret; store có thể giữ digest/HMAC và bảo vệ key; không log secret.
-- **Trust mapping:** không tự tạo local admin role từ email/cookie body.
-- **Time source:** dùng server time đáng tin, clock policy nhất quán.
-- **CSRF token:** phải gắn với phiên/cơ chế CSRF đáng tin, đặc biệt khi state-changing APIs dùng cookie.
-- **Concurrent login:** hạn chế số phiên và quản lý session inventory nếu policy yêu cầu.
-- **Failure cleanup:** nếu DB/audit transaction lỗi, không gửi cookie “đã login” khi session chưa được lưu hợp lệ.
+- **Atomic consumption:** login transactions must not be reusable; concurrent callbacks must handle idempotency/replay safely.
+- **Session ID handling:** the cookie holds the secret; the store may retain a digest/HMAC with protected keys; never log secrets.
+- **Trust mapping:** never auto-create local admin roles from email or cookie bodies.
+- **Time source:** use trusted server time with a consistent clock policy.
+- **CSRF token:** bind to the session/trusted CSRF mechanism, especially when state-changing APIs accept cookies.
+- **Concurrent logins:** limit session counts and manage session inventory if required by policy.
+- **Failure cleanup:** if the DB/audit transaction fails, never send a "logged-in" cookie when the session has not been validly saved.
 
-**Đây là pseudocode**: một ứng dụng không nhất thiết có giao dịch DB chung giữa audit log và session store. Trong triển khai thực, có thể dùng transactional outbox và trạng thái lỗi để không phát thành công khi chưa đạt điều kiện bắt buộc.
+**This is pseudocode**: an application does not necessarily share a single DB transaction between its audit log and session store. In real implementations, a transactional outbox and error handling can prevent issuing success before mandatory preconditions are met.
 
-## 30. Pseudocode: kiểm tra một request sau tạo phiên
+## 30. Pseudocode: Checking a Request After Session Creation
 
-Việc session creation đúng không bảo đảm mọi API dùng phiên đúng. Mỗi request cần đi qua **session validation** và **authorization phù hợp**.
+Proper session creation does not guarantee every API uses the session properly. Each request must pass **session validation** and **appropriate authorization**.
 
 ```text
 authorizeRequest(rawCookie, action, resourceId, requestContext):
@@ -812,187 +812,187 @@ authorizeRequest(rawCookie, action, resourceId, requestContext):
     return outcome.response
 ```
 
-**Lưu ý:** với các hành động có side effect, authorization và nghĩa vụ bắt buộc phải được kiểm tra, thực thi **trước hoặc trong giao dịch thực hiện action**. Nếu một nghĩa vụ sau thao tác không thực hiện được, backend phải ghi nhận lỗi và điều phối **compensation hoặc xử lý sự cố**, không thể “hoàn tác” thay đổi bên ngoài chỉ bằng cách trả `FORBIDDEN`. Giả mã biểu diễn logic tổng quát; triển khai thật cần thiết kế thứ tự thực thi và tính nguyên tử phù hợp.
+**Note:** for actions with side effects, authorization and mandatory obligations must be checked and enforced **before or within the transaction executing the action**. If a post-action obligation fails, the backend must record the error and coordinate **compensation or incident handling**—it cannot "undo" external changes simply by returning `FORBIDDEN`. The pseudocode expresses general logic; real implementations require suitable execution ordering and atomicity.
 
-**Không dùng chỉ một lần kiểm role tại login** nếu cần chặn privilege creep hoặc Leaver trong phiên dài. Kiểm action–resource–tenant phải diễn ra ở backend hoặc control plane đáng tin.
+**Do not rely on a single role check at login** if privilege creep or Leavers must be stopped during long sessions. Action–resource–tenant checks must occur on the backend or a trusted control plane.
 
-## 31. Threat model và lỗi Session creation thường gặp
+## 31. Threat Model and Common Session Creation Mistakes
 
-| Lỗi/rủi ro | Ví dụ | Kiểm soát |
+| Mistake / Risk | Example | Control |
 | --- | --- | --- |
-| **Session fixation** | ID pre-login vẫn dùng sau login | Regenerate authenticated session ID |
-| **Predictable session ID** | ID tạo bằng timestamp + username | CSPRNG và secret đủ entropy |
-| **Session hijacking** | Cookie bị lộ qua XSS/proxy/log | TLS, HttpOnly, Secure, redaction, anomaly detection |
-| **Login CSRF** | Callback SSO gắn browser nạn nhân với account khác | OIDC state binding, nonce/PKCE và transaction checks |
-| **SAML replay/wrapping** | Dùng assertion cũ hoặc unsigned assertion | Signature/profile/ID/replay validation |
-| **OIDC token confusion** | Dùng ID token làm API access token | Token purpose, issuer/audience validation |
-| **Cross-tenant session** | Tenant A đọc resource tenant B | Object-level authorization và resource owner check |
-| **MFA bypass** | Password-only transaction nhận session full | Separate partial auth và verified step-up |
-| **Stale role cache** | Role admin bị gỡ nhưng session vẫn Permit | Entitlement version/cache invalidation/runtime policy |
-| **Leaver residual session** | HR disable IdP nhưng app session còn | RP revocation và deny tại PEP |
-| **CSRF** | Browser tự gửi cookie làm thay đổi dữ liệu | CSRF token, Origin/SameSite và safe endpoints |
-| **XSS** | Script cùng origin thực hiện action | Output encoding/CSP, HttpOnly giảm lộ cookie |
-| **JWT replay** | Token bị đánh cắp dùng tới khi `exp` | Short TTL, revocation strategy, replay/anomaly controls |
-| **Weak cookie scope** | Cookie Domain rộng bị subdomain khác ảnh hưởng | `__Host-`/host-only, Secure, Path=/ |
-| **Session store fail-open** | Cache lỗi vẫn cho quyền admin | Fail-closed với protected operations |
-| **Stale logout message** | Event từ IdP sai subject logout nhầm user | Verify logout event/`sid` binding |
-| **Unbounded sessions** | Một account tạo hàng nghìn phiên | Rate limit, inventory, concurrency/risk policy |
-| **Credential logging** | Raw cookie/session ID nằm trong audit | Secret redaction, restricted logs và retention |
-| **Shared machine/user session** | Batch dùng cookie nhân viên lâu dài | Service principal riêng, credential lifecycle |
-| **Clock/version race** | Mover cũ tái cấp quyền sau Leaver | Source version, lifecycle generation, idempotency |
+| **Session fixation** | Pre-login ID still accepted after login | Regenerate authenticated session ID |
+| **Predictable session ID** | ID built from timestamp + username | CSPRNG and high-entropy secret |
+| **Session hijacking** | Cookie leaked via XSS/proxy/logs | TLS, `HttpOnly`, `Secure`, redaction, anomaly detection |
+| **Login CSRF** | SSO callback binds victim's browser to another account | OIDC `state` binding, `nonce`/PKCE, and transaction checks |
+| **SAML replay/wrapping** | Reusing old assertions or unsigned assertions | Signature/profile/ID/replay validation |
+| **OIDC token confusion** | Using ID token as API access token | Token purpose, issuer/audience validation |
+| **Cross-tenant session** | Tenant A reads Tenant B resource | Object-level authorization and resource owner check |
+| **MFA bypass** | Password-only transaction gets full session | Separate partial auth and verified step-up |
+| **Stale role cache** | Admin role removed yet session still Permits | Entitlement version/cache invalidation/runtime policy |
+| **Leaver residual session** | HR disables IdP yet app session remains | RP revocation and deny at PEP |
+| **CSRF** | Browser auto-sends cookie to mutate data | CSRF token, Origin/`SameSite`, and safe endpoints |
+| **XSS** | Same-origin script executes actions | Output encoding/CSP; `HttpOnly` reduces cookie theft |
+| **JWT replay** | Stolen token used until `exp` | Short TTL, revocation strategy, replay/anomaly controls |
+| **Weak cookie scope** | Wide `Domain` cookie affected by another subdomain | `__Host-`/host-only, `Secure`, `Path=/` |
+| **Session store fail-open** | Cache error still grants admin rights | Fail-closed for protected operations |
+| **Stale logout message** | IdP event with wrong subject logs out wrong user | Verify logout event/`sid` binding |
+| **Unbounded sessions** | One account creates thousands of sessions | Rate limits, inventory, concurrency/risk policy |
+| **Credential logging** | Raw cookie/session ID appears in audit | Secret redaction, restricted logs, and retention |
+| **Shared machine/user session** | Batch job reuses an employee's cookie long-term | Dedicated service principal, credential lifecycle |
+| **Clock/version race** | Old Mover re-grants permissions after Leaver | Source version, lifecycle generation, idempotency |
 
-### Session security không chỉ nằm ở login form
+### Session Security Is Not Only in the Login Form
 
-Một hệ thống có thể tạo phiên an toàn nhưng vẫn có lỗi ở **session lookup, API authorization, logout, refresh token storage, back-channel event, multi-region cache hoặc PAM session**. Threat model phải bao trùm toàn bộ vòng đời, đặc biệt khi danh tính thay đổi trạng thái.
+A system can create sessions securely yet still fail in **session lookup, API authorization, logout, refresh token storage, back-channel events, multi-region caches, or PAM sessions**. The threat model must cover the entire lifecycle, especially when identity status changes.
 
-## 32. Ma trận kiểm thử Session creation
+## 32. Session Creation Testing Matrix
 
-Nên sử dụng danh tính/tenant tổng hợp trong sandbox và kiểm thử negative paths, không thử lấy phiên người dùng thật.
+Use synthetic identities/tenants in a sandbox and test negative paths; do not attempt to capture real user sessions.
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| SC-01 | User ACTIVE xác thực hợp lệ, policy đạt | Tạo session ID mới và cookie an toàn |
-| SC-02 | Password sai | Không tạo authenticated session |
-| SC-03 | Password đúng nhưng MFA chưa hoàn tất | Chỉ có auth transaction hạn chế, không gọi API nghiệp vụ |
-| SC-04 | User Leaver/disabled nhưng credential còn đúng | Từ chối tạo session |
-| SC-05 | Account trước ngày Joiner hiệu lực | Không mở quyền trước `effectiveAt` |
-| SC-06 | Pre-login cookie đã có | Rotate ID sau login, ID cũ không có quyền |
-| SC-07 | Session ID được tạo theo dữ liệu dễ đoán | Kiểm thử/lint không chấp nhận |
-| SC-08 | Cookie thiếu Secure/HttpOnly khi bắt buộc | Test cấu hình fail |
-| SC-09 | Cookie `__Host-` có Domain hoặc thiếu Path=/ | Cấu hình không đạt điều kiện prefix |
-| SC-10 | Cookie SameSite không phù hợp callback SSO | Test flow thực tế và CSRF controls |
-| SC-11 | CSRF request đổi email | Từ chối |
-| SC-12 | OIDC callback sai `state` | Không tạo session |
-| SC-13 | OIDC callback dùng lại code/transaction | Không tạo phiên mới từ replay |
-| SC-14 | ID token sai issuer/audience/signature | Không tạo session |
-| SC-15 | ID token nonce không khớp | Không tạo session |
-| SC-16 | Token đã hết hạn hoặc claim bắt buộc thiếu | Không tạo session |
-| SC-17 | Email trùng nhưng `(iss,sub)` khác | Không gộp identity/tenant |
-| SC-18 | SAML assertion sai Audience/Recipient | Không tạo session |
-| SC-19 | SAML assertion ký sai hoặc replay | Bị từ chối |
-| SC-20 | Session từ IdP khác không được đăng ký | Bị từ chối theo issuer policy |
-| SC-21 | User đăng nhập thường rồi gọi API admin | Deny nếu không đủ role/assurance |
-| SC-22 | Step-up hợp lệ, đúng actor/session | Cập nhật assurance trong scope; không cấp role ngoài policy |
-| SC-23 | Session idle timeout đã qua | Không còn chấp nhận |
-| SC-24 | Session absolute timeout đã qua dù còn activity | Không còn chấp nhận |
-| SC-25 | Browser cookie còn nhưng backend revoked | Không còn chấp nhận |
-| SC-26 | Logout request thiếu CSRF protection | Không thay đổi state khi policy yêu cầu |
-| SC-27 | User tenant A thử item tenant B | Deny không lộ dữ liệu |
-| SC-28 | Mover thu hồi quyền export, session cũ vẫn sống | Export Deny |
-| SC-29 | Leaver trong khi RP session còn active | Chặn API theo SLA và revoke |
-| SC-30 | Rehire cùng email với generation mới | Không phục hồi session/role lịch sử |
-| SC-31 | IdP logout nhưng RP không hỗ trợ propagation | Ghi giới hạn; không tuyên bố logout toàn bộ |
-| SC-32 | Back-channel logout giả mạo hoặc sai `sid` | Không revoke nhầm hoặc chấp nhận giả mạo |
-| SC-33 | Node A create session, node B lookup | Thành công theo consistency design |
-| SC-34 | Multi-region revoke có cache chậm | Phát hiện và giới hạn residual access |
-| SC-35 | Session store unavailable | Protected action không fail-open |
-| SC-36 | JWT role claim stale sau revoke | Áp runtime strategy; không coi `exp` dài là revoke tức thì |
-| SC-37 | Mobile app xóa token local nhưng backend chưa revoke | Test phát hiện residual token |
-| SC-38 | Service mTLS cert hợp lệ nhưng role không có | API Deny |
-| SC-39 | Concurrent login/logout/renew | Không tạo session mồ côi hoặc resurrect revoked session |
-| SC-40 | Raw session secret bị ghi log | Security log test FAIL và redaction |
-| SC-41 | Admin session step-up hết freshness | Yêu cầu xác minh bổ sung |
-| SC-42 | Reviewer/IdP group thay đổi khi user đang login | Role entitlement hiện hành được kiểm đúng |
+| SC-01 | ACTIVE user authenticates validly, policy passes | New session ID and secure cookie created |
+| SC-02 | Wrong password | No authenticated session created |
+| SC-03 | Password right but MFA incomplete | Only restricted auth transaction exists; cannot call business APIs |
+| SC-04 | Leaver/disabled user with still-valid credential | Refuse session creation |
+| SC-05 | Account before Joiner effective date | Do not open permissions before `effectiveAt` |
+| SC-06 | Pre-login cookie already exists | Rotate ID after login; old ID has no permissions |
+| SC-07 | Session ID generated from predictable data | Tests/lint reject it |
+| SC-08 | Cookie missing `Secure`/`HttpOnly` when required | Configuration test fails |
+| SC-09 | `__Host-` cookie sets `Domain` or lacks `Path=/` | Configuration fails prefix requirements |
+| SC-10 | `SameSite` cookie unsuitable for SSO callbacks | Test actual flow and CSRF controls |
+| SC-11 | CSRF request to change email | Rejected |
+| SC-12 | OIDC callback with wrong `state` | Do not create session |
+| SC-13 | OIDC callback reusing code/transaction | Do not create new session from replay |
+| SC-14 | ID token with wrong issuer/audience/signature | Do not create session |
+| SC-15 | ID token `nonce` mismatch | Do not create session |
+| SC-16 | Expired token or missing required claim | Do not create session |
+| SC-17 | Duplicate email with different `(iss,sub)` | Do not merge identities/tenants |
+| SC-18 | SAML assertion with wrong Audience/Recipient | Do not create session |
+| SC-19 | Invalidly signed or replayed SAML assertion | Rejected |
+| SC-20 | Session from unregistered IdP | Rejected per issuer policy |
+| SC-21 | Regular user login calls admin API | Deny if lacking role/assurance |
+| SC-22 | Valid step-up for right actor/session | Updates assurance in scope; does not grant out-of-policy roles |
+| SC-23 | Session idle timeout elapsed | No longer accepted |
+| SC-24 | Session absolute timeout elapsed despite activity | No longer accepted |
+| SC-25 | Browser cookie remains but backend revoked | No longer accepted |
+| SC-26 | Logout request missing CSRF protection | No state change when required by policy |
+| SC-27 | Tenant A user tries Tenant B item | Deny without data leakage |
+| SC-28 | Mover revokes export permission, old session alive | Export Denied |
+| SC-29 | Leaver while RP session still active | Block APIs per SLA and revoke |
+| SC-30 | Rehire with same email and new generation | Do not restore historical session/roles |
+| SC-31 | IdP logout when RP lacks propagation support | Document limitation; do not claim full logout |
+| SC-32 | Forged back-channel logout or wrong `sid` | Do not mis-revoke or accept forgery |
+| SC-33 | Node A creates session, node B looks up | Succeeds per consistency design |
+| SC-34 | Multi-region revocation with slow cache | Residual access detected and bounded |
+| SC-35 | Session store unavailable | Protected actions do not fail-open |
+| SC-36 | Stale JWT role claim after revoke | Apply runtime strategy; do not treat long `exp` as immediate revoke |
+| SC-37 | Mobile app clears local token before backend revoke | Test detects residual token |
+| SC-38 | Valid service mTLS cert without role | API Denies |
+| SC-39 | Concurrent login/logout/renew | No orphaned sessions or resurrected revoked sessions |
+| SC-40 | Raw session secret written to log | Security log test FAILS and triggers redaction |
+| SC-41 | Admin session step-up freshness expired | Additional verification required |
+| SC-42 | Reviewer/IdP group changes while user is logged in | Current role entitlements enforced properly |
 
-**Kết quả test cần tách:** **authentication/transaction**, **session creation/cookie/store**, **authorization/JML revocation**. Một test login trả `200` không thể chứng minh Session management an toàn. Những trường hợp target không hỗ trợ revocation tức thời cần được đánh dấu **UNVERIFIED/RESIDUAL_RISK**, không tự gắn `PASS`.
+**Test results must separate:** **authentication/transaction**, **session creation/cookie/store**, and **authorization/JML revocation**. A login test returning `200` cannot prove Session Management is secure. Cases where a target does not support immediate revocation must be marked **UNVERIFIED/RESIDUAL_RISK**, not auto-marked `PASS`.
 
-## 33. Tình huống thực tế: Mover và Leaver trong hệ thống SSO nhiều ứng dụng
+## 33. Real-World Scenario: Mover and Leaver in a Multi-App SSO System
 
-Giả sử Công ty B vận hành IdP OIDC, cổng nhân sự `HR Portal`, ứng dụng tài chính `Finance SaaS`, IGA/SCIM và PAM. Nhân viên **Lan** có `identityId=id-1042`, `iss=https://idp.example.test` và `sub=idp-subject-1042`; hệ thống dùng opaque RP session trong cookie.
+Suppose Company B operates an OIDC IdP, an HR portal `HR Portal`, a financial app `Finance SaaS`, IGA/SCIM, and PAM. Employee **Lan** has `identityId=id-1042`, `iss=https://idp.example.test`, and `sub=idp-subject-1042`; the system uses opaque RP sessions in cookies.
 
-### Giai đoạn A — Joiner và login đầu tiên
+### Phase A — Joiner and First Login
 
-HRIS xác nhận Lan gia nhập Finance và đã đến ngày hiệu lực. SCIM/IGA tạo account và nhóm đúng policy. Lan truy cập HR Portal, được chuyển tới IdP, xác thực bằng passkey và hoàn tất các điều kiện MFA yêu cầu. RP kiểm OIDC `state`, PKCE, ID token (`iss`, `aud`, chữ ký, expiry, nonce theo flow), rồi map `(iss,sub)` về `id-1042`.
+HRIS confirms Lan joined Finance and the effective date has arrived. SCIM/IGA creates the account and groups per policy. Lan visits HR Portal, is redirected to the IdP, authenticates with a passkey, and satisfies required MFA conditions. The RP verifies OIDC `state`, PKCE, ID token (`iss`, `aud`, signature, expiry, `nonce` per flow), then maps `(iss,sub)` to `id-1042`.
 
-HR Portal tạo session ID ngẫu nhiên mới, lưu trong session store có idle/absolute expiry và gửi cookie `__Host-app_session` với `Secure; HttpOnly; SameSite=Lax; Path=/`. Lan truy cập bảng điều khiển; PEP kiểm session và action/resource trước khi trả dữ liệu. **Phiên SSO tại IdP và phiên HR Portal là hai trạng thái riêng**.
+HR Portal generates a new random session ID, saves it in the session store with idle/absolute expiry, and sends cookie `__Host-app_session` with `Secure; HttpOnly; SameSite=Lax; Path=/`. Lan opens the dashboard; the PEP checks the session and action/resource before returning data. **The SSO session at the IdP and the HR Portal session are two separate states.**
 
-### Giai đoạn B — Đăng nhập thêm ứng dụng
+### Phase B — Logging Into an Additional Application
 
-Lan mở Finance SaaS. Vì đã có IdP SSO session, IdP có thể xác thực Lan mà không cần nhập lại credential, theo chính sách assurance/freshness. Finance SaaS tạo **phiên riêng** sau khi kiểm phản hồi SSO. Logout HR Portal không tự bảo đảm Finance SaaS logout.
+Lan opens Finance SaaS. Because an IdP SSO session already exists, the IdP can authenticate Lan without re-entering credentials, subject to assurance/freshness policies. Finance SaaS creates its **own separate session** after validating the SSO response. Logging out of HR Portal does not automatically guarantee Finance SaaS logs out.
 
-### Giai đoạn C — Mover sang nhóm báo cáo
+### Phase C — Mover to Reporting Team
 
-HRIS phát Mover có `sourceVersion=42`: Lan chuyển từ xử lý thanh toán sang chỉ đọc báo cáo. IGA tính desired roles và gỡ `payment-approver`. Lan vẫn còn session HR Portal tạo từ trước. Khi API `payment:approve` được gọi, resource server kiểm entitlement hiện hành và **Deny**, dù session còn `ACTIVE`. Với quyền rủi ro cao, chính sách còn có thể revoke những privileged sessions trong PAM/Finance SaaS và bắt xác thực lại.
+HRIS emits a Mover event with `sourceVersion=42`: Lan moves from payment processing to read-only reporting. IGA computes desired roles and removes `payment-approver`. Lan still holds the earlier HR Portal session. When the `payment:approve` API is called, the resource server checks current entitlements and **Denies**, even though the session remains `ACTIVE`. For high-risk privileges, policy may also revoke privileged sessions in PAM/Finance SaaS and require reauthentication.
 
-Nếu ứng dụng chỉ giữ role cũ trong JWT kéo dài 8 giờ mà không có cơ chế kiểm tra trạng thái, đó là **cửa sổ quyền tồn dư** phải được xác định và giảm bằng token TTL, revocation hoặc PEP policy.
+If an application simply keeps old roles in an 8-hour JWT without state checking, that creates a **residual access window** that must be identified and reduced via token TTLs, revocation, or PEP policy.
 
-### Giai đoạn D — Leaver
+### Phase D — Leaver
 
-Lan nghỉ việc. HRIS phát Leaver version mới; IdP disable account/chặn login mới, còn các RP/SSO/PAM sessions và refresh tokens phải được xử lý theo integration. HR Portal thu hồi server-side sessions liên kết `identityId=id-1042`. Finance SaaS nhận provisioning/notification để gỡ role và xử lý phiên theo khả năng provider.
+Lan leaves the company. HRIS emits a new-version Leaver event; the IdP disables the account/blocks new logins, while RP/SSO/PAM sessions and refresh tokens must be processed per integration. HR Portal revokes server-side sessions associated with `identityId=id-1042`. Finance SaaS receives provisioning/notifications to remove roles and handle sessions per provider capabilities.
 
-**Không chờ Lan bấm Logout ở tất cả ứng dụng**. Reconciliation kiểm chứng API cũ không còn Permit; các token không thể revoke tức thời được ghi **residual risk** và SLA rõ.
+**Do not wait for Lan to click Logout in every application.** Reconciliation verifies old APIs no longer Permit; tokens that cannot be revoked immediately are documented with **residual risk** and a clear SLA.
 
-### Giai đoạn E — Rehire và kiểm toán
+### Phase E — Rehire and Auditing
 
-Nếu Lan được tuyển lại, identity registry có thể liên kết người cũ nhưng tăng `lifecycleGeneration`, yêu cầu policy/role mới. RP không phục hồi session record của generation trước; JML event cũ không tái cấp quyền. Audit ghi **authentication event → RP session → authorization events → Mover/Leaver → revoke/readback → runtime denial**, không lưu raw cookie.
+If Lan is rehired, the identity registry may link the historical person while incrementing `lifecycleGeneration` and requiring new policies/roles. The RP must not restore session records from the previous generation; stale JML events must not re-grant permissions. Auditing records **authentication event → RP session → authorization events → Mover/Leaver → revoke/readback → runtime denial**, without storing raw cookies.
 
-**Kết luận:** tạo phiên đúng không chỉ là đăng nhập thành công; phải kiểm **nguồn xác thực, ranh giới IdP/RP, trạng thái account và quyền hiện hành**, đồng thời có cách kết thúc hiệu lực phiên khi JML thay đổi.
+**Conclusion:** proper session creation is not just successful login; it must verify **authentication source, IdP/RP boundaries, account state, and current permissions**, while providing mechanisms to terminate session validity when JML changes.
 
-## 34. Những sai lầm phổ biến khi thiết kế Session creation
+## 34. Common Mistakes When Designing Session Creation
 
-**1. “Có SSO thì ứng dụng không cần quản lý session.”** RP/SP vẫn thường có phiên và timeout/revocation riêng.
+**1. "With SSO, applications don't need session management."** RPs/SPs still typically maintain their own sessions, timeouts, and revocation.
 
-**2. “OIDC ID token có thể gọi bất kỳ API nào.”** ID token dùng để xác thực tại client theo OIDC, không tự là access token dành cho resource server.
+**2. "An OIDC ID token can call any API."** ID tokens are for client authentication under OIDC, not access tokens for resource servers.
 
-**3. “Password đúng thì có thể cấp full session trước MFA.”** Phải giữ transaction giới hạn đến khi policy authentication hoàn tất.
+**3. "A valid password allows issuing a full session before MFA."** Keep a restricted transaction until authentication policy completes.
 
-**4. “Session ID dựa vào user ID là tiện và đủ an toàn.”** Cần CSPRNG và bearer secret không thể đoán.
+**4. "A session ID based on user ID is convenient and safe enough."** Use CSPRNG and an unguessable bearer secret.
 
-**5. “Giữ nguyên anonymous session ID sau login không sao.”** Dễ tạo session fixation.
+**5. "Keeping the anonymous session ID after login is fine."** Easily introduces session fixation.
 
-**6. “HttpOnly ngăn mọi XSS.”** HttpOnly ngăn đọc cookie trực tiếp qua JavaScript, không ngăn XSS gọi API cùng origin.
+**6. "`HttpOnly` stops all XSS."** `HttpOnly` prevents direct cookie reads via JavaScript, not XSS making same-origin API calls.
 
-**7. “SameSite đủ để bỏ CSRF protection.”** SameSite chỉ là một lớp, phụ thuộc ngữ cảnh cross-site và browser.
+**7. "`SameSite` is enough to drop CSRF protection."** `SameSite` is only one layer, dependent on cross-site context and browsers.
 
-**8. “Cookie hết hạn là backend tự revoke mọi token.”** Phải quản lý server-side session, access/refresh tokens và IdP/PAM riêng.
+**8. "Cookie expiration means the backend auto-revokes all tokens."** Server-side sessions, access/refresh tokens, and IdP/PAM must be managed separately.
 
-**9. “SSO logout nghĩa mọi ứng dụng logout lập tức.”** Cần back/front-channel/session integration và kiểm thử.
+**9. "SSO logout means all applications log out instantly."** Requires back/front-channel/session integration and testing.
 
-**10. “JWT ký đúng thì role luôn đúng.”** Claim có thể stale sau Mover/Leaver.
+**10. "A validly signed JWT guarantees roles are always right."** Claims can be stale after Mover/Leaver.
 
-**11. “Login là admin vì IdP gửi group admin.”** Phải map claim có thẩm quyền và kiểm action/resource, SoD, tenant.
+**11. "Logging in gives admin because the IdP sent the admin group."** Map claims authoritatively and enforce action/resource, SoD, and tenant checks.
 
-**12. “Tài khoản Leaver disable ở IdP là xong.”** RP sessions, SaaS local sessions, API keys và token có thể còn.
+**12. "Disabling a Leaver account at the IdP is enough."** RP sessions, SaaS local sessions, API keys, and tokens may remain.
 
-**13. “Một ID session chung cho tất cả tenant tiện quản trị.”** Cần ngăn cross-tenant access và kiểm resource owner.
+**13. "One shared session ID across all tenants is convenient for admins."** Prevent cross-tenant access and check resource ownership.
 
-**14. “Chỉ cần test login thành công.”** Cần negative tests: token sai, fixation, replay, CSRF, revocation và runtime denial.
+**14. "Only testing successful login is needed."** Negative tests are essential: bad tokens, fixation, replay, CSRF, revocation, and runtime denial.
 
-**15. “Cookie xóa trên trình duyệt thì cookie bị lộ cũng mất hiệu lực.”** Phải revoke phía server hoặc có chiến lược hạn/deny thích hợp.
+**15. "Clearing cookies in the browser invalidates stolen cookies too."** Must revoke server-side or apply appropriate expiry/deny strategies.
 
-**16. “Service account nên giữ browser cookie để gọi API.”** Dùng workload identity/M2M token hoặc mTLS scoped và owner riêng.
+**16. "Service accounts should keep browser cookies to call APIs."** Use workload identities/M2M tokens or scoped mTLS with dedicated owners.
 
-## 35. Checklist triển khai Session creation trong IAM lifecycle
+## 35. Session Creation Implementation Checklist in the IAM Lifecycle
 
-1. **Phạm vi:** đã xác định login user, RP/IdP sessions, browser/mobile/API/M2M và ranh giới tin cậy chưa?
-2. **Authentication:** chỉ tạo authenticated session sau khi hoàn tất credential/MFA/SSO validation theo policy chưa?
-3. **Partial state:** pending login/step-up có tách biệt với full session và không gọi được API nghiệp vụ chưa?
-4. **Identity mapping:** có dùng `(issuer,sub)`/stable ID và tenant binding, tránh dựa email làm khóa duy nhất không?
-5. **JML gate:** Joiner effective date, account disabled/Leaver, contract expiry và lifecycle generation được kiểm trước login chưa?
-6. **OIDC:** state, PKCE, nonce, ID-token signature/issuer/audience/expiry và transaction binding đúng theo flow chưa?
-7. **SAML:** signature, Destination/Recipient/Audience, time conditions, InResponseTo và replay protection đã được kiểm chưa?
-8. **Session secret:** ID được sinh bằng CSPRNG, đủ entropy, không chứa PII và không nằm trong URL/log?
-9. **Fixation:** session ID anonymous cũ có bị vô hiệu và phát ID mới sau authentication không?
-10. **Cookies:** dùng TLS, Secure, HttpOnly, SameSite thích hợp, host-only/`__Host-` nếu phù hợp không?
-11. **CSRF/XSS:** có CSRF token/origin checks, output encoding, CSP và kiểm soát request thay đổi trạng thái không?
-12. **Session store:** có record ID, identity, thời gian, assurance, status, revocation và HA/TTL đúng không?
-13. **Thời hạn:** idle, absolute, auth freshness và token/refresh TTL có được phân biệt, enforce ở server không?
-14. **Step-up:** hành động admin/nhạy cảm có kiểm authentication assurance mới và role còn hợp lệ không?
-15. **Authorization:** mọi API có kiểm subject/action/resource/tenant ở PEP, không chỉ dựa session `ACTIVE`?
-16. **Role freshness:** Mover/role revoke có invalidate entitlement cache/role snapshot hoặc session theo risk?
-17. **Leaver:** có chặn session creation mới, revoke RP/IdP/PAM sessions và access tokens theo capability/SLA?
-18. **SSO logout:** đã biết front/back-channel integration nào đang có, không hứa logout toàn bộ nếu thiếu?
-19. **Multiple sessions:** có inventory, quản lý phiên từng thiết bị và revoke all đúng thẩm quyền không?
-20. **Session management API:** có object-level authorization chống BOLA cho view/revoke phiên?
-21. **JWT:** có chữ ký/issuer/audience/exp, key rotation và revocation strategy cho self-contained session?
-22. **Browser SPA/BFF:** token không bị lộ không cần thiết cho JavaScript; CSRF/XSS được xử lý theo kiến trúc?
-23. **Mobile:** token ở OS secure storage, PKCE và backend revocation có kiểm không?
-24. **Distributed state:** có xử lý race, cache freshness, multi-region revoke và fail-closed khi session store lỗi?
-25. **Machine identity:** dùng M2M OAuth/mTLS/federation, tránh dùng session cookie nhân viên cho workload?
-26. **Delegation:** backend gọi thay user có kiểm actor và service permissions, tránh confused deputy không?
-27. **Audit:** ghi session record ID và sự kiện thay đổi, không log raw cookie, token hoặc credential?
-28. **Monitoring:** có rate limit login, cảnh báo session anomaly, stale access và Leaver active sessions?
-29. **Testing:** có test fixation, CSRF, replay, SSO token confusion, cross-tenant, Mover/Leaver và token residual?
-30. **Completion:** session creation, session use, logout/revocation và JML end-to-end đều có evidence riêng không?
+1. **Scope:** Have user logins, RP/IdP sessions, browser/mobile/API/M2M, and trust boundaries been identified?
+2. **Authentication:** Are authenticated sessions created only after credential/MFA/SSO validation passes policy?
+3. **Partial state:** Are pending login/step-up states separated from full sessions and blocked from calling business APIs?
+4. **Identity mapping:** Are `(issuer,sub)`/stable IDs and tenant bindings used instead of relying on email as the sole key?
+5. **JML gate:** Are Joiner effective dates, disabled/Leaver accounts, contract expiry, and lifecycle generations checked before login?
+6. **OIDC:** Are `state`, PKCE, `nonce`, ID-token signature/issuer/audience/expiry, and transaction binding correct per flow?
+7. **SAML:** Are signature, Destination/Recipient/Audience, time conditions, `InResponseTo`, and replay protection checked?
+8. **Session secret:** Is the ID generated via CSPRNG with sufficient entropy, free of PII, and excluded from URLs/logs?
+9. **Fixation:** Is the old anonymous session ID invalidated and a new ID issued after authentication?
+10. **Cookies:** Are TLS, `Secure`, `HttpOnly`, appropriate `SameSite`, and host-only/`__Host-` used where suitable?
+11. **CSRF/XSS:** Are CSRF token/origin checks, output encoding, CSP, and state-changing request controls in place?
+12. **Session store:** Does it track record ID, identity, timestamps, assurance, status, revocation, HA, and TTL properly?
+13. **Lifetimes:** Are idle, absolute, auth freshness, and token/refresh TTLs distinguished and server-enforced?
+14. **Step-up:** Do admin/sensitive actions verify fresh authentication assurance and still-valid roles?
+15. **Authorization:** Do all APIs check subject/action/resource/tenant at the PEP rather than relying solely on `ACTIVE` session state?
+16. **Role freshness:** Do Mover/role revocations invalidate entitlement caches/role snapshots or sessions per risk?
+17. **Leaver:** Is new session creation blocked, and are RP/IdP/PAM sessions and access tokens revoked per capability/SLA?
+18. **SSO logout:** Is it clear which front/back-channel integrations exist, without promising global logout if missing?
+19. **Multiple sessions:** Are session inventory, per-device management, and properly authorized revoke-all available?
+20. **Session management API:** Is object-level authorization enforced against BOLA for viewing/revoking sessions?
+21. **JWT:** Are signature/issuer/audience/`exp`, key rotation, and revocation strategies in place for self-contained sessions?
+22. **Browser SPA/BFF:** Are tokens kept from unnecessary JavaScript exposure, with CSRF/XSS handled per architecture?
+23. **Mobile:** Are tokens stored in OS secure storage, using PKCE, with backend revocation verified?
+24. **Distributed state:** Are races, cache freshness, multi-region revocation, and fail-closed on store outages handled?
+25. **Machine identity:** Are M2M OAuth/mTLS/federation used instead of employee session cookies for workloads?
+26. **Delegation:** Do backends acting on behalf of users verify actor and service permissions to prevent confused deputy?
+27. **Audit:** Are session record IDs and state-change events logged without raw cookies, tokens, or credentials?
+28. **Monitoring:** Are login rate limits, session anomaly alerts, stale access, and Leaver active sessions monitored?
+29. **Testing:** Are fixation, CSRF, replay, SSO token confusion, cross-tenant, Mover/Leaver, and residual tokens tested?
+30. **Completion:** Do session creation, session usage, logout/revocation, and end-to-end JML each have separate evidence?
 
-**Session creation là bước thiết lập một ngữ cảnh xác thực có thể kiểm soát, không phải quyết định cấp mọi quyền.** Khi kết hợp **session ID an toàn, OIDC/SAML/IdP SSO đúng trust boundary, cookie/CSRF/XSS protections, giới hạn thời gian, MFA/step-up và authorization theo action–resource**, ứng dụng có thể phục vụ các request hợp lệ mà không đánh đổi khả năng thu hồi. Liên kết với **Joiner–Mover–Leaver, SCIM, RBAC/ABAC, PAM, service identities, audit và reconciliation** giúp bảo đảm phiên được **tạo đúng chủ thể, duy trì đúng điều kiện và không tiếp tục mở quyền khi căn cứ truy cập đã thay đổi**.
+**Session creation is the step that establishes a controllable authentication context, not a decision granting all permissions.** By combining **secure session IDs, OIDC/SAML/IdP SSO with proper trust boundaries, cookie/CSRF/XSS protections, time limits, MFA/step-up, and action–resource authorization**, applications can serve legitimate requests without sacrificing revocability. Integrating with **Joiner–Mover–Leaver, SCIM, RBAC/ABAC, PAM, service identities, auditing, and reconciliation** ensures sessions are **created for the right subject, maintained under the right conditions, and cease opening permissions when the basis for access changes**.

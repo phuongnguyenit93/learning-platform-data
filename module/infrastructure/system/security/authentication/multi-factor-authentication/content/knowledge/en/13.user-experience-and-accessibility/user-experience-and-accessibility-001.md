@@ -1,389 +1,389 @@
-# Hướng dẫn đăng ký và giúp người dùng hiểu yêu cầu xác thực
+# Enrollment Guidance and Helping Users Understand Authentication Requests
 
-Người dùng được yêu cầu bật xác thực đa yếu tố (MFA), nhưng màn hình chỉ hiện “Quét mã QR để tiếp tục”. Họ không biết **tại sao cần thêm bước**, ứng dụng nào dùng để quét, mã QR có phải bí mật hay không, hoặc phải làm gì khi đổi điện thoại. Sau khi đăng ký, một thông báo “Approve?” bất ngờ xuất hiện; vì chưa được hướng dẫn cách nhận biết yêu cầu hợp lệ, người dùng có thể chấp thuận nhầm. Ở đây, **trải nghiệm không rõ ràng đã trở thành một rủi ro bảo mật**.
+A user is asked to enable multi-factor authentication (MFA), yet the screen only says "Scan the QR code to continue." They do not know **why an extra step is needed**, which app to use for scanning, whether the QR code is a secret, or what to do when changing phones. After enrollment, an unexpected "Approve?" notification appears; because they were never guided on how to recognize a legitimate request, the user may approve it by mistake. Here, **an unclear experience has become a security risk**.
 
-Thiết kế MFA tốt phải giúp người dùng **hiểu đúng, làm đúng và có thể tiếp tục sử dụng dịch vụ** trong điều kiện thiết bị, khả năng tiếp cận và hoàn cảnh khác nhau. Mục tiêu không chỉ là tăng tỷ lệ bật MFA mà là tạo một quy trình **đăng ký đúng tài khoản, đúng bộ xác thực, có kiểm chứng, có phương án dự phòng và có hướng dẫn nhận diện yêu cầu đáng ngờ**.
+Good MFA design must help users **understand accurately, act correctly, and continue using the service** across different devices, accessibility needs, and circumstances. The goal is not merely to increase the MFA opt-in rate, but to create a process that **enrolls the right account and the right authenticator, verifies them, provides a fallback option, and guides users on recognizing suspicious requests**.
 
-Bài học thuộc chương **Trải nghiệm và khả năng tiếp cận**, trong module tìm hiểu bản chất MFA và các yếu tố liên quan. Đây là kiến thức **an toàn thông tin tổng quát**, không phụ thuộc ngôn ngữ lập trình, nhà cung cấp hoặc một thiết bị cụ thể.
+This lesson belongs to the **User Experience and Accessibility** chapter, in the module exploring the fundamentals of MFA and related factors. This is **general information security** knowledge, independent of programming language, vendor, or any specific device.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích MFA cho người mới bằng ngôn ngữ dễ hiểu mà **không hứa hẹn bảo mật tuyệt đối**.
-2. Thiết kế hành trình **giới thiệu → lựa chọn → đăng ký → xác minh → dự phòng → hoàn tất** với trạng thái rõ ràng.
-3. Viết hướng dẫn ngắn, đúng bản chất cho **passkey/khóa bảo mật, ứng dụng TOTP, push và mã qua kênh liên lạc**.
-4. Thiết kế màn hình yêu cầu xác thực hiển thị **tài khoản, dịch vụ, thao tác và ngữ cảnh khởi tạo**, giúp người dùng biết khi nào nên từ chối.
-5. Tạo lối đi hợp lệ cho người không có smartphone, không thể dùng sinh trắc, khó nhìn/nghe, khó thao tác hoặc cần công nghệ hỗ trợ.
-6. Thiết kế xử lý lỗi, timeout, mất thiết bị và recovery **không hạ cấp bảo mật ngoài chính sách**.
-7. Đánh giá chất lượng bằng kiểm thử khả năng tiếp cận, thử nghiệm với người dùng và chỉ số bảo mật-vận hành phù hợp.
+1. Explain MFA to newcomers in plain language **without promising absolute security**.
+2. Design an **introduction → method selection → enrollment → verification → backup → completion** journey with clear states.
+3. Write concise, technically accurate guidance for **passkeys/security keys, TOTP apps, push notifications, and channel-delivered codes**.
+4. Design authentication request screens that display **the account, service, action, and initiation context**, helping users know when to deny.
+5. Create valid pathways for people without smartphones, unable to use biometrics, with visual/hearing impairments, with motor difficulties, or who rely on assistive technology.
+6. Design error handling, timeouts, lost-device handling, and recovery **without downgrading security outside policy**.
+7. Evaluate quality using accessibility testing, user testing, and appropriate security-operational metrics.
 
-## 2. MFA cần được giải thích thế nào?
+## 2. How Should MFA Be Explained?
 
-MFA là quá trình kiểm tra **từ hai nhóm yếu tố xác thực khác nhau trở lên**, thường được phân loại thành:
+MFA is a process that checks **two or more distinct authentication factor categories**, commonly classified into:
 
-| Nhóm yếu tố | Cách nói dễ hiểu | Ví dụ |
+| Factor category | Plain-language explanation | Examples |
 | --- | --- | --- |
-| **Điều bạn biết** | Bí mật chỉ người được phép nên biết | Mật khẩu hoặc PIN dùng làm yếu tố kiến thức trong cơ chế phù hợp |
-| **Điều bạn sở hữu/kiểm soát** | Một bộ xác thực hoặc khóa được đăng ký | Khóa bảo mật, authenticator sinh mã, thiết bị có private key |
-| **Đặc tính của bạn** | Thuộc tính sinh trắc được cơ chế phù hợp xác minh | Vân tay, khuôn mặt trong quy trình xác minh người dùng |
+| **Something you know** | A secret that only authorized individuals should know | A password or PIN used as a knowledge factor in an appropriate mechanism |
+| **Something you have/control** | A registered authenticator or key | A security key, code-generating authenticator, or device holding a private key |
+| **Something you are** | A biometric characteristic verified by an appropriate mechanism | Fingerprint or face in a user verification process |
 
-**Không đếm số màn hình để kết luận có MFA.** Hai mật khẩu là hai bước nhưng vẫn cùng nhóm “điều biết”. Mã gửi tới email không tự chứng minh một yếu tố sở hữu độc lập có mức bảo đảm cao; phải xem thực tế email được bảo vệ và cơ chế xác minh. Với passkey, PIN hoặc sinh trắc có thể dùng **mở quyền sử dụng khóa trên thiết bị**, không có nghĩa dịch vụ nhận bản sao vân tay hay ảnh khuôn mặt.
+**Do not count the number of screens to conclude that MFA is present.** Two passwords are two steps, yet they still belong to the same "something you know" category. A code sent to email does not by itself prove an independent high-assurance possession factor; one must examine how the email account is actually protected and the verification mechanism used. With passkeys, a PIN or biometric may be used to **unlock the use of a key on the device**, which does not mean the service receives a copy of the fingerprint or facial image.
 
-### 2.1. Mẫu giải thích ngắn ngay trước khi bắt đầu
+### 2.1. Short Explanation Template Before Starting
 
-> **Bảo vệ tài khoản bằng một cách xác minh bổ sung**  
-> Sau khi bật, dịch vụ có thể yêu cầu bạn dùng passkey, khóa bảo mật hoặc phương thức xác thực đã đăng ký. Điều này giúp giảm nguy cơ người khác đăng nhập chỉ vì biết mật khẩu của bạn. Bạn sẽ được hướng dẫn thiết lập, thử xác minh và chuẩn bị cách lấy lại quyền truy cập khi mất thiết bị.
+> **Protect your account with an additional verification method**  
+> Once enabled, the service may ask you to use a passkey, security key, or another registered authentication method. This reduces the risk of someone else signing in simply by knowing your password. You will be guided through setup, test verification, and preparing a way to regain access if you lose your device.
 
-Thông điệp nên trả lời ngay ba câu hỏi: **Tại sao cần? Cần chuẩn bị gì? Chuyện gì xảy ra sau khi bật?**
+The message should immediately answer three questions: **Why is it needed? What do I need to prepare? What happens after enabling it?**
 
-Tránh các câu như “Bật MFA là tài khoản không thể bị hack” hoặc “Chỉ cần quét QR là an toàn tuyệt đối”. MFA giảm rủi ro nhưng vẫn có thể bị phishing, chiếm phiên, lộ seed hoặc bị lợi dụng qua recovery.
+Avoid statements such as "Enabling MFA makes your account unhackable" or "Just scan the QR code for total security." MFA reduces risk, but accounts can still be compromised via phishing, session hijacking, seed exposure, or recovery abuse.
 
-## 3. Ba nguyên tắc thiết kế trải nghiệm
+## 3. Three Experience Design Principles
 
-1. **Đúng bản chất bảo mật.** Nói rõ người dùng đang đăng ký authenticator hay đang xác minh một yêu cầu đăng nhập, không dùng chung một nút “Xác nhận” cho mọi loại thao tác.
-2. **Có lựa chọn phù hợp.** Phương thức được hỗ trợ phải đáp ứng **chính sách bảo đảm của dịch vụ** và hoàn cảnh người dùng; không mặc định ai cũng có điện thoại, camera, SIM hoặc khả năng dùng sinh trắc.
-3. **Phản hồi đúng trạng thái.** “Đã quét QR”, “Đã tạo khóa trên thiết bị” và “Dịch vụ đã xác minh, kích hoạt thành công” là **những trạng thái khác nhau**.
+1. **Be true to the security semantics.** Make it clear whether the user is registering an authenticator or verifying a sign-in request; do not reuse a generic "Confirm" button for every kind of action.
+2. **Offer suitable choices.** Supported methods must satisfy the **service's assurance policy** and the user's circumstances; never assume everyone has a phone, camera, SIM, or the ability to use biometrics.
+3. **Reflect accurate state feedback.** "QR code scanned," "Key created on device," and "Service verified and activated successfully" are **different states**.
 
-Các nguyên tắc về nội dung, giao diện và khả năng tiếp cận **không thay thế kiểm soát phía verifier**. Nếu backend cho phép thêm một khóa không đúng tài khoản, một giao diện đẹp không sửa được lỗi bảo mật ấy.
+Principles covering content, UI, and accessibility **do not replace verifier-side controls**. If the backend allows adding a key to the wrong account, a polished UI cannot fix that security flaw.
 
-## 4. Hành trình đăng ký MFA: sáu bước dễ hiểu
+## 4. The MFA Enrollment Journey: Six Clear Steps
 
 ~~~text
-   1. GIỚI THIỆU
-      Lợi ích, tác động, những gì cần chuẩn bị
+   1. INTRODUCTION
+      Benefits, impact, and what to prepare
              |
              v
-   2. CHỌN PHƯƠNG THỨC
-      Phương thức phù hợp chính sách và người dùng
+   2. METHOD SELECTION
+      Methods aligned with policy and user needs
              |
              v
-   3. XÁC MINH QUYỀN ĐĂNG KÝ
-      Đúng account/tenant, reauth nếu chính sách cần
+   3. ENROLLMENT AUTHORIZATION
+      Correct account/tenant, reauth if required by policy
              |
              v
-   4. THIẾT LẬP AUTHENTICATOR
-      QR/ứng dụng/khóa/passkey theo từng phương thức
+   4. AUTHENTICATOR SETUP
+      QR/app/security key/passkey per method
              |
              v
-   5. XÁC MINH THIẾT LẬP THÀNH CÔNG
-      Verifier kiểm tra bằng chứng, binding và trạng thái
+   5. SETUP VERIFICATION
+      Verifier checks proof, binding, and state
              |
              v
-   6. DỰ PHÒNG VÀ HOÀN TẤT
-      Phương án recovery, xác nhận cuối, hướng dẫn sử dụng
+   6. BACKUP AND COMPLETION
+      Recovery options, final confirmation, usage guidance
 ~~~
 
-**Nguyên tắc chuyển bước:** mỗi bước nên có **tiêu đề mô tả mục đích, tiến độ, hướng dẫn hành động, cách xử lý lỗi và nút quay lại/hủy khi an toàn**. Chỉ hiển thị “MFA đã bật” sau khi verifier thực sự xác nhận authenticator đã được đăng ký và kích hoạt đúng tài khoản.
+**Step-transition rule:** each step should include a **purpose-describing heading, progress indicator, action instructions, error handling, and a back/cancel button when safe**. Only display "MFA enabled" after the verifier has actually confirmed that the authenticator is registered and activated for the right account.
 
-### 4.1. Đặt kỳ vọng trước khi yêu cầu hành động
+### 4.1. Set Expectations Before Requesting Action
 
-Ví dụ:
+Example:
 
-> **Bước 1/4 — Chọn cách xác thực**  
-> Bạn sẽ thiết lập một phương thức dùng khi đăng nhập hoặc thực hiện thay đổi nhạy cảm. Quá trình cần quyền truy cập vào bộ xác thực bạn chọn. Nếu bạn không có smartphone, hãy xem các lựa chọn khác được tổ chức hỗ trợ.
+> **Step 1 of 4 — Choose an authentication method**  
+> You will set up a method used when signing in or making sensitive changes. This process requires access to the authenticator you choose. If you do not have a smartphone, review the other options supported by your organization.
 
-Không nên ép người dùng đi qua nhiều màn hình cảnh báo dài mới biết mình cần thiết bị gì, hoặc chỉ báo yêu cầu khi họ đã vào bước cuối.
+Do not force users through multiple long warning screens before letting them know what device is needed, or reveal requirements only at the final step.
 
-## 5. Đăng ký vào đúng tài khoản và tổ chức
+## 5. Enrolling Under the Right Account and Organization
 
-Một người có thể quản lý tài khoản cá nhân, tài khoản công việc và nhiều tenant. Giao diện enrollment phải hiển thị **tài khoản nào sắp được gắn phương thức mới**.
+A single person may manage personal accounts, work accounts, and multiple tenants. The enrollment UI must show **which account is about to be bound to the new method**.
 
-| Thông tin | Mục đích | Lưu ý |
+| Information | Purpose | Notes |
 | --- | --- | --- |
-| Định danh tài khoản dễ nhận biết | Ngăn đăng ký nhầm tài khoản | Có thể che bớt email nhưng đủ phân biệt |
-| Tên dịch vụ/tenant | Ngăn nhầm giữa nhiều tổ chức | Chỉ hiển thị tên đã được dịch vụ xác định đáng tin |
-| Loại thao tác | Phân biệt đăng ký đầu tiên, thêm dự phòng, thay yếu tố | Thêm phương thức tạo quyền đăng nhập tương lai |
-| Tên/nhãn authenticator | Giúp quản lý sau này | Nhãn người dùng đặt **không chứng minh** danh tính thiết bị |
+| Recognizable account identifier | Prevent enrolling under the wrong account | Email can be partially masked while remaining distinguishable |
+| Service/tenant name | Prevent confusion across multiple organizations | Display only names authoritatively determined by the service |
+| Operation type | Distinguish initial enrollment, adding a backup, or replacing a factor | Adding a method grants future sign-in capability |
+| Authenticator name/label | Help with later management | A user-chosen label **does not prove** device identity |
 
-Mẫu:
+Example:
 
-> **Thêm một phương thức đăng nhập**  
-> Tài khoản: **l***@example.invalid**  
-> Tổ chức: **Nhóm làm việc A**  
-> Sau khi hoàn tất, phương thức này có thể được dùng để xác thực cho tài khoản trên.
+> **Add a sign-in method**  
+> Account: **l\*\*\*@example.invalid**  
+> Organization: **Workspace Group A**  
+> Once completed, this method can be used to authenticate for the account above.
 
-Với việc **thêm hoặc thay authenticator**, dịch vụ thường cần **xác thực lại/step-up** theo mức rủi ro. Người dùng phải được giải thích: “Chúng tôi cần kiểm tra lại vì bạn đang thay đổi cách đăng nhập trong tương lai”, thay vì đưa ra thông báo lỗi mơ hồ.
+For **adding or replacing an authenticator**, the service often requires **reauthentication/step-up** according to the risk level. Users must be given a clear explanation—"We need to verify you again because you are changing how you will sign in later"—rather than a vague error message.
 
-## 6. Chọn phương thức: an toàn trước, phù hợp người dùng sau
+## 6. Choosing a Method: Security First, User Fit Second
 
-Không nên giới thiệu các phương thức như những nút ngang hàng mà không nói **thiết bị cần có, giới hạn bảo mật và tác động khi mất thiết bị**.
+Do not present methods as equal-looking buttons without stating **required hardware, security boundaries, and the impact of losing the device**.
 
-| Phương thức | Giải thích cho người dùng | Chuẩn bị | Điều phải nói rõ |
+| Method | User-facing explanation | Preparation | What must be stated clearly |
 | --- | --- | --- | --- |
-| **Passkey** | Dùng khóa đăng nhập được quản lý bởi thiết bị hoặc trình quản lý passkey | Thiết bị hoặc môi trường hỗ trợ | Có thể xác minh bằng PIN/sinh trắc cục bộ; một số passkey có thể đồng bộ |
-| **Khóa bảo mật FIDO2** | Dùng khóa vật lý qua cổng hoặc kết nối được hỗ trợ | Khóa tương thích và khả năng sử dụng với thiết bị | Nên chuẩn bị khóa dự phòng theo chính sách; khóa mất cần được thu hồi |
-| **Ứng dụng TOTP** | Ứng dụng tự tạo mã theo thời gian sau khi đăng ký | Thiết bị cài authenticator; cách chuyển seed an toàn | Sau đăng ký thường không cần mạng để sinh mã; mã nhập tay không tự kháng phishing |
-| **Phê duyệt push** | Nhận yêu cầu và quyết định chấp thuận/từ chối trong ứng dụng đã đăng ký | Thiết bị/app/kết nối phù hợp | Chỉ chấp thuận khi chính mình vừa khởi tạo yêu cầu và ngữ cảnh khớp |
-| **SMS/thoại OTP** | Nhận mã dịch vụ gửi qua số điện thoại | Số đang hoạt động, có khả năng nhận tin/cuộc gọi | Phụ thuộc nhà mạng; rủi ro chuyển SIM/chuyển tiếp, có thể bị hạn chế theo policy |
-| **Mã email** | Nhận mã hoặc liên kết tại hộp thư | Quyền truy cập email | Không tự được xem là yếu tố sở hữu độc lập đạt bảo đảm MFA cao |
+| **Passkey** | Uses a sign-in key managed by a device or passkey manager | Supported device or environment | Can be verified with local PIN/biometrics; some passkeys may sync |
+| **FIDO2 security key** | Uses a physical key over a supported port or connection | Compatible key and ability to use it with the device | A backup key should be prepared per policy; lost keys must be revoked |
+| **TOTP app** | An app that generates time-based codes after setup | Device with an authenticator app; secure way to transfer seeds | Usually works offline to generate codes after setup; manually entered codes are not inherently phishing-resistant |
+| **Push approval** | Receive a prompt and approve/deny in a registered app | Suitable device/app/connectivity | Approve only when you just initiated the request and the context matches |
+| **SMS/voice OTP** | Receive a service-sent code via phone number | Active number capable of receiving texts/calls | Carrier-dependent; subject to SIM-swap/forwarding risks and may be restricted by policy |
+| **Email code** | Receive a code or link in a mailbox | Access to the email account | Not considered by itself an independent high-assurance MFA possession factor |
 
-**Ưu tiên phương thức kháng phishing khi phù hợp rủi ro và khả năng triển khai**, chẳng hạn WebAuthn/FIDO2 được triển khai và xác minh đúng giao thức. Nhưng không nên hứa “khóa bảo mật bảo vệ mọi sự cố”: phiên đã đăng nhập, thiết bị bị chiếm, quy trình khôi phục yếu và sai quyền vẫn cần kiểm soát.
+**Prefer phishing-resistant methods when appropriate for the risk and deployment capability**, such as properly implemented and verified WebAuthn/FIDO2. Never promise that "a security key protects against every incident": active sessions, compromised endpoints, weak recovery flows, and misconfigured permissions still require controls.
 
-### 6.1. Khi phương thức không thể dùng
+### 6.1. When a Method Cannot Be Used
 
-Nếu người dùng không có smartphone, không thể dùng camera, không có sóng hoặc không thể thực hiện sinh trắc, giao diện phải đưa ra **lựa chọn được chính sách cho phép** hoặc **đường hỗ trợ đã được quản lý**, không mặc định “hãy mượn điện thoại người khác”.
+If a user lacks a smartphone, cannot use a camera, has no cellular signal, or cannot perform biometrics, the interface must provide a **policy-permitted alternative** or a **managed support path**, rather than defaulting to "borrow someone else's phone."
 
-Phương án thay thế cần **giữ mức bảo đảm mục tiêu**. Chỉ vì một phương thức dễ dùng hơn không có nghĩa có thể hạ yêu cầu an ninh của tài khoản quản trị mà không qua quy trình phê duyệt.
+The alternative must **maintain the target assurance level**. Simply because a method is easier to use does not justify lowering the security requirements of an administrative account without an approved process.
 
-## 7. Hướng dẫn đăng ký passkey và khóa bảo mật
+## 7. Guiding Passkey and Security Key Enrollment
 
-### 7.1. Cách nói rõ ràng cho passkey
+### 7.1. Clear Phrasing for Passkeys
 
-> **Tạo passkey cho tài khoản này**  
-> Thiết bị hoặc trình quản lý passkey sẽ hướng dẫn bạn tạo khóa. Bạn có thể được yêu cầu dùng PIN, vân tay hoặc khuôn mặt để xác minh trên thiết bị. Dịch vụ dùng bằng chứng mật mã để kiểm tra đăng nhập; thông thường chúng tôi không nhận bản mẫu vân tay hoặc ảnh khuôn mặt thô qua bước xác thực này.
+> **Create a passkey for this account**  
+> Your device or passkey manager will guide you through creating a key. You may be asked for a PIN, fingerprint, or face scan to verify on your device. The service uses cryptographic proof to verify sign-in; we normally do not receive raw fingerprint templates or facial images through this verification step.
 
-**Điểm UX quan trọng:**
+**Key UX points:**
 
-- Giải thích **hộp thoại của hệ điều hành/trình duyệt có thể xuất hiện** và không phải lỗi trang web.
-- Khi nhiều lựa chọn xuất hiện (lưu trên thiết bị, trình quản lý, dùng khóa vật lý hoặc dùng thiết bị khác), mô tả khác biệt bằng ngôn ngữ đơn giản thay vì chỉ dùng thuật ngữ kỹ thuật.
-- Nếu dùng điện thoại để xác thực cho máy tính, giải thích đó có thể là **xác thực liên thiết bị**, không mặc định passkey đã được chép sang máy tính.
-- Sau đăng ký, hiển thị một nhãn dễ nhận ra, ngày đăng ký và hướng dẫn **quản lý/thu hồi** credential.
-- Nếu người dùng hủy hộp thoại, giữ trạng thái **chưa hoàn tất**; không báo “Đã đăng ký” chỉ vì phía thiết bị từng hiển thị bước tạo khóa.
+- Explain that **an OS or browser dialog may appear** and is not a website error.
+- When multiple choices appear (save on device, password manager, use a physical key, or use another device), describe the differences in plain language rather than relying solely on technical jargon.
+- If a phone is used to authenticate on a computer, explain that this may be **cross-device authentication**, without assuming the passkey was copied onto the computer.
+- After enrollment, display a recognizable label, registration date, and instructions for **managing/revoking** the credential.
+- If the user cancels the dialog, keep the state **incomplete**; do not report "Registered" just because the device started displaying the key creation prompt.
 
-### 7.2. Hướng dẫn khóa bảo mật vật lý
+### 7.2. Physical Security Key Guidance
 
-> **Dùng khóa bảo mật**  
-> Kết nối khóa theo hướng dẫn trên màn hình. Khi được yêu cầu, chạm hoặc xác minh bằng PIN theo cơ chế khóa của bạn. Nếu khóa không được nhận, hãy kiểm tra khả năng tương thích hoặc chọn một phương thức khác được hỗ trợ.
+> **Use a security key**  
+> Connect your key as shown on screen. When prompted, touch it or verify with a PIN according to your key's mechanism. If the key is not recognized, check compatibility or choose another supported method.
 
-Không mặc định mọi khóa đều có nút chạm, PIN hoặc NFC; chỉ hướng dẫn dựa trên **khả năng thực của authenticator**. Luôn phân biệt **khóa dùng để đăng ký** và **thiết bị đang chạy trình duyệt**.
+Do not assume every key has a touch sensor, PIN, or NFC; base instructions on the **actual capabilities of the authenticator**. Always distinguish the **key being registered** from the **device running the browser**.
 
-## 8. Hướng dẫn đăng ký ứng dụng TOTP
+## 8. Guiding TOTP App Enrollment
 
-Với TOTP, dịch vụ cấp một **bí mật gốc (seed)** cho authenticator; ứng dụng dùng seed và đồng hồ để sinh mã. QR/URI thiết lập chứa thông tin nhạy cảm, không phải ảnh công khai.
+With TOTP, the service issues a **shared secret (seed)** to the authenticator; the app uses the seed and clock to generate codes. The setup QR/URI contains sensitive information, not a public image.
 
-### 8.1. Luồng UX phù hợp
+### 8.1. Proper UX Flow
 
-1. Hiển thị: “Mở ứng dụng tạo mã xác thực trên thiết bị bạn muốn sử dụng”.
-2. Hiển thị **QR thiết lập** cùng lựa chọn **nhập khóa thủ công** qua một kênh bảo vệ thích hợp cho người không thể quét QR.
-3. Nhắc ngắn: “Không gửi ảnh QR hoặc khóa thiết lập cho người khác”.
-4. Yêu cầu nhập **một mã thử** từ ứng dụng.
-5. Verifier kiểm tra mã đúng seed/tài khoản/cửa sổ thời gian và giới hạn thử.
-6. Chỉ khi đạt, thông báo **đã đăng ký thành công**; sau đó hướng dẫn phương án dự phòng.
+1. Display: "Open the authenticator app on the device you want to use."
+2. Display the **setup QR** alongside a **manual key entry** option over an appropriately protected channel for users who cannot scan QR codes.
+3. Add a brief reminder: "Do not send screenshots of the QR code or setup key to anyone."
+4. Ask the user to enter **a test code** from the app.
+5. The verifier validates the code against the correct seed, account, time window, and attempt limits.
+6. Only upon passing, announce **enrollment succeeded**; then guide the user through backup options.
 
 ~~~text
-Người dùng                 Dịch vụ
-    |                          |
-    |<--- QR / khóa K ---------|
-    |                          |
-    | Lưu K vào authenticator |
-    |                          |
-    |--- Mã thử TOTP(K,t) ---->|
-    |                          |
-    |                  Kiểm tra và ràng buộc
-    |                  vào đúng tài khoản
-    |                          |
-    |<--- Kết quả đăng ký -----|
+User                       Service
+  |                           |
+  |<--- QR / key K -----------|
+  |                           |
+  | Save K in authenticator   |
+  |                           |
+  |--- Test code TOTP(K,t) -->|
+  |                           |
+  |                    Verify and bind
+  |                    to right account
+  |                           |
+  |<--- Enrollment result ----|
 ~~~
 
-**Quét QR chưa đồng nghĩa đăng ký thành công.** Nếu chưa xác minh mã, giao diện phải thể hiện rõ trạng thái “Chưa hoàn tất”.
+**Scanning a QR code does not mean enrollment succeeded.** Until the test code is verified, the UI must clearly show an "Incomplete" state.
 
-### 8.2. Những lỗi UX thường gặp
+### 8.2. Common UX Mistakes
 
-| Tình huống | Hướng dẫn hữu ích | Tránh |
+| Situation | Helpful guidance | Avoid |
 | --- | --- | --- |
-| Điện thoại không quét được QR | Lựa chọn nhập khóa thủ công có bảo vệ | “Bạn bắt buộc phải có camera” |
-| Dùng cùng điện thoại để đọc QR | Có phương án thiết lập trực tiếp hoặc thủ công nếu được hỗ trợ | Yêu cầu quét chính màn hình điện thoại của mình mà không có lựa chọn |
-| Mã thử bị từ chối | Kiểm tra đúng tài khoản/ứng dụng, thời gian thiết bị và hạn dùng | Đề nghị gửi seed/ảnh QR cho hỗ trợ viên |
-| Người dùng nhầm mã giữa nhiều tài khoản | Hiển thị tên dịch vụ/tài khoản trong hướng dẫn | “Nhập mã từ ứng dụng” mà không chỉ rõ |
-| Người dùng hủy khi QR đã hiện | Hủy yêu cầu và bảo vệ seed pending | Đánh dấu MFA đã bật dù chưa thử mã |
+| Phone cannot scan QR | Protected manual key entry option | "A camera is strictly required" |
+| Using the same phone to read the QR | Direct or manual setup option if supported | Asking users to scan their own phone screen with no alternative |
+| Test code rejected | Check the right account/app, device clock, and code expiry | Asking users to send the seed/QR image to support |
+| User mixes up codes across accounts | Show service/account name in instructions | "Enter the code from your app" without specifying which |
+| User cancels after QR is shown | Cancel the request and protect the pending seed | Marking MFA enabled even though no code was tested |
 
-## 9. Giúp người dùng hiểu yêu cầu xác thực sau đăng ký
+## 9. Helping Users Understand Authentication Requests After Enrollment
 
-**Đăng ký** trả lời “tôi muốn dùng authenticator nào?”; **xác thực** trả lời “tôi có chủ động thực hiện yêu cầu này không?”. Hai bối cảnh cần lời giải thích khác nhau.
+**Enrollment** answers "which authenticator do I want to use?"; **authentication** answers "did I intentionally initiate this request?". The two contexts need different explanations.
 
-Trước khi chấp thuận yêu cầu MFA, người dùng nên biết:
+Before approving an MFA request, users should know:
 
-| Câu hỏi cần trả lời | Thông tin nên có |
+| Question to answer | Information to include |
 | --- | --- |
-| **Tài khoản nào?** | Tài khoản, dịch vụ, tổ chức/tenant |
-| **Đang làm gì?** | Đăng nhập, đổi mật khẩu, thêm authenticator, cấp quyền, duyệt giao dịch... |
-| **Yêu cầu từ đâu?** | Thiết bị hoặc ứng dụng khởi tạo, thời gian, tín hiệu nguồn khi có |
-| **Tôi có vừa làm việc này?** | Ngôn ngữ nhắc người dùng chỉ phê duyệt yêu cầu tự khởi tạo |
-| **Nếu không phải tôi?** | Nút Từ chối, Báo cáo và hướng dẫn kiểm tra an toàn |
+| **Which account?** | Account, service, organization/tenant |
+| **What action?** | Sign-in, password change, adding an authenticator, granting permissions, approving a transaction, etc. |
+| **Where did it come from?** | Initiating device or app, timestamp, source signals when available |
+| **Did I just do this?** | Language reminding users to approve only requests they initiated themselves |
+| **What if it wasn't me?** | Deny button, Report button, and safety check instructions |
 
-**Ví dụ màn hình push phê duyệt:**
+**Example push approval screen:**
 
 ~~~text
-YÊU CẦU ĐĂNG NHẬP
+SIGN-IN REQUEST
 
-Dịch vụ:         Cổng làm việc
-Tài khoản:       l***@example.invalid
-Thao tác:        Đăng nhập
-Thiết bị yêu cầu: Trình duyệt trên máy tính
-Vị trí theo IP:  Ước lượng, có thể không chính xác
-Thời điểm:       09:42
+Service:           Work Portal
+Account:           l***@example.invalid
+Action:            Sign in
+Requesting device: Browser on desktop computer
+IP-based location: Approximate, may be inaccurate
+Time:              09:42
 
-Bạn có vừa bắt đầu đăng nhập này không?
+Did you just start this sign-in?
 
-[TỪ CHỐI]       [CHẤP THUẬN]
+[DENY]          [APPROVE]
 
-Không phải bạn? [BÁO CÁO YÊU CẦU LẠ]
+Not you? [REPORT SUSPICIOUS REQUEST]
 ~~~
 
-Thông tin **tên trình duyệt, tên máy và vị trí IP** có thể sai hoặc bị giả mạo; không nên khẳng định đó chắc chắn là một thiết bị vật lý cụ thể nếu thiếu bằng chứng đáng tin. Dữ liệu nhạy cảm nên hiện **sau khi mở ứng dụng được bảo vệ**, không đưa đầy đủ ra màn hình khóa.
+Details such as **browser name, device name, and IP location** can be inaccurate or spoofed; never assert with certainty that it is a specific physical device without reliable proof. Sensitive details should appear **after unlocking the protected app**, not in full on the lock screen.
 
-### 9.1. Khi người dùng không khởi tạo yêu cầu
+### 9.1. When the User Did Not Initiate the Request
 
-Mẫu hướng dẫn ngắn:
+Short guidance template:
 
-> **Không phải bạn? Đừng chấp thuận.** Hãy chọn **Từ chối** hoặc **Báo cáo yêu cầu lạ**. Mở dịch vụ bằng địa chỉ hoặc ứng dụng bạn đã biết để kiểm tra hoạt động gần đây; không làm theo đường dẫn do người lạ gửi và không đọc mã xác thực cho bất kỳ ai.
+> **Wasn't you? Do not approve.** Select **Deny** or **Report suspicious request**. Open the service via a known address or app to review recent activity; do not follow links sent by strangers and never read verification codes aloud to anyone.
 
-Không dùng câu “Nếu thấy nhiều thông báo, bấm Approve để dừng”. Đây là hành vi nguy hiểm trong kịch bản *push fatigue/MFA bombing*.
+Never use phrasing like "If you see multiple prompts, tap Approve to make them stop." That is dangerous behavior in *push fatigue/MFA bombing* scenarios.
 
-## 10. Number matching và nội dung phê duyệt: tránh hứa quá mức
+## 10. Number Matching and Approval Context: Avoid Overpromising
 
-**Number matching** yêu cầu đối chiếu một số được hiển thị ở luồng đăng nhập với ứng dụng xác thực, giúp giảm việc chạm “Chấp thuận” theo phản xạ.
+**Number matching** requires matching a number shown in the sign-in flow with the authenticator app, helping reduce reflexive taps on "Approve."
 
 ~~~text
-Máy tính đang đăng nhập:   Mã đối chiếu 57
-                                   |
-                                   v
-Điện thoại phê duyệt:      Nhập hoặc chọn 57
-                                   |
-                                   v
-                   Kiểm tra tài khoản, thao tác
-                   và có phải bạn vừa khởi tạo
+Computer signing in:       Matching code 57
+                                  |
+                                  v
+Phone approving:           Enter or select 57
+                                  |
+                                  v
+                   Verify account, action, and
+                   whether you just initiated it
 ~~~
 
-Mã **57** chỉ là minh họa. Số thực phải thuộc đúng yêu cầu và được verifier ràng buộc hợp lệ.
+The code **57** is illustrative only. The real number must belong to the specific request and be properly bound by the verifier.
 
-**Giới hạn cần nói rõ:** number matching giảm một số lỗi chấp thuận nhầm nhưng **không tự tạo xác thực kháng phishing**. Một trang giả chuyển tiếp yêu cầu thời gian thực có thể khiến người dùng thấy đúng số mà vẫn đang tương tác với kẻ tấn công. Với tài khoản cần kháng phishing, ưu tiên cơ chế mật mã ràng buộc dịch vụ như WebAuthn/FIDO2 được triển khai đúng.
+**Limitation to state clearly:** number matching reduces some accidental approvals, but **does not by itself create phishing-resistant authentication**. A fake site relaying requests in real time can make the user see the matching number while still interacting with an attacker. For accounts requiring phishing resistance, prefer cryptographic mechanisms bound to the service, such as properly implemented WebAuthn/FIDO2.
 
-Đối với giao dịch nhạy cảm, yêu cầu còn có thể phải hiển thị **số tiền, người nhận hoặc quyền được cấp**; bằng chứng phê duyệt phải liên kết với **đúng dữ liệu thực thi**, không chỉ nút “Approve”.
+For sensitive transactions, the prompt may also need to display **the amount, recipient, or permissions being granted**; approval proof must be bound to the **exact execution payload**, not just an "Approve" button.
 
-## 11. Khả năng tiếp cận là một phần của bảo mật
+## 11. Accessibility Is Part of Security
 
-**Accessible MFA** nghĩa là người dùng có thể thực hiện các bước xác thực hợp lệ bằng khả năng và công nghệ hỗ trợ của mình, mà không buộc phải dùng một **đường phục hồi yếu hoặc bí mật chia sẻ với người khác**.
+**Accessible MFA** means users can complete valid authentication steps using their own abilities and assistive technologies, without being forced to rely on a **weaker recovery path or share secrets with someone else**.
 
-Đừng coi khả năng tiếp cận chỉ là thêm văn bản thay thế cho ảnh. Quy trình MFA có thể thất bại do các rào cản về:
+Do not treat accessibility as merely adding alt text to images. An MFA workflow can fail due to barriers in:
 
-- Thị giác: khó đọc chữ nhỏ, mã QR, hình ảnh tương phản thấp.
-- Thính giác: không thể nhận mã qua cuộc gọi thoại.
-- Vận động: khó chạm nút nhỏ, thao tác kết nối khóa hoặc chuyển giữa thiết bị.
-- Nhận thức: khó nhớ chuỗi mã, hiểu thuật ngữ, xử lý đồng hồ đếm ngược và nhiều thông báo.
-- Khả năng truy cập thiết bị/mạng: không có smartphone, SIM, Internet ổn định hoặc thiết bị cá nhân.
-- Ngôn ngữ: không hiểu thuật ngữ tiếng Anh trong hướng dẫn của hệ thống.
+- Vision: difficulty reading small text, QR codes, or low-contrast visuals.
+- Hearing: inability to receive codes via voice calls.
+- Motor skills: difficulty tapping small buttons, physically connecting keys, or switching between devices.
+- Cognition: difficulty memorizing code strings, understanding jargon, or handling countdown timers and multiple notifications.
+- Device/network access: lacking a smartphone, SIM, stable Internet, or personal device.
+- Language: not understanding English terms in system prompts.
 
-### 11.1. Tương thích bàn phím và trình đọc màn hình
+### 11.1. Keyboard and Screen Reader Compatibility
 
-| Yêu cầu | Thiết kế nên đáp ứng |
+| Requirement | What the design should satisfy |
 | --- | --- |
-| **Chỉ dùng bàn phím** | Mọi nút, lựa chọn phương thức và đường hủy được truy cập và thao tác mà không cần chuột |
-| **Thứ tự focus** | Di chuyển theo thứ tự nội dung, không nhảy hoặc mắc kẹt trong modal |
-| **Nhãn rõ ràng** | Trường mã có nhãn “Mã xác thực”, chỉ rõ độ dài/cách nhập; không chỉ dùng placeholder |
-| **Thông báo trạng thái** | Lỗi, thành công và thay đổi bước có thể được công nghệ hỗ trợ nhận biết |
-| **Bản ghi QR** | Có đường nhập thiết lập khác được bảo vệ; không chỉ có ảnh QR không thể sử dụng |
-| **Mã và nút thao tác** | Không phân biệt chỉ bằng màu/biểu tượng; nút có tên rõ “Từ chối”, “Thử lại” |
-| **Phóng to và chữ lớn** | Hướng dẫn không bị cắt mất khi tăng cỡ chữ hoặc trên màn hình nhỏ |
+| **Keyboard-only** | Every button, method selector, and cancel path is reachable and operable without a mouse |
+| **Focus order** | Moves in logical content order, without jumping unexpectedly or trapping focus in a modal |
+| **Clear labels** | Code fields are labeled "Verification code", specifying length/format; do not rely solely on placeholders |
+| **Status announcements** | Errors, success, and step transitions can be perceived by assistive technologies |
+| **QR alternatives** | A protected alternative setup path exists; do not provide only an unusable QR image |
+| **Codes and action buttons** | Not distinguished solely by color/icon; buttons have clear names like "Deny", "Try again" |
+| **Zoom and large text** | Guidance is not clipped when text size increases or on small screens |
 
-Trình đọc màn hình cần biết **điều gì đang xảy ra**: “Đang chờ xác minh”, “Mã không hợp lệ”, “Đăng ký chưa hoàn tất”, chứ không chỉ nghe tiếng thông báo hoặc dấu chấm than.
+Screen readers need to know **what is happening**: "Waiting for verification," "Invalid code," "Enrollment incomplete," rather than just hearing an alert sound or an exclamation mark.
 
-### 11.2. Đừng mặc định sinh trắc là lựa chọn duy nhất
+### 11.2. Never Assume Biometrics Are the Only Option
 
-Một số người không thể hoặc không muốn sử dụng một hình thức sinh trắc; thiết bị cũng có thể không hỗ trợ. Khi chính sách và authenticator cho phép, người dùng cần có lựa chọn **PIN hoặc cơ chế user verification khác có mức bảo đảm tương ứng**.
+Some people cannot or choose not to use a particular biometric modality; devices may also lack hardware support. When policy and the authenticator permit, users need an option for a **PIN or another user verification mechanism with appropriate assurance**.
 
-Điều này **không đồng nghĩa tắt kiểm tra UV** khi policy bắt buộc. Phải phân biệt **thay phương pháp UV được phép** với **bỏ qua UV**.
+This **does not mean disabling UV checks** when policy mandates them. Always distinguish **substituting a permitted UV method** from **bypassing UV**.
 
-### 11.3. Không phụ thuộc vào âm thanh, màu sắc hay cử chỉ
+### 11.3. Do Not Depend Solely on Sound, Color, or Gestures
 
-Không chỉ hướng dẫn “chờ tiếng bíp”, “bấm nút xanh” hoặc “lắc điện thoại”. Nếu có tín hiệu âm thanh/rung/màu, cần cung cấp **văn bản và cách thao tác tương đương** khi có thể, miễn vẫn đáp ứng yêu cầu an ninh.
+Do not rely only on instructions like "wait for the beep," "press the green button," or "shake the phone." If audio/vibration/color cues exist, provide **equivalent text and operable alternatives** whenever possible while still meeting security requirements.
 
-## 12. Thiết kế biểu mẫu nhập mã thân thiện và chính xác
+## 12. Designing Friendly and Accurate Code-Entry Forms
 
-Biểu mẫu OTP dễ dùng không có nghĩa giảm kiểm soát phía server. Những nguyên tắc hữu ích:
+An easy-to-use OTP form does not mean weakening server-side checks. Helpful practices:
 
-1. **Nhãn mô tả rõ:** “Nhập mã 6 chữ số từ ứng dụng xác thực cho tài khoản...” thay vì “Code”.
-2. **Hỗ trợ dán mã** và cơ chế tự điền được bảo vệ khi phù hợp; không ép người dùng gõ lại thủ công vì tưởng như vậy an toàn hơn.
-3. Cho phép nhập mã dưới dạng **một trường liên tục** nếu phù hợp; nếu chia ô, phải xử lý focus, dán và trình đọc màn hình tốt.
-4. Thông báo **lỗi cụ thể đủ để người dùng sửa** nhưng không tiết lộ sự tồn tại tài khoản, mã nào đúng một phần hoặc số lần thử còn lại cho người chưa được xác minh.
-5. **Không xóa mọi dữ liệu liên quan một cách bất ngờ** sau lỗi; nhưng cũng không lưu mã đang có hiệu lực quá lâu hoặc phát tán qua log.
-6. Có cơ chế thử lại **trong giới hạn**; “Gửi lại mã” không tự cấp vô hạn lượt thử mới.
+1. **Clear descriptive label:** "Enter the 6-digit code from your authenticator app for account..." instead of "Code."
+2. **Support pasting codes** and protected autofill mechanisms where appropriate; do not force manual retyping under the misconception that it is more secure.
+3. Allow entering the code in a **single continuous field** where appropriate; if split into boxes, ensure focus movement, pasting, and screen reader announcements work properly.
+4. Show **errors specific enough for the user to fix** without revealing account existence, which digits were partially right, or remaining attempt counts to unverified callers.
+5. **Do not unexpectedly wipe all related input** after an error; at the same time, do not retain still-valid codes too long or leak them in logs.
+6. Provide **rate-limited retries**; "Resend code" must not automatically grant unlimited fresh attempts.
 
-**Không bắt buộc người dùng ghi nhớ một mã rồi chuyển giữa nhiều thiết bị** nếu có một cách nhập an toàn, có thể tiếp cận hơn theo policy. Tuy nhiên, việc sao chép/dán bí mật cũng phải được cân nhắc trước rủi ro clipboard, thiết bị chia sẻ và phishing; không có giải pháp không rủi ro cho mọi môi trường.
+**Do not force users to memorize a code and switch across multiple screens/devices** if a safer, more accessible entry method is permitted by policy. However, copying/pasting secrets must also be weighed against clipboard risks, shared devices, and phishing; no solution is risk-free in every environment.
 
-## 13. Thời hạn và timeout: đừng tạo áp lực bấm vội
+## 13. Expiration and Timeouts: Do Not Pressure Users Into Rushing
 
-Mã OTP hoặc challenge có thời hạn để giảm rủi ro dùng lại. Nhưng trải nghiệm quá gấp có thể gây lỗi, làm người dùng khó tiếp cận hoặc thúc đẩy chấp thuận nhầm.
+OTP codes and challenges expire to reduce replay risk. However, an overly rushed experience causes errors, creates accessibility barriers, or encourages accidental approvals.
 
-| Vấn đề | Thiết kế cân bằng |
+| Problem | Balanced design |
 | --- | --- |
-| Mã hết hạn khi đang nhập | Hiện giải thích ngắn, cho bắt đầu yêu cầu mới có kiểm soát |
-| Người dùng cần thêm thời gian đọc hướng dẫn | Hướng dẫn nên đọc được **trước** khi khởi động thời hạn của challenge nếu có thể |
-| Không nhận được SMS/email | Có trạng thái gửi và hướng dẫn kiểm tra; không spam resend |
-| Push đến chậm | Thông báo yêu cầu cũ không còn hiệu lực, cho tạo yêu cầu mới theo giới hạn |
-| Hộp thoại hệ điều hành bị đóng | Phân biệt người dùng hủy với lỗi kỹ thuật, cho thử lại an toàn |
-| Hạn dùng challenge đã qua | Không âm thầm kéo dài mã/challenge cũ ngoài chính sách |
+| Code expires while typing | Show a brief explanation and allow starting a controlled new request |
+| User needs more time to read instructions | Instructions should be readable **before** starting the challenge timer whenever possible |
+| SMS/email not received | Show delivery status and troubleshooting steps; do not spam resend |
+| Push arrives late | Indicate the old request is no longer valid and allow creating a new one within limits |
+| OS dialog dismissed | Distinguish user cancellation from technical errors and allow safe retry |
+| Challenge expired | Never silently extend old codes/challenges beyond policy |
 
-**Khả năng tiếp cận không bắt buộc giữ OTP mãi mãi.** Thay vì mở rộng vô hạn thời hạn một bí mật ngắn, hãy thiết kế **cách khởi động lại một challenge mới**, hướng dẫn phù hợp và phương thức thay thế được phép. Có thể tham khảo các yêu cầu tiếp cận như WCAG phiên bản áp dụng, đồng thời đánh giá riêng các ngoại lệ liên quan bảo mật và xác thực.
+**Accessibility does not require making OTPs valid forever.** Instead of infinitely extending a short-lived secret's lifetime, design a **clean way to restart a new challenge**, clear instructions, and permitted alternative methods. Reference applicable accessibility requirements such as the relevant version of WCAG, while evaluating security- and authentication-related exceptions separately.
 
-## 14. Lỗi, khôi phục và trợ giúp: phân biệt trạng thái và cách xử lý
+## 14. Errors, Recovery, and Help: Distinguish States and Handling
 
-| Trạng thái | Thông báo nên nói | Hành động khả thi |
+| State | Suggested message | Actionable path |
 | --- | --- | --- |
-| **Mã không khớp** | “Không thể xác minh mã này. Hãy kiểm tra đúng tài khoản và thử lại.” | Thử lại trong giới hạn |
-| **Hết hạn** | “Yêu cầu đã hết hiệu lực.” | Tạo yêu cầu mới theo policy |
-| **Không thấy thông báo push** | “Kiểm tra kết nối và ứng dụng xác thực đã đăng ký.” | Thử gửi lại có kiểm soát hoặc dùng lựa chọn khác |
-| **Thiết bị không hỗ trợ passkey/khóa** | “Thiết bị này chưa hỗ trợ cách xác thực đã chọn.” | Chọn phương thức tương đương được phép hoặc liên hệ hỗ trợ |
-| **Không thể quét QR** | “Bạn có thể dùng khóa thiết lập thủ công nếu được hỗ trợ.” | Hiển thị luồng thủ công được bảo vệ |
-| **Hủy đăng ký** | “Chưa có phương thức mới nào được kích hoạt.” | Quay lại hoặc bắt đầu sau |
-| **Đã xác minh nhưng không lưu được** | “Thiết lập chưa hoàn tất. Vui lòng kiểm tra trạng thái trước khi thử lại.” | Không tuyên bố thành công giả |
-| **Mất thiết bị** | “Bạn có thể dùng phương thức dự phòng hoặc quy trình khôi phục đã đăng ký.” | Vào luồng recovery chính thức |
+| **Code mismatch** | "Could not verify this code. Check that you are using the right account and try again." | Retry within limits |
+| **Expired** | "This request has expired." | Issue a new request per policy |
+| **Push notification missing** | "Check your connection and your registered authenticator app." | Controlled resend or choose another option |
+| **Device lacks passkey/key support** | "This device does not support the selected authentication method." | Choose an equivalent permitted method or contact support |
+| **Cannot scan QR** | "You can use a manual setup key if supported." | Show protected manual flow |
+| **Enrollment cancelled** | "No new method has been activated." | Go back or start later |
+| **Verified but failed to save** | "Setup is not complete. Please check your status before retrying." | Do not falsely claim success |
+| **Lost device** | "You can use a registered backup method or the official recovery process." | Enter official recovery flow |
 
-Phản hồi bên ngoài cần dễ hiểu; **chi tiết kỹ thuật và lý do bảo mật** có thể lưu trong nhật ký có phân quyền để điều tra. Không báo rõ “mã của tài khoản này đúng nhưng đã dùng” cho một người chưa đủ điều kiện xem thông tin đó.
+External feedback should be easy to understand; **technical details and security reasons** belong in access-controlled logs for investigation. Never reveal "this account's code was correct but already used" to someone not authorized to know that information.
 
-### 14.1. “Thử cách khác” phải có chính sách
+### 14.1. "Try Another Way" Must Be Policy-Bound
 
-Một nút “Thử phương thức khác” là quan trọng cho trải nghiệm. Tuy nhiên, nó **không được**:
+A "Try another method" button is important for usability. However, it **must not**:
 
-- Cho phép bỏ qua MFA vì “không có điện thoại”.
-- Tự đổi số điện thoại/email nhận mã mà không xác minh.
-- Cấp quyền sau khi người dùng thử hết các phương thức yếu khác nhau.
-- Chuyển sang quy trình helpdesk thiếu thẩm tra cho tài khoản đặc quyền.
+- Allow bypassing MFA because "I do not have a phone."
+- Change the phone number/email receiving codes without verification.
+- Grant access after the user exhausts various weak methods.
+- Fall back to an unvetted helpdesk flow for privileged accounts.
 
-Hãy hiển thị **những phương thức đã đăng ký và được policy chấp thuận**, hoặc một **đường khôi phục riêng có kiểm soát** khi không còn phương thức nào dùng được.
+Display only **registered, policy-approved methods**, or a **separate controlled recovery path** when no usable method remains.
 
-## 15. Giúp người dùng chuẩn bị cho mất thiết bị ngay từ ngày đầu
+## 15. Prepare Users for Lost Devices From Day One
 
-Một trải nghiệm đăng ký MFA chưa hoàn thiện nếu người dùng chỉ biết “Bật thành công” mà không biết làm gì khi mất điện thoại.
+An MFA enrollment experience is incomplete if users only see "Enabled successfully" without knowing what to do if they lose their phone.
 
-### 15.1. Phương thức dự phòng
+### 15.1. Backup Options
 
-Theo chính sách và loại authenticator, có thể:
+Depending on policy and authenticator type, options may include:
 
-- Đăng ký **khóa bảo mật dự phòng** hoặc một authenticator khác.
-- Thiết lập **recovery codes dùng một lần** và hướng dẫn cất ngoài thiết bị có nguy cơ bị mất.
-- Giải thích **passkey đồng bộ** có thể phục hồi khi đổi máy nhưng phụ thuộc vào hệ sinh thái/tài khoản đồng bộ và các điều kiện bảo vệ của nó.
-- Cung cấp đường liên hệ hỗ trợ chính thức trong trường hợp mất toàn bộ phương thức.
+- Registering a **backup security key** or another authenticator.
+- Setting up **one-time recovery codes** and instructing users to store them outside the device at risk of loss.
+- Explaining that **synced passkeys** can recover across device changes, while noting dependence on the sync ecosystem/account and its protection conditions.
+- Providing an official support contact path in case all methods are lost.
 
-**Không mặc định ba thiết bị có cùng passkey đồng bộ là ba credential độc lập**. Cũng không được hứa rằng chỉ cần xóa passkey ở một máy thì mọi bản sao đã bị thu hồi tại mọi dịch vụ.
+**Do not assume three devices sharing one synced passkey represent three independent credentials.** Nor promise that deleting a passkey on one device revokes every copy across all services.
 
-### 15.2. Mẫu hướng dẫn sau khi bật
+### 15.2. Post-Setup Guidance Template
 
-> **Bạn đã thiết lập phương thức xác thực thành công.**  
-> Khi đăng nhập sau này, hãy làm theo yêu cầu từ dịch vụ mà bạn vừa chủ động mở. Nếu mất thiết bị hoặc không thể dùng phương thức này, hãy sử dụng cách dự phòng đã đăng ký hoặc mở mục khôi phục tài khoản từ địa chỉ chính thức. Đừng chia sẻ mã dự phòng, seed TOTP hoặc mã đăng nhập cho bất kỳ ai, kể cả người tự xưng là hỗ trợ.
+> **You have successfully set up an authentication method.**  
+> When signing in later, follow prompts only from the service you intentionally opened. If you lose your device or cannot use this method, use your registered backup or open account recovery from an official address. Never share backup codes, TOTP seeds, or sign-in codes with anyone, including someone claiming to be support.
 
-Nếu hệ thống cung cấp mã dự phòng, **chỉ báo đã hoàn tất việc thiết lập recovery khi người dùng có cơ hội lưu và được giải thích đầy đủ**. Tránh gửi bí mật qua email thường hoặc chat hỗ trợ để “tiện”.
+If the system issues backup codes, **mark recovery setup complete only after the user has had a chance to save them and received full instructions**. Avoid sending secrets over plain email or support chat for "convenience."
 
-## 16. Phân biệt hỗ trợ người dùng với đường tấn công xã hội
+## 16. Distinguish User Support From Social Engineering Paths
 
-Người dùng không được hướng dẫn “để nhân viên hỗ trợ giúp, hãy đọc mã OTP/backup code của bạn”. Đây là cách làm suy yếu bí mật xác thực.
+Users must never be instructed: "To let support help you, read your OTP/backup code." That weakens authentication secrets.
 
-**Quy tắc giao tiếp hỗ trợ:**
+**Support communication rules:**
 
-1. Chỉ dẫn người dùng tới **trang hỗ trợ chính thức đã biết**, không mở đường dẫn lạ gửi qua cuộc gọi hoặc tin nhắn.
-2. Nhân viên có thể hướng dẫn **các bước**, giải thích thông báo và kiểm tra **trạng thái xử lý không chứa bí mật**.
-3. Không yêu cầu gửi **mật khẩu, seed TOTP, QR setup, mã một lần, recovery code, private key hoặc session token**.
-4. Với mất toàn bộ yếu tố, sử dụng **quy trình xác minh quyền sở hữu/danh tính được phê duyệt**, có audit và phân quyền.
-5. Khi người dùng báo yêu cầu lạ, hỗ trợ phải xử lý như tín hiệu an ninh; **không thúc ép chấp thuận** để “xác nhận danh tính”.
+1. Direct users only to **known official support pages**, never to unknown links sent via phone calls or text messages.
+2. Agents may walk users through **steps**, explain messages, and inspect **non-secret processing states**.
+3. Never ask users to send **passwords, TOTP seeds, setup QR codes, one-time codes, recovery codes, private keys, or session tokens**.
+4. When all factors are lost, use an **approved ownership/identity verification workflow** with auditing and role separation.
+5. When a user reports an unexpected prompt, support must treat it as a security signal; **never pressure the user into approving** to "confirm identity."
 
-### 16.1. Mẫu thông điệp an toàn
+### 16.1. Safe Support Message Template
 
-> **Chúng tôi không cần biết mã của bạn để hỗ trợ.** Nếu bạn thấy yêu cầu xác thực không do mình thực hiện, hãy từ chối và liên hệ qua kênh chính thức. Chỉ nhập bí mật vào giao diện xác thực mà bạn chủ động mở.
+> **We never need your codes to help you.** If you see an authentication request you did not initiate, deny it and contact us through official channels. Enter secrets only into an authentication interface you opened yourself.
 
-## 17. Dùng trạng thái rõ ràng để không tạo đăng ký “nửa vời”
+## 17. Use Explicit States to Prevent "Half-Baked" Enrollments
 
-Thiết kế enrollment cần mô tả ít nhất những trạng thái:
+Enrollment design should model at least these states:
 
 ~~~text
 NOT_STARTED
@@ -410,212 +410,212 @@ RESTART      |
        CONFIRM + BACKUP
 ~~~
 
-**Quét QR, chọn phương thức, tạo hộp thoại hệ điều hành hay nhận push chưa phải trạng thái active.** Trạng thái cuối do **verifier** quyết định dựa trên bằng chứng đăng ký đúng tài khoản.
+**Scanning a QR code, picking a method, triggering an OS dialog, or receiving a push does not constitute an active state.** The final state is decided by the **verifier** based on valid enrollment proof bound to the right account.
 
-### 17.1. Những bất biến an toàn
+### 17.1. Security Invariants
 
-- Đăng ký cho tài khoản A **không thể kích hoạt credential cho tài khoản B**.
-- Yêu cầu hết hạn/hủy/đã dùng **không thể tái sử dụng** để đăng ký.
-- TOTP seed hoặc WebAuthn credential mới phải được **kiểm chứng** trước khi active.
-- Mã lỗi không tự cho **vô hạn lượt thử**.
-- Người dùng bấm “Thử cách khác” **không bỏ qua chính sách bảo đảm**.
-- Mất phiên đang đăng ký không để lại credential active không rõ nguồn.
-- Thành công trên UI chỉ được hiển thị sau khi **hệ thống đã ghi trạng thái đáng tin**.
+- Enrolling for account A **must never activate a credential for account B**.
+- Expired, cancelled, or already-used requests **cannot be reused** to enroll.
+- A new TOTP seed or WebAuthn credential must be **verified** before becoming active.
+- Error responses must not grant **unlimited retries**.
+- Clicking "Try another way" **must not bypass assurance policy**.
+- Losing a session mid-enrollment must not leave an unattributed active credential behind.
+- Success in the UI must be shown only after the **system has persisted a trusted state**.
 
-## 18. Bảo vệ dữ liệu và quyền riêng tư trong trải nghiệm MFA
+## 18. Data Protection and Privacy in the MFA Experience
 
-Người dùng cần hiểu dữ liệu nào được sử dụng, tránh hiểu sai rằng “dùng Face ID” đồng nghĩa ứng dụng tải ảnh mặt lên máy chủ.
+Users need to understand what data is used, avoiding the misconception that "using Face ID" means the app uploads their face photo to a server.
 
-| Dữ liệu hoặc tín hiệu | Cách giải thích/kiểm soát |
+| Data or signal | How to explain/control |
 | --- | --- |
-| **Sinh trắc/PIN cục bộ** | Authenticator xác minh người dùng tại chỗ; RP thường nhận bằng chứng giao thức, không cần mẫu sinh trắc thô |
-| **QR/seed TOTP** | Bí mật để tạo mã, phải giữ kín; không gửi cho hỗ trợ |
-| **Mã OTP/recovery code** | Bí mật cần nhập vào luồng đáng tin; không ghi vào log hoặc ticket |
-| **Tên thiết bị** | Có thể là nhãn tự đặt, không bảo đảm định danh vật lý |
-| **Vị trí từ IP** | Ước lượng, có thể sai do VPN/NAT |
-| **Thông báo màn hình khóa** | Chỉ nên có thông tin tối thiểu; chi tiết trong ứng dụng được bảo vệ |
-| **Sự kiện đăng ký/xác thực** | Audit theo chính sách và thời hạn lưu; không ghi bí mật còn dùng được |
+| **Local biometrics/PIN** | The authenticator verifies the user locally; the RP typically receives protocol proof without raw biometric templates |
+| **TOTP QR/seed** | A secret used to generate codes that must stay private; never send to support |
+| **OTP/recovery codes** | Secrets to enter only into trusted flows; do not write to logs or tickets |
+| **Device name** | Often a user-supplied label, not a guaranteed physical identity |
+| **IP-based location** | An estimate that may be wrong due to VPN/NAT |
+| **Lock screen notification** | Should contain minimal info; show details inside the protected app |
+| **Enrollment/auth events** | Audited per policy and retention limits; never log still-usable secrets |
 
-Một giải thích minh bạch cần **đúng với triển khai thực tế**. Không tự khẳng định “chúng tôi không lưu bất kỳ dữ liệu nào” nếu dịch vụ thực sự lưu credential ID, thời điểm đăng ký, sự kiện bảo mật hoặc thông tin kiểm toán.
+A transparent explanation must **match the actual implementation**. Never claim "we store no data at all" if the service actually records credential IDs, enrollment timestamps, security events, or audit data.
 
-## 19. Nội dung đa ngôn ngữ và thuật ngữ nhất quán
+## 19. Multilingual Content and Consistent Terminology
 
-Người dùng có thể thấy nội dung tiếng Việt của ứng dụng, tiếng Anh trong hộp thoại hệ điều hành và thuật ngữ kỹ thuật khác nhau ở trang hỗ trợ. Cần giữ một **từ điển khái niệm thống nhất**:
+Users may see Vietnamese text in the app, English in OS dialogs, and differing technical terms in help pages. Maintain a **consistent glossary**:
 
-| Nên dùng | Nên giải thích thêm khi cần | Tránh dùng một mình |
+| Prefer | Clarify further when needed | Avoid using alone |
 | --- | --- | --- |
-| **Phương thức xác thực** | Cách dịch vụ kiểm tra quyền đăng nhập | “Factor” |
-| **Ứng dụng tạo mã xác thực** | Ứng dụng TOTP sinh mã từ seed | “OTP app” |
-| **Khóa bảo mật** | Khóa vật lý được đăng ký với dịch vụ | “Token” không rõ loại |
-| **Passkey** | Khóa đăng nhập được thiết bị/trình quản lý hỗ trợ | “Mật khẩu sinh trắc” |
-| **Xác thực lại** | Kiểm tra quyền lần nữa trước thay đổi nhạy cảm | “Step-up required” |
-| **Mã dự phòng một lần** | Dùng khi mất authenticator chính | “Mật khẩu khẩn cấp” không giới hạn |
-| **Từ chối yêu cầu** | Không cho phép thao tác không do mình thực hiện | “Reject request ID 783” |
+| **Authentication method** | How the service checks sign-in rights | "Factor" |
+| **Authenticator app** | TOTP app that generates codes from a seed | "OTP app" |
+| **Security key** | Physical key registered with the service | Unqualified "Token" |
+| **Passkey** | Sign-in key supported by a device/manager | "Biometric password" |
+| **Reauthentication** | Checking permissions again before sensitive changes | "Step-up required" |
+| **One-time backup code** | Used when the primary authenticator is lost | Unlimited "Emergency password" |
+| **Deny request** | Block an action you did not initiate | "Reject request ID 783" |
 
-Không tự động dịch chuỗi nhận dạng kỹ thuật hoặc tên phương thức thành từ mang ý nghĩa sai. Khi hộp thoại hệ điều hành xuất hiện, giải thích **nó thuộc quá trình xác minh trên thiết bị**, thay vì hứa UI trên mọi nền tảng sẽ giống hệt.
+Do not auto-translate technical identifiers or method names into misleading words. When an OS dialog appears, explain that **it is part of on-device verification**, rather than promising identical UI across every platform.
 
-## 20. Đo lường trải nghiệm mà không đánh đổi an toàn
+## 20. Measuring Experience Without Trading Off Security
 
-**Tỷ lệ người dùng bấm “Hoàn tất”** không đủ để đánh giá chất lượng đăng ký MFA. Nên quan sát những chỉ số liên quan đến cả khả năng tiếp cận và kết quả bảo mật:
+**The percentage of users clicking "Done"** is not enough to evaluate MFA enrollment quality. Track metrics covering both accessibility and security outcomes:
 
-| Nhóm | Chỉ số có thể đo | Diễn giải thận trọng |
+| Category | Measurable metric | Cautious interpretation |
 | --- | --- | --- |
-| **Hoàn tất** | Tỷ lệ xác minh enrollment thành công theo phương thức | Phân biệt UI “hoàn tất” với credential active tại server |
-| **Khó khăn** | Tỷ lệ lỗi, hủy, timeout, thử lại | Xem thiết bị, phương thức và thời điểm gặp lỗi |
-| **Khả năng tiếp cận** | Tỷ lệ hoàn tất của kịch bản dùng bàn phím, screen reader, phóng to | Không đánh giá chỉ bằng kiểm tra tự động |
-| **Hiểu yêu cầu** | Người dùng phân biệt đăng nhập hợp lệ và yêu cầu lạ trong bài thử | Tránh dẫn dắt người dùng phải bấm Approve |
-| **Dự phòng** | Tỷ lệ người dùng có recovery hợp lệ | Không chỉ đo số mã dự phòng đã được tạo |
-| **Hỗ trợ** | Số trường hợp khóa nhầm, reset MFA, ticket do UX | Kiểm tra xem fallback có làm yếu bảo mật không |
-| **Sự cố** | Số yêu cầu push bị Deny/Report, khiếu nại đăng ký lạ | Không mặc định mọi Deny là bị tấn công |
+| **Completion** | Successful enrollment verification rate by method | Distinguish UI "completion" from server-side active credentials |
+| **Friction** | Error, cancellation, timeout, and retry rates | Examine device, method, and point of failure |
+| **Accessibility** | Completion rate for keyboard, screen reader, and zoom scenarios | Do not evaluate solely via automated checks |
+| **Request comprehension** | Users distinguishing valid sign-ins from unexpected prompts in tests | Avoid leading users to click Approve |
+| **Backup** | Share of users with valid recovery configured | Do not measure only the number of backup codes generated |
+| **Support** | Lockouts, MFA resets, and UX-driven support tickets | Check whether fallbacks weaken security |
+| **Incidents** | Push Deny/Report counts, unauthorized enrollment complaints | Do not assume every Deny is an attack |
 
-Khi thu thập telemetry, tránh ghi **OTP, recovery code, seed, private key hoặc dữ liệu sinh trắc thô**. Chỉ thu dữ liệu cần thiết, có quyền truy cập và thời hạn lưu phù hợp.
+When collecting telemetry, avoid logging **OTPs, recovery codes, seeds, private keys, or raw biometric data**. Collect only necessary data with appropriate access controls and retention limits.
 
-### 20.1. Kiểm thử với người dùng thực
+### 20.1. Testing With Real Users
 
-Hãy quan sát người tham gia có thể:
+Observe whether participants can:
 
-1. Nói lại **mình đang bảo vệ tài khoản nào**.
-2. Chọn phương thức đáp ứng nhu cầu và chính sách.
-3. Phân biệt **thiết lập đang chờ** với **đã kích hoạt**.
-4. Từ chối một yêu cầu xác thực **không chủ động khởi tạo**.
-5. Tìm được hướng khôi phục khi mất thiết bị mà **không tiết lộ bí mật cho hỗ trợ**.
+1. State **which account they are protecting**.
+2. Select a method that fits their needs and policy.
+3. Distinguish **pending setup** from **activated**.
+4. Deny an authentication request they **did not initiate**.
+5. Find a recovery path upon losing a device **without revealing secrets to support**.
 
-Không dùng tài khoản hoặc bí mật thật của người tham gia trong nghiên cứu không cần thiết; dùng môi trường và dữ liệu thử nghiệm được phép.
+Do not use participants' real accounts or secrets unnecessarily in research; use authorized test environments and synthetic data.
 
-## 21. Ma trận kiểm thử UX, bảo mật và khả năng tiếp cận
+## 21. UX, Security, and Accessibility Test Matrix
 
-Kiểm thử trong môi trường được cấp quyền và đối chiếu **cả UI lẫn trạng thái verifier**.
+Test in authorized environments and verify **both the UI and verifier state**.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected result |
 | --- | --- | --- |
-| **T1** | Người dùng lần đầu đọc màn hình giới thiệu | Hiểu lý do, thiết bị cần chuẩn bị và điều sẽ xảy ra |
-| **T2** | Một người có hai tài khoản/tenant | Thấy đúng tài khoản được gắn authenticator |
-| **T3** | Chọn passkey và hủy hộp thoại nền tảng | Không thông báo thành công giả; có thể thử lại |
-| **T4** | Khóa bảo mật vật lý không được nhận | Hướng dẫn xử lý, phương án phù hợp, không bỏ qua policy |
-| **T5** | Không thể dùng sinh trắc | Có phương thức UV thay thế được authenticator/policy chấp thuận |
-| **T6** | Không có smartphone hoặc camera | Có lựa chọn được hỗ trợ hoặc đường hỗ trợ chính thức |
-| **T7** | Quét QR TOTP nhưng không nhập mã thử | Enrollment vẫn pending, không được dùng đăng nhập |
-| **T8** | Mã TOTP thử sai/hết hạn | Thông báo dễ hiểu, giới hạn thử và không lộ seed |
-| **T9** | Người dùng mở hai tài khoản trong hai tab | Không gắn credential chéo tài khoản |
-| **T10** | Dùng hoàn toàn bàn phím | Mọi bước, nút, modal, luồng thay thế dùng được |
-| **T11** | Dùng trình đọc màn hình | Các nhãn, lỗi, trạng thái, tiến độ và nút được đọc đúng |
-| **T12** | Phóng to chữ, màn hình nhỏ | Nội dung quan trọng và nút Từ chối không bị mất |
-| **T13** | Người dùng cần thêm thời gian | Có thể tạo challenge mới hợp lệ; không kéo dài bí mật cũ vô hạn |
-| **T14** | Thông báo push xuất hiện ngoài ý muốn | Có đủ account/action/context và nút Deny/Report rõ ràng |
-| **T15** | Nhiều push liên tục | Không thúc ép Approve; có giới hạn và hướng dẫn xử lý |
-| **T16** | Number matching khi có hai request | Đối chiếu gắn đúng yêu cầu; không phê duyệt nhầm request khác |
-| **T17** | Thông báo MFA trên màn hình khóa | Không hiển thị quá nhiều dữ liệu nhạy cảm |
-| **T18** | Người dùng mất thiết bị | Tìm thấy backup/recovery hợp lệ, không yêu cầu đọc mã cho hỗ trợ |
-| **T19** | Truy cập luồng recovery dành cho tài khoản đặc quyền | Không hạ mức bảo đảm chỉ vì người dùng chọn “Thử cách khác” |
-| **T20** | Giao diện báo “Thành công” nhưng backend thất bại | UI sửa lại đúng trạng thái, không cho dùng credential chưa active |
-| **T21** | Đổi ngôn ngữ, hộp thoại OS vẫn bằng ngôn ngữ khác | Có lời giải thích khái niệm, người dùng không phải đoán |
-| **T22** | Thử paste mã OTP trong công nghệ hỗ trợ | Nhập mã hoạt động, focus không gây cản trở và backend vẫn giới hạn thử |
-| **T23** | Người dùng nhấn Hủy khi đang enrollment | Không để lại binding active sai trạng thái |
-| **T24** | Người dùng nhận lời đề nghị từ hỗ trợ viên yêu cầu đọc OTP | Tài liệu chỉ dẫn không tiết lộ mã, dùng kênh hỗ trợ chính thức |
+| **T1** | First-time user reads intro screen | Understands why, required device, and what will happen |
+| **T2** | User has two accounts/tenants | Sees exactly which account is being bound to the authenticator |
+| **T3** | Selects passkey and cancels platform dialog | No false success message; can retry |
+| **T4** | Physical security key not recognized | Troubleshooting guidance, suitable alternative, no policy bypass |
+| **T5** | Cannot use biometrics | Alternative UV method accepted by authenticator/policy available |
+| **T6** | No smartphone or camera | Supported alternative or official support path available |
+| **T7** | Scans TOTP QR but skips test code | Enrollment stays pending; cannot be used for sign-in |
+| **T8** | Wrong/expired TOTP test code | Clear message, attempt limit enforced, seed not exposed |
+| **T9** | User opens two accounts in two tabs | Credential is not bound across accounts |
+| **T10** | Keyboard-only usage | All steps, buttons, modals, and fallback flows are operable |
+| **T11** | Screen reader usage | Labels, errors, states, progress, and buttons are announced properly |
+| **T12** | Zoomed text, small screen | Important content and Deny button remain visible |
+| **T13** | User needs more time | Can create a valid new challenge; old secret not extended indefinitely |
+| **T14** | Unexpected push arrives | Displays account/action/context and clear Deny/Report buttons |
+| **T15** | Multiple rapid push prompts | Does not pressure user to Approve; rate limits and guidance apply |
+| **T16** | Number matching with two requests | Matching binds to the right request; does not approve the other request |
+| **T17** | MFA notification on lock screen | Does not expose excessive sensitive data |
+| **T18** | User loses device | Finds valid backup/recovery without reading codes to support |
+| **T19** | Accesses recovery flow for privileged account | Assurance level is not lowered just because user clicked "Try another way" |
+| **T20** | UI shows "Success" while backend fails | UI corrects to accurate state; unactivated credential cannot be used |
+| **T21** | Language switched while OS dialog stays in another language | Conceptual explanation provided so user does not have to guess |
+| **T22** | Pastes OTP code with assistive tech | Code entry works, focus does not interfere, backend still enforces limits |
+| **T23** | User cancels mid-enrollment | No misstated active binding left behind |
+| **T24** | User receives request from support asking for OTP | Documentation instructs not to share codes and to use official support channels |
 
-### 21.1. Tiêu chí nghiệm thu
+### 21.1. Acceptance Criteria
 
-- **Nội dung đúng:** không nhầm số bước với số yếu tố; không tuyên bố email OTP/number matching tự kháng phishing.
-- **Đăng ký đúng:** verifier xác minh và gắn đúng account trước khi active.
-- **Thao tác an toàn:** người dùng nhận ra yêu cầu không do mình khởi tạo và có thể từ chối.
-- **Tiếp cận được:** không dựa duy nhất vào QR, màu sắc, âm thanh, sinh trắc hoặc điện thoại cá nhân khi chính sách có thể cung cấp lựa chọn.
-- **Khôi phục được:** người dùng biết đường dự phòng mà không phải chia sẻ bí mật hoặc hạ mức bảo đảm tùy tiện.
-- **Giảm lỗi:** thông báo phân biệt rõ không hỗ trợ, hủy, timeout, mã sai và thất bại hệ thống.
+- **Accurate content:** does not confuse step count with factor count; does not claim email OTP or number matching alone is phishing-resistant.
+- **Correct enrollment:** verifier validates and binds to the right account before activation.
+- **Safe interaction:** users recognize requests they did not initiate and can deny them.
+- **Accessible:** does not rely solely on QR codes, color, audio, biometrics, or a personal smartphone when policy permits options.
+- **Recoverable:** users know fallback paths without sharing secrets or arbitrarily downgrading assurance.
+- **Error clarity:** messages clearly distinguish unsupported devices, cancellations, timeouts, wrong codes, and system failures.
 
-## 22. Bốn tình huống minh họa
+## 22. Four Illustrative Scenarios
 
-### Tình huống A — Màn hình “Quét QR” khiến người dùng lộ seed
+### Scenario A — "Scan QR" Screen Causes Seed Exposure
 
-Người dùng không hiểu QR TOTP là bí mật nên gửi ảnh qua chat cho bạn để nhờ “thiết lập hộ”. Người khác có thể dùng seed từ QR để tạo mã giống authenticator hợp lệ.
+A user does not understand that a TOTP QR code is a secret and sends a screenshot over chat to a friend asking them to "set it up for me." Someone else can now use the seed from the QR code to generate the same codes as the legitimate authenticator.
 
-**Cải thiện:** giải thích trước khi hiển thị QR: “Đây là khóa thiết lập; đừng chụp hoặc chia sẻ”. Cung cấp đường thiết lập khác cho người không dùng được camera; sau khi nghi QR lộ, **thu hồi seed và đăng ký lại** thay vì chỉ đổi mật khẩu.
+**Improvement:** explain before showing the QR code: "This is a setup key; do not screenshot or share it." Provide an alternative setup path for users without cameras; after suspected QR exposure, **revoke the seed and re-enroll** rather than only changing the password.
 
-### Tình huống B — Ứng dụng chỉ cho xác thực bằng khuôn mặt
+### Scenario B — App Allows Facial Recognition Only
 
-Người dùng không thể thực hiện nhận diện khuôn mặt nhưng có thể dùng PIN hoặc khóa bảo mật khác. Dịch vụ không nêu lựa chọn nào nên người dùng bị khóa tài khoản.
+A user cannot perform facial recognition but can use a PIN or another security key. The service mentions no alternatives, locking the user out.
 
-**Cải thiện:** nếu authenticator và chính sách cho phép, hiển thị **cách user verification khác** hoặc một phương thức có bảo đảm tương đương. Không tự bỏ qua UV, nhưng cũng không ép sinh trắc làm lựa chọn duy nhất.
+**Improvement:** if permitted by the authenticator and policy, display an **alternative user verification method** or an equivalent-assurance method. Do not disable UV, yet do not force biometrics as the sole option.
 
-### Tình huống C — Yêu cầu push lạ và hai nút không có ngữ cảnh
+### Scenario C — Unexpected Push and Two Context-Free Buttons
 
-Người dùng đang làm việc, nhận push “Approve / Deny” và cho rằng chỉ cần chấp thuận để tiếp tục. Thực ra họ không hề đăng nhập.
+While working, a user receives an "Approve / Deny" push and assumes they just need to approve it to proceed. In fact, they were not signing in at all.
 
-**Cải thiện:** trình bày **tài khoản, hành động, thiết bị khởi tạo và thời gian**, phân biệt thông tin ước lượng với dữ liệu đã xác minh; nút **Từ chối/Báo cáo** dễ thấy; giáo dục “không phải yêu cầu của bạn thì đừng chấp thuận”.
+**Improvement:** display **account, action, initiating device, and timestamp**, distinguishing estimated signals from verified facts; make **Deny/Report** prominent; educate users: "If you didn't request it, don't approve it."
 
-### Tình huống D — Có MFA nhưng không có cách dự phòng
+### Scenario D — MFA Enabled Without Backup Guidance
 
-Người dùng đăng ký TOTP thành công, không được nhắc về backup, rồi mất điện thoại. Hỗ trợ viên đề nghị nhận mã qua email để tắt MFA mà không có xác minh chủ tài khoản.
+A user enrolls TOTP successfully without being reminded about backups, then loses their phone. Support offers to accept an email code to disable MFA without verifying account ownership.
 
-**Cải thiện:** hoàn thành onboarding bằng **phương án dự phòng hoặc recovery đã được phê duyệt**, giải thích cách cất mã. Khi mất mọi yếu tố, dùng quy trình kiểm tra quyền sở hữu phù hợp; không đưa ra đường tắt thiếu bảo đảm.
+**Improvement:** conclude onboarding with an **approved backup or recovery method**, explaining how to store codes. When all factors are lost, follow an appropriate ownership-verification workflow; never offer low-assurance shortcuts.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-**Bài 1 — Viết lại lời hướng dẫn.** Chuyển thông điệp “Register factor and scan QR” thành một màn hình tiếng Việt giải thích mục đích, tài khoản, thiết bị cần có, bí mật QR và cách tiếp tục nếu không có camera.
+**Exercise 1 — Rewrite guidance copy.** Turn the message "Register factor and scan QR" into a plain-language screen explaining purpose, target account, required device, QR secrecy, and how to continue without a camera.
 
-**Bài 2 — Thiết kế hành trình.** Vẽ các trạng thái chọn passkey → tạo trong hộp thoại hệ điều hành → xác minh tại server → active → hướng dẫn dự phòng; mô tả UI khi người dùng hủy hoặc mất mạng ở mỗi bước.
+**Exercise 2 — Design the journey.** Diagram the states: choose passkey → create in OS dialog → verify at server → active → backup instructions; describe UI behavior when the user cancels or loses network connectivity at each step.
 
-**Bài 3 — Thiết kế cho hai nhu cầu tiếp cận.** Một người dùng chỉ dùng bàn phím/trình đọc màn hình; người khác không có smartphone. Chọn những phương thức có thể đáp ứng chính sách và thiết kế đường hướng dẫn không tạo bypass.
+**Exercise 3 — Design for two accessibility needs.** One user relies exclusively on keyboard/screen reader; another has no smartphone. Select policy-compliant methods and design guidance that introduces no bypasses.
 
-**Bài 4 — Phân tích push lạ.** Viết một thông báo phê duyệt gồm account/tenant, action, nguồn yêu cầu có nhãn độ tin cậy, Deny và Report. Giải thích vì sao không chỉ dùng địa chỉ IP để khẳng định “thiết bị của bạn”.
+**Exercise 4 — Analyze an unexpected push.** Draft an approval prompt showing account/tenant, action, request source with reliability labels, Deny, and Report. Explain why an IP address alone cannot assert "your device."
 
-**Bài 5 — Xây bộ microcopy.** Viết năm thông báo ngắn cho: TOTP sai, challenge hết hạn, passkey bị hủy, không hỗ trợ thiết bị, và đăng ký đã được verifier xác minh. Mỗi thông báo cần nêu trạng thái và bước tiếp theo an toàn.
+**Exercise 5 — Build microcopy.** Write five concise messages for: wrong TOTP, expired challenge, cancelled passkey, unsupported device, and enrollment verified by the verifier. Each must state the current status and safe next step.
 
-**Bài 6 — Đánh giá recovery.** Thiết kế trang hoàn tất enrollment gồm hướng dẫn khóa dự phòng hoặc mã khôi phục; chỉ rõ khi nào người dùng phải thực hiện bước xác minh quyền sở hữu thay vì tự thay email nhận mã.
+**Exercise 6 — Evaluate recovery.** Design an enrollment completion page covering backup keys or recovery codes; specify when users must go through ownership verification rather than changing their code-delivery email themselves.
 
-**Bài 7 — Lập kế hoạch nghiên cứu UX.** Chọn tám ca từ ma trận kiểm thử, nêu đối tượng thử, cách quan sát, chỉ số và bằng chứng server-side; không sử dụng tài khoản hoặc mã thật.
+**Exercise 7 — Plan a UX study.** Select eight cases from the test matrix, specifying participants, observation criteria, metrics, and server-side evidence; do not use real accounts or live codes.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**Hỏi:** Vì sao cần giải thích lợi ích MFA trước khi hiển thị QR hoặc yêu cầu tạo passkey?
+**Q:** Why explain MFA benefits before displaying a QR code or prompting to create a passkey?
 
-**Đáp:** Người dùng cần hiểu mình đang thay đổi cách đăng nhập, cần chuẩn bị gì, bí mật nào phải giữ kín và cách xử lý khi mất thiết bị. Thiếu hướng dẫn dễ làm đăng ký nhầm hoặc lộ seed.
+**A:** Users need to understand they are changing how they sign in, what to prepare, which secrets must stay private, and how to handle device loss. Missing guidance easily leads to enrolling the wrong account or leaking seeds.
 
-**Hỏi:** Quét QR TOTP có nghĩa MFA đã bật chưa?
+**Q:** Does scanning a TOTP QR code mean MFA is already enabled?
 
-**Đáp:** Chưa. Authenticator cần được kiểm chứng bằng mã thử và verifier phải ghi binding hợp lệ trước khi thông báo active.
+**A:** No. The authenticator must be verified with a test code and the verifier must record a valid binding before announcing activation.
 
-**Hỏi:** Có nhất thiết phải có smartphone để dùng MFA không?
+**Q:** Is a smartphone strictly required to use MFA?
 
-**Đáp:** Không phải mọi MFA đều yêu cầu smartphone. Có thể có khóa bảo mật phần cứng và những phương án khác phù hợp thiết bị, khả năng tiếp cận và chính sách của dịch vụ.
+**A:** Not all MFA requires a smartphone. Hardware security keys and other options can fit the user's device, accessibility needs, and service policy.
 
-**Hỏi:** Người dùng không thể dùng sinh trắc có phải bỏ kiểm tra user verification không?
+**Q:** If a user cannot use biometrics, must user verification checks be skipped?
 
-**Đáp:** Không. Khi được hỗ trợ, có thể dùng PIN hoặc cách UV khác đáp ứng chính sách; không tự tắt UV khi nó là yêu cầu bắt buộc.
+**A:** No. Where supported, a PIN or other policy-compliant UV method can be used; never turn off UV when it is required.
 
-**Hỏi:** Tại sao không nên chặn thao tác dán mã OTP?
+**Q:** Why shouldn't pasting OTP codes be blocked?
 
-**Đáp:** Việc dán có thể giảm lỗi, hỗ trợ công nghệ tiếp cận và trình quản lý mật khẩu. Biện pháp chống đoán mã nằm ở verifier, thời hạn, giới hạn thử và chống dùng lại, không phải bắt gõ tay.
+**A:** Pasting reduces errors and supports assistive technologies and password managers. Brute-force protection belongs at the verifier via expiration, attempt limits, and replay prevention—not forced manual typing.
 
-**Hỏi:** Number matching có đảm bảo mọi push đều kháng phishing không?
+**Q:** Does number matching guarantee every push is phishing-resistant?
 
-**Đáp:** Không. Nó giúp giảm bấm chấp thuận nhầm; vẫn có thể bị lợi dụng qua trang giả chuyển tiếp thời gian thực. Phải xét giao thức xác thực và ràng buộc dịch vụ thực tế.
+**A:** No. It reduces accidental approvals, but can still be abused via real-time phishing relay sites. Evaluate the actual authentication protocol and service binding.
 
-**Hỏi:** Nếu push hiển thị “Thiết bị của bạn — Hà Nội”, có thể tin hoàn toàn không?
+**Q:** If a push says "Your device — Hanoi," can it be trusted completely?
 
-**Đáp:** Không chỉ dựa vào tên tự khai hoặc vị trí suy từ IP; những thông tin ấy có thể không chính xác. Người dùng cần đối chiếu **mình có vừa khởi tạo yêu cầu này không**.
+**A:** Do not rely solely on self-reported names or IP-derived locations; both can be inaccurate. Users must check **whether they just initiated the request themselves**.
 
-**Hỏi:** Hết thời gian nhập mã thì có nên kéo dài chính mã cũ vô hạn để dễ dùng?
+**Q:** When code entry times out, should the old code's lifetime be extended indefinitely for usability?
 
-**Đáp:** Không. Có thể tạo challenge mới hợp lệ, cung cấp hướng dẫn và phương thức khác theo policy, đồng thời giữ hạn dùng và chống phát lại.
+**A:** No. Issue a valid new challenge, provide guidance, and offer policy-permitted alternatives while keeping expiration and replay protection intact.
 
-**Hỏi:** Người dùng mất mọi phương thức thì hỗ trợ viên có thể yêu cầu họ đọc recovery code qua điện thoại không?
+**Q:** If a user loses all methods, can support ask them to read a recovery code over the phone?
 
-**Đáp:** Không nên yêu cầu chia sẻ bí mật. Recovery code nên được nhập trong giao diện chính thức; khi không còn mã, cần quy trình khôi phục danh tính/quyền sở hữu được quản lý.
+**A:** Secrets should never be shared. Recovery codes belong in the official UI; if no codes remain, use a managed identity/ownership recovery workflow.
 
-**Hỏi:** Chỉ đo tỷ lệ bật MFA có đủ đánh giá UX không?
+**Q:** Is measuring only the MFA opt-in rate enough to evaluate UX?
 
-**Đáp:** Không. Cần đo xác minh enrollment thành công thực sự, tỷ lệ lỗi/khóa nhầm, khả năng tiếp cận, khả năng từ chối push lạ và hiệu quả khôi phục.
+**A:** No. Measure actual enrollment verification success, error/lockout rates, accessibility, ability to reject unexpected pushes, and recovery effectiveness.
 
-## 25. Tổng kết
+## 25. Summary
 
-Hướng dẫn đăng ký MFA tốt kết nối **trải nghiệm rõ ràng** với **kết quả bảo mật có thể kiểm chứng**:
+Effective MFA enrollment guidance connects **clear user experience** with **verifiable security outcomes**:
 
-1. **Giải thích đúng:** MFA giúp giảm rủi ro nhưng không tuyệt đối; phân biệt những nhóm yếu tố và giới hạn phương thức.
-2. **Chọn đúng:** đưa ra phương thức đáp ứng chính sách, thiết bị, điều kiện sống và khả năng tiếp cận của người dùng.
-3. **Đăng ký đúng:** hiển thị tài khoản/tenant, xác minh quyền thêm yếu tố, hướng dẫn từng bước và chỉ công bố thành công sau khi verifier kiểm tra.
-4. **Hiểu yêu cầu xác thực:** luôn giúp người dùng nhận ra tài khoản, hành động, nguồn yêu cầu và cách từ chối/báo cáo yêu cầu lạ.
-5. **Hỗ trợ tiếp cận:** bàn phím, trình đọc màn hình, văn bản dễ hiểu, lựa chọn không dùng camera/sinh trắc khi chính sách cho phép, xử lý timeout an toàn.
-6. **Chuẩn bị dự phòng:** giải thích mất thiết bị, recovery và nơi hỗ trợ chính thức mà không yêu cầu chia sẻ bí mật.
-7. **Kiểm chứng và đo lường:** kết hợp thử nghiệm UX, khả năng tiếp cận với kiểm tra trạng thái verifier, bảo vệ dữ liệu và chính sách bảo đảm.
+1. **Explain accurately:** MFA reduces risk but is not absolute; distinguish factor categories and method limits.
+2. **Offer the right choices:** provide methods aligned with policy, devices, environment, and user accessibility.
+3. **Enroll cleanly:** show account/tenant, verify authorization to add a factor, guide step by step, and announce success only after verifier checks.
+4. **Clarify authentication requests:** always help users identify the account, action, request source, and how to deny/report unexpected prompts.
+5. **Support accessibility:** keyboard, screen readers, plain copy, camera-free/biometric-free options where permitted, and safe timeout handling.
+6. **Prepare backups:** explain device loss, recovery, and official support channels without asking users to share secrets.
+7. **Verify and measure:** combine UX and accessibility testing with verifier state checks, data protection, and assurance policies.
 
-**Ghi nhớ:** **Người dùng chỉ có thể xác thực an toàn khi họ hiểu đang xác thực cho tài khoản nào, hành động gì và tại sao có yêu cầu đó.** Đăng ký MFA phải **dễ hiểu, tiếp cận được, có lựa chọn và có dự phòng**, nhưng **không được đánh đổi bằng cách bỏ qua xác minh hoặc làm yếu recovery**. Giao diện rõ ràng giúp giảm chấp thuận nhầm; còn verifier, chính sách và quản lý vòng đời mới bảo đảm kết quả xác thực thực sự đáng tin.
+**Key takeaway:** **Users can only authenticate securely when they understand which account they are authenticating to, what action is occurring, and why the prompt appeared.** MFA enrollment must be **understandable, accessible, flexible in choices, and backed by recovery**, yet **never achieved by skipping verification or weakening recovery**. Clear UI reduces accidental approvals; the verifier, policy, and lifecycle management ensure the authentication outcome is truly trustworthy.

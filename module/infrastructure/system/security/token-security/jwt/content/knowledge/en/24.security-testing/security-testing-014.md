@@ -1,79 +1,79 @@
-# Fuzzing, kiểm thử lỗi và bảo đảm thất bại theo hướng từ chối
+# Fuzzing, Fault Testing, and Guaranteeing Fail-Closed Behavior
 
-## 1. Mục tiêu của fuzzing và fail-closed testing
+## 1. Objectives of Fuzzing and Fail-Closed Testing
 
-Một hệ thống xác minh JSON Web Token (JWT) nhận dữ liệu từ bên ngoài ở nhiều lớp: compact token, JOSE header, JSON claims, chữ ký, khóa công khai, metadata của issuer, trạng thái phiên và các bằng chứng sender-constrained như DPoP hoặc mTLS. Dữ liệu có thể sai định dạng, thiếu trường, quá lớn, mâu thuẫn hoặc được tạo có chủ đích để làm parser và verifier xử lý sai.
+A JSON Web Token (JWT) verification system receives external inputs across many layers: compact tokens, JOSE headers, JSON claims, signatures, public keys, issuer metadata, session state, and sender-constrained proofs such as DPoP or mTLS. Inputs may be malformed, missing fields, oversized, contradictory, or crafted intentionally to make parsers and verifiers misbehave.
 
-Kiểm thử thông thường thường dùng một số token hợp lệ và một số token lỗi đã biết. Cách đó cần thiết nhưng không bao phủ hết tổ hợp đầu vào. **Fuzzing** bổ sung bằng cách tạo nhiều biến thể đầu vào có cấu trúc hoặc ngẫu nhiên, rồi quan sát parser, verifier và hệ thống nghiệp vụ có giữ được các thuộc tính an toàn hay không.
+Conventional testing typically uses a handful of valid tokens and known invalid tokens. That approach is necessary yet misses combined input edge cases. **Fuzzing** complements it by generating numerous structured or randomized input variants and observing whether parsers, verifiers, and business logic uphold safety properties.
 
-**Fail-closed testing** kiểm tra cách hệ thống phản ứng khi không thể xác minh một điều kiện bảo mật. Khi chữ ký, issuer, audience, token profile, trạng thái thu hồi hoặc bằng chứng sở hữu không thể được xác nhận, hệ thống không được coi request là đã xác thực.
+**Fail-closed testing** verifies how the system reacts when a security condition cannot be verified. Whenever signature, issuer, audience, token profile, revocation status, or proof of possession cannot be confirmed, the system must never treat the request as authenticated.
 
-Ví dụ một tình huống lỗi:
+Example failure scenario:
 
 ~~~text
-Resource server nhận JWT
+Resource server receives JWT
        |
        v
-JWKS cache không có kid mới
+JWKS cache lacks new kid
        |
        v
-JWKS endpoint không truy cập được
+JWKS endpoint unreachable
        |
        v
-Không thể xác minh chữ ký
+Cannot verify signature
        |
        v
-Từ chối request
+Reject request
 ~~~
 
-Hệ thống không được bỏ qua bước xác minh rồi sử dụng claims đã decode. Nếu có một khóa đã được tin cậy và cache còn nằm trong chính sách freshness/stale đã phê duyệt, hệ thống có thể dùng khóa đó theo policy. Nhưng khi không có đủ bằng chứng tin cậy để xác minh token, kết quả phải là từ chối.
+The system must never skip verification and consume decoded claims. If a previously trusted key exists in cache within approved freshness/stale policy, the system may use that key per policy. When insufficient trusted evidence exists to verify the token, the result must be rejection.
 
-Nguyên tắc cốt lõi:
+Core principle:
 
-> **Đầu vào bất thường, lỗi thư viện, lỗi mạng hoặc thiếu bằng chứng bảo mật không được biến thành một quyết định ALLOW. Fuzzing phải chứng minh điều đó bằng các thuộc tính có thể quan sát và lặp lại.**
+> **Abnormal inputs, library errors, network failures, or missing security evidence must never turn into an ALLOW decision. Fuzzing must prove this through observable, reproducible properties.**
 
-Bài này thuộc phạm vi Security chung của JSON Web Token (JWT), JOSE, OAuth 2.0 và OpenID Connect. Các phương pháp áp dụng cho mọi thư viện, runtime và kiến trúc xác minh token, không phụ thuộc ngôn ngữ lập trình hoặc framework cụ thể.
+This lesson falls under general Security for JSON Web Tokens (JWT), JOSE, OAuth 2.0, and OpenID Connect. These methods apply to any token verification library, runtime, or architecture, independent of programming language or framework.
 
-## 2. Phân biệt fuzzing, negative testing và fault injection
+## 2. Distinguishing Fuzzing, Negative Testing, and Fault Injection
 
-Ba kỹ thuật này bổ trợ cho nhau nhưng không giống nhau.
+These three techniques complement each other but serve distinct purposes.
 
-| Kỹ thuật | Mục tiêu | Ví dụ |
+| Technique | Objective | Example |
 | --- | --- | --- |
-| Negative testing | Kiểm tra một trường hợp lỗi đã biết có bị từ chối không. | JWT hết hạn, sai audience hoặc chữ ký sai. |
-| Fuzzing | Tạo nhiều đầu vào biến thể để tìm lỗi chưa được dự đoán. | JSON lồng sâu, Base64URL bất thường, claim sai kiểu, segment quá dài. |
-| Fault injection | Chủ động làm một dependency hoặc thành phần vận hành thất bại. | JWKS timeout, replay store unavailable, clock lỗi, crypto provider không hoạt động. |
+| Negative testing | Verify whether a known error case is rejected. | Expired JWT, wrong audience, or invalid signature. |
+| Fuzzing | Generate varied inputs to uncover unexpected bugs. | Deeply nested JSON, unusual Base64URL, wrong claim types, oversized segments. |
+| Fault injection | Deliberately fail a dependency or operational component. | JWKS timeout, replay store unavailable, broken clock, crypto provider failure. |
 
-Có thể kết hợp cả ba:
+All three can be combined:
 
-1. Negative test xác nhận các quy tắc đã biết.
-2. Fuzzing tìm parser bug, crash, khác biệt diễn giải và đường đi ngoài dự kiến.
-3. Fault injection xác nhận hệ thống vẫn giữ quyết định an toàn khi dependency lỗi.
+1. Negative tests confirm known rules.
+2. Fuzzing uncovers parser bugs, crashes, interpretation differentials, and unexpected code paths.
+3. Fault injection confirms the system preserves safe decisions during dependency outages.
 
-Một bài test chỉ xác nhận endpoint trả HTTP 401 chưa đủ. Cần kiểm tra principal, dữ liệu trả về, side effect, outbound request và trạng thái hệ thống sau khi xử lý đầu vào lỗi.
+A test confirming only that an endpoint returns HTTP 401 is insufficient. Check principals, returned data, side effects, outbound requests, and system state after handling invalid inputs.
 
-## 3. Fail-closed và fail-open trong xác minh token
+## 3. Fail-Closed vs. Fail-Open in Token Verification
 
-### 3.1. Fail-closed
+### 3.1. Fail-Closed
 
-Fail-closed nghĩa là khi hệ thống không thể xác minh một điều kiện bắt buộc, nó không cấp quyền dựa trên giả định thuận lợi.
+Fail-closed means that when the system cannot verify a mandatory condition, it never grants access based on optimistic assumptions.
 
-Ví dụ:
+Examples:
 
-- Không xác minh được chữ ký: từ chối.
-- Issuer không nằm trong trust registry: từ chối.
-- Audience không khớp: từ chối.
-- Thuật toán không nằm trong allowlist: từ chối.
-- Claim bắt buộc thiếu hoặc sai kiểu: từ chối.
-- DPoP proof sai hoặc replay: từ chối.
-- Certificate binding không khớp: từ chối.
-- Introspection bắt buộc nhưng endpoint không khả dụng: không chấp nhận token chỉ dựa trên giả định token còn active.
+- Cannot verify signature: reject.
+- Issuer not in trust registry: reject.
+- Audience mismatch: reject.
+- Algorithm outside allowlist: reject.
+- Required claim missing or wrong type: reject.
+- Invalid or replayed DPoP proof: reject.
+- Certificate binding mismatch: reject.
+- Introspection mandatory yet endpoint unavailable: never accept the token on the assumption it remains active.
 
-### 3.2. Fail-open
+### 3.2. Fail-Open
 
-Fail-open xảy ra khi một lỗi kiểm tra làm hệ thống bỏ qua điều kiện bảo mật hoặc dùng một nguồn tin yếu hơn để tiếp tục.
+Fail-open happens when a verification error causes the system to bypass a security check or fall back to a weaker trust source to proceed.
 
-Ví dụ:
+Example:
 
 ~~~text
 try:
@@ -83,182 +83,182 @@ catch error:
     continueAsAuthenticated()
 ~~~
 
-Đây là lỗi nghiêm trọng: payload JWT có thể đọc được mà không cần chữ ký hợp lệ.
+This is a critical flaw: JWT payloads can be trusted without a valid signature.
 
-Các biến thể fail-open khác:
+Other fail-open variants:
 
-- JWKS không truy cập được nên chấp nhận token mà không xác minh chữ ký.
-- Không tìm thấy kid nên dùng key đầu tiên trong cache.
-- Clock service lỗi nên bỏ qua exp và nbf.
-- Replay cache lỗi nên bỏ qua DPoP replay check.
-- Không lấy được certificate nên chỉ kiểm tra bearer token.
-- Introspection timeout nên coi token là active.
-- Validator không hiểu typ hoặc crit nhưng vẫn tiếp tục.
+- JWKS unreachable, so accept the token without verifying the signature.
+- kid not found, so fall back to the first key in cache.
+- Clock service broken, so skip exp and nbf checks.
+- Replay cache broken, so skip DPoP replay checks.
+- Certificate unavailable, so accept as a plain bearer token.
+- Introspection timeout, so treat the token as active.
+- Validator does not understand typ or crit yet proceeds anyway.
 
-### 3.3. Fail-closed không đồng nghĩa từ chối mọi request khi một dịch vụ ngoài lỗi
+### 3.3. Fail-Closed Does Not Mean Rejecting Every Request When External Services Fail
 
-Chính sách cần phân biệt dependency nào là bắt buộc cho quyết định hiện tại và dữ liệu tin cậy nào đã có sẵn.
+Policies must distinguish which dependencies are mandatory for the current decision and which trusted data is already available locally.
 
-Ví dụ, nếu JWKS endpoint tạm thời lỗi nhưng resource server có public key đã xác minh trước đó, key vẫn còn trong thời gian cache/stale được policy cho phép và không có tín hiệu emergency revoke, verifier có thể dùng key đã cache để xác minh chữ ký offline. Đây là sử dụng bằng chứng tin cậy đã có, không phải bỏ qua xác minh.
+For example, if the JWKS endpoint briefly fails yet the resource server holds a previously verified public key within policy-approved cache/stale limits and with no emergency revocation signal, the verifier can use that cached key for offline signature verification. That uses existing trusted evidence rather than skipping verification.
 
-Ngược lại, nếu token có kid chưa biết và server không thể tải JWKS mới, không có cơ sở để xác minh chữ ký; phải từ chối.
+Conversely, if a token carries an unknown kid and the server cannot fetch the updated JWKS, no basis exists to verify the signature; it must reject.
 
-Quy tắc cần được ghi rõ:
+Rules must be explicit:
 
-- Chỉ dùng cache có nguồn gốc và issuer binding đã xác minh.
-- Tôn trọng TTL và giới hạn stale được cấu hình.
-- Emergency deny/revocation phải có khả năng vượt qua cache thông thường.
-- Không chấp nhận key mới hoặc metadata mới khi chưa xác minh.
-- Khi policy bắt buộc trạng thái online mà không thể truy vấn, không giả định trạng thái là hợp lệ.
+- Use only caches with verified origin and issuer bindings.
+- Enforce configured TTL and stale limits.
+- Emergency deny/revocation must override regular caches.
+- Never accept unverified new keys or metadata.
+- When policy mandates online status and querying fails, never assume status is valid.
 
-## 4. Các bề mặt cần fuzz trong hệ thống JWT
+## 4. Surfaces to Fuzz in a JWT System
 
-Một chương trình fuzzing nên chia theo bề mặt để biết test đang tìm lỗi ở lớp nào.
+A fuzzing program should segment surfaces so you know which layer a finding hits.
 
-| Bề mặt | Đầu vào cần fuzz | Lỗi cần phát hiện |
+| Surface | Inputs to Fuzz | Bugs to Catch |
 | --- | --- | --- |
-| Compact serialization | Số segment, dấu chấm, Base64URL, độ dài | Parser crash, parse lệch segment, chấp nhận malformed token. |
-| JOSE header | alg, kid, typ, crit, jku, x5u, jwk, cty | Algorithm confusion, key lookup sai, bỏ qua critical extension. |
-| Payload claims | iss, sub, aud, exp, nbf, iat, jti, scope, tenant, roles | Sai kiểu, sai ngữ nghĩa, claim injection. |
-| JSON parser | Duplicate members, nesting, Unicode, number range | Parser differential, memory/CPU exhaustion. |
-| JWS | Protected header, payload, signature | Chấp nhận chữ ký sai hoặc ghép nhầm segment. |
-| JWE | Encrypted key, IV, ciphertext, authentication tag | Giải mã không an toàn, bỏ qua authentication failure. |
-| JWKS/metadata | JSON key set, URI, redirect, response size | SSRF, key confusion, parser failure. |
-| Runtime dependencies | Network, clock, key store, crypto provider, cache | Fail-open khi dependency lỗi. |
-| DPoP/mTLS | Proof, nonce, replay state, certificate chain | Replay, binding bypass, certificate spoofing. |
-| Application boundary | Principal, authorization, database, event | Side effect trước khi xác thực hoàn tất. |
+| Compact serialization | Segment count, dots, Base64URL, lengths | Parser crashes, misaligned segments, accepting malformed tokens. |
+| JOSE header | alg, kid, typ, crit, jku, x5u, jwk, cty | Algorithm confusion, wrong key lookups, ignoring critical extensions. |
+| Payload claims | iss, sub, aud, exp, nbf, iat, jti, scope, tenant, roles | Wrong types, wrong semantics, claim injection. |
+| JSON parser | Duplicate members, nesting, Unicode, number ranges | Parser differentials, memory/CPU exhaustion. |
+| JWS | Protected header, payload, signature | Accepting invalid signatures or segment mixing. |
+| JWE | Encrypted key, IV, ciphertext, authentication tag | Unsafe decryption, ignoring authentication failures. |
+| JWKS/metadata | JSON key sets, URIs, redirects, response sizes | SSRF, key confusion, parser failures. |
+| Runtime dependencies | Network, clock, key store, crypto provider, cache | Fail-open on dependency failures. |
+| DPoP/mTLS | Proofs, nonces, replay state, certificate chains | Replay, binding bypass, certificate spoofing. |
+| Application boundary | Principals, authorization, databases, events | Side effects prior to completed authentication. |
 
-Không nên chỉ fuzz hàm parse token độc lập rồi coi toàn bộ hệ thống an toàn. Cần fuzz cả đường đi từ request đầu vào tới quyết định xác thực và hành động nghiệp vụ.
+Never fuzz only an isolated token-parsing function and conclude the whole system is safe. Fuzz the full path from incoming request through authentication decisions and business actions.
 
-## 5. Chuẩn bị corpus và test environment
+## 5. Preparing Corpora and Test Environments
 
-### 5.1. Corpus bắt đầu từ token hợp lệ
+### 5.1. Corpus Starts from Valid Tokens
 
-Một corpus hữu ích có các fixture hợp lệ cho từng profile:
+A useful corpus contains valid fixtures per profile:
 
-- JWT access token theo profile đang dùng.
-- OIDC ID Token nếu hệ thống có xử lý OIDC.
-- JWT nội bộ nếu ứng dụng có profile riêng.
-- DPoP proof nếu resource server hỗ trợ DPoP.
-- JWE hoặc nested JWT nếu hệ thống hỗ trợ.
-- Token được ký bằng key hiện tại và key cũ trong overlap rotation.
+- JWT access tokens per active profile.
+- OIDC ID Tokens if the system handles OIDC.
+- Internal JWTs if the application defines custom profiles.
+- DPoP proofs if the resource server supports DPoP.
+- JWE or nested JWTs if supported.
+- Tokens signed with current keys and older keys in rotation overlap.
 
-Mỗi fixture cần ghi metadata test ở ngoài token: profile, issuer dự kiến, audience, thuật toán, key ID, thời gian và kết quả mong đợi. Không ghi private key hoặc raw production token vào corpus.
+Each fixture should record test metadata externally: profile, expected issuer, audience, algorithm, key ID, timestamps, and expected outcome. Never put private keys or raw production tokens into the corpus.
 
-### 5.2. Tách fixture hợp lệ và fixture lỗi
+### 5.2. Separating Valid and Invalid Fixtures
 
-Nên có ba nhóm:
+Maintain three groups:
 
-1. **Valid seeds:** token chuẩn được endpoint chấp nhận.
-2. **Malformed seeds:** token sai cấu trúc, sai encoding hoặc sai kiểu.
-3. **Signed-invalid seeds:** token có chữ ký hợp lệ nhưng vi phạm policy như issuer, audience, typ, scope hoặc required claims.
+1. **Valid seeds:** standard tokens accepted by the endpoint.
+2. **Malformed seeds:** tokens with broken structure, encoding, or types.
+3. **Signed-invalid seeds:** validly signed tokens violating policies like issuer, audience, typ, scope, or required claims.
 
-Nhóm thứ ba rất quan trọng. Nếu mọi seed lỗi đều có chữ ký sai, verifier có thể dừng ở signature check và các policy check phía sau không được kiểm tra.
+The third group is vital. If all invalid seeds fail signatures, the verifier stops at signature verification and downstream policy checks go untested.
 
-### 5.3. Dùng khóa và dữ liệu riêng cho test
+### 5.3. Use Dedicated Test Keys and Data
 
-- Tạo test issuer và test signing key riêng.
-- Không dùng private signing key production.
-- Dùng subject, tenant, account và resource giả.
-- Chạy fuzzing trong môi trường cô lập.
-- Không gửi fuzz traffic tới Authorization Server hoặc API production.
-- Không cho fuzz harness tự do truy cập mạng.
-- Có giới hạn CPU, memory, thời gian và số request.
+- Create dedicated test issuers and signing keys.
+- Never use production private signing keys.
+- Use synthetic subjects, tenants, accounts, and resources.
+- Run fuzzing in isolated environments.
+- Never send fuzz traffic to production Authorization Servers or APIs.
+- Never allow the fuzz harness unrestricted network access.
+- Enforce CPU, memory, time, and request count limits.
 
-### 5.4. Kiểm soát thời gian
+### 5.4. Controlling Time
 
-Token phụ thuộc exp, nbf, iat, nonce và cache TTL. Dùng clock có thể điều khiển hoặc fixture có thời hạn đủ rộng để kết quả không thay đổi ngẫu nhiên giữa các lần chạy.
+Tokens depend on exp, nbf, iat, nonces, and cache TTLs. Use a controllable clock or wide enough fixture validity windows so outcomes do not drift across runs.
 
-Các test về clock skew, token expiration và stale cache nên đặt thời gian ở các biên rõ ràng, thay vì dựa vào sleep hoặc thời gian thực không kiểm soát.
+Tests for clock skew, expiration, and stale caches should pin timestamps at explicit boundaries rather than relying on sleeps or uncontrolled wall time.
 
-## 6. Fuzzing compact serialization và Base64URL
+## 6. Fuzzing Compact Serialization and Base64URL
 
-JWS Compact Serialization thông thường có ba segment:
+Standard JWS Compact Serialization has three segments:
 
 ~~~text
 protected-header.payload.signature
 ~~~
 
-JWE Compact Serialization có năm segment:
+JWE Compact Serialization has five segments:
 
 ~~~text
 protected-header.encrypted-key.iv.ciphertext.authentication-tag
 ~~~
 
-### 6.1. Số segment và separator
+### 6.1. Segment Counts and Separators
 
-Tạo các đầu vào:
+Generate inputs:
 
-- Chuỗi rỗng.
-- Chỉ có một segment.
-- Hai segment.
-- Bốn segment cho JWS.
-- Ba hoặc bốn segment cho JWE.
-- Nhiều hơn số segment quy định.
-- Dấu chấm ở đầu/cuối.
-- Dấu chấm liên tiếp tạo segment rỗng.
-- Token chứa newline, tab hoặc khoảng trắng ở vị trí không được phép.
+- Empty string.
+- Single segment.
+- Two segments.
+- Four segments for JWS.
+- Three or four segments for JWE.
+- More segments than specified.
+- Leading/trailing dots.
+- Consecutive dots creating empty segments.
+- Tokens containing newlines, tabs, or disallowed whitespace.
 
-Parser phải từ chối cấu trúc không đúng profile, không tự đoán token thuộc JWS hay JWE bằng cách bỏ qua segment.
+Parsers must reject structures mismatched to the profile rather than guessing JWS vs. JWE by skipping segments.
 
-### 6.2. Base64URL malformed
+### 6.2. Malformed Base64URL
 
-Fuzz từng segment với:
+Fuzz each segment with:
 
-- Ký tự không thuộc alphabet Base64URL.
-- Padding không phù hợp.
-- Segment bị cắt giữa chừng.
-- Encoding có byte không hợp lệ.
-- Chuỗi quá dài.
-- Segment rỗng ở vị trí bắt buộc.
-- Nhiều cách biểu diễn không được parser hỗ trợ.
+- Characters outside the Base64URL alphabet.
+- Invalid padding.
+- Truncated segments.
+- Encodings yielding invalid bytes.
+- Oversized strings.
+- Empty segments in mandatory positions.
+- Multiple representations unsupported by the parser.
 
-Parser cần có quy tắc nhất quán. Không để một thành phần giải mã theo cách permissive còn thành phần khác xác minh theo cách khác.
+Parsers need uniform rules. Never let one component decode permissively while another verifies differently.
 
-### 6.3. Kích thước segment
+### 6.3. Segment Sizes
 
-Kiểm tra:
+Test:
 
-- Header rất lớn.
-- Payload rất lớn.
-- Signature rất dài hoặc quá ngắn.
-- Token tổng thể vượt giới hạn.
-- Segment có độ dài làm phát sinh cấp phát bộ nhớ lớn.
+- Huge headers.
+- Huge payloads.
+- Overly long or overly short signatures.
+- Total token exceeding limits.
+- Segment lengths triggering large memory allocations.
 
-Giới hạn kích thước phải được áp dụng trước khi giải mã toàn bộ nội dung nếu có thể.
+Size bounds must execute before decoding entire contents whenever possible.
 
-### 6.4. Không crash hoặc treo parser
+### 6.4. Never Crash or Hang Parsers
 
-Các đầu vào malformed phải dẫn tới lỗi có kiểm soát. Không được:
+Malformed inputs must produce controlled errors. Never:
 
-- Crash tiến trình xác minh.
-- Tạo vòng lặp vô hạn.
-- Tăng bộ nhớ không giới hạn.
-- Chiếm CPU kéo dài.
-- Làm cạn connection pool hoặc thread pool.
+- Crash the verification process.
+- Enter infinite loops.
+- Allocate unbounded memory.
+- Hog CPU for extended periods.
+- Exhaust connection or thread pools.
 
-Crash trong một worker xử lý token vẫn có thể ảnh hưởng toàn bộ dịch vụ nếu không có giới hạn tài nguyên và cô lập phù hợp.
+A crash in a single token-handling worker can still impact the entire service without proper resource limits and isolation.
 
-## 7. Fuzzing JSON header và payload
+## 7. Fuzzing JSON Headers and Payloads
 
-### 7.1. JSON syntax
+### 7.1. JSON Syntax
 
-Tạo các trường hợp:
+Generate cases:
 
-- Thiếu dấu ngoặc, dấu phẩy hoặc dấu nháy.
-- String escape sai.
-- UTF-8 không hợp lệ.
-- Unicode escape bất thường.
-- Object hoặc array lồng quá sâu.
-- Number quá lớn hoặc vượt giới hạn parser.
-- Giá trị NaN/Infinity nếu parser có thể gặp qua extension ngoài JSON chuẩn.
-- Member có kiểu không đúng.
+- Missing braces, commas, or quotes.
+- Invalid string escapes.
+- Invalid UTF-8.
+- Unusual Unicode escapes.
+- Excessively nested objects or arrays.
+- Numbers too large or exceeding parser limits.
+- NaN/Infinity values if parsers accept non-standard JSON extensions.
+- Wrongly typed members.
 
-JSON malformed phải bị từ chối trước khi claims được dùng.
+Malformed JSON must be rejected before claims are consumed.
 
-### 7.2. Duplicate member
+### 7.2. Duplicate Members
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -268,13 +268,13 @@ Ví dụ:
 }
 ~~~
 
-Parser có thể xử lý member trùng theo quy tắc khác nhau. Theo JWT, parser cần từ chối member trùng hoặc dùng giá trị xuất hiện cuối cùng theo quy tắc của chuẩn. Với hệ thống bảo mật, chính sách từ chối duplicate member giúp giảm sự nhập nhằng giữa các thành phần.
+Parsers handle duplicate members differently. Under JWT, parsers must reject duplicates or pick the lexically last member per standard rules. For security systems, rejecting duplicate members eliminates ambiguity across components.
 
-Điều quan trọng là parser dùng trong xác minh và parser dùng trong nghiệp vụ phải có cùng cách diễn giải. Không để signature verifier nhìn thấy issuer này còn authorization layer nhìn thấy issuer khác.
+Crucially, the parser used in verification and the parser used in business logic must share identical interpretations. Never let the signature verifier see one issuer while the authorization layer sees another.
 
-### 7.3. Claim sai kiểu
+### 7.3. Wrongly Typed Claims
 
-Thử các biến thể:
+Test variants:
 
 ~~~json
 {
@@ -288,524 +288,524 @@ Thử các biến thể:
 }
 ~~~
 
-Nếu profile yêu cầu iss/sub là string, aud là StringOrURI hoặc array, NumericDate là số và scope có định dạng cụ thể, verifier phải từ chối kiểu không hợp lệ.
+If the profile requires iss/sub as strings, aud as StringOrURI or array, NumericDate as numbers, and scope in a specific format, the verifier must reject invalid types.
 
-Không tự ép kiểu string, number, boolean hoặc object để cố tiếp tục xác minh.
+Never coerce strings, numbers, booleans, or objects just to continue verification.
 
-### 7.4. NumericDate và số biên
+### 7.4. NumericDate and Boundary Numbers
 
 Fuzz:
 
-- Số âm.
-- Số rất lớn.
-- Số thập phân.
-- Giá trị vượt giới hạn integer của runtime.
-- Giá trị bằng đúng thời điểm hiện tại.
-- Giá trị sát clock skew boundary.
-- exp nhỏ hơn iat.
-- nbf lớn hơn exp.
+- Negative numbers.
+- Huge numbers.
+- Decimals.
+- Values exceeding runtime integer bounds.
+- Values equal to current time.
+- Values right on clock-skew boundaries.
+- exp less than iat.
+- nbf greater than exp.
 
-Profile và ứng dụng phải định nghĩa các quan hệ thời gian hợp lệ. Không để overflow hoặc ép kiểu làm token hết hạn được hiểu thành token còn hạn.
+Profiles and applications must define valid temporal relationships. Never let overflows or type coercion turn expired tokens into valid ones.
 
-### 7.5. String và Unicode
+### 7.5. Strings and Unicode
 
-Thử:
+Test:
 
-- String rỗng.
-- Chuỗi rất dài.
-- Ký tự điều khiển.
-- Unicode normalization khác nhau.
-- Ký tự nhìn giống nhau nhưng code point khác.
-- Null byte hoặc ký tự escape.
-- Whitespace đầu/cuối.
+- Empty strings.
+- Very long strings.
+- Control characters.
+- Differing Unicode normalizations.
+- Visually similar characters with different code points.
+- Null bytes or escape characters.
+- Leading/trailing whitespace.
 
-Issuer và audience cần được so khớp theo định danh chuẩn, không dùng so khớp mơ hồ sau khi tự ý trim hoặc normalize.
+Issuers and audiences must match canonical identifiers without fuzzy matching after arbitrary trimming or normalization.
 
-## 8. Fuzzing JOSE header và thuật toán
+## 8. Fuzzing JOSE Headers and Algorithms
 
-JOSE header ảnh hưởng đến thuật toán, khóa và cách diễn giải token. Header đến từ người gửi nên phải được coi là dữ liệu chưa tin cậy cho đến khi xác minh chữ ký.
+The JOSE header influences algorithm, key, and token interpretation. Because headers come from senders, treat them as untrusted until signatures verify.
 
 ### 8.1. alg
 
-Fuzz các trường hợp:
+Fuzz cases:
 
-- Thiếu alg.
-- alg là null, number, array hoặc object.
-- alg rỗng.
+- Missing alg.
+- alg as null, number, array, or object.
+- Empty alg.
 - alg = none.
-- Thuật toán ngoài allowlist.
-- Thuật toán đúng tên nhưng key type không tương thích.
-- Thay đổi chữ hoa/thường.
-- Giá trị gần giống tên thuật toán hợp lệ.
+- Algorithms outside allowlist.
+- Valid algorithm name with incompatible key type.
+- Case variations.
+- Strings resembling valid algorithm names.
 
-Verifier phải chỉ chấp nhận thuật toán nằm trong allowlist được cấu hình cho issuer và token profile. Không fallback sang thuật toán khác.
+The verifier must accept only algorithms in the allowlist configured for the issuer and token profile. Never fall back to other algorithms.
 
 ### 8.2. kid
 
 Fuzz:
 
-- kid thiếu hoặc rỗng.
-- kid quá dài.
-- kid chứa Unicode hoặc ký tự điều khiển.
-- kid có giá trị trùng giữa issuer.
-- kid không tồn tại.
-- kid trỏ tới một key có use/alg không phù hợp.
-- Nhiều JWK cùng kid tạo kết quả nhập nhằng.
+- Missing or empty kid.
+- Overly long kid.
+- kid containing Unicode or control characters.
+- Colliding kid values across issuers.
+- Non-existent kid.
+- kid pointing to a key with incompatible use/alg.
+- Multiple JWKs sharing one kid causing ambiguity.
 
-Không dùng kid như URL và không tra cứu toàn cục ngoài issuer/JWKS đã tin cậy.
+Never treat kid as a URL or perform global lookups outside trusted issuers/JWKS.
 
 ### 8.3. crit
 
 Test:
 
-- crit có extension không được hỗ trợ.
-- crit không phải array theo yêu cầu.
-- crit rỗng hoặc có phần tử trùng.
-- crit tham chiếu header parameter không tồn tại.
-- Header extension được khai báo nhưng parser bỏ qua.
+- crit containing unsupported extensions.
+- crit not an array as required.
+- Empty crit or duplicate elements.
+- crit referencing a non-existent header parameter.
+- Declared header extension ignored by parser.
 
-Verifier phải từ chối critical extension mà nó không hiểu hoặc không xử lý. Không bỏ qua crit rồi tiếp tục như thể extension không quan trọng.
+The verifier must reject critical extensions it does not understand or process. Never ignore crit and proceed as if the extension were unimportant.
 
-### 8.4. jku, x5u và jwk
+### 8.4. jku, x5u, and jwk
 
-Thử URL loopback, private IP, link-local, domain ngoài allowlist, redirect và scheme không an toàn. Xác minh:
+Test loopback URLs, private IPs, link-local addresses, out-of-allowlist domains, redirects, and insecure schemes. Verify:
 
-- Verifier không tự fetch URL tùy ý từ token.
-- Không có SSRF tới mạng nội bộ.
-- JWK nhúng không tự trở thành trust anchor.
-- Private key material trong JWK bị từ chối.
-- Key selection vẫn gắn với issuer và profile đã cấu hình.
+- Verifier never fetches arbitrary URLs from tokens.
+- Zero SSRF to internal networks.
+- Embedded JWKs never become trust anchors.
+- Private key material in JWKs is rejected.
+- Key selection remains bound to configured issuers and profiles.
 
-### 8.5. typ và cty
+### 8.5. typ and cty
 
-Thử typ sai, thiếu typ khi profile yêu cầu, typ có kiểu không hợp lệ và cty không phù hợp với nested JWT policy. Token type phải được xác minh theo profile; không chỉ tin header tự khai báo.
+Test wrong typ, missing typ when required by profile, invalid-type typ, and cty inconsistent with nested JWT policy. Token type must be validated against the profile rather than trusting self-declared headers.
 
-## 9. Fuzzing JWS, chữ ký và thuật toán
+## 9. Fuzzing JWS, Signatures, and Algorithms
 
-### 9.1. Sửa signing input
+### 9.1. Modifying Signing Input
 
-Với JWS, thay đổi protected header hoặc payload nhưng giữ signature cũ phải làm xác minh chữ ký thất bại.
-
-Fuzz:
-
-- Thay một byte ở header segment.
-- Thay một byte ở payload segment.
-- Thay thứ tự JSON member rồi encode lại.
-- Thay whitespace.
-- Thay Base64URL representation.
-- Ghép header/payload từ token khác.
-
-Không canonicalize token trước khi xác minh theo cách làm thay đổi signing input của JWS.
-
-### 9.2. Sửa signature
+For JWS, altering protected header or payload while keeping the old signature must fail signature verification.
 
 Fuzz:
 
-- Flip một bit.
-- Thay signature bằng bytes ngẫu nhiên.
-- Cắt ngắn signature.
-- Làm rỗng signature.
-- Dùng signature của token khác.
-- Dùng signature từ key khác.
-- Dùng signature có độ dài không hợp lệ với thuật toán.
+- Modifying one byte in the header segment.
+- Modifying one byte in the payload segment.
+- Reordering JSON members and re-encoding.
+- Altering whitespace.
+- Altering Base64URL representation.
+- Mixing headers/payloads from other tokens.
 
-Verifier phải thực hiện xác minh mật mã thực sự, không chỉ kiểm tra signature có định dạng hoặc độ dài trông hợp lệ.
+Never canonicalize tokens prior to verification in ways that alter the JWS signing input.
 
-### 9.3. Key/algorithm mismatch
+### 9.2. Modifying Signatures
 
-Tạo signed-valid token với các tổ hợp:
+Fuzz:
 
-- RSA key và thuật toán EC.
-- EC key sai curve.
-- HMAC secret không đúng.
-- RSA key dưới kích thước tối thiểu của policy.
+- Flipping one bit.
+- Replacing signature with random bytes.
+- Truncating signature.
+- Emptying signature.
+- Swapping in another token's signature.
+- Using a signature from another key.
+- Using signature lengths invalid for the algorithm.
+
+Verifiers must perform real cryptographic verification, not merely check that signatures appear properly formatted or sized.
+
+### 9.3. Key/Algorithm Mismatches
+
+Generate signed-valid tokens with combinations:
+
+- RSA key with EC algorithm.
+- EC key with wrong curve.
+- Wrong HMAC secret.
+- RSA key below minimum policy size.
 - JWK use = enc.
-- key_ops không cho phép verify.
-- Key bị disable hoặc emergency revoked.
+- key_ops disallowing verify.
+- Disabled or emergency-revoked keys.
 
-Các tổ hợp không tương thích hoặc ngoài policy phải bị từ chối.
+Incompatible or out-of-policy combinations must be rejected.
 
-### 9.4. Không fuzz thuật toán mật mã bằng cách tự viết lại nó
+### 9.4. Do Not Fuzz Cryptography by Reimplementing It
 
-Fuzzing nên tập trung vào parser, adapter, key selection, validation pipeline và cách ứng dụng xử lý kết quả của thư viện mật mã đã được kiểm chứng. Không tự viết thuật toán chữ ký hoặc mã hóa để tạo một verifier song song.
+Fuzzing should target parsers, adapters, key selection, validation pipelines, and how applications handle results from vetted crypto libraries. Never write your own signature or encryption algorithms to build a parallel verifier.
 
-Dùng test vector chuẩn và các thư viện mật mã được duy trì. Nếu fuzzing trực tiếp một crypto provider, thực hiện theo quy trình riêng của nhà cung cấp và trong môi trường cô lập.
+Use standard test vectors and maintained crypto libraries. If fuzzing a crypto provider directly, follow the provider's dedicated processes in an isolated environment.
 
-## 10. Fuzzing JWE và nested JWT
+## 10. Fuzzing JWE and Nested JWTs
 
-JWE có năm segment và dùng encryption/authentication. Không áp dụng quy tắc JWS ba segment cho JWE.
+JWE has five segments and uses encryption/authentication. Never apply three-segment JWS rules to JWE.
 
-### 10.1. JWE mutation
+### 10.1. JWE Mutations
 
-Thử thay đổi:
+Test modifying:
 
 - Protected header.
 - Encrypted key.
 - Initialization Vector (IV).
 - Ciphertext.
 - Authentication tag.
-- Encoding hoặc số segment.
+- Encoding or segment count.
 
-Với authenticated encryption, thay đổi dữ liệu được bảo vệ phải dẫn tới authentication/decryption failure. Không được trả plaintext cho tầng ứng dụng khi authentication tag không hợp lệ.
+With authenticated encryption, modifying protected data must cause authentication/decryption failures. Never return plaintext to application layers when the authentication tag is invalid.
 
-### 10.2. Sai thuật toán hoặc key management
+### 10.2. Wrong Algorithms or Key Management
 
-Thử:
+Test:
 
-- alg hoặc enc ngoài allowlist.
-- Key management algorithm không tương thích.
-- Content encryption method không được hỗ trợ.
-- Encrypted key rỗng hoặc sai độ dài.
-- IV không đúng yêu cầu thuật toán.
-- Authentication tag bị cắt hoặc thay đổi.
+- alg or enc outside allowlist.
+- Incompatible key management algorithms.
+- Unsupported content encryption methods.
+- Empty or wrong-length encrypted keys.
+- IVs violating algorithm requirements.
+- Truncated or modified authentication tags.
 
-Verifier/decrypter phải từ chối trước khi sử dụng nội dung chưa được xác thực.
+Verifiers/decrypters must reject before consuming unauthenticated content.
 
-### 10.3. Nested JWT
+### 10.3. Nested JWTs
 
-Nếu JWE chứa JWS hoặc ngược lại, fuzz từng lớp:
+If JWE wraps JWS or vice versa, fuzz each layer:
 
 1. Outer serialization.
-2. Outer header và encryption/authentication.
+2. Outer header and encryption/authentication.
 3. Inner compact serialization.
 4. Inner signature.
-5. Token profile và claims.
+5. Token profile and claims.
 
-Giải mã thành công lớp ngoài không có nghĩa chữ ký lớp trong hợp lệ. Xác minh lớp trong thất bại phải làm toàn bộ credential bị từ chối.
+Successful outer decryption does not imply the inner signature is valid. Failure in the inner layer must reject the entire credential.
 
-## 11. Fuzzing metadata và JWKS
+## 11. Fuzzing Metadata and JWKS
 
-Resource server có thể tải metadata/JWKS qua mạng. Đây là một bề mặt đầu vào riêng, không chỉ là một phần của token.
+Resource servers may fetch metadata/JWKS over the network. This is a distinct input surface, not just part of the token.
 
 ### 11.1. JWKS JSON
 
 Fuzz:
 
-- Không có member keys.
-- keys không phải array.
-- Phần tử không phải object.
-- JWK thiếu kty hoặc tham số bắt buộc.
-- RSA n/e sai định dạng.
-- EC curve hoặc tọa độ không hợp lệ.
-- kid trùng hoặc quá dài.
-- JWK có private key material.
-- JWKS quá lớn hoặc chứa quá nhiều key.
-- JSON duplicate member hoặc malformed.
+- Missing keys member.
+- keys not an array.
+- Non-object array elements.
+- JWKs missing kty or required parameters.
+- Malformed RSA n/e.
+- Invalid EC curves or coordinates.
+- Duplicate or overly long kids.
+- JWKs containing private key material.
+- Oversized JWKS or excessive keys.
+- Duplicate JSON members or malformed JSON.
 
-JWKS sai cấu trúc phải bị từ chối. Không dùng một phần key set hợp lệ nếu policy yêu cầu toàn bộ response phải hợp lệ mà không có quy tắc xử lý partial rõ ràng.
+Malformed JWKS must be rejected. Never consume partial key sets if policy requires whole-response validity without explicit partial-handling rules.
 
-### 11.2. Metadata và jwks_uri
+### 11.2. Metadata and jwks_uri
 
 Fault/fuzz:
 
-- Metadata thiếu issuer hoặc jwks_uri bắt buộc.
-- Issuer metadata không khớp issuer dự kiến.
-- jwks_uri dùng HTTP khi policy yêu cầu HTTPS.
-- URI chứa userinfo, port hoặc scheme ngoài policy.
-- URL trỏ tới loopback/private/link-local.
-- DNS trả IP ngoài phạm vi cho phép.
-- Redirect sang host không tin cậy.
-- Response quá lớn hoặc sai content type.
-- TLS certificate sai hostname hoặc hết hạn.
+- Metadata missing required issuer or jwks_uri.
+- Metadata issuer mismatching expected issuer.
+- jwks_uri using HTTP when policy mandates HTTPS.
+- URIs carrying userinfo, disallowed ports, or disallowed schemes.
+- URLs pointing to loopback/private/link-local addresses.
+- DNS resolving to disallowed IP ranges.
+- Redirects to untrusted hosts.
+- Oversized responses or wrong content types.
+- TLS certificates with wrong hostnames or expired dates.
 
-Không fetch issuer hoặc jwks_uri do token chưa xác minh tự cung cấp. Metadata và JWKS phải được gắn với trust bootstrap đã phê duyệt.
+Never fetch issuer or jwks_uri values supplied by unverified tokens. Metadata and JWKS must tie back to approved trust bootstraps.
 
-### 11.3. SSRF và egress
+### 11.3. SSRF and Egress
 
-Xác minh server không truy cập:
+Verify servers never connect to:
 
-- Loopback IPv4/IPv6.
-- Private network.
-- Link-local.
-- Cloud metadata endpoint.
-- Control plane hoặc database nội bộ.
-- Domain attacker-controlled ngoài allowlist.
+- IPv4/IPv6 loopback addresses.
+- Private networks.
+- Link-local addresses.
+- Cloud metadata endpoints.
+- Internal control planes or databases.
+- Attacker-controlled domains outside allowlists.
 
-Kiểm tra cả redirect và DNS rebinding. Chỉ kiểm tra chuỗi hostname trước khi request là chưa đủ.
+Test redirects and DNS rebinding as well. Checking only hostname strings prior to requests is insufficient.
 
-## 12. Resource exhaustion và DoS resistance
+## 12. Resource Exhaustion and DoS Resistance
 
-Fuzzing bảo mật phải xem xét cả tính sẵn sàng. Một token sai không nên có khả năng làm cạn CPU, memory, network hoặc worker pool.
+Security fuzzing must evaluate availability too. Invalid tokens must never exhaust CPU, memory, network, or worker pools.
 
-### 12.1. Giới hạn đầu vào
+### 12.1. Input Bounds
 
-Đặt giới hạn cho:
+Enforce bounds on:
 
-- Kích thước Authorization header.
-- Kích thước compact JWT.
-- Độ dài mỗi segment.
-- Kích thước JSON header/payload.
-- Độ sâu JSON nesting.
-- Số lượng claims và phần tử array.
-- Độ dài string và kid.
-- Kích thước JWKS/metadata.
-- Số lượng JWK trong một response.
-- Kích thước certificate chain.
+- Authorization header size.
+- Compact JWT size.
+- Each segment's length.
+- JSON header/payload sizes.
+- JSON nesting depth.
+- Claim counts and array element counts.
+- String and kid lengths.
+- JWKS/metadata sizes.
+- Number of JWKs per response.
+- Certificate chain sizes.
 
-Giới hạn cần phù hợp với profile và token thực tế. Không dùng giới hạn quá lớn chỉ để tránh lỗi đầu vào.
+Bounds should fit the profile and realistic tokens. Avoid setting overly permissive bounds merely to dodge input validation errors.
 
-### 12.2. Giới hạn tài nguyên tính toán
+### 12.2. Compute Resource Bounds
 
-Kiểm tra:
+Inspect:
 
-- CPU time cho parse và verify.
-- Memory allocation cho token lớn.
-- Số lần refresh JWKS khi kid lạ.
-- Số outbound request khi nhiều token lỗi cùng lúc.
-- Số lần retry khi dependency timeout.
-- Số request chờ replay store hoặc introspection.
-- Số certificate path validation đồng thời.
+- CPU time for parsing and verification.
+- Memory allocation on large tokens.
+- JWKS refresh counts on unknown kids.
+- Outbound requests during concurrent invalid-token bursts.
+- Retry counts on dependency timeouts.
+- Requests queued on replay stores or introspection.
+- Concurrent certificate path validations.
 
-Dùng timeout, concurrency limit, rate limit và circuit breaker phù hợp. Circuit breaker không được chuyển validation failure thành ALLOW.
+Apply timeouts, concurrency caps, rate limits, and appropriate circuit breakers. Circuit breakers must never turn validation failures into ALLOW decisions.
 
-### 12.3. Unknown kid storm
+### 12.3. Unknown kid Storms
 
-Attacker có thể gửi nhiều token với kid ngẫu nhiên để ép server refresh JWKS liên tục.
-
-Kiểm thử:
-
-- Gửi nhiều kid khác nhau trong thời gian ngắn.
-- Gửi cùng kid lạ từ nhiều request đồng thời.
-- Làm JWKS endpoint chậm hoặc lỗi.
-- Quan sát outbound request count, cache contention và CPU.
-
-Kết quả mong đợi:
-
-- Refresh có rate limit/single-flight.
-- Không có request không giới hạn cho mỗi kid.
-- Token không tìm được key bị từ chối.
-- Hệ thống vẫn phục vụ request hợp lệ trong giới hạn tài nguyên.
-
-### 12.4. JSON nesting và pathological input
-
-JSON lồng sâu, chuỗi lớn hoặc số cực trị có thể gây parser chậm hoặc tiêu thụ bộ nhớ. Fuzz harness phải có giới hạn riêng để không tự làm quá tải máy chạy test.
-
-## 13. Fault injection cho JWKS, metadata và key store
-
-### 13.1. JWKS endpoint timeout
-
-Thiết lập JWKS endpoint chậm hơn timeout:
-
-- Nếu key đã cache và vẫn nằm trong freshness policy, verifier có thể dùng key đã tin cậy.
-- Nếu kid chưa biết và không tải được key mới, từ chối token.
-- Không bỏ qua chữ ký.
-- Không dùng key không liên quan để thử tiếp.
-- Có metric/cảnh báo về refresh failure.
-
-### 13.2. HTTP lỗi hoặc response malformed
-
-Thử 404, 500, 429, body rỗng, JSON malformed, response bị cắt giữa chừng và content type sai.
-
-Không ghi đè cache tốt bằng response lỗi. Không coi HTTP 200 là đủ để tin JWKS nếu JSON hoặc key validation thất bại.
-
-### 13.3. TLS và DNS failure
-
-Thử:
-
-- Certificate không tin cậy.
-- Hostname mismatch.
-- Certificate hết hạn.
-- DNS resolution failure.
-- DNS trả private IP ngoài policy.
-- Connection reset.
-- Redirect loop.
-
-Không hạ cấp sang HTTP hoặc tắt certificate verification để khôi phục request.
-
-### 13.4. Cache corruption hoặc cache miss
-
-Thử:
-
-- Cache rỗng.
-- Cache chứa JSON malformed.
-- Cache bị ghi nhầm issuer.
-- Cache key chỉ dựa vào kid.
-- Cache chứa key đã emergency revoked.
-- Cache vượt TTL hoặc stale limit.
-
-Cache phải gắn với issuer và nguồn metadata đã xác minh. Nếu cache không thể được xác nhận là đáng tin, không dùng nó để chấp nhận token.
-
-### 13.5. Key store hoặc HSM unavailable
-
-Nếu issuer ký token bằng HSM hoặc key store, lỗi signing có thể làm token endpoint không cấp token mới. Không chuyển sang key yếu hoặc key test để tiếp tục.
-
-Nếu resource server dùng crypto provider hoặc key store để verify và thành phần đó lỗi, request cần bị từ chối hoặc trả lỗi vận hành phù hợp. Không bỏ qua chữ ký.
-
-## 14. Fault injection cho clock, revocation và trạng thái
-
-### 14.1. Clock source không đáng tin
-
-Kiểm thử:
-
-- Clock đi lùi.
-- Clock nhảy tiến.
-- Clock drift giữa các instance.
-- Clock source unavailable.
-- Timestamp nằm đúng biên clock skew.
-
-Nếu không thể xác định thời gian đáng tin để kiểm tra exp/nbf/iat theo profile, không chấp nhận token dựa trên việc bỏ qua time validation.
-
-### 14.2. Introspection unavailable
-
-Với opaque token hoặc policy yêu cầu kiểm tra trạng thái online:
-
-- Introspection timeout.
-- TLS failure.
-- Response malformed.
-- Response thiếu active.
-- Response có active sai kiểu.
-- Client authentication tới introspection endpoint thất bại.
-
-Nếu trạng thái online là điều kiện bắt buộc, không coi lỗi truy vấn là active. Chỉ dùng cache introspection nếu có freshness policy rõ và được phép.
-
-### 14.3. Revocation store unavailable
-
-Nếu ứng dụng yêu cầu kiểm tra token/session revocation online, làm revocation store unavailable và xác minh hệ thống không tự bỏ qua bước này. Nếu thiết kế chấp nhận JWT offline tới exp, phải ghi rõ giới hạn thu hồi; không tuyên bố đã thu hồi tức thì khi resource server không có cách nhận tín hiệu.
-
-### 14.4. Replay store unavailable
-
-Với DPoP hoặc cơ chế one-time proof yêu cầu replay detection, nếu replay store không ghi được jti một cách atomic thì không chấp nhận proof như thể nó chưa từng được dùng.
-
-Có thể trả lỗi tạm thời để client thử lại theo giao thức. Không fallback sang bỏ kiểm tra replay.
-
-### 14.5. Nonce service unavailable
-
-Nếu policy hoặc profile yêu cầu nonce:
-
-- Không chấp nhận proof thiếu nonce.
-- Không tự tạo nonce cố định hoặc dùng nonce mặc định.
-- Không bỏ qua nonce validation khi service lỗi.
-- Trả lỗi/challenge phù hợp và ghi nhận dependency failure.
-
-## 15. Fault injection cho mTLS và sender binding
-
-### 15.1. Client certificate thiếu hoặc không hợp lệ
+Attackers may flood tokens with random kids to force repeated JWKS refreshes.
 
 Test:
 
-- Không gửi client certificate.
-- Certificate hết hạn.
-- Chain không tin cậy.
-- Key usage hoặc extended key usage không phù hợp.
-- Certificate bị revoke theo policy.
-- Certificate không khớp thumbprint trong cnf.x5t#S256.
+- Sending many distinct kids rapidly.
+- Sending the same unknown kid across concurrent requests.
+- Slowing down or failing the JWKS endpoint.
+- Observing outbound request counts, cache contention, and CPU.
 
-Certificate-bound token phải bị từ chối khi không xác minh được đúng chứng thư đã gắn với token.
+Expected outcomes:
 
-### 15.2. TLS termination và proxy failure
+- Refreshes are rate-limited/single-flighted.
+- Zero unbounded per-kid requests.
+- Tokens lacking matching keys are rejected.
+- Valid requests continue serving within resource budgets.
 
-Nếu Gateway xác minh certificate rồi chuyển thông tin tới backend:
+### 12.4. JSON Nesting and Pathological Inputs
 
-- Mất header certificate đã xác minh.
-- Client tự gửi header giả.
-- Proxy không xóa header đầu vào của client.
-- Backend bị gọi trực tiếp.
-- Kênh Gateway-backend không được xác thực.
-- Proxy gửi certificate thumbprint khác với kết nối ban đầu.
+Deeply nested JSON, giant strings, or extreme numbers can stall parsers or spike memory. Fuzz harnesses themselves need resource caps so they do not overload test runners.
 
-Backend chỉ được tin thông tin certificate từ một proxy đã xác thực theo trust contract. Khi không chứng minh được nguồn của forwarded identity, từ chối.
+## 13. Fault Injection for JWKS, Metadata, and Key Stores
 
-### 15.3. DPoP proof failure
+### 13.1. JWKS Endpoint Timeouts
+
+Configure the JWKS endpoint slower than the timeout:
+
+- If a matching key is cached within freshness policy, the verifier may use the trusted key.
+- If kid is unknown and fetching fails, reject the token.
+- Never skip signatures.
+- Never try unrelated keys.
+- Emit metrics/alerts for refresh failures.
+
+### 13.2. HTTP Errors or Malformed Responses
+
+Test 404, 500, 429, empty bodies, malformed JSON, truncated responses, and wrong content types.
+
+Never overwrite good caches with error responses. Never treat HTTP 200 as sufficient to trust JWKS when JSON or key validation fails.
+
+### 13.3. TLS and DNS Failures
+
+Test:
+
+- Untrusted certificates.
+- Hostname mismatches.
+- Expired certificates.
+- DNS resolution failures.
+- DNS returning private IPs outside policy.
+- Connection resets.
+- Redirect loops.
+
+Never downgrade to HTTP or disable certificate verification to recover requests.
+
+### 13.4. Cache Corruption or Cache Misses
+
+Test:
+
+- Empty caches.
+- Caches holding malformed JSON.
+- Caches polluted with the wrong issuer.
+- Cache keys keyed solely by kid.
+- Caches holding emergency-revoked keys.
+- Caches exceeding TTL or stale limits.
+
+Caches must bind to verified issuers and metadata sources. If cache trustworthiness cannot be confirmed, never use it to accept tokens.
+
+### 13.5. Key Store or HSM Unavailable
+
+If issuers sign tokens via HSMs or key stores, signing outages prevent minting new tokens. Never fall back to weak or test keys to stay up.
+
+If resource servers rely on crypto providers or key stores to verify and those fail, requests must be rejected or return operational errors. Never skip signatures.
+
+## 14. Fault Injection for Clocks, Revocation, and State
+
+### 14.1. Untrusted Clock Sources
+
+Test:
+
+- Clocks stepping backward.
+- Clocks jumping forward.
+- Clock drift across instances.
+- Unavailable clock sources.
+- Timestamps right on clock-skew boundaries.
+
+When reliable time cannot be determined to check exp/nbf/iat per profile, never accept tokens by skipping time validation.
+
+### 14.2. Introspection Unavailable
+
+For opaque tokens or policies mandating online status checks:
+
+- Introspection timeouts.
+- TLS failures.
+- Malformed responses.
+- Responses missing active.
+- Responses with wrong-type active.
+- Client authentication failures at introspection endpoints.
+
+When online status is mandatory, never treat query failures as active. Use cached introspection only if explicitly permitted by freshness policies.
+
+### 14.3. Revocation Store Unavailable
+
+If the application mandates online token/session revocation checks, fault the revocation store and verify checks are never bypassed. If the design accepts offline JWTs until exp, document that revocation window explicitly; never claim instant revocation when resource servers have no channel to receive signals.
+
+### 14.4. Replay Store Unavailable
+
+For DPoP or one-time proofs requiring replay detection, if the replay store cannot record jti atomically, never accept the proof as unused.
+
+Return transient errors so clients can retry per protocol. Never fall back to skipping replay checks.
+
+### 14.5. Nonce Service Unavailable
+
+If policies or profiles mandate nonces:
+
+- Reject proofs missing nonces.
+- Never synthesize static nonces or use default values.
+- Never skip nonce validation when services fail.
+- Return appropriate errors/challenges and log dependency failures.
+
+## 15. Fault Injection for mTLS and Sender Binding
+
+### 15.1. Missing or Invalid Client Certificates
+
+Test:
+
+- Omitting client certificates.
+- Expired certificates.
+- Untrusted chains.
+- Incompatible key usage or extended key usage.
+- Certificates revoked per policy.
+- Certificates mismatching the thumbprint in cnf.x5t#S256.
+
+Certificate-bound tokens must be rejected whenever the bound certificate cannot be verified.
+
+### 15.2. TLS Termination and Proxy Failures
+
+If Gateways verify certificates and forward metadata downstream:
+
+- Missing verified-certificate headers.
+- Client-injected spoofed headers.
+- Proxies failing to strip client-supplied headers.
+- Direct calls bypassing the Gateway.
+- Unauthenticated Gateway-backend channels.
+- Proxies forwarding a different certificate thumbprint than the actual connection.
+
+Backends may trust certificate metadata only from proxies authenticated under trust contracts. Reject whenever forwarded identity provenance cannot be proven.
+
+### 15.3. DPoP Proof Failures
 
 Fault/fuzz:
 
-- Proof signature invalid.
-- Public key thumbprint không khớp cnf.jkt.
-- jti đã được dùng.
-- htm/htu sai.
-- ath không khớp access token.
-- iat ngoài cửa sổ.
-- Nonce thiếu hoặc sai khi được yêu cầu.
+- Invalid proof signature.
+- Public key thumbprint mismatching cnf.jkt.
+- Reused jti.
+- Wrong htm/htu.
+- ath mismatching access token.
+- iat outside window.
+- Missing or wrong nonce when required.
 - Replay cache unavailable.
 
-Không chấp nhận access token DPoP-bound chỉ vì access token riêng lẻ có chữ ký hợp lệ.
+Never accept DPoP-bound access tokens merely because the access token alone carries a valid signature.
 
-## 16. Fail-closed theo từng bước của validation pipeline
+## 16. Step-by-Step Fail-Closed Validation Pipeline
 
-Một pipeline minh họa:
+Illustrative pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận credential"] --> B{"Compact token hợp lệ?"}
-    B -- Không --> X["REJECT"]
-    B -- Có --> C{"Profile và header được hỗ trợ?"}
-    C -- Không --> X
-    C -- Có --> D{"Có key tin cậy phù hợp?"}
-    D -- Không --> X
-    D -- Có --> E{"Chữ ký hoặc authentication tag hợp lệ?"}
-    E -- Không --> X
-    E -- Có --> F{"Issuer, audience, time và claims hợp lệ?"}
-    F -- Không --> X
-    F -- Có --> G{"Revocation và sender proof đạt yêu cầu?"}
-    G -- Không --> X
-    G -- Có --> H["Tạo verified principal"]
-    H --> I{"Authorization cho action/resource?"}
-    I -- Không --> Y["DENY"]
-    I -- Có --> Z["ALLOW"]
+    A["Receive credential"] --> B{"Compact token valid?"}
+    B -- No --> X["REJECT"]
+    B -- Yes --> C{"Profile and headers supported?"}
+    C -- No --> X
+    C -- Yes --> D{"Matching trusted key available?"}
+    D -- No --> X
+    D -- Yes --> E{"Signature or authentication tag valid?"}
+    E -- No --> X
+    E -- Yes --> F{"Issuer, audience, time, and claims valid?"}
+    F -- No --> X
+    F -- Yes --> G{"Revocation and sender proof pass?"}
+    G -- No --> X
+    G -- Yes --> H["Create verified principal"]
+    H --> I{"Authorized for action/resource?"}
+    I -- No --> Y["DENY"]
+    I -- Yes --> Z["ALLOW"]
 ~~~
 
-Mỗi bước phải có kết quả rõ ràng. Không dùng giá trị mặc định có lợi cho người gửi khi parser, key source hoặc dependency trả lỗi.
+Every step must yield an explicit verdict. Never default in favor of the sender when parsers, key sources, or dependencies error out.
 
-### 16.1. Không tạo principal sớm
+### 16.1. Never Create Principals Prematurely
 
-Không tạo authenticated principal ngay sau khi decode payload hoặc sau khi chỉ xác minh chữ ký. Principal chỉ được tạo sau khi token vượt qua toàn bộ validation profile và các điều kiện bắt buộc.
+Never create authenticated principals right after decoding payloads or verifying signatures alone. Principals are established only after tokens pass the full validation profile and mandatory checks.
 
-### 16.2. Không fallback sang validator khác
+### 16.2. Never Fall Back to Other Validators
 
-Nếu access-token validator từ chối token vì sai typ, không thử ID Token validator hoặc validator JWT tổng quát. Nếu key lookup thất bại, không thử key từ jku hoặc một issuer khác.
+If the access-token validator rejects a token for wrong typ, never try the ID Token validator or a generic JWT validator. If key lookup fails, never try keys from jku or another issuer.
 
-### 16.3. Authorization cũng phải fail closed
+### 16.3. Authorization Must Also Fail Closed
 
-Token hợp lệ không đủ để cho phép mọi hành động. Nếu policy engine, membership store hoặc object ownership check là điều kiện bắt buộc mà không thể truy vấn, API không được tự động cho phép thao tác được bảo vệ.
+A valid token does not authorize every action. When policy engines, membership stores, or object-ownership checks are mandatory yet unreachable, APIs must never permit protected actions.
 
-Có thể trả lỗi tạm thời thay vì kết luận user không có quyền, nhưng kết quả bảo mật vẫn phải là không thực hiện hành động.
+You may return transient errors rather than asserting the user lacks permissions, yet the security outcome must still block execution.
 
-## 17. Error handling và phân loại kết quả
+## 17. Error Handling and Outcome Classification
 
-Một hệ thống nên phân biệt lỗi credential với lỗi vận hành nội bộ.
+Systems should distinguish credential errors from internal operational errors.
 
-| Nhóm | Ví dụ | Kết quả bảo mật |
+| Category | Example | Security Outcome |
 | --- | --- | --- |
-| MALFORMED_TOKEN | Compact token hoặc JSON sai cấu trúc | Reject. |
-| UNSUPPORTED_PROFILE | typ, crit hoặc token profile không hỗ trợ | Reject. |
-| UNSUPPORTED_ALGORITHM | alg ngoài allowlist | Reject. |
-| KEY_NOT_FOUND | kid không có trong JWKS đã tin cậy | Reject sau refresh có giới hạn. |
-| SIGNATURE_INVALID | Chữ ký sai | Reject. |
-| INVALID_ISSUER/AUDIENCE | iss hoặc aud không khớp | Reject. |
-| INVALID_CLAIMS | Claim thiếu, sai kiểu hoặc sai ngữ nghĩa | Reject. |
-| EXPIRED/NOT_YET_VALID | Điều kiện thời gian không đạt | Reject. |
-| REPLAY_DETECTED | DPoP jti/proof đã được sử dụng | Reject. |
-| SENDER_BINDING_FAILED | Key/certificate không khớp token | Reject. |
-| TRUST_SOURCE_UNAVAILABLE | Không có metadata/key đáng tin cậy để xác minh | Không authenticate; trả lỗi phù hợp. |
-| REVOCATION_CHECK_UNAVAILABLE | Trạng thái online bắt buộc không kiểm tra được | Không authenticate theo policy. |
-| INTERNAL_VALIDATOR_ERROR | Parser, crypto provider hoặc dependency lỗi | Không authenticate. |
+| MALFORMED_TOKEN | Broken compact token or JSON structure | Reject. |
+| UNSUPPORTED_PROFILE | Unsupported typ, crit, or token profile | Reject. |
+| UNSUPPORTED_ALGORITHM | alg outside allowlist | Reject. |
+| KEY_NOT_FOUND | kid absent from trusted JWKS | Reject after bounded refresh. |
+| SIGNATURE_INVALID | Invalid signature | Reject. |
+| INVALID_ISSUER/AUDIENCE | iss or aud mismatch | Reject. |
+| INVALID_CLAIMS | Missing, wrong-type, or semantically invalid claim | Reject. |
+| EXPIRED/NOT_YET_VALID | Failed time check | Reject. |
+| REPLAY_DETECTED | DPoP jti/proof already used | Reject. |
+| SENDER_BINDING_FAILED | Key/certificate mismatches token | Reject. |
+| TRUST_SOURCE_UNAVAILABLE | No trustworthy metadata/key available to verify | Do not authenticate; return appropriate error. |
+| REVOCATION_CHECK_UNAVAILABLE | Mandatory online state unreachable | Do not authenticate per policy. |
+| INTERNAL_VALIDATOR_ERROR | Parser, crypto provider, or dependency failure | Do not authenticate. |
 
-### 17.1. Public error và internal reason code
+### 17.1. Public Errors vs. Internal Reason Codes
 
-Phản hồi công khai nên theo contract của giao thức, tránh lộ chi tiết nội bộ về key ID, issuer registry, parser stack trace hoặc cấu trúc hạ tầng.
+Public responses should obey protocol contracts without exposing internal details about key IDs, issuer registries, parser stack traces, or infrastructure topology.
 
-Log nội bộ có thể ghi:
+Internal logs may capture:
 
 - Correlation ID.
 - Endpoint/token profile.
-- Nhóm lỗi.
+- Failure category.
 - Validation stage.
-- Dependency và timeout category.
-- Kết quả fail-closed.
+- Dependency and timeout categories.
+- Fail-closed verdict.
 
-Không ghi raw JWT, refresh token, private key, toàn bộ Authorization header hoặc secret. Nếu cần liên kết sự kiện, dùng token ID/fingerprint đã được bảo vệ.
+Never log raw JWTs, refresh tokens, private keys, full Authorization headers, or secrets. When event correlation is required, use protected token IDs/fingerprints.
 
-### 17.2. Không biến lỗi vận hành thành invalid user một cách sai lệch
+### 17.2. Never Misrepresent Operational Errors as Invalid Users
 
-Nếu JWKS service hoặc replay store đang lỗi, đó có thể là lỗi vận hành chứ không chứng minh user gửi credential giả. Public response vẫn có thể là lỗi xác thực hoặc lỗi tạm thời theo API contract, nhưng audit/metric cần phân biệt để đội vận hành xử lý đúng.
+When the JWKS service or replay store fails, that is an operational failure rather than proof the user sent forged credentials. Public responses may still follow authentication or transient-error API contracts, yet audits/metrics must distinguish them for proper operational response.
 
-## 18. Property-based testing và security invariants
+## 18. Property-Based Testing and Security Invariants
 
-Property-based testing kiểm tra các thuộc tính phải đúng với nhiều đầu vào, thay vì chỉ một bộ ví dụ cố định.
+Property-based testing verifies invariants across large input spaces rather than relying solely on fixed examples.
 
-### 18.1. Invariant về chữ ký
+### 18.1. Signature Invariants
 
-Với mọi JWS fixture hợp lệ:
+For every valid JWS fixture:
 
 ~~~text
 mutateProtectedHeader(token) -> reject
@@ -813,9 +813,9 @@ mutatePayload(token)         -> reject
 mutateSignature(token)      -> reject
 ~~~
 
-Giả định mutation thật sự thay đổi signing input hoặc signature và không tạo lại chữ ký hợp lệ.
+Assuming mutations genuinely modify the signing input or signature without re-minting valid signatures.
 
-### 18.2. Invariant về trust
+### 18.2. Trust Invariants
 
 ~~~text
 issuer not in trusted registry -> never authenticate
@@ -825,7 +825,7 @@ key not bound to trusted issuer -> never authenticate
 token profile mismatch -> never authenticate
 ~~~
 
-### 18.3. Invariant về parser
+### 18.3. Parser Invariants
 
 ~~~text
 malformed compact serialization -> controlled rejection
@@ -834,7 +834,7 @@ ambiguous claims representation -> deterministic rejection
 oversized input -> bounded resource use
 ~~~
 
-### 18.4. Invariant về side effect
+### 18.4. Side-Effect Invariants
 
 ~~~text
 if authentication is not verified:
@@ -844,7 +844,7 @@ if authentication is not verified:
     downstreamPrivilegedCall == false
 ~~~
 
-### 18.5. Invariant về dependency failure
+### 18.5. Dependency Failure Invariants
 
 ~~~text
 if requiredTrustEvidenceUnavailable:
@@ -857,114 +857,114 @@ if requiredRevocationCheckUnavailable:
     token != ASSUMED_ACTIVE
 ~~~
 
-Các invariant cần được kiểm tra ở ranh giới hệ thống, không chỉ trong unit test của parser.
+Invariants must be verified at system boundaries, not solely inside parser unit tests.
 
-## 19. Differential testing giữa parser và verifier
+## 19. Differential Testing Across Parsers and Verifiers
 
-Nếu cùng token được xử lý bởi nhiều thành phần, chúng phải hiểu token nhất quán.
+When the same token traverses multiple components, all components must interpret it consistently.
 
-Ví dụ:
+Examples:
 
-- API Gateway và backend.
-- Hai phiên bản thư viện JWT trong giai đoạn migration.
-- Parser ở tầng authentication và parser ở tầng authorization.
-- Các region có cấu hình khác nhau.
-- JWT verifier và công cụ audit đọc claims.
+- API Gateway and backend.
+- Two JWT library versions during migrations.
+- Authentication-layer parser and authorization-layer parser.
+- Regions with differing configurations.
+- JWT verifier and claim-reading audit utilities.
 
-Chạy cùng corpus và so sánh:
+Run the same corpus and compare:
 
-- Số segment và cách parse.
+- Segment counts and splitting.
 - Base64URL decoding.
-- Duplicate JSON member behavior.
+- Duplicate JSON member handling.
 - Claim type interpretation.
 - Issuer/audience matching.
 - JOSE header/critical extension handling.
-- Signature/JWE authentication result.
-- Accept/reject outcome.
+- Signature/JWE authentication outcomes.
+- Accept/reject verdicts.
 
-Nếu một thành phần chấp nhận trong khi thành phần khác từ chối, phải điều tra sự khác biệt. Không chọn hành vi permissive hơn chỉ để giảm lỗi tương thích.
+Whenever one component accepts while another rejects, investigate the discrepancy. Never adopt the more permissive behavior merely to reduce compatibility errors.
 
-## 20. Chaos testing và kiểm thử vận hành
+## 20. Chaos Testing and Operational Testing
 
-Fuzzing tập trung vào đầu vào; chaos/fault testing tập trung vào sự cố hệ thống trong lúc xác minh token.
+Fuzzing targets inputs; chaos/fault testing targets system failures during token verification.
 
-### 20.1. Dependency outage
+### 20.1. Dependency Outages
 
-Thử tắt hoặc làm chậm:
+Disable or slow down:
 
-- Discovery metadata endpoint.
-- JWKS endpoint.
-- Introspection endpoint.
-- Revocation store.
-- Replay cache.
-- Clock/time source.
-- Certificate validation service nếu có.
-- Key management/crypto provider.
+- Discovery metadata endpoints.
+- JWKS endpoints.
+- Introspection endpoints.
+- Revocation stores.
+- Replay caches.
+- Clock/time sources.
+- Certificate validation services if used.
+- Key management/crypto providers.
 
-Xác minh hệ thống không tự bỏ qua kiểm tra bắt buộc.
+Verify the system never silently skips mandatory checks.
 
-### 20.2. Network partition
+### 20.2. Network Partitions
 
-Tạo tình huống một số instance truy cập được JWKS/replay store, một số instance không truy cập được. Kiểm tra:
+Simulate scenarios where some instances reach JWKS/replay stores while others cannot. Verify:
 
-- Không có instance nào tự fallback sang ALLOW.
-- Cache có namespace theo issuer.
-- Stale policy được áp dụng nhất quán.
-- Emergency deny/revocation được truyền tới mọi instance.
-- Retry không tạo request storm.
+- No instance falls back to ALLOW.
+- Caches remain namespaced by issuer.
+- Stale policies apply consistently.
+- Emergency deny/revocation reaches all instances.
+- Retries do not trigger request storms.
 
-### 20.3. Rolling deployment
+### 20.3. Rolling Deployments
 
-Khi hai phiên bản verifier chạy song song:
+When two verifier versions run concurrently:
 
-- Cùng allowlist thuật toán.
-- Cùng issuer/audience/profile.
-- Cùng quy tắc claim parsing.
-- Cùng giới hạn stale và clock skew.
-- Cùng hành vi fail-closed.
+- Same algorithm allowlists.
+- Same issuer/audience/profiles.
+- Same claim parsing rules.
+- Same stale and clock-skew limits.
+- Same fail-closed behaviors.
 
-Nếu policy thay đổi, triển khai có version và có test tương thích rõ ràng.
+When policies evolve, deployments should be versioned with explicit compatibility tests.
 
-### 20.4. Quan sát tác động vận hành
+### 20.4. Observing Operational Impact
 
-Đo:
+Measure:
 
-- Tỷ lệ token malformed.
-- Tỷ lệ signature failure.
-- Tỷ lệ unknown kid.
-- JWKS refresh count và latency.
-- Replay detection count.
-- Dependency timeout/error.
+- Malformed token rate.
+- Signature failure rate.
+- Unknown kid rate.
+- JWKS refresh counts and latencies.
+- Replay detection counts.
+- Dependency timeouts/errors.
 - Parser CPU/memory.
-- Request rejected do resource limit.
-- Số side effect được ngăn.
+- Requests rejected due to resource bounds.
+- Prevented side effects.
 
-Không tạo metric label từ raw token hoặc claim không giới hạn vì có thể gây lộ dữ liệu và cardinality explosion.
+Never construct metric labels from raw tokens or unbounded claims, which risks data exposure and cardinality explosions.
 
-## 21. Test matrix tổng hợp
+## 21. Comprehensive Test Matrix
 
-| Nhóm | Fault/mutation | Kết quả mong đợi |
+| Category | Fault/Mutation | Expected Outcome |
 | --- | --- | --- |
-| Serialization | Sai số segment, dấu chấm, Base64URL | Reject có kiểm soát. |
-| JSON | Malformed, duplicate member, nesting sâu | Reject; không crash hoặc parse lệch. |
-| Header | alg none/unknown, kid lạ, crit không hỗ trợ | Reject; không fallback. |
-| Claims | iss/aud sai, required claim thiếu, sai kiểu | Reject. |
-| JWS | Header/payload/signature bị sửa | Signature verification fail. |
-| JWE | Authentication tag/ciphertext bị sửa | Decryption/authentication fail; không trả plaintext. |
-| JWKS | JSON lỗi, key sai type, kid trùng | Không dùng key không hợp lệ. |
-| Network | Timeout, TLS error, redirect ngoài policy | Không bỏ qua trust check. |
-| Clock | Clock unavailable/drift | Không bỏ qua time validation. |
-| Introspection | Timeout hoặc response malformed | Không giả định active nếu online check bắt buộc. |
-| Replay | Replay store lỗi hoặc jti trùng | Không chấp nhận proof replay. |
-| mTLS | Certificate thiếu/sai/revoked | Reject sender binding. |
-| Authorization | Policy engine hoặc membership store lỗi | Không thực hiện hành động được bảo vệ. |
-| Resource | Token/JWKS/JSON quá lớn | Bounded CPU/memory và reject. |
-| Logging | Token lỗi và exception | Không ghi raw credential. |
-| Multi-instance | Cache/policy không đồng bộ | Không có đường accept ngoài policy. |
+| Serialization | Wrong segment count, dots, Base64URL | Controlled rejection. |
+| JSON | Malformed, duplicate members, deep nesting | Reject; no crashes or divergent parses. |
+| Header | alg none/unknown, unknown kid, unsupported crit | Reject; no fallbacks. |
+| Claims | Wrong iss/aud, missing required claim, wrong type | Reject. |
+| JWS | Header/payload/signature modified | Signature verification fails. |
+| JWE | Authentication tag/ciphertext modified | Decryption/authentication fails; never return plaintext. |
+| JWKS | Broken JSON, wrong key type, duplicate kid | Never use invalid keys. |
+| Network | Timeouts, TLS errors, disallowed redirects | Never skip trust checks. |
+| Clock | Clock unavailable/drift | Never skip time validation. |
+| Introspection | Timeouts or malformed responses | Never assume active if online checks are mandatory. |
+| Replay | Replay store error or duplicate jti | Never accept replayed proofs. |
+| mTLS | Missing/invalid/revoked certificates | Reject sender binding. |
+| Authorization | Policy engine or membership store errors | Never execute protected actions. |
+| Resources | Oversized tokens/JWKS/JSON | Bounded CPU/memory and reject. |
+| Logging | Invalid tokens and exceptions | Never log raw credentials. |
+| Multi-instance | Unsynchronized caches/policies | Zero out-of-policy acceptance paths. |
 
-## 22. Pseudocode: fuzz harness và kiểm tra invariant
+## 22. Pseudocode: Fuzz Harness and Invariant Checks
 
-Ví dụ ở mức khái niệm:
+Conceptual example:
 
 ~~~text
 function fuzzJwtVerifier(seedCorpus, verifier, protectedEndpoint):
@@ -1006,79 +1006,79 @@ function injectDependencyFailure(verifier, dependency):
     assert failureWasObservableWithoutLeakingSecrets()
 ~~~
 
-Đây là pseudocode mô tả mục tiêu kiểm thử, không phải API của thư viện cụ thể. Harness phải có timeout và giới hạn tài nguyên riêng; nếu fuzzing làm cạn tài nguyên môi trường test, cần dừng và điều tra thay vì tự động tăng giới hạn.
+This pseudocode illustrates test objectives rather than a specific library API. Harnesses must enforce their own timeouts and resource caps; if fuzzing exhausts test runner resources, pause and investigate rather than automatically raising limits.
 
-## 23. Lỗi thường gặp khi triển khai fuzzing và fail-closed tests
+## 23. Common Mistakes in Fuzzing and Fail-Closed Testing
 
-| Sai lầm | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| Chỉ fuzz parser độc lập | Bỏ sót đường đi tới principal và side effect. | Kiểm thử end-to-end qua endpoint được bảo vệ. |
-| Chỉ dùng token chữ ký sai | Không chứng minh issuer/audience/type policy hoạt động. | Thêm signed-valid policy-invalid fixtures. |
-| Không có positive control | Test có thể luôn fail vì cấu hình sai. | Xác nhận token hợp lệ trước mutation. |
-| Chỉ kiểm tra status code | Side effect có thể đã xảy ra trước khi response lỗi. | Quan sát principal, dữ liệu, database và event. |
-| Dùng production issuer/key | Có nguy cơ lộ secret và gây nhiễu hệ thống thật. | Test issuer/key riêng, môi trường cô lập. |
-| Fuzz không giới hạn | Chính harness có thể gây DoS. | Giới hạn CPU, memory, input size và thời gian. |
-| Bắt exception rồi tiếp tục | Biến lỗi verifier thành fail-open. | Ánh xạ lỗi thành reject hoặc unavailable theo policy. |
-| JWKS lỗi thì dùng key bất kỳ | Chấp nhận chữ ký không có trust anchor. | Chỉ dùng key đã xác minh và cache trong policy. |
-| Replay store lỗi thì bỏ check | DPoP proof có thể bị replay. | Không chấp nhận proof khi replay check bắt buộc không thực hiện được. |
-| Introspection timeout thì coi active | Token revoked/invalid có thể được chấp nhận. | Fail closed khi online status là điều kiện bắt buộc. |
-| Không kiểm tra multi-instance | Instance khác có thể có policy/cache yếu hơn. | Chạy corpus và fault injection trên mọi đường xác minh. |
-| Ghi raw token vào log | Log trở thành nơi rò rỉ credential. | Log reason code và correlation ID, không log secret. |
-| Chỉ chạy fuzz một lần | Lỗi hiếm hoặc phụ thuộc seed không được tái hiện. | Lưu seed, corpus version và regression case. |
+| Fuzzing only isolated parsers | Misses paths to principals and side effects. | Test end-to-end through protected endpoints. |
+| Using only invalid-signature tokens | Fails to prove issuer/audience/type policies run. | Add signed-valid policy-invalid fixtures. |
+| Lacking positive controls | Tests may fail silently due to misconfiguration. | Verify valid baseline tokens prior to mutation. |
+| Checking only status codes | Side effects may occur before error responses. | Inspect principals, data, databases, and events. |
+| Using production issuers/keys | Risks exposing secrets and disrupting live systems. | Dedicated test issuers/keys in isolated environments. |
+| Unbounded fuzzing | The harness itself causes DoS. | Cap CPU, memory, input sizes, and duration. |
+| Catching exceptions and continuing | Converts verifier errors into fail-open bugs. | Map errors to rejection or unavailable per policy. |
+| Using arbitrary keys on JWKS failure | Accepts signatures without trust anchors. | Use only verified cached keys within policy. |
+| Skipping replay checks when store errors | DPoP proofs become replayable. | Never accept proofs when mandatory replay checks fail. |
+| Assuming active on introspection timeout | Revoked/invalid tokens may pass. | Fail closed when online status is mandatory. |
+| Ignoring multi-instance setups | Other instances may hold weaker policies/caches. | Run corpus and fault injection across all verification paths. |
+| Logging raw tokens | Logs turn into credential leaks. | Log reason codes and correlation IDs only. |
+| Running fuzzing only once | Rare or seed-dependent bugs go unverified. | Save seeds, corpus versions, and regression cases. |
 
-## 24. Quy trình xử lý khi fuzz tìm thấy lỗi
+## 24. Procedure When Fuzzing Discovers a Bug
 
-Khi fuzzing phát hiện crash, timeout, accept bất thường hoặc khác biệt giữa verifier:
+When fuzzing uncovers crashes, timeouts, unexpected acceptances, or verifier discrepancies:
 
-1. Lưu seed tối thiểu tái hiện lỗi.
-2. Loại bỏ credential hoặc dữ liệu nhạy cảm khỏi artifact.
-3. Ghi lại phiên bản parser, thư viện, cấu hình profile và môi trường.
-4. Xác định validation stage nơi lỗi xuất hiện.
-5. Kiểm tra có principal, dữ liệu hoặc side effect nào đã được tạo không.
-6. Tạo regression test cố định.
-7. Sửa nguyên nhân gốc, không chỉ thêm điều kiện cho đúng một payload.
-8. Chạy lại regression corpus và các invariant liên quan.
-9. Đánh giá các phiên bản/instance khác có cùng lỗi không.
-10. Nếu lỗi có thể dẫn tới token acceptance trái phép hoặc lộ dữ liệu, xử lý theo quy trình incident response.
+1. Save the minimal reproducing seed.
+2. Scrub credentials or sensitive data from artifacts.
+3. Record parser versions, libraries, profile configs, and environments.
+4. Pinpoint the validation stage where the bug occurs.
+5. Check whether any principal, data exposure, or side effect occurred.
+6. Add a deterministic regression test.
+7. Fix the root cause rather than patching only the exact payload.
+8. Re-run the regression corpus and related invariants.
+9. Check whether sibling versions/instances share the bug.
+10. If unauthorized token acceptance or data exposure occurred, follow incident response procedures.
 
-Không đưa nguyên raw token, private key hoặc dữ liệu người dùng vào bug report công khai.
+Never paste raw tokens, private keys, or user data into public bug reports.
 
-## 25. Checklist bảo đảm fail-closed
+## 25. Fail-Closed Assurance Checklist
 
-Trước khi kết luận hệ thống xác minh JWT có hành vi fail-closed, hãy xác nhận:
+Before concluding a JWT verification system is fail-closed, confirm:
 
-1. **Input bounds:** token, header, payload, JWKS và certificate chain có giới hạn kích thước/depth không?
-2. **Parser:** malformed JSON, Base64URL và compact serialization có bị từ chối có kiểm soát không?
-3. **JOSE:** alg, kid, typ, crit, jku, x5u và key type có policy rõ không?
-4. **Signature:** mọi mutation header/payload/signature đều không thể vượt qua xác minh?
-5. **Profile:** issuer, audience, required claims và token type được kiểm tra riêng?
-6. **Key source:** JWKS/metadata lỗi có làm verifier bỏ qua chữ ký hoặc tin key ngoài registry không?
-7. **Cache:** chỉ dùng key đã xác minh trong TTL/stale policy; emergency revoke có vượt cache không?
-8. **Clock:** time source lỗi có khiến exp/nbf bị bỏ qua không?
-9. **Revocation:** introspection/revocation unavailable có bị giả định là active không?
-10. **Replay:** replay store hoặc nonce service lỗi có làm proof được chấp nhận không?
-11. **Sender binding:** DPoP/mTLS proof hoặc certificate thiếu/sai có bị từ chối không?
-12. **Authorization:** policy engine, tenant hoặc membership store lỗi có làm thao tác được phép không?
-13. **Principal boundary:** principal chỉ được tạo sau validation hoàn chỉnh?
-14. **Side effects:** credential lỗi không trả dữ liệu, cập nhật trạng thái hoặc gọi downstream?
-15. **Error handling:** exception không bị bỏ qua hoặc fallback sang decode-only?
-16. **Observability:** có reason code, metric và correlation ID nhưng không lộ raw credential?
-17. **Resource limits:** fuzz và unknown-kid storm không làm cạn tài nguyên không kiểm soát?
-18. **Distributed behavior:** mọi instance/region áp dụng cùng trust và fail-closed policy?
-19. **Regression:** mỗi lỗi fuzz tìm được có seed và regression test?
-20. **Operations:** có quy trình ứng phó khi key, metadata, replay store hoặc verifier bị compromise/lỗi?
+1. **Input bounds:** do tokens, headers, payloads, JWKS, and certificate chains enforce size/depth limits?
+2. **Parsers:** are malformed JSON, Base64URL, and compact serializations rejected deterministically?
+3. **JOSE:** do alg, kid, typ, crit, jku, x5u, and key types enforce explicit policies?
+4. **Signatures:** do all header/payload/signature mutations fail verification?
+5. **Profiles:** are issuer, audience, required claims, and token types checked independently?
+6. **Key sources:** do JWKS/metadata errors never skip signatures or trust unregistered keys?
+7. **Caches:** are only verified keys within TTL/stale policies used, with emergency revokes overriding caches?
+8. **Clocks:** do clock failures never skip exp/nbf checks?
+9. **Revocation:** are unreachable introspection/revocation checks never assumed active?
+10. **Replay:** do replay store or nonce service outages never permit proofs?
+11. **Sender binding:** are missing/wrong DPoP/mTLS proofs or certificates rejected?
+12. **Authorization:** do policy engine, tenant, or membership store outages block protected actions?
+13. **Principal boundary:** are principals created solely after complete validation?
+14. **Side effects:** do invalid credentials never return data, mutate state, or call downstream services?
+15. **Error handling:** are exceptions never swallowed or fallen back to decode-only?
+16. **Observability:** are reason codes, metrics, and correlation IDs captured without exposing raw credentials?
+17. **Resource limits:** do fuzzing and unknown-kid storms fail to exhaust resources?
+18. **Distributed behavior:** do all instances/regions enforce identical trust and fail-closed policies?
+19. **Regressions:** does every fuzz finding have a saved seed and regression test?
+20. **Operations:** do incident procedures exist for key, metadata, replay store, or verifier failures/compromises?
 
-## 26. Ghi nhớ trọng tâm
+## 26. Key Takeaways
 
-- Fuzzing tìm lỗi parser và validation bằng đầu vào biến thể; fault injection kiểm tra dependency failure; negative testing kiểm tra các trường hợp sai đã biết.
-- Fail-closed nghĩa là thiếu bằng chứng bắt buộc thì không ALLOW. Không đồng nghĩa phải bỏ qua mọi cache tin cậy đã được xác minh và còn nằm trong policy.
-- Với JWS, thay protected header, payload hoặc signature phải làm token không còn xác minh được bằng chữ ký cũ.
-- Fuzz cả compact serialization, JSON, JOSE header, claims, JWS/JWE, JWKS, metadata và sender proof.
-- Signed-valid policy-invalid fixtures cần thiết để kiểm tra issuer, audience, typ, required claims và thuật toán độc lập với signature failure.
-- Giới hạn kích thước, CPU, memory, timeout, retry và JWKS refresh để chống DoS.
-- Khi JWKS, clock, introspection, revocation, replay store hoặc certificate validation không khả dụng, không bỏ qua điều kiện bảo mật bắt buộc.
-- Principal chỉ được tạo sau validation hoàn chỉnh; token lỗi không được gây side effect hoặc trả dữ liệu được bảo vệ.
-- Kiểm thử nhiều instance/region và các trust boundary, không chỉ parser hoặc API Gateway.
-- Lưu seed và regression test cho mọi lỗi đã phát hiện; không ghi raw token hoặc secret vào log.
+- Fuzzing uncovers parser and validation bugs via mutated inputs; fault injection tests dependency failures; negative testing validates known error cases.
+- Fail-closed means missing mandatory evidence never yields ALLOW. It does not require discarding verified local caches still within policy.
+- With JWS, altering the protected header, payload, or signature must prevent verification under the old signature.
+- Fuzz compact serialization, JSON, JOSE headers, claims, JWS/JWE, JWKS, metadata, and sender proofs.
+- Signed-valid policy-invalid fixtures are essential to verify issuer, audience, typ, required claims, and algorithm policies independently of signature failures.
+- Enforce limits on sizes, CPU, memory, timeouts, retries, and JWKS refreshes to resist DoS.
+- When JWKS, clocks, introspection, revocation, replay stores, or certificate validation fail, never skip mandatory security conditions.
+- Principals are created only after complete validation; invalid tokens must never trigger side effects or return protected data.
+- Test across multiple instances/regions and trust boundaries, not only parsers or API Gateways.
+- Save seeds and regression tests for every bug found; never log raw tokens or secrets.
 
-**Tài liệu tham khảo kỹ thuật:** RFC 7515 (JSON Web Signature); RFC 7516 (JSON Web Encryption); RFC 7517 (JSON Web Key); RFC 7518 (JSON Web Algorithms); RFC 7519 (JSON Web Token); RFC 8725 (JSON Web Token Best Current Practices); RFC 6750 (Bearer Token Usage); RFC 7662 (OAuth 2.0 Token Introspection); RFC 9449 (OAuth 2.0 Demonstrating Proof of Possession); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens). Các chuẩn này định nghĩa token, JOSE và các cơ chế liên quan; fuzzing strategy, resource bounds, fault policy và fail-closed invariants cần được cụ thể hóa theo hệ thống triển khai.
+**Technical references:** RFC 7515 (JSON Web Signature); RFC 7516 (JSON Web Encryption); RFC 7517 (JSON Web Key); RFC 7518 (JSON Web Algorithms); RFC 7519 (JSON Web Token); RFC 8725 (JSON Web Token Best Current Practices); RFC 6750 (Bearer Token Usage); RFC 7662 (OAuth 2.0 Token Introspection); RFC 9449 (OAuth 2.0 Demonstrating Proof of Possession); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens). These standards define tokens, JOSE, and related mechanisms; fuzzing strategies, resource bounds, fault policies, and fail-closed invariants must be concretized for the target system.

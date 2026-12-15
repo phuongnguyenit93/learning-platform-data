@@ -1,36 +1,36 @@
 # Dependency confusion
 
-Dependency confusion là một kiểu tấn công chuỗi cung ứng phần mềm trong đó hệ thống build hoặc package manager chọn nhầm dependency từ nguồn không được tin cậy. Kịch bản thường gặp là tổ chức dùng package nội bộ với tên hoặc tọa độ có thể bị trùng trên registry công khai. Attacker đăng ký package cùng tên ở nguồn công khai, đôi khi với version cao hơn hoặc metadata có vẻ hợp lệ. Khi pipeline resolve dependency, package manager có thể tải nhầm package của attacker thay vì package nội bộ dự kiến.
+Dependency confusion is a software supply chain attack in which a build system or package manager mistakenly selects a dependency from an untrusted source. A common scenario occurs when an organization uses internal packages whose names or coordinates can be claimed on public registries. An attacker registers an identically named package on a public source, sometimes with a higher version or plausible-looking metadata. When the pipeline resolves dependencies, the package manager may accidentally download the attacker's package instead of the intended internal package.
 
-Tấn công không nhất thiết cần khai thác lỗ hổng trong package manager. Nguyên nhân thường nằm ở cách cấu hình registry, namespace, source priority, dependency metadata, lockfile và quyền truy cập của build pipeline. Một số hệ sinh thái còn có biến thể liên quan đến package scope, repository fallback, mirror, proxy cache, package source mapping hoặc tên package bị bỏ trống sau khi một dự án nội bộ ngừng sử dụng.
+The attack does not necessarily exploit a vulnerability in the package manager. The root cause typically lies in registry configurations, namespaces, source priorities, dependency metadata, lockfiles, and build pipeline access rights. Several ecosystems also have variants involving package scopes, repository fallbacks, mirrors, proxy caches, package source mappings, or orphaned names left behind after an internal project is retired.
 
-Dependency confusion có thể dẫn tới thực thi mã trong build hoặc runtime. Nhiều package có install script, build plugin, compiler hook hoặc native build step. Nếu dependency độc hại chạy trong CI, nó có thể đọc source code, token, signing material, cache hoặc thông tin môi trường mà job được cấp. Nếu package được đóng gói vào ứng dụng, mã độc có thể tiếp tục chạy trong môi trường production với quyền của ứng dụng.
+Dependency confusion can lead to code execution during build or runtime. Many packages include install scripts, build plugins, compiler hooks, or native build steps. If a malicious dependency runs in CI, it can read source code, tokens, signing material, caches, or environment data granted to the job. If the package is bundled into the application, malicious code can continue executing in production with application privileges.
 
-Trong quản lý supply chain attack surface, cần xem mỗi package resolution là một quyết định về nguồn tin cậy. Tổ chức phải biết dependency nào là nội bộ, package manager được phép lấy nó từ đâu, ai có thể publish tên đó, và bằng chứng nào chứng minh artifact được build từ source đúng. Chỉ pin version hoặc dùng registry private không tự động loại bỏ rủi ro nếu cấu hình vẫn cho phép resolver chọn nguồn khác.
+In supply chain attack surface management, every package resolution must be treated as a trust-source decision. Organizations must know which dependencies are internal, where the package manager is permitted to fetch them from, who can publish those names, and what evidence proves artifacts were built from accurate source. Pinning versions or using a private registry alone does not eliminate risk if configurations still allow the resolver to pick alternative sources.
 
-Bài học này hướng dẫn cách nhận diện dependency confusion, kiểm kê dependency và package source, bảo vệ namespace nội bộ, cấu hình registry theo ecosystem, kiểm soát proxy/upstream, xác minh lockfile và integrity, cô lập build, giám sát package resolution và ứng phó khi phát hiện package bị thay thế. Các biện pháp được trình bày theo nguyên tắc chung; cú pháp và semantics cụ thể cần được xác minh theo phiên bản package manager đang dùng.
+This lesson guides how to recognize dependency confusion, inventory dependencies and package sources, protect internal namespaces, configure registries per ecosystem, govern proxies/upstreams, verify lockfiles and integrity, isolate builds, monitor package resolution, and respond when substituted packages are detected. Mitigations are presented as general principles; exact syntax and semantics must be verified against the package manager version in use.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích dependency confusion và phân biệt với typosquatting, dependency substitution và package takeover.
-- Mô tả luồng resolve dependency từ manifest tới registry và build artifact.
-- Kiểm kê package nội bộ, public dependency, namespace, source và consumer.
-- Nhận diện package name, scope hoặc coordinate có nguy cơ bị đăng ký từ nguồn công khai.
-- Thiết kế source mapping và namespace ownership theo ecosystem.
-- Cấu hình private registry/proxy để tránh fallback ngoài ý muốn.
-- Dùng lockfile, version pinning, integrity hash và provenance đúng phạm vi.
-- Giới hạn quyền publish, package install script và build runner.
-- Theo dõi package resolution, registry access và thay đổi maintainer.
-- Phát hiện, quarantine, revoke và thay thế dependency bị compromise.
-- Kiểm thử cấu hình trong repository và pipeline được phê duyệt.
+- Explain dependency confusion and distinguish it from typosquatting, dependency substitution, and package takeover.
+- Describe the dependency resolution flow from manifest to registry and build artifact.
+- Inventory internal packages, public dependencies, namespaces, sources, and consumers.
+- Identify package names, scopes, or coordinates at risk of registration on public sources.
+- Design source mappings and namespace ownership per ecosystem.
+- Configure private registries/proxies to prevent unintended fallbacks.
+- Use lockfiles, version pinning, integrity hashes, and provenance within their proper scope.
+- Restrict publish permissions, package install scripts, and build runners.
+- Monitor package resolution, registry access, and maintainer changes.
+- Detect, quarantine, revoke, and replace compromised dependencies.
+- Test configurations within approved repositories and pipelines.
 
-## 1. Dependency confusion trong supply chain
+## 1. Dependency confusion in the supply chain
 
-Một ứng dụng thường khai báo dependency trong manifest như package name, group/artifact coordinate hoặc module path. Package manager dùng cấu hình hiện hành để tìm package, chọn version, tải artifact và giải quyết dependency bắc cầu. Kết quả được lưu trong lockfile, cache hoặc build metadata tùy ecosystem.
+An application typically declares dependencies in manifests via package names, group/artifact coordinates, or module paths. The package manager uses current configurations to locate packages, select versions, download artifacts, and resolve transitive dependencies. Results are stored in lockfiles, caches, or build metadata depending on the ecosystem.
 
-Luồng tham chiếu:
+Reference flow:
 
 ~~~mermaid
 flowchart LR
@@ -48,92 +48,92 @@ flowchart LR
     L[Audit and monitoring] <-->|Events| R
 ~~~
 
-Dependency confusion xảy ra khi package source selection không khớp với ý định của tổ chức. Resolver có thể chọn một package công khai cùng tên, một package từ repository ưu tiên sai, hoặc một version không được phép từ nguồn ngoài.
+Dependency confusion occurs when package source selection mismatches the organization's intent. The resolver may pick an identically named public package, a package from an improperly prioritized repository, or an unauthorized version from an external source.
 
-### 1.1. Kịch bản cơ bản
+### 1.1. Basic scenario
 
-Giả sử một tổ chức dùng package nội bộ có tên acme-invoice-client trong ứng dụng thanh toán. Package này được publish lên registry private, nhưng package manager của CI cũng truy vấn registry công khai. Tên package nội bộ chưa được đăng ký hoặc bảo vệ ở public registry.
+Suppose an organization uses an internal package named `acme-invoice-client` in a billing application. This package is published to a private registry, yet the CI package manager also queries a public registry. The internal package name has not been registered or protected on the public registry.
 
-Attacker có thể:
+An attacker can:
 
-1. Tìm tên package nội bộ qua source code bị lộ, manifest, log hoặc metadata.
-2. Đăng package cùng tên lên registry công khai.
-3. Đưa vào package install script hoặc build hook có hành vi độc hại.
-4. Chọn version cao hơn version nội bộ hoặc khai thác cách resolver kết hợp nhiều nguồn.
-5. Chờ pipeline resolve dependency và tải package từ nguồn công khai.
-6. Thực thi mã trong CI hoặc đưa mã độc vào artifact được phát hành.
+1. Discover the internal package name via leaked source code, manifests, logs, or metadata.
+2. Publish a package of the same name onto the public registry.
+3. Embed malicious install scripts or build hooks inside the package.
+4. Pick a higher version than the internal version or exploit how the resolver merges multiple sources.
+5. Wait for the pipeline to resolve dependencies and download the package from the public source.
+6. Execute code in CI or embed malicious code into released artifacts.
 
-Việc attacker chọn version cao hơn chỉ là một kỹ thuật trong một số resolver. Không phải mọi package manager đều luôn ưu tiên version cao nhất hoặc luôn chọn public registry. Kết quả phụ thuộc ecosystem, phiên bản công cụ, thứ tự source, source mapping, lockfile và cấu hình proxy. Vì vậy, phải kiểm tra hành vi thật của resolver thay vì dựa trên giả định chung.
+Choosing a higher version is only one technique in certain resolvers. Not every package manager always prefers the highest version or always chooses public registries. Outcomes depend on the ecosystem, tool version, source order, source mapping, lockfiles, and proxy configurations. Therefore, verify actual resolver behavior rather than relying on generic assumptions.
 
-### 1.2. Những điều kiện làm tăng rủi ro
+### 1.2. Conditions that increase risk
 
-- Package nội bộ dùng tên phổ biến hoặc không có namespace rõ ràng.
-- Tên nội bộ chưa được claim trên public registry.
-- Pipeline truy vấn đồng thời nhiều registry không có source mapping.
-- Private registry bị lỗi và client tự fallback sang public source.
-- Dùng extra index hoặc mirror theo cách không đảm bảo nguồn ưu tiên.
-- Lockfile thiếu source identity hoặc bị regenerate ngoài review.
-- Dependency version range quá rộng.
-- Build script chạy với quyền đọc secret hoặc có egress rộng.
-- Developer workstation và CI dùng cấu hình registry khác nhau.
-- Package proxy cho phép upstream không được phê duyệt.
-- Package nội bộ đã ngừng dùng nhưng tên vẫn được tham chiếu trong hệ thống cũ.
+- Internal packages use generic names or lack distinct namespaces.
+- Internal names remain unclaimed on public registries.
+- Pipelines query multiple registries simultaneously without source mapping.
+- Private registries fail and clients automatically fall back to public sources.
+- Extra indexes or mirrors are configured without guaranteeing source priority.
+- Lockfiles lack source identities or are regenerated outside reviews.
+- Dependency version ranges are overly broad.
+- Build scripts run with secret-reading permissions or broad network egress.
+- Developer workstations and CI use differing registry configurations.
+- Package proxies permit unapproved upstreams.
+- Retired internal packages remain referenced in legacy systems.
 
-## 2. Phân biệt với các kiểu tấn công liên quan
+## 2. Distinguishing from related attack types
 
-Các kiểu tấn công chuỗi cung ứng có thể xuất hiện cùng nhau nhưng cần phân biệt để chọn kiểm soát đúng.
+Supply chain attacks may appear together yet require distinction to select accurate controls.
 
-| Kiểu tấn công | Cách hoạt động | Trọng tâm phòng vệ |
+| Attack type | How it works | Defense focus |
 |---|---|---|
-| Dependency confusion | Resolver chọn package từ source không mong muốn | Namespace, source mapping, registry policy |
-| Typosquatting | Tên package gần giống tên hợp lệ | Review tên, allowlist, dependency policy |
-| Package takeover | Attacker chiếm maintainer/account hoặc tên package | MFA, publisher governance, ownership monitoring |
-| Dependency substitution | Artifact cùng coordinate/version hoặc tag bị thay nội dung | Immutability, digest, signature |
-| Malicious maintainer release | Maintainer hợp lệ phát hành version độc hại | Provenance, review, staged update |
-| Proxy/cache poisoning | Cache hoặc upstream trả artifact không tin cậy | Upstream allowlist, integrity, cache policy |
-| Build system compromise | Pipeline/builder tạo artifact độc hại | Isolated runner, build identity, provenance |
+| Dependency confusion | Resolver picks package from unintended source | Namespaces, source mapping, registry policies |
+| Typosquatting | Package name closely resembles a legitimate name | Name reviews, allowlists, dependency policies |
+| Package takeover | Attacker hijacks maintainer/account or package name | MFA, publisher governance, ownership monitoring |
+| Dependency substitution | Artifact under same coordinate/version or tag has contents altered | Immutability, digests, signatures |
+| Malicious maintainer release | Legitimate maintainer publishes malicious version | Provenance, reviews, staged updates |
+| Proxy/cache poisoning | Cache or upstream returns untrusted artifact | Upstream allowlists, integrity, cache policies |
+| Build system compromise | Pipeline/builder creates malicious artifact | Isolated runners, build identities, provenance |
 
-Một package name có thể bị dependency confusion mà không có lỗi đánh máy. Ngược lại, package typosquatting có thể được chọn trực tiếp bởi developer mà không cần resolver nhầm registry. Một tổ chức cần đồng thời kiểm soát tên, nguồn và nội dung artifact.
+A package name can suffer dependency confusion without any spelling error. Conversely, a typosquatted package may be chosen directly by a developer without the resolver confusing registries. Organizations must govern names, sources, and artifact contents concurrently.
 
-## 3. Package resolution hoạt động như thế nào?
+## 3. How does package resolution work?
 
-Package manager đọc manifest và cấu hình nguồn để tìm metadata, version và artifact. Mỗi ecosystem có cách mô hình hóa source khác nhau:
+Package managers read manifests and source configurations to look up metadata, versions, and artifacts. Each ecosystem models sources differently:
 
-- Có hệ thống cho phép một registry mặc định và các registry bổ sung.
-- Có hệ thống chọn source theo package scope hoặc namespace.
-- Có hệ thống dùng repository order, mirror hoặc exclusive content filter.
-- Có hệ thống lưu source URL và checksum trong lockfile.
-- Có hệ thống resolve module path theo domain hoặc prefix.
-- Có hệ thống dùng proxy tập trung thay vì client truy vấn public registry trực tiếp.
+- Some systems allow a default registry alongside supplemental registries.
+- Some systems pick sources by package scope or namespace.
+- Some systems use repository ordering, mirrors, or exclusive content filters.
+- Some systems record source URLs and checksums inside lockfiles.
+- Some systems resolve module paths by domain or prefix.
+- Some systems route through centralized proxies rather than letting clients query public registries directly.
 
-Không nên diễn giải một cấu hình chung cho tất cả công cụ. Cần kiểm tra tài liệu chính thức của đúng phiên bản package manager, thử bằng package tổng hợp và quan sát log/HTTP request để biết resolver đã chọn source nào.
+Do not generalize one configuration across all tools. Check official documentation for your exact package manager version, test with synthetic packages, and inspect logs/HTTP requests to confirm which source the resolver selected.
 
-### 3.1. Các đầu vào ảnh hưởng tới kết quả
+### 3.1. Inputs affecting resolution
 
-- Manifest và dependency declaration.
-- Lockfile hoặc dependency lock state.
-- Package source configuration.
-- Scope, group, namespace hoặc repository mapping.
-- Version constraint và prerelease policy.
-- Credentials và quyền truy cập registry.
-- Proxy, mirror, cache và upstream configuration.
-- Environment variable và command-line override.
-- Tool version và plugin.
-- Cache state trên runner hoặc developer machine.
+- Manifests and dependency declarations.
+- Lockfiles or dependency lock states.
+- Package source configurations.
+- Scope, group, namespace, or repository mappings.
+- Version constraints and prerelease policies.
+- Credentials and registry access permissions.
+- Proxy, mirror, cache, and upstream configurations.
+- Environment variables and command-line overrides.
+- Tool versions and plugins.
+- Cache states on runners or developer machines.
 
-### 3.2. Resolution khác nhau giữa developer và CI
+### 3.2. Resolution differences between developers and CI
 
-Developer có thể có cấu hình user-level trỏ tới registry private, còn CI dùng config file trong repository hoặc image runner. Một job có thể override registry qua environment variable. Cache trên workstation cũng có thể che giấu việc package source đã thay đổi.
+Developers may have user-level configurations pointing to private registries, while CI relies on repository config files or runner images. A job might override registries via environment variables. Workstation caches can also mask changes in package sources.
 
-Cần xác minh source selection ở môi trường thực sự tạo artifact phát hành. Không kết luận an toàn chỉ từ việc lệnh cài package thành công trên máy developer.
+Verify source selection inside the exact environment that produces released artifacts. Never conclude safety solely because installation succeeds on a developer machine.
 
-## 4. Asset inventory cho dependency confusion
+## 4. Asset inventory for dependency confusion
 
-Kiểm kê dependency cần thể hiện package nào thuộc tổ chức, package nào đến từ public source, và ai có quyền quản lý tên đó.
+Dependency inventories must indicate which packages belong to the organization, which come from public sources, and who holds authority over those names.
 
-Các trường nên ghi nhận:
+Fields to record:
 
-| Nhóm | Thông tin |
+| Group | Information |
 |---|---|
 | Package identity | Name, scope, group/artifact, module path |
 | Classification | Internal, public, vendor, generated, deprecated |
@@ -141,140 +141,140 @@ Các trường nên ghi nhận:
 | Source | Registry URL, repository ID, namespace |
 | Resolution | Resolver, source mapping, fallback behavior |
 | Version | Declared, resolved, locked version |
-| Integrity | Hash, signature, provenance |
+| Integrity | Hashes, signatures, provenance |
 | Consumer | Application, service, build tool, pipeline |
 | Dependency path | Direct/transitive, parent package |
 | Publish rights | Publisher principal, namespace ownership |
 | Upstream | Proxy, mirror, allowed public registry |
 | Lifecycle | Active, deprecated, reserved, retired |
-| Evidence | Lockfile, SBOM, build log, audit event |
+| Evidence | Lockfile, SBOM, build logs, audit events |
 
-Không đưa credential hoặc token vào inventory. Dùng principal reference, secret reference và registry identifier.
+Do not store credentials or tokens in the inventory. Use principal references, secret references, and registry identifiers.
 
-### 4.1. Tìm package nội bộ có nguy cơ
+### 4.1. Finding at-risk internal packages
 
-Đối chiếu:
+Reconcile:
 
-- Package manifest trong source repository.
-- Lockfile và resolved dependency graph.
-- Private registry package catalog.
-- Build logs và package manager verbose output.
-- SBOM của artifact đã phát hành.
-- IaC, CI configuration và runner image.
-- Package proxy cache và upstream mapping.
-- Repository access logs và publish audit.
-- Legacy project và application chưa nâng cấp.
+- Package manifests in source repositories.
+- Lockfiles and resolved dependency graphs.
+- Private registry package catalogs.
+- Build logs and verbose package manager outputs.
+- SBOMs of released artifacts.
+- IaC, CI configurations, and runner images.
+- Package proxy caches and upstream mappings.
+- Repository access logs and publish audits.
+- Legacy projects and un-upgraded applications.
 
-Tập trung vào package có tên nội bộ nhưng không có namespace riêng, package không còn được publish, package chỉ tồn tại trong một môi trường hoặc package được resolve từ nhiều registry.
+Focus on internal packages lacking dedicated namespaces, retired packages no longer published, packages existing in only one environment, or packages resolved across multiple registries.
 
-### 4.2. Tìm source drift
+### 4.2. Detecting source drift
 
-Source drift xảy ra khi cùng dependency được resolve từ nguồn khác nhau giữa máy local, CI, staging hoặc production build. So sánh lockfile, source URL, package digest, tool version và registry configuration. Cùng package name/version nhưng digest khác nhau là dấu hiệu cần điều tra ngay.
+Source drift occurs when the same dependency resolves from different sources across local machines, CI, staging, or production builds. Compare lockfiles, source URLs, package digests, tool versions, and registry configs. Identical package names/versions yielding differing digests require immediate investigation.
 
-## 5. Namespace và ownership của package nội bộ
+## 5. Namespaces and ownership of internal packages
 
-Namespace là lớp kiểm soát quan trọng để phân biệt package của tổ chức với package công khai. Tên nội bộ nên phản ánh ownership và có quy tắc cấp phát.
+Namespaces are a critical control layer separating organizational packages from public packages. Internal names should reflect ownership and follow governed allocation rules.
 
-### 5.1. Sử dụng namespace có kiểm soát
+### 5.1. Using controlled namespaces
 
-Tùy ecosystem, có thể dùng:
+Depending on the ecosystem, use:
 
-- Scope thuộc organization, ví dụ @acme/....
-- Group ID có domain reverse, ví dụ com.acme.platform.
-- Namespace/module path thuộc domain tổ chức.
-- Private repository hoặc project namespace riêng.
-- Prefix package được quản lý tập trung.
+- Organization-owned scopes, e.g., `@acme/...`.
+- Reverse-domain group IDs, e.g., `com.acme.platform`.
+- Organization-domain namespaces/module paths.
+- Dedicated private repositories or project namespaces.
+- Centrally managed package prefixes.
 
-Namespace phải gắn với quyền publish. Không để mọi developer hoặc CI job có thể tạo package trong scope của team khác.
+Namespaces must bind to publishing permissions. Never allow every developer or CI job to publish packages inside another team's scope.
 
-### 5.2. Claim tên package
+### 5.2. Claiming package names
 
-Với package có tên dễ bị đăng ký trùng, tổ chức có thể claim tên tương ứng trên public registry nếu policy và ecosystem cho phép. Đây là biện pháp giảm nguy cơ tên bị chiếm, nhưng không thay source mapping hoặc private registry control.
+For packages with easily claimed names, organizations can register corresponding names on public registries if permitted by policy and ecosystem. This reduces name-squatting risk, though it does not replace source mappings or private registry controls.
 
-Không publish placeholder package chỉ để giữ tên nếu điều đó vi phạm policy registry, tạo confusion cho consumer hoặc làm phát sinh trách nhiệm support. Cần có owner và quy trình duy trì tên.
+Do not publish placeholder packages solely to reserve names if doing so violates registry policies, confuses consumers, or creates support liabilities. Assign owners and processes to maintain reserved names.
 
 ### 5.3. Namespace retirement
 
-Khi package nội bộ ngừng sử dụng:
+When retiring an internal package:
 
-1. Xác định mọi consumer và version đang dùng.
-2. Xác minh package đã được thay thế hoặc không còn dependency.
-3. Gỡ tham chiếu khỏi manifest, lockfile và build config.
-4. Thu hồi publisher credential.
-5. Giữ ownership hoặc reservation theo policy.
-6. Cập nhật inventory và audit record.
-7. Kiểm tra không còn resolver tìm package cũ từ public source.
+1. Identify all active consumers and versions.
+2. Verify the package has been replaced or has no remaining dependencies.
+3. Remove references from manifests, lockfiles, and build configs.
+4. Revoke publisher credentials.
+5. Retain ownership or reservation per policy.
+6. Update inventories and audit records.
+7. Verify resolvers no longer query public sources for the old package.
 
-Không bỏ trống một tên package nhạy cảm mà không có quyết định ownership rõ ràng.
+Never abandon a sensitive package name without an explicit ownership decision.
 
-## 6. Private registry và source mapping
+## 6. Private registries and source mapping
 
-Private registry cần trở thành nguồn có thẩm quyền cho package nội bộ. Cấu hình phải ràng buộc package name hoặc namespace với đúng registry, đồng thời xác định rõ hành vi khi registry không khả dụng.
+Private registries must serve as the authoritative source for internal packages. Configurations must bind package names or namespaces to exact registries and define explicit behavior when registries are unreachable.
 
 ### 6.1. Source mapping
 
-Source mapping chỉ định package nào được lấy từ nguồn nào. Với package nội bộ, nên có mapping rõ ràng và fail closed khi nguồn đó không truy cập được, thay vì âm thầm tải cùng tên từ public registry.
+Source mapping specifies which packages come from which sources. For internal packages, enforce explicit mappings and fail closed when that source is unreachable, rather than silently pulling the same name from public registries.
 
-Một policy tốt cần trả lời:
+A sound policy answers:
 
-- Package scope nào thuộc nội bộ?
-- Registry nào là nguồn duy nhất có thẩm quyền?
-- Package public nào được phép lấy từ proxy?
-- Có fallback khi private registry lỗi không?
-- Ai được thay đổi mapping?
-- Mapping được kiểm tra trong CI như thế nào?
-- Cấu hình user-level có thể override mapping không?
+- Which package scopes are internal?
+- Which registry is the sole authoritative source?
+- Which public packages are permitted via proxies?
+- Is there any fallback when private registries fail?
+- Who can modify mappings?
+- How are mappings validated in CI?
+- Can user-level configurations override mappings?
 
-### 6.2. Fail closed và availability
+### 6.2. Fail closed and availability
 
-Fail closed nghĩa là dependency nội bộ không resolve được thì build dừng với lỗi rõ ràng. Không fallback sang public source chỉ để build tiếp. Để giữ availability, dùng private registry có HA, proxy cache được quản lý, replication và backup đã kiểm thử.
+Failing closed means builds halt with clear errors if an internal dependency cannot resolve. Never fall back to public sources merely to keep builds green. Maintain availability via HA private registries, managed proxy caches, replication, and tested backups.
 
-Nếu phải dùng fallback cho package public, phân loại rõ package internal/public và không áp dụng một fallback chung cho mọi tên.
+If fallback is required for public packages, clearly classify internal/public packages rather than applying a blanket fallback across all names.
 
-### 6.3. Tách repository theo trust level
+### 6.3. Separating repositories by trust level
 
-Có thể tách:
+Separate:
 
-- Hosted/internal repository cho package do tổ chức publish.
-- Proxy repository cho public registry được phê duyệt.
-- Virtual/group repository để consumer dùng một endpoint thống nhất nhưng có policy rõ.
-- Release repository cho artifact đã được xác minh.
-- Quarantine repository cho package cần điều tra.
+- Hosted/internal repositories for organization-published packages.
+- Proxy repositories for approved public registries.
+- Virtual/group repositories giving consumers one unified endpoint with clear routing policies.
+- Release repositories for verified artifacts.
+- Quarantine repositories for packages under investigation.
 
-Một endpoint thống nhất không có nghĩa tất cả upstream đều có độ tin cậy như nhau. Cần xem routing và source policy bên trong proxy.
+A unified endpoint does not mean all upstreams share equal trust. Inspect internal routing and source policies inside the proxy.
 
-## 7. Proxy, mirror và upstream configuration
+## 7. Proxies, mirrors, and upstream configurations
 
-Proxy repository có thể cache package công khai để tập trung kiểm soát. Nếu proxy cho phép bất kỳ upstream hoặc cache behavior nào, nó có thể làm yếu source boundary.
+Proxy repositories cache public packages to centralize control. If a proxy allows arbitrary upstreams or caching behavior, it weakens source boundaries.
 
-Kiểm soát:
+Controls:
 
-- Allowlist upstream registry chính thức.
-- Xác minh TLS và hostname upstream.
-- Không cho consumer tự truyền arbitrary registry URL.
-- Audit thay đổi remote repository và mirror.
-- Theo dõi package mới và cache miss.
-- Giới hạn package namespace được proxy.
-- Đặt retention và cache refresh policy.
-- So sánh digest khi artifact được tải lại.
-- Quarantine package có metadata hoặc digest bất thường.
-- Giới hạn quyền quản trị proxy.
+- Allowlist official upstream registries.
+- Verify upstream TLS and hostnames.
+- Prevent consumers from passing arbitrary registry URLs.
+- Audit remote repository and mirror changes.
+- Monitor new packages and cache misses.
+- Restrict package namespaces permitted through the proxy.
+- Enforce retention and cache refresh policies.
+- Compare digests when artifacts are re-fetched.
+- Quarantine packages with anomalous metadata or digests.
+- Restrict proxy administrative privileges.
 
-### 7.1. Proxy không tự giải quyết dependency confusion
+### 7.1. Proxies do not automatically solve dependency confusion
 
-Một proxy có thể hợp nhất nhiều nguồn. Nếu package name nội bộ cũng được phép resolve từ public upstream, proxy vẫn có thể trả nhầm package. Cần mapping package nội bộ sang hosted repository và package public sang proxy repository.
+A proxy can aggregate multiple sources. If an internal package name is also permitted to resolve from public upstreams, the proxy can still return the wrong package. Map internal packages strictly to hosted repositories and public packages to proxy repositories.
 
-### 7.2. Cache poisoning và cache key
+### 7.2. Cache poisoning and cache keys
 
-Cache phải phân biệt source, package coordinate, version và integrity. Không chia sẻ cache writable giữa job không tin cậy và release pipeline. Kiểm tra cache key có bao gồm lockfile, platform, tool version và source policy cần thiết không.
+Caches must distinguish sources, package coordinates, versions, and integrity. Never share writable caches between untrusted jobs and release pipelines. Verify cache keys include lockfiles, platforms, tool versions, and required source policies.
 
-## 8. Cấu hình theo ecosystem
+## 8. Configuration by ecosystem
 
-Các ví dụ dưới đây minh họa hướng cấu hình. Cần xác minh cú pháp, behavior và tính năng của phiên bản công cụ đang dùng. Không copy nguyên mẫu vào production nếu chưa thử bằng package test.
+The examples below illustrate configuration approaches. Verify exact syntax, behavior, and features for your tool version. Never copy samples straight into production without testing via synthetic packages.
 
 ### 8.1. npm
 
-Với npm, scope có thể được ánh xạ tới registry cụ thể trong file .npmrc. Ví dụ:
+In npm, scopes can map to specific registries in `.npmrc`. Example:
 
 ~~~ini
 @acme:registry=https://packages.acme.example/npm/internal/
@@ -282,15 +282,15 @@ Với npm, scope có thể được ánh xạ tới registry cụ thể trong fi
 always-auth=true
 ~~~
 
-Dependency thuộc scope @acme sẽ dùng registry được cấu hình cho scope đó. Public package không thuộc scope có thể tiếp tục dùng registry mặc định theo policy. Cần kiểm tra token chỉ có quyền đọc/publish đúng namespace, không commit token thật và không để config khác override scope mapping.
+Dependencies under `@acme` use the registry configured for that scope. Unscoped public packages continue using the default registry per policy. Verify tokens hold read/publish rights strictly for intended namespaces, never commit real tokens, and ensure no other configs override scope mappings.
 
-Không nên chỉ đổi registry mặc định toàn cục rồi giả định mọi package nội bộ đều an toàn. Kiểm tra scope, lockfile resolved URL và pipeline config.
+Do not merely change the global default registry and assume internal packages are safe. Inspect scopes, lockfile resolved URLs, and pipeline configs.
 
 ### 8.2. Python/pip
 
-Với pip, không nên dựa vào extra-index-url như một cơ chế ưu tiên private index. pip có thể xem các index đã cấu hình như các candidate source và chọn candidate theo version/compatibility; extra index không phải một nguồn fallback có thứ tự tin cậy như nhiều người tưởng.
+With pip, do not rely on `extra-index-url` as a private-index priority mechanism. pip can treat all configured indexes as candidate sources and select candidates by version/compatibility; an extra index is not an ordered trust fallback as many assume.
 
-Một cách tiếp cận là dùng một index nội bộ làm nguồn duy nhất, trong đó proxy đã được cấu hình để phục vụ các package public được phép:
+One approach is using a single internal index where a proxy is configured to serve approved public packages:
 
 ~~~ini
 [global]
@@ -298,17 +298,17 @@ index-url = https://packages.acme.example/pypi/simple
 disable-pip-version-check = true
 ~~~
 
-Nếu cần chỉ cài từ một tập artifact đã được tải và kiểm tra, có thể dùng chế độ không truy cập index cùng thư mục wheel được quản lý:
+When installing strictly from a vetted artifact set, use no-index mode alongside a managed wheel directory:
 
 ~~~bash
 python -m pip install --no-index --find-links ./approved-wheels -r requirements.txt
 ~~~
 
-Cách triển khai cụ thể phải bảo đảm private index có proxy/upstream policy phù hợp và credential không bị lộ. Dùng hash checking khi phù hợp, ví dụ require-hashes với requirements đã pin đầy đủ. Không thêm public index thứ hai mà không hiểu rõ candidate selection.
+Specific deployments must ensure private indexes enforce proper proxy/upstream policies without leaking credentials. Use hash checking where suitable, such as `require-hashes` with fully pinned requirements. Never add a second public index without understanding candidate selection.
 
 ### 8.3. NuGet
 
-NuGet hỗ trợ Package Source Mapping để ánh xạ package pattern tới package source. Ví dụ minh họa trong NuGet.Config:
+NuGet supports Package Source Mapping to bind package patterns to package sources. Illustrative example in `NuGet.Config`:
 
 ~~~xml
 <configuration>
@@ -330,13 +330,13 @@ NuGet hỗ trợ Package Source Mapping để ánh xạ package pattern tới pa
 </configuration>
 ~~~
 
-Mapping cần được thiết kế để pattern nội bộ không bị một source công khai khác nhận. Không dùng wildcard * cho public proxy nếu nó khiến package nội bộ khớp nhiều source; chỉ khai báo pattern public đã được phê duyệt và kiểm tra precedence/overlap theo NuGet version đang dùng. Dùng lock file và package signature verification theo policy; không để config user-level làm thay đổi source ngoài ý muốn.
+Mappings must ensure internal patterns cannot match another public source. Never use a `*` wildcard on a public proxy if it lets internal packages match multiple sources; declare only approved public patterns and verify precedence/overlaps for your NuGet version. Use lockfiles and package signature verification per policy; prevent user-level configs from altering sources unexpectedly.
 
 ### 8.4. Maven
 
-Với Maven, dependency được xác định bằng tọa độ như groupId:artifactId:version. Dùng group ID thuộc domain tổ chức và repository manager để định tuyến internal group tới hosted repository, còn external dependency đi qua proxy được phê duyệt.
+In Maven, dependencies are identified by coordinates such as `groupId:artifactId:version`. Use organization-domain group IDs and a repository manager routing internal groups to hosted repositories while external dependencies route through approved proxies.
 
-Ví dụ dependency:
+Example dependency:
 
 ~~~xml
 <dependency>
@@ -346,11 +346,11 @@ Ví dụ dependency:
 </dependency>
 ~~~
 
-Không dùng group ID quá chung như internal hoặc common nếu có nguy cơ trùng với tọa độ public. Kiểm soát settings.xml, mirrors, repository declarations và effective POM. Nếu dùng repository manager, kiểm tra routing rules để internal group không được lấy từ public proxy.
+Avoid generic group IDs like `internal` or `common` that risk colliding with public coordinates. Control `settings.xml`, mirrors, repository declarations, and effective POMs. When using repository managers, verify routing rules so internal groups cannot fetch from public proxies.
 
 ### 8.5. Gradle
 
-Gradle có thể dùng repository content filter hoặc exclusive content để ràng buộc group/module với repository cụ thể. Ví dụ ý tưởng:
+Gradle supports repository content filters or `exclusiveContent` to bind groups/modules to specific repositories. Conceptual example:
 
 ~~~kotlin
 repositories {
@@ -373,277 +373,277 @@ repositories {
 }
 ~~~
 
-Kiểm tra repository declaration ở settings/plugin management, project build file, init script và plugin portal. Plugin resolution và dependency resolution có thể dùng các repository khác nhau; cần bảo vệ cả hai.
+Inspect repository declarations in settings/plugin management, project build files, init scripts, and the plugin portal. Plugin resolution and dependency resolution can use distinct repositories; protect both.
 
 ### 8.6. Go modules
 
-Go module path thường dựa trên domain/repository path. Cấu hình GOPRIVATE giúp chỉ định module path riêng tư để Go không gửi một số lookup tới public proxy hoặc checksum database theo mặc định của công cụ.
+Go module paths typically follow domain/repository paths. Setting `GOPRIVATE` designates private module paths so Go avoids sending certain lookups to public proxies or checksum databases by default.
 
-Ví dụ:
+Example:
 
 ~~~powershell
 $env:GOPRIVATE = "git.acme.example/*"
 $env:GONOSUMDB = "git.acme.example/*"
 ~~~
 
-Cần cân nhắc GONOPROXY, GOSUMDB và GOPROXY theo policy. Không tắt checksum verification toàn cục chỉ để xử lý module nội bộ; xác định rõ module nào private và cách xác minh integrity phù hợp. Bảo vệ Git credential và repository permission.
+Evaluate `GONOPROXY`, `GOSUMDB`, and `GOPROXY` per policy. Never disable checksum verification globally merely to handle internal modules; specify exact private modules and appropriate integrity verification. Protect Git credentials and repository permissions.
 
-### 8.7. Các ecosystem khác
+### 8.7. Other ecosystems
 
-Cargo, RubyGems, Composer, Swift Package Manager, CocoaPods, container registry và các hệ thống build khác đều có source configuration riêng. Với mỗi công cụ, cần xác minh:
+Cargo, RubyGems, Composer, Swift Package Manager, CocoaPods, container registries, and other build systems each have their own source configurations. For each tool, verify:
 
-- Cách khai báo source và thứ tự source.
-- Có mapping theo namespace/group không.
-- Lockfile lưu source URL hay checksum không.
-- Có thể override bằng environment/CLI không.
-- Plugin/build dependency dùng repository riêng không.
-- Có fallback khi source unavailable không.
-- Cache có giữ lại artifact từ source cũ không.
+- How sources are declared and ordered.
+- Whether namespace/group mapping exists.
+- Whether lockfiles store source URLs or checksums.
+- Whether environment/CLI flags can override sources.
+- Whether plugins/build dependencies use separate repositories.
+- Whether fallback occurs when a source is unavailable.
+- Whether caches retain artifacts from old sources.
 
-Không áp dụng cùng một config snippet cho nhiều ecosystem.
+Never apply the same configuration pattern blindly across multiple ecosystems.
 
-## 9. Lockfile, version pinning và integrity
+## 9. Lockfiles, version pinning, and integrity
 
-Lockfile giúp ghi lại version đã resolve và một số metadata như source URL, checksum hoặc dependency graph. Nhưng lockfile chỉ bảo vệ đúng phạm vi mà package manager ghi nhận và xác minh.
+Lockfiles record resolved versions and metadata such as source URLs, checksums, or dependency graphs. However, lockfiles protect only what the package manager records and verifies.
 
 ### 9.1. Lockfile policy
 
-- Commit lockfile cho application và service theo ecosystem.
-- Dùng chế độ frozen/locked trong CI.
-- Review mọi thay đổi source URL, version và checksum.
-- Không tự regenerate lockfile trong release job.
-- Tạo lockfile bằng tool version được pin.
-- Kiểm tra lockfile không trỏ tới registry ngoài policy.
-- Đồng bộ lockfile với SBOM và build record.
+- Commit lockfiles for applications and services per ecosystem.
+- Use frozen/locked mode in CI.
+- Review all changes to source URLs, versions, and checksums.
+- Never auto-regenerate lockfiles in release jobs.
+- Generate lockfiles using pinned tool versions.
+- Verify lockfiles do not point to out-of-policy registries.
+- Reconcile lockfiles against SBOMs and build records.
 
-### 9.2. Integrity hash
+### 9.2. Integrity hashes
 
-Hash giúp phát hiện artifact bytes thay đổi so với giá trị đã ghi. Dùng thuật toán hiện đại và verify trong quá trình cài đặt/tải package. Không tự tạo hash từ một artifact không xác minh rồi xem nó là bằng chứng nguồn gốc.
+Hashes detect altered artifact bytes relative to recorded values. Use modern algorithms and verify during package install/download. Never compute a hash from an unverified artifact and treat it as proof of origin.
 
-### 9.3. Vì sao pin version chưa đủ?
+### 9.3. Why version pinning alone is insufficient
 
-Nếu dependency được pin ở version 1.2.3 nhưng source không được ràng buộc, resolver hoặc cấu hình có thể vẫn lấy package từ registry không mong muốn. Một lockfile được regenerate sau khi package độc hại đã được chọn cũng có thể ghi lại nguồn sai một cách nhất quán.
+If a dependency is pinned to `1.2.3` without binding the source, the resolver or configuration may still fetch the package from an unintended registry. A lockfile regenerated after a malicious package was chosen will consistently record the wrong source.
 
-Cần kết hợp version pinning với source mapping, digest, signature/provenance và review lockfile diff.
- 
-## 10. Package publish rights và namespace governance
+Combine version pinning with source mapping, digests, signatures/provenance, and lockfile diff reviews.
 
-Dependency confusion có thể bị giảm mạnh nếu chỉ principal được phép mới publish được package thuộc namespace nội bộ.
+## 10. Package publish rights and namespace governance
 
-Kiểm soát:
+Dependency confusion drops sharply when only authorized principals can publish packages under internal namespaces.
 
-- Tách quyền publish theo namespace/team.
-- Bật MFA hoặc strong authentication cho maintainer.
-- Dùng service identity riêng cho CI publisher.
-- Không dùng token admin để publish package.
-- Hạn chế package create/transfer/delete.
+Controls:
+
+- Separate publish rights by namespace/team.
+- Enable MFA or strong authentication for maintainers.
+- Use dedicated service identities for CI publishers.
+- Never use admin tokens to publish packages.
+- Restrict package creation/transfer/deletion.
 - Audit owner/maintainer changes.
-- Bảo vệ package reservation và namespace.
-- Thu hồi quyền khi nhân sự hoặc service thay đổi.
-- Dùng approval cho package mới có tên nhạy cảm.
-- Không để public fork hoặc mirror có quyền publish vào internal namespace.
+- Protect package reservations and namespaces.
+- Revoke privileges when personnel or services change.
+- Require approvals for new packages with sensitive names.
+- Prevent public forks or mirrors from holding publish rights to internal namespaces.
 
 ### 10.1. Package ownership registry
 
-Duy trì catalog ánh xạ package prefix/scope/group tới team owner và registry chính thức. Pipeline có thể kiểm tra dependency mới: nếu tên thuộc namespace nội bộ nhưng source không phải registry đã khai báo, build phải dừng.
+Maintain a catalog mapping package prefixes/scopes/groups to team owners and official registries. Pipelines can inspect new dependencies: if a name belongs to an internal namespace yet its source is not the declared registry, fail the build.
 
-### 10.2. Không dùng tên bí mật làm biện pháp chính
+### 10.2. Never rely on secret names as a primary defense
 
-Tên package khó đoán có thể giảm khả năng bị phát hiện nhưng không thay access control. Tên có thể lộ qua source map, SBOM, log, binary hoặc package metadata. Thiết kế namespace và source policy như thể tên package là thông tin công khai.
+Unpredictable package names reduce discoverability but do not replace access controls. Names leak via source maps, SBOMs, logs, binaries, or package metadata. Design namespaces and source policies as if package names were public knowledge.
 
-## 11. Build runner và install-time execution
+## 11. Build runners and install-time execution
 
-Nhiều ecosystem cho phép package chạy script trong quá trình install, build hoặc plugin resolution. Khi dependency confusion thành công, mã độc có thể chạy trước khi test hoặc scan ứng dụng hoàn tất.
+Many ecosystems let packages run scripts during installation, builds, or plugin resolution. When dependency confusion succeeds, malicious code can execute before application tests or scans finish.
 
-### 11.1. Giới hạn quyền của job
+### 11.1. Limiting job privileges
 
-- Không cấp production credential trong bước resolve/install dependency.
-- Dùng token registry chỉ có quyền read.
-- Tách build untrusted PR khỏi release workflow.
-- Dùng ephemeral runner và workspace sạch.
-- Hạn chế quyền filesystem, container privilege và host mount.
-- Giới hạn egress tới registry/upstream cần thiết.
-- Không cho runner truy cập metadata service hoặc control plane không cần.
-- Tách signing/publishing job khỏi build job không tin cậy.
-- Không lưu secret trong cache hoặc artifact log.
+- Never grant production credentials during dependency resolution/installation.
+- Use registry tokens with read-only permissions.
+- Separate untrusted PR builds from release workflows.
+- Use ephemeral runners and clean workspaces.
+- Restrict filesystem permissions, container privileges, and host mounts.
+- Limit egress to required registries/upstreams.
+- Prevent runners from reaching metadata services or unnecessary control planes.
+- Separate signing/publishing jobs from untrusted build jobs.
+- Never store secrets in caches or artifact logs.
 
-### 11.2. Install script và plugin
+### 11.2. Install scripts and plugins
 
-Review script hooks, lifecycle scripts, build plugins, compiler plugins và native build steps. Nếu ecosystem hỗ trợ, disable script khi có thể và chỉ bật lại cho package đã được review. Tuy nhiên, một số package hợp lệ cần build script để tạo native binding hoặc generated code; áp policy theo package và use case, không tắt mù quáng mà không kiểm tra tác động.
+Review script hooks, lifecycle scripts, build plugins, compiler plugins, and native build steps. Where supported by the ecosystem, disable scripts and re-enable only for reviewed packages. However, legitimate packages may require build scripts to compile native bindings or generated code; apply policies per package and use case rather than disabling blindly without checking impact.
 
-### 11.3. Sandbox
+### 11.3. Sandboxing
 
-Chạy dependency resolution và build trong runner/container cô lập, không có quyền production. Giới hạn CPU, memory, filesystem và network. Nếu cần credential private registry, cấp token read-only ngắn hạn và chỉ trong thời gian tải dependency.
+Run dependency resolution and builds inside isolated runners/containers without production privileges. Restrict CPU, memory, filesystem, and networking. If private registry credentials are required, issue short-lived read-only tokens strictly for dependency download.
 
-## 12. Cache và artifact reuse
+## 12. Caches and artifact reuse
 
-Package cache có thể giữ artifact đã tải từ source không còn được tin cậy. Cache dùng chung giữa các project hoặc trust domain có thể trở thành đường lan truyền package độc hại.
+Package caches can hold artifacts previously fetched from untrusted sources. Caches shared across projects or trust domains can spread malicious packages.
 
-Cần:
+Ensure:
 
-- Tách cache theo repository, project và trust level.
-- Gắn cache key với lockfile, platform và tool version.
-- Không chia sẻ writable cache giữa untrusted PR và protected release.
-- Xác minh digest trước khi dùng cached artifact.
-- Audit nguồn ban đầu và thời điểm cache.
-- Xóa/quarantine cache khi phát hiện package bị compromise.
-- Không coi cache hit là bằng chứng package an toàn.
-- Quản lý retention và cache invalidation.
+- Isolate caches by repository, project, and trust level.
+- Bind cache keys to lockfiles, platforms, and tool versions.
+- Never share writable caches between untrusted PRs and protected releases.
+- Verify digests before consuming cached artifacts.
+- Audit original fetch sources and cache timestamps.
+- Purge/quarantine caches when package compromise is detected.
+- Never treat cache hits as proof packages are safe.
+- Manage retention and cache invalidation.
 
-Khi package source mapping thay đổi, cần xác định cache cũ có thể tiếp tục cung cấp package từ source trước đó hay không. Thử nghiệm clean build không cache giúp xác minh nguồn thực tế.
+When package source mappings change, determine whether stale caches could continue serving packages from prior sources. Clean uncached test builds verify actual sources.
 
-## 13. Dependency confusion trong container và build plugin
+## 13. Dependency confusion in containers and build plugins
 
-Dependency confusion không chỉ giới hạn ở package runtime. Các thành phần sau cũng có thể bị resolve từ nguồn sai:
+Dependency confusion is not limited to runtime packages. These components can also resolve from wrong sources:
 
-- Base image và image tag.
-- Build plugin và compiler extension.
-- CI action và reusable workflow.
-- Helm chart và operator.
-- Terraform provider/module.
-- Browser extension hoặc IDE plugin.
-- Code generator và schema compiler.
-- Test fixture, internal CLI và developer tool.
-- Model, tokenizer và runtime plugin.
+- Base images and image tags.
+- Build plugins and compiler extensions.
+- CI actions and reusable workflows.
+- Helm charts and operators.
+- Terraform providers/modules.
+- Browser extensions or IDE plugins.
+- Code generators and schema compilers.
+- Test fixtures, internal CLIs, and developer tools.
+- Models, tokenizers, and runtime plugins.
 
-Mỗi hệ thống có cơ chế namespace/source riêng. Pin digest hoặc version, dùng source allowlist, verify signature/provenance và kiểm soát publisher.
+Each system has distinct namespace/source mechanisms. Pin digests or versions, enforce source allowlists, verify signatures/provenance, and govern publishers.
 
-### 13.1. Container image
+### 13.1. Container images
 
-Pin image bằng digest thay tag mutable. Dùng registry mirror/allowlist và kiểm tra image source. Với image nội bộ, bảo vệ namespace và ngăn pull fallback từ public registry cùng tên.
+Pin images by digest instead of mutable tags. Use registry mirrors/allowlists and verify image sources. For internal images, protect namespaces and block pull fallbacks from identically named public registries.
 
-### 13.2. CI action và plugin
+### 13.2. CI actions and plugins
 
-Pin action theo commit SHA hoặc release digest khi nền tảng hỗ trợ. Kiểm tra owner, permission, workflow token scope và script được thực thi. Không giả định tên action trong marketplace là duy nhất hoặc chính thức.
+Pin actions by commit SHA or release digest where supported by the platform. Inspect owners, permissions, workflow token scopes, and executed scripts. Never assume marketplace action names are unique or official.
 
-## 14. Detection và telemetry
+## 14. Detection and telemetry
 
-Cần phát hiện không chỉ package độc hại đã được cài mà cả sự kiện resolver bắt đầu chọn nguồn khác.
+Detect not only installed malicious packages, but also events where resolvers begin choosing alternative sources.
 
-Theo dõi:
+Monitor:
 
-- Package name mới hoặc version mới từ public source.
-- Package nội bộ được tải từ public registry.
-- Thay đổi source URL trong lockfile.
-- Package coordinate/version có digest khác baseline.
-- Resolver request tới domain ngoài allowlist.
-- Registry config, mirror và proxy change.
-- Package maintainer/publisher change.
-- Token issue, permission expansion và publish event.
-- Install script mới hoặc thay đổi bất thường.
-- Build runner egress và process bất thường.
-- Dependency graph change trong pull request.
-- Cache hit từ source không rõ.
+- New package names or versions from public sources.
+- Internal packages fetched from public registries.
+- Source URL changes in lockfiles.
+- Package coordinates/versions with digests differing from baselines.
+- Resolver requests to non-allowlisted domains.
+- Registry config, mirror, and proxy changes.
+- Package maintainer/publisher changes.
+- Token issuances, permission expansions, and publish events.
+- New or anomalously modified install scripts.
+- Anomalous build runner egress and processes.
+- Dependency graph changes in pull requests.
+- Cache hits from unknown sources.
 
-### 14.1. Audit và metrics
+### 14.1. Audits and metrics
 
-| Sự kiện/chỉ số | Ý nghĩa |
+| Event/metric | Meaning |
 |---|---|
-| Internal package resolved from public source | Dấu hiệu dependency confusion |
+| Internal package resolved from public source | Indicator of dependency confusion |
 | New package source in lockfile | Source drift |
 | Coordinate/version digest mismatch | Artifact substitution |
 | Unapproved registry request | Resolver/config misconfiguration |
 | New publisher or maintainer | Namespace takeover risk |
 | Package install script change | Runtime/build execution risk |
 | Dependency added without owner | Inventory gap |
-| Cache source unknown | Cache provenance gap |
+| Unknown cache source | Cache provenance gap |
 | Build egress to unknown host | Potential exfiltration |
-| Package publish outside CI identity | Publisher policy violation |
+| Package published outside CI identity | Publisher policy violation |
 
-Không đưa token, raw credential hoặc dữ liệu nhạy cảm vào log. Ghi package coordinate, source identifier, digest, build ID, principal và timestamp.
+Never write tokens, raw credentials, or sensitive data into logs. Record package coordinates, source identifiers, digests, build IDs, principals, and timestamps.
 
-### 14.2. Baseline source
+### 14.2. Source baselines
 
-Với package nội bộ, duy trì baseline gồm package name, registry, namespace, owner, version policy và expected digest/provenance. So sánh mỗi build với baseline. Khi package được chuyển repository, thay đổi phải có change record và approval.
+For internal packages, maintain baselines covering package name, registry, namespace, owner, version policy, and expected digests/provenance. Compare every build against the baseline. Repository migrations must have change records and approvals.
 
-## 15. CI policy gate và pull request review
+## 15. CI policy gates and pull request reviews
 
-CI có thể kiểm tra dependency source trước khi package được build hoặc publish.
+CI can validate dependency sources before packages are built or published.
 
-Policy gate nên:
+Policy gates should:
 
-- Phân loại package internal/public/vendor.
-- Xác minh internal package chỉ resolve từ registry được chỉ định.
-- Chặn source ngoài allowlist.
-- So sánh lockfile diff và resolved dependency graph.
-- Yêu cầu owner cho package nội bộ mới.
-- Kiểm tra version, digest và integrity.
-- Xác minh signature/provenance khi có.
-- Phát hiện dependency được thêm từ URL trực tiếp hoặc git ref không pin.
-- Chặn registry config thay đổi ngoài approval.
-- Ghi kết quả và evidence vào build record.
+- Classify internal/public/vendor packages.
+- Verify internal packages resolve solely from designated registries.
+- Block sources outside allowlists.
+- Compare lockfile diffs and resolved dependency graphs.
+- Require owners for new internal packages.
+- Verify versions, digests, and integrity.
+- Verify signatures/provenance when available.
+- Detect dependencies added from direct URLs or unpinned git refs.
+- Block unapproved registry config changes.
+- Record results and evidence in build records.
 
-### 15.1. Pull request review
+### 15.1. Pull request reviews
 
-Review cần xem cả manifest, lockfile, registry config và pipeline change. Một PR chỉ thêm package có thể đồng thời thay đổi .npmrc, pip.conf, Maven settings, NuGet.Config, Gradle repository hoặc environment variable. Cần review source mapping như một thay đổi bảo mật.
+Reviews must cover manifests, lockfiles, registry configs, and pipeline changes. A PR adding one package might simultaneously alter `.npmrc`, `pip.conf`, Maven settings, `NuGet.Config`, Gradle repositories, or environment variables. Review source mappings as security-sensitive changes.
 
-### 15.2. Dependency update bot
+### 15.2. Dependency update bots
 
-Bot cập nhật dependency nên dùng cùng source policy và không được có quyền publish/admin. PR của bot phải thể hiện version, source, checksum, changelog và advisory. Không auto-merge package nội bộ mới hoặc thay đổi source mapping chỉ dựa vào bot status.
+Dependency bots should follow identical source policies and lack publish/admin rights. Bot PRs must display versions, sources, checksums, changelogs, and advisories. Never auto-merge new internal packages or source mapping changes solely based on bot status.
 
-## 16. Kiểm soát upstream và public registry
+## 16. Controlling upstreams and public registries
 
-Tổ chức có thể cho phép public dependency qua proxy hoặc mirror tập trung. Cần đảm bảo public package không thể giả danh internal package.
+Organizations may permit public dependencies through centralized proxies or mirrors. Ensure public packages cannot impersonate internal packages.
 
-- Chỉ allowlist registry và namespace public đã được đánh giá.
-- Không cho CI truy cập trực tiếp Internet nếu không cần.
-- Proxy public package qua repository manager có audit.
-- Duy trì mapping internal package sang hosted repository.
-- Chặn public upstream cho internal namespace.
-- Kiểm tra redirect, DNS và TLS.
-- Audit remote repository configuration.
-- Theo dõi package mới và maintainer change.
-- Có policy cho package bị yank, deprecated hoặc compromised.
+- Allowlist only vetted public registries and namespaces.
+- Block direct CI Internet access unless necessary.
+- Proxy public packages through an audited repository manager.
+- Maintain mappings of internal packages to hosted repositories.
+- Block public upstreams for internal namespaces.
+- Validate redirects, DNS, and TLS.
+- Audit remote repository configurations.
+- Monitor new packages and maintainer changes.
+- Enforce policies for yanked, deprecated, or compromised packages.
 
-Nếu registry private dùng một virtual repository kết hợp hosted và proxy, phải xác minh routing rules và conflict resolution. Không giả định hosted package luôn thắng proxy nếu chưa thử với đúng version của sản phẩm.
+If a private registry uses a virtual repository combining hosted and proxy repos, verify routing rules and conflict resolution. Never assume hosted packages always beat proxies without testing your exact product version.
 
-## 17. Ứng phó khi phát hiện dependency confusion
+## 17. Responding when dependency confusion is detected
 
-Khi phát hiện package nội bộ được resolve từ public source hoặc artifact không đúng digest, cần coi đó là sự kiện supply chain cần điều tra.
+When an internal package resolves from a public source or an artifact has the wrong digest, treat it as a supply chain incident requiring investigation.
 
 ### 17.1. Containment
 
-1. Dừng pipeline hoặc release đang dùng package bị nghi ngờ.
-2. Chặn source hoặc package/version bị ảnh hưởng theo policy.
-3. Quarantine package trong registry/cache nội bộ.
-4. Thu hồi token hoặc credential có thể đã bị đọc.
-5. Cô lập runner và giữ evidence trước khi xóa workspace.
-6. Chặn promotion/deployment của artifact bị ảnh hưởng.
-7. Không xóa package/log trước khi bảo toàn evidence.
+1. Halt pipelines or releases consuming the suspected package.
+2. Block affected sources or packages/versions per policy.
+3. Quarantine the package in internal registries/caches.
+4. Revoke tokens or credentials that could have been read.
+5. Isolate runners and preserve evidence prior to workspace cleanup.
+6. Block promotion/deployment of affected artifacts.
+7. Never delete packages/logs before preserving evidence.
 
-### 17.2. Scope và impact analysis
+### 17.2. Scope and impact analysis
 
-- Xác định package coordinate, version, source URL và digest.
-- Tìm build ID, pipeline, runner và thời điểm resolve.
-- Xác định script/plugin đã chạy hay chưa.
-- Kiểm tra credential và environment mà job có thể truy cập.
-- Tìm artifact/container image được tạo từ build.
-- Dùng SBOM và deployment inventory để tìm downstream consumer.
-- Kiểm tra cache, mirror và replica.
-- Xác định liệu package có được dùng trên developer workstation hoặc release branch khác.
+- Identify package coordinates, version, source URL, and digest.
+- Locate build ID, pipeline, runner, and resolution timestamp.
+- Determine whether scripts/plugins executed.
+- Inspect credentials and environments accessible to the job.
+- Locate artifacts/container images produced by the build.
+- Use SBOMs and deployment inventories to locate downstream consumers.
+- Inspect caches, mirrors, and replicas.
+- Determine whether the package was used on developer workstations or other release branches.
 
 ### 17.3. Recovery
 
-- Sửa source mapping và registry policy.
-- Xóa hoặc vô hiệu hóa cache bị ảnh hưởng theo quy trình.
-- Tạo lockfile sạch từ nguồn đã xác minh.
-- Rebuild trong runner sạch, không có credential vượt nhu cầu.
-- Verify digest, signature, provenance và SBOM.
-- Rotate credential nếu có khả năng lộ.
-- Redeploy artifact sạch và kiểm tra runtime.
-- Cập nhật inventory, incident record và detection rule.
+- Fix source mappings and registry policies.
+- Purge or invalidate affected caches per procedure.
+- Generate clean lockfiles from verified sources.
+- Rebuild on clean runners lacking unnecessary credentials.
+- Verify digests, signatures, provenance, and SBOMs.
+- Rotate credentials if exposure risk exists.
+- Redeploy clean artifacts and verify runtime.
+- Update inventories, incident records, and detection rules.
 
 ### 17.4. Evidence
 
-Giữ package coordinate, source, digest, timestamp, principal, build ID, log và network evidence theo incident policy. Không đính kèm secret hoặc payload nhạy cảm vào báo cáo.
+Retain package coordinates, sources, digests, timestamps, principals, build IDs, logs, and network evidence per incident policy. Do not attach secrets or sensitive payloads to reports.
 
-## 18. Ví dụ: bảo vệ package nội bộ trong CI
+## 18. Example: protecting internal packages in CI
 
-Một tổ chức có package nội bộ @acme/payments-core. Package được publish vào registry private. CI cũng cần cài package public như react và date-fns.
+An organization has internal package `@acme/payments-core` published to a private registry. CI also needs public packages like `react` and `date-fns`.
 
-Mục tiêu là bảo đảm @acme/* chỉ resolve từ registry nội bộ, còn package public đi qua proxy được quản lý.
+The objective is ensuring `@acme/*` resolves solely from the internal registry while public packages route through a managed proxy.
 
-Ví dụ .npmrc:
+Example `.npmrc`:
 
 ~~~ini
 @acme:registry=https://packages.acme.example/npm/internal/
@@ -652,38 +652,38 @@ registry=https://packages.acme.example/npm/public-proxy/
 always-auth=true
 ~~~
 
-Cấu hình này minh họa scope mapping và public proxy endpoint. Cần kiểm tra lockfile, npm version, token scope, proxy routing và không có config user/project khác override. Token trong CI chỉ cần read access; publisher token chỉ xuất hiện trong job publish riêng.
+This configuration illustrates scope mapping and a public proxy endpoint. Verify lockfiles, npm versions, token scopes, proxy routing, and ensure no user/project configs override it. Tokens in CI need only read access; publisher tokens appear strictly in separate publish jobs.
 
-Quy trình:
+Workflow:
 
-1. Developer thêm dependency và commit manifest/lockfile.
-2. CI dùng npm version đã pin và cấu hình .npmrc từ policy.
-3. CI xác minh @acme/* được resolve từ internal registry.
-4. Public dependency được resolve qua public proxy được phê duyệt.
-5. CI kiểm tra lockfile diff, package integrity và dependency graph.
-6. Install/build chạy trong ephemeral runner không có production secret.
-7. Scanner kiểm tra package và dependency tree.
-8. Build provenance ghi package source, version, digest và builder identity.
-9. Artifact được ký và promote theo release policy.
-10. Audit ghi source resolution và publisher/consumer identity.
+1. Developer adds the dependency and commits manifest/lockfile.
+2. CI uses a pinned npm version and policy-controlled `.npmrc`.
+3. CI verifies `@acme/*` resolves from the internal registry.
+4. Public dependencies resolve through the approved public proxy.
+5. CI validates lockfile diffs, package integrity, and the dependency graph.
+6. Install/build runs in ephemeral runners without production secrets.
+7. Scanners inspect packages and the dependency tree.
+8. Build provenance records package sources, versions, digests, and builder identity.
+9. Artifacts are signed and promoted per release policy.
+10. Audits log source resolution and publisher/consumer identities.
 
-Nếu registry nội bộ không khả dụng, pipeline phải dừng khi không thể resolve @acme/*. Không được tự chuyển package này sang public registry để tiếp tục build.
+If the internal registry is unavailable, the pipeline must fail when unable to resolve `@acme/*`. Never fall back to public registries to keep the build moving.
 
-## 19. Ví dụ: kiểm tra source mapping trong pipeline
+## 19. Example: validating source mapping in a pipeline
 
-Một policy kiểm tra dependency graph có thể yêu cầu:
+A policy inspecting the dependency graph may require:
 
-| Loại package | Source được phép | Khi source sai |
+| Package type | Allowed source | On wrong source |
 |---|---|---|
-| @acme/* | Internal hosted registry | Fail build |
-| com.acme.* | Internal Maven repository | Fail build |
-| git.acme.example/* | Git host nội bộ đã xác minh | Fail build |
-| Public approved package | Approved proxy/mirror | Fail hoặc require exception |
-| Unknown package | Chưa có owner/source | Require review |
+| `@acme/*` | Internal hosted registry | Fail build |
+| `com.acme.*` | Internal Maven repository | Fail build |
+| `git.acme.example/*` | Verified internal Git host | Fail build |
+| Public approved package | Approved proxy/mirror | Fail or require exception |
+| Unknown package | Missing owner/source | Require review |
 
-Pipeline cần dùng metadata của resolver hoặc lockfile đã parse để kiểm tra source thực tế. Regex trên manifest đơn thuần không đủ vì transitive dependencies có thể đến từ nguồn khác.
+The pipeline must use resolver metadata or parsed lockfiles to verify actual sources. Simple regexes over manifests are insufficient because transitive dependencies may come from other sources.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ~~~text
 for each resolved_dependency:
@@ -702,116 +702,116 @@ for each resolved_dependency:
     record_dependency_evidence(resolved_dependency)
 ~~~
 
-Đây là logic tham chiếu, không phải script production hoàn chỉnh. Cần dùng parser/metadata chính thức của package manager, xử lý alias, platform variant, source redirect và lockfile format đúng phiên bản.
+This is reference logic, not a complete production script. Use official package manager parsers/metadata and handle aliases, platform variants, source redirects, and exact lockfile formats.
 
-## 20. Kiểm thử dependency confusion trong phạm vi được duyệt
+## 20. Testing dependency confusion within approved scope
 
-Kiểm thử chỉ dùng package tổng hợp, registry test, namespace test và pipeline được cấp. Không đăng package giả lên public registry, không thử chiếm tên package của bên thứ ba và không thay đổi package production.
+Testing uses synthetic packages, test registries, test namespaces, and granted pipelines only. Never publish fake packages to public registries, attempt to claim third-party package names, or alter production packages.
 
-### 20.1. Inventory và source mapping
+### 20.1. Inventory and source mapping
 
-- Liệt kê package nội bộ và registry có thẩm quyền.
-- Xác định package name/scope/coordinate có thể trùng public.
-- Kiểm tra manifest, lockfile và source config.
-- Xác minh internal namespace mapping.
-- Kiểm tra public proxy không phục vụ package nội bộ ngoài policy.
-- So sánh local, CI và release resolver configuration.
+- List internal packages and authoritative registries.
+- Identify package names/scopes/coordinates vulnerable to public collisions.
+- Inspect manifests, lockfiles, and source configs.
+- Verify internal namespace mappings.
+- Verify public proxies do not serve internal packages out of policy.
+- Compare local, CI, and release resolver configurations.
 
 ### 20.2. Resolver behavior
 
-Trong registry test, tạo package tổng hợp cùng tên ở hai nguồn với version khác nhau và digest dễ nhận biết. Xác minh:
+In test registries, create synthetic packages with identical names across two sources using distinct versions and recognizable digests. Verify:
 
-- Resolver chọn đúng source theo policy.
-- Package nội bộ không fallback sang public source.
-- Khi private registry lỗi, pipeline fail closed.
-- Lockfile không bị override bởi source config khác.
-- Clean build không cache vẫn resolve đúng.
-- Tool version thay đổi không làm source selection đổi ngoài dự kiến.
+- Resolver selects the proper source per policy.
+- Internal packages do not fall back to public sources.
+- When private registries fail, pipelines fail closed.
+- Lockfiles cannot be overridden by other source configs.
+- Clean uncached builds still resolve accurately.
+- Tool version changes do not shift source selection unexpectedly.
 
-Không dùng package có mã thực thi độc hại. Chỉ cần metadata và artifact marker vô hại để quan sát source selection.
+Never use packages containing malicious executable code. Benign metadata and artifact markers suffice to observe source selection.
 
-### 20.3. Lockfile và integrity
+### 20.3. Lockfiles and integrity
 
-- Kiểm tra lockfile ghi đúng source/digest theo ecosystem.
-- Thay đổi source trong test phải bị policy gate phát hiện.
-- Artifact bytes không khớp checksum phải bị từ chối.
-- Frozen/locked install không tự thay dependency.
-- Cache artifact phải khớp digest đã ghi nhận.
-- SBOM phản ánh đúng package version/source.
+- Verify lockfiles record accurate sources/digests per ecosystem.
+- Test source changes are caught by policy gates.
+- Artifact bytes mismatching checksums are rejected.
+- Frozen/locked installs do not alter dependencies dynamically.
+- Cached artifacts match recorded digests.
+- SBOMs reflect accurate package versions/sources.
 
 ### 20.4. CI isolation
 
-- Build job không có production secret.
-- Registry read token chỉ có quyền cần thiết.
-- Untrusted PR không đọc cache của release.
-- Egress chỉ tới registry/upstream được phép.
-- Install script chạy trong runner cô lập.
-- Build log không lộ token.
-- Publisher token chỉ có trong job publish được bảo vệ.
+- Build jobs hold no production secrets.
+- Registry read tokens hold only required rights.
+- Untrusted PRs cannot read release caches.
+- Egress reaches only permitted registries/upstreams.
+- Install scripts run in isolated runners.
+- Build logs expose no tokens.
+- Publisher tokens exist only in protected publish jobs.
 
-### 20.5. Detection và response
+### 20.5. Detection and response
 
-- Package nội bộ resolve từ public source tạo alert.
-- Registry config change được audit.
-- Package maintainer/publisher change được ghi nhận.
-- Digest mismatch được phát hiện.
-- Quarantine ngăn package bị nghi ngờ được consumer pull.
-- Incident workflow xác định build và downstream consumer.
+- Internal packages resolving from public sources trigger alerts.
+- Registry config changes are audited.
+- Package maintainer/publisher changes are logged.
+- Digest mismatches are detected.
+- Quarantine prevents consumers from pulling suspected packages.
+- Incident workflows identify builds and downstream consumers.
 
-### 20.6. Điều kiện dừng
+### 20.6. Stop conditions
 
-Dừng kiểm thử nếu resolver truy cập registry hoặc namespace ngoài scope, package test bị đưa vào production pipeline, credential bị lộ, hoặc thao tác ảnh hưởng build/release đang hoạt động. Ghi package test ID, source, digest, resolver version, build ID và thời điểm; không ghi credential. Báo đầu mối theo Rules of Engagement.
+Halt testing if resolvers hit out-of-scope registries or namespaces, test packages enter production pipelines, credentials leak, or actions impact active builds/releases. Record test package ID, source, digest, resolver version, build ID, and timestamp; never record credentials. Report to contacts per the Rules of Engagement.
 
-## 21. Sai lầm thường gặp
+## 21. Common mistakes
 
-**Chỉ dùng private registry là đủ.** Registry có thể proxy public package hoặc client có nhiều source. Cần source mapping và upstream policy.
+**Assuming a private registry alone is enough.** Registries may proxy public packages or clients may configure multiple sources. Source mappings and upstream policies are needed.
 
-**Cho rằng private source luôn được ưu tiên.** Resolver semantics khác nhau. Kiểm tra đúng phiên bản package manager và log source thực tế.
+**Assuming private sources always take priority.** Resolver semantics vary. Verify your exact package manager version and actual source logs.
 
-**Dùng extra-index-url như fallback an toàn cho pip.** pip không đảm bảo index bổ sung có độ ưu tiên thấp hơn. Dùng một index nội bộ có proxy policy hoặc giải pháp source control phù hợp.
+**Using `extra-index-url` as a safe fallback for pip.** pip does not guarantee lower priority for supplemental indexes. Use a single internal index with proxy policies or appropriate source controls.
 
-**Chỉ pin version.** Version pin không ràng buộc source hoặc bytes trong mọi ecosystem. Kết hợp source mapping và integrity.
+**Only pinning versions.** Version pins do not bind sources or bytes across all ecosystems. Combine source mappings and integrity.
 
-**Tin lockfile mà không review.** Lockfile có thể ghi lại package từ source sai. Kiểm tra source URL, digest và cách lockfile được tạo.
+**Trusting lockfiles without review.** Lockfiles can record packages from wrong sources. Inspect source URLs, digests, and how lockfiles are generated.
 
-**Để internal package name chưa được quản lý.** Tên có thể được đăng ký ở public registry. Duy trì namespace ownership và reservation.
+**Leaving internal package names unmanaged.** Names can be registered on public registries. Maintain namespace ownership and reservations.
 
-**Fallback sang public registry khi private registry lỗi.** Điều này biến outage thành cơ hội dependency confusion. Dùng HA/proxy/cache và fail closed cho package nội bộ.
+**Falling back to public registries when private registries fail.** This turns outages into dependency confusion opportunities. Use HA/proxies/caches and fail closed for internal packages.
 
-**Dùng chung registry config cho mọi ecosystem.** Mỗi package manager có semantics riêng. Kiểm tra và test source mapping theo công cụ.
+**Sharing one registry config style across ecosystems.** Each package manager has unique semantics. Verify and test source mappings per tool.
 
-**Không kiểm tra transitive dependency.** Package độc hại có thể được kéo vào gián tiếp. Phân tích resolved dependency graph và SBOM.
+**Failing to inspect transitive dependencies.** Malicious packages can be pulled indirectly. Analyze resolved dependency graphs and SBOMs.
 
-**Build với production secret.** Install hook có thể đọc credential. Tách build khỏi signing/publish và dùng token read-only.
+**Building with production secrets.** Install hooks can steal credentials. Separate builds from signing/publishing and use read-only tokens.
 
-**Chia sẻ cache giữa untrusted PR và release.** Cache có thể bị đầu độc hoặc làm lộ private artifact. Tách cache theo trust domain và verify digest.
+**Sharing caches between untrusted PRs and releases.** Caches can be poisoned or leak private artifacts. Isolate caches by trust domain and verify digests.
 
-**Tin package nội bộ vì tên thuộc organization.** Namespace không chứng minh artifact được publish bởi pipeline đúng. Xác minh publisher, digest và provenance.
+**Trusting internal packages because names belong to the organization.** Namespaces do not prove artifacts came from the right pipeline. Verify publishers, digests, and provenance.
 
-**Không giám sát maintainer và source change.** Package có thể bị takeover hoặc resolve từ nguồn mới. Audit ownership và dependency source drift.
+**Failing to monitor maintainer and source changes.** Packages can be hijacked or resolve from new sources. Audit ownership and dependency source drift.
 
-**Chỉ phát hiện sau deployment.** Mã độc có thể chạy ngay trong install/build. Đặt policy gate trước khi execute dependency và giới hạn runner.
+**Detecting only post-deployment.** Malware can execute during install/build. Place policy gates prior to executing dependencies and constrain runners.
 
-## 22. Quy trình rà soát dependency confusion
+## 22. Dependency confusion review workflow
 
-Một vòng rà soát có thể thực hiện theo trình tự:
+A review cycle can follow this sequence:
 
-1. Liệt kê ecosystem, package manager, registry, proxy và mirror được dùng.
-2. Thu thập manifest, lockfile, resolved dependency graph và SBOM.
-3. Phân loại package nội bộ, public, vendor và generated.
-4. Ghi namespace, owner, publisher, registry có thẩm quyền và consumer.
-5. Xác định package name/coordinate có nguy cơ trùng hoặc bị bỏ trống trên public source.
-6. Rà soát source mapping, repository order, fallback và proxy routing theo từng công cụ.
-7. Kiểm tra lockfile source, version, digest và frozen install behavior.
-8. Rà soát token, publisher rights, maintainer MFA và namespace ownership.
-9. Kiểm tra CI runner, install script, cache isolation và egress restriction.
-10. Thực hiện test resolver bằng package marker vô hại trong registry test.
-11. Xác minh alert, quarantine, revoke và rebuild procedure.
-12. Ghi phát hiện, evidence, owner, mức ưu tiên và thời hạn khắc phục.
-13. Cập nhật inventory khi package, source, namespace, resolver hoặc registry policy thay đổi.
+1. List ecosystems, package managers, registries, proxies, and mirrors in use.
+2. Collect manifests, lockfiles, resolved dependency graphs, and SBOMs.
+3. Classify internal, public, vendor, and generated packages.
+4. Record namespaces, owners, publishers, authoritative registries, and consumers.
+5. Identify package names/coordinates at risk of collision or unclaimed on public sources.
+6. Review source mappings, repository ordering, fallbacks, and proxy routing per tool.
+7. Inspect lockfile sources, versions, digests, and frozen install behavior.
+8. Review tokens, publisher rights, maintainer MFA, and namespace ownership.
+9. Inspect CI runners, install scripts, cache isolation, and egress restrictions.
+10. Test resolvers using benign marker packages in test registries.
+11. Verify alerting, quarantine, revocation, and rebuild procedures.
+12. Record findings, evidence, owners, priorities, and remediation deadlines.
+13. Update the inventory whenever packages, sources, namespaces, resolvers, or registry policies change.
 
-Mỗi dependency nội bộ cần có package coordinate, owner, registry có thẩm quyền, publisher identity, version policy, integrity evidence và consumer. Mỗi build cần lưu resolver/tool version, source configuration, resolved dependency graph và digest. Khi các dữ liệu này được nối với SBOM và build provenance, tổ chức có thể phát hiện package bị resolve từ nguồn sai trước khi mã được đưa vào artifact phát hành.
+Every internal dependency needs package coordinates, owner, authoritative registry, publisher identity, version policy, integrity evidence, and consumers. Every build must record resolver/tool versions, source configurations, resolved dependency graphs, and digests. When linked with SBOMs and build provenance, organizations can spot packages resolving from wrong sources before code enters released artifacts.
 
-## Kết luận
+## Conclusion
 
-Dependency confusion khai thác sự không rõ ràng về nguồn package trong quá trình resolve dependency. Attacker có thể đưa package cùng tên lên registry công khai và khiến build tải nhầm, từ đó thực thi mã trong CI hoặc ứng dụng. Phòng vệ cần xác định package nội bộ và namespace có owner; ánh xạ package tới registry có thẩm quyền; giới hạn upstream và fallback; kiểm tra lockfile, source và integrity; tách build khỏi secret; cô lập cache và runner; đồng thời giám sát source drift, publisher change và digest mismatch. Cấu hình phải được kiểm chứng theo semantics của từng package manager. Khi source selection trở thành policy có thể audit và test, tổ chức có thể ngăn dependency nội bộ bị thay thế âm thầm qua registry công khai.
+Dependency confusion exploits ambiguity in package sources during dependency resolution. Attackers publish identically named packages to public registries to make builds download the wrong package, leading to code execution in CI or applications. Defense requires identifying internal packages and owned namespaces; mapping packages to authoritative registries; restricting upstreams and fallbacks; verifying lockfiles, sources, and integrity; separating builds from secrets; isolating caches and runners; and monitoring source drift, publisher changes, and digest mismatches. Configurations must be verified against the exact semantics of each package manager. When source selection becomes an auditable, testable policy, organizations can prevent internal dependencies from being silently substituted via public registries.

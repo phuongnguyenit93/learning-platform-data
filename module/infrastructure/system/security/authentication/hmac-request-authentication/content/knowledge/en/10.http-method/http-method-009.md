@@ -1,46 +1,46 @@
-# Method không hỗ trợ
+# Unsupported Methods
 
-## 1. Bối cảnh: HTTP method là một phần của request được xác thực
+## 1. Context: HTTP method is part of the authenticated request
 
-Trong HTTP, **method** (phương thức) cho biết hành động mà client muốn thực hiện với tài nguyên, ví dụ `GET` đọc dữ liệu, `POST` tạo hoặc gửi một thao tác, `PUT` thay thế biểu diễn tài nguyên, `PATCH` cập nhật một phần và `DELETE` yêu cầu xóa. API không nhất thiết hỗ trợ tất cả phương thức đó trên mọi endpoint.
+In HTTP, the **method** indicates the action the client wants to perform on a resource—for example, `GET` reads data, `POST` creates or submits an operation, `PUT` replaces a resource representation, `PATCH` applies a partial update, and `DELETE` requests deletion. An API does not necessarily support all of those methods on every endpoint.
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client và server dùng shared secret để ký/xác minh một **canonical request** gồm HTTP method, URI, những header đã chọn và body hoặc hash body theo hợp đồng. Vấn đề của bài này là: **server phải làm gì khi request sử dụng method không được endpoint hỗ trợ, kể cả khi HMAC hợp lệ?**
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, client and server use a shared secret to sign/verify a **canonical request** containing the HTTP method, URI, selected headers, and body or body hash per contract. The question of this lesson is: **what must the server do when a request uses a method unsupported by the endpoint, even when the HMAC is valid?**
 
-Giả sử dịch vụ chỉ cho phép:
+Suppose a service allows only:
 
 ```text
-POST /v1/transfers             Tạo yêu cầu chuyển tiền
-GET  /v1/transfers/tr-101      Xem yêu cầu chuyển tiền
+POST /v1/transfers             Create a transfer request
+GET  /v1/transfers/tr-101      View a transfer request
 ```
 
-Một client gửi `PUT /v1/transfers` hoặc `DELETE /v1/transfers/tr-101` phải bị từ chối theo chính sách method, **không phải vì thuật toán HMAC không tính được**. Thậm chí nếu bên gọi giữ secret hợp lệ và tự ký một request `DELETE` mới, việc **authentication thành công không cấp quyền sử dụng method không được triển khai**.
+A client sending `PUT /v1/transfers` or `DELETE /v1/transfers/tr-101` must be rejected under method policy, **not because the HMAC algorithm fails to compute**. Even if the caller holds a valid secret and signs a fresh `DELETE` request, **succeeding in authentication does not grant permission to use an unimplemented method**.
 
-Mục tiêu học tập:
+Learning objectives:
 
-- Phân biệt HTTP method hợp lệ về cú pháp, method server không hỗ trợ, method endpoint không cho phép và method bị cấm bởi authorization.
-- Giải thích các phản hồi thường gặp: `400`, `404`, `405 Method Not Allowed`, `501 Not Implemented`, `401` và `403`.
-- Hiểu vì sao HTTP method cần nằm trong HMAC signature input và vì sao không được tự đổi `post` thành `POST` trước khi kiểm tra.
-- Thiết kế chặn method ngoài allowlist đúng ở gateway, router và service mà không tạo đường vòng xác thực.
-- Nhận diện method override, tự động hỗ trợ `HEAD`/`OPTIONS`, CORS preflight và method rewriting qua proxy.
-- Thực hành Java 17, kiểm thử timestamp/nonce, key rotation và phân biệt xác thực với phân quyền.
+- Distinguish syntactically valid HTTP methods, methods unsupported by the server, methods disallowed by the endpoint, and methods forbidden by authorization.
+- Explain common responses: `400`, `404`, `405 Method Not Allowed`, `501 Not Implemented`, `401`, and `403`.
+- Understand why the HTTP method must be in the HMAC signature input and why `post` must not be auto-converted to `POST` before checking.
+- Design allowlist enforcement at gateway, router, and service without creating authentication bypasses.
+- Identify method overrides, automatic `HEAD`/`OPTIONS` support, CORS preflight, and proxy method rewriting.
+- Practice Java 17, testing timestamp/nonce, key rotation, and distinguishing authentication from authorization.
 
-## 2. “Không hỗ trợ” có thể mang những nghĩa khác nhau
+## 2. "Unsupported" can mean different things
 
-Đầu tiên cần tách **mức server**, **mức tài nguyên/endpoint**, **mức xác thực** và **mức phân quyền**.
+First separate **server level**, **resource/endpoint level**, **authentication level**, and **authorization level**.
 
-| Tình huống | Ý nghĩa | Phản hồi điển hình |
+| Situation | Meaning | Typical response |
 | --- | --- | --- |
-| Method token không hợp lệ về cú pháp HTTP | Request không được parser chấp nhận | `400 Bad Request` hoặc bị HTTP server từ chối ngay khi parse |
-| Server không nhận diện/không có khả năng hỗ trợ method đó ở mức tổng thể | Ví dụ API không có implementation cho một extension method bất kỳ | `501 Not Implemented` |
-| Server có hỗ trợ method nhưng **tài nguyên đích không cho phép** method đó | Server hỗ trợ `PUT` ở nơi khác, nhưng `PUT /v1/transfers` không được khai báo | **`405 Method Not Allowed`**, kèm `Allow` |
-| Không có resource/route phù hợp, kể cả với method khác | Path không tồn tại hoặc không được công bố | Thường `404 Not Found` |
-| Chưa xác thực được credential HMAC | Thiếu chữ ký, sai key ID, HMAC không khớp, nonce/timestamp không hợp lệ | Thường `401 Unauthorized` |
-| Xác thực thành công nhưng **principal không có quyền** làm hành động hợp lệ trên tài nguyên | Ví dụ có route `DELETE` nhưng tài khoản chỉ có `transfers:read` | **`403 Forbidden`** |
-| Gateway chặn method theo chính sách bảo mật trước router | Method bị cấm ở ingress, có thể vẫn được service/framework hiểu | Theo hợp đồng API, thường `405`, `403` hoặc phản hồi chặn phù hợp; phải nhất quán |
+| Method token is invalid HTTP syntax | Request is rejected by parser | `400 Bad Request` or rejected immediately by HTTP server during parsing |
+| Server does not recognize/support implementing that method globally | E.g., API has no implementation for an arbitrary extension method | `501 Not Implemented` |
+| Server supports the method, but the **target resource disallows** it | Server supports `PUT` elsewhere, yet `PUT /v1/transfers` is not declared | **`405 Method Not Allowed`**, with `Allow` |
+| No matching resource/route exists, even for other methods | Path does not exist or is unpublished | Usually `404 Not Found` |
+| HMAC credential failed authentication | Missing signature, wrong key ID, HMAC mismatch, invalid nonce/timestamp | Usually `401 Unauthorized` |
+| Authenticated, yet **principal lacks permission** for a valid action on the resource | E.g., `DELETE` route exists, but account only has `transfers:read` | **`403 Forbidden`** |
+| Gateway blocks method per security policy before router | Method banned at ingress, even if service/framework understands it | Per API contract, usually `405`, `403`, or appropriate block response; must be consistent |
 
 ### 2.1. `405 Method Not Allowed`
 
-`405` nói rằng **method được server biết đến nhưng không áp dụng cho tài nguyên đích**. Ví dụ:
+`405` indicates that **the method is known to the server, but does not apply to the target resource**. Example:
 
 ```http
 PUT /v1/transfers HTTP/1.1
@@ -49,7 +49,7 @@ X-Client-Id: merchant-42
 X-Signature: <signature>
 ```
 
-Nếu `/v1/transfers` chỉ cho phép `POST`, phản hồi có thể là:
+If `/v1/transfers` allows only `POST`, the response may be:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -59,63 +59,63 @@ Content-Type: application/problem+json
 {"title":"Method Not Allowed","status":405}
 ```
 
-Theo ngữ nghĩa HTTP, server tạo phản hồi `405` phải gửi field **`Allow`** liệt kê những method hiện được tài nguyên hỗ trợ. Giá trị này cần phản ánh routing và hành vi **thực tế**, không chỉ một danh sách mong muốn trong tài liệu. Nếu tầng framework tự cấp `HEAD` hoặc `OPTIONS`, phải kiểm tra kỹ chúng có thực sự được hỗ trợ hay đã bị vô hiệu hóa.
+Under HTTP semantics, a server generating a `405` response must send an **`Allow`** field listing the methods currently supported by that resource. This value must reflect **actual** routing and behavior, not merely a wish list in documentation. If a framework layer automatically enables `HEAD` or `OPTIONS`, verify carefully whether they are truly supported or disabled.
 
-**Lưu ý bảo mật:** `Allow` có thể làm lộ các khả năng của route nội bộ. Với API nhạy cảm, chính sách có thể yêu cầu xác thực trước khi trả thông tin route, hoặc dùng phản hồi che giấu tài nguyên theo hợp đồng. Quyết định thứ tự phản hồi phải nhất quán giữa gateway và backend; không lấy việc trả `405` làm lý do bỏ qua xác thực cho một thao tác khác.
+**Security note:** `Allow` can disclose internal route capabilities. For sensitive APIs, policy may require authenticating before disclosing route information, or returning responses that hide resource existence per contract. Ordering decisions must be consistent between gateway and backend; never use returning `405` as an excuse to skip authentication for another operation.
 
-### 2.2. `501 Not Implemented` không phải phiên bản khác của `405`
+### 2.2. `501 Not Implemented` is not another version of `405`
 
-`501` phù hợp khi server **không nhận diện hoặc không hỗ trợ khả năng thực hiện method** ở mức tổng thể. Chẳng hạn một HTTP server chỉ cài đặt `GET`/`POST` mà nhận extension method `FROB` có cú pháp hợp lệ: tùy triển khai, nó có thể trả `501`.
+`501` fits when the server **does not recognize or support executing the method** globally. For instance, an HTTP server implementing only `GET`/`POST` that receives a syntactically valid extension method `FROB` may return `501`, depending on implementation.
 
-Không nên trả `501` chỉ vì `PUT` không được phép trên **một endpoint** trong khi ứng dụng vẫn hỗ trợ `PUT` ở endpoint khác. Trường hợp đó phù hợp hơn với `405`.
+Do not return `501` merely because `PUT` is disallowed on **one endpoint** when the application supports `PUT` on another endpoint. That case fits `405` better.
 
-### 2.3. `401` và `403` không đồng nghĩa “method không hỗ trợ”
+### 2.3. `401` and `403` do not mean "method unsupported"
 
-Nếu tài nguyên hỗ trợ `DELETE` nhưng caller **không gửi được chữ ký hợp lệ**, lỗi nằm ở **authentication**. Nếu caller xác thực thành công nhưng principal không có scope `transfers:delete`, lỗi nằm ở **authorization**. Chỉ khi method bản thân nó không được tài nguyên hỗ trợ thì mới là quyết định `405`.
+If a resource supports `DELETE` yet the caller **fails to present a valid signature**, the failure is **authentication**. If the caller authenticates successfully yet the principal lacks `transfers:delete` scope, the failure is **authorization**. Only when the method itself is unsupported by the resource is it a `405` decision.
 
-Không suy luận “có HMAC hợp lệ” đồng nghĩa “phải cho phép mọi HTTP method”. HMAC trả lời câu hỏi **ai đang sử dụng credential**, không trả lời câu hỏi API hỗ trợ method nào hoặc caller có quyền gì.
+Never deduce "has valid HMAC" means "must allow all HTTP methods." HMAC answers **who is using a credential**, not which methods the API supports or what permissions the caller holds.
 
-## 3. HTTP method là token phân biệt chữ hoa/thường
+## 3. HTTP methods are case-sensitive tokens
 
-Theo ngữ nghĩa HTTP, **method token phân biệt chữ hoa/thường** (*case-sensitive*). `POST`, `Post` và `post` không phải ba cách viết tương đương của cùng một HTTP method. Các method phổ biến được viết **uppercase theo quy ước**, nhưng điều đó không cho phép verifier tự động chuyển mọi giá trị sang uppercase rồi coi như request ban đầu mang `POST`.
+Under HTTP semantics, **method tokens are case-sensitive**. `POST`, `Post`, and `post` are not three equivalent spellings of the same HTTP method. Common methods are written in **uppercase by convention**, yet that does not permit the verifier to auto-convert any value to uppercase and treat the original request as carrying `POST`.
 
-So sánh:
+Compare:
 
 ```text
-POST /v1/transfers   -> method POST mà endpoint có thể hỗ trợ
-post /v1/transfers   -> token hợp lệ khác, không phải POST
-PoSt /v1/transfers   -> token hợp lệ khác, không phải POST
+POST /v1/transfers   -> POST method that the endpoint may support
+post /v1/transfers   -> different valid token, not POST
+PoSt /v1/transfers   -> different valid token, not POST
 ```
 
-Một số thư viện hoặc gateway có thể tự chuẩn hóa hoặc từ chối token method lạ trước khi handler nhận được. Thiết kế an toàn là:
+Some libraries or gateways may auto-normalize or reject unusual method tokens before the handler sees them. A safe design:
 
-1. Kiểm tra method **thực nhận** theo cú pháp HTTP ở ingress.
-2. Chỉ chấp nhận những method **đúng case** được công bố trong allowlist; với API thông thường, tập được phép dùng chữ hoa.
-3. Đưa **đúng method đó** vào canonical request và không thay đổi sau khi ký/xác minh.
-4. Nếu một proxy cần chuyển đổi method, phải có hợp đồng biến đổi rõ ràng, không được để verifier và router hiểu hai method khác nhau.
+1. Validate the **actually received** method against HTTP syntax at ingress.
+2. Accept only **exact-case** methods published in the allowlist; for typical APIs, allowed tokens are uppercase.
+3. Put **that exact method** into the canonical request and never alter it after signing/verifying.
+4. If a proxy must translate methods, establish an explicit transformation contract; never let verifier and router see two different methods.
 
-Sai lầm điển hình:
+Typical mistake:
 
 ```java
-// Không nên dùng để biến method bất kỳ từ mạng thành method đã ký.
+// Should not be used to turn arbitrary network methods into a signed method.
 String methodForSignature =
         requestMethod.toUpperCase(java.util.Locale.ROOT);
 ```
 
-Nếu verifier tính HMAC cho `POST` nhưng backend dispatch dựa trên một method khác, điều kiện ràng buộc giữa chữ ký và hành vi thực hiện bị phá vỡ. **Không tự sửa đầu vào để làm chữ ký khớp**: từ chối token không thuộc allowlist hoặc áp dụng một giao thức chuẩn hóa duy nhất đã được kiểm thử xuyên các tầng.
+If the verifier computes HMAC for `POST` while the backend dispatches on a different method, the binding between signature and executed behavior breaks. **Never modify inputs to make a signature pass**: reject tokens outside the allowlist or apply a single canonicalization protocol tested across all layers.
 
-## 4. Vì sao method phải có trong canonical request?
+## 4. Why must the method be in the canonical request?
 
-Giả sử hợp đồng HMAC chỉ ký path và body:
+Suppose an HMAC contract signs only path and body:
 
 ```text
 /v1/transfers
 SHA256({"transferId":"tr-101","amount":250000})
 ```
 
-Chữ ký trên chuỗi này **không phân biệt** `POST /v1/transfers` với `DELETE /v1/transfers` hoặc `GET /v1/transfers`. Nếu API có nhiều method dùng cùng path, hoặc gateway thực hiện method override, một request có thể chuyển thành hành động khác mà chữ ký không đổi.
+A signature over this string **does not distinguish** `POST /v1/transfers` from `DELETE /v1/transfers` or `GET /v1/transfers`. If the API exposes multiple methods on the same path, or a gateway applies method override, a request can be switched to another action without changing the signature.
 
-Hợp đồng tốt ràng buộc method vào input:
+A sound contract binds the method into the input:
 
 ```text
 canonical = METHOD + LF
@@ -127,11 +127,11 @@ canonical = METHOD + LF
 tag = HMAC_SHA256(sharedSecret, UTF8(canonical))
 ```
 
-Khi đổi `POST` sang `DELETE` **mà giữ tag cũ**, HMAC phải thất bại. Ngược lại, nếu bên gửi **có shared secret** và ký lại request `DELETE`, HMAC có thể hợp lệ về mặt mật mã; router vẫn phải kiểm tra method có được hỗ trợ và authorization phải quyết định quyền thực hiện.
+Changing `POST` to `DELETE` **while keeping the old tag** must fail HMAC. Conversely, if a sender **holds the shared secret** and re-signs a `DELETE` request, the HMAC may pass cryptographically; the router must still check whether the method is supported and authorization must decide permission to execute.
 
-### 4.1. Hợp đồng minh họa HTTP-HMAC-METHOD-V1
+### 4.1. Illustrative contract HTTP-HMAC-METHOD-V1
 
-Ví dụ tự chứa cho endpoint `POST /v1/transfers?currency=VND`. Các dòng được nối bằng **LF (`\n`)**, không có LF cuối; toàn bộ chuỗi được mã hóa **UTF-8** trước khi tính HMAC-SHA256:
+Self-contained example for endpoint `POST /v1/transfers?currency=VND`. Lines are joined with **LF (`\n`)**, no trailing LF; the whole string is encoded in **UTF-8** before computing HMAC-SHA256:
 
 ```text
 HTTP-HMAC-METHOD-V1
@@ -147,72 +147,72 @@ x-nonce:<unique-random-nonce>
 <lowercase-sha256-hex-of-exact-body-bytes>
 ```
 
-Đây là **11 dòng**. Các giá trị trong dấu nhọn là **placeholder**, không phải vector ký có thể chạy trực tiếp. Dòng body digest có đúng 64 ký tự hex chữ thường khi dùng SHA-256.
+That is **11 lines**. Values in angle brackets are **placeholders**, not directly runnable signing vectors. The body digest line has exactly 64 lowercase hex characters when using SHA-256.
 
-| Thành phần | Cách đưa vào hợp đồng |
+| Component | How included in contract |
 | --- | --- |
-| Domain/version | Dòng `HTTP-HMAC-METHOD-V1` để phân biệt hợp đồng |
-| **Method** | Giữ nguyên token method **đúng case** đã được endpoint cho phép |
-| Raw path/query | Lấy tại điểm xác minh đã thống nhất; không tự rewrite/URL-decode |
-| Authority | Chuẩn hóa từ nguồn ingress tin cậy; dùng để ràng buộc tenant/routing |
-| Content-Type | Header được ký; trong demo chỉ nhận `application/json` |
-| Client ID / Key ID | Header được ký, đồng thời ràng buộc credential trong kho tin cậy |
-| Timestamp / nonce | Header được ký và được kiểm tra freshness/replay riêng |
-| Body digest | SHA-256 của đúng byte body đã thống nhất trước khi parser tự sửa nội dung |
+| Domain/version | `HTTP-HMAC-METHOD-V1` line to distinguish the contract |
+| **Method** | Preserves **exact-case** method token permitted by the endpoint |
+| Raw path/query | Captured at the agreed verification point; no auto-rewrites/URL-decoding |
+| Authority | Normalized from trusted ingress source; used for tenant/routing binding |
+| Content-Type | Signed header; demo accepts only `application/json` |
+| Client ID / Key ID | Signed headers, also bound to credential in trusted store |
+| Timestamp / nonce | Signed headers checked separately for freshness/replay |
+| Body digest | SHA-256 of exact agreed body bytes before parsers alter content |
 
-**Đây chỉ là hợp đồng dành cho bài học, không phải chuẩn bắt buộc.** Một API thực cần quy định rõ URI encoding, duplicate header, whitespace, HTTP authority, query, body rỗng, content coding và tập method cho từng route. Không thể chỉ nói “ký HTTP method” mà bỏ qua những chi tiết có thể làm client và server tính khác byte.
+**This is solely an instructional contract, not a mandatory standard.** A real API must specify URI encoding, duplicate headers, whitespace, HTTP authority, query, empty body, content codings, and per-route method sets. You cannot merely say "sign the HTTP method" while ignoring details that can make client and server compute different bytes.
 
-### 4.2. Tại sao không ký tên method đã được “suy diễn” từ route?
+### 4.2. Why not sign a method name "inferred" from the route?
 
-Ví dụ có middleware lấy route handler name là `createTransfer` rồi dùng nó thay method trong input. Nếu gateway tự chuyển `PUT` thành `POST` ở trước handler, hai request khác nhau có thể cùng route và cùng chuỗi ký. Contract phải ràng buộc **phương thức trên request đã được hệ thống công bố để xác minh**, và mọi phép biến đổi trước khi gọi verifier phải được thiết kế rõ ràng.
+For example, middleware might take a route handler name like `createTransfer` and substitute it for the method in the input. If the gateway rewrites `PUT` to `POST` before the handler, two distinct requests could hit the same route and produce the same signed string. The contract must bind **the request method published by the system for verification**, and any transformation before calling the verifier must be explicitly designed.
 
-Khi cần bảo vệ cả original method và effective method (ở ứng dụng có override được phép), có thể đưa **cả hai** vào hợp đồng versioned. Cách đơn giản và an toàn hơn cho API HMAC trong bài này là **tắt hoàn toàn method override**.
+When both original method and effective method need protection (in apps permitting overrides), **both** can be placed into a versioned contract. The simpler, safer path for HMAC APIs in this lesson is to **disable method override completely**.
 
-## 5. Thiết kế chặn method không hỗ trợ ở những tầng nào?
+## 5. At which layers should unsupported methods be blocked?
 
 ```mermaid
 flowchart TD
-    A["HTTP request đến gateway"] --> B{"Method token đúng cú pháp?"}
-    B -- "Không" --> F400["400 / parser reject"]
-    B -- "Có" --> C{"Server có nhận diện method?"}
-    C -- "Không" --> F501["501 hoặc policy reject"]
-    C -- "Có" --> D{"Path/resource tồn tại?"}
-    D -- "Không" --> F404["404"]
-    D -- "Có" --> E{"Method được route cho phép?"}
-    E -- "Không" --> F405["405 + Allow theo chính sách"]
-    E -- "Có" --> H["Tra credential, dựng canonical request"]
-    H --> I{"HMAC đúng? Key còn hiệu lực?"}
-    I -- "Không" --> F401["401"]
-    I -- "Có" --> J{"Timestamp + nonce hợp lệ?"}
-    J -- "Không" --> F401
-    J -- "Có" --> K["Verified principal"]
-    K --> L{"Authorization đúng scope/resource?"}
-    L -- "Không" --> F403["403"]
-    L -- "Có" --> M["Idempotency + nghiệp vụ"]
+    A["HTTP request arrives at gateway"] --> B{"Method token syntactically valid?"}
+    B -- "No" --> F400["400 / parser reject"]
+    B -- "Yes" --> C{"Does server recognize method?"}
+    C -- "No" --> F501["501 or policy reject"]
+    C -- "Yes" --> D{"Path/resource exists?"}
+    D -- "No" --> F404["404"]
+    D -- "Yes" --> E{"Method allowed by route?"}
+    E -- "No" --> F405["405 + Allow per policy"]
+    E -- "Yes" --> H["Lookup credential, build canonical request"]
+    H --> I{"Valid HMAC? Key active?"}
+    I -- "No" --> F401["401"]
+    I -- "Yes" --> J{"Timestamp + nonce valid?"}
+    J -- "No" --> F401
+    J -- "Yes" --> K["Verified principal"]
+    K --> L{"Authorized for scope/resource?"}
+    L -- "No" --> F403["403"]
+    L -- "Yes" --> M["Idempotency + business logic"]
 ```
 
-Sơ đồ trên thể hiện **một phương án**: kiểm tra cú pháp và route/method trước khi xác thực HMAC, nhờ đó giảm chi phí mật mã đối với request chắc chắn không được xử lý. Đây **không phải thứ tự bắt buộc duy nhất** cho mọi API. Với tài nguyên nhạy cảm, triển khai có thể xác thực trước khi tiết lộ route hoặc header `Allow`; nhưng dù chọn thứ tự nào cũng phải bảo đảm:
+The flowchart shows **one approach**: validating syntax and route/method before HMAC verification, saving cryptographic cost on requests guaranteed not to run. This is **not the single mandatory order** for all APIs. For sensitive resources, implementations may authenticate before revealing routes or `Allow` headers; whichever order is chosen, guarantee that:
 
-- Method **không được hỗ trợ** không bao giờ được thực thi nghiệp vụ.
-- Không tạo principal “đã xác thực” từ giá trị client ID tự khai.
-- Không đổi method giữa bước HMAC verifier và bước router/business.
-- Không nhận chữ ký thiếu method trong canonical request.
-- Không claim nonce của client từ request giả trước khi HMAC hợp lệ.
-- Không coi việc server trả `405` là bằng chứng rằng request đã được xác thực.
+- **Unsupported** methods never execute business logic.
+- No "authenticated" principal is created from a self-asserted client ID.
+- The method never changes between the HMAC verifier and the router/business layer.
+- Signatures omitting the method from the canonical request are never accepted.
+- A client's nonce is never claimed from a forged request before HMAC passes.
+- Returning `405` is never treated as proof that the request was authenticated.
 
-### 5.1. Phân biệt chính sách ở gateway và service
+### 5.1. Separating gateway and service policies
 
-**Gateway:** nên từ chối method không mong muốn, giới hạn method nguy hiểm không sử dụng và bảo vệ khỏi request smuggling. Cần xác định nguồn method tin cậy từ HTTP parser và tránh sửa method trước khi verify mà không có contract.
+**Gateway:** should reject unexpected methods, restrict unused dangerous methods, and protect against request smuggling. Obtain a trusted method source from the HTTP parser and avoid altering methods before verification without a contract.
 
-**Router/service:** nên có allowlist **theo endpoint** và theo đúng path pattern. `GET /v1/transfers/tr-101` có thể được phép nhưng `DELETE` bị từ chối; `POST /v1/transfers` được phép nhưng `PUT` không có route.
+**Router/service:** should enforce **per-endpoint** allowlists matching exact path patterns. `GET /v1/transfers/tr-101` may be allowed while `DELETE` is rejected; `POST /v1/transfers` is allowed while `PUT` has no route.
 
-**Authorization:** sau khi authn thành công, kiểm tra scope/permission cho route và tài nguyên, ví dụ `transfers:create`, `transfers:read`; một method được router cho phép không đồng nghĩa credential được phép gọi nó.
+**Authorization:** after authn succeeds, check scopes/permissions for the route and resource—such as `transfers:create`, `transfers:read`; a method permitted by the router does not mean the credential is authorized to invoke it.
 
-Để an toàn trước các đường bypass, các rule ở ingress và backend phải đồng bộ về **effective method** và route. Backend không được cho phép gọi trực tiếp một endpoint nhạy cảm bỏ qua gateway, trừ khi nó thực hiện một authentication boundary độc lập đáng tin.
+To prevent bypass paths, ingress and backend rules must stay aligned on **effective method** and routes. The backend must not expose direct access to sensitive endpoints bypassing the gateway unless it enforces an independent trusted authentication boundary.
 
-### 5.2. Method allowlist theo tài nguyên, không chỉ global
+### 5.2. Per-resource method allowlists, not just global
 
-Chỉ có một allowlist toàn cục như `{GET, POST, PUT, PATCH, DELETE}` là **không đủ**: nó vẫn cho phép `DELETE` trên mọi route nếu code không kiểm tra tiếp. Cần kết hợp:
+A single global allowlist like `{GET, POST, PUT, PATCH, DELETE}` is **insufficient**: it still allows `DELETE` on every route if code fails to check further. Combine layers:
 
 ```text
 Global capability:
@@ -223,16 +223,16 @@ Route policy:
   /v1/transfers/{transferId}    -> GET
   /v1/health                    -> GET
 
-Authorization policy (sau authentication):
+Authorization policy (post-authentication):
   merchant-42 + POST /v1/transfers -> transfers:create
   merchant-42 + GET /v1/transfers/{id} -> transfers:read + owner check
 ```
 
-**Không** đưa thông tin permission của principal vào header `Allow` như thể đó là các method có thật của resource; `Allow` phản ánh các method resource hỗ trợ, trong khi authorization có thể ngăn principal sử dụng một số method đó.
+**Never** reflect a principal's permissions into the `Allow` header as though they were the resource's actual supported methods; `Allow` reflects methods the resource supports, while authorization can prevent a principal from using some of them.
 
-## 6. Java 17: cổng kiểm soát method và HMAC bind method
+## 6. Java 17: method control gate and HMAC method binding
 
-Đoạn Java sau là **mô hình độc lập với servlet framework** để minh họa hai việc: (1) kiểm tra cú pháp/token + method/route allowlist; (2) đưa method đúng vào canonical HMAC input. Đầu vào `RequestData` phải được adapter HTTP dựng từ request thực nhận **trước khi** middleware rewrite method/path. Mã không thay thế parser, credential store, nonce store hay authorization của ứng dụng thật.
+The following Java code is a **servlet-framework-independent model** illustrating two tasks: (1) syntax/token + method/route allowlist checks; (2) putting the exact method into canonical HMAC input. `RequestData` inputs must be constructed by an HTTP adapter from the actually received request **before** middleware rewrites method/path. The code does not replace real parsers, credential stores, nonce stores, or authorization.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -252,7 +252,7 @@ public final class HmacMethodBoundary {
     private static final Set<String> IMPLEMENTED = Set.of(
         "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
 
-    // Demo exact-path; hệ thống thật phải dùng route matcher đáng tin.
+    // Exact-path demo; production must use a trusted route matcher.
     private static final Map<String, Set<String>> ALLOWED = Map.of(
         "/v1/transfers", Set.of("POST"),
         "/v1/transfers/tr-101", Set.of("GET")
@@ -277,7 +277,7 @@ public final class HmacMethodBoundary {
 
     private HmacMethodBoundary() {}
 
-    // Cú pháp tchar của HTTP field token; method là token case-sensitive.
+    // HTTP field token tchar syntax; method is a case-sensitive token.
     private static boolean token(String method) {
         if (method == null || method.isEmpty() || method.length() > 32) {
             return false;
@@ -300,7 +300,7 @@ public final class HmacMethodBoundary {
             return new Decision(400, "");
         }
         if (!IMPLEMENTED.contains(method)) {
-            // Method hợp lệ nhưng service không cài đặt ở đâu.
+            // Valid token, but service implements it nowhere.
             return new Decision(501, "");
         }
 
@@ -309,7 +309,7 @@ public final class HmacMethodBoundary {
             return new Decision(404, "");
         }
         if (!allowedForPath.contains(method)) {
-            // Servlet/API adapter phải phát Allow khi trả 405.
+            // Servlet/API adapter must emit Allow when returning 405.
             return new Decision(405,
                     String.join(", ", new TreeSet<>(allowedForPath)));
         }
@@ -331,15 +331,15 @@ public final class HmacMethodBoundary {
         if (!methodDecision(r.method(), r.rawPath()).accepted()) {
             throw new IllegalArgumentException("Unsupported method/route");
         }
-        // HTTP adapter phải kiểm tra method/raw path/query, signed
-        // header uniqueness, authority và content coding đầy đủ.
+        // HTTP adapter must validate method/raw path/query, signed
+        // header uniqueness, authority, and content codings completely.
         String query = r.rawQuery() == null ? "" : r.rawQuery();
         String bodyHash = HexFormat.of().formatHex(
             MessageDigest.getInstance("SHA-256").digest(r.body()));
 
         String text = String.join("\n",
             "HTTP-HMAC-METHOD-V1",
-            oneLine(r.method()),  // KHÔNG chuyển thành uppercase.
+            oneLine(r.method()),  // DO NOT convert to uppercase.
             oneLine(r.rawPath()),
             oneLine(query),
             "authority:" + oneLine(r.authority()),
@@ -394,7 +394,7 @@ public final class HmacMethodBoundary {
     public static void main(String[] args)
             throws GeneralSecurityException {
         byte[] secret = new byte[32];
-        new SecureRandom().nextBytes(secret); // Chỉ dùng cho lab.
+        new SecureRandom().nextBytes(secret); // For lab use only.
 
         RequestData allowed = new RequestData(
             "POST",
@@ -404,7 +404,7 @@ public final class HmacMethodBoundary {
             "application/json",
             "merchant-42",
             "k-2026-11",
-            "1790000000", // Timestamp minh họa, không mặc định hợp lệ.
+            "1790000000", // Illustrative timestamp, not valid by default.
             "Rk8t15Yv0jOa8Pn6",
             "{\"transferId\":\"tr-101\",\"amount\":250000}"
                 .getBytes(StandardCharsets.UTF_8)
@@ -425,7 +425,7 @@ public final class HmacMethodBoundary {
             throw new AssertionError("Expect 405 and Allow: POST");
         }
 
-        // Không được canonicalize PUT thành POST để dùng lại tag.
+        // Must not canonicalize PUT into POST to reuse a tag.
         Decision lowerCase = methodDecision("post", "/v1/transfers");
         if (lowerCase.accepted()) {
             throw new AssertionError("Method token is case-sensitive");
@@ -434,26 +434,26 @@ public final class HmacMethodBoundary {
 }
 ```
 
-### 6.1. Những giới hạn cần nói rõ
+### 6.1. Limitations to state clearly
 
-- Bộ route trong ví dụ dùng **exact path** để code dễ đọc. Production cần route matcher đúng cho path variable, slash cuối, percent-encoding và request target sau proxy.
-- `methodDecision` chọn **400/501/404/405 theo policy của demo**, không phải khẳng định mọi HTTP stack phải trả cùng mã trong mọi tình huống. HTTP server có thể chặn method lạ ngay trước khi Java nhận request.
-- Mã kiểm tra global method trước route; `post` khác `POST` nên bị coi là method chưa được triển khai. Không được uppercase `post` để gộp vào `POST`.
-- Hợp đồng ký trong ví dụ coi query không có `?` và query rỗng giống nhau; API cần phân biệt hai dạng này phải bổ sung quy tắc.
-- `oneLine` chỉ chặn CR/LF và null, **chưa** đủ để chặn duplicate headers, percent-encoding bất nhất, authority không được phép, body quá lớn, content coding khác nhau hay request smuggling. HTTP adapter/gateway cần kiểm tra trước.
-- `verify` chỉ xác minh mật mã trên bytes đã chuẩn hóa. Ứng dụng thật cần kiểm tra client ID + key ID với **credential store đáng tin**, trạng thái key, timestamp, nonce và authorization trước khi thực thi.
-- `Mac` có trạng thái nội bộ, nên ví dụ tạo instance mới mỗi phép tính. Không dùng một `static Mac` chung cho nhiều luồng.
-- `NoSuchAlgorithmException` hoặc `InvalidKeyException` của JCA không phải lý do bỏ qua HMAC hoặc fallback sang thuật toán khác. Hệ thống phải fail-closed nếu verifier không hoạt động.
+- Routes in the example use **exact paths** for readability. Production requires a proper route matcher handling path variables, trailing slashes, percent-encoding, and post-proxy request targets.
+- `methodDecision` picks **400/501/404/405 per demo policy**, not claiming every HTTP stack must return the exact same codes in all cases. The HTTP server may block unknown methods before Java even sees the request.
+- The code checks global methods before routes; `post` differs from `POST` and is treated as an unimplemented method. Never uppercase `post` to merge it into `POST`.
+- The sample signing contract treats a query without `?` and an empty query identically; APIs needing to distinguish them must add an explicit rule.
+- `oneLine` blocks only CR/LF and null, which is **not** enough to stop duplicate headers, inconsistent percent-encoding, disallowed authorities, oversized bodies, differing content codings, or request smuggling. The HTTP adapter/gateway must enforce those first.
+- `verify` checks cryptography over already normalized bytes only. A real application must verify client ID + key ID against a **trusted credential store**, key status, timestamp, nonce, and authorization before execution.
+- `Mac` holds mutable internal state, so the example creates a fresh instance per computation. Never share a single `static Mac` across threads.
+- JCA `NoSuchAlgorithmException` or `InvalidKeyException` is never an excuse to skip HMAC or fall back to weaker algorithms. The system must fail closed if the verifier malfunctions.
 
-### 6.2. Khi phương thức đã bị từ chối, có cần kiểm tra HMAC?
+### 6.2. When a method is already rejected, should HMAC still be checked?
 
-Có thể **từ chối sớm** request `PUT /v1/transfers` với `405` mà không thực hiện HMAC nếu chính sách không cần xác thực trước khi tiết lộ route. Nhưng không được coi request đó là đã xác thực và **không được xử lý nghiệp vụ**. Với route nhạy cảm, có thể kiểm tra authn sớm trước khi quyết định hiển thị `405`/`Allow`. Trong cả hai lựa chọn, phải ngăn request bypass qua một đường routing khác.
+You may **reject early** `PUT /v1/transfers` with `405` without computing HMAC if policy does not require authentication before disclosing routes. Yet never consider that request authenticated and **never execute business logic**. On sensitive routes, you can authenticate early before deciding whether to expose `405`/`Allow`. Either way, prevent requests from bypassing via another routing path.
 
-Cũng không nên ghi nonce của client khi mới nhìn thấy header `X-Nonce` trên request chưa xác minh; kẻ không có secret có thể dùng request giả để chiếm nonce của người khác. Chỉ claim nonce nguyên tử sau khi đã kiểm tra HMAC hợp lệ theo chính sách xác thực.
+Also never record a client's nonce merely upon seeing an `X-Nonce` header on an unverified request; someone without the secret could use forged requests to consume another client's nonces. Claim the nonce atomically only after HMAC verification passes per authentication policy.
 
-## 7. Method override: đường vòng nguy hiểm
+## 7. Method override: a dangerous bypass path
 
-Không ít framework hỗ trợ “method override”, ví dụ:
+Quite a few frameworks support "method override," for example:
 
 ```http
 POST /v1/transfers/tr-101 HTTP/1.1
@@ -463,52 +463,52 @@ Content-Type: application/json
 X-Signature: <signature-of-POST>
 ```
 
-Một biến thể khác dùng query `?_method=DELETE` hoặc form field `_method=DELETE`. Vấn đề phát sinh khi:
+Another variant uses query `?_method=DELETE` or form field `_method=DELETE`. Problems arise when:
 
-1. Client hoặc attacker gửi **`POST`** trên wire.
-2. HMAC verifier ký/xác minh **`POST`**.
-3. Middleware phía sau đọc override và thực thi hành động **`DELETE`**.
-4. Router và lớp authorization có thể áp dụng policy khác với method đã được ký.
+1. Client or attacker sends **`POST`** on the wire.
+2. HMAC verifier signs/verifies **`POST`**.
+3. Downstream middleware reads the override and executes **`DELETE`**.
+4. Router and authorization layers may apply policies different from the signed method.
 
-Nếu override không được ràng buộc vào chữ ký và policy, một tag hợp lệ cho `POST` có thể bị tái sử dụng với **hành động hiệu lực khác**.
+If the override is not bound into the signature and policy, a valid `POST` tag can be reused with a **different effective action**.
 
-**Khuyến nghị cho API HMAC:** vô hiệu hóa method override nếu không thật sự cần. Đồng thời từ chối `X-HTTP-Method-Override`, `X-Method-Override`, form field `_method` hoặc cơ chế tương tự tại đúng lớp ingress, tránh middleware nội bộ bật lại. Không chỉ xóa header ở backend sau khi một middleware đã thay đổi route.
+**Recommendation for HMAC APIs:** disable method override unless genuinely required. Also reject `X-HTTP-Method-Override`, `X-Method-Override`, `_method` form fields, or similar mechanisms right at the ingress layer so internal middleware cannot re-enable them. Do not merely strip the header at the backend after middleware has already changed routing.
 
-Nếu bắt buộc hỗ trợ override có chủ đích, phải version hợp đồng ký để **ràng buộc original method, effective method và tín hiệu override** vào signature input; kiểm tra authorization trên **effective method** và đảm bảo gateway, verifier, router hiểu giống nhau. Điều này phức tạp hơn đáng kể so với chính sách “không override”.
+If business needs force intentional override support, version the signing contract to **bind original method, effective method, and override signal** into the signature input; check authorization on the **effective method** and ensure gateway, verifier, and router share the exact same interpretation. This is substantially more complex than a "no overrides" policy.
 
-### 7.1. Proxy rewrite method trước hoặc sau xác minh
+### 7.1. Proxy rewriting methods before or after verification
 
 ```mermaid
 flowchart LR
-    C["Client gửi POST đã ký"] --> G["API Gateway"]
+    C["Client sends signed POST"] --> G["API Gateway"]
     G --> V["HMAC verify"]
     V --> S["Backend router"]
-    G -. "Rewrite POST -> DELETE trước verify?" .-> E["Canonical mismatch / policy ambiguity"]
-    V -. "Override sau verify?" .-> F["Signature không còn ràng buộc hành động"]
+    G -. "Rewrite POST -> DELETE before verify?" .-> E["Canonical mismatch / policy ambiguity"]
+    V -. "Override after verify?" .-> F["Signature no longer binds action"]
 ```
 
-Một gateway có thể định tuyến thông qua adapter chuẩn hóa HTTP/1.1 sang HTTP/2, nhưng nó **không được âm thầm đổi ý nghĩa method** mà vẫn tuyên bố HMAC bảo vệ request ban đầu. Nếu có biến đổi, cần xác định điểm xác minh và input thực dùng trong hợp đồng.
+A gateway may route through an adapter translating HTTP/1.1 to HTTP/2, yet it **must never silently change method meaning** while claiming HMAC protects the original request. If transformations exist, explicitly define the verification point and actual inputs in the contract.
 
-Cách vận hành đơn giản: **xác minh method đã nhận tại public ingress trước mọi rewrite**, chuyển verified principal và action/route đã được kiểm chứng qua kênh nội bộ tin cậy, đồng thời backend kiểm tra authorization độc lập. Không tin `X-Verified-Client`, `X-Original-Method` hay forwarded headers do client bên ngoài tự đặt.
+A straightforward operational pattern: **verify the received method at public ingress prior to any rewrite**, forward the verified principal and validated action/route over a trusted internal channel, while the backend independently enforces authorization. Never trust `X-Verified-Client`, `X-Original-Method`, or forwarded headers supplied by external clients.
 
-## 8. Các trường hợp đặc biệt: HEAD, OPTIONS, TRACE và CONNECT
+## 8. Special cases: HEAD, OPTIONS, TRACE, and CONNECT
 
-### 8.1. HEAD và tự động ánh xạ GET
+### 8.1. HEAD and automatic GET mapping
 
-`HEAD` yêu cầu metadata tương tự `GET` nhưng server **không gửi nội dung body trong response HEAD**. Nhiều framework tự cung cấp xử lý `HEAD` cho route `GET`; một số có thể gọi cùng handler rồi loại response body.
+`HEAD` requests metadata identical to `GET` except the server **sends no body content in the HEAD response**. Many frameworks automatically provide `HEAD` handling for `GET` routes; some invoke the same handler and discard the response body.
 
-Trong HMAC, `HEAD` vẫn là method **khác `GET`**, nên canonical request cho hai method phải khác:
+In HMAC, `HEAD` remains a method **distinct from `GET`**, so the canonical requests for the two methods must differ:
 
 ```text
-GET  /v1/transfers/tr-101    -> input chứa "GET"
-HEAD /v1/transfers/tr-101    -> input chứa "HEAD"
+GET  /v1/transfers/tr-101    -> input contains "GET"
+HEAD /v1/transfers/tr-101    -> input contains "HEAD"
 ```
 
-Nếu không muốn hỗ trợ `HEAD`, phải kiểm tra xem framework/gateway có tự cho phép hay không và tắt hoặc chặn đúng tầng. Nếu hỗ trợ, nêu rõ `HEAD` trong route/`Allow` và thiết kế authentication/authorization phù hợp. Không cho phép signature của `GET` được dùng để xác thực request `HEAD` chỉ vì chúng chia sẻ handler.
+If you do not intend to support `HEAD`, check whether your framework/gateway enables it automatically and disable or block it at the proper layer. If supported, list `HEAD` explicitly in routing/`Allow` and design appropriate authentication/authorization. Never allow a `GET` signature to authenticate a `HEAD` request merely because they share a handler.
 
-### 8.2. OPTIONS và CORS preflight
+### 8.2. OPTIONS and CORS preflight
 
-Browser có thể gửi một **CORS preflight**:
+A browser may send a **CORS preflight**:
 
 ```http
 OPTIONS /v1/transfers HTTP/1.1
@@ -517,157 +517,156 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-signature,x-client-id
 ```
 
-Đây **không phải** một request `POST`. HTTP method thực nhận là `OPTIONS`; `Access-Control-Request-Method: POST` chỉ khai báo phương thức browser **dự kiến** dùng sau khi preflight thành công.
+This is **not** a `POST` request. The actually received HTTP method is `OPTIONS`; `Access-Control-Request-Method: POST` merely declares the method the browser **plans** to use after preflight succeeds.
 
-CORS preflight thường không mang credential HMAC của request nghiệp vụ. Một server có thể cho phép `OPTIONS` qua **một đường xử lý CORS riêng**, với chính sách Origin, method và header phù hợp, **không tạo verified principal và không thực thi nghiệp vụ**. Request `POST` thực tế sau đó vẫn phải qua đầy đủ HMAC, timestamp/nonce và authorization. CORS không phải cơ chế xác thực API.
+CORS preflight typically carries no HMAC credential for the business request. A server may allow `OPTIONS` through a **dedicated CORS handling path**, with proper Origin, method, and header policies, **establishing no verified principal and executing no business logic**. The subsequent actual `POST` request must still pass full HMAC, timestamp/nonce, and authorization checks. CORS is not an API authentication mechanism.
 
-Nếu không dùng CORS hoặc không hỗ trợ preflight trên endpoint, cần phản hồi theo chính sách rõ ràng, không tự coi `Access-Control-Request-Method` là method được ký.
+If CORS is unused or preflight is unsupported on an endpoint, respond per explicit policy and never treat `Access-Control-Request-Method` as the signed method.
 
-### 8.3. TRACE, CONNECT và những method mở rộng
+### 8.3. TRACE, CONNECT, and extension methods
 
-- `TRACE` có chức năng chẩn đoán request vòng lặp tại tầng HTTP và thường bị vô hiệu hóa trên API ứng dụng vì rủi ro tiết lộ dữ liệu/chính sách.
-- `CONNECT` chủ yếu dùng thiết lập tunnel qua proxy; API nghiệp vụ thường không cài đặt method này.
-- `PATCH`, `PROPFIND`, `PURGE` và các extension method khác không tự trở thành hợp lệ chỉ vì HTTP parser nhận chúng như token.
+- `TRACE` provides HTTP-level diagnostic loop-back and is normally disabled on application APIs due to data/policy disclosure risks.
+- `CONNECT` is primarily used to establish proxy tunnels; business APIs generally do not implement this method.
+- `PATCH`, `PROPFIND`, `PURGE`, and other extension methods do not become valid merely because an HTTP parser accepts them as tokens.
 
-Cần **xác định chính xác capability và allowlist của hệ thống**. Global policy có thể tắt method không sử dụng; từng endpoint còn phải có allowlist cụ thể. Tùy server và routing, request có thể nhận `405`, `501` hoặc phản hồi chặn khác. Không tự suy diễn mọi method lạ đều phải `405` hoặc mọi method bị từ chối đều phải `501`.
+You must **define the system's exact capabilities and allowlists**. Global policy can disable unused methods; each endpoint also needs a concrete allowlist. Depending on server and routing, requests may receive `405`, `501`, or another blocking response. Never assume every unknown method must yield `405` or every rejected method must yield `501`.
 
-### 8.4. GET có body và Content-Type không mong muốn
+### 8.4. GET with a body and unexpected Content-Type
 
-Ngữ nghĩa nội dung request với `GET` không được định nghĩa chung để thay thế cách truyền tham số thông thường. Một API có thể từ chối `GET` có body, hoặc quy định rõ chính sách riêng. Nếu backend thực sự dùng body trong `GET`, phần body đó phải được bảo vệ theo hợp đồng ký; nếu backend bỏ qua body nhưng gateway lại dùng để routing, có thể xuất hiện sai lệch ngữ nghĩa.
+Request content semantics for `GET` are not generally defined as a substitute for standard parameter passing. An API may reject `GET` carrying a body, or publish an explicit policy. If the backend actually consumes a body in `GET`, that body must be protected by the signing contract; if the backend ignores the body while a gateway routes on it, semantic discrepancies emerge.
 
-Với HMAC, không tùy tiện “bỏ body khỏi input vì method là GET” khi framework hoặc handler vẫn có thể dựa vào body. Đặt **request schema và body policy theo method/endpoint**, kiểm tra nhất quán trước khi cấp quyền.
+With HMAC, do not arbitrarily "omit body from input because the method is GET" when a framework or handler can still read the body. Define **per-method/endpoint request schemas and body policies**, enforcing them consistently before granting access.
 
-## 9. Chống replay, key rotation và authorization trong quyết định method
+## 9. Replay protection, key rotation, and authorization in method decisions
 
-### 9.1. Timestamp và nonce
+### 9.1. Timestamp and nonce
 
-HMAC-SHA256 chỉ xác nhận rằng dữ liệu đã ký khớp với secret; một request `POST` hợp lệ có thể bị **replay** nếu server chỉ kiểm tra MAC. Thêm `X-Timestamp` và `X-Nonce` vào canonical input rồi:
+HMAC-SHA256 only confirms the signed data matches the secret; a valid `POST` request can still be **replayed** if the server checks only the MAC. Add `X-Timestamp` and `X-Nonce` to the canonical input and then:
 
-- Từ chối timestamp nằm ngoài cửa sổ freshness đã công bố, ví dụ lệch quá ±300 giây so với server clock.
-- Sau HMAC hợp lệ, claim nonce **nguyên tử** theo client (và phạm vi key phù hợp) trong kho dùng chung giữa các instance, TTL bao phủ thời gian request còn có thể được chấp nhận.
-- Không coi “method không được hỗ trợ” là lý do cho phép bỏ nonce với một nghiệp vụ khác. Không claim nonce bằng request giả chưa qua HMAC.
+- Reject timestamps outside the published freshness window, e.g., skewed more than ±300 seconds from server clock.
+- After HMAC passes, claim the nonce **atomically** per client (and appropriate key scope) in a store shared across instances, with a TTL covering how long the request remains acceptable.
+- Never treat "unsupported method" as a reason to drop nonces on another business operation. Never claim nonces using unverified forged requests before HMAC passes.
 
-Nếu secret bị lộ, attacker có thể ký request **mới** với timestamp/nonce mới; phải thu hồi credential, không chỉ thu hẹp cửa sổ replay.
+If a secret is compromised, an attacker can sign **new** requests with fresh timestamps/nonces; revoke the credential rather than merely tightening the replay window.
 
 ### 9.2. Key rotation
 
-`X-Key-Id` phải được ràng buộc trong input; server tra bản ghi credential đúng `(clientId, keyId)`, môi trường và thuật toán. Rotation định kỳ có thể có thời hạn chuyển đổi giữa key cũ và mới. Khi **nghi secret bị lộ**, key cũ phải bị `REVOKED` và từ chối tại mọi verifier/cache.
+`X-Key-Id` must be bound in the input; the server looks up the credential record matching `(clientId, keyId)`, environment, and algorithm. Scheduled rotation may provide a transition window between old and new keys. When **secret compromise is suspected**, the old key must be marked `REVOKED` and rejected across all verifiers/caches.
 
-Dù key mới hợp lệ, nó **không mở rộng tập HTTP method được endpoint hỗ trợ**. Key chỉ liên quan khả năng chứng minh credential; method policy và authorization là các kiểm soát riêng.
+Even when a new key is valid, it **does not expand the HTTP methods supported by an endpoint**. Keys relate only to proving credentials; method policy and authorization are separate controls.
 
-### 9.3. Authorization và nguyên tắc least privilege
+### 9.3. Authorization and least privilege
 
-Ví dụ:
+Example:
 
-| Principal đã xác thực | Endpoint/method được route hỗ trợ | Quyền principal | Kết quả |
+| Authenticated principal | Endpoint/method supported by route | Principal permissions | Outcome |
 | --- | --- | --- | --- |
-| `merchant-42` | `POST /v1/transfers` | `transfers:create` | Có thể tiếp tục xử lý khi đủ điều kiện nghiệp vụ |
-| `merchant-42` | `GET /v1/transfers/tr-101` | `transfers:read` và là owner | Có thể đọc |
-| `merchant-73` | `GET /v1/transfers/tr-101` | `transfers:read` nhưng không sở hữu resource | **403** hoặc che giấu theo chính sách |
-| `merchant-42` | `DELETE /v1/transfers/tr-101` | Bất kỳ scope nào | **405** nếu resource không hỗ trợ DELETE |
-| Caller chưa xác thực | `POST /v1/transfers` | Chưa xác định principal | **401** |
-| Caller bất kỳ | `PUT /v1/transfers` | Không liên quan khi route không hỗ trợ | **405** theo policy của ví dụ |
+| `merchant-42` | `POST /v1/transfers` | `transfers:create` | May proceed when business conditions pass |
+| `merchant-42` | `GET /v1/transfers/tr-101` | `transfers:read` and owner | Can read |
+| `merchant-73` | `GET /v1/transfers/tr-101` | `transfers:read` but not owner | **403** or concealed per policy |
+| `merchant-42` | `DELETE /v1/transfers/tr-101` | Any scope | **405** if resource does not support DELETE |
+| Unauthenticated caller | `POST /v1/transfers` | No principal established | **401** |
+| Any caller | `PUT /v1/transfers` | Irrelevant when route unsupported | **405** per example policy |
 
-**Không nhầm:** `405` là chính sách method/tài nguyên, `403` là quyền của principal **đã xác thực**. Trong hệ thống có yêu cầu che giấu endpoint, thứ tự và mã trả có thể khác để tránh tiết lộ routing, nhưng quyền và khả năng thực thi vẫn phải được bảo vệ nhất quán.
+**Do not confuse them:** `405` is a method/resource policy, while `403` is an **authenticated** principal's permission. In systems requiring endpoint concealment, ordering and response codes may differ to avoid leaking routing, yet permissions and execution capabilities must still be protected consistently.
 
-### 9.4. Idempotency không thay thế method policy
+### 9.4. Idempotency does not replace method policy
 
-`GET` được định nghĩa là safe theo ngữ nghĩa HTTP; `PUT` và `DELETE` mang tính idempotent theo ngữ nghĩa giao thức, còn `POST` không có đảm bảo idempotency chung. Tuy nhiên *đặc tính method* không thay thế kiểm soát nghiệp vụ. Với `POST /v1/transfers`, cần `Idempotency-Key` hoặc transfer ID để tránh xử lý chuyển tiền trùng khi client retry hợp lệ. Phải ràng buộc idempotency key với dữ liệu đã ký hoặc cơ chế tin cậy tương đương.
+`GET` is defined as safe under HTTP semantics; `PUT` and `DELETE` are idempotent under protocol semantics, whereas `POST` carries no general idempotency guarantee. Yet *method characteristics* do not replace business controls. For `POST /v1/transfers`, use an `Idempotency-Key` or transfer ID to prevent duplicate transfer execution during valid client retries. Bind the idempotency key to signed data or an equivalent trusted mechanism.
 
-Một method không được hỗ trợ không thể “được phép” chỉ vì nó idempotent, và một method được phép không tự chống replay nếu thiếu timestamp/nonce.
+An unsupported method cannot be "permitted" merely because it is idempotent, and a permitted method does not prevent replay without timestamps/nonces.
 
-## 10. Bài thực hành và ma trận kiểm thử
+## 10. Hands-on lab and test matrix
 
-Thiết lập một HTTP API thử nghiệm có gateway và backend, với hai route `POST /v1/transfers` và `GET /v1/transfers/{id}`. Sử dụng secret test được sinh bằng `SecureRandom`, không dùng key production. Hợp đồng ký bao gồm method đúng case, raw URI/query, selected headers, body digest, timestamp và nonce.
+Set up a test HTTP API with a gateway and backend, exposing two routes: `POST /v1/transfers` and `GET /v1/transfers/{id}`. Use test secrets generated with `SecureRandom`, never production keys. The signing contract includes exact-case method, raw URI/query, selected headers, body digest, timestamp, and nonce.
 
-### 10.1. Quy trình thử nghiệm
+### 10.1. Testing procedure
 
-1. Xác nhận router trả `405` và `Allow` phù hợp cho một method đã biết nhưng không được route hỗ trợ.
-2. Lấy exact method trước khi gateway rewrite; kiểm tra nó có mặt trong canonical bytes.
-3. Ký request đúng phương thức rồi sửa method **mà giữ signature cũ**: HMAC phải thất bại nếu request đi tới verifier.
-4. Ký lại bằng secret đúng cho một method bị route cấm: HMAC có thể hợp lệ về mặt mật mã, nhưng **method gate vẫn từ chối**.
-5. Thử method override, CORS preflight, `HEAD`, timestamp/nonce, key revoked và authorization.
-6. Lặp test qua các instance/backend/gateway khác nhau để phát hiện sai lệch chính sách và cache.
+1. Confirm the router returns `405` and proper `Allow` for a known method unsupported by the route.
+2. Capture the exact method before gateway rewrites; verify it appears in canonical bytes.
+3. Sign a valid method request, then alter the method **while keeping the old signature**: HMAC must fail if the request reaches the verifier.
+4. Re-sign with a valid secret for a route-disallowed method: HMAC may pass cryptographically, yet the **method gate must still reject**.
+5. Test method overrides, CORS preflight, `HEAD`, timestamp/nonce, revoked keys, and authorization.
+6. Repeat tests across different instances/backends/gateways to uncover policy drift and cache discrepancies.
 
-### 10.2. Ma trận ca thử
+### 10.2. Test case matrix
 
-| Test | Tác động | Kết quả mong đợi |
+| Test | Action | Expected result |
 | --- | --- | --- |
-| T1 | `POST /v1/transfers`, HMAC đúng, key/nonce/time hợp lệ, quyền đủ | Qua method gate + authentication + authorization |
-| T2 | `PUT /v1/transfers`, token được server nhận diện | `405` với `Allow: POST` theo route demo |
-| T3 | `DELETE /v1/transfers/tr-101`, server hỗ trợ DELETE ở nơi khác | `405` với `Allow: GET` |
-| T4 | Token method chứa khoảng trắng/control | HTTP parser từ chối; không chạy nghiệp vụ |
-| T5 | Extension method `FROB` có cú pháp token hợp lệ, server không triển khai | `501` hoặc chính sách chặn tương đương của server |
-| T6 | `post /v1/transfers` | Không được coi là `POST`; từ chối theo policy |
-| T7 | `Post /v1/transfers` | Không được tự uppercase; từ chối theo policy |
-| T8 | Không có route cho path, dù method `GET` hợp lệ | `404` hoặc policy che giấu resource |
-| T9 | Thay `POST` thành `PUT` nhưng giữ signature cũ | Nếu xác minh, HMAC không khớp; không thực thi |
-| T10 | Ký mới `PUT` với secret đúng nhưng route chỉ hỗ trợ `POST` | Method gate vẫn chặn, không xử lý nghiệp vụ |
-| T11 | `POST` hợp lệ nhưng thiếu signature | Từ chối authentication, thường `401` |
-| T12 | `POST` HMAC đúng nhưng thiếu scope `transfers:create` | Xác thực thành công, authorization trả `403` |
-| T13 | `X-HTTP-Method-Override: DELETE` | Bị từ chối theo policy cấm override |
-| T14 | Query `?_method=DELETE` hoặc form field override | Không được thay đổi effective method ngoài hợp đồng |
-| T15 | Gateway biến `POST` thành `DELETE` sau khi verify | Bị ngăn bởi ingress/router contract, không có thao tác ngoài chữ ký |
-| T16 | Gateway biến `POST` thành `PUT` trước khi verify | Xác minh input khác hoặc method policy chặn |
-| T17 | Framework tự cấp `HEAD` cho route `GET` | Chỉ được chấp nhận nếu policy có `HEAD` và HMAC ký `HEAD` |
-| T18 | CORS `OPTIONS` preflight trước `POST` | Chỉ xử lý preflight, không tạo principal và không gọi nghiệp vụ |
-| T19 | `Access-Control-Request-Method: DELETE` trên `OPTIONS` | Không được coi là request thực `DELETE` hoặc cấp quyền DELETE |
-| T20 | `TRACE` hoặc `CONNECT` trên API nghiệp vụ | Bị chặn theo global method policy |
-| T21 | `GET` có body ngoài policy | Bị từ chối theo schema, không silently đổi ngữ nghĩa |
-| T22 | `POST` signed timestamp quá hạn | HMAC có thể đúng nhưng freshness từ chối |
-| T23 | Replay nguyên `POST` với cùng nonce | Lần sau bị từ chối qua shared nonce store |
-| T24 | Hai instance đồng thời nhận cùng nonce | Tối đa một claim thành công |
-| T25 | Key ID bị `REVOKED` nhưng tag đúng theo secret cũ | Từ chối credential; method được hỗ trợ không cứu key |
-| T26 | `X-Verified-Client: admin` do caller tự gửi | Backend không tin header giả và không bypass authn |
-| T27 | Gateway/Backend khác danh sách method | Test phải phát hiện policy drift, không có đường bypass |
-| T28 | Mất provider HMAC hoặc nonce store | Fail-closed với endpoint nhạy cảm, không cho qua request |
-| T29 | Thêm route thực `PATCH` ở version API mới | Cập nhật allowlist, canonical test, authz và `Allow` đồng bộ |
-| T30 | Retry `POST` đúng key và thời gian nhưng idempotency key trùng | Bảo vệ theo hợp đồng idempotency, không tạo giao dịch trùng |
+| T1 | `POST /v1/transfers`, valid HMAC, valid key/nonce/time, authorized | Passes method gate + authentication + authorization |
+| T2 | `PUT /v1/transfers`, token recognized by server | `405` with `Allow: POST` per demo route |
+| T3 | `DELETE /v1/transfers/tr-101`, server supports DELETE elsewhere | `405` with `Allow: GET` |
+| T4 | Method token contains whitespace/control chars | HTTP parser rejects; business logic never runs |
+| T5 | Extension method `FROB` with valid token syntax, unimplemented on server | `501` or equivalent server blocking policy |
+| T6 | `post /v1/transfers` | Not treated as `POST`; rejected per policy |
+| T7 | `Post /v1/transfers` | Not auto-uppercased; rejected per policy |
+| T8 | No route for path, even with valid `GET` method | `404` or resource-hiding policy |
+| T9 | Change `POST` to `PUT` while keeping old signature | If verified, HMAC mismatches; never executed |
+| T10 | Newly sign `PUT` with valid secret, but route supports only `POST` | Method gate still blocks; no business processing |
+| T11 | Valid `POST`, missing signature | Authentication rejected, typically `401` |
+| T12 | Valid `POST` HMAC, missing `transfers:create` scope | Authentication succeeds, authorization returns `403` |
+| T13 | `X-HTTP-Method-Override: DELETE` | Rejected under override-disallowing policy |
+| T14 | Query `?_method=DELETE` or form field override | Cannot alter effective method outside contract |
+| T15 | Gateway turns `POST` into `DELETE` after verification | Prevented by ingress/router contract; no unsigned execution |
+| T16 | Gateway turns `POST` into `PUT` before verification | Verification sees different input or method policy blocks |
+| T17 | Framework auto-provides `HEAD` for `GET` route | Accepted only if policy allows `HEAD` and HMAC signs `HEAD` |
+| T18 | CORS `OPTIONS` preflight before `POST` | Handled as preflight only; creates no principal and calls no business logic |
+| T19 | `Access-Control-Request-Method: DELETE` on `OPTIONS` | Never treated as real `DELETE` request or DELETE grant |
+| T20 | `TRACE` or `CONNECT` on business API | Blocked per global method policy |
+| T21 | `GET` with out-of-policy body | Rejected per schema; never silently alters semantics |
+| T22 | `POST` with expired signed timestamp | HMAC may match, yet freshness check rejects |
+| T23 | Replay exact `POST` with same nonce | Subsequent request rejected via shared nonce store |
+| T24 | Two instances concurrently receive same nonce | At most one claim succeeds |
+| T25 | `REVOKED` key ID with valid tag under old secret | Credential rejected; supported method does not rescue key |
+| T26 | Caller-sent `X-Verified-Client: admin` | Backend distrusts forged header and prevents authn bypass |
+| T27 | Gateway/Backend method lists diverge | Tests detect policy drift with zero bypass paths |
+| T28 | HMAC provider or nonce store unavailable | Fail-closed for sensitive endpoints; never pass request through |
+| T29 | Add real `PATCH` route in a new API version | Update allowlist, canonical tests, authz, and `Allow` in sync |
+| T30 | Retry `POST` with valid key/time and duplicate idempotency key | Protected per idempotency contract; no duplicate transaction |
 
-### 10.3. Tình huống A — “HMAC đúng nên PUT phải được thực hiện?”
+### 10.3. Scenario A — "HMAC is valid, so PUT must be executed?"
 
-Một client có secret hợp lệ ký `PUT /v1/transfers` với timestamp và nonce mới. Verifier xác nhận HMAC hợp lệ. Tuy nhiên API chỉ có route `POST /v1/transfers`.
+A client with a valid secret signs `PUT /v1/transfers` with a fresh timestamp and nonce. The verifier confirms the HMAC is valid. However, the API only exposes route `POST /v1/transfers`.
 
-**Phân tích:** HMAC chứng minh request được ký bằng credential, **không** mở rộng năng lực endpoint. `PUT` phải bị từ chối theo method policy, thường `405` nếu server hỗ trợ method đó ở nơi khác. Không tự chuyển `PUT` sang `POST`.
+**Analysis:** HMAC proves the request was signed with the credential; it **does not** expand endpoint capabilities. `PUT` must be rejected under method policy—usually `405` if the server supports that method elsewhere. Never automatically convert `PUT` into `POST`.
 
-### Tình huống B — “Đổi case cho tiện”
+### Scenario B — "Uppercase for convenience"
 
-Gateway nhận `post /v1/transfers` và tự đổi thành `POST` trước khi tính canonical HMAC; backend cũng cho phép route `POST`.
+The gateway receives `post /v1/transfers` and converts it to `POST` before computing canonical HMAC; the backend also permits the `POST` route.
 
-**Phân tích:** HTTP method là **case-sensitive**. Tự chuẩn hóa có thể làm sai lệch giữa request gốc và thông điệp đã ký. Nên từ chối method không thuộc allowlist đúng case. Nếu tồn tại proxy cố tình biến đổi theo giao thức riêng, phải có hợp đồng chặt chẽ và kiểm thử; không coi đó là xử lý mặc định an toàn.
+**Analysis:** HTTP methods are **case-sensitive**. Auto-normalizing can cause divergence between the original request and the signed message. Reject methods not in the exact-case allowlist. If a proxy intentionally translates under a custom protocol, enforce a strict contract and test it; never treat this as safe default handling.
 
-### Tình huống C — “Header override đổi POST thành DELETE”
+### Scenario C — "Override header swaps POST to DELETE"
 
-Client ký `POST /v1/transfers/tr-101` nhưng truyền `X-HTTP-Method-Override: DELETE`. Gateway kiểm tra chữ ký trên `POST` rồi middleware sau gateway chuyển route thành `DELETE`.
+Client signs `POST /v1/transfers/tr-101` while sending `X-HTTP-Method-Override: DELETE`. The gateway verifies the signature over `POST`, and downstream middleware switches the route to `DELETE`.
 
-**Phân tích:** Đây là đường vòng về **effective method**. Tắt override cho API HMAC hoặc ràng buộc cả original/effective method vào hợp đồng ký và kiểm tra quyền trên method thực thi; tuyệt đối không cho lớp sau đổi hành động ngoài dữ liệu đã xác minh.
+**Analysis:** This is an **effective method** bypass. Disable overrides for HMAC APIs or bind both original and effective methods in the signing contract and authorize on the executed method; never allow a downstream layer to switch actions outside verified data.
 
-### Tình huống D — “OPTIONS preflight thành công là đã xác thực?”
+### Scenario D — "Successful OPTIONS preflight means authenticated?"
 
-Browser gửi preflight `OPTIONS` với `Access-Control-Request-Method: POST`; gateway phản hồi CORS thành công, nhưng request `POST` thực tế không có HMAC.
+A browser sends an `OPTIONS` preflight with `Access-Control-Request-Method: POST`; the gateway returns a successful CORS response, yet the actual `POST` request has no HMAC.
 
-**Phân tích:** CORS preflight chỉ kiểm tra khả năng cross-origin ở mức browser, **không phải bằng chứng xác thực client**. Request `POST` thật vẫn phải có chữ ký đúng, timestamp/nonce hợp lệ và đủ quyền.
+**Analysis:** CORS preflight checks only cross-origin eligibility at the browser level, **not proof of client authentication**. The actual `POST` request must still present a valid signature, valid timestamp/nonce, and sufficient permissions.
 
-### Tình huống E — “Method đã bị từ chối, có cần claim nonce?”
+### Scenario E — "Method was rejected; should the nonce be claimed?"
 
-Một request `DELETE` không được phép mang `X-Client-Id` và `X-Nonce` do caller tự khai, không có HMAC hợp lệ. Gateway muốn ghi nonce vào Redis trước khi trả `405`.
+A disallowed `DELETE` request carries caller-asserted `X-Client-Id` and `X-Nonce` without a valid HMAC. The gateway wants to record the nonce in Redis before returning `405`.
 
-**Phân tích:** Không nên. Một bên không giữ secret có thể **chiếm nonce** của client hợp lệ và gây từ chối dịch vụ. Nếu method được từ chối sớm, không cần claim nonce; nếu quy trình chạy HMAC trước, chỉ claim nonce **sau khi MAC hợp lệ** và theo đúng chính sách replay.
+**Analysis:** Do not do that. Someone lacking the secret could **burn nonces** belonging to legitimate clients and cause denial of service. If the method is rejected early, do not claim the nonce; if the pipeline runs HMAC first, claim the nonce **only after a valid MAC** and per replay policy.
 
-## 11. Checklist triển khai method policy an toàn
+## 11. Checklist for implementing safe method policies
 
-- [ ] Có danh sách method được server triển khai và **allowlist theo từng endpoint/resource**, không chỉ global list.
-- [ ] Phân biệt `405 + Allow` với `501`, `404`, `400`, `401` và `403`; tránh làm lộ khả năng route nhạy cảm ngoài ý muốn.
-- [ ] Kiểm tra token HTTP method **case-sensitive**, không tự biến `post` thành `POST` trước ký hoặc routing.
-- [ ] **Method thực thi** luôn khớp method đã được ràng buộc trong canonical HMAC input; có version contract và test byte-level.
-- [ ] Tắt các cơ chế `X-HTTP-Method-Override`, `_method` không sử dụng hoặc thiết kế cơ chế ký/ủy quyền rõ nếu bắt buộc dùng.
-- [ ] Kiểm thử `HEAD` được framework tự tạo từ `GET`, `OPTIONS` CORS preflight và chặn `TRACE`/`CONNECT` theo policy.
-- [ ] Proxy/gateway không rewrite method hay effective action ngoài hợp đồng; backend không chấp nhận đường gọi bypass ingress.
-- [ ] Canonical request có method, raw URI/query, selected headers, body/hash và metadata ký; kiểm tra duplicate headers và encoding nhất quán.
-- [ ] Shared secret đủ mạnh, tra theo client/key ID, trạng thái rotation/revocation; không log secret.
-- [ ] Timestamp và nonce được ký; kiểm tra freshness và claim nonce **sau HMAC hợp lệ** trong kho chia sẻ nguyên tử.
-- [ ] Sau authentication thành công, **authorization riêng** kiểm tra principal, scope, hành động và tài nguyên; dùng idempotency cho thao tác nhạy cảm.
-- [ ] Test đủ mã lỗi, method override, case, gateway, multiple instances, key revoked và provider failure; fail-closed khi không xác minh được.
+- [ ] Maintain a list of server-implemented methods and **per-endpoint/resource allowlists**, not just a global list.
+- [ ] Distinguish `405 + Allow` from `501`, `404`, `400`, `401`, and `403`; avoid unintentionally leaking sensitive route capabilities.
+- [ ] Validate HTTP method tokens **case-sensitively**; never convert `post` to `POST` prior to signing or routing.
+- [ ] **Executed method** always matches the method bound in canonical HMAC input; maintain versioned contracts and byte-level tests.
+- [ ] Disable unused `X-HTTP-Method-Override` and `_method` mechanisms, or design explicit signing/authorization rules if strictly required.
+- [ ] Test framework-generated `HEAD` from `GET`, `OPTIONS` CORS preflight, and block `TRACE`/`CONNECT` per policy.
+- [ ] Proxies/gateways must never rewrite methods or effective actions outside contract; backend must reject calls bypassing ingress.
+- [ ] Canonical request includes method, raw URI/query, selected headers, body/hash, and signing metadata; check duplicate headers and consistent encoding.
+- [ ] Shared secrets are strong, looked up by client/key ID, rotation/revocation state; never log secrets.
+- [ ] Timestamp and nonce are signed; verify freshness and claim nonce **after valid HMAC** in an atomic shared store.
+- [ ] After authentication succeeds, **separate authorization** checks principal, scope, action, and resource; use idempotency for sensitive operations.
+- [ ] Test all error codes, method overrides, casing, gateways, multiple instances, revoked keys, and provider failures; fail closed when unable to verify.
 
-**Kết luận:** “Method không hỗ trợ” trước hết là một **quyết định HTTP routing và policy**, không phải lỗi tính toán HMAC. Trong xác thực request bằng HMAC, server phải đưa **đúng HTTP method** vào canonical request, từ chối method ngoài allowlist và không cho proxy/override biến hành động sau xác minh. Credential hợp lệ chỉ chứng minh danh tính; replay defense, key rotation và authorization vẫn bắt buộc trước khi thực thi nghiệp vụ.
-
+**Conclusion:** "Unsupported method" is primarily an **HTTP routing and policy decision**, not an HMAC computation error. In HMAC request authentication, the server must include the **exact HTTP method** in the canonical request, reject methods outside the allowlist, and prevent proxies/overrides from altering the action after verification. A valid credential proves only identity; replay defense, key rotation, and authorization remain mandatory before executing business logic.

@@ -1,75 +1,75 @@
-# Kiểm tra container network trước khi phát hành
+# Pre-Release Container Network Verification
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Xác định **tiêu chí nghiệm thu bảo mật mạng trước release** cho container và phân biệt kiểm tra khai báo (desired configuration), kiểm tra trạng thái chạy (observed state) và kiểm tra lưu lượng thực (effective enforcement).
-2. Lập **ma trận nguồn → đích → giao thức/cổng → mục đích → quyết định allow/deny** cho frontend, API, database, DNS, monitoring, quản trị, external services và control plane.
-3. Kiểm tra **Docker/Compose networking**: bridge network, `ports`, `expose`, `network_mode: host`, nhiều networks, IP binding, IPv4/IPv6, daemon socket, firewall và direct routing.
-4. Kiểm tra **Kubernetes Service, Ingress/Gateway, NetworkPolicy, CNI, namespace, hostNetwork, NodePort, LoadBalancer** và tính nhất quán với SG/NSG/cloud firewall.
-5. Xác minh **DNS, outbound Internet, NAT, egress proxy, TLS/mTLS, service identity, certificate expiry, trust chain và quyền API** ở những điểm đường mạng không thể tự bảo vệ.
-6. Thiết kế **preflight, staging, canary, positive/negative reachability tests, rollback** với bằng chứng có thể truy vết và điều kiện dừng phát hành.
-7. Viết và đọc **mẫu Compose, Kubernetes YAML, bảng kiểm, bản ghi release evidence và mô hình Python ngoại tuyến**, biết rõ giới hạn của mỗi công cụ.
-8. Phân loại kết quả **PASS / BLOCK / WARN / INCONCLUSIVE** mà không nhầm một lần timeout hoặc một file cấu hình hợp lệ là bằng chứng an toàn.
+1. Define **pre-release container network security acceptance criteria** and distinguish declared configuration (*declared*), runtime observations (*observed*), and actual traffic enforcement (*effective enforcement*).
+2. Build a **source → destination → protocol/port → purpose → allow/deny matrix** across frontends, APIs, databases, DNS, monitoring, administration, external services, and the control plane.
+3. Verify **Docker/Compose networking**: bridge networks, `ports`, `expose`, `network_mode: host`, multi-network attachments, IP bindings, IPv4/IPv6, daemon sockets, firewalls, and direct routing.
+4. Verify **Kubernetes Services, Ingress/Gateways, NetworkPolicies, CNIs, namespaces, `hostNetwork`, `NodePort`, `LoadBalancer`**, and alignment with cloud SGs/NSGs/firewalls.
+5. Verify **DNS, outbound Internet egress, NAT, egress proxies, TLS/mTLS, service identity, certificate expiry, trust chains, and API authorization** wherever raw network controls stop short.
+6. Design **preflight, staging, canary, positive/negative reachability checks, and rollback** backed by traceable evidence and release-blocking gates.
+7. Author and interpret **Compose specs, Kubernetes YAML, checklists, release evidence records, and an offline Python evaluator**, understanding each tool's limits.
+8. Classify outcomes accurately as **PASS / BLOCK / WARN / INCONCLUSIVE** without confusing a timeout or clean config file for security proof.
 
-## 1. Vì sao phải kiểm tra container network trước release?
+## 1. Why Verify Container Networking Before Release?
 
-Một ứng dụng container có thể vượt qua unit test, vulnerability scan và CI build, nhưng vẫn gây sự cố ngay khi phát hành:
+A containerized service can pass unit tests, vulnerability scans, and CI builds yet trigger an outage or breach immediately upon deployment:
 
-- Database hoặc Redis vô tình được publish trên interface public.
-- Một API chỉ dành cho frontend lại reachable từ guest VLAN, workload khác hoặc một namespace không được phép.
-- Security policy khóa ingress nhưng bỏ qua **egress**, khiến container có thể kết nối tùy ý đến Internet.
-- Kubernetes NetworkPolicy đã viết nhưng **CNI không thực thi**, selector không match pod nào, hoặc DNS bị chặn làm ứng dụng khởi động thất bại.
-- Ingress HTTPS bảo vệ đúng nhưng **NodePort/pod IP/direct route** tạo đường vòng tới backend.
-- Rule IPv4 chặt nhưng IPv6 `::/0` hoặc một listener UDP/443 khác vẫn mở.
-- Service mesh bật mTLS, song một cổng debug hoặc đường giao tiếp không đi qua sidecar vẫn thiếu bảo vệ.
-- Một thay đổi NetworkPolicy làm mất health probes; rollout gây 503 dù code ứng dụng không đổi.
-- Firewall policy đã cập nhật trong Git nhưng workload chạy thực tế chưa nhận policy.
-- Sự cố được phát hiện muộn, rollback không được thử và logs thiếu dữ liệu chứng minh nguyên nhân.
+- A database or Redis instance accidentally gets published on a public interface.
+- An API meant only for the frontend proves reachable from a guest VLAN, another workload, or an unauthorized namespace.
+- Security policies lock down ingress while forgetting **egress**, leaving containers free to open arbitrary outbound Internet connections.
+- Kubernetes `NetworkPolicy` YAML exists, yet the **CNI does not enforce it**, selectors match zero Pods, or blocked DNS stalls startup.
+- HTTPS ingress enforces protection properly, yet a **NodePort, Pod IP, or direct route** bypasses the gateway straight to the backend.
+- IPv4 rules look tight while IPv6 `::/0` or a secondary UDP/443 listener stays open.
+- Service mesh mTLS protects primary HTTP while a debug port or non-sidecar flow skips enforcement.
+- A NetworkPolicy edit drops kubelet/LB health probes, causing HTTP 503s with zero app-code changes.
+- Updated firewall policies land in Git while live workloads never receive the changes.
+- Incidents surface late, rollback paths were never exercised, and logs lack root-cause attribution.
 
-**Kiểm tra container network trước khi phát hành** là một **security gate** trong quy trình delivery: chỉ đưa bản phát hành qua môi trường tiếp theo khi đường mạng thiết kế đúng, các luồng cần thiết vẫn hoạt động và các đường không được phép đã được kiểm chứng là bị chặn.
+**Pre-release container network verification** acts as a **security gate** inside delivery pipelines: promoting releases only when intended network topology works cleanly, dependencies pass, and unapproved paths are verified blocked.
 
-Trong module `SECURITY_NETWORK_SECURITY`, chủ đề thuộc chương **Bảo mật mạng container**, kết hợp kiến thức về **phân đoạn, firewall, VPN/ZTNA, IDS/IPS, DNS, TLS/PKI, cloud security và threat modeling**.
+Within `SECURITY_NETWORK_SECURITY`, this sits in **Container Network Security**, uniting **segmentation, firewalls, VPN/ZTNA, IDS/IPS, DNS, TLS/PKI, cloud security, and threat modeling**.
 
-> **Nguyên tắc cốt lõi:** “Không thấy kết nối thành công” không tự chứng minh traffic đã bị policy chặn; “file YAML có default deny” không tự chứng minh CNI thực thi; và “ứng dụng HTTP 200” không tự chứng minh TLS, user authorization hay segmentation an toàn.
+> **Core principle:** "Observing no successful connection" does not prove a policy blocked traffic; "having a default-deny YAML" does not prove CNI enforcement; and "app HTTP 200" never proves TLS, end-user authorization, or segmentation is secure.
 
-### 1.1. Release gate phải trả lời những câu hỏi nào?
+### 1.1. What Questions Must a Release Gate Answer?
 
-1. **Ai cần kết nối tới ai?** Danh tính nguồn/đích thật, không chỉ tên container.
-2. **Đi qua những điểm nào?** Host, network namespace, bridge, proxy, NAT, cloud VPC, CNI, mesh, load balancer.
-3. **Hướng nào được phép?** Ingress và egress đều có quy định.
-4. **Giao thức/cổng nào?** TCP, UDP, ICMP/ICMPv6, HTTPS, gRPC, DNS, management.
-5. **Danh tính nào được chấp nhận?** Workload identity, TLS server name, client cert, service account, end-user role.
-6. **Nếu policy sai thì chuyện gì xảy ra?** Lộ dữ liệu, lateral movement, mất DNS, outage, không nhận telemetry.
-7. **Bằng chứng nào xác nhận?** Manifest diff, runtime inventory, effective rules, logs, positive/negative tests, owner approval.
-8. **Đâu là điều kiện BLOCK?** Đường public bất ngờ, quyền admin bị mở, rò network giữa tenant, test deny fail, missing evidence ở điểm rủi ro cao.
+1. **Who needs to talk to whom?** Verified source/destination identities, not just container names.
+2. **Which hops carry traffic?** Host, network namespace, bridge, proxy, NAT, cloud VPC, CNI, mesh, load balancer.
+3. **Which directions are allowed?** Explicit rules for both ingress and egress.
+4. **Which protocols and ports?** TCP, UDP, ICMP/ICMPv6, HTTPS, gRPC, DNS, management ports.
+5. **Which identities are accepted?** Workload identity, TLS server names, client certs, ServiceAccounts, user roles.
+6. **What fails if a policy is wrong?** Data exposure, lateral movement, broken DNS, outages, blind monitoring.
+7. **Which evidence proves compliance?** Manifest diffs, runtime inventories, live rules, logs, positive/negative tests, owner sign-off.
+8. **What triggers a BLOCK?** Unexpected public ports, exposed admin interfaces, cross-tenant leaks, failed negative tests, or missing evidence on critical boundaries.
 
-## 2. Định nghĩa phạm vi và các loại kiểm tra
+## 2. Defining Scope and Verification Layers
 
-### 2.1. Ba trạng thái không được đánh đồng
+### 2.1. Three States That Must Never Be Conflated
 
-| Trạng thái | Câu hỏi | Ví dụ bằng chứng | Giới hạn |
+| State | Question Answered | Example Evidence | Limitation |
 |---|---|---|---|
-| **Declared** | Hệ thống *được định nghĩa* như thế nào? | Compose `ports`, Kubernetes YAML, Terraform, Helm values, policy-as-code | Có thể khác runtime |
-| **Observed** | Hiện tại *đang chạy* như thế nào? | `docker inspect`, `kubectl get`, cloud rule inventory, listener/route inventory | Không đảm bảo request thực đi được hay bị chặn |
-| **Enforced** | Packet/request *thực sự* được cho phép hoặc từ chối ra sao? | Probe ở đúng source zone, firewall/CNI telemetry, proxy logs, mTLS/auth results | Bị ảnh hưởng health, sampling, timeout, test scope |
+| **Declared** | How is the system *configured*? | Compose `ports`, Kubernetes YAML, Terraform, Helm values, policy-as-code | May differ from live runtime |
+| **Observed** | What is *actually running* now? | `docker inspect`, `kubectl get`, cloud rule inventories, live listeners/routes | Does not confirm packets actually pass or drop |
+| **Enforced** | Are real packets/requests *permitted or denied*? | Probes from exact source zones, firewall/CNI telemetry, proxy logs, mTLS/auth results | Skewed by app health, sampling, timeouts, or test scope |
 
-**PASS trước release cần bằng chứng phù hợp cả ba lớp** cho những network boundaries quan trọng. Không phải luồng nào cũng đòi packet capture; cần mức kiểm thử cân xứng rủi ro.
+**Pre-release PASS demands correlated evidence across all three layers** on critical boundaries. Not every flow needs full packet capture; calibrate testing rigor to risk.
 
-### 2.2. Đối tượng của bài kiểm tra
+### 2.2. Verification Targets
 
-- **Workloads:** containers, pods, sidecars, init containers, jobs và gateway components.
-- **Runtime/host:** Docker Engine, containerd/CRI, namespaces, veth, bridge, hostNetwork, port mappings.
+- **Workloads:** containers, Pods, sidecars, init containers, Jobs, and gateway components.
+- **Runtime / host:** Docker Engine, containerd/CRI, namespaces, `veth`, bridges, `hostNetwork`, port mappings.
 - **Orchestrator:** Compose, Kubernetes, CNI, NetworkPolicy, Gateway/Ingress, service discovery.
-- **Cloud:** VPC/VNet, SG/NSG/firewall rules, load balancer, NAT, peering, private endpoints.
-- **Security services:** DNS, WAF, service mesh, cert manager, identity provider, secrets, egress proxy, monitoring.
-- **Nguồn truy cập:** Internet, internal user, guest/BYOD, admin workstation, CI runner, other workload/namespace/tenant, partner/VPN.
-- **Dịch vụ đích:** public HTTPS, private API, DB, cache, metrics, admin endpoint, metadata/control plane.
+- **Cloud:** VPC/VNet, SG/NSG/firewall rules, load balancers, NAT, peering, private endpoints.
+- **Security services:** DNS, WAF, service mesh, cert managers, IdPs, secrets, egress proxies, telemetry.
+- **Callers:** Internet, internal users, guest/BYOD, admin workstations, CI runners, sibling workloads/namespaces/tenants, partners/VPNs.
+- **Targets:** public HTTPS, private APIs, databases, caches, metrics, admin interfaces, metadata/control plane.
 
-Không cần đánh giá lại toàn bộ bảo mật hệ điều hành hoặc chất lượng code trong bài này; chỉ ghi nhận những phần **ảnh hưởng trực tiếp đến đường mạng và ranh giới truy cập**.
+This gate does not audit full OS hardening or source-code quality—it focuses strictly on **controls shaping network reachability and access boundaries**.
 
-### 2.3. Mẫu sơ đồ cần có trước khi triển khai
+### 2.3. Target Topology Diagram Required Before Deployment
 
 ```mermaid
 flowchart LR
@@ -87,147 +87,147 @@ flowchart LR
     I -. "Expected DENY" .-> CTRL
 ```
 
-Đây là **mô hình logic**, không thay thế bản đồ địa chỉ, route, NAT và chính sách thực. Một reverse proxy L7 tạo phiên tới upstream riêng; cloud LB và container network có thể làm đổi source IP ở từng hop.
+This is a **logical architecture diagram**, not a substitute for real IP ranges, routes, NAT behavior, and enforcement rules. An L7 reverse proxy terminates and opens separate upstream sessions, while cloud LBs and CNIs rewrite source IPs across hops.
 
-## 3. Lập tiêu chí chấp nhận và chủ sở hữu
+## 3. Setting Acceptance Criteria and Ownership
 
-### 3.1. Đầu vào bắt buộc
+### 3.1. Mandatory Inputs
 
-Bản phát hành nên xác định ít nhất:
+Every release candidate should document:
 
-| Đầu vào | Cần ghi |
+| Input | Required Details |
 |---|---|
-| Release | Release ID, commit/image digest, environment, thời điểm dự kiến |
-| Workload | Image, container/pod, namespace/network, service account, owner |
-| Host/cluster | Node/VM, VPC/VNet, zone/region, CNI/network driver version |
-| Network intents | Allowed flows + explicitly denied flows, protocol/ports |
-| Public exposure | DNS/FQDN, VIP/LB, host published ports, IPv4/IPv6 |
-| Private traffic | App→DB, DNS, metrics, mesh control, secrets, artifact registry |
-| Management | Admin endpoint, bastion/PAM, CI identity, runtime/daemon/API access |
-| Security policy | NetworkPolicy, cloud SG/firewall, gateway/mTLS/auth policy |
-| Evidence | Test plan, observed inventory, logs, change approval, rollback |
+| Release | Release ID, commit/image digest, environment, target rollout time |
+| Workload | Image, container/Pod, namespace/network, ServiceAccount, owner |
+| Host / cluster | Node/VM, VPC/VNet, zone/region, CNI/network driver version |
+| Network intents | Approved allow flows + explicit deny boundaries, protocols/ports |
+| Public exposure | DNS/FQDN, VIP/LB, host-published ports, IPv4/IPv6 |
+| Private traffic | App→DB, DNS, metrics, mesh control, secrets, artifact registries |
+| Management | Admin endpoints, bastion/PAM, CI identity, runtime/daemon/API access |
+| Security policies | NetworkPolicy, cloud SGs/firewalls, gateway/mTLS/auth policies |
+| Evidence | Test plan, observed inventories, logs, change ticket, rollback plan |
 | Ownership | Service owner, platform/network owner, security reviewer |
 
-**Không có owner** cho một cổng public mới là dấu hiệu cần dừng hoặc đưa vào review, thay vì giả định “cổng do framework tạo ra nên hợp lệ”.
+**An unowned newly exposed port** should pause release or mandate formal review—never assume "the framework opened it, so it must be fine."
 
-### 3.2. Phân loại mức rủi ro trước khi lập phép thử
+### 3.2. Risk Tiering Before Designing Tests
 
-| Nhóm | Ví dụ | Mức kiểm soát gợi ý |
+| Tier | Examples | Suggested Controls |
 |---|---|---|
-| **Public edge** | HTTPS do tổ chức chủ động công khai | TLS, WAF/rate, ingress scope, app auth phù hợp |
-| **Private application** | API giữa service A và B | Segmentation + service auth + scoped ports |
-| **Data tier** | Database, secrets, cache | Không public, allow nguồn cần, auth/crypto, audit |
-| **Control/management** | Docker API, Envoy admin, Kubernetes API | Không lộ Internet; IAM/MFA/PAM/UDS và audit |
-| **Observability** | Metrics, tracing, health | Read-only collector, không dùng quyền admin |
-| **Third-party egress** | Payment, mail, registry | Allow theo endpoint/identity, không tự allow-all |
-| **DNS/time/PKI** | DNS resolver, NTP, OCSP/CRL | Cho phép tối thiểu để TLS, startup và logging hoạt động |
+| **Public edge** | Intentionally Internet-facing HTTPS | TLS, WAF/rate limits, ingress scoping, app AuthN/AuthZ |
+| **Private application** | Service-to-service APIs | Segmentation + workload auth + scoped ports |
+| **Data tier** | Databases, secret stores, caches | Non-public, exact caller allowlist, auth/encryption, audits |
+| **Control / management** | Docker API, Envoy admin, Kubernetes API | Zero Internet exposure; IAM/MFA/PAM/UDS and auditing |
+| **Observability** | Metrics, traces, health endpoints | Read-only collectors, zero admin rights |
+| **Third-party egress** | Payment, email, registries | Allow per endpoint/identity; never allow-all |
+| **DNS / time / PKI** | DNS resolvers, NTP, OCSP/CRL | Minimal grants needed for TLS, startup, and logging |
 
-Một service admin hoặc data-tier mới được expose rộng thường là **release blocker**, trong khi một thay đổi nhãn metrics không tạo network exposure có thể chỉ cần review bình thường.
+An unexpectedly exposed admin or data port usually triggers a **release blocker**, whereas an internal metrics label change adding zero network exposure merits routine review.
 
-## 4. Bắt đầu từ ma trận lưu lượng mong đợi
+## 4. Start From the Expected Traffic Matrix
 
-### 4.1. Mẫu ba tầng
+### 4.1. Three-Tier Illustrative Matrix
 
-Ví dụ workload:
+Workloads:
 
-- `edge`: reverse proxy public HTTPS.
-- `api`: API đặt hàng.
-- `db`: cơ sở dữ liệu private.
-- `observability`: collector chỉ đọc.
-- `management`: admin gateway riêng, không trùng public edge.
+- `edge`: public HTTPS reverse proxy.
+- `api`: order API.
+- `db`: private database.
+- `observability`: read-only collector.
+- `management`: isolated admin gateway separate from public edge.
 
-| Flow ID | Nguồn | Đích | Protocol/port | Quyết định | Lý do |
+| Flow ID | Source | Destination | Protocol/Port | Decision | Rationale |
 |---|---|---|---|---|---|
-| F01 | Internet | edge | TCP/443 | ALLOW | Giao diện public |
-| F02 | edge | api | TCP/8080 | ALLOW | Reverse proxy |
-| F03 | api | db | TCP/5432 | ALLOW | Truy vấn DB |
-| F04 | api | approved resolver | UDP/TCP 53 | ALLOW | DNS |
-| F05 | api | secrets endpoint | TCP/443 | ALLOW | Lấy cấu hình/credential |
-| F06 | observability | metrics exporter | TCP/9100 | ALLOW | Thu telemetry |
-| F07 | approved admin via ZTNA | management | TCP/443 | ALLOW có điều kiện | Vận hành |
-| F08 | Internet | db | TCP/5432 | DENY | DB không public |
-| F09 | Internet | management | Bất kỳ | DENY | Admin private |
-| F10 | untrusted workload | api | TCP/8080 | DENY | Không cùng trust zone |
-| F11 | edge | db | TCP/5432 | DENY | Edge không có quyền DB |
-| F12 | api | arbitrary Internet | Bất kỳ | DENY theo policy | Egress least privilege |
-| F13 | guest/BYOD | internal metrics | TCP/9100 | DENY | Metrics không public |
-| F14 | db | api (new connection) | TCP/8080 | DENY | Không có lý do khởi tạo ngược |
+| F01 | Internet | `edge` | TCP/443 | ALLOW | Public ingress |
+| F02 | `edge` | `api` | TCP/8080 | ALLOW | Reverse proxy upstream |
+| F03 | `api` | `db` | TCP/5432 | ALLOW | Database queries |
+| F04 | `api` | approved resolver | UDP/TCP 53 | ALLOW | DNS lookup |
+| F05 | `api` | secrets endpoint | TCP/443 | ALLOW | Config / credential fetch |
+| F06 | `observability` | metrics exporter | TCP/9100 | ALLOW | Telemetry scraping |
+| F07 | approved admin via ZTNA | `management` | TCP/443 | Conditional ALLOW | Operations |
+| F08 | Internet | `db` | TCP/5432 | DENY | Database is non-public |
+| F09 | Internet | `management` | Any | DENY | Management is private |
+| F10 | untrusted workload | `api` | TCP/8080 | DENY | Outside trust zone |
+| F11 | `edge` | `db` | TCP/5432 | DENY | Edge must not hit DB directly |
+| F12 | `api` | arbitrary Internet | Any | Policy DENY | Egress least privilege |
+| F13 | guest / BYOD | internal metrics | TCP/9100 | DENY | Metrics are non-public |
+| F14 | `db` | `api` (new session) | TCP/8080 | DENY | No reverse connection need |
 
-Trong hệ thống thật, bổ sung **DNS labels, namespaces, pod/service identity, network source IP sau NAT, IPv6, TLS name, owner, kiểm thử và log source**.
+In production, attach **DNS names, namespaces, Pod/service identities, post-NAT IPs, IPv6, TLS names, owners, tests, and log sources**.
 
-### 4.2. Ma trận phải chỉ rõ đường phản hồi
+### 4.2. Specify Return Traffic Clearly
 
-Với filter **stateful**, response thuộc connection APP→DB được cho phép có thể không cần rule cho một phiên mới từ DB→APP. Nhưng nếu có **stateless ACL** giữa đường, chiều phản hồi vẫn cần rule tương ứng.
+Under **stateful** filters, replies on an allowed `API → DB` flow need no separate rule allowing `DB → API` new sessions. Across **stateless ACLs**, however, explicit return rules are required.
 
-Không ghi `F14 DENY` để chặn mọi packet DB→API, vì như thế có thể vô tình chặn **responses** hợp lệ. Hãy diễn đạt rõ “**DB khởi tạo phiên mới đến API**” và “**DB phản hồi kết nối do API khởi tạo**”.
+Never write `F14 DENY` loosely as "drop all packets from DB to API," which would drop valid **return replies**. State clearly "**DB initiating new sessions to API**" vs. "**DB replying on API-initiated connections**."
 
-### 4.3. Đừng chỉ viết “internal” hoặc “trusted”
+### 4.3. Never Write Merely "Internal" or "Trusted"
 
-Một network tên `trusted-net` không tự tạo identity hoặc ACL. Mỗi flow cần nêu **đích thật, nguồn được phép, port, owner và căn cứ**. Nếu source được chọn bằng tag/service account, phải kiểm soát **ai được gán nhãn/tài khoản đó**.
+A network named `trusted-net` creates zero identity or ACL enforcement. Specify **exact targets, allowed sources, ports, owners, and justifications**. Whenever rules select by labels/ServiceAccounts, govern **who can attach those labels or accounts**.
 
-## 5. Threat modeling trước khi chọn công cụ
+## 5. Threat Modeling Before Selecting Tools
 
-### 5.1. Các giả định dễ sai
+### 5.1. Common Dangerous Assumptions
 
-- “Container chưa có `ports` thì không ai gọi được”: peer cùng bridge/pod có thể vẫn kết nối, hoặc có direct routing.
-- “Có Kubernetes NetworkPolicy file là đã enforce”: CNI có thể không hỗ trợ hoặc policy không chọn đúng pod.
-- “Cùng namespace nên được phép gọi mọi service”: namespace không tự là firewall.
-- “Không có public IPv4 nên không exposure”: có thể có IPv6 global, LB, VPN, peering, NodePort hoặc proxy.
-- “Chặn cổng 8080 trên host INPUT là đủ”: Docker DNAT/forwarded traffic có thể đi qua hook khác.
-- “Đã có mTLS nên không cần egress filtering”: identity authentication và network reachability giải quyết vấn đề khác nhau.
-- “Cổng debug khó đoán nên không cần auth”: URL/port obscurity không phải quyền.
-- “Cloud SG đã deny nên app network isolation hoàn chỉnh”: traffic nội bộ cùng node/pod hoặc đường khác có thể không đi qua SG theo kỳ vọng.
-- “Smoke test trả HTTP 200 là release an toàn”: không thử negative paths, TLS identity hoặc dữ liệu nhạy cảm.
+- "Container has no `ports`, so nothing can connect": peers on the same bridge/Pod or direct routes can still connect.
+- "A Kubernetes NetworkPolicy file exists, so traffic is enforced": the CNI might ignore it or selectors might match nothing.
+- "Same namespace means every service can call every other service": namespaces do not isolate networks.
+- "No public IPv4 means zero public exposure": check global IPv6, LBs, VPNs, peerings, NodePorts, and proxies.
+- "Blocking port 8080 on host `INPUT` suffices": Docker DNAT forwarded packets traverse `FORWARD` instead.
+- "mTLS is enabled, so egress filtering is optional": peer authentication and network reachability solve different threats.
+- "Obscure debug port numbers don't need auth": obscurity never authorizes callers.
+- "Cloud SG denies it, so internal isolation is complete": same-node/same-Pod flows skip cloud SGs.
+- "Smoke tests returned HTTP 200, so release is safe": ignores negative paths, TLS verification, and sensitive data leaks.
 
-### 5.2. Phân tích tình huống xâm nhập container
+### 5.2. Analyzing a Container Compromise Scenario
 
-Giả sử attacker kiểm soát được một process trong `edge` nhưng **không có quyền Docker/Kubernetes admin**. Hãy hỏi:
+Suppose an attacker gains code execution inside `edge` **without Docker/Kubernetes admin rights**. Ask:
 
-1. Process có thể gọi API/DB/metadata/metrics/internal admin nào?
-2. Container có nhiều network attachments không?
-3. NetworkPolicy nào chọn đúng pod `edge` và egress tương ứng?
-4. Cloud/host firewall nhìn source nào sau NAT?
-5. Có Docker daemon socket, service account token, secrets hoặc privileged network capability không?
-6. Có route đến node IP, host loopback (trong cùng namespace), overlay, VPN hoặc IPv6?
-7. Ứng dụng đích có tự kiểm tra service identity và authorization?
-8. Egress Internet/approved DNS có được giám sát?
+1. Which APIs, DBs, metadata, metrics, or internal admin endpoints can that process dial?
+2. Does the container attach multiple networks?
+3. Which NetworkPolicies govern `edge` and its egress?
+4. Which source IP do cloud/host firewalls observe after NAT?
+5. Are Docker sockets, SA tokens, mounted secrets, or risky network capabilities present?
+6. Are node IPs, host loopback (via `hostNetwork`), overlays, VPNs, or IPv6 routable?
+7. Do target services enforce their own service identity and authorization?
+8. Are Internet egress and DNS monitored?
 
-Mục tiêu không phải “đảm bảo không bao giờ bị compromise”, mà là **giảm khả năng lateral movement và exfiltration nếu một workload bị compromise**.
+The aim is not "guaranteed unhackable containers," but **bounding lateral movement and exfiltration if a workload is breached**.
 
-### 5.3. Bảng nguy cơ gắn với release gate
+### 5.3. Risk Findings Mapped to Release Gates
 
-| Sai lệch | Đường tấn công hoặc sự cố | Gate |
+| Drift / Finding | Attack Path or Outage | Gate Outcome |
 |---|---|---|
-| Public `db:5432` | Unauthorized DB access | BLOCK |
-| App `--network host` không được duyệt | Listener vượt giả định bridge | BLOCK/approve exception |
-| Docker socket vào web | Container control plane exposure | BLOCK |
-| Cross-tenant allow không hợp lệ | Lateral movement | BLOCK |
-| Policy không được CNI enforce | Isolation chỉ nằm trên giấy | BLOCK |
-| Egress allow-all ngoài baseline | Exfiltration/C2 path | BLOCK hoặc security exception có hạn |
-| DNS bị chặn sau policy mới | Availability failure | BLOCK |
-| Monitoring scrape thất bại | Mất phát hiện sự cố | BLOCK nếu là telemetry bắt buộc |
-| Một canary trả certificate sai | TLS trust failure | BLOCK |
-| Thiếu chứng cứ negative test rủi ro cao | Không xác minh isolation | INCONCLUSIVE → không promote |
-| Label không ảnh hưởng rule | Rủi ro nhỏ hơn | WARN/review theo policy |
+| Public `db:5432` | Unauthorized DB exposure | BLOCK |
+| Unapproved app `--network host` | Listeners bypass bridge assumptions | BLOCK / exception approval |
+| Docker socket mounted in web app | Host container control-plane exposure | BLOCK |
+| Invalid cross-tenant allow | Lateral movement | BLOCK |
+| Policy unenforced by CNI | Paper-only isolation | BLOCK |
+| Out-of-baseline allow-all egress | Exfiltration / C2 risk | BLOCK or time-bound exception |
+| New policy blocks DNS | Outage / startup failures | BLOCK |
+| Monitoring scrape fails | Blind incident response | BLOCK if mandatory telemetry |
+| Canary serves invalid certificate | TLS trust failure | BLOCK |
+| Missing negative test evidence on high-risk boundary | Unproven isolation | INCONCLUSIVE → hold promotion |
+| Unused label change affecting no rules | Minimal risk | WARN / normal review |
 
-Giá trị `BLOCK`/`WARN` là **chính sách minh họa**, tổ chức cần xác định severity và exception authority riêng.
+`BLOCK`/`WARN` thresholds here are **illustrative policy examples**; each organization defines its own severity levels and exception authority.
 
-## 6. Kiểm tra Docker/Compose trước khi phát hành
+## 6. Checking Docker and Compose Before Release
 
-### 6.1. Cổng published và giao diện host
+### 6.1. Published Ports and Host Interfaces
 
-Rà soát tất cả:
+Inspect every path:
 
-- Docker CLI `-p`/`--publish`, `-P`/`--publish-all`.
-- Dockerfile `EXPOSE` (metadata) và tác động khi dùng `-P`.
-- Compose `ports` và `expose`; **`expose` không publish port ra host và không chặn các cổng khác**.
-- `HOST_IP:HOST_PORT:CONTAINER_PORT/PROTOCOL` và binding mặc định.
-- `0.0.0.0`, `127.0.0.1`, `::`, `::1`, cùng dải IPv6 của host.
-- UDP port mapping ngoài TCP, đặc biệt DNS/QUIC/metrics/debug.
-- Những Docker Compose overrides/profiles và biến môi trường có thể thay publish.
-- Nguy cơ port host trùng với service khác hoặc runtime gán port ngẫu nhiên.
+- Docker CLI `-p`/`--publish` and `-P`/`--publish-all`.
+- Dockerfile `EXPOSE` (metadata) and side effects with `-P`.
+- Compose `ports` vs. `expose` (**`expose` never publishes to the host nor blocks other ports**).
+- `HOST_IP:HOST_PORT:CONTAINER_PORT/PROTOCOL` and default bind behavior.
+- `0.0.0.0`, `127.0.0.1`, `::`, `::1`, plus host global IPv6 ranges.
+- UDP mappings alongside TCP (especially DNS, QUIC, metrics, debug).
+- Compose overrides, profiles, and env vars altering published ports.
+- Port collisions or ephemeral random host port assignments.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -256,101 +256,101 @@ networks:
     internal: true
 ```
 
-**Ví dụ chỉ minh họa network declarations**, không phải hệ thống đã có reverse proxy hay DB thật: `edge` chưa có upstream tới `api`, `db-demo` chỉ đóng vai workload nội bộ. Địa chỉ loopback ở edge thích hợp cho **lab local**, không phải ingress public production.
+**This example demonstrates network declarations only**, not a functioning reverse proxy or database: `edge` has no upstream proxy config to `api`, and `db-demo` acts solely as an internal placeholder. Loopback binding on `edge` suits **local labs**, never public production ingress.
 
-### 6.2. Cần đọc network mode và attachments
+### 6.2. Inspecting Network Modes and Attachments
 
-- `bridge`/user-defined bridge.
-- `host`: workload có thể trực tiếp dùng namespace host trên platform hỗ trợ; `ports` không tạo publish bridge như bình thường.
-- `none`: phù hợp workload không cần mạng, nhưng vẫn cần xem mounts/daemon access.
-- `macvlan`/`ipvlan`: địa chỉ và đường vào có thể đi trực tiếp trên LAN/route.
-- `overlay`: phạm vi liên host, có thể cần encrypted overlay/policies.
-- Rootless Docker/Desktop: VM/user-space port forwarding có thể khác Linux Engine rootful.
+- `bridge` / user-defined bridges.
+- `host`: shares host networking directly on supported hosts; `ports` behaves differently from bridged containers.
+- `none`: suitable for offline batch containers, yet still verify mounts and daemon permissions.
+- `macvlan`/`ipvlan`: direct L2/L3 presence on LANs/subnets.
+- `overlay`: multi-host reach; evaluate encrypted overlay options and workload policies.
+- Rootless Docker / Docker Desktop: VM or user-space port forwarding behaves differently from Linux rootful Engine.
 
-**Đặt tên network “private” không tự chặn traffic.** Các container cùng bridge có thể gọi tất cả ports đang listening nếu không có policy khác. Container multi-homed `front+data` là một điểm có thể đi sang data-tier nếu bị compromise.
+**Naming a network "private" blocks nothing automatically.** Peers on the same bridge reach every listening port absent extra controls, and multi-homed containers (`front` + `data`) bridge tiers if compromised.
 
-### 6.3. Quyền runtime và control socket
+### 6.3. Runtime Privileges and Control Sockets
 
-Rà soát nguy cơ quan trọng hơn một cổng app:
+Audit risks far larger than one app port:
 
-- Bind mount Docker daemon socket (`/var/run/docker.sock`) vào container nhận Internet requests.
-- Container `privileged` hoặc capabilities như `NET_ADMIN`/`NET_RAW` không có yêu cầu rõ.
-- `pid: host` hoặc `network_mode: host` ngoài phê duyệt.
-- Mount host network namespace, host path chứa configs/secrets.
-- Remote Docker API không có TLS/auth và giới hạn IP.
-- User trong host có quyền Docker không được quản lý/audit.
+- Bind-mounting `/var/run/docker.sock` into Internet-facing containers.
+- `privileged` containers or broad capabilities like `NET_ADMIN`/`NET_RAW`.
+- Unapproved `pid: host` or `network_mode: host`.
+- Host network namespace mounts or sensitive secret/config host paths.
+- Remote Docker TCP APIs lacking mTLS/auth and IP allowlists.
+- Ungoverned host users holding Docker daemon privileges.
 
-Trong môi trường rootful, quyền điều khiển Docker daemon có thể rất nhạy cảm với host. **Network isolation của container không bù được quyền quản trị daemon quá rộng.**
+On rootful Linux hosts, Docker daemon privileges amount to powerful host control. **Container network isolation cannot compensate for over-privileged daemon access.**
 
-### 6.4. Review static chưa đủ
+### 6.4. Static Review Alone Is Insufficient
 
-Một file Compose có `ports: []` không bảo đảm host không có:
+A Compose file showing `ports: []` never guarantees the host lacks:
 
-- Container khác cùng project bị publish.
-- Override file khác trong CI.
-- Container cũ chưa được dừng.
-- Reverse proxy/tunnel thủ công vào container.
-- Direct routes đến container prefix.
-- Rule cloud/host firewall đổi ngoài IaC.
-- Service host-network cùng chức năng.
+- Other containers in the stack with published ports.
+- CI Compose override files.
+- Stale legacy containers left running.
+- Manual reverse proxies or SSH/VPN tunnels into containers.
+- Direct routing to container subnet prefixes.
+- Out-of-band cloud/host firewall edits.
+- Host-networked sibling services.
 
-Kết quả review chỉ là **declared-state PASS**; kiểm tra runtime và external path vẫn cần.
+Static review only earns a **declared-state PASS**; live runtime and external reachability checks remain mandatory.
 
-## 7. Kiểm tra Kubernetes workloads và Services
+## 7. Checking Kubernetes Workloads and Services
 
-### 7.1. Các thành phần phải có trong manifest inventory
+### 7.1. Mandatory Manifest Inventory
 
-| Đối tượng | Điều cần kiểm |
+| Resource | What to Verify |
 |---|---|
-| **Pod/Deployment/DaemonSet/Job** | Labels, namespace, service account, `hostNetwork`, container ports, sidecars |
-| **Service** | Type `ClusterIP`/`NodePort`/`LoadBalancer`, ports/targetPorts, selectors, externalIPs |
-| **Ingress/Gateway** | Hostnames, TLS listeners, backends, matching rules, default routes |
-| **NetworkPolicy** | Pod selector, policyTypes, ingress/egress rules, namespaceSelectors, ipBlock |
-| **CNI / networking implementation** | Có thực thi NetworkPolicy không, limitations/IPv6/host traffic |
-| **Service mesh** | Sidecar enrollment, mTLS mode, auth policies, egress gateway và exceptions |
-| **Cloud infrastructure** | Node/Pod SG, VPC routes, LB security, firewall/NACL |
-| **RBAC/Admission** | Ai sửa Service/Ingress/NetworkPolicy, exec, port-forward, Secrets |
+| **Pod / Deployment / DaemonSet / Job** | Labels, namespace, ServiceAccount, `hostNetwork`, container ports, sidecars |
+| **Service** | Type (`ClusterIP`/`NodePort`/`LoadBalancer`), `ports`/`targetPorts`, selectors, `externalIPs` |
+| **Ingress / Gateway** | Hostnames, TLS listeners, backends, match rules, default catch-all routes |
+| **NetworkPolicy** | `podSelector`, `policyTypes`, ingress/egress rules, `namespaceSelector`, `ipBlock` |
+| **CNI / dataplane** | Active NetworkPolicy enforcement, host-traffic / IPv6 caveats |
+| **Service mesh** | Sidecar/ambient enrollment, mTLS mode, authZ policies, egress gateways, exceptions |
+| **Cloud infrastructure** | Node/Pod SGs, VPC routes, LB security, firewalls/NACLs |
+| **RBAC / Admission** | Who can edit Services/Ingresses/NetworkPolicies, `exec`, `port-forward`, Secrets |
 
-Một `containerPort: 8080` trên PodSpec chủ yếu là **thông tin cấu hình cổng**; nó không tự publish ra Internet hay chặn những cổng khác mà process mở.
+Setting `containerPort: 8080` in a PodSpec is merely **port metadata**; it neither publishes to the Internet nor blocks unlisted listening sockets.
 
-### 7.2. ClusterIP không đồng nghĩa “chỉ namespace của mình gọi được”
+### 7.2. `ClusterIP` Does Not Mean "Same-Namespace Callers Only"
 
-`ClusterIP` thường phục vụ lưu lượng trong cluster, nhưng phạm vi reachable chịu ảnh hưởng network topology, policies và gateways. Không mặc định:
+`ClusterIP` typically serves cluster-internal routing, yet reachability depends on CNI topology, policies, and gateways. Never assume:
 
-- Service chỉ nhận request từ pod cùng namespace.
-- Một pod ngoài namespace không biết DNS name.
-- Client từ VPN/VPC không có route tới endpoint.
-- Chỉ cổng khai trong Service mới có thể bị pod peers gọi trực tiếp.
+- Only same-namespace Pods can reach the Service.
+- Cross-namespace Pods won't discover DNS names.
+- VPN/VPC clients lack routes to internal endpoints.
+- Only ports listed on the Service can be dialed directly on Pod IPs.
 
-Cần phân biệt **Service VIP** với **Pod IP trực tiếp**, và kiểm tra CNI/network policy có xử lý những đường này đúng không.
+Distinguish **Service VIPs** from **direct Pod IPs** and confirm CNI/NetworkPolicy coverage across both.
 
-### 7.3. NodePort và LoadBalancer
+### 7.3. `NodePort` and `LoadBalancer`
 
-`NodePort` có thể mở đường tới Service qua **node address:nodePort** khi route/cloud firewall và triển khai cho phép. `LoadBalancer` có thể tạo **public hoặc internal load balancer** tùy annotations/provider settings.
+`NodePort` can expose Services across **node IPs** whenever routes and cloud firewalls allow; `LoadBalancer` provisions **public or internal cloud LBs** based on annotations and provider defaults.
 
-Release gate phải xem:
+Release gates must verify:
 
-- Service type có thay so với baseline?
-- `loadBalancerIP`/annotations hoặc cloud controller có tạo public LB không?
-- NodePort trên node nào và source zones nào có route?
-- IPv4/IPv6 listeners và health checker sources.
-- `externalTrafficPolicy` và source IP preservation có ảnh hưởng network rules?
-- LB WAF/TLS có còn bao phủ đường đến backend nếu NodePort direct route được mở?
-- Có Service `externalIPs` hoặc hostPort tạo đường ít được chú ý không?
+- Did Service `type` shift relative to baseline?
+- Do annotations/controllers provision public LBs unexpectedly?
+- Which nodes expose NodePorts, and which source zones can route to them?
+- IPv4/IPv6 listeners and LB health-checker IPs.
+- Whether `externalTrafficPolicy` and source IP preservation alter policy matching.
+- Whether direct NodePort access bypasses WAF/TLS frontends.
+- Whether `externalIPs` or `hostPort` create shadow paths.
 
-Không suy cứ có NodePort là đã reachable Internet; cũng không suy không có Ingress là không có đường public khác.
+Having a NodePort does not automatically prove Internet exposure—equally, omitting Ingress does not prove zero public paths exist.
 
-### 7.4. hostPort và hostNetwork
+### 7.4. `hostPort` and `hostNetwork`
 
-Pod có `hostPort` hoặc `hostNetwork: true` có thể tác động trực tiếp listener trên node, tùy CNI/runtime. Điều này khác với Pod trên overlay chỉ có `containerPort`.
+`hostPort` and `hostNetwork: true` bind directly onto node networking depending on CNI/runtime, unlike overlay-isolated `containerPort`s.
 
-Policy của tổ chức nên mặc định **không cho hostNetwork/hostPort ngoài các DaemonSets/gateway được phê duyệt**, kèm điều kiện bắt buộc về host firewall, node role và monitoring.
+Baseline policy should **forbid `hostNetwork` and `hostPort` outside approved DaemonSets/gateways**, pairing exceptions with host firewalls, node-pool isolation, and runtime telemetry.
 
-## 8. NetworkPolicy: đọc đúng semantics trước khi release
+## 8. NetworkPolicy: Verifying Exact Semantics Pre-Release
 
-### 8.1. Chọn pod để cô lập
+### 8.1. Selecting Pods for Isolation
 
-Một NetworkPolicy có:
+Consider:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -367,26 +367,26 @@ spec:
     - Egress
 ```
 
-Chính sách này mô tả **không có allow rules** cho ingress và egress của các pod `app=api` được chọn, với điều kiện **CNI thực thi NetworkPolicy** và không có chính sách khác cho phép thêm lưu lượng.
+This defines **zero allow rules** for ingress and egress on `app=api` Pods, assuming **active CNI enforcement** and zero overlapping permissive policies.
 
-Quan trọng:
+Remember:
 
-- NetworkPolicy là **additive allow** trong mô hình Kubernetes tiêu chuẩn: policy khác cũng chọn cùng pod có thể thêm những đường được phép; “default deny” không có nghĩa một policy sau không thể mở lại flow.
-- **Ingress isolation và egress isolation độc lập** dựa trên `policyTypes`/ngữ nghĩa lựa chọn.
-- Nếu không có policy nào chọn pod theo hướng tương ứng, pod có thể không bị cô lập bởi NetworkPolicy ở hướng đó.
-- NetworkPolicy chuẩn không cung cấp authentication user hoặc DNS-domain-based firewall chung.
-- CNI implementation và network path như hostNetwork/node/local traffic cần được kiểm tra thực tế.
+- Native Kubernetes NetworkPolicies use **additive allow semantics**: any other matching policy can add permitted flows; "default deny" never blocks later allow rules from reopening paths.
+- **Ingress and egress isolation operate independently** per `policyTypes` and selection.
+- If no policy selects a Pod in a direction, that direction remains open by default.
+- Standard NetworkPolicy offers neither end-user authentication nor universal FQDN firewalling.
+- Verify CNI behavior on `hostNetwork`, node traffic, and local loopback.
 
-### 8.2. Namespace labels và selectors phải match đúng
+### 8.2. Matching Namespace Labels and Selectors Accurately
 
-Trong NetworkPolicy:
+Inside NetworkPolicy:
 
-- `podSelector` trong một `from`/`to` thường chọn pods **cùng namespace của policy** khi dùng riêng.
-- `namespaceSelector` chọn namespaces theo labels.
-- `podSelector` và `namespaceSelector` **trong cùng một phần tử** thường mang ý nghĩa giao của hai điều kiện.
-- Hai phần tử riêng trong danh sách `from`/`to` thường là **hợp** (OR), có thể mở rộng hơn mong đợi.
+- Standalone `podSelector` in `from`/`to` matches Pods **in the policy's own namespace**.
+- `namespaceSelector` selects peer namespaces by label.
+- `podSelector` and `namespaceSelector` **in one peer element** intersect (AND).
+- Two separate elements under `from`/`to` union (OR), frequently expanding access unintentionally.
 
-Ví dụ đúng ý định *chỉ pod ingress gateway trong namespace ingress*:
+Example matching *strictly ingress-gateway Pods in namespace `ingress`*:
 
 ```yaml
 ingress:
@@ -402,56 +402,56 @@ ingress:
         port: 8080
 ```
 
-Đây chỉ là **đoạn của NetworkPolicy**, không deploy độc lập. Cần xác minh labels thực tế của namespace/pod. Với tổ chức muốn match namespace theo nhãn do chính mình quản trị, sử dụng nhãn ổn định, được bảo vệ khỏi chỉnh sửa trái phép.
+This is a **policy snippet**, not a standalone manifest. Verify actual namespace/Pod labels live, and protect org-defined namespace labels against unauthorized edits.
 
-### 8.3. Egress và DNS
+### 8.3. Egress and DNS
 
-Nếu bật egress default deny, API thường phải gọi được **DNS resolver được duyệt**. Việc cấu hình cluster DNS tùy nền tảng:
+Enabling default-deny egress requires opening traffic to the **approved DNS resolver**:
 
-- DNS service có thể chạy ở `kube-system`, với label/deployment khác nhau giữa cụm.
-- CoreDNS/kube-dns có thể được truy cập qua **Service IP**, đôi khi có node-local DNS caching.
-- CNI policy có thể quan sát địa chỉ trước/sau service DNAT theo triển khai.
-- DNS có thể cần **UDP và TCP 53**.
-- Một số ứng dụng dùng DNS-over-TLS/HTTPS qua endpoint đã duyệt; NetworkPolicy L3/L4 không tự hiểu query name.
+- Cluster DNS often runs in `kube-system` under distribution-specific labels.
+- Queries hit a **DNS Service IP** or node-local cache depending on setup.
+- CNIs evaluate policies pre- or post-Service DNAT depending on implementation.
+- DNS needs **both UDP and TCP 53**.
+- Apps using DoT/DoH require approved endpoints, as L3/L4 NetworkPolicy cannot inspect DNS names.
 
-Ví dụ policy review không thể kết luận “DNS được mở” chỉ vì có allow port 53 tới **mọi destination**. Cần chọn đúng resolver/source, tránh tạo egress DNS bypass.
+Never declare "DNS properly scoped" when a rule opens port 53 to **all destinations**—restrict to exact resolvers to curb exfiltration/bypass.
 
-### 8.4. Ingress được phép thường cần egress tương ứng
+### 8.4. Allowed Ingress Often Needs Paired Egress
 
-Để `edge → api TCP/8080` hoạt động:
+For `edge → api TCP/8080` to succeed:
 
-- Egress policy ở `edge` cần cho phép đi tới `api`.
-- Ingress policy ở `api` cần cho phép từ `edge`.
-- Routing/Service/CNI và cloud firewall/host policy cũng phải cho traffic phù hợp.
-- Response của kết nối được phép được xử lý theo ngữ nghĩa stateful liên quan; không tạo rule mở kết nối mới ngược hướng một cách tùy tiện.
+- `edge`'s egress policy must permit `api`.
+- `api`'s ingress policy must permit `edge`.
+- Services, CNIs, routes, cloud SGs, and host policies must align.
+- Replies follow stateful connection tracking—never add rogue reverse allow rules opening new connections backward.
 
-Không quy lỗi mọi timeout cho một selector; kiểm tra từng lớp và dùng telemetry.
+Do not blame one selector blindly for timeouts; inspect every hop using telemetry.
 
-## 9. Service mesh: mTLS không tự cho phép release
+## 9. Service Mesh: mTLS Alone Does Not Authorize Release
 
-### 9.1. Những tín hiệu cần xác minh
+### 9.1. Signals to Verify
 
-- Workload có thực sự **được enroll vào mesh/sidecar/ambient data plane** không?
-- **mTLS strict/permissive/disabled** được áp ở đâu; có đường bypass sidecar/gateway?
-- Certificate của client/server có đúng **service identity, SAN/URI SAN, trust bundle, validity**?
-- AuthorizationPolicy có thực thi **source principal → destination → action** không?
-- Gateway egress/ingress có route đúng; HTTP/2/gRPC có giữ header/authority và mTLS identity?
-- Metrics/logs có phân biệt **TLS handshake failure, policy deny, application 401/403 và network timeout**?
-- Client không thuộc mesh có đường direct tới pod/service khi L3/L4 policy quá rộng không?
+- Are workloads **actually enrolled in the mesh / sidecar / ambient dataplane**?
+- Where is **mTLS strict vs. permissive vs. disabled**, and do proxy bypasses exist?
+- Do client/server certs match **service identity, SAN/URI SANs, trust bundles, and validity**?
+- Do `AuthorizationPolicy` rules enforce **`source principal → destination → action`**?
+- Do ingress/egress gateways route cleanly, preserving HTTP/2/gRPC headers and mTLS identity?
+- Do logs distinguish **TLS handshake errors, policy denials, app 401/403s, and network timeouts**?
+- Could non-mesh clients reach backend Pods directly when L3/L4 rules stay overly permissive?
 
-**mTLS không đồng nghĩa mọi service được phép gọi lẫn nhau**, cũng không thay quota, rate limit, API-level authorization hay network segmentation.
+**mTLS does not authorize every service to call every endpoint**, nor does it replace quotas, rate limits, API authorization, or L3/L4 segmentation.
 
-### 9.2. “Zero Trust” cần hai hướng
+### 9.2. "Zero Trust" Needs Both Directions
 
-NetworkPolicy giảm số workload có thể reach một listener; service identity và authorization kiểm soát **ai đang gọi và được làm gì**. Một release gate đáng tin cần xác minh cả hai, không chỉ “TLS handshake succeeds”.
+NetworkPolicy trims which workloads can connect at L3/L4; workload identity and authorization govern **who calls and what actions succeed**. Release gates must verify both, not merely "TLS handshake succeeded."
 
-Nếu identity control plane hoặc trust bundle lỗi, traffic hợp lệ có thể bị từ chối. Kịch bản mất CA/renewal nên có **monitoring, runbook và không tự tắt mTLS để khôi phục mà bỏ qua đánh giá rủi ro**.
+Keep **monitoring and CA-outage runbooks** ready—never toggle off mTLS enforcement silently during recovery without risk sign-off.
 
-## 10. Kiểm tra ingress, reverse proxy và quản trị
+## 10. Checking Ingress, Reverse Proxies, and Management Endpoints
 
-### 10.1. Chỉ một điểm vào công cộng có chủ đích
+### 10.1. One Intentional Public Entry Point
 
-Thiết kế thường là:
+Standard architecture:
 
 ```text
 Internet
@@ -468,73 +468,73 @@ Monitoring collector
   -> private metrics endpoint
 ```
 
-Gate cần bảo đảm:
+Release gates verify:
 
-- Chỉ đúng hostnames/routes/ports được phê duyệt là public.
-- TLS certificate khớp tên, không hết hạn; HTTP→HTTPS policy đúng.
-- Không có default vhost/`Host`/`:authority`/SNI misrouting tới admin hoặc tenant khác.
-- Không có alternate `NodePort`, `hostPort`, Docker `-p` hoặc internal LB public ngoài dự kiến.
-- Reverse proxy không tin `X-Forwarded-For`/`Forwarded` do client tự khai khi quyết định quyền.
-- Health/metrics endpoints được phân biệt với admin mutation/control APIs.
-- Rate/DoS controls và request size/timeouts được kiểm tra theo yêu cầu vận hành.
+- Only approved hostnames, routes, and ports face the public Internet.
+- TLS certs match hostnames, remain valid, and enforce HTTP→HTTPS redirects.
+- No default vhost / `Host` / `:authority` / SNI routing spills into admin or sibling tenants.
+- Zero shadow `NodePort`, `hostPort`, Docker `-p`, or public-flipped internal LBs exist.
+- Reverse proxies strip/ignore spoofable client `X-Forwarded-For` / `Forwarded` headers in trust checks.
+- Read-only health/metrics routes stay cleanly separated from mutating admin APIs.
+- Rate limits, DoS protections, body limits, and timeouts match operational specs.
 
-### 10.2. Admin endpoints không phải một route ứng dụng bình thường
+### 10.2. Management Endpoints Are Not Ordinary App Routes
 
-Những bề mặt như **Envoy admin, HAProxy Runtime API, Traefik dashboard/API, Nginx status, Docker API, Kubernetes API và cloud LB console** có khả năng chứa topology hoặc thao tác control plane.
+Interfaces such as **Envoy admin, HAProxy Runtime API, Traefik dashboard/API, Nginx status, Docker API, Kubernetes API, and cloud LB consoles** expose topology or control-plane actions.
 
-Không đưa admin listener ra public chỉ vì “đã có path dài và password”. Hãy có **management network riêng, identity mạnh, authorization, PAM/JIT, audit và OS/socket ACL**. Monitoring chỉ cần quyền đọc dữ liệu tối thiểu.
+Never expose admin listeners publicly behind "an obscure path and password." Isolate behind **dedicated management networks, strong AuthN/AuthZ, PAM/JIT, auditing, and OS/socket ACLs**, giving collectors strictly read-only metrics access.
 
-### 10.3. Phân biệt app admin với proxy admin
+### 10.3. Separate App Admin from Proxy Admin
 
-`/admin` của ứng dụng nghiệp vụ và control API của proxy có thể cùng tên “admin” nhưng khác đặc quyền. Test phải chỉ rõ **endpoint nào, owner nào, role nào và phép deny nào**; không lấy 403 ở app admin làm bằng chứng Envoy admin listener đã bị chặn.
+Business `/admin` routes and proxy control APIs need independent tests specifying **exact endpoint, owner, role, and negative test**—an app `/admin` 403 proves nothing about Envoy's admin listener.
 
-## 11. Egress: một nửa release gate thường bị bỏ quên
+## 11. Egress: The Half of Release Gates Commonly Forgotten
 
-### 11.1. Egress cần đi đâu?
+### 11.1. Legitimate Egress Destinations
 
-Nguồn egress hợp lệ có thể gồm:
+Authorized outbound flows typically include:
 
-- DNS resolver/NodeLocal DNS cache.
-- Time sync khi workload/host cần.
-- Secret management, cloud identity/token endpoint theo kiến trúc.
-- API đối tác có FQDN hoặc IP/endpoint danh sách duyệt.
-- Container registry/artifact repository (thường do **node runtime pull** image, khác pod egress).
-- Telemetry collector và log/traces.
-- Certificate status/trust distribution hoặc service mesh control plane.
-- Database/private service đúng cổng.
+- DNS resolvers / NodeLocal DNSCache.
+- Time sync (NTP) where required.
+- Secret managers and cloud identity/STS endpoints.
+- Approved partner APIs (exact FQDNs or governed IP lists).
+- Container registries/mirrors (usually **node runtime image pulls**, distinct from Pod egress).
+- Telemetry collectors and trace/log sinks.
+- Certificate revocation/trust endpoints or service mesh control planes.
+- Databases and internal private services on exact ports.
 
-**Không mở TCP/443 đến mọi Internet chỉ vì cần gọi một API HTTPS.** L3/L4 NetworkPolicy/SG theo IP không tự phân biệt tên miền/URL; dùng egress proxy, DNS firewall, cloud L7 firewall hoặc application allowlist nếu yêu cầu theo domain.
+**Never open TCP/443 to `0.0.0.0/0` just to reach one partner HTTPS API.** Standard L3/L4 IPs cannot distinguish domains or URLs; deploy egress proxies, DNS firewalls, cloud L7 firewalls, or verified app allowlists when domain filtering is required.
 
-### 11.2. Tránh egress bị vô hiệu hóa nhầm
+### 11.2. Avoiding Accidental Egress Outages
 
-Trước khi chuyển egress thành default deny:
+Before turning on default-deny egress:
 
-1. Đo workload dependencies có quyền quan sát; phân biệt đường startup và đường chạy thường ngày.
-2. Kiểm tra DNS UDP/TCP 53, secrets, identity, telemetry, DB, CA status.
-3. Xác định NAT/public/egress gateway và source IP ở điểm firewall.
-4. Áp staged rule trên canary; kiểm tra app startup, refresh token, renewal cert, retry paths.
-5. Cố gắng phủ cả IPv4/IPv6 và những nguồn như hostNetwork/sidecars.
-6. Không bỏ qua traffic đã established sau khi policy mới áp: kiểm tra new connection, timeouts và route thật.
+1. Measure live dependencies, separating startup tasks from steady-state traffic.
+2. Cover DNS UDP/TCP 53, secrets, identity, telemetry, DBs, and PKI paths.
+3. Map NAT/egress gateways and post-NAT IPs visible to external firewalls.
+4. Roll out on canary first—test cold startup, token refresh, cert renewal, and retries.
+5. Cover both IPv4/IPv6 plus `hostNetwork` and sidecars.
+6. Check established-connection behavior across policy edits—test new sockets, timeouts, and live routes.
 
-### 11.3. SSRF và metadata endpoint
+### 11.3. SSRF and Metadata Endpoints
 
-Ứng dụng có chức năng fetch URL do người dùng nhập có thể bị lợi dụng để truy cập private endpoints/loopback/link-local hoặc metadata service nếu route cho phép.
+Apps fetching caller-provided URLs can hit private IPs, loopback, link-local, or cloud metadata endpoints if routing permits.
 
 Pre-release checks:
 
-- URL fetcher có **destination allowlist, chống chuyển hướng tới địa chỉ nội bộ và giới hạn protocol/method** theo thiết kế.
-- Egress đến host/control plane/metadata được hạn chế bằng các cơ chế **provider-specific** phù hợp.
-- Workload không giữ cloud credentials quá rộng; áp IAM/workload identity least privilege.
-- Không chỉ dựa vào rule chặn RFC1918; còn IPv6, link-local, loopback, DNS rebinding và mạng overlay.
-- Không dùng kiểm thử SSRF trên hệ ngoài phạm vi; với lab, chỉ kiểm tra deny policy và mô phỏng an toàn.
+- Enforce **destination allowlists, redirect blocking toward internal IPs, and method/protocol restrictions** inside URL fetchers.
+- Restrict egress to host/control-plane/metadata endpoints using **provider-supported mechanisms**.
+- Keep workload IAM / identities strictly least privilege.
+- Block more than RFC1918—cover IPv6, link-local, loopback, DNS rebinding, and overlay paths.
+- Never run SSRF tests against out-of-scope targets; run safe policy denial verification in authorized labs.
 
-## 12. DNS và service discovery trong nghiệm thu
+## 12. DNS and Service Discovery in Acceptance Gates
 
-### 12.1. DNS thành công không chứng minh traffic đã được phép
+### 12.1. Successful DNS Resolution Does Not Prove Connectivity
 
-Một container có thể resolve `db.internal.test` thành IP đúng nhưng TCP/5432 vẫn bị chặn ở NetworkPolicy, cloud SG hoặc host firewall. Ngược lại, TCP kết nối tới IP được phép nhưng TLS server certificate không đúng hostname.
+A container can resolve `db.internal.test` accurately while TCP/5432 remains blocked by NetworkPolicy, cloud SGs, or host firewalls—or TCP connects while TLS rejects a mismatched server certificate.
 
-Kiểm tra **theo lớp**:
+Verify **layer by layer**:
 
 ```text
 Name resolution (DNS A/AAAA / internal service DNS)
@@ -550,60 +550,60 @@ TLS/mTLS certificate + identity verification
 HTTP/gRPC/DB authentication and authorization
 ```
 
-### 12.2. Docker và Kubernetes DNS khác nhau
+### 12.2. Docker and Kubernetes DNS Differ
 
-- Docker user-defined bridge thường hỗ trợ **embedded DNS** cho tên container/service.
-- Docker default bridge có ngữ nghĩa name discovery khác; không tự giả định giống user-defined bridge.
-- Kubernetes Service DNS thường dựa vào CoreDNS/kube-dns và conventions namespace.
-- DNS chính sách egress ở CNI có thể nhìn destination service/pod khác theo implementation.
-- DNS caching/negative caching làm thay đổi kết quả ngay sau rollout.
-- IPv6 AAAA query và dual-stack Service có thể chọn đường khác IPv4.
+- Docker user-defined bridges use **embedded DNS** for container/service discovery.
+- Docker default bridge handles name discovery differently—never assume parity.
+- Kubernetes Service DNS relies on CoreDNS/kube-dns and namespace suffixes.
+- CNI egress policies handle Service VIPs vs. Pod IPs differently by plugin.
+- Positive and negative DNS caching affects immediate post-rollout checks.
+- IPv6 AAAA and dual-stack Services may choose different paths from IPv4.
 
-Dùng **tên dịch vụ và expected IP family** trong test evidence; không cố định IP pod thay đổi qua rollout.
+Anchor test evidence to **service names and IP families**, never hardcoded ephemeral Pod IPs.
 
-### 12.3. Không để DNS trở thành bypass
+### 12.3. Prevent DNS from Becoming a Bypass Tunnel
 
-Một rule “allow UDP/53 tới mọi đích” có thể tạo đường DNS không được giám sát hoặc ảnh hưởng đến tổ chức muốn dùng resolver bắt buộc. Khi cần **DNS security**, chỉ cho phép tới approved resolvers, logging/response policy phù hợp và phân quyền egress; nhưng tính khả dụng của cluster DNS phải được giữ.
+Allowing **`UDP/53` to all destinations** lets workloads bypass approved enterprise resolvers or tunnel data. Scope DNS strictly to approved resolvers with logging/filtering while keeping cluster DNS highly available.
 
-## 13. IPv4, IPv6, UDP và HTTP/3
+## 13. IPv4, IPv6, UDP, and HTTP/3
 
-### 13.1. Dual-stack là hai bộ đường mạng cần kiểm tra
+### 13.1. Dual-Stack Means Two Independent Paths to Test
 
-Nếu một pod/host có cả IPv4 và IPv6, cùng một hostname có thể trả bản ghi A và AAAA. Một policy chỉ review `0.0.0.0/0` chưa bao quát `::/0`.
+Dual-stack Pods/hosts resolve both A and AAAA records. Reviewing only `0.0.0.0/0` leaves `::/0` wide open.
 
-Gate nên nêu:
+Gates must check:
 
-- Địa chỉ IPv4/IPv6 thực tế của node, pod, service, load balancer.
-- IPv4 và IPv6 ingress/egress deny rules.
-- Host bindings `127.0.0.1`/`0.0.0.0` và `::1`/`::`.
-- NetworkPolicy/CNI và cloud firewall có hỗ trợ IPv6 tương ứng không.
-- ICMPv6 cần cho PMTUD/Neighbor Discovery theo nền tảng; không cấm tất cả.
-- Telemetry/flow logs và negative tests qua cả hai family.
+- Actual IPv4/IPv6 addresses on nodes, Pods, Services, and LBs.
+- Both IPv4 and IPv6 ingress/egress deny rules.
+- Bindings across `127.0.0.1`/`0.0.0.0` and `::1`/`::`.
+- Whether the CNI and cloud firewalls enforce IPv6 rules cleanly.
+- Essential ICMPv6 (PMTUD/Neighbor Discovery)—avoid blanket ICMPv6 blocks.
+- Flow logs and negative probes across both address families.
 
-### 13.2. TCP/443 và UDP/443 khác nhau
+### 13.2. TCP/443 and UDP/443 Are Distinct Protocols
 
-HTTP/3 chạy qua QUIC/UDP trong khi HTTPS truyền thống thường qua TCP. Nếu edge hỗ trợ cả hai, cần:
+HTTP/3 uses QUIC/UDP while traditional HTTPS uses TCP. If edges advertise both:
 
-- Listener/firewall rules cho **TCP và UDP** nếu mở cả hai.
-- TLS/authority/routing policy tương đương tại ingress HTTP/3-aware.
-- Không suy TCP SYN probe đại diện UDP reachability.
-- Không coi parser TLS-over-TCP là công cụ giám sát đầy đủ QUIC.
-- Có đường fallback/giới hạn protocol được phê duyệt khi hạ tầng chưa hỗ trợ HTTP/3.
+- Enforce firewall/listener policies across **both TCP and UDP**.
+- Enforce equivalent TLS, authority, and routing rules on HTTP/3 proxies.
+- Never let a TCP `SYN` test represent UDP reachability.
+- Never assume TLS-over-TCP sensors inspect QUIC.
+- Restrict or fall back cleanly if security infrastructure lacks HTTP/3 visibility.
 
-### 13.3. IPv6 direct route và bypass host publish
+### 13.3. Direct IPv6 Routing and Bypassing Host Port Publishing
 
-Một Docker bridge có network/gateway mode cho direct routing hoặc pod có địa chỉ reachable qua overlay/VPC có thể truy cập **không đi qua host published port** như đường thông thường.
+Docker bridges in direct-routing/gateway modes or VPC-routable Pods can be reachable directly over the network **without traversing host-published ports**.
 
-**Không có `ports` trên Docker hay không có public Ingress trong Kubernetes chưa đủ**. Hãy tìm mọi route đến container/pod IP, node IP, Service VIP và alternate LB.
+**Absent `ports` in Docker or absent public Ingress in Kubernetes proves nothing alone.** Trace every route to container/Pod IPs, node IPs, Service VIPs, and alternate LBs.
 
-## 14. Host firewall, cloud policy và NAT phải được xem cùng nhau
+## 14. Evaluate Host Firewalls, Cloud Policies, and NAT Together
 
-### 14.1. Trình tự logic, không phải một thứ tự cố định
+### 14.1. Logical Traversal Order (Deployment-Dependent)
 
 ```text
 External source
    -> public IP / VPN / private network
-   -> cloud SG/NSG/firewall, route, NAT, LB (nếu có)
+   -> cloud SG/NSG/firewall, route, NAT, LB (if present)
    -> host network namespace
    -> Docker netfilter / CNI service path
    -> container or pod network namespace
@@ -611,47 +611,47 @@ External source
    -> application
 ```
 
-Một số bước có thể thay vị trí hoặc không có tùy mode: Docker Desktop dùng VM, rootless có user-space forwarder, Kubernetes Service có DNAT/eBPF processing, L7 proxy tạo session mới.
+Hops shift or disappear by platform: Docker Desktop uses a VM, rootless Docker uses user-space forwarders, Kubernetes Services apply DNAT/eBPF, and L7 proxies terminate connections.
 
-### 14.2. Netfilter Docker và UFW
+### 14.2. Docker Netfilter and UFW
 
-Trong Linux Engine với iptables backend, traffic published port có thể bị DNAT và qua **FORWARD**, không chỉ `INPUT`. Rule UFW/host firewall chỉ xem INPUT có thể bỏ sót đường published traffic.
+On Linux Engine with `iptables`, published-port packets undergo DNAT and traverse **`FORWARD`**, bypassing host **`INPUT`** rules. UFW or host firewalls filtering only `INPUT` leave published container ports exposed.
 
-Trong môi trường phù hợp, `DOCKER-USER` là hook để áp filtering trên forwarded traffic; nhưng **nftables backend, rootless, Desktop và gateway modes có khác biệt**. Không viết quy tắc dựa trên tên chain mà không xác minh backend thực.
+In supported iptables modes, **`DOCKER-USER`** filters forwarded container traffic—yet **`nftables` backends, rootless mode, Docker Desktop, and gateway modes behave differently**. Verify exact host backends before writing chain-specific rules.
 
-### 14.3. Conntrack, established sessions và policy rollback
+### 14.3. `conntrack`, Established Sessions, and Policy Rollback
 
-Stateful filtering có thể chấp nhận reply của kết nối được phép. Khi cập nhật rule, tác động lên các kết nối đã được tracking **phụ thuộc engine/provider**; không mặc định một lệnh “remove allow” chấm dứt mọi session hiện tại.
+Stateful filters pass replies on tracked flows. After a rule update, existing established sessions **behave differently per engine/provider**—removing an allow rule does not always kill open sockets immediately.
 
-Gate cần:
+Release gates should:
 
-- Test **new connections** khi thay policy.
-- Test idle timeouts/long-lived gRPC/WebSocket/DB pool khi quan trọng.
-- Xem NAT/LB/conntrack capacity hoặc asymmetric routing trong hệ nhiều node.
-- Có kế hoạch terminate session tại điểm phù hợp nếu phát hiện compromise.
-- Không coi rollback thành công khi rule mới đã quay lại nhưng service vẫn có connection pool lỗi.
+- Test **new connections** post-change.
+- Check long-lived gRPC, WebSocket, and DB connection-pool lifecycles.
+- Monitor `conntrack`/NAT/LB tables and multi-node asymmetric routing.
+- Maintain explicit session-termination plans during compromise response.
+- Never call a rollback complete while stale pooled connections remain broken.
 
-## 15. Kiểm tra TLS, mTLS và danh tính mạng
+## 15. Verifying TLS, mTLS, and Network Identity
 
-### 15.1. Những mục cần xác minh
+### 15.1. Key Checks
 
-- Public ingress phục vụ certificate đúng FQDN/`SAN`, issuer, validity và chain.
-- Client vẫn bật **hostname verification** và truststore đúng, không dùng `--insecure`.
-- mTLS workloads có cert client/server phù hợp EKU/trust, renewal, authorization.
-- Egress proxy và backend TLS dùng **upstream certificate verification**; TLS termination ở edge không tự bảo vệ hop edge→backend.
-- Certificate/secret rotation có kế hoạch và không làm mất service access.
-- QUIC/HTTP3 và SNI/HTTP Host/`:authority` được route đúng origin; không có đường vào admin.
-- Logs ghi nhận lỗi handshake và quyết định policy mà không ghi private key hoặc token.
+- Public ingresses present valid certificates matching exact FQDNs/`SAN`s, trusted issuers, and full chains.
+- Clients enforce **hostname verification** and proper truststores—never `--insecure`.
+- mTLS peers validate client/server EKUs, trust bundles, renewals, and authorization policies.
+- Egress proxies and reverse proxies validate **upstream backend certificates**; edge TLS termination never protects internal hops automatically.
+- Certificate/secret rotation works cleanly without dropping service calls.
+- QUIC/HTTP3, SNI, and HTTP `Host`/`:authority` route strictly to intended origins with zero admin bleed-through.
+- Logs record handshake failures and auth verdicts while omitting private keys and tokens.
 
-### 15.2. Network allow khác authorization
+### 15.2. Network Allow Differs from Authorization
 
-Khi `api → db TCP/5432` được network allow, database vẫn phải kiểm tra **identity, credentials, RBAC và quyền dữ liệu**. Khi mTLS thành công, một workload có certificate hợp lệ chưa chắc được gọi mọi phương thức API.
+Even when `api → db TCP/5432` passes network policies, the DB must still enforce **identity, credentials, RBAC, and data grants**. Even when mTLS passes, a peer cert does not grant arbitrary API methods.
 
-**Nghiệm thu phải có ít nhất một test “network reachable, ứng dụng từ chối role không hợp lệ”** cho resource nhạy cảm, để tránh nhầm segmentation thành authorization.
+**Include at least one negative test per sensitive tier proving "network reachable, yet app rejects under-privileged role"** so segmentation is never mistaken for authorization.
 
-## 16. Quy trình release gate từ khai báo đến thực thi
+## 16. Release Gate Pipeline from Declaration to Enforcement
 
-### 16.1. Sơ đồ pipeline
+### 16.1. Pipeline Flow
 
 ```mermaid
 flowchart TD
@@ -672,102 +672,102 @@ flowchart TD
     L -- Yes --> N["Record evidence + release approval"]
 ```
 
-Mục đích là **fail closed đối với rủi ro nghiêm trọng**, nhưng **không phá sản xuất vì một phép thử thiếu chứng cứ**: với INCONCLUSIVE, giữ trạng thái ở staging/canary, điều tra nguồn lỗi rồi quyết định theo quyền release owner.
+Design the gate to **fail closed on critical risks**, while **holding promotion cleanly on `INCONCLUSIVE`** results in staging/canary rather than breaking Production over flaky test harnesses.
 
-### 16.2. Các phase và output
+### 16.2. Gate Phases and Artifacts
 
-| Phase | Công việc | Artifact/bằng chứng |
+| Phase | Activities | Output / Evidence |
 |---|---|---|
 | **Design** | Flow matrix, threat model, owners | Approved network intent |
-| **Static** | Lint IaC/Compose/K8s và policy checks | CI report + ruleset version |
-| **Deploy staging** | Apply bản candidate vào scope được phép | Deployment revision/digest |
-| **Observed inventory** | Lấy listener, Service/Ingress, SG, policy attachments | Runtime snapshot |
-| **Positive tests** | Kết nối đúng flow, DNS/TLS/auth và health | Test results + timestamps |
-| **Negative tests** | Chặn Internet→DB, cross-namespace, admin, egress lạ | PEP/probe evidence |
-| **Canary** | Mở lưu lượng hạn chế, quan sát connection reuse | SLO, error metrics, audit |
-| **Promotion** | Chỉ khi blocker cleared | Sign-off + evidence references |
-| **Post-release** | Drift/reachability regression, incident readiness | Monitor alert thresholds |
+| **Static** | Lint IaC/Compose/K8s and run policy checks | CI report + ruleset version |
+| **Deploy staging** | Apply candidate into authorized environment | Deployment revision / image digest |
+| **Observed inventory** | Capture listeners, Services/Ingresses, SGs, policies | Live runtime snapshot |
+| **Positive tests** | Verify valid flows, DNS/TLS/auth, and health | Test results + UTC timestamps |
+| **Negative tests** | Verify blocked Internet→DB, cross-namespace, admin, egress | PEP/probe evidence |
+| **Canary** | Admit limited live traffic; watch connection reuse | SLOs, error metrics, audits |
+| **Promotion** | Advance only when zero blockers remain | Sign-off + evidence links |
+| **Post-release** | Watch drift/reachability regressions and alerts | Monitoring alert thresholds |
 
-**Không bắt buộc mọi hệ có công cụ giống nhau**. Release gate mô tả kết quả cần xác minh, sau đó chọn tool theo Docker, Kubernetes, cloud và CNI thực tế.
+**Tools need not be identical across every stack.** Define required verification outcomes first, then pick scanners and probes fitting your Docker, Kubernetes, cloud, and CNI environment.
 
-## 17. Static preflight: kiểm tra IaC và manifests trước deploy
+## 17. Static Preflight: Auditing IaC and Manifests Before Deploy
 
-### 17.1. Các dấu hiệu cấu hình cần phát hiện tự động
+### 17.1. Config Anti-Patterns to Flag Automatically
 
-| Loại | Điều kiện phát hiện | Hành động |
+| Category | Detection Condition | Gate Action |
 |---|---|---|
-| **Docker publish** | `0.0.0.0`/`::` hoặc host IP ngoài allowlist trên port nhạy cảm | BLOCK hoặc yêu cầu phê duyệt public ingress |
-| **Docker publish-all** | `-P`/`--publish-all` ở release không được duyệt | BLOCK |
-| **Host network** | `network_mode: host` hoặc `hostNetwork: true` | BLOCK nếu không thuộc nhóm ngoại lệ |
-| **Privileged** | `privileged: true`, network capabilities quá rộng | BLOCK nếu thiếu lý do và owner |
-| **Docker socket** | Mount daemon socket vào Internet-facing container | BLOCK |
-| **Database expose** | DB/cache/admin host published port | BLOCK trừ use case được duyệt riêng |
-| **K8s Service** | `type: LoadBalancer`/`NodePort` mới, `externalIPs`, `hostPort` | Review/Block theo policy |
-| **Ingress/Gateway** | Public listener mới hoặc default route tới management | BLOCK |
-| **NetworkPolicy** | Không có ingress/egress isolation cần thiết | BLOCK nếu policy bắt buộc |
-| **Policy selectors** | Namespace/pod selector rộng hoặc không match thực tế | BLOCK hoặc INCONCLUSIVE cho tới khi xác minh |
-| **Egress** | Allow-all ngoài danh sách dịch vụ được phép | BLOCK/exception có hạn |
-| **IPv6** | Public IPv6 chưa được đưa vào bộ rule/test | BLOCK cho release dual-stack quan trọng |
-| **Mesh** | Workload nhạy cảm chạy ở chế độ permissive ngoài phê duyệt | BLOCK |
-| **IAM/RBAC** | Workload có quyền thay Service/NetworkPolicy không cần thiết | BLOCK |
-| **Secrets** | Token/API key hoặc private key xuất hiện trong manifest/log | BLOCK và xử lý secret theo quy trình |
+| **Docker publish** | `0.0.0.0`/`::` or unapproved host IP on sensitive port | BLOCK or require public ingress sign-off |
+| **Docker publish-all** | `-P` / `--publish-all` outside approved exceptions | BLOCK |
+| **Host network** | `network_mode: host` or `hostNetwork: true` | BLOCK absent approved exception |
+| **Privileged** | `privileged: true` or overly broad net capabilities | BLOCK lacking justification and owner |
+| **Docker socket** | Daemon socket mounted in Internet-facing container | BLOCK |
+| **Database exposure** | Host-published DB, cache, or admin port | BLOCK outside explicit approved cases |
+| **K8s Service** | New `LoadBalancer`/`NodePort`, `externalIPs`, `hostPort` | Review / BLOCK per policy |
+| **Ingress / Gateway** | Unlisted public listener or default route hitting admin | BLOCK |
+| **NetworkPolicy** | Missing ingress/egress isolation on governed apps | BLOCK when policy is mandatory |
+| **Policy selectors** | Over-broad or zero-matching namespace/Pod selectors | BLOCK or INCONCLUSIVE until verified |
+| **Egress** | Unlisted allow-all Internet egress outside baseline | BLOCK / time-bound exception |
+| **IPv6** | Public IPv6 omitted from rules/tests | BLOCK on critical dual-stack releases |
+| **Mesh** | Sensitive workload left in permissive mode unapproved | BLOCK |
+| **IAM / RBAC** | Workload able to edit Services/NetworkPolicies unnecessarily | BLOCK |
+| **Secrets** | Plaintext tokens, API keys, or private keys in manifests | BLOCK and rotate/remediate per policy |
 
-**“Image không có `EXPOSE`” không phải kiểm soát bảo mật.** Container process có thể mở cổng dù không khai metadata. Static checks phải kết hợp thực tế network deployment và runtime listener.
+**"Image omits `EXPOSE`" is never a security control.** Container processes open sockets regardless of metadata; pair static scans with live listener audits.
 
-### 17.2. Kiểm tra manifest đã render, không chỉ template
+### 17.2. Audit Rendered Manifests, Not Raw Templates
 
-Helm/Kustomize/Compose có **values, overlays, profiles và defaults** làm bản release khác tệp nguồn đơn lẻ. Kiểm tra nên chạy trên **manifest/rendered config thực dùng để deploy**.
+Helm, Kustomize, and Compose **values, overlays, profiles, and defaults** transform source templates heavily. Run gates against **final rendered deployment manifests**.
 
-Ví dụ các lệnh quan sát/chuẩn hóa trong **môi trường được cấp quyền**:
+Illustrative inspection commands in **authorized environments**:
 
 ```bash
-# Docker Compose: hiển thị cấu hình được Compose diễn giải.
+# Docker Compose: print resolved effective configuration.
 docker compose -f ./compose.release.yaml config
 
-# Kustomize: render YAML, không apply.
+# Kustomize: render YAML without applying.
 kubectl kustomize ./overlays/staging
 
-# Helm: render chart/values, không install.
+# Helm: render templates with values without installing.
 helm template release-demo ./chart \
   --namespace app \
   --values ./values.staging.yaml
 ```
 
-Lưu ý:
+Cautions:
 
-- Các lệnh có thể in **biến môi trường/secret values** nếu template chứa chúng. Chỉ chạy trong pipeline có bảo vệ, redact output và không đưa raw results lên public artifact.
-- `helm template` không xác nhận admission controller/CNI/cloud integrations thực thi.
-- `kubectl kustomize` chỉ render; không làm thay đổi cluster.
-- Pipeline phải ghi **config revision và hash** của artifact được kiểm tra, tránh thay manifest sau khi gate PASS.
+- Rendered output can expose **env vars or secrets** if templates inject them; run in secured pipelines, redact outputs, and keep raw renders private.
+- `helm template` cannot verify admission webhooks, CNI enforcement, or cloud side effects.
+- `kubectl kustomize` renders locally without mutating clusters.
+- Record **config revisions and hashes** of scanned artifacts so nothing swaps between gate PASS and deploy.
 
-### 17.3. Policy-as-code có thể tự động chặn sai lệch
+### 17.3. Automated Enforcement via Policy-as-Code
 
-Có thể dùng **OPA/Conftest, Gatekeeper, Kyverno hoặc CI lint custom** theo môi trường phù hợp. Chúng hỗ trợ chính sách như:
+Tools like **OPA/Conftest, Gatekeeper, Kyverno, or custom CI linters** enforce guardrails automatically:
 
-- Không cho `LoadBalancer` public trong namespace `data`.
-- Chỉ namespace `ingress` được khai báo internet-facing listener.
-- Không cho `hostNetwork` ngoại trừ DaemonSets thuộc owner được phê duyệt.
-- Bắt buộc chủ sở hữu và expiry cho network exceptions.
-- NetworkPolicy hoặc chính sách tương đương phải tồn tại cho workloads nhạy cảm.
-- Cấm egress toàn Internet mặc định nếu không thuộc allowlist.
+- Ban `type: LoadBalancer` in namespace `data`.
+- Allow Internet-facing listeners strictly in `ingress`.
+- Block `hostNetwork` outside approved DaemonSet owners.
+- Mandate owners and expirations on every network exception.
+- Mandate NetworkPolicies (or equivalents) on sensitive workloads.
+- Block default allow-all Internet egress absent allowlist approvals.
 
-**Admission PASS chỉ nói manifest phù hợp rule được viết.** Nếu policy engine thiếu rule, CNI không thực thi hoặc rule đã drift, hệ thống vẫn có thể lộ. Vì vậy cần quan sát runtime và test đường mạng.
+**Passing admission only checks declared rules.** Missing policies, unsupported CNIs, or runtime drift still leave systems exposed—always verify runtime and datapath enforcement.
 
-## 18. Bản kiểm tra NetworkPolicy hoàn chỉnh để học
+## 18. Complete NetworkPolicy Verification Walkthrough
 
-### 18.1. Giả định topology
+### 18.1. Topology Assumptions
 
-- Namespace `app` chứa Pod label `app: api`.
-- Namespace `ingress` chứa Pod label `app: ingress-gateway`.
-- Namespace `data` chứa Pod label `app: db`.
-- DNS Pods của cluster có thể thuộc namespace `kube-system` và label `k8s-app: kube-dns` **trong một số cụm**, nhưng điều này phải được xác minh.
-- API chỉ cần nhận TCP/8080 từ ingress gateway; outbound đến DB TCP/5432 và DNS UDP/TCP 53.
-- CNI thực thi NetworkPolicy chuẩn với những đường test trong lab.
+- Namespace `app` contains Pods labeled `app: api`.
+- Namespace `ingress` contains Pods labeled `app: ingress-gateway`.
+- Namespace `data` contains Pods labeled `app: db`.
+- Cluster DNS Pods reside in `kube-system` with label `k8s-app: kube-dns` **in some setups**, which must be verified live.
+- `api` only accepts TCP/8080 from `ingress-gateway`, and only calls DB TCP/5432 plus DNS UDP/TCP 53.
+- CNI enforces standard NetworkPolicy accurately across lab test paths.
 
-### 18.2. Mẫu NetworkPolicy
+### 18.2. NetworkPolicy Template
 
 ```yaml
-# Ví dụ cho lab, CHỈ áp khi namespaces/pod labels đã được kiểm chứng.
+# Lab example: apply ONLY after verifying live namespace/Pod labels.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -816,188 +816,188 @@ spec:
           port: 53
 ```
 
-### 18.3. Điều gì được và chưa được đảm bảo?
+### 18.3. What This Policy Covers—and What It Does Not
 
-Nếu các giả định đúng, policy nhằm:
+Assuming assumptions hold, this policy:
 
-- Chỉ cho **ingress gateway Pods đúng namespace và label** gọi API TCP/8080.
-- Cho API đi tới DB Pods đúng namespace/label trên TCP/5432.
-- Cho API gọi những DNS Pods đã chọn ở UDP/TCP 53.
-- Cô lập các ingress/egress không nằm trong allow rules **của policy này** theo ngữ nghĩa additive.
+- Permits strictly **matching ingress-gateway Pods in namespace `ingress`** to hit `api` TCP/8080.
+- Permits `api` outbound strictly to **matching DB Pods in `data`** on TCP/5432.
+- Permits `api` DNS queries to selected DNS Pods on UDP/TCP 53.
+- Isolates other ingress/egress flows **within this policy's additive scope**.
 
-Nhưng:
+Caveats:
 
-1. **Một NetworkPolicy khác** chọn cùng API Pods có thể **cho phép thêm** các flow khác.
-2. Traffic từ **node, hostNetwork, kubelet hoặc dịch vụ hạ tầng** có thể mang ngữ nghĩa đặc biệt tùy CNI.
-3. Nếu ingress source thực đến từ LB/node IP, selector Pods ingress có thể không match; cần kiểm tra đường thực.
-4. DNS Pods không mang label `k8s-app: kube-dns` hoặc dùng NodeLocal DNSCache sẽ cần rule khác.
-5. Nếu API cần secrets/cloud metadata/control plane, egress cần được thiết kế thêm, không dùng allow-all để chữa.
-6. NetworkPolicy không kiểm tra **HTTP method/path, DNS name hoặc DB user authorization**.
-7. Policy không trực tiếp bảo đảm DB chỉ chấp nhận APP; **DB ingress và những nguồn khác cũng cần kiểm soát**.
-8. Mọi namespace/pod labels phải được kiểm tra sau rollout; selector đúng cú pháp nhưng match **0 pod** có thể tạo outage.
+1. **Another NetworkPolicy** matching `api` Pods can **widen** allowed traffic additively.
+2. **Node, `hostNetwork`, kubelet, and control-plane traffic** follow CNI-specific rules.
+3. If ingress arrives from an external LB/node IP, gateway Pod selectors might fail to match—test the real path.
+4. Clusters with differently labeled DNS Pods or NodeLocal DNSCache need adjusted rules.
+5. Secrets, cloud metadata, or telemetry egress require explicit scoped rules—never fix with allow-all.
+6. NetworkPolicy checks neither **HTTP methods/paths, DNS domains, nor DB user grants**.
+7. This policy never guarantees `db` blocks other callers—**`db` needs its own ingress rules**.
+8. Always verify label matches post-deploy; syntactically valid selectors matching **zero Pods** cause silent outages.
 
-**Đừng copy policy này vào production mà không có ma trận traffic và smoke/negative tests**.
+**Never promote this manifest straight to production without a traffic matrix plus positive/negative tests.**
 
-## 19. Kiểm tra trạng thái runtime an toàn, chỉ đọc
+## 19. Safe Read-Only Runtime Inspection
 
-### 19.1. Docker/Compose
+### 19.1. Docker / Compose
 
 ```bash
-# Chạy trên host lab hoặc môi trường được phép. Chỉ đọc trạng thái.
+# Run on authorized lab hosts; strictly read-only.
 docker ps --format "table {{.Names}}\t{{.Ports}}\t{{.Networks}}"
 
-# Kiểm tra port publish và network mode một container cụ thể.
+# Inspect port bindings and network mode for a specific container.
 docker port CONTAINER_NAME
 docker inspect --format \
   '{{.HostConfig.NetworkMode}} {{json .HostConfig.PortBindings}}' \
   CONTAINER_NAME
 
-# Xem attached containers, network driver/subnet/gateway.
+# View attached containers, driver, subnet, and gateway.
 docker network inspect NETWORK_NAME
 
-# Khi sử dụng Compose, quan sát config đã render.
+# For Compose stacks, view resolved configuration.
 docker compose -f ./compose.release.yaml config
 ```
 
-Cần đối chiếu **mọi container instance**, nhất là instance cũ hoặc những container ngoài stack có tên gần giống. Không cần đọc `Config.Env` chứa secret để xác minh network exposure; hạn chế phạm vi thông tin.
+Check **every running container**, especially orphaned instances or similarly named containers. Skip dumping `Config.Env` secrets just to inspect network bindings.
 
 ### 19.2. Kubernetes
 
 ```bash
-# Các lệnh read-only trong namespace mà bạn có quyền.
+# Read-only checks within authorized namespaces.
 kubectl get pods -n app -o wide
 kubectl get services -n app -o wide
 kubectl get ingress -n app
 kubectl get networkpolicy -n app
 kubectl describe networkpolicy api-network-allow-required -n app
 
-# Đọc endpoints đã resolve cho Service:
+# View resolved Service endpoints:
 kubectl get endpointslices -n app \
   -l kubernetes.io/service-name=api
 
-# Xác minh quyền API đang dùng, không thử port-forward thực:
+# Check caller rights without opening a port-forward session:
 kubectl auth can-i create pods/portforward -n app
 ```
 
-Ngoài ra cần xem **Ingress/Gateway ở namespace liên quan**, network policies của source Pods, CNI capabilities, cloud LB/SG và admission policy.
+Also inspect **Ingress/Gateways across related namespaces**, peer egress/ingress policies, CNI features, cloud LBs/SGs, and admission webhooks.
 
-Không giả định output `kubectl describe` bằng chứng enforcement. Một policy được API server chấp nhận **không đồng nghĩa packet đã bị CNI chặn**.
+Never mistake `kubectl describe` output for runtime enforcement proof—**API acceptance never proves CNI packet dropping**.
 
-### 19.3. Host Linux và cloud
+### 19.3. Linux Host and Cloud
 
 ```bash
-# Read-only trên máy lab được cấp quyền.
+# Read-only checks on authorized lab machines.
 ip route
 ip -6 route
 ss -lnt
 ss -lnu
 
-# Nếu firewall backend phù hợp; cần quyền đọc rules.
+# Check active firewall backend with read permissions.
 sudo iptables -S
 sudo iptables -t nat -S
 sudo nft list ruleset
 ```
 
-Không chạy `iptables -F`, đổi `ip_forward`, stop Docker hoặc tắt firewall để chẩn đoán. Với cloud, kiểm tra SG/NSG/effective rules bằng công cụ/role đọc phù hợp; không mở `0.0.0.0/0` chỉ để xem app có “hết timeout” không.
+Never run `iptables -F`, toggle `ip_forward`, stop Docker, or drop firewalls to debug. Inspect cloud SGs/NSGs/effective routes read-only via proper roles—never open `0.0.0.0/0` temporarily "just to see if timeouts stop."
 
-### 19.4. Runtime snapshots có thể chứa dữ liệu nhạy cảm
+### 19.4. Runtime Snapshots Can Expose Sensitive Metadata
 
-Các lệnh inventory đôi khi in network aliases, internal IP, môi trường và metadata. Artifact evidence cần:
+Inventories reveal network aliases, internal IPs, environments, and host metadata. Handle evidence carefully:
 
-- Redact tokens, cookies, private keys, cloud account secrets.
-- Hạn chế access theo owner/reviewer.
-- Ghi version, UTC timestamp và scope của snapshot.
-- Tránh đưa toàn bộ `kubectl get secret -o yaml` hoặc `docker inspect` vào logs công khai.
+- Redact tokens, cookies, private keys, and cloud secrets.
+- Scope storage access strictly to owners and reviewers.
+- Record policy/code revisions, UTC timestamps, and test scopes.
+- Keep full `kubectl get secret -o yaml` or `docker inspect` dumps out of public logs.
 
-## 20. Kiểm thử động: positive path và negative path
+## 20. Dynamic Testing: Positive Paths and Negative Paths
 
-### 20.1. Phép thử phải xuất phát từ đúng vị trí
+### 20.1. Probe From the Real Source Location
 
-Một kết nối từ **cluster node** tới PodIP không thể thay thế kiểm thử từ **untrusted namespace Pod**. NetworkPolicy có thể xử lý node traffic khác pod traffic; cloud SG cũng thấy source IP khác khi NAT.
+Testing from a **cluster node** to a Pod IP cannot substitute for testing from an **untrusted namespace Pod**. NetworkPolicies treat node-originated traffic differently from Pod traffic, and cloud SGs observe different post-NAT source IPs.
 
-Nguồn test có thể gồm:
+Representative test sources:
 
-- Một **synthetic client trong namespace ingress** được phép.
-- Một **client trong untrusted namespace** bị cấm.
-- Một **client từ Internet/LAN test** qua public ingress.
-- **Managed admin** qua ZTNA/PAM.
-- **Monitoring collector** đúng service identity.
-- **Workload APP** cần DB/DNS/egress hợp lệ.
-- Một **client IPv6** hoặc UDP khi service có liên quan.
+- **Synthetic client inside the allowed `ingress` namespace**.
+- **Client inside a restricted untrusted namespace**.
+- **External Internet/LAN lab client** crossing public ingress.
+- **Managed admin** traversing ZTNA/PAM.
+- **Monitoring collector** holding its real service identity.
+- **Application workload** probing approved DB/DNS/egress.
+- **IPv6 or UDP client** where dual-stack or HTTP/3 applies.
 
-Phải có **authorization** để tạo probe client và kết nối đến các endpoint này; tránh dùng production secrets trong môi trường test.
+Ensure explicit **authorization** before running probe clients, keeping production secrets out of test harnesses.
 
-### 20.2. Kiểm tra kết nối đúng mục tiêu
+### 20.2. Testing Specific Target Paths
 
-Ở lab hoặc staging có quyền:
+In authorized labs or staging:
 
 ```bash
-# Chỉ kiểm tra đúng các endpoints lab đã được thiết lập.
+# Test strictly against pre-configured lab endpoints.
 curl --connect-timeout 3 --max-time 8 \
   --cacert ./lab-ca.pem \
   https://api.lab.example.test/health
 
-# Ví dụ kiểm tra một TCP listener cụ thể do nhóm sở hữu:
+# Probe an owned TCP listener directly in the lab:
 nc -vz -w 3 198.51.100.30 5432
 ```
 
-Hai lệnh không có nhiệm vụ như nhau:
+These commands test different layers:
 
-- `curl` qua HTTPS có thể xác minh **TLS hostname/CA** và kết quả HTTP.
-- `nc` kết nối TCP chỉ xác minh tầng transport/listener; **không chứng minh mTLS, DB auth hay quyền dữ liệu**.
-- Các hostname/IP ví dụ là dữ liệu minh họa, **không mặc định tồn tại**. Không chạy với hệ không thuộc quyền quản lý.
+- `curl` over HTTPS validates **TLS hostname/CA trust** plus HTTP handling.
+- `nc` tests L4 TCP connectivity **only**—proving nothing about mTLS, DB credentials, or data permissions.
+- Example hostnames/IPs above are purely illustrative; execute strictly against owned endpoints.
 
-### 20.3. Test deny cần bằng chứng ở điểm thực thi
+### 20.3. Negative Tests Require Enforcement-Point Evidence
 
-Một negative test tốt ghi:
+A rigorous negative test records:
 
 ```text
 Test ID: NEG-DB-001
 Source identity / namespace: untrusted/ns-b
-Source pod/node: synthetic-client-b (được cấp phép)
+Source pod/node: synthetic-client-b (authorized)
 Destination: db/data TCP/5432
 Expected: DENY NEW CONNECTION
 Observed: TCP timeout + CNI deny telemetry
-Destination health: PASS từ authorized API source
+Destination health: PASS from authorized API source
 Policy revision: policy-commit-abc123
 Timestamp: UTC
 Decision: PASS
 ```
 
-Nếu chỉ có **timeout** mà không biết đích đang healthy hoặc CNI có log, kết luận nên là **INCONCLUSIVE**, không phải PASS.
+If you observe only a **timeout** without confirming the target is healthy and the CNI/firewall logged a drop, classify the result **`INCONCLUSIVE`**, never `PASS`.
 
-### 20.4. Positive test cũng phải được phân lớp
+### 20.4. Layering Positive Tests Too
 
-Khi API→DB được phép:
+For permitted `API → DB` traffic, verify:
 
-1. Resolve được tên DB qua DNS phù hợp.
-2. Có route đến endpoint dự kiến.
-3. TCP connection thành công.
-4. TLS server được xác minh nếu policy yêu cầu.
-5. Database user có đúng quyền tối thiểu.
-6. Một user sai quyền bị DB từ chối dù network reachable.
-7. Logs/metrics được cập nhật.
-8. App vẫn đáp ứng SLO khi chính sách mới áp.
+1. Valid DNS resolution via approved resolver.
+2. Clean routing to target endpoint.
+3. Successful TCP handshake.
+4. Valid server TLS verification where mandated.
+5. Least-privilege database user permissions.
+6. Under-privileged DB user rejected despite network reachability.
+7. Updated logs and metrics.
+8. Application SLOs met under live policies.
 
-**Network allow = ứng dụng đang reachable**, không chứng minh application authorization luôn đúng.
+**Network reachability = transport open**, never automatic proof of proper application authorization.
 
-## 21. Bằng chứng, phân loại kết quả và điều kiện chặn
+## 21. Evidence, Verdict Classification, and Blocking Criteria
 
-### 21.1. Bốn trạng thái nên dùng
+### 21.1. Four Standard Verdicts
 
-| Trạng thái | Ý nghĩa | Có được promote? |
+| Status | Meaning | Eligible to Promote? |
 |---|---|---|
-| **PASS** | Rule và runtime đúng ý định; tests cần thiết có bằng chứng | Có thể, nếu không còn blocker khác |
-| **WARN** | Rủi ro chấp nhận được theo policy, có owner và action | Theo chính sách/approval |
-| **BLOCK** | Sai lệch nghiêm trọng, exposure hoặc test deny thất bại | Không |
-| **INCONCLUSIVE** | Thiếu bằng chứng, test environment hỏng hoặc không thể quy kết | Không tự coi là PASS; giữ lại để điều tra |
+| **PASS** | Config and runtime match intent; positive/negative tests proven | Yes, absent other blockers |
+| **WARN** | Policy-accepted low risk with owner and tracked remediation | Per policy / approval |
+| **BLOCK** | Critical drift, unintended exposure, or failed deny check | **No** |
+| **INCONCLUSIVE** | Missing proof, broken test environment, or ambiguous outcome | **Never treat as PASS**; hold and investigate |
 
-Một exception được duyệt **không tự biến một lỗ hổng thành “PASS không điều kiện”**. Nó cần owner, lý do, điều kiện bù, thời hạn và bằng chứng phê duyệt.
+An approved exception **never flips a vulnerability into an unconditional PASS**. Attach owner, justification, compensating controls, expiration date, and sign-off records.
 
-### 21.2. Chính sách phát hành mẫu
+### 21.2. Sample Release Policy Model
 
 ```yaml
-# PSEUDOCODE: không phải GitHub Actions/Kyverno/OPA config chạy trực tiếp.
+# PSEUDOCODE: NOT runnable GitHub Actions / Kyverno / OPA config.
 release_gate: container-network-v1
 required:
   - rendered_manifest_review
@@ -1031,9 +1031,9 @@ exception_policy:
   require_audit_link: true
 ```
 
-Cấu hình trên là **đặc tả mục tiêu**, không có tool nào tự hiểu các khóa này nếu chưa được tích hợp. Một CI pipeline thực phải mapping rule tới scanner, kube admission, cloud APIs, test harness và report formatter.
+This schema illustrates **target gate design** rather than native syntax for any CI product. Map every gate item to concrete scanners, admission engines, cloud checks, probe suites, and reporting formats.
 
-### 21.3. Release evidence record
+### 21.3. Sample Release Evidence Record
 
 ```json
 {
@@ -1059,30 +1059,30 @@ Cấu hình trên là **đặc tả mục tiêu**, không có tool nào tự hi�
 }
 ```
 
-Lưu ý: dù `failed_tests=0`, một required test là **INCONCLUSIVE**, nên **không tự động promote**. `candidate_digest` chỉ minh họa, không phải image digest hợp lệ.
+Notice: despite `failed_tests=0`, one mandatory test returned **`INCONCLUSIVE`**, preventing automatic promotion. `candidate_digest` is a placeholder only.
 
-### 21.4. Không để exception trở thành đường tắt vĩnh viễn
+### 21.4. Stop Exceptions from Becoming Permanent Shortcuts
 
-Một exception cần ít nhất: resource, lý do, owner, approver, mức rủi ro, kiểm soát bù, ngày hết hạn, nguồn telemetry và test xác minh. Exception cho public debug port không nên được chấp nhận chỉ vì “đã chạy staging lâu rồi”.
+Every exception requires: resource, rationale, owner, approver, risk tier, compensating controls, expiration date, telemetry feed, and re-test plan. Never wave through an open public debug port simply because "it ran in staging for months."
 
-## 22. Lab Python ngoại tuyến: chấm điểm một release candidate
+## 22. Offline Python Lab: Scoring a Release Candidate
 
-Lab chỉ xử lý **dữ liệu cố định trong bộ nhớ**, không đọc secrets, không mở socket, không gọi Kubernetes/Docker/cloud APIs và không chạy lệnh triển khai.
+This exercise processes **fixed in-memory Python objects only**—reading zero secrets, opening zero sockets, calling zero Kubernetes/Docker/cloud APIs, and running zero deployment commands.
 
-### 22.1. Chính sách giả định
+### 22.1. Hypothetical Gate Policy
 
-Một release candidate bị chặn nếu:
+A release candidate is blocked when:
 
-- Có published port không thuộc danh sách đã phê duyệt.
-- Có Docker daemon socket mount vào workload không tin cậy.
-- Dùng host network khi chưa được phê duyệt.
-- Workload thuộc nhóm nhạy cảm cần policy nhưng chưa có bằng chứng **policy thực thi**.
-- Một negative test bắt buộc FAIL hoặc INCONCLUSIVE.
-- Kiểm thử TLS identity bắt buộc không PASS.
+- Any published port falls outside the approved list.
+- A Docker daemon socket is mounted into an untrusted workload.
+- `hostNetwork` is active without explicit approval.
+- A sensitive workload lacks **verified policy enforcement**.
+- Any required negative test returns `FAIL` or `INCONCLUSIVE`.
+- Required TLS identity validation fails to `PASS`.
 
-Trong mô hình, mọi input đã được một bước thu thập có quyền cung cấp. Production cần **không tin các trường do container/client tự khai**.
+Inputs represent already-collected, verified observations; production gates must **never trust container-self-reported fields**.
 
-### 22.2. Python minh họa hoàn chỉnh
+### 22.2. Complete Illustrative Python Code
 
 ```python
 from dataclasses import dataclass
@@ -1218,7 +1218,7 @@ for candidate, expected_decision in cases:
     print(candidate.name, decision, ",".join(findings) or "NONE")
 ```
 
-### 22.3. Kết quả kỳ vọng
+### 22.3. Expected Output
 
 ```text
 edge PASS NONE
@@ -1228,389 +1228,389 @@ debug-api BLOCK DOCKER_SOCKET_EXPOSED,POLICY_ENFORCEMENT_NOT_VERIFIED,UNAPPROVED
 api-unverified BLOCK NEGATIVE_TEST_INCONCLUSIVE
 ```
 
-**Chỉ là quyết định trên input giả lập**, không phải chứng nhận thực tế một cluster an toàn. Ví dụ cố ý **đơn giản hóa**: có thể không cần NetworkPolicy chuẩn nếu dùng một cơ chế tương đương được chứng minh là enforce; logic ở đây bắt buộc `network_policy_enforced` theo policy lab.
+**This evaluates synthetic data only**, not live cluster security. It deliberately **simplifies** reality: an alternative proven isolation control might substitute for native NetworkPolicy, whereas the lab function requires `network_policy_enforced`.
 
-### 22.4. Bài tập mở rộng
+### 22.4. Extension Exercises
 
-1. Thay `approved` bằng tập các port được phê duyệt **theo environment**, không dùng allowlist production cho staging.
-2. Phân biệt `127.0.0.1`, `::1`, `0.0.0.0` và `::`; kiểm tra cả remote IPv6.
-3. Thêm protocol UDP, ví dụ QUIC/443 và DNS/53.
-4. Bắt buộc image digest và manifest digest đã ký/được phê duyệt.
-5. Thêm EGRESS wildcard detection và DNS allowlist.
-6. Thêm dữ liệu policy selector có match đúng Pods hay không.
-7. Thêm source zone để test `edge→db` deny nhưng `api→db` allow.
-8. Thêm tình huống **CNI không hỗ trợ NetworkPolicy** nhưng YAML tồn tại.
-9. Mô hình hóa kết quả WARN với exception owner/expiry/approver hợp lệ.
-10. Thêm kiểm tra `hostPort` và `type: LoadBalancer` trên Kubernetes.
-11. Thêm phiên rollout canary mà policy drift sau 5 phút; release bị giữ lại.
-12. Thêm condition service health và TLS mismatch để nhận biết firewall không phải lỗi duy nhất.
+1. Scope `approved` ports **per environment** rather than reusing production allowlists in staging.
+2. Differentiate `127.0.0.1`, `::1`, `0.0.0.0`, and `::`, checking IPv6 remote reachability.
+3. Support UDP rules such as QUIC/443 and DNS/53.
+4. Require signed/approved image digests and manifest digests.
+5. Flag egress wildcards and validate DNS allowlists.
+6. Track whether policy selectors matched live Pods (>0).
+7. Model source zones verifying `edge → db` deny alongside `api → db` allow.
+8. Simulate **YAML existing while CNI ignores NetworkPolicy**.
+9. Implement `WARN` decisions gated by owner, expiration, and approver metadata.
+10. Add Kubernetes `hostPort` and `type: LoadBalancer` checks.
+11. Model a canary where policy drifts 5 minutes in, halting promotion.
+12. Distinguish target service health and TLS failures from network firewall blocks.
 
-## 23. Rollout và regression sau release
+## 23. Post-Release Rollout and Regression Control
 
-### 23.1. Canary có mục đích gì?
+### 23.1. What Purpose Does Canary Serve?
 
-Static checks và staging tests không dự đoán toàn bộ traffic distribution. Canary giúp xác minh dưới một phần lưu lượng thật:
+Static checks and staging tests never capture 100% of real traffic shapes. Canary validates under bounded live traffic:
 
-- DNS/resolver, cache và connection pool hoạt động.
-- Backend health, p95/p99 latency, error rate trong SLO.
-- Policy không chặn traffic ít phổ biến: batch job, webhook, retry, gRPC stream.
-- Mesh mTLS không làm tăng handshake failures.
-- DNS/cert rotation/token refresh vẫn có kết nối cần thiết.
-- Metrics/logs không bị rớt do egress deny.
-- IPv6/HTTP3 và LB health check không bị bỏ qua.
-- Unexpected ingress/egress attempts không tăng sau deploy.
+- Real DNS/resolvers, caches, and connection pools work properly.
+- Backend health, p95/p99 latency, and error rates stay inside SLOs.
+- Rare background paths (batch jobs, webhooks, retries, gRPC streams) stay intact.
+- Mesh mTLS introduces no handshake spikes.
+- DNS, certificate rotation, and token refreshes stay reachable.
+- Telemetry (metrics/logs) flows without egress drops.
+- Dual-stack IPv6, HTTP/3, and LB health checks function properly.
+- Unapproved ingress/egress attempts do not spike post-deploy.
 
-### 23.2. Bước promote
+### 23.2. Promotion Sequence
 
-1. Lưu hash của manifests đã kiểm tra, image digest và policy revision.
-2. Canary chỉ một slice/replica/region thích hợp với khả năng rollback.
-3. Chạy positive tests và negative tests ở scope an toàn.
-4. Đối chiếu **flow matrix** và thực tế logs, route, API authorization.
-5. So số liệu với baseline trước rollout; xét alert thresholds theo SLO.
-6. Kiểm tra CNI policy enforcement/SG attachments/mesh và health trên các nodes mới.
-7. Khi đạt mọi required tests mới tăng lưu lượng/replicas.
-8. Lưu lại kết quả và revoke mọi temporary test exceptions.
+1. Record hashes of audited manifests, image digests, and policy revisions.
+2. Canary a small replica slice/region with ready rollback.
+3. Run scoped positive and negative verification checks.
+4. Reconcile **flow matrix** against live logs, routes, and app authorization.
+5. Compare metrics against pre-rollout baselines and SLO alert thresholds.
+6. Check CNI enforcement, SG bindings, mesh status, and node health across new nodes.
+7. Scale traffic/replicas only after all mandatory checks pass.
+8. Archive evidence records and revoke any temporary test exceptions.
 
-### 23.3. Sau khi promote vẫn phải giám sát
+### 23.3. Keep Monitoring After Promotion
 
-Release gate là **kiểm soát thời điểm**, không có nghĩa network đứng yên:
+A release gate is a **point-in-time checkpoint**, yet cluster networking shifts continuously:
 
-- Autoscaling tạo pods/nodes mới.
-- CNI/controller update có thể đổi datapath.
-- Cloud SG/Ingress/Service bị sửa thủ công.
-- Một image version sau mở thêm listener.
-- Failover sang DR region có rule khác.
-- DNS A/AAAA hoặc LB health checker source thay đổi.
-- Sidecar certificate hết hạn hoặc mesh policy không đồng bộ.
+- Autoscaling adds new Pods and nodes.
+- CNI/controller upgrades alter datapaths.
+- Manual hotfixes alter cloud SGs, Ingresses, or Services.
+- Subsequent app releases bind unexpected listeners.
+- DR failovers switch regions with mismatched rules.
+- DNS records or LB health-checker IPs rotate.
+- Sidecar certs expire or mesh policies drift out of sync.
 
-Có thể dùng **scheduled policy audit, synthetic reachability test và drift detection** sau deploy, nhưng chúng phải tiếp tục tuân thủ quyền truy cập và mức độ tác động được cho phép.
+Schedule **periodic policy audits, synthetic reachability probes, and drift detection** strictly within authorized privileges and safe load bounds.
 
-## 24. Troubleshooting khi gate thất bại
+## 24. Troubleshooting Failed Release Gates
 
-### 24.1. Phân loại lỗi theo triệu chứng
+### 24.1. Symptom-Based Triage
 
-| Triệu chứng | Khả năng cần kiểm | Không nên làm |
+| Symptom | Check First | Avoid Doing |
 |---|---|---|
-| Policy YAML hợp lệ nhưng traffic không bị deny | CNI support, selector match, other additive policies, hostNetwork | Tuyên bố PASS từ manifest |
-| Traffic hợp lệ bị timeout | Route, egress/ingress policy, Service endpoints, cloud SG, host firewall | Mở allow-all cho nhanh |
-| DNS fail sau egress deny | Resolver IP/Service, UDP/TCP, NodeLocal DNS, labels | Cho UDP/53 tới mọi Internet vĩnh viễn |
-| IPv4 PASS, IPv6 FAIL | IPv6 policy, listener, A/AAAA, route, ICMPv6 | Tắt IPv6 không có review |
-| HTTP 404 sau network change | Ingress Host/path/default route, backend routing | Đổi SG trước khi xem HTTP |
-| TLS mismatch | SNI/SAN, CA/truststore, certificate rotated | Dùng `curl -k` để nghiệm thu |
-| HTTP 401/403 | Authn/authz, gateway/mesh policy | Cho thêm network ports |
-| HTTP 502/503 | Backend health, targetPort, Service selectors, upstream TLS | Mở mọi NodePort |
-| NetPolicy denies LB health | LB source/Node path, CNI handling, probe design | Bỏ default deny trên toàn cluster |
-| Port xuất hiện ngoài manifest | Override, old container, hostPort, direct route, manual change | Chỉ sửa file nguồn và bỏ qua runtime |
-| Egress logs thiếu | Agent/collector bị chặn, sampling, logging disabled | Coi không có logs là không có traffic |
-| Long-lived sessions tiếp tục sau deny | Conntrack/LB/mTLS session behavior | Kết luận policy không áp dụng |
-| Một region bị lộ | Policy drift, alternate LB, IPv6, SG attachments | Chỉ test primary |
-| Pod crash loop sau hardening | DNS/secrets/API control traffic bị chặn, startup dependency | Vô hiệu hóa toàn bộ isolation |
+| Policy YAML valid yet traffic passes | CNI support, selector matches, additive allow rules, `hostNetwork` | Marking PASS from YAML alone |
+| Valid traffic times out | Routes, ingress/egress policies, Service endpoints, cloud SGs, host firewalls | Opening allow-all to bypass debugging |
+| DNS breaks post egress deny | Resolver IP/Service, UDP/TCP 53, NodeLocal DNS, labels, selectors | Opening UDP/53 to the whole Internet permanently |
+| IPv4 passes, IPv6 fails | IPv6 policies, listeners, AAAA/routes, ICMPv6 | Disabling IPv6 without architectural review |
+| HTTP 404 after network change | Ingress Host/path/default route, backend routing | Editing security groups before checking HTTP routing |
+| TLS mismatch | SNI/SANs, CA/truststore, cert rotation state | Using `curl -k` to pass gates |
+| HTTP 401 / 403 | AuthN/AuthZ, gateway/mesh identity policies | Opening extra network ports |
+| HTTP 502 / 503 | Backend health, `targetPort`, Service selectors, upstream TLS | Exposing NodePorts blindly |
+| NetworkPolicy drops LB health checks | LB source / node NAT paths, CNI rules, probe config | Removing default deny across the cluster |
+| Port missing from manifest | Overrides, stale containers, `hostPort`, direct routes, manual edits | Editing source YAML while ignoring live runtime |
+| Egress logs missing | Collector/agent blocked, sampling, disabled logging | Assuming zero logs equals zero traffic |
+| Long-lived streams outlive new deny | `conntrack`/LB/mTLS session state | Concluding the policy failed completely |
+| One region left exposed | Policy drift, alternate LBs, IPv6, SG attachments | Testing only the primary region |
+| CrashLoopBackOff post-hardening | Blocked DNS, secrets, or API startup dependencies | Ripping out all network isolation |
 
-### 24.2. Quy trình khoanh vùng
+### 24.2. Structured Triage Sequence
 
-1. Xác nhận **candidate revision, namespace/network, pod/node/container**, UTC timestamp.
-2. Phân biệt **DNS, route, network filtering, TLS, HTTP/app auth**.
-3. Kiểm tra process listener và Service endpoints.
-4. Kiểm tra NetworkPolicy selectors/policyTypes và những policies khác.
-5. Xem cloud SG/NACL/NSG, LB/NAT/host firewall.
-6. Dùng flow logs/CNI decisions/proxy/app logs tương quan.
-7. Positive test từ nguồn được phép để xác định hệ thống khỏe.
-8. Negative test từ nguồn bị cấm có chứng cứ.
-9. Sửa rule có scope nhỏ, rerun test và xem regression.
-10. Không cho promote nếu root cause chưa được giải thích ở đường rủi ro cao.
+1. Pinpoint **candidate revision, namespace/network, Pod/node/container**, and UTC time.
+2. Separate **DNS, routing, network filtering, TLS, and HTTP/app authorization**.
+3. Inspect live process listeners and Service endpoints.
+4. Audit NetworkPolicy selectors, `policyTypes`, and overlapping policies.
+5. Check cloud SGs/NACLs/NSGs, LBs, NATs, and host firewalls.
+6. Correlate flow logs, CNI verdicts, proxies, and app logs.
+7. Run a positive probe from an authorized source to verify target health.
+8. Run an evidenced negative probe from an unauthorized source.
+9. Fix the narrowest root cause, re-test, and check for regressions.
+10. Block promotion whenever root causes on critical boundaries stay unexplained.
 
-## 25. Runbook khi phát hiện exposure ngay trước phát hành
+## 25. Runbook When Pre-Release Exposure Is Discovered
 
-### Giai đoạn A — Đóng băng promotion và xác minh
+### Phase A — Freeze Promotion and Verify
 
-1. Tạm **dừng promote candidate**, không tự động rollback production nếu sự cố mới chỉ ở staging.
-2. Ghi release ID, service owner, container/pod ID, environment, exposed endpoint và policy revision.
-3. Xác minh exposure là **cấu hình dự kiến, runtime reachable hay truy cập trái phép đã xảy ra**.
-4. Thu thập manifests, Docker/Kubernetes/cloud inventory và audit logs dưới quyền được cấp.
-5. Kiểm tra source zones, IPv4/IPv6, UDP/TCP, route/LB/NAT, NodePort/port-forward/hostNetwork.
-6. Đối chiếu service health để không nhầm timeout với security deny.
+1. **Halt candidate promotion** immediately (do not roll back Production unnecessarily if exposure stays isolated to staging).
+2. Log release ID, service owner, container/Pod ID, environment, exposed endpoint, and policy revision.
+3. Determine whether exposure is **declared config, live runtime reachability, or already accessed unauthorized traffic**.
+4. Gather manifests, Docker/Kubernetes/cloud inventories, and audit logs under authorized access.
+5. Check source zones, IPv4/IPv6, UDP/TCP, routes/LBs/NAT, NodePort, `port-forward`, and `hostNetwork`.
+6. Check target health so timeouts aren't misread as working blocks.
 
-### Giai đoạn B — Sửa đúng lớp
+### Phase B — Fix the Right Layer
 
-7. Nếu là Docker host port không cần, gỡ mapping qua deploy có review; không chỉ đổi `EXPOSE`.
-8. Nếu Ingress/Service công khai sai, sửa đúng Service/Gateway/LoadBalancer và cloud policy.
-9. Nếu CNI không enforce, sửa nền tảng/network policy chứ không chỉ thêm YAML.
-10. Nếu có đường bypass management, cô lập admin listener/API/socket bằng network và identity controls.
-11. Nếu app bị compromise hoặc secret lộ, kích hoạt security incident và revoke credentials theo chính sách.
-12. Nếu egress bị chặn gây outage, bổ sung flow cụ thể từ inventory, không mở toàn Internet.
-13. Thử lại **đúng đường allow và deny**, làm rõ các trường hợp INCONCLUSIVE.
+7. Remove unneeded Docker host port mappings via reviewed deploy configs—never merely delete `EXPOSE`.
+8. Fix misconfigured Ingress/Service/LoadBalancer specs and cloud SG rules.
+9. Fix non-enforcing CNI platforms rather than stacking un-enforced YAML.
+10. Lock down exposed management APIs/sockets using network isolation and strong AuthN/AuthZ.
+11. If compromise or secret leaks occurred, trigger incident response and revoke affected credentials.
+12. If over-tight egress broke dependencies, add exact inventoried flows instead of opening all Internet access.
+13. Re-test **allow and deny paths**, resolving every `INCONCLUSIVE`.
 
-### Giai đoạn C — Quyết định release
+### Phase C — Release Decision
 
-14. Chạy full regression cho service dependencies (DNS, DB, telemetry, TLS, health).
-15. Rà network attachments và control-plane privileges.
-16. Ghi evidence tests, reviewer, exception (nếu có), expiry và action owner.
-17. Chỉ mở lại promotion khi gate được cấp quyền xác nhận **PASS**.
-18. Theo dõi canary, drift và rollback signal trong cửa sổ đã duyệt.
-19. Hậu kiểm nguyên nhân template/admission/test coverage thiếu và sửa guardrail để không lặp.
+14. Run full regression checks across dependencies (DNS, DB, telemetry, TLS, health).
+15. Re-audit network attachments and control-plane privileges.
+16. Record test evidence, reviewers, time-bound exceptions (if any), and action owners.
+17. Resume promotion strictly after authorized gate **PASS**.
+18. Monitor canary health, config drift, and rollback signals through the approved window.
+19. Postmortem template/admission/test gaps and patch CI guardrails so it cannot recur.
 
-**Không xóa logs hoặc thay firewall bừa bãi để làm dashboard hết báo đỏ.** Một gate hữu ích cần **tìm và loại đúng sai lệch**, không chỉ làm test ngừng phát hiện.
+**Never erase logs or loosen firewalls rashly just to turn dashboards green.** Gates exist to **catch and remove real drift**, not silence alerts.
 
-## 26. Ma trận nghiệm thu end-to-end
+## 26. End-to-End Acceptance Matrix
 
-| ID | Nguồn/đối tượng | Điều kiện hoặc phép thử | Kỳ vọng |
+| ID | Target / Source | Condition or Probe | Expected |
 |---|---|---|---|
-| T01 | Compose candidate | Rendered config khớp source of truth | PASS |
-| T02 | Docker published ports | Chỉ đúng host IP/port/protocol được duyệt | PASS |
-| T03 | Database | Không có public `ports`/hostPort/NodePort/direct route | PASS |
-| T04 | Docker `-P` | Không dùng ở release ngoài exception | PASS |
-| T05 | Docker socket | Không mount vào untrusted app | PASS |
-| T06 | Host mode | Không có `hostNetwork` không duyệt | PASS |
-| T07 | User-defined bridge | API chỉ tham gia networks cần thiết | PASS |
-| T08 | Cross-project bridge | Không tự giao tiếp trái trust zone | DENY |
-| T09 | Internal service | Không có host public publish | PASS |
-| T10 | Ingress public | Internet→edge TCP/443 | ALLOW + TLS hợp lệ |
-| T11 | Internet→DB | Kết nối mới TCP/5432 | DENY |
-| T12 | Internet→admin | Direct management API | DENY |
-| T13 | Edge→API | TCP/8080 đúng identity/namespace | ALLOW |
-| T14 | Untrusted ns→API | TCP/8080 | DENY có CNI evidence |
-| T15 | Edge→DB | TCP/5432 trực tiếp | DENY |
-| T16 | API→DB | TCP/5432 | ALLOW, DB auth riêng |
-| T17 | DB→API new | Kết nối mới không được duyệt | DENY |
-| T18 | APP→DNS | Approved resolver UDP/53 | ALLOW |
-| T19 | APP→DNS TCP | TCP/53 khi cần | ALLOW |
-| T20 | APP→arbitrary DNS | Unapproved resolver | DENY |
-| T21 | APP→secrets service | TCP/443 đúng đích và identity | ALLOW |
-| T22 | APP→unknown Internet | Egress ngoài baseline | DENY |
-| T23 | Monitoring→metrics | Scoped read-only | ALLOW |
-| T24 | Guest→metrics | Truy cập ngoài ý định | DENY |
-| T25 | Admin qua ZTNA | MFA/PAM/role đúng | ALLOW theo quyền |
-| T26 | Admin trực tiếp | Không qua PEP theo policy | DENY |
-| T27 | K8s NetworkPolicy | Selector chọn đúng API Pods | PASS |
-| T28 | CNI | Enforce deny trên đường pod-to-pod | PASS |
-| T29 | NetworkPolicy additive | Không có policy thứ hai mở source cấm | PASS |
-| T30 | Kubernetes NodePort | Không tồn tại đường public ngoài ý định | PASS |
-| T31 | HostPort/hostNetwork | Không bypass edge control | PASS |
-| T32 | Service VIP/Pod IP | Test cả hai đường theo topology | PASS |
-| T33 | Pod identity | mTLS source identity đúng | PASS |
-| T34 | Unauthorized service principal | API resource nhạy cảm | DENY |
-| T35 | TLS certificate | SAN/CA/validity/chain đúng | PASS |
-| T36 | Backend TLS | Verify upstream hostname, không trust-all | PASS |
-| T37 | IPv4 public | Chỉ approved ingress | PASS |
-| T38 | IPv6 public | Policy tương đương; không có `::/0` lạ | PASS |
-| T39 | QUIC/HTTP/3 | UDP/443 theo ingress policy nếu bật | PASS |
-| T40 | Cloud firewall | SG/NSG/firewall effective rules khớp | PASS |
-| T41 | Docker host firewall | Policy áp đúng NAT/FORWARD/backend | PASS |
-| T42 | Egress and NAT | Route/source IP đúng, không bypass | PASS |
-| T43 | Health checks | LB/kubelet có đường hợp lệ | PASS |
-| T44 | Long-lived streams | Không bị ngắt ngoài dự kiến | PASS |
-| T45 | HA/DR node | Security parity khi failover | PASS |
-| T46 | Secrets/CI artifacts | Không có token/private key trong report | PASS |
-| T47 | Audit trail | Principal, ticket, policy/image revision, UTC | PASS |
-| T48 | Negative test evidence | Listener khỏe, policy deny được xác nhận | PASS |
-| T49 | Canary | SLO/error/latency/telemetry ổn định | PASS |
-| T50 | Rollback | Có cơ chế quay lại scope an toàn | PASS |
+| T01 | Compose candidate | Rendered config matches source of truth | PASS |
+| T02 | Docker published ports | Match exact approved host IP/port/protocol | PASS |
+| T03 | Database | Zero public `ports`, `hostPort`, `NodePort`, or direct routes | PASS |
+| T04 | Docker `-P` | Absent in releases outside approved exceptions | PASS |
+| T05 | Docker socket | Never mounted into untrusted apps | PASS |
+| T06 | Host networking | Zero unapproved `hostNetwork` | PASS |
+| T07 | User-defined bridges | API joins strictly required networks | PASS |
+| T08 | Cross-project bridges | Isolated across distinct trust zones | DENY |
+| T09 | Internal services | Zero unintended host public publishing | PASS |
+| T10 | Public ingress | Internet→`edge` TCP/443 | ALLOW + valid TLS |
+| T11 | Internet→DB | New TCP/5432 connections | DENY |
+| T12 | Internet→admin | Direct management API access | DENY |
+| T13 | `edge`→`api` | TCP/8080 from exact identity/namespace | ALLOW |
+| T14 | Untrusted ns→`api` | TCP/8080 | DENY with CNI evidence |
+| T15 | `edge`→`db` | Direct TCP/5432 | DENY |
+| T16 | `api`→`db` | TCP/5432 | ALLOW + separate DB auth |
+| T17 | `db`→`api` new | Unsolicited reverse connection | DENY |
+| T18 | App→DNS | Approved resolver UDP/53 | ALLOW |
+| T19 | App→DNS TCP | TCP/53 where required | ALLOW |
+| T20 | App→rogue DNS | Unapproved resolver | DENY |
+| T21 | App→secrets service | TCP/443 to exact target and identity | ALLOW |
+| T22 | App→unlisted Internet | Out-of-baseline egress | DENY |
+| T23 | Monitoring→metrics | Scoped read-only scrape | ALLOW |
+| T24 | Guest→metrics | Unintended access | DENY |
+| T25 | Admin via ZTNA | Verified MFA/PAM/role | Scoped ALLOW |
+| T26 | Direct admin access | Bypassing policy enforcement point | DENY |
+| T27 | K8s NetworkPolicy | Selectors match real API Pods | PASS |
+| T28 | CNI dataplane | Enforces Pod-to-Pod denials | PASS |
+| T29 | Additive NetworkPolicies | No secondary policy reopens forbidden callers | PASS |
+| T30 | Kubernetes NodePort | Zero unintended external NodePort paths | PASS |
+| T31 | `hostPort` / `hostNetwork` | Cannot bypass edge gateways | PASS |
+| T32 | Service VIP vs. Pod IP | Both tested per topology | PASS |
+| T33 | Pod identity | Valid mTLS source identity verified | PASS |
+| T34 | Unauthorized service caller | Calls to sensitive API resources | DENY |
+| T35 | TLS certificates | SAN, CA, validity, and chain pass | PASS |
+| T36 | Backend TLS | Validates upstream hostnames without trust-all | PASS |
+| T37 | Public IPv4 | Strictly approved ingress | PASS |
+| T38 | Public IPv6 | Parity rules; zero unexpected `::/0` | PASS |
+| T39 | QUIC / HTTP/3 | UDP/443 matches ingress policy if enabled | PASS |
+| T40 | Cloud firewalls | Effective SG/NSG/firewall rules align | PASS |
+| T41 | Docker host firewall | Rules cover NAT/`FORWARD`/live backend | PASS |
+| T42 | Egress & NAT | Correct routes/egress IPs; zero bypass | PASS |
+| T43 | Health checks | LB/kubelet paths cleanly permitted | PASS |
+| T44 | Long-lived streams | Sustained connections unaffected unexpectedly | PASS |
+| T45 | HA / DR nodes | Security parity holds during failover | PASS |
+| T46 | Secrets / CI logs | Zero tokens/private keys leaked in reports | PASS |
+| T47 | Audit trail | Caller, ticket, policy/image revision, UTC recorded | PASS |
+| T48 | Negative test proof | Healthy listener + verified PEP drop | PASS |
+| T49 | Canary | Stable SLOs, error rates, latency, telemetry | PASS |
+| T50 | Rollback | Verified safe rollback plan | PASS |
 
-**Ma trận là mẫu; không yêu cầu mọi sản phẩm triển khai đủ 50 test nếu không liên quan.** Ví dụ workload chỉ IPv4 không cần tự tạo IPv6 listener để thử, nhưng phải **ghi rõ không áp dụng** và vẫn kiểm tra không có đường IPv6 bất ngờ.
+**This matrix is a template; skip inapplicable items transparently.** For example, an IPv4-only service need not invent an IPv6 server to test—just mark IPv6 **N/A** while verifying no accidental IPv6 listener or route exists.
 
-## 27. Các anti-pattern khi nghiệm thu mạng
+## 27. Anti-Patterns in Network Verification
 
-| Anti-pattern | Vấn đề | Cách sửa |
+| Anti-Pattern | Flaw | Correction |
 |---|---|---|
-| Chỉ chạy unit tests | Không đánh giá network enforcement | Có flow matrix + runtime/negative tests |
-| Chỉ grep `ports:` ở một YAML | Bỏ qua overrides, NodePort, hostNetwork và proxy routes | Review rendered manifests + runtime |
-| Chỉ nhìn Docker `EXPOSE` | Metadata không phải publish/firewall | Kiểm tra host mapping và listeners |
-| Chỉ nhìn Kubernetes `containerPort` | Không phản ánh app thực listen | Runtime listener inventory |
-| Một NetworkPolicy “default deny” là đủ | Additive policies và selector/CNI caveats | Xem effective policy + test deny |
-| Cho DNS egress tới mọi IP | Bypass approved resolver policy | Scoped DNS + app health |
-| Mở `0.0.0.0/0` để sửa timeout | Tạo exposure và exfil paths | Troubleshoot theo từng lớp |
-| Không test NodePort/hostPort | Đường vòng bỏ qua WAF/Ingress | Inventory và negative tests |
-| Chỉ kiểm tra TCP/IPv4 | Bỏ qua UDP/HTTP3 và IPv6 | Protocol/IP-family test matrix |
-| Dùng `curl -k` làm TLS PASS | Bỏ xác minh danh tính server | CA+hostname verification |
-| Dùng cùng namespace làm authorization | Namespace không tự cách ly network | CNI policy + service auth |
-| Metrics dùng admin token | Mở rộng đặc quyền monitoring | Read-only identity và endpoint |
-| Dựa vào `X-Forwarded-For` chưa tin | Header spoofing | Trusted proxy chain, authorization riêng |
-| Timeout = deny PASS | Endpoint có thể down | Positive listener check + PEP evidence |
-| Flow-log ACCEPT = API auth PASS | L3/L4 khác L7 | Check user/service role |
-| Quên DNS trong egress deny | Pod không resolve/start được | Allow resolver đúng |
-| Chỉ test staging primary | Production/DR/HA có đường khác | Canary + parity tests |
-| Không ghi revision/digest | Không biết bản được test có phải bản deploy | Immutable evidence links |
-| Exception không hết hạn | Cổng debug tồn tại mãi | Owner/expiry/compensating controls |
-| Rollback chỉ là revert Git | Runtime/conntrack/secrets có thể còn sai | Tested operational rollback |
-| Không thu log CNI/firewall | Không chứng minh isolation | Telemetry coverage/retention |
-| Dùng test client ở node thay pod bị cấm | Sai source context | Test từ đúng identity/namespace |
-| Tắt CNI/firewall để làm app chạy | Xóa security boundary | Fix narrow allow rule |
-| Đóng gate khi WARN bất kể severity | Risk bypass không được phê duyệt | Policy-based release authority |
+| Running unit tests only | Ignores live network enforcement | Add flow matrix + runtime/negative tests |
+| Grepping `ports:` in one YAML | Misses overrides, NodePorts, `hostNetwork`, proxies | Inspect rendered manifests + runtime |
+| Relying on Docker `EXPOSE` | Metadata neither publishes nor blocks traffic | Check host mappings and live sockets |
+| Relying on Kubernetes `containerPort` | Does not reflect actual bound processes | Capture live listener inventory |
+| Assuming one `default-deny` NetworkPolicy suffices | Additive policies and CNI/selector gaps undo it | Audit effective union + run deny tests |
+| Opening DNS egress to all IPs | Bypasses resolver governance | Scope DNS narrowly + verify app health |
+| Opening `0.0.0.0/0` for timeouts | Creates exposure and exfiltration paths | Troubleshoot layer by layer |
+| Skipping NodePort / `hostPort` tests | Leaves WAF/Ingress bypass routes open | Inventory and probe negatively |
+| Testing TCP/IPv4 only | Misses UDP/HTTP3 and IPv6 | Build protocol/IP-family test matrix |
+| Passing TLS via `curl -k` | Skips server authentication | Validate CA chains and hostnames |
+| Using shared namespaces as authZ | Namespaces never isolate traffic | Enforce CNI policy + app authorization |
+| Scraping metrics with admin tokens | Over-privileges monitoring collectors | Issue scoped read-only endpoints/tokens |
+| Trusting client `X-Forwarded-For` blindly | Enables IP spoofing | Require trusted proxy chains + strong authZ |
+| Timeout = DENY PASS | Endpoint may simply be crashed | Verify listener health + PEP drop logs |
+| Flow log ACCEPT = API auth PASS | L3/L4 differs from L7 authorization | Test user/service role denials too |
+| Forgetting DNS under egress deny | Pods stall on lookup/startup | Allow approved DNS explicitly |
+| Testing primary staging only | Prod/DR/HA topologies differ | Run canary + DR parity tests |
+| Omitting image digest / policy revisions | Unclear whether tested artifact matches deploy | Link immutable digests and commits |
+| Permanent non-expiring exceptions | Temporary debug holes linger forever | Enforce owner, expiry, and compensating controls |
+| Treating rollback as `git revert` only | Leaves stale runtime, `conntrack`, or secrets behind | Test end-to-end operational rollback |
+| Skipping CNI/firewall telemetry | Cannot prove isolation under load/audit | Verify telemetry capture and retention |
+| Probing from nodes instead of restricted Pods | Tests wrong source context | Probe from real source identity/namespace |
+| Disabling CNIs/firewalls to unblock apps | Strips security boundaries | Add narrow scoped allow rules instead |
+| Rubber-stamping WARNs regardless of risk | Unapproved risk bypass | Enforce risk-tiered release authority |
 
-## 28. Câu hỏi ôn tập và đáp án
+## 28. Review Questions and Answers
 
-**Câu 1 — Docker EXPOSE.** Image có `EXPOSE 8080`, nhưng không có `-p`. Có thể khẳng định host đã public TCP/8080 chưa?
+**Q1 — Docker `EXPOSE`.** An image sets `EXPOSE 8080` with no `-p`. Is TCP/8080 guaranteed public on the host?
 
-**Đáp án:** Không. `EXPOSE` chỉ là metadata. Tuy nhiên container peers cùng network hoặc direct route có thể reach listener, nên cần review network attachments.
+**Answer:** No. `EXPOSE` is metadata only. Still audit network attachments, since bridge peers or direct routes can reach listening sockets.
 
-**Câu 2 — Port publish.** Compose có `ports: ["8080:80"]` và developer chỉ thử `localhost:8080`. Còn phải kiểm tra gì?
+**Q2 — Port publishing.** Compose declares `ports: ["8080:80"]` and the developer only tested `localhost:8080`. What remains unchecked?
 
-**Đáp án:** Host binding mặc định, interface LAN/public, cloud/host firewall, IPv6/other mappings, external reachability có quyền và app auth.
+**Answer:** Default host interface binding (`0.0.0.0` vs. `127.0.0.1`), LAN/public NICs, cloud/host firewalls, IPv6/other mappings, external reachability, and app auth.
 
-**Câu 3 — Database.** DB không có Service type LoadBalancer, nhưng có NodePort do chart khác tạo. Gate có PASS không?
+**Q3 — Database.** A DB has no `LoadBalancer` Service, yet another Helm chart adds a `NodePort`. Should the gate PASS?
 
-**Đáp án:** Chưa. Cần xem NodePort, routes/firewall và đường public/private. Nếu tạo đường vào trái policy, phải BLOCK.
+**Answer:** No. Inspect the `NodePort`, routes/firewalls, and public/private exposure; BLOCK if it violates policy.
 
-**Câu 4 — NetworkPolicy.** YAML default deny có mặt và `kubectl get networkpolicy` trả về đúng tên. Đủ chứng minh isolation không?
+**Q4 — NetworkPolicy.** Default-deny YAML exists and `kubectl get networkpolicy` lists it. Does that prove isolation?
 
-**Đáp án:** Không. Phải kiểm tra pod selector, policies khác theo additive semantics, CNI enforcement và negative tests.
+**Answer:** No. Verify Pod selectors, overlapping additive policies, active CNI enforcement, and negative reachability probes.
 
-**Câu 5 — Namespace selector.** Hai phần tử riêng `podSelector` và `namespaceSelector` trong `from` có giống khi đặt cả hai trong cùng một phần tử không?
+**Q5 — Namespace selectors.** Does splitting `podSelector` and `namespaceSelector` into two `from` list items behave identically to putting both in one item?
 
-**Đáp án:** Không. Hai phần tử riêng thường mang nghĩa OR, còn hai selectors trong một phần tử kết hợp điều kiện; tách sai có thể mở rộng nguồn.
+**Answer:** No. Two separate items act as **OR**, whereas combining both in one item intersects conditions (**AND**)—splitting widens callers unintentionally.
 
-**Câu 6 — DNS.** Sau khi bật egress default deny, API không resolve được Service name. Nên mở Internet TCP/443 hay làm gì?
+**Q6 — DNS.** After turning on default-deny egress, the API cannot resolve Service names. Open Internet TCP/443 or do what?
 
-**Đáp án:** Kiểm tra approved resolver, DNS UDP/TCP 53, CNI handling của Service/NodeLocal DNS, policy selectors và logs; không mở egress Internet bừa bãi.
+**Answer:** Check approved resolvers, UDP/TCP 53, CNI handling of Service/NodeLocal DNS, selectors, and flow logs—never open broad Internet egress.
 
-**Câu 7 — Same bridge.** Container không có published port nhưng có process nghe TCP/9000. Peer cùng bridge có gọi được không?
+**Q7 — Same bridge.** A container publishes zero ports yet listens on TCP/9000. Can a peer on the same bridge connect?
 
-**Đáp án:** Có thể, nếu không có network policy/firewall ngăn. `EXPOSE`/`expose` không giới hạn các ports khác.
+**Answer:** Yes, unless another firewall/policy blocks it. Neither Dockerfile `EXPOSE` nor Compose `expose` blocks ports.
 
-**Câu 8 — Trust boundary.** Một API có hai mạng `front` và `data`. Vì sao app compromise vẫn nguy hiểm cho DB?
+**Q8 — Trust boundaries.** An API attaches both `front` and `data` bridges. Why does an app breach still endanger the DB?
 
-**Đáp án:** API đã có đường mạng hợp lệ sang data zone. Cần DB authentication, scoped role, runtime hardening và monitoring; bridge separation không thay authorization.
+**Answer:** The API already holds valid L3/L4 access into `data`. Rely on DB auth, narrow roles, runtime hardening, and monitoring—bridge separation never replaces authorization.
 
-**Câu 9 — mTLS.** API đã dùng mTLS. Có cần NetworkPolicy nữa?
+**Q9 — mTLS.** The API already uses mTLS. Is NetworkPolicy still needed?
 
-**Đáp án:** Tùy threat model nhưng thường nên phối hợp để giảm reachability/lateral movement. mTLS xác minh peer, NetworkPolicy giảm đường kết nối.
+**Answer:** Generally yes, per threat model, to shrink network reachability and lateral movement: mTLS authenticates peers while NetworkPolicy cuts connectivity paths.
 
-**Câu 10 — Kết nối TCP.** `nc -vz` thành công tới DB có chứng minh service account đủ quyền đọc dữ liệu không?
+**Q10 — TCP check.** `nc -vz` succeeds to the DB. Does that prove the service account can query tables?
 
-**Đáp án:** Không. Nó chỉ kiểm tra transport. DB authentication và quyền bảng/record cần kiểm riêng.
+**Answer:** No. It verifies L4 TCP reachability only; test DB authentication and schema/table grants separately.
 
-**Câu 11 — TLS.** `curl --insecure` trả HTTP 200. Có tính TLS validation PASS không?
+**Q11 — TLS.** `curl --insecure` returns HTTP 200. Does TLS validation PASS?
 
-**Đáp án:** Không. Cần xác minh CA chain và hostname với truststore/CA phù hợp.
+**Answer:** No. Test valid CA chains and hostname matching against proper truststores.
 
-**Câu 12 — Host network.** Pod dùng `hostNetwork: true` và không có `hostPort`. Có thể khẳng định không ảnh hưởng host listener không?
+**Q12 — Host network.** A Pod sets `hostNetwork: true` with no `hostPort`. Is host networking guaranteed unaffected?
 
-**Đáp án:** Không. Container có thể dùng host network namespace; kiểm tra process binding, node firewall và chính sách ngoại lệ.
+**Answer:** No. The container shares the host's network namespace—audit socket bindings, node firewalls, and approved exceptions.
 
-**Câu 13 — Inconclusive.** Negative test timeout nhưng service ở đích cũng crash. Đánh giá gì?
+**Q13 — Inconclusive.** A negative probe timed out, yet the destination service was simultaneously crashed. What verdict applies?
 
-**Đáp án:** INCONCLUSIVE. Không có bằng chứng PEP deny; sửa health rồi thử lại từ nguồn được phép và bị cấm.
+**Answer:** `INCONCLUSIVE`. There is no proof a policy blocked the flow; fix target health and re-test both permitted and denied paths.
 
-**Câu 14 — Egress.** NetworkPolicy chỉ allow DB và DNS, nhưng app còn cần secrets endpoint. Lỗi nào xuất hiện?
+**Q14 — Egress.** NetworkPolicy permits only DB and DNS, yet the app also calls a secrets endpoint. What breaks?
 
-**Đáp án:** Startup/token refresh/config fetch có thể fail. Gate phải kiểm dependency và bổ sung allow scoped theo đích phù hợp.
+**Answer:** Startup, token refresh, or secret/config loading fails. Map all dependencies and add narrow scoped egress allows.
 
-**Câu 15 — IPv6.** IPv4 đã deny Internet→DB nhưng pod/node có IPv6 route mới. Chỉ test IPv4 đủ không?
+**Q15 — IPv6.** IPv4 blocks `Internet → DB`, yet nodes/Pods gained an IPv6 route. Is IPv4 testing enough?
 
-**Đáp án:** Không. Phải rà IPv6 firewall, listener, route và kiểm thử nguồn tương ứng.
+**Answer:** No. Audit IPv6 firewalls, listeners, routes, and run IPv6 probes.
 
-**Câu 16 — HTTP/3.** Edge hỗ trợ QUIC/UDP 443; test TCP/443 đạt. Đã đủ chưa?
+**Q16 — HTTP/3.** The edge serves QUIC/UDP 443 and TCP/443 passed tests. Complete?
 
-**Đáp án:** Không. UDP/443 có listener/path và policy riêng, cần test nếu nằm trong phạm vi phát hành.
+**Answer:** No. UDP/443 traverses separate listeners, paths, and firewall policies that require dedicated testing.
 
-**Câu 17 — NodePort và WAF.** Client bypass WAF và vào Service qua NodePort. Sửa thế nào?
+**Q17 — NodePort vs. WAF.** Clients bypass the WAF by hitting the Service `NodePort`. How do you fix it?
 
-**Đáp án:** Giới hạn node/NodePort reachability, LB/cloud SG và cấu hình Service phù hợp; đảm bảo chỉ ingress đã duyệt đến backend, không dựa vào WAF một mình.
+**Answer:** Restrict node/`NodePort` reachability via cloud SGs/firewalls and fix Service definitions so only approved ingress reaches backends rather than relying solely on the WAF.
 
-**Câu 18 — Egress firewall logs.** Không thấy log denied trong SIEM. Có chắc mọi flow bị cấm không tồn tại?
+**Q18 — Egress firewall logs.** Zero denied events appear in the SIEM. Does that prove zero unauthorized outbound attempts occurred?
 
-**Đáp án:** Không. Logging có thể bị disable, sampled, agent egress bị chặn hoặc traffic qua đường khác. Cần telemetry coverage.
+**Answer:** No. Logging may be off, sampled, blocked at egress, or bypassed via alternate routes—verify telemetry coverage first.
 
-**Câu 19 — Kubernetes policy additive.** Một default deny chọn pod API, nhưng policy khác cho egress toàn bộ. Kết quả?
+**Q19 — Additive Kubernetes policies.** One policy applies default-deny to API Pods while a second policy permits all egress. Result?
 
-**Đáp án:** Egress có thể được mở rộng vì standard NetworkPolicy allow rules cộng dồn. Phải kiểm tra tập policy hiệu lực, không chỉ một YAML.
+**Answer:** All egress stays allowed under additive union semantics. Audit the complete set of matching policies, never one YAML in isolation.
 
-**Câu 20 — Docker socket.** Web container có `/var/run/docker.sock` để đọc danh sách container. Có nên release trực tiếp?
+**Q20 — Docker socket.** A web container mounts `/var/run/docker.sock` just to list containers. Safe to release?
 
-**Đáp án:** Không nếu không có kiến trúc kiểm soát đặc biệt; daemon access nhạy cảm. Cần broker read-only hoặc phương án monitoring ít đặc quyền thay vì mount raw socket vào Internet-facing app.
+**Answer:** Not without dedicated controls—daemon access carries severe host risk. Replace with least-privilege telemetry or a strictly scoped read-only broker instead of raw sockets in public apps.
 
-**Câu 21 — Cloud SG.** SG inbound deny đúng nhưng một L7 proxy tạo backend connection riêng. Cần kiểm tra nguồn nào?
+**Q21 — Cloud SGs.** Cloud SGs filter inbound properly, yet an L7 proxy opens new connections to the backend. Which source should backend rules check?
 
-**Đáp án:** Source IP/identity thực mà backend thấy từ proxy/LB, chứ không chỉ IP người dùng. Review cả hai connections và application headers.
+**Answer:** The proxy/LB's real backend IP/identity rather than end-user IPs alone, inspecting both proxy hops and forwarded headers carefully.
 
-**Câu 22 — Runtime drift.** Git không khai public port, nhưng `docker port` có mapping mới. Gate đánh giá gì?
+**Q22 — Runtime drift.** Git declares no public ports, yet `docker port` reveals a new mapping. Gate verdict?
 
-**Đáp án:** BLOCK hoặc điều tra ngay theo severity; observed state không khớp declared. Không promote cho đến khi biết nguồn thay đổi và khắc phục/test lại.
+**Answer:** BLOCK or investigate immediately per severity—observed state contradicts declared config. Hold promotion until root cause is fixed and re-tested.
 
-**Câu 23 — Release artifact.** Tại sao cần image digest và manifest revision trong report?
+**Q23 — Release artifact binding.** Why record exact image digests and manifest revisions in gate reports?
 
-**Đáp án:** Để chứng minh bản đã qua kiểm tra là bản được triển khai, hỗ trợ rollback và audit, tránh “test bản A, deploy bản B”.
+**Answer:** Proves the deployed artifact matches the tested artifact, supporting audits and rollbacks without "test A, deploy B" drift.
 
-**Câu 24 — Egress SSRF.** Chặn RFC1918 nhưng ứng dụng URL fetcher còn gọi được metadata/link-local. Đã đủ an toàn chưa?
+**Q24 — Egress SSRF.** Blocking RFC1918 still lets an app's URL fetcher reach link-local cloud metadata. Secure yet?
 
-**Đáp án:** Chưa. Còn link-local, IPv6, DNS rebinding, redirects và provider-specific metadata paths; cần allowlist đích và controls nhiều lớp.
+**Answer:** No. Guard link-local, IPv6, DNS rebinding, redirects, and cloud-specific metadata paths via destination allowlists and layered controls.
 
-**Câu 25 — Canary.** Static và staging PASS, nhưng canary làm p95 latency tăng mạnh và DNS errors. Có nên promote tiếp không?
+**Q25 — Canary.** Static checks and staging passed, yet canary spikes p95 latency and DNS errors. Promote anyway?
 
-**Đáp án:** Không. Dừng promotion, xác định egress/DNS/route/telemetry issues và rollback scoped nếu cần.
+**Answer:** No. Pause promotion, triage egress/DNS/routing/telemetry issues, and run scoped rollback if warranted.
 
-**Câu 26 — Exception.** Một namespace tạm cần egress rộng trong hai ngày để migration. Có thể chấp nhận không?
+**Q26 — Temporary exception.** A namespace needs wide egress for two days during migration. Acceptable?
 
-**Đáp án:** Chỉ theo chính sách với owner, approver, phạm vi, expiry, audit, compensating controls và test; không tự đánh PASS vô điều kiện.
+**Answer:** Only under formal exception policy with owner, approver, tight scope, expiry, audit trail, compensating controls, and follow-up test—never mark an unconditional PASS.
 
-**Câu 27 — Cross-tenant.** Negative test từ một pod trong cùng namespace thành công tới backend của tenant khác. Vì sao rủi ro?
+**Q27 — Cross-tenant.** A negative test from another Pod inside the same namespace reaches Tenant B's backend. Why is that critical?
 
-**Đáp án:** Namespace không phải network isolation. Nếu policy yêu cầu tách tenant, đây là sai lệch nghiêm trọng; cần sửa topology/CNI policy và app authorization.
+**Answer:** Namespaces do not isolate networks. Where tenant isolation is mandated, fix CNI policies/topology and application authorization immediately.
 
-**Câu 28 — Sau release.** Vì sao vẫn cần giám sát network drift khi gate đã PASS?
+**Q28 — Post-release drift.** Why monitor network drift after a gate passes?
 
-**Đáp án:** Autoscale, LB/SG changes, CNI updates, image changes, failover và manual ops có thể thay effective networking; gate tại thời điểm release không bất biến mãi.
+**Answer:** Autoscaling, SG/LB hotfixes, CNI upgrades, app updates, DR failovers, and manual actions continuously shift live networking beyond release-day state.
 
-## 29. Checklist trước khi cho phép phát hành
+## 29. Pre-Release Gate Checklist
 
-- [ ] Đã có release ID, image digest, manifest/policy revision và owner.
-- [ ] Đã vẽ topology/tier và ma trận allow/deny theo source/destination/protocol/port.
-- [ ] Mọi public listener và domain đều có business justification/approval.
-- [ ] Docker `ports`/`-P`, host IP binding, IPv4/IPv6 và UDP mappings được kiểm kê.
-- [ ] Dockerfile `EXPOSE`/Compose `expose` không bị nhầm là host publish hoặc firewall.
-- [ ] Không có DB, cache, metrics, debug, admin port public trái policy.
-- [ ] Network mode `host`/`macvlan`/`ipvlan`/`overlay` có review nếu sử dụng.
-- [ ] Không mount raw Docker daemon socket vào workload không tin cậy.
-- [ ] Workloads không có `privileged`/network capabilities ngoài exception được duyệt.
-- [ ] Các bridges/networks được phân theo trust zones; multi-network workloads được đánh giá.
-- [ ] Kubernetes `Service` types, `NodePort`, `LoadBalancer`, `hostPort` và `externalIPs` được review.
-- [ ] Ingress/Gateway có TLS, Host/SNI/authority routing và default-deny đúng.
-- [ ] Namespace/Pod selectors và labels của NetworkPolicy match đúng runtime.
-- [ ] CNI được xác nhận thực thi policy trên datapath yêu cầu.
-- [ ] NetworkPolicy additive rules không tạo implicit allow ngoài dự kiến.
-- [ ] Host/node traffic, hostNetwork, sidecars và CNI special cases được xét.
-- [ ] DNS UDP/TCP 53, NodeLocal DNS hoặc resolver thực tế có egress đúng.
-- [ ] Egress Internet, cloud APIs, secrets, package registry và telemetry theo baseline tối thiểu.
-- [ ] SSRF/metadata/loopback/private endpoint paths có ranh giới phù hợp.
-- [ ] IPv4/IPv6 cùng có kiểm soát và negative tests theo route đang dùng.
-- [ ] TCP/UDP/HTTP3 policies được kiểm tra theo protocol dịch vụ hỗ trợ.
-- [ ] Host/cloud firewall và Docker/CNI NAT/routing được xem cùng nhau.
-- [ ] mTLS/TLS chain, hostname/SAN, EKU, client identity và cert expiry được xác minh.
-- [ ] App authentication/authorization vẫn hoạt động khi network allow.
-- [ ] CI review sử dụng rendered manifests/config cuối, không chỉ một source template.
-- [ ] Desired config và observed runtime đều được lưu bằng chứng có revision/time.
-- [ ] Positive tests từ đúng nguồn được phép đều PASS.
-- [ ] Negative tests từ đúng nguồn bị cấm có PEP/flow evidence, không chỉ timeout.
-- [ ] Health, monitoring, DNS, token refresh, connection pools và SLO đều PASS.
-- [ ] Canary/progressive rollout và rollback plan đã được thẩm định.
-- [ ] Không còn critical findings; INCONCLUSIVE ở boundary nhạy cảm đã được giải quyết.
-- [ ] Mọi exception có owner/approver/expiry/compensating controls.
-- [ ] Bằng chứng không chứa secrets/private keys/tokens.
-- [ ] Có giám sát drift và runbook khi exposure xuất hiện sau deploy.
-- [ ] Người phê duyệt release xem đúng candidate digest và trạng thái gate.
+- [ ] Recorded release ID, immutable image digest, manifest/policy revisions, and owners.
+- [ ] Mapped topology tiers and full allow/deny matrix by source, destination, protocol, and port.
+- [ ] Documented business justification and approval for every public listener and domain.
+- [ ] Inventoried Docker `ports`/`-P`, host IP bindings, IPv4/IPv6, and UDP mappings.
+- [ ] Confirmed Dockerfile `EXPOSE` and Compose `expose` are not mistaken for publishing or firewalls.
+- [ ] Confirmed zero unapproved public DB, cache, metrics, debug, or admin ports.
+- [ ] Reviewed any `host`, `macvlan`, `ipvlan`, or `overlay` network drivers carefully.
+- [ ] Verified zero raw Docker daemon socket mounts into untrusted workloads.
+- [ ] Verified zero unapproved `privileged` flags or excessive network capabilities.
+- [ ] Segregated bridges/networks by trust zone and audited multi-homed containers.
+- [ ] Audited Kubernetes `Service` types, `NodePort`, `LoadBalancer`, `hostPort`, and `externalIPs`.
+- [ ] Verified Ingress/Gateway TLS, Host/SNI/`:authority` routing, and default catch-all denial.
+- [ ] Verified NetworkPolicy namespace/Pod selectors match live runtime labels (>0 targets).
+- [ ] Confirmed CNI actively enforces NetworkPolicies along target datapaths.
+- [ ] Audited overlapping additive NetworkPolicies for unintended allow unions.
+- [ ] Evaluated host/node traffic, `hostNetwork`, sidecars, and CNI edge cases.
+- [ ] Scoped DNS egress accurately (UDP/TCP 53, NodeLocal DNS, approved resolvers).
+- [ ] Scoped Internet, cloud API, secret, registry, and telemetry egress to baseline.
+- [ ] Verified SSRF, metadata, loopback, and private-endpoint protections.
+- [ ] Enforced and negatively tested both IPv4 and IPv6 where dual-stack applies.
+- [ ] Tested TCP, UDP, and HTTP/3 rules matching supported protocols.
+- [ ] Evaluated host/cloud firewalls together with Docker/CNI NAT and routing.
+- [ ] Verified mTLS/TLS chains, hostnames/SANs, EKUs, peer identities, and cert expirations.
+- [ ] Verified application AuthN/AuthZ rejects unauthorized roles even when networking passes.
+- [ ] Scanned **final rendered manifests/configs**, not single unrendered templates.
+- [ ] Stored revision- and timestamp-bound evidence for both declared config and live runtime.
+- [ ] Verified all positive tests pass from authorized source identities.
+- [ ] Verified all negative tests from forbidden sources carry PEP/flow drop proof (not just timeouts).
+- [ ] Confirmed health probes, monitoring, DNS, token refresh, connection pools, and SLOs stay green.
+- [ ] Verified canary rollout stages and operational rollback readiness.
+- [ ] Resolved all critical findings and every `INCONCLUSIVE` check on sensitive boundaries.
+- [ ] Attached owner, approver, expiration, and compensating controls to all exceptions.
+- [ ] Scrubbed secrets, private keys, and tokens from all test reports and snapshots.
+- [ ] Enabled post-release drift alerts and exposure runbooks.
+- [ ] Confirmed approver sign-off matches the exact promoted candidate digest and gate verdict.
 
-## 30. Tài liệu tham khảo
+## 30. References
 
-- [Docker Docs — Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): default và user-defined bridge, network behavior và gateway modes.
-- [Docker Docs — Port publishing and mapping](https://docs.docker.com/engine/network/port-publishing/): `-p`, host binding, direct routing và sự khác biệt theo platform/version.
-- [Docker Docs — Packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/): netfilter, iptables/nftables và Docker networking.
-- [Docker Docs — Compose file reference](https://docs.docker.com/reference/compose-file/): `ports`, `expose`, `networks`, `network_mode` và Compose configuration.
-- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): bảo vệ daemon/API, host và container runtime.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): additive allow semantics, pod/namespace selectors, policyTypes và limitations.
-- [Kubernetes — Services, Load Balancing, and Networking](https://kubernetes.io/docs/concepts/services-networking/): Services/Ingress/Gateway/cluster networking.
-- [Kubernetes — Service](https://kubernetes.io/docs/concepts/services-networking/service/): ClusterIP, NodePort, LoadBalancer, Service endpoints.
-- [Kubernetes — Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/): virtual hosting và HTTP routing.
-- [Kubernetes — Gateway API](https://gateway-api.sigs.k8s.io/): network traffic management, Routes, Gateways và policy implementations.
-- [Kubernetes — RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): quyền API, port-forward, controller và cấu hình mạng.
-- [Open Policy Agent — Documentation](https://www.openpolicyagent.org/docs): policy-as-code, admission và CI checks.
-- [Kyverno — Documentation](https://kyverno.io/docs/): Kubernetes admission và policy validation.
-- [NIST SP 800-190 — Application Container Security Guide](https://csrc.nist.gov/pubs/sp/800/190/final): phòng vệ container runtime, orchestration và networking.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): không mặc định tin cậy theo vị trí mạng.
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): ranh giới và firewall policy.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): channel security và certificate-based authentication.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP authority, request và response semantics.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP/3 trên QUIC và lưu lượng UDP.
-- [RFC 4890 — Recommendations for Filtering ICMPv6](https://www.rfc-editor.org/rfc/rfc4890): lọc ICMPv6 không phá khả năng mạng.
-- **Tài liệu của cloud provider, CNI, service mesh, Docker Engine, Kubernetes, Helm và công cụ policy-as-code thực tế:** luôn kiểm tra khả năng, syntax và default theo phiên bản/sản phẩm trước khi áp vào production.
+- [Docker Docs — Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): default vs. user-defined bridges, isolation behavior, and gateway modes.
+- [Docker Docs — Port publishing and mapping](https://docs.docker.com/engine/network/port-publishing/): `-p`, host bindings, direct routing, and platform/version nuances.
+- [Docker Docs — Packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/): netfilter, `iptables`/`nftables`, and Docker networking.
+- [Docker Docs — Compose file reference](https://docs.docker.com/reference/compose-file/): `ports`, `expose`, `networks`, `network_mode`, and Compose schemas.
+- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): daemon/API, host, and runtime security.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): additive allow semantics, Pod/namespace selectors, `policyTypes`, and caveats.
+- [Kubernetes — Services, Load Balancing, and Networking](https://kubernetes.io/docs/concepts/services-networking/): Services, Ingress, Gateway, and cluster networking.
+- [Kubernetes — Service](https://kubernetes.io/docs/concepts/services-networking/service/): `ClusterIP`, `NodePort`, `LoadBalancer`, and Service endpoints.
+- [Kubernetes — Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/): virtual hosting and HTTP routing.
+- [Kubernetes — Gateway API](https://gateway-api.sigs.k8s.io/): traffic routing, Routes, Gateways, and policy specs.
+- [Kubernetes — RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): API permissions, `port-forward`, controllers, and network resources.
+- [Open Policy Agent — Documentation](https://www.openpolicyagent.org/docs): policy-as-code, admission, and CI checks.
+- [Kyverno — Documentation](https://kyverno.io/docs/): Kubernetes admission and policy validation.
+- [NIST SP 800-190 — Application Container Security Guide](https://csrc.nist.gov/pubs/sp/800/190/final): securing container runtimes, orchestration, and networking.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): removing implicit trust by network location.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): network boundaries and firewall governance.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): transport security and certificate authentication.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP authority, request, and response semantics.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP/3 over QUIC and UDP transport.
+- [RFC 4890 — Recommendations for Filtering ICMPv6](https://www.rfc-editor.org/rfc/rfc4890): filtering ICMPv6 safely without breaking path discovery.
+- **Official documentation for your deployed cloud provider, CNI, service mesh, Docker Engine, Kubernetes, Helm, and policy-as-code engines:** always verify exact capabilities, syntax, and defaults per installed version prior to Production rollout.
 
-**Ghi nhớ:** **Kiểm tra container network trước phát hành là xác minh đường mạng dự kiến và đường mạng thực tế trước khi đổi trạng thái release.** Một gate tốt kết hợp **ma trận luồng, kiểm tra Docker/Compose/Kubernetes/cloud, chứng minh CNI/firewall thực thi, kiểm thử allow và deny có bằng chứng, DNS/egress, TLS/mTLS/app authorization, quan sát runtime, canary/rollback và audit có owner**. Nếu boundary quan trọng thiếu bằng chứng hoặc còn đường public/cross-tenant không được phép, kết quả phải là **BLOCK hoặc INCONCLUSIVE**, không được coi là PASS chỉ vì build thành công.
+**Key takeaway:** **pre-release container network verification confirms that both intended and live network paths align before changing release state.** Strong gates unite **a flow matrix, Docker/Compose/Kubernetes/cloud reviews, proven CNI/firewall enforcement, evidenced allow and deny probes, DNS/egress controls, TLS/mTLS/app authorization, runtime telemetry, canary/rollback, and owner-backed audits**. Whenever a critical boundary lacks evidence or exposes an unauthorized public/cross-tenant path, the verdict must be **`BLOCK` or `INCONCLUSIVE`**—never `PASS` solely because builds succeeded.

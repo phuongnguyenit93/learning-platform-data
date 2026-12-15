@@ -1,157 +1,157 @@
-# Triển khai Authorization Code cùng PKCE bằng client trung lập nền tảng
+# Implementing Authorization Code with PKCE Using a Platform-Neutral Client
 
-## Mục tiêu thực hành
+## Lab Objectives
 
-Trong bài này, bạn xây dựng một client dòng lệnh đăng nhập qua Keycloak bằng OpenID Connect Authorization Code và PKCE `S256`. Người dùng nhập thông tin xác thực trong trình duyệt tại Keycloak. Client nhận authorization code qua một địa chỉ loopback, đổi code lấy token rồi xác minh danh tính.
+In this lab, you build a command-line client that signs in through Keycloak using OpenID Connect Authorization Code and PKCE `S256`. The user enters credentials in the browser at Keycloak. The client receives the authorization code via a loopback address, exchanges the code for tokens, and verifies the identity.
 
-Client minh họa dùng Node.js để có thể chạy trên Windows, Linux và macOS. Các thông điệp được tạo bằng HTTP, URL và các primitive mật mã thông dụng, không dùng adapter Keycloak hay framework web. Vì vậy, bạn có thể chuyển cùng cách triển khai sang ngôn ngữ khác bằng cách giữ nguyên hợp đồng giao thức. Thư viện `jose` chỉ hỗ trợ kiểm tra chữ ký và claim JWT, giúp tránh tự viết thuật toán xác minh chữ ký.
+The reference client uses Node.js so it can run on Windows, Linux, and macOS. Messages are constructed using standard HTTP, URLs, and common cryptographic primitives without a Keycloak adapter or web framework. You can therefore port the exact implementation to another language while keeping the protocol contract intact. The `jose` library only assists with JWT signature and claim validation to avoid writing signature verification by hand.
 
-Sau khi hoàn tất, bạn cần chứng minh được:
+Upon completion, you must prove that:
 
-- Client công khai đăng nhập thành công mà không chứa client secret.
-- `code_verifier` được tạo riêng cho từng giao dịch và chỉ gửi tới token endpoint.
-- Keycloak bắt buộc PKCE `S256`, kể cả khi client cố tình bỏ tham số PKCE.
-- Client từ chối callback sai `state` và ID token sai `nonce`.
-- Client xác minh chữ ký, issuer, audience và thời hạn ID token trước khi sử dụng danh tính.
-- Authorization code đã dùng không thể đổi lấy token lần nữa.
+- A public client signs in successfully without holding a client secret.
+- A `code_verifier` is generated uniquely per transaction and sent only to the token endpoint.
+- Keycloak enforces PKCE `S256`, even if a client deliberately omits PKCE parameters.
+- The client rejects callbacks with an invalid `state` and ID tokens with an invalid `nonce`.
+- The client verifies the ID token's signature, issuer, audience, and lifetime before accepting the identity.
+- A consumed authorization code cannot be exchanged for tokens a second time.
 
-Bài thực hành dành cho một realm thử nghiệm và tài khoản thử. Các phần về ứng dụng, token và danh tính áp dụng chung, không phụ thuộc Java hay Spring Security.
+This lab targets a test realm and test account. The concepts covering applications, tokens, and identities apply broadly and do not depend on Java or Spring Security.
 
-## 1. Kiến trúc và ranh giới của client
+## 1. Client Architecture and Boundaries
 
-Mô hình gồm ba thành phần:
+The model comprises three components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Keycloak | Authorization Server và OpenID Provider; thực hiện đăng nhập, phát code và token |
-| Trình duyệt hệ thống | Hiển thị trang đăng nhập, đi theo các bước chuyển hướng |
-| Client dòng lệnh | Giữ trạng thái giao dịch, mở listener loopback, đổi code và xác minh ID token |
+| Keycloak | Authorization Server and OpenID Provider; handles login, issues codes and tokens |
+| System browser | Renders login page and follows redirect steps |
+| Command-line client | Holds transaction state, opens loopback listener, exchanges code, verifies ID token |
 
 ```mermaid
 sequenceDiagram
-    participant C as Client dòng lệnh
-    participant B as Trình duyệt
+    participant C as Command-line client
+    participant B as Browser
     participant K as Keycloak
-    C->>C: Sinh verifier, challenge, state, nonce
-    C->>C: Lắng nghe tại 127.0.0.1:8400
-    C->>B: In URL đăng nhập để người dùng mở
-    B->>K: Authorization request với challenge S256
-    K->>B: Đăng nhập và các bước MFA nếu có
-    K->>B: Chuyển hướng với code và state
-    B->>C: Callback loopback
-    C->>C: Kiểm tra state và issuer phản hồi nếu được hỗ trợ
+    C->>C: Generate verifier, challenge, state, nonce
+    C->>C: Listen on 127.0.0.1:8400
+    C->>B: Print login URL for user to open
+    B->>K: Authorization request with S256 challenge
+    K->>B: Login and MFA steps if configured
+    K->>B: Redirect with code and state
+    B->>C: Loopback callback
+    C->>C: Verify state and response issuer if supported
     C->>K: POST code + verifier + redirect_uri
-    K->>K: Kiểm tra code, client và PKCE
+    K->>K: Validate code, client, and PKCE
     K-->>C: Token response
-    C->>K: Lấy khóa công khai từ JWKS
-    C->>C: Xác minh ID token và nonce
-    C->>K: Gọi UserInfo bằng access token
-    K-->>C: Thông tin người dùng
-    C->>C: Đối chiếu sub, in kết quả tối thiểu
+    C->>K: Fetch public keys from JWKS
+    C->>C: Verify ID token and nonce
+    C->>K: Call UserInfo with access token
+    K-->>C: User claims
+    C->>C: Match sub, print minimal output
 ```
 
-Callback dùng `http://127.0.0.1:8400/callback` vì listener chỉ chạy trên loopback cùng thiết bị. Đây là kiểu redirect phù hợp cho ứng dụng native theo [RFC 8252](https://datatracker.ietf.org/doc/rfc8252/). Ngoại lệ HTTP của loopback không cho phép gửi code hoặc token qua HTTP trên mạng thật. Khi dùng Keycloak từ xa, issuer và các endpoint của nó phải dùng HTTPS.
+The callback uses `http://127.0.0.1:8400/callback` because the listener runs strictly on the same device's loopback interface. This is an appropriate redirect pattern for native apps per [RFC 8252](https://datatracker.ietf.org/doc/rfc8252/). The loopback HTTP exception does not permit sending codes or tokens over HTTP on a real network. When using a remote Keycloak instance, its issuer and endpoints must use HTTPS.
 
-Mẫu này xử lý một giao dịch rồi kết thúc. Nó không tạo website có phiên người dùng, không lưu refresh token dài hạn và không triển khai một resource server. Đó là phạm vi đủ để quan sát trọn luồng Authorization Code cùng PKCE.
+This sample handles a single transaction and exits. It does not build a session-backed website, store long-lived refresh tokens, or implement a resource server. That scope is sufficient to observe the full Authorization Code with PKCE flow.
 
-## 2. Phân biệt PKCE, state và nonce
+## 2. Distinguishing PKCE, State, and Nonce
 
-Ba giá trị này có vai trò khác nhau:
+These values serve distinct purposes:
 
-| Giá trị | Sinh ở đâu? | Gửi tới đâu? | Kiểm tra ở đâu? |
+| Value | Where Generated? | Where Sent? | Where Verified? |
 | --- | --- | --- | --- |
-| `code_verifier` | Client, bằng bộ sinh số ngẫu nhiên mật mã | Token endpoint | Keycloak tính lại challenge và đối chiếu |
-| `code_challenge` | Client, dẫn xuất từ verifier | Authorization endpoint | Keycloak gắn với code của giao dịch |
-| `state` | Client, riêng cho giao dịch | Authorization request và callback | Client đối chiếu với trạng thái đang chờ |
-| `nonce` | Client, riêng cho giao dịch OIDC | Authorization request và ID token | Client đối chiếu trong ID token đã xác minh |
+| `code_verifier` | Client, via cryptographic RNG | Token endpoint | Keycloak recomputes challenge and compares |
+| `code_challenge` | Client, derived from verifier | Authorization endpoint | Keycloak binds to the transaction's code |
+| `state` | Client, unique per transaction | Authorization request and callback | Client matches against pending state |
+| `nonce` | Client, unique per OIDC transaction | Authorization request and ID token | Client matches inside verified ID token |
 
-Công thức của phương thức `S256`:
+Formula for the `S256` method:
 
 ```text
 code_challenge = BASE64URL_NO_PADDING(SHA256(ASCII(code_verifier)))
 ```
 
-Theo [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636.html), verifier dài từ 43 đến 128 ký tự thuộc tập ký tự được cho phép. Sinh 32 byte ngẫu nhiên rồi mã hóa base64url không padding tạo ra một verifier 43 ký tự. Challenge đi qua trình duyệt; verifier cần được giữ tại client cho tới lúc đổi code.
+Per [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636.html), the verifier is 43 to 128 characters long from the allowed character set. Generating 32 random bytes and base64url-encoding without padding yields a 43-character verifier. The challenge travels through the browser; the verifier must remain on the client until the code exchange.
 
-PKCE bảo vệ việc đổi authorization code bằng cách yêu cầu bên đổi code có verifier tương ứng. Nó không biến public client thành confidential client, không thay thế TLS và không ngăn mọi hậu quả khi máy chạy client bị xâm nhập. `client_id` là định danh công khai, không phải mật khẩu của ứng dụng.
+PKCE protects the authorization code exchange by requiring the exchanging party to possess the corresponding verifier. It does not turn a public client into a confidential client, does not replace TLS, and does not prevent all consequences if the client host is compromised. `client_id` is a public identifier, not an application password.
 
-Trong mẫu này, `state` là cơ chế gắn callback với giao dịch đang mở. `nonce` gắn ID token với giao dịch OIDC. Không dùng một giá trị cố định cho mọi lần đăng nhập và không lấy verifier để thay cho cả hai giá trị còn lại.
+In this sample, `state` binds the callback to the open transaction. `nonce` binds the ID token to the OIDC transaction. Never reuse a fixed value across logins, and never reuse the verifier to stand in for the other two values.
 
-## 3. Chuẩn bị Keycloak
+## 3. Preparing Keycloak
 
-### 3.1. Điều kiện đầu vào
+### 3.1. Prerequisites
 
-Bạn cần:
+You need:
 
-- Một instance Keycloak dành cho học tập đã hoạt động.
-- Quyền quản trị một realm thử nghiệm.
-- Trình duyệt và client dòng lệnh chạy trên cùng máy.
-- Node.js hiện đại tương thích với phiên bản `jose` được cài; ví dụ Node.js 22.12 trở lên trong nhánh 22 hoặc một nhánh mới hơn còn được hỗ trợ.
-- Cổng loopback `8400` còn trống.
+- A running Keycloak instance for learning.
+- Administrative permissions for a test realm.
+- A browser and command-line client running on the same machine.
+- A modern Node.js release compatible with the installed `jose` version; for example, Node.js 22.12+ on the 22 branch or a newer supported branch.
+- Loopback port `8400` available.
 
-Không cần cài ứng dụng mẫu bằng một framework. Cũng không cần bật Direct Access Grants để làm bài này: tài khoản người dùng đăng nhập tại trang Keycloak.
+No framework-based sample app is needed. Nor should you enable Direct Access Grants for this lab: user accounts sign in at the Keycloak login page.
 
-Các giá trị thống nhất trong bài:
+Consistent values used in the lab:
 
 ```text
 Realm:        pkce-lab
 Client ID:    platform-neutral-pkce
-Issuer local: http://127.0.0.1:8080/realms/pkce-lab
+Local issuer: http://127.0.0.1:8080/realms/pkce-lab
 Redirect URI: http://127.0.0.1:8400/callback
 ```
 
-Nếu Keycloak của bạn được công bố tại URL khác, lấy issuer chính xác từ cấu hình đã được quản trị viên duyệt. `localhost` và `127.0.0.1` là hai hostname khác nhau; không thay thế tùy ý giữa các bước.
+If your Keycloak is exposed at another URL, obtain the exact issuer from an administrator-approved configuration. `localhost` and `127.0.0.1` are two distinct hostnames; do not substitute them arbitrarily between steps.
 
-### 3.2. Tạo public client
+### 3.2. Creating the Public Client
 
-Trong realm `pkce-lab`, tạo client OIDC `platform-neutral-pkce`. Tên tab và vị trí trường có thể thay đổi giữa các phiên bản, nhưng trạng thái mong muốn là:
+In realm `pkce-lab`, create OIDC client `platform-neutral-pkce`. Tab names and field placement may vary across versions, but the desired state is:
 
-| Cấu hình | Giá trị cho bài thực hành |
+| Setting | Lab Value |
 | --- | --- |
 | Client type/protocol | OpenID Connect |
-| Client authentication | Off, tương ứng public client |
+| Client authentication | Off (public client) |
 | Standard Flow | On |
 | Implicit Flow | Off |
 | Direct Access Grants | Off |
-| Valid Redirect URIs | Chính xác `http://127.0.0.1:8400/callback` |
-| Web Origins | Để trống cho client dòng lệnh này |
+| Valid Redirect URIs | Exactly `http://127.0.0.1:8400/callback` |
+| Web Origins | Leave empty for this command-line client |
 | PKCE method / Proof Key for Code Exchange Code Challenge Method | `S256` |
-| ID token signature algorithm | `RS256`, phù hợp hồ sơ kiểm tra của mã mẫu |
+| ID token signature algorithm | `RS256`, matching the sample code's verification profile |
 
-Client này không gọi token endpoint bằng JavaScript trong trình duyệt, nên không cần mở CORS bằng Web Origins `*`. Không đặt wildcard cho redirect chỉ để tránh lỗi callback.
+This client does not call the token endpoint from browser JavaScript, so there is no need to open CORS with Web Origins `*`. Never configure a wildcard redirect just to avoid callback errors.
 
-Đặc biệt, phân biệt “client có gửi PKCE” với “server bắt buộc PKCE”. Trường PKCE để trống có thể cho phép một yêu cầu không dùng PKCE. Để đạt mục tiêu bài, cấu hình client phải yêu cầu `S256`. Ý nghĩa tùy chọn này được mô tả trong [tài liệu cấu hình OIDC client của Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/clients/oidc/con-basic-settings.adoc).
+In particular, distinguish "client sends PKCE" from "server requires PKCE." Leaving the PKCE field blank may allow requests without PKCE. To meet the lab objective, the client configuration must require `S256`. This option's meaning is described in the [Keycloak OIDC client basic settings documentation](https://github.com/keycloak/keycloak/blob/main/docs/documentation/server_admin/topics/clients/oidc/con-basic-settings.adoc).
 
-Tạo một tài khoản thử, chẳng hạn `learner01`, và đặt thông tin xác thực theo chính sách của realm. Bạn có thể bật MFA qua authentication flow đã có; client sẽ đi qua flow trình duyệt đó mà không cần nhận mật khẩu hay OTP.
+Create a test user, such as `learner01`, and set credentials per realm policy. You can enable MFA via an existing authentication flow; the client will traverse that browser flow without handling passwords or OTPs directly.
 
-### 3.3. Kiểm tra discovery
+### 3.3. Checking Discovery
 
-Endpoint discovery có dạng:
+The discovery endpoint has the form:
 
 ```text
 {issuer}/.well-known/openid-configuration
 ```
 
-Nó cung cấp authorization endpoint, token endpoint, JWKS URI và các metadata liên quan. Keycloak công bố các endpoint này theo [hướng dẫn OIDC endpoints](https://www.keycloak.org/securing-apps/oidc-layers).
+It provides the authorization endpoint, token endpoint, JWKS URI, and related metadata. Keycloak publishes these endpoints per the [OIDC endpoints guide](https://www.keycloak.org/securing-apps/oidc-layers).
 
-Trong mã mẫu, issuer được cấu hình trước và phải khớp chính xác metadata. Các endpoint tiếp tục phải thuộc các URL Keycloak dự kiến dưới issuer đó. Việc ghim các URL này làm cho phạm vi tin cậy của lab rõ ràng và ngăn gửi code/verifier tới một token endpoint ngoài ý muốn.
+In the sample code, the issuer is preconfigured and must match metadata exactly. Subsequent endpoints must belong to the expected Keycloak URLs under that issuer. Pinning these URLs makes the lab's trust boundary explicit and prevents sending codes/verifiers to an unintended token endpoint.
 
-## 4. Tạo thư mục client
+## 4. Creating the Client Directory
 
-Trong một thư mục thực hành mới trên máy của bạn, chạy:
+In a fresh lab directory on your machine, run:
 
 ```text
 npm init -y
 npm install jose
 ```
 
-Lưu `package-lock.json` để có thể tái tạo đúng bộ dependency bằng `npm ci` ở những lần sau. Dùng bản Node.js và `jose` tương thích theo [tài liệu chính thức của jose](https://github.com/panva/jose). File mã bên dưới có đuôi `.mjs`, vì vậy có thể dùng cú pháp ESM mà không phải chỉnh `type` trong `package.json`.
+Keep `package-lock.json` so you can reproduce the exact dependency set using `npm ci` later. Use compatible Node.js and `jose` versions per the [official jose documentation](https://github.com/panva/jose). The code file below uses the `.mjs` extension so ESM syntax works without editing `type` in `package.json`.
 
-Tạo file `pkce-client.mjs` với nội dung ở phần tiếp theo. Đây là mã mẫu để người học tự lưu và chạy trong môi trường lab; các token chỉ nằm trong bộ nhớ của tiến trình.
+Create `pkce-client.mjs` with the contents from the next section. This is sample code for learners to save and run in a lab environment; tokens remain strictly in process memory.
 
-## 5. Client hoàn chỉnh
+## 5. Complete Client Code
 
-Mã dùng các chế độ thử được chọn bằng biến `TEST_MODE`. Chế độ mặc định là `normal`.
+The code supports test modes selected via the `TEST_MODE` variable. The default mode is `normal`.
 
 ```javascript
 import { createServer } from 'node:http';
@@ -240,7 +240,7 @@ async function receiveCode(expectedState, metadata) {
     resolveCode = resolve;
     rejectCode = reject;
   });
-  // Đăng ký xử lý sớm để không có unhandled rejection khi đang mở listener.
+  // Attach early handler to avoid unhandled rejection while listener is open.
   callback.catch(() => {});
 
   let consumed = false;
@@ -253,16 +253,16 @@ async function receiveCode(expectedState, metadata) {
 
     if (request.method !== 'GET'
         || request.headers.host !== '127.0.0.1:8400') {
-      response.writeHead(400).end('Yêu cầu không hợp lệ.');
+      response.writeHead(400).end('Invalid request.');
       return;
     }
     const url = new URL(request.url, REDIRECT_URI);
     if (url.pathname !== '/callback') {
-      response.writeHead(404).end('Không tìm thấy.');
+      response.writeHead(404).end('Not found.');
       return;
     }
     if (consumed) {
-      response.writeHead(409).end('Giao dịch đã kết thúc.');
+      response.writeHead(409).end('Transaction already finished.');
       return;
     }
     consumed = true;
@@ -286,10 +286,10 @@ async function receiveCode(expectedState, metadata) {
       if (typeof code !== 'string' || code.length === 0) {
         fail('MISSING_AUTHORIZATION_CODE');
       }
-      response.writeHead(200).end('Đã nhận callback. Xem kết quả ở terminal.');
+      response.writeHead(200).end('Callback received. Check terminal output.');
       resolveCode(code);
     } catch (error) {
-      response.writeHead(400).end('Đăng nhập không hoàn tất. Xem terminal.');
+      response.writeHead(400).end('Login did not complete. Check terminal.');
       rejectCode(error);
     } finally {
       server.close();
@@ -335,7 +335,7 @@ async function verifyIdentity(tokens, metadata, expectedNonce) {
     clockTolerance: 5
   });
 
-  // Hồ sơ lab chỉ tin một audience duy nhất cho ID token.
+  // Lab profile trusts only a single audience for the ID token.
   const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
   if (audiences.length !== 1 || audiences[0] !== CLIENT_ID) {
     fail('ID_TOKEN_AUDIENCE_PROFILE_MISMATCH');
@@ -393,9 +393,9 @@ async function main() {
     code_challenge_method: 'S256'
   }).toString();
 
-  console.log('Mở URL sau trong trình duyệt trên cùng máy:');
+  console.log('Open the following URL in a browser on the same machine:');
   console.log(authorizationUrl.toString());
-  console.log('Không chia sẻ URL giao dịch hoặc bật log HTTP chứa token.');
+  console.log('Do not share transaction URLs or enable HTTP logging containing tokens.');
 
   const code = await callback;
   stage = 'token-exchange';
@@ -444,7 +444,7 @@ async function main() {
 }
 
 main().catch(error => {
-  // Chỉ in mã lỗi kỹ thuật, không in token response, URL callback hay stack.
+  // Print only technical error code, never token response, callback URL, or stack.
   const code = typeof error?.code === 'string'
     && /^[A-Z][A-Z0-9_]{0,80}$/.test(error.code)
     ? error.code : 'REQUEST_OR_VALIDATION_FAILED';
@@ -453,21 +453,21 @@ main().catch(error => {
 });
 ```
 
-`createLocalJWKSet` nhận bộ khóa được lấy từ endpoint đã ghim; `jwtVerify` kiểm tra chữ ký và các ràng buộc JWT đã chỉ định. Việc kiểm tra `nonce`, đối chiếu UserInfo và các điều kiện hồ sơ OIDC vẫn do client thực hiện. Có thể đối chiếu các tùy chọn trong [tài liệu jwtVerify](https://github.com/panva/jose/blob/main/docs/jwt/verify/functions/jwtVerify.md) và [JWTVerifyOptions](https://github.com/panva/jose/blob/main/docs/jwt/verify/interfaces/JWTVerifyOptions.md).
+`createLocalJWKSet` accepts the key set fetched from the pinned endpoint; `jwtVerify` verifies the signature and specified JWT constraints. Validating `nonce`, comparing UserInfo, and checking OIDC profile constraints remain the client's responsibility. You can cross-check options in the [jwtVerify documentation](https://github.com/panva/jose/blob/main/docs/jwt/verify/functions/jwtVerify.md) and [JWTVerifyOptions](https://github.com/panva/jose/blob/main/docs/jwt/verify/interfaces/JWTVerifyOptions.md).
 
-Mã chủ động chỉ chấp nhận ID token ký `RS256` và một audience đúng client. Đây là hồ sơ giới hạn cho lab; nếu triển khai chọn thuật toán hay nhiều audience khác, cần thiết kế và kiểm tra tập tin cậy tương ứng, không xóa kiểm tra để làm token bất kỳ đi qua.
+The code deliberately accepts only `RS256`-signed ID tokens and a single audience matching the client. This is a constrained profile for the lab; if a deployment chooses different algorithms or multiple audiences, you must design and verify the corresponding trust set rather than removing checks to let arbitrary tokens pass.
 
-## 6. Chạy ca đăng nhập hợp lệ
+## 6. Running a Valid Login Case
 
-### 6.1. Chạy bằng cấu hình mặc định
+### 6.1. Running with Default Configuration
 
-Nếu dùng issuer local đúng như bài, chạy:
+If using the exact local issuer from the lab, run:
 
 ```text
 node pkce-client.mjs
 ```
 
-Nếu issuer khác, trên PowerShell có thể dùng:
+If using a different issuer, on PowerShell you can run:
 
 ```powershell
 $env:KC_ISSUER = 'https://sso.lab.example/realms/pkce-lab'
@@ -475,193 +475,193 @@ $env:TEST_MODE = 'normal'
 node .\pkce-client.mjs
 ```
 
-Trên shell kiểu POSIX:
+On POSIX-style shells:
 
 ```bash
 KC_ISSUER='https://sso.lab.example/realms/pkce-lab' \
 TEST_MODE='normal' node pkce-client.mjs
 ```
 
-Sau khi client in URL, mở URL trong trình duyệt trên cùng máy. Đăng nhập bằng tài khoản thử. Khi browser tới callback, quay lại terminal.
+After the client prints the URL, open it in a browser on the same machine. Sign in with the test account. When the browser reaches the callback, return to the terminal.
 
-Kết quả mong muốn có dạng:
+Expected output looks like:
 
 ```json
 {
   "authenticated": true,
   "issuer": "http://127.0.0.1:8080/realms/pkce-lab",
-  "subject": "<định danh của tài khoản thử>",
+  "subject": "<identifier of test account>",
   "idTokenValidated": true,
   "userinfoSubjectMatched": true
 }
 ```
 
-Không đưa `subject` thật của người dùng production vào báo cáo công khai. Trong lab, bạn có thể thay bằng alias khi chụp lại kết quả.
+Do not include real production user `subject` values in public reports. In the lab, you can substitute an alias when capturing output.
 
-Nếu browser đã có SSO, Keycloak có thể không hỏi mật khẩu lần nữa. Điều đó không chứng minh client bỏ qua Keycloak: nó vẫn đi qua authorization endpoint và nhận một giao dịch mới. Dùng cửa sổ trình duyệt riêng hoặc đăng xuất tài khoản thử nếu cần quan sát màn hình đăng nhập từ đầu.
+If the browser already has an SSO session, Keycloak may not prompt for a password again. That does not mean the client bypassed Keycloak: it still traversed the authorization endpoint and received a fresh transaction. Use a private browser window or log out the test account if you need to observe the login screen from scratch.
 
-### 6.2. Những gì cần quan sát
+### 6.2. What to Observe
 
-Tại authorization request, nhận diện các tham số `response_type=code`, client, redirect, scope, state, nonce, challenge và phương thức `S256`.
+In the authorization request, identify `response_type=code`, client, redirect, scope, state, nonce, challenge, and method `S256`.
 
-Tại callback, có code và state; có thể có `iss` cùng các tham số bổ sung tùy phiên bản/cấu hình. Không có access token hoặc refresh token trong callback của flow này. Code vẫn là dữ liệu nhạy cảm dù chỉ có thời hạn ngắn và được ràng buộc bằng PKCE.
+In the callback, you will see `code` and `state`; `iss` and additional parameters may also appear depending on version and configuration. There are no access tokens or refresh tokens in the callback for this flow. The code remains sensitive data even though it is short-lived and bound by PKCE.
 
-Token request là HTTP POST, body theo `application/x-www-form-urlencoded`:
+The token request is an HTTP POST with an `application/x-www-form-urlencoded` body:
 
 ```text
 grant_type=authorization_code
 client_id=platform-neutral-pkce
 redirect_uri=http://127.0.0.1:8400/callback
-code=<code nhận qua callback>
-code_verifier=<verifier riêng của giao dịch>
+code=<code received via callback>
+code_verifier=<transaction-specific verifier>
 ```
 
-Đây là cách diễn tả các trường logic; khi gửi thật, chúng phải được form encode như `URLSearchParams` trong mã. Không gửi code hay verifier trên query string của token endpoint.
+This shows the logical fields; when actually transmitted, they must be form-encoded like `URLSearchParams` in the code. Never send `code` or `code_verifier` in the token endpoint's query string.
 
-Request đổi code do tiến trình Node thực hiện nên không xuất hiện như một request fetch của trang web trong Browser DevTools. Đừng kết luận rằng không có token request chỉ vì không thấy nó trong tab Network của trình duyệt.
+The code exchange request is performed by the Node process, so it will not appear as a page fetch request in Browser DevTools. Do not conclude there was no token request just because it does not appear in the browser's Network tab.
 
-## 7. Xác minh ID token và UserInfo đúng vai trò
+## 7. Verifying ID Token and UserInfo Appropriately
 
-Client sử dụng `scope=openid` để yêu cầu giao dịch OIDC. Đăng nhập thành công không chỉ là token endpoint trả `200`: client còn phải kiểm tra ID token theo hồ sơ tin cậy.
+The client uses `scope=openid` to request an OIDC transaction. A successful login is not just the token endpoint returning `200`: the client must also validate the ID token against the trust profile.
 
-Trong mã:
+In the code:
 
-1. Khóa công khai được lấy từ JWKS URI dưới issuer đã xác định.
-2. Chữ ký được kiểm tra bằng thuật toán được cho phép trước.
-3. `iss`, `aud`, `exp`, `iat` cùng các claim bắt buộc được kiểm tra.
-4. `nonce` khớp giao dịch đang chờ.
-5. `azp`, nếu có, phải đúng client của lab.
-6. `at_hash`, nếu có trong ID token `RS256`, được đối chiếu với access token đã nhận.
-7. UserInfo trả cùng `sub` với ID token đã được xác minh.
+1. Public keys are fetched from the JWKS URI under the verified issuer.
+2. Signature is verified using pre-allowed algorithms.
+3. `iss`, `aud`, `exp`, `iat`, and required claims are verified.
+4. `nonce` matches the pending transaction.
+5. `azp`, if present, must match the lab client.
+6. `at_hash`, if present in an `RS256` ID token, is matched against the received access token.
+7. UserInfo returns the same `sub` as the verified ID token.
 
-Mã có cửa sổ sai lệch đồng hồ 5 giây và yêu cầu ID token mới phát hành trong 5 phút. Đây là lựa chọn của lab, không phải thời hạn mặc định của mọi hệ thống Keycloak. Đồng hồ sai có thể gây thất bại xác minh; không chữa bằng cách bỏ kiểm tra hết hạn.
+The code allows a 5-second clock skew and requires the ID token to have been issued within 5 minutes. This is a lab choice, not the default expiration of every Keycloak setup. Clock drift can cause verification failures; never fix them by disabling expiration checks.
 
-Việc kiểm tra ID token và đối chiếu `sub` từ UserInfo được mô tả trong [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html). Khi chuyển sang SDK OIDC đầy đủ, cần hiểu SDK kiểm tra phần nào thay cho ứng dụng và phần nào vẫn thuộc chính sách ứng dụng.
+ID token verification and `sub` matching from UserInfo are described in [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html). When moving to a full OIDC SDK, understand which checks the SDK performs for the app and which remain application policy.
 
-Access token dùng để gọi UserInfo trong bài. Nếu mở rộng sang API nghiệp vụ, phải cấu hình audience/scope/role cho API đó và để API xác minh access token theo chính sách của nó. Không dùng ID token làm bearer token cho một API bất kỳ và không suy ra quyền nghiệp vụ chỉ từ việc người dùng đã đăng nhập.
+The access token is used to call UserInfo in this lab. If extending to a business API, configure audience/scope/roles for that API and let the API verify the access token per its policy. Never use an ID token as a bearer token for an arbitrary API, and never infer business permissions solely from the fact that a user authenticated.
 
-## 8. Các ca thử phải thất bại
+## 8. Negative Test Cases That Must Fail
 
-Mỗi lần chạy sinh bộ giá trị mới. Khi thử lỗi, luôn bắt đầu một giao dịch mới; không lấy code của ca này để suy luận về verifier của ca khác.
+Each run generates a fresh set of values. When testing failures, always start a new transaction; never take a code from one run to infer behavior about a verifier from another.
 
-Trên PowerShell, chọn chế độ trước mỗi lần chạy:
+On PowerShell, select the mode before each run:
 
 ```powershell
 $env:TEST_MODE = 'wrong-verifier'
 node .\pkce-client.mjs
 ```
 
-Đổi giá trị sang các chế độ trong bảng dưới. Trên POSIX có thể dùng `TEST_MODE='wrong-verifier' node pkce-client.mjs`.
+Switch to the modes in the table below. On POSIX, you can run `TEST_MODE='wrong-verifier' node pkce-client.mjs`.
 
-| Chế độ | Thay đổi được cố ý tạo ra | Kết quả mong muốn |
+| Mode | Intentional Mutation | Expected Result |
 | --- | --- | --- |
-| `normal` | Không làm sai giao dịch | Đăng nhập và xác minh danh tính thành công |
-| `wrong-verifier` | Gửi verifier khác với giá trị dùng tạo challenge | Token endpoint từ chối, client không báo authenticated |
-| `omit-verifier` | Không gửi verifier khi đổi code | Token endpoint từ chối |
-| `wrong-state` | Client chờ state khác với giá trị đã gửi | Client từ chối callback trước bước đổi code |
-| `wrong-nonce` | Client chờ nonce khác với nonce đã gửi | Client từ chối ID token, không gọi UserInfo |
-| `replay` | Sau giao dịch hợp lệ, đổi lại chính code đó | Lần đổi thứ hai bị từ chối với `invalid_grant` |
+| `normal` | No transaction mutation | Login and identity verification succeed |
+| `wrong-verifier` | Send a different verifier than the one used for challenge | Token endpoint rejects; client does not report authenticated |
+| `omit-verifier` | Omit verifier during code exchange | Token endpoint rejects |
+| `wrong-state` | Client expects a different state than sent | Client rejects callback before code exchange |
+| `wrong-nonce` | Client expects a different nonce than sent | Client rejects ID token; does not call UserInfo |
+| `replay` | After a valid transaction, exchange the exact same code again | Second exchange rejected with `invalid_grant` |
 
-Các chế độ gây lỗi dự kiến kết thúc với `FAIL` và exit code khác 0. Trong bối cảnh kiểm thử âm, dấu hiệu đó là kết quả mong muốn. Nếu chúng trả `authenticated: true`, cần dừng và xem lại việc kiểm tra.
+Error-inducing modes are expected to exit with `FAIL` and a non-zero exit code. In negative testing, that signal is the desired outcome. If they output `authenticated: true`, stop and inspect your verification logic.
 
-### 8.1. Sai verifier
+### 8.1. Wrong Verifier
 
-Trong ca `wrong-verifier`, challenge vẫn được tạo từ verifier ban đầu. Mã chỉ thay verifier tại token request. Vì thế, ca này trực tiếp chứng minh Keycloak ràng buộc bước phát code với bước đổi code.
+In the `wrong-verifier` case, the challenge is still derived from the original verifier. The code substitutes only the verifier in the token request. Therefore, this case directly proves Keycloak binds code issuance to code exchange.
 
-Ví dụ đầu ra an toàn:
+Example safe output:
 
 ```text
 FAIL: TOKEN_ENDPOINT_REJECTED_REQUEST; stage=token-exchange
 ```
 
-Bản báo cáo chỉ cần mã ca, HTTP status và mã OAuth lỗi thu được qua công cụ quan sát được duyệt. Không chụp toàn bộ token request hoặc log body để làm bằng chứng.
+The report only needs the test ID, HTTP status, and OAuth error code observed via approved tools. Do not capture full token requests or body logs as evidence.
 
-### 8.2. Sai state và sai nonce
+### 8.2. Wrong State and Wrong Nonce
 
-`wrong-state` thất bại ở client trước token request. Nó kiểm tra khả năng bảo vệ callback của client, không kiểm tra verifier tại Keycloak.
+`wrong-state` fails on the client before the token request. It tests the client's callback protection, not Keycloak's verifier check.
 
-`wrong-nonce` có thể đã nhận token hợp lệ từ Keycloak nhưng client từ chối sử dụng danh tính. Nó kiểm tra bước gắn ID token với giao dịch mong đợi. Vì vậy, token endpoint trả `200` trong ca này không làm ca thử trở thành thành công đăng nhập.
+`wrong-nonce` may have already received valid tokens from Keycloak, yet the client refuses to accept the identity. It tests binding the ID token to the expected transaction. Therefore, a `200` from the token endpoint in this case does not make the test case a successful login.
 
-### 8.3. Dùng lại code
+### 8.3. Code Replay
 
-Chế độ `replay` in thêm:
+The `replay` mode prints an additional line:
 
 ```text
 REPLAY_REJECTED: true
 ```
 
-Ca này dùng lại cùng code và cùng tham số của lần đổi đã thành công. Nếu chỉ dùng verifier khác ở lần thứ hai, bạn chưa tách được “code đã dùng” khỏi “PKCE không khớp”. Một server có thể có biện pháp thu hồi thêm khi phát hiện code replay; không tiếp tục dùng các token của ca replay cho những thử nghiệm khác.
+This case reuses the exact same code and parameters from the successful exchange. If you used a different verifier on the second attempt, you would fail to separate "code already used" from "PKCE mismatch." A server may apply additional revocation measures upon detecting code replay; do not continue using tokens from the replay test in other experiments.
 
-### 8.4. Yêu cầu không có PKCE
+### 8.4. Request Without PKCE
 
-Để kiểm tra cấu hình bắt buộc ở server:
+To verify server-side enforcement:
 
-1. Chạy client ở `normal` và lấy URL authorization vừa được in ra.
-2. Trong bản URL chỉ dùng cho phép thử mới này, bỏ cả `code_challenge` và `code_challenge_method` trước khi mở trong trình duyệt.
-3. Quan sát Keycloak từ chối yêu cầu không thỏa cấu hình `S256`.
-4. Dừng client nếu Keycloak hiển thị trang lỗi mà không chuyển hướng về callback.
+1. Run the client in `normal` mode and copy the printed authorization URL.
+2. In a copy of the URL used solely for this test, remove both `code_challenge` and `code_challenge_method` before opening it in the browser.
+3. Observe Keycloak rejecting the request that does not satisfy the `S256` configuration.
+4. Stop the client if Keycloak displays an error page without redirecting back to the callback.
 
-Kết quả mong muốn là không hoàn tất được giao dịch cấp token cho yêu cầu thiếu PKCE. Tùy loại lỗi và phiên bản, Keycloak có thể trả lỗi qua callback hoặc hiển thị trang lỗi. Không yêu cầu mọi lỗi authorization phải có cùng hình thức hiển thị.
+The expected result is that the token issuance transaction cannot complete for a request missing PKCE. Depending on error type and version, Keycloak may return an error to the callback or show an error page. Do not require all authorization errors to share the exact same presentation.
 
-Nếu yêu cầu không PKCE vẫn hoàn tất, hãy xem lại trường PKCE method tại client và mọi client policy liên quan. Việc ca `normal` thành công chỉ chứng minh client đang dùng PKCE; nó không đủ chứng minh server từ chối client bỏ PKCE.
+If a request without PKCE still completes, review the client's PKCE method field and any relevant client policies. Having `normal` succeed only proves the client sends PKCE; it is not sufficient to prove the server rejects clients that omit PKCE.
 
-### 8.5. Redirect URI ngoài danh sách
+### 8.5. Unregistered Redirect URI
 
-Tạo một yêu cầu thử với redirect URI khác đường dẫn hoặc khác hostname đã đăng ký. Keycloak phải từ chối sử dụng đích không được cho phép. Với redirect URI không hợp lệ, không mong đợi server chuyển lỗi tới chính đích không tin cậy đó.
+Craft a test request with a redirect URI whose path or hostname differs from the registered value. Keycloak must refuse to use the unpermitted destination. With an invalid redirect URI, do not expect the server to redirect the error back to that untrusted destination itself.
 
-Không thay cấu hình thành wildcard để vượt qua ca thử. Redirect URI chính xác là một phần của biện pháp bảo vệ authorization code, được nhấn mạnh trong [OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html).
+Do not change the configuration to a wildcard just to bypass a test case. Exact redirect URIs are part of authorization code protection, as emphasized in [OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html).
 
-## 9. Các lỗi phổ biến và cách phân tích
+## 9. Common Errors and Diagnostic Approach
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý đúng |
+| Symptom | Possible Cause | Proper Resolution |
 | --- | --- | --- |
-| `LOOPBACK_LISTENER_ERROR` | Cổng đã có tiến trình dùng hoặc quyền mở listener bị hạn chế | Giải phóng cổng; nếu đổi cổng, cập nhật đồng bộ URI đăng ký và mã |
-| Browser không về được callback | Browser chạy trên máy/VM khác với client | Chạy cùng máy hoặc thiết kế lại redirect phù hợp loại ứng dụng |
-| `DISCOVERY_ISSUER_MISMATCH` | Dùng sai hostname, context path hoặc realm | Đối chiếu issuer được công bố và cấu hình URL của Keycloak |
-| `UNEXPECTED_ENDPOINT` | Metadata khác hồ sơ URL được ghim | Xác nhận topology trước khi điều chỉnh danh sách endpoint tin cậy |
-| Lỗi redirect URI ở Keycloak | Khác port, path, scheme hoặc hostname | So sánh toàn bộ URI với cấu hình client |
-| Token endpoint từ chối | Code hết hạn/đã dùng, verifier sai, client/redirect sai | Bắt đầu giao dịch mới và kiểm tra các giá trị thuộc cùng giao dịch |
-| Client đòi secret hoặc báo sai xác thực client | Client authentication đang bật | Dùng đúng public client của bài; không nhét secret vào mã để né lỗi cấu hình |
-| Không có ID token | Thiếu scope `openid` hoặc phản hồi không đúng OIDC | Kiểm tra scope và flow; không coi access token là ID token thay thế |
-| JWT hết hạn/chưa hợp lệ | Đồng hồ sai hoặc token quá cũ | Đồng bộ giờ, bắt đầu giao dịch mới, giữ kiểm tra thời hạn |
-| Sai audience/thuật toán | Client hoặc hồ sơ ký khác cấu hình lab | Cấu hình đúng profile, không nhận mọi audience/algorithm |
-| UserInfo bị từ chối | Access token không hợp lệ hoặc bị thu hồi | Kiểm tra response an toàn và trạng thái phiên, không in token ra terminal |
+| `LOOPBACK_LISTENER_ERROR` | Port already in use or listener permissions restricted | Free the port; if changing ports, update registered URI and code together |
+| Browser cannot reach callback | Browser running on different machine/VM from client | Run on the same machine or redesign redirects for the app type |
+| `DISCOVERY_ISSUER_MISMATCH` | Wrong hostname, context path, or realm | Match published issuer and Keycloak URL configuration |
+| `UNEXPECTED_ENDPOINT` | Metadata differs from pinned URL profile | Verify topology before adjusting trusted endpoint list |
+| Redirect URI error at Keycloak | Port, path, scheme, or hostname mismatch | Compare the entire URI against client settings |
+| Token endpoint rejects | Code expired/used, wrong verifier, wrong client/redirect | Start a fresh transaction and verify all values belong to the same transaction |
+| Client asks for secret or reports client auth error | Client authentication is enabled | Use the public client specified by the lab; do not embed secrets in code to bypass misconfiguration |
+| Missing ID token | Missing `openid` scope or non-OIDC response | Check scope and flow; never treat an access token as a replacement ID token |
+| JWT expired/not yet valid | Clock drift or stale token | Sync clocks, start a new transaction, keep expiration checks |
+| Audience/algorithm mismatch | Client or signing profile differs from lab config | Configure the profile properly rather than accepting arbitrary audiences/algorithms |
+| UserInfo rejected | Access token invalid or revoked | Inspect responses safely and check session state; do not print tokens to terminal |
 
-`127.0.0.1` được trình duyệt hiểu là chính máy đang chạy trình duyệt. Nếu client chạy trong container hoặc một máy từ xa, callback đó không tự chuyển tới container/máy từ xa. Không giải quyết bằng cách bind listener ra `0.0.0.0` trong khi vẫn coi nó là loopback client.
+`127.0.0.1` is resolved by the browser as the machine running the browser itself. If the client runs inside a container or on a remote host, that callback will not reach the container/remote host. Do not solve this by binding the listener to `0.0.0.0` while still treating it as a loopback client.
 
-## 10. Mở rộng sang ứng dụng thực tế
+## 10. Scaling to Real-World Applications
 
-Các điểm tương ứng cần giữ khi chuyển ngôn ngữ hoặc kiến trúc:
+Key invariants to preserve when switching languages or architectures:
 
-| Trong lab | Trong ứng dụng lớn hơn |
+| In the Lab | In a Larger Application |
 | --- | --- |
-| Bộ giá trị nằm trong biến tiến trình | Kho giao dịch ngắn hạn gắn với phiên hoặc instance native |
-| Một callback duy nhất | Callback xử lý nhiều giao dịch đồng thời, chống dùng lại trạng thái |
-| Listener loopback | Redirect được thiết kế cho web/native/mobile tương ứng |
-| Không có client secret | Public client giữ đúng đặc tính công khai; confidential client xác thực bằng cơ chế phù hợp |
-| Tải JWKS mới mỗi lần chạy | Cơ chế cache và cập nhật khóa có giới hạn, không tin URL do token tự chỉ định |
-| Chỉ giữ token trong bộ nhớ | Chính sách lưu trữ, refresh, logout và thu hồi theo rủi ro của ứng dụng |
-| Chỉ một issuer cấu hình trước | Danh sách issuer/tenant tin cậy, ràng buộc giao dịch với issuer tương ứng |
+| Values stored in process variables | Short-lived transaction store bound to user session or native instance |
+| Single callback | Callback handling concurrent transactions with anti-replay state checks |
+| Loopback listener | Redirects designed appropriately for web, native, or mobile |
+| No client secret | Public clients stay public; confidential clients authenticate appropriately |
+| Fetch JWKS on every run | Bounded key caching and refresh mechanism without trusting token-supplied URLs |
+| Keep tokens in memory only | Storage, refresh, logout, and revocation policies aligned to application risk |
+| Single preconfigured issuer | Trusted issuer/tenant allowlist binding each transaction to its issuer |
 
-Đối với web backend confidential client, PKCE vẫn hữu ích nhưng không thay thế xác thực client. Đối với ứng dụng trong browser, phải xử lý thêm rủi ro XSS và lựa chọn cách quản lý token/phiên. Một loopback client chạy ở terminal không đại diện cho toàn bộ các rủi ro đó.
+For confidential web backends, PKCE remains useful but does not replace client authentication. For browser apps, you must also address XSS risks and select a token/session management pattern. A terminal-based loopback client does not model all of those risks.
 
-Nếu làm sản phẩm thực tế, ưu tiên một thư viện OIDC phù hợp nền tảng để xử lý toàn bộ hồ sơ giao thức. Mã trong bài giúp nhìn thấy từng thông điệp và trách nhiệm kiểm tra, không bao phủ tất cả extension, phương thức mã hóa ID token, chiến lược phiên hay cơ chế quản lý refresh token.
+In production systems, prefer a platform-appropriate OIDC library to handle the full protocol profile. The code in this lab exposes each message and validation responsibility, and does not cover all extensions, ID token encryption, session strategies, or refresh token management schemes.
 
-## 11. Sản phẩm cần bàn giao và tiêu chí hoàn thành
+## 11. Deliverables and Completion Criteria
 
-Bộ kết quả thực hành nên gồm mã client, phiên bản runtime/dependency cùng bảng kết quả đã loại bỏ dữ liệu nhạy cảm:
+Your lab package should include client code, runtime/dependency versions, and a results table stripped of sensitive data:
 
-| Ca thử | Kết quả cần ghi |
+| Test Case | Result to Record |
 | --- | --- |
-| Đăng nhập hợp lệ | ID token đã xác minh và sub UserInfo khớp |
-| Verifier sai | Token endpoint từ chối |
-| Thiếu verifier | Token endpoint từ chối |
-| State sai | Client dừng trước đổi code |
-| Nonce sai | Client không chấp nhận danh tính |
-| Code replay | Lần đổi thứ hai bị từ chối |
-| Thiếu challenge | Server không cho hoàn tất giao dịch thiếu PKCE |
-| Redirect ngoài danh sách | Keycloak không sử dụng đích không tin cậy |
+| Valid login | Verified ID token and matching UserInfo `sub` |
+| Wrong verifier | Token endpoint rejects |
+| Missing verifier | Token endpoint rejects |
+| Wrong state | Client aborts before code exchange |
+| Wrong nonce | Client rejects identity |
+| Code replay | Second exchange rejected |
+| Missing challenge | Server refuses to complete transaction without PKCE |
+| Unregistered redirect | Keycloak refuses untrusted destination |
 
-Không bàn giao token, verifier, code hoặc mật khẩu làm bằng chứng. Với dữ liệu thử, ghi thời điểm, tên ca, alias tài khoản, giai đoạn thất bại và mã kết quả là đủ để đối chiếu.
+Do not include tokens, verifiers, codes, or passwords in deliverables. For test records, recording the timestamp, case name, account alias, failure stage, and result code suffices for verification.
 
-Sau khi hoàn tất, đưa `TEST_MODE` về `normal` hoặc xóa biến môi trường thử lỗi. Tắt tiến trình listener còn chờ và vô hiệu hóa/xóa client cùng tài khoản lab nếu không tiếp tục sử dụng. Việc kết thúc tiến trình client không đồng nghĩa đăng xuất phiên SSO tại Keycloak; nếu cần kết thúc phiên thử, thực hiện logout theo cơ chế đã cấu hình hoặc qua công cụ quản lý tài khoản được cho phép.
+When finished, reset `TEST_MODE` to `normal` or unset the failure-testing environment variables. Stop any waiting listener processes and disable or delete lab clients and test accounts if no longer needed. Terminating the client process does not log out the SSO session at Keycloak; if you need to end the test session, log out via the configured mechanism or approved account management tools.

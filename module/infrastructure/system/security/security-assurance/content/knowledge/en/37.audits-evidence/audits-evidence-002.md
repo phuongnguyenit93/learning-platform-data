@@ -1,151 +1,151 @@
-# Audit Scope: xác định phạm vi kiểm toán bảo mật để kết luận có bằng chứng
+# Audit Scope: Defining Security Audit Scope for Evidence-Backed Conclusions
 
-## 1. Audit Scope là gì?
+## 1. What Is Audit Scope?
 
-**Audit scope (phạm vi kiểm toán)** là bản mô tả **những đối tượng, hoạt động, địa điểm, khoảng thời gian và kiểm soát nào sẽ được đánh giá**, cùng **ranh giới, điều kiện áp dụng và các phần không thuộc phạm vi**. Nó là cơ sở để người thực hiện kiểm toán xác định cần thu bằng chứng gì, kiểm tra ở đâu, chọn mẫu thế nào và có thể đưa ra kết luận đến mức nào.
+**Audit scope** is the specification of **which subjects, activities, locations, time periods, and controls will be assessed**, along with **boundaries, applicability conditions, and out-of-scope exclusions**. It serves as the foundation for assessors to determine what evidence to collect, where to test, how to sample, and how far conclusions may legitimately extend.
 
-Trong chương **Audit và evidence** của module **SECURITY_SECURITY_ASSURANCE**, mục tiêu không chỉ là có một cuộc audit diễn ra đúng lịch. Ta cần xây dựng cách đánh giá **có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật: từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit, khắc phục phát hiện và theo dõi assurance liên tục trong phát triển, vận hành.
+In the **Audit and Evidence** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the goal is not merely to hold an audit on schedule. We must build an **evidence-based** way to evaluate whether a system meets security objectives: from risk analysis, requirements, and security controls through testing, auditing, finding remediation, and continuous assurance across development and operations.
 
-Một báo cáo ghi “hệ thống đạt yêu cầu bảo mật” nhưng chỉ kiểm tra một môi trường staging hoặc một vài cloud accounts sẽ dễ gây hiểu lầm. Ngược lại, một scope diễn đạt chính xác giúp tạo tuyên bố hữu ích:
+A report stating "the system meets security requirements" after checking only a staging environment or a few cloud accounts is misleading. Conversely, a precisely stated scope produces useful claims:
 
-> “Trong kỳ đánh giá đã xác định, các control về quản lý quyền truy cập và ghi log của dịch vụ Order API trên ba tài khoản cloud production được liệt kê đã được kiểm tra theo các thủ tục và mẫu nêu trong hồ sơ; kết luận không bao phủ tài khoản sandbox, dịch vụ thanh toán do đối tác vận hành hoặc các tài nguyên chưa được kiểm kê.”
+> "Within the specified assessment period, access management and logging controls for the Order API service across the three listed production cloud accounts were examined according to the procedures and samples documented in the workpapers; this conclusion does not cover sandbox accounts, partner-operated payment services, or uninventoried resources."
 
-Đoạn này không khẳng định toàn bộ hệ thống an toàn tuyệt đối. Nó xác định **đối tượng, thời gian, control, giới hạn** và để người đọc tìm lại bằng chứng.
+This statement does not claim absolute security across the entire system. It defines the **subject, timeframe, controls, and limitations**, enabling readers to trace back to the evidence.
 
-### Sau bài học, người học có thể
+### After This Lesson, Learners Can
 
-1. Phân biệt **audit scope**, audit objectives, audit criteria, audit universe, audit period, evidence coverage và mẫu kiểm toán.
-2. Xác định ranh giới tổ chức, quy trình nghiệp vụ, tài sản, identity, dữ liệu, môi trường, địa lý và bên thứ ba.
-3. Dùng risk assessment và security requirements để chọn phạm vi có ý nghĩa, thay vì chỉ chọn tài sản dễ kiểm.
-4. Ánh xạ **risk → control → asset/process → test procedure → evidence** trong một scope matrix.
-5. Xử lý time period, point-in-time review, design effectiveness và operating effectiveness mà không suy rộng.
-6. Đề xuất sampling plan, ghi số lượng tổng thể, ngoại lệ, giới hạn bằng chứng và các khoảng trống.
-7. Tạo audit scope charter có owner, reviewer, phê duyệt, change control và tiêu chí báo cáo.
-8. Áp dụng vào một hệ thống cloud nhiều dịch vụ và kết luận assurance đúng mức bằng chứng.
+1. Distinguish **audit scope**, audit objectives, audit criteria, audit universe, audit period, evidence coverage, and audit samples.
+2. Define boundaries across organization, business process, assets, identities, data, environments, geography, and third parties.
+3. Use risk assessment and security requirements to choose meaningful scope rather than merely picking easy-to-test assets.
+4. Map **risk → control → asset/process → test procedure → evidence** in a scope matrix.
+5. Handle time periods, point-in-time reviews, design effectiveness, and operating effectiveness without overgeneralization.
+6. Propose a sampling plan and document population size, exceptions, evidence limitations, and gaps.
+7. Create an audit scope charter with owner, reviewer, approvals, change control, and reporting criteria.
+8. Apply these practices to a multi-service cloud system and formulate assurance conclusions proportional to evidence.
 
-**Phạm vi bài học:** tập trung vào xác định và quản trị scope của một cuộc kiểm toán/đánh giá kiểm soát bảo mật. Đây không phải hướng dẫn thay thế cho một chuẩn kiểm toán, chứng nhận, ý kiến pháp lý hoặc điều khoản hợp đồng cụ thể. Từng cuộc đánh giá phải tuân theo tiêu chí và yêu cầu độc lập đã được các bên phê duyệt.
+**Lesson boundary:** focuses on defining and governing the scope of a security control audit/assessment. This is not a substitute for any specific audit standard, certification scheme, legal opinion, or contractual clause. Each engagement must follow approved criteria and independence requirements.
 
-## 2. Phân biệt scope, objectives, criteria và evidence
+## 2. Distinguishing Scope, Objectives, Criteria, and Evidence
 
-Những thuật ngữ này thường xuất hiện cùng nhau nhưng có nhiệm vụ khác nhau.
+These terms frequently appear together yet perform distinct roles.
 
-| Khái niệm | Câu hỏi phải trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 |---|---|---|
-| **Audit universe** | Tất cả đối tượng *có thể* được xem xét trong chương trình kiểm toán là gì? | Các ứng dụng, cloud accounts, nhân sự, nhà cung cấp, dữ liệu và quy trình quan trọng của tổ chức |
-| **Audit scope** | Cuộc đánh giá **này** bao gồm chính xác những phần nào của universe? | Order API và các tài nguyên hỗ trợ tại production của hai khu vực |
-| **Audit objective** | Cuộc đánh giá nhằm xác nhận điều gì? | Xác định các quyền truy cập đặc biệt được cấp/phê duyệt và rà soát phù hợp |
-| **Audit criteria** | Dựa trên tiêu chí nào để quyết định phù hợp hay sai lệch? | Chính sách IAM nội bộ phiên bản X; điều khoản được áp dụng trong hợp đồng/chuẩn liên quan |
-| **Audit period** | Điều kiện và hoạt động trong khoảng thời gian nào được đánh giá? | 01/07 đến 30/09/2026, hoặc trạng thái tại một thời điểm xác định |
-| **Population** | Tập đầy đủ các đơn vị có thể chọn kiểm tra trong scope là gì? | 450 sự kiện cấp quyền đặc biệt trong kỳ tại tài khoản được chọn |
-| **Sample** | Những đơn vị nào thực sự được kiểm và chọn theo phương pháp nào? | 45 sự kiện theo phương pháp lấy mẫu đã công bố |
-| **Audit procedure/test** | Người đánh giá sẽ làm gì để thu và kiểm chứng bằng chứng? | Đối chiếu sự kiện cấp quyền, người yêu cầu, người phê duyệt và policy có hiệu lực |
-| **Evidence** | Dữ kiện nào hỗ trợ hoặc giới hạn kết luận? | Change ticket, cloud audit event, policy snapshot, review record |
-| **Finding** | Quan sát sai lệch, thiếu sót hoặc không đủ bằng chứng được ghi thế nào? | 4 sự kiện thiếu approval hoặc 1 account chưa có audit data |
+| **Audit universe** | What subjects *could* potentially be reviewed in the audit program? | Organization's applications, cloud accounts, personnel, vendors, data, and critical processes |
+| **Audit scope** | Exactly which parts of the universe does **this** assessment include? | Order API and supporting resources in production across two regions |
+| **Audit objective** | What does this assessment aim to verify? | Determine whether privileged access is properly granted/approved and reviewed |
+| **Audit criteria** | Against what benchmarks is conformity or deviation decided? | Internal IAM Policy version X; applicable clauses in relevant contracts/standards |
+| **Audit period** | What time window are conditions and activities evaluated over? | 2026-07-01 to 2026-09-30, or state at a specified point in time |
+| **Population** | What is the complete set of eligible units within scope for testing? | 450 privileged access grant events during the period in selected accounts |
+| **Sample** | Which units were actually tested and by what selection method? | 45 events chosen via the published sampling method |
+| **Audit procedure/test** | What will the assessor do to collect and verify evidence? | Reconcile grant events, requester, approver, and effective policy |
+| **Evidence** | What facts support or limit the conclusion? | Change tickets, cloud audit events, policy snapshots, review records |
+| **Finding** | How are observed deviations, gaps, or insufficient evidence documented? | 4 events lacking approval or 1 account missing audit data |
 
-**Audit objective không thay thế scope:** “đánh giá IAM” vẫn quá rộng vì chưa biết của ai, tài khoản nào, khoảng thời gian nào và quyền gì. **Scope không thay thế criteria:** “toàn bộ production IAM” chưa nêu điều kiện PASS/FAIL. **Evidence không tự quyết định scope:** chỉ vì nhóm hiện có log của một account không có nghĩa có quyền ngầm loại các account khác cần đánh giá.
+**Audit objective does not replace scope:** "assess IAM" remains too vague because it omits whose IAM, which accounts, which timeframe, and which privileges. **Scope does not replace criteria:** "all production IAM" does not specify PASS/FAIL conditions. **Evidence does not dictate scope:** merely having logs for one account does not grant implicit authority to drop other in-scope accounts from assessment.
 
-### 2.1. Một công thức tư duy ngắn
+### 2.1. A Short Thinking Sequence
 
 ```text
-Audit universe: Những gì tồn tại hoặc có thể thuộc trách nhiệm bảo mật?
+Audit universe: What exists or falls under security responsibility?
        ↓
-Risk and business objectives: Điều nào có tác động đáng kể?
+Risk and business objectives: What carries material impact?
        ↓
-Scope: Chúng ta sẽ đánh giá những phần nào, trong thời kỳ nào?
+Scope: Which parts will we assess, and over what period?
        ↓
-Criteria: Kiểm soát nào và điều kiện phù hợp là gì?
+Criteria: Which controls and conformity conditions apply?
        ↓
-Procedure and sampling: Chúng ta sẽ quan sát, chọn mẫu, xác minh thế nào?
+Procedure and sampling: How will we observe, sample, and verify?
        ↓
-Evidence: Dữ kiện nào được thu, có đáng tin và đầy đủ không?
+Evidence: What data is collected, and is it reliable and complete?
        ↓
-Conclusion: Chỉ phát biểu trong giới hạn đã kiểm chứng.
+Conclusion: State findings strictly within verified boundaries.
 ```
 
-Điều quan trọng không chỉ là làm theo thứ tự: nếu phát hiện một dịch vụ phụ thuộc chưa từng được đưa vào inventory, cần **quay lại xem phạm vi** trước khi tiếp tục kết luận.
+Crucially, this is not strictly one-way: if a supporting service is discovered that was omitted from inventory, **revisit scope** before proceeding to conclusions.
 
-## 3. Vì sao xác định sai scope làm hỏng một cuộc audit?
+## 3. Why Bad Scoping Ruins an Audit
 
-Xác định phạm vi sai có thể gây hai loại thất bại đối nghịch:
+Faulty scoping causes two opposite types of failure:
 
-- **Quá hẹp so với rủi ro:** chọn một dịch vụ đơn giản nhưng bỏ qua hệ thống quan trọng, quyền quản trị, bản sao dữ liệu hoặc tài khoản bên thứ ba; báo cáo thiếu khả năng đại diện.
-- **Quá rộng so với khả năng kiểm toán:** ghi “toàn bộ cloud” nhưng thiếu inventory, thẩm quyền truy cập, thời gian, dữ liệu và thủ tục; người đánh giá buộc phải dùng mẫu tùy tiện và không thể tạo bằng chứng đúng cam kết.
+- **Too narrow relative to risk:** picking a simple service while omitting critical systems, admin rights, data replicas, or third-party accounts; the report lacks representativeness.
+- **Too broad relative to auditability:** writing "all cloud" without inventory, access rights, timeframe, data, or procedures; assessors are forced into arbitrary sampling and cannot produce promised evidence.
 
-Một số hậu quả:
+Some consequences:
 
-| Lỗi scoping | Nguy cơ |
+| Scoping Error | Risk |
 |---|---|
-| Chỉ chọn tài sản đã có log đầy đủ | Tạo **selection bias**, che hệ thống chưa có telemetry |
-| Không ghi môi trường | Kết quả staging bị hiểu nhầm là production |
-| Không ghi khoảng thời gian | Một snapshot hôm nay bị dùng chứng minh control vận hành trong sáu tháng |
-| Không xét service dependencies | API được kiểm nhưng datastore, IdP hoặc CI/CD có đặc quyền không được kiểm |
-| Không xét cloud account/region mới | Chương trình báo “100%” trong khi inventory đã lỗi thời |
-| Không có mẫu số/sampling method | Kết quả của 10 mẫu bị suy rộng không có cơ sở cho hàng nghìn sự kiện |
-| Không phân biệt scope với exclusions | Tài sản bị loại vô thời hạn mà business/risk owner không biết |
-| Không biết ai phê duyệt | Scope bị sửa sau khi thấy finding bất lợi |
-| Không mô tả evidence limitations | Auditor không thể đánh giá mức tin cậy hoặc tính lặp lại |
+| Selecting only assets with complete logs | Creates **selection bias**, hiding systems lacking telemetry |
+| Omitting environment | Staging results are mistaken for production |
+| Omitting timeframe | Today's snapshot is used to claim a control operated for six months |
+| Ignoring service dependencies | API is tested, but privileged datastores, IdP, or CI/CD are ignored |
+| Ignoring new cloud accounts/regions | Program reports "100%" while inventory is outdated |
+| Missing denominator/sampling method | Results from 10 samples are extrapolated without basis to thousands of events |
+| Conflating scope with exclusions | Assets are permanently omitted without business/risk owner awareness |
+| Unclear approval authority | Scope gets altered after unfavorable findings appear |
+| Omitting evidence limitations | Readers cannot judge trustworthiness or repeatability |
 
-Một scope tốt **đủ rõ để người khác tái tạo danh sách đối tượng và kỳ đánh giá**, nhưng đủ linh hoạt để ghi thay đổi được kiểm soát khi rủi ro, dữ liệu hay hệ thống phát sinh.
+A good scope is **clear enough for someone else to reproduce the subject list and review period**, yet structured enough to record controlled changes as risks, data, or systems evolve.
 
-## 4. Các loại audit và ảnh hưởng đến phạm vi
+## 4. Audit Types and Their Effect on Scope
 
-**Cùng một hệ thống có thể được kiểm tra dưới nhiều mục tiêu khác nhau.** Không dùng tên loại audit để tự suy ra đầy đủ scope.
+**The same system can be examined under multiple objectives.** Do not rely on the audit type's name to infer full scope.
 
-| Kiểu đánh giá | Trọng tâm thường gặp | Cần nêu rõ trong scope |
+| Assessment Type | Typical Focus | Must Be Specified in Scope |
 |---|---|---|
-| **Internal security control audit** | Thiết kế và vận hành các kiểm soát theo yêu cầu nội bộ | Đơn vị tổ chức, quy trình, control set, kỳ hoạt động, mẫu và evidence |
-| **Compliance/contract assessment** | Điều khoản tiêu chuẩn, hợp đồng hoặc quy định được áp dụng | Phiên bản, phạm vi pháp nhân/dịch vụ, hệ thống và thời kỳ liên quan |
-| **Technical configuration review** | Trạng thái cấu hình cloud, OS, IAM, encryption, network | Accounts, subscriptions, projects, tài nguyên, thời điểm snapshot và rule versions |
-| **Application security assessment** | Authentication, authorization, data flow, logging, secure SDLC | Ứng dụng, API, phiên bản, môi trường, data class, trust boundaries |
-| **Cloud provider / third-party assurance review** | Kiểm soát do nhà cung cấp thực hiện và phụ thuộc của khách hàng | Service đã mua, địa điểm, thời kỳ, báo cáo bên thứ ba và gap khách hàng |
-| **Incident-driven review** | Control không hoạt động hoặc nghi bị vượt qua trong incident | Incident scope, time window, affected identity/assets, evidence gaps |
-| **Continuous controls monitoring** | Kiểm soát được kiểm định/giám sát nhiều lần trong thời kỳ | Asset universe, detection rules, frequency, drift, validation và coverage gaps |
+| **Internal security control audit** | Design and operation of controls per internal requirements | Org units, processes, control set, operating period, samples, and evidence |
+| **Compliance/contract assessment** | Applicable standard, contract, or regulatory clauses | Version, legal entity/service scope, relevant systems, and period |
+| **Technical configuration review** | Configuration posture of cloud, OS, IAM, encryption, network | Accounts, subscriptions, projects, resources, snapshot time, and rule versions |
+| **Application security assessment** | Authentication, authorization, data flow, logging, secure SDLC | Applications, APIs, versions, environments, data classes, trust boundaries |
+| **Cloud provider / third-party assurance review** | Provider-operated controls and customer dependencies | Purchased services, locations, period, third-party reports, and customer gaps |
+| **Incident-driven review** | Failed or suspected bypassed controls during an incident | Incident scope, time window, affected identities/assets, evidence gaps |
+| **Continuous controls monitoring** | Controls tested/monitored repeatedly over a period | Asset universe, detection rules, frequency, drift, validation, and coverage gaps |
 
-**Audit không đồng nghĩa penetration test.** Kiểm thử xâm nhập tập trung đánh giá khả năng khai thác trên mục tiêu được phép; audit có thể kiểm tra thiết kế, bằng chứng vận hành và quản trị của nhiều loại control. Kết quả pentest có thể là một **nguồn evidence**, nhưng không tự thay toàn bộ các tiêu chí về approval, retention, review hay continuity.
+**Audits are not penetration tests.** Penetration testing focuses on exploitability against authorized targets; audits can evaluate design, operational evidence, and governance across many control types. Pentest results may serve as an **evidence source**, but do not replace criteria for approvals, retention, reviews, or continuity.
 
-**Audit không đồng nghĩa chứng nhận.** Một cuộc đánh giá nội bộ với phạm vi đã duyệt không thể tự phát hành tuyên bố có chứng nhận chính thức hoặc phạm vi tuân thủ của một tổ chức chứng nhận độc lập.
+**Audits are not certifications.** An internal review with an approved scope cannot issue formal certification claims or represent the compliance scope of an independent certification body.
 
-## 5. Những chiều bắt buộc xem xét khi lập Audit Scope
+## 5. Mandatory Dimensions When Defining Audit Scope
 
-Thay vì viết một câu “audit hệ thống bảo mật”, hãy đi qua nhiều chiều:
+Instead of writing "audit system security," walk through multiple dimensions:
 
-| Chiều | Câu hỏi scoping | Ví dụ tài sản/đơn vị |
+| Dimension | Scoping Questions | Example Assets/Units |
 |---|---|---|
-| **Organizational boundary** | Pháp nhân, bộ phận, nhóm sản phẩm, đơn vị vận hành nào? | Công ty A, đơn vị thương mại điện tử, đội vận hành platform |
-| **Business process** | Quy trình nghiệp vụ/hoạt động được kiểm có phạm vi nào? | Nhận đơn, cấp quyền, triển khai ứng dụng, xử lý yêu cầu dữ liệu |
-| **Service/system** | Ứng dụng, API, cơ sở dữ liệu, hệ thống hạ tầng và integration nào? | Order API, IdP, KMS, storage, CI/CD, SIEM |
-| **Environment** | Production, staging, development, DR site hoặc sandbox nào? | Production cloud account, recovery staging |
-| **Identity/role** | Người dùng, nhân viên, service accounts, admin và third-party identities nào? | Platform admin, workload role, CI deploy identity |
-| **Information/data** | Dữ liệu nào, mức phân loại, luồng đi và bản sao nào? | PII, giao dịch, object attachments, backup, audit logs |
-| **Technical location** | Cloud account/project/subscription, region, cluster, tenant, network segment nào? | Accounts A/B, regions X/Y, namespace orders |
-| **Control domain** | Security objectives và controls nào cần đánh giá? | Access control, logging, encryption, vulnerability response |
-| **Time** | Giai đoạn hoạt động nào và thời điểm snapshot nào? | Quý III/2026, cấu hình tại ngày khóa sổ |
-| **Third parties** | Provider, SaaS, subprocessor, outsource hoặc đối tác nào ảnh hưởng? | Payment provider, cloud storage vendor, SOC ngoài |
-| **Assets and population** | Danh sách đầy đủ các đối tượng thuộc scope có thể tái tạo không? | 50 buckets, 200 privileged grants, 18 build pipelines |
-| **Procedures and evidence** | Phương pháp đánh giá, nguồn dữ liệu và giới hạn nào? | IAM policy snapshots, PR reviews, logs, sample tests |
+| **Organizational boundary** | Which legal entities, departments, product groups, or ops units? | Company A, e-commerce unit, platform ops team |
+| **Business process** | What is the scope of the evaluated business process/activity? | Order intake, provisioning, deployment, data request handling |
+| **Service/system** | Which apps, APIs, databases, infra systems, and integrations? | Order API, IdP, KMS, storage, CI/CD, SIEM |
+| **Environment** | Production, staging, development, DR site, or sandbox? | Production cloud account, recovery staging |
+| **Identity/role** | Which users, employees, service accounts, admins, and third-party identities? | Platform admin, workload role, CI deploy identity |
+| **Information/data** | Which data, classification levels, flows, and replicas? | PII, transactions, object attachments, backups, audit logs |
+| **Technical location** | Which cloud account/project/subscription, region, cluster, tenant, or network segment? | Accounts A/B, regions X/Y, orders namespace |
+| **Control domain** | Which security objectives and controls need evaluation? | Access control, logging, encryption, vulnerability response |
+| **Time** | Which operating period and which snapshot timestamp? | Q3/2026, configuration as of cut-off date |
+| **Third parties** | Which providers, SaaS, subprocessors, outsourcers, or partners affect scope? | Payment provider, cloud storage vendor, external SOC |
+| **Assets and population** | Is the full list of in-scope subjects reproducible? | 50 buckets, 200 privileged grants, 18 build pipelines |
+| **Procedures and evidence** | Which evaluation methods, data sources, and limitations apply? | IAM policy snapshots, PR reviews, logs, sample tests |
 
-Mỗi chiều có thể có **included, excluded, conditional, pending identification**. Ví dụ “chỉ production” không giải thích CI pipeline staging có quyền deploy production hay không: nếu nó là một đường cấp đặc quyền đến production, cần xem như **supporting dependency** và quyết định kiểm tới đâu.
+Each dimension may have items marked **included, excluded, conditional, or pending identification**. For instance, "production only" leaves unclear whether a staging CI pipeline has permission to deploy to production: if it is a privileged path into production, treat it as a **supporting dependency** and decide how far to test it.
 
-### 5.1. Không nhầm phạm vi mạng với phạm vi kiểm soát
+### 5.1. Do Not Confuse Network Boundaries with Control Scope
 
-Một dải IP hoặc một cluster có thể là ranh giới kỹ thuật, nhưng không thể hiện đầy đủ:
+An IP range or cluster may be a technical boundary, yet fail to represent:
 
-- API được gọi qua SaaS identity provider và reverse proxy.
-- CI/CD có quyền thay infrastructure của cluster.
-- Dữ liệu được export sang object storage, analytics hoặc backup ở account khác.
-- Một admin có quyền cấp role trên nhiều vùng.
+- APIs invoked through a SaaS identity provider and reverse proxy.
+- CI/CD with permissions to modify cluster infrastructure.
+- Data exported to object storage, analytics, or backups in another account.
+- Administrators with permissions to grant roles across multiple regions.
 
-Để đánh giá một control, cần xác định **đường đi quyền và dữ liệu** chứ không chỉ địa chỉ mạng hoặc tên server.
+To assess a control, trace **permission and data paths**, not just network addresses or server names.
 
-### 5.2. Scope theo process và scope theo asset phải liên kết
+### 5.2. Process Scope and Asset Scope Must Link Together
 
-Quy trình “joiner/mover/leaver” có thể dùng IdP, HR system, ticket approvals, applications và log. Nếu audit chỉ xem IdP hiện tại, có thể kiểm được **quyền còn hiệu lực tại một thời điểm**, nhưng không đủ kết luận toàn bộ quy trình cấp/thu hồi quyền đã hoạt động đúng trong kỳ. Ngược lại, chỉ xem approval tickets mà không đối chiếu quyền có hiệu lực cũng chưa chứng minh thực thi.
+A "joiner/mover/leaver" process may span IdP, HR system, approval tickets, applications, and logs. Inspecting only current IdP state tests **active permissions at a point in time**, which is insufficient to conclude the entire provisioning/revocation process operated properly over the period. Conversely, reviewing only approval tickets without checking effective permissions fails to prove enforcement.
 
-## 6. Bắt đầu từ rủi ro và security objectives
+## 6. Start from Risks and Security Objectives
 
-Một **risk-based audit scope** xem trọng tài sản/quy trình có tác động lớn, các threat scenario có khả năng xảy ra, lịch sử sự cố, thay đổi gần đây và tình trạng control còn nghi ngờ. Đây là quá trình lựa chọn có lý do, không phải cảm tính “kiểm nơi dễ nhất”.
+A **risk-based audit scope** prioritizes high-impact assets/processes, likely threat scenarios, incident history, recent changes, and controls with uncertain status. This is a reasoned selection process, not picking "where it is easiest to check."
 
-### 6.1. Lộ trình từ rủi ro đến đối tượng cần kiểm
+### 6.1. Path from Risk to Audit Subjects
 
 ```mermaid
 flowchart TD
@@ -161,127 +161,127 @@ flowchart TD
     J --> B
 ```
 
-Ví dụ, rủi ro **truy cập trái phép dữ liệu đơn hàng** dẫn đến yêu cầu kiểm tra ít nhất:
+For example, the risk of **unauthorized access to order data** leads to testing at least:
 
-1. Identity và authorization trên API.
-2. Quyền database, object storage, export và service accounts liên quan.
-3. Các thủ tục cấp/thu hồi/đánh giá lại quyền trong kỳ.
-4. Audit logging đủ truy vết truy cập và thay đổi quyền.
-5. Các đường từ CI/CD, admin và nhà cung cấp có thể sửa policy.
+1. Identity and authorization on the API.
+2. Related database, object storage, export, and service account permissions.
+3. Access grant/revocation/re-review procedures during the period.
+4. Audit logging sufficient to trace access and permission changes.
+5. Paths from CI/CD, admins, and providers capable of modifying policies.
 
-**Không nhất thiết đưa tất cả vào một engagement** nếu nguồn lực hoặc mục tiêu đánh giá giới hạn; nhưng phải nêu dependencies, lý do chọn, rủi ro của những phần ngoài scope và ai quyết định.
+**Not everything must fit into one engagement** if resources or assessment goals are constrained; however, dependencies, selection rationale, risks of out-of-scope areas, and decision-makers must be documented.
 
-### 6.2. Ma trận ưu tiên scoping
+### 6.2. Scoping Prioritization Matrix
 
-| Yếu tố | Dấu hiệu ưu tiên cao | Nguồn xác minh |
+| Factor | High-Priority Indicator | Verification Source |
 |---|---|---|
-| **Business criticality** | Dịch vụ ngừng gây tác động lớn hoặc có nghĩa vụ hợp đồng nghiêm ngặt | BIA, business owner |
-| **Data sensitivity** | Có thông tin cá nhân, bí mật kinh doanh, credentials, audit evidence | Data classification, inventory |
+| **Business criticality** | Service outage causes severe impact or strict contractual obligations | BIA, business owner |
+| **Data sensitivity** | Contains personal data, trade secrets, credentials, audit evidence | Data classification, inventory |
 | **Threat exposure** | Internet-facing, external integrations, broad admin access | Architecture, IAM, vulnerability/threat data |
-| **Control uncertainty** | Chưa kiểm tra lâu, nhiều ngoại lệ, drift, coverage gaps | Prior audit, change logs, telemetry |
-| **Change intensity** | Mới migration, refactor IAM, cloud region, vendor hoặc CI | Change records, deployment history |
-| **Incident history** | Có compromise, near miss hoặc control fail | IR findings, postmortem |
-| **Assurance obligations** | Yêu cầu từ hợp đồng/khung pháp lý/ban quản trị áp dụng | Approved obligation mapping |
+| **Control uncertainty** | Not recently audited, many exceptions, drift, coverage gaps | Prior audits, change logs, telemetry |
+| **Change intensity** | Recent migration, IAM refactor, new cloud region, vendor, or CI | Change records, deployment history |
+| **Incident history** | Prior compromise, near miss, or control failure | IR findings, postmortems |
+| **Assurance obligations** | Applicable contractual/regulatory/board requirements | Approved obligation mapping |
 
-Tổ chức có thể gán trọng số để hỗ trợ phân bổ nguồn lực, nhưng phải **công bố giả định và quyền phê duyệt**. Không suy luận “rủi ro thấp” cho tài sản chỉ vì không có alert: có thể hệ thống chưa thu log, tức chưa có bằng chứng để đánh giá.
+Organizations may assign weights to allocate resources, but must **disclose assumptions and approval authority**. Never infer "low risk" for an asset solely from the absence of alerts: the system may lack logging, meaning there is no evidence to evaluate.
 
-### 6.3. Không lựa chọn scope để né finding
+### 6.3. Do Not Tailor Scope to Dodge Findings
 
-Nếu một account production thiếu quyền scanner, cần ghi **evidence access limitation** và khắc phục truy cập hoặc sửa scope có phê duyệt. Không tự đưa account đó ra khỏi phạm vi rồi báo tỷ lệ đạt 100%. Tương tự, nếu phát hiện ứng dụng quan trọng mới trong kỳ, phải đánh giá tác động tới scope và assurance claim thay vì bỏ qua vì không có trong danh sách ban đầu.
+If a production account lacks scanner permissions, record an **evidence access limitation** and either fix access or amend scope with proper approval. Never drop that account from scope and report 100% compliance. Similarly, if a new critical application is discovered during the period, assess its impact on scope and assurance claims instead of ignoring it because it was absent from the initial list.
 
-## 7. Audit Universe và kiểm kê đối tượng đúng
+## 7. Audit Universe and Accurate Subject Inventory
 
-**Audit universe** là tập các đối tượng có thể phải kiểm toán trong chương trình. Với audit security controls, nó cần được liên kết với **asset inventory, service catalog, process inventory và data flow**, không chỉ một danh sách máy chủ.
+The **audit universe** is the full set of subjects potentially subject to audit within the program. For security control audits, it must connect to **asset inventory, service catalog, process inventory, and data flows**, not just a host list.
 
-### 7.1. Một số nguồn inventory hữu ích
+### 7.1. Useful Inventory Sources
 
-- Service catalog / CMDB: dịch vụ, business owner, system owner, criticality.
-- Cloud inventories theo organization/account/subscription/project và region.
-- IAM/IdP directories: nhân sự, service principals, privileged roles, trust relationships.
-- Source control và CI/CD pipelines: những pipeline nào có thể build/deploy production.
+- Service catalog / CMDB: services, business owners, system owners, criticality.
+- Cloud inventories by organization/account/subscription/project and region.
+- IAM/IdP directories: employees, service principals, privileged roles, trust relationships.
+- Source control and CI/CD pipelines: pipelines capable of building/deploying to production.
 - Kubernetes namespaces, clusters, node pools, managed services, storage/backups.
-- Data catalog, retention policy, data-flow mapping và phân loại dữ liệu.
-- Third-party register: SaaS, vendor, processor, các hợp đồng và người quản lý.
-- Prior audit, incident, vulnerability, exception và remediation tracker.
+- Data catalog, retention policies, data-flow mappings, and data classification.
+- Third-party register: SaaS, vendors, processors, contracts, and owners.
+- Prior audits, incidents, vulnerabilities, exceptions, and remediation trackers.
 
-Đây là **nguồn đối chiếu**, không phải chỉ dẫn đọc bất kỳ tệp nào ngoài quyền; auditor cần quyền truy cập và tiêu chí bảo mật phù hợp.
+These are **reconciliation sources**, not authorization to read arbitrary files outside granted permissions; auditors require proper access and security controls.
 
-### 7.2. Reconciliation giúp phát hiện phần thiếu
+### 7.2. Reconciliation Exposes Missing Pieces
 
-Giả sử service catalog ghi 8 production services, cloud inventory có 11 workload groups, CI/CD ghi 2 pipeline mới, nhưng tài liệu scope chỉ liệt kê 7 services. Không được mặc định số 7 là universe chính xác. Cần:
+Suppose the service catalog lists 8 production services, cloud inventory shows 11 workload groups, CI/CD records 2 new pipelines, yet the scope document lists only 7 services. Do not default to assuming 7 is the true universe. Steps needed:
 
-1. Xác định đơn vị đếm (service, workload, account hay pipeline).
-2. Tìm owner, môi trường, dữ liệu, quyền và liên hệ giữa các thực thể.
-3. Giải thích các mục mới, duplicate, ngừng hoạt động hoặc ngoài pháp nhân.
-4. Chốt **population/scope snapshot** có timestamp và version.
-5. Ghi những đối tượng chưa xác định được hoặc thiếu quyền kiểm tra thành **coverage gaps**.
+1. Define the counting unit (service, workload, account, or pipeline).
+2. Identify owner, environment, data, permissions, and relationships among entities.
+3. Account for new, duplicate, decommissioned, or out-of-entity items.
+4. Freeze a timestamped, versioned **population/scope snapshot**.
+5. Record unidentified items or uninspectable subjects as **coverage gaps**.
 
-Trong cloud, asset inventory thay đổi nhanh. Một audit period kéo dài ba tháng cần xác định **newly created/decommissioned assets** có được đưa vào population hay không, tránh chỉ lấy danh sách còn tồn tại tại ngày audit và bỏ mất tài sản đã bị xóa trong kỳ.
+In cloud environments, asset inventory shifts rapidly. A three-month audit period must determine whether **newly created/decommissioned assets** belong in the population, avoiding reliance solely on assets still alive on audit day while missing assets deleted mid-period.
 
-### 7.3. Mẫu inventory trích theo scope
+### 7.3. Sample Scope Inventory Extract
 
-| ID | Loại đối tượng | Môi trường | Owner | Control liên quan | Quyết định scope |
+| ID | Subject Type | Environment | Owner | Relevant Controls | Scope Decision |
 |---|---|---|---|---|---|
 | `SVC-ORDER` | Order API | Production | Order team | Access, logging, change control | Included |
 | `DB-ORDER` | Managed database | Production | Data platform | Access, encryption, backup | Included |
-| `CI-DEPLOY` | Build/deploy pipeline | Shared, có quyền production | Platform | Privileged access, artifact integrity | Included dependency |
+| `CI-DEPLOY` | Build/deploy pipeline | Shared, production access | Platform | Privileged access, artifact integrity | Included dependency |
 | `IDP-CORP` | Identity provider tenant | Shared | Identity team | User lifecycle, MFA, privileged roles | Included relevant controls |
 | `PSP-EXT` | External payment SaaS | Third-party | Vendor owner | Supplier assurance, data flow | Boundary / indirect evidence |
-| `LAB-SANDBOX` | Data synthetic | Development | Developer | Không thuộc objective lần này | Excluded with rationale |
+| `LAB-SANDBOX` | Synthetic data | Development | Developer | Outside current objective | Excluded with rationale |
 
-**Chú ý:** một tài nguyên “Shared” có thể nằm ngoài nhóm sản phẩm nhưng vẫn **trong scope** nếu nó ảnh hưởng trực tiếp đến control được đánh giá. Không loại identity, backup hoặc pipeline chỉ vì không nằm trong repository ứng dụng.
+**Note:** A "Shared" resource may sit outside the product team yet remain **in scope** if it directly affects evaluated controls. Do not exclude identity, backup, or pipelines merely because they reside outside the application repository.
 
-## 8. Từ audit objectives đến criteria và control matrix
+## 8. From Audit Objectives to Criteria and Control Matrix
 
-Định nghĩa được tài sản nhưng **không có tiêu chí đánh giá** sẽ khiến kết quả mang tính cảm nhận. Một cuộc audit về Security Assurance cần có cơ sở để đối chiếu quan sát với **security requirements và controls**.
+Defining assets **without evaluation criteria** reduces results to subjective opinion. A Security Assurance audit requires a basis to compare observations against **security requirements and controls**.
 
-### 8.1. Định nghĩa criteria
+### 8.1. Defining Criteria
 
-**Audit criteria** có thể đến từ:
+**Audit criteria** can originate from:
 
-- Security policies, control standards và risk appetite đã được tổ chức phê duyệt.
-- Các điều khoản trong hợp đồng, customer assurance requirements hoặc quy định áp dụng.
-- Baseline và technical standards: IAM, encryption, logging, configuration, patching, backup, monitoring.
-- Nghĩa vụ trong chương trình bảo đảm hoặc quy trình phát triển/vận hành đã chấp thuận.
-- Những yêu cầu kỹ thuật cụ thể được suy ra từ threat model và security objectives.
+- Organization-approved security policies, control standards, and risk appetite.
+- Contractual clauses, customer assurance requirements, or applicable regulations.
+- Baselines and technical standards: IAM, encryption, logging, configuration, patching, backup, monitoring.
+- Obligations within approved assurance programs or development/operations procedures.
+- Specific technical requirements derived from threat models and security objectives.
 
-Nếu có sử dụng **ISO/IEC 27001, SOC 2 Trust Services Criteria, NIST SP 800-53 hoặc một framework khác**, phải xác định **phiên bản và control/criteria cụ thể thực sự áp dụng** trong engagement. Không nên viết “theo NIST/ISO” chung chung rồi giả định tất cả control trong framework đều nằm trong scope. Một tổ chức có thể dùng framework làm **nguồn tham khảo** mà không hề được chứng nhận hoặc có quyền phát hành báo cáo tuân thủ chính thức.
+When using **ISO/IEC 27001, SOC 2 Trust Services Criteria, NIST SP 800-53, or another framework**, specify the **exact version and specific controls/criteria actually applied** in the engagement. Avoid vague statements like "per NIST/ISO" that imply every control in the framework is in scope. An organization may use a framework as a **reference source** without being certified or authorized to issue formal compliance reports.
 
-### 8.2. Ví dụ control mapping
+### 8.2. Control Mapping Example
 
-Các ID bên dưới **do bài học đặt ra**, không phải mã điều khoản chính thức:
+The IDs below are **created for this lesson**, not official clause identifiers:
 
-| Risk | Control ID | Audit objective | Population/asset | Procedure | Evidence |
+| Risk | Control ID | Audit Objective | Population/Asset | Procedure | Evidence |
 |---|---|---|---|---|---|
-| Cấp quyền cao ngoài quy trình | `AUD-IAM-01` | Kiểm tra quyền admin có approval, được review và thu hồi đúng | IAM identities và grants trong production | Reconcile role snapshot và grant events với change approvals; sample theo kỳ | IAM export, audit events, approval tickets, review records |
-| Data storage bị public | `AUD-DATA-02` | Kiểm tra không có public access ngoài ngoại lệ | Buckets chứa internal data | Effective policy review, test canary theo quyền | Cloud config, resource policies, classification, test results |
-| CI/CD đẩy artifact không đáng tin | `AUD-SDLC-03` | Kiểm tra build/deploy có review và artifact provenance | Pipelines có quyền production | Chọn samples deployments, trace commit → build → image digest → runtime | PR approvals, build log, signatures, deployed digests |
-| Log thiếu/không dùng được | `AUD-LOG-04` | Kiểm tra event quan trọng được thu và có retention phù hợp | IAM and data access sources thuộc scope | Source config, sample event canary, pipeline query | Event IDs, parser status, destination/retention |
-| Khôi phục không đạt mục tiêu | `AUD-DR-05` | Kiểm tra kế hoạch DR và bài restore/failover đã được xác minh | Critical business process | Review BIA, exercise runs, RTO/RPO evidence, gap remediation | BIA, exercise evidence, transaction markers, sign-off |
+| Out-of-process privilege grant | `AUD-IAM-01` | Verify admin access has approval, review, and proper revocation | Production IAM identities and grants | Reconcile role snapshot and grant events with change approvals; sample across period | IAM export, audit events, approval tickets, review records |
+| Public data storage | `AUD-DATA-02` | Verify no public access outside approved exceptions | Buckets containing internal data | Effective policy review, authorized canary test | Cloud config, resource policies, classification, test results |
+| Untrusted artifact via CI/CD | `AUD-SDLC-03` | Verify build/deploy has review and artifact provenance | Pipelines with production permissions | Sample deployments, trace commit → build → image digest → runtime | PR approvals, build logs, signatures, deployed digests |
+| Missing/unusable logs | `AUD-LOG-04` | Verify critical events are collected with proper retention | In-scope IAM and data access sources | Source config, canary event sample, pipeline query | Event IDs, parser status, destination/retention |
+| Recovery misses targets | `AUD-DR-05` | Verify DR plan and restore/failover exercises are validated | Critical business process | Review BIA, exercise runs, RTO/RPO evidence, gap remediation | BIA, exercise evidence, transaction markers, sign-off |
 
-Không phải mọi control cần cùng loại bằng chứng. Một **quy trình phê duyệt quyền** thường cần mẫu từ cả kỳ; một **snapshot cấu hình public access** chủ yếu nói về thời điểm hiện tại; muốn kết luận nó được duy trì cả kỳ, cần thêm log thay đổi hoặc kiểm tra định kỳ có chất lượng đủ.
+Not every control requires the same evidence type. An **access approval process** typically requires samples across the full period; a **public access configuration snapshot** speaks primarily to the current point in time; concluding it was maintained all period requires change logs or sufficiently reliable periodic checks.
 
-### 8.3. Một control có thể cắt qua nhiều hệ thống
+### 8.3. One Control Can Span Multiple Systems
 
-**Control `AUD-IAM-01`** có thể bao gồm:
+**Control `AUD-IAM-01`** may encompass:
 
-1. Quy trình business xác định người yêu cầu/quyền cần cấp.
-2. Ticket/approval workflow và separation of duties.
-3. IAM API thay đổi quyền trên cloud.
-4. Periodic access review và thu hồi quyền.
-5. Audit logs để truy vết ai đã cấp, thay, xóa quyền.
+1. Business process defining requester and required access.
+2. Ticket/approval workflow and separation of duties.
+3. Cloud IAM API modifying permissions.
+4. Periodic access review and revocation.
+5. Audit logs tracing who granted, changed, or removed permissions.
 
-Nếu chỉ kiểm tra IAM hiện có, auditor đánh giá được **quyền tại thời điểm snapshot**, nhưng chưa có cơ sở xác định tất cả grants trong kỳ có approval đúng. Nếu chỉ xem ticket, chưa biết quyền đã thực thi đúng. Scope phải xác định cả **control process và technical implementation** cần thiết cho objective.
+Checking only current IAM assesses **permissions at snapshot time**, lacking basis to verify all grants in the period had proper approvals. Checking only tickets fails to verify permissions were enforced accurately. Scope must include both **control process and technical implementation** necessary for the objective.
 
-## 9. Ranh giới cloud, microservices và shared responsibility
+## 9. Cloud, Microservices, and Shared Responsibility Boundaries
 
-Hệ thống hiện đại hiếm khi nằm trên một server và một đội duy nhất. Cùng một business function có thể sử dụng API, managed database, cloud IAM, KMS, container platform, CI/CD, edge CDN và SaaS.
+Modern systems rarely reside on one server owned by one team. A single business function may span APIs, managed databases, cloud IAM, KMS, container platforms, CI/CD, edge CDNs, and SaaS.
 
-### 9.1. Vẽ trust boundary để không bỏ sót
+### 9.1. Map Trust Boundaries to Avoid Blind Spots
 
 ```mermaid
 flowchart LR
-    U["Khách hàng"] --> CDN["CDN / API gateway"]
+    U["Customer"] --> CDN["CDN / API gateway"]
     CDN --> APP["Order service"]
     APP --> DB["Managed database"]
     APP --> OBJ["Object storage"]
@@ -297,136 +297,136 @@ flowchart LR
     IDP --> LOG
 ```
 
-Một audit về **quyền truy cập dữ liệu đơn hàng** không nhất thiết phải kiểm toán toàn bộ cloud provider, nhưng phải quyết định:
+An audit of **order data access control** does not necessarily require auditing the entire cloud provider, but must decide:
 
-- Các cloud identities, service roles, IAM policies, network paths và key access nào có thể tác động dữ liệu?
-- CI/CD có khả năng triển khai code hoặc thay policy nên cần kiểm tra phần control nào?
-- Bản sao backup, export, data lake và analytics có nằm trong data protection objective không?
-- Các kiểm soát của provider được chứng minh bằng tài liệu nào và các kiểm soát khách hàng vẫn phải thực hiện là gì?
-- Nếu API gateway hoặc IdP là dịch vụ SaaS, boundary giữa kết quả audit nội bộ và bằng chứng assurance bên thứ ba nằm ở đâu?
+- Which cloud identities, service roles, IAM policies, network paths, and key permissions can affect the data?
+- Since CI/CD can deploy code or alter policies, which of its controls must be tested?
+- Are backup copies, exports, data lakes, and analytics within the data protection objective?
+- Which documents demonstrate provider-operated controls, and which controls remain customer responsibilities?
+- If the API gateway or IdP is SaaS, where is the boundary between internal audit results and third-party assurance evidence?
 
-### 9.2. Shared responsibility không có nghĩa bỏ provider khỏi scope
+### 9.2. Shared Responsibility Does Not Mean Dropping the Provider from Scope
 
-Đối với managed service, một số kiểm soát do provider vận hành (hạ tầng vật lý, hardware, một phần availability). Các kiểm soát khác thuộc khách hàng: **account access, resource policy, encryption choices, retention, audit configuration, application access logic**.
+For managed services, some controls are operated by the provider (physical datacenter security, hardware, part of availability). Others belong to the customer: **account access, resource policies, encryption choices, retention, audit configuration, application access logic**.
 
-Scope cần phân biệt:
+Scope must distinguish:
 
-| Control area | Responsibility có thể thuộc | Phương pháp audit |
+| Control Area | Likely Responsibility | Audit Approach |
 |---|---|---|
-| Tính bảo mật hạ tầng vật lý của datacenter | Provider | Review report/attestation được phép truy cập và phạm vi phù hợp |
-| Bucket visibility và IAM | Customer | Inspect actual cloud resource configs, policy và behavior |
-| Key service underlying infrastructure | Provider | Review service documentation/assurance trong phạm vi |
-| Ai được quyền decrypt customer key | Customer/shared | IAM/key policy, test principal, audit trail |
-| Managed database patching | Provider/customer tùy mô hình | Xem nghĩa vụ của dịch vụ cụ thể, patch settings/release evidence |
+| Datacenter physical security | Provider | Review authorized reports/attestations and verify matching scope |
+| Bucket visibility and IAM | Customer | Inspect actual cloud resource configs, policies, and behavior |
+| Key service underlying infrastructure | Provider | Review in-scope service documentation/assurance |
+| Who can decrypt customer keys | Customer/shared | IAM/key policies, test principals, audit trail |
+| Managed database patching | Provider/customer depending on model | Review service-specific obligations, patch settings/release evidence |
 | Application authorization | Customer | Source/design review, API authorization tests, logs |
 
-**Báo cáo bên thứ ba không tự chuyển toàn bộ control sang trạng thái PASS.** Cần kiểm tra report có bao phủ **dịch vụ, địa điểm, thời kỳ, tiêu chí** liên quan và có yêu cầu **complementary user entity controls** hay không; các kiểm soát khách hàng phải được kiểm bằng bằng chứng riêng.
+**A third-party report does not automatically turn the entire control PASS.** Verify whether the report covers the relevant **service, locations, period, and criteria**, and whether it specifies **complementary user entity controls**; customer-side controls must be tested with separate evidence.
 
-### 9.3. Service account và shared platform
+### 9.3. Service Accounts and Shared Platforms
 
-Một cluster dùng chung có thể được nhiều service sử dụng. Nếu audit chỉ kiểm quyền namespace `orders`, có thể chưa kiểm:
+A shared cluster may host multiple services. Auditing permissions only inside the `orders` namespace may miss:
 
-- Cluster-level admins thay đổi RBAC và admission policy.
-- CI deploy identity có quyền nhiều namespaces.
-- Node identity truy cập cloud storage hoặc secret manager.
-- Central logging service thiếu quyền lấy event từ một account.
+- Cluster-level admins modifying RBAC and admission policies.
+- CI deploy identities with permissions across multiple namespaces.
+- Node identities accessing cloud storage or secret managers.
+- Central logging services lacking permission to collect events from an account.
 
-Scope có thể chỉ đưa **các control tác động trực tiếp đến dịch vụ** vào đánh giá, thay vì kiểm toàn bộ platform. Nhưng quyết định đó cần được diễn giải bằng dependency graph và control mapping.
+Scope may include only **controls directly affecting the target service** rather than the entire platform. However, that decision must be justified via dependency graphs and control mapping.
 
-## 10. Time boundary: điểm thời gian và kỳ vận hành
+## 10. Time Boundaries: Point-in-Time vs. Period of Operation
 
-**Audit period** quyết định loại bằng chứng cần thiết. Đây là nơi thường xảy ra lỗi suy luận: **cấu hình hiện tại không chứng minh hành vi trong quá khứ**.
+**Audit period** determines the required evidence type. Here a common reasoning error arises: **current configuration does not prove past behavior**.
 
-### 10.1. Point-in-time versus period-of-time
+### 10.1. Point-in-Time Versus Period-of-Time
 
-| Kiểu đánh giá | Hỏi điều gì | Ví dụ bằng chứng | Hạn chế |
+| Assessment Mode | Question Asked | Evidence Example | Limitation |
 |---|---|---|---|
-| **Point-in-time** | Tại thời điểm xác định, thiết kế/cấu hình/control có trạng thái nào? | IAM policy snapshot lúc `2026-09-30T23:59Z` | Không chứng minh liên tục suốt ba tháng trước |
-| **Period-of-time** | Trong khoảng được chọn, control có được vận hành theo yêu cầu không? | Grant events, approvals, periodic reviews và change/audit logs suốt kỳ | Cần population đầy đủ, retention, mẫu và phương pháp đánh giá |
-| **Continuous monitoring window** | Rule/config/event được quan sát qua chu kỳ nào và độ đầy đủ ra sao? | Scan runs, coverage records, drift events, exceptions | Tự động hóa có thể mất coverage hoặc tạo false positives |
-| **Event-driven review** | Khi sự kiện cụ thể xảy ra, control đã thực hiện thế nào? | Incident logs, decision records, containment test | Chỉ hỗ trợ kết luận trên tình huống đã quan sát |
+| **Point-in-time** | At a specified timestamp, what is the design/config/control state? | IAM policy snapshot at `2026-09-30T23:59Z` | Does not prove continuous operation over the prior three months |
+| **Period-of-time** | Over the selected interval, did the control operate as required? | Grant events, approvals, periodic reviews, and change/audit logs across the period | Requires complete population, retention, sampling, and evaluation method |
+| **Continuous monitoring window** | Across what cycles were rules/configs/events observed, and how complete? | Scan runs, coverage records, drift events, exceptions | Automation can lose coverage or generate false positives |
+| **Event-driven review** | When a specific event occurred, how did the control perform? | Incident logs, decision records, containment tests | Supports conclusions only for observed situations |
 
-Nếu audit objective là **“quy trình thu hồi quyền khi nhân viên rời tổ chức hoạt động đúng trong Quý III”**, việc xem IdP snapshot cuối quý không đủ: người đã rời từ tháng 7 và được thu hồi tháng 8 không còn xuất hiện trong danh sách cuối quý, nhưng vẫn có thể vi phạm SLA thu hồi.
+If the audit objective is **"access revocation on employee departure operated properly during Q3,"** inspecting an end-of-quarter IdP snapshot is insufficient: someone who left in July and was revoked in August will not appear in the end-of-quarter list, yet may still have violated revocation SLAs.
 
-### 10.2. Design effectiveness và operating effectiveness
+### 10.2. Design Effectiveness and Operating Effectiveness
 
-**Design effectiveness** xem control, nếu được thực hiện như thiết kế, có hợp lý để đáp ứng mục tiêu hay không: quyền và trách nhiệm, chính sách, approval path, detection rule, technical configuration.
+**Design effectiveness** assesses whether a control, if executed as designed, reasonably achieves the objective: roles and responsibilities, policies, approval paths, detection rules, technical configuration.
 
-**Operating effectiveness** xem control có **được thực hiện thực tế** theo thiết kế trong kỳ hay không: quyền được review đủ chu kỳ, sự kiện cấp admin có approval, backup restore diễn tập, lỗ hổng được khắc phục đúng hạn.
+**Operating effectiveness** assesses whether the control was **actually executed** as designed during the period: access reviewed across cycles, admin grants approved, backup restores rehearsed, vulnerabilities remediated on time.
 
-Một policy ghi “mọi privileged grant cần review” có thể **hợp lý về thiết kế** nhưng **không hoạt động** nếu 20% grants không qua approval. Ngược lại, một sample grants được phê duyệt đúng chưa chứng minh thiết kế bao phủ service identities hoặc quyền cấp qua đường API khác.
+A policy stating "all privileged grants require review" may be **sound in design** yet **ineffective in operation** if 20% of grants bypass approval. Conversely, a sample of properly approved grants does not prove the design covers service identities or grants made via another API path.
 
-### 10.3. Chốt mốc và thay đổi tài sản trong kỳ
+### 10.3. Cut-Off Dates and Mid-Period Asset Changes
 
-Tối thiểu cần xác định:
+At minimum, specify:
 
-- `period_start`, `period_end` và timezone.
-- Mốc chốt cấu hình khi dùng point-in-time.
-- Tài sản được tạo mới, ngừng hoạt động hoặc chuyển owner trong kỳ.
-- Chính sách thay đổi phiên bản giữa kỳ: tiêu chí nào áp dụng cho giai đoạn nào?
-- Thời hạn log retention và khả năng xem dữ liệu lịch sử.
-- Ngày bắt đầu kiểm toán, ngày thu bằng chứng và thời điểm chấp thuận conclusion.
+- `period_start`, `period_end`, and timezone.
+- Snapshot cut-off timestamp for point-in-time checks.
+- Assets created, decommissioned, or transferred between owners during the period.
+- Mid-period policy version changes: which criteria govern which subperiod?
+- Log retention limits and historical data availability.
+- Audit start date, evidence collection date, and conclusion approval timestamp.
 
-Không nên dùng một policy revision vừa được sửa tháng 10 để đánh giá tất cả hành vi tháng 7 mà không nêu tiêu chí lúc đó. Nếu policy thay đổi hợp lệ, có thể phải **chia subperiod** và áp dụng đúng baseline cho từng đoạn.
+Do not apply a policy revision updated in October to judge all July activities without noting the criteria active then. If a policy legitimately changed, split into **subperiods** and apply the corresponding baseline to each segment.
 
-## 11. Sampling: tập tổng thể, phương pháp và giới hạn suy rộng
+## 11. Sampling: Population, Methods, and Generalization Limits
 
-Một cuộc audit hiếm khi kiểm tra toàn bộ 100% events, tài sản và tickets. **Lấy mẫu** giúp sử dụng nguồn lực hợp lý, nhưng phải biết tập tổng thể đầy đủ và phương pháp chọn. Sampling không thể chữa lỗi inventory thiếu tài sản hoặc dữ liệu nguồn bị loại khỏi population.
+An audit rarely inspects 100% of events, assets, and tickets. **Sampling** allows reasonable resource allocation, provided the full population and selection method are known. Sampling cannot cure an inventory missing assets or biased source data exclusions.
 
-### 11.1. Định nghĩa population trước khi chọn sample
+### 11.1. Define Population Before Selecting a Sample
 
-Ví dụ control `AUD-IAM-01`:
+Example for control `AUD-IAM-01`:
 
-> “Kiểm tra mọi sự kiện cấp quyền admin có hiệu lực trong production cloud accounts A và B từ 01/07/2026 00:00 UTC tới 30/09/2026 23:59:59 UTC.”
+> "Examine all effective admin privilege grant events in production cloud accounts A and B from 2026-07-01 00:00 UTC to 2026-09-30 23:59:59 UTC."
 
-Population có thể bao gồm:
+The population may include:
 
-- Grant trực tiếp cho user/service principal.
-- Add group membership tạo effective privileged access.
-- Role assignment hoặc policy update nâng quyền.
-- Changes bị rollback trong kỳ (vẫn là event cần đánh giá).
-- Các grants từ automation và break-glass khi thỏa định nghĩa.
+- Direct grants to users/service principals.
+- Group membership additions creating effective privileged access.
+- Role assignments or policy updates elevating privileges.
+- Changes rolled back during the period (still events requiring evaluation).
+- Automation and break-glass grants meeting the definition.
 
-Nếu chỉ lấy những ticket có trạng thái “Approved”, đây là **biased population**: có thể bỏ qua grant không có ticket — chính là sai lệch mà audit cần phát hiện. Nên lấy **source-of-truth events hoặc effective access change history** rồi đối chiếu approval.
+Pulling only tickets marked "Approved" yields a **biased population**: it omits grants lacking tickets—the exact deviation the audit needs to detect. Draw from **source-of-truth events or effective access change history**, then reconcile against approvals.
 
-### 11.2. Các kiểu chọn mẫu
+### 11.2. Sampling Approaches
 
-| Phương pháp | Cách chọn | Khi hữu ích | Giới hạn |
+| Method | Selection Approach | When Useful | Limitations |
 |---|---|---|---|
-| **Full population testing** | Kiểm toàn bộ phần tử trong phạm vi | Rule tự động, population không lớn, control trọng yếu | Chất lượng nguồn/tool vẫn phải xác minh |
-| **Random sampling** | Chọn ngẫu nhiên từ population đã chốt | Muốn giảm bias và có cơ sở thống kê khi thiết kế đúng | Cần phương pháp, kích thước, assumptions và xác suất rõ |
-| **Stratified sampling** | Chia theo mức rủi ro/thời kỳ/nhóm rồi chọn trong từng tầng | Account/role/tháng có tính chất khác nhau | Phải biết tỷ trọng và tránh báo cáo cộng gộp sai |
-| **Judgmental/risk-based sampling** | Ưu tiên các grants nhạy cảm hoặc bất thường | Đi sâu vào vấn đề rủi ro cao, tìm control failures | Không suy rộng tỷ lệ lỗi có tính thống kê ra toàn population |
-| **Systematic sampling** | Chọn định kỳ theo thứ tự rõ | Population lớn, quy tắc lặp được | Có thể bias nếu dữ liệu có tính chu kỳ |
-| **Targeted exception testing** | Kiểm toàn bộ các ngoại lệ, admin đặc biệt hoặc event flagged | Đánh giá khả năng phát hiện/giải quyết vấn đề | Không thay random sample của phần còn lại |
+| **Full population testing** | Test all items in scope | Automated rules, small population, critical control | Source/tool quality still must be verified |
+| **Random sampling** | Randomly select from locked population | Reduce bias and support statistical inference when properly designed | Requires explicit method, size, assumptions, and probability |
+| **Stratified sampling** | Divide by risk/period/group, then sample within strata | Different accounts/roles/months have distinct characteristics | Must track weights and avoid improper pooled reporting |
+| **Judgmental/risk-based sampling** | Prioritize sensitive or anomalous grants | Deep-dive into high-risk items, uncover control failures | Cannot statistically extrapolate error rate to full population |
+| **Systematic sampling** | Select at fixed intervals in an ordered list | Large population, repeatable rule | Can introduce bias if data is periodic |
+| **Targeted exception testing** | Inspect all exceptions, special admins, or flagged events | Assess issue detection/resolution capability | Does not replace random sampling of the remainder |
 
-Một thiết kế thực tế có thể kết hợp **kiểm toàn bộ các grants break-glass** + **lấy mẫu từ grants thông thường**, nhưng phải trình bày hai nguồn kết quả tách biệt nếu phương pháp suy luận khác nhau.
+A practical design may combine **100% inspection of break-glass grants** + **sampling of standard grants**, reporting the two result sets separately since their inference logic differs.
 
-### 11.3. Kích thước mẫu không có công thức phổ quát
+### 11.3. There Is No Universal Sample Size Formula
 
-Không có câu “chọn 10% là đủ” cho mọi audit. Kích thước phụ thuộc:
+There is no "10% is enough" rule for every audit. Size depends on:
 
-- Objective và tiêu chí compliance/assurance cụ thể.
-- Quy mô population và tần suất control thực thi.
-- Mức rủi ro hoặc materiality của một deviation.
-- Mức bảo đảm và phương pháp thống kê hoặc phán đoán chuyên môn.
-- Độ tin cậy của source inventory/evidence và kết quả các kỳ trước.
-- Tính không đồng nhất theo account, thời điểm, quyền và người phê duyệt.
+- Specific objective and compliance/assurance criteria.
+- Population size and control execution frequency.
+- Risk level or materiality of a deviation.
+- Desired assurance level and statistical or professional-judgment methodology.
+- Reliability of source inventory/evidence and prior-period results.
+- Heterogeneity across accounts, time, privileges, and approvers.
 
-Nếu nhiệm vụ yêu cầu **ước lượng tỷ lệ sai lệch ở một confidence level**, cần người có phương pháp sampling phù hợp xác định cách chọn và tính toán; **không thể lấy tỷ lệ finding trong judgmental sample để kết luận tỷ lệ toàn bộ population**.
+If the engagement requires **estimating a deviation rate at a given confidence level**, someone versed in statistical sampling must design the selection and calculation; **never extrapolate the finding rate of a judgmental sample to the entire population**.
 
-### 11.4. Ví dụ: 500 grants và 50 samples
+### 11.4. Example: 500 Grants and 50 Samples
 
-Giả sử hai account trong scope có **500 privileged grant events trong kỳ**; auditor chọn:
+Suppose two in-scope accounts had **500 privileged grant events in the period**; the auditor selects:
 
-- 20 grants được xem là đặc biệt rủi ro: break-glass, thay quyền production ngoài giờ hoặc quyền vượt baseline.
-- 30 grants được chọn ngẫu nhiên có lưu seed/method từ 480 grants còn lại.
+- 20 grants deemed especially risky: break-glass, off-hours production privilege changes, or permissions exceeding baseline.
+- 30 grants randomly selected with recorded seed/method from the remaining 480 grants.
 
-Kết quả phát hiện **3 grants thiếu approval trong 20 mẫu có chủ đích** và **1 grant thiếu approval trong 30 mẫu ngẫu nhiên**. Báo cáo cần ghi rõ: **4 phát hiện trên 50 mẫu đã kiểm**, phân tách hai tầng. Không được khẳng định “8% của tất cả 500 grants không được phê duyệt”: hai phần có xác suất chọn khác nhau, mẫu có chủ đích và mục tiêu đánh giá không cho phép suy rộng giản đơn.
+Testing finds **3 grants lacking approval in the 20 targeted samples** and **1 grant lacking approval in the 30 random samples**. The report must state clearly: **4 findings across 50 tested samples**, separating the two strata. Never claim "8% of all 500 grants were unapproved": the two parts had different selection probabilities, and targeted sampling precludes simple population-wide extrapolation.
 
-### 11.5. Chọn mẫu phải có khả năng tái lập
+### 11.5. Sampling Must Be Reproducible
 
-Mỗi sample nên ghi:
+Each sample should record:
 
 ```yaml
 sample_id: IAM-GRANT-EXAMPLE-021
@@ -441,62 +441,62 @@ test_status: pending
 evidence_refs: []
 ```
 
-Ví dụ trên dùng dữ liệu giả. Với kết quả thực, bản ghi cần có nguồn từ population snapshot đã chốt, phương pháp lựa chọn, event ID, test ID, kết quả và evidence sau khi kiểm. Nếu thuật toán chọn ngẫu nhiên có seed, lưu seed cùng mã/phiên bản phương pháp để người khác kiểm tra lại.
+The example above uses synthetic data. For real engagements, records must reference the locked population snapshot, selection method, event ID, test ID, outcome, and post-test evidence. If a random algorithm uses a seed, preserve the seed and method ID/version so others can verify it.
 
-## 12. Scope và quyền truy cập bằng chứng
+## 12. Scope and Evidence Access Rights
 
-Một audit scope có thể đúng về lý thuyết nhưng **không thực hiện được** vì thiếu quyền thu chứng cứ, log hết hạn, dữ liệu quá nhạy cảm hoặc nhà cung cấp không cho phép truy cập. Cần đánh giá **evidence feasibility** trước khi chốt cam kết kiểm toán.
+An audit scope may be theoretically sound yet **unexecutable** due to lack of evidence-collection permissions, expired logs, overly sensitive data, or vendor access restrictions. Assess **evidence feasibility** before finalizing audit commitments.
 
-### 12.1. Evidence source matrix
+### 12.1. Evidence Source Matrix
 
-| Control | Nguồn bằng chứng | Quyền cần có | Giới hạn cần xét |
+| Control | Evidence Sources | Required Access | Limitations to Consider |
 |---|---|---|---|
-| IAM approvals | Ticketing + IAM audit + access reviews | Read-only access theo owner | Ticket có thể bị sửa, event thiếu hoặc identity mapping sai |
-| Cloud exposure | Resource policies, IAM policy, cloud posture + canary | Read config và test role có phép | Scanner không thấy account, policy có điều kiện phức tạp |
-| SDLC change control | Git, CI runs, deployment inventory, artifact registry | Read repo/release metadata | Tag mutable; build logs/attestation có thể hết hạn |
-| Logging | Source config, raw events, normalized events, SIEM | Query theo source và thời kỳ | Sampling, missing data events, ingestion delay |
-| Encryption/KMS | Key/resource policies, backup restore records | Read-only KMS configs, quyền test giới hạn | Key ID không chứng minh decrypt hiệu lực |
-| Recovery | BIA, backup IDs, restore drills, security checks | Owner-approved evidence access | Backup job success không chứng minh restore |
-| Third party | Provider reports/attestations, contracts, service configs | Rights of review theo hợp đồng | Provider report có khác scope, period hoặc criteria |
+| IAM approvals | Ticketing + IAM audit + access reviews | Owner-approved read-only access | Tickets can be edited, events missing, or identity mapping wrong |
+| Cloud exposure | Resource policies, IAM policies, cloud posture + canary | Config read and authorized test role | Scanner misses accounts; complex conditional policies |
+| SDLC change control | Git, CI runs, deployment inventory, artifact registry | Read repo/release metadata | Mutable tags; build logs/attestations may expire |
+| Logging | Source config, raw events, normalized events, SIEM | Query by source and period | Sampling, dropped events, ingestion delay |
+| Encryption/KMS | Key/resource policies, backup restore records | Read-only KMS configs, limited test rights | Key ID alone does not prove decrypt works |
+| Recovery | BIA, backup IDs, restore drills, security checks | Owner-approved evidence access | Backup job success does not prove restore |
+| Third party | Provider reports/attestations, contracts, service configs | Contractual rights of review | Provider report may differ in scope, period, or criteria |
 
-### 12.2. Bằng chứng có đủ tin cậy không?
+### 12.2. Is the Evidence Reliable Enough?
 
-Nên xem:
+Evaluate:
 
-1. **Nguồn:** raw cloud event hay screenshot đã chọn lọc? Có thể đối chiếu với system of record?
-2. **Độ đầy đủ:** tập sự kiện từ account/region/period nào, có missing events hoặc log retention gaps?
-3. **Tính xác thực và toàn vẹn:** ID, timestamp, source, collector identity, audit history, hashes khi phù hợp.
-4. **Độ liên quan:** artifact có gắn đúng asset, control, policy revision, thời kỳ và sample?
-5. **Tính nhất quán:** ticket approval, cloud effective policy và event outcome có tương ứng không?
-6. **Độc lập:** bằng chứng do bên được audit tự tuyên bố hay được xác minh từ nguồn có thể kiểm tra?
-7. **Độ mới:** evidence còn đại diện cấu hình đã đánh giá hay đã có thay đổi đáng kể?
+1. **Source:** raw cloud event or cherry-picked screenshot? Can it reconcile with a system of record?
+2. **Completeness:** events across which accounts/regions/periods; any missing events or log retention gaps?
+3. **Authenticity and integrity:** ID, timestamp, source, collector identity, audit history, hashes where appropriate.
+4. **Relevance:** does the artifact map to the right asset, control, policy revision, period, and sample?
+5. **Consistency:** do approval ticket, effective cloud policy, and event outcome align?
+6. **Independence:** is evidence self-declared by the auditee or verified from an inspectable source?
+7. **Freshness:** does evidence still represent the evaluated configuration, or have material changes occurred?
 
-**Một file JSON hoặc screenshot không tự là bằng chứng đủ mạnh** chỉ vì nó có tên đúng. Phải biết nó đến từ đâu, thu khi nào, scope nào và điều kiện truy vấn nào.
+**A JSON file or screenshot is not sufficient evidence** merely because it has the right filename. You must know where it came from, when it was collected, under what scope, and with which query conditions.
 
-### 12.3. Quyền truy cập tối thiểu cho auditor
+### 12.3. Least-Privilege Access for Auditors
 
-Ưu tiên read-only roles được phê duyệt, phân tách người thu và người review nếu phù hợp. Nếu cần **behavior test**, phải có RoE và dữ liệu canary: không đọc tài liệu khách hàng thật, không tự nâng quyền, không tắt monitoring hay xóa backup chỉ vì muốn thử. Những thao tác phá hoại/khả năng gây gián đoạn cần quyết định và kế hoạch an toàn riêng.
+Prefer approved read-only roles, separating collector and reviewer where appropriate. If **behavior testing** is needed, establish Rules of Engagement and canary data: do not read real customer documents, self-escalate privileges, disable monitoring, or delete backups just to test. Destructive or potentially disruptive actions require dedicated safety decisions and plans.
 
-Khi không có quyền, kết quả phải ghi **scope limitation hoặc insufficient evidence**, không đánh dấu PASS chỉ vì command trả `AccessDenied`.
+Where access is denied, record **scope limitation or insufficient evidence**—never mark PASS simply because a command returned `AccessDenied`.
 
-## 13. Inclusion, exclusion, limitations và assumptions
+## 13. Inclusions, Exclusions, Limitations, and Assumptions
 
-Một scope có trách nhiệm không chỉ nói **cái gì được kiểm** mà còn phải nói **cái gì không được kiểm và tại sao**.
+A responsible scope states not only **what is tested** but also **what is not tested and why**.
 
-### 13.1. Bốn trạng thái khác nhau
+### 13.1. Four Distinct Statuses
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 |---|---|---|
-| **Included** | Nằm trong cam kết kiểm tra; cần procedure/evidence tương ứng | Production storage của Order API |
-| **Excluded** | Được loại khỏi scope có lý do và phê duyệt | Sandbox chứa dữ liệu giả, không ảnh hưởng prod |
-| **Not applicable** | Control/criterion không áp dụng cho tài sản theo logic đã xác định | Control về DB encryption trên service không sử dụng DB |
-| **Scope limitation** | Đối tượng đáng lẽ cần xem nhưng không thể kiểm đủ | Thiếu quyền xem audit events tại một cloud account |
+| **Included** | Within test commitment; requires corresponding procedure/evidence | Order API production storage |
+| **Excluded** | Omitted from scope with documented rationale and approval | Sandbox containing synthetic data, no prod impact |
+| **Not applicable** | Control/criterion does not apply to asset per defined logic | DB encryption control on a DB-less service |
+| **Scope limitation** | Subject that should be reviewed but cannot be adequately tested | Lack of permission to read audit events in one cloud account |
 
-Đôi khi còn có **pending scoping decision** khi chưa xác minh asset owner hoặc dependency. Không nên tự coi pending là excluded.
+Occasionally there is a **pending scoping decision** while asset owner or dependency is unverified. Never silently treat pending as excluded.
 
-**Excluded khác not applicable:** một system có thể vẫn thuộc tổ chức nhưng được loại khỏi engagement; một control có thể không áp dụng cho loại system đó. **Excluded khác limitation:** một tài sản bị loại vì quyết định có thẩm quyền không giống việc auditor muốn kiểm nhưng bị chặn quyền hoặc thiếu bằng chứng.
+**Excluded differs from not applicable:** a system may still belong to the organization yet be excluded from this engagement; a control may simply not apply to that system type. **Excluded differs from limitation:** an asset omitted by authorized decision is not the same as an auditor wanting to inspect it but being blocked by permissions or missing evidence.
 
-### 13.2. Mẫu exclusion record
+### 13.2. Sample Exclusion Record
 
 ```yaml
 exclusion_id: AUD-SCOPE-EX-004
@@ -515,76 +515,76 @@ review_trigger:
   - "System changes owner or integration"
 ```
 
-Đây là ví dụ ghi nhận phạm vi, không phải xác nhận thực tế rằng tài sản đã được cách ly. Lý do “sandbox” tự nó **không đủ**: nếu có quyền CI/CD production hoặc dữ liệu thật, có thể cần kiểm soát nằm trong scope.
+This is a scope-recording example, not real verification that the asset is isolated. A "sandbox" label alone is **not enough**: if it has production CI/CD permissions or real data, controls may belong in scope.
 
-### 13.3. Xử lý giới hạn ảnh hưởng kết luận
+### 13.3. Handling Limitations Affecting Conclusions
 
-Giả sử audit objective yêu cầu kiểm chứng logging trên **10 production accounts**, nhưng chỉ 8 account có quyền đọc events. Không được đổi mẫu số thành 8 rồi báo 100%:
+Suppose the audit objective requires verifying logging across **10 production accounts**, yet only 8 accounts grant event-read access. Do not change the denominator to 8 and report 100%:
 
-- Ghi **8/10 tài khoản có thể kiểm**, 2 tài khoản thiếu evidence.
-- Đánh giá rủi ro và ảnh hưởng của hai tài khoản đó đến mục tiêu.
-- Yêu cầu owner khắc phục quyền/logging hoặc điều chỉnh engagement có phê duyệt.
-- Kết luận giới hạn: “control được kiểm ở 8 accounts; không có kết luận về 2 accounts còn lại.”
+- Record **8/10 accounts inspectable**, 2 accounts lacking evidence.
+- Assess risk and impact of those two accounts on the objective.
+- Request the owner fix permissions/logging or approve a scope adjustment.
+- State a bounded conclusion: "control verified across 8 accounts; no conclusion for the remaining 2 accounts."
 
-Nếu limitation nghiêm trọng, kết luận chung có thể cần được hạn chế hoặc **không thể phát hành theo mức bảo đảm dự kiến**. Quyết định này phải tuân theo phương pháp/chuẩn/hợp đồng áp dụng, không tự chọn cách diễn đạt để làm giảm finding.
+If a limitation is severe, the overall conclusion may need qualification or **cannot be issued at the intended assurance level**. This decision must follow the applicable methodology/standard/contract, not creative wording designed to minimize findings.
 
-## 14. Third-party scope và control phụ thuộc nhà cung cấp
+## 14. Third-Party Scope and Provider-Dependent Controls
 
-Hầu hết hệ thống phụ thuộc SaaS, cloud providers, managed services hoặc outsourcers. Bằng chứng audit có thể gồm report từ bên thứ ba, nhưng cần tránh hai cực đoan: **bỏ qua provider hoàn toàn** hoặc **cam kết kiểm trực tiếp toàn bộ hạ tầng provider mà không có quyền**.
+Most systems rely on SaaS, cloud providers, managed services, or outsourcers. Audit evidence may include third-party reports, avoiding two extremes: **ignoring providers completely** or **promising to directly inspect the provider's entire infrastructure without authority**.
 
-### 14.1. Bước xác định boundary
+### 14.1. Steps to Define the Boundary
 
-1. Xác định **dịch vụ của nhà cung cấp** mà hệ thống sử dụng và dữ liệu/hoạt động bị ảnh hưởng.
-2. Ghi **người chịu trách nhiệm nội bộ** quản lý hợp đồng và rủi ro bên thứ ba.
-3. Xác định **quyền audit/evidence** thực tế: báo cáo chứng nhận, điều khoản hợp đồng, security questionnaire, API configuration, test do khách hàng vận hành.
-4. Đối chiếu report của nhà cung cấp với **dịch vụ, hệ thống, địa điểm, thời gian và control criteria** của engagement.
-5. Xác định **complementary controls** khách hàng phải vận hành và cách kiểm.
-6. Ghi thiếu evidence, carve-outs, subservice organizations hoặc scope khác nhau khi có.
+1. Identify **provider services** used by the system and affected data/operations.
+2. Record the **internal owner** managing the contract and third-party risk.
+3. Determine actual **audit/evidence rights**: certification reports, contract clauses, security questionnaires, API configuration, customer-run tests.
+4. Reconcile the provider's report against the engagement's **services, systems, locations, period, and control criteria**.
+5. Identify **complementary controls** the customer must operate and how to test them.
+6. Document missing evidence, carve-outs, subservice organizations, or scope mismatches where present.
 
-### 14.2. Ví dụ đối tác thanh toán
+### 14.2. Payment Partner Example
 
-Nếu Order API chuyển thông tin giao dịch tới Payment Service Provider (PSP):
+If Order API sends transaction data to a Payment Service Provider (PSP):
 
-- Audit nội bộ có thể kiểm **authentication, API credential management, request signing, error handling, logging và quy trình reconcile** của Order API.
-- Kiểm soát thuộc PSP có thể được xem qua **báo cáo assurance được cung cấp theo hợp đồng** và điều khoản dịch vụ, thay vì auditor tự vào hạ tầng PSP.
-- Phải xác nhận liệu PSP lưu dữ liệu gì, ở đâu, dùng subprocessor nào, và báo cáo của họ có bao phủ đúng dịch vụ đang dùng không.
-- Nếu provider report có khoảng thời gian khác kỳ audit nội bộ, nêu khoảng trống và bằng chứng bổ sung nếu có.
+- Internal audit can test **authentication, API credential management, request signing, error handling, logging, and reconciliation processes** of Order API.
+- Controls belonging to the PSP can be reviewed via **assurance reports provided under contract** and service terms, rather than auditors entering PSP infrastructure.
+- Confirm what data the PSP stores, where, using which subprocessors, and whether their report covers the exact service in use.
+- If the provider report covers a different period than the internal audit, disclose the gap and any supplementary evidence available.
 
-Kết luận “PSP đã được chứng nhận, nên mọi giao dịch của chúng ta an toàn” là quá mức. Quyền tích hợp, logging và business logic phía khách hàng vẫn có thể sai, dù provider có assurance về control của họ.
+Concluding "the PSP is certified, so all our transactions are secure" is excessive. Customer-side integration permissions, logging, and business logic can still fail even when the provider has assurance over its own controls.
 
-### 14.3. Bên thứ ba chưa cung cấp evidence
+### 14.3. When a Third Party Has Not Provided Evidence
 
-Khi provider không cung cấp report cần thiết, có thể thực hiện các hoạt động hợp lệ như contract review, control questionnaire, risk assessment hoặc đánh giá khả năng thay thế/giảm thiểu. Nhưng nếu bằng chứng không đáp ứng mục tiêu cuộc audit, phải ghi **scope limitation, risk hoặc không đủ kết luận**, không mặc định provider compliant.
+When a provider fails to supply needed reports, valid activities include contract review, control questionnaires, risk assessment, or evaluating alternatives/mitigations. However, if evidence does not satisfy the audit objective, record a **scope limitation, risk, or insufficient basis for conclusion**—never assume the provider is compliant.
 
-## 15. Audit Scope Charter: tài liệu thống nhất trước khi thu chứng cứ
+## 15. Audit Scope Charter: Aligning Before Evidence Collection
 
-**Audit Scope Charter** là văn bản mô tả cam kết của cuộc đánh giá: vì sao kiểm, kiểm gì, theo criteria nào, kỳ nào, các đối tượng và vùng loại trừ, quyền truy cập, phương pháp, người chịu trách nhiệm và quy tắc thay đổi. Charter giúp audit sponsor, control owners và assessor **thống nhất kỳ vọng trước khi biết kết quả**.
+An **Audit Scope Charter** documents the engagement commitment: why we audit, what we audit, against which criteria, over which period, included/excluded items, access rights, methods, owners, and change rules. The Charter aligns the audit sponsor, control owners, and assessors **on expectations before results are known**.
 
-### 15.1. Các thành phần tối thiểu
+### 15.1. Minimum Components
 
-| Trường | Nội dung cần khai báo | Câu hỏi reviewer có thể kiểm lại |
+| Field | Required Disclosure | Reviewer Verification Question |
 |---|---|---|
-| **Engagement ID và loại audit** | ID, internal/external, assurance objective | Có nhầm cuộc review cấu hình với chứng nhận chính thức? |
-| **Sponsor, lead, reviewer** | Người phê duyệt, người kiểm toán, người sở hữu findings | Có độc lập phù hợp và tránh conflict of interest? |
-| **Business objectives** | Quy trình/dữ liệu nào ảnh hưởng đáng kể | BIA và risk assessment có liên quan? |
-| **Audit objectives** | Những kết luận cụ thể muốn đưa ra | Có kiểm chứng được bằng các thủ tục dự kiến không? |
-| **Criteria/control set** | Policy/standard/contract và phiên bản | Control nào áp dụng, điều kiện PASS/FAIL là gì? |
-| **Scope boundaries** | Pháp nhân, quy trình, hệ thống, account, region, env, data, identity | Người khác có tái tạo được danh sách đối tượng? |
-| **Time period** | Kỳ hoạt động, ngày snapshot và timezone | Có phân biệt design/operating effectiveness? |
-| **Population và sampling** | Source of truth, mẫu số, cách chọn, giới hạn suy rộng | Sample có thiên lệch hoặc thiếu đối tượng? |
-| **Procedures và evidence** | Loại test, nguồn dữ liệu, quyền truy cập và confidentiality | Có đủ evidence để hỗ trợ objective? |
-| **Inclusions/exclusions** | Danh sách và lý do/owner/phê duyệt | Có rủi ro đáng kể bị loại ngoài ý muốn? |
-| **Third-party boundary** | Các hệ thống phụ thuộc và nguồn assurance | Report của provider có đúng scope/time/control? |
-| **Deliverables** | Scope matrix, findings, report, remediation follow-up | Có tiêu chí khi nào audit hoàn tất? |
-| **Risks/limitations** | Điểm chưa có evidence, giả định, access gaps | Có làm thay đổi giá trị kết luận không? |
-| **Change control** | Ai đề xuất, đánh giá tác động và chấp thuận scope change | Có thể loại tài sản sau khi thấy finding mà không review? |
+| **Engagement ID and audit type** | ID, internal/external, assurance objective | Is a configuration review being confused with formal certification? |
+| **Sponsor, lead, reviewer** | Approver, lead auditor, finding owners | Is there adequate independence and avoidance of conflict of interest? |
+| **Business objectives** | Which processes/data carry material impact | Are BIA and risk assessment linked? |
+| **Audit objectives** | Specific conclusions intended to be reached | Are they verifiable via planned procedures? |
+| **Criteria/control set** | Policy/standard/contract and version | Which controls apply, and what are PASS/FAIL rules? |
+| **Scope boundaries** | Entity, process, system, account, region, env, data, identity | Can someone else reproduce the subject list? |
+| **Time period** | Operating period, snapshot dates, and timezone | Are design and operating effectiveness distinguished? |
+| **Population and sampling** | Source of truth, denominator, selection method, extrapolation limits | Is the sample biased or missing subjects? |
+| **Procedures and evidence** | Test types, data sources, access rights, and confidentiality | Is there enough evidence to support objectives? |
+| **Inclusions/exclusions** | Lists with rationale/owner/approval | Were significant risks unintentionally omitted? |
+| **Third-party boundary** | Dependent systems and assurance sources | Do provider reports match scope/time/controls? |
+| **Deliverables** | Scope matrix, findings, report, remediation follow-up | Are audit completion criteria clear? |
+| **Risks/limitations** | Uncollected evidence, assumptions, access gaps | Do they alter the value of conclusions? |
+| **Change control** | Who proposes, assesses impact, and approves scope changes | Can assets be dropped after findings appear without review? |
 
-Một Charter chỉ có tên hệ thống và ngày đánh giá là **chưa đủ để bảo vệ kết luận assurance**. Cần đặc biệt chú ý phạm vi thời gian, control criteria và giới hạn do nhà cung cấp/nguồn log.
+A Charter listing only system name and review date is **insufficient to defend an assurance conclusion**. Pay special attention to time period, control criteria, and provider/log-source limitations.
 
-### 15.2. Charter dạng YAML minh họa
+### 15.2. Illustrative Charter in YAML
 
 ```yaml
-# Mẫu học tập, không phải schema của chuẩn chứng nhận nào
+# Learning template, not a schema of any certification standard
 audit_id: AUD-SCOPE-EXAMPLE-002
 engagement_type: internal_security_controls_audit
 title: "Production order service access and auditability"
@@ -637,170 +637,170 @@ scope_change:
 status: proposed
 ```
 
-**Mọi tài khoản, vùng, kỳ, tiêu chí và owner đều giả lập.** Trong audit thật phải ghi IDs chính xác, link tới các policy đã được phê duyệt, tên đơn vị chịu trách nhiệm và phương pháp chọn mẫu thực tế. Đừng nhầm `status: proposed` trong ví dụ Charter với trường trạng thái bài học hoặc một audit đã được ký duyệt.
+**All accounts, regions, periods, criteria, and owners are synthetic.** In a real audit, record exact IDs, links to approved policies, accountable unit names, and actual sampling methods. Do not confuse `status: proposed` in the Charter example with a lesson status field or an approved, signed-off audit.
 
-### 15.3. Nên phê duyệt Charter khi nào?
+### 15.3. When Should the Charter Be Approved?
 
-Thường sau khi đã **reconcile population sơ bộ và xác nhận tính khả thi của evidence**, trước khi thực hiện phần kiểm tra chính. Nếu phát hiện inventory thiếu hoặc nghĩa vụ mới ngay sau kickoff, cần sửa Charter qua change control thay vì âm thầm điều chỉnh một bản không có version.
+Typically after **preliminary population reconciliation and evidence feasibility confirmation**, prior to main testing execution. If missing inventory or new obligations surface right after kickoff, revise the Charter via change control rather than silently editing an unversioned document.
 
-## 16. Vai trò, độc lập và quyền phê duyệt Scope
+## 16. Roles, Independence, and Scope Approval Authority
 
-Việc xác định phạm vi cần nhiều nhóm nhưng trách nhiệm không giống nhau:
+Scoping involves multiple groups with distinct responsibilities:
 
-| Vai trò | Trách nhiệm trong scoping | Tránh nhầm lẫn |
+| Role | Scoping Responsibility | Misconception to Avoid |
 |---|---|---|
-| **Audit sponsor / governance** | Phê duyệt mục tiêu, phạm vi, nguồn lực và thay đổi quan trọng | Sponsor không được tự viết lại finding để tạo PASS |
-| **Audit lead** | Thiết kế scope, kiểm tra risk/control mapping, phương pháp và giới hạn | Không mặc định có quyền truy cập mọi hệ thống |
-| **Assessor / auditor** | Xác minh population, thực hiện procedure, đánh giá sufficiency và reporting | Phải phân biệt evidence do management cung cấp với kiểm chứng độc lập |
-| **Risk owner** | Xác định materiality, mức chấp nhận và rủi ro tồn dư | Risk acceptance không chuyển FAIL thành PASS |
-| **Business/process owner** | Xác định process boundaries, data, criticality và workflow | Không chỉ khai ứng dụng dễ cho reviewer kiểm |
-| **Service/platform owner** | Cung cấp inventory, architecture, configs, logs và quyền đọc | Không tự quyết định bỏ shared dependencies khỏi scope |
-| **Security Assurance/AppSec** | Mapping security objectives, control validation, findings và retest | Kết quả quét tự động chỉ là một phần evidence |
-| **Third-party/vendor owner** | Quản lý hợp đồng, vendor reports, integration responsibilities | Báo cáo provider cần được rà scope/time/criteria |
-| **Privacy/legal/compliance** | Đánh giá hạn chế xử lý dữ liệu và nghĩa vụ thực tế | Không cho phép auditor đọc PII/secret vô giới hạn |
-| **Evidence custodian** | Phân quyền, log truy cập, retention và integrity của hồ sơ | Custody không chứng minh nội dung evidence đúng |
+| **Audit sponsor / governance** | Approves objectives, scope, resources, and material changes | Sponsor cannot rewrite findings to force PASS |
+| **Audit lead** | Designs scope, checks risk/control mapping, methods, and limits | Does not implicitly hold access to all systems |
+| **Assessor / auditor** | Verifies population, executes procedures, evaluates sufficiency and reporting | Must distinguish management-supplied evidence from independent verification |
+| **Risk owner** | Defines materiality, risk tolerance, and residual risk | Risk acceptance does not convert FAIL to PASS |
+| **Business/process owner** | Defines process boundaries, data, criticality, and workflows | Must not declare only applications easy to check |
+| **Service/platform owner** | Provides inventory, architecture, configs, logs, and read access | Cannot unilaterally exclude shared dependencies from scope |
+| **Security Assurance/AppSec** | Maps security objectives, validates controls, tracks findings and retests | Automated scan results are only part of evidence |
+| **Third-party/vendor owner** | Manages contracts, vendor reports, integration responsibilities | Provider reports must be checked for scope/time/criteria |
+| **Privacy/legal/compliance** | Assesses data-handling limits and actual obligations | Does not grant auditors unrestricted access to PII/secrets |
+| **Evidence custodian** | Manages permissions, access logs, retention, and record integrity | Custody does not prove evidence content is accurate |
 
-### 16.1. Độc lập và separation of duties
+### 16.1. Independence and Separation of Duties
 
-Tùy phương pháp audit, cần bảo đảm mức **độc lập khách quan** phù hợp. Người trực tiếp thiết kế và vận hành control có thể hỗ trợ kiểm tra nhưng không nên là **nguồn xác nhận duy nhất** cho kết luận quan trọng mà không có review độc lập.
+Depending on audit methodology, ensure appropriate **objectivity and independence**. Staff who designed and operated a control may assist testing, but should not be the **sole confirmation source** for material conclusions without independent review.
 
-Ví dụ platform team tự xuất file “all accounts compliant”. Auditor có thể cần đối chiếu số lượng account với organization inventory, xác minh scanner coverage, kiểm tra sample cloud APIs hoặc thu dữ liệu read-only. Đây không phải nghi ngờ cá nhân mà là cách giảm **self-reporting bias**.
+For example, the platform team exports a file saying "all accounts compliant." The auditor may need to reconcile account count against organization inventory, check scanner coverage, inspect sample cloud APIs, or collect read-only data directly. This is not personal distrust; it mitigates **self-reporting bias**.
 
-### 16.2. RACI minh họa
+### 16.2. Illustrative RACI
 
-| Hoạt động | Audit lead | Business owner | Platform owner | Risk owner | Sponsor |
+| Activity | Audit Lead | Business Owner | Platform Owner | Risk Owner | Sponsor |
 |---|---|---|---|---|---|
-| Đề xuất audit objectives/criteria | **R** | C | C | C | **A** |
-| Xác định assets/data/process boundary | **R** | **R** | **R** | C | A |
-| Chốt population/sampling | **R/A** | C | C | C | I |
-| Cấp evidence read access | C | C | **R/A** theo thẩm quyền | I | I |
-| Thay đổi scope quan trọng | **R** | C | C | C | **A** |
-| Review kết luận, giới hạn và findings | **R** | C | C | C | **A** theo governance |
-| Phê duyệt accepted risk | C | C | C | **A** | I |
+| Propose audit objectives/criteria | **R** | C | C | C | **A** |
+| Define assets/data/process boundaries | **R** | **R** | **R** | C | A |
+| Lock population/sampling | **R/A** | C | C | C | I |
+| Grant evidence read access | C | C | **R/A** per authority | I | I |
+| Material scope changes | **R** | C | C | C | **A** |
+| Review conclusions, limits, and findings | **R** | C | C | C | **A** per governance |
+| Approve accepted risk | C | C | C | **A** | I |
 
-Chú thích: **R** = Responsible, **A** = Accountable, **C** = Consulted, **I** = Informed. Bảng là cách phân công giả định; tổ chức phải điều chỉnh theo quyền thực tế. Việc sponsor phê duyệt scope không có nghĩa được thay đổi kết luận chuyên môn của người kiểm toán trái bằng chứng.
+Legend: **R** = Responsible, **A** = Accountable, **C** = Consulted, **I** = Informed. This table is a hypothetical assignment; organizations must adapt to actual authority. Sponsor approval of scope does not authorize altering professional audit conclusions contrary to evidence.
 
-## 17. Case study: audit scope cho hệ thống Order API trên cloud
+## 17. Case Study: Audit Scope for a Cloud Order API System
 
-### 17.1. Kiến trúc và risk context
+### 17.1. Architecture and Risk Context
 
-Một hệ thống giả lập `Order Service` phục vụ khách hàng, có:
+A hypothetical customer-facing `Order Service` includes:
 
-- `order-api` chạy container tại production ở hai cloud accounts.
-- Database lưu đơn, object storage giữ tệp đính kèm, KMS quản lý key.
-- IdP cấp quyền người dùng, admin và workload identities.
-- CI/CD có quyền triển khai image và thay một số runtime configurations.
-- Central security log pipeline nhận audit events.
-- Payment provider bên ngoài thực hiện thanh toán qua API.
+- `order-api` running in production containers across two cloud accounts.
+- Database storing orders, object storage holding attachments, KMS managing keys.
+- IdP issuing permissions to users, admins, and workload identities.
+- CI/CD authorized to deploy images and modify certain runtime configurations.
+- Central security log pipeline ingesting audit events.
+- External payment provider handling payments via API.
 
-Risk assessment xác định ba rủi ro nổi bật:
+Risk assessment identifies three primary risks:
 
-1. **Privilege misuse:** admin/service identities được cấp quyền rộng ngoài quy trình.
-2. **Customer-data exposure:** application, cloud storage hoặc export path cho truy cập ngoài quyền.
-3. **Loss of auditability:** thay đổi quyền, đọc dữ liệu nhạy cảm hoặc log manipulation không thể truy vết.
+1. **Privilege misuse:** admin/service identities granted broad permissions outside process.
+2. **Customer-data exposure:** application, cloud storage, or export paths permitting unauthorized access.
+3. **Loss of auditability:** permission changes, sensitive data reads, or log tampering cannot be traced.
 
-Business owner muốn có một cuộc audit trong **Q3/2026** về access control và auditability của production. Điều quan trọng là **không mở scope sang toàn bộ hệ thống của tổ chức** nếu không cần; nhưng các đường có thể tác động trực tiếp đến controls đó phải được xem xét.
+The business owner requests a **Q3/2026** audit covering production access control and auditability. Importantly, **do not expand scope across the entire organization** unnecessarily; however, paths that directly affect those controls must be examined.
 
-### 17.2. Bước 1 — Chốt objectives và criteria
+### 17.2. Step 1 — Lock Objectives and Criteria
 
-| Objective | Control | Câu hỏi phải chứng minh |
+| Objective | Control | Question to Prove |
 |---|---|---|
-| O1: Privileged access governed | `AUD-IAM-01` | Grants đúng approval/least privilege và periodic review trong kỳ? |
-| O2: Private data protected | `AUD-DATA-02` | Các đường đọc dữ liệu đã được giới hạn theo principal/tenant? |
-| O3: Changes and access traceable | `AUD-LOG-04` | Event cần thiết được ghi, lưu và có thể truy vấn đúng phạm vi/thời gian? |
+| O1: Privileged access governed | `AUD-IAM-01` | Were grants properly approved/least privilege and periodically reviewed in period? |
+| O2: Private data protected | `AUD-DATA-02` | Are data read paths restricted by principal/tenant? |
+| O3: Changes and access traceable | `AUD-LOG-04` | Are required events recorded, retained, and queryable across scope/period? |
 
-Chọn policy revisions có hiệu lực trong Q3; nếu có bản sửa giữa kỳ, chia và ghi rõ thời kỳ áp dụng từng phiên bản. Các control IDs trong bài là ví dụ, không thay thế baseline tổ chức.
+Select policy revisions effective in Q3; if revised mid-period, split and document applicability periods per version. Control IDs in this lesson are examples and do not replace organizational baselines.
 
-### 17.3. Bước 2 — Xác định ranh giới tài sản
+### 17.3. Step 2 — Define Asset Boundaries
 
-| Thành phần | Quyết định | Rationale |
+| Component | Decision | Rationale |
 |---|---|---|
-| Production Order API tại accounts A và B | Included | Application authorization và access events |
-| Managed database và object storage có dữ liệu đơn | Included | Data protection, IAM/KMS, audit |
-| IdP roles và cloud privileged access liên quan | Included control subset | Cấp/quản lý quyền có thể tác động production |
-| CI/CD deploy identities có quyền sửa production | Included dependency | Có thể thay code/policy và ghi log |
-| Central log pipeline cho nguồn thuộc scope | Included relevant controls | Không thể kết luận auditability nếu pipeline mất dữ liệu |
-| PSP externally operated systems | Third-party boundary | Kiểm integration phía khách hàng; provider control qua report phù hợp |
-| Development sandbox không có dữ liệu/quyền production | Proposed exclusion | Chỉ loại sau khi xác minh độc lập ranh giới quyền và dữ liệu |
-| HR system làm nguồn joiner/leaver | Conditional inclusion | Cần nếu O1 yêu cầu đánh giá provisioning/deprovisioning lifecycle |
+| Production Order API in accounts A and B | Included | Application authorization and access events |
+| Managed database and object storage with order data | Included | Data protection, IAM/KMS, auditing |
+| Related IdP roles and cloud privileged access | Included control subset | Provisioning/access management can affect production |
+| CI/CD deploy identities with production modify rights | Included dependency | Can modify code/policies and emit logs |
+| Central log pipeline for in-scope sources | Included relevant controls | Cannot conclude auditability if pipeline drops data |
+| PSP externally operated systems | Third-party boundary | Test customer-side integration; provider controls via suitable reports |
+| Development sandbox without prod data/permissions | Proposed exclusion | Exclude only after independently verifying permission and data isolation |
+| HR system as joiner/leaver source | Conditional inclusion | Required if O1 evaluates provisioning/deprovisioning lifecycle |
 
-**Điểm đáng học:** nếu O1 chỉ đánh giá **grants được phê duyệt đúng** trong Q3, có thể cần đối chiếu HR/ticket source để kiểm lý do cấp quyền. Nếu O1 còn bao phủ **offboarding**, nên đưa các dữ liệu HR/IdP phù hợp vào scope, hoặc ghi đây là objective riêng chưa được kiểm.
+**Key takeaway:** if O1 evaluates only **properly approved grants** in Q3, HR/ticket cross-checks may be needed to verify business justification. If O1 also covers **offboarding**, relevant HR/IdP data belongs in scope—or it must be noted as a separate, untested objective.
 
-### 17.4. Bước 3 — Chốt population
+### 17.4. Step 3 — Lock Population
 
-Giả sử qua reconciliation:
+Assume reconciliation yields:
 
-- 2 production accounts được liệt kê và kiểm tra với organization inventory.
-- 38 IAM principals có privileged access trong hoặc cuối kỳ (cần phân biệt snapshot với change population).
-- 410 events thay đổi quyền qua IAM API, cộng 35 events group membership liên quan.
-- 24 storage buckets, trong đó 8 chứa thông tin internal/confidential thuộc Order Service.
-- 14 build/deploy pipelines, trong đó 3 có quyền tác động production của Order Service.
-- 4 audit event sources cần kiểm: cloud IAM management, object data access, IdP và CI/CD deployments.
+- 2 production accounts listed and verified against organization inventory.
+- 38 IAM principals with privileged access during or at period end (distinguish snapshot vs. change population).
+- 410 permission-change events via IAM API, plus 35 related group membership events.
+- 24 storage buckets, of which 8 hold internal/confidential Order Service data.
+- 14 build/deploy pipelines, of which 3 have permissions affecting Order Service production.
+- 4 audit event sources to verify: cloud IAM management, object data access, IdP, and CI/CD deployments.
 
-Số liệu trên hoàn toàn **giả định**. Cần lưu population IDs, nguyên tắc gộp/deduplicate và snapshot; **38 principals không phải mẫu số thay thế cho 445 quyền thay đổi**, vì chúng đo các đơn vị khác nhau.
+These numbers are completely **hypothetical**. Record population IDs, deduplication/aggregation rules, and snapshots; **38 principals is not a substitute denominator for 445 permission changes**, because they measure different units.
 
-### 17.5. Bước 4 — Chọn thủ tục và mẫu kiểm tra
+### 17.5. Step 4 — Select Procedures and Test Samples
 
-| Control | Population/đối tượng | Procedure | Test/sample minh họa |
+| Control | Population/Subject | Procedure | Illustrative Test/Sample |
 |---|---|---|---|
-| `AUD-IAM-01` | 445 privilege-related changes | Đối chiếu action/actor/target/ticket/review; tìm grants không approval | Test toàn bộ admin cấp cực cao; chọn mẫu trong phần còn lại |
-| `AUD-DATA-02` | 8 buckets chứa private data + API access paths | Inspect effective resource/IAM policy, app authz và test canary | Full policy scan các buckets, behavior test trên fixture theo tenant |
-| `AUD-LOG-04` | 4 required event sources và 2 accounts | Source config, field mapping, pipeline coverage và event canary | Kiểm từng nguồn trên mỗi account/môi trường có áp dụng |
+| `AUD-IAM-01` | 445 privilege-related changes | Reconcile action/actor/target/ticket/review; locate unapproved grants | Test all highest-tier admin changes; sample the remainder |
+| `AUD-DATA-02` | 8 buckets with private data + API access paths | Inspect effective resource/IAM policies, app authz, and canary tests | Full policy scan of buckets; behavior tests on tenant-scoped fixtures |
+| `AUD-LOG-04` | 4 required event sources and 2 accounts | Source config, field mapping, pipeline coverage, and canary events | Check each source per applicable account/environment |
 
-Với grants, lấy population **từ sự kiện quyền thực tế**, không chỉ từ approved tickets. Với data access, **negative test phải có positive control** để biết fixture và tài nguyên hoạt động. Với logging, scanner báo enabled chưa đủ nếu raw event không đến SIEM.
+For grants, draw population **from actual permission events**, not solely from approved tickets. For data access, **negative tests require a positive control** to prove fixtures and resources work. For logging, a scanner reporting "enabled" is insufficient if raw events do not reach the SIEM.
 
-### 17.6. Bước 5 — Ví dụ kết quả và giới hạn
+### 17.6. Step 5 — Example Results and Limitations
 
-Giả sử auditor ghi nhận:
+Suppose the auditor observes:
 
-- `AUD-IAM-01`: một số grants thiếu approval trong sample có chủ đích; cần finding và mở rộng kiểm tra nếu rủi ro yêu cầu.
-- `AUD-DATA-02`: các đường canary đã thử không cho principal ngoài quyền đọc; chưa thử tất cả API variations hoặc archived backups.
-- `AUD-LOG-04`: một account không có data access events trong nửa đầu kỳ; đây là **logging coverage gap** và không thể kết luận không có truy cập trái phép trong khoảng trống.
+- `AUD-IAM-01`: several grants lack approval in the targeted sample; record finding and expand testing if risk warrants.
+- `AUD-DATA-02`: tested canary paths deny unauthorized principals; not all API variations or archived backups were tested.
+- `AUD-LOG-04`: one account lacks data access events during the first half of the period; this is a **logging coverage gap**, precluding conclusions of zero unauthorized access during that gap.
 
-**Kết luận có trách nhiệm:** 
+**Responsible conclusion:**
 
-> “Đánh giá đã bao phủ các controls access và auditability được mô tả cho Order Service production accounts A/B trong Q3/2026. Có phát hiện liên quan approval, và hạn chế bằng chứng ở data-access logs của một account. Các kết quả test authorization chỉ hỗ trợ những principals, API paths và resource fixtures đã kiểm; không đại diện toàn bộ dịch vụ thanh toán bên thứ ba hoặc các môi trường ngoài phạm vi.”
+> "The assessment covered the described access and auditability controls for Order Service across the two specified production accounts during Q3/2026. Approval-related deviations were identified, along with an evidence limitation in data-access logs for one account. Data access test results support only the verified principals, API paths, and resource fixtures; they do not represent the third-party payment service or out-of-scope environments."
 
-Không nên báo “Order Service compliant 100%” khi còn findings và evidence gaps. Kết quả từng control cần có test IDs, owner và tài liệu được phép tham chiếu.
+Do not report "Order Service 100% compliant" while findings and evidence gaps remain. Each control result requires test IDs, owners, and authorized reference documents.
 
-### 17.7. Điều gì làm scope phải thay đổi?
+### 17.7. What Forces Scope to Change?
 
-Trong quá trình audit, giả sử phát hiện object attachments còn được replica sang **account C** mà inventory ban đầu không liệt kê. Khi đó:
+During the audit, suppose object attachments are discovered replicating to **account C**, omitted from the initial inventory. Steps:
 
-1. Xác minh account C có dữ liệu trong kỳ hay chỉ được tạo sau kỳ.
-2. Xác định impact với `AUD-DATA-02` và `AUD-LOG-04`.
-3. Đề xuất scope change, cập nhật population/evidence plan và nguồn lực.
-4. Xin phê duyệt trước khi điều chỉnh cam kết; nếu không thể kiểm, ghi limitation và risk.
-5. Đánh giá ảnh hưởng tới kết luận đang soạn và các samples đã chọn.
+1. Verify whether account C held data during the period or was created post-period.
+2. Assess impact on `AUD-DATA-02` and `AUD-LOG-04`.
+3. Propose a scope change, updating population/evidence plan and resources.
+4. Obtain approval before adjusting commitments; if untestable, record limitation and risk.
+5. Evaluate impact on drafted conclusions and selected samples.
 
-Không được tự loại account C chỉ vì vừa phát hiện muộn và báo cáo sắp đến hạn.
+Never exclude account C simply because it was discovered late and the report deadline is near.
 
-## 18. Change Control: giữ phạm vi có phiên bản và theo kịp rủi ro
+## 18. Change Control: Keeping Scope Versioned and Risk-Aligned
 
-Trong chương trình hiện đại, tài sản, quyền, dữ liệu và các nhà cung cấp thay đổi liên tục. Vì vậy **scope là quyết định có quản trị**, không phải một tệp cố định được viết xong là bỏ qua.
+In modern programs, assets, permissions, data, and vendors change continuously. Consequently, **scope is a governed decision**, not a static file written once and forgotten.
 
-### 18.1. Những tình huống kích hoạt xem lại
+### 18.1. Triggers Requiring Review
 
-- Xuất hiện account, region, cluster, database, storage bucket hoặc tenant mới liên quan business process.
-- Ứng dụng chuyển sang cloud provider, SaaS hoặc CI/CD khác, thay trust boundary.
-- Thêm nguồn dữ liệu nhạy cảm, backup/export, replication hoặc thay retention.
-- Có incident, data breach, audit finding hoặc threat model cho thấy đường tấn công mới.
-- Một control không thể thu evidence vì collector mất quyền hoặc log đã hết retention.
-- Chính sách/standard thay phiên bản trong kỳ; phạm vi nghĩa vụ thay đổi.
-- Nhà cung cấp thay đổi subprocessor, report coverage hoặc điều khoản audit.
-- Một số tài sản rời tổ chức, chuyển owner, decommission trong audit period.
+- New account, region, cluster, database, storage bucket, or tenant tied to the business process.
+- Application migration to a different cloud provider, SaaS, or CI/CD, altering trust boundaries.
+- Added sensitive data sources, backups/exports, replication, or retention changes.
+- Incident, data breach, audit finding, or threat model revealing a new attack path.
+- Control loses evidence collection because collector loses permissions or logs pass retention.
+- Policy/standard changes revision mid-period; obligation scope shifts.
+- Provider changes subprocessor, report coverage, or audit clauses.
+- Assets leave the organization, change owners, or are decommissioned during the audit period.
 
-Không phải mọi thay đổi phải mở thêm scope vô hạn. Audit lead cần xem **mức độ ảnh hưởng tới objectives, tính đại diện của population, quyền và thời gian kiểm toán**, sau đó quyết định thay đổi scope, thêm test hoặc ghi limitation với phê duyệt phù hợp.
+Not every change triggers infinite scope expansion. The audit lead must evaluate **impact on objectives, population representativeness, access, and audit timeline**, then decide whether to amend scope, add tests, or record approved limitations.
 
-### 18.2. Quy trình scope change
+### 18.2. Scope Change Workflow
 
 ```mermaid
 flowchart TD
     A["New asset, evidence gap or risk discovered"] --> B["Record change request and source"]
     B --> C["Assess objective, criteria, period and population impact"]
     C --> D{"Material to assurance claim?"}
-    D -->|Có| E["Propose inclusion, additional procedures or revised limitation"]
-    D -->|Không| F["Document rationale and monitor"]
+    D -->|Yes| E["Propose inclusion, additional procedures or revised limitation"]
+    D -->|No| F["Document rationale and monitor"]
     E --> G["Audit lead / sponsor review and approve"]
     G --> H["Version scope charter and sample/evidence plans"]
     H --> I["Execute added procedures or disclose limitation"]
@@ -808,9 +808,9 @@ flowchart TD
     F --> J
 ```
 
-**Không sửa bản báo cáo chỉ để duy trì trạng thái PASS.** Nếu data mới phát hiện liên quan kết luận trọng yếu, giới hạn nguồn lực có thể dẫn đến **qualified/limited conclusion hoặc không đủ cơ sở**, tùy phương pháp audit. Đây là kết quả trung thực hơn việc loại hệ thống ra khỏi population mà không có rationale.
+**Do not edit reports solely to preserve a PASS status.** If newly discovered data materially affects the conclusion, resource constraints may warrant a **qualified/limited conclusion or insufficient basis**, depending on audit methodology. This is more honest than silently dropping systems from the population without rationale.
 
-### 18.3. Ví dụ change record
+### 18.3. Example Change Record
 
 ```yaml
 scope_change_id: AUD-SCOPE-CHANGE-EXAMPLE-03
@@ -833,192 +833,192 @@ scope_revision: pending
 status: awaiting_decision
 ```
 
-Mẫu là giả lập. Trong hồ sơ thật, lưu liên kết tới inventory finding, quyết định, điều chỉnh sample plan, evidence và kết luận thay đổi. Không ghi kết quả `approved` trước khi người có quyền thực sự phê duyệt.
+This record is illustrative. In actual workpapers, link the inventory finding, decision, sample plan revision, evidence, and updated conclusion. Never record `approved` before the authorized party actually approves.
 
-## 19. Đánh giá completeness của scope và audit coverage
+## 19. Assessing Scope Completeness and Audit Coverage
 
-Một cuộc audit có thể có nhiều mẫu và findings nhưng vẫn **không bao phủ đúng các đơn vị phải kiểm**. Vì vậy cần đo hai thứ tách biệt:
+An audit may have many samples and findings yet still **fail to cover the right units**. Measure two things separately:
 
-1. **Scope completeness:** các đối tượng dự kiến có được nhận diện đúng và gắn vào audit plan?
-2. **Evidence/testing completeness:** các control procedures cho đối tượng trong scope có bằng chứng đủ để kết luận?
+1. **Scope completeness:** were intended subjects properly identified and mapped into the audit plan?
+2. **Evidence/testing completeness:** do in-scope control procedures have sufficient evidence to reach a conclusion?
 
-### 19.1. Scope matrix theo tài sản và control
+### 19.1. Asset-by-Control Scope Matrix
 
-| Asset/process | `AUD-IAM-01` | `AUD-DATA-02` | `AUD-LOG-04` | Ghi chú |
+| Asset/Process | `AUD-IAM-01` | `AUD-DATA-02` | `AUD-LOG-04` | Notes |
 |---|---|---|---|---|
-| Order API production account A | Applicable | Applicable | Applicable | Phạm vi chính |
-| Order API production account B | Applicable | Applicable | Applicable | Phạm vi chính |
+| Order API production account A | Applicable | Applicable | Applicable | Primary scope |
+| Order API production account B | Applicable | Applicable | Applicable | Primary scope |
 | Orders database | Applicable | Applicable | Applicable | Data role/backup path |
 | Order attachments buckets | Applicable | Applicable | Applicable | Object data events |
-| CI deployment pipeline | Applicable | N/A theo control này | Applicable | Privileged deployment actions |
-| PSP bên thứ ba | Indirect customer-side control | Boundary-specific | Relevant integration logs | Không có quyền audit trực tiếp provider |
+| CI deployment pipeline | Applicable | N/A for this control | Applicable | Privileged deployment actions |
+| Third-party PSP | Indirect customer-side control | Boundary-specific | Relevant integration logs | No direct provider audit rights |
 
-Để tính coverage, mỗi ô **applicable** là một cặp (asset/process, control) cần thủ tục và evidence phù hợp. Ô N/A chỉ được loại khỏi mẫu số khi có rationale. Một ô “indirect” cần mô tả cách bằng chứng bên thứ ba hoặc các control phía khách hàng hỗ trợ kết luận.
+To compute coverage, each **applicable** cell is an `(asset/process, control)` pair requiring an appropriate procedure and evidence. An N/A cell may be excluded from the denominator only with documented rationale. An "indirect" cell must explain how third-party evidence or customer-side controls support the conclusion.
 
-### 19.2. Một tỷ lệ minh bạch
+### 19.2. A Transparent Ratio
 
-Giả sử audit plan xác định **30 cặp asset-control áp dụng** sau reconciliation và loại N/A có phê duyệt:
+Suppose the audit plan defines **30 applicable asset-control pairs** after reconciliation and approved N/A exclusions:
 
-- 21 cặp có đủ bằng chứng kiểm tra để đưa ra kết luận.
-- 4 cặp được kiểm nhưng evidence **inconclusive**.
-- 3 cặp **không có quyền thu evidence**.
-- 2 cặp **chưa test**.
+- 21 pairs have sufficient test evidence to reach a conclusion.
+- 4 pairs were inspected, but evidence is **inconclusive**.
+- 3 pairs **lack permissions to collect evidence**.
+- 2 pairs are **untested**.
 
-Tỷ lệ **cặp đủ bằng chứng để kết luận** là:
+The rate of **pairs with sufficient evidence to conclude** is:
 
 \[
 \text{Evidence decision coverage}=\frac{21}{30}\times100\%=70\%.
 \]
 
-**70% không phải compliance score và không phải tỷ lệ control PASS**. Trong 21 cặp đủ evidence, có thể có FAIL và findings cần khắc phục; báo riêng kết quả đạt/không đạt. Các ô inconclusive, access gap và untested vẫn nằm trong mẫu số coverage, không tự biến thành pass.
+**70% is not a compliance score and not a control PASS rate.** Among the 21 pairs with sufficient evidence, there may be FAILs and findings requiring remediation; report pass/fail results separately. Inconclusive, access-gap, and untested pairs remain in the coverage denominator and never silently turn into passes.
 
-### 19.3. Khi nào cần dùng phân tầng hoặc trọng số?
+### 19.3. When Should Stratification or Weighting Be Used?
 
-Có thể đánh giá coverage theo:
+Coverage can be evaluated across:
 
 - Business criticality: Tier-1 systems, Tier-2 systems.
-- Dữ liệu: confidential, internal, public.
+- Data: confidential, internal, public.
 - Actor: human admin, service identity, third-party.
-- Hạ tầng: cloud account, region, namespace, workload, data store.
-- Control priority: security-critical controls so với các control hỗ trợ.
-- Thời kỳ: từng tháng/quý nếu control hoạt động định kỳ.
+- Infrastructure: cloud account, region, namespace, workload, data store.
+- Control priority: security-critical controls versus supporting controls.
+- Period: monthly/quarterly where controls operate periodically.
 
-Trọng số rủi ro có thể phục vụ quản trị nhưng **không che lấp control có tác động lớn chưa kiểm**. Nếu tất cả controls quan trọng về privileged access chưa có data trong một account, việc nhiều control phụ đã PASS không khiến toàn bộ assurance claim đáng tin.
+Risk weighting aids governance, but **must not mask untested high-impact controls**. If all critical privileged access controls lack data in an account, passing numerous secondary controls does not make the overall assurance claim credible.
 
-### 19.4. Coverage theo thời gian
+### 19.4. Coverage Over Time
 
-Một bản scanner kết quả tại 30/09 có thể kiểm 100% buckets đang tồn tại hôm đó, nhưng bỏ qua buckets được tạo rồi xóa hồi tháng 7. Nếu objective là **operating effectiveness suốt Q3**, cần mô tả population **active at any time in period** hoặc sự kiện create/change/decommission theo cách phù hợp. Cách tính “số bucket hiện có” khác “số bucket từng tồn tại trong kỳ”, nên không đổi mẫu số mà không ghi rõ.
+A scanner run on September 30 may cover 100% of buckets existing that day while missing buckets created and deleted in July. If the objective is **operating effectiveness throughout Q3**, define the population as **active at any time in period** or track create/change/decommission events appropriately. "Currently existing buckets" differs from "buckets that existed during the period," so do not switch denominators without explicit disclosure.
 
-## 20. Scope review checklist trước, trong và sau audit
+## 20. Scope Review Checklist: Before, During, and After Audit
 
-Để giảm tranh cãi khi báo cáo, có thể dùng checklist ba thời điểm:
+To reduce reporting disputes, apply a three-stage checklist:
 
-### 20.1. Trước khi chốt Charter
+### 20.1. Before Finalizing the Charter
 
-- [ ] Audit objectives đủ cụ thể, có liên hệ business risk và security objectives.
-- [ ] Criteria/control IDs có phiên bản, người phê duyệt và điều kiện đánh giá.
-- [ ] Pháp nhân/process/system/env/account/region/data/identity boundaries xác định được.
-- [ ] Audit period và timestamp conventions rõ, phân biệt snapshot với period control.
-- [ ] Có inventory đối chiếu từ nhiều nguồn; biết tài sản mới và decommissioned.
-- [ ] Third-party và shared platform dependencies đã được xem xét.
-- [ ] Inclusion/exclusion/N/A và limitations có lý do, owner, approval.
-- [ ] Có population definition và sampling rationale; không chỉ dựa vào approved records.
-- [ ] Evidence source/permissions có thể đáp ứng procedures, bảo vệ dữ liệu và quyền riêng tư.
-- [ ] Phân công audit lead, sponsor, control owners, reviewer và change authority.
+- [ ] Audit objectives are specific and linked to business risks and security objectives.
+- [ ] Criteria/control IDs specify version, approver, and evaluation conditions.
+- [ ] Legal/process/system/env/account/region/data/identity boundaries are defined.
+- [ ] Audit period and timestamp conventions are explicit, separating snapshot vs. period controls.
+- [ ] Inventory is reconciled across multiple sources; new and decommissioned assets are accounted for.
+- [ ] Third-party and shared platform dependencies are examined.
+- [ ] Inclusions/exclusions/N/A and limitations have rationale, owner, and approval.
+- [ ] Population definition and sampling rationale exist; not reliant solely on approved records.
+- [ ] Evidence sources/permissions support procedures, data protection, and privacy.
+- [ ] Audit lead, sponsor, control owners, reviewer, and change authority are assigned.
 
-### 20.2. Trong quá trình thực hiện
+### 20.2. During Execution
 
-- [ ] Scope được phiên bản hóa; thay đổi có change record và quyết định phù hợp.
-- [ ] Không lấy tài sản thiếu log ra khỏi scope để tăng coverage.
-- [ ] Các sample có ID, nguồn population và phương pháp tái lập.
-- [ ] Thủ tục kiểm tra thực tế khớp objective/control đã được phê duyệt.
-- [ ] Evidence có nguồn, thời gian, asset, criteria, tính nhất quán và các giới hạn.
-- [ ] Nếu control không vận hành hoặc thiếu evidence, ghi finding/limitation đúng trạng thái.
-- [ ] Dữ liệu cá nhân, secret và artifacts nhạy cảm được tối thiểu hóa và phân quyền.
-- [ ] Có peer review cho những kết luận có tác động lớn hoặc sử dụng dữ liệu phức tạp.
+- [ ] Scope is versioned; changes have change records and proper decisions.
+- [ ] Assets lacking logs are not dropped from scope to inflate coverage.
+- [ ] Samples have IDs, population source, and reproducible selection method.
+- [ ] Actual test procedures match approved objectives/controls.
+- [ ] Evidence records source, timestamp, asset, criteria, consistency, and limitations.
+- [ ] Non-operating controls or missing evidence are recorded with accurate finding/limitation status.
+- [ ] Personal data, secrets, and sensitive artifacts are minimized and access-controlled.
+- [ ] Peer review is performed for high-impact conclusions or complex datasets.
 
-### 20.3. Trước khi phát hành kết luận
+### 20.3. Before Issuing Conclusions
 
-- [ ] Scope thực hiện thực tế khớp Charter hoặc có bản change được phê duyệt.
-- [ ] Đối chiếu **planned population vs tested population** và giải thích chênh lệch.
-- [ ] Thống kê PASS/FAIL/INCONCLUSIVE/UNTESTED/N/A có ý nghĩa và không bị gộp sai.
-- [ ] Kết luận chỉ áp dụng vào thời kỳ, đối tượng, criteria và các hành vi đã kiểm.
-- [ ] Mọi material limitation được báo với người sử dụng kết quả, không giấu trong phụ lục.
-- [ ] Third-party reports có thời kỳ, dịch vụ, locations và complementary controls phù hợp.
-- [ ] Findings có owner, điều kiện sửa và retest; accepted risk được quản lý riêng.
-- [ ] Evidence package được lưu đúng retention và có khả năng truy vết cho review sau.
+- [ ] Actual executed scope matches the Charter or approved scope changes.
+- [ ] **Planned population vs. tested population** is reconciled and variances explained.
+- [ ] PASS/FAIL/INCONCLUSIVE/UNTESTED/N/A counts are meaningful and not improperly merged.
+- [ ] Conclusions apply strictly to inspected period, subjects, criteria, and behaviors.
+- [ ] Every material limitation is disclosed to report users, not buried in an appendix.
+- [ ] Third-party reports match in period, services, locations, and complementary controls.
+- [ ] Findings have owners, remediation conditions, and retests; accepted risks are tracked separately.
+- [ ] Evidence package is retained per policy and traceable for subsequent review.
 
-### 20.4. Nếu câu trả lời là “không biết”
+### 20.4. When the Answer Is "Unknown"
 
-Đừng ép “không biết” thành **không áp dụng** hoặc **đã đạt**. Có thể cần lập **scope discovery task** để tìm owner, inventory hoặc data flow; nếu không đủ thời gian, ghi đây là **limitation** và đánh giá tác động tới assurance. Tính trung thực về lỗ hổng thông tin là một phần chất lượng audit.
+Do not force "unknown" into **not applicable** or **passed**. Launch a **scope discovery task** to identify owners, inventory, or data flows; if time does not permit, record a **limitation** and assess assurance impact. Candor regarding information gaps is part of audit quality.
 
-## 21. Mẫu báo cáo Audit Scope và cách viết kết luận
+## 21. Audit Scope Reporting Template and Writing Conclusions
 
-Một báo cáo có thể trình bày kết quả theo thứ tự:
+A report may present results in this sequence:
 
-1. **Objectives, criteria, period** — đánh giá câu hỏi gì, theo phiên bản control nào, thời gian nào.
+1. **Objectives, criteria, period** — what questions were evaluated, per which control version and timeframe.
 2. **Boundaries** — entities, processes, services, accounts, regions, data, identities, provider responsibilities.
 3. **Method** — population source, reconciliation, sampling, procedures, evidence handling.
-4. **Coverage** — planned vs observed, cặp control-asset, test status và completeness.
-5. **Findings** — sai lệch so với criteria, severity theo risk, evidence và owner.
-6. **Limitations/exclusions** — phần chưa kiểm, tại sao, ảnh hưởng tới kết luận.
-7. **Assurance conclusion** — phát biểu chỉ trong phạm vi đã kiểm và đủ evidence.
-8. **Follow-up** — remediation, risk acceptance, retest, trigger review scope.
+4. **Coverage** — planned vs. observed, asset-control pairs, test statuses, and completeness.
+5. **Findings** — deviations from criteria, risk-based severity, evidence, and owners.
+6. **Limitations/exclusions** — untested portions, reasons, impact on conclusions.
+7. **Assurance conclusion** — statements strictly bounded by tested scope and sufficient evidence.
+8. **Follow-up** — remediation, risk acceptance, retest, scope review triggers.
 
-### 21.1. Ví dụ diễn đạt kết luận đúng mức
+### 21.1. Examples of Properly Scoped Conclusions
 
-**Quá rộng, không được hỗ trợ:**
+**Too broad, unsupported:**
 
-> “Tất cả IAM và cloud storage của doanh nghiệp đều an toàn vì không phát hiện lỗi nghiêm trọng.”
+> "All enterprise IAM and cloud storage are secure because no critical errors were found."
 
-**Có phạm vi và giới hạn:**
+**Scoped and bounded:**
 
-> “Cuộc đánh giá áp dụng cho các quyền đặc biệt và data-access controls của Order Service trong hai production accounts được xác định, trong kỳ Q3/2026. Các kiểm tra dựa trên population và mẫu được mô tả cho thấy những sai lệch về approval và một giới hạn nguồn audit event. Kết quả kiểm tra dữ liệu chỉ hỗ trợ những resource/actor/test paths đã xác minh; các dịch vụ ngoài scope và khoảng thời gian không có log chưa có kết luận.”
+> "The evaluation applies to privileged access and data-access controls for Order Service across the two specified production accounts during Q3/2026. Procedures over the described population and samples identified approval deviations and an audit-event source limitation in one account. Data access test results support only the verified resources/actors/test paths; out-of-scope services and intervals lacking logs remain inconclusive."
 
-**Point-in-time phải nói rõ thời điểm:**
+**Point-in-time must state the timestamp:**
 
-> “Tại thời điểm snapshot đã ghi, các bucket nằm trong phạm vi có cấu hình không công khai theo tiêu chí kiểm; kết luận này không tự chứng minh rằng cùng cấu hình được duy trì liên tục suốt kỳ trước đó.”
+> "At the recorded snapshot timestamp, in-scope buckets were configured as non-public per evaluated criteria; this conclusion does not by itself prove the same configuration was continuously maintained throughout the prior period."
 
-**Operating effectiveness cần bằng chứng trong kỳ:**
+**Operating effectiveness requires in-period evidence:**
 
-> “Trong kỳ, samples của các thay đổi quyền được chọn từ population sự kiện có lưu phương pháp lựa chọn, được đối chiếu với approvals; các trường hợp thiếu hồ sơ phê duyệt được báo thành findings. Mức suy rộng phụ thuộc cách lấy mẫu và tính đầy đủ của population.”
+> "During the period, samples of permission changes drawn from the event population with documented selection methodology were reconciled against approvals; items lacking approval records were logged as findings. Generalizability depends on the sampling method and population completeness."
 
-### 21.2. Kết luận không thể phát hành ở mức dự định
+### 21.2. Conclusions That Cannot Be Issued at Intended Level
 
-Nếu mục tiêu trọng yếu yêu cầu auditability của một account nhưng không có log từ nửa kỳ, auditor không nên “điều chỉnh câu chữ” thành PASS. Có thể cần **báo limitation nghiêm trọng, đề nghị audit bổ sung, hoặc không đưa ra kết luận cho control đó**, tùy khuôn khổ đánh giá. Mỗi lựa chọn phải được ghi lại theo chính sách kiểm toán phù hợp.
+If a critical objective requires auditability for an account yet half the period lacks logs, the auditor must not "wordsmith" it into PASS. It may be necessary to **report a severe limitation, request supplemental audit work, or disclaim a conclusion for that control**, depending on the assessment framework. Each choice must be documented per applicable audit policy.
 
-### 21.3. Assurance liên tục không có nghĩa mọi scope sẽ giống nhau
+### 21.3. Continuous Assurance Does Not Mean Every Scope Is Identical
 
-Quarterly access audit, annual supplier review và continuous cloud posture checks có thể dùng **phạm vi và thời gian khác nhau**. Chương trình tổng hợp cần tránh cộng các kết luận không đồng nhất thành “toàn bộ hệ thống được audit”. Thay vào đó, giữ **traceability theo control, asset, period, evidence revision và gaps**, rồi tổng hợp trên đơn vị so sánh được.
+Quarterly access audits, annual supplier reviews, and continuous cloud posture checks may use **different scopes and timeframes**. Aggregation reporting must avoid summing heterogeneous conclusions into "entire system audited." Instead, maintain **traceability by control, asset, period, evidence revision, and gaps**, aggregating only over comparable units.
 
-## 22. Bài thực hành: lập Audit Scope cho nền tảng cloud
+## 22. Practice Exercise: Defining Audit Scope for a Cloud Platform
 
-### 22.1. Đề bài
+### 22.1. Prompt
 
-Bạn thuộc nhóm **Security Assurance** của một hệ thống `Customer Portal` với các thành phần giả lập:
+You belong to the **Security Assurance** team for a `Customer Portal` system with the following hypothetical components:
 
-- Hai cloud accounts production `prod-customer-a` và `prod-customer-b` ở hai regions.
-- Ứng dụng API chạy trong Kubernetes, database managed và object storage cho tài liệu khách hàng.
-- CI/CD pipeline có quyền deploy production; IdP và cloud IAM cấp danh tính.
-- Central SIEM nhận cloud audit events và application security logs.
-- Một SaaS hỗ trợ gửi thông báo khách hàng.
-- Một account sandbox mới được tạo trong quý; người sở hữu nói “chỉ để thử”, nhưng chưa xác minh quyền truy cập data hoặc production.
+- Two production cloud accounts `prod-customer-a` and `prod-customer-b` across two regions.
+- API application running in Kubernetes, managed database, and object storage for customer documents.
+- CI/CD pipeline with production deployment permissions; IdP and cloud IAM issuing identities.
+- Central SIEM receiving cloud audit events and application security logs.
+- A SaaS provider supporting customer notifications.
+- A new sandbox account created during the quarter; the owner says it is "just for testing," but access to real data or production has not been verified.
 
-Ban quản trị yêu cầu đánh giá **access control, logging và kiểm soát triển khai** trong **Quý III/2026**. Bằng chứng bước đầu cho thấy pipeline logging thiếu quyền đọc của một account trong **15 ngày**, và một số sự kiện cấp quyền admin không có ticket ID.
+Management requests an assessment of **access control, logging, and deployment controls** for **Q3/2026**. Preliminary evidence shows the logging pipeline lacked read permissions on one account for **15 days**, and several admin grant events lack ticket IDs.
 
-Nhiệm vụ là viết **Audit Scope Charter**, lập population/control matrix và đề xuất phương pháp thu bằng chứng có giới hạn rõ, **không thực thi lệnh phá hoại hoặc truy cập dữ liệu khách hàng thật**.
+Your task is to write an **Audit Scope Charter**, build a population/control matrix, and propose an explicitly bounded evidence collection plan **without executing disruptive commands or accessing real customer data**.
 
-### 22.2. Phần A — Chốt objectives, criteria và period
+### 22.2. Part A — Lock Objectives, Criteria, and Period
 
-1. Nêu ba audit objectives, mỗi mục có security risk hoặc requirement liên quan.
-2. Định nghĩa criteria cần thiết (phiên bản policy, quyền phê duyệt, yêu cầu logging, deployment integrity); nêu phần chưa biết cần hỏi owner.
-3. Phân biệt **point-in-time configuration tests** với **operating effectiveness** cho privileged grants và change approvals trong kỳ.
-4. Chốt thời điểm bắt đầu/kết thúc, timezone, cách xử lý policy thay đổi giữa kỳ.
-5. Xác định ai phê duyệt scope và ai thực hiện independent review.
+1. State three audit objectives, each tied to a security risk or requirement.
+2. Define necessary criteria (policy versions, approval authority, logging requirements, deployment integrity); list unknowns to ask the owner.
+3. Distinguish **point-in-time configuration tests** from **operating effectiveness** for privileged grants and change approvals during the period.
+4. Lock start/end timestamps, timezone, and handling of mid-period policy changes.
+5. Specify who approves scope and who performs independent review.
 
-### 22.3. Phần B — Vẽ ranh giới và tập tổng thể
+### 22.3. Part B — Map Boundaries and Population
 
-1. Liệt kê các accounts, Kubernetes namespaces, service roles, IAM grants, database/storage và CI/CD identities liên quan.
-2. Phân tích sandbox mới có đường vào production hoặc dữ liệu thật không; **chưa được loại ngay khi chưa có bằng chứng**.
-3. Xác định service SaaS nào kiểm phía khách hàng, phần nào dùng vendor assurance reports và giới hạn.
-4. Lập inventory reconciliation giữa cloud accounts, service catalog, CI/CD và privileged identities.
-5. Nêu đơn vị population cho từng control: **IAM change events**, **deployments**, **storage resources**, **required log sources** — không dùng chung một mẫu số.
-6. Ghi những tài sản decommissioned trong kỳ nếu có.
+1. List relevant accounts, Kubernetes namespaces, service roles, IAM grants, database/storage, and CI/CD identities.
+2. Analyze whether the new sandbox has paths to production or real data; **do not exclude it immediately without evidence**.
+3. Identify what to test on the customer side for the notification SaaS, what relies on vendor assurance reports, and limitations.
+4. Perform inventory reconciliation across cloud accounts, service catalog, CI/CD, and privileged identities.
+5. Specify the population unit for each control: **IAM change events**, **deployments**, **storage resources**, **required log sources** — do not use one shared denominator.
+6. Record assets decommissioned during the period if applicable.
 
-### 22.4. Phần C — Thiết kế evidence và sampling
+### 22.4. Part C — Design Evidence and Sampling
 
-Với mỗi objective:
+For each objective:
 
-1. Xác định **population source of truth** và cách kiểm tính đầy đủ.
-2. Chọn phương pháp **full coverage, random, stratified hoặc risk-based** và lý do.
-3. Lập test procedure đủ rõ expected vs observed.
-4. Liên kết một **sample ID → asset/event → control → evidence source → kết quả**.
-5. Xác định thiếu quyền/logging gây limitation như thế nào.
-6. Xác định cách giữ log, ticket, IAM policies, build IDs, image digests mà không để lộ secret.
+1. Identify the **population source of truth** and completeness checks.
+2. Choose **full coverage, random, stratified, or risk-based** method and justify it.
+3. Define a clear test procedure comparing expected vs. observed.
+4. Trace a **sample ID → asset/event → control → evidence source → result**.
+5. Explain how missing permissions/logging cause limitations.
+6. Specify how logs, tickets, IAM policies, build IDs, and image digests will be stored without exposing secrets.
 
-Đặc biệt, thử tự trả lời: “Nếu trong 15 ngày có **0 events trong SIEM**, đó là không có hành vi rủi ro hay không đủ bằng chứng?” Câu trả lời đúng thường cần điều tra **log source/pipeline coverage** trước; không được tự suy ra không có hành vi hoặc không có quyền bị cấp.
+In particular, answer: "If there were **0 events in the SIEM for 15 days**, does that mean zero risky activity or insufficient evidence?" The right answer generally requires investigating **log source/pipeline coverage** first; never infer no risky behavior or no granted permissions occurred.
 
-### 22.5. Worksheet nộp bài
+### 22.5. Submission Worksheet
 
 ```markdown
 # Audit Scope Assessment Worksheet
@@ -1061,75 +1061,75 @@ Audit sponsor approval:
 Independent reviewer:
 ```
 
-### 22.6. Tiêu chí đánh giá bài thực hành
+### 22.6. Exercise Grading Rubric
 
-| Tiêu chí | Đạt | Chưa đạt |
+| Criterion | Meets Standard | Needs Work |
 |---|---|---|
-| **Objectives** | Mục tiêu, criteria và security risks kiểm chứng được | “Đánh giá toàn bộ bảo mật” không có tiêu chí |
-| **Boundaries** | Định danh cụ thể tài sản, identities, dữ liệu, environments, kỳ | Chỉ ghi “cloud production” |
-| **Inventory** | Có reconciliation và ghi tài sản mới/đã bỏ | Chỉ dùng một danh sách thiếu owner |
-| **Sampling** | Có population, phương pháp và giới hạn suy rộng | Chọn mẫu tùy tiện hoặc chỉ từ approved tickets |
-| **Evidence** | Mỗi procedure có nguồn, kiểm đủ chất lượng và quyền truy cập | Screenshot không thời gian/nguồn |
-| **Exclusions** | Có rationale, thẩm quyền và review trigger | Loại tài sản vì khó thu chứng cứ |
-| **Limitations** | Ghi rõ account thiếu log, tác động tới conclusion | Chuyển limitation thành PASS |
-| **Reporting** | Chỉ kết luận theo scope, thời gian và test evidence | Khẳng định toàn bộ công ty compliant |
+| **Objectives** | Verifiable objectives, criteria, and security risks | "Assess all security" without criteria |
+| **Boundaries** | Specifically identifies assets, identities, data, environments, period | States only "cloud production" |
+| **Inventory** | Includes reconciliation and tracks new/removed assets | Uses a single list lacking owners |
+| **Sampling** | Defines population, method, and extrapolation limits | Arbitrary sample or drawn only from approved tickets |
+| **Evidence** | Each procedure has source, quality checks, and access rights | Screenshots lacking timestamp/source |
+| **Exclusions** | Includes rationale, authority, and review triggers | Drops assets because evidence is hard to collect |
+| **Limitations** | Explicitly notes account lacking logs and impact on conclusion | Converts limitation into PASS |
+| **Reporting** | Concludes strictly per scope, time, and test evidence | Claims entire company is compliant |
 
-### 22.7. Câu hỏi suy luận
+### 22.7. Reasoning Questions
 
-**Tình huống 1.** Cuộc audit đánh giá access controls suốt Q3. Auditor chỉ có snapshot IAM ngày 30/09. Có thể kết luận mọi privileged grant trong quý đều được phê duyệt không?
+**Scenario 1.** An audit evaluates access controls across Q3. The auditor has only a September 30 IAM snapshot. Can it be concluded that all privileged grants during the quarter were approved?
 
-**Đáp án hướng dẫn:** Không. Snapshot hỗ trợ quyền hiện tại; cần population grant events và approval evidence cho cả kỳ. Nếu không có log lịch sử, phải báo limitation/insufficient evidence.
+**Suggested answer:** No. The snapshot supports current permissions; evaluating the period requires the grant event population and approval evidence for the full quarter. Without historical logs, record a limitation/insufficient evidence.
 
-**Tình huống 2.** Nhóm chọn 25 grants đáng ngờ, phát hiện 5 grants sai. Có thể nói tỷ lệ grants sai của toàn tổ chức là 20%?
+**Scenario 2.** The team selects 25 suspicious grants and finds 5 faulty grants. Can it claim the organization-wide error rate is 20%?
 
-**Đáp án hướng dẫn:** Không. Đây là **judgmental/risk-based sample** có chủ đích; 5/25 chỉ là tỷ lệ sai trên mẫu đã chọn, không phải ước lượng thống kê cho toàn population.
+**Suggested answer:** No. This is a targeted **judgmental/risk-based sample**; 5/25 is only the deviation rate within the selected sample, not a statistical estimate for the entire population.
 
-**Tình huống 3.** Một CI pipeline ở shared account có quyền triển khai production, nhưng application owner nói nó “không thuộc dịch vụ của chúng tôi”. Có loại ngay được không?
+**Scenario 3.** A CI pipeline in a shared account has production deploy permissions, yet the application owner says it "does not belong to our service." Can it be excluded immediately?
 
-**Đáp án hướng dẫn:** Không nên. Phải xem pipeline có tác động tới control objective hay không; nếu có thể sửa code/config production, nó là supporting dependency quan trọng.
+**Suggested answer:** No. Determine whether the pipeline affects control objectives; if it can alter production code/config, it is a critical supporting dependency.
 
-**Tình huống 4.** Provider gửi một security report nhưng thời kỳ kiểm tra kết thúc trước kỳ audit của bạn 8 tháng, và report không liệt kê managed database đang dùng. Có thể ghi “provider control PASS” không?
+**Scenario 4.** A provider supplies a security report whose test period ended 8 months before your audit period, and the report omits the managed database in use. Can you record "provider control PASS"?
 
-**Đáp án hướng dẫn:** Không đủ. Phải kiểm scope/time/service và complementary controls, xác định khoảng trống bằng chứng hoặc tài liệu bổ sung có thể được phép yêu cầu.
+**Suggested answer:** Insufficient. Check scope/time/service and complementary controls; document the evidence gap or request permissible supplemental documentation.
 
-**Tình huống 5.** Scan 10/10 accounts có quyền và 100% policy rules PASS, nhưng account mới bị thiếu trong danh sách gốc. Có thể báo 100% organization coverage không?
+**Scenario 5.** All 10/10 accessible accounts were scanned and 100% of policy rules PASSED, yet a newly created account was missing from the initial list. Can you report 100% organization coverage?
 
-**Đáp án hướng dẫn:** Không. Phải reconcile account inventory và xét account mới, báo denominator đúng, phạm vi/giới hạn kiểm chứng và change control.
+**Suggested answer:** No. Reconcile account inventory, include the new account, report the accurate denominator, verification scope/limitations, and change control.
 
-## 23. Sai lầm phổ biến khi xác định Audit Scope
+## 23. Common Mistakes in Defining Audit Scope
 
-| Sai lầm | Hậu quả đối với Security Assurance | Cách cải thiện |
+| Mistake | Consequence for Security Assurance | Improvement |
 |---|---|---|
-| Viết “audit toàn bộ hệ thống” không có boundary | Không biết đối tượng, thời kỳ hay bằng chứng cần có | Charter định danh org/process/asset/env/account/data/period |
-| Nhầm objective, criteria và scope | Có audit nhưng không có phép thử đủ căn cứ | Mỗi objective có criteria, control, procedure và evidence |
-| Chỉ dùng asset inventory đang tồn tại | Bỏ tài sản tạo rồi xóa trong kỳ | Reconcile lifecycle/change history |
-| Chỉ đánh giá nơi scanner có quyền | Che phần không có telemetry/evidence | Ghi coverage gap, xử lý quyền và limitations |
-| Dùng snapshot hôm nay chứng minh sáu tháng trước | Kết luận operating effectiveness thiếu căn cứ | Period evidence hoặc giới hạn point-in-time |
-| Lấy mẫu chỉ từ approved tickets | Bỏ những grants không được phê duyệt | Population từ change events và đối chiếu approval |
-| Suy rộng judgmental sample như random sample | Báo tỷ lệ sai lệch toàn hệ thống không có cơ sở | Ghi phương pháp, strata, giới hạn suy rộng |
-| Tính một mẫu số cho assets và events | Coverage metric mất ý nghĩa | Định nghĩa đơn vị đếm theo control |
-| Bỏ qua service accounts/CI/CD | Mất đường đặc quyền vào production | Xem trust boundaries và supporting dependencies |
-| Loại sandbox theo tên môi trường | Sandbox vẫn có thể dùng dữ liệu hoặc quyền production | Review data/access boundaries trước khi loại |
-| Coi report provider như chứng nhận cho mọi service | Thiếu bằng chứng về dịch vụ/thời kỳ và customer controls | So sánh service, location, criteria, complementary controls |
-| Không ghi policy revision | Dùng sai tiêu chí cho kỳ trước | Version criteria, chia subperiod khi cần |
-| Đổi scope sau khi thấy finding mà không duyệt | Selection bias, giảm tính độc lập | Scope change log với người có thẩm quyền |
-| Đếm test executed thành control PASS | Không phân biệt fail, inconclusive và untested | Test outcome và evidence coverage riêng |
-| Mặc định AccessDenied là private/compliant | Auditor có thể chỉ thiếu quyền đọc config | Ghi insufficient evidence và điều tra |
-| Tin rằng screenshot là bằng chứng đủ | Thiếu nguồn, timestamp và khả năng đối chiếu | Source records, event IDs, revision, quality review |
-| Không xét data flow sang backup/analytics | Rò dữ liệu ngoài API chính không thuộc test | Data classification và dependency inventory |
-| Không xác định scope của pháp nhân/hợp đồng | Báo compliance sai chủ thể hoặc nghĩa vụ | Xác minh entities, obligations, legal review khi cần |
-| Để tài sản “pending” biến mất khỏi báo cáo | Rủi ro không được quản lý | Pending owner, deadline, limitation/risk |
-| Báo 100% compliance khi mới kiểm 70% controls | Trình bày sai mức bảo đảm | Báo coverage, PASS/FAIL và limitations tách biệt |
-| Chỉ lập scope một lần rồi không rà soát | Không còn đúng khi cloud thay đổi | Change triggers và continuous inventory review |
-| Dùng findings làm lý do mở scope không giới hạn | Audit mất trọng tâm và kế hoạch | Quy trình impact analysis/phê duyệt scope change |
-| Không phân quyền evidence repository | Audit tự tạo rủi ro lộ dữ liệu | Minimize, redact, access control và retention |
-| Không liên kết findings với retest | Biết sai nhưng không chứng minh đã sửa | Owner, ticket, fix revision, verification evidence |
+| Writing "audit entire system" without boundaries | Unclear subjects, timeframe, or required evidence | Charter identifying org/process/asset/env/account/data/period |
+| Confusing objective, criteria, and scope | Audit lacks defensible test basis | Link each objective to criteria, controls, procedures, and evidence |
+| Relying only on currently active asset inventory | Misses assets created and deleted mid-period | Reconcile lifecycle/change history |
+| Assessing only where scanners have access | Masks blind spots lacking telemetry/evidence | Record coverage gaps, resolve permissions and limitations |
+| Using today's snapshot to prove past six months | Unsupported operating effectiveness conclusion | Period evidence or explicit point-in-time qualification |
+| Sampling only from approved tickets | Misses unapproved grants | Draw population from change events and reconcile approvals |
+| Extrapolating judgmental samples like random samples | Unsupported system-wide deviation rates | Document method, strata, and extrapolation limits |
+| Mixing one denominator for assets and events | Coverage metric loses meaning | Define counting unit per control |
+| Ignoring service accounts/CI/CD | Misses privileged paths into production | Map trust boundaries and supporting dependencies |
+| Excluding sandboxes based on environment name | Sandboxes may hold production data or permissions | Review data/access boundaries before exclusion |
+| Treating provider certificates as covering all services | Lacks evidence for specific service/period and customer controls | Verify service, location, criteria, complementary controls |
+| Omitting policy revision | Applies wrong criteria to prior period | Version criteria; split subperiods when needed |
+| Changing scope after findings appear without approval | Selection bias, undermines independence | Maintain scope change log with authorized approval |
+| Counting executed tests as control PASS | Fails to distinguish fail, inconclusive, and untested | Report test outcome and evidence coverage separately |
+| Assuming AccessDenied means private/compliant | Auditor may merely lack config read rights | Record insufficient evidence and investigate |
+| Believing screenshots are sufficient evidence | Lacks source, timestamp, and reconciliation | Use source records, event IDs, revisions, quality review |
+| Ignoring data flows to backup/analytics | Data leaks outside main API escape testing | Maintain data classification and dependency inventory |
+| Failing to define legal/contractual entity scope | Misstates compliance entity or obligations | Verify entities, obligations, legal review where needed |
+| Letting "pending" assets disappear from reports | Unmanaged risks | Track pending owner, deadline, limitation/risk |
+| Reporting 100% compliance when only 70% of controls tested | Misrepresents assurance level | Report coverage, PASS/FAIL, and limitations separately |
+| Setting scope once and never reviewing | Becomes stale as cloud changes | Define change triggers and continuous inventory review |
+| Using findings to expand scope endlessly | Audit loses focus and schedule | Follow impact analysis/scope change approval process |
+| Failing to restrict evidence repository access | Audit itself creates data exposure risk | Minimize, redact, enforce access control and retention |
+| Failing to link findings to retesting | Knows defects exist without verifying fixes | Track owner, ticket, fix revision, verification evidence |
 
-## 24. Tổng kết
+## 24. Summary
 
-**Audit Scope** là nền móng để một cuộc kiểm toán bảo mật có ý nghĩa: nó xác định **đối tượng, quyền hạn, ranh giới, thời kỳ, tiêu chí và cách lấy bằng chứng** cho kết luận. Phạm vi không thể chỉ là tên ứng dụng, dải IP hoặc tên một framework; phải bao gồm các chiều **nghiệp vụ, tổ chức, tài sản, danh tính, dữ liệu, phụ thuộc cloud và bên thứ ba** cần thiết để đánh giá security objectives.
+**Audit Scope** is the foundation that makes a security audit meaningful: it defines **the subjects, authority, boundaries, period, criteria, and evidence approach** behind every conclusion. Scope cannot be just an application name, an IP range, or a framework label; it must encompass the **business, organizational, asset, identity, data, cloud dependency, and third-party** dimensions required to evaluate security objectives.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, chuỗi truy vết cần xây là:
+In **SECURITY_SECURITY_ASSURANCE**, the traceability chain to build is:
 
 ```text
 Business context / risk / security objective
@@ -1142,6 +1142,6 @@ Business context / risk / security objective
   → Remediation, retest and continuous assurance update
 ```
 
-Một cuộc audit tốt **không che đi các đối tượng chưa kiểm** và không suy từ một sample, snapshot hoặc supplier report thành kết luận vượt quá bằng chứng. Cần công bố **PASS, FAIL, INCONCLUSIVE, UNTESTED, exclusions và limitations** theo đúng ý nghĩa; cập nhật Charter khi rủi ro hoặc phạm vi thay đổi, giữ người phê duyệt và hồ sơ có thể kiểm lại.
+A solid audit **never hides untested subjects** and never extrapolates a sample, snapshot, or supplier report beyond what the evidence supports. Disclose **PASS, FAIL, INCONCLUSIVE, UNTESTED, exclusions, and limitations** accurately; update the Charter when risks or scope change, preserving approvals and auditable records.
 
-**Nguyên tắc cốt lõi:** chỉ kết luận về **những gì thực sự nằm trong phạm vi và đã được kiểm chứng theo tiêu chí phù hợp**. Khi scope được thiết kế có ý thức và được quản trị bằng bằng chứng, kết quả audit sẽ hỗ trợ quyết định quản lý rủi ro, cải thiện security controls và tổ chức chương trình Security Assurance liên tục trong phát triển và vận hành.
+**Core principle:** conclude strictly on **what was actually in scope and verified against appropriate criteria**. When scope is purposefully designed and governed by evidence, audit outcomes support risk management decisions, strengthen security controls, and sustain a continuous Security Assurance program across development and operations.

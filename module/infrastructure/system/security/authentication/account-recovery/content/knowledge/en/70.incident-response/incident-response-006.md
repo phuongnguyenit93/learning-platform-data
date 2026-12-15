@@ -1,183 +1,183 @@
-# Forensic evidence preservation — Bảo toàn bằng chứng số trong sự cố khôi phục tài khoản
+# Forensic evidence preservation — Preserving digital evidence in account recovery incidents
 
-## 1. Mục tiêu: giữ được dữ liệu và giải thích được nguồn gốc
+## 1. Objective: preserving data and explaining its origin
 
-Khi người dùng báo bị chiếm tài khoản sau một lần khôi phục mật khẩu, reset MFA hoặc đăng ký passkey thay thế, câu hỏi không chỉ là “có log hay không”. Đội ứng phó cần xác định dữ liệu đến từ đâu, được thu lúc nào, đã qua những biến đổi nào và liệu nó còn đủ ngữ cảnh để đánh giá một hành động bảo mật.
+When a user reports account takeover after a password reset, MFA reset, or replacement passkey registration, the question is not merely "are there logs?" Responders need to determine where data came from, when it was collected, what transformations it underwent, and whether it retains enough context to evaluate a security action.
 
-**Forensic evidence preservation** là quá trình nhận diện, thu thập và bảo vệ dữ liệu liên quan để có thể kiểm tra lại tính toàn vẹn, nguồn gốc và cách xử lý của nó. Trong bài này, phạm vi là sự cố của hệ thống khôi phục tài khoản; không phải một hướng dẫn tự tiến hành điều tra mọi thiết bị hoặc tài khoản liên quan.
+**Forensic evidence preservation** is the process of identifying, collecting, and protecting relevant data so its integrity, provenance, and handling can be re-examined. In this lesson, the scope is incidents involving account recovery systems; it is not a guide to independently investigating every related device or external account.
 
-Các câu hỏi điển hình cần dữ liệu hỗ trợ:
+Typical questions requiring supporting data:
 
-- Ai hoặc thành phần nào đã khởi tạo yêu cầu khôi phục?
-- Hệ thống đã yêu cầu và chấp nhận loại bằng chứng nào?
-- Token hoặc recovery grant được phát, dùng, hủy và hết hạn ra sao?
-- Có thay đổi kênh liên hệ, MFA hoặc passkey trước/sau quá trình đó không?
-- Session nào vẫn có quyền sau khi credential thay đổi?
-- Quyết định dựa trên phiên bản policy, cấu hình và mã ứng dụng nào?
-- Thao tác ứng phó của đội vận hành đã làm thay đổi dữ liệu gì?
+- Who or which component initiated the recovery request?
+- Which type of evidence did the system request and accept?
+- How were tokens or recovery grants issued, used, cancelled, and expired?
+- Were contact channels, MFA, or passkeys changed before or after that process?
+- Which sessions still held privileges after credentials changed?
+- Which policy version, configuration, and application code version governed the decision?
+- What data did operational response actions modify?
 
-Một lần export thành công chưa trả lời được tất cả các câu hỏi ấy. Dữ liệu có thể thiếu trang, bị lệch thời gian, chỉ phản ánh trạng thái hiện tại hoặc xuất phát từ một thành phần đã bị can thiệp.
+A single successful export does not answer all those questions. Data may be missing pages, time-skewed, reflect only current state, or originate from a tampered component.
 
-NIST SP 800-61 Rev. 3 nhấn mạnh việc bảo vệ tính bí mật, toàn vẹn và nguồn gốc của hồ sơ ứng phó, đồng thời thu giữ dữ liệu sự cố theo quy trình bảo toàn và lưu giữ của tổ chức. Tham khảo [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final). Quy trình minh họa dưới đây cụ thể hóa các mục tiêu ấy cho miền khôi phục tài khoản.
+NIST SP 800-61 Rev. 3 emphasizes protecting the confidentiality, integrity, and provenance of response records, and acquiring incident data per organizational preservation and retention procedures. See [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final). The illustrative workflow below concretizes those objectives for the account recovery domain.
 
-## 2. Phân biệt bằng chứng điều tra với bằng chứng cấp quyền khôi phục
+## 2. Distinguishing investigative evidence from recovery authorization evidence
 
-Trong module account recovery, từ “bằng chứng” có hai nghĩa dễ bị trộn lẫn.
+In the account recovery module, the word "evidence" has two meanings easily confused.
 
-**Bằng chứng xác minh người dùng** là thứ policy có thể sử dụng để quyết định một hành động khôi phục: mã khôi phục, challenge hợp lệ, kết quả xác minh danh tính hoặc một tổ hợp yếu tố được chấp nhận.
+**User verification evidence** is what policy can use to decide a recovery action: recovery codes, valid challenges, identity verification outcomes, or an accepted combination of factors.
 
-**Bằng chứng điều tra** là dữ liệu dùng để tái dựng và đánh giá sự cố: bản ghi phát mã, kết quả verifier, lịch sử thay MFA, audit event hoặc export từ provider.
+**Investigative evidence** is data used to reconstruct and evaluate an incident: code issuance records, verifier outcomes, MFA change history, audit events, or provider exports.
 
-Một audit event ghi `VERIFIED` không tự biến người nộp bản ghi ấy thành chủ tài khoản. Một file chứa reset token được thu giữ cũng không được phép dùng như một công cụ đăng nhập để “xác nhận cho chắc”.
+An audit event reading `VERIFIED` does not turn whoever submits that record into the account owner. A seized file containing reset tokens must likewise never be used as a login tool to "double-check."
 
-Bảo toàn dữ liệu không đồng nghĩa xác nhận nội dung dữ liệu đúng. Cần phân biệt:
+Preserving data is not synonymous with confirming its contents are truthful. Distinguish:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Property | Question to answer |
 |---|---|
-| Toàn vẹn | Các byte của artifact có thay đổi so với mốc đã ghi nhận không? |
-| Nguồn gốc | Artifact được lấy từ hệ thống, tài khoản dịch vụ và phiên bản đối tượng nào? |
-| Độ tin cậy của nguồn | Nguồn có thể đã bị sửa, giả mạo hoặc ảnh hưởng bởi sự cố không? |
-| Độ đầy đủ trong phạm vi | Có đủ trang, partition, khoảng thời gian và trường cần thiết không? |
-| Chuỗi xử lý | Ai nhận, sao chép, biến đổi hoặc chuyển giao artifact? |
-| Ngữ nghĩa thời gian | Thời điểm trong dữ liệu là lúc sự kiện xảy ra, được nhận hay được export? |
-| Bí mật và quyền riêng tư | Ai được phép xem dữ liệu và bản dẫn xuất nào có thể chia sẻ? |
+| Integrity | Did the artifact's bytes change compared to the recorded baseline? |
+| Provenance | Which system, service account, and object version did the artifact come from? |
+| Source trustworthiness | Could the source have been altered, forged, or impacted by the incident? |
+| Completeness within scope | Are all required pages, partitions, time ranges, and fields present? |
+| Chain of custody | Who received, copied, transformed, or transferred the artifact? |
+| Time semantics | Are timestamps in the data when the event occurred, was received, or was exported? |
+| Confidentiality and privacy | Who is permitted to view the data and which derivatives may be shared? |
 
-Checksum hỗ trợ kiểm tra toàn vẹn byte. Nó không tự chứng minh tài khoản nào đã thực hiện hành động, dữ liệu chưa từng bị sửa trước lúc thu hoặc bản export chứa đầy đủ mọi sự kiện.
+Checksums support byte integrity verification. They do not prove which account performed an action, that data was unaltered prior to collection, or that an export contains every event.
 
-## 3. Xác định phạm vi và trách nhiệm thu giữ
+## 3. Defining scope and acquisition responsibilities
 
-Trước khi thu, cần có incident reference và phạm vi làm việc được xác định theo quy trình ứng phó của tổ chức. Ví dụ:
+Before collecting, establish an incident reference and working scope per the organization's response procedure. Example:
 
 ```text
 Case reference: IR-RECOVERY-DEMO-17
 Tenant scope: tenant-blue
-Account scope: account-ref-17 và các đối tượng liên kết được xác định
-Initial time window: một khoảng thời gian có ranh giới rõ
+Account scope: account-ref-17 and identified linked objects
+Initial time window: a clearly bounded time range
 Sources: recovery service, authentication audit, provider, control plane
-Collector: danh tính ứng phó được quản lý
-Custodian: người hoặc nhóm chịu trách nhiệm kho bằng chứng
+Collector: managed response identity
+Custodian: person or team responsible for the evidence store
 ```
 
-Đây là dữ liệu tổng hợp minh họa, không phải thông tin của một sự cố đang diễn ra.
+This is synthetic illustrative data, not information from an ongoing incident.
 
-Vai trò có thể được phân chia như sau:
+Roles can be divided as follows:
 
-- Incident lead xác định ưu tiên, phạm vi và quyết định phối hợp với containment.
-- Collector thực hiện acquisition và ghi lại phương pháp, kết quả, giới hạn.
-- Evidence custodian quản lý kho lưu, quyền truy cập và chuyển giao.
-- Analyst làm việc trên bản sao và ghi rõ các phép biến đổi, suy luận.
-- Nhóm sở hữu hệ thống/provider hỗ trợ snapshot hoặc export theo hợp đồng.
-- Bộ phận phụ trách yêu cầu pháp lý, quyền riêng tư và lưu giữ xác định ràng buộc tương ứng khi cần.
+- Incident lead sets priorities, scope, and coordination decisions with containment.
+- Collector performs acquisition and records methodology, outcomes, and limitations.
+- Evidence custodian manages storage, access permissions, and transfers.
+- Analyst works on copies and documents transformations and inferences.
+- System/provider owning teams support snapshots or exports per agreement.
+- Teams overseeing legal, privacy, and retention requirements define corresponding constraints when needed.
 
-Không phải sự cố nào cũng cần cùng một mức thủ tục hình thức. Nhưng việc có phạm vi, danh tính người xử lý và lịch sử hành động giúp kiểm tra lại chất lượng dữ liệu. Không tự suy ra một chính sách pháp lý hoặc thời hạn lưu chung cho mọi tổ chức.
+Not every incident requires the same level of formality. Yet having scope, handler identities, and action histories allows re-checking data quality. Never infer a universal legal policy or retention period across all organizations.
 
-Nếu tài khoản quản trị hoặc hệ thống logging có thể bị chiếm quyền, ghi nhận rủi ro ấy trong hồ sơ nguồn. Một collector có credential hợp lệ không làm dữ liệu từ nguồn bị can thiệp trở nên đáng tin tuyệt đối.
+If an admin account or logging system may be compromised, record that risk in the source dossier. A collector holding valid credentials does not make data from an altered source unconditionally trustworthy.
 
-## 4. Lập bản đồ dữ liệu cần bảo toàn trong account recovery
+## 4. Mapping data to preserve in account recovery
 
-Chọn nguồn theo câu hỏi điều tra, thay vì mặc định sao chép mọi dữ liệu người dùng.
+Select sources by investigative question rather than defaulting to copying all user data.
 
-| Nguồn | Dữ liệu có ích | Giới hạn cần ghi nhận |
+| Source | Useful data | Limitations to record |
 |---|---|---|
-| Recovery attempt | Tenant/account binding, purpose, generation, trạng thái, thời hạn | Record hiện tại có thể đã ghi đè lịch sử chuyển trạng thái |
-| Token/grant metadata | Định danh an toàn, thời điểm phát/dùng/hủy, scope, phiên bản | Không cần có token thô để đánh giá mọi sự kiện |
-| Policy và cấu hình | Phiên bản policy, feature flag, thời gian chờ, luật fallback | Cấu hình hiện tại có thể khác thời điểm xảy ra sự cố |
-| Audit xác thực | Loại bằng chứng, quyết định, actor, correlation reference | Một field tự khai hoặc message tự do không tương đương actor đã xác thực |
-| Outbox/inbox/queue | Operation, trạng thái giao, retry, callback dedup | Một thao tác đọc queue có thể làm đổi visibility hoặc ack |
-| Provider | Request/event ID, thời điểm, tài khoản provider, loại kết quả | Accepted, delivered và verified là các nghĩa khác nhau |
-| Credential lifecycle | Thay mật khẩu, thêm/xóa MFA hoặc passkey, đổi recovery channel | Sự thay đổi không tự chứng minh đã được chủ tài khoản cho phép |
-| Session | Phát session, refresh, auth version, yêu cầu và kết quả thu hồi | Ghi “revocation requested” chưa chứng minh mọi session đã mất quyền |
-| Access và control-plane log | Thao tác quản trị, deploy, đổi quyền, đổi key/config | Proxy, NAT hoặc tài khoản dùng chung có thể hạn chế quy kết actor |
-| Hỗ trợ người dùng | Ticket, quyết định duyệt, dữ liệu xác minh được phép thu | Có thể chứa dữ liệu cá nhân và thông tin không được phát tán |
-| Build và triển khai | Artifact/version triển khai, cấu hình liên quan, migration | Repository mới nhất không nhất thiết là code đã chạy lúc sự cố |
+| Recovery attempt | Tenant/account binding, purpose, generation, status, expiry | Current record may have overwritten state transition history |
+| Token/grant metadata | Safe identifiers, issue/use/cancel times, scope, version | Raw tokens are not needed to evaluate every event |
+| Policy and configuration | Policy version, feature flags, cooldowns, fallback rules | Current config may differ from incident time |
+| Authentication audit | Evidence type, decision, actor, correlation reference | Self-reported fields or freeform messages do not equal an authenticated actor |
+| Outbox/inbox/queue | Operation, delivery status, retries, callback deduplication | Reading a queue directly can alter visibility or acks |
+| Provider | Request/event IDs, timestamps, provider account, outcome type | Accepted, delivered, and verified have different meanings |
+| Credential lifecycle | Password changes, MFA/passkey additions/deletions, recovery channel edits | A change does not prove authorization by the account owner |
+| Session | Session issuance, refresh, auth version, revocation requests and outcomes | Logging "revocation requested" does not prove all sessions lost access |
+| Access and control-plane logs | Admin actions, deploys, permission edits, key/config changes | Proxies, NAT, or shared accounts can limit actor attribution |
+| User support | Tickets, approval decisions, permitted verification data | May contain personal data and non-distributable info |
+| Build and deployment | Deployed artifact/version, related config, migrations | Latest repository state is not necessarily what ran during the incident |
 
-Một bằng chứng quan trọng thường là **liên kết** giữa các nguồn: attempt nào tạo provider operation nào, bằng chứng nào tạo grant nào, grant nào cho phép thay credential và session nào còn tồn tại sau đó.
+Critical evidence often lies in the **links** across sources: which attempt created which provider operation, which evidence produced which grant, which grant authorized credential changes, and which sessions persisted afterward.
 
-### Không bỏ qua thay đổi trước sự kiện chính
+### Do not overlook changes preceding the main event
 
-Kẻ tấn công có thể đổi email khôi phục hoặc thêm authenticator trước khi sử dụng luồng recovery. Khoảng thời gian điều tra chỉ bắt đầu từ lúc người dùng nhận thông báo có thể bỏ sót bước chuẩn bị.
+An attacker may change the recovery email or add an authenticator before invoking the recovery flow. An investigation window starting only when the user received a notice can miss preparation steps.
 
-Mở rộng phạm vi theo căn cứ và quy trình, đồng thời ghi lại lý do. Không mặc định mọi tài khoản cùng tenant đều thuộc phạm vi chỉ vì có chung một provider.
+Expand scope based on grounds and procedure, documenting the rationale. Do not assume every account in the same tenant is in scope just because they share a provider.
 
-### Bằng chứng về việc không có sự kiện cũng cần ngữ cảnh
+### Evidence of absent events also needs context
 
-Không tìm thấy event thu hồi session có thể do nó chưa được phát, đã bị xóa, nằm ở shard khác hoặc không thuộc query đang dùng. Ghi rõ độ bao phủ và hạn chế trước khi kết luận “không có thu hồi”.
+Not finding a session revocation event could mean it was never emitted, was deleted, sits on another shard, or fell outside the query used. State coverage and limitations clearly before concluding "no revocation occurred."
 
-## 5. Ưu tiên dữ liệu có nguy cơ mất hoặc thay đổi
+## 5. Prioritizing volatile or mutable data
 
-Thứ tự acquisition dựa trên giá trị điều tra, khả năng mất dữ liệu, tác động tới dịch vụ và phương pháp sẵn có. Không có một thứ tự cứng phù hợp mọi kiến trúc.
+Acquisition order depends on investigative value, risk of data loss, service impact, and available methods. There is no rigid order fitting every architecture.
 
-| Dữ liệu | Cơ chế làm mất/thay đổi | Hành động chuẩn bị bảo toàn |
+| Data | Loss/mutation mechanism | Preservation preparation action |
 |---|---|---|
-| Record cache/TTL | Tự hết hạn hoặc eviction | Xác định thời hạn, export/snapshot đúng phạm vi nếu được phép |
-| Queue tạm và trạng thái in-flight | Ack, redelivery, lease hết hạn | Dùng cơ chế quan sát/snapshot phù hợp, ghi nhận tác dụng phụ |
-| Log rotation | File bị xoay hoặc xóa | Xác định segment và nguồn lưu tập trung liên quan |
-| Provider history | Retention ngắn, export bất đồng bộ | Yêu cầu lưu giữ/export sớm qua đầu mối được chỉ định |
-| Runtime state | Restart hoặc deploy làm mất | Thu có mục tiêu nếu cần và có công cụ phù hợp |
-| Config/feature flag | Thay đổi trong containment | Ghi phiên bản trước/sau cùng audit control-plane |
-| Session và token metadata | Thu hồi hoặc cleanup làm đổi trạng thái | Ghi trạng thái cần thiết khi khả thi, kèm hành động containment |
-| Database history | Compaction, cleanup, ghi đè record | Chọn snapshot, change log hoặc bản lưu phù hợp |
+| Cache/TTL records | Natural expiration or eviction | Determine TTLs; export/snapshot within scope if permitted |
+| Ephemeral queues and in-flight state | Ack, redelivery, lease expiry | Use suitable observation/snapshot mechanisms; note side effects |
+| Log rotation | Files rotated or deleted | Identify segments and central storage sources |
+| Provider history | Short retention, async exports | Request early preservation/export via designated contacts |
+| Runtime state | Restarts or deploys wipe state | Collect targetedly if needed and safe tooling exists |
+| Config/feature flags | Modified during containment | Record before/after versions alongside control-plane audits |
+| Session and token metadata | Revocations or cleanup alter state | Capture needed state when feasible, paired with containment actions |
+| Database history | Compaction, cleanup, record overwrites | Select snapshots, changelogs, or appropriate archives |
 
-Memory dump có thể chứa token và credential còn hiệu lực, dữ liệu của nhiều người dùng và thông tin ngoài phạm vi. Nó không phải bước mặc định cho mọi sự cố khôi phục. Nếu cần, phải có mục tiêu và quy trình bảo quản tương ứng.
+Memory dumps can contain live tokens and credentials, multi-user data, and out-of-scope info. They are not a default step for every recovery incident. If needed, targeted purpose and handling procedures are required.
 
-Đừng kéo dài quyền truy cập của kẻ tấn công chỉ để có một bản chụp “đẹp”. Bảo toàn và cô lập cần phối hợp: có thể thu một tập tối thiểu nhanh, đồng thời ghi rõ tác động của thao tác thu hồi credential hoặc session.
+Do not prolong an attacker's access just to get a "pretty" capture. Preservation and isolation must coordinate: capture a fast minimal set while documenting the impact of credential or session revocations.
 
-## 6. Quy trình acquisition có thể kiểm tra lại
+## 6. Auditable acquisition workflow
 
-Một acquisition là một lần lấy dữ liệu có định danh, phạm vi và kết quả riêng. Cùng một nguồn được export hai lần tại hai mốc khác nhau nên có hai acquisition record, kể cả nội dung gần giống nhau.
+An acquisition is a distinct data capture with its own ID, scope, and outcome. Exporting the same source twice at two timestamps should yield two acquisition records, even if contents are nearly identical.
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```mermaid
 flowchart LR
-    S[Nguồn và phạm vi đã xác định] --> A[Acquisition có ghi nhận]
-    A --> M[Bản thu giữ được bảo vệ]
-    M --> H[Fingerprint và manifest]
-    H --> V[Kiểm tra lại sau lưu]
-    V --> C[Chuỗi quản lý và chuyển giao]
-    M --> W[Bản sao làm việc]
-    W --> D[Phân tích và bản dẫn xuất]
+    S[Identified source and scope] --> A[Logged acquisition]
+    A --> M[Protected capture]
+    M --> H[Fingerprint and manifest]
+    H --> V[Post-storage verification]
+    V --> C[Chain of custody and transfer]
+    M --> W[Working copy]
+    W --> D[Analysis and derivatives]
 ```
 
-### Bước 1: ghi mốc ban đầu
+### Step 1: record initial baseline
 
-Ghi case ID, evidence ID, người thu, mục đích, thời điểm bắt đầu, nguồn, tài khoản dịch vụ sử dụng và những thay đổi đã biết. Nếu dùng công cụ, lưu tên, phiên bản và chế độ chạy cần thiết để tái hiện.
+Record case ID, evidence ID, collector, purpose, start time, source, service account used, and known ongoing changes. If using tools, save tool names, versions, and run modes needed for reproducibility.
 
-Không ghi access key, password hoặc bearer token của collector vào command log hoặc manifest. Ghi reference tới danh tính được quản lý là đủ cho nhiều nhu cầu đối chiếu.
+Never write collector access keys, passwords, or bearer tokens into command logs or manifests. Recording a reference to a managed identity suffices for most reconciliation needs.
 
-### Bước 2: chốt cách nhận diện nguồn
+### Step 2: pin source identification
 
-Tùy hệ thống, cần source locator gồm cluster/region, tenant, dataset, object key, object version, snapshot ID, partition hoặc export job ID.
+Depending on the system, record source locators including cluster/region, tenant, dataset, object key, object version, snapshot ID, partition, or export job ID.
 
-Tên file như `recovery-log.json` không nhận diện được nguồn nếu có nhiều bản cùng tên. Một đường dẫn có thể trỏ tới nội dung khác sau overwrite; version hoặc snapshot reference giúp phân biệt.
+A filename like `recovery-log.json` does not uniquely identify a source if multiple copies share the name. A path may point to different content after overwrites; versions or snapshot references distinguish them.
 
-### Bước 3: ghi điều kiện export
+### Step 3: record export conditions
 
-Lưu query, filter, khoảng thời gian, timezone, thứ tự sắp xếp, page size, schema/API version và chế độ nhất quán khi phù hợp. Nếu query chứa dữ liệu nhạy cảm, giữ nó ở phần hồ sơ có quyền truy cập tương ứng.
+Save queries, filters, time windows, timezones, sort orders, page sizes, schema/API versions, and consistency modes where applicable. If a query contains sensitive data, store it in a dossier section with matching access controls.
 
-Dùng khoảng thời gian có ranh giới rõ, chẳng hạn bắt đầu inclusive và kết thúc exclusive. Tránh mô tả mơ hồ “log buổi sáng” hoặc “tất cả sự kiện gần đây”.
+Use clearly bounded time intervals, such as inclusive start and exclusive end. Avoid vague descriptions like "morning logs" or "all recent events."
 
-### Bước 4: thu dữ liệu và ghi mọi hạn chế
+### Step 4: collect data and record all limitations
 
-Ghi số trang/đối tượng/byte nhận được, cảnh báo, page token, lỗi mạng và thời điểm kết thúc. Với export job bất đồng bộ, giữ job reference và trạng thái cuối cùng.
+Record page/object/byte counts received, warnings, page tokens, network errors, and completion time. For async export jobs, preserve job references and final statuses.
 
-Nếu một trang lỗi, đánh dấu acquisition partial. Không tự đổi sang complete chỉ vì đã tải được một file không rỗng.
+If a page fails, mark the acquisition partial. Do not flip it to complete just because a non-empty file downloaded.
 
-### Bước 5: bảo vệ bản thu giữ, lập manifest và kiểm tra
+### Step 5: protect the capture, build manifest, and verify
 
-Tính fingerprint theo phương pháp đã định, lưu artifact vào kho được kiểm soát, đọc lại và đối chiếu. Manifest cũng cần được bảo vệ; checksum nằm cạnh một file trong thư mục ai cũng ghi được chưa tạo một mốc tin cậy.
+Compute fingerprints per defined method, store artifacts in a controlled vault, read back, and compare. Manifests also need protection; a checksum sitting next to a file in a world-writable folder creates no trust anchor.
 
-### Bước 6: tạo bản làm việc
+### Step 6: create working copies
 
-Phân tích trên bản sao có liên kết về evidence ID gốc. Nếu cần parse, đổi định dạng, lọc hoặc che dữ liệu, mỗi bản dẫn xuất có mô tả phép biến đổi và fingerprint riêng.
+Analyze on copies linked back to the original evidence ID. If parsing, reformatting, filtering, or redacting is needed, each derivative gets its own transformation description and fingerprint.
 
-NIST SP 800-86 trình bày nguyên tắc ghi nhận quá trình xử lý, kiểm tra toàn vẹn và làm việc trên bản sao trong quy trình forensic. Đây là tài liệu xuất bản từ năm 2006; sử dụng các nguyên tắc phù hợp, không sao chép nguyên các lựa chọn công cụ hay thuật toán cũ vào thiết kế hiện tại. Tham khảo [NIST SP 800-86](https://nvlpubs.nist.gov/nistpubs/legacy/sp/nistspecialpublication800-86.pdf).
+NIST SP 800-86 presents principles for documenting processing, verifying integrity, and working on copies in forensic workflows. Because it was published in 2006, apply its sound principles rather than copying outdated tool or algorithm choices into modern designs. See [NIST SP 800-86](https://nvlpubs.nist.gov/nistpubs/legacy/sp/nistspecialpublication800-86.pdf).
 
-## 7. “Bản gốc” của dữ liệu cloud và ứng dụng là gì?
+## 7. What is the "original" for cloud and application data?
 
-Với log hoặc dữ liệu SaaS, thường không có quyền đọc thiết bị vật lý. Bản thu giữ có thể là byte của một object version, kết quả export được provider cung cấp hoặc snapshot logic của database.
+For logs or SaaS data, direct physical media access rarely exists. Captures may be bytes of an object version, provider-supplied export responses, or logical database snapshots.
 
-Cần đặt tên chính xác cho artifact:
+Name artifacts accurately:
 
 ```text
 Acquired object version
@@ -188,83 +188,83 @@ Derived normalized event table
 Analyst timeline
 ```
 
-Không gọi một CSV đã lọc là “ảnh nguyên bản toàn hệ thống”. Không coi screenshot dashboard là thay thế đầy đủ cho bản export có metadata và query; screenshot có thể bổ sung ngữ cảnh hiển thị nhưng thường thiếu dữ liệu để đối chiếu.
+Do not call a filtered CSV a "raw full-system image." Do not treat dashboard screenshots as full substitutes for exports with metadata and queries; screenshots add visual context yet usually lack data needed for reconciliation.
 
-### Giữ byte của bản đã thu
+### Preserve bytes of what was collected
 
-JSON có cùng nội dung ngữ nghĩa có thể khác whitespace, thứ tự key, encoding hoặc dấu xuống dòng. Nếu bản acquisition là một response JSON, giữ byte nhận được làm artifact; parser có thể tạo một bản dẫn xuất riêng.
+Semantically identical JSON can differ in whitespace, key order, encoding, or line endings. If an acquisition is a JSON response, keep the received bytes as the artifact; parsers can produce a separate derivative.
 
-Nếu callback dùng chữ ký trên raw body, parse rồi serialize lại có thể làm mất khả năng kiểm tra chữ ký theo hợp đồng. Bảo toàn body và metadata xác thực cần thiết theo phạm vi cho phép. Không đưa secret ký webhook vào manifest phổ biến.
+If callbacks sign raw bodies, parsing and re-serializing can break contract signature verification. Preserve the body and required verification metadata within permitted scope. Do not put webhook signing secrets into widely shared manifests.
 
-Một kết quả “signature verified” cần có nguồn ghi nhận, thời điểm và key version/reference liên quan. Nếu sau rotation không còn khả năng xác minh độc lập, ghi rõ giới hạn; không suy ra payload bất kỳ là xác thực chỉ vì có một field `verified=true`.
+A "signature verified" result needs source attribution, timestamp, and key version/reference. If key rotation later removes independent verification capability, note the limitation; never infer an arbitrary payload is authentic merely from a `verified=true` field.
 
-### Export lặp không nhất thiết giống nhau
+### Repeated exports are not guaranteed identical
 
-Nguồn vẫn đang nhận sự kiện có thể thay đổi giữa hai lần export. Khác digest không tự chứng minh có can thiệp. Cần đối chiếu object version, snapshot, watermark và phạm vi truy vấn trước.
+Sources still ingesting events can change between two exports. Differing digests do not automatically prove tampering. Reconcile object versions, snapshots, watermarks, and query scopes first.
 
-ETag hoặc tên version có ích để nhận diện theo hợp đồng của dịch vụ, nhưng không mặc định ETag là SHA-256 hay là checksum nội dung ở mọi nền tảng.
+ETags or version names help identify objects per service contract, yet never assume ETags equal SHA-256 or content checksums across every platform.
 
-## 8. Tính nhất quán, pagination và dữ liệu đang thay đổi
+## 8. Consistency, pagination, and changing data
 
-Một lỗi dễ gặp là thu nhiều bảng hoặc nhiều trang ở những thời điểm khác nhau rồi suy luận chúng cùng mô tả một trạng thái.
+A common mistake is collecting multiple tables or pages at different times and reasoning as if they represent a single instant.
 
-Ví dụ:
-
-```text
-T1: Export recovery_attempt thấy state=VERIFIED.
-T2: Một request hoàn tất consume grant và thay MFA.
-T3: Export recovery_grant thấy state=CONSUMED.
-T4: Export session thấy một phần session đã bị thu hồi.
-```
-
-Các artifact có thể đều đúng tại thời điểm thu riêng, nhưng không tạo một snapshot nguyên tử của toàn luồng. Báo cáo phải giữ ngữ cảnh này.
-
-### Chọn chế độ nhất quán phù hợp
-
-Nếu có transaction snapshot, database snapshot hoặc export theo watermark, ghi rõ reference và semantics. Với read replica, ghi độ trễ đã biết hoặc thông tin xác định vị trí replication nếu được cung cấp.
-
-Nếu không thể có snapshot chung, ghi khoảng acquisition của từng nguồn và giới hạn khi ghép chúng. Không “sửa” bản thu để làm trạng thái trông nhất quán.
-
-### Pagination phải kiểm tra được
-
-Với API phân trang, lưu bằng chứng rằng đã đi đến kết thúc trong phạm vi query. Kiểm tra duplicate, page bị thiếu, limit của hệ thống tìm kiếm và khả năng nguồn thay đổi giữa các trang.
-
-Không mặc định `totalCount` từ một backend đang cập nhật sẽ bằng chính xác số record tải về. Cần hiểu hợp đồng count, ordering và cursor.
-
-Một acquisition có thể hoàn chỉnh theo một snapshot được xác định, nhưng không bao quát mọi dữ liệu của incident. Phân biệt **complete acquisition trong phạm vi** với **điều tra đã đầy đủ**.
-
-### Queue và callback cần phương thức thu phù hợp
-
-Một lệnh nhận message thông thường có thể làm đổi lease hoặc visibility, thậm chí ack/xóa message. Chọn cơ chế hỗ trợ điều tra như snapshot/export hoặc bản sao sự kiện khi có; nếu thao tác có tác dụng phụ, ghi rõ và phối hợp với người sở hữu hệ thống.
-
-Tương tự, không gọi endpoint consume token hay hoàn tất recovery để kiểm tra trạng thái. Dùng nguồn read-only hoặc metadata phù hợp; hành động điều tra không được tự tạo credential hoặc session mới.
-
-## 9. Fingerprint: bảo vệ byte nhưng không thay thế nguồn gốc
-
-Một fingerprint mật mã giúp so sánh artifact tại các mốc xử lý. Ví dụ sử dụng SHA-256 theo chính sách của hệ thống để lưu thuật toán, digest và số byte.
-
-Cần xác định fingerprint được tính trên cái gì:
+Example:
 
 ```text
-Artifact A: byte export gốc đã thu
-Artifact B: file nén chứa A và metadata
-Artifact C: ciphertext của B
-Artifact D: bảng dữ liệu chuẩn hóa từ A
+T1: Export recovery_attempt shows state=VERIFIED.
+T2: A request consumes the grant and changes MFA.
+T3: Export recovery_grant shows state=CONSUMED.
+T4: Export session shows part of sessions revoked.
 ```
 
-Mỗi artifact có digest riêng. B và C không có cùng digest với A; điều đó không chứng minh A bị sửa. Manifest cần ghi quan hệ giữa các artifact và bước biến đổi tương ứng.
+Each artifact may be accurate at its individual capture time, yet together they do not form an atomic snapshot of the entire flow. Reports must preserve this context.
 
-### Mốc tin cậy của digest
+### Select fitting consistency modes
 
-Nếu người có thể sửa file cũng sửa được manifest và checksum, họ có thể thay cả hai. Tùy thiết kế, cần kho có quyền tách biệt, version được bảo vệ, chữ ký hoặc cơ chế niêm phong theo quy trình tổ chức.
+If transaction snapshots, database snapshots, or watermarked exports exist, record references and semantics. For read replicas, record known lag or replication position info if provided.
 
-Hash chain hoặc chữ ký hỗ trợ phát hiện một số loại thay đổi khi mốc xác minh và key còn được tin cậy. Chúng không tự chứng minh nội dung nguồn đúng, thu đủ dữ liệu hoặc actor trong log chính là một con người cụ thể.
+When a shared snapshot is impossible, record each source's acquisition window and limitations when joining them. Never "fix" captures to make states look consistent.
 
-Không đưa digest của chính manifest vào bên trong cùng manifest rồi coi đó là cách niêm phong hoàn chỉnh. Có thể đặt digest/chữ ký của manifest trong một seal record riêng, được bảo vệ theo thiết kế.
+### Pagination must be verifiable
 
-### Ví dụ Java tính fingerprint của một byte stream
+For paginated APIs, save proof of reaching the end within query scope. Check for duplicates, missing pages, search engine limits, and source mutations between pages.
 
-Đoạn sau dùng Java 17 và JUnit 5. Nó không mở file production, không sao chép bằng chứng và không thực hiện một quy trình forensic đầy đủ. Nó chỉ minh họa việc tính digest, đếm byte và không báo thành công khi đọc lỗi.
+Do not assume `totalCount` from a live-updating backend equals the exact downloaded record count. Understand count, ordering, and cursor contracts.
+
+An acquisition can be complete within a declared snapshot without covering all incident data. Distinguish **complete acquisition within scope** from **complete investigation**.
+
+### Queues and callbacks need fitting collection methods
+
+Ordinary message-receive calls can alter leases or visibility, or even ack/delete messages. Pick investigative mechanisms like snapshots/exports or event copies when available; if an action has side effects, document them and coordinate with system owners.
+
+Similarly, never call token-consumption or recovery-completion endpoints just to inspect state. Use read-only sources or appropriate metadata; investigative actions must never mint new credentials or sessions.
+
+## 9. Fingerprints: protecting bytes without replacing provenance
+
+A cryptographic fingerprint enables comparing artifacts across handling stages. For instance, using SHA-256 per system policy to record algorithm, digest, and byte count.
+
+Clarify what the fingerprint is computed over:
+
+```text
+Artifact A: acquired raw export bytes
+Artifact B: compressed archive containing A and metadata
+Artifact C: ciphertext of B
+Artifact D: normalized data table derived from A
+```
+
+Each artifact has its own digest. B and C do not share A's digest; that does not prove A was altered. Manifests must document relationships between artifacts and corresponding transformation steps.
+
+### Trust anchor for digests
+
+Anyone able to edit a file could also edit an unprotected manifest and checksum alongside it. Depending on design, use role-separated vaults, protected versioning, signatures, or sealing mechanisms per organizational procedure.
+
+Hash chains or signatures help detect certain tampering while verification anchors and keys remain trusted. They do not prove source content is truthful, collection was complete, or a logged actor corresponds to a specific human.
+
+Do not embed a manifest's own digest inside the same manifest and treat it as a complete seal. Put the manifest's digest/signature in a separate seal record protected by design.
+
+### Java example computing a byte stream's fingerprint
+
+The following uses Java 17 and JUnit 5. It does not open production files, copy evidence, or perform a full forensic workflow. It only illustrates computing digests, counting bytes, and failing to report success on read errors.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -362,13 +362,13 @@ class EvidenceFingerprintTest {
 }
 ```
 
-Caller chịu trách nhiệm đóng stream và chọn nguồn ổn định. Nếu nguồn file bị thay trong lúc đọc, một digest trả về không chứng minh đó là một snapshot nguyên tử. Cần acquisition method và source version phù hợp ở tầng phía trên.
+Callers are responsible for closing streams and choosing stable sources. If a source file mutates mid-read, returning a digest does not prove an atomic snapshot. Proper acquisition methods and source versioning belong at the layer above.
 
-Các test trên chứng minh hành vi của helper trong ví dụ. Chúng chưa chứng minh manifest được bảo vệ, người thu có đúng phạm vi hay toàn bộ trang export đã được tải.
+These tests verify the helper's behavior in the example. They do not verify manifest protection, collector authorization, or whether all export pages downloaded.
 
-## 10. Manifest: mô tả artifact đủ để kiểm tra lại
+## 10. Manifest: describing an artifact enough to verify again
 
-Manifest là hồ sơ gắn artifact với nguồn, acquisition và ràng buộc xử lý. Ví dụ dưới đây chỉ minh họa schema; trường digest là placeholder, không phải kết quả đã tính.
+A manifest binds an artifact to its source, acquisition, and handling constraints. The example below illustrates schema only; the digest field is a placeholder, not a computed result.
 
 ```json
 {
@@ -414,13 +414,13 @@ Manifest là hồ sơ gắn artifact với nguồn, acquisition và ràng buộc
 }
 ```
 
-Các số lượng và thời điểm trong ví dụ là dữ liệu tổng hợp. Trong quy trình thật, không điền `COMPLETE` nếu pageCount hoặc job status chưa được xác minh.
+Counts and timestamps in the example are synthetic data. In real workflows, never mark `COMPLETE` unless `pageCount` or job status is verified.
 
-Một manifest tốt cần tránh hai cực: thiếu thông tin để tái hiện và chứa quá nhiều bí mật. Query chi tiết, danh tính tài khoản hoặc dữ liệu nhận dạng có thể được giữ trong hồ sơ liên kết có quyền phù hợp, thay vì sao chép vào mọi bản manifest chia sẻ.
+A good manifest avoids two extremes: lacking reproducibility details and containing excessive secrets. Detailed queries, account identities, or identifying data can live in linked dossiers with fitting permissions instead of being copied into every shared manifest.
 
-### Bản dẫn xuất có manifest riêng
+### Derivatives have their own manifests
 
-Ví dụ `EV-001-D1` là JSON đã chuẩn hóa từ `EV-001`. Hồ sơ dẫn xuất cần thêm:
+For example, `EV-001-D1` is JSON normalized from `EV-001`. The derivative record needs additionally:
 
 ```text
 parentEvidenceId
@@ -434,125 +434,125 @@ outputFingerprint
 knownLossesOrRedactions
 ```
 
-Nếu sort sự kiện theo thời gian, đổi timezone hoặc bỏ field, ghi rõ. Một analyst khác cần biết vì sao digest của bản dẫn xuất không khớp digest của bản acquisition.
+If events were sorted chronologically, timezones converted, or fields dropped, document it clearly. Another analyst needs to know why the derivative's digest differs from the acquisition's digest.
 
-Các quan hệ này cũng hỗ trợ kiểm tra rằng kết luận trong báo cáo dựa vào artifact nào, thay vì một bảng được chỉnh thủ công không có lịch sử.
+These links also verify which artifacts back report conclusions, rather than relying on manually edited tables with no lineage.
 
-## 11. Chain of custody: ghi nhận việc quản lý và chuyển giao
+## 11. Chain of custody: recording management and transfers
 
-**Chain of custody** là chuỗi ghi nhận ai chịu trách nhiệm, đã truy cập/xử lý/chuyển giao bằng chứng như thế nào và ở thời điểm nào theo quy trình áp dụng.
+**Chain of custody** is the record of who held responsibility and how/when evidence was accessed, handled, or transferred per applicable procedure.
 
-Trong môi trường số, nó có thể gồm việc thu artifact, đưa vào kho, tạo bản sao, giao analyst, export cho bên liên quan hoặc chuyển kho lưu. Không chỉ là một cột “người sở hữu hiện tại”.
+In digital environments, this can cover artifact acquisition, vault ingestion, copying, analyst assignment, authorized external export, or archive transfer—not merely a "current owner" column.
 
-| Mốc | Nội dung cần ghi |
+| Milestone | Information to record |
 |---|---|
-| Acquisition | Evidence ID, nguồn, người thu, thời gian, phương pháp |
-| Seal/store | Fingerprint, manifest reference, object version, người xác nhận |
-| Transfer | Bên giao/nhận, mục đích, phạm vi artifact, thời điểm |
-| Receipt verification | Digest/version nhận được và kết quả đối chiếu |
-| Analysis | Bản sao sử dụng, công cụ, thao tác và output liên quan |
-| Correction | Thông tin bổ sung hoặc sửa sai, người thực hiện, lý do |
-| Retention/disposition | Quyết định giữ/chuyển/xử lý theo chính sách và người chịu trách nhiệm |
+| Acquisition | Evidence ID, source, collector, timestamp, method |
+| Seal/store | Fingerprint, manifest reference, object version, verifier |
+| Transfer | Sender/receiver, purpose, artifact scope, timestamp |
+| Receipt verification | Received digest/version and comparison outcome |
+| Analysis | Copy used, tools, operations, and related outputs |
+| Correction | Added or corrected info, actor, justification |
+| Retention/disposition | Retention/transfer/disposal decision per policy and accountable owner |
 
-NIST mô tả quản lý bằng chứng là việc bảo vệ nó khỏi bị ảnh hưởng hoặc suy giảm trong quá trình xử lý và theo dõi chuỗi quản lý. Tham khảo [NIST Evidence Management](https://www.nist.gov/forensic-science/interdisciplinary-topics/evidence-management). Mức hình thức và cách ghi nhận cụ thể cần phù hợp loại sự cố và quy trình tổ chức.
+NIST describes evidence management as protecting evidence from compromise or degradation during handling and tracking custody. See [NIST Evidence Management](https://www.nist.gov/forensic-science/interdisciplinary-topics/evidence-management). Formality and recording specifics must suit incident type and organizational procedure.
 
-### Không ghi đè lịch sử để sửa lỗi
+### Never overwrite history to fix mistakes
 
-Nếu ghi nhầm thời điểm hoặc tên công cụ, tạo correction record chỉ rõ thông tin cũ, thông tin đúng và căn cứ. Không sửa âm thầm acquisition record để làm timeline trông hợp lý.
+If a timestamp or tool name was recorded wrongly, create a correction record specifying old info, right info, and basis. Never silently alter acquisition records to make timelines look tidy.
 
-Nếu chuyển giao thất bại hoặc digest không khớp, ghi trạng thái không đạt và giữ dữ liệu phục vụ phân tích nguyên nhân. Không tự xóa bản khác biệt rồi thay bằng bản đúng mà không để lại dấu vết.
+If a transfer fails or digests mismatch, record the failure state and retain data for root-cause analysis. Do not delete the discrepant copy and swap in a good one without leaving a trace.
 
-### Truy cập cũng cần có kiểm soát
+### Access also needs controls
 
-Người phân tích không cần quyền sửa bản thu giữ. Một đường dẫn chia sẻ có thể tiếp cận rộng không phù hợp chỉ vì file đã được mã hóa ở nơi lưu chính.
+Analysts do not need permission to modify original captures. A broad shared path is inappropriate merely because files are encrypted at the primary store.
 
-Quản lý cả quyền đọc, tải xuống, tạo signed URL, export và thao tác quản trị retention. Bản sao cá nhân không được quản lý có thể phá vỡ ý nghĩa của kho bằng chứng tập trung.
+Govern read permissions, downloads, signed URL generation, exports, and retention admin actions. Unmanaged personal copies can defeat the purpose of a central evidence vault.
 
-## 12. Tái dựng timeline mà không sửa dữ liệu thô
+## 12. Reconstructing timelines without altering raw data
 
-Trong sự cố khôi phục, cùng một hành động có thể có nhiều loại thời gian:
+In recovery incidents, the same action can have multiple timestamps:
 
 ```text
-eventTime: nguồn cho biết sự kiện xảy ra khi nào
-receivedAt: hệ thống nhận sự kiện khi nào
-persistedAt: dữ liệu được ghi bền vững khi nào
-exportedAt: nguồn tạo bản export khi nào
-acquiredAt: đội ứng phó thu bản đó khi nào
+eventTime: when the source reports the event occurred
+receivedAt: when the system received the event
+persistedAt: when data was durably written
+exportedAt: when the source generated the export
+acquiredAt: when responders collected that export
 ```
 
-Đừng thay tất cả bằng một cột `timestamp` rồi sort.
+Never collapse all of them into one `timestamp` column and sort.
 
-Nếu nguồn có timezone hoặc độ chính xác khác nhau, giữ giá trị gốc và tạo cột normalized trong bản dẫn xuất. Ghi phương pháp chuyển đổi, timezone dùng và sai lệch đồng hồ đã biết. Không tự điền độ chính xác mili giây khi nguồn chỉ có độ chính xác giây.
+If sources have differing timezones or precision, keep raw values and add a normalized column in derivatives. Record conversion methods, timezones used, and known clock skew. Never fabricate millisecond precision when sources only offer second-level precision.
 
-### Thời điểm nhận không thay thế thời điểm xảy ra
+### Receipt time does not replace occurrence time
 
-Một callback xác minh có thể đến sau khi attempt đã bị hủy. Timeline cần cho thấy cả:
+A verification callback may arrive after an attempt was cancelled. Timelines must show all of:
 
-- Provider khai đã xác minh lúc nào.
-- Callback thực sự tới hệ thống lúc nào.
-- Attempt chuyển trạng thái lúc nào theo nguồn local.
-- Quyết định của policy đã sử dụng thông tin nào.
+- When the provider claims verification happened.
+- When the callback actually reached the system.
+- When the attempt transitioned state per local source.
+- Which information policy decisions used.
 
-Không dùng thời điểm provider tự khai để xóa bỏ một bằng chứng local rằng attempt đã terminal tại lúc xử lý. Ngược lại, cũng không coi callback nhận muộn là bằng chứng provider đã tạo kết quả sau lúc hủy nếu chưa có dữ liệu chứng minh.
+Do not use provider-reported timestamps to erase local evidence that an attempt was already terminal at processing time. Conversely, do not treat a late-received callback as proof the provider produced the result after cancellation without supporting data.
 
-### Thứ tự hiển thị không luôn là thứ tự nhân quả
+### Display order is not always causal order
 
-Log bất đồng bộ, clock skew và ingestion delay có thể đảo vị trí. Dùng các liên kết tin cậy như operation ID, transaction reference, generation và event sequence khi hợp đồng nguồn cung cấp.
+Asynchronous logs, clock skew, and ingestion delays can invert positions. Use trustworthy links like operation IDs, transaction references, generations, and event sequences when source contracts provide them.
 
-Nếu chỉ có dấu thời gian gần nhau và chung IP, chưa đủ để kết luận cùng actor hoặc một hành động gây ra hành động khác. Tách quan sát, suy luận và điều chưa biết trong báo cáo.
+Close timestamps and a shared IP alone are insufficient to conclude the same actor or that one action caused another. Separate observations, inferences, and unknowns in reports.
 
-Một bảng timeline phân tích có thể chứa:
+An analytical timeline table can contain:
 
-| Thông tin | Ý nghĩa |
+| Information | Meaning |
 |---|---|
-| Evidence reference | Artifact và vị trí record hỗ trợ |
-| Raw time | Giá trị nguồn nguyên gốc |
-| Normalized time/range | Giá trị chuyển đổi hoặc khoảng ước lượng |
-| Event interpretation | Diễn giải hành động |
-| Correlation basis | Khóa liên kết và nguồn |
-| Confidence/limitations | Mức chắc chắn và hạn chế cụ thể |
+| Evidence reference | Artifact and supporting record location |
+| Raw time | Original source value |
+| Normalized time/range | Converted value or estimated interval |
+| Event interpretation | Action interpretation |
+| Correlation basis | Linking keys and sources |
+| Confidence/limitations | Certainty level and concrete caveats |
 
-Không gán một mức confidence chung chỉ vì mọi record đều có checksum. Chất lượng acquisition và sức mạnh suy luận là hai chuyện khác nhau.
+Do not assign a blanket confidence level merely because all records have checksums. Acquisition quality and inferential strength are separate matters.
 
-## 13. Giữ bí mật của bằng chứng mà không làm hỏng bản thu giữ
+## 13. Keeping evidence confidential without damaging captures
 
-Dữ liệu điều tra có thể chứa bí mật đang có hiệu lực hoặc thông tin nhạy cảm đã bị rò trong log gốc. Mục tiêu là bảo quản nó đúng phạm vi, không tạo thêm các bản rò rỉ.
+Investigative data may hold live secrets or sensitive info already leaked in original logs. The goal is to preserve it within proper scope without creating additional leaks.
 
-### Tách bản hạn chế và bản dùng để chia sẻ
+### Separating restricted copies from shareable copies
 
-Nếu raw artifact chứa secret nằm trong phạm vi thu giữ, giữ nó ở lớp lưu có quyền nghiêm ngặt theo quy trình. Tạo bản đã che cho analyst hoặc báo cáo khi phù hợp, và ghi phép biến đổi.
+If raw artifacts contain secrets within collection scope, store them in a strictly permissioned storage tier per procedure. Produce redacted copies for analysts or reports when appropriate, documenting transformations.
 
-Không sửa raw artifact rồi giữ nguyên digest/manifest cũ. Nếu cần một bản loại bỏ field, đó là artifact dẫn xuất mới.
+Never edit raw artifacts while keeping the old digest/manifest. If a field-stripped version is needed, that is a new derivative artifact.
 
-Việc giữ một file gốc nhạy cảm cũng không có nghĩa mọi analyst cần đọc mọi field. Có thể dùng reference hoặc view được kiểm soát cho một số câu hỏi điều tra.
+Keeping a sensitive original file does not mean every analyst needs to read every field. References or controlled views can answer many investigative questions.
 
-### Đừng chủ động tạo thêm secret trong quá trình thu
+### Do not actively create more secrets during collection
 
-Không cần yêu cầu người dùng cung cấp password, private key của passkey hay recovery code còn hiệu lực để bổ sung vào hồ sơ điều tra thông thường.
+There is no need to ask users to supply passwords, passkey private keys, or still-valid recovery codes just to pad routine investigative dossiers.
 
-Để liên kết token với attempt, metadata, token reference hoặc đối chiếu trong một môi trường được kiểm soát có thể đủ. Không in token ra terminal, ticket hoặc báo cáo chỉ để dễ tìm kiếm.
+To link tokens to attempts, metadata, token references, or comparisons inside a controlled environment may suffice. Never print tokens to terminals, tickets, or reports just for easier searching.
 
-Hash của một OTP ngắn không bảo đảm ẩn danh vì không gian giá trị nhỏ. Việc giả danh hóa ID hoặc email cũng cần đánh giá khả năng liên kết; không tự coi một phép hash là quyền chia sẻ dữ liệu ra ngoài phạm vi.
+Hashing a short OTP does not guarantee anonymity because the value space is small. Pseudonymizing IDs or emails also requires assessing linkability; never treat hashing as automatic permission to share data out of scope.
 
-### Collector và công cụ phân tích cũng có log
+### Collectors and analysis tools also produce logs
 
-Kiểm tra nơi lưu command history, stdout, debug output, crash report và artifact tự động của công cụ. Một công cụ export có thể in URL chứa credential hoặc response body trong nhánh lỗi.
+Check where tools store command history, stdout, debug output, crash reports, and automatic artifacts. An export tool might print credential-bearing URLs or response bodies on error branches.
 
-Nếu hồ sơ cần giữ query hoặc thông điệp lỗi có dữ liệu nhạy cảm, đặt chúng vào artifact hạn chế phù hợp. Bản tóm tắt vận hành chỉ cần mã lỗi an toàn và reference.
+If dossiers must retain queries or error messages containing sensitive data, place them in appropriately restricted artifacts. Operational summaries only need safe error codes and references.
 
-Không tải raw evidence lên dịch vụ phân tích bên ngoài hoặc gửi qua kênh chat thông thường chỉ vì tiện. Phương thức chuyển giao phải nằm trong quy trình và phạm vi được chấp nhận của tổ chức.
+Never upload raw evidence to external analysis services or send over regular chat channels for convenience. Transfer methods must stay within accepted organizational procedures and scope.
 
-### Xử lý nội dung như dữ liệu không tin cậy
+### Treat contents as untrusted data
 
-File, URL hoặc lệnh xuất hiện trong log có thể do đối tượng tấn công cung cấp. Không thực thi script, mở liên kết có tác động hoặc bật nội dung chủ động chỉ để đọc bằng chứng.
+Files, URLs, or commands appearing in logs might be attacker-supplied. Never execute scripts, open side-effecting links, or enable active content just to read evidence.
 
-Phân tích trong môi trường phù hợp, có giới hạn tài nguyên và công cụ đã được kiểm tra. Giữ phiên bản parser để tái hiện, đặc biệt khi input lỗi hoặc khác schema.
+Analyze inside suitable environments with resource limits and vetted tooling. Record parser versions for reproducibility, especially on malformed or schema-variant inputs.
 
-## 14. Phối hợp containment và ghi lại tác động của đội ứng phó
+## 14. Coordinating containment and documenting responder actions
 
-Bảo toàn bằng chứng và containment có thể ảnh hưởng nhau. Reset credential, thu hồi session, rotate key hoặc tắt provider callback có thể thay đổi chính dữ liệu cần điều tra.
+Evidence preservation and containment affect each other. Resetting credentials, revoking sessions, rotating keys, or disabling provider callbacks can alter the very data under investigation.
 
-Một action record nên có:
+An action record should include:
 
 ```text
 actionReference
@@ -567,161 +567,161 @@ postStateEvidenceReferences
 knownCollectionImpact
 ```
 
-Nếu không thể thu pre-state vì cần chặn tác động đang diễn ra, ghi lý do và khoảng dữ liệu có thể mất. Không tạo một snapshot giả hoặc ghi rằng đã thu trước khi thực tế thu sau.
+If pre-state cannot be captured because ongoing impact must be stopped immediately, document the reason and potential data loss window. Never fabricate a snapshot or record pre-capture when it was actually taken afterward.
 
-### Những thay đổi đặc thù account recovery
+### Account-recovery-specific changes
 
-- Hủy hoặc vô hiệu hóa attempt, token và recovery grant liên quan.
-- Thu hồi session hoặc tăng auth version theo cơ chế của hệ thống.
-- Đình chỉ authenticator nghi bị chiếm quyền.
-- Kiểm tra kênh recovery và enrollment mới.
-- Thay credential của provider hoặc cấu hình callback khi chúng bị ảnh hưởng.
-- Hạn chế một tuyến recovery có rủi ro trong khi giữ phương thức hỗ trợ được kiểm soát.
+- Cancel or invalidate linked attempts, tokens, and recovery grants.
+- Revoke sessions or increment auth version per system mechanism.
+- Suspend authenticators suspected compromised.
+- Inspect recovery channels and new enrollments.
+- Rotate provider credentials or callback configs when impacted.
+- Restrict risky recovery paths while preserving controlled support methods.
 
-Đây là các loại hành động có thể nằm trong playbook; không phải danh sách phải áp dụng đồng loạt cho mọi sự cố.
+These are action categories that may appear in playbooks; not a checklist applied blindly to every incident.
 
-Không tự phục hồi email, số điện thoại hoặc authenticator cũ chỉ vì chúng từng tồn tại. Chúng có thể đã bị mất hoặc bị thay vì lý do an toàn. Việc trả quyền cho chủ tài khoản vẫn cần policy và xác minh phù hợp.
+Never automatically restore old emails, phone numbers, or authenticators just because they once existed. They may have been lost or changed for security reasons. Returning access to account owners still requires appropriate policy and verification.
 
-### Ghi cả kết quả thực thi, không chỉ ý định
+### Record execution outcomes, not just intent
 
-Một audit event “session revocation requested” là bằng chứng về yêu cầu. Để đánh giá hiệu quả, cần dữ liệu xử lý của dịch vụ session, trạng thái auth version hoặc kết quả kiểm tra quyền được thực hiện theo quy trình.
+An audit event "session revocation requested" is evidence of a request. Evaluating effectiveness requires session-service processing data, auth version states, or permission-check outcomes performed per procedure.
 
-Nếu thao tác thu hồi bất đồng bộ, giữ reference tới outbox/queue và trạng thái xử lý. Không dùng HTTP 200 của API quản trị làm bằng chứng mọi session từ xa đã dừng.
+If revocation is asynchronous, retain references to outboxes/queues and processing states. Never treat an admin API's HTTP 200 as proof all remote sessions stopped.
 
-Tương tự, provider nhận yêu cầu gửi email không chứng minh thông báo tới người dùng, và thông báo tới một địa chỉ không chứng minh địa chỉ ấy đang do chủ tài khoản kiểm soát.
+Likewise, a provider accepting an email send request does not prove the notice reached the user, and reaching an address does not prove the account owner controls it.
 
-## 15. Kho lưu bằng chứng, retention và khả năng đọc lại
+## 15. Evidence vaults, retention, and readability
 
-Một kho phù hợp cần bảo vệ cả nội dung, manifest và khả năng xác minh lâu dài.
+An appropriate vault must protect content, manifests, and long-term verifiability.
 
-Các thuộc tính cần xem xét:
+Properties to consider:
 
-- Mã hóa trong truyền và lưu, cùng quản lý key tương ứng.
-- Quyền đọc/ghi/xóa được phân chia theo vai trò.
-- Versioning hoặc cơ chế hạn chế sửa/xóa phù hợp.
-- Audit độc lập cho truy cập và thao tác quản trị.
-- Backup/khôi phục nằm trong phạm vi bảo vệ.
-- Chính sách retention và quyết định giữ lại cho case được liên kết rõ.
-- Khả năng đọc định dạng và kiểm tra fingerprint về sau.
+- Encryption in transit and at rest, with corresponding key management.
+- Role-separated read/write/delete permissions.
+- Versioning or mechanisms restricting edits/deletions as appropriate.
+- Independent auditing of access and administrative actions.
+- Backups/recovery included inside the protection boundary.
+- Retention policies and legal/case holds clearly linked.
+- Format readability and future fingerprint verification capability.
 
-Một cờ “immutable” hoặc read-only không tự giải quyết toàn bộ vấn đề. Cần hiểu quyền quản trị, khả năng sửa retention, trạng thái khóa, phạm vi version và những bản sao khác.
+An "immutable" or read-only flag does not solve everything alone. Understand admin permissions, retention editability, key states, version scope, and other copies.
 
-Mã hóa cũng không thay thế quyền truy cập. Nếu cùng một vai trò có thể đọc ciphertext và lấy key, việc phân tách cần được đánh giá theo mô hình của tổ chức.
+Encryption also does not substitute for access control. If the same role can read ciphertext and fetch keys, evaluate separation against the organization's model.
 
-### Lưu được file nhưng mất key vẫn là mất khả năng sử dụng
+### Keeping files while losing keys still means losing usability
 
-Theo dõi việc rotate/thu hồi key và thời hạn giữ bằng chứng. Giữ khả năng giải mã/xác minh theo chính sách; không đưa private key hoặc secret quản trị vào cùng bundle chia sẻ để “đảm bảo mở được”.
+Track key rotation/revocation and evidence retention periods. Maintain decryption/verification capability per policy; never pack private keys or admin secrets into shared bundles to "ensure it opens."
 
-Nếu artifact có chữ ký, lưu những thành phần xác minh và ngữ cảnh cần thiết theo thiết kế. Một chữ ký hợp lệ ở hiện tại không tự mô tả mọi trạng thái tin cậy trong quá khứ.
+If artifacts are signed, preserve verification components and context per design. A currently valid signature does not automatically describe all historical trust states.
 
-### Chuyển định dạng phải có provenance
+### Format conversion requires provenance
 
-Nếu cần đổi định dạng hoặc bổ sung thuật toán fingerprint về sau, giữ artifact cũ theo chính sách và ghi một transformation/verification record mới. Không ghi đè im lặng rồi dùng evidence ID cũ cho nội dung khác.
+If changing formats or adding fingerprint algorithms later, keep old artifacts per policy and record a new transformation/verification record. Never silently overwrite and reuse an old evidence ID for different content.
 
-Tính byte của container nén hoặc ciphertext có thể thay đổi giữa các lần tạo hợp lệ. Cần giữ digest của đúng stage và quan hệ tới dữ liệu bên trong, thay vì ép mọi bản export hoặc encryption có cùng digest.
+Bytes of compressed containers or ciphertexts can vary across valid generations. Preserve digests of the exact stage and relationships to inner data rather than forcing every export or encryption run to yield identical digests.
 
-Retention kết thúc cũng cần một quyết định và record theo quy trình. Không xóa bằng chứng chỉ vì incident ticket đã đóng, và không giữ mọi dữ liệu cá nhân vô hạn chỉ vì từng có một incident.
+End of retention also requires a documented decision and record per procedure. Never delete evidence just because an incident ticket closed, and never retain all personal data indefinitely just because an incident once occurred.
 
-## 16. Kiểm thử khả năng bảo toàn bằng chứng trước khi có sự cố
+## 16. Testing preservation capability before an incident
 
-Forensic readiness là khả năng tạo và thu được dữ liệu cần thiết khi có sự cố. Có thể kiểm thử bằng fixture tổng hợp trong môi trường cô lập, không cần chờ một vụ chiếm tài khoản thật.
+Forensic readiness is the ability to generate and collect needed data during an incident. It can be tested using synthetic fixtures in isolated environments without waiting for a real account takeover.
 
-Một bài diễn tập có thể tạo:
+An exercise might generate:
 
 ```text
-1. Account tổng hợp có MFA.
-2. Attempt khôi phục với generation và policy version cố định.
-3. Một operation provider và callback trễ.
-4. Một grant hợp lệ được consume.
-5. Thay đổi authenticator và yêu cầu thu hồi session.
-6. Một thao tác containment của responder test.
-7. Bộ export, manifest, bản sao làm việc và timeline dẫn xuất.
+1. Synthetic account with MFA.
+2. Recovery attempt with fixed generation and policy version.
+3. A provider operation and delayed callback.
+4. A valid grant consumed.
+5. Authenticator change and session revocation request.
+6. A containment action by a test responder.
+7. Export set, manifests, working copies, and derived timeline.
 ```
 
-Oracle không chỉ là số file đã tạo. Cần chứng minh có thể liên kết từng quyết định tới nguồn đã thu và giải thích được giới hạn.
+Oracles are not just counts of generated files. One must prove each decision links back to collected sources and explain limitations.
 
-| Tình huống kiểm thử | Kết quả cần thấy |
+| Test scenario | Required outcome |
 |---|---|
-| Copy đúng artifact | Digest và số byte khớp, có receipt verification |
-| Sửa một byte ở bản sao | Phát hiện mismatch, ghi trạng thái và không âm thầm thay thế |
-| Export lỗi giữa chừng | Acquisition partial/failed đúng thực tế, phần đã thu vẫn được quản lý |
-| Pagination thiếu một trang | Không chứng nhận acquisition hoàn chỉnh |
-| Source version thay đổi | Hai acquisition được phân biệt, không kết luận tamper chỉ từ digest khác |
-| Normalize timezone | Bản gốc giữ nguyên, bản dẫn xuất ghi phép biến đổi |
-| Redaction cho báo cáo | Raw artifact không bị ghi đè, derivative có fingerprint riêng |
-| Người không đúng vai trò tải file | Quyền truy cập bị từ chối và có audit phù hợp |
-| Chuyển giao sang kho khác | Bên nhận đối chiếu version, digest và phạm vi |
-| Manifest bị sửa | Cơ chế bảo vệ/niêm phong của thiết kế phát hiện được thay đổi |
-| Khôi phục từ backup | Artifact đọc được và đối chiếu được với mốc đã bảo vệ |
-| Tool parse dữ liệu lỗi | Không thực thi nội dung, không làm mất artifact hoặc rò bí mật |
+| Exact artifact copy | Digest and byte count match, with receipt verification |
+| Flip one byte in copy | Mismatch detected, status logged, not silently replaced |
+| Export fails mid-way | Acquisition accurately marked partial/failed; collected part still managed |
+| Pagination misses one page | Acquisition not certified complete |
+| Source version changes | Two acquisitions distinguished; tampering not concluded solely from differing digests |
+| Timezone normalization | Original preserved; derivative documents transformation |
+| Redaction for report | Raw artifact not overwritten; derivative has its own fingerprint |
+| Unauthorized role downloads file | Access denied with appropriate audit entry |
+| Transfer to another vault | Receiver reconciles version, digest, and scope |
+| Manifest modified | Design's protection/sealing mechanism detects alteration |
+| Restore from backup | Artifact readable and reconcilable against protected baseline |
+| Tool parses malformed data | Does not execute content, lose artifacts, or leak secrets |
 
-Một công cụ hash pass chưa chứng minh toàn workflow pass. Phải kiểm thử cả nơi lưu manifest, identity của collector, completeness và việc chuyển giao.
+A passing hash utility does not prove the whole workflow passes. Test manifest storage, collector identity, completeness, and transfers too.
 
-### Thực hành với bằng chứng thiếu
+### Practicing with missing evidence
 
-Cố tình bỏ một nguồn hoặc làm lệch clock trong fixture. Người phân tích phải ghi được “chưa đủ căn cứ”, thay vì tự điền một timeline hoàn chỉnh.
+Deliberately drop a source or skew a clock in a fixture. Analysts must document "insufficient grounds" rather than fabricating a tidy complete timeline.
 
-Một readiness exercise tốt còn đo thời gian tìm dữ liệu, nguồn sắp hết retention, người phụ trách và chi phí thu. Dữ liệu có tồn tại nhưng không thể định vị trước khi bị xóa vẫn là một khoảng trống vận hành.
+A good readiness exercise also measures time to locate data, sources nearing retention expiry, accountable owners, and collection costs. Data that exists yet cannot be located before deletion remains an operational gap.
 
-## 17. Ví dụ phân tích sự cố: MFA mới xuất hiện sau recovery
+## 17. Incident analysis example: new MFA appears after recovery
 
-Giả sử một chủ tài khoản tổng hợp báo rằng MFA cũ không còn sử dụng được và có thông báo khôi phục ngoài dự kiến.
+Suppose a synthetic account owner reports their old MFA stopped working and an unexpected recovery notice arrived.
 
-Các artifact có thể được tổ chức:
+Artifacts can be organized as:
 
-| Evidence ID | Artifact | Câu hỏi được hỗ trợ |
+| Evidence ID | Artifact | Question supported |
 |---|---|---|
-| EV-001 | Export recovery events theo snapshot | Attempt đã qua các trạng thái nào? |
-| EV-002 | Grant metadata và lịch sử consume | Quyền nào được phát và dùng cho purpose nào? |
-| EV-003 | Provider operation/callback export | Kết quả ngoài hệ thống gắn với operation nào? |
-| EV-004 | Credential/enrollment audit | Authenticator nào được thêm/xóa và actor nào được ghi nhận? |
-| EV-005 | Session/auth version evidence | Quyền của session được thay đổi ra sao? |
-| EV-006 | Policy/config tại thời điểm liên quan | Hệ thống dự kiến yêu cầu những điều kiện nào? |
-| EV-007 | Control-plane và responder actions | Thay đổi nào do đội ứng phó hoặc quản trị thực hiện? |
-| EV-008 | Ticket và thông tin người dùng được phép thu | Báo cáo của người dùng và mốc họ nhận biết sự việc |
+| EV-001 | Snapshot export of recovery events | Which states did the attempt traverse? |
+| EV-002 | Grant metadata and consumption history | Which privilege was issued and for what purpose? |
+| EV-003 | Provider operation/callback export | Which external outcomes bind to which operations? |
+| EV-004 | Credential/enrollment audit | Which authenticators were added/removed and which actor logged? |
+| EV-005 | Session/auth version evidence | How were session privileges modified? |
+| EV-006 | Policy/config at relevant time | What conditions did the system intend to require? |
+| EV-007 | Control-plane and responder actions | Which changes did responders or admins execute? |
+| EV-008 | Tickets and permitted user info | User report and when they noticed the event |
 
-Đây là inventory minh họa. Không có hàm ý mọi nguồn đều chắc chắn còn dữ liệu hoặc mọi tổ chức dùng cùng schema.
+This is an illustrative inventory. It does not imply every source is guaranteed to retain data or every organization uses the same schema.
 
-### Tách quan sát với suy luận
+### Separating observations from inferences
 
-Một ghi nhận phù hợp:
+An appropriate record:
 
 ```text
-Quan sát:
-  EV-001 cho thấy attempt A đạt trạng thái VERIFIED theo policy P.
-  EV-002 ghi grant G được consume cho purpose MFA_REBIND.
-  EV-004 ghi một enrollment mới liên kết transaction T.
+Observations:
+  EV-001 shows attempt A reached state VERIFIED under policy P.
+  EV-002 records grant G consumed for purpose MFA_REBIND.
+  EV-004 records a new enrollment linked to transaction T.
 
-Suy luận đang kiểm tra:
-  Chuỗi A -> G -> T có thể giải thích việc thay MFA.
+Inference under test:
+  Chain A -> G -> T may explain the MFA replacement.
 
-Chưa xác định:
-  Người thực hiện có phải chủ tài khoản không.
-  Kênh dùng để nhận bằng chứng có bị chiếm quyền không.
-  Session nào của đối tượng tấn công còn hoạt động trong khoảng trễ.
+Undetermined:
+  Whether the actor was the account owner.
+  Whether the channel receiving evidence was compromised.
+  Which attacker sessions stayed active during the lag window.
 ```
 
-Không đổi “hệ thống chấp nhận bằng chứng” thành “chủ tài khoản đã chấp thuận”. Cần thêm dữ liệu về nguồn bằng chứng, thay đổi kênh liên hệ, việc đánh giá rủi ro và khả năng lạm dụng.
+Never turn "system accepted evidence" into "account owner approved." Additional data is needed on evidence origin, contact channel changes, risk evaluation, and abuse indicators.
 
-Nếu EV-003 chỉ báo `DELIVERED`, không coi nó là xác minh người dùng. Nếu EV-005 chỉ có lệnh thu hồi nhưng chưa có kết quả, ghi rõ chưa chứng minh hiệu lực thu hồi.
+If EV-003 only reports `DELIVERED`, do not treat it as user verification. If EV-005 only shows a revocation command without outcome, note revocation effectiveness is unverified.
 
-### Đối chiếu với policy và phiên bản triển khai
+### Reconciling against policy and deployed version
 
-Nếu policy yêu cầu thời gian chờ nhưng timeline cho thấy grant được dùng sớm, cần kiểm tra:
+If policy requires a cooldown yet the timeline shows early grant usage, check:
 
-- Phiên bản policy thực sự áp dụng.
-- Cách diễn giải thời gian và clock.
-- Các exception/fallback được thiết kế.
-- Thay đổi config hoặc feature flag.
-- Khoảng thiếu dữ liệu và semantics của từng event.
+- Which policy version actually applied.
+- Time interpretation and clocks.
+- Designed exceptions/fallbacks.
+- Config or feature flag changes.
+- Data gaps and individual event semantics.
 
-Một dấu hiệu bất thường là cơ sở mở rộng phân tích, chưa tự đủ để kết luận nguyên nhân. Giữ liên kết tới artifact và query để người khác kiểm tra lại.
+An anomaly justifies expanding analysis, not automatically concluding root cause. Keep links to artifacts and queries so others can re-verify.
 
-## 18. Bàn giao hồ sơ và điều kiện kết thúc preservation
+## 18. Dossier handoff and preservation closure criteria
 
-Một gói bàn giao có ích thường gồm inventory, artifact được phép chia sẻ, manifest, seal/verification record, lịch sử custody, bản dẫn xuất và danh sách giới hạn. Không chỉ gửi một file ZIP không có nguồn gốc.
+A useful handoff package typically includes inventory, shareable artifacts, manifests, seal/verification records, custody history, derivatives, and limitation lists. Never just send an unattributed ZIP file.
 
-Ví dụ phần tóm tắt:
+Example summary section:
 
 ```text
 CASE_ID=IR-RECOVERY-DEMO-17
@@ -738,10 +738,10 @@ RETENTION_OWNER=<responsible-role-reference>
 HANDOFF_RECEIPT=<verified/pending/failed>
 ```
 
-Đây là schema minh họa, không phải báo cáo kết quả của một cuộc điều tra đã thực hiện.
+This is an illustrative schema, not a report of a completed real investigation.
 
-Trước khi kết thúc một lượt preservation, xác minh rằng artifact đọc được, digest đối chiếu được với mốc được bảo vệ, acquisition status phản ánh đúng các lỗi/thiếu, và người nhận hiểu phạm vi cùng hạn chế.
+Before closing a preservation pass, verify artifacts are readable, digests match protected baselines, acquisition statuses accurately reflect errors/gaps, and recipients understand scope and limitations.
 
-Nếu một nguồn không còn dữ liệu, ghi rõ không thu được và căn cứ xác định. Đừng tạo một bản suy đoán rồi đặt nó vào nhóm raw evidence.
+If a source no longer holds data, document the non-acquisition and its basis. Never fabricate speculative reconstructions and place them among raw evidence.
 
-Việc bảo toàn thành công nghĩa là dữ liệu liên quan đã được quản lý sao cho có thể kiểm tra lại nguồn gốc, toàn vẹn và cách xử lý trong phạm vi đã công bố. Nó không tự đồng nghĩa đã xác định được thủ phạm, nguyên nhân gốc, chủ tài khoản hợp lệ hoặc mọi tác động của sự cố.
+Successful preservation means relevant data has been managed so provenance, integrity, and handling can be re-examined within declared scope. It does not automatically mean the perpetrator, root cause, legitimate account owner, or every incident impact has been determined.

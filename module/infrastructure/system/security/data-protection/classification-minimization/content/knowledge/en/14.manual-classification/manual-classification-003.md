@@ -1,105 +1,105 @@
 # User guidance
 
-## 1. Tình huống mở đầu: người dùng cần được hướng dẫn trước khi gắn nhãn
+## 1. Opening scenario: users need guidance before labeling
 
-Một giảng viên trong nền tảng học tập tải lên ba tệp:
+An instructor on a learning platform uploads three files:
 
-1. `CourseOverview.pdf`: giáo trình được bộ phận nội dung cho phép công bố.
-2. `TermScores.xlsx`: bảng điểm có mã học viên, email, kết quả kiểm tra và nhận xét.
-3. `CertificateVerification.zip`: bản scan giấy tờ dùng cho một quy trình xác minh chứng chỉ cụ thể.
+1. `CourseOverview.pdf`: a syllabus approved for publication by the content team.
+2. `TermScores.xlsx`: a gradebook containing student IDs, emails, test results, and comments.
+3. `CertificateVerification.zip`: scanned identity documents used for a specific certificate verification workflow.
 
-Giao diện chỉ hiện một trường bắt buộc: **“Classification: Public / Internal / Confidential / Restricted”**. Không có lời giải thích và không có ví dụ. Giảng viên chọn `INTERNAL` cho cả ba tệp vì chúng đều phục vụ công việc nội bộ. Một tuần sau, họ gửi link thư mục cho cộng tác viên kiểm định bên ngoài.
+The interface shows only one required field: **"Classification: Public / Internal / Confidential / Restricted."** There is no explanation and no examples. The instructor selects `INTERNAL` for all three files because they all serve internal work. A week later, they send the folder link to an external accreditation collaborator.
 
-Vấn đề không chỉ là người dùng chọn nhãn sai. **Hệ thống đã chuyển trách nhiệm giải thích chính sách phức tạp thành một menu không có ngữ cảnh**, rồi dùng lựa chọn đó như dấu hiệu rằng người dùng hiểu phạm vi chia sẻ. Việc đào tạo một lần bằng slide cũng chưa chắc giúp giảng viên nhận ra file ZIP chứa giấy tờ phải xử lý khác giáo trình công khai.
+The problem is not merely that the user picked the wrong label. **The system shifted the burden of interpreting complex policy into a contextless menu**, then treated that selection as a sign that the user understood the sharing scope. One-time slide training is also unlikely to help an instructor realize a ZIP file containing ID documents must be handled differently from a public syllabus.
 
-**User guidance (hướng dẫn người dùng)** trong phân loại thủ công là tập hợp nội dung, câu hỏi, ví dụ, tín hiệu và quy trình hỗ trợ người tạo hoặc quản lý dữ liệu **hiểu đối tượng đang phân loại, chọn nhãn đúng, biết cần làm gì tiếp theo và biết khi nào phải hỏi người có thẩm quyền**. Hướng dẫn tốt xuất hiện đúng lúc người dùng ra quyết định, không chỉ nằm trong một tài liệu chính sách dài.
+**User guidance** in manual classification is the set of content, questions, examples, signals, and workflows that help data creators or custodians **understand what they are classifying, pick the right label, know what to do next, and know when to consult an authorized person**. Good guidance appears right when the user makes a decision, not solely inside a long policy document.
 
-Mục tiêu không phải khiến người dùng tự trở thành chuyên gia bảo mật, mà là giúp họ thực hiện đúng những quyết định thuộc trách nhiệm của mình; các quyết định nhạy cảm phải có **điểm kiểm soát và xác minh bổ sung**.
+The goal is not to turn users into security experts, but to help them make the right decisions within their scope of responsibility; sensitive decisions must have **additional checkpoints and verification**.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, bài này thuộc chương **Phân loại thủ công**. Hướng dẫn phải liên hệ toàn bộ vòng đời: **kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ, masking, hạn chế thu thập, retention, xóa, bảo vệ log, bản sao và dữ liệu kiểm thử**.
+In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, this lesson belongs to the **Manual classification** chapter. Guidance must connect the entire lifecycle: **inventory, sensitivity labeling, defining purpose and sharing scope, masking, collection limits, retention, deletion, and protecting logs, copies, and test data**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vai trò của user guidance trong quy trình phân loại dữ liệu do con người thực hiện.
-2. Thiết kế hướng dẫn giúp phân biệt **mức phân loại**, **loại dữ liệu**, **mục đích xử lý**, **quyền chia sẻ** và **thời hạn lưu**.
-3. Chuyển taxonomy và chính sách thành câu hỏi, ví dụ, thông điệp ngắn và các bước có thể thực hiện trong UI.
-4. Hỗ trợ người dùng chọn nhãn cho tài liệu hỗn hợp, bản sao, bản xuất, log, tệp nén, dữ liệu kiểm thử và dữ liệu dẫn xuất.
-5. Thiết kế đường đi khi người dùng không biết nhãn, phát hiện mâu thuẫn, muốn hạ nhãn hoặc cần chia sẻ ngoài tổ chức.
-6. Kết hợp gợi ý tự động với xác minh thủ công mà không coi confidence score là quyết định cuối.
-7. Xây dựng tài liệu trợ giúp, mẫu thông báo, quy trình đào tạo và phản hồi lỗi phân loại.
-8. Đo chất lượng hướng dẫn bằng kết quả phân loại thực tế, không chỉ tỷ lệ hoàn tất biểu mẫu.
+1. Explain the role of user guidance in human-executed data classification workflows.
+2. Design guidance that helps distinguish **classification level**, **data category**, **processing purpose**, **sharing permissions**, and **retention period**.
+3. Translate taxonomy and policy into questions, examples, brief messages, and actionable steps in the UI.
+4. Help users choose labels for mixed documents, copies, exports, logs, archives, test data, and derived data.
+5. Design paths for when users do not know the label, encounter conflicts, wish to downgrade a label, or need external sharing.
+6. Combine automated suggestions with manual verification without treating a confidence score as the final decision.
+7. Build help documentation, message templates, training processes, and classification error feedback.
+8. Measure guidance quality by actual classification outcomes rather than merely form completion rates.
 
-## 2. User guidance không phải chỉ là định nghĩa các nhãn
+## 2. User guidance is not just label definitions
 
-### 2.1. Bốn thành phần cần phối hợp
+### 2.1. Four components that must work together
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Policy** | Quy định yêu cầu và trách nhiệm | “Không phát hành giấy tờ định danh qua liên kết công khai” |
-| **Taxonomy** | Cung cấp mức phân loại, tag và tiêu chí | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` |
-| **User guidance** | Giúp người dùng nhận diện, ra quyết định và biết hành động tiếp theo | “Tệp có bảng điểm từng học viên? Hãy chọn tối thiểu mức bảo vệ dành cho dữ liệu cá nhân theo chính sách” |
-| **Technical enforcement** | Kiểm tra và thực thi quyền, phạm vi, phê duyệt, retention | API chặn link public cho tệp chưa được xác minh là có thể công bố |
+| **Policy** | Defines requirements and responsibilities | "Do not publish identity documents via public links" |
+| **Taxonomy** | Provides classification tiers, tags, and criteria | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` |
+| **User guidance** | Helps users recognize, decide, and know the next action | "File contains individual student grades? Select at least the protection level for personal data per policy" |
+| **Technical enforcement** | Checks and enforces permissions, scope, approvals, retention | API blocks public links for files not verified as publishable |
 
-Không phần nào thay thế hoàn toàn ba phần còn lại. Một tooltip đẹp nhưng hệ thống vẫn cho tạo public link với file nhạy cảm là **hướng dẫn không đủ**. Ngược lại, chặn mọi thao tác mà không giải thích nguyên nhân có thể khiến người dùng tìm cách chuyển file qua email riêng hoặc lưu ở nơi kém kiểm soát.
+No single part fully replaces the other three. A pretty tooltip while the system still allows creating a public link to a sensitive file is **insufficient guidance**. Conversely, blocking every action without explaining why can drive users to send files over personal email or store them in poorly controlled places.
 
-### 2.2. Điều hướng hành động thay vì chỉ cảnh báo
+### 2.2. Direct action rather than just warning
 
-Thông báo “Sensitive data detected” có ít giá trị nếu người dùng không hiểu:
+A "Sensitive data detected" message has little value if users do not understand:
 
-- Dữ liệu nào hoặc loại dữ liệu nào khiến file nhạy cảm?
-- Lựa chọn nào được cho phép?
-- Có thể tạo bản đã lược bỏ thông tin không cần thiết không?
-- Ai được nhận, quyền xem hay tải được cấp đến khi nào?
-- Nếu bộ phát hiện nhầm hoặc tệp có trường hợp đặc biệt thì phải làm gì?
+- Which data or data category makes the file sensitive?
+- Which choices are permitted?
+- Can a version stripped of unnecessary info be created?
+- Who may receive it, and until when is view or download access granted?
+- What should be done if the detector is wrong or the file is a special case?
 
-Hướng dẫn tốt đưa ra **lý do + hành động + hệ quả + lối xử lý khi không chắc chắn** trong ngôn ngữ công việc của người dùng.
+Good guidance presents **reason + action + consequence + path when uncertain** in the user's own work language.
 
-### 2.3. Hướng dẫn phải tính đến nhiều vai trò
+### 2.3. Guidance must account for multiple roles
 
-| Vai trò | Quyết định thường gặp | Thông tin cần được hướng dẫn |
+| Role | Common decisions | Information needing guidance |
 | --- | --- | --- |
-| Người tạo/tải lên | Chọn nhãn ban đầu, mục đích, người nhận | Ví dụ dữ liệu, cách nhận diện nội dung nhạy cảm |
-| Data owner | Xác minh nhãn, xem xét thay đổi mục đích | Tiêu chí, tác động, dữ liệu dẫn xuất, phạm vi quyền |
-| Người muốn chia sẻ | Chọn đối tác, quyền và loại link | Effective access, file tối thiểu, hạn chia sẻ |
-| Người phê duyệt | Xét hạ nhãn hoặc ngoại lệ | Bằng chứng, rủi ro, phương án ít dữ liệu hơn |
-| Nhân viên hỗ trợ | Giải đáp khi gặp nhãn mơ hồ | Câu hỏi chẩn đoán, kênh escalations, không yêu cầu gửi bí mật vào ticket |
-| Vận hành/IT | Thực thi cấu hình, kiểm tra bản sao | ACL, log, cache, preview, retention và khôi phục |
-| Người nhận bên ngoài | Sử dụng dữ liệu theo phạm vi | Mục đích được phép, không chia sẻ lại, xử lý khi hết nhiệm vụ |
+| Creator/uploader | Pick initial label, purpose, recipients | Data examples, how to spot sensitive content |
+| Data owner | Verify label, review purpose changes | Criteria, impact, derived data, permission scope |
+| Sharer | Choose partner, permissions, and link type | Effective access, minimal file, sharing expiration |
+| Approver | Consider downgrades or exceptions | Evidence, risk, lower-data alternatives |
+| Support staff | Answer questions on ambiguous labels | Diagnostic questions, escalation channels; never ask to send secrets in tickets |
+| Ops/IT | Implement configs, check copies | ACLs, logs, cache, previews, retention, and recovery |
+| External recipient | Use data within scope | Permitted purpose, no onward sharing, handling when task ends |
 
-Không cần đưa toàn bộ chi tiết kỹ thuật về ABAC, phân quyền object storage hoặc pháp luật lên một màn hình upload cho giảng viên. Hướng dẫn nên **phân lớp**: câu ngắn ngay tại thao tác, ví dụ nếu bấm mở rộng, và tài liệu đầy đủ khi cần.
+There is no need to put full technical details of ABAC, object storage permissions, or law onto an instructor's upload screen. Guidance should be **layered**: a short sentence right at the action, examples upon expanding, and full documentation when needed.
 
-## 3. Một taxonomy đủ rõ để người dùng chọn nhãn
+## 3. A taxonomy clear enough for users to pick labels
 
-Giả sử tổ chức phê duyệt bốn mức minh họa:
+Suppose an organization approves four illustrative tiers:
 
-| Nhãn | Câu giải thích gần với ngôn ngữ người dùng | Ví dụ | Điều người dùng cần nhớ |
+| Label | User-friendly explanation | Example | What users must remember |
 | --- | --- | --- | --- |
-| `PUBLIC` | **Đã được phép công bố** cho mọi người qua kênh chính thức | Giáo trình phát hành, lịch khóa học công khai | “Không chứa nội dung nội bộ, nhận xét ẩn hoặc dữ liệu cá nhân ngoài phạm vi công bố” |
-| `INTERNAL` | **Chỉ dành cho hoạt động nội bộ** của người có nhiệm vụ | Bản nháp chương trình, kế hoạch giảng dạy nội bộ | “Nội bộ” không đồng nghĩa mọi nhân viên được đọc |
-| `CONFIDENTIAL` | **Cần giới hạn người xem** vì chứa dữ liệu cá nhân hoặc thông tin nghiệp vụ cần bảo vệ | Bảng điểm, email học viên, phiếu hỗ trợ | Chia sẻ theo người/nhóm cụ thể, không phát link công khai |
-| `RESTRICTED` | **Có hậu quả nghiêm trọng nếu lộ hoặc bị sửa**; chỉ qua luồng được phê duyệt | Giấy tờ xác minh, bí mật xác thực, dữ liệu điều tra nhạy cảm | Không tự xuất, tải hoặc gửi ra ngoài chỉ vì có quyền truy cập |
+| `PUBLIC` | **Approved for publication** to everyone via official channels | Published syllabus, public course schedule | "Contains no internal content, hidden comments, or personal data outside publication scope" |
+| `INTERNAL` | **For internal operations only** by personnel with assigned duties | Curriculum drafts, internal teaching plans | "'Internal' does not mean every employee may read it" |
+| `CONFIDENTIAL` | **Needs restricted viewers** because it holds personal data or protected business info | Gradebooks, student emails, support tickets | Share with specific people/groups; do not issue public links |
+| `RESTRICTED` | **Severe consequences if exposed or altered**; only via approved flows | Verification IDs, auth secrets, sensitive investigation data | Do not self-export, download, or send externally merely because you have access |
 
-Đây là **ví dụ đào tạo**, không phải thang phân loại bắt buộc của mọi tổ chức. Tên nhãn, điều kiện và biện pháp phải khớp taxonomy đã được đơn vị phê duyệt.
+These are **training examples**, not a mandatory classification scale for all organizations. Label names, conditions, and measures must match the unit's approved taxonomy.
 
-### 3.1. Chọn nhãn không chỉ dựa trên tên tài liệu
+### 3.1. Choosing a label is not based solely on filename
 
-Hướng dẫn người dùng kiểm tra **nội dung thực tế và bối cảnh**:
+Guide users to inspect **actual content and context**:
 
-- `CourseOverview.pdf` có thể công khai **sau khi được phê duyệt phát hành** và kiểm tra metadata.
-- `CourseOverview-Draft.docx` vẫn là bản nháp dù tên gần giống bản công bố.
-- `scores.xlsx` có thể chứa nhiều sheet, trong đó một sheet bị ẩn hoặc comment có thông tin cá nhân.
-- `error-log.txt` có thể chứa token, email hoặc nội dung bài nộp dù được gọi là “log kỹ thuật”.
-- `verification.zip` có thể có các tệp con nhạy cảm dù tên archive không nói rõ.
+- `CourseOverview.pdf` can be public **after publication approval** and metadata checks.
+- `CourseOverview-Draft.docx` remains a draft even though its name resembles the published version.
+- `scores.xlsx` may have multiple sheets, one of which is hidden or has comments containing personal info.
+- `error-log.txt` may contain tokens, emails, or submission content despite being called a "technical log."
+- `verification.zip` may hold sensitive inner files even though the archive name does not say so.
 
-**Mẹo tại UI:** “Mở tệp và kiểm tra toàn bộ trang, sheet ẩn, comment, đính kèm, metadata và bản xuất cuối trước khi xác nhận nhãn. Nếu không thể kiểm tra hết, chọn ‘Cần rà soát’.”
+**UI Tip:** "Open the file and check all pages, hidden sheets, comments, attachments, metadata, and the final export before confirming the label. If you cannot check everything, select 'Needs Review.'"
 
-### 3.2. Phân biệt level với category tag
+### 3.2. Distinguish level from category tag
 
-Nhãn `CONFIDENTIAL` nói **mức bảo vệ chung**. Tag `personal_data`, `assessment_result`, `authentication_data`, `payment_record` nói **loại dữ liệu**.
+The label `CONFIDENTIAL` states the **general protection level**. Tags `personal_data`, `assessment_result`, `authentication_data`, and `payment_record` state the **data category**.
 
-Một file có thể đồng thời có:
+A file can simultaneously have:
 
 ```yaml
 classification:
@@ -110,259 +110,259 @@ classification:
   integrity_impact: HIGH
 ```
 
-Người dùng không nên chọn mức `PUBLIC` chỉ vì đã có tag `personal_data` hoặc ngược lại. Các thành phần cung cấp thông tin khác nhau cho chính sách.
+Users should not pick `PUBLIC` merely because the `personal_data` tag is already present, or vice versa. Each component supplies different information to policy.
 
-### 3.3. Nhãn không thay mục đích và retention
+### 3.3. Labels do not replace purpose and retention
 
-Hai bảng điểm cùng `CONFIDENTIAL` có thể có mục đích, người nhận và thời hạn lưu khác nhau: một bản chính thức phục vụ cấp chứng chỉ, một bản export tạm cho buổi đối soát. Nhãn không tự xác định:
+Two gradebooks both marked `CONFIDENTIAL` can have different purposes, recipients, and retention periods: one official copy for issuing certificates, one temporary export for a reconciliation session. A label does not itself define:
 
-- Vì sao file cần tồn tại.
-- Ai phải được nhận bản nào.
-- Cần giữ bao lâu và sự kiện nào kết thúc mục đích.
-- Liệu có bản sao trong email, log, backup hoặc test.
+- Why the file must exist.
+- Who should receive which copy.
+- How long to keep it and which event ends the purpose.
+- Whether copies exist in email, logs, backups, or test.
 
-Hướng dẫn nên hỏi **purpose** và **retention** sau hoặc cùng bước phân loại, nhưng không biến thành một menu chỉ có nhãn.
+Guidance should ask for **purpose** and **retention** alongside or after classification, without turning everything into a single label-only menu.
 
-## 4. Khung câu hỏi để người dùng tự phân loại
+## 4. Question framework for users to self-classify
 
-Thay vì yêu cầu người dùng nhớ định nghĩa dài, cung cấp một **bộ câu hỏi theo thứ tự**.
+Instead of expecting users to memorize long definitions, provide an **ordered set of questions**.
 
-### 4.1. Sáu câu hỏi thực hành
+### 4.1. Six practical questions
 
-**Câu 1 — Tôi đang phân loại đối tượng nào?**
+**Question 1 — Which object am I classifying?**
 
-Là file gốc, thư mục, một bản xuất, tài liệu gồm nhiều phần, dữ liệu trong log hay một bộ dữ liệu dẫn xuất? Đã xem đúng nội dung **phiên bản sẽ được chia sẻ** chưa?
+Is it an original file, folder, export, multi-part document, data in logs, or a derived dataset? Have you inspected the exact content of the **version to be shared**?
 
-**Câu 2 — Nội dung có gì?**
+**Question 2 — What is in the content?**
 
-Có danh tính cá nhân, điểm số, hồ sơ tài chính, giấy tờ, token, mật khẩu, dữ liệu từ bên thứ ba, thông tin nội bộ chưa công bố hay điều khoản bảo mật hợp đồng không? Có khả năng liên kết nhiều trường để nhận diện cá nhân không?
+Are there personal identities, grades, financial records, ID documents, tokens, passwords, third-party data, unpublished internal info, or contractual confidentiality terms? Can multiple fields be linked to identify an individual?
 
-**Câu 3 — Nếu dữ liệu bị lộ hoặc sửa sai, điều gì xảy ra?**
+**Question 3 — If the data is exposed or altered, what happens?**
 
-Hậu quả chỉ là bất tiện, hay có thể dẫn tới chiếm quyền, cấp chứng chỉ sai, tổn thất tài chính, mất quyền lợi, xâm phạm quyền riêng tư hoặc vi phạm nghĩa vụ?
+Is the consequence mere inconvenience, or could it lead to account takeover, erroneous certificate issuance, financial loss, loss of rights, privacy invasion, or breach of obligations?
 
-**Câu 4 — Dữ liệu này dành cho ai và để làm gì?**
+**Question 4 — Who is this data for and why?**
 
-Đã được phê duyệt công khai chưa? Chỉ nhóm phụ trách, giảng viên của lớp, người học sở hữu hồ sơ hay đối tác có nhiệm vụ cụ thể? Có thể tách phần cần chia sẻ khỏi file gốc không?
+Has it been approved for public release? Only the assigned team, the class instructor, the learner who owns the record, or a partner with a specific duty? Can the shareable portion be separated from the original file?
 
-**Câu 5 — Tôi đã kiểm tra hết chưa?**
+**Question 5 — Have I checked everything?**
 
-File có tệp nén, sheet ẩn, comment, ảnh, audio, OCR yếu, metadata, phiên bản cũ hoặc nội dung không đọc được không? Nếu chưa, **không được hiểu “không thấy nhạy cảm” là “không có nhạy cảm”**.
+Does the file contain archives, hidden sheets, comments, images, audio, weak OCR, metadata, old versions, or unreadable content? If not, **"saw no sensitive data" must not be interpreted as "contains no sensitive data."**
 
-**Câu 6 — Khi nào cần người có thẩm quyền xem lại?**
+**Question 6 — When is review by an authorized person required?**
 
-Khi muốn công khai, hạ nhãn, chia sẻ dữ liệu nhạy cảm cho bên ngoài, bỏ qua yêu cầu retention, hoặc khi nguồn/ứng dụng tự động đưa ra gợi ý mâu thuẫn.
+When wanting to publish publicly, downgrade a label, share sensitive data externally, bypass retention requirements, or when the source/application auto-suggests conflicting signals.
 
-### 4.2. Sơ đồ quyết định cho người dùng
+### 4.2. Decision flow diagram for users
 
 ```mermaid
 flowchart TD
-    A["Tạo / nhận / chuẩn bị chia sẻ dữ liệu"] --> B{"Đã kiểm tra được nội dung và mục đích?"}
-    B -->|"Chưa / không đọc được"| U["Chọn CẦN RÀ SOÁT<br/>giữ quyền truy cập hạn chế"]
-    B -->|"Có"| C{"Có bí mật truy cập, giấy tờ hoặc dữ liệu đặc biệt nhạy cảm?"}
-    C -->|"Có"| R["Đề xuất RESTRICTED<br/>qua quy trình phù hợp"]
-    C -->|"Không"| D{"Có dữ liệu cá nhân, bảng điểm hoặc nội dung bảo mật?"}
-    D -->|"Có"| F["Đề xuất CONFIDENTIAL<br/>và người nhận cụ thể"]
-    D -->|"Không"| E{"Đã được owner phê duyệt công bố đúng phiên bản?"}
-    E -->|"Có"| P["Có thể đề xuất PUBLIC<br/>kiểm tra metadata và quyền"]
-    E -->|"Chưa"| I["Đề xuất INTERNAL<br/>hoặc mức theo chính sách"]
-    R --> H["Kiểm tra quyền, mục đích, retention và bản sao"]
+    A["Create / receive / prepare to share data"] --> B{"Inspected content and purpose?"}
+    B -->|"Not yet / unreadable"| U["Select NEEDS REVIEW<br/>keep restricted access"]
+    B -->|"Yes"| C{"Contains access secrets, IDs, or especially sensitive data?"}
+    C -->|"Yes"| R["Propose RESTRICTED<br/>via appropriate workflow"]
+    C -->|"No"| D{"Contains personal data, grades, or protected content?"}
+    D -->|"Yes"| F["Propose CONFIDENTIAL<br/>and specific recipients"]
+    D -->|"No"| E{"Approved by owner for public release of this exact version?"}
+    E -->|"Yes"| P["May propose PUBLIC<br/>check metadata and permissions"]
+    E -->|"Not yet"| I["Propose INTERNAL<br/>or level per policy"]
+    R --> H["Check permissions, purpose, retention, and copies"]
     F --> H
     P --> H
     I --> H
     U --> H
-    H --> K["Policy enforcement / owner review khi cần"]
+    H --> K["Policy enforcement / owner review when needed"]
 ```
 
-Đây là **sơ đồ giúp nhớ cách đánh giá**, không phải bộ luật có thể áp tự động cho mọi tổ chức. Một tài liệu có dữ liệu cá nhân vẫn có thể có trường hợp công bố hợp lệ với phạm vi và điều kiện riêng; một hồ sơ thuộc loại đặc biệt nhạy cảm có thể phải xử lý theo quy định riêng. Người dùng phải dựa vào taxonomy và quy trình có hiệu lực của tổ chức.
+This is a **memory-aid diagram for assessment**, not a rulebook to apply automatically to every organization. A document with personal data may still have valid publication cases with specific scope and conditions; a record in a particularly sensitive category may require special rules. Users must rely on the organization's effective taxonomy and workflows.
 
-### 4.3. Phân loại trong tình huống không chắc chắn
+### 4.3. Classifying under uncertainty
 
-Không buộc người dùng đoán nhãn chỉ để qua bước upload. Nên cho chọn:
+Do not force users to guess a label just to get past an upload step. Allow selecting:
 
-- `NEEDS_REVIEW`: không đủ căn cứ, cần owner/steward đánh giá.
-- `UNKNOWN_CONTENT`: hệ thống không đọc được toàn bộ file.
-- `CONFLICT`: owner và detector hoặc hai chính sách cho kết luận khác nhau.
+- `NEEDS_REVIEW`: insufficient basis; needs owner/steward assessment.
+- `UNKNOWN_CONTENT`: system could not read the entire file.
+- `CONFLICT`: owner and detector or two policies reached different conclusions.
 
-Đó là **trạng thái quy trình**, không phải mức phân loại để thay `PUBLIC`/`CONFIDENTIAL`. Trong khi chờ review, hệ thống cần áp **quyền tạm phù hợp mức rủi ro**, tránh vô tình công bố.
+These are **workflow states**, not classification tiers replacing `PUBLIC`/`CONFIDENTIAL`. While awaiting review, the system must apply **temporary permissions commensurate with risk**, preventing accidental publication.
 
-## 5. Hướng dẫn tại thời điểm hành động quan trọng
+## 5. Guidance at critical moments of action
 
-### 5.1. Lúc tạo hoặc tải lên
+### 5.1. Upon creation or upload
 
-Một giao diện hiệu quả nên cung cấp:
+An effective interface should provide:
 
-1. Mục đích upload (ví dụ “Nộp bài”, “Phát hành giáo trình”, “Chứng cứ xác minh”).
-2. Nhãn được đề xuất dựa trên nguồn và loại dữ liệu, nhưng **không tin giá trị do client tự khai**.
-3. Câu giải thích ngắn cho từng nhãn và ví dụ liên quan.
-4. Lựa chọn “Tôi chưa chắc / cần hỗ trợ”.
-5. Thông báo rõ ảnh hưởng của nhãn tới quyền truy cập và chia sẻ.
-6. Bước review tự động hoặc bởi owner nếu rủi ro cao.
+1. Upload purpose (e.g., "Submit assignment," "Publish syllabus," "Verification evidence").
+2. Suggested label based on source and data category, while **never trusting client-asserted values**.
+3. Brief explanation for each label and relevant examples.
+4. An "I'm not sure / need help" option.
+5. Clear notice of how the label affects access and sharing permissions.
+6. Automated or owner review step if risk is high.
 
-Không nên hỏi người dùng upload bài tập rằng “Bạn muốn file này ở mức PUBLIC hay INTERNAL?” nếu chính nghiệp vụ đã xác định bài nộp cần giới hạn theo học viên và giảng viên. **Dùng ngữ cảnh có sẵn để giảm số quyết định không cần thiết**.
+Do not ask a user uploading homework "Do you want this file to be PUBLIC or INTERNAL?" if the business logic already dictates submissions must be restricted to the student and instructor. **Use available context to reduce unnecessary decisions.**
 
-### 5.2. Lúc đổi nhãn
+### 5.2. Upon changing labels
 
-Đổi `CONFIDENTIAL → PUBLIC` có hậu quả khác `INTERNAL → CONFIDENTIAL`.
+Changing `CONFIDENTIAL → PUBLIC` has different consequences from `INTERNAL → CONFIDENTIAL`.
 
-Một hướng dẫn cho thao tác hạ nhãn cần hỏi:
+Guidance for a downgrade operation should ask:
 
-- Nội dung nào đã được xóa, redacted hoặc được phép công bố?
-- Đã kiểm tra file cuối, version, metadata, sheet ẩn và object nhúng chưa?
-- Nhãn ban đầu do ai xác nhận?
-- Có dữ liệu thuộc nghĩa vụ hợp đồng hoặc hạn chia sẻ riêng không?
-- Ai có quyền duyệt và hệ thống có thể thu hồi link cũ không?
+- What content was deleted, redacted, or approved for publication?
+- Have the final file, version, metadata, hidden sheets, and embedded objects been checked?
+- Who confirmed the initial label?
+- Is there data subject to contractual obligations or special sharing restrictions?
+- Who has approval authority and can the system revoke old links?
 
-Với nâng nhãn khi phát hiện dữ liệu nhạy cảm, hệ thống có thể cần **giới hạn quyền ngay** trước khi hoàn tất review tùy chính sách. Không yêu cầu người dùng tự chọn nhãn thấp để “làm cho file mở được”.
+For upgrades when sensitive data is detected, the system may need to **restrict permissions immediately** before review finishes depending on policy. Never tell users to pick a lower label just to "make the file openable."
 
-### 5.3. Lúc chia sẻ ra ngoài
+### 5.3. Upon external sharing
 
-Người dùng thường nghĩ “đã có quyền đọc thì được gửi tiếp”. Hướng dẫn phải làm rõ **quyền nhận và quyền chia sẻ lại là hai quyết định khác nhau**.
+Users often think "having read permission means I can forward it." Guidance must clarify that **receiving permissions and onward sharing permissions are two separate decisions**.
 
-Trước khi tạo link hoặc gửi file:
+Before creating a link or sending a file:
 
-| Câu hỏi hiển thị | Lý do |
+| Displayed question | Reason |
 | --- | --- |
-| “Người nhận cụ thể là ai?” | Tránh link không ràng buộc danh tính |
-| “Họ cần dùng dữ liệu để làm việc gì?” | Xác định purpose và phạm vi |
-| “Họ chỉ cần xem, hay cần tải/sửa?” | Giảm hành động được cấp |
-| “Có thể gửi bản đã lược bỏ thông tin không cần thiết?” | Thực hiện minimization |
-| “Link cần còn hiệu lực đến khi nào?” | Tránh quyền tồn tại sau dự án |
-| “Dữ liệu có điều kiện chia sẻ ngoài tổ chức không?” | Kích hoạt phê duyệt phù hợp |
-| “Đã biết file có version và metadata nào chưa?” | Ngăn phát hành bản nháp hoặc dữ liệu ẩn |
+| "Who are the specific recipients?" | Avoid identity-unbound links |
+| "What task do they need the data for?" | Identify purpose and scope |
+| "Do they only need to view, or download/edit?" | Minimize granted actions |
+| "Can a version stripped of unnecessary info be sent?" | Enforce minimization |
+| "Until when does the link need to remain valid?" | Avoid permissions lingering past the project |
+| "Does the data have external sharing conditions?" | Trigger appropriate approval |
+| "Have you verified the file's version and metadata?" | Prevent releasing drafts or hidden data |
 
-Hướng dẫn này không có nghĩa mọi link có thời hạn đều an toàn: một link `anyone_with_link` dù hết hạn sau một ngày vẫn có thể được chuyển tiếp và dùng trong ngày đó.
+This guidance does not mean every expiring link is safe: an `anyone_with_link` URL expiring after one day can still be forwarded and used during that day.
 
-### 5.4. Lúc export hoặc tạo bản dẫn xuất
+### 5.4. Upon exporting or creating derived copies
 
-Giao diện nên gợi ý: **“Chỉ xuất các hàng/cột/trang cần cho mục đích hiện tại.”**
+The UI should suggest: **"Export only the rows/columns/pages needed for the current purpose."**
 
-Một báo cáo tỷ lệ hoàn thành khóa học có thể chỉ cần `course_id`, kỳ báo cáo và số lượng. Không cần xuất email, địa chỉ hoặc ảnh xác minh chỉ vì bảng nguồn chứa các trường đó.
+A course completion rate report may need only `course_id`, reporting period, and counts. There is no need to export emails, addresses, or verification photos merely because the source table holds those fields.
 
-Sau khi tạo bản mới, người dùng phải đánh giá **nội dung thực tế của bản dẫn xuất**, không tự mang sang nhãn thấp. Nếu PDF chỉ che chữ bằng hình khối mà văn bản còn copy được, nó chưa được redacted an toàn.
+After creating a new copy, users must assess the **actual content of the derived copy**, rather than carrying over a low label automatically. If a PDF merely hides text behind black rectangles while the text remains copyable, it has not been safely redacted.
 
-### 5.5. Lúc hết mục đích hoặc cần xóa
+### 5.5. Upon end of purpose or deletion request
 
-Thông điệp nên giúp người dùng hiểu:
+Messages should help users understand:
 
-- Nhãn và thời hạn lưu là hai thuộc tính khác nhau.
-- Dữ liệu cần lưu vì chức năng/nghĩa vụ được đánh giá khác bản export tạm.
-- Hết mục đích có thể yêu cầu xử lý file, version, trash, search index, cache và bản sao.
-- Một số backup hoặc bản gửi cho đối tác cần quy trình riêng; không hứa xóa ngay khỏi mọi nơi khi chưa xác minh.
-- Nếu có hold hoặc nghĩa vụ lưu giữ, cần đánh giá bởi người có thẩm quyền, không chỉ bấm “giữ mãi”.
+- Label and retention period are two distinct attributes.
+- Data retained for function/obligation is evaluated differently from temporary exports.
+- End of purpose may require handling files, versions, trash, search indexes, caches, and copies.
+- Some backups or copies sent to partners require separate processes; do not promise immediate deletion everywhere without verification.
+- If a hold or retention obligation exists, it must be evaluated by an authorized person rather than simply clicking "keep forever."
 
-## 6. Cách viết hướng dẫn ngắn trên giao diện
+## 6. Writing concise in-interface guidance
 
-### 6.1. Công thức microcopy
+### 6.1. Microcopy formula
 
-Một thông điệp hữu ích thường gồm bốn phần:
+A helpful message typically comprises four parts:
 
-**Điều đang xảy ra → Vì sao liên quan → Việc có thể làm → Cách nhờ hỗ trợ.**
+**What is happening → Why it matters → What can be done → How to get help.**
 
-Ví dụ:
+Example:
 
-> “Tệp có thể chứa kết quả học tập cá nhân. Để tránh chia sẻ nhầm, chúng tôi chưa cho phép link công khai. Hãy chỉ định giảng viên có nhiệm vụ hoặc tạo bản thống kê đã lược bỏ dữ liệu cá nhân. Nếu đây là tài liệu đã được phê duyệt công bố, gửi yêu cầu rà soát nhãn.”
+> "The file may contain individual academic results. To prevent accidental sharing, we have blocked public links. Please specify the assigned instructor or create an aggregated report stripped of personal data. If this document is approved for publication, submit a label review request."
 
-Không nên dùng thuật ngữ như `ABAC`, `DLP` hoặc `confidence 0.823` nếu người dùng không cần biết để ra quyết định. Cung cấp thông tin kỹ thuật ở phần chi tiết dành cho reviewer hoặc vận hành.
+Avoid terms like `ABAC`, `DLP`, or `confidence 0.823` if users do not need them to decide. Provide technical details in a detail panel for reviewers or operations.
 
-### 6.2. Ví dụ thông điệp nên và không nên
+### 6.2. Examples of helpful vs. unhelpful messages
 
-| Trường hợp | Thông báo kém hữu ích | Hướng dẫn có thể hành động |
+| Scenario | Unhelpful message | Actionable guidance |
 | --- | --- | --- |
-| Chọn nhãn khi upload | “Select label.” | “Tệp có email, điểm số hoặc hồ sơ từng học viên? Chọn mức bảo vệ dành cho dữ liệu cá nhân; xem ví dụ.” |
-| Tạo link public | “Policy violation.” | “Tệp này chưa được phê duyệt công bố. Chọn người nhận cụ thể hoặc yêu cầu chủ sở hữu rà soát.” |
-| Scanner không đọc ZIP | “Scan failed.” | “Chúng tôi chưa kiểm tra được nội dung tệp nén. Tệp sẽ được giữ trong vùng hạn chế; vui lòng gửi yêu cầu phân loại.” |
-| Hạ nhãn | “Are you sure?” | “Hạ nhãn có thể mở rộng người xem. Bạn đã loại nội dung nhạy cảm khỏi file cuối và được chủ sở hữu phê duyệt chưa?” |
-| Xuất bảng điểm | “Export complete.” | “Bản xuất có 6 trường; 3 trường chứa dữ liệu cá nhân. Bạn có muốn chỉ xuất mã khóa, trạng thái và số đếm không?” |
-| Hết hạn chia sẻ | “Access expired.” | “Thời hạn link đã kết thúc. Nếu cộng tác vẫn cần tiếp tục, hãy yêu cầu cấp lại theo mục đích và người nhận cụ thể.” |
-| Yêu cầu xóa | “Deleted.” | “File chính đã được xử lý; lịch sử phiên bản và bản sao lưu được theo dõi theo quy trình lưu giữ áp dụng.” |
+| Choosing label on upload | "Select label." | "Does the file have emails, grades, or individual student records? Pick the protection level for personal data; see examples." |
+| Creating public link | "Policy violation." | "This file is not approved for public release. Choose specific recipients or request an owner review." |
+| Scanner cannot read ZIP | "Scan failed." | "We could not inspect the archive's contents. The file is held in a restricted area; please submit a classification request." |
+| Downgrading label | "Are you sure?" | "Downgrading may broaden viewers. Have you removed sensitive content from the final file and received owner approval?" |
+| Exporting gradebook | "Export complete." | "The export has 6 fields; 3 contain personal data. Would you like to export only course code, status, and count?" |
+| Sharing expiration | "Access expired." | "The link has expired. If collaboration still needs to continue, request re-issuance for the specific purpose and recipients." |
+| Deletion request | "Deleted." | "The primary file has been processed; version history and backups are tracked under the applicable retention workflow." |
 
-Tình trạng xóa phải phản ánh **sự thật của hệ thống**: không nên hiển thị “đã xử lý toàn bộ bản sao” nếu chưa kiểm chứng.
+Deletion status must reflect **system truth**: never display "processed all copies" if unverified.
 
-### 6.3. Không dùng thông điệp gây hiểu lầm
+### 6.3. Avoid misleading messages
 
-Tránh những câu như:
+Avoid phrases such as:
 
-- “100% safe to share” vì model báo score cao.
-- “No PII detected” khi scanner không đọc được trang hoặc file nén.
-- “Encrypted, therefore unrestricted.”
-- “Internal means everyone in the company.”
-- “Anonymized” khi mới đổi tên thành mã có thể ánh xạ.
-- “Delete complete everywhere” khi mới xóa file khỏi UI.
+- "100% safe to share" because a model reported a high score.
+- "No PII detected" when the scanner failed to read pages or archives.
+- "Encrypted, therefore unrestricted."
+- "Internal means everyone in the company."
+- "Anonymized" when names were merely swapped for mappable codes.
+- "Delete complete everywhere" when the file was only removed from the UI.
 
-Thay bằng mô tả có giới hạn: **“Không phát hiện trong phần nội dung đã quét”**, **“Cần xác minh bản cuối”**, **“Đang chờ rà soát”** hoặc **“Đã hạn chế link, bản đã tải xuống cần xử lý riêng”**.
+Replace with qualified descriptions: **"Not detected in scanned portion," "Needs final version verification," "Pending review,"** or **"Link restricted; downloaded copies require separate handling."**
 
-### 6.4. Thứ tự thông tin hợp lý
+### 6.4. Logical information order
 
-Trên UI có không gian nhỏ, ưu tiên:
+In tight UI spaces, prioritize:
 
-1. Nhãn hiện tại và ý nghĩa ngắn.
-2. Hành động tiếp theo được phép hoặc bị chặn.
-3. Lý do cụ thể, không tiết lộ dữ liệu nhạy cảm cho người không có quyền.
-4. Tùy chọn sửa lựa chọn hoặc yêu cầu review.
-5. Link “Vì sao?” tới hướng dẫn đầy đủ nếu cần.
+1. Current label and brief meaning.
+2. Permitted or blocked next actions.
+3. Specific reason, without disclosing sensitive data to unauthorized users.
+4. Option to change selection or request review.
+5. "Why?" link to full guidance if needed.
 
-Không nên khiến người dùng phải kéo qua hàng chục điều khoản trước một thao tác thường ngày. Ngược lại, một hành động có hậu quả lớn như chia sẻ giấy tờ ra ngoài có thể cần thêm bước xác nhận hoặc phê duyệt tương ứng.
+Do not force users to scroll through dozens of clauses before a routine action. Conversely, high-consequence actions like sending ID documents externally warrant an extra confirmation or proportional approval step.
 
-## 7. Hướng dẫn cho các tình huống dữ liệu khác nhau
+## 7. Guidance for different data situations
 
-### 7.1. Bảng ví dụ công việc thường gặp
+### 7.1. Common workplace examples table
 
-| Tài sản/tình huống | Điểm cần xem | Lựa chọn định hướng | Điều cần làm tiếp |
+| Asset/situation | What to inspect | Directional choice | What to do next |
 | --- | --- | --- | --- |
-| Giáo trình đã xuất bản | Bản được phê duyệt, metadata và lịch sử chỉnh sửa | Có thể đề xuất `PUBLIC` | Kiểm tra file cuối và kênh phát hành |
-| Bản nháp đề kiểm tra | Chưa công bố, tác động nếu lộ trước kỳ | `INTERNAL` hoặc mức bảo vệ cao hơn theo chính sách | Chỉ nhóm biên soạn, rà soát khi phát hành |
-| Bảng điểm học viên | Điểm, email, mã học viên, nhận xét | `CONFIDENTIAL` với tag liên quan | Quyền theo lớp/người phụ trách, bảo vệ integrity |
-| Ảnh giấy tờ xác minh | Dữ liệu định danh nhạy cảm | Xem xét `RESTRICTED` | Chỉ luồng xác minh được phê duyệt và retention riêng |
-| Log đăng nhập | Có thể chứa IP, ID, token hoặc lỗi | Chưa thể phân loại chỉ theo tên “log” | Bỏ secret, giảm thông tin và giới hạn người xem |
-| ZIP không đọc được | Có thể chứa nhiều file hoặc dữ liệu không biết | `NEEDS_REVIEW` với quyền hạn chế | Không tự công bố hoặc hạ nhãn |
-| Báo cáo tỷ lệ hoàn thành | Dữ liệu có thể tổng hợp theo nhóm | Đánh giá lại bản xuất sau tổng hợp | Kiểm tra nhóm nhỏ, suy luận và accuracy |
-| Tệp export phục vụ đối soát | Bản sao tạm từ hệ thống nguồn | Nhãn theo nội dung thực tế | Chỉ giữ trường cần, TTL và đường xóa |
-| Dữ liệu phát triển/test | Có thể là bản copy production | Không tự hạ nhãn vì ở môi trường test | Ưu tiên synthetic; xử lý bản sao thật theo chính sách |
-| File hợp đồng đối tác | Nghĩa vụ bảo mật và điều khoản chia sẻ | Theo taxonomy và hợp đồng áp dụng | Xác định bên nhận, mục đích, thời hạn |
-| Screenshot hỗ trợ | Có thể lộ email, token, màn hình cá nhân | Phân loại sau xem ảnh và metadata | Che/redact phần không cần trước chia sẻ |
-| Bản sao tài liệu từ folder khác | Giữ nội dung và nghĩa vụ nguồn | Không tự giảm nhãn theo vị trí mới | Kiểm tra ACL/link và nhãn của bản mới |
+| Published syllabus | Approved version, metadata, and edit history | May propose `PUBLIC` | Verify final file and release channel |
+| Exam draft | Unpublished; impact if leaked before exam | `INTERNAL` or higher protection per policy | Authoring team only; review upon release |
+| Student gradebook | Grades, emails, student IDs, comments | `CONFIDENTIAL` with relevant tags | Class/assignee permissions; protect integrity |
+| Verification ID image | Sensitive identity data | Consider `RESTRICTED` | Approved verification flow only and separate retention |
+| Login logs | May contain IPs, IDs, tokens, or errors | Cannot classify solely from name "log" | Remove secrets, minimize info, and restrict viewers |
+| Unreadable ZIP | May contain multiple files or unknown data | `NEEDS_REVIEW` with restricted permissions | Do not self-publish or downgrade |
+| Completion rate report | Data can be aggregated by group | Reassess exported copy after aggregation | Check small groups, inference, and accuracy |
+| Export for reconciliation | Temporary copy from source system | Label per actual content | Keep only needed fields, TTL, and deletion path |
+| Dev/test data | Might be a production copy | Do not auto-downgrade for test environment | Prefer synthetic; handle real copies per policy |
+| Partner contract file | Confidentiality clauses and sharing terms | Per applicable taxonomy and contract | Specify recipients, purpose, duration |
+| Support screenshot | May expose emails, tokens, personal screens | Classify after viewing image and metadata | Mask/redact unneeded parts before sharing |
+| File copied from another folder | Retains source content and obligations | Do not auto-reduce label by new location | Check ACL/links and label of new copy |
 
-Các nhãn trong bảng là **hướng dẫn khởi đầu**, không thay thế kiểm tra nội dung, hợp đồng và quy định áp dụng.
+Labels in this table are **starting guidance**, not substitutes for inspecting content, contracts, and applicable rules.
 
-### 7.2. Tài liệu hỗn hợp và “nhãn cao nhất”
+### 7.2. Mixed documents and "highest label"
 
-Nếu một file có cả phần công khai và một trang chứa danh sách số điện thoại học viên, người dùng không nên chọn `PUBLIC` chỉ vì **phần lớn nội dung** không nhạy cảm. Khi không thể áp quyền riêng từng phần, file gốc phải được bảo vệ tương xứng với thành phần cần bảo vệ.
+If a file has both public sections and one page containing student phone numbers, users must not choose `PUBLIC` just because **most of the content** is non-sensitive. When separate per-section permissions cannot be enforced, the original file must be protected commensurately with the part needing protection.
 
-Để chia sẻ phần công khai:
+To share the public portion:
 
-1. Tạo **bản mới** chỉ chứa nội dung cần.
-2. Redact hoặc loại thực sự phần nhạy cảm.
-3. Kiểm tra comment, sheet ẩn, attachment, metadata, text layer.
-4. Gắn nhãn **bản mới** theo nội dung và mục đích.
-5. Giữ bản gốc và nhãn gốc trong vùng phù hợp.
+1. Create a **new copy** containing only needed content.
+2. Actually redact or remove sensitive parts.
+3. Check comments, hidden sheets, attachments, metadata, and text layers.
+4. Label the **new copy** by its content and purpose.
+5. Keep the original and its original label in an appropriate area.
 
-Không tự hạ nhãn toàn bộ nguồn sau khi tạo một bản rút gọn.
+Do not automatically downgrade the entire source after producing a trimmed copy.
 
-### 7.3. Dữ liệu đã pseudonymize hoặc masked
+### 7.3. Pseudonymized or masked data
 
-Một bảng thay email bằng `learner_id` vẫn có thể liên kết với người học. Masking một số chữ số chỉ giúp giới hạn **thông tin người nhận nhìn thấy**, không nhất thiết khiến dữ liệu hoàn toàn vô danh.
+A table replacing emails with `learner_id` can still be linked to learners. Masking several digits only limits **what the viewer sees**, not necessarily making the data completely anonymous.
 
-Hướng dẫn nên nêu rõ: “Nếu một người hoặc hệ thống khác vẫn có thể liên kết mã này với người thật, hãy tiếp tục đánh giá như dữ liệu có thể nhận diện và chia sẻ theo mục đích.” Không coi các từ “hashed”, “masked”, “tokenized” là bảo đảm có thể công khai.
+Guidance should state: "If another person or system can still link this code to a real person, continue evaluating it as identifiable data and share strictly per purpose." Do not treat "hashed," "masked," or "tokenized" as guarantees for public release.
 
-### 7.4. Tài liệu chứa bí mật xác thực
+### 7.4. Documents containing authentication secrets
 
-Token, mật khẩu, recovery code, khóa bí mật hoặc bearer credential trong file/log đòi hỏi kiểm soát đặc biệt. **Không yêu cầu người dùng dán giá trị bí mật vào form phân loại hoặc ticket hỗ trợ**.
+Tokens, passwords, recovery codes, private keys, or bearer credentials in files/logs require special controls. **Never ask users to paste secret values into classification forms or support tickets.**
 
-Nếu phát hiện bí mật đã bị lưu hoặc chia sẻ sai nơi:
+If secrets are found stored or shared in the wrong place:
 
-- Giới hạn thêm việc phát tán.
-- Báo đội có trách nhiệm theo quy trình ứng phó.
-- Đánh giá thu hồi/rotation credential nếu có nguy cơ lộ.
-- Xử lý log, bản sao, history và nơi nhận liên quan.
+- Limit further dissemination.
+- Notify responsible teams per incident response workflow.
+- Assess credential revocation/rotation if exposure risk exists.
+- Handle related logs, copies, history, and destinations.
 
-Gắn nhãn `RESTRICTED` không tự khắc phục credential đã bị lộ.
+Applying `RESTRICTED` does not by itself remediate an already exposed credential.
 
-## 8. Tương tác giữa gợi ý tự động và phân loại thủ công
+## 8. Interaction between automated suggestions and manual classification
 
-### 8.1. Model gợi ý, người dùng xác nhận và policy thực thi
+### 8.1. Model suggests, user confirms, and policy enforces
 
-Một hệ thống có thể gợi ý:
+A system may suggest:
 
 ```json
 {
@@ -377,161 +377,161 @@ Một hệ thống có thể gợi ý:
 }
 ```
 
-Vì `scanStatus=PARTIAL`, giao diện cần báo rằng hệ thống chưa đọc hết. **`score=0.87` không được mô tả là “87% chắc chắn file an toàn”**, nhất là khi `scoreType` là điểm mô hình chưa được hiệu chuẩn.
+Because `scanStatus=PARTIAL`, the UI must report that the system could not read everything. **`score=0.87` must not be described as "87% sure the file is safe,"** especially when `scoreType` is an uncalibrated model score.
 
-### 8.2. Không hiển thị độ tự tin giả
+### 8.2. Do not display false confidence
 
-Các câu cần tránh:
+Phrases to avoid:
 
-- “AI chắc chắn đây là PUBLIC.”
-- “No personal data found” trong khi OCR lỗi.
-- “Nhấn xác nhận để bỏ qua bảo vệ” khi người dùng không có quyền hạ nhãn.
+- "AI is sure this is PUBLIC."
+- "No personal data found" while OCR failed.
+- "Click confirm to bypass protection" when the user lacks downgrade authority.
 
-Cách giải thích phù hợp:
+Appropriate explanation:
 
-> “Hệ thống tìm thấy dấu hiệu dữ liệu cá nhân ở phần nội dung đã kiểm tra. Một số trang chưa đọc được. Chúng tôi đề xuất giữ quyền hạn chế và yêu cầu chủ sở hữu xác nhận nhãn.”
+> "The system found indicators of personal data in the inspected portion. Some pages could not be read. We recommend keeping restricted permissions and requesting the owner to confirm the label."
 
-Thông tin hiển thị cho người **không có quyền xem nội dung** nên ở mức khái quát, tránh dùng chính cảnh báo để tiết lộ chuỗi mật khẩu, số giấy tờ hoặc tên người khác.
+Information displayed to users **without permission to view content** should stay high-level, avoiding using the alert itself to leak password strings, ID numbers, or other people's names.
 
-### 8.3. Xử lý bất đồng giữa người dùng và detector
+### 8.3. Handling disagreements between user and detector
 
-Không bắt người dùng chấp nhận mọi dự đoán của model. Cho phép phản hồi có cấu trúc:
+Do not force users to accept every model prediction. Allow structured feedback:
 
-| Tình huống | Hành động |
+| Situation | Action |
 | --- | --- |
-| Detector gắn nhãn cao cho dữ liệu tổng hợp đã phê duyệt | Người dùng gửi yêu cầu review, nêu phép biến đổi và tài liệu chứng minh |
-| Người dùng chọn PUBLIC nhưng detector tìm tín hiệu PII | Hạn chế tạm theo policy, chuyển owner/steward xác minh |
-| Người dùng chọn CONFIDENTIAL vì tệp quá nhạy cảm nhưng detector không phát hiện | Không tự hạ nhãn; ghi nhận bằng chứng và cải thiện detection |
-| Detector không đọc được ZIP | Giữ trạng thái chưa xác minh, dùng luồng đánh giá an toàn |
-| Owner và chính sách khác nhau | Giải quyết qua người có thẩm quyền, không để client quyết định thắng |
+| Detector assigns high tier to approved aggregated data | User submits review request citing transformations and supporting evidence |
+| User selects PUBLIC yet detector finds PII signals | Temporarily restrict per policy; route to owner/steward verification |
+| User selects CONFIDENTIAL due to high sensitivity yet detector misses it | Do not auto-downgrade; record evidence and improve detection |
+| Detector cannot read ZIP | Keep unverified state; use safe assessment flow |
+| Owner and policy conflict | Resolve via authorized party; never let client decide the winner |
 
-Feedback phục vụ cải thiện mô hình chỉ nên lưu dữ liệu tối thiểu, có mục đích và retention riêng. Không dùng phản hồi của một người như bằng chứng model chắc chắn sai/đúng trong mọi trường hợp.
+Feedback for model improvement should store only minimal data with a separate purpose and retention. Never treat one person's feedback as proof the model is always wrong/right.
 
-## 9. Thiết kế UX giúp người dùng giảm lỗi
+## 9. UX design that helps users reduce errors
 
 ### 9.1. Progressive disclosure
 
-Đối với thao tác thường ngày, trình bày trước **câu ngắn và ví dụ sát nghiệp vụ**. Chỉ mở thêm định nghĩa chi tiết, ví dụ ngoại lệ và chính sách pháp lý khi người dùng yêu cầu hoặc hệ thống xác định tình huống rủi ro cao.
+For routine actions, present **short sentences and business-relevant examples** first. Expand detailed definitions, exception examples, and legal policies only when requested by the user or when the system identifies a high-risk situation.
 
-Ví dụ quy trình upload tài liệu môn học có thể mặc định xử lý như dữ liệu học tập nội bộ/được phân quyền; chỉ yêu cầu giảng viên quyết định phát hành công khai khi họ thật sự chọn “Xuất bản tài liệu”.
+For example, a course material upload workflow may default to handling as internal/authorized educational data; only require the instructor to decide on public release when they explicitly select "Publish material."
 
-### 9.2. Default không được đánh lừa
+### 9.2. Defaults must not mislead
 
-Một giá trị mặc định có thể giảm tải thao tác nhưng phải dựa vào **ngữ cảnh có căn cứ**:
+A default value can reduce clicks, yet must rest on **well-founded context**:
 
-- Bài nộp của học viên: không mặc định `PUBLIC`.
-- Bản nháp giáo trình: không mặc định đã công bố.
-- File trong vùng xác minh: mặc định quyền hạn chế cho đến khi có đánh giá.
-- Tài liệu mới từ nguồn không biết: trạng thái chưa xác minh và chính sách phù hợp.
+- Student submissions: never default to `PUBLIC`.
+- Syllabus drafts: never default to published.
+- Files in verification zones: default to restricted permissions until reviewed.
+- New documents from unknown sources: unverified status and appropriate policy.
 
-Đừng để người dùng bấm “Tiếp tục” bỏ qua một nhãn mặc định quá thấp mà không biết hệ quả. Với hành động rủi ro lớn, nên có kiểm tra thực thi độc lập.
+Do not let users click "Continue" past an overly low default without understanding consequences. High-risk actions should have independent enforcement checks.
 
-### 9.3. Ngôn ngữ dễ hiểu và có ví dụ phản chứng
+### 9.3. Clear language and counter-examples
 
-Định nghĩa “dữ liệu mật” nên kèm **ví dụ có** và **ví dụ không** theo công việc:
+Definitions of "confidential data" should include **positive examples** and **negative counter-examples** tailored to work:
 
-| Câu hỏi | Có thể liên quan | Không tự đủ làm căn cứ |
+| Question | Potentially relevant | Insufficient on its own |
 | --- | --- | --- |
-| “Có dữ liệu cá nhân không?” | Email người học, điểm theo cá nhân, ảnh giấy tờ | Chỉ vì có ký tự `@` trong chuỗi giả |
-| “Tài liệu đã được phép công bố chưa?” | Có phiên bản cuối và quyết định duyệt | Chỉ vì file nằm trong folder `Public` |
-| “Tệp là dữ liệu kiểm thử chứ?” | Dữ liệu tổng hợp do đội test tạo và xác minh | Chỉ vì folder tên `test` |
-| “Dữ liệu đã vô danh chưa?” | Có đánh giá khả năng nhận diện và ghép nối phù hợp | Chỉ vì đã thay email bằng một mã |
+| "Is there personal data?" | Learner emails, individual grades, ID photos | Merely having `@` in a dummy string |
+| "Is the document approved for release?" | Final version and approval decision exist | Merely sitting in a folder named `Public` |
+| "Is the file test data?" | Synthetic data created and verified by QA | Merely being in a folder named `test` |
+| "Is the data anonymous?" | Proper identifiability and linkage assessment exists | Merely replacing email with an ID |
 
-Những ví dụ phản chứng giúp giảm việc người dùng suy luận theo tên file, vị trí hoặc biểu tượng khóa.
+Counter-examples curb users inferring classification from filenames, folder locations, or padlock icons.
 
-### 9.4. Khả năng tiếp cận và bản địa hóa
+### 9.4. Accessibility and localization
 
-Hướng dẫn cần:
+Guidance needs:
 
-- Không chỉ dùng màu sắc: `RESTRICTED` không thể chỉ thể hiện bằng nền đỏ.
-- Có văn bản mô tả cho screen reader, focus order hợp lý và thông điệp lỗi rõ.
-- Dùng thuật ngữ nhất quán tiếng Việt và, nếu cần, giải thích tên nhãn tiếng Anh.
-- Tránh nội dung chỉ xuất hiện khi hover trên thiết bị cảm ứng.
-- Không thiết kế nút mặc định gây chấp thuận nhầm khi dùng bàn phím.
-- Có phiên bản ngắn cho mobile và đường dẫn tới hướng dẫn đầy đủ.
-- Kiểm tra bản dịch với người làm nghiệp vụ, không máy dịch nhãn gây hiểu sai.
+- Never rely on color alone: `RESTRICTED` cannot be indicated solely by a red background.
+- Descriptive text for screen readers, logical focus order, and clear error messages.
+- Consistent Vietnamese terminology and, where needed, explanations of English label names.
+- Avoid content appearing only on hover on touch devices.
+- Avoid default buttons causing accidental acceptance via keyboard.
+- Short versions for mobile and links to full guidance.
+- Validate translations with domain practitioners; avoid machine-translating labels into misleading phrasing.
 
-Tính dễ dùng quan trọng với integrity của nhãn: một menu khó đọc hoặc thông báo chỉ bằng màu có thể khiến người dùng phân loại sai.
+Usability matters to label integrity: a hard-to-read menu or color-only alert can cause mislabeling.
 
-### 9.5. Tránh “cảnh báo mệt mỏi”
+### 9.5. Avoid "alert fatigue"
 
-Nếu mọi lần người dùng mở tài liệu đều phải nhấn “I understand”, họ có thể bỏ qua cảnh báo ngay cả khi có trường hợp nguy hiểm.
+If every time a user opens a document they must click "I understand," they may dismiss alerts even in genuinely dangerous situations.
 
-Ưu tiên **cảnh báo theo sự kiện có rủi ro** như lần đầu chia sẻ dữ liệu cá nhân ra ngoài, hạ nhãn hoặc mở liên kết công khai. Giới hạn việc lặp thông báo không làm thay đổi quyết định, nhưng giữ quyền kiểm soát ở nơi cần thiết.
+Prioritize **event-driven alerts on risky actions** such as first-time external sharing of personal data, downgrading a label, or opening a public link. Limit repeating notices that do not alter decisions, while keeping controls where necessary.
 
-## 10. Quy trình review và trách nhiệm khi cần hỗ trợ
+## 10. Review workflows and accountability when help is needed
 
-### 10.1. Luồng xử lý tình huống mơ hồ
+### 10.1. Flow for handling ambiguous situations
 
 ```mermaid
 flowchart TD
-    A["Người dùng không chắc nhãn / detector mâu thuẫn"] --> B["Lưu tài sản với quyền tạm phù hợp"]
-    B --> C["Gửi yêu cầu với object ID, purpose, người nhận"]
-    C --> D["Owner/steward kiểm tra nội dung và nguồn"]
-    D --> E{"Có đủ căn cứ xác nhận?"}
-    E -->|"Không"| F["Yêu cầu bổ sung / đánh giá chuyên trách"]
+    A["User unsure of label / detector conflict"] --> B["Save asset with appropriate temporary permissions"]
+    B --> C["Submit request with object ID, purpose, recipients"]
+    C --> D["Owner/steward inspects content and source"]
+    D --> E{"Sufficient basis to confirm?"}
+    E -->|"No"| F["Request additions / specialist assessment"]
     F --> D
-    E -->|"Có"| G{"Có yêu cầu chia sẻ, hạ nhãn hoặc ngoại lệ?"}
-    G -->|"Có"| H["Phê duyệt theo thẩm quyền và quy tắc"]
-    G -->|"Không"| I["Xác nhận nhãn và cập nhật catalog"]
+    E -->|"Yes"| G{"Request involves sharing, downgrade, or exception?"}
+    G -->|"Yes"| H["Approve per authority and rules"]
+    G -->|"No"| I["Confirm label and update catalog"]
     H --> I
-    I --> J["Kiểm tra effective permissions và retention"]
-    J --> K["Thông báo kết quả, lưu bằng chứng, đóng review"]
+    I --> J["Check effective permissions and retention"]
+    J --> K["Notify outcome, store evidence, close review"]
 ```
 
-Luồng review không chỉ dừng ở việc owner chọn một nhãn. **Quyền thực tế, link, người nhận và trạng thái bản sao** phải khớp quyết định.
+The review flow does not stop when the owner picks a label. **Effective permissions, links, recipients, and copy states** must match the decision.
 
-### 10.2. Vai trò và quyền hạn
+### 10.2. Roles and permissions
 
-| Vai trò | Có thể làm | Không được mặc định làm |
+| Role | Can do | Must not do by default |
 | --- | --- | --- |
-| Người tạo tệp | Đề xuất nhãn, khai báo mục đích và loại dữ liệu | Tự cấp phép công bố dữ liệu cá nhân hoặc hạ nhãn bất kể chính sách |
-| Owner dữ liệu | Xác minh nội dung, nhu cầu và nhóm người nhận | Bỏ qua mọi nghĩa vụ hợp đồng/pháp luật |
-| Data steward | Hỗ trợ taxonomy, giải quyết mâu thuẫn và chất lượng nhãn | Tự cấp quyền truy cập ngoài trách nhiệm |
-| Security/privacy/legal theo phạm vi | Đánh giá tình huống rủi ro cao hoặc căn cứ liên quan | Thay thế toàn bộ quyết định nghiệp vụ của owner |
-| Platform administrator | Cấu hình kỹ thuật theo quyết định được phép | Gắn nhãn thấp chỉ để giải quyết lỗi permission |
-| Reviewer độc lập | Đối chiếu quyết định với chính sách/bằng chứng | Dùng bản sao dữ liệu cho mục đích khác |
+| File creator | Propose label, declare purpose and data category | Self-authorize public release of personal data or downgrade regardless of policy |
+| Data owner | Verify content, need, and recipient groups | Override all contractual/legal obligations |
+| Data steward | Support taxonomy, resolve conflicts, and ensure label quality | Self-grant access beyond responsibilities |
+| Security/privacy/legal per scope | Assess high-risk cases or relevant grounds | Replace all of the owner's business decisions |
+| Platform administrator | Technical configuration per permitted decisions | Assign low label just to fix a permission error |
+| Independent reviewer | Reconcile decisions against policy/evidence | Use data copies for unrelated purposes |
 
-Một tổ chức nhỏ có thể gộp một số vai trò theo quy chế, nhưng phải duy trì phê duyệt và kiểm tra độc lập **tương xứng với mức rủi ro**.
+A small organization may combine certain roles under charter, yet must maintain approvals and independent checks **proportional to risk**.
 
-### 10.3. Ngoại lệ phải được giải trình
+### 10.3. Exceptions must be justified
 
-Đôi khi người dùng muốn chia sẻ file `CONFIDENTIAL` với một đối tác xác minh. Điều này không tự sai nếu có mục đích và điều kiện phù hợp, nhưng phải được **đánh giá phạm vi và người nhận cụ thể**. Hướng dẫn yêu cầu:
+Sometimes users want to share a `CONFIDENTIAL` file with a verified partner. This is not inherently wrong if purpose and conditions fit, but it must undergo **assessment of specific scope and recipients**. Guidance requires:
 
-1. Nêu dữ liệu nào và công việc gì cần làm.
-2. Chỉ rõ người nhận, hành động cần (xem/tải/sửa) và hạn.
-3. Giải thích vì sao không thể dùng bản đã tổng hợp hoặc redacted.
-4. Xác định owner và người đánh giá rủi ro khi phù hợp.
-5. Lưu quyết định, cơ chế thực thi và mốc thu hồi.
-6. Kiểm tra bản xuất, link, quyền và trạng thái đóng sau khi kết thúc.
+1. Stating which data and what work must be done.
+2. Specifying recipients, required actions (view/download/edit), and expiration.
+3. Explaining why aggregated or redacted versions cannot be used.
+4. Identifying owner and risk reviewer when appropriate.
+5. Recording decision, enforcement mechanism, and revocation milestone.
+6. Verifying exports, links, permissions, and closure status once finished.
 
-Phiếu “exception approved” **không tự thay thế căn cứ xử lý và nghĩa vụ áp dụng**. Không hạ nhãn nguồn chỉ để cấp phép cho một trường hợp đặc biệt; có thể tạo bản được giới hạn và cấp quyền riêng theo quy trình.
+An "exception approved" ticket **does not replace processing grounds and applicable obligations**. Do not downgrade the source label merely to permit one special case; a scoped copy may be created and separately authorized per workflow.
 
-### 10.4. Thời hạn cho review
+### 10.4. Review timelines
 
-Nên công bố mức ưu tiên theo **tác động và tính khẩn cấp**, ví dụ: có nguy cơ public nhầm dữ liệu định danh được xử lý sớm hơn tranh luận cách đặt nhãn cho một tài liệu nháp ít rủi ro. Không cần đặt SLA số giờ tùy tiện trong nội dung hướng dẫn nếu tổ chức chưa thống nhất quy trình.
+Priority levels should be published based on **impact and urgency**—for instance, risk of accidentally making identity data public is handled faster than debating label wording on a low-risk draft. Avoid arbitrary hour-count SLAs in guidance if the organization has not finalized the workflow.
 
-Thông báo trạng thái nên cho biết ai đang chịu trách nhiệm và người dùng có thể làm gì **an toàn trong lúc chờ**, tránh thúc đẩy họ chuyển file ra kênh khác để hoàn thành công việc.
+Status notices should state who is responsible and what the user can do **safely while waiting**, avoiding nudging them to move files to unapproved channels to get work done.
 
-## 11. Hướng dẫn không được tạo thêm dữ liệu nhạy cảm
+## 11. Guidance must not create additional sensitive data
 
-### 11.1. Form giải trình không được yêu cầu dán nguyên dữ liệu
+### 11.1. Justification forms must not ask users to paste raw data
 
-Một biểu mẫu review nên cần:
+A review form should require:
 
-- Object ID, phiên bản, kho lưu.
-- Mục đích xử lý, loại dữ liệu, đề xuất nhãn.
-- Nhóm/bên nhận và thao tác cần.
-- Lý do chưa chắc chắn hoặc yêu cầu hạ nhãn.
-- Tham chiếu tới bằng chứng trong vùng có quyền.
+- Object ID, version, repository.
+- Processing purpose, data categories, proposed label.
+- Recipient group/party and needed operations.
+- Reason for uncertainty or downgrade request.
+- References to evidence within authorized areas.
 
-Không cần yêu cầu dán **mật khẩu, token, toàn bộ số giấy tờ, email của tất cả học viên hoặc nội dung hồ sơ nguyên bản** vào phần mô tả ticket. Các tệp đính kèm của ticket cũng phải được phân loại, bảo vệ và có retention.
+Never require pasting **passwords, tokens, full ID numbers, all student emails, or raw record contents** into ticket descriptions. Ticket attachments must also be classified, protected, and subject to retention.
 
-### 11.2. Log và telemetry của hướng dẫn
+### 11.2. Guidance logs and telemetry
 
-Để cải thiện UX, hệ thống có thể đo số lần người dùng chọn nhãn, nhận cảnh báo, mở hướng dẫn hoặc gửi review. Nhưng không mặc định ghi lại mọi thao tác, nội dung file và toàn bộ giá trị người dùng nhập.
+To improve UX, systems may count label selections, alerts triggered, guidance opens, or review submissions. Do not by default record every interaction, file content, or full user inputs.
 
-Ví dụ metadata tối thiểu:
+Minimal metadata example:
 
 ```json
 {
@@ -546,151 +546,151 @@ Ví dụ metadata tối thiểu:
 }
 ```
 
-Mặc dù không chứa payload, `objectRef`, review ID hoặc hành vi chia sẻ vẫn có thể liên kết tới cá nhân. Phải phân quyền log, giới hạn retention và bảo vệ integrity của quyết định.
+Although free of payloads, `objectRef`, review IDs, or sharing actions can still link to individuals. Logs must have access control, retention limits, and decision integrity protection.
 
-### 11.3. Tài liệu đào tạo và ảnh chụp màn hình
+### 11.3. Training materials and screenshots
 
-Ví dụ hướng dẫn nên dùng tên, địa chỉ, bảng điểm **giả lập**, không phải ảnh chụp từ production có thông tin người thật. Khi cập nhật bài viết trợ giúp, kiểm tra screenshot không chứa token phiên, tên học viên hoặc URL truy cập nhạy cảm.
+Guidance examples should use **synthetic** names, addresses, and gradebooks, not production screenshots holding real people's data. When updating help articles, check screenshots for session tokens, student names, or sensitive access URLs.
 
-Việc giảng dạy phân loại phải tự tuân thủ **data minimization**; không sao chép hồ sơ người dùng thật sang kho wiki để làm ví dụ.
+Teaching classification must itself obey **data minimization**; do not copy real user records into wiki repositories as examples.
 
-## 12. Hướng dẫn về bản sao, phiên bản và dữ liệu dẫn xuất
+## 12. Guidance on copies, versions, and derived data
 
-### 12.1. “Đã gắn nhãn nguồn” không có nghĩa bản sao an toàn
+### 12.1. "Source labeled" does not mean copies are safe
 
-Khi một file được:
+When a file is:
 
-- Copy sang folder khác.
-- Tải xuống rồi gửi qua email.
-- Xuất thành CSV, PDF hoặc ảnh.
-- Tạo preview, search index, OCR text hoặc embedding.
-- Đồng bộ sang thiết bị cá nhân.
-- Đưa vào backup hoặc test.
+- Copied to another folder.
+- Downloaded and emailed.
+- Exported as CSV, PDF, or image.
+- Used to generate previews, search indexes, OCR text, or embeddings.
+- Synced to personal devices.
+- Included in backups or tests.
 
-Người dùng cần biết **bản sao hoặc object mới có thể cần được phân loại và kiểm soát riêng**. Một bản export có thể chứa ít dữ liệu hơn, nhiều dữ liệu hơn (do ghép nguồn), hoặc bị mất tag so với bản gốc.
+Users need to know **copies or new objects may require separate classification and controls**. An export may hold less data, more data (from joining sources), or stripped tags compared to the original.
 
-### 12.2. Hướng dẫn trước khi tạo bản sao
+### 12.2. Guidance before creating a copy
 
-Gợi ý ngắn trong UI:
+Short UI prompt:
 
-> “Bạn sắp tạo một bản sao. Hãy xác nhận mục đích, người nhận và các trường cần thiết. Nhãn của bản nguồn không thay thế việc kiểm tra nội dung và quyền ở vị trí mới.”
+> "You are about to create a copy. Please confirm the purpose, recipients, and required fields. The source label does not replace checking content and permissions at the new location."
 
-Với file `RESTRICTED`, có thể yêu cầu quy trình được phê duyệt hoặc chặn loại bản sao/người nhận không phù hợp. Người dùng không thể tự xác minh hết các bản cache/index; hệ thống và nhóm vận hành cần kiểm soát bổ sung.
+For `RESTRICTED` files, approved workflows may be required or unsuitable copy types/recipients blocked. Users cannot personally verify every cache/index copy; systems and operations teams need supplementary controls.
 
-### 12.3. Kiểm soát version
+### 12.3. Version control
 
-Một bản giáo trình `PUBLIC` đã được duyệt có thể có bản chỉnh sửa mới chèn kết quả học viên vào phụ lục. Không được dùng **phê duyệt của version trước** để tự công bố version mới mà không đánh giá nội dung.
+An approved `PUBLIC` syllabus might have a new revision inserting student results in an appendix. **Prior-version approval must never be used to auto-publish a new version** without inspecting its content.
 
-Hướng dẫn cần chỉ rõ: “Mỗi khi thay đổi nội dung hoặc mục đích làm ảnh hưởng nhãn, hãy yêu cầu phân loại lại.” Trong hệ thống có versioning, quyết định nên liên kết với object/version, không chỉ tên file.
+Guidance must state clearly: "Whenever content or purpose changes affect the label, request reclassification." In versioned systems, decisions should bind to object/version rather than filename alone.
 
-### 12.4. Nhắc người dùng về dữ liệu không nhìn thấy
+### 12.4. Reminding users about invisible data
 
-Tại thời điểm export:
+At export time:
 
-| Định dạng | Nơi cần kiểm tra |
+| Format | Places to check |
 | --- | --- |
-| Word | Comment, track changes, author, nội dung ẩn |
-| Excel | Sheet ẩn, công thức, pivot cache, named range, external link |
-| PDF | Text layer, attachment, form data, metadata |
-| Slide | Speaker notes, object nhúng, phần nằm ngoài vùng trình chiếu |
-| Ảnh/video | EXIF, tọa độ, thumbnail, phụ đề, âm thanh nền |
-| ZIP | File con, đường dẫn, nhiều phiên bản và dữ liệu không thể đọc |
-| Log/export | Token, URL ký sẵn, ID cá nhân, payload lỗi |
+| Word | Comments, track changes, author, hidden content |
+| Excel | Hidden sheets, formulas, pivot caches, named ranges, external links |
+| PDF | Text layer, attachments, form data, metadata |
+| Slide | Speaker notes, embedded objects, off-slide items |
+| Image/video | EXIF, coordinates, thumbnails, subtitles, background audio |
+| ZIP | Inner files, paths, multiple versions, and unreadable data |
+| Log/export | Tokens, pre-signed URLs, personal IDs, error payloads |
 
-Không thể rà soát thủ công mọi tệp lớn trong thực tế; đó là lý do cần phối hợp **hướng dẫn người dùng, công cụ quét và điểm thực thi**.
+Manual inspection of every large file is impractical; hence the need to combine **user guidance, scanning tools, and enforcement gates**.
 
-## 13. Hướng dẫn về retention và xóa theo mục đích
+## 13. Guidance on retention and purpose-bound deletion
 
-### 13.1. Phân biệt “file nhạy cảm” với “file phải giữ lâu”
+### 13.1. Distinguish "sensitive file" from "long-retention file"
 
-Mức `RESTRICTED` không đồng nghĩa phải giữ vô hạn, cũng không đồng nghĩa phải xóa ngay. Thời hạn phụ thuộc:
+`RESTRICTED` does not mean keep indefinitely, nor does it mean delete immediately. Duration depends on:
 
-- Mục đích nghiệp vụ hiện tại.
-- Sự kiện bắt đầu tính hạn: đóng yêu cầu, hoàn thành kỳ học, kết thúc giao dịch...
-- Nghĩa vụ hoặc hợp đồng liên quan.
-- Ngoại lệ được phê duyệt có phạm vi.
-- Quy trình xử lý backup, bản sao và dữ liệu dẫn xuất.
+- Current business purpose.
+- Trigger event starting the clock: closing ticket, ending term, completing transaction, etc.
+- Related obligations or contracts.
+- Scoped approved exceptions.
+- Processes for handling backups, copies, and derived data.
 
-**Hướng dẫn người dùng:** “Nếu không biết thời hạn lưu, chọn chính sách đã được phê duyệt cho loại dữ liệu hoặc yêu cầu owner xác nhận. Không tự đặt ‘giữ mãi để phòng khi cần’.”
+**User guidance:** "If you do not know the retention period, choose the approved policy for the data type or ask the owner to confirm. Do not arbitrarily set 'keep forever just in case.'"
 
-### 13.2. Kịch bản xóa bản export tạm
+### 13.2. Temporary export deletion scenario
 
-Một nhóm học vụ tạo `scores-for-review.csv` để đối soát trong một đợt học:
+An academic affairs team creates `scores-for-review.csv` for reconciliation during a term:
 
-1. Chọn nhãn theo nội dung và giới hạn người nhận.
-2. Khai báo mục đích `assessment_reconciliation` và sự kiện kết thúc đợt đối soát.
-3. Chỉ xuất các cột cần thiết.
-4. Khi hoàn tất, thu hồi link và xử lý file theo retention policy.
-5. Kiểm tra nơi bản sao có thể còn: email, folder đồng bộ, bản tải, trash, version, search index và backup.
-6. Lưu trạng thái thực tế; nếu có hạn xử lý riêng cho backup, mô tả đúng điều đó.
+1. Select label matching content and restrict recipients.
+2. Declare purpose `assessment_reconciliation` and the event ending the reconciliation batch.
+3. Export only necessary columns.
+4. Once complete, revoke links and process the file under retention policy.
+5. Check places copies may remain: email, synced folders, downloads, trash, versions, search indexes, and backups.
+6. Record actual state; if backups follow separate retention limits, state that accurately.
 
-Việc dán nhãn `CONFIDENTIAL` không tự xóa file khi hết mục đích nếu lifecycle policy và quy trình không được thực thi.
+Attaching `CONFIDENTIAL` does not automatically delete a file when purpose ends unless lifecycle policies and workflows are executed.
 
-### 13.3. Khi có yêu cầu xóa hoặc giữ hợp lệ
+### 13.3. When valid deletion or hold requests arrive
 
-Người dùng không nên tự giải thích nghĩa vụ pháp lý bằng lựa chọn “Delete all now” hoặc “Legal hold forever”. Cần có quy trình xác định dữ liệu cụ thể, căn cứ, người duyệt, thời hạn/mốc review và việc xử lý bản sao.
+Users must not interpret legal obligations themselves via "Delete all now" or "Legal hold forever" choices. A process is needed to identify specific data, basis, approver, deadline/review milestone, and copy handling.
 
-Trong giao diện, thông báo có thể là:
+In the UI, a message could read:
 
-> “Yêu cầu xóa đang được kiểm tra theo loại dữ liệu và chính sách lưu giữ. Các tệp đủ điều kiện sẽ được xử lý; dữ liệu còn phải giữ theo nghĩa vụ được quản lý riêng và có mốc rà soát.”
+> "The deletion request is being checked against data category and retention policy. Eligible files will be processed; data that must be kept under obligations is managed separately with a review milestone."
 
-Không tuyên bố quyền đã được đáp ứng hoàn toàn khi tệp hoặc phiên bản còn nằm trong vùng khác ngoài phạm vi đã kiểm tra.
+Do not claim a request is fully fulfilled everywhere while files or versions remain in unchecked areas outside scope.
 
-## 14. Bộ tài liệu hướng dẫn nhiều tầng
+## 14. Multi-tiered guidance documentation suite
 
-### 14.1. Tầng 1 — In-product tips
+### 14.1. Tier 1 — In-product tips
 
-Đặt bên cạnh lựa chọn nhãn hoặc hành động chia sẻ. Nội dung:
+Placed beside label choices or sharing actions. Content:
 
-- Một câu định nghĩa.
-- Một ví dụ sát nhiệm vụ.
-- Hành động được phép hoặc cần phê duyệt.
-- Link “Tôi chưa chắc”.
+- One-sentence definition.
+- One task-specific example.
+- Permitted actions or those requiring approval.
+- "I'm not sure" link.
 
-Tầng này phục vụ **quyết định tức thời**.
+This tier serves **immediate decisions**.
 
-### 14.2. Tầng 2 — Quick reference
+### 14.2. Tier 2 — Quick reference
 
-Một trang hướng dẫn ngắn, có bảng nhận diện và sơ đồ câu hỏi. Phù hợp cho giảng viên, nhân viên hỗ trợ, nhóm vận hành nội dung hoặc người thường xuyên export dữ liệu.
+A short guide page featuring identification tables and question flowcharts. Suitable for instructors, support staff, content operations, or frequent data exporters.
 
-Nên trình bày:
+Suggested layout:
 
-| Tôi đang xử lý… | Kiểm tra nhanh | Tiếp theo |
+| I am handling… | Quick check | Next step |
 | --- | --- | --- |
-| Tài liệu đã công bố | Đúng version, không còn dữ liệu ẩn? | Theo quy trình phát hành `PUBLIC` |
-| Hồ sơ học viên | Có thông tin theo từng người? | Giữ quyền hạn chế, chia sẻ theo nhiệm vụ |
-| Bằng chứng xác minh | Có giấy tờ hoặc dữ liệu đặc biệt nhạy cảm? | Chuyển luồng bảo vệ cao và owner review |
-| Báo cáo thống kê | Có nhóm quá nhỏ hoặc khóa liên kết? | Đánh giá suy luận và độ chính xác |
-| Log/test/export | Có PII hoặc secret chưa loại? | Giảm nội dung, kiểm tra người nhận và retention |
-| Không đọc/kiểm tra được | Nội dung bị mã hóa, lỗi quét? | `NEEDS_REVIEW`; không phát hành rộng |
+| Published material | Correct version, no hidden data left? | Follow `PUBLIC` release workflow |
+| Student records | Individual-level info present? | Keep restricted permissions, share per task |
+| Verification evidence | ID documents or especially sensitive data? | Route to high-protection flow and owner review |
+| Statistical reports | Small groups or linkable keys present? | Assess inference and accuracy |
+| Logs/test/exports | Unremoved PII or secrets present? | Reduce content, check recipients and retention |
+| Unreadable/uncheckable | Encrypted content, scan error? | `NEEDS_REVIEW`; do not release broadly |
 
-### 14.3. Tầng 3 — Playbook cho data owner/reviewer
+### 14.3. Tier 3 — Playbook for data owners/reviewers
 
-Tài liệu sâu hơn gồm:
+Deeper documentation including:
 
-1. Taxonomy, định nghĩa chính thức và ví dụ ngoại lệ.
-2. Ma trận nhãn–quyền–ngữ cảnh–bên nhận.
-3. Hướng dẫn phân loại tài liệu hỗn hợp, tính riêng tư và tác động integrity.
-4. Quy trình phê duyệt phát hành/hạ nhãn.
-5. Retention, xóa, hold và cách xem lineage.
-6. Audit, nguồn bằng chứng, xử lý mâu thuẫn và sự cố.
-7. Lịch review và cách cập nhật tài liệu hướng dẫn.
+1. Taxonomy, formal definitions, and exception examples.
+2. Label–permission–context–recipient matrix.
+3. Guide for classifying mixed documents, privacy, and integrity impact.
+4. Release/downgrade approval workflows.
+5. Retention, deletion, holds, and reading lineage.
+6. Audit, evidence sources, resolving conflicts, and incidents.
+7. Review schedule and how to update guidance documentation.
 
-### 14.4. Tầng 4 — Hỗ trợ và đào tạo
+### 14.4. Tier 4 — Support and training
 
-Người hỗ trợ cần câu hỏi ngắn để chẩn đoán, ví dụ:
+Support staff need short diagnostic questions, e.g.:
 
-- “Bạn đang tạo bản mới hay gửi lại bản đã được phê duyệt?”
-- “Tệp có dữ liệu của một cá nhân hay chỉ số liệu tổng hợp?”
-- “Người nhận cần xem, sửa hay tải?”
-- “Có phiên bản, comment hoặc sheet ẩn chưa kiểm tra?”
-- “Bạn có thể gửi tham chiếu file thay vì gửi file gốc qua ticket không?”
+- "Are you creating a new version or re-sending an already approved copy?"
+- "Does the file have individual-level data or only aggregate figures?"
+- "Do recipients need to view, edit, or download?"
+- "Are there unchecked versions, comments, or hidden sheets?"
+- "Can you send a file reference instead of the raw file through the ticket?"
 
-Khi chưa chắc chắn, support phải **điều phối tới người có thẩm quyền** và không đưa ra lời khuyên “chọn nhãn thấp hơn để tiếp tục”.
+When uncertain, support must **route to an authorized person** and never advise "pick a lower label to proceed."
 
-## 15. Mẫu hướng dẫn có cấu trúc cho sản phẩm
+## 15. Structured guidance templates for products
 
-### 15.1. File cấu hình hướng dẫn
+### 15.1. Guidance configuration file
 
 ```yaml
 manual_classification_guidance:
@@ -700,19 +700,19 @@ manual_classification_guidance:
   owner: data-governance
   labels:
     PUBLIC:
-      short_description: Duoc phe duyet cong bo
+      short_description: Approved for publication
       example_key: published_course_material
       requires_publication_approval: true
     INTERNAL:
-      short_description: Chi su dung trong pham vi noi bo duoc giao nhiem vu
+      short_description: For internal use within assigned scope only
       example_key: curriculum_draft
       external_share: review_required
     CONFIDENTIAL:
-      short_description: Du lieu ca nhan hoac nghiep vu can gioi han
+      short_description: Personal or business data requiring restriction
       example_key: learner_assessment_records
       public_link: denied
     RESTRICTED:
-      short_description: Du lieu co tac dong nghiem trong neu bi lo hoac sua
+      short_description: Data with severe impact if exposed or altered
       example_key: identity_verification_document
       public_link: denied
       external_share: special_review
@@ -728,11 +728,11 @@ manual_classification_guidance:
   review_route: approved_data_steward_workflow
 ```
 
-Đây là cấu hình **minh họa về nội dung và hành vi mong muốn**, không phải schema hệ thống có thể tự thực thi. Các chuỗi như `public_link: denied` phải được ánh xạ đến policy thật trên API, storage và link sharing. Không đặt bí mật, email cá nhân hoặc nội dung tệp vào file cấu hình.
+This configuration is **illustrative of desired content and behavior**, not a self-executing system schema. Strings like `public_link: denied` must map to real policies on APIs, storage, and link sharing. Do not place secrets, personal emails, or file contents in configuration files.
 
-### 15.2. Hợp đồng dữ liệu giữa UI và backend
+### 15.2. Data contract between UI and backend
 
-Một request đề xuất nhãn:
+A label proposal request:
 
 ```json
 {
@@ -745,9 +745,9 @@ Một request đề xuất nhãn:
 }
 ```
 
-Backend **không được tin toàn bộ request như một quyết định được phê duyệt**. Danh tính người gọi, quyền sửa nhãn, nguồn taxonomy, trạng thái nội dung, thay đổi version và policy phải được kiểm tra ở phía đáng tin.
+The backend **must not trust the entire request as an approved decision**. Caller identity, label-editing authority, taxonomy source, content state, version changes, and policies must be verified on the trusted side.
 
-Response có thể dùng dạng:
+Response may take the form:
 
 ```json
 {
@@ -761,9 +761,9 @@ Response có thể dùng dạng:
 }
 ```
 
-Các định danh chỉ minh họa. UI cần dùng `guidanceKey` để hiển thị nội dung theo ngôn ngữ phù hợp. `permittedActions` phản ánh quyết định policy đã kiểm tra, **không để client tự thêm quyền**.
+Identifiers are illustrative only. The UI should use `guidanceKey` to display content in the appropriate language. `permittedActions` reflects checked policy decisions—**do not let the client add permissions**.
 
-### 15.3. Pseudocode cho luồng hướng dẫn
+### 15.3. Pseudocode for guidance flow
 
 ```text
 function guideClassification(actor, object, request):
@@ -805,281 +805,281 @@ function guideClassification(actor, object, request):
     return decision.withGuidanceKeys()
 ```
 
-Pseudocode minh họa **kiểm tra nhãn và hành động ở backend**. Triển khai thật cần xử lý thay đổi đồng thời, nhóm người nhận, phiên bản policy, các trạng thái lỗi, quyền chia sẻ riêng và audit. Không nên có nhánh “nếu không thể đọc policy thì cho phép public”.
+Pseudocode illustrates **backend label and action checks**. Real implementations must handle concurrent changes, recipient groups, policy versions, error states, separate sharing permissions, and auditing. There must never be a branch "if unable to read policy then allow public."
 
-## 16. Đo hiệu quả hướng dẫn
+## 16. Measuring guidance effectiveness
 
-### 16.1. Đừng chỉ đếm người hoàn thành biểu mẫu
+### 16.1. Do not count only form completions
 
-Hệ thống có thể có tỷ lệ hoàn thành chọn nhãn 100% vì chỉ bắt buộc chọn một giá trị, nhưng nhiều người chọn mặc định sai. Cần đo **chất lượng kết quả**:
+A system can show a 100% label-selection completion rate merely because picking a value is mandatory, yet many users pick wrong defaults. **Outcome quality** must be measured:
 
-| Chỉ số | Cách sử dụng | Rủi ro diễn giải sai |
+| Metric | How to use | Misinterpretation risk |
 | --- | --- | --- |
-| Tỷ lệ nhãn được reviewer xác nhận | Đo mức tương đồng với đánh giá có thẩm quyền | Reviewer cũng có thể sai |
-| Tỷ lệ hạ nhãn bị bác bỏ | Phát hiện hiểu sai điều kiện hạ bảo vệ | Nhiều review nghiêm ngặt có thể làm tỷ lệ tăng |
-| Số object nhạy cảm có link public | Đo lỗi có hậu quả cao | Không có log không chứng minh không có link |
-| Số trường hợp `NEEDS_REVIEW` | Đo tính không chắc chắn và khả năng người dùng biết hỏi | Tăng có thể là dấu hiệu tốt khi trước đó người dùng đoán |
-| Thời gian hoàn tất phân loại hợp lệ | Đo khả năng sử dụng | Nhanh hơn không luôn tốt nếu sai |
-| Số bản export được giảm trường trước chia sẻ | Đo thực hành minimization | Chỉ giảm số cột chưa chắc đúng ngữ cảnh |
-| Tỷ lệ người dùng hiểu đúng ví dụ khó | Kiểm tra chất lượng hướng dẫn | Cần bài test theo vai trò |
-| Tỷ lệ quyền/link được sửa sau review | Đo tác động tới enforcement | Đóng ticket không đủ chứng minh quyền đã đổi |
-| Số phản hồi “không rõ vì sao bị chặn” | Cải thiện thông điệp và lối hỗ trợ | Có thể bị ảnh hưởng bởi mức phản hồi |
-| Tỷ lệ cập nhật hướng dẫn khi taxonomy đổi | Kiểm soát nội dung lỗi thời | Cập nhật version không bảo đảm đúng nội dung |
+| Percentage of labels confirmed by reviewers | Measures alignment with authoritative assessment | Reviewers can also err |
+| Percentage of rejected downgrades | Detects misunderstanding of protection-downgrade criteria | Stricter reviews can raise the rate |
+| Number of sensitive objects with public links | Measures high-consequence errors | Absence of logs does not prove absence of links |
+| Number of `NEEDS_REVIEW` cases | Measures uncertainty and users knowing to ask | An increase can be good if users previously guessed |
+| Time to complete valid classification | Measures usability | Faster is not always better if wrong |
+| Number of exports reduced before sharing | Measures minimization practice | Reducing columns alone does not prove right context |
+| Percentage of users understanding hard cases | Tests guidance quality | Requires role-based tests |
+| Percentage of permissions/links fixed post-review | Measures enforcement impact | Closing a ticket alone does not prove permissions changed |
+| Count of "unclear why blocked" feedback | Improves messages and support paths | May be influenced by feedback volume |
+| Rate of guidance updates when taxonomy changes | Controls stale content | Updating version does not guarantee content accuracy |
 
-### 16.2. Chọn mẫu kiểm tra cả nhãn thấp
+### 16.2. Sample low labels too during audits
 
-Nếu chỉ xem các file được gắn `RESTRICTED`, ta sẽ không phát hiện nhiều **false negative**: file nhạy cảm đã bị gắn `PUBLIC` hoặc `INTERNAL`.
+If one inspects only files labeled `RESTRICTED`, many **false negatives** will be missed: sensitive files labeled `PUBLIC` or `INTERNAL`.
 
-Nên lấy mẫu theo:
+Sample by:
 
-- Nhãn được chọn, đặc biệt nhãn thấp.
-- Nguồn upload, người dùng, vai trò, đơn vị.
-- Định dạng: PDF text, scan, Excel có sheet ẩn, ZIP.
-- Mục đích: phát hành, báo cáo, hỗ trợ, đối tác.
-- Các thao tác thay đổi quyền hoặc chia sẻ ngoài.
-- Trường hợp detector và người dùng bất đồng.
+- Selected label, especially low labels.
+- Upload source, user, role, unit.
+- Format: text PDF, scan, Excel with hidden sheets, ZIP.
+- Purpose: publication, reporting, support, partners.
+- Operations changing permissions or sharing externally.
+- Cases where detector and user disagreed.
 
-Lấy mẫu phải được thực hiện trong phạm vi quyền, không tạo kho bản sao chứa toàn bộ hồ sơ nhạy cảm chỉ để kiểm tra.
+Sampling must be conducted within authorized scope without creating a shadow store of full sensitive records just for inspection.
 
-### 16.3. Nghiên cứu khả năng sử dụng
+### 16.3. Usability studies
 
-Cho người thuộc đúng vai trò làm các nhiệm vụ mô phỏng:
+Have users in the actual roles perform simulated tasks:
 
-1. Phân loại bảng điểm.
-2. Phát hành giáo trình có comment ẩn.
-3. Chia sẻ tài liệu cho nhà kiểm định bên ngoài.
-4. Xử lý một file ZIP không đọc được.
-5. Tạo báo cáo tổng hợp từ dữ liệu theo từng người.
-6. Hạ nhãn sau redaction.
+1. Classify a gradebook.
+2. Publish a syllabus that has hidden comments.
+3. Share a document with an external accreditor.
+4. Handle an unreadable ZIP file.
+5. Create an aggregate report from individual-level data.
+6. Downgrade a label after redaction.
 
-Quan sát **người dùng giải thích quyết định thế nào**, họ có biết chọn “Cần rà soát” không, và có thể hoàn thành nhiệm vụ đúng quy trình không. Tránh chỉ hỏi “Bạn có thích màn hình này không?”.
+Observe **how users explain their decisions**, whether they know when to choose "Needs Review," and whether they complete tasks following the workflow. Avoid only asking "Did you like this screen?"
 
-### 16.4. Vòng phản hồi sửa hướng dẫn
+### 16.4. Feedback loop to refine guidance
 
 ```mermaid
 flowchart LR
-    A["Tình huống thực tế / bài test"] --> B["Lựa chọn của người dùng"]
-    B --> C["Kết quả quyền và review"]
-    C --> D["Phân tích nhầm lẫn, lỗi nghiêm trọng"]
-    D --> E["Sửa ví dụ, microcopy, decision tree"]
-    E --> F["Kiểm chứng với người dùng và policy owner"]
-    F --> G["Phát hành hướng dẫn có version"]
+    A["Real scenarios / test tasks"] --> B["User choices"]
+    B --> C["Permission and review outcomes"]
+    C --> D["Analyze confusion and severe errors"]
+    D --> E["Revise examples, microcopy, decision tree"]
+    E --> F["Verify with users and policy owners"]
+    F --> G["Release versioned guidance"]
     G --> A
 ```
 
-Khi một lỗi lặp lại, đừng chỉ kết luận “người dùng phải được đào tạo thêm”. Có thể cần **đổi thiết kế workflow**, như tự phân loại bài nộp theo ngữ cảnh và ngăn API tạo link public mà không có phê duyệt.
+When an error recurs, do not conclude only "users need more training." **Workflow redesign** may be needed, such as auto-classifying submissions by context and blocking APIs from creating public links without approval.
 
-## 17. Case study: hướng dẫn giảng viên, hỗ trợ và nhà kiểm định
+## 17. Case study: guiding instructors, support, and accreditors
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Một học viện vận hành:
+An academy operates:
 
-- Kho bài giảng và đề thi.
-- Kho bài nộp, bảng điểm và kết quả chứng chỉ.
-- Kho hỗ trợ lỗi upload.
-- Công cụ export báo cáo.
-- Tài khoản cộng tác viên bên ngoài được cấp quyền theo dự án.
+- A lecture and exam repository.
+- A submissions, gradebooks, and certificate results repository.
+- An upload-error support repository.
+- A report export tool.
+- External collaborator accounts provisioned per project.
 
-Các nhóm hay gặp vấn đề:
+Groups commonly encounter issues:
 
-| Nhóm người dùng | Thói quen gây rủi ro |
+| User group | Risky habit |
 | --- | --- |
-| Giảng viên | Chọn `INTERNAL` cho bảng điểm vì nghĩ “chỉ dùng ở trường” |
-| Hỗ trợ | Gửi nguyên file log qua ticket để chẩn đoán lỗi |
-| Nhóm nội dung | Đổi một bản nháp thành `PUBLIC` mà chưa loại comment |
-| Nhân viên phân tích | Export toàn bộ dữ liệu học viên để làm biểu đồ tỷ lệ hoàn thành |
-| Quản lý đối tác | Gửi link cả folder cho nhà kiểm định thay vì gói tối thiểu |
+| Instructors | Pick `INTERNAL` for gradebooks thinking "only used at the school" |
+| Support | Send entire log files through tickets to diagnose bugs |
+| Content team | Flip a draft to `PUBLIC` without removing comments |
+| Analysts | Export all student data to chart completion rates |
+| Partner managers | Send a link to an entire folder to accreditors instead of a minimal package |
 
-Không nên giải quyết chỉ bằng một poster “Đừng chia sẻ dữ liệu nhạy cảm”. Cần thay hướng dẫn ngay **điểm quyết định**.
+This cannot be solved merely with a poster saying "Don't share sensitive data." Guidance must change right at **decision points**.
 
-### 17.2. Thiết kế trải nghiệm tải bảng điểm
+### 17.2. Designing the gradebook upload experience
 
-Khi giảng viên tải `Scores_2026.xlsx`:
+When an instructor uploads `Scores_2026.xlsx`:
 
-1. Form hỏi loại tài liệu: `Bảng điểm`, `Giáo trình`, `Khác`.
-2. Nếu chọn bảng điểm, hệ thống đề xuất tag `assessment_result`, mức bảo vệ phù hợp và phạm vi lớp.
-3. Hiển thị: “Bảng điểm từng người thường là dữ liệu cá nhân. Chỉ giảng viên phụ trách và người được ủy quyền có thể xem.”
-4. Nếu scanner tìm email hoặc sheet ẩn, cho biết loại phát hiện và yêu cầu kiểm tra mà **không hiển thị dữ liệu người khác cho người thiếu quyền**.
-5. Backend kiểm tra course assignment và policy; không tin `classification` do client gửi như một lệnh cấp quyền.
-6. Khi muốn chia sẻ ngoài, hệ thống đề xuất tạo **bản số liệu tổng hợp** thay vì cấp quyền vào toàn bảng.
+1. Form asks document type: `Gradebook`, `Syllabus`, `Other`.
+2. If gradebook is selected, the system suggests the `assessment_result` tag, appropriate protection tier, and class scope.
+3. Display: "Individual gradebooks are generally personal data. Only assigned instructors and authorized personnel may view them."
+4. If the scanner finds emails or hidden sheets, report the detection type and require checking **without showing other people's data to unauthorized users**.
+5. Backend verifies course assignment and policy; never trusts client-sent `classification` as an authorization command.
+6. When wishing to share externally, the system suggests creating an **aggregated summary** instead of granting access to the entire spreadsheet.
 
-Đây là kết hợp **hướng dẫn + mặc định đúng ngữ cảnh + giới hạn kỹ thuật**.
+This combines **guidance + context-appropriate defaults + technical limits**.
 
-### 17.3. Thiết kế trải nghiệm hỗ trợ lỗi
+### 17.3. Designing the error-support experience
 
-Nhân viên hỗ trợ tải log thất bại từ hệ thống để xem nguyên nhân. UI cảnh báo:
+Support staff download failed logs from the system to investigate causes. UI warns:
 
-> “Log có thể chứa đường dẫn, định danh người dùng hoặc credential. Không dán token, password hoặc nội dung hồ sơ vào ticket. Hãy dùng bản log đã lọc và chỉ gửi request ID, mã lỗi, thời gian, service.”
+> "Logs may contain paths, user identifiers, or credentials. Do not paste tokens, passwords, or record contents into tickets. Use filtered logs and send only request ID, error code, timestamp, and service."
 
-Nếu cần dữ liệu gốc để điều tra, chuyển tới môi trường điều tra có quyền, người chịu trách nhiệm và retention theo chính sách. Dùng nhãn cao không tự giải quyết vấn đề **thu thập quá mức vào log**.
+If raw data is needed for investigation, move to an investigation environment with permissions, accountable owner, and policy-based retention. Using a high label does not solve **over-collection into logs**.
 
-### 17.4. Thiết kế trải nghiệm xuất bản giáo trình
+### 17.4. Designing the syllabus publication experience
 
-Nhóm nội dung muốn phát hành `IntroductionToSpringAI.pdf`:
+The content team wants to publish `IntroductionToSpringAI.pdf`:
 
-- Trạng thái ban đầu `INTERNAL/DRAFT`.
-- UI hỏi đã được owner duyệt công bố chưa, file có phiên bản cuối không.
-- Hệ thống kiểm tra comment, metadata, tài liệu đính kèm và các lớp nội dung được hỗ trợ.
-- Nếu phát hiện vùng không đọc được, chuyển review thay vì tự công bố.
-- Khi duyệt, tạo bản `PUBLIC` từ **version đã xác minh**, giữ quyền sửa chỉ cho nhóm phát hành.
-- Nếu bản PDF được chỉnh sửa sau đó, cần xác minh lại theo quy trình.
+- Initial status `INTERNAL/DRAFT`.
+- UI asks whether the owner approved publication and whether the file is the final version.
+- System checks comments, metadata, attachments, and supported content layers.
+- If unreadable regions are detected, route to review instead of auto-publishing.
+- Upon approval, create a `PUBLIC` copy from the **verified version**, keeping edit permissions restricted to the publishing team.
+- If the PDF is edited afterward, re-verification per workflow is required.
 
-Việc công bố tài liệu có thể cần quyền truy cập rộng nhưng **quyền chỉnh sửa vẫn phải hạn chế** để bảo vệ tính toàn vẹn nội dung.
+Publishing material may require broad read access, yet **edit permissions must remain restricted** to protect content integrity.
 
-### 17.5. Thiết kế trải nghiệm nhà kiểm định ngoài tổ chức
+### 17.5. Designing the external accreditor experience
 
-Nhà kiểm định cần báo cáo tỷ lệ hoàn thành khóa học trong quý, không cần dữ liệu của từng cá nhân.
+An accreditor needs a quarterly course completion rate report, not individual-level data.
 
-Người quản lý bắt đầu từ nút “Chia sẻ dữ liệu kiểm định”:
+The manager starts from the "Share accreditation data" button:
 
-1. Chọn mục đích `external_course_completion_review`.
-2. Hệ thống đề xuất dữ liệu tối thiểu gồm `course_id`, kỳ, số hoàn thành.
-3. Phát hiện nhóm quá nhỏ có thể gây suy luận; yêu cầu đánh giá cách tổng hợp.
-4. Chọn người nhận cụ thể, quyền xem/tải đúng nhu cầu và hạn cộng tác.
-5. Ghi quyết định, link được tạo, owner và trigger thu hồi.
-6. Khi hết dự án, rà soát link, khách ngoài, bản xuất, email, log và bản sao có thể truy vết.
+1. Select purpose `external_course_completion_review`.
+2. System suggests minimal data: `course_id`, period, completion count.
+3. Detects small groups that could cause inference; prompts review of aggregation method.
+4. Choose specific recipients, need-based view/download permissions, and collaboration expiration.
+5. Record decision, created link, owner, and revocation trigger.
+6. When the project ends, review links, external guests, exports, emails, logs, and traceable copies.
 
-Không cấp `anyone_with_link` cho folder chứa toàn bộ bảng điểm chỉ vì người dùng chọn nhãn `INTERNAL`.
+Never grant `anyone_with_link` to a folder holding all gradebooks merely because a user picked `INTERNAL`.
 
-### 17.6. Sau khi phát hiện chia sẻ sai
+### 17.6. After detecting improper sharing
 
-Giả sử đã tạo link rộng cho bảng điểm. Guidance phải hướng dẫn người dùng **báo sự cố**, không tự xóa chứng cứ hay âm thầm đổi nhãn:
+Suppose a broad link was created for a gradebook. Guidance must direct users to **report the incident**, not delete evidence or quietly change the label:
 
-1. Ngừng chia sẻ thêm và thu hồi/hạn chế link theo quy trình.
-2. Báo người phụ trách với object ID, thời gian và phạm vi; không gửi nguyên bảng điểm vào kênh không phù hợp.
-3. Kiểm tra những ai có khả năng truy cập và những sự kiện đã quan sát được.
-4. Xử lý bản đã tải, export, email, preview, cache và bên nhận khi có thể.
-5. Đánh giá nhu cầu thông báo, giải quyết hậu quả và lưu bằng chứng.
-6. Cải thiện UI hoặc policy ngăn lỗi tái diễn.
+1. Stop further sharing and revoke/restrict the link per workflow.
+2. Notify responsible parties with object ID, time, and scope; do not send the full gradebook into improper channels.
+3. Check who could have accessed it and observed events.
+4. Handle downloads, exports, emails, previews, caches, and recipients where possible.
+5. Assess notification needs, remediate consequences, and preserve evidence.
+6. Improve UI or policy to prevent recurrence.
 
-**Có đường truy cập không chứng minh chắc chắn dữ liệu đã bị tải; không có bản ghi truy cập cũng không chứng minh chắc chắn không ai đã xem.** Cần báo cáo mức độ xác minh trung thực.
+**Having an access path does not prove data was downloaded; having no access log does not prove no one viewed it.** Verification scope must be reported honestly.
 
-## 18. Câu hỏi thường gặp dành cho người dùng
+## 18. Frequently asked questions for users
 
-**Q1. Tôi đã gắn nhãn `CONFIDENTIAL`, sao vẫn phải chọn người nhận?**
+**Q1. I already labeled it `CONFIDENTIAL`, why must I still choose recipients?**
 
-Vì nhãn mô tả yêu cầu bảo vệ, còn **quyền xem/chia sẻ** cần kiểm tra theo nhiệm vụ, tài nguyên và mục đích. Hai người cùng thuộc nhóm giảng viên có thể được phân công các lớp khác nhau.
+Because the label describes protection requirements, whereas **view/share permissions** must be checked by duty, resource, and purpose. Two people in the instructor group may be assigned to different classes.
 
-**Q2. File không có tên người, có thể coi là `PUBLIC`?**
+**Q2. A file has no people's names; can it be treated as `PUBLIC`?**
 
-Không nhất thiết. Mã học viên, thông tin kết hợp, dữ liệu kinh doanh hoặc bí mật kỹ thuật vẫn có thể nhạy cảm. Cần xét khả năng liên kết, bối cảnh và quyền công bố.
+Not necessarily. Student IDs, combinable information, business data, or technical secrets can still be sensitive. Linkability, context, and publication authority must be assessed.
 
-**Q3. Nếu hệ thống tự gợi ý nhãn, tôi có cần kiểm tra không?**
+**Q3. If the system auto-suggests a label, do I still need to check?**
 
-Tùy rủi ro, trạng thái scan và quy tắc. Gợi ý tự động có thể sai hoặc chưa đọc hết; nhãn ảnh hưởng phát hành/hạ bảo vệ thường cần điều kiện hoặc phê duyệt riêng.
+Depends on risk, scan status, and rules. Automated suggestions can be wrong or incomplete; labels affecting release or protection downgrades often require specific conditions or separate approval.
 
-**Q4. Có được chọn nhãn thấp hơn để gửi tệp cho đối tác không?**
+**Q4. May I choose a lower label to send a file to a partner?**
 
-Không hạ nhãn chỉ để vượt kiểm soát. Hãy đánh giá mục đích, người nhận, bản đã rút gọn/masking hoặc xin phê duyệt chia sẻ phù hợp.
+Never downgrade just to bypass controls. Evaluate purpose, recipients, a trimmed/masked version, or request appropriate sharing approval.
 
-**Q5. Tệp ở thư mục `test` thì có thể đặt `INTERNAL` không?**
+**Q5. Can a file in the `test` folder be set to `INTERNAL`?**
 
-Tên môi trường không tự quyết định độ nhạy cảm. Nếu file chứa dữ liệu production thật, nghĩa vụ bảo vệ vẫn tồn tại. Ưu tiên dữ liệu tổng hợp giả lập.
+Environment name does not determine sensitivity. If the file contains real production data, protection obligations persist. Prefer synthetic data.
 
-**Q6. Tôi đã che thông tin bằng hình chữ nhật, có thể phát hành PDF không?**
+**Q6. I covered information with rectangles; can I release the PDF?**
 
-Không đủ. Cần redaction thực sự và kiểm tra text layer, comment, file nhúng và metadata của **bản cuối**.
+Insufficient. Genuine redaction is required, plus checking text layers, comments, embedded files, and metadata of the **final copy**.
 
-**Q7. Tài liệu có ít nhất một phần nhạy cảm nhưng phần còn lại công khai thì sao?**
+**Q7. What if a document has at least one sensitive part while the rest is public?**
 
-Nếu không thể kiểm soát riêng từng phần, bảo vệ file gốc theo mức phù hợp với phần nhạy cảm. Tạo bản xuất riêng đã bỏ phần đó và đánh giá lại bản xuất.
+If separate control per section is impossible, protect the original file at the level appropriate for the sensitive part. Create a separate export with that part removed and reassess the export.
 
-**Q8. Tôi đã xóa file khỏi folder, thế là xong chưa?**
+**Q8. I deleted the file from the folder—am I done?**
 
-Chưa chắc. Version history, trash, link, index, cache, bản tải xuống và backup có thể còn. Cần thực hiện quy trình lifecycle và ghi trạng thái có kiểm chứng.
+Not necessarily. Version history, trash, links, indexes, caches, downloads, and backups may still remain. Execute the lifecycle workflow and record verified status.
 
-**Q9. Tôi không biết nhãn nào đúng thì chọn mức cao nhất luôn được không?**
+**Q9. I don't know which label is right—can I just pick the highest tier?**
 
-Với tình huống chưa rõ, áp bảo vệ tạm thận trọng có thể phù hợp, nhưng **nhãn cao vĩnh viễn không thay thế review**. Hãy chọn trạng thái cần rà soát, mô tả mục đích và để người có thẩm quyền xác minh.
+In unclear situations, applying cautious temporary protection can be appropriate, yet **a permanent high label does not replace review**. Pick the needs-review state, describe the purpose, and let an authorized person verify.
 
-**Q10. Tôi có được đưa file vào AI assistant để hỏi nên gắn nhãn gì không?**
+**Q10. Can I feed a file into an AI assistant to ask which label to apply?**
 
-Chỉ khi công cụ và luồng xử lý đó được tổ chức cho phép đối với loại dữ liệu tương ứng. Không tự gửi tài liệu nhạy cảm, credential hoặc giấy tờ cá nhân vào dịch vụ ngoài phạm vi; việc phân loại cũng là một hoạt động xử lý dữ liệu phải được quản trị.
+Only if that tool and workflow are authorized by the organization for that data type. Never submit sensitive documents, credentials, or personal IDs to out-of-scope services; classification itself is a data processing activity that must be governed.
 
-## 19. Bài tập thực hành và tiêu chí đánh giá
+## 19. Hands-on exercise and assessment criteria
 
-Một nhóm đào tạo có các tệp sau:
+A training team has the following files:
 
-1. PDF giáo trình đã công bố nhưng còn comment ẩn.
-2. Spreadsheet điểm có email từng học viên.
-3. File thống kê số người hoàn thành theo lớp, có lớp chỉ một học viên.
-4. ZIP chứa file xác minh chứng chỉ nhưng scanner không mở được.
-5. Bản log lỗi upload có request ID và một bearer token còn hiệu lực.
-6. Bản xuất danh sách học viên trong môi trường test, sao chép từ production.
-7. Hợp đồng chưa công bố với đơn vị đào tạo bên ngoài.
-8. Ảnh screenshot một lỗi UI lộ một phần email của học viên.
+1. Published syllabus PDF that still has hidden comments.
+2. Grade spreadsheet containing individual student emails.
+3. Completion-count statistics file by class, with one class having only one student.
+4. ZIP containing certificate verification files that the scanner cannot open.
+5. Upload error log containing request ID and a still-valid bearer token.
+6. Exported student list in the test environment copied from production.
+7. Unpublished contract with an external training provider.
+8. Screenshot of a UI bug exposing part of a student's email.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Với mỗi tệp, xác định loại dữ liệu, mục đích, người nhận hợp lý và nhãn **đề xuất** theo taxonomy minh họa.
-2. Chỉ ra khi nào phải chọn `NEEDS_REVIEW` hoặc không được tự phát hành.
-3. Viết một thông báo UI ngắn cho trường hợp spreadsheet điểm chuẩn bị được chia sẻ qua link public.
-4. Viết một thông báo UI khác cho trường hợp scanner không mở được ZIP.
-5. Giải thích vì sao PDF có comment ẩn chưa thể tự công bố dù phần hiển thị đã duyệt.
-6. Đề xuất một bản export tối thiểu cho báo cáo tỷ lệ hoàn thành, có kiểm tra nhóm nhỏ.
-7. Chỉ ra các hành động an ninh cần đánh giá khi phát hiện bearer token trong log.
-8. Nêu tại sao dữ liệu test là bản copy production không tự được hạ nhãn.
-9. Tạo một kịch bản review/hạ nhãn có owner, bằng chứng và kiểm tra version.
-10. Liệt kê những bản sao cần xem khi một tài liệu từng được chia sẻ quá rộng.
-11. Thiết kế một bài kiểm tra khả năng sử dụng cho người mới, gồm tiêu chí xác nhận họ hiểu khi nào phải hỏi.
-12. Chọn ba chỉ số đo hiệu quả hướng dẫn ngoài tỷ lệ bấm “Hoàn tất”.
+1. For each file, identify data category, purpose, reasonable recipients, and **proposed** label per the illustrative taxonomy.
+2. Indicate when `NEEDS_REVIEW` must be chosen or self-release must be blocked.
+3. Write a brief UI message for the case where the grade spreadsheet is about to be shared via a public link.
+4. Write another UI message for the case where the scanner cannot open the ZIP.
+5. Explain why a PDF with hidden comments cannot be auto-published even though visible content is approved.
+6. Propose a minimal export for the completion rate report, including small-group checks.
+7. Identify security actions to evaluate upon detecting a bearer token in logs.
+8. Explain why test data copied from production cannot be auto-downgraded.
+9. Create a review/downgrade scenario with owner, evidence, and version verification.
+10. List copies to inspect when a document was once shared too broadly.
+11. Design a usability test for newcomers, including criteria confirming they know when to ask.
+12. Choose three metrics measuring guidance effectiveness beyond the "Complete" click rate.
 
-### Hướng đối chiếu
+### Reference guide
 
-| Trường hợp | Điểm cần nêu trong đáp án |
+| Case | Points needed in answer |
 | --- | --- |
-| PDF có comment ẩn | Chưa thể coi bản hiện tại đã được làm sạch; kiểm tra/redact và phát hành bản mới |
-| Bảng điểm | Có dữ liệu cá nhân và tác động integrity; quyền theo nhiệm vụ, không link public |
-| Báo cáo lớp một người | Tổng hợp vẫn có rủi ro suy luận; cân nhắc ngưỡng công bố và cách giảm độ hạt |
-| ZIP chưa đọc | Không có bằng chứng an toàn; review có quyền và giữ hạn chế |
-| Log chứa token | Thu hồi/rotation khi cần, xử lý các bản log đã phát và sửa đường ghi log |
-| Bản copy production ở test | Vẫn chịu phân loại và nghĩa vụ nguồn; dùng synthetic khi khả thi |
-| Hợp đồng | Xem điều khoản và người nhận; không tự public vì là “tài liệu cộng tác” |
-| Screenshot | Có PII dù không phải bảng dữ liệu; redaction trước chia sẻ |
+| PDF with hidden comments | Current copy cannot be treated as sanitized; inspect/redact and release a new copy |
+| Gradebook | Contains personal data and integrity impact; task-scoped permissions, no public links |
+| One-person class report | Aggregates still pose inference risk; consider publication thresholds and coarsening granularity |
+| Unreadable ZIP | No safety evidence; authorized review and keep restricted |
+| Log containing token | Revoke/rotate as needed, handle emitted log copies, and fix log emitter |
+| Production copy in test | Still subject to source classification and obligations; use synthetic where feasible |
+| Contract | Review clauses and recipients; do not auto-public merely as a "collaboration doc" |
+| Screenshot | Contains PII despite not being a data table; redact before sharing |
 
-Không có một đáp án nhãn duy nhất cho mọi môi trường; điều quan trọng là **lý do, phạm vi và hành động kiểm soát** phù hợp với taxonomy và chính sách đang áp dụng.
+There is no single label answer for every environment; what matters is **rationale, scope, and control actions** aligned with applicable taxonomy and policy.
 
-### Checklist dành cho người gắn nhãn
+### Checklist for labelers
 
-- [ ] Tôi biết **đối tượng/phiên bản** nào đang được phân loại.
-- [ ] Tôi đã kiểm tra nội dung, metadata và các phần ẩn quan trọng.
-- [ ] Tôi biết dữ liệu này phục vụ **mục đích cụ thể** nào.
-- [ ] Tôi nhận diện được dữ liệu cá nhân, bí mật xác thực và thông tin nghiệp vụ đặc biệt.
-- [ ] Tôi đã cân nhắc hậu quả nếu nội dung bị lộ hoặc bị sửa sai.
-- [ ] Tôi hiểu khác nhau giữa **level**, **category tag**, **quyền truy cập** và **retention**.
-- [ ] Tôi không dựa chỉ vào tên file/folder hoặc điểm confidence của AI.
-- [ ] Tôi không tự mặc định file không đọc được là file an toàn.
-- [ ] Tôi biết chọn **Cần rà soát** khi chưa đủ thông tin.
-- [ ] Tôi đã xác định người nhận, hành động và thời hạn nếu chia sẻ.
-- [ ] Tôi đã cân nhắc rút gọn, masking, redaction hoặc tổng hợp trước khi xuất.
-- [ ] Tôi không hạ nhãn chỉ để vượt lỗi permission.
-- [ ] Tôi biết thay nội dung/version có thể yêu cầu phân loại lại.
-- [ ] Tôi biết các bản copy, link, cache, version và backup có thể tiếp tục tồn tại.
-- [ ] Tôi biết đường báo sự cố khi đã chia sẻ sai.
+- [ ] I know which **object/version** is being classified.
+- [ ] I inspected content, metadata, and important hidden parts.
+- [ ] I know the **specific purpose** this data serves.
+- [ ] I identified personal data, authentication secrets, and special business info.
+- [ ] I considered consequences if content is exposed or altered improperly.
+- [ ] I understand the difference between **level**, **category tag**, **access permissions**, and **retention**.
+- [ ] I do not rely solely on file/folder names or AI confidence scores.
+- [ ] I do not automatically treat unreadable files as safe files.
+- [ ] I know to select **Needs Review** when information is insufficient.
+- [ ] I identified recipients, actions, and expiration if sharing.
+- [ ] I considered trimming, masking, redaction, or aggregation prior to export.
+- [ ] I do not downgrade labels merely to bypass permission errors.
+- [ ] I know content/version changes may require reclassification.
+- [ ] I know copies, links, caches, versions, and backups can persist.
+- [ ] I know the incident reporting channel if mis-shared.
 
-### Checklist dành cho nhóm thiết kế hướng dẫn
+### Checklist for guidance designers
 
-- [ ] Taxonomy và ngôn ngữ nhãn phù hợp chính sách được phê duyệt.
-- [ ] Có ví dụ theo vai trò, định dạng file và tình huống nghiệp vụ.
-- [ ] Hướng dẫn xuất hiện **đúng lúc** upload, đổi nhãn, share, export và xóa.
-- [ ] Giao diện không ép người dùng đoán nhãn khi nội dung chưa được kiểm tra.
-- [ ] Có trạng thái review, owner, người phê duyệt và đường escalations.
-- [ ] Không mặc định cấp public access khi thiếu nhãn hoặc scan lỗi.
-- [ ] Hạ nhãn/phát hành có kiểm tra độc lập khi cần.
-- [ ] Hướng dẫn không tiết lộ PII/secret trong tooltip, ticket, log hoặc screenshot.
-- [ ] Decision gate thực thi ở backend/storage/API, không chỉ ở giao diện.
-- [ ] Hướng dẫn hỗ trợ accessibility, bản địa hóa và người dùng ít kinh nghiệm.
-- [ ] Có đánh giá usability bằng nhiệm vụ thực tế, không chỉ số lượt đọc.
-- [ ] Có kiểm toán mẫu **cả nhãn thấp**, rà soát false negative và lỗi nghiêm trọng.
-- [ ] Có version, owner và trigger cập nhật khi taxonomy/policy thay đổi.
-- [ ] Có quy trình liên hệ data owner, security/privacy khi xuất hiện ngoại lệ.
-- [ ] Đã xét dữ liệu dẫn xuất, retention, xóa, backup, log và test.
+- [ ] Taxonomy and label language align with approved policy.
+- [ ] Examples exist by role, file format, and business scenario.
+- [ ] Guidance appears **right at** upload, label change, share, export, and deletion.
+- [ ] UI does not force users to guess labels when content is uninspected.
+- [ ] Review status, owner, approvers, and escalation paths exist.
+- [ ] Public access is not granted by default when labels are missing or scans fail.
+- [ ] Downgrades/releases have independent checks when needed.
+- [ ] Guidance does not leak PII/secrets in tooltips, tickets, logs, or screenshots.
+- [ ] Decision gates execute in backend/storage/API, not solely in the UI.
+- [ ] Guidance supports accessibility, localization, and novice users.
+- [ ] Usability is evaluated with realistic tasks, not just page views.
+- [ ] Sample audits cover **low labels too**, reviewing false negatives and severe errors.
+- [ ] Versioning, ownership, and update triggers exist when taxonomy/policy changes.
+- [ ] Process exists to contact data owner and security/privacy on exceptions.
+- [ ] Derived data, retention, deletion, backups, logs, and tests are addressed.
 
-## 20. Ghi nhớ
+## 20. Takeaway
 
-**User guidance là cầu nối giữa chính sách phân loại và quyết định hằng ngày của người dùng.** Hướng dẫn tốt không chỉ mô tả nhãn, mà còn giúp người dùng biết **đối tượng đang xử lý, dữ liệu nào cần bảo vệ, mục đích và người nhận nào phù hợp, khi nào có thể giảm dữ liệu và lúc nào phải nhờ xác minh**.
+**User guidance is the bridge between classification policy and users' daily decisions.** Good guidance does not merely describe labels; it helps users know **what object they are handling, what data needs protection, which purposes and recipients fit, when data can be reduced, and when verification must be requested**.
 
-Trong `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, hãy phối hợp **hướng dẫn ngắn tại thao tác + ví dụ theo ngữ cảnh + lựa chọn review khi chưa chắc chắn + phân quyền thực thi độc lập + quy trình kiểm kê/lineage + masking, retention, xóa và quản lý bản sao**. Đo hiệu quả bằng khả năng ra quyết định đúng và giảm lỗi có hậu quả, không chỉ bằng số người đã chọn một nhãn trong biểu mẫu.
+Within `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, combine **brief action-time guidance + contextual examples + review option when uncertain + independent enforcement authorization + inventory/lineage workflows + masking, retention, deletion, and copy management**. Measure effectiveness by sound decision-making and reduction in high-consequence errors, not solely by how many people picked a label in a form.
 
-**Tài liệu tham khảo định hướng:** NIST Privacy Framework về quản trị rủi ro dữ liệu cá nhân; NIST SP 800-53 về kiểm soát truy cập, bảo vệ thông tin và audit; các nguyên tắc usable security, human-centered design và progressive disclosure khi thiết kế hướng dẫn; tài liệu chính thức của nền tảng lưu trữ/chia sẻ để kiểm tra quyền thực tế; OWASP Logging Cheat Sheet về hạn chế dữ liệu nhạy cảm trong log. Những ví dụ, nhãn và mẫu cấu hình ở đây phục vụ học tập, cần được điều chỉnh theo chính sách và nghĩa vụ áp dụng của tổ chức.
+**Directional references:** NIST Privacy Framework on managing personal data risk; NIST SP 800-53 on access control, information protection, and audit; usable security, human-centered design, and progressive disclosure principles for guidance design; official storage/sharing platform documentation for verifying actual permissions; OWASP Logging Cheat Sheet on limiting sensitive data in logs. Examples, labels, and config templates here serve educational purposes and must be adapted to the organization's policies and applicable obligations.

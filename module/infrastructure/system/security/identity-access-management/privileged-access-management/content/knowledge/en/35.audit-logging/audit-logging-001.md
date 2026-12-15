@@ -1,150 +1,150 @@
-# Log đăng nhập đặc quyền
+# Privileged Login Logs
 
-Một dòng log ghi “đăng nhập thành công bằng tài khoản quản trị” chưa đủ để trả lời ai đã truy cập máy chủ sản xuất, có được phép truy cập hay không và có đi qua hệ thống PAM hay không. Tài khoản đích có thể được nhiều người sử dụng thông qua cơ chế quản lý tập trung; địa chỉ nguồn mà máy chủ nhìn thấy có thể chỉ là địa chỉ của máy trung chuyển. Ngược lại, một lượt xác thực thành công tại cổng PAM chưa chứng minh rằng người dùng đã vào được tài nguyên đích.
+A log line stating “successful login with an administrative account” is not enough to answer who accessed a production server, whether they were authorized to access it, and whether the access went through the PAM system. The target account may be used by multiple people through centralized management; the source address seen by the server may only be the address of a jump host. Conversely, a successful authentication at the PAM portal does not prove that the user actually entered the target resource.
 
-Trong quản lý truy cập đặc quyền, log đăng nhập phải giúp dựng lại mối liên hệ giữa danh tính gốc, quyền được cấp, tài khoản đích và kết quả truy cập. Bài này trình bày cách xác định sự kiện cần ghi, thiết kế dữ liệu, đối chiếu nhiều nguồn và vận hành đường thu thập để các bản ghi thực sự có giá trị khi điều tra hoặc kiểm toán.
+In privileged access management, login logs must help reconstruct the relationship between the originating identity, granted privilege, target account, and access outcome. This lesson explains how to identify events to log, design the data schema, correlate multiple sources, and operate the collection pipeline so that records are genuinely valuable during investigations or audits.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt đăng nhập cổng PAM, đăng nhập tài nguyên đích, cấp quyền và sử dụng quyền.
-- Xác định những trường dữ liệu cần có để quy trách nhiệm một lần đăng nhập đặc quyền.
-- Thiết kế chuỗi tương quan giữa yêu cầu truy cập, quyết định cho phép, phiên PAM và phiên đích.
-- Nhận diện truy cập trực tiếp, chuỗi thất bại bất thường và khoảng trống thu thập log.
-- Kiểm tra độ đầy đủ của log bằng các tình huống có kết quả biết trước trong môi trường thử nghiệm.
+- Distinguish between PAM portal login, target resource login, privilege granting, and privilege usage.
+- Identify the data fields required to attribute a privileged login to an accountable identity.
+- Design a correlation chain across access requests, authorization decisions, PAM sessions, and target sessions.
+- Detect direct access, anomalous failure sequences, and log collection gaps.
+- Verify log completeness using test scenarios with known outcomes in a test environment.
 
-Phạm vi chính là sự kiện xác thực và mở phiên có liên quan đến tài khoản hoặc đường truy cập đặc quyền: tài khoản quản trị, tài khoản dịch vụ, tài khoản hạ tầng và danh tính máy được cấp quyền cao. Ghi lệnh, quay phiên, thay đổi cấu hình và truy cập dữ liệu là các lớp bằng chứng khác. Có thể liên kết đến chúng, nhưng log đăng nhập không thay thế được các lớp đó.
+The primary scope covers authentication and session initiation events related to privileged accounts or privileged access paths: administrative accounts, service accounts, infrastructure accounts, and highly privileged machine identities. Command logging, session recording, configuration changes, and data access are separate evidence layers. Login logs can link to them, but cannot replace those layers.
 
-## 2. Hiểu đúng “đăng nhập đặc quyền”
+## 2. Understanding “Privileged Login” Correctly
 
-### 2.1. Đặc quyền nằm trong ngữ cảnh tài nguyên
+### 2.1. Privilege Exists in Resource Context
 
-Không nên chỉ chọn những tài khoản có tên chứa `admin` hoặc `root`. Một tài khoản tên `deploy-bot` có thể có khả năng triển khai lên toàn bộ cụm sản xuất. Một người dùng thông thường có thể đăng nhập bằng danh tính cá nhân rồi nhận vai trò quản trị trong một khoảng thời gian giới hạn.
+Do not select only accounts whose names contain `admin` or `root`. An account named `deploy-bot` may have the capability to deploy across an entire production cluster. A regular user may log in with a personal identity and then assume an administrative role for a limited time window.
 
-Việc phân loại cần dựa trên danh mục quyền và quan hệ tài khoản–tài nguyên, chẳng hạn:
+Classification should be based on privilege catalogs and account–resource relationships, such as:
 
-- Tài khoản có quyền quản trị hệ điều hành trên máy đích.
-- Danh tính có quyền quản trị cơ sở dữ liệu, thiết bị mạng hoặc nền tảng ảo hóa.
-- Vai trò có quyền sửa chính sách truy cập hoặc quản lý credential.
-- Tài khoản dịch vụ có quyền triển khai, thay đổi cấu hình hoặc đọc bí mật quan trọng.
-- Tài khoản khẩn cấp được dùng khi đường truy cập thông thường không hoạt động.
+- Accounts with operating system administrative privileges on target hosts.
+- Identities with administrative privileges on databases, network devices, or virtualization platforms.
+- Roles with permissions to modify access policies or manage credentials.
+- Service accounts with permissions to deploy, modify configuration, or read critical secrets.
+- Emergency accounts used when normal access paths are unavailable.
 
-Nên lưu lý do phân loại và phiên bản nguồn phân loại. Nếu quyền của tài khoản thay đổi sau sự kiện, hệ thống điều tra vẫn cần biết tài khoản được coi là đặc quyền theo ngữ cảnh nào tại thời điểm đăng nhập. Một tra cứu danh mục hiện tại không tự động phản ánh đúng trạng thái quá khứ.
+The classification rationale and the version of the classification source should be stored. If an account's privileges change after the event, the investigative system still needs to know under what context the account was considered privileged at the time of login. A lookup against the current catalog does not automatically reflect past state accurately.
 
-### 2.2. Bốn mốc dễ bị nhầm
+### 2.2. Four Easily Confused Milestones
 
-| Mốc | Điều có thể khẳng định | Điều chưa thể khẳng định |
+| Milestone | What Can Be Asserted | What Cannot Yet Be Asserted |
 | --- | --- | --- |
-| Xác thực tại nhà cung cấp danh tính hoặc PAM thành công | Một danh tính đã vượt qua bước xác thực được ghi nhận | Người đó đã vào máy đích hoặc đã nhận quyền quản trị |
-| Yêu cầu truy cập được cho phép | Chính sách hoặc người phê duyệt đã cho phép một phạm vi truy cập | Kết nối đã được thiết lập thành công |
-| Đăng nhập đích thành công | Nguồn log đích xác nhận một lượt đăng nhập theo ngữ nghĩa của nó | Người dùng đã thực hiện hành động quản trị cụ thể |
-| Nâng quyền hoặc nhận vai trò thành công | Một ngữ cảnh quyền cao đã được tạo hoặc kích hoạt | Mọi thao tác sau đó đều hợp lệ hay nằm trong mục đích đã duyệt |
+| Authentication at identity provider or PAM succeeded | An identity passed the recorded authentication step | That person entered the target host or received administrative privileges |
+| Access request allowed | A policy or approver allowed an access scope | The connection was established successfully |
+| Target login succeeded | The target log source confirmed a login according to its semantics | The user performed a specific administrative action |
+| Privilege escalation or role assumption succeeded | An elevated privilege context was created or activated | All subsequent actions were valid or within the approved purpose |
 
-Một giao thức có thể xác thực thành công nhưng không mở được phiên sử dụng do lỗi cấu hình, giới hạn kết nối hoặc chính sách khác. Do đó, hãy giữ nguyên khác biệt giữa `authentication.succeeded` và `session.started` nếu nguồn dữ liệu cung cấp được cả hai.
+A protocol may authenticate successfully yet fail to open a usable session due to configuration errors, connection limits, or another policy. Therefore, preserve the distinction between `authentication.succeeded` and `session.started` if the data source provides both.
 
-## 3. Mô hình danh tính để quy trách nhiệm
+## 3. Identity Model for Accountability
 
-### 3.1. Danh tính người khởi tạo khác tài khoản đăng nhập đích
+### 3.1. Initiating Identity Differs from Target Login Account
 
-Giả sử Lan đăng nhập bằng danh tính cá nhân, được phép truy cập máy chủ `app-prod-07` rồi PAM dùng tài khoản `ops-admin` để mở phiên. Máy đích có thể chỉ ghi nhận `ops-admin` từ địa chỉ của gateway.
+Suppose Lan logs in with a personal identity, is allowed to access server `app-prod-07`, and PAM uses account `ops-admin` to open the session. The target machine may only record `ops-admin` from the gateway address.
 
-Chuỗi cần chứng minh là:
+The chain that must be proven is:
 
 ```text
-Danh tính cá nhân của Lan
-    → yêu cầu truy cập được phép
-    → phiên kết nối do PAM quản lý
-    → tài khoản ops-admin trên app-prod-07
-    → kết quả xác thực và mở phiên tại đích
+Lan's personal identity
+    → allowed access request
+    → connection session managed by PAM
+    → ops-admin account on app-prod-07
+    → authentication and session initiation outcome at target
 ```
 
-Không nên gộp tất cả thành một trường `username`. Ít nhất cần phân biệt:
+Do not merge everything into a single `username` field. At minimum, distinguish:
 
-- **Actor:** danh tính khởi tạo hành động. Với người dùng, đây thường là định danh cá nhân ổn định trong hệ thống danh tính.
-- **Target principal:** tài khoản hoặc vai trò thực sự được dùng trên tài nguyên đích.
-- **Broker:** thành phần trung gian thiết lập kết nối hoặc chuyển tiếp yêu cầu.
-- **Target resource:** tài nguyên nhận kết nối, nên có định danh tài sản ngoài tên hiển thị.
+- **Actor:** the identity initiating the action. For human users, this is typically a stable personal identifier in the identity system.
+- **Target principal:** the account or role actually used on the target resource.
+- **Broker:** the intermediary component establishing the connection or forwarding the request.
+- **Target resource:** the resource receiving the connection, which should have an asset identifier in addition to a display name.
 
-Mỗi định danh cần đi kèm miền hoặc hệ thống cấp phát. Hai tài khoản cùng tên `admin` trên hai thiết bị không mặc nhiên là cùng một danh tính.
+Every identifier must be accompanied by its issuing domain or system. Two accounts both named `admin` on two different devices are not automatically the same identity.
 
-### 3.2. Danh tính máy cũng cần được quy về workload
+### 3.2. Machine Identities Must Also Be Attributed to Workloads
 
-Với tác vụ tự động, actor có thể là workload hoặc tài khoản dịch vụ thay vì con người. Log nên chỉ rõ đó là danh tính không tương tác, workload nào dùng nó và hệ thống nào sở hữu workload.
+For automated tasks, the actor may be a workload or service account rather than a human. Logs should clearly indicate that this is a non-interactive identity, which workload uses it, and which system owns the workload.
 
-Ví dụ, pipeline `release-api` nhận credential ngắn hạn rồi đăng nhập máy triển khai. Bằng chứng hữu ích gồm định danh workload đã được xác thực, định danh lần chạy, tài khoản đích và tham chiếu quyết định cấp credential hoặc cấp quyền. Người kích hoạt pipeline có thể được ghi như một thuộc tính riêng nếu đã được hệ thống xác minh; không tự suy ra người đó là actor của mọi lần đăng nhập nền.
+For example, the `release-api` pipeline receives a short-lived credential and logs into a deployment host. Useful evidence includes the authenticated workload identity, run identifier, target account, and a reference to the credential issuance or authorization decision. The person who triggered the pipeline may be recorded as a separate attribute if verified by the system; do not automatically infer that person is the actor for every background login.
 
-Tên workload do ứng dụng tự khai không có độ tin cậy tương đương định danh được nền tảng xác thực. Hãy lưu nguồn của thông tin để người điều tra hiểu giới hạn của phép gán danh tính.
+A self-reported workload name from an application does not have the same trustworthiness as a platform-authenticated identity. Store the source of the information so investigators understand the limits of the identity attribution.
 
-### 3.3. Không suy đoán từ IP và thời gian
+### 3.3. Do Not Infer from IP Address and Time Alone
 
-Địa chỉ IP hữu ích để điều tra nhưng không phải định danh duy nhất của con người. NAT, VPN, gateway, proxy và máy dùng chung đều có thể làm nhiều người xuất hiện dưới cùng một địa chỉ.
+IP addresses are useful for investigation but are not unique human identifiers. NAT, VPNs, gateways, proxies, and shared hosts can all make multiple people appear under the same address.
 
-Ưu tiên mã liên kết được tạo và quản lý bởi hệ thống tin cậy. Nếu chỉ ghép được theo thời gian, địa chỉ và tài khoản, phải coi kết quả là ứng viên tương quan có thể nhầm, đặc biệt khi nhiều phiên diễn ra đồng thời.
+Prefer correlation IDs generated and managed by trusted systems. If matching can only be done by time, address, and account, the result must be treated as a correlation candidate that may be mistaken, especially when multiple sessions occur concurrently.
 
-## 4. Những sự kiện cần thu thập
+## 4. Events to Collect
 
-Một thiết kế tối thiểu cần quan sát được cả thành công, thất bại và trường hợp bị chặn trước khi gửi tới đích.
+A minimum design needs visibility into successes, failures, and cases blocked before reaching the target.
 
-| Nhóm sự kiện | Ví dụ trong PAM | Giá trị điều tra |
+| Event Group | Example in PAM | Investigative Value |
 | --- | --- | --- |
-| Xác thực vào đường truy cập | Đăng nhập cổng quản trị, gateway hoặc bastion | Xác định danh tính và điểm vào |
-| Yêu cầu và quyết định truy cập | Yêu cầu tới máy sản xuất được chấp thuận hoặc từ chối | Đối chiếu việc đăng nhập với phạm vi được phép |
-| Xác thực đích | Tài khoản quản trị được đích chấp nhận hoặc từ chối | Chứng minh kết quả tại tài nguyên |
-| Mở và đóng phiên | Phiên đầu cuối hoặc giao diện quản trị bắt đầu, kết thúc | Xác định khoảng tồn tại của phiên và liên kết bằng chứng |
-| Nâng quyền hoặc nhận vai trò | Một phiên chuyển sang ngữ cảnh có quyền cao | Bổ sung mốc đặc quyền khi đăng nhập ban đầu chưa có quyền cao |
-| Hoạt động của đường log | Collector mất liên lạc, hàng đợi đầy, nguồn ngừng gửi | Phân biệt không có truy cập với không quan sát được truy cập |
+| Authentication to access path | Login to admin portal, gateway, or bastion | Identify the identity and entry point |
+| Access request and decision | Request to production host approved or denied | Reconcile login against allowed scope |
+| Target authentication | Administrative account accepted or rejected by target | Prove outcome at the resource |
+| Session open and close | Terminal or administrative interface session started, ended | Determine session lifespan and link evidence |
+| Privilege escalation or role assumption | A session transitions into an elevated privilege context | Add privilege milestone when initial login lacks high privilege |
+| Log pipeline health | Collector disconnected, queue full, source stopped sending | Distinguish no access from inability to observe access |
 
-Không phải mọi hệ thống đều có một phiên kéo dài. Truy cập API bằng danh tính máy có thể chỉ có sự kiện xác thực hoặc quyết định cho từng yêu cầu. Khi đó, liên kết bằng request ID hoặc định danh lần gọi thay vì tạo ra một phiên giả mà hệ thống thực tế không có.
+Not every system has a long-lived session. API access using machine identities may only have authentication or decision events per request. In that case, link via request ID or invocation identifier rather than inventing a synthetic session that does not exist in practice.
 
-Đăng xuất cũng không luôn có bản ghi tin cậy, chẳng hạn khi máy bị tắt đột ngột hoặc đường truyền đứt. Trạng thái `unknown` hoặc `terminated_by_timeout` phải khác với một sự kiện đăng xuất bình thường có nguồn chứng minh.
+Logouts also do not always have a reliable record, such as when a machine shuts down abruptly or a connection drops. A status of `unknown` or `terminated_by_timeout` must remain distinct from a normal logout event backed by authoritative evidence.
 
-## 5. Thiết kế bản ghi đăng nhập
+## 5. Designing the Login Record
 
-### 5.1. Các nhóm trường quan trọng
+### 5.1. Key Field Groups
 
-| Nhóm | Trường gợi ý | Ý nghĩa và lưu ý |
+| Group | Suggested Fields | Meaning and Notes |
 | --- | --- | --- |
-| Định danh sự kiện | `event_id`, `schema_version`, `source_event_id` | Phân biệt bản ghi, theo dõi thay đổi schema và hỗ trợ khử trùng |
-| Nguồn phát | `source_system`, `source_instance`, `collector_id` | Biết hệ thống nào khẳng định sự kiện và collector nào tiếp nhận |
-| Thời gian | `event_time`, `observed_time`, `ingested_time` | Tách lúc sự kiện xảy ra, lúc collector thấy và lúc kho log nhận |
-| Danh tính khởi tạo | `actor_id`, `actor_type`, `identity_authority` | Phân biệt người, dịch vụ và hệ thống cấp danh tính |
-| Tài khoản đích | `target_account_id`, `target_account_name`, `target_account_scope` | Xác định đúng tài khoản trong đúng máy, miền hoặc tenant |
-| Tài nguyên đích | `target_asset_id`, `target_name`, `environment` | Dùng định danh ổn định, kèm tên để hỗ trợ vận hành |
-| Nguồn kết nối | `client_ip`, `peer_ip`, `gateway_id`, `access_path` | Phân biệt máy người dùng với nút kết nối trực tiếp tới đích |
-| Ngữ nghĩa sự kiện | `event_type`, `outcome`, `reason_category` | Tách loại hành động, kết quả và nguyên nhân đã chuẩn hóa |
-| Tương quan | `access_request_id`, `pam_session_id`, `target_session_id` | Nối các chặng; có thể để rỗng khi nguồn không cung cấp |
-| Ngữ cảnh chính sách | `decision_id`, `policy_id`, `policy_version`, `grant_id` | Tham chiếu quyết định và quyền đã cấp tại thời điểm liên quan |
-| Độ tin cậy dữ liệu | `actor_attribution`, `correlation_method`, `correlation_confidence` | Cho biết đâu là thông tin trực tiếp, đâu là suy luận |
+| Event identification | `event_id`, `schema_version`, `source_event_id` | Distinguish records, track schema changes, and support deduplication |
+| Source emitter | `source_system`, `source_instance`, `collector_id` | Know which system asserted the event and which collector received it |
+| Timestamps | `event_time`, `observed_time`, `ingested_time` | Separate when the event occurred, when the collector saw it, and when the log store received it |
+| Initiating identity | `actor_id`, `actor_type`, `identity_authority` | Distinguish human, service, and identity provider |
+| Target account | `target_account_id`, `target_account_name`, `target_account_scope` | Identify the exact account on the right host, domain, or tenant |
+| Target resource | `target_asset_id`, `target_name`, `environment` | Use stable identifiers alongside names to support operations |
+| Connection source | `client_ip`, `peer_ip`, `gateway_id`, `access_path` | Distinguish the user's machine from the node connecting directly to the target |
+| Event semantics | `event_type`, `outcome`, `reason_category` | Separate action type, outcome, and normalized reason |
+| Correlation | `access_request_id`, `pam_session_id`, `target_session_id` | Link hops; may be left empty when not provided by the source |
+| Policy context | `decision_id`, `policy_id`, `policy_version`, `grant_id` | Reference the decision and privilege granted at the relevant time |
+| Data confidence | `actor_attribution`, `correlation_method`, `correlation_confidence` | Indicate what is direct fact versus inferred |
 
-Đây là schema minh họa, không phải tên trường bắt buộc của một sản phẩm. Khi triển khai, cần định nghĩa kiểu dữ liệu, độ dài, tập giá trị, quy tắc để rỗng và nguồn cung cấp cho từng trường.
+This is an illustrative schema, not mandatory field names for a specific product. During implementation, define data types, lengths, value sets, nullability rules, and supplying sources for each field.
 
-Trường bắt buộc nên phụ thuộc loại sự kiện. Chẳng hạn, một lần PAM từ chối yêu cầu chưa có `target_session_id`; một kết nối đi thẳng ngoài PAM có thể không có `pam_session_id`. Thiếu những trường này là thông tin cần phân tích, không phải lý do để loại bỏ sự kiện.
+Required fields should depend on event type. For instance, a PAM request denial will not yet have a `target_session_id`; a direct connection bypassing PAM may lack a `pam_session_id`. The absence of these fields is information to analyze, not a reason to drop the event.
 
-### 5.2. Giữ riêng thời điểm xảy ra và thời điểm nhận
+### 5.2. Keep Occurrence Time Separate from Receipt Time
 
-Nên dùng thời gian có múi giờ rõ ràng, thường chuẩn hóa sang UTC, với độ chính xác phù hợp nguồn. Một bản ghi nhận lúc 09:05 có thể mô tả lần đăng nhập xảy ra lúc 09:00 nhưng bị giữ trong hàng đợi năm phút.
+Use timestamps with explicit timezones, typically normalized to UTC, at a precision appropriate to the source. A record received at 09:05 may describe a login that occurred at 09:00 but sat in a queue for five minutes.
 
-Nếu chỉ lưu thời gian nhận, người điều tra dễ đặt nhầm thứ tự giữa phê duyệt và đăng nhập. Nếu chỉ lưu thời gian nguồn, khó phát hiện đường log bị trễ hoặc nguồn có đồng hồ sai.
+If only receipt time is stored, investigators can easily misorder approval and login. If only source time is stored, it is difficult to detect delayed log pipelines or sources with clock skew.
 
-Ngoài đồng bộ đồng hồ, nên theo dõi độ lệch và độ tin cậy thời gian của các nguồn quan trọng. Không dùng chênh lệch vài giây làm bằng chứng tuyệt đối khi độ lệch nguồn chưa được kiểm soát. Các sự kiện đến muộn phải có cách được bổ sung vào cửa sổ tương quan phù hợp.
+Beyond clock synchronization, monitor clock drift and time reliability of critical sources. Do not treat a difference of a few seconds as absolute proof when source skew is uncontrolled. Late-arriving events must have a mechanism to be incorporated into the appropriate correlation window.
 
-### 5.3. Chuẩn hóa nhưng bảo toàn ý nghĩa nguồn
+### 5.3. Normalize While Preserving Source Meaning
 
-Một nguồn ghi “không được phép mở phiên”, nguồn khác ghi “sai credential”. Cả hai có thể có kết quả `failure`, nhưng nguyên nhân và hành động xử lý khác nhau.
+One source records “not permitted to open session,” while another records “invalid credential.” Both may have an outcome of `failure`, yet their causes and remediation actions differ.
 
-Hệ thống chuẩn hóa nên:
+The normalization system should:
 
-- Giữ loại và mã kết quả gốc khi chúng không chứa dữ liệu cần loại bỏ.
-- Ánh xạ sang nhóm nguyên nhân dùng chung như `authentication_rejected`, `policy_denied`, `account_restricted` hoặc `connection_error`.
-- Dùng `unknown` khi chưa biết nguyên nhân; không ép mọi lỗi kết nối thành sai mật khẩu.
-- Ghi phiên bản phép ánh xạ để có thể giải thích báo cáo được tạo trước và sau một lần thay đổi parser.
+- Retain original result types and codes when they do not contain data that must be stripped.
+- Map to shared reason categories such as `authentication_rejected`, `policy_denied`, `account_restricted`, or `connection_error`.
+- Use `unknown` when the cause is not known; do not force every connection error into wrong password.
+- Record the mapping version so reports generated before and after a parser change can be explained.
 
-Nguyên nhân chi tiết phục vụ đội vận hành có thể được giới hạn quyền xem. Giao diện trả cho người dùng cuối không nhất thiết hiển thị toàn bộ chi tiết đó.
+Detailed reasons intended for operations teams may have restricted read permissions. Interfaces returned to end users need not display all of those details.
 
-## 6. Ví dụ một bản ghi đã tương quan
+## 6. Example of a Correlated Record
 
-Bản JSON sau là dữ liệu giả lập của một sự kiện xác thực đích thành công đã được bổ sung ngữ cảnh từ PAM. Bản ghi gốc tại đích và nguồn thông tin dùng để tương quan vẫn cần được bảo quản riêng theo chính sách log.
+The following JSON is synthetic data representing a successful target authentication event enriched with PAM context. The original target record and the source information used for correlation must still be preserved separately according to log policy.
 
 ```json
 {
@@ -198,73 +198,73 @@ Bản JSON sau là dữ liệu giả lập của một sự kiện xác thực �
 }
 ```
 
-Ví dụ này dùng hai địa chỉ khác nhau có chủ đích. `client_ip` là địa chỉ khách do PAM quan sát; `peer_ip` là nút mà đích thấy kết nối trực tiếp. Việc bổ sung `client_ip` không được làm mất `peer_ip` gốc hoặc khiến người đọc tưởng máy đích đã trực tiếp nhìn thấy máy khách.
+This example intentionally uses two different addresses. `client_ip` is the client address observed by PAM; `peer_ip` is the node that the target saw connecting directly. Enriching `client_ip` must not overwrite the original `peer_ip` or mislead readers into thinking the target host saw the client machine directly.
 
-Giá trị `trusted_connection_mapping` chỉ hợp lệ khi tích hợp thực sự có bảng ánh xạ đáng tin cậy giữa hai phiên. Không gắn độ tin cậy cao chỉ vì tên tài khoản và thời gian gần nhau.
+The value `trusted_connection_mapping` is only valid when the integration actually has a reliable mapping table between the two sessions. Do not assign high confidence solely because the account name and timestamps are close.
 
-Nếu chưa xác định actor, nên để `actor.id` rỗng theo schema và ghi trạng thái `unattributed`, đồng thời tạo công việc xử lý phù hợp. Một actor bị thiếu trung thực tốt hơn việc điền tên người được phỏng đoán.
+If the actor has not been identified, leave `actor.id` empty according to the schema and record an `unattributed` status, while creating an appropriate follow-up task. An honestly missing actor is better than filling in a guessed name.
 
-## 7. Dựng chuỗi bằng chứng từ nhiều nguồn
+## 7. Building an Evidence Chain from Multiple Sources
 
-### 7.1. Luồng truy cập qua PAM
+### 7.1. Access Flow Through PAM
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant I as Hệ thống danh tính
+    participant U as User
+    participant I as Identity System
     participant P as PAM
-    participant T as Tài nguyên đích
-    participant L as Kho log
-    U->>I: Xác thực bằng danh tính cá nhân
-    I-->>L: Kết quả xác thực
-    U->>P: Yêu cầu truy cập tài nguyên
-    P-->>L: Yêu cầu và quyết định chính sách
-    P->>T: Thiết lập kết nối bằng tài khoản đích
-    T-->>L: Kết quả xác thực và mã phiên đích
-    P-->>L: Mã phiên PAM và ánh xạ kết nối
-    Note over L: Tương quan actor, yêu cầu, tài khoản và tài nguyên
+    participant T as Target Resource
+    participant L as Log Store
+    U->>I: Authenticate with personal identity
+    I-->>L: Authentication outcome
+    U->>P: Request resource access
+    P-->>L: Request and policy decision
+    P->>T: Establish connection with target account
+    T-->>L: Authentication outcome and target session ID
+    P-->>L: PAM session ID and connection mapping
+    Note over L: Correlate actor, request, account, and resource
 ```
 
-Sơ đồ biểu diễn các sự kiện logic; trong hệ thống thực, đường truyền log thường đi qua agent hoặc collector và bản ghi có thể đến khác thứ tự.
+The diagram represents logical events; in real systems, log transport typically passes through agents or collectors and records may arrive out of order.
 
-Để kiểm tra một lần đăng nhập, hãy lần theo các câu hỏi:
+To verify a login, trace the following questions:
 
-1. Danh tính khởi tạo được hệ thống nào xác thực?
-2. Quyết định cho phép áp dụng cho actor, tài khoản, tài nguyên và khoảng thời gian nào?
-3. PAM đã tạo kết nối nào, bằng tài khoản nào?
-4. Đích báo xác thực hoặc mở phiên thành công hay thất bại?
-5. Có phép ánh xạ đáng tin cậy giữa sự kiện PAM và sự kiện đích không?
+1. Which system authenticated the initiating identity?
+2. Which actor, account, resource, and time window did the allow decision apply to?
+3. Which connection did PAM create, and using which account?
+4. Did the target report authentication or session initiation as succeeded or failed?
+5. Is there a reliable mapping between the PAM event and the target event?
 
-Một yêu cầu đã duyệt cho máy A không giải thích được đăng nhập vào máy B. Một quyền đã hết hạn không trở thành hợp lệ chỉ vì tồn tại một ticket có cùng tên người dùng.
+An approved request for host A does not explain a login to host B. An expired privilege does not become valid merely because a ticket exists with the same username.
 
-### 7.2. Dùng khóa tương quan đúng phạm vi
+### 7.2. Use Properly Scoped Correlation Keys
 
-Mã phiên đích có thể chỉ duy nhất trong một máy hoặc trong một lần khởi động. Khi lưu, cần kết hợp mã với phạm vi nguồn, chẳng hạn định danh tài sản và ngữ cảnh khởi động nếu hệ thống có cung cấp. Tương tự, request ID chỉ có ý nghĩa khi biết hệ thống đã sinh nó.
+A target session ID may only be unique within a single host or a single boot cycle. When storing it, combine the ID with its source scope, such as asset identifier and boot context if provided by the system. Likewise, a request ID is only meaningful when the system that generated it is known.
 
-Không nên tin một header do khách tự gửi chỉ vì nó có tên `pam-session-id`. Nếu dùng mã truyền qua nhiều chặng, phải xác định ai sinh mã, thành phần nào được quyền gắn hoặc sửa mã và cách kiểm tra tính tin cậy của việc gắn mã.
+Do not trust a client-supplied header just because it is named `pam-session-id`. If an ID is propagated across multiple hops, define who generates it, which components are authorized to attach or modify it, and how to verify the trustworthiness of that attachment.
 
-Với nguồn không hỗ trợ truyền mã, tích hợp có thể tạo ánh xạ từ broker, thông tin kết nối và log đích. Cần mô tả giới hạn và trường hợp nhiều ứng viên. Không chọn ngẫu nhiên một actor để buộc mọi sự kiện có đủ trường.
+For sources that do not support ID propagation, the integration may build mappings from the broker, connection metadata, and target logs. Document limitations and multi-candidate cases. Do not pick an actor at random just to force every event to have populated fields.
 
-### 7.3. Tài khoản dùng chung và credential checkout
+### 7.3. Shared Accounts and Credential Checkout
 
-Khi PAM cung cấp phiên proxy, hệ thống có thể liên kết từng phiên với người khởi tạo mà không phải cho người đó biết mật khẩu đích. Khi chỉ checkout credential, bằng chứng checkout cho thấy ai nhận credential trong một khoảng thời gian; nó không luôn chứng minh ai đã dùng credential cho từng lần đăng nhập.
+When PAM provides a proxied session, the system can link each session to the initiator without revealing the target password to that user. When only credential checkout is used, checkout evidence shows who received the credential during a time window; it does not always prove who used the credential for each individual login.
 
-Nếu hai người cùng có khả năng dùng một tài khoản đích, log chỉ ghi tên tài khoản sẽ thiếu khả năng quy trách nhiệm. Cần thiết kế thêm biện pháp như tài khoản cá nhân, quyền hoặc credential ngắn hạn có định danh riêng, kiểm soát checkout độc quyền phù hợp, hoặc bắt buộc đi qua đường truy cập có ánh xạ phiên. Không nên khẳng định quy trách nhiệm đầy đủ chỉ từ việc tài khoản đã nằm trong vault.
+If two people can simultaneously use the same target account, logs recording only the account name lack accountability. Additional controls must be designed, such as individual accounts, short-lived privileges or credentials with distinct identities, appropriate exclusive checkout controls, or mandatory routing through an access path with session mapping. Do not assert full accountability merely because an account is stored in a vault.
 
-## 8. Các tình huống phát hiện quan trọng
+## 8. Key Detection Scenarios
 
-### 8.1. Đăng nhập đặc quyền không khớp đường PAM
+### 8.1. Privileged Login Without a Matching PAM Path
 
-Một đăng nhập đích thành công nhưng chưa ghép được với phiên PAM có thể cho thấy truy cập trực tiếp, tài khoản chưa onboard, ngoại lệ khẩn cấp hoặc lỗi thu thập. Đây là tín hiệu cần kiểm tra, chưa tự động là hành vi xâm nhập.
+A successful target login that cannot be matched to a PAM session may indicate direct access, an un-onboarded account, an emergency exception, or a collection failure. This is a signal requiring inspection, not automatically an intrusion.
 
-Để tín hiệu hữu ích, cần có:
+To make the signal actionable, you need:
 
-- Danh mục tài nguyên nào bắt buộc đi qua PAM và từ thời điểm nào.
-- Danh mục tài khoản hoặc workload được phép dùng đường khác, có chủ sở hữu và hạn dùng ngoại lệ.
-- Tình trạng tiếp nhận log từ PAM và đích trong khoảng thời gian đang xét.
-- Khoảng chờ sự kiện đến muộn và tiêu chí tương quan được kiểm thử.
+- An inventory of which resources require routing through PAM and effective from what time.
+- An inventory of accounts or workloads permitted to use alternate paths, with owners and exception expiration dates.
+- Log ingestion health status from both PAM and the target over the time window under review.
+- A late-event wait window and tested correlation criteria.
 
-Truy vấn minh họa dưới đây dùng ba bảng logic, không phải cú pháp triển khai trực tiếp cho mọi hệ thống. Giả định các bảng đã được khử trùng, `target_logins` chứa đăng nhập trên tài nguyên bắt buộc qua PAM, và pipeline đối chiếu đã chờ hết độ trễ cho phép.
+The illustrative query below uses three logical tables, not direct implementation syntax for every system. It assumes tables are deduplicated, `target_logins` contains logins on resources requiring PAM, and the reconciliation pipeline has waited past the allowed latency.
 
 ```sql
 SELECT
@@ -288,148 +288,148 @@ WHERE t.outcome = 'success'
   AND e.exception_id IS NULL;
 ```
 
-`scope_match_verified` biểu thị việc hệ thống đã kiểm tra các điều kiện bổ sung của ngoại lệ như nguồn kết nối, loại tác vụ và môi trường. Không dùng một ngoại lệ rộng chỉ theo tên tài khoản để bỏ qua mọi lần đăng nhập.
+`scope_match_verified` indicates that the system verified additional exception conditions such as connection source, task type, and environment. Do not use a broad exception keyed only on account name to suppress all logins.
 
-Kết quả truy vấn là danh sách đăng nhập cần điều tra. Khi nguồn PAM đang mất log, nên gắn trạng thái thiếu bằng chứng và xử lý sự cố quan sát song song; không tự coi toàn bộ kết quả là đăng nhập trái phép hoặc bỏ qua toàn bộ cảnh báo.
+The query output is a list of logins requiring investigation. When the PAM source is losing logs, attach a missing-evidence status and handle the observability incident in parallel; do not automatically treat all results as unauthorized logins or suppress all alerts.
 
-### 8.2. Nhiều thất bại rồi thành công
+### 8.2. Multiple Failures Followed by Success
 
-Chuỗi thất bại có thể đến từ thử credential, lỗi cấu hình hoặc một dịch vụ chưa cập nhật credential sau luân chuyển. Một lần thành công sau chuỗi thất bại làm tăng mức cần xem xét, nhưng không tự chứng minh tài khoản đã bị chiếm đoạt.
+A failure sequence can come from credential guessing, misconfiguration, or a service that has not updated its credential after rotation. A success following a string of failures elevates scrutiny, but does not by itself prove account compromise.
 
-Nên xem xét đồng thời actor hoặc tài khoản đích, tài nguyên, đường truy cập, loại xác thực, nguồn kết nối và nhịp lặp. Tránh gộp mọi thất bại từ cùng gateway thành hoạt động của cùng một người.
+Evaluate the actor or target account, resource, access path, authentication type, connection source, and repetition cadence together. Avoid collapsing all failures from the same gateway into the activity of a single person.
 
-Ví dụ một workload cứ thất bại đúng mỗi phút sau thời điểm luân chuyển credential có hướng xử lý khác với nhiều tài khoản đặc quyền bị thử từ một nguồn lạ. Ngưỡng cảnh báo cần được chọn theo dữ liệu vận hành và mức quan trọng của hệ thống, không lấy một con số minh họa làm quy tắc chung cho mọi môi trường.
+For example, a workload failing strictly once per minute after a credential rotation has a different investigation path than multiple privileged accounts being probed from an unfamiliar source. Alert thresholds must be chosen based on operational data and system criticality, rather than adopting an illustrative number as a universal rule across every environment.
 
-### 8.3. Đăng nhập thành công ngoài phạm vi quyền
+### 8.3. Successful Login Outside Privilege Scope
 
-Đối chiếu sự kiện với quyền đã cấp tại thời điểm truy cập:
+Reconcile the event against privileges granted at the time of access:
 
-- Đúng actor hoặc workload được phép hay không?
-- Đúng tài khoản, vai trò, tài nguyên và môi trường hay không?
-- Thời điểm truy cập có nằm trong khoảng hiệu lực không?
-- Phương thức truy cập có phù hợp quyết định chính sách không?
-- Ngoại lệ khẩn cấp có bằng chứng và hậu kiểm theo quy trình không?
+- Was it the authorized actor or workload?
+- Was it the right account, role, resource, and environment?
+- Did the access timestamp fall within the validity window?
+- Did the access method match the policy decision?
+- Do emergency exceptions have evidence and post-access review per procedure?
 
-“Ngoài giờ làm việc” là yếu tố ngữ cảnh, không phải kết luận độc lập. Ca trực, triển khai có lịch và ứng phó sự cố đều có thể tạo truy cập hợp lệ ngoài giờ. Ngược lại, một lần đăng nhập trong giờ làm việc vẫn có thể không hợp lệ.
+“Outside business hours” is contextual, not a standalone conclusion. On-call shifts, scheduled deployments, and incident response can all produce valid after-hours access. Conversely, a login during business hours can still be invalid.
 
-### 8.4. Mất log từ tài nguyên đặc quyền
+### 8.4. Log Loss from Privileged Resources
 
-Không có bản ghi thất bại không có nghĩa là không có ai thử đăng nhập. Nguồn có thể bị tắt audit, agent dừng, parser lỗi hoặc đường truyền gián đoạn.
+Having zero failure records does not mean nobody attempted to log in. A source may have auditing disabled, a stopped agent, a broken parser, or an interrupted transport path.
 
-Hãy theo dõi heartbeat, độ trễ nhận, hàng đợi, số lượng lỗi parse và mức đầy vùng đệm. Với hệ thống ít truy cập, việc “không có login trong một giờ” không phải phép kiểm tra sức khỏe đáng tin cậy; cần một tín hiệu vận hành độc lập với lưu lượng đăng nhập.
+Monitor heartbeats, ingestion latency, queues, parse error counts, and buffer utilization. For low-traffic systems, “no logins in an hour” is not a reliable health check; an operational signal independent of login volume is required.
 
-## 9. Bảo vệ dữ liệu log và đường truyền
+## 9. Protecting Log Data and Transport Pipelines
 
-### 9.1. Không đưa credential vào bằng chứng
+### 9.1. Keep Credentials Out of Evidence
 
-Log có thể chứa phương thức xác thực, kết quả xác thực hoặc tham chiếu credential an toàn. Không ghi mật khẩu, khóa riêng, mã OTP, mã phục hồi, cookie phiên hoặc bearer token. Cũng cần tránh sao chép toàn bộ request có header xác thực chỉ để “đủ ngữ cảnh”.
+Logs may contain authentication method, authentication result, or a safe credential reference. Do not log passwords, private keys, OTP codes, recovery codes, session cookies, or bearer tokens. Also avoid copying entire requests containing authorization headers just for “full context.”
 
-Tham chiếu credential chỉ nên là định danh nội bộ được thiết kế để ghi log, không có khả năng dùng lại để truy cập. Mã định danh phiên phục vụ audit phải được tách khỏi token có thể dùng để chiếm phiên. Băm một token truy cập rồi ghi lại không mặc nhiên giải quyết mọi rủi ro và không thay thế việc thiết kế trường log phù hợp.
+A credential reference should only be an internal identifier designed for logging, incapable of being reused for access. Audit session identifiers must be separated from tokens capable of hijacking a session. Hashing an access token and logging it does not inherently resolve all risks and does not replace proper log field design.
 
-Địa chỉ IP, danh tính cá nhân, tên máy và mục đích truy cập cũng có thể là thông tin nhạy cảm. Chỉ thu thập dữ liệu cần thiết, phân quyền xem, kiểm soát xuất dữ liệu và xác định thời gian lưu phù hợp nhu cầu điều tra cùng nghĩa vụ của tổ chức.
+IP addresses, personal identities, hostnames, and access reasons can also be sensitive information. Collect only necessary data, enforce read access controls, control exports, and define retention periods matching investigative needs and organizational obligations.
 
-### 9.2. Tách quyền quản trị đích khỏi quyền sửa bằng chứng
+### 9.2. Separate Target Admin Privileges from Evidence Modification Privileges
 
-Nếu người quản trị máy đích có thể xóa cả log tập trung, việc thu thập không tạo được sự độc lập cần thiết. Nên chuyển log tới kho được bảo vệ bằng miền quản trị và quyền truy cập phù hợp, giới hạn thao tác xóa hoặc sửa, đồng thời ghi audit cho chính kho log.
+If a target host administrator can also delete centralized logs, collection fails to provide necessary independence. Forward logs to a store protected by separate administrative domains and appropriate access controls, restrict delete or modify operations, and audit access to the log store itself.
 
-Các cơ chế như lưu bất biến, giới hạn retention, chữ ký hoặc chuỗi băm có thể hỗ trợ phát hiện thay đổi tùy thiết kế. Chúng không chứng minh nguồn đã ghi đầy đủ mọi sự kiện, cũng không tự ngăn một nguồn bị chiếm quyền tạo bản ghi sai. Cần kết hợp bảo vệ nguồn, nhiều nguồn đối chiếu và giám sát độ đầy đủ.
+Mechanisms such as immutable storage, retention locks, signatures, or hash chains can assist tamper detection depending on design. They do not prove the source recorded every event, nor do they inherently prevent a compromised source from emitting false records. Combine source protection, multi-source reconciliation, and completeness monitoring.
 
-Đường truyền nên xác thực thành phần gửi và bảo vệ dữ liệu trên đường đi. Tuy nhiên, bảo vệ đường truyền không đồng nghĩa bảo đảm tiếp nhận bền vững. Định nghĩa rõ khi nào bên gửi được coi sự kiện đã được nhận: mới nằm trong bộ nhớ collector hay đã được lưu bền vững theo cơ chế của hệ thống.
+Transport should authenticate senders and protect data in transit. However, transport security does not equate to durable receipt. Clearly define when the sender considers an event received: merely in collector memory, or durably persisted per the system's guarantees.
 
-### 9.3. Chống mất, trùng và phá cấu trúc log
+### 9.3. Preventing Loss, Duplication, and Log Structure Corruption
 
-Khi mạng gián đoạn, nguồn hoặc collector có thể cần vùng đệm và cơ chế gửi lại. Phải có giới hạn dung lượng, cảnh báo khi gần đầy và cách xử lý khi hết chỗ. Không để việc mất log diễn ra âm thầm.
+During network disruptions, sources or collectors may require buffering and retry mechanisms. Enforce capacity limits, alert when nearing full, and define overflow handling. Never allow log loss to occur silently.
 
-Gửi lại có thể tạo bản ghi trùng. Khử trùng nên dựa trên định danh sự kiện cùng phạm vi nguồn, theo đặc tính thực tế của nguồn; không xóa chỉ vì hai dòng có cùng người dùng và cùng giây. Hai lần đăng nhập thật có thể xảy ra rất gần nhau.
+Retries can produce duplicate records. Deduplication should rely on event identifiers combined with source scope, aligned with actual source characteristics; do not deduplicate merely because two lines share the same user and same second. Two legitimate logins can happen very close together.
 
-Giá trị như tên người dùng hoặc chuỗi lỗi có thể chứa ký tự không mong muốn. Ghi theo cấu trúc, escape đúng định dạng, giới hạn độ dài và không nối trực tiếp dữ liệu không tin cậy vào dòng log văn bản. Khi hiển thị dữ liệu trong công cụ điều tra, vẫn cần xử lý nội dung theo đúng ngữ cảnh hiển thị.
+Values such as usernames or error strings may contain unexpected characters. Log in structured formats, escape properly for the format, enforce length limits, and never concatenate untrusted data directly into plain-text log lines. When displaying data in investigative tools, continue to handle content safely for the rendering context.
 
-## 10. Quy trình đưa một nguồn đăng nhập vào vận hành
+## 10. Onboarding Workflow for a Login Log Source
 
-### Bước 1: Chọn tài nguyên và ngữ nghĩa cần chứng minh
+### Step 1: Select Resources and Semantics to Prove
 
-Xác định loại tài nguyên, các phương thức truy cập, nhóm tài khoản đặc quyền và các đường truy cập được cho phép. Với từng nguồn, mô tả rõ sự kiện nào biểu thị xác thực, sự kiện nào biểu thị mở phiên và sự kiện nào chỉ là yêu cầu kết nối.
+Identify resource types, access methods, privileged account groups, and permitted access paths. For each source, clearly document which events represent authentication, which represent session initiation, and which are merely connection requests.
 
-Đầu ra mong muốn là một bản mô tả ánh xạ nguồn và các câu hỏi điều tra mà nguồn có thể trả lời, kèm những giới hạn đã biết.
+The expected output is a source mapping specification and the investigative questions the source can answer, along with known limitations.
 
-### Bước 2: Thiết lập và kiểm tra các trường
+### Step 2: Configure and Verify Fields
 
-Trong môi trường thử nghiệm, tạo một lượt đăng nhập thành công và một lượt thất bại có kiểm soát. Đối chiếu log tại nguồn với bản nhận ở kho tập trung. Kiểm tra tài khoản, tài nguyên, địa chỉ, thời gian, loại hành động và kết quả có được bảo toàn hay không.
+In a test environment, generate one controlled successful login and one controlled failed login. Compare the log at the source against the record received in the central store. Verify whether account, resource, addresses, timestamps, action type, and outcome are preserved.
 
-Chỉ thử thất bại trên tài khoản và môi trường được phép, với số lần đủ nhỏ để tránh gây khóa tài khoản hoặc ảnh hưởng vận hành.
+Only test failures on authorized accounts and environments, with a small enough count to avoid account lockouts or operational impact.
 
-### Bước 3: Kiểm tra tương quan PAM–đích
+### Step 3: Verify PAM–Target Correlation
 
-Tạo một lượt truy cập qua PAM có danh tính người dùng riêng. Xác minh có thể nối từ actor đến tài khoản đích và ngược lại. Lặp lại với hai phiên đồng thời để phát hiện phép ghép chỉ dựa trên thời gian hoặc tên tài khoản.
+Generate an access flow through PAM with an individual user identity. Verify that you can trace from actor to target account and back. Repeat with two concurrent sessions to uncover matches relying solely on timestamp or account name.
 
-Nếu một đường truy cập chỉ dùng checkout credential và chưa quy được từng lần đăng nhập, ghi rõ giới hạn đó thay vì đánh dấu khả năng quy trách nhiệm là hoàn chỉnh.
+If an access path only uses credential checkout and cannot attribute individual logins, document that limitation rather than marking accountability as complete.
 
-### Bước 4: Thử các đường ngoại lệ được cấp phép
+### Step 4: Test Authorized Exception Paths
 
-Trong lab, tạo một kết nối trực tiếp được kiểm soát tới tài nguyên bắt buộc qua PAM và xác minh hệ thống ghi nhận được việc chưa có liên kết PAM. Sau đó thử một ngoại lệ khẩn cấp hợp lệ để kiểm tra rằng nó vẫn được ghi log và mang đúng tham chiếu ngoại lệ.
+In the lab, establish a controlled direct connection to a resource requiring PAM and verify that the system flags the missing PAM link. Next, test a valid emergency exception to verify it is still logged and carries the proper exception reference.
 
-Không tắt việc thu thập chỉ vì đăng nhập thuộc tài khoản break-glass. Truy cập khẩn cấp càng cần được ghi nhận và hậu kiểm.
+Do not disable collection simply because a login uses a break-glass account. Emergency access requires even stronger logging and post-incident review.
 
-### Bước 5: Thử sự cố thu thập
+### Step 5: Test Collection Failures
 
-Mô phỏng gián đoạn đường log trong lab, khôi phục rồi kiểm tra sự kiện gửi lại, độ trễ, cảnh báo và bản ghi trùng. Kiểm tra cả lỗi parser: collector vẫn chạy nhưng bản ghi không được phân tích cũng có thể tạo vùng mù.
+Simulate a log pipeline outage in the lab, recover it, and check event replay, latency, alerts, and duplicate records. Also test parser errors: a running collector whose records fail to parse still creates blind spots.
 
-Nếu có chính sách chặn truy cập khi không bảo đảm audit, phải thiết kế rõ thành phần quyết định, điều kiện kích hoạt và đường truy cập khẩn cấp. Không tự áp dụng một hành vi chặn chung cho mọi hệ thống chỉ vì kho log đang trễ.
+If there is a policy to block access when auditing cannot be guaranteed, clearly design the decision point, trigger conditions, and emergency bypass path. Do not blindly apply a blanket blocking behavior to every system merely because the log store is lagging.
 
-### Bước 6: Chốt tiêu chí vận hành
+### Step 6: Finalize Operational Criteria
 
-Xác định chủ sở hữu nguồn, người xử lý sự cố, mục tiêu độ trễ, thời gian lưu, cách kiểm tra định kỳ và phạm vi cảnh báo. Các giá trị cần được tổ chức chọn theo mức rủi ro và năng lực thực tế; không có một thời gian lưu hoặc ngưỡng cảnh báo duy nhất phù hợp cho tất cả nguồn.
+Define the source owner, incident responders, latency targets, retention period, periodic verification schedule, and alert scope. These values must be chosen by the organization based on risk and actual capacity; no single retention period or alert threshold fits all sources.
 
-## 11. Tình huống thực hành
+## 11. Practice Scenario
 
-Đội vận hành nhận cảnh báo về ba sự kiện trên `app-prod-07`:
+The operations team receives alerts for three events on `app-prod-07`:
 
-| Thời điểm UTC | Sự kiện | Bằng chứng hiện có |
+| UTC Time | Event | Available Evidence |
 | --- | --- | --- |
-| 02:15:32 | `ops-admin` đăng nhập thành công | Log đích khớp phiên PAM của Lan và quyết định truy cập còn hiệu lực |
-| 02:18:10 | `ops-admin` đăng nhập thành công | Log đích từ một nguồn khác, chưa thấy phiên PAM tương ứng |
-| 02:20:00 | Collector của một gateway mất liên lạc | Chưa biết dữ liệu có đang được giữ trong vùng đệm hay đã mất |
+| 02:15:32 | `ops-admin` login succeeded | Target log matches Lan's PAM session and a valid access decision |
+| 02:18:10 | `ops-admin` login succeeded | Target log from another source, no corresponding PAM session seen yet |
+| 02:20:00 | Collector on a gateway disconnected | Unknown whether data is buffered or lost |
 
-Không nên kết luận sự kiện thứ hai chắc chắn là truy cập trái phép chỉ từ ba dòng này. Cũng không nên bỏ qua nó vì sau đó có sự cố collector.
+Do not conclude the second event is definitely unauthorized access from these three lines alone. Nor should you dismiss it simply because a collector outage occurred afterward.
 
-Một cách xử lý có căn cứ:
+A grounded investigation approach:
 
-1. Giữ nguyên log nguồn và kho tập trung liên quan, ghi nhận phạm vi thời gian điều tra.
-2. Kiểm tra định danh tài sản, tài khoản và địa chỉ của sự kiện 02:18:10 để tránh nhầm máy hoặc nhầm tài khoản cùng tên.
-3. Xác minh nguồn PAM nào lẽ ra phải có bằng chứng và sức khỏe thu thập của nguồn đó trước, trong và sau sự kiện.
-4. Tìm phiên hoặc yêu cầu truy cập đến muộn, kiểm tra ngoại lệ được phép và đối chiếu thông tin mạng thích hợp.
-5. Xác minh tài khoản có thể được dùng ngoài PAM không và ai có khả năng sử dụng tại thời điểm đó.
-6. Nếu vẫn không có liên kết đáng tin cậy, giữ trạng thái chưa quy trách nhiệm và xử lý theo quy trình sự cố tương ứng.
+1. Preserve the relevant source and central store logs, recording the investigative time window.
+2. Verify the asset identifier, account, and addresses of the 02:18:10 event to rule out host confusion or identically named accounts.
+3. Verify which PAM source should hold the evidence and check that source's collection health before, during, and after the event.
+4. Search for late-arriving sessions or access requests, check approved exceptions, and correlate relevant network data.
+5. Verify whether the account can be used outside PAM and who could have used it at that time.
+6. If no reliable link is found, retain the unattributed status and handle it under the corresponding incident procedure.
 
-Kết quả của bước điều tra phải phân biệt sự kiện quan sát trực tiếp, thông tin suy luận và phần chưa xác định. “Không tìm thấy log PAM trong kho hiện tại” là kết quả tìm kiếm; “không hề có phiên PAM” là khẳng định mạnh hơn cần đủ bằng chứng.
+The investigation output must distinguish directly observed facts, inferred information, and unknowns. “No PAM log found in the current store” is a search result; “no PAM session existed” is a stronger assertion requiring sufficient evidence.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ ghi đăng nhập thành công | Không thấy thử credential hoặc lỗi sau luân chuyển | Thu thập thành công, thất bại và quyết định bị từ chối theo đúng ngữ nghĩa |
-| Dùng một trường tên tài khoản cho mọi chặng | Mất quan hệ giữa người dùng và tài khoản đích | Tách actor, target principal và phạm vi danh tính |
-| Xem đăng nhập PAM là đăng nhập máy đích | Báo cáo truy cập thành công dù kết nối chưa tới đích | Đối chiếu kết quả PAM với xác thực hoặc mở phiên tại đích |
-| Xem IP gateway là IP người dùng | Quy trách nhiệm sai hoặc gộp nhầm nhiều người | Lưu riêng địa chỉ khách và peer mà đích quan sát |
-| Tự điền actor theo phiên gần nhất | Gán nhầm khi có truy cập đồng thời | Dùng ánh xạ tin cậy hoặc ghi rõ chưa xác định |
-| Bỏ sự kiện vì thiếu request ID | Mất chính những truy cập ngoài đường quản lý | Giữ sự kiện và đánh dấu thiếu ngữ cảnh |
-| Chỉ đếm số log để chứng minh đầy đủ | Nguồn im lặng hoặc gửi trùng làm sai kết luận | Theo dõi sức khỏe nguồn, độ trễ, khử trùng và kiểm tra đầu cuối |
-| Lưu credential để hỗ trợ điều tra | Kho log trở thành nguồn lộ bí mật | Chỉ lưu phương thức và tham chiếu an toàn |
-| Mặc định mọi sự kiện bất thường là tấn công | Tăng nhiễu, bỏ sót lỗi vận hành thật | Đánh giá chính sách, ngoại lệ, chất lượng log và bằng chứng liên quan |
+| Logging only successful logins | Blind to credential guessing or post-rotation failures | Collect successes, failures, and denied decisions with accurate semantics |
+| Using one account name field across all hops | Loses relationship between user and target account | Separate actor, target principal, and identity scope |
+| Treating PAM login as target host login | Reports successful access even if connection never reached target | Correlate PAM outcome with target authentication or session start |
+| Treating gateway IP as user IP | Misattribution or collapsing multiple people together | Store client address and target-observed peer address separately |
+| Auto-filling actor from nearest session | Misattribution during concurrent access | Use trusted mapping or explicitly record unattributed |
+| Dropping events missing a request ID | Drops precisely the access bypassing managed paths | Retain events and mark missing context |
+| Counting log lines to prove completeness | Silent sources or duplicates skew conclusions | Monitor source health, latency, deduplication, and end-to-end checks |
+| Storing credentials to aid investigations | Log store becomes a secret exposure point | Store only methods and safe references |
+| Assuming every anomaly is an attack | Increases noise, misses real operational errors | Evaluate policy, exceptions, log quality, and related evidence |
 
-## 13. Danh sách tự kiểm tra
+## 13. Self-Check Checklist
 
-Trước khi coi log đăng nhập đặc quyền là một nguồn bằng chứng có thể sử dụng, hãy tự trả lời:
+Before considering privileged login logs a usable evidence source, answer:
 
-- Có biết tài khoản và tài nguyên nào được phân loại là đặc quyền tại thời điểm sự kiện không?
-- Có phân biệt danh tính khởi tạo với tài khoản đăng nhập đích và workload tự động không?
-- Có tách xác thực, quyết định truy cập, mở phiên và nâng quyền không?
-- Có thu thập kết quả thành công lẫn thất bại từ các nguồn cần thiết không?
-- Có giữ cả thời điểm xảy ra lẫn thời điểm tiếp nhận và giám sát độ trễ không?
-- Có thể giải thích cách tương quan, phạm vi mã định danh và độ tin cậy của phép ghép không?
-- Có nhìn thấy đăng nhập trực tiếp, ngoại lệ khẩn cấp và các sự kiện thiếu liên kết PAM không?
-- Có bảo vệ log, loại bỏ credential và kiểm soát quyền đọc, xuất, sửa hoặc xóa bằng chứng không?
-- Có phát hiện nguồn ngừng gửi, parser lỗi, vùng đệm đầy và bản ghi trùng không?
-- Có chứng minh đường thu thập hoạt động bằng các tình huống lab có kết quả biết trước không?
+- Do you know which accounts and resources were classified as privileged at the time of the event?
+- Do you separate the initiating identity from the target login account and automated workloads?
+- Do you separate authentication, access decision, session initiation, and privilege escalation?
+- Do you collect both successes and failures from required sources?
+- Do you preserve both occurrence time and ingestion time, and monitor latency?
+- Can you explain the correlation method, identifier scope, and confidence of the match?
+- Can you observe direct logins, emergency exceptions, and events missing a PAM link?
+- Are logs protected, credentials excluded, and permissions to read, export, modify, or delete evidence controlled?
+- Can you detect silent sources, parser errors, full buffers, and duplicate records?
+- Have you proven the collection pipeline works using lab scenarios with known outcomes?
 
-Một thiết kế đáp ứng các câu hỏi này giúp đội vận hành truy ngược từ một lần đăng nhập tới đúng actor, quyền đã cấp và tài nguyên liên quan, đồng thời chỉ rõ nơi bằng chứng còn thiếu. Đó là nền tảng để đánh giá truy cập đặc quyền và điều tra sự cố bằng dữ liệu có nguồn gốc rõ ràng.
+A design that answers these questions enables operations teams to trace back from a login to the right actor, granted privilege, and relevant resource while pinpointing where evidence is missing. That forms the foundation for reviewing privileged access and investigating incidents using data with clear provenance.

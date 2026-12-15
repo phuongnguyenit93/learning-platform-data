@@ -1,328 +1,328 @@
-# Vendor offboarding: thu hồi quyền nhà cung cấp trong hệ thống PAM
+# Vendor offboarding: Revoking vendor access in PAM systems
 
-## 1. Offboarding phải chấm dứt được khả năng truy cập
+## 1. Offboarding must terminate access capability
 
-Vendor offboarding là quá trình kết thúc quyền truy cập của nhà cung cấp và những danh tính kỹ thuật họ sử dụng, đồng thời bàn giao trách nhiệm vận hành, xử lý credential còn tồn tại và giữ lại bằng chứng cần thiết. Trong quản lý truy cập đặc quyền (PAM), kết quả cần đạt không chỉ là tài khoản đã bị vô hiệu hóa, mà là nhà cung cấp không còn thực hiện được hành động đặc quyền ngoài phạm vi còn được phê duyệt.
+Vendor offboarding is the process of ending access for a vendor and the technical identities they used, while handing over operational responsibilities, processing remaining credentials, and retaining necessary evidence. In Privileged Access Management (PAM), the required outcome is not merely a disabled account, but ensuring the vendor can no longer perform privileged actions outside any remaining approved scope.
 
-Một hợp đồng kết thúc không tự làm hết hiệu lực mọi quyền liên quan. Nhà cung cấp có thể đã có phiên SSH đang mở, token truy cập đám mây, khóa SSH trong tài khoản dùng chung, API key của công cụ hỗ trợ hoặc bản sao mật khẩu được checkout từ vault. Nếu chỉ xóa tài khoản đăng nhập cổng PAM, một số đường truy cập đó có thể vẫn hoạt động.
+A contract ending does not automatically expire every associated privilege. Vendors may hold open SSH sessions, cloud access tokens, SSH keys inside shared accounts, API keys in support tools, or checked-out password copies from a vault. Deleting only the PAM portal login account may leave several of those paths working.
 
-Có thể hình dung kết quả offboarding bằng bốn câu hỏi:
+Offboarding outcomes can be framed by four questions:
 
-1. Danh tính nào và đường truy cập nào phải kết thúc?
-2. Phiên, token và credential nào còn khả năng sử dụng?
-3. Tác vụ vận hành nào phải bàn giao để không làm gián đoạn dịch vụ?
-4. Bằng chứng nào chứng minh quyền đã bị thu hồi, thay vì chỉ ghi nhận rằng một yêu cầu đã được gửi?
+1. Which identities and access paths must end?
+2. Which sessions, tokens, and credentials remain usable?
+3. Which operational tasks must be handed over to avoid service disruption?
+4. What evidence proves privileges were revoked, rather than merely recording that a request was sent?
 
-Ví dụ, công ty thuê Vendor Atlas bảo trì cụm cơ sở dữ liệu. Hai kỹ sư đăng nhập qua liên kết danh tính, yêu cầu quyền JIT rồi mở phiên thông qua PAM. Họ còn dùng một tài khoản dịch vụ để đẩy báo cáo kiểm tra hằng đêm. Khi hợp đồng kết thúc, việc khóa hai danh tính con người chưa giải quyết được phiên đang chạy, credential của job báo cáo và quyền quản trị tại cơ sở dữ liệu.
+For example, a company hires Vendor Atlas to maintain a database cluster. Two engineers log in via identity federation, request JIT privileges, and open sessions through PAM. They also use a service account to push nightly audit reports. When the contract ends, locking the two human identities fails to address running sessions, credentials for the reporting job, or administrative privileges on the database.
 
-Mục tiêu của bài học là xây dựng một quy trình có thể thực thi và kiểm chứng cho tình huống đó, từ xác định phạm vi đến đóng hồ sơ.
+The goal of this lesson is to construct an enforceable and verifiable workflow for such situations, from scoping through case closure.
 
-## 2. Phân biệt kết thúc hợp đồng, thay người và xử lý sự cố
+## 2. Distinguishing contract termination, personnel replacement, and incident handling
 
-Không phải mọi lần offboarding đều có cùng phạm vi hoặc cùng trình tự.
+Not every offboarding event shares the same scope or sequence.
 
-| Tình huống | Phạm vi cần xử lý | Điểm cần chú ý |
+| Scenario | Scope to process | Points requiring attention |
 |---|---|---|
-| Một kỹ sư rời đội hỗ trợ | Danh tính, phiên và quyền của cá nhân đó; credential dùng chung mà họ biết | Các kỹ sư khác có thể vẫn được phép làm việc |
-| Nhà cung cấp kết thúc hợp đồng | Toàn bộ quan hệ truy cập theo hợp đồng, gồm người, tài khoản kỹ thuật và kênh hỗ trợ | Bàn giao chủ sở hữu và phụ thuộc vận hành trước mốc kết thúc |
-| Đổi đối tác hỗ trợ | Thu hồi phía cũ, cấp phạm vi riêng cho phía mới | Không chuyển nguyên tài khoản hoặc mật khẩu giữa hai nhà cung cấp |
-| Tạm đình chỉ vì rủi ro | Chặn quyền ngay trong phạm vi được quyết định | Có thể chưa xóa danh tính để phục vụ điều tra và khôi phục có kiểm soát |
-| Nghi ngờ credential bị lộ | Khoanh vùng danh tính, credential, hệ thống đích và khả năng truy cập còn lại | Xử lý theo quy trình ứng phó sự cố; không chờ lịch kết thúc hợp đồng |
+| One engineer leaves the support team | That individual's identity, sessions, and privileges; shared credentials they knew | Other engineers may remain authorized to work |
+| Vendor ends contract | Entire access relationship under the contract, including humans, technical accounts, and support channels | Hand over owners and operational dependencies before cutoff |
+| Switching support partners | Revoke outgoing party, provision separate scope for incoming party | Never hand existing accounts or passwords straight from one vendor to another |
+| Suspended due to risk | Block access immediately within decided scope | Identity may be retained temporarily for investigation and controlled recovery |
+| Suspected credential exposure | Scope identities, credentials, target systems, and residual access | Follow incident response; do not wait for contract end date |
 
-Với offboarding có kế hoạch, tổ chức thường có thời gian chuyển job, kiểm tra phụ thuộc và chọn cửa sổ thay đổi. Với nghi ngờ xâm nhập, yêu cầu ngăn chặn có thể phải thực hiện trước công việc bàn giao thông thường. Người chỉ huy sự cố hoặc vai trò được ủy quyền quyết định thứ tự dựa trên rủi ro, đồng thời ghi nhận ảnh hưởng và ngoại lệ.
+For planned offboarding, organizations usually have time to migrate jobs, verify dependencies, and select change windows. For suspected compromise, containment may need to precede routine handover. The incident commander or authorized role determines sequence based on risk while documenting impact and exceptions.
 
-Không dùng một thứ tự máy móc như “luôn đổi mật khẩu trước khi khóa tài khoản”. Đổi một credential sớm có thể làm dừng job quan trọng, còn trì hoãn thu hồi để hoàn tất bàn giao có thể để lại đường truy cập cho đối tượng đang bị nghi ngờ.
+Avoid rigid mechanical rules like "always rotate passwords before locking accounts". Rotating a credential prematurely can break critical jobs, while delaying revocation to finish handover can leave access open to a suspected actor.
 
-## 3. Lập bản đồ quyền theo quan hệ nhà cung cấp
+## 3. Mapping privileges by vendor relationship
 
-### 3.1. Khóa định danh của một đợt offboarding
+### 3.1. Locking in the identifier for an offboarding run
 
-Một đợt offboarding nên gắn với mã nhà cung cấp, mã hợp đồng hoặc phạm vi hỗ trợ xác định. Tên miền email đơn thuần không đủ để xác định toàn bộ đối tượng: nhà thầu phụ có thể dùng miền khác, tài khoản dịch vụ không có email và một đối tác có thể đang thực hiện nhiều hợp đồng.
+An offboarding run should tie to a vendor ID, contract ID, or defined support scope. Email domain alone is insufficient to capture all subjects: subcontractors may use different domains, service accounts lack emails, and one partner may hold multiple contracts.
 
-Hồ sơ tối thiểu cần biết:
+Minimum record details required:
 
-- Mã nhà cung cấp, hợp đồng và lý do kết thúc hoặc thu hẹp truy cập.
-- Danh sách cá nhân cùng định danh bất biến trong hệ thống danh tính.
-- Sponsor nội bộ, chủ sở hữu dịch vụ và chủ sở hữu hệ thống đích.
-- Mốc cắt quyền chính xác, múi giờ và khoảng thời gian bàn giao được duyệt.
-- Môi trường, hệ thống, tài khoản đặc quyền và credential liên quan.
-- Người thực thi, người kiểm chứng và người được phép chấp nhận ngoại lệ.
+- Vendor ID, contract reference, and reason for terminating or narrowing access.
+- List of individuals with immutable identifiers in the identity system.
+- Internal sponsor, service owners, and target system owners.
+- Exact cutoff timestamp, time zone, and approved handover window.
+- Associated environments, systems, privileged accounts, and credentials.
+- Implementer, verifier, and authorized exception approver.
 
-Mốc thời gian phải đủ rõ để vận hành. “Hết ngày thứ Sáu” không rõ bằng một dấu thời gian có độ lệch múi giờ. Nếu quyền hết lúc 18:00 giờ Việt Nam, lịch thay đổi, TTL của quyền tạm thời và bằng chứng kiểm tra phải được quy về cùng một mốc.
+Deadlines must be operationally unambiguous. "End of Friday" is less clear than a timestamp with a time-zone offset. If access ends at 18:00 Vietnam time, change schedules, temporary privilege TTLs, and verification evidence must align to that exact cutoff.
 
-### 3.2. Theo dõi tất cả lớp truy cập
+### 3.2. Tracking every access layer
 
-| Lớp | Đối tượng cần kiểm kê | Câu hỏi khi thu hồi |
+| Layer | Items to inventory | Question at revocation |
 |---|---|---|
-| Danh tính | Tài khoản cá nhân, guest, tài khoản cục bộ, nhóm liên kết | Có danh tính phụ hoặc nhóm lồng nhau cấp lại quyền không? |
-| Đường vào | VPN, ZTNA, bastion, cổng hỗ trợ, allowlist mạng | Nhà cung cấp còn đến được dịch vụ quản trị bằng đường nào? |
-| PAM | Vai trò, safe/vault, quyền checkout, yêu cầu JIT, phạm vi JEA | Có thể yêu cầu quyền mới hoặc nhận lại secret không? |
-| Phiên đang hoạt động | SSH, RDP, shell, console web, phiên proxy | Phiên nào cần kết thúc và ai xác nhận đã kết thúc? |
-| Credential | Mật khẩu, khóa SSH, API key, certificate, token, recovery code | Có thể tiếp tục dùng credential đã lấy trước đó không? |
-| Hệ thống đích | Nhóm quản trị, sudo, role cơ sở dữ liệu, IAM role, trust | Quyền có tồn tại độc lập với PAM không? |
-| Tự động hóa | Service account, service principal, pipeline, agent, lịch chạy | Ai sở hữu, credential nằm ở đâu và thay đổi có làm hỏng job không? |
-| Dữ liệu và kênh hỗ trợ | Kho chia sẻ, bản xuất log, cổng ticket, bản sao cấu hình | Ai xử lý bàn giao, hoàn trả hoặc xác nhận xóa theo thỏa thuận? |
+| Identity | Personal accounts, guests, local accounts, federated groups | Can secondary identities or nested groups re-grant access? |
+| Entry path | VPN, ZTNA, bastions, support portals, network allowlists | By what routes can the vendor still reach management services? |
+| PAM | Roles, safes/vaults, checkout rights, JIT requests, JEA scope | Can they request new privileges or retrieve secrets again? |
+| Active sessions | SSH, RDP, shells, web consoles, proxy sessions | Which sessions need termination and who confirms closure? |
+| Credentials | Passwords, SSH keys, API keys, certificates, tokens, recovery codes | Can previously obtained credentials still be used? |
+| Target systems | Admin groups, sudo, database roles, IAM roles, trusts | Do privileges exist independently of PAM? |
+| Automation | Service accounts, service principals, pipelines, agents, scheduled jobs | Who owns them, where are credentials stored, and will changes break jobs? |
+| Data & support channels | Shared repositories, log exports, ticket portals, config copies | Who handles handover, return, or deletion confirmation per agreement? |
 
-Không suy luận rằng kiểm kê PAM đã bao phủ mọi hệ thống. Một tài khoản cục bộ được tạo trong lần hỗ trợ khẩn cấp có thể chưa được onboard vào vault. Một trust hoặc chính sách cấp role tại hệ thống đích có thể cho phép truy cập mà không cần mở cổng PAM.
+Do not infer that PAM inventory covers every system. A local account created during emergency support might never have been onboarded into the vault. A trust relationship or role assignment on a target system might grant access without opening the PAM portal.
 
-### 3.3. Tài khoản cá nhân và credential dùng chung
+### 3.3. Personal accounts and shared credentials
 
-Đối với tài khoản cá nhân, thu hồi đúng danh tính giúp duy trì khả năng truy vết. Đối với credential dùng chung mà một kỹ sư đã biết, vô hiệu hóa danh tính của kỹ sư đó không làm họ quên credential.
+For personal accounts, revoking the exact identity preserves traceability. For shared credentials known to an engineer, disabling that engineer's identity does not make them forget the credential.
 
-Cần xác định phạm vi tiếp xúc:
+Determine exposure scope:
 
-- Credential có từng được hiển thị hoặc tải xuống không?
-- Phiên được broker có che credential hoàn toàn không, và kiểm soát đó có bằng chứng gì?
-- Nhà cung cấp có quyền tạo credential mới hoặc thay đổi cơ chế xác thực không?
-- Có quyền xem secret trong pipeline, file cấu hình hoặc công cụ triển khai không?
-- Có người hoặc job hợp lệ khác đang dùng cùng credential không?
+- Were credentials ever displayed or downloaded?
+- Did brokered sessions fully mask credentials, and what evidence proves that control?
+- Did the vendor hold privileges to create new credentials or alter authentication mechanisms?
+- Did they have permissions to view secrets inside pipelines, config files, or deployment tools?
+- Are other legitimate people or jobs using the same credential?
 
-Khi có khả năng nhà cung cấp vẫn giữ credential còn hiệu lực, kế hoạch phải bao gồm thay thế hoặc vô hiệu hóa credential đó và cập nhật các consumer hợp lệ. Không mặc định luân chuyển mọi credential trong tổ chức; phạm vi phải dựa trên khả năng tiếp xúc, quyền tạo thêm credential và mức độ tin cậy của kết quả kiểm kê.
+Where the vendor may still hold valid credentials, the plan must include replacing or disabling them and updating valid consumers. Never blindly rotate every credential across the organization; scope rotation based on exposure, creation capabilities, and inventory confidence.
 
-## 4. Quy định trách nhiệm và điều kiện đóng hồ sơ
+## 4. Defining responsibilities and closure criteria
 
-Offboarding thường đi qua nhiều đội. Nếu mỗi đội chỉ xác nhận “đã làm phần mình” mà không có người tổng hợp, các đường truy cập còn lại dễ bị bỏ sót.
+Offboarding typically spans multiple teams. If each team only confirms "did my part" without overall coordination, lingering access paths are easily missed.
 
-| Vai trò | Trách nhiệm điển hình | Bằng chứng bàn giao |
+| Role | Typical responsibility | Handover evidence |
 |---|---|---|
-| Sponsor hoặc chủ hợp đồng | Xác nhận phạm vi và mốc kết thúc; chỉ định người tiếp nhận | Yêu cầu offboarding có phê duyệt |
-| Chủ hệ thống hoặc dịch vụ | Xác định phụ thuộc, chấp nhận thay đổi và xác nhận vận hành | Danh sách hệ thống, consumer và kết quả kiểm tra dịch vụ |
-| Đội IAM | Thu hồi danh tính, nhóm, liên kết và phiên thuộc phạm vi quản lý | Nhật ký thay đổi, kết quả đọc lại trạng thái |
-| Đội PAM | Thu hồi entitlement, yêu cầu quyền, checkout và phiên qua PAM | Audit event, trạng thái phiên và tham chiếu sự kiện rotation |
-| Đội quản trị hệ thống đích | Xử lý tài khoản, khóa, token và quyền ngoài PAM | Kết quả đọc lại cấu hình quyền, thử nghiệm từ chối |
-| SOC hoặc đội an ninh | Theo dõi truy cập sau mốc cắt, xử lý dấu hiệu bất thường | Kết quả truy vấn, cảnh báo và hướng xử lý |
-| Người kiểm chứng | Đối chiếu toàn bộ hồ sơ với tiêu chí hoàn thành | Biên bản xác minh, phần còn tồn tại và kết luận |
+| Sponsor or contract owner | Confirms scope and cutoff time; designates recipients | Approved offboarding request |
+| System or service owner | Identifies dependencies, accepts changes, confirms operations | List of systems, consumers, and service health checks |
+| IAM team | Revokes identities, groups, federation, and managed sessions | Change logs, state readback results |
+| PAM team | Revokes entitlements, requests, checkouts, and PAM sessions | Audit events, session states, and rotation event refs |
+| Target system admin team | Handles accounts, keys, tokens, and out-of-PAM rights | Permission config readbacks, denial tests |
+| SOC or security team | Monitors post-cutoff access, investigates anomalies | Query results, alerts, and triage outcomes |
+| Verifier | Reconciles entire record against completion criteria | Verification report, remaining items, and conclusion |
 
-Đối với hệ thống nhạy cảm, người kiểm chứng nên khác người thực thi theo chính sách của tổ chức. Tổ chức nhỏ có thể sử dụng người rà soát được chỉ định hoặc đối chiếu tự động có lưu kết quả, nhưng vẫn cần làm rõ ai chịu trách nhiệm chấp nhận phần rủi ro còn lại.
+For sensitive systems, the verifier should differ from the implementer per organizational policy. Small organizations may use designated reviewers or logged automated reconciliation, while still clarifying who accepts any residual risk.
 
-Một thay đổi “đã gửi thành công” chưa phải bằng chứng rằng thay đổi có hiệu lực. Ví dụ, API có thể tiếp nhận yêu cầu vô hiệu hóa nhưng quá trình đồng bộ còn đang chạy. Vì vậy, hồ sơ cần phân biệt thao tác được yêu cầu, trạng thái đọc lại và hành vi truy cập được quan sát.
+A "change submitted successfully" response is not proof that the change took effect. For example, an API may accept a disable call while synchronization is still pending. Records must distinguish requested actions, readback states, and observed access behavior.
 
-## 5. Quy trình offboarding có kế hoạch
+## 5. Planned offboarding workflow
 
-### 5.1. Chuẩn bị trước mốc cắt quyền
+### 5.1. Preparation prior to cutoff
 
-Tạo hồ sơ và đối chiếu bản đồ quyền với danh sách do nhà cung cấp, sponsor, IAM, PAM và chủ hệ thống cung cấp. Nếu nguồn dữ liệu khác nhau, ghi rõ đối tượng chưa xác định thay vì loại bỏ vì “không thấy trong PAM”.
+Create the record and reconcile privilege maps against lists from the vendor, sponsor, IAM, PAM, and system owners. When sources conflict, log unresolved items rather than dropping them because they were "not seen in PAM".
 
-Bước chuẩn bị nên hoàn tất các việc sau:
+Preparation should complete the following:
 
-1. Chỉ định chủ sở hữu nội bộ cho service account, lịch chạy, agent và công cụ do nhà cung cấp quản lý.
-2. Bàn giao cấu hình vận hành, tài liệu khôi phục và thông tin phụ thuộc qua kênh được duyệt.
-3. Xác định credential phải thay, consumer phải cập nhật và cách xác nhận cập nhật thành công.
-4. Chuẩn bị tài khoản hoặc danh tính thay thế do tổ chức quản lý nếu dịch vụ vẫn cần chạy.
-5. Kiểm tra năng lực truy cập của đội nội bộ, bao gồm đường khôi phục được kiểm soát.
-6. Chốt cửa sổ thực thi, người trực xử lý lỗi và tiêu chí dừng hoặc chuyển sang phương án ứng cứu.
-7. Chặn việc tạo mới quyền dài hạn ngoài kế hoạch; rà soát những yêu cầu đang chờ hoặc đã được phê duyệt cho tương lai.
+1. Assign internal owners for service accounts, scheduled jobs, agents, and vendor-managed tools.
+2. Hand over operational configs, recovery docs, and dependency details via approved channels.
+3. Identify credentials requiring rotation, consumers needing updates, and how to confirm updates worked.
+4. Prepare organization-managed replacement accounts or identities if services must continue running.
+5. Verify internal team access capabilities, including controlled recovery paths.
+6. Finalize execution window, on-call error handlers, and stop or contingency criteria.
+7. Block creation of unplanned long-lived privileges; review pending or future-approved requests.
 
-Không yêu cầu nhà cung cấp gửi mật khẩu hiện tại qua email hoặc chèn secret vào ticket để “bàn giao”. Credential nên được quản lý qua vault và cơ chế cấp phát phù hợp. Tài liệu bàn giao tham chiếu đối tượng secret hoặc phiên bản, không chứa giá trị secret.
+Do not ask the vendor to email current passwords or paste secrets into tickets for "handover". Manage credentials through vaults and proper issuance mechanisms. Handover documentation references secret objects or versions, never secret values.
 
-### 5.2. Kiểm soát giai đoạn chuyển tiếp
+### 5.2. Controlling the transition phase
 
-Nếu nhà cung cấp còn một nhiệm vụ bàn giao sau ngày kết thúc hỗ trợ thường lệ, cần định nghĩa một phạm vi tạm riêng: người nào, hệ thống nào, hành động nào, lý do và thời điểm tự hết hạn.
+If the vendor retains one handover task past regular support end, define a separate temporary scope: which person, which system, which actions, justification, and auto-expiration timestamp.
 
-JIT và JEA có ích khi chuyển tiếp: quyền chỉ mở trong thời gian ngắn và chỉ cho phép thao tác cần thiết. Tuy nhiên, JIT không thay thế offboarding. Một danh tính vẫn đủ điều kiện yêu cầu quyền có thể được cấp lại sau khi grant hiện tại hết TTL.
+JIT and JEA help during transitions: privileges open briefly and allow only necessary tasks. However, JIT does not replace offboarding. An identity remaining eligible to request privileges can re-acquire access once the current grant TTL expires.
 
-Cần kiểm tra cả quyền đang được kích hoạt lẫn khả năng được kích hoạt trong tương lai, bao gồm lịch quyền, approval còn hiệu lực và membership làm điều kiện cấp quyền.
+Inspect both active privileges and future activation capabilities, including schedules, still-valid approvals, and eligibility-granting memberships.
 
-### 5.3. Thực thi tại mốc cắt
+### 5.3. Execution at cutoff
 
-Một trình tự thường dùng cho đợt có kế hoạch là:
+A typical sequence for a planned run:
 
-1. Chặn yêu cầu hoặc cấp mới quyền từ những danh tính thuộc phạm vi kết thúc.
-2. Vô hiệu hóa hoặc đình chỉ danh tính, membership và đường vào theo kế hoạch.
-3. Kết thúc phiên hiện hữu và xử lý session, token theo khả năng của từng hệ thống.
-4. Thu hồi credential và quyền tại hệ thống đích; thay credential dùng chung đã bị tiếp xúc.
-5. Cập nhật consumer hợp lệ và xác minh dịch vụ tiếp tục hoạt động.
-6. Đọc lại trạng thái và thực hiện các kiểm tra từ chối được phê duyệt.
-7. Theo dõi sau thay đổi, xử lý ngoại lệ rồi đóng hồ sơ khi đạt tiêu chí.
+1. Block requests or new privilege issuances from terminating identities.
+2. Disable or suspend identities, memberships, and entry paths per plan.
+3. Terminate existing sessions and handle sessions/tokens per each system's capabilities.
+4. Revoke credentials and target-side privileges; replace exposed shared credentials.
+5. Update valid consumers and verify services continue running.
+6. Read back state and run approved denial tests.
+7. Monitor post-change, handle exceptions, and close the record once criteria are met.
 
-Các bước có thể cần chạy phối hợp hoặc thay đổi thứ tự để đáp ứng yêu cầu ngăn chặn và tính sẵn sàng. Không để việc thực thi tuần tự tạo một khoảng hở không được quản lý, ví dụ tắt VPN nhưng để API công khai với token cũ hoạt động thêm nhiều giờ.
+Steps may need parallel execution or reordering to balance containment and availability. Never let sequential execution leave an unmanaged gap—such as shutting off VPN while leaving public APIs accepting old tokens for hours.
 
-## 6. Thu hồi theo vòng đời phiên và credential
+## 6. Revocation across session and credential lifecycles
 
-### 6.1. Thu hồi quyền trong PAM
+### 6.1. Revoking privileges inside PAM
 
-Kiểm tra và thu hồi:
+Inspect and revoke:
 
-- Vai trò quản trị hoặc vận hành PAM được cấp cho nhà cung cấp.
-- Quyền xem, checkout, thay đổi hoặc phê duyệt truy cập vào safe/vault.
-- Quyền khởi tạo phiên tới tài khoản và hệ thống đích.
-- Khả năng yêu cầu JIT, eligibility, lịch grant và các yêu cầu còn chờ.
-- Mapping nhóm liên kết hoặc cơ chế provisioning có thể cấp lại quyền.
-- Tài khoản tích hợp và API credential dùng để tự động gọi PAM.
+- Administrative or operational PAM roles granted to the vendor.
+- Safe/vault permissions to view, check out, modify, or approve access.
+- Session launch rights to target accounts and systems.
+- Ability to request JIT, eligibility, grant schedules, and pending requests.
+- Federated group mappings or provisioning rules capable of re-granting access.
+- Integration accounts and API credentials used to automate PAM calls.
 
-Nếu chỉ xóa grant hiện tại nhưng giữ nhóm nguồn, lần đồng bộ tiếp theo có thể cấp lại entitlement. Vì vậy cần xử lý nguồn cấp quyền và xác minh qua ít nhất một chu kỳ đồng bộ có liên quan, hoặc dùng kết quả kiểm tra tương đương phù hợp với hệ thống.
+Deleting only the current grant while keeping source groups allows the next sync cycle to re-provision the entitlement. Address the provisioning source and verify across at least one relevant sync cycle, or apply equivalent system-appropriate verification.
 
-Không xóa lịch sử truy cập, approval và recording cùng lúc với danh tính chỉ để “dọn sạch”. Việc giữ dữ liệu phải theo chính sách lưu trữ, quyền truy cập bằng chứng và yêu cầu bảo toàn phục vụ điều tra nếu có.
+Do not delete access history, approvals, and recordings simultaneously with the identity merely to "clean up". Data retention must follow archival policies, evidence access controls, and investigative preservation holds if applicable.
 
-### 6.2. Kết thúc phiên đang mở
+### 6.2. Terminating open sessions
 
-Vô hiệu hóa đăng nhập mới không đồng nghĩa với kết thúc phiên cũ. Một phiên SSH hoặc tiến trình được khởi tạo trước mốc cắt có thể cần xử lý riêng tại bastion, proxy hoặc máy đích.
+Disabling new logins does not end old sessions. An SSH session or spawned process started prior to cutoff may require separate handling at bastions, proxies, or target hosts.
 
-Đối với mỗi loại phiên, cần biết:
+For each session type, determine:
 
-- Phiên do PAM broker hay kết nối trực tiếp?
-- Điểm nào có quyền kết thúc và có nhìn thấy đầy đủ phiên?
-- Đóng kết nối có đồng thời dừng tác vụ chạy nền hay không?
-- Có kênh truyền file hoặc phiên quản trị thứ hai nằm ngoài danh sách không?
-- Bằng chứng nào xác nhận phiên đã kết thúc ở phía đích?
+- Was the session brokered by PAM or directly connected?
+- Which point holds termination authority and full session visibility?
+- Does closing the connection also halt background tasks?
+- Are there secondary file transfer channels or management sessions missing from the list?
+- What evidence confirms target-side session termination?
 
-Không mặc định đóng cửa sổ giao diện là đã thu hồi phiên. Khi cần dừng tiến trình, chủ dịch vụ phải phân biệt tiến trình hỗ trợ cần chấm dứt với tác vụ vận hành hợp lệ đã được bàn giao. Mọi quyết định để một tác vụ tiếp tục cần có người nhận trách nhiệm và quyền điều khiển nội bộ.
+Do not assume closing a UI window revoked the session. When stopping processes, service owners must distinguish support processes needing termination from legitimate handed-over operational jobs. Any decision to let a task keep running needs an internal owner and internal control rights.
 
-### 6.3. Mật khẩu, khóa SSH và certificate
+### 6.3. Passwords, SSH keys, and certificates
 
-Đối với mật khẩu từng được checkout, việc xóa quyền truy cập vault chỉ ngăn lấy mật khẩu về sau. Nếu mật khẩu tại đích chưa thay, bản sao cũ có thể vẫn dùng được.
+For passwords previously checked out, removing vault access stops only future retrievals. If target passwords remain unchanged, old copies may still work.
 
-Một vòng thay credential đầy đủ cần xác nhận:
+A complete credential rotation cycle verifies:
 
-1. Credential mới được thiết lập tại hệ thống đích.
-2. Vault lưu đúng phiên bản hiện hành và việc đồng bộ không lỗi.
-3. Consumer hợp lệ nhận được phiên bản mới theo cơ chế được thiết kế.
-4. Phiên bản cũ bị từ chối theo phạm vi kiểm tra đã duyệt.
-5. Dịch vụ và job liên quan hoạt động bình thường.
+1. The new credential is set on the target system.
+2. The vault holds the exact active version without sync errors.
+3. Valid consumers receive the new version per designed mechanisms.
+4. The old version is rejected within approved test scope.
+5. Dependent services and jobs operate normally.
 
-Đối với SSH, kiểm kê khóa trong tài khoản đích, nguồn cấu hình quản lý khóa và khả năng cấp certificate. Xóa một khóa khỏi một máy không đủ nếu công cụ quản lý cấu hình sẽ thêm lại khóa đó. Nếu dùng certificate ngắn hạn, cần xử lý khả năng cấp mới, phạm vi trust, principal và cách thu hồi có sẵn; thời hạn ngắn vẫn để lại khoảng hiệu lực cần được đánh giá.
+For SSH, inventory keys on target accounts, configuration management sources, and certificate issuance capabilities. Removing a key from one host fails if configuration management re-deploys it. For short-lived certificates, address re-issuance capability, trust scope, principals, and available revocation mechanisms; short lifetimes still leave a validity window that must be evaluated.
 
-Không sao chép private key của nhà cung cấp cho đội mới. Tạo danh tính và credential mới để duy trì trách nhiệm riêng cho từng bên.
+Never copy the vendor's private keys over to an incoming team. Issue fresh identities and credentials to maintain separate accountability per party.
 
-### 6.4. API key và token
+### 6.4. API keys and tokens
 
-API key dài hạn cần bị vô hiệu hóa hoặc thay thế tại nơi xác thực thực sự. Xóa key khỏi file cấu hình hoặc vault không tự làm key cũ mất hiệu lực tại dịch vụ phát hành.
+Long-lived API keys must be disabled or replaced where authentication actually occurs. Deleting a key from config files or vaults does not invalidate the old key at the issuing service.
 
-Đối với token, cần phân biệt access token, refresh token, phiên đăng nhập và quyền phát hành token mới. Cơ chế thu hồi phụ thuộc từng nền tảng: một số token có thể còn được chấp nhận đến hết hạn hoặc đến khi hệ thống đích nhận được thay đổi chính sách.
+For tokens, distinguish access tokens, refresh tokens, login sessions, and token-minting rights. Revocation mechanisms vary by platform: some tokens remain accepted until expiration or until targets receive policy updates.
 
-Do đó, không đặt tiêu chí “revoke token thành công” chỉ dựa vào phản hồi của một API. Cần xác minh hành vi tại resource, hoặc ghi rõ giới hạn thu hồi, thời điểm hết hiệu lực dự kiến và kiểm soát bù đã được chấp thuận. Kiểm soát bù có thể là chặn danh tính ở phía resource, giới hạn đường mạng hoặc áp dụng cơ chế từ chối phiên phù hợp với nền tảng.
+Therefore, never mark "token revocation succeeded" based solely on one API response. Verify behavior at the resource, or document revocation limits, expected expiration times, and approved compensating controls—such as blocking the identity at the resource, restricting network paths, or applying platform-appropriate session denial mechanisms.
 
-Nếu không thể chứng minh hết khả năng truy cập trong khoảng thời gian yêu cầu, đó là ngoại lệ hoặc sự cố cần xử lý, không phải một mục được đánh dấu hoàn tất.
+If cessation of access cannot be proven within required timeframes, treat it as an exception or incident needing handling, not a completed checklist item.
 
-## 7. Bàn giao tài khoản dịch vụ và tự động hóa
+## 7. Handing over service accounts and automation
 
-Một service account không rời công ty theo cách con người rời công ty. Nếu tài khoản đó tiếp tục tồn tại nhưng không có chủ sở hữu nội bộ, tổ chức đã giữ lại một phần quyền nhà cung cấp mà không quản lý rõ ràng.
+A service account does not resign the way a person does. If it persists without an internal owner, the organization retains unowned vendor privileges.
 
-Với mỗi danh tính kỹ thuật, cần quyết định một trong ba hướng:
+For each technical identity, decide one of three paths:
 
-- **Ngừng sử dụng:** dừng lịch chạy hoặc agent, thu hồi credential và quyền, xác minh không còn consumer cần thiết.
-- **Chuyển quyền quản lý nội bộ:** gán owner, rà soát least privilege, thay credential từng bị nhà cung cấp biết và đưa vào chu kỳ quản trị.
-- **Thay bằng danh tính mới:** chuyển consumer sang danh tính do tổ chức kiểm soát, kiểm tra vận hành rồi thu hồi danh tính cũ.
+- **Decommission:** stop schedules or agents, revoke credentials and privileges, verify no needed consumers remain.
+- **Transfer to internal management:** assign owner, review least privilege, replace credentials known to the vendor, and enroll in governance cycles.
+- **Replace with a new identity:** migrate consumers to an organization-controlled identity, verify operations, then revoke the old identity.
 
-Quyết định nên dựa vào trách nhiệm, phạm vi quyền và khả năng truy vết. Nếu tài khoản cũ được nhiều bên dùng chung hoặc có lịch sử quyền khó kiểm kê, tạo danh tính mới có thể giúp làm rõ phạm vi; vẫn phải kiểm tra các phụ thuộc trước khi kết thúc tài khoản cũ.
+Base decisions on accountability, privilege scope, and traceability. If the old account was shared across parties or carries messy privilege history, creating a new identity clarifies scope; still verify dependencies before terminating the old account.
 
-### Ví dụ: job báo cáo do nhà cung cấp vận hành
+### Example: vendor-operated reporting job
 
-Job báo cáo hằng đêm dùng tài khoản đọc dữ liệu nhưng đang có thêm quyền cấu hình không cần thiết. Credential nằm trong vault và một file cấu hình cũ trên máy agent.
+A nightly reporting job uses a data-reading account that also carries unnecessary configuration rights. Credentials sit in the vault and an old config file on the agent host.
 
-Kế hoạch bàn giao gồm:
+The handover plan includes:
 
-1. Chủ dịch vụ nội bộ tiếp nhận job và danh sách dữ liệu đầu ra.
-2. Tạo hoặc điều chỉnh danh tính phù hợp với quyền đọc thực sự cần thiết.
-3. Cập nhật agent sang cơ chế lấy credential được quản lý.
-4. Kiểm tra một lần chạy đại diện và xử lý lỗi truy cập nếu có.
-5. Thu hồi credential cũ, xử lý file cấu hình theo chính sách và xác minh job không còn phụ thuộc vào nó.
-6. Kiểm tra hoạt động sau mốc cắt, đặc biệt các lịch chạy ít thường xuyên như cuối tuần hoặc cuối tháng.
+1. Internal service owner takes over the job and output list.
+2. Create or tune an identity with strictly needed read rights.
+3. Update the agent to fetch managed credentials.
+4. Verify one representative run and resolve any access errors.
+5. Revoke old credentials, handle the config file per policy, and confirm the job no longer depends on it.
+6. Monitor post-cutoff runs, especially infrequent schedules like weekends or month-end.
 
-Một lần chạy thử thành công chưa chứng minh mọi consumer đã chuyển. Cần đối chiếu inventory, cấu hình và lịch chạy để xác định khoảng theo dõi thích hợp. Nếu chưa thể quan sát một job cuối tháng, hồ sơ phải thể hiện trách nhiệm theo dõi hoặc bằng chứng kiểm tra thay thế, thay vì bỏ qua phụ thuộc đó.
+One successful test run does not prove every consumer migrated. Reconcile inventories, configs, and schedules to set an adequate monitoring window. If a month-end job cannot yet be observed, records must reflect monitoring responsibility or substitute verification evidence rather than ignoring the dependency.
 
-## 8. Xác minh bằng trạng thái và hành vi
+## 8. Verification via state and behavior
 
-### 8.1. Ma trận kiểm tra sau thu hồi
+### 8.1. Post-revocation verification matrix
 
-| Hạng mục | Kiểm tra trạng thái | Kiểm tra hành vi trong phạm vi được duyệt | Kết quả mong đợi |
+| Item | State check | Authorized behavior check | Expected outcome |
 |---|---|---|---|
-| Danh tính cá nhân | Tài khoản bị đình chỉ hoặc vô hiệu hóa; nhóm bị gỡ | Kiểm tra đăng nhập bằng danh tính thử nghiệm phù hợp hoặc xác nhận từ cơ chế kiểm tra được duyệt | Không tạo được phiên mới |
-| JIT/JEA và PAM | Eligibility, mapping và entitlement đã thu hồi | Kiểm tra không thể yêu cầu, phê duyệt hoặc khởi tạo quyền mới | Yêu cầu bị từ chối |
-| Phiên hiện hữu | Không còn phiên thuộc phạm vi cần chấm dứt | Đối chiếu phía proxy và hệ thống đích | Không còn kênh điều khiển đặc quyền |
-| Credential cũ | Credential bị vô hiệu hóa, thay thế hoặc hết hiệu lực được xác minh | Thử có kiểm soát qua cơ chế kiểm tra credential | Credential cũ bị từ chối |
-| Quyền ngoài PAM | Nhóm, role, khóa và trust tại đích đã xử lý | Kiểm tra đường truy cập đại diện | Không còn đường truy cập ngoài phạm vi |
-| Consumer nội bộ | Cấu hình và owner đã cập nhật | Kiểm tra chức năng và job quan trọng | Dịch vụ hoạt động với danh tính hợp lệ |
-| Tự cấp lại quyền | Nguồn provisioning và chính sách đã cập nhật | Kiểm tra sau đồng bộ hoặc đánh giá quy tắc tương đương | Quyền không tái xuất hiện |
+| Personal identities | Account suspended or disabled; groups stripped | Test login via approved test identity or approved verification check | Cannot establish new sessions |
+| JIT/JEA and PAM | Eligibility, mappings, and entitlements revoked | Verify inability to request, approve, or launch new rights | Requests denied |
+| Existing sessions | No sessions remaining in termination scope | Cross-check proxy and target systems | No privileged control channels remain |
+| Old credentials | Disabled, replaced, or verified expired | Controlled check via credential verification mechanism | Old credentials rejected |
+| Out-of-PAM rights | Target groups, roles, keys, and trusts handled | Check representative access paths | No out-of-scope access paths remain |
+| Internal consumers | Configs and owners updated | Verify critical functions and jobs | Services run under valid identities |
+| Re-provisioning | Provisioning sources and policies updated | Post-sync check or equivalent rule evaluation | Privileges do not reappear |
 
-Không thu thập mật khẩu cá nhân của kỹ sư nhà cung cấp để thực hiện kiểm tra. Thử nghiệm phải dùng cơ chế được tổ chức phê duyệt, không tạo một tài khoản tạm có quyền rộng chỉ để kiểm tra offboarding.
+Never collect vendor engineers' personal passwords to run tests. Tests must use organization-approved mechanisms, without creating a broad temporary account solely to test offboarding.
 
-Kiểm tra credential cũ cũng không phải yêu cầu lưu credential trong ticket. Có thể dùng chức năng kiểm tra của vault, môi trường thử nghiệm phù hợp hoặc một bước xác minh được thiết kế với giá trị secret không bị ghi log. Nếu thử nghiệm có nguy cơ khóa tài khoản hay gây gián đoạn, cần lựa chọn cách xác minh thay thế và ghi rõ giới hạn.
+Verifying old credentials also does not mean pasting them into tickets. Use vault verification features, suitable test environments, or a verification step designed so secret values stay unlogged. If testing risks account lockouts or disruption, pick alternative verification methods and document limitations.
 
-### 8.2. Giới hạn của kết quả kiểm tra âm tính
+### 8.2. Limits of negative test results
 
-Một lần truy cập thất bại chỉ chứng minh đường truy cập, danh tính và thời điểm đã kiểm tra. Nó không tự chứng minh mọi quyền đã biến mất.
+One failed access attempt proves only the specific path, identity, and timestamp tested. It does not prove every privilege has vanished.
 
-Ví dụ, VPN từ chối kết nối chưa chứng minh API key trên một endpoint công khai đã bị thu hồi. SSH bằng tài khoản cá nhân bị từ chối chưa chứng minh khóa của tài khoản dùng chung đã bị gỡ.
+For example, VPN denying connection does not prove an API key on a public endpoint was revoked. Personal-account SSH failure does not prove keys on a shared account were removed.
 
-Vì vậy cần kết hợp bản đồ quyền, đọc lại cấu hình, kết quả kiểm tra và quan sát log. Nếu inventory không đầy đủ, kết luận phải thể hiện phần chưa xác định và chủ thể xử lý.
+Combine privilege maps, config readbacks, test results, and log observations. Where inventory is incomplete, conclusions must note unverified gaps and responsible handlers.
 
-## 9. Bằng chứng, dữ liệu bàn giao và quyền riêng tư
+## 9. Evidence, handover data, and privacy
 
-Hồ sơ offboarding nên cho phép người khác trả lời được “ai thu hồi cái gì, khi nào, bằng cách nào và dựa vào đâu để kết luận”.
+Offboarding records should let someone else answer "who revoked what, when, how, and on what basis".
 
-Một bộ bằng chứng có thể gồm:
+An evidence package may include:
 
-- Yêu cầu được phê duyệt cùng phạm vi và mốc cắt.
-- Inventory danh tính, entitlement, credential và consumer tại thời điểm thực thi.
-- Tham chiếu audit event của IAM, PAM và hệ thống đích.
-- Kết quả kết thúc phiên và trạng thái xử lý recording.
-- Tham chiếu sự kiện thay hoặc vô hiệu hóa credential, không chứa giá trị secret.
-- Kết quả đọc lại và kiểm tra từ chối, kèm thời gian và hệ thống được kiểm tra.
-- Kết quả kiểm tra vận hành sau bàn giao.
-- Ngoại lệ, kiểm soát bù, người chấp nhận và thời điểm hết hạn.
-- Kết luận kiểm chứng và người phê duyệt đóng hồ sơ.
+- Approved request with scope and cutoff timestamp.
+- Inventory of identities, entitlements, credentials, and consumers at execution time.
+- Audit event references across IAM, PAM, and target systems.
+- Session termination results and recording handling status.
+- Credential rotation or revocation event references, excluding secret values.
+- Readback and denial test results, including timestamps and tested systems.
+- Post-handover operational checks.
+- Exceptions, compensating controls, acceptors, and expiration timestamps.
+- Verification conclusion and case closure approver.
 
-Dữ liệu nhà cung cấp đã nhận cần được xử lý theo hợp đồng và chính sách áp dụng: hoàn trả, chuyển giao hoặc xác nhận xóa qua quy trình có thẩm quyền. Xóa quyền trên kho chia sẻ không tự chứng minh bản tải xuống hoặc bản sao lưu bên ngoài đã bị xóa.
+Vendor-held enterprise data must follow contracts and policies: return, transfer, or deletion confirmation via authorized workflows. Removing access to a shared repository does not prove external downloads or backups were deleted.
 
-Không ghi nhận một chứng nhận xóa dữ liệu như bằng chứng kỹ thuật rằng mọi bản sao không còn tồn tại. Hồ sơ cần mô tả đúng bằng chứng đang có và giới hạn xác minh. Nếu có yêu cầu bảo toàn bằng chứng, phối hợp với bộ phận phụ trách trước khi xóa dữ liệu thuộc phạm vi đó.
+Do not record a deletion attestation certificate as technical proof that no copies exist anywhere. Records must accurately state available evidence and verification limits. Where investigative preservation holds apply, coordinate with responsible teams before deleting covered data.
 
-Recording, log và thông tin cá nhân trong hồ sơ cũng cần được giới hạn quyền đọc và lưu trữ theo chính sách. Chỉ thu thập phần cần thiết; tránh đưa toàn bộ nội dung phiên hoặc dữ liệu nhạy cảm vào một ticket mà quá nhiều người xem được.
+Recordings, logs, and personal data inside case files also require access restriction and policy-based retention. Collect only what is needed; avoid dumping full session contents or sensitive data into broadly visible tickets.
 
-## 10. Ngoại lệ phải có giới hạn và người chịu trách nhiệm
+## 10. Exceptions require limits and accountable owners
 
-Ví dụ, một công cụ cũ chưa thể thay credential mà không dừng dịch vụ. Đó là một rủi ro cần quản lý, không phải lý do để để nguyên quyền nhà cung cấp vô thời hạn.
+For instance, a legacy tool cannot rotate credentials without stopping a service. That is a risk to manage, not an excuse to leave vendor access intact indefinitely.
 
-Ngoại lệ cần ghi rõ:
+Exceptions must record:
 
-- Đối tượng quyền hoặc credential chưa thu hồi được.
-- Lý do và tác động nếu xử lý ngay.
-- Chủ sở hữu nội bộ và người có thẩm quyền chấp nhận rủi ro.
-- Kiểm soát bù cụ thể, cách kiểm tra hiệu lực và người theo dõi.
-- Hạn xử lý, điều kiện phải chuyển sang ứng phó sự cố và lịch kiểm tra lại.
-- Kế hoạch kết thúc ngoại lệ.
+- Specific unrevoked privileges or credentials.
+- Justification and impact of immediate action.
+- Internal owner and authorized risk acceptor.
+- Concrete compensating controls, effectiveness checks, and monitors.
+- Remediation deadline, triggers to escalate to incident response, and re-check schedule.
+- Exception exit plan.
 
-Nếu cần truy cập lại để sửa lỗi sau offboarding, cấp một grant mới theo quy trình hiện hành, có phê duyệt, phạm vi tối thiểu và TTL. Không coi việc hoàn tác offboarding bằng cách khôi phục toàn bộ quyền cũ là phương án khôi phục mặc định.
+If re-access is needed to fix a post-offboarding fault, issue a new grant through current workflows with approval, minimal scope, and TTL. Never treat rolling back offboarding by restoring all old privileges as the default recovery plan.
 
-Credential đã thay không nên được đưa trở lại chỉ để tiện xử lý. Phương án vận hành cần ưu tiên danh tính nội bộ, credential mới hoặc đường truy cập khẩn cấp được kiểm soát. Mọi tái cấp quyền cho nhà cung cấp phải truy vết được như một quyết định mới.
+Rotated credentials should never be rolled back merely for convenience. Operational options should prioritize internal identities, fresh credentials, or controlled emergency paths. Any re-provisioning for a vendor must be traceable as a new decision.
 
-## 11. Tình huống xuyên suốt: kết thúc quyền của Vendor Atlas
+## 11. End-to-end scenario: terminating Vendor Atlas access
 
-### 11.1. Đầu vào
+### 11.1. Inputs
 
-Vendor Atlas hỗ trợ hai máy chủ ứng dụng và một cơ sở dữ liệu. Mốc cắt quyền được duyệt là 18:00 với múi giờ ghi rõ trong hồ sơ. Inventory ban đầu có:
+Vendor Atlas supports two application servers and one database. Approved cutoff is 18:00 with explicit time zone in the record. Initial inventory includes:
 
-- Hai danh tính cá nhân qua IdP và VPN.
-- Một nhóm cấp eligibility JIT trong PAM.
-- Hai phiên SSH qua bastion.
-- Một khóa SSH trên tài khoản quản trị cục bộ được thêm trong lần hỗ trợ trước.
-- Một API key của công cụ thu thập chẩn đoán.
-- Một service account chạy job báo cáo hằng đêm.
-- Một kho chia sẻ dùng để trao đổi log.
+- Two personal identities via IdP and VPN.
+- One group granting JIT eligibility in PAM.
+- Two SSH sessions via bastion.
+- One SSH key on a local admin account added during an earlier support session.
+- One API key for a diagnostic collection tool.
+- One service account running a nightly reporting job.
+- One shared repository used for exchanging logs.
 
-Chủ dịch vụ xác nhận job báo cáo phải tiếp tục chạy; công cụ thu thập chẩn đoán của nhà cung cấp không còn cần thiết.
+The service owner confirms the reporting job must keep running; the vendor's diagnostic tool is no longer required.
 
-### 11.2. Thực hiện
+### 11.2. Execution
 
-Trước mốc cắt, đội nội bộ tiếp nhận job, kiểm tra quyền cần thiết và chuyển sang credential do tổ chức quản lý. Đội vận hành kiểm tra một lần chạy đại diện và đối chiếu các consumer liên quan.
+Prior to cutoff, the internal team takes over the job, reviews required privileges, and switches to organization-managed credentials. Operations verifies one representative run and reconciles related consumers.
 
-Tại mốc cắt, nhóm nguồn cấp eligibility được xử lý, các grant và yêu cầu tương lai bị thu hồi, danh tính cùng đường VPN bị đình chỉ theo kế hoạch. Hai phiên SSH được kết thúc và xác minh ở phía đích.
+At cutoff, the eligibility source group is addressed, active grants and future requests are revoked, and identities plus VPN access are suspended per plan. Both SSH sessions are terminated and verified on target hosts.
 
-Đội quản trị gỡ khóa SSH khỏi nguồn cấu hình và máy đích, vô hiệu hóa API key tại nơi phát hành, dừng agent chẩn đoán theo kế hoạch thay đổi và thu hồi quyền của nó. Credential mà nhà cung cấp từng được phép biết được thay theo phạm vi tiếp xúc đã xác định.
+Target administrators remove the SSH key from configuration management sources and target hosts, disable the API key at its issuer, stop the diagnostic agent per change plan, and revoke its rights. Credentials the vendor was authorized to know are rotated per determined exposure scope.
 
-Quyền kho chia sẻ được thu hồi. Sponsor xử lý bàn giao dữ liệu và xác nhận nghĩa vụ hoàn trả hoặc xóa qua quy trình hợp đồng; đội kỹ thuật không tự tuyên bố đã xóa được mọi bản sao ngoài tổ chức.
+Shared repository rights are revoked. The sponsor manages data handover and tracks return or deletion obligations through contract channels; technical teams do not claim every external copy was deleted.
 
-### 11.3. Phát hiện khoảng hở
+### 11.3. Detecting a gap
 
-Kiểm tra sau thay đổi cho thấy nhóm JIT đã bị gỡ, nhưng một quy tắc provisioning cũ sẽ thêm lại membership vào đêm hôm đó. Nếu đóng hồ sơ ngay, quyền có thể xuất hiện trở lại.
+Post-change checks show the JIT group was removed, yet an old provisioning rule will re-add membership that night. Closing the record immediately would let privileges reappear.
 
-Đội IAM sửa nguồn cấp quyền theo yêu cầu được duyệt và xác minh sau đồng bộ. Đồng thời, SOC thấy một lần dùng API key cũ bị từ chối từ địa chỉ đã biết. Sự kiện được đối chiếu với agent cũ và xử lý theo quy trình, không mặc định coi mọi truy cập bị từ chối là bằng chứng tấn công.
+The IAM team fixes the provisioning source under an approved request and verifies after sync. Meanwhile, SOC sees a rejected attempt using the old API key from a known address. The event is correlated to the retired agent and handled per procedure, without blindly treating every denied attempt as an attack.
 
-Hồ sơ chỉ được đóng sau khi xác nhận không còn quyền ngoài phạm vi, credential cũ bị từ chối trong kiểm tra phù hợp, job nội bộ hoạt động và các hạng mục bàn giao dữ liệu đã có kết luận hoặc ngoại lệ được quản lý.
+The record closes only after confirming zero out-of-scope privileges remain, old credentials fail appropriate tests, the internal job operates properly, and data handover items reach closure or managed exception status.
 
-## 12. Mẫu kế hoạch thực thi không chứa secret
+## 12. Secret-free execution plan template
 
-Mẫu YAML dưới đây minh họa cấu trúc hồ sơ. Đây không phải cấu hình có thể nhập trực tiếp vào sản phẩm PAM; trường và trạng thái phải được ánh xạ sang quy trình thực tế của tổ chức.
+The YAML sample below illustrates record structure. It is not configuration importable directly into a PAM product; fields and states must map to the organization's live workflow.
 
 ```yaml
 offboarding:
@@ -374,51 +374,51 @@ offboarding:
   exceptions: []
 ```
 
-Các giá trị trong mẫu là giả lập. Danh sách hành động trong kế hoạch không phải bằng chứng chúng đã hoàn tất. Khi thực thi cần lưu kết quả, thời điểm, người thực hiện và tham chiếu audit riêng cho từng hạng mục.
+Values in the sample are synthetic. The action list inside a plan does not prove those actions completed. During execution, log outcomes, timestamps, actors, and audit references separately per item.
 
-## 13. Những lỗi thường làm offboarding thất bại
+## 13. Common mistakes that derail offboarding
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Chỉ xóa tài khoản trong PAM | Quyền tại đích hoặc credential cũ còn dùng được | Đối chiếu toàn bộ đường truy cập và nơi xác thực |
-| Chờ quyền JIT hết TTL | Danh tính vẫn có thể yêu cầu grant mới | Thu hồi eligibility, nguồn cấp và yêu cầu tương lai |
-| Khóa IdP rồi kết luận đã chấm dứt phiên | Phiên hoặc token cũ có thể tiếp tục hoạt động | Kiểm tra khả năng thu hồi của từng loại phiên và resource |
-| Đổi mật khẩu dùng chung trước khi biết consumer | Job nội bộ lỗi hoặc người vận hành quay lại mật khẩu cũ | Lập phụ thuộc, cập nhật consumer và xác minh hai phía |
-| Xóa khóa trên máy nhưng bỏ qua cấu hình nguồn | Khóa được triển khai lại | Xử lý cả nguồn quản lý cấu hình và trạng thái tại đích |
-| Xóa danh tính kèm toàn bộ audit ngay lập tức | Mất khả năng truy vết | Tách việc thu hồi quyền khỏi chính sách lưu bằng chứng |
-| Giữ “tài khoản hỗ trợ dự phòng” không có hạn | Hình thành đường truy cập thường trực | Cấp lại có phê duyệt, giới hạn thời gian và phạm vi |
-| Chuyển tài khoản cũ cho vendor mới | Không phân biệt được trách nhiệm | Cấp danh tính mới và offboard phía cũ |
-| Đóng ticket khi có ngoại lệ chưa có owner | Rủi ro tồn tại không ai xử lý | Chỉ chấp nhận ngoại lệ có trách nhiệm và hạn rõ ràng |
+| Deleting accounts only inside PAM | Target privileges or old credentials remain usable | Reconcile all access paths and authentication points |
+| Waiting for JIT TTLs to expire | Identities can still request new grants | Revoke eligibility, provisioning sources, and future requests |
+| Locking IdP and assuming sessions ended | Old sessions or tokens keep working | Check revocation capabilities per session type and resource |
+| Rotating shared passwords before knowing consumers | Internal jobs break or operators revert to old passwords | Map dependencies, update consumers, verify both sides |
+| Removing keys on hosts while ignoring config sources | Keys get re-deployed | Fix configuration management sources alongside target state |
+| Deleting identities together with all audit data | Loss of traceability | Separate privilege revocation from evidence retention |
+| Keeping "backup support accounts" without expiration | Creates standing access paths | Re-provision via approval, time limits, and scope |
+| Transferring old accounts to a new vendor | Blurs accountability between parties | Issue fresh identities and offboard the outgoing party |
+| Closing tickets with unowned exceptions | Risks linger unaddressed | Accept exceptions only with clear owners and deadlines |
 
-## 14. Chỉ số theo dõi hiệu quả
+## 14. Metrics for tracking effectiveness
 
-Các chỉ số nên phản ánh kết quả thu hồi và chất lượng kiểm kê, thay vì chỉ đếm số ticket đã đóng:
+Metrics should reflect revocation results and inventory quality, rather than merely counting closed tickets:
 
-- Thời gian từ mốc cắt được duyệt đến khi hoàn tất thu hồi từng lớp truy cập.
-- Tỷ lệ đợt offboarding có đối chiếu inventory đầy đủ.
-- Số phiên, credential hoặc quyền được phát hiện ngoài inventory ban đầu.
-- Số lần quyền xuất hiện trở lại do đồng bộ hoặc provisioning.
-- Tỷ lệ đợt có xác minh độc lập và bằng chứng đọc lại.
-- Số ngoại lệ đang mở, quá hạn và thời gian tồn tại.
-- Số lỗi dịch vụ do bàn giao credential hoặc consumer chưa đầy đủ.
+- Time from approved cutoff to completion of revocation across each access layer.
+- Percentage of offboarding runs with full inventory reconciliation.
+- Number of sessions, credentials, or privileges found outside initial inventory.
+- Frequency of privileges reappearing due to sync or provisioning.
+- Percentage of runs with independent verification and readback evidence.
+- Number of open, overdue exceptions and their age.
+- Number of service disruptions caused by incomplete credential or consumer handover.
 
-Ví dụ, đo độ trễ thu hồi bằng thời điểm hoàn tất thu hồi trừ mốc cắt. Nếu truy cập bị thu hồi sớm hơn kế hoạch, ghi nhận riêng ảnh hưởng vận hành; không che tình huống đó bằng một số đo trung bình.
+For example, measure revocation latency as completion timestamp minus cutoff timestamp. If access was revoked earlier than planned, log operational impact separately; never hide it inside an average.
 
-Không gộp mọi lớp thành “đã vô hiệu hóa tài khoản trong vài phút” nếu token hoặc credential tại đích còn hiệu lực lâu hơn. Báo cáo nên thể hiện thời điểm truy cập thực tế bị chấm dứt và phần chưa thể xác minh.
+Do not collapse all layers into "disabled account in minutes" if target tokens or credentials stayed valid much longer. Reports should show when effective access actually ceased alongside any unverified gaps.
 
-## 15. Bài tập tự thực hành
+## 15. Self-practice exercise
 
-Một nhà cung cấp rời dự án. Tài khoản IdP đã bị khóa, nhưng còn một phiên RDP, một API token dài hạn và một service account đang chạy batch cuối tháng. Chủ dịch vụ đề nghị giữ nguyên mọi quyền thêm một tháng để tránh gián đoạn.
+A vendor is leaving a project. Their IdP account has been locked, yet an RDP session, a long-lived API token, and a service account running a month-end batch remain. The service owner proposes leaving all privileges intact for another month to avoid disruption.
 
-Hãy lập kế hoạch trả lời:
+Design a plan answering:
 
-1. Đối tượng nào phải thu hồi ngay và đối tượng nào cần bàn giao có kiểm soát?
-2. Làm thế nào để xác nhận phiên RDP đã kết thúc ở hệ thống đích?
-3. Nơi nào phải vô hiệu hóa API token để bản sao cũ mất tác dụng?
-4. Service account sẽ tiếp tục tồn tại dưới owner nào và credential nào?
-5. Nếu chưa thể kiểm tra batch cuối tháng, cần bằng chứng thay thế hoặc ngoại lệ ra sao?
-6. Những điều kiện nào phải đạt trước khi đóng hồ sơ?
+1. Which items must be revoked immediately and which need controlled handover?
+2. How do you confirm the RDP session terminated on the target system?
+3. Where must the API token be disabled so old copies stop working?
+4. Under which owner and credentials will the service account continue?
+5. If the month-end batch cannot be observed yet, what substitute evidence or exception is required?
+6. Which criteria must be satisfied before closing the record?
 
-Một hướng xử lý hợp lý là tách quyền con người khỏi phụ thuộc tự động hóa: kết thúc phiên và quyền cá nhân theo mốc đã duyệt, thu hồi token không còn cần thiết, chuyển batch sang owner nội bộ và credential được quản lý. Chỉ phần phụ thuộc thực sự chưa thể xử lý mới đi qua ngoại lệ có hạn, kiểm soát bù và người chịu trách nhiệm.
+A sound approach separates human privileges from automation dependencies: terminate human sessions and personal rights at the approved cutoff, revoke unneeded tokens, transfer the batch job to an internal owner with managed credentials. Only dependencies genuinely unresolvable beforehand proceed through time-bound exceptions with compensating controls and accountable owners.
 
-Offboarding hoàn tất khi khả năng truy cập của nhà cung cấp đã kết thúc trong phạm vi yêu cầu, tác vụ hợp lệ có người tiếp nhận và bằng chứng đủ để kiểm chứng kết luận đó.
+Offboarding is complete when vendor access capability has ended within required scope, valid tasks have internal owners, and evidence suffices to verify that conclusion.

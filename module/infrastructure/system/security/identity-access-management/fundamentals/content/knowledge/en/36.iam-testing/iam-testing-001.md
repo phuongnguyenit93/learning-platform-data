@@ -1,222 +1,222 @@
-# Authentication test — Kiểm thử xác thực
+# Authentication Test
 
-## 1. Kiểm thử xác thực cần chứng minh điều gì?
+## 1. What Does Authentication Testing Need to Prove?
 
-**Authentication test** kiểm tra hệ thống có nhận biết đúng chủ thể từ bằng chứng xác thực hợp lệ và từ chối việc thiết lập danh tính khi bằng chứng không đáp ứng yêu cầu hay không. Chủ thể có thể là người dùng, quản trị viên, ứng dụng hoặc workload.
+An **authentication test** verifies whether a system correctly identifies a subject from valid authentication evidence and rejects establishing an identity when the evidence does not meet requirements. A subject can be a user, administrator, application, or workload.
 
-Một form đăng nhập chuyển sang trang chủ chưa đủ để kết luận xác thực đúng. Kiểm thử còn cần biết tài khoản nào đã được thiết lập, những yếu tố xác thực nào đã hoàn thành, phiên hoặc token nào được tạo và các đường truy cập trực tiếp có được bảo vệ hay không.
+A login form redirecting to a home page is not enough to conclude that authentication is correct. Testing also needs to verify which account was established, which authentication factors were completed, which session or token was created, and whether direct access paths are protected.
 
-Ví dụ, ứng dụng yêu cầu mật khẩu và OTP. Sau khi nhập đúng mật khẩu, người dùng được chuyển tới màn hình OTP. Nếu API đã xem phiên trung gian là phiên đăng nhập đầy đủ, người dùng có thể truy cập dữ liệu dù chưa hoàn thành bước thứ hai. Ca “nhập đúng mật khẩu và OTP thì đăng nhập thành công” sẽ không tự phát hiện lỗi này.
+For example, an application requires a password and an OTP. After entering the correct password, the user is taken to the OTP screen. If the API already treats the intermediate session as a fully authenticated session, the user can access data without completing the second step. A test case of "entering a valid password and OTP logs in successfully" will not detect this bug on its own.
 
-Mục tiêu của bộ kiểm thử là xác minh các điều kiện chấp nhận và từ chối theo contract xác thực đã công bố, tại cả luồng bình thường, luồng lỗi và các điểm chuyển trạng thái quan trọng.
+The goal of the test suite is to verify acceptance and rejection conditions according to the published authentication contract, across normal flows, error flows, and critical state transitions.
 
-## 2. Phân biệt xác thực với phân quyền và quản lý phiên
+## 2. Distinguishing Authentication from Authorization and Session Management
 
-| Phạm vi | Câu hỏi chính | Ví dụ kiểm thử |
+| Scope | Core Question | Example Test |
 |---|---|---|
-| Xác thực | Hệ thống có đủ bằng chứng để nhận biết chủ thể này không? | Mật khẩu sai không tạo phiên đăng nhập đầy đủ |
-| Phân quyền | Chủ thể đã được nhận biết có được thực hiện hành động này không? | Người dùng hợp lệ không được đọc hóa đơn của tenant khác |
-| Quản lý phiên | Trạng thái xác thực được duy trì và kết thúc thế nào? | Session ID cũ được xử lý đúng sau đăng nhập hoặc đăng xuất |
-| Vòng đời danh tính | Trạng thái tài khoản và credential thay đổi thế nào? | Tài khoản bị disable không được thiết lập đăng nhập mới |
+| Authentication | Does the system have sufficient evidence to identify this subject? | A wrong password does not create a fully authenticated session |
+| Authorization | Is the identified subject allowed to perform this action? | A valid user cannot read invoices belonging to another tenant |
+| Session management | How is authentication state maintained and terminated? | An old session ID is handled properly after login or logout |
+| Identity lifecycle | How do account state and credentials change? | A disabled account cannot establish a new login |
 
-Các phạm vi giao nhau nhưng không thay thế cho nhau. Đăng nhập đúng tài khoản không chứng minh mọi API phân quyền đúng. Ngược lại, một API trả lỗi truy cập cũng chưa chứng minh nó đã xác thực credential đúng; có thể request bị chặn ở một bước không liên quan.
+These scopes overlap but do not replace one another. Logging into the right account does not prove every API enforces authorization properly. Conversely, an API returning an access error does not prove it validated credentials properly; the request may have been blocked at an unrelated step.
 
-Khi lập kế hoạch, cần ghi rõ thành phần đang kiểm tra. Kiểm thử dịch vụ mật khẩu khác với kiểm thử client OIDC nhận kết quả từ IdP, hoặc resource server xác minh access token. Một bộ test của ứng dụng không tự chứng minh toàn bộ cơ chế xác thực bên trong nhà cung cấp danh tính hoạt động đúng.
+When planning tests, explicitly record which component is under test. Testing a password service differs from testing an OIDC client receiving results from an IdP, or a resource server validating an access token. An application test suite does not by itself prove that the entire authentication mechanism inside an external identity provider works properly.
 
-## 3. Xác định contract và trạng thái trước khi viết ca kiểm thử
+## 3. Defining the Contract and States Before Writing Test Cases
 
-### 3.1. Những thông tin cần chốt
+### 3.1. Details to Lock Down
 
-Contract xác thực nên làm rõ phương thức được hỗ trợ, nhóm tài khoản áp dụng, trạng thái tài khoản được phép đăng nhập, yêu cầu MFA hoặc xác thực tăng cường và loại credential được chấp nhận tại từng endpoint.
+The authentication contract should clarify supported methods, applicable account groups, account states permitted to log in, MFA or step-up authentication requirements, and credential types accepted at each endpoint.
 
-Với token hoặc assertion, cần biết issuer, audience, loại token, nguồn khóa, thuật toán được phép và chính sách thời gian. Với phiên, cần biết trạng thái nào là chưa xác thực, đang thực hiện challenge và đã xác thực đầy đủ theo yêu cầu của ứng dụng.
+For tokens or assertions, you need to know the issuer, audience, token type, key source, allowed algorithms, and time policy. For sessions, you need to know which states represent unauthenticated, challenge in progress, and fully authenticated per the application's requirements.
 
-Các ngưỡng retry, throttling, lockout và thời gian cho phép sai lệch đồng hồ phải lấy từ cấu hình hoặc yêu cầu thực tế. Không tự chọn một con số phổ biến rồi coi mọi hệ thống dùng con số khác là lỗi.
+Retry thresholds, throttling, lockout, and allowed clock skew must come from actual configuration or requirements. Do not pick an arbitrary common number and treat every system using a different number as buggy.
 
-### 3.2. Kiểm tra chuyển trạng thái, không chỉ từng màn hình
+### 3.2. Testing State Transitions, Not Just Individual Screens
 
-Một mô hình đơn giản cho luồng có MFA:
+A simple model for a flow with MFA:
 
 ```text
-Chưa xác thực
-    → bước xác thực đầu tiên đạt yêu cầu
-    → đang chờ hoàn thành MFA
-    → MFA đạt yêu cầu và challenge còn hợp lệ
-    → phiên xác thực đầy đủ theo contract
-    → phiên hết hạn hoặc bị kết thúc theo cơ chế của hệ thống
+Unauthenticated
+    → first authentication factor satisfies requirements
+    → waiting for MFA completion
+    → MFA satisfies requirements and challenge is still valid
+    → fully authenticated session per contract
+    → session expires or is terminated per system mechanism
 ```
 
-Tại trạng thái chờ MFA, hệ thống có thể tạo cookie hoặc session trung gian để quản lý challenge. Điều cần kiểm tra là trạng thái đó chưa được phép truy cập như phiên đã hoàn tất, không phải cấm tuyệt đối mọi session trước bước cuối.
+In the pending-MFA state, the system may create an intermediate cookie or session to manage the challenge. What must be tested is that this state is not permitted to access resources as a completed session—not forbidding every session before the final step.
 
-Ca kiểm thử cần xem điều gì xảy ra khi bỏ qua bước, dùng lại challenge đã hoàn tất, chuyển challenge giữa hai tài khoản hoặc gọi trực tiếp endpoint được bảo vệ. Việc giao diện không hiển thị nút tiếp tục không chứng minh backend đã kiểm tra trạng thái.
+Test cases must examine what happens when skipping a step, reusing a completed challenge, transferring a challenge between two accounts, or calling protected endpoints directly. The fact that the UI does not render a continue button does not prove the backend checks state.
 
-## 4. Thiết kế dữ liệu và điều kiện kiểm thử
+## 4. Designing Test Data and Test Conditions
 
-### 4.1. Tài khoản fixture có mục đích rõ ràng
+### 4.1. Purpose-Built Fixture Accounts
 
-Nên chuẩn bị các tài khoản thử nghiệm độc lập, chẳng hạn tài khoản hoạt động, tài khoản bị disable, tài khoản đang khóa, tài khoản có MFA và tài khoản chưa hoàn tất thiết lập theo chính sách. Mỗi ca cần biết trạng thái đầu vào và cách đưa dữ liệu về trạng thái đó.
+Prepare independent test accounts, such as an active account, a disabled account, a locked account, an MFA-enrolled account, and an account that has not completed policy-required setup. Each case needs to know its input state and how to restore data to that state.
 
-Tránh để nhiều test cùng dùng một tài khoản rồi tác động lên bộ đếm thất bại, challenge hoặc phiên của nhau. Một ca lockout có thể làm ca đăng nhập hợp lệ thất bại không liên quan tới mục tiêu của nó. Cần tách fixture hoặc có cơ chế reset phù hợp trong môi trường kiểm thử.
+Avoid letting multiple tests share a single account and interfere with each other's failure counters, challenges, or sessions. A lockout case can cause a valid login case to fail for reasons unrelated to its objective. Isolate fixtures or provide an appropriate reset mechanism in the test environment.
 
-Dùng dữ liệu tổng hợp và credential thử nghiệm. Các ca làm tăng bộ đếm sai hoặc khóa tài khoản nên chạy trên tài khoản được dành cho mục đích đó, trong môi trường và phạm vi được phép. OWASP WSTG cũng lưu ý cần tài khoản có thể chấp nhận bị khóa khi đánh giá cơ chế lockout. [OWASP WSTG — Testing for Weak Lock Out Mechanism](https://owasp.github.io/www-project-web-security-testing-guide/stable/4-Web_Application_Security_Testing/04-Authentication_Testing/03-Testing_for_Weak_Lock_Out_Mechanism).
+Use synthetic data and test credentials. Cases that increment failure counters or lock accounts should run against accounts dedicated for that purpose, within an authorized environment and scope. OWASP WSTG also notes the need for accounts that can be acceptably locked when evaluating lockout mechanisms. [OWASP WSTG — Testing for Weak Lock Out Mechanism](https://owasp.github.io/www-project-web-security-testing-guide/stable/4-Web_Application_Security_Testing/04-Authentication_Testing/03-Testing_for_Weak_Lock_Out_Mechanism).
 
-### 4.2. Kiểm soát thời gian và dependency
+### 4.2. Controlling Time and Dependencies
 
-Các test liên quan token, OTP hoặc session nên có cách kiểm soát đồng hồ hoặc tạo dữ liệu với thời điểm rõ ràng. Không nên phụ thuộc vào việc chờ ngẫu nhiên cho token hết hạn hoặc chạy sát một biên thời gian khó tái lập.
+Tests involving tokens, OTPs, or sessions should have a way to control the clock or generate data with explicit timestamps. Do not rely on arbitrarily waiting for a token to expire or running near a hard-to-reproduce time boundary.
 
-Khi hệ thống cho phép clock skew, cần kiểm tra cả vùng được chấp nhận và vùng chắc chắn vượt mức cho phép. Một token chỉ quá `exp` một giây có thể chưa bị từ chối nếu validator được cấu hình một khoảng dung sai lớn hơn; test phải phản ánh đúng contract đó.
+When the system allows clock skew, test both the accepted range and the range strictly beyond the allowed tolerance. A token only one second past `exp` might not be rejected if the validator is configured with a larger leeway; tests must reflect that exact contract.
 
-Với IdP hoặc nguồn khóa bên ngoài, có thể dùng stub trong một số tầng test để tạo lỗi và thời điểm một cách ổn định. Nhưng cần ghi rõ những gì stub thay thế; test chạy với IdP giả không chứng minh cấu hình của IdP thật đã đúng.
+For an external IdP or key source, stubs can be used in certain test layers to produce errors and timestamps deterministically. However, document clearly what the stub replaces; a test running against a mock IdP does not prove that the real IdP's configuration is correct.
 
-## 5. Ma trận ca kiểm thử nền tảng
+## 5. Foundational Test Case Matrix
 
-| Nhóm | Điều kiện đưa vào | Kết quả cần kiểm tra |
+| Category | Input Conditions | Expected Results to Verify |
 |---|---|---|
-| Thành công | Credential đúng, tài khoản hợp lệ và đủ các bước bắt buộc | Thiết lập đúng chủ thể và trạng thái xác thực theo contract |
-| Credential sai | Username hợp lệ nhưng mật khẩu sai | Không tạo phiên xác thực đầy đủ hoặc credential thành công mới |
-| Không có tài khoản | Định danh không tồn tại trong namespace đang kiểm tra | Bị từ chối; phản hồi ngoài không tiết lộ thông tin không cần thiết |
-| Dữ liệu thiếu hoặc sai dạng | Thiếu trường bắt buộc, chuỗi rỗng hoặc credential không hợp lệ về định dạng | Từ chối có kiểm soát, không bỏ qua kiểm tra và không gây lỗi không được xử lý |
-| Tài khoản không được phép | Tài khoản bị disable hoặc đang bị khóa theo chính sách | Không thiết lập đăng nhập mới bằng credential dù giá trị đó từng đúng |
-| Chưa hoàn tất MFA | Bước đầu đúng nhưng chưa hoàn tất challenge bắt buộc | Trạng thái trung gian không được dùng như đăng nhập đầy đủ |
-| Challenge không hợp lệ | OTP sai, challenge hết hạn hoặc bị dùng lại trái contract | Bị từ chối và không hoàn thành xác thực cho sai tài khoản hoặc sai phiên |
-| Bằng chứng bị sửa | Token hoặc assertion thay đổi mà không có bảo vệ mật mã hợp lệ | Không tin claims từ bằng chứng đó |
-| Sai phạm vi token | Token hợp lệ về một số mặt nhưng sai issuer, audience hoặc loại | Bị từ chối tại thành phần chỉ được chấp nhận loại bằng chứng tương ứng |
-| Sai thời gian | Token hết hạn vượt dung sai, hoặc chưa tới thời điểm được phép dùng | Không được chấp nhận trước hoặc sau giới hạn theo contract |
-| Đường truy cập khác | Gọi trực tiếp API hoặc endpoint sau proxy mà không có bằng chứng hợp lệ | Không đi tới hành động được bảo vệ chỉ nhờ bỏ qua giao diện |
-| Dependency lỗi | IdP, dịch vụ xác minh hoặc nguồn khóa không đáp ứng khi cần để xác thực mới | Không tự thiết lập danh tính thành công thiếu bằng chứng; có hành vi lỗi đã định nghĩa |
+| Success | Valid credentials, valid account, and all required steps completed | Establishes the correct subject and authentication state per contract |
+| Wrong credential | Valid username but wrong password | Does not create a fully authenticated session or new successful credential |
+| Non-existent account | Identifier does not exist in the namespace under test | Rejected; external response does not disclose unnecessary information |
+| Missing or malformed data | Missing required field, empty string, or invalid credential format | Controlled rejection without skipping checks or causing unhandled errors |
+| Disallowed account | Account is disabled or locked per policy | Does not establish a new login with credentials even if previously valid |
+| Incomplete MFA | First factor succeeds but required challenge is not completed | Intermediate state cannot be used as a full login |
+| Invalid challenge | Wrong OTP, expired challenge, or challenge reused contrary to contract | Rejected and does not complete authentication for the wrong account or session |
+| Tampered evidence | Token or assertion modified without valid cryptographic protection | Claims from that evidence are not trusted |
+| Wrong token scope | Token valid in some respects but wrong issuer, audience, or type | Rejected at a component that must only accept the corresponding evidence type |
+| Invalid time | Token expired beyond leeway, or not yet valid for use | Not accepted before or after limits defined by the contract |
+| Alternate access path | Direct call to API or backend endpoint behind proxy without valid evidence | Does not reach protected action simply by bypassing the UI |
+| Dependency failure | IdP, verification service, or key source unresponsive when needed for new auth | Does not establish identity without evidence; follows defined failure behavior |
 
-Ma trận cần được điều chỉnh theo phương thức hệ thống thật sự hỗ trợ. Không áp ca kiểm tra mật khẩu cho một endpoint chỉ chấp nhận chứng thư, hoặc yêu cầu OTP cho mọi luồng khi chính sách không quy định như vậy.
+The matrix must be tailored to the methods the system actually supports. Do not apply password test cases to an endpoint that only accepts certificates, or require OTP for every flow when policy does not specify it.
 
-## 6. Kiểm thử theo phương thức xác thực
+## 6. Testing by Authentication Method
 
-### 6.1. Username và mật khẩu
+### 6.1. Username and Password
 
-Ngoài ca đúng và sai, cần kiểm tra namespace tài khoản, xử lý dữ liệu thiếu, trạng thái bị disable, throttling và lockout theo cấu hình. Không nên có đường thay thế cho phép bỏ kiểm tra mật khẩu khi dependency lỗi hoặc khi một trường request mang giá trị đặc biệt.
+Beyond valid and invalid cases, test account namespaces, missing input handling, disabled states, throttling, and configured lockout. There must be no fallback path that bypasses password verification when a dependency fails or when a request field carries a special value.
 
-Phản hồi cho tài khoản không tồn tại và mật khẩu sai cần được đánh giá theo chính sách chống dò tìm tài khoản. Kiểm tra cả nội dung, status, redirect và hành vi quan sát được. Với thời gian phản hồi, cần phương pháp đo và số mẫu phù hợp; một lần đo nhanh hoặc chậm không đủ để kết luận về side channel.
+Responses for non-existent accounts and wrong passwords must be evaluated against the anti-account-enumeration policy. Check response body, status, redirects, and observable behavior. For response timing, use an appropriate measurement methodology and sample size; a single fast or slow measurement is insufficient to conclude a side channel exists.
 
-Một lần thất bại có thể tạo audit event hoặc tăng bộ đếm chống lạm dụng. Vì thế, assertion đúng không phải “không có bất kỳ thay đổi nào”, mà là “không tạo ra trạng thái xác thực thành công hoặc tác dụng nghiệp vụ được bảo vệ ngoài dự kiến”.
+A failed attempt may emit an audit event or increment an anti-abuse counter. Therefore, the right assertion is not "nothing changed at all", but "no successful authentication state or unintended protected business side effect was created."
 
-### 6.2. MFA, passkey và challenge
+### 6.2. MFA, Passkeys, and Challenges
 
-Với MFA, cần kiểm tra challenge gắn đúng tài khoản, phiên và mục đích; yếu tố thứ hai không được hoàn tất cho một phiên khác chỉ vì mã còn đúng. Các trường hợp hết hạn, nhập sai và dùng lại cần phản ánh cơ chế đang triển khai.
+For MFA, verify that challenges are bound to the right account, session, and purpose; the second factor must not complete a different session simply because the code is still valid. Expiration, incorrect input, and reuse cases must reflect the deployed mechanism.
 
-Không được áp quy tắc chống replay một cách máy móc cho mọi loại artifact. OTP hoặc authorization code có ngữ nghĩa khác với access token thường được trình bày trong nhiều request khi còn hiệu lực. Test phải kiểm tra quy tắc dùng lại của đúng loại bằng chứng, không coi mọi lần dùng lại token đều là tấn công cần bị chặn.
+Do not mechanically apply anti-replay rules to every artifact type. An OTP or authorization code has different semantics from an access token, which is normally presented across many requests while valid. Tests must verify reuse rules for the specific evidence type, rather than treating every token reuse as an attack to block.
 
-Với WebAuthn hoặc passkey, bộ kiểm thử cần bao phủ challenge, origin, RP ID và các yêu cầu xác minh người dùng theo cấu hình. Chỉ mock một hàm trả về `true` chưa kiểm tra việc xác minh bằng chứng của authenticator. Nên sử dụng công cụ hoặc thư viện kiểm thử tương thích cơ chế đang dùng, không tự tạo một trình xác minh mật mã đơn giản để thay implementation thật.
+For WebAuthn or passkeys, the test suite must cover challenge, origin, RP ID, and configured user verification requirements. Simply mocking a function to return `true` does not test authenticator assertion verification. Use testing tools or libraries compatible with the actual mechanism rather than building a simplified cryptographic verifier to replace the real implementation.
 
-### 6.3. Token, assertion và đăng nhập liên kết
+### 6.3. Tokens, Assertions, and Federated Login
 
-Với JWT, cần tách các thuộc tính kiểm tra để biết ca test thật sự đánh giá điều gì. Một token có signature sai đồng thời có audience sai sẽ bị từ chối, nhưng kết quả đó chưa chứng minh validator có kiểm tra audience.
+For JWTs, isolate checked properties so you know what each test case actually evaluates. A token with both an invalid signature and a wrong audience will be rejected, but that outcome does not prove the validator checks audience.
 
-Nên tạo token fixture sao cho các điều kiện khác hợp lệ trong từng ca cần kiểm tra, rồi thay đúng điều kiện mục tiêu. Ví dụ, ca sai audience dùng token có bảo vệ mật mã hợp lệ trong môi trường test và chỉ dành cho một API khác. Ca payload bị sửa dùng dữ liệu đã thay đổi mà không có chữ ký mới hợp lệ.
+Construct fixture tokens so that all other conditions remain valid in a given case, then vary only the target condition. For example, an invalid-audience case uses a token with valid cryptographic protection in the test environment that is intended for a different API. A tampered-payload case uses modified data without a valid new signature.
 
-RFC 8725 đề cập việc kiểm soát thuật toán, xác minh issuer và audience, cùng quy tắc tách biệt để tránh nhầm loại JWT. Những nguyên tắc này là cơ sở để xây các ca chấp nhận và từ chối riêng, thay vì chỉ kiểm tra token đọc được JSON. [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html).
+RFC 8725 addresses algorithm control, issuer and audience verification, and separation rules to prevent JWT type confusion. These principles form the basis for building distinct acceptance and rejection cases rather than merely checking that a token parses as JSON. [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html).
 
-Trong client OIDC, kiểm thử thêm việc liên kết kết quả với giao dịch đăng nhập đã bắt đầu. Kiểm tra `state` theo cơ chế bảo vệ giao dịch của ứng dụng, và kiểm tra `nonce` khi được dùng hoặc được luồng yêu cầu. Với Authorization Code Flow có PKCE, cần có ca code verifier không phù hợp và code bị dùng lại theo contract của authorization server.
+In an OIDC client, also test binding results to the initiated login transaction. Verify `state` according to the application's transaction protection mechanism, and verify `nonce` when used or required by the flow. For Authorization Code Flow with PKCE, include cases for mismatched code verifiers and reused codes per the authorization server's contract.
 
-Các ca ID token phải dựa vào yêu cầu của OIDC, không lấy nguyên quy tắc của một access token tùy ý để thay thế. Kiểm tra issuer, audience, thời hạn và các điều kiện áp dụng cho luồng cụ thể là một phần của quá trình xác minh kết quả xác thực. [OpenID Connect Core 1.0 — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
+ID token cases must follow OIDC requirements rather than substituting rules from an arbitrary access token. Verifying issuer, audience, lifetime, and flow-specific conditions is part of validating the authentication result. [OpenID Connect Core 1.0 — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
 
-### 6.4. Danh tính workload
+### 6.4. Workload Identities
 
-Với API nhận credential của ứng dụng hoặc chứng thư workload, cần có ca credential đúng cho đúng chủ thể, credential sai, hết hạn, không thuộc nguồn tin cậy hoặc không dành cho mục đích endpoint.
+For APIs accepting application credentials or workload certificates, include cases for valid credentials for the right subject, invalid credentials, expired credentials, untrusted issuers, or credentials not intended for the endpoint's purpose.
 
-Nếu dùng mTLS, test phải đi qua thành phần thực sự xác minh chứng thư hoặc kiểm tra contract truyền ngữ cảnh từ thành phần đó. Gửi một header tự khai tên dịch vụ không tương đương với một kết nối đã được xác thực bằng chứng thư.
+If mTLS is used, tests must pass through the component that actually verifies the certificate or test the context-propagation contract from that component. Sending a self-declared service name header is not equivalent to a certificate-authenticated connection.
 
-Xác thực workload thành công vẫn cần bộ kiểm thử phân quyền riêng. Một service principal hợp lệ không tự được thực hiện mọi thao tác nghiệp vụ.
+Successful workload authentication still requires a separate authorization test suite. A valid service principal is not automatically permitted to perform every business operation.
 
-## 7. Chọn tầng kiểm thử và hiểu giới hạn của mock
+## 7. Choosing Test Layers and Understanding Mock Limitations
 
-| Tầng | Phù hợp để kiểm tra | Điều chưa được chứng minh chỉ bằng tầng này |
+| Layer | Suitable for Testing | What Is Not Proven by This Layer Alone |
 |---|---|---|
-| Unit | Logic chuyển trạng thái, lựa chọn policy, xử lý lỗi và biên thời gian của thành phần | Cấu hình filter, kết nối IdP hoặc kiểm tra mật mã của toàn ứng dụng |
-| Integration | Validator thật, security middleware, nguồn khóa thử nghiệm, session store và audit sink | Cấu hình toàn bộ hệ thống triển khai hoặc hành vi của IdP sản xuất |
-| End-to-end | Luồng client–IdP–ứng dụng, callback, cookie và truy cập tài nguyên qua điểm vào thật của môi trường test | Mọi biến thể policy và mọi tình huống lỗi nếu không có ca tương ứng |
+| Unit | State transition logic, policy selection, error handling, and component time boundaries | Filter configuration, IdP connectivity, or application-wide cryptographic verification |
+| Integration | Real validators, security middleware, test key sources, session stores, and audit sinks | Full deployment configuration or production IdP behavior |
+| End-to-end | Client–IdP–application flows, callbacks, cookies, and resource access via real test entrypoints | Every policy variant and error scenario without corresponding cases |
 
-Một test controller dùng principal giả có thể kiểm tra hành vi khi đã xác thực, nhưng không kiểm tra request đã đi qua xác thực thật hay chưa. Tương tự, gắn một user vào security context của test không chứng minh chữ ký token, issuer hoặc audience được xác minh.
+A controller test using a fake principal can test post-authentication behavior, but does not verify whether a request actually passed through real authentication. Likewise, injecting a user into the test security context does not prove token signatures, issuers, or audiences are verified.
 
-Với integration test, có thể dùng key và issuer chuyên dụng cho môi trường thử nghiệm nhưng vẫn chạy validator và security chain thật. Các ca lỗi nên thay đổi fixture hoặc phản hồi dependency theo mục tiêu, không tắt toàn bộ kiểm tra bảo mật để làm request đi qua.
+In integration tests, dedicated test keys and issuers can be used while still running the real validator and security chain. Failure cases should alter the target fixture or dependency response rather than disabling all security checks to let requests through.
 
-Với end-to-end test, cần kiểm tra cả đường gọi trực tiếp. OWASP WSTG chỉ ra rằng bảo vệ riêng trang login có thể bị vượt qua khi các trang hoặc dịch vụ phía sau không thực thi xác thực. [OWASP WSTG — Testing for Bypassing Authentication Schema](https://owasp.github.io/www-project-web-security-testing-guide/stable/4-Web_Application_Security_Testing/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema).
+In end-to-end tests, also check direct invocation paths. OWASP WSTG points out that protecting only the login page can be bypassed when backend pages or services do not enforce authentication. [OWASP WSTG — Testing for Bypassing Authentication Schema](https://owasp.github.io/www-project-web-security-testing-guide/stable/4-Web_Application_Security_Testing/04-Authentication_Testing/04-Testing_for_Bypassing_Authentication_Schema).
 
-## 8. Một ca kiểm thử đầy đủ cần quan sát kết quả nào?
+## 8. What Outcomes Should a Complete Test Case Observe?
 
-### 8.1. Đặc tả ca chưa hoàn tất MFA
+### 8.1. Specification for an Incomplete MFA Case
 
-Ví dụ dưới đây là đặc tả minh họa nằm trong tài liệu, không phải schema của một công cụ kiểm thử cụ thể:
+The example below is an illustrative specification within this documentation, not the schema of a specific testing tool:
 
 ```yaml
 testId: AUTH-MFA-PENDING-001
-purpose: Không coi phiên chờ MFA là phiên xác thực đầy đủ
+purpose: Do not treat a pending-MFA session as a fully authenticated session
 given:
   accountState: ACTIVE
   authenticationPolicy: PASSWORD_AND_OTP
   firstFactor: PASSED
   challengeState: PENDING
 when:
-  action: Gọi trực tiếp API yêu cầu hoàn tất xác thực
+  action: Call an API directly that requires completed authentication
 then:
   protectedActionExecuted: false
   fullAuthenticationEstablished: false
   authenticationState: PENDING_MFA
-  response: Theo contract từ chối hoặc yêu cầu hoàn tất challenge
+  response: Follows rejection contract or prompts challenge completion
   audit:
     containsEnoughContext: true
     containsPasswordOrOtpOrRawToken: false
 ```
 
-Ca này không chỉ kiểm tra một thông báo ở giao diện. Nó phải xác nhận hành động được bảo vệ chưa được thực hiện và session trung gian không bị nâng thành trạng thái đầy đủ ngoài dự kiến.
+This case checks more than a UI message. It must confirm that the protected action was not executed and the intermediate session was not unexpectedly elevated to a full state.
 
-### 8.2. Assertion nên phản ánh contract
+### 8.2. Assertions Should Reflect the Contract
 
-Với thành công, kiểm tra đúng chủ thể, đúng namespace hoặc tenant liên quan, mức hoàn tất xác thực, loại phiên hoặc credential được tạo và khả năng truy cập endpoint yêu cầu xác thực. Việc có cookie mới không đủ nếu cookie đó chỉ phục vụ giao dịch trung gian.
+On success, verify the right subject, relevant namespace or tenant, authentication completion level, session or credential type created, and ability to access authenticated endpoints. Having a new cookie is insufficient if that cookie only serves an intermediate transaction.
 
-Với thất bại, kiểm tra không tạo danh tính thành công mới, không trả credential thành công và không thực hiện hành động được bảo vệ. Đồng thời kiểm tra audit, bộ đếm hoặc challenge được cập nhật đúng chính sách, không ghi bí mật vào bằng chứng kiểm thử.
+On failure, verify no new successful identity is established, no successful credential is returned, and no protected action executes. Also verify that audit logs, counters, or challenges update per policy without recording secrets in test evidence.
 
-HTTP status cần được diễn giải theo loại endpoint. Một API có thể dùng `401` cho trường hợp chưa xác thực, trong khi trang login có thể trả HTML với status `200` kèm lỗi hoặc dùng redirect. Không kết luận thành công chỉ vì nhận `2xx`, cũng không chốt test chỉ bằng một mã lỗi mà bỏ qua trạng thái phía máy chủ.
+HTTP status codes must be interpreted according to the endpoint type. An API may use `401` for unauthenticated requests, whereas a login page may return HTML with status `200` and an error message or issue a redirect. Do not conclude success solely from a `2xx` response, nor finalize a test based purely on an error code while ignoring server-side state.
 
-Lỗi thiếu quyền sau khi xác thực là một trường hợp khác. Khi debug, cần xác định request bị từ chối ở bước nào, tránh coi một kết quả `403` từ policy nghiệp vụ là bằng chứng cho việc validator đã kiểm tra một claim cụ thể.
+Insufficient permissions after authentication is a separate case. When debugging, identify which step rejected the request to avoid mistaking a `403` from a business policy as proof that the validator verified a specific claim.
 
-## 9. Làm bộ kiểm thử có thể tái lập và hữu ích khi hồi quy
+## 9. Making the Test Suite Reproducible and Useful for Regression
 
-### 9.1. Mỗi ca có điều kiện đầu vào độc lập
+### 9.1. Independent Input Conditions per Case
 
-Nên đặt lại hoặc tách session, challenge, bộ đếm và tài khoản theo từng test khi cần. Không dựa vào thứ tự chạy ngầm của một suite để giả định tài khoản đã được mở khóa hoặc OTP chưa bị sử dụng.
+Reset or isolate sessions, challenges, counters, and accounts per test as needed. Do not rely on the implicit execution order of a suite to assume an account is already unlocked or an OTP has not been consumed.
 
-Các thao tác có thời gian hiệu lực cần đồng hồ và khoảng chấp nhận được kiểm soát. Nếu chạy song song, cần tránh dùng chung fixture gây tranh chấp. Với kiểm thử rate limiting, số request và khoảng thời gian phải gắn với policy thử nghiệm được chọn, không dùng một vòng lặp không giới hạn.
+Time-bounded operations require a controlled clock and acceptance window. When running in parallel, avoid sharing fixtures that cause contention. For rate-limiting tests, request counts and intervals must tie to the chosen test policy rather than an unbounded loop.
 
-### 9.2. Biết đường kiểm tra nào thật sự đã được chạy
+### 9.2. Knowing Which Verification Path Actually Ran
 
-Một ca từ chối có thể pass vì lỗi format xảy ra trước bước cần kiểm tra. Do đó, phải thiết kế đầu vào để tới được bước mục tiêu hoặc có bằng chứng kỹ thuật phù hợp trong môi trường test. Không yêu cầu thông báo lỗi chi tiết ở giao diện công khai chỉ để làm test dễ viết; có thể dùng audit hoặc instrumentation nội bộ đã kiểm soát.
+A rejection case might pass because a formatting error occurred before the check under test. Therefore, design inputs to reach the target check or capture appropriate technical evidence in the test environment. Do not require verbose error messages on public interfaces just to make tests easier to write; use controlled audit logs or internal instrumentation instead.
 
-Khi đổi thư viện xác thực, cấu hình issuer, key rotation, chính sách MFA hoặc cách truyền ngữ cảnh qua gateway, cần chạy các ca liên quan. Một test “đăng nhập đúng vẫn được” không đủ để phát hiện việc cấu hình mới vô tình chấp nhận thêm issuer hoặc loại token ngoài dự kiến.
+When changing authentication libraries, issuer configurations, key rotation, MFA policies, or gateway context propagation, re-run the affected cases. A single "valid login still works" test is insufficient to catch a new configuration accidentally accepting additional unexpected issuers or token types.
 
-### 9.3. Báo cáo kết quả với phạm vi rõ ràng
+### 9.3. Reporting Results with Explicit Scope
 
-Báo cáo nên có mã ca, yêu cầu được kiểm tra, tầng kiểm thử, phiên bản cấu hình, điều kiện đầu vào, kết quả mong đợi, quan sát thực tế và bằng chứng đã loại credential hoặc dữ liệu nhạy cảm.
+Reports should include the case ID, requirement tested, test layer, configuration version, input conditions, expected result, actual observation, and evidence scrubbed of credentials or sensitive data.
 
-Phân biệt `PASS`, `FAIL`, không áp dụng và chưa chạy. Một phương thức xác thực không tồn tại trong hệ thống không phải là test pass; một ca không chạy được vì dependency thiếu cũng không được tính là đã chứng minh yêu cầu.
+Distinguish between `PASS`, `FAIL`, not applicable, and not run. An authentication method absent from the system is not a passing test; a case that could not run due to a missing dependency does not count as proving the requirement.
 
-Số lượng test hoặc tỷ lệ code coverage không tự thể hiện mức bao phủ rủi ro xác thực. Cần đối chiếu với ma trận phương thức, trạng thái, đường truy cập và các quy tắc từ chối quan trọng. Những phát hiện phải dẫn được về contract hoặc một hành vi bảo mật cụ thể.
+Test count or code coverage percentage alone does not represent authentication risk coverage. Cross-reference against the matrix of methods, states, access paths, and critical rejection rules. Findings must trace back to the contract or a specific security behavior.
 
-## 10. Tự kiểm tra cách hiểu
+## 10. Check Your Understanding
 
-**Đăng nhập bằng mật khẩu đúng thành công có đủ để xác nhận MFA không bị bỏ qua không?**
+**Is a successful login with a valid password enough to confirm MFA cannot be bypassed?**
 
-Không. Cần kiểm tra trạng thái trước khi hoàn tất MFA và gọi trực tiếp tài nguyên yêu cầu mức xác thực đầy đủ.
+No. You must verify the state prior to completing MFA and directly call resources requiring full authentication.
 
-**Token sai chữ ký và sai audience bị từ chối có chứng minh audience được kiểm tra không?**
+**Does rejecting a token with both an invalid signature and a wrong audience prove audience is checked?**
 
-Chưa. Token có thể bị từ chối chỉ vì chữ ký. Muốn đánh giá audience, cần fixture thích hợp để các kiểm tra khác không che mất điều kiện mục tiêu.
+Not yet. The token may have been rejected solely due to the signature. To evaluate audience, use an appropriate fixture so other checks do not mask the target condition.
 
-**Test đặt sẵn principal trong security context có phải test xác thực token không?**
+**Is a test that pre-populates a principal in the security context a token authentication test?**
 
-Không. Nó có thể hỗ trợ kiểm tra hành vi sau xác thực, nhưng thường bỏ qua việc xử lý credential và xác minh token thật.
+No. It can help test post-authentication behavior, but typically bypasses credential handling and real token verification.
 
-**Mọi access token dùng lại trong request thứ hai đều phải bị chặn để chống replay không?**
+**Must every access token reused on a second request be blocked to prevent replay?**
 
-Không. Phải dựa vào ngữ nghĩa của loại token và cơ chế đang dùng. Access token thường được dùng trong nhiều request khi còn hiệu lực; authorization code hoặc OTP có quy tắc khác.
+No. It depends on the semantics of the token type and mechanism in use. Access tokens are normally used across multiple requests while valid; authorization codes or OTPs have different rules.
 
-**Một authentication test có giá trị cần cho thấy gì?**
+**What must a valuable authentication test demonstrate?**
 
-Hệ thống thiết lập đúng danh tính khi đủ bằng chứng, giữ đúng các trạng thái trung gian và từ chối các đường vào không đáp ứng contract. Bằng chứng cần quan sát được ở cả response lẫn trạng thái và hành động phía máy chủ, với phạm vi kiểm thử được nêu rõ.
+That the system establishes the right identity when given sufficient evidence, maintains intermediate states accurately, and rejects entry paths that do not satisfy the contract. Evidence must be observable in both responses and server-side state and actions, with the test scope clearly stated.

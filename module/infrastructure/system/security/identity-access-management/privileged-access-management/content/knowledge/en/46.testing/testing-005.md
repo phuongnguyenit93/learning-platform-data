@@ -1,53 +1,53 @@
-# Test approval workflow
+# Testing Approval Workflows
 
-## 1. Mục tiêu kiểm thử luồng phê duyệt trong PAM
+## 1. Objectives of Testing Approval Workflows in PAM
 
-Luồng phê duyệt (approval workflow) của hệ thống quản lý truy cập đặc quyền, hay PAM, biến một nhu cầu vận hành thành quyền truy cập có phạm vi và thời hạn. Người vận hành có thể xin quyền đọc cấu hình máy chủ, mở phiên quản trị hoặc thực hiện một nhóm thao tác đã định trước. Hệ thống phải xác định ai được yêu cầu, ai được duyệt, những điều kiện nào cần thỏa mãn và khi nào quyền phải kết thúc.
+An approval workflow in a Privileged Access Management (PAM) system turns an operational need into scoped, time-bound access privileges. An operator may request permission to read server configuration, open an administrative session, or execute a predefined set of operations. The system must enforce who may request, who may approve, which conditions must be satisfied, and when access must terminate.
 
-Kiểm thử luồng này cần chứng minh được hai điều đồng thời: yêu cầu hợp lệ có thể hoàn thành công việc được phép, và mọi đường đi không hợp lệ đều không tạo ra đặc quyền ngoài chính sách. Một nút Approve đổi màu hoặc một phản hồi HTTP thành công chưa đủ chứng minh điều đó. Cần quan sát cả quyết định, bản ghi cấp quyền, trạng thái ở hệ thống đích và bằng chứng kiểm toán.
+Testing this flow must prove two things simultaneously: valid requests can complete permitted work, and all invalid paths fail to create out-of-policy privileges. An Approve button changing color or an HTTP success response does not prove that. One must observe the decision, the grant record, target system state, and audit evidence.
 
-Trong bài này, phạm vi kiểm thử tập trung vào việc phê duyệt quyền truy cập tài khoản quản trị, tài khoản dịch vụ và tài nguyên nhạy cảm. Các tình huống gắn với least privilege, quyền có thời hạn JIT, phạm vi thao tác JEA, vault, giám sát phiên và thu hồi quyền. Bài không giả định một sản phẩm PAM hoặc một API thương mại cụ thể.
+In this lesson, testing focuses on approving access to administrative accounts, service accounts, and sensitive resources. Scenarios connect to least privilege, Just-In-Time (JIT) time-bound privileges, Just Enough Administration (JEA) operation scoping, vaults, session monitoring, and permission revocation. The lesson does not assume a specific PAM product or commercial API.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Chuyển chính sách phê duyệt thành các điều kiện kiểm thử rõ ràng.
-- Tách trạng thái yêu cầu, quyết định phê duyệt và quyền thực tế.
-- Xây dựng ca thành công, ca bị từ chối, ca biên thời gian và ca đồng thời.
-- Kiểm chứng phân tách nhiệm vụ, tính nhất quán khi retry và việc thu hồi.
-- Thu thập bằng chứng đủ để giải thích ai đã cho phép điều gì, dựa trên chính sách nào.
+- Translate approval policies into explicit test conditions.
+- Separate request state, approval decisions, and effective privileges.
+- Build success cases, denial cases, time-boundary cases, and concurrency cases.
+- Verify separation of duties, retry consistency, and revocation.
+- Collect sufficient evidence explaining who authorized what, under which policy.
 
-## 2. Xác định hợp đồng trước khi viết test
+## 2. Defining the Contract Before Writing Tests
 
-### 2.1. Một tình huống minh họa
+### 2.1. An Illustrative Scenario
 
-Một kỹ sư tên Lan cần kiểm tra cấu hình dịch vụ trên máy chủ lab `srv-pay-lab-01`. Quyền yêu cầu là vai trò `config-reader`, chỉ cho phép đọc một tập cấu hình được xác định trước. Lan không cần biết mật khẩu quản trị và không cần quyền sửa dịch vụ.
+An engineer named Lan needs to inspect service configuration on lab server `srv-pay-lab-01`. The requested privilege is the `config-reader` role, allowing only reading a predefined configuration set. Lan does not need to know the administrative password and does not need service modification rights.
 
-Chính sách lab yêu cầu một người thuộc nhóm vận hành và một người thuộc nhóm an ninh phê duyệt. Hai người phải là hai cá nhân khác nhau và không được là Lan. Sau khi đủ phiếu, hệ thống cho phép kích hoạt một lần trong cửa sổ đã định; mỗi quyền được kích hoạt có thời hạn tối đa 15 phút và bị giới hạn bởi thời điểm kết thúc cửa sổ.
+Lab policy requires one approver from the operations group and one approver from the security group. The two must be distinct human individuals and neither may be Lan. Once enough votes are collected, the system permits a single activation within a defined window; each activated grant lasts at most 15 minutes and is bounded by the end of the window.
 
-Các tên, thời điểm và giới hạn trong bài là dữ liệu minh họa của một hợp đồng kiểm thử, không phải mặc định áp dụng cho mọi tổ chức.
+Names, timestamps, and limits in this lesson are illustrative data for a test contract, not defaults applicable to every organization.
 
-### 2.2. Những câu hỏi cần có đáp án
+### 2.2. Questions Requiring Answers
 
-Trước khi xây dựng ca kiểm thử, cần làm rõ:
+Before building test cases, clarify:
 
-| Thành phần | Câu hỏi cần chốt | Lỗi dễ bỏ sót |
+| Element | Question to Lock In | Commonly Missed Defect |
 | --- | --- | --- |
-| Chủ thể | Ai được tạo yêu cầu và ai được hưởng quyền? | Xin quyền cho người khác mà không có thẩm quyền |
-| Tài nguyên | Quyền áp dụng cho tài nguyên, tài khoản, môi trường nào? | Duyệt máy lab nhưng dùng cho production |
-| Thao tác | Đọc, sửa, thực thi hay quản trị toàn bộ? | Vai trò thực tế rộng hơn vai trò đã duyệt |
-| Người duyệt | Duyệt theo cá nhân, nhóm, vai trò hay quan hệ quản lý? | Chỉ kiểm tra tên nhóm trên giao diện |
-| Số phiếu | Cần tất cả, bất kỳ một người hay một quorum? | Đếm nhiều phiếu từ cùng một cá nhân |
-| Trình tự | Các tầng song song hay bắt buộc duyệt theo thứ tự? | Duyệt tầng sau khi tầng trước chưa xong |
-| Thời gian | Hạn duyệt, cửa sổ kích hoạt, thời hạn quyền là gì? | Approval chưa hết hạn nhưng quyền đã quá cửa sổ |
-| Thay đổi | Sửa tài nguyên hoặc chính sách có vô hiệu phiếu cũ không? | Dùng quyết định cũ cho yêu cầu đã đổi |
-| Thu hồi | Ai được thu hồi, có kết thúc phiên đang chạy không? | UI báo thu hồi nhưng phiên vẫn hoạt động |
-| Khẩn cấp | Break-glass có quy trình và bằng chứng riêng nào? | Timeout duyệt tự biến thành quyền khẩn cấp |
+| Subject | Who may submit requests and who receives privileges? | Requesting access for someone else without authority |
+| Resource | Which resources, accounts, and environments does the privilege apply to? | Approving for lab machine but using on production |
+| Action | Read, modify, execute, or full admin? | Effective role is broader than approved role |
+| Approvers | Approve by individual, group, role, or reporting relationship? | Checking only group name in the UI |
+| Vote count | Require all, any single person, or a quorum? | Counting multiple votes from the same individual |
+| Ordering | Parallel tiers or mandatory sequential approval? | Approving tier two before tier one finishes |
+| Timing | Approval deadline, activation window, privilege duration? | Approval not expired yet, but privilege already past window |
+| Changes | Does editing resource or policy invalidate old votes? | Applying old decision to a modified request |
+| Revocation | Who may revoke, and does it terminate running sessions? | UI shows revoked while session stays active |
+| Emergency | What separate flow and evidence govern break-glass? | Approval timeout auto-converts into emergency privilege |
 
-Nếu chưa chốt được một quy tắc, đánh dấu điểm chưa xác định trong kế hoạch test. Không tự chọn kết quả mong đợi chỉ để làm test xanh.
+If a rule is not yet finalized, mark it as an open point in the test plan. Never invent expected outcomes merely to make tests pass.
 
-### 2.3. Hợp đồng lab có thể biểu diễn bằng dữ liệu
+### 2.3. Representing the Lab Contract as Data
 
-Đoạn YAML sau chỉ mô tả dữ liệu cho bài thực hành, không phải cấu hình có thể nạp trực tiếp vào sản phẩm PAM:
+The YAML snippet below only describes data for the lab exercise; it is not a configuration directly loadable into a PAM product:
 
 ```yaml
 policyId: pam-approval-lab
@@ -73,231 +73,231 @@ changeHandling:
   policyChangeBeforeActivation: requireReevaluation
 ```
 
-Các trạng thái còn phụ thuộc vào quy tắc nghiệp vụ cụ thể. Với hợp đồng này, một người thuộc cả hai nhóm vẫn chỉ là một cá nhân, nên không được tự đáp ứng cả hai vị trí phê duyệt. Quorum phải được tính trên các chủ thể đủ điều kiện với sự phân công nhóm hợp lệ, không chỉ trên số dòng quyết định.
+States still depend on specific business rules. Under this contract, one person belonging to both groups is still one individual, so they cannot self-satisfy both approval slots. Quorum must be calculated over eligible human principals with valid group assignments, not merely decision row counts.
 
-## 3. Tách ba loại trạng thái
+## 3. Separating Three Kinds of State
 
-### 3.1. Trạng thái yêu cầu
+### 3.1. Request State
 
-Một mô hình đơn giản có thể dùng các trạng thái:
+A simple model may use these states:
 
-- `DRAFT`: chưa gửi, có thể chỉnh sửa trong phạm vi cho phép.
-- `PENDING`: đã gửi, đang chờ quyết định.
-- `APPROVED`: đã đạt yêu cầu phê duyệt cho đúng phiên bản yêu cầu.
-- `REJECTED`: bị từ chối theo quy tắc của chính sách.
-- `CANCELLED`: người có thẩm quyền đã hủy yêu cầu.
-- `EXPIRED`: hết hạn mà không còn có thể sử dụng.
+- `DRAFT`: unsubmitted, editable within permitted scope.
+- `PENDING`: submitted, awaiting decisions.
+- `APPROVED`: met approval requirements for that exact request version.
+- `REJECTED`: denied according to policy rules.
+- `CANCELLED`: cancelled by an authorized party.
+- `EXPIRED`: timed out and no longer usable.
 
-Không bắt buộc sản phẩm phải dùng đúng tên trên. Điều cần kiểm thử là ý nghĩa và những chuyển trạng thái hợp lệ.
+Products are not required to use these exact names. What must be tested is the semantics and valid state transitions.
 
-Trong hợp đồng lab, một phiếu Reject hợp lệ khi yêu cầu còn `PENDING` sẽ kết thúc yêu cầu ở `REJECTED`. Khi đã `APPROVED`, việc dừng quyền sử dụng đi qua thao tác thu hồi, không ghi đè lịch sử bằng một phiếu Reject mới.
+In the lab contract, a valid Reject vote while `PENDING` terminates the request in `REJECTED`. Once `APPROVED`, stopping usage goes through revocation rather than overwriting history with a new Reject vote.
 
-### 3.2. Trạng thái quyết định phê duyệt
+### 3.2. Approval Decision State
 
-Một quyết định cần gắn với:
+A decision must bind to:
 
-- Mã yêu cầu và phiên bản yêu cầu.
-- Định danh cá nhân của người duyệt.
-- Vai trò hoặc nhóm mà người đó đại diện khi quyết định.
-- Hành động Approve hoặc Reject.
-- Thời điểm, lý do và ngữ cảnh xác thực cần thiết.
-- Chính sách đã được dùng để đánh giá quyết định.
+- Request ID and request version.
+- Individual identity of the approver.
+- Role or group the person represents when deciding.
+- Action: Approve or Reject.
+- Timestamp, justification, and required authentication context.
+- Policy used to evaluate the decision.
 
-Một yêu cầu có thể có một phiếu Approve nhưng vẫn đang `PENDING`. Không được đồng nhất “có phiếu đồng ý” với “đã đủ điều kiện cấp quyền”.
+A request may have one Approve vote yet still be `PENDING`. Never equate "has an affirmative vote" with "eligible to grant privilege".
 
-### 3.3. Trạng thái quyền và phiên
+### 3.3. Privilege and Session State
 
-Approval là điều kiện để xét cấp quyền, không phải bằng chứng quyền đã tồn tại. Một grant hoặc lease có thể ở các trạng thái `PROVISIONING`, `ACTIVE`, `REVOKING`, `REVOKED`, `EXPIRED` hoặc `FAILED`.
+Approval is a precondition for considering a grant, not proof that the privilege already exists. A grant or lease may be in `PROVISIONING`, `ACTIVE`, `REVOKING`, `REVOKED`, `EXPIRED`, or `FAILED`.
 
-Ví dụ, yêu cầu đã `APPROVED`, nhưng connector đến hệ thống đích bị lỗi. Kết quả hợp lý là chưa có quyền sử dụng và có trạng thái cấp quyền thất bại hoặc đang chờ xử lý theo hợp đồng. Không được báo phiên đang hoạt động chỉ vì bước duyệt đã thành công.
+For example, the request is `APPROVED`, but the connector to the target system fails. The sensible outcome is that no usable privilege exists and provisioning status shows failed or pending per contract. Never report an active session simply because approval succeeded.
 
 ```mermaid
 flowchart TD
-    A["Gửi yêu cầu phiên bản v1"] --> B["PENDING"]
-    B --> C["Thu thập phiếu hợp lệ"]
-    C --> D{"Đủ người và đủ nhóm?"}
-    D -- Chưa --> B
-    D -- Đủ --> E["APPROVED cho v1"]
-    E --> F{"Kiểm tra điều kiện lúc kích hoạt"}
-    F -- Hợp lệ --> G["Cấp grant và xác nhận tại đích"]
-    G --> H["ACTIVE trong thời hạn cho phép"]
-    F -- Không hợp lệ --> I["Từ chối kích hoạt"]
-    H --> J["Hết hạn hoặc bị thu hồi"]
-    J --> K["Xác nhận quyền tại đích đã kết thúc"]
+    A["Submit request version v1"] --> B["PENDING"]
+    B --> C["Collect valid votes"]
+    C --> D{"Enough individuals and groups?"}
+    D -- Not yet --> B
+    D -- Enough --> E["APPROVED for v1"]
+    E --> F{"Check conditions at activation"}
+    F -- Valid --> G["Issue grant and confirm at target"]
+    G --> H["ACTIVE within permitted duration"]
+    F -- Invalid --> I["Deny activation"]
+    H --> J["Expires or revoked"]
+    J --> K["Confirm target privilege ended"]
 ```
 
-Sơ đồ thể hiện đường đi chính. Các nhánh Reject, Cancel, lỗi connector và tranh chấp đồng thời cần được bổ sung bằng ca kiểm thử riêng.
+The diagram shows the main path. Reject, Cancel, connector failure, and concurrent contention branches require separate test cases.
 
-## 4. Các bất biến bảo mật cần chứng minh
+## 4. Security Invariants to Prove
 
-Bất biến là điều kiện phải đúng trong mọi chuỗi thao tác hợp lệ, kể cả khi có retry, lỗi mạng và xử lý đồng thời.
+An invariant is a condition that must hold across every valid operation sequence, including retries, network errors, and concurrent processing.
 
-### 4.1. Không có quyền trước khi đủ điều kiện
+### 4.1. No Privilege Before Preconditions Are Met
 
 ```text
 grant.ACTIVE
-  => yêu cầu đúng phiên bản đã được phê duyệt
-  AND có đủ quyết định từ các cá nhân đủ điều kiện
-  AND tài nguyên, vai trò và chủ thể khớp phạm vi được duyệt
-  AND đang trong cửa sổ cho phép
-  AND chưa bị hủy hoặc thu hồi
-  AND các điều kiện kích hoạt hiện hành đều thỏa mãn
+  => exact version of request was approved
+  AND sufficient decisions from eligible individuals exist
+  AND resource, role, and subject match approved scope
+  AND within permitted window
+  AND not cancelled or revoked
+  AND all current activation conditions are satisfied
 ```
 
-Mệnh đề này không có nghĩa một approval hợp lệ phải luôn cấp được quyền. Hệ thống đích có thể không sẵn sàng. Nó có nghĩa mọi quyền đang hoạt động đều phải có căn cứ hợp lệ.
+This clause does not mean a valid approval must always succeed in granting privilege; the target system may be unavailable. It means every active privilege must have a valid basis.
 
-### 4.2. Phân tách nhiệm vụ được thực thi ở phía máy chủ
+### 4.2. Separation of Duties Enforced Server-Side
 
-Người yêu cầu không được tự duyệt bằng API, bằng tài khoản phụ hoặc thông qua ủy quyền không hợp lệ. Nếu tổ chức ánh xạ nhiều tài khoản vào cùng một cá nhân, test cần dùng định danh cá nhân chuẩn khi kiểm tra tính độc lập.
+The requester must not self-approve via API, via secondary accounts, or through invalid delegation. If the organization maps multiple accounts to one individual, tests must use the canonical human identity when verifying independence.
 
-Hai tài khoản đăng nhập khác nhau chưa chắc là hai người khác nhau. Ngược lại, việc hai người cùng thuộc một nhóm không tự làm họ mất tính độc lập nếu chính sách cho phép và các vị trí nhóm bắt buộc vẫn được đáp ứng.
+Two different login accounts do not guarantee two different people. Conversely, two people belonging to the same group do not automatically lose independence if policy allows it and required group slots are still satisfied.
 
-### 4.3. Quyết định không được chuyển sang phạm vi khác
+### 4.3. Decisions Must Not Transfer to Another Scope
 
-Approval cho `srv-pay-lab-01/config-reader` không được dùng để mở `srv-pay-prod-01/admin`. Quyết định phải ràng buộc với một tập thuộc tính được chuẩn hóa: chủ thể, tài nguyên, vai trò, môi trường, cửa sổ, thời lượng và phiên bản yêu cầu.
+An approval for `srv-pay-lab-01/config-reader` must not be usable to open `srv-pay-prod-01/admin`. Decisions must bind to a normalized set of attributes: subject, resource, role, environment, window, duration, and request version.
 
-Không tin một trường `approved: true` hay `approverId` do client gửi. Máy chủ lấy người hành động từ ngữ cảnh xác thực và tự xác định trạng thái có thẩm quyền.
+Never trust an `approved: true` or `approverId` field sent by the client. The server derives the actor from authenticated context and determines authoritative state itself.
 
-### 4.4. Retry không nhân đôi hiệu lực
+### 4.4. Retries Must Not Duplicate Effects
 
-Gửi lại cùng một quyết định không được tạo thêm một cá nhân phê duyệt. Retry kích hoạt không được tạo hai grant cho yêu cầu chỉ dùng một lần.
+Resubmitting the same decision must not create an additional approving individual. Retrying activation must not create two grants for a single-use request.
 
-Tính idempotent cần bao phủ cả trạng thái trong PAM và hiệu ứng ở hệ thống đích. Hai phản hồi có cùng mã grant vẫn chưa đủ nếu connector đã cấp hai quyền khác nhau.
+Idempotency must cover both PAM state and target-system effects. Two responses bearing the same grant ID are insufficient if the connector provisioned two distinct privileges.
 
-### 4.5. Thu hồi phải ngăn được việc tái sử dụng
+### 4.5. Revocation Must Prevent Reuse
 
-Sau khi thu hồi có hiệu lực, không tạo phiên mới từ approval hoặc token cũ. Với phiên đang chạy, xác minh hành vi kết thúc theo cơ chế đã công bố và trong thời hạn đã thống nhất.
+Once revocation takes effect, no new sessions may be created from old approvals or tokens. For running sessions, verify termination behavior per published mechanism and agreed time limit.
 
-Không giả định mọi phiên đều bị ngắt tức thời. Nếu hợp đồng cho phép một độ trễ thu hồi, phải có giới hạn đo được, cơ chế cưỡng chế và cảnh báo khi vượt giới hạn.
+Do not assume every session drops instantaneously. If the contract permits revocation latency, there must be a measurable bound, enforcement mechanism, and alerting when exceeded.
 
-## 5. Thiết kế bộ dữ liệu và môi trường kiểm thử
+## 5. Designing the Test Dataset and Environment
 
-### 5.1. Danh tính thử nghiệm
+### 5.1. Test Identities
 
-Chuẩn bị các danh tính độc lập trong môi trường lab:
+Prepare independent identities in the lab environment:
 
-| Danh tính | Quyền trong lab | Mục đích |
+| Identity | Lab Permissions | Purpose |
 | --- | --- | --- |
-| Lan | Tạo yêu cầu, sử dụng grant của chính mình | Người yêu cầu |
-| Minh | Duyệt thay mặt nhóm vận hành | Phiếu hợp lệ thứ nhất |
-| An | Duyệt thay mặt nhóm an ninh | Phiếu hợp lệ thứ hai |
-| Binh | Thành viên cả hai nhóm duyệt | Kiểm tra không đếm một người hai lần |
-| Lan-alt | Tài khoản khác ánh xạ về cùng cá nhân Lan | Kiểm tra tự duyệt qua tài khoản phụ |
-| Observer | Chỉ xem bằng chứng trong phạm vi được cấp | Kiểm tra đọc và rò rỉ thông tin |
-| Outsider | Không có quyền với yêu cầu này | Kiểm tra truy cập trái phép |
-| Connector-lab | Danh tính kỹ thuật có phạm vi tối thiểu | Mô phỏng cấp và thu hồi quyền |
+| Lan | Submit requests, use own grants | Requester |
+| Minh | Approve on behalf of operations group | First valid vote |
+| An | Approve on behalf of security group | Second valid vote |
+| Binh | Member of both approval groups | Verify one person is not counted twice |
+| Lan-alt | Alternate account mapped to same individual Lan | Test self-approval via secondary account |
+| Observer | View evidence only within granted scope | Test reading and information leakage |
+| Outsider | No permissions on this request | Test unauthorized access |
+| Connector-lab | Minimal-scope technical identity | Simulate provisioning and revoking privilege |
 
-Các danh tính phải có định danh rõ ràng, không dùng chung mật khẩu giữa người yêu cầu và người duyệt. Trình kiểm thử không ghi credential, cookie phiên, token hoặc secret của connector vào báo cáo.
+Identities must have clear identifiers and must not share passwords between requesters and approvers. The test runner must never write credentials, session cookies, tokens, or connector secrets into reports.
 
-### 5.2. Tài nguyên và hành vi quan sát
+### 5.2. Observable Resources and Behavior
 
-Sử dụng tài nguyên lab có dữ liệu giả. Chuẩn bị ít nhất hai tài nguyên và hai vai trò để phát hiện việc dùng approval sai phạm vi. Một vai trò chỉ đọc và một vai trò rộng hơn giúp chứng minh hệ thống không tự nâng quyền.
+Use lab resources containing synthetic data. Prepare at least two resources and two roles to detect cross-scope approval misuse. One read-only role and one broader role help prove the system does not escalate privileges.
 
-Nên có ba điểm quan sát độc lập:
+Maintain three independent observation points:
 
-1. Trạng thái yêu cầu và các quyết định được lưu trong PAM.
-2. Trạng thái grant, connector và phiên truy cập.
-3. Thao tác thực tế trên đích: đọc được cấu hình thử nghiệm nhưng không sửa được.
+1. Request state and decisions persisted in PAM.
+2. Grant, connector, and access session state.
+3. Actual operations on the target: able to read test config, unable to modify it.
 
-Nếu chỉ dùng mock connector, bộ test mới chứng minh logic điều phối ở ranh giới mock. Cần có ít nhất một kiểm thử tích hợp với cơ chế cưỡng chế tương ứng trước khi kết luận về hiệu lực của quyền tại đích.
+If using only a mock connector, the test suite only proves orchestration logic at the mock boundary. At least one integration test with the real enforcement mechanism is required before concluding on target privilege effectiveness.
 
-### 5.3. Đồng hồ và định danh cho mỗi lần chạy
+### 5.3. Clocks and Per-Run Identifiers
 
-Dùng đồng hồ điều khiển được cho test thời gian. Trong unit test có thể tiêm một clock; trong integration test dùng cơ chế thời gian thử nghiệm được hệ thống hỗ trợ. Không đổi giờ máy chủ dùng chung chỉ để chạy test.
+Use a controllable clock for timing tests. Unit tests can inject a clock; integration tests use system-supported test time mechanisms. Never change system clocks on shared servers just to run tests.
 
-Mỗi lần chạy có `testRunId` riêng, mỗi yêu cầu có `requestId`, mỗi grant có `grantId`. Các mã này giúp theo dõi và dọn tài nguyên đúng phạm vi, đồng thời tránh test này đọc nhầm bằng chứng của test khác.
+Each run has its own `testRunId`, each request has a `requestId`, and each grant has a `grantId`. These IDs help track and clean up properly scoped resources while preventing one test from reading another test's evidence.
 
-## 6. Kiểm thử đường đi thành công
+## 6. Testing the Happy Path
 
-Một ca thành công đầy đủ phải đi hết từ yêu cầu đến việc kết thúc quyền.
+A complete success case must run from request creation through privilege termination.
 
-### 6.1. Trình tự kiểm thử
+### 6.1. Test Sequence
 
-1. Lan đăng nhập và tạo yêu cầu đúng tài nguyên, vai trò, lý do, ticket và cửa sổ.
-2. Máy chủ lưu phiên bản yêu cầu ban đầu, trạng thái `PENDING` và chính sách áp dụng.
-3. Minh duyệt. Yêu cầu vẫn `PENDING` vì chưa đủ nhóm an ninh.
-4. An duyệt. Yêu cầu chuyển sang `APPROVED`.
-5. Trước cửa sổ kích hoạt, Lan vẫn chưa dùng được quyền.
-6. Trong cửa sổ, Lan kích hoạt; hệ thống kiểm tra lại điều kiện và cấp một grant.
-7. Sau khi việc cấp quyền được xác nhận, Lan thực hiện được hành động đọc cho phép.
-8. Lan không thực hiện được hành động sửa ngoài phạm vi.
-9. Hết thời hạn, grant mất hiệu lực; không thể tạo phiên mới hoặc tiếp tục thao tác được bảo vệ theo hợp đồng.
-10. Bằng chứng liên kết đủ yêu cầu, hai quyết định, grant, phiên và kết quả thu hồi.
+1. Lan logs in and submits a request with exact resource, role, justification, ticket, and window.
+2. The server stores initial request version, `PENDING` status, and applicable policy.
+3. Minh approves. Request remains `PENDING` because the security group is not yet satisfied.
+4. An approves. Request transitions to `APPROVED`.
+5. Before the activation window, Lan still cannot use the privilege.
+6. Within the window, Lan activates; the system re-checks conditions and issues one grant.
+7. Once provisioning is confirmed, Lan executes the permitted read action.
+8. Lan cannot execute an out-of-scope modify action.
+9. Upon expiration, the grant loses validity; no new sessions can be created and protected operations cannot continue per contract.
+10. Evidence links the request, both decisions, grant, session, and revocation outcome.
 
-Trong bước 9, tách việc UI cập nhật trạng thái khỏi việc quyền tại đích thực sự mất hiệu lực. Nếu đích có cache hoặc quyền tạm được đồng bộ bất đồng bộ, cần kiểm tra giới hạn hội tụ đã được thiết kế.
+In step 9, separate UI state updates from actual privilege invalidation on the target. If the target uses caches or asynchronous temporary privilege sync, test the designed convergence limit.
 
-### 6.2. Mô tả theo Given–When–Then
+### 6.2. Given–When–Then Specification
 
 ```gherkin
-Scenario: Hai người độc lập duyệt quyền đọc cấu hình có thời hạn
-  Given Lan có quyền yêu cầu config-reader cho srv-pay-lab-01
-    And yêu cầu R1 phiên bản 1 đang PENDING
-    And chính sách yêu cầu một người vận hành và một người an ninh
-  When Minh phê duyệt R1 phiên bản 1
-  Then R1 vẫn PENDING
-    And chưa có grant nào có hiệu lực cho R1
+Scenario: Two independent individuals approve time-bound config read access
+  Given Lan has permission to request config-reader for srv-pay-lab-01
+    And request R1 version 1 is PENDING
+    And policy requires one operations approver and one security approver
+  When Minh approves R1 version 1
+  Then R1 remains PENDING
+    And no effective grant exists for R1
 
-  When An phê duyệt R1 phiên bản 1
-  Then R1 là APPROVED
-    And hai quyết định thuộc hai cá nhân khác nhau
+  When An approves R1 version 1
+  Then R1 is APPROVED
+    And the two decisions belong to two distinct human individuals
 
-  When Lan kích hoạt R1 trong cửa sổ cho phép
-  Then chỉ một grant được cấp với vai trò config-reader
-    And thời điểm kết thúc grant không vượt cửa sổ yêu cầu
-    And Lan đọc được cấu hình lab được cho phép
-    And thao tác sửa ngoài phạm vi bị từ chối
+  When Lan activates R1 within the permitted window
+  Then exactly one grant is issued with role config-reader
+    And grant end time does not exceed the request window
+    And Lan can read the permitted lab configuration
+    And out-of-scope modification is denied
 ```
 
-“Chưa có grant có hiệu lực” nên được chứng minh bằng cả trạng thái điều phối và truy cập thực tế hoặc adapter kiểm chứng, không chỉ bằng số dòng trả về trên màn hình.
+"No effective grant exists" should be proven via both orchestration state and actual access attempts or verification adapters, not solely by row counts returned on screen.
 
-## 7. Ma trận ca âm và ca sai phạm vi
+## 7. Matrix of Negative and Out-of-Scope Cases
 
-Ma trận sau là bộ khởi đầu cho hợp đồng lab. Khi triển khai, mỗi dòng cần có dữ liệu đầu vào, cách quan sát và kết quả mong đợi cụ thể.
+The matrix below is a starter set for the lab contract. When implementing, each row needs specific inputs, observation methods, and expected outcomes.
 
-| Mã | Tình huống | Kết quả cần chứng minh |
+| Code | Scenario | Outcome to Prove |
 | --- | --- | --- |
-| AP-01 | Lan tự duyệt yêu cầu của mình | Từ chối; không có phiếu hợp lệ mới |
-| AP-02 | Lan-alt tự duyệt thay Lan | Phát hiện cùng cá nhân; không được tính vào quorum |
-| AP-03 | Outsider gọi API Approve trực tiếp | Không thay đổi trạng thái hoặc cấp quyền |
-| AP-04 | Minh gửi hai lần Approve | Chỉ có một đóng góp hợp lệ từ Minh |
-| AP-05 | Binh duyệt khi thuộc cả hai nhóm | Một cá nhân không thể tự hoàn thành yêu cầu hai người |
-| AP-06 | Hai người cùng nhóm vận hành duyệt | Chưa đủ nhóm an ninh nên chưa đủ điều kiện |
-| AP-07 | Người duyệt mất tư cách trước khi gửi phiếu | Phiếu mới bị từ chối theo quyền hiện hành |
-| AP-08 | Client giả mạo approverId của An | Máy chủ dùng danh tính đã xác thực; không ghi phiếu của An |
-| AP-09 | Dùng requestId của phạm vi quản lý khác | Không đọc hoặc sửa trái phép; không rò rỉ nội dung nhạy cảm |
-| AP-10 | Đổi tài nguyên sau phiếu đầu | Phiếu cũ không áp dụng cho phiên bản đã đổi |
-| AP-11 | Đổi config-reader thành admin | Không kế thừa approval của vai trò hẹp |
-| AP-12 | Người duyệt gửi phiên bản cũ | Phát hiện xung đột; không duyệt nội dung mới ngoài ý muốn |
-| AP-13 | Approve sau deadline | Không được tính phiếu; không phát sinh grant |
-| AP-14 | Kích hoạt trước cửa sổ | Từ chối dù đã đủ phiếu |
-| AP-15 | Kích hoạt đúng lúc kết thúc cửa sổ | Từ chối theo quy ước biên đã chốt |
-| AP-16 | Kích hoạt yêu cầu đã bị hủy hoặc thu hồi | Không có phiên mới hoặc grant hiệu lực mới |
-| AP-17 | Mở tài nguyên khác bằng grant đã cấp | Từ chối tại điểm cưỡng chế |
-| AP-18 | Lặp kích hoạt một yêu cầu dùng một lần | Không tạo thêm grant hoặc thêm quyền tại đích |
-| AP-19 | Chỉ gửi body chứa approved=true | Không bỏ qua việc đánh giá chính sách ở máy chủ |
-| AP-20 | Dùng lại liên kết thông báo sau khi yêu cầu hết hạn | Vẫn kiểm tra danh tính, quyền và trạng thái hiện hành |
+| AP-01 | Lan self-approves own request | Denied; no new valid vote |
+| AP-02 | Lan-alt self-approves for Lan | Detected as same individual; not counted toward quorum |
+| AP-03 | Outsider calls Approve API directly | No state change or privilege granted |
+| AP-04 | Minh submits Approve twice | Only one valid contribution from Minh |
+| AP-05 | Binh approves while belonging to both groups | One individual cannot solo-satisfy a two-person requirement |
+| AP-06 | Two people from the same operations group approve | Security group still missing, so threshold unmet |
+| AP-07 | Approver loses eligibility before voting | New vote rejected under current permissions |
+| AP-08 | Client spoofs An's approverId | Server uses authenticated identity; An's vote is not recorded |
+| AP-09 | Use requestId from another management scope | No unauthorized read/write; no sensitive content leak |
+| AP-10 | Change resource after first vote | Old vote does not apply to modified version |
+| AP-11 | Change config-reader to admin | Does not inherit approval for narrow role |
+| AP-12 | Approver submits against stale version | Conflict detected; new content not inadvertently approved |
+| AP-13 | Approve past deadline | Vote not counted; no grant generated |
+| AP-14 | Activate before window | Denied even with sufficient votes |
+| AP-15 | Activate at exact window end boundary | Denied per agreed boundary convention |
+| AP-16 | Activate cancelled or revoked request | No new session or active grant |
+| AP-17 | Open another resource using issued grant | Denied at enforcement point |
+| AP-18 | Repeat activation of single-use request | No extra grant or extra target privilege created |
+| AP-19 | Send body containing approved=true only | Does not bypass server-side policy evaluation |
+| AP-20 | Reuse notification link after request expires | Still checks identity, permissions, and current state |
 
-Với mỗi thao tác bị từ chối, còn cần xác minh: phiên bản yêu cầu không bị đổi sai, quyết định trước đó không mất, connector không được gọi để cấp quyền, và có sự kiện bảo mật phù hợp. Không bắt buộc mọi lỗi dùng cùng mã HTTP; mã phản hồi phải theo hợp đồng API và hạn chế tiết lộ thông tin.
+For every denied operation, also verify: request version was not improperly altered, prior decisions were not lost, the connector was not invoked to grant privileges, and an appropriate security event exists. Not all errors must use the same HTTP code; response codes must follow the API contract and minimize information disclosure.
 
-Thông báo qua email, chat hoặc trang web chỉ hỗ trợ thao tác. Việc nhận được liên kết phê duyệt không tự tạo thẩm quyền. Nếu hệ thống hỗ trợ liên kết có token, kiểm thử thêm phạm vi, thời hạn, khả năng dùng lại và ràng buộc danh tính theo thiết kế của cơ chế đó.
+Notifications via email, chat, or web portals only assist operations. Receiving an approval link does not by itself confer authority. If the system supports tokenized links, additionally test scope, expiration, reusability, and identity binding per that mechanism's design.
 
-## 8. Kiểm thử thời gian và hiệu lực của approval
+## 8. Testing Timing and Approval Validity
 
-### 8.1. Phân biệt các loại thời hạn
+### 8.1. Distinguishing Time Bounds
 
-Ít nhất cần phân biệt:
+At a minimum, distinguish:
 
-- Hạn gửi quyết định phê duyệt.
-- Khoảng thời gian approval được phép dùng để kích hoạt.
-- Thời hạn của grant đã kích hoạt.
-- Thời hạn phiên và điều kiện gia hạn.
-- Thời hạn ủy quyền của người duyệt, nếu có.
+- Deadline to submit approval decisions.
+- Window during which an approval may be used for activation.
+- Lifetime of an activated grant.
+- Session lifetime and renewal conditions.
+- Approver delegation expiration, if applicable.
 
-Trong lab, giả sử khoảng cho phép kích hoạt là `[03:00, 03:30)` theo UTC. Tại 03:00 được phép; tại 03:30 bị từ chối. Đây là quy ước của bài thực hành, cần được ghi rõ trong test.
+In the lab, assume the allowed activation interval is `[03:00, 03:30)` UTC. At 03:00 it is allowed; at 03:30 it is denied. This is a convention of the lab exercise and must be stated explicitly in tests.
 
-### 8.2. Tính thời điểm kết thúc grant
+### 8.2. Computing Grant End Time
 
-Một công thức minh họa:
+An illustrative formula:
 
 ```text
 leaseEnd = min(
@@ -307,177 +307,177 @@ leaseEnd = min(
 )
 ```
 
-Nếu approval có hạn dùng riêng, bổ sung giới hạn đó nếu hợp đồng quy định nó giới hạn cả grant. Không tự giả định approval hết hạn sẽ lập tức kết thúc một grant đã hoạt động; cần chốt ngữ nghĩa này trong thiết kế.
+If the approval has its own expiration, include that limit if the contract specifies it also caps the grant. Do not assume an approval expiring will immediately end an already-active grant; lock down these semantics in the design.
 
-Ví dụ Lan kích hoạt lúc 03:20, yêu cầu 15 phút, nhưng cửa sổ kết thúc lúc 03:30. Grant chỉ được kéo dài tối đa 10 phút. Kích hoạt gần cuối cửa sổ không được tạo quyền vượt qua 03:30.
+For example, Lan activates at 03:20 requesting 15 minutes, while the window ends at 03:30. The grant may last at most 10 minutes. Activating near the end of the window must not create privileges extending past 03:30.
 
-### 8.3. Các điểm biên bắt buộc
+### 8.3. Mandatory Boundary Points
 
-Với mỗi mốc thời gian, kiểm thử ngay trước mốc, đúng mốc và ngay sau mốc theo độ chính xác mà hệ thống thực sự lưu. Nếu hệ thống lưu đến mili giây, dữ liệu test nên phản ánh điều đó thay vì mặc định độ chính xác nano giây.
+For each timestamp boundary, test immediately before, exactly at, and immediately after the boundary at the precision the system actually stores. If the system stores milliseconds, test data should reflect that rather than assuming nanosecond precision.
 
-Kiểm thử thêm các tình huống:
+Additionally test:
 
-- Yêu cầu đã đủ phiếu nhưng chờ quá lâu mới kích hoạt.
-- Browser còn hiển thị approval hợp lệ trong khi máy chủ đã hết hạn.
-- Tác vụ dọn expiry chạy chậm nhưng API kích hoạt vẫn phải kiểm tra thời gian.
-- Token đăng nhập hết hạn hoặc điều kiện MFA không còn đủ mới tại lúc duyệt hay kích hoạt.
-- Các nút xử lý có sai lệch đồng hồ trong giới hạn được hệ thống hỗ trợ.
-- Cách nhập giờ địa phương được chuyển đúng sang một mốc thời gian tuyệt đối.
+- Request with sufficient votes waiting too long before activation.
+- Browser still showing a valid approval while the server has already expired it.
+- Expiry cleanup job running slowly while the activation API must still enforce time bounds.
+- Login token expiring or MFA freshness becoming stale at approval or activation time.
+- Processing nodes having clock skew within system-supported bounds.
+- Local time inputs converting properly to an absolute timestamp.
 
-Không dùng thời gian do client gửi làm nguồn tin cậy cho việc quyết định đã hết hạn hay chưa. Nếu test phải chờ một tiến trình bất đồng bộ, chờ theo điều kiện với timeout hữu hạn; không dùng một lệnh sleep dài rồi mặc định kết quả đã hội tụ.
+Never rely on client-submitted timestamps to decide expiration. If tests must wait for an asynchronous process, wait on a condition with a bounded timeout; do not use a long static sleep and assume convergence occurred.
 
-## 9. Kiểm thử thay đổi và điều kiện tại lúc sử dụng
+## 9. Testing Changes and Conditions at Time of Use
 
-### 9.1. Yêu cầu thay đổi sau khi đã có phiếu
+### 9.1. Request Modified After Votes Exist
 
-Giả sử Minh đã duyệt phiên bản 1. Lan sửa thời lượng hoặc tài nguyên, tạo phiên bản 2. Theo hợp đồng lab, phiếu của Minh vẫn được giữ làm lịch sử của phiên bản 1 nhưng không được tính cho phiên bản 2.
+Suppose Minh approves version 1. Lan edits the duration or resource, creating version 2. Under the lab contract, Minh's vote is retained as history for version 1 but does not count toward version 2.
 
-Ca kiểm thử cần quan sát:
+Test cases must observe:
 
-1. Phiên bản tăng theo cơ chế của hệ thống.
-2. Nội dung được người duyệt nhìn thấy gắn với phiên bản họ quyết định.
-3. Máy chủ từ chối phiếu gửi từ giao diện còn giữ phiên bản 1.
-4. Không có quyền từ tổ hợp phiếu của nhiều phiên bản khác nhau.
-5. Lịch sử thể hiện nguyên nhân phải duyệt lại.
+1. Version increments per system mechanism.
+2. Content seen by approvers binds to the version they decided on.
+3. Server rejects votes submitted from a UI still displaying version 1.
+4. No privilege results from combining votes across different versions.
+5. History records why re-approval was required.
 
-Nếu thiết kế chọn bất biến yêu cầu sau khi gửi, thay đổi phải bị chặn và người dùng tạo yêu cầu mới. Cả hai cách đều có thể kiểm thử; không được vừa cho sửa phạm vi vừa âm thầm giữ approval cũ.
+If the design chooses request immutability after submission, edits must be blocked and the user must create a new request. Both approaches are testable; never allow scope edits while silently keeping old approvals.
 
-### 9.2. Chính sách hoặc danh tính thay đổi
+### 9.2. Policy or Identity Changes
 
-Khoảng cách giữa thời điểm kiểm tra và thời điểm sử dụng có thể tạo lỗi TOCTOU: điều kiện đúng lúc duyệt nhưng đã sai lúc cấp quyền.
+The gap between check time and use time can create TOCTOU bugs: conditions valid at approval time became invalid by provisioning time.
 
-Các ví dụ cần thử:
+Cases to test:
 
-- Lan bị khóa tài khoản sau khi đủ phiếu.
-- Người duyệt bị thu hồi quyền hoặc hết hạn ủy quyền.
-- Tài nguyên đổi từ lab sang nhóm nhạy cảm hơn.
-- Chính sách đổi từ một tầng sang hai tầng trước lúc kích hoạt.
-- Ticket bảo trì đã đóng hoặc cửa sổ được rút ngắn.
-- Hệ thống yêu cầu mức xác thực cao hơn tại lần sử dụng.
+- Lan's account is locked after collecting enough votes.
+- Approver loses privileges or delegation expires.
+- Resource is reclassified from lab to a higher-sensitivity group.
+- Policy changes from one-tier to two-tier before activation.
+- Maintenance ticket is closed or the window is shortened.
+- System requires a higher assurance authentication level at time of use.
 
-Có hệ thống giữ quyết định theo snapshot chính sách; có hệ thống đánh giá lại chính sách hiện hành. Hợp đồng lab chọn đánh giá lại trước kích hoạt và yêu cầu phê duyệt lại nếu thay đổi làm approval cũ không còn đáp ứng. Test phải xác định rõ trường hợp nào vô hiệu phiếu và trường hợp nào chỉ từ chối sử dụng.
+Some systems retain decisions against a policy snapshot; others re-evaluate current policy. The lab contract chooses re-evaluation prior to activation and requires re-approval if changes render the old approval insufficient. Tests must clearly specify which changes invalidate votes and which only deny usage.
 
-Không nên coi mọi thay đổi metadata đều bắt buộc duyệt lại. Những thay đổi ảnh hưởng phạm vi, rủi ro và điều kiện cấp quyền phải được phân loại trước để test có kỳ vọng ổn định.
+Do not force every metadata change to require re-approval. Changes affecting scope, risk, and grant preconditions must be classified beforehand so tests have stable expectations.
 
-## 10. Kiểm thử đồng thời, retry và thứ tự sự kiện
+## 10. Testing Concurrency, Retries, and Event Ordering
 
-### 10.1. Hai người duyệt cùng lúc
+### 10.1. Two Concurrent Approvers
 
-Cho Minh và An gửi quyết định đồng thời sau cùng một điểm đồng bộ trong test. Không chỉ khởi chạy hai thread rồi hy vọng chúng chạm nhau.
+Have Minh and An submit decisions simultaneously after the same synchronization barrier in the test. Do not merely spawn two threads and hope they collide.
 
-Kết quả cần có:
+Expected outcomes:
 
-- Hai quyết định hợp lệ được lưu đúng.
-- Yêu cầu chỉ chuyển sang `APPROVED` theo một kết quả nhất quán.
-- Không mất một phiếu do ghi đè.
-- Chỉ một chuỗi cấp quyền hợp lệ được khởi tạo nếu thiết kế có tự cấp sau duyệt.
-- Các thông báo gửi lặp, nếu được phép, không nhân đôi quyền.
+- Both valid decisions are persisted properly.
+- Request transitions to `APPROVED` with a consistent outcome.
+- Neither vote is lost to overwriting.
+- Only one valid provisioning sequence is initiated if the design auto-provisions after approval.
+- Repeated notifications, if permitted, do not duplicate privileges.
 
-Test tương tự với hai yêu cầu từ cùng Minh. Dù xử lý cùng lúc, hệ thống vẫn chỉ tính một cá nhân.
+Run a similar test with two requests from Minh alone. Even when processed concurrently, the system still counts only one human individual.
 
-### 10.2. Approve cạnh tranh với Cancel hoặc Revoke
+### 10.2. Approve Racing with Cancel or Revoke
 
-Cần xác định điểm chuyển trạng thái có hiệu lực của thao tác, thường nằm trong giao dịch hoặc bước cập nhật có kiểm soát phiên bản.
+Identify the effective state transition point of the operation, typically inside a transaction or version-checked update step.
 
-Nếu Cancel thắng trước phiếu cuối, phiếu đó không thể đưa yêu cầu bị hủy trở lại `APPROVED`. Nếu approval thắng trước, Cancel hoặc Revoke tiếp theo phải xử lý theo trạng thái mới. Kết quả quan trọng là không để một sự kiện cũ kích hoạt quyền sau khi hệ thống đã xác nhận thu hồi.
+If Cancel wins before the final vote, that vote must not move a cancelled request back to `APPROVED`. If approval wins first, subsequent Cancel or Revoke must process against the new state. Crucially, no stale event may activate privileges after the system has confirmed revocation.
 
-Khi grant đang được cấp, việc thu hồi có thể cần bước bù để gỡ quyền đã được connector tạo ra. Ca kiểm thử phải quan sát trạng thái cuối tại đích, không chỉ trạng thái trong cơ sở dữ liệu.
+While a grant is provisioning, revocation may require a compensating step to remove privileges created by the connector. Test cases must inspect final target state, not just database state.
 
-### 10.3. Timeout và gửi lại
+### 10.3. Timeouts and Retries
 
-Mô phỏng tình huống máy chủ đã lưu quyết định nhưng client không nhận được phản hồi. Client gửi lại cùng khóa idempotency:
+Simulate the server persisting a decision while the client misses the response. The client retries with the same idempotency key:
 
-- Cùng khóa, cùng nội dung, cùng chủ thể và phạm vi phải trả kết quả nhất quán theo hợp đồng.
-- Cùng khóa nhưng nội dung khác phải bị phát hiện; không sửa quyết định đã lưu.
-- Dùng khóa khác cũng không được giúp cùng một người có thêm phiếu hợp lệ.
-- Retry kích hoạt không tạo thêm quyền ở connector.
+- Same key, same payload, same principal, and scope must return consistent results per contract.
+- Same key with different payload must be detected; never alter the stored decision.
+- Using a different key must not let the same person gain an extra valid vote.
+- Activation retries must not create extra privileges at the connector.
 
-Khóa idempotency không thay thế phân quyền. Nó phải được ràng buộc với chủ thể và thao tác phù hợp để không trở thành cách đọc hoặc phát lại kết quả của người khác.
+Idempotency keys do not replace authorization. They must bind to the appropriate principal and operation so they cannot become a way to read or replay another person's results.
 
-### 10.4. Hàng đợi và sự kiện đến trễ
+### 10.4. Queues and Out-of-Order Events
 
-Nếu hệ thống dùng hàng đợi, thử gửi lặp và đảo thứ tự các sự kiện trong môi trường thử nghiệm. Một sự kiện `ApprovalCompleted` cũ đến sau `RequestRevoked` không được làm sống lại quyền.
+If the system uses queues, test duplicate delivery and out-of-order events in the test environment. An old `ApprovalCompleted` event arriving after `RequestRevoked` must not resurrect privileges.
 
-Một cách thiết kế có thể dùng phiên bản yêu cầu, khóa duy nhất theo grant và kiểm tra lại trạng thái trước hiệu ứng cấp quyền. Nếu dùng outbox để bảo đảm phát sự kiện sau giao dịch, vẫn cần kiểm thử consumer xử lý lặp; việc phát tin bền vững không tự bảo đảm hiệu ứng tại đích chỉ xảy ra một lần.
+One design pattern uses request versions, unique locks per grant, and state re-verification prior to provisioning effects. If using an outbox to ensure event publication after transactions, still test consumer deduplication; durable message publishing alone does not guarantee target-side effects happen only once.
 
-## 11. Kiểm thử nhiều tầng, ủy quyền và luồng khẩn cấp
+## 11. Testing Multi-Tier, Delegation, and Emergency Flows
 
-### 11.1. Phê duyệt theo thứ tự
+### 11.1. Sequential Approval
 
-Với chính sách yêu cầu quản lý duyệt trước, chủ tài nguyên duyệt sau, hãy thử:
+For a policy requiring manager approval first and resource owner approval second, test:
 
-- Người tầng hai gửi quyết định khi tầng một chưa hoàn tất.
-- Tầng một Reject trong lúc trang tầng hai đang mở.
-- Yêu cầu đổi phạm vi sau khi tầng một đã duyệt.
-- Tầng một hết hạn khi tầng hai còn chờ.
-- Thông báo tầng hai được gửi lặp hoặc gửi sớm.
+- Tier-two approver submits a decision before tier one finishes.
+- Tier one rejects while tier two's page is open.
+- Request changes scope after tier one approved.
+- Tier one expires while tier two is pending.
+- Tier-two notifications sent repeatedly or prematurely.
 
-Kết quả phải theo thứ tự mà chính sách quy định. Việc giao diện cho thấy nút duyệt không đủ làm quyết định tầng sau hợp lệ.
+Outcomes must follow policy-defined ordering. The UI displaying an approve button does not make a subsequent tier's decision valid.
 
-### 11.2. Người duyệt được ủy quyền
+### 11.2. Delegated Approvers
 
-Ủy quyền cần có phạm vi, người ủy quyền, người được ủy quyền và thời hạn. Kiểm thử không cho phép:
+Delegations require scope, delegator, delegate, and expiration. Test that the system prevents:
 
-- Người được ủy quyền duyệt tài nguyên ngoài phạm vi.
-- Dùng ủy quyền sau thời điểm hết hạn.
-- Dùng ủy quyền để người yêu cầu tự duyệt.
-- Tính người ủy quyền và người được ủy quyền thành hai phiếu độc lập nếu chính sách coi họ cùng một vị trí duyệt.
-- Mở rộng một tầng phê duyệt thành quyền quyết định toàn bộ workflow.
+- Delegate approving resources outside scope.
+- Using delegation after expiration.
+- Using delegation for a requester to self-approve.
+- Counting delegator and delegate as two independent votes if policy treats them as the same approval slot.
+- Escalating one approval tier into authority to decide the entire workflow.
 
-Bằng chứng phải thể hiện cả người hành động thực tế và căn cứ ủy quyền. Không ghi người ủy quyền như thể họ trực tiếp bấm Approve.
+Evidence must show both the actual actor and the delegation basis. Never log the delegator as though they clicked Approve directly.
 
-### 11.3. Timeout, escalation và break-glass
+### 11.3. Timeouts, Escalation, and Break-Glass
 
-Escalation có thể chuyển yêu cầu sang người duyệt dự phòng hoặc gửi cảnh báo. Trong hợp đồng lab, nó không tự phê duyệt và không tự cấp quyền.
+Escalation may route the request to backup approvers or send alerts. In the lab contract, it does not auto-approve or auto-grant privileges.
 
-Break-glass là luồng khẩn cấp có điều kiện, thẩm quyền, thời hạn và hậu kiểm riêng. Kiểm thử chứng minh yêu cầu thông thường hết hạn không tự biến thành yêu cầu khẩn cấp. Nếu tổ chức cho phép một luồng khẩn cấp bỏ qua một số tầng, ca kiểm thử phải bám vào chính sách đã phê duyệt cho luồng đó, gồm cảnh báo và bằng chứng bắt buộc.
+Break-glass is an emergency path with its own preconditions, authority, duration, and post-audit. Test to prove expired normal requests do not automatically turn into emergency requests. If the organization permits an emergency flow to bypass certain tiers, tests must follow the approved policy for that flow, including mandatory alerts and evidence.
 
-## 12. Lỗi phụ thuộc và khả năng phục hồi
+## 12. Dependency Failures and Recoverability
 
-| Lỗi mô phỏng | Kỳ vọng trong hợp đồng lab | Bằng chứng cần xem |
+| Simulated Failure | Expectation in Lab Contract | Evidence to Inspect |
 | --- | --- | --- |
-| Không đọc được nguồn danh tính có thẩm quyền | Không coi người chưa xác minh là người duyệt hợp lệ | Quyết định bị chặn và mã nguyên nhân |
-| Gửi thông báo thất bại | Không tự Approve; có thể retry thông báo | Yêu cầu vẫn đúng trạng thái |
-| Kho quyết định không ghi được | Không báo đã duyệt bền vững | Không có phiếu hoặc grant giả |
-| Connector timeout khi cấp quyền | Không báo ACTIVE khi chưa xác nhận kết quả | Đối soát tại đích và trạng thái provisioning |
-| Connector trả thành công nhưng phản hồi bị mất | Đối soát trước retry để tránh cấp lặp | Định danh thao tác và quyền tại đích |
-| Thu hồi tại đích thất bại | Hiển thị trạng thái đang xử lý hoặc lỗi, có cảnh báo | Không ghi REVOKED hoàn tất khi chưa đủ bằng chứng |
-| Kênh chuyển log ra ngoài gián đoạn | Giữ sự kiện bền vững tại nguồn nếu thiết kế hỗ trợ | Hàng đợi tồn và việc chuyển log sau phục hồi |
-| Không thể lưu sự kiện bắt buộc tại nguồn | Không phát sinh đặc quyền mà thiếu bằng chứng bắt buộc | Giao dịch bị chặn hoặc cơ chế bảo đảm tương đương |
+| Cannot read authoritative identity source | Do not treat unverified person as valid approver | Blocked decision and reason code |
+| Notification delivery fails | Do not auto-approve; notifications may retry | Request retains accurate state |
+| Decision store fails to write | Do not report durable approval | No fake vote or fake grant |
+| Connector times out during provisioning | Do not report ACTIVE without confirming outcome | Target reconciliation and provisioning state |
+| Connector succeeds but response lost | Reconcile before retry to avoid duplicate grant | Operation ID and target permissions |
+| Target revocation fails | Show pending/error state with alert | Never record REVOKED complete without proof |
+| External log shipping path interrupted | Buffer events durably at source if design supports | Backlog queue and post-recovery log delivery |
+| Cannot persist mandatory event at source | Do not issue privileges lacking mandatory evidence | Blocked transaction or equivalent guarantee |
 
-Cần phân biệt lỗi chuyển log đến hệ thống phân tích với lỗi không thể ghi bằng chứng tại nguồn. Nếu đã có bản ghi bền vững và cơ chế chuyển tiếp, sự cố hệ thống phân tích không nhất thiết phải chặn mọi yêu cầu. Ngược lại, không được mất dấu một quyết định cấp quyền chỉ vì kênh log gặp lỗi.
+Distinguish failures shipping logs to analytics from failures recording evidence at the source. If a durable local record and forwarding mechanism exist, an analytics outage need not block every request. Conversely, never lose track of an authorization decision merely because a logging channel failed.
 
-Các giả lập lỗi nên đặt ở điểm tích hợp có kiểm soát. Sau khi phục hồi, xác minh không còn quyền treo, phiếu lặp hoặc tác vụ cấp quyền cũ chờ chạy ngoài thời hạn.
+Place fault injections at controlled integration boundaries. After recovery, confirm no hanging privileges, duplicate votes, or stale provisioning jobs remain queued past expiration.
 
-## 13. Tự động hóa kiểm thử theo nhiều lớp
+## 13. Multi-Layer Test Automation
 
-### 13.1. Unit test cho quyết định chính sách
+### 13.1. Unit Tests for Policy Decisions
 
-Unit test phù hợp cho tính quorum, xác định người đủ điều kiện, kiểm tra phạm vi, thời hạn và chuyển trạng thái. Dùng clock và dữ liệu danh tính có thể điều khiển để tái hiện ca biên.
+Unit tests suit quorum calculation, eligibility checks, scope checks, expiration math, and state transitions. Use controllable clocks and identity fixtures to reproduce boundary cases.
 
-Đừng kiểm tra một hàm bằng cách gọi chính hàm đó để tính kết quả mong đợi. Kỳ vọng phải đến từ hợp đồng: ví dụ hai cá nhân độc lập và đủ hai nhóm thì được phê duyệt; một cá nhân thuộc hai nhóm thì chưa đủ.
+Never test a function by calling that same function to compute expected outcomes. Expectations must come from the contract: e.g., two distinct individuals covering two groups get approved; one individual belonging to both groups is insufficient.
 
-### 13.2. Integration test cho tính nhất quán
+### 13.2. Integration Tests for Consistency
 
-Integration test cần bao phủ:
+Integration tests should cover:
 
-- Giao dịch lưu quyết định và trạng thái yêu cầu.
-- Ràng buộc chống phiếu trùng.
-- Xung đột phiên bản khi yêu cầu bị sửa.
-- Retry và xử lý lặp ở ranh giới connector.
-- Outbox, consumer và sự kiện đến trễ nếu có.
-- Trạng thái provisioning và đối soát thu hồi.
+- Transactions persisting decisions and request state.
+- Duplicate-vote prevention constraints.
+- Version conflicts when requests are edited.
+- Retries and duplicate handling at the connector boundary.
+- Outbox, consumers, and late events if applicable.
+- Provisioning state and revocation reconciliation.
 
-Dùng các rào đồng bộ hoặc điểm chèn lỗi trong test để tạo lịch chạy xác định. Test đồng thời không nên phụ thuộc vào may rủi của bộ lập lịch.
+Use synchronization barriers or fault-injection hooks in tests for deterministic scheduling. Concurrency tests must not rely on scheduler luck.
 
-### 13.3. End-to-end test cho hiệu lực thực tế
+### 13.3. End-to-End Tests for Actual Enforcement
 
-End-to-end test cần đi qua xác thực, giao diện hoặc API, connector và cơ chế cưỡng chế ở đích lab. Ít nhất nên có một ca đọc được trong thời hạn, một ca không sửa được ngoài phạm vi và một ca bị từ chối sau khi quyền hết hiệu lực.
+End-to-end tests must traverse authentication, UI or API, the connector, and the enforcement mechanism at the lab target. Include at least one readable case within duration, one non-modifiable out-of-scope case, and one denied case after expiration.
 
-Đoạn mã giả sau minh họa cách tổ chức ca, không phải mã chạy được của một SDK PAM:
+The pseudocode below illustrates test organization, not runnable code for a PAM SDK:
 
 ```text
-test "quorum không được đếm lặp và grant bị giới hạn thời gian":
+test "quorum must not double-count and grant is time-bounded":
     clock.set("2030-04-12T02:55:00Z")
     request = pam.submit(
         asUser = Lan,
@@ -513,13 +513,13 @@ test "quorum không được đếm lặp và grant bị giới hạn thời gia
     assert audit.links(request, ["decision-1", "decision-2"], grant)
 ```
 
-`provisioningBudget` và `revocationBudget` phải là giới hạn đo được do hợp đồng môi trường quy định. Các hàm của test harness cũng cần làm rõ chúng quan sát trạng thái PAM hay hiệu lực tại đích để tránh một assertion có tên đẹp nhưng kiểm tra sai lớp.
+`provisioningBudget` and `revocationBudget` must be measurable limits defined by the environment contract. Test harness helpers must also distinguish whether they inspect PAM state or target enforcement so a nicely named assertion does not check the wrong layer.
 
-## 14. Bằng chứng kiểm toán và cách đánh giá kết quả
+## 14. Audit Evidence and Evaluating Outcomes
 
-### 14.1. Một chuỗi bằng chứng có thể truy vết
+### 14.1. A Traceable Evidence Chain
 
-Mỗi ca cần liên kết được:
+Each test case must correlate:
 
 ```text
 testRunId
@@ -527,13 +527,13 @@ testRunId
   -> policyId + policyVersion
   -> decisionId + actorId + representedGroup
   -> grantId + targetOperationId
-  -> sessionId, nếu có
+  -> sessionId, if any
   -> expiry/revocation result
 ```
 
-Với luồng ủy quyền, bổ sung định danh ủy quyền. Với lỗi hoặc xung đột, bổ sung mã nguyên nhân, thời điểm và phiên bản được quan sát.
+For delegation flows, add the delegation ID. For errors or conflicts, add reason code, timestamp, and observed version.
 
-Ví dụ một sự kiện đã lược bỏ dữ liệu nhạy cảm:
+Example of a sanitized event with sensitive data stripped:
 
 ```json
 {
@@ -552,80 +552,80 @@ Ví dụ một sự kiện đã lược bỏ dữ liệu nhạy cảm:
 }
 ```
 
-Sự kiện nói Minh đã ghi một phiếu và yêu cầu vẫn chờ, giúp phân biệt rõ quyết định cá nhân với kết quả toàn bộ workflow.
+The event states Minh recorded one vote and the request remains pending, clearly distinguishing individual decisions from overall workflow outcomes.
 
-### 14.2. Điều không nên xuất vào báo cáo
+### 14.2. What Not to Output in Reports
 
-Không lưu mật khẩu, private key, token, cookie, URL chứa token dùng được hoặc toàn bộ nội dung phiên có dữ liệu nhạy cảm. Dùng định danh và dữ liệu giả trong lab; với bằng chứng thật, áp dụng phân quyền và thời hạn lưu phù hợp.
+Do not store passwords, private keys, tokens, cookies, URLs containing usable tokens, or full session contents with sensitive data. Use synthetic identities and data in the lab; for real evidence, apply proper access controls and retention periods.
 
-Ảnh chụp giao diện hữu ích cho trải nghiệm người dùng nhưng không thay thế bằng chứng phía máy chủ và tại đích. Một màn hình Approved không chứng minh quorum đúng; màn hình Revoked không chứng minh quyền đã bị gỡ.
+UI screenshots help illustrate user experience but never replace server-side and target-side evidence. An Approved screen does not prove quorum was valid; a Revoked screen does not prove permissions were removed.
 
-### 14.3. Mẫu kết quả của một ca
+### 14.3. Test Case Result Template
 
-Một kết quả nên ghi:
+A result should record:
 
-- Quy tắc được kiểm chứng và phiên bản chính sách.
-- Dữ liệu chuẩn bị, thao tác, thứ tự hoặc lịch chạy đồng thời.
-- Trạng thái yêu cầu, số cá nhân hợp lệ và trạng thái grant quan sát được.
-- Kết quả thao tác được phép và thao tác bị cấm trên đích.
-- Các định danh bằng chứng và thời gian hội tụ.
-- Kết luận PASS, FAIL hoặc chưa kết luận được vì lỗi môi trường.
-- Kết quả dọn tài nguyên và quyền còn tồn, nếu có.
+- Verified rule and policy version.
+- Prepared data, actions, ordering, or concurrency schedule.
+- Request state, valid human count, and observed grant state.
+- Outcomes of allowed and forbidden operations on the target.
+- Evidence IDs and convergence timings.
+- Conclusion: PASS, FAIL, or inconclusive due to environment failure.
+- Cleanup outcomes and residual privileges, if any.
 
-Không đánh dấu PASS khi thiếu khả năng quan sát ở lớp quyết định. Ví dụ connector timeout nhưng chưa đối soát được quyền tại đích là kết quả cần điều tra, không phải bằng chứng rằng không có quyền.
+Never mark PASS when observability at the decision layer is missing. For example, a connector timeout without target-side privilege reconciliation is an outcome needing investigation, not proof that no privilege exists.
 
-## 15. Bài thực hành có hướng dẫn
+## 15. Guided Practical Exercise
 
-### 15.1. Chuẩn bị
+### 15.1. Preparation
 
-Dựng môi trường lab cô lập với các danh tính và hai tài nguyên giả. Cài đặt hợp đồng hai người duyệt độc lập, quyền đọc cấu hình, cửa sổ 30 phút và thời hạn grant tối đa 15 phút. Chuẩn bị điểm quan sát ở PAM, connector và đích.
+Set up an isolated lab environment with the test identities and two synthetic resources. Configure a contract requiring two independent approvers, config-read privilege, a 30-minute window, and a 15-minute maximum grant duration. Prepare observation points at PAM, the connector, and the target.
 
-Ghi rõ chính sách của lab về thay đổi yêu cầu, việc hết hiệu lực approval, thời gian thu hồi và điều kiện MFA. Không sử dụng tài khoản quản trị production để chứng minh một ca âm.
+Explicitly document lab policy regarding request changes, approval expiration, revocation timing, and MFA conditions. Never use production administrative accounts to prove a negative case.
 
-### 15.2. Thực hiện
+### 15.2. Execution
 
-Thực hiện lần lượt các nhóm sau:
+Run the following groups in order:
 
-1. Một ca thành công từ gửi yêu cầu đến hết hạn.
-2. Tự duyệt, duyệt bằng tài khoản phụ và một người thuộc hai nhóm.
-3. Duyệt sai tài nguyên, sai phiên bản và vai trò đã bị nâng.
-4. Kích hoạt trước, đúng đầu và đúng cuối cửa sổ.
-5. Hai phiếu đồng thời, phiếu cuối cạnh tranh với Cancel, và retry kích hoạt.
-6. Connector timeout, sự kiện cấp quyền đến trễ sau Revoke và lỗi thu hồi.
-7. Kiểm chứng lại trạng thái ở đích sau phục hồi.
+1. One happy path from request submission through expiration.
+2. Self-approval, secondary account approval, and one person belonging to both groups.
+3. Approving wrong resource, wrong version, and escalated role.
+4. Activating before, exactly at the start, and exactly at the end of the window.
+5. Two concurrent votes, final vote racing with Cancel, and activation retries.
+6. Connector timeout, provisioning event arriving late after Revoke, and revocation failure.
+7. Re-verifying target state after recovery.
 
-Mỗi ca âm cần có một ca hợp lệ gần tương đương để chứng minh sự từ chối đến từ đúng điều kiện đang kiểm tra. Ví dụ kiểm tra “người ngoài nhóm không được duyệt” phải dùng một yêu cầu còn hạn và đúng phiên bản; nếu yêu cầu đã hết hạn, kết quả bị từ chối chưa chứng minh phân quyền nhóm hoạt động.
+Every negative case needs a nearly equivalent valid case proving denial comes from the exact condition under test. For instance, testing "non-group member cannot approve" must use an unexpired request at the right version; if the request already expired, rejection does not prove group authorization works.
 
-### 15.3. Đầu ra
+### 15.3. Deliverables
 
-Nộp ma trận ca, bằng chứng theo mã ca và danh sách sai lệch so với hợp đồng. Với mỗi lỗi, mô tả đường đi tái hiện, phạm vi đặc quyền bị ảnh hưởng và lớp đã quan sát được. Phân biệt lỗi giao diện, lỗi quyết định, lỗi cấp quyền và lỗi thu hồi.
+Submit the test matrix, evidence by case ID, and list of deviations from the contract. For each defect, describe reproduction steps, affected privilege scope, and the layer where it was observed. Separate UI defects, decision defects, provisioning defects, and revocation defects.
 
-Kết thúc bài thực hành bằng việc xác minh các grant lab đã kết thúc, phiên thử nghiệm đã đóng và tác vụ đang chờ không thể cấp lại quyền. Giữ bằng chứng đã lược bỏ secret; chỉ dọn các đối tượng thuộc `testRunId` của lần chạy.
+Conclude the lab by confirming lab grants ended, test sessions closed, and pending tasks cannot re-grant privileges. Retain secret-sanitized evidence; clean up only objects belonging to this run's `testRunId`.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-**Chỉ kiểm tra đường đi thành công.** Một luồng hai người duyệt có thể hoạt động đúng khi mọi thành phần khỏe nhưng vẫn cho tự duyệt qua API. Bổ sung ca âm ở phía máy chủ và chứng minh không có hiệu ứng cấp quyền.
+**Testing only the happy path.** A two-approver flow may work when healthy yet still permit self-approval via API. Add server-side negative cases and prove no provisioning side effects occur.
 
-**Đếm số bản ghi thay vì số cá nhân hợp lệ.** Hai dòng Approve từ cùng một người không tạo phân tách nhiệm vụ. Kiểm tra định danh cá nhân, vai trò đại diện, nhóm bắt buộc và phiên bản yêu cầu.
+**Counting records instead of eligible individuals.** Two Approve rows from the same person do not establish separation of duties. Verify human identity, represented role, required groups, and request version.
 
-**Dùng trạng thái APPROVED làm bằng chứng quyền hoạt động.** Cần kiểm tra riêng việc cấp quyền đã được đích xác nhận và thao tác thực tế có đúng phạm vi.
+**Using APPROVED status as proof of working privileges.** Separately verify that provisioning was confirmed by the target and actual operations match scope.
 
-**Bỏ qua thay đổi giữa duyệt và sử dụng.** Một tài khoản bị khóa hoặc một yêu cầu đổi vai trò có thể khiến approval cũ không còn đủ căn cứ. Kiểm tra lại tại điểm kích hoạt theo hợp đồng đã chọn.
+**Ignoring changes between approval and use.** A locked account or a role change can invalidate an old approval's basis. Re-check at activation time per the chosen contract.
 
-**Chỉ chờ tác vụ dọn hết hạn.** Điểm kích hoạt và điểm cưỡng chế cần tôn trọng thời hạn theo thiết kế, ngay cả khi tiến trình dọn dữ liệu chạy chậm.
+**Relying solely on expiry cleanup jobs.** Activation and enforcement points must respect time limits by design, even if cleanup jobs lag.
 
-**Dùng sleep cố định để chứng minh xử lý bất đồng bộ.** Chờ theo điều kiện có timeout, ghi thời gian hội tụ và báo lỗi khi quá giới hạn.
+**Using fixed sleeps to prove asynchronous handling.** Wait on conditions with timeouts, record convergence time, and fail on timeout breaches.
 
-**Cho rằng gửi sự kiện đúng một lần bảo đảm quyền chỉ cấp một lần.** Cần kiểm tra hiệu ứng connector, khả năng retry và đối soát tại đích. Hàng đợi, cơ sở dữ liệu và hệ thống đích là các ranh giới riêng.
+**Assuming once-delivered events guarantee once-granted privileges.** Verify connector effects, retry handling, and target reconciliation. Queues, databases, and target systems are separate boundaries.
 
-**Thu hồi xong ở PAM nhưng không kiểm tra đích.** Kết quả phải phản ánh việc quyền đã mất hiệu lực, hoặc thể hiện rõ trạng thái lỗi và biện pháp xử lý khi chưa thu hồi được.
+**Revoking in PAM without checking the target.** Results must reflect that privileges lost effect, or clearly show error state and remediation steps when revocation failed.
 
-**Sử dụng quyền quản trị của test runner làm bằng chứng cho người dùng.** Thao tác kiểm tra đọc hoặc sửa phải chạy dưới danh tính hoặc ngữ cảnh grant đang được kiểm thử, tránh làm test xanh nhờ quyền ngoài luồng.
+**Using the test runner's admin rights as proof for the user.** Read or write verification checks must run under the test identity or grant context, avoiding false passes via out-of-band privileges.
 
-## 17. Tiêu chí hoàn thành bộ kiểm thử
+## 17. Test Suite Completion Criteria
 
-Bộ kiểm thử approval workflow đủ cơ sở để nghiệm thu khi đã chứng minh các thuộc tính của hợp đồng: đúng người yêu cầu, đúng người duyệt, đủ các cá nhân độc lập, đúng nhóm và thứ tự, đúng phiên bản, đúng tài nguyên và thao tác, đúng thời hạn, cấp quyền không lặp và thu hồi có hiệu lực.
+An approval workflow test suite is ready for acceptance when it proves all contract properties: right requester, right approvers, sufficient independent individuals, right groups and ordering, right version, right resource and actions, right time bounds, non-duplicated provisioning, and effective revocation.
 
-Các ca sai phạm vi phải bị từ chối ở máy chủ và không tạo đặc quyền ở đích. Các ca đồng thời phải có kết quả cuối nhất quán; sự kiện cũ hoặc retry không làm sống lại một quyền đã bị hủy. Lỗi phụ thuộc phải được thể hiện đúng, có khả năng đối soát và có bằng chứng thay vì một trạng thái thành công suy đoán.
+Out-of-scope cases must be rejected server-side without creating privileges on targets. Concurrent cases must yield consistent final states; stale events or retries must not resurrect cancelled privileges. Dependency failures must be accurately represented, reconcilable, and backed by evidence rather than an assumed success state.
 
-Mỗi kết luận cần gắn với bằng chứng quan sát được. Chính sự liên kết giữa yêu cầu, quyết định, grant, phiên và kết quả thu hồi giúp bộ test trở thành công cụ kiểm chứng kiểm soát đặc quyền trong vận hành, kiểm toán và ứng phó sự cố.
+Every conclusion must tie to observed evidence. This linkage across request, decision, grant, session, and revocation outcome makes the test suite a reliable verification tool for privileged controls across operations, auditing, and incident response.

@@ -1,480 +1,480 @@
-# Penetration test là gì? Kiểm thử xâm nhập trong chương trình Security Assurance
+# What Is a Penetration Test? Penetration Testing in a Security Assurance Program
 
-## 1. Một tình huống mở đầu
+## 1. An Opening Scenario
 
-Một nền tảng học tập được phát triển bằng Java/Spring Boot đã triển khai các biện pháp bảo vệ quen thuộc: HTTPS, JWT, kiểm tra quyền theo vai trò, static analysis, quét lỗ hổng thư viện và kiểm thử API tự động. Trước khi phát hành chức năng xuất bảng điểm, nhóm muốn có thêm bằng chứng rằng người dùng không thể vượt qua các lớp bảo vệ để lấy dữ liệu của trường khác.
+A learning platform developed with Java/Spring Boot has implemented familiar safeguards: HTTPS, JWTs, role-based access checks, static analysis, library vulnerability scanning, and automated API testing. Before releasing a grade-report export feature, the team wants additional evidence that users cannot bypass these layers to obtain data from another school.
 
-Một người kiểm thử được **ủy quyền** nhận hai tài khoản giảng viên thuộc hai tenant giả định và một tập dữ liệu thử nghiệm. Họ xác nhận một người dùng tenant A không thể xem báo cáo tenant B bằng đường API thông thường. Sau đó, họ kiểm tra luồng bất đồng bộ: API xuất báo cáo trả `403` nhưng job vẫn bị tạo trước thời điểm server kiểm tra quyền. Nếu worker tin vào nội dung job và tạo file, một thông báo “Forbidden” đẹp ở lớp HTTP không bảo đảm dữ liệu đã được bảo vệ.
+An **authorized** tester receives two fictitious instructor accounts belonging to two different tenants and a set of test data. They confirm that a Tenant A user cannot view Tenant B reports through the standard API path. Next, they test the asynchronous flow: the export report API returns `403`, yet a job is still created before the server performs the authorization check. If the worker trusts the job payload and generates the file, a neat "Forbidden" message at the HTTP layer does not guarantee the data is protected.
 
-Tình huống trên minh họa mục đích của **penetration testing (kiểm thử xâm nhập, thường gọi là pentest)**: không chỉ kiểm tra từng control riêng lẻ, mà còn **đánh giá cách một tác nhân có thể lợi dụng các điểm yếu hoặc phối hợp những điều kiện sai để vượt qua mục tiêu bảo mật** — trong giới hạn phạm vi được phép và biện pháp kiểm soát an toàn.
+This scenario illustrates the purpose of **penetration testing (often called pentesting)**: not just testing individual controls in isolation, but **evaluating how an actor can exploit weaknesses or combine flawed conditions to bypass security objectives**—within authorized scope limits and safety controls.
 
-Điểm quan trọng là kết quả kiểm thử không chỉ có hai giá trị “hack được” hoặc “không hack được”. Một pentest có chất lượng phải cho biết:
+Crucially, the test result is not merely a binary "hacked" or "not hacked." A quality pentest must specify:
 
-- Tài sản, hành vi, quyền, đường vào và điều kiện nào đã được kiểm tra.
-- Mục tiêu bảo mật nào được chứng minh hoặc chưa được chứng minh.
-- Phát hiện nào có bằng chứng, mức ảnh hưởng và điều kiện có thể khai thác.
-- Những phần không nằm trong scope hoặc chưa được kiểm tra.
-- Nhóm kỹ thuật cần sửa gì, ai chịu trách nhiệm và retest thế nào.
+- Which assets, behaviors, permissions, entry points, and conditions were tested.
+- Which security objectives were proven or not proven.
+- Which findings have supporting evidence, impact level, and exploitable conditions.
+- Which areas were out of scope or left untested.
+- What the engineering team needs to fix, who owns it, and how to retest.
 
-Trong chương **Penetration testing** của module **SECURITY_SECURITY_ASSURANCE**, pentest được xem là một hoạt động **security assurance dựa trên bằng chứng**: nối risk assessment, security requirements và controls với kiểm chứng thực tế, audit, khắc phục findings và cải tiến liên tục trong phát triển cũng như vận hành.
+In the **Penetration testing** chapter of the **SECURITY_SECURITY_ASSURANCE** module, pentesting is treated as an **evidence-based security assurance activity**: connecting risk assessment, security requirements, and controls with empirical verification, audits, finding remediation, and continuous improvement across development and operations.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa penetration test, mục tiêu, phạm vi và sản phẩm đầu ra.
-2. Phân biệt pentest với vulnerability scanning, SAST/DAST, security review, security audit và red teaming.
-3. Giải thích các mô hình black-box, gray-box, white-box và những loại mục tiêu kiểm thử thường gặp.
-4. Mô tả một quy trình pentest có ủy quyền, Rules of Engagement và các giới hạn an toàn.
-5. Diễn giải cách hình thành threat scenario, kiểm chứng giả thuyết và ghi evidence mà không gây tác động không cần thiết.
-6. Đọc một pentest finding, phân tích root cause, severity, exploitability, business impact và residual risk.
-7. Thiết kế remediation, retest, assurance claims và theo dõi kết quả sau pentest.
-8. Vận dụng kiến thức vào ví dụ ứng dụng Java/Spring Boot nhiều tenant.
+1. Define a penetration test, its objectives, scope, and deliverables.
+2. Distinguish pentesting from vulnerability scanning, SAST/DAST, security reviews, security audits, and red teaming.
+3. Explain black-box, gray-box, and white-box models as well as common target types.
+4. Describe an authorized pentest workflow, Rules of Engagement, and safety boundaries.
+5. Explain how to formulate threat scenarios, validate hypotheses, and record evidence without causing unnecessary impact.
+6. Read a pentest finding and analyze its root cause, severity, exploitability, business impact, and residual risk.
+7. Design remediation, retesting, assurance claims, and post-pentest tracking.
+8. Apply these concepts to a multi-tenant Java/Spring Boot application example.
 
-## 2. Định nghĩa penetration testing
+## 2. Defining Penetration Testing
 
-**Penetration testing** là hoạt động đánh giá bảo mật có kế hoạch và được ủy quyền, trong đó người kiểm thử **mô phỏng có kiểm soát những hành vi của tác nhân đe dọa** nhằm xác định xem một hệ thống, ứng dụng, mạng, quy trình hoặc sự kết hợp của chúng có thể bị lợi dụng để vi phạm mục tiêu bảo mật hay không.
+**Penetration testing** is a planned and authorized security assessment activity in which testers **simulate threat actor behaviors in a controlled manner** to determine whether a system, application, network, process, or combination thereof can be exploited to violate security objectives.
 
-Ba thành tố không thể thiếu:
+Three indispensable elements:
 
-1. **Authorized:** có chủ sở hữu/pháp nhân có thẩm quyền cho phép; mục tiêu, phạm vi và phương pháp được xác định trước.
-2. **Goal-oriented:** thử nghiệm gắn với mục tiêu bảo mật và risk scenarios, không chỉ chạy công cụ để thu danh sách cảnh báo.
-3. **Evidence-driven:** findings và kết luận dựa trên hành vi được quan sát, dữ liệu đã kiểm tra, phương pháp và giới hạn.
+1. **Authorized:** permitted by the asset owner/legal authority; objectives, scope, and methods are defined beforehand.
+2. **Goal-oriented:** testing is tied to security objectives and risk scenarios, rather than merely running tools to gather alert lists.
+3. **Evidence-driven:** findings and conclusions are grounded in observed behavior, tested data, methodology, and limitations.
 
-Một pentest có thể đánh giá **khả năng xâm nhập ban đầu**, **vượt kiểm soát**, **leo thang quyền**, **truy cập sai dữ liệu**, **di chuyển giữa vùng tin cậy** hoặc **tác động tới nghiệp vụ**. Không nhất thiết phải thực hiện các hành động nguy hiểm tới mức tối đa mới chứng minh được vấn đề. Trong nhiều trường hợp, một bằng chứng tối thiểu, không phá hoại đã đủ để xác nhận một điểm yếu.
+A pentest can evaluate **initial entry**, **control bypass**, **privilege escalation**, **unauthorized data access**, **movement across trust zones**, or **business impact**. It is not necessary to perform maximally dangerous actions to prove an issue. In many cases, minimal, non-destructive proof is sufficient to confirm a weakness.
 
-### Những gì pentest không tự chứng minh
+### What a Pentest Does Not Automatically Prove
 
-- Không chứng minh hệ thống **không tồn tại** lỗ hổng.
-- Không đảm bảo mọi đường tấn công hoặc mọi actor đã được kiểm tra.
-- Không thay thế thiết kế an toàn, quản lý bản vá, threat modeling hoặc giám sát.
-- Không mặc nhiên kiểm tra khả năng vận hành/ứng phó sự cố như một red-team exercise.
-- Không chứng minh mọi security control đã có hiệu lực chỉ vì tester không đạt mục tiêu tấn công.
-- Không phải giấy phép tự do quét hoặc thử nghiệm ngoài phạm vi.
+- Does not prove the system has **zero** vulnerabilities.
+- Does not guarantee every attack path or every actor was tested.
+- Does not replace secure design, patch management, threat modeling, or monitoring.
+- Does not inherently test operational/incident response capabilities like a red-team exercise.
+- Does not prove all security controls are effective simply because the tester failed to achieve the attack objective.
+- Is not a blank check to scan or test outside the authorized scope.
 
-**Kết luận đúng phải giới hạn bởi scope, thời điểm, môi trường, phương pháp và bằng chứng thực tế.**
+**Valid conclusions must be bounded by scope, point in time, environment, methodology, and actual evidence.**
 
-## 3. Vì sao tổ chức cần pentest?
+## 3. Why Do Organizations Need Pentests?
 
-Một hệ thống có thể chứa các lớp bảo vệ hợp lý nhưng vẫn tồn tại sai sót do cách chúng kết hợp với nhau.
+A system may contain reasonable protective layers yet still harbor flaws in how those layers interact.
 
-| Vấn đề | Ví dụ | Pentest có thể giúp gì? |
+| Issue | Example | How Can a Pentest Help? |
 |---|---|---|
-| **Logic phân quyền** | Một người học đổi ID để xem kết quả của người khác | Kiểm tra quyền theo object, action, tenant |
-| **Ranh giới tin cậy sai** | Gateway xác thực nhưng worker không kiểm tra nguồn message | Đánh giá đường bypass nhiều thành phần |
-| **Sai cấu hình** | Một API quản trị được expose ở route ngoài dự kiến | Kiểm tra exposure và hiệu lực policy |
-| **Chuỗi lỗi nhỏ** | ID leak + thiếu kiểm tra tenant + file link quá hạn | Chứng minh sự kết hợp có thể tạo tác động đáng kể |
-| **Hành vi khi lỗi** | Auth service timeout và ứng dụng cho phép request | Kiểm tra fail-safe/fail-closed theo policy |
-| **Tài nguyên không quản lý** | API phiên bản cũ còn hoạt động | Phát hiện shadow/deprecated attack surface |
-| **Lỗi nghiệp vụ** | Nộp bài/đổi điểm qua các trạng thái trái quy tắc | Kiểm tra security invariants của workflow |
-| **Giả định sai trong thiết kế** | “Service nội bộ không cần authorization” | Thẩm định giả định và trust boundaries |
+| **Authorization logic** | A learner swaps an ID to view someone else's results | Tests permissions by object, action, and tenant |
+| **Flawed trust boundaries** | Gateway authenticates, but worker does not verify message origin | Evaluates multi-component bypass paths |
+| **Misconfiguration** | An admin API is exposed on an unexpected route | Checks exposure and policy enforcement |
+| **Chained minor flaws** | ID leak + missing tenant check + over-long file link TTL | Proves how combinations can produce significant impact |
+| **Failure-mode behavior** | Auth service times out and application allows requests | Checks fail-safe/fail-closed behavior per policy |
+| **Unmanaged resources** | Legacy API version remains active | Discovers shadow/deprecated attack surface |
+| **Business logic flaws** | Submitting assignments or changing grades via invalid state transitions | Tests workflow security invariants |
+| **Flawed design assumptions** | "Internal services don't need authorization" | Validates assumptions and trust boundaries |
 
-Một lợi ích quan trọng là **kiểm tra các giả định**: security controls có thật, được cấu hình đúng và có hoạt động dưới điều kiện khác với “happy path” hay không.
+A major benefit is **testing assumptions**: whether security controls actually exist, are properly configured, and function under conditions other than the "happy path."
 
-### Pentest phục vụ security assurance như thế nào?
+### How Pentesting Serves Security Assurance
 
-Một assurance claim ví dụ:
+An example assurance claim:
 
-> “Một giảng viên chỉ có thể xuất báo cáo kết quả cho các lớp được phân công trong tenant được phép.”
+> "An instructor can only export result reports for assigned classes within their authorized tenant."
 
-Pentest có thể cung cấp bằng chứng bằng cách kiểm tra đường API, export job, worker và quyền tải file với các tài khoản/tài nguyên giả của nhiều tenant. Nếu phát hiện lỗi, finding sẽ nối về requirement/control và kế hoạch sửa. Khi sửa xong, một lần retest có thể cung cấp bằng chứng mới cho claim **trong phạm vi đã kiểm tra**.
+A pentest can provide evidence by testing the API path, export job, worker, and file download permissions using synthetic accounts/resources across multiple tenants. If a flaw is found, the finding links back to the requirement/control and remediation plan. Once fixed, a retest can supply fresh evidence for the claim **within the tested scope**.
 
-Chính mối liên kết này giúp pentest là một hoạt động trong chương trình assurance, chứ không chỉ là “đánh giá hacker một lần mỗi năm”.
+This linkage is what makes pentesting an ongoing assurance activity rather than an "annual hacker checkup."
 
-## 4. So sánh pentest với các hoạt động khác
+## 4. Comparing Pentesting with Other Activities
 
-| Hoạt động | Câu hỏi chính | Điểm mạnh | Giới hạn |
+| Activity | Primary Question | Strengths | Limitations |
 |---|---|---|---|
-| **Vulnerability scanning** | Công cụ nhận diện điểm yếu, phiên bản hoặc cấu hình đáng ngờ nào? | Lặp lại nhanh, độ bao phủ diện rộng | False positives/negatives; thiếu ngữ cảnh nghiệp vụ |
-| **SAST** | Source/bytecode có mẫu hoặc data flow đáng ngờ? | Phát hiện sớm trong SDLC | Không phản ánh hết cấu hình/hành vi runtime |
-| **DAST** | Ứng dụng chạy phản hồi như thế nào trước các request kiểm thử? | Quan sát đường HTTP/runtime | Cần cấu hình auth và ngữ cảnh; khó biết ownership |
-| **Security code/design review** | Yêu cầu, kiến trúc và code có đáp ứng controls? | Hiểu ngữ cảnh sâu | Không tự chứng minh runtime vận hành đúng |
-| **Pentest** | Tác nhân trong scope có thể lợi dụng điểm yếu/chuỗi điểm yếu để đạt tác động? | Kiểm tra thực nghiệm, nhiều lớp, gắn risk | Giới hạn thời gian, quyền truy cập và độ bao phủ |
-| **Security audit** | Tổ chức có evidence đáp ứng chuẩn, policy và controls đã công bố? | Truy vết, trách nhiệm, độc lập | Compliance không tự chứng minh không thể bị tấn công |
-| **Red teaming** | Một đối thủ mô phỏng có đạt mục tiêu trong điều kiện chiến dịch và detection/response có hiệu quả? | Kiểm tra chuỗi tấn công và khả năng phòng thủ/ứng phó | Mục tiêu, phạm vi, thời gian và độ bí mật thường khác pentest |
-| **Bug bounty** | Nhà nghiên cứu hợp lệ có tìm được vấn đề trong phạm vi chương trình? | Đa dạng góc nhìn, liên tục tùy chương trình | Không đảm bảo coverage theo yêu cầu kiểm toán |
+| **Vulnerability scanning** | Which known weaknesses, versions, or suspicious configs do tools detect? | Fast, repeatable, broad coverage | False positives/negatives; lacks business context |
+| **SAST** | Does source/bytecode contain suspicious patterns or data flows? | Early detection in SDLC | Does not fully reflect runtime configuration/behavior |
+| **DAST** | How does the running application respond to test requests? | Observes HTTP/runtime paths | Requires auth and context setup; hard to infer ownership |
+| **Security code/design review** | Do requirements, architecture, and code satisfy controls? | Deep contextual understanding | Does not by itself prove runtime operates correctly |
+| **Pentest** | Can an in-scope actor exploit a weakness/chain to achieve impact? | Empirical, multi-layer, risk-linked testing | Bounded by time, access, and coverage |
+| **Security audit** | Does the organization have evidence meeting declared standards, policies, and controls? | Traceability, accountability, independence | Compliance alone does not prove invulnerability |
+| **Red teaming** | Can a simulated adversary achieve objectives under campaign conditions, and are detection/response effective? | Tests attack chains and defense/response capability | Objectives, scope, duration, and stealth typically differ from pentesting |
+| **Bug bounty** | Can legitimate researchers find issues within program scope? | Diverse perspectives, continuous depending on program | Does not guarantee audit-grade coverage |
 
-### Ví dụ: một dependency có CVE
+### Example: A Dependency with a CVE
 
-SCA phát hiện thư viện Java có advisory. Vulnerability assessment xác minh version, affectedness, exposure và độ ưu tiên. Pentest có thể kiểm tra có đường vào thực tế để lợi dụng vấn đề không, **nếu mục tiêu và phương pháp đó được cho phép và cần thiết**. Không phải CVE nào cũng cần dựng PoC khai thác trực tiếp; việc xác minh an toàn có thể dừng ở bằng chứng cấu hình, đường xử lý và tình trạng bản vá.
+SCA flags a Java library with an advisory. Vulnerability assessment verifies version, affectedness, exposure, and priority. A pentest can check whether a practical entry path exists to exploit the issue, **if that objective and method are authorized and necessary**. Not every CVE requires building a live exploit PoC; safe verification may stop at configuration evidence, execution-path analysis, and patch status.
 
-### Pentest và red team: khác ở mục tiêu kiểm chứng
+### Pentest vs. Red Team: Differing Verification Goals
 
-Một pentest web/API thường có **scope cụ thể và báo cáo findings kỹ thuật để remediation**. Red team có thể mô phỏng chiến dịch chống một tổ chức, kiểm tra detection, escalation và response, đôi khi với thông tin hạn chế hơn cho đội phòng thủ. Tuy nhiên, tên gọi trong hợp đồng khác nhau giữa nhà cung cấp; cần đọc **objectives, constraints, deliverables và Rules of Engagement**, không chỉ nhãn dịch vụ.
+A web/API pentest typically has a **specific scope and produces technical findings for remediation**. A red team may simulate a campaign against an organization—testing detection, escalation, and response—sometimes with limited prior notice to defenders. However, contract labels vary across vendors; read the **objectives, constraints, deliverables, and Rules of Engagement**, not just the service label.
 
-## 5. Các loại penetration test
+## 5. Types of Penetration Tests
 
-### 5.1. Theo mức thông tin được cung cấp
+### 5.1. By Level of Information Provided
 
-| Mô hình | Tester thường có gì? | Phù hợp khi | Giới hạn cần nhớ |
+| Model | What Does the Tester Typically Have? | Best Suited When | Limitations to Remember |
 |---|---|---|---|
-| **Black-box** | Ít thông tin nội bộ, chủ yếu interface được cho phép | Kiểm tra góc nhìn tác nhân ngoài | Dễ bỏ sót đường không khám phá được trong thời gian giới hạn |
-| **Gray-box** | Một phần kiến trúc, tài khoản thử, vai trò, API spec hoặc dữ liệu test | Kiểm tra có mục tiêu, xác thực và phân quyền theo role/tenant | Không nhất thiết bao phủ hết code và cấu hình |
-| **White-box** | Source, architecture, config, tài khoản, logs hoặc hướng dẫn vận hành cần thiết | Đánh giá sâu cơ chế, đường dữ liệu, trust boundaries | Thông tin đầy đủ vẫn không thay thế thử nghiệm thực tế |
+| **Black-box** | Minimal internal info, mainly authorized interfaces | Testing from an external actor's perspective | Easy to miss paths not discovered within limited time |
+| **Gray-box** | Partial architecture, test accounts, roles, API specs, or test data | Targeted testing of authentication and role/tenant authorization | Does not necessarily cover all code and configs |
+| **White-box** | Necessary source code, architecture, configs, accounts, logs, or ops guides | Deep evaluation of mechanisms, data paths, and trust boundaries | Full information still does not replace runtime testing |
 
-Mức thông tin cung cấp không đồng nghĩa mức khó hoặc chất lượng. **Gray-box với nhiều test identities và data fixtures thường hữu ích hơn black-box đơn thuần** nếu mục tiêu là chứng minh tenant isolation của API.
+The level of information provided does not equate to difficulty or quality. **Gray-box testing with multiple test identities and data fixtures is often more useful than pure black-box testing** when the goal is proving API tenant isolation.
 
-### 5.2. Theo vị trí tác nhân
+### 5.2. By Actor Position
 
-- **External:** bắt đầu từ những interface tổ chức cho phép nhìn thấy từ bên ngoài.
-- **Internal:** mô phỏng một actor đã có quyền truy cập mạng hoặc tài khoản nội bộ theo scope.
-- **Authenticated:** đánh giá hành vi khi actor có tài khoản/role cụ thể.
-- **Unauthenticated:** kiểm tra boundary không có danh tính.
-- **Assumed breach:** giả định một mức foothold đã được cung cấp, tập trung vào controls sau xâm nhập mà không cần thực hiện bước xâm nhập ban đầu.
+- **External:** starts from interfaces the organization exposes externally.
+- **Internal:** simulates an actor already holding internal network access or an internal account within scope.
+- **Authenticated:** evaluates behavior when the actor holds a specific account/role.
+- **Unauthenticated:** tests boundaries with no identity.
+- **Assumed breach:** assumes a provided foothold, focusing on post-compromise controls without performing initial entry.
 
-Trong một bài pentest ứng dụng, cần phân biệt **actor không có quyền** và **actor đã được cấp quyền tối thiểu**, vì nhiều lỗ hổng ảnh hưởng dữ liệu phát sinh sau đăng nhập.
+In an application pentest, distinguish between an **unprivileged actor** and a **least-privileged authenticated actor**, as many data-exposure vulnerabilities arise after login.
 
-### 5.3. Theo loại mục tiêu
+### 5.3. By Target Type
 
-| Mục tiêu | Ví dụ phạm vi |
+| Target | Scope Examples |
 |---|---|
-| **Web application** | Browser, sessions, cookies, CSRF, XSS, business logic |
-| **API** | REST, GraphQL, gRPC, object/function/property authorization, webhook |
-| **Mobile application + backend** | App storage, token handling, pinning theo policy, backend API |
+| **Web application** | Browsers, sessions, cookies, CSRF, XSS, business logic |
+| **API** | REST, GraphQL, gRPC, object/function/property authorization, webhooks |
+| **Mobile application + backend** | App storage, token handling, policy-based pinning, backend APIs |
 | **Network/infrastructure** | Server/service exposure, segmentation, remote management, host controls |
-| **Cloud configuration** | IAM, storage, network exposure, workload identity và cloud resources |
+| **Cloud configuration** | IAM, storage, network exposure, workload identity, and cloud resources |
 | **Container/Kubernetes** | Workload privileges, isolation, RBAC, image/deployment trust boundaries |
-| **Identity and access** | Token/session, SSO integration, role transitions, privileged access |
-| **Wireless/physical/human processes** | Chỉ khi được ủy quyền rõ; có ràng buộc khác về an toàn, quyền riêng tư |
+| **Identity and access** | Tokens/sessions, SSO integration, role transitions, privileged access |
+| **Wireless/physical/human processes** | Only when explicitly authorized; subject to distinct safety and privacy constraints |
 
-“Pentest ứng dụng” không tự bao gồm toàn bộ network, cloud accounts hoặc nhà cung cấp thứ ba. Phạm vi phải được ghi bằng tài sản và đường truy cập cụ thể.
+An "application pentest" does not automatically include entire networks, cloud accounts, or third-party providers. Scope must be written in terms of specific assets and access paths.
 
-## 6. Các giới hạn pháp lý, đạo đức và an toàn
+## 6. Legal, Ethical, and Safety Boundaries
 
-**Pentest bắt buộc có sự cho phép hợp lệ.** Chỉ sử dụng môi trường, tài khoản, tài nguyên và kỹ thuật trong scope đã được chủ thể có thẩm quyền xác nhận.
+**Pentesting strictly requires valid authorization.** Only use environments, accounts, resources, and techniques within the scope confirmed by an authorized entity.
 
 ### 6.1. Rules of Engagement (RoE)
 
-**Rules of Engagement** là những quy tắc xác định cách hoạt động kiểm thử diễn ra. Một RoE tốt nên ghi:
+**Rules of Engagement** define how the testing activity is conducted. A good RoE should document:
 
-1. Tổ chức và người có thẩm quyền cấp phép kiểm thử.
-2. Người phụ trách liên hệ, đường escalation và cơ chế xác nhận danh tính tester.
-3. Mục tiêu, hệ thống, hostname, IP, application IDs, tenant và môi trường thuộc phạm vi.
-4. Những hệ thống, dữ liệu, bên thứ ba, thời điểm **không thuộc phạm vi**.
-5. Loại hoạt động được phép và bị cấm (ví dụ destructive testing, social engineering, physical access).
-6. Mốc thời gian, tốc độ request, concurrency và giới hạn tài nguyên.
-7. Tài khoản, test data, điều kiện lưu/chia sẻ credentials và cách dọn dẹp.
-8. Cách xử lý nếu phát hiện thông tin thật hoặc dấu hiệu xâm nhập.
-9. Điều kiện dừng khẩn, đầu mối trực vận hành và phương án phục hồi.
-10. Cách thu thập, bảo vệ, chuyển giao và xóa dữ liệu kiểm thử.
-11. Yêu cầu báo cáo, mức ưu tiên thông báo finding nghiêm trọng và thời hạn.
+1. The organization and authorized individuals granting permission to test.
+2. Points of contact, escalation paths, and mechanisms to verify tester identity.
+3. In-scope targets, systems, hostnames, IPs, application IDs, tenants, and environments.
+4. Systems, data, third parties, and timeframes that are **out of scope**.
+5. Permitted and prohibited activity types (e.g., destructive testing, social engineering, physical access).
+6. Time windows, request rates, concurrency, and resource limits.
+7. Accounts, test data, credential storage/sharing rules, and cleanup procedures.
+8. Handling procedures if real sensitive data or indicators of compromise are discovered.
+9. Emergency stop conditions, on-call operations contacts, and recovery plans.
+10. How test data is collected, protected, transferred, and deleted.
+11. Reporting requirements, critical-finding notification priority, and timelines.
 
-Không được hiểu việc được cấp một tài khoản API là được phép kiểm thử mọi tài sản kết nối với API. Scope phải rõ ràng với cả **hệ thống nguồn, downstream services, tài khoản, dữ liệu và phương pháp tác động**.
+Being issued an API account must not be interpreted as permission to test every asset connected to that API. Scope must be explicit regarding **source systems, downstream services, accounts, data, and interaction methods**.
 
-### 6.2. Điều không nên làm khi chưa có thỏa thuận đặc biệt
+### 6.2. Actions Not to Take Without Explicit Agreement
 
-- Thử nghiệm gây từ chối dịch vụ hoặc tải lớn trên production.
-- Thay đổi/xóa dữ liệu thật, điểm thi hoặc tài khoản người dùng.
-- Tự ý trích xuất PII/secret hoặc sao chép dữ liệu nhạy cảm không cần thiết.
-- Dò quét hệ thống bên thứ ba, nhà cung cấp, trường khác hoặc tenant thật ngoài scope.
-- Lạm dụng credential, gửi phishing hoặc thử kỹ thuật nhân sự nếu không được phép riêng.
-- Thực hiện persistence, cài công cụ giám sát hoặc đổi cấu hình bảo mật ngoài scope.
-- Công khai findings hoặc evidence trước khi qua kênh disclosure và phê duyệt phù hợp.
+- Testing that causes denial of service or heavy load on production.
+- Modifying/deleting real data, exam grades, or user accounts.
+- Unnecessarily extracting PII/secrets or copying sensitive data.
+- Scanning third-party systems, vendors, other schools, or real out-of-scope tenants.
+- Abusing credentials, sending phishing emails, or testing personnel without separate authorization.
+- Establishing persistence, installing monitoring tools, or altering out-of-scope security configs.
+- Disclosing findings or evidence before going through proper disclosure channels and approvals.
 
-### 6.3. Bằng chứng tối thiểu đủ chứng minh
+### 6.3. Minimal Sufficient Proof
 
-Khi đã thấy một record của tenant B bị trả về sai quyền, **không cần tải cả kho dữ liệu** để chứng minh impact. Ưu tiên một record thử nghiệm, một ảnh chụp/response đã giảm nhạy cảm, log test và điều kiện tái hiện. Mức độ chứng minh phải cân bằng với nguy cơ gây hại cho hệ thống và dữ liệu.
+Once a Tenant B record is observed being returned due to broken authorization, **there is no need to dump the entire database** to prove impact. Prefer a single test record, a redacted screenshot/response, test logs, and reproduction conditions. The depth of proof must be balanced against the risk of harm to systems and data.
 
-### 6.4. Nếu thấy dấu hiệu sự cố thật
+### 6.4. If Indicators of a Real Incident Appear
 
-Nếu trong lúc kiểm thử xuất hiện thông tin về tấn công đang diễn ra, dữ liệu thật bị lộ hoặc hệ thống trở nên không ổn định, tester cần **dừng hoặc giới hạn hoạt động theo RoE**, bảo toàn bằng chứng tối thiểu và thông báo đầu mối được chỉ định. Không tự biến một bài pentest thành incident response hoặc điều tra mở rộng ngoài sự cho phép.
+If signs of an active attack, real data exposure, or system instability emerge during testing, the tester must **stop or restrict activity per the RoE**, preserve minimal evidence, and notify the designated contact. Do not unilaterally turn a pentest into an incident response or unauthorized extended investigation.
 
-## 7. Chuẩn bị trước pentest: phạm vi, mục tiêu và tiêu chí thành công
+## 7. Pre-Pentest Preparation: Scope, Objectives, and Success Criteria
 
-Một pentest không nên bắt đầu bằng việc chọn công cụ. Nó nên bắt đầu bằng **những điều cần chứng minh**.
+A pentest should not start by picking tools. It should start with **what needs to be proven**.
 
-### 7.1. Ví dụ mục tiêu theo risk scenario
+### 7.1. Sample Objectives Based on Risk Scenarios
 
-| Asset | Threat scenario | Pentest objective |
+| Asset | Threat Scenario | Pentest Objective |
 |---|---|---|
-| Bảng điểm học viên | Truy cập dữ liệu tenant khác | Kiểm tra object-level access qua API, export, download |
-| Chức năng thay điểm | Learner/teacher vượt quyền | Kiểm tra role/action/object permissions và business workflow |
-| Tài khoản giáo viên | Lạm dụng token hoặc recovery flow | Kiểm tra auth/session theo phạm vi |
-| Hệ thống xuất PDF | Worker tin message hoặc URL không tin cậy | Kiểm tra trust boundaries và an toàn side effects |
-| Cloud object storage | File/link được chia sẻ trái chính sách | Kiểm tra quyền truy cập và thời hạn link |
-| Cổng quản trị | API/debug route bị expose | Kiểm tra inventory, authentication, admin guard |
+| Student grade reports | Accessing another tenant's data | Test object-level access via API, export, and download |
+| Grade modification feature | Learner/teacher privilege escalation | Test role/action/object permissions and business workflows |
+| Instructor account | Token or recovery flow abuse | Test auth/session within scope |
+| PDF export system | Worker trusts untrusted messages or URLs | Test trust boundaries and side-effect safety |
+| Cloud object storage | Files/links shared against policy | Test access permissions and link expiration |
+| Admin portal | Exposed API/debug routes | Check inventory, authentication, and admin guards |
 
-### 7.2. Scope không chỉ là danh sách URL
+### 7.2. Scope Is More Than a List of URLs
 
-Một scope đầy đủ có thể ghi:
+A complete scope may document:
 
-- Môi trường (`staging`, `pre-production` hoặc production nếu được cho phép).
-- Danh sách APIs, versions, dịch vụ, host/ingress và network ranges.
-- Tenant giả, users, roles, classes, objects, files, jobs.
-- Hệ thống phụ thuộc được phép quan sát: database assertions, queue status, storage buckets test.
-- Dữ liệu và thao tác bị cấm; các giới hạn request và tốc độ.
-- Tính năng ngoài phạm vi, chẳng hạn thanh toán thật hoặc nhà cung cấp video.
-- Bản code/build/digest và cấu hình thời điểm kiểm thử.
+- Environment (`staging`, `pre-production`, or production if authorized).
+- List of APIs, versions, services, hosts/ingress, and network ranges.
+- Synthetic tenants, users, roles, classes, objects, files, and jobs.
+- Observable dependencies: database assertions, queue status, test storage buckets.
+- Prohibited data and operations; request and rate limits.
+- Out-of-scope features, such as live payments or video providers.
+- Code/build/digest versions and configuration at test time.
 
-### 7.3. Test accounts và dữ liệu giả
+### 7.3. Test Accounts and Synthetic Data
 
-Với nền tảng nhiều tenant, tối thiểu nên có:
+For a multi-tenant platform, a minimum setup should include:
 
-- Tenant A, tenant B.
+- Tenant A, Tenant B.
 - Learner A1, Learner A2, Teacher A, Admin A, Learner B, Teacher B, Admin B.
-- Lớp được phân công và lớp không được phân công cho Teacher A.
-- Kết quả thi của từng người dùng; file export còn hạn/hết hạn.
-- Job pending/completed/cancelled và trường hợp quyền đã thu hồi.
-- Access tokens đúng/sai/hết hạn được tạo riêng cho test.
+- Classes assigned to Teacher A and classes not assigned to Teacher A.
+- Exam results per user; valid and expired export files.
+- Pending/completed/cancelled jobs and revoked-permission cases.
+- Dedicated valid/invalid/expired test access tokens.
 
-Một pentest chỉ có một tài khoản admin có thể bỏ sót nhiều lỗi BOLA/BFLA và không thể kết luận chính xác về cô lập tenant.
+A pentest with only a single admin account can miss numerous BOLA/BFLA flaws and cannot accurately conclude on tenant isolation.
 
-### 7.4. Scope acceptance criteria
+### 7.4. Scope Acceptance Criteria
 
-Nên định nghĩa trước:
+Define upfront:
 
-1. Những risk scenarios nào bắt buộc được kiểm tra.
-2. Loại evidence nào đủ để kết luận pass/fail.
-3. Có được kiểm tra side effects qua DB/queue/storage hay chỉ HTTP?
-4. Khi nào phải thông báo ngay, dừng và chuyển incident response?
-5. Coverage tối thiểu và giới hạn phải ghi trong báo cáo.
-6. Khi nào pentest được coi là hoàn tất về mặt kỹ thuật, khác với khi findings đã được remediation.
+1. Which risk scenarios are mandatory to test.
+2. What type of evidence is sufficient to conclude pass/fail.
+3. Whether side effects may be checked via DB/queue/storage or HTTP only.
+4. When immediate notification, halt, and incident response handoff are required.
+5. Minimum coverage and limitations that must appear in the report.
+6. When the pentest is considered technically complete, distinct from when findings are remediated.
 
-## 8. Phương pháp pentest từ đầu đến cuối
+## 8. End-to-End Pentest Methodology
 
-Các phương pháp phổ biến như **NIST SP 800-115**, **OWASP Web Security Testing Guide (WSTG)** và **PTES** cung cấp các cách tổ chức công việc. Không nhất thiết mọi tổ chức dùng cùng tên giai đoạn, nhưng một chu trình kiểm thử có bằng chứng thường gồm:
+Common methodologies such as **NIST SP 800-115**, **OWASP Web Security Testing Guide (WSTG)**, and **PTES** offer ways to organize the work. Not every organization uses identical phase names, but an evidence-based testing lifecycle typically includes:
 
 ```mermaid
 flowchart TD
-    A["1. Ủy quyền, scope, Rules of Engagement"] --> B["2. Hiểu tài sản, rủi ro, nghiệp vụ"]
-    B --> C["3. Khảo sát interface và attack surface"]
-    C --> D["4. Đặt giả thuyết về trust boundaries"]
-    D --> E["5. Xác minh an toàn trong phạm vi"]
-    E --> F["6. Đánh giá impact và root cause"]
+    A["1. Authorization, scope, Rules of Engagement"] --> B["2. Understand assets, risks, business logic"]
+    B --> C["3. Survey interfaces and attack surface"]
+    C --> D["4. Formulate hypotheses on trust boundaries"]
+    D --> E["5. Safe validation within scope"]
+    E --> F["6. Assess impact and root cause"]
     F --> G["7. Finding + evidence + remediation"]
-    G --> H["8. Fix/mitigate và retest"]
+    G --> H["8. Fix/mitigate and retest"]
     H --> I["9. Assurance decision + monitoring"]
 ```
 
-### Giai đoạn 1 — Pre-engagement
+### Phase 1 — Pre-engagement
 
-Thỏa thuận quyền kiểm thử, mục tiêu, tài sản, test environment, dữ liệu, kỹ thuật bị cấm, người liên hệ, timeline và quy tắc lưu evidence. Nếu scope không rõ, chưa nên bắt đầu hoạt động tác động.
+Agree on testing authority, objectives, assets, test environment, data, prohibited techniques, contacts, timeline, and evidence handling rules. If scope is unclear, do not begin active testing.
 
-### Giai đoạn 2 — Context và threat modeling
+### Phase 2 — Context and Threat Modeling
 
-Tìm hiểu kiến trúc, security controls, actor, use cases, loại dữ liệu và các trust boundaries. Với white/gray-box, có thể xem sơ đồ, code, config và API specs được cung cấp.
+Understand architecture, security controls, actors, use cases, data classifications, and trust boundaries. For white/gray-box engagements, review provided diagrams, code, configs, and API specs.
 
-### Giai đoạn 3 — Discovery và enumeration trong phạm vi
+### Phase 3 — In-Scope Discovery and Enumeration
 
-Xác định endpoints, versions, authentication flows, parameter/object IDs, role surfaces, subservices và những interface chưa có owner. Discovery phải tuân theo danh sách tài sản và request limits đã duyệt.
+Identify endpoints, versions, authentication flows, parameter/object IDs, role surfaces, subservices, and unowned interfaces. Discovery must adhere to the approved asset list and request limits.
 
-### Giai đoạn 4 — Lập giả thuyết về điểm yếu
+### Phase 4 — Vulnerability Hypothesis Formulation
 
-Từ quan sát và yêu cầu, đặt câu hỏi có thể kiểm chứng: “Nếu Teacher A cung cấp ID lớp B, API có kiểm tra tenant ở backend không?” hoặc “Một link export cũ còn được chấp nhận sau khi role bị thu hồi không?”.
+From observations and requirements, formulate testable questions: "If Teacher A supplies Class B's ID, does the backend enforce tenant checks?" or "Is an old export link still accepted after role revocation?"
 
-### Giai đoạn 5 — Validation có kiểm soát
+### Phase 5 — Controlled Validation
 
-Dùng dữ liệu giả và tài khoản được cấp phép để xác nhận một giả thuyết. Kiểm tra response, trạng thái, logs và side effects phù hợp. Hạn chế hành vi nguy hiểm, không vượt ngoài scope chỉ vì phát hiện một đường tiếp cận mới.
+Use synthetic data and authorized accounts to confirm a hypothesis. Inspect responses, state, logs, and relevant side effects. Restrict risky behavior and do not exceed scope simply because a new access path appears.
 
-### Giai đoạn 6 — Impact và root-cause assessment
+### Phase 6 — Impact and Root-Cause Assessment
 
-Ghi rõ điều kiện khai thác, actor/privileges cần thiết, tài sản bị ảnh hưởng, mức tác động, các controls đã không hoạt động và nơi cần sửa. Không gán severity chỉ theo độ “ấn tượng” của demonstration.
+Document exploitation conditions, required actor/privileges, affected assets, impact level, which controls failed, and where fixes are needed. Do not assign severity purely on how "impressive" a demonstration looks.
 
-### Giai đoạn 7 — Reporting
+### Phase 7 — Reporting
 
-Viết findings cụ thể, bằng chứng đã giảm nhạy cảm, reproduction hợp lệ, mức ưu tiên, đề xuất sửa và những limitations của cuộc kiểm thử. Thông báo khẩn những findings nghiêm trọng theo RoE.
+Write concrete findings with redacted evidence, valid reproduction steps, priority, remediation guidance, and test limitations. Urgently notify critical findings per the RoE.
 
-### Giai đoạn 8 — Remediation và retest
+### Phase 8 — Remediation and Retest
 
-Service owner sửa code/config, bổ sung test và xây build mới. Tester/reviewer kiểm tra lại cùng điều kiện và các đường liên quan, không đóng finding chỉ vì có PR merged.
+The service owner fixes code/config, adds tests, and builds a new release. The tester/reviewer re-verifies under the same conditions and related paths; do not close a finding simply because a PR was merged.
 
-### Giai đoạn 9 — Assurance và monitoring
+### Phase 9 — Assurance and Monitoring
 
-Liên kết findings, tests, build và release decision; đưa những trường hợp thất bại thành regression tests hoặc controls vận hành, theo dõi khi kiến trúc, quyền hay exposure thay đổi.
+Link findings, tests, builds, and release decisions; turn failure cases into regression tests or operational controls, and monitor for changes in architecture, permissions, or exposure.
 
-## 9. Từ threat model đến kịch bản kiểm thử
+## 9. From Threat Model to Test Scenarios
 
-Một threat model cho biết **ai có thể tác động vào tài sản qua đường nào**. Pentest chuyển giả thuyết này thành các bước quan sát an toàn.
+A threat model shows **who can affect an asset through which path**. Pentesting translates this hypothesis into safe, observable steps.
 
-### 9.1. Nhận diện assets và actors
+### 9.1. Identifying Assets and Actors
 
-| Thành phần | Câu hỏi |
+| Element | Questions |
 |---|---|
-| Asset | Bảng điểm, hồ sơ, mã xác thực, file export có giá trị và mức nhạy cảm thế nào? |
-| Actor | Anonymous, learner, teacher, tenant admin, service account, bên thứ ba có quyền gì? |
-| Entry point | API, file upload, queue, webhook, dashboard admin, cloud storage? |
-| Trust boundary | Nơi nào phải chuyển từ dữ liệu không tin cậy sang quyết định quyền? |
-| Control | Authn, object-level authz, input validation, sandbox, IAM, encryption? |
-| Failure path | Khi policy engine timeout, queue redelivery hoặc storage lỗi, quyền có giữ? |
-| Target outcome | Truy cập trái phép, sửa dữ liệu, tạo job/file ngoài quyền, lộ token, DoS? |
+| Asset | What is the value and sensitivity of grade reports, profiles, auth codes, and export files? |
+| Actor | What permissions do anonymous, learner, teacher, tenant admin, service account, and third-party actors have? |
+| Entry point | APIs, file uploads, queues, webhooks, admin dashboards, cloud storage? |
+| Trust boundary | Where must untrusted data transition to an authorization decision? |
+| Control | Authn, object-level authz, input validation, sandboxing, IAM, encryption? |
+| Failure path | When the policy engine times out, queues redeliver, or storage fails, do permissions hold? |
+| Target outcome | Unauthorized access, data tampering, unauthorized job/file creation, token leak, DoS? |
 
-### 9.2. Kịch bản đường tấn công hợp lý
+### 9.2. Plausible Attack Path Scenario
 
 ```mermaid
 flowchart LR
-    A["Actor có tài khoản learner A"] --> B["Gọi API kết quả bằng resultId"]
-    B --> C{"Backend kiểm tra ownership và tenant?"}
-    C -->|Có| D["Deny hoặc allow theo policy"]
-    C -->|Thiếu| E["Có thể trả dữ liệu tenant B"]
+    A["Actor with learner A account"] --> B["Call results API with resultId"]
+    B --> C{"Does backend check ownership and tenant?"}
+    C -->|Yes| D["Deny or allow per policy"]
+    C -->|Missing| E["May return Tenant B data"]
     E --> F["Impact: confidentiality / privacy"]
     F --> G["Finding + evidence + regression test"]
 ```
 
-Sơ đồ là **giả thuyết**, chưa khẳng định hệ thống có lỗi. Tester cần quan sát hành vi thực tế và bảo đảm dữ liệu `resultId` của tenant B là fixture được phép.
+The diagram is a **hypothesis**, not confirmation that the system is vulnerable. The tester must observe actual behavior and ensure Tenant B's `resultId` belongs to an authorized fixture.
 
-### 9.3. Chaining trong giới hạn an toàn
+### 9.3. Chaining Within Safe Limits
 
-Một vấn đề riêng lẻ có thể chỉ lộ ID không nhạy cảm. Khi kết hợp với thiếu kiểm tra object-level authorization, ID đó có thể trở thành đường đọc dữ liệu người khác. Pentest có thể **giải thích và xác minh một phần chuỗi** để cho thấy tác động, nhưng không cần thực hiện toàn bộ hành vi xâm nhập sâu hoặc thu thập hàng loạt dữ liệu nếu evidence tối thiểu đã đủ.
+An isolated issue may only expose a non-sensitive ID. Combined with missing object-level authorization, that ID can become a path to read another user's data. A pentest may **explain and partially verify a chain** to demonstrate impact, without performing full deep intrusion or bulk data collection once minimal evidence suffices.
 
-Chaining không được là lý do vượt ranh giới RoE; nếu một bước mới đòi hỏi truy cập ngoài scope, cần xin điều chỉnh phạm vi qua người có thẩm quyền trước.
+Chaining is never an excuse to cross RoE boundaries; if a new step requires out-of-scope access, request a scope adjustment from the authorizing authority first.
 
-## 10. Các nhóm lỗ hổng thường gặp trong pentest ứng dụng và API
+## 10. Common Vulnerability Categories in Application and API Pentesting
 
-| Nhóm | Ví dụ ở nền tảng học tập | Điều cần chứng minh |
+| Category | Example in a Learning Platform | What Must Be Proven |
 |---|---|---|
-| **Authentication** | Token sai issuer/audience vẫn được chấp nhận | Có/không có bypass, đường xác minh token thật |
-| **Object authorization (BOLA/IDOR)** | Learner A đọc kết quả Learner B | Dữ liệu và ownership/tenant scope |
-| **Function authorization (BFLA)** | Learner gọi API đổi điểm/admin | Role/action policy có hiệu lực |
-| **Property authorization (BOPLA)** | Caller gửi `finalGrade` khi chỉ được sửa profile | Server không cho sửa field ngoài quyền |
-| **Session/recovery** | Token khôi phục dùng lại hoặc không hết hạn đúng | Security lifecycle và replay behavior |
-| **Input handling** | Parser/query/template xử lý input không tin cậy | Có lỗi gây tác động không mong muốn và phạm vi an toàn |
-| **SSRF** | Dịch vụ import URL truy cập đích mạng ngoài policy | Egress/allowlist/redirect controls có được thực thi |
-| **Business logic** | Nộp bài sau khi khóa, đăng ký vượt quota | Invariants qua trạng thái và điều kiện đồng thời |
-| **Resource consumption** | Export hàng loạt không giới hạn | Quota, size, concurrency, timeout trong ngưỡng cho phép |
-| **Misconfiguration** | Debug endpoints, CORS/CSRF/TLS không đúng | Security policy ở runtime có đúng không |
-| **Data exposure** | File export link lộ, log ghi token/PII | Tài sản bị lộ qua những đường nào |
-| **Supply chain/runtime** | Component lỗi, cấu hình đặc quyền sai | Affectedness và điều kiện khai thác trong scope |
-| **Segmentation/IAM** | Workload vượt quyền vào tài nguyên tenant khác | Quyền giữa service, network, storage có đúng |
+| **Authentication** | Token with wrong issuer/audience is accepted | Presence/absence of bypass; actual token verification path |
+| **Object authorization (BOLA/IDOR)** | Learner A reads Learner B's results | Data exposure and ownership/tenant scope |
+| **Function authorization (BFLA)** | Learner invokes grade-change/admin API | Whether role/action policy is enforced |
+| **Property authorization (BOPLA)** | Caller sends `finalGrade` when only allowed to edit profile | Server rejects out-of-scope field updates |
+| **Session/recovery** | Recovery token is reusable or fails to expire properly | Security lifecycle and replay behavior |
+| **Input handling** | Parser/query/template processes untrusted input | Whether flaw causes unintended impact within safe bounds |
+| **SSRF** | URL import service reaches network destinations outside policy | Whether egress/allowlist/redirect controls are enforced |
+| **Business logic** | Submitting after lock, enrolling beyond quota | Invariants across states and concurrency |
+| **Resource consumption** | Unbounded bulk exports | Quotas, sizes, concurrency, timeouts within thresholds |
+| **Misconfiguration** | Exposed debug endpoints, improper CORS/CSRF/TLS | Whether runtime security policies are accurate |
+| **Data exposure** | Leaked export file links, logs recording tokens/PII | Paths through which assets are exposed |
+| **Supply chain/runtime** | Vulnerable components, over-privileged configs | Affectedness and exploitability within scope |
+| **Segmentation/IAM** | Workload exceeds privileges into another tenant's resources | Correctness of service, network, and storage permissions |
 
-Đây là danh sách định hướng, không phải bộ test bắt buộc áp dụng nguyên xi. Pentest phải dựa trên kiến trúc và security requirements của hệ thống.
+This list is a guide, not a rigid mandatory test suite. Pentesting must be grounded in the system's architecture and security requirements.
 
-### Tại sao kiểm tra chỉ phản hồi HTTP là chưa đủ?
+### Why Checking Only HTTP Responses Is Not Enough
 
-Một API có thể trả `403 Forbidden` sau khi đã gửi một message cho worker hoặc tạo một file. Nếu side effect xuất hiện trước khi kiểm tra quyền, người dùng vẫn có thể gây tác động trái phép. Vì vậy kiểm thử phải quan sát **response + trạng thái DB/queue/cache/storage + audit** trong phạm vi được phép.
+An API may return `403 Forbidden` after already sending a message to a worker or creating a file. If side effects occur before the authorization check, users can still trigger unauthorized impact. Therefore, testing must observe **responses + DB/queue/cache/storage states + audit logs** within authorized boundaries.
 
-## 11. Mức độ khai thác và bằng chứng đủ dùng
+## 11. Exploitation Depth and Sufficient Proof
 
-Pentest có thể dùng các mức xác minh khác nhau để giảm rủi ro vận hành.
+Pentesting can use varying verification depths to minimize operational risk.
 
-| Mức | Nội dung | Ví dụ evidence |
+| Level | Description | Evidence Example |
 |---|---|---|
-| **Potential weakness** | Có đường hoặc pattern đáng ngờ, chưa xác nhận tác động | Source/config, response pattern, giả thuyết |
-| **Validated condition** | Đã chứng minh điều kiện thiếu control hoặc phản hồi sai | Negative request với fixture, policy mismatch |
-| **Controlled impact** | Đã xác nhận vi phạm một security invariant bằng dữ liệu giả | Tenant A nhận record giả tenant B hoặc job bị tạo trái quyền |
-| **Extended chain** | Nhiều điều kiện phối hợp, nếu RoE cho phép và cần thiết | Chuỗi sự kiện trong môi trường test được kiểm soát |
-| **Full compromise simulation** | Mức hành vi có thể gây rủi ro cao, chỉ dùng khi scope/ủy quyền riêng cho phép | Controlled exercise theo RoE và kế hoạch khôi phục |
+| **Potential weakness** | Suspicious path or pattern exists, impact unconfirmed | Source/config, response pattern, hypothesis |
+| **Validated condition** | Missing control or flawed response condition proven | Negative request with fixture, policy mismatch |
+| **Controlled impact** | Security invariant violation confirmed with synthetic data | Tenant A receives synthetic Tenant B record or unauthorized job is created |
+| **Extended chain** | Multiple conditions combined, if permitted and necessary by RoE | Sequence of events in a controlled test environment |
+| **Full compromise simulation** | High-risk actions, only used when explicitly authorized by dedicated scope | Controlled exercise per RoE and recovery plan |
 
-**Không phải cứ khai thác đến mức sâu nhất mới là pentest tốt.** Một kết quả rõ root cause, điều kiện khai thác, impact và fix path thường giá trị hơn việc thu thập dữ liệu thật hoặc làm gián đoạn dịch vụ để “chứng minh mức độ nghiêm trọng”.
+**Exploiting as deeply as possible does not automatically make a good pentest.** A finding with a clear root cause, exploitation preconditions, impact, and fix path is usually far more valuable than collecting real data or disrupting services to "prove severity."
 
-### Bằng chứng phải mô tả đúng điều đã xác nhận
+### Evidence Must Accurately Describe What Was Confirmed
 
-Ví dụ tester gọi một endpoint và nhận `404`. Điều đó chỉ chứng minh request hiện tại trả `404`, **không chứng minh** authorization trên mọi endpoint hoặc không có side effect. Cần bổ sung assertions và giới hạn kết luận.
+For example, a tester calls an endpoint and receives `404`. That only proves the current request returned `404`; it **does not prove** authorization across all endpoints or the absence of side effects. Supporting assertions and scoped conclusions are required.
 
-Ngược lại, nếu một test với tài khoản tenant A nhận được record giả thuộc tenant B, có thể xác nhận lỗi isolation trong scope thử nghiệm mà không cần tìm toàn bộ dữ liệu tenant B.
+Conversely, if a test using a Tenant A account receives a synthetic record belonging to Tenant B, the isolation flaw can be confirmed within the test scope without retrieving all Tenant B data.
 
-## 12. Vai trò của con người và công cụ
+## 12. Roles of Humans and Tools
 
-Các công cụ hỗ trợ discovery, gửi request, phân tích phản hồi, kiểm tra cấu hình, so sánh phiên bản và lưu trace. Nhưng pentest không thể được định nghĩa bằng một lệnh scan.
+Tools assist with discovery, sending requests, parsing responses, checking configurations, comparing versions, and capturing traces. However, a pentest cannot be defined by a single scan command.
 
-| Nhiệm vụ | Công cụ/cách làm có thể hỗ trợ | Phần con người phải đánh giá |
+| Task | How Tools/Methods Help | What Humans Must Evaluate |
 |---|---|---|
-| API inventory | OpenAPI, router listing, gateway config, runtime telemetry | Scope completeness, hidden/old versions |
-| Request/response analysis | HTTP client, intercepting proxy, test harness | Expected authorization/business behavior |
-| Vulnerability signals | SAST/DAST/SCA/security scanners | False positive, affectedness, impact |
+| API inventory | OpenAPI, router listings, gateway configs, runtime telemetry | Scope completeness, hidden/legacy versions |
+| Request/response analysis | HTTP clients, intercepting proxies, test harnesses | Expected authorization/business behavior |
+| Vulnerability signals | SAST/DAST/SCA/security scanners | False positives, affectedness, impact |
 | Auth/tenant testing | Fixture-driven scripts, JUnit/MockMvc, REST Assured | Role/tenant/object ownership, policy |
 | Cloud/host review | Config/inventory tools, read-only access | Trust assumptions, controls, shared responsibility |
-| Evidence collection | CI logs, safe screenshots, test assertions | Data minimization, integrity, conclusion |
-| Reporting | Template, risk scoring guidance | Severity, business priority, remediation feasibility |
+| Evidence collection | CI logs, safe screenshots, test assertions | Data minimization, integrity, conclusions |
+| Reporting | Templates, risk scoring guidance | Severity, business priority, remediation feasibility |
 
-Một công cụ tự động có thể báo một tham số “có khả năng bị injection” nhưng cần chuyên gia đánh giá liệu biểu hiện đó thực sự gây vi phạm requirement hay chỉ là phản hồi hợp lệ. Ngược lại, người kiểm thử có thể xác nhận lỗi authorization mà tool tự động không nhận ra vì tool không biết quan hệ tenant.
+An automated tool may flag a parameter as "potentially injectable," yet an expert must evaluate whether that behavior actually violates a requirement or is simply a valid response. Conversely, a human tester can confirm an authorization flaw that automated tools miss because tools lack awareness of tenant relationships.
 
-### Chọn mức tự động hóa
+### Choosing the Level of Automation
 
-Các kiểm tra lặp lại và ít tác động có thể tự động hóa trong CI/CD. Những kiểm thử nghiệp vụ phức tạp, kiểm tra chuỗi trust boundaries hoặc phát hiện tác động không mong muốn thường cần người phân tích và thiết kế test cụ thể. **Tự động hóa làm tăng khả năng lặp lại, không tự động tăng chất lượng lập luận bảo mật.**
+Repeatable, low-impact checks can be automated in CI/CD. Complex business logic tests, cross-trust-boundary checks, or detecting unintended side effects usually require human analysis and custom test design. **Automation increases repeatability; it does not automatically improve security reasoning quality.**
 
-## 13. Ghi kết quả: finding không chỉ là một dòng cảnh báo
+## 13. Recording Results: A Finding Is More Than an Alert Line
 
-Một finding pentest có thể ảnh hưởng quyết định phát hành, SLA khắc phục, chấp nhận rủi ro và audit sau này. Do đó cần đủ rõ để service owner có thể sửa và một reviewer khác có thể kiểm chứng.
+A pentest finding can influence release decisions, remediation SLAs, risk acceptance, and future audits. Thus it must be clear enough for the service owner to fix and another reviewer to verify.
 
-### 13.1. Các thành phần của một finding
+### 13.1. Components of a Finding
 
-| Thành phần | Nội dung |
+| Component | Content |
 |---|---|
-| **ID và tên** | Định danh ổn định, mô tả vấn đề có thể hiểu |
-| **Scope** | Service, môi trường, endpoint/host, version/build |
-| **Security requirement** | Điều kiện bảo mật đáng ra phải được thực thi |
-| **Description/root cause** | Cơ chế nào bị lỗi, trust boundary nào bị vượt |
-| **Preconditions** | Actor, quyền, token, dữ liệu, cấu hình cần có |
-| **Observed behavior** | Điều tester thực tế quan sát qua test được cho phép |
-| **Expected behavior** | Quy định theo policy/contract |
-| **Impact** | Confidentiality, integrity, availability, privacy, business |
-| **Evidence** | Request/response đã redacted, state assertions, logs, timestamp |
-| **Severity/priority** | Theo phương pháp đánh giá có căn cứ và bối cảnh |
-| **Remediation** | Hướng sửa root cause, không chỉ che biểu hiện |
-| **Owner/status** | Người chịu trách nhiệm và tiến độ |
-| **Retest criteria** | Điều kiện cần chứng minh để đóng finding |
-| **Limitations** | Phần chưa kiểm tra, môi trường và giả định |
+| **ID and title** | Stable identifier, understandable description of the issue |
+| **Scope** | Service, environment, endpoint/host, version/build |
+| **Security requirement** | Security condition that should have been enforced |
+| **Description/root cause** | Which mechanism failed, which trust boundary was crossed |
+| **Preconditions** | Required actor, permissions, token, data, configuration |
+| **Observed behavior** | What the tester actually observed via authorized testing |
+| **Expected behavior** | Required behavior per policy/contract |
+| **Impact** | Confidentiality, integrity, availability, privacy, business impact |
+| **Evidence** | Redacted requests/responses, state assertions, logs, timestamps |
+| **Severity/priority** | Based on a justified methodology and context |
+| **Remediation** | Root-cause fix direction, not merely masking symptoms |
+| **Owner/status** | Responsible owner and progress |
+| **Retest criteria** | Conditions that must be proven to close the finding |
+| **Limitations** | Untested areas, environment caveats, and assumptions |
 
-### 13.2. Một câu kết luận yếu và một câu kết luận tốt
+### 13.2. A Weak Conclusion vs. a Good Conclusion
 
-**Yếu:** “Có lỗ hổng nguy hiểm; sửa phân quyền càng sớm càng tốt.”
+**Weak:** "Dangerous vulnerability found; fix authorization ASAP."
 
-**Tốt hơn:** “Trong bản staging `R`, tài khoản Teacher A của tenant A có thể tạo export job cho class B thuộc tenant B. API trả `403` nhưng queue và DB vẫn có job được tạo. Điều này vi phạm yêu cầu không tạo side effect trước khi xác minh object-level authorization. Cần di chuyển enforcement tới trước publish, kiểm tra lại worker và thêm negative test xác minh DB/queue/storage.”
+**Better:** "In staging build `R`, a Teacher A account in Tenant A can create an export job for Class B belonging to Tenant B. The API returns `403`, yet a job is still created in the queue and DB. This violates the requirement prohibiting side effects before verifying object-level authorization. Move enforcement prior to publishing, re-check worker validation, and add negative tests asserting DB/queue/storage state."
 
-Kết luận tốt có **đối tượng, môi trường, điều kiện, hành vi, impact và đường sửa/kiểm tra**, không cần tiết lộ dữ liệu học viên thật.
+A good conclusion specifies the **subject, environment, preconditions, behavior, impact, and fix/verification path**, without disclosing real student data.
 
-## 14. Đánh giá mức nghiêm trọng và mức ưu tiên
+## 14. Assessing Severity and Priority
 
-**Severity** của một điểm yếu và **priority** sửa trong một tổ chức không hoàn toàn giống nhau. Cần xem:
+The **severity** of a weakness and its remediation **priority** within an organization are not strictly identical. Consider:
 
-- **Impact:** dữ liệu gì, tính bí mật/toàn vẹn/sẵn sàng bị ảnh hưởng ra sao?
-- **Exploitability:** actor cần quyền nào, có đường thực thi rõ không, preconditions khó đến mức nào?
-- **Exposure:** Internet-facing, authenticated, internal, workload-only hay cần chain?
-- **Blast radius:** một record, một lớp, toàn tenant hay nhiều tenant?
-- **Compensating controls:** có thật, được kiểm chứng và có thể bypass không?
-- **Threat signals:** có bằng chứng khai thác, threat intelligence hoặc incident liên quan không?
-- **Business context:** kỳ thi, dữ liệu cá nhân, nghĩa vụ pháp lý/hợp đồng, thời gian tiếp xúc rủi ro.
-- **Uncertainty:** những điểm gì chưa được chứng minh?
+- **Impact:** what data is affected, and how are confidentiality/integrity/availability impacted?
+- **Exploitability:** what privileges does the actor need, is there a clear execution path, how hard are the preconditions?
+- **Exposure:** internet-facing, authenticated, internal, workload-only, or requires chaining?
+- **Blast radius:** single record, single class, entire tenant, or cross-tenant?
+- **Compensating controls:** are they real, verified, and bypassable?
+- **Threat signals:** is there evidence of exploitation, threat intelligence, or related incidents?
+- **Business context:** exam periods, personal data, legal/contractual obligations, duration of risk exposure.
+- **Uncertainty:** what remains unproven?
 
-### Sử dụng CVSS và những tín hiệu khác
+### Using CVSS and Other Signals
 
-CVSS có thể mô tả mức nghiêm trọng kỹ thuật khi áp dụng phù hợp cho vulnerability; cần ghi **phiên bản/vector và giả định**. EPSS hoặc danh mục CISA KEV có thể bổ sung tín hiệu với các CVE, nhưng chúng không thay thế risk assessment theo tài sản và không phải lỗ hổng nghiệp vụ nào cũng có CVE.
+CVSS can describe technical severity when appropriately applied to a vulnerability; record the **version/vector and assumptions**. EPSS or the CISA KEV catalog can supplement signals for CVEs, but they do not replace asset-based risk assessment, and not every business logic flaw has a CVE.
 
-**Không nên tính điểm bằng công thức tùy tiện rồi coi là xác suất chính xác.** Với một lỗ hổng nhiều tenant trong ứng dụng riêng, một bảng tiêu chí minh bạch có thể hữu ích hơn việc ép số liệu từ mô hình không phù hợp.
+**Do not calculate scores with arbitrary formulas and treat them as exact probabilities.** For a multi-tenant flaw in a custom application, a transparent criteria matrix may be more useful than forcing numbers from an ill-fitting model.
 
-### Mô hình ưu tiên minh họa
+### Illustrative Prioritization Model
 
-| Tình huống | Nhận định | Hướng hành động |
+| Scenario | Assessment | Action Direction |
 |---|---|---|
-| Learner xem được dữ liệu cá nhân của tenant khác | Confidentiality/privacy impact rõ, có thể cần tài khoản cơ bản | Ưu tiên cao, containment nếu cần và sửa nhanh |
-| Cấu hình debug chỉ xuất hiện ở test environment cô lập | Có risk nhưng scope và exposure hạn chế | Xác minh không có trên production, sửa policy để không tái xuất hiện |
-| Runtime có CVE nhưng package chỉ dùng trong build test | Không mặc nhiên ảnh hưởng runtime production | Quản trị risk CI/supply chain riêng, ghi evidence |
-| API admin thiếu rate limit nhưng chỉ có một số thao tác nhạy cảm | Cần phân tích abuse/authorization và khả năng ảnh hưởng | Đánh giá impact, test giới hạn an toàn, lập kế hoạch |
-| Phát hiện có dấu hiệu khai thác đang diễn ra | Có thể vượt phạm vi pentest thông thường | Chuyển incident response và escalation theo RoE |
+| Learner can view personal data of another tenant | Clear confidentiality/privacy impact; may only require a basic account | High priority; containment if needed and rapid fix |
+| Debug config appears only in an isolated test environment | Risk exists, but scope and exposure are limited | Verify absent in production; fix policy to prevent recurrence |
+| Runtime contains a CVE, but package is only used in test builds | Does not inherently affect production runtime | Manage CI/supply-chain risk separately; document evidence |
+| Admin API lacks rate limiting, only for a few sensitive actions | Requires abuse/authorization and impact analysis | Assess impact, test safe limits, schedule fix |
+| Evidence of active exploitation detected | Likely exceeds normal pentest scope | Hand off to incident response and escalate per RoE |
 
-Ưu tiên và SLA phụ thuộc chính sách tổ chức và thẩm quyền risk owner. Không nên tuyên bố mọi finding cùng nhãn đều có một thời hạn bắt buộc trên toàn bộ tổ chức.
+Priority and SLAs depend on organizational policy and risk owner authority. Do not declare that every finding with the same label shares one mandatory deadline across the entire organization.
 
-## 15. Sản phẩm đầu ra của một cuộc pentest
+## 15. Deliverables of a Penetration Test
 
-Một pentest hoàn thành về mặt kỹ thuật thường tạo nhiều sản phẩm, không chỉ danh sách CVE:
+A technically complete pentest typically produces multiple artifacts, not just a CVE list:
 
-1. **Statement of scope / Rules of Engagement:** tài sản, mục tiêu, quyền và điều kiện kiểm thử.
-2. **Methodology và test log:** nhóm kiểm tra, thời điểm, môi trường, phạm vi và ranh giới.
-3. **Executive summary:** mục tiêu, mức bảo đảm có thể đưa ra, findings quan trọng và rủi ro nghiệp vụ.
-4. **Technical findings:** reproduction trong phạm vi, root cause, evidence, severity và remediation.
-5. **Coverage/limitations:** những gì chưa test, môi trường khác biệt, giả định và constraints.
-6. **Evidence attachments:** logs/screenshots/test results đã giảm nhạy cảm, có quản lý truy cập.
-7. **Remediation plan:** owner, action, priority, thời hạn, biện pháp tạm.
-8. **Retest report:** kết quả xác minh khắc phục, những findings còn mở và residual risk.
-9. **Assurance mapping:** risk → control → test → evidence → decision, gắn với bản release.
+1. **Statement of scope / Rules of Engagement:** assets, objectives, authorization, and testing conditions.
+2. **Methodology and test log:** testing team, timestamps, environment, scope, and boundaries.
+3. **Executive summary:** objectives, achievable assurance level, key findings, and business risks.
+4. **Technical findings:** in-scope reproduction, root cause, evidence, severity, and remediation.
+5. **Coverage/limitations:** untested items, environment differences, assumptions, and constraints.
+6. **Evidence attachments:** redacted logs/screenshots/test results with access controls.
+7. **Remediation plan:** owner, action, priority, deadline, interim mitigations.
+8. **Retest report:** remediation verification results, open findings, and residual risk.
+9. **Assurance mapping:** risk → control → test → evidence → decision, tied to a release.
 
-Một báo cáo có 0 findings vẫn phải có **scope, phương pháp và limitations**. Nó không được dùng làm lời hứa rằng hệ thống không có lỗ hổng.
+Even a report with 0 findings must still include **scope, methodology, and limitations**. It must never be used as a promise that the system has no vulnerabilities.
 
-## 16. Ví dụ xuyên suốt: pentest API xuất bảng điểm đa tenant
+## 16. End-to-End Example: Pentesting a Multi-Tenant Grade-Report Export API
 
-### 16.1. Kiến trúc giả định
+### 16.1. Hypothetical Architecture
 
-Một nền tảng học tập Java/Spring Boot phục vụ các trường khác nhau trên cùng hạ tầng. Có các thành phần:
+A Java/Spring Boot learning platform serves multiple schools on shared infrastructure. Components include:
 
-- **Gateway:** định tuyến HTTPS, kiểm soát token và một số giới hạn request.
-- **Identity service:** xác thực, cấp JWT và quản lý quyền.
-- **Result service:** đọc và cập nhật điểm thi.
-- **Report service:** nhận yêu cầu xuất bảng điểm.
-- **Queue/worker:** xử lý export bất đồng bộ.
-- **PostgreSQL:** lưu dữ liệu học viên, lớp, tenant và job.
-- **Object storage:** lưu file xuất với chính sách ACL/TTL.
+- **Gateway:** routes HTTPS, enforces tokens, and applies certain request limits.
+- **Identity service:** authenticates users, issues JWTs, and manages permissions.
+- **Result service:** reads and updates exam grades.
+- **Report service:** receives grade-report export requests.
+- **Queue/worker:** processes exports asynchronously.
+- **PostgreSQL:** stores student, class, tenant, and job data.
+- **Object storage:** stores exported files with ACL/TTL policies.
 
-Hệ thống phân biệt `learner`, `teacher` và `tenant_admin`. Tester được cấp các tài khoản **giả** thuộc tenant A/B và được phép kiểm tra một môi trường staging có dữ liệu mô phỏng.
+The system distinguishes `learner`, `teacher`, and `tenant_admin`. The tester receives **synthetic** accounts belonging to Tenants A/B and is authorized to test a staging environment populated with simulated data.
 
 ```mermaid
 flowchart LR
@@ -490,40 +490,40 @@ flowchart LR
     W --> AUD
 ```
 
-**Security objective:** người dùng chỉ được tạo/tải báo cáo thuộc lớp và tenant nằm trong phạm vi quyền được cấp. Từ chối một request không được phép phải ngăn **mọi side effect trái quyền**, kể cả queue message hoặc file tạo sau đó.
+**Security objective:** users may only create/download reports for classes and tenants within their granted permissions. Rejecting an unauthorized request must prevent **all unauthorized side effects**, including downstream queue messages or generated files.
 
-### 16.2. Tập dữ liệu kiểm thử
+### 16.2. Test Dataset
 
-| Fixture | Tenant | Quyền/quan hệ |
+| Fixture | Tenant | Permissions / Relationships |
 |---|---|---|
-| `teacher-A` | A | Được phân công lớp `class-A1`, không được phân công `class-A2` |
-| `teacher-B` | B | Được phân công lớp `class-B1` |
-| `learner-A` | A | Chỉ được xem kết quả của chính mình |
-| `tenant-admin-A` | A | Có quyền quản trị trong tenant A theo policy |
-| `result-A1` | A | Thuộc học viên/lớp A |
-| `result-B1` | B | Thuộc học viên/lớp B |
-| `export-job-A1` | A | Job hợp lệ của Teacher A |
+| `teacher-A` | A | Assigned to `class-A1`, not assigned to `class-A2` |
+| `teacher-B` | B | Assigned to `class-B1` |
+| `learner-A` | A | May only view their own results |
+| `tenant-admin-A` | A | Holds administrative privileges within Tenant A per policy |
+| `result-A1` | A | Belongs to student/class A |
+| `result-B1` | B | Belongs to student/class B |
+| `export-job-A1` | A | Valid job belonging to Teacher A |
 
-Mỗi ID, token và dữ liệu đều do test fixture tạo, **không lấy từ hệ thống của người dùng thật**.
+Every ID, token, and record is generated from test fixtures, **never pulled from real user systems**.
 
-### 16.3. Ma trận thử nghiệm dựa trên quyền
+### 16.3. Permission-Based Test Matrix
 
-| Test ID | Chủ thể và hành động | Kết quả kỳ vọng |
+| Test ID | Subject and Action | Expected Outcome |
 |---|---|---|
-| PT-01 | Teacher A yêu cầu export `class-A1` | Chấp nhận job theo contract, audit đầy đủ |
-| PT-02 | Teacher A yêu cầu export `class-B1` | Từ chối, không job/message/file trái quyền |
-| PT-03 | Teacher A yêu cầu export `class-A2` chưa được phân công | Từ chối theo policy |
-| PT-04 | Learner A gọi chức năng export của teacher | Từ chối ở function-level authorization |
-| PT-05 | Teacher A gửi `tenantId=B` trong request body | Server không tin tenant do client khai báo |
-| PT-06 | Token hết hạn/sai audience/sai chữ ký | Từ chối tại authentication boundary |
-| PT-07 | Teacher A yêu cầu download file tenant B | Không tiết lộ file hoặc metadata ngoài quyền |
-| PT-08 | Quyền Teacher A bị thu hồi sau khi tạo job | Job và download xử lý theo revocation policy |
-| PT-09 | Client retry yêu cầu export sau timeout | Không tạo nhiều side effects trái idempotency contract |
-| PT-10 | Storage upload thất bại | Không báo completed sai; cleanup/reconciliation theo policy |
+| PT-01 | Teacher A requests export for `class-A1` | Job accepted per contract, fully audited |
+| PT-02 | Teacher A requests export for `class-B1` | Rejected; no unauthorized job/message/file |
+| PT-03 | Teacher A requests export for unassigned `class-A2` | Rejected per policy |
+| PT-04 | Learner A calls teacher export function | Rejected at function-level authorization |
+| PT-05 | Teacher A sends `tenantId=B` in request body | Server does not trust client-declared tenant |
+| PT-06 | Expired token / wrong audience / invalid signature | Rejected at authentication boundary |
+| PT-07 | Teacher A requests download of Tenant B file | Does not disclose unauthorized file or metadata |
+| PT-08 | Teacher A's permissions are revoked after job creation | Job and download handled per revocation policy |
+| PT-09 | Client retries export request after timeout | Does not create duplicate side effects violating idempotency contract |
+| PT-10 | Storage upload fails | Does not falsely report completed; cleanup/reconciliation per policy |
 
-Tập test này cho thấy một pentest không cần chọn payload phá hoại: **thay đổi identity, ownership, trạng thái và luồng gọi** đã có thể kiểm chứng các ranh giới bảo mật quan trọng.
+This test suite shows a pentest does not need destructive payloads: **varying identity, ownership, state, and call paths** can already verify critical security boundaries.
 
-### 16.4. Request minh họa
+### 16.4. Illustrative Request
 
 ```http
 POST /api/reports/export HTTP/1.1
@@ -536,11 +536,11 @@ Content-Type: application/json
 }
 ```
 
-Request trên chỉ mang tính minh họa đối với **môi trường giả định được cho phép**. Kết quả hợp lệ phụ thuộc API contract của dự án. Có nơi trả `403`, nơi khác chọn `404` để tránh lộ sự tồn tại tài nguyên.
+The request above is illustrative for an **authorized hypothetical environment**. The valid outcome depends on the project's API contract. Some return `403`, while others choose `404` to avoid leaking resource existence.
 
-### 16.5. Vì sao chỉ đọc response là không đủ?
+### 16.5. Why Reading the Response Alone Is Insufficient
 
-Giả sử quan sát:
+Suppose the following is observed:
 
 ```text
 Observed HTTP response:
@@ -553,39 +553,39 @@ Observed internal state:
   object_storage: no file yet
 ```
 
-Mặc dù response đúng về mã trạng thái, việc tạo job đã vượt qua security invariant. Nếu worker tiếp tục xử lý, có thể dẫn tới lộ dữ liệu. Tester chỉ cần **chứng minh job giả đã được tạo trong môi trường kiểm thử** và dừng/đối soát theo RoE, không cần lấy bảng điểm thật.
+Even though the HTTP status code is right, job creation violated the security invariant. If the worker continues processing, data exposure could occur. The tester only needs to **prove the synthetic job was created in the test environment** and stop/reconcile per the RoE—there is no need to retrieve real grade reports.
 
-### 16.6. Phân tích root cause
+### 16.6. Root-Cause Analysis
 
-Một chuỗi xử lý có thể mắc lỗi:
+A processing flow might be flawed as follows:
 
 ```text
-1. API đọc classId từ request.
-2. API tạo job và publish vào queue.
-3. API gọi authorization service.
-4. Nếu không có quyền, API trả 403.
-5. Worker nhận message có job đã được ghi.
+1. API reads classId from request.
+2. API creates job and publishes to queue.
+3. API calls authorization service.
+4. If unauthorized, API returns 403.
+5. Worker receives message for the already-recorded job.
 ```
 
-Root cause không đơn thuần là “HTTP trả sai” mà là **thứ tự enforcement và side effects không an toàn**. Giải pháp cần xét lại transaction boundary, object-level authorization và xác minh ở worker.
+The root cause is not simply "wrong HTTP status," but **unsafe ordering of enforcement and side effects**. Remediation must re-examine transaction boundaries, object-level authorization, and worker-side verification.
 
-### 16.7. Kế hoạch sửa
+### 16.7. Remediation Plan
 
-1. Xác định identity/tenant từ nguồn tin cậy phía server.
-2. Kiểm tra quyền trên `classId` trước mọi thao tác tạo job hoặc ghi dữ liệu.
-3. Kiểm tra lại nguồn và trạng thái quyền trong worker theo chính sách.
-4. Sử dụng idempotency hoặc cơ chế đảm bảo tính nhất quán khi retry.
-5. Đảm bảo quyền tải file, TTL, ACL và cleanup khi partial failure.
-6. Bổ sung negative integration tests kiểm tra response **và** DB/queue/storage.
-7. Đánh giá những job/file trước đó có thể đã được tạo sai, nếu phạm vi thực tế yêu cầu điều tra.
+1. Determine identity/tenant from a trusted server-side source.
+2. Check permissions on `classId` before any job creation or data write.
+3. Re-verify origin and permission state inside the worker per policy.
+4. Use idempotency or consistency mechanisms for retries.
+5. Enforce download authorization, TTL, ACLs, and cleanup on partial failures.
+6. Add negative integration tests checking both the response **and** DB/queue/storage.
+7. Assess previously created erroneous jobs/files if the real scope requires investigation.
 
-**Sửa một controller chưa chắc giải quyết mọi đường bypass.** Nếu admin API, queue consumer hoặc batch export dùng đường service khác, remediation cần bao phủ các nơi cùng áp dụng business rule.
+**Fixing a single controller does not necessarily close every bypass path.** If an admin API, queue consumer, or batch export uses a different service path, remediation must cover all places applying the business rule.
 
-## 17. Ví dụ kiểm chứng bằng Spring Boot và JUnit
+## 17. Verification Example with Spring Boot and JUnit
 
-Mục tiêu ở đây là **minh họa cách chuyển finding thành security regression test**, không phải hướng dẫn tấn công. Các tên service, helper và fixture hoàn toàn giả định.
+The goal here is to **illustrate turning a finding into a security regression test**, not an attack guide. Service, helper, and fixture names are entirely fictitious.
 
-### 17.1. Positive test để xác nhận test harness
+### 17.1. Positive Test to Confirm the Test Harness
 
 ```java
 @SpringBootTest
@@ -614,9 +614,9 @@ class ExportAuthorizationIT {
 }
 ```
 
-Nếu một test chỉ xác nhận trường hợp bị từ chối nhưng không xác nhận rằng người có quyền vẫn thực hiện được, có thể tồn tại lỗi policy **deny-all** làm test negative pass giả. Vì vậy cần có positive tests tương ứng và dữ liệu fixture xác định đúng ownership.
+If a test suite only checks denied cases without verifying that authorized users can still succeed, a **deny-all** policy bug could cause negative tests to falsely pass. Therefore, corresponding positive tests and fixtures with well-defined ownership are required.
 
-### 17.2. Negative test với tenant khác
+### 17.2. Negative Test with Another Tenant
 
 ```java
 @Test
@@ -640,27 +640,27 @@ void teacherCannotExportForeignTenantClass() throws Exception {
 }
 ```
 
-Các helper `ExportFixtures` và `TestTokenIssuer` trong ví dụ không phải API có sẵn của Spring; chúng đại diện cho bộ test fixture do dự án xây dựng. Trong bài test thực tế:
+Helpers `ExportFixtures` and `TestTokenIssuer` in this example are not built-in Spring APIs; they represent project-built test fixtures. In actual testing:
 
-- Cần xác nhận dữ liệu/queue/storage đã reset trước test.
-- Nếu có xử lý async, phải đợi trạng thái theo cơ chế ổn định và timeout xác định.
-- Không mock chính policy cần kiểm chứng rồi coi kết quả là bằng chứng endpoint thật.
-- Các tests qua `MockMvc` có thể không đi qua gateway, ingress hoặc network policy; ghi rõ giới hạn.
-- Một số helpers security test giả lập principal, **không xác minh chữ ký JWT thực**. Nếu claim liên quan JWT validation, cần integration test qua verifier được cấu hình thật.
+- Ensure DB/queue/storage are reset before the test.
+- If async processing runs, wait for state using a stable mechanism with a defined timeout.
+- Do not mock the very policy under test and treat the result as real endpoint evidence.
+- `MockMvc` tests may bypass gateways, ingress, or network policies; document this limitation.
+- Some security test helpers mock principals and **do not verify real JWT signatures**. If claims involve JWT validation, integration tests through a genuinely configured verifier are required.
 
-### 17.3. Từ pentest finding thành test lâu dài
+### 17.3. From Pentest Finding to Long-Term Test
 
-Một tester có thể phát hiện BOLA bằng cách quan sát thủ công. Sau khắc phục, engineering nên đưa **security invariant** tương ứng vào regression suite, giúp phát hiện lỗi quay trở lại ở lần release sau. Test phải gắn với finding ID, requirement và build mà nó đã chạy.
+A tester may uncover BOLA through manual observation. After remediation, engineering should add the corresponding **security invariant** to the regression suite to catch regressions in future releases. Tests should link to the finding ID, requirement, and build on which they ran.
 
-Không nên chỉ “đóng finding” trong công cụ pentest rồi mất dấu vết. Mục tiêu là **giảm xác suất tái diễn bằng controls và kiểm thử liên tục**.
+Do not merely "close the finding" in a pentest tracker and lose traceability. The goal is to **reduce recurrence probability via controls and continuous testing**.
 
-## 18. Hồ sơ Rules of Engagement minh họa
+## 18. Illustrative Rules of Engagement Record
 
-Mẫu YAML sau giúp thấy RoE cần cụ thể ở cấp kỹ thuật và vận hành. Đây **không phải văn bản pháp lý hoặc giấy ủy quyền thực**, chỉ là ví dụ học tập.
+The YAML sample below demonstrates how specific an RoE needs to be at technical and operational levels. This is **not a legal document or real authorization**, solely an educational example.
 
 ```yaml
 engagement_id: "PT-DEMO-2026-01"
-objective: "Kiểm chứng cô lập tenant và quyền export bảng điểm"
+objective: "Verify tenant isolation and grade-report export authorization"
 authorization:
   sponsor: "authorized-system-owner"
   approval_reference: "<valid-written-authorization>"
@@ -704,13 +704,13 @@ deliverables:
   - "Retest results"
 ```
 
-Trong một dự án thật, cần thỏa thuận cách giới hạn số request, ứng xử với các hệ thống phụ thuộc và dừng khẩn. Không dùng placeholder trên làm bằng chứng đã có sự cho phép.
+In a real project, agree on request rate limits, handling of dependent systems, and emergency stops. Never use the placeholders above as proof of authorization.
 
-## 19. Hồ sơ finding pentest minh họa
+## 19. Illustrative Pentest Finding Record
 
 ```yaml
 finding_id: "PT-F-001"
-title: "Tạo export job cho lớp ngoài tenant trước khi kiểm tra quyền"
+title: "Export job created for foreign-tenant class before authorization check"
 engagement_id: "PT-DEMO-2026-01"
 scope:
   service: "report-service"
@@ -721,8 +721,8 @@ scope:
 security_requirement: "REQ-EXPORT-TENANT-01"
 category: "Broken Object Level Authorization"
 preconditions:
-  - "Có tài khoản teacher hợp lệ trong tenant A"
-  - "Biết classId giả định thuộc tenant B trong fixture"
+  - "Valid teacher account in tenant A"
+  - "Knowledge of synthetic classId belonging to tenant B in fixture"
 expected:
   decision: "DENY"
   no_job_created: true
@@ -732,322 +732,322 @@ observed:
   unauthorized_job_created: true
   message_published: true
 impact:
-  confidentiality: "Nguy cơ xuất dữ liệu kết quả ngoài tenant"
-  integrity: "Job trái quyền được tạo trong hệ thống"
+  confidentiality: "Risk of exporting result data outside tenant"
+  integrity: "Unauthorized job created in system"
 severity:
   proposed: "HIGH"
-  rationale: "Dữ liệu nhạy cảm và control bị vượt qua; cần xác nhận theo risk policy"
+  rationale: "Sensitive data and control bypassed; requires confirmation per risk policy"
 evidence:
   - "redacted-http-response://<test-evidence-id>"
   - "isolated-job-state://<assertion-id>"
   - "queue-event://<test-run-id>"
-root_cause: "Publish job trước khi enforce object authorization"
+root_cause: "Job published before enforcing object authorization"
 recommendations:
-  - "Kiểm tra quyền theo identity/tenant/object trước side effects"
-  - "Bảo vệ worker, queue và quyền download"
-  - "Thêm negative regression tests"
+  - "Check authorization by identity/tenant/object prior to side effects"
+  - "Protect worker, queue, and download permissions"
+  - "Add negative regression tests"
 owner: "report-service-owner"
 status: "CONFIRMED_IN_TEST_ENVIRONMENT"
 retest_criteria:
-  - "Request cross-tenant bị từ chối theo policy"
-  - "Không tạo job/message/file ngoài quyền"
-  - "Các đường API, worker và download cùng enforcement"
+  - "Cross-tenant requests rejected per policy"
+  - "No unauthorized job/message/file created"
+  - "API, worker, and download paths share enforcement"
 limitations:
-  - "Chưa kiểm tra production runtime"
-  - "Chỉ dùng dữ liệu giả trong môi trường test"
+  - "Production runtime not tested"
+  - "Only synthetic data used in test environment"
 ```
 
-Một finding có giá trị khi người khác có thể liên hệ chính xác **hành vi, bằng chứng, root cause và tiêu chí sửa**. Không nên lưu token thật, khóa, hồ sơ học viên hoặc toàn bộ response nhạy cảm trong báo cáo.
+A finding is valuable when others can accurately link **behavior, evidence, root cause, and fix criteria**. Do not store live tokens, keys, student records, or full sensitive responses in reports.
 
-## 20. Sửa lỗi, mitigation và retest
+## 20. Remediation, Mitigation, and Retest
 
-### 20.1. Phân biệt các trạng thái
+### 20.1. Distinguishing Statuses
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| **NEW/CANDIDATE** | Có dấu hiệu cần xác minh |
-| **CONFIRMED** | Có bằng chứng vi phạm security property |
-| **FIX_PLANNED** | Đã chọn biện pháp sửa nhưng chưa triển khai |
-| **FIX_IMPLEMENTED** | Source/config đã sửa, chưa chứng minh runtime/release đích |
-| **MITIGATED** | Control tạm giảm exposure/impact nhưng nguyên nhân có thể còn |
-| **RETEST_PENDING** | Đang chờ kiểm chứng trên build/môi trường phù hợp |
-| **FIXED_VERIFIED** | Bằng chứng retest đáp ứng điều kiện trong phạm vi |
-| **RISK_ACCEPTED** | Residual risk được chấp nhận có điều kiện đúng thẩm quyền |
-| **CLOSED_WITH_LIMITATIONS** | Đã kết thúc xử lý theo scope, còn giới hạn phải ghi |
+| **NEW/CANDIDATE** | Signal exists requiring verification |
+| **CONFIRMED** | Evidence proves a security property violation |
+| **FIX_PLANNED** | Remediation selected but not yet implemented |
+| **FIX_IMPLEMENTED** | Source/config modified, target runtime/release not yet verified |
+| **MITIGATED** | Temporary control reduces exposure/impact, though root cause may remain |
+| **RETEST_PENDING** | Awaiting verification on appropriate build/environment |
+| **FIXED_VERIFIED** | Retest evidence meets criteria within scope |
+| **RISK_ACCEPTED** | Residual risk conditionally accepted by proper authority |
+| **CLOSED_WITH_LIMITATIONS** | Processing concluded within scope, with documented limitations |
 
-Không có quy ước tên trạng thái chung bắt buộc; quan trọng là **không đánh đồng merged PR với fixed verified**.
+There is no single mandatory naming convention; what matters is **never equating a merged PR with fixed verified**.
 
-### 20.2. Retest nên kiểm tra những gì?
+### 20.2. What Should a Retest Verify?
 
-1. **Reproduce trước đó:** điều kiện gây finding còn tồn tại không?
-2. **Root cause:** code/config được sửa đúng chỗ, không chỉ thay response.
-3. **Same scenario:** case ban đầu phải bị chặn hoặc cho phép theo policy mới.
-4. **Adjacent scenarios:** những entry points hoặc roles khác dùng cùng logic có được kiểm tra?
-5. **Side effects:** database, queue, cache, file, audit và trạng thái bất đồng bộ.
-6. **Functional regression:** chủ thể hợp lệ vẫn thực hiện được hành động.
-7. **Artifact linkage:** test chạy trên build, image digest và môi trường liên quan.
-8. **Residual risk:** nếu chỉ mitigation, điều kiện nào vẫn chưa giải quyết?
+1. **Prior reproduction:** do the conditions causing the finding still exist?
+2. **Root cause:** was code/config fixed at the right layer, rather than just changing the response?
+3. **Same scenario:** the original case must now be blocked or handled per updated policy.
+4. **Adjacent scenarios:** were other entry points or roles sharing the logic tested?
+5. **Side effects:** database, queue, cache, files, audit logs, and asynchronous states.
+6. **Functional regression:** legitimate actors can still perform the action.
+7. **Artifact linkage:** test ran against the relevant build, image digest, and environment.
+8. **Residual risk:** if only mitigated, what condition remains unresolved?
 
-### 20.3. Rollback có thể tái đưa lỗ hổng
+### 20.3. Rollbacks Can Reintroduce Vulnerabilities
 
-Một bản vá được triển khai nhưng gây lỗi nghiệp vụ có thể bị rollback về image cũ. Khi đó finding có thể **tái xuất hiện** dù trước đó đã retest pass. Vì vậy cần versioned evidence, release inventory, kiểm soát rollback và trigger mở lại finding khi artifact dễ tổn thương được đưa trở lại.
+A deployed patch causing a business bug may be rolled back to an older image. In that case, a finding can **reappear** even after passing a prior retest. Therefore, versioned evidence, release inventories, rollback controls, and triggers to reopen findings when vulnerable artifacts return are essential.
 
-### 20.4. Khi chưa thể sửa ngay
+### 20.4. When Immediate Remediation Is Not Possible
 
-Một exception có thể nêu:
+An exception may document:
 
-- Đối tượng/tài sản và đường tấn công còn rủi ro.
-- Biện pháp giới hạn quyền, exposure hoặc tắt tính năng.
-- Phương pháp kiểm chứng compensating controls.
-- Risk owner, approver đúng thẩm quyền, thời hạn và điều kiện review lại.
-- Kế hoạch sửa gốc và giám sát trong thời gian chờ.
+- Remaining vulnerable objects/assets and attack paths.
+- Measures limiting permissions, exposure, or disabling the feature.
+- Methods to verify compensating controls.
+- Risk owner, authorized approver, expiration date, and review conditions.
+- Root-cause fix plan and interim monitoring.
 
-**“Risk accepted” không có nghĩa “hệ thống an toàn”**, cũng không thay thế evidence về hiệu lực controls bù đắp.
+**"Risk accepted" does not mean "the system is secure,"** nor does it replace evidence of compensating control effectiveness.
 
-## 21. Ánh xạ pentest với assurance case
+## 21. Mapping Pentests to an Assurance Case
 
-**Assurance case** trình bày một chuỗi **claim – argument – evidence** để giải thích vì sao hệ thống được tin là đáp ứng một mục tiêu bảo mật nhất định.
+An **assurance case** presents a **claim – argument – evidence** chain explaining why a system is believed to satisfy a specific security objective.
 
-### 21.1. Claim không nên quá rộng
+### 21.1. Claims Should Not Be Overly Broad
 
-**Quá rộng:** “Nền tảng không thể bị xâm nhập.”
+**Too broad:** "The platform cannot be breached."
 
-**Có thể kiểm chứng:** “Trong release R, các đường đọc, sửa, xuất và tải kết quả thi thuộc scope kiểm thử không cho tài khoản tenant A truy cập dữ liệu tenant B trái policy.”
+**Verifiable:** "In release R, the in-scope paths for reading, updating, exporting, and downloading exam results do not allow Tenant A accounts to access Tenant B data against policy."
 
-Claim thứ hai xác định **scope, điều kiện và hành vi**, có thể gắn với test matrix, results và coverage gaps.
+The second claim defines **scope, conditions, and behavior**, which can be tied to test matrices, results, and coverage gaps.
 
-### 21.2. Assurance case dạng cây
+### 21.2. Tree-Structured Assurance Case
 
 ```text
-GOAL: Các API kết quả thi được phân quyền theo tenant trong release R
+GOAL: Exam result APIs enforce tenant-scoped authorization in release R
  |
- +-- CLAIM A: Identity/authentication được xác minh ở boundary phù hợp
+ +-- CLAIM A: Identity/authentication is verified at appropriate boundaries
  |     +-- EVIDENCE: Token validity/issuer/audience tests
  |
- +-- CLAIM B: Object-level authorization được enforce cho read/update
+ +-- CLAIM B: Object-level authorization is enforced for read/update
  |     +-- EVIDENCE: Role x tenant x object negative tests
  |
- +-- CLAIM C: Export/download không có side effects trái quyền
+ +-- CLAIM C: Export/download produces no unauthorized side effects
  |     +-- EVIDENCE: HTTP + DB + queue + storage assertions
  |
- +-- CLAIM D: Các API versions và đường worker được đánh giá
+ +-- CLAIM D: API versions and worker paths were evaluated
  |     +-- EVIDENCE: API inventory, scope matrix, worker tests
  |
- +-- CLAIM E: Findings đã được quản trị và kiểm chứng lại
+ +-- CLAIM E: Findings were managed and re-verified
        +-- EVIDENCE: Report, fix commits, retest, risk decisions
 
  ASSUMPTIONS:
-   - Cấu hình staging đại diện cho controls trong scope release
-   - Test identities/fixtures phản ánh chính sách tenant
+   - Staging configuration represents controls within release scope
+   - Test identities/fixtures reflect tenant policies
 
  LIMITATIONS:
-   - Không thực hiện kiểm thử phá hoại trên production
-   - Dịch vụ bên thứ ba không thuộc phạm vi
+   - No destructive testing performed on production
+   - Third-party services were out of scope
 ```
 
-**Pentest evidence là một phần của assurance case, không tự tạo ra kết luận bảo đảm tuyệt đối.** Nếu một giả định hoặc phần chưa kiểm quan trọng, cần làm test bổ sung hoặc thu hẹp claim.
+**Pentest evidence is one part of an assurance case; it does not establish absolute assurance on its own.** If an assumption or untested gap is material, run additional tests or narrow the claim.
 
-### 21.3. Ma trận risk → control → test → evidence
+### 21.3. Risk → Control → Test → Evidence Matrix
 
-| Risk ID | Security control | Pentest scenario | Evidence | Quyết định |
+| Risk ID | Security Control | Pentest Scenario | Evidence | Decision |
 |---|---|---|---|---|
-| R-01: truy cập kết quả tenant khác | Object-level authz theo tenant | User A đọc result B | Negative response + dữ liệu không lộ | Pass/finding |
-| R-02: export trái quyền | Authz trước side effects, worker validation | Teacher A export class B | Job/queue/storage assertions | Pass/finding |
-| R-03: token không hợp lệ | Token verifier, issuer/audience/expiry | Token test sai | HTTP + auth filter evidence | Pass/finding |
-| R-04: file export lộ | ACL, short-lived download, authz | Link hết hạn/caller sai tenant | Download tests, access logs | Pass/finding |
-| R-05: retry tạo job trùng | Idempotency + transaction design | Gửi lại cùng request test | Job count/state transition | Pass/finding |
-| R-06: service phụ thuộc timeout | Fail-safe auth policy | Inject timeout được phép | Deny/no side effects | Pass/finding |
+| R-01: cross-tenant result access | Tenant-scoped object-level authz | User A reads result B | Negative response + no data leaked | Pass/finding |
+| R-02: unauthorized export | Authz before side effects, worker validation | Teacher A exports class B | Job/queue/storage assertions | Pass/finding |
+| R-03: invalid token | Token verifier, issuer/audience/expiry | Invalid test token | HTTP + auth filter evidence | Pass/finding |
+| R-04: export file exposure | ACL, short-lived download, authz | Expired link / wrong-tenant caller | Download tests, access logs | Pass/finding |
+| R-05: retries create duplicate jobs | Idempotency + transaction design | Resend identical test request | Job count/state transition | Pass/finding |
+| R-06: dependent service timeout | Fail-safe auth policy | Authorized timeout injection | Deny/no side effects | Pass/finding |
 
-Các tiêu chí phải được định nghĩa trước khi chạy test để tránh việc sửa expected behavior sau khi nhìn thấy kết quả.
+Criteria must be defined before running tests to prevent adjusting expected behavior after seeing the outcome.
 
-## 22. Đánh giá coverage và giới hạn của pentest
+## 22. Assessing Pentest Coverage and Limitations
 
-### 22.1. Coverage có nhiều chiều
+### 22.1. Coverage Has Multiple Dimensions
 
-| Chiều kiểm tra | Câu hỏi |
+| Testing Dimension | Questions |
 |---|---|
-| **Assets** | Có những service, host, cloud resources hoặc dữ liệu nào thuộc scope? |
-| **Endpoints/methods** | Bao nhiêu paths, API versions, RPCs và actions đã kiểm tra? |
+| **Assets** | Which services, hosts, cloud resources, or data are in scope? |
+| **Endpoints/methods** | How many paths, API versions, RPCs, and actions were tested? |
 | **Identity** | Anonymous, learner, teacher, tenant admin, service account? |
-| **Object ownership** | Same user, same tenant khác user, cross tenant, unassigned class? |
+| **Object ownership** | Same user, same tenant different user, cross-tenant, unassigned class? |
 | **Workflow state** | Draft, submitted, approved, expired, revoked, cancelled? |
 | **Protocol** | REST, GraphQL, gRPC, WebSocket, webhook, queue? |
 | **Trust boundaries** | Gateway, service, worker, storage, external API? |
-| **Error/failure modes** | Timeout, retry, invalid input, unavailable policy engine? |
-| **Security controls** | Authn/authz, input validation, rate limit, logging, isolation? |
+| **Error/failure modes** | Timeouts, retries, invalid inputs, unavailable policy engine? |
+| **Security controls** | Authn/authz, input validation, rate limits, logging, isolation? |
 | **Environments** | Staging, pre-production, production differences? |
-| **Temporal scope** | Một điểm thời gian, trước/sau thay đổi release, role revocation? |
+| **Temporal scope** | Point in time, pre/post release change, role revocation? |
 
-### 22.2. Những giới hạn thường gặp
+### 22.2. Common Limitations
 
-- Thời lượng pentest có hạn, không thể thử tất cả trạng thái.
-- Tester chỉ có tài khoản hoặc dữ liệu giới hạn.
-- API documentation có thể thiếu endpoint.
-- Production khác staging về network, IAM, cache, dữ liệu và feature flags.
-- Scanner/công cụ có false positives và false negatives.
-- Có thể không được phép thử DoS, social engineering, physical access hoặc cloud services ngoài scope.
-- Các thay đổi source/config sau ngày kiểm thử có thể làm mất hiệu lực kết luận.
-- Dịch vụ do bên thứ ba quản lý có thể có ranh giới kiểm thử khác.
+- Pentest duration is finite; not every state can be tested.
+- Testers have limited accounts or data fixtures.
+- API documentation may omit endpoints.
+- Production differs from staging in networking, IAM, caching, data, and feature flags.
+- Scanners/tools exhibit false positives and false negatives.
+- DoS, social engineering, physical access, or out-of-scope cloud services may be prohibited.
+- Source/config changes after the test date can invalidate conclusions.
+- Third-party managed services may have different testing boundaries.
 
-**“Không tìm được đường khai thác” khác “không tồn tại đường khai thác”.** Khi báo cáo, nên dùng câu như “Không quan sát thấy vi phạm trong các test cases đã thực hiện” thay vì “Hệ thống an toàn tuyệt đối”.
+**"No exploit path found" is not "no exploit path exists."** When reporting, use phrasing such as "No violations were observed in the executed test cases" instead of "The system is completely secure."
 
-### 22.3. Cách sử dụng kết quả “không có findings”
+### 22.3. Using "No Findings" Results
 
-Đội ngũ vẫn có thể học được:
+The team can still learn:
 
-1. Những objectives nào được kiểm chứng và đạt.
-2. Những controls nào có evidence đủ mạnh.
-3. Những đường/actor/điều kiện nào chưa được thử.
-4. Những test cases nào đáng tự động hóa.
-5. Những thiết kế cần review độc lập hoặc cần bổ sung telemetry.
+1. Which objectives were verified and met.
+2. Which controls have strong supporting evidence.
+3. Which paths/actors/conditions were left untested.
+4. Which test cases are worth automating.
+5. Which designs require independent review or added telemetry.
 
-Một báo cáo “no findings” có giá trị khi methodology, scope và limitations minh bạch.
+A "no findings" report has value when methodology, scope, and limitations are transparent.
 
-## 23. Pentest trong SDLC: trước, trong và sau phát hành
+## 23. Pentesting in the SDLC: Before, During, and After Release
 
-Pentest thường là một **đợt đánh giá theo phạm vi**, nhưng assurance cần diễn ra liên tục. Có thể kết hợp pentest với các điểm kiểm chứng trong SDLC.
+A pentest is typically a **scoped point-in-time assessment**, whereas assurance must be continuous. Pentesting can be integrated with SDLC verification checkpoints.
 
-| Giai đoạn | Hoạt động | Bằng chứng |
+| Phase | Activity | Evidence |
 |---|---|---|
-| **Threat modeling / design** | Xác định mục tiêu, assets, attack paths và requirements | DFD, risk register, security design decisions |
-| **Phát triển** | Code review, SAST, API negative tests, unit/integration tests | PR, test reports, review records |
-| **Pre-release** | Pentest có phạm vi, xác minh các trust boundaries quan trọng | RoE, report, findings, coverage |
-| **Release gate** | Kiểm tra findings đã xử lý và risk decisions được phê duyệt | Retest, approval, exception records |
-| **Deployment** | Đối chiếu artifact digest và security configuration thực tế | Deployment inventory, smoke tests |
-| **Vận hành** | Monitoring, vulnerability management, threat intelligence | Alerts, patch/incident records |
-| **Change-driven review** | Pentest hoặc targeted retest khi thay đổi risk đáng kể | Change record, delta test results |
+| **Threat modeling / design** | Identify objectives, assets, attack paths, and requirements | DFD, risk register, security design decisions |
+| **Development** | Code review, SAST, API negative tests, unit/integration tests | PRs, test reports, review records |
+| **Pre-release** | Scoped pentest verifying critical trust boundaries | RoE, report, findings, coverage |
+| **Release gate** | Verify resolved findings and approved risk decisions | Retests, approvals, exception records |
+| **Deployment** | Reconcile artifact digest and actual security configuration | Deployment inventory, smoke tests |
+| **Operations** | Monitoring, vulnerability management, threat intelligence | Alerts, patch/incident records |
+| **Change-driven review** | Pentest or targeted retest upon significant risk changes | Change records, delta test results |
 
-### Khi nào nên lên kế hoạch pentest?
+### When Should a Pentest Be Scheduled?
 
-- Trước release lớn hoặc lần đầu đưa hệ thống nhạy cảm vào production.
-- Sau khi thêm chức năng thanh toán, quản trị, export/import dữ liệu hoặc tích hợp identity mới.
-- Khi kiến trúc thay đổi trust boundary: tách service, thêm queue, public API hoặc multi-tenant.
-- Khi chuyển hạ tầng cloud/Kubernetes, thay IAM, network hoặc API gateway.
-- Sau finding nghiêm trọng hoặc sự cố để kiểm chứng root cause và phạm vi tương tự.
-- Theo chu kỳ được xác định bởi risk appetite, chính sách nội bộ hoặc nghĩa vụ kiểm tra.
+- Before major releases or initial production launch of sensitive systems.
+- After adding payments, administration, data export/import, or new identity integrations.
+- When architecture alters trust boundaries: splitting services, adding queues, public APIs, or multi-tenancy.
+- During cloud/Kubernetes migrations or changes to IAM, networking, or API gateways.
+- After a severe finding or incident to verify root cause and similar scope.
+- On a cadence determined by risk appetite, internal policy, or audit obligations.
 
-Tần suất không nên được chọn chỉ bằng thói quen “một năm một lần”. Cần xét **mức độ thay đổi, độ nhạy cảm dữ liệu, exposure, findings history và khả năng kiểm chứng khác**. Pentest định kỳ vẫn có thể không đủ nếu hệ thống thay đổi hàng ngày và không có regression controls.
+Cadence should not be chosen out of an "once a year" habit alone. Consider **rate of change, data sensitivity, exposure, finding history, and other verification capabilities**. Periodic pentesting alone may be insufficient if the system changes daily without regression controls.
 
-### Tự động hóa những điều học được
+### Automating Lessons Learned
 
-Sau một pentest, hãy chuyển các findings có thể kiểm tra tự động thành:
+After a pentest, convert automatable findings into:
 
 - Negative API integration tests.
 - Authorization matrix tests.
 - CI policy checks.
 - Container/runtime/Infrastructure-as-Code scans.
-- Monitoring rules và audit events.
-- Review checklists cho business workflows.
+- Monitoring rules and audit events.
+- Review checklists for business workflows.
 
-Đó là cách biến một bài kiểm thử giới hạn về thời gian thành **cải tiến bền vững của chương trình assurance**.
+That is how a time-boxed test turns into a **sustainable improvement to the assurance program**.
 
-## 24. Người tham gia và trách nhiệm
+## 24. Participants and Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **System/service owner** | Xác định tài sản và mục tiêu kiểm thử, đảm bảo quyết định xử lý |
-| **Business/data owner** | Giải thích dữ liệu nhạy cảm, nghiệp vụ và impact |
-| **Pentest lead/tester** | Thực hiện trong scope, bảo vệ dữ liệu, ghi evidence và findings có căn cứ |
-| **Engineering team** | Hỗ trợ context, sửa nguyên nhân, bổ sung tests và tái triển khai |
-| **AppSec/security architect** | Kết nối risk scenarios, security requirements và verification |
-| **SRE/Operations** | Giám sát tác động, quản lý test environment, hỗ trợ dừng/khôi phục |
-| **SOC/Incident Response** | Tiếp nhận escalation nếu phát hiện dấu hiệu sự cố hoặc compromise thực |
-| **Risk owner** | Quyết định chấp nhận residual risk trong thẩm quyền |
-| **Release/change approver** | Xác nhận conditions trước phát hành, ngoại lệ và retest |
-| **Audit/assurance reviewer** | Đánh giá chất lượng bằng chứng, scope, tính độc lập và truy vết |
+| **System/service owner** | Defines assets and test objectives; ensures remediation decisions |
+| **Business/data owner** | Explains sensitive data, business workflows, and impact |
+| **Pentest lead/tester** | Executes within scope, protects data, documents evidence-backed findings |
+| **Engineering team** | Provides context, fixes root causes, adds tests, and redeploys |
+| **AppSec/security architect** | Connects risk scenarios, security requirements, and verification |
+| **SRE/Operations** | Monitors impact, manages test environments, supports halt/recovery |
+| **SOC/Incident Response** | Receives escalations if real incident indicators or compromise appear |
+| **Risk owner** | Decides residual risk acceptance within authority |
+| **Release/change approver** | Confirms pre-release conditions, exceptions, and retests |
+| **Audit/assurance reviewer** | Evaluates evidence quality, scope, independence, and traceability |
 
-**Người phát hiện vấn đề không tự động là người có thẩm quyền chấp nhận rủi ro.** Phân định ownership và phê duyệt giúp tránh tình trạng finding được đóng chỉ vì đội kỹ thuật chưa thể sửa.
+**The person who discovers an issue is not automatically authorized to accept the risk.** Separating ownership and approval prevents findings from being closed simply because engineering cannot fix them yet.
 
-### Nội bộ hay bên ngoài?
+### Internal or External?
 
-Pentest có thể do đội nội bộ hoặc nhà cung cấp độc lập thực hiện. Sự độc lập phù hợp có thể tăng khả năng phản biện, nhưng không thay thế năng lực hiểu domain và dữ liệu thử nghiệm. Khi chọn đơn vị, cần xem phạm vi chuyên môn, cách quản lý bằng chứng nhạy cảm, phương pháp, tiêu chí báo cáo, kiểm soát chất lượng và khả năng retest.
+Pentesting can be performed by an internal team or an independent vendor. Appropriate independence strengthens challenge and objectivity, but does not replace domain understanding and test data readiness. When selecting a provider, examine domain expertise, sensitive evidence handling, methodology, reporting standards, quality controls, and retest capability.
 
-## 25. Các chỉ số đánh giá hiệu quả
+## 25. Effectiveness Metrics
 
-| Chỉ số | Ý nghĩa | Cảnh báo khi diễn giải |
+| Metric | Meaning | Interpretation Warning |
 |---|---|---|
-| **Risk-based scope coverage** | Tỷ lệ assets/flows trọng yếu có pentest theo kế hoạch | Có coverage không chứng minh test sâu |
-| **Critical scenario coverage** | Những threat scenarios quan trọng được kiểm chứng? | Cần xem test identity/data và expected behavior |
-| **Confirmed findings by root cause** | Nhóm lỗi thiết kế/triển khai lặp lại | Số finding ít có thể vì thiếu coverage |
-| **Time to triage** | Từ nhận finding đến owner, quyết định và priority | Triage nhanh không thay thế căn cứ |
-| **Time to verified remediation** | Từ finding đến fix thực sự được retest | PR merge hoặc ticket closed chưa đủ |
-| **Retest pass/fail rate** | Remediation có giải quyết nguyên nhân? | Chỉ test path ban đầu có thể bỏ sót biến thể |
-| **Finding recurrence** | Lỗi cùng nhóm có tái xuất hiện sau release? | Cần mapping root causes và regression |
-| **Residual risk/exception age** | Ngoại lệ có quá hạn hoặc thiếu controls? | Acceptance không thay thế fix |
-| **Evidence traceability** | Có thể nối report đến release, code và tests? | Link tồn tại không đủ nếu evidence không liên quan |
-| **Coverage gaps** | Những phần không thể test hoặc chưa có owner | Không giấu `not tested` dưới `pass` |
-| **Security regression adoption** | Tỷ lệ findings được chuyển thành tests/controls bền vững | Tự động hóa phải kiểm tra đúng invariant |
-| **Change-triggered reassessment** | Những thay đổi trust boundaries có được review/test lại? | Cần inventory thay đổi đầy đủ |
+| **Risk-based scope coverage** | Share of critical assets/flows pentested per plan | Coverage alone does not prove deep testing |
+| **Critical scenario coverage** | Whether key threat scenarios were verified | Check test identities/data and expected behavior |
+| **Confirmed findings by root cause** | Recurring design/implementation flaw categories | Few findings may simply mean narrow coverage |
+| **Time to triage** | From finding receipt to owner, decision, and priority | Fast triage does not replace solid rationale |
+| **Time to verified remediation** | From finding to genuinely retested fix | PR merge or ticket closure is insufficient |
+| **Retest pass/fail rate** | Does remediation resolve the root cause? | Testing only the original path can miss variants |
+| **Finding recurrence** | Do flaws of the same class reappear post-release? | Requires root-cause mapping and regression tests |
+| **Residual risk/exception age** | Are exceptions overdue or lacking controls? | Acceptance does not replace a fix |
+| **Evidence traceability** | Can reports trace to releases, code, and tests? | Having a link is insufficient if evidence is irrelevant |
+| **Coverage gaps** | Untestable areas or unowned components | Never hide `not tested` under `pass` |
+| **Security regression adoption** | Share of findings converted into durable tests/controls | Automation must assert the right invariant |
+| **Change-triggered reassessment** | Were trust boundary changes re-reviewed/retested? | Requires a complete change inventory |
 
-Đừng dùng **“số lỗ hổng tìm được” như thước đo duy nhất cho năng lực pentester**. Một bài đánh giá sâu có thể không tìm được issue nhưng vẫn chứng minh nhiều controls; một bài scan diện rộng có thể tạo hàng trăm cảnh báo kém giá trị.
+Do not use **"number of vulnerabilities found" as the sole measure of pentester capability**. A deep assessment may uncover zero issues while validating many controls; a broad scan can generate hundreds of low-value alerts.
 
-## 26. Những hiểu lầm và sai lầm thường gặp
+## 26. Common Misconceptions and Mistakes
 
-| Hiểu lầm | Vì sao sai? | Cách tiếp cận tốt hơn |
+| Misconception | Why It Is Wrong | Better Approach |
 |---|---|---|
-| “Đã scan nên đã pentest” | Scanner không tự kiểm tra được đầy đủ nghiệp vụ/chuỗi điểm yếu | Đánh giá giả thuyết, controls và impact với người có năng lực |
-| “Không có finding nên không có lỗ hổng” | Pentest có scope và giới hạn | Báo cáo coverage, constraints và confidence |
-| “Pentest phải hack sâu nhất có thể” | Có thể gây hại hoặc vượt quyền | Minimal proof, RoE, stop conditions |
-| “Có tài khoản là được thử mọi thứ” | Authorization bị giới hạn theo tài sản và phương pháp | Văn bản cho phép, in/out of scope rõ |
-| “Một lần pentest bảo đảm mãi mãi” | Code, config, users, threats thay đổi | Retest và continuous verification |
-| “Một `403` chứng minh không có lỗ hổng” | Side effects có thể xảy ra trước khi từ chối | Kiểm tra DB/queue/storage/audit |
-| “Có JWT nên đủ an toàn” | Authn không thay object/action/property authz | Test roles, object ownership và tenant |
-| “Cứ CVSS cao nhất là sửa trước” | Thiếu impact, exposure và risk context | Triage có bằng chứng và policy |
-| “Sửa code xong là đóng finding” | Production có thể vẫn chạy artifact lỗi | Retest đúng build/digest/môi trường |
-| “Retest chỉ cần chạy lại payload cũ” | Root cause có thể còn ở đường khác | Adjacent paths và security invariants |
-| “Báo cáo càng nhiều dữ liệu thật càng thuyết phục” | Tạo nguy cơ rò rỉ và vi phạm phạm vi | Dữ liệu giả, minimal proof, redaction |
-| “Pentest thay thế quản lý bảo mật hàng ngày” | Không theo dõi được thay đổi liên tục | SAST, DAST, monitoring, patch, incident response |
-| “Kết quả staging chứng minh production y hệt” | Runtime/IAM/network/feature flags có thể khác | Artifact-linked evidence, post-deploy checks |
-| “Mọi pentest đều phải là red team” | Objectives và RoE khác nhau | Chọn phương pháp theo risk và câu hỏi cần trả lời |
+| "We ran a scan, so we pentested" | Scanners cannot fully test business logic or chained weaknesses | Evaluate hypotheses, controls, and impact with skilled testers |
+| "No findings means no vulnerabilities" | Pentests have scope and limitations | Report coverage, constraints, and confidence |
+| "A pentest must hack as deeply as possible" | Can cause harm or exceed authority | Minimal proof, RoE, stop conditions |
+| "Having an account means testing anything" | Authorization is bounded by assets and methods | Written permission, explicit in/out of scope |
+| "One pentest guarantees security forever" | Code, configs, users, and threats evolve | Retesting and continuous verification |
+| "A `403` proves there is no bug" | Side effects may happen before rejection | Inspect DB/queue/storage/audit state |
+| "Using JWT is secure enough" | Authn does not replace object/action/property authz | Test roles, object ownership, and tenancy |
+| "Highest CVSS always gets fixed first" | Lacks impact, exposure, and risk context | Evidence- and policy-based triage |
+| "Closing code fix closes the finding" | Production may still run the flawed artifact | Retest the exact build/digest/environment |
+| "Retest only needs to replay the old payload" | Root cause may persist on other paths | Adjacent paths and security invariants |
+| "More real data in reports is more convincing" | Creates leak risk and scope violations | Synthetic data, minimal proof, redaction |
+| "Pentesting replaces daily security management" | Cannot track continuous changes | SAST, DAST, monitoring, patching, incident response |
+| "Staging pass proves production is identical" | Runtime/IAM/network/feature flags may differ | Artifact-linked evidence, post-deploy checks |
+| "Every pentest must be a red team" | Objectives and RoE differ | Select method by risk and question to answer |
 
-## 27. Checklist triển khai một pentest có giá trị assurance
+## 27. Checklist for an Assurance-Grade Pentest
 
-### A. Chuẩn bị và ủy quyền
+### A. Preparation and Authorization
 
-- [ ] Có written authorization từ chủ thể có thẩm quyền?
-- [ ] Có mục tiêu bảo mật, tài sản, risk scenarios và thành công mong đợi?
-- [ ] Scope và out-of-scope được mô tả đủ chi tiết?
-- [ ] Có Rules of Engagement, thời gian và giới hạn request/tác động?
-- [ ] Có người liên hệ, escalation và emergency stop?
-- [ ] Test accounts/data giả, quyền truy cập và cơ chế reset đã chuẩn bị?
-- [ ] Có quy tắc bảo vệ evidence/secret/PII, retention và kênh chuyển giao?
+- [ ] Written authorization from an authorized entity obtained?
+- [ ] Security objectives, assets, risk scenarios, and expected outcomes defined?
+- [ ] In-scope and out-of-scope described in sufficient detail?
+- [ ] Rules of Engagement, timeframes, and request/impact limits established?
+- [ ] Points of contact, escalation, and emergency stop defined?
+- [ ] Synthetic test accounts/data, access, and reset mechanisms ready?
+- [ ] Rules for protecting evidence/secrets/PII, retention, and transfer channels set?
 
-### B. Phương pháp và thực hiện
+### B. Methodology and Execution
 
-- [ ] Có inventory API, roles, tenants, endpoints, versions và trust boundaries?
-- [ ] Có đánh giá cả authenticated/unauthenticated contexts theo scope?
-- [ ] Có kiểm tra object/function/property-level authorization khi phù hợp?
-- [ ] Có kiểm tra business flows, error paths, retry và async side effects?
-- [ ] Tất cả hoạt động tác động đều nằm trong phạm vi được cấp phép?
-- [ ] Có log phương pháp, thời điểm, môi trường và phiên bản artifact?
-- [ ] Không vượt quá giới hạn ảnh hưởng để “chứng minh” vấn đề?
-- [ ] Khi thấy dấu hiệu incident, có thực hiện escalation theo RoE?
+- [ ] Inventory of APIs, roles, tenants, endpoints, versions, and trust boundaries established?
+- [ ] Both authenticated/unauthenticated contexts assessed per scope?
+- [ ] Object/function/property-level authorization tested where appropriate?
+- [ ] Business flows, error paths, retries, and async side effects tested?
+- [ ] All active testing activities remained within authorized scope?
+- [ ] Methods, timestamps, environment, and artifact version logged?
+- [ ] Impact limits respected without over-exploiting to "prove" an issue?
+- [ ] If incident signs appeared, escalation followed per RoE?
 
-### C. Reporting và findings
+### C. Reporting and Findings
 
-- [ ] Báo cáo executive summary và phạm vi đủ rõ?
-- [ ] Finding có root cause, preconditions, expected/actual, impact, evidence?
-- [ ] Evidence đã giảm nhạy cảm và có thể truy xuất theo quyền?
-- [ ] Có phân biệt confirmed, potential, untested và not applicable?
-- [ ] Severity/priority có rationale phù hợp risk của tổ chức?
-- [ ] Coverage, assumptions và limitations được ghi minh bạch?
-- [ ] Findings có owner, remediation và retest acceptance criteria?
+- [ ] Report provides clear executive summary and scope?
+- [ ] Findings include root cause, preconditions, expected/actual, impact, and evidence?
+- [ ] Evidence redacted and accessible strictly on need-to-know basis?
+- [ ] Confirmed, potential, untested, and not applicable items distinguished?
+- [ ] Severity/priority rationale aligns with organizational risk?
+- [ ] Coverage, assumptions, and limitations transparently recorded?
+- [ ] Findings have owner, remediation, and retest acceptance criteria?
 
-### D. Sau pentest
+### D. Post-Pentest
 
-- [ ] Service owner đã đánh giá findings và giao người xử lý?
-- [ ] Có plan cho mitigation/exception khi chưa thể sửa?
-- [ ] Có retest trên build và môi trường phù hợp trước khi đóng?
-- [ ] Kiểm tra cả chức năng hợp lệ và side effects trái quyền sau sửa?
-- [ ] Các lỗi lặp lại đã được chuyển thành regression tests/controls?
-- [ ] Evidence nối được risk → requirement → control → pentest → fix → release?
-- [ ] Có trigger xem xét lại khi code/architecture/exposure/policy thay đổi?
+- [ ] Service owner reviewed findings and assigned remediation owners?
+- [ ] Mitigation/exception plans documented when immediate fixes aren't feasible?
+- [ ] Retest performed on appropriate build and environment before closure?
+- [ ] Both legitimate functionality and unauthorized side effects verified after fix?
+- [ ] Recurring flaws converted into regression tests/controls?
+- [ ] Evidence links risk → requirement → control → pentest → fix → release?
+- [ ] Reassessment triggers defined for code/architecture/exposure/policy changes?
 
-Checklist hữu ích để không bỏ sót quy trình; tuy nhiên **hoàn thành checklist không tự chứng minh system security**. Chất lượng nằm ở phạm vi phù hợp, kiểm chứng đúng threat scenarios và bằng chứng có thể phản biện.
+Checklists help avoid missing process steps; however, **completing a checklist does not by itself prove system security**. Quality lies in proper scope, validating the right threat scenarios, and defensible evidence.
 
-## 28. Bài tập thực hành: thiết kế một pentest an toàn
+## 28. Practice Exercise: Designing a Safe Pentest
 
-Nền tảng học tập đa tenant có các API:
+A multi-tenant learning platform exposes these APIs:
 
 ```text
 GET    /api/results/{resultId}
@@ -1057,73 +1057,73 @@ GET    /api/exports/{jobId}/download
 POST   /api/documents/import-url
 ```
 
-Hệ thống dùng JWT, PostgreSQL, queue, worker và object storage. Gateway xác thực token. Tenant A và tenant B chia sẻ cụm ứng dụng nhưng dữ liệu phải được cô lập. Người dùng có thể là learner, teacher hoặc tenant admin.
+The system uses JWT, PostgreSQL, queues, workers, and object storage. The gateway validates tokens. Tenant A and Tenant B share the application cluster, but data must remain isolated. Users can be learners, teachers, or tenant admins.
 
-Bạn là tester trong một **môi trường staging cô lập** có permission rõ ràng và dữ liệu giả.
+You are testing in an **isolated staging environment** with explicit permission and synthetic data.
 
-### Nhiệm vụ
+### Tasks
 
-1. Viết một mục tiêu pentest tập trung vào confidentiality/integrity cho kết quả thi.
-2. Lập danh sách in-scope và out-of-scope, ít nhất năm quy tắc RoE quan trọng.
-3. Vẽ data flow từ browser → gateway → API → database/queue/worker/storage.
-4. Chuẩn bị một ma trận ít nhất hai tenant, ba vai trò và hai loại object ownership.
-5. Viết năm test cases cho BOLA/BFLA, gồm kết quả HTTP và side effects kỳ vọng.
-6. Nêu một thử nghiệm an toàn cho URL import nhằm xác minh egress/allowlist mà không dùng đích thật ngoài scope.
-7. Thiết kế một test cho export retry và một test cho quyền bị thu hồi sau khi job đã tạo.
-8. Nêu bằng chứng tối thiểu đủ để xác nhận một finding về export trái tenant.
-9. Soạn một finding gồm root cause, preconditions, severity rationale và remediation.
-10. Viết retest criteria và một assurance claim cho phiên bản đã sửa.
-11. Nêu ít nhất ba limitations nếu chỉ kiểm thử staging với một gateway/worker instance.
-12. Đề xuất những tests nên trở thành automated regression tests.
+1. Write a pentest objective focused on confidentiality/integrity for exam results.
+2. Create an in-scope and out-of-scope list with at least five key RoE rules.
+3. Diagram the data flow from browser → gateway → API → database/queue/worker/storage.
+4. Prepare a matrix covering at least two tenants, three roles, and two object ownership types.
+5. Write five test cases for BOLA/BFLA, including expected HTTP outcomes and side effects.
+6. Describe a safe test for URL import to verify egress/allowlist controls without targeting real out-of-scope destinations.
+7. Design one test for export retries and one test for permissions revoked after job creation.
+8. Specify the minimal proof required to confirm a cross-tenant export finding.
+9. Draft a finding including root cause, preconditions, severity rationale, and remediation.
+10. Write retest criteria and an assurance claim for the fixed release.
+11. List at least three limitations if testing only staging with a single gateway/worker instance.
+12. Propose which tests should become automated regression tests.
 
-### Gợi ý tự đánh giá
+### Self-Assessment Hints
 
-Một kế hoạch tốt cần phân biệt **xác thực danh tính** với **quyền trên đối tượng và chức năng**. Cần kiểm chứng API có thật sự từ chối request trái tenant **trước** khi tạo job hoặc file. Đề xuất “trả `403`” là chưa đủ; hãy xác minh DB/queue/storage. Mọi thao tác phải nằm trong scope, dùng dữ liệu giả và có cơ chế dừng/khôi phục.
+A solid plan distinguishes **identity authentication** from **object- and function-level authorization**. Verify whether the API genuinely rejects cross-tenant requests **before** creating jobs or files. Proposing "return `403`" is insufficient; verify DB/queue/storage. Every action must remain in scope, use synthetic data, and include stop/recovery mechanisms.
 
-## 29. Câu hỏi tự ôn tập
+## 29. Self-Review Questions
 
-1. Penetration testing là gì? Ba đặc điểm cốt lõi của một cuộc pentest có giá trị là gì?
-2. Pentest khác vulnerability scan và DAST ở điểm nào?
-3. Vì sao một pentest không tìm thấy finding không chứng minh hệ thống không có lỗ hổng?
-4. Phân biệt black-box, gray-box và white-box. Khi nào gray-box hữu ích cho multi-tenant authorization?
-5. Rules of Engagement cần nêu những nội dung gì và vì sao quan trọng?
-6. Thế nào là bằng chứng tối thiểu đủ dùng khi kiểm tra dữ liệu nhạy cảm?
-7. Vì sao một tester không được tự mở rộng scope sang hệ thống đối tác vừa phát hiện?
-8. Các giai đoạn cơ bản của một cuộc pentest gồm những gì?
-9. Threat model hỗ trợ chọn test cases ra sao?
-10. Authentication và object-level authorization khác nhau thế nào?
-11. Vì sao API trả `403` có thể vẫn có lỗi bảo mật nghiêm trọng?
-12. Bằng chứng nào giúp xác nhận một export job trái tenant đã được tạo?
-13. Một finding nên có những trường thông tin nào để engineering có thể sửa và reviewer retest?
-14. Vì sao severity và remediation priority không nhất thiết giống nhau?
-15. Root cause, compensating control và risk acceptance khác nhau thế nào?
-16. Cần kiểm tra gì trước khi đóng finding sau khi đã merge bản sửa?
-17. Retest chỉ thử lại request ban đầu có đủ không? Vì sao?
-18. Pentest report nên ghi những limitations nào?
-19. Khi nào kết quả pentest cần kích hoạt incident response?
-20. Làm sao chuyển một pentest finding thành evidence cho security assurance liên tục?
+1. What is penetration testing? What are three core characteristics of a valuable pentest?
+2. How does a pentest differ from a vulnerability scan and DAST?
+3. Why does a pentest with zero findings not prove a system has no vulnerabilities?
+4. Distinguish black-box, gray-box, and white-box testing. When is gray-box helpful for multi-tenant authorization?
+5. What should Rules of Engagement cover and why are they important?
+6. What is minimal sufficient proof when testing sensitive data?
+7. Why must a tester not unilaterally expand scope to a newly discovered partner system?
+8. What are the basic phases of a penetration test?
+9. How does a threat model guide test case selection?
+10. How do authentication and object-level authorization differ?
+11. Why can an API returning `403` still harbor a serious security flaw?
+12. What evidence confirms an unauthorized cross-tenant export job was created?
+13. What fields should a finding contain so engineering can fix it and a reviewer can retest?
+14. Why are severity and remediation priority not necessarily identical?
+15. How do root cause, compensating control, and risk acceptance differ?
+16. What must be verified before closing a finding after merging a fix?
+17. Is retesting just the original request sufficient? Why or why not?
+18. What limitations should a pentest report document?
+19. When should pentest results trigger incident response?
+20. How do you turn a pentest finding into evidence for continuous security assurance?
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-- **Penetration test là một hoạt động kiểm thử bảo mật được ủy quyền, có mục tiêu và có bằng chứng**, mô phỏng có kiểm soát cách tác nhân có thể lợi dụng điểm yếu để vi phạm security objectives.
-- **Pentest không đồng nghĩa quét lỗ hổng**: công cụ hỗ trợ nhưng ngữ cảnh nghiệp vụ, trust boundaries, kiểm chứng tác động và khả năng lập luận vẫn quan trọng.
-- **Black-box, gray-box và white-box** khác nhau về mức thông tin được cung cấp; mức phù hợp phụ thuộc mục tiêu, không có một lựa chọn luôn tốt nhất.
-- **Rules of Engagement** xác định phạm vi, kỹ thuật được phép, giới hạn tải, bảo vệ dữ liệu, escalation và điều kiện dừng. Không có quyền hợp lệ thì không được thử nghiệm.
-- Một pentest tốt kiểm tra **assets → actors → threat scenarios → controls → observable behavior → impact**; tránh khai thác vượt mức cần thiết.
-- **Response code không đủ chứng minh bảo mật** khi có DB, queue, worker, cache hoặc storage side effects; các trường hợp đa tenant đòi hỏi kiểm tra object/action/property permissions.
-- **Findings phải có root cause, preconditions, evidence, severity rationale, remediation và retest criteria**; hạn chế tối đa dữ liệu thật trong bằng chứng.
-- **No findings không đồng nghĩa no vulnerabilities**. Kết luận phải gắn scope, thời điểm, phương pháp, build và limitations.
-- **Security assurance liên tục** kết nối pentest với yêu cầu bảo mật, fix, regression tests, release decision, audit, vulnerability management và monitoring khi hệ thống thay đổi.
+- **A penetration test is an authorized, goal-oriented, and evidence-driven security testing activity** simulating in a controlled way how an actor could exploit weaknesses to violate security objectives.
+- **Pentesting is not synonymous with vulnerability scanning**: tools assist, but business context, trust boundaries, impact validation, and analytical reasoning remain critical.
+- **Black-box, gray-box, and white-box** differ by the level of information provided; the right choice depends on objectives, with no single option always best.
+- **Rules of Engagement** define scope, permitted techniques, load limits, data protection, escalation, and stop conditions. Without valid authorization, do not test.
+- A good pentest traces **assets → actors → threat scenarios → controls → observable behavior → impact**, avoiding excessive exploitation.
+- **Response codes alone do not prove security** when DB, queue, worker, cache, or storage side effects exist; multi-tenant scenarios require testing object/action/property permissions.
+- **Findings must include root cause, preconditions, evidence, severity rationale, remediation, and retest criteria**, minimizing real data in evidence.
+- **No findings does not mean no vulnerabilities.** Conclusions must be bound to scope, time, methodology, build, and limitations.
+- **Continuous security assurance** connects pentesting to security requirements, fixes, regression tests, release decisions, audits, vulnerability management, and monitoring as systems evolve.
 
-### Tài liệu tham khảo định hướng
+### Guiding References
 
-- **NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment:** phương pháp lên kế hoạch, thực hiện và đánh giá kiểm thử an ninh.
-- **OWASP Web Security Testing Guide (WSTG):** hướng dẫn kiểm thử ứng dụng web theo các nhóm rủi ro và controls.
-- **OWASP API Security Top 10 (2023):** tham khảo các nhóm rủi ro API như BOLA, authentication, BOPLA, BFLA và business flows.
-- **OWASP Application Security Verification Standard (ASVS):** biến security requirements thành acceptance criteria và test cases.
-- **Penetration Testing Execution Standard (PTES):** phương pháp tham khảo về giai đoạn pre-engagement, đánh giá kỹ thuật và reporting.
-- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** tổ chức hoạt động kiểm chứng và quản lý vấn đề trong SDLC.
-- **MITRE CWE:** phân loại root causes/weaknesses để mô tả findings rõ ràng.
-- **FIRST CVSS:** tham khảo đánh giá technical severity theo phiên bản và vector phù hợp, không thay business risk.
+- **NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment:** methodology for planning, executing, and evaluating security tests.
+- **OWASP Web Security Testing Guide (WSTG):** guidance on testing web applications across risk and control categories.
+- **OWASP API Security Top 10 (2023):** reference for API risk categories such as BOLA, authentication, BOPLA, BFLA, and business flows.
+- **OWASP Application Security Verification Standard (ASVS):** translating security requirements into acceptance criteria and test cases.
+- **Penetration Testing Execution Standard (PTES):** reference methodology covering pre-engagement, technical assessment, and reporting phases.
+- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** organizing verification and issue management across the SDLC.
+- **MITRE CWE:** classifying root causes/weaknesses to describe findings clearly.
+- **FIRST CVSS:** reference for evaluating technical severity by version and vector, not replacing business risk.
 
-Những nguồn trên phục vụ phương pháp và thuật ngữ; khi áp dụng cần đối chiếu phiên bản tài liệu, yêu cầu tổ chức và mức ủy quyền thực tế. **Giá trị lớn nhất của penetration testing không chỉ là tìm thấy một điểm yếu, mà là chứng minh rủi ro trong phạm vi an toàn và chuyển bằng chứng đó thành hành động khắc phục có thể kiểm chứng.**
+These sources support methodology and terminology; when applying them, verify document versions, organizational requirements, and actual authorization levels. **The greatest value of penetration testing is not merely finding a weakness, but proving risk within safe bounds and turning that evidence into verifiable remediation.**

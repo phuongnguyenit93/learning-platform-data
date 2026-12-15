@@ -1,63 +1,63 @@
-# Network policy cho service discovery: tìm đúng dịch vụ, chỉ cho phép đúng kết nối
+# Network Policy for Service Discovery: Finding the Right Service, Permitting Only the Right Connections
 
-Trong một hệ thống microservices, dịch vụ `orders` gọi `payments` qua tên `payments.apps.svc.cluster.local`. Sau khi bật chính sách **default deny egress**, ứng dụng bắt đầu báo “name resolution failed”. Đội vận hành mở cổng 53 để DNS hoạt động, tên dịch vụ được phân giải thành công, nhưng cuộc gọi HTTPS vẫn timeout. Một người đề xuất cho tất cả Pod kết nối tới mọi IP trong cluster để “service discovery chạy lại”.
+In a microservices system, the `orders` service calls `payments` via `payments.apps.svc.cluster.local`. After enabling a **default deny egress** policy, the app starts throwing "name resolution failed." Operations opens port 53 so DNS works; the service name resolves successfully, yet HTTPS calls still time out. Someone proposes letting every Pod connect to every IP in the cluster to "get service discovery working again."
 
-Đề xuất đó giải quyết được một số triệu chứng nhưng có thể **phá vỡ ranh giới an ninh**. Service discovery và kết nối ứng dụng là **hai luồng có điều kiện cấp quyền khác nhau**: client cần được phép hỏi nơi phân giải/đăng ký dịch vụ; sau đó nó còn cần được phép kết nối tới endpoint ứng dụng, và ứng dụng đích vẫn phải xác thực, phân quyền.
+That suggestion fixes one symptom while potentially **shattering security boundaries**. Service discovery and application connectivity are **two separate flows with distinct authorization conditions**: a client needs permission to query the name resolver or service registry, and then permission to connect to the application endpoint—after which the destination app must still authenticate and authorize the request.
 
-**Network policy cho service discovery** là thiết kế các quy tắc mạng và quyền control plane để workload có thể **tìm được dịch vụ cần thiết**, nhưng không vì thế có quyền dò tìm, thay đổi registry hoặc truy cập mọi service trong hạ tầng. Bài thuộc chương **API và network service security**, module **SECURITY_NETWORK_SECURITY**, liên hệ với phân đoạn mạng, firewall, DNS, NAC, VPN, IDS/IPS, TLS/mTLS, mạng không dây và kiến trúc cloud.
+**Network policy for service discovery** means designing network rules and control-plane permissions so workloads can **locate the services they need**, without gaining rights to enumerate, alter registries, or reach arbitrary services across the infrastructure. This lesson belongs to the **API and network service security** chapter of **SECURITY_NETWORK_SECURITY**, connecting segmentation, firewalls, DNS, NAC, VPNs, IDS/IPS, TLS/mTLS, wireless networks, and cloud architecture.
 
-**Nguyên tắc:** **DNS/registry trả lời “dịch vụ ở đâu?”; network policy trả lời “đường kết nối nào được phép?”; authentication/authorization trả lời “chủ thể được thực hiện hành động nào?”**. Không được dùng kết quả phân giải tên hoặc địa chỉ IP như bằng chứng cấp quyền.
+**Principle:** **DNS/registries answer "where is the service?"; network policies answer "which network path is permitted?"; authentication/authorization answer "which actions may the principal execute?"**. Never use name resolution results or IP addresses as proof of authorization.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học cần:
+After this lesson, learners should be able to:
 
-1. Mô tả **service discovery qua DNS**, **service registry/API**, và quá trình chuyển từ tên dịch vụ đến endpoint thực tế.
-2. Phân biệt **discovery control plane**, **đường DNS/registry query**, **data plane tới service** và **quyền ở ứng dụng**.
-3. Giải thích cách **Kubernetes NetworkPolicy** lựa chọn Pod bằng label, cách policy ingress/egress cộng gộp, và vì sao **default deny** không tự tạo ngoại lệ cho DNS.
-4. Thiết kế chính sách tối thiểu cho `orders` → DNS resolver → `payments`, gồm **UDP/TCP 53**, đích Pod, namespace và application port.
-5. Nhận biết những biến thể như **CoreDNS, NodeLocal DNSCache, headless Service, ExternalName, dual stack IPv4/IPv6, service mesh và DNS qua proxy**.
-6. Giải thích giới hạn của NetworkPolicy chuẩn đối với **FQDN**, identity của service, multicast và bảo vệ node/host.
-7. Xây ma trận kiểm thử positive/negative, threat model, telemetry và quy trình rollout/rollback có kiểm soát.
+1. Describe **DNS-based service discovery**, **service registries/APIs**, and how service names resolve to concrete endpoints.
+2. Distinguish the **discovery control plane**, **DNS/registry query path**, **data plane to the service**, and **application-layer permissions**.
+3. Explain how **Kubernetes `NetworkPolicy`** selects Pods via labels, how ingress/egress policies combine additively, and why **default deny** does not automatically exempt DNS.
+4. Design least-privilege policies for `orders` → DNS resolver → `payments`, covering **UDP/TCP 53**, Pod targets, namespaces, and application ports.
+5. Recognize variations including **CoreDNS, NodeLocal DNSCache, headless Services, `ExternalName`, IPv4/IPv6 dual-stack, service meshes, and DNS proxying**.
+6. Explain limitations of standard `NetworkPolicy` regarding **FQDNs**, service identity, multicast, and node/host protection.
+7. Build positive/negative test matrices, threat models, telemetry, and controlled rollout/rollback workflows.
 
-## 2. Service discovery là gì và có những dạng nào?
+## 2. What Is Service Discovery and What Forms Exist?
 
-Khi endpoint thay đổi do autoscaling, deploy, failover hoặc Pod được tái tạo, client không nên hardcode một địa chỉ IP riêng lẻ. **Service discovery** giúp client lấy thông tin tới service logic hoặc các endpoint hiện hành theo cơ chế của môi trường.
+When endpoints churn due to autoscaling, deployments, failovers, or Pod recreation, clients should not hardcode individual IPs. **Service discovery** lets clients look up logical services or current endpoints via environment mechanisms.
 
-| Cơ chế | Cách tìm dịch vụ | Thường xuất hiện ở đâu | Ranh giới cần bảo vệ |
+| Mechanism | How Services Are Found | Common Environments | Boundaries to Protect |
 |---|---|---|---|
-| **DNS-based discovery** | Truy vấn A/AAAA/CNAME/SRV và cơ chế liên quan | Kubernetes DNS, DNS nội bộ, cloud private DNS | Đường tới resolver, quyền nhìn namespace, tính chính xác câu trả lời |
-| **Kubernetes Service** | Tên DNS trỏ tới virtual Service IP hoặc thông tin endpoint theo loại Service | Cluster Kubernetes | Quyền tạo/sửa Service, EndpointSlice, DNS, đường tới Pod |
-| **Headless Service** | DNS có thể trả nhiều địa chỉ endpoint thay vì virtual ClusterIP | Stateful workloads, database cluster | Endpoint IP động, client-side selection, policy chọn Pod |
-| **Service registry qua API** | Client/agent truy vấn một registry có thông tin instance và health | Consul, Eureka hoặc registry tự xây | Xác thực registry client, quyền read/write và bảo vệ kết nối |
-| **Service mesh discovery** | Data plane proxy nhận service identity/endpoint/config từ control plane | Istio/Envoy và nền tảng tương tự | Quyền proxy ↔ control plane, mTLS và policy tới workload |
-| **mDNS/zeroconf** | Phát hiện dịch vụ trong phạm vi multicast cục bộ | Wi-Fi/IoT/văn phòng | L2 broadcast/multicast domain, thông tin bị lộ và rogue responders |
-| **Cloud service discovery** | Private DNS, managed registry, endpoint service và VPC/VNet DNS | Hệ thống hybrid/cloud | IAM, security groups, route, private endpoint policies |
+| **DNS-based discovery** | `A`/`AAAA`/`CNAME`/`SRV` queries and related mechanisms | Kubernetes DNS, internal DNS, cloud private DNS | Path to resolver, namespace visibility, answer integrity |
+| **Kubernetes Service** | DNS name pointing to virtual Service IP or endpoints per Service type | Kubernetes clusters | Permissions to edit Services, EndpointSlices, DNS, Pod reachability |
+| **Headless Service** | DNS can return multiple endpoint IPs directly instead of a virtual ClusterIP | Stateful workloads, database clusters | Dynamic endpoint IPs, client-side selection, Pod-selecting policies |
+| **API-based service registry** | Clients/agents query a registry holding instances and health | Consul, Eureka, or custom registries | Registry client auth, read/write ACLs, transport security |
+| **Service mesh discovery** | Data-plane proxies receive service identity/endpoints/config from control plane | Istio/Envoy and similar platforms | Proxy ↔ control-plane auth, mTLS, workload policies |
+| **mDNS/zeroconf** | Local multicast service discovery | Wi-Fi/IoT/office LANs | L2 broadcast/multicast domains, metadata exposure, rogue responders |
+| **Cloud service discovery** | Private DNS, managed registries, endpoint services, VPC/VNet DNS | Hybrid/cloud systems | IAM, security groups, routing, private endpoint policies |
 
-Không có một kiểu network policy phù hợp cho mọi discovery mechanism. **Kubernetes NetworkPolicy** là trọng tâm thực hành của bài, nhưng các ý tưởng **least privilege, nguồn registry đáng tin, egress control và service identity** cũng áp dụng với VM, cloud và mạng doanh nghiệp.
+No single network policy fits every discovery model. **Kubernetes `NetworkPolicy`** is this lesson's practical centerpiece, yet principles of **least privilege, trusted registries, egress controls, and service identity** apply equally to VMs, clouds, and corporate networks.
 
-### 2.1. Khác nhau giữa service name và endpoint
+### 2.1. Service Name vs. Endpoint
 
-Ví dụ:
+Example:
 
 ~~~text
 Service name:       payments.apps.svc.cluster.local
 Service port:       8443/TCP
-Service ClusterIP:  10.96.30.40       (địa chỉ minh họa)
-Endpoint Pod A:     10.244.2.18:8443  (địa chỉ minh họa)
-Endpoint Pod B:     10.244.4.21:8443  (địa chỉ minh họa)
+Service ClusterIP:  10.96.30.40       (illustrative address)
+Endpoint Pod A:     10.244.2.18:8443  (illustrative address)
+Endpoint Pod B:     10.244.4.21:8443  (illustrative address)
 ~~~
 
-Các IP trên chỉ minh họa một cluster cấu hình dải tương ứng, **không phải quy ước bắt buộc**. Tên `cluster.local` cũng là domain phổ biến nhưng **có thể được thay đổi** trong cài đặt Kubernetes.
+These IPs merely illustrate one cluster subnetting scheme and are **not universal conventions**. Likewise, `cluster.local` is common yet **configurable** per Kubernetes installation.
 
-Trong mô hình Service `ClusterIP`, DNS thường trả **địa chỉ Service** cho client. Các cơ chế forwarding/load balancing trong cluster sau đó đưa traffic đến endpoint Pod thích hợp. Nhưng:
+For a `ClusterIP` Service, DNS typically returns the **Service address** to clients. Cluster forwarding/load balancing then routes traffic to ready backend Pods. Note however:
 
-- Một **headless Service** (`clusterIP: None`) có thể khiến DNS trả **IP của các endpoint** trực tiếp.
-- `ExternalName` chủ yếu cung cấp **DNS CNAME**, không tự tạo proxy và không tự đảm bảo đích được phép.
-- Backend có thể thay IP do Pod churn; dùng IP được DNS trả ở thời điểm cũ làm định danh lâu dài dễ sai.
-- Một `Service` có thể có nhiều port; discovery **không** quyết định ứng dụng được phép dùng tất cả port đó.
+- A **headless Service** (`clusterIP: None`) causes DNS to return **direct endpoint IPs**.
+- **`ExternalName`** provides mainly a **DNS `CNAME`**, without creating a proxy or guaranteeing the target is authorized.
+- Backends churn IPs as Pods restart; treating a previously resolved IP as a durable identity breaks easily.
+- A `Service` can expose multiple ports; discovery **does not** authorize apps to use all of them.
 
-### 2.2. Có thể khám phá tên mà vẫn không kết nối được
+### 2.2. Name Resolution Can Succeed While Connection Fails
 
 ~~~mermaid
 flowchart LR
@@ -66,31 +66,31 @@ flowchart LR
     A -->|"TCP 8443"| S["payments Service"]
     S --> EP["payments Pod(s)"]
     EP --> DB[("Payment data")]
-    P["NetworkPolicy / CNI"] -.->|"Kiểm tra luồng egress/ingress"| A
+    P["NetworkPolicy / CNI"] -.->|"Enforce egress/ingress flows"| A
     P -.-> EP
     I["mTLS / API AuthN/AuthZ"] -.-> EP
 ~~~
 
-Sơ đồ là đường logic: chính sách CNI được thực thi tại những điểm **phụ thuộc plugin và datapath**, không có nghĩa một NetworkPolicy controller trung gian nhận tất cả packet như hình vẽ.
+This diagram shows logical paths: CNI policies execute at **plugin- and datapath-dependent enforcement points**, not as a single inline middlebox intercepting packets as drawn.
 
-**DNS được phép** chỉ đủ để lấy địa chỉ. Nếu `orders` bị chặn **egress tới `payments`** hoặc `payments` bị chặn **ingress từ `orders`**, cuộc gọi vẫn thất bại. Ngược lại, mở kết nối IP mà không giới hạn quyền ở ứng dụng có thể khiến caller hợp lệ gọi sai đối tượng.
+**Permitting DNS** only lets clients fetch an address. If `orders` lacks **egress to `payments`** or `payments` lacks **ingress from `orders`**, calls still fail. Conversely, opening IP reachability without application auth lets valid callers invoke unauthorized actions.
 
-## 3. Vẽ trust boundary cho service discovery
+## 3. Mapping Trust Boundaries for Service Discovery
 
-### 3.1. Bốn đường cần vẽ riêng
+### 3.1. Four Distinct Paths to Map
 
-1. **Client workload → DNS/registry:** truy vấn tên, endpoint, thông tin service hoặc health.
-2. **Registry/control plane → DNS/agent:** cập nhật danh sách Service và endpoint, dựa trên quyền đọc và theo dõi trạng thái.
-3. **Client workload → service endpoint:** TCP/UDP/gRPC/HTTPS thật sự mang dữ liệu nghiệp vụ.
-4. **Operator/controller → registry/configuration:** tạo, sửa hoặc xóa service, route, label, EndpointSlice, certificate và network policy.
+1. **Client workload → DNS/registry:** querying names, endpoints, service metadata, or health.
+2. **Registry/control plane → DNS/agent:** updating Service and endpoint lists based on read/watch permissions.
+3. **Client workload → service endpoint:** actual TCP/UDP/gRPC/HTTPS carrying business data.
+4. **Operator/controller → registry/configuration:** creating, editing, or deleting Services, routes, labels, EndpointSlices, certificates, and network policies.
 
-Một đường control plane như Kubernetes API server phục vụ watch/update của CoreDNS **không giống** việc mọi application Pod đều cần quyền gọi Kubernetes API để dùng DNS.
+The control-plane path where the Kubernetes API server serves CoreDNS watches **is completely different** from letting every application Pod access the Kubernetes API just to resolve DNS.
 
-### 3.2. Mô hình dữ liệu và luồng điều khiển trong Kubernetes
+### 3.2. Data and Control Flows in Kubernetes
 
 ~~~mermaid
 flowchart TB
-    subgraph CONTROL["Control plane / khu vực quản trị"]
+    subgraph CONTROL["Control plane / management zone"]
        K["Kubernetes API server"]
        O["Operators / controllers"]
        R["Service / EndpointSlice state"]
@@ -99,16 +99,16 @@ flowchart TB
     end
     subgraph SYSTEM["System namespace"]
        DNS["CoreDNS / DNS service"]
-       NODE["NodeLocal DNSCache, nếu có"]
+       NODE["NodeLocal DNSCache, if present"]
     end
     subgraph APPS["Application namespace apps"]
        ORD["orders Pod"]
        PAY["payments Pod"]
        SVC["payments Service"]
     end
-    DNS <-->|"Authorized read/watch qua API"| K
+    DNS <-->|"Authorized read/watch via API"| K
     ORD -->|"DNS UDP/TCP"| NODE
-    NODE -.->|"Cache miss/forward khi được cấu hình"| DNS
+    NODE -.->|"Cache miss/forward when configured"| DNS
     ORD -->|"Service IP/endpoint request"| SVC
     SVC --> PAY
     FW["CNI NetworkPolicy + node/cloud firewall"] -.-> ORD
@@ -116,26 +116,26 @@ flowchart TB
     AUTH["Service auth/mTLS/API authorization"] -.-> PAY
 ~~~
 
-Trong cluster **không bật NodeLocal DNSCache**, Pod có thể hỏi trực tiếp ClusterIP của DNS Service; đường qua NodeLocal trong sơ đồ là nhánh tùy chọn. Một số môi trường dùng DNS proxy do CNI/service mesh cung cấp hoặc resolver bên ngoài nên cần **xác minh `/etc/resolv.conf`, DNS Service và đường đi thực tế** thay vì đoán.
+In clusters **without NodeLocal DNSCache**, Pods query the DNS Service ClusterIP directly; the NodeLocal branch is optional. Some environments use CNI- or mesh-provided DNS proxies or external resolvers, so **verify `/etc/resolv.conf`, the DNS Service, and actual traffic paths** rather than guessing.
 
-| Boundary | Vấn đề nếu sai | Điểm thực thi |
+| Boundary | Risk If Misconfigured | Enforcement Point |
 |---|---|---|
-| **Pod → resolver** | Không phân giải được hoặc hỏi nhầm resolver/zone | Egress policy, DNS proxy, endpoint configuration |
-| **Resolver → Kubernetes API** | Không nhận cập nhật Service/EndpointSlice hoặc lộ metadata | RBAC/service account, API connectivity, audit |
-| **Pod → workload đích** | Lateral movement hoặc timeout do deny nhầm | Pod ingress/egress policy, CNI datapath, cloud ACL |
-| **Workload → dữ liệu** | Đúng service nhưng gọi sai tenant/resource | mTLS, token scopes, application AuthZ |
-| **Tenant → registry objects** | Tạo service giả/đổi label/endpoint | RBAC, admission policy, namespace ownership |
-| **Proxy/mesh ↔ control plane** | Tải route/certificate sai hoặc bị lộ identity | Workload certificates, authorization, management network |
+| **Pod → resolver** | Resolution fails or hits rogue resolver/zone | Egress policy, DNS proxy, endpoint config |
+| **Resolver → Kubernetes API** | Stale Service/EndpointSlice updates or metadata leaks | RBAC/service accounts, API connectivity, auditing |
+| **Pod → target workload** | Lateral movement or false timeouts | Pod ingress/egress policy, CNI datapath, cloud ACLs |
+| **Workload → data** | Right service, wrong tenant/resource | mTLS, token scopes, application AuthZ |
+| **Tenant → registry objects** | Spoofed Services or tampered labels/endpoints | RBAC, admission policies, namespace ownership |
+| **Proxy/mesh ↔ control plane** | Bad routes/certs or leaked workload identity | Workload certs, authorization, management network |
 
-**Tên có thể dễ đoán; quyền truy cập phải khó giả mạo.** DNS security hoặc việc ẩn tên khỏi một giao diện không thay được network segmentation, identity và authorization.
+**Names are often guessable; access must be hard to spoof.** DNS security or hiding service names never replaces network segmentation, identity, and authorization.
 
-## 4. Kỹ thuật Kubernetes NetworkPolicy: semantics phải hiểu chính xác
+## 4. Kubernetes NetworkPolicy Mechanics: Exact Semantics Matter
 
-Kubernetes `NetworkPolicy` chuẩn cho phép mô tả một số điều kiện lưu lượng **L3/L4** giữa các Pod, namespace và IP blocks. Việc enforcement phụ thuộc **network plugin/CNI thực sự hỗ trợ NetworkPolicy**; tạo object thành công **không chứng minh packet đã bị lọc**.
+Standard Kubernetes `NetworkPolicy` specifies **L3/L4** traffic rules across Pods, namespaces, and IP blocks. Actual enforcement requires a **network plugin/CNI supporting NetworkPolicy**; successfully creating the API object **does not prove packets are filtered**.
 
-### 4.1. Policy chọn Pod, không trực tiếp chọn Service theo tên
+### 4.1. Policies Select Pods, Not Services by Name
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -152,25 +152,25 @@ spec:
   egress: []
 ~~~
 
-Ý nghĩa: **các Pod trong namespace `apps` có label `app=orders`** bị cô lập về **egress** bởi policy này; `egress: []` không cấp đường ra nào. **Ingress** của những Pod đó không bị policy này cô lập nếu không có ingress policy khác. Policy này cũng không nói gì về Pod ở namespace khác.
+Meaning: **Pods in namespace `apps` labeled `app=orders`** become **egress-isolated**; `egress: []` permits zero outbound flows. **Ingress** to those Pods is unaffected unless another ingress policy selects them. Nor does this policy affect Pods in other namespaces.
 
-Không mặc định dùng IP của Pod hoặc DNS name làm selector. Trong **Kubernetes NetworkPolicy chuẩn**, `podSelector` và `namespaceSelector` là các điều kiện trên **labels**; bản thân tên DNS `payments.apps.svc.cluster.local` **không** trở thành một đối tượng `to: FQDN` hợp lệ của NetworkPolicy chuẩn.
+Do not assume Pod IPs or DNS names work directly as selectors. In **standard Kubernetes `NetworkPolicy`**, `podSelector` and `namespaceSelector` match **labels**; `payments.apps.svc.cluster.local` **cannot** be written as a native `to: FQDN` target in standard `NetworkPolicy`.
 
-### 4.2. Ingress và egress độc lập
+### 4.2. Ingress and Egress Are Independent
 
-- Nếu không policy nào chọn Pod cho **egress**, Pod không bị cô lập egress bởi NetworkPolicy chuẩn.
-- Khi có ít nhất một policy chọn Pod và cô lập egress, **chỉ những egress flows được bất kỳ policy áp dụng nào cho phép** mới được cấp phép theo semantics NetworkPolicy.
-- Tương tự với **ingress**, nhưng được đánh giá **riêng chiều**.
-- Để một kết nối Pod → Pod đi được trong trường hợp cả hai đầu bị cô lập, cần **egress của nguồn** và **ingress của đích** cùng được cho phép. Lưu lượng phản hồi của kết nối được phép được xử lý theo semantics stateful của policy/datapath.
-- NetworkPolicy chuẩn về cơ bản kết hợp **allow rules theo kiểu cộng gộp**, không có **explicit deny rule** để phủ định một allow khác. Một policy “deny all” không thể ghi đè allow do policy khác cấp.
+- If no policy selects a Pod for **egress**, that Pod is not egress-isolated by standard `NetworkPolicy`.
+- Once at least one policy selects a Pod and includes `Egress`, **only egress flows permitted by the union of all matching policies** are allowed per NetworkPolicy semantics.
+- **Ingress** evaluates identically, yet **independently per direction**.
+- For Pod → Pod connections when both sides are isolated, **source egress** and **destination ingress** must both be allowed. Return packets for permitted connections follow stateful policy/datapath semantics.
+- Standard `NetworkPolicy` combines **additive allow rules** with **no explicit deny rules** overriding another allow. A "deny all" policy never overrides a separate allow policy.
 
-Vì vậy:
+Therefore:
 
-> **Default deny + thêm allow hẹp** là chiến lược triển khai, không phải hai lớp firewall có quy tắc “deny ưu tiên hơn allow”.
+> **Default deny + narrow allow rules** is the deployment model—not layered firewalls where "deny overrides allow."
 
-### 4.3. Chọn namespace và Pod: AND khác OR
+### 4.3. Namespace and Pod Selectors: AND vs. OR
 
-Trong một phần tử `to`:
+Inside a single `to` peer entry:
 
 ~~~yaml
 to:
@@ -182,9 +182,9 @@ to:
         app: payments
 ~~~
 
-**Cả hai selector trong cùng một mục** nghĩa là chọn **Pod có `app=payments` thuộc namespace `finance`**: điều kiện **AND**.
+**Both selectors in the same array item** mean **Pods labeled `app=payments` inside namespace `finance`**: an **AND** condition.
 
-Ngược lại:
+By contrast:
 
 ~~~yaml
 to:
@@ -196,91 +196,91 @@ to:
         app: payments
 ~~~
 
-Đây là **hai mục riêng** (OR): mục thứ nhất cho phép mọi Pod trong namespace `finance`, mục thứ hai cho phép các Pod `app=payments` **trong namespace hiện tại của NetworkPolicy**. Nếu đọc nhầm hai cấu trúc, có thể mở kết nối rộng ngoài ý định.
+These are **two separate items** (OR): the first allows every Pod in `finance`, and the second allows `app=payments` Pods **in the policy's own namespace**. Confusing these two structures opens unintended access.
 
-Nhãn namespace `kubernetes.io/metadata.name` được Kubernetes gắn theo phiên bản/khả năng hệ thống; trong cluster cũ hoặc môi trường đặc biệt phải xác minh nhãn hiện có. Nếu dùng nhãn tenant tự định nghĩa, bảo đảm tenant không thể **tự gán nhãn đặc quyền** cho namespace/Pod để đi qua policy.
+The `kubernetes.io/metadata.name` namespace label is auto-populated in modern Kubernetes versions; verify label availability on older or customized clusters. With custom tenant labels, ensure tenants cannot **self-label namespaces/Pods** to match whitelisted selectors.
 
-### 4.4. IPBlock, port và giới hạn selector
+### 4.4. IPBlock, Ports, and Selector Limits
 
-| Thuộc tính | Ý nghĩa | Lưu ý |
+| Attribute | Meaning | Caveat |
 |---|---|---|
-| `podSelector` | Chọn Pod của namespace chứa policy hoặc peer Pod trong ngữ cảnh selector | Pod label có thể thay đổi; bảo vệ quyền sửa label |
-| `namespaceSelector` | Chọn namespace dựa vào label | Cần chính sách ownership và admission |
-| `ipBlock.cidr` | Chọn tập IP theo CIDR; có thể `except` subranges | Không phải nơi phù hợp mặc định cho IP Pod động |
-| `ports` | Lọc theo protocol/port, ví dụ TCP 8443 hoặc UDP 53 | Không hiểu phương thức HTTP, hostname hoặc quyền ứng dụng |
-| `policyTypes` | Xác định `Ingress`, `Egress` hoặc cả hai | Đừng suy egress bị deny chỉ vì có ingress policy |
-| `podSelector: {}` trong `spec` | Chọn mọi Pod trong **namespace policy** | Dùng cẩn thận với deny-all/allow-all |
+| `podSelector` | Selects Pods in policy namespace or peer Pods in selector context | Pod labels can change; guard label edit rights |
+| `namespaceSelector` | Selects namespaces by label | Requires ownership and admission controls |
+| `ipBlock.cidr` | Selects IP ranges with optional `except` exclusions | Poor default for dynamic Pod IPs |
+| `ports` | Filters protocol/port, e.g., TCP 8443 or UDP 53 | Blind to HTTP methods, hostnames, or app permissions |
+| `policyTypes` | Specifies `Ingress`, `Egress`, or both | Do not assume egress is denied just because an ingress policy exists |
+| `podSelector: {}` in `spec` | Selects all Pods in the **policy namespace** | Handle carefully with deny-all/allow-all |
 
-**NetworkPolicy chuẩn không có native FQDN policy** và không xác thực service identity bằng certificate. Một số CNI cung cấp **policy mở rộng dựa trên FQDN, L7, identity, egress gateway**; phải phân biệt tính năng riêng đó với API chuẩn của Kubernetes.
+**Standard `NetworkPolicy` has no native FQDN policy** and cannot verify service identity certificates. Some CNIs offer **extended CRDs for FQDN, L7, identity, or egress gateways**; keep vendor extensions clearly distinguished from the core Kubernetes API.
 
-## 5. DNS lookup là một yêu cầu mạng độc lập
+## 5. DNS Lookup Is an Independent Network Request
 
-### 5.1. CoreDNS/kube-dns thường đi qua cổng nào?
+### 5.1. Which Ports Do CoreDNS/`kube-dns` Use?
 
-DNS thông dụng dùng **UDP 53**; **TCP 53** cũng cần được cân nhắc cho trường hợp câu trả lời lớn, retry, transfer trong những hoàn cảnh được phép, hoặc resolver policy cụ thể. Client không nên bị buộc phụ thuộc duy nhất UDP 53 nếu môi trường yêu cầu DNS trên TCP.
+Standard DNS uses **UDP 53**; **TCP 53** must also be considered for large answers, retries, authorized transfers, or resolver policies. Do not restrict clients solely to UDP 53 if your environment uses DNS over TCP.
 
-Lưu ý:
+Notes:
 
-- **DNS-over-TLS (DoT)** thường qua TCP 853, còn **DNS-over-HTTPS (DoH)** thường dùng HTTPS. Đây **không phải** lối đi mặc định của mọi Kubernetes Pod.
-- DNS client còn có thể dùng `nsswitch`, local stub resolver, DNS cache, service mesh DNS capture hoặc sidecar.
-- Trong Kubernetes, namespace `kube-system` có thể chứa các Pod resolver được phục vụ qua một Service thường có tên `kube-dns`, nhưng tên, label, IP và topology phải **được kiểm tra tại cluster cụ thể**.
-- Hệ thống **NodeLocal DNSCache** có thể lắng nghe tại địa chỉ local của node, ví dụ một IP link-local theo cấu hình. Đường tới resolver đó có thể không được xử lý giống egress thông thường tới CoreDNS Pod.
+- **DNS-over-TLS (DoT)** typically uses TCP 853, and **DNS-over-HTTPS (DoH)** uses HTTPS. Neither is the default path for standard Kubernetes Pods.
+- DNS clients also interact with `nsswitch`, local stub resolvers, caches, mesh DNS capture, or sidecars.
+- In Kubernetes, `kube-system` typically hosts resolver Pods behind a Service often named `kube-dns`, though exact names, labels, IPs, and topologies must be **verified per cluster**.
+- **NodeLocal DNSCache** often listens on a node-local IP (such as a configured link-local address). Traffic to that resolver may behave differently from standard egress to CoreDNS Pods.
 
-### 5.2. DNS policy phải xét đường tới resolver thực
+### 5.2. DNS Policy Must Follow the Real Resolver Path
 
 ~~~mermaid
 flowchart TD
-    C["App Pod muốn tìm payments"] --> R{"Resolver đang được Pod cấu hình?"}
+    C["App Pod wants to find payments"] --> R{"Which resolver is configured on Pod?"}
     R -->|"Cluster DNS Service"| S["DNS ClusterIP"]
     S --> K["CoreDNS Pod(s)"]
     R -->|"NodeLocal DNSCache"| N["Node-local address"]
-    N -->|"Cache miss/forward theo policy"| K
-    R -->|"Custom/external resolver"| X["Resolver được phê duyệt"]
+    N -->|"Cache miss/forward per policy"| K
+    R -->|"Custom/external resolver"| X["Approved resolver"]
     K --> A["DNS records/Service state"]
     X --> A
     A --> C
 ~~~
 
-Một allow rule chọn `kube-system` + label CoreDNS **có thể** hoạt động với datapath/CNI cụ thể, nhưng cần xác minh:
+An allow rule matching `kube-system` + CoreDNS labels **can** work on compatible CNIs/datapaths, provided you verify:
 
-1. Resolver Pod đang dùng **ClusterIP** hay **NodeLocal DNSCache**?
-2. CNI đánh giá policy trên **địa chỉ Service trước hay địa chỉ backend sau DNAT**, trong bối cảnh triển khai đó?
-3. Pod/CoreDNS có dùng `hostNetwork` hoặc proxy DNS đặc biệt không?
-4. Có lối DNS bổ sung cho IPv6 hoặc cloud resolver khác không?
-5. Có sidecar/mesh DNS capture khiến truy vấn đi qua một local proxy không?
+1. Do Pods query the **ClusterIP** or **NodeLocal DNSCache**?
+2. Does the CNI evaluate policy against the **Service IP pre-DNAT or backend Pod IP post-DNAT** in your deployment mode?
+3. Do Pods or CoreDNS use `hostNetwork` or custom DNS proxies?
+4. Are there separate DNS paths for IPv6 or cloud resolvers?
+5. Does service-mesh DNS capture redirect lookups through a local proxy?
 
-**Đừng sửa bằng cách mở UDP/TCP 53 tới `0.0.0.0/0` nếu chỉ có một resolver nội bộ cần thiết.** Mở DNS outbound toàn Internet có thể cho phép client sử dụng resolver trái phép, gây mất khả năng kiểm soát query logging và chính sách private DNS.
+**Never "fix" DNS by opening UDP/TCP 53 to `0.0.0.0/0` when only an internal resolver is needed.** Opening outbound DNS to the Internet lets workloads query rogue resolvers, bypassing query logging and private DNS governance.
 
-### 5.3. DNS search path và ndots
+### 5.3. DNS Search Paths and `ndots`
 
-Một Pod có thể dùng:
+A Pod may contain:
 
 ~~~text
-/etc/resolv.conf (ví dụ minh họa):
+/etc/resolv.conf (illustrative example):
 nameserver 10.96.0.10
 search apps.svc.cluster.local svc.cluster.local cluster.local
 options ndots:5
 ~~~
 
-Các giá trị **phụ thuộc cluster**. Với short name `payments`, resolver có thể thử thêm search suffix. Không nên suy một lệnh `nslookup payments` chỉ tạo một DNS query. Search behavior, caching và negative responses có thể làm số lượng query tăng; với nhiều service và thất bại DNS, cần xét cả tải/timing.
+Values **depend on cluster settings**. For a short name like `payments`, resolvers cycle through search suffixes. Never assume `nslookup payments` emits only a single DNS query. Search paths, caching, and negative answers amplify query counts; monitor load and timing during DNS issues.
 
-Đối với hệ thống có split-horizon DNS, DNS name có thể cho câu trả lời khác theo zone/view. Phải phân biệt **tên đúng → địa chỉ đúng → route đúng → quyền đúng**.
+With split-horizon DNS, one hostname may resolve differently across zones/views. Always trace **right name → right IP → right route → right permissions**.
 
-## 6. Ví dụ thực hành: `orders` chỉ tìm và gọi `payments`
+## 6. Hands-On Example: `orders` Discovers and Calls Only `payments`
 
-Giả sử namespace `apps` chứa hai workload:
+Suppose namespace `apps` runs two workloads:
 
-- `orders`: client gọi API thanh toán.
-- `payments`: HTTPS service trên **TCP 8443**.
+- `orders`: client calling the payment API.
+- `payments`: HTTPS service on **TCP 8443**.
 
-Service `payments.apps.svc.cluster.local` trỏ tới các Pod có label `app=payments`. DNS trong cluster chạy trên CoreDNS, các Pod DNS có label giả định `k8s-app=kube-dns` và namespace được hệ thống gắn nhãn `kubernetes.io/metadata.name=kube-system`.
+Service `payments.apps.svc.cluster.local` selects Pods labeled `app=payments`. Cluster DNS runs CoreDNS with hypothetical labels `k8s-app=kube-dns` in a namespace labeled `kubernetes.io/metadata.name=kube-system`.
 
-**Đây là giả định phục vụ học tập**. Không triển khai policy ngay nếu chưa xác minh **labels, namespace, CNI, resolver path, Service endpoint và phụ thuộc vận hành** của hệ thống thật.
+**These are educational assumptions.** Never deploy policies before verifying **real labels, namespaces, CNIs, resolver paths, Service endpoints, and operational dependencies**.
 
-### 6.1. Service ứng dụng (tham khảo)
+### 6.1. Application Service (Reference)
 
 ~~~yaml
-# Ví dụ Kubernetes Service, không phải toàn bộ manifest workload.
+# Example Kubernetes Service, not a complete workload manifest.
 apiVersion: v1
 kind: Service
 metadata:
@@ -296,9 +296,9 @@ spec:
       targetPort: 8443
 ~~~
 
-Theo cài đặt cluster thông thường, Service này nhận **ClusterIP** và DNS name theo cluster domain; tuy nhiên nó có thể chưa có endpoint nếu không Pod nào mang label hoặc chưa sẵn sàng. **Service tồn tại không bảo đảm backend healthy**.
+Under normal cluster setups, this Service gets a **ClusterIP** and cluster DNS name, yet holds no endpoints if matching Pods are absent or unready. **A Service existing does not guarantee healthy backends.**
 
-### 6.2. Default deny cho namespace ứng dụng
+### 6.2. Default Deny for the Application Namespace
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -315,16 +315,16 @@ spec:
   egress: []
 ~~~
 
-Policy này chọn **mọi Pod trong `apps`**; với CNI hỗ trợ, nó làm những Pod đó bị cô lập ở **cả hai chiều**. Mọi traffic cần thiết sẽ phải được cấp phép bằng policy khác.
+This selects **every Pod in `apps`**; with a supporting CNI, it isolates them in **both directions**. Every required flow must be explicitly permitted by additional policies.
 
-**Tác động phải đánh giá trước khi áp:** không chỉ `orders → payments`, mà còn metrics scraping, log forwarding, probe của thành phần ngoài Pod, connection tới DB/queue, identity provider, time sync hoặc control plane tùy kiến trúc. Không áp default deny diện rộng trên production mà không có danh sách luồng và rollback.
+**Impact to evaluate upfront:** not only `orders → payments`, but metrics scraping, log shipping, external probes, DB/queue links, identity providers, NTP, or control-plane calls depending on architecture. Never apply broad default-deny in production without a traffic inventory and rollback plan.
 
-### 6.3. Chỉ cho `orders` hỏi DNS resolver được quản lý
+### 6.3. Allow `orders` to Query Only Managed DNS Resolvers
 
 ~~~yaml
-# Minh họa cho cluster có CoreDNS Pods mang label k8s-app=kube-dns
-# trong namespace kube-system, và CNI xử lý policy theo Pod labels.
-# Nếu dùng NodeLocal DNSCache/DNS proxy, cần điều chỉnh theo datapath thật.
+# Illustrative for clusters where CoreDNS Pods carry k8s-app=kube-dns
+# in kube-system, and CNI evaluates policies on Pod labels.
+# Adjust if using NodeLocal DNSCache or DNS proxies.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -351,18 +351,18 @@ spec:
           port: 53
 ~~~
 
-**Giải thích từng bước:**
+**Step-by-step explanation:**
 
-1. `podSelector` trên chọn **nguồn `orders`** trong namespace `apps`.
-2. Trong `to[0]`, namespace và Pod selectors là **AND**: chỉ các Pod được dán label DNS phù hợp trong `kube-system`.
-3. Chỉ **UDP/TCP 53** được cấp phép theo rule; nó không mở HTTPS tới tất cả Pod `kube-system`.
-4. Policy **không tự mở TCP 8443 tới payments**.
-5. **Không đảm bảo tương thích mọi cluster**: nếu DNS truy vấn qua Service ClusterIP/NodeLocal/proxy hoặc CNI đánh giá policy tại một vị trí khác, phải kiểm thử và điều chỉnh theo hướng dẫn sản phẩm.
-6. Nếu các Pod **CoreDNS cũng bị cô lập ingress** bởi NetworkPolicy trong `kube-system`, cần có **allow ingress UDP/TCP 53** từ nguồn DNS query hợp lệ theo đường đi thật. Egress allow ở `orders` một mình không ghi đè ingress deny của resolver.
+1. `podSelector` selects **source `orders`** in namespace `apps`.
+2. Inside `to[0]`, namespace and Pod selectors combine via **AND**: matching only DNS-labeled Pods inside `kube-system`.
+3. Only **UDP/TCP 53** is permitted; it does not open HTTPS to other `kube-system` Pods.
+4. This policy **does not open TCP 8443 to `payments`**.
+5. **Not guaranteed across all clusters**: if lookups traverse Service ClusterIP/NodeLocal/proxies or CNI evaluates elsewhere, test and adjust per vendor docs.
+6. If **CoreDNS Pods themselves are ingress-isolated** in `kube-system`, add an **ingress allow for UDP/TCP 53** from legitimate query sources along the real path. An egress allow on `orders` does not override ingress deny on the resolver.
 
-Nếu `payments` cũng cần truy vấn DNS để gọi database/identity service, phải tạo allow DNS tương ứng cho `payments`; ví dụ này **chỉ cấp DNS cho `orders`** để làm rõ quyền tối thiểu.
+If `payments` also needs DNS to reach a DB or identity service, add a matching DNS rule for `payments`; this example **grants DNS strictly to `orders`** to demonstrate least privilege.
 
-### 6.4. Cho `orders` kết nối tới Pod `payments`
+### 6.4. Allow `orders` to Connect to `payments` Pods
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -386,9 +386,9 @@ spec:
           port: 8443
 ~~~
 
-Vì `to` chỉ có `podSelector`, nó tham chiếu các Pod `app=payments` **trong cùng namespace `apps`**. Policy không cho phép mọi Pod tên tương tự ở namespace khác.
+Because `to` contains only `podSelector`, it matches `app=payments` Pods **within the same `apps` namespace**—not similarly labeled Pods in other namespaces.
 
-### 6.5. Cho `payments` nhận kết nối từ `orders`
+### 6.5. Allow `payments` to Receive Connections from `orders`
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -412,27 +412,27 @@ spec:
           port: 8443
 ~~~
 
-Vì default deny đang cô lập cả hai chiều, **cần cả allow egress ở `orders` và allow ingress ở `payments`** để đường ứng dụng này được phép theo semantics của NetworkPolicy chuẩn.
+Because default-deny isolates both directions, **both `orders` egress and `payments` ingress must be allowed** under standard NetworkPolicy semantics.
 
-### 6.6. Kết quả mong muốn
+### 6.6. Expected Outcomes
 
-| Luồng | Kết quả dự kiến | Điều kiện bổ sung |
+| Flow | Expected Result | Additional Conditions |
 |---|---|---|
-| `orders → CoreDNS UDP/TCP 53` | ALLOW | Resolver path và CNI khớp giả định |
-| `orders → payments:8443/TCP` | ALLOW | Service endpoints đúng; TLS/app hoạt động |
-| `orders → payments:5432/TCP` | DENY | Không policy khác cấp phép port này |
-| `orders → random Pod in apps:8443` | DENY | Random Pod không được gán label phù hợp |
-| `payments → orders` chủ động tạo connection mới | DENY | Trừ khi có allow policy riêng |
-| `orders → external DNS/Internet` | DENY | Không có other egress allow; node/host exceptions phụ thuộc datapath |
-| `orders → payments` qua direct Pod IP | Có thể ALLOW trên 8443 | NP chọn **đích Pod**, không bắt buộc caller phải qua DNS Service |
+| `orders → CoreDNS UDP/TCP 53` | ALLOW | Resolver path and CNI match assumptions |
+| `orders → payments:8443/TCP` | ALLOW | Healthy Service endpoints; TLS/app working |
+| `orders → payments:5432/TCP` | DENY | No other policy permits this port |
+| `orders → random Pod in apps:8443` | DENY | Random Pod lacks matching label |
+| `payments → orders` new outbound connection | DENY | Unless explicitly allowed separately |
+| `orders → external DNS/Internet` | DENY | No other egress allow; node/host exceptions depend on datapath |
+| `orders → payments` via direct Pod IP | May ALLOW on 8443 | NP selects **target Pods**, without forcing clients through DNS first |
 
-Hàng cuối rất quan trọng: **NetworkPolicy cho phép lưu lượng tới Pod phù hợp, không bắt buộc client đã hỏi DNS trước**. Một client biết IP của `payments` có thể kết nối trực tiếp nếu network policy và route cho phép. Nếu ứng dụng cần chứng minh đúng service identity, phải dùng **TLS/mTLS hostname/workload identity và AuthZ**, không chỉ yêu cầu “truy vấn DNS trước”.
+That final row is crucial: **NetworkPolicy permits traffic to matching Pods without requiring prior DNS queries.** A client knowing `payments`'s IP can connect directly if network policy and routes permit it. Proving service identity requires **TLS/mTLS hostname/workload verification and AuthZ**, not expecting clients to "ask DNS first."
 
-## 7. Cross-namespace service discovery và tenant isolation
+## 7. Cross-Namespace Service Discovery and Tenant Isolation
 
-Giả sử chuyển `payments` sang namespace `finance`, và `orders` ở `apps`. Tên DNS đầy đủ tương ứng có thể là `payments.finance.svc.cluster.local`.
+Suppose `payments` moves to namespace `finance` while `orders` stays in `apps`. The full DNS name becomes `payments.finance.svc.cluster.local`.
 
-### 7.1. Egress policy với hai selector kết hợp
+### 7.1. Egress Policy Combining Two Selectors
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -459,7 +459,7 @@ spec:
           port: 8443
 ~~~
 
-Policy tương ứng **cho phép egress** tới `payments` ở `finance`; nếu Pod đích bị ingress-isolated, cũng phải cấp **ingress tại namespace `finance`** cho source `orders` thuộc `apps`.
+This policy **permits egress** to `payments` in `finance`; if destination Pods are ingress-isolated, add a matching **ingress rule in `finance`** permitting `orders` from `apps`.
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -486,513 +486,513 @@ spec:
           port: 8443
 ~~~
 
-Hai YAML này là **các ví dụ thay thế** cho trường hợp cross-namespace, không phải yêu cầu thêm chúng lên cluster cùng ví dụ trước mà không kiểm tra các allow rules cộng gộp.
+These two YAMLs are **alternative examples** for cross-namespace setups—do not stack them on top of the earlier examples without auditing additive allow rules.
 
-### 7.2. Label và namespace cũng là tài sản bảo mật
+### 7.2. Labels and Namespaces Are Security Assets Too
 
-Một rủi ro thường bị quên: nếu caller có quyền tạo Pod với label `app=orders` hoặc thay label namespace thành một giá trị được whitelist, nó có thể thỏa điều kiện NetworkPolicy dù không phải workload có danh tính mong muốn.
+An often-overlooked risk: if a caller can deploy a Pod labeled `app=orders` or edit a namespace label to match a whitelisted value, it satisfies NetworkPolicy selectors despite lacking the real workload identity.
 
-Do đó cần:
+Therefore:
 
-- RBAC/admission giới hạn quyền tạo/sửa namespace, Pod, labels và service accounts.
-- Không dùng label client tự điền làm chứng cứ nhận diện mạnh duy nhất.
-- Áp admission constraints với nhãn security-sensitive, namespace owner và workload identity.
-- Kết hợp **mTLS/service accounts/IAM** và application authorization cho quyền nghiệp vụ.
-- Theo dõi drift khi `Deployment`, `Service`, `EndpointSlice` hoặc policy được thay đổi.
+- Restrict rights to create/edit namespaces, Pods, labels, and service accounts via RBAC/admission controls.
+- Never use client-controlled labels as the sole strong identity proof.
+- Constrain security-sensitive labels, namespace ownership, and workload identities via admission policies.
+- Pair with **mTLS/service accounts/IAM** and application authorization for business permissions.
+- Monitor drift when `Deployment`, `Service`, `EndpointSlice`, or policies change.
 
-**NetworkPolicy không phải hệ thống xác thực Pod.** Nó áp chính sách theo metadata và địa chỉ/traffic mà datapath quan sát được. Cách cứng hóa metadata và chủ thể tạo Pod là một phần của threat model.
+**`NetworkPolicy` is not a Pod authentication system.** It filters based on metadata and traffic observed by the datapath. Hardening who sets metadata and launches Pods is part of the threat model.
 
-## 8. EndpointSlice, headless Service và đích động
+## 8. `EndpointSlice`, Headless Services, and Dynamic Destinations
 
-### 8.1. EndpointSlice và cập nhật instance
+### 8.1. `EndpointSlice` and Instance Updates
 
-Các Service controller/nguồn được phép có thể tạo **EndpointSlice** để mô tả những endpoint tương ứng với Service. Khi Pod được tạo mới, scale hoặc đổi readiness, tập endpoint thay đổi.
+Service controllers/authorized sources publish **`EndpointSlice`** objects tracking current Service backends. As Pods scale, roll, or flip readiness, endpoints update.
 
-Điều cần phân biệt:
+Distinguish carefully:
 
-- **DNS trả tên/địa chỉ tại một thời điểm**; dữ liệu cache/TTL và connection pooling có thể giữ endpoint cũ trong một khoảng thời gian.
-- **NetworkPolicy theo label Pod** thường phù hợp hơn hardcode IP Pod, vì endpoint IP có thể đổi.
-- **Service selector** và **NetworkPolicy selector** phải được đối chiếu: nếu Service chọn `app=payments` nhưng policy chỉ cho `role=payment-v1`, backend rollout có thể bị lỗi khi gắn label không nhất quán.
-- Những Service **không có selector** hoặc EndpointSlice được quản trị thủ công có trust model khác: cần giới hạn quyền thay endpoint và kiểm tra destination IP/identity.
+- **DNS returns names/addresses at a point in time**; caches, TTLs, and connection pools can retain stale endpoints briefly.
+- **Pod-label NetworkPolicies** handle Pod IP churn far better than hardcoded IPs.
+- **Service selectors** and **NetworkPolicy selectors** must stay aligned: if a Service selects `app=payments` while policy selects `role=payment-v1`, inconsistent labels during rollouts break connectivity.
+- Selectorless Services or manually managed EndpointSlices carry a distinct trust model: lock down endpoint write rights and verify destination IPs/identities.
 
-### 8.2. Headless Service
+### 8.2. Headless Services
 
-Với `clusterIP: None`, client có thể nhận trực tiếp IP của các Pod được phục vụ. Khi endpoint thay đổi nhanh, kết nối mới được tái định tuyến dựa trên discovery mới; những connection dài hạn có thể vẫn bám endpoint cũ.
+With `clusterIP: None`, clients receive backend Pod IPs directly. When endpoints churn rapidly, new connections follow fresh discovery while long-lived connections stick to older backends.
 
-Nếu chọn đích theo Pod labels, NetworkPolicy có thể theo kịp Pod churn nhờ CNI được cấu hình đúng. Nhưng nếu discovery trả IP **ngoài cluster**, selectors có thể không bao phủ. Không mặc định cấu hình egress tới một ClusterIP duy nhất như cách bảo vệ mọi mô hình Service.
+Matching targets by Pod labels lets compliant CNIs track churn seamlessly. Yet if discovery returns **out-of-cluster IPs**, label selectors will not cover them. Never assume egress to one ClusterIP protects every Service mode.
 
-### 8.3. ExternalName và outbound external service
+### 8.3. `ExternalName` and Outbound External Services
 
-Với Kubernetes `ExternalName`, DNS thường cung cấp alias/CNAME trỏ tới tên ngoài cluster. Nó **không**:
+Kubernetes `ExternalName` typically returns a DNS alias/`CNAME` pointing outside the cluster. It **does not**:
 
-1. Tự tạo Service proxy tới IP bên ngoài.
-2. Tự mở firewall/egress NetworkPolicy.
-3. Xác minh TLS certificate của hostname được alias.
-4. Chặn client gọi IP/public hostname khác để bypass.
+1. Create a Service proxy to external IPs.
+2. Open egress firewalls or NetworkPolicies.
+3. Validate TLS certificates on the aliased hostname.
+4. Stop clients from calling other IPs/hostnames directly.
 
-Nếu client kết nối đến tên Service nội bộ nhưng đích cuối có certificate chỉ hợp với tên external, thiết kế TLS/SNI/hostname validation phải được làm rõ; không “fix” bằng bỏ certificate verification.
+When clients connect via an internal Service name while the remote server presents a certificate valid only for the external hostname, clarify **TLS/SNI/hostname validation** design—never "fix" it by disabling certificate checks.
 
-### 8.4. IP/FQDN-based egress: một giới hạn quan trọng
+### 8.4. IP/FQDN-Based Egress: An Important Limitation
 
-Kubernetes NetworkPolicy chuẩn hỗ trợ CIDR qua `ipBlock`, **không** có trường native `toFQDNs`. Với dịch vụ SaaS dùng CDN có IP thay đổi hoặc DNS geo-routing:
+Standard Kubernetes `NetworkPolicy` supports CIDRs via `ipBlock` and has **no** native `toFQDNs` field. For SaaS endpoints behind CDNs with rotating IPs or geo-DNS:
 
-- Chỉ allow một IP tĩnh có thể làm gãy dịch vụ khi DNS trả IP mới.
-- Mở cả `0.0.0.0/0` hoặc `::/0` để giảm lỗi có thể tạo egress quá rộng.
-- Một số CNI/secure web gateways hỗ trợ **FQDN-aware egress**, DNS proxy, L7 HTTP policy hoặc service identity policy; đây là **khả năng mở rộng riêng**, cần kiểm tra policy update, cache, TTL, CNAME, IPv6 và đường bypass.
-- **Chỉ thấy DNS lookup hợp lệ không có nghĩa kết nối tiếp theo bị ràng buộc vào đúng tên đã lookup**. Client có thể dùng cached IP, direct IP, DoH hoặc DNS ngoài policy.
+- Allowlisting a single static IP breaks when DNS shifts.
+- Opening `0.0.0.0/0` or `::/0` to avoid breakage creates wide-open egress.
+- Some CNIs/secure web gateways provide **FQDN-aware egress**, DNS proxies, L7 HTTP policies, or identity policies; recognize these as **vendor extensions** requiring checks on policy sync lag, caches, TTLs, `CNAME`s, IPv6, and bypasses.
+- **Observing a valid DNS query does not bind subsequent sockets to that resolved IP.** Clients can use cached IPs, direct IPs, DoH, or rogue resolvers.
 
-Đối với ứng dụng public, có thể kết hợp egress gateway, proxy có TLS verification, allowlist được quản lý và workload identity để bảo vệ phù hợp hơn so với IP-only policy.
+For public external APIs, egress gateways, TLS-verifying proxies, managed allowlists, and workload identities provide stronger protection than IP-only rules.
 
-## 9. Không nhầm DNS reachability với DNS security
+## 9. Do Not Confuse DNS Reachability with DNS Security
 
-Cho phép Pod truy vấn DNS là **quyền network**; nó không tự chứng minh câu trả lời là đúng hoặc dịch vụ có thẩm quyền.
+Permitting DNS queries is a **network reachability right**; it does not guarantee answers are authentic or target services are authoritative.
 
-| Vấn đề | Cách xuất hiện | Lớp kiểm soát |
+| Issue | How It Appears | Control Layers |
 |---|---|---|
-| **Rogue resolver** | Pod bị đưa tới máy phân giải không được quản lý | Egress restriction, resolver config, node security |
-| **DNS poisoning/misconfiguration** | Resolver/record sai, TTL cũ hoặc zone lẫn | DNSSEC khi áp dụng, change control, logging, monitoring |
-| **Service-name enumeration** | Caller đoán tên service và hỏi DNS | DNS access controls khi có, giảm lộ metadata; chủ yếu phải bảo vệ kết nối |
-| **DNS tunneling/exfiltration** | Dùng truy vấn DNS làm kênh truyền dữ liệu trái phép | Resolver egress, query analytics, endpoint controls |
-| **DoH/DoT bypass** | App dùng HTTPS/TLS resolver khác policy | Egress/web policies, control agent, application audit |
-| **DNS amplification/abuse** | Query storm hoặc bất thường traffic | Rate limit, capacity, cache, alerts |
-| **Private DNS view leak** | Tên nội bộ bị hỏi ra public resolver | Split DNS và egress DNS restriction |
+| **Rogue resolver** | Pod steered to unmanaged resolver | Egress caps, resolver configs, node security |
+| **DNS poisoning/misconfig** | Wrong records, stale TTLs, zone leaks | DNSSEC where applicable, change control, logging, monitoring |
+| **Service-name enumeration** | Callers guess names via DNS | DNS ACLs where available, minimize metadata; secure target connections primarily |
+| **DNS tunneling/exfiltration** | Abusing queries as covert data channels | Resolver egress, query analytics, endpoint controls |
+| **DoH/DoT bypass** | Apps querying external HTTPS/TLS resolvers | Egress/web policies, endpoint agents, app audits |
+| **DNS amplification/abuse** | Query storms or abnormal traffic | Rate limits, capacity, caching, alerts |
+| **Private DNS view leaks** | Internal names leaked to public resolvers | Split DNS and DNS egress restrictions |
 
-**Đừng coi khóa UDP 53 đủ để chặn mọi DNS query**: DNS có thể chạy trên TCP 53, DoT, DoH hoặc resolver được nhúng trong ứng dụng. Ngược lại, không chặn toàn bộ HTTPS chỉ vì có thể chứa DoH mà không hiểu các dịch vụ HTTPS hợp lệ.
+**Do not assume blocking UDP 53 blocks all DNS**: DNS runs over TCP 53, DoT, DoH, or embedded app resolvers. Conversely, do not block all HTTPS blindly just because DoH uses 443 without understanding legitimate traffic.
 
-### 9.1. CoreDNS bản thân cũng cần kết nối control plane
+### 9.1. CoreDNS Itself Needs Control-Plane Connectivity
 
-Một policy do đội bảo mật áp lên `kube-system` không đúng có thể làm CoreDNS **không gọi được Kubernetes API server** để theo dõi Service/EndpointSlice, hoặc **không hỏi được upstream resolver** cho domain công khai theo cấu hình.
+A poorly scoped policy on `kube-system` can block CoreDNS from **reaching the Kubernetes API server** to watch Services/EndpointSlices, or from **forwarding to configured upstream resolvers**.
 
-Khi bảo vệ DNS system components, cần kiểm kê riêng:
+When securing DNS components, inventory separately:
 
-- CoreDNS ↔ Kubernetes API server theo phương thức được hạ tầng triển khai.
-- CoreDNS ↔ upstream resolver/forwarder, nếu có.
-- Health/metrics endpoint, logging và sự sẵn sàng của resolver.
-- NodeLocal DNSCache ↔ CoreDNS/upstream và health của DaemonSet tương ứng.
-- Policy ở namespace hệ thống, node firewall và control plane network; không giả định NetworkPolicy chuẩn đủ bao trùm hostNetwork/host processes.
+- CoreDNS ↔ Kubernetes API server per cluster networking.
+- CoreDNS ↔ upstream resolvers/forwarders if used.
+- Health/metrics endpoints, logging, and resolver availability.
+- NodeLocal DNSCache ↔ CoreDNS/upstreams and DaemonSet health.
+- System-namespace policies, node firewalls, and control-plane networks; never assume standard `NetworkPolicy` governs `hostNetwork`/host processes identically.
 
-Không cho mọi ứng dụng quyền Kubernetes API chỉ vì DNS cần quyền read/watch Service. **Service account/RBAC của DNS** và app workloads phải được tách.
+Never grant all applications Kubernetes API rights just because DNS needs Service read/watch permissions. Keep **DNS ServiceAccounts/RBAC** strictly separate from app workloads.
 
-## 10. Service registry: Consul, Eureka và hệ thống tự quản
+## 10. Service Registries: Consul, Eureka, and Self-Managed Systems
 
-Trong mô hình registry API, client/agent có thể:
+With registry APIs, clients/agents may:
 
-- **Register:** thông báo instance/service và health state.
-- **Discover/read:** tra endpoint hiện hành của service.
-- **Watch/subscribe:** nhận cập nhật khi endpoint thay đổi.
-- **Health check:** đánh giá khả năng phục vụ theo phương pháp triển khai.
-- **Deregister:** rút endpoint cũ khi rời hệ thống.
+- **Register:** advertise instances/services and health status.
+- **Discover/read:** query active endpoints for a service.
+- **Watch/subscribe:** receive live endpoint updates.
+- **Health check:** evaluate serving status per implementation.
+- **Deregister:** withdraw stale endpoints on exit.
 
-Các thao tác này có **mức quyền khác nhau**. Một ứng dụng chỉ cần gọi `payments` thường **không nên có quyền đăng ký đè endpoint `payments`** hoặc đổi health của service khác.
+These operations carry **very different privilege levels**. An app merely calling `payments` should **never hold permissions to overwrite `payments` endpoints** or alter another service's health.
 
-### 10.1. Phân tách policy theo vai trò
+### 10.1. Separating Policy by Role
 
-| Chủ thể | Quyền cần thiết | Quyền cần tránh |
+| Principal | Needed Permissions | Permissions to Deny |
 |---|---|---|
-| Application consumer | Đọc endpoint của service được phép | Đổi registry entries, ACL, admin API |
-| Service instance/agent | Đăng ký/trả health cho danh tính của chính nó | Đăng ký thay service khác |
-| Registry controller | Quản lý instance theo phạm vi operator | Dùng cùng credential admin cho mọi Pod |
-| Operator | Điều tra và thay config được phê duyệt | Truy cập admin trực tiếp từ mọi app namespace |
-| Security/automation | Audit, reconcile và thu hồi quyền | Log token/secret nguyên bản |
+| Application consumer | Read endpoints for permitted services | Edit registry entries, ACLs, admin APIs |
+| Service instance/agent | Register/report health for its own identity | Register on behalf of other services |
+| Registry controller | Manage instances within operator scope | Sharing one admin credential across every Pod |
+| Operator | Investigate and apply approved config edits | Direct admin access from every app namespace |
+| Security/automation | Audit, reconcile, revoke permissions | Logging raw tokens/secrets |
 
-### 10.2. Một kết nối registry cần bảo vệ cả L3/L4 và L7
+### 10.2. Registry Connections Need Both L3/L4 and L7 Protection
 
-- **Network policy:** Pod nào được kết nối registry endpoint, qua TCP/UDP port và network segment nào?
-- **TLS/mTLS:** client xác minh đúng registry server và registry xác minh caller khi phù hợp.
-- **Registry ACL/RBAC:** caller có quyền `read`, `register`, `update`, `watch` đối tượng nào?
-- **Integrity of records:** ai được sửa service name, tags, health, zone, address và port?
-- **Egress/application policy:** sau khi nhận endpoint, caller vẫn phải có quyền kết nối và thực hiện API request.
+- **Network policy:** which Pods reach the registry endpoint, over which TCP/UDP ports and segments?
+- **TLS/mTLS:** clients verify the true registry server and registry verifies callers where appropriate.
+- **Registry ACL/RBAC:** which objects can each caller `read`, `register`, `update`, or `watch`?
+- **Record integrity:** who may edit service names, tags, health, zones, addresses, and ports?
+- **Egress/application policy:** after discovering an endpoint, callers still need connection rights and API permissions.
 
-Không kết luận “registry có TLS” nghĩa là mọi client đều được phép sửa record; cũng không coi một ACL registry đầy đủ là thay thế firewall và application authorization.
+Never assume "registry uses TLS" means every client can edit records; nor does a registry ACL replace firewalls and application authorization.
 
-### 10.3. Registry poisoning và health state bị thao túng
+### 10.3. Registry Poisoning and Manipulated Health State
 
-Nếu attacker sửa được endpoint của service `payments` thành máy của họ, client có thể nhận đường sai dù DNS/registry query hợp lệ. Phòng vệ gồm:
+If an attacker modifies `payments`'s endpoint to point to an attacker-controlled host, clients follow legitimate discovery to the wrong target. Defend by:
 
-- Chỉ cho agent/service identity được phép đăng ký endpoint của chính mình.
-- Kiểm tra ownership/zone/namespace và tập địa chỉ được chấp nhận.
-- TLS/mTLS với **server identity của dịch vụ đích** sau discovery.
-- Giám sát thay đổi endpoint/health bất thường và tài khoản thao tác.
-- Không đặt fail-open policy “registry unavailable → gọi bất kỳ IP tìm được”.
+- Restricting agents/service identities to register only their own endpoints.
+- Validating ownership, zone, namespace, and accepted address ranges.
+- Enforcing TLS/mTLS verifying the **target service's server identity** after discovery.
+- Alerting on anomalous endpoint/health changes and acting accounts.
+- Never failing open ("registry unavailable → connect to any found IP").
 
-## 11. Service mesh, sidecar và network policy
+## 11. Service Meshes, Sidecars, and NetworkPolicy
 
-Service mesh có thể cho proxy bên cạnh workload thực hiện service discovery, mTLS, retry và L7 authorization. Nhưng điều đó **không loại bỏ** câu hỏi về mạng:
+Service meshes deploy workload proxies handling discovery, mTLS, retries, and L7 authorization. Yet they **do not eliminate** network questions:
 
-1. Pod ứng dụng cần kết nối tới local sidecar hoặc inbound/outbound proxy.
-2. Sidecar cần lấy cấu hình/service discovery từ **mesh control plane**.
-3. Data plane proxy cần kết nối service endpoint đích.
-4. Nếu có mTLS, peer workload identity/authorization vẫn phải được xác minh.
-5. Một số ứng dụng có thể có luồng **bypass proxy**, cần được policy hóa.
+1. App containers still connect to local sidecars or inbound/outbound proxies.
+2. Sidecars fetch configs/discovery from the **mesh control plane**.
+3. Data-plane proxies connect to target service endpoints.
+4. With mTLS, peer workload identity/authorization must still be verified.
+5. Some apps may have **proxy-bypass** traffic requiring explicit policy.
 
-Khi sidecar là container **cùng Pod**, NetworkPolicy chuẩn chọn **Pod**, không phân biệt mọi process/container theo cách của host firewall. Nếu mesh intercept traffic, source/destination mà CNI nhìn thấy có thể khác với suy luận ban đầu. Cần kiểm tra CNI integration và network namespace thực tế.
+When a sidecar shares the **Pod network namespace**, standard `NetworkPolicy` selects the **Pod**, rather than distinguishing individual containers/processes inside it like host firewalls. If meshes intercept packets, CNI-observed sources/destinations may differ from naive assumptions—verify CNI integration and real datapaths.
 
-### 11.1. DNS capture trong mesh
+### 11.1. DNS Capture in Meshes
 
-Một số service mesh có thể intercept DNS hoặc proxy DNS lookup, khiến DNS name đi qua local proxy trước khi tới CoreDNS hoặc registry. Chỉ cấp egress từ Pod tới CoreDNS đôi khi chưa đủ, hoặc có thể không đúng point of enforcement. Khi đó:
+Some meshes intercept DNS or proxy DNS lookups through the local proxy before CoreDNS or registries. Allowing egress purely from Pods to CoreDNS may misalign with the actual enforcement point. Verify:
 
-- Kiểm tra DNS capture đã bật chưa, intercept rules và sidecar lifecycle.
-- Xác định backend resolver/control-plane path và timeout.
-- Giữ chính sách đường từ proxy tới service endpoint.
-- Xác minh L7 authorization và không để DNS route bypass mesh security.
+- Whether DNS capture is enabled, interception rules, and sidecar startup ordering.
+- Backend resolver/control-plane paths and timeouts.
+- Proxy-to-endpoint network rules.
+- L7 authorization and ensuring DNS paths never bypass mesh security.
 
-### 11.2. mTLS có thay NetworkPolicy được không?
+### 11.2. Can mTLS Replace NetworkPolicy?
 
-**Không thay hoàn toàn.** mTLS xác thực peer và bảo vệ kênh theo phạm vi mesh; NetworkPolicy giảm **lateral movement và reachability** ở tầng mạng. Kết hợp:
+**Not completely.** mTLS authenticates peers and encrypts channels within mesh scope; `NetworkPolicy` curbs **lateral movement and L3/L4 reachability**. Combine:
 
-- **NetworkPolicy:** default deny + allow đúng source/destination/port.
-- **Mesh AuthorizationPolicy** (nếu có): workload identity, method/path và service-specific permissions.
-- **API AuthZ:** người dùng cuối/tenant/object-level permission.
-- **Infrastructure IAM/RBAC:** ai được chỉnh labels, route, certificates và policy.
+- **`NetworkPolicy`:** default deny + narrow source/destination/port allows.
+- **Mesh `AuthorizationPolicy`** (if available): workload identity, method/path, service permissions.
+- **API AuthZ:** end-user/tenant/object-level permissions.
+- **Infrastructure IAM/RBAC:** governing edits to labels, routes, certificates, and policies.
 
-Nếu sidecar bị bypass, mTLS/mesh policy có thể không còn cover traffic; NetworkPolicy giúp giảm phần nào blast radius. Nếu Pod selectors bị lạm dụng, mTLS identity có thể tiếp tục chặn caller giả danh.
+If a sidecar is bypassed, mesh mTLS/policies may miss traffic; `NetworkPolicy` contains blast radius. If Pod selectors are spoofed, mTLS identities still block impostors.
 
-## 12. Dual-stack, cloud và các dạng discovery ngoài cluster
+## 12. Dual-Stack, Cloud, and Out-of-Cluster Discovery
 
-### 12.1. IPv6 và chính sách nhất quán
+### 12.1. IPv6 and Policy Parity
 
-Một hệ thống dual-stack có thể trả A và AAAA, DNS Service hoặc backend có địa chỉ IPv4/IPv6. NetworkPolicy cần được kiểm thử với cả hai:
+Dual-stack environments return `A` and `AAAA` records with IPv4/IPv6 Service/backend addresses. Test `NetworkPolicy` across both families:
 
-- Một allow CIDR IPv4 không tự bao gồm IPv6.
-- FQDN có thể resolve tới IPv6 mà client ưu tiên theo hệ điều hành/Happy Eyeballs.
-- CNI/cloud network policy phải có enforcement cho traffic IPv6 theo thiết kế.
-- Không suy ping IPv4 fail là đã chặn được gRPC/HTTPS IPv6.
+- An IPv4 allow CIDR never includes IPv6.
+- FQDNs can resolve to IPv6 preferred by the OS/Happy Eyeballs.
+- Verify CNI/cloud network policies actually enforce IPv6 per design.
+- Never assume failing IPv4 pings prove IPv6 gRPC/HTTPS is blocked.
 
-Không mở `::/0` chỉ để khắc phục ứng dụng IPv6 bị timeout. Thay vào đó xác minh DNS answer, route và destination workload/egress policy.
+Never open `::/0` just to silence IPv6 app timeouts. Verify DNS answers, routes, and destination workload/egress policies instead.
 
-### 12.2. Cloud VPC/VNet và hybrid service discovery
+### 12.2. Cloud VPC/VNet and Hybrid Service Discovery
 
-Trong hybrid cloud, một DNS query có thể được forward từ on-premises resolver đến **private DNS zone** trong cloud qua VPN/Direct Connect/ExpressRoute hoặc kết nối riêng tương ứng. Những lớp policy phải khớp:
+In hybrid clouds, on-prem resolvers may forward DNS queries to **cloud private DNS zones** across VPN/Direct Connect/ExpressRoute or dedicated interconnects. Align all layers:
 
-| Lớp | Cần xem |
+| Layer | What to Check |
 |---|---|
-| DNS forwarding | Zone nào forward đi đâu, resolver IP nào được phép |
-| Network routing | VPC/VNet/subnet/VRF route đến private endpoints |
-| Security groups / cloud firewalls | Source workloads và port tới service endpoints |
-| Kubernetes/CNI policy | Pod-level ingress/egress và DNS path |
-| Service identity | TLS hostname, mTLS/authorization và token scopes |
-| Observability | DNS query, flow logs, service discovery failures và cloud audit |
+| DNS forwarding | Which zones forward where; which resolver IPs are permitted |
+| Network routing | VPC/VNet/subnet/VRF routes to private endpoints |
+| Security groups / cloud firewalls | Source workloads and ports to service endpoints |
+| Kubernetes/CNI policy | Pod ingress/egress and DNS paths |
+| Service identity | TLS hostnames, mTLS/authorization, token scopes |
+| Observability | DNS queries, flow logs, discovery errors, cloud audits |
 
-Một private DNS name **không tự làm ứng dụng trở thành private**, nếu endpoint cũng public hoặc firewall mở rộng; cần kiểm tra exposure thật và identity.
+A private DNS name **does not make an app private** if its endpoint remains public or firewalls stay wide open; verify real exposure and identity.
 
-### 12.3. mDNS trên Wi-Fi/IoT không giống DNS unicast trong cluster
+### 12.3. mDNS on Wi-Fi/IoT Differs from Cluster Unicast DNS
 
-mDNS thường sử dụng **multicast UDP 5353** trong phạm vi mạng cục bộ. Nó có thể làm lộ tên thiết bị hoặc dịch vụ như printer/IoT cho các client cùng broadcast/multicast domain.
+mDNS commonly uses **multicast UDP 5353** on local links, potentially leaking device or service names (printers, IoT) across a shared broadcast/multicast domain.
 
-Khác với Kubernetes ClusterIP DNS, multicast discovery phụ thuộc L2/VLAN, AP client isolation, multicast filtering hoặc gateway proxy khi đi giữa zone. **NetworkPolicy Kubernetes không phải giải pháp tổng quát cho mDNS trên mạng Wi-Fi.** Cần thiết kế VLAN, firewall/multicast gateway, NAC và chính sách xuất bản service phù hợp.
+Unlike Kubernetes ClusterIP DNS, multicast discovery relies on L2/VLANs, AP client isolation, multicast filtering, or inter-zone gateway proxies. **Kubernetes `NetworkPolicy` is not a general solution for Wi-Fi mDNS.** Design VLANs, firewalls/multicast gateways, NAC, and service publishing policies appropriately.
 
-## 13. Threat modeling: những đường phá vỡ boundary
+## 13. Threat Modeling: Ways Boundaries Break
 
-| ID | Rủi ro | Kịch bản | Kiểm soát và phép kiểm |
+| ID | Risk | Scenario | Controls & Verification |
 |---|---|---|---|
-| D01 | **Mở egress DNS toàn Internet** | Pod có thể hỏi resolver trái policy | Allow resolver được quản lý, giám sát DoH/DoT |
-| D02 | **Quên TCP 53** | UDP query lớn/truncated hoặc một số kịch bản retry bị lỗi | Kiểm thử DNS UDP/TCP và response size |
-| D03 | **Policy selector OR nhầm AND** | Mở quyền sang cả namespace/Pod không mong muốn | Review cấu trúc một peer và nhiều peer |
-| D04 | **Label spoofing** | Attacker tự tạo Pod có label được allow | Namespace RBAC, admission, workload identity |
-| D05 | **Default deny không được CNI enforce** | Policy object tồn tại nhưng traffic vẫn đi | Kiểm tra CNI support, negative network tests |
-| D06 | **NodeLocal DNSCache bị bỏ sót** | DNS thất bại dù đã allow CoreDNS Pods | Kiểm tra `resolv.conf`, path, node/CNI policy |
-| D07 | **CoreDNS mất Kubernetes API access** | Service/EndpointSlice thay nhưng record không cập nhật | RBAC, API connectivity, CoreDNS logs |
-| D08 | **Registry record bị thay** | Endpoint `payments` trỏ tới attacker | Registry RBAC, certificate identity, change audit |
-| D09 | **Service selector trùng/nhầm** | Service chọn sai Pod hoặc cả tenant khác | Label governance, EndpointSlice inspection |
-| D10 | **Direct Pod IP bypass discovery** | Caller kết nối đích mà không hỏi DNS | NetworkPolicy và mTLS/AuthZ ở đích |
-| D11 | **Headless endpoint churn** | IP cũ gây timeout hoặc trỏ workload khác sau tái sử dụng | Client retry/TTL, label policy và identity |
-| D12 | **ExternalName hoặc CDN IP drift** | Egress allowlist lỗi hoặc bị mở quá rộng | FQDN-aware control được thẩm định, egress proxy |
-| D13 | **DoH/DoT bypass** | Client dùng HTTPS/853 tới resolver khác | Egress/web policy, endpoint governance |
-| D14 | **IPv6 policy gap** | IPv4 bị deny nhưng AAAA/IPv6 còn kết nối được | Dual-stack tests, IPv6 firewall/CNI |
-| D15 | **Mesh DNS capture/sidecar bypass** | Policy không chặn đường được suy đoán | Kiểm thử datapath, mesh identity và CNI integration |
-| D16 | **Cross-tenant registry read** | Client thấy service metadata của tenant khác | Registry ACL và namespace isolation |
-| D17 | **Egress chạm Kubernetes API** | App Pod có token/route tới API không cần thiết | Kube RBAC, service account controls, network scope |
-| D18 | **Health thông tin sai** | Endpoint unhealthy vẫn được chọn | Health checks, readiness, retry budget, SLO |
-| D19 | **DNS queries/logs lộ metadata** | Query names bộc lộ hệ thống nhạy cảm | RBAC log, retention, redaction |
-| D20 | **Allow policy cộng gộp mở rộng** | Policy khác thêm `egress to any` làm default deny vô hiệu thực tế | Policy inventory, admission guardrail, drift detection |
-| D21 | **Node/hostNetwork bypass assumptions** | Host process không chịu Pod NetworkPolicy như dự tính | Node firewall, CNI-specific controls, host hardening |
-| D22 | **mTLS identity không đúng service** | DNS tới attacker nhưng TLS client bỏ validate | Certificate/hostname/workload ID validation |
+| D01 | **Open DNS egress to Internet** | Pod queries rogue resolvers outside policy | Allow managed resolvers only; monitor DoH/DoT |
+| D02 | **Missing TCP 53** | Large/truncated UDP answers or TCP retries fail | Test UDP and TCP DNS across response sizes |
+| D03 | **Selector OR vs. AND mistake** | Exposes entire namespace or unrelated Pods | Review single-peer vs. multi-peer YAML blocks |
+| D04 | **Label spoofing** | Attacker creates Pods bearing allowed labels | Namespace RBAC, admission controls, workload identity |
+| D05 | **Default deny unenforced by CNI** | Policy object exists while traffic still flows | Verify CNI support; run negative network tests |
+| D06 | **NodeLocal DNSCache overlooked** | DNS fails despite allowing CoreDNS Pods | Inspect `resolv.conf`, datapath, node/CNI policy |
+| D07 | **CoreDNS loses Kubernetes API access** | Services/EndpointSlices change without DNS updates | RBAC, API connectivity, CoreDNS logs |
+| D08 | **Registry record tampered** | `payments` endpoint points to attacker host | Registry RBAC, cert identity, change audits |
+| D09 | **Overlapping/wrong Service selector** | Service routes to wrong Pods or another tenant | Label governance, EndpointSlice inspection |
+| D10 | **Direct Pod IP bypasses discovery** | Caller connects without querying DNS | NetworkPolicy plus target mTLS/AuthZ |
+| D11 | **Headless endpoint churn** | Stale IP times out or hits reassigned workload | Client retries/TTLs, label policy, identity checks |
+| D12 | **`ExternalName` or CDN IP drift** | Egress allowlists break or open too wide | Verified FQDN-aware controls, egress proxies |
+| D13 | **DoH/DoT bypass** | Client reaches external HTTPS/853 resolvers | Egress/web policies, endpoint governance |
+| D14 | **IPv6 policy gap** | IPv4 blocked while `AAAA`/IPv6 connects | Dual-stack tests, IPv6 firewall/CNI rules |
+| D15 | **Mesh DNS capture/sidecar bypass** | Policy misses real datapath | Test datapath, mesh identity, CNI integration |
+| D16 | **Cross-tenant registry reads** | Client views another tenant's service metadata | Registry ACLs and namespace isolation |
+| D17 | **Egress reaches Kubernetes API** | App Pod holds unnecessary API route/token | Kube RBAC, ServiceAccount controls, network scoping |
+| D18 | **Stale health info** | Unhealthy endpoint stays selected | Health checks, readiness, retry budgets, SLOs |
+| D19 | **DNS queries/logs leak metadata** | Query names reveal sensitive internal systems | Log RBAC, retention, redaction |
+| D20 | **Additive allow policy widens access** | Separate policy adds `egress to any`, voiding default deny | Policy inventory, admission guardrails, drift detection |
+| D21 | **Node/`hostNetwork` bypass assumptions** | Host process skips Pod NetworkPolicy unexpectedly | Node firewalls, CNI-specific controls, host hardening |
+| D22 | **mTLS identity mismatches service** | DNS steers to attacker while TLS client skips checks | Certificate/hostname/workload ID verification |
 
-### 13.1. Chọn ranh giới ưu tiên theo rủi ro
+### 13.1. Prioritizing Boundaries by Risk
 
-1. **Chống giả mạo registry:** quyền ghi Service/EndpointSlice/registry và xác minh identity đích.
-2. **Chặn lateral movement:** app egress và service ingress chỉ mở theo consumer/provider thực tế.
-3. **Ngăn DNS bypass:** resolver được quản lý, telemetry và kiểm soát DoH/DoT theo môi trường.
-4. **Bảo vệ control plane:** hạn chế service account token, quyền list/watch và management interface.
-5. **Kiểm chứng datapath:** CNI hỗ trợ, node-local/mesh/cloud behavior và IPv4/IPv6 nhất quán.
+1. **Protect registry integrity:** restrict Service/EndpointSlice/registry writes and verify target identity.
+2. **Block lateral movement:** open app egress and service ingress strictly per real consumer/provider pairs.
+3. **Prevent DNS bypasses:** enforce managed resolvers, telemetry, and DoH/DoT controls.
+4. **Harden the control plane:** restrict ServiceAccount tokens, list/watch privileges, and management interfaces.
+5. **Verify datapaths:** confirm CNI support, node-local/mesh/cloud behaviors, and IPv4/IPv6 parity.
 
-Không thể suy rằng “chỉ có DNS 53 được mở” nghĩa attacker không thể khám phá service. Discovery có thể xảy ra qua registry API, metadata, log, tệp cấu hình hoặc tên dễ đoán. **Điểm bảo vệ quyết định là không cho caller trái quyền chạm tới service/operation nhạy cảm**.
+Never assume "only port 53 is open" stops service discovery. Discovery also happens through registry APIs, metadata, logs, configs, or guessable naming. **The decisive control is denying unauthorized callers access to sensitive services and operations.**
 
-## 14. Quan sát và chẩn đoán từ DNS đến service
+## 14. Observability and Diagnostics from DNS to Service
 
-### 14.1. Các nguồn dữ liệu cần ghép
+### 14.1. Data Sources to Correlate
 
-| Nguồn | Thông tin cần xem | Phân biệt điều gì |
+| Source | Information to Inspect | What It Isolates |
 |---|---|---|
-| **Application** | Tên truy vấn, timeout, TLS error, HTTP/gRPC status | DNS vs TCP vs AuthN/AuthZ |
-| **Pod resolver config** | `nameserver`, `search`, `ndots` | Resolver nào và suffix nào đang được dùng |
-| **CoreDNS logs/metrics** | Query rate, RCODE, latency, upstream failure | NXDOMAIN/SERVFAIL/timeout |
-| **NodeLocal DNSCache** | Cache hits, forward errors, health | Resolver cục bộ hay upstream đang lỗi |
-| **Service/EndpointSlice** | ClusterIP, ports, endpoint addresses, readiness | Service có đích hoạt động không |
-| **NetworkPolicy/CNI** | Chosen labels, allowed/denied flows, policy revisions | Bị block ở egress hay ingress |
-| **Registry API** | ACL decisions, update actor, service revision, endpoint health | Caller không có quyền hay record sai |
-| **Mesh/proxy** | Service identity, route, mTLS, proxy error | Data plane reachability vs L7 denial |
-| **Cloud/node firewall** | Route, security group/ACL action, node flow logs | Policy ngoài cluster đang chặn |
-| **API service** | TLS peer, token scopes, 401/403, per-tenant decision | Gọi đúng đích nhưng không có quyền |
+| **Application** | Queried name, timeouts, TLS errors, HTTP/gRPC status | DNS vs. TCP vs. AuthN/AuthZ |
+| **Pod resolver config** | `nameserver`, `search`, `ndots` | Active resolver and search suffixes |
+| **CoreDNS logs/metrics** | Query rates, RCODEs, latency, upstream errors | `NXDOMAIN`/`SERVFAIL`/timeouts |
+| **NodeLocal DNSCache** | Cache hits, forwarding errors, health | Local cache vs. upstream failure |
+| **Service/EndpointSlice** | ClusterIP, ports, endpoint IPs, readiness | Whether Service has active backends |
+| **NetworkPolicy/CNI** | Selected labels, allow/deny flows, policy revisions | Blocked at egress vs. ingress |
+| **Registry API** | ACL decisions, updating actor, service revisions, health | Unauthorized caller vs. bad record |
+| **Mesh/proxy** | Service identity, routes, mTLS, proxy errors | Data-plane reachability vs. L7 denial |
+| **Cloud/node firewall** | Routes, SG/ACL actions, node flow logs | External-to-cluster blocks |
+| **API service** | TLS peer, token scopes, 401/403s, tenant decisions | Reached right target yet lacked permissions |
 
-### 14.2. Tách lớp lỗi theo triệu chứng
+### 14.2. Isolating Faults by Symptom
 
 ~~~mermaid
 flowchart TD
-    A["orders không gọi được payments"] --> D{"DNS lookup có kết quả?"}
-    D -->|"Không"| DNS["resolv.conf, CoreDNS/NodeLocal, UDP/TCP 53, CoreDNS RBAC"]
-    D -->|"Có"| S{"Service có endpoint ready?"}
-    S -->|"Không"| ES["Service selector, EndpointSlice, readiness"]
-    S -->|"Có"| N{"TCP 8443 kết nối được?"}
-    N -->|"Không"| NP["CNI ingress/egress, routing, Service NAT, node/cloud ACL"]
-    N -->|"Có"| T{"TLS/mTLS hợp lệ?"}
-    T -->|"Không"| TLS["Certificate, hostname, workload identity, mesh config"]
-    T -->|"Có"| H{"API trả success hay 401/403/5xx?"}
-    H -->|"401/403"| AZ["Kiểm tra user/service identity và quyền tenant/object"]
-    H -->|"5xx"| BE["Backend dependencies, timeout, retry, application logs"]
-    H -->|"Success"| OK["Ghi nhận đường đi và policy như mong đợi"]
+    A["orders cannot call payments"] --> D{"Did DNS lookup return an answer?"}
+    D -->|"No"| DNS["resolv.conf, CoreDNS/NodeLocal, UDP/TCP 53, CoreDNS RBAC"]
+    D -->|"Yes"| S{"Does Service have ready endpoints?"}
+    S -->|"No"| ES["Service selector, EndpointSlice, readiness"]
+    S -->|"Yes"| N{"Can TCP 8443 connect?"}
+    N -->|"No"| NP["CNI ingress/egress, routing, Service NAT, node/cloud ACLs"]
+    N -->|"Yes"| T{"Did TLS/mTLS succeed?"}
+    T -->|"No"| TLS["Certificate, hostname, workload identity, mesh config"]
+    T -->|"Yes"| H{"API returns success or 401/403/5xx?"}
+    H -->|"401/403"| AZ["Check user/service identity and tenant/object rights"]
+    H -->|"5xx"| BE["Backend dependencies, timeouts, retries, app logs"]
+    H -->|"Success"| OK["Record path and policy as expected"]
 ~~~
 
-**DNS query thành công không đủ kết luận policy ứng dụng đúng; connection timeout không đủ kết luận network policy đã deny đúng.** Hãy dùng test đối chứng từ một Pod hợp lệ và kiểm tra log tại điểm thực thi.
+**Passing DNS lookups do not prove application policies work; connection timeouts do not prove NetworkPolicy denied deliberately.** Run baseline checks from an authorized Pod and inspect logs at the enforcing layer.
 
-### 14.3. Metric vận hành hữu ích
+### 14.3. Useful Operational Metrics
 
-- Tỷ lệ DNS `NOERROR`, `NXDOMAIN`, `SERVFAIL`, timeout và p95/p99 query latency.
-- Tỷ lệ cache hit/forward error của NodeLocal DNSCache hoặc DNS proxy.
-- Số lượng Service/EndpointSlice, số endpoint `ready`, endpoint churn.
-- Số policy deny cho `orders → payments` và các luồng cross-namespace trái phép.
-- Kết nối TCP success/timeout theo service identity, port và CNI policy version.
-- mTLS handshake failures, HTTP 401/403/5xx và business SLO.
-- Registry read/write audit, quyền ACL thay đổi, bất thường số lượng đăng ký.
-- Drift của labels, namespace ownership, DNS resolver config và policy manifests.
+- DNS `NOERROR`, `NXDOMAIN`, `SERVFAIL`, timeout rates, and p95/p99 query latency.
+- NodeLocal DNSCache or DNS proxy cache-hit and forward-error rates.
+- Service/EndpointSlice counts, `ready` endpoint counts, and endpoint churn.
+- Policy deny counts for `orders → payments` and unauthorized cross-namespace flows.
+- TCP connection success/timeouts by service identity, port, and CNI policy version.
+- mTLS handshake failures, HTTP 401/403/5xx, and business SLOs.
+- Registry read/write audits, ACL edits, registration spikes.
+- Drift in labels, namespace ownership, DNS resolver configs, and policy manifests.
 
-Không log raw access token, secret của registry, payload nghiệp vụ hay query chứa dữ liệu cá nhân nếu không cần thiết. Khi quan sát DNS/flow logs, lưu timestamp, Pod UID/namespace và policy revision phù hợp để tránh gán nhầm khi IP được tái sử dụng.
+Avoid logging raw access tokens, registry secrets, business payloads, or queries containing personal data unless required. For DNS/flow logs, include timestamps, Pod UID/namespace, and policy revisions so recycled IPs never confuse attribution.
 
-## 15. Các lệnh chỉ đọc để kiểm chứng
+## 15. Read-Only Verification Commands
 
-Các lệnh dưới đây dùng cho **cluster lab hoặc cluster được cấp quyền kiểm tra**. Đừng tự áp NetworkPolicy, tắt DNS hoặc restart CNI/NodeLocal trong production chỉ để làm bài tập. Không giả định mọi container có shell/`nslookup`/`curl`.
+Commands below are for **lab clusters or authorized clusters**. Never apply NetworkPolicies, stop DNS, or restart CNI/NodeLocal in production just for exercises. Never assume every container includes shell/`nslookup`/`curl`.
 
-### 15.1. Xác nhận Service và EndpointSlice
+### 15.1. Verifying Service and EndpointSlice
 
 ~~~bash
-# Quan sát Service và endpoint của namespace apps.
+# Inspect Service and endpoints in namespace apps.
 kubectl -n apps get service payments -o wide
 kubectl -n apps get endpointslice \
   -l kubernetes.io/service-name=payments -o wide
 
-# Xem labels Pod liên quan đến policy.
+# Inspect Pod labels relevant to policies.
 kubectl -n apps get pods --show-labels
 ~~~
 
-Nếu Service không có endpoint, cần kiểm tra selector, Pod readiness và namespace. Không sửa network policy theo kiểu mở toàn bộ port để bù cho Service chưa có backend hợp lệ.
+If a Service has zero endpoints, check selectors, Pod readiness, and namespaces. Never widen network policies to open all ports to compensate for missing Service backends.
 
-### 15.2. Xác minh DNS và NetworkPolicy thực tế
+### 15.2. Inspecting DNS and Active NetworkPolicies
 
 ~~~bash
-# Quan sát resolver Services và labels Pod của hệ thống DNS.
+# Inspect DNS Services and system Pod labels.
 kubectl -n kube-system get services
 kubectl -n kube-system get pods --show-labels
 kubectl get namespaces --show-labels
 
-# Đọc policy, không apply/delete/edit.
+# Read policies without applying, deleting, or editing.
 kubectl -n apps get networkpolicy
 kubectl -n apps describe networkpolicy orders-allow-cluster-dns
 kubectl -n apps get networkpolicy orders-egress-to-payments -o yaml
 ~~~
 
-Khi dùng `kubectl describe`, chính sách sẽ chỉ cho biết **ý định cấu hình** và metadata: để khẳng định enforcement, cần thêm CNI capability, flow logs và negative test. **Không mặc định mọi CNI cung cấp policy-deny logs**; có hệ thống chỉ có counters hoặc telemetry giới hạn.
+`kubectl describe` shows **configuration intent** and metadata only: confirming enforcement requires checking CNI capabilities, flow logs, and negative tests. **Do not assume every CNI emits policy-deny logs**; some provide only counters or limited telemetry.
 
-### 15.3. Đọc resolver và kiểm tra tên từ Pod có sẵn
+### 15.3. Checking Resolvers and Name Lookups from Existing Pods
 
 ~~~bash
-# Lệnh chỉ quan sát từ Pod/Deployment đã tồn tại và có công cụ tương ứng.
+# Read-only commands inside an existing Pod/Deployment with tools installed.
 kubectl -n apps exec deploy/orders -- cat /etc/resolv.conf
 kubectl -n apps exec deploy/orders -- nslookup payments.apps.svc.cluster.local
 
-# Nếu ứng dụng container có getent, có thể dùng để đối chiếu OS resolver.
+# If the container includes getent, compare against OS resolution.
 kubectl -n apps exec deploy/orders -- getent hosts payments.apps.svc.cluster.local
 ~~~
 
-Các câu lệnh giả định `Deployment/orders` tồn tại và container đã cài `cat`, `nslookup`, `getent`. Distroless container có thể không có các lệnh này; khi đó dùng logging/diagnostics chính thức trong môi trường lab. Không triển khai debug Pod đặc quyền không được kiểm soát trong cluster production.
+These assume `Deployment/orders` exists and includes `cat`, `nslookup`, and `getent`. Distroless images often omit them; rely on authorized lab diagnostics instead. Never spin up unmanaged privileged debug Pods in production clusters.
 
-### 15.4. Kiểm tra ứng dụng có bảo vệ TLS
+### 15.4. Checking TLS-Protected Services
 
-Trong lab có client phù hợp, có thể gửi một yêu cầu **không làm thay đổi trạng thái** tới endpoint được phép:
+In a lab with suitable tools, send a **non-mutating** request to an authorized endpoint:
 
 ~~~bash
-# Ví dụ chỉ khi app cung cấp GET /healthz an toàn và cert hợp lệ với host.
-# Chạy trong Pod/container lab đã được ủy quyền, có curl.
+# Example only when app exposes safe GET /healthz with valid host cert.
+# Run inside an authorized lab Pod/container with curl.
 curl --fail-with-body --show-error --silent \
   https://payments.apps.svc.cluster.local:8443/healthz
 ~~~
 
-Đừng thêm `-k`/`--insecure` chỉ để vượt lỗi TLS. Nếu certificate không hợp với service DNS name, cần thiết kế **SAN, SNI, service identity hoặc mesh TLS** đúng, chứ không bỏ peer verification. Tùy phiên bản curl, `--fail-with-body` có thể không được hỗ trợ; có thể dùng phương pháp quan sát HTTP code khác.
+Never add `-k`/`--insecure` to bypass TLS errors. If the cert fails hostname matching, fix **SANs, SNI, service identity, or mesh TLS** rather than skipping peer verification. Depending on `curl` version, `--fail-with-body` may not exist; observe HTTP status via an equivalent flag.
 
-Một HTTP `200` chỉ chứng minh **một request cụ thể** hoạt động. Không có nghĩa các API ghi dữ liệu đã có authorization đúng.
+An HTTP `200` proves only **that specific read request worked**. It does not prove write APIs enforce authorization.
 
-## 16. Ma trận kiểm thử positive và negative
+## 16. Positive and Negative Test Matrix
 
-| ID | Nguồn và hành động | Kỳ vọng | Bằng chứng |
+| ID | Source and Action | Expected | Evidence |
 |---|---|---|---|
-| P01 | `orders` hỏi DNS cluster bằng UDP 53 | Resolve đúng tên | Resolver logs, response, policy path |
-| P02 | `orders` hỏi DNS bằng TCP 53 | Resolve theo khả năng server | TCP flow, DNS answer |
-| N01 | `orders` hỏi DNS ngoài danh sách được phép | Bị deny theo egress policy | CNI/egress flow, test đối chứng |
-| P03 | `orders` tìm `payments.apps.svc.cluster.local` | Nhận địa chỉ phù hợp Service hiện hành | DNS record + Service/EndpointSlice |
-| P04 | `orders` gọi `payments:8443/TCP` | Có network reachability; app tiếp tục TLS/AuthZ | Source/dest flow và app logs |
-| N02 | `orders` gọi `payments:5432/TCP` | Không được network policy cho phép | Policy/port evidence |
-| N03 | `orders` gọi Pod không có label payments | Bị chặn nếu không allow policy khác | Pod labels + deny flow |
-| N04 | Pod lạ gọi payments 8443 | Bị ingress policy từ chối | Ingress rule và flow logs |
-| N05 | User tenant A dùng DNS tên tenant B | Có thể phân giải, nhưng không được truy cập trái tenant | Network + application AuthZ |
-| P05 | Scale payments Pod +1 | Service/EndpointSlice cập nhật, Pod mới nhận đúng policy | Endpoint and label reconciliation |
-| P06 | Xóa Pod payments trong lab được phê duyệt | Service bỏ endpoint không còn ready | EndpointSlice/state và recovery |
-| N06 | Pod mới thiếu label dự định | Không âm thầm được cấp quyền sai | Policy selection và admission logs |
-| N07 | Namespace selector và Pod selector bị tách làm hai peer | Test phát hiện allow rộng ngoài ý định | Policy diff và negative tests |
-| P07 | Cross-namespace apps → finance/payments | Đúng ingress+egress và TLS nếu được phép | Namespace labels, CNI logs |
-| N08 | Namespace không được duyệt thử gọi finance/payments | Bị deny | Source namespace, policy |
-| P08 | CoreDNS hỏi Kubernetes API theo quyền | Đọc được Service metadata cần thiết | CoreDNS health, RBAC and API logs |
-| N09 | Application Pod cố ghi registry Service khác | Bị từ chối bởi RBAC/registry ACL | API audit/ACL; không thử trên production |
-| P09 | NodeLocal DNSCache nếu có | DNS path được phép và cache hoạt động | Resolver config, NodeLocal metrics |
-| N10 | DNS query dùng DoH/DoT ngoài policy | Không bypass được egress security controls | Web/DNS agent, flow logs |
-| P10 | Dual-stack A/AAAA | Lưu lượng được phép đúng cho IPv4/IPv6 | Route, DNS, CNI policy |
-| N11 | IPv6 route tới zone không được phép | Bị chặn tương đương IPv4 | IPv6 deny logs |
-| N12 | Direct Pod IP tới dịch vụ không được cấp quyền | Không vượt segmentation/identity | CNI và service AuthZ |
-| P11 | Registry health chuyển unhealthy | Caller không chọn endpoint lỗi theo design | Registry and client logs |
-| N13 | Registry entry giả được tạo trong lab | Ghi registry bị chặn nếu caller không có quyền | Audit và identity |
-| P12 | Mesh sidecar/capture bật | Data path đúng, mTLS/AuthZ đúng | Proxy/control-plane logs |
-| N14 | Mesh bypass path | Không truy cập data service trái policy | CNI deny + service auth |
-| P13 | Policy change canary | Đúng behavior và SLO, có rollback | Manifest diff, telemetry |
-| N15 | CNI chưa enforce NetworkPolicy | Negative test phát hiện fail-open | CNI status và flow evidence |
+| P01 | `orders` queries cluster DNS via UDP 53 | Resolves accurately | Resolver logs, response, policy path |
+| P02 | `orders` queries DNS via TCP 53 | Resolves per server support | TCP flow, DNS answer |
+| N01 | `orders` queries unlisted external DNS | Denied per egress policy | CNI/egress flows, baseline comparison |
+| P03 | `orders` resolves `payments.apps.svc.cluster.local` | Returns current Service address | DNS record + Service/EndpointSlice |
+| P04 | `orders` calls `payments:8443/TCP` | Network reachable; app completes TLS/AuthZ | Source/dest flows and app logs |
+| N02 | `orders` calls `payments:5432/TCP` | Blocked by network policy | Policy/port evidence |
+| N03 | `orders` calls Pod without `payments` label | Blocked absent another allow policy | Pod labels + deny flow |
+| N04 | Unrelated Pod calls `payments:8443` | Denied by ingress policy | Ingress rule and flow logs |
+| N05 | Tenant A user queries Tenant B DNS name | May resolve name, yet denied cross-tenant access | Network + app AuthZ |
+| P05 | Scale `payments` Pod +1 | Service/EndpointSlice updates; new Pod inherits policy | Endpoint and label reconciliation |
+| P06 | Delete `payments` Pod in authorized lab | Service drops unready endpoint | EndpointSlice state and recovery |
+| N06 | New Pod lacks expected label | Not silently granted wrong permissions | Policy selection and admission logs |
+| N07 | Namespace and Pod selectors split into two OR items | Test catches unintended wide allow | Policy diff and negative tests |
+| P07 | Cross-namespace `apps → finance/payments` | Ingress + egress and TLS succeed if allowed | Namespace labels, CNI logs |
+| N08 | Unapproved namespace calls `finance/payments` | Denied | Source namespace, policy |
+| P08 | CoreDNS queries Kubernetes API per RBAC | Reads required Service metadata | CoreDNS health, RBAC, API logs |
+| N09 | App Pod tries writing another Service registry | Denied by RBAC/registry ACL | API audit/ACL; never run in production |
+| P09 | NodeLocal DNSCache if enabled | DNS path permitted and cache works | Resolver config, NodeLocal metrics |
+| N10 | Out-of-policy DoH/DoT DNS query | Cannot bypass egress controls | Web/DNS agent, flow logs |
+| P10 | Dual-stack `A`/`AAAA` | Traffic permitted accurately for IPv4/IPv6 | Routes, DNS, CNI policy |
+| N11 | IPv6 path to disallowed zone | Blocked equivalently to IPv4 | IPv6 deny logs |
+| N12 | Direct Pod IP to unauthorized service | Cannot bypass segmentation/identity | CNI and service AuthZ |
+| P11 | Registry health flips unhealthy | Caller avoids bad endpoint per design | Registry and client logs |
+| N13 | Forged registry entry attempted in lab | Write blocked for unauthorized callers | Audit and identity |
+| P12 | Mesh sidecar/capture active | Datapath, mTLS/AuthZ intact | Proxy/control-plane logs |
+| N14 | Mesh bypass path | Cannot reach data service outside policy | CNI deny + service auth |
+| P13 | Policy change canary | Correct behavior and SLO, rollback ready | Manifest diff, telemetry |
+| N15 | CNI not enforcing NetworkPolicy | Negative test exposes fail-open | CNI status and flow evidence |
 
-Các test liên quan sửa object, scale, xóa Pod hay tạo record giả **chỉ thực hiện trong lab được ủy quyền theo change/test plan**. Bảng là kế hoạch kiểm thử chứ không chỉ dẫn làm gián đoạn hệ thống đang chạy.
+Tests altering objects, scaling, deleting Pods, or writing test records **run only in authorized labs under a test/change plan**. This matrix is a verification plan, not an instruction to disrupt live systems.
 
-### 16.1. Cần phân biệt “deny” thật với lỗi ngẫu nhiên
+### 16.1. Distinguishing Real Denials from Random Failures
 
-Một ca negative chỉ được coi là đã xác minh policy khi:
+A negative test confirms enforcement only when:
 
-- Có **điểm đích đang hoạt động** và kiểm thử đối chứng từ caller được phép.
-- Quan sát đủ DNS answer, đích IP/port và source/destination namespace/Pod context.
-- Có bằng chứng từ **CNI policy decision, firewall, mesh hoặc application authorization** tương ứng.
-- Không nhầm timeout do Pod crash, thiếu route hoặc cert lỗi với một deny có chủ đích.
-- Kiểm tra **IPv4/IPv6** và cả endpoint thay thế (Service IP/headless/direct Pod IP) trong phạm vi cần thiết.
+- The **target endpoint is healthy** and verified via a control check from an authorized caller.
+- DNS answers, target IP/port, and source/destination namespace/Pod context are recorded.
+- Evidence exists from the **CNI policy engine, firewall, mesh, or application authorization**.
+- Timeouts from Pod crashes, missing routes, or cert errors are not misread as intentional denials.
+- **IPv4/IPv6** and alternate endpoints (Service IP/headless/direct Pod IP) are verified as needed.
 
-## 17. Troubleshooting: những bẫy dễ gặp
+## 17. Troubleshooting: Common Traps
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xác minh |
+| Symptom | Possible Cause | Verification Steps |
 |---|---|---|
-| `nslookup` timeout từ mọi Pod ứng dụng | Default deny chưa allow resolver, NodeLocal path sai | `resolv.conf`, CoreDNS/NodeLocal health, CNI |
-| Chỉ DNS TCP fail | Policy chỉ mở UDP 53 | TCP port rule và query qua TCP |
-| DNS trả NXDOMAIN với short name | Search suffix/namespace hoặc Service name sai | FQDN và `ndots`, Service inventory |
-| DNS trả SERVFAIL | CoreDNS/upstream/control-plane hoặc DNSSEC validation issue | CoreDNS logs, upstream path |
-| DNS trả ClusterIP nhưng TCP timeout | App egress hoặc payments ingress deny; Service NAT/route | Source/destination policy, CNI datapath |
-| Service tồn tại nhưng không có endpoint | Pod selector không khớp, readiness fail | EndpointSlice/Pod labels/readiness |
-| Chỉ một bản deploy payments lỗi | Label mới không khớp policy hoặc certificate | Deployment diff, selectors, mTLS logs |
-| Cross-namespace mở rộng bất thường | OR/AND selectors nhầm, namespace label spoof | NetworkPolicy diff, RBAC/admission |
-| Internal DNS OK nhưng SaaS public fail | No egress to upstream, FQDN/IP drift, proxy auth | Resolver upstream, egress gateway |
-| Dual-stack app kết nối chập chờn | A/AAAA, IPv6 policy gap, route/MTU | DNS + IPv4/IPv6 lookup, CNI logs |
-| Chỉ sidecar-injected Pod lỗi | Mesh capture và CNI/registry control plane mismatch | Envoy/mesh policy, proxy route |
-| Kết nối HTTP 403 | AuthN/AuthZ thất bại dù network path đúng | mTLS/token/scopes/tenant logs |
-| Thỉnh thoảng nhận endpoint cũ | TTL/cache, stale EndpointSlice, connection pooling | Registry/DNS events, client resolver |
-| Policy tồn tại nhưng vẫn thông mạng | CNI không enforce hoặc policy khác allow rộng | CNI support, policy union, negative tests |
+| `nslookup` times out from all app Pods | Default deny missing resolver allow, wrong NodeLocal path | `resolv.conf`, CoreDNS/NodeLocal health, CNI |
+| Only TCP DNS fails | Policy opened only UDP 53 | TCP port rules and TCP DNS test |
+| DNS returns `NXDOMAIN` on short names | Search suffix/namespace or Service name mismatch | FQDN and `ndots`, Service inventory |
+| DNS returns `SERVFAIL` | CoreDNS/upstream/control-plane or DNSSEC validation failure | CoreDNS logs, upstream path |
+| DNS returns ClusterIP yet TCP times out | App egress or `payments` ingress deny; Service NAT/routing | Source/dest policies, CNI datapath |
+| Service exists with zero endpoints | Pod selector mismatch, failed readiness | EndpointSlice/Pod labels/readiness |
+| Only a new `payments` deploy fails | New labels mismatch policy or certificate | Deployment diff, selectors, mTLS logs |
+| Unexpected cross-namespace access | OR/AND selector bug, namespace label spoofing | NetworkPolicy diff, RBAC/admission |
+| Internal DNS works yet public SaaS fails | Missing upstream egress, FQDN/IP drift, proxy auth | Upstream resolver, egress gateway |
+| Dual-stack app connects intermittently | `A`/`AAAA`, IPv6 policy gap, route/MTU | DNS + IPv4/IPv6 lookups, CNI logs |
+| Only sidecar-injected Pods fail | Mesh capture mismatch with CNI/registry control plane | Envoy/mesh policies, proxy routes |
+| HTTP 403 returned | AuthN/AuthZ failed despite valid network path | mTLS/token/scope/tenant logs |
+| Occasionally hits stale endpoints | TTLs/caches, stale EndpointSlices, connection pooling | Registry/DNS events, client resolvers |
+| Policies exist yet traffic passes freely | CNI unenforced or another policy grants broad allow | CNI support, policy union, negative tests |
 
-**Quy tắc điều tra:** luôn làm rõ **query DNS đi đâu**, **địa chỉ nào được trả**, **client kết nối IP/port nào**, **policy nào thực sự chọn Pod** và **lớp nào quyết định từ chối**.
+**Investigation rule:** always verify **where DNS queries go**, **which IP comes back**, **which IP/port the client dials**, **which policies actually select the Pod**, and **which layer issued the denial**.
 
-## 18. Runbook thiết kế và rollout trong môi trường thật
+## 18. Design and Rollout Runbook for Production Environments
 
-### Bước 1 — Kiểm kê các luồng discovery
+### Step 1 — Inventory Discovery Flows
 
-Liệt kê Pod/namespace/site/tenant, resolver IP/Service, CoreDNS, NodeLocal, mesh DNS capture, registry API, private cloud DNS, Service/EndpointSlice và lưu lượng ứng dụng. Tách **DNS query**, **registry control plane** và **service data traffic** trong sơ đồ DFD.
+Catalog Pods/namespaces/sites/tenants, resolver IPs/Services, CoreDNS, NodeLocal, mesh DNS capture, registry APIs, cloud private DNS, Services/EndpointSlices, and app flows. Separate **DNS queries**, **registry control planes**, and **service data traffic** on DFDs.
 
-### Bước 2 — Ghi ownership và trust boundaries
+### Step 2 — Document Ownership and Trust Boundaries
 
-Chỉ rõ ai sở hữu Service/EndpointSlice, ai có quyền thay label/namespace, ai được đọc/ghi registry. Xác định app identities, service accounts, network zones, TLS/mTLS endpoint và quyền user/tenant ở API.
+Identify who owns Services/EndpointSlices, who can edit labels/namespaces, and who reads/writes registries. Define app identities, ServiceAccounts, network zones, TLS/mTLS endpoints, and user/tenant API rights.
 
-### Bước 3 — Thiết lập baseline và phụ thuộc
+### Step 3 — Establish Baselines and Dependencies
 
-Đo DNS query latency, RCODE, HTTP/gRPC success, endpoint churn, CNI behavior, IPv4/IPv6, SLO và flow logs trước khi áp deny. Xác minh **CNI support**, vị trí DNAT, hostNetwork/NodeLocal, Service routing, node/cloud ACL.
+Measure DNS latency, RCODEs, HTTP/gRPC success rates, endpoint churn, CNI behavior, IPv4/IPv6, SLOs, and flow logs before denying anything. Confirm **CNI enforcement**, DNAT placement, `hostNetwork`/NodeLocal, Service routing, and node/cloud ACLs.
 
-### Bước 4 — Tạo allowlist trước khi đóng đường
+### Step 4 — Build Allowlists Before Closing Paths
 
-Chọn một workload hoặc namespace canary, liệt kê các kết nối tối thiểu: DNS UDP/TCP, API đích, logging, metrics, DB/queue và identity control theo nhu cầu thực. Đừng chỉ copy ví dụ `orders`/ `payments` rồi khóa cả namespace production.
+Pick a canary workload or namespace, listing minimal flows: UDP/TCP DNS, target APIs, logging, metrics, DBs/queues, and identity controls. Never copy the `orders`/`payments` example blindly across production namespaces.
 
-### Bước 5 — Áp default deny có điều phối
+### Step 5 — Roll Out Default Deny Coordinatedly
 
-Phát hành NetworkPolicy theo change window, kiểm tra `policyTypes`, selectors/labels và mọi policy hiện có (vì union cho phép). Giữ đường rollback và quan sát riêng cho DNS/control-plane khi áp policy trong `kube-system`.
+Apply NetworkPolicies in a change window, checking `policyTypes`, selectors/labels, and existing additive policies. Keep rollback ready and watch DNS/control-plane health separately when touching `kube-system`.
 
-### Bước 6 — Kiểm thử positive/negative
+### Step 6 — Run Positive/Negative Tests
 
-Chạy ma trận trên Pod thật: tên service, direct Pod IP, allowed/denied TCP port, cross-namespace, NodeLocal, IPv6, headless Service và mesh. **Bảo đảm denial được chứng minh ở layer dự kiến**, không chỉ vì endpoint không hoạt động.
+Test from real Pods: service names, direct Pod IPs, allowed/denied TCP ports, cross-namespace, NodeLocal, IPv6, headless Services, and meshes. **Confirm denials occur at the intended layer**, not because targets are dead.
 
-### Bước 7 — Quan sát sau rollout và rollback
+### Step 7 — Post-Rollout Observation and Rollback
 
-Theo dõi tăng `SERVFAIL`/timeout, CNI drop, 5xx, p95/p99 latency, cache hit, service endpoint readiness và lỗi business. Nếu có tác động ngoài mức chấp nhận, revert policy theo ticket và đối chiếu các allow rules cộng gộp; không tắt hàng loạt lớp bảo vệ không liên quan.
+Monitor `SERVFAIL`/timeout spikes, CNI drops, 5xx, p95/p99 latency, cache hits, endpoint readiness, and business errors. If unacceptable impact appears, revert per ticket and check additive rules—never tear down unrelated safeguards wholesale.
 
-### Bước 8 — Quản trị drift theo vòng đời
+### Step 8 — Manage Lifecycle Drift
 
-Mỗi lần Service thêm port, đổi namespace, scale deployment, bật sidecar, chuyển DNS sang NodeLocal, dùng IPv6 hoặc thêm cloud registry, review lại selectors, RBAC và allow flows. Nên tự động kiểm tra manifest/policy trong CI hoặc admission framework phù hợp, nhưng **việc deploy thành công không thay phép thử runtime**.
+Whenever Services add ports, switch namespaces, scale, add sidecars, adopt NodeLocal DNS, enable IPv6, or integrate cloud registries, re-audit selectors, RBAC, and allow flows. Automate manifest/policy checks in CI or admission controllers, remembering **successful deployment never replaces runtime verification**.
 
-## 19. Bài tập tình huống: default deny làm mất service discovery
+## 19. Case Study Exercise: Default Deny Breaks Service Discovery
 
-**Bối cảnh:** Cluster doanh nghiệp có namespace `sales` chứa `orders`, namespace `finance` chứa `payments`, và CoreDNS ở `kube-system`. Đội bảo mật áp default deny ingress/egress lên `sales` và `finance`.
+**Context:** An enterprise cluster runs `orders` in `sales`, `payments` in `finance`, and CoreDNS in `kube-system`. Security applies default-deny ingress/egress across `sales` and `finance`.
 
-**Quan sát giả định:**
+**Synthetic Observations:**
 
-| Quan sát | Câu hỏi cần đặt |
+| Observation | Question to Ask |
 |---|---|
-| `orders` đôi khi nhận `SERVFAIL` từ DNS | DNS query đi CoreDNS hay NodeLocal? CoreDNS có gọi Kubernetes API được không? |
-| `nslookup payments.finance.svc.cluster.local` đôi khi OK | Service/EndpointSlice, DNS cache và policy path có tương thích? |
-| Khi DNS OK, TCP 8443 vẫn timeout | Có cả egress `orders` và ingress `payments` chưa? |
-| Policy `to` khai báo hai mục namespaceSelector và podSelector tách riêng | Đây là AND hay OR? Đã mở tới Pod/namespace ngoài dự kiến chưa? |
-| `payments` vừa rollout Pods với label `app=payments-v2` | Service selector và NetworkPolicy selector còn khớp không? |
-| Một Pod guest cùng cluster biết direct Pod IP của payments | DNS restriction có chặn được kết nối đó không? |
-| Registry được bật mTLS nhưng API token cho phép mọi `register` | Tại sao mTLS chưa đủ để bảo vệ ownership của record? |
-| Người dùng `orders` gọi một resource thuộc tenant khác và nhận `200` | Vấn đề mạng hay authorization ở application? |
+| `orders` intermittently sees DNS `SERVFAIL` | Do queries go to CoreDNS or NodeLocal? Can CoreDNS reach the Kubernetes API? |
+| `nslookup payments.finance.svc.cluster.local` sometimes succeeds | Do Service/EndpointSlice, DNS cache, and policy paths align? |
+| When DNS succeeds, TCP 8443 still times out | Are both `orders` egress and `payments` ingress allowed? |
+| `to` policy lists `namespaceSelector` and `podSelector` separately | Is that AND or OR? Did it open unintended Pods/namespaces? |
+| `payments` just rolled out Pods labeled `app=payments-v2` | Do Service selectors and NetworkPolicy selectors still match? |
+| A guest Pod in the cluster knows `payments`'s direct Pod IP | Can DNS restrictions stop that connection? |
+| Registry enforces mTLS, yet API tokens let anyone `register` | Why isn't mTLS enough to protect record ownership? |
+| `orders` user calls another tenant's resource and gets `200` | Is this a network issue or application authorization? |
 
-### 19.1. Câu hỏi vận dụng
+### 19.1. Application Questions
 
-1. Hãy vẽ **bốn luồng**: `orders → DNS`, `CoreDNS → API server`, `orders → payments` và `operator → Service/EndpointSlice`.
-2. Lập chính sách đủ để `orders` ở `sales` hỏi resolver và gọi `payments:8443` ở `finance`, nhưng không gọi được Pod/port khác.
-3. Vì sao cần cả **source egress và destination ingress** khi cả hai namespace bị cô lập?
-4. Giải thích sự khác nhau giữa **selector AND/OR** trong NetworkPolicy và hậu quả bảo mật.
-5. Làm sao phân biệt **DNS resolver path**, **Service endpoint selection**, **network policy deny** và **mTLS/AuthZ failure**?
-6. Nếu tổ chức đổi qua NodeLocal DNSCache, những kiểm thử và policy nào phải review lại?
-7. Đề xuất ít nhất **ba negative tests** chứng minh caller lạ không thể bypass bằng direct IP, IPv6 hoặc label/namespace khác.
-8. Xử lý thế nào khi `payments-v2` đổi label hoặc certificate nhưng chưa cập nhật policy và Service selectors?
+1. Diagram **four flows**: `orders → DNS`, `CoreDNS → API server`, `orders → payments`, and `operator → Service/EndpointSlice`.
+2. Write policies letting `orders` in `sales` query resolvers and call `payments:8443` in `finance`, blocking other Pods/ports.
+3. Why are both **source egress and destination ingress** needed when both namespaces are isolated?
+4. Explain **selector AND/OR** in `NetworkPolicy` and its security consequences.
+5. How do you distinguish **DNS resolver path**, **Service endpoint selection**, **network policy deny**, and **mTLS/AuthZ failure**?
+6. If switching to NodeLocal DNSCache, which tests and policies require review?
+7. Propose at least **three negative tests** proving unfamiliar callers cannot bypass via direct IP, IPv6, or alternate labels/namespaces.
+8. How should you handle `payments-v2` changing labels or certificates before policies and Service selectors update?
 
-### 19.2. Gợi ý đáp án
+### 19.2. Suggested Answers
 
-- **Đường DNS:** client hỏi resolver đúng được cấu hình; CoreDNS cần đường và RBAC tới API server; DNS success chỉ phản ánh discovery path, không có nghĩa caller đã được cấp quyền ứng dụng.
-- **Đường service:** egress `orders` phải cho phép **Pod `payments` thuộc finance trên TCP 8443**; ingress payments cho phép **Pod orders thuộc sales**; cả hai dùng selectors cùng một peer (AND). Cần đối chiếu runtime CNI và Service NAT.
-- **Label drift:** `Service.selector` và các NetworkPolicy selectors cần được điều chỉnh theo rollout có phê duyệt; policy theo Pod label có thể phải chấp nhận cả thế hệ cũ/mới trong cửa sổ chuyển đổi nhưng không mở wildcard mơ hồ.
-- **Direct Pod IP:** DNS không phải enforcement boundary; NetworkPolicy/mTLS/AuthZ phải tiếp tục từ chối caller không có quyền.
-- **NodeLocal:** xác minh DNS endpoint, chính sách CNI tới node-local address, cache/upstream path, logs và negative tests; không copy rule CoreDNS-only rồi mặc định nó đủ.
-- **Registry/tenant:** mTLS có thể xác thực client registry, nhưng **registry ACL** vẫn phải giới hạn quyền sửa service; quyền đọc resource tenant khác ở API do **application AuthZ** xử lý.
+- **DNS path:** clients query the configured resolver; CoreDNS needs path and RBAC to the API server; DNS success reflects discovery reachability only, not app permissions.
+- **Service path:** `orders` egress must permit **`payments` Pods in `finance` on TCP 8443**; `payments` ingress must permit **`orders` Pods in `sales`**; both combine selectors in a single peer entry (AND). Align with CNI runtime and Service NAT.
+- **Label drift:** update `Service.selector` and NetworkPolicy selectors as part of approved rollouts; Pod-label policies may temporarily cover old and new generations during transitions without opening vague wildcards.
+- **Direct Pod IP:** DNS is not an enforcement boundary; `NetworkPolicy`/mTLS/AuthZ must continue denying unauthorized callers.
+- **NodeLocal:** verify DNS endpoint, CNI policies to node-local addresses, cache/upstream paths, logs, and negative tests—never copy CoreDNS-only rules assuming they suffice.
+- **Registry/tenant:** mTLS authenticates registry clients, yet **registry ACLs** must still restrict service edits; cross-tenant resource reads at the API are governed by **application AuthZ**.
 
-## 20. Checklist Network policy cho service discovery
+## 20. Network Policy Checklist for Service Discovery
 
-- [ ] Phân biệt **service discovery**, **network connectivity**, **service identity** và **application authorization**.
-- [ ] Đã ghi rõ cách client tìm dịch vụ: DNS, Service/EndpointSlice, registry API, mesh hay mDNS.
-- [ ] Vẽ đường DNS/registry và đường data plane tới endpoint **riêng biệt**.
-- [ ] Biết resolver thực: CoreDNS ClusterIP, NodeLocal DNSCache, custom DNS proxy hay cloud resolver.
-- [ ] Đã kiểm tra UDP/TCP 53 phù hợp và những giao thức DNS khác theo chính sách.
-- [ ] Không mở DNS egress toàn Internet nếu chỉ cần resolver do tổ chức quản lý.
-- [ ] Đã xác minh Kubernetes NetworkPolicy được CNI **enforce**, không chỉ được API server chấp nhận.
-- [ ] Hiểu ingress/egress độc lập, allow rules cộng gộp và default deny không phủ định allow khác.
-- [ ] `podSelector`, `namespaceSelector` và `ipBlock` được dùng đúng semantics; AND/OR không nhầm.
-- [ ] Namespace/Pod labels có owner, RBAC và admission controls chống giả mạo.
-- [ ] Có allow hẹp cho nguồn hỏi DNS và caller gọi đúng destination service/port.
-- [ ] Không coi việc DNS resolve thành công là quyền được gọi backend.
-- [ ] Bảo vệ Pod đích bằng ingress policy và application TLS/mTLS/AuthZ phù hợp.
-- [ ] NetworkPolicy không dùng FQDN như selector chuẩn; đã nhận diện những extension CNI nếu sử dụng.
-- [ ] Đã thử Service ClusterIP, direct Pod IP, headless Service và ExternalName khi liên quan.
-- [ ] Đã kiểm tra IP/endpoint churn, Service selector, EndpointSlice readiness và cache/TTL.
-- [ ] CoreDNS/NodeLocal/control plane có RBAC/route/health checks riêng, không cho mọi Pod quyền API server.
-- [ ] Cloud VPC/VNet, node/hostNetwork, service mesh và CNI có ranh giới enforcement được kiểm chứng.
-- [ ] IPv4/IPv6 dual-stack và các đường proxy/DoH/DoT không tạo bypass policy.
-- [ ] Registry có ACL phân quyền read/register/update/watch và audit thay đổi endpoint/health.
-- [ ] Có negative tests cho tenant khác, Pod khác, port khác, direct IP, label spoof và policy union.
-- [ ] Quan sát DNS RCODE/latency, CNI flows, Service endpoints, mTLS và API 401/403/5xx.
-- [ ] Có canary rollout, change approval, rollback và đo business SLO.
-- [ ] Log và dữ liệu query/identity được bảo vệ, không lưu secret/token quá mức.
-- [ ] Review lại policy khi thêm port, đổi label, namespace, DNS architecture, cloud endpoint hoặc mesh.
+- [ ] Separate **service discovery**, **network connectivity**, **service identity**, and **application authorization**.
+- [ ] Document how clients locate services: DNS, Services/EndpointSlices, registry APIs, mesh, or mDNS.
+- [ ] Diagram DNS/registry paths and service data-plane paths **separately**.
+- [ ] Know the real resolver: CoreDNS ClusterIP, NodeLocal DNSCache, custom DNS proxy, or cloud resolver.
+- [ ] Verify UDP/TCP 53 and other DNS protocols per policy.
+- [ ] Never open Internet-wide DNS egress when only managed internal resolvers are needed.
+- [ ] Confirm Kubernetes `NetworkPolicy` is actively **enforced** by the CNI, not merely accepted by the API server.
+- [ ] Understand independent ingress/egress, additive allow rules, and that default-deny never overrides another allow.
+- [ ] Use `podSelector`, `namespaceSelector`, and `ipBlock` accurately without confusing AND/OR.
+- [ ] Protect namespace/Pod labels with owners, RBAC, and admission guardrails against spoofing.
+- [ ] Grant narrow allow rules for DNS callers and exact destination services/ports.
+- [ ] Never equate successful DNS resolution with permission to invoke backends.
+- [ ] Protect target Pods with ingress policies and app TLS/mTLS/AuthZ.
+- [ ] Remember standard `NetworkPolicy` lacks native FQDN selectors; track any CNI extensions explicitly.
+- [ ] Test Service ClusterIP, direct Pod IPs, headless Services, and `ExternalName` where relevant.
+- [ ] Account for IP/endpoint churn, Service selectors, EndpointSlice readiness, and cache/TTLs.
+- [ ] Isolate CoreDNS/NodeLocal/control-plane RBAC, routes, and health checks; never grant all Pods API-server access.
+- [ ] Verify boundaries across cloud VPC/VNet, node/`hostNetwork`, service mesh, and CNI.
+- [ ] Verify IPv4/IPv6 dual-stack and proxy/DoH/DoT paths leave no policy bypasses.
+- [ ] Enforce registry ACLs separating read/register/update/watch and audit endpoint/health changes.
+- [ ] Include negative tests for other tenants, Pods, ports, direct IPs, label spoofing, and policy unions.
+- [ ] Monitor DNS RCODEs/latency, CNI flows, Service endpoints, mTLS, and API 401/403/5xx.
+- [ ] Maintain canary rollouts, change approvals, rollbacks, and business SLO tracking.
+- [ ] Protect query/identity logs without storing excess secrets/tokens.
+- [ ] Re-review policies whenever ports, labels, namespaces, DNS topology, cloud endpoints, or meshes change.
 
-**Ghi nhớ:** **Network policy cho service discovery không đơn giản là “mở DNS 53”.** Phải bảo vệ đồng thời **quyền hỏi resolver/registry, quyền quản trị thông tin endpoint, quyền kết nối tới workload đích và quyền thực hiện thao tác trên API**. Với Kubernetes, thiết kế đúng đòi hỏi hiểu **selector và phép cộng gộp allow rules, hai chiều ingress/egress, datapath của CNI, DNS thực tế và các biến thể NodeLocal/mesh/IPv6**. Chỉ khi kiểm thử được cả đường **được phép** lẫn đường **bị từ chối** mới có thể kết luận discovery hoạt động mà không làm rộng ranh giới tin cậy.
+**Key Takeaway:** **Network policy for service discovery is far more than "opening DNS 53."** You must simultaneously protect **resolver/registry query rights, endpoint record administration, workload connection paths, and API operation permissions**. In Kubernetes, sound design requires mastering **selectors and additive allow unions, bidirectional ingress/egress, CNI datapaths, real DNS paths, and NodeLocal/mesh/IPv6 nuances**. Only after testing both **permitted** and **denied** paths can you confirm discovery works without widening trust boundaries.

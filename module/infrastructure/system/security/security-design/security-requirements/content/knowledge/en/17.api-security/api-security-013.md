@@ -1,110 +1,110 @@
 # Error response contract
 
-## 1. Vì sao phản hồi lỗi cần một hợp đồng bảo mật?
+## 1. Why do error responses need a security contract?
 
-API không chỉ trao đổi dữ liệu ở đường thành công. Request sai định dạng, token hết hạn, quyền không đủ, tài nguyên không tồn tại, giới hạn tốc độ và lỗi dependency đều tạo ra những đường phản hồi riêng.
+APIs do not exchange data only on success paths. Malformed requests, expired tokens, insufficient permissions, missing resources, rate limits, and dependency failures all create distinct response paths.
 
-Nếu các đường này được xử lý tùy hứng, cùng một lỗi có thể lúc trả JSON, lúc trả HTML, lúc trả HTTP 200 chứa thông báo thất bại. Một exception khác có thể làm lộ stack trace, câu truy vấn, token hoặc giá trị dữ liệu không thuộc quyền của client.
+If these paths are handled ad hoc, the same error might return JSON at one moment, HTML at another, and HTTP 200 containing a failure message at another. Another exception can leak stack traces, database queries, tokens, or data outside the client's permissions.
 
-**Error response contract** là hợp đồng quy định cách API biểu diễn và xử lý lỗi để client có thể ra quyết định đúng, trong khi hệ thống vẫn giữ ranh giới dữ liệu, danh tính và quyền truy cập.
+An **error response contract** specifies how an API represents and handles errors so clients can make accurate decisions while the system preserves data, identity, and access-control boundaries.
 
-Một hợp đồng đầy đủ cần trả lời:
+A complete contract must answer:
 
-1. HTTP status nào thể hiện loại kết quả nào?
-2. Client dùng trường nào để phân loại lỗi bằng máy?
-3. Thông tin nào được phép công khai và thông tin nào chỉ đi vào kênh chẩn đoán được bảo vệ?
-4. Client có thể retry hay cần sửa request, xác thực lại hoặc kiểm tra trạng thái thao tác?
-5. Lỗi có cùng hình dạng khi xuất phát từ ứng dụng, gateway và các nhánh xử lý khác không?
-6. Dùng định danh nào để đối chiếu một sự cố mà không đưa bí mật vào response?
+1. Which HTTP status code represents which outcome category?
+2. Which field do clients use to classify errors programmatically?
+3. What information may be disclosed publicly, and what belongs solely in protected diagnostic channels?
+4. Can the client retry, or must it fix the request, re-authenticate, or inspect operation state?
+5. Do errors share a consistent shape when originating from the application, gateway, and other processing branches?
+6. Which identifier correlates an incident without placing secrets in the response?
 
-Trong module yêu cầu bảo mật, mục tiêu không dừng ở việc tạo thông báo dễ đọc. Hợp đồng phải đủ cụ thể để triển khai nhất quán và có thể nghiệm thu cả đường lỗi dự kiến lẫn lỗi bất ngờ.
+In the security requirements module, the goal goes beyond readable messages. Contracts must be concrete enough for consistent implementation and verifiable across both expected and unexpected failure paths.
 
-## 2. Hợp đồng lỗi nằm ở nhiều lớp cùng lúc
+## 2. Error contracts span multiple layers simultaneously
 
-Một phản hồi lỗi thường gồm nhiều thành phần:
+An error response typically involves multiple components:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| HTTP status | Phân loại kết quả theo ngữ nghĩa HTTP | 401, 403, 409, 429, 503 |
-| Header | Cung cấp thông tin giao thức và chính sách | Challenge xác thực, Retry-After, Cache-Control |
-| Media type | Xác định cách đọc body | `application/problem+json` theo profile của API |
-| Mã lỗi ổn định | Cho client phân nhánh bằng máy | `REQUEST_VALIDATION_FAILED` |
-| Thông báo công khai | Giải thích trong phạm vi được phép | “Dữ liệu yêu cầu không hợp lệ.” |
-| Chi tiết có cấu trúc | Hỗ trợ sửa một lỗi cụ thể | Trường `/items/0/quantity` không đạt ràng buộc công khai |
-| Định danh đối chiếu | Liên kết sự kiện với kênh hỗ trợ và quan sát | `requestId`, định danh lần xuất hiện lỗi |
+| HTTP status | Categorize outcome per HTTP semantics | 401, 403, 409, 429, 503 |
+| Headers | Convey protocol and policy metadata | Auth challenges, `Retry-After`, `Cache-Control` |
+| Media type | Specify how to parse the body | `application/problem+json` per API profile |
+| Stable error code | Enable machine branching by clients | `REQUEST_VALIDATION_FAILED` |
+| Public message | Explain within permitted disclosure bounds | "Request data is invalid." |
+| Structured details | Help correct a specific mistake | Field `/items/0/quantity` violates public constraint |
+| Correlation ID | Link events to support and observability channels | `requestId`, error occurrence identifier |
 
-Body có cấu trúc đúng nhưng status sai vẫn tạo ra một hợp đồng sai. Ngược lại, status đúng không đủ nếu body chứa dữ liệu nhạy cảm hoặc client phải phân tích chuỗi thông báo thay đổi theo ngôn ngữ.
+A well-formed body with the wrong status code still creates a broken contract. Conversely, the right status code is insufficient if the body leaks sensitive data or forces clients to parse localized prose strings.
 
-Các lớp cũng phải nhất quán. Một body có `status: 422` không được gửi cùng status line 500 do một bộ chuyển đổi khác gây ra. Header cho biết có thể retry không nên mâu thuẫn với hướng dẫn của loại lỗi.
+Layers must also agree. A body carrying `status: 422` must not ship on an HTTP 500 status line emitted by another converter. Headers indicating retryability must not contradict guidance for that error category.
 
-## 3. Mô hình đe dọa ở đường phản hồi lỗi
+## 3. Threat model on error response paths
 
-| Đe dọa | Cách lỗi trở thành vấn đề | Thuộc tính cần bảo vệ |
+| Threat | How errors become a problem | Property to protect |
 | --- | --- | --- |
-| Lộ dữ liệu nội bộ | Exception được serialize nguyên vẹn | Chỉ công khai thông tin theo danh mục được phép |
-| Dò tài khoản hoặc tài nguyên | Thông báo khác nhau làm lộ sự tồn tại | Chính sách tiết lộ nhất quán theo đối tượng và endpoint |
-| Client hiểu sai kết quả | Mọi lỗi đều trả 200 hoặc cùng một mã chung | Phân loại có ngữ nghĩa và đủ ổn định |
-| Lặp thao tác gây tác dụng trùng | Client retry khi chưa biết thao tác đã thực hiện hay chưa | Tính an toàn khi retry và cơ chế kiểm tra kết quả |
-| Phát tán credential | Body, URL hoặc header lỗi chứa token | Giảm thiểu dữ liệu và kiểm soát nơi ghi nhận |
-| Gây tải qua lỗi | Response chứa hàng nghìn lỗi hoặc xử lý lỗi tốn tài nguyên | Giới hạn kích thước, số mục và thời gian xử lý |
-| Log injection và dữ liệu giả | Request ID hoặc thông báo chứa đầu vào được chép nguyên văn | Dữ liệu chẩn đoán có kiểu, giới hạn và nguồn gốc rõ ràng |
-| Đường lỗi bỏ qua kiểm soát | Gateway trả HTML debug hoặc handler lỗi lộ entity | Hợp đồng bao phủ các điểm phát sinh lỗi trong phạm vi hệ thống |
+| Internal data leakage | Raw exceptions serialized verbatim | Disclose only catalog-approved info |
+| Account or resource enumeration | Differing messages reveal existence | Consistent disclosure policy per object and endpoint |
+| Client misreads outcome | Every error returns 200 or one generic code | Semantically accurate and stable classification |
+| Duplicate operations via retry | Client retries without knowing whether execution occurred | Retry safety and outcome-lookup mechanisms |
+| Credential leakage | Error bodies, URLs, or headers contain tokens | Data minimization and storage controls |
+| Error-amplified load | Responses carry thousands of errors or expensive error handling | Bounds on size, item count, and error processing time |
+| Log injection and forged data | Request IDs or messages echo raw input verbatim | Typed, bounded diagnostic data with clear provenance |
+| Control-bypassing error paths | Gateway serves debug HTML or error handler leaks entities | Contract covers all error-emitting points within scope |
 
-Không phải mọi endpoint đều cần che cùng một loại thông tin. Ví dụ, một API danh mục công khai có thể cho biết mặt hàng không tồn tại, trong khi một endpoint liên quan tài khoản cá nhân có thể phải che sự tồn tại trước người không có quyền. Quyết định này phải có trong chính sách, thay vì phụ thuộc exception nào tình cờ phát sinh trước.
+Not every endpoint needs to hide the exact same details. For example, a public catalog API may report an item does not exist, whereas a personal account endpoint may need to mask existence from unauthorized callers. Policy must make this decision intentionally rather than letting whichever exception happens to throw first decide.
 
-## 4. Xây dựng taxonomy lỗi trước khi chọn hình dạng JSON
+## 4. Build an error taxonomy before picking JSON shape
 
-Nên phân loại lỗi theo điều client cần làm và điều hệ thống có thể công khai, không theo tên lớp Java hoặc tên module nội bộ.
+Classify errors by what clients need to do and what the system may disclose, not by internal Java class names or internal module names.
 
-Một taxonomy có thể gồm:
+A taxonomy might include:
 
-- Request không đúng cú pháp hoặc hợp đồng biểu diễn.
-- Dữ liệu không đáp ứng ràng buộc công khai.
-- Thiếu hoặc không chấp nhận bằng chứng xác thực.
-- Danh tính hợp lệ nhưng không đủ quyền.
-- Tài nguyên không có hoặc không được phép tiết lộ sự tồn tại.
-- Xung đột với trạng thái hiện tại của tài nguyên.
-- Bị giới hạn lưu lượng hoặc tài nguyên.
-- Hệ thống hoặc dependency không thể hoàn tất xử lý.
-- Kết quả thao tác chưa xác định với client.
+- Request violates syntax or representation contract.
+- Data fails public constraints.
+- Missing or unaccepted authentication evidence.
+- Valid identity with insufficient permissions.
+- Resource absent or existence disclosure disallowed.
+- Conflict with current resource state.
+- Rate or resource limit reached.
+- System or dependency unable to complete processing.
+- Operation outcome unknown to the client.
 
-Hai exception nội bộ khác nhau có thể cùng ánh xạ sang một lỗi công khai. Ngược lại, một lỗi kỹ thuật chung như timeout có thể cần các hợp đồng khác nhau tùy việc nó xảy ra trước hay sau một tác dụng nghiệp vụ.
+Two distinct internal exceptions may map to one public error. Conversely, a generic technical failure like a timeout may require different contracts depending on whether it occurred before or after a business side effect.
 
-Tên lớp như `DatabaseConstraintViolationException` hoặc thông báo của driver không nên tự trở thành mã lỗi API. Những tên đó gắn với implementation, dễ thay đổi và có thể tiết lộ cấu trúc nội bộ.
+Class names like `DatabaseConstraintViolationException` or driver messages must never become API error codes. Those names tie to implementation, change easily, and can reveal internal architecture.
 
-## 5. Chọn HTTP status có ngữ nghĩa nhất quán
+## 5. Choose HTTP status codes with consistent semantics
 
-Hợp đồng cần xác định những status được sử dụng trong phạm vi API. Bảng dưới đây là định hướng thiết kế; việc ánh xạ chi tiết phải được công bố cho endpoint tương ứng.
+Contracts must specify which status codes apply within the API scope. The table below offers design guidance; exact mappings must be published for the respective endpoints.
 
-| Status | Ngữ cảnh thường dùng | Điểm cần đặc tả |
+| Status | Common context | Points to specify |
 | --- | --- | --- |
-| 400 | Request sai cú pháp hoặc không theo cách biểu diễn được hỗ trợ | JSON hỏng, tham số không parse được, credential mâu thuẫn theo hợp đồng |
-| 401 | Chưa có bằng chứng xác thực được chấp nhận cho tài nguyên được bảo vệ | Challenge phù hợp với cơ chế xác thực; không thay bằng trang đăng nhập HTML ngoài hợp đồng |
-| 403 | Đã xác định chủ thể nhưng hành động không được phép | Không lộ chi tiết chính sách hoặc tài nguyên ngoài phạm vi cần thiết |
-| 404 | Tài nguyên không có hoặc hệ thống chủ đích không tiết lộ sự tồn tại | Chính sách che sự tồn tại phải nhất quán |
-| 405 | Method không được hỗ trợ cho tài nguyên | Header Allow phản ánh các method được hỗ trợ theo giao thức |
-| 409 | Request xung đột với trạng thái hiện tại | Client có thể cần đọc trạng thái mới trước khi quyết định bước tiếp theo |
-| 412 | Điều kiện tiên quyết của request không thỏa | Ví dụ một điều kiện cập nhật có If-Match không còn đúng |
-| 413 | Nội dung request vượt giới hạn cho phép | Cần bao phủ cả nơi chặn ở proxy và ứng dụng |
-| 415 | Media type của request không được hỗ trợ | Không trả lỗi parser nội bộ thay cho hợp đồng biểu diễn |
-| 422 | Nội dung đã được hiểu nhưng không thể xử lý theo ràng buộc ngữ nghĩa của API | Phân biệt với 400 bằng quy tắc được công bố, không chọn ngẫu nhiên theo framework |
-| 429 | Bên gọi vượt giới hạn lưu lượng theo chính sách | Hướng dẫn thử lại nếu có; không lộ danh tính hoặc giới hạn của người khác |
-| 500 | Lỗi bất ngờ ở server | Thông báo công khai tổng quát, có mã đối chiếu phù hợp |
-| 502 | Thành phần đóng vai trò gateway/proxy nhận phản hồi không hợp lệ từ upstream | Không chuyển nguyên response nội bộ của upstream cho client |
-| 503 | Dịch vụ tạm thời không thể xử lý | Phân biệt lỗi khả dụng với credential không hợp lệ |
-| 504 | Gateway/proxy không nhận được phản hồi upstream kịp thời | Không mặc định thao tác upstream chưa được thực hiện |
+| 400 | Malformed syntax or unsupported representation | Broken JSON, unparseable params, conflicting credentials per contract |
+| 401 | Missing accepted authentication evidence for protected resource | Challenge matching auth mechanism; no out-of-contract HTML login redirects |
+| 403 | Principal identified yet action forbidden | Omit policy internals or out-of-scope resource details |
+| 404 | Resource absent or existence intentionally masked | Existence-hiding policy must stay consistent |
+| 405 | Method unsupported on resource | `Allow` header reflects supported methods per protocol |
+| 409 | Request conflicts with current state | Clients may need to read fresh state before deciding next steps |
+| 412 | Request precondition failed | E.g., an update condition with `If-Match` no longer holds |
+| 413 | Request content exceeds allowed limit | Must cover rejections at both proxy and application |
+| 415 | Request media type unsupported | Do not return internal parser errors instead of representation contract |
+| 422 | Content understood yet violates semantic API constraints | Distinguish from 400 via published rules rather than random framework behavior |
+| 429 | Caller exceeded traffic policy limits | Retry guidance if available; never leak other users' identities or limits |
+| 500 | Unexpected server error | Generic public message with correlation identifier |
+| 502 | Gateway/proxy received invalid upstream response | Do not forward raw internal upstream responses to clients |
+| 503 | Service temporarily unable to handle requests | Distinguish availability error from invalid credentials |
+| 504 | Gateway/proxy received no timely upstream response | Do not assume upstream operation was never executed |
 
-Một dự án có thể chọn 400 cho nhiều lỗi validation, hoặc phân biệt 400 và 422 theo hợp đồng rõ ràng. Điều cần tránh là cùng một loại lỗi đổi status tùy thư viện hoặc controller mà client không thể dự đoán.
+A project may select 400 for most validation errors, or separate 400 and 422 via clear contracts. What must be avoided is the same error category shifting status codes unpredictably across libraries or controllers.
 
-Không nên dùng 200 cho một request đồng bộ đã thất bại rồi yêu cầu client tìm từ “error” trong body. Điều đó làm khó xử lý client, cache, retry và quan sát.
+Do not return HTTP 200 for a failed synchronous request and force clients to search for the word "error" in the body. That breaks client handling, caching, retries, and observability.
 
-Cần phân biệt với API trạng thái tác vụ: một GET lấy trạng thái job có thể thành công với 200 và trả `state: FAILED`, vì request đọc trạng thái đã thành công. Lỗi của job là dữ liệu trạng thái theo hợp đồng bất đồng bộ, không phải một cái cớ để mọi thao tác đồng bộ đều trả 200 khi thất bại.
+Distinguish task status APIs: a GET reading job status can succeed with 200 and return `state: FAILED`, because the status-read request succeeded. The job's failure is status data under the asynchronous contract, not an excuse for synchronous operations to return 200 when failing.
 
-## 6. Một profile JSON cho lỗi công khai
+## 6. A JSON profile for public errors
 
-API có thể sử dụng Problem Details với media type `application/problem+json`, hoặc một schema lỗi khác được định nghĩa rõ. Điều quan trọng là nhất quán và có các quy tắc bảo mật cụ thể.
+APIs may use Problem Details with media type `application/problem+json`, or another clearly defined error schema. Consistency and explicit security rules are what matter.
 
-Ví dụ một profile cho lỗi validation:
+Example profile for a validation error:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -114,9 +114,9 @@ X-Request-Id: req-demo-7f3
 
 {
   "type": "https://api.example.test/problems/request-validation",
-  "title": "Dữ liệu yêu cầu không hợp lệ",
+  "title": "Invalid request data",
   "status": 422,
-  "detail": "Kiểm tra các trường được liệt kê rồi gửi lại yêu cầu.",
+  "detail": "Check the listed fields and resubmit the request.",
   "instance": "/error-occurrences/err-demo-7f3",
   "code": "REQUEST_VALIDATION_FAILED",
   "requestId": "req-demo-7f3",
@@ -124,97 +124,97 @@ X-Request-Id: req-demo-7f3
     {
       "pointer": "/items/0/quantity",
       "code": "OUT_OF_RANGE",
-      "message": "Số lượng phải lớn hơn 0."
+      "message": "Quantity must be greater than 0."
     }
   ]
 }
 ```
 
-Tên miền, định danh và dữ liệu trong ví dụ chỉ là dữ liệu minh họa. URI của loại lỗi là một định danh ổn định trong thiết kế; client không cần gọi URL do lỗi chỉ ra để xác định cách xử lý mỗi response.
+Domains, identifiers, and values in the example are illustrative only. The problem type URI is a stable design identifier; clients do not need to fetch that URL to decide how to handle every response.
 
-### Trách nhiệm của từng trường
+### Field responsibilities
 
-| Trường | Ý nghĩa trong profile minh họa | Ràng buộc bảo mật và ổn định |
+| Field | Meaning in illustrative profile | Security and stability constraints |
 | --- | --- | --- |
-| `type` | Định danh loại vấn đề | Do server chọn từ danh mục, không lấy tùy ý từ request hoặc exception |
-| `title` | Tiêu đề ngắn của loại lỗi | Có thể dịch theo ngôn ngữ; không dùng làm điều kiện phân nhánh của client |
-| `status` | Status tương ứng của phản hồi | Phải nhất quán với HTTP status thực tế |
-| `detail` | Giải thích công khai cho lần lỗi này | Chỉ chứa nội dung đã được cho phép, không nối thông báo exception thô |
-| `instance` | Định danh lần xuất hiện vấn đề | Không tự chứa URL request đầy đủ, query nhạy cảm hoặc secret |
-| `code` | Mã lỗi ứng dụng để client xử lý | Tập mã hữu hạn, ý nghĩa ổn định, không là tên lớp nội bộ |
-| `requestId` | Định danh đối chiếu request | Không phải credential hoặc quyền truy cập vào dữ liệu chẩn đoán |
-| `errors` | Các lỗi chi tiết được phép công khai | Có giới hạn số lượng, độ dài, tên trường và loại thông báo |
+| `type` | Problem category identifier | Server-selected from catalog, never arbitrarily from request or exception |
+| `title` | Short error category title | May be localized; never used for client branching logic |
+| `status` | Corresponding response status | Must match actual HTTP status line |
+| `detail` | Public explanation for this occurrence | Contains only approved content, never raw concatenated exception messages |
+| `instance` | Occurrence identifier | Must not embed full request URLs, sensitive queries, or secrets |
+| `code` | Application error code for clients | Finite set, stable meaning, not an internal class name |
+| `requestId` | Request correlation identifier | Not a credential or authorization to access diagnostic data |
+| `errors` | Publicly disclosable item details | Bounded count, length, field names, and message types |
 
-Profile của dự án cần nói rõ trường nào bắt buộc. Không nên giả định mọi field minh họa đều bắt buộc trong mọi cách dùng Problem Details.
+Project profiles must state which fields are mandatory. Do not assume every illustrative field is mandatory across all Problem Details usages.
 
-`instance` không mặc nhiên là một endpoint công khai cho phép tải toàn bộ thông tin lỗi. Nếu hệ thống có endpoint tra cứu, nó cần xác thực và phân quyền riêng; biết một request ID không đủ để đọc log hoặc dữ liệu của người khác.
+`instance` is not automatically a public endpoint allowing anyone to fetch full error details. If a lookup endpoint exists, it needs dedicated authentication and authorization; knowing a request ID does not authorize reading someone else's logs or data.
 
-### Mã máy ổn định, thông báo cho người có thể thay đổi
+### Stable machine codes; human messages can evolve
 
-Client nên xử lý bằng `code` hoặc `type` theo hợp đồng, không so sánh `detail == "Token expired"`. Nội dung có thể được dịch, sửa lỗi chính tả hoặc diễn giải lại mà không thay ý nghĩa mã máy.
+Clients should branch on `code` or `type` per contract, never comparing `detail == "Token expired"`. Prose can be translated, corrected, or rephrased without altering machine code semantics.
 
-Một mã như `ORDER_STATE_CONFLICT` nên giữ ý nghĩa đã công bố. Không tái sử dụng nó cho lỗi thanh toán hoặc lỗi dữ liệu khác chỉ để giảm số lượng mã. Cũng không tạo mã động chứa ID người dùng, tên bảng hoặc giá trị request.
+A code like `ORDER_STATE_CONFLICT` should keep its published meaning. Do not reuse it for payment failures or unrelated data errors just to reduce code counts. Also never build dynamic codes embedding user IDs, table names, or request values.
 
-## 7. Chính sách thông tin công khai và thông tin chẩn đoán
+## 7. Policy separating public info from diagnostic info
 
-Một lỗi cần hai góc nhìn khác nhau:
+An error requires two distinct perspectives:
 
 ```text
-Nguyên nhân nội bộ đã phân loại
-    → ánh xạ sang mã, status và thông báo công khai an toàn
-    → ghi sự kiện chẩn đoán được kiểm soát trong kênh có quyền truy cập
+Classified internal cause
+    → map to safe public code, status, and message
+    → record controlled diagnostic event in access-restricted channel
 ```
 
-Không nên tạo response bằng cách serialize exception hoặc trả `exception.getMessage()` trực tiếp. Nội dung đó có thể chứa chi tiết của truy vấn, địa chỉ dịch vụ, dữ liệu đầu vào hoặc thông tin từ một thư viện không thuộc hợp đồng API.
+Never build responses by serializing exceptions or returning `exception.getMessage()` directly. Such strings can carry query fragments, internal service addresses, input data, or library details outside the API contract.
 
-### Dữ liệu không được công khai theo mặc định
+### Data excluded from public disclosure by default
 
-- Stack trace, tên lớp, số dòng và đường dẫn file trên server.
-- Câu SQL, tên bảng nội bộ hoặc cấu trúc lưu trữ không thuộc API.
-- Authorization header, access token, refresh token, session token và API key.
-- Password, password hash, private key hoặc bí mật tích hợp.
-- Request body đầy đủ hay response nguyên gốc của nhà cung cấp.
-- Thông tin của một tài nguyên hoặc tenant mà người gọi chưa được phép biết.
-- Quy tắc chống gian lận hoặc chi tiết kiểm soát nội bộ có thể hỗ trợ né tránh.
+- Stack traces, class names, line numbers, and server file paths.
+- SQL queries, internal table names, or non-API storage structures.
+- Authorization headers, access tokens, refresh tokens, session tokens, and API keys.
+- Passwords, password hashes, private keys, or integration secrets.
+- Full request bodies or raw upstream provider responses.
+- Info about resources or tenants the caller is unauthorized to know.
+- Anti-fraud rules or internal control details that aid evasion.
 
-“Chỉ ghi vào log” cũng không có nghĩa là được ghi mọi dữ liệu. Log, trace và hệ thống hỗ trợ cần chính sách dữ liệu, quyền đọc, lưu giữ và redaction riêng. Một stack trace có thể hữu ích cho chẩn đoán nhưng các giá trị nhạy cảm đi kèm vẫn cần được xử lý.
+"Log-only" also does not mean logging everything. Logs, traces, and support systems need their own data policies, read permissions, retention, and redaction. A stack trace helps diagnostics, yet accompanying sensitive values still require scrubbing.
 
-### Không echo dữ liệu chỉ vì đó là dữ liệu client đã gửi
+### Do not echo data just because the client sent it
 
-Một request có thể chứa credential, dữ liệu cá nhân hoặc thông tin do người dùng khác cung cấp qua một luồng trung gian. Việc trả lại toàn bộ nội dung khi validation thất bại có thể đưa dữ liệu vào client log, proxy hoặc công cụ hỗ trợ ngoài dự kiến.
+A request may contain credentials, personal data, or data belonging to another user via an intermediate flow. Returning full input when validation fails can push that data into client logs, proxies, or support tools unexpectedly.
 
-Thông thường, client chỉ cần biết trường nào không hợp lệ và mã ràng buộc công khai. Nếu phải echo một giá trị, phải có quyết định rõ về kiểu dữ liệu, giới hạn và nơi giá trị sẽ được sử dụng.
+Usually clients only need to know which field failed and a public constraint code. If echoing a value is truly required, define explicit data types, length caps, and where the value will be consumed.
 
-JSON serializer vẫn phải được dùng để tạo body. Một thông báo công khai có chứa ký tự đặc biệt không được ghép thủ công vào JSON, và giá trị nhận từ error body không được client tự động đưa vào `innerHTML`.
+Always use a JSON serializer to construct error bodies. Public messages carrying special characters must never be manually concatenated into JSON, and clients must never pass error body values straight into `innerHTML`.
 
-## 8. Validation error: đủ để sửa request nhưng không lộ mô hình nội bộ
+## 8. Validation errors: enough to fix requests without exposing internal models
 
-Lỗi validation có cấu trúc giúp client đánh dấu trường và hướng dẫn người dùng. Tuy nhiên, cấu trúc đó cần được thiết kế theo schema công khai của request.
+Structured validation errors help clients highlight fields and guide users. However, that structure must align with the public request schema.
 
-Những ràng buộc nên có:
+Required constraints include:
 
-1. Đường dẫn trường tham chiếu request công khai, không tham chiếu entity hoặc tên biến nội bộ.
-2. Mã lỗi nằm trong danh mục ổn định như `REQUIRED`, `INVALID_FORMAT`, `OUT_OF_RANGE`.
-3. Không chứa giá trị đã bị từ chối nếu giá trị có thể nhạy cảm.
-4. Không liệt kê các trường bí mật hoặc trường mà người gọi không được phép sử dụng.
-5. Có giới hạn số lỗi và tổng kích thước response.
-6. Thứ tự lỗi hoặc quy tắc cắt bớt được xác định khi client cần hiển thị ổn định.
+1. Field paths reference the public request schema, never internal entity or variable names.
+2. Error codes belong to a stable catalog such as `REQUIRED`, `INVALID_FORMAT`, `OUT_OF_RANGE`.
+3. Rejected values are omitted when potentially sensitive.
+4. Secret fields or fields the caller lacks permission to use are never enumerated.
+5. Error item counts and total response sizes are bounded.
+6. Deterministic ordering or truncation rules are defined if clients need stable rendering.
 
-Ví dụ `/items/0/quantity` có thể hữu ích khi request công khai định nghĩa `items` và `quantity`. Ngược lại, một đường dẫn như `paymentEntity.processorCredential.secretValue` có thể làm lộ mô hình nội bộ không thuộc hợp đồng.
+For example, `/items/0/quantity` is helpful when the public request defines `items` and `quantity`. Conversely, `paymentEntity.processorCredential.secretValue` leaks an internal model outside the contract.
 
-Nếu client gửi một key không được hỗ trợ, API không nhất thiết phải chép nguyên key đó vào response. Tên trường không hợp lệ cũng là dữ liệu không đáng tin, có thể rất dài hoặc chứa ký tự gây vấn đề ở log và giao diện.
+If a client sends an unsupported key, the API need not echo that raw key verbatim in the response. Invalid field names are also untrusted input—potentially oversized or containing characters harmful in logs and UIs.
 
-### Giới hạn lỗi phải là một yêu cầu cụ thể
+### Error bounds must be an explicit requirement
 
-Một request có hàng nghìn mục sai không nên khiến server tạo ra response lỗi lớn hơn nhiều lần request. Dự án cần xác định số mục tối đa, giới hạn độ dài và cách thông báo rằng danh sách đã được rút gọn nếu chức năng cần.
+A request with thousands of bad items must not cause the server to generate an error response many times larger than the request. Projects need maximum error counts, length limits, and truncation indicators if features require them.
 
-Không có một con số phù hợp cho mọi API. Giá trị giới hạn cần phản ánh kích thước request hợp lệ, trải nghiệm client và ngân sách tài nguyên của hệ thống.
+No single number fits every API. Limits should reflect valid request sizes, client UX, and system resource budgets.
 
-## 9. Lỗi xác thực, phân quyền và che sự tồn tại
+## 9. Authentication, authorization, and existence-hiding errors
 
-### 9.1. Thiếu hoặc không chấp nhận bằng chứng xác thực
+### 9.1. Missing or unaccepted authentication evidence
 
-Với API dùng bearer token, phản hồi thiếu credential có thể là:
+For bearer-token APIs, a missing-credential response might be:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -224,56 +224,56 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.test/problems/authentication-required",
-  "title": "Cần xác thực",
+  "title": "Authentication required",
   "status": 401,
   "code": "AUTHENTICATION_REQUIRED",
   "requestId": "req-demo-auth-01"
 }
 ```
 
-Challenge cần phù hợp với cơ chế và tình huống xác thực thực tế. Hợp đồng cũng phải xác định client được làm gì khi token không còn được chấp nhận, thay vì tự giả định mọi 401 đều có thể giải quyết bằng lặp lại request vô hạn.
+Challenges must match the actual authentication mechanism and scenario. Contracts must also tell clients how to act when tokens are rejected, rather than assuming every 401 resolves via infinite request retries.
 
-### 9.2. Không đủ quyền
+### 9.2. Insufficient permissions
 
-Một 403 không cần giải thích chi tiết danh sách role nội bộ hoặc tên rule bị thiếu. Client có thể cần biết hành động không được phép, còn thông tin chẩn đoán chi tiết phải được cân nhắc theo quyền đọc và mục đích hỗ trợ.
+A 403 does not need to explain internal role lists or missing rule names. Clients may need to know the action is forbidden, whereas detailed diagnostics belong strictly to authorized support purposes.
 
-### 9.3. Không tiết lộ sự tồn tại
+### 9.3. Do not disclose resource existence
 
-Với một tài nguyên cần che sự tồn tại trước người không có quyền, API có thể sử dụng phản hồi tương đương trường hợp không tìm thấy. Cần xác định chính sách cho cả status, body và các tín hiệu phụ có liên quan.
+When hiding existence of out-of-scope resources from unauthorized callers, APIs may return responses matching nonexistent resources. Align status, body, and auxiliary signals.
 
-Ví dụ, không nên che bằng 404 nhưng vẫn trả `detail: "Đơn hàng thuộc khách hàng khác"`. Tương tự, header, số lỗi hoặc một đường endpoint khác có thể tiếp tục làm lộ điều mà thông báo chính đang che.
+For instance, never mask with 404 while returning `detail: "Order belongs to another customer"`. Similarly, headers, error counts, or another endpoint can re-expose what the main message masked.
 
-Một response chung không tự chứng minh mọi kênh suy luận đã được loại bỏ. Với chức năng nhạy cảm, cần kiểm tra sự khác biệt quan sát được như thông báo, metadata và hành vi xử lý, đồng thời tránh đưa ra cam kết tuyệt đối về thời gian xử lý nếu thiết kế không đáp ứng.
+A uniform response does not by itself eliminate all inference channels. For sensitive functions, check observable differences in messages, metadata, and processing behavior, while avoiding absolute timing promises if the architecture cannot uphold them.
 
-Đối với đăng nhập, đăng ký hoặc khôi phục tài khoản, thông báo về tài khoản tồn tại hay không cần chính sách riêng. Không tái sử dụng chi tiết validation thông thường để vô tình mở một kênh dò tài khoản.
+For login, registration, or account recovery, existence-disclosure messages need dedicated policies. Never reuse routine validation details to accidentally open an account enumeration oracle.
 
-## 10. Retry phải gắn với trạng thái thao tác
+## 10. Retries must tie to operation state
 
-Một mã 5xx hoặc timeout không luôn chứng minh rằng thao tác chưa xảy ra. Server có thể đã ghi dữ liệu hoặc dependency đã xử lý thanh toán trước khi phản hồi bị mất.
+A 5xx code or timeout does not always prove the operation never ran. The server may have committed data or a dependency may have processed a payment before the response dropped.
 
-Vì vậy, không nên mặc định mọi error body có một trường `retryable: true` đủ để client quyết định gửi lại bất kỳ request nào.
+Therefore, never assume an error body carrying `retryable: true` suffices for clients to blindly resend any request.
 
-Cần phân biệt ít nhất:
+Distinguish at least:
 
-- Request bị từ chối trước khi thực hiện thao tác theo bằng chứng của hệ thống.
-- Thao tác chắc chắn không được áp dụng theo thiết kế giao dịch hoặc kết quả đã biết.
-- Trạng thái kết quả chưa xác định với client hoặc với thành phần đang trả lỗi.
+- Requests rejected before executing the operation, backed by system evidence.
+- Operations guaranteed unapplied by transaction design or known outcome.
+- Outcomes unknown to the client or error-returning component.
 
-Chỉ công bố trạng thái “chưa thực hiện” khi hệ thống thực sự có cơ sở đảm bảo. Handler bắt exception không thể tự suy ra điều đó chỉ từ loại exception.
+Publish "not executed" only when the system truly holds a guarantee. Exception handlers cannot infer that merely from exception classes.
 
-### Hướng dẫn client theo nhóm lỗi
+### Client guidance by error group
 
-| Nhóm phản hồi | Hành động client có thể cần | Giới hạn cần nêu |
+| Response group | Possible client action | Limits to state |
 | --- | --- | --- |
-| 400 hoặc 422 | Sửa request theo hợp đồng | Không tự lặp nguyên request hỏng |
-| 401 | Thực hiện luồng xác thực/làm mới đã được hỗ trợ | Có giới hạn số lần, không tạo vòng lặp refresh |
-| 403 | Dừng thao tác hoặc thực hiện quy trình cấp quyền phù hợp | Không retry với cùng quyền chỉ để hy vọng thành công |
-| 409 hoặc 412 | Đọc trạng thái mới, giải quyết xung đột hoặc điều kiện cập nhật | Không ghi đè mù thông tin mới |
-| 429 | Chờ theo chính sách và dùng backoff phù hợp | Tôn trọng Retry-After khi có, giới hạn số lần thử |
-| 503 hoặc 504 | Có thể thử lại khi thao tác và hợp đồng cho phép | Xét tính idempotent và khả năng kết quả chưa xác định |
-| 500 không dự kiến | Hành vi theo loại thao tác và hợp đồng phục hồi | Không coi mọi 500 là bằng chứng rollback |
+| 400 or 422 | Fix request per contract | Do not blindly repeat malformed requests |
+| 401 | Run supported auth/refresh flow | Cap attempts; avoid infinite refresh loops |
+| 403 | Stop operation or follow permission-request process | Do not retry with unchanged permissions hoping to succeed |
+| 409 or 412 | Read fresh state; resolve conflict or update precondition | Do not blindly overwrite newer state |
+| 429 | Wait per policy with suitable backoff | Honor `Retry-After` if present; cap retries |
+| 503 or 504 | Retry when operation and contract permit | Consider idempotency and possible unknown execution |
+| Unexpected 500 | Act per operation type and recovery contract | Do not assume every 500 means rollback |
 
-Một response tạm thời có thể dùng:
+A temporary error response might use:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -283,108 +283,108 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.test/problems/service-unavailable",
-  "title": "Dịch vụ tạm thời không khả dụng",
+  "title": "Service temporarily unavailable",
   "status": 503,
   "code": "SERVICE_TEMPORARILY_UNAVAILABLE",
   "requestId": "req-demo-availability-01"
 }
 ```
 
-Giá trị 30 giây là minh họa cho một quyết định của hệ thống, không phải cam kết mọi sự cố sẽ hết sau khoảng đó. Chỉ gửi hướng dẫn thử lại khi nó phù hợp với chính sách, và không để header mâu thuẫn với một trường hướng dẫn khác trong body.
+The 30-second figure illustrates a system decision, not a guarantee that every outage resolves by then. Send retry guidance only when consistent with policy, and ensure headers never contradict body guidance fields.
 
-### Idempotency và tra cứu kết quả
+### Idempotency and outcome lookup
 
-Với thao tác như tạo thanh toán hoặc tạo đơn hàng, hợp đồng có thể cần idempotency key hoặc mã thao tác để client tra cứu kết quả. Cần xác định phạm vi key theo chủ thể, thời gian giữ trạng thái, hành vi khi cùng key đi với dữ liệu khác và cách xử lý request đồng thời.
+For operations like payment creation or order placement, contracts may require idempotency keys or operation IDs so clients can look up outcomes. Specify key scope by principal, retention lifetime, mismatched-payload behavior, and concurrent request handling.
 
-Key không phải quyền truy cập. Người biết một key hoặc mã thao tác không được mặc nhiên đọc kết quả của người khác. Response của lần gọi lặp cũng phải tuân theo chính sách dữ liệu hiện hành của thiết kế.
+Keys are not access permissions. Someone knowing a key or operation ID must not automatically read another user's outcome. Replayed responses must also enforce current data policies.
 
-Các quy tắc này cần được giải quyết ở mức thao tác, không thể bổ sung chỉ bằng một thông báo “hãy thử lại” trong error handler.
+These rules belong at the operation design level and cannot be patched in merely by adding a "please try again" string inside an error handler.
 
-## 11. Request ID và thông tin đối chiếu
+## 11. Request IDs and correlation metadata
 
-Request ID giúp nối phản hồi công khai với sự kiện quan sát. Nó nên có kích thước giới hạn, định dạng phù hợp và không chứa dữ liệu cá nhân hay credential.
+Request IDs connect public responses to observability events. They should have bounded length, a controlled format, and contain no personal data or credentials.
 
-Nếu hệ thống nhận định danh do client gửi, cần xác định cách kiểm tra định dạng, giới hạn độ dài, tránh nhầm lẫn và cách tách nó khỏi định danh nội bộ đáng tin. Không phản chiếu nguyên một header tùy ý vào response header hoặc log.
+If accepting client-supplied identifiers, validate format, cap length, prevent confusion, and keep them separate from trusted internal correlation IDs. Never echo an arbitrary client header verbatim into response headers or logs.
 
-Những yêu cầu cần nêu rõ:
+Requirements should specify:
 
-- Định danh được tạo ở đâu và có được truyền qua các tầng không.
-- Trường trong body và header có cùng giá trị hay quan hệ gì.
-- Client nên cung cấp định danh nào khi liên hệ hỗ trợ.
-- Dữ liệu tra cứu theo định danh được bảo vệ ra sao.
-- Định danh không được sử dụng như một bearer credential.
+- Where identifiers are generated and whether they propagate across layers.
+- Whether body fields and headers share the same value or relationship.
+- Which identifier clients should supply when contacting support.
+- How lookup data keyed by identifier is protected.
+- That identifiers are never accepted as bearer credentials.
 
-Một thông báo có thể nói “Liên hệ hỗ trợ và cung cấp mã yêu cầu”, nhưng không nên gắn đường link công khai chứa toàn bộ log hoặc stack trace. Nếu có giao diện tra cứu, quyền xem dữ liệu và các trường công khai phải được thiết kế riêng.
+A message can say "Contact support with the request ID," yet never embed a public link exposing raw logs or stack traces. If a lookup UI exists, viewing permissions and public fields require separate design.
 
-## 12. Bao phủ ứng dụng, gateway và các đường xử lý đặc biệt
+## 12. Cover the application, gateway, and special paths
 
-Một exception handler trong ứng dụng không kiểm soát được mọi phản hồi. Request có thể bị chặn vì kích thước ở reverse proxy, rate limit tại gateway hoặc timeout trước khi controller chạy.
+An in-app exception handler does not control every response. Requests can be blocked for size at reverse proxies, rate-limited at gateways, or timed out before reaching controllers.
 
-Do đó, cần lập danh mục nơi phát sinh lỗi:
+Therefore, inventory every error-emitting point:
 
-| Nơi phát sinh | Ví dụ | Điều cần thống nhất |
+| Emission point | Examples | What to align |
 | --- | --- | --- |
-| Gateway hoặc reverse proxy | 413, 429, 502, 503, 504 | Status, media type, body tối thiểu, request ID và dữ liệu công khai |
-| Lớp đọc request | JSON hỏng, media type không hỗ trợ | Không lộ lỗi parser thô hoặc nội dung body |
-| Xác thực và phân quyền | Thiếu token, token không hợp lệ, quyền không đủ | Challenge, chính sách che sự tồn tại, thông báo ổn định |
-| Validation và nghiệp vụ | Trường không hợp lệ, xung đột trạng thái | Mã lỗi và chi tiết công khai đúng schema |
-| Tích hợp dependency | Timeout hoặc response upstream không hợp lệ | Không chuyển tiếp secret và body upstream nguyên vẹn |
-| Handler lỗi cuối cùng | Exception không được phân loại | Lỗi công khai tổng quát và sự kiện chẩn đoán được kiểm soát |
+| Gateway or reverse proxy | 413, 429, 502, 503, 504 | Status, media type, minimal body, request ID, public data |
+| Request reading layer | Broken JSON, unsupported media type | Do not leak raw parser errors or body fragments |
+| AuthN and AuthZ | Missing token, invalid token, insufficient rights | Challenge, existence-hiding policy, stable messages |
+| Validation and business logic | Invalid fields, state conflicts | Error codes and public details matching schema |
+| Dependency integration | Timeouts or invalid upstream responses | Never forward secrets or raw upstream bodies |
+| Catch-all error handler | Unclassified exceptions | Generic public error and controlled diagnostic event |
 
-Nếu một tầng không hỗ trợ đầy đủ schema, hợp đồng cần mô tả profile tối thiểu hoặc giới hạn thực tế của tầng đó. Không tuyên bố “mọi lỗi đều có body JSON” khi một thành phần vẫn trả HTML ngoài dự kiến.
+If a layer cannot produce the full schema, contracts must state its minimal profile or real limitations. Never promise "every error returns JSON" when a component still emits unexpected HTML.
 
-### Content negotiation và method
+### Content negotiation and HTTP methods
 
-API cần công bố các media type lỗi và hành vi khi Accept không phù hợp hoặc request không thể parse. Không để việc tạo lỗi content negotiation lại gây một vòng lỗi mới.
+APIs should publish error media types and behavior when `Accept` is unsupported or requests cannot parse. Never let error content-negotiation failures trigger a secondary error loop.
 
-Client có thể được hướng dẫn gửi Accept hỗ trợ cả biểu diễn thành công lẫn biểu diễn lỗi. Một giao diện trình duyệt có trang HTML riêng vẫn cần escaping và chính sách dữ liệu riêng; không lấy exception thô rồi nội suy vào HTML.
+Clients can be instructed to send `Accept` headers supporting both success and error media types. Browser UIs rendering HTML error pages still require escaping and dedicated data policies; never interpolate raw exceptions into HTML.
 
-Đối với HEAD, hợp đồng phải tuân theo việc không gửi message body; không được coi thiếu body lỗi ở HEAD là tự động vi phạm schema JSON. Các header và status tương ứng vẫn cần nhất quán theo giao thức và phạm vi tài nguyên.
+For `HEAD`, contracts must obey omitting message bodies; do not flag missing error bodies on `HEAD` as JSON schema violations. Headers and status codes must still match protocol and resource scope.
 
-### Cache và lưu giữ
+### Caching and retention
 
-Lỗi có thể chứa thông tin theo người dùng hoặc làm lộ sự tồn tại tài nguyên. Những response không được phép lưu cần có chính sách cache phù hợp, chẳng hạn `no-store` cho nhóm lỗi nhạy cảm đã xác định.
+Errors can carry user-specific info or reveal resource existence. Responses prohibited from caching need appropriate policies, such as `no-store` on identified sensitive error groups.
 
-Không mặc định mọi 4xx hoặc 5xx sẽ không bao giờ được cache. Phải xét ngữ nghĩa status, header và cấu hình các tầng thực tế. Một phản hồi 404 có nội dung theo quyền không được tái sử dụng sai chủ thể chỉ vì body trông tổng quát.
+Never assume 4xx or 5xx responses are never cached. Inspect status semantics, headers, and actual layer configurations. A permission-scoped 404 must not be served to another principal simply because its body looks generic.
 
-## 13. Khi đã gửi response hoặc khi thao tác chạy bất đồng bộ
+## 13. When responses already started or operations run asynchronously
 
-### 13.1. Response đã được commit
+### 13.1. Committed responses
 
-Sau khi header và một phần body được gửi, server thường không thể đổi lại status để tạo một response lỗi mới hoàn chỉnh. Nếu đang stream JSON mà cuối luồng lỗi, việc nối một object lỗi vào cuối không tự biến body thành một tài liệu hợp lệ.
+Once headers and partial body bytes are flushed, the server generally cannot change the status code to emit a fresh error response. If streaming JSON fails mid-stream, appending an error object at the end does not form a valid JSON document.
 
-Hợp đồng streaming phải xác định cách biểu diễn thất bại trong giao thức đã chọn hoặc cách client nhận biết luồng không hoàn tất. Đối với giao thức có thông điệp lỗi trong luồng, thông điệp đó vẫn cần schema và chính sách dữ liệu riêng.
+Streaming contracts must specify how failures appear in the chosen protocol or how clients detect incomplete streams. In-stream error messages still require their own schemas and data policies.
 
-Nếu cần một tài liệu JSON nguyên vẹn và kích thước phù hợp, thiết kế có thể chuẩn bị phản hồi trước khi commit. Với dữ liệu lớn, phải cân nhắc cách truyền và hành vi lỗi thay vì hứa rằng handler luôn thay được response.
+When complete JSON documents of bounded size are required, designs may buffer responses before committing. For large payloads, weigh delivery mechanics and error behavior rather than promising handlers can always replace responses.
 
-### 13.2. Tác vụ bất đồng bộ
+### 13.2. Asynchronous jobs
 
-Một request tạo job có thể trả 202 khi công việc mới được nhận, chưa hoàn tất. Cần tách:
+A job-creation request may return 202 when work is accepted rather than finished. Separate:
 
-- Lỗi khi tiếp nhận request tạo job.
-- Trạng thái thực thi của job.
-- Lỗi khi đọc trạng thái hoặc tải kết quả.
+- Errors when accepting the job-creation request.
+- Job execution status.
+- Errors when reading status or downloading results.
 
-Mỗi phần có hợp đồng phù hợp. Thông tin thất bại của job không được chứa stack trace hoặc dữ liệu dependency chỉ vì nó nằm trong một object trạng thái thay vì một HTTP error response.
+Each needs its own contract. Job failure metadata must not carry stack traces or dependency data just because it sits inside a status object rather than an HTTP error response.
 
-Quyền đọc trạng thái và kết quả job phải được kiểm tra. Một mã job hoặc request ID không tự thay thế quyền truy cập.
+Reading job status and results requires authorization checks. A job ID or request ID does not replace access control.
 
-## 14. Thiết kế ánh xạ lỗi và phương án dự phòng
+## 14. Error mapping design and fallbacks
 
-Một thành phần xử lý lỗi có thể sử dụng danh mục ánh xạ được kiểm soát:
+An error-handling component can rely on a controlled mapping catalog:
 
 ```text
-Loại lỗi nội bộ đã phân loại
+Classified internal error category
     → HTTP status
-    → public code và problem type
-    → mẫu thông báo công khai
-    → header cần thiết
-    → chính sách cache
-    → chi tiết được phép
-    → mức ghi nhận sự kiện và reason code chẩn đoán
+    → public code and problem type
+    → public message template
+    → required headers
+    → cache policy
+    → permitted details
+    → event logging level and diagnostic reason code
 ```
 
-Mã giả minh họa:
+Illustrative pseudocode:
 
 ```text
 renderFailure(failure, requestContext):
@@ -410,138 +410,138 @@ renderFailure(failure, requestContext):
     return encodeAndWriteAccordingToContract(publicProblem)
 ```
 
-`approvedPublicDetails` không có nghĩa là chuyển mọi thuộc tính exception vào một map. Nó phải chỉ tạo các trường đã biết từ dữ liệu được cho phép cho loại lỗi đó.
+`approvedPublicDetails` does not mean dumping every exception property into a map. It must extract only known fields from permitted data for that error class.
 
-Lớp xử lý lỗi cũng có thể lỗi vì serialization, thiếu bộ nhớ hoặc cấu hình. Khi response chưa được gửi, hệ thống nên có phương án tối thiểu phù hợp với hợp đồng: status đúng và body công khai nhỏ, không phụ thuộc dữ liệu phức tạp hoặc dịch vụ đang lỗi. Không fallback sang trang debug hoặc serialize nguyên exception.
+The error-handling layer itself can fail due to serialization, out-of-memory, or configuration errors. Before responses commit, systems should have a minimal fallback matching contract: accurate status and small public body independent of complex data or failing services. Never fall back to debug pages or raw exception serialization.
 
-Nếu response đã bắt đầu, áp dụng hợp đồng luồng tương ứng. Không báo một lần thành công mới hoặc ghép thêm JSON tùy ý để che việc truyền thất bại.
+If a response has already begun streaming, apply the streaming contract. Never report a fresh success or append arbitrary JSON to mask a failed transmission.
 
-## 15. Quan sát và giới hạn tài nguyên
+## 15. Observability and resource limits
 
-Hợp đồng công khai không cần mang toàn bộ dữ liệu chẩn đoán. Các sự kiện vận hành có thể sử dụng mã loại lỗi, route template, mã đối chiếu, tầng phát sinh và mức độ phù hợp.
+Public contracts do not need to carry full diagnostics. Operational events can capture error category codes, route templates, correlation IDs, emission layers, and appropriate severity.
 
-Một số điểm cần thiết kế:
+Points to design:
 
-- Không dùng toàn bộ URL, user ID hoặc request ID làm nhãn metric không giới hạn số giá trị.
-- Phân biệt lỗi đầu vào dự kiến, dấu hiệu lạm dụng và lỗi hệ thống để cảnh báo có ý nghĩa.
-- Không ghi token hoặc body request chỉ vì status thuộc nhóm lỗi.
-- Giới hạn kích thước thông báo, số lỗi validation và dữ liệu đính kèm.
-- Xử lý đầu vào log theo định dạng có cấu trúc và giới hạn, tránh tạo dòng log giả.
-- Có chỉ tiêu và owner cho những sai lệch hợp đồng như trả HTML ngoài dự kiến hoặc status/body không khớp.
+- Never use full URLs, user IDs, or request IDs as unbounded metric labels.
+- Distinguish expected input errors, abuse signals, and system failures so alerts stay meaningful.
+- Never log tokens or request bodies solely because the status is an error.
+- Cap error message lengths, validation error counts, and attached metadata.
+- Format and bound log inputs structurally to prevent forged log lines.
+- Define SLIs and owners for contract violations like unexpected HTML or status/body mismatches.
 
-Lỗi 4xx không tự động là vấn đề của client theo nghĩa trách nhiệm vận hành; một rollout sai schema có thể khiến hàng loạt client hợp lệ bị từ chối. Tương tự, không phải mỗi lỗi dự kiến đều nên phát cảnh báo riêng. Cần quan sát theo mẫu, tỷ lệ và tác động của hệ thống.
+4xx errors are not automatically "the client's fault" operationally; a bad schema rollout can cause floods of rejected valid clients. Similarly, not every expected error warrants an individual alert. Monitor patterns, rates, and system impact.
 
-## 16. Mẫu yêu cầu bảo mật có thể nghiệm thu
+## 16. Verifiable security requirement templates
 
-| ID | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 | --- | --- | --- |
-| ERROR-01 | Các nhóm lỗi trong phạm vi API có ánh xạ status, mã công khai, schema và header được định nghĩa | Đối chiếu danh mục lỗi với phản hồi thực tế theo từng nhánh |
-| ERROR-02 | Mã máy ổn định và không lấy từ tên lớp hoặc thông báo exception | Đổi ngôn ngữ hoặc nguyên nhân nội bộ tương đương không làm thay ý nghĩa mã công khai |
-| ERROR-03 | Body không chứa stack trace, credential, dữ liệu nội bộ hoặc giá trị nhạy cảm ngoài danh mục | Gây lỗi có dữ liệu kiểm thử dễ nhận diện và kiểm tra các kênh đầu ra |
-| ERROR-04 | HTTP status và trường status trong body nhất quán khi profile có trường này | Kiểm tra ở mức HTTP qua các tầng triển khai thuộc phạm vi |
-| ERROR-05 | Lỗi validation dùng schema request công khai và có giới hạn tài nguyên | Gửi request sai tại nhiều mức, kiểm tra đường dẫn trường, số lỗi và kích thước |
-| ERROR-06 | Lỗi xác thực và phân quyền tuân theo cơ chế giao thức cùng chính sách tiết lộ | Kiểm tra challenge, status và các tín hiệu công khai với người không có quyền |
-| ERROR-07 | Hướng dẫn retry không khẳng định sai kết quả nghiệp vụ | Mô phỏng timeout trước/sau tác dụng và kiểm tra hành vi client theo loại thao tác |
-| ERROR-08 | Request ID được tạo hoặc kiểm tra có giới hạn, không là credential | Gửi định danh không hợp lệ và kiểm tra response, log, quyền tra cứu |
-| ERROR-09 | Gateway, proxy và ứng dụng đáp ứng profile lỗi đã cam kết | Kiểm tra lỗi kích thước, rate limit, timeout và lỗi ứng dụng qua đường gọi thực tế |
-| ERROR-10 | Response lỗi có chính sách cache và content negotiation phù hợp | Kiểm tra dữ liệu theo chủ thể, Accept không hỗ trợ và HEAD |
-| ERROR-11 | Lỗi trong streaming và tác vụ bất đồng bộ có hợp đồng riêng | Gây lỗi giữa luồng, kiểm tra trạng thái job và quyền đọc kết quả |
-| ERROR-12 | Phương án xử lý lỗi dự phòng không lộ chi tiết hoặc mở rộng output | Gây lỗi handler/serialization theo cách có kiểm soát và kiểm tra phản hồi tối thiểu |
+| ERROR-01 | In-scope error categories map to defined statuses, public codes, schemas, and headers | Compare error catalog against actual responses across all branches |
+| ERROR-02 | Machine codes stay stable and never derive from class names or exception messages | Changing language or equivalent internal causes leaves public code semantics unchanged |
+| ERROR-03 | Bodies omit stack traces, credentials, internal data, or unlisted sensitive values | Trigger errors carrying identifiable test markers and inspect output channels |
+| ERROR-04 | HTTP status and body `status` match whenever the profile includes that field | Verify at HTTP level across all in-scope deployment layers |
+| ERROR-05 | Validation errors reference public request schemas with bounded resources | Send invalid requests at multiple depths; inspect field paths, item counts, sizes |
+| ERROR-06 | AuthN/AuthZ errors adhere to protocol mechanisms and disclosure policies | Verify challenges, statuses, and public signals for unauthorized callers |
+| ERROR-07 | Retry guidance makes no false claims about business outcomes | Simulate timeouts before/after effects and check client behavior per operation type |
+| ERROR-08 | Request IDs are generated or validated within bounds and never act as credentials | Send invalid IDs and inspect responses, logs, and lookup permissions |
+| ERROR-09 | Gateways, proxies, and applications satisfy committed error profiles | Test size, rate-limit, timeout, and app errors through real call paths |
+| ERROR-10 | Error responses follow proper cache and content-negotiation policies | Test per-principal isolation, unsupported `Accept`, and `HEAD` |
+| ERROR-11 | Streaming and async job errors have dedicated contracts | Inject mid-stream errors; verify job status and result read permissions |
+| ERROR-12 | Fallback error handling leaks no details and never expands output | Fault-inject handler/serialization in controlled tests and check minimal response |
 
-Một yêu cầu chỉ có thể nghiệm thu đầy đủ khi phạm vi triển khai được chỉ rõ. Kiểm tra exception handler trong unit test không đủ để xác nhận gateway không trả một trang HTML debug khi upstream timeout.
+Requirements achieve full acceptance only when deployment scope is clear. Unit-testing an exception handler alone cannot confirm the gateway does not return debug HTML on upstream timeouts.
 
-## 17. Kịch bản chấp nhận minh họa
+## 17. Illustrative acceptance scenarios
 
-### 17.1. Request sai dữ liệu công khai
-
-```text
-Given:
-  API định nghĩa quantity phải lớn hơn 0.
-  Profile validation công bố status 422 và mã REQUEST_VALIDATION_FAILED.
-
-When:
-  Client gửi quantity không đạt ràng buộc.
-
-Then:
-  HTTP status và body status đều là 422.
-  Mã máy không phụ thuộc ngôn ngữ của thông báo.
-  Chi tiết chỉ tham chiếu trường trong schema công khai.
-  Body không chứa request đầy đủ hoặc thông tin entity nội bộ.
-```
-
-### 17.2. Exception bất ngờ có dữ liệu nhạy cảm
+### 17.1. Request violating public constraints
 
 ```text
 Given:
-  Một lỗi nội bộ trong môi trường kiểm thử có thông báo chứa chuỗi đánh dấu nhạy cảm.
-  Nguyên nhân chưa có ánh xạ công khai chi tiết.
+  The API specifies quantity must be greater than 0.
+  Validation profile publishes status 422 and code REQUEST_VALIDATION_FAILED.
 
 When:
-  Lỗi đến handler cuối cùng trước khi response được commit.
+  Client sends quantity failing the constraint.
 
 Then:
-  Client nhận lỗi công khai tổng quát theo hợp đồng.
-  Chuỗi đánh dấu và stack trace không xuất hiện trong response.
-  Có định danh đối chiếu phù hợp.
-  Kênh chẩn đoán xử lý dữ liệu theo chính sách redaction và quyền đọc riêng.
+  Both HTTP status and body status are 422.
+  Machine code does not depend on message language.
+  Details reference only fields in the public schema.
+  Body contains neither full request nor internal entity info.
 ```
 
-### 17.3. Tài nguyên cần che sự tồn tại
+### 17.2. Unexpected exception holding sensitive data
 
 ```text
 Given:
-  Chính sách không cho chủ thể A biết tài nguyên của chủ thể B có tồn tại hay không.
+  An internal test-environment error has a message containing a sensitive marker string.
+  The cause lacks a detailed public mapping.
 
 When:
-  A truy cập tài nguyên ngoài phạm vi và tài nguyên không tồn tại.
+  The error reaches the catch-all handler before the response commits.
 
 Then:
-  Các phản hồi công khai tuân theo cùng chính sách che sự tồn tại.
-  Không có detail, header hoặc mã phụ làm lộ sự khác biệt bị cấm.
-  Sự kiện nội bộ vẫn hỗ trợ chẩn đoán theo quyền truy cập phù hợp.
+  Client receives a generic public error per contract.
+  The marker string and stack trace never appear in the response.
+  An appropriate correlation identifier is present.
+  Diagnostic channels apply redaction and separate read permissions.
 ```
 
-### 17.4. Timeout với thao tác có tác dụng
+### 17.3. Resource requiring existence masking
 
 ```text
 Given:
-  API tạo thao tác có hợp đồng idempotency hoặc tra cứu kết quả.
-  Có thể xảy ra timeout sau khi dependency đã thực hiện tác dụng.
+  Policy forbids principal A from knowing whether principal B's resource exists.
 
 When:
-  Client không nhận được kết quả hoàn chỉnh.
+  A accesses an out-of-scope resource and a nonexistent resource.
 
 Then:
-  Phản hồi và tài liệu không khẳng định thao tác chưa xảy ra nếu không có bằng chứng.
-  Client dùng cơ chế phục hồi được công bố thay vì gửi lặp một thao tác mới tùy ý.
-  Việc tra cứu hoặc lấy lại kết quả vẫn kiểm tra quyền.
+  Public responses adhere to the identical existence-hiding policy.
+  No detail, header, or sub-code leaks the forbidden distinction.
+  Internal events still aid diagnostics per proper access rights.
 ```
 
-## 18. Ma trận kiểm chứng cho hợp đồng lỗi
+### 17.4. Timeout on a state-changing operation
 
-| Nhóm tình huống | Điều cần quan sát |
+```text
+Given:
+  An operation creation API has an idempotency or outcome-lookup contract.
+  Timeouts can occur after a dependency already executed the effect.
+
+When:
+  Client fails to receive a complete response.
+
+Then:
+  Responses and docs never claim the operation did not run without evidence.
+  Client follows the published recovery mechanism instead of arbitrarily resending a new operation.
+  Status lookup or result retrieval still enforces authorization.
+```
+
+## 18. Verification matrix for error contracts
+
+| Scenario group | What to observe |
 | --- | --- |
-| JSON hỏng, body rỗng không hợp lệ, tham số sai kiểu | Status, media type, mã lỗi và không lộ parser internals |
-| Trường thiếu, giá trị vượt giới hạn, nhiều mục sai | Danh sách lỗi có cấu trúc, không echo bí mật, giới hạn kích thước |
-| Thiếu token, token không hợp lệ, không đủ quyền | Ngữ nghĩa status, challenge và chính sách tiết lộ |
-| Tài nguyên không có hoặc ngoài phạm vi | Không có tín hiệu công khai trái chính sách |
-| Xung đột cập nhật và điều kiện If-Match không đúng | Client biết cách phục hồi mà không ghi đè mù |
-| Rate limit và dịch vụ tạm thời không khả dụng | Retry-After nếu có và hành vi backoff theo hợp đồng |
-| Upstream lỗi, timeout trước/sau tác dụng | Không chuyển nguyên body upstream; không hứa sai trạng thái thao tác |
-| Gateway chặn request | Profile tối thiểu, request ID và không trả HTML ngoài cam kết |
-| Accept không hỗ trợ, HEAD và các method không hợp lệ | Hành vi giao thức rõ ràng, không lỗi lặp trong handler |
-| Request ID hoặc đầu vào rất dài | Giới hạn và không phản chiếu nội dung nguy hiểm |
-| Cache và nhiều chủ thể | Lỗi chứa ngữ cảnh riêng không được phát lại sai người |
-| Exception handler hoặc serialization lỗi | Phương án tối thiểu an toàn khi còn có thể tạo response |
-| Streaming và job thất bại | Client nhận biết kết quả theo hợp đồng của luồng/tác vụ |
-| Thay ngôn ngữ hoặc phiên bản client | Mã máy ổn định, client không phụ thuộc thông báo tự nhiên |
+| Broken JSON, invalid empty body, wrong-type params | Status, media type, error code, zero parser internals leaked |
+| Missing fields, out-of-range values, many invalid items | Structured error list, no secret echoing, bounded size |
+| Missing token, invalid token, insufficient permissions | Status semantics, challenge, disclosure policy |
+| Missing or out-of-scope resource | Zero public signals violating policy |
+| Update conflicts and failed `If-Match` preconditions | Clients know how to recover without blind overwrites |
+| Rate limits and temporary service unavailability | `Retry-After` if present and backoff per contract |
+| Upstream errors, timeouts pre/post effect | Never forward raw upstream bodies; make no false outcome promises |
+| Gateway-blocked requests | Minimal profile, request ID, no uncontracted HTML |
+| Unsupported `Accept`, `HEAD`, invalid methods | Clear protocol behavior, zero cascading errors in handlers |
+| Oversized request ID or input | Bounded length and zero dangerous reflection |
+| Caching and multiple principals | User-scoped errors never replayed to wrong callers |
+| Exception handler or serialization failures | Safe minimal fallback when response can still be written |
+| Streaming and failed jobs | Clients interpret outcomes per stream/task contract |
+| Language or client-version changes | Stable machine codes; clients avoid parsing natural-language prose |
 
-Bằng chứng nên lấy từ HTTP response thực tế đi qua các thành phần thuộc phạm vi, cùng sự kiện quan sát được phép kiểm tra. Chỉ đọc source code hoặc chụp một thông báo trên màn hình chưa chứng minh mọi đường lỗi giữ đúng hợp đồng.
+Evidence should capture real HTTP responses traversing in-scope components alongside permitted observability events. Reading source code alone or capturing one UI message screenshot does not prove all error paths uphold the contract.
 
-## 19. Duy trì hợp đồng khi hệ thống thay đổi
+## 19. Maintaining contracts as systems evolve
 
-Mỗi khi thêm endpoint, loại dependency, điều kiện phân quyền hoặc lỗi nghiệp vụ mới, nhóm cần quyết định ánh xạ công khai trước khi dựa vào hành vi mặc định của framework. Một lỗi chưa biết phải rơi vào profile tổng quát an toàn, không tự mở rộng chi tiết gửi ra ngoài.
+Whenever adding new endpoints, dependency types, permission conditions, or business errors, determine public mappings before relying on framework defaults. Unknown errors must land in a safe generic profile rather than expanding external details automatically.
 
-Thay đổi mã máy, status hoặc ý nghĩa retry có thể ảnh hưởng client đang hoạt động. Cần quản lý tương thích, tài liệu và thời gian chuyển đổi phù hợp. Việc sửa câu thông báo cho người dùng không nên buộc client thay logic nếu client tuân theo mã máy đã công bố.
+Changing machine codes, statuses, or retry semantics can break active clients. Manage compatibility, documentation, and transition windows properly. Rewording human-facing prose should never break clients following published machine codes.
 
-Hợp đồng lỗi đạt mục tiêu khi client nhận đủ thông tin để hành động đúng, thông tin chẩn đoán không vượt ranh giới công khai và hệ thống không biến thất bại thành một đường bỏ qua bảo mật. Các quyết định về dữ liệu, quyền, cache và kết quả thao tác phải giữ nguyên ý nghĩa ngay cả khi đường thành công không thể hoàn tất.
+Error contracts succeed when clients receive enough info to act accurately, diagnostics never cross public boundaries, and failures never turn into security bypass paths. Rules governing data, permissions, caching, and operation outcomes must hold their meaning even when the happy path cannot complete.

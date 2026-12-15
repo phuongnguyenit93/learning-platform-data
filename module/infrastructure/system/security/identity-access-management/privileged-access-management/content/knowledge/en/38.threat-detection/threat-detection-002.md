@@ -1,261 +1,261 @@
 # Pass-the-hash
 
-## 1. Pass-the-hash có ý nghĩa gì đối với PAM?
+## 1. What does Pass-the-hash mean for PAM?
 
-Pass-the-hash (PtH) dùng hash bị đánh cắp để xác thực mà không biết mật khẩu rõ. Bài này tập trung vào việc tái sử dụng **NT hash** qua NTLM trên Windows. MITRE ATT&CK định danh kỹ thuật này là T1550.002. [MITRE ATT&CK: Pass the Hash](https://attack.mitre.org/techniques/T1550/002/)
+Pass-the-hash (PtH) uses a stolen hash to authenticate without knowing the plaintext password. This lesson focuses on reusing the **NT hash** over NTLM on Windows. MITRE ATT&CK identifies this technique as T1550.002. [MITRE ATT&CK: Pass the Hash](https://attack.mitre.org/techniques/T1550/002/)
 
-Với quản lý truy cập đặc quyền, câu hỏi cần trả lời không chỉ là “ai đã lấy mật khẩu?”. Một câu hỏi quan trọng hơn là: **nếu một thiết bị mất an toàn, vật liệu xác thực có trên thiết bị đó mở được những tài nguyên nào, trong bao lâu và bằng đường nào?**
+For privileged access management, the question to answer is not merely "who stole the password?" A more important question is: **if a device is compromised, what resources can the authentication material present on that device open, for how long, and over which path?**
 
-Ví dụ, một kỹ thuật viên được phê duyệt sửa dịch vụ trên `APP-01`. Người này dùng tài khoản quản trị dùng chung và đăng nhập từ máy trạm làm việc hằng ngày. Nếu vật liệu xác thực của tài khoản bị lấy từ một điểm yếu trong chuỗi này, kẻ xấu có thể tìm cách dùng cùng danh tính tới `APP-02`, `FILE-01` hoặc các máy khác chấp nhận tài khoản đó. Việc biết tên công cụ đánh cắp chưa trả lời được phạm vi sự cố; cần biết quyền thực tế, đường mạng, giao thức và thời điểm.
+For example, a technician is approved to fix a service on `APP-01`. They use a shared administrative account and log in from their daily workstation. If that account's authentication material is extracted from a weak point in this chain, an adversary may attempt to use the same identity against `APP-02`, `FILE-01`, or other hosts that accept the account. Knowing the name of the dumping tool does not answer the incident scope; you need actual effective permissions, network paths, protocols, and timestamps.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt NT hash với mật khẩu rõ và bản ghi NTLM challenge-response.
-- Nhận diện các điều kiện khiến một hash bị lộ trở thành khả năng di chuyển ngang.
-- Kết hợp xác thực Windows, endpoint và phiên PAM để điều tra.
-- Thiết kế least privilege, JIT/JEA, vault và rotation nhằm giảm phạm vi ảnh hưởng.
-- Đề xuất cách kiểm chứng kiểm soát bằng dữ liệu giả lập và bằng chứng vận hành.
+- Distinguish an NT hash from a plaintext password and an NTLM challenge-response capture.
+- Identify the conditions that turn an exposed hash into lateral movement capability.
+- Combine Windows authentication, endpoint, and PAM session telemetry for investigation.
+- Design least privilege, JIT/JEA, vaulting, and rotation to reduce blast radius.
+- Propose ways to validate controls using synthetic data and operational evidence.
 
-## 2. Cơ chế: vì sao không biết mật khẩu vẫn có thể xác thực?
+## 2. Mechanism: why is authentication possible without knowing the password?
 
-### 2.1. NT hash là bí mật có khả năng dùng lại
+### 2.1. The NT hash is a reusable secret
 
-Trong mô hình đơn giản hóa, Windows tính NT hash từ mật khẩu bằng MD4 trên biểu diễn UTF-16LE. Với NTLMv2, khóa phục vụ tính đáp ứng còn được dẫn xuất từ NT hash cùng tên người dùng và miền. Bởi vậy, có NT hash phù hợp có thể đủ để tính đáp ứng mới mà không phải khôi phục mật khẩu rõ. Đây là đặc tính của đường xác thực, không phải bằng chứng hash đã được “giải mã”. [Đặc tả Microsoft MS-NLMP: NTLM v2 Authentication](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/5e550938-91d4-459f-b67d-75d70009e3f3)
+In a simplified model, Windows computes the NT hash from the password using MD4 over its UTF-16LE representation. With NTLMv2, the key used to compute the response is further derived from the NT hash along with the username and domain. Therefore, possessing the appropriate NT hash can be enough to compute a fresh response without recovering the plaintext password. This is a property of the authentication path, not evidence that the hash was "decrypted." [Microsoft MS-NLMP Specification: NTLM v2 Authentication](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/5e550938-91d4-459f-b67d-75d70009e3f3)
 
-Có thể hình dung luồng ở mức khái niệm:
+Conceptually, the flow looks like this:
 
 ```text
-Bên yêu cầu nhận challenge của máy chủ
+Requester receives server challenge
                     |
                     v
-Dùng khóa dẫn xuất từ bí mật tài khoản để tính response
+Uses key derived from account secret to compute response
                     |
                     v
-Máy chủ hoặc bên có thẩm quyền kiểm tra response
+Server or authenticating authority validates response
                     |
                     v
-Nếu hợp lệ và chính sách cho phép: tạo ngữ cảnh truy cập
+If valid and policy allows: access context is created
 ```
 
-Hash không được gửi nguyên xi trong mọi gói tin. Tên gọi “pass-the-hash” mô tả việc dùng hash làm vật liệu xác thực thay cho mật khẩu rõ, không có nghĩa máy chủ chỉ so sánh một chuỗi hash do client gửi đến.
+The hash is not transmitted verbatim in every packet. The term "pass-the-hash" describes using the hash as authentication material in place of the plaintext password; it does not mean the server simply compares a hash string sent by the client.
 
-### 2.2. Không đánh đồng các dạng dữ liệu
+### 2.2. Do not conflate data formats
 
-| Dữ liệu | Hiểu đúng | Hệ quả khi điều tra |
-| --- | --- | --- |
-| Mật khẩu rõ | Bí mật người dùng nhập hoặc ứng dụng lưu | Có thể dùng ở nhiều luồng xác thực mà tài khoản được phép |
-| NT hash | Giá trị liên quan trực tiếp tới bí mật mật khẩu Windows | Có thể bị dùng trong PtH ở những đường tương thích |
-| NTLM challenge-response bắt trên mạng | Đáp ứng gắn với trao đổi xác thực cụ thể | Không đồng nhất với NT hash; không mặc định dùng lại như NT hash |
-| Kerberos ticket | Vật liệu xác thực thuộc cơ chế Kerberos | Cần phân tích hướng pass-the-ticket hoặc kỹ thuật Kerberos liên quan |
-| Cached domain logon verifier | Dữ liệu hỗ trợ đăng nhập domain khi không liên lạc được DC | Không mặc định coi là NT hash dùng trực tiếp cho PtH |
+| Data | Accurate understanding | Investigative consequence |
+|---|---|---|
+| Plaintext password | Secret entered by a user or stored by an application | Can be used across multiple authentication flows allowed for the account |
+| NT hash | Value directly tied to the Windows password secret | Can be used in PtH over compatible paths |
+| Captured NTLM challenge-response on the network | Response bound to a specific authentication exchange | Not identical to an NT hash; not reusable by default like an NT hash |
+| Kerberos ticket | Authentication material belonging to the Kerberos mechanism | Must analyze for pass-the-ticket or related Kerberos techniques |
+| Cached domain logon verifier | Data supporting domain login when a DC is unreachable | Should not be assumed to be an NT hash directly usable for PtH |
 
-Đổi từ NTLMv1 sang NTLMv2 không loại bỏ ý nghĩa của việc giữ bí mật NT hash. Ngược lại, thấy một chuỗi có hình thức giống hash cũng chưa chứng minh có thể dùng nó để xác thực. Cần xác định đó là loại vật liệu gì, thuộc danh tính nào và hệ thống đích có chấp nhận đường xác thực tương ứng hay không.
+Switching from NTLMv1 to NTLMv2 does not eliminate the need to keep the NT hash secret. Conversely, seeing a hash-like string does not prove it can be used to authenticate. You must determine what type of material it is, which identity it belongs to, and whether the target system accepts the corresponding authentication path.
 
-Đối với vault, dữ liệu “không phải mật khẩu rõ” vẫn có thể là bí mật đặc quyền. Không đưa hash, ticket hoặc dữ liệu dump vào ticket hỗ trợ, màn hình phiên PAM hay ví dụ tài liệu.
+For a vault, "non-plaintext" data can still be a privileged secret. Never place hashes, tickets, or memory dumps into support tickets, PAM session screens, or documentation examples.
 
-## 3. Các điều kiện hình thành rủi ro thực tế
+## 3. Conditions that turn exposure into real risk
 
-Một hash bị lộ không tự động mang lại quyền quản trị mọi máy. Cần phân tích chuỗi điều kiện sau.
+An exposed hash does not automatically grant administrative access to every machine. Analyze the following chain of conditions.
 
-### 3.1. Có vật liệu xác thực phù hợp
+### 3.1. Usable authentication material is present
 
-Nguồn rủi ro có thể là một endpoint bị chiếm quyền, bản sao lưu nhạy cảm, ảnh hệ thống hoặc kho dữ liệu chứa bí mật được bảo vệ không đầy đủ. Quyền và cách truy cập cần thiết khác nhau theo nguồn; không nên giả định người dùng thông thường luôn đọc được vật liệu này.
+The risk source may be a compromised endpoint, a sensitive backup, a system image, or a poorly protected secrets store. Required privileges and access methods vary by source; do not assume a regular user can always read this material.
 
-Đối với PAM, phải kiểm kê nơi tài khoản đặc quyền có thể xuất hiện: máy quản trị, máy đích, broker, dịch vụ chạy nền và công cụ tự động hóa. Danh sách tài khoản trong vault chỉ phản ánh một phần bề mặt phơi lộ nếu tài khoản vẫn được dùng trực tiếp ngoài broker.
+For PAM, inventory where privileged accounts can appear: administrative workstations, target hosts, brokers, background services, and automation tools. A list of accounts in the vault only reflects part of the exposure surface if accounts are still used directly outside the broker.
 
-### 3.2. Danh tính tương ứng vẫn được chấp nhận
+### 3.2. The corresponding identity is still accepted
 
-Cần phân biệt tài khoản local và domain:
+Distinguish local accounts from domain accounts:
 
-- Với tài khoản local, điều kiện nguy hiểm phổ biến là cùng mật khẩu quản trị được tái sử dụng trên nhiều máy. Danh tính local thuộc từng máy, nên cùng tên hiển thị không có nghĩa cùng SID.
-- Với tài khoản domain, cần xem tài khoản có quyền đăng nhập và quyền trên những hệ thống nào. Tư cách tài khoản domain không đồng nghĩa quyền quản trị toàn miền.
-- Tài khoản bị vô hiệu hóa, bị từ chối kiểu đăng nhập hoặc không còn quyền ở đích có thể không tạo được khả năng truy cập mong muốn.
+- For local accounts, a common dangerous condition is reusing the same administrative password across many hosts. Local identities belong to individual machines, so the same display name does not mean the same SID.
+- For domain accounts, check which systems the account can log onto and what privileges it holds there. Domain account status does not equal domain-wide administrative rights.
+- Accounts that are disabled, denied a given logon type, or stripped of target permissions may not yield the intended access.
 
-Bằng chứng phải ghi rõ miền hoặc máy có thẩm quyền, SID khi có và thời điểm trạng thái được kiểm tra.
+Evidence must specify the authoritative domain or host, the SID when available, and the timestamp when status was verified.
 
-### 3.3. Có đường mạng và giao thức phù hợp
+### 3.3. A suitable network path and protocol exist
 
-SMB, các đường quản trị từ xa và dịch vụ sử dụng Windows authentication cần được đặt trong ngữ cảnh cấu hình thực tế. Không kết luận mọi cổng RDP mở đều cho phép PtH; chế độ xác thực và chính sách của từng đường truy cập quyết định khả năng sử dụng.
+SMB, remote administration paths, and services using Windows authentication must be evaluated in actual configuration context. Do not conclude every open RDP port allows PtH; the authentication mode and policy of each access path govern usability.
 
-Một máy chủ có thể chấp nhận danh tính nhưng firewall chỉ cho phép máy quản trị chuyên dụng kết nối. Ngược lại, vault bảo vệ tốt mật khẩu vẫn không bù được việc mọi máy trạm có thể truy cập cổng quản trị của toàn bộ server.
+A server may accept an identity while a firewall only permits connections from dedicated administrative workstations. Conversely, a well-protected vault storing passwords cannot compensate for every workstation being able to reach administrative ports on all servers.
 
-### 3.4. Quyền sau xác thực đủ cho hành động tiếp theo
+### 3.4. Post-authentication privileges suffice for subsequent actions
 
-Xác thực thành công và thực thi được hành động quản trị là hai sự kiện khác nhau. Token, membership, quyền trên tài nguyên, kiểu đăng nhập và chính sách máy đích tiếp tục giới hạn hành động.
+Successful authentication and executing administrative actions are two distinct events. Tokens, group memberships, resource permissions, logon types, and target-host policies continue to constrain actions.
 
-Do đó, một kết quả kiểm thử cần tách:
+Therefore, a verification result must separate:
 
 ```text
-Đường mạng có thông?
-    -> Xác thực có thành công?
-        -> Tài khoản có được cấp quyền cần thiết?
-            -> Hành động nào thực sự xảy ra?
+Is the network path reachable?
+    -> Did authentication succeed?
+        -> Does the account hold the needed privileges?
+            -> What actions actually occurred?
 ```
 
-Nếu chỉ có bằng chứng truy cập share đọc thông thường, không ghi báo cáo thành “đã chiếm toàn quyền máy chủ”.
+If there is only evidence of normal read-only share access, do not report it as "full server compromise."
 
-## 4. Phân biệt với các kỹ thuật dễ nhầm
+## 4. Distinguishing from easily confused techniques
 
-PtH tập trung vào tái sử dụng hash. Password cracking cố khôi phục mật khẩu từ dữ liệu dẫn xuất. NTLM relay chuyển tiếp trao đổi xác thực tới bên khác, trong khi pass-the-ticket dùng ticket Kerberos. Overpass-the-hash có thể dùng vật liệu liên quan mật khẩu để thu được ticket Kerberos khi điều kiện phù hợp; không phải mọi PtH đều tạo ticket. [MITRE ATT&CK: mô tả PtH và overpass-the-hash](https://attack.mitre.org/techniques/T1550/002/)
+PtH focuses on reusing a hash. Password cracking attempts to recover a password from derived data. NTLM relay forwards an authentication exchange to another party, whereas pass-the-ticket uses a Kerberos ticket. Overpass-the-hash can use password-related material to obtain a Kerberos ticket when conditions permit; not every PtH creates a ticket. [MITRE ATT&CK: PtH and overpass-the-hash description](https://attack.mitre.org/techniques/T1550/002/)
 
-Hệ quả đối với lựa chọn kiểm soát:
+Implications for control selection:
 
-| Kiểm soát | Giá trị chính | Không nên suy ra |
-| --- | --- | --- |
-| Mật khẩu dài và riêng biệt | Hạn chế đoán mật khẩu và tái sử dụng giữa tài khoản, máy | Hash đã lộ tự nhiên mất khả năng dùng |
-| SMB signing | Bảo vệ tính toàn vẹn SMB; liên quan quan trọng tới phòng chống relay | Mọi xác thực bằng hash hợp lệ đều bị chặn |
-| MFA ở cổng PAM | Tăng độ tin cậy của bước người dùng vào PAM | Đường NTLM trực tiếp ở máy đích cũng yêu cầu cùng bước MFA |
-| Ưu tiên Kerberos | Giảm phụ thuộc vào NTLM khi được cấu hình và vận hành đúng | Mọi dạng đánh cắp ticket hoặc danh tính đều biến mất |
-| Giám sát phiên PAM | Gắn thao tác qua broker với người thực hiện và yêu cầu | Tự động nhìn thấy mọi kết nối đi ngoài broker |
+| Control | Primary value | What should not be inferred |
+|---|---|---|
+| Long, unique passwords | Limits password guessing and reuse across accounts and hosts | An already-exposed hash naturally loses usability |
+| SMB signing | Protects SMB integrity; critical for relay prevention | All valid hash-based authentications are blocked |
+| MFA at the PAM portal | Increases assurance when a user enters PAM | Direct NTLM paths on target hosts require the same MFA step |
+| Preferring Kerberos | Reduces reliance on NTLM when properly configured and operated | All ticket or identity theft disappears |
+| PAM session monitoring | Links actions through the broker to the operator and request | Automatically sees all connections bypassing the broker |
 
-Bảng này là cách phân tích phạm vi bảo vệ. Hiệu quả thực tế cần được đo trên kiến trúc cụ thể, thay vì chỉ đánh dấu sản phẩm hoặc tính năng đã được triển khai.
+This table is a way to analyze protection scope. Actual effectiveness must be measured on the specific architecture rather than simply checking off deployed products or features.
 
-## 5. PAM cắt chuỗi rủi ro ở đâu?
+## 5. Where does PAM break the risk chain?
 
-### 5.1. Kiểm kê quyền và loại bỏ tài khoản dùng chung quá rộng
+### 5.1. Inventory permissions and eliminate overly broad shared accounts
 
-Bắt đầu bằng các quan hệ có thể kiểm chứng:
+Start with verifiable relationships:
 
 ```text
-Con người / workload
-    -> tài khoản đặc quyền
-        -> nhóm và quyền hiệu lực
-            -> máy hoặc dịch vụ được truy cập
-                -> đường truy cập và vật liệu xác thực có thể lưu lại
+Human / workload
+    -> privileged account
+        -> groups and effective permissions
+            -> accessible hosts or services
+                -> access paths and authentication material that may remain cached
 ```
 
-Ví dụ, tài khoản `ops-web` chỉ được dùng để vận hành nhóm web server. Nếu tài khoản còn là local administrator của file server do lịch sử triển khai, đó là cạnh quyền cần loại bỏ, không phải ngoại lệ mặc định.
+For example, account `ops-web` is intended only to operate the web server tier. If the account is also a local administrator on a file server due to legacy deployment history, that is a privilege edge to remove, not a default exception.
 
-Tách tài khoản làm việc hằng ngày và tài khoản quản trị giúp giảm việc đưa danh tính nhạy cảm vào trình duyệt, email và phần mềm văn phòng. Tách tầng quản trị giúp một sự cố ở tầng thấp ít có cơ hội tiếp xúc với tài khoản có quyền ở tầng cao hơn. Tuy nhiên, việc tách tên tài khoản sẽ ít giá trị nếu tất cả tài khoản vẫn dùng cùng mật khẩu hoặc đều được đăng nhập từ cùng endpoint không đáng tin cậy.
+Separating daily-driver accounts from administrative accounts reduces exposure of sensitive identities in browsers, email, and office software. Administrative tiering reduces the chance that a lower-tier compromise exposes credentials with higher-tier privileges. However, separating account names has little value if all accounts share the same password or are logged into from the same untrusted endpoint.
 
-### 5.2. Mật khẩu quản trị local riêng cho từng máy
+### 5.2. Unique local administrator passwords per machine
 
-Mật khẩu local administrator đồng nhất làm tăng phạm vi dùng lại hash. Windows LAPS hỗ trợ quản lý và luân chuyển mật khẩu quản trị local theo thiết bị, với quyền truy xuất được kiểm soát. [Microsoft Learn: Windows LAPS overview](https://learn.microsoft.com/en-us/windows-server/identity/laps/laps-overview?trk=public_post_comment-text)
+Uniform local administrator passwords expand the reuse blast radius of a hash. Windows LAPS supports per-device management and rotation of local administrator passwords with controlled retrieval permissions. [Microsoft Learn: Windows LAPS overview](https://learn.microsoft.com/en-us/windows-server/identity/laps/laps-overview?trk=public_post_comment-text)
 
-Để nghiệm thu trong một đội vận hành, có thể yêu cầu bằng chứng sau:
+For operational acceptance, a team may require the following evidence:
 
-- Từng thiết bị thuộc phạm vi quản lý có trạng thái rotation gần nhất.
-- Người lấy được bí mật có vai trò và lý do truy xuất phù hợp.
-- Quy trình triển khai ảnh máy không tái lập mật khẩu dùng chung.
-- Thiết bị ngoại tuyến, thiết bị không báo cáo và tài khoản quản trị phụ có chủ sở hữu xử lý.
+- Each managed device has a recent rotation status.
+- Retrievers of the secret have an appropriate role and access reason.
+- OS imaging workflows do not reintroduce a shared password.
+- Offline devices, non-reporting devices, and secondary admin accounts have assigned remediation owners.
 
-Đây là tiêu chí vận hành của thiết kế, không phải bảo đảm rằng bật một chính sách sẽ tự sửa mọi mật khẩu đã tồn tại.
+These are operational acceptance criteria for the design, not a guarantee that enabling a policy automatically fixes every preexisting password.
 
-Nếu một endpoint bị chiếm quyền liên tục, bí mật mới có thể tiếp tục bị lộ. Rotation phải đi cùng xử lý nguồn xâm nhập.
+If an endpoint remains compromised, new secrets can continue to be exposed. Rotation must accompany remediation of the intrusion source.
 
-### 5.3. Vault và credential injection
+### 5.3. Vaulting and credential injection
 
-Vault cần kiểm soát được vòng đời bí mật: đăng ký tài khoản, kiểm tra quyền sở hữu, cấp phát, rotation, đối soát và phục hồi khi rotation thất bại.
+A vault must govern the secret lifecycle: account onboarding, ownership verification, checkout, rotation, reconciliation, and recovery when rotation fails.
 
-Credential injection giảm nhu cầu người vận hành biết hoặc sao chép mật khẩu rõ. Khi đánh giá, cần kiểm tra thêm:
+Credential injection reduces the need for operators to know or copy plaintext passwords. During assessment, also verify:
 
-1. Broker dùng danh tính nào để mở kết nối tới máy đích?
-2. Bí mật hoặc vật liệu xác thực có xuất hiện trên broker và đích không?
-3. Có đường truy cập trực tiếp nào bỏ qua broker?
-4. Bằng chứng phiên có liên kết được với tài khoản đích và người yêu cầu không?
-5. Rotation đã thành công trên hệ thống có thẩm quyền hay mới chỉ cập nhật bản ghi vault?
+1. Which identity does the broker use to open connections to target hosts?
+2. Does the secret or authentication material appear on the broker or target?
+3. Are there direct access paths bypassing the broker?
+4. Can session evidence be linked to both the target account and the requester?
+5. Did rotation succeed on the authoritative system, or only update the vault record?
 
-Không đặt một bí mật dùng chung cho hàng trăm máy vào vault rồi xem đó là đã hạn chế di chuyển ngang. Vault cải thiện quản trị bí mật; phạm vi quyền và khả năng dùng lại vẫn phải được thiết kế riêng.
+Do not place a single shared secret for hundreds of machines into a vault and claim lateral movement is restricted. Vaulting improves secret governance; privilege scope and reusability must still be designed separately.
 
-### 5.4. JIT và JEA
+### 5.4. JIT and JEA
 
-JIT cấp quyền theo khoảng thời gian và nhu cầu đã được duyệt. JEA giới hạn thao tác quản trị được phép. Kết hợp hai hướng này giúp giảm số tài khoản có quyền thường trực và giảm khả năng một danh tính bị lạm dụng làm mọi việc.
+JIT grants privileges based on approved timing and need. JEA restricts allowed administrative operations. Combining both reduces standing privilege accounts and limits the ability of a single abused identity to do everything.
 
-Ví dụ thiết kế cho tác vụ restart dịch vụ:
+Example design for a service restart task:
 
 ```text
-Yêu cầu: restart dịch vụ web trên APP-01
-Người yêu cầu: danh tính cá nhân
-Phê duyệt: phạm vi APP-01, thời lượng 20 phút
-Quyền được cấp: chỉ thao tác dịch vụ được định danh
-Nguồn kết nối: máy quản trị đã đăng ký
-Bằng chứng: request -> quyết định cấp quyền -> phiên -> thao tác -> thu hồi
+Request: restart web service on APP-01
+Requester: individual identity
+Approval: APP-01 scope, 20-minute duration
+Granted privilege: only the named service operation
+Connection source: registered admin workstation
+Evidence: request -> grant decision -> session -> action -> revocation
 ```
 
-Điểm kiểm chứng quan trọng là hiệu lực thực tế. Hết cửa sổ JIT không luôn có nghĩa token, kết nối và tiến trình đã được cấp trước đó tự chấm dứt ngay. Cần kiểm tra truy cập mới và phiên đang tồn tại, rồi quy định cơ chế kết thúc phù hợp.
+A critical verification point is actual enforcement. Ending a JIT window does not always mean previously issued tokens, connections, and processes terminate immediately. Verify both new access attempts and existing sessions, then define appropriate termination mechanisms.
 
-Một endpoint JEA cũng cần được xem như bề mặt quản trị: các lệnh được phép, tham số, khả năng gọi công cụ ngoài và danh tính thực thi đều phải nằm trong phạm vi thiết kế.
+A JEA endpoint must also be treated as an administrative surface: allowed commands, parameters, ability to invoke external tools, and execution identity must all fall within the design scope.
 
-### 5.5. Bảo vệ vật liệu xác thực trên endpoint
+### 5.5. Protecting authentication material on endpoints
 
-Credential Guard dùng cơ chế cách ly dựa trên VBS để bảo vệ một số bí mật xác thực, bao gồm NTLM hash của tài khoản domain. Đây không phải bảo vệ toàn bộ kho SAM hoặc cơ sở dữ liệu AD. Vì vậy, không dùng trạng thái “Credential Guard bật” làm kết luận rằng mọi tài khoản local và mọi bản sao bí mật đều an toàn. [Microsoft Learn: Credential Guard](https://learn.microsoft.com/en-us/windows/security/identity-protection/credential-guard/)
+Credential Guard uses VBS-based isolation to protect certain authentication secrets, including domain account NTLM hashes. It does not protect the entire SAM hive or AD database. Therefore, do not treat "Credential Guard enabled" as proof that all local accounts and all secret copies are safe. [Microsoft Learn: Credential Guard](https://learn.microsoft.com/en-us/windows/security/identity-protection/credential-guard/)
 
-Thiết kế PAM nên gắn trạng thái bảo vệ endpoint với điều kiện cho phép quản trị. Một máy có agent nhưng agent ngừng gửi telemetry nhiều ngày không nên được xem tương đương máy đã xác minh khỏe mạnh.
+PAM design should tie endpoint protection posture to administrative eligibility. A machine with an agent that has stopped sending telemetry for days should not be treated as equivalent to a verified healthy host.
 
-Với RDP, Remote Credential Guard và Restricted Admin có cách xử lý danh tính khác nhau. Remote Credential Guard yêu cầu Kerberos và không fallback sang NTLM. Cần đọc yêu cầu và giới hạn của từng chế độ trước khi áp dụng cho đường hỗ trợ từ xa. [Microsoft Learn: Remote Credential Guard](https://learn.microsoft.com/en-us/windows/security/identity-protection/remote-credential-guard)
+For RDP, Remote Credential Guard and Restricted Admin handle identities differently. Remote Credential Guard requires Kerberos and does not fall back to NTLM. Review each mode's requirements and limitations before adopting it for remote support paths. [Microsoft Learn: Remote Credential Guard](https://learn.microsoft.com/en-us/windows/security/identity-protection/remote-credential-guard)
 
-Đặc biệt, việc giảm credential được đưa tới máy đích không đồng nghĩa mọi cách dùng hash để kết nối vào đích bị loại bỏ. Restricted Admin có thể liên quan đến đường lạm dụng PtH khi được cấu hình cho phép; đây là lý do phải xét cả chiều bảo vệ credential và chiều chấp nhận xác thực. [MITRE ATT&CK: trường hợp lạm dụng Restricted Admin](https://attack.mitre.org/techniques/T1550/002/)
+In particular, reducing credentials delivered to a target host does not mean all ways of using a hash to connect to a target are eliminated. Restricted Admin can be involved in PtH abuse paths when enabled; this is why both credential protection and authentication acceptance must be evaluated. [MITRE ATT&CK: Restricted Admin abuse case](https://attack.mitre.org/techniques/T1550/002/)
 
-### 5.6. Giảm và kiểm soát NTLM theo bằng chứng
+### 5.6. Evidence-driven NTLM reduction and control
 
-Trước khi chặn NTLM, cần audit luồng phụ thuộc, xác định chủ sở hữu và kiểm thử tác động. Microsoft cung cấp chính sách audit hoặc hạn chế NTLM; chặn thiếu chuẩn bị có thể làm ứng dụng và tác vụ vận hành thất bại. [Microsoft Learn: Restrict NTLM outgoing traffic](https://learn.microsoft.com/de-de/windows/security/threat-protection/security-policy-settings/network-security-restrict-ntlm-outgoing-ntlm-traffic-to-remote-servers)
+Before blocking NTLM, audit dependent flows, identify owners, and test impact. Microsoft provides policies to audit or restrict NTLM; unprepared blocking can break applications and operational tasks. [Microsoft Learn: Restrict NTLM outgoing traffic](https://learn.microsoft.com/de-de/windows/security/threat-protection/security-policy-settings/network-security-restrict-ntlm-outgoing-ntlm-traffic-to-remote-servers)
 
-Một lộ trình vận hành có thể gồm:
+An operational roadmap may include:
 
-1. Đo NTLM theo nguồn, đích, tài khoản, dịch vụ và tần suất.
-2. Phân loại luồng quản trị, workload và phụ thuộc chưa rõ.
-3. Khắc phục cấu hình khiến luồng dự kiến dùng Kerberos chuyển sang NTLM.
-4. Thử chính sách hạn chế trên phạm vi nhỏ, có tiêu chí thành công và rollback.
-5. Quản lý ngoại lệ bằng chủ sở hữu, hạn hết hiệu lực và kế hoạch xử lý.
-6. Kiểm tra cả sự kiện cho phép, bị chặn và sức khỏe nguồn log sau rollout.
+1. Measure NTLM by source, target, account, service, and frequency.
+2. Classify administrative flows, workloads, and unknown dependencies.
+3. Fix configurations causing Kerberos-intended flows to fall back to NTLM.
+4. Pilot restrictive policies on a small scope with success and rollback criteria.
+5. Manage exceptions with owners, expiration dates, and remediation plans.
+6. Monitor allowed events, blocked events, and log-source health post-rollout.
 
-Ngoại lệ tồn tại lâu dài mà không có người chịu trách nhiệm thường trở thành đường đi ngoài chính sách PAM.
+Long-lived exceptions without an accountable owner often become bypass paths around PAM policy.
 
-## 6. Phát hiện: tìm chuỗi bằng chứng, không tìm một Event ID “chắc chắn PtH”
+## 6. Detection: look for an evidence chain, not a "certain PtH" Event ID
 
-### 6.1. Những gì Windows cho biết
+### 6.1. What Windows tells us
 
-Event 4624 được tạo trên máy nơi hình thành phiên đăng nhập. Với điều tra này, quan tâm tài khoản đích, miền, Logon Type, authentication package, địa chỉ nguồn và Logon ID. Một network logon sử dụng NTLM là tín hiệu cần đặt vào ngữ cảnh, không tự chứng minh PtH. [Microsoft Learn: Event 4624](https://learn.microsoft.com/windows/security/threat-protection/auditing/event-4624)
+Event 4624 is generated on the host where a logon session is created. For this investigation, focus on target account, domain, Logon Type, authentication package, source address, and Logon ID. A network logon using NTLM is a signal to place in context, not proof of PtH on its own. [Microsoft Learn: Event 4624](https://learn.microsoft.com/windows/security/threat-protection/auditing/event-4624)
 
-Event 4776 ghi nhận việc kiểm tra credential bằng NTLM tại máy có thẩm quyền: DC cho tài khoản domain, hoặc máy local cho tài khoản local. Sự kiện cung cấp Source Workstation nhưng không tự cho biết đầy đủ máy tài nguyên đích. [Microsoft Learn: Event 4776](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4776)
+Event 4776 records NTLM credential validation at the authoritative host: a DC for domain accounts, or the local host for local accounts. The event provides Source Workstation but does not by itself identify the full target resource host. [Microsoft Learn: Event 4776](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4776)
 
-Một số quan sát bổ sung thường hữu ích khi audit tương ứng đã bật:
+Additional observations often helpful when corresponding auditing is enabled:
 
-| Quan sát | Câu hỏi hỗ trợ trả lời | Giới hạn |
-| --- | --- | --- |
-| 4624, Logon Type 3, NTLM | Ai hình thành network logon ở đích? | Sao lưu, quản trị và ứng dụng hợp lệ cũng có thể tạo mẫu này |
-| 4776 | Bên có thẩm quyền đã kiểm tra tài khoản nào, từ workstation nào? | Không thay thế log máy tài nguyên đích |
-| 4672 | Phiên nào được gán các quyền đặc biệt? | Nhiều hoạt động hệ thống hợp lệ cũng sinh sự kiện |
-| 4688 hoặc telemetry tiến trình | Sau đăng nhập đã chạy tiến trình nào? | Chi tiết phụ thuộc audit, EDR và quyền thu thập |
-| Telemetry truy cập credential nhạy cảm | Có dấu hiệu lấy vật liệu xác thực trước kết nối không? | Thiếu telemetry không chứng minh chưa bị lấy |
-| Log broker, vault và JIT | Có yêu cầu và phiên hợp lệ cho cùng tài khoản, đích, thời gian không? | Đường đi ngoài PAM có thể không có session ID |
-| Log mạng | Nguồn nào thực sự kết nối tài nguyên nào? | NAT, proxy và broker có thể che nguồn người dùng ban đầu |
+| Observation | Question it helps answer | Limitation |
+|---|---|---|
+| 4624, Logon Type 3, NTLM | Who established a network logon at the target? | Backups, administration, and valid apps can also generate this pattern |
+| 4776 | Which account did the authority validate, and from which workstation? | Does not replace target resource host logs |
+| 4672 | Which session was assigned special privileges? | Many legitimate system activities generate this event |
+| 4688 or process telemetry | Which processes ran after logon? | Detail depends on auditing, EDR, and collection permissions |
+| Sensitive credential access telemetry | Are there signs of authentication material access prior to connection? | Missing telemetry does not prove nothing was extracted |
+| Broker, vault, and JIT logs | Is there a valid request and session for the same account, target, and time? | Out-of-PAM paths may have no session ID |
+| Network logs | Which source actually connected to which resource? | NAT, proxies, and brokers can obscure the original user source |
 
-Sự vắng mặt của 4648 không chứng minh PtH. Tương tự, không nên yêu cầu mọi vụ việc phải có một Logon Type hoặc tiến trình cố định. Kỹ thuật triển khai, đường truy cập và cấu hình audit làm dấu vết thay đổi.
+The absence of 4648 does not prove PtH. Likewise, do not require every incident to have a fixed Logon Type or process. Implementation techniques, access paths, and audit settings alter the observable artifacts.
 
-### 6.2. Chất lượng liên kết danh tính và thời gian
+### 6.2. Identity and timestamp linkage quality
 
-Trước khi viết rule tương quan, cần chuẩn hóa:
+Before writing correlation rules, normalize:
 
-- Thời điểm sự kiện theo UTC và độ lệch đồng hồ.
-- SID hoặc định danh chuẩn, miền có thẩm quyền và tên tài khoản.
-- Host ID ổn định thay vì chỉ hostname hoặc IP có thể thay đổi.
-- Vai trò nguồn: workstation thường, máy quản trị, broker hay máy workload.
-- Phạm vi cấp quyền: tài khoản, đích, thao tác, nguồn và khoảng hiệu lực.
-- Event Record ID cùng máy phát sinh để truy lại dữ liệu gốc.
+- Event timestamps in UTC and measured clock skew.
+- SID or canonical identifier, authoritative domain, and account name.
+- Stable Host ID rather than mutable hostnames or IPs alone.
+- Source role: regular workstation, admin workstation, broker, or workload host.
+- Grant scope: account, target, operations, source, and validity window.
+- Event Record ID plus generating host to trace back to raw records.
 
-Logon ID chỉ nên được nối trong phạm vi máy và ngữ cảnh vòng đời phù hợp; nó không phải khóa toàn cục cho mọi endpoint. Với tài khoản local trùng tên, dùng riêng tên `Administrator` sẽ trộn các danh tính thuộc nhiều máy.
+Logon ID should only be joined within an appropriate host and lifecycle scope; it is not a global key across endpoints. For local accounts sharing a name, using only `Administrator` merges identities belonging to different machines.
 
-Thời gian ingest cũng không phải thời gian xảy ra sự kiện. Một log đến muộn có thể làm rule chạy trước bằng chứng phê duyệt; pipeline cần hỗ trợ đánh giá lại và ghi nhận độ trễ.
+Ingestion time is not event occurrence time. Late-arriving logs can cause a rule to execute before approval evidence arrives; the pipeline must support re-evaluation and record latency.
 
-### 6.3. Những mẫu đáng ưu tiên điều tra
+### 6.3. Patterns worth prioritizing for investigation
 
-Một thiết kế cho môi trường PAM có thể nâng mức ưu tiên khi nhiều điều kiện cùng xuất hiện:
+A PAM environment detection design may raise priority when multiple conditions co-occur:
 
-- Tài khoản quản trị dùng NTLM từ nguồn không được phép quản trị.
-- Tài khoản di chuyển tới nhiều máy ngoài tập đích thường dùng.
-- Có xác thực thành công nhưng không tìm được grant hoặc phiên PAM tương ứng.
-- Có dấu hiệu lấy credential trên nguồn trước kết nối.
-- Sau đăng nhập xuất hiện hành động quản trị khác với tác vụ đã phê duyệt.
-- Có truy cập mới sau khi quyền đã thu hồi hoặc bí mật được xác nhận rotation.
+- An administrative account uses NTLM from a source not authorized for administration.
+- An account moves across multiple hosts outside its usual target set.
+- Authentication succeeds without a matching grant or PAM session.
+- Indicators of credential access appear on the source prior to connection.
+- Post-logon administrative actions differ from the approved task.
+- New access occurs after privileges were revoked or the secret was confirmed rotated.
 
-Những mẫu này là giả thuyết thiết kế cần hiệu chỉnh. Chúng không phải chữ ký đảm bảo xác định PtH.
+These patterns are design hypotheses requiring tuning. They are not guaranteed PtH signatures.
 
-Ví dụ, hệ thống sao lưu có thể truy cập nhiều server bằng NTLM. Thay vì miễn trừ toàn bộ tài khoản sao lưu, hãy kiểm tra đúng nguồn, đúng tập đích, lịch chạy, chủ sở hữu và loại thao tác. Một máy nguồn lạ sử dụng cùng tài khoản vẫn phải được điều tra.
+For example, a backup system may access many servers using NTLM. Rather than exempting the entire backup account, verify the exact source, target set, schedule, owner, and operation type. An unfamiliar source host using the same account must still be investigated.
 
-## 7. Ví dụ tương quan trên dữ liệu đã chuẩn hóa
+## 7. Correlation example on normalized data
 
-Giả sử SIEM có bảng quy ước `AuthEvent` và `PamGrant`. Đây là schema minh họa, không phải tên bảng mặc định của một sản phẩm.
+Assume a SIEM has conceptual tables `AuthEvent` and `PamGrant`. This is an illustrative schema, not default table names of any product.
 
 ```text
 AuthEvent:
@@ -268,9 +268,9 @@ PamGrant:
   valid_from_utc, valid_until_utc, state, request_id
 ```
 
-Đối với domain account, `account_id` có thể là SID chuẩn hóa. Đối với local account, khóa phải giữ được máy có thẩm quyền. Pipeline cần đánh dấu “chưa xác định” thay vì ghép bừa tài khoản cùng tên.
+For domain accounts, `account_id` may be a normalized SID. For local accounts, the key must preserve the authoritative host. The pipeline should mark "undetermined" rather than blindly joining same-named accounts.
 
-Logic minh họa:
+Illustrative logic:
 
 ```text
 for each auth in AuthEvent:
@@ -314,19 +314,19 @@ for each auth in AuthEvent:
         )
 ```
 
-`find_effective_grant` phải xét thời điểm grant thực sự có hiệu lực và bị thu hồi, không chỉ trạng thái hiện tại của bản ghi. Một grant bị thu hồi lúc 09:12 không được dùng để hợp thức hóa đăng nhập mới lúc 09:18 chỉ vì kế hoạch ban đầu cho phép tới 09:30.
+`find_effective_grant` must check when the grant was actually active and revoked, not just the record's current status. A grant revoked at 09:12 must not legitimize a new login at 09:18 just because the initial plan allowed until 09:30.
 
-Đầu ra là ứng viên điều tra “xác thực đặc quyền NTLM lệch chính sách”, không phải phán quyết PtH. Nhóm điều tra bổ sung 4776, telemetry nguồn, tiến trình đích và bằng chứng phiên để đánh giá giả thuyết.
+The output is an investigation candidate for "policy-deviating NTLM privileged authentication," not a PtH verdict. Investigators add 4776, source telemetry, target processes, and session evidence to evaluate the hypothesis.
 
-Cần phân biệt ba trường hợp:
+Distinguish three outcomes:
 
-1. **Có bằng chứng phù hợp chính sách:** tiếp tục kiểm tra hành động có đúng phạm vi.
-2. **Không tìm được bằng chứng do dữ liệu thiếu:** tạo yêu cầu điều tra và cảnh báo chất lượng dữ liệu.
-3. **Có bằng chứng truy cập sai phạm vi:** ưu tiên xử lý; vẫn xác định kỹ thuật thực tế thay vì gán nhãn quá sớm.
+1. **Evidence matches policy:** continue checking whether actions stayed within scope.
+2. **Evidence not found due to missing data:** open an investigation request and a data-quality alert.
+3. **Evidence shows out-of-scope access:** prioritize handling; still identify the actual technique rather than labeling prematurely.
 
-## 8. Đọc log 4624 theo cách không làm thay đổi hệ thống
+## 8. Reading 4624 logs in a non-intrusive way
 
-Ví dụ PowerShell dưới đây chỉ đọc Security log trên máy đang chạy và lọc network logon có authentication package NTLM. Chạy trên máy thuộc phạm vi được phép, với quyền đọc log phù hợp. Đây không phải công cụ xác định PtH và không thu thập hash.
+The PowerShell example below only reads the Security log on the current host and filters network logons using the NTLM authentication package. Run it on an authorized host with appropriate log-reading permissions. This is not a PtH detector and does not collect hashes.
 
 ```powershell
 $windowStart = (Get-Date).AddMinutes(-30)
@@ -362,147 +362,147 @@ Get-WinEvent -FilterHashtable @{
 }
 ```
 
-Chọn field bằng tên trong XML giúp tránh phụ thuộc vị trí phần tử trong mảng `Properties`. Nếu trường nguồn trống hoặc là `-`, cần làm giàu bằng dữ liệu khác; không chuyển thành một địa chỉ nguồn tự suy đoán.
+Selecting fields by name from XML avoids relying on array index positions in `Properties`. If a source field is empty or `-`, enrich it with other data; do not replace it with a guessed source address.
 
-Không có kết quả có thể do không có sự kiện phù hợp, audit chưa bật, retention không đủ hoặc truy vấn sai khoảng thời gian. Trường hợp truy vấn lỗi cần được phân biệt với truy vấn thành công nhưng không có kết quả.
+Empty results can stem from no matching events, auditing disabled, insufficient retention, or querying the wrong timeframe. Query errors must be distinguished from successful queries returning no results.
 
-Trong vận hành, không dùng riêng cửa sổ 30 phút làm giới hạn điều tra. Đây chỉ là lựa chọn minh họa cho truy vấn nhỏ; khoảng tìm kiếm phải xuất phát từ timeline và chất lượng log.
+In operations, do not use a fixed 30-minute window as an investigation boundary. That is only an illustrative choice for a small query; search ranges must derive from the timeline and log quality.
 
-## 9. Tình huống điều tra mẫu
+## 9. Sample investigation scenario
 
-Các tên máy, tài khoản và thời điểm dưới đây đều là dữ liệu giả định.
+All machine names, accounts, and timestamps below are hypothetical.
 
-Đội vận hành có các quy định:
+Operations has the following rules:
 
-- Quản trị server phải đi từ `PAW-OPS-01` qua `PAM-BROKER-01`.
-- Tài khoản `CORP\\adm.web.01` được cấp JIT tới `APP-01` từ 09:00 tới 09:20 UTC.
-- Máy làm việc `WS-USER-17` không được mở kết nối quản trị tới server.
-- Không có grant tới `FILE-01`.
+- Server administration must originate from `PAW-OPS-01` via `PAM-BROKER-01`.
+- Account `CORP\\adm.web.01` holds a JIT grant to `APP-01` from 09:00 to 09:20 UTC.
+- Workstation `WS-USER-17` is not allowed to open administrative connections to servers.
+- There is no grant to `FILE-01`.
 
 Timeline:
 
-| Thời điểm UTC | Quan sát | Ý nghĩa ban đầu |
-| --- | --- | --- |
-| 09:02 | Broker mở phiên tới APP-01 theo request đã duyệt | Có hoạt động quản trị dự kiến |
-| 09:06 | EDR trên WS-USER-17 báo truy cập bất thường tới thành phần chứa credential | Cần xác minh tiến trình, quyền và chất lượng cảnh báo |
-| 09:08 | FILE-01 có 4624, Type 3, NTLM cho adm.web.01 từ WS-USER-17 | Lệch cả nguồn lẫn đích đã được phép |
-| 09:08 | DC ghi 4776 cho cùng tài khoản với Source Workstation tương ứng | Bổ sung chứng cứ về kiểm tra NTLM |
-| 09:09 | Telemetry FILE-01 ghi hành động tạo tác vụ quản trị không thuộc yêu cầu | Tăng mức nghi ngờ lạm dụng danh tính |
+| Time UTC | Observation | Initial meaning |
+|---|---|---|
+| 09:02 | Broker opens session to APP-01 per approved request | Expected administrative activity exists |
+| 09:06 | EDR on WS-USER-17 reports anomalous access to a credential-holding component | Need to verify process, privileges, and alert quality |
+| 09:08 | FILE-01 logs 4624, Type 3, NTLM for adm.web.01 from WS-USER-17 | Deviates from both allowed source and allowed target |
+| 09:08 | DC logs 4776 for the same account with matching Source Workstation | Adds evidence of NTLM validation |
+| 09:09 | FILE-01 telemetry logs creation of an administrative task outside the request | Raises suspicion of identity abuse |
 
-Không dùng grant tới APP-01 để hợp thức hóa sự kiện ở FILE-01. Tương tự, việc tài khoản vừa có một phiên PAM hợp lệ không chứng minh mọi hoạt động của tài khoản trong cùng buổi đều hợp lệ.
+Do not use the grant to APP-01 to legitimize the event on FILE-01. Similarly, an account having a valid PAM session does not prove all activity by that account during the same period is legitimate.
 
-Phân tích theo từng câu hỏi:
+Analyze question by question:
 
-1. **Nguồn có đúng là WS-USER-17 không?** Đối chiếu tài sản, DHCP, mạng và độ lệch đồng hồ.
-2. **Danh tính có khớp không?** So SID, miền và dạng chuẩn hóa thay vì chỉ tên hiển thị.
-3. **Đường truy cập có thật sự đi ngoài broker không?** Kiểm tra network flow và log broker.
-4. **Có nguồn credential theft khả tín không?** Kiểm tra cảnh báo EDR và tiến trình trước đó.
-5. **Có thể giải thích bằng phần mềm hợp lệ không?** Kiểm tra job vận hành, tài khoản dịch vụ và thay đổi gần đây.
-6. **Phạm vi hành động sau đăng nhập là gì?** Xác minh quyền và hiện vật thay vì suy ra từ xác thực.
+1. **Is the source truly WS-USER-17?** Cross-check asset records, DHCP, network logs, and clock skew.
+2. **Do the identities match?** Compare SID, domain, and canonical format rather than display name alone.
+3. **Did the path truly bypass the broker?** Check network flows and broker logs.
+4. **Is there a credible credential theft source?** Check EDR alerts and preceding processes.
+5. **Can legitimate software explain it?** Check operational jobs, service accounts, and recent changes.
+6. **What is the scope of post-logon actions?** Verify permissions and artifacts rather than inferring from authentication.
 
-Kết luận ban đầu phù hợp là “nghi lạm dụng tài khoản quản trị bằng NTLM, cần điều tra PtH”. Khi có thêm bằng chứng liên kết vật liệu xác thực bị đánh cắp với hoạt động sử dụng, nhóm mới tăng độ chắc chắn của nhãn kỹ thuật.
+An appropriate initial conclusion is "suspected NTLM administrative account abuse, investigate for PtH." Only when additional evidence links stolen authentication material to the usage activity should the team raise certainty on the specific technique label.
 
-## 10. Ứng phó gắn với vòng đời quyền và bí mật
+## 10. Response tied to privilege and secret lifecycles
 
-### 10.1. Khoanh vùng và bảo toàn bằng chứng
+### 10.1. Containment and evidence preservation
 
-Thực hiện theo quyền ứng phó đã được tổ chức quy định:
+Act within the organization's authorized response authority:
 
-- Ghi nhận tài khoản, máy nguồn, máy đích, thời gian và các đường truy cập liên quan.
-- Bảo toàn log và hiện vật cần thiết trong kho chứng cứ có kiểm soát truy cập.
-- Cô lập nguồn bị nghi xâm nhập bằng cơ chế phù hợp với mức ảnh hưởng.
-- Tạm dừng grant, đường truy cập hoặc danh tính liên quan khi đánh giá rủi ro yêu cầu.
-- Kiểm tra tài khoản đặc quyền nào khác đã hiện diện trên nguồn hoặc đích bị ảnh hưởng.
+- Record involved accounts, source hosts, target hosts, timestamps, and access paths.
+- Preserve required logs and artifacts in an access-controlled evidence repository.
+- Isolate suspected compromised sources using mechanisms commensurate with impact.
+- Suspend related grants, access paths, or identities when required by risk assessment.
+- Check what other privileged accounts were present on affected sources or targets.
 
-Không gửi dump bộ nhớ hoặc bí mật vào kênh chat điều phối. Nếu phải thu hiện vật nhạy cảm, quy trình cần xác định người được quyền đọc và thời hạn lưu.
+Do not send memory dumps or secrets over coordination chat channels. If sensitive artifacts must be collected, procedures must define authorized readers and retention periods.
 
-### 10.2. Thu hồi quyền và chấm dứt truy cập đang tồn tại
+### 10.2. Revoking privileges and terminating existing access
 
-Đổi mật khẩu chỉ tác động một phần vòng đời. Cần phân biệt:
+Changing a password affects only part of the lifecycle. Distinguish:
 
 ```text
-Bí mật cũ còn dùng được cho xác thực mới?
-Quyền thành viên hoặc grant còn hiệu lực?
-Phiên mạng hiện có còn hoạt động?
-Token hoặc tiến trình đã được tạo còn quyền?
-Tác vụ, dịch vụ hoặc cơ chế tồn tại lâu dài nào đã được cài?
+Can the old secret still be used for new authentications?
+Are group memberships or grants still active?
+Are existing network sessions still live?
+Do already-created tokens or processes still hold privileges?
+Were persistent tasks, services, or mechanisms installed?
 ```
 
-Kế hoạch phải xử lý đúng đối tượng: kết thúc phiên ở broker, phiên trên máy đích, quyền JIT và workload liên quan. Không khẳng định toàn bộ truy cập chấm dứt chỉ vì vault báo rotation thành công.
+The plan must target the right objects: terminate broker sessions, target-host sessions, JIT grants, and related workloads. Do not claim all access ended solely because the vault reported rotation succeeded.
 
-### 10.3. Rotation và phục hồi từ điểm đáng tin cậy
+### 10.3. Rotation and recovery from a trusted baseline
 
-Với local account bị dùng chung, cần xử lý tất cả máy thuộc nhóm dùng lại mật khẩu được xác định, rồi thay thiết kế thành bí mật riêng. Không chỉ đổi trên máy đầu tiên nhìn thấy.
+For shared local accounts, remediate every machine in the identified password-reuse group, then change the design to unique secrets. Do not rotate only on the first machine seen.
 
-Với domain account, cần kiểm tra hệ thống phụ thuộc trước khi thay bí mật, có phương án cập nhật dịch vụ và xác nhận thay đổi tại bên có thẩm quyền. Trong sự cố, tốc độ và tính sẵn sàng phải được quyết định trong quy trình ứng phó, không bằng thao tác tùy tiện của một người trực.
+For domain accounts, verify dependent systems before changing secrets, prepare service update plans, and confirm changes at the authoritative system. During an incident, speed and availability trade-offs must be decided through the response process, not ad-hoc actions by an individual on-call responder.
 
-Bằng chứng rotation nên gồm:
+Rotation evidence should include:
 
-- Định danh tài khoản và hệ thống có thẩm quyền.
-- Thời điểm bắt đầu, hoàn tất và kết quả.
-- Xác nhận bí mật mới đã đồng bộ tới đúng thành phần sử dụng.
-- Kết quả kiểm tra truy cập mới phù hợp với chính sách.
-- Tình trạng phiên cũ và việc xử lý nguồn có thể tiếp tục đánh cắp bí mật.
+- Account identifier and authoritative system.
+- Start time, completion time, and outcome.
+- Confirmation that the new secret synced to the right consumers.
+- Verification results showing new access complies with policy.
+- Status of old sessions and remediation of sources that could keep stealing secrets.
 
-Nếu còn endpoint bị kiểm soát, việc phát bí mật mới vào cùng endpoint có thể tái tạo sự cố.
+If an endpoint remains under attacker control, deploying new secrets to that same endpoint can recreate the incident.
 
-### 10.4. Điều kiện đóng sự cố
+### 10.4. Incident closure criteria
 
-Một bộ tiêu chí đề xuất cho tổ chức sử dụng PAM:
+A proposed set of criteria for organizations using PAM:
 
-1. Đã xác định hoặc khoanh vùng hợp lý nguồn và danh tính bị ảnh hưởng.
-2. Đã xử lý nguồn xâm nhập theo quy trình phục hồi.
-3. Đã thu hồi quyền, xử lý phiên và rotation theo phạm vi thực tế.
-4. Đã kiểm tra các đích liên quan thay vì chỉ máy phát cảnh báo ban đầu.
-5. Đã khắc phục đường đi ngoài PAM và quyền quá rộng được phát hiện.
-6. Đã xác nhận telemetry hoạt động và theo dõi trong khoảng thời gian được đội ứng phó lựa chọn.
+1. Affected sources and identities are reasonably identified or contained.
+2. Intrusion sources have been remediated per recovery procedures.
+3. Privileges, sessions, and rotations have been handled across the actual scope.
+4. Related targets were checked rather than only the host that triggered the initial alert.
+5. Discovered PAM bypass paths and overly broad privileges have been remediated.
+6. Telemetry is confirmed active and monitored for a period chosen by the response team.
 
-Không dùng một khoảng “không có cảnh báo mới” làm tiêu chí duy nhất nếu nguồn log đang lỗi.
+Do not use a period of "no new alerts" as the sole criterion if log sources are broken.
 
-## 11. Thực hành kiểm chứng mà không cần tạo hash thật
+## 11. Validation practice without generating real hashes
 
-Bài thực hành này dùng dữ liệu tổng hợp. Mục tiêu là kiểm tra logic phát hiện và quy trình PAM, không thực hiện đánh cắp credential.
+This exercise uses synthetic data. The goal is to test detection logic and PAM workflows without performing credential theft.
 
-### 11.1. Bộ dữ liệu tối thiểu
+### 11.1. Minimum dataset
 
-Chuẩn bị các bản ghi giả lập với định danh nhất quán:
+Prepare synthetic records with consistent identifiers:
 
-| Mẫu | Xác thực | Grant PAM | Kỳ vọng |
-| --- | --- | --- | --- |
-| A | Nguồn và đích đúng, trong cửa sổ cho phép | Khớp tài khoản, nguồn, đích, thời gian | Không cảnh báo chỉ vì dùng NTLM; vẫn chịu chính sách NTLM của tổ chức |
-| B | Nguồn lạ, đích ngoài phạm vi | Không khớp | Tạo ứng viên điều tra ưu tiên |
-| C | Đúng tài khoản, sai máy đích | Có grant tới máy khác | Không coi grant đó là hợp lệ cho sự kiện này |
-| D | Truy cập mới sau thời điểm thu hồi | Grant đã hết hiệu lực tại thời điểm sự kiện | Tạo ứng viên điều tra |
-| E | Hai local account cùng tên trên hai máy | Chỉ một danh tính được cấp | Không ghép theo tên đơn thuần |
-| F | Thiếu nguồn do dữ liệu chưa đầy đủ | Chưa đối chiếu được | Báo thiếu dữ liệu và điều tra, không tự đánh dấu hợp lệ |
-| G | Log ingest muộn | Grant có hiệu lực khi sự kiện xảy ra | Đối chiếu theo event time và đánh giá lại |
-| H | Tài khoản sao lưu, nguồn khác baseline | Có ngoại lệ chỉ cho nguồn chuẩn | Không miễn trừ toàn bộ tài khoản |
+| Sample | Authentication | PAM Grant | Expectation |
+|---|---|---|---|
+| A | Valid source and target, inside allowed window | Matches account, source, target, time | Do not alert solely for NTLM; still subject to organizational NTLM policy |
+| B | Unfamiliar source, out-of-scope target | No match | Create high-priority investigation candidate |
+| C | Right account, wrong target host | Grant exists for another host | Do not treat that grant as valid for this event |
+| D | New access after revocation timestamp | Grant inactive at event time | Create investigation candidate |
+| E | Two local accounts with same name on two hosts | Only one identity granted | Do not join by name alone |
+| F | Missing source due to incomplete data | Cannot correlate | Flag missing data and investigate; do not auto-mark valid |
+| G | Late-ingested log | Grant was valid when event occurred | Correlate by event time and re-evaluate |
+| H | Backup account, source differs from baseline | Exception only for standard source | Do not exempt the entire account |
 
-Mỗi kết quả cần giữ lại nguyên nhân, dữ liệu đã dùng và phiên bản logic để người khác tái lập.
+Each result should retain reasons, input data, and logic version so others can reproduce it.
 
-### 11.2. Nghiệm thu kiểm soát PAM
+### 11.2. PAM control acceptance
 
-Tách kiểm chứng dữ liệu khỏi kiểm chứng hệ thống:
+Separate data validation from system validation:
 
-- **Dữ liệu:** rule có phân biệt đúng các mẫu trên không?
-- **Đường truy cập:** máy ngoài phạm vi quản trị có bị chặn theo chính sách không?
-- **Quyền:** tài khoản chỉ có quyền đã phê duyệt trên đúng đích không?
-- **Vòng đời:** cấp, thu hồi và rotation có bằng chứng xác nhận tại hệ thống đích không?
-- **Quan sát:** xác thực trên đích có liên kết được với request và phiên PAM không?
+- **Data:** does the rule distinguish the samples above accurately?
+- **Access path:** are machines outside the administrative scope blocked by policy?
+- **Privileges:** does the account hold only approved privileges on the exact target?
+- **Lifecycle:** do grant, revocation, and rotation have confirmation evidence on target systems?
+- **Visibility:** can target authentications be linked back to PAM requests and sessions?
 
-Kiểm thử kết nối hoặc thay đổi quyền chỉ thực hiện trong phạm vi được giao và theo quy trình của môi trường. Dữ liệu tổng hợp giúp kiểm tra logic nhưng không thay thế bằng chứng rằng firewall, broker và hệ thống đích thực thi đúng.
+Connectivity tests or privilege changes should only be executed within assigned scope and environment procedures. Synthetic data tests logic, but does not replace evidence that firewalls, brokers, and target systems enforce controls properly.
 
-## 12. Các nhầm lẫn cần tránh khi viết báo cáo
+## 12. Misconceptions to avoid in reports
 
-| Nhận định quá mức | Cách diễn đạt có căn cứ hơn |
-| --- | --- |
-| “Có NTLM nên chắc chắn là PtH” | Có xác thực NTLM; cần thêm bằng chứng phân biệt hoạt động hợp lệ với lạm dụng |
-| “Có MFA nên PtH không thể xảy ra” | MFA bảo vệ đường được tích hợp; cần kiểm tra đường xác thực trực tiếp khác |
-| “Hash không phải mật khẩu nên không nhạy cảm” | Hash có thể là vật liệu đủ để xác thực trong đường phù hợp |
-| “Bật LAPS nghĩa là hết PtH” | Bí mật local riêng giảm phạm vi tái sử dụng; vẫn cần bảo vệ endpoint và tài khoản domain |
-| “Credential Guard bảo vệ toàn bộ bí mật Windows” | Phạm vi bảo vệ có giới hạn; phải xét loại tài khoản và nơi lưu bí mật |
-| “Rotation thành công nghĩa là mọi phiên đã bị hủy” | Cần kiểm chứng xác thực mới, phiên cũ, token và tiến trình riêng |
-| “Không có log PAM tức là không có quản trị” | Có thể đã đi ngoài broker hoặc telemetry thiếu |
-| “Cùng tên local administrator là cùng danh tính” | Phải giữ máy có thẩm quyền và định danh tài khoản khi tương quan |
+| Overstated claim | Better-supported phrasing |
+|---|---|
+| "NTLM means it is definitely PtH" | NTLM authentication occurred; additional evidence is needed to distinguish valid activity from abuse |
+| "MFA makes PtH impossible" | MFA protects the integrated path; check other direct authentication paths |
+| "A hash is not a password so it is not sensitive" | A hash can be sufficient authentication material over compatible paths |
+| "Enabling LAPS eliminates PtH" | Unique local secrets reduce reuse scope; endpoints and domain accounts still need protection |
+| "Credential Guard protects all Windows secrets" | Protection scope has limits; consider account types and secret storage locations |
+| "Successful rotation means all sessions are terminated" | Separately verify new authentications, old sessions, tokens, and processes |
+| "No PAM logs means no administration occurred" | Administration may have bypassed the broker or telemetry may be missing |
+| "Same local administrator name means same identity" | Preserve authoritative host and account identifier when correlating |
 
-Điểm cốt lõi của phòng thủ PtH trong PAM là quản lý đồng thời **vật liệu xác thực, quyền hiệu lực, đường truy cập và bằng chứng**. Một danh tính có phạm vi nhỏ, thời gian ngắn và nguồn truy cập được kiểm soát sẽ hạn chế hậu quả khi bí mật bị lộ; telemetry đầy đủ giúp phát hiện những lần sử dụng nằm ngoài phạm vi đó.
+The core of PtH defense in PAM is managing **authentication material, effective privileges, access paths, and evidence** simultaneously. An identity with narrow scope, short lifetime, and controlled access sources limits impact when secrets are exposed; complete telemetry enables detecting usage outside that scope.

@@ -1,307 +1,307 @@
-# Patch runtime: cập nhật và chứng minh môi trường thực thi đã được vá
+# Runtime Patching: Updating and Proving Execution Environments Are Patched
 
-## 1. Patch runtime là gì và vì sao cần quan tâm?
+## 1. What Is Runtime Patching and Why Does It Matter?
 
-Một nhóm phát triển nền tảng học tập Java phát hiện lỗ hổng trong phiên bản Java Runtime đang chạy ở production. Nhóm thay `pom.xml`, cập nhật một số thư viện rồi chạy Maven test thành công. Công cụ SCA trên mã nguồn không còn cảnh báo liên quan đến các thư viện ứng dụng. Nhưng container production vẫn khởi động bằng bản JDK/JRE cũ có trong base image. Vậy lỗ hổng runtime đã được xử lý chưa?
+A Java learning platform development team discovers a vulnerability in the Java Runtime version running in production. The team updates `pom.xml`, upgrades several libraries, and runs Maven tests successfully. Source-level SCA tools no longer flag the application libraries. However, the production container still starts with the old JDK/JRE present in the base image. Is the runtime vulnerability resolved?
 
-**Chưa.** Việc nâng cấp dependency ứng dụng không đồng nghĩa đã thay đổi Java Runtime, thư viện native hoặc package hệ điều hành nằm trong container. Ngược lại, tải image mới lên registry cũng chưa chứng minh cluster đã triển khai image đó: workload có thể vẫn chạy image digest cũ, node chưa thay thế hoặc một replica chưa được cập nhật.
+**No.** Upgrading application dependencies does not mean the Java Runtime, native libraries, or OS packages inside the container have changed. Conversely, pushing a new image to a registry does not prove the cluster deployed it: workloads may still run an old image digest, nodes may not have rotated, or one replica may remain unupdated.
 
-**Patch runtime** là quá trình áp dụng và xác minh bản sửa lỗi, cập nhật bảo mật hoặc biện pháp thay thế phù hợp đối với **các thành phần môi trường thực thi** mà ứng dụng phụ thuộc khi đang chạy. Phạm vi có thể gồm Java Virtual Machine (JVM), Java Runtime/JDK, application server, thư viện native, package hệ điều hành, container base image, agent, sidecar và một số lớp nền tảng liên quan.
+**Runtime patching** is the process of applying and verifying fixes, security updates, or appropriate alternatives for **the execution environment components** that an application depends on at runtime. Scope can include the Java Virtual Machine (JVM), Java Runtime/JDK, application servers, native libraries, OS packages, container base images, agents, sidecars, and related platform layers.
 
-Điểm đặc biệt của patch runtime là phải trả lời đồng thời hai câu hỏi:
+What makes runtime patching distinct is having to answer two questions simultaneously:
 
-1. **Bản runtime được chọn có thực sự khắc phục vấn đề trong cấu hình áp dụng không?**
-2. **Các instance/workload đang phục vụ người dùng có thực sự sử dụng bản đã được kiểm chứng không?**
+1. **Does the chosen runtime build actually remediate the issue under the applied configuration?**
+2. **Are user-serving instances/workloads actually running that verified build?**
 
-Trong chương **Patch management** của module **SECURITY_SECURITY_ASSURANCE**, patch runtime là một hoạt động của **security assurance liên tục**: xác định rủi ro và yêu cầu kiểm soát, lựa chọn bản sửa, kiểm thử trước phát hành, theo dõi triển khai, lưu bằng chứng, audit và xử lý những phát hiện còn tồn tại.
+In the **Patch management** chapter of **SECURITY_SECURITY_ASSURANCE**, runtime patching is a **continuous security assurance** activity: identifying risks and control requirements, selecting fixes, pre-release testing, deployment tracking, evidence retention, auditing, and addressing remaining findings.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt patch runtime với cập nhật thư viện, rebuild, restart, hot patch và cập nhật hạ tầng.
-2. Kiểm kê đúng phiên bản runtime và các lớp phụ thuộc đang chạy trong môi trường đích.
-3. Đánh giá patch theo affectedness, khả năng khai thác, impact, tính tương thích và khả năng triển khai.
-4. Thiết kế quy trình chuẩn bị, kiểm thử, rolling rollout, xác minh và giám sát bản vá.
-5. Phân tích những trường hợp image đã build mới nhưng pod/host vẫn chạy runtime cũ.
-6. Lập assurance claims và evidence để chứng minh patch đã được áp dụng đúng phạm vi.
-7. Quản lý rủi ro rollback, ngoại lệ, patch khẩn cấp và patch debt.
+1. Distinguish runtime patching from library updates, rebuilds, restarts, hot patches, and infrastructure updates.
+2. Accurately inventory running runtime versions and dependency layers in target environments.
+3. Evaluate patches by affectedness, exploitability, impact, compatibility, and deployability.
+4. Design workflows for preparation, testing, rolling rollout, verification, and patch monitoring.
+5. Analyze cases where a new image is built but pods/hosts still run the old runtime.
+6. Formulate assurance claims and evidence proving patches are applied in the right scope.
+7. Manage rollback risk, exceptions, emergency patches, and patch debt.
 
-## 2. Xác định đúng “runtime” trong kiến trúc
+## 2. Identifying the Exact "Runtime" in Architecture
 
-Runtime không chỉ là dòng `java -version`. Một ứng dụng Java có nhiều lớp phần mềm thực thi:
+Runtime is more than a `java -version` line. A Java application spans multiple execution software layers:
 
-| Lớp | Thành phần minh họa | Ví dụ vấn đề cần vá |
+| Layer | Illustrative Component | Example Issues Requiring Patching |
 |---|---|---|
-| **JVM/JDK/JRE** | Java VM, class library của bản phân phối JDK | Lỗi xử lý dữ liệu, TLS, thư viện chuẩn, JVM/JIT |
-| **Application server** | Servlet container chạy cùng ứng dụng hoặc server độc lập | Lỗi xử lý HTTP, session, request parsing |
-| **Framework/runtime library** | Spring Framework, logging, JSON/XML parser | Lỗ hổng code ứng dụng sử dụng tại runtime |
-| **Native library** | OpenSSL hoặc thư viện native được process gọi, JNI | Lỗ hổng trong mã native, native parser, crypto |
-| **Base image/container userland** | OS packages, libc, CA bundle và công cụ có trong image | Lỗ hổng package hệ điều hành hoặc trust store |
-| **Runtime agent/sidecar** | APM agent, service mesh proxy, secret agent | Lỗ hổng agent hoặc proxy chạy với quyền đáng kể |
-| **Container host/node** | Kernel, container runtime, kubelet, OS node | Lỗ hổng ảnh hưởng nhiều workload trên cùng node |
-| **Nền tảng điều phối** | Kubernetes control plane, ingress controller, managed services | Lỗi và cấu hình bảo mật của thành phần vận hành |
-| **Phần mềm tải động** | Plugin, JAR ngoài image, artifact được nạp lúc chạy | Version bị lệch, thành phần nằm ngoài inventory build |
+| **JVM/JDK/JRE** | Java VM, class libraries of the JDK distribution | Data processing flaws, TLS, standard library, JVM/JIT bugs |
+| **Application server** | Embedded servlet container or standalone server | HTTP handling, session, request parsing flaws |
+| **Framework/runtime library** | Spring Framework, logging, JSON/XML parsers | Vulnerabilities in code invoked by the app at runtime |
+| **Native library** | OpenSSL or native libraries invoked via process/JNI | Flaws in native code, native parsers, crypto |
+| **Base image/container userland** | OS packages, libc, CA bundle, and tools in image | OS package or trust store vulnerabilities |
+| **Runtime agent/sidecar** | APM agent, service mesh proxy, secret agent | Flaws in agents or proxies running with significant privileges |
+| **Container host/node** | Kernel, container runtime, kubelet, node OS | Vulnerabilities affecting multiple workloads on the same node |
+| **Orchestration platform** | Kubernetes control plane, ingress controller, managed services | Flaws and security configs of operational components |
+| **Dynamically loaded software** | Plugins, external JARs, runtime-loaded artifacts | Version drift, components outside build inventory |
 
-Không phải mọi thành phần trong bảng đều được cập nhật bởi cùng một nhóm hoặc một thao tác. Ví dụ:
+Not every component in this table is updated by the same team or operation. For example:
 
-- Thay **JDK trong container image** thường đòi hỏi rebuild và thay image chạy.
-- Vá **kernel của node** không được giải quyết bằng cách rebuild JAR; có thể cần cập nhật node hoặc đổi node pool.
-- Cập nhật **sidecar service mesh** có thể do nền tảng điều phối quản lý, không theo chu kỳ release ứng dụng.
-- Một **Java agent** gắn vào JVM có thể có lifecycle và compatibility requirements riêng.
+- Changing the **JDK in a container image** usually requires rebuilding and replacing the running image.
+- Patching the **node kernel** is not solved by rebuilding a JAR; it may require updating nodes or switching node pools.
+- Updating a **service mesh sidecar** may be managed by the orchestration platform, independent of app release cycles.
+- A **Java agent** attached to the JVM may have its own lifecycle and compatibility requirements.
 
-### Phân biệt các hành động thường bị gọi chung là “patch”
+### Distinguishing Actions Often Loosely Called "Patching"
 
-| Hành động | Điều gì thực sự xảy ra? | Có thể kết luận đã vá runtime chưa? |
+| Action | What Actually Happens? | Can You Conclude Runtime Is Patched? |
 |---|---|---|
-| **Upgrade dependency ứng dụng** | Đổi version thư viện trong build | Chỉ nếu finding thuộc thư viện đó và artifact/runtime đã cập nhật |
-| **Rebuild image** | Tạo image mới từ source/base image | Chưa; phải xác minh base layer, digest và deployment |
-| **Restart process** | Chạy lại cùng binary/image/config | Thường không thay đổi bản vá nếu các thành phần vẫn cũ |
-| **Redeploy cùng tag mutable** | Kéo hoặc dùng lại tag được chỉ định | Chưa; tag không xác định chắc chắn digest mới |
-| **Rolling update** | Từng instance được thay bằng bản mới | Chỉ khi tất cả workload thuộc scope dùng đúng bản vá và đạt health/security checks |
-| **Host patch** | Cập nhật package/OS trên host | Cần xác minh package đang có hiệu lực và yêu cầu restart/reboot |
-| **Live patch / hot patch** | Áp dụng sửa đổi đang khi hệ thống chạy bằng cơ chế hỗ trợ | Chỉ trong phạm vi và điều kiện cơ chế đó bảo đảm; có thể vẫn cần restart |
-| **Mitigation** | Giới hạn đường khai thác, tắt tính năng, giảm quyền | Có thể giảm risk nhưng không đồng nghĩa đã sửa runtime |
+| **Upgrade app dependency** | Changes library version in build | Only if the finding belongs to that library and artifact/runtime updated |
+| **Rebuild image** | Creates a new image from source/base image | Not yet; must verify base layer, digest, and deployment |
+| **Restart process** | Restarts the same binary/image/config | Usually changes no patch state if components remain old |
+| **Redeploy same mutable tag** | Pulls or reuses the named tag | Not yet; tags do not guarantee a new digest |
+| **Rolling update** | Instances replaced sequentially by new build | Only when all in-scope workloads run the fixed build and pass health/security checks |
+| **Host patch** | Updates packages/OS on the host | Must verify package is active and check restart/reboot requirements |
+| **Live patch / hot patch** | Applies modifications to running system via supported mechanism | Only within the scope and conditions guaranteed by that mechanism; restarts may still be needed |
+| **Mitigation** | Restricts exploit paths, disables features, reduces privileges | May reduce risk, but does not mean runtime is fixed |
 
-**Restart không phải patch.** Nếu process khởi động lại với cùng JDK lỗi, kết quả chỉ là một instance mới chạy bản cũ. Ngược lại, nếu package trên host đã thay nhưng process vẫn giữ thư viện cũ đã load, cần đánh giá liệu restart hoặc reboot có cần thiết để bản sửa thực sự có hiệu lực.
+**Restart is not a patch.** If a process restarts with the same vulnerable JDK, the result is merely a fresh instance running the old build. Conversely, if a host package changed while a process holds the old loaded library, assess whether a restart or reboot is required for the fix to take effect.
 
-## 3. Mục tiêu bảo mật và assurance của patch runtime
+## 3. Security and Assurance Objectives of Runtime Patching
 
-Một chương trình patch runtime cần đạt:
+A runtime patching program should achieve:
 
-1. **Inventory chính xác:** biết thành phần nào đang chạy ở đâu, do ai sở hữu.
-2. **Risk-based prioritization:** biết bản nào bị ảnh hưởng và cần xử lý khi nào.
-3. **Trusted patch source:** dùng bản phát hành/bản vá từ kênh tin cậy, phù hợp support policy.
-4. **Compatibility:** bản mới không phá các security controls hoặc chức năng quan trọng.
-5. **Controlled rollout:** quá trình thay thế instance không tạo gián đoạn hoặc mở đường tấn công ngoài dự kiến.
-6. **Runtime verification:** xác minh môi trường đang chạy, không chỉ source hoặc image dự kiến.
-7. **Traceable evidence:** liên kết advisory → patch decision → build → test → artifact → deployment → observed runtime.
-8. **Continuous monitoring:** phát hiện runtime cũ xuất hiện trở lại, drift hoặc advisory mới.
+1. **Accurate inventory:** know which components run where, and who owns them.
+2. **Risk-based prioritization:** know which builds are affected and when remediation is due.
+3. **Trusted patch sources:** use releases/patches from trusted channels matching support policies.
+4. **Compatibility:** new builds do not break security controls or critical functionality.
+5. **Controlled rollout:** replacing instances does not cause outages or open unexpected attack paths.
+6. **Runtime verification:** verify the running environment, not just source or intended images.
+7. **Traceable evidence:** link advisory → patch decision → build → test → artifact → deployment → observed runtime.
+8. **Continuous monitoring:** detect reappearing old runtimes, drift, or new advisories.
 
 ```mermaid
 flowchart TD
-    A["Advisory / asset inventory / detection"] --> B["Affectedness và risk assessment"]
-    B --> C["Chọn patch + nguồn phân phối tin cậy"]
-    C --> D["Build image / package mới"]
-    D --> E["Kiểm tra tương thích và security regression"]
-    E --> F{"Đạt tiêu chí?"}
-    F -->|Không| G["Sửa kế hoạch / mitigation / exception"]
+    A["Advisory / asset inventory / detection"] --> B["Affectedness and risk assessment"]
+    B --> C["Select patch + trusted distribution source"]
+    C --> D["Build new image / package"]
+    D --> E["Compatibility and security regression checks"]
+    E --> F{"Criteria met?"}
+    F -->|No| G["Revise plan / mitigation / exception"]
     G --> C
-    F -->|Có| H["Phê duyệt thay đổi và rollout"]
-    H --> I["Kiểm chứng runtime thực tế"]
-    I --> J{"Đúng bản và control hoạt động?"}
-    J -->|Không| K["Containment / remediation / quyết định rollback"]
+    F -->|Yes| H["Change approval and rollout"]
+    H --> I["Verify actual runtime"]
+    I --> J{"Right version and controls active?"}
+    J -->|No| K["Containment / remediation / rollback decision"]
     K --> C
-    J -->|Có| L["Ghi evidence, đóng finding theo scope"]
-    L --> M["Theo dõi drift / advisory mới"]
+    J -->|Yes| L["Record evidence, close finding within scope"]
+    L --> M["Monitor drift / new advisories"]
     M --> A
 ```
 
-Điều kiện quan trọng: **“đã deploy” và “đã xử lý lỗ hổng” là hai claim khác nhau**. Việc deployment controller báo thành công không chứng minh bản runtime mới loại bỏ điều kiện bị ảnh hưởng, cũng không bảo đảm mọi instance đều chạy đúng.
+Key condition: **"deployed" and "vulnerability remediated" are two distinct claims**. A deployment controller reporting success does not prove the new runtime eliminates the affected condition, nor guarantee every instance runs the right build.
 
-## 4. Kiểm kê bản runtime thực sự đang chạy
+## 4. Inventorying the Actually Running Runtime
 
-### 4.1. Nguồn thông tin cần đối chiếu
+### 4.1. Sources to Cross-Check
 
-| Nguồn | Giúp xác định | Giới hạn |
+| Source | Helps Identify | Limitations |
 |---|---|---|
-| `pom.xml` / Gradle manifest | Phiên bản dependency ứng dụng khai báo | Không cho biết JDK và OS package của production |
-| Maven dependency tree | Thư viện được resolve cho một build/scope | Không bao phủ mọi package OS, runtime tải động |
-| Dockerfile | Cách image được dự định tạo | Tag/base image có thể thay đổi; không chứng minh output đã deploy |
-| SBOM của JAR/image | Danh mục thành phần theo scope công cụ | Có thể thiếu native/dynamic assets hoặc sai mapping |
-| OCI manifest/image digest | Nội dung image được tham chiếu chính xác | Không tự chứng minh process đang dùng image đó |
-| Kubernetes Deployment/Pod spec | Image được khai báo và trạng thái rollout | Cần đối chiếu imageID và các pod thực tế |
-| Runtime inspection | Phiên bản process/JDK và package đang có hiệu lực | Phụ thuộc cách kiểm tra, quyền và số instance |
-| Host/managed node inventory | Kernel, OS và runtime node | Không suy ra version của mọi container app |
-| CMDB/asset inventory | Chủ sở hữu, criticality, môi trường và deployment | Có thể lỗi thời; cần reconcile với thực tế |
+| `pom.xml` / Gradle manifest | Declared app dependency versions | Does not show production JDK or OS packages |
+| Maven dependency tree | Libraries resolved for a build/scope | Does not cover all OS packages or dynamically loaded runtimes |
+| Dockerfile | How the image is intended to be built | Tags/base images can change; does not prove deployed output |
+| JAR/image SBOM | Component list per tool scope | May miss native/dynamic assets or mis-map |
+| OCI manifest/image digest | Exact referenced image contents | Does not prove processes are running that image |
+| Kubernetes Deployment/Pod spec | Declared image and rollout status | Must cross-check `imageID` and actual pods |
+| Runtime inspection | Effective process/JDK versions and packages | Depends on inspection method, privileges, and instance count |
+| Host/managed node inventory | Kernel, OS, and node runtime | Does not reveal versions inside every app container |
+| CMDB/asset inventory | Owner, criticality, environment, deployment | May be stale; must reconcile against reality |
 
-Một nguồn thông tin đơn lẻ thường không đủ. Với vấn đề thuộc Java Runtime, nên liên kết ít nhất:
+A single source is rarely enough. For a Java Runtime issue, link at minimum:
 
-**Service/release → container/image digest → JDK vendor/build trong image → workload đang chạy → advisory/patch status.**
+**Service/release → container/image digest → JDK vendor/build in image → running workloads → advisory/patch status.**
 
-Nếu vulnerability thuộc kernel của node, liên kết cần mở rộng đến **node identity, kernel version, node image/patch level, workloads trên node và trạng thái reboot**.
+If the vulnerability lies in the node kernel, extend linkage to **node identity, kernel version, node image/patch level, workloads on the node, and reboot status**.
 
-### 4.2. Xác minh Java Runtime
+### 4.2. Verifying the Java Runtime
 
-Ở môi trường được phép, có thể kiểm tra:
+In authorized environments, inspect:
 
 ```bash
-# Đọc phiên bản của executable java được gọi trong môi trường hiện tại.
+# Read the version of the java executable invoked in the current environment.
 java -version
 
-# Xem thêm vendor, VM và đường dẫn runtime của lệnh java hiện tại.
+# Inspect vendor, VM, and runtime path of the current java command.
 java -XshowSettings:properties -version
 ```
 
-Các kết quả quan trọng gồm Java feature version, bản cập nhật/security update, vendor/distribution, VM build và kiến trúc hệ thống. **Không chỉ so sánh số major version như Java 17 hoặc 21.** Hai bản cùng major có thể khác mức cập nhật bảo mật; các nhà cung cấp cũng có cách đặt version/backport và lịch cung cấp bản sửa khác nhau.
+Key outputs include Java feature version, update/security update level, vendor/distribution, VM build, and system architecture. **Do not compare only major versions like Java 17 or 21.** Two builds of the same major version can have different security patch levels; vendors also differ in versioning/backport conventions and fix schedules.
 
-Lệnh `java -version` trong terminal của developer **không chứng minh runtime trong production**. Cần chạy ở đúng workload hoặc thu thập thông tin đáng tin từ inventory/telemetry của process đang chạy.
+Running `java -version` in a developer's terminal **does not prove the production runtime**. Execute against the target workload or collect trustworthy data from running-process inventory/telemetry.
 
-Đối với ứng dụng đang chạy, cần tránh suy ra runtime từ PATH nếu có nhiều JDK. Có thể dùng thông tin process, startup metadata, runtime diagnostics hoặc cơ chế inventory của nền tảng để đối chiếu executable JVM thực sự được ứng dụng dùng.
+For running applications, avoid inferring the runtime from `PATH` when multiple JDKs exist. Use process metadata, startup metadata, runtime diagnostics, or platform inventory mechanisms to match the actual JVM executable in use.
 
-### 4.3. Kiểm tra container và pod đang chạy
+### 4.3. Inspecting Running Containers and Pods
 
-Các lệnh sau chỉ mang tính **đọc trạng thái**; yêu cầu quyền phù hợp, context/namespace đúng và không nên ghi toàn bộ secret vào log:
+The following commands are **read-only status checks**; they require appropriate permissions, exact context/namespace, and must not log full secrets:
 
 ```bash
-# Xem image được khai báo và trạng thái các pod của service mục tiêu.
+# View declared image and pod status of the target service.
 kubectl -n learning get deployment grade-service -o wide
 kubectl -n learning get pods -l app=grade-service -o wide
 
-# Đọc pod name, image được khai báo và imageID thực tế từng container.
+# Read pod name, declared image, and actual imageID per container.
 kubectl -n learning get pods -l app=grade-service \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{range .status.containerStatuses[*]}{.name}{" "}{.image}{" "}{.imageID}{"; "}{end}{"\n"}{end}'
 ```
 
-Trong Docker/Kubernetes, cần phân biệt image reference theo tag, image digest của registry và `imageID`/runtime identity ở pod. Hình dạng giá trị `imageID` có thể thay đổi theo container runtime; khi kiểm tra multi-platform image, cần xác định digest của image index và từng platform manifest đúng cấp so sánh.
+In Docker/Kubernetes, distinguish tag-based image references, registry image digests, and pod `imageID`/runtime identities. The format of `imageID` varies by container runtime; for multi-platform images, compare at the proper level between image index digests and per-platform manifest digests.
 
-Không kết luận cluster đã vá nếu chỉ xem một pod. Cần kiểm tra mọi replica, namespace/region/tenant deployment thuộc scope và cả workload xử lý nền hoặc job chạy định kỳ có thể dùng image cũ.
+Do not conclude a cluster is patched by inspecting one pod. Check all replicas, in-scope namespaces/regions/tenant deployments, and background workers or periodic jobs that might use old images.
 
-### 4.4. Khi container quá tối giản
+### 4.4. When Containers Are Minimal
 
-Distroless hoặc image tối giản có thể không chứa shell, `java` CLI ở PATH hoặc package manager. Không nên bổ sung shell vào production image chỉ để hỗ trợ kiểm tra. Có thể:
+Distroless or minimal images may lack a shell, `java` CLI on `PATH`, or package managers. Do not add a shell to production images just for inspection. Instead:
 
-- Thu thập version/build metadata và SBOM ở CI bằng cơ chế được kiểm soát.
-- Dùng image provenance, digest và manifest/attestation để xác minh nguồn build.
-- Dùng inventory/agent hoặc giao diện quản trị đáng tin của nền tảng.
-- Đối chiếu config và process information thông qua cơ chế debug có quyền hạn phù hợp, không thay đổi image phát hành.
+- Capture version/build metadata and SBOMs in CI via controlled mechanisms.
+- Use image provenance, digests, and manifests/attestations to verify build origins.
+- Use platform-trusted inventories/agents or management interfaces.
+- Cross-check configs and process info via properly privileged debug mechanisms without altering release images.
 
-Mục tiêu là có bằng chứng đáng tin mà không làm tăng bề mặt tấn công của runtime.
+The goal is trustworthy evidence without expanding the runtime attack surface.
 
-## 5. Xác định bản vá có áp dụng cho môi trường hay không
+## 5. Determining Whether a Patch Applies to Your Environment
 
-Một cảnh báo scanner chưa đủ để kết luận cần nâng toàn bộ JVM. Đánh giá ban đầu nên làm rõ:
+A scanner alert alone is insufficient to conclude an entire JVM upgrade is needed. Initial assessment should clarify:
 
-1. **Component identity:** vendor, distribution, package, module hoặc library bị ảnh hưởng.
-2. **Affected versions:** dải phiên bản, build, cấu hình và nền tảng được advisory nêu.
-3. **Actual presence:** thành phần có nằm trong runtime image, host hoặc agent đang chạy?
-4. **Affected function:** tính năng/lớp bị lỗi có được sử dụng hoặc có đường thực thi?
-5. **Exposure:** kẻ tấn công có thể tiếp cận từ đâu, cần quyền/điều kiện gì?
-6. **Threat signals:** có cảnh báo khai thác, KEV hoặc thông tin khác làm tăng ưu tiên?
-7. **Fix availability:** vendor đã phát hành bản vá, bản backport hoặc mitigation nào?
-8. **Patch prerequisites:** phiên bản hệ điều hành, CPU architecture, cấu hình, license/support và thay đổi tương thích.
+1. **Component identity:** affected vendor, distribution, package, module, or library.
+2. **Affected versions:** version range, build, configuration, and platform stated in the advisory.
+3. **Actual presence:** is the component in the running runtime image, host, or agent?
+4. **Affected function:** is the flawed feature/class used or reachable?
+5. **Exposure:** where can an attacker reach it, and what privileges/conditions are required?
+6. **Threat signals:** are there exploitation alerts, KEV listings, or intel raising urgency?
+7. **Fix availability:** what patch, backport, or mitigation has the vendor released?
+8. **Patch prerequisites:** OS version, CPU architecture, configs, license/support, and compatibility changes.
 
-### 5.1. Java Runtime có nhiều distribution
+### 5.1. Java Runtimes Have Multiple Distributions
 
-Ứng dụng có thể sử dụng các bản phân phối OpenJDK từ những nhà cung cấp khác nhau. Dù cùng Java major version, chúng có thể khác:
+Applications may use OpenJDK distributions from different vendors. Even within the same Java major version, they can differ in:
 
-- Chu kỳ phát hành và mức hỗ trợ của vendor.
-- Chuỗi version, build number và bản sửa được backport.
-- Phạm vi package/binary đi kèm.
-- Chứng thư CA/truststore, cơ chế crypto và cấu hình mặc định.
-- Yêu cầu platform/OS architecture và phạm vi kiểm thử.
+- Vendor release cadence and support levels.
+- Version strings, build numbers, and backported fixes.
+- Included package/binary scope.
+- CA certificates/truststores, crypto mechanisms, and defaults.
+- Platform/OS architecture requirements and test scope.
 
-Vì vậy cần đối chiếu **advisory của đúng nhà cung cấp/bản phân phối và binary thực tế**. Không kết luận một package còn dễ tổn thương chỉ từ số version ngắn nếu vendor đã backport patch; ngược lại không kết luận an toàn chỉ vì tên tag trông mới.
+Therefore, cross-check the **advisory of the exact vendor/distribution and actual binary**. Never assume a package is vulnerable solely from a short version number if the vendor backported the patch; conversely, never assume safety solely because a tag name looks recent.
 
-### 5.2. Các chỉ số hỗ trợ ưu tiên
+### 5.2. Signals Supporting Prioritization
 
-| Tín hiệu | Ý nghĩa | Điều không được suy ra |
+| Signal | Meaning | What Must Not Be Inferred |
 |---|---|---|
-| **CVE/advisory** | Xác định lỗ hổng, phiên bản và hướng xử lý | Mọi runtime đều bị ảnh hưởng như nhau |
-| **CVSS** | Mức nghiêm trọng kỹ thuật theo metric và phiên bản scoring | Xác suất service sẽ bị khai thác |
-| **EPSS** | Ước lượng xác suất CVE bị khai thác thực tế trong khoảng dự báo của mô hình | Xác suất riêng cho workload của tổ chức |
-| **CISA KEV** | Tín hiệu CVE đã có khai thác thực tế theo tiêu chí danh mục | Service đã bị xâm nhập |
-| **Vendor patch notes** | Bản đã sửa, thay đổi, yêu cầu và hướng dẫn | Patch đã triển khai trên hệ thống của tổ chức |
-| **Inventory/exposure** | Những service/instance nằm trong phạm vi ảnh hưởng | Không có đường bypass hoặc thành phần tải động |
-| **Incident/runtime telemetry** | Dấu hiệu tấn công hoặc hoạt động bất thường | Không có log nghĩa là không có tấn công |
+| **CVE/advisory** | Identifies vulnerability, versions, and remediation | All runtimes are equally affected |
+| **CVSS** | Technical severity per scoring metrics and version | Probability the service will be exploited |
+| **EPSS** | Estimated probability a CVE is exploited within model forecast window | Probability specific to the organization's workload |
+| **CISA KEV** | Signal that CVE has known real-world exploitation per catalog criteria | That the service has been compromised |
+| **Vendor patch notes** | Fixed builds, changes, requirements, and guidance | That the patch is deployed on organizational systems |
+| **Inventory/exposure** | Services/instances within affected scope | Absence of bypass paths or dynamically loaded components |
+| **Incident/runtime telemetry** | Indicators of attack or abnormal activity | Absence of logs means no attack occurred |
 
-Ưu tiên remediation dựa trên **rủi ro thực tế**, không chỉ một điểm CVSS hoặc mức độ ồn của scanner. Với hệ thống nhiều tenant xử lý dữ liệu điểm thi, một lỗ hổng có thể dẫn tới đọc dữ liệu ngoài quyền hoặc làm gián đoạn kỳ thi có thể cần xử lý gấp hơn một finding chỉ tác động môi trường test ít đặc quyền.
+Prioritize remediation by **actual risk**, not solely by CVSS score or scanner noise. In a multi-tenant system handling exam grades, a flaw enabling unauthorized data reads or exam disruption may demand faster action than a finding affecting only a low-privilege test environment.
 
-## 6. Quy trình patch runtime theo vòng đời
+## 6. Lifecycle Workflow for Runtime Patching
 
-### Bước 1 — Tiếp nhận cảnh báo và lập phạm vi
+### Step 1 — Intake Alert and Scope
 
-Nhận advisory, báo cáo scanner, sự cố hoặc phát hiện từ vendor. Gắn finding với service, môi trường, owner, runtime build, image digest/node và dữ liệu nhạy cảm liên quan.
+Receive advisories, scanner reports, incidents, or vendor notices. Link the finding to services, environments, owners, runtime builds, image digests/nodes, and relevant sensitive data.
 
-### Bước 2 — Xác minh affectedness và đánh giá rủi ro
+### Step 2 — Verify Affectedness and Assess Risk
 
-Đối chiếu phiên bản, cấu hình, exploitability, threat signals và business impact. Đánh giá ảnh hưởng nếu vá trễ cũng như nguy cơ gián đoạn nếu cập nhật.
+Cross-check versions, configurations, exploitability, threat signals, and business impact. Weigh both the impact of delaying the patch and the disruption risk of updating.
 
-### Bước 3 — Chọn nguồn bản vá và chiến lược triển khai
+### Step 3 — Select Patch Source and Deployment Strategy
 
-Chọn vendor distribution/version có hỗ trợ, xác minh nguồn download/image, signature/digest nếu áp dụng. Xác định patch **application image**, **node**, **agent/sidecar** hay phối hợp nhiều lớp.
+Choose a supported vendor distribution/version; verify download/image source, signatures/digests where applicable. Decide whether to patch the **application image**, **nodes**, **agents/sidecars**, or coordinate across layers.
 
-### Bước 4 — Đánh giá thay đổi tương thích
+### Step 4 — Evaluate Compatibility Changes
 
-Đọc release notes/security notes và những thay đổi có thể ảnh hưởng TLS, crypto, truststore, bytecode, reflection, GC, JNI, serialization, timezone, performance và ứng dụng.
+Read release notes/security notes and changes potentially affecting TLS, crypto, truststores, bytecode, reflection, GC, JNI, serialization, timezones, performance, and application behavior.
 
-### Bước 5 — Build artifact mới và tạo inventory
+### Step 5 — Build New Artifact and Update Inventory
 
-Rebuild theo source/recipe đã duyệt, quản lý dependency, lưu artifact digest, SBOM, provenance và bản ghi kết quả kiểm tra. Tránh sửa trực tiếp container đang chạy theo cách không thể tái hiện.
+Rebuild from approved sources/recipes, lock dependencies, and store artifact digests, SBOMs, provenance, and test records. Avoid modifying running containers directly in irreproducible ways.
 
-### Bước 6 — Kiểm thử trước triển khai
+### Step 6 — Pre-Deployment Testing
 
-Chạy unit/integration/security regression, kiểm tra kết nối và nghiệp vụ trọng yếu, review cấu hình bảo mật, fault/recovery tests phù hợp. Nếu patch node, dùng môi trường hoặc node canary để kiểm chứng tương thích workload.
+Run unit/integration/security regression tests, verify connectivity and critical business flows, review security configs, and run appropriate fault/recovery tests. If patching nodes, use canary environments or nodes to verify workload compatibility.
 
-### Bước 7 — Phê duyệt và rollout có kiểm soát
+### Step 7 — Approve and Execute Controlled Rollout
 
-Xác định window, khả năng rollback/roll forward, canary hoặc rolling rollout, điều kiện dừng, giám sát và người chịu trách nhiệm.
+Define windows, rollback/roll-forward capabilities, canary or rolling rollout, stop conditions, monitoring, and accountable owners.
 
-### Bước 8 — Kiểm chứng runtime thực tế
+### Step 8 — Verify Actual Runtime
 
-Đối chiếu digest, runtime version/build và số lượng replica/nodes đã cập nhật, kiểm tra controls và health của bản mới, xác nhận không còn instance cũ ngoài scope ngoại lệ.
+Reconcile digests, runtime versions/builds, and updated replica/node counts; verify controls and health of the new build; confirm no old instances remain outside approved exception scopes.
 
-### Bước 9 — Ghi evidence và quản lý finding
+### Step 9 — Record Evidence and Manage Findings
 
-Chỉ đóng finding khi tiêu chí đã được xác minh. Ghi kết quả, phạm vi còn sót, quyết định risk và đường truy vết từ advisory đến deployment.
+Close findings only once criteria are verified. Record results, residual gaps, risk decisions, and full traceability from advisory to deployment.
 
-### Bước 10 — Giám sát liên tục
+### Step 10 — Continuous Monitoring
 
-Theo dõi runtime drift, thay đổi image/node pool, advisory mới, instance cũ khởi động lại, việc thay đổi release policy và exception hết hạn.
+Monitor runtime drift, image/node pool changes, new advisories, restarted old instances, release policy updates, and expiring exceptions.
 
-**Patch management không kết thúc ở “pipeline xanh”.** Nó kết thúc ở mức claim đã xác minh cho phiên bản runtime thực tế, đồng thời chuyển sang giám sát liên tục.
+**Patch management does not end at a "green pipeline".** It concludes with a verified claim for the actual running runtime, transitioning into continuous monitoring.
 
-## 7. Thiết kế strategy cho các lớp runtime
+## 7. Designing Strategies Across Runtime Layers
 
-| Phạm vi patch | Cách tiếp cận thường gặp | Rủi ro vận hành cần xét | Bằng chứng trọng tâm |
+| Patch Scope | Common Approach | Operational Risks to Weigh | Core Evidence |
 |---|---|---|---|
-| JDK/JRE trong image | Chọn base image mới, rebuild application image và redeploy | Compatibility, memory/GC, TLS, startup | Vendor/build version, image digest, pod runtime |
-| OS package trong image | Rebuild từ image base đã vá; quét image cuối | Native dependency ABI, thiếu package, architecture | SBOM/image scan và deployed digest |
-| Application server nhúng | Cập nhật dependency/server, build và test | Session, HTTP handling, API change | Resolved dependency, regression, artifact scan |
-| Native/JNI component | Nâng native package và Java binding khi cần | ABI, load path, crash, platform-specific behavior | Runtime loaded module/version, tests |
-| Agent/sidecar | Cập nhật agent/proxy theo lifecycle của nền tảng | Telemetry, TLS, network, overhead | Sidecar/agent version của từng pod |
-| Node OS/kernel | Thay hoặc cập nhật node, kiểm tra reboot/patch level | Workload disruption, PDB, capacity, storage/network | Node image/kernel, rollout, scheduling |
-| Container runtime/Kubelet | Cập nhật theo platform lifecycle | Ảnh hưởng đa workload, tương thích cluster | Node agent/runtime inventory, node tests |
-| Managed platform | Tuân theo kênh update/maintenance của nhà cung cấp | Shared responsibility, version drift | Provider evidence, observed config, acceptance tests |
+| JDK/JRE in image | Pick new base image, rebuild app image, redeploy | Compatibility, memory/GC, TLS, startup | Vendor/build version, image digest, pod runtime |
+| OS packages in image | Rebuild from patched base image; scan final image | Native dependency ABI, missing packages, architecture | SBOM/image scan and deployed digest |
+| Embedded app server | Update dependency/server, build, and test | Sessions, HTTP handling, API changes | Resolved dependency, regression, artifact scan |
+| Native/JNI component | Upgrade native package and Java bindings as needed | ABI, load paths, crashes, platform behavior | Runtime loaded module/version, tests |
+| Agent/sidecar | Update agent/proxy per platform lifecycle | Telemetry, TLS, network, overhead | Sidecar/agent version per pod |
+| Node OS/kernel | Replace or update nodes, verify reboot/patch level | Workload disruption, PDB, capacity, storage/network | Node image/kernel, rollout, scheduling |
+| Container runtime/Kubelet | Update per platform lifecycle | Multi-workload impact, cluster compatibility | Node agent/runtime inventory, node tests |
+| Managed platform | Follow provider update/maintenance channels | Shared responsibility, version drift | Provider evidence, observed config, acceptance tests |
 
-**Ranh giới trách nhiệm phải rõ.** Với managed Kubernetes, nhà cung cấp có thể chịu một phần trách nhiệm điều khiển nền tảng, nhưng đội vận hành vẫn có thể cần quản lý node pools, runtime images, sidecars và các yêu cầu kiểm chứng riêng.
+**Responsibility boundaries must be explicit.** With managed Kubernetes, the provider may handle parts of the platform control plane, yet operations teams may still manage node pools, runtime images, sidecars, and dedicated verification requirements.
 
-### 7.1. Không vá “in place” khi có thể thay artifact bất biến
+### 7.1. Do Not Patch "In Place" When Immutable Artifacts Are Feasible
 
-Trong môi trường container, cách tiếp cận đáng ưu tiên là tạo image mới và thay các instance dùng image cũ, thay vì cài package trực tiếp trong container đang chạy. Lý do:
+In container environments, prefer building a new image and replacing instances running old images rather than installing packages directly inside running containers. Reasons:
 
-- Dễ liên kết patch với source, build, SBOM và digest.
-- Dễ tái hiện, audit và rollback có kiểm soát.
-- Tránh image mới và trạng thái runtime bị lệch.
-- Khả năng phát hiện workload chưa cập nhật tốt hơn.
+- Easy linkage from patch to source, build, SBOM, and digest.
+- Reproducible, auditable, and controllable rollbacks.
+- Avoids divergence between fresh images and runtime state.
+- Better detection of unupdated workloads.
 
-Tuy nhiên tính bất biến của image **không đồng nghĩa** patch đã có hiệu lực trên node hoặc mọi lớp động; cần xác minh từng loại finding.
+However, image immutability **does not mean** patches are active on nodes or dynamic layers; verify each finding type individually.
 
-### 7.2. Hot patch/live patch
+### 7.2. Hot Patching / Live Patching
 
-Một số nền tảng có cơ chế cập nhật mã hoặc kernel khi hệ thống đang chạy. Điều đó không có nghĩa mọi lỗ hổng JDK hoặc OS đều có thể vá mà không restart. Khi dùng cơ chế hot patch:
+Some platforms support patching code or kernels while running. That does not mean every JDK or OS vulnerability can be patched without restarting. When using hot patching:
 
-1. Vendor có hỗ trợ bản vá cho đúng phiên bản và môi trường không?
-2. Cơ chế áp dụng lên lớp nào: kernel, process hay library?
-3. Có yêu cầu agent/privilege đặc biệt hoặc hạn chế support?
-4. Có bằng chứng patch thực sự active, không chỉ “installed”?
-5. Sau một lần restart/reboot, bản vá còn áp dụng đúng không?
-6. Có kịch bản rollback và sự cố nếu patch thất bại không?
+1. Does the vendor support the patch for the exact version and environment?
+2. Which layer does it apply to: kernel, process, or library?
+3. Does it require special agents/privileges or carry support caveats?
+4. Is there evidence the patch is actually active, not just "installed"?
+5. After a restart/reboot, does the patch persist properly?
+6. Is there a rollback and incident plan if the patch fails?
 
-Đừng dùng từ “hot patch” để quảng bá cho một thao tác thay binary rồi restart process. Hai cơ chế có giả định và bằng chứng khác nhau.
+Never use "hot patch" as marketing for replacing a binary and restarting a process. The two mechanisms have different assumptions and evidence.
 
-## 8. Ví dụ Java/Spring Boot: chọn JDK mới và rebuild image
+## 8. Java/Spring Boot Example: Selecting a New JDK and Rebuilding the Image
 
-Giả sử `grade-service` chạy Java trong container image, phục vụ dữ liệu kết quả thi. Scanner cảnh báo về một thành phần Java Runtime đã có bản sửa từ vendor. Nhóm lựa chọn bản JDK được hỗ trợ, rebuild image và triển khai theo digest.
+Suppose `grade-service` runs Java in a container image serving exam results. A scanner alerts on a Java Runtime component for which the vendor has released a fix. The team selects a supported JDK build, rebuilds the image, and deploys by digest.
 
-### 8.1. Dockerfile minh họa
+### 8.1. Illustrative Dockerfile
 
 ```dockerfile
-# Ví dụ khái niệm: thay <verified-base-digest> bằng digest thật
-# của bản base image đã được phê duyệt.
+# Conceptual example: replace <verified-base-digest> with the real digest
+# of an approved base image.
 FROM eclipse-temurin:21-jre@sha256:<verified-base-digest>
 
-# Đường dẫn JAR là ví dụ; artifact phải được build/test trước bước này.
+# JAR path is illustrative; artifact must be built/tested before this step.
 WORKDIR /app
 COPY --chown=10001:10001 target/grade-service.jar /app/grade-service.jar
 
@@ -310,51 +310,51 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/grade-service.jar"]
 ```
 
-Đây **không phải Dockerfile chạy nguyên văn**, vì digest và tên JAR là placeholder. Một pipeline production cần xác minh nguồn image, digest và cách đưa JAR đã được kiểm thử vào build. Tùy thiết kế, việc pin digest phải đi kèm quy trình **chủ động cập nhật** digest đã vá; pin một digest cũ vô thời hạn cũng giữ nguyên lỗ hổng.
+This is **not a verbatim production Dockerfile**, as the digest and JAR name are placeholders. Production pipelines must verify image sources, digests, and how tested JARs enter builds. Depending on design, digest pinning must pair with a process to **proactively update** patched digests; pinning an old digest indefinitely preserves vulnerabilities.
 
-### 8.2. Điều gì phải kiểm tra ở bản base image mới?
+### 8.2. What Must Be Checked in the New Base Image?
 
-| Hạng mục | Câu hỏi |
+| Item | Question |
 |---|---|
-| Vendor/build | Đúng phân phối JDK, phiên bản update và security patch được thông báo? |
-| OS architecture | Có đúng linux/amd64, linux/arm64 hoặc architecture của node? |
-| OS userland | Các package và thư viện native có được sửa theo yêu cầu? |
-| Truststore | Chứng chỉ CA, thuật toán và TLS policy thay đổi có gây lỗi tích hợp? |
-| JVM behavior | Khởi động, memory, GC, JIT, reflection hoặc module access có thay đổi? |
-| File permissions | Non-root, filesystem quyền tối thiểu và thư mục cần ghi còn hoạt động? |
-| Security agents | APM, profiling, service mesh và native integrations tương thích? |
-| SBOM/SCA | Artifact mới có đủ inventory và không tái đưa bản lỗi vào image? |
-| Provenance | Builder, source, workflow và output digest có thể truy vết? |
+| Vendor/build | Exact JDK distribution, update version, and announced security patch? |
+| OS architecture | Matches `linux/amd64`, `linux/arm64`, or node architecture? |
+| OS userland | Required packages and native libraries updated? |
+| Truststore | Do CA certificate, algorithm, and TLS policy changes break integrations? |
+| JVM behavior | Did startup, memory, GC, JIT, reflection, or module access change? |
+| File permissions | Do non-root, least-privilege filesystem, and writable dirs still work? |
+| Security agents | Are APM, profiling, service mesh, and native integrations compatible? |
+| SBOM/SCA | Does the new artifact have complete inventory and avoid reintroducing flaws? |
+| Provenance | Are builder, source, workflow, and output digest traceable? |
 
-Một bản cập nhật JDK có thể ảnh hưởng hệ thống dù không thay API ứng dụng. Ví dụ thay đổi truststore hoặc mặc định thuật toán có thể khiến việc kết nối tới một service cũ thất bại. Test kết nối TLS/authorization quan trọng phải nằm trong kế hoạch patch, thay vì chỉ chạy unit tests tách biệt.
+A JDK update can impact systems without changing application APIs. For example, truststore or algorithm default changes may cause connections to legacy services to fail. Critical TLS/authorization connectivity tests belong in the patch plan, not just isolated unit tests.
 
-### 8.3. Đừng bỏ qua Java Runtime bên trong image
+### 8.3. Do Not Overlook the Java Runtime Inside the Image
 
-Thư viện Java được đóng trong JAR và Java Runtime được cài trong image là hai nguồn cập nhật khác nhau. Ví dụ khi chạy `mvn dependency:tree`, không nhất thiết sẽ thấy toàn bộ thành phần của JDK hoặc OS. Với lỗ hổng Java Runtime, cần sử dụng **metadata của runtime image và bản phân phối**, đồng thời kiểm chứng runtime thực sự được khởi chạy.
+Java libraries packaged in the JAR and the Java Runtime installed in the image come from separate update streams. For instance, `mvn dependency:tree` does not necessarily reveal JDK or OS components. For Java Runtime vulnerabilities, rely on **runtime image and distribution metadata** and verify the actual launched runtime.
 
-Nếu dùng image build multi-stage, phải xác định **stage runtime cuối**. Việc nâng compiler JDK ở builder stage không bảo đảm JRE ở final stage được nâng. Ngược lại, nâng JRE ở final stage không tự vá các build plugins có vấn đề ở build stage; chúng thuộc rủi ro chuỗi cung ứng riêng.
+When using multi-stage Docker builds, inspect the **final runtime stage**. Upgrading the compiler JDK in the builder stage does not ensure the JRE in the final stage was upgraded. Conversely, upgrading the final-stage JRE does not patch vulnerable build plugins in the build stage; those carry separate supply-chain risks.
 
-## 9. Quy trình rolling update và canary rollout
+## 9. Rolling Update and Canary Rollout Workflows
 
-Patch runtime có thể cần restart hoặc thay instance. Việc triển khai phải tránh tạo ra khoảng trống bảo mật hoặc gián đoạn nghiệp vụ.
+Runtime patching may require restarts or instance replacements. Rollouts must avoid creating security gaps or business disruption.
 
-### 9.1. Những chiến lược phổ biến
+### 9.1. Common Strategies
 
-| Chiến lược | Đặc điểm | Phù hợp khi |
+| Strategy | Characteristics | Suitable When |
 |---|---|---|
-| **Rolling update** | Thay dần replica cũ bằng replica mới | Dịch vụ stateless hoặc có readiness và capacity tốt |
-| **Canary** | Chỉ chuyển một tỷ lệ nhỏ lưu lượng/instance sang bản vá | Cần quan sát regression trước rollout rộng |
-| **Blue-green** | Chuẩn bị môi trường mới rồi chuyển lưu lượng | Có đủ hạ tầng và khả năng đồng bộ trạng thái |
-| **Maintenance window** | Dừng hoặc giảm tải có kế hoạch để cập nhật | Ứng dụng khó zero-downtime, yêu cầu đặc biệt |
-| **Node replacement/drain** | Thay node hoặc đẩy workload sang node đã vá | Patch kernel, container runtime hoặc host OS |
-| **Emergency mitigation** | Giới hạn đường tấn công trong khi chuẩn bị patch | Không thể triển khai bản sửa ngay hoặc rủi ro đang tăng |
+| **Rolling update** | Gradually replaces old replicas with new ones | Stateless services or good readiness and capacity |
+| **Canary** | Shifts a small traffic/instance share to the patched build | Need to observe regressions before broad rollout |
+| **Blue-green** | Prepares a new environment, then switches traffic | Sufficient infrastructure and state sync capability |
+| **Maintenance window** | Planned downtime or load reduction for updates | Apps hard to update zero-downtime, special requirements |
+| **Node replacement/drain** | Replaces nodes or shifts workloads to patched nodes | Kernel, container runtime, or host OS patches |
+| **Emergency mitigation** | Restricts attack paths while preparing the patch | Fix cannot deploy immediately or risk is escalating |
 
-Không một chiến lược nào mặc nhiên an toàn hơn trong mọi hệ thống. Canary có thể làm tăng thời gian bản lỗi vẫn chạy; blue-green có thể khiến dữ liệu hoặc policy drift giữa hai môi trường. Đánh giá cần dựa trên tốc độ khai thác, nguy cơ regression, khả năng chuyển tải, statefulness và kế hoạch rollback.
+No single strategy is inherently safest for all systems. Canaries can prolong how long vulnerable builds keep running; blue-green can cause data or policy drift between environments. Choose based on exploitation speed, regression risk, traffic shifting, statefulness, and rollback plans.
 
-### 9.2. Ví dụ cấu hình Kubernetes Deployment
+### 9.2. Kubernetes Deployment Configuration Example
 
 ```yaml
-# Mẫu cấu hình mang tính minh họa, chưa phải manifest deploy hoàn chỉnh.
+# Illustrative configuration template, not a complete deployment manifest.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -393,99 +393,99 @@ spec:
             periodSeconds: 20
 ```
 
-**Mẫu này chứa placeholder, chưa bao gồm toàn bộ tài nguyên, quyền, securityContext, startupProbe, resources, network policies hay policy quản trị endpoint.** Các actuator health endpoints cần được cấu hình/phân quyền phù hợp và không làm lộ chi tiết nội bộ. Các giá trị `maxSurge` và `maxUnavailable` phải xem xét tài nguyên dự phòng, yêu cầu sẵn sàng và tình trạng workload; không tự bảo đảm zero downtime.
+**This template contains placeholders and omits full resource limits, permissions, `securityContext`, `startupProbe`, `resources`, network policies, or endpoint governance policies.** Actuator health endpoints must be properly configured/authorized and avoid leaking internal details. `maxSurge` and `maxUnavailable` values must account for spare capacity, availability requirements, and workload behavior; they do not automatically guarantee zero downtime.
 
-### 9.3. Kiểm tra rollout và instance
+### 9.3. Inspecting Rollout and Instances
 
 ```bash
-# Theo dõi trạng thái rollout trong đúng namespace.
+# Monitor rollout status in the exact namespace.
 kubectl -n learning rollout status deployment/grade-service
 
-# Quan sát pod và imageID thực tế.
+# Observe pods and actual imageIDs.
 kubectl -n learning get pods -l app=grade-service -o wide
 
-# Kiểm tra revision, sự kiện và nguyên nhân không ready nếu có.
+# Inspect revisions, events, and reasons for unready pods if any.
 kubectl -n learning describe deployment grade-service
 ```
 
-`kubectl rollout status` thành công là **một bằng chứng vận hành**, nhưng chưa đủ chứng minh CVE đã được sửa. Cần so phiên bản JDK/OS package và digest của **tất cả instance trong scope**, cũng như xác minh test bảo mật và cấu hình quan trọng sau deploy.
+A successful `kubectl rollout status` is **operational evidence**, not sufficient proof the CVE is fixed. Compare JDK/OS package versions and digests across **all in-scope instances**, and verify security tests and critical configs post-deploy.
 
-### 9.4. Drain node để patch kernel/OS
+### 9.4. Draining Nodes for Kernel/OS Patching
 
-Trong Kubernetes, drain node có thể làm gián đoạn các workload nếu không đáp ứng điều kiện scheduling, capacity và PodDisruptionBudget (PDB). Một patch plan cần kiểm tra:
+In Kubernetes, draining nodes can disrupt workloads if scheduling, capacity, and PodDisruptionBudget (PDB) conditions are unmet. A patch plan must verify:
 
-- Có node đích đủ tài nguyên cho workload được di chuyển?
-- PDB và số replica có cho phép eviction không?
-- StatefulSets, local storage hoặc workload singleton xử lý ra sao?
-- Có đúng thứ tự patch, reboot và kiểm tra version/kernel không?
-- Các thành phần mạng/storage/CSI/CNI có tương thích?
-- Sau node replacement, service có đủ ready endpoints và không phát sinh drift?
+- Do target nodes have sufficient capacity for rescheduled workloads?
+- Do PDBs and replica counts permit eviction?
+- How are StatefulSets, local storage, or singleton workloads handled?
+- Is the sequence of patch, reboot, and kernel/version verification enforced?
+- Are network/storage/CSI/CNI components compatible?
+- Post-replacement, does the service have sufficient ready endpoints without drift?
 
-Không nên áp dụng drain/reboot hàng loạt vào production chỉ dựa trên ví dụ lệnh. Đây là hoạt động thay đổi hạ tầng có thể gây gián đoạn; cần kế hoạch triển khai, phê duyệt, giám sát và quy trình khôi phục.
+Do not run mass drain/reboot commands against production based solely on sample commands. This is potentially disruptive infrastructure change requiring planning, approval, monitoring, and recovery procedures.
 
-## 10. Kiểm thử trước khi patch vào production
+## 10. Pre-Production Patch Testing
 
-### 10.1. Kiểm thử chức năng và tương thích
+### 10.1. Functional and Compatibility Testing
 
-| Nhóm kiểm thử | Điều cần chứng minh |
+| Test Group | What Must Be Proven |
 |---|---|
-| **Startup/smoke** | JVM khởi động, cấu hình và health checks đúng trên image mới |
-| **Unit/integration** | Luồng nghiệp vụ không bị phá bởi runtime update |
-| **Authentication/authorization** | JWT/OIDC, quyền tenant và object permission hoạt động |
-| **TLS/crypto** | Kết nối HTTPS, mTLS, truststore, cipher/protocol đáp ứng policy |
-| **Database/messaging** | JDBC, transaction, serialization và queue tương thích |
-| **Native/agent** | JNI, image processing, APM/observability không crash hoặc bỏ qua kiểm soát |
-| **Data integrity** | Không mất/sai dữ liệu, transaction và batch xử lý nhất quán |
-| **Performance/capacity** | CPU, memory, GC pauses, latency, throughput trong ngưỡng chấp nhận |
-| **Resilience** | Retry, timeout, failover, pod termination/graceful shutdown đúng |
-| **Security regression** | Các negative tests trọng yếu vẫn từ chối truy cập trái phép |
-| **SBOM/SCA/artifact scan** | Phiên bản bị ảnh hưởng không còn trong artifact theo phạm vi xác minh |
-| **Rollback/roll forward readiness** | Kịch bản khôi phục có thể thực hiện theo điều kiện đã duyệt |
+| **Startup/smoke** | JVM boots, configs load, and health checks pass on the new image |
+| **Unit/integration** | Business flows are not broken by the runtime update |
+| **Authentication/authorization** | JWT/OIDC, tenant permissions, and object permissions work |
+| **TLS/crypto** | HTTPS, mTLS, truststores, ciphers/protocols meet policy |
+| **Database/messaging** | JDBC, transactions, serialization, and queues are compatible |
+| **Native/agent** | JNI, image processing, APM/observability do not crash or bypass controls |
+| **Data integrity** | No data loss/corruption; transactions and batches remain consistent |
+| **Performance/capacity** | CPU, memory, GC pauses, latency, throughput within thresholds |
+| **Resilience** | Retries, timeouts, failover, pod termination/graceful shutdown work |
+| **Security regression** | Key negative tests still deny unauthorized access |
+| **SBOM/SCA/artifact scan** | Affected version no longer exists in the artifact within verification scope |
+| **Rollback/roll-forward readiness** | Recovery scenarios execute under approved conditions |
 
-Thử nghiệm nên sát môi trường thực tế về Java vendor, base image, kernel, network policy, kiến trúc CPU và dữ liệu đặc trưng. Nhưng **staging pass không chứng minh production không có khác biệt**; cần đối chiếu drift và kiểm tra sau triển khai.
+Testing should mirror production in Java vendor, base image, kernel, network policies, CPU architecture, and representative data. However, **staging passing does not prove production has no differences**; check drift and run post-deploy verification.
 
-### 10.2. Các trường hợp đặc biệt của Java Runtime
+### 10.2. Special Java Runtime Edge Cases
 
-- **JDK update:** thuật toán mã hóa, truststore, certificate validation, security properties có thể thay đổi.
-- **GC/JIT:** tài nguyên và latency có thể khác dưới tải thật.
-- **Timezone/locale:** một số xử lý thời gian, lịch học/thi có thể chịu ảnh hưởng nếu runtime data thay đổi.
-- **Serialization/bytecode:** thư viện dùng reflection hoặc bytecode instrumentation có thể cần kiểm tra.
-- **JNI/native access:** phụ thuộc ABI và thư viện OS; cần test trên đúng architecture.
-- **Java agent:** patch runtime có thể tương tác khác với profiler, security/monitoring agent.
-- **Container memory limits:** cấu hình heap và giới hạn container cần đối chiếu tránh OOM.
+- **JDK updates:** crypto algorithms, truststores, certificate validation, and security properties can change.
+- **GC/JIT:** resource usage and latency may differ under real load.
+- **Timezone/locale:** time calculations and exam/study schedules can be impacted if runtime tzdata changes.
+- **Serialization/bytecode:** libraries using reflection or bytecode instrumentation may need testing.
+- **JNI/native access:** depends on ABI and OS libraries; test on exact target architecture.
+- **Java agents:** runtime patches can interact differently with profilers and security/monitoring agents.
+- **Container memory limits:** heap settings and container limits must align to prevent OOMs.
 
-Một patch chủ yếu để bảo mật vẫn có thể gây sự cố nghiệp vụ. Kiểm thử tương thích nhằm **giảm rủi ro thay đổi**, không phải lý do trì hoãn vô hạn một lỗ hổng có khai thác thực tế.
+A primarily security-focused patch can still trigger business outages. Compatibility testing aims to **reduce change risk**, not serve as an excuse to indefinitely delay patching actively exploited vulnerabilities.
 
-## 11. Ví dụ xuyên suốt: vá Java Runtime của grade-service
+## 11. End-to-End Example: Patching the Java Runtime of `grade-service`
 
-### 11.1. Tình huống giả định
+### 11.1. Hypothetical Scenario
 
-Hệ thống quản lý kết quả thi dùng Spring Boot, PostgreSQL và Kubernetes. Các API xử lý thông tin người học nhiều tenant. Một advisory giả định thông báo bản JDK đang chạy có một lỗi liên quan đến xử lý dữ liệu đầu vào trong cấu hình cụ thể. Nhà cung cấp đã có bản update được hỗ trợ.
+An exam results system uses Spring Boot, PostgreSQL, and Kubernetes. APIs process multi-tenant learner data. A hypothetical advisory warns that the running JDK build has an input-processing flaw under a specific configuration. The vendor released a supported update.
 
-**Không có CVE hoặc số phiên bản lỗi có thật nào được khẳng định trong tình huống này.** Đây là ví dụ quy trình để tránh suy diễn sai rằng một version cụ thể đang có lỗ hổng.
+**No real CVE or vulnerable version numbers are asserted in this scenario.** This is a workflow illustration to avoid falsely implying a specific version is vulnerable.
 
-Giả sử:
+Assume:
 
-- Ứng dụng gồm 4 pod trong namespace `learning`.
-- Bản deploy hiện tại dùng image digest `D-OLD`; image chứa runtime build `R-OLD`.
-- Pipeline mới tạo image digest `D-NEW` với runtime build `R-FIXED`.
-- Dịch vụ có các yêu cầu không lộ kết quả xuyên tenant và duy trì khả năng phục vụ trong kỳ thi.
+- The app runs 4 pods in namespace `learning`.
+- Current deployment uses image digest `D-OLD`, containing runtime build `R-OLD`.
+- New pipeline produces image digest `D-NEW` with runtime build `R-FIXED`.
+- The service must prevent cross-tenant grade disclosure and maintain availability during exams.
 
-### 11.2. Triage trước khi nâng
+### 11.2. Pre-Upgrade Triage
 
-| Câu hỏi | Điều cần làm | Evidence |
+| Question | Action Required | Evidence |
 |---|---|---|
-| Bản nào bị ảnh hưởng? | Đối chiếu vendor advisory với JDK distribution/build trong image | Advisory, runtime inventory |
-| Có ở production không? | Đọc image digest và runtime đang chạy trên mọi pod | Pod/image status, SBOM, runtime metadata |
-| Có đường khai thác không? | Xem đầu vào, endpoint, quyền, điều kiện cấu hình | DFD, logs, code/config review |
-| Có bản sửa phù hợp không? | Chọn release được hỗ trợ cho đúng OS/architecture | Vendor patch note, image source/digest |
-| Có nguy cơ gián đoạn? | Xem traffic kỳ thi, readiness, session state, capacity | SLO, traffic pattern, rollout plan |
-| Có biện pháp tạm thời? | Nếu patch chưa thể triển khai, giới hạn exposure theo risk | Verified mitigation, exception nếu cần |
+| Which build is affected? | Cross-check vendor advisory with JDK distribution/build in image | Advisory, runtime inventory |
+| Is it in production? | Read running image digests and runtimes across all pods | Pod/image status, SBOM, runtime metadata |
+| Is there an exploit path? | Inspect inputs, endpoints, privileges, config conditions | DFD, logs, code/config review |
+| Is a suitable fix available? | Select supported release for exact OS/architecture | Vendor patch notes, image source/digest |
+| Any disruption risk? | Assess exam traffic, readiness, session state, capacity | SLOs, traffic patterns, rollout plan |
+| Interim mitigation? | If patch cannot deploy immediately, restrict exposure per risk | Verified mitigation, exception if needed |
 
-### 11.3. Chuỗi build và evidence
+### 11.3. Build and Evidence Chain
 
 ```text
-Advisory / Finding F-JDK-01 (giả định)
+Advisory / Finding F-JDK-01 (hypothetical)
          |
          v
 Risk assessment: grade-service, production, 4 pods, runtime R-OLD
@@ -515,424 +515,424 @@ Verify authz/TLS/health/performance + monitoring
 Close F-JDK-01 for verified scope; retain evidence
 ```
 
-Nếu scanner vẫn báo phiên bản cũ ở một pod, finding chưa thể đóng hoàn toàn cho scope `grade-service production`. Cần xem pod đó thuộc rollout chưa hoàn tất, Job cũ, deployment khác hoặc kiểm tra version đang so nhầm lớp artifact.
+If a scanner still reports the old version on one pod, the finding cannot be closed for the full `grade-service production` scope. Investigate whether that pod belongs to an incomplete rollout, an old Job, another deployment, or an artifact-layer mismatch.
 
-### 11.4. Kịch bản lỗi sau patch
+### 11.4. Post-Patch Failure Scenario
 
-Khi triển khai `D-NEW`, readiness của hai pod mới không đạt vì TLS handshake tới một dịch vụ tích hợp cũ thất bại. Hệ thống không nên tự xem patch “thành công” chỉ vì image mới đã được push.
+During `D-NEW` rollout, two new pods fail readiness because TLS handshakes to a legacy integration fail. The system must not declare the patch "succeeded" simply because the new image was pushed.
 
-Quy trình:
+Workflow:
 
-1. Giữ rollout trong giới hạn đã duyệt; theo dõi capacity của pod còn ready.
-2. Thu thập lỗi TLS đã được giảm nhạy cảm, phiên bản JDK, cấu hình truststore và endpoint bị ảnh hưởng.
-3. Xác định nguyên nhân do bản runtime mới, cấu hình sai, chứng thư không hợp lệ hoặc thiết kế tích hợp cũ.
-4. Đánh giá lựa chọn sửa cấu hình/đối tác, roll forward hay rollback có điều kiện.
-5. **Không** vô hiệu hóa certificate validation hoặc bật giao thức yếu chỉ để “đưa dịch vụ lên nhanh” mà không có đánh giá rủi ro và thẩm quyền.
-6. Chạy lại security regression và deployment checks sau mỗi thay đổi.
-7. Ghi rõ thời gian instance cũ còn hoạt động và residual risk trong giai đoạn xử lý.
+1. Keep rollout within approved limits; monitor capacity of remaining ready pods.
+2. Collect sanitized TLS errors, JDK version, truststore config, and affected endpoints.
+3. Determine root cause: new runtime behavior, misconfiguration, invalid certificate, or legacy integration design.
+4. Evaluate options: fix config/partner, roll forward, or conditional rollback.
+5. **Never** disable certificate validation or enable weak protocols just to "get the service up quickly" without risk assessment and authority.
+6. Re-run security regression and deployment checks after every change.
+7. Document how long old instances remained active and the interim residual risk.
 
-Đây là ví dụ quan trọng về **patch risk**: sửa một lỗ hổng không được làm mất hiệu lực các security controls khác.
+This illustrates **patch risk**: fixing one vulnerability must not disable other security controls.
 
-## 12. Rollback không phải luôn là phương án an toàn
+## 12. Rollback Is Not Always a Safe Option
 
-Trong thay đổi thông thường, rollback là một phương án khôi phục. Với bản vá bảo mật, rollback về phiên bản dễ tổn thương có thể làm mở lại đường khai thác.
+In routine changes, rollback is a standard recovery option. For security patches, rolling back to a vulnerable build can reopen an attack path.
 
-### Ma trận lựa chọn khi patch gây lỗi
+### Decision Matrix When a Patch Causes Failures
 
-| Điều kiện | Hướng cân nhắc | Evidence/approval cần có |
+| Condition | Path to Consider | Required Evidence/Approval |
 |---|---|---|
-| Bản mới lỗi nhẹ, có thể sửa cấu hình an toàn | Roll forward/patch forward | Test cấu hình, monitor, xác minh security control |
-| Bản mới làm mất khả năng phục vụ trọng yếu | Containment và đánh giá khôi phục | SLO, blast radius, risk owner, rollback/forward criteria |
-| Bản cũ có lỗ hổng đang bị khai thác | Tránh quay lại không kiểm soát; ưu tiên giảm exposure hoặc bản sửa khác | Threat signals, mitigation tests, phê duyệt khẩn |
-| Bản cũ có risk được chấp nhận có điều kiện tạm thời | Rollback giới hạn phạm vi/thời gian theo policy | Exception, owner, expiry, monitoring và kế hoạch patch lại |
-| Dữ liệu/schema đã được migrate không tương thích | Có thể không thể rollback ứng dụng an toàn | Migration plan, data integrity validation, recovery |
-| Có nhiều image versions cùng chạy | Kiểm soát mixed-version behavior và trạng thái | Compatibility tests, routing, pod inventory |
+| Minor flaw in new build, safely fixable via config | Roll forward/patch forward | Config tests, monitoring, security control verification |
+| New build breaks critical availability | Containment and recovery assessment | SLOs, blast radius, risk owner, rollback/forward criteria |
+| Old build has actively exploited vulnerability | Avoid uncontrolled revert; prefer reducing exposure or alternate fix | Threat signals, mitigation tests, emergency approval |
+| Old build's risk is conditionally accepted temporarily | Scoped/time-bound rollback per policy | Exception, owner, expiry, monitoring, and re-patch plan |
+| Data/schema migrated incompatibly | Safe application rollback may be impossible | Migration plan, data integrity validation, recovery |
+| Multiple image versions running concurrently | Control mixed-version behavior and state | Compatibility tests, routing, pod inventory |
 
-Rollback cần được thiết kế **trước** khi triển khai, đặc biệt khi thay đổi runtime kéo theo schema hoặc crypto defaults. Không nên tự động trả production về image lỗi chỉ vì health check không đạt mà không xét lỗ hổng và mức tác động.
+Rollback must be designed **before** deployment, especially when runtime updates alter schemas or crypto defaults. Do not auto-revert production to a vulnerable image just because a health check fails without weighing the vulnerability and impact.
 
-### 12.1. Trạng thái patch rõ ràng
+### 12.1. Clear Patch States
 
-| Trạng thái | Khi dùng |
+| State | When Used |
 |---|---|
-| **IDENTIFIED** | Có finding/advisory, chưa kết luận affectedness |
-| **AFFECTED_CONFIRMED** | Runtime và điều kiện ảnh hưởng được xác minh |
-| **PATCH_PLANNED** | Đã chọn patch và kế hoạch test/rollout |
-| **PATCH_BUILT** | Có artifact mới nhưng chưa deploy |
-| **PATCH_TESTED** | Kiểm thử trước deploy đạt trong phạm vi được ghi |
-| **ROLLOUT_IN_PROGRESS** | Một phần instance đang cập nhật |
-| **DEPLOYED_NOT_VERIFIED** | Deployment khai báo hoàn tất nhưng chưa chứng minh runtime/control |
-| **PATCH_VERIFIED** | Mọi đối tượng trong scope được xác nhận chạy bản đã sửa và đạt tiêu chí |
-| **MITIGATED_PENDING_PATCH** | Có control tạm, lỗ hổng chưa được vá đầy đủ |
-| **EXCEPTION_APPROVED** | Residual risk có thẩm quyền chấp nhận theo điều kiện |
-| **FAILED_ROLLOUT / ROLLED_BACK** | Có sự cố/khôi phục; phải ghi lại risk và trạng thái thực tế |
+| **IDENTIFIED** | Finding/advisory exists, affectedness not yet concluded |
+| **AFFECTED_CONFIRMED** | Affected runtime and conditions verified |
+| **PATCH_PLANNED** | Patch target and test/rollout plan selected |
+| **PATCH_BUILT** | New artifact exists, not yet deployed |
+| **PATCH_TESTED** | Pre-deploy tests passed within documented scope |
+| **ROLLOUT_IN_PROGRESS** | Subset of instances updating |
+| **DEPLOYED_NOT_VERIFIED** | Deployment reported complete, runtime/controls not yet proven |
+| **PATCH_VERIFIED** | All in-scope targets confirmed running fixed build and meeting criteria |
+| **MITIGATED_PENDING_PATCH** | Temporary control active, vulnerability not yet fully patched |
+| **EXCEPTION_APPROVED** | Residual risk conditionally accepted by authority |
+| **FAILED_ROLLOUT / ROLLED_BACK** | Failure/recovery occurred; actual risk and state must be recorded |
 
-Nhãn là ví dụ để tổ chức triển khai quy trình. Điều quan trọng là không nhập nhằng **đã build**, **đã deploy** và **đã xác minh vá hoàn tất**.
+Labels are illustrative for workflow implementation. The key is never conflating **built**, **deployed**, and **verified patched**.
 
-## 13. Kiểm chứng post-deployment: chứng minh bản vá đang có hiệu lực
+## 13. Post-Deployment Verification: Proving the Patch Is Active
 
-### 13.1. Các kiểm tra tối thiểu
+### 13.1. Minimum Checks
 
-1. **Deployment identity:** revision, image digest và artifact thực tế khớp release được duyệt.
-2. **Runtime build/version:** process/JDK hoặc OS/agent thực sự ở bản đã sửa.
-3. **Coverage:** toàn bộ pod, node, tenant environment, region, worker và scheduled jobs thuộc scope.
-4. **Affectedness:** binary/config cuối không còn nằm trong điều kiện bị ảnh hưởng theo advisory/vendor.
-5. **Security controls:** authorization, TLS, logging, secret handling và các control liên quan vẫn đạt.
-6. **Functional correctness:** service đáp ứng yêu cầu nghiệp vụ và SLO được chấp nhận.
-7. **Monitoring:** alert, telemetry, logs và rollback triggers hoạt động.
-8. **Residual risk:** phần chưa vá/chưa kiểm tra có owner và quyết định rõ ràng.
+1. **Deployment identity:** revision, image digest, and actual artifact match the approved release.
+2. **Runtime build/version:** running process/JDK or OS/agent actually uses the fixed version.
+3. **Coverage:** all in-scope pods, nodes, tenant environments, regions, workers, and scheduled jobs.
+4. **Affectedness:** final binary/config no longer satisfies affected conditions per advisory/vendor.
+5. **Security controls:** authorization, TLS, logging, secret handling, and related controls hold.
+6. **Functional correctness:** service meets business requirements and acceptable SLOs.
+7. **Monitoring:** alerts, telemetry, logs, and rollback triggers operate.
+8. **Residual risk:** unpatched/untested portions have clear owners and decisions.
 
-### 13.2. Không nhầm “image pull” với runtime process
+### 13.2. Do Not Confuse "Image Pulled" with Running Process
 
-Một node có thể tải image mới nhưng pod cũ vẫn chạy. Một pod có thể dùng image digest mới nhưng bên trong chứa JDK cũ do Dockerfile build sai hoặc cache. Một Java process có thể nạp plugin/JAR động từ volume ngoài image. Do đó:
+A node may pull a new image while an old pod keeps running. A pod may use a new image digest that still contains an old JDK due to a bad Dockerfile build or cache. A Java process may dynamically load plugins/JARs from an external volume. Therefore:
 
-**Thực hiện deploy → quan sát instance → kiểm tra thành phần thực thi → đối chiếu advisory → lưu evidence.**
+**Execute deploy → observe instances → inspect executing components → reconcile advisory → store evidence.**
 
-Việc xác minh cần dựa trên cơ chế an toàn, có quyền phù hợp và ít làm ảnh hưởng production. Nếu không thể truy cập trực tiếp process vì image tối giản, dùng inventory/provenance/attestation kết hợp kiểm tra workload có cơ sở, rồi ghi rõ những giả định còn lại.
+Verification should rely on safe mechanisms with appropriate privileges and minimal production disruption. If processes cannot be accessed directly due to minimal images, combine inventory/provenance/attestation with grounded workload checks, and document remaining assumptions.
 
-### 13.3. Drift và tự động thay pod
+### 13.3. Drift and Automatic Pod Recreation
 
-Sau patch, hệ thống autoscaling, rollback controller, CronJob hoặc node replacement có thể tạo lại instance cũ nếu template vẫn tham chiếu image lỗi. Vì vậy:
+Post-patch, autoscalers, rollback controllers, CronJobs, or node replacements can respawn old instances if templates still reference vulnerable images. Therefore:
 
-- Cập nhật **source-of-truth** của cấu hình triển khai (GitOps/IaC/Helm chart nếu dùng).
-- Kiểm tra tất cả template, CronJob và workflow dùng runtime image.
-- Thiết lập policy/admission để ngăn digest đã bị cấm quay lại.
-- Theo dõi image/runtime inventory và phát hiện drift.
-- Xem lại exception khi một workload mới được tạo ngoài phạm vi đã phê duyệt.
+- Update the deployment configuration **source-of-truth** (GitOps/IaC/Helm charts if used).
+- Check all templates, CronJobs, and workflows referencing runtime images.
+- Enforce admission/policies to block banned digests from returning.
+- Monitor image/runtime inventory and detect drift.
+- Re-review exceptions if a new workload spawns outside the approved scope.
 
-“Đã thay pod hôm nay” không đủ để khẳng định “ngày mai không còn runtime lỗi”.
+"Replaced pods today" is not enough to assert "no vulnerable runtime tomorrow".
 
-## 14. Assurance claims cho patch runtime
+## 14. Assurance Claims for Runtime Patching
 
-Một lời khẳng định như “hệ thống đã được vá hoàn toàn” quá rộng. Cần chia thành claim có phạm vi, tiêu chí và evidence.
+A sweeping statement like "the system is fully patched" is too broad. Break it into scoped claims with criteria and evidence.
 
-| Claim | Acceptance criteria | Evidence phù hợp |
+| Claim | Acceptance Criteria | Appropriate Evidence |
 |---|---|---|
-| **CLM-01: Phạm vi runtime được kiểm kê** | Service, image, node, agent và owner đủ cho finding | Asset inventory, SBOM, cluster/node inventory |
-| **CLM-02: Bản đang chạy được nhận diện đúng** | Vendor/build/digest thực tế gắn với từng workload | Runtime metadata, observed imageID, node version |
-| **CLM-03: Bản vá giải quyết finding** | Patch target nằm ngoài affected range hoặc có backport evidence | Vendor advisory, release notes, package patch evidence |
-| **CLM-04: Artifact vá được tạo từ nguồn tin cậy** | Build, source và input có thể truy vết | Build log, provenance, artifact digest, registry policy |
-| **CLM-05: Tương thích và security controls được kiểm thử** | Test trọng yếu đạt trên image/bản phù hợp | Test suite, SCA, TLS/authz regression, performance smoke |
-| **CLM-06: Rollout bao phủ toàn bộ scope** | Mọi replica/node thuộc scope đã cập nhật hoặc có ngoại lệ | Deployment history, pod/node reports, rollout record |
-| **CLM-07: Runtime patch thực sự có hiệu lực** | Phiên bản/patch level của process hoặc host đúng theo yêu cầu | Runtime inspection, diagnostics, reboot verification |
-| **CLM-08: Không suy giảm bảo mật do patch** | Không mở giao thức yếu, bỏ logging hoặc giảm kiểm tra quyền | Config diff, security regression, observability |
-| **CLM-09: Residual risk được quản trị** | Finding còn lại có owner, hạn, mitigation/approval | Risk register, exception record, kiểm tra controls |
-| **CLM-10: Drift được phát hiện sau deploy** | Image cũ bị ngăn hoặc phát hiện khi tái xuất hiện | Admission policy, alert, inventory reconciliation |
+| **CLM-01: Runtime scope inventoried** | Services, images, nodes, agents, and owners complete for finding | Asset inventory, SBOM, cluster/node inventory |
+| **CLM-02: Running builds identified** | Actual vendor/build/digest linked to every workload | Runtime metadata, observed `imageID`, node versions |
+| **CLM-03: Patch resolves finding** | Patch target outside affected range or backed by backport proof | Vendor advisory, release notes, package patch evidence |
+| **CLM-04: Patched artifact from trusted source** | Build, source, and inputs traceable | Build logs, provenance, artifact digest, registry policy |
+| **CLM-05: Compatibility and security controls tested** | Key tests pass on matching image/build | Test suites, SCA, TLS/authz regressions, performance smoke |
+| **CLM-06: Rollout covers full scope** | All in-scope replicas/nodes updated or excepted | Deployment history, pod/node reports, rollout records |
+| **CLM-07: Runtime patch truly active** | Running process or host version/patch level meets requirement | Runtime inspection, diagnostics, reboot verification |
+| **CLM-08: No security degradation from patch** | No weak protocols enabled, logging dropped, or auth checks loosened | Config diffs, security regressions, observability |
+| **CLM-09: Residual risk governed** | Remaining findings have owners, expiries, mitigations/approvals | Risk register, exception records, control checks |
+| **CLM-10: Post-deploy drift detected** | Old images blocked or flagged upon reappearance | Admission policies, alerts, inventory reconciliation |
 
-### 14.1. Một assurance case rút gọn
+### 14.1. A Condensed Assurance Case
 
 ```text
-GOAL: Grade-service production không còn chạy Java Runtime
-      bị ảnh hưởng bởi finding F-JDK-01 trong phạm vi 4 replicas
+GOAL: Production grade-service no longer runs a Java Runtime
+      affected by finding F-JDK-01 across all 4 replicas
   |
-  +-- CLAIM A: Patch target của vendor xử lý finding
+  +-- CLAIM A: Vendor patch target addresses the finding
   |     +-- EVIDENCE: Vendor advisory + runtime build information
   |
-  +-- CLAIM B: Image được phát hành chứa runtime target
+  +-- CLAIM B: Released image contains the target runtime
   |     +-- EVIDENCE: SBOM + base image digest + build provenance
   |
-  +-- CLAIM C: Image đã qua kiểm thử tương thích và bảo mật
+  +-- CLAIM C: Image passed compatibility and security testing
   |     +-- EVIDENCE: CI test results + negative authorization/TLS tests
   |
-  +-- CLAIM D: Mọi production pod trong scope chạy image đã duyệt
+  +-- CLAIM D: Every in-scope production pod runs the approved image
   |     +-- EVIDENCE: Pod imageID/revision + runtime version per instance
   |
-  +-- CLAIM E: Patch không làm suy yếu controls quan trọng
+  +-- CLAIM E: Patch did not weaken critical controls
   |     +-- EVIDENCE: Post-deploy checks + monitoring + security review
   |
-  +-- ASSUMPTION: Không còn runtime/plugin tải động ngoài inventory
-  +-- LIMITATION: Node kernel patch được quản lý bằng change riêng
+  +-- ASSUMPTION: No dynamically loaded runtimes/plugins outside inventory
+  +-- LIMITATION: Node kernel patching is managed under a separate change
 ```
 
-Khi limitation có thể làm claim sai, cần thu hẹp phạm vi hoặc kiểm chứng bổ sung. Ví dụ sửa Java Runtime không cho phép kết luận kernel của mọi node đã được vá.
+When a limitation could falsify a claim, narrow the scope or perform additional verification. For instance, fixing the Java Runtime does not allow claiming node kernels are patched.
 
-### 14.2. Evidence cần có provenance và freshness
+### 14.2. Evidence Requires Provenance and Freshness
 
-Bằng chứng tốt nên lưu:
+Good evidence retains:
 
-- Finding/CVE/advisory, product, vendor/build affected và patch target.
-- Asset, environment, tenant/region scope, owner và thời điểm xác minh.
-- Source commit, Dockerfile/recipe revision, JDK/base image reference và digest.
-- CI run ID, test, scan, SBOM, provenance và artifact digest mới.
-- Release approval, change record, rollout window, từng instance đang chạy.
-- Test kết quả trước/sau, security regression và trạng thái health.
-- Finding/exception còn mở, người phê duyệt, thời hạn và hành động tiếp theo.
+- Finding/CVE/advisory, product, affected vendor/build, and patch target.
+- Assets, environments, tenant/region scope, owner, and verification timestamp.
+- Source commit, Dockerfile/recipe revision, JDK/base image reference, and digest.
+- CI run ID, tests, scans, SBOM, provenance, and new artifact digest.
+- Release approval, change record, rollout window, and per-instance running state.
+- Before/after test results, security regressions, and health status.
+- Open findings/exceptions, approvers, expiries, and next actions.
 
-Lưu evidence ở nơi có phân quyền và retention phù hợp, không ghi token registry, secret hoặc dữ liệu người học vào báo cáo public.
+Store evidence with proper access controls and retention; omit registry tokens, secrets, or learner data from public reports.
 
-## 15. Negative tests và fault injection cho quy trình patch
+## 15. Negative Tests and Fault Injection for Patching Workflows
 
-Không chỉ kiểm tra đường thành công. Để khẳng định patch process hiệu quả, cần thử các tình huống sai trong môi trường được phép.
+Do not test only the success path. To assert the patch process works, test failure scenarios in authorized environments.
 
-| Test | Thiết lập | Kết quả mong đợi |
+| Test | Setup | Expected Outcome |
 |---|---|---|
-| **Old runtime remains** | Một replica vẫn dùng digest/JDK cũ | Patch coverage báo chưa hoàn tất, finding chưa đóng |
-| **Wrong base image** | Pipeline build JAR mới nhưng Dockerfile dùng JRE cũ | SCA/SBOM hoặc policy phát hiện, release gate chặn |
-| **Mutable tag drift** | Tag trỏ image khác digest đã duyệt | Verification/admission không chấp nhận digest mới |
-| **Sidecar omitted** | App đã vá nhưng proxy/agent còn version bị ảnh hưởng | Inventory ghi partial coverage; tạo finding riêng |
-| **Node not rebooted** | Host cài package mới nhưng kernel cũ còn hoạt động | Xác minh running kernel không đạt, node patch chưa hoàn tất |
-| **Canary authz regression** | JVM update gây lỗi control hoặc cấu hình auth | Negative tests fail, rollout dừng/escalate |
-| **TLS incompatibility** | Endpoint phụ thuộc certificate/algorithm cũ | Phát hiện trong integration test, không tắt validation vô điều kiện |
-| **Pod restart with old template** | Autoscaler tạo pod từ image lỗi | Admission/inventory cảnh báo, chặn tái xuất hiện |
-| **Version backport ambiguity** | Distro version string trông cũ nhưng vendor có backport | Không tự false positive/negative; lưu vendor evidence |
-| **Scanner data stale** | Scanner dùng advisory database cũ | Ghi phạm vi, update dữ liệu và đánh giá lại |
-| **Release verification skipped** | Deploy bypass yêu cầu bằng chứng | Policy chặn hoặc có audit/exception đúng thẩm quyền |
-| **Rollback to vulnerable version** | Thử khôi phục image cũ trong môi trường test | Trigger cảnh báo và yêu cầu risk decision |
-| **Patch only staging** | Staging có image mới, production vẫn cũ | Không đóng finding production |
-| **Patch beyond support boundary** | Dùng JDK hoặc OS distribution không còn support | Gate hoặc review phát hiện; chọn target được hỗ trợ |
+| **Old runtime remains** | One replica still runs old digest/JDK | Patch coverage reports incomplete; finding stays open |
+| **Wrong base image** | Pipeline builds new JAR, Dockerfile uses old JRE | SCA/SBOM or policy detects; release gate blocks |
+| **Mutable tag drift** | Tag points to an image different from approved digest | Verification/admission rejects unapproved digest |
+| **Sidecar omitted** | App patched, proxy/agent still on affected version | Inventory shows partial coverage; separate finding created |
+| **Node not rebooted** | Host installed new package, old kernel still active | Running kernel verification fails; node patch incomplete |
+| **Canary authz regression** | JVM update breaks control or auth config | Negative tests fail; rollout halts/escalates |
+| **TLS incompatibility** | Endpoint relies on old certificate/algorithm | Caught in integration tests; validation not blindly disabled |
+| **Pod restart with old template** | Autoscaler spawns pod from vulnerable image | Admission/inventory alerts and blocks reintroduction |
+| **Version backport ambiguity** | Distro version string looks old, vendor backported | Neither auto-false-positive nor false-negative; vendor evidence saved |
+| **Stale scanner data** | Scanner uses outdated advisory database | Record scope, update data, and re-evaluate |
+| **Release verification skipped** | Deploy bypasses evidence requirements | Policy blocks or requires authorized audit/exception |
+| **Rollback to vulnerable version** | Attempt to restore old image in test env | Triggers alert and requires risk decision |
+| **Patch only staging** | Staging has new image, production remains old | Do not close production finding |
+| **Patch beyond support boundary** | Using unsupported JDK or OS distribution | Gate or review flags; select supported target |
 
-### 15.1. Kiểm tra cả controls nghiệp vụ
+### 15.1. Test Business Controls Too
 
-Ví dụ một patch JVM ảnh hưởng serialization hoặc HTTP stack. API có thể vẫn trả 200 cho request hợp lệ nhưng bắt đầu trả dữ liệu tenant khác trong một đường cache hiếm. Do đó test patch nên ưu tiên **negative security regression** theo risk: token sai, cross-tenant access, quyền đã bị thu hồi, input bất thường, transaction integrity, audit logging và lỗi TLS.
+For example, a JVM patch affects serialization or the HTTP stack. The API may still return 200 for valid requests while leaking another tenant's data through a rare cache path. Thus, patch testing should prioritize risk-based **negative security regressions**: invalid tokens, cross-tenant access, revoked privileges, malformed inputs, transaction integrity, audit logging, and TLS failures.
 
-### 15.2. Failure injection phải có ranh giới
+### 15.2. Failure Injection Must Have Boundaries
 
-Khi thử kill pod, mất network, lỗi DNS, service timeout hoặc node drain, cần:
+When testing pod kills, network loss, DNS failures, service timeouts, or node drains:
 
-- Dùng môi trường test hoặc phạm vi production được ủy quyền rõ.
-- Xác định blast radius, điều kiện dừng và khả năng khôi phục.
-- Không cố tình gây gián đoạn kỳ thi hoặc hoạt động nhạy cảm ngoài kế hoạch.
-- Ghi expected/actual, thời điểm, build và thay đổi cấu hình.
-- Xác nhận trạng thái sau test được khôi phục, không để lại policy yếu.
+- Use test environments or explicitly authorized production scopes.
+- Define blast radius, stop conditions, and recovery capability.
+- Never intentionally disrupt exams or sensitive operations outside plan.
+- Record expected/actual results, timestamps, builds, and config changes.
+- Verify post-test state is restored without leaving weakened policies.
 
-Kết quả fault injection chỉ chứng minh hành vi trong điều kiện đã thử; không tự đảm bảo mọi dạng lỗi thực tế đều được kiểm soát.
+Fault injection results prove behavior only under tested conditions; they do not automatically guarantee every real-world failure mode is controlled.
 
-## 16. Patch khẩn cấp và patch window
+## 16. Emergency Patching and Patch Windows
 
-Thời hạn patch không nên chỉ phụ thuộc vào lịch bảo trì cố định. Khi có lỗ hổng đã bị khai thác thực tế hoặc tài sản critical phơi lộ lớn, có thể cần phản ứng khẩn.
+Patching timelines should not rely solely on fixed maintenance schedules. When a vulnerability is actively exploited or critical assets face high exposure, urgent action may be needed.
 
-### Mô hình ưu tiên rủi ro
+### Risk Prioritization Model
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 |---|---|
-| **Known exploitation** | Có tín hiệu KEV, khai thác thực tế hoặc cảnh báo liên quan không? |
-| **Exploitability** | Actor nào có thể đạt điều kiện kích hoạt, ở những entry points nào? |
-| **Impact** | Lộ dữ liệu người học, sửa điểm hoặc gián đoạn kỳ thi nghiêm trọng đến đâu? |
-| **Blast radius** | Một runtime lỗi ảnh hưởng bao nhiêu service/tenant/node? |
-| **Patch readiness** | Có patch tương thích, image đáng tin, test/canary nhanh không? |
-| **Mitigation feasibility** | Có thể đóng đường khai thác tạm thời trong khi build/test không? |
-| **Operational risk** | Vá ngay có thể gây outage hoặc mất dữ liệu không? Có kế hoạch giảm thiểu? |
-| **Business constraints** | Lịch thi, thời gian cao điểm và nghĩa vụ dịch vụ cho phép window nào? |
+| **Known exploitation** | Are there KEV signals, active exploitation, or relevant alerts? |
+| **Exploitability** | Which actors can meet trigger preconditions, at which entry points? |
+| **Impact** | How severe is learner data exposure, grade tampering, or exam outage? |
+| **Blast radius** | How many services/tenants/nodes does one vulnerable runtime affect? |
+| **Patch readiness** | Is a compatible patch, trusted image, and fast test/canary available? |
+| **Mitigation feasibility** | Can exploit paths be closed temporarily while building/testing? |
+| **Operational risk** | Could patching now cause outages or data loss? Are mitigations planned? |
+| **Business constraints** | What windows do exam schedules, peak periods, and service duties permit? |
 
-Không có một thời hạn cố định áp dụng mọi tổ chức. SLA cần dựa trên chính sách nội bộ, risk appetite, mức trọng yếu của tài sản và nghĩa vụ cụ thể; việc chấp nhận trì hoãn phải có thẩm quyền và thời hạn.
+No single fixed timeline fits every organization. SLAs must reflect internal policies, risk appetite, asset criticality, and specific obligations; deferrals require proper authority and expiration.
 
-### 16.1. Emergency change vẫn cần evidence
+### 16.1. Emergency Changes Still Require Evidence
 
-Một patch khẩn có thể giảm số vòng phê duyệt hoặc độ sâu test theo quy trình được định trước, nhưng **không nên bỏ qua**:
+An emergency patch may reduce approval rounds or test depth per predefined policy, but **must not skip**:
 
-- Xác định đúng asset/affectedness và patch target.
-- Kiểm tra nguồn patch, artifact digest và trust phù hợp.
-- Smoke tests cho nghiệp vụ và controls có ảnh hưởng cao.
-- Người phụ trách, phương án containment và tiêu chí rollback/forward.
-- Kiểm chứng deployment thực tế và ghi finding/decision.
-- Post-change review để bổ sung evidence, sửa quy trình và xử lý technical debt.
+- Identifying exact affected assets/affectedness and patch target.
+- Verifying patch source, artifact digest, and trust.
+- Smoke tests for high-impact business flows and controls.
+- Assigned owners, containment measures, and rollback/forward criteria.
+- Verifying actual deployment and logging findings/decisions.
+- Post-change review to supply remaining evidence, fix process gaps, and address technical debt.
 
-Một thay đổi khẩn thiếu bản ghi có thể khiến tổ chức không biết chính xác bản nào đang chạy và không thể chứng minh patch có hiệu lực.
+An unrecorded emergency change can leave an organization blind to what is actually running and unable to prove the patch took effect.
 
-## 17. Ngoại lệ, patch debt và tài sản hết hỗ trợ
+## 17. Exceptions, Patch Debt, and Unsupported Assets
 
-Không phải runtime nào cũng được vá ngay. Legacy system có thể dùng JDK không còn được nhà cung cấp hỗ trợ, framework cũ hoặc native module không tương thích với bản JDK mới. Đây là rủi ro cần quản trị, không phải lý do ghi “đã an toàn”.
+Not every runtime can be patched immediately. Legacy systems may run unsupported JDKs, older frameworks, or native modules incompatible with newer JDKs. This is a risk to manage, not an excuse to mark "safe".
 
-### 17.1. Hồ sơ exception
+### 17.1. Exception Record
 
 ```yaml
 exception_id: "PATCH-EX-DEMO-01"
 service: "legacy-report-worker"
-runtime: "Legacy JDK distribution (minh hoa)"
+runtime: "Legacy JDK distribution (illustrative)"
 affected_finding: "F-RUNTIME-DEMO-01"
-scope: "Worker nội bộ, môi trường đã định"
-reason: "Ứng dụng hiện chưa tương thích bản runtime được sửa"
+scope: "Internal worker, defined environment"
+reason: "Application currently incompatible with fixed runtime"
 residual_risk:
-  impact: "Khả năng ảnh hưởng tính bí mật và tính sẵn sàng"
-  uncertainty: "Một số plugin chưa có đủ test coverage"
+  impact: "Potential impact on confidentiality and availability"
+  uncertainty: "Some plugins lack sufficient test coverage"
 compensating_controls:
-  - "Giới hạn network và identity"
-  - "Tắt một số nguồn dữ liệu không tin cậy"
-  - "Giám sát và cảnh báo hoạt động bất thường"
+  - "Restrict network and identity access"
+  - "Disable untrusted data sources"
+  - "Monitor and alert on anomalous activity"
 verification:
-  - "Kiểm tra network policy ở runtime"
-  - "Negative tests đường input còn cho phép"
+  - "Verify network policy at runtime"
+  - "Negative tests on remaining permitted input paths"
 owner: "service-risk-owner"
 approval: "<authorized-approval-reference>"
 expires_at: "<approved-expiry-date>"
 reassessment_triggers:
-  - "Có bản runtime tương thích"
-  - "Exploit/KEV/threat signal mới"
-  - "Đổi exposure hoặc controls"
-remediation_plan: "Thay dependency legacy, nâng JDK và retest"
+  - "Compatible runtime becomes available"
+  - "New exploit/KEV/threat signal"
+  - "Exposure or controls change"
+remediation_plan: "Replace legacy dependency, upgrade JDK, and retest"
 status: "CONDITIONAL_ACCEPTANCE"
 ```
 
-Mẫu này **chỉ mang tính minh họa**; người dùng cần điền bằng dữ liệu thật. Nếu không có bản vá vì runtime đã hết hỗ trợ, có thể cần đầu tư migration/thay thế hoặc cô lập mạnh hơn. Ngoại lệ không nên kéo dài vô thời hạn bằng cách tự gia hạn.
+This template is **illustrative only**; populate with real data in practice. If no patch exists due to end-of-support runtime, invest in migration/replacement or stronger isolation. Exceptions must not perpetuate indefinitely via auto-renewal.
 
-### 17.2. Patch debt là gì?
+### 17.2. What Is Patch Debt?
 
-**Patch debt** là lượng công việc và rủi ro tích tụ từ những bản vá bị trì hoãn, phiên bản quá cũ, phụ thuộc không tương thích hoặc thiếu khả năng triển khai/kiểm chứng tự động.
+**Patch debt** is the accumulated backlog and risk from deferred patches, severely outdated versions, incompatible dependencies, or lack of automated deployment/verification capabilities.
 
-Hậu quả:
+Consequences:
 
-- Khoảng cách giữa runtime và bản được hỗ trợ ngày càng lớn.
-- Update lớn có rủi ro regression cao hơn các cập nhật nhỏ, đều đặn.
-- Có nhiều bản/vùng/instance với trạng thái không nhất quán.
-- Chi phí audit và incident response tăng do thiếu inventory.
-- Không thể áp dụng nhanh bản sửa khẩn cấp.
+- Widening gap between running runtimes and supported releases.
+- Large upgrades carry higher regression risk than small, steady updates.
+- Inconsistent states across builds/regions/instances.
+- Rising audit and incident response costs from poor inventory.
+- Inability to apply emergency fixes rapidly.
 
-Giảm patch debt bằng quy trình cập nhật đều đặn, phân quyền sở hữu rõ, chuẩn hóa runtime image, kiểm thử tự động, inventory và retirement plan cho nền tảng legacy.
+Reduce patch debt through regular update cadences, clear ownership, standardized runtime images, automated testing, accurate inventories, and legacy retirement plans.
 
-## 18. Roles và trách nhiệm
+## 18. Roles and Responsibilities
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical Responsibility |
 |---|---|
-| **Service owner** | Xác định tính trọng yếu, phạm vi ảnh hưởng, quyết định thay đổi và đảm bảo xử lý findings |
-| **Development/Java team** | Đánh giá tương thích JDK, thay build config, sửa code/dependency và chạy regression |
-| **Platform/DevOps/SRE** | Quản lý base images, node, deployment, rollout, monitoring và drift |
-| **Security/AppSec** | Cung cấp tiêu chí triage, tư vấn exploitability và xác minh security controls/evidence |
-| **Vulnerability management** | Điều phối inventory, finding lifecycle, SLA, ngoại lệ và dashboard |
-| **Risk owner** | Quyết định hoặc phê duyệt residual risk theo thẩm quyền |
-| **Change/release approver** | Xác nhận tiêu chí release, maintenance window và bằng chứng thay đổi |
-| **Audit/assurance reviewer** | Kiểm tra mẫu bằng chứng, hiệu lực controls và chất lượng kết luận |
+| **Service owner** | Defines criticality, impact scope, change decisions, and finding remediation |
+| **Development/Java team** | Evaluates JDK compatibility, updates build configs, fixes code/deps, runs regressions |
+| **Platform/DevOps/SRE** | Manages base images, nodes, deployments, rollouts, monitoring, and drift |
+| **Security/AppSec** | Provides triage criteria, advises on exploitability, verifies security controls/evidence |
+| **Vulnerability management** | Coordinates inventory, finding lifecycles, SLAs, exceptions, and dashboards |
+| **Risk owner** | Decides or approves residual risk within authority |
+| **Change/release approver** | Confirms release criteria, maintenance windows, and change evidence |
+| **Audit/assurance reviewer** | Samples evidence, evaluates control effectiveness, reviews conclusion quality |
 
-Một bản vá có thể vượt qua nhiều nhóm sở hữu. Ví dụ cập nhật JDK do nhóm Java đề xuất nhưng runtime image do platform quản lý, rollout do SRE thực hiện, còn việc chấp nhận gián đoạn kỳ thi thuộc business owner/risk owner. RACI hoặc cơ chế phân định trách nhiệm nên được ghi trước khi xảy ra tình huống khẩn cấp.
+A single patch can span multiple owner groups. For example, JDK updates may be proposed by the Java team, runtime images managed by Platform, rollouts executed by SRE, and exam-window risk accepted by the business/risk owner. Define RACI or responsibility matrices before emergencies strike.
 
-## 19. Metrics cho chương trình patch runtime
+## 19. Metrics for a Runtime Patching Program
 
-| Chỉ số | Ý nghĩa | Cảnh báo khi diễn giải |
+| Metric | Meaning | Interpretation Caveat |
 |---|---|---|
-| **Runtime inventory coverage** | Tỷ lệ workload/nodes được nhận diện vendor, version, owner | Inventory đầy đủ trên giấy chưa chắc trùng thực tế |
-| **Patch compliance by asset criticality** | Tỷ lệ tài sản đáp ứng baseline runtime được duyệt | Baseline cần được cập nhật khi advisory thay đổi |
-| **Time to triage** | Từ advisory/finding đến đánh giá affectedness có owner | Triage nhanh không thay thế độ chính xác |
-| **Time to deploy** | Từ patch available đến thay artifact/deploy | Deploy chưa chứng minh patched |
-| **Time to verify** | Từ deploy đến xác nhận runtime thực tế đã vá | Nên đo riêng với time to deploy |
-| **Vulnerable runtime exposure window** | Thời gian runtime bị ảnh hưởng còn phục vụ trong scope | Cần đối chiếu thời điểm có lỗ hổng và phát hiện |
-| **Partial rollout count/age** | Workload bị kẹt ở phiên bản hỗn hợp | Hỗn hợp có thể tạm chấp nhận trong window đã duyệt |
-| **Rollback due to patch regression** | Số và nguyên nhân rollback | Không coi rollback là thất bại nếu ngăn outage lớn, nhưng cần xét risk security |
-| **Unsupported runtime count** | Tài sản dùng bản hết hỗ trợ | Cần kế hoạch migration và risk acceptance |
-| **Exception age/expiry** | Ngoại lệ còn mở, quá hạn và kiểm chứng controls | Không để exception thay patch vô thời hạn |
-| **Patch verification evidence coverage** | Tỷ lệ patch có artifact/instance evidence và test | Không chỉ đếm ticket “closed” |
-| **Runtime drift rate** | Số lần version/image cũ xuất hiện lại | Cần phát hiện qua autoscaling/CronJob/node replacement |
-| **Emergency patch lead time** | Thời gian phản ứng khi có threat signal nghiêm trọng | Giảm thời gian không được đánh đổi bằng bỏ qua integrity checks |
+| **Runtime inventory coverage** | Percentage of workloads/nodes with known vendor, version, owner | Paper inventories may not match reality |
+| **Patch compliance by asset criticality** | Percentage of assets meeting approved runtime baseline | Baselines must update as advisories evolve |
+| **Time to triage** | Time from advisory/finding to owned affectedness assessment | Speed does not replace accuracy |
+| **Time to deploy** | Time from patch availability to artifact/deployment swap | Deployment does not prove patched |
+| **Time to verify** | Time from deploy to verified running runtime | Measure separately from time to deploy |
+| **Vulnerable runtime exposure window** | Duration affected runtimes remain serving in scope | Cross-reference flaw disclosure and detection times |
+| **Partial rollout count/age** | Workloads stuck in mixed-version states | Mixed versions may be tolerable within approved windows |
+| **Rollback due to patch regression** | Count and causes of rollbacks | Rollback preventing outage is not failure, but poses security risk |
+| **Unsupported runtime count** | Assets running end-of-support builds | Requires migration plan and risk acceptance |
+| **Exception age/expiry** | Open/overdue exceptions and control verification | Never let exceptions replace patching indefinitely |
+| **Patch verification evidence coverage** | Percentage of patches with artifact/instance evidence and tests | Do not count only "closed" tickets |
+| **Runtime drift rate** | Frequency old versions/images reappear | Watch autoscaling/CronJobs/node replacements |
+| **Emergency patch lead time** | Response speed upon severe threat signals | Speed must not trade away integrity checks |
 
-**Đừng dùng số lượng patch đã cài làm chỉ số an toàn duy nhất.** Điều quan trọng hơn là tài sản có rủi ro cao có được vá kịp, thực sự chạy bản đã sửa và giữ các security controls sau thay đổi hay không.
+**Never use "number of patches installed" as the sole safety metric.** What matters more is whether high-risk assets are patched on time, actually run the fixed build, and preserve security controls afterward.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ cập nhật `pom.xml` khi finding thuộc JDK | Runtime image vẫn lỗi | Xác định lớp bị ảnh hưởng và thay đúng runtime |
-| Chỉ chạy `java -version` trên máy developer | Không phản ánh production | Inventory process/pod hoặc builder/runtime metadata đúng môi trường |
-| Dùng tag image để chứng minh patch | Tag có thể thay đổi | Pin/đối chiếu digest và release evidence |
-| Rebuild image nhưng không redeploy | Workload vẫn chạy image cũ | Rollout + runtime verification |
-| Chỉ kiểm tra một pod | Còn replica/worker/node chưa vá | Kiểm tra toàn bộ scope và autoscaling templates |
-| Restart cùng binary rồi đóng finding | Lỗ hổng chưa được sửa | Xác minh version/patch level có hiệu lực |
-| Nâng build JDK nhưng final JRE image vẫn cũ | Bản phát hành chưa vá runtime | Review multi-stage Dockerfile và final artifact |
-| Bỏ qua base OS, sidecar hoặc node | Một phần bề mặt tấn công còn bị ảnh hưởng | Inventory theo lớp, giao owner |
-| Chỉ chạy unit tests | Không phát hiện lỗi TLS/GC/agent/authorization runtime | Integration và security regression đúng trọng tâm |
-| Mặc định rollback về bản dễ tổn thương | Tái mở đường khai thác | Risk decision, containment và roll-forward plan |
-| Tắt xác minh TLS để sửa lỗi sau patch | Làm suy yếu bảo mật | Sửa nguyên nhân, có review và test |
-| Đóng ticket khi CI xanh | Production có thể chưa cập nhật | Ghi `PATCH_VERIFIED` sau runtime check |
-| Suppress scanner vì vendor backport mà không có chứng cứ | Khó audit, có thể bỏ sót lỗ hổng | Lưu vendor patch evidence và scope |
-| Bỏ qua CronJob và workload không thường trực | Runtime cũ quay lại sau patch | Kiểm tra templates, job images và policy |
-| Ngoại lệ không owner hoặc hết hạn | Rủi ro kéo dài | Approval đúng thẩm quyền, expiry và re-review triggers |
+| Updating `pom.xml` only for a JDK finding | Runtime image remains vulnerable | Identify affected layer and replace right runtime |
+| Running `java -version` on dev laptop only | Does not reflect production | Inventory running processes/pods or env metadata |
+| Using image tags to prove patching | Tags can be repointed | Pin/verify digests and release evidence |
+| Rebuilding image without redeploying | Workloads still run old image | Rollout + runtime verification |
+| Inspecting only one pod | Unpatched replicas/workers/nodes remain | Verify full scope and autoscaling templates |
+| Restarting same binary and closing finding | Vulnerability not fixed | Verify effective version/patch level |
+| Bumping build JDK while final JRE image stays old | Release lacks patched runtime | Review multi-stage Dockerfile and final artifact |
+| Ignoring base OS, sidecars, or nodes | Portions of attack surface remain exposed | Layer-by-layer inventory with assigned owners |
+| Running unit tests only | Misses runtime TLS/GC/agent/authz flaws | Targeted integration and security regressions |
+| Defaulting to rollback to vulnerable build | Reopens attack path | Risk decision, containment, and roll-forward plan |
+| Disabling TLS verification to fix post-patch errors | Weakens security | Fix root cause with review and testing |
+| Closing ticket on green CI | Production may remain unupdated | Mark `PATCH_VERIFIED` only after runtime check |
+| Suppressing scanner for vendor backport without proof | Hard to audit, risks missing flaws | Retain vendor patch evidence and scope |
+| Ignoring CronJobs and intermittent workloads | Old runtimes reappear post-patch | Audit templates, job images, and policies |
+| Unowned or expired exceptions | Persistent unaddressed risk | Proper approval, expiry, and re-review triggers |
 
-## 21. Checklist triển khai và assurance cho runtime patch
+## 21. Implementation and Assurance Checklist for Runtime Patching
 
-### A. Kiểm kê và phân tích
+### A. Inventory and Analysis
 
-- [ ] Đã xác định đúng loại runtime bị ảnh hưởng: JVM, image OS, native lib, sidecar, host/kernel?
-- [ ] Có version/build/vendor và digest thực tế của mọi asset trong scope?
-- [ ] Có inventory service, pod/node, namespace, region, owner và criticality?
-- [ ] Advisory/affected versions/backport đã được đối chiếu theo đúng vendor?
-- [ ] Đã phân tích exploitability, exposure, threat signals và impact?
-- [ ] Có phương án xử lý khi patch chưa thể triển khai ngay?
+- [ ] Exact affected runtime layer identified: JVM, image OS, native lib, sidecar, host/kernel?
+- [ ] Actual versions/builds/vendors and digests captured for all in-scope assets?
+- [ ] Inventory covers services, pods/nodes, namespaces, regions, owners, and criticality?
+- [ ] Advisories/affected versions/backports verified against the exact vendor?
+- [ ] Exploitability, exposure, threat signals, and impact analyzed?
+- [ ] Plan defined when patch cannot deploy immediately?
 
-### B. Chuẩn bị bản vá
+### B. Patch Preparation
 
-- [ ] Chọn patch target được hỗ trợ, nguồn phân phối tin cậy?
-- [ ] Base image, plugin, toolchain và build inputs được review?
-- [ ] Artifact mới có digest, SBOM/provenance phù hợp?
-- [ ] Đã đọc release notes và kiểm tra TLS, crypto, DB, JNI, agents, performance?
-- [ ] Đã xác định risk owner, rollout plan và điều kiện dừng?
+- [ ] Supported patch target selected from trusted distribution channel?
+- [ ] Base images, plugins, toolchains, and build inputs reviewed?
+- [ ] New artifact has digest and appropriate SBOM/provenance?
+- [ ] Release notes read and TLS, crypto, DB, JNI, agents, performance checked?
+- [ ] Risk owner, rollout plan, and stop conditions defined?
 
-### C. Kiểm thử và triển khai
+### C. Testing and Deployment
 
-- [ ] Unit/integration/security regression tests quan trọng đạt?
-- [ ] Có canary/rolling strategy, capacity, readiness và giám sát?
-- [ ] Không làm suy yếu authorization, TLS validation, audit hoặc secret handling?
-- [ ] Node drain/reboot và PDB được xem xét nếu patch host?
-- [ ] Có quyết định rõ về rollback, roll forward và containment?
+- [ ] Key unit/integration/security regression tests passed?
+- [ ] Canary/rolling strategy, capacity, readiness, and monitoring in place?
+- [ ] Authorization, TLS validation, auditing, or secret handling not weakened?
+- [ ] Node drain/reboot and PDBs accounted for if patching hosts?
+- [ ] Clear decisions established for rollback, roll-forward, and containment?
 
-### D. Kiểm chứng sau triển khai
+### D. Post-Deployment Verification
 
-- [ ] Image digest/deployment revision đúng bản được duyệt?
-- [ ] JDK/JRE/OS/agent version thực sự đang chạy đã đạt patch level?
-- [ ] Tất cả pod, worker, CronJob, node thuộc scope đã được kiểm tra?
-- [ ] Post-deploy security smoke tests và health/SLO đạt?
-- [ ] Không có runtime cũ do autoscaler/template tạo lại?
-- [ ] Finding được đóng trên evidence, không chỉ trạng thái pipeline?
-- [ ] Residual risk/exception có owner, hạn và controls được xác minh?
-- [ ] Evidence được lưu, có retention và audit trail phù hợp?
+- [ ] Image digest/deployment revision matches approved release?
+- [ ] Running JDK/JRE/OS/agent versions meet target patch level?
+- [ ] All in-scope pods, workers, CronJobs, and nodes inspected?
+- [ ] Post-deploy security smoke tests and health/SLOs pass?
+- [ ] No old runtimes respawned by autoscalers/templates?
+- [ ] Findings closed on evidence, not pipeline status alone?
+- [ ] Residual risks/exceptions have owners, expiries, and verified controls?
+- [ ] Evidence stored with appropriate retention and audit trail?
 
-Checklist giúp đánh giá phạm vi và tiến độ. Kết luận security assurance phải dựa trên **bản runtime thực tế, điều kiện advisory và các test/evidence có thể truy vết**.
+Checklists help assess scope and progress. Security assurance conclusions must rest on **actual running runtimes, advisory conditions, and traceable tests/evidence**.
 
-## 22. Bài tập tình huống
+## 22. Scenario Exercise
 
-Một nền tảng Java/Spring Boot có ba thành phần:
+A Java/Spring Boot platform has three components:
 
-- **A — Grade API:** 4 pod Kubernetes, final image dùng JRE thuộc bản đã có advisory bảo mật, dữ liệu nhiều tenant.
-- **B — Export worker:** được tạo bằng CronJob từ một template image cũ, xử lý PDF trong nền.
-- **C — Kubernetes nodes:** kernel có finding khác; nhóm platform đã cập nhật package nhưng chưa hoàn tất reboot/thay node.
+- **A — Grade API:** 4 Kubernetes pods; final image uses a JRE build with a security advisory; multi-tenant data.
+- **B — Export worker:** spawned by a CronJob from an old image template, processing PDFs in the background.
+- **C — Kubernetes nodes:** kernels have a separate finding; platform team updated packages on disk, but has not completed reboots/node replacements.
 
-Nhóm kỹ thuật đã merge một PR đổi Maven dependency, build image mới và push cùng tag `release-latest`. Pipeline test pass. Một pod của A đã restart nhưng ba pod còn lại vẫn dùng image cũ. B chưa thay đổi CronJob template. C vẫn chạy kernel cũ.
+Engineering merged a PR updating Maven dependencies, built a new image, and pushed to mutable tag `release-latest`. Pipeline tests pass. One pod of A restarted, while the other three still run the old image. B's CronJob template was not changed. C still runs the old kernel.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra những claim nào hiện **chưa được chứng minh** dù CI báo pass.
-2. Phân biệt ba phạm vi patch: JRE image, CronJob worker và node kernel.
-3. Xây dựng bảng inventory cần thu thập: asset, version, digest, owner, environment, trạng thái.
-4. Đề xuất cách chọn patch target, kiểm tra nguồn và test tương thích.
-5. Lập kế hoạch canary/rolling rollout cho A, cập nhật template cho B và node patch cho C.
-6. Nêu những điều kiện có thể khiến rollback về bản cũ gây rủi ro bảo mật.
-7. Thiết kế ba negative tests để phát hiện image/JDK/kernel còn lỗi.
-8. Viết assurance claim cho “toàn bộ Grade API production đã được vá”, cùng evidence cần có trước khi đóng finding.
-9. Đề xuất cách giám sát để ngăn CronJob/autoscaler tạo lại runtime cũ.
-10. Nếu không thể cập nhật B trong tuần này, cần những thông tin gì cho exception có điều kiện?
+1. Identify which claims remain **unproven** despite passing CI.
+2. Distinguish the three patch scopes: JRE image, CronJob worker, and node kernel.
+3. Build the required inventory table: asset, version, digest, owner, environment, status.
+4. Propose how to select patch targets, verify sources, and test compatibility.
+5. Design a canary/rolling rollout plan for A, template update for B, and node patching for C.
+6. State conditions under which rolling back to old builds poses security risks.
+7. Design three negative tests to detect lingering vulnerable images/JDKs/kernels.
+8. Write an assurance claim for "all production Grade API is patched", with required evidence before closing findings.
+9. Propose monitoring to prevent CronJobs/autoscalers from respawning old runtimes.
+10. If B cannot be updated this week, what information is required for a conditional exception?
 
-**Gợi ý đánh giá:** PR và pipeline pass không chứng minh workload được thay. Cần kiểm tra image digest, runtime build của mỗi pod, CronJob template và kernel đang chạy của node. Finding chỉ đóng đúng phạm vi khi có evidence đủ; thành phần chưa vá cần owner, mitigation/exception hoặc kế hoạch xử lý rõ ràng.
+**Assessment hints:** Merged PRs and passing pipelines do not prove workloads changed. Inspect image digests, runtime builds per pod, CronJob templates, and running node kernels. Close findings strictly within evidenced scope; unpatched components need clear owners, mitigations/exceptions, or remediation plans.
 
-## 23. Câu hỏi tự ôn tập
+## 23. Self-Review Questions
 
-1. Vì sao cập nhật dependency trong `pom.xml` không nhất thiết khắc phục lỗ hổng JVM?
-2. Sự khác nhau giữa “image đã build mới”, “deployment thành công” và “runtime patch verified” là gì?
-3. Khi nào restart process là cần thiết để patch có hiệu lực, và khi nào restart không mang lại bản vá?
-4. Tại sao `java -version` trên máy developer không đủ để đóng finding production?
-5. Vì sao cần đối chiếu Java distribution/vendor và backport thay vì chỉ so version string?
-6. Một multi-stage Dockerfile có thể gây hiểu nhầm về bản JDK nào được vá như thế nào?
-7. Trong rolling update, cần kiểm tra gì để bảo đảm mọi replica thuộc scope đã được thay?
-8. Node đã cài bản vá kernel nhưng chưa reboot: làm thế nào xác minh kernel patch đã hoạt động?
-9. Những test bảo mật nào cần ưu tiên khi patch JDK có thể ảnh hưởng TLS và authorization?
-10. Tại sao rollback về một image cũ đã có lỗ hổng phải được xem là một risk decision?
-11. Một instance được tạo bởi autoscaler sau rollout có thể làm phát sinh drift ra sao?
-12. Làm sao lập assurance case để chứng minh patch từ advisory đến workload đang chạy?
+1. Why does updating a dependency in `pom.xml` not necessarily fix a JVM vulnerability?
+2. What is the difference between "new image built", "deployment succeeded", and "runtime patch verified"?
+3. When is restarting a process required for a patch to take effect, and when does restarting achieve no patching?
+4. Why is `java -version` on a developer machine insufficient to close a production finding?
+5. Why cross-check Java distribution/vendor and backports instead of comparing version strings alone?
+6. How can a multi-stage Dockerfile cause confusion over which JDK is patched?
+7. In a rolling update, what must be checked to ensure every in-scope replica was replaced?
+8. A node installed a kernel patch without rebooting: how do you verify whether the kernel patch is active?
+9. Which security tests should be prioritized when a JDK patch may affect TLS and authorization?
+10. Why must rolling back to an older vulnerable image be treated as a risk decision?
+11. How can an instance launched by an autoscaler post-rollout introduce drift?
+12. How do you construct an assurance case tracing a patch from advisory to running workloads?
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **Patch runtime** là cập nhật và kiểm chứng **thành phần thực sự được thực thi**, không chỉ thay dependency hay rebuild source.
-- Cần kiểm kê đúng lớp: **JVM/JDK/JRE, application server, OS packages, native libraries, container image, agents/sidecars, node/kernel**.
-- Quy trình có thể truy vết: **advisory → affectedness/risk → patch target → trusted build → test → artifact digest → rollout → observed runtime → evidence → monitoring**.
-- **Tag, PR merge, CI pass và rollout status** đều hữu ích nhưng không tự chứng minh runtime đã vá.
-- Patch cần đánh giá rủi ro bảo mật **và** rủi ro tương thích, tính sẵn sàng; rollback có thể tái đưa lỗ hổng vào production.
-- Ngoại lệ phải có **owner, thẩm quyền, controls bù đắp, thời hạn và trigger review lại**.
-- Assurance claim cần rõ **phạm vi, phiên bản, phương pháp, test và limitations**; nếu còn pod/node chưa vá, không thể kết luận toàn bộ môi trường đã được xử lý.
-- Patch management là một chương trình **liên tục**, bao gồm kiểm chứng sau triển khai và phát hiện drift.
+- **Runtime patching** updates and verifies **what actually executes**, not merely changing dependencies or rebuilding source.
+- Inventory every layer accurately: **JVM/JDK/JRE, application servers, OS packages, native libraries, container images, agents/sidecars, nodes/kernels**.
+- Traceable workflow: **advisory → affectedness/risk → patch target → trusted build → testing → artifact digest → rollout → observed runtime → evidence → monitoring**.
+- **Tags, PR merges, CI passes, and rollout status** are helpful, but do not independently prove runtime is patched.
+- Patching must balance security risk **and** compatibility/availability risk; rollback can reintroduce vulnerabilities into production.
+- Exceptions require **owners, authority, compensating controls, expiries, and reassessment triggers**.
+- Assurance claims must state **scope, versions, methods, tests, and limitations**; if unpatched pods/nodes remain, the entire environment cannot be declared remediated.
+- Patch management is a **continuous** program encompassing post-deployment verification and drift detection.
 
-### Tài liệu tham khảo định hướng
+### Reference Guidance
 
-- **NIST SP 800-40 Rev. 4 — Guide to Enterprise Patch Management Planning: Preventive Maintenance for Technology:** hướng dẫn tổ chức chương trình patch và giảm rủi ro bảo trì.
-- **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** các controls liên quan flaw remediation, configuration và change management.
-- **CISA Known Exploited Vulnerabilities (KEV) Catalog:** tín hiệu các lỗ hổng đã được khai thác thực tế để xem xét ưu tiên.
-- **FIRST Common Vulnerability Scoring System (CVSS) và Exploit Prediction Scoring System (EPSS):** công cụ bổ trợ đánh giá severity và khả năng bị khai thác theo mô hình.
-- **Tài liệu và security advisories của nhà cung cấp JDK/runtime:** xác định bản sửa, build, phạm vi affectedness, kênh phân phối và hỗ trợ.
-- **Kubernetes Documentation — Deployments, Rolling Updates, PodDisruptionBudgets, Node Maintenance:** tham khảo chiến lược triển khai và duy trì khả dụng.
-- **OWASP Application Security Verification Standard (ASVS):** yêu cầu kiểm chứng cho các controls ứng dụng cần bảo vệ trong quá trình patch.
-- **CycloneDX / SPDX và SLSA/in-toto:** tham khảo SBOM, provenance và truy vết artifact theo phạm vi áp dụng.
+- **NIST SP 800-40 Rev. 4 — Guide to Enterprise Patch Management Planning: Preventive Maintenance for Technology:** guidance on structuring patch programs and reducing maintenance risk.
+- **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** controls covering flaw remediation, configuration, and change management.
+- **CISA Known Exploited Vulnerabilities (KEV) Catalog:** signal of vulnerabilities exploited in the wild for prioritization.
+- **FIRST Common Vulnerability Scoring System (CVSS) and Exploit Prediction Scoring System (EPSS):** supporting tools for severity and model-based exploitation likelihood.
+- **JDK/runtime vendor documentation and security advisories:** defining fixed builds, affectedness scopes, distribution channels, and support.
+- **Kubernetes Documentation — Deployments, Rolling Updates, PodDisruptionBudgets, Node Maintenance:** deployment and availability maintenance strategies.
+- **OWASP Application Security Verification Standard (ASVS):** verification requirements for application controls to preserve during patching.
+- **CycloneDX / SPDX and SLSA/in-toto:** references for SBOMs, provenance, and artifact traceability where applicable.
 
-Khi dùng trong thực tế, hãy kiểm tra phiên bản tài liệu, advisory, công cụ và chính sách tổ chức tại thời điểm quyết định. **Một runtime chỉ được xem là đã vá trong phạm vi xác định khi bằng chứng cho thấy bản sửa có hiệu lực trên đối tượng thực sự đang chạy và các security controls liên quan vẫn đạt tiêu chí.**
+In real-world application, verify current documentation versions, advisories, tools, and organizational policies at decision time. **A runtime is considered patched within a defined scope only when evidence shows the fix is active on the actually running target and relevant security controls still meet criteria.**

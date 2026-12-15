@@ -1,60 +1,60 @@
 # Message authentication design
 
-## 1. Xác thực thông điệp giải quyết vấn đề gì?
+## 1. What problem does message authentication solve?
 
-Trong một luồng khôi phục tài khoản, client có thể trình một thông điệp chứa tài khoản cần khôi phục, mục đích, thời hạn và định danh yêu cầu. Nếu máy chủ chỉ đọc những giá trị này rồi thực hiện thao tác, người tấn công có thể sửa `subject_id`, đổi `purpose` hoặc kéo dài hạn dùng.
+In an account recovery flow, the client may present a message containing the account to recover, purpose, expiration, and request identifier. If the server simply reads those values and performs the operation, an attacker can alter `subject_id`, change `purpose`, or extend the expiration.
 
-**Message authentication** là cơ chế kiểm tra tính toàn vẹn và nguồn gốc thông điệp trong một mô hình tin cậy đã xác định. Với Message Authentication Code, viết tắt là MAC, bên tạo và bên kiểm tra sử dụng khóa bí mật để phát hiện việc sửa thông điệp hoặc tạo thông điệp không có khóa phù hợp.
+**Message authentication** is a mechanism for verifying message integrity and origin within a defined trust model. With a Message Authentication Code (MAC), the creator and verifier use a secret key to detect modification of the message or creation of a message without the appropriate key.
 
-Đối với khôi phục tài khoản, cần phân biệt hai câu hỏi:
+For account recovery, two questions must be distinguished:
 
-1. Thông điệp này có được tạo bởi một bên nắm khóa hợp lệ, và các byte được bảo vệ có còn nguyên vẹn không?
-2. Thông điệp đó có được phép dùng để thực hiện hành động khôi phục này, tại thời điểm này, cho tài khoản này không?
+1. Was this message created by a party holding a valid key, and are the protected bytes intact?
+2. Is that message permitted to perform this recovery action, at this time, for this account?
 
-MAC hỗ trợ câu hỏi thứ nhất. Câu hỏi thứ hai còn cần kiểm tra mục đích, bên nhận, thời hạn, trạng thái token, bằng chứng xác minh danh tính và chính sách hiện hành. **MAC hợp lệ không tự đồng nghĩa với quyền đặt lại mật khẩu, xóa MFA hoặc đăng ký passkey mới.**
+MAC helps answer the first question. The second question still requires checking purpose, intended recipient, expiration, token state, identity verification proof, and current policy. **A valid MAC does not automatically equal permission to reset a password, remove MFA, or register a new passkey.**
 
-Bài học sử dụng một giao thức nội bộ minh họa để làm rõ các quyết định thiết kế. Những giới hạn kích thước, tên trường và thời hạn trong ví dụ không phải quy định bắt buộc cho mọi sản phẩm.
+This lesson uses an illustrative internal protocol to clarify design decisions. The size limits, field names, and expirations in the examples are not mandatory rules for every product.
 
-## 2. Phân biệt hash, MAC, chữ ký và mã hóa
+## 2. Distinguishing hash, MAC, signatures, and encryption
 
-| Cơ chế | Điều có thể cung cấp | Điều không tự cung cấp |
+| Mechanism | What it can provide | What it does not automatically provide |
 | --- | --- | --- |
-| Hash không khóa | Dấu vân tay của dữ liệu theo hàm băm | Xác thực nguồn khi người tấn công có thể sửa cả dữ liệu lẫn hash |
-| HMAC | Kiểm tra toàn vẹn và xác thực giữa các bên có khóa chung | Giữ kín payload, chống replay hoặc phân biệt riêng từng bên cùng biết khóa |
-| Chữ ký số | Bên có khóa riêng tạo chữ ký, bên có khóa công khai kiểm tra | Chính sách khôi phục hợp lệ, tính bí mật hoặc tự động dùng một lần |
-| Mã hóa có xác thực, như một cơ chế AEAD phù hợp | Tính bí mật và toàn vẹn trong hợp đồng mật mã đã chọn | Đủ điều kiện nghiệp vụ hoặc chống dùng lại chỉ nhờ giải mã thành công |
-| TLS | Bảo vệ kênh giữa các đầu cuối TLS tương ứng | Bảo vệ mọi bản sao thông điệp sau khi kết thúc kênh hoặc thay thế trạng thái dùng một lần |
+| Unkeyed hash | Fingerprint of data according to a hash function | Origin authentication when an attacker can modify both data and hash |
+| HMAC | Integrity and authentication checks between parties sharing a key | Payload confidentiality, anti-replay, or distinguishing individual parties who share the key |
+| Digital signature | Private key holder creates signature; public key holder verifies | Valid recovery policy, confidentiality, or automatic single-use |
+| Authenticated encryption, such as an appropriate AEAD mechanism | Confidentiality and integrity within the chosen cryptographic contract | Business eligibility or replay prevention merely from successful decryption |
+| TLS | Channel protection between the corresponding TLS endpoints | Protection of copies of the message after the channel ends, or replacing single-use state |
 
-Không dùng `SHA-256(payload)` để chứng minh máy chủ đã tạo payload: người sửa payload cũng có thể tính lại hash. Cũng không tự ghép `SHA-256(secret || payload)` rồi coi đó là HMAC. HMAC là một cấu trúc đã được định nghĩa, cần sử dụng qua thư viện mật mã phù hợp.
+Do not use `SHA-256(payload)` to prove the server created the payload: anyone modifying the payload can recompute the hash. Nor should you concatenate `SHA-256(secret || payload)` and treat it as HMAC. HMAC is a defined construction that must be used through an appropriate cryptographic library.
 
-RFC 2104 mô tả HMAC và việc sử dụng khóa bí mật chung để tính, kiểm tra mã xác thực. Tài liệu lịch sử có những ví dụ thuật toán cũ; ví dụ trong bài này chọn HMAC-SHA-256, không lấy mọi thuật toán xuất hiện trong RFC làm lựa chọn triển khai. [RFC 2104](https://www.rfc-editor.org/rfc/rfc2104.html)
+RFC 2104 describes HMAC and the use of a shared secret key to compute and verify authentication codes. Historical documentation contains older algorithm examples; the examples in this lesson select HMAC-SHA-256 rather than taking every algorithm mentioned in the RFC as an implementation choice. [RFC 2104](https://www.rfc-editor.org/rfc/rfc2104.html)
 
-Một payload được Base64url hóa vẫn có thể đọc lại sau khi giải mã biểu diễn. Gắn HMAC vào JSON không làm email, số điện thoại hoặc dữ liệu định danh trong JSON trở thành bí mật. Nếu không cần để client mang những dữ liệu đó, có thể dùng token tham chiếu ngẫu nhiên và lưu ngữ cảnh ở máy chủ.
+A Base64url-encoded payload can still be read after decoding its representation. Attaching an HMAC to JSON does not make an email address, phone number, or identifier inside the JSON secret. If there is no need for the client to carry that data, a random reference token can be used with context stored server-side.
 
-## 3. Xác định mô hình tin cậy trước khi chọn MAC
+## 3. Define the trust model before choosing a MAC
 
-Giả sử Recovery Service phát hành thông điệp cho Recovery Completion API. Người dùng và trình duyệt có thể lưu, chuyển tiếp hoặc sửa thông điệp, nhưng không được nắm khóa HMAC. Completion API kiểm tra thông điệp rồi đối chiếu trạng thái khôi phục trước khi thực hiện hành động.
+Suppose the Recovery Service issues a message for the Recovery Completion API. The user and browser can store, forward, or modify the message, but must not hold the HMAC key. The Completion API checks the message and then cross-checks recovery state before executing the action.
 
 ```mermaid
 flowchart LR
-    I[Recovery Service] -->|Tạo payload và MAC| U[Client không được tin cậy]
-    U -->|Trình thông điệp| V[Recovery Completion API]
-    K[Kho khóa được kiểm soát] --> I
+    I[Recovery Service] -->|Create payload and MAC| U[Untrusted client]
+    U -->|Present message| V[Recovery Completion API]
+    K[Controlled key store] --> I
     K --> V
-    V -->|Kiểm tra flow, token và chính sách| D[Trạng thái có thẩm quyền]
+    V -->|Check flow, token, and policy| D[Authoritative state]
 ```
 
-Với MAC dùng khóa chung, bên có khả năng kiểm tra bằng khóa thô cũng có khả năng tạo MAC. Nếu mười dịch vụ cùng được cấp một khóa, một MAC đúng chỉ chứng minh nó đến từ một thành viên nắm khóa trong nhóm đó; không thể dựa riêng vào MAC để kết luận chính xác dịch vụ nào đã tạo.
+With a shared-key MAC, any party able to verify using the raw key is also able to compute a MAC. If ten services are issued the same key, a valid MAC only proves it came from a member holding the key in that group; the MAC alone cannot prove which specific service created it.
 
-Nếu nhiều bên chỉ cần kiểm tra mà không được phép phát hành, chữ ký bất đối xứng hoặc một dịch vụ kiểm tra có hợp đồng quyền phù hợp có thể tạo ranh giới tốt hơn. Việc chọn giữa HMAC và chữ ký phụ thuộc vào quyền của bên phát hành, bên kiểm tra, chi phí vận hành khóa và phạm vi bị ảnh hưởng khi một thành phần bị chiếm.
+If multiple parties only need to verify without being allowed to issue, asymmetric signatures or a verification service with an appropriate permission contract may provide a better boundary. Choosing between HMAC and signatures depends on issuer and verifier privileges, key operation costs, and blast radius if a component is compromised.
 
-Nếu toàn bộ ngữ cảnh đã nằm trong bản ghi phía máy chủ và client chỉ trình một bí mật ngẫu nhiên mạnh, hệ thống không nhất thiết phải bọc thêm một payload tự chứa với MAC. Khi đó, tính đúng đắn dựa vào verifier, quan hệ bản ghi và việc kiểm tra trạng thái. Không bổ sung một giao thức chỉ để có thêm một lớp định dạng mà không xác định nó bảo vệ điều gì.
+If all context already resides in a server-side record and the client only presents a strong random secret, the system does not necessarily need to wrap an extra self-contained payload with a MAC. Correctness then relies on the verifier, record relationships, and state checks. Do not add a protocol just for another formatting layer without defining what it protects.
 
-## 4. Phải xác thực những dữ liệu nào?
+## 4. Which data must be authenticated?
 
-Một lỗi nguy hiểm là chỉ tính MAC trên `subject_id` và `expires_at`, trong khi API còn dùng `purpose`, `tenant_id` và `flow_id` từ cùng request để ra quyết định. Những trường không được bảo vệ có thể bị thay đổi mà MAC vẫn đúng.
+A dangerous mistake is computing the MAC only over `subject_id` and `expires_at`, while the API also uses `purpose`, `tenant_id`, and `flow_id` from the same request to make decisions. Unprotected fields can be altered while the MAC remains valid.
 
-Trong thiết kế minh họa, toàn bộ envelope quyết định ngữ nghĩa bảo mật được đưa vào đầu vào MAC. Payload có thể như sau:
+In the illustrative design, the entire envelope determining security semantics is included in the MAC input. A payload might look like this:
 
 ```json
 {
@@ -64,7 +64,7 @@ Trong thiết kế minh họa, toàn bộ envelope quyết định ngữ nghĩa 
   "tenant_id": "tenant_demo",
   "subject_id": "account_demo",
   "flow_id": "flow_demo",
-  "nonce": "<gia-tri-ngau-nhien-rieng-cho-lan-cap>",
+  "nonce": "<per-issuance-random-value>",
   "purpose": "PASSWORD_RESET",
   "issued_at": "2026-11-23T06:00:00Z",
   "expires_at": "2026-11-23T06:10:00Z",
@@ -73,33 +73,33 @@ Trong thiết kế minh họa, toàn bộ envelope quyết định ngữ nghĩa 
 }
 ```
 
-Đây là dữ liệu giả minh họa. Chuỗi placeholder của `nonce` không phải một giá trị đủ entropy để dùng thực tế.
+This is illustrative dummy data. The placeholder string for `nonce` is not a value with sufficient entropy for real use.
 
-| Nhóm trường | Mục đích kiểm tra |
+| Field group | Verification purpose |
 | --- | --- |
-| `type`, `purpose` | Ngăn thông điệp cho một loại thao tác bị dùng sang loại khác |
-| `issuer`, `audience` | Xác định bên phát hành được phép và nơi tiếp nhận dự kiến |
-| `tenant_id`, `subject_id`, `flow_id` | Ràng buộc đúng miền dữ liệu, tài khoản và yêu cầu khôi phục |
-| `nonce` | Liên kết một lần cấp với trạng thái chống dùng lại |
-| `issued_at`, `expires_at` | Kiểm tra thời điểm phát hành, hạn dùng và thời lượng tối đa được phép |
-| `security_epoch` | Phát hiện thông điệp thuộc trạng thái bảo mật cũ |
-| `policy_version` | Liên hệ quyết định phát hành với chính sách; không cho client tự chọn chính sách yếu hơn |
+| `type`, `purpose` | Prevent a message for one operation type from being used for another |
+| `issuer`, `audience` | Identify the authorized issuer and intended recipient |
+| `tenant_id`, `subject_id`, `flow_id` | Bind to the exact data domain, account, and recovery request |
+| `nonce` | Link a single issuance to anti-replay state |
+| `issued_at`, `expires_at` | Check issuance time, expiration, and maximum permitted lifetime |
+| `security_epoch` | Detect messages belonging to an outdated security state |
+| `policy_version` | Tie the issuance decision to policy; prevent the client from selecting a weaker policy |
 
-Đưa một trường vào MAC chỉ bảo vệ việc trường đó không bị thay đổi sau khi phát hành. Máy chủ vẫn phải xác định nó đúng khi phát hành và còn được chấp nhận khi sử dụng. Một issuer có lỗi nghiệp vụ hoàn toàn có thể tạo MAC đúng cho payload sai.
+Including a field in the MAC only protects that field against alteration after issuance. The server must still determine that it was valid at issuance and remains acceptable at use. An issuer with a business logic bug can still produce a valid MAC for an invalid payload.
 
-Đối với JWT, RFC 8725 nhấn mạnh giới hạn thuật toán được phép, xác minh issuer và audience, phân biệt loại token cùng những bộ quy tắc kiểm tra riêng. Những nguyên tắc đó đặc biệt quan trọng khi cùng hệ thống có access token, recovery token và token xác minh kênh. [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html)
+For JWTs, RFC 8725 emphasizes restricting allowed algorithms, verifying issuer and audience, separating token types, and enforcing distinct validation rulesets. Those principles are especially important when the same system handles access tokens, recovery tokens, and channel verification tokens. [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html)
 
-Giao thức envelope minh họa trong bài không phải JWT hoặc JWS. Nếu sản phẩm chọn JWT/JWS, cần dùng thư viện và hợp đồng của chuẩn đó, không thay định dạng chuẩn bằng cách ghép chuỗi rồi vẫn gọi nó là JWT.
+The illustrative envelope protocol in this lesson is not JWT or JWS. If a product chooses JWT/JWS, use the libraries and contract of that standard rather than replacing the standard format with string concatenation while still calling it JWT.
 
-## 5. Thiết kế đầu vào MAC không nhập nhằng
+## 5. Designing unambiguous MAC inputs
 
-MAC xác thực một chuỗi byte, không xác thực khái niệm mơ hồ “JSON này nhìn tương đương”. Hai cách serialize cùng một đối tượng có thể khác thứ tự thuộc tính, khoảng trắng hoặc biểu diễn ký tự.
+A MAC authenticates a byte sequence, not a vague notion that "this JSON looks equivalent". Two serializations of the same object can differ in property order, whitespace, or character representation.
 
-Một lựa chọn là phát hành payload một lần thành UTF-8 và bảo vệ chính biểu diễn được truyền. Bên nhận xác thực đúng những byte của envelope đã nhận, sau đó parse payload theo schema nghiêm ngặt. Không parse JSON rồi serialize lại theo serializer khác trước khi tính MAC.
+One option is to serialize the payload once into UTF-8 and protect the exact transmitted representation. The recipient authenticates the exact received envelope bytes and then parses the payload against a strict schema. Do not parse JSON and re-serialize it with another serializer before computing the MAC.
 
-### Envelope minh họa
+### Illustrative envelope
 
-Ví dụ dùng bốn thành phần ASCII, ngăn bởi dấu chấm:
+The example uses four ASCII components separated by dots:
 
 ```text
 token = r1.<key_id>.<base64url(payload_utf8)>.<base64url(tag)>
@@ -112,51 +112,51 @@ mac_input = ASCII("account-recovery/message-auth/v1\n")
 tag = HMAC-SHA-256(key[key_id], mac_input)
 ```
 
-Trong biểu diễn trên, `\n` của tiền tố tương ứng với một byte xuống dòng LF. Các dấu `<...>` chỉ mô tả vị trí dữ liệu, không xuất hiện như vậy trong token thực tế.
+In this representation, `\n` in the prefix corresponds to a single LF newline byte. The `<...>` markers only denote data positions and do not appear literally in real tokens.
 
-Hợp đồng định dạng của ví dụ quy định:
+The example's format contract specifies:
 
-- `r1` là phiên bản cố định cho hợp đồng này, không phải một giá trị được tùy ý dùng để bật chế độ kiểm tra cũ.
-- `key_id` chỉ gồm chữ ASCII, chữ số, dấu gạch dưới hoặc gạch ngang, có độ dài giới hạn; không chứa dấu chấm, đường dẫn hoặc URL.
-- Payload dùng Base64url không padding, không khoảng trắng và không chấp nhận các cách biểu diễn thay thế ngoài hợp đồng.
-- Tag là đầy đủ 32 byte của HMAC-SHA-256. Sau giải mã phải đúng 32 byte; ví dụ không cho client yêu cầu cắt tag.
-- Envelope phải có đúng bốn thành phần và giới hạn tổng kích thước trước khi giải mã.
-- Giới hạn payload giải mã, chẳng hạn 2 KiB trong thiết kế minh họa, được kiểm tra trước khi parse JSON.
+- `r1` is a fixed version for this contract, not a value that can arbitrarily enable legacy verification modes.
+- `key_id` consists only of ASCII letters, digits, underscores, or hyphens, with bounded length; no dots, paths, or URLs.
+- The payload uses unpadded Base64url with no whitespace and rejects alternative representations outside the contract.
+- The tag is the full 32 bytes of HMAC-SHA-256. After decoding, it must be exactly 32 bytes; for example, the client is not allowed to request tag truncation.
+- The envelope must have exactly four parts and a total size limit before decoding.
+- A decoded payload limit, such as 2 KiB in the illustrative design, is checked before JSON parsing.
 
-Vì bảng ký tự của từng thành phần không chứa dấu phân tách, các phần được phân định rõ. Tiền tố cố định tạo phân tách miền sử dụng cho hợp đồng này. Trong ví dụ, `r1`, `key_id` và payload đều được MAC bảo vệ.
+Because the character set of each component excludes the delimiter, the parts are clearly delimited. The fixed prefix establishes domain separation for this contract. In the example, `r1`, `key_id`, and the payload are all protected by the MAC.
 
-Tách miền không phải lý do dùng một khóa cho mọi việc. Khóa xác thực envelope khôi phục nên có mục đích riêng, khác khóa xác thực webhook, khóa verifier OTP hoặc khóa mã hóa tác vụ gửi. Nếu có cơ chế dẫn xuất khóa, cần dùng một thiết kế dẫn xuất đã được xác định, không tự lấy một hash rồi chia byte theo ý muốn.
+Domain separation is not a reason to use one key for everything. The key authenticating recovery envelopes should have its own dedicated purpose, separate from webhook authentication keys, OTP verifier keys, or delivery-job encryption keys. If a key derivation mechanism exists, use a properly specified KDF design rather than hashing and slicing bytes ad hoc.
 
-### Parse nghiêm ngặt sau khi MAC đúng
+### Strict parsing after MAC verification succeeds
 
-Payload chỉ được chuyển sang logic cấp quyền sau khi xác thực mật mã thành công. Trước đó, máy chủ chỉ xử lý cấu trúc tối thiểu và `key_id` không đáng tin để chọn trong tập khóa đã cấu hình.
+The payload is passed to authorization logic only after cryptographic verification succeeds. Before that, the server performs only minimal structural handling and uses the untrusted `key_id` to select from the configured key set.
 
-Khi parse JSON, cần từ chối trường trùng tên, kiểu dữ liệu sai, thời gian không theo định dạng được quy định và giá trị vượt giới hạn. Với schema phiên bản này, ví dụ chọn từ chối trường không được khai báo. Không để một parser lấy giá trị đầu còn thành phần khác lấy giá trị cuối của cùng thuộc tính `purpose`.
+When parsing JSON, reject duplicate keys, wrong data types, timestamps not matching the specified format, and out-of-range values. Under this versioned schema, the example rejects undeclared fields. Do not let one parser take the first value while another component takes the last value of the same `purpose` property.
 
-Không trim, đổi hoa thường hoặc chuẩn hóa payload sau khi xác thực rồi diễn giải nó khác với schema đã thống nhất. Với Base64url, có thể kiểm tra biểu diễn chuẩn bằng cách mã hóa lại dữ liệu vừa giải mã và đối chiếu với chuỗi nhận được.
+Do not trim, change case, or normalize the payload after authentication and then interpret it differently from the agreed schema. With Base64url, canonical encoding can be verified by re-encoding the decoded bytes and comparing against the received string.
 
-## 6. Chọn khóa và thuật toán tại máy chủ
+## 6. Server-side key and algorithm selection
 
-Trong ví dụ, thuật toán là `HmacSHA256`, được chọn bởi cấu hình tin cậy. Client không có trường `alg` để yêu cầu `none`, đổi sang thuật toán khác hoặc dùng loại khóa khác.
+In the example, the algorithm is `HmacSHA256`, selected by trusted configuration. The client has no `alg` field to request `none`, switch to another algorithm, or use a different key type.
 
-Nếu sử dụng một chuẩn có trường thuật toán, bên nhận vẫn phải cấu hình tập thuật toán và loại khóa được phép. Không chỉ đọc `alg` từ thông điệp rồi truyền thẳng vào API mật mã mà không kiểm tra.
+If using a standard that includes an algorithm field, the recipient must still configure the set of permitted algorithms and key types. Do not merely read `alg` from the message and pass it straight into a cryptographic API without validation.
 
-`key_id` cũng là dữ liệu không đáng tin cho tới khi MAC được kiểm tra. Nó chỉ được dùng như một khóa tra cứu trong keyring có giới hạn:
+`key_id` is also untrusted data until the MAC is verified. It is used solely as a lookup key within a bounded keyring:
 
 ```text
-recovery-mac-k3 -> khóa, HmacSHA256, miền sử dụng, trạng thái, thời hạn kiểm tra
-recovery-mac-k4 -> khóa, HmacSHA256, miền sử dụng, trạng thái, thời hạn kiểm tra
+recovery-mac-k3 -> key, HmacSHA256, usage domain, status, verification window
+recovery-mac-k4 -> key, HmacSHA256, usage domain, status, verification window
 ```
 
-Không dùng `key_id` làm đường dẫn file, truy vấn ghép chuỗi hoặc URL để tải khóa do người gửi chọn. Không quét vô hạn mọi khóa khi không tìm thấy ID. Nếu việc nạp khóa từ hạ tầng được thực hiện động, nguồn cấu hình, cache, giới hạn tốc độ và quyền nạp phải được quản lý từ phía máy chủ.
+Do not turn `key_id` into a file path, concatenated query, or URL to fetch a sender-selected key. Do not scan all keys indefinitely when an ID is missing. If keys are loaded dynamically from infrastructure, the configuration source, cache, rate limits, and load permissions must all be controlled server-side.
 
-Một khóa HMAC-SHA-256 của ví dụ được sinh ngẫu nhiên với 32 byte vật liệu khóa. Đây là lựa chọn cụ thể của mô hình, không phải chuỗi mật khẩu dài 32 ký tự do người vận hành tự nghĩ ra. Khóa được cấp qua hạ tầng quản lý bí mật hoặc khóa phù hợp, không hard-code trong mã nguồn hay đưa vào token.
+An HMAC-SHA-256 key in the example is randomly generated with 32 bytes of key material. That is a specific choice of the model, not a 32-character passphrase invented by an operator. The key is provisioned via appropriate secret or key management infrastructure, never hardcoded in source code or embedded in tokens.
 
-Định danh khóa, trạng thái khóa và quyền dùng khóa là những dữ liệu khác nhau. Biết `key_id` không phải biết khóa; nhưng có quyền yêu cầu một dịch vụ tạo MAC cho payload tùy ý vẫn có thể tương đương quyền phát hành thông điệp. API ký hoặc tạo MAC cần giới hạn danh tính gọi và loại thông điệp được phép tạo.
+Key identifier, key state, and permission to use a key are distinct concepts. Knowing `key_id` does not mean knowing the key; however, having permission to ask a service to compute a MAC for arbitrary payloads can still equate to message issuance authority. Signing or MAC-generating APIs must restrict caller identities and allowed message types.
 
-## 7. Ví dụ Java: tính và đối chiếu HMAC
+## 7. Java example: computing and comparing HMAC
 
-Đoạn mã dưới đây chỉ minh họa lớp tính và so sánh tag. `unsignedEnvelope` là mảng byte ASCII của đúng envelope đã được xử lý cấu trúc theo hợp đồng ở trên; parser, keyring và kiểm tra nghiệp vụ thuộc các lớp khác.
+The snippet below illustrates only the layer that computes and compares tags. `unsignedEnvelope` is the ASCII byte array of the envelope already structurally validated under the contract above; the parser, keyring, and business checks belong to other layers.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -197,108 +197,108 @@ public final class RecoveryMessageMac {
 }
 ```
 
-Lớp sử dụng `Mac` của Java với thuật toán cố định và tạo một instance cho mỗi lần tính, tránh chia sẻ trạng thái tính MAC đang thay đổi giữa các request. Khóa được truyền từ bên ngoài để lớp không tự cất một chuỗi bí mật trong mã nguồn. [Java `Mac`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Mac.html)
+The class uses Java's `Mac` with a fixed algorithm and creates a new instance per computation, avoiding shared mutable MAC state across requests. The key is passed in externally so the class does not store a secret string in source code. [Java `Mac`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Mac.html)
 
-Tag được giải mã về byte rồi so sánh, không so từng ký tự của chuỗi Base64 bằng một vòng lặp dừng ở ký tự sai đầu tiên. `MessageDigest.isEqual` là API đối chiếu được dùng trong ví dụ; tài liệu JDK mô tả việc thời gian so sánh không phụ thuộc nội dung hai mảng trong điều kiện đã nêu. Điều này không biến toàn bộ endpoint thành một thao tác có thời gian hằng số. [Java `MessageDigest.isEqual`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/MessageDigest.html#isEqual(byte[],byte[]))
+The tag is decoded to bytes before comparison rather than comparing Base64 string characters in a loop that stops at the first mismatch. `MessageDigest.isEqual` is the comparison API used in the example; JDK documentation states that comparison time does not depend on the contents of the two arrays under the documented conditions. This does not turn the entire endpoint into a constant-time operation. [Java `MessageDigest.isEqual`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/MessageDigest.html#isEqual(byte[],byte[]))
 
-Việc từ chối tag sai độ dài dựa trên thông tin định dạng công khai. Không cho phép caller cung cấp tag chỉ dài một byte rồi so sánh thành công theo phần đầu của tag thật.
+Rejecting tags of the wrong length relies on public format metadata. Do not let a caller supply a one-byte tag and succeed by matching the prefix of the real tag.
 
-Lỗi provider hoặc lỗi truy cập khóa không được làm hệ thống bỏ qua MAC và tiếp tục khôi phục. Caller cần xử lý lỗi hạ tầng theo chính sách không cấp quyền khi chưa xác thực được thông điệp, đồng thời có cách quan sát và phục hồi phù hợp.
+Provider or key-access failures must not cause the system to skip MAC verification and continue recovery. Callers must handle infrastructure failures under a policy that denies access when the message cannot be verified, while providing appropriate observability and recovery paths.
 
-## 8. Trình tự kiểm tra một thông điệp khôi phục
+## 8. Verification sequence for a recovery message
 
-Một trình tự xử lý của ví dụ gồm các bước sau:
+An illustrative processing sequence consists of these steps:
 
-1. Giới hạn kích thước request, số lần thử và tốc độ xử lý trước các thao tác tốn tài nguyên.
-2. Kiểm tra số thành phần, phiên bản envelope, bảng ký tự, độ dài và Base64url theo hợp đồng.
-3. Dùng `key_id` để tra đúng keyring cho loại thông điệp này; kiểm tra khóa còn được phép xác minh.
-4. Tính HMAC trên chính unsigned envelope nhận được, đối chiếu tag đầy đủ.
-5. Parse payload UTF-8 nghiêm ngặt một lần, kiểm tra schema và kiểu dữ liệu.
-6. Kiểm tra `type`, `issuer`, `audience` và `purpose` đúng với endpoint cùng cấu hình máy chủ.
-7. Kiểm tra thời hạn bằng đồng hồ đáng tin của máy chủ; áp dụng độ lệch giờ được phép có giới hạn và thời lượng tối đa từ phát hành đến hết hạn.
-8. Nạp trạng thái có thẩm quyền cho đúng tenant, tài khoản, flow và nonce; kiểm tra epoch, binding, bằng chứng và chính sách hiện tại.
-9. Tiêu thụ quyền một lần bằng cập nhật có điều kiện hoặc cơ chế đồng bộ tương đương, phối hợp với thao tác khôi phục.
-10. Ghi sự kiện tối thiểu và trả kết quả phù hợp; không ghi token đầy đủ hoặc khóa vào log.
+1. Enforce request size limits, attempt limits, and rate limits before resource-intensive operations.
+2. Validate component count, envelope version, character set, length, and Base64url format per contract.
+3. Use `key_id` to look up the right keyring for this message type; verify the key is still permitted for verification.
+4. Compute HMAC over the exact received unsigned envelope and compare the full tag.
+5. Strictly parse the UTF-8 payload once, checking schema and data types.
+6. Verify `type`, `issuer`, `audience`, and `purpose` match the endpoint and server configuration.
+7. Check expiration against a trusted server clock; enforce bounded clock skew and maximum lifetime from issuance to expiration.
+8. Load authoritative state for the matching tenant, account, flow, and nonce; verify epoch, bindings, proofs, and current policy.
+9. Consume the grant once via a conditional update or equivalent synchronization mechanism, coordinated with the recovery action.
+10. Emit minimal event logs and return the appropriate result; never log full tokens or keys.
 
-Một MAC đúng không cho phép bỏ bước 6 đến bước 9. Ví dụ `audience` có thể được bảo vệ hoàn hảo nhưng vẫn sai nơi nhận; `expires_at` có thể nguyên vẹn nhưng đã ở quá khứ; `nonce` có thể đúng nhưng đã dùng.
+A valid MAC never permits skipping steps 6 through 9. For instance, `audience` could be perfectly protected yet name the wrong recipient; `expires_at` could be intact yet in the past; `nonce` could be valid yet already used.
 
-Tương tự, không tin mọi `policy_version` đã được MAC bảo vệ là được tiếp tục dùng vô thời hạn. Máy chủ phải xác định chính sách cũ còn được chấp nhận hay phải khởi động lại luồng khi yêu cầu bảo mật thay đổi.
+Likewise, do not trust every MAC-protected `policy_version` to remain usable indefinitely. The server must determine whether an older policy is still accepted or whether the flow must restart when security requirements change.
 
-Với các endpoint có nhiều loại token, không thử lần lượt “kiểm tra access token thất bại thì coi là recovery token” bằng các nhánh nới lỏng. Mỗi loại có bộ điều kiện rõ ràng; việc nhận diện loại không thay thế xác thực loại đó.
+On endpoints handling multiple token types, do not fall through sequentially—"if access token verification fails, treat it as a recovery token"—using relaxed branches. Each type has explicit conditions; type recognition does not replace authenticating that type.
 
-## 9. Chống replay và xử lý đồng thời
+## 9. Replay protection and concurrency handling
 
-MAC không thay đổi khi người tấn công gửi lại đúng thông điệp. Nếu chỉ kiểm tra MAC và hạn dùng, cùng một thông điệp có thể được dùng nhiều lần trong khoảng còn hạn.
+A MAC does not change when an attacker replays the exact same message. If only the MAC and expiration are checked, the same message can be used multiple times while unexpired.
 
-Ví dụ gắn một `nonce` ngẫu nhiên riêng cho mỗi lần phát hành với bản ghi có trạng thái:
+The example binds a per-issuance random `nonce` to a stateful record:
 
 ```text
 ACTIVE -> CONSUMED
 ACTIVE -> REVOKED
-ACTIVE -> không hợp lệ sau expires_at
+ACTIVE -> invalid after expires_at
 ```
 
-Thông điệp phải trỏ tới đúng bản ghi đã được phát hành. Không tự tạo bản ghi `ACTIVE` chỉ vì lần đầu gặp một nonce có MAC hợp lệ; hành vi đó làm thay đổi mô hình quyền phát hành và cần một hợp đồng khác nếu muốn sử dụng.
+The message must point to the exact issued record. Do not auto-create an `ACTIVE` record merely because a nonce with a valid MAC is seen for the first time; that behavior alters the issuance authority model and requires a different contract if intended.
 
-Một giao dịch hoàn tất đặt lại mật khẩu của ví dụ kiểm tra trạng thái bảo mật hiện hành, tiêu thụ nonce, lưu thay đổi credential và ghi sự kiện bắt buộc cùng nhau khi chúng nằm trong một cơ sở dữ liệu. Hai request đồng thời không được cùng đi tiếp chỉ vì đều đã tính được MAC đúng trước đó.
+An illustrative password reset completion transaction checks current security state, consumes the nonce, saves the credential change, and writes required events together when they reside in the same database. Two concurrent requests must not both proceed simply because both passed MAC verification earlier.
 
 ```text
-Request A: MAC đúng -> giành quyền ACTIVE -> CONSUMED -> hoàn tất
-Request B: MAC đúng -> không còn ACTIVE -> không cấp lại quyền
+Request A: valid MAC -> claims ACTIVE -> CONSUMED -> completed
+Request B: valid MAC -> no longer ACTIVE -> grant not re-issued
 ```
 
-Nếu người dùng retry sau khi mất phản hồi, hệ thống có thể có cơ chế truy vấn hoặc trả lại kết quả đã hoàn tất một cách an toàn theo khóa idempotency được thiết kế riêng. Điều đó không có nghĩa cho phép token đã dùng thực hiện một hành động mới.
+If a user retries after a lost response, the system may provide a mechanism to query or safely return the already completed result using a dedicated idempotency key. That does not mean allowing a used token to perform a new action.
 
-Định danh dùng để chống replay nên là nonce hoặc định danh phát hành có thẩm quyền. Không chỉ dùng chuỗi tag làm ID: cùng một payload có thể có tag khác khi được phát hành lại dưới khóa khác, trong khi quyền nghiệp vụ cũ vẫn phải được coi là đã tiêu thụ.
+The identifier used for replay protection should be the nonce or authoritative issuance identifier. Do not rely solely on the tag string as an ID: the same payload can have a different tag if reissued under a different key, while the previous business grant must still be treated as consumed.
 
-MAC đúng cũng không giải quyết cuộc đua với thu hồi. Nếu token được xác thực trước khi epoch tài khoản tăng nhưng thao tác ghi diễn ra sau đó, cần kiểm tra phiên bản hoặc phối hợp giao dịch tại ranh giới thực hiện hành động. Không để một kết quả xác thực từ cache trở thành quyền ghi vĩnh viễn.
+A valid MAC also does not solve races with revocation. If a token is verified before an account's epoch increments while the write occurs afterward, check the version or coordinate transactionally at the action boundary. Do not let a cached verification result become permanent write permission.
 
-## 10. Quản lý vòng đời và sự cố khóa
+## 10. Key lifecycle and incident management
 
-Một keyring có thể phân biệt:
+A keyring can distinguish:
 
-| Trạng thái khóa | Tạo thông điệp mới | Kiểm tra thông điệp cũ |
+| Key state | Create new messages | Verify old messages |
 | --- | --- | --- |
-| Khóa đang phát hành | Có, trong đúng miền sử dụng | Có, theo chính sách |
-| Khóa chỉ xác minh trong chuyển tiếp | Không | Có trong giới hạn chuyển tiếp đã xác định |
-| Khóa bị thu hồi vì sự cố | Không | Không tiếp tục tin chỉ vì token còn hạn |
-| Khóa đã kết thúc vòng đời | Không | Không |
+| Active issuing key | Yes, within the right usage domain | Yes, per policy |
+| Verify-only key in transition | No | Yes, within the defined transition window |
+| Revoked key due to incident | No | No; do not keep trusting just because tokens remain unexpired |
+| Retired key at end of lifecycle | No | No |
 
-Khoảng chấp nhận khóa cũ phải xét thời hạn thông điệp, độ lệch giờ cho phép và những workflow thật sự cần tiếp tục. Nó không phải một lý do để giữ mọi khóa cũ mãi mãi. Nếu tác vụ gửi bị chậm quá lâu, thông điệp vẫn phải hết hạn theo chính sách, không tự kéo dài vì hàng đợi còn bản sao.
+The acceptance window for an old key must consider message lifetime, allowed clock skew, and workflows that genuinely need to finish. It is not a reason to keep all old keys forever. If delivery jobs are delayed too long, messages must still expire per policy rather than being extended just because a queue holds a copy.
 
-Khi khóa bị nghi lộ, người tấn công có thể tạo MAC đúng cho dữ liệu do họ chọn trong miền bị ảnh hưởng. Cần dừng phát hành bằng khóa đó, cập nhật tập khóa được chấp nhận, thu hồi những quyền liên quan theo phạm vi sự cố và yêu cầu xác minh lại khi cần. Đổi khóa phát hành nhưng vẫn cho mọi validator chấp nhận khóa đã lộ sẽ chưa cắt được khả năng giả mạo.
+When a key is suspected of compromise, an attacker can forge valid MACs for data of their choosing within the affected domain. Stop issuing with that key, update the accepted key set, revoke affected grants according to incident scope, and require re-verification where needed. Rotating the issuing key while letting validators continue accepting the compromised key fails to stop forgery.
 
-Đối với nhiều node, phân phối trạng thái khóa và ranh giới thu hồi có độ trễ riêng. Không tuyên bố thông điệp đã bị từ chối trên toàn hệ thống chỉ vì một instance đã tải keyring mới.
+Across multiple nodes, key state distribution and revocation boundaries have their own propagation lag. Do not declare a message rejected system-wide merely because a single instance has loaded a new keyring.
 
-Khóa không xuất hiện trong payload, URL, thông báo lỗi hoặc log debug. Việc lưu một khóa ở biến riêng trong cùng bảng dữ liệu mà mọi role đều đọc được cũng không tạo ra ranh giới bảo vệ có ý nghĩa.
+Keys must not appear in payloads, URLs, error messages, or debug logs. Storing a key in a separate column of the same database table readable by every role also creates no meaningful protection boundary.
 
-## 11. Các lỗi thiết kế dễ gặp
+## 11. Common design mistakes
 
-| Lỗi | Vì sao nguy hiểm? | Hướng xử lý trong ví dụ |
+| Mistake | Why it is dangerous | How the example addresses it |
 | --- | --- | --- |
-| Chỉ hash payload | Người sửa payload có thể tính lại hash | Dùng cơ chế xác thực có khóa hoặc chữ ký phù hợp |
-| MAC không bao phủ purpose hoặc tenant | Thông điệp có thể bị đổi ngữ cảnh | Bảo vệ toàn bộ dữ liệu quyết định quyền và kiểm tra giá trị mong đợi |
-| Lấy thuật toán trực tiếp từ client | Có thể mở nhánh không được phép hoặc sai loại khóa | Cố định thuật toán và cấu hình tập được chấp nhận |
-| Cho `key_id` trỏ tới URL hoặc file tùy ý | Đưa dữ liệu không tin cậy vào quá trình chọn khóa | Tra cứu trong keyring được kiểm soát |
-| Serialize lại JSON trước khi đối chiếu | Hai bên có thể xác thực biểu diễn khác nhau | Bảo vệ byte được truyền và parse theo một hợp đồng nghiêm ngặt |
-| So sánh chỉ phần đầu tag | Làm giảm mạnh không gian giả mạo | Bắt buộc tag đầy đủ đúng độ dài |
-| Chỉ kiểm tra MAC và `expires_at` | Thông điệp còn hạn có thể bị replay | Kiểm tra và tiêu thụ trạng thái một lần |
-| Coi HMAC là mã hóa | Lộ dữ liệu vẫn đọc được trong payload | Giảm dữ liệu, dùng tham chiếu hoặc cơ chế bí mật phù hợp khi cần |
-| Chia sẻ một khóa cho mọi dịch vụ và mục đích | Mở rộng quyền giả mạo và phạm vi sự cố | Tách miền, khóa và quyền sử dụng theo nhu cầu |
-| Khóa lỗi thì cho phép tiếp tục | Biến lỗi hạ tầng thành đường vượt xác thực | Không cấp quyền khi chưa xác minh được |
+| Hashing only the payload | Anyone modifying the payload can recompute the hash | Use a keyed authentication mechanism or appropriate signature |
+| MAC omits purpose or tenant | The message's context can be altered | Protect all authorization-relevant data and check expected values |
+| Taking the algorithm directly from the client | Can open unauthorized branches or wrong key types | Fix the algorithm and configure the accepted set |
+| Letting `key_id` point to arbitrary URLs or files | Introduces untrusted data into key selection | Look up within a controlled keyring |
+| Re-serializing JSON before comparison | The two sides may authenticate different representations | Protect transmitted bytes and parse under a strict contract |
+| Comparing only a prefix of the tag | Drastically shrinks the forgery space | Require the full tag of exact length |
+| Checking only MAC and `expires_at` | Unexpired messages can be replayed | Check and consume single-use state |
+| Treating HMAC as encryption | Exposed data remains readable in the payload | Minimize data, use references, or use proper confidentiality mechanisms when needed |
+| Sharing one key across all services and purposes | Expands forgery authority and incident blast radius | Separate domains, keys, and usage permissions as needed |
+| Proceeding when key lookup fails | Turns infrastructure failures into auth bypasses | Do not grant access when verification fails |
 
-Mỗi hướng xử lý phải được gắn với phần thực thi thực tế. Chẳng hạn, ghi `purpose` vào payload nhưng không đối chiếu với endpoint không ngăn dùng token đặt lại mật khẩu để yêu cầu đặt lại MFA.
+Every mitigation must be tied to actual enforcement. For instance, putting `purpose` into the payload without checking it against the endpoint does not stop a password reset token from being used to request an MFA reset.
 
-## 12. Diễn tiến một lần khôi phục
+## 12. Progression of a single recovery flow
 
-Giả sử Recovery Service đã hoàn tất bước xác minh cần thiết cho một lần đặt lại mật khẩu của tài khoản A.
+Suppose the Recovery Service has completed the required verification steps for a password reset on account A.
 
-1. Máy chủ tạo nonce N, lưu bản ghi phát hành gắn với flow F và trạng thái bảo mật hiện tại.
-2. Payload chỉ chứa dữ liệu cần thiết, có mục đích `PASSWORD_RESET`, audience đúng Completion API và thời hạn theo chính sách.
-3. Máy chủ chọn khóa đang phát hành, tạo envelope và tính HMAC trên các byte đã quy định. Client nhận thông điệp nhưng không nhận khóa.
-4. Client trình thông điệp. Nếu sửa tài khoản, mục đích hoặc thời hạn, tag không còn khớp; nếu giữ nguyên, thông điệp vẫn phải đi qua kiểm tra nghiệp vụ.
-5. Completion API xác thực MAC, parse nghiêm ngặt, kiểm tra đúng nơi nhận và đúng mục đích, sau đó nạp trạng thái của A, F và N.
-6. Nếu N còn hoạt động và chính sách cho phép, giao dịch tiêu thụ quyền và thực hiện thay đổi. Nếu N đã dùng, bị thu hồi hoặc thuộc epoch cũ, MAC đúng vẫn không làm request được chấp nhận.
-7. Sau khi hoàn tất, log chỉ lưu tham chiếu và kết quả cần thiết. Việc tạo phiên đăng nhập mới, thu hồi phiên cũ hoặc đăng ký authenticator đi theo chính sách riêng của luồng.
+1. The server generates nonce N and stores an issuance record linked to flow F and the current security state.
+2. The payload contains only necessary data, with purpose `PASSWORD_RESET`, audience matching the Completion API, and expiration per policy.
+3. The server selects the active issuing key, builds the envelope, and computes the HMAC over the specified bytes. The client receives the message but not the key.
+4. The client submits the message. If the account, purpose, or expiration was altered, the tag no longer matches; if unchanged, the message must still pass business checks.
+5. The Completion API verifies the MAC, parses strictly, validates the intended recipient and purpose, and then loads state for A, F, and N.
+6. If N is still active and policy allows, the transaction consumes the grant and applies the change. If N was used, revoked, or belongs to a stale epoch, a valid MAC still does not make the request accepted.
+7. Upon completion, logs record only required references and outcomes. Creating a new login session, revoking old sessions, or registering an authenticator follows the flow's dedicated policy.
 
-Thiết kế xác thực thông điệp hiệu quả cần một hợp đồng thống nhất giữa **dữ liệu được bảo vệ, cách biểu diễn byte, khóa được phép sử dụng và điều kiện cấp quyền**. HMAC là một công cụ mật mã trong hợp đồng đó; tính an toàn của khôi phục tài khoản còn phụ thuộc vào việc mọi điểm thực hiện hành động áp dụng đúng trạng thái và chính sách sau khi MAC đã được kiểm tra.
+Effective message authentication design requires a unified contract across **protected data, byte representation, authorized keys, and authorization conditions**. HMAC is one cryptographic tool within that contract; the security of account recovery still depends on every action-execution point enforcing state and policy properly after the MAC has been verified.

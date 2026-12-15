@@ -1,40 +1,40 @@
 # Fraud signal retention
 
-## 1. Vì sao tín hiệu gian lận cần có vòng đời?
+## 1. Why do fraud signals need a lifecycle?
 
-**Fraud signal retention** là chính sách và cơ chế quản lý việc giữ, sử dụng, hạn chế truy cập và xóa các tín hiệu phục vụ phát hiện gian lận.
+**Fraud signal retention** is the policy and mechanism governing the storage, usage, access restriction, and deletion of signals used for fraud detection.
 
-Trong khôi phục tài khoản, tín hiệu có thể gồm thay đổi mạng bất thường, thiết bị chưa biết, nhiều lần thử mã sai, dấu hiệu phiên bị đánh cắp hoặc việc kênh khôi phục vừa được thay đổi. Những dữ liệu này giúp quyết định có cần xác minh thêm trước khi đặt lại mật khẩu, thay MFA hoặc đăng ký passkey mới.
+In account recovery, signals may include anomalous network changes, unknown devices, repeated incorrect code attempts, signs of a stolen session, or a recently changed recovery channel. These data help decide whether additional verification is needed before resetting a password, replacing MFA, or registering a new passkey.
 
-Giữ quá ít dữ liệu làm mất bối cảnh để phát hiện một chuỗi tấn công hoặc giải thích quyết định đã đưa ra. Giữ quá nhiều làm tăng hậu quả khi dữ liệu bị truy cập trái phép và nguy cơ dùng thông tin cũ để đánh giá người dùng hiện tại.
+Keeping too little data loses the context needed to detect an attack chain or explain past decisions. Keeping too much increases the impact of unauthorized access and the risk of using stale information to judge current users.
 
-Một chính sách đầy đủ phải trả lời:
+A complete policy must answer:
 
-- Dữ liệu nào cần thu thập và phục vụ mục đích gì?
-- Tín hiệu còn được dùng trong quyết định trực tuyến đến thời điểm nào?
-- Bản ghi được lưu đến khi nào và ai được xem?
-- Có những bản sao, đặc trưng hoặc dữ liệu dẫn xuất nào?
-- Khi nào việc xóa được xem là hoàn tất?
-- Ngoại lệ giữ lại được duyệt, giới hạn và kết thúc ra sao?
+- What data must be collected and for what purpose?
+- Until when can a signal still be used in online decisions?
+- Until when is the record stored and who may view it?
+- What copies, features, or derived data exist?
+- When is deletion considered complete?
+- How are retention holds approved, scoped, and terminated?
 
-OWASP khuyến nghị thiết kế log theo mục đích, bảo vệ dữ liệu nhạy cảm và quản lý việc hủy log cùng các bản sao. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP recommends designing logs by purpose, protecting sensitive data, and managing the destruction of logs and their copies. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Bài sử dụng một hệ thống khôi phục tài khoản giả định. Các thời lượng minh họa là lựa chọn thiết kế để giải thích cơ chế, không phải thời hạn bắt buộc cho mọi dịch vụ.
+This article uses a hypothetical account recovery system. Illustrative durations are design choices to explain mechanisms, not mandatory deadlines for every service.
 
-## 2. Phân biệt thời hạn sử dụng với thời hạn lưu trữ
+## 2. Distinguishing usability lifetime from storage retention
 
-Một tín hiệu còn nằm trong cơ sở dữ liệu không có nghĩa nó còn đủ mới để ảnh hưởng đến việc khôi phục.
+That a signal still sits in the database does not mean it is still fresh enough to influence recovery.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| Cửa sổ phát hiện | Detector xem các sự kiện trong khoảng nào? | Đếm lần nộp mã sai trong một cửa sổ gần đây |
-| Thời hạn hiệu lực của tín hiệu | Tín hiệu còn dùng được cho quyết định hiện tại không? | Một đánh giá mạng hết hiệu lực sau thời điểm đã xác định |
-| Thời hạn lưu bản ghi | Khi nào dữ liệu đến hạn xóa khỏi kho tương ứng? | Giữ bản ghi chuẩn hóa một thời gian để điều tra |
-| Thời hạn giữ quyết định | Cần giải thích quyết định lịch sử trong bao lâu? | Lưu kết quả, mã lý do và phiên bản chính sách |
-| Độ trễ xóa | Sau khi đến hạn, mất bao lâu để hệ thống thực hiện xóa? | Tác vụ xóa chạy theo lô và cần thời gian hoàn tất |
-| Vòng đời bản sao lưu | Khi nào bản sao không còn chứa dữ liệu? | Backup hết hạn theo lịch riêng |
+| Detection window | Across what span does the detector inspect events? | Counting wrong code submissions in a recent window |
+| Signal validity horizon | Is the signal still usable for a current decision? | A network assessment expires after a defined timestamp |
+| Record retention period | When is data due for deletion from its store? | Keeping normalized records for a period for investigation |
+| Decision audit retention | How long must historical decisions remain explainable? | Storing outcome, reason codes, and policy version |
+| Deletion lag | Once due, how long does the system take to execute deletion? | Batch deletion jobs run on schedules and take time to finish |
+| Backup lifecycle | When do backups no longer contain the data? | Backups expire on their own schedule |
 
-Giả sử một tín hiệu có:
+Suppose a signal has:
 
 ```text
 observedAt  = 2026-11-23T08:00:00Z
@@ -42,127 +42,127 @@ validUntil  = 2026-11-24T08:00:00Z
 retainUntil = 2026-12-07T08:00:00Z
 ```
 
-Sau `validUntil`, bản ghi có thể còn được người có quyền xem để điều tra lịch sử. Dịch vụ ra quyết định trực tuyến phải loại tín hiệu đó khỏi tập đang có hiệu lực, ngay cả khi tác vụ xóa chưa chạy.
+After `validUntil`, the record may still be viewable by authorized personnel for historical investigation. The online decision service must exclude that signal from the active set, even if the deletion job has not run yet.
 
-Đến `retainUntil`, bản ghi đến hạn xử lý theo chính sách lưu trữ của nó. Nếu có ngoại lệ giữ bằng chứng hợp lệ, bản ghi có thể được chuyển sang kho hạn chế. Việc giữ để điều tra không tự kích hoạt lại hiệu lực dùng trong quyết định khôi phục.
+At `retainUntil`, the record becomes due for handling under its retention policy. If a valid evidence hold exists, the record can be moved to a restricted store. Keeping it for investigation does not re-enable its usability in recovery decisions.
 
-Ba quyền cần tách riêng:
+Three permissions must stay separate:
 
-1. Được lưu một bản ghi.
-2. Được truy cập bản ghi cho một mục đích.
-3. Được dùng bản ghi làm căn cứ cho một quyết định hiện tại.
+1. Permission to store a record.
+2. Permission to access the record for a specific purpose.
+3. Permission to use the record as a basis for a current decision.
 
-## 3. Phân loại dữ liệu trước khi chọn thời hạn
+## 3. Classifying data before choosing retention periods
 
-Không nên áp một TTL duy nhất cho toàn bộ hồ sơ khôi phục. Từng nhóm dữ liệu có độ nhạy cảm, mục đích và cách xóa khác nhau.
+Do not apply a single TTL across the entire recovery record. Different data categories have different sensitivity, purposes, and deletion mechanics.
 
-| Nhóm dữ liệu | Nội dung có thể có | Hướng quản lý |
+| Data category | Possible contents | Management direction |
 | --- | --- | --- |
-| Quan sát mạng thô | IP, user agent, thời gian nhận request | Giữ đủ ngắn cho mục đích cụ thể, truy cập hạn chế |
-| Sự kiện chuẩn hóa | Loại sự kiện, thời gian, định danh nội bộ, chất lượng nguồn | Có lịch lưu và nguồn gốc rõ |
-| Đặc trưng phát hiện | Số lần thử, mức bất thường, loại mạng | Gắn với cửa sổ tính và dữ liệu nguồn |
-| Đánh giá rủi ro | Trạng thái, mã lý do, detector version, thời hạn hiệu lực | Chặn sử dụng khi hết hạn |
-| Dấu vết quyết định | Thao tác, kết quả, bằng chứng đã chấp nhận ở mức tham chiếu | Lưu tối thiểu để giải thích lịch sử |
-| Bằng chứng điều tra được giữ riêng | Phần dữ liệu liên quan một sự cố cụ thể | Quyền riêng, mục đích riêng, lịch xem xét riêng |
-| Thống kê tổng hợp | Số cảnh báo, tỷ lệ chuyển hỗ trợ, độ trễ | Giảm khả năng liên kết về cá nhân |
-| Bí mật xác thực | Mật khẩu, OTP, token, TOTP seed, mã khôi phục | Không đưa vào kho tín hiệu hoặc log thông thường |
+| Raw network observations | IP, user agent, request receipt time | Keep short enough for specific purpose; restrict access |
+| Normalized events | Event type, timestamp, internal ID, source quality | Clear retention schedule and provenance |
+| Detection features | Attempt counts, anomaly levels, network type | Tied to calculation window and source data |
+| Risk assessments | Status, reason codes, detector version, validity horizon | Block usage once expired |
+| Decision audit trail | Action, outcome, accepted evidence at reference level | Store minimally to explain history |
+| Separately held investigation evidence | Data portion tied to a specific incident | Separate permissions, purpose, and review schedule |
+| Aggregate statistics | Alert counts, support escalation rate, latency | Reduce linkability back to individuals |
+| Authentication secrets | Passwords, OTPs, tokens, TOTP seeds, recovery codes | Never place in signal stores or general logs |
 
-Thông tin “mã khôi phục được chấp nhận” có thể hữu ích trong dấu vết quyết định. Giá trị thật của mã đó không cần xuất hiện trong bản ghi chống gian lận.
+Information that "a recovery code was accepted" can be useful in a decision trail. The actual value of that code never needs to appear in anti-fraud records.
 
-Tương tự, tham chiếu tới một phiên khác với việc lưu cookie hoặc bearer token của phiên. Với passkey, một kho tín hiệu không cần bản sao dữ liệu bí mật hoặc nội dung không liên quan chỉ để ghi rằng quá trình đăng ký credential mới đã xảy ra.
+Similarly, referencing a session differs from storing the session cookie or bearer token. For passkeys, a signal store does not need copies of secret data or unrelated content just to record that a new credential registration occurred.
 
-### 3.1. Giảm dữ liệu ngay khi thu thập
+### 3.1. Minimize data at collection time
 
-Chỉ thu trường cần cho mục đích đã xác định. Nếu một detector chỉ cần loại mạng và mức bất thường, không mặc định sao chép toàn bộ request vào sự kiện.
+Collect only fields required for the defined purpose. If a detector only needs network type and anomaly level, do not copy the entire request into events by default.
 
-Có thể tách vùng dữ liệu thô khỏi dữ liệu chuẩn hóa. Bộ phận hỗ trợ thường chỉ cần diễn biến hồ sơ và mã lý do; người điều tra được phân quyền mới có thể cần thông tin mạng chi tiết.
+Raw data zones can be separated from normalized data. Support staff typically only need case progression and reason codes; authorized investigators may need detailed network information.
 
-Mã hóa giúp bảo vệ dữ liệu trong phạm vi mô hình khóa đã thiết kế. Nó không loại bỏ nhu cầu đặt thời hạn lưu hoặc hạn chế người được giải mã.
+Encryption protects data within the designed key model. It does not remove the need for retention limits or decryption access restrictions.
 
-### 3.2. Băm định danh không tự tạo dữ liệu vô danh
+### 3.2. Hashing identifiers does not automatically create anonymous data
 
-IP và một số định danh có không gian giá trị hoặc tính dự đoán cho phép thử đoán. Băm trực tiếp không bảo đảm che được nguồn ban đầu.
+IP addresses and certain identifiers have value spaces or predictability that allow guessing. Direct hashing does not guarantee hiding the original source.
 
-HMAC với khóa được bảo vệ có thể hỗ trợ liên kết theo phạm vi đã chọn. Tuy nhiên, định danh ổn định vẫn cho phép theo dõi nhiều sự kiện và có thể liên kết lại thông qua dữ liệu khác. Nó vẫn cần chính sách truy cập và lưu giữ phù hợp.
+HMAC with a protected key can support linking within a chosen scope. However, a stable identifier still allows tracking across events and can be re-linked via other data. It still requires appropriate access and retention policies.
 
-Thống kê bỏ tên tài khoản nhưng giữ thiết bị hiếm, thời gian rất chi tiết và vị trí đặc biệt cũng có thể còn khả năng nhận diện. Tính tổng hợp phải được xem cùng độ chi tiết và nguy cơ liên kết, không chỉ dựa vào việc đã xóa một cột tên.
+Statistics that strip account names yet retain rare devices, very fine-grained timestamps, and distinctive locations can still be identifiable. Aggregation must be evaluated alongside granularity and linkage risk, not merely whether a name column was dropped.
 
-## 4. Xây lịch lưu giữ có chủ sở hữu
+## 4. Building an owner-backed retention schedule
 
-Mỗi loại dữ liệu nên có:
+Each data category should have:
 
-- Mục đích sử dụng được mô tả rõ.
-- Trường được phép lưu và mức độ nhạy cảm.
-- Nguồn thời gian bắt đầu tính thời hạn.
-- Thời hạn hiệu lực và thời hạn lưu.
-- Các kho và bên xử lý nhận dữ liệu.
-- Người chịu trách nhiệm phê duyệt chính sách.
-- Cách xử lý ngoại lệ, yêu cầu xóa và dữ liệu trong backup.
-- Phiên bản chính sách để giải thích bản ghi lịch sử.
+- A clearly described usage purpose.
+- Allowed stored fields and sensitivity classification.
+- The timestamp source starting the retention clock.
+- Validity horizon and retention period.
+- Stores and processors receiving the data.
+- An accountable owner approving the policy.
+- Handling for exceptions, deletion requests, and data in backups.
+- Policy version to explain historical records.
 
-Một lịch **giả định** có thể là:
+A **hypothetical** schedule could be:
 
-| Loại dữ liệu | Thời hạn minh họa | Cách sử dụng sau đó |
+| Data category | Illustrative duration | Subsequent usage |
 | --- | --- | --- |
-| Quan sát mạng thô | 72 giờ từ quan sát hợp lệ | Đến hạn xóa nếu không thuộc phần bằng chứng được giữ riêng |
-| Bản ghi tín hiệu chuẩn hóa | 14 ngày từ quan sát | Hiệu lực trực tuyến có thể ngắn hơn, do detector quy định |
-| Dấu vết quyết định tối thiểu | 90 ngày từ quyết định | Phục vụ giải thích lịch sử, không làm bằng chứng xác thực mới |
-| Thống kê đã giảm khả năng liên kết | 180 ngày từ kỳ tổng hợp | Dùng đánh giá hiệu quả theo mục đích đã định |
-| Backup | 30 ngày theo vòng đời backup | Chặn phục hồi dữ liệu đã bị xóa về hệ thống hoạt động |
+| Raw network observations | 72 hours from valid observation | Due for deletion unless under separately held evidence |
+| Normalized signal records | 14 days from observation | Online validity may be shorter, defined by detector |
+| Minimal decision trail | 90 days from decision | For historical explanation, never as fresh auth evidence |
+| De-linked statistics | 180 days from aggregation period | For effectiveness evaluation per defined purpose |
+| Backups | 30 days per backup lifecycle | Block restoring deleted data into active systems |
 
-Các con số này không thể được sao chép thành cấu hình sản xuất chỉ vì xuất hiện trong ví dụ. Nhóm phụ trách cần chọn thời lượng theo mục đích, thời gian phát hiện sự cố, mức nhạy cảm, khả năng vận hành và các nghĩa vụ áp dụng.
+These numbers cannot be copied into production configurations simply because they appear in an example. Responsible teams must choose durations based on purpose, incident detection timelines, sensitivity, operational feasibility, and applicable obligations.
 
-Hướng dẫn của ICO về giới hạn lưu trữ nhấn mạnh việc có thể giải thích thời gian giữ dữ liệu theo mục đích, thay vì giữ vô hạn để phòng một khả năng không rõ. Đây là tham chiếu trong bối cảnh bảo vệ dữ liệu của Vương quốc Anh; phạm vi áp dụng của một dịch vụ phải được xác định riêng. [ICO: Storage limitation](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/data-protection-principles/a-guide-to-the-data-protection-principles/storage-limitation/).
+ICO guidance on storage limitation emphasizes being able to justify data retention periods by purpose rather than keeping data indefinitely "just in case". This is a reference in the UK data-protection context; a service's applicable scope must be determined separately. [ICO: Storage limitation](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/data-protection-principles/a-guide-to-the-data-protection-principles/storage-limitation/).
 
-Một thay đổi chính sách cần nói rõ cách áp dụng với dữ liệu đã có. Không âm thầm kéo dài thời hạn mọi bản ghi cũ hoặc tái nhập dữ liệu đã xóa.
+Policy changes must state clearly how they apply to existing data. Never silently extend durations on all old records or re-ingest deleted data.
 
-## 5. Tính thời hạn từ mốc ổn định
+## 5. Computing expiration from a stable anchor
 
-Một lỗi thường gặp là mỗi lần đọc, ghi lại hoặc xử lý lại sự kiện đều đặt lại TTL. Khi đó, dữ liệu thường được truy cập có thể tồn tại mãi dù chính sách nói chỉ lưu trong một khoảng hữu hạn.
+A common mistake is resetting TTL on every read, rewrite, or reprocessing of an event. Frequently accessed data could then live forever even when policy claims finite retention.
 
-Trong mô hình minh họa:
+In the illustrative model:
 
 ```text
 validUntil  = min(observedAt + validityHorizon, sourceValidUntil)
 retainUntil = retentionAnchor + storageHorizon
 ```
 
-Nếu nguồn không cung cấp `sourceValidUntil`, bộ chính sách dùng quy tắc được định nghĩa cho loại nguồn đó, không tự bịa một thời hạn từ dữ liệu thiếu.
+If the source does not provide `sourceValidUntil`, the policy engine applies the rule defined for that source type rather than inventing an expiration from missing data.
 
-`retentionAnchor` là mốc đã được xác định cho loại bản ghi. Với quan sát do máy chủ tạo, có thể dùng thời điểm quan sát. Với quyết định, có thể dùng thời điểm quyết định được phát hành. Khi nhận sự kiện từ hệ thống ngoài, cần kiểm độ tin cậy của event time và độ trễ trước khi chọn mốc theo chính sách.
+`retentionAnchor` is the anchor defined for the record category. For server-generated observations, observation time can be used. For decisions, decision-issuance time can be used. When receiving events from external systems, check event-time reliability and lag before choosing the anchor per policy.
 
-Các ràng buộc quan trọng:
+Critical constraints:
 
-1. Mốc ban đầu không bị thay chỉ vì consumer xử lý lại.
-2. Event ID trùng không tạo một bản ghi mới có thời hạn mới.
-3. Timestamp trong tương lai bất thường không được dùng để kéo dài thời hạn.
-4. Sự kiện đến muộn không mặc nhiên nhận thêm một vòng đời đầy đủ.
-5. Đổi định dạng hoặc chuyển kho không làm mất `retainUntil`.
-6. Bản dẫn xuất phải có chính sách riêng và giữ nguồn gốc để xử lý vòng đời.
+1. The initial anchor does not change merely because a consumer reprocesses the event.
+2. Duplicate event IDs do not create a new record with a fresh expiration.
+3. Anomalously future timestamps must not be used to extend expiration.
+4. Late-arriving events do not automatically receive a full new lifecycle.
+5. Reformatting or migrating stores does not strip `retainUntil`.
+6. Derived records must have their own policy and retain provenance for lifecycle handling.
 
-Nếu một tín hiệu cần được làm mới, hệ thống phải tạo quan sát hoặc đánh giá mới có căn cứ. Đọc lại bản ghi cũ không phải một quan sát mới.
+If a signal needs refreshing, the system must create a new grounded observation or assessment. Re-reading an old record is not a new observation.
 
-### 5.1. Dữ liệu dẫn xuất không tự được giữ vô hạn
+### 5.1. Derived data does not automatically stay forever
 
-Một đặc trưng có thể được tính từ nhiều sự kiện. Khi nguồn hết hạn, cần xác định đặc trưng có còn cần giữ không, có thể liên kết về tài khoản không và có lịch riêng đã được duyệt hay chưa.
+A feature may be computed from multiple events. When source events expire, determine whether the feature still needs to be kept, whether it can be linked back to an account, and whether it has its own approved schedule.
 
-Không nhất thiết mọi dữ liệu dẫn xuất phải có cùng thời hạn với dữ liệu nguồn. Nhưng việc tạo một bảng mới không tự tạo quyền lưu lâu hơn. Nếu đặc trưng vẫn chứa đủ chi tiết để khôi phục gần nguyên dữ liệu thô, gọi nó là “aggregate” không làm giảm nghĩa vụ bảo vệ trong thiết kế.
+Not all derived data must share the exact retention period of source data. Yet creating a new table does not automatically create a right to keep data longer. If a feature still retains enough detail to closely reconstruct raw data, calling it an "aggregate" does not reduce protection obligations in the design.
 
-### 5.2. Phân biệt ba mốc thường bị nhầm
+### 5.2. Distinguishing three commonly confused timestamps
 
 ```text
-Sự kiện xảy ra:             observedAt
-Hệ thống nhận sự kiện:      ingestedAt
-Worker chạy lại sự kiện:   reprocessedAt
+Event occurred:             observedAt
+System received event:      ingestedAt
+Worker reprocessed event:   reprocessedAt
 ```
 
-`reprocessedAt` hữu ích cho vận hành nhưng thường không phải mốc để bắt đầu lại thời hạn của nội dung. Với sự kiện quá trễ, hệ thống có thể chỉ giữ dấu vết phù hợp hoặc loại khỏi xử lý trực tuyến theo chính sách.
+`reprocessedAt` is useful for operations, but is usually not the anchor to restart content expiration. For overly late events, the system may retain only an appropriate trace or exclude them from online processing per policy.
 
-## 6. Bắt buộc kiểm tra hiệu lực ở đường đọc
+## 6. Enforcing validity checks on the read path
 
-Cơ chế TTL của kho dữ liệu hoặc tác vụ nền có thể xóa theo lịch và có độ trễ. Vì vậy, đường ra quyết định phải tự kiểm thời hạn.
+Data-store TTLs or background jobs may delete on schedules with lag. Therefore, the decision path must verify expiration itself.
 
-Ví dụ truy vấn minh họa:
+Illustrative example query:
 
 ```sql
 SELECT signal_id, signal_type, reason_code,
@@ -175,25 +175,25 @@ WHERE tenant_id = :tenantId
   AND risk_use_disabled = FALSE;
 ```
 
-`decisionTime` do máy chủ xác định. Trạng thái giữ riêng cho điều tra không làm truy vấn này bỏ qua điều kiện hiệu lực.
+`decisionTime` is server-determined. A separate investigation hold status does not cause this query to bypass validity conditions.
 
-Nếu ứng dụng đọc từ cache, cache cũng phải kiểm `validUntil`. Một mục chưa bị đuổi khỏi cache không có nghĩa còn hợp lệ.
+If the application reads from a cache, the cache must also check `validUntil`. An item not yet evicted from cache is not necessarily still valid.
 
-Ở bước cuối của quá trình khôi phục, kiểm lại độ mới của đánh giá cùng tài khoản, mục đích và phiên bản cấu hình bảo mật. Người dùng hoàn tất bằng chứng sau một thời gian chờ có thể cần đánh giá mới; không dùng kết quả lúc mở hồ sơ mãi mãi.
+At the final step of recovery, recheck assessment freshness alongside the account, purpose, and security configuration version. A user completing evidence after a delay may need a fresh assessment; never reuse the case-opening result indefinitely.
 
-Khi không tìm được tín hiệu còn hiệu lực, cần phân biệt:
+When no valid signal is found, distinguish:
 
-- Không có quan sát trong cửa sổ yêu cầu.
-- Quan sát đã hết hạn.
-- Nguồn dữ liệu chưa từng cung cấp loại tín hiệu này.
-- Dịch vụ tín hiệu đang lỗi hoặc dữ liệu bị chậm.
-- Đã có quyết định rõ ràng từ một nguồn khác.
+- No observation inside the requested window.
+- Observation has expired.
+- Data source never provided this signal type.
+- Signal service is failing or data is delayed.
+- An explicit decision already came from another source.
 
-Các tình huống đó không cùng nghĩa “rủi ro thấp”. Chính sách lựa chọn bằng chứng bổ sung hoặc đường xử lý thích hợp thay vì biến dữ liệu thiếu thành sự xác nhận quyền sở hữu.
+Those situations do not all mean "low risk". Policy selects additional evidence or the appropriate path instead of turning missing data into proof of ownership.
 
-## 7. Ví dụ Java biểu diễn hai thời hạn
+## 7. Java example representing both lifetimes
 
-Lớp dưới đây chỉ minh họa sự khác nhau giữa hiệu lực sử dụng và thời hạn lưu. Nó không xử lý phê duyệt giữ bằng chứng, phân quyền hoặc xóa dữ liệu thực tế.
+The class below only illustrates the difference between usability validity and storage retention. It does not handle hold approvals, authorization, or actual data deletion.
 
 ```java
 import java.time.Instant;
@@ -239,104 +239,104 @@ public final class SignalLifetime {
 }
 ```
 
-Lớp chọn quy ước hiệu lực dạng `[observedAt, validUntil)`: ngay tại `validUntil`, tín hiệu đã hết hiệu lực. Ngay tại `retainUntil`, bản ghi đến hạn xử lý lưu giữ.
+The class adopts a half-open validity convention `[observedAt, validUntil)`: right at `validUntil`, the signal is already expired. Right at `retainUntil`, the record is due for retention handling.
 
-Ràng buộc `validUntil <= retainUntil` phù hợp với loại bản ghi minh họa này. Một hệ thống có dữ liệu nguồn và bản dẫn xuất ở những kho khác nhau cần mô hình riêng cho từng đối tượng; không suy ra dữ liệu thô phải sống lâu bằng mọi đặc trưng được tạo từ nó.
+The constraint `validUntil <= retainUntil` fits this illustrative record type. A system with source data and derived records in separate stores needs separate models per object; never infer that raw data must live as long as every feature built from it.
 
-Thời gian nên được truyền từ nguồn máy chủ phù hợp, chẳng hạn thông qua `Clock` được quản lý ở tầng gọi. Đường quyết định dùng cùng một instant cho một lần đánh giá để tránh điều kiện ở sát ranh giới được tính bằng nhiều thời điểm không nhất quán.
+Time should be passed from an appropriate server source, such as a `Clock` managed at the calling layer. The decision path uses the same instant within a single evaluation to avoid boundary conditions being evaluated against inconsistent timestamps.
 
-Kết quả `isUsableAt` chỉ nói về thời gian. Để dùng tín hiệu, vẫn cần kiểm nguồn, phạm vi tài khoản, quyền truy cập, chất lượng và các điều kiện vô hiệu hóa khác.
+The result of `isUsableAt` speaks only to time. To use the signal, still check source, account scope, access permissions, quality, and other invalidation conditions.
 
-## 8. Xóa là một quy trình có trạng thái
+## 8. Deletion is a stateful process
 
-Đặt `retainUntil` chỉ mô tả thời hạn; nó không chứng minh dữ liệu đã được xóa.
+Setting `retainUntil` only describes the deadline; it does not prove data has been deleted.
 
-Một vòng đời có thể gồm:
+A lifecycle may include:
 
 ```mermaid
 flowchart TD
-    A[Được dùng cho quyết định] --> B[Hết hiệu lực, giữ cho lịch sử nếu cần]
-    B --> C{Đến hạn lưu và không có ngoại lệ giữ?}
-    C -->|Có| D[PURGE_PENDING]
-    C -->|Có ngoại lệ hợp lệ| H[HELD_RESTRICTED]
-    H --> I[Kết thúc hoặc thu hẹp ngoại lệ]
+    A[Used for decisions] --> B[Validity expired, retained for history if needed]
+    B --> C{Retention due and no hold exception?}
+    C -->|Yes| D[PURGE_PENDING]
+    C -->|Valid hold exists| H[HELD_RESTRICTED]
+    H --> I[End or narrow hold]
     I --> D
-    D --> E[Xóa khỏi các kho hoạt động và bản dẫn xuất thuộc phạm vi]
-    E --> F[Theo dõi bản sao lưu và các bản sao còn lại]
-    F --> G[Hoàn tất theo phạm vi đã xác định]
+    D --> E[Delete from active stores and in-scope derived data]
+    E --> F[Track backups and remaining copies]
+    F --> G[Complete per defined scope]
 ```
 
-Dù tác vụ xóa đang lỗi, tín hiệu hết hiệu lực vẫn bị chặn trên đường quyết định. Lỗi xóa không phải lý do kéo dài quyền sử dụng dữ liệu.
+Even if the deletion job is failing, expired signals remain blocked on the decision path. Deletion failures are never a reason to extend data usability.
 
-### 8.1. Tác vụ xóa theo lô
+### 8.1. Batch deletion jobs
 
-Một worker xóa có thể thực hiện quy trình:
+A deletion worker can execute this process:
 
 ```text
-1. Chọn một lô bản ghi đến hạn.
-2. Kiểm phạm vi tenant, loại dữ liệu và ngoại lệ giữ còn hiệu lực.
-3. Xác nhận phiên bản để tránh dùng quyết định xóa đã lỗi thời.
-4. Tạo công việc xóa có định danh ổn định.
-5. Xóa ở kho nguồn và phát sự kiện tới các đích liên quan.
-6. Thu nhận xác nhận hoặc lỗi từ từng đích.
-7. Thử lại an toàn với những đích chưa hoàn tất.
-8. Ghi kết quả tối thiểu và các nghĩa vụ còn đang chờ.
+1. Select a batch of records due for deletion.
+2. Check tenant scope, data category, and active hold exceptions.
+3. Confirm version to avoid acting on stale deletion decisions.
+4. Create a deletion job with a stable identifier.
+5. Delete in source store and emit events to relevant targets.
+6. Collect acknowledgments or errors from each target.
+7. Safely retry incomplete targets.
+8. Record minimal results and remaining pending obligations.
 ```
 
-Việc kiểm giữ bằng chứng và thực hiện xóa cần cơ chế đồng bộ phù hợp. Nếu một ngoại lệ được duyệt đồng thời với worker xóa, hệ thống phải có thứ tự và kết quả rõ, thay vì mặc nhiên cho cả hai bên đều thành công.
+Checking holds and executing deletion require proper synchronization. If a hold is approved concurrently with the deletion worker, the system must have clear ordering and outcomes rather than assuming both succeeded.
 
-Công việc xóa nên có tính idempotent: chạy lại không làm sai dữ liệu khác và không gây lỗi chỉ vì bản ghi đã vắng mặt. Mỗi đích vẫn cần phân biệt “đã xóa”, “đã vắng mặt”, “đang chờ” và “thất bại”.
+Deletion jobs should be idempotent: re-running must not corrupt other data or fail merely because a record is already absent. Each target must still distinguish "deleted," "already absent," "pending," and "failed".
 
-Không xóa cả tài khoản hoặc credential khi mục tiêu chỉ là bản ghi tín hiệu đến hạn. Phạm vi xóa phải gắn với đối tượng và loại dữ liệu cụ thể.
+Never delete the entire account or credentials when the target is merely an expired signal record. Deletion scope must bind to the exact entity and data category.
 
-## 9. Theo dõi mọi đích chứa dữ liệu
+## 9. Tracking all stores containing data
 
-Một bản ghi có thể xuất hiện ở nhiều nơi. Xóa dòng trong cơ sở dữ liệu chính mới giải quyết một phần phạm vi.
+A record can exist in multiple places. Deleting a row in the primary database addresses only part of the scope.
 
-| Nơi chứa dữ liệu | Nguy cơ khi bỏ sót | Cơ chế cần xác định |
+| Data store | Risk if missed | Mechanism to define |
 | --- | --- | --- |
-| Cơ sở dữ liệu và bản sao đọc | Dịch vụ vẫn đọc được dữ liệu cũ | Xử lý sao chép, quyền đọc và xác nhận xóa |
-| Cache | Bản hết hạn vẫn được dùng hoặc hiển thị | Kiểm hiệu lực lúc đọc và vô hiệu hóa theo chính sách |
-| Search index | Dữ liệu đã xóa vẫn tìm kiếm được | Công việc xóa theo tham chiếu và xác nhận đích |
-| Feature store | Đặc trưng cũ tiếp tục ảnh hưởng đánh giá | Vòng đời đặc trưng, nguồn gốc và cơ chế thu hồi |
-| Hàng đợi và dead-letter queue | Sự kiện cũ được xử lý lại như dữ liệu mới | Giữ thời hạn gốc, giới hạn lưu và kiểm khi consume |
-| Kho phân tích hoặc tệp xuất | Có bản sao ngoài lịch xóa chính | Kiểm kê đích, chủ sở hữu và chính sách riêng |
-| Log vận hành | Payload bị sao lại khi báo lỗi | Ghi mã tham chiếu, không ghi nguyên dữ liệu nhạy cảm |
-| Backup và kho lưu trữ lạnh | Phục hồi đưa dữ liệu đã xóa trở lại | Vòng đời backup và lọc dữ liệu trước khi đưa vào hoạt động |
-| Hệ thống bên xử lý khác | Không biết dữ liệu đã được xóa chưa | Giao ước vòng đời, yêu cầu xóa và trạng thái xác nhận |
+| Primary database and read replicas | Services still read stale data | Replication handling, read permissions, and deletion confirmation |
+| Cache | Expired entries still used or displayed | Check validity on read and invalidate per policy |
+| Search index | Deleted data remains searchable | Reference-based deletion jobs and target confirmation |
+| Feature store | Old features continue influencing evaluations | Feature lifecycle, provenance, and revocation mechanism |
+| Queues and dead-letter queues | Old events reprocessed as new data | Preserve original deadlines, limit retention, and check on consume |
+| Analytics stores or exports | Copies exist outside primary deletion schedule | Target inventory, owners, and separate policy |
+| Operational logs | Payloads copied during error reporting | Log reference IDs, never raw sensitive data |
+| Backups and cold storage | Restores bring deleted data back | Backup lifecycle and filtering before returning to service |
+| Other processors | Unaware whether data was deleted | Lifecycle contracts, deletion requests, and confirmation status |
 
-Mỗi đích nhận dữ liệu nên nhận cả metadata vòng đời cần thiết. Chuyển một bản ghi sang kho lạnh không được tự đặt lại hạn lưu. Một consumer nhận lại sự kiện từ dead-letter queue cũng phải kiểm tuổi dữ liệu trước khi tạo tín hiệu.
+Each downstream target receiving data should also receive necessary lifecycle metadata. Moving a record to cold storage must not reset its retention deadline. A consumer picking an event back up from a dead-letter queue must also check data age before generating a signal.
 
-### 9.1. Backup và phục hồi
+### 9.1. Backups and restores
 
-Một backup bất biến có thể không hỗ trợ xóa chọn lọc từng bản ghi. Thiết kế cần mô tả rõ trường hợp đó:
+An immutable backup may not support selective per-record deletion. The design must describe that case explicitly:
 
-1. Backup có thời hạn hữu hạn đã được phê duyệt.
-2. Quyền truy cập bị hạn chế, không dùng làm kho điều tra thường ngày.
-3. Yêu cầu xóa hoặc bản ghi chống phục hồi được quản lý theo chính sách riêng.
-4. Khi phục hồi, hệ thống áp lại các mốc hết hạn và yêu cầu xóa trước khi phục vụ.
-5. Dữ liệu không được tự đưa trở lại pipeline huấn luyện hoặc phân tích sau restore.
-6. Trạng thái báo cáo phản ánh backup còn đang chờ hết vòng đời nếu thực tế là vậy.
+1. Backups have an approved finite lifetime.
+2. Access is restricted and not used as a daily investigation store.
+3. Deletion requests or restore-suppression records are managed under a separate policy.
+4. During restore, the system reapplies expiration timestamps and deletion requests before serving traffic.
+5. Restored data must not automatically re-enter training or analytics pipelines.
+6. Reporting status reflects backups still awaiting lifecycle expiration if that is the reality.
 
-Một receipt có thể nói `ONLINE_PURGED_BACKUP_PENDING` thay vì tuyên bố toàn bộ dữ liệu đã biến mất. Thời gian hoàn tất phụ thuộc phạm vi được xác định và xác nhận thực tế của các đích.
+A receipt can state `ONLINE_PURGED_BACKUP_PENDING` instead of claiming all data has vanished. Completion time depends on the defined scope and actual confirmation from targets.
 
-Việc xóa logic cũng cần phân biệt với việc loại bỏ khỏi phương tiện lưu trữ vật lý. Cơ chế của kho dữ liệu, lịch xử lý và mô hình mã hóa phải được xem trong kiến trúc cụ thể; không suy ra một lệnh DELETE đã làm mọi byte không thể khôi phục.
+Logical deletion must also be distinguished from removal from physical storage media. Data-store mechanics, compaction schedules, and encryption models must be examined in the concrete architecture; never assume a DELETE statement made every byte unrecoverable.
 
-### 9.2. Mã hóa và xóa khóa
+### 9.2. Encryption and key destruction
 
-Trong một kiến trúc thích hợp, hủy khóa riêng cho một tập dữ liệu có thể hỗ trợ làm dữ liệu không thể giải mã. Điều này chỉ có ý nghĩa nếu các bản sao khóa, khóa bọc, cache khóa và bản sao dữ liệu đọc được cũng nằm trong phạm vi kiểm soát.
+In an appropriate architecture, destroying a key dedicated to a dataset can help render data undecryptable. This is only meaningful if key copies, wrapped keys, key caches, and readable data copies are also within control scope.
 
-Không thể hủy một khóa dùng chung cho toàn bộ tenant để xóa riêng một bản ghi mà không tác động dữ liệu khác. “Đã mã hóa” và “đã xóa” là hai trạng thái khác nhau.
+You cannot destroy a tenant-wide shared key to delete a single record without impacting other data. "Encrypted" and "deleted" are two distinct states.
 
-### 9.3. Dữ liệu dùng cho mô hình
+### 9.3. Data used for models
 
-Một bộ dữ liệu huấn luyện hoặc một đặc trưng đưa vào mô hình cần mục đích, nguồn gốc và vòng đời được xác định riêng. Không mặc định xuất bản ghi thô sang huấn luyện là cách giữ dữ liệu vô hạn.
+A training dataset or feature fed into a model requires a separately defined purpose, provenance, and lifecycle. Do not default to exporting raw records to training as a way to retain data indefinitely.
 
-Nếu dữ liệu đã được dùng trong một mô hình, cần đánh giá việc xử lý yêu cầu liên quan ở cả bộ dữ liệu và sản phẩm dẫn xuất theo đặc điểm mô hình. Xóa một dòng khỏi kho nguồn không tự chứng minh mô hình đã loại bỏ mọi ảnh hưởng của dòng đó.
+If data was used in a model, evaluate how related requests are handled across both datasets and derived artifacts according to model characteristics. Deleting a row from the source store does not by itself prove the model removed all influence of that row.
 
-## 10. Giữ bằng chứng có kiểm soát
+## 10. Controlled evidence holds
 
-Một sự cố cụ thể có thể cần giữ một phần dữ liệu lâu hơn lịch thông thường. Ngoại lệ giữ lại nên là đối tượng được quản lý, chẳng hạn:
+A specific incident may require holding part of the data longer than the normal schedule. Retention holds should be managed objects, such as:
 
 ```text
 EvidenceHold
@@ -352,22 +352,22 @@ EvidenceHold
   state
 ```
 
-Thiết kế cần giữ những giới hạn sau:
+Designs must enforce these bounds:
 
-- Chỉ giữ tập dữ liệu liên quan và cần thiết.
-- Có người phê duyệt và mục đích cụ thể.
-- Có lịch rà soát và cách kết thúc.
-- Có quyền truy cập tách khỏi dịch vụ quyết định trực tuyến.
-- Không kéo dài `validUntil` của tín hiệu chỉ vì bản ghi được giữ.
-- Khi thu hẹp hoặc kết thúc ngoại lệ, tính lại nghĩa vụ xóa còn lại.
+- Hold only relevant and necessary datasets.
+- Have an approver and specific purpose.
+- Have a review schedule and termination mechanism.
+- Have access permissions separate from the online decision service.
+- Never extend a signal's `validUntil` just because the record is held.
+- When narrowing or ending a hold, recompute remaining deletion obligations.
 
-Một nhãn “đang điều tra” không đủ để giữ toàn bộ dữ liệu của mọi người dùng mãi mãi. Nếu cần gia hạn, phải có căn cứ và quyết định mới theo thẩm quyền.
+An "under investigation" label is insufficient to retain all data for all users forever. If an extension is needed, it requires justification and a fresh authorized decision.
 
-Trường hợp có nghĩa vụ giữ bằng chứng hoặc yêu cầu xóa được xử lý theo phạm vi và quy trình áp dụng cho dịch vụ. Worker xóa dữ liệu không tự quyết định cách giải quyết một xung đột chưa được phê duyệt.
+Cases involving legal holds or deletion requests are handled per applicable scope and procedures for the service. Data deletion workers must not unilaterally decide how to resolve an unapproved conflict.
 
-### 10.1. Giữ khả năng giải thích mà không sao chép mọi dữ liệu
+### 10.1. Preserving explainability without copying all data
 
-Một dấu vết quyết định tối thiểu có thể ghi:
+A minimal decision trail can record:
 
 ```text
 decisionId
@@ -383,85 +383,85 @@ signalReferences
 decisionSnapshot
 ```
 
-`decisionSnapshot` chỉ chứa những giá trị tối thiểu đã được cho phép giữ để giải thích kết quả. Không nhét lại toàn bộ IP, request, token hoặc tài liệu xác minh vào một trường JSON không kiểm soát.
+`decisionSnapshot` contains only minimal values permitted to be retained to explain the outcome. Never stuff full IPs, requests, tokens, or verification documents back into an uncontrolled JSON field.
 
-Sau khi dữ liệu thô bị xóa, hệ thống có thể giải thích rằng quyết định dựa trên loại tín hiệu và giá trị đã lưu trong snapshot. Nó có thể không tái chạy chính xác toàn bộ phép tính từ nguồn ban đầu nữa. Đây là giới hạn cần được thừa nhận khi thiết kế khả năng điều tra.
+After raw data is deleted, the system can explain that the decision rested on the signal types and values stored in the snapshot. It may no longer be able to replay the exact full computation from original raw inputs. That is a limit that must be acknowledged when designing investigation capabilities.
 
-Một giá trị băm có thể hỗ trợ kiểm tra tính nhất quán khi còn dữ liệu để đối chiếu; nó không tự khôi phục bằng chứng đã xóa hoặc chứng minh nguồn ban đầu đáng tin.
+A hash value can support integrity checks while data remains available for comparison; it does not by itself restore deleted evidence or prove the original source was trustworthy.
 
-## 11. Không để xóa tín hiệu làm mất trạng thái bảo mật cần thiết
+## 11. Do not let signal deletion wipe out required security state
 
-Kho tín hiệu gian lận khác với kho trạng thái kiểm soát xác thực.
+The fraud signal store differs from the authentication-control state store.
 
-Ví dụ, hệ thống có thể cần quản lý riêng:
+For example, the system may need to manage separately:
 
-- Trạng thái token khôi phục đã được tiêu thụ.
-- Bộ đếm giới hạn thử của một thử thách.
-- Trạng thái thu hồi phiên hoặc refresh token.
-- Credential đã bị gỡ hoặc thay thế.
-- Phiên bản bảo mật hiện tại của tài khoản.
+- Consumed state of a recovery token.
+- Attempt-limit counters for a challenge.
+- Revocation state of a session or refresh token.
+- Removed or replaced credentials.
+- Current security version of an account.
 
-Những đối tượng đó có vòng đời theo cơ chế bảo vệ tương ứng. Xóa một bản ghi phân tích đến hạn không được tự làm token đã dùng có hiệu lực trở lại hoặc đặt bộ đếm chống thử mã về trạng thái mới.
+Those objects follow lifecycles dictated by their respective security mechanisms. Deleting an expired analytics record must never re-enable a consumed token or reset anti-brute-force counters to a fresh state.
 
-Ngược lại, không nên giữ toàn bộ log chống gian lận chỉ vì cần một trạng thái thu hồi nhỏ. Thiết kế kho kiểm soát tối thiểu với mục đích, thời hạn và quyền riêng.
+Conversely, do not keep all anti-fraud logs solely because a small revocation state is needed. Design minimal control stores with their own purpose, duration, and permissions.
 
-Cần xác thực và phân quyền các yêu cầu xóa có tác động tới tài khoản. Người ngoài không được gửi một request khôi phục để làm hệ thống xóa bằng chứng chống lạm dụng của nạn nhân.
+Authenticate and authorize deletion requests that affect accounts. Outsiders must not be able to send a recovery request that causes the system to delete anti-abuse evidence for a victim.
 
-## 12. Ví dụ vòng đời của một tín hiệu trong hồ sơ khôi phục
+## 12. Example lifecycle of a signal in a recovery case
 
-Lan yêu cầu thay TOTP sau khi mất điện thoại. Hệ thống quan sát một nguồn mạng mới, nhiều lần nhập mã sai và tạo đánh giá rủi ro cho hồ sơ.
+Lan requests to replace TOTP after losing her phone. The system observes a new network source, multiple incorrect code entries, and creates a risk assessment for the case.
 
-Một vòng đời giả định:
+A hypothetical lifecycle:
 
-| Thời điểm hoặc sự kiện | Hành động |
+| Time or event | Action |
 | --- | --- |
-| Khi quan sát | Ghi dữ liệu tối thiểu, nguồn thời gian, phiên bản chính sách và các mốc hết hạn |
-| Khi ra quyết định đầu | Chỉ dùng tín hiệu còn hiệu lực cùng bằng chứng xác minh phù hợp |
-| Khi Lan quay lại sau thời gian chờ | Kiểm tra độ mới; tạo đánh giá mới nếu kết quả trước không còn dùng được |
-| Đến hạn dữ liệu mạng thô | Xóa theo lịch nếu không thuộc ngoại lệ giữ đã được duyệt |
-| Đến hạn tín hiệu chuẩn hóa | Xóa khỏi kho và xử lý các bản dẫn xuất thuộc phạm vi |
-| Trong thời hạn giữ quyết định | Chỉ người có quyền xem dấu vết tối thiểu để giải thích lịch sử |
-| Khi backup hết vòng đời | Hoàn tất phần nghĩa vụ liên quan tới các bản sao đó |
-| Khi quyết định lịch sử đến hạn | Xóa hoặc xử lý theo lịch riêng đã xác định |
+| At observation | Record minimal data, time source, policy version, and expiration timestamps |
+| At initial decision | Use only still-valid signals alongside appropriate verification evidence |
+| When Lan returns after a wait | Check freshness; generate a new assessment if the prior result is no longer usable |
+| When raw network data expires | Delete on schedule unless under an approved hold exception |
+| When normalized signal expires | Delete from store and handle in-scope derived records |
+| During decision-trail retention | Only authorized personnel view minimal trail to explain history |
+| When backups reach end of life | Fulfill the obligation portion tied to those copies |
+| When decision history expires | Delete or handle under its separately defined schedule |
 
-Nếu một đích tìm kiếm đang lỗi lúc xóa, hệ thống ghi công việc còn chờ và thử lại. Nó vẫn không dùng tín hiệu đã hết hiệu lực để quyết định yêu cầu mới của Lan.
+If a search index fails during deletion, the system records the pending job and retries. It still never uses expired signals to decide Lan's new requests.
 
-Nếu phát hiện một sự cố cần giữ bằng chứng, chỉ phần dữ liệu thuộc phạm vi ngoại lệ được chuyển sang chế độ hạn chế. Quyết định giữ được ghi nhận; việc giữ không tạo thêm quyền thay MFA cho bất kỳ ai.
+If an incident requiring an evidence hold is detected, only the data in exception scope moves to restricted mode. The hold decision is recorded; holding data grants no one extra permission to replace MFA.
 
-Nếu phục hồi từ một backup cũ, quy trình phải loại bỏ dữ liệu đã hết hạn hoặc thuộc yêu cầu xóa trước khi kho được dùng trở lại. Nó không bắt đầu lại thời hạn 14 ngày chỉ vì dữ liệu vừa được restore.
+If restoring from an old backup, the process must strip expired or deletion-requested data before bringing the store back online. It does not restart the 14-day clock simply because data was just restored.
 
-## 13. Quan sát việc thực thi chính sách
+## 13. Observing policy enforcement
 
-Một lịch lưu giữ chỉ có ý nghĩa khi hệ thống thực hiện được và phát hiện được sai lệch.
+A retention schedule is only meaningful if the system can execute it and detect drift.
 
-Các chỉ số có thể gồm:
+Metrics can include:
 
-- Số bản ghi đã đến hạn nhưng chưa xóa, theo từng đích.
-- Tuổi của công việc xóa cũ nhất và độ trễ xóa so với hạn.
-- Tỷ lệ công việc thất bại, thử lại hoặc không được xác nhận.
-- Số lần đường đọc chặn tín hiệu hết hiệu lực.
-- Số ngoại lệ giữ bằng chứng đã quá ngày rà soát.
-- Số tập dữ liệu chưa có chủ sở hữu hoặc lịch lưu.
-- Số bản sao khôi phục chưa được áp lại chính sách xóa.
-- Khối lượng dữ liệu nhạy cảm theo lớp lưu giữ và mục đích.
+- Count of due but undeleted records per target.
+- Age of the oldest deletion job and deletion lag past deadline.
+- Rate of failed, retried, or unconfirmed jobs.
+- Count of read-path rejections of expired signals.
+- Count of evidence holds past their review date.
+- Count of datasets without an owner or retention schedule.
+- Count of restored copies without deletion policies reapplied.
+- Volume of sensitive data by retention tier and purpose.
 
-Bản ghi công việc xóa chỉ cần đủ để theo dõi phạm vi, chính sách, thời điểm và kết quả. Nếu log xóa chứa lại toàn bộ payload đã xóa, chính tác vụ xóa tạo ra một bản sao mới ngoài ý muốn.
+Deletion job logs need only enough detail to track scope, policy, timing, and outcome. If deletion logs reproduce the entire deleted payload, the deletion job itself creates an unintended new copy.
 
-Receipt, tombstone và định danh chống phục hồi cũng có thể còn khả năng liên kết. Chúng cần mục đích, quyền truy cập và lịch lưu riêng; không được mặc nhiên tồn tại vĩnh viễn.
+Receipts, tombstones, and restore-suppression identifiers may also remain linkable. They need their own purpose, access controls, and retention schedule; they must not exist indefinitely by default.
 
-NIST SP 800-92 xem quản lý log là việc tổ chức cả hạ tầng lẫn quy trình vận hành trong doanh nghiệp. Với hệ thống khôi phục, điều đó gợi ý cần phối hợp chủ sở hữu detector, dịch vụ xác thực, kho dữ liệu và bộ phận xử lý sự cố để thực hiện vòng đời đã chọn. [NIST SP 800-92: Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final).
+NIST SP 800-92 treats log management as organizing both infrastructure and operational processes across an enterprise. For recovery systems, this suggests coordinating detector owners, authentication services, data stores, and incident response teams to enforce the chosen lifecycle. [NIST SP 800-92: Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final).
 
-## 14. Những nguyên tắc cần giữ
+## 14. Principles to uphold
 
-1. Tín hiệu còn lưu không đồng nghĩa còn hiệu lực.
-2. Mỗi nhóm dữ liệu cần mục đích, chủ sở hữu và lịch riêng.
-3. Không lưu bí mật xác thực trong kho tín hiệu thông thường.
-4. Retry, replay, chuyển kho và restore không tự khởi động lại thời hạn.
-5. Đường đọc phải chặn dữ liệu hết hiệu lực ngay cả khi xóa vật lý đang chờ.
-6. Việc xóa phải theo dõi các bản sao và dữ liệu dẫn xuất thuộc phạm vi.
-7. Ngoại lệ giữ bằng chứng có phạm vi, quyền riêng và lịch rà soát.
-8. Dữ liệu thiếu hoặc hết hạn không phải bằng chứng người dùng hợp lệ.
-9. Xóa lịch sử phân tích không được làm suy yếu trạng thái kiểm soát xác thực.
-10. Báo cáo hoàn tất phải phản ánh những đích thực sự đã xử lý và những phần còn chờ.
+1. A stored signal does not equal a still-valid signal.
+2. Each data category needs its own purpose, owner, and schedule.
+3. Never store authentication secrets in general signal stores.
+4. Retries, replays, store migrations, and restores do not restart expiration clocks.
+5. Read paths must block expired data even while physical deletion is pending.
+6. Deletion must track in-scope copies and derived data.
+7. Evidence holds have scope, separate permissions, and review schedules.
+8. Missing or expired data is not evidence of a legitimate user.
+9. Deleting analytics history must not weaken authentication-control state.
+10. Completion reports must reflect targets actually processed and portions still pending.
 
-Một cơ chế retention tốt giúp giữ đủ bối cảnh cho phát hiện và điều tra, đồng thời ngăn dữ liệu cũ tồn tại hoặc tiếp tục tác động tới quyền khôi phục ngoài mục đích đã xác định.
+A sound retention mechanism preserves enough context for detection and investigation while preventing stale data from lingering or continuing to influence recovery privileges beyond its defined purpose.

@@ -1,70 +1,70 @@
-# Chặn mật khẩu khỏi log: thiết kế logging và telemetry an toàn cho xác thực
+# Keeping Passwords Out of Logs: Designing Secure Logging and Telemetry for Authentication
 
-## 1. Vì sao một dòng log có thể vô hiệu hóa password hashing?
+## 1. Why Can a Single Log Line Nullify Password Hashing?
 
-Một hệ thống có thể lưu mật khẩu rất đúng: dùng **Argon2id** với salt ngẫu nhiên, work factor được benchmark, database có phân quyền chặt và xác minh qua TLS. Nhưng nếu middleware ghi nguyên request body:
+A system may store passwords properly: using **Argon2id** with a random salt, a benchmarked work factor, a tightly permissioned database, and verification over TLS. Yet if middleware logs the raw request body:
 
 ```text
 POST /login  {"email":"user@example.invalid","password":"DEMO-CANARY-NOT-REAL"}
 ```
 
-thì **mật khẩu dạng rõ đã xuất hiện ngoài vòng bảo vệ của password KDF**. Kho log thường được sao chép tới hệ thống tìm kiếm, cảnh báo, APM, bộ nhớ đệm, bản sao lưu hoặc bên cung cấp dịch vụ quan sát. Người có quyền đọc log có thể không hề có quyền truy cập database credential, nhưng vẫn thấy bí mật mà database cố gắng bảo vệ.
+then **the plaintext password has appeared outside the protection of the password KDF**. Log stores are frequently replicated to search systems, alerting pipelines, APMs, buffers, backups, or observability vendors. Someone with permission to read logs may have no access to the credential database at all, yet still see the secret the database was trying to protect.
 
-**Chặn mật khẩu khỏi log** là thiết kế để mật khẩu và những secret xác thực **không được đưa vào sự kiện logging, tracing, metrics, crash reports hoặc hệ thống thu thập telemetry ngay từ đầu**. Nếu một bản sao bí mật đã vào log, xóa plaintext khỏi RAM sau khi verify **không thu hồi được** bản sao ấy.
+**Keeping passwords out of logs** is designing systems so that passwords and authentication secrets **are never placed into logging events, tracing, metrics, crash reports, or telemetry collection pipelines in the first place**. Once a copy of a secret enters a log, zeroing the plaintext from RAM after verification **cannot recall** that copy.
 
-Bài **“Chặn mật khẩu khỏi log”** nằm trong chương **Log và telemetry** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module giúp lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; sử dụng salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ đăng nhập. Trong hệ thống ấy, logging phải cho phép quan sát lỗi KDF, brute force, MFA và migration **mà không biến hệ thống giám sát thành kho bí mật xác thực**.
+The lesson **"Keeping Passwords Out of Logs"** belongs to the **Logging and Telemetry** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. This module covers storing and verifying passwords safely against offline guessing; distinguishing password hashing from general-purpose encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning cost factors, upgrading hashes, and securing login flows. Within such a system, logging must provide visibility into KDF errors, brute force, MFA, and migration **without turning the monitoring platform into a store of authentication secrets**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **secret**, password hash record, metadata vận hành và dữ liệu định danh.
-- Xác định các điểm có thể làm lộ mật khẩu trong browser, gateway, WAF, framework, ORM, trace, APM, job queue và CI.
-- Áp dụng **không thu thập từ nguồn**, **allowlist sự kiện** và **redaction phòng thủ bổ sung** thay vì chỉ lọc từ khóa.
-- Thiết kế log có cấu trúc và metric/tracing để điều tra xác thực mà không thu plaintext password, token, pepper hoặc OTP.
-- Viết ví dụ Python logger theo schema cố định, không truyền DTO/request/exception tùy ý.
-- Kiểm thử luồng thành công, sai mật khẩu, timeout, KDF lỗi, đổi mật khẩu, reset và MFA bằng **canary giả**.
-- Xây dựng kế hoạch kiểm soát quyền, retention, phát hiện rò rỉ và ứng phó khi log đã chứa bí mật.
+- Distinguish between **secrets**, password hash records, operational metadata, and identifying data.
+- Identify places where passwords can leak across browsers, gateways, WAFs, frameworks, ORMs, traces, APMs, job queues, and CI.
+- Apply **non-collection at the source**, **event allowlisting**, and **supplementary defensive redaction** instead of relying solely on keyword filtering.
+- Design structured logs and metrics/tracing to investigate authentication without capturing plaintext passwords, tokens, peppers, or OTPs.
+- Write a Python logger example using a fixed schema without passing arbitrary DTOs, requests, or exceptions.
+- Test success, wrong-password, timeout, KDF error, password change, reset, and MFA flows using **synthetic canaries**.
+- Build a plan for access control, retention, leak detection, and incident response when logs already contain secrets.
 
-## 2. Trước tiên, xác định dữ liệu nào không được log
+## 2. First, Identify What Data Must Never Be Logged
 
-Trong một request xác thực có nhiều loại dữ liệu. Không nên dùng quy tắc “chỉ không log trường có tên `password`”, vì tên trường có thể thay đổi theo API, ngôn ngữ hay phiên bản.
+An authentication request involves many types of data. You should not rely on a rule like "just don't log fields named `password`," because field names vary across APIs, languages, and versions.
 
-| Dữ liệu | Ví dụ | Chính sách logging | Lý do |
+| Data | Examples | Logging Policy | Rationale |
 | --- | --- | --- | --- |
-| **Mật khẩu dạng rõ** | `password`, `current_password`, `new_password` | **Không log** ở bất kỳ tầng nào. | Có thể trực tiếp chiếm tài khoản hoặc tái sử dụng ở nơi khác. |
-| **Mật khẩu xác nhận** | `confirm_password` | **Không log**. | Là một bản sao của bí mật mới, không phải metadata vô hại. |
-| **Token xác thực** | Cookie session, access/refresh token, bearer token, API key. | **Không log toàn bộ giá trị**. | Có thể cho phép chiếm phiên mà không cần password. |
-| **MFA/recovery secret** | TOTP seed, OTP, mã dự phòng, reset token, challenge secret. | **Không log**. | Có thể vượt MFA hoặc tiếp quản tài khoản. |
-| **Pepper/khóa** | HMAC key, KMS plaintext key, private key. | **Không log**. | Là bí mật dùng chung, có phạm vi ảnh hưởng lớn. |
-| **Password hash record** | PHC Argon2id, bcrypt MCF, PBKDF2/scrypt record. | **Không log nguyên record**. | Là dữ liệu verifier nhạy cảm, có thể phục vụ dò đoán ngoại tuyến. |
-| **Salt riêng của record** | Random bytes/hex/base64 trong PHC. | Không cần che như password, nhưng **không log đầy đủ record/salt gắn người dùng** nếu không cần. | Salt không bí mật; vẫn có rủi ro liên kết dữ liệu và làm lộ credential record. |
-| **Tên thuật toán/profile** | `argon2id-v19-m65536-t3-p1`, `bcrypt-legacy`. | Có thể log **mã profile từ allowlist** ở hệ thống nội bộ. | Hỗ trợ phân tích cost và migration mà không chứa digest. |
-| **Kết quả xác minh** | `matched`, `rejected`, `verifier_error`. | Có thể log theo mã chuẩn hóa và quyền truy cập phù hợp. | Quan sát bảo mật; không để lộ trạng thái tài khoản ở API công khai. |
-| **Thời gian KDF** | `duration_ms=87` (giá trị minh họa). | Có thể log/metric dưới giới hạn cardinality. | Giám sát hiệu năng; không cần password. |
-| **Account ID, IP, user-agent** | Dữ liệu định danh/ngữ cảnh. | **Dữ liệu nhạy cảm theo quyền riêng tư**; chỉ thu theo mục đích cụ thể. | Có thể liên kết hành vi và nhận diện người dùng. |
-| **Request/trace ID ngẫu nhiên** | ID do server sinh, không chứa bí mật. | Thường phù hợp cho correlation có thời hạn. | Giúp ghép sự kiện mà không truyền password. |
+| **Plaintext password** | `password`, `current_password`, `new_password` | **Do not log** at any layer. | Can directly compromise the account or be reused elsewhere. |
+| **Password confirmation** | `confirm_password` | **Do not log**. | It is a copy of the new secret, not harmless metadata. |
+| **Authentication tokens** | Session cookies, access/refresh tokens, bearer tokens, API keys. | **Do not log full values**. | May allow session hijacking without knowing the password. |
+| **MFA/recovery secrets** | TOTP seeds, OTPs, backup codes, reset tokens, challenge secrets. | **Do not log**. | Can bypass MFA or take over the account. |
+| **Pepper/keys** | HMAC keys, KMS plaintext keys, private keys. | **Do not log**. | Shared secrets with a large blast radius. |
+| **Password hash record** | Argon2id PHC, bcrypt MCF, PBKDF2/scrypt records. | **Do not log the full record**. | Sensitive verifier material that can be used for offline guessing. |
+| **Per-record salt** | Random bytes/hex/base64 inside PHC. | Does not need masking like a password, but **do not log full user-linked records/salts** unnecessarily. | Salt is not secret; still poses data-linking and credential-record exposure risks. |
+| **Algorithm/profile name** | `argon2id-v19-m65536-t3-p1`, `bcrypt-legacy`. | Can log an **allowlisted profile ID** in internal systems. | Supports cost and migration analysis without containing the digest. |
+| **Verification outcome** | `matched`, `rejected`, `verifier_error`. | Can log using standardized codes and appropriate access controls. | Security observability; do not expose account state in public APIs. |
+| **KDF duration** | `duration_ms=87` (illustrative value). | Can log/emit as metrics under cardinality limits. | Performance monitoring; does not require the password. |
+| **Account ID, IP, user-agent** | Identifying/contextual data. | **Privacy-sensitive data**; collect only for a specific purpose. | Can correlate behavior and identify users. |
+| **Random request/trace ID** | Server-generated ID containing no secrets. | Generally appropriate for time-bounded correlation. | Links events without transmitting passwords. |
 
-**Salt không phải pepper.** Salt được lưu cùng hash để verifier tái lập KDF; pepper là khóa bí mật ngoài database trong các thiết kế có dùng. Tuy vậy, việc salt không bí mật **không** có nghĩa có thể log toàn bộ PHC string hoặc row chứa thông tin người dùng.
+**Salt is not pepper.** A salt is stored alongside the hash so the verifier can recompute the KDF; a pepper is a secret key stored outside the database in designs that use one. Even so, the fact that salt is not secret **does not** mean you can log the entire PHC string or database row containing user information.
 
-### Không biến mật khẩu thành một “giá trị log an toàn” bằng SHA-256
+### Do Not Turn a Password into a "Safe Log Value" with SHA-256
 
 ```text
-SAI:
+WRONG:
   log("pw_sha256", SHA256(password))
   log("password_prefix", password[:3])
   log("masked", password[:2] + "****" + password[-2:])
 ```
 
-Hash nhanh của password do người dùng chọn vẫn có thể là **verifier phụ để tấn công offline**. Một phần tiền tố/hậu tố có thể giảm không gian đoán; với mật khẩu ngắn, thậm chí vài ký tự là thông tin lớn. Dùng HMAC(password, key) chỉ để “được phép log” cũng tạo một kho nhận diện mật khẩu, phụ thuộc bảo vệ khóa và không phù hợp nguyên tắc tối thiểu hóa. **Không cần log bất kỳ hàm biến đổi nào của password để quan sát một lần verify.**
+A fast hash of a user-chosen password can still serve as a **secondary verifier for offline attacks**. Partial prefixes/suffixes shrink the guessing space; for short passwords, even a few characters reveal substantial information. Using `HMAC(password, key)` merely to "make it safe to log" also creates a password-recognition store, depends on key protection, and violates data minimization. **You do not need to log any transformation of a password to observe a verification attempt.**
 
-## 3. Bề mặt rò rỉ: không chỉ có dòng logger trong code
+## 3. The Leak Surface: More Than Just Logger Calls in Code
 
-Một request có thể đi qua nhiều lớp trước khi vào Argon2id/PBKDF2:
+A request can pass through many layers before reaching Argon2id/PBKDF2:
 
 ```mermaid
 flowchart TD
-    A["Browser/Mobile: form và state"] --> B["CDN/WAF/API gateway"]
+    A["Browser/Mobile: form and state"] --> B["CDN/WAF/API gateway"]
     B --> C["Load balancer / reverse proxy"]
     C --> D["Framework body parser, middleware"]
     D --> E["Login service: verifier/KDF, MFA"]
@@ -77,65 +77,65 @@ flowchart TD
     G --> I["Collector / queue / search / SIEM / backup"]
 ```
 
-Mỗi điểm chấm trên sơ đồ là một nơi **cần kiểm soát việc thu thập**, không phải kết luận thành phần đó luôn ghi password. Trong thực tế, các nguồn log có cấu hình khác nhau và đôi khi chịu quản lý bởi các nhóm độc lập.
+Each dotted line in the diagram is a place where **collection must be controlled**, not a claim that the component always records passwords. In practice, log sources have different configurations and are sometimes managed by independent teams.
 
-### Bản đồ nguồn rò rỉ
+### Leak Source Map
 
-| Tầng | Ví dụ hành vi nguy hiểm | Kiểm tra cần thực hiện |
+| Layer | Examples of Risky Behavior | Required Checks |
 | --- | --- | --- |
-| **Web/mobile UI** | Analytics thu form value, session replay ghi thao tác gõ, crash reporter chụp state. | Disable/mask field nhạy cảm **trước capture**, kiểm soát SDK và script bên thứ ba. |
-| **URL/routing** | Mật khẩu/reset token nằm trong query/path, bị đưa vào history, referrer, proxy access log. | Không đặt password trong URL; thiết kế recovery token và chính sách không ghi URL chứa token. |
-| **Edge/WAF/CDN** | Debug request sampling hoặc WAF event chứa body/Authorization header. | Kiểm tra policy body sampling, header capture, tài khoản người dùng có quyền xem sự kiện. |
-| **Reverse proxy** | Access log tùy chỉnh ghi `request_body`, query string hoặc header. | Chỉ log method, route đã chuẩn hóa, status, duration và request ID. |
-| **Framework/middleware** | `logger.debug(request.json)`, auto-log DTO, validation error chứa input. | Chặn ghi body và dữ liệu field nhạy cảm từ điểm chung. |
-| **Application/KDF** | Log password khi Argon2id mismatch hoặc log cả hash record lúc nâng cost. | Event schema allowlist; không in plaintext hoặc PHC/MCF. |
-| **ORM/DB driver** | SQL bind parameters bị log trong debug mode, row credential được dump. | Tắt parameter logging với auth/credential và bảo vệ SQL diagnostics. |
-| **APM/distributed tracing** | Span attributes chứa request body, headers, exception locals, ORM values. | Allowlist span attributes, cấu hình collector/agent và sampling phù hợp. |
-| **Exception/crash** | `repr(request)`, stack locals, heap/core dump ghi ra artifact. | Sanitized errors, vô hiệu/hạn chế dump theo threat model, phân quyền retention. |
-| **Queue/retry/dead-letter** | Job payload password rõ được ghi lại khi xử lý thất bại. | Không đưa password vào queue; thiết kế workflow không giữ plaintext lâu. |
-| **CI/deploy/support** | Test secret thật in console, shell tracing hoặc ticket có ảnh body. | Test với secret giả, che stdout/stderr, review quyền xem artifact. |
+| **Web/mobile UI** | Analytics capturing form values, session replay recording keystrokes, crash reporters capturing state. | Disable/mask sensitive fields **before capture**; audit third-party SDKs and scripts. |
+| **URL/routing** | Passwords/reset tokens in query/path ending up in history, referrer, or proxy access logs. | Never put passwords in URLs; design recovery tokens and policies to exclude token-bearing URLs from logs. |
+| **Edge/WAF/CDN** | Debug request sampling or WAF events containing request body or `Authorization` header. | Audit body sampling policies, header capture, and who can view security events. |
+| **Reverse proxy** | Custom access logs recording `request_body`, query strings, or headers. | Log only method, normalized route, status, duration, and request ID. |
+| **Framework/middleware** | `logger.debug(request.json)`, auto-logging DTOs, validation errors echoing input. | Block body and sensitive-field logging at a central layer. |
+| **Application/KDF** | Logging passwords on Argon2id mismatch or logging the entire hash record during cost upgrades. | Enforce event schema allowlists; never print plaintext or PHC/MCF strings. |
+| **ORM/DB driver** | SQL bind parameters logged in debug mode, credential rows dumped. | Disable parameter logging for auth/credentials and protect SQL diagnostics. |
+| **APM/distributed tracing** | Span attributes containing request bodies, headers, exception locals, or ORM values. | Allowlist span attributes; configure collectors/agents and sampling appropriately. |
+| **Exception/crash** | `repr(request)`, stack locals, or heap/core dumps written to artifacts. | Sanitize errors, disable/restrict dumps per threat model, and enforce access control and retention. |
+| **Queue/retry/dead-letter** | Job payloads with plaintext passwords recorded when processing fails. | Never put passwords into queues; design workflows that do not retain plaintext long-term. |
+| **CI/deploy/support** | Tests printing real secrets to console, shell tracing, or support tickets with body screenshots. | Test with synthetic secrets, mask stdout/stderr, and review artifact access permissions. |
 
-**Log an toàn ở ứng dụng không bảo đảm toàn bộ hệ thống an toàn.** Ví dụ, service có thể chỉ log `auth_error`, nhưng gateway đã gửi bản chụp body sang hệ thống quan sát bên ngoài. Mọi điểm kết thúc TLS và mọi nơi xử lý request payload đều nằm trong phạm vi đánh giá.
+**Safe logging inside the application does not guarantee the entire system is safe.** For example, the service might log only `auth_error`, while the gateway has already sent a captured copy of the body to an external observability platform. Every TLS termination point and every place that processes request payloads is in scope for evaluation.
 
-## 4. Thứ tự phòng thủ: chặn ngay từ nguồn rồi mới lọc dự phòng
+## 4. Defense Order: Block at the Source First, Filter as Backup
 
-Thực hành an toàn hơn một bộ regex “thay password bằng ***” gồm bốn lớp:
+A safer practice than a regex replacing `password` with `***` consists of four layers:
 
-1. **Không thu thập:** không đưa form values, request bodies, raw headers, password hash records hoặc exception locals vào logger/tracer ngay từ đầu.
-2. **Allowlist trường sự kiện:** chỉ xây event từ các trường được phê duyệt, với kiểu/giá trị được kiểm tra, thay vì chuyển một object tùy ý vào sink.
-3. **Lọc dự phòng ở collector/sink:** xử lý dữ liệu nhạy cảm vô tình vượt lớp đầu, có test và metric để cảnh báo; không coi đây là tuyến bảo vệ chính.
-4. **Giới hạn hậu quả:** mã hóa, phân quyền, retention tối thiểu, kiểm toán truy cập, xóa dữ liệu theo quy trình, bảo vệ bản sao và nhà cung cấp.
+1. **Non-collection:** never pass form values, request bodies, raw headers, password hash records, or exception locals into the logger or tracer in the first place.
+2. **Event field allowlisting:** construct events strictly from approved fields with validated types and values, rather than passing an arbitrary object to a sink.
+3. **Fallback filtering at collector/sink:** catch sensitive data that accidentally slips past the first layer, backed by tests and alerting metrics; do not treat this as the primary defense.
+4. **Blast-radius limitation:** encryption, access control, minimal retention, access auditing, controlled data deletion, and protection of replicas and vendors.
 
 ```text
-Password nằm trong request body
+Password arrives in request body
       |
-      +--> Handler CHỈ dùng cho verify hoặc tạo KDF
+      +--> Handler uses it ONLY for verification or KDF generation
       |       |
-      |       +--> event builder chọn các trường KHÔNG chứa secret
+      |       +--> event builder selects ONLY secret-free fields
       |               |
       |               +--> audit logger / metrics / traces
       |
-      +--> KHÔNG đi vào request-body logger / APM capture / raw queue
+      +--> NEVER enters request-body logger / APM capture / raw queue
 ```
 
-### Vì sao redaction bằng blacklist thường thất bại?
+### Why Does Blacklist Redaction Frequently Fail?
 
-Một bộ lọc chỉ tìm `password` có thể bỏ sót `pwd`, `currentPassword`, `credentials.secret`, `passwordConfirmation`, `variables.input.passphrase`, key dạng URL-encoded, multipart, chuỗi trong exception hoặc giá trị đã bị chuyển sang base64. Trường nhạy cảm cũng có thể nằm trong:
+A filter looking only for `password` can miss `pwd`, `currentPassword`, `credentials.secret`, `passwordConfirmation`, `variables.input.passphrase`, URL-encoded keys, multipart payloads, strings embedded in exceptions, or base64-encoded values. Sensitive fields can also appear inside:
 
-- Nested JSON và arrays.
-- GraphQL variables, RPC/protobuf hoặc một object tùy ý.
-- Header `Authorization`, `Cookie`, `Set-Cookie`.
-- Query parameters và redirect URL chứa recovery token.
-- Exception message hoặc chuỗi định dạng do thư viện sinh.
-- Payload của third-party SDK không chịu cùng serializer.
+- Nested JSON and arrays.
+- GraphQL variables, RPC/protobuf messages, or arbitrary objects.
+- `Authorization`, `Cookie`, and `Set-Cookie` headers.
+- Query parameters and redirect URLs containing recovery tokens.
+- Exception messages or formatted strings generated by libraries.
+- Third-party SDK payloads that do not go through the same serializer.
 
-**Không thể chứng minh blacklist đầy đủ** nếu bất kỳ đối tượng nào cũng được phép đi vào logger. Vì vậy **allowlist trường được xác định trước** và **không capture dữ liệu nguồn** là điểm xuất phát; redaction chỉ là lớp hỗ trợ.
+**You cannot prove a blacklist is complete** if arbitrary objects are allowed into the logger. Therefore, **predefined field allowlisting** and **not capturing source payloads** are the starting point; redaction is only a supporting layer.
 
-## 5. Thiết kế event xác thực có cấu trúc, an toàn để quan sát
+## 5. Designing Structured Authentication Events That Are Safe to Observe
 
-Một event đăng nhập cần trả lời được: *thao tác gì, diễn ra lúc nào, ở phiên bản nào, kết quả thuộc nhóm gì, mất bao lâu, có chạm giới hạn hay lỗi hạ tầng không?* Nó **không cần** password hay toàn bộ credential row.
+A login event needs to answer: *what operation happened, when, on which version, which outcome category it fell into, how long it took, and whether it hit a rate limit or infrastructure error?* It **does not need** the password or the full credential row.
 
-### Event schema minh họa
+### Illustrative Event Schema
 
 ```json
 {
@@ -149,35 +149,35 @@ Một event đăng nhập cần trả lời được: *thao tác gì, diễn ra 
 }
 ```
 
-Đây là **sự kiện giả lập**, với `duration_ms` minh họa, không phải số đo benchmark. Nó không có password, email, OTP, hash record, salt hay IP. `reason` nên là **mã nội bộ từ tập giá trị cố định**; không đưa reason chi tiết trực tiếp cho người dùng nếu có thể gây account enumeration.
+This is a **synthetic event**, with an illustrative `duration_ms`, not a benchmark measurement. It contains no password, email, OTP, hash record, salt, or IP. `reason` should be an **internal code from a fixed set of values**; do not expose detailed reasons directly to users if doing so could enable account enumeration.
 
-| Field | Kiểu/ràng buộc | Lợi ích | Cảnh báo |
+| Field | Type/Constraint | Benefit | Warning |
 | --- | --- | --- | --- |
-| `event` | Enum từ service. | Nhận diện login, change, reset, MFA. | Không lấy tên event từ request. |
-| `outcome` | `matched/rejected/error/throttled`. | Phân loại kết quả. | Không đồng nhất `error` với password sai. |
-| `reason` | Enum được review. | Điều tra lỗi theo nhóm. | Không đưa exception string hoặc username vào reason. |
-| `request_id` | Opaque random ID của server. | Ghép sự kiện trên nhiều service. | Không dùng ID là password/token/session; không tin chuỗi client bất kỳ. |
-| `profile` | Mã KDF profile từ allowlist. | Theo dõi Argon2id/bcrypt/scrypt/PBKDF2 và migration. | Không dùng full PHC string hoặc tham số tùy ý chưa validate. |
-| `duration_ms` | Số đo giới hạn, không âm. | Theo dõi hiệu năng KDF. | Không đưa password vào label. |
-| `environment` | Enum `production/staging`. | Phân biệt deployment. | Không dump toàn bộ environment. |
+| `event` | Enum from the service. | Identifies login, change, reset, MFA. | Never take the event name from the request. |
+| `outcome` | `matched/rejected/error/throttled`. | Categorizes outcomes. | Do not conflate `error` with a wrong password. |
+| `reason` | Reviewed enum. | Investigates errors by category. | Never put exception strings or usernames into `reason`. |
+| `request_id` | Server-generated opaque random ID. | Correlates events across services. | Do not use the ID as a password/token/session; do not trust arbitrary client strings. |
+| `profile` | Allowlisted KDF profile ID. | Tracks Argon2id/bcrypt/scrypt/PBKDF2 and migrations. | Never use a full PHC string or unvalidated arbitrary parameters. |
+| `duration_ms` | Bounded, non-negative measurement. | Monitors KDF performance. | Never put passwords into labels. |
+| `environment` | Enum `production/staging`. | Distinguishes deployments. | Never dump the entire environment. |
 
-Một số hệ thống cần **security audit** theo account. Khi đó, cân nhắc tách **kho audit có phân quyền và retention chặt** khỏi metrics/log kỹ thuật. Một account reference định danh giả bằng HMAC có thể giảm lộ trực tiếp email, nhưng **vẫn có thể liên kết hoạt động** và không nên xem là ẩn danh hoàn toàn.
+Some systems require per-account **security auditing**. In those cases, consider separating a **strictly permissioned and retention-bounded audit store** from technical metrics and logs. A pseudonymized account reference derived via HMAC can reduce direct email exposure, but **it still allows activity correlation** and should not be treated as fully anonymous.
 
-### Phản hồi API khác log nội bộ
+### API Responses Differ from Internal Logs
 
 ```text
-Log nội bộ có kiểm soát:
+Controlled internal log:
     outcome=rejected reason=credential_mismatch
 
-Response gửi client:
-    "Thông tin đăng nhập không hợp lệ"
+Response sent to client:
+    "Invalid login credentials"
 ```
 
-Nếu account không tồn tại và password sai có thông báo hoặc thời gian phản hồi khác nhau đáng kể, có thể bị dò tồn tại tài khoản. Cần đánh giá anti-enumeration mà không tạo dummy KDF không giới hạn gây DoS.
+If a nonexistent account and a wrong password produce noticeably different messages or response times, attackers may probe for account existence. Anti-enumeration must be evaluated without creating unbounded dummy KDF work that causes DoS.
 
-## 6. Ví dụ Python: logger chỉ nhận trường đã cho phép
+## 6. Python Example: A Logger Accepting Only Allowed Fields
 
-Ví dụ sau dùng **standard library**, cố tình không nhận `request`, `password`, `credential` hay arbitrary `extra` object làm tham số logging. Nó ghi **một JSON event đã được giới hạn kiểu và giá trị**.
+The following example uses the **standard library** and intentionally does not accept `request`, `password`, `credential`, or arbitrary `extra` objects as logging parameters. It emits **a JSON event with constrained types and values**.
 
 ```python
 import json
@@ -251,8 +251,8 @@ def record_auth_event(
 
 
 def observe_password_stage(logger, verifier, candidate_password):
-    # verifier được giả định trả bool trong ví dụ, không phải API
-    # hoàn chỉnh của argon2-cffi (mismatch có thể raise exception).
+    # verifier is assumed to return bool in this example, not the full
+    # argon2-cffi API (where mismatch may raise an exception).
     request_id = new_request_id()
     started = time.monotonic()
     outcome = "error"
@@ -275,21 +275,21 @@ def observe_password_stage(logger, verifier, candidate_password):
         )
 ```
 
-### Hợp đồng bảo mật của ví dụ
+### Security Contract of the Example
 
-- Logger **chỉ** nhận các trường đã định nghĩa, không có tham số `password` hoặc `raw_request` được chuyển vào `record_auth_event`.
-- Mã `profile` và `reason` phải do service chọn từ tập giá trị tin cậy, không lấy nguyên giá trị lỗi do client hoặc database record không hợp lệ.
-- `request_id` do server sinh và được validate, không mặc định đưa trực tiếp giá trị từ một header client vào log.
-- Hàm ví dụ không log object exception hoặc chuỗi `str(exc)`; tuy nhiên, **middleware phía trên vẫn có thể ghi exception và request body** nếu không được cấu hình an toàn.
-- `observe_password_stage` là minh họa vòng đời logging; ứng dụng thực phải có rate limit trước KDF, tra cứu/validate hash record, chuyển lỗi verify thành loại chuẩn, bảo vệ MFA, session, dữ liệu người dùng và giới hạn secret trong bộ nhớ.
-- Kết quả `matched` ở **password stage không có nghĩa hoàn thành đăng nhập** nếu còn MFA.
-- Nếu bắt buộc **audit phải ghi thành công trước khi cho phép hành động đặc quyền**, cần một chính sách giao dịch/outbox riêng; code ví dụ không bảo đảm durability của log.
-- Không nên ghi mỗi attempt vào hệ thống analytics công khai. Tách kho log vận hành và security audit có phân quyền, retention khác nhau.
+- The logger **only** accepts defined fields; no `password` or `raw_request` parameter is passed into `record_auth_event`.
+- The `profile` and `reason` codes must be chosen by the service from a trusted set, not copied verbatim from client errors or invalid database records.
+- `request_id` is server-generated and validated, not blindly copied from a client header into the log.
+- The example function does not log exception objects or `str(exc)`; however, **upstream middleware can still log exceptions and request bodies** if not securely configured.
+- `observe_password_stage` illustrates the logging lifecycle; a real application must enforce rate limits before the KDF, look up and validate hash records, map verification errors to standardized categories, protect MFA, sessions, and user data, and limit secret lifetime in memory.
+- A `matched` result at the **password stage does not mean login is complete** if MFA is required.
+- If **audit logging must succeed before allowing privileged actions**, a separate transactional/outbox policy is needed; this example code does not guarantee log durability.
+- Do not write every attempt into public analytics systems. Separate operational logs from security audit logs with distinct access controls and retention policies.
 
-### Ví dụ nguy hiểm đặt cạnh mã an toàn
+### Dangerous Examples Side-by-Side with Safe Code
 
 ```python
-# KHÔNG LÀM:
+# DO NOT DO THIS:
 logger.info("login input=%s", request.json)
 logger.exception("verify failed for password=%r", candidate_password)
 logger.debug("credential_record=%s", stored_phc_hash)
@@ -297,240 +297,240 @@ logger.info("bad password sha256=%s", hashlib.sha256(
     candidate_password.encode("utf-8")
 ).hexdigest())
 
-# NÊN LÀM:
+# DO THIS INSTEAD:
 record_auth_event(
     logger,
     event="auth.password_verify",
     outcome="rejected",
     reason="credential_mismatch",
     profile="argon2id_current",
-    duration_ms=42,  # Chỉ là số minh họa.
+    duration_ms=42,  # Illustrative number only.
     request_id=new_request_id(),
 )
 ```
 
-Những dòng trong nhánh `KHÔNG LÀM` chỉ để nhận diện **anti-pattern**. Không triển khai, không chạy với dữ liệu thật và không sử dụng để “debug tạm” trong production.
+The lines under `DO NOT DO THIS` are solely for recognizing **anti-patterns**. Do not deploy them, do not run them with real data, and do not use them for "temporary debugging" in production.
 
-## 7. Đừng để exception path trở thành đường vòng rò rỉ
+## 7. Do Not Let Exception Paths Become a Leak Bypass
 
-Nhiều chương trình không log password ở nhánh thành công, nhưng lại làm lộ dữ liệu khi:
+Many programs avoid logging passwords on the success path, yet expose data when:
 
-- Hash record bị hỏng và thư viện ném exception.
-- KDF trả timeout hoặc hết RAM.
-- ORM mất kết nối và framework in `locals()`/SQL parameters.
-- JSON validation lỗi và exception chứa toàn bộ request body.
-- Có `logger.exception("handler failed: %s", request)` trong một middleware tổng.
-- Mã kiểm thử hoặc cờ debug bật ghi body/header khi gặp HTTP 500.
+- A hash record is corrupted and the library throws an exception.
+- The KDF times out or runs out of RAM.
+- The ORM loses connection and the framework prints `locals()`/SQL parameters.
+- JSON validation fails and the exception includes the entire request body.
+- Generic middleware contains `logger.exception("handler failed: %s", request)`.
+- Test code or a debug flag enables body/header logging on HTTP 500 responses.
 
-### Phân loại lỗi có cấu trúc
+### Structured Error Classification
 
-| Lỗi nội bộ | Mã event được phép | Nội dung không được gắn vào event |
+| Internal Error | Allowed Event Code | Content Never Attached to Event |
 | --- | --- | --- |
-| Password không khớp | `credential_mismatch` | Password, hash ứng viên, hash đã lưu. |
-| KDF record không nhận diện | `unsupported_record` | Raw PHC/MCF và mọi trường chứa digest. |
-| KDF thiếu CPU/RAM hoặc backend lỗi | `verifier_unavailable` | Dump request, stack locals chứa password. |
-| Rate limit chặn | `rate_limit` | Raw token, account credential, toàn IP ở metrics labels. |
-| MFA chưa hoàn thành | `mfa_incomplete` | OTP/seed/challenge secret. |
+| Password mismatch | `credential_mismatch` | Password, candidate hash, stored hash. |
+| Unrecognized KDF record | `unsupported_record` | Raw PHC/MCF string and any field containing the digest. |
+| KDF out of CPU/RAM or backend failure | `verifier_unavailable` | Request dump, stack locals containing the password. |
+| Blocked by rate limit | `rate_limit` | Raw token, account credentials, full IP in metric labels. |
+| MFA incomplete | `mfa_incomplete` | OTP/seed/challenge secret. |
 | Rehash CAS conflict | `rehash_conflict` | Old hash, new hash, plaintext, full DB row. |
 
-**Đừng bắt mọi exception rồi coi như password sai**: lỗi hạ tầng cần quan sát riêng để phát hiện outage, đồng thời không được cấp quyền khi verification thất bại. API công khai vẫn nên trả thông báo phù hợp không lộ cấu trúc nội bộ.
+**Do not catch every exception and treat it as a wrong password**: infrastructure errors need separate visibility to detect outages, while still denying access when verification fails. Public APIs should still return appropriate messages that do not leak internal structure.
 
-### Debug có cần “bật log toàn bộ” không?
+### Does Debugging Require "Turning On Full Logs"?
 
-Không. Khi điều tra một record không verify, sử dụng:
+No. When investigating a record that fails to verify, use:
 
-- Mã scheme/profile hợp lệ và trạng thái parser.
-- Thời gian/KDF resource consumption ở mức tổng hợp.
-- Số lần verify thất bại và code lỗi thư viện đã chuẩn hóa.
-- Request ID để liên kết trace.
-- Test vector giả mô phỏng cùng định dạng/cost.
+- Validated scheme/profile code and parser status.
+- Aggregate KDF execution time and resource consumption.
+- Verification failure counts and normalized library error codes.
+- Request ID for trace correlation.
+- Synthetic test vectors simulating the same format/cost.
 
-**Không lấy plaintext password, pepper hoặc hash thật từ production rồi chép vào ticket, chat hoặc log** chỉ để tái hiện lỗi. Nếu phải điều tra nội dung nhạy cảm trong trường hợp đặc biệt, cần quy trình truy cập/kiểm toán/giữ bí mật riêng, không phải một cờ bật debug đại trà.
+**Never take plaintext passwords, peppers, or real production hashes and copy them into tickets, chat, or logs** just to reproduce a bug. If inspecting sensitive material is genuinely unavoidable in an extraordinary case, a dedicated access, auditing, and secrecy procedure is required—not a blanket debug flag.
 
-## 8. Bảo vệ URL, header, cookie và HTTP body
+## 8. Protecting URLs, Headers, Cookies, and HTTP Bodies
 
-### URL và query string
+### URLs and Query Strings
 
-Mật khẩu **không nên đi trong URL**. URL có thể xuất hiện trong browser history, referrer, reverse proxy, WAF, telemetry, analytics và nhiều hệ thống trung gian. Với reset password dùng token trong link, phải thiết kế cách giảm nguy cơ token rò qua URL logs, referrer và third-party resources; **không đưa full URL có token vào sự kiện**.
+Passwords **should never travel in URLs**. URLs can appear in browser history, referrers, reverse proxies, WAFs, telemetry, analytics, and numerous intermediary systems. For password resets using a link token, design mechanisms to reduce the risk of token leakage through URL logs, referrers, and third-party resources; **never include full URLs with tokens in telemetry events**.
 
-Nếu hệ thống cần biết route để làm metric, dùng **route template** thay vì URL thô:
+If the system needs the route for metrics, use a **route template** instead of the raw URL:
 
 ```text
-Không nên:
+Avoid:
   request_url=/reset?token=<sensitive-token>
   request_url=/accounts/someone@example.invalid/password
 
-Nên:
+Prefer:
   http.route=/reset
   http.route=/accounts/{account_id}/password
 ```
 
-### Header
+### Headers
 
-Các header thường phải bị loại khỏi telemetry hoặc chỉ thu allowlist được phê duyệt: `Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization`, API key headers và các custom credential headers. Không ghi toàn bộ `request.headers` chỉ vì HTTP body đã được bảo vệ.
+Headers that should normally be excluded from telemetry or replaced by an approved allowlist include: `Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization`, API key headers, and custom credential headers. Do not log all of `request.headers` simply because the HTTP body is already protected.
 
-### Body
+### Bodies
 
-Các endpoint cần chặn capture theo nghĩa rộng:
+Endpoints where capture must be blocked broadly include:
 
 - `/login`, `/register`, `/change-password`, `/reset-password`.
-- MFA verify/enrollment, backup codes và recovery factor.
-- OAuth/token exchange, session refresh hoặc endpoint nhận client secrets.
-- Admin provisioning và account invitation có bí mật.
+- MFA verify/enrollment, backup codes, and recovery factors.
+- OAuth/token exchange, session refresh, or endpoints receiving client secrets.
+- Admin provisioning and account invitations carrying secrets.
 
-Không chỉ chặn `POST /login`; cùng endpoint có thể tồn tại ở API version, GraphQL mutation, RPC call, mobile SDK và chức năng hỗ trợ cũ. Nếu một endpoint trả mật khẩu tạm thời hoặc recovery code, **response body cũng là bí mật**.
+Do not block only `POST /login`; equivalent endpoints may exist across API versions, GraphQL mutations, RPC calls, mobile SDKs, and legacy support features. If an endpoint returns a temporary password or recovery code, **the response body is also a secret**.
 
-### Framework và proxy
+### Frameworks and Proxies
 
-Đường tiếp cận ổn định là **cấu hình schema hoặc route-level allowlist**, không phải một danh sách URL bị chặn thủ công dễ thiếu sót. Ở một số proxy, có thể log mã HTTP, thời gian xử lý, trace ID và route template mà không log body hay sensitive headers. WAF có thể cần **inspect request để phát hiện tấn công**, nhưng khả năng inspect **không đồng nghĩa** phải lưu bản sao payload vào log.
+A robust approach is **schema-based or route-level allowlist configuration**, rather than a manually maintained denylist of URLs that is easy to miss. On some proxies, you can log the HTTP status code, processing duration, trace ID, and route template without logging the body or sensitive headers. A WAF may need to **inspect requests to detect attacks**, but the ability to inspect **does not mean** it must persist copies of payloads in logs.
 
-## 9. OpenTelemetry, APM và distributed traces
+## 9. OpenTelemetry, APMs, and Distributed Traces
 
-**Trace** giúp nối các span từ edge → auth service → DB → KMS. Trong triển khai kém an toàn, trace có thể trở thành luồng di chuyển mật khẩu rõ giữa nhiều tổ chức.
+**Traces** connect spans from edge → auth service → DB → KMS. In an insecure implementation, tracing can become a pipeline transporting plaintext passwords across organizational boundaries.
 
-### Trường span được phép và không được phép
+### Allowed vs. Disallowed Span Attributes
 
-| Nguồn | Span attributes nên có | Tránh |
+| Source | Recommended Span Attributes | Avoid |
 | --- | --- | --- |
-| HTTP server span | HTTP method, **route template**, status, duration, request ID. | Full request/response body, raw full URL chứa token, auth headers. |
-| KDF span | Algorithm/profile allowlisted, duration, success/error class, resource budget. | Plaintext password, full PHC/MCF string, pepper, input bytes. |
-| DB span | Operation class, duration, DB error code đã chuẩn hóa. | SQL bind values, password hash row, raw query chứa secret. |
-| KMS span | Operation type, key version **định danh không bí mật** khi cần, latency. | Plaintext key material, full secrets response. |
+| HTTP server span | HTTP method, **route template**, status, duration, request ID. | Full request/response body, raw full URL with tokens, auth headers. |
+| KDF span | Allowlisted algorithm/profile, duration, success/error class, resource budget. | Plaintext password, full PHC/MCF string, pepper, input bytes. |
+| DB span | Operation class, duration, normalized DB error code. | SQL bind values, password hash row, raw query containing secrets. |
+| KMS span | Operation type, **non-secret key version identifier** when needed, latency. | Plaintext key material, full secrets response. |
 | MFA span | Factor type, outcome, latency, throttled/replay state. | OTP, seed, authenticator secret, recovery token. |
 
-### Sampling không phải biện pháp chống rò rỉ
+### Sampling Is Not Leak Prevention
 
-Nếu thu payload bí mật trước rồi **chỉ giữ 1% trace**, vẫn có thể lưu password của một tỷ lệ người dùng. Tail sampling ở collector thường diễn ra **sau khi dữ liệu đã được tạo**, nên secret có thể đã đi qua agent, bộ đệm hoặc mạng. Hãy loại dữ liệu nhạy cảm tại **instrumentation source**, rồi áp filtering tại collector như lớp dự phòng.
+If you capture secret payloads first and **keep only 1% of traces**, you can still end up storing passwords for a fraction of users. Tail sampling at the collector typically happens **after data has already been created**, meaning secrets may have already traversed agents, buffers, or networks. Strip sensitive data at the **instrumentation source**, then apply collector filtering as a backup layer.
 
-### Collector là một trust boundary
+### The Collector Is a Trust Boundary
 
-Khi dùng collector/agent và nhà cung cấp SaaS:
+When using collectors/agents and SaaS vendors:
 
-1. Xác định nơi dữ liệu được tạo, truyền, lưu, nhân bản và xóa.
-2. Chỉ cấp các trường đã cho phép; cấm raw bodies/headers.
-3. Bảo vệ đường truyền và quyền service-to-service.
-4. Kiểm tra processors/transform/redaction theo **cấu hình thật và thứ tự pipeline**.
-5. Đánh giá quyền của vendor, tài khoản SRE, alerting, search, export và backup.
-6. Kiểm thử lỗi exception và “debug capture” vì đây là lúc nhiều sản phẩm thu thêm dữ liệu.
+1. Map where data is created, transmitted, stored, replicated, and deleted.
+2. Provide only approved fields; prohibit raw bodies and headers.
+3. Protect transport channels and service-to-service permissions.
+4. Verify processors/transform/redaction against **actual configuration and pipeline order**.
+5. Review permissions for vendor personnel, SRE accounts, alerting, search, exports, and backups.
+6. Test exception paths and "debug capture," as that is where many products collect extra data.
 
-Một log có nhãn `masked=true` không chứng minh tất cả sink đều được che. Một lỗi ở ingestion, queue, dead-letter hoặc exporter có thể lưu bản **trước redaction**.
+A log tagged `masked=true` does not prove all sinks are masked. A failure in ingestion, queues, dead-letter storage, or exporters can persist a **pre-redaction copy**.
 
-## 10. Metrics để bảo vệ KDF và login mà không cần bí mật
+## 10. Metrics to Protect KDFs and Logins Without Secrets
 
-Metric thường là dữ liệu tổng hợp, nhưng có thể làm lộ account nếu gắn định danh người dùng vào label có cardinality lớn.
+Metrics are usually aggregated, yet they can still expose accounts if user identifiers are attached as high-cardinality labels.
 
-| Metric | Nhãn được cân nhắc | Không dùng làm nhãn |
+| Metric | Labels to Consider | Never Use as Labels |
 | --- | --- | --- |
-| `auth_password_verify_total` | `outcome`, `profile`, `region` từ allowlist. | Username, email, hash record, password. |
-| `auth_password_verify_duration_seconds` | `profile`, `outcome` theo nhóm rộng. | Password length chính xác gắn user, request ID làm label. |
+| `auth_password_verify_total` | `outcome`, `profile`, `region` from allowlist. | Username, email, hash record, password. |
+| `auth_password_verify_duration_seconds` | `profile`, `outcome` in broad buckets. | Exact user-linked password length, request ID as a label. |
 | `auth_rehash_total` | Old/new **profile ID**, CAS outcome. | Old/new PHC string, salt, account email. |
-| `auth_kdf_jobs_inflight` | Instance class, profile ID. | Candidate password hoặc full session ID. |
-| `auth_kdf_memory_bytes` | KDF class, deployment version. | Heap dump hoặc raw input bytes. |
-| `auth_login_throttled_total` | Limiter scope type, policy version. | Full Redis key chứa định danh, raw IP trong mọi time series. |
-| `auth_mfa_outcome_total` | Factor type, outcome nhóm rộng. | OTP, TOTP seed, challenge/recovery token. |
-| `auth_password_reset_total` | Outcome, approved channel. | Reset URL/token, email đầy đủ. |
+| `auth_kdf_jobs_inflight` | Instance class, profile ID. | Candidate password or full session ID. |
+| `auth_kdf_memory_bytes` | KDF class, deployment version. | Heap dump or raw input bytes. |
+| `auth_login_throttled_total` | Limiter scope type, policy version. | Full Redis key containing identifier, raw IP in every time series. |
+| `auth_mfa_outcome_total` | Factor type, broad outcome. | OTP, TOTP seed, challenge/recovery token. |
+| `auth_password_reset_total` | Outcome, approved channel. | Reset URL/token, full email. |
 
-### Quan sát offline/online security khác nhau
+### Observing Offline vs. Online Security Differently
 
-- **Password KDF** với Argon2id/bcrypt/scrypt/PBKDF2 làm chậm việc thử đoán **ngoại tuyến** nếu hash database bị lộ. Metric cần đo cost profile và tải tài nguyên mà không lưu verifier.
-- **Rate limit/throttling** giảm online guessing/credential stuffing; metric cần đo giới hạn và lỗi nhưng không thu ứng viên password.
-- **MFA** bổ sung bằng chứng xác thực; metric cần xác định các lỗi và anti-replay mà không thu OTP/seed.
+- **Password KDFs** using Argon2id/bcrypt/scrypt/PBKDF2 slow down **offline** guessing if the hash database is compromised. Metrics should measure cost profiles and resource load without storing verifiers.
+- **Rate limiting/throttling** mitigates online guessing and credential stuffing; metrics should measure limits and errors without capturing password candidates.
+- **MFA** adds authentication evidence; metrics should identify failures and anti-replay without capturing OTPs or seeds.
 
-Không dùng metric KDF latency thấp làm lý do thay sang SHA-256 nhanh; phải giữ profile được bảo mật phê duyệt và kiểm soát ngân sách CPU/RAM.
+Never use low KDF latency metrics as an excuse to switch to fast SHA-256; maintain security-approved profiles and manage CPU/RAM budgets.
 
-## 11. Log injection, nội dung do client kiểm soát và định danh
+## 11. Log Injection, Client-Controlled Content, and Identifiers
 
-Ngay cả khi không chứa password, dữ liệu như `username`, `user-agent`, tên thiết bị hoặc HTTP header có thể chứa xuống dòng, dấu phân cách và chuỗi được crafted nhằm **giả tạo dòng log** hoặc làm hỏng pipeline.
+Even without passwords, fields like `username`, `user-agent`, device names, or HTTP headers can contain newlines, delimiters, and crafted strings designed to **forge log entries** or corrupt pipelines.
 
 ```text
-SAI: logger.warning("Login failed for " + request.username)
+WRONG: logger.warning("Login failed for " + request.username)
 
-Nguy cơ:
-  username có ký tự newline/chuỗi giống một event hợp lệ
-  -> log collector hiểu nhầm hoặc hiển thị không an toàn
+Risk:
+  username contains a newline and text resembling a valid event
+  -> log collector misinterprets or unsafely renders it
 ```
 
-Nên:
+Instead:
 
-- Không đưa dữ liệu tự do do client kiểm soát vào log thông thường nếu không thật cần thiết.
-- Dùng **structured event serializer** và schema có kiểm tra kiểu/độ dài/charset.
-- Giới hạn độ dài trường, mã hóa ký tự điều khiển theo định dạng output.
-- Với điều tra tài khoản cần thiết, lưu định danh trong **security audit store riêng** với quyền truy cập và retention phù hợp.
-- Không nhúng user input vào **tên metric**, `reason`, `profile` hoặc `span.name`: đó là cả nguy cơ injection lẫn cardinality explosion.
+- Do not place arbitrary client-controlled data into routine logs unless genuinely necessary.
+- Use a **structured event serializer** and a schema that validates type, length, and character set.
+- Bound field lengths and encode control characters according to the output format.
+- For necessary account investigations, store identifiers in a **separate security audit store** with proper access controls and retention.
+- Never embed user input into **metric names**, `reason`, `profile`, or `span.name`: doing so poses both injection and cardinality-explosion risks.
 
-Nếu dùng HMAC để tạo mã đối tượng cho correlation, chỉ HMAC **account ID** trong phạm vi được phê duyệt, không HMAC password rồi đưa vào log. HMAC-based pseudonymization vẫn cần quản lý key và rủi ro liên kết theo thời gian.
+If using HMAC to generate object identifiers for correlation, HMAC only the **account ID** within an approved scope—never HMAC the password to put into logs. HMAC-based pseudonymization still requires key management and carries linkage risks over time.
 
-## 12. Password hashing, migration và đặc thù log bảo mật
+## 12. Password Hashing, Migration, and Security Logging Specifics
 
-### Với Argon2id, bcrypt, scrypt và PBKDF2
+### For Argon2id, bcrypt, scrypt, and PBKDF2
 
-Một record lưu hash thường mang **metadata KDF + salt + digest**. Để điều tra vấn đề tương thích, chỉ log **scheme/profile** sau khi đã validate; không in toàn bộ PHC/MCF hoặc DB row.
+A stored hash record typically carries **KDF metadata + salt + digest**. To investigate compatibility issues, log only the validated **scheme/profile**; never print the full PHC/MCF string or DB row.
 
-Ví dụ:
+Example:
 
 ```text
-Nên:
+Prefer:
   event=auth.password_verify
   outcome=error
   reason=unsupported_record
   profile=not_applicable
 
-Không nên:
+Avoid:
   event=auth.password_verify
   input_password=...
   stored_hash=$argon2id$...
   derived_key_hex=...
 ```
 
-Khi parser record lỗi, tránh `logger.exception(... raw_record ...)`. Ghi mã `unsupported_record` và định danh request an toàn để điều tra. Nếu record bị sửa thành cost cực lớn, validator phải chặn **trước KDF** và log **loại lỗi**, không log record.
+When record parsing fails, avoid `logger.exception(... raw_record ...)`. Log the `unsupported_record` code and a safe request identifier for investigation. If a record was tampered with to specify extreme cost parameters, the validator must reject it **before invoking the KDF** and log the **error category**, not the record itself.
 
-### Với rehash khi đăng nhập
+### For Rehash-on-Login
 
-Một login có thể verify hash cũ rồi **hash lại mật khẩu gốc vừa được xác minh** bằng profile hiện hành và salt mới. Các event hữu ích:
+A login may verify an old hash and then **rehash the newly verified original password** using the current profile and a fresh salt. Useful events include:
 
-- `auth.password_verify`: outcome và old profile ID.
-- `auth.password_rehash`: old/new profile IDs và trạng thái `attempted/committed/conflict/error`.
-- `auth.mfa_verify`: trạng thái factor, hoàn tất hay không.
+- `auth.password_verify`: outcome and old profile ID.
+- `auth.password_rehash`: old/new profile IDs and status `attempted/committed/conflict/error`.
+- `auth.mfa_verify`: factor status, completed or not.
 
-Không ghi **password gốc, old/new PHC string, salt ngẫu nhiên, pepper hoặc transaction payload**. Khi CAS rehash conflict với password reset, chỉ log `rehash_conflict` theo schema. **Không coi rehash commit là login thành công** nếu MFA hoặc kiểm tra trạng thái tài khoản chưa hoàn tất.
+Do not record the **original password, old/new PHC strings, random salt, pepper, or transaction payload**. When a CAS rehash conflicts with a concurrent password reset, log only `rehash_conflict` according to the schema. **Do not treat a committed rehash as a completed login** if MFA or account status checks have not finished.
 
-### Với pepper và secret manager
+### For Peppers and Secret Managers
 
-Khi KMS/secret manager lỗi, log `key_unavailable` hoặc nhóm lỗi được phê duyệt, thời gian và service version. Không log secret response, pepper value, plaintext key, URI chứa secret hoặc environment dump. **Không tắt pepper và xác minh bằng đường yếu hơn chỉ vì muốn giảm lỗi**.
+When a KMS/secret manager fails, log `key_unavailable` or an approved error category, duration, and service version. Do not log secret responses, pepper values, plaintext keys, URIs containing secrets, or environment dumps. **Never disable the pepper and fall back to a weaker verification path just to reduce errors.**
 
-## 13. Kiểm thử canary: chứng minh nhiều sink không thu bí mật
+## 13. Canary Testing: Proving Multiple Sinks Do Not Capture Secrets
 
-Đừng dùng mật khẩu thật để thử chức năng bảo vệ log. Tạo một **canary giả có độ đặc trưng cao** trong môi trường kiểm thử được kiểm soát, ví dụ:
+Do not use real passwords to test log protection. Create a **distinctive synthetic canary** in a controlled test environment, for example:
 
 ```text
 FAKE-SECRET-LOG-CANARY-TEST-0001
 ```
 
-Đây không phải mật khẩu nên sử dụng cho tài khoản thật và không nên gắn với người dùng thật. Hãy đưa nó qua tất cả flow có thể tiếp nhận bí mật, sau đó kiểm tra các **sink được phép**: log ứng dụng, proxy, CDN/WAF, APM, trace collector, metrics, database debug logs, CI output, error tracker và các export thường dùng.
+This is not a password to be used for any real account and should not be tied to any real user. Send it through all flows that can receive secrets, then inspect **authorized sinks**: application logs, proxies, CDN/WAF, APM, trace collectors, metrics, database debug logs, CI output, error trackers, and standard exports.
 
-### Ma trận kiểm thử bắt buộc
+### Mandatory Test Matrix
 
-| Kịch bản | Những gì phải kiểm tra |
+| Scenario | What Must Be Verified |
 | --- | --- |
-| Login đúng mật khẩu giả trong môi trường test | Không có canary ở client analytics, proxy, logger, APM, trace. |
-| Login sai mật khẩu | `credential_mismatch` được log nhưng không có candidate. |
-| Tài khoản không tồn tại | Không log credential/body; public response không lộ account enumeration. |
-| Argon2id/bcrypt/scrypt/PBKDF2 verifier lỗi | Không ghi exception locals hoặc input; chỉ mã lỗi nội bộ. |
-| Hash record hỏng/không hỗ trợ | Không ghi PHC/MCF đầy đủ hoặc SQL row. |
-| KDF timeout/OOM/resource limiter từ chối | Không có dump request trong error tracker, limiter logs. |
-| Đăng ký/đổi mật khẩu | Không có `new_password`, `confirm_password`, `old_password` trong mọi sink. |
-| Reset/recovery qua link | Không ghi full reset URL/token, query string hoặc response secret. |
-| MFA TOTP sai/đúng | Không xuất OTP, seed, backup code hoặc challenge secret. |
-| Password hash rehash/CAS conflict | Chỉ có old/new profile ID, không có hash record/secret. |
-| API validation lỗi kiểu/độ dài | Không echo input vào validation message hoặc exception string. |
-| HTTP 4xx/5xx, retry và circuit breaker | Không tự bật body capture khi có lỗi. |
-| Client có session replay/RUM bật | Form input/mutation payload bị chặn/mask trước capture. |
-| Redis/job queue/dead-letter retry | Không lưu password plaintext trong serialized event. |
-| Debug flags hoặc profiler ở staging | Cấu hình không thu secrets và không bật ngoài kiểm soát. |
-| Audit export/backup/log archive | Không có bản gốc trước khi redaction. |
-| Unicode, URL-encoded và nested JSON | Không bỏ sót một field chỉ vì định dạng khác. |
+| Login with valid synthetic password in test environment | No canary appears in client analytics, proxies, loggers, APMs, or traces. |
+| Login with wrong password | `credential_mismatch` is logged without the candidate password. |
+| Nonexistent account | No credentials/body logged; public response prevents account enumeration. |
+| Argon2id/bcrypt/scrypt/PBKDF2 verifier error | No exception locals or input recorded; internal error code only. |
+| Corrupted/unsupported hash record | Full PHC/MCF string or SQL row is not recorded. |
+| KDF timeout/OOM/resource limiter rejection | No request dump in error trackers or limiter logs. |
+| Registration/password change | No `new_password`, `confirm_password`, or `old_password` in any sink. |
+| Link-based reset/recovery | Full reset URL/token, query string, or response secret is not logged. |
+| MFA TOTP failure/success | No OTP, seed, backup code, or challenge secret exposed. |
+| Password hash rehash/CAS conflict | Only old/new profile IDs, no hash record or secret. |
+| API type/length validation error | Input is not echoed into validation messages or exception strings. |
+| HTTP 4xx/5xx, retries, and circuit breakers | Body capture does not turn on automatically on errors. |
+| Client with session replay/RUM enabled | Form inputs/mutation payloads are blocked/masked before capture. |
+| Redis/job queue/dead-letter retries | Plaintext password is not stored in serialized events. |
+| Debug flags or profilers in staging | Configured not to capture secrets and not enabled uncontrolled. |
+| Audit exports/backups/log archives | No pre-redaction original copies present. |
+| Unicode, URL-encoded, and nested JSON | No field missed due to alternate encoding/formatting. |
 
-### Kiểm thử unit cho event builder
+### Unit Testing the Event Builder
 
 ```python
 import io
@@ -578,186 +578,186 @@ def test_rejects_untrusted_reason():
         )
 ```
 
-Các test này **chỉ xác minh sự kiện do `record_auth_event` tạo**. Chúng không chứng minh proxy, framework, APM hay vendor đã ngừng ghi dữ liệu nhạy cảm. Muốn kết luận phù hợp production cần **integration/canary test với nhiều điểm thu thập và kiểm tra cấu hình thực tế**.
+These tests **only verify the event created by `record_auth_event`**. They do not prove that proxies, frameworks, APMs, or vendors have stopped recording sensitive data. Concluding production readiness requires **integration/canary tests across multiple collection points and inspection of real configurations**.
 
-### Kiểm thử fail-closed của telemetry
+### Testing Telemetry Fail-Closed Behavior
 
-Nếu collector lỗi, đăng nhập không được **fail-open** về xác thực. Ngược lại, **telemetry không khả dụng** thông thường không nhất thiết phải làm người dùng không thể đăng nhập; quyết định này phụ thuộc mức bảo đảm **security audit** của dịch vụ.
+If the telemetry collector fails, login must not **fail-open** on authentication. Conversely, **telemetry unavailability** does not usually have to prevent users from logging in; this decision depends on the service's **security audit** assurance requirements.
 
-- **Operational metrics/traces:** có thể giảm quan sát theo chính sách, nhưng vẫn không tạo session nếu password/MFA chưa xác thực.
-- **Audit bắt buộc cho hành động đặc quyền:** cần thiết kế buffer/outbox và chính sách khi không thể ghi audit; không bỏ qua nghĩa vụ audit một cách im lặng.
-- **Collector retry/dead-letter:** không ghi raw secret hoặc full request vào hàng đợi trong lúc xử lý lỗi.
+- **Operational metrics/traces:** observability may degrade per policy, while still never issuing a session if password/MFA verification has not succeeded.
+- **Mandatory audit for privileged actions:** requires a dedicated buffer/outbox and policy when audit cannot be written; never silently drop mandatory audit obligations.
+- **Collector retry/dead-letter:** do not write raw secrets or full requests into queues during error handling.
 
-## 14. Giám sát và cảnh báo hành vi rò bí mật
+## 14. Monitoring and Alerting on Secret-Leakage Behavior
 
-Không nên đặt quy trình “quét log để tìm password của người dùng” thành kiểm soát chính: muốn biết password nào cần tìm sẽ phải **sở hữu hoặc tái tạo bí mật**, làm vấn đề tệ hơn.
+You should not make "scanning logs for users' passwords" the primary control: knowing which passwords to search for would require **possessing or recreating the secrets**, making the problem worse.
 
-Các tín hiệu tốt hơn:
+Better signals include:
 
-- Kiểm thử định kỳ với **canary giả và test account** được quản lý.
-- Kiểm tra cấu hình không cho phép `request_body` capture ở tuyến xác thực.
-- Phát hiện rollout bật debug/exception locals/trace request payload trái policy.
-- Inventory SDK telemetry và processors, đảm bảo yêu cầu bảo vệ secret xuyên qua exporter.
-- Kiểm tra thay đổi route/API schema để cập nhật **allowlist**, thay vì chỉ tăng blacklist.
-- Theo dõi audit về người đọc, export, chia sẻ log hoặc thay đổi retention.
-- Cảnh báo khi lưu lượng body capture hoặc kích thước sự kiện xác thực tăng bất thường.
+- Periodic testing with **synthetic canaries and managed test accounts**.
+- Configuration checks disallowing `request_body` capture on authentication routes.
+- Detecting rollouts that enable debug mode, exception locals, or trace request payloads against policy.
+- Inventorying telemetry SDKs and processors to ensure secret-protection requirements hold through exporters.
+- Reviewing route/API schema changes to update **allowlists**, rather than only growing blacklists.
+- Tracking audits of who reads, exports, shares logs, or changes retention.
+- Alerting on unusual spikes in body capture volume or authentication event payload sizes.
 
-Một scanner có thể phát hiện **mẫu thông dụng** như `Authorization: Bearer`, `password=` hoặc PHC prefix, nhưng không chứng minh mọi secret đã được loại bỏ. Phải xử lý false positive, false negative và bảo vệ chính kết quả scanner.
+A scanner can detect **common patterns** like `Authorization: Bearer`, `password=`, or PHC prefixes, but cannot prove all secrets are absent. False positives and false negatives must be handled, and the scanner outputs themselves must be protected.
 
-## 15. Nếu password đã xuất hiện trong log: ứng phó như sự cố
+## 15. If a Password Has Already Appeared in Logs: Treat It as an Incident
 
-Khi phát hiện sự kiện chứa plaintext password hoặc token, không chỉ sửa dòng logger rồi kết luận đã xử lý.
+When an event is found to contain plaintext passwords or tokens, do not merely fix the logger line and consider the matter closed.
 
-### Các bước ứng phó
+### Response Steps
 
-1. **Ngăn rò rỉ tiếp diễn:** vô hiệu hóa body capture/debug path, triển khai cấu hình đã được kiểm thử và kiểm tra những thành phần liên quan.
-2. **Giới hạn phạm vi truy cập:** thu hẹp quyền đọc/export kho log, collector, file dump, backup; bảo vệ bằng chứng theo quy trình điều tra.
-3. **Xác định dữ liệu bị ảnh hưởng:** loại secret, thời điểm, số bản sao, môi trường, endpoint, nhà cung cấp và nhóm người có khả năng truy cập. Không tạo thêm bản sao raw log không cần thiết để điều tra.
-4. **Đánh giá tác động:** plaintext password, OTP còn hiệu lực, reset token, session token, pepper hoặc private key có mức ảnh hưởng và cách thu hồi khác nhau.
-5. **Thu hồi/khắc phục phù hợp:** token/session có thể cần revoke/rotate; mật khẩu người dùng có thể cần reset có kiểm soát, MFA và cảnh báo; pepper/key leak cần quy trình khóa riêng. Không áp một thao tác “đổi khóa” cho tất cả loại dữ liệu.
-6. **Dọn các bản sao và retention:** phối hợp chính sách xóa, backup, export, vendor và yêu cầu giữ bằng chứng/tuân thủ. Không hứa có thể xóa sạch mọi bản đã từng được truy cập.
-7. **Phòng tái diễn:** cập nhật schema allowlist, kiểm thử canary, quyền thay config, review middleware/APM và release gate.
-8. **Ghi lại quyết định và thông báo:** theo quy trình security incident, pháp lý/quyền riêng tư và nghĩa vụ thông báo áp dụng cho tổ chức.
+1. **Stop ongoing leakage:** disable the body capture/debug path, deploy a tested configuration, and inspect related components.
+2. **Restrict access scope:** tighten read/export permissions on log stores, collectors, dump files, and backups; preserve evidence according to investigation procedures.
+3. **Identify affected data:** secret type, timeframe, number of copies, environment, endpoint, vendors, and groups with potential access. Do not create unnecessary additional raw log copies while investigating.
+4. **Assess impact:** plaintext passwords, still-valid OTPs, reset tokens, session tokens, peppers, or private keys have different impact levels and revocation procedures.
+5. **Execute appropriate revocation/remediation:** tokens/sessions may need revocation/rotation; user passwords may need controlled resets, MFA, and notifications; pepper/key leaks require dedicated key procedures. Do not apply a single "rotate key" action to every data type.
+6. **Clean up copies and retention:** coordinate deletion policies, backups, exports, vendors, and evidence/compliance retention obligations. Do not promise every accessed copy can be completely erased.
+7. **Prevent recurrence:** update schema allowlists, canary tests, config-change permissions, middleware/APM reviews, and release gates.
+8. **Document decisions and notify:** follow the organization's security incident, legal/privacy, and applicable notification procedures.
 
-### Vì sao mã hóa log không đủ?
+### Why Is Encrypting Logs Not Enough?
 
-Mã hóa at rest và TLS bảo vệ log trong lưu trữ/di chuyển, nhưng người đọc có quyền hợp lệ vào SIEM/APM vẫn có thể xem plaintext đã thu. Khi log được sao chép sang nhiều sink hoặc tải xuống máy cá nhân, phạm vi tiếp cận tăng lên. **Giải pháp ưu tiên là không để secret đi vào log**, rồi mới thêm mã hóa và phân quyền.
+Encryption at rest and TLS protect logs in storage and transit, but readers with legitimate SIEM/APM access can still view captured plaintext. When logs are replicated across multiple sinks or downloaded to personal machines, exposure grows. **The primary solution is keeping secrets out of logs**, then layering encryption and access control on top.
 
-## 16. Quản lý quyền, retention và ranh giới các đội
+## 16. Access Management, Retention, and Team Boundaries
 
-| Chủ thể/hệ thống | Quyền cần giới hạn | Lý do |
+| Principal/System | Permissions to Restrict | Rationale |
 | --- | --- | --- |
-| Developer | Chỉ metadata cần debug; hạn export raw event. | Giảm tiếp xúc với credential và dữ liệu định danh. |
-| SRE/Operations | Quan sát tài nguyên, KDF latency, rollout và lỗi hạ tầng. | Không cần plaintext password/OTP/hash record. |
-| Security analyst | Truy cập audit có phân quyền, điều tra các tín hiệu bất thường. | Có thể cần correlation chi tiết nhưng phải có kiểm toán. |
-| Customer support | Trạng thái yêu cầu và quy trình recovery, không được xem mật khẩu. | Tránh hỗ trợ viên trở thành đường lộ bí mật. |
-| External APM/vendor | Trường kỹ thuật tối thiểu, hợp đồng retention/region/access rõ. | Kiểm soát chuyển dữ liệu sang bên thứ ba. |
-| CI/CD pipeline | Log build/test và metadata deploy, không được in production secrets. | Bảo vệ credentials trong artifacts và job console. |
+| Developer | Metadata needed for debugging only; limit raw event exports. | Reduces exposure to credentials and identifying data. |
+| SRE/Operations | Resource visibility, KDF latency, rollouts, and infrastructure errors. | Does not need plaintext passwords, OTPs, or hash records. |
+| Security analyst | Permissioned audit access to investigate anomalous signals. | May need detailed correlation, but access must be audited. |
+| Customer support | Request status and recovery workflows; never view passwords. | Prevents support staff from becoming a secret-exposure path. |
+| External APM/vendor | Minimal technical fields; clear retention/region/access contracts. | Controls data transfer to third parties. |
+| CI/CD pipeline | Build/test logs and deploy metadata; never print production secrets. | Protects credentials in artifacts and sub-jobs/consoles. |
 
-Một policy có thể đặt **retention khác nhau** cho metric tổng hợp, log vận hành và security audit. Thời hạn cụ thể phải dựa vào mục đích, nguy cơ, yêu cầu pháp lý và tiêu chuẩn tổ chức; không có một con số mặc định phù hợp cho mọi hệ thống.
+A policy can set **different retention periods** for aggregated metrics, operational logs, and security audits. Specific durations must be based on purpose, risk, legal requirements, and organizational standards; there is no single default number suitable for every system.
 
-### Đừng bỏ toàn bộ log vì sợ lộ secret
+### Do Not Drop All Logging Out of Fear of Leaking Secrets
 
-Không logging gì khiến khó phát hiện brute force, credential stuffing, KDF quá tải, migration thất bại, MFA abuse và sự cố KMS. Mục tiêu là **ghi đúng dữ liệu cần thiết**:
+Logging nothing makes it difficult to detect brute force, credential stuffing, KDF overload, failed migrations, MFA abuse, and KMS outages. The goal is to **record the right data needed**:
 
-- Event type và kết quả chuẩn hóa.
-- Profile KDF từ allowlist và thời gian xác minh.
-- Rate limiter/MFA/recovery state ở mức an toàn.
-- Correlation ID do server tạo và policy version.
-- Metric tổng hợp ít cardinality.
-- Audit thông tin định danh có kiểm soát khi có mục đích chính đáng.
+- Event type and standardized outcome.
+- Allowlisted KDF profile and verification duration.
+- Rate limiter, MFA, and recovery states at a safe level.
+- Server-generated correlation ID and policy version.
+- Low-cardinality aggregated metrics.
+- Controlled identifying audits when justified by a legitimate purpose.
 
-Đó là sự khác biệt giữa **observability có ý thức bảo mật** với việc thu toàn bộ request “để về sau tiện tra cứu”.
+That is the difference between **security-conscious observability** and capturing entire requests "just in case we need to look it up later."
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Tác động | Cách làm đúng |
+| Mistake | Impact | Correct Practice |
 | --- | --- | --- |
-| Log request body nguyên vẹn ở auth middleware. | Thu plaintext password và recovery token. | Chặn body capture tại nguồn, event allowlist. |
-| Chỉ redact key `password` ở collector. | Bỏ sót nested DTO, alias, header, exception, URL, binary. | Không gửi payload gốc tới telemetry, scrub dự phòng. |
-| Dùng `SHA256(password)` trong log. | Tạo verifier nhanh cho dò đoán ngoại tuyến. | Chỉ log outcome, KDF profile và latency. |
-| Log 4 ký tự đầu/cuối của password. | Tiết lộ một phần bí mật, giảm không gian đoán. | Không log bất kỳ phần nào. |
-| In PHC/MCF hash record để biết thuật toán. | Mở rộng nơi lưu credential verifier. | Chỉ log scheme/profile ID đã validate. |
-| Cho rằng salt công khai nên log toàn bộ record. | Salt không bí mật nhưng digest vẫn nhạy cảm. | Chỉ thu metadata tối thiểu. |
-| Tắt logger ứng dụng nhưng để APM capture form fields. | Secret đi qua một sink khác. | Kiểm thử end-to-end mọi tầng thu thập. |
-| Ghi toàn bộ `exception` hoặc `locals()` khi KDF lỗi. | Có thể chứa password và secret manager output. | Log mã lỗi và trace ID; hạn locals/body capture. |
-| Đưa `Authorization`/cookie vào distributed trace. | Token phiên bị lộ qua collector/vendor. | Allowlist headers/attributes, loại credentials. |
-| Log full URL reset với query token. | Recovery token lưu trong access logs/analytics. | Route template, bỏ token và giảm referrer leakage. |
-| Chỉ kiểm tra flow login thành công. | Nhánh sai password, timeout, 500 thường lộ hơn. | Canary test mọi nhánh, kể cả edge/collector. |
-| Dùng `user_id`/email làm mọi metric label. | Cardinality cao và rủi ro liên kết người dùng. | Dùng nhãn tổng hợp; audit riêng có phân quyền. |
-| Gửi payload auth vào dead-letter queue khi telemetry lỗi. | Secret tiếp tục được nhân bản trong queue. | Chỉ queue sanitized event; kiểm soát retry/retention. |
-| Bật debug body logging trong production rồi quên tắt. | Rủi ro kéo dài không theo dõi. | Cấu hình production fail-safe, review và cảnh báo drift. |
-| Cho rằng TLS/mã hóa log giải quyết lộ password. | Người có quyền đọc log vẫn thấy plaintext. | Chặn capture ngay từ nguồn. |
-| Không có quy trình khi phát hiện password trong log. | Secret tồn tại trong backups/exports và có thể tiếp tục bị sử dụng. | Incident response, thu hồi/khắc phục, dọn bản sao. |
+| Logging raw request bodies in auth middleware. | Captures plaintext passwords and recovery tokens. | Block body capture at the source; use event allowlists. |
+| Redacting only the `password` key at the collector. | Misses nested DTOs, aliases, headers, exceptions, URLs, binary payloads. | Never send raw payloads to telemetry; keep scrubbing as backup. |
+| Using `SHA256(password)` in logs. | Creates a fast verifier for offline guessing. | Log only outcome, KDF profile, and latency. |
+| Logging the first/last 4 characters of a password. | Leaks part of the secret and shrinks the guessing space. | Do not log any portion of the password. |
+| Printing PHC/MCF hash records to see the algorithm. | Expands where credential verifiers are stored. | Log only the validated scheme/profile ID. |
+| Assuming salt is public so logging the whole record is fine. | Salt is not secret, but the digest remains sensitive. | Collect only minimal metadata. |
+| Disabling the app logger while leaving APM form-field capture on. | Secrets travel through a different sink. | Test end-to-end across every collection layer. |
+| Logging full `exception` or `locals()` on KDF errors. | May include passwords and secret manager outputs. | Log error codes and trace IDs; restrict locals/body capture. |
+| Putting `Authorization`/cookies into distributed traces. | Session tokens leak to collectors/vendors. | Allowlist headers/attributes; exclude credentials. |
+| Logging full reset URLs with query tokens. | Recovery tokens are stored in access logs/analytics. | Use route templates, strip tokens, and reduce referrer leakage. |
+| Testing only the successful login flow. | Wrong-password, timeout, and 500 paths leak more often. | Run canary tests on all branches, including edge and collector. |
+| Using `user_id`/email as labels on every metric. | High cardinality and user-linkage risk. | Use aggregated labels; separate permissioned audit store. |
+| Sending auth payloads to a dead-letter queue when telemetry fails. | Secrets continue replicating in the queue. | Queue only sanitized events; control retries and retention. |
+| Enabling debug body logging in production and forgetting to turn it off. | Prolonged unmonitored exposure. | Fail-safe production configuration, reviews, and drift alerts. |
+| Thinking TLS/log encryption solves password leakage. | Anyone with log-read access still sees plaintext. | Stop capture right at the source. |
+| Having no procedure when passwords are found in logs. | Secrets persist in backups/exports and can still be abused. | Incident response, revocation/remediation, and copy cleanup. |
 
-## 18. Tình huống thực hành
+## 18. Practice Scenarios
 
-**Tình huống A — Password hashing đúng nhưng reverse proxy ghi body.** Ứng dụng lưu Argon2id có salt ngẫu nhiên, nhưng proxy bật debug và ghi cả JSON `/login`.
+**Scenario A — Password hashing is correct, but the reverse proxy logs bodies.** The application stores Argon2id with a random salt, but the proxy has debug enabled and logs the full `/login` JSON.
 
-*Phân tích:* Password rõ đã rời khỏi trust boundary của credential service. Phải tắt body capture ở proxy, kiểm tra các bản log đã lưu, hạn quyền và đánh giá cần reset/ứng phó sự cố. Nâng Argon2id cost không chữa được một mật khẩu đã lộ.
+*Analysis:* Plaintext passwords have left the credential service's trust boundary. Disable body capture at the proxy, inspect stored logs, restrict access, and assess forced resets/incident response. Increasing Argon2id cost cannot fix a password that has already leaked.
 
-**Tình huống B — Developer log SHA-256(password) để so lỗi.** Nhóm cho rằng digest không phải plaintext nên an toàn.
+**Scenario B — A developer logs `SHA-256(password)` to compare errors.** The team assumes a digest is not plaintext and is therefore safe.
 
-*Phân tích:* SHA-256 nhanh có thể thành kho verifier phục vụ dò đoán offline. Không log hash của ứng viên; dùng mã `credential_mismatch`, profile và request ID.
+*Analysis:* Fast SHA-256 can become a verifier store for offline guessing. Never log hashes of candidate passwords; use `credential_mismatch`, profile, and request ID.
 
-**Tình huống C — APM thu locals chỉ khi exception.** Một lỗi `VerificationError` ném stack trace và lưu object chứa candidate password.
+**Scenario C — APM captures locals only on exceptions.** A `VerificationError` throws a stack trace and saves an object holding the candidate password.
 
-*Phân tích:* Bình thường không lộ nhưng đường lỗi lộ. Cần hạn locals capture, scrub ở instrumentation và collector, test canary với exception, kiểm tra quyền và retention của APM.
+*Analysis:* Normal flows do not leak, but error paths do. Restrict locals capture, scrub at instrumentation and collector, canary-test exception paths, and audit APM permissions and retention.
 
-**Tình huống D — Đổi mật khẩu có ba trường bí mật.** Service đã ẩn `password` nhưng logger vẫn ghi `oldPassword` và `confirmPassword`.
+**Scenario D — Password change has three secret fields.** The service masks `password`, but the logger still records `oldPassword` and `confirmPassword`.
 
-*Phân tích:* Blacklist thiếu alias; cần không ghi DTO, tránh `repr` object và chỉ dùng allowlist kết quả kiểm tra/mã lỗi.
+*Analysis:* Blacklists miss aliases; do not log DTOs, avoid `repr` on objects, and use only an allowlist of check outcomes and error codes.
 
-**Tình huống E — Rehash sang Argon2id.** Một request đăng nhập đúng tạo hash mới, logger in old PHC và new PHC để chứng minh migration.
+**Scenario E — Rehashing to Argon2id.** A valid login creates a new hash, and the logger prints both the old PHC and new PHC to prove migration worked.
 
-*Phân tích:* Hai verifier bị nhân bản vào log. Chỉ ghi `old_profile`, `new_profile`, `rehash_committed` và `cas_conflict` nếu cần; hash thực chỉ nằm ở credential store.
+*Analysis:* Two verifiers were duplicated into logs. Record only `old_profile`, `new_profile`, `rehash_committed`, and `cas_conflict` if needed; actual hashes belong only in the credential store.
 
-**Tình huống F — Password sai và tài khoản không tồn tại trả lỗi khác nhau.** Log chi tiết phân biệt hai trường hợp được gửi về frontend.
+**Scenario F — Wrong password and nonexistent account return different errors.** Detailed logs distinguishing the two cases are sent to the frontend.
 
-*Phân tích:* Internal event có thể phân biệt nếu thực sự cần và được kiểm soát, nhưng public response không nên tạo account enumeration. Dùng mã kết quả public chung và xem xét timing/limiter.
+*Analysis:* Internal events can distinguish them if genuinely needed and properly controlled, but public responses must not enable account enumeration. Use a generic public outcome code and evaluate timing and rate limiters.
 
-**Tình huống G — Link reset chứa token trong query URL.** Hệ thống không log body, nhưng proxy và browser telemetry ghi full URL.
+**Scenario G — Reset link puts the token in the query URL.** The system does not log bodies, yet proxies and browser telemetry record the full URL.
 
-*Phân tích:* Recovery token vẫn bị lộ. Không dùng raw URL trong logs; áp dụng route template, referrer policy, single-use, TTL và quy trình thu hồi.
+*Analysis:* The recovery token is still exposed. Do not put raw URLs in logs; apply route templates, referrer policies, single-use semantics, TTLs, and revocation procedures.
 
-**Tình huống H — MFA OTP bị log khi bị từ chối.** Middleware in payload xác minh OTP để hỗ trợ điều tra bot.
+**Scenario H — MFA OTP is logged upon rejection.** Middleware prints the OTP verification payload to help investigate bots.
 
-*Phân tích:* OTP là secret ngắn hạn có thể vẫn còn hiệu lực; chỉ log `factor_type`, `mfa_rejected`, `throttled` và chống replay, không giá trị OTP/seed.
+*Analysis:* An OTP is a short-lived secret that may still be valid; log only `factor_type`, `mfa_rejected`, `throttled`, and enforce anti-replay—never the OTP or seed value.
 
-**Tình huống I — Collector redaction hoạt động nhưng queue trước collector lưu bản gốc.** Nhà cung cấp telemetry báo dashboard không thấy password.
+**Scenario I — Collector redaction works, but a pre-collector queue stores raw records.** The telemetry vendor reports that passwords are not visible on dashboards.
 
-*Phân tích:* Dữ liệu có thể đã tồn tại ở queue/export/spool trước redaction. Cần map toàn đường đi, chặn capture tại nguồn và kiểm thử các artifact trung gian trong phạm vi được phép.
+*Analysis:* Data may already exist in queues, exports, or spools before redaction. Map the entire pipeline, block capture at the source, and inspect intermediate artifacts within authorized scope.
 
-**Tình huống J — Khẩn cấp production, đội kỹ thuật muốn bật `DEBUG_HTTP_BODY=1`.** Dịch vụ đang có lỗi KDF ngẫu nhiên và cần chẩn đoán.
+**Scenario J — Production emergency: engineers want to enable `DEBUG_HTTP_BODY=1`.** The service has intermittent KDF errors and needs diagnosis.
 
-*Phân tích:* Không dùng secret capture làm phương án cứu hỏa. Bật metric KDF latency/RSS, profile ID, error code và trace ID; dùng test fixture giả nếu cần tái hiện, có approval cho bất kỳ diagnostic nhạy cảm nào.
+*Analysis:* Do not use secret capture as a firefighting measure. Turn on KDF latency/RSS metrics, profile IDs, error codes, and trace IDs; use synthetic test fixtures to reproduce, and require formal approval for any sensitive diagnostics.
 
-**Tình huống K — Mobile crash reporter tự gửi state của trang đăng nhập.** Application backend không log password nhưng SDK bên thứ ba gửi ảnh/chữ nhập vào khi crash.
+**Scenario K — A mobile crash reporter automatically sends login-screen state.** The backend never logs passwords, yet a third-party SDK sends screenshots or typed text on crashes.
 
-*Phân tích:* Cần mask credential fields trước khi SDK thu thập, kiểm thử trên thiết bị và kiểm soát vendor/retention; server-side logging policy không đủ.
+*Analysis:* Credential fields must be masked before SDK capture, tested on devices, and governed across vendors and retention; a server-side logging policy alone is insufficient.
 
-**Tình huống L — Log bị lộ và chứa pepper.** Một service ghi nguyên phản hồi secret manager khi lỗi triển khai.
+**Scenario L — Logs leaked and contain the pepper.** A service printed the raw secret manager response during a deployment error.
 
-*Phân tích:* Pepper ảnh hưởng nhiều credential verifier, khác với một mật khẩu cá nhân. Giới hạn quyền/log, đánh giá những bản sao đã lộ và kế hoạch rotation/key version theo kiến trúc; không chỉ xóa dòng log hiện tại.
+*Analysis:* A pepper affects many credential verifiers, unlike a single user's password. Restrict log access, assess exposed copies, and execute a key rotation/versioning plan per architecture—do not merely delete the current log line.
 
-## 19. Checklist trước khi đưa logging xác thực lên production
+## 19. Pre-Production Checklist for Authentication Logging
 
-- [ ] Có phân loại dữ liệu: password rõ, KDF record, salt, pepper, OTP, reset token, cookie/session, dữ liệu định danh.
-- [ ] Không có request/response body hoặc full headers ở auth routes trong log, trace, APM và gateway.
-- [ ] Không log password, biến thể tên trường, confirmation, tiền tố/hậu tố, SHA-256(password) hoặc HMAC(password).
-- [ ] Không log PHC/MCF đầy đủ, derived keys, pepper/KMS secret response hoặc raw credential DB rows.
-- [ ] Log cấu trúc có **schema allowlist** với event/result/reason/profile/duration/request ID đã validate.
-- [ ] Các trường do client kiểm soát không được nhúng trực tiếp vào event name, reason, span name hoặc metric labels.
-- [ ] Không đưa username/email/IP rõ vào high-cardinality metrics; audit định danh nếu cần có mục đích, phân quyền và retention.
-- [ ] Tracing dùng route template và mã lỗi chuẩn; không capture raw URL reset hoặc Authorization/Cookie headers.
-- [ ] Web/mobile session replay và analytics không thu form/password/autofill hoặc state chứa secret.
-- [ ] Exception handler, validation errors, SQL parameter logging, crash/heap dumps và debug mode đã kiểm tra.
-- [ ] Logging cấu hình sai/thiếu ở production bị phát hiện qua release gate và config drift alerts.
-- [ ] Login, registration, password change, reset/recovery, MFA, rehash và token exchange đều có test canary.
-- [ ] Test cả success, mismatch, account not found, parser error, 4xx/5xx, KDF timeout và KMS outage.
-- [ ] Canary giả được tìm trong những sink **được phép** gồm proxy, collector, APM, backup/export, không dùng dữ liệu thật.
-- [ ] Mật khẩu không được đưa vào job queue, dead-letter payload, retry logs, support tickets hoặc CI stdout.
-- [ ] Security audit được tách khỏi operational metrics; event persistence và failure policy được thiết kế.
-- [ ] Có giới hạn quyền đọc/export log, TLS/encryption, retention và kiểm toán truy cập.
-- [ ] Có runbook khi phát hiện password/pepper/token trong log: stop capture, scope, revoke/reset/rotate, dọn bản sao, báo cáo.
-- [ ] Các lớp bảo vệ còn hiệu lực: Argon2id/scrypt/bcrypt/PBKDF2 phù hợp, salt, work factor, rate limit, MFA và session control.
-- [ ] Release review nêu rõ **bề mặt đã kiểm tra và những sink chưa có bằng chứng**, không tuyên bố tuyệt đối.
+- [ ] Data classification is defined for plaintext passwords, KDF records, salts, peppers, OTPs, reset tokens, cookies/sessions, and identifying data.
+- [ ] No request/response bodies or full headers appear on auth routes in logs, traces, APM, or gateways.
+- [ ] Passwords, field-name variants, confirmations, prefixes/suffixes, `SHA-256(password)`, and `HMAC(password)` are never logged.
+- [ ] Full PHC/MCF hashes, derived keys, pepper/KMS secret responses, and raw credential DB rows are never logged.
+- [ ] Structured logs enforce a **schema allowlist** with validated event, result, reason, profile, duration, and request ID.
+- [ ] Client-controlled fields are never embedded directly into event names, reasons, span names, or metric labels.
+- [ ] Raw usernames, emails, and IPs are excluded from high-cardinality metrics; identifying audits, where needed, have clear purpose, access control, and retention.
+- [ ] Tracing uses route templates and standardized error codes; it never captures raw reset URLs or `Authorization`/`Cookie` headers.
+- [ ] Web/mobile session replay and analytics do not capture forms, passwords, autofill values, or secret-bearing state.
+- [ ] Exception handlers, validation errors, SQL parameter logging, crash/heap dumps, and debug modes have been audited.
+- [ ] Misconfigured or missing production logging controls are caught by release gates and config-drift alerts.
+- [ ] Login, registration, password change, reset/recovery, MFA, rehash, and token exchange all have canary tests.
+- [ ] Tests cover success, mismatch, account not found, parser errors, 4xx/5xx, KDF timeouts, and KMS outages.
+- [ ] Synthetic canaries are searched across **authorized** sinks including proxies, collectors, APM, and backups/exports, without using real data.
+- [ ] Passwords never enter job queues, dead-letter payloads, retry logs, support tickets, or CI stdout.
+- [ ] Security auditing is separated from operational metrics; event persistence and failure policies are designed.
+- [ ] Log read/export restrictions, TLS/encryption, retention, and access auditing are in place.
+- [ ] A runbook exists for passwords/peppers/tokens found in logs: stop capture, scope, revoke/reset/rotate, clean up copies, report.
+- [ ] Underlying protections remain active: appropriate Argon2id/scrypt/bcrypt/PBKDF2, salts, work factors, rate limits, MFA, and session controls.
+- [ ] Release reviews explicitly state **the surfaces verified and any sinks lacking evidence**, without making absolute claims.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-**Cách chặn mật khẩu khỏi log hiệu quả nhất là không đưa mật khẩu vào telemetry ngay từ đầu.** Logging chỉ nên nhận các **sự kiện có cấu trúc với trường cho phép**, còn redaction ở collector là lớp dự phòng. Phải kiểm tra cả browser/mobile, proxy, gateway, framework, ORM, APM, distributed trace, crash dump, queue và backup — không chỉ một `logger.info` trong dịch vụ.
+**The most effective way to keep passwords out of logs is never to send passwords into telemetry in the first place.** Logging should accept only **structured events with allowlisted fields**, with collector redaction serving as a backup layer. You must inspect browsers/mobile apps, proxies, gateways, frameworks, ORMs, APMs, distributed traces, crash dumps, queues, and backups—not just a single `logger.info` call in the service.
 
-Password hash bằng Argon2id, bcrypt, scrypt hay PBKDF2 có salt và work factor phù hợp giúp chống **dò đoán ngoại tuyến khi database hash bị lộ**. Nhưng một log chứa **plaintext password** có thể bỏ qua toàn bộ lợi ích ấy. Bảo vệ logging, MFA, giới hạn thử, quản lý phiên, secrets và ứng phó sự cố phải được triển khai như **những lớp bổ sung**, với canary test và kiểm soát quyền thường xuyên.
+Password hashing with Argon2id, bcrypt, scrypt, or PBKDF2 using proper salts and work factors protects against **offline guessing if the hash database is leaked**. Yet a single log containing a **plaintext password** can bypass all of that benefit. Logging protection, MFA, attempt limits, session management, secrets handling, and incident response must be deployed as **complementary layers**, backed by regular canary testing and access reviews.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — dữ liệu không nên ghi log, nguồn sự kiện, log injection và bảo vệ log.
-- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — bảo vệ đăng nhập, kiểm soát lỗi và anti-enumeration.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, bcrypt, scrypt, PBKDF2, salt, pepper và nâng cấp hash.
-- OWASP, [Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — vòng đời, phân quyền và bảo vệ dữ liệu bí mật.
-- OWASP, [Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html) — xử lý lỗi và ranh giới thông báo công khai/nội bộ.
-- MITRE, [CWE-532: Insertion of Sensitive Information into Log File](https://cwe.mitre.org/data/definitions/532.html) — lỗi ghi bí mật vào log.
+- OWASP, [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — what not to log, event sources, log injection, and log protection.
+- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — login protection, error handling, and anti-enumeration.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, bcrypt, scrypt, PBKDF2, salts, peppers, and hash upgrades.
+- OWASP, [Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — lifecycle, access control, and protecting secret data.
+- OWASP, [Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html) — error handling and public/internal message boundaries.
+- MITRE, [CWE-532: Insertion of Sensitive Information into Log File](https://cwe.mitre.org/data/definitions/532.html) — vulnerability of writing secrets into logs.
 - MITRE, [CWE-117: Improper Output Neutralization for Logs](https://cwe.mitre.org/data/definitions/117.html) — log injection/forgery.
-- OpenTelemetry, [Documentation](https://opentelemetry.io/docs/) — khái niệm traces, metrics, logs và kiến trúc collector.
-- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — bảo vệ bí mật xác thực và xác minh mật khẩu.
-- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — thuật toán Argon2id và tham số KDF.
+- OpenTelemetry, [Documentation](https://opentelemetry.io/docs/) — traces, metrics, logs concepts and collector architecture.
+- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — protecting authentication secrets and password verification.
+- RFC 9106, [Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2id algorithm and KDF parameters.

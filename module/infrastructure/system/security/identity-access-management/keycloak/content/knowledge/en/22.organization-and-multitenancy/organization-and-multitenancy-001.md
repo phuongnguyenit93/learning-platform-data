@@ -1,179 +1,179 @@
-# Chọn nhiều realm hay nhiều tổ chức trong một realm
+# Choosing Multiple Realms or Multiple Organizations in One Realm
 
-Khi xây dựng một nền tảng phục vụ nhiều khách hàng hoặc đối tác, câu hỏi đầu tiên không nên là “tạo bao nhiêu realm”, mà là “những gì phải độc lập giữa các tenant”. Danh tính, chính sách đăng nhập, khóa ký, quản trị, trải nghiệm SSO và dữ liệu nghiệp vụ có thể cần các mức cô lập khác nhau.
+When building a platform serving multiple customers or partners, the first question should not be "how many realms to create", but rather "what must be independent between tenants". Identity, login policies, signing keys, administration, SSO experience, and business data may require different levels of isolation.
 
-Keycloak cung cấp realm như một không gian quản lý danh tính riêng. Trong một realm, tính năng **Organizations** hỗ trợ mô hình tổ chức, membership, onboarding và ngữ cảnh đăng nhập cho các trường hợp B2B. Hai cách tổ chức này giải quyết những nhu cầu liên quan nhưng không tạo cùng ranh giới.
+Keycloak provides a realm as a dedicated identity management space. Within a realm, the **Organizations** feature supports modeling organizations, membership, onboarding, and login context for B2B use cases. These two approaches address related needs but do not establish the same boundaries.
 
-Bài học dùng ví dụ nền tảng học tập phục vụ khách hàng `Acme` và `Globex`. Phần khả năng Organizations tham chiếu [tài liệu Keycloak 26.8.2](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_managing_organizations); khi triển khai phải đối chiếu đúng phiên bản vì tính năng tổ chức, nhóm và quản trị đã thay đổi qua các bản phát hành. Nội dung áp dụng đa nền tảng, không phụ thuộc Java hoặc Spring.
+This lesson uses an example of a learning platform serving customers `Acme` and `Globex`. The Organizations capabilities section references the [Keycloak 26.8.2 documentation](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_managing_organizations); when implementing, verify against the exact version in use because organization, group, and administration features have changed across releases. The content applies across platforms and does not depend on Java or Spring.
 
-## 1. Tenant là khái niệm của sản phẩm trước khi là cấu hình Keycloak
+## 1. Tenant Is a Product Concept Before It Is a Keycloak Configuration
 
-Một tenant có thể là khách hàng trả phí, một doanh nghiệp, một đơn vị vận hành hoặc một miền dữ liệu trong sản phẩm. Không phải mọi tenant đều bắt buộc tương ứng một realm hoặc một organization theo tỷ lệ một-một.
+A tenant can be a paying customer, an enterprise, an operating unit, or a data domain within the product. Not every tenant is required to correspond one-to-one with a realm or an organization.
 
-Ví dụ một doanh nghiệp có thể có nhiều đơn vị cùng đăng nhập qua một IdP nhưng dùng các vùng dữ liệu khác nhau. Ngược lại, một chuyên gia có thể cộng tác với nhiều doanh nghiệp bằng một tài khoản cá nhân.
+For example, an enterprise may have multiple units that all log in through a single IdP while using different data partitions. Conversely, a consultant may collaborate with multiple enterprises using a single personal account.
 
-Cần định nghĩa rõ:
+It is necessary to define clearly:
 
-| Khía cạnh | Câu hỏi thiết kế |
+| Aspect | Design Question |
 |---|---|
-| Danh tính | Một người có một tài khoản dùng nhiều tenant hay tài khoản riêng cho từng tenant? |
-| Xác thực | Mật khẩu, MFA và IdP có cần độc lập đến mức nào? |
-| Phân quyền | Quyền của cùng người có khác nhau giữa từng tenant không? |
-| Quản trị | Khách hàng được quản lý thành viên, cấu hình đăng nhập hay toàn bộ không gian danh tính? |
-| Dữ liệu | API, cơ sở dữ liệu, tệp và công việc nền cô lập tenant bằng cách nào? |
-| Vận hành | Có cần hạ tầng, lịch nâng cấp hoặc vùng triển khai riêng không? |
+| Identity | Does one person have a single account across multiple tenants or separate accounts per tenant? |
+| Authentication | To what extent do passwords, MFA, and IdPs need to be independent? |
+| Authorization | Do the permissions of the same person differ across tenants? |
+| Administration | Are customers allowed to manage members, login configuration, or the entire identity space? |
+| Data | How do APIs, databases, files, and background jobs isolate tenants? |
+| Operations | Are dedicated infrastructure, upgrade schedules, or deployment regions required? |
 
-Quyết định realm hay organization chỉ giải quyết một phần bức tranh này. Nó không tự thêm điều kiện tenant vào mọi câu truy vấn dữ liệu của ứng dụng.
+The realm-versus-organization decision only solves part of this picture. It does not automatically add a tenant condition to every data query in the application.
 
-## 2. Nhiều realm: tách không gian danh tính và cấu hình
+## 2. Multiple Realms: Separating Identity Spaces and Configurations
 
-Với mô hình realm cho từng tenant:
+With the realm-per-tenant model:
 
 ```text
 Keycloak deployment
 ├── realm acme
 │   ├── users / clients / roles / groups
-│   ├── cấu hình đăng nhập và IdP
-│   └── issuer, khóa và quản trị của realm
+│   ├── login and IdP configuration
+│   └── realm issuer, keys, and administration
 └── realm globex
     ├── users / clients / roles / groups
-    ├── cấu hình đăng nhập và IdP
-    └── issuer, khóa và quản trị của realm
+    ├── login and IdP configuration
+    └── realm issuer, keys, and administration
 ```
 
-Ví dụ issuer:
+Example issuers:
 
 ```text
 https://identity.example.org/realms/acme
 https://identity.example.org/realms/globex
 ```
 
-Một realm quản lý tập người dùng, credential, role, group và những cấu hình liên quan của nó. Những realm khác nhau là các không gian danh tính khác nhau theo mô hình Keycloak. Xem [các khái niệm realm](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_core_concepts_and_terms).
+A realm manages its set of users, credentials, roles, groups, and related configurations. Different realms are separate identity spaces according to the Keycloak model. See [core concepts and terms](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_core_concepts_and_terms).
 
-### 2.1. Điểm mạnh của ranh giới realm
+### 2.1. Strengths of the Realm Boundary
 
-Mỗi tenant có thể có client registration, mapper, policy đăng nhập, khóa và quản trị realm riêng theo khả năng sản phẩm. Thay đổi client hoặc policy trong realm Acme không phải là thao tác sửa cùng đối tượng cấu hình với realm Globex.
+Each tenant can have its own client registrations, mappers, login policies, keys, and realm administration according to product capabilities. Changing a client or policy in the Acme realm is not editing the same configuration object as in the Globex realm.
 
-Ứng dụng nhận biết issuer khác nhau và có thể ánh xạ mỗi issuer đã được tin cậy vào một tenant. Quản trị viên được cấp quyền trong một realm không mặc nhiên là quản trị viên realm khác; vẫn phải kiểm soát các quyền cấp server hoặc master realm.
+The application recognizes different issuers and can map each trusted issuer to a tenant. An administrator granted permissions in one realm is not implicitly an administrator of another realm; server-level or master realm permissions must still be controlled.
 
-Mô hình này phù hợp khi khách hàng cần một không gian danh tính riêng có nhiều cấu hình độc lập, hoặc khi vòng đời người dùng và client giữa các tenant khác biệt đáng kể.
+This model fits when customers require a dedicated identity space with many independent configurations, or when user and client lifecycles differ significantly between tenants.
 
-### 2.2. Chi phí cần chấp nhận
+### 2.2. Costs to Accept
 
-Nếu cùng một bộ ứng dụng phục vụ 500 realm, việc đăng ký client, mapper, policy và callback cần được quản lý trên 500 không gian cấu hình. Phải có cơ chế tự động hóa, quản lý phiên bản cấu hình và phát hiện sai lệch.
+If the same suite of applications serves 500 realms, client registrations, mappers, policies, and callbacks must be managed across 500 configuration spaces. Automation, configuration versioning, and drift detection must be in place.
 
-Các realm cũng tạo nhiều issuer, metadata và tập khóa cho các API cần chấp nhận. Hệ thống phải quản lý danh sách nguồn tin cậy, cache JWKS và quy tắc ánh xạ tenant thay vì bật chấp nhận mọi issuer được gửi đến.
+Realms also create multiple issuers, metadata endpoints, and key sets for APIs to accept. The system must manage trusted source lists, JWKS caching, and tenant mapping rules rather than enabling acceptance of any incoming issuer.
 
-Không có một số realm tối đa phù hợp cho mọi hệ thống. Tải đăng nhập, số client, số người dùng, cách vận hành và topology ảnh hưởng năng lực thực tế; cần đo bằng workload đại diện thay vì chọn kiến trúc theo một ngưỡng tùy ý.
+There is no single maximum number of realms suitable for every system. Login load, client count, user count, operational practices, and topology affect actual capacity; measure with a representative workload instead of choosing an architecture based on an arbitrary threshold.
 
-### 2.3. Realm không đồng nghĩa một deployment độc lập
+### 2.3. A Realm Is Not Equivalent to an Independent Deployment
 
-Hai realm cùng chạy trên một cụm Keycloak có thể vẫn dùng chung tiến trình, tài nguyên máy, cơ sở dữ liệu, mạng và đội vận hành. Một sự cố hạ tầng hoặc quyền quản trị cấp server vẫn có thể ảnh hưởng nhiều realm.
+Two realms running on the same Keycloak cluster may still share processes, compute resources, databases, networks, and operations teams. An infrastructure incident or server-level administrative privilege can still affect multiple realms.
 
-Nếu yêu cầu là phiên bản Keycloak riêng, chu kỳ nâng cấp riêng, tài nguyên chuyên dụng hoặc ranh giới hạ tầng riêng, chỉ tách realm thường chưa đủ. Cần đánh giá deployment, dữ liệu và quyền vận hành tương ứng.
+If the requirement is a separate Keycloak version, separate upgrade schedule, dedicated resources, or a separate infrastructure boundary, merely separating realms is usually insufficient. Deployment, data, and operational permissions must be evaluated accordingly.
 
-## 3. Nhiều organization trong một realm: chia sẻ nền tảng danh tính
+## 3. Multiple Organizations in One Realm: Sharing an Identity Foundation
 
-Với một realm chung:
+With a shared realm:
 
 ```text
 realm learning-b2b
-├── clients và chính sách realm dùng chung
-├── users trong không gian danh tính realm
+├── shared clients and realm policies
+├── users in the realm identity space
 ├── organization acme
-│   └── membership và cấu hình tổ chức phù hợp
+│   └── membership and applicable organization configuration
 └── organization globex
-    └── membership và cấu hình tổ chức phù hợp
+    └── membership and applicable organization configuration
 ```
 
-Issuer chung có thể là:
+The shared issuer can be:
 
 ```text
 https://identity.example.org/realms/learning-b2b
 ```
 
-Organization liên kết người dùng realm với một hoặc nhiều tổ chức theo khả năng phiên bản, hỗ trợ onboarding, IdP và ngữ cảnh tổ chức. Nó giúp biểu diễn quan hệ B2B mà không bắt buộc tạo lại toàn bộ bộ client và cấu hình realm cho từng khách hàng.
+An Organization links realm users to one or more organizations depending on version capabilities, supporting onboarding, IdPs, and organization context. It helps represent B2B relationships without requiring the entire set of clients and realm configurations to be recreated for each customer.
 
-### 3.1. Điều được chia sẻ
+### 3.1. What Is Shared
 
-Các organization trong cùng realm sử dụng chung không gian realm và issuer. Chúng không có một bộ khóa ký realm riêng mặc định cho từng organization. Những cấu hình realm không có cơ chế ghi đè theo organization vẫn là cấu hình chung.
+Organizations within the same realm share the realm space and issuer. They do not have a separate per-organization realm signing key set by default. Realm configurations that lack a per-organization override mechanism remain shared.
 
-Một lỗi cấu hình ở lớp dùng chung, chẳng hạn client mapper hoặc policy realm, có thể ảnh hưởng nhiều organization. Phạm vi tác động cần được đánh giá theo cấu hình thật, không theo việc giao diện có danh sách tổ chức riêng.
+A configuration error at the shared layer, such as a client mapper or realm policy, can affect multiple organizations. Blast radius must be evaluated based on actual configuration, not on whether the UI lists organizations separately.
 
-### 3.2. Điều có thể riêng theo organization
+### 3.2. What Can Be Organization-Specific
 
-Tính năng Organizations hỗ trợ cấu hình và quy trình gắn với tổ chức như membership, domain, onboarding, liên kết IdP và metadata tổ chức. Các phiên bản mới còn có những khả năng liên quan đến nhóm và quản trị theo tổ chức.
+The Organizations feature supports configurations and workflows tied to an organization, such as membership, domains, onboarding, IdP linking, and organization metadata. Newer versions also include capabilities related to organization groups and organization-scoped administration.
 
-Không nên kết luận “mỗi organization không thể có IdP riêng” hoặc “muốn quản trị riêng bắt buộc phải tạo realm” khi chưa đối chiếu phiên bản và phạm vi yêu cầu. Tuy nhiên những khả năng riêng này cũng không biến organization thành một realm đầy đủ với mọi thiết lập độc lập.
+One should not conclude that "each organization cannot have its own IdP" or "separate administration strictly requires creating a realm" without checking the deployed version and requirement scope. However, these per-organization capabilities do not turn an organization into a full realm with every setting independent.
 
-Đối với yêu cầu MFA hoặc điều kiện đăng nhập khác nhau, cần xem khả năng cấu hình flow/ngữ cảnh tổ chức thực tế. Nếu cần chính sách realm hoàn toàn độc lập, không nên giả định mọi khác biệt đều có thể biểu diễn bằng một thuộc tính organization.
+For different MFA or login condition requirements, check the actual flow/organization context configuration capabilities. If completely independent realm policies are required, do not assume every difference can be represented by an organization attribute.
 
-### 3.3. Tài khoản dùng nhiều tổ chức
+### 3.3. Accounts Participating in Multiple Organizations
 
-Một người dùng realm có thể có quan hệ với nhiều organization theo mô hình đang triển khai. Điều này phù hợp với cộng tác viên làm việc cho nhiều khách hàng mà không cần các tài khoản local hoàn toàn riêng biệt.
+A realm user can have relationships with multiple organizations depending on the deployed model. This fits consultants working for multiple customers without needing completely separate local accounts.
 
-Ứng dụng vẫn phải chọn đúng ngữ cảnh quyền. Có quyền quản trị ở Acme không đồng nghĩa có quyền quản trị ở Globex, dù subject người dùng là một.
+The application must still select the correct permission context. Having administrative permissions in Acme does not mean having administrative permissions in Globex, even though the user subject is the same.
 
-## 4. So sánh theo từng ranh giới
+## 4. Comparison Across Boundaries
 
-| Tiêu chí | Nhiều realm | Nhiều organization trong một realm |
+| Criterion | Multiple Realms | Multiple Organizations in One Realm |
 |---|---|---|
-| Issuer | Mỗi realm có issuer riêng | Chung issuer của realm |
-| Không gian tài khoản | Tách theo realm | Người dùng thuộc không gian realm chung, có membership tổ chức |
-| Client và mapper | Quản lý riêng trong từng realm | Thường dùng chung, có thể thiết kế thêm ngữ cảnh tổ chức |
-| Khóa ký realm | Cấu hình theo realm | Chung ranh giới khóa của realm |
-| Chính sách xác thực | Có không gian cấu hình realm độc lập | Chia sẻ nền tảng; khác biệt phụ thuộc cơ chế tổ chức/flow được hỗ trợ |
-| Chuyển tenant | Có thể đổi issuer và giao dịch/phiên của realm | Thường giữ issuer, đổi ngữ cảnh tổ chức theo thiết kế |
-| Quản trị | Có thể tách quản trị realm | Cần quyền tổ chức được cấu hình và kiểm chứng đúng phạm vi |
-| Tự động hóa | Nhiều bản cấu hình cần đồng bộ | Ít bản cấu hình realm hơn, nhưng ngữ cảnh tenant phức tạp hơn |
-| Sự cố hạ tầng | Vẫn có thể chung nếu cùng deployment | Thường chung cùng deployment và realm |
-| Cô lập dữ liệu ứng dụng | API và dữ liệu vẫn phải thực thi | API và dữ liệu vẫn phải thực thi |
+| Issuer | Each realm has its own issuer | Shared realm issuer |
+| Account space | Separated by realm | Users belong to a shared realm space, with organization memberships |
+| Clients and mappers | Managed separately in each realm | Usually shared; organization context can be designed on top |
+| Realm signing keys | Configured per realm | Shared realm key boundary |
+| Authentication policies | Independent realm configuration space | Shared foundation; differences depend on supported organization/flow mechanisms |
+| Tenant switching | Can switch issuer and realm transaction/session | Usually keeps issuer, switches organization context by design |
+| Administration | Can separate realm administration | Requires organization permissions configured and verified with proper scope |
+| Automation | Many configuration copies to synchronize | Fewer realm configuration copies, but more complex tenant context |
+| Infrastructure incidents | Can still be shared if on the same deployment | Usually shares the same deployment and realm |
+| Application data isolation | APIs and data layer must still enforce | APIs and data layer must still enforce |
 
-Đây là so sánh kiến trúc, không phải bảo đảm rằng mọi tính năng trong hai cột có hành vi giống nhau qua mọi phiên bản.
+This is an architectural comparison, not a guarantee that every feature in either column behaves identically across all versions.
 
-## 5. SSO và định danh người dùng thay đổi theo mô hình
+## 5. SSO and User Identification Change by Model
 
-### 5.1. Một người trong hai realm
+### 5.1. One Person in Two Realms
 
-Giả sử Lan làm việc với cả Acme và Globex. Với hai realm, danh tính ứng dụng phải phân biệt:
-
-```text
-(issuer acme, subject của Lan trong acme)
-(issuer globex, subject của Lan trong globex)
-```
-
-Cùng email không đủ chứng minh đây là cùng một tài khoản được phép ghép tự động. Nếu sản phẩm cần hồ sơ toàn cục, phải thiết kế liên kết danh tính có xác minh và quản lý vòng đời riêng.
-
-SSO session ở một realm không tự là cùng session local của realm khác. Hai realm có thể cùng broker đến một IdP bên ngoài và nhờ đó tạo trải nghiệm đăng nhập thuận tiện hơn, nhưng token và không gian cấu hình của chúng vẫn khác nhau.
-
-### 5.2. Một người trong hai organization
-
-Trong realm chung, Lan có thể giữ cùng cặp issuer/subject khi làm việc trong nhiều organization. Membership và quyền được đánh giá theo tổ chức đang thao tác.
-
-Một nút “Chuyển sang Globex” không được chỉ thay màu giao diện hoặc gán header `X-Tenant: globex`. Ứng dụng cần lấy ngữ cảnh phù hợp, kiểm tra Lan là thành viên được phép và áp dụng quyền của Globex cho request mới.
-
-Nếu đã lấy token theo một organization cụ thể, cần bảo đảm thao tác chuyển tổ chức không tiếp tục dùng bằng chứng quyền cũ sai ngữ cảnh. Nếu token chứa nhiều organization, API cũng không được mặc định ghép mọi quyền thành một tập quyền chung.
-
-## 6. Token và API phải giữ được ràng buộc tenant
-
-### 6.1. Nhiều realm: issuer phải khớp tenant đích
-
-Giả sử API tin cả hai issuer Acme và Globex. Một token Acme có chữ ký đúng không mặc nhiên được đọc dữ liệu tại route `/tenants/globex/courses`.
-
-API cần đối chiếu token với bảng cấu hình tenant đáng tin:
+Suppose Lan works with both Acme and Globex. With two realms, application identity must distinguish:
 
 ```text
-Tenant acme   -> issuer đã đăng ký cho acme
-Tenant globex -> issuer đã đăng ký cho globex
+(issuer acme, Lan's subject in acme)
+(issuer globex, Lan's subject in globex)
 ```
 
-Tùy kiến trúc, có thể còn cần đối chiếu client, audience, grant và quyền. Không chỉ kiểm tra “issuer nằm trong danh sách bất kỳ” rồi bỏ qua mối liên hệ với tenant của tài nguyên.
+Having the same email is not sufficient proof that these are the same account eligible for automatic merging. If the product requires a global profile, verified identity linking and separate lifecycle management must be designed.
 
-Cũng không đọc issuer tùy ý từ request rồi tự tải discovery của nó. Nguồn tin cậy phải được đăng ký hoặc onboard theo quy trình có kiểm soát.
+An SSO session in one realm is not automatically the same local session in another realm. Two realms can broker to the same external IdP and thereby provide a smoother login experience, but their tokens and configuration spaces remain distinct.
 
-### 6.2. Organization claim là dữ liệu đầu vào, không tự là bộ lọc dữ liệu
+### 5.2. One Person in Two Organizations
 
-Trong mô hình organization, Keycloak có thể đưa thông tin tổ chức vào token khi client request scope và cấu hình mapper phù hợp. Ví dụ phần claim minh họa:
+In a shared realm, Lan can keep the same issuer/subject pair while working across multiple organizations. Membership and permissions are evaluated according to the organization currently being operated on.
+
+A "Switch to Globex" button must not merely change the UI theme or set an `X-Tenant: globex` header. The application needs to obtain the appropriate context, verify that Lan is an authorized member, and apply Globex permissions to the new request.
+
+If a token was obtained for a specific organization, ensure that switching organizations does not continue using stale permission evidence from the wrong context. If a token contains multiple organizations, the API must likewise not default to merging all permissions into a single shared permission set.
+
+## 6. Tokens and APIs Must Maintain the Tenant Binding
+
+### 6.1. Multiple Realms: The Issuer Must Match the Target Tenant
+
+Suppose the API trusts both the Acme and Globex issuers. A validly signed Acme token is not implicitly allowed to read data at route `/tenants/globex/courses`.
+
+The API needs to match the token against a trusted tenant configuration table:
+
+```text
+Tenant acme   -> issuer registered for acme
+Tenant globex -> issuer registered for globex
+```
+
+Depending on the architecture, it may also be necessary to validate the client, audience, grant, and permissions. Do not simply check "is the issuer in some allowlist" and ignore its relationship to the resource's tenant.
+
+Likewise, do not read an arbitrary issuer from the request and dynamically fetch its discovery metadata. Trusted sources must be registered or onboarded through a controlled process.
+
+### 6.2. Organization Claims Are Input Data, Not an Automatic Data Filter
+
+In the organization model, Keycloak can include organization information in the token when the client requests the appropriate scope and mappers are configured. Illustrative claim excerpt:
 
 ```json
 {
@@ -185,11 +185,11 @@ Trong mô hình organization, Keycloak có thể đưa thông tin tổ chức v�
 }
 ```
 
-Không mặc định claim luôn có ID hoặc mọi thuộc tính: việc xuất chúng phụ thuộc mapper và cấu hình. Các dạng scope như `organization`, `organization:<alias>` hoặc `organization:*` phục vụ những yêu cầu ngữ cảnh khác nhau. Xem [Mapping organization claims](https://www.keycloak.org/docs/26.8.1/server_admin/#_mapping_organization_claims).
+Do not assume the claim always includes the ID or all attributes: their inclusion depends on mappers and configuration. Scope forms such as `organization`, `organization:<alias>`, or `organization:*` serve different context requirements. See [Mapping organization claims](https://www.keycloak.org/docs/26.8.1/server_admin/#_mapping_organization_claims).
 
-Sau khi xác minh access token, API ánh xạ organization sang tenant nghiệp vụ bằng quy tắc rõ ràng. Tên hiển thị hoặc một chuỗi tùy ý do caller gửi không nên tự trở thành khóa quyền truy cập.
+After verifying the access token, the API maps the organization to a business tenant using explicit rules. A display name or an arbitrary string sent by the caller should not become an access control key by itself.
 
-Một luồng kiểm tra khái niệm:
+A conceptual verification flow:
 
 ```text
 identity = verifyAccessToken(request.token)
@@ -202,11 +202,11 @@ requirePermissionWithinTenant(identity, tenant, action, resource)
 executeDataOperationWithTenantConstraint(tenant, resource)
 ```
 
-Mã giả không giả định mọi thông tin đều có sẵn trong token. Hệ thống cần chọn nguồn dữ liệu và độ mới phù hợp cho từng điều kiện.
+This pseudocode does not assume all information is present in the token. The system needs to choose the appropriate data source and freshness for each condition.
 
-### 6.3. Ràng buộc dữ liệu vẫn cần có ở tầng ứng dụng
+### 6.3. Data Constraints Are Still Required at the Application Layer
 
-Ví dụ câu truy vấn có tham số:
+Parameterized query example:
 
 ```sql
 SELECT id, title
@@ -215,132 +215,132 @@ WHERE tenant_id = :authorized_tenant_id
   AND id = :course_id;
 ```
 
-`:authorized_tenant_id` phải là tenant đã được kiểm tra quyền, không phải giá trị raw từ request. Với thao tác ghi, job nền, search index, cache hoặc kho tệp, cũng cần giữ ràng buộc tương ứng.
+`:authorized_tenant_id` must be the authorized tenant, not a raw value from the request. For writes, background jobs, search indexes, caches, or file storage, corresponding constraints must also be maintained.
 
-Organization membership không tự thêm điều kiện SQL này. Realm riêng cũng không tự ngăn API dùng một connection hoặc truy vấn sai tenant.
+Organization membership does not automatically add this SQL condition. Separate realms also do not automatically prevent an API from using a shared connection or querying the wrong tenant.
 
-## 7. Quyền của người dùng và quyền quản trị là hai lớp khác nhau
+## 7. User Permissions and Administrative Permissions Are Two Different Layers
 
-Một người có role nghiệp vụ `tenant-admin` trong sản phẩm chưa chắc được phép gọi Admin REST API của Keycloak. Ngược lại, quyền quản trị Keycloak có thể mạnh hơn nhiều so với quyền trong giao diện khách hàng.
+Someone with a business role `tenant-admin` in the product is not necessarily permitted to call the Keycloak Admin REST API. Conversely, Keycloak administrative permissions can be far broader than permissions in the customer UI.
 
-### 7.1. Khi dùng realm riêng
+### 7.1. When Using Separate Realms
 
-Có thể cấp quyền quản trị phù hợp trong realm của khách hàng. Tuy vậy không cấp quyền master/server rộng chỉ để khách hàng tự quản lý thành viên.
+Appropriate administrative permissions can be granted within the customer's realm. However, do not grant broad master/server permissions just so customers can self-manage members.
 
-Ngay cả trong một realm, `realm-admin` là quyền rất mạnh. Nếu nhu cầu chỉ là mời hoặc vô hiệu hóa một nhóm người dùng, cần xem phạm vi quyền nhỏ hơn thay vì mặc định trao toàn bộ quản trị realm.
+Even within a single realm, `realm-admin` is a very powerful permission. If the need is only to invite or disable a subset of users, evaluate narrower permission scopes instead of granting full realm administration by default.
 
-### 7.2. Khi dùng organization chung realm
+### 7.2. When Using Organizations in a Shared Realm
 
-Cần xem phiên bản có hỗ trợ phân quyền quản trị tổ chức đến mức nào và những thao tác nào được bao phủ. Keycloak đã bổ sung Organizations vào cơ chế fine-grained admin permissions; [giới thiệu FGAP cho Organizations](https://www.keycloak.org/2026/05/org-fgap) giải thích mục tiêu giới hạn quyền theo từng tổ chức.
+Check to what extent the deployed version supports delegated organization administration and which operations are covered. Keycloak has added Organizations to its fine-grained admin permissions mechanism; the [FGAP for Organizations introduction](https://www.keycloak.org/2026/05/org-fgap) explains the goal of scoping permissions per organization.
 
-Không giả định một role tên `manage-organizations` chỉ có hiệu lực với organization mà người nhận là thành viên. Role quản trị rộng và permission theo từng resource là các cơ chế khác nhau; phải kiểm tra phạm vi thực tế của cả Admin Console lẫn API.
+Do not assume a role named `manage-organizations` only applies to the organization of which the recipient is a member. Broad administrative roles and per-resource permissions are different mechanisms; verify the actual scope in both the Admin Console and the API.
 
-Nếu xây portal quản trị tenant bằng backend service account, backend phải kiểm tra người quản trị được thao tác trên organization nào trước khi dùng quyền mạnh của mình. Không để caller tự chọn organization ID rồi backend chuyển tiếp nguyên yêu cầu quản trị.
+If building a tenant admin portal backed by a service account, the backend must verify which organizations the administrator is allowed to act on before exercising its privileged credentials. Do not let the caller pick an organization ID and have the backend forward the administrative request verbatim.
 
-### 7.3. Role cần gắn đúng ngữ cảnh
+### 7.3. Roles Must Carry Proper Context
 
-Tên role `admin` không đủ thể hiện tenant. Trong mô hình realm, issuer giúp phân biệt không gian; trong mô hình organization, cần giữ rõ quyền thuộc organization nào theo cấu trúc token hoặc nguồn quyền được thiết kế.
+A role name `admin` does not sufficiently represent the tenant. In the realm model, the issuer helps distinguish spaces; in the organization model, it is necessary to preserve which organization a permission belongs to according to the designed token structure or permission source.
 
-Khả năng group/role theo organization và mapper phụ thuộc phiên bản. Không giả định các nhóm tổ chức có thể thay thế mọi loại nhóm hoặc dùng được trong mọi policy engine. Khi đánh giá kiến trúc, cần kiểm chứng cơ chế thực tế thay vì dựa vào tên tính năng.
+Per-organization group/role capabilities and mappers depend on the version. Do not assume organization groups can replace every type of group or be used in every policy engine. When evaluating architecture, verify the actual mechanism rather than relying on feature names.
 
-## 8. Vòng đời tổ chức và tài khoản có thể quyết định lựa chọn
+## 8. Organization and Account Lifecycles Can Determine the Choice
 
-Khi một khách hàng rời nền tảng, cần biết thao tác nào phải xảy ra:
+When a customer leaves the platform, determine what actions must happen:
 
-- Chặn quyền vào dữ liệu tenant.
-- Thu hồi membership, invitation và quyền quản trị.
-- Xử lý phiên, token và cache theo yêu cầu độ mới.
-- Giữ hoặc xóa tài khoản nếu người đó còn làm việc với tenant khác.
-- Dọn dữ liệu nghiệp vụ, tích hợp và mapping theo chính sách của sản phẩm.
+- Block access to tenant data.
+- Revoke memberships, invitations, and administrative permissions.
+- Handle sessions, tokens, and caches according to freshness requirements.
+- Retain or delete the account if that person still works with other tenants.
+- Clean up business data, integrations, and mappings according to product policy.
 
-Trong mô hình organization, cần hiểu phân biệt managed và unmanaged member của Keycloak. Cách người dùng được onboard có thể ảnh hưởng việc tài khoản tồn tại độc lập với tổ chức hay bị ràng buộc vào vòng đời tổ chức. Không thực hiện xóa hàng loạt chỉ dựa trên giả định “xóa membership luôn chỉ bỏ liên kết”.
+In the organization model, understand Keycloak's distinction between managed and unmanaged members. How a user is onboarded can affect whether the account exists independently of the organization or is bound to the organization's lifecycle. Do not perform bulk deletions based on the assumption that "removing membership always only drops a link".
 
-Trong mô hình realm, xóa một realm cũng là thao tác có phạm vi rộng: tài khoản, client và cấu hình danh tính trong đó có thể bị ảnh hưởng. Không dùng thao tác này như cách tắt thuê bao tạm thời nếu quy trình thực tế cần khả năng khôi phục hoặc giữ lịch sử.
+In the realm model, deleting a realm is also a broad-scope operation: accounts, clients, and identity configurations inside it can be affected. Do not use this operation as a way to temporarily suspend a subscription if the actual workflow requires recovery or history retention.
 
-Với cả hai mô hình, tắt tenant trong sản phẩm nên có một điểm kiểm soát truy cập nghiệp vụ rõ ràng. Đừng phụ thuộc duy nhất vào thời điểm mọi token cũ hết hạn nếu yêu cầu ngăn truy cập cần nhanh hơn.
+In both models, disabling a tenant in the product should have an explicit business access control point. Do not rely solely on waiting for all old tokens to expire if access prevention needs to take effect sooner.
 
-## 9. Vận hành và phạm vi ảnh hưởng
+## 9. Operations and Blast Radius
 
-### 9.1. Nhiều realm cần quản lý cấu hình như một tập sản phẩm
+### 9.1. Multiple Realms Require Managing Configuration Like a Product Fleet
 
-Nên có template và phiên bản cho các thành phần dùng chung: client, scope, mapper, flow, role và những chính sách cần thiết. Theo dõi realm nào đã nhận phiên bản nào và cách xử lý ngoại lệ có chủ đích.
+Maintain templates and versioning for shared components: clients, scopes, mappers, flows, roles, and required policies. Track which realm has received which version and how intentional exceptions are handled.
 
-Một lần thay redirect URI của ứng dụng dùng chung có thể cần cập nhật nhiều realm. Nếu chỉ một phần được cập nhật, lỗi đăng nhập sẽ xuất hiện theo khách hàng và khó nhìn thấy từ một bài kiểm tra tổng quát.
+A single redirect URI change for a shared application may require updating many realms. If only a subset is updated, login failures will appear per customer and be hard to catch from a single generic test.
 
-Thêm realm cũng cần quy trình onboarding issuer vào API, gateway và hệ thống quan sát. Xóa realm phải gỡ các nguồn tin cậy tương ứng khi không còn cần, tránh giữ cấu hình bỏ quên.
+Adding a realm also requires an onboarding process for the issuer across APIs, gateways, and observability systems. Removing a realm must remove the corresponding trust entries when no longer needed, avoiding orphaned configurations.
 
-### 9.2. Một realm nhiều organization cần kiểm soát thay đổi dùng chung
+### 9.2. One Realm with Multiple Organizations Requires Controlling Shared Changes
 
-Cấu hình chung làm giảm số lần lặp, nhưng một mapper sai hoặc flow chung bị thay đổi có thể ảnh hưởng nhiều khách hàng ngay lập tức. Cần kiểm chứng với những kiểu tổ chức khác nhau trước thay đổi.
+Shared configuration reduces repetition, but a bad mapper or modified shared flow can impact many customers immediately. Verify against different organization profiles before rolling out changes.
 
-Cache phải giữ ngữ cảnh tenant trong key khi dữ liệu hoặc quyết định phụ thuộc tenant. Một cache theo subject đơn lẻ có thể làm quyền của Acme được dùng nhầm khi người dùng chuyển sang Globex.
+Caches must include tenant context in the key whenever data or decisions depend on the tenant. A cache keyed solely by subject can cause Acme's permissions to be reused erroneously when the user switches to Globex.
 
-Tải lớn từ một organization có thể ảnh hưởng những organization khác nếu dùng chung tài nguyên mà không có cơ chế kiểm soát phù hợp. Tách organization không tự tạo quota CPU, connection hoặc rate limit độc lập.
+Heavy load from one organization can affect other organizations if resources are shared without proper controls. Separating organizations does not automatically create independent CPU, connection, or rate-limit quotas.
 
-### 9.3. Quan sát theo tenant nhưng tránh phơi lộ dữ liệu
+### 9.3. Tenant-Aware Observability Without Exposing Data
 
-Log nên liên kết issuer, subject, tenant nghiệp vụ, organization/realm mapping và kết quả phân quyền phù hợp. Dữ liệu này giúp phân biệt lỗi cấu hình toàn nền tảng với lỗi riêng khách hàng.
+Logs should correlate issuer, subject, business tenant, organization/realm mapping, and relevant authorization outcomes. This data helps distinguish platform-wide configuration errors from customer-specific errors.
 
-Không ghi token nguyên vẹn hoặc mọi thuộc tính tổ chức vào log theo mặc định. Nếu gắn tenant vào metrics, đánh giá cardinality và khả năng lọc dữ liệu quan sát theo quyền của đội vận hành.
+Do not log raw tokens or all organization attributes by default. If attaching tenant identifiers to metrics, evaluate cardinality and how observability data is filtered by operations team permissions.
 
-## 10. Ba tình huống lựa chọn
+## 10. Three Selection Scenarios
 
-### 10.1. SaaS dùng chung sản phẩm, người dùng cộng tác nhiều khách hàng
+### 10.1. Shared-Product SaaS Where Users Collaborate Across Multiple Customers
 
-Các khách hàng dùng cùng ứng dụng, trải nghiệm đăng nhập chủ yếu chung; một người cần tham gia nhiều tổ chức và quyền khác nhau theo ngữ cảnh.
+Customers use the same application with a mostly shared login experience; a single person needs to participate in multiple organizations with context-dependent permissions.
 
-Organizations trong một realm là phương án đáng đánh giá vì giảm lặp cấu hình danh tính và hỗ trợ quan hệ membership dùng chung tài khoản. Điều kiện đi kèm là API giữ tenant context đúng, quản trị tổ chức được giới hạn và các yêu cầu khác biệt đều được tính năng phiên bản hỗ trợ.
+Organizations in one realm is worth evaluating because it reduces identity configuration duplication and supports shared-account membership relationships. Prerequisites are that APIs maintain proper tenant context, organization administration is scoped, and any differences are supported by the deployed version's features.
 
-### 10.2. Khách hàng cần không gian danh tính độc lập
+### 10.2. Customers Requiring Independent Identity Spaces
 
-Mỗi khách hàng cần quản lý client, khóa, chính sách realm và vòng đời tài khoản riêng, với mức độc lập vượt quá cấu hình theo organization.
+Each customer needs to manage its own clients, keys, realm policies, and account lifecycles, with a level of independence beyond per-organization configuration.
 
-Nhiều realm phù hợp hơn để biểu diễn các không gian đó. Cần dự toán tự động hóa, xử lý nhiều issuer và trải nghiệm người dùng tham gia nhiều realm.
+Multiple realms are better suited to represent those spaces. Budget for automation, multi-issuer handling, and the user experience for individuals participating in multiple realms.
 
-Nếu còn cần hạ tầng hoặc lịch nâng cấp riêng, đánh giá deployment riêng thay vì dừng ở bước tách realm.
+If separate infrastructure or upgrade schedules are also required, evaluate separate deployments rather than stopping at realm separation.
 
-### 10.3. Mô hình lai
+### 10.3. Hybrid Model
 
-Một nhóm khách hàng dùng realm chung với Organizations; một số khách hàng có yêu cầu đặc biệt dùng realm hoặc deployment riêng. Cách này có thể đáp ứng nhiều phân khúc nhưng làm tăng số kiểu tích hợp.
+One group of customers shares a realm using Organizations; certain customers with special requirements use dedicated realms or dedicated deployments. This approach can serve multiple segments but increases the number of integration paths.
 
-Ứng dụng cần một lớp cấu hình tenant thống nhất, chẳng hạn ánh xạ tenant vào issuer, client/audience và organization context khi có. Không để logic nghiệp vụ rải rác các ngoại lệ theo tên khách hàng.
+The application needs a unified tenant configuration layer, such as mapping a tenant to its issuer, client/audience, and organization context where applicable. Do not scatter customer-name exceptions throughout business logic.
 
-Mô hình lai chỉ có ý nghĩa khi đội vận hành sẵn sàng duy trì nhiều đường onboarding, kiểm chứng và xử lý sự cố; nó không phải cách miễn phí để có ưu điểm của cả hai mô hình.
+The hybrid model only makes sense when the operations team is ready to maintain multiple onboarding, verification, and incident-response paths; it is not a free way to get the benefits of both models.
 
-## 11. Ghi quyết định kiến trúc theo tiêu chí có thể kiểm chứng
+## 11. Recording Architecture Decisions Using Verifiable Criteria
 
-Một bản quyết định nên ghi:
+A decision record should capture:
 
 ```text
-Đơn vị tenant trong sản phẩm:
-Mô hình chọn: nhiều realm / organizations / lai
-Ranh giới danh tính và issuer:
-Những cấu hình khách hàng được tự quản:
-Yêu cầu khác biệt về đăng nhập và IdP:
-Cách người dùng tham gia nhiều tenant:
-Nguồn quyền và tenant context tại API:
-Cách chặn truy cập sau khi thu hồi:
-Mức cô lập hạ tầng cần thiết:
-Phiên bản Keycloak và tính năng đã kiểm chứng:
-Giới hạn đã chấp nhận:
+Tenant unit in the product:
+Chosen model: multiple realms / organizations / hybrid
+Identity and issuer boundary:
+Configurations customers can self-manage:
+Differential requirements for login and IdPs:
+How users participate in multiple tenants:
+Permission source and tenant context at the API:
+How access is blocked after revocation:
+Required infrastructure isolation level:
+Verified Keycloak version and features:
+Accepted limitations:
 ```
 
-Đừng chọn chỉ bằng số lượng khách hàng hoặc câu “Organizations nhẹ hơn”. Hãy kiểm chứng những tình huống quyết định sự phù hợp:
+Do not choose solely based on customer count or the claim that "Organizations is lighter". Verify the scenarios that determine fit:
 
-1. Một người ở hai tenant nhưng có quyền khác nhau.
-2. Token tenant A được dùng để gọi tài nguyên tenant B.
-3. Quản trị viên tenant A thử xem hoặc sửa tenant B qua cả UI lẫn API.
-4. Đổi chính sách hoặc IdP của một khách hàng và quan sát phạm vi ảnh hưởng.
-5. Thu hồi membership, tắt tenant hoặc xóa tổ chức khi người dùng còn quan hệ khác.
-6. Cache nóng, nhiều replica và token cũ còn hiệu lực sau thay đổi quyền.
-7. Khôi phục cấu hình hoặc di chuyển một tenant sang mô hình khác.
+1. One person in two tenants with different permissions.
+2. A tenant A token used to call tenant B resources.
+3. A tenant A administrator attempting to view or edit tenant B through both UI and API.
+4. Changing a policy or IdP for one customer and observing the blast radius.
+5. Revoking membership, disabling a tenant, or deleting an organization while the user retains other relationships.
+6. Warm caches, multiple replicas, and old tokens still valid after permission changes.
+7. Restoring configuration or migrating a tenant to a different model.
 
-## 12. Chuẩn bị đường di chuyển khi yêu cầu thay đổi
+## 12. Preparing a Migration Path When Requirements Change
 
-Dù chọn mô hình nào, nên dùng tenant ID nghiệp vụ ổn định và lưu mapping tới realm hoặc organization thay vì lấy trực tiếp tên cấu hình làm khóa dữ liệu cốt lõi.
+Whichever model is chosen, use a stable business tenant ID and store the mapping to the realm or organization rather than using the configuration name directly as the core data key.
 
-Di chuyển từ một organization sang realm riêng thường làm thay đổi issuer và có thể thay subject, client, session cùng cấu trúc quyền. Không ghép tài khoản chỉ bằng email, và không giả định mọi credential hoặc phiên hiện tại chuyển nguyên trạng sang không gian mới.
+Migrating from an organization to a dedicated realm usually changes the issuer and may change the subject, client, session, and permission structure. Do not merge accounts solely by email, and do not assume existing credentials or sessions transfer verbatim to the new space.
 
-Cần kế hoạch liên kết danh tính được xác minh, đổi nguồn tin cậy của API, cập nhật mapping dữ liệu, kiểm tra quyền và xử lý rollback. Một giai đoạn cho phép song song hai issuer cũng phải giữ ràng buộc tenant; nó không được biến thành chấp nhận rộng mọi token trong quá trình chuyển đổi.
+A plan is needed for verified identity linking, updating API trust sources, updating data mappings, verifying permissions, and handling rollback. A transition period allowing two issuers in parallel must still enforce tenant bindings; it must not turn into broad acceptance of any token during migration.
 
-Chọn nhiều realm khi cần ranh giới cấu hình danh tính độc lập. Chọn Organizations khi quan hệ B2B và nền tảng danh tính dùng chung phù hợp với yêu cầu đã kiểm chứng. Trong cả hai trường hợp, bảo vệ đa tenant chỉ hoàn chỉnh khi định danh, ngữ cảnh quyền, dữ liệu và vận hành cùng giữ đúng ranh giới của sản phẩm.
+Choose multiple realms when independent identity configuration boundaries are needed. Choose Organizations when B2B relationships and a shared identity foundation fit verified requirements. In both cases, multi-tenant protection is only complete when identity, permission context, data, and operations all enforce the product's boundaries.

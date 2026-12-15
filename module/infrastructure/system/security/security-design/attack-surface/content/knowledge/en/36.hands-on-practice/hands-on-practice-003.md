@@ -1,65 +1,65 @@
-# Phân loại public và internal surface
+# Classifying Public and Internal Surface
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài thực hành này, người học có thể:
+After this hands-on practice, learners can:
 
-- Phân biệt bề mặt tấn công public, internal và các vùng truy cập có điều kiện.
-- Phân loại tài sản theo khả năng truy cập thực tế, danh tính, mạng, trust boundary và đường định tuyến.
-- Nhận diện dịch vụ nội bộ bị phơi lộ gián tiếp qua proxy, VPN, peering, load balancer hoặc cấu hình cloud.
-- Xác định mức độ nhạy cảm, chủ sở hữu, mục đích và bằng chứng cho từng điểm vào.
-- Xây dựng inventory và ma trận phân loại để ưu tiên giảm bề mặt tấn công.
-- Kiểm chứng phân loại bằng cấu hình, quan sát mạng, log và kiểm thử trong phạm vi được phép.
+- Distinguish public, internal, and conditionally accessible attack surfaces.
+- Classify assets by actual reachability, identity, network, trust boundary, and routing path.
+- Identify internal services indirectly exposed via proxies, VPNs, peering, load balancers, or cloud configurations.
+- Determine sensitivity, ownership, purpose, and evidence for each entry point.
+- Build an inventory and classification matrix to prioritize attack surface reduction.
+- Verify classifications using configurations, network observations, logs, and authorized testing.
 
-## 1. Tình huống thực hành
+## 1. Practice Scenario
 
-Một doanh nghiệp vận hành ứng dụng thương mại điện tử trên cloud. Website công khai phục vụ khách hàng; API xử lý đơn hàng được đặt trong mạng riêng; database chỉ dành cho backend; nhóm vận hành có dashboard quản trị; hệ thống CI/CD triển khai workload; một số dịch vụ kết nối qua VPN và peering tới hệ thống tại văn phòng.
+An enterprise operates an e-commerce application on the cloud. A public website serves customers; the order-processing API resides in a private network; the database is dedicated to the backend; operations staff use an administrative dashboard; CI/CD deploys workloads; and several services connect via VPN and peering to corporate office systems.
 
-Inventory hiện tại gắn nhãn `public` cho website và `internal` cho mọi tài sản còn lại. Nhóm an ninh phát hiện một dashboard quản trị có địa chỉ private nhưng được truy cập qua VPN của nhiều nhà thầu; một API nội bộ được public load balancer định tuyến tới; một database không có public IP nhưng có thể được truy cập từ mạng peering rộng; và một endpoint thử nghiệm vẫn được công bố qua DNS công khai.
+The current inventory labels the website `public` and every other asset `internal`. The security team discovers an admin dashboard with a private address accessible over a VPN shared by multiple contractors; an internal API routed by a public load balancer; a database lacking a public IP but reachable from a broad peering network; and a test endpoint still published in public DNS.
 
-Nhóm cần phân loại lại toàn bộ surface để xác định điểm nào thực sự public, điểm nào chỉ truy cập được từ một miền nội bộ, điểm nào có đường truy cập gián tiếp và điểm nào chưa đủ bằng chứng. Mục tiêu không chỉ là gắn nhãn mạng, mà là hiểu ai có thể tiếp cận tài sản, bằng danh tính nào, qua đường nào và với quyền gì.
+The team needs to reclassify the entire surface to determine which points are genuinely public, which are reachable only from an internal domain, which have indirect access paths, and which lack sufficient evidence. The goal is not merely to apply network labels, but to understand who can reach an asset, under which identity, via which path, and with what privileges.
 
-## 2. Public surface và internal surface
+## 2. Public Surface and Internal Surface
 
-**Public surface** là phần hệ thống có thể được tiếp cận từ Internet hoặc từ một miền bên ngoài tổ chức mà tổ chức không kiểm soát đầy đủ. Public surface thường gồm website, API công khai, DNS record, địa chỉ IP public, load balancer, CDN, cổng webhook, dịch vụ file transfer và các endpoint được đối tác bên ngoài gọi.
+**Public surface** is the portion of a system reachable from the Internet or from an external domain not fully controlled by the organization. Public surface typically includes websites, public APIs, DNS records, public IP addresses, load balancers, CDNs, webhook ports, file transfer services, and endpoints invoked by external partners.
 
-**Internal surface** là phần hệ thống chỉ có thể tiếp cận qua các miền mạng, danh tính hoặc thiết bị được tổ chức kiểm soát. Ví dụ: API chỉ dành cho workload trong private subnet, database chỉ nhận kết nối từ application security group, dashboard chỉ qua mạng quản trị hoặc service chỉ được gọi bằng workload identity được xác thực.
+**Internal surface** is the portion of a system reachable only through network domains, identities, or devices controlled by the organization. Examples include an API restricted to workloads in a private subnet, a database accepting connections only from an application security group, a dashboard accessible only via a management network, or a service callable only using an authenticated workload identity.
 
-Tuy nhiên, nhãn `internal` không đồng nghĩa với `trusted` hoặc `safe`. Một mạng nội bộ có thể chứa thiết bị bị xâm nhập, tài khoản nhà thầu, workload đa tenant, VPN có phạm vi rộng hoặc route peering không được giới hạn. Một endpoint private vẫn có thể trở thành đường tấn công nếu kẻ tấn công chiếm được máy trong cùng mạng hoặc danh tính có quyền truy cập.
+However, the `internal` label does not mean `trusted` or `safe`. An internal network may host compromised devices, contractor accounts, multi-tenant workloads, overly broad VPNs, or unrestricted peering routes. A private endpoint can still become an attack path if an attacker compromises a machine on the same network or an authorized identity.
 
-Vì vậy, phân loại cần xét đồng thời:
+Therefore, classification must evaluate simultaneously:
 
-- **Khả năng tiếp cận:** Internet, đối tác, VPN, mạng văn phòng, private network, cluster hoặc localhost.
-- **Danh tính:** anonymous, người dùng, nhân viên, nhà thầu, service account, workload identity hoặc quản trị viên.
-- **Đường truy cập:** DNS, IP, port, protocol, proxy, gateway, load balancer, tunnel, peering và service mesh.
-- **Kiểm soát:** xác thực, phân quyền, lọc mạng, thiết bị tin cậy, mã hóa, logging và rate limit.
-- **Tác động:** dữ liệu, quyền quản trị, khả năng thực thi, phụ thuộc và mức độ quan trọng nghiệp vụ.
+- **Reachability:** Internet, partner, VPN, office network, private network, cluster, or localhost.
+- **Identity:** anonymous, user, employee, contractor, service account, workload identity, or administrator.
+- **Access path:** DNS, IP, port, protocol, proxy, gateway, load balancer, tunnel, peering, and service mesh.
+- **Controls:** authentication, authorization, network filtering, device trust, encryption, logging, and rate limiting.
+- **Impact:** data, administrative privileges, code execution capability, dependencies, and business criticality.
 
-## 3. Mô hình phân loại nhiều vùng
+## 3. Multi-Zone Classification Model
 
-Không phải mọi tài sản chỉ thuộc một trong hai nhóm public hoặc internal. Một số tài sản có thể được công bố cho đối tác cụ thể, chỉ dành cho người dùng đã xác thực, hoặc truy cập qua một gateway có kiểm soát. Dùng các lớp dưới đây để mô tả chính xác hơn.
+Not every asset falls neatly into just public or internal. Some assets are exposed only to specific partners, restricted to authenticated users, or accessed through a controlled gateway. Use the tiers below for finer-grained classification.
 
-| Lớp surface | Đặc điểm | Ví dụ | Câu hỏi cần xác minh |
+| Surface Tier | Characteristics | Examples | Questions to Verify |
 |---|---|---|---|
-| Public unauthenticated | Có thể truy cập từ Internet mà chưa cần danh tính | Trang giới thiệu, endpoint health công khai | Có lộ thông tin hoặc chức năng không cần thiết không? |
-| Public authenticated | Internet có thể tiếp cận; chức năng yêu cầu xác thực | Customer API, portal khách hàng | Có kiểm tra quyền, tenant, rate limit và abuse control không? |
-| Partner/external restricted | Chỉ đối tác hoặc nguồn ngoài đã đăng ký được phép gọi | B2B API, webhook, SFTP gateway | Danh tính đối tác, nguồn mạng và credential được giới hạn thế nào? |
-| Remote workforce | Truy cập qua VPN, ZTNA hoặc identity-aware proxy | Admin portal, ứng dụng nội bộ cho nhân viên | Ai được vào, thiết bị nào, scope VPN rộng tới đâu? |
-| Internal application | Chỉ workload hoặc miền mạng nội bộ được truy cập | Order service, internal API | Có xác thực service-to-service và phân quyền riêng không? |
-| Restricted data plane | Chỉ workload hoặc danh tính cụ thể được truy cập | Database, cache, secret manager | Có giới hạn nguồn, quyền và audit ở mức dữ liệu không? |
-| Management plane | Giao diện điều khiển hạ tầng hoặc ứng dụng | Cloud console, Kubernetes API, CI/CD | Có tách biệt, MFA, quyền tạm thời và audit không? |
-| Local/host-only | Chỉ truy cập từ cùng host, container hoặc process namespace | Admin socket, localhost metrics | Có thể bị proxy, SSRF hoặc container khác tiếp cận không? |
-| Unknown/unverified | Chưa đủ bằng chứng để xác định khả năng truy cập | IP lạ, DNS chưa rõ owner, service mới | Cần nguồn dữ liệu hoặc phép kiểm tra nào để phân loại? |
+| Public unauthenticated | Reachable from the Internet without identity | Landing pages, public health endpoints | Is unintended information or functionality exposed? |
+| Public authenticated | Reachable from Internet; functions require auth | Customer API, customer portal | Are permissions, tenant isolation, rate limits, and abuse controls enforced? |
+| Partner/external restricted | Only registered partners or external sources may call | B2B API, webhooks, SFTP gateway | How are partner identity, network source, and credentials constrained? |
+| Remote workforce | Accessed via VPN, ZTNA, or identity-aware proxy | Admin portal, internal employee apps | Who has access, which devices, and how broad is the VPN scope? |
+| Internal application | Accessible only to internal workloads or network domains | Order service, internal API | Are service-to-service auth and separate authorization enforced? |
+| Restricted data plane | Accessible only to specific workloads or identities | Database, cache, secret manager | Are source restrictions, permissions, and data-level audits enforced? |
+| Management plane | Infrastructure or application control interfaces | Cloud console, Kubernetes API, CI/CD | Are isolation, MFA, ephemeral privileges, and audits enforced? |
+| Local/host-only | Accessible only from same host, container, or process namespace | Admin socket, localhost metrics | Can it be reached via proxy, SSRF, or another container? |
+| Unknown/unverified | Insufficient evidence to determine reachability | Unknown IP, unowned DNS, new service | Which data sources or checks are needed to classify? |
 
-Các lớp có thể được dùng đồng thời. Ví dụ một admin portal là `management plane`, được phân loại `remote workforce` vì chỉ truy cập qua ZTNA. Ghi cả vai trò của tài sản và lớp truy cập thay vì ép mọi thứ vào một nhãn duy nhất.
+Tiers can be combined. For instance, an admin portal is `management plane` and classified as `remote workforce` because it is only accessible via ZTNA. Record both the asset's role and its access tier rather than forcing everything into a single label.
 
-## 4. Ranh giới tin cậy và đường truy cập
+## 4. Trust Boundaries and Access Paths
 
-Trust boundary là nơi thay đổi miền quản trị, danh tính, mức tin cậy hoặc chính sách bảo vệ. Ranh giới có thể nằm giữa Internet và CDN, CDN và origin, VPN và mạng ứng dụng, cluster và cloud API, hoặc application và database.
+A trust boundary is where administrative domain, identity, trust level, or security policy changes. Boundaries may sit between the Internet and CDN, CDN and origin, VPN and application network, cluster and cloud API, or application and database.
 
-Một dịch vụ chỉ có địa chỉ private không đủ để chứng minh nó là internal theo nghĩa an toàn. Cần xác định đường đi thực tế từ nguồn có thể bị kiểm soát bởi bên ngoài tới dịch vụ đó.
+Having only a private IP is insufficient to prove a service is safely internal. One must trace actual paths from externally controllable sources to that service.
 
-Ví dụ sơ đồ logic:
+Logical diagram example:
 
 ```mermaid
 flowchart LR
@@ -70,228 +70,228 @@ flowchart LR
     APIGW --> Order[Private Order API]
     Order --> DB[(Private Database)]
 
-    Vendor[Nhà thầu] --> ZTNA[VPN / ZTNA]
+    Vendor[Contractors] --> ZTNA[VPN / ZTNA]
     ZTNA --> Admin[Admin Portal]
     Admin --> Control[Management API]
 
-    Office[Mạng văn phòng] --> Peer[Cloud Peering]
+    Office[Office Network] --> Peer[Cloud Peering]
     Peer --> DB
 ```
 
-Trong sơ đồ, database không có public IP nhưng có đường truy cập từ peering. Vì vậy, nó không phải public Internet surface; tuy nhiên, phạm vi internal của nó rộng hơn dự kiến nếu toàn bộ mạng văn phòng hoặc mạng peering có thể kết nối. Cần ghi rõ nguồn, route, security group, danh tính database và quyền truy vấn.
+In the diagram, the database lacks a public IP yet has an access path via peering. Thus, it is not public Internet surface; however, its internal exposure is broader than intended if the entire office or peered network can connect. Record exact sources, routes, security groups, database identities, and query privileges.
 
-### 4.1. Phân biệt network exposure và authorization
+### 4.1. Distinguishing Network Exposure from Authorization
 
-Network exposure trả lời nguồn nào có thể thiết lập kết nối tới dịch vụ. Authorization trả lời danh tính đã kết nối được phép thực hiện hành động nào. Một dịch vụ có thể bị phơi lộ ở mức mạng nhưng vẫn yêu cầu xác thực mạnh; ngược lại, một dịch vụ nội bộ có thể có authorization yếu.
+Network exposure answers which sources can establish a connection to a service. Authorization answers which actions a connected identity is allowed to perform. A service may be network-exposed yet enforce strong authentication; conversely, an internal service may have weak authorization.
 
-Không dùng firewall thay cho phân quyền ứng dụng. Cũng không dùng xác thực ứng dụng để biện minh cho việc mở mọi cổng quản trị ra Internet. Hai lớp cần bổ trợ nhau.
+Do not substitute firewalls for application authorization. Neither should application authentication justify exposing all administrative ports to the Internet. Both layers must reinforce each other.
 
-### 4.2. Đường truy cập gián tiếp
+### 4.2. Indirect Access Paths
 
-Khi phân loại, tìm cả đường truy cập gián tiếp:
+When classifying, look for indirect access paths as well:
 
-- Public reverse proxy định tuyến tới private backend.
-- SSRF trong ứng dụng public có thể gọi private endpoint hoặc metadata service.
-- VPN cấp route tới nhiều subnet hơn nhu cầu.
-- Peering hoặc transit gateway nối các miền mạng với phạm vi rộng.
-- Bastion, jump host hoặc remote desktop có thể truy cập nhiều hệ thống.
-- Kubernetes ingress, service mesh hoặc port-forward làm lộ dịch vụ nội bộ.
-- CI/CD runner có quyền truy cập management API và production network.
-- Serverless function hoặc integration connector có quyền gọi dịch vụ private.
+- Public reverse proxies routing to private backends.
+- SSRF in public applications able to call private endpoints or metadata services.
+- VPNs granting routes to more subnets than required.
+- Peering or transit gateways bridging broad network domains.
+- Bastions, jump hosts, or remote desktops with access to many systems.
+- Kubernetes ingresses, service meshes, or port-forwarding exposing internal services.
+- CI/CD runners having access to management APIs and production networks.
+- Serverless functions or integration connectors authorized to call private services.
 
-Ghi nhận đường đi từ nguồn ban đầu đến tài sản đích, không chỉ nhìn vào địa chỉ của tài sản đích.
+Document the path from initial source to destination asset rather than inspecting only the destination's address.
 
-## 5. Quy trình phân loại public và internal surface
+## 5. Process for Classifying Public and Internal Surface
 
-### Bước 1 — Chốt phạm vi và thời điểm kiểm kê
+### Step 1 — Lock Scope and Inventory Timestamp
 
-Xác định module, hệ thống, cloud account, region, cluster, môi trường và đơn vị sở hữu. Ghi thời điểm snapshot vì DNS, route, IP, workload và policy có thể thay đổi liên tục.
+Define modules, systems, cloud accounts, regions, clusters, environments, and owning units. Record the snapshot timestamp since DNS, routes, IPs, workloads, and policies change continuously.
 
-Phạm vi nên bao gồm:
+Scope should include:
 
-- Ứng dụng, API, web app, hostname, domain và subdomain.
-- Public/private IP, port, protocol, load balancer, CDN, ingress và gateway.
-- VPN, ZTNA, peering, transit gateway, bastion và mạng văn phòng.
-- Database, cache, queue, storage, secret manager và management plane.
-- Kubernetes service, ingress, node, control plane và service mesh.
-- CI/CD, monitoring, backup, support portal và dịch vụ bên thứ ba.
+- Applications, APIs, web apps, hostnames, domains, and subdomains.
+- Public/private IPs, ports, protocols, load balancers, CDNs, ingresses, and gateways.
+- VPNs, ZTNA, peering, transit gateways, bastions, and office networks.
+- Databases, caches, queues, storage, secret managers, and management planes.
+- Kubernetes services, ingresses, nodes, control planes, and service meshes.
+- CI/CD, monitoring, backups, support portals, and third-party services.
 
-Xác nhận nguồn dữ liệu được phép dùng và người chịu trách nhiệm xác minh các tài sản chưa rõ owner.
+Confirm authorized data sources and individuals responsible for verifying unowned assets.
 
-### Bước 2 — Thu thập inventory từ nhiều nguồn
+### Step 2 — Collect Inventory from Multiple Sources
 
-Không phụ thuộc một nguồn duy nhất. Đối chiếu:
+Never rely on a single source. Reconcile:
 
-- CMDB và inventory ứng dụng.
-- DNS zone, certificate inventory và domain registrar record.
-- Cloud resource inventory, public IP, load balancer, security group, route table và firewall.
-- API gateway, WAF, reverse proxy, ingress và service mesh configuration.
-- Kubernetes API và manifest triển khai.
-- VPN/ZTNA policy, peering, transit gateway và network segmentation.
-- IaC repository, CI/CD pipeline, deployment record và cloud audit log.
-- Asset discovery, vulnerability scanner và network telemetry đã được phê duyệt.
+- CMDB and application inventories.
+- DNS zones, certificate inventories, and domain registrar records.
+- Cloud resource inventories, public IPs, load balancers, security groups, route tables, and firewalls.
+- API gateway, WAF, reverse proxy, ingress, and service mesh configurations.
+- Kubernetes APIs and deployment manifests.
+- VPN/ZTNA policies, peering, transit gateways, and network segmentation.
+- IaC repositories, CI/CD pipelines, deployment records, and cloud audit logs.
+- Approved asset discovery, vulnerability scanners, and network telemetry.
 
-Mỗi nguồn có độ trễ và giới hạn riêng. Ví dụ CMDB có thể thiếu tài nguyên tạm thời; DNS có thể còn record cũ; cloud inventory có thể không thấy ứng dụng SaaS; scanner có thể không quan sát được endpoint yêu cầu VPN. Ghi nguồn và thời điểm thay vì coi một danh sách là đầy đủ tuyệt đối.
+Each source has its own lag and blind spots. For instance, CMDB may miss ephemeral resources; DNS may retain stale records; cloud inventory may miss SaaS apps; scanners may miss endpoints requiring VPN. Record source and timestamp rather than treating any single list as exhaustive.
 
-### Bước 3 — Xác định điểm vào và điểm ra
+### Step 3 — Identify Entry Points and Exit Points
 
-Liệt kê hostname, IP, port, protocol, API route, ingress, webhook, file transfer và kênh quản trị. Với mỗi điểm vào, xác định:
+List hostnames, IPs, ports, protocols, API routes, ingresses, webhooks, file transfers, and administrative channels. For each entry point, identify:
 
-- Nguồn có thể kết nối: Internet, partner, VPN, office, cluster hoặc localhost.
-- Cơ chế định tuyến: DNS, CDN, load balancer, gateway, proxy hoặc direct route.
-- Xác thực: anonymous, session, OAuth, mTLS, API key, service identity hoặc SSH certificate.
-- Phân quyền: chức năng, đối tượng, tenant, scope và role.
-- Chức năng có thể gọi và dữ liệu có thể truy cập.
-- Điểm ra: egress tới Internet, API bên thứ ba, metadata, cloud control plane hoặc network khác.
+- Connectable sources: Internet, partner, VPN, office, cluster, or localhost.
+- Routing mechanism: DNS, CDN, load balancer, gateway, proxy, or direct route.
+- Authentication: anonymous, session, OAuth, mTLS, API key, service identity, or SSH certificate.
+- Authorization: functions, objects, tenants, scopes, and roles.
+- Callable functions and accessible data.
+- Exit points: egress to the Internet, third-party APIs, metadata, cloud control planes, or other networks.
 
-Không bỏ qua egress. Một workload không nhận kết nối inbound từ Internet vẫn có thể gọi tới dịch vụ bên ngoài, gửi dữ liệu hoặc truy cập metadata nếu egress không được giới hạn.
+Do not ignore egress. A workload accepting no inbound Internet connections can still call external services, exfiltrate data, or access metadata if egress is unrestricted.
 
-### Bước 4 — Xác minh khả năng truy cập thực tế
+### Step 4 — Verify Actual Reachability
 
-Đối chiếu cấu hình với đường mạng thực tế. Với public exposure, kiểm tra DNS resolution, public IP, load balancer listener, firewall/security group, WAF, route và backend target. Với internal exposure, kiểm tra route VPN, peering, security group source, network policy, service mesh identity và quyền truy cập của workload.
+Compare configuration against actual network paths. For public exposure, inspect DNS resolution, public IPs, load balancer listeners, firewalls/security groups, WAFs, routes, and backend targets. For internal exposure, inspect VPN routes, peering, security group sources, network policies, service mesh identities, and workload permissions.
 
-Chỉ thực hiện kết nối hoặc kiểm thử trong phạm vi được phép. Ưu tiên đọc cấu hình và log; khi cần kiểm tra chủ động, dùng nguồn kiểm thử đã xác định, giới hạn tốc độ và không thử credential hoặc khai thác ngoài phạm vi.
+Perform connections or testing strictly within authorized scope. Prioritize reading configs and logs; when active verification is needed, use designated test sources, rate limits, and avoid credential guessing or unauthorized exploitation.
 
-Phân biệt các kết quả:
+Distinguish outcomes:
 
-- **Reachable:** có bằng chứng đường mạng cho phép kết nối từ nguồn thử nghiệm.
-- **Blocked:** có bằng chứng chính sách hoặc quan sát xác nhận kết nối bị chặn từ nguồn cụ thể.
-- **Authenticated:** kết nối yêu cầu danh tính và xác thực đã được kiểm tra.
-- **Authorized:** danh tính được phép thực hiện một chức năng hoặc thao tác cụ thể.
-- **Unknown:** chưa đủ dữ liệu để kết luận.
+- **Reachable:** evidence confirms a network path allows connections from the test source.
+- **Blocked:** policy or observation confirms connections are blocked from a specific source.
+- **Authenticated:** connection requires identity and authentication has been verified.
+- **Authorized:** identity is permitted to perform a specific function or operation.
+- **Unknown:** insufficient data to conclude.
 
-Một lần kết nối thất bại không chứng minh tài sản không thể truy cập từ mọi nơi. Ghi rõ nguồn thử, thời điểm, giao thức và điều kiện kiểm tra.
+A single failed connection does not prove an asset is unreachable from everywhere. Record test source, timestamp, protocol, and test conditions.
 
-### Bước 5 — Gắn nhãn surface và mức tin cậy
+### Step 5 — Assign Surface Labels and Confidence
 
-Gắn lớp truy cập phù hợp cho từng tài sản. Nên ghi cả trạng thái xác minh:
+Assign appropriate access tiers to each asset. Also record verification status:
 
-- `verified-public`: đã có bằng chứng public reachable.
-- `declared-public`: cấu hình khai báo public nhưng chưa xác minh đường truy cập.
-- `verified-internal`: đã kiểm tra đường truy cập giới hạn theo miền nội bộ xác định.
-- `restricted-external`: truy cập từ đối tác hoặc người dùng từ xa theo policy.
-- `management-plane`: chức năng quản trị, ghi rõ lớp truy cập thực tế.
-- `unknown`: thiếu bằng chứng hoặc có mâu thuẫn giữa các nguồn.
+- `verified-public`: evidence confirms public reachability.
+- `declared-public`: configuration declares public, path unverified.
+- `verified-internal`: verified that access path is restricted to defined internal domain.
+- `restricted-external`: accessible from partners or remote users per policy.
+- `management-plane`: administrative functions; specify actual access tier.
+- `unknown`: missing evidence or conflicting sources.
 
-Không đánh đồng `declared-private` với `verified-internal`. Tài sản được gắn nhãn private theo IaC nhưng vẫn có thể được truy cập qua proxy, peering hoặc route khác.
+Do not equate `declared-private` with `verified-internal`. An asset tagged private in IaC may still be reachable via a proxy, peering, or alternative route.
 
-### Bước 6 — Đánh giá độ nhạy cảm và tác động
+### Step 6 — Assess Sensitivity and Impact
 
-Ghi loại dữ liệu, quyền, khả năng thay đổi trạng thái và mức độ quan trọng nghiệp vụ. Một API public chỉ trả dữ liệu công khai có thể có rủi ro thấp hơn một API internal có quyền xuất dữ liệu khách hàng hoặc thay đổi IAM.
+Record data types, privileges, state-changing capabilities, and business criticality. A public API returning only public data may pose lower risk than an internal API authorized to export customer data or modify IAM.
 
-Các thuộc tính nên đánh giá:
+Attributes to evaluate:
 
-- Dữ liệu công khai, nội bộ, cá nhân, tài chính, bí mật hoặc thông tin xác thực.
-- Quyền đọc, ghi, xóa, export, thực thi mã hoặc quản trị.
-- Phạm vi ảnh hưởng: một user, một tenant, một namespace, một cluster hay toàn tổ chức.
-- Mức phụ thuộc và khả năng tạo đường đi tới tài sản quan trọng khác.
-- Khả năng giám sát, audit, phát hiện và khôi phục.
+- Public, internal, personal, financial, secret, or credential data.
+- Read, write, delete, export, code execution, or administrative privileges.
+- Blast radius: single user, single tenant, single namespace, single cluster, or entire organization.
+- Dependencies and potential paths to other critical assets.
+- Monitoring, auditing, detection, and recovery capabilities.
 
-### Bước 7 — Xác định sai lệch và ưu tiên xử lý
+### Step 7 — Identify Discrepancies and Prioritize Remediation
 
-So sánh nhãn dự kiến với khả năng truy cập thực tế. Tìm tài sản public không có owner, internal nhưng route quá rộng, management plane không có MFA, endpoint cũ, port không cần thiết và tài sản chưa rõ nguồn.
+Compare intended labels against actual reachability. Look for unowned public assets, internal assets with overly broad routes, management planes lacking MFA, legacy endpoints, unnecessary ports, and assets of unknown origin.
 
-Ưu tiên theo khả năng tiếp cận, mức nhạy cảm, quyền có thể đạt được, khả năng khai thác, tác động và độ tin cậy của bằng chứng. Giao owner và thời hạn cho mỗi phát hiện.
+Prioritize by reachability, sensitivity, achievable privileges, exploitability, impact, and evidence confidence. Assign an owner and deadline to each finding.
 
-### Bước 8 — Cập nhật inventory và kiểm tra lại
+### Step 8 — Update Inventory and Re-verify
 
-Lưu phân loại, bằng chứng, ngày xác minh, nguồn, owner, lý do ngoại lệ và ngày review tiếp theo. Khi thay đổi DNS, route, firewall, gateway, VPN, peering, workload hoặc identity policy, cập nhật phân loại và đánh giá lại các đường truy cập liên quan.
+Store classifications, evidence, verification dates, sources, owners, exception rationales, and next review dates. Whenever DNS, routes, firewalls, gateways, VPNs, peering, workloads, or identity policies change, update classifications and reassess affected paths.
 
-## 6. Ma trận phân loại minh họa
+## 6. Illustrative Classification Matrix
 
-Giả sử inventory phát hiện các tài sản sau trong hệ thống thương mại điện tử:
+Suppose inventory uncovers the following assets in the e-commerce system:
 
-| Tài sản | Cấu hình quan sát | Phân loại đề xuất | Lý do và việc cần làm |
+| Asset | Observed Configuration | Proposed Classification | Rationale and Action Needed |
 |---|---|---|---|
-| `shop.example.test` | CDN và public load balancer, trang khách hàng | Public authenticated/unauthenticated theo route | Tách route public và route đăng nhập; kiểm tra WAF, TLS, rate limit |
-| `api.example.test` | Public gateway, OAuth cho phần lớn API | Public authenticated | Kiểm tra authorization theo function/object/tenant và abuse control |
-| `orders.internal` | Private IP, chỉ route từ application subnet | Internal application | Xác minh security group, service identity và egress |
-| `db-prod-01` | Private subnet, chỉ nhận từ app security group và peering văn phòng | Restricted data plane | Peering mở rộng phạm vi; thu hẹp source và xác minh DB role |
-| `admin.example.test` | Public DNS nhưng yêu cầu ZTNA ở proxy | Management plane / remote workforce | Xác minh backend không truy cập trực tiếp và policy ZTNA đúng scope |
-| `ci-runner-07` | Runner trong private subnet có quyền deploy production | Management plane / internal | Tách runner, giới hạn egress, credential ngắn hạn và audit pipeline |
-| `staging-old.example.test` | DNS public, backend thử nghiệm chưa rõ owner | Public, unknown owner | Xác minh có dữ liệu thật/credential; hạn chế hoặc gỡ sau khi kiểm tra phụ thuộc |
-| `metrics.local` | Bind localhost trong container | Local/host-only, cần xác minh | Kiểm tra port-forward, sidecar, SSRF và quyền host/container |
+| `shop.example.test` | CDN and public load balancer, customer pages | Public authenticated/unauthenticated by route | Separate public and logged-in routes; check WAF, TLS, rate limits |
+| `api.example.test` | Public gateway, OAuth for most APIs | Public authenticated | Test function/object/tenant authorization and abuse controls |
+| `orders.internal` | Private IP, routed only from application subnet | Internal application | Verify security groups, service identity, and egress |
+| `db-prod-01` | Private subnet, accepts from app security group and office peering | Restricted data plane | Peering widens scope; narrow sources and verify DB roles |
+| `admin.example.test` | Public DNS but requires ZTNA at proxy | Management plane / remote workforce | Verify backend is not directly reachable and ZTNA policy scope is tight |
+| `ci-runner-07` | Runner in private subnet with production deploy permissions | Management plane / internal | Isolate runner, restrict egress, use short-lived credentials, audit pipeline |
+| `staging-old.example.test` | Public DNS, unowned experimental backend | Public, unknown owner | Check for real data/credentials; restrict or remove after dependency check |
+| `metrics.local` | Bound to localhost inside container | Local/host-only, needs verification | Check port-forwarding, sidecars, SSRF, and host/container permissions |
 
-Ma trận là ví dụ. Phân loại cuối cùng phải dựa trên cấu hình và bằng chứng thực tế của môi trường. Một hostname public không nhất thiết mọi route đều public; một proxy có thể yêu cầu ZTNA nhưng backend vẫn bị lộ qua IP hoặc listener khác.
+This matrix is an example. Final classification must rest on actual environment configuration and evidence. A public hostname does not mean all routes are public; a proxy may enforce ZTNA while the backend remains exposed via another IP or listener.
 
-## 7. Phân loại các trường hợp dễ nhầm
+## 7. Frequently Confused Classification Cases
 
-### 7.1. Public DNS không đồng nghĩa public service
+### 7.1. Public DNS Does Not Mean Public Service
 
-DNS public chỉ cho phép tra cứu tên. Dịch vụ có thể vẫn bị chặn bởi firewall hoặc yêu cầu gateway có xác thực. Tuy nhiên, DNS công khai tiết lộ tên host và có thể giúp người ngoài nhận diện tài sản. Ghi riêng trạng thái DNS và trạng thái reachable.
+Public DNS only enables name resolution. The service may still be blocked by a firewall or require an authenticated gateway. However, public DNS reveals hostnames and can help outsiders identify assets. Record DNS state and reachability state separately.
 
-### 7.2. Private IP không đồng nghĩa internal an toàn
+### 7.2. Private IP Does Not Mean Safely Internal
 
-Private IP không được định tuyến trực tiếp trên Internet công cộng, nhưng có thể được tiếp cận qua VPN, peering, bastion, compromised workload hoặc proxy. Xác định miền nguồn nào có route và quyền tới IP đó.
+A private IP is not directly routed on the public Internet, yet can be reached via VPN, peering, bastions, compromised workloads, or proxies. Identify which source domains have routes and permissions to that IP.
 
-### 7.3. VPN không tự động tạo trust
+### 7.3. VPN Does Not Automatically Establish Trust
 
-VPN chỉ cung cấp kết nối vào một miền mạng. Cần kiểm tra ai được cấp VPN, thiết bị có posture phù hợp không, route có giới hạn theo vai trò không và người dùng có thể truy cập tới những subnet/port nào. VPN rộng có thể biến tài khoản người dùng bị chiếm thành điểm vào cho nhiều dịch vụ nội bộ.
+A VPN merely provides connectivity into a network domain. Check who receives VPN access, whether device posture is enforced, whether routes are role-scoped, and which subnets/ports users can reach. Broad VPNs can turn a compromised user account into an entry point to numerous internal services.
 
-### 7.4. Internal API vẫn cần xác thực và phân quyền
+### 7.4. Internal APIs Still Require Authentication and Authorization
 
-Không dựa vào vị trí mạng để tin mọi request. Dùng service identity, mTLS hoặc cơ chế xác thực tương đương, authorization theo chức năng và đối tượng, đồng thời log actor và hành động. Nếu một workload bị xâm nhập, lớp kiểm soát ứng dụng sẽ giới hạn khả năng di chuyển ngang.
+Do not rely on network location to trust every request. Use service identities, mTLS, or equivalent authentication, enforce function- and object-level authorization, and log actor and action. If a workload is compromised, application-layer controls limit lateral movement.
 
-### 7.5. Management plane cần phân loại riêng
+### 7.5. Management Plane Requires Separate Classification
 
-Cloud console, Kubernetes API, CI/CD, secret manager và dashboard vận hành có thể nằm trên private network nhưng mang quyền ảnh hưởng lớn. Đánh dấu management plane để yêu cầu MFA, quyền tạm thời, audit, tách tài khoản và giới hạn nguồn truy cập.
+Cloud consoles, Kubernetes APIs, CI/CD, secret managers, and operational dashboards may sit on private networks yet carry high-impact privileges. Tag them as management plane to enforce MFA, ephemeral privileges, auditing, account separation, and strict source restrictions.
 
-## 8. Mẫu inventory cho public/internal surface
+## 8. Public/Internal Surface Inventory Template
 
-Mỗi tài sản nên có các trường sau:
+Each asset should include the following fields:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| `asset_id` | Định danh ổn định |
-| `name` / `type` | Hostname, service, API, database, console, workload hoặc network endpoint |
-| `environment` | Production, staging, development hoặc lab |
-| `owner` | Nhóm kỹ thuật và owner nghiệp vụ |
-| `business_purpose` | Mục đích sử dụng |
-| `network_zone` | Public, partner, VPN, office, private app, data, management hoặc local |
-| `reachability` | Nguồn nào có thể kết nối; verified/declared/unknown |
-| `entry_points` | DNS, IP, port, protocol, route, gateway hoặc proxy |
-| `identity` | Anonymous, user, partner, service account hoặc workload identity |
-| `authorization` | Role, permission, scope, tenant và chức năng được phép |
-| `data_classification` | Loại dữ liệu có thể đọc/ghi |
-| `trust_boundaries` | Ranh giới đi qua và kiểm soát tại từng ranh giới |
-| `dependencies` | Proxy, peering, database, queue, cloud service và bên thứ ba |
-| `evidence` | Cấu hình, log, scan, test hoặc xác nhận owner |
-| `observed_at` | Thời điểm thu thập/kiểm chứng |
-| `risk` / `status` | Mức ưu tiên, trạng thái xử lý và ngoại lệ |
-| `review_due` | Ngày cần rà soát lại |
+| `asset_id` | Stable identifier |
+| `name` / `type` | Hostname, service, API, database, console, workload, or network endpoint |
+| `environment` | Production, staging, development, or lab |
+| `owner` | Technical team and business owner |
+| `business_purpose` | Intended purpose |
+| `network_zone` | Public, partner, VPN, office, private app, data, management, or local |
+| `reachability` | Connectable sources; verified/declared/unknown |
+| `entry_points` | DNS, IP, port, protocol, route, gateway, or proxy |
+| `identity` | Anonymous, user, partner, service account, or workload identity |
+| `authorization` | Roles, permissions, scopes, tenants, and allowed functions |
+| `data_classification` | Types of data readable/writable |
+| `trust_boundaries` | Crossed boundaries and controls at each boundary |
+| `dependencies` | Proxies, peering, databases, queues, cloud services, and third parties |
+| `evidence` | Configs, logs, scans, tests, or owner confirmations |
+| `observed_at` | Collection/verification timestamp |
+| `risk` / `status` | Priority, remediation status, and exceptions |
+| `review_due` | Next review date |
 
-Không lưu password, token, private key hoặc payload dữ liệu cá nhân trong inventory. Dùng tham chiếu tới secret manager hoặc hệ thống quản lý credential nếu cần.
+Do not store passwords, tokens, private keys, or personal data payloads in the inventory. Use references to a secret manager or credential inventory where needed.
 
-## 9. Đánh giá và ưu tiên rủi ro
+## 9. Risk Evaluation and Prioritization
 
-Có thể dùng mô hình chấm điểm bán định lượng để sắp xếp công việc. Đây là công cụ hỗ trợ, không thay thế đánh giá chuyên môn.
+A semi-quantitative scoring model can help order tasks. It is an aid, not a substitute for expert judgment.
 
-| Yếu tố | Mức thấp | Mức trung bình | Mức cao |
+| Factor | Low | Medium | High |
 |---|---|---|---|
-| Khả năng tiếp cận | Local hoặc workload cụ thể | VPN/partner/internal rộng | Internet hoặc nhiều miền không tin cậy |
-| Danh tính | Service identity giới hạn | User/partner có xác thực | Anonymous hoặc credential không rõ |
-| Quyền | Chỉ đọc dữ liệu ít nhạy cảm | Ghi dữ liệu hoặc tác động một nhóm | Quản trị, export diện rộng hoặc thực thi |
-| Dữ liệu | Công khai | Nội bộ hoặc cá nhân giới hạn | Tài chính, bí mật, credential hoặc dữ liệu quy mô lớn |
-| Phạm vi ảnh hưởng | Một thành phần | Một ứng dụng/tenant | Nhiều tenant, cluster hoặc toàn tổ chức |
-| Bằng chứng | Nhiều nguồn khớp | Một nguồn đáng tin | Chưa rõ, mâu thuẫn hoặc thiếu log |
+| Reachability | Local or specific workload | Broad VPN/partner/internal | Internet or multiple untrusted domains |
+| Identity | Scoped service identity | Authenticated user/partner | Anonymous or unknown credentials |
+| Privileges | Read-only low-sensitivity data | Write data or impact a group | Admin, bulk export, or code execution |
+| Data | Public | Internal or limited personal data | Financial, secrets, credentials, or large-scale data |
+| Blast radius | Single component | Single app/tenant | Multiple tenants, clusters, or organization-wide |
+| Evidence | Multiple matching sources | One reliable source | Unclear, conflicting, or missing logs |
 
-Ví dụ, database private nhưng có peering rộng và chứa dữ liệu khách hàng có thể có mức ưu tiên cao hơn một trang public chỉ hiển thị nội dung công khai. Một admin portal public nhưng có SSO/MFA vẫn là management plane cần xử lý mức cao nếu phạm vi truy cập không được phê duyệt.
+For example, a private database with broad peering containing customer data may warrant higher priority than a public page displaying only public content. A public admin portal protected by SSO/MFA remains a high-priority management plane if its access scope is unapproved.
 
-Đối với tài sản `unknown`, không tự gán mức thấp. Nếu có thể cung cấp quyền quản trị hoặc truy cập dữ liệu nhạy cảm, ưu tiên xác minh và tạm giới hạn theo playbook phù hợp.
+For `unknown` assets, never default to low risk. If they could grant admin privileges or sensitive data access, prioritize verification and apply temporary restrictions per appropriate playbooks.
 
-## 10. Kiểm chứng trong thực tế
+## 10. Practical Verification
 
-Thực hiện kiểm chứng theo thứ tự ít xâm lấn:
+Verify in ascending order of intrusiveness:
 
-1. Đọc inventory, IaC, DNS, cloud resource và cấu hình gateway.
-2. Đối chiếu firewall, security group, route table, VPN và peering.
-3. Kiểm tra listener, target group, ingress, service và policy mạng.
-4. Đọc log kết nối, WAF, proxy, identity provider và audit.
-5. Xác minh bằng kết nối từ các điểm nguồn được phép, ghi lại kết quả và thời điểm.
-6. Kiểm tra quyền ở tầng ứng dụng bằng tài khoản thử nghiệm được cấp.
-7. Đối chiếu kết quả với owner và cập nhật nhãn/bằng chứng.
+1. Read inventories, IaC, DNS, cloud resources, and gateway configs.
+2. Reconcile firewalls, security groups, route tables, VPNs, and peering.
+3. Inspect listeners, target groups, ingresses, services, and network policies.
+4. Review connection logs, WAF, proxies, identity providers, and audit logs.
+5. Verify via connections from authorized source points, logging results and timestamps.
+6. Test application-layer permissions using issued test accounts.
+7. Reconcile results with owners and update labels/evidence.
 
-Ví dụ các lệnh đọc cấu hình trong môi trường Kubernetes được cấp quyền:
+Example config-reading commands in an authorized Kubernetes environment:
 
 ```bash
 kubectl get services -A -o wide
@@ -300,133 +300,133 @@ kubectl get networkpolicies -A
 kubectl get namespaces --show-labels
 ```
 
-Các lệnh này cho thấy một phần trạng thái cluster, nhưng không đủ để chứng minh khả năng truy cập từ Internet hoặc VPN. Cần đối chiếu cloud load balancer, route, firewall, CNI enforcement và nguồn thử nghiệm thực tế.
+These commands reveal part of the cluster state, but do not suffice to prove reachability from the Internet or VPN. Reconcile cloud load balancers, routes, firewalls, CNI enforcement, and actual test sources.
 
-Ví dụ các câu hỏi khi review cloud:
+Example questions during a cloud review:
 
-- Listener nào có public frontend IP?
-- Security group cho phép source CIDR nào và trên port nào?
-- Route table có đường tới VPN, peering hoặc transit gateway nào?
-- Backend có thể truy cập trực tiếp ngoài gateway không?
-- Load balancer có health endpoint hoặc admin path bị mở rộng không?
-- Private service có egress tới metadata hoặc control plane không?
-- Audit log có cho biết ai thay đổi rule và thời điểm không?
+- Which listeners have public frontend IPs?
+- Which source CIDRs and ports do security groups permit?
+- Which routes to VPN, peering, or transit gateways exist in route tables?
+- Can backends be reached directly bypassing the gateway?
+- Do load balancers expose health endpoints or overly broad admin paths?
+- Do private services have egress to metadata or control planes?
+- Do audit logs show who modified rules and when?
 
-Không quét dải IP, thử credential hoặc gửi payload khai thác nếu không nằm trong phạm vi và phương pháp kiểm thử đã được cho phép.
+Do not scan IP ranges, test credentials, or send exploit payloads outside approved scope and testing methodologies.
 
-## 11. Biện pháp giảm bề mặt tấn công
+## 11. Surface Reduction Measures
 
-### 11.1. Đối với public surface
+### 11.1. For Public Surface
 
-- Chỉ công bố hostname, port, route và chức năng cần thiết.
-- Đặt WAF, API gateway hoặc reverse proxy ở điểm vào phù hợp.
-- Yêu cầu xác thực cho dữ liệu/chức năng không công khai và phân quyền theo đối tượng.
-- Bật TLS với cấu hình phù hợp, quản lý certificate và cảnh báo hết hạn.
-- Giới hạn rate, payload, concurrency và timeout.
-- Loại bỏ endpoint debug, test, admin và health detail khỏi public route.
-- Giới hạn egress và bảo vệ backend khỏi truy cập trực tiếp.
-- Theo dõi DNS, certificate, public IP và listener mới.
+- Publish only necessary hostnames, ports, routes, and functions.
+- Place WAFs, API gateways, or reverse proxies at appropriate entry points.
+- Require authentication for non-public data/functions and enforce object-level authorization.
+- Enable properly configured TLS, manage certificates, and alert on expirations.
+- Limit rates, payloads, concurrency, and timeouts.
+- Remove debug, test, admin, and detailed health endpoints from public routes.
+- Restrict egress and shield backends from direct access.
+- Monitor for new DNS records, certificates, public IPs, and listeners.
 
-### 11.2. Đối với internal surface
+### 11.2. For Internal Surface
 
-- Chia mạng theo workload, dữ liệu, môi trường và mức tin cậy.
-- Giới hạn nguồn/đích bằng security group, firewall, NetworkPolicy hoặc cơ chế tương đương.
-- Dùng service identity và xác thực service-to-service.
-- Áp dụng authorization ở backend; không tin mọi request chỉ vì đến từ private network.
-- Giới hạn route VPN, peering và bastion theo nhiệm vụ.
-- Tách production khỏi development/staging và ngăn đường truy cập chéo không cần thiết.
-- Giám sát lateral movement, DNS nội bộ, egress và kết nối bất thường.
+- Segment networks by workload, data, environment, and trust level.
+- Restrict sources/destinations using security groups, firewalls, NetworkPolicies, or equivalents.
+- Enforce service identities and service-to-service authentication.
+- Enforce backend authorization; never trust requests merely because they originate from a private network.
+- Scope VPN, peering, and bastion routes strictly to job requirements.
+- Isolate production from development/staging and block unnecessary cross-environment paths.
+- Monitor lateral movement, internal DNS, egress, and anomalous connections.
 
-### 11.3. Đối với management plane
+### 11.3. For Management Plane
 
-- Tách mạng và danh tính quản trị khỏi luồng ứng dụng thông thường.
-- Bắt buộc MFA/SSO và quyền tạm thời cho thao tác đặc quyền.
-- Giới hạn nguồn truy cập qua bastion hoặc identity-aware proxy.
-- Ghi audit log cho thay đổi role, policy, route, secret và deployment.
-- Dùng tài khoản riêng cho quản trị và quy trình phê duyệt khi tác động rộng.
-- Kiểm tra backend không có listener hoặc endpoint quản trị thay thế.
+- Isolate management networks and identities from regular application traffic.
+- Mandate MFA/SSO and ephemeral privileges for privileged actions.
+- Restrict access sources via bastions or identity-aware proxies.
+- Maintain audit logs for role, policy, route, secret, and deployment changes.
+- Use dedicated administrative accounts and approval workflows for high-impact changes.
+- Verify backends do not expose alternative management listeners or endpoints.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Với tình huống thương mại điện tử ở phần đầu, lập một inventory tối thiểu gồm 10 tài sản: website, API gateway, order API, database, admin portal, CI/CD runner, VPN/ZTNA, peering, endpoint staging và metrics endpoint.
+Using the e-commerce scenario at the beginning, build a minimal inventory of 10 assets: website, API gateway, order API, database, admin portal, CI/CD runner, VPN/ZTNA, peering, staging endpoint, and metrics endpoint.
 
-Với mỗi tài sản:
+For each asset:
 
-1. Ghi owner, mục đích, môi trường và loại dữ liệu.
-2. Ghi hostname/IP, port, protocol và các đường định tuyến.
-3. Xác định nguồn có thể truy cập: Internet, partner, VPN, office, workload hoặc local.
-4. Ghi danh tính và quyền cần có.
-5. Đánh dấu trust boundary và kiểm soát tại ranh giới.
-6. Ghi bằng chứng, thời điểm và mức độ tin cậy.
-7. Phân loại surface và nêu lý do.
-8. Chọn ba sai lệch cần xử lý trước, giao owner và thời hạn.
+1. Record owner, purpose, environment, and data classification.
+2. Record hostname/IP, port, protocol, and routing paths.
+3. Identify reachable sources: Internet, partner, VPN, office, workload, or local.
+4. Record required identity and privileges.
+5. Mark trust boundaries and controls at each boundary.
+6. Record evidence, timestamps, and confidence level.
+7. Classify the surface and state the rationale.
+8. Select three discrepancies to fix first, assigning owners and deadlines.
 
-### Kết quả mong đợi
+### Expected Outcome
 
-Một kết quả tốt có thể nhận diện ít nhất các vấn đề sau:
+A strong result should identify at least the following issues:
 
-- Endpoint staging còn public DNS và backend hoạt động nhưng không có owner.
-- Admin portal có thể chỉ được bảo vệ ở proxy, trong khi backend vẫn truy cập trực tiếp.
-- Database private nhưng peering cho phép nguồn rộng hơn nhu cầu.
-- CI/CD runner là management plane dù đặt trong private subnet.
-- Metrics endpoint localhost cần xác minh khả năng bị truy cập qua SSRF, sidecar hoặc port-forward.
+- Staging endpoint still has public DNS and an active backend without an owner.
+- Admin portal may only be protected at the proxy while the backend remains directly reachable.
+- Private database allows broader peering sources than needed.
+- CI/CD runner belongs to the management plane despite sitting in a private subnet.
+- Localhost metrics endpoint needs verification against SSRF, sidecar, or port-forward access.
 
-Không mặc định mọi phát hiện đều là lỗ hổng đã khai thác. Ghi rõ cấu hình, khả năng tiếp cận, bằng chứng và điều kiện để xác nhận tác động.
+Do not assume every finding is an exploited vulnerability. State the configuration, reachability, evidence, and conditions needed to confirm impact.
 
-## 13. Tiêu chí hoàn thành
+## 13. Completion Criteria
 
-- Inventory bao gồm tài sản public, internal, partner, remote workforce, data plane và management plane trong phạm vi.
-- Mỗi tài sản có owner, mục đích, môi trường và phân loại dữ liệu.
-- Có bằng chứng về DNS, route, listener, nguồn truy cập và danh tính.
-- Phân biệt được public DNS, public reachable, private IP và verified internal.
-- Các đường truy cập gián tiếp qua proxy, VPN, peering, bastion, CI/CD và workload được xem xét.
-- Các tài sản unknown có owner xác minh và thời hạn.
-- Phát hiện được xếp ưu tiên theo khả năng tiếp cận, quyền, dữ liệu và phạm vi ảnh hưởng.
-- Biện pháp giảm surface có kế hoạch, người phụ trách và bước kiểm tra lại.
-- Inventory có timestamp, nguồn bằng chứng và lịch rà soát sau thay đổi.
+- Inventory covers public, internal, partner, remote workforce, data plane, and management plane assets in scope.
+- Every asset includes owner, purpose, environment, and data classification.
+- Evidence covers DNS, routes, listeners, access sources, and identities.
+- Public DNS, public reachable, private IP, and verified internal are clearly distinguished.
+- Indirect paths via proxies, VPNs, peering, bastions, CI/CD, and workloads are evaluated.
+- Unknown assets have verification owners and deadlines.
+- Findings are prioritized by reachability, privileges, data, and blast radius.
+- Surface reduction measures have plans, owners, and retest steps.
+- Inventory includes timestamps, evidence sources, and post-change review schedules.
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to Avoid
 
-**Gắn nhãn internal chỉ vì IP private.** Private IP vẫn có thể được tiếp cận qua VPN, peering, proxy, bastion hoặc workload bị xâm nhập. Phải xác định miền nguồn và đường đi.
+**Labeling internal merely due to a private IP.** Private IPs can still be reached via VPN, peering, proxies, bastions, or compromised workloads. Identify source domains and paths.
 
-**Coi mọi thứ trong VPN là đáng tin.** VPN có thể cấp quyền truy cập rộng cho nhân viên hoặc nhà thầu. Cần giới hạn theo danh tính, thiết bị, subnet, port và nhiệm vụ.
+**Assuming everything on the VPN is trusted.** VPNs may grant broad access to employees or contractors. Restrict by identity, device, subnet, port, and task.
 
-**Chỉ kiểm tra inbound.** Egress tới Internet, metadata, cloud control plane và đối tác cũng tạo attack surface và đường rò rỉ dữ liệu.
+**Checking only inbound paths.** Egress to the Internet, metadata, cloud control planes, and partners also creates attack surface and data exfiltration paths.
 
-**Chỉ dùng một nguồn inventory.** CMDB, DNS, cloud API và scanner đều có điểm mù. Cần đối chiếu và ghi nguồn/thời điểm.
+**Using only a single inventory source.** CMDB, DNS, cloud APIs, and scanners each have blind spots. Reconcile and record sources/timestamps.
 
-**Coi xác thực là phân quyền.** Một API internal có thể yêu cầu token nhưng vẫn cho phép actor thực hiện hành động vượt nhiệm vụ. Kiểm tra function, object và tenant.
+**Equating authentication with authorization.** An internal API may require a token yet still allow an actor to perform actions beyond their role. Check function, object, and tenant.
 
-**Bỏ qua management plane.** Cloud console, CI/CD và Kubernetes API có quyền rất lớn dù không public. Phân loại riêng và áp dụng kiểm soát đặc quyền.
+**Ignoring the management plane.** Cloud consoles, CI/CD, and Kubernetes APIs hold immense power even when non-public. Classify separately and apply privileged controls.
 
-**Coi kết quả một lần kiểm tra là chân lý.** Khả năng truy cập thay đổi theo route, policy, thời điểm và nguồn thử. Ghi điều kiện kiểm tra và duy trì cập nhật.
+**Treating a one-time test result as absolute truth.** Reachability shifts with routes, policies, time, and test sources. Document test conditions and maintain updates.
 
-## 15. Checklist phân loại public/internal
+## 15. Public/Internal Classification Checklist
 
-- [ ] Chốt phạm vi, môi trường, cloud account, cluster và thời điểm snapshot.
-- [ ] Thu thập DNS, IP, port, listener, API, ingress, gateway và proxy.
-- [ ] Thu thập route, firewall, security group, VPN, peering và bastion.
-- [ ] Ghi cả inbound và outbound/egress.
-- [ ] Xác định danh tính, xác thực, authorization và chức năng có thể gọi.
-- [ ] Phân biệt public unauthenticated, public authenticated, partner và remote workforce.
-- [ ] Xác định internal application, restricted data plane, management plane và local surface.
-- [ ] Kiểm tra đường truy cập gián tiếp và truy cập trực tiếp tới backend.
-- [ ] Gắn trạng thái verified/declared/unknown kèm bằng chứng.
-- [ ] Ghi dữ liệu, quyền và phạm vi ảnh hưởng của từng tài sản.
-- [ ] Giao owner và thời hạn cho tài sản chưa rõ nguồn gốc.
-- [ ] Ưu tiên giảm các đường public hoặc internal quá rộng có quyền/dữ liệu nhạy cảm.
-- [ ] Cập nhật inventory sau thay đổi DNS, route, identity, workload hoặc gateway.
+- [ ] Lock scope, environments, cloud accounts, clusters, and snapshot timestamp.
+- [ ] Collect DNS, IPs, ports, listeners, APIs, ingresses, gateways, and proxies.
+- [ ] Collect routes, firewalls, security groups, VPNs, peering, and bastions.
+- [ ] Record both inbound and outbound/egress paths.
+- [ ] Identify identities, authentication, authorization, and callable functions.
+- [ ] Distinguish public unauthenticated, public authenticated, partner, and remote workforce.
+- [ ] Identify internal application, restricted data plane, management plane, and local surfaces.
+- [ ] Inspect indirect access paths and direct backend access.
+- [ ] Tag `verified`/`declared`/`unknown` status with evidence.
+- [ ] Record data, privileges, and blast radius for each asset.
+- [ ] Assign owners and deadlines for assets of unknown origin.
+- [ ] Prioritize narrowing overly broad public or internal paths with sensitive privileges/data.
+- [ ] Update inventory after DNS, route, identity, workload, or gateway changes.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Vì sao `private IP` không đủ để kết luận một dịch vụ là internal an toàn?
-2. Phân biệt public DNS, public reachable và public authenticated.
-3. Những đường truy cập gián tiếp nào có thể đưa một request từ Internet tới private backend?
-4. Vì sao management plane cần phân loại riêng ngay cả khi chỉ có thể truy cập qua VPN?
-5. Cần bằng chứng gì để đánh dấu một dịch vụ là `verified-internal`?
-6. Vì sao phải kiểm kê egress cùng với inbound surface?
-7. Khi một tài sản chưa rõ owner và chưa xác minh được đường truy cập, nên ghi nhận và ưu tiên ra sao?
+1. Why is a `private IP` insufficient to conclude a service is safely internal?
+2. Distinguish public DNS, public reachable, and public authenticated.
+3. Which indirect access paths can route an Internet request to a private backend?
+4. Why must the management plane be classified separately even if reachable only via VPN?
+5. What evidence is required to mark a service as `verified-internal`?
+6. Why must egress be inventoried alongside inbound surface?
+7. When an asset lacks a known owner and verified access path, how should it be recorded and prioritized?
 
-## Kết luận
+## Conclusion
 
-Phân loại public và internal surface cần dựa trên đường truy cập thực tế, danh tính, quyền, trust boundary và dữ liệu mà tài sản có thể xử lý. Public DNS, private IP, VPN hoặc firewall rule chỉ là một phần của bằng chứng. Inventory tốt phải thể hiện cả đường vào gián tiếp, management plane, egress và trạng thái xác minh; từ đó nhóm có thể ưu tiên thu hẹp điểm vào, giới hạn miền tin cậy và kiểm tra lại sau mỗi thay đổi.
+Classifying public and internal surfaces requires evaluating actual access paths, identities, privileges, trust boundaries, and the data assets can process. Public DNS, private IPs, VPNs, or firewall rules provide only partial evidence. A robust inventory must capture indirect entry paths, the management plane, egress, and verification status, enabling teams to prioritize narrowing entry points, bounding trust domains, and re-verifying after every change.

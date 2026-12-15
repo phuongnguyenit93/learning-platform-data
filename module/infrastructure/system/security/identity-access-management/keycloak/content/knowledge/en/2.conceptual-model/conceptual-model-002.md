@@ -1,86 +1,86 @@
-# User, credential và user profile
+# User, Credential, and User Profile
 
-Trong Keycloak, **user** là tài khoản hoặc biểu diễn danh tính; **credential** là thông tin phục vụ chứng minh danh tính khi xác thực; **user profile** là tập thuộc tính hồ sơ cùng quy tắc quản lý chúng. Ba khái niệm liên quan chặt chẽ nhưng không thay thế nhau.
+In Keycloak, a **user** is the account or identity representation; a **credential** is the information used to prove identity during authentication; and a **user profile** is the set of profile attributes together with the rules for managing them. These three concepts are closely related but do not replace one another.
 
-Ví dụ, học viên An có một tài khoản trong realm `learning`, đã đăng ký mật khẩu và một phương thức OTP, đồng thời có tên hiển thị và ngôn ngữ ưu tiên. Đổi tên hiển thị không phải đổi mật khẩu. Xóa một credential không phải xóa tài khoản. Và việc tài khoản có địa chỉ email không tự chứng minh người đang đăng nhập kiểm soát hộp thư đó.
+For example, learner An has an account in the `learning` realm, has registered a password and an OTP method, and has a display name and preferred language. Changing the display name is not changing the password. Deleting a credential is not deleting the account. And the fact that an account has an email address does not by itself prove that the person logging in controls that mailbox.
 
-## 1. Ba lớp trong cùng một danh tính
+## 1. Three layers within the same identity
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| User | Đây là tài khoản nào trong phạm vi quản lý? | Tài khoản An thuộc realm `learning` |
-| Credential | Bằng chứng nào được dùng để xác thực chủ thể? | Mật khẩu, OTP, public key credential WebAuthn |
-| User profile | Ta biết gì về tài khoản và quản lý các thuộc tính đó thế nào? | Họ tên, email, mã nhân viên, ngôn ngữ ưu tiên |
+| User | Which account is this within the management scope? | An's account in realm `learning` |
+| Credential | What evidence is used to authenticate the subject? | Password, OTP, WebAuthn public key credential |
+| User profile | What do we know about the account and how are those attributes managed? | Full name, email, employee code, preferred language |
 
 ```mermaid
 flowchart TB
     R[Realm learning] --> U[User An]
-    U --> I[Định danh và trạng thái tài khoản]
-    U --> C[Các credential được đăng ký]
-    U --> P[Giá trị thuộc tính hồ sơ]
-    S[Cấu hình User Profile của realm] --> P
-    C --> PW[Mật khẩu]
+    U --> I[Account identifier and status]
+    U --> C[Registered credentials]
+    U --> P[Profile attribute values]
+    S[Realm User Profile configuration] --> P
+    C --> PW[Password]
     C --> OTP[OTP]
-    C --> WA[WebAuthn nếu được sử dụng]
+    C --> WA[WebAuthn if used]
 ```
 
-Sơ đồ là mô hình khái niệm, không phải sơ đồ bảng database. Với user liên kết nguồn bên ngoài, vị trí lưu dữ liệu và cách kiểm tra credential phụ thuộc provider cũng như cấu hình tích hợp.
+This diagram is a conceptual model, not a database table schema. For users linked to external sources, where data is stored and how credentials are verified depend on the provider and integration configuration.
 
-## 2. User là chủ thể có vòng đời riêng
+## 2. A user is a principal with its own lifecycle
 
-Một user thuộc ngữ cảnh realm và có định danh nội bộ. User có thể được tạo thủ công, qua đăng ký, qua quy trình tự động hóa hoặc xuất hiện thông qua tích hợp nguồn danh tính theo cấu hình.
+A user belongs to a realm context and has an internal identifier. A user can be created manually, through self-registration, through automation workflows, or appear via configured identity source integration.
 
-Các thông tin cần phân biệt khi nhìn một tài khoản:
+Information to distinguish when looking at an account:
 
-- **Định danh:** khóa giúp hệ thống tham chiếu tới đúng tài khoản.
-- **Thông tin đăng nhập/hiển thị:** username, email, họ tên theo chính sách realm.
-- **Trạng thái:** tài khoản có được bật và có cần hoàn thành hành động bổ sung không.
-- **Quan hệ:** tư cách thành viên group, role mapping hoặc liên kết với danh tính bên ngoài.
-- **Credential:** các phương thức đã đăng ký hoặc nguồn có thể xác thực người dùng.
+- **Identifier:** the key that helps the system reference the exact account.
+- **Login/display information:** username, email, and full name according to realm policy.
+- **Status:** whether the account is enabled and whether additional actions must be completed.
+- **Relationships:** group membership, role mappings, or links to external identities.
+- **Credentials:** registered methods or sources capable of authenticating the user.
 
-Hai tài khoản cùng hiển thị tên “Nguyễn An” vẫn có thể là hai chủ thể khác nhau. Tương tự, một người ở hai realm không mặc nhiên là một user chung chỉ vì username hoặc email giống nhau.
+Two accounts displaying the same name "Nguyễn An" can still be two different subjects. Likewise, one person in two realms is not automatically one shared user simply because their username or email is identical.
 
-Trong ứng dụng OIDC, định danh chủ thể phải được hiểu cùng issuer. Không nên dùng tên hiển thị làm khóa liên kết hồ sơ nghiệp vụ. Khi chọn `sub` để liên kết, phải xét nguồn phát hành và cách cấu hình subject của hệ thống. [OpenID Connect Core — Subject Identifier](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes).
+In OIDC applications, the subject identifier must be interpreted together with the issuer. Display names should not be used as keys to link business records. When choosing `sub` for linking, consider the issuing source and how the system configures subjects. [OpenID Connect Core — Subject Identifier](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes).
 
-### Tài khoản không nhất thiết có mật khẩu cục bộ
+### An account does not necessarily have a local password
 
-Một user mới được tạo có thể chưa có credential đủ để hoàn tất luồng đăng nhập. User đăng nhập qua IdP doanh nghiệp cũng không nhất thiết có một mật khẩu được Keycloak quản lý cục bộ.
+A newly created user may not yet have sufficient credentials to complete a login flow. A user logging in through an enterprise IdP also does not necessarily have a password managed locally by Keycloak.
 
-Vì vậy, câu hỏi “user có tồn tại không?” khác với “user có thể xác thực bằng phương thức nào?”. Nếu người dùng chỉ đăng nhập thông qua IdP ngoài, yêu cầu đặt lại mật khẩu ở Keycloak có thể không tác động đến mật khẩu doanh nghiệp gốc.
+Therefore, "does the user exist?" is different from "which methods can the user authenticate with?". If a user only logs in through an external IdP, a password reset request in Keycloak may not affect their upstream enterprise password.
 
-## 3. Credential là vật liệu xác thực, không phải dữ liệu hồ sơ
+## 3. Credentials are authentication material, not profile data
 
-Credential gắn với việc chứng minh danh tính. Mỗi loại có cơ chế kiểm tra và cách bảo vệ khác nhau.
+Credentials are tied to proving identity. Each type has a different verification mechanism and protection requirement.
 
-| Loại | Cách hiểu | Điều cần phân biệt |
+| Type | How to understand it | What to distinguish |
 |---|---|---|
-| Mật khẩu | Bí mật người dùng cung cấp, được kiểm tra theo cơ chế quản lý credential | Không phải trường hồ sơ có thể đọc lại để hiển thị |
-| OTP | Bằng chứng được tạo từ cấu hình và bí mật dùng cho thuật toán OTP | Mã đang hiển thị và bí mật gốc tạo mã là hai thứ khác nhau |
-| WebAuthn/passkey | Xác thực dựa trên cặp khóa và authenticator phù hợp | Keycloak dùng dữ liệu public key để xác minh; private key thuộc phía authenticator/hệ sinh thái passkey |
+| Password | Secret supplied by the user, verified via the credential management mechanism | Not a profile field that can be read back for display |
+| OTP | Evidence generated from configuration and a secret used for the OTP algorithm | The displayed code and the underlying secret generating it are two different things |
+| WebAuthn/passkey | Authentication based on a key pair and an appropriate authenticator | Keycloak uses public key data to verify; the private key resides with the authenticator/passkey ecosystem |
 
-### Mật khẩu
+### Password
 
-Trong quản lý mật khẩu cục bộ, hệ thống lưu thông tin kiểm tra mật khẩu bằng cơ chế băm thích hợp, không cần cung cấp chức năng xem lại mật khẩu gốc cho quản trị viên. Khi quên mật khẩu, quy trình đúng là đặt lại sau bước kiểm chứng phù hợp, thay vì “giải mã mật khẩu để gửi lại”.
+In local password management, the system stores password verification data using an appropriate hashing mechanism and does not need to provide administrators with a feature to view the original password. When a password is forgotten, the proper workflow is resetting it after appropriate verification, rather than "decrypting the password to send it back."
 
-Thuật toán, tham số và chính sách mật khẩu phải theo cấu hình, phiên bản và yêu cầu triển khai. Không nên ghi cứng một thuật toán mặc định vào mô hình khái niệm vì giá trị mặc định có thể thay đổi.
+Algorithms, parameters, and password policies must follow configuration, version, and deployment requirements. Do not hardcode a default algorithm into the conceptual model because defaults can change.
 
 ### OTP
 
-Với TOTP, mã phụ thuộc vào thời gian và một bí mật được chia sẻ giữa bên tạo mã và bên kiểm tra. Vì thế, lộ bí mật thiết lập nguy hiểm hơn việc chỉ nhìn thấy một mã đã hết hạn. Không đưa bí mật hoặc mã thiết lập vào hồ sơ người dùng, token hay nhật ký hỗ trợ. [RFC 6238 — nguyên lý TOTP](https://www.rfc-editor.org/rfc/rfc6238).
+With TOTP, the code depends on time and a secret shared between the generator and the verifier. Therefore, exposing the setup secret is more dangerous than merely seeing a single expired code. Never put the secret or setup key into the user profile, tokens, or support logs. [RFC 6238 — TOTP principles](https://www.rfc-editor.org/rfc/rfc6238).
 
-Một tài khoản có mật khẩu và OTP đã đăng ký chưa đủ để kết luận mọi lần đăng nhập đều bắt buộc hai yếu tố. Luồng xác thực còn quyết định yếu tố nào được yêu cầu, thay thế hoặc bỏ qua trong từng điều kiện.
+Having both a password and a registered OTP on an account is not enough to conclude that every login enforces two factors. The authentication flow also determines which factors are required, substituted, or skipped under each condition.
 
 ### WebAuthn
 
-WebAuthn sử dụng public key credential trong ngữ cảnh relying party. Khi xác thực, authenticator tạo bằng chứng mật mã để bên máy chủ kiểm tra. Tên nhãn “Khóa dự phòng” chỉ giúp người dùng nhận diện credential; nhãn đó không phải khóa bí mật và không tạo ra khả năng xác thực. [W3C Web Authentication — mô hình public key credential](https://www.w3.org/TR/webauthn-2/).
+WebAuthn uses a public key credential within a relying party context. During authentication, the authenticator produces cryptographic proof for the server to verify. A label such as "Backup key" only helps the user recognize the credential; that label is not a secret key and does not grant authentication capability. [W3C Web Authentication — public key credential model](https://www.w3.org/TR/webauthn-2/).
 
-Một user có thể có nhiều phương thức hoặc nhiều credential được hỗ trợ, chẳng hạn một passkey chính và một phương thức dự phòng. Cần phân biệt việc **đăng ký** credential với việc **sử dụng** nó trong một lần xác thực cụ thể.
+A user may have multiple methods or multiple supported credentials, such as a primary passkey and a fallback method. You must distinguish **registering** a credential from **using** it in a specific authentication attempt.
 
-## 4. User profile có cả giá trị lẫn schema quản lý
+## 4. User profile has both values and a management schema
 
-“Hồ sơ của An” là các giá trị cụ thể như tên và ngôn ngữ ưu tiên. “Cấu hình User Profile của realm” là quy tắc chung mô tả thuộc tính nào được quản lý, điều kiện bắt buộc, validation và quyền đọc/sửa trong các ngữ cảnh được hỗ trợ. Keycloak áp dụng mô hình này trên các luồng hồ sơ như đăng ký, cập nhật tài khoản và quản trị. [Keycloak — User Profile](https://www.keycloak.org/docs/latest/server_admin/#_user-profile).
+"An's profile" consists of concrete values such as name and preferred language. "The realm's User Profile configuration" is the shared rule set describing which attributes are managed, required conditions, validation, and read/write permissions across supported contexts. Keycloak applies this model across profile flows such as registration, account updates, and administration. [Keycloak — User Profile](https://www.keycloak.org/docs/latest/server_admin/#_user-profile).
 
-Ví dụ về **dữ liệu minh họa**, không phải file import hay cấu hình User Profile có thể áp dụng trực tiếp:
+Example of **illustrative data**, not an import file or a User Profile configuration that can be applied directly:
 
 ```json
 {
@@ -97,63 +97,63 @@ Ví dụ về **dữ liệu minh họa**, không phải file import hay cấu h�
 }
 ```
 
-Ví dụ chỉ ghi tên loại credential để diễn đạt mô hình. Nó không chứa password, secret OTP, credential export hoặc token.
+The example lists only credential type names to illustrate the model. It contains no passwords, OTP secrets, credential exports, or tokens.
 
-Một thiết kế thuộc tính cho hệ thống này có thể là:
+An attribute design for this system could look like:
 
-| Thuộc tính | Ai cập nhật trong thiết kế ví dụ? | Kiểm tra cần thiết |
+| Attribute | Who updates it in the example design? | Necessary checks |
 |---|---|---|
-| Tên hiển thị | Người dùng hoặc quản trị viên được phép | Giới hạn độ dài và quy tắc ký tự phù hợp |
-| Ngôn ngữ ưu tiên | Người dùng | Chỉ chấp nhận tập mã được hỗ trợ |
-| Mã nhân viên | Quy trình đồng bộ từ hệ thống nhân sự | Không để người dùng tự sửa; kiểm tra định dạng và nguồn |
-| Email | Theo chính sách tài khoản | Kiểm tra cú pháp và quy trình xác minh quyền kiểm soát hộp thư |
+| Display name | User or authorized administrator | Length limits and appropriate character rules |
+| Preferred language | User | Accept only the supported code set |
+| Employee code | Sync process from the HR system | Do not allow users to self-edit; validate format and source |
+| Email | According to account policy | Syntax validation and mailbox ownership verification workflow |
 
-Đây là lựa chọn thiết kế, không phải bộ thuộc tính hay quyền mặc định của mọi realm.
+This is a design choice, not the default attribute set or permissions of every realm.
 
-### Validation không đồng nghĩa xác minh thực tế
+### Validation does not equal real-world verification
 
-Một email đúng cú pháp có thể chưa được xác minh. Một mã nhân viên đúng mẫu `EMP-1042` có thể vẫn không thuộc về người đang khai báo. Validation giá trị chỉ trả lời một phần câu hỏi; kiểm chứng nguồn và quy trình cập nhật trả lời phần còn lại.
+A syntactically valid email may still be unverified. An employee code matching the `EMP-1042` pattern may still not belong to the person claiming it. Value validation answers only part of the question; verifying the source and update workflow answers the rest.
 
-Tương tự, thuộc tính tên `department=finance` không tự là bằng chứng người dùng thuộc phòng tài chính nếu người dùng có quyền tự sửa nó. Độ tin cậy của một thuộc tính phụ thuộc vào ai cung cấp, ai được sửa và cách kiểm chứng.
+Similarly, an attribute named `department=finance` is not by itself evidence that the user belongs to the finance department if the user has permission to edit it themselves. The trustworthiness of an attribute depends on who provides it, who may edit it, and how it is verified.
 
-### Managed và unmanaged attributes
+### Managed and unmanaged attributes
 
-Thuộc tính được khai báo trong cấu hình User Profile có thể được quản lý bằng quy tắc rõ ràng. Thuộc tính chưa khai báo chịu chính sách unmanaged attributes của realm. Cần kiểm tra chính sách hiện có thay vì giả định cứ gửi thêm một trường qua API là trường đó sẽ được lưu hoặc hiển thị.
+Attributes declared in the User Profile configuration can be governed by explicit rules. Undeclared attributes are subject to the realm's unmanaged attributes policy. Check the active policy rather than assuming that sending an extra field through the API will automatically store or display it.
 
-Thêm validation hoặc thay đổi thuộc tính bắt buộc cũng có thể ảnh hưởng tài khoản cũ. Trong ví dụ, nếu mới bắt buộc `employeeCode` cho mọi học viên, nhóm cá nhân không có mã nhân viên có thể không hoàn tất luồng hồ sơ. Yêu cầu thuộc tính phải phản ánh đúng tập người dùng và bối cảnh sử dụng.
+Adding validation or changing required attributes can also affect existing accounts. In the example, if `employeeCode` is newly required for all learners, individuals without an employee code may be unable to complete profile flows. Attribute requirements must accurately reflect the user population and usage context.
 
-## 5. Role, claim và profile không phải một loại dữ liệu
+## 5. Roles, claims, and profiles are not the same type of data
 
-Role và group biểu diễn các quan hệ trong mô hình quyền/quản lý. Profile lưu các thuộc tính về người dùng. Claim là thông tin được đưa vào một thông điệp hoặc token theo cấu hình.
+Roles and groups represent relationships in the authorization/management model. The profile stores attributes about the user. A claim is information placed into a message or token according to configuration.
 
-Ví dụ, hồ sơ có `preferredLanguage=vi` không có nghĩa mọi access token đều chứa claim này. Việc phát hành claim phụ thuộc client scope, protocol mapper và cấu hình giao thức tương ứng. Chỉ đưa thông tin mà bên nhận cần và được phép sử dụng.
+For example, having `preferredLanguage=vi` in the profile does not mean every access token contains this claim. Issuing a claim depends on client scopes, protocol mappers, and the corresponding protocol configuration. Include only information that the recipient needs and is allowed to use.
 
-Nếu ứng dụng phân quyền dựa trên `employeeCode` hoặc `department`, thuộc tính đó trở thành đầu vào nhạy cảm của quyết định. Cần kiểm soát quyền sửa và nguồn dữ liệu. Không nên đặt một cờ `isAdmin=true` vào trường người dùng tự khai báo rồi dùng cờ đó để cấp quyền quản trị.
+If an application makes authorization decisions based on `employeeCode` or `department`, that attribute becomes a sensitive decision input. Edit permissions and the data source must be controlled. You should never put an `isAdmin=true` flag in a self-declared user field and use that flag to grant administrative privileges.
 
-Credential cũng không được dùng làm claim hồ sơ. Ứng dụng cần nhận kết quả xác thực và thông tin cần thiết, thay vì nhận mật khẩu hoặc secret dùng để tạo bằng chứng xác thực.
+Credentials must also never be used as profile claims. Applications should receive authentication outcomes and necessary attributes rather than receiving passwords or secrets used to generate authentication evidence.
 
-## 6. Vòng đời: các thao tác có tác động khác nhau
+## 6. Lifecycle: operations have different impacts
 
-| Thao tác | Đối tượng chính bị thay đổi | Điều không nên suy ra tự động |
+| Operation | Primary object changed | What should not be assumed automatically |
 |---|---|---|
-| Sửa họ tên | Giá trị profile | Không tạo tài khoản mới hoặc đổi credential |
-| Đặt lại mật khẩu | Credential mật khẩu trong phạm vi hệ thống quản lý nó | Không đồng nghĩa xóa user hoặc đổi mật khẩu IdP ngoài |
-| Xóa một phương thức OTP/WebAuthn | Credential tương ứng | Không đồng nghĩa mọi phương thức khác bị xóa |
-| Tắt tài khoản | Trạng thái user | Không tự chứng minh mọi token đã phát hành bị API vô hiệu tức thì |
-| Xóa user | Tài khoản và dữ liệu liên quan theo cơ chế của hệ thống | Không tự quyết định vòng đời mọi bản ghi nghiệp vụ của ứng dụng |
+| Edit full name | Profile values | Does not create a new account or change credentials |
+| Reset password | Password credential within the scope of the system managing it | Does not mean deleting the user or changing an external IdP password |
+| Remove an OTP/WebAuthn method | Corresponding credential | Does not mean all other methods are deleted |
+| Disable account | User status | Does not automatically prove all issued tokens are invalidated immediately by APIs |
+| Delete user | Account and related data per system mechanism | Does not automatically determine the lifecycle of every business record in applications |
 
-Quản trị credential còn cần quy trình khôi phục. Khi An mất thiết bị OTP, chỉ xóa credential vì một người gửi email yêu cầu là chưa đủ căn cứ. Cần xác minh người yêu cầu theo quy trình đã thiết kế, ghi nhận hành động và hướng dẫn đăng ký lại phương thức phù hợp.
+Credential management also requires recovery workflows. When An loses an OTP device, simply deleting the credential because someone sent an email request is insufficient grounds. You must verify the requester according to the designed procedure, log the action, and guide them to re-register an appropriate method.
 
-Các thao tác user, profile và credential có API quản trị riêng; phải đối chiếu biểu diễn và quyền của từng endpoint khi tự động hóa. Không dùng cấu trúc JSON minh họa trong bài như payload quản trị. [Keycloak Admin REST API — Users và các biểu diễn liên quan](https://www.keycloak.org/docs-api/latest/rest-api/index.html#_users).
+User, profile, and credential operations have separate administrative APIs; verify each endpoint's representation and required permissions when automating. Do not use the illustrative JSON structure in this article as an administrative payload. [Keycloak Admin REST API — Users and related representations](https://www.keycloak.org/docs-api/latest/rest-api/index.html#_users).
 
-## 7. Đọc đúng tình huống để xử lý đúng đối tượng
+## 7. Reading scenarios accurately to act on the right object
 
-**An sửa tên hiển thị nhưng ứng dụng còn tên cũ.** Kiểm tra nơi ứng dụng lấy tên: hồ sơ hiện tại, token cũ hay bản sao trong database ứng dụng. Chưa có cơ sở để đặt lại credential.
+**An updated their display name, but the application still shows the old name.** Check where the application reads the name from: the current profile, an old token, or a copy in the application database. There is no basis to reset credentials.
 
-**An tồn tại trong danh sách user nhưng không đăng nhập bằng mật khẩu được.** Kiểm tra trạng thái, nguồn danh tính, credential hiện có và luồng xác thực. Việc user tồn tại không bảo đảm có mật khẩu cục bộ.
+**An appears in the user list but cannot log in with a password.** Check account status, identity source, existing credentials, and the authentication flow. The user's existence does not guarantee a local password exists.
 
-**An có OTP trong danh sách credential nhưng lần đăng nhập này không bị hỏi OTP.** Kiểm tra điều kiện và nhánh của authentication flow, phiên đăng nhập hiện có và yêu cầu của client. Danh sách credential không mô tả toàn bộ bằng chứng của một lần đăng nhập.
+**An has OTP in their credential list, but this login did not prompt for OTP.** Check the conditions and branches of the authentication flow, any existing login session, and client requirements. The credential list does not describe the full set of evidence required for a single login.
 
-**Ứng dụng nhận `department=finance` và cho quyền phê duyệt.** Kiểm tra nguồn thuộc tính, quyền chỉnh sửa và chính sách phát hành claim trước khi tin giá trị đó. Chuỗi có tên đúng không tự mang mức tin cậy phù hợp.
+**An application receives `department=finance` and grants approval privileges.** Check the attribute's source, edit permissions, and claim-issuance policy before trusting that value. A string with the right name does not inherently carry the required level of trust.
 
-Mỗi khi thiết kế hoặc điều tra một tài khoản, hãy tách ba câu hỏi: user nào đang được nói đến, credential nào thực sự dùng để xác thực, và thuộc tính hồ sơ nào đang được đọc hoặc sửa. Phân biệt ba lớp này giúp giữ danh tính ổn định, bảo vệ vật liệu xác thực và quản lý dữ liệu người dùng đúng quyền.
+Whenever designing or investigating an account, separate three questions: which user is being referred to, which credential is actually used to authenticate, and which profile attribute is being read or modified. Distinguishing these three layers keeps identities stable, protects authentication material, and ensures user data is managed with the right permissions.

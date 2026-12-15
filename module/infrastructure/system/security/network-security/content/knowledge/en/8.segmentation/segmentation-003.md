@@ -1,56 +1,56 @@
-# Subnet segmentation
+# Subnet Segmentation
 
-> **Chương:** Segmentation  
-> **Mô-đun:** SECURITY_NETWORK_SECURITY  
-> **Trọng tâm:** Thiết kế phân đoạn theo subnet trong kiến trúc phòng vệ nhiều lớp: địa chỉ IP/CIDR, VLAN, routing, firewall/ACL, VPN, DNS, Wi-Fi, IDS/IPS và mạng đám mây; phân tích đường tấn công và kiểm chứng khả năng cô lập thực tế.
+> **Chapter:** Segmentation  
+> **Module:** SECURITY_NETWORK_SECURITY  
+> **Focus:** Designing subnet-based segmentation in a defense-in-depth architecture: IP/CIDR addressing, VLANs, routing, firewalls/ACLs, VPNs, DNS, Wi-Fi, IDS/IPS, and cloud networks; attack-path analysis and verifying actual isolation.
 
-## 1. Subnet segmentation là gì?
+## 1. What Is Subnet Segmentation?
 
-**Subnet segmentation** là cách chia một không gian địa chỉ IP thành nhiều **mạng con (subnet)** để tổ chức thiết bị, giới hạn phạm vi hoạt động và tạo các điểm có thể thực thi chính sách giữa những nhóm tài sản khác nhau. Chẳng hạn, máy người dùng, ứng dụng, cơ sở dữ liệu, thiết bị quản trị và mạng Wi-Fi khách có thể được đặt ở những subnet riêng.
+**Subnet segmentation** is the practice of dividing an IP address space into multiple **subnets** to organize devices, limit operational scope, and establish points where policies can be enforced between different asset groups. For instance, user machines, applications, databases, administrative devices, and guest Wi-Fi can be placed in separate subnets.
 
-Mỗi subnet IPv4 thường được mô tả bằng một tiền tố CIDR như **10.40.30.0/24**. Các host cùng subnet có thể giao tiếp trực tiếp trong cùng miền liên kết nếu thiết kế lớp 2 cho phép; lưu lượng đi sang subnet khác thường cần định tuyến qua router hoặc thiết bị lớp 3. Điều này tạo cơ hội áp dụng **ACL, firewall, kiểm soát theo zone, logging và giám sát** tại ranh giới.
+Each IPv4 subnet is typically described by a CIDR prefix such as **10.40.30.0/24**. Hosts in the same subnet can communicate directly within the same link domain if Layer 2 design allows; traffic bound for another subnet generally must be routed through a router or Layer 3 device. This creates opportunities to apply **ACLs, firewalls, zone-based controls, logging, and monitoring** at the boundary.
 
-**Điểm mấu chốt:** *Chia thành nhiều subnet không tự động tạo ra ranh giới bảo mật*. Nếu router cho phép mọi luồng giữa các subnet, máy ở mạng người dùng vẫn có thể truy cập mạng quản trị hoặc cơ sở dữ liệu. Ngược lại, hai host cùng subnet vẫn có thể bị cách ly bằng các biện pháp lớp 2 hoặc chính sách phân tán trên host/workload. Khả năng bảo vệ đến từ **thiết kế đường đi và chính sách được thực thi**, không chỉ từ số lượng subnet.
+**Key takeaway:** *Dividing into multiple subnets does not automatically create a security boundary*. If a router allows all flows between subnets, a machine on the user network can still reach the management network or databases. Conversely, two hosts in the same subnet can still be isolated using Layer 2 controls or distributed host/workload policies. Protection comes from **path design and enforced policies**, not merely the number of subnets.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích mối quan hệ giữa **IP subnet, VLAN, broadcast domain, gateway, routing và trust boundary**.
-2. Phân bổ CIDR IPv4/IPv6 không chồng lấn, phù hợp quy mô và nhu cầu mở rộng.
-3. Đề xuất ma trận **nguồn → đích → dịch vụ → hành động** để thực thi kiểm soát giữa subnet.
-4. Nhận diện giới hạn của phân đoạn theo subnet trong mạng Wi-Fi, VPN, datacenter, cloud và workload động.
-5. Xác minh kết quả bằng kiểm tra định tuyến, rule thực tế, log, packet capture và các bài thử allow/deny.
+1. Explain the relationship between **IP subnets, VLANs, broadcast domains, gateways, routing, and trust boundaries**.
+2. Allocate non-overlapping IPv4/IPv6 CIDR blocks suited to scale and growth needs.
+3. Propose a **source → destination → service → action** matrix to enforce inter-subnet controls.
+4. Identify limitations of subnet-based segmentation in Wi-Fi, VPNs, data centers, cloud, and dynamic workloads.
+5. Verify results by inspecting routing, active rules, logs, packet captures, and allow/deny tests.
 
-## 2. Phân biệt subnet, VLAN, zone và microsegmentation
+## 2. Distinguishing Subnets, VLANs, Zones, and Microsegmentation
 
-| Khái niệm | Vai trò | Có tự bảo đảm cô lập bảo mật không? |
+| Concept | Role | Guarantees Security Isolation on Its Own? |
 |---|---|---|
-| **IP subnet** | Tập địa chỉ cùng tiền tố định tuyến; hỗ trợ cấp IP, route và tổ chức mạng | **Không.** Cần kiểm soát lưu lượng liên subnet và lưu lượng trong subnet nếu có rủi ro. |
-| **VLAN (IEEE 802.1Q)** | Chia miền broadcast ở lớp 2, gắn frame vào các VLAN trên trunk | **Không hoàn toàn.** Router/L3 switch vẫn có thể định tuyến tự do giữa các VLAN. |
-| **Security zone** | Nhóm tài sản có mức tin cậy/yêu cầu kiểm soát tương tự | Phụ thuộc policy hiệu lực tại ranh giới giữa các zone. |
-| **VRF** | Cung cấp bảng định tuyến tách biệt trên thiết bị hỗ trợ | Tách miền định tuyến, nhưng route leaking, shared services và thiết kế control plane vẫn cần đánh giá. |
-| **Firewall/ACL** | Thực thi cho phép/chặn theo nguồn, đích, giao thức, trạng thái hoặc danh tính | Có hiệu lực khi traffic đi qua điểm áp dụng và rule đúng. |
-| **Microsegmentation** | Áp dụng chính sách chi tiết ở mức workload, endpoint, nhãn hoặc danh tính dịch vụ | Giảm phụ thuộc vào vị trí IP, nhưng vẫn cần coverage, cấu hình và kiểm thử. |
+| **IP subnet** | Address set sharing a routing prefix; supports IP assignment, routing, and network organization | **No.** Requires inter-subnet controls and intra-subnet controls where risk exists. |
+| **VLAN (IEEE 802.1Q)** | Splits broadcast domains at Layer 2, tagging frames across trunks | **Not completely.** Routers/L3 switches can still route freely between VLANs. |
+| **Security zone** | Group of assets sharing similar trust levels/control requirements | Depends on effective policy enforced at zone boundaries. |
+| **VRF** | Provides separate routing tables on supported devices | Separates routing domains, but route leaking, shared services, and control plane design still need review. |
+| **Firewall/ACL** | Enforces allow/deny by source, destination, protocol, state, or identity | Effective when traffic traverses the enforcement point and rules are accurate. |
+| **Microsegmentation** | Applies granular policies at workload, endpoint, label, or service-identity level | Reduces dependence on IP location, but still requires coverage, configuration, and testing. |
 
-Trong nhiều mạng doanh nghiệp, **một VLAN được gán một subnet IP và một default gateway** đặt trên router hoặc switch lớp 3. Đây là mô hình thông dụng, nhưng không phải quy luật bắt buộc: kiến trúc overlay, virtual networking hoặc một số thiết kế chuyên biệt có thể ánh xạ khác.
+In many enterprise networks, **one VLAN is assigned one IP subnet and one default gateway** placed on a router or Layer 3 switch. This is a common model, not a universal mandate: overlay architectures, virtual networking, or specialized designs may map them differently.
 
 ~~~mermaid
 flowchart LR
     A[Users - VLAN 20 - 10.40.20.0/23] --> R[Router / L3 Switch]
     B[App - VLAN 30 - 10.40.30.0/24] --> R
     C[DB - VLAN 40 - 10.40.40.0/27] --> R
-    R --> F[Firewall hoặc ACL liên zone]
-    F --> X[Luồng được phép theo chính sách]
+    R --> F[Firewall or inter-zone ACL]
+    F --> X[Policy-permitted flows]
 ~~~
 
-Sơ đồ trên chỉ minh họa các thành phần. **Điểm thực thi thực tế** có thể nằm trên SVI của switch lớp 3, tại router, firewall trung tâm hoặc workload. Nếu lưu lượng Users ↔ DB được định tuyến trực tiếp trên L3 switch mà **không đi qua firewall dự kiến**, firewall ấy sẽ không kiểm soát được luồng này; phải kiểm tra sơ đồ đường đi, bảng route và chính sách trên thiết bị thực.
+The diagram above illustrates only the components. **Actual enforcement points** may reside on an L3 switch SVI, a router, a central firewall, or workloads. If Users ↔ DB traffic is routed directly on the L3 switch **without traversing the intended firewall**, that firewall cannot control the flow; always inspect path diagrams, route tables, and policies on actual devices.
 
-## 3. Nền tảng CIDR để thiết kế subnet IPv4
+## 3. CIDR Foundations for IPv4 Subnet Design
 
-Địa chỉ IPv4 gồm **32 bit**. Ký hiệu CIDR **/n** xác định số bit tiền tố mạng; số bit host là **32 − n**. Subnet mask tương ứng có n bit 1 liên tiếp. Ví dụ:
+An IPv4 address consists of **32 bits**. CIDR notation **/n** defines the number of network prefix bits; the number of host bits is **32 − n**. The corresponding subnet mask has n consecutive 1 bits. For example:
 
-| CIDR | Subnet mask | Số địa chỉ | Số host truyền thống khả dụng |
+| CIDR | Subnet Mask | Total Addresses | Usable Traditional Hosts |
 |---|---|---:|---:|
 | /23 | 255.255.254.0 | 512 | 510 |
 | /24 | 255.255.255.0 | 256 | 254 |
@@ -60,84 +60,84 @@ Sơ đồ trên chỉ minh họa các thành phần. **Điểm thực thi thực
 | /28 | 255.255.255.240 | 16 | 14 |
 | /30 | 255.255.255.252 | 4 | 2 |
 
-Với các subnet IPv4 thông thường, hai địa chỉ được dành cho **network address** và **broadcast address**; do đó số host khả dụng truyền thống là **2^(32−n) − 2**. Có ngoại lệ: **/31** có thể dùng cho liên kết point-to-point theo RFC 3021, còn **/32** dùng để biểu diễn một địa chỉ host hoặc route cụ thể. Một số nhà cung cấp cloud còn dành thêm IP trong subnet, nên số IP cấp phát được phải theo **quy định của nền tảng**, không đơn thuần theo bảng trên.
+For standard IPv4 subnets, two addresses are reserved for the **network address** and **broadcast address**; thus traditional usable hosts equal **2^(32−n) − 2**. Exceptions exist: **/31** can be used for point-to-point links per RFC 3021, while **/32** represents a single host address or host route. Some cloud providers reserve additional IPs per subnet, so allocatable IP counts must follow **platform specifications**, not merely the table above.
 
-### 3.1. Cách chia một mạng /24 thành các /26
+### 3.1. Dividing a /24 Network into /26 Subnets
 
-Giả sử nhóm có dải **10.40.100.0/24** và muốn chia thành bốn mạng nhỏ. Mượn thêm hai bit từ phần host sẽ tạo **bốn subnet /26**, mỗi subnet 64 địa chỉ:
+Suppose a team has the **10.40.100.0/24** range and wants to divide it into four smaller networks. Borrowing two bits from the host portion creates **four /26 subnets**, each with 64 addresses:
 
-| Subnet | Network address | Dải host truyền thống | Broadcast |
+| Subnet | Network Address | Traditional Host Range | Broadcast |
 |---|---|---|---|
 | A | 10.40.100.0/26 | 10.40.100.1 – 10.40.100.62 | 10.40.100.63 |
 | B | 10.40.100.64/26 | 10.40.100.65 – 10.40.100.126 | 10.40.100.127 |
 | C | 10.40.100.128/26 | 10.40.100.129 – 10.40.100.190 | 10.40.100.191 |
 | D | 10.40.100.192/26 | 10.40.100.193 – 10.40.100.254 | 10.40.100.255 |
 
-Lưu ý địa chỉ **10.40.100.64** là network address của subnet B, chứ không phải host bình thường. Gateway phổ biến là địa chỉ host đầu hoặc cuối trong subnet, nhưng **không có quy tắc bắt buộc gateway luôn là .1 hoặc .254**.
+Note that **10.40.100.64** is the network address of subnet B, not a regular host. Gateways are commonly the first or last host address in a subnet, though **there is no mandatory rule that gateways must be .1 or .254**.
 
-### 3.2. Chọn kích thước subnet
+### 3.2. Choosing Subnet Sizes
 
-- **Đủ số host dự kiến**, kể cả địa chỉ dành cho gateway, thiết bị HA, VIP, DHCP lease, các IP nền tảng dành riêng và tăng trưởng.
-- **Dùng VLSM** (Variable Length Subnet Mask) nếu các nhóm có nhu cầu khác nhau; không nhất thiết cấp /24 cho mọi nhóm.
-- **Không tạo overlap** trong các miền có thể kết nối qua routing, VPN, cloud peering hoặc mạng đối tác trừ khi có thiết kế giải quyết xung đột địa chỉ rõ ràng.
-- **Chừa khoảng để mở rộng** subnet hoặc bổ sung zone, đồng thời quản lý bằng IPAM thay vì cấp IP tùy ý.
-- **Cân nhắc tổng hợp route (route summarization)** theo site, zone hoặc region, nhưng không gom prefix để mở quyền truy cập quá rộng trong firewall.
+- **Accommodate projected hosts**, including addresses reserved for gateways, HA devices, VIPs, DHCP leases, platform-reserved IPs, and growth.
+- **Use VLSM** (Variable Length Subnet Mask) when groups have different sizing needs; do not allocate a /24 to every group unnecessarily.
+- **Avoid overlap** across domains that may connect via routing, VPNs, cloud peering, or partner networks unless a clear address-conflict resolution design exists.
+- **Leave room for growth** to expand subnets or add zones, and manage ranges via IPAM rather than ad-hoc allocation.
+- **Consider route summarization** by site, zone, or region, without aggregating prefixes in a way that opens overly broad firewall permissions.
 
-Không dùng địa chỉ **public không thuộc quyền quản lý** làm dải private. Với IPv4 nội bộ có thể sử dụng các dải RFC 1918: **10.0.0.0/8**, **172.16.0.0/12** và **192.168.0.0/16**.
+Do not use **unowned public addresses** as private ranges. For internal IPv4, use RFC 1918 ranges: **10.0.0.0/8**, **172.16.0.0/12**, and **192.168.0.0/16**.
 
-## 4. Subnet segmentation gắn với đường đi của gói tin
+## 4. Subnet Segmentation Tied to Packet Flow
 
-Một mạng người dùng tại **10.40.20.0/23** muốn truy cập server **10.40.30.10/24**. Máy người dùng tra bảng định tuyến: đích nằm ngoài subnet nên nó gửi gói qua **default gateway**. Router chọn next hop; nếu tại đó có ACL/firewall phù hợp, rule sẽ kiểm tra luồng. Nếu được phép, gói được chuyển tiếp tới subnet ứng dụng.
+A user network at **10.40.20.0/23** wants to access server **10.40.30.10/24**. The user machine checks its routing table: the destination is outside its subnet, so it sends packets to its **default gateway**. The router selects the next hop; if an appropriate ACL/firewall resides there, rules inspect the flow. If permitted, packets are forwarded to the application subnet.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Máy người dùng
+    participant U as User Machine
     participant G as Gateway/L3
-    participant F as Policy enforcement
-    participant A as App server
-    U->>G: TCP SYN tới App:443
-    G->>F: Chuyển tiếp qua chính sách liên zone
-    alt Được phép
+    participant F as Policy Enforcement
+    participant A as App Server
+    U->>G: TCP SYN to App:443
+    G->>F: Forward through inter-zone policy
+    alt Permitted
         F->>A: TCP SYN
         A-->>F: TCP SYN-ACK
-        F-->>U: Phản hồi theo state/route
-    else Bị chặn
-        F--xA: DROP hoặc REJECT theo policy
+        F-->>U: Response per state/route
+    else Blocked
+        F--xA: DROP or REJECT per policy
     end
 ~~~
 
-Sơ đồ là **luồng logic**: gateway và firewall có thể là cùng một thiết bị, hoặc khác thiết bị. Chiều trả lời phải có route hợp lệ; với **stateful firewall**, phân tích thêm trạng thái kết nối và khả năng xuất hiện **đường đi/về bất đối xứng**. Với thiết bị **stateless**, cần rule chiều về phù hợp.
+The diagram shows the **logical flow**: the gateway and firewall may be the same device or separate devices. The return path must have valid routes; with **stateful firewalls**, also analyze connection state and potential **asymmetric forward/return paths**. With **stateless** devices, appropriate return rules are required.
 
-### 4.1. Lưu lượng cùng subnet có thể bỏ qua firewall liên subnet
+### 4.1. Intra-Subnet Traffic Can Bypass Inter-Subnet Firewalls
 
-Nếu hai máy nằm cùng VLAN và cùng IP subnet, máy gửi thường tìm MAC đích bằng **ARP (IPv4)** hoặc **Neighbor Discovery (IPv6)** rồi gửi frame lớp 2 trực tiếp. Khi đó firewall chỉ đặt tại default gateway có thể **không bao giờ nhìn thấy** lưu lượng giữa hai máy.
+If two machines share the same VLAN and IP subnet, the sender normally resolves the destination MAC via **ARP (IPv4)** or **Neighbor Discovery (IPv6)** and sends Layer 2 frames directly. In that case, a firewall located only at the default gateway may **never see** traffic between those two machines.
 
-Ví dụ: server A và B cùng subnet ứng dụng; nếu A bị chiếm quyền, nó có thể kết nối TCP đến B mà không đi qua firewall liên VLAN. Muốn giới hạn **east–west traffic** trong cùng subnet, có thể cần **private VLAN, port isolation, host firewall, hypervisor/distributed firewall hoặc microsegmentation**.
+For example: servers A and B sit in the same application subnet; if A is compromised, it can open TCP connections to B without crossing the inter-VLAN firewall. To restrict **east–west traffic** within the same subnet, **private VLANs, port isolation, host firewalls, hypervisor/distributed firewalls, or microsegmentation** may be required.
 
-### 4.2. Phân đoạn ảnh hưởng đến broadcast domain
+### 4.2. How Segmentation Affects Broadcast Domains
 
-VLAN riêng thường tạo miền broadcast riêng; ARP request của VLAN Users không tự lan sang VLAN DB. Nhưng **việc subnet hóa IP tự nó không bảo đảm** miền broadcast được chia nếu các subnet cùng chia sẻ một hạ tầng lớp 2 không được cấu hình hợp lý.
+Separate VLANs normally create separate broadcast domains; ARP requests in the Users VLAN do not naturally flood into the DB VLAN. However, **IP subnetting by itself does not guarantee** broadcast domain separation if multiple subnets share an improperly configured Layer 2 infrastructure.
 
-Phân đoạn giúp giảm phạm vi một số sự cố broadcast/lớp 2, nhưng không loại bỏ DoS, sự cố route, chuyển tiếp multicast, hoặc quyền truy cập đi ngang đã được cho phép.
+Segmentation limits the scope of certain broadcast/Layer 2 incidents, but does not eliminate DoS, routing failures, multicast forwarding, or permitted lateral access.
 
-## 5. Thiết kế tham chiếu cho hệ thống doanh nghiệp
+## 5. Reference Design for an Enterprise System
 
-Giả sử doanh nghiệp có một site và một mạng ứng dụng kết nối qua VPN với cloud. Ta chọn dải quản lý **10.40.0.0/16** và dành các subnet sau làm ví dụ; địa chỉ chỉ phục vụ học tập.
+Suppose an enterprise has a site and an application network connected over VPN to the cloud. We choose the management block **10.40.0.0/16** and allocate the following example subnets; addresses are for educational purposes only.
 
-| Zone / nhóm tài sản | Subnet IPv4 | Gateway minh họa | Chức năng |
+| Zone / Asset Group | IPv4 Subnet | Illustrative Gateway | Function |
 |---|---|---|---|
-| **Users** | 10.40.20.0/23 | 10.40.20.1 | Laptop/desktop nhân viên; khoảng 510 host theo IPv4 truyền thống |
-| **Application** | 10.40.30.0/24 | 10.40.30.1 | API, backend và workload ứng dụng |
-| **Database** | 10.40.40.0/27 | 10.40.40.1 | Database và node dữ liệu cần bảo vệ |
-| **Guest Wi-Fi** | 10.40.50.0/24 | 10.40.50.1 | Thiết bị khách, không tin cậy |
-| **VPN-admin** | 10.40.60.0/24 | Theo kiến trúc VPN | IP pool sau xác thực của nhóm quản trị |
-| **Security / SOC** | 10.40.70.0/24 | 10.40.70.1 | Sensor, log collector, hệ thống giám sát |
-| **Shared services** | 10.40.80.0/24 | 10.40.80.1 | DNS, NTP, DHCP relay/backend, PKI nếu có |
-| **Management** | 10.40.90.0/27 | 10.40.90.1 | Jump host, router/switch management và thiết bị quản trị |
+| **Users** | 10.40.20.0/23 | 10.40.20.1 | Employee laptops/desktops; ~510 traditional IPv4 hosts |
+| **Application** | 10.40.30.0/24 | 10.40.30.1 | APIs, backends, and application workloads |
+| **Database** | 10.40.40.0/27 | 10.40.40.1 | Databases and protected data nodes |
+| **Guest Wi-Fi** | 10.40.50.0/24 | 10.40.50.1 | Untrusted guest devices |
+| **VPN-admin** | 10.40.60.0/24 | Per VPN architecture | Post-auth IP pool for administrators |
+| **Security / SOC** | 10.40.70.0/24 | 10.40.70.1 | Sensors, log collectors, monitoring systems |
+| **Shared services** | 10.40.80.0/24 | 10.40.80.1 | DNS, NTP, DHCP relay/backend, PKI if present |
+| **Management** | 10.40.90.0/27 | 10.40.90.1 | Jump hosts, router/switch management, admin tools |
 
-Các dải trên **không overlap** và được dùng để minh họa subnet planning; triển khai thực tế phải xem số host, site/region, địa chỉ VPN/đối tác và chính sách cấp IP của nền tảng. Một VPN dùng **địa chỉ được cấp theo phiên** không nhất thiết là một VLAN hoặc subnet Ethernet có default gateway giống host trong LAN.
+These ranges are **non-overlapping** and illustrate subnet planning; real deployments must consider host counts, sites/regions, VPN/partner ranges, and platform IP allocation policies. A VPN using **per-session assigned addresses** is not necessarily an Ethernet VLAN or subnet with a default gateway identical to LAN hosts.
 
-### 5.1. Trust boundary đề xuất
+### 5.1. Proposed Trust Boundaries
 
 ~~~mermaid
 flowchart TB
@@ -153,29 +153,29 @@ flowchart TB
     P --> L
 ~~~
 
-**Lưu ý kiến trúc:** các đường nối thể hiện *khả năng có luồng cần xét chính sách*, **không phải mọi đường đều được phép**. Ví dụ Guests không được đi tới Database/Management chỉ vì sơ đồ cùng nối vào policy gateway.
+**Architectural note:** the connecting lines represent *potential flows subject to policy evaluation*, **not that every path is permitted**. For example, Guests are not allowed to reach Database/Management merely because the diagram connects both to the policy gateway.
 
-### 5.2. Ma trận truy cập liên subnet
+### 5.2. Inter-Subnet Access Matrix
 
-| Nguồn | Đích | Dịch vụ ví dụ | Quyết định | Lý do |
+| Source | Destination | Example Service | Decision | Rationale |
 |---|---|---|---|---|
-| Users | Application VIP | TCP 443 | **ALLOW** | Nhân viên dùng ứng dụng qua HTTPS |
-| Application (10.40.30.10) | Database (10.40.40.10) | TCP 5432 | **ALLOW** | Backend truy vấn PostgreSQL |
-| Users | Database | TCP 5432 và cổng quản trị | **DENY** | Chỉ tầng ứng dụng được truy cập DB |
-| Guest Wi-Fi | Application, DB, Management | Mọi cổng | **DENY** | Khách không thuộc vùng nội bộ tin cậy |
-| Guest Wi-Fi | Internet và resolver được chỉ định | Dịch vụ thực sự cần | **ALLOW có giới hạn** | Truy cập web/DNS, kiểm soát egress |
-| VPN-admin đủ điều kiện | Jump host (10.40.90.10) | TCP 22 hoặc 3389 theo hệ điều hành | **ALLOW có điều kiện** | Quản trị qua điểm trung gian, cần MFA/role |
-| Users | Management | SSH/RDP/API quản trị | **DENY** | Ngăn truy cập trực tiếp từ endpoint |
-| Application, Database | DNS nội bộ (10.40.80.53) | UDP/TCP 53 | **ALLOW** | Resolver do tổ chức quản lý |
-| Workload/Sensor | SOC collector | Cổng telemetry đã xác định | **ALLOW theo nguồn** | Giám sát và điều tra sự cố |
-| Các zone | Đích liên zone còn lại | Các giao thức khác | **DENY mặc định** | Quyền tối thiểu giữa subnet |
+| Users | Application VIP | TCP 443 | **ALLOW** | Employees use applications over HTTPS |
+| Application (10.40.30.10) | Database (10.40.40.10) | TCP 5432 | **ALLOW** | Backend queries PostgreSQL |
+| Users | Database | TCP 5432 and admin ports | **DENY** | Only the application tier accesses DB |
+| Guest Wi-Fi | Application, DB, Management | Any port | **DENY** | Guests are not in the trusted internal zone |
+| Guest Wi-Fi | Internet and designated resolver | Strictly needed services | **Restricted ALLOW** | Web/DNS access with egress control |
+| Eligible VPN-admin | Jump host (10.40.90.10) | TCP 22 or 3389 per OS | **Conditional ALLOW** | Administration via bastion, requires MFA/role |
+| Users | Management | SSH/RDP/admin APIs | **DENY** | Prevent direct access from endpoints |
+| Application, Database | Internal DNS (10.40.80.53) | UDP/TCP 53 | **ALLOW** | Organization-managed resolver |
+| Workloads/Sensors | SOC collector | Defined telemetry ports | **Source-restricted ALLOW** | Monitoring and incident investigation |
+| All zones | Remaining cross-zone targets | Other protocols | **Default DENY** | Least privilege between subnets |
 
-Đây là **ma trận logic**, chưa bao gồm đầy đủ các luồng phục vụ xác thực, backup, đồng bộ thời gian, health check, cập nhật phần mềm, DNS/PKI, DHCP relay, giám sát và các thông điệp ICMP hợp lệ. Khi triển khai phải bổ sung các ngoại lệ tối thiểu có cơ sở, kiểm thử theo từng dịch vụ; không coi bảng là file cấu hình firewall hoàn chỉnh.
+This is a **logical matrix** and does not yet include every supporting flow for authentication, backup, time synchronization, health checks, software updates, DNS/PKI, DHCP relay, monitoring, and legitimate ICMP messages. During deployment, add minimal justified exceptions and test per service; do not treat the table as a complete firewall configuration file.
 
-### 5.3. Chính sách giả mã
+### 5.3. Policy Pseudocode
 
 ~~~text
-# Pseudocode minh họa. Không chạy trực tiếp trên thiết bị.
+# Illustrative pseudocode. Not directly runnable on appliances.
 allow  Users        -> App_VIP        tcp/443
 allow  App_Server   -> DB_Server      tcp/5432
 allow  VPN_Admin    -> Jump_Host      tcp/22   when identity/device permitted
@@ -188,63 +188,63 @@ deny   Users        -> DB             any
 deny   other cross-zone traffic
 ~~~
 
-Với firewall **first-match**, thứ tự allow cụ thể/deny rộng rất quan trọng. Với nền tảng **allow-only, rule priority hoặc cơ chế policy khác**, phải áp dụng theo semantics của chính nền tảng. Một bản subnet plan không chỉ cần địa chỉ mà còn cần **ai kiểm soát policy và policy được thực thi ở đâu**.
+On **first-match** firewalls, the ordering of specific allows versus broad denies is crucial. On **allow-only, priority-ordered, or other policy platforms**, apply rules according to that platform's semantics. A subnet plan needs not only addresses, but also **who controls policy and where policy is enforced**.
 
-## 6. Cách thiết lập ranh giới ở LAN và datacenter
+## 6. Establishing Boundaries in LANs and Data Centers
 
-### 6.1. VLAN và inter-VLAN routing
+### 6.1. VLANs and Inter-VLAN Routing
 
-Trên access switch, mỗi cổng hoặc SSID gắn vào một VLAN thích hợp. Switch trunk 802.1Q mang frame của nhiều VLAN giữa các thiết bị được cấu hình phù hợp. Mỗi VLAN thường có **SVI (Switched Virtual Interface)** hoặc router subinterface làm gateway.
+On access switches, each port or SSID is assigned to an appropriate VLAN. 802.1Q switch trunks carry frames for multiple VLANs between properly configured devices. Each VLAN typically has an **SVI (Switched Virtual Interface)** or router subinterface acting as its gateway.
 
-**Rủi ro:** nếu switch lớp 3 có các SVI và chức năng inter-VLAN routing, Users có thể tới Database mà không qua firewall ở biên Internet. Vì vậy cần ACL ở SVI, route tới firewall phân đoạn, hoặc kiến trúc enforcement phù hợp. Chỉ cấu hình VLAN ID khác nhau không đủ chứng minh đã giảm lateral movement.
+**Risk:** if a Layer 3 switch holds SVIs and performs inter-VLAN routing, Users can reach Database without crossing the Internet perimeter firewall. Therefore, SVI ACLs, routing through a segmentation firewall, or an appropriate enforcement architecture is needed. Assigning different VLAN IDs alone does not prove lateral movement has been reduced.
 
-### 6.2. Ranh giới vật lý và logic
+### 6.2. Physical and Logical Boundaries
 
-| Cách tổ chức | Điểm mạnh | Giới hạn/điều kiện |
+| Organization Method | Strengths | Limitations / Conditions |
 |---|---|---|
-| Thiết bị/cáp/switch riêng | Ranh giới vận hành rõ, giảm chia sẻ hạ tầng lớp 2 | Tốn chi phí; vẫn có liên kết và đường quản trị phải bảo vệ |
-| VLAN + ACL trên L3 switch | Linh hoạt, mở rộng dễ, phù hợp LAN | Cần kiểm tra đúng SVI, thứ tự ACL, IPv6 và các đường bỏ qua |
-| Firewall giữa zone | Stateful policy, logging, đôi khi IDS/IPS L7 | Hiệu lực phụ thuộc đường đi; có thể tạo bottleneck/đường đi bất đối xứng |
-| VRF tách routing | Hữu ích cho tenant hoặc mạng quản trị | Route leak và shared service có thể tạo đường chéo |
-| Host/distributed firewall | Kiểm soát chi tiết intra-subnet và east–west | Cần quản lý policy đồng nhất và bảo đảm agent/điểm thực thi hoạt động |
+| Dedicated hardware/cabling/switches | Clear operational boundary, minimal Layer 2 sharing | Costly; interconnections and management paths still need protection |
+| VLANs + ACLs on L3 switch | Flexible, easy to scale, well-suited for LANs | Must verify exact SVIs, ACL ordering, IPv6, and bypass paths |
+| Inter-zone firewall | Stateful policy, logging, sometimes L7 IDS/IPS | Effectiveness depends on path traversal; may introduce bottlenecks or asymmetry |
+| VRF routing separation | Useful for tenants or management networks | Route leaks and shared services can create cross-paths |
+| Host/distributed firewall | Granular intra-subnet and east–west control | Requires consistent policy management and active agents/enforcement |
 
-Mạng quản trị là trường hợp cần bảo vệ đặc biệt: có thể dùng subnet riêng, VRF riêng, jump host, MFA, quyền tối thiểu và kênh **out-of-band** để phục hồi khi đường quản trị chính bị lỗi.
+The management network requires special protection: it can use a dedicated subnet, separate VRF, jump hosts, MFA, least privilege, and an **out-of-band** channel for recovery if the primary management path fails.
 
-## 7. Subnet segmentation trong Wi-Fi và VPN
+## 7. Subnet Segmentation in Wi-Fi and VPNs
 
 ### Wi-Fi
 
-Tách **Corporate SSID**, **Guest SSID** và **IoT SSID** sang những VLAN/subnet phù hợp giúp quản trị phạm vi truy cập. Ở Wi-Fi doanh nghiệp, **802.1X/RADIUS** có thể gán VLAN hoặc chính sách động theo danh tính và trạng thái thiết bị, tùy bộ điều khiển/AP.
+Separating **Corporate SSID**, **Guest SSID**, and **IoT SSID** into appropriate VLANs/subnets helps govern access scope. In enterprise Wi-Fi, **802.1X/RADIUS** can dynamically assign VLANs or policies by identity and device posture, depending on the controller/AP.
 
-Tuy nhiên, một SSID hoặc VLAN riêng vẫn cần:
+However, a separate SSID or VLAN still requires:
 
-- **Client isolation** nếu thiết bị khách không cần kết nối trực tiếp tới nhau.
-- Rule rõ ràng từ Guest/IoT sang mạng nội bộ, với default deny khi phù hợp.
-- Kiểm soát DNS, DHCP, default gateway và quyền truy cập Internet cần thiết.
-- Quản lý rogue AP, xác thực Wi-Fi và các đường nối vật lý ngoài dự kiến.
-- Kiểm chứng IPv6: thiết bị có thể tự cấu hình IPv6 qua RA nếu link có router phù hợp.
+- **Client isolation** if guest devices do not need to communicate directly with one another.
+- Explicit rules from Guest/IoT to internal networks, with default deny where appropriate.
+- Control over DNS, DHCP, default gateway, and required Internet access.
+- Rogue AP management, Wi-Fi authentication, and oversight of unexpected physical links.
+- IPv6 verification: devices may auto-configure IPv6 via RA if a router advertises on the link.
 
 ### VPN
 
-VPN mã hóa hoặc bảo vệ kênh truyền theo kiểu VPN và cấu hình cụ thể, nhưng **không tự cấp quyền an toàn đến mọi subnet**. Tài khoản VPN bị chiếm có thể trở thành bàn đạp nếu route và firewall cho truy cập quá rộng.
+A VPN encrypts or protects the transport channel according to its type and configuration, but **does not grant safe access to every subnet**. A compromised VPN account can become a pivot point if routes and firewalls grant overly broad access.
 
-Thiết kế tốt gồm **pool/zone riêng cho từng nhóm**, phân quyền theo role, thiết bị, MFA, split-tunnel policy và danh sách đích cho phép. Kiểm soát **cả route từ client vào nội bộ lẫn đường về**. Với VPN site-to-site/peering, kiểm tra **overlap CIDR**, NAT nếu cần, propagation của route và ảnh hưởng MTU.
+Good designs include **separate pools/zones per group**, role-based authorization, device checks, MFA, split-tunnel policies, and allowed destination lists. Control **both client-to-internal routes and return paths**. For site-to-site VPNs/peering, check **CIDR overlap**, NAT if needed, route propagation, and MTU effects.
 
 ~~~text
-VPN_Admin  -> Jump_Host      : allow theo danh tính/chính sách
-VPN_Admin  -> Database       : deny trực tiếp
+VPN_Admin  -> Jump_Host      : allow per identity/policy
+VPN_Admin  -> Database       : deny directly
 VPN_User   -> App_HTTPS      : allow
 VPN_User   -> Management     : deny
 Guest_WiFi -> Internal_Zones : deny
 ~~~
 
-## 8. Phân đoạn IPv6: không thể chỉ sao chép tư duy IPv4
+## 8. IPv6 Segmentation: You Cannot Just Copy IPv4 Thinking
 
-IPv6 có không gian địa chỉ và cơ chế khám phá láng giềng khác IPv4. Trong LAN, **/64 thường là prefix chuẩn cho SLAAC** (Stateless Address Autoconfiguration) và phù hợp nhiều chức năng IPv6. Các trường hợp sử dụng độ dài prefix khác cần tuân theo yêu cầu giao thức và thiết kế liên kết.
+IPv6 has a different address space and neighbor discovery mechanism than IPv4. On a LAN, **/64 is typically the standard prefix for SLAAC** (Stateless Address Autoconfiguration) and suits many IPv6 functions. Cases using other prefix lengths must follow protocol requirements and link design.
 
-Một thiết kế minh họa với prefix **2001:db8:40::/48** (dải IPv6 dành cho tài liệu, **không dùng làm mạng công cộng thực tế**):
+An illustrative design using **2001:db8:40::/48** (a documentation IPv6 range, **not for real public networks**):
 
-| Zone | Prefix IPv6 minh họa |
+| Zone | Illustrative IPv6 Prefix |
 |---|---|
 | Users | 2001:db8:40:20::/64 |
 | Application | 2001:db8:40:30::/64 |
@@ -252,246 +252,246 @@ Một thiết kế minh họa với prefix **2001:db8:40::/48** (dải IPv6 dàn
 | Guest | 2001:db8:40:50::/64 |
 | Management | 2001:db8:40:90::/64 |
 
-Ở mạng thật, dùng prefix IPv6 **được cấp phát hợp lệ** hoặc **ULA (Unique Local Address)** theo RFC 4193 nếu phù hợp với mục tiêu nội bộ. Trong môi trường dual-stack, phải tạo và kiểm thử **policy tương đương cho IPv4 và IPv6**; bật IPv6 mà không kiểm soát lưu lượng có thể tạo đường đi ngoài phân đoạn dự kiến.
+In real networks, use **validly allocated** IPv6 prefixes or **ULA (Unique Local Addresses)** per RFC 4193 where appropriate for internal goals. In dual-stack environments, create and test **equivalent policies for both IPv4 and IPv6**; enabling IPv6 without controlling its traffic can open paths outside intended segmentation.
 
-**ICMPv6 không chỉ là ping:** Neighbor Solicitation/Advertisement, Router Solicitation/Advertisement và Packet Too Big rất quan trọng cho kết nối IPv6. Chặn toàn bộ ICMPv6 có thể khiến NDP hoặc Path MTU Discovery lỗi; phải lọc theo loại thông điệp, vai trò giao diện và phạm vi on-link. Đối với Wi-Fi/LAN, cân nhắc **RA Guard** và các bảo vệ lớp 2 phù hợp để giảm nguy cơ rogue RA; chúng không thay thế xác thực hay giám sát thiết bị cùng liên kết.
+**ICMPv6 is not just ping:** Neighbor Solicitation/Advertisement, Router Solicitation/Advertisement, and Packet Too Big are vital for IPv6 connectivity. Blocking all ICMPv6 can break NDP or Path MTU Discovery; filter by message type, interface role, and on-link scope. For Wi-Fi/LAN, consider **RA Guard** and appropriate Layer 2 protections to reduce rogue RA risk; they do not replace authentication or monitoring of on-link devices.
 
-## 9. Subnet trong hạ tầng cloud
+## 9. Subnets in Cloud Infrastructure
 
-Trong cloud, subnet thường là đơn vị phân bổ địa chỉ và gắn tài nguyên vào một miền mạng ảo. Nhưng bảo mật hiệu lực phụ thuộc vào **route table, security group/NSG, network ACL, cloud firewall, network policy, IAM và điểm truy cập dịch vụ**.
+In the cloud, a subnet is typically an address-allocation unit attaching resources to a virtual network domain. However, effective security depends on **route tables, security groups/NSGs, network ACLs, cloud firewalls, network policies, IAM, and service access points**.
 
-| Thành phần | Vai trò trong cloud | Câu hỏi bảo mật |
+| Component | Role in Cloud | Security Question |
 |---|---|---|
-| VPC/VNet | Không gian mạng ảo ở cấp phạm vi cloud | Có peering, transit gateway, hybrid VPN hoặc điểm truy cập ngoài nào? |
-| Subnet | Tập địa chỉ dùng cho tài nguyên theo phạm vi nền tảng | Subnet có route tới Internet, NAT, private link hoặc mạng khác không? |
-| Route table | Xác định next hop của traffic | Luồng đi qua điểm firewall được thiết kế hay vòng qua bằng route khác? |
-| Security group / NSG | Chính sách truy cập gắn tài nguyên hoặc interface theo nền tảng | Có rule quá rộng, áp dụng cả IPv4/IPv6 và đúng workload? |
-| NACL / subnet ACL | Chính sách trên ranh giới subnet nếu nhà cung cấp hỗ trợ | Stateful/stateless? Thứ tự rule, chiều về và default action? |
-| Cloud firewall / gateway | Enforcement tập trung hoặc phân tán | Có nhìn thấy đầy đủ east–west và traffic qua peering/tunnel không? |
-| Host firewall / container policy | Kiểm soát ngay tại workload | Có thể chặn intra-subnet và luồng giữa pod/container khi được thực thi? |
+| VPC/VNet | Cloud-scoped virtual network space | Are there peering, transit gateways, hybrid VPNs, or external access points? |
+| Subnet | Address block for resources within platform scope | Does the subnet have routes to the Internet, NAT, private links, or other networks? |
+| Route table | Determines traffic next hops | Do flows traverse the designed firewall or bypass it via another route? |
+| Security group / NSG | Platform-specific access policy attached to resources or interfaces | Are rules overly broad, applied to both IPv4/IPv6, and attached to the right workloads? |
+| NACL / subnet ACL | Policy at subnet boundaries where supported | Stateful/stateless? Rule order, return traffic, and default action? |
+| Cloud firewall / gateway | Centralized or distributed enforcement | Does it inspect all east–west traffic and peering/tunnel flows? |
+| Host firewall / container policy | Controls directly on the workload | Can it block intra-subnet and pod/container flows when enforced? |
 
-**Ví dụ trên AWS:** security group thường là **stateful allow rules**, còn network ACL là **stateless** và hỗ trợ rule allow/deny theo thứ tự; một subnet “private” do route không đi thẳng ra Internet **không mặc nhiên ngăn lưu lượng từ mạng peering, VPN hoặc các tài nguyên khác trong VPC**. Các đặc tính cụ thể phải kiểm tra theo dịch vụ và nhà cung cấp.
+**AWS example:** security groups typically use **stateful allow rules**, whereas network ACLs are **stateless** and evaluate ordered allow/deny rules; a "private" subnet whose route table lacks a direct Internet route **does not automatically block traffic from peering, VPNs, or other resources in the VPC**. Specific behaviors must be verified per service and provider.
 
-**Trong Kubernetes:** NetworkPolicy, khi CNI triển khai hỗ trợ, có thể phân đoạn các pod theo label/namespace và hướng lưu lượng. Việc chia subnet node hoặc pod **không tự động có chính sách deny traffic giữa workload**. Cần kiểm thử policy thực tế cùng DNS, control plane, ingress và egress.
+**In Kubernetes:** NetworkPolicy, when enforced by the CNI implementation, can segment pods by label/namespace and traffic direction. Dividing node or pod subnets **does not automatically create a deny policy between workloads**. Test actual policies alongside DNS, the control plane, ingress, and egress.
 
-## 10. Threat modeling cho subnet segmentation
+## 10. Threat Modeling for Subnet Segmentation
 
-Phân đoạn làm giảm khả năng **di chuyển ngang (lateral movement)** và giới hạn phạm vi ảnh hưởng khi một host bị chiếm. Tuy nhiên không có phân đoạn nào đảm bảo rằng kẻ tấn công không thể vượt ranh giới: quyền danh tính, rule quá rộng, lỗ hổng ứng dụng và đường quản trị có thể tạo lối đi khác.
+Segmentation reduces **lateral movement** potential and limits the blast radius when a host is compromised. However, no segmentation guarantees an attacker cannot cross boundaries: identity permissions, overly broad rules, application flaws, and administrative paths can create alternative avenues.
 
 ~~~mermaid
 flowchart TD
-    A[Attacker chiếm laptop ở Users] --> B{Users có thể kết nối trực tiếp DB?}
-    B -- Có --> C[Thử khai thác DB hoặc tài khoản dịch vụ]
-    B -- Bị chặn --> D[Đường trực tiếp bị hạn chế]
-    D --> E{Có đường qua App/API hợp lệ?}
-    E -- Có --> F[Phải kiểm soát app auth, authz, input và quyền DB]
-    E -- Không --> G[Giảm thêm bề mặt di chuyển ngang]
-    C --> H[Telemetry, phát hiện và ứng cứu]
+    A[Attacker compromises laptop in Users] --> B{Can Users connect directly to DB?}
+    B -- Yes --> C[Attempt DB or service account exploit]
+    B -- Blocked --> D[Direct path is restricted]
+    D --> E{Is there a permitted App/API path?}
+    E -- Yes --> F[Must control app auth, authz, input, and DB permissions]
+    E -- No --> G[Further reduces lateral movement surface]
+    C --> H[Telemetry, detection, and response]
     F --> H
 ~~~
 
-### Các kịch bản nên xem xét
+### Scenarios to Evaluate
 
-| Kịch bản | Cơ chế vượt phân đoạn | Biện pháp giảm nguy cơ |
+| Scenario | Segmentation Bypass Mechanism | Risk Mitigation |
 |---|---|---|
-| Laptop người dùng bị chiếm | ACL cho phép Users → DB hoặc Management quá rộng | Default deny liên zone, kiểm thử đường bị cấm và quyền tối thiểu |
-| App server bị chiếm | App cần kết nối DB, tài khoản DB quá quyền | Giới hạn source IP/service, quyền DB, mTLS/xác thực và giám sát truy vấn |
-| Nhóm Guest Wi-Fi dùng mạng nội bộ | SSID gắn sai VLAN, route/ACL sai, thiếu client isolation | Xác thực/gán VLAN đúng, deny tới internal, thử từ thiết bị khách thực |
-| VPN của đối tác mở rộng quyền | CIDR overlap, route quá rộng hoặc rule any-any | Scope route/permission, phân role và review kết nối liên tổ chức |
-| Workload cloud ra ngoài không kiểm soát | Egress quá rộng, thay đổi route, public endpoint hoặc service role | Egress filtering, policy-as-code, inventory và phát hiện drift |
-| Di chuyển ngang trong cùng subnet | Traffic đi trực tiếp lớp 2, không qua gateway firewall | Host firewall, private VLAN, distributed policy hoặc phân đoạn nhỏ hơn |
-| IPv6 bypass rule IPv4 | Policy chỉ có IPv4 nhưng host nhận IPv6 hợp lệ | Thiết kế dual-stack, rule IPv6, kiểm soát RA/NDP và kiểm thử |
-| Cố tình làm gián đoạn DNS/ICMP | Rule deny quá mức phá dịch vụ chung/PMTUD | Mô hình hóa luồng hạ tầng tối thiểu, kiểm thử chức năng và log lỗi |
+| Compromised user laptop | Overly broad ACL permitting Users → DB or Management | Inter-zone default deny, test denied paths, and least privilege |
+| Compromised app server | App requires DB access, DB account is over-privileged | Restrict source IP/service, DB permissions, mTLS/auth, query monitoring |
+| Guest Wi-Fi reaches internal net | SSID mapped to wrong VLAN, bad route/ACL, missing client isolation | Proper auth/VLAN assignment, deny to internal, test from real guest device |
+| Partner VPN expands access | CIDR overlap, overly broad routes, or any-any rules | Scope routes/permissions, segment roles, review inter-org links |
+| Uncontrolled cloud egress | Overly broad egress, route changes, public endpoints, or service roles | Egress filtering, policy-as-code, inventory, drift detection |
+| Lateral movement within same subnet | Traffic travels directly at Layer 2, bypassing gateway firewall | Host firewalls, private VLANs, distributed policies, or smaller segments |
+| IPv6 bypasses IPv4 rules | IPv4-only policy while hosts acquire valid IPv6 | Dual-stack design, IPv6 rules, RA/NDP controls, testing |
+| Accidental DNS/ICMP breakage | Overzealous deny rules break shared services/PMTUD | Model minimal infrastructure flows, functional tests, error logs |
 
-**Rủi ro tồn dư:** ngay cả khi Users không thể truy cập DB trực tiếp, người dùng có thể gửi yêu cầu qua ứng dụng hợp lệ. Nếu API có lỗi phân quyền hoặc injection, dữ liệu vẫn có thể bị lộ. Subnet segmentation là **một lớp phòng vệ**, phải kết hợp xác thực, phân quyền ứng dụng, mã hóa, giới hạn đặc quyền và giám sát xâm nhập.
+**Residual risk:** even when Users cannot reach the DB directly, they can send requests through the legitimate application. If the API has authorization or injection flaws, data can still be exposed. Subnet segmentation is **one defense layer** and must be paired with authentication, application authorization, encryption, privilege restrictions, and intrusion monitoring.
 
-## 11. Quy trình triển khai có kiểm soát
+## 11. Controlled Deployment Process
 
-Không nên bắt đầu bằng cách chia IP thật nhanh rồi hy vọng ứng dụng tự hoạt động. Một quy trình thực tế:
+Do not start by rapidly carving up IP blocks and hoping applications continue working. A practical workflow:
 
-1. **Kiểm kê tài sản và luồng:** IP/MAC, loại thiết bị, owner, môi trường, gateway, route, ứng dụng, DNS/DHCP/NTP/PKI và các kết nối liên quan.
-2. **Phân loại trust zone:** Users, Guests, IoT, Application, Database, Management, SOC, Partner, VPN; xem mức nhạy cảm dữ liệu và đường quản trị.
-3. **Lập IPAM/CIDR:** đảm bảo đủ IP, không overlap với site/cloud/VPN/đối tác, có chỗ mở rộng và tuân theo nhu cầu IPv6.
-4. **Xây topology VLAN/subnet/gateway:** xác định switch/trunk, VRF, route table, điểm thực thi policy và đường dự phòng.
-5. **Lập ma trận luồng:** nguồn, đích, giao thức/cổng, lý do nghiệp vụ, mức tin cậy, chiều về và owner.
-6. **Thiết kế rule:** giới hạn quyền liên zone, kiểm tra stateful/stateless, NAT, IPv4/IPv6, các luồng vận hành và ngoại lệ có thời hạn.
-7. **Triển khai theo từng đợt nhỏ:** dùng pilot/canary, xác định thời điểm ít rủi ro, chuẩn bị kênh quản trị và rollback.
-8. **Kiểm thử allow/deny và dịch vụ phụ thuộc:** reachability, xác thực, DNS, log, ứng dụng, failover, PMTU và các luồng được phép đi/về.
-9. **Theo dõi và điều chỉnh:** flow log, hit counter, anomaly, error rate, tài sản đổi subnet, thay route và policy drift.
-10. **Ghi quyết định và trạng thái:** sơ đồ mới, owner, ngày xác minh, rủi ro tồn dư và điều kiện rà soát khi có thay đổi.
+1. **Inventory assets and flows:** IP/MAC, device type, owner, environment, gateway, routes, applications, DNS/DHCP/NTP/PKI, and related links.
+2. **Classify trust zones:** Users, Guests, IoT, Application, Database, Management, SOC, Partner, VPN; review data sensitivity and admin paths.
+3. **Plan IPAM/CIDR:** ensure sufficient IPs, zero overlap across sites/cloud/VPN/partners, room for growth, and IPv6 readiness.
+4. **Build VLAN/subnet/gateway topology:** define switches/trunks, VRFs, route tables, enforcement points, and backup paths.
+5. **Create flow matrix:** source, destination, protocol/port, business rationale, trust level, return direction, and owner.
+6. **Design rules:** restrict inter-zone rights, check stateful/stateless behavior, NAT, IPv4/IPv6, operational flows, and time-bound exceptions.
+7. **Deploy in small batches:** use pilot/canary stages, pick low-risk windows, prepare management access and rollback.
+8. **Test allow/deny and dependencies:** reachability, auth, DNS, logs, applications, failover, PMTU, and bidirectional flows.
+9. **Monitor and tune:** flow logs, hit counters, anomalies, error rates, assets changing subnets, route changes, and policy drift.
+10. **Document decisions and state:** updated diagrams, owners, verification dates, residual risks, and change-triggered review conditions.
 
-### 11.1. Lưu ý khi di chuyển subnet
+### 11.1. Considerations When Migrating Subnets
 
-Việc chuyển một máy từ subnet này sang subnet khác thường làm thay đổi **địa chỉ IP, default gateway, DHCP reservation, DNS record, firewall object và cơ chế khám phá dịch vụ**. Đồng thời, có thể còn ảnh hưởng allowlist ở hệ thống bên thứ ba, khóa phiên TCP đang mở, route quảng bá và chính sách xác thực. Cần kiểm thử phụ thuộc và kế hoạch quay lại nếu dịch vụ không hoạt động.
+Moving a machine from one subnet to another typically changes its **IP address, default gateway, DHCP reservation, DNS records, firewall objects, and service discovery mechanisms**. It can also impact third-party allowlists, active TCP sessions, advertised routes, and authentication policies. Test dependencies and prepare a rollback plan in case services fail.
 
-Với server hoặc thiết bị mạng quan trọng, cần chuẩn bị **out-of-band management hoặc phương án rollback chắc chắn**; thay nhầm VLAN/route có thể làm mất đường điều khiển thiết bị đang cấu hình.
+For critical servers or network devices, prepare **out-of-band management or a reliable rollback method**; a mistaken VLAN or route change can sever control over the device being configured.
 
-## 12. Kiểm chứng và chẩn đoán phân đoạn
+## 12. Verifying and Diagnosing Segmentation
 
-Mục tiêu kiểm chứng là chứng minh **traffic hợp lệ được đi**, **traffic không được cấp phép bị chặn**, và kết quả đến từ **đúng điểm chính sách**.
+Verification aims to prove **legitimate traffic passes**, **unauthorized traffic is blocked**, and the outcome comes from the **intended policy point**.
 
-### 12.1. Ma trận kiểm thử ví dụ
+### 12.1. Example Test Matrix
 
-| Test | Nguồn | Đích | Kết quả mong đợi | Phép kiểm |
+| Test | Source | Destination | Expected Result | Verification Check |
 |---|---|---|---|---|
-| T-01 | Users | App TCP 443 | **ALLOW** | TLS/HTTP thành công và log ghi nhận |
-| T-02 | Users | DB TCP 5432 | **DENY** | Không thiết lập kết nối trực tiếp; rule deny/hit/log phù hợp |
-| T-03 | App 10.40.30.10 | DB 10.40.40.10 TCP 5432 | **ALLOW** | Kết nối DB và ứng dụng làm việc |
-| T-04 | Guest | Management TCP 22 | **DENY** | Không có đường SSH; thấy tại điểm enforcement |
-| T-05 | VPN-admin đủ quyền | Jump host 10.40.90.10 TCP 22 | **ALLOW** | Kết nối và xác thực SSH bình thường |
-| T-06 | Users thường | Jump host TCP 22 | **DENY** | ACL chặn đúng dù người dùng có IP nội bộ |
-| T-07 | App/DB | DNS 10.40.80.53 UDP/TCP 53 | **ALLOW** | Resolver trả kết quả hợp lệ |
-| T-08 | Guest | Máy Guest khác nếu có client isolation | **DENY** | Gói không qua gateway vẫn bị cô lập |
-| T-09 | Dual-stack workload | Kết nối IPv6 sang vùng bị cấm | **DENY** | Kiểm tra độc lập rule IPv6 |
-| T-10 | Ứng dụng qua VPN | Gói lớn/PMTU | **HOẠT ĐỘNG** | Không làm rơi ICMP báo MTU cần thiết |
+| T-01 | Users | App TCP 443 | **ALLOW** | TLS/HTTP succeeds and logs record it |
+| T-02 | Users | DB TCP 5432 | **DENY** | Direct connection fails; matching deny rule/hit/log |
+| T-03 | App 10.40.30.10 | DB 10.40.40.10 TCP 5432 | **ALLOW** | DB connection and application operate |
+| T-04 | Guest | Management TCP 22 | **DENY** | No SSH path; observed at enforcement point |
+| T-05 | Eligible VPN-admin | Jump host 10.40.90.10 TCP 22 | **ALLOW** | Normal SSH connection and authentication |
+| T-06 | Regular Users | Jump host TCP 22 | **DENY** | ACL blocks properly despite internal user IP |
+| T-07 | App/DB | DNS 10.40.80.53 UDP/TCP 53 | **ALLOW** | Resolver returns valid responses |
+| T-08 | Guest | Another Guest (with client isolation) | **DENY** | Intra-gateway-bypassing packets remain isolated |
+| T-09 | Dual-stack workload | IPv6 connection to prohibited zone | **DENY** | Independent verification of IPv6 rules |
+| T-10 | Application over VPN | Large packets / PMTU | **WORKS** | Essential ICMP MTU messages are not dropped |
 
-**Chỉ kiểm thử từ đúng vị trí và tài khoản được ủy quyền.** Kết quả timeout chưa đủ để kết luận firewall chặn: có thể do không có route, host không phản hồi, DNS lỗi, ứng dụng không lắng nghe hoặc đường về bị đứt. Cần đối chiếu log, counter và packet capture.
+**Only test from authorized locations and accounts.** A timeout alone is insufficient to conclude a firewall blocked traffic: it could stem from missing routes, an unresponsive host, DNS failure, a non-listening app, or a broken return path. Always check logs, counters, and packet captures.
 
-### 12.2. Lệnh kiểm tra từ máy Linux
+### 12.2. Verification Commands from a Linux Host
 
 ~~~bash
-# Xem địa chỉ, subnet, default gateway và route
+# View addresses, subnets, default gateway, and routes
 ip -br address
 ip route
 ip -6 route
 
-# Quan sát route được chọn để đi tới DB
+# Check the route chosen to reach DB
 ip route get 10.40.40.10
 
-# Xem ARP/NDP neighbor cache
+# View ARP/NDP neighbor cache
 ip neigh
 
-# Thử một TCP port cụ thể từ zone có quyền kiểm thử
+# Probe a specific TCP port from an authorized test zone
 nc -vz -w 3 10.40.40.10 5432
 
-# Kiểm tra tên miền qua DNS được thiết kế
+# Query domain via the designated DNS resolver
 dig @10.40.80.53 example.com
 
-# Khám phá đường đi khi cần
+# Discover the path when needed
 traceroute -n 10.40.40.10
 ~~~
 
-Nếu có quyền và cần quan sát gói tại giao diện thích hợp (thay **eth0** bằng giao diện thật):
+If authorized and packet observation on an interface is needed (replace **eth0** with the actual interface):
 
 ~~~bash
 sudo tcpdump -ni eth0 'host 10.40.40.10 and tcp port 5432'
 ~~~
 
-Không nên tự động xem **ping không phản hồi** là lỗi phân đoạn; Echo có thể bị chặn hoặc rate-limit theo chính sách trong khi TCP tới dịch vụ vẫn bình thường.
+Do not automatically treat **no ping reply** as a segmentation error; Echo may be blocked or rate-limited by policy while service TCP traffic works normally.
 
-### 12.3. Kiểm tra trên Windows PowerShell
+### 12.3. Verification via Windows PowerShell
 
 ~~~powershell
 Get-NetIPConfiguration
 Get-NetRoute
 Get-NetNeighbor
 
-# Kiểm tra một dịch vụ TCP được phép kiểm thử
+# Test a TCP service authorized for testing
 Test-NetConnection -ComputerName 10.40.40.10 -Port 5432
 
-# Truy vấn DNS qua resolver được chỉ định
+# Query DNS via designated resolver
 Resolve-DnsName example.com -Server 10.40.80.53
 
-# Đường đi cơ bản
+# Basic path trace
 tracert -d 10.40.40.10
 ~~~
 
-### 12.4. Đọc log để tìm nguyên nhân
+### 12.4. Reading Logs to Find Root Causes
 
-Đối với mỗi phép thử, so sánh **5-tuple** (IP nguồn, IP đích, protocol, source/destination port), chiều lưu lượng, zone, rule ID, action, thời điểm, NAT, trạng thái phiên và log mạng/host. Với ICMP, phân tích type/code thay cho cổng TCP/UDP.
+For each test, compare the **5-tuple** (source IP, destination IP, protocol, source/destination port), traffic direction, zone, rule ID, action, timestamp, NAT, session state, and network/host logs. For ICMP, analyze type/code instead of TCP/UDP ports.
 
-Khi một truy cập bị cấm vẫn đi được, có thể là:
+When prohibited access succeeds, possible causes include:
 
-- Rule allow rộng hơn đã khớp trước rule deny trên firewall first-match.
-- Traffic không đi qua firewall cần kiểm soát do **định tuyến trực tiếp, overlay hoặc đường dự phòng**.
-- Hai máy **cùng subnet** và giao tiếp qua lớp 2, bỏ qua gateway.
-- Một phiên stateful đã tồn tại trước thay đổi rule.
-- Cloud policy có cơ chế khác (allow-only hoặc không xét rule theo thứ tự), hay một chính sách ở lớp khác cho phép.
-- IPv6 hoặc địa chỉ thay thế không nằm trong tập IP được kiểm soát.
+- A broader allow rule matched before the deny rule on a first-match firewall.
+- Traffic bypassed the intended firewall via **direct routing, overlay, or backup paths**.
+- Both machines sit in the **same subnet** and communicate at Layer 2, bypassing the gateway.
+- A stateful session already existed prior to the rule change.
+- Cloud policy semantics differ (allow-only or non-ordered evaluation), or another layer permits it.
+- IPv6 or an alternate address falls outside the controlled IP set.
 
-Khi truy cập hợp lệ bị chặn, kiểm tra route, DHCP, gateway, DNS, NAT, stateful return path, port thực tế, service discovery, health check, MTU và các dịch vụ phụ thuộc. **Chỉ mở rộng rule sau khi xác định được đường kết nối cần thiết.**
+When legitimate access is blocked, inspect routes, DHCP, gateway, DNS, NAT, stateful return paths, actual ports, service discovery, health checks, MTU, and supporting services. **Only widen rules after confirming the exact required connection path.**
 
-## 13. Giám sát, IDS/IPS và đánh giá hiệu quả
+## 13. Monitoring, IDS/IPS, and Evaluating Effectiveness
 
-Phân đoạn là biện pháp phòng ngừa, nhưng cũng tạo những điểm dễ quan sát hành vi bất thường ở ranh giới.
+Segmentation is a preventive control, and it also creates clear vantage points to observe anomalous behavior at boundaries.
 
-| Tín hiệu | Ý nghĩa có thể có | Cách xác minh |
+| Signal | Possible Meaning | Verification Method |
 |---|---|---|
-| Users liên tục kết nối tới nhiều DB hoặc cổng admin | Dò quét, nhầm cấu hình hoặc phần mềm trái phép | Correlate IP/user, lịch bảo trì, log firewall và EDR |
-| Guest gửi gói tới Management/Database | Thiết bị khách cấu hình sai hoặc cố vượt phân đoạn | Kiểm tra Wi-Fi VLAN/SSID, ACL, nguồn thiết bị và event NAC |
-| App gọi tới địa chỉ chưa nằm trong ma trận | Dịch vụ mới, dependency ẩn hoặc dấu hiệu bất thường | Kiểm tra owner, flow log, rollout và mã nguồn nếu thích hợp |
-| Truy cập qua VPN tới subnet không được thiết kế | Rule/routing mở quá rộng hoặc phân quyền sai | Đối chiếu nhóm VPN, pool, route, identity và policy |
-| Flow log tăng đột biến sau thay đổi | Rule đang chặn ứng dụng hợp lệ hoặc lưu lượng tấn công | Xem change ticket, error metric và packet capture |
-| Không thấy log ở điểm enforcement | Traffic bypass hoặc telemetry hỏng | Xác minh đường đi, sensor coverage, thu thập log |
+| Users repeatedly connecting to multiple DBs or admin ports | Scanning, misconfiguration, or unauthorized software | Correlate IP/user, maintenance schedules, firewall logs, and EDR |
+| Guest sending packets to Management/Database | Misconfigured guest device or segmentation bypass attempt | Check Wi-Fi VLAN/SSID, ACLs, device source, and NAC events |
+| App calling addresses outside the matrix | New service, hidden dependency, or anomalous behavior | Check owner, flow logs, rollouts, and source code if appropriate |
+| VPN access to undesigned subnets | Overly broad rules/routing or misassigned permissions | Cross-check VPN groups, pools, routes, identity, and policy |
+| Flow log spike right after a change | Rule blocking legitimate app or attack traffic | Check change tickets, error metrics, and packet captures |
+| No logs seen at enforcement point | Traffic bypass or broken telemetry | Verify path, sensor coverage, log collection |
 
-**IDS/IPS và NDR** có thể phát hiện hành vi ở các luồng được phép, nhưng độ bao phủ tùy vị trí sensor và khả năng quan sát traffic mã hóa. Một hệ thống giám sát chỉ nhìn north–south traffic ở biên Internet có thể bỏ lỡ **east–west traffic** bên trong datacenter/cloud.
+**IDS/IPS and NDR** can detect behaviors within permitted flows, but coverage depends on sensor placement and encrypted traffic visibility. Monitoring that sees only north–south traffic at the Internet edge can miss **east–west traffic** inside the data center or cloud.
 
-Các chỉ số theo dõi hữu ích gồm: tỷ lệ luồng liên zone có owner và lý do, số rule any-any/ngoại lệ hết hạn, số đường được phép ngoài ma trận, tỷ lệ test allow/deny đạt, độ phủ flow log theo subnet và thời gian phát hiện drift.
+Useful tracking metrics include: percentage of inter-zone flows with an owner and rationale, count of any-any rules or expired exceptions, number of out-of-matrix permitted paths, allow/deny test pass rate, flow-log coverage per subnet, and time to detect drift.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Ngộ nhận / lỗi | Hậu quả | Cách xử lý |
+| Misconception / Mistake | Consequence | Remediation |
 |---|---|---|
-| “Chia VLAN là đã an toàn.” | Inter-VLAN routing mở toàn bộ | Xác định điểm enforcement; áp ACL/firewall theo zone và kiểm thử |
-| “Chỉ có host khác subnet mới cần bảo vệ.” | Lateral movement giữa host cùng subnet | Bổ sung host firewall, port isolation hoặc microsegmentation |
-| “Tạo subnet private trên cloud là tự cô lập.” | Peering/VPN/route/SG vẫn có thể cấp đường truy cập | Kiểm kê route, endpoint và rule đang có hiệu lực |
-| “NAT thay thế firewall.” | Chỉ đổi địa chỉ; không áp dụng nguyên tắc quyền tối thiểu | Thiết kế policy độc lập với NAT |
-| “Một firewall rule IPv4 đủ cho dual-stack.” | Traffic IPv6 có thể bypass | Kiểm tra IPv6, RA/NDP và policy tương đương |
-| “Càng chia nhiều subnet càng an toàn.” | Vận hành phức tạp, nhiều exception, điểm kiểm soát không thống nhất | Phân đoạn theo trust boundary và nhu cầu truy cập có bằng chứng |
-| “Deny all traffic giữa subnet là xong.” | DNS, xác thực, quản lý, backup, PMTU hoặc monitoring có thể hỏng | Lập inventory luồng phụ thuộc và cho phép tối thiểu có kiểm thử |
-| “Subnet không overlap trong site là đủ.” | VPN/peering/đối tác dùng cùng CIDR tạo xung đột | IPAM toàn hệ sinh thái, thiết kế site và cloud trước khi nối mạng |
-| “ACL ở biên Internet bảo vệ mọi east–west flow.” | Luồng nội bộ có thể đi trực tiếp qua switch/cloud fabric | Xác minh route thực và đặt kiểm soát tại đúng điểm |
-| “Không ping được nên phân đoạn đã chặn.” | ICMP bị lọc, nhưng cổng dịch vụ vẫn có thể mở | Kiểm thử đúng cổng và xác minh log/capture |
+| "Splitting VLANs means we are secure." | Inter-VLAN routing stays wide open | Identify enforcement point; apply zone ACLs/firewalls and test |
+| "Only cross-subnet hosts need protection." | Lateral movement between same-subnet hosts | Add host firewalls, port isolation, or microsegmentation |
+| "A private cloud subnet is isolated automatically." | Peering/VPN/routes/SGs can still provide access paths | Inventory routes, endpoints, and effective rules |
+| "NAT replaces a firewall." | Only translates addresses; does not enforce least privilege | Design policies independently of NAT |
+| "One IPv4 firewall rule covers dual-stack." | IPv6 traffic can bypass | Verify IPv6, RA/NDP, and equivalent policies |
+| "More subnets always mean more security." | Operational complexity, many exceptions, inconsistent enforcement | Segment by trust boundaries and evidence-based access needs |
+| "Just deny all traffic between subnets." | DNS, auth, management, backups, PMTU, or monitoring may break | Inventory dependency flows and allow minimal tested exceptions |
+| "Non-overlapping subnets per site is enough." | VPN/peering/partners using the same CIDR cause conflicts | Ecosystem-wide IPAM, plan sites and cloud before interconnecting |
+| "Internet edge ACLs protect all east–west flows." | Internal flows traverse switches/cloud fabric directly | Verify actual routes and place controls at the right points |
+| "Ping failed, so segmentation blocked it." | ICMP is filtered while service ports may remain open | Test actual ports and verify logs/captures |
 
-## 15. Checklist triển khai subnet segmentation
+## 15. Subnet Segmentation Deployment Checklist
 
-- [ ] Có danh sách tài sản, owner, ứng dụng, đường quản trị và độ nhạy cảm của dữ liệu.
-- [ ] Phân zone theo mức tin cậy/nhu cầu nghiệp vụ, không chỉ theo cơ cấu tổ chức.
-- [ ] CIDR không chồng lấn trong phạm vi mạng có thể kết nối; dung lượng đủ và có kế hoạch mở rộng.
-- [ ] IPAM ghi rõ subnet, VLAN/SSID, gateway, VRF, site/cloud region và owner.
-- [ ] Có sơ đồ **đường đi thực**, gồm routing liên VLAN, VPN, cloud peering, NAT và đường dự phòng.
-- [ ] Chọn **điểm thực thi policy** mà traffic thực sự đi qua.
-- [ ] Có ma trận allow/deny cho nguồn, đích, cổng, protocol và lý do.
-- [ ] Kiểm soát đúng traffic **intra-subnet** nếu host cùng subnet không được tin cậy nhau.
-- [ ] Cân nhắc cả IPv4 và IPv6; giữ ICMP/ICMPv6 phục vụ PMTU/NDP theo vai trò.
-- [ ] Kiểm tra DNS, DHCP, NTP, PKI, logging, backup, health check và các dịch vụ chung.
-- [ ] Giới hạn quyền truy cập VPN, Wi-Fi Guest/IoT và mạng quản trị; dùng MFA/NAC khi phù hợp.
-- [ ] Thực hiện test allow và deny, so log ở enforcement và capture tại các điểm cần thiết.
-- [ ] Chuẩn bị rollback, quản lý thay đổi, phát hiện cấu hình drift và rà soát exception có thời hạn.
-- [ ] Ghi nhận rủi ro tồn dư và điều kiện phải đánh giá lại khi có subnet/workload mới.
+- [ ] Asset inventory exists with owners, applications, management paths, and data sensitivity.
+- [ ] Zones are grouped by trust level and business need, not merely org chart structure.
+- [ ] CIDRs do not overlap across potentially interconnected networks; capacity and growth are planned.
+- [ ] IPAM records subnets, VLANs/SSIDs, gateways, VRFs, sites/cloud regions, and owners.
+- [ ] An **actual path** diagram exists, covering inter-VLAN routing, VPN, cloud peering, NAT, and backup paths.
+- [ ] **Policy enforcement points** sit directly on the paths traffic actually traverses.
+- [ ] An allow/deny matrix documents source, destination, port, protocol, and rationale.
+- [ ] **Intra-subnet** traffic is controlled appropriately if hosts in the same subnet do not trust one another.
+- [ ] Both IPv4 and IPv6 are accounted for; necessary ICMP/ICMPv6 for PMTU/NDP is preserved by role.
+- [ ] DNS, DHCP, NTP, PKI, logging, backups, health checks, and shared services are verified.
+- [ ] VPN, Guest/IoT Wi-Fi, and management access are restricted; MFA/NAC used where appropriate.
+- [ ] Positive and negative tests executed, comparing enforcement logs and captures where needed.
+- [ ] Rollback plans, change management, configuration drift detection, and time-bound exception reviews are in place.
+- [ ] Residual risks and triggers for re-evaluation (new subnets/workloads) are documented.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Vì sao hai subnet khác nhau vẫn có thể giao tiếp hoàn toàn tự do?**  
-Vì router hoặc switch lớp 3 có thể định tuyến giữa chúng và không có rule hạn chế. CIDR khác nhau tự nó không phải một lệnh deny.
+**1. Why can two different subnets still communicate completely freely?**  
+Because a router or Layer 3 switch can route between them without restrictive rules. Different CIDRs do not constitute a deny rule on their own.
 
-**2. Đặt hai server vào cùng subnet có làm firewall liên VLAN ngăn truy cập giữa chúng không?**  
-Không nhất thiết. Chúng có thể giao tiếp trực tiếp ở lớp 2. Cần kiểm soát tại port, host, hypervisor hoặc microsegmentation nếu yêu cầu.
+**2. Does placing two servers in the same subnet let an inter-VLAN firewall block access between them?**  
+Not necessarily. They can communicate directly at Layer 2. Controls at the port, host, hypervisor, or microsegmentation level are required if isolation is needed.
 
-**3. 10.40.100.0/24 được chia thành bốn subnet bằng nhau thì prefix mới là gì?**  
-**/26**, mỗi subnet có 64 địa chỉ, thông thường 62 host khả dụng. Các network address là .0, .64, .128 và .192.
+**3. If 10.40.100.0/24 is split into four equal subnets, what is the new prefix?**  
+**/26**, each with 64 addresses and traditionally 62 usable hosts. The network addresses are .0, .64, .128, and .192.
 
-**4. Vì sao tạo subnet dành cho Database trong cloud chưa đủ để gọi là “đã cô lập”?**  
-Vì route, security group/NSG, ACL, peering, VPN và endpoint còn có thể cho phép những đường truy cập không mong đợi. Phải đối chiếu policy hiệu lực và kiểm thử.
+**4. Why is creating a dedicated Database subnet in the cloud insufficient to call it "isolated"?**  
+Because routes, security groups/NSGs, ACLs, peering, VPNs, and endpoints may still permit unintended access paths. Effective policy must be audited and tested.
 
-**5. Người dùng VPN truy cập được subnet ứng dụng nhưng không được truy cập quản trị. Có cần sửa default route để mở rộng truy cập không?**  
-Không. Trước tiên xác định đó có phải hành vi chính sách dự kiến không; nếu đúng thì giữ deny. Nếu có nhu cầu quản trị hợp lệ, đánh giá role/MFA/thiết bị, route và policy tối thiểu có phê duyệt.
+**5. A VPN user can reach the application subnet but not management. Should the default route be changed to expand access?**  
+No. First confirm whether this is the intended policy behavior; if so, keep the deny. If a legitimate management need exists, evaluate role/MFA/device, routes, and an approved minimal policy.
 
-**6. Vì sao kiểm thử phân đoạn phải có cả tình huống kết nối được phép và bị cấm?**  
-Chỉ thử allow không chứng minh khả năng cô lập; chỉ thử deny không chứng minh hệ thống vẫn hoạt động. Cần cả hai cùng log, route, ứng dụng và trạng thái phiên.
+**6. Why must segmentation testing cover both permitted and prohibited connection scenarios?**  
+Testing only allows fails to prove isolation; testing only denies fails to prove the system still operates. Both are needed along with logs, routes, application checks, and session state.
 
-**7. Tại sao không nên chặn toàn bộ ICMPv6 ở ranh giới subnet?**  
-ICMPv6 còn đảm nhiệm báo lỗi như Packet Too Big và những chức năng NDP trong phạm vi liên kết. Chặn thiếu phân biệt có thể gây lỗi IPv6 hoặc PMTUD; chính sách phải xét loại thông điệp và vị trí áp dụng.
+**7. Why shouldn't all ICMPv6 be blocked at a subnet boundary?**  
+ICMPv6 handles error reporting such as Packet Too Big and link-local NDP functions. Indiscriminate blocking can break IPv6 or PMTUD; policies must filter by message type and placement.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [RFC 1918 — Address Allocation for Private Internets](https://www.rfc-editor.org/rfc/rfc1918): các dải địa chỉ IPv4 private.
-- [RFC 4632 — Classless Inter-domain Routing (CIDR)](https://www.rfc-editor.org/rfc/rfc4632): tư duy CIDR và tổng hợp prefix.
-- [RFC 3021 — Using 31-Bit Prefixes on IPv4 Point-to-Point Links](https://www.rfc-editor.org/rfc/rfc3021): trường hợp /31 cho liên kết point-to-point.
-- [RFC 4193 — Unique Local IPv6 Unicast Addresses](https://www.rfc-editor.org/rfc/rfc4193): địa chỉ ULA trong IPv6.
-- [RFC 4861 — Neighbor Discovery for IPv6](https://www.rfc-editor.org/rfc/rfc4861): khám phá router và láng giềng.
-- [RFC 8201 — Path MTU Discovery for IPv6](https://www.rfc-editor.org/rfc/rfc8201): vai trò PMTUD và thông điệp Packet Too Big.
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): chính sách firewall và kiểm soát truy cập mạng.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): nguyên tắc xác minh và quyền tối thiểu vượt ra ngoài vị trí IP.
+- [RFC 1918 — Address Allocation for Private Internets](https://www.rfc-editor.org/rfc/rfc1918): private IPv4 address ranges.
+- [RFC 4632 — Classless Inter-domain Routing (CIDR)](https://www.rfc-editor.org/rfc/rfc4632): CIDR concepts and prefix aggregation.
+- [RFC 3021 — Using 31-Bit Prefixes on IPv4 Point-to-Point Links](https://www.rfc-editor.org/rfc/rfc3021): /31 case for point-to-point links.
+- [RFC 4193 — Unique Local IPv6 Unicast Addresses](https://www.rfc-editor.org/rfc/rfc4193): ULA addressing in IPv6.
+- [RFC 4861 — Neighbor Discovery for IPv6](https://www.rfc-editor.org/rfc/rfc4861): router and neighbor discovery.
+- [RFC 8201 — Path MTU Discovery for IPv6](https://www.rfc-editor.org/rfc/rfc8201): role of PMTUD and Packet Too Big messages.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): firewall policies and network access control.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): verification and least-privilege principles beyond IP location.
 
-**Ghi nhớ:** Subnet segmentation tạo cấu trúc địa chỉ và những vị trí có thể đặt ranh giới truy cập; **segmentation thực sự được chứng minh bởi đường đi, rule được thực thi, thử nghiệm allow/deny và giám sát liên tục**. Thiết kế cần đồng thời giữ kết nối nghiệp vụ cần thiết và hạn chế đường di chuyển ngang khi một host hoặc danh tính bị xâm nhập.
+**Remember:** Subnet segmentation provides address structure and candidate locations for access boundaries; **actual segmentation is proven by paths, enforced rules, allow/deny testing, and continuous monitoring**. Designs must both preserve essential business connectivity and restrict lateral movement paths when a host or identity is compromised.

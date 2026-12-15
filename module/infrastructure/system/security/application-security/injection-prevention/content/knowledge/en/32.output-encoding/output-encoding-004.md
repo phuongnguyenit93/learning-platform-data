@@ -1,10 +1,10 @@
-# CSS encoder: mã hóa dữ liệu đúng ngữ cảnh CSS để phòng chống injection
+# CSS Encoder: Context-Aware Data Encoding for CSS to Prevent Injection
 
-## 1. CSS encoder là gì và giải quyết vấn đề nào?
+## 1. What Is a CSS Encoder and What Problem Does It Solve?
 
-**CSS encoder** là công cụ hoặc hàm biến đổi dữ liệu thành **chuỗi ký tự hợp lệ cho một vị trí cú pháp cụ thể của CSS**, để dữ liệu không vô tình trở thành dấu phân cách, selector, property, declaration, rule hoặc cú pháp điều khiển mới.
+A **CSS encoder** is a tool or function that transforms data into a **valid character sequence for a specific CSS syntactic position**, so that data does not inadvertently become a delimiter, selector, property, declaration, rule, or new control syntax.
 
-Giả sử trang hồ sơ muốn hiển thị một biệt danh trong pseudo-element:
+Suppose a profile page wants to display a nickname inside a pseudo-element:
 
 ~~~css
 .profile-name::before {
@@ -12,19 +12,19 @@ Giả sử trang hồ sơ muốn hiển thị một biệt danh trong pseudo-ele
 }
 ~~~
 
-Nếu server ghép trực tiếp biệt danh do người dùng nhập vào một CSS string:
+If the server concatenates a user-entered nickname directly into a CSS string:
 
 ~~~javascript
-// ANTI-PATTERN: user data được nối thành CSS source.
+// ANTI-PATTERN: user data concatenated into CSS source.
 const rule =
   '.profile-name::before { content: "' +
   profile.displayName +
   '"; }';
 ~~~
 
-một dữ liệu chứa dấu nháy, dấu đóng declaration hoặc ký tự đặc biệt có thể **thoát khỏi CSS string** và làm thay đổi cú pháp phần còn lại của stylesheet. Nếu đoạn CSS được nhúng vào HTML, còn có thêm **HTML parsing boundary** phải bảo vệ.
+data containing quotes, declaration-closing tokens, or special characters can **break out of the CSS string** and alter the syntax of the rest of the stylesheet. If the CSS snippet is embedded inside HTML, there is an additional **HTML parsing boundary** to protect.
 
-Ngược lại, với yêu cầu “chọn thẻ CSS theo một ID”, dữ liệu lại nằm trong **CSS identifier/selector context**:
+Conversely, for the requirement "select a CSS element by ID," the data sits in a **CSS identifier/selector context**:
 
 ~~~javascript
 const element = document.querySelector(
@@ -32,28 +32,28 @@ const element = document.querySelector(
 );
 ~~~
 
-`CSS.escape()` là API của trình duyệt để serialize một chuỗi thành **CSS identifier** có thể dùng trong selector. Nó **không phải** hàm chung cho mọi CSS string, URL hay declaration.
+`CSS.escape()` is a browser API that serializes a string into a **CSS identifier** usable in a selector. It is **not** a general-purpose function for arbitrary CSS strings, URLs, or declarations.
 
-**Thông điệp chính:** CSS có nhiều ngữ cảnh khác nhau. Một phép mã hóa đúng cho **selector identifier** không tự đúng cho **quoted CSS string**, **URL**, **property name**, **property value**, **HTML attribute** hoặc **JavaScript string** chứa CSS.
+**Core message:** CSS has multiple distinct contexts. An encoding valid for a **selector identifier** is not automatically valid for a **quoted CSS string**, **URL**, **property name**, **property value**, **HTML attribute**, or **JavaScript string** containing CSS.
 
-Bài **“CSS encoder”** thuộc chương **“Output encoding”**, module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải như truy vấn, lệnh hay cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. Nội dung cũng bao gồm parameterization, output encoding và phòng vệ theo đúng context. CSS encoder áp dụng trực tiếp nguyên tắc đó tại **ranh giới dữ liệu → CSS parser**.
+The **"CSS encoder"** lesson belongs to the **"Output encoding"** chapter of the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module explores injection when untrusted data is interpreted as queries, commands, or executable syntax: SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection. It also covers parameterization, output encoding, and context-aware defense. A CSS encoder directly applies that principle at the **data → CSS parser boundary**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **CSS identifier, CSS string, URL token, property name, property value và rule body**.
-2. Dùng đúng `CSS.escape()` khi tạo selector/identifier động, và biết lúc nào không nên dùng.
-3. Hiểu CSS escape sequences, hex escapes, ký tự kết thúc escape và các lỗi double-encoding.
-4. Nhận biết **CSS injection**, style injection, nguy cơ gọi tài nguyên ngoài và rò dữ liệu qua CSS.
-5. Phân biệt **CSS encoding**, **HTML escaping**, **URL encoding**, **input validation**, **CSS sanitization** và CSP.
-6. Ưu tiên DOM/CSSOM APIs và allowlist thay vì ghép raw CSS strings.
-7. Thiết kế workflow an toàn cho màu sắc, theme, class, selector, background image và CSS custom properties.
-8. Kiểm thử browser parsing, stylesheet boundaries và các trường hợp kết hợp HTML + CSS + JavaScript.
+1. Distinguish **CSS identifiers, CSS strings, URL tokens, property names, property values, and rule bodies**.
+2. Use `CSS.escape()` accurately when building dynamic selectors/identifiers, and know when not to use it.
+3. Understand CSS escape sequences, hex escapes, escape terminators, and double-encoding bugs.
+4. Recognize **CSS injection**, style injection, risks of external resource loading, and data exfiltration via CSS.
+5. Distinguish **CSS encoding**, **HTML escaping**, **URL encoding**, **input validation**, **CSS sanitization**, and CSP.
+6. Prefer DOM/CSSOM APIs and allowlists over concatenating raw CSS strings.
+7. Design safe workflows for colors, themes, classes, selectors, background images, and CSS custom properties.
+8. Test browser parsing, stylesheet boundaries, and combined HTML + CSS + JavaScript scenarios.
 
-## 2. Mô hình nguy cơ: dữ liệu bị hiểu như cú pháp CSS
+## 2. Threat Model: Data Interpreted as CSS Syntax
 
-CSS có cú pháp riêng:
+CSS has its own syntax:
 
 ~~~css
 .card[data-state="active"] {
@@ -63,60 +63,60 @@ CSS có cú pháp riêng:
 }
 ~~~
 
-Trong ví dụ có nhiều “vị trí đặt dữ liệu”:
+In this example there are several "data placement slots":
 
-| Vị trí | Ví dụ | Biện pháp ưu tiên |
+| Slot | Example | Preferred Control |
 | --- | --- | --- |
-| Identifier | `#user-id`, `.class-name` | `CSS.escape` hoặc identifier allowlist |
-| Quoted CSS string | `content: "text"` | CSS string encoder + output context phù hợp |
-| Property name | `color: ...` | Allowlist properties do code định nghĩa |
-| Property value | `color: #123456` | Type/schema allowlist, hạn chế token grammar |
+| Identifier | `#user-id`, `.class-name` | `CSS.escape` or identifier allowlist |
+| Quoted CSS string | `content: "text"` | CSS string encoder + appropriate output context |
+| Property name | `color: ...` | Code-defined property allowlist |
+| Property value | `color: #123456` | Type/schema allowlist, restricted token grammar |
 | URL-bearing value | `url("...")` | URL validation + CSS string quoting/encoding |
-| Selector expression | `[data-x="value"]` | CSS string quoting/escaping hoặc `CSS.escape` đúng vị trí |
-| Entire selector/rule | `.x { ... }` | Không nhận raw CSS không tin cậy; trusted templates |
-| CSS custom property | `--brand-color: ...` | Validate theo **sink cuối** sử dụng `var()` |
-| HTML `style` attribute | `style="color:..."` | Không ghép raw; DOM style API/allowlist + HTML attribute escaping nếu serialize |
-| `<style>` element | CSS source bên trong HTML | Không interpolate input trực tiếp; chú ý HTML raw-text parser |
+| Selector expression | `[data-x="value"]` | CSS string quoting/escaping or `CSS.escape` in exact slot |
+| Entire selector/rule | `.x { ... }` | Never accept untrusted raw CSS; trusted templates |
+| CSS custom property | `--brand-color: ...` | Validate against the **final sink** consuming `var()` |
+| HTML `style` attribute | `style="color:..."` | Avoid raw concatenation; DOM style API/allowlist + HTML attribute escaping if serialized |
+| `<style>` element | CSS source inside HTML | Never interpolate input directly; watch HTML raw-text parser |
 
-Mỗi context có quy tắc riêng vì **cùng ký tự** có thể là dữ liệu ở nơi này nhưng là syntax ở nơi khác.
+Each context has its own rules because **the same character** can be plain data in one place and syntax in another.
 
-### 2.1. CSS injection không đồng nhất với JavaScript execution
+### 2.1. CSS Injection Is Not Identical to JavaScript Execution
 
-CSS injection thường cho phép attacker **thay đổi cách hiển thị**, **tạo các network resource loads** theo thuộc tính/hỗ trợ trình duyệt hoặc **khai thác các side channels**. Nó không mặc định cho phép chạy JavaScript trong trình duyệt hiện đại.
+CSS injection typically lets an attacker **alter visual rendering**, **trigger network resource loads** depending on properties/browser support, or **exploit side channels**. In modern browsers, it does not run JavaScript by default.
 
-Tuy nhiên, nếu CSS được tạo trong một HTML `style` attribute hoặc `<style>` element bằng string concatenation, có thể đồng thời xuất hiện **HTML injection/XSS**. Ngoài ra, một số bối cảnh legacy, CSS processors và thư viện có behavior riêng cần đánh giá.
+However, if CSS is generated inside an HTML `style` attribute or `<style>` element via string concatenation, **HTML injection/XSS** can occur simultaneously. In addition, certain legacy environments, CSS processors, and libraries have distinct behaviors that require evaluation.
 
-Không đánh đồng “CSS injection = luôn là RCE”, nhưng cũng không coi CSS là định dạng vô hại.
+Do not equate "CSS injection = always RCE," yet never treat CSS as a harmless format.
 
-## 3. Trust boundary: từ user input đến CSS parser
+## 3. Trust Boundary: From User Input to CSS Parser
 
 ~~~mermaid
 flowchart TD
     A["User input / DB / webhook / AI output"] --> B["Untrusted value"]
-    B --> C{"Value cần dùng để làm gì?"}
+    B --> C{"What is the value used for?"}
     C -->|Selector identifier| D["Validate + CSS.escape"]
-    C -->|Text content| E["DOM textContent thay vì CSS nếu có thể"]
+    C -->|Text content| E["DOM textContent instead of CSS if possible"]
     C -->|CSS value| F["Typed allowlist / strict grammar"]
     C -->|URL| G["Trusted URL policy + scheme/origin check"]
     D --> H["Trusted CSS/DOM operation"]
     E --> H
     F --> H
-    G --> I["CSS string quoting nếu cần url()"]
+    G --> I["CSS string quoting if url() is needed"]
     I --> H
     H --> J["Browser CSS parser"]
-    K["HTML attribute / style element / JS"] -. "Thêm encoding ở parser ngoài" .-> H
-    L["Untrusted full CSS source"] -. "Không coi là value" .-> J
+    K["HTML attribute / style element / JS"] -. "Add outer-parser encoding" .-> H
+    L["Untrusted full CSS source"] -. "Do not treat as a value" .-> J
 ~~~
 
-Mục tiêu là không để một input từ request, DB hoặc API ngoài trở thành **quyền viết stylesheet** ngoài phần chức năng đã cho phép.
+The goal is to prevent input from a request, DB, or external API from turning into **stylesheet authoring privileges** beyond permitted functionality.
 
-### 3.1. “Dữ liệu lấy từ DB” vẫn có thể không tin cậy
+### 3.1. "Data Fetched from the DB" Can Still Be Untrusted
 
-Một nickname đã lưu trong database có thể do người dùng nhập trước đó. Khi đọc ra để ghép CSS, nó vẫn là dữ liệu không tin cậy **ở vị trí output mới**. Encoding phải được chọn tại **sink** chứ không mặc định rằng “đã validate lúc lưu” đủ cho mọi định dạng.
+A nickname stored in the database may have been entered by a user earlier. When read back to build CSS, it remains untrusted data **at the new output position**. Encoding must be chosen at the **sink** rather than assuming "validated at save time" covers every format.
 
-### 3.2. Không có “encode một lần cho tất cả sink”
+### 3.2. There Is No "Encode Once for All Sinks"
 
-Input có thể đi qua chuỗi:
+Input can pass through the chain:
 
 ~~~text
 HTTP JSON
@@ -128,30 +128,30 @@ HTTP JSON
   -> network request
 ~~~
 
-Một chuỗi không thể được coi “đã an toàn” cho mọi tầng chỉ vì đã escape `<` hoặc `'`. Cần xác định **parser tiếp theo sẽ diễn giải bytes nào**.
+A string cannot be considered "safe" for every layer simply because `<` or `'` was escaped. You must determine **which bytes the next parser will interpret**.
 
-## 4. CSS identifier là gì?
+## 4. What Is a CSS Identifier?
 
-Một identifier xuất hiện trong selector classes/IDs, tên custom properties, keyframes hoặc nhiều thành phần CSS grammar. Các ký tự số ở đầu, khoảng trắng, dấu chấm, dấu hai chấm, dấu nháy hoặc ký tự cú pháp khác có thể làm thay đổi cách CSS parser đọc selector.
+An identifier appears in selector classes/IDs, custom property names, keyframes, and many parts of CSS grammar. Leading digits, whitespace, periods, colons, quotes, or other syntactic characters can alter how the CSS parser reads a selector.
 
-Ví dụ người dùng đặt một tag ID:
+For example, a user sets a tag ID:
 
 ~~~text
 2026:report.item
 ~~~
 
-Ghép trực tiếp:
+Direct concatenation:
 
 ~~~javascript
-// ANTI-PATTERN: ID trở thành selector source.
+// ANTI-PATTERN: ID becomes selector source.
 const result = document.querySelector(
   "#" + userId
 );
 ~~~
 
-Selector `#2026:report.item` không có nghĩa literal ID “2026:report.item”. Nó có thể sai cú pháp hoặc được phân tích thành nhiều phần selector.
+The selector `#2026:report.item` does not mean the literal ID "2026:report.item." It may be syntactically invalid or parsed into multiple selector parts.
 
-Hướng đúng nếu buộc phải dùng selector:
+Proper approach if a selector must be used:
 
 ~~~javascript
 const result = document.querySelector(
@@ -159,25 +159,25 @@ const result = document.querySelector(
 );
 ~~~
 
-`CSS.escape(userId)` tạo serialization phù hợp cho **một identifier**, giữ giá trị đại diện cho ID literal trong selector.
+`CSS.escape(userId)` produces serialization appropriate for **an identifier**, preserving the literal ID value inside the selector.
 
-### 4.1. Khi không cần selector, đừng dựng selector
+### 4.1. When You Do Not Need a Selector, Do Not Build One
 
-Nếu chỉ cần tìm phần tử theo ID, dùng:
+If you only need to look up an element by ID, use:
 
 ~~~javascript
 const element = document.getElementById(userId);
 ~~~
 
-`getElementById` nhận **ID string**, không phân tích chuỗi như CSS selector. Không cần `CSS.escape` cho argument của API này. Tất nhiên, `userId` vẫn cần được validate về type/length và quyền khi nó đại diện resource nhạy cảm.
+`getElementById` accepts an **ID string** and does not parse it as a CSS selector. No `CSS.escape` is needed for its argument. Of course, `userId` still requires type/length validation and authorization if it represents a sensitive resource.
 
-### 4.2. CSS.escape không phải “sanitize HTML”
+### 4.2. `CSS.escape` Does Not "Sanitize HTML"
 
-`CSS.escape` không biến string thành HTML-safe text hoặc HTML attribute-safe value. Nếu sau đó ghép kết quả vào `innerHTML`, vẫn còn **HTML parsing boundary**. Dùng DOM methods hoặc HTML contextual escaping tương ứng thay vì coi CSS.escape là bộ lọc đa năng.
+`CSS.escape` does not turn a string into HTML-safe text or an HTML attribute-safe value. If the result is later concatenated into `innerHTML`, an **HTML parsing boundary** remains. Use DOM methods or proper HTML contextual escaping instead of treating `CSS.escape` as an all-purpose filter.
 
-## 5. CSS.escape() trong trình duyệt: dùng đúng chỗ
+## 5. `CSS.escape()` in the Browser: Using It in the Right Place
 
-Theo API CSSOM, `CSS.escape()` serialize một string để dùng như **CSS identifier**.
+Per the CSSOM API, `CSS.escape()` serializes a string for use as a **CSS identifier**.
 
 ~~~javascript
 const externalId = "a:b.c";
@@ -185,7 +185,7 @@ const selector = "#" + CSS.escape(externalId);
 const node = document.querySelector(selector);
 ~~~
 
-Ví dụ khác với tên class:
+Another example with a class name:
 
 ~~~javascript
 const rawClassToken = "topic:security";
@@ -194,7 +194,7 @@ const nodes = document.querySelectorAll(
 );
 ~~~
 
-### 5.1. Validate trước khi encode
+### 5.1. Validate Before Encoding
 
 ~~~javascript
 function findByExternalId(rawId) {
@@ -210,27 +210,27 @@ function findByExternalId(rawId) {
 }
 ~~~
 
-Vì một identifier rỗng có thể tạo selector không hợp lệ khi ghép với `#`, validate **non-empty** ngay cả khi đã escape.
+Because an empty identifier produces an invalid selector when prefixed with `#`, validate **non-empty** even when escaping.
 
-### 5.2. CSS.escape không xác định **có được truy cập phần tử hay không**
+### 5.2. `CSS.escape` Does Not Determine **Whether Element Access Is Permitted**
 
-Nếu selector đại diện một resource hoặc admin control, `CSS.escape` chỉ làm đúng cú pháp. Nó không phải authorization, không ẩn DOM nhạy cảm hoặc hạn chế một selector chạm phần tử ngoài phạm vi nghiệp vụ.
+If a selector targets a sensitive resource or admin control, `CSS.escape` only ensures syntactic validity. It is not authorization, does not hide sensitive DOM nodes, and does not restrict a selector from matching out-of-scope elements.
 
-### 5.3. Nếu runtime không có CSS.escape
+### 5.3. If the Runtime Lacks `CSS.escape`
 
-`CSS.escape` tồn tại trong nhiều môi trường trình duyệt hiện đại, nhưng **không nên mặc định Node.js server hoặc mọi embedded runtime đều có API này**. Trên server có thể dùng một thư viện/polyfill **đã được review theo thuật toán CSSOM serialize identifier**, hoặc thiết kế interface chỉ nhận enum/class token từ allowlist. Không tự “sửa nhanh” bằng một regex loại vài ký tự.
+`CSS.escape` exists in many modern browser environments, yet **do not assume Node.js servers or every embedded runtime provide this API**. On the server, use a library/polyfill **reviewed against the CSSOM identifier serialization algorithm**, or design interfaces accepting only allowlisted enum/class tokens. Never "quick-fix" with a regex stripping a few characters.
 
-## 6. CSS.escape không dùng cho full selector hay rule
+## 6. `CSS.escape` Is Not for Full Selectors or Rules
 
-Giả sử input là:
+Suppose the input is:
 
 ~~~text
 .card[data-x="a"]
 ~~~
 
-`CSS.escape(input)` sẽ biến **cả chuỗi** thành một identifier literal, không giữ ý nghĩa selector đã có. Đó có thể là đúng khi user muốn một **tên class literal** trùng văn bản này, nhưng **không phải** khi caller được phép truyền full CSS selector.
+`CSS.escape(input)` turns **the entire string** into one literal identifier rather than preserving selector semantics. That is right if the user wanted a **literal class name** matching this exact text, yet **wrong** if the caller is supposed to pass a full CSS selector.
 
-Không nên cho user nhập arbitrary selector trong các chức năng thông thường. Nếu sản phẩm cần cho chọn một phần tử, hãy dùng model hạn chế như:
+Users should not supply arbitrary selectors in normal features. If the product needs element selection, use a constrained model like:
 
 ~~~json
 {
@@ -239,24 +239,24 @@ Không nên cho user nhập arbitrary selector trong các chức năng thông th
 }
 ~~~
 
-Backend/frontend ánh xạ `target` và `state` sang **selectors/classes cố định** do ứng dụng kiểm soát.
+Backend/frontend map `target` and `state` to **fixed selectors/classes** controlled by the application.
 
-### 6.1. Dùng fixed selector + dynamic identifier
+### 6.1. Use Fixed Selector + Dynamic Identifier
 
 ~~~javascript
 const id = userProvidedId;
 const selector = ".profile-card#" + CSS.escape(id);
 ~~~
 
-`".profile-card#"` là CSS syntax do code quyết định, `id` được encode cho vị trí identifier.
+`".profile-card#"` is CSS syntax chosen by code, and `id` is encoded for the identifier slot.
 
-### 6.2. Không để user chọn pseudo-class/function tùy ý
+### 6.2. Do Not Let Users Choose Arbitrary Pseudo-Classes/Functions
 
-Client không nên cấp raw `:has(...)`, `:not(...)` hoặc `[attr^=...]` nếu business chỉ yêu cầu chọn một object ID. Một full selector có thể có scope matching hoặc query-cost vượt dự kiến. `CSS.escape` cũng không sửa được parser expression đã được chấp nhận làm whole selector.
+Clients should not supply raw `:has(...)`, `:not(...)`, or `[attr^=...]` if business logic only requires picking an object ID. A full selector can widen matching scope or incur unexpected query cost. `CSS.escape` also cannot fix a parser expression already accepted as a whole selector.
 
-## 7. CSS string là một ngữ cảnh khác
+## 7. A CSS String Is a Different Context
 
-Trong CSS:
+In CSS:
 
 ~~~css
 .badge::after {
@@ -264,23 +264,23 @@ Trong CSS:
 }
 ~~~
 
-Giá trị giữa `"..."` là một **CSS string token**. Dấu nháy, backslash và newline có vai trò trong grammar. Chỉ dùng `CSS.escape` ở đây không phải cách mã hóa đúng theo contract; cần một **CSS string encoder** tương ứng.
+The value between `"..."` is a **CSS string token**. Quotes, backslashes, and newlines play roles in the grammar. Using `CSS.escape` alone here violates the contract; you need an appropriate **CSS string encoder**.
 
-Ví dụ raw concatenation:
+Raw concatenation example:
 
 ~~~javascript
-// ANTI-PATTERN: untrusted text trong string literal.
+// ANTI-PATTERN: untrusted text inside a string literal.
 const css =
   '.badge::after { content: "' +
   userText +
   '"; }';
 ~~~
 
-Nếu chuỗi chứa `"` hoặc backslash và những ký tự khác, nó có thể kết thúc/biến đổi string token.
+If the string contains `"` or backslashes and other characters, it can terminate or alter the string token.
 
-### 7.1. Tạo quoted CSS string bằng escaping đúng grammar
+### 7.1. Creating a Quoted CSS String with Grammar-Accurate Escaping
 
-Một **helper minh họa** cho CSS double-quoted string, không thay thư viện được kiểm chứng khi production có yêu cầu phức tạp:
+An **illustrative helper** for CSS double-quoted strings, not a substitute for a verified library when production needs are complex:
 
 ~~~javascript
 function cssDoubleQuotedString(value) {
@@ -294,7 +294,7 @@ function cssDoubleQuotedString(value) {
     const codePoint = character.codePointAt(0);
 
     if (codePoint === 0) {
-      // Thay NUL bằng U+FFFD theo chính sách ứng dụng.
+      // Replace NUL with U+FFFD per application policy.
       result += "\\fffd ";
     } else if (character === '"' || character === "\\") {
       result += "\\" + character;
@@ -304,7 +304,7 @@ function cssDoubleQuotedString(value) {
       codePoint === 0x2028 ||
       codePoint === 0x2029
     ) {
-      // Hex escape + dấu cách kết thúc escape sequence.
+      // Hex escape + space terminating the escape sequence.
       result += "\\" + codePoint.toString(16) + " ";
     } else {
       result += character;
@@ -320,68 +320,68 @@ const rule =
   "; }";
 ~~~
 
-Những điểm cần biết:
+Key details:
 
-- Hàm nhận một **giá trị string**, và tự thêm dấu nháy bao quanh.
-- `"` và `\` được escape để không kết thúc hoặc biến đổi CSS string.
-- Control chars, newline, CR và form feed được hex-escape, tránh **line continuation** và invalid string handling.
-- Một dấu cách sau hex escape là **terminator**; CSS parser có thể tiêu thụ dấu cách đó và nó không nhất thiết trở thành khoảng trắng trong giá trị.
-- NUL được thay bằng replacement char theo policy, vì CSS parsing/serialization của NUL có behavior đặc biệt.
-- Với dữ liệu có unpaired surrogate, encoding/Unicode behavior cần test đúng runtime; ứng dụng có thể reject malformed text trước khi tới đây.
-- **Giới hạn 200 UTF-16 code units** là minh họa, không phải luật chung cho mọi hệ thống.
+- The function accepts a **string value** and adds surrounding quotes itself.
+- `"` and `\` are escaped so they cannot terminate or alter the CSS string.
+- Control chars, newlines, CR, and form feed are hex-escaped, preventing **line continuation** and invalid string handling.
+- A space after a hex escape is a **terminator**; the CSS parser consumes that space and it does not necessarily become whitespace in the value.
+- NUL is replaced with the replacement character per policy, because CSS parsing/serialization of NUL has special behavior.
+- For inputs with unpaired surrogates, encoding/Unicode behavior must be tested on the real runtime; applications may reject malformed text before reaching this point.
+- The **200 UTF-16 code-unit limit** is illustrative, not a universal rule for all systems.
 
-Nếu thực sự chỉ cần hiển thị text, cách đơn giản hơn là **dùng DOM `textContent`**, không cần tạo CSS rule.
+If you truly only need to display text, **use DOM `textContent`** rather than generating CSS rules.
 
-### 7.2. CSS string encoder không biến text thành CSS property value bất kỳ
+### 7.2. A CSS String Encoder Does Not Turn Text into Any CSS Property Value
 
-Một CSS string literal không thể thay thế cho mọi property grammar. Ví dụ `color: "red"` không tương đương `color: red`. Không lấy đầu ra của `cssDoubleQuotedString` để cấp cho mọi CSS property mà không kiểm schema.
+A CSS string literal cannot substitute for every property grammar. For example, `color: "red"` is not equivalent to `color: red`. Never feed `cssDoubleQuotedString` output into arbitrary CSS properties without schema checks.
 
-## 8. CSS escape sequences và hex escapes
+## 8. CSS Escape Sequences and Hex Escapes
 
-CSS cho phép escape một số ký tự bằng backslash. Có hai hình thức thường gặp:
+CSS allows escaping characters with a backslash. Two common forms:
 
-1. **Simple escape:** backslash + một ký tự phù hợp, ví dụ trong string `\"` biểu diễn dấu nháy.
-2. **Hex escape:** backslash + 1 đến 6 hex digits, có thể thêm whitespace để kết thúc.
+1. **Simple escape:** backslash + an eligible character, e.g., `\"` inside a string represents a quote.
+2. **Hex escape:** backslash + 1 to 6 hex digits, optionally followed by whitespace to terminate.
 
-Ví dụ:
+Example:
 
 ~~~css
-/* Cả hai biểu diễn dưới đây có thể tạo chuỗi "A". */
+/* Both representations below can produce the string "A". */
 .example::before { content: "\41"; }
 .example::after  { content: "\000041"; }
 ~~~
 
-### 8.1. Vì sao phải phân tách hex escape?
+### 8.1. Why Must Hex Escapes Be Separated?
 
-Giả sử muốn biểu diễn ký tự `1` rồi đến chữ `a` trong identifier. Cách biểu diễn sai:
+Suppose you want to represent the digit `1` followed by the letter `a` in an identifier. Incorrect representation:
 
 ~~~css
-/* \31a có thể bị đọc là một escape hex dài hơn,
-   không phải chữ '1' rồi chữ 'a'. */
+/* \31a may be read as a longer hex escape,
+   not the character '1' followed by 'a'. */
 #\31a { color: red; }
 ~~~
 
-Cách tách:
+Proper separation:
 
 ~~~css
-/* Whitespace sau \31 kết thúc escape;
-   parser tiêu thụ whitespace terminator. */
+/* Whitespace after \31 terminates the escape;
+   the parser consumes the whitespace terminator. */
 #\31 a { color: red; }
 ~~~
 
-**Đừng tự nối hex escapes** mà không xử lý ký tự kế tiếp. Một CSS encoder chuẩn phải làm đúng **escape terminators** và Unicode rules.
+**Never concatenate hex escapes** without accounting for the following character. A proper CSS encoder must handle **escape terminators** and Unicode rules accurately.
 
-### 8.2. CSS escape không phải URL percent encoding
+### 8.2. CSS Escapes Are Not URL Percent Encoding
 
-CSS `\20` có thể biểu diễn một code point trong CSS grammar; URL `%20` biểu diễn byte encoding cho URL. Chúng phục vụ **hai parser khác nhau**. Trong một `url()` có thể phải xử lý URL encoding/validation trước, rồi CSS string quoting ở lớp ngoài.
+CSS `\20` can represent a code point in CSS grammar; URL `%20` represents byte encoding for URLs. They serve **two different parsers**. Inside `url()`, you may need URL encoding/validation first, followed by CSS string quoting on the outer layer.
 
-### 8.3. “Chỉ escape dấu nháy” là thiếu
+### 8.3. "Just Escaping Quotes" Is Insufficient
 
-Một regex thay `"` thành `\"` nhưng bỏ qua backslash, newline hoặc CSS parsing rules có thể sai trong nhiều tình huống. Cần dùng encoder context-aware hoặc structured APIs thay vì tự làm bằng vài phép `replace`.
+A regex turning `"` into `\"` while ignoring backslashes, newlines, or CSS parsing rules can fail in many scenarios. Use context-aware encoders or structured APIs rather than a handful of `replace` calls.
 
-## 9. CSS property names: allowlist thay vì encode tùy ý
+## 9. CSS Property Names: Allowlists Instead of Arbitrary Encoding
 
-Trong một CSS declaration:
+In a CSS declaration:
 
 ~~~css
 .card {
@@ -389,21 +389,21 @@ Trong một CSS declaration:
 }
 ~~~
 
-`color` là **tên property**. Nếu user được phép chỉ định property tùy ý, họ có thể kích hoạt những tính năng không nằm trong mục đích thiết kế, kể cả properties có thể tải tài nguyên ngoài hoặc thay đổi bố cục quan trọng.
+`color` is the **property name**. If users are allowed to specify arbitrary property names, they can activate features outside the intended design, including properties that load external resources or alter critical layout.
 
 Anti-pattern:
 
 ~~~javascript
-// ANTI-PATTERN: client quyết định tên property và value.
+// ANTI-PATTERN: client dictates property name and value.
 element.style.setProperty(
   requestBody.property,
   requestBody.value
 );
 ~~~
 
-`setProperty` tránh việc nối raw declaration text, nhưng **không kiểm quyền nghiệp vụ** của tên property/value. Nó cũng không phải một CSS sanitizer.
+`setProperty` avoids concatenating raw declaration text, yet **does not enforce business authorization** over property names/values. Nor is it a CSS sanitizer.
 
-### 9.1. Allowlist property cụ thể
+### 9.1. Explicit Property Allowlist
 
 ~~~javascript
 const ALLOWED_STYLE_PROPERTIES = Object.freeze({
@@ -423,27 +423,27 @@ function applyStyleOption(element, option, value) {
 }
 ~~~
 
-`validateColorValue` cần được triển khai theo business policy, ví dụ ở mục tiếp theo.
+`validateColorValue` must be implemented per business policy, as shown in the next section.
 
-### 9.2. Tránh arbitrary CSS custom property names
+### 9.2. Avoid Arbitrary CSS Custom Property Names
 
-Custom properties bắt đầu bằng `--` và là identifiers đặc biệt trong CSS. Chỉ dùng những tên do code quy định như `--brand-color`, không để client tự chọn tên `--anything` rồi ghi vào global `:root` hoặc nhiều components.
+Custom properties start with `--` and are special identifiers in CSS. Use only code-defined names like `--brand-color`; do not let clients pick arbitrary `--anything` names and write them to global `:root` or shared components.
 
-## 10. CSS property values: validation theo miền giá trị
+## 10. CSS Property Values: Domain-Based Validation
 
-**Đây là một trong những điểm hay bị nhầm:** output encoding cho CSS string **không đủ** để làm mọi CSS value an toàn. Nhiều property nhận **cú pháp phức tạp** như function calls, lists, URLs, variables hoặc numeric expressions.
+**This is one of the most common points of confusion:** output encoding for a CSS string **is not enough** to make every CSS value safe. Many properties accept **complex syntax** such as function calls, lists, URLs, variables, or numeric expressions.
 
-Ví dụ:
+Example:
 
 ~~~javascript
-// Có thể tránh raw declaration parsing, nhưng vẫn
-// nhận quá nhiều khả năng nếu value hoàn toàn tự do.
+// May avoid raw declaration parsing, yet still accepts
+// too many capabilities if the value is completely unconstrained.
 element.style.background = userInput;
 ~~~
 
-Nếu yêu cầu thực tế chỉ là chọn màu nền, hãy hạn chế user trong **palette tokens** hoặc cú pháp màu sắc đơn giản.
+If the actual requirement is simply choosing a background color, constrain users to **palette tokens** or a simple color syntax.
 
-### 10.1. Allowlist palette token
+### 10.1. Palette Token Allowlist
 
 ~~~javascript
 const THEME_COLORS = Object.freeze({
@@ -466,9 +466,9 @@ element.style.setProperty(
 );
 ~~~
 
-Client chỉ chọn **một enum nghiệp vụ**. Nó không được trực tiếp cung cấp CSS grammar.
+The client only picks a **business enum**. It never supplies CSS grammar directly.
 
-### 10.2. Nếu thật sự cần nhập mã hex
+### 10.2. If Hex Codes Must Be Entered
 
 ~~~javascript
 function validateColorValue(value) {
@@ -482,11 +482,11 @@ function validateColorValue(value) {
 element.style.color = validateColorValue("#123ABC");
 ~~~
 
-Biểu thức cho phép **chính xác 6 hex digits** và không có spaces, `url()`, `var()` hoặc declarations khác. Đây là thiết kế cố tình giới hạn tính năng; nếu cần alpha/HSL/lab, xây parser/schema tương ứng và test nhiều browser.
+This regex allows **exactly 6 hex digits** with no spaces, `url()`, `var()`, or extra declarations. This design intentionally limits features; if alpha/HSL/lab is needed, build a corresponding parser/schema and test across browsers.
 
-### 10.3. Kích thước và đơn vị
+### 10.3. Sizes and Units
 
-Nếu UI cho chỉnh margin theo pixel, tốt hơn nhận số nguyên rồi server/frontend quyết định đơn vị:
+If the UI adjusts margin in pixels, prefer accepting an integer and letting the server/frontend append the unit:
 
 ~~~javascript
 function safeSpacingPx(value) {
@@ -499,11 +499,11 @@ function safeSpacingPx(value) {
 element.style.marginTop = safeSpacingPx(requestBody.spacing);
 ~~~
 
-Không nhận chuỗi như `"10px !important; ..."` từ client nếu business chỉ cần integer.
+Never accept strings like `"10px !important; ..."` from the client when business logic only needs an integer.
 
-## 11. CSS URL là một trust boundary riêng
+## 11. CSS URLs Are a Separate Trust Boundary
 
-CSS hỗ trợ URLs trong nhiều thuộc tính và constructs:
+CSS supports URLs in several properties and constructs:
 
 ~~~css
 .card {
@@ -511,40 +511,40 @@ CSS hỗ trợ URLs trong nhiều thuộc tính và constructs:
 }
 ~~~
 
-Một giá trị URL không tin cậy có thể gây **resource request đến một địa chỉ bên ngoài**. Trong một số ứng dụng, CSS requests có thể lộ ngữ cảnh hoặc hỗ trợ các kỹ thuật style-based data exfiltration. Chính sách cần kiểm **URL scheme, origin/host, đường dẫn tài nguyên, độ dài và ai có quyền tham chiếu asset**.
+An untrusted URL value can trigger a **resource request to an external destination**. In some applications, CSS requests can leak context or assist style-based data exfiltration techniques. Policy must enforce **URL scheme, origin/host, resource path, length, and who is authorized to reference the asset**.
 
-### 11.1. CSS-quote URL không tự làm URL được phép
+### 11.1. CSS-Quoting a URL Does Not Make the URL Permitted
 
 ~~~javascript
-// Chỉ quote URL thành CSS string vẫn có thể cho request
-// tới host chưa được phê duyệt.
+// Merely quoting a URL as a CSS string can still trigger
+// a request to an unapproved host.
 const css =
   "background-image: url(" +
   cssDoubleQuotedString(userUrl) +
   ");";
 ~~~
 
-Cách viết trên có thể **giữ nguyên CSS syntax** nhưng vẫn gây request tới `userUrl`. Cần URL allowlist **trước** khi serialize thành CSS.
+This pattern may **preserve CSS syntax** while still making a request to `userUrl`. Enforce a URL allowlist **before** serializing into CSS.
 
-### 11.2. Ưu tiên server-generated asset URL
+### 11.2. Prefer Server-Generated Asset URLs
 
-Thay vì chấp nhận full URL:
+Instead of accepting a full URL:
 
 ~~~json
 {"background_url": "https://some-host.example/image.png"}
 ~~~
 
-có thể nhận:
+accept:
 
 ~~~json
 {"background_asset_id": "asset_123"}
 ~~~
 
-Backend xác minh tenant/asset ownership và tạo URL theo trusted media routing. Frontend nhận **đường dẫn từ server contract**; không được dùng path để bỏ qua signed URL, authorization hay CSP.
+The backend verifies tenant/asset ownership and builds the URL via trusted media routing. The frontend receives a **path from the server contract**; paths must never bypass signed URLs, authorization, or CSP.
 
-### 11.3. URL policy với constructor URL
+### 11.3. URL Policy with the `URL` Constructor
 
-Ví dụ policy chỉ cho tải ảnh từ origin cố định:
+Example policy allowing images only from a fixed origin:
 
 ~~~javascript
 function approvedImageUrl(rawUrl) {
@@ -570,31 +570,31 @@ function approvedImageUrl(rawUrl) {
     throw new Error("DISALLOWED_IMAGE_URL");
   }
 
-  // Demo: trong hệ thống thật có thể cần ký/authorize asset ID.
+  // Demo: in a real system, asset IDs may need signing/authorization.
   return parsed.href;
 }
 
 function setApprovedBackground(el, rawUrl) {
   const href = approvedImageUrl(rawUrl);
 
-  // URL đã qua policy; quoted CSS string tránh CSS grammar break.
+  // URL passed policy; quoted CSS string avoids breaking CSS grammar.
   el.style.backgroundImage =
     "url(" + cssDoubleQuotedString(href) + ")";
 }
 ~~~
 
-**Lưu ý:**
+**Notes:**
 
-- `new URL` làm **parse/resolve URL**, không phải cơ chế kiểm quyền tự thân.
-- So sánh `origin` theo contract chặn một số cách nhầm hostname như `media.example.org.attacker.invalid`.
-- Không dùng `startsWith("https://media.example.org")` trên raw string để kiểm host.
-- Nếu server tiếp tục **fetch URL** từ phía backend, còn phải đánh giá SSRF, DNS/IP resolution, redirects và network egress riêng.
-- Code minh họa sử dụng origin `media.example.org` như tên giả định; không đại diện service thật.
-- Data URLs, `blob:` hoặc những schemes khác không thuộc policy này; không thêm chỉ vì browser cho phép.
+- `new URL` performs **URL parsing/resolution**, not access control by itself.
+- Comparing `origin` per contract blocks hostname tricks like `media.example.org.attacker.invalid`.
+- Never use `startsWith("https://media.example.org")` on a raw string to check hosts.
+- If the server later **fetches the URL** from the backend, evaluate SSRF, DNS/IP resolution, redirects, and network egress separately.
+- The illustrative code uses `media.example.org` as a placeholder name, not a real service.
+- Data URLs, `blob:`, or other schemes are outside this policy; never add them merely because browsers allow them.
 
-## 12. URL component encoding khác CSS string encoding
+## 12. URL Component Encoding Differs from CSS String Encoding
 
-Nếu URL chứa một giá trị tìm kiếm do user cung cấp:
+If a URL contains a user-supplied search value:
 
 ~~~javascript
 const url = new URL(
@@ -604,9 +604,9 @@ const url = new URL(
 url.searchParams.set("q", userQuery);
 ~~~
 
-`URLSearchParams` encode dữ liệu **theo query component context**. Không tự ghép `"&q=" + userQuery` rồi cho rằng CSS escaping sau đó sẽ sửa URL.
+`URLSearchParams` encodes data **for the query component context**. Never concatenate `"&q=" + userQuery` assuming CSS escaping later will fix the URL.
 
-Sau khi tạo URL hợp lệ:
+After constructing a valid URL:
 
 ~~~javascript
 element.style.backgroundImage =
@@ -615,16 +615,16 @@ element.style.backgroundImage =
   ")";
 ~~~
 
-Lúc này có **hai lớp riêng**:
+Here there are **two separate layers**:
 
-1. `URLSearchParams` xử lý giá trị query trong URL.
-2. `cssDoubleQuotedString` xử lý URL string được đặt trong CSS `url(...)`.
+1. `URLSearchParams` handles the query value inside the URL.
+2. `cssDoubleQuotedString` handles the URL string placed inside CSS `url(...)`.
 
-Cả hai không thay **authorization** với nội dung được fetch. Không cố dùng `encodeURIComponent` cho **toàn bộ URL**, vì nó sẽ encode cả separators mà trình duyệt cần để hiểu URL.
+Neither replaces **authorization** over the fetched content. Never apply `encodeURIComponent` to an **entire URL**, because it encodes the separators the browser needs to interpret the URL.
 
-## 13. CSSOM: tránh ghép raw CSS source nếu có thể
+## 13. CSSOM: Avoid Concatenating Raw CSS Source When Possible
 
-Browser có DOM/CSSOM APIs hỗ trợ thao tác style dưới dạng property/value:
+Browsers provide DOM/CSSOM APIs to manipulate styles as property/value pairs:
 
 ~~~javascript
 const element = document.getElementById("preview");
@@ -632,9 +632,9 @@ element.style.color = "#123456";
 element.style.marginTop = "12px";
 ~~~
 
-Cách này tránh tự viết dấu `{`, `}`, `;`, tên selector và nhiều phần grammar khác. Tuy vậy, **CSSOM không phải bộ lọc nghiệp vụ**: một property được phép nhận URL vẫn có thể dùng URL chưa qua policy.
+This avoids manually writing `{`, `}`, `;`, selector names, and much of the grammar. However, **CSSOM is not a business filter**: a property accepting URLs can still receive an unapproved URL.
 
-### 13.1. Dùng classList cho biến thể giao diện
+### 13.1. Use `classList` for UI Variants
 
 ~~~javascript
 const STATES = Object.freeze({
@@ -655,20 +655,20 @@ function setCardState(card, inputState) {
 }
 ~~~
 
-Ở đây code quyết định **tên class và rules**, client chỉ chọn enum. `classList.add` nhận class token, không phân tích input như entire selector. Nếu token có spaces, DOM API có thể ném lỗi; với fixed literal mapping điều đó được kiểm soát.
+Here code owns the **class names and rules**, and the client picks only an enum. `classList.add` takes a class token rather than parsing an entire selector. If a token contains spaces, the DOM API throws; with a fixed literal mapping, that is controlled.
 
-### 13.2. Không đánh đồng style API và value sanitization
+### 13.2. Do Not Equate Style APIs with Value Sanitization
 
 ~~~javascript
-// ANTI-PATTERN nếu user được quyền viết mọi CSS property/value:
+// ANTI-PATTERN if users can write arbitrary CSS properties/values:
 element.style.cssText = userCssText;
 ~~~
 
-`cssText` parse cả **declaration list**. Nếu nhận raw CSS, bạn đã mở rộng quyền của user thành khả năng thay nhiều properties ngoài yêu cầu. Dùng allowlist và typed setters.
+`cssText` parses an entire **declaration list**. Accepting raw CSS widens user authority to alter arbitrary properties beyond requirements. Use allowlists and typed setters.
 
-## 14. Stylesheet APIs: insertRule vẫn nhận CSS source
+## 14. Stylesheet APIs: `insertRule` Still Accepts CSS Source
 
-Một số ứng dụng tạo rule động:
+Some applications create rules dynamically:
 
 ~~~javascript
 const sheet = document.styleSheets[0];
@@ -678,9 +678,9 @@ sheet.insertRule(
 );
 ~~~
 
-`insertRule` nhận **CSS rule text**, không phải “safe parameterized style API”. Nếu ghép untrusted string vào selector, value hoặc rule body, cần đúng context và validation.
+`insertRule` accepts **CSS rule text**, not a "safe parameterized style API." If untrusted strings are concatenated into the selector, value, or rule body, proper context and validation are needed.
 
-### 14.1. Identifier động nhưng declarations cố định
+### 14.1. Dynamic Identifier with Fixed Declarations
 
 ~~~javascript
 function addHighlightRule(sheet, rawId) {
@@ -696,15 +696,15 @@ function addHighlightRule(sheet, rawId) {
 }
 ~~~
 
-Ở đây **CSS structure và property/value đều cố định**; chỉ ID được escape. Không thêm raw `requestBody.declarations` vào rule.
+Here **CSS structure and property/value are fixed**; only the ID is escaped. Never append raw `requestBody.declarations` into the rule.
 
-### 14.2. `CSSStyleSheet.replaceSync` cũng là CSS source sink
+### 14.2. `CSSStyleSheet.replaceSync` Is Also a CSS Source Sink
 
-`replaceSync(cssSource)` hoặc `<style>.textContent = cssSource` sẽ parse CSS source đầy đủ. Dù không dùng `innerHTML`, injection vào CSS grammar vẫn có thể xảy ra nếu tạo `cssSource` bằng raw string concatenation.
+`replaceSync(cssSource)` or `<style>.textContent = cssSource` parses full CSS source. Even without `innerHTML`, CSS grammar injection can occur if `cssSource` is built with raw string concatenation.
 
-## 15. CSS custom properties và var(): sink bị dời đi
+## 15. CSS Custom Properties and `var()`: Deferred Sinks
 
-CSS variables/custom properties có vẻ chỉ giữ một chuỗi token:
+CSS variables/custom properties might look like they only hold a harmless token string:
 
 ~~~css
 .card {
@@ -713,9 +713,9 @@ CSS variables/custom properties có vẻ chỉ giữ một chuỗi token:
 }
 ~~~
 
-Nhưng giá trị ở `--user-choice` có thể được **substitute vào property khác**. Vì vậy **đặt input vào custom property không tự mã hóa an toàn**.
+However, the value in `--user-choice` can be **substituted into another property**. Therefore, **placing input in a custom property does not automatically encode it safely**.
 
-### 15.1. Ngữ cảnh sử dụng cuối quyết định policy
+### 15.1. The Final Usage Context Governs Policy
 
 ~~~css
 .hero {
@@ -723,26 +723,26 @@ Nhưng giá trị ở `--user-choice` có thể được **substitute vào prope
 }
 ~~~
 
-Nếu input được dùng để tạo `--hero-image` và sink cuối là `background-image`, nó vẫn cần **URL/image grammar và asset policy**. Không coi `setProperty("--hero-image", value)` là phép lọc an toàn.
+If input builds `--hero-image` and the final sink is `background-image`, it still needs **URL/image grammar and asset policy**. Do not treat `setProperty("--hero-image", value)` as a safety filter.
 
-### 15.2. Hạn chế property names và typed values
+### 15.2. Restrict Property Names and Typed Values
 
 ~~~javascript
 function setBrandColor(element, userColor) {
   const hex = validateColorValue(userColor);
 
-  // Tên custom property là literal do app kiểm soát.
+  // Custom property name is an app-controlled literal.
   element.style.setProperty("--brand-color", hex);
 }
 ~~~
 
-Nếu `--brand-color` chỉ được dùng trong color-bearing properties theo trusted stylesheet, policy hex giúp giới hạn. Nhưng nếu cùng variable được reuse ở một nơi khác như `content` hoặc `background-image`, cần xem lại thiết kế.
+If `--brand-color` is used exclusively in color-bearing properties inside trusted stylesheets, the hex policy constrains it. If the same variable is reused elsewhere, such as `content` or `background-image`, revisit the design.
 
-### 15.3. CSS @property và typed custom properties
+### 15.3. CSS `@property` and Typed Custom Properties
 
-Một số trình duyệt hỗ trợ khai báo typed custom properties bằng CSS `@property`, ví dụ yêu cầu color syntax. Đây là một công cụ để **ràng buộc loại giá trị ở CSS engine**, nhưng browser support và semantics cần kiểm tra theo deployment; không nên dùng nó làm **lớp validation duy nhất** cho operation nghiệp vụ.
+Some browsers support declaring typed custom properties via CSS `@property`, e.g., requiring `<color>` syntax. This helps **constrain value types at the CSS engine**, yet browser support and semantics must be verified per deployment; never rely on it as the **sole validation layer** for business operations.
 
-## 16. HTML style attribute: nhiều parser lồng nhau
+## 16. HTML `style` Attribute: Multiple Nested Parsers
 
 HTML:
 
@@ -750,22 +750,22 @@ HTML:
 <div style="color: #123456">...</div>
 ~~~
 
-Ở đây có ít nhất hai tầng:
+At least two layers operate here:
 
-1. HTML parser đọc **attribute value**.
-2. CSS parser diễn giải **declaration list** bên trong attribute.
+1. The HTML parser reads the **attribute value**.
+2. The CSS parser interprets the **declaration list** inside the attribute.
 
-Nếu server template tạo HTML bằng cách nối:
+If a server template builds HTML via concatenation:
 
 ~~~javascript
-// ANTI-PATTERN: HTML attribute và CSS đều do raw string thao túng.
+// ANTI-PATTERN: both HTML attribute and CSS are manipulated by a raw string.
 const html =
   '<div style="color: ' + userColor + '">Preview</div>';
 ~~~
 
-thì phải bảo vệ **cả HTML attribute và CSS property value**, không chỉ dấu nháy HTML.
+both the **HTML attribute and CSS property value** must be protected, not just HTML quotes.
 
-### 16.1. Hướng tốt hơn: DOM style API
+### 16.1. Better Approach: DOM Style API
 
 ~~~javascript
 const preview = document.createElement("div");
@@ -774,74 +774,74 @@ preview.style.color = validateColorValue(userColor);
 container.append(preview);
 ~~~
 
-Không tự xây HTML string, không tạo nơi user có thể chèn thêm attributes hoặc CSS declarations.
+No manual HTML string construction, and no opening for users to inject extra attributes or CSS declarations.
 
-### 16.2. Nếu bắt buộc server-render HTML
+### 16.2. If Server-Rendering HTML Is Mandatory
 
-Server cần:
+The server must:
 
-1. Validate CSS value theo property contract (ví dụ `^#[0-9A-Fa-f]{6}$`).
-2. Tạo **declaration cố định** từ những giá trị đã validate.
-3. HTML attribute-escape **kết quả cuối cùng** khi đưa vào `style="..."`.
-4. Không cho client đổi property name hoặc thêm raw `;` declarations.
-5. Ưu tiên template engine có autoescaping đúng HTML attribute context.
+1. Validate the CSS value per property contract (e.g., `^#[0-9A-Fa-f]{6}$`).
+2. Build a **fixed declaration** from validated values.
+3. HTML attribute-escape **the final result** when placing it into `style="..."`.
+4. Never let clients change the property name or append raw `;` declarations.
+5. Prefer a template engine with accurate HTML attribute context autoescaping.
 
-**HTML encoding không thay CSS validation.** Một chuỗi có thể không phá HTML attribute nhưng vẫn chứa CSS declarations khác nếu code cấp raw CSS value cho toàn attribute.
+**HTML encoding does not replace CSS validation.** A string may leave the HTML attribute intact yet carry extra CSS declarations if raw CSS values are accepted for the attribute.
 
-## 17. `<style>` element: nguy cơ HTML raw-text boundary
+## 17. `<style>` Element: HTML Raw-Text Boundary Risk
 
-Với HTML document được tạo ở server, nội dung `<style>` là **HTML raw-text content**. Ngay cả khi CSS parser nghĩ dữ liệu nằm trong quoted CSS string, HTML parser xử lý các chuỗi kết thúc style element theo luật **của HTML**, không theo dấu nháy CSS.
+In server-generated HTML documents, `<style>` content is **HTML raw-text content**. Even when the CSS parser considers data to be inside a quoted CSS string, the HTML parser processes sequences closing the style element under **HTML's rules**, not CSS quote rules.
 
-Ví dụ không nên làm:
+Example to avoid:
 
 ~~~javascript
-// ANTI-PATTERN nếu dynamicText đến từ nguồn chưa tin cậy.
+// ANTI-PATTERN if dynamicText comes from an untrusted source.
 const html =
   "<style>.user::after { content: \"" +
   dynamicText +
   "\"; }</style>";
 ~~~
 
-Một chuỗi được chuẩn bị để an toàn trong CSS string **không tự đảm bảo an toàn khi nhúng trực tiếp vào HTML `<style>`**. Tầng HTML có thể kết thúc style raw-text ở một delimiter phù hợp; phải thiết kế đúng cho **cả hai parser**.
+A string prepared safely for a CSS string **is not automatically safe when embedded directly inside HTML `<style>`**. The HTML layer can close style raw-text at an eligible delimiter; you must design correctly for **both parsers**.
 
-### 17.1. Lựa chọn ưu tiên
+### 17.1. Preferred Alternatives
 
-- Không đưa user text vào stylesheet nếu có thể dùng DOM `textContent`.
-- Stylesheet trusted được build/deploy riêng, còn biến thể UI chọn bằng class/enum.
-- Nếu cần CSS động, dùng **CSSOM style properties** hoặc trusted `insertRule` với encoding đúng từng slot.
-- Không coi `HTML escape` thông thường trong `<style>` là giải pháp chung: HTML entities không được xử lý như trong HTML text bình thường ở raw-text context.
-- Khi có yêu cầu server-side generate CSS, nên phát riêng như `text/css` với policy URL, identifier và string phù hợp, tránh HTML raw-text lồng nhau.
+- Avoid placing user text in stylesheets whenever DOM `textContent` works.
+- Build/deploy trusted stylesheets separately, selecting UI variants via classes/enums.
+- If dynamic CSS is needed, use **CSSOM style properties** or trusted `insertRule` with context-right encoding per slot.
+- Do not treat normal `HTML escape` inside `<style>` as a universal solution: HTML entities are not processed like normal HTML text in a raw-text context.
+- When server-side CSS generation is required, serve it separately as `text/css` with appropriate URL, identifier, and string policies, avoiding nested HTML raw text.
 
-### 17.2. DOM-created style textContent cũng là CSS parser
+### 17.2. DOM-Created `style.textContent` Still Hits the CSS Parser
 
-`styleElement.textContent = cssSource` không khiến chuỗi `</style>` đóng một HTML tag do string không đi qua HTML parser để tạo element mới, nhưng **CSS injection vẫn xảy ra** nếu `cssSource` chứa grammar từ user. Không lấy sự an toàn ở một parser để kết luận parser khác an toàn.
+`styleElement.textContent = cssSource` will not let `</style>` close an HTML tag because the string does not go through the HTML parser to create new elements, yet **CSS injection still occurs** if `cssSource` contains user-supplied grammar. Never infer safety in one parser from safety in another.
 
-## 18. JavaScript string chứa CSS: một lớp encoding nữa
+## 18. JavaScript Strings Containing CSS: Another Encoding Layer
 
-Nếu code server sinh một `<script>` hoặc JavaScript source chứa CSS string, có thể có các lớp:
+If server code generates a `<script>` or JavaScript source containing a CSS string, layers can include:
 
 ~~~text
 HTML parser
   -> JavaScript parser
   -> CSS parser
-  -> URL parser (nếu là url())
+  -> URL parser (if url())
 ~~~
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~javascript
-// Mô phỏng template sinh JavaScript source:
+// Simulates a template generating JavaScript source:
 const jsSource =
   'document.querySelector(".card").style.cssText = "' +
   rawCssFromUser +
   '";';
 ~~~
 
-Mã hóa raw data thành **JavaScript string literal** không làm mọi CSS properties an toàn; ngược lại CSS escaping không làm nó thành JavaScript literal. Nếu chèn script vào HTML, còn phải bảo vệ delimiter raw-text của `<script>`.
+Encoding raw data as a **JavaScript string literal** does not make arbitrary CSS properties safe; conversely, CSS escaping does not turn it into a JavaScript literal. If the script is embedded inside HTML, the `<script>` raw-text delimiter must also be protected.
 
-### 18.1. Đừng tự serialize JavaScript source
+### 18.1. Do Not Serialize JavaScript Source Manually
 
-Ưu tiên gửi data qua JSON API hoặc dùng framework binding đã đúng context:
+Prefer delivering data via a JSON API or context-aware framework bindings:
 
 ~~~javascript
 const response = await fetch("/api/theme");
@@ -851,18 +851,17 @@ const color = validateColorValue(theme.color);
 document.querySelector(".card").style.color = color;
 ~~~
 
-JSON parsing không thực thi CSS. Sau khi parse, **vẫn cần validate theo sink CSS cuối**.
+JSON parsing does not execute CSS. After parsing, **you still must validate against the final CSS sink**.
 
-### 18.2. Không dùng eval hoặc Function
+### 18.2. Never Use `eval` or `Function`
 
-Dữ liệu CSS không bao giờ cần đưa vào `eval`, `new Function` hoặc dynamic template compilation. Hãy giữ ranh giới giữa data và code ngay cả khi UI là một editor theo theme.
+CSS data never needs to enter `eval`, `new Function`, or dynamic template compilation. Keep data separate from code even when the UI is a theme editor.
 
+## 19. Framework Bindings: React, Vue, and UI Libraries
 
-## 19. Framework binding: React, Vue và các UI libraries
+Frameworks generally offer **style property bindings** or **class bindings** instead of forcing developers to concatenate HTML/CSS strings. This is preferred, yet **a framework cannot know the business policy of a URL, property name, or arbitrary CSS value**.
 
-Frameworks thường cung cấp **style property binding** hoặc **class binding** thay vì buộc lập trình viên nối HTML/CSS strings. Đây là hướng ưu tiên, nhưng **framework không thể biết business policy của một URL, tên property hay giá trị CSS tự do**.
-
-### 19.1. React: style object với value đã validate
+### 19.1. React: Style Object with Validated Values
 
 ~~~jsx
 const COLOR_PALETTE = Object.freeze({
@@ -884,14 +883,14 @@ function ProfileCard({ themeToken, displayName }) {
 }
 ~~~
 
-- `displayName` được render như text binding, không ghép vào CSS source.
-- `themeToken` chỉ chọn một giá trị trong palette do code quản lý.
-- `style` là object với property `color` cố định.
-- Không cho client gửi `style={{ ...requestBody }}` hoặc raw `cssText`.
+- `displayName` renders as a text binding, not concatenated into CSS source.
+- `themeToken` merely selects from a code-managed palette.
+- `style` is an object with a fixed `color` property.
+- Never let clients supply `style={{ ...requestBody }}` or raw `cssText`.
 
-React escaping cho text nodes/attributes không tự đảm bảo mọi CSS values an toàn theo business policy; nếu dùng `backgroundImage` từ URL chưa validate, vẫn cần URL checks.
+React escaping for text nodes/attributes does not automatically make all CSS values safe per business policy; if `backgroundImage` uses an unvalidated URL, URL checks are still needed.
 
-### 19.2. Vue: class binding tốt hơn raw style string
+### 19.2. Vue: Class Binding Is Better Than Raw Style Strings
 
 ~~~vue
 <script setup>
@@ -922,27 +921,27 @@ const safeClass = computed(() =>
 </template>
 ~~~
 
-`:class` chọn trong class tokens có sẵn, còn `{{ label }}` đặt text vào DOM text context. Không dùng `v-html` để render raw label hoặc chèn tùy ý chuỗi `<style>`.
+`:class` picks from existing class tokens, while `{{ label }}` places text into a DOM text context. Never use `v-html` to render raw labels or insert arbitrary `<style>` strings.
 
-### 19.3. Những API có rủi ro khi dùng với input chưa tin cậy
+### 19.3. APIs Carrying Risk with Untrusted Input
 
-| API/thiết kế | Vấn đề |
+| API/Design | Issue |
 | --- | --- |
-| React `dangerouslySetInnerHTML` | Raw HTML có thể chứa style/source |
-| Vue `v-html` | Raw HTML, cần HTML sanitizer và policy |
-| CSS-in-JS template interpolation | Untrusted value có thể thành CSS source |
-| Arbitrary style object từ API | Cho user chọn properties vượt yêu cầu |
-| Dynamic stylesheet `replaceSync` | Parse raw full CSS source |
-| Dynamic class names do user tùy ý | Có thể ảnh hưởng selectors/state |
-| SSR CSS string templates | HTML/CSS nested parsing và sink-specific encoding |
+| React `dangerouslySetInnerHTML` | Raw HTML may contain styles/source |
+| Vue `v-html` | Raw HTML; requires HTML sanitizer and policy |
+| CSS-in-JS template interpolation | Untrusted values can become CSS source |
+| Arbitrary style object from API | Lets users pick properties beyond requirements |
+| Dynamic stylesheet `replaceSync` | Parses full raw CSS source |
+| Arbitrary user-chosen class names | Can affect selectors/state |
+| SSR CSS string templates | Nested HTML/CSS parsing and sink-specific encoding |
 
-Framework binding **giảm nhu cầu ghép chuỗi**, không có nghĩa cho phép mọi kiểu CSS input.
+Framework bindings **reduce string concatenation**, not remove constraints on arbitrary CSS input.
 
-## 20. CSS-in-JS: tagged templates không tự là CSS sanitizer
+## 20. CSS-in-JS: Tagged Templates Are Not Automatic CSS Sanitizers
 
-Một số thư viện CSS-in-JS sử dụng tagged templates chứa **dynamic interpolations**. Nếu một interpolation nhận raw CSS grammar do user chọn, nó có thể trở thành declaration hoặc function không được dự kiến.
+Some CSS-in-JS libraries use tagged templates with **dynamic interpolations**. If an interpolation receives raw CSS grammar chosen by a user, it can turn into unexpected declarations or functions.
 
-### 20.1. Ánh xạ dữ liệu vào token đã biết
+### 20.1. Map Data to Known Tokens
 
 ~~~javascript
 const COLORS = Object.freeze({
@@ -960,11 +959,11 @@ function safeCssColor(input) {
 }
 ~~~
 
-Trong CSS-in-JS, chỉ interpolate `safeCssColor(token)` vào **một value slot được code xác định**, sau đó vẫn kiểm version/thư viện và compiler semantics. Nếu chỉ có ba themes, một class map thường đơn giản hơn.
+In CSS-in-JS, only interpolate `safeCssColor(token)` into a **code-defined value slot**, and still verify library version and compiler semantics. If there are only three themes, a class map is usually simpler.
 
-### 20.2. Không chuyển trực tiếp style object của user
+### 20.2. Never Forward User Style Objects Directly
 
-Một object:
+An object:
 
 ~~~json
 {
@@ -977,19 +976,19 @@ Một object:
 }
 ~~~
 
-có thể làm UI che phủ controls và tạo rủi ro UI redressing, dù không hề chứa JavaScript. **Property allowlist là một phần quyền thiết kế giao diện**, không chỉ kỹ thuật escaping.
+can overlay controls and create UI redressing risks without containing any JavaScript. **Property allowlists are part of UI design authorization**, not just an escaping technique.
 
-## 21. Attribute selectors và data attributes
+## 21. Attribute Selectors and Data Attributes
 
-Một selector có thể chọn phần tử bằng attribute:
+A selector can match an element by attribute:
 
 ~~~css
 [data-category="security"]
 ~~~
 
-Nếu giá trị attribute do user điều khiển, có hai hướng an toàn.
+If the attribute value is user-controlled, two safe approaches exist.
 
-### 21.1. Tránh selector nếu đã có element reference
+### 21.1. Avoid Selectors When You Already Have an Element Reference
 
 ~~~javascript
 const card = document.getElementById("current-card");
@@ -998,9 +997,9 @@ card.dataset.category = userCategory;
 card.classList.add("has-category");
 ~~~
 
-`dataset.category` ghi attribute value qua DOM API, **không tự phân tích value như CSS selector hoặc HTML source**. Nếu một script khác lại dùng `dataset.category` để tạo selector, phải bảo vệ ở lần sử dụng đó.
+`dataset.category` writes the attribute value via DOM APIs **without parsing it as a CSS selector or HTML source**. If another script later reads `dataset.category` to build a selector, protect it at that point of use.
 
-### 21.2. Nếu phải tạo selector: quote đúng CSS string context
+### 21.2. If You Must Build a Selector: Quote the CSS String Context Properly
 
 ~~~javascript
 function attributeEqualsSelector(name, value) {
@@ -1028,30 +1027,30 @@ const selector = attributeEqualsSelector(
 const nodes = document.querySelectorAll(selector);
 ~~~
 
-Giá trị ở **quoted attribute selector string** dùng CSS string serialization phù hợp. Tên attribute chọn từ allowlist; input còn cần validate type/size và phạm vi tập phần tử được tìm.
+The value inside the **quoted attribute selector string** uses proper CSS string serialization. The attribute name comes from an allowlist; inputs also need type/size validation and scoping over the matched elements.
 
-### 21.3. CSS.escape hay CSS string encoder?
+### 21.3. `CSS.escape` or CSS String Encoder?
 
 ~~~javascript
-// Identifier context: không có dấu nháy.
+// Identifier context: no quotes.
 const identifierSelector =
   "#" + CSS.escape(userProvidedId);
 
-// Quoted attribute string context: có dấu nháy.
+// Quoted attribute string context: has quotes.
 const attributeSelector =
   "[data-category=" +
   cssDoubleQuotedString(userCategory) +
   "]";
 ~~~
 
-Không tráo hai ngữ cảnh chỉ vì cả hai xuất hiện trong `querySelector`. Nếu chỉ cần đọc attribute từ element đã biết, không cần tạo selector mới.
+Never swap these two contexts merely because both appear inside `querySelector`. If you only need to read an attribute from a known element, do not build a new selector.
 
-## 22. CSS @import, @font-face và tài nguyên bên ngoài
+## 22. CSS `@import`, `@font-face`, and External Resources
 
-CSS không chỉ có `background-image`. Những constructs khác có thể khiến browser tải tài nguyên:
+CSS involves more than `background-image`. Other constructs can trigger browser resource loads:
 
 ~~~css
-/* Nhận diện cú pháp, không phải policy khuyến nghị. */
+/* Syntax recognition only, not a recommended policy. */
 @import url("/styles/extra.css");
 
 @font-face {
@@ -1060,56 +1059,56 @@ CSS không chỉ có `background-image`. Những constructs khác có thể khi�
 }
 ~~~
 
-Nếu attacker điều khiển full CSS source hoặc URL values, họ có thể thay đổi nơi browser gửi requests theo browser policy. Trong một số kịch bản, **CSS exfiltration** dựa trên selectors/conditions và network loads có thể làm lộ thông tin nếu trang chứa dữ liệu nhạy cảm trong DOM/attributes và resource policies quá rộng.
+If an attacker controls full CSS source or URL values, they can steer where the browser sends requests per browser policy. In some scenarios, **CSS exfiltration** using selectors/conditions and network loads can leak information if the page holds sensitive data in DOM/attributes and resource policies are overly permissive.
 
-### 22.1. Encoding không cấm network access
+### 22.1. Encoding Does Not Prohibit Network Access
 
-Một stylesheet chứa URL hợp lệ vẫn có thể tải tài nguyên ngoài ý muốn:
+A stylesheet with valid URLs can still load unintended resources:
 
-- URL values cần scheme/origin/asset allowlist.
-- Tên property và at-rules không nên do client tùy ý cấp.
-- Không đưa secrets vào HTML attributes hoặc DOM mà CSS có thể quan sát theo selector.
-- CSP và network policies phải theo nhu cầu sản phẩm.
-- Không xem CSS là nơi lưu raw sensitive data chỉ vì nó “không chạy JavaScript”.
+- URL values require a scheme/origin/asset allowlist.
+- Property names and at-rules must not be client-supplied arbitrarily.
+- Never place secrets inside HTML attributes or DOM nodes observable by CSS selectors.
+- CSP and network policies must match product requirements.
+- Never treat CSS as a safe place for raw sensitive data simply because it "doesn't run JavaScript."
 
-### 22.2. CSP là lớp bổ sung
+### 22.2. CSP as a Supporting Layer
 
-Có thể cân nhắc:
+Consider:
 
-- `style-src`, trong môi trường hỗ trợ `style-src-elem`/`style-src-attr` cho stylesheets và inline styles.
-- `img-src` cho image-like resource requests.
-- `font-src` cho font resources.
-- `connect-src` cho một số network requests của scripts; **không tự bao phủ mọi CSS resource fetch**.
-- `default-src` làm fallback khi CSP quy định.
+- `style-src`, and where supported `style-src-elem`/`style-src-attr` for stylesheets and inline styles.
+- `img-src` for image-like resource requests.
+- `font-src` for font resources.
+- `connect-src` for certain script network requests; **does not automatically cover every CSS resource fetch**.
+- `default-src` as fallback where defined by CSP.
 
-**CSP không phải CSS encoder hoặc sanitizer.** Một policy sai/quá rộng có thể cho resource loads không mong muốn; một CSP chặt cũng không bảo đảm user không thể thay style thành bố cục gây nhầm lẫn.
+**CSP is not a CSS encoder or sanitizer.** A misconfigured/broad policy still permits unwanted resource loads; a strict CSP still does not prevent a user from styling a misleading layout if arbitrary styles are allowed.
 
-## 23. CSS injection: thao túng giao diện và rò rỉ dữ liệu
+## 23. CSS Injection: UI Manipulation and Data Leakage
 
-Kẻ tấn công không cần chạy JavaScript để gây vấn đề. Khi được quyền tạo arbitrary CSS, họ có thể:
+Attackers do not need JavaScript execution to cause harm. When allowed to author arbitrary CSS, they can:
 
-- Che thông báo, nút logout hoặc cảnh báo.
-- Tạo overlay, di chuyển controls và mô phỏng giao diện đáng tin.
-- Làm một form trông như trường nhập khác.
-- Kích hoạt network loads tới domain ngoài.
-- Trong điều kiện cụ thể, dùng CSS selectors và resource loads để suy ra dữ liệu từ DOM attributes.
-- Tạo nhiều selectors/rules gây tiêu thụ tài nguyên trình duyệt.
+- Hide notices, logout buttons, or warnings.
+- Create overlays, reposition controls, and mimic trusted UI.
+- Make one form look like another input field.
+- Trigger network loads to external domains.
+- Under specific conditions, use CSS selectors and resource loads to infer data from DOM attributes.
+- Create heavy selectors/rules consuming browser resources.
 
-### 23.1. Không phải CSS injection nào cũng lấy được secrets
+### 23.1. Not Every CSS Injection Can Steal Secrets
 
-Khả năng CSS-based exfiltration phụ thuộc **dữ liệu nhạy cảm có mặt trong DOM ở dạng nào**, browser security model, CSP, cross-origin restrictions và CSS features được phép. Không phải CSS có thể tùy ý đọc mọi input value hoặc cookies. Nhưng nếu full CSS source do attacker kiểm soát được render trên trang có dữ liệu riêng tư, nên coi đó là boundary đáng kể.
+Whether CSS-based exfiltration works depends on **how sensitive data sits in the DOM**, the browser security model, CSP, cross-origin restrictions, and permitted CSS features. CSS cannot arbitrarily read every input value or cookie. Still, if attacker-controlled full CSS source renders on a page holding private data, treat it as a significant trust boundary.
 
-### 23.2. Hạn chế secrets trong DOM và attributes
+### 23.2. Keep Secrets Out of the DOM and Attributes
 
-Không đưa access tokens, private keys hoặc dữ liệu nhạy cảm không cần hiển thị vào HTML `data-*` attributes. Style selectors có thể tương tác với một số DOM properties/attributes theo cách nhà phát triển không dự kiến.
+Never put access tokens, private keys, or sensitive data not meant for display inside HTML `data-*` attributes. Style selectors can interact with DOM properties/attributes in ways developers do not anticipate.
 
-## 24. CSS sanitization: khi thực sự phải nhận CSS từ người dùng
+## 24. CSS Sanitization: When User-Authored CSS Must Be Accepted
 
-Một số tính năng hợp pháp cho khách hàng nhập CSS: landing page builder, email editor, website theming hoặc WYSIWYG. Khi đó input là **một ngôn ngữ mini**, không phải một value.
+Some legitimate features let customers enter CSS: landing page builders, email editors, website theming, or WYSIWYG editors. Here the input is a **mini language**, not a single value.
 
-**CSS encoder không biến toàn bộ stylesheet không tin cậy thành stylesheet an toàn** bằng một phép escape chung. Cần định nghĩa CSS subset hoặc cách ly vùng hiển thị.
+**A CSS encoder cannot turn an entire untrusted stylesheet into a safe stylesheet** with a single generic escape. You must define a CSS subset or isolate the rendering surface.
 
-### 24.1. Policy cho editor có quyền hạn chế
+### 24.1. Policy for a Restricted Editor
 
 ~~~text
 Properties:
@@ -1136,32 +1135,32 @@ Custom properties:
   none
 ~~~
 
-Editor không cần CSS full language vẫn đáp ứng nhu cầu theme cơ bản.
+An editor does not need the full CSS language to satisfy basic theming needs.
 
-### 24.2. Parser + AST + allowlist, không regex lọc source
+### 24.2. Parser + AST + Allowlist, Not Regex Source Filtering
 
-Hệ thống có thể parse CSS thành AST, chỉ giữ những selectors/declarations/value nodes thuộc policy, rồi serialize lại bằng **CSS serializer đáng tin**. Regex xóa chuỗi trông giống `url(...)` không xử lý đúng comments, escapes, nested functions và CSS tokenization.
+Systems can parse CSS into an AST, retain only selectors/declarations/value nodes allowed by policy, and re-serialize with a **trusted CSS serializer**. Regexes stripping strings resembling `url(...)` fail on comments, escapes, nested functions, and CSS tokenization.
 
-**CSS parser không mặc định là sanitizer.** Nó chỉ hiểu cấu trúc; security policy vẫn cần được định nghĩa và thực thi.
+**A CSS parser is not a sanitizer by default.** It only understands structure; the security policy must still be defined and enforced.
 
-### 24.3. CSS trong HTML sanitizer
+### 24.3. CSS Inside an HTML Sanitizer
 
-Nếu sản phẩm nhận rich HTML kèm `style`, sanitizer cần hỗ trợ **HTML elements/attributes policy và CSS property/value policy**. HTML escaping sau input không có nghĩa inline CSS đã được hạn chế đúng.
+If a product accepts rich HTML with `style`, the sanitizer must support **both an HTML elements/attributes policy and a CSS property/value policy**. HTML escaping after input does not mean inline CSS has been properly restricted.
 
-### 24.4. Sandbox không thay policy
+### 24.4. Sandboxes Do Not Replace Policy
 
-Preview iframe có `sandbox`, CSP và origin separation có thể giảm hậu quả của untrusted markup/styles. Nhưng CSS vẫn có thể thay UI vùng preview hoặc tải tài nguyên nếu policy cho phép. Khi publish, áp chính sách không lỏng hơn preview.
+A preview iframe with `sandbox`, CSP, and origin separation can reduce the impact of untrusted markup/styles. Yet CSS can still alter the preview area's UI or load resources if policy allows. At publish time, enforce a policy no looser than preview.
 
-## 25. CSS là output sink: server-side rendering và template engines
+## 25. CSS as an Output Sink: Server-Side Rendering and Template Engines
 
 ~~~python
-# ANTI-PATTERN: raw input được nối thành inline style.
+# ANTI-PATTERN: raw input concatenated into inline style.
 html = '<p style="color:' + user_color + '">Xin chào</p>'
 ~~~
 
-Input có thể trở thành nhiều CSS declarations hoặc gây vấn đề ở HTML attribute boundary.
+Input can introduce multiple CSS declarations or cause issues at the HTML attribute boundary.
 
-### 25.1. Template chỉ chọn known class
+### 25.1. Templates Should Only Select Known Classes
 
 ~~~python
 THEME_CLASS = {
@@ -1182,13 +1181,13 @@ Template render:
 <p class="{{ theme_class }}">Xin chào</p>
 ~~~
 
-`theme_class` đến từ `render_theme_token`, template engine có **autoescape phù hợp HTML attribute context**. Cú pháp template minh họa, không tự coi `{{...}}` an toàn trong mọi engine/config.
+`theme_class` comes from `render_theme_token`, and the template engine has **autoescaping suitable for HTML attribute context**. Template syntax is illustrative; never assume `{{...}}` is safe across all engines/configs.
 
-### 25.2. Python không có encoder CSS “chung” trong stdlib
+### 25.2. Python Has No Generic CSS Encoder in the Stdlib
 
-`html.escape` phục vụ HTML text/attribute context, không phải CSS string hoặc identifier. `urllib.parse.quote` phục vụ URL percent encoding, không phải CSS escaping. Ưu tiên **fixed CSS templates với typed values** hoặc thư viện CSS serialization được xác minh.
+`html.escape` serves HTML text/attribute contexts, not CSS strings or identifiers. `urllib.parse.quote` serves URL percent encoding, not CSS escaping. Prefer **fixed CSS templates with typed values** or a verified CSS serialization library.
 
-### 25.3. Khi cần build CSS riêng biệt
+### 25.3. When Building Standalone CSS
 
 ~~~python
 THEME_HEX = {
@@ -1208,11 +1207,11 @@ def build_theme_css(theme: str) -> str:
     )
 ~~~
 
-Code tạo **structure cố định**, chỉ giá trị từ palette được chèn. Đoạn code không nhận raw CSS declarations hoặc selector từ request.
+The code creates a **fixed structure**, inserting only values from the palette. It never accepts raw CSS declarations or selectors from requests.
 
-## 26. Java/OWASP Encoder: chọn đúng encoder đúng context
+## 26. Java/OWASP Encoder: Choosing the Right Context Encoder
 
-Trong Java server-side, có thể dùng output encoding library chuyên dụng như **OWASP Java Encoder**. Khi triển khai, cần kiểm tên API và semantics ở **phiên bản được pin**.
+In server-side Java, a dedicated output encoding library such as **OWASP Java Encoder** can be used. When implementing, verify API names and semantics in your **pinned version**.
 
 ~~~java
 import org.owasp.encoder.Encode;
@@ -1232,76 +1231,75 @@ public final class CssContentExample {
 }
 ~~~
 
-### 26.1. Không nhầm forCssString và forHtmlAttribute
+### 26.1. Do Not Confuse `forCssString` and `forHtmlAttribute`
 
-`Encode.forCssString` dành cho vị trí CSS string theo contract thư viện. Nó không thay `Encode.forHtmlAttribute` nếu CSS rule nhúng trong HTML attribute. Nó cũng không xác minh property name, URL destination hoặc authorization.
+`Encode.forCssString` is for CSS string slots per the library's contract. It does not replace `Encode.forHtmlAttribute` if a CSS rule is embedded inside an HTML attribute. Nor does it validate property names, URL destinations, or authorization.
 
-### 26.2. CSS string đã encode không mặc nhiên an toàn trong HTML raw text
+### 26.2. An Encoded CSS String Is Not Automatically Safe in HTML Raw Text
 
-Không tự nhúng dynamic CSS trong `<style>... </style>` mà bỏ qua HTML raw-text closing. Cân nhắc external `text/css` response hoặc DOM/CSSOM APIs, hoặc renderer được thiết kế cho đúng chuỗi parsers.
+Never embed dynamic CSS inside `<style>... </style>` while ignoring HTML raw-text closing. Consider external `text/css` responses, DOM/CSSOM APIs, or a renderer built for the full parser chain.
 
-## 27. CSS trong SVG, email và tài liệu render
+## 27. CSS in SVG, Email, and Rendered Documents
 
-CSS xuất hiện trong nhiều môi trường ngoài trang HTML bình thường:
+CSS appears in environments beyond standard HTML pages:
 
-- SVG `style` attribute và `<style>`.
-- HTML email clients với sanitizer/renderer riêng.
-- PDF/HTML-to-PDF engines có thể tải assets.
-- Browser extensions và embedded webviews.
-- Server-side screenshots/renderers có network và file access.
+- SVG `style` attributes and `<style>`.
+- HTML email clients with their own sanitizers/renderers.
+- PDF/HTML-to-PDF engines capable of fetching assets.
+- Browser extensions and embedded WebViews.
+- Server-side screenshots/renderers with network and file access.
 
-### 27.1. SVG: không chỉ có CSS
+### 27.1. SVG: More Than Just CSS
 
-SVG chứa XML elements/attributes, CSS, URL references và có thể active content tùy cách hiển thị. **CSS encoding không làm SVG an toàn**; cần XML/SVG sanitization, resource loading policy và lựa chọn cách render.
+SVG contains XML elements/attributes, CSS, URL references, and potentially active content depending on how it is displayed. **CSS encoding does not make SVG safe**; XML/SVG sanitization, a resource-loading policy, and careful rendering choices are required.
 
-### 27.2. HTML-to-PDF: server-side resource loading
+### 27.2. HTML-to-PDF: Server-Side Resource Loading
 
-Một HTML-to-PDF renderer có thể tải CSS URLs hoặc fonts **ở phía server**, khác browser user. Điều này có thể tạo SSRF hoặc file access risk nếu raw HTML/CSS source không tin cậy. Cần sandbox, URL/resource allowlists, network egress, time/memory limits và output validation.
+An HTML-to-PDF renderer may load CSS URLs or fonts **on the server side**, unlike a user's browser. This creates SSRF or file-access risks when raw HTML/CSS source is untrusted. Enforce sandboxing, URL/resource allowlists, network egress limits, time/memory caps, and output validation.
 
-### 27.3. Email clients khác nhau
+### 27.3. Email Clients Vary
 
-Không mặc định sanitizer giống nhau giữa email clients. Khi tạo HTML email có user-selected themes, dùng templates/values cố định và test clients mục tiêu, không mở arbitrary CSS source.
+Never assume sanitizers behave identically across email clients. When generating HTML emails with user-selected themes, use fixed templates/values and test target clients rather than opening up arbitrary CSS source.
 
-## 28. Encoding order: nhiều ngữ cảnh, nhiều bước
+## 28. Encoding Order: Multiple Contexts, Multiple Steps
 
-**Parser nào sẽ nhìn dữ liệu trước?**
+**Which parser sees the data first?**
 
-| Sink cuối | Chuỗi biện pháp |
+| Final Sink | Defense Chain |
 | --- | --- |
-| `document.getElementById(id)` | Validate ID; không cần CSS escape |
+| `document.getElementById(id)` | Validate ID; no CSS escape needed |
 | `querySelector("#" + id)` | Validate + `CSS.escape(id)` |
 | `.style.color` | Validate color grammar/palette; assign property |
-| `.style.backgroundImage` | Authorize/validate URL + CSS string serialize bên trong `url()` |
+| `.style.backgroundImage` | Authorize/validate URL + CSS string serialize inside `url()` |
 | CSS `content: "..."` | CSS string serializer + trusted rule structure |
-| HTML `style="color:..."` | Validate color, fixed declaration, HTML attribute escape khi serialize |
-| Server HTML `<style>` | Tránh dynamic CSS trong raw-text; nếu bắt buộc, thiết kế riêng HTML+CSS grammar |
-| CSS stored trong DB rồi render | Validate/encode tại sink, không tin “đã escape lúc lưu” |
-| CSS value trong JavaScript source | Tránh sinh source; nếu không, có JS+HTML+CSS parsing boundaries |
-| User-authored stylesheet | CSS parser+sanitizer/allowlist + sandbox, không chỉ encoder |
+| HTML `style="color:..."` | Validate color, fixed declaration, HTML attribute escape on serialization |
+| Server HTML `<style>` | Avoid dynamic CSS in raw text; if mandatory, design for HTML+CSS grammar |
+| CSS stored in DB then rendered | Validate/encode at the sink, do not trust "escaped when saved" |
+| CSS value in JavaScript source | Avoid generating source; otherwise handle JS+HTML+CSS boundaries |
+| User-authored stylesheet | CSS parser+sanitizer/allowlist + sandbox, not just an encoder |
 
-### 28.1. “Encode rồi decode” làm mất boundary
+### 28.1. "Encode Then Decode" Destroys the Boundary
 
 ~~~text
 User input
   -> CSS escape
-  -> CSS unescape để "hiển thị đúng"
-  -> ghép raw vào style attribute
+  -> CSS unescape to "display properly"
+  -> concatenate raw into style attribute
 ~~~
 
-Nếu decoder trả dữ liệu về trạng thái có thể đóng token, escaping trước đó mất hiệu lực. Encode **gần sink**, không tự decode ngay trước khi parse.
+If a decoder restores data to a state capable of closing a token, prior escaping loses effect. Encode **close to the sink**, and never decode right before parsing.
 
-### 28.2. Double encoding có thể làm sai dữ liệu
+### 28.2. Double Encoding Can Corrupt Data
 
-Một input `a:b` được encode thành CSS identifier phù hợp, rồi encode lần nữa có thể khiến selector tìm **tên khác**. Backslashes làm lỗi thêm phức tạp. Phải phân biệt data đã encode **cho context nào**, tránh truyền một “safe string” chung qua nhiều hàm.
+An input `a:b` encoded into a valid CSS identifier and then encoded a second time can cause a selector to look up a **different name**. Backslashes compound the error. Track **which context** data was encoded for, avoiding passing a generic "safe string" through multiple helpers.
 
-### 28.3. Encode khác normalize/canonicalize
+### 28.3. Encoding Differs from Normalization/Canonicalization
 
-Unicode normalization có thể nằm trong chính sách định danh nghiệp vụ. CSS escaping là **serialization ở output**, không nên biến đổi identity semantic ngoài ý muốn. Nếu normalize, làm theo chính sách được công bố và kiểm quyền trên giá trị canonical tương ứng.
+Unicode normalization may belong to business identifier policy. CSS escaping is **output serialization**, and should not unintentionally alter semantic identity. When normalizing, follow a published policy and check authorization on the canonical value.
 
+## 29. Prioritize Input Validation + Typed DOM APIs + Output Encoding
 
-## 29. Ưu tiên input validation + typed DOM APIs + output encoding
-
-Một pipeline có thể được biểu diễn:
+A pipeline can be structured as:
 
 ~~~mermaid
 flowchart TD
@@ -1317,46 +1315,46 @@ flowchart TD
     G --> J
     H --> J
     I --> J
-    K["HTML/JS context bên ngoài"] -. "Phải bảo vệ riêng" .-> J
+    K["Outer HTML/JS context"] -. "Must protect separately" .-> J
 ~~~
 
-**Defense in depth** không phải “càng escape nhiều loại càng tốt”, mà là tách **input semantics, quyền, grammar và output sink**.
+**Defense in depth** does not mean "stack as many encodings as possible," but rather separating **input semantics, authorization, grammar, and output sinks**.
 
-## 30. Kiểm thử: những loại input cần thử
+## 30. Testing: Input Classes to Exercise
 
-| Input class | Giá trị ví dụ | Mục tiêu |
+| Input Class | Example Value | Objective |
 | --- | --- | --- |
-| CSS selector punctuation | `a:b.c` | `CSS.escape` giữ ID literal |
+| CSS selector punctuation | `a:b.c` | `CSS.escape` preserves literal ID |
 | Leading digit | `2026-report` | Identifier serialization |
 | Leading hyphen/digit | `-1report` | CSS identifier grammar |
-| Whitespace | `a b` | Không biến thành descendant selector |
-| Comma | `a,b` | Không biến thành selector list |
+| Whitespace | `a b` | Does not become a descendant selector |
+| Comma | `a,b` | Does not become a selector list |
 | Quotes | `a"b` | CSS string quoting |
-| Backslash | `a\\b` | Tránh escape confusion |
-| Newline / CR | Dòng xuống hàng | CSS string hex escaping |
-| Comment delimiters | `/* test */` | Không biến text thành CSS comment |
-| Declaration delimiters | `; color: red` | Không thêm declaration mới |
-| Rule braces | `} {` | Không thêm CSS rule |
-| URL syntax | `url(...)` | Không biến string data thành resource load |
-| CSS function tokens | `var(--x)`, `calc(...)` | Reject nếu property policy không cho |
-| URL scheme | `javascript:...`, `data:...` | Reject khi scheme policy không cho |
-| Relative URL | `/assets/x.svg` | Resolve theo trusted origin |
-| Long input | Chuỗi vượt giới hạn | Reject trước parser/DOM mutation |
-| NUL | U+0000 | Thay/reject theo policy |
-| Unicode | Có dấu, emoji | Giữ semantics và render đúng |
-| Invalid UTF surrogate | Unpaired surrogate | Reject/normalize theo encoding contract |
-| HTML closing delimiter | `</style>` | Bảo vệ HTML raw-text boundary |
-| HTML attribute quote | `" onload="...` | Không ghép raw HTML |
-| Nested encoding | Backslashes/hex-like text | Không double decode/encode sai |
-| CSS custom property | `--x: url(...)` | Không mở arbitrary property/value |
-| CSS at-rule | `@import` | Không cho full rule source |
-| Browser differences | Nhiều engine/version | Test parsing, compatibility và CSP |
+| Backslash | `a\\b` | Avoid escape confusion |
+| Newline / CR | Line breaks | CSS string hex escaping |
+| Comment delimiters | `/* test */` | Does not turn text into CSS comments |
+| Declaration delimiters | `; color: red` | Adds no new declaration |
+| Rule braces | `} {` | Adds no new CSS rule |
+| URL syntax | `url(...)` | String data never triggers resource load |
+| CSS function tokens | `var(--x)`, `calc(...)` | Reject if disallowed by property policy |
+| URL scheme | `javascript:...`, `data:...` | Reject when disallowed by scheme policy |
+| Relative URL | `/assets/x.svg` | Resolve against trusted origin |
+| Long input | String exceeding limit | Reject before parser/DOM mutation |
+| NUL | U+0000 | Replace/reject per policy |
+| Unicode | Diacritics, emoji | Preserves semantics and renders accurately |
+| Invalid UTF surrogate | Unpaired surrogate | Reject/normalize per encoding contract |
+| HTML closing delimiter | `</style>` | Protects HTML raw-text boundary |
+| HTML attribute quote | `" onload="...` | Avoid raw HTML concatenation |
+| Nested encoding | Backslashes/hex-like text | No erroneous double decode/encode |
+| CSS custom property | `--x: url(...)` | Does not open arbitrary properties/values |
+| CSS at-rule | `@import` | Never accepts full rule source |
+| Browser differences | Multiple engines/versions | Test parsing, compatibility, and CSP |
 
-Ví dụ phục vụ **kiểm thử parser boundary trong môi trường kiểm soát**, không cần gây external resource requests đến hạ tầng thật.
+Examples are for **testing parser boundaries in a controlled environment**, without needing to trigger external resource requests against real infrastructure.
 
-## 31. Unit test: CSS string serializer
+## 31. Unit Test: CSS String Serializer
 
-Ví dụ Node.js với `node:test`, giả định `cssDoubleQuotedString` được export từ module:
+Node.js example with `node:test`, assuming `cssDoubleQuotedString` is exported from the module:
 
 ~~~javascript
 import test from "node:test";
@@ -1394,15 +1392,15 @@ test("CSS quoted string does not emit raw declaration tail", () => {
 });
 ~~~
 
-Các assertions chỉ kiểm một số byte-level invariants, **không đủ chứng minh CSS parser hiểu đúng mọi Unicode input**. Cần browser integration tests cho nơi sử dụng thật. Test code chỉ minh họa, chưa chạy trong nhiệm vụ soạn bài.
+These assertions check only a few byte-level invariants and **are not enough to prove the CSS parser handles every Unicode input**. Browser integration tests are required where the output is actually used. Test code is illustrative and was not executed during lesson authoring.
 
-### 31.1. Test helper với spec vectors
+### 31.1. Testing Helpers with Spec Vectors
 
-Nếu bắt buộc tự triển khai CSS serializer, cần test edge cases từ CSS tokenizer/serializer rules: hex-digit follow-up, control characters, NUL, quotes, backslashes, Unicode, lone surrogates và browser parsing. Dùng thư viện được kiểm chứng thường tốt hơn tự viết.
+If you must implement a CSS serializer yourself, test edge cases from CSS tokenizer/serializer rules: hex-digit follow-ups, control characters, NUL, quotes, backslashes, Unicode, lone surrogates, and browser parsing. Using a verified library is usually better than writing your own.
 
-## 32. Browser integration test: selector và string injection boundary
+## 32. Browser Integration Test: Selector and String Injection Boundaries
 
-Ví dụ Playwright Test; giả định các helpers được khai báo/import trong bài test:
+Playwright Test example; assumes helpers are declared/imported in the test:
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
@@ -1463,27 +1461,27 @@ test("encoded CSS content cannot add a declaration", async ({ page }) => {
 });
 ~~~
 
-Test mô tả nguyên tắc: dữ liệu nằm **bên trong CSS string**, không trở thành declaration làm đổi color. Nếu dùng payloads CSS độc hại để benchmark, chỉ chạy trong **page test cô lập**, không gắn vào ứng dụng/live session.
+The test illustrates the principle: data stays **inside the CSS string**, never becoming a declaration that alters `color`. When benchmarking malicious CSS payloads, run only inside an **isolated test page**, never attached to live app sessions.
 
-### 32.1. Kiểm tra network resources
+### 32.1. Checking Network Resources
 
-Nếu ứng dụng cho phép background URLs, test cần kiểm network policy, chặn request qua test routing và assert không gửi tới external origins trái phép. Không cần dùng domain ngoài thật để chứng minh rò rỉ.
+If the application permits background URLs, tests should check network policy, intercept requests via test routing, and assert none are sent to unauthorized external origins. You do not need a real external domain to prove leakage.
 
-### 32.2. Kiểm tra DOM, computed style và stylesheet
+### 32.2. Checking DOM, Computed Styles, and Stylesheets
 
-HTML snapshot không đủ: CSS parsing có thể tạo behavior ngoài expectation. Cần kiểm:
+HTML snapshots are not enough: CSS parsing can produce unexpected behavior. Check:
 
-- `querySelector` chọn đúng element, không ném syntax error.
-- CSS rule giữ declaration được mong đợi.
-- Không xuất hiện rule mới ngoài trusted template.
-- Không có external requests không được phép.
-- CSS variables tuân thủ contract.
-- CSP violations được quan sát theo policy.
-- Unicode và special characters hiển thị đúng.
+- `querySelector` picks the right element without throwing syntax errors.
+- CSS rules preserve expected declarations.
+- No new rules appear outside trusted templates.
+- No unauthorized external requests occur.
+- CSS variables obey their contract.
+- CSP violations are observed per policy.
+- Unicode and special characters display accurately.
 
-## 33. Case study: theme editor nhiều tenant
+## 33. Case Study: Multi-Tenant Theme Editor
 
-Một nền tảng học tập cho mỗi tenant chọn giao diện trang báo cáo. Quản trị viên có thể chọn màu, logo và trạng thái thẻ. Thiết kế ban đầu nhận:
+A learning platform lets each tenant customize the appearance of its report page. Admins can pick colors, logos, and card states. The initial design accepted:
 
 ~~~json
 {
@@ -1493,22 +1491,22 @@ Một nền tảng học tập cho mỗi tenant chọn giao diện trang báo c�
 }
 ~~~
 
-Backend lưu nguyên chuỗi và frontend ghép vào `<style>`.
+The backend stored the raw strings and the frontend concatenated them into `<style>`.
 
-### 33.1. Lỗi trong thiết kế ban đầu
+### 33.1. Flaws in the Initial Design
 
-1. `selector` do tenant chọn có thể trỏ tới controls ngoài theme panel.
-2. `css` là entire declaration list, có thể che UI hoặc gọi tài nguyên ngoài.
-3. `backgroundUrl` có thể tải assets ngoài allowlist.
-4. Không có tenant ownership checks với logo/background asset.
-5. Style được nhúng trực tiếp vào HTML `<style>`, có nested parser risk.
-6. Preview hoặc HTML-to-PDF renderer có resource loading policy khác browser.
-7. Stored theme có thể được render sau này cho users khác (**second-order injection**).
-8. Raw CSS có thể xuất hiện trong logs hoặc error payload ngoài ý định.
+1. A tenant-chosen `selector` can target controls outside the theme panel.
+2. `css` is an entire declaration list, capable of obscuring UI or loading external resources.
+3. `backgroundUrl` can load assets outside the allowlist.
+4. No tenant ownership checks exist on logo/background assets.
+5. Styles are embedded directly inside HTML `<style>`, risking nested parser issues.
+6. Preview or HTML-to-PDF renderers have different resource-loading policies than browsers.
+7. Stored themes can later render for other users (**second-order injection**).
+8. Raw CSS can unintentionally appear in logs or error payloads.
 
-### 33.2. API thiết kế lại
+### 33.2. Redesigned API
 
-Client chỉ gửi typed business data:
+The client sends only typed business data:
 
 ~~~json
 {
@@ -1521,18 +1519,18 @@ Client chỉ gửi typed business data:
 
 Backend:
 
-1. Authenticate actor và check permission `MANAGE_TENANT_THEME`.
-2. Scope tenant ID theo authenticated context, không tin `tenant_id` từ body.
-3. Check enum `theme` và valid hex color.
-4. Check spacing là integer trong range.
-5. Resolve `logo_asset_id` trong authorized tenant assets.
-6. Lưu **typed config**, không lưu raw stylesheet source.
-7. Return approved asset URL hoặc asset ID.
-8. Frontend áp classes/`style.setProperty` trên properties cố định.
-9. CSP giới hạn style/image/font origins theo deployment.
-10. Render HTML, email và PDF qua adapters riêng, mỗi adapter giữ output context policy.
+1. Authenticate actor and verify `MANAGE_TENANT_THEME` permission.
+2. Scope tenant ID from the authenticated context, never trusting `tenant_id` in the body.
+3. Validate `theme` enum and hex color format.
+4. Validate spacing is an integer within bounds.
+5. Resolve `logo_asset_id` within authorized tenant assets.
+6. Persist **typed config**, never raw stylesheet source.
+7. Return approved asset URL or asset ID.
+8. Frontend applies classes/`style.setProperty` on fixed properties.
+9. CSP restricts style/image/font origins per deployment.
+10. Render HTML, email, and PDF through separate adapters, each maintaining its output context policy.
 
-### 33.3. Luồng bảo vệ
+### 33.3. Protection Flow
 
 ~~~mermaid
 flowchart TD
@@ -1542,185 +1540,185 @@ flowchart TD
     D --> E["Persist typed theme config"]
     E --> F["Frontend class/style binding"]
     F --> G["Trusted CSS properties & CSSOM"]
-    E --> H["PDF/email renderer với policy riêng"]
-    I["Raw CSS, selector, external URL"] -. "Không nhận" .-> C
+    E --> H["PDF/email renderer with separate policy"]
+    I["Raw CSS, selector, external URL"] -. "Rejected" .-> C
     J["CSP, resource restrictions, audit"] -.-> G
     J -.-> H
 ~~~
 
-### 33.4. Tiêu chí chấp nhận
+### 33.4. Acceptance Criteria
 
-- Tenant A không sửa hoặc trỏ tới logo tenant B.
-- Actor không có quyền không cập nhật theme.
-- Invalid theme token, raw CSS hoặc selector field bị reject.
-- `accent_color` chỉ chấp nhận đúng grammar công bố.
-- Input có `;`, `}`, `url()` không trở thành declaration mới.
-- CSS selector của ứng dụng không bị client mở rộng phạm vi.
-- URL/resource loads chỉ từ origins được phép.
-- Không có active content được nhúng vào HTML/`<style>` do raw strings.
-- PDF/email renderers không fetch arbitrary network/OS file URLs.
-- Legacy themes lưu trước đó được revalidate khi render/migration.
-- Logging/metrics không chứa raw secrets và không bị log injection.
-- Có regression tests khi cập nhật browser/CSS library/sanitizer.
+- Tenant A cannot modify or reference Tenant B's logo.
+- Unauthorized actors cannot update themes.
+- Invalid theme tokens, raw CSS, or selector fields are rejected.
+- `accent_color` accepts only the published grammar.
+- Inputs with `;`, `}`, or `url()` never become new declarations.
+- Clients cannot expand the scope of application CSS selectors.
+- URL/resource loads occur only from permitted origins.
+- No active content is embedded in HTML/`<style>` via raw strings.
+- PDF/email renderers do not fetch arbitrary network/OS file URLs.
+- Previously stored legacy themes are revalidated at render/migration.
+- Logging/metrics contain no raw secrets and resist log injection.
+- Regression tests run whenever browser/CSS libraries/sanitizers are upgraded.
 
-## 34. Những ngộ nhận thường gặp
+## 34. Common Misconceptions
 
-**“CSS.escape làm mọi CSS data an toàn.”** Không. Nó dành cho **CSS identifier**, không phải mọi property value/string/URL/rule.
+**"CSS.escape makes all CSS data safe."** No. It is for **CSS identifiers**, not arbitrary property values, strings, URLs, or rules.
 
-**“Escape HTML đủ cho style attribute.”** Không. CSS declaration/value parsing có boundary riêng.
+**"HTML escaping is enough for the `style` attribute."** No. CSS declaration/value parsing has its own boundary.
 
-**“CSS string encoder đủ cho user chọn property.”** Không. Tên property và property grammar cần allowlist/validation.
+**"A CSS string encoder allows users to choose property names."** No. Property names and property grammars require allowlists/validation.
 
-**“CSS string trong style element an toàn vì đã escape dấu nháy.”** Không. HTML raw-text parser vẫn có delimiter riêng.
+**"A CSS string in a `style` element is safe because quotes were escaped."** No. The HTML raw-text parser still has its own delimiter.
 
-**“CSS injection luôn thực thi JavaScript.”** Không. Rủi ro thường là layout/resource loads và side channels; HTML embedding có thể tạo XSS khác.
+**"CSS injection always executes JavaScript."** No. Typical risks are layout tampering, resource loads, and side channels; HTML embedding can introduce separate XSS.
 
-**“CSS không có JavaScript nên không có impact.”** Sai. Styles có thể làm UI sai lệch và tạo network requests.
+**"CSS has no JavaScript so it has no impact."** False. Styles can spoof UI and trigger network requests.
 
-**“setProperty tự sanitize toàn bộ input.”** Nó là structured API, không kiểm business permission hoặc URL origin.
+**"`setProperty` automatically sanitizes all input."** It is a structured API; it does not check business permissions or URL origins.
 
-**“style.cssText giống style.color.”** Không. `cssText` parse declaration list, quyền rộng hơn.
+**"`style.cssText` is like `style.color`."** No. `cssText` parses a declaration list, granting much broader control.
 
-**“URL đã CSS escape thì origin an toàn.”** Không. CSS quoting và URL allowlist độc lập.
+**"Once a URL is CSS-escaped, its origin is safe."** No. CSS quoting and URL allowlisting are independent.
 
-**“Chỉ cần URL startsWith trusted host.”** Raw prefix dễ sai; parse URL và so sánh origin/scheme.
+**"Just check if the URL `startsWith` a trusted host."** Raw prefixes are easily tricked; parse the URL and compare origin/scheme.
 
-**“encodeURIComponent cho cả URL là tốt nhất.”** Không. Nó dành cho component; làm sai separators/scheme.
+**"`encodeURIComponent` for the entire URL is best."** No. It is for components; applying it broadly breaks separators/schemes.
 
-**“CSS variable luôn là text vô hại.”** Không. `var()` substitute tokens vào value cuối.
+**"CSS variables are always harmless text."** No. `var()` substitutes tokens into the final value.
 
-**“Class token từ user không cần kiểm.”** Nó có thể tác động UI state hoặc component logic.
+**"User class tokens need no checks."** They can affect UI state or component logic.
 
-**“CSS parser tự nhiên là sanitizer.”** Không. Parser hiểu AST, sanitizer cần security policy.
+**"A CSS parser is naturally a sanitizer."** No. Parsers understand ASTs; sanitizers require security policies.
 
-**“Regex xóa url(...) sẽ lọc CSS an toàn.”** Không. CSS grammar có escapes, comments và nested constructs.
+**"A regex stripping `url(...)` filters CSS safely."** No. CSS grammar includes escapes, comments, and nested constructs.
 
-**“CSP thay output encoding.”** Không. CSP là defense-in-depth.
+**"CSP replaces output encoding."** No. CSP is defense in depth.
 
-**“CSS.escape có ở mọi Node.js runtime.”** Không nên mặc định; cần kiểm runtime/polyfill.
+**"`CSS.escape` exists in every Node.js runtime."** Never assume so; check your runtime or polyfill.
 
-**“Framework bảo vệ mọi CSS interpolation.”** Không. Framework không cho phép arbitrary URL/property theo business scope.
+**"Frameworks protect every CSS interpolation."** No. Frameworks cannot enforce business scope on arbitrary URLs or properties.
 
-**“Sanitize lúc lưu DB là đủ.”** Không. Stored data có thể đi đến nhiều output sinks khác nhau.
+**"Sanitizing when saving to the DB is enough."** No. Stored data can flow to many different output sinks.
 
-**“Double encode luôn tăng an toàn.”** Không. Có thể làm sai identifier và parsing.
+**"Double encoding always increases safety."** No. It can corrupt identifiers and break parsing.
 
-**“CSS injection chỉ ảnh hưởng một tenant.”** Không nếu shared styles/cache hoặc admin UI dùng cùng stylesheet.
+**"CSS injection only affects one tenant."** Not if shared styles/caches or admin UIs render the same stylesheet.
 
-**“Color regex bảo vệ mọi CSS properties.”** Nó chỉ phù hợp color contract.
+**"A color regex protects all CSS properties."** It only suits the color contract.
 
-**“Sandbox iframe khiến không cần giới hạn URL.”** Không. Sandbox, CSP và resource policy khác nhau.
+**"A sandboxed iframe eliminates the need to restrict URLs."** No. Sandboxing, CSP, and resource policies address different layers.
 
-## 35. Checklist code review — CSS encoder
+## 35. Code Review Checklist — CSS Encoder
 
-1. Output sink là identifier, string, URL, property, declaration hay stylesheet?
-2. Dữ liệu đến từ request, DB, webhook, upload, AI hay trusted config?
-3. Có thể tránh CSS output bằng `textContent`, `classList` hoặc DOM style APIs không?
-4. Selector dynamic ID/class có gọi `CSS.escape` đúng phần identifier?
-5. Khi tìm ID, có thể dùng `getElementById` thay dựng selector?
-6. ID/class tokens có type, length và non-empty constraints?
-7. Có nhận full selector/rule từ user khi chỉ cần identifier không?
-8. Quoted CSS string có encoder xử lý quotes, backslash, controls, hex terminators?
-9. Có test hex escape khi char kế tiếp là hex digit?
-10. NUL, Unicode và malformed surrogate có policy rõ?
-11. Dynamic CSS property names có allowlist?
-12. CSS values có grammar/schema theo property?
-13. Color được validate bằng palette/hex cụ thể?
-14. Length/spacing có nhận number rồi code gắn unit?
-15. CSS `url()` có URL scheme/origin/asset policy?
-16. URL query components được encode theo URL parser/`URLSearchParams`?
-17. Có khả năng tải image/font/import hoặc fetch server-side ngoài quyền?
-18. CSS custom properties được validate theo sink cuối dùng `var()`?
-19. Có tránh raw `cssText`, dynamic `replaceSync` hoặc full rule source?
-20. Nếu `insertRule`, selector và declarations đã giới hạn/encode?
-21. HTML `style` attribute có CSS policy và HTML attribute encoding riêng?
-22. `<style>` HTML raw-text boundary được đánh giá?
-23. JavaScript/HTML chứa CSS có tránh nested interpolation?
-24. SSR/template engine có autoescape HTML và typed CSS config?
-25. React/Vue/CSS-in-JS chỉ dùng trusted property/value mapping?
-26. SVG/email/PDF renderer có output/resource policy riêng?
-27. CSS sanitizer có AST/selector/property/value allowlists?
-28. CSP `style-src`, `img-src`, `font-src` phù hợp và không bị coi là sanitizer?
-29. Sensitive data có ở DOM attributes mà CSS selectors quan sát được không?
-30. Multi-tenant asset IDs và theme permissions được kiểm?
-31. Stored config được revalidate khi render/migrate?
-32. Có browser tests CSS parsing, computed styles, unauthorized requests?
-33. Có tests HTML, CSS và URL contexts khác nhau?
-34. Có tests client permissions, CSP và third-party renderers?
-35. Có bounds cho request/style size, rule count và selector complexity?
-36. Logging/audit có trusted actor/tenant, field encoding/retention?
-37. Có regression tests sau khi browser, runtime hoặc CSS library upgrade?
-38. Unsupported values có bị reject thay vì cố parse tùy ý?
+1. Is the output sink an identifier, string, URL, property, declaration, or stylesheet?
+2. Does data come from a request, DB, webhook, upload, AI, or trusted config?
+3. Can CSS output be avoided entirely via `textContent`, `classList`, or DOM style APIs?
+4. Do dynamic ID/class selectors call `CSS.escape` strictly on the identifier part?
+5. When looking up by ID, can `getElementById` replace building a selector?
+6. Do ID/class tokens enforce type, length, and non-empty constraints?
+7. Are full selectors/rules accepted from users when only an identifier is needed?
+8. Does the quoted CSS string encoder handle quotes, backslashes, controls, and hex terminators?
+9. Are hex escapes tested when the next character is a hex digit?
+10. Are NUL, Unicode, and malformed surrogates governed by a clear policy?
+11. Are dynamic CSS property names restricted by an allowlist?
+12. Do CSS values enforce property-specific grammar/schema?
+13. Are colors validated via explicit palette or hex rules?
+14. Do lengths/spacings accept numbers and let code append the unit?
+15. Do CSS `url()` values enforce URL scheme/origin/asset policies?
+16. Are URL query components encoded with a URL parser/`URLSearchParams`?
+17. Can unauthorized image/font/import loads or server-side fetches occur?
+18. Are CSS custom properties validated against the final sink consuming `var()`?
+19. Are raw `cssText`, dynamic `replaceSync`, and full rule sources avoided?
+20. If `insertRule` is used, are selectors and declarations restricted/encoded?
+21. Does an HTML `style` attribute enforce both CSS policy and separate HTML attribute encoding?
+22. Is the `<style>` HTML raw-text boundary evaluated?
+23. Do JavaScript/HTML strings containing CSS avoid nested interpolation?
+24. Do SSR/template engines use HTML autoescaping and typed CSS configs?
+25. Do React/Vue/CSS-in-JS map only to trusted properties/values?
+26. Do SVG/email/PDF renderers enforce separate output/resource policies?
+27. Does any CSS sanitizer use AST/selector/property/value allowlists?
+28. Are CSP `style-src`, `img-src`, and `font-src` appropriate and never treated as sanitizers?
+29. Is sensitive data kept out of DOM attributes observable by CSS selectors?
+30. Are multi-tenant asset IDs and theme permissions enforced?
+31. Are stored configs revalidated at render/migration?
+32. Are there browser tests for CSS parsing, computed styles, and unauthorized requests?
+33. Are HTML, CSS, and URL contexts tested separately?
+34. Are client permissions, CSP, and third-party renderers tested?
+35. Are bounds enforced on request/style size, rule count, and selector complexity?
+36. Do logging/audits record trusted actor/tenant with field encoding/retention?
+37. Do regression tests run after browser, runtime, or CSS library upgrades?
+38. Are unsupported values rejected rather than parsed permissively?
 
-## 36. Bài tập thực hành
+## 36. Practice Exercises
 
-### Bài 1 — CSS.escape đúng context
+### Exercise 1 — `CSS.escape` in the Right Context
 
 ~~~javascript
 const selector = "#" + userId;
 document.querySelector(selector);
 ~~~
 
-**Yêu cầu:** dùng `CSS.escape(userId)`, kiểm type/length/non-empty; giải thích khi nào `getElementById` tốt hơn.
+**Task:** Apply `CSS.escape(userId)`, check type/length/non-empty; explain when `getElementById` is better.
 
-### Bài 2 — CSS string literal
+### Exercise 2 — CSS String Literal
 
-Ứng dụng hiển thị nickname bằng `content: "..."` nhưng nối raw text vào stylesheet.
+An app renders a nickname using `content: "..."` by concatenating raw text into a stylesheet.
 
-**Yêu cầu:** xác định CSS string boundary; xử lý quote, backslash, newline, NUL và hex escapes. Đề xuất dùng `textContent` nếu không cần pseudo-element.
+**Task:** Identify the CSS string boundary; handle quotes, backslashes, newlines, NUL, and hex escapes. Propose `textContent` if a pseudo-element is unnecessary.
 
-### Bài 3 — CSS property value
+### Exercise 3 — CSS Property Value
 
-Theme editor nhận tự do `background-color` và `font-size`.
+A theme editor accepts freeform `background-color` and `font-size`.
 
-**Yêu cầu:** thiết kế value schema bằng hex palette và integer px range; giải thích không thể dùng CSS string encoder chung.
+**Task:** Design a value schema with a hex palette and integer `px` range; explain why a generic CSS string encoder cannot be used.
 
-### Bài 4 — CSS url()
+### Exercise 4 — CSS `url()`
 
-Backend cho user nhập logo URL và ghép vào `background-image: url(...)`.
+The backend lets users enter a logo URL and concatenates it into `background-image: url(...)`.
 
-**Yêu cầu:** URL scheme/origin/asset allowlist, query encoding và quoted CSS serialization. Phân biệt browser fetch với SSRF khi backend tự fetch.
+**Task:** Define a URL scheme/origin/asset allowlist, query encoding, and quoted CSS serialization. Distinguish browser fetching from SSRF when the backend fetches directly.
 
-### Bài 5 — Style attribute và style element
+### Exercise 5 — `style` Attribute and `<style>` Element
 
-Hai templates chèn input vào `style="..."` và `<style>...</style>`.
+Two templates insert input into `style="..."` and `<style>...</style>`.
 
-**Yêu cầu:** liệt kê parser boundaries và chọn DOM/CSSOM hoặc CSS file riêng.
+**Task:** List the parser boundaries and replace with DOM/CSSOM or a standalone CSS file.
 
-### Bài 6 — CSS custom properties
+### Exercise 6 — CSS Custom Properties
 
-Team nói “đặt user input vào `--x` thì nó chỉ là data”.
+A team claims "putting user input into `--x` keeps it purely as data."
 
-**Yêu cầu:** chỉ ra `var(--x)` substitute vào sink khác; đề xuất field/value constraints theo cách dùng cuối.
+**Task:** Show how `var(--x)` substitutes into another sink; propose field/value constraints matching final usage.
 
-### Bài 7 — CSS-in-JS
+### Exercise 7 — CSS-in-JS
 
-React app nhận `style={apiResponse.style}`.
+A React app passes `style={apiResponse.style}`.
 
-**Yêu cầu:** thay bằng enum theme, fixed properties, typed values và tests chống UI overlay ngoài ý muốn.
+**Task:** Replace with a theme enum, fixed properties, typed values, and tests preventing unintended UI overlays.
 
-### Bài 8 — CSS sanitizer
+### Exercise 8 — CSS Sanitizer
 
-Rich-text editor cho viết full CSS; team định loại `url(...)` bằng regex.
+A rich-text editor lets users write full CSS; the team plans to strip `url(...)` with regex.
 
-**Yêu cầu:** vì sao regex filtering không đủ; thiết kế CSS AST sanitizer/allowlisted subset và isolated preview.
+**Task:** Explain why regex filtering fails; design a CSS AST sanitizer/allowlisted subset and isolated preview.
 
-### Bài 9 — CSP và network policy
+### Exercise 9 — CSP and Network Policy
 
-CSS được phép tạo background image request đến origin chưa phê duyệt.
+CSS is allowed to make background image requests to an unapproved origin.
 
-**Yêu cầu:** phân biệt CSS encoding với URL authorization, xây network-isolation tests và CSP defense-in-depth.
+**Task:** Distinguish CSS encoding from URL authorization, build network-isolation tests, and configure CSP defense in depth.
 
-### Bài 10 — Multi-tenant theme
+### Exercise 10 — Multi-Tenant Theme
 
-Tenant A cố dùng logo asset tenant B trong theme.
+Tenant A tries to reference Tenant B's logo asset in its theme.
 
-**Yêu cầu:** thiết kế actor/tenant authorization, asset ID validation, typed theme storage, class binding, output encoding và audit.
+**Task:** Design actor/tenant authorization, asset ID validation, typed theme storage, class binding, output encoding, and auditing.
 
-## 37. Tổng kết
+## 37. Summary
 
-**CSS encoder** không phải một hàm thay mọi ký tự đặc biệt. CSS có các **ngữ cảnh cú pháp riêng**: identifiers, quoted strings, property names, property values, URL tokens, declaration lists và whole stylesheets. `CSS.escape()` phù hợp cho **CSS identifier** khi tạo selectors, nhưng không phải sanitizer chung cho CSS hoặc HTML.
+A **CSS encoder** is not a single function replacing every special character. CSS has **distinct syntactic contexts**: identifiers, quoted strings, property names, property values, URL tokens, declaration lists, and whole stylesheets. `CSS.escape()` suits **CSS identifiers** when constructing selectors, yet is not a general sanitizer for CSS or HTML.
 
-Với **CSS string**, dùng serializer xử lý dấu nháy, backslash, newline, control characters và hex escape terminators. Với **property values**, dùng schema/allowlist đúng domain: palette/hex cho color, integer + unit cố định cho spacing, validated asset URL cho background image. Với **full CSS source**, không có encoder duy nhất: dùng trusted templates, CSS parser+sanitizer theo subset đã chọn hoặc cô lập preview. DOM `textContent`, `classList` và typed `style` operations thường dễ kiểm toán hơn raw CSS string concatenation.
+For **CSS strings**, use a serializer handling quotes, backslashes, newlines, control characters, and hex escape terminators. For **property values**, enforce domain schemas/allowlists: palettes/hex for colors, integers + fixed units for spacing, and validated asset URLs for background images. For **full CSS source**, no single encoder exists: use trusted templates, a CSS parser+sanitizer for a chosen subset, or isolate previews. DOM `textContent`, `classList`, and typed `style` operations are usually far easier to audit than raw CSS string concatenation.
 
-Khi CSS đi qua HTML `style` attributes, `<style>` raw-text, JavaScript source, CSS-in-JS, SVG, email hay PDF renderer, mỗi **parser boundary** cần được đánh giá độc lập. CSS string escaping không thay HTML attribute encoding, URL validation, authorization hoặc CSP. Trong hệ thống nhiều tenant, quyền chọn theme và asset vẫn phải theo actor/tenant. Nguyên tắc xuyên suốt module chống injection: **giữ dữ liệu không tin cậy là dữ liệu trong đúng ngữ cảnh, không cho nó chiếm quyền viết cú pháp hoặc mở rộng phạm vi thao tác của ứng dụng**.
+When CSS crosses HTML `style` attributes, `<style>` raw text, JavaScript source, CSS-in-JS, SVG, email, or PDF renderers, each **parser boundary** must be evaluated independently. CSS string escaping does not replace HTML attribute encoding, URL validation, authorization, or CSP. In multi-tenant systems, theme and asset permissions must still bind to actor/tenant. The guiding principle across the injection prevention module holds here too: **keep untrusted data as data in the exact context, never allowing it to seize syntax control or expand the application's scope of action.**

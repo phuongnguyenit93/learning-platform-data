@@ -1,355 +1,355 @@
-# Khả năng mở rộng của cơ sở dữ liệu, LDAP và IdP bên ngoài
+# Scalability of Databases, LDAP, and External IdPs
 
-Tăng số instance Keycloak chỉ tăng được một phần năng lực của đường danh tính. Nếu mỗi instance tiếp tục tạo thêm kết nối, truy vấn LDAP hoặc request tới identity provider đã gần giới hạn, scale-out có thể làm phụ thuộc quá tải nhanh hơn.
+Increasing the number of Keycloak instances expands only part of the identity path's capacity. If each instance keeps opening additional connections, LDAP queries, or requests to an identity provider that is already near its limit, scaling out can overload dependencies faster.
 
-Muốn mở rộng có kiểm soát, cần biết từng loại flow gọi phụ thuộc nào, số lần gọi, thời gian giữ tài nguyên và hành vi khi phụ thuộc chậm. Năng lực của hệ thống được quyết định bởi toàn bộ đường xử lý, không chỉ CPU của các node Keycloak.
+To scale in a controlled way, you must know which dependencies each flow type calls, call counts, resource hold times, and behavior when dependencies slow down. System capacity is determined by the entire processing path, not just the CPU of Keycloak nodes.
 
-Bài học thuộc chương **HA và hiệu năng**, tập trung vào database, user federation qua LDAP và identity brokering tới IdP ngoài. Nội dung áp dụng cho các tích hợp OIDC/SAML và dịch vụ nền, không phụ thuộc ngôn ngữ hay framework của ứng dụng.
+This lesson is part of the **HA and Performance** chapter, focusing on databases, user federation via LDAP, and identity brokering to external IdPs. The content applies to OIDC/SAML integrations and background services, independent of application language or framework.
 
-## 1. Mỗi flow tạo một profile tải khác nhau
+## 1. Each Flow Creates a Different Load Profile
 
-Không phải mọi request tới Keycloak đều có chi phí giống nhau.
+Not every request to Keycloak has the same cost.
 
-| Nhóm hoạt động | Phụ thuộc có thể nổi bật | Điều cần phân biệt |
+| Activity Group | Potentially Prominent Dependencies | What to Distinguish |
 |---|---|---|
-| Login local | Database, cache, xử lý credential | Chi phí kiểm tra mật khẩu và trạng thái tài khoản |
-| Login LDAP | LDAP, database/cache theo cấu hình federation | Đọc hồ sơ và kiểm tra credential là những bước khác nhau |
-| Login qua IdP | Endpoint/khóa của IdP, callback, dữ liệu local | Tương tác trình duyệt khác request server-to-server |
-| Client credentials | Xác thực client, database/cache, ký token | Không có hành vi nhập credential người dùng |
-| Refresh token | Trạng thái phiên/client và chính sách token | Không mặc định gọi lại LDAP/IdP như login mới |
-| Đồng bộ người dùng | LDAP và ghi dữ liệu local | Tải theo lô khác với lưu lượng tương tác |
-| Quản trị | Database, cache invalidation, provider theo thao tác | Có thể tạo tải lớn dù số request thấp |
+| Local login | Database, cache, credential processing | Cost of password verification and account status checks |
+| LDAP login | LDAP, database/cache per federation configuration | Profile reads and credential checks are distinct steps |
+| Login via IdP | IdP endpoints/keys, callbacks, local data | Browser interactions differ from server-to-server requests |
+| Client credentials | Client authentication, database/cache, token signing | No user credential input behavior |
+| Refresh token | Session/client state and token policy | Does not call LDAP/IdP again by default like a fresh login |
+| User sync | LDAP and local data writes | Batch load differs from interactive traffic |
+| Administration | Database, cache invalidation, operation-specific providers | Can generate heavy load even at low request counts |
 
-Cần đo những flow thực sự đang sử dụng. Một benchmark chỉ lấy token máy-máy không chứng minh năng lực đăng nhập LDAP giờ cao điểm.
+Measure the flows actually in use. A benchmark measuring only machine-to-machine tokens does not prove peak-hour LDAP login capacity.
 
-### Nhìn cả phần không đi qua phụ thuộc
+### Look Also at What Bypasses Dependencies
 
-Một phiên SSO hợp lệ có thể giúp người dùng vào ứng dụng mà không thực hiện lại mọi bước đăng nhập với IdP. Cache cũng có thể giảm một số lần đọc.
+A valid SSO session can let users enter applications without repeating every login step with an IdP. Caches can also reduce certain reads.
 
-Nhưng không được suy rằng một cache hit hồ sơ người dùng sẽ loại bỏ việc kiểm tra mật khẩu ở LDAP. Mỗi loại dữ liệu và bước xác thực có hành vi riêng theo provider/cấu hình.
+However, do not infer that a user profile cache hit eliminates password checks against LDAP. Each data type and authentication step has its own behavior per provider/configuration.
 
-## 2. Mô hình khuếch đại tải
+## 2. Load Amplification Model
 
-Với một phụ thuộc `D`, có thể lập kế hoạch bằng:
-
-```text
-Q_D = tổng theo từng flow i của (L_i × A_i,D)
-```
-
-Trong đó:
-
-- `L_i`: số lần thực hiện flow loại i mỗi giây.
-- `A_i,D`: số thao tác trung bình thực sự tới phụ thuộc D cho một flow, bao gồm tác động cache và retry đã đo.
-- `Q_D`: tải dự kiến tới phụ thuộc, trong cùng đơn vị thao tác.
-
-Không lấy một tỷ lệ cache hit chung rồi nhân cho mọi bước. Một request đọc thuộc tính có thể được cache, còn một thao tác xác thực credential vẫn phải đi tới nguồn.
-
-Ví dụ, giờ cao điểm có 100 login LDAP/giây. Nếu phép đo cho thấy mỗi login tạo trung bình 1,6 thao tác LDAP trong profile đó, tải dự kiến là 160 thao tác/giây, trước những hoạt động đồng bộ khác chưa được tính.
-
-`A_i,D` có thể thay đổi khi lỗi xuất hiện. Retry, cache miss hàng loạt hoặc node mới khởi động có thể làm tải phụ thuộc cao hơn lúc ổn định.
-
-## 3. Khi phụ thuộc chậm, số tác vụ chờ tăng
-
-Trong một hệ thống ổn định, có thể dùng quan hệ trung bình để hình dung:
+For a dependency `D`, plan using:
 
 ```text
-Số thao tác đang chờ/đang xử lý ≈ tốc độ thao tác × thời gian trung bình
+Q_D = sum over each flow i of (L_i × A_i,D)
 ```
 
-Nếu 80 thao tác LDAP/giây mất trung bình 0,2 giây, riêng nhóm đó có khoảng 16 thao tác đồng thời theo mô hình trung bình. Nếu latency tăng lên 2 giây trong khi tốc độ đến không đổi, con số tương ứng tăng lên khoảng 160.
+Where:
 
-Đây không phải kích thước pool cần cấp ngay. Nó giúp thấy vì sao một phụ thuộc chậm có thể làm cạn connection, worker hoặc hàng đợi ngay cả khi lượng người dùng chưa tăng.
+- `L_i`: execution rate of flow type `i` per second.
+- `A_i,D`: average actual operations reaching dependency `D` per flow, including measured cache and retry effects.
+- `Q_D`: expected load on the dependency, in the same operation units.
 
-Cần quan sát thêm p95/p99, burst, giới hạn đồng thời và tải lỗi. Trung bình có thể che những đợt timeout dài gây ảnh hưởng lớn.
+Do not take a single overall cache hit ratio and multiply it across every step. An attribute read may be cached while a credential verification operation must still hit the source.
 
-## 4. Database: dung lượng không chỉ là số kết nối
+For example, peak hour has 100 LDAP logins/second. If measurements show each login produces an average of 1.6 LDAP operations in that profile, expected load is 160 operations/second, before uncounted synchronization activities.
 
-Database của Keycloak xử lý dữ liệu cấu hình, người dùng và những trạng thái lưu bền theo phiên bản/cấu hình. Tăng kết nối không làm CPU, I/O, lock hoặc transaction throughput tự tăng.
+`A_i,D` can change when errors appear. Retries, mass cache misses, or new nodes starting up can drive dependency load higher than steady state.
 
-Các nhóm cần đo:
+## 3. When Dependencies Slow Down, Waiting Tasks Grow
 
-- Tỷ lệ giao dịch và latency của các thao tác đại diện.
-- Thời gian chờ lấy connection và thời gian giữ connection.
-- CPU, bộ nhớ, I/O và độ trễ storage.
-- Lock, giao dịch kéo dài và query chậm.
-- Dung lượng bảng/index và công việc bảo trì cần thiết.
-- Tải do session, sự kiện, đồng bộ hoặc tác vụ quản trị theo cấu hình.
-
-Một database còn nhiều dung lượng đĩa vẫn có thể đã bão hòa I/O hoặc lock. Một pool còn connection trống cũng không chứng minh thời gian xử lý database đang tốt.
-
-### Tổng pool của cả cụm
+In a steady system, you can use an average relationship to visualize:
 
 ```text
-C_tổng = N_node_tối_đa × P_mỗi_node
-       + C_job_vận_hành
-       + C_ứng_dụng_khác
-       + C_dự_phòng
+Average waiting/in-progress operations ≈ operation rate × average duration
 ```
 
-Phải tính số node tối đa trong rollout/autoscaling, không chỉ số replica bình thường. Nếu các node cùng khởi động và mở nhiều connection, database có thể gặp burst trước khi phục vụ thêm người dùng.
+If 80 LDAP operations/second take 0.2 seconds on average, that group alone holds about 16 concurrent operations in the average model. If latency climbs to 2 seconds while arrival rate holds steady, the corresponding figure jumps to around 160.
 
-### Tăng pool có thể làm latency xấu hơn
+This is not an immediate pool size to provision. It shows why a slow dependency can exhaust connections, workers, or queues even before user volume grows.
 
-Khi database đã bão hòa, thêm kết nối có thể tăng cạnh tranh tài nguyên và hàng đợi bên trong. Cần xác định đang thiếu connection do pool quá nhỏ hay do mỗi connection bị giữ lâu vì phụ thuộc/giao dịch chậm.
+Observe p95/p99, bursts, concurrency limits, and error load as well. Averages can hide long timeout waves that cause major impact.
 
-Thay đổi từng biến có mục tiêu và đo lại profile thật, tránh tăng đồng thời pool, retry và số replica rồi không biết nguyên nhân kết quả.
+## 4. Database: Capacity Is More Than Connection Count
 
-## 5. Mở rộng database theo cách được hỗ trợ
+Keycloak's database handles configuration data, users, and persisted state depending on version/configuration. Adding connections does not automatically increase CPU, I/O, locks, or transaction throughput.
 
-Các hướng có thể gồm tăng tài nguyên phù hợp, tối ưu cấu hình/maintenance của database và giảm tải không cần thiết qua cơ chế Keycloak được hỗ trợ.
+Groups to measure:
 
-Không tự thêm read replica vào danh sách kết nối rồi phân request đọc/ghi của Keycloak nếu topology đó chưa được hỗ trợ và kiểm chứng. Tính nhất quán của dữ liệu danh tính quan trọng hơn một phép chia truy vấn tưởng đơn giản.
+- Transaction rates and latency of representative operations.
+- Connection acquisition wait time and connection hold duration.
+- CPU, memory, I/O, and storage latency.
+- Locks, long-running transactions, and slow queries.
+- Table/index sizes and necessary maintenance work.
+- Load from sessions, events, sync, or admin tasks per configuration.
 
-Cũng không tự sửa schema hoặc thêm/bỏ index trong production chỉ từ một đoạn gợi ý chung. Đối chiếu query thực tế, schema của phiên bản và quy trình vận hành/nâng cấp phù hợp.
+A database with plenty of free disk space can already be saturated on I/O or locks. A pool with idle connections likewise does not prove database processing times are healthy.
 
-### Những nguồn tải có thể điều chỉnh ở tầng sử dụng
+### Cluster-Wide Pool Total
 
-- Client xin token mới quá thường xuyên dù token đang có còn dùng được theo thiết kế.
-- Job đồng bộ chạy trùng giờ cao điểm.
-- Tác vụ quản trị hoặc import lớn không được giới hạn.
-- Chính sách lưu sự kiện/dữ liệu quá rộng so với yêu cầu.
-- Cache hoặc replica mới tạo đợt đọc dồn dập.
+```text
+C_total = N_max_nodes × P_per_node
+        + C_ops_jobs
+        + C_other_apps
+        + C_reserve
+```
 
-Không giảm tải bằng cách bỏ audit hoặc kéo dài token vô điều kiện. Mỗi thay đổi phải giữ mục tiêu an ninh và khả năng điều tra.
+Account for maximum node counts during rollouts/autoscaling, not just normal replica counts. If nodes start simultaneously and open many connections, the database can hit a burst before serving extra users.
 
-## 6. LDAP: đọc hồ sơ khác với xác thực credential
+### Increasing Pool Size Can Worsen Latency
 
-Trong user federation, Keycloak có thể tra cứu người dùng, thuộc tính, group và kiểm tra credential theo cách provider được cấu hình.
+When a database is already saturated, adding connections can increase resource contention and internal queuing. Determine whether connections are scarce because the pool is too small or because each connection is held too long due to slow dependencies/transactions.
 
-Cần xác định riêng:
+Change one targeted variable at a time and re-measure on a real profile, avoiding raising pool, retries, and replicas at once without knowing cause and effect.
 
-- Người dùng được import local hay truy cập theo mô hình khác.
-- Thuộc tính nào lấy từ LDAP và khi nào được cập nhật.
-- Credential được kiểm tra ở đâu.
-- Mapper nào phát sinh truy vấn bổ sung.
-- Chính sách cache, đồng bộ và chế độ cập nhật có ý nghĩa gì.
+## 5. Scale the Database in Supported Ways
 
-Import thông tin người dùng không đồng nghĩa đã sao chép mật khẩu từ LDAP vào Keycloak. Cache hồ sơ không phải một kho mật khẩu thay thế cho directory.
+Approaches can include scaling appropriate resources, tuning database configuration/maintenance, and reducing unnecessary load via supported Keycloak mechanisms.
 
-### Tối ưu truy vấn theo dữ liệu và mapper
+Do not arbitrarily add read replicas to connection lists and split Keycloak reads/writes unless that topology is supported and verified. Identity data consistency matters more than a seemingly simple query split.
 
-Một mapper group hoặc thuộc tính có thể làm tăng số truy vấn cho mỗi login. Cấu trúc directory, filter, phạm vi tìm kiếm và index phía LDAP ảnh hưởng mạnh tới latency.
+Also do not manually alter schemas or add/drop indexes in production from a generic tip. Check actual queries, the version's schema, and proper operational/upgrade workflows.
 
-Đo số thao tác thực sự tới LDAP trong các tình huống đại diện: người dùng có nhiều group, người dùng mới, cache lạnh và tài khoản không tồn tại. Một phép thử chỉ dùng một tài khoản đơn giản có thể đánh giá thấp tải.
+### Load Sources Adjustable at the Usage Layer
 
-Phối hợp với đội directory để xem filter/index và giới hạn phía server. Không mở rộng quyền bind hoặc phạm vi tìm kiếm toàn directory chỉ để tránh phải hiểu một truy vấn đang chậm.
+- Clients requesting new tokens too frequently even though current tokens remain usable by design.
+- Sync jobs scheduled to collide with peak hours.
+- Unbounded admin tasks or bulk imports.
+- Overly broad event/data retention policies relative to actual needs.
+- Caches or new replicas causing concentrated read waves.
 
-## 7. Pool, timeout và HA của LDAP
+Do not cut load by dropping auditing or extending tokens unconditionally. Every change must preserve security goals and investigability.
 
-Nếu cấu hình/provider hỗ trợ connection pooling, cần kiểm tra giới hạn, tái sử dụng kết nối, idle timeout và hành vi với kết nối chết. Tên tùy chọn và phạm vi áp dụng phụ thuộc phiên bản/provider.
+## 6. LDAP: Reading Profiles Differs from Verifying Credentials
 
-Các điểm cần làm rõ:
+In user federation, Keycloak can look up users, attributes, groups, and check credentials according to how the provider is configured.
 
-- Tổng số kết nối LDAP từ tất cả Keycloak instance.
-- Giới hạn kết nối theo bind account hoặc IP nguồn.
-- Timeout kết nối và timeout đọc.
-- TLS, chứng thư và việc xác thực endpoint directory.
-- Cách chọn endpoint khi một directory server lỗi.
-- DNS/load balancer/replication của directory theo topology được hỗ trợ.
+Separately identify:
 
-Nhiều LDAP replica không tự đồng nghĩa mọi request có thể đi tới bất kỳ replica nào mà không quan tâm replication lag hoặc chính sách directory.
+- Whether users are imported locally or accessed under another model.
+- Which attributes come from LDAP and when they update.
+- Where credentials are verified.
+- Which mappers generate additional queries.
+- What cache, sync, and update mode policies mean.
 
-### Không tạo đường xác thực yếu khi LDAP lỗi
+Importing user info does not mean passwords were copied from LDAP into Keycloak. A profile cache is not a password store replacing the directory.
 
-Một lỗi timeout không nên tự biến thành việc bỏ qua kiểm tra credential hoặc chuyển sang một phương thức local ngoài thiết kế. Nếu có phương án thay thế, nó phải là một quan hệ xác thực được đánh giá rõ, có quyền và audit phù hợp.
+### Optimize Queries Around Data and Mappers
 
-Kiểm thử cả người dùng hợp lệ, sai mật khẩu, tài khoản bị khóa và provider không phản hồi. Phản ứng phải giữ ý nghĩa an ninh, không chỉ đạt một mã HTTP thành công.
+A group or attribute mapper can multiply queries per login. Directory structure, filters, search scope, and LDAP-side indexes strongly impact latency.
 
-## 8. Cache và đồng bộ LDAP có trade-off
+Measure actual LDAP operations in representative scenarios: users with many groups, new users, cold cache, and nonexistent accounts. Testing only with a simple account can underestimate load.
 
-Cache có thể giảm một số lần đọc nhưng tạo cửa sổ dữ liệu cũ. Cần biết loại dữ liệu nào được cache và cơ chế invalidation/expiration thực tế.
+Collaborate with the directory team to review filters/indexes and server-side limits. Do not broaden bind privileges or directory-wide search scopes just to avoid understanding a slow query.
 
-| Thay đổi tại LDAP | Câu hỏi cần kiểm chứng |
+## 7. LDAP Pools, Timeouts, and HA
+
+If the configuration/provider supports connection pooling, verify limits, connection reuse, idle timeouts, and stale connection handling. Option names and applicability depend on version/provider.
+
+Points to clarify:
+
+- Total LDAP connections across all Keycloak instances.
+- Connection limits per bind account or source IP.
+- Connect timeouts and read timeouts.
+- TLS, certificates, and directory endpoint validation.
+- Endpoint selection behavior when a directory server fails.
+- Directory DNS/load balancer/replication per supported topology.
+
+Multiple LDAP replicas do not automatically mean every request can hit any replica regardless of replication lag or directory policy.
+
+### Do Not Create Weak Authentication Paths When LDAP Fails
+
+A timeout error must never silently turn into skipping credential checks or falling back to an undesigned local method. If an alternative method exists, it must be an explicitly evaluated authentication relationship with proper permissions and auditing.
+
+Test valid users, wrong passwords, locked accounts, and unresponsive providers. Responses must preserve security semantics, not just return a successful HTTP code.
+
+## 8. LDAP Caching and Sync Have Trade-Offs
+
+Caching can reduce some reads while creating a stale-data window. Know which data types are cached and the actual invalidation/expiration mechanics.
+
+| Change in LDAP | Question to Verify |
 |---|---|
-| Khóa tài khoản | Bao lâu và qua bước nào Keycloak biết thay đổi? |
-| Đổi group/quyền nguồn | Mapper/cache/sync phản ánh lúc nào? |
-| Đổi mật khẩu | Bước xác thực nào dùng nguồn thật? |
-| Sửa thuộc tính | Cache/import và mode cập nhật xử lý ra sao? |
-| Xóa tài khoản | Tài khoản local/phiên hiện có được xử lý thế nào? |
+| Account locked | How soon and through which step does Keycloak learn of the change? |
+| Source group/permission changed | When do mappers/caches/sync reflect it? |
+| Password changed | Which authentication step uses the authoritative source? |
+| Attribute edited | How do cache/import and edit modes handle it? |
+| Account deleted | How are local accounts/active sessions handled? |
 
-Không đặt thời gian cache rất dài chỉ để tăng benchmark mà không đánh giá tốc độ thu hồi quyền.
+Do not set very long cache lifetimes just to boost benchmarks without evaluating permission revocation speed.
 
-### Đồng bộ theo lô
+### Batch Synchronization
 
-Full sync hoặc changed-user sync có thể tạo tải LDAP và ghi database lớn. Lập lịch ngoài giờ cao điểm nếu phù hợp, kiểm soát phạm vi/batch theo khả năng được hỗ trợ và theo dõi tác động.
+Full sync or changed-user sync can create heavy LDAP load and database writes. Schedule outside peak hours where appropriate, bound scope/batches within supported capabilities, and monitor impact.
 
-Khi một đợt sync thất bại, cần biết nó đã xử lý tới đâu và cách chạy lại. Không retry toàn bộ không giới hạn trong lúc directory/database đã chậm.
+When a sync run fails, know how far it progressed and how to re-run it. Do not infinitely retry full syncs while the directory/database is already slow.
 
-Một job sync cũng không tự thay thế kiểm tra credential hoặc bảo đảm mọi thay đổi được phản ánh ngay trong token đã phát hành.
+A sync job also does not replace credential checks or guarantee every change is immediately reflected in already-issued tokens.
 
-## 9. Identity provider bên ngoài: đường trình duyệt và đường máy chủ
+## 9. External Identity Providers: Browser Path and Server Path
 
-Với identity brokering, một phần flow đưa người dùng tới IdP qua trình duyệt; một phần khác có thể là request server-to-server, như đổi code lấy token, lấy thông tin người dùng hoặc tải khóa theo giao thức/cấu hình.
+With identity brokering, part of the flow sends the user to the IdP via browser; another part can involve server-to-server requests, such as exchanging a code for tokens, fetching user info, or loading keys per protocol/configuration.
 
-Cần đo riêng:
+Measure separately:
 
-- Thời gian người dùng tương tác với IdP, gồm MFA nếu có.
-- Latency của từng request máy chủ tới IdP.
-- DNS, TLS, proxy egress và connection reuse.
-- Quota/rate limit của IdP.
-- Hành vi callback khi người dùng hoặc nhà cung cấp chậm.
-- Cách cập nhật/cache khóa và metadata theo cơ chế được hỗ trợ.
+- Time users spend interacting with the IdP, including MFA if applicable.
+- Latency of each server request to the IdP.
+- DNS, TLS, egress proxies, and connection reuse.
+- IdP quotas/rate limits.
+- Callback behavior when users or providers are slow.
+- Key and metadata updates/caching per supported mechanisms.
 
-Không dùng toàn bộ thời gian người dùng nhập MFA để suy rằng một HTTP connection từ Keycloak luôn bị giữ suốt thời gian đó. Đồng thời, không bỏ qua timeout của các request thực sự chờ response từ IdP.
+Do not take the entire time a user spends entering MFA to infer a Keycloak HTTP connection stays open that whole time. At the same time, do not neglect timeouts on requests actively awaiting IdP responses.
 
-## 10. Quota, egress và tải dồn tới IdP
+## 10. Quotas, Egress, and Burst Load on IdPs
 
-Nhiều instance có thể cùng chia một quota theo tenant, client hoặc IP nguồn. Sau scale-out, số node tăng nhưng quota của IdP vẫn giữ nguyên.
+Multiple instances can share a single quota per tenant, client, or source IP. After scale-out, node count grows while the IdP's quota stays unchanged.
 
-Một NAT/egress IP chung cũng có thể tập trung giới hạn kết nối hoặc rate limit. Cần biết phạm vi quota thực tế, không chỉ quota hiển thị cho một node.
+A shared NAT/egress IP can also concentrate connection limits or rate limits. Know the actual quota scope, not just what appears per node.
 
-Các tình huống dễ gây burst:
+Scenarios prone to bursts:
 
-- Ca học bắt đầu và nhiều người đăng nhập đồng thời.
-- Nhiều node khởi động với cache metadata/khóa lạnh.
-- Session hết hạn đồng loạt.
-- IdP phục hồi sau gián đoạn và client cùng retry.
-- Tự động hóa hoặc kiểm thử dùng tài khoản sai nhiều lần.
+- Class starts and many users log in simultaneously.
+- Multiple nodes start with cold metadata/key caches.
+- Sessions expire simultaneously.
+- An IdP recovers from an outage and clients retry together.
+- Automation or tests repeatedly using invalid accounts.
 
-Phối hợp lịch, giới hạn đồng thời và retry theo khả năng hỗ trợ. Không tạo nhiều client/credential chỉ để lách giới hạn của nhà cung cấp mà chưa đánh giá quan hệ tin cậy và quyền.
+Coordinate schedules, concurrency limits, and retries within supported capabilities. Do not create multiple clients/credentials just to bypass provider limits without evaluating trust relationships and permissions.
 
-### IdP lỗi không phải lý do bỏ xác thực
+### IdP Failure Is Not a Reason to Skip Verification
 
-Không tự chấp nhận một identity assertion chưa được kiểm tra hoặc dùng dữ liệu callback thiếu ràng buộc chỉ để giữ login hoạt động. Nếu có IdP dự phòng, liên kết danh tính và chính sách xác thực phải được thiết kế rõ ràng để tránh gắn sai tài khoản.
+Do not accept an unverified identity assertion or use unbound callback data just to keep logins working. If a backup IdP exists, identity linking and authentication policies must be explicitly designed to avoid linking the wrong account.
 
-## 11. Timeout, retry và giới hạn đồng thời
+## 11. Timeouts, Retries, and Concurrency Limits
 
-### Timeout theo ngân sách
+### Budgeted Timeouts
 
-Cần xác định thời gian tối đa cho một request/phase, rồi phân bổ hợp lý cho DNS, connect, TLS và response theo cơ chế có sẵn. Nhiều bước nối tiếp có thể làm tổng vượt timeout ở proxy ngoài.
+Define the maximum duration for a request/phase, then allocate appropriately across DNS, connect, TLS, and response using available mechanisms. Multiple sequential steps can push totals past external proxy timeouts.
 
-Nếu proxy ngoài bỏ cuộc trước nhưng Keycloak vẫn tiếp tục giữ tài nguyên chờ phụ thuộc rất lâu, hệ thống có thể tích tụ công việc không còn người nhận.
+If an external proxy gives up early while Keycloak keeps holding resources waiting on a slow dependency for a long time, the system can accumulate work nobody is waiting for anymore.
 
-### Retry có giới hạn
+### Bounded Retries
 
-Retry chỉ hữu ích với lỗi và thao tác phù hợp. Authorization code, refresh token rotation hoặc thao tác thay đổi trạng thái có thể không an toàn để lặp tùy ý khi không biết lần trước đã được xử lý hay chưa.
+Retries only help for appropriate errors and operations. Authorization codes, refresh token rotation, or state-mutating operations may be unsafe to repeat blindly when it is unknown whether the prior attempt succeeded.
 
-Cần có số lần/điều kiện rõ ràng, khoảng cách phù hợp và tránh mọi node lặp cùng lúc. Tính cả retry vào tải phụ thuộc, không chỉ lưu lượng gốc.
+Enforce explicit attempt counts/conditions, proper spacing, and avoid all nodes retrying in lockstep. Factor retries into dependency load, not just baseline traffic.
 
-### Giới hạn đồng thời và phân tách tài nguyên
+### Concurrency Limits and Resource Isolation
 
-Khi một nhóm phụ thuộc chậm, cần tránh nó chiếm hết tài nguyên phục vụ các flow khác. Các biện pháp có thể gồm giới hạn request, connection, hàng đợi hoặc phân tách workload theo khả năng nền tảng/sản phẩm.
+When one dependency group slows down, prevent it from consuming all resources serving other flows. Measures can include limiting requests, connections, queues, or isolating workloads per platform/product capabilities.
 
-Không giả định Keycloak có một tùy chọn chung để tạo mọi cơ chế ngắt mạch hoặc hàng đợi theo IdP. Chỉ triển khai cơ chế được hỗ trợ và kiểm tra nó không làm sai ngữ nghĩa giao thức.
+Do not assume Keycloak has a universal option to build arbitrary circuit breakers or queues per IdP. Implement only through product/platform-supported mechanisms and test that protocol semantics remain intact.
 
-## 12. Autoscaling phải nhìn cả dependency
+## 12. Autoscaling Must Account for Dependencies
 
-CPU Keycloak thấp không có nghĩa hệ thống thiếu node. Request có thể đang chờ LDAP hoặc IdP, còn bottleneck nằm bên ngoài.
+Low Keycloak CPU does not mean the system lacks nodes. Requests may be waiting on LDAP or an IdP, while the bottleneck sits externally.
 
 ```mermaid
 flowchart LR
-    LOAD[Tải tăng] --> KC[Thêm Keycloak instance]
-    KC --> CONN[Thêm pool và request đồng thời]
+    LOAD[Load increases] --> KC[Add Keycloak instances]
+    KC --> CONN[More pools and concurrent requests]
     CONN --> DEP[Database / LDAP / IdP]
-    DEP --> SLOW[Latency tăng khi vượt năng lực]
-    SLOW --> WAIT[Tác vụ chờ và retry tăng]
+    DEP --> SLOW[Latency rises past capacity]
+    SLOW --> WAIT[Queued tasks and retries rise]
     WAIT --> DEP
 ```
 
-Một vòng phản hồi như vậy có thể làm sự cố nặng hơn. Chính sách scale cần xét latency, lỗi, hàng đợi và tín hiệu phụ thuộc, không chỉ CPU hoặc số request.
+Such a feedback loop can worsen an outage. Scaling policies must consider latency, errors, queues, and dependency signals, not just CPU or request counts.
 
-Giới hạn số replica tối đa và tổng kết nối theo năng lực đã đo. Khi phụ thuộc là nút thắt, cần giảm khuếch đại, giới hạn tải hoặc nâng năng lực phụ thuộc phù hợp thay vì chỉ thêm node.
+Cap maximum replicas and total connections against measured capacity. When a dependency is the bottleneck, reduce amplification, throttle load, or scale the dependency appropriately rather than merely adding nodes.
 
-## 13. Thiết kế bài kiểm thử năng lực
+## 13. Designing Capacity Tests
 
-Bài kiểm thử nên có những profile riêng:
+Tests should include separate profiles:
 
-1. Login local với các loại credential/flow quan trọng.
-2. Login LDAP với người dùng và group đại diện.
-3. Login qua từng IdP ngoài có vai trò quan trọng.
-4. Refresh/client credentials theo tỷ trọng thực tế.
-5. Tải đồng bộ hoặc quản trị có thể trùng với lưu lượng người dùng.
+1. Local login with critical credential/flow types.
+2. LDAP login with representative users and groups.
+3. Logins through each critical external IdP.
+4. Refresh/client credentials in realistic proportions.
+5. Sync or admin load that can overlap user traffic.
 
-Mỗi profile cần thử cache ấm, cache lạnh, tăng tải dần và burst hợp lý. Với IdP/LDAP dùng chung, phối hợp phạm vi được phép và quota trước khi tạo tải lớn.
+Each profile must test warm cache, cold cache, gradual ramp, and reasonable bursts. For shared IdPs/LDAP, coordinate authorized scope and quotas before generating heavy load.
 
-### Kiểm thử phụ thuộc chậm
+### Testing Slow Dependencies
 
-Không chỉ đo khi mọi thứ khỏe. Thử các tình huống có kiểm soát:
+Do not measure only when everything is healthy. Test controlled fault scenarios:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 |---|---|
-| Database latency tăng | Pool wait, request latency, lock và retry |
-| Một endpoint LDAP không phản hồi | Timeout, chọn endpoint khác và tài nguyên giữ lại |
-| LDAP trả dữ liệu lớn/nhiều group | Số thao tác và chi phí mapper |
-| IdP rate limit | Hành vi theo response, retry và lỗi người dùng |
-| DNS/TLS lỗi | Phân biệt lỗi kết nối với từ chối xác thực |
-| Đồng bộ trùng giờ cao điểm | Tác động tới login và ghi database |
-| Nhiều node cùng khởi động | Burst pool, cache miss và discovery/khóa |
-| Phụ thuộc phục hồi | Không có retry storm, tài nguyên trở về bình thường |
+| Increased database latency | Pool waits, request latency, locks, and retries |
+| Unresponsive LDAP endpoint | Timeouts, failover to alternate endpoints, and held resources |
+| LDAP returning large payloads/many groups | Operation counts and mapper cost |
+| IdP rate limits | Response handling, retries, and user-facing errors |
+| DNS/TLS failures | Distinguish connection errors from authentication rejections |
+| Sync overlapping peak hours | Impact on logins and database writes |
+| Multiple nodes starting together | Pool bursts, cache misses, and discovery/keys |
+| Dependency recovery | No retry storms, resources return to normal |
 
-Ghi cả tỷ lệ thành công và tính đúng của xác thực. Một hệ thống nhanh hơn vì đã bỏ qua kiểm tra tài khoản bị khóa không phải kết quả tối ưu hợp lệ.
+Record both success rates and authentication correctness. A system that runs faster because it skipped locked-account checks is not a valid optimization result.
 
-## 14. Bộ số liệu giúp ra quyết định
+## 14. Metrics Suite for Decision Making
 
-Nên liên kết các lớp đo:
+Correlate measurement layers:
 
-| Lớp | Chỉ số/bằng chứng có ích |
+| Layer | Useful Indicators/Evidence |
 |---|---|
-| Keycloak | Độ trễ/tỷ lệ lỗi theo nhóm flow và client/realm ở mức phù hợp |
-| Database | Pool wait, thời gian giữ connection, latency, lock, CPU/I/O |
-| LDAP | Tốc độ thao tác, latency, số kết nối, lỗi theo loại và quota |
-| IdP | Latency server-to-server, rate-limit, lỗi token/userinfo/khóa theo tích hợp |
-| Egress | DNS, TLS, NAT/connection limit, mất gói và băng thông |
-| Nền tảng | CPU/bộ nhớ, restart, throttling, hàng đợi và số replica |
+| Keycloak | Latency/error rates by flow group and client/realm at appropriate granularity |
+| Database | Pool waits, connection hold duration, latency, locks, CPU/I/O |
+| LDAP | Operation rate, latency, connection count, errors by type, and quotas |
+| IdP | Server-to-server latency, rate limits, token/userinfo/key errors per integration |
+| Egress | DNS, TLS, NAT/connection limits, packet loss, and bandwidth |
+| Platform | CPU/memory, restarts, throttling, queues, and replica count |
 
-Không đưa username, token, mật khẩu hoặc toàn bộ URL nhạy cảm thành nhãn metrics. Nó vừa có thể lộ dữ liệu vừa tạo cardinality quá lớn.
+Do not put usernames, tokens, passwords, or full sensitive URLs into metric labels. It both leaks data and creates excessive cardinality.
 
-Correlation ID và log có chọn lọc có thể giúp ghép một flow với lỗi phụ thuộc. Không bật ghi toàn bộ request/response chứa credential chỉ để tìm một điểm chậm.
+Correlation IDs and selective logs can link a flow to a dependency error. Do not turn on full request/response body logging containing credentials just to find a slow spot.
 
-## 15. Chẩn đoán theo bằng chứng
+## 15. Evidence-Based Diagnostics
 
-### Login chậm, CPU Keycloak thấp
+### Slow Login, Low Keycloak CPU
 
-Kiểm tra thời gian chờ LDAP/IdP/database và pool. Thêm node có thể chỉ tạo thêm thao tác chờ ở cùng dependency.
+Check LDAP/IdP/database wait times and pools. Adding nodes may simply stack more waiting operations onto the same dependency.
 
-### Thêm replica rồi database chậm hơn
+### Database Slows Down After Adding Replicas
 
-So tổng connection, burst startup và mức cạnh tranh tài nguyên. Xác định có đang tăng quá nhiều công việc đồng thời so với năng lực database không.
+Compare total connections, startup bursts, and resource contention. Determine whether concurrency grew beyond database capacity.
 
-### Cache hit cao nhưng LDAP vẫn tải lớn
+### High Cache Hit Rate Yet Heavy LDAP Load Remains
 
-Cache có thể chỉ phục vụ một số dữ liệu, trong khi credential validation hoặc mapper vẫn gọi directory. Đo theo loại thao tác, không dùng một tỷ lệ hit chung để kết luận.
+Caches may serve only certain attributes while credential validation or mappers still hit the directory. Measure by operation type rather than concluding from an aggregate hit ratio.
 
-### Chỉ IdP ngoài lỗi vào giờ cao điểm
+### External IdP Fails Only at Peak Hours
 
-Kiểm tra quota theo tenant/client/IP, egress chung và retry. Latency trình duyệt/MFA cũng cần phân biệt với latency request server-to-server.
+Check tenant/client/IP quotas, shared egress, and retries. Browser/MFA latency must also be separated from server-to-server request latency.
 
-### Login hoạt động nhưng đồng bộ làm nghẽn hệ thống
+### Login Works Yet Sync Chokes the System
 
-Đánh giá batch, lịch, phạm vi và quyền/tài nguyên của sync. Không mặc định vì job “nền” nên không ảnh hưởng request tương tác.
+Assess sync batching, schedule, scope, and permissions/resources. Do not assume a "background" job cannot affect interactive requests.
 
-### Phụ thuộc đã phục hồi nhưng hệ thống vẫn chậm
+### Dependency Recovered Yet System Remains Slow
 
-Kiểm tra connection chết, hàng đợi còn tồn, retry tiếp diễn và node bị restart liên tục. Phục hồi cần được đo tới khi cả chuỗi trở về trạng thái ổn định.
+Check dead connections, residual queues, ongoing retries, and nodes in restart loops. Measure recovery until the entire chain returns to steady state.
 
-## 16. Ví dụ nền tảng học tập
+## 16. Learning Platform Example
 
-Một nền tảng có ba nhóm người dùng: tài khoản local, nhân viên đăng nhập LDAP và đối tác đăng nhập qua IdP. Trước giờ học, số login tăng mạnh; một job đồng bộ LDAP cũng chạy cùng thời điểm.
+A platform has three user groups: local accounts, staff logging in via LDAP, and partners logging in via an IdP. Before classes begin, logins spike; an LDAP sync job also runs at the same time.
 
-Ban đầu, đội vận hành tăng gấp đôi số instance. CPU từng node giảm nhưng database và LDAP có thêm kết nối, còn login nhân viên vẫn chậm.
+Initially, the operations team doubled instance counts. Per-node CPU dropped, yet database and LDAP saw more connections while staff logins stayed slow.
 
-Phép đo cho thấy:
+Measurements revealed:
 
-- Login LDAP có số truy vấn cao hơn dự kiến do mapper group.
-- Full sync tạo thêm tải đọc directory và ghi database.
-- Tổng pool sau scale-out vượt ngân sách đã tính cho database.
-- Một số request timeout bị retry nhiều tầng.
+- LDAP logins issued more queries than expected due to group mappers.
+- Full sync added directory read and database write load.
+- Total pool after scale-out exceeded the database budget.
+- Timed-out requests were retried across multiple layers.
 
-Kế hoạch cải thiện gồm chuyển lịch sync phù hợp, tối ưu truy vấn/mapper với đội directory, điều chỉnh tổng pool và giới hạn retry theo flow. Sau đó, nhóm kiểm thử lại cả tải bình thường lẫn LDAP chậm để xác nhận tài nguyên không bị giữ vô hạn.
+The tested remediation plan included rescheduling sync appropriately, optimizing queries/mappers with the directory team, adjusting total pools, and bounding retries per flow. Afterward, the team re-tested both normal load and slow LDAP to confirm resources were not held indefinitely.
 
-Với IdP đối tác, nhóm có profile và quota riêng; không suy năng lực từ kết quả LDAP. Mỗi đường đăng nhập có SLO và giới hạn được ghi nhận theo phụ thuộc thực tế.
+For the partner IdP, the team maintained a separate profile and quota rather than extrapolating capacity from LDAP results. Each login path had SLOs and limits documented against its actual dependencies.
 
-## 17. Tiêu chí hoàn thành đánh giá mở rộng
+## 17. Scalability Assessment Completion Criteria
 
-Một kế hoạch mở rộng có đủ cơ sở khi:
+A scaling plan has sufficient basis when:
 
-- Tỷ trọng flow và số thao tác tới từng phụ thuộc đã được đo.
-- Pool và tổng kết nối khớp số replica tối đa cùng tải vận hành.
-- Database được đánh giá theo latency/I/O/lock, không chỉ connection count.
-- Cache/sync LDAP có trade-off dữ liệu cũ và credential validation rõ ràng.
-- IdP quota, egress và request server-to-server đã được kiểm chứng.
-- Timeout/retry/giới hạn đồng thời giữ đúng ngữ nghĩa xác thực.
-- Autoscaling không khuếch đại nút thắt bên ngoài.
-- Có bằng chứng khi phụ thuộc chậm, lỗi và phục hồi, không chỉ benchmark điều kiện tốt.
+- Flow mix and operation counts per dependency have been measured.
+- Pools and total connections align with maximum replicas plus operational load.
+- The database is evaluated on latency/I/O/locks, not connection counts alone.
+- LDAP caching/sync has explicit stale-data and credential-validation trade-offs.
+- IdP quotas, egress, and server-to-server requests have been verified.
+- Timeouts/retries/concurrency limits preserve authentication semantics.
+- Autoscaling does not amplify external bottlenecks.
+- Evidence covers slow dependencies, failures, and recovery, not just fair-weather benchmarks.
 
-Khả năng mở rộng của Keycloak phụ thuộc vào lượng công việc mà mỗi flow tạo ra ở phía sau. Giảm công việc không cần thiết, giới hạn đồng thời phù hợp và mở rộng đúng nút thắt sẽ tạo một đường danh tính ổn định hơn việc chỉ tăng số instance.
+Keycloak's scalability depends on the downstream work generated by each flow. Reducing unnecessary work, bounding concurrency appropriately, and scaling the actual bottleneck yield a much steadier identity path than simply increasing instance counts.

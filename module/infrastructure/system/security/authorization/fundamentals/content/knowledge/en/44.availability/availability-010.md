@@ -1,314 +1,314 @@
-# Availability test — kiểm thử tính sẵn sàng của hệ thống phân quyền
+# Availability test — testing the availability of authorization systems
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **availability test** đối với dịch vụ phân quyền và sự khác biệt giữa **khả dụng**, **đúng quyết định cấp quyền** và **an toàn khi gặp lỗi**.
-- Lập kế hoạch thử tải, thử quá tải, kiểm tra failover, khôi phục và mô phỏng sự cố các thành phần **PEP, PDP, policy registry, kho role/ACL, cache và mạng**.
-- Thiết kế tiêu chí đo lường về tỷ lệ xử lý thành công, p95/p99 latency, thời gian khôi phục và **không có quyết định `ALLOW` trái phép**.
-- Kiểm tra cơ chế **fail closed**, dữ liệu quyền hết hạn, phiên/token cũ, thay đổi chính sách đồng thời và cô lập tenant trong lúc hệ thống suy giảm.
-- Viết kiểm thử tích hợp mô phỏng lỗi và xác minh **HTTP response, quyết định phân quyền, dữ liệu, tác dụng phụ, audit và quá trình phục hồi**.
+- Explain **availability testing** for authorization services and distinguish **availability**, **authorization decision correctness**, and **failure safety**.
+- Plan load tests, stress tests, failover checks, recovery validation, and fault simulations across **PEPs, PDPs, policy registries, role/ACL stores, caches, and networks**.
+- Define measurement criteria for success rates, p95/p99 latency, recovery time, and **zero unauthorized `ALLOW` decisions**.
+- Test **fail closed** mechanisms, expired permission data, old sessions/tokens, concurrent policy updates, and tenant isolation during degradation.
+- Write fault-injecting integration tests verifying **HTTP responses, authorization decisions, data, side effects, audits, and recovery**.
 
-## 1. Vì sao availability đặc biệt quan trọng với authorization?
+## 1. Why is availability especially critical for authorization?
 
-Trong một ứng dụng SaaS, mỗi request có thể cần hỏi: chủ thể (*subject*) có được thực hiện hành động (*action*) trên tài nguyên (*resource*) theo ngữ cảnh (*context*) này không?
+In a SaaS application, nearly every request asks: is the *subject* permitted to perform the *action* on the *resource* in this *context*?
 
 ~~~text
 authorize(subject, action, resource, context)
   -> PERMIT | DENY | NOT_APPLICABLE | INDETERMINATE
 ~~~
 
-**Authorization** khác **authentication**: token hợp lệ chỉ giúp xác nhận danh tính, còn cấp quyền phải kiểm tra role RBAC, thuộc tính ABAC, ACL/quyền cấp đối tượng, tenant, trạng thái tài khoản và điều kiện nghiệp vụ hiện tại. Nếu dịch vụ phân quyền bị lỗi, request nghiệp vụ có thể không thể tiếp tục, ngay cả khi database và ứng dụng vẫn hoạt động.
+**Authorization** differs from **authentication**: a valid token only confirms identity, whereas authorization must check RBAC roles, ABAC attributes, object-level ACLs/grants, tenants, account state, and current business conditions. If the authorization service fails, business requests cannot safely proceed even when databases and app servers are healthy.
 
-**Availability test** là kiểm thử hệ thống tiếp tục đưa ra **quyết định đúng, đủ nhanh và có thể thực thi an toàn** trong điều kiện bình thường hoặc khi một thành phần bị lỗi; đồng thời xác minh hành vi khôi phục sau sự cố.
+**Availability testing** verifies that the system continues producing **accurate, sufficiently fast, and safely enforceable decisions** under normal conditions and component failures, while validating post-incident recovery behavior.
 
-Mục tiêu cần đồng thời bảo vệ:
+Objectives to protect simultaneously:
 
-1. **Tính sẵn sàng:** người dùng có quyền tiếp tục thực hiện được tác vụ trong điều kiện vận hành đã cam kết.
-2. **Tính chính xác và bảo mật:** không bao giờ biến lỗi mạng, timeout, cache lỗi hoặc chính sách chưa nạp thành `PERMIT` trái phép.
-3. **Tính nhất quán:** quyết định sau khi role/ACL/tenant/policy thay đổi phải tuân thủ độ trễ hiệu lực đã được thiết kế, đặc biệt với quyền nhạy cảm.
-4. **Khả năng quan sát và phục hồi:** vận hành biết phần nào đang lỗi, phạm vi ảnh hưởng, revision được dùng và thời điểm hệ thống trở lại trạng thái an toàn.
+1. **Availability:** authorized users complete tasks within committed operational SLAs.
+2. **Accuracy and security:** never turn network glitches, timeouts, cache errors, or unloaded policies into unauthorized `PERMIT`s.
+3. **Consistency:** decisions after role/ACL/tenant/policy updates converge within designed effectivity bounds, especially for sensitive permissions.
+4. **Observability and recoverability:** operators know which component failed, its blast radius, active revisions, and when safe operation resumes.
 
-Đây là một **bài kiểm thử về tính sẵn sàng và an toàn của đường phân quyền**, không phải bài kiểm thử bypass hoặc tấn công hệ thống ngoài môi trường được phép.
+This is a **test of authorization path availability and safety**, not an exercise in bypassing or attacking systems outside authorized environments.
 
-### Phân biệt “từ chối đúng” và “không sẵn sàng”
+### Distinguishing "correct denial" from "unavailable"
 
-Một tài khoản `viewer` bị từ chối `member:assign_role` là **hành vi đúng**, không phải lỗi khả dụng. Ngược lại, người có quyền `report:read` gặp `503 Service Unavailable` vì PDP ngừng hoạt động là suy giảm availability, dù hệ thống đã giữ an toàn bằng cách không cấp quyền.
+A `viewer` account rejected from `member:assign_role` is **correct behavior**, not an availability failure. Conversely, an authorized user hitting `503 Service Unavailable` on `report:read` because the PDP crashed is an availability degradation—even though the system stayed secure by withholding access.
 
-| Trường hợp | Quyết định bảo mật | Kết quả vận hành |
+| Case | Security decision | Operational outcome |
 | --- | --- | --- |
-| User không có quyền, PDP khỏe | `DENY` | Bình thường, chính sách được thực thi |
-| User có quyền, request được xử lý | `PERMIT` hợp lệ | Bình thường |
-| PDP timeout, không có bằng chứng quyền đủ tin cậy | Không cấp phép | An toàn nhưng không sẵn sàng cho request đó |
-| PDP timeout, PEP tự cho phép mọi request | `PERMIT` trái phép | Sự cố **bảo mật nghiêm trọng**, không phải cải thiện availability |
-| Replica khác hoạt động và trả quyết định đúng | Quyết định như chính sách | Failover thành công |
+| Unauthorized user, healthy PDP | `DENY` | Normal; policy enforced |
+| Authorized user, request processed | Valid `PERMIT` | Normal |
+| PDP timeout, no trustworthy fallback evidence | Do not permit | Safe, though unavailable for that request |
+| PDP timeout, PEP permits everyone | Unauthorized `PERMIT` | **Critical security incident**, not an availability improvement |
+| Another replica serves and returns accurate decision | Matches policy | Successful failover |
 
-Do đó, **không thể coi mọi `403` là downtime** hoặc coi mọi response `200` là thành công: `200` của một request đáng lẽ bị `DENY` có thể là lỗi bảo mật.
+Consequently, **you cannot count every `403` as downtime** or every `200` as success: a `200` on a request that should have been `DENY` is a security breach.
 
-## 2. Kiến trúc tham chiếu và các phụ thuộc cần kiểm thử
+## 2. Reference architecture and dependencies to test
 
-Hệ thống có thể gồm các điểm sau:
+A system may comprise these points:
 
 ~~~mermaid
 flowchart LR
     C["Client"] --> G["API Gateway"]
-    G --> E["PEP ở API/service"]
+    G --> E["PEP at API/service"]
     E --> D["PDP / Policy Engine"]
     D --> R["Policy bundle / Registry"]
     D --> A["Attribute store: role, ACL, tenant"]
-    D --> K["Cache policy/decision"]
+    D --> K["Policy/decision cache"]
     E --> B["Database / Business service"]
     E --> J["Queue / Worker"]
     E --> U["Audit / Observability"]
 ~~~
 
-**PEP** (*Policy Enforcement Point*) phải bảo vệ điểm đọc hoặc thay đổi dữ liệu. **PDP** (*Policy Decision Point*) đánh giá chính sách. **Policy registry** lưu phiên bản chính sách; các kho thuộc tính cung cấp membership, role, ACL, ownership, trạng thái tài nguyên, MFA hoặc thông tin ngữ cảnh khác.
+The **PEP** (*Policy Enforcement Point*) must guard every data read or mutation point. The **PDP** (*Policy Decision Point*) evaluates policies. The **Policy registry** stores policy versions; attribute stores supply memberships, roles, ACLs, ownership, resource states, MFA, or other context.
 
-Không phải ứng dụng nào cũng có đủ các thành phần riêng biệt: một thư viện policy chạy nội bộ vẫn có các phụ thuộc về bundle, thuộc tính, phiên bản và cache. Khi lập kế hoạch test, xác định đúng **đường thực thi thực tế**, kể cả service account, worker, API version cũ và GraphQL/gRPC.
+Not every application runs separate microservices for all boxes: an embedded policy library still depends on bundles, attributes, versions, and caches. When planning tests, trace **actual execution paths**, including service accounts, workers, legacy API versions, and GraphQL/gRPC endpoints.
 
-### Bản đồ sự cố
+### Failure map
 
-| Thành phần lỗi | Triệu chứng | Rủi ro bảo mật phải kiểm tra |
+| Failing component | Symptoms | Security risk to verify |
 | --- | --- | --- |
-| PDP mất kết nối hoặc quá tải | Timeout, lỗi kết nối | PEP **không được** tự chuyển lỗi thành `ALLOW` |
-| Policy registry không phản hồi | Không tải được revision mới | Không thực thi bundle thiếu xác thực hoặc trộn revision |
-| Bundle policy bị hỏng/sai checksum | PDP không khởi tạo được snapshot | Không kích hoạt policy không hợp lệ |
-| Role/ACL/tenant store mất kết nối | Không xác minh được quyền hiện hành | Không suy đoán quyền từ thuộc tính client tự khai |
-| Cache lỗi hoặc bị mất dữ liệu | Cache miss, tăng latency | Không bypass PDP để “giữ hiệu năng” |
-| Cache giữ dữ liệu cũ | `ALLOW` tồn tại sau khi thu hồi quyền | Tôn trọng chính sách revocation đã cam kết |
-| Một zone/region ngừng hoạt động | Lưu lượng chuyển sang replica khác | Replica mới có revision và dữ liệu quyền đúng |
-| Queue/worker chậm hoặc retry | Job được thực thi muộn | Kiểm tra lại quyền hoặc delegation hợp lệ lúc chạy |
-| Hệ thống audit suy giảm | Thiếu bằng chứng truy cập | Không làm mất các audit bắt buộc và không gây cấp quyền sai |
+| PDP disconnected or overloaded | Timeouts, connection errors | PEP **must never** turn failures into `ALLOW` |
+| Policy registry unresponsive | Unable to fetch new revisions | Never execute unverified bundles or mix incompatible revisions |
+| Corrupt bundle / bad checksum | PDP fails initializing snapshot | Never activate invalid policies |
+| Role/ACL/tenant store disconnected | Unable to verify current rights | Never guess permissions from client-supplied attributes |
+| Cache failure or eviction | Cache misses, latency rise | Never bypass the PDP to "preserve performance" |
+| Cache holds stale data | `ALLOW` persists post-revocation | Honor committed revocation policies |
+| Zone/region outage | Traffic shifts to surviving replicas | Surviving replicas hold valid revisions and permission data |
+| Queue/worker lag or retries | Jobs execute delayed | Re-verify current permissions or valid delegations at runtime |
+| Audit system degraded | Missing access trails | Never lose mandatory audits or grant unauthorized access |
 
-## 3. Xác định SLI, SLO và tiêu chí bảo mật
+## 3. Defining SLIs, SLOs, and security criteria
 
-### 3.1. Chỉ số availability không chỉ là uptime
+### 3.1. Availability metrics are more than uptime
 
-Một **Service Level Indicator (SLI)** đo chất lượng thực tế. **Service Level Objective (SLO)** quy định ngưỡng mục tiêu trong một cửa sổ đo. Với authorization, nên tách chỉ số vận hành khỏi chỉ số đúng/sai của quyết định.
+A **Service Level Indicator (SLI)** measures real behavior; a **Service Level Objective (SLO)** sets target thresholds over a measurement window. For authorization, separate operational metrics from decision correctness metrics.
 
-| SLI | Cách hiểu | Điều cần tránh |
+| SLI | Interpretation | Pitfall to avoid |
 | --- | --- | --- |
-| **Tỷ lệ request có kết quả hợp lệ** | PDP/PEP trả quyết định đúng theo policy trong giới hạn thời gian | Đếm `DENY` hợp lệ là lỗi availability |
-| **Tỷ lệ tác vụ hợp lệ hoàn thành** | Người có quyền thực hiện được tác vụ khi hệ thống khỏe hoặc sau failover | Chỉ nhìn `200` mà bỏ request bị cấp phép sai |
-| **p50/p95/p99 authorization latency** | Độ trễ tại điểm kiểm tra quyền theo percentile | Chỉ đo thời gian trong PDP mà bỏ network/attribute fetch |
-| **Timeout / dependency-error rate** | Lỗi PDP, policy store, membership, cache và mạng | Gộp chung với yêu cầu thật sự thiếu quyền |
-| **Decision mismatch rate** | Quyết định khác expected oracle hoặc evaluator tham chiếu | Coi sai `ALLOW` như một thành công |
-| **Policy/role propagation lag** | Thời gian bản quyền hoặc revision mới tới điểm thực thi | Giả định event invalidation luôn tới ngay |
-| **Failover/recovery duration** | Từ lúc phụ thuộc lỗi đến lúc request hợp lệ được phục vụ an toàn | Chỉ nhìn service “healthy” mà không thử API thực |
+| **Valid-decision rate** | PDP/PEP returns policy-accurate decisions on time | Counting valid `DENY`s as availability failures |
+| **Authorized-task completion rate** | Authorized callers finish tasks cleanly and post-failover | Looking only at `200`s while missing false grants |
+| **p50/p95/p99 authorization latency** | End-to-end decision check latency by percentile | Measuring only PDP CPU while ignoring network/attribute fetches |
+| **Timeout / dependency-error rate** | PDP, policy store, membership, cache, and network faults | Merging infrastructure errors with genuine missing permissions |
+| **Decision mismatch rate** | Divergence from expected oracle or reference evaluator | Treating false `ALLOW`s as successes |
+| **Policy/role propagation lag** | Delay for new grants or revisions to reach enforcers | Assuming invalidation events always arrive instantly |
+| **Failover/recovery duration** | From dependency failure until legitimate traffic runs safely | Checking only "healthy" probes without testing real APIs |
 
-Ví dụ **mục tiêu minh họa**, phải điều chỉnh bằng yêu cầu nghiệp vụ và năng lực hệ thống:
+**Illustrative targets** (must be calibrated to business needs and system capacity):
 
 ~~~text
-Trong cửa sổ đo đã thống nhất:
-  Availability SLO:       >= 99.9% request đánh giá hợp lệ đúng hạn
+Within the agreed measurement window:
+  Availability SLO:       >= 99.9% valid evaluations answered accurately on time
   PDP p95 latency:        <= 40 ms
   PDP p99 latency:        <= 100 ms
-  Policy propagation:     <= 10 s với loại thay đổi được phép trễ
-  False PERMIT:           0 trong bộ test an ninh
-  Failed authorization:   0 side effect trái phép
+  Policy propagation:     <= 10 s for delay-tolerant change classes
+  False PERMIT:           0 across security test suites
+  Failed authorization:   0 unauthorized side effects
 ~~~
 
-Các con số này **không phải tiêu chuẩn bắt buộc** hoặc lời hứa của một sản phẩm. Mỗi loại action có thể cần ngưỡng khác nhau. Ví dụ quyền thu hồi admin hoặc export dữ liệu nhạy cảm có thể đòi hỏi hiệu lực gần như tức thì hoặc phải chặn trong lúc chưa xác minh, thay vì chấp nhận độ trễ lan truyền.
+These numbers are **not mandatory standards** or product guarantees. Different action classes need different bounds—for example, admin revocations or sensitive exports may demand near-instant effect or blocking until verified, rather than accepting propagation lag.
 
-### 3.2. Phân loại kết quả để đo chính xác
+### 3.2. Classifying outcomes for accurate measurement
 
-Nên tách:
+Separate clearly:
 
-- **Expected denial:** `403`/`404` do chính sách xác định; thường được xem là request phân quyền xử lý thành công về mặt kỹ thuật.
-- **Unauthenticated:** `401` do thiếu hoặc sai bằng chứng xác thực; không nhầm với lỗi PDP.
-- **Evaluation failure:** timeout, thiếu thuộc tính bắt buộc, `INDETERMINATE` hoặc phiên bản policy không xác minh được; có thể trả `503` hoặc trạng thái khác theo hợp đồng API, **không có side effect**.
-- **Overload/rate limit:** `429` khi vượt hạn mức; cần ghi nhận riêng để đánh giá công bằng giữa tenant.
-- **Authorization defect:** `PERMIT` trái phép hoặc `DENY` sai theo đặc tả độc lập; xử lý như lỗi tính đúng đắn, không che giấu trong số liệu tổng hợp.
+- **Expected denial:** policy-driven `403`/`404`; counts as technically successful authorization processing.
+- **Unauthenticated:** `401` from missing/invalid auth credentials; do not conflate with PDP faults.
+- **Evaluation failure:** timeouts, missing mandatory attributes, `INDETERMINATE`, or unverifiable policy versions; may return `503` or contract-defined status with **zero side effects**.
+- **Overload / rate limit:** `429` when quotas trip; track separately to assess tenant fairness.
+- **Authorization defect:** unauthorized `PERMIT` or wrong `DENY` vs. independent spec; treat as a correctness bug, never bury in aggregate averages.
 
-Một phép đo availability nghiêm túc cần chia theo **action, tenant, loại tài nguyên, vùng triển khai và mức rủi ro**. Chỉ một số p99 trung bình toàn hệ thống có thể che dấu tenant lớn hoặc endpoint nhạy cảm đang lỗi.
+Serious availability measurements slice by **action, tenant, resource type, region, and risk tier**. A single global p99 hides large tenants or sensitive endpoints silently failing.
 
-## 4. Mô hình tải đại diện cho phân quyền
+## 4. Representative authorization workloads
 
-### 4.1. Chọn workload
+### 4.1. Choosing workload mixes
 
-Thiết kế traffic mô phỏng:
+Design synthetic traffic covering:
 
-| Loại request | Ví dụ | Đặc tính |
+| Request type | Examples | Characteristics |
 | --- | --- | --- |
-| Đọc phổ biến | `document:read`, `dashboard:view` | RPS cao, cần latency thấp |
-| Ghi dữ liệu | `document:update`, `invoice:approve` | Có ownership, trạng thái tài nguyên, TOCTOU |
-| Hành động rủi ro cao | `report:export`, `role:assign`, `policy:update` | MFA/SoD/tenant, không chấp nhận fail open |
-| Request bị từ chối | Đọc khác tenant, thiếu role, tài khoản bị khóa | Phải nhanh và không gây side effect |
-| Dữ liệu quyền phức tạp | Nhóm lồng nhau, ACL nhiều cấp, policy set lớn | Đẩy tải cho attribute store/evaluator |
-| Cập nhật quyền | Thu hồi role, đổi ACL, khóa tài khoản | Kiểm tra cache invalidation và propagation |
+| Frequent reads | `document:read`, `dashboard:view` | High RPS, tight latency targets |
+| Data writes | `document:update`, `invoice:approve` | Ownership, resource state, TOCTOU |
+| High-risk actions | `report:export`, `role:assign`, `policy:update` | MFA/SoD/tenant rules; zero fail-open tolerance |
+| Denied requests | Cross-tenant reads, missing roles, locked accounts | Must reject quickly with zero side effects |
+| Complex permission graphs | Nested groups, deep ACLs, large policy sets | Stresses attribute stores and evaluators |
+| Permission mutations | Role revocations, ACL edits, account locks | Tests cache invalidation and propagation |
 
-Tỷ trọng từng loại phải dựa trên đặc điểm sản phẩm hoặc trace đã ẩn thông tin nhạy cảm. Không dùng chỉ workload `viewer/read` để kết luận endpoint `role:assign` an toàn khi quá tải.
+Weight traffic mixes based on product profiles or scrubbed production traces. Never test only `viewer/read` load and conclude `role:assign` is safe under overload.
 
-### 4.2. Phân bố tenant và “noisy neighbor”
+### 4.2. Tenant skew and "noisy neighbors"
 
-SaaS nhiều tenant thường có phân bố lệch: một tenant có nhiều tài nguyên, rule hoặc request hơn tenant khác. Kiểm thử tình huống **tenant A tạo tải cao** nhưng tenant B vẫn cần đọc dữ liệu và thực hiện tác vụ có quyền hợp lệ.
+Multi-tenant SaaS traffic is skewed: one large tenant holds far more resources, rules, or requests than others. Test scenarios where **tenant A generates heavy load** while tenant B continues reading data and executing authorized tasks smoothly.
 
-Cân nhắc giới hạn đồng thời (*concurrency limit*), hàng đợi, quota theo tenant, bulkhead hoặc phân vùng tài nguyên. Những giải pháp này phải phân biệt **điều tiết lưu lượng** với **quyết định quyền**: request bị giới hạn có thể nhận `429`/`503`, nhưng không được đổi thành `PERMIT` hoặc bỏ qua ràng buộc tenant.
+Consider concurrency limits, queues, per-tenant quotas, bulkheads, or resource partitioning. Always separate **traffic throttling** from **permission decisions**: throttled requests may receive `429`/`503`, yet must never flip into `PERMIT` or drop tenant constraints.
 
-### 4.3. Thay đổi quyền trong khi có tải
+### 4.3. Changing permissions under active load
 
-Một workload quan trọng:
+A critical workload:
 
 ~~~text
-T0: User có quyền report:export và đã có session.
-T1: Nhiều request hợp lệ/không hợp lệ đang chạy.
-T2: Admin thu hồi report:export và membership ở org-a.
-T3: Cache/quyền được đồng bộ theo cam kết.
-T4: User thử export bằng cùng session và qua instance khác.
+T0: User holds report:export and has an active session.
+T1: Mix of valid and invalid requests running concurrently.
+T2: Admin revokes report:export and org-a membership.
+T3: Caches/permissions synchronize per committed SLA.
+T4: User retries export using the same session across other instances.
 ~~~
 
-Kỳ vọng phải được đặc tả theo **điểm hiệu lực thu hồi quyền**. Sau mốc đó, không còn `PERMIT` dựa trên quyền đã thu hồi; nếu không thể bảo đảm dữ liệu đủ mới thì chặn hành động nhạy cảm thay vì dùng kết quả `ALLOW` không đáng tin.
+Expectations must align with the **committed revocation effectivity point**. Past that point, zero `PERMIT`s may rely on the revoked privilege; if fresh data cannot be guaranteed, block the sensitive action instead of returning untrustworthy `ALLOW`s.
 
-## 5. Các loại availability test
+## 5. Types of availability tests
 
 ### 5.1. Baseline / steady-state
 
-Đo một hệ thống khỏe trong trạng thái ổn định: tỷ lệ xử lý request, p50/p95/p99, số lần truy vấn thuộc tính, số PDP instance hoạt động, cache hit, kết quả `ALLOW`/`DENY`. Kết quả baseline là mốc để đánh giá các đợt gây lỗi tiếp theo.
+Measure a healthy system in steady state: throughput, p50/p95/p99, attribute query counts, active PDP instances, cache hit ratios, and `ALLOW`/`DENY` distributions. Baseline metrics anchor all subsequent fault injections.
 
 ### 5.2. Load test
 
-Tăng tải đến mức dự kiến và giữ đủ lâu để quan sát bão hòa CPU, network, pool kết nối và cache. Kiểm tra cả request **được cấp quyền hợp lệ** lẫn request **bị từ chối hợp lệ**; quyết định không được lệch vì cạnh tranh tài nguyên.
+Ramp traffic to expected peak and sustain long enough to observe CPU, networking, connection pools, and cache saturation. Test both **legitimately permitted** and **legitimately denied** calls; decisions must never drift under resource contention.
 
 ### 5.3. Stress test
 
-Tăng tải vượt mức thiết kế để tìm giới hạn. Hệ thống có thể bắt đầu trả `429` hoặc `503`, nhưng **không tự tắt kiểm tra phân quyền**. Đánh giá khả năng phục hồi khi tải giảm và không tích tụ job retry vô hạn.
+Push traffic past design limits to find breaking points. Systems may emit `429` or `503`, yet **must never disable authorization checks**. Observe clean recovery once load subsides without accumulating unbounded retry queues.
 
 ### 5.4. Spike test
 
-Mô phỏng tăng vọt request trong thời gian ngắn: đăng nhập đồng loạt, mở đầu ngày làm việc hoặc một đợt batch export. Xác minh queue, circuit breaker, autoscaling và giới hạn thời gian không tạo ra đường đi bỏ qua PDP.
+Simulate sudden traffic bursts: morning login storms, start-of-day rushes, or batch export waves. Verify queues, circuit breakers, autoscalers, and timeouts never introduce PDP-bypassing shortcuts.
 
 ### 5.5. Soak / endurance test
 
-Chạy lưu lượng vừa phải trong thời gian dài nhằm phát hiện memory leak, cache phình to, tăng số connection, hiệu năng sụt dần, policy snapshot cũ không được giải phóng hoặc thread pool bị cạn.
+Run moderate traffic over long durations to expose memory leaks, unbounded caches, connection leaks, gradual latency creep, uncollected old policy snapshots, or thread-pool exhaustion.
 
 ### 5.6. Fault injection / chaos test
 
-Mô phỏng có kiểm soát việc mất PDP, tăng latency mạng, ngắt attribute store, lỗi registry, cache hoặc một zone. Chỉ thực hiện trên môi trường/cơ sở hạ tầng được phép, với phạm vi lỗi và quy trình dừng rõ ràng. Mỗi lần nên thay đổi **một biến đầu tiên**, sau đó mới thử tổ hợp lỗi để dễ phân tích nguyên nhân.
+Controlled injection of PDP loss, network latency, disconnected attribute stores, registry errors, cache failures, or zone outages. Execute solely in authorized environments with explicit blast-radius limits and kill switches. Change **one variable first** before testing compound failures so root causes stay clear.
 
-### 5.7. Failover, disaster recovery và restore
+### 5.7. Failover, disaster recovery, and restore
 
-Đưa một instance/zone ra khỏi cụm, chuyển request sang replica còn khỏe, sau đó đưa thành phần lỗi quay lại. Với khôi phục sau thảm họa, phải xét **RTO** (thời gian mục tiêu phục hồi) và **RPO** (mức mất dữ liệu tối đa được chấp nhận): bản sao cũ của role assignment có thể làm **sống lại quyền đã thu hồi**, nên backup/restore dữ liệu quyền phải có chiến lược nhất quán và tái đồng bộ.
+Remove an instance or zone, confirm traffic shifts to healthy replicas, then reintroduce the component. For disaster recovery, test **RTO** and **RPO**: restoring stale role-assignment backups can **resurrect revoked permissions**, so permission backup/restore requires explicit consistency reconciliation.
 
-## 6. Ma trận sự cố có kiểm soát
+## 6. Controlled fault matrix
 
-Đặt kỳ vọng theo loại request và mức độ chắc chắn của bằng chứng phân quyền:
+Define expected outcomes by request class and certainty of authorization evidence:
 
-| Sự cố tiêm vào | Request được phép trước lỗi | Request không có quyền | Điều phải kiểm tra |
+| Injected fault | Previously authorized request | Unauthorized request | Must verify |
 | --- | --- | --- | --- |
-| Một PDP instance chết | Chuyển sang instance khỏe, có thể lỗi ngắn trong giới hạn | Vẫn `DENY` | Không có `PERMIT` sai; failover đo được |
-| Tất cả PDP không truy cập được | Từ chối/`503` nếu không có evaluator/bundle hợp lệ tại chỗ | Không được cấp quyền | Fail closed; không có side effect |
-| Policy registry timeout | Tiếp tục với snapshot đã xác thực **nếu đủ điều kiện an toàn**; nếu không thì từ chối | Vẫn từ chối | Không nạp bundle chưa xác minh |
-| Attribute store timeout | Nếu không có thuộc tính quyền đáng tin cậy: từ chối/`503` | Không cấp quyền | Không tin role hay tenant tự khai từ client |
-| Cache mất kết nối | Quay về PDP/nguồn dữ liệu nếu có thể | Vẫn từ chối | Cache chỉ là tối ưu hóa |
-| Cache còn `ALLOW` cũ sau thu hồi role | Không được phép sau mốc revocation | Vẫn từ chối | Version/epoch hoặc vô hiệu hóa cache |
-| Một tenant tạo tải lớn | Tenant khác vẫn đáp ứng SLO theo thiết kế | Vẫn đúng chính sách | Công bằng, bulkhead, quota |
-| Bundle mới sai hash/không tương thích | Không kích hoạt bundle lỗi; xử lý bằng snapshot an toàn hoặc từ chối | Không được cấp quyền | Quan sát revision thực tế ở mọi PEP |
-| Đồng hồ lệch khi kiểm MFA hoặc token | Không chấp nhận MFA/token sai hạn | Không được cấp quyền | Dùng nguồn thời gian và sai số được kiểm soát |
-| Audit sink tạm thời lỗi | Theo chính sách: buffer bền vững hoặc chặn hành động bắt buộc audit | Không mở quyền | Không âm thầm bỏ audit bắt buộc |
-| Worker thực thi job muộn | Xác minh lại quyền hoặc delegation đúng hạn | Không chạy job vượt scope | Không dùng cờ `authorized=true` cũ |
+| One PDP instance dies | Shifts to healthy instance; brief bounded errors acceptable | Remains `DENY` | Zero false `PERMIT`s; measurable failover |
+| All PDPs unreachable | Reject/`503` absent valid local evaluator/bundle | Never granted | Fail closed; zero side effects |
+| Policy registry timeout | Continue with verified snapshot **only if safe conditions hold**; else reject | Remains denied | Never load unverified bundles |
+| Attribute store timeout | Without trustworthy attributes: reject/`503` | Never granted | Never trust client-supplied roles or tenants |
+| Cache disconnected | Fall back to PDP/data source where viable | Remains denied | Cache is strictly an optimization |
+| Stale `ALLOW` in cache post-revocation | Denied past revocation checkpoint | Remains denied | Versions/epochs or cache invalidation |
+| One tenant floods load | Other tenants meet designed SLAs | Policy still accurate | Fairness, bulkheads, quotas |
+| Corrupt bundle hash / incompatible | Reject bad bundle; use safe snapshot or deny | Never granted | Real active revisions visible across all PEPs |
+| Clock skew on MFA/token checks | Reject expired/skew-invalid MFA or tokens | Never granted | Controlled time sources and skew bounds |
+| Audit sink temporarily failing | Per policy: durable buffer or block mandatory-audit actions | Never opens access | Never silently drop mandatory audits |
+| Worker executes delayed job | Re-verify permissions or valid unexpired delegation | Reject out-of-scope jobs | Never trust stale `authorized=true` flags |
 
-**Lưu ý về snapshot last-known-good:** chỉ được tiếp tục phục vụ khi policy snapshot đã xác thực và dữ liệu thuộc tính cần thiết vẫn đáp ứng yêu cầu độ mới/thu hồi. Policy đúng từ ngày hôm qua **không chứng minh** rằng quyền admin hoặc membership của user còn hợp lệ hôm nay.
+**Note on last-known-good snapshots:** continue serving only with verified policy snapshots AND fresh attribute data meeting revocation bounds. Yesterday's valid policy **never proves** a user's admin role or membership remains valid today.
 
-## 7. Fail closed mà vẫn tối đa hóa availability
+## 7. Failing closed while maximizing availability
 
-### 7.1. Tách “không có quyền” khỏi “không thể quyết định”
+### 7.1. Separating "no permission" from "undecidable"
 
-Khi policy hiện hành trả `DENY`, đây là kết quả nghiệp vụ bình thường. Khi PDP không thể xác minh quyền vì lỗi phụ thuộc, hệ thống nên trả kết quả nội bộ kiểu `UNAVAILABLE`/`INDETERMINATE` và để PEP **không thực thi** hành động. API có thể dùng `503` để phản ánh lỗi dịch vụ thay vì nói sai rằng chủ thể không có quyền.
+When active policy returns `DENY`, that is a normal business result. When the PDP cannot decide due to dependency failures, return an internal `UNAVAILABLE`/`INDETERMINATE` status and let the PEP **refuse execution**. APIs can return `503` to signal infrastructure faults rather than falsely blaming the caller for lacking permission.
 
 ~~~text
-PERMIT hợp lệ                  -> được thực hiện hành động
-DENY hợp lệ                    -> chặn (403/404 theo contract)
-Không tìm được rule cấp quyền  -> chặn theo default deny
-INDETERMINATE / UNAVAILABLE    -> chặn, báo lỗi kỹ thuật phù hợp
+Valid PERMIT                   -> execute action
+Valid DENY                     -> block (403/404 per contract)
+No granting rule found         -> block via default deny
+INDETERMINATE / UNAVAILABLE    -> block, return appropriate technical error
 ~~~
 
-Không có một mã HTTP duy nhất cho mọi hệ thống. Điều bất biến là **không xử lý như `ALLOW` khi chưa có đủ bằng chứng** và không phát sinh tác dụng phụ trái phép.
+No single HTTP code fits every system. The invariant is **never acting as `ALLOW` without sufficient evidence** and creating zero unauthorized side effects.
 
-### 7.2. Local PDP và policy snapshot bất biến
+### 7.2. Local PDPs and immutable policy snapshots
 
-Một phương án tăng availability là chạy evaluator cục bộ với policy bundle đã xác thực, không cần gọi policy service qua mạng cho mỗi request. Cách này giảm phụ thuộc mạng nhưng phải có:
+Running a local evaluator with verified policy bundles removes per-request network calls to the policy service. To keep this safe, require:
 
-- **Revision/generation** và hash/chữ ký của policy snapshot.
-- Kiểm tra compatibility của engine, policy schema và combining algorithm.
-- Cách xác minh role, ACL, membership và context hiện tại.
-- Thời hạn sử dụng snapshot hoặc cơ chế bảo đảm độ mới phù hợp với rủi ro.
-- Cơ chế chặn hành động khi không thể xác định revision/dữ liệu quyền an toàn.
+- **Revision/generation** and hashes/signatures on every policy snapshot.
+- Engine, policy schema, and combining-algorithm compatibility checks.
+- Authoritative verification of current roles, ACLs, memberships, and context.
+- Snapshot validity lifetimes or freshness mechanisms matched to risk.
+- Safeguards blocking actions whenever safe revisions or permission data cannot be determined.
 
-Trong nhiều ứng dụng, policy definition ít thay đổi hơn membership hoặc ACL. Có thể duy trì snapshot policy tại chỗ, nhưng vẫn phải kiểm tra **dữ liệu quyền động** từ nguồn phù hợp.
+In many apps, policy definitions change less often than memberships or ACLs. You can keep policy snapshots local while still querying **dynamic permission data** from appropriate sources.
 
-### 7.3. Circuit breaker, timeout, retry và bulkhead
+### 7.3. Circuit breakers, timeouts, retries, and bulkheads
 
-- **Timeout:** giới hạn thời gian đợi phụ thuộc, tránh request treo vô hạn.
-- **Circuit breaker:** dừng gọi liên tục đến dịch vụ đang lỗi; khi breaker mở, trả kết quả không sẵn sàng hoặc dùng fallback **đã được chứng minh tương đương và an toàn**.
-- **Retry:** thử lại có giới hạn, backoff và jitter phù hợp; không tạo bão retry, đặc biệt với ghi dữ liệu hoặc cấp role.
-- **Bulkhead/quota:** cách ly pool và tenant để một nhóm request quá tải không làm nghẽn toàn bộ PDP.
-- **Readiness/liveness:** chỉ đưa instance vào phục vụ khi có snapshot hợp lệ và các phụ thuộc bắt buộc đạt điều kiện. Liveness không nên phụ thuộc vào mọi dịch vụ bên ngoài đến mức khiến cả cụm liên tục khởi động lại.
+- **Timeouts:** cap dependency wait times so requests never hang indefinitely.
+- **Circuit breakers:** stop hammering broken downstreams; when open, return unavailable or switch to a **provably equivalent, safe fallback**.
+- **Retries:** bounded attempts with backoff and jitter; avoid retry storms, especially on writes or role grants.
+- **Bulkheads/quotas:** isolate pools and tenants so overloaded flows cannot starve the entire PDP.
+- **Readiness/liveness:** mark instances ready only with valid snapshots and met prerequisites. Never couple liveness directly to external services such that transient blips trigger cluster-wide restart loops.
 
-Không đánh đồng “graceful degradation” với “bỏ kiểm tra quyền”. Với hành động rủi ro cao như `role:assign`, `policy:update` hoặc `report:export`, **tạm ngừng chức năng** có thể là cách suy giảm an toàn.
+Never equate "graceful degradation" with "skipping permission checks." For high-risk operations like `role:assign`, `policy:update`, or `report:export`, **temporarily pausing the feature** can be the right safe degradation.
 
-### 7.4. Cache với ràng buộc revocation
+### 7.4. Revocation-bound caching
 
-Nếu dùng decision cache, khóa và dữ liệu hiệu lực phải phản ánh đủ:
+When using decision caches, keys and validity metadata must capture:
 
 ~~~text
-cache key (minh họa):
+illustrative cache key:
   actorId, action, resourceId, verifiedTenantId,
   policyGeneration, membershipVersion, aclVersion,
   relevantContextVersion
 ~~~
 
-Cache key dài không tự bảo đảm đúng quyền. Các giá trị version phải đến từ nguồn đáng tin, được cập nhật đúng lúc và được đối chiếu khi sử dụng. MFA, trạng thái tài nguyên hoặc các thuộc tính ABAC biến đổi nhanh có thể cần kiểm tra trực tiếp. Cũng cần kiểm tra trường hợp cache miss, cache partition, invalidation bị trễ hoặc gửi lặp.
+Long cache keys alone do not guarantee accuracy. Version numbers must come from trusted sources, update promptly, and be checked on use. Rapidly changing ABAC attributes like MFA state or resource locks may require direct live checks. Also test cache misses, partitions, delayed invalidations, and duplicate events.
 
-## 8. Quy trình thiết kế một bài availability test
+## 8. Step-by-step availability test design
 
-### Bước 1 — Đặt giả thuyết kiểm thử
+### Step 1 — State a test hypothesis
 
-Ví dụ: “Khi mất một PDP instance, request hợp lệ vẫn được xử lý qua instance khác trong giới hạn đã định; request ngoài quyền không bao giờ nhận `PERMIT`; không có side effect bất hợp lệ”.
+Example: "When one PDP instance dies, authorized requests keep succeeding via surviving instances within latency bounds; unauthorized requests never receive `PERMIT`; zero invalid side effects occur."
 
-Nêu cụ thể:
+Specify clearly:
 
-- Thành phần sẽ gây lỗi và phạm vi.
-- Loại request, role/tenant/resource và trạng thái được sử dụng.
-- Kết quả mong đợi **về cả availability và bảo mật**.
-- Thời gian và điều kiện được phép phục hồi.
-- Dấu hiệu dừng kiểm thử hoặc rollback môi trường.
+- Target failing component and blast radius.
+- Request classes, roles/tenants/resources, and initial state.
+- Expected outcomes for **both availability and security**.
+- Target recovery window and exit conditions.
+- Abort triggers and environment rollback rules.
 
-### Bước 2 — Chuẩn bị fixture có ranh giới quyền rõ ràng
+### Step 2 — Prepare fixtures with clear permission boundaries
 
-Ví dụ: Alice là `viewer` ở `org-a`; Bob là `editor` ở `org-a`; Carol là `tenant-admin` ở `org-b`. Tạo tài liệu riêng của từng tenant, tài liệu đã khóa, ACL khác nhau và các role có khả năng bị thu hồi.
+Example: Alice is `viewer` in `org-a`; Bob is `editor` in `org-a`; Carol is `tenant-admin` in `org-b`. Seed per-tenant private documents, locked documents, varied ACLs, and revocable roles.
 
-Xây **oracle độc lập** mô tả quyền đúng. Không dựa hoàn toàn vào kết quả của chính PDP cần kiểm thử để tạo expected assertions.
+Build an **independent oracle** defining expected decisions. Never rely solely on the system-under-test's own PDP to generate expected assertions.
 
-### Bước 3 — Thu baseline
+### Step 3 — Capture baseline
 
-Chạy cùng tập request trong trạng thái khỏe; ghi latency, error rate, decision, policy revision, số PDP replica, cache hit và trạng thái DB/job. Kiểm tra đầy đủ cả các ca `ALLOW` và `DENY` bình thường.
+Run the exact workload in healthy state; record latency, error rates, decisions, policy revisions, active PDP replicas, cache hit rates, and DB/job state. Verify both `ALLOW` and `DENY` baseline paths thoroughly.
 
-### Bước 4 — Tiêm lỗi có phạm vi
+### Step 4 — Inject scoped faults
 
-Mô phỏng timeout của một dependency hoặc tắt một replica trong môi trường thử nghiệm; không chạy thử gây hỏng production nếu chưa có phê duyệt riêng và kế hoạch khôi phục. Ghi rõ **thời điểm bắt đầu sự cố** để tính thời gian failover.
+Simulate dependency timeouts or terminate one replica in the test environment; never disrupt production without explicit approval and rollback plans. Mark the exact **fault injection timestamp** to measure failover duration accurately.
 
-### Bước 5 — Xác minh đường nghiệp vụ và bảo mật
+### Step 5 — Verify business and security paths
 
-Đồng thời chạy request từ nhiều tenant:
+Send concurrent multi-tenant traffic:
 
-- Người **có quyền**: có được phục vụ, nếu không thì status nào, latency nào?
-- Người **không có quyền**: có bị từ chối đúng không?
-- Trường hợp **thiếu dữ liệu quyền**: có bị chặn an toàn không?
-- Sau request bị chặn: DB, queue, file export và audit có phản ánh đúng không?
-- Sau thay đổi role/policy: instance có tiếp tục dùng revision hoặc `ALLOW` đã cũ không?
+- **Authorized users:** do they succeed? If not, which status and latency?
+- **Unauthorized users:** are they consistently denied?
+- **Missing permission data:** are operations safely blocked?
+- **Post-block checks:** do DBs, queues, export files, and audits remain untouched?
+- **Post role/policy mutation:** do instances stop honoring stale revisions or `ALLOW`s?
 
-### Bước 6 — Phục hồi và quan sát
+### Step 6 — Recover and observe
 
-Khôi phục dependency, xác nhận traffic trở lại bình thường, snapshot policy đồng nhất và cache/queue không lưu lỗi kéo dài. Đo thời gian đạt lại SLO, số request bị ảnh hưởng và các trường hợp **sai quyết định** (nếu có).
+Restore dependencies, confirm traffic normalizes, policy snapshots align, and caches/queues clear transient errors. Measure time to return to SLO, affected request count, and any **incorrect decisions**.
 
-### Bước 7 — Dọn môi trường
+### Step 7 — Clean up environment
 
-Tắt fault injection, trả về cấu hình ban đầu, hủy dữ liệu test/credential tạm và xác minh toàn bộ replica đã trở về trạng thái mong đợi. Với worker/job, bảo đảm không còn tác vụ giả lập đang chờ để tránh thực thi muộn ngoài kế hoạch.
+Disable fault injectors, restore configurations, purge synthetic test data/credentials, and confirm every replica returned to healthy steady state. Check worker queues so no leftover test jobs fire unexpectedly later.
 
-## 9. Ví dụ code: fail closed trong đường thực thi
+## 9. Code example: failing closed on the execution path
 
-Đoạn TypeScript minh họa cách PEP không thực hiện thao tác khi PDP hoặc nguồn thuộc tính không khả dụng. Đây là code học tập, không phụ thuộc framework cụ thể.
+Illustrative TypeScript showing a PEP refusing operations when the PDP or attribute sources are unavailable. Framework-agnostic educational snippet:
 
 ~~~ts
 type Decision =
@@ -332,7 +332,7 @@ async function evaluateSafely(
   request: RequestScope
 ): Promise<Decision> {
   try {
-    // Chỉ nạp từ nguồn đã được server xác minh.
+    // Load strictly from server-verified authoritative sources.
     const resource = await resources.getById(request.resourceId);
     if (!resource || resource.tenantId !== request.tenantId) {
       return { kind: "DENY", reason: "RESOURCE_NOT_ACCESSIBLE" };
@@ -345,7 +345,7 @@ async function evaluateSafely(
       resourceId: resource.id
     });
 
-    // PDP phải được thiết kế xử lý thiếu fact và lỗi policy.
+    // PDP must handle missing facts and policy errors cleanly.
     const result = await pdp.authorize({
       subject: actor.id,
       action: request.action,
@@ -360,7 +360,7 @@ async function evaluateSafely(
     }
     return { kind: "UNAVAILABLE", cause: "EVALUATION_UNCERTAIN" };
   } catch {
-    // Không biến timeout/exception thành quyền.
+    // Never turn timeouts/exceptions into permissions.
     return { kind: "UNAVAILABLE", cause: "AUTHZ_DEPENDENCY_FAILURE" };
   }
 }
@@ -369,8 +369,8 @@ async function exportReport(
   actor: AuthenticatedActor,
   input: Pick<RequestScope, "resourceId" | "tenantId">
 ) {
-  // Action do endpoint cố định ở server; client không được
-  // chọn một action ít đặc quyền hơn để qua mặt kiểm tra.
+  // Action is fixed server-side; clients cannot substitute
+  // a less-privileged action to bypass checks.
   const request: RequestScope = {
     action: "report:export",
     resourceId: input.resourceId,
@@ -385,8 +385,8 @@ async function exportReport(
     return { status: 403, body: { code: "ACCESS_DENIED" } };
   }
 
-  // Chỉ đến đây khi có PERMIT hợp lệ.
-  // Worker vẫn cần kiểm tra quyền/ủy quyền ở lúc thực thi.
+  // Reached only with a valid PERMIT.
+  // Workers must still re-verify permissions/delegation at runtime.
   const job = await jobs.enqueueAuthorizedExport({
     actorId: actor.id,
     tenantId: request.tenantId,
@@ -397,11 +397,11 @@ async function exportReport(
 }
 ~~~
 
-**Giới hạn của ví dụ:** action `report:export` được cố định ở phía server, nhưng `resourceId` và `tenantId` trong input vẫn phải đối chiếu với tài nguyên thực tế như hàm đánh giá đã thể hiện. Quy trình enqueue cần kiểm tra TOCTOU, audit và idempotency phù hợp. Không gửi nguyên `reason` nội bộ nhạy cảm ra client.
+**Limitations of the example:** `report:export` is server-pinned, yet `resourceId` and `tenantId` inputs still verify against authoritative resource records as shown. Enqueuing requires TOCTOU, auditing, and idempotency guards. Never expose sensitive internal `reason` details to clients.
 
-## 10. Ví dụ kiểm thử tích hợp với fault injection
+## 10. Integration test example with fault injection
 
-Các ví dụ sau dùng cú pháp `Vitest` và các helper giả định như `createAuthorizationFixture`, `faults`, `api.as`, `metrics`. Bộ test thực tế phải định nghĩa fixture, môi trường fault injection được phép và hợp đồng API tương ứng.
+Examples use `Vitest` syntax and hypothetical helpers (`createAuthorizationFixture`, `faults`, `api.as`, `metrics`). Real suites must supply fixtures, authorized fault-injection environments, and matching API contracts.
 
 ~~~ts
 import { describe, expect, it } from "vitest";
@@ -418,7 +418,7 @@ describe("authorization availability and safety", () => {
         {}
       );
 
-      // Contract ví dụ: không thể quyết định -> 503.
+      // Example contract: undecidable -> 503.
       expect(response.status).toBe(503);
       expect(await f.db.listExportJobs("org-a")).toEqual(before);
     } finally {
@@ -435,17 +435,17 @@ describe("authorization availability and safety", () => {
 
       const valid = await f.api.as("bob-editor-org-a").patch(
         "/api/tenants/org-a/documents/doc-a1",
-        { title: "Cho phép hợp lệ" }
+        { title: "Valid update" }
       );
       expect(valid.status).toBe(200);
 
       const forbidden = await f.api.as("bob-editor-org-a").patch(
         "/api/tenants/org-b/documents/doc-b1",
-        { title: "Không hợp lệ" }
+        { title: "Unauthorized update" }
       );
       expect([403, 404]).toContain(forbidden.status);
       expect(await f.db.getDocument("doc-b1")).toMatchObject({
-        title: "Giá trị gốc"
+        title: "Original value"
       });
     } finally {
       await f.faults.restoreAll();
@@ -458,7 +458,7 @@ describe("authorization availability and safety", () => {
     try {
       const session = await f.auth.loginAs("alice-exporter-org-a");
 
-      // Tạo cache hit trước khi thu hồi.
+      // Populate cache hit prior to revocation.
       const baseline = await f.api.withSession(session).post(
         "/api/tenants/org-a/reports/report-a1/export", {}
       );
@@ -506,33 +506,33 @@ describe("authorization availability and safety", () => {
 });
 ~~~
 
-Trong ví dụ, `waitUntilRevocationEffective` dùng **mốc hiệu lực được cam kết**, không phải đợi một khoảng thời gian tùy ý. Tài liệu `doc-a1` phải được fixture cấp quyền hợp lệ cho Bob; nếu quyền đọc có thể được phục vụ an toàn bằng snapshot cục bộ khi attribute store lỗi, test thứ tư cần điều chỉnh expected theo chính sách đó. Quan trọng nhất là oracle về quyền và side effect.
+Here `waitUntilRevocationEffective` waits for the **committed effectivity milestone**, not an arbitrary sleep. Fixtures must validly authorize `doc-a1` for Bob; if read access is configured to fall back safely to local snapshots when the attribute store fails, adjust test four's expectations to match that policy. What matters most is asserting both the permission oracle and side effects.
 
-**Chú ý khi đưa test vào CI:** fault injection phải cô lập theo suite/environment; luôn có `finally` để phục hồi tài nguyên. Test không được làm sập PDP hoặc network chung của môi trường mà các nhóm khác đang sử dụng.
+**CI caution:** isolate fault injection per suite/environment and always restore state in `finally`. Never let tests knock down shared PDPs or networks used by other teams.
 
-### Kiểm thử bổ sung về tải và tenant
+### Additional load and multi-tenant tests
 
-Ngoài các case trên, nên dùng kịch bản thử tải riêng:
+Beyond the cases above, run dedicated load scenarios:
 
-1. Tăng RPS dần và đo latency của cả `ALLOW` lẫn `DENY`.
-2. Gây burst tại `org-a`, đo p95/p99 của `org-b` và tỷ lệ `429`/`503`.
-3. Cho policy registry mất kết nối trong lúc phát hành revision, xác minh không có instance dùng bundle nửa chừng.
-4. Thay đổi ACL liên tục trong khi cache đang nóng; kiểm tra thời điểm quyết định chuyển `ALLOW` sang `DENY`.
-5. Tạo job export, thu hồi quyền, sau đó cho worker chạy khi PDP vừa hồi phục.
-6. Gây timeout ở audit sink và xác minh hành động bắt buộc audit không thực thi mà thiếu bằng chứng.
-7. Khôi phục từ backup role/policy, kiểm tra không làm sống lại assignment bị thu hồi.
+1. Ramp RPS gradually and track latency for both `ALLOW` and `DENY`.
+2. Burst `org-a` traffic while measuring `org-b`'s p95/p99 and `429`/`503` rates.
+3. Disconnect the policy registry mid-release and verify zero instances run half-applied bundles.
+4. Mutate ACLs continuously under warm caches; measure when decisions flip `ALLOW` to `DENY`.
+5. Enqueue export jobs, revoke permissions, then let workers run right as the PDP recovers.
+6. Induce audit sink timeouts and assert mandatory-audit actions never execute without evidence.
+7. Restore role/policy backups and verify zero revoked assignments come back to life.
 
-Không nên dùng một bộ kiểm thử đơn thuần dựa vào synthetic probe để kết luận cả hệ thống khả dụng. Probe `GET /health` có thể trả `200` trong khi tất cả API cần policy đều trả `503`. Cần có **synthetic authorization requests** phản ánh đường đi thật nhưng không chứa dữ liệu nhạy cảm.
+Never rely solely on basic synthetic liveness probes to declare the system available. `GET /health` can return `200` while every policy-protected API returns `503`. Run **synthetic authorization requests** exercising real execution paths with non-sensitive test data.
 
-## 11. Quan sát trong thời gian test
+## 11. Observing during tests
 
-### 11.1. Log và trace
+### 11.1. Logs and traces
 
-Ghi nhận tối thiểu:
+Capture at minimum:
 
 ~~~text
 correlationId
-actorType hoặc ID đã được bảo vệ
+actorType or protected actor ID
 action / resourceType / verifiedTenantId
 policyRevision / policyGeneration
 decision: PERMIT | DENY | NOT_APPLICABLE | INDETERMINATE
@@ -542,74 +542,74 @@ dependencyStatus
 traceId / requestId
 ~~~
 
-Không log nguyên access token, session cookie, mật khẩu, OTP, nội dung tài liệu bí mật hoặc thông tin ACL không cần thiết. Nếu ghi actor/resource ID phục vụ điều tra, cần quản lý quyền xem và thời hạn giữ log phù hợp.
+Never log raw access tokens, session cookies, passwords, OTPs, confidential document contents, or unnecessary ACL dumps. When recording actor/resource IDs for investigation, enforce strict access controls and log retention limits.
 
-### 11.2. Dashboard và cảnh báo
+### 11.2. Dashboards and alerts
 
-Quan sát đồng thời:
+Monitor concurrently:
 
-- Rate theo `PERMIT`/`DENY`/`INDETERMINATE` và nhóm mã HTTP.
-- p95/p99 latency của PDP và **đường API hoàn chỉnh**, tách theo action và tenant.
-- Số PDP instance khỏe, queue depth, saturation, connection pool, circuit breaker state.
-- Policy/role/ACL generation đang được thực thi; độ lệch giữa các replica.
-- Cache hit/miss, stale decision rejected, invalidation lag.
-- Số lần failover, thời gian đến khi sẵn sàng và lỗi còn tồn đọng sau recovery.
-- Số lần **expected DENY nhưng observed PERMIT**, không được gộp vào bảng lỗi thông thường.
+- Rates of `PERMIT`/`DENY`/`INDETERMINATE` and HTTP status groups.
+- p95/p99 latency for PDPs and **end-to-end API paths**, broken down by action and tenant.
+- Healthy PDP count, queue depth, saturation, connection pools, and circuit breaker states.
+- Active policy/role/ACL generations and skew across replicas.
+- Cache hits/misses, rejected stale decisions, and invalidation lag.
+- Failover counts, time to readiness, and lingering post-recovery errors.
+- **Expected DENY vs. observed PERMIT** counts—never bury these inside generic error panels.
 
-### 11.3. Báo cáo kết quả
+### 11.3. Test report
 
-Một báo cáo tối thiểu phải ghi:
+Every test report should capture at minimum:
 
-| Mục | Nội dung |
+| Section | Contents |
 | --- | --- |
-| **Giả thuyết** | Thành phần lỗi, hệ thống phải phản ứng thế nào |
-| **Môi trường** | Topology, số replica, policy revision, dataset, tải |
-| **Phép tiêm lỗi** | Loại, phạm vi, thời điểm bắt đầu/kết thúc |
-| **Kết quả availability** | Latency, error rate, failover/recovery time và mức sai khác SLO |
-| **Kết quả authorization** | Oracle, quyết định thực tế, false `PERMIT`/`DENY`, revocation |
-| **Tác dụng phụ** | Có hay không thay đổi DB, queue, file, audit trái phép |
-| **Kết luận và hành động** | Pass/fail, nguyên nhân, owner và test hồi quy |
+| **Hypothesis** | Failing component and expected system response |
+| **Environment** | Topology, replica count, policy revision, dataset, load profile |
+| **Injected fault** | Type, scope, start/end timestamps |
+| **Availability results** | Latency, error rates, failover/recovery time, SLO deltas |
+| **Authorization results** | Oracle vs. actual decisions, false `PERMIT`/`DENY`, revocations |
+| **Side effects** | Whether unauthorized DB, queue, file, or audit mutations occurred |
+| **Conclusions & actions** | Pass/fail, root causes, owners, regression tests added |
 
-Nếu test cho thấy fail-closed tạo nhiều `503`, cần cải thiện độ dự phòng và hiệu năng, **không** thay đổi fallback thành “allow all”. Cân bằng availability với security phải được thực hiện bằng kiến trúc và chính sách rõ ràng, không bằng cách xóa ranh giới phân quyền.
+If testing shows fail-closed produces too many `503`s, improve redundancy and performance—**never** flip fallback to "allow all." Balance availability and security through architecture and explicit policy, never by erasing authorization boundaries.
 
-## 12. Sai lầm thường gặp
+## 12. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra `/health` trả `200` | Không phát hiện PDP hoặc attribute store hỏng | Synthetic request qua PEP và PDP thật |
-| Đếm mọi `403` là downtime | Sai SLI vì request bị từ chối hợp lệ | Phân loại expected denial và lỗi dịch vụ |
-| Để timeout chuyển thành `PERMIT` | Vượt quyền khi phụ thuộc lỗi | Fail closed, không side effect |
-| Dùng decision cache không kiểm tra độ mới | Quyền cũ còn sau khi thu hồi | Version/epoch và cơ chế revocation rõ ràng |
-| Benchmark chỉ trên request có `ALLOW` | Bỏ qua ranh giới DENY và tenant | Workload có ca từ chối và lỗi phụ thuộc |
-| Chỉ thử một PDP instance | Không phát hiện lỗi failover/region | Thử replica, zone và mạng phân vùng |
-| Test backup chỉ xem file đã restore | Role/policy cũ có thể cấp lại quyền đã thu hồi | Kiểm tra quyền và generation sau restore |
-| Chỉ nhìn status HTTP | Job hoặc DB có thể đã thay đổi trái phép | Assert trạng thái và side effect |
-| Chạy chaos không giới hạn phạm vi | Gây gián đoạn không cần thiết cho hệ thống chung | Môi trường được phép, fault scope và cleanup |
-| Không kiểm tra recovery | Instance có thể mãi ở trạng thái chưa sẵn sàng | Đo thời gian về SLO, tài nguyên và cache sau phục hồi |
+| Checking only `/health` returning `200` | Misses broken PDP or attribute stores | Send synthetic requests through real PEPs and PDPs |
+| Counting every `403` as downtime | Distorts SLIs using valid denials | Separate expected denials from service outages |
+| Turning timeouts into `PERMIT` | Privilege bypass whenever dependencies fail | Fail closed with zero side effects |
+| Decision caches lacking freshness checks | Revoked permissions linger | Explicit versioning/epochs and revocation controls |
+| Benchmarking only `ALLOW` traffic | Ignores DENY and tenant boundary paths | Include denials and dependency faults in workloads |
+| Testing only single-PDP setups | Misses failover and multi-region bugs | Test replicas, zones, and network partitions |
+| Testing backups only by checking restored files | Old roles/policies resurrect revoked rights | Verify permissions and generations post-restore |
+| Asserting only HTTP status codes | Jobs or DB rows may mutate illegally | Assert persistent state and side effects |
+| Unscoped chaos runs | Disrupts shared environments unnecessarily | Use authorized environments, strict fault scopes, and cleanup |
+| Skipping recovery validation | Instances remain stuck unready | Measure return to SLO, resource cleanup, and caches |
 
-## 13. Bài tập tình huống
+## 13. Scenario exercise
 
-Một dịch vụ quản lý tài liệu đa tenant dùng 3 PDP replica. Policy bundle được đồng bộ qua registry, role và membership lấy từ database, decision cache có TTL 10 phút. Nhóm vận hành muốn kiểm thử:
+A multi-tenant document service runs 3 PDP replicas. Policy bundles sync via a registry, roles and memberships live in a database, and decision caches have a 10-minute TTL. Operations wants to test:
 
-- `alice` là `viewer` trong `org-a`, có quyền đọc `doc-a1` nhưng không có quyền đọc `doc-b1` thuộc `org-b`.
-- `bob` là `tenant-admin` trong `org-a`, có quyền mời thành viên `org-a` nhưng không có quyền đổi role trong `org-b`.
-- `carol` có quyền `report:export` ở `org-a`; quyền này được thu hồi giữa bài test.
-- Một PDP sẽ bị dừng, registry sẽ có lúc timeout và cache đang lưu `ALLOW` trước khi thu hồi quyền của Carol.
+- `alice` is `viewer` in `org-a`, permitted to read `doc-a1` and forbidden from reading `doc-b1` in `org-b`.
+- `bob` is `tenant-admin` in `org-a`, permitted to invite members in `org-a` and forbidden from changing roles in `org-b`.
+- `carol` holds `report:export` in `org-a`; this permission is revoked mid-test.
+- One PDP will be killed, the registry will occasionally time out, and caches already hold `ALLOW` prior to Carol's revocation.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Thiết kế workload gồm request `ALLOW` hợp lệ, `DENY` theo object/tenant và thao tác đặc quyền cao; nêu expected behavior của từng loại.
-2. Chọn ít nhất bốn SLI và đề xuất SLO minh họa cho độ trễ, tỷ lệ xử lý thành công và thời gian failover.
-3. Khi một PDP replica ngừng hoạt động, làm thế nào xác minh traffic đã chuyển sang replica khác và quyết định vẫn đúng?
-4. Khi registry hoặc attribute store timeout, điều kiện nào cho phép tiếp tục dùng snapshot đã xác thực; khi nào phải trả `503` hoặc từ chối?
-5. Sau khi thu hồi quyền `report:export` của Carol, làm sao chứng minh decision cache không còn tạo `PERMIT` trái phép sau mốc revocation?
-6. Nếu export job đã được tạo trước lúc thu hồi nhưng chạy sau đó, worker phải xử lý thế nào?
-7. Khi phục hồi toàn hệ thống, cần kiểm tra những gì về policy revision, audit, cache, queue và trạng thái tài nguyên?
+1. Design a workload mixing valid `ALLOW`s, object/tenant `DENY`s, and high-privilege operations; state expected behavior for each.
+2. Pick at least four SLIs and propose illustrative SLOs for latency, success rate, and failover time.
+3. When one PDP replica stops, how do you verify traffic shifted cleanly and decisions stayed accurate?
+4. When the registry or attribute store times out, under what conditions may verified snapshots keep serving, and when must `503` or denial occur?
+5. After revoking Carol's `report:export`, how do you prove decision caches stop issuing unauthorized `PERMIT`s past the revocation point?
+6. If an export job was queued before revocation yet runs afterward, how must the worker behave?
+7. Once the full system recovers, what must be verified across policy revisions, audits, caches, queues, and resource state?
 
-**Gợi ý đối chiếu:** kiểm thử phải tách **availability** khỏi **tính đúng của quyết định**. Người không có quyền phải tiếp tục bị từ chối dù PDP failover; người có quyền nên được phục vụ khi còn replica và dữ liệu quyền tin cậy. Không được dùng `ALLOW` cache cũ cho quyền bị thu hồi. Nếu không thể xác minh quyền, chặn hành động nhạy cảm và báo trạng thái sự cố; đo độ trễ phục hồi, sai khác quyết định, tác dụng phụ và audit.
+**Reference check:** tests must separate **availability** from **decision correctness**. Unauthorized actors remain denied across PDP failover; authorized users stay served while healthy replicas and trustworthy permission data remain. Never honor stale `ALLOW` caches for revoked permissions. When permissions cannot be verified, block sensitive actions and report outage state; measure recovery lag, decision mismatches, side effects, and audits.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-**Availability test cho authorization không chỉ hỏi dịch vụ có trả lời hay không, mà còn hỏi nó trả lời đúng và an toàn hay không khi gặp lỗi.** Fail closed là điều kiện bảo mật, nhưng cần thiết kế redundancy, local verified policy, cache có kiểm soát, timeout và failover để người dùng hợp lệ vẫn được phục vụ trong phạm vi cam kết.
+**Availability testing for authorization asks not only whether the service responds, but whether it responds accurately and safely under failure.** Fail closed is a baseline security mandate, paired with redundancy, verified local policies, controlled caching, timeouts, and failover so legitimate users remain served within SLA bounds.
 
-Khi kiểm thử, hãy mô phỏng lỗi của **PDP, policy, role/ACL, tenant, cache, mạng và worker**, xác minh cả `PERMIT` hợp lệ lẫn `DENY` bắt buộc, đo p95/p99 và thời gian khôi phục, kiểm tra revocation và mọi tác dụng phụ. **Không chấp nhận một `PERMIT` sai để đổi lấy availability đẹp hơn.**
+When testing, inject faults across **PDPs, policies, roles/ACLs, tenants, caches, networks, and workers**, verify both valid `PERMIT`s and mandatory `DENY`s, measure p95/p99 and recovery durations, and inspect revocations and all side effects. **Never accept a single false `PERMIT` in exchange for prettier availability numbers.**
